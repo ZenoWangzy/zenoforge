@@ -36,7 +36,7 @@ scheduler_issue_intake_parent_reason() (
   cd "$SCHEDULER_LIB_REPO_DIR" || { printf 'parent-check-failure step=repo-cd\n'; return 2; }
   if [[ -n "$preserved_gh" ]]; then
     eval "$preserved_gh"
-    TICK_INTAKE_GH_INVOKE=scheduler_gh
+    TICK_INTAKE_GH_INVOKE="${TICK_INTAKE_GH_INVOKE:-scheduler_gh}"
     gh() { intake_gh_read "$@"; }
   fi
   parent_reason="$(issue_intake_parent_reason "$@")" || parent_status=$?
