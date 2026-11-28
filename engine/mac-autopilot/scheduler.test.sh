@@ -980,6 +980,13 @@ tick_gh() {
     *) echo "unexpected gh call: $*" >&2; return 97 ;;
   esac
 }
+tick_intake_gh() {
+  if [[ "$1 $2" == 'api search/issues' && "$*" == *'is:pr is:merged'* && "$*" == *'Refs #'* ]]; then
+    printf '%s\n' '{"items":[]}'
+  else
+    tick_gh "$@"
+  fi
+}
 tick_git() {
   if [[ "${1:-}" == -C && -f "$TF/real-prompt-git" && "${2:-}" == "$TF/repo" ]] \
     && [[ "${3:-}" == ls-files || "${3:-}" == diff ]]; then
@@ -1246,7 +1253,7 @@ tick_gh "$@"
 SH
   chmod +x "$TF/tick-bin/gh"
   export PATH="$TF/tick-bin:$repo_root/engine/gh-shim:$TF/bin:$PATH" AUTOPI_VIEWS_INLINE=true
-  export -f git jq node ps test_issue_rest_payload tick_gh tick_gh_pr_rest_payload tick_git tick_jq
+  export -f git jq node ps test_issue_rest_payload tick_gh tick_gh_pr_rest_payload tick_git tick_intake_gh tick_jq
   # 额外参数原样传给 scheduler.sh（如 --refill）；不带参数就是一整拍慢 tick。
   local rc=0
   # Fixture ticks assert step effects before exit; keep the production step lock but run them inline here.
@@ -1493,6 +1500,7 @@ tick_prs_changed; TICK_HOTFIX_ISSUES_LOADED=true; TICK_HOTFIX_ISSUES='[]'
 sched_run_case ci_admission_census_retry
 
 sched_case_pipeline_ci_adoption() {
+local -x TICK_INTAKE_GH_INVOKE=tick_intake_gh
 # A full scheduler tick adopts a ready-to-merge non-agent branch, rejects checks
 # older than the label event, then merges only after fresh aggregate passes.
 new_tick_fixture pipeline-ci-adoption
@@ -3204,6 +3212,7 @@ done
 sched_run_case dispatch_mode
 
 sched_case_refill_entry() {
+local -x TICK_INTAKE_GH_INVOKE=tick_intake_gh
 # #4628：worker 退出后 --refill 本地收割 direct-main 实现结果并派发等待中的实现；其他报告 harvest 留给慢 tick。
 # 实现专用的补派不跑登记/门禁/合并车道、不查询 GitHub 或远端（hotfix_lane.supervisor_owned 关时成立；开着时补派
 # 先跑 supervisor-owned 标记，见 supervisor_owned_deferred 的补派用例）。
