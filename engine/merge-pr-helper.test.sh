@@ -306,7 +306,7 @@ PR_FILES='["docs/notes.md"]'
 merge_pr_test_receipt_ok 17 >"$fixture/receipt-rest-output" 2>&1 || fail "REST file list did not pass the receipt check: $(cat "$fixture/receipt-rest-output")"
 PR_FILES='[]'
 if merge_pr_test_receipt_ok 17 >"$fixture/receipt-rest-output" 2>&1; then fail 'an empty REST file list passed the receipt check'; fi
-[[ "$(cat "$fixture/receipt-rest-output")" == *'could not read the PR file list for the test receipt'* ]] || fail "empty REST file list gave the wrong refusal: $(cat "$fixture/receipt-rest-output")"
+[[ "$(cat "$fixture/receipt-rest-output")" == *'could not read the PR file list for the CI receipt'* ]] || fail "empty REST file list gave the wrong refusal: $(cat "$fixture/receipt-rest-output")"
 PR_FILES_VIEW_DOWN=0
 PR_FILES='["tools/quick-land.sh"]'
 

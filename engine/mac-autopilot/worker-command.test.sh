@@ -42,8 +42,8 @@ check_worker_test_policy() {
         function inspect(text, value) {
           value = tolower(text)
           if (value ~ /(do not|never|must not|should not|avoid|don.t|not required|not needed|not necessary|manual only|no longer)/) return
-          if (value ~ /(run|rerun|execute|executed|reproduce|reproduced)/ && value ~ /(test|suite)/ && value ~ /(locally|local|before push|before pushing|at that head|at the repaired head)/) print FILENAME ":" FNR ":" text
-          if (value ~ /(local|locally)/ && value ~ /receipt/ && value ~ /(record|write|save|create|produce|leave|provide|attach|submit|require|required|needed|mandatory|must|should|shall|need|before push|before pushing|pre-push|gate)/) print FILENAME ":" FNR ":" text
+          if (value ~ /(^|[^[:alnum:]_])(run|rerun|execute|executed|reproduce|reproduced)([^[:alnum:]_]|$)/ && value ~ /(^|[^[:alnum:]_])(test|tests|suite|suites)([^[:alnum:]_]|$)/ && value ~ /(^|[^[:alnum:]_])(locally|local|before push|before pushing|at that head|at the repaired head)([^[:alnum:]_]|$)/) print FILENAME ":" FNR ":" text
+          if (value ~ /(^|[^[:alnum:]_])(local|locally)([^[:alnum:]_]|$)/ && value ~ /(^|[^[:alnum:]_])receipt([^[:alnum:]_]|$)/ && value ~ /(^|[^[:alnum:]_])(record|write|save|create|produce|leave|provide|attach|submit|require|required|needed|mandatory|must|should|shall|need|before push|before pushing|pre-push|gate)([^[:alnum:]_]|$)/) print FILENAME ":" FNR ":" text
         }
         {
           sentence_count = split($0, sentences, /[;.!?]/)

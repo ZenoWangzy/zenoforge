@@ -125,8 +125,11 @@ repair_cap_admission() { :; }
 park_if_body_blocked() { return 1; }
 no_finding_repair_route() { return 1; }
 ensure_clone() { printf '%s' "$ROOT"; }
+tick_pr_head() { printf '%040d' 1; }
+pre_dispatch_pr_admission() { return 0; }
 resume_handoff_integration() { return 0; }
 repair_failure_prompt() { printf 'fixture review findings'; }
+human_feedback_block() { :; }
 matt_method_rule() { printf 'Method requirements.'; }
 decision_scope() { :; }
 sweep_rule() { :; }
@@ -165,7 +168,7 @@ dispatch_pending false >/dev/null
 [[ "$captured_type" == implement ]] && worker_prompt_is_ci_only "$captured_prompt" \
   || { echo 'not ok - pr implement prompt does not enforce static checks and PR CI receipts' >&2; exit 1; }
 git -C "$ROOT" branch -f agent/issue-prompt-pr-repair HEAD
-jq -n '{units:[{id:"issue-prompt-pr-repair",issue:908,task:"pr repair",branch:"agent/issue-prompt-pr-repair",stage:"repair-pending",lane:"pr",title:"prompt fixture",history:[{stage:"review-request-changes"}]}]}' > "$UNITS"
+jq -n '{units:[{id:"issue-prompt-pr-repair",issue:908,pr:908,repair_hint:"fixture CI failure",task:"pr repair",branch:"agent/issue-prompt-pr-repair",stage:"repair-pending",lane:"pr",title:"prompt fixture",history:[{stage:"review-request-changes"}]}]}' > "$UNITS"
 dispatch_pending false >/dev/null
 [[ "$captured_type" == repair ]] && worker_prompt_is_ci_only "$captured_prompt" \
   || { echo 'not ok - pr repair prompt does not enforce static checks and PR CI receipts' >&2; exit 1; }
