@@ -48,14 +48,19 @@ provider_of() {
   esac
 }
 cooling() { # provider → 成功(0) 表示仍在冷却
-  local until read_status
+  local until read_status peer_status
   if until="$(jqf_optional_file "$COOLDOWN" -r --arg p "$1" '.[$p] // 0' 2>/dev/null)"; then :
   else
     read_status=$?
     (( read_status == 64 )) || return "$read_status"
     until=0
   fi
-  [[ "$until" =~ ^[0-9]+$ ]] && (( until > NOW_EPOCH ))
+  if [[ "$until" =~ ^[0-9]+$ ]] && (( until > NOW_EPOCH )); then return 0; fi
+  if declare -F coord_provider_peer_cooling >/dev/null 2>&1; then
+    if coord_provider_peer_cooling "$1"; then return 0; else peer_status=$?; fi
+    (( peer_status == 1 )) || return 0
+  fi
+  return 1
 }
 start_cooldown() { # provider reason
   # 账号会话/用量上限按小时重置，冷却 30 分钟；模型满载/过载/429 是几分钟的瞬时状态，冷却 5 分钟

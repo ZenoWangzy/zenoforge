@@ -28,6 +28,8 @@ coord_with_ticket() { [[ $# -ge 3 && "${2:-}" == -- ]] || return 64; shift 2; "$
 coord_enter() { return 0; }
 coord_exit() { return 0; }
 coord_issue_live_worker() { return 1; }
+coord_place_candidate() { printf 'eligible\n'; }
+coord_place_filter_issues_json() { printf '%s\n' "$1"; }
 coord_process_start_ticks_into() {
   local pid="${1:-}"
   COORD_START_TICKS=""

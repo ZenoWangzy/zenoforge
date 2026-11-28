@@ -277,4 +277,37 @@ sim_untrack_worker "$ack_pid"
 
 [[ ! -s $SIM_WORLD/gh.log ]] || fail "first-version cases unexpectedly called gh: $(cat "$SIM_WORLD/gh.log")"
 
-printf 'coordination.test.sh: PASS (race, status, plain death, renewd death and takeover, self-fence, lost-ack, hold ends when its release path vanishes)\n'
+sim_world_new "$test_env_root/coord-placement-sim"
+sim_host_new A
+sim_host_new B
+caps_without_claude='{"os":"linux","arch":"sim","runner":"systemd","timers":"systemd","wsl":false,"cpus":8,"mem_mb":16384,"cli":{"codex":"ok","claude":"missing"}}'
+caps_with_claude='{"os":"linux","arch":"sim","runner":"systemd","timers":"systemd","wsl":false,"cpus":8,"mem_mb":16384,"cli":{"codex":"ok","claude":"ok"}}'
+for trial in {91..100}; do
+  SIM_CAPS_JSON="$caps_without_claude" sim_as A -- "$SIM_HARNESS_DIR/worker.sh" status >"$SIM_WORLD/A-status-$trial.out" 2>&1 \
+    || fail "trial $trial host A status publish failed: $(cat "$SIM_WORLD/A-status-$trial.out")"
+  SIM_CAPS_JSON="$caps_with_claude" sim_as B -- "$SIM_HARNESS_DIR/worker.sh" status >"$SIM_WORLD/B-status-$trial.out" 2>&1 \
+    || fail "trial $trial host B status publish failed: $(cat "$SIM_WORLD/B-status-$trial.out")"
+  candidate="$(jq -cn --argjson number "$trial" '{number:$number,labels:[{name:"needs:cli=claude"}],createdAt:"1970-01-01T00:00:00Z"}')"
+  first_placement="$(SIM_CAPS_JSON="$caps_without_claude" sim_as A -- "$SIM_HARNESS_DIR/worker.sh" place "$candidate" implement codex "placement-$trial-first" 2>"$SIM_WORLD/A-placement-$trial-first.err")" \
+    || fail "trial $trial first placement failed: $(cat "$SIM_WORLD/A-placement-$trial-first.err")"
+  [[ "$first_placement" == ineligible ]] || fail "trial $trial incapable host was not filtered: $first_placement"
+  sim_world_advance 181
+  SIM_CAPS_JSON="$caps_without_claude" sim_as A -- "$SIM_HARNESS_DIR/worker.sh" status >"$SIM_WORLD/A-status-$trial-stale-peer.out" 2>&1 \
+    || fail "trial $trial refreshed host A status failed: $(cat "$SIM_WORLD/A-status-$trial-stale-peer.out")"
+  second_placement="$(SIM_CAPS_JSON="$caps_without_claude" sim_as A -- "$SIM_HARNESS_DIR/worker.sh" place "$candidate" implement codex "placement-$trial-unplaceable" 2>"$SIM_WORLD/A-placement-$trial-unplaceable.err")" \
+    || fail "trial $trial unplaceable evaluation failed: $(cat "$SIM_WORLD/A-placement-$trial-unplaceable.err")"
+  repeated_placement="$(SIM_CAPS_JSON="$caps_without_claude" sim_as A -- "$SIM_HARNESS_DIR/worker.sh" place "$candidate" implement codex "placement-$trial-unplaceable-repeat" 2>"$SIM_WORLD/A-placement-$trial-unplaceable-repeat.err")" \
+    || fail "trial $trial repeated unplaceable evaluation failed: $(cat "$SIM_WORLD/A-placement-$trial-unplaceable-repeat.err")"
+  [[ "$second_placement" == unplaceable && "$repeated_placement" == unplaceable ]] \
+    || fail "trial $trial did not stay unplaceable after the capable peer went stale: $second_placement / $repeated_placement"
+  event_ref="refs/claims/unit-unplaceable-issue-$trial"
+  event_pushes="$(awk -v ref="$event_ref" '$1 == ref { count++ } END { print count+0 }' "$SIM_WORLD/refs.log")"
+  [[ "$event_pushes" == 1 ]] || fail "trial $trial published $event_pushes unplaceable event claims"
+  if "$SIM_REAL_GIT" --git-dir="$SIM_REMOTE" show-ref --verify --quiet "refs/claims/issue-$trial"; then
+    fail "trial $trial created an issue claim on an incapable host"
+  fi
+done
+[[ ! -s $SIM_WORLD/dispatch.log ]] || fail 'placement trials dispatched work on an incapable host'
+[[ ! -s $SIM_WORLD/gh.log ]] || fail 'placement trials unexpectedly called gh'
+
+printf 'coordination.test.sh: PASS (race, status, plain death, renewd death and takeover, self-fence, lost-ack, hold ends when its release path vanishes, placement trials 91-100)\n'

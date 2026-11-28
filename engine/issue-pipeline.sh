@@ -2371,7 +2371,7 @@ READY_MEASURE_JSON='[]'
 if ! NEEDS_TRIAGE_JSON="$(issue_rest_list "$REPO" open needs-triage 1000)"; then
   TRIAGE_CANDIDATE_QUERY_FAILED=1
   echo "issue-pipeline: needs-triage candidate snapshot failed; skipping triage dispatch this tick" >&2
-elif ! NEEDS_TRIAGE_FILTERED_JSON="$(triage_filter_issues_json "$NEEDS_TRIAGE_JSON")"; then
+elif ! NEEDS_TRIAGE_FILTERED_JSON="$(coord_place_filter_issues_json "$(triage_filter_issues_json "$NEEDS_TRIAGE_JSON")" triage)"; then
   TRIAGE_CANDIDATE_QUERY_FAILED=1
   echo "issue-pipeline: needs-triage eligibility filter failed; skipping triage dispatch this tick" >&2
 # `focus` leads legacy queues only; roadmap mode follows tree order with the standing overrides.
@@ -2471,7 +2471,7 @@ elif [ "$(triage_slice_seconds_left)" -lt "$TRIAGE_SELECT_RESERVE" ]; then
   READY_MEASURE_IDS=""
   TRIAGE_SELECT_CUT=1
   echo "issue-pipeline: triage measurement skipped; slice deadline reached before selection" >&2
-elif ! READY_MEASURE_JSON="$(issue_rest_list "$REPO" open ready-for-agent 1000)"; then
+elif ! READY_MEASURE_JSON="$(coord_place_filter_issues_json "$(issue_rest_list "$REPO" open ready-for-agent 1000)" triage)"; then
   READY_MEASURE_QUERY_FAILED=1
   echo "issue-pipeline: ready-for-agent measurement snapshot failed; skipping triage measurement this tick" >&2
 elif [ "$ROADMAP_ORDER_ENABLED" = true ] && [ "$ROADMAP_TREE_READY" != 1 ]; then
@@ -2635,7 +2635,7 @@ profile_mark advisor
 # left the batch, so a non-container verdict was skipped by every path; see
 # the ownership comment further down).
 ADVISOR_QUEUE_READ_FAILED=0
-if ! ADVISOR_QUEUE_SNAPSHOT="$(issue_rest_list "$REPO" open needs-advisor 1000)" \
+if ! ADVISOR_QUEUE_SNAPSHOT="$(coord_place_filter_issues_json "$(issue_rest_list "$REPO" open needs-advisor 1000)" advisor)" \
   || ! NEEDS_ADVISOR_IDS="$(jq -r --argjson lane_labels "$PIPELINE_SYSTEM_LABELS_JSON" 'sort_by([(if any(.labels[]?; .name == "focus") then 0 else 1 end), (if any(.labels[]?; .name == "priority:top") then 0 else 1 end), .createdAt]) | map(select((any(.labels[]?; .name as $label_name | (($lane_labels + ["session-owned", "on-hold"]) | index($label_name)) != null)) | not)) | .[].number' <<< "$ADVISOR_QUEUE_SNAPSHOT")"; then
   ADVISOR_QUEUE_READ_FAILED=1
   NEEDS_ADVISOR_IDS=""
@@ -2915,7 +2915,7 @@ profile_mark recut
 # needs-triage children.
 recut_slots="$(cap_slots_remaining "$RECUT_CAP" "$(stage_unit_count recut)")"
 if [ "$recut_slots" -gt 0 ]; then
-  for next_recut in $(issue_rest_list "$REPO" open needs-recut 1000 | jq -r --argjson lane_labels "$PIPELINE_SYSTEM_LABELS_JSON" 'sort_by([(if any(.labels[]?; .name == "focus") then 0 else 1 end), (if any(.labels[]?; .name == "priority:top") then 0 else 1 end), .createdAt]) | map(select((any(.labels[]?; .name as $label_name | ($lane_labels | index($label_name)) != null)) | not)) | .[].number'); do
+  for next_recut in $(coord_place_filter_issues_json "$(issue_rest_list "$REPO" open needs-recut 1000)" recut | jq -r --argjson lane_labels "$PIPELINE_SYSTEM_LABELS_JSON" 'sort_by([(if any(.labels[]?; .name == "focus") then 0 else 1 end), (if any(.labels[]?; .name == "priority:top") then 0 else 1 end), .createdAt]) | map(select((any(.labels[]?; .name as $label_name | ($lane_labels | index($label_name)) != null)) | not)) | .[].number'); do
     [ "$recut_slots" -le 0 ] && break
     is_on_hold "$next_recut" && continue
     [ "$(issue_model_failure_backoff_remaining "$next_recut")" -gt 0 ] && continue
