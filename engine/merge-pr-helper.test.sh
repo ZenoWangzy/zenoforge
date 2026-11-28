@@ -505,11 +505,18 @@ merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1 \
 [[ "$(cat "$fixture/gh-calls")" == *merge:* ]] || fail 'Zenoforge PR without a local receipt and with green CI did not merge'
 
 PR_CHECKS='[{"name":"unit","bucket":"fail"}]'
-merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1 \
-  || fail "Zenoforge merge refused a failed check: $(cat "$fixture/check-output")"
-grep -Fxq 'merge-pr: merging with failed check unit (founder ruling zenoforge_merge_without_tests_2026_11_21; fix forward)' "$fixture/check-output" \
-  || fail "Zenoforge failed check was not reported: $(cat "$fixture/check-output")"
-[[ "$(cat "$fixture/gh-calls")" == *merge:* ]] || fail 'Zenoforge PR with a failed check did not merge'
+: > "$fixture/gh-calls"
+if merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then
+  fail 'Zenoforge merge let an unmatched failed check through'
+fi
+[[ "$(cat "$fixture/check-output")" == *'failed checks: unit'* && "$(cat "$fixture/check-output")" == *'checks without a matching ZF_MERGE_OVERRIDE: unit'* ]] \
+  || fail "Zenoforge unmatched failed check was not refused: $(cat "$fixture/check-output")"
+[[ "$(cat "$fixture/gh-calls")" != *merge:* ]] || fail 'Zenoforge PR with an unmatched failed check reached merge'
+check_output="$(ZF_MERGE_OVERRIDE=unit merge_pr_checks_and_merge 17 2>&1)" \
+  || fail "exact failed-check override did not allow the Zenoforge merge: $check_output"
+[[ "$check_output" == *'explicit ZF_MERGE_OVERRIDE allows failed checks: unit'* ]] \
+  || fail "Zenoforge failed-check override was not reported: $check_output"
+[[ "$(cat "$fixture/gh-calls")" == *merge:* ]] || fail 'Zenoforge PR with an exact failed-check override did not merge'
 
 PR_BODY=''
 PR_CHECKS='[]'

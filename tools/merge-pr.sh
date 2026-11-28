@@ -134,7 +134,7 @@ merge_pr_external_ci_green_check_count() {
 }
 
 merge_pr_test_receipt_ok() {
-  local pr="$1" zenoforge="${2:-false}" view head_sha count
+  local pr="$1" zenoforge="${2:-false}" head_sha="${3:-}" view count
   if ! view="$(merge_pr_view "$pr" body,files,commits 2>/dev/null)" \
     || ! jq -e '.files | type == "array" and length > 0' <<<"$view" >/dev/null 2>&1; then
     merge_pr_refuse "$pr" 'could not read the PR file list for the CI receipt'
@@ -143,10 +143,12 @@ merge_pr_test_receipt_ok() {
   if jq -e 'all(.files[].path; test("\\.md$"))' <<<"$view" >/dev/null 2>&1; then
     return 0
   fi
-  head_sha="$(merge_pr_head_sha "$pr")" || {
-    merge_pr_refuse "$pr" 'could not read the PR head for the CI receipt'
-    return 1
-  }
+  if [[ -z "$head_sha" ]]; then
+    head_sha="$(merge_pr_head_sha "$pr")" || {
+      merge_pr_refuse "$pr" 'could not read the PR head for the CI receipt'
+      return 1
+    }
+  fi
   if [[ "$zenoforge" == true ]]; then
     count="$(merge_pr_ci_green_check_count "$pr" "$head_sha")" || count=''
   else
@@ -546,7 +548,7 @@ merge_pr_checks_and_merge() {
     merge_pr_prior_art_ok "$pr" || return 1
   fi
   merge_pr_bootstrap_ok "$pr" || return 1
-  merge_pr_test_receipt_ok "$pr" "$zenoforge" || return 1
+  merge_pr_test_receipt_ok "$pr" "$zenoforge" "$gate_sha" || return 1
   merge_pr_size_ok "$pr" || return 1
   [[ "$zenoforge" == true ]] || merge_pr_gate_ci_ok "$pr" "$checks_json" || return 1
   [[ "$zenoforge" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
@@ -558,7 +560,6 @@ merge_pr_checks_and_merge() {
 
   while IFS= read -r check_name; do
     [[ -n "$check_name" ]] || continue
-    if [[ "$zenoforge" == true ]]; then printf 'merge-pr: merging with failed check %s (founder ruling zenoforge_merge_without_tests_2026_11_21; fix forward)\n' "$check_name" >&2; continue; fi
     failed_names+=("$check_name")
     matched=0
     for override_name in "${override_names[@]}"; do

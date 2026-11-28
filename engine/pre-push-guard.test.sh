@@ -311,7 +311,7 @@ git -C "$size_worker" add src/change.ts
 git -C "$size_worker" commit -qm oversized
 size_count="$(changed_lines_in_checkout "$size_worker" main)"
 [[ "$size_count" == 801 ]] || { echo "not ok - size admission counted $size_count lines instead of 801" >&2; exit 1; }
-if size_output="$(git -C "$size_worker" push origin agent/issue-801 2>&1)"; then
+if size_output="$(ZF_TESTS_CI_ONLY=1 git -C "$size_worker" push origin agent/issue-801 2>&1)"; then
   echo 'not ok - 801-line worker push passed' >&2
   exit 1
 fi
@@ -322,7 +322,7 @@ echo 'ok - worker push refuses 801 changed lines, reports SPLIT, and uses change
 awk 'BEGIN { for (i = 0; i < 800; i++) print "line" }' > "$size_worker/src/change.ts"
 git -C "$size_worker" add src/change.ts
 git -C "$size_worker" commit -qm 'trim to admitted size'
-if ! git -C "$size_worker" push -q origin agent/issue-801; then
+if ! ZF_TESTS_CI_ONLY=1 git -C "$size_worker" push -q origin agent/issue-801; then
   echo 'not ok - 800-line worker push was refused' >&2
   exit 1
 fi
@@ -333,7 +333,7 @@ mkdir -p "$size_waived_worker/src"
 awk 'BEGIN { for (i = 0; i < 801; i++) print "line" }' > "$size_waived_worker/src/change.ts"
 git -C "$size_waived_worker" add src/change.ts
 git -C "$size_waived_worker" commit -qm 'waived size'
-if ! git -C "$size_waived_worker" push -q origin agent/issue-802; then
+if ! ZF_TESTS_CI_ONLY=1 git -C "$size_waived_worker" push -q origin agent/issue-802; then
   echo 'not ok - waived 801-line worker push was refused' >&2
   exit 1
 fi
