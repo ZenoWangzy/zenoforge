@@ -3267,6 +3267,10 @@ command jq -e '.units | length==5
   and any(.[]; .id=="issue-8806" and .stage=="implement-pending")' "$TF/supervisor/autopi/units.json" >/dev/null \
   || {
     cat "$TF/tick.out" >&2
+    if [[ -s "$TF/supervisor/autopi/scheduler.log" ]]; then
+      printf '%s\n' 'scheduler.test.sh: refill fixture scheduler log:' >&2
+      tail -n 80 "$TF/supervisor/autopi/scheduler.log" >&2
+    fi
     printf '%s\n' 'scheduler.test.sh: refill fixture GitHub calls:' >&2
     command grep -E '^gh |^fixture graphql ' "$TF/calls" | tail -n 30 >&2 || :
     if [[ -s "$TF/refill.trace" ]]; then
