@@ -216,9 +216,11 @@ supervisor_needs_human_sweep() {
     set_unit "$id" "$(hist supervisor-needs-info-answered "re-arbitrate once: $reason") | .history[-1].attempt = ((.history // []) | map(select(.stage == \"write-start\")) | last | .attempt // null) | .stage=\"supervisor-review\" | del(.note)" \
       && say "supervisor needs-human unit=$id re-arbitrate once: $reason"
   done < <(jqf -r --argjson c "$cache" '.units[] | select(.stage=="needs-human")
-    | (.issue | if type=="number" then tostring else "" end) as $issue
+    | (.issue | if type=="number" then tostring else "-" end) as $issue
     | ($c[$issue] // {}) as $snapshot
-    | [.id,$issue,($snapshot.state // ""),($snapshot.labels // ""),([.history[]? | select(.stage=="supervisor-needs-info") | .at] | last // "")] | @tsv' "$UNITS")
+    | ([.history[]? | select(.stage=="supervisor-needs-info") | .at] | last // "") as $at
+    | [.id,$issue,(if ($snapshot.state // "") == "" then "-" else $snapshot.state end),
+       (if ($snapshot.labels // "") == "" then "-" else $snapshot.labels end),(if $at == "" then "-" else $at end)] | @tsv' "$UNITS")
   return 0
 }
 

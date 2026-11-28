@@ -520,6 +520,7 @@ assert_blocker_cache_write_failure_refetches 9000106 ids-json
 assert_blocker_cache_write_failure_refetches 9000107 entry-json
 assert_blocker_cache_write_failure_refetches 9000108 update-json
 
+export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
 A="$MAC_AUTOPILOT_RUNTIME_DIR"; UNITS="$A/units.json"; LOG="$A/scheduler.log"
 NOW_EPOCH="$(date +%s)"; STAMP="$(date -u -d "@$NOW_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
 CACHE_ROWS=([93817]=$'OPEN\tneeds-info\tOPEN')
