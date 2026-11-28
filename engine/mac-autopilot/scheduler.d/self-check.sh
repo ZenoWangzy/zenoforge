@@ -539,13 +539,10 @@ dispatch_skip_summary() { # name:count,... for the reasons that fired this pass,
 declare -F dmark >/dev/null || dmark() { :; } # dispatch-queue.sh defines the step timer; a unit test that loads this file alone gets a no-op
 room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=true] [report-only=false]：焦点与并发检查
   local u="${3:-}" priority backend="" waiter n_impl n_repair started_wip hold_now hold_since hold_elapsed hold_alerted hold_line hold_max fresh_footprint="${4:-true}" check_footprint="${5:-true}" gate_started gate_elapsed gate_waiting=false why_unit="$1"
-  if [[ -z "$u" ]]; then
-    u="$(jqf -c --arg id "$1" '.units[] | select(.id==$id)' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }
-    [[ -n "$u" ]] || { say "dispatch held unit=$1 reason=unit-row-missing"; return 1; }
-  fi
+  [[ -n "$u" ]] || u="$(jqf -c --arg id "$1" '.units[] | select(.id==$id)' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }
+  [[ -n "$u" ]] || { say "dispatch held unit=$1 reason=unit-row-missing"; return 1; }
   # A report-only continuation writes no code and starts no write-start: the repair round cap and the Dagger runtime gate do not apply to it.
-  if [[ "$2" == repair && "${6:-false}" != true ]]; then repair_cap_admission "$1" "$u" || { dispatch_skip repair-cap; say "dispatch held unit=$1 reason=repair-cap-admission"; return 1; }; fi
-  if [[ "$2" == repair && "${6:-false}" != true ]]; then repair_runtime_admission "$1" "$u" || { dispatch_skip repair-runtime; say "dispatch held unit=$1 reason=repair-runtime-admission"; return 1; }; fi
+  if [[ "$2" == repair && "${6:-false}" != true ]]; then repair_cap_admission "$1" "$u" || { dispatch_skip repair-cap; say "dispatch held unit=$1 reason=repair-cap-admission"; return 1; }; repair_runtime_admission "$1" "$u" || { dispatch_skip repair-runtime; say "dispatch held unit=$1 reason=repair-runtime-admission"; return 1; }; fi
   if [[ "$2" == review || "$2" == rereview ]]; then
     jqf -e '(.self_check_pid // null)==null and (.self_fix_pending // false)!=true' <<<"$u" >/dev/null || { dispatch_skip self-check; say "dispatch held unit=$1 reason=self-check-pending"; return 1; }
   fi
@@ -690,9 +687,7 @@ dispatch_if_room() { # unit stage type log report model effort prompt [sha] [wor
     worker_context="${19:-}" report_only=false failure_prompt="${12-$8}"
   provider="${15:-$(provider_of "$6")}"; route_provider="${18:-$provider}"
   refill_stopped && { say "dispatch held unit=$1 reason=refill-ledger-stopped"; return 1; } # never start a worker once a ledger write was refused: its stage write would be refused too
-  if [[ -z "$unit_json" ]]; then
-    unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }
-  fi
+  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }
   if [[ "$3" == repair && "$(jqf -r '.merge_rebase_pending // false' <<<"$unit_json")" == true ]]; then merge_rebase_head="$(jqf -r '.merge_rebase_head // empty' <<<"$unit_json")"; [[ "$merge_rebase_head" =~ $SHA_RE ]] || { say "merge rebase start refused unit=$1: invalid PR head"; return 1; }; fi
   if [[ -n "$worker_context" ]]; then
     report_only="$(jqf -r '.incident_report_resume // false' <<<"$worker_context")"
