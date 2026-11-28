@@ -331,15 +331,24 @@ auto_pin_pass() {
       lander_alert "build-failed commit=$next"
     fi
   fi
+  if [[ -e $log ]]; then
+    if [[ -e $log.1 ]]; then
+      cat "$log" >>"$log.1" || return 1
+      : >"$log" || return 1
+    else
+      mv "$log" "$log.1" || return 1
+    fi
+  fi
   rc=0
   if [[ -n $lander_override ]]; then
-    printf 'zf-auto-pin: LANDER-FALLBACK %s: landing with the candidate lander %s\n' "${next:0:12}" "$lander_override" >"$log"
+    printf 'zf-auto-pin: LANDER-FALLBACK %s: landing with the candidate lander %s\n' "${next:0:12}" "$lander_override" >>"$log"
     (cd "$C" && ZF_LAND_DIRECT_MAIN=$lander_override timeout 500 bash tools/pin-vecta.sh "$next" "$AGENT_HOME/checkout" --land) >>"$log" 2>&1 || rc=$?
     [[ $lander_override != "$ZF_AUTO_PIN_HOME"/lander-candidates/* ]] || { chmod -R u+w "${lander_override%/*}"; rm -rf -- "${lander_override%/*}"; }
-    lander_alert "$([[ $rc == 0 || $rc == 75 ]] && echo pinned || echo failed-rc-$rc) commit=$next"
   else
-    (cd "$C" && timeout 500 bash tools/pin-vecta.sh "$next" "$AGENT_HOME/checkout" --land) >"$log" 2>&1 || rc=$?
+    (cd "$C" && timeout 500 bash tools/pin-vecta.sh "$next" "$AGENT_HOME/checkout" --land) >>"$log" 2>&1 || rc=$?
   fi
+  if ((rc == 1)) && grep -Eq "already pins ${next}([[:space:]]|$)" "$log"; then rc=0; fi
+  [[ -z $lander_override ]] || lander_alert "$([[ $rc == 0 || $rc == 75 ]] && echo pinned || echo failed-rc-$rc) commit=$next"
   if ((rc == 75)) && merge_override_pin "$log"; then
     # The PR route does not fast-forward the live checkout; the agent tick does, then converges.
     systemctl --user start --no-block vecta-agent.service 2>/dev/null || :
