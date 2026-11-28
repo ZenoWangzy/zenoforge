@@ -179,7 +179,7 @@ dispatch_claim_release() {
   dispatch_claim_clear
 }
 dispatch_claim_prepare() {
-  local unit="$1" unit_json="$2" type="$3" provider="${4:-}" issue claim_key claim_owner claim_status restored original_row restored_row placement
+  local unit="$1" unit_json="$2" type="$3" provider="${4:-}" check_footprint="${5:-true}" issue claim_key claim_owner claim_status restored original_row restored_row placement
   dispatch_claim_clear
   SCHEDULER_DISPATCH_UNIT_JSON="$unit_json"
   coord_remote_enabled || return 0
@@ -230,6 +230,11 @@ dispatch_claim_prepare() {
   fi
   SCHEDULER_DISPATCH_CLAIM_KEY="$claim_key"
   SCHEDULER_DISPATCH_CLAIM_OWNER="$claim_owner"
+  if [[ "$check_footprint" == true && ( "$type" == implement || "$type" == repair ) ]] \
+    && ! footprint_room "$unit" "$SCHEDULER_DISPATCH_UNIT_JSON" true; then
+    dispatch_claim_release
+    return 1
+  fi
 }
 
 dispatch() { # type model effort unit log report prompt [sha] [workdir] [pr-head] [new-failure] [provider] [hard] [route-reason] [worker-context-json]

@@ -112,6 +112,21 @@ if dispatch_if_room not-started implement implement impl.log impl.md model high 
 [[ "$dispatch_calls" == 1 ]] || fail "expected one implement start at WIP 10, got $dispatch_calls"
 [[ "${dispatch_order[*]}" == 'breaker acquire assert size-write dispatch' ]] || fail "claim order was ${dispatch_order[*]}"
 [[ "$TICK_STARTED_WIP_COUNT" == 11 ]] || fail "successful implement start did not advance WIP to 11 (got $TICK_STARTED_WIP_COUNT)"
+dispatch_order=()
+footprint_checks=0
+footprint_room() {
+  footprint_checks=$((footprint_checks + 1))
+  dispatch_order+=(footprint-check)
+  (( footprint_checks == 1 ))
+}
+coord_release() { dispatch_order+=(release); return 0; }
+dispatch_before="$dispatch_calls"
+if dispatch_if_room not-started implement implement impl.log impl.md model high prompt "" "" "" "" "$new_unit" true codex false configured codex; then
+  fail 'implement dispatched after the post-claim footprint check found a conflict'
+fi
+[[ "$footprint_checks" == 2 ]] || fail "expected pre-claim and post-claim footprint checks, got $footprint_checks"
+[[ "${dispatch_order[*]}" == 'breaker acquire assert footprint-check footprint-check release' ]] || fail "post-claim rejection order was ${dispatch_order[*]}"
+[[ "$dispatch_calls" == "$dispatch_before" ]] || fail 'a footprint conflict after claim reached dispatch'
 units_before="$(sha256sum "$UNITS" | cut -d' ' -f1)"
 log_before="$(sha256sum "$LOG" | cut -d' ' -f1)"
 coord_remote_enabled() { return 1; }
