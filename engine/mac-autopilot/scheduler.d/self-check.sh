@@ -539,14 +539,17 @@ dispatch_skip_summary() { # name:count,... for the reasons that fired this pass,
 declare -F dmark >/dev/null || dmark() { :; } # dispatch-queue.sh defines the step timer; a unit test that loads this file alone gets a no-op
 room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=true] [report-only=false]：焦点与并发检查
   local u="${3:-}" priority backend="" waiter n_impl n_repair started_wip hold_now hold_since hold_elapsed hold_alerted hold_line hold_max fresh_footprint="${4:-true}" check_footprint="${5:-true}" gate_started gate_elapsed gate_waiting=false why_unit="$1"
-  [[ -n "$u" ]] || u="$(jqf -c --arg id "$1" '.units[] | select(.id==$id)' "$UNITS")"
-  # A report-only continuation writes no code and starts no write-start: the repair round cap and the Dagger runtime gate do not apply to it.
-  if [[ "$2" == repair && "${6:-false}" != true ]]; then repair_cap_admission "$1" "$u" || { dispatch_skip repair-cap; return 1; }; fi
-  if [[ "$2" == repair && "${6:-false}" != true ]]; then repair_runtime_admission "$1" "$u" || { dispatch_skip repair-runtime; return 1; }; fi
-  if [[ "$2" == review || "$2" == rereview ]]; then
-    jqf -e '(.self_check_pid // null)==null and (.self_fix_pending // false)!=true' <<<"$u" >/dev/null || { dispatch_skip self-check; return 1; }
+  if [[ -z "$u" ]]; then
+    u="$(jqf -c --arg id "$1" '.units[] | select(.id==$id)' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }
+    [[ -n "$u" ]] || { say "dispatch held unit=$1 reason=unit-row-missing"; return 1; }
   fi
-  [[ "${TICK_DISPATCH_PAST_DEADLINE:-false}" != true ]] || { dispatch_skip tick-deadline; return 1; }
+  # A report-only continuation writes no code and starts no write-start: the repair round cap and the Dagger runtime gate do not apply to it.
+  if [[ "$2" == repair && "${6:-false}" != true ]]; then repair_cap_admission "$1" "$u" || { dispatch_skip repair-cap; say "dispatch held unit=$1 reason=repair-cap-admission"; return 1; }; fi
+  if [[ "$2" == repair && "${6:-false}" != true ]]; then repair_runtime_admission "$1" "$u" || { dispatch_skip repair-runtime; say "dispatch held unit=$1 reason=repair-runtime-admission"; return 1; }; fi
+  if [[ "$2" == review || "$2" == rereview ]]; then
+    jqf -e '(.self_check_pid // null)==null and (.self_fix_pending // false)!=true' <<<"$u" >/dev/null || { dispatch_skip self-check; say "dispatch held unit=$1 reason=self-check-pending"; return 1; }
+  fi
+  [[ "${TICK_DISPATCH_PAST_DEADLINE:-false}" != true ]] || { dispatch_skip tick-deadline; say "dispatch held unit=$1 reason=tick-deadline"; return 1; }
   if [[ "$FOCUS_MODE" == "release" && "$(unit_is_critical "$u")" != "true" && "$(critical_pending_count)" -gt 0 ]]; then
     FOCUS_SKIPPED+=("$1")
     say "skip dispatch unit=$1 focus=release critical=false"
@@ -576,7 +579,7 @@ room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=
     fi
     gate_waiting=true
   elif [[ "$u" == *'"priority_hold":'* ]]; then
-    set_unit "$1" 'del(.priority_hold)' || return 1
+    set_unit "$1" 'del(.priority_hold)' || { say "dispatch held unit=$1 reason=priority-hold-clear-failed"; return 1; }
   fi
   dmark room_priority_gate
   gate_elapsed=$((SECONDS - gate_started))
@@ -608,7 +611,7 @@ room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=
     if (( started_wip >= STARTED_WIP_LIMIT )); then say "skip dispatch unit=$1 (started WIP $started_wip/$STARTED_WIP_LIMIT)"; dispatch_why "$1" wip-limit; return 1; fi
   fi
   if [[ ( "$2" == "implement" || "$2" == "repair" ) && "$check_footprint" == true ]]; then
-    footprint_room "$1" "$u" "$fresh_footprint" || { dmark room_footprint; return 1; }
+    footprint_room "$1" "$u" "$fresh_footprint" || { dmark room_footprint; say "dispatch held unit=$1 reason=footprint-room"; return 1; }
     dmark room_footprint
   fi
   if [[ "$2" == implement ]]; then
@@ -686,8 +689,10 @@ dispatch_if_room() { # unit stage type log report model effort prompt [sha] [wor
     check_footprint="${14:-true}" provider hard_escalation="${16:-false}" route_reason="${17:-configured}" route_provider \
     worker_context="${19:-}" report_only=false failure_prompt="${12-$8}"
   provider="${15:-$(provider_of "$6")}"; route_provider="${18:-$provider}"
-  refill_stopped && return 1 # never start a worker once a ledger write was refused: its stage write would be refused too
-  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")"
+  refill_stopped && { say "dispatch held unit=$1 reason=refill-ledger-stopped"; return 1; } # never start a worker once a ledger write was refused: its stage write would be refused too
+  if [[ -z "$unit_json" ]]; then
+    unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }
+  fi
   if [[ "$3" == repair && "$(jqf -r '.merge_rebase_pending // false' <<<"$unit_json")" == true ]]; then merge_rebase_head="$(jqf -r '.merge_rebase_head // empty' <<<"$unit_json")"; [[ "$merge_rebase_head" =~ $SHA_RE ]] || { say "merge rebase start refused unit=$1: invalid PR head"; return 1; }; fi
   if [[ -n "$worker_context" ]]; then
     report_only="$(jqf -r '.incident_report_resume // false' <<<"$worker_context")"
@@ -695,15 +700,15 @@ dispatch_if_room() { # unit stage type log report model effort prompt [sha] [wor
   prompt="$(incident_worker_prompt "$3" "$unit_json" "$prompt")"
   [[ "$report_only" != true ]] || failure_prompt="$prompt"
   if [[ "$report_only" != true && ( "$3" == implement || "$3" == repair ) ]] && jqf -e '.pr == null' <<<"$unit_json" >/dev/null && pre_dispatch_skip "$unit_json"; then return 1; fi
-  room_for "$1" "$3" "$unit_json" true "$check_footprint" "$report_only" || { dmark dispatch_room_for; return 1; }
+  room_for "$1" "$3" "$unit_json" true "$check_footprint" "$report_only" || { dmark dispatch_room_for; say "dispatch held unit=$1 reason=room-for-refused"; return 1; }
   dmark dispatch_room_for
-  dispatch_claim_prepare "$1" "$unit_json" "$3" "$provider" "$report_only" || return 1; unit_json="$SCHEDULER_DISPATCH_UNIT_JSON"
+  dispatch_claim_prepare "$1" "$unit_json" "$3" "$provider" "$report_only" || { say "dispatch held unit=$1 reason=claim-prepare-failed"; return 1; }; unit_json="$SCHEDULER_DISPATCH_UNIT_JSON"
   if [[ "$report_only" != true && ( "$3" == implement || "$3" == repair ) ]]; then
     local sa_rc=0
     size_admission_write_start "$1" "${10:-}" "$unit_json" || sa_rc=$?
     dmark dispatch_size_admission
-    if (( sa_rc == 2 )); then dispatch_claim_release; dispatch_why "$1" size-admission-deferred; return 1; fi # local refill: the slow tick records the rejection
-    (( sa_rc == 0 )) || { dispatch_claim_release; dispatch_why "$1" size-admission-start; return 1; }
+    if (( sa_rc == 2 )); then dispatch_claim_release; dispatch_why "$1" size-admission-deferred; say "dispatch held unit=$1 reason=size-admission-deferred"; return 1; fi # local refill: the slow tick records the rejection
+    (( sa_rc == 0 )) || { dispatch_claim_release; dispatch_why "$1" size-admission-start; say "dispatch held unit=$1 reason=size-admission-start-failed rc=$sa_rc"; return 1; }
   fi
   if [[ "$3" == implement ]]; then
     lesson_brief="$(footprint_recurrence_brief "$unit_json")"
@@ -711,7 +716,7 @@ dispatch_if_room() { # unit stage type log report model effort prompt [sha] [wor
   fi
   [[ "$3" != review && "$3" != rereview ]] || pr_body_refresh "$unit_json"
   if [[ "$3" == review || "$3" == rereview ]] && [[ "${9:-}" =~ $SHA_RE ]]; then
-    self_check_before_review "$1" "$9" "${10:-$ROOT}" "$unit_json" || { dispatch_claim_release; return 1; }
+    self_check_before_review "$1" "$9" "${10:-$ROOT}" "$unit_json" || { dispatch_claim_release; say "dispatch held unit=$1 reason=self-check-before-review-failed"; return 1; }
     check_output="$(jqf -r '.self_check_output // empty' <<<"$unit_json")"
     check_status="$(jqf -r '.self_check_status // empty' <<<"$unit_json")"
     prompt+="
@@ -720,9 +725,9 @@ $(tail -80 "$check_output" 2>/dev/null)"
   fi
   if [[ ( "$3" == review || "$3" == rereview ) && -n "${10:-}" ]] \
     && git -C "${10}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    reviewer_git_identity_configure "${10}" "$provider" "$6" || { dispatch_claim_release; return 1; }
+    reviewer_git_identity_configure "${10}" "$provider" "$6" || { dispatch_claim_release; say "dispatch held unit=$1 reason=reviewer-git-identity-failed"; return 1; }
   fi
-  dispatch "$3" "$6" "$7" "$1" "$4" "$5" "$prompt" "${9:-}" "${10:-}" "${11:-}" "$failure_prompt" "$provider" "$hard_escalation" "$route_reason" "$worker_context" || { dispatch_claim_release; dmark dispatch_call; return 1; }
+  dispatch "$3" "$6" "$7" "$1" "$4" "$5" "$prompt" "${9:-}" "${10:-}" "${11:-}" "$failure_prompt" "$provider" "$hard_escalation" "$route_reason" "$worker_context" || { dispatch_claim_release; dmark dispatch_call; say "dispatch held unit=$1 reason=dispatch-start-refused"; return 1; }
   dmark dispatch_call
   if [[ "$3" == implement && "$report_only" != true && "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true && "${TICK_STARTED_WIP_COUNT:-}" =~ ^[0-9]+$ ]]; then
     TICK_STARTED_WIP_COUNT=$((TICK_STARTED_WIP_COUNT + 1))
@@ -746,7 +751,7 @@ $(tail -80 "$check_output" 2>/dev/null)"
     else
       footprint="$(unit_field "$1" '.footprint // []')"
     fi
-    footprint_summary="$(jqf -c '{count:length,first_paths:.[0:5]}' <<<"$footprint")" || return 1
+    footprint_summary="$(jqf -c '{count:length,first_paths:.[0:5]}' <<<"$footprint")" || { say "dispatch started but unit=$1 write-start footprint summary is invalid"; return 1; }
     write_start_filter="$(STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)" hist write-start "$footprint_summary")"
     write_start_filter+=" | .history[-1].work_type=$(js "$3") | .history[-1].provider=$(js "$provider") | .history[-1].hard_escalation=$hard_escalation"
     write_start_filter+=" | $(dispatch_attempt_fields "$4" "$6" "$unit_json")"
@@ -795,6 +800,6 @@ $(tail -80 "$check_output" 2>/dev/null)"
   fi
   # The three trailing ledger writes of a started worker (report, write-start, stage) are one rewrite of the whole ledger: same filters, same order.
   ledger_filter="${ledger_filter# | }"
-  set_unit "$1" "${ledger_filter:+$ledger_filter | }.stage=\"$2\"$extra$([[ -z "$merge_rebase_head" ]] || printf ' | .merge_rebase_pending=false')" || return
+  set_unit "$1" "${ledger_filter:+$ledger_filter | }.stage=\"$2\"$extra$([[ -z "$merge_rebase_head" ]] || printf ' | .merge_rebase_pending=false')" || { say "dispatch started but unit=$1 dispatch ledger update failed"; return 1; }
   [[ -z "$merge_rebase_head" ]] || say "merge rebase started PR#$(jqf -r '.pr // empty' <<<"$unit_json") head=$merge_rebase_head attempt=$(unit_field "$1" '[(.history // [])[] | select(.merge_rebase_head != null)] | length')"
 }
