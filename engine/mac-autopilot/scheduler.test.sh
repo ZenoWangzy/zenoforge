@@ -2251,7 +2251,7 @@ command jq -n --arg sha "$late_green_sha" \
   > "$TF/main-suites.json"
 printf '%s %s\n%s %s\n' "$late_red_sha" "$late_green_sha" "$late_green_sha" "$late_green_sha" > "$TF/ancestry.tsv"
 printf '%s\n' '{"databaseId":701,"attempt":1,"status":"completed","conclusion":"failure","createdAt":"2026-11-02T12:20:00Z"}' > "$TF/run.json"
-command jq -n '{701:[
+command jq -n '{"701":[
   {name:"Touched packages PR gate",status:"completed",conclusion:"failure",steps:[{name:"Run touched package tests",status:"completed",conclusion:"failure"}]},
   {name:"Repo-path regression PR gate",status:"completed",conclusion:"failure",steps:[{name:"Run repo-path regression tests",status:"completed",conclusion:"failure"}]}]}' \
   > "$TF/ci-admission-jobs.json"
