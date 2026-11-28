@@ -44,6 +44,9 @@ ci_defer_classified_test() {
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fixture="$test_env_root/gates"
 sup="$fixture/supervisor"
+mkdir -p "$fixture/bin"
+ln -sf "$script_dir/test-gh-shim.sh" "$fixture/bin/gh"
+export PATH="$fixture/bin:$PATH"
 mkdir -p "$sup/autopi/alerts" "$fixture/repo"
 if ! git -C "$fixture/repo" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git -C "$fixture/repo" init -q -b main
