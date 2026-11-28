@@ -611,6 +611,34 @@ ci_set 'suites (3)' COMPLETED FAILURE
 rm -f "$receipt_dir/$rsha"
 expect_receipt_refusal 'failed CI suite' "PR CI has not completed all required test checks for $rsha"
 PR_CI_ROLLUP="$(ci_rollup)"
+ci_set 'suites (3)' COMPLETED FAILURE
+PR_CHECKS='[{"name":"suites (3)","bucket":"fail"}]'
+: > "$fixture/gh-calls"
+check_output="$(ZF_MERGE_OVERRIDE='suites (3)' merge_pr_checks_and_merge 17 2>&1)" \
+  || fail "a failed suite named in ZF_MERGE_OVERRIDE was refused by the receipt: $check_output"
+[[ "$check_output" == *'explicit ZF_MERGE_OVERRIDE allows failed checks: suites (3)'* && "$check_output" == *"receipt: ci-green 9 checks at ${rsha:0:12}"* ]] \
+  || fail "an overridden failed suite did not leave a receipt of the other nine checks: $check_output"
+grep -Fxq "merge:pr merge 17 --squash --delete-branch --match-head-commit $rsha" "$fixture/gh-calls" \
+  || fail "a failed suite named in ZF_MERGE_OVERRIDE did not squash merge: $(cat "$fixture/gh-calls")"
+ci_set 'suites (5)' COMPLETED FAILURE
+: > "$fixture/gh-calls"
+if check_output="$(ZF_MERGE_OVERRIDE='suites (3)' merge_pr_checks_and_merge 17 2>&1)"; then
+  fail 'an override for one failed suite let another failed suite through the receipt'
+fi
+[[ "$check_output" == *"refusing to merge PR #17: PR CI has not completed all required test checks for $rsha"* ]] \
+  || fail "another failed suite did not refuse at the receipt: $check_output"
+! grep -q '^merge:' "$fixture/gh-calls" || fail 'another failed suite reached merge'
+PR_CI_ROLLUP="$(ci_rollup | jq -c 'map(select(.name != "suites (5)"))')"
+ci_set 'suites (3)' COMPLETED FAILURE
+: > "$fixture/gh-calls"
+if check_output="$(ZF_MERGE_OVERRIDE='suites (3)' merge_pr_checks_and_merge 17 2>&1)"; then
+  fail 'an override for one failed suite let a missing suite through the receipt'
+fi
+[[ "$check_output" == *"refusing to merge PR #17: PR CI has not completed all required test checks for $rsha"* ]] \
+  || fail "a missing suite did not refuse at the receipt: $check_output"
+! grep -q '^merge:' "$fixture/gh-calls" || fail 'a missing suite reached merge'
+PR_CHECKS='[]'
+PR_CI_ROLLUP="$(ci_rollup)"
 ci_set 'suites (3)' IN_PROGRESS ''
 expect_receipt_refusal 'pending CI suite' "PR CI has not completed all required test checks for $rsha"
 PR_CI_HEAD=ffffffffffffffffffffffffffffffffffffffff

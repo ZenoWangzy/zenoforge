@@ -72,11 +72,12 @@ merge_pr_prior_art_ok() {
 }
 
 merge_pr_ci_green_check_count() {
-  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" view count
+  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view count
   view="$(if [[ "$with_url" == true ]]; then merge_pr_rollup_rest "$pr"; else gh pr view "$pr" --json headRefOid,statusCheckRollup 2>/dev/null || merge_pr_rollup_rest "$pr" 2>/dev/null; fi)" || return 1
   # headRefOid anchors the rollup to this commit; GitHub CheckRuns have no per-check SHA.
-  count="$(jq -er --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --argjson shards "$MERGE_PR_ENGINE_SHARDS" '
+  count="$(jq -er --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --argjson shards "$MERGE_PR_ENGINE_SHARDS" --argjson excluded "$excluded" '
     def check_run_time: .startedAt // .completedAt;
+    def unlisted: . as $check | any($excluded[]; . == $check) | not;
     def completed_success:
       if .__typename == "CheckRun" then
         .status == "COMPLETED"
@@ -98,18 +99,19 @@ merge_pr_ci_green_check_count() {
       | map(max_by(check_run_time))) as $newest_check_runs
     | ([$checks[] | select(.__typename != "CheckRun" or check_run_time == null)]) as $single_checks
     | ($newest_check_runs + $single_checks) as $current_checks
-    | select(all($current_checks[]; completed_success))
-    | (["cli"] + [range(0;$shards) | "suites (\(.))"]) as $required
-    | select(all($required[]; . as $need | any($current_checks[]; required_check($need))))
-    | if $details == "true" then [$checks | length, ([$current_checks[] | select(.workflowName == "engine-tests" and .name == "suites (0)") | (.htmlUrl // .workflowUrl // empty) | select(type == "string" and length > 0)] | first // "")] | @tsv else $checks | length end
+    | ($current_checks | map(select((.name // .context) | unlisted))) as $counted_checks
+    | select(all($counted_checks[]; completed_success))
+    | (["cli"] + [range(0;$shards) | "suites (\(.))"] | map(select(unlisted))) as $required
+    | select(all($required[]; . as $need | any($counted_checks[]; required_check($need))))
+    | if $details == "true" then [$counted_checks | length, ([$counted_checks[] | select(.workflowName == "engine-tests" and .name == "suites (0)") | (.htmlUrl // .workflowUrl // empty) | select(type == "string" and length > 0)] | first // "")] | @tsv else $counted_checks | length end
   ' <<<"$view" 2>/dev/null)" || return 1
   printf '%s\n' "$count"
 }
 
 merge_pr_external_ci_green_check_count() {
-  local pr="$1" head_sha="$2" view count
+  local pr="$1" head_sha="$2" excluded="${3:-[]}" view count
   view="$(gh pr view "$pr" --json headRefOid,statusCheckRollup 2>/dev/null || merge_pr_rollup_rest "$pr" 2>/dev/null)" || return 1
-  count="$(jq -er --arg sha "$head_sha" '
+  count="$(jq -er --arg sha "$head_sha" --argjson excluded "$excluded" '
     def check_run_time: .startedAt // .completedAt;
     def completed_success:
       if .__typename == "CheckRun" then
@@ -117,6 +119,7 @@ merge_pr_external_ci_green_check_count() {
         and (.conclusion == "SUCCESS" or .conclusion == "SKIPPED" or .conclusion == "NEUTRAL")
       elif .__typename == "StatusContext" then .state == "SUCCESS"
       else false end;
+    def unlisted: . as $check | any($excluded[]; . == $check) | not;
     . as $view
     | ($view.statusCheckRollup // null) as $checks
     | select($view.headRefOid == $sha)
@@ -126,15 +129,16 @@ merge_pr_external_ci_green_check_count() {
       | map(max_by(check_run_time))) as $newest_check_runs
     | ([$checks[] | select(.__typename != "CheckRun" or check_run_time == null)]) as $single_checks
     | ($newest_check_runs + $single_checks) as $current_checks
-    | select(all($current_checks[]; completed_success))
-    | select(any($current_checks[]; .__typename == "CheckRun" and (.workflowName | type == "string" and length > 0)))
-    | $current_checks | length
+    | ($current_checks | map(select((.name // .context) | unlisted))) as $counted_checks
+    | select(all($counted_checks[]; completed_success))
+    | select(any($counted_checks[]; .__typename == "CheckRun" and (.workflowName | type == "string" and length > 0)))
+    | $counted_checks | length
   ' <<<"$view" 2>/dev/null)" || return 1
   printf '%s\n' "$count"
 }
 
 merge_pr_test_receipt_ok() {
-  local pr="$1" zenoforge="${2:-false}" head_sha="${3:-}" view count
+  local pr="$1" zenoforge="${2:-false}" head_sha="${3:-}" excluded="${4:-[]}" view count
   if ! view="$(merge_pr_view "$pr" body,files,commits 2>/dev/null)" \
     || ! jq -e '.files | type == "array" and length > 0' <<<"$view" >/dev/null 2>&1; then
     merge_pr_refuse "$pr" 'could not read the PR file list for the CI receipt'
@@ -150,9 +154,9 @@ merge_pr_test_receipt_ok() {
     }
   fi
   if [[ "$zenoforge" == true ]]; then
-    count="$(merge_pr_ci_green_check_count "$pr" "$head_sha")" || count=''
+    count="$(merge_pr_ci_green_check_count "$pr" "$head_sha" false false "$excluded")" || count=''
   else
-    count="$(merge_pr_external_ci_green_check_count "$pr" "$head_sha")" || count=''
+    count="$(merge_pr_external_ci_green_check_count "$pr" "$head_sha" "$excluded")" || count=''
   fi
   if [[ -n "$count" ]]; then
     printf 'merge-pr: receipt: ci-green %s checks at %.12s\n' "$count" "$head_sha" >&2
@@ -573,12 +577,14 @@ merge_pr_checks_and_merge() {
     merge_pr_refuse "$pr" "failed checks: $failed_csv" "read each failing check (gh pr checks $pr), fix the cause, push, then wait for PR CI on the new head; exception only: checks without a matching ZF_MERGE_OVERRIDE: $blocked_csv"
     return 1
   fi
+  local receipt_excluded='[]'
   if ((${#overridden_names[@]})); then
     local overridden_csv
     overridden_csv="$(merge_pr_join_checks "${overridden_names[@]}")"
-    printf 'merge-pr: explicit ZF_MERGE_OVERRIDE allows failed checks: %s\n' "$overridden_csv" >&2
+    printf 'merge-pr: explicit ZF_MERGE_OVERRIDE allows failed checks: %s; the PR CI receipt leaves them out\n' "$overridden_csv" >&2
+    receipt_excluded="$(jq -cn '$ARGS.positional' --args "${overridden_names[@]}")"
   fi
-  merge_pr_test_receipt_ok "$pr" "$zenoforge" "$gate_sha" || return 1
+  merge_pr_test_receipt_ok "$pr" "$zenoforge" "$gate_sha" "$receipt_excluded" || return 1
   merge_pr_size_ok "$pr" || return 1
   [[ "$zenoforge" == true ]] || merge_pr_gate_ci_ok "$pr" "$checks_json" || return 1
   [[ "$zenoforge" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
