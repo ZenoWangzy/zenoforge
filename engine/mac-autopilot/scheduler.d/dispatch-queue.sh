@@ -282,6 +282,9 @@ dispatch_pending_pass() {
     fi
     # Every start ends at room_for's capacity check. The first pass of a full tick still walks all, for parks and holds.
     if [[ "$local_refill" == true ]] && dispatch_walk_full; then
+      if [[ "$stage" == implement-pending ]] && park_if_body_blocked "$u"; then
+        dispatch_skip body-blocked; dispatch_why_reason "$id" body-blocked; continue
+      fi
       say "dispatch walk stopped at capacity $(live_workers)/$MAX: units from $id wait for a free slot"
       break
     fi
