@@ -119,6 +119,7 @@ ticket_budget_reason() { :; }
 loop_rounds() { printf '0\n'; }
 dispatch_why() { :; }
 pick() { PICK_MODEL=fixture; PICK_EFFORT=high; PICK_PROVIDER=codex; PICK_HARD=false; PICK_REASON=configured; PICK_ROUTE_PROVIDER=codex; }
+pick_configured_model() { pick "$@"; }
 room_for() { return 0; }
 footprint_room() { return 0; }
 repair_cap_admission() { :; }
@@ -173,7 +174,7 @@ dispatch_pending false >/dev/null
 [[ "$captured_type" == repair ]] && worker_prompt_is_ci_only "$captured_prompt" \
   || { echo 'not ok - pr repair prompt does not enforce static checks and PR CI receipts' >&2; exit 1; }
 git -C "$ROOT" branch -f agent/issue-prompt-pr-rebase HEAD
-jq -n '{units:[{id:"issue-prompt-pr-rebase",issue:910,task:"pr rebase repair",branch:"agent/issue-prompt-pr-rebase",stage:"repair-pending",lane:"pr",merge_rebase_pending:true,title:"prompt fixture",history:[]}]}' > "$UNITS"
+jq -n --arg head "$(git -C "$ROOT" rev-parse --verify HEAD)" '{units:[{id:"issue-prompt-pr-rebase",issue:910,pr:910,task:"pr rebase repair",branch:"agent/issue-prompt-pr-rebase",stage:"repair-pending",lane:"pr",title:"prompt fixture",history:[{stage:"merge-conflict"}],repair_hint:"Rebase this PR branch onto origin/main, resolve conflicts preserving both sides.",merge_rebase_pending:true,merge_rebase_head:$head}]}' > "$UNITS"
 dispatch_pending false >/dev/null
 [[ "$captured_type" == repair && "$captured_prompt" == *'不运行任何测试文件或套件'* \
   && "$captured_prompt" == *'PR CI runs the tests and provides the receipt.'* \

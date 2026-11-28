@@ -22,7 +22,7 @@ ci_external_rollup() {
 }
 ci_rest_external_green() {
   PR_REST_RUNS='{"check_runs":[{"name":"unit tests","check_suite":{"id":41},"status":"completed","conclusion":"success","started_at":"2026-11-12T10:00:00Z"},{"name":"build","check_suite":{"id":41},"status":"completed","conclusion":"success","started_at":"2026-11-12T10:00:00Z"}]}'
-  PR_REST_ACTIONS='{"workflow_runs":[{"check_suite_id":41,"name":"checks"}]}'
+  PR_REST_ACTIONS='{"workflow_runs":[{"id":41,"check_suite_id":41,"name":"checks","status":"completed"}]}'
 }
 merge_pr_export_suites() { # the PR head's suites come from $fixture/head, not a fetch
   local path
@@ -347,7 +347,7 @@ check_output="$(ZF_MERGE_OVERRIDE=cla merge_pr_checks_and_merge 17 2>&1)" \
   || fail "named failed-check override did not allow the merge: $check_output"
 [[ "$check_output" == *'explicit ZF_MERGE_OVERRIDE allows failed checks: cla'* ]] \
   || fail "merge did not print the failed check covered by its override: $check_output"
-[[ "$(cat "$fixture/gh-calls")" == $'view:pr view 17 --json headRefOid\nchecks:pr checks 17 --json bucket,name\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nmerge:pr merge 17 --squash --delete-branch --match-head-commit '"$PR_HEAD"$'\nview:pr view 17 --json headRefOid' ]] \
+[[ "$(cat "$fixture/gh-calls")" == $'view:pr view 17 --json headRefOid\nchecks:pr checks 17 --json bucket,name\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json headRefOid,statusCheckRollup\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nmerge:pr merge 17 --squash --delete-branch --match-head-commit '"$PR_HEAD"$'\nview:pr view 17 --json headRefOid' ]] \
   || fail "pending check or named override did not reach squash merge: $(cat "$fixture/gh-calls")"
 
 PR_CHECKS=gh-error
@@ -543,6 +543,7 @@ ZF_MERGE_OVERRIDE=override-merge merge_pr_checks_and_merge 17 >"$fixture/check-o
   || fail "Zenoforge PR CI was not used as the receipt: $(cat "$fixture/check-output")"
 grep -q '^merge:' "$fixture/gh-calls" || fail 'Zenoforge PR with scheduler files did not merge'
 PR_REPO_NAME=example-maintainer/example-repo
+PR_CI_ROLLUP="$(ci_external_rollup)"
 : > "$fixture/local-test-calls"
 : > "$fixture/gh-calls"
 if merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then
@@ -796,8 +797,8 @@ for path in .github/workflows/engine-tests.yml tools/run-engine-tests.sh .zenofo
   PR_FILES="$(jq -cn --arg path "$path" '["engine/mac-autopilot/scheduler.d/models.sh",$path]')"
   PR_CI_ROLLUP="$(ci_rollup)"
   : > "$fixture/prelude-calls"
-  merge_pr_scheduler_prelude_ok 17 || fail "CI suite-selection file $path stopped the local prelude"
-  [[ -s "$fixture/prelude-calls" ]] || fail "CI suite-selection file $path incorrectly skipped the prelude"
+  merge_pr_scheduler_prelude_ok 17 || fail "green CI did not skip the prelude for a PR touching $path"
+  [[ ! -s "$fixture/prelude-calls" ]] || fail "CI suite-selection file $path ran the prelude despite green CI"
 done
 
 # A real prelude timeout reports its exit code and the 900-second bound.
@@ -992,7 +993,8 @@ PR_FILE_STATUSES='[]'
 
 # GraphQL refuses `gh pr checks` under a shared-account rate limit: the checks come from REST check runs and statuses for the head.
 PR_GRAPHQL_DOWN=1
-PR_REST_RUNS='{"check_runs":[{"name":"unit","status":"completed","conclusion":"success","started_at":"2026-11-12T10:00:00Z"}]}'
+PR_REST_RUNS='{"check_runs":[{"name":"unit","check_suite":{"id":11},"status":"completed","conclusion":"success","started_at":"2026-11-12T10:00:00Z"}]}'
+PR_REST_ACTIONS='{"workflow_runs":[{"check_suite_id":11,"name":"checks","id":5,"status":"completed"}]}'
 PR_REST_STATUS='{"statuses":[{"context":"cla","state":"success"}]}'
 export ZF_MERGE_OVERRIDE=override-merge
 : > "$fixture/gh-calls"

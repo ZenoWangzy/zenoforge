@@ -548,15 +548,6 @@ merge_pr_checks_and_merge() {
     merge_pr_prior_art_ok "$pr" || return 1
   fi
   merge_pr_bootstrap_ok "$pr" || return 1
-  merge_pr_test_receipt_ok "$pr" "$zenoforge" "$gate_sha" || return 1
-  merge_pr_size_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_gate_ci_ok "$pr" "$checks_json" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_static_scans_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_review_family_ok "$pr" || return 1
-  merge_pr_override_ok "$pr" "$gate_sha" || return 1
-  merge_pr_suite_delete_ok "$pr" "$gate_sha" || return 1
-  merge_pr_revert_ok "$pr" "$gate_sha" || return 1
 
   while IFS= read -r check_name; do
     [[ -n "$check_name" ]] || continue
@@ -587,6 +578,15 @@ merge_pr_checks_and_merge() {
     overridden_csv="$(merge_pr_join_checks "${overridden_names[@]}")"
     printf 'merge-pr: explicit ZF_MERGE_OVERRIDE allows failed checks: %s\n' "$overridden_csv" >&2
   fi
+  merge_pr_test_receipt_ok "$pr" "$zenoforge" "$gate_sha" || return 1
+  merge_pr_size_ok "$pr" || return 1
+  [[ "$zenoforge" == true ]] || merge_pr_gate_ci_ok "$pr" "$checks_json" || return 1
+  [[ "$zenoforge" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
+  [[ "$zenoforge" == true ]] || merge_pr_static_scans_ok "$pr" || return 1
+  [[ "$zenoforge" == true ]] || merge_pr_review_family_ok "$pr" || return 1
+  merge_pr_override_ok "$pr" "$gate_sha" || return 1
+  merge_pr_suite_delete_ok "$pr" "$gate_sha" || return 1
+  merge_pr_revert_ok "$pr" "$gate_sha" || return 1
 
   merge_pr_retarget_children "$pr" || return 1
   merge_pr_squash "$pr" "$gate_sha" || return
