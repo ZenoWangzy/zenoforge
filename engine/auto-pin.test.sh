@@ -692,4 +692,74 @@ grep -q PINNED "$tmp/tool-fetch-fail.out" || fail 'a failed tool-clone fetch fai
 grep -Fq 'tool-clone: fetch failed' "$tmp/tool-fetch-fail.out" || fail 'a failed tool-clone fetch did not log'
 g -C "$tool" remote set-url origin "$tmp/origin.git"
 
+cat > "$tmp/clone/tools/pin-vecta.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "$1" >> "$PIN_CALLS"
+case "${PIN_STUB_MODE:-}" in
+  already)
+    echo "pin-vecta: .zenoforge/build.json already pins $1" >&2
+    exit 1
+    ;;
+  mismatch)
+    echo "pin-vecta: .zenoforge/build.json already pins $PIN_ALREADY_SHA" >&2
+    exit 1
+    ;;
+  retry)
+    if [[ ! -e $PIN_ATTEMPT_MARKER ]]; then
+      : > "$PIN_ATTEMPT_MARKER"
+      echo 'first attempt: GraphQL API rate limit' >&2
+      exit 1
+    fi
+    echo 'second attempt: pin result' >&2
+    exit 0
+    ;;
+esac
+exit 0
+STUB
+
+export PIN_STUB_MODE=already
+: > "$PIN_CALLS"
+c_already=$(commit already-pinned)
+auto_pin_pass > "$tmp/already-pinned.out" & pass=$!
+for _ in {1..200}; do
+  grep -Eq 'PINNED|PIN-FAILED' "$tmp/already-pinned.out" 2>/dev/null && break
+  sleep 0.05
+done
+grep -q "PINNED ${c_already:0:12}" "$tmp/already-pinned.out" || fail 'an already-pinned SHA was not recorded as PINNED'
+! grep -q PIN-FAILED "$tmp/already-pinned.out" || fail 'an already-pinned SHA was recorded as PIN-FAILED'
+wait "$pass" || fail 'the already-pinned pass returned non-zero'
+[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c_already wrapper " ]] || fail 'an already-pinned SHA did not converge the live engine'
+[[ $(last) == "$c_already" ]] || fail 'the already-pinned SHA did not advance auto-pin state'
+
+export PIN_STUB_MODE=mismatch PIN_ALREADY_SHA=$c_already
+: > "$PIN_CALLS"
+c_mismatch=$(commit already-pinned-mismatch)
+auto_pin_pass > "$tmp/mismatch.out" & pass=$!
+for _ in {1..200}; do
+  grep -Eq 'PINNED|PIN-FAILED' "$tmp/mismatch.out" 2>/dev/null && break
+  sleep 0.05
+done
+grep -q "PIN-FAILED ${c_mismatch:0:12}" "$tmp/mismatch.out" || fail 'an already-pinned message for a different SHA was accepted'
+! grep -qx wrapper "$PIN_CALLS" || fail 'a mismatched already-pinned SHA converged the live engine'
+unset PIN_STUB_MODE PIN_ALREADY_SHA
+c_mismatch_next=$(commit after-mismatched-pin)
+wait "$pass" || fail 'the mismatched-pin wait did not end after main advanced'
+echo 0 > "$PIN_RC"
+auto_pin_pass > "$tmp/mismatch-next.out"
+[[ $(last) == "$c_mismatch_next" ]] || fail 'main advance after mismatched pin did not pin'
+
+export PIN_STUB_MODE=retry PIN_ATTEMPT_MARKER=$tmp/pin-attempt-marker
+rm -f "$PIN_ATTEMPT_MARKER"
+: > "$PIN_CALLS"
+c_log_retry=$(commit log-retry)
+auto_pin_pass > "$tmp/log-retry-first.out"
+grep -q RATE-LIMIT-RETRY "$tmp/log-retry-first.out" || fail 'the log retry case did not schedule a retry'
+auto_pin_pass > "$tmp/log-retry-second.out"
+log_retry_file=$logdir/${c_log_retry:0:12}.log
+grep -Fq 'first attempt: GraphQL API rate limit' "$log_retry_file.1" || fail 'the retry did not preserve the first attempt log'
+grep -Fq 'second attempt: pin result' "$log_retry_file" || fail 'the retry did not record its attempt in the current log'
+[[ $(grep -Fc "$c_log_retry" "$PIN_CALLS") == 2 ]] || fail 'the log retry did not retry the same commit'
+[[ $(last) == "$c_log_retry" ]] || fail 'the log retry did not pin its commit'
+unset PIN_STUB_MODE PIN_ATTEMPT_MARKER
+
 echo "auto-pin.test.sh: ok"
