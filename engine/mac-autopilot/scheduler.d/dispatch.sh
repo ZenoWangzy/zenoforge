@@ -296,6 +296,7 @@ dispatch_start() {
   # no wrapper, and a read-only node or bash call passes through. Direct-main keeps its harder test blocker first.
   install_guard_path="${ZF_ENGINE_DIR:-$ROOT/engine}/bin/install-guard"
   worker_env=(env "PATH=$install_guard_path:$PATH")
+  if [[ "$type" == implement || "$type" == repair ]]; then worker_env+=(ZF_TESTS_CI_ONLY=1); fi
   if [[ "$(unit_field "$unit" '.lane // empty')" == direct-main ]]; then
     rm -f -- "$SUP/$log.guard-refusals"
     worker_env=(env ZF_NON_PRODUCT_UNIT=1 "ZF_PIPELINE_UNIT=$unit" \
