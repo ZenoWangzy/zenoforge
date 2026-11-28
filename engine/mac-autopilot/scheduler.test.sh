@@ -631,9 +631,12 @@ grep -A3 "^OPT_PREMISE_RULE=" "$script_dir/scheduler.sh" | grep -q "测量窗口
 export TZ=UTC SESSION_TZ=UTC
 TODAY="$(date -u +%Y-%m-%d)"
 session_day="${TODAY//-//}"
+tick_gh_unstubbed() { printf 'fixture reached real gh: %s\n' "$*" >> "$TF/unstubbed-gh"; }
+tick_gh_empty_api_re='^(repos/[^/]+/[^/]+($|/(actions/|branches/|compare/|commits/|deployments|git/|issues([/?]|$)|labels($|\?)|pulls([/?]|$)|statuses/))|user$)'
+export tick_gh_empty_api_re
 tick_gh() {
   printf 'gh %s\n' "$*" >> "$TF/calls"
-  if [[ "${SCHED_TEST_UNSTUBBED_GH_CALL:-}" == "${1:-} ${2:-}" ]]; then return 127; fi
+  if [[ "${SCHED_TEST_UNSTUBBED_GH_CALL:-}" == "${1:-} ${2:-}" ]]; then tick_gh_unstubbed "$@"; return 127; fi
   if [[ "${1:-}" == api && ( "${2:-}" == 'repos/{owner}/{repo}/pulls/'* || "${2:-}" == 'repos/example-maintainer/example-repo/pulls/'* ) ]]; then
     local pr_number="${2##*/pulls/}"
     [[ "$pr_number" =~ ^[1-9][0-9]*$ ]] && { tick_gh_pr_rest_payload "$pr_number"; return $?; }
@@ -977,7 +980,11 @@ tick_gh() {
       elif [[ "$*" == *'/comments'* ]]; then echo '[]'
       elif [[ "$*" == *'/pulls/'*'/reviews?per_page=100'* || "$*" == *'/pulls/'*'/reviews' ]]; then echo '[]'
       elif [[ "$*" =~ ' repos/{owner}/{repo}/issues/'[0-9]+$ ]]; then echo '{"author_association":"OWNER","user":{"login":"fixture"}}' # the intake author gate (#114); its own test is intake-author.test.sh
-      else return 127; fi ;;
+      elif [[ "${2:-}" =~ $tick_gh_empty_api_re ]]; then echo '{}'
+      else
+        [[ "${2:-}" == -* ]] || tick_gh_unstubbed "$@"
+        return 127
+      fi ;;
     *) return 127 ;;
   esac
 }
@@ -1249,7 +1256,7 @@ SH
   fi
   ln -sf "$TF/repo/engine/mac-autopilot/test-gh-shim.sh" "$TF/tick-bin/gh"
   export PATH="$TF/tick-bin:$repo_root/engine/gh-shim:$TF/bin:$PATH" AUTOPI_VIEWS_INLINE=true
-  export -f git jq node ps test_issue_rest_payload tick_gh tick_gh_pr_rest_payload tick_git tick_intake_gh tick_jq
+  export -f git jq node ps test_issue_rest_payload tick_gh tick_gh_unstubbed tick_gh_pr_rest_payload tick_git tick_intake_gh tick_jq
   # 额外参数原样传给 scheduler.sh（如 --refill）；不带参数就是一整拍慢 tick。
   local rc=0
   # Fixture ticks assert step effects before exit; keep the production step lock but run them inline here.
@@ -1258,15 +1265,12 @@ SH
   else
     AUTOPI_TEST_INLINE_TICK_STEPS=true bash "$TF/repo/engine/mac-autopilot/scheduler.sh" "$@" > "$TF/tick.out" 2>&1 || rc=$?
   fi
-  if (( rc != 0 && rc != 75 )); then
+  if (( rc != 0 && rc != 75 )) || grep -Fq 'fixture reached real gh:' "$TF/tick.out" || [[ -s "$TF/unstubbed-gh" ]]; then
     cat "$TF/tick.out" >&2
+    [[ ! -s "$TF/unstubbed-gh" ]] || cat "$TF/unstubbed-gh" >&2
     if [[ -s "$TF/refill.trace" ]]; then
       awk '/[[:space:]]gh / { command=$0; sub(/^.*[[:space:]]gh /,"gh ",command); split(command, words, /[[:space:]]+/); if (words[1] == "gh") print words[1], words[2], words[3] }' "$TF/refill.trace" | tail -n 30 >&2
     fi
-    return 1
-  fi
-  if grep -Fq 'fixture reached real gh:' "$TF/tick.out"; then
-    cat "$TF/tick.out" >&2
     return 1
   fi
   [[ ! -e "$TF/unexpected-host" ]] || { cat "$TF/unexpected-host" >&2; return 1; }
@@ -1331,24 +1335,6 @@ SH
     || { echo 'not ok - scheduler.test.sh: gh call counter changed for a timeout' >&2; exit 1; }
 )
 sched_run_case gh_timeout
-
-sched_case_unstubbed_gh() (
-  new_tick_fixture unstubbed-gh
-  command jq '.max_workers=1 | .implement_cap=1' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
-  mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
-  command jq -n '{units:[{id:"issue-8803",issue:8803,lane:"direct-main",branch:"agent/issue-8803",task:"unstubbed gh fixture",stage:"implement-pending",history:[]}]}' \
-    > "$TF/supervisor/autopi/units.json"
-  mkdir -p "$TF/agent-home/state"
-  printf '%s\n' '{"state":"ready-for-agent","hold":null}' > "$TF/agent-home/state/8803.json"
-  export SCHED_TEST_UNSTUBBED_GH_CALL='api search/issues'
-  local output rc
-  if output="$(tick --refill 2>&1)"; then rc=0; else rc=$?; fi
-  [[ "$rc" != 0 && "$output" == *'fixture reached real gh: api search/issues '* ]] || {
-    printf 'scheduler.test.sh: unstubbed gh tick returned rc=%s output=%s\n' "$rc" "$output" >&2
-    exit 1
-  }
-)
-sched_run_case unstubbed_gh
 
 sched_case_ci_admission_priority() {
 new_tick_fixture ci-admission-priority
@@ -2265,6 +2251,10 @@ command jq -n --arg sha "$late_green_sha" \
   > "$TF/main-suites.json"
 printf '%s %s\n%s %s\n' "$late_red_sha" "$late_green_sha" "$late_green_sha" "$late_green_sha" > "$TF/ancestry.tsv"
 printf '%s\n' '{"databaseId":701,"attempt":1,"status":"completed","conclusion":"failure","createdAt":"2026-11-02T12:20:00Z"}' > "$TF/run.json"
+command jq -n '{701:[
+  {name:"Touched packages PR gate",status:"completed",conclusion:"failure",steps:[{name:"Run touched package tests",status:"completed",conclusion:"failure"}]},
+  {name:"Repo-path regression PR gate",status:"completed",conclusion:"failure",steps:[{name:"Run repo-path regression tests",status:"completed",conclusion:"failure"}]}]}' \
+  > "$TF/ci-admission-jobs.json"
 command jq -n --arg id "$late_red_id" --arg red "$late_red_sha" --arg green "$late_green_sha" --arg head "$late_pr_head" --arg checked "$late_checked" \
   '{units:[{id:$id,main_red:true,ci_sha:$red,resolved_main_sha:$green,resolved_main_at:"2026-11-02T12:00:00Z",lane:"direct-main",stage:"closed",history:[]},
     {id:"pr-late-red",pr:77,branch:"agent/issue-77",lane:"pr",lane_policy:"unknown",stage:"ready-to-merge",approved_sha:$head,ci_rerun_sha:$head,ci_test_checked:$checked,stale_base_hop_used:true,ready_since:1,history:[]}]}' \
@@ -7130,6 +7120,24 @@ sched_case_guarded_recut_roundtrip() {
     || { echo 'not ok - one handed-back episode was counted twice' >&2; exit 1; }
 }
 sched_run_case guarded_recut_roundtrip
+
+sched_case_unstubbed_gh() (
+  new_tick_fixture unstubbed-gh
+  command jq '.max_workers=1 | .implement_cap=1' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
+  mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
+  command jq -n '{units:[{id:"issue-8803",issue:8803,lane:"direct-main",branch:"agent/issue-8803",task:"unstubbed gh fixture",stage:"implement-pending",history:[]}]}' \
+    > "$TF/supervisor/autopi/units.json"
+  mkdir -p "$TF/agent-home/state"
+  printf '%s\n' '{"state":"ready-for-agent","hold":null}' > "$TF/agent-home/state/8803.json"
+  export SCHED_TEST_UNSTUBBED_GH_CALL='api search/issues'
+  local output rc
+  if output="$(tick --refill 2>&1)"; then rc=0; else rc=$?; fi
+  [[ "$rc" != 0 && "$output" == *'fixture reached real gh: api search/issues '* ]] || {
+    printf 'scheduler.test.sh: unstubbed gh tick returned rc=%s output=%s\n' "$rc" "$output" >&2
+    exit 1
+  }
+)
+sched_run_case unstubbed_gh
 
 # tools/merge-pr.sh runs only the shared prelude.
 [ "${SCHED_TEST_CASE:-}" != prelude ] || exit 0

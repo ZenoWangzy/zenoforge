@@ -206,6 +206,7 @@ gh() {
       for arg in "$@"; do [[ "$jobs_prev" == --jq ]] && jobs_jq="$arg"; jobs_prev="$arg"; done
       jq -c --arg id "$jobs_id" '.[$id] // {jobs:[]}' <<<"$GH_RUN_JOBS" | jq -r "${jobs_jq:-.}" ;;
     "run view") printf '%s\n' "$*" >> "$fixture/run-view.calls"; echo "$GH_LOG" ;;
+    "api search/issues") printf '%s\n' '{"items":[]}' ;;
     *) command gh "$@" ;;
   esac
 }
