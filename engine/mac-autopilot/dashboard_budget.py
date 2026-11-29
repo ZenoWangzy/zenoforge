@@ -17,11 +17,17 @@ def install(state):
             seconds = DEFAULT_BUDGET_SECONDS
     except ValueError:
         seconds = DEFAULT_BUDGET_SECONDS
+    try:
+        deadline = float(os.environ["AUTOPI_DASHBOARD_DEADLINE_MONOTONIC"])
+        seconds = min(seconds, max(0.001, deadline - time.monotonic()))
+    except (KeyError, ValueError):
+        pass
 
     def expired(_signum, _frame):
         signal.setitimer(signal.ITIMER_REAL, 0)
         try:
             write_partial(state)
+            print("dashboard partial write complete", flush=True)
         except (OSError, ValueError, TypeError) as error:
             print(f"dashboard partial write failed: {error}", file=sys.stderr)
         raise SystemExit(124)

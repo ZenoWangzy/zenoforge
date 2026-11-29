@@ -8,6 +8,7 @@ Add new rows as individual [practice fragments](practices.d/). Run `node tools/r
 
 | Practice | Enforcement | Source |
 |---|---|---|
+| Dashboard and full views budget scheduler startup and publish a partial snapshot before a stalled run is terminated. | test: `engine/mac-autopilot/dashboard-views.test.sh` | [ADR-0045](../adr/0045-dashboard-view-deadline.md) |
 | A configured release station selects the newest main commit newer than the live deployment with a successful exact-SHA Postsubmit verdict, waits for active releases, and records each dispatch before invoking the workflow. | test: `engine/release-station.test.sh` | [register row](../enforced-rules.md#rule-n1972-release-station); [ADR-0035](../adr/0035-release-station-follows-green-main.md) |
 | Focused selection runs registered repository-wide audits when a changed path matches their Git pathspec | test: `engine/focused-test-paths.test.mjs` | [PR #1963](https://github.com/ZenoWangzy/zenoforge/pull/1963); [register row](../enforced-rules.md#rule-n1948-repo-wide-audits) |
 | Engine-tests push runs share a concurrency group per workflow, event and ref without cancelling running work; pull-request runs use their PR number and cancel in-progress runs. | test: `engine/pr-ci-gate-paths.test.sh`; gate: `.github/workflows/engine-tests.yml` | [register row](../enforced-rules.md#rule-n1952-engine-tests-concurrency); [ADR-0023](../adr/0023-main-push-concurrency.md) |

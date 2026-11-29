@@ -1205,6 +1205,7 @@ grep -qx -- '--refill' "$rg/calls" && grep -qx 'during-slow-tick' "$rg/during" \
 # 看板数据独立于 tick：refill_window 的 5 秒轮询按 AUTOPI_DASHBOARD_SECONDS 起分离的 --views dashboard，
 # 不等它跑完（脚本卡住时窗口照常返回），cadence 之前不起。
 dv="$fixture/dash-views"; mkdir -p "$dv/live" "$dv/state"
+cp "$(dirname "$0")/dashboard_views.py" "$(dirname "$0")/dashboard_budget.py" "$dv/live/"
 cat > "$dv/live/scheduler.sh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$DV_CALLS"

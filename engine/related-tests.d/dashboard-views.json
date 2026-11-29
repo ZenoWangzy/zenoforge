@@ -1,0 +1,7 @@
+{
+  "engine/related-tests.d/dashboard-views.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/mac-autopilot/dashboard_budget.py": ["engine/mac-autopilot/dashboard-views.test.sh"],
+  "engine/mac-autopilot/dashboard_views.py": ["engine/mac-autopilot/dashboard-views.test.sh"],
+  "engine/mac-autopilot/loop.sh": ["engine/mac-autopilot/dashboard-views.test.sh"],
+  "engine/mac-autopilot/scheduler.d/locks-views.sh": ["engine/mac-autopilot/dashboard-views.test.sh"]
+}

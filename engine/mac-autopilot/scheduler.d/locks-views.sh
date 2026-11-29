@@ -248,7 +248,7 @@ views_entry() { # scheduler.sh --views <mode>：分离进程入口，自己持�
 }
 launch_views() { # mode；AUTOPI_VIEWS_INLINE=true 时就地跑完（测试与排障）
   if [[ "${AUTOPI_VIEWS_INLINE:-false}" == true ]]; then run_views "$1"; return 0; fi
-  setsid timeout -k 30 900 bash "$HERE/scheduler.sh" --views "$1" >> "$A/views.log" 2>&1 < /dev/null &
+  setsid python3 "$HERE/dashboard_views.py" "$1" >> "$A/views.log" 2>&1 < /dev/null &
 }
 
 state_schema_ok() {

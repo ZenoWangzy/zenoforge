@@ -47,12 +47,13 @@ run_refill() {
 # Dashboard data on its own cadence, not the tick's: a full tick takes 730-920s and gen_dashboard runs only at its end, so the page
 # aged past bell.sh's 900s stale line. A detached `--views dashboard` owns VIEWS_LOCK (overlaps skip themselves), so this never blocks the poll.
 launch_dashboard_views() {
-  local every="${AUTOPI_DASHBOARD_SECONDS:-300}"
-  [[ "$every" =~ ^[0-9]+$ ]] && (( every >= 30 )) || every=300
+  local every="${AUTOPI_DASHBOARD_SECONDS:-180}" live
+  [[ "$every" =~ ^[0-9]+$ ]] && (( every >= 30 )) || every=180
   DASH_NEXT="${DASH_NEXT:-$((SECONDS + every))}" # first run one cadence after loop start: the tick-end full run covers the start
   (( SECONDS >= DASH_NEXT )) || return 0
   DASH_NEXT=$((SECONDS + every))
-  setsid timeout -k 30 900 bash "$LIVE/scheduler.sh" --views dashboard >> "$A/views.log" 2>&1 < /dev/null &
+  live="$(cd -- "$LIVE" && pwd -P)" || return 1
+  setsid python3 "$live/dashboard_views.py" dashboard >> "$A/views.log" 2>&1 < /dev/null &
 }
 # ci_admission as its own station (scheduler.sh --ci-admission): a free CI slot must not wait on the 20+ minute tick or the 300 s refill.
 # The scheduler holds its own lock and a pass still running makes a new one exit at once, so this only paces the launches. The
