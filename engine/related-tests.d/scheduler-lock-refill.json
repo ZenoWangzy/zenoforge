@@ -1,0 +1,7 @@
+{
+  "engine/mac-autopilot/scheduler.sh": ["engine/mac-autopilot/refill-lock-wait.test.sh", "engine/mac-autopilot/arbiter-lock-window.test.sh"],
+  "engine/mac-autopilot/scheduler.d/locks-views.sh": ["engine/mac-autopilot/refill-lock-wait.test.sh", "engine/mac-autopilot/arbiter-lock-window.test.sh"],
+  "engine/mac-autopilot/scheduler.d/no-human-wait.sh": ["engine/mac-autopilot/arbiter-lock-window.test.sh", "engine/mac-autopilot/supervisor-arbiter.test.sh"],
+  "engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh": ["engine/mac-autopilot/arbiter-lock-window.test.sh", "engine/mac-autopilot/supervisor-arbiter.test.sh"],
+  "engine/related-tests.d/scheduler-lock-refill.json": ["engine/focused-test-paths.test.mjs"]
+}

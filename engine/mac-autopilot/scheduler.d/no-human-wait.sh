@@ -26,13 +26,27 @@ supervisor_arbiter_owner_ruling_pending() { # unit-json → 0 when an owner ruli
 }
 # Re-read an arbiter candidate after a phase boundary; output id<TAB>current JSON, or nothing if it is no longer eligible.
 supervisor_arbiter_live_candidate() { # stale unit-json → id<TAB>current candidate JSON
-  local candidate_id candidate_unit
+  local candidate_id candidate_unit candidate_current candidate_issue candidate_state="" own_lock=false waiting=false HOLD_WAIT_NOTICE="" HOLD_WAIT_ISSUE=""
   candidate_id="$(jqf -r .id <<<"$1")"
   candidate_unit="$(jqf -c --arg id "$candidate_id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")"
   [[ -n "$candidate_unit" && "$candidate_unit" != null ]] || return 1
   jqf -e '(.stage == "supervisor-review" or .stage == "parked") and (.hold_handoff_waiting // false)==false and (.supervisor_owned // false)==false' <<<"$candidate_unit" >/dev/null || return 1
   supervisor_no_change_waiting "$candidate_unit" && return 1 # row 613: a repeated NO-CHANGE waits for a ruling; no arbiter run, no requeue
-  supervisor_issue_hold_wait "$candidate_id" "$candidate_unit" && return 1 # row 978: alerts once, closes the unit after the wait
+  if ! supervisor_arbiter_owner_ruling_pending "$candidate_unit"; then
+    candidate_issue="$(jqf -r '.issue // empty' <<<"$candidate_unit")"
+    if [[ "$candidate_issue" =~ ^[1-9][0-9]*$ ]]; then
+      candidate_state="$(scheduler_issue_state "$candidate_issue" 2>/dev/null)" || candidate_state=""
+    fi
+  fi
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; own_lock=true; fi
+  candidate_current="$(jqf -c --arg id "$candidate_id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")"
+  if [[ "$candidate_current" == "$candidate_unit" ]]; then
+    supervisor_issue_hold_wait "$candidate_id" "$candidate_unit" "$candidate_state" && waiting=true
+  fi
+  [[ "$own_lock" != true ]] || release_scheduler_lock
+  [[ -z "$HOLD_WAIT_NOTICE" ]] || supervisor_hold_wait_notice "$candidate_id" "$HOLD_WAIT_ISSUE" "$HOLD_WAIT_NOTICE"
+  [[ "$candidate_current" == "$candidate_unit" ]] || { say "arbiter skip unit=$candidate_id: ledger changed during issue read"; return 1; }
+  [[ "$waiting" != true ]] || return 1
   printf '%s\t%s\n' "$candidate_id" "$candidate_unit"
 }
 # Row 978 (2026-11-22: 6977, 7278 and 7381 waited at the arbiter cap until head ruled, 6977 for 3.6 days): their issues sat on a
@@ -41,19 +55,16 @@ supervisor_arbiter_live_candidate() { # stale unit-json → id<TAB>current candi
 # once the unit is capped, gets no run: one alert (supervisor inbox and head-watch) names the hold, and SUPERVISOR_CAP_WAIT_S
 # later with no head ruling the unit closes; the hold stays and reopens the work when it expires or a ruling releases it.
 supervisor_issue_hold_wait() { # id unit-json → 0 while the unit waits on its issue's hold
-  local id="$1" u="$2" issue raw key since now="${NOW_EPOCH:-$(date +%s)}"
+  local id="$1" u="$2" issue raw="${3:-}" key since now="${NOW_EPOCH:-$(date +%s)}"
   supervisor_arbiter_owner_ruling_pending "$u" && return 1
   issue="$(jqf -r '.issue // empty' <<<"$u")"; [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 1
-  raw="$(scheduler_issue_state "$issue" 2>/dev/null)" || return 1
+  [[ -n "$raw" ]] || return 1
   jqf -e --argjson runs "$(supervisor_arbiter_lifetime_runs "$u")" --argjson cap "$SUPERVISOR_ARBITER_UNIT_CAP" \
     '.state == "on-hold" and (.hold.kind == "recut-loop" or $runs >= $cap)' <<<"$raw" >/dev/null || return 1
   key="$(jqf -r '.hold | "holder=\(.holder // "?") kind=\(.kind // "?") expires=\(.expires_at // "?")"' <<<"$raw")"
   if [[ "$(jqf -r '.hold_wait.key // empty' <<<"$u")" != "$key" ]]; then
     set_unit "$id" ".hold_wait={key:$(js "$key"),since:$now}" || return 0
-    say "supervisor hold wait unit=$id issue=#$issue $key: no arbiter run; the unit closes in ${SUPERVISOR_CAP_WAIT_S}s without a head ruling"
-    ( source "$SCHEDULER_AGENT_LIB"; supervisor_inbox_append_once "hold-wait:$id:$key" "hold-wait unit=$id issue=#$issue $key: no arbiter run; the unit closes in 6 h without a head ruling, the hold stays" ) \
-      || say "supervisor hold wait unit=$id: inbox alert not delivered"
-    mkdir -p "$AGENT_HOME/logs" && printf '%s SUPERVISOR-HOLD-WAIT unit=%s issue=#%s %s\n' "$STAMP" "$id" "$issue" "$key" >> "$AGENT_HOME/logs/head-watch.alerts"
+    HOLD_WAIT_NOTICE="$key" HOLD_WAIT_ISSUE="$issue"
     return 0
   fi
   since="$(jqf -r '.hold_wait.since // 0' <<<"$u")"
@@ -61,6 +72,13 @@ supervisor_issue_hold_wait() { # id unit-json → 0 while the unit waits on its 
   cap_set_unit "$id" close "issue #$issue on hold ($key)" "" "$(hist supervisor-close "issue #$issue stayed on hold ($key) for ${SUPERVISOR_CAP_WAIT_S}s with no arbiter run and no head ruling; unit closed, the hold reopens the work") | .stage=\"closed\" | del(.parked_reason, .unpark_condition, .hold_wait)" \
     && say "supervisor hold wait unit=$id: closed; the hold on #$issue stays"
   return 0
+}
+supervisor_hold_wait_notice() {
+  local id="$1" issue="$2" key="$3"
+  say "supervisor hold wait unit=$id issue=#$issue $key: no arbiter run; the unit closes in ${SUPERVISOR_CAP_WAIT_S}s without a head ruling"
+  ( source "$SCHEDULER_AGENT_LIB"; supervisor_inbox_append_once "hold-wait:$id:$key" "hold-wait unit=$id issue=#$issue $key: no arbiter run; the unit closes in 6 h without a head ruling, the hold stays" ) \
+    || say "supervisor hold wait unit=$id: inbox alert not delivered"
+  mkdir -p "$AGENT_HOME/logs" && printf '%s SUPERVISOR-HOLD-WAIT unit=%s issue=#%s %s\n' "$STAMP" "$id" "$issue" "$key" >> "$AGENT_HOME/logs/head-watch.alerts"
 }
 # At the lifetime cap with no ruling, head gets SUPERVISOR_CAP_WAIT_S from the last run; then one default decision (the recut route once), and a second cap closes durably.
 SUPERVISOR_CAP_WAIT_S=21600

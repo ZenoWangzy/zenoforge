@@ -68,6 +68,10 @@ supervisor_arbiter_candidates() {
     | .[]' "$UNITS"
 }
 dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 worker；在途上限 SUPERVISOR_ARBITER_MAX，两轮上限
+  if [[ "${SCHED_LOCK_HELD:-false}" == true ]]; then
+    slow_call_yield dispatch_supervisor_arbiters dispatch_supervisor_arbiters "$@"
+    return $?
+  fi
   dead_park_exit || : # runs before the arbiter gate: these parks never reach the arbiter
   [[ "$SUPERVISOR_ARBITER" == true ]] || return 0
   supervisor_parked_unpark_sweeps
