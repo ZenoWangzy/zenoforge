@@ -2,6 +2,8 @@
 
 ADRs record surprising, hard-to-reverse decisions; read the Do not lines before changing the area.
 
+The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug>.md` in this directory; run `node tools/render-indexes.mjs adr` for the complete table, including entries derived from their headers.
+
 | ADR | Decision | Status | Terms |
 |---|---|---|---|
 | [0001](0001-orchestrator-is-deterministic-code.md) | The orchestrator is deterministic code, not an agent. | accepted | issue loop, unit loop, tick, detached worker, stage chain |
@@ -24,3 +26,4 @@ ADRs record surprising, hard-to-reverse decisions; read the Do not lines before 
 | [0020](0020-git-credential-helper-attribution.md) | Credential helper rows carry the Git subcommand that started them. | accepted | credential helper, Git subcommand, gh measurement row |
 | [0022](0022-deployment-status-cache-ttl.md) | Dashboard and queue-reconcile deployment status reads use a bounded shared cache. | accepted | production deployment, deployment ID, status, TTL |
 | [0023](0023-main-push-concurrency.md) | Main push concurrency favors queue time over per-commit verdicts. | accepted | main push, pending run, per-commit verdict, main-red-revert |
+| [0028](0028-add-only-index-fragments.md) | Independent entries avoid shared index conflicts. | accepted | ADR, practice, health row, size baseline, merge lane |

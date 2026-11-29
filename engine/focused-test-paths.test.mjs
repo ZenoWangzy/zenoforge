@@ -472,6 +472,14 @@ test('maps the practices index and AGENTS pointer to their documentation check',
   }
 });
 
+test('selects index and size checks for independent fragments', () => {
+  const tracked = new Set(['engine/practices-index.test.mjs', 'engine/size-ratchet.test.sh']);
+  for (const source of ['docs/adr/issue-42-example.md', 'docs/agents/practices.d/issue-42.md']) {
+    assert.ok(focusedTestPaths([source], tracked).includes('engine/practices-index.test.mjs'), source);
+  }
+  assert.ok(focusedTestPaths(['tools/size-baseline.d/engine/example.sh.txt'], tracked).includes('engine/size-ratchet.test.sh'));
+});
+
 test('routes the remote GitNexus index publisher to its fake-host test', () => {
   const productTests = Object.values(readPackJson('state/focused-test-map.json')?.related_tests ?? {}).flat();
   const indexTest = productTests.find((path) => (

@@ -827,7 +827,7 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
 
     // Release fixtures load mail indirectly, beyond the shell function caller scan. 11-17: so do the ci-admission.sh and harvest-station.sh suites (wrappers).
     // A guard fragment is the registry's data: it maps to the same tests as the registry file.
-    let candidates = RELATED_TESTS.get(path.replace(/\/incident-guards\.d\/[^/]+\.json$/, '/incident-guards.json'));
+    let candidates = RELATED_TESTS.get(path.replace(/\/incident-guards\.d\/[^/]+\.json$/, '/incident-guards.json').replace(/^docs\/adr\/[^/]+\.md$/, 'docs/adr/index.md').replace(/^docs\/agents\/practices\.d\/[^/]+\.md$/, 'docs/agents/practices.md').replace(/^tools\/size-baseline\.d\/.+\.txt$/, 'tools/size-baseline.txt'));
     if (!candidates && path.startsWith('lessons/')) candidates = [packPath('engine/land-direct-main.test.sh')];
     if (!candidates && path.startsWith(PACK_PREFIX) && /\.(?:sh|[cm]?js|ts|py)$/.test(path)) {
       candidates = [path.replace(/\.(?:sh|[cm]?js|ts|py)$/, path.endsWith('.sh') || path.endsWith('.py') ? '.test.sh' : '.test.mjs')];
