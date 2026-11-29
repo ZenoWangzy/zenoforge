@@ -135,6 +135,9 @@ policy_result="$(scheduler_policy)"
 check "scheduler uses the host work model and keeps both forbidden lists" "$(head -n 2 <<<"$policy_result")" $'terra\n["a","b"]'
 check "scheduler uses host model families and retains unset target families" "$(sed -n 3p <<<"$policy_result")" 'codex|glm'
 check "scheduler uses host caps and budget while retaining target choices and rules" "$(tail -n 1 <<<"$policy_result")" '2|5|30|target'
+jq '.forbidden = ["not-allowed"]' "$policy_repo/.zenoforge/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.tmp"
+mv "$policy_repo/.zenoforge/model-policy.tmp" "$policy_repo/.zenoforge/model-policy.default.json"
+printf '%s\n' '{"roles":{"work":{"model":"terra"}},"forbidden":["never-use"]}' > "$policy_home/model-policy.json"
 check "CODEX_MODEL overrides the host and target work models at dispatch" \
   "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE \
     AGENT_HOME="$policy_home" ZF_REPO_DIR="$policy_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
@@ -142,6 +145,8 @@ check "CODEX_MODEL overrides the host and target work models at dispatch" \
     MAC_AUTOPILOT_RUNTIME_DIR="$policy_runtime" AUTOPI_TEST_LIBRARY_ONLY=true CODEX_MODEL=env-model \
     bash -c 'source "$1/mac-autopilot/scheduler.sh"; model="$(model_policy_role_fields work | cut -f2)"; effective_dispatch_model "$model" implement codex false "{}"; printf "%s|%s|%s" "$model" "$DISPATCH_MODEL" "$DISPATCH_MODEL_SOURCE"' _ "$SCRIPT_DIR")" \
   'terra|env-model|CODEX_MODEL'
+jq '.forbidden = ["b"]' "$policy_repo/.zenoforge/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.tmp"
+mv "$policy_repo/.zenoforge/model-policy.tmp" "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"forbidden":["a"]}' > "$policy_home/model-policy.json"
 printf '{}\n' > "$policy_home/mac-autopilot/config.template.json"
 policy_result="$(scheduler_policy)"

@@ -399,7 +399,7 @@ self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quo
   fi
   room_for "$id" repair "$u" false || return 1
   pick implement "$u" || return 1
-  model="$PICK_MODEL"; effort="$PICK_EFFORT"; provider="$PICK_PROVIDER"; effective_dispatch_model "$model" repair "$provider" "$PICK_HARD" "$u"; model="$DISPATCH_MODEL"
+  model="$PICK_MODEL"; effort="$PICK_EFFORT"; provider="$PICK_PROVIDER"; effective_dispatch_model "$model" repair "$provider" "$PICK_HARD" "$u" || { say "dispatch held unit=$id reason=model-policy-refused"; return 1; }; model="$DISPATCH_MODEL"
   hard_escalation="$PICK_HARD"; route_reason="$PICK_REASON"; route_provider="$PICK_ROUTE_PROVIDER"
   dir="$(jqf -r .self_check_workdir <<<"$u")"; branch="$(jqf -r .branch <<<"$u")"
   git -C "$dir" checkout -q "$branch" || return 1
@@ -687,7 +687,7 @@ dispatch_if_room() { # unit stage type log report model effort prompt [sha] [wor
     worker_context="${19:-}" report_only=false failure_prompt="${12-$8}"
   provider="${15:-$(provider_of "$6")}"; route_provider="${18:-$provider}"
   refill_stopped && { say "dispatch held unit=$1 reason=refill-ledger-stopped"; return 1; } # never start a worker once a ledger write was refused: its stage write would be refused too
-  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }; effective_dispatch_model "$6" "$3" "$provider" "$hard_escalation" "$unit_json"; set -- "$1" "$2" "$3" "$4" "$5" "$DISPATCH_MODEL" "${@:7}"; model_source="$DISPATCH_MODEL_SOURCE"; model_tier="$DISPATCH_MODEL_TIER"
+  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }; effective_dispatch_model "$6" "$3" "$provider" "$hard_escalation" "$unit_json" || { say "dispatch held unit=$1 reason=model-policy-refused"; return 1; }; set -- "$1" "$2" "$3" "$4" "$5" "$DISPATCH_MODEL" "${@:7}"; model_source="$DISPATCH_MODEL_SOURCE"; model_tier="$DISPATCH_MODEL_TIER"
   if [[ "$3" == repair && "$(jqf -r '.merge_rebase_pending // false' <<<"$unit_json")" == true ]]; then merge_rebase_head="$(jqf -r '.merge_rebase_head // empty' <<<"$unit_json")"; [[ "$merge_rebase_head" =~ $SHA_RE ]] || { say "merge rebase start refused unit=$1: invalid PR head"; return 1; }; fi
   if [[ -n "$worker_context" ]]; then
     report_only="$(jqf -r '.incident_report_resume // false' <<<"$worker_context")"; if [[ "$report_only" == true ]]; then model_tier="$(jqf -r '.incident_report_service_tier // empty' <<<"$worker_context")"; model_tier="${model_tier:-$DISPATCH_MODEL_TIER}"; fi

@@ -49,16 +49,30 @@ provider_of() {
 }
 effective_dispatch_model() {
   DISPATCH_MODEL="$1"; DISPATCH_MODEL_SOURCE=configured; DISPATCH_MODEL_TIER=""
-  [[ "$3" == codex && -n "${CODEX_MODEL:-}" ]] || return 0
-  if [[ "$2" == implement || "$2" == repair ]] \
-    && { [[ "$4" == true ]] || jqf -e 'any(.labels[]?; . == "hotfix")' <<<"$5" >/dev/null; } \
-    && model_not_found_cache_has "$CODEX_MODEL"; then
-    DISPATCH_MODEL_SOURCE=model-not-found-cache
-  else
-    DISPATCH_MODEL="$CODEX_MODEL"; DISPATCH_MODEL_SOURCE=CODEX_MODEL
-    DISPATCH_MODEL_TIER="$(jqf -r --arg m "$1" '[.models[] | select(type=="array") | select(.[0]==$m) | .[2] // empty][0] // empty' <<<"$CFG")"
-    DISPATCH_MODEL_TIER="${DISPATCH_MODEL_TIER:-${PICK_SERVICE_TIER:-default}}"
+  if [[ "$3" == codex && -n "${CODEX_MODEL:-}" ]]; then
+    if [[ "$2" == implement || "$2" == repair ]] \
+      && { [[ "$4" == true ]] || jqf -e 'any(.labels[]?; . == "hotfix")' <<<"$5" >/dev/null; } \
+      && model_not_found_cache_has "$CODEX_MODEL"; then
+      DISPATCH_MODEL_SOURCE=model-not-found-cache
+    else
+      DISPATCH_MODEL="$CODEX_MODEL"; DISPATCH_MODEL_SOURCE=CODEX_MODEL
+      DISPATCH_MODEL_TIER="$(jqf -r --arg m "$1" '[.models[] | select(type=="array") | select(.[0]==$m) | .[2] // empty][0] // empty' <<<"$CFG")"
+      DISPATCH_MODEL_TIER="${DISPATCH_MODEL_TIER:-${PICK_SERVICE_TIER:-default}}"
+    fi
   fi
+  dispatch_model_allowed "$DISPATCH_MODEL" "$2" "$3" "$4"
+}
+dispatch_model_allowed() {
+  local role="$2"
+  case "$2:$3:$4" in
+    review:claude:*|rereview:claude:*) role=review_fallback ;;
+    review:*:*|rereview:*:*) role=review ;;
+    implement:claude:*|repair:claude:*) role=hand-claude ;;
+    implement:zcode:*|repair:zcode:*) role=hand-zcode ;;
+    implement:*:true|repair:*:true) role=production ;;
+    implement:*:*|repair:*:*) role=work ;;
+  esac
+  model_policy_model_allowed_for_role "$1" "$role"
 }
 cooling() { # provider → 成功(0) 表示仍在冷却
   local until read_status peer_status
@@ -215,9 +229,16 @@ pick_claude_implementer() { # hand-claude policy identity -> PICK_* unless the C
 
 # codex_week_stopped lives in lib.d/codex-budget.sh (shared with run-triage*.sh); scheduler.sh and the tests source it first.
 pick_codex_work_identity() { # work policy role, with legacy models.implement as an install-compatible fallback
-  local fields provider model effort tier
-  if jqf -e 'any(.labels[]?; . == "hotfix")' <<<"$1" >/dev/null 2>&1; then
+  local fields provider model effort tier host_effort host_provider
+  if jqf -e 'any(.labels[]?; . == "hotfix")' <<<"$1" >/dev/null 2>&1 \
+    && ! jq -e '.roles.work.model | strings | length > 0' "${MODEL_POLICY_FILE:-/dev/null}" >/dev/null 2>&1; then
     if pick_configured_model implement "$1" && [[ "$PICK_PROVIDER" == codex ]]; then
+      effective_dispatch_model "$PICK_MODEL" implement codex false "$1" || return 1
+      PICK_MODEL="$DISPATCH_MODEL"
+      host_effort="$(jq -r '.roles.work.effort // empty' "${MODEL_POLICY_FILE:-/dev/null}" 2>/dev/null || true)"
+      host_provider="$(jq -r '.roles.work.provider // empty' "${MODEL_POLICY_FILE:-/dev/null}" 2>/dev/null || true)"
+      [[ -z "$host_provider" || "$host_provider" == codex ]] || return 1
+      PICK_EFFORT="${host_effort:-$PICK_EFFORT}"
       command -v codex >/dev/null 2>&1 || return 1
       quota_marker_blocks codex implement >/dev/null && return 1
       cooling codex && return 1
@@ -228,7 +249,8 @@ pick_codex_work_identity() { # work policy role, with legacy models.implement as
   if [[ -n "$fields" ]]; then
     IFS=$'\t' read -r provider model effort tier <<<"$fields"
     [[ "$provider" == codex ]] || return 1
-    model_policy_model_allowed_for_role "$model" work || return 1
+    effective_dispatch_model "$model" implement codex false "$1" || return 1
+    model="$DISPATCH_MODEL"
     PICK_PROVIDER=codex; PICK_MODEL="$model"; PICK_EFFORT="$effort"; PICK_HARD=false; PICK_SERVICE_TIER="$tier"
   else
     pick_configured_model implement "$1" || return 1
@@ -241,8 +263,9 @@ pick_codex_work_identity() { # work policy role, with legacy models.implement as
 }
 
 hard_implementer_fields() { # optional models.hard; otherwise use the production policy role
-  local hard model effort provider tier fields fallback_tuple fallback_model fallback_effort
+  local hard model effort provider tier fields fallback_tuple fallback_model fallback_effort host_effort host_provider
   hard="$(jqf -c '.models.hard // empty' <<<"$CFG")"
+  if jq -e '.roles.production.model | strings | length > 0' "${MODEL_POLICY_FILE:-/dev/null}" >/dev/null 2>&1; then hard=""; fi
   if [[ -n "$hard" ]]; then
     case "$(command jq -r 'type' <<<"$hard")" in
       array)
@@ -268,6 +291,10 @@ hard_implementer_fields() { # optional models.hard; otherwise use the production
     [[ -n "$fields" ]] || return 1
     IFS=$'\t' read -r provider model effort tier <<<"$fields"
   fi
+  host_effort="$(jq -r '.roles.production.effort // empty' "${MODEL_POLICY_FILE:-/dev/null}" 2>/dev/null || true)"
+  host_provider="$(jq -r '.roles.production.provider // empty' "${MODEL_POLICY_FILE:-/dev/null}" 2>/dev/null || true)"
+  effort="${host_effort:-$effort}"; provider="${host_provider:-$provider}"
+  if [[ "$provider" == codex && -n "${CODEX_MODEL:-}" ]] && ! model_not_found_cache_has "$CODEX_MODEL"; then model="$CODEX_MODEL"; fi
   if model_not_found_cache_has "$model"; then
     fallback_tuple="$(model_not_found_fallback_tuple)" || return 1
     IFS=$'\t' read -r fallback_model fallback_effort <<<"$fallback_tuple"
@@ -282,7 +309,7 @@ provider_runtime_ready() { # provider model [role] [unit JSON] -> runnable, poli
   local provider="$1" model="$2" role="${3:-work}"
   # production is the explicitly configured hard tier; its family can differ
   # from work's allowed families (for example Terra), by design.
-  [[ "$role" == production ]] || model_policy_model_allowed_for_role "$model" "$role" || return 1
+  model_policy_model_allowed_for_role "$model" "$role" || return 1
   cooling "$provider" && return 1
   case "$provider" in
     codex) { codex_week_stopped && { [[ "$role" != production ]] || ! codex_credits_open implement; }; } && return 1; command -v codex >/dev/null 2>&1 ;;

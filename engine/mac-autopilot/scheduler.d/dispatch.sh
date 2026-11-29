@@ -311,6 +311,7 @@ dispatch_start() {
   command -v setsid >/dev/null 2>&1 && launcher=(setsid)
   build_codex_command "$type" "$model" "$effort" "$unit" "$prompt" "${11-$prompt}" "$workdir" "$provider" "$report_only" "$expected_session_id" "${17:-}" || { dispatch_claim_release; say "dispatch held unit=$unit reason=worker-command-build-failed"; return 1; }
   if [[ "$CODEX_PATH_REASON" == resume-prior-model ]]; then model="$CODEX_RESUME_MODEL"; model_source=recorded-session; fi
+  dispatch_model_allowed "$model" "$type" "$provider" "$hard_escalation" || { dispatch_claim_release; say "dispatch held unit=$unit reason=model-policy-refused"; return 1; }
   issue="$(unit_field "$unit" '.issue // empty')"
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
     claim_key="$(coord_issue_key "$issue")" || { dispatch_claim_release; say "dispatch held unit=$unit reason=claim-issue-key-unavailable"; return 1; }

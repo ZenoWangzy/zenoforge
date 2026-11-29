@@ -243,16 +243,20 @@ def memory_admission_settings(home, default_per_worker):
     settings = {"calibrate": False,
                 "estimates_mb": {name: default_per_worker for name in MEMORY_ADMISSION_CLASSES}}
     try:
-        config = json.loads(config_path.read_text())
+        if (home / "mac-autopilot/config.template.json").exists():
+            sys.path.insert(0, str(Path(__file__).resolve().parent / "mac-autopilot"))
+            from config_paths import zf_scheduler_config
+            config = zf_scheduler_config(runtime, home, strict=True)
+        else:
+            config = json.loads(config_path.read_text())
     except FileNotFoundError:
         return settings
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ImportError, subprocess.SubprocessError) as exc:
         raise Deferred("invalid memory admission configuration") from exc
     if not isinstance(config, dict):
         raise Deferred("invalid memory admission configuration")
     engine = config.get("engine", {})
-    if engine is None:
-        engine = {}
+    if engine is None: engine = {}
     if not isinstance(engine, dict):
         raise Deferred("invalid memory admission configuration")
     memory_config = engine.get("mem_admission", {})
@@ -273,13 +277,9 @@ def memory_admission_settings(home, default_per_worker):
         settings["estimates_mb"][name] = value
     settings["calibrate"] = calibrate
     return settings
-
-
 def execution_class():
     value = os.environ.get("ZF_EXECUTION_CLASS", "")
     return value if value in MEMORY_ADMISSION_CLASSES else ""
-
-
 def memory_peak_samples(home, worker_class):
     """Read valid rows independently so a damaged line cannot hide later samples."""
     path = home / "locks" / "execution-memory-peaks.jsonl"
