@@ -213,7 +213,7 @@ cmp -s "$collision_dir/target/example-retro.service" "$collision_dir/installed/e
 collision_second_output="$(install_colliding_units \
   "$collision_dir/source/zenoforge-retro.timer" "$collision_dir/target/example-retro.timer" \
   "$collision_dir/source/zenoforge-retro.service" "$collision_dir/target/example-retro.service")"
-[[ -z "$collision_second_output" ]] \
+[[ "$collision_second_output" == unchanged ]] \
   || { echo 'FAIL: unchanged target units were reinstalled' >&2; exit 1; }
 
 cat > "$tmp/bin/launchctl" <<'LAUNCHCTL'
