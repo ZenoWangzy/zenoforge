@@ -20,11 +20,14 @@ export DRY_RUN AGENT_DRY_RUN
 
 FAILED=0
 assert_contains() {
-  local desc="$1" haystack="$2" needle="$3"
+  local desc="$1" haystack="$2" needle="$3" failure_log="${4:-}"
   if [[ "$haystack" == *"$needle"* ]]; then
     printf 'ok - %s\n' "$desc"
   else
     printf 'not ok - %s (expected to find [%s])\n' "$desc" "$needle" >&2
+    if (( $# >= 4 )); then
+      printf 'captured log:\n%s\n' "$failure_log" >&2
+    fi
     FAILED=1
   fi
 }
@@ -842,7 +845,7 @@ assert_eq "main red streak opens one incident" 1 "$(grep -c '^issue create ' "$F
 assert_contains "main red incident names the failing file" "$(cat "$FAKE_GH_STATE/created-issue-body")" \
   'engine/mac-autopilot/scheduler-part-4.test.sh'
 assert_contains "main red incident names the first red SHA" "$(cat "$FAKE_GH_STATE/created-issue-body")" \
-  "First red SHA: $first_streak_sha"
+  "First red SHA: \`$first_streak_sha\`"
 assert_contains "main red incident links the first red run" "$(cat "$FAKE_GH_STATE/created-issue-body")" \
   'https://github.com/test/repo/actions/runs/620'
 main_red_bisect_sweep
@@ -871,10 +874,15 @@ run_streak_case expired "expired claim does not suppress incident" 1
 run_streak_case open-pr "open PR touching failing test suppresses incident" 0
 
 reset_streak_case
-FAKE_ROADMAP_BAD_ID=1 main_red_test_file_streak_sweep >"$test_root/placement-failure.log" 2>&1
+(
+  export FAKE_ROADMAP_BAD_ID=1
+  main_red_test_file_streak_sweep
+) >"$test_root/placement-failure.log" 2>&1
+placement_log="$(cat "$test_root/placement-failure.log")"
 assert_eq "roadmap placement failure leaves one created incident" 1 "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log")"
-assert_contains "roadmap placement failure is logged" "$(cat "$test_root/placement-failure.log")" \
-  'roadmap: issue #9001 was created at https://github.com/test/repo/issues/9001 but parent placement failed'
+assert_contains "roadmap placement failure is logged" "$placement_log" \
+  'roadmap: issue #9001 was created at https://github.com/test/repo/issues/9001 but parent placement failed' \
+  "$placement_log"
 assert_eq "roadmap placement failure records the streak as filed" "$first_streak_sha" \
   "$(jq -r '.active["engine/mac-autopilot/scheduler-part-4.test.sh"].first_sha // empty' "$streak_state")"
 main_red_test_file_streak_sweep
