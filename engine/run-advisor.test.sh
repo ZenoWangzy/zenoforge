@@ -47,3 +47,23 @@ grep -Fq 'skip: advisor provider is not configured' <<< "$runner_output"
 jq -e '.canaries == 0' "$runner_home/quarantine/advisor.json" >/dev/null
 
 echo 'ok - advisor settings use the target config override and skip when the provider is unset'
+
+source "$script_dir/lib.sh"
+maintainer_home="$tmp/maintainer-home"
+mkdir -p "$maintainer_home/state"
+AGENT_HOME="$maintainer_home"
+STATE_DIR="$AGENT_HOME/state"
+DRY_RUN=0
+AGENT_DRY_RUN=0
+printf '%s\n' '{"state":"needs-advisor","needs_info_advisor_asks":1,"kept":"yes"}' > "$STATE_DIR/930001.json"
+MAINTAINER_TEST_ORIGINAL_TRANSITION="$(declare -f issue_transition)"
+issue_transition() {
+  local to_json
+  to_json="$(jq -cn --arg state "$2" '$state')" || return 1
+  state_merge "$1" "$4 | .state = $to_json"
+}
+needs_info_advisor_asks_transition 930001 thread-930001
+jq -e '.state == "needs-info" and .needs_info_origin == "advisor" and .needs_info_advisor_asks == 2 and .needs_info_thread_id == "thread-930001" and .kept == "yes"' \
+  "$STATE_DIR/930001.json" >/dev/null
+eval "$MAINTAINER_TEST_ORIGINAL_TRANSITION"
+echo 'ok - maintainer verdict increments needs_info_advisor_asks'
