@@ -119,7 +119,7 @@ model_policy_effective_live_json() {
     | ["work", "review", "production"] as $active_codex_roles
     | ($default * $live)
     | .schema_version = $default.schema_version
-    | .model_families = $default.model_families
+    | .model_families = (($default.model_families // {}) * ($live.model_families // {}))
     # Live allow_roles add to the default ones: an array merge would let a live list drop the default hand-claude grant.
     | .allow_roles = reduce ((($default.allow_roles // {}) + ($live.allow_roles // {})) | keys[]) as $family
         ({}; .[$family] = ((($default.allow_roles[$family] // []) + ($live.allow_roles[$family] // [])) | unique))
@@ -130,7 +130,7 @@ model_policy_effective_live_json() {
           | if ($default_role.provider // null) != null
                and ($live_role.provider // null) != null
                and $default_role.provider != $live_role.provider
-            then $live_role
+            then (($default_role | with_entries(select(.key == "model" or .key == "effort"))) * $live_role)
             else $default_role * $live_role
             end
         ))

@@ -174,7 +174,7 @@ model_policy_role_fields() { # role -> provider, model, effort, service tier for
         and ($r.provider | type) == "string" and ($r.model | type) == "string"
         and ($r.effort | type) == "string")
     | [$r.provider, $r.model, $r.effort, ($r.service_tier // "")] | @tsv
-  ' <<<"${SCHED_MODEL_POLICY_JSON:-{}}"
+  ' <<<"${SCHED_MODEL_POLICY_JSON-}"
 }
 
 # A tick outlives a quota read, and a read newer than a tick-start NOW_EPOCH reads as unknown: callers pass the current time.

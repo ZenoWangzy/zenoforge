@@ -258,7 +258,11 @@ WEB_ADVISOR_PROVIDER_EXHAUSTED_MARKER_FILE="${WEB_ADVISOR_PROVIDER_EXHAUSTED_MAR
 source "$HERE/../lib.d/codex-budget.sh"
 SCHED_MODEL_POLICY_FILE="$(sched_config_file model-policy.default.json 2>/dev/null || true)"
 [[ -r "$SCHED_MODEL_POLICY_FILE" ]] || SCHED_MODEL_POLICY_FILE="$ENGINE_ROOT/engine/model-policy.default.json"
-SCHED_MODEL_POLICY_JSON="$(cat "$SCHED_MODEL_POLICY_FILE" 2>/dev/null || echo '{}')"
+if [[ -s "$MODEL_POLICY_FILE" ]]; then
+  SCHED_MODEL_POLICY_JSON="$(model_policy_effective_live_json "$MODEL_POLICY_FILE")" || exit 1
+else
+  SCHED_MODEL_POLICY_JSON="$(cat "$SCHED_MODEL_POLICY_FILE" 2>/dev/null || echo '{}')"
+fi
 # 只认提供方错误行的措辞，且只看日志尾部：worker 日志里满是代码/文档/测试输出（曾因技能说明里的
 # "an overloaded word" 误判整个 codex 冷却 30 分钟）。
 PROVIDER_LIMIT_RE='hit your (session|usage) limit|^ERROR: .*(at capacity|rate limit|usage limit|overloaded|quota)|overloaded_error|rate_limit_error|429 Too Many Requests'
