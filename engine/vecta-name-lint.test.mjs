@@ -28,3 +28,29 @@ test('finds added Vecta names in production engine files outside config defaults
     'engine/new-runner.mjs: vecta-prefixed',
   ]);
 });
+
+test('accepts the Python release-unit default but rejects other literals in tput-watch', () => {
+  const diff = [
+    'diff --git a/engine/bin/tput-watch b/engine/bin/tput-watch',
+    '--- a/engine/bin/tput-watch',
+    '+++ b/engine/bin/tput-watch',
+    '@@ -0,0 +2 @@',
+    "+RELEASE_UNIT_DEFAULT = 'vecta-release-batch'",
+    "+OTHER_UNIT = 'vecta-unsupported'",
+  ].join('\n');
+
+  assert.deepEqual(findForbiddenVectaNames(diff), ['engine/bin/tput-watch: vecta-unsupported']);
+});
+
+test('accepts the browser wrapper default but rejects other literals in the night dispatcher', () => {
+  const diff = [
+    'diff --git a/engine/night/dispatch.sh b/engine/night/dispatch.sh',
+    '--- a/engine/night/dispatch.sh',
+    '+++ b/engine/night/dispatch.sh',
+    '@@ -0,0 +2 @@',
+    '+BROWSER_WRAPPER_DEFAULT="vecta-browser"',
+    '+OTHER_WRAPPER="vecta-unsupported"',
+  ].join('\n');
+
+  assert.deepEqual(findForbiddenVectaNames(diff), ['engine/night/dispatch.sh: vecta-unsupported']);
+});

@@ -203,6 +203,14 @@ needs_info_resume_answered_issue() {
 }
 
 
+needs_info_advisor_asks_transition() {
+  local n="$1" thread_id="$2" thread_json
+  thread_json="$(jq -cn --arg thread "$thread_id" '$thread')" || return 1
+  issue_transition "$n" needs-info advisor-decision-needed \
+    ".needs_info_origin = \"advisor\" | .needs_info_advisor_asks = ((.needs_info_advisor_asks // 0) + 1) | if $thread_json == \"\" then . else .needs_info_thread_id = $thread_json end"
+}
+
+
 # Extract only explicit choices/defaults from the emailed question. The
 # standard email footer says replies may accept defaults, but that footer by
 # itself does not turn an open question into a decision.
@@ -248,7 +256,7 @@ needs_info_human_reply_after() {
 # the same reply transition available to later ticks if a write fails.
 needs_info_timeout_step() {
   local n="$1" issue_json="$2" now="$3" state thread_id sent_at default_option age days marker latest_comment_at no_comments=0 reply_comparison=inclusive reply_boundary=""
-  local applied_thread marker_exists at decision_patch comment_body
+  local applied_thread marker_exists at decision_patch comment_body asks close_reason conclusion_json
   NEEDS_INFO_TIMEOUT_ACTION=unchanged
   jq -e '.labels | any(.name == "needs-info")' <<< "$issue_json" >/dev/null 2>&1 || return 0
 
@@ -284,6 +292,24 @@ needs_info_timeout_step() {
     default_option="$(jq -r '.needs_info_default_option // empty' <<< "$state")"
   fi
   if [ -z "$default_option" ]; then
+    if [ "$(jq -r '.needs_info_origin // empty' <<< "$state")" = advisor ]; then
+      asks="$(jq -r '.needs_info_advisor_asks // 0' <<< "$state")"
+      if [[ "$asks" =~ ^[0-9]+$ && "$NEEDS_INFO_ADVISOR_ASK_CAP" =~ ^[0-9]+$ ]] \
+        && (( 10#$asks >= 10#$NEEDS_INFO_ADVISOR_ASK_CAP )); then
+        if ! jq -e 'has("recut_refused_at") or has("recut_children")' <<< "$state" >/dev/null 2>&1; then
+          route_to_recut "$n" "$issue_json" || return 1
+          NEEDS_INFO_TIMEOUT_ACTION=recut-routed
+          return 0
+        fi
+        close_reason="advisor asked ${asks} times with no answer"
+        conclusion_json="$(jq -cn --arg reason "$close_reason" \
+          '{class:"ticket",route:"close-not-planned",owner:"closed",signature:"advisor-needs-info-cap",reason:$reason}')" || return 1
+        issue_transition "$n" concluded needs-info-advisor-ask-cap \
+          ".run.conclusion = ((.run.conclusion // {}) + $conclusion_json)" || return 1
+        NEEDS_INFO_TIMEOUT_ACTION=closed-with-reason
+        return 0
+      fi
+    fi
     route_to_advisor "$n" needs-info false "$issue_json" || return 1
     NEEDS_INFO_TIMEOUT_ACTION=advisor-routed
     return 0
