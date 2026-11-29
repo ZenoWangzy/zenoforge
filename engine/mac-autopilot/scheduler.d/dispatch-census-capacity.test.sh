@@ -344,7 +344,8 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
 (
   jq -n '{units:[
     {id:"issue-4901",issue:4901,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4901",lane:"pr",labels:["reporter:miuco"],history:[]},
-    {id:"issue-4902",issue:4902,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4902",lane:"pr",history:[]}]}' > "$UNITS"
+    {id:"issue-4902",issue:4902,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4902",lane:"pr",history:[]},
+    {id:"issue-4903",issue:4903,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4903",lane:"pr",history:[]}]}' > "$UNITS"
   write_workers 3
   : > "$A/.dispatch-cap-tried"
   CFG="$(jq -c '.issue_intake.refill_max_footprint_candidates = 1' <<<"$CFG")"
@@ -364,9 +365,9 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   dispatch_pending true
   [[ "${dispatches[0]:-}" == issue-4901 && "${footprint_checked[0]:-}" == issue-4901:false ]] \
     || fail "priority issue was deferred behind normal footprint work: [${dispatches[*]}] [${footprint_checked[*]}]"
-  [[ "$(cat "$A/.dispatch-cap-tried")" == issue-4901 ]] || fail 'priority footprint attempt did not consume and record the refill budget'
+  [[ "$(cat "$A/.dispatch-cap-tried")" == $'issue-4901\nissue-4902' ]] || fail 'priority footprint attempt did not consume and record the refill budget'
   dispatch_pending true
-  [[ "${dispatches[1]:-}" == issue-4902 ]] || fail 'a failed priority attempt starved untried normal work'
+  [[ "${dispatches[2]:-}" == issue-4901 && "${dispatches[3]:-}" == issue-4903 ]] || fail 'refill did not retry the priority issue before advancing normal work'
 )
 
 # Active footprint waiters do not spend the refill cap ahead of a free unit.

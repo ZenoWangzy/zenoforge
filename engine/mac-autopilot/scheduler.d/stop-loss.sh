@@ -410,14 +410,14 @@ repair_cap_admission() { # unit-id unit-json → two failed repair rounds escala
 }
 dispatch_unit_tier() {
   local issue_states="${DISPATCH_ISSUE_STATES:-}"; [[ -n "$issue_states" ]] || issue_states='{}'
-  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") --slurpfile issues <(printf '%s' "$issue_states") 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | p::intake_dispatch_tier(p::intake_dispatch_current(.; ($prs[0] | p::intake_dispatch_prs); $issues[0]; $cfg); $cfg)' <<<"$1"
+  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile prs <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issues <(printf '%s' "$issue_states") 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | p::intake_dispatch_tier(p::intake_dispatch_current(.; ($prs[0] | p::intake_dispatch_prs); $issues[0]; $cfg); $cfg)' <<<"$1"
 }
 dispatch_priority_count() {
   local issue_states="${DISPATCH_ISSUE_STATES:-}"; [[ -n "$issue_states" ]] || issue_states='{}'
-  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") --slurpfile issues <(printf '%s' "$issue_states") -sc 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | [ .[] | select(p::intake_dispatch_tier(p::intake_dispatch_current(.; $authors; $issues[0]; $cfg); $cfg) < 3) ] | length' <<<"$1"
+  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile prs <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issues <(printf '%s' "$issue_states") -sc 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | [ .[] | select(p::intake_dispatch_tier(p::intake_dispatch_current(.; $authors; $issues[0]; $cfg); $cfg) < 3) ] | length' <<<"$1"
 }
 dispatch_issue_collect() {
-  local snapshot AUTOPI_GH_TIMEOUT_SECONDS=5
+  local snapshot AUTOPI_GH_TIMEOUT_SECONDS=20
   snapshot="$(orphan_issue_states "$@")" && jqf -e 'type == "object"' <<<"$snapshot" >/dev/null && DISPATCH_ISSUE_STATES="$snapshot" || DISPATCH_ISSUE_STATES='{}'
 }
 dispatch_issue_snapshot() {
@@ -431,11 +431,11 @@ dispatch_issue_snapshot() {
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
   else dispatch_issue_collect "${issues[@]}"; fi
 }
-dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=5; tick_prs_prime; }
+dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; [[ -n "${TICK_PRS:-}" ]]; }
 dispatch_pr_snapshot() {
   local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"
   [[ -z "${TICK_PRS:-}" ]] || return 0
-  jqf -e 'any(.units[]; .pr != null and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
+  jqf -e 'any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
   if declare -F slow_call_yield >/dev/null; then
     slow_call_yield "$phase" dispatch_pr_collect || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
@@ -450,7 +450,7 @@ dispatch_order() {
   [[ -n "$issue_states" ]] || issue_states='{}'
   [[ "$candidate_limit" =~ ^[1-9][0-9]*$ ]] || candidate_limit=0
   jqf -L "$ENGINE_ROOT/engine" -cr --argjson include_wip "$include_wip" --argjson candidate_limit "$candidate_limit" --arg cursor_id "$cursor_id" --argjson wip_stages "$STARTED_WIP_STAGES" --argjson priority_order "$DISPATCH_PRIORITY_ORDER" --argjson first_issues "${DISPATCH_FIRST_ISSUES:-[]}" \
-    --argjson intake_priority "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile dispatch_config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile pr_census <(printf '%s' "${TICK_PRS:-[]}") --slurpfile issue_census <(printf '%s' "$issue_states") '
+    --argjson intake_priority "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile dispatch_config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile pr_census <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issue_census <(printf '%s' "$issue_states") '
     import "intake-priority-policy" as intake_policy;
     ($intake_priority + {teammate_pr_authors:$dispatch_config[0].teammate_pr_authors,reporter_label:$dispatch_config[0].reporter_label}) as $dispatch_priority |
     ($pr_census[0] | intake_policy::intake_dispatch_prs) as $pr_authors |

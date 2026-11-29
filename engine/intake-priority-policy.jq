@@ -67,16 +67,14 @@ def intake_dispatch_tier($unit; $config):
   end;
 
 def intake_dispatch_prs:
-  map(select(.number != null) | {key:(.number | tostring),value:{author:(.author + {pr:.number}),labels:.labels}}) | from_entries;
+  map(select(.number != null) | {key:(.number | tostring),value:{author:(.author + {pr:.number})}}) | from_entries;
 
 def intake_dispatch_current($unit; $prs; $issues; $config):
   ($prs[($unit.pr | tostring)] // null) as $pr
   | ($issues[($unit.issue | tostring)] // null) as $issue
   | $unit
   | if ($pr.author.login // "") != "" then .author=$pr.author else . end
-  | if $issue != null then .labels=(if $issue.state == "OPEN" then $issue.labels else [] end)
-    elif $unit.issue == null and ($pr.labels | type) == "array" then .labels=$pr.labels
-    else . end
-  | if $unit.issue != null and ($pr.labels | type) == "array" then
-      .labels=((.labels // []) + [$pr.labels[] | if type == "string" then . else .name // "" end | select(. != $config.reporter_label)])
+  | if $issue != null then
+      .labels=([(.labels // [])[] | if type == "string" then . else .name // "" end | select(. != $config.reporter_label)]
+        + (if $issue.state == "OPEN" and (($issue.labels // []) | index($config.reporter_label)) != null then [$config.reporter_label] else [] end))
     else . end;

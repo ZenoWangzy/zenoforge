@@ -469,7 +469,7 @@ label_hotfix_pr() { # PR number, currently known label names
 }
 register_new_prs() {
   [[ "$(jqf -r .auto_dispatch_new_prs <<<"$CFG")" == "true" ]] || return 0
-  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row DISPATCH_ISSUE_STATES='{}'
+  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS=''
   local -a new_rows=()
   tick_prs_prime
   if jqf -e --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") 'any(.units[]; . as $unit | any($prs[0][]; .number == $unit.pr and (.author.login // "") != "" and (.author.login != $unit.author.login or .number != $unit.author.pr)))' "$UNITS" >/dev/null; then
@@ -489,6 +489,12 @@ register_new_prs() {
     (( pr_num > 0 )) || { say "skip non-positive PR number from gh pr list"; continue; }
     (( n_registered >= CAP )) && break
     [[ "$draft" == "true" ]] && continue
+    pr_json="$(jqf -cn --argjson number "$pr_num" --arg branch "$branch" --argjson labels "$labels" '{number:$number,headRefName:$branch,body:"",labels:[$labels[] | {name:.}]}')"
+    if is_hotfix_pr "$pr_json"; then
+      label_hotfix_pr "$pr_num" "$labels" || true
+      say "skip pr-$pr_num: configured hotfix lane"
+      continue
+    fi
     # 列表不再携带 body（轻量 census）：热修判定要读正文，按 PR 单取（进程内缓存），本拍读不到就留给下一拍
     tick_pr_body "$pr_num" >/dev/null 2>&1 || { say "skip pr-$pr_num: PR body unreadable for hotfix classification"; continue; }
     body="${TICK_PR_BODY[$pr_num]}" # 本 shell 直接调才写得进缓存
@@ -517,17 +523,18 @@ register_new_prs() {
       if [[ "${HANDOFF_CENSUS_PARTIAL:-0}" == 1 ]]; then handoff_include_pr "$pr_num" || continue; fi
     fi
     new_rows+=("$pr_num"$'\t'"$branch"$'\t'"$title")
-  done < <(tick_prs | jqf -L "$ENGINE_ROOT/engine" --slurpfile priority "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile history <(units_history_doc) -r 'import "intake-priority-policy" as intake_policy; ([$history[0].units[].pr | numbers] | unique) as $known | map(select(.isDraft != true) | select(.number as $n | ($known | index($n)) == null)) | sort_by([intake_policy::intake_dispatch_tier(. + {pr:.number}; $priority[0]), -.number]) | .[0:15] | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)\t\(.author.login // "")"' 2>/dev/null)
+  done < <(tick_prs | jqf -L "$ENGINE_ROOT/engine" --slurpfile priority "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile history <(units_history_doc) -r 'import "intake-priority-policy" as intake_policy; ([$history[0].units[].pr | numbers] | unique) as $known | map(select(.isDraft != true) | select(.number as $n | ($known | index($n)) == null)) | sort_by([intake_policy::intake_dispatch_tier(. + {pr:.number}; $priority[0]), -.number]) | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)\t\(.author.login // "")"' 2>/dev/null)
   scheduler_lock_yield_between_units || return 1
   # One intake pass sees every new unit. A pass takes minutes, and running one per PR took 531s of a tick with 3 new PRs.
   (( ${#new_rows[@]} == 0 )) || [[ -z "${HANDOFF_PR_CENSUS:-}" ]] || register_new_issues 1 reuse
   if (( ${#new_rows[@]} > 0 )) && dispatch_capacity_free; then dispatch_issue_snapshot register_new_prs || return 1; fi
+  DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"
   for new_row in ${new_rows[@]+"${new_rows[@]}"}; do
     IFS=$'\t' read -r pr_num branch title <<<"$new_row"
     scheduler_lock_yield_between_units || return 1
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then
       u="$(jqf -c --arg id "pr-$pr_num" '[.units[] | select(.id==$id and .stage=="review-pending"
-        and (.supervisor_owned // false)!=true and (.hotpatch // false)!=true)][0]' "$UNITS")"
+        and (.supervisor_owned // false)!=true and (.hotpatch // false)!=true)][0] // empty' "$UNITS")"
       [[ -n "$u" ]] || continue
       jqf -e --arg id "pr-$pr_num" 'any(.workers[]; .unit==$id and .harvested!=true)' "$WORKERS" >/dev/null && continue
     fi
