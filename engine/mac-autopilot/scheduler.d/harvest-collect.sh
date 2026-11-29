@@ -105,6 +105,6 @@ harvest_land_acceptance_collect() { # issue → HARVEST_SLOW_RESULT = the accept
 
 harvest_landed_issue_close() { # issue sha → the LANDED issue close, run with the ledger lock released
   if gh issue close "$1" --comment "Landed on main as $2 through the autopilot direct-main lane (reviewed local commit, no PR)." >/dev/null 2>&1; then
-    gh_issue_state_invalidate "${REPO:-${ZF_REPO:-}}" "$1" || :
+    (scheduler_scope_lib gh-key-cache && gh_issue_state_invalidate "${REPO:-${ZF_REPO:-}}" "$1") || :
   fi
 }

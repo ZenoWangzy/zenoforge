@@ -561,7 +561,7 @@ supervisor_apply_cap_verdict() { # id report-path verdict → cap-triage action
       comment="Cap triage closed this unit: $reason Evidence: $evidence"
       if [[ "$issue" =~ ^[0-9]+$ ]]; then
         gh issue close "$issue" --comment "$comment" >/dev/null 2>&1 \
-          && { gh_issue_state_invalidate "${REPO:-${ZF_REPO:-}}" "$issue" || :; } \
+          && { (scheduler_scope_lib gh-key-cache && gh_issue_state_invalidate "${REPO:-${ZF_REPO:-}}" "$issue") || :; } \
           || say "supervisor cap triage unit=$id: could not close issue #$issue"
       fi
       if [[ "$pr" =~ ^[0-9]+$ ]]; then

@@ -3,8 +3,10 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 engine_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+SCHEDULER_SCOPE_LIB_DIR="$engine_dir/engine/lib.d"
+source "$engine_dir/engine/mac-autopilot/scheduler.d/lib-bridge.sh"
 source "$engine_dir/engine/mac-autopilot/scheduler.d/locks-views.sh"
-source "$engine_dir/engine/lib.d/gh-key-cache.sh"
+scheduler_scope_lib gh-key-cache
 
 fail() { echo "closed-unit-state-cache.test.sh: $*" >&2; exit 1; }
 jqf() { jq "$@"; }
