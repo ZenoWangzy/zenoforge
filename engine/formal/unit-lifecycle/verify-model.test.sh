@@ -20,12 +20,12 @@ if [[ "$rc" == 0 ]]; then
   [[ "$full" == *'REPLAY missing self-fix session: REPAIRED (#2022)'* ]]
   [[ "$full" == *'TLC waiting-missing-session: PASS (expected PASS; #2022)'* ]]
   [[ "$full" == *'TLC waiting-missing-session-bug: FAIL (expected FAIL; #2022)'* ]]
-  [[ "$full" == *'TLC waiting-missing-session-record: FAIL (expected FAIL; #2025)'* ]]
+  [[ "$full" == *'TLC waiting-missing-session-record: PASS (expected PASS; #2039)'* ]]
   [[ "$full" == *'TLC waiting-recovered-session: PASS (expected PASS)'* ]]
   [[ "$full" == *'TLC waiting-adverse: PASS (expected PASS)'* ]]
   [[ "$full" == *'REPLAY waiting reason inventory: MATCHED'* ]]
   [[ "$full" == *'REPLAY present self-fix session: RESUMED'* ]]
-  [[ "$full" == *'REPLAY missing self-fix session record: STUCK (known gap; #2025)'* ]]
+  [[ "$full" == *'REPLAY missing self-fix session record: REPAIRED (#2039)'* ]]
 elif [[ "$rc" == 2 && "$full" == 'BLOCKED: TLC not found; see README.md' ]]; then
   [[ "${CI:-}" != true ]] || exit 1
   printf '%s\n' "$full"

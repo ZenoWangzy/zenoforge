@@ -364,10 +364,9 @@ Outcomes(s, e) ==
   ELSE IF s = "field/pr-open-held" THEN
     IF ~e.blocked /\ e.expired THEN {s, "supervisor-review"}
     ELSE IF ~e.blocked /\ e.build = "accepted" THEN {s, "wait-resolved"} ELSE {s}
-  ELSE IF s = "self-fix-record-missing" THEN {s}
-  ELSE IF s = "self-fix-pending" THEN
+  ELSE IF s \in {"self-fix-pending", "self-fix-record-missing"} THEN
     IF e.session = "missing" /\ MissingSessionFixed /\ ~e.blocked /\ LegalEdge(StageOf(s), "repair-pending") THEN {s, "repair-pending"}
-    ELSE IF e.session = "present" /\ e.build = "accepted" /\ ~e.blocked THEN {s, "worker-started"}
+    ELSE IF s = "self-fix-pending" /\ e.session = "present" /\ e.build = "accepted" /\ ~e.blocked THEN {s, "worker-started"}
     ELSE {s}
   ELSE IF s \in DispatchHeld \cup QueueWaits THEN
     IF e.session = "present" /\ e.build = "accepted" /\ ~e.blocked THEN {s, "worker-started"} ELSE {s}
@@ -385,7 +384,7 @@ BoundedExit == waiting \notin Waiting \/ ReachWaiting({waiting}, environment, Bo
 
 KnownGap(s, e) ==
   /\ ~Retire(s, e)
-  /\ \/ s = "self-fix-record-missing"
+  /\ \/ s = "self-fix-record-missing" /\ (e.session = "present" \/ ~MissingSessionFixed \/ e.blocked)
      \/ s = "self-fix-pending" /\
           (IF e.session = "missing" THEN ~MissingSessionFixed \/ e.blocked ELSE e.blocked \/ e.build = "refused")
      \/ s \in KnownHeld \cup KnownQueue /\ (e.blocked \/ e.build = "refused" \/ e.session = "missing")

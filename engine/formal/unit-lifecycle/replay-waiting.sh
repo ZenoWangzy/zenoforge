@@ -135,12 +135,10 @@ printf '%s\n' '{"workers":[]}' > "$WORKERS"
 rm -f "$fixture/sessions/2026/01/01/rollout-$sid.jsonl"
 : > "$LOG"
 dispatch_pending
-dispatch_pending
-if [[ "$(grep -c 'dispatch held unit=issue-2022 reason=worker-command-build-failed' "$LOG" || :)" == 2 ]] \
-  && jq -e '.units[0] | .stage=="review-pending" and .self_fix_pending==true and .self_fix_active==false and .sessions.repair==null' "$UNITS" >/dev/null \
+if jq -e --arg sid "$sid" '.units[0] | .stage=="repair-pending" and .self_fix_pending==false and .self_fix_active==false and .sessions.repair==null and ([.history[] | select(.stage=="self-fix-session-missing" and (.result | contains($sid)))] | length)==1' "$UNITS" >/dev/null \
   && jq -e '.workers | length == 0' "$WORKERS" >/dev/null; then
-  echo 'REPLAY missing self-fix session record: STUCK (known gap; #2025)'
+  echo 'REPLAY missing self-fix session record: REPAIRED (#2039)'
 else
-  echo 'REPLAY missing self-fix session record changed; update the #2025 model' >&2
+  echo 'REPLAY missing self-fix session record did not reach repair' >&2
   exit 1
 fi
