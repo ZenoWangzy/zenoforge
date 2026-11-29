@@ -162,7 +162,7 @@ def _waiter_rows(luna_dir, slots, by_issue, now):
         started = _timestamp_file(marker) or ticket_time
         repo = _repo_for_run_dir(run_dir)
         title, issue = _brief(luna_dir, key)
-        ref = by_issue.get(issue) or {}
+        ref = by_issue.get(((repo or "").casefold(), issue)) or {}
         owner = priority if priority in ("hotfix", "opt") else "pipeline"
         rows.append({"key": key, "repo": repo, "waiting": True, "waiter_ahead": None, "owner": owner,
                      "task": (ref.get("title") or title or key)[:60], "issue": issue, "pr": ref.get("pr"),
@@ -268,13 +268,17 @@ def _epoch(iso):
     except Exception: return None
 
 
-def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic=None, codex_root=""):
+def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic=None, codex_root="", engine_repo=None):
     """pipeline_workers: dashboard `wl` rows; units: ledger rows."""
     now = time.time()
     traffic = traffic or {}
+    if engine_repo is None:
+        engine_repo = os.environ.get("ZF_ENGINE_REPO") or origin_repo(os.environ.get("ZF_ENGINE_REPO_DIR") or os.environ.get("ZF_ENGINE_DIR") or os.path.dirname(os.path.realpath(__file__)))
+    launcher_luna_dir = os.path.expanduser("~/.zenoforge/scratch/luna")
     uptime = float(open("/proc/uptime").read().split()[0])
     by_unit = {u.get("id"): u for u in units}
-    by_issue = {u.get("issue"): u for u in units if u.get("issue")}
+    issue_repo = os.environ.get("ZF_REPO", "").casefold()
+    by_issue = {(issue_repo, u.get("issue")): u for u in units if issue_repo and u.get("issue")}
     items = []
     for w in pipeline_workers:
         if not w.get("alive"): continue
@@ -319,10 +323,15 @@ def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic
         else:
             key = _scope_key(n) if _is_worker_scope(n) else re.sub(r"-\d+$", "", re.sub(r"^opt-|^" + re.escape(prefix) + r"-w-", "", base))
             d = os.path.join(luna_dir, key)
+            if _is_worker_scope(n) and not os.path.isdir(d):
+                fallback = os.path.join(launcher_luna_dir, key)
+                if os.path.isdir(fallback): d = fallback
             owner = "hotfix" if re.search(r"hotfix|(^|-)hf(-|$)", key) or _under_hotfix(props.get(n, {}).get("ControlGroup", "")) \
                 or any(os.path.isdir(f"{os.path.dirname(luna_dir)}/hotfix/wt-{k}") for k in (key, re.sub(r"-r\d+$", "", key))) else "opt"
-            title, num = _brief(luna_dir, key)
-            ref = by_issue.get(num) or {}
+            title, num = _brief(os.path.dirname(d), key)
+            repo = _repo_for_run_dir(d)
+            if not repo and _is_worker_scope(n) and os.path.isdir(d) and os.path.realpath(os.path.dirname(d)) == os.path.realpath(launcher_luna_dir): repo = engine_repo
+            ref = by_issue.get(((repo or "").casefold(), num)) or {}
             bk = _first_line(os.path.join(d, "backend"), 20) or ("zc" if base.startswith("luna-zc-") else "luna")
             tk = _zc_total(d + "/events.jsonl") if bk.startswith("zc") else None
             session_id, model = _stream_identity(d + "/events.jsonl")
@@ -330,7 +339,6 @@ def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic
             if tk is None and bk == "luna":
                 try: tk = _tail_total(rollout or _rollout_for(codex_root, cwd=os.readlink(f"/proc/{int(_first_line(d + '/codex.pid', 12))}/cwd"), now=now) or "")
                 except (OSError, ValueError): pass
-            repo = _repo_for_run_dir(d)
             if started is None:
                 try: started = os.path.getmtime(os.path.join(d, "wrapper.pid"))
                 except OSError: pass
