@@ -11,6 +11,8 @@
 # line. It lives here (not lib.sh) because pipeline-issue-upsert.sh is
 # standalone and sources only this file for it.
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/gh-key-cache.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/gh-graphql-fallback.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/roadmap-rest-fallback.sh"
 gh_query_resource_limit_error() { # stdin: gh stderr → 0 when the query was refused for size
   grep -q 'Resource limits for this query exceeded'
 }
@@ -218,9 +220,7 @@ roadmap_fetch_tree() {
   page_size="${ZF_ROADMAP_QUERY_PAGE_SIZE:-20}"
   [[ "$page_size" =~ ^[1-9][0-9]{0,3}$ ]] || page_size=20
   # 60s default timed out at 68s for 3076 tree nodes (2026-11-18 16:10Z); tree grows, so 300s.
-  raw="$(gh_bound_query_run roadmap "$page_size" -- \
-    timeout "${ZF_ROADMAP_QUERY_TIMEOUT_SECONDS:-300}s" gh api graphql --paginate --slurp \
-    -f query="$query" -F owner="$owner" -F name="$name" -F pageSize=__ZF_QUERY_PAGE__)" || return 1
+  raw="$(ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run roadmap_graphql_pages roadmap_rest_pages "$repo" "$query" "$page_size")" || return 1
   tree="$(roadmap_tree_normalize_pages "$raw")" || return 1
   roadmap_tree_is_valid "$tree" || return 1
   mkdir -p -- "$(dirname -- "$cache_file")" || return 1
@@ -633,7 +633,7 @@ roadmap_issue_create() {
     rm -rf -- "$temp_dir"
     return 1
   fi
-  if ! issue_json="$(timeout 20s gh issue view "$issue_number" --repo "$target_repo" --json number,title,body,state,labels)"; then
+  if ! issue_json="$(ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_external_attempt gh_fallback_external_rest 20s issue view "$issue_number" --repo "$target_repo" --json number,title,body,state,labels)"; then
     echo "roadmap: issue #$issue_number was created at $created_url but could not be read for parent placement" >&2
     rm -rf -- "$temp_dir"
     if [[ "${ZF_ROADMAP_ISSUE_CREATE_BEST_EFFORT_PLACEMENT:-0}" == 1 ]]; then
@@ -715,7 +715,7 @@ roadmap_ensure_issue_parent() (
   fi
   if [ -r "$cache_file.placed" ] && grep -Fqx -- "$number" "$cache_file.placed"; then return 0; fi
   if [ -z "$issue_json" ]; then
-    issue_json="$(timeout 20s gh issue view "$number" --repo "$REPO" --json number,title,body 2>/dev/null)" || { echo "roadmap: could not read #$number to place it" >&2; return 1; }
+    issue_json="$(ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_external_attempt gh_fallback_external_rest 20s issue view "$number" --repo "$REPO" --json number,title,body 2>/dev/null)" || { echo "roadmap: could not read #$number to place it" >&2; return 1; }
   fi
   roadmap_place_issue "$cache_file" "$number" "$issue_json" "$source" "" "$state" || { rc=$?; echo "roadmap: placing #$number failed (rc=$rc)" >&2; return "$rc"; }
 )

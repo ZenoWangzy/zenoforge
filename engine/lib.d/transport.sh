@@ -204,7 +204,6 @@ gh_rate_limit_handle_failure() {
   return 0
 }
 
-
 _gh_api_conditional_call() {
   local attempt_timeout="$1" stderr_file="$2" cache_file="$3" cache_key="$4"
   local cached_key="" etag="" response_file response status code body cache_tmp
@@ -266,13 +265,13 @@ declare -F gh >/dev/null 2>&1 || gh() {
       *) caller_source="${caller_source##*/}" ;;
     esac
   fi
-  ZF_GH_CALLER="${caller_source}:${caller_line}"
+  ZF_GH_CALLER="${ZF_GH_CALLER_OVERRIDE:-${caller_source}:${caller_line}}"
   export ZF_GH_CALLER
   [[ "${ZF_AGENT_TEST_MODE:-0}" == 1 ]] || gh_budget_sample || :
   if [ "${ZF_PIPELINE_CALL_PROFILE_ENABLED:-0}" = 1 ]; then
-    profile_source="${BASH_SOURCE[1]:-}"
-    profile_function="${FUNCNAME[1]:-main}"
-    profile_line="${BASH_LINENO[0]:-0}"
+    profile_source="${ZF_GH_PROFILE_SOURCE_OVERRIDE:-${BASH_SOURCE[1]:-}}"
+    profile_function="${ZF_GH_PROFILE_FUNCTION_OVERRIDE:-${FUNCNAME[1]:-main}}"
+    profile_line="${ZF_GH_PROFILE_LINE_OVERRIDE:-${BASH_LINENO[0]:-0}}"
     if [ "$profile_function" = guarded_write ]; then
       profile_source="${BASH_SOURCE[2]:-}"
       profile_function="${FUNCNAME[2]:-main}"
@@ -289,6 +288,15 @@ declare -F gh >/dev/null 2>&1 || gh() {
         "$profile_source" "$profile_function" "$profile_line" "${args[@]}"
     fi
     return 75
+  fi
+  if [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 ]] && [[ "${1:-}:${2:-}" =~ ^(issue|pr):(view|list)$ ]]; then
+    ZF_GH_PROFILE_SOURCE_OVERRIDE="$profile_source" ZF_GH_PROFILE_FUNCTION_OVERRIDE="$profile_function" ZF_GH_PROFILE_LINE_OVERRIDE="$profile_line" \
+      gh_fallback_run gh_fallback_cli_attempt gh_fallback_cli_rest "$@"
+    return $?
+  elif [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 && "${1:-}:${2:-}" == api:graphql ]] && gh_fallback_graphql_read "$@"; then
+    ZF_GH_RETRY_MAX_ATTEMPTS=1 ZF_GH_PROFILE_SOURCE_OVERRIDE="$profile_source" ZF_GH_PROFILE_FUNCTION_OVERRIDE="$profile_function" ZF_GH_PROFILE_LINE_OVERRIDE="$profile_line" \
+      gh_fallback_run gh_fallback_graphql_attempt gh_fallback_graphql_rest gh "$@"
+    return $?
   fi
   case "${1:-}:${2:-}" in
     issue:view|issue:list|pr:view|pr:list|pr:checks|pr:diff|pr:status|run:view|run:list|label:list|repo:view|repo:list|workflow:view|workflow:list|release:view|release:list|variable:get|variable:list|auth:status)
@@ -479,14 +487,23 @@ gh_timeout() {
   [ "$#" -ge 1 ] || return 2
   timeout_value="$1"
   shift
-  [[ "${ZF_AGENT_TEST_MODE:-0}" == 1 ]] || gh_budget_sample || :
   if [ "${ZF_PIPELINE_CALL_PROFILE_ENABLED:-0}" = 1 ]; then
-    profile_source="${BASH_SOURCE[1]:-}"
-    profile_function="${FUNCNAME[1]:-main}"
-    profile_line="${BASH_LINENO[0]:-0}"
+    profile_source="${ZF_GH_PROFILE_SOURCE_OVERRIDE:-${BASH_SOURCE[1]:-}}"
+    profile_function="${ZF_GH_PROFILE_FUNCTION_OVERRIDE:-${FUNCNAME[1]:-main}}"
+    profile_line="${ZF_GH_PROFILE_LINE_OVERRIDE:-${BASH_LINENO[0]:-0}}"
     profile_source="${profile_source##*/}"
     profile_started_us="${EPOCHREALTIME/./}"
   fi
+  if [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 ]] && [[ "${1:-}:${2:-}" =~ ^(issue|pr):(view|list)$ ]]; then
+    ZF_GH_RETRY_MAX_ATTEMPTS=1 ZF_GH_PROFILE_SOURCE_OVERRIDE="$profile_source" ZF_GH_PROFILE_FUNCTION_OVERRIDE="$profile_function" ZF_GH_PROFILE_LINE_OVERRIDE="$profile_line" \
+      gh_fallback_run gh_fallback_timeout_attempt gh_fallback_timeout_rest "$timeout_value" "${#timeout_options[@]}" "${timeout_options[@]}" "$@"
+    return $?
+  elif [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 && "${1:-}:${2:-}" == api:graphql ]] && gh_fallback_graphql_read "$@"; then
+    ZF_GH_RETRY_MAX_ATTEMPTS=1 ZF_GH_PROFILE_SOURCE_OVERRIDE="$profile_source" ZF_GH_PROFILE_FUNCTION_OVERRIDE="$profile_function" ZF_GH_PROFILE_LINE_OVERRIDE="$profile_line" \
+      gh_fallback_run gh_fallback_timeout_attempt gh_fallback_timeout_graphql_rest "$timeout_value" "${#timeout_options[@]}" "${timeout_options[@]}" "$@"
+    return $?
+  fi
+  [[ "${ZF_AGENT_TEST_MODE:-0}" == 1 ]] || gh_budget_sample || :
   api_class="$(gh_rate_limit_api_class "$@")"
   if gh_rate_limit_active "$api_class"; then
     status=75
@@ -748,16 +765,13 @@ gh_failure_is_transient() {
   grep -qiE 'TLS handshake timeout|i/o timeout|connection reset|connection refused|dial tcp|context deadline exceeded|Temporary failure in name resolution|Could not resolve host|net/http: |HTTP 5[0-9][0-9]|HTTP/1\.[01] 5[0-9][0-9]|HTTP 429|HTTP/1\.[01] 429|too many requests|Gateway Timeout|Service Unavailable|Bad Gateway|unexpected EOF|timed out after [0-9]+s' <<< "$1"
 }
 
-
 gh_failure_graphql_error_line() {
   grep -iE -m 1 'Resource limits for this query exceeded|MAX_NODE_LIMIT_EXCEEDED|GraphQL (validation|syntax|parse) error|Unknown (argument|type|directive) .+|Cannot query field .+ on type|Selections can.t be made on scalars|Expected value of type .+|Variable .+(was provided invalid value|is never used|but not used)|Field .+doesn.t (exist|accept)|Field .+ of type .+ must have a selection|Argument .+ (has an )?invalid value|Fragment .+(was defined, but not used|cannot be spread)|Could not resolve to a (Repository|node|Issue|PullRequest)' <<< "$1"
 }
 
-
 gh_failure_is_non_retryable_graphql() {
   gh_failure_graphql_error_line "$1" >/dev/null
 }
-
 
 gh_failure_log() {
   local message="$1" line

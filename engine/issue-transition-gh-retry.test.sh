@@ -62,6 +62,10 @@ if [[ "$GH_MODE" == retry502 ]]; then
   echo 'gh: Bad Gateway (HTTP 502)' >&2
   exit 1
 fi
+if [[ "$GH_MODE" == retry500 ]]; then
+  echo 'gh: Internal Server Error (HTTP 500)' >&2
+  exit 1
+fi
 if [[ "$GH_MODE" == complexity ]] || { [[ "$GH_MODE" == rest || "$GH_MODE" == primary || "$GH_MODE" == edit404 ]] && [[ "$1 $2 ${3:-}" == 'issue view 5314' ]]; }; then
   for _ in $(seq 1 300); do echo 'Resource limits for this query exceeded.' >&2; done
   exit 1
@@ -148,7 +152,7 @@ echo 'ok - GraphQL complexity refusal fails after one attempt with one log line'
 export GH_MODE=retry502
 : > "$GH_CALL_LOG"
 : > "$GH_SLEEP_LOG"
-if gh issue view 5314 --repo "$REPO" --json labels > "$AGENT_HOME/502.out" 2> "$AGENT_HOME/502.err"; then
+if gh api --method GET repos/fixture/repo/issues/5314 > "$AGENT_HOME/502.out" 2> "$AGENT_HOME/502.err"; then
   echo 'not ok - repeated 502 unexpectedly succeeded' >&2
   exit 1
 fi
@@ -160,7 +164,7 @@ echo 'ok - HTTP 502 retries stop at the configured three attempts with backoff'
 export ZF_GH_RETRY_MAX_ATTEMPTS=01
 : > "$GH_CALL_LOG"
 : > "$GH_SLEEP_LOG"
-if gh issue view 5314 --repo "$REPO" --json labels > "$AGENT_HOME/one.out" 2> "$AGENT_HOME/one.err"; then
+if gh api --method GET repos/fixture/repo/issues/5314 > "$AGENT_HOME/one.out" 2> "$AGENT_HOME/one.err"; then
   echo 'not ok - repeated 502 unexpectedly succeeded with one configured attempt' >&2
   exit 1
 fi
@@ -174,10 +178,21 @@ export ZF_GH_RETRY_MAX_ATTEMPTS=999999999999999999999999999999
 export ZF_GH_RETRY_BACKOFF_SECONDS=08
 : > "$GH_CALL_LOG"
 : > "$GH_SLEEP_LOG"
-if gh issue view 5314 --repo "$REPO" --json labels > "$AGENT_HOME/large.out" 2> "$AGENT_HOME/large.err"; then
+if gh api --method GET repos/fixture/repo/issues/5314 > "$AGENT_HOME/large.out" 2> "$AGENT_HOME/large.err"; then
   echo 'not ok - repeated 502 with oversized retry configuration unexpectedly succeeded' >&2
   exit 1
 fi
+[[ "$(wc -l < "$GH_CALL_LOG" | tr -d ' ')" == 5 ]]
+[[ "$(cat "$GH_SLEEP_LOG")" == $'8\n16\n30\n30' ]]
+export GH_MODE=retry500 ZF_GH_RETRY_MAX_ATTEMPTS=01
+: > "$GH_CALL_LOG"
+: > "$GH_SLEEP_LOG"
+if gh issue view 5314 --repo "$REPO" --json labels > /dev/null 2> "$AGENT_HOME/one.err"; then exit 1; fi
+[[ "$(wc -l < "$GH_CALL_LOG" | tr -d ' ')" == 1 && ! -s "$GH_SLEEP_LOG" ]]
+export ZF_GH_RETRY_MAX_ATTEMPTS=999999999999999999999999999999
+: > "$GH_CALL_LOG"
+: > "$GH_SLEEP_LOG"
+if gh issue view 5314 --repo "$REPO" --json labels > /dev/null 2> "$AGENT_HOME/large.err"; then exit 1; fi
 [[ "$(wc -l < "$GH_CALL_LOG" | tr -d ' ')" == 5 ]]
 [[ "$(cat "$GH_SLEEP_LOG")" == $'8\n16\n30\n30' ]]
 export ZF_GH_RETRY_MAX_ATTEMPTS=3 ZF_GH_RETRY_BACKOFF_SECONDS=2
