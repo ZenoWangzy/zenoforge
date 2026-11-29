@@ -360,7 +360,7 @@ main_red_test_file_streak_state_write() {
 
 open_main_red_test_file_streak_sweep() {
   local runs recent state_file state state_runs active next_active cached run_json run_id attempt sha log files_json
-  local first_run_id first_sha latest_run_id latest_sha file entry new_state open_prs_json='' holder claim_status
+  local first_red_run latest_red_run first_run_id first_sha latest_run_id latest_sha file entry new_state open_prs_json='' holder claim_status
   local -a recent_runs=() run_files=() common_files=()
   local -A common=() observed=()
   runs="$(ci_main_completed_push_runs engine-tests.yml)" || {
@@ -402,9 +402,12 @@ open_main_red_test_file_streak_sweep() {
   fi
   active="$(jq -c '.active' <<< "$state")"
   mapfile -t recent_runs < <(jq -c '.[]' <<< "$recent")
-  first_run_id="$(jq -r '.id // empty' <<< "${recent_runs[2]}")"
-  first_sha="$(jq -r '.head_sha // empty' <<< "${recent_runs[2]}")"
-  latest_run_id="$(jq -r '.id // empty' <<< "${recent_runs[0]}")" latest_sha="$(jq -r '.head_sha // empty' <<< "${recent_runs[0]}")"
+  first_red_run="$(jq -c 'sort_by([.created_at // "", (.id | tonumber? // 0), (.run_attempt | tonumber? // 0)]) | .[0]' <<< "$recent")" || return 0
+  latest_red_run="$(jq -c 'sort_by([.created_at // "", (.id | tonumber? // 0), (.run_attempt | tonumber? // 0)]) | .[-1]' <<< "$recent")" || return 0
+  first_run_id="$(jq -r '.id // empty' <<< "$first_red_run")"
+  first_sha="$(jq -r '.head_sha // empty' <<< "$first_red_run")"
+  latest_run_id="$(jq -r '.id // empty' <<< "$latest_red_run")"
+  latest_sha="$(jq -r '.head_sha // empty' <<< "$latest_red_run")"
   [[ "$first_run_id" =~ ^[1-9][0-9]*$ && "$latest_run_id" =~ ^[1-9][0-9]*$ \
     && "$first_sha" =~ ^[0-9a-f]{40}$ && "$latest_sha" =~ ^[0-9a-f]{40}$ ]] || return 0
   next_active='{}'

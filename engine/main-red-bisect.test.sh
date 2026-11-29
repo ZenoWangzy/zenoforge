@@ -871,9 +871,9 @@ run_streak_case expired "expired claim does not suppress incident" 1
 run_streak_case open-pr "open PR touching failing test suppresses incident" 0
 
 reset_streak_case
-FAKE_ROADMAP_BAD_ID=1 main_red_test_file_streak_sweep >"$test_root/placement-failure.stdout" 2>"$test_root/placement-failure.stderr"
+FAKE_ROADMAP_BAD_ID=1 main_red_test_file_streak_sweep >"$test_root/placement-failure.log" 2>&1
 assert_eq "roadmap placement failure leaves one created incident" 1 "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log")"
-assert_contains "roadmap placement failure is logged" "$(cat "$test_root/placement-failure.stderr")" \
+assert_contains "roadmap placement failure is logged" "$(cat "$test_root/placement-failure.log")" \
   'roadmap: issue #9001 was created at https://github.com/test/repo/issues/9001 but parent placement failed'
 assert_eq "roadmap placement failure records the streak as filed" "$first_streak_sha" \
   "$(jq -r '.active["engine/mac-autopilot/scheduler-part-4.test.sh"].first_sha // empty' "$streak_state")"
