@@ -144,7 +144,8 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && "${1:-}" != --views && "${
   fi
   [[ -z "$reconcile_event" ]] || say "$reconcile_event"
 fi
-CFG="$(cat "$A/config.json")"; source "$HERE/scheduler.d/config-snapshot.sh"; scheduler_config_snapshot
+CFG="$(scheduler_config_json "$HERE/.." "$A/config.json")" || exit 1
+source "$HERE/scheduler.d/config-snapshot.sh"; scheduler_config_snapshot
 ISSUE_INTAKE_REMOTE_READ_CAP="${SCHED_CONFIG[ISSUE_INTAKE_REMOTE_READ_CAP]-}"
 [[ "$ISSUE_INTAKE_REMOTE_READ_CAP" =~ ^[0-9]+$ ]] || ISSUE_INTAKE_REMOTE_READ_CAP=24
 [[ "$RULE_COMMAND" == true ]] || warn_forbidden_model_config
@@ -258,11 +259,7 @@ WEB_ADVISOR_PROVIDER_EXHAUSTED_MARKER_FILE="${WEB_ADVISOR_PROVIDER_EXHAUSTED_MAR
 source "$HERE/../lib.d/codex-budget.sh"
 SCHED_MODEL_POLICY_FILE="$(sched_config_file model-policy.default.json 2>/dev/null || true)"
 [[ -r "$SCHED_MODEL_POLICY_FILE" ]] || SCHED_MODEL_POLICY_FILE="$ENGINE_ROOT/engine/model-policy.default.json"
-if [[ -s "$MODEL_POLICY_FILE" ]]; then
-  SCHED_MODEL_POLICY_JSON="$(model_policy_effective_live_json "$MODEL_POLICY_FILE")" || exit 1
-else
-  SCHED_MODEL_POLICY_JSON="$(cat "$SCHED_MODEL_POLICY_FILE" 2>/dev/null || echo '{}')"
-fi
+SCHED_MODEL_POLICY_JSON="$(if [[ -s "$MODEL_POLICY_FILE" ]]; then model_policy_effective_live_json "$MODEL_POLICY_FILE"; else cat "$SCHED_MODEL_POLICY_FILE" 2>/dev/null || echo '{}'; fi)" || exit 1
 # 只认提供方错误行的措辞，且只看日志尾部：worker 日志里满是代码/文档/测试输出（曾因技能说明里的
 # "an overloaded word" 误判整个 codex 冷却 30 分钟）。
 PROVIDER_LIMIT_RE='hit your (session|usage) limit|^ERROR: .*(at capacity|rate limit|usage limit|overloaded|quota)|overloaded_error|rate_limit_error|429 Too Many Requests'

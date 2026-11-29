@@ -132,9 +132,11 @@ check "scheduler uses the host work model and keeps both forbidden lists" "$(hea
 check "scheduler uses host model families and retains unset target families" "$(sed -n 3p <<<"$policy_result")" 'codex|glm'
 check "scheduler uses host caps and budget while retaining target choices and rules" "$(tail -n 1 <<<"$policy_result")" '2|5|30|target'
 printf '%s\n' '{"forbidden":["a"]}' > "$policy_home/model-policy.json"
+printf '{}\n' > "$policy_home/mac-autopilot/config.template.json"
 policy_result="$(scheduler_policy)"
 check "scheduler uses the target work model when the host leaves it unset" "$(head -n 2 <<<"$policy_result")" $'gpt-6-luna\n["a","b"]'
 check "scheduler uses target model families when the host leaves them unset" "$(sed -n 3p <<<"$policy_result")" 'unknown|glm'
+check "scheduler uses target caps when the host leaves them unset" "$(tail -n 1 <<<"$policy_result")" '8|5|100|target'
 
 check "engine inside the target: both default to the file's location, home to ~/.zenoforge" \
   "$(resolve "$target/engine" "${unset_all[@]}")" "$target/engine|$target|$HOME/.zenoforge"

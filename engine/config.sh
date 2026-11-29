@@ -329,11 +329,8 @@ zf_config_choices() {
   shift 2
   [[ "$relative_path" != /* ]] || return 2
   case "/$relative_path/" in */../*) return 2 ;; esac
+  [[ -n "$source_file" ]] || source_file="$(zf_config_file "$relative_path")" || return 1
   host_file="$AGENT_HOME/$relative_path"
-  if [[ -z "$source_file" ]]; then
-    source_file="$(zf_config_file "$relative_path" 2>/dev/null)" || source_file=""
-    if [[ -z "$source_file" ]]; then [[ -f "$host_file" ]] || return 1; source_file=/dev/stdin; fi
-  fi
   [[ -e "$host_file" ]] || { cat -- "$source_file"; return; }
   jq -s --arg choices "$*" '
     def present($path):
@@ -346,11 +343,11 @@ zf_config_choices() {
     | if ($target | type) != "object" or ($host | type) != "object" then error("config must be an object") else . end
     | reduce ($choices | split(" ")[]) as $choice ($target;
         ($choice | split(".")) as $path
-        | if ($host | present($path)) and ($host | getpath($path)) != null then
+        | if ($host | present($path)) then
             ($host | getpath($path)) as $override | getpath($path) as $original
-            | setpath($path; if ($original | type) == "object" and ($override | type) == "object" then $original * ($override | walk(if type == "object" then with_entries(select(.value != null)) else . end)) else $override end)
+            | setpath($path; if ($original | type) == "object" and ($override | type) == "object" then $original * $override else $override end)
           else . end)
-  ' "$source_file" "$host_file" <<< '{}'
+  ' "$source_file" "$host_file"
 }
 
 zf_worker_mem_cap() {
