@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -17,8 +17,66 @@ const {
   intersectingFocusedTestPaths,
   orderFocusedTestPaths,
   RELATED_TESTS,
+  AUDIT_TESTS,
 } = await import('./focused-test-paths.mjs');
 const { readPackJson } = await import('./pack-dir.mjs');
+
+test('engine shell changes select the stage-label audit, but outside markdown does not', () => {
+  const audit = 'engine/stage-label-writers.test.sh';
+  const otherAudits = ['engine/codex-plugins-off-lint.test.sh', 'engine/agent-lib-call-ratchet.test.sh', 'engine/issue-loop-merge-boundary.test.sh'];
+  const tracked = new Set([audit, ...otherAudits, 'engine/issue-pipeline.test.sh']);
+  for (const path of ['engine/lib.d/release-walk.sh', 'engine/issue-pipeline.sh']) {
+    const selected = focusedTestPaths([path], tracked);
+    assert.ok(selected.includes(audit), path);
+    assert.ok(selected.includes(otherAudits[0]), path);
+  }
+  for (const suite of otherAudits) assert.ok(focusedTestPaths(['engine/lib.d/release-walk.sh'], tracked).includes(suite), suite);
+  assert.ok(!focusedTestPaths(['docs/notes.md'], tracked).includes(audit));
+});
+
+test('changing an engine test selects the audit selection guard', () => {
+  const guard = 'engine/focused-test-paths.test.mjs';
+  for (const path of ['engine/new-audit.test.sh', 'engine/new-audit.test.mjs', 'engine/open-pr-snapshot.test.py']) {
+    assert.ok(focusedTestPaths([path], new Set([guard, 'engine/tick-speed.test.sh'])).includes(guard), path);
+  }
+});
+
+test('tracked engine audit globs have focused selection rules', () => {
+  const root = new URL('../', import.meta.url);
+  const suites = execFileSync('git', ['ls-files', '-z', '--', 'engine/*.test.sh', 'engine/*.test.mjs', 'engine/*.test.py'], {
+    cwd: root, encoding: 'utf8',
+  }).split('\0').filter(Boolean);
+  const missingRules = (suite, source) => {
+    const owners = suite.endsWith('.test.py')
+      ? [...(RELATED_TESTS.get(suite) ?? []), suite.replace(/\.py$/, '.sh')].filter((path) => suites.includes(path))
+      : [suite];
+    return source.replace(/\\\r?\n\s*/g, ' ').split('\n').flatMap((line) => {
+      const args = line.match(/\bgit\b[^|\n]*\bls-files\b([^|\n]*)/)?.[1] ?? '';
+      return [...args.matchAll(/(['"])(engine\/[^'"]+)\1/g)]
+        .map(([, , path]) => path)
+        .filter((path) => /[*?[]/.test(path) || path.endsWith('/') || (existsSync(new URL(`../${path}`, import.meta.url)) && statSync(new URL(`../${path}`, import.meta.url)).isDirectory()))
+        .map((path) => /[*?[]/.test(path) || path.endsWith('/') ? path : `${path}/`)
+        .filter((path) => !AUDIT_TESTS.get(path)?.some((test) => owners.includes(test)))
+        .map((path) => `${suite}: ${path}`);
+    });
+  };
+  const uncovered = suites.flatMap((suite) => missingRules(suite, readFileSync(new URL(`../${suite}`, import.meta.url), 'utf8')));
+  assert.deepEqual(uncovered, []);
+  const unregistered = [
+    'git ls-files',
+    "'engine/unregistered-*.sh'",
+  ].join(' ');
+  assert.deepEqual(missingRules('engine/unregistered.test.sh', unregistered), [
+    'engine/unregistered.test.sh: engine/unregistered-*.sh',
+  ]);
+  const directory = [
+    'git ls-files',
+    "'engine/unregistered/'",
+  ].join(' ');
+  assert.deepEqual(missingRules('engine/unregistered.test.sh', directory), [
+    'engine/unregistered.test.sh: engine/unregistered/',
+  ]);
+});
 
 test('maps the traffic installer to its executable owner contract', () => {
   const suites = ['engine/network-traffic.test.sh'];
@@ -678,6 +736,7 @@ test('historical ranges use current focused-test mappings', () => {
     mkdirSync(dirname(mapper), { recursive: true });
     writeFileSync(mapper, readFileSync(new URL('./focused-test-paths.mjs', import.meta.url), 'utf8'));
     writeFileSync(join(dirname(mapper), 'pack-dir.mjs'), readFileSync(new URL('./pack-dir.mjs', import.meta.url), 'utf8'));
+    copyFileSync(new URL('./repo-wide-audit-tests.json', import.meta.url), join(dirname(mapper), 'repo-wide-audit-tests.json'));
     writeFileSync(join(root, 'engine/roadmap.sh'), '#!/usr/bin/env bash\necho old\n');
     execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
     execFileSync('git', ['config', 'user.name', 'fixture'], { cwd: root });
@@ -1323,7 +1382,7 @@ test('the RELATED_TESTS literal does not grow: new rows go to engine/related-tes
 test('related-tests.d fragments add rows and extend existing keys', () => {
   const dir = mkdtempSync(join(tmpdir(), 'related-fragments-'));
   try {
-    for (const file of ['focused-test-paths.mjs', 'pack-dir.mjs', 'related-tests-dir.mjs']) copyFileSync(new URL(`./${file}`, import.meta.url), join(dir, file));
+    for (const file of ['focused-test-paths.mjs', 'pack-dir.mjs', 'related-tests-dir.mjs', 'repo-wide-audit-tests.json']) copyFileSync(new URL(`./${file}`, import.meta.url), join(dir, file));
     mkdirSync(join(dir, 'related-tests.d'));
     writeFileSync(join(dir, 'related-tests.d', 'a.json'), JSON.stringify({ 'engine/new-a.sh': ['engine/new-a.test.sh'], 'engine/lib.sh': ['engine/extra.test.sh'] }));
     writeFileSync(join(dir, 'related-tests.d', 'b.json'), JSON.stringify({ 'engine/new-b.sh': ['engine/new-b.test.sh'] }));

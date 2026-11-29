@@ -8,7 +8,8 @@ import { zfConfigJson } from './pack-dir.mjs';
 const PACK_REL = process.env.ZF_PACK_REL || 'engine';
 const PACK_PREFIX = `${PACK_REL}/`;
 const packPath = (path) => path.startsWith('engine/') ? PACK_PREFIX + path.slice('engine/'.length) : path;
-
+export const AUDIT_TESTS = new Map(Object.entries(JSON.parse(readFileSync(new URL('./repo-wide-audit-tests.json', import.meta.url), 'utf8'))).map(([path, tests]) => [packPath(path), tests.map(packPath)]));
+const AUDIT_PATTERNS = [...AUDIT_TESTS].map(([path, tests]) => [new RegExp(`^${path.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.').replace(/\[!/g, '[^')}${path.endsWith('/') ? '.*' : ''}$`), tests]);
 const DEPENDENCY_FILE_TESTS = Object.freeze([
   // Suites that import an installed package (yaml) or spawn loaders, plus suites naming the files.
   'engine/ci-priority-lane.test.mjs', 'engine/ci-runner-lanes.test.mjs',
@@ -21,7 +22,6 @@ const DEPENDENCY_FILE_TESTS = Object.freeze([
   'scripts/ensure-ci-runner-disk.test.mjs',
   'scripts/deploy-regression-contract.test.mjs',
 ].map(packPath));
-
 const CI_TREE_TESTS = Object.freeze([
   'engine/ci-infrastructure-focused.test.sh', 'engine/ci-toolchain-preflight.test.mjs',
   'engine/ci-wiring-pr-skips-full-plane.test.mjs',
@@ -29,7 +29,6 @@ const CI_TREE_TESTS = Object.freeze([
   'scripts/ci/dagger-run.test.mjs',
   'scripts/ci/prepare-dagger-input.test.mjs',
 ].map(packPath));
-
 export const RELATED_TESTS = (await import('./related-tests-dir.mjs').catch(() => ({ addRelatedTestFragments: (map) => map }))).addRelatedTestFragments(new Map([ // new rows: related-tests.d/*.json; a lone copy of this file has none
 
   ['tools/main-red-revert.sh', ['tools/main-red-revert.test.sh', 'tools/pin-fail-triage.test.sh']], ['tools/pin-fail-triage.sh', ['tools/pin-fail-triage.test.sh']],
@@ -812,6 +811,7 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
   } catch { /* Unresolvable refs: every changed script still needs coverage. */ }
 
   for (const path of changedPaths) {
+    for (const [pattern, suites] of AUDIT_PATTERNS) if (pattern.test(path)) for (const candidate of resolveTrackedSuitePaths(suites, tracked, refs.cwd ?? process.cwd())) tests.add(candidate);
     if (path.startsWith(`${PACK_PREFIX}vendor/`)) { if (/\.(?:bash|sh|mjs|py|js|ts|cjs)$/.test(path)) for (const candidate of resolveTrackedSuitePaths([packPath('engine/suppression-ratchet.test.sh')], tracked, refs.cwd ?? process.cwd())) tests.add(candidate); continue; } // vendored upstream text has no pipeline test of ours
     // Growth of any engine/tools source file (or an edit to the baseline) must fail before merge, not on main CI.
     if (path === 'tools/size-baseline.txt' || path === 'tools/shortcut-baseline.txt' || path === 'tools/comment-baseline.txt' || path === 'tools/suppression-baseline.txt' || path === 'tools/suppression-exceptions.json' || (/^(?:engine|tools|cli)\/.*\.(?:bash|sh|mjs|py|js|ts|cjs)$/.test(path) && !/\.test\.|(?:^|\/)test-[^/]*\.sh$|\/vendor\/|\/fixtures?\//.test(path))) for (const candidate of resolveTrackedSuitePaths(path === 'tools/suppression-baseline.txt' || path === 'tools/suppression-exceptions.json' ? [packPath('engine/suppression-ratchet.test.sh')] : path.startsWith('cli/') ? [packPath('engine/comment-ratchet.test.sh'), packPath('engine/suppression-ratchet.test.sh')] : [packPath('engine/size-ratchet.test.sh'), packPath('engine/shortcut-ratchet.test.sh'), packPath('engine/comment-ratchet.test.sh'), packPath('engine/suppression-ratchet.test.sh')], tracked, refs.cwd ?? process.cwd())) tests.add(candidate);
