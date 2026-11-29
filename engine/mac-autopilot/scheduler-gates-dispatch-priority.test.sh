@@ -56,9 +56,15 @@ actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending"},{"id":"issue-3","issue":3,"stage":"implement-pending","labels":["hotfix"]},{"id":"main-red","main_red":true,"stage":"implement-pending"},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
 TICK_PRS=''
 tick_prs_prime() { :; }
+local_refill_prs_primed=false
 dispatch_pr_snapshot dispatch_pending
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-3,issue-2,main-red,pr-7' ]] || { echo "unavailable PR census blocked dispatch: $actual"; exit 1; }
+[[ "$local_refill_prs_primed" == false ]] || { echo 'failed PR census suppressed the refill retry'; exit 1; }
+tick_prs_prime() { TICK_PRS='[]'; }
+dispatch_pr_snapshot dispatch_pending
+[[ "$local_refill_prs_primed" == true ]] || { echo 'successful PR census was not shared with the refill'; exit 1; }
+unset local_refill_prs_primed
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","supervisor_owned":true},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
 TICK_PRS=''
 dispatch_pr_snapshot dispatch_pending

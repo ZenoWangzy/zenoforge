@@ -446,6 +446,7 @@ dispatch_pr_snapshot() {
     slow_call_yield "$phase" dispatch_pr_collect || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
   else dispatch_pr_collect; fi
+  [[ -z "${local_refill_prs_primed+x}" || -z "${TICK_PRS:-}" ]] || local_refill_prs_primed=true
   LIVE_WORKER_CACHE_UNTIL=0
 }
 # ---------- 2. 派发（焦点与并发；预算只告警） ----------

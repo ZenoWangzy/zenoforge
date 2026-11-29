@@ -3407,7 +3407,7 @@ git() {
   command git "$@"
 }
 dispatch() { dispatched+=("$1:$4"); }
-tick_prs_prime() { census_primes=$((census_primes + 1)); }
+tick_prs_prime() { census_primes=$((census_primes + 1)); TICK_PRS='[]'; }
 pick() { PICK_MODEL=fixture-model; PICK_EFFORT=high; }
 # This suite checks scheduler behavior; family availability is covered by
 # review-family.test.sh.
