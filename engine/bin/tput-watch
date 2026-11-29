@@ -45,7 +45,7 @@ WORKER_ROUNDS_LIMIT = 3  # Three rounds or briefs signals that a ticket needs a 
 STUCK_UNIT_SECONDS = 2 * 60 * 60  # Long-lived drive/wait/ship units need inspection after two hours.
 WORKER_EVENT_STALE_SECONDS = 20 * 60  # No worker event growth for twenty minutes indicates a stall.
 
-PRODUCT_PATH_PREFIXES = (
+DEFAULT_PRODUCT_PATH_PREFIXES = (
     "apps/",
     "packages/",
     "services/",
@@ -56,6 +56,13 @@ PRODUCT_PATH_PREFIXES = (
     "client/",
     "migrations/",
     "supabase/",
+)
+PRODUCT_PATH_PREFIXES = tuple(
+    (
+        os.environ.get("ZF_PRODUCT_PATH_PREFIXES")
+        or os.environ.get("ZF_PRODUCT_PREFIXES")
+        or ",".join(DEFAULT_PRODUCT_PATH_PREFIXES)
+    ).split(",")
 )
 
 
