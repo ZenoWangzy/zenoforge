@@ -115,24 +115,26 @@ unset_all=(-u ZF_ENGINE_DIR -u ZF_REPO_DIR -u ZF_HOME -u AGENT_HOME)
 policy_repo="$test_env_root/policy-target"
 policy_runtime="$test_env_root/policy-runtime"
 policy_home="$test_env_root/policy-home"
-mkdir -p "$policy_repo/.zenoforge" "$policy_runtime/alerts" "$policy_home"
+mkdir -p "$policy_repo/.zenoforge" "$policy_runtime/alerts" "$policy_home/mac-autopilot"
 jq '.forbidden = ["b"] | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
-printf '{}\n' > "$policy_runtime/config.json"
+printf '%s\n' '{"max_workers":8,"implement_cap":5,"daily_token_budget":100,"merge_gate":{"main_workflow":"target"}}' > "$policy_runtime/config.json"
+printf '%s\n' '{"max_workers":2,"daily_token_budget":30,"merge_gate":{"main_workflow":"host"}}' > "$policy_home/mac-autopilot/config.template.json"
 scheduler_policy() {
   env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE \
     AGENT_HOME="$policy_home" ZF_REPO_DIR="$policy_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
     MAC_AUTOPILOT_ROOT="$policy_repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$test_env_root" \
     MAC_AUTOPILOT_RUNTIME_DIR="$policy_runtime" AUTOPI_TEST_LIBRARY_ONLY=true \
-    bash -c 'source "$1/mac-autopilot/scheduler.sh"; model_policy_role_fields work | cut -f2; jq -c .forbidden <<<"$SCHED_MODEL_POLICY_JSON"; printf "%s|%s\n" "$(review_identity_family custom-work || printf unknown)" "$(review_identity_family GLM-test || printf unknown)"' _ "$SCRIPT_DIR"
+    bash -c 'source "$1/mac-autopilot/scheduler.sh"; model_policy_role_fields work | cut -f2; jq -c .forbidden <<<"$SCHED_MODEL_POLICY_JSON"; printf "%s|%s\n" "$(review_identity_family custom-work || printf unknown)" "$(review_identity_family GLM-test || printf unknown)"; printf "%s|%s|%s|%s\n" "$MAX" "$IMPLEMENT_CAP" "$BUDGET" "$(jq -r .merge_gate.main_workflow <<<"$CFG")"' _ "$SCRIPT_DIR"
 }
 printf '%s\n' '{"roles":{"work":{"model":"terra"}},"forbidden":["a"],"model_families":{"codex":["custom-*"]}}' > "$policy_home/model-policy.json"
 policy_result="$(scheduler_policy)"
 check "scheduler uses the host work model and keeps both forbidden lists" "$(head -n 2 <<<"$policy_result")" $'terra\n["a","b"]'
-check "scheduler uses host model families and retains unset target families" "$(tail -n 1 <<<"$policy_result")" 'codex|glm'
+check "scheduler uses host model families and retains unset target families" "$(sed -n 3p <<<"$policy_result")" 'codex|glm'
+check "scheduler uses host caps and budget while retaining target choices and rules" "$(tail -n 1 <<<"$policy_result")" '2|5|30|target'
 printf '%s\n' '{"forbidden":["a"]}' > "$policy_home/model-policy.json"
 policy_result="$(scheduler_policy)"
 check "scheduler uses the target work model when the host leaves it unset" "$(head -n 2 <<<"$policy_result")" $'gpt-6-luna\n["a","b"]'
-check "scheduler uses target model families when the host leaves them unset" "$(tail -n 1 <<<"$policy_result")" 'unknown|glm'
+check "scheduler uses target model families when the host leaves them unset" "$(sed -n 3p <<<"$policy_result")" 'unknown|glm'
 
 check "engine inside the target: both default to the file's location, home to ~/.zenoforge" \
   "$(resolve "$target/engine" "${unset_all[@]}")" "$target/engine|$target|$HOME/.zenoforge"
