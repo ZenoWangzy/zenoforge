@@ -118,6 +118,9 @@ def issue_shape(row, fields, repo):
                      "updatedAt": "updated_at", "closedAt": "closed_at", "url": "html_url", "author": "user"}
     if any(source not in row for field, source in source_fields.items() if field in fields):
         raise ReadFailure("REST issue response is incomplete")
+    required_strings = {"createdAt": "created_at", "updatedAt": "updated_at", "url": "html_url"}
+    if any(field in fields and not isinstance(row.get(source), str) for field, source in required_strings.items()):
+        raise ReadFailure("REST issue response is incomplete")
     if "labels" in fields and not isinstance(row.get("labels"), list):
         raise ReadFailure("REST issue labels are unavailable")
     if "title" in fields and not isinstance(row.get("title"), str):

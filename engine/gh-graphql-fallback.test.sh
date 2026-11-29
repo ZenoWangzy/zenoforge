@@ -52,7 +52,12 @@ case "${1:-} ${2:-}" in
     printf 'gh: HTTP %s: gateway error (https://api.github.com/graphql)\n' "$GH_STUB_STATUS" >&2
     exit 1 ;;
   'api repos/fixture/repo/issues/7')
-    printf '%s\n' '{"number":7,"title":"Task","body":"body","state":"open","labels":[{"name":"ready-for-agent"}]}' ;;
+    issue='{"number":7,"title":"Task","body":"body","state":"open","labels":[{"name":"ready-for-agent"}],"user":{"login":"reader"},"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","html_url":"https://github.com/fixture/repo/issues/7","closed_at":null,"state_reason":null}'
+    if [[ -n "${GH_ISSUE_NULL:-}" ]]; then
+      jq -c --arg field "$GH_ISSUE_NULL" '.[$field] = null' <<< "$issue"
+    else
+      printf '%s\n' "$issue"
+    fi ;;
   'api repos/fixture/repo/issues/7/comments?'*)
     printf '%s\n' '[{"body":"note","created_at":"2026-11-29T00:00:00Z","user":{"login":"reader"}}]' ;;
   'api repos/fixture/repo/pulls?'*)
@@ -205,6 +210,22 @@ assert result.returncode == 0
 assert json.loads(result.stdout) == {"number": 7, "state": "OPEN"}
 PY
 [[ "$(grep -c '^issue view ' "$GH_STUB_LOG")" == 2 ]]
+
+PYTHONPATH="$engine_dir/mac-autopilot" python3 - <<'PY'
+import json
+import os
+import gh_caller
+
+fields = "number,title,body,author,createdAt,updatedAt,url,closedAt,stateReason"
+args = ["gh", "issue", "view", "7", "--repo", "fixture/repo", "--json", fields]
+result = gh_caller.run_gh(args, capture_output=True, text=True)
+issue = json.loads(result.stdout)
+assert result.returncode == 0 and issue["author"]["login"] == "reader"
+assert issue["closedAt"] is None and issue["stateReason"] is None
+for field in ("created_at", "updated_at", "html_url"):
+    result = gh_caller.run_gh(args, capture_output=True, text=True, env={**os.environ, "GH_ISSUE_NULL": field})
+    assert result.returncode != 0 and not result.stdout, field
+PY
 
 : > "$GH_STUB_LOG"
 PYTHONPATH="$engine_dir/mac-autopilot" python3 - <<'PY'
