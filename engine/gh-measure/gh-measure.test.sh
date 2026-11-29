@@ -25,7 +25,12 @@ case "$1" in
       */not-modified) printf 'HTTP/2 304 Not Modified\n'; exit 1 ;;
       */secondary) echo 'You have exceeded a secondary rate limit.' >&2; exit 1 ;;
       */rate) echo 'API rate limit exceeded' >&2; exit 1 ;;
-      */sub_issues) echo 'gh: Parent cannot have more than 100 sub-issues (HTTP 422)' >&2; exit 1 ;;
+      */sub_issues)
+        if [[ "${FAKE_GH_RATE_LIMIT:-}" == 1 ]]; then
+          printf '%s\n' 'gh: API rate limit already exceeded for user ID 1. (HTTP 403)' >&2
+          exit 17
+        fi
+        echo 'gh: Parent cannot have more than 100 sub-issues (HTTP 422)' >&2; exit 1 ;;
       *) cat; exit 3 ;;
     esac ;;
   *) cat; exit 3 ;;
@@ -119,4 +124,10 @@ done
 ZF_GH_MEASURE_FILE="$t/capacity.tsv" "$dir/bin/gh" api repos/o/r/issues/101/sub_issues \
   >/dev/null 2>/dev/null || true
 [ "$(tail -1 "$t/capacity.tsv" | cut -f8)" = other ] || fail 'a non-POST call was classified as a capacity rejection'
+FAKE_GH_RATE_LIMIT=1 "$dir/bin/gh" api repos/o/r/issues/101/sub_issues --method POST -F sub_issue_id=123 \
+  > "$t/rate-limit.stdout" 2> "$t/rate-limit.stderr" && rc=0 || rc=$?
+[ "$rc" = 17 ] || fail "rate-limit exit code not passed through: $rc"
+[ ! -s "$t/rate-limit.stdout" ] || fail 'rate-limit call produced unexpected stdout'
+printf '%s\n' 'gh: API rate limit already exceeded for user ID 1. (HTTP 403)' | cmp -s - "$t/rate-limit.stderr" \
+  || fail 'rate-limit stderr not passed through'
 echo 'gh-measure.test.sh: PASS'

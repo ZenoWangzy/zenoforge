@@ -542,7 +542,8 @@ intake_priority_apply_result() {
     route_error="${route_error//$'\n'/; }"
     printf 'intake-priority: route placement failed for #%s: %s\n' \
       "$issue_number" "${route_error:-unknown error}" >&2
-    if [[ "$route_error" == *'API rate limit already exceeded'* && -n "${ZF_INTAKE_RATE_LIMIT_SIGNAL:-}" ]]; then
+    if [[ -n "${ZF_INTAKE_RATE_LIMIT_SIGNAL:-}" ]] \
+      && [[ "$route_error" == *'API rate limit already exceeded'* || "$route_error" == *'rate-limit backoff active'* ]]; then
       if ! (set -o noclobber; printf 'rate-limit\n' > "$ZF_INTAKE_RATE_LIMIT_SIGNAL") 2>/dev/null \
         && [[ ! -e "$ZF_INTAKE_RATE_LIMIT_SIGNAL" ]]; then
         echo 'intake-priority: could not set backlog rate-limit stop signal' >&2

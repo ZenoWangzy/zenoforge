@@ -1,5 +1,5 @@
 {
-  "engine/intake-priority.sh": ["engine/intake-continuation.test.sh", "engine/intake-priority-overlay.test.sh", "engine/run-triage.test.sh"],
+  "engine/intake-priority.sh": ["engine/intake-continuation.test.sh", "engine/intake-priority-overlay.test.sh", "engine/intake-backlog.test.sh", "engine/run-triage.test.sh"],
   "engine/gh-measure/bin/gh": ["engine/gh-measure/gh-measure.test.sh"],
   "engine/gh-measure/summary.py": ["engine/gh-measure/gh-measure.test.sh"]
 }
