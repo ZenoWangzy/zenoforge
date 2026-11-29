@@ -54,6 +54,7 @@ seed() {
     sessions:{repair:{id:$sid,provider:"codex",model:"gpt-6-luna"}}}]}' > "$UNITS"
   echo '{"workers":[]}' > "$WORKERS"
   counters 1000 0 100 > "$fixture/sessions/2026/10/24/rollout-$sid.jsonl"
+  echo '{"version":1,"provider":"codex","sessions":{}}' > "$BUDGET_EVENTS"
   : > "$CALLS"
 }
 seed
@@ -89,6 +90,82 @@ if sys.argv[4]: assert sys.argv[4] in calls[0], calls
 assert '--last' not in calls[0] and '--ephemeral' not in calls[0], calls
 PY
 }
+export NEW_SID="$sid"
+for continuation in self-fix report-only; do
+  seed
+  context='{}'
+  if [[ "$continuation" == self-fix ]]; then
+    set_unit u '.self_fix_active=true | .self_check_return_stage="review-pending"'
+  else
+    context="$(jq -cn --arg sid "$sid" '{incident_report_resume:true,incident_report_resume_session_id:$sid,incident_report_resume_source_type:"implement",incident_report_resume_pending_stage:"review-pending"}')"
+  fi
+  dispatch repair gpt-6.1-terra max u prior-model.log prior-model.md 'RECOVERY CONTINUATION' '' "$fixture/repo" '' 'RECOVERY CONTINUATION' codex false configured "$context"
+  wait "$!"
+  assert_call resume 'RECOVERY CONTINUATION' "$sid"
+  python3 - "$CALLS" "$continuation" <<'PY'
+import json, sys
+args=json.loads(open(sys.argv[1]).readline())
+assert args[args.index('-m')+1]=='gpt-6-luna', args
+if sys.argv[2]=='report-only': assert args[args.index('-s')+1]=='read-only', args
+PY
+  jq -e '.workers[0].mode=="resume" and .workers[0].model=="gpt-6-luna"' "$WORKERS" >/dev/null \
+    || fail "$continuation recorded the configured model instead of the session model"
+  grep -q 'mode=resume reason=resume-prior-model .*type=repair unit=u' "$LOG" \
+    || fail "$continuation did not log the prior-model resume"
+  jq -Rse 'split("\n") | any(.[] | fromjson?; .type=="pipeline.execution" and .mode=="resume" and .reason=="resume-prior-model")' "$SUP/prior-model.log" >/dev/null \
+    || fail "$continuation did not record the prior-model execution"
+  harvest_completed
+  jq -e --arg sid "$sid" '.units[0].sessions.repair == {id:$sid,provider:"codex",model:"gpt-6-luna"}' "$UNITS" >/dev/null \
+    || fail "$continuation did not retain the session model after harvest"
+done
+export NEW_SID="$new_sid"
+build_codex_command implement gpt-6.1-terra max u 'FRESH IMPLEMENT'
+[[ "$CODEX_MODE" == fresh && " ${CODEX_COMMAND[*]} " == *' -m gpt-6.1-terra '* ]] \
+  || fail 'fresh implement did not use the configured model'
+
+seed
+set_unit u '.self_fix_active=true'
+export FAKE_MODE=startup
+dispatch repair gpt-6.1-terra max u prior-model-startup.log prior-model-startup.md 'COLD BRIEF' '' "$fixture/repo" '' 'SELF FIX FAILURE'
+wait "$!" && fail 'a failed prior-model self-fix started fresh'
+assert_call resume 'SELF FIX FAILURE' "$sid"
+harvest_completed
+export FAKE_MODE=ok
+
+for blocked in provider-changed session-files-missing; do
+  seed
+  set_unit u '.self_fix_active=true'
+  if [[ "$blocked" == provider-changed ]]; then
+    set_unit u '.sessions.repair.provider="claude"'
+  else
+    mv "$fixture/sessions/2026/10/24/rollout-$sid.jsonl" "$fixture/sessions/2026/10/24/missing.jsonl"
+  fi
+  if build_codex_command repair gpt-6.1-terra max u 'COLD BRIEF' 'SELF FIX FAILURE'; then
+    fail "self-fix with $blocked and a model change started"
+  fi
+done
+seed
+counters 20950000 20700000 50000 > "$fixture/sessions/2026/10/24/rollout-$sid.jsonl"
+if build_codex_command repair gpt-6.1-terra max u 'REPORT ONLY' '' "$fixture/repo" codex true "$sid"; then
+  fail 'report-only with an oversized session and a model change resumed'
+fi
+set_unit u '.self_fix_active=true'
+build_codex_command repair gpt-6.1-terra max u 'COLD BRIEF' 'SELF FIX FAILURE' \
+  || fail 'self-fix with a model change lost its size-cutoff exemption'
+[[ "$CODEX_MODE" == resume && "$CODEX_PATH_REASON" == resume-prior-model ]] \
+  || fail 'self-fix with an oversized session did not resume the prior model'
+seed
+set_unit u '.self_fix_active=true | del(.sessions.repair.model)'
+if build_codex_command repair gpt-6.1-terra max u 'COLD BRIEF' 'SELF FIX FAILURE'; then
+  fail 'self-fix without a recorded model started'
+fi
+seed
+printf '{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"service_tier":"priority"}}}\n' >> "$fixture/sessions/2026/10/24/rollout-$sid.jsonl"
+set_unit u '.self_fix_active=true'
+if build_codex_command repair gpt-6.1-terra max u 'COLD BRIEF' 'SELF FIX FAILURE'; then
+  fail 'self-fix with a stored priority tier and a model change started'
+fi
+
 run_repair() {
   dispatch repair gpt-6-luna max u run.log run.md 'FULL ORIGINAL BRIEF' '' "$fixture/repo" '' 'NEW REVIEW FAILURE'
   wait "$!"
@@ -227,7 +304,7 @@ counters 20950000 20700000 50000 > "$fixture/sessions/2026/10/24/rollout-$sid.js
 set_unit u '.self_fix_active=true'
 build_codex_command repair gpt-6-luna max u 'COLD BRIEF' 'SELF FIX FAILURE'
 [[ "$CODEX_MODE" == resume ]] || fail "self-fix over the cutoff did not resume"
-set_unit u '.sessions.repair.model="other-model"'
+set_unit u '.sessions.repair.provider="other-provider"'
 if build_codex_command repair gpt-6-luna max u 'COLD BRIEF' 'SELF FIX FAILURE'; then fail "self-fix without a resumable session went cold"; fi
 set_unit u '.sessions={}'
 if build_codex_command repair gpt-6-luna max u 'COLD BRIEF' 'SELF FIX FAILURE'; then fail "self-fix with no recorded session went cold"; fi

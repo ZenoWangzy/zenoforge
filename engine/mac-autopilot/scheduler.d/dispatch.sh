@@ -308,6 +308,7 @@ dispatch_start() {
   # setsid：worker 自成进程组，超时可整组终止（含 codex 子进程）。
   command -v setsid >/dev/null 2>&1 && launcher=(setsid)
   build_codex_command "$type" "$model" "$effort" "$unit" "$prompt" "${11-$prompt}" "$workdir" "$provider" "$report_only" "$expected_session_id" || { dispatch_claim_release; say "dispatch held unit=$unit reason=worker-command-build-failed"; return 1; }
+  [[ "$CODEX_PATH_REASON" != resume-prior-model ]] || model="$CODEX_RESUME_MODEL"
   issue="$(unit_field "$unit" '.issue // empty')"
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
     claim_key="$(coord_issue_key "$issue")" || { dispatch_claim_release; say "dispatch held unit=$unit reason=claim-issue-key-unavailable"; return 1; }
@@ -369,6 +370,9 @@ dispatch_start() {
     export -f capture_worker_stdout_report
     launch_command=(env GIT_PAGER=cat PAGER=cat bash -c 'capture_worker_stdout_report "$@"' _ "$SUP/$report" \
       "${CODEX_COMMAND[@]}")
+  elif [[ "$type" == repair && "$CODEX_MODE" == resume && "$CODEX_PATH_REASON" == resume-prior-model ]]; then
+    launch_command=(bash -c 'jq -cn --arg model "$1" "$2" && shift 2 && exec "$@"' autopilot-worker "$model" \
+      '{type:"pipeline.execution",mode:"resume",reason:"resume-prior-model",model:$model}' "${CODEX_COMMAND[@]}")
   elif [[ "$type" == repair && "$CODEX_MODE" == resume && "$report_only" == true ]]; then
     # Do one strict, read-only continuation of the same session. A startup
     # failure stays a failed report completion; it never falls back to a fresh
