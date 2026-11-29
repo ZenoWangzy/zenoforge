@@ -147,6 +147,11 @@ run_coord test-b coord_release issue-4 owner-b
 run_ctl control set drain=
 cat >"$fixture/bin/systemctl" <<'SYSTEMCTL'
 #!/usr/bin/env bash
+if [[ "${1:-}" == --user && ( "${2:-}" == daemon-reload || "${2:-}" == start ) ]]; then
+  [[ -r "$AGENT_HOME/timers.local.list" ]] \
+    && grep -Eq '^zenoforge-renewd\.timer([[:space:]]|$)' "$AGENT_HOME/timers.local.list" \
+    || exit 42
+fi
 if [[ "${1:-}" == --user && "${2:-}" == list-units ]]; then
   cat "$ZF_COORD_TEST_ACTIVE_UNITS"
   exit 0

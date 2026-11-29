@@ -162,6 +162,16 @@ launchctl_log="$test_env_root/launchctl.log"
 contract_empty env "PATH=$fake_bin:$PATH" "ZF_LAUNCHCTL_LOG=$launchctl_log" ZF_TIMERS=launchd "$source_shims/systemctl" --user daemon-reload
 grep -Fq 'bootout gui/' "$launchctl_log" || fail 'daemon-reload did not unload generated plists'
 grep -Fq 'bootstrap gui/' "$launchctl_log" || fail 'daemon-reload did not load generated plists'
+renewd_plist="$HOME/Library/LaunchAgents/zenoforge.zenoforge-renewd.plist"
+[[ ! -e "$renewd_plist" ]] || fail 'launchd rendered renewd without a host-local timer entry'
+if grep -Fq 'zenoforge.zenoforge-renewd.plist' "$launchctl_log"; then
+  fail 'daemon-reload loaded renewd without a host-local timer entry'
+fi
+printf '%s\n' 'zenoforge-renewd.timer - renewd-alert' >"$AGENT_HOME/timers.local.list"
+contract_empty env "PATH=$fake_bin:$PATH" "ZF_LAUNCHCTL_LOG=$launchctl_log" ZF_TIMERS=launchd "$source_shims/systemctl" --user daemon-reload
+[[ -f "$renewd_plist" ]] || fail 'launchd did not render renewd from the host-local timer entry'
+grep -Fq "bootstrap gui/$(id -u) $renewd_plist" "$launchctl_log" \
+  || fail 'daemon-reload did not load renewd from the host-local timer entry'
 PATH="$fake_bin:$PATH" ZF_LAUNCHCTL_LOG="$launchctl_log" ZF_TIMERS=launchd "$source_shims/systemctl" --user is-enabled zf-contract.timer > "$actual"
 cmp -s "$actual" "$source_shims/golden/enabled.out" || fail 'launchd is-enabled output differs from golden'
 contract_empty env "PATH=$fake_bin:$PATH" "ZF_LAUNCHCTL_LOG=$launchctl_log" ZF_TIMERS=launchd "$source_shims/systemctl" --user start zf-contract.timer

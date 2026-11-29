@@ -384,19 +384,32 @@ def timer_mode():
     return os.environ.get("ZF_TIMERS", "launchd" if sys.platform == "darwin" else "systemd")
 
 
-def unitgen(command):
+def unitgen(command, *arguments):
     path = Path(__file__).resolve().parent.parent / "unitgen.py"
     try:
-        return subprocess.run([sys.executable, str(path), command], check=False).returncode
+        return subprocess.run([sys.executable, str(path), command, *arguments], check=False).returncode
     except OSError as error:
         print(str(error), file=sys.stderr)
         return 2
 
 
+def local_timer_enabled(name):
+    agent_home = Path(os.environ.get("AGENT_HOME", Path.home() / ".zenoforge-agent"))
+    try:
+        lines = (agent_home / "timers.local.list").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    return any(line.split(maxsplit=1)[:1] == [name] for line in lines)
+
+
 def reload_timers():
     if timer_mode() != "launchd":
         return 0
-    result = unitgen("plist")
+    systemd_dir = Path(__file__).resolve().parent.parent / "systemd"
+    timers = sorted(systemd_dir.glob("*.timer"))
+    if not local_timer_enabled("zenoforge-renewd.timer"):
+        timers = [timer for timer in timers if timer.name != "zenoforge-renewd.timer"]
+    result = unitgen("plist", *(str(timer) for timer in timers))
     return result if result else unitgen("load")
 
 

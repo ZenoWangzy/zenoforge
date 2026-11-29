@@ -307,9 +307,52 @@ ctl_adopt_local() {
   echo "adopted $adopted local units"
 }
 
+ctl_local_timer_list_update() {
+  local operation="$1" timer="$2" timers_file="$AGENT_HOME/timers.local.list"
+  local source=/dev/null temp lock_fd
+  [[ "$operation" == add || "$operation" == remove ]] || return 2
+  mkdir -p "$AGENT_HOME" || return 3
+  exec {lock_fd}>"$AGENT_HOME/timers.local.lock" || return 3
+  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 3; }
+  if [[ -e "$timers_file" && ! -r "$timers_file" ]]; then
+    flock -u "$lock_fd" || :
+    exec {lock_fd}>&-
+    ctl_error 'local timer list is unreadable'
+    return 3
+  fi
+  [[ ! -f "$timers_file" ]] || source="$timers_file"
+  temp="$(mktemp "$AGENT_HOME/.timers-local.XXXXXX")" || {
+    flock -u "$lock_fd" || :
+    exec {lock_fd}>&-
+    return 3
+  }
+  if ! awk -v timer="$timer" -v operation="$operation" \
+    '$1 != timer { print } END { if (operation == "add") print timer " - renewd-alert" }' \
+    "$source" >"$temp"; then
+    rm -f -- "$temp"
+    flock -u "$lock_fd" || :
+    exec {lock_fd}>&-
+    return 3
+  fi
+  if [[ "$operation" == remove && ! -s "$temp" ]]; then
+    rm -f -- "$timers_file" "$temp" || {
+      flock -u "$lock_fd" || :
+      exec {lock_fd}>&-
+      return 3
+    }
+  elif ! mv -f -- "$temp" "$timers_file"; then
+    rm -f -- "$temp"
+    flock -u "$lock_fd" || :
+    exec {lock_fd}>&-
+    return 3
+  fi
+  flock -u "$lock_fd" || :
+  exec {lock_fd}>&-
+}
+
 ctl_enable() {
   local host="$1" env_file="$AGENT_HOME/host.env" host_file="$AGENT_HOME/host-id"
-  local timers_file="$AGENT_HOME/timers.local.list" timer=zenoforge-renewd.timer timer_state temp normalized lock_fd
+  local timers_file="$AGENT_HOME/timers.local.list" timer=zenoforge-renewd.timer timer_state temp timer_was_present=false
   [[ "$host" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { ctl_error 'invalid host id'; return 2; }
   if ! timer_state="$(systemctl --user show "$timer" --property=LoadState --value 2>/dev/null)" \
     || [[ "$timer_state" != loaded ]]; then
@@ -321,13 +364,32 @@ ctl_enable() {
     ctl_error 'could not set coordination environment'
     return 3
   fi
+  if [[ -e "$timers_file" && ! -r "$timers_file" ]]; then
+    ctl_restore_manager_environment
+    ctl_error 'local timer list is unreadable'
+    return 3
+  fi
+  if [[ -r "$timers_file" ]] && awk -v timer="$timer" '$1 == timer { found = 1 } END { exit !found }' "$timers_file"; then
+    timer_was_present=true
+  fi
+  if ! ctl_local_timer_list_update add "$timer"; then
+    ctl_restore_manager_environment
+    ctl_error 'could not update local timer list'
+    return 3
+  fi
   if ! systemctl --user daemon-reload; then
     ctl_restore_manager_environment
+    if [[ "$timer_was_present" != true ]] && ! ctl_local_timer_list_update remove "$timer"; then
+      ctl_error 'could not clear the renewal timer after reload failed'
+    fi
     ctl_error 'could not reload the user service manager'
     return 3
   fi
   if ! systemctl --user start "$timer"; then
     ctl_restore_manager_environment
+    if [[ "$timer_was_present" != true ]] && ! ctl_local_timer_list_update remove "$timer"; then
+      ctl_error 'could not clear the renewal timer after startup failed'
+    fi
     ctl_error 'could not start coordination renewal timer'
     return 3
   fi
@@ -345,52 +407,6 @@ ctl_enable() {
     ctl_error 'could not write host id'
     return 3
   }
-  exec {lock_fd}>"$AGENT_HOME/timers.local.lock" || return 3
-  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 3; }
-  if [[ -e "$timers_file" && ! -r "$timers_file" ]]; then
-    flock -u "$lock_fd" || :
-    exec {lock_fd}>&-
-    ctl_error 'local timer list is unreadable'
-    return 3
-  fi
-  temp="$(mktemp "$AGENT_HOME/.timers-local.XXXXXX")" || {
-    flock -u "$lock_fd" || :
-    exec {lock_fd}>&-
-    return 3
-  }
-  [[ ! -f "$timers_file" ]] || cat -- "$timers_file" >"$temp" || {
-    rm -f -- "$temp"
-    flock -u "$lock_fd" || :
-    exec {lock_fd}>&-
-    return 3
-  }
-  normalized="$(mktemp "$AGENT_HOME/.timers-local.XXXXXX")" || {
-    rm -f -- "$temp"
-    flock -u "$lock_fd" || :
-    exec {lock_fd}>&-
-    return 3
-  }
-  if ! awk -v timer="$timer" '$1 != timer' "$temp" >"$normalized" \
-    || ! printf '%s - renewd-alert\n' "$timer" >>"$normalized"; then
-    rm -f -- "$temp" "$normalized"
-    flock -u "$lock_fd" || :
-    exec {lock_fd}>&-
-    return 3
-  fi
-  mv -f -- "$normalized" "$temp" || {
-    rm -f -- "$temp" "$normalized"
-    flock -u "$lock_fd" || :
-    exec {lock_fd}>&-
-    return 3
-  }
-  mv -f -- "$temp" "$timers_file" || {
-    rm -f -- "$temp"
-    flock -u "$lock_fd" || :
-    exec {lock_fd}>&-
-    return 3
-  }
-  flock -u "$lock_fd" || :
-  exec {lock_fd}>&-
   ZF_COORD=on
   ZF_HOST_ID="$host"
   ctl_adopt_local
