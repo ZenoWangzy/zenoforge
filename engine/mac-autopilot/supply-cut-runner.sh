@@ -104,7 +104,7 @@ supply_cut_duplicate_summary() {
 
 supply_cut_safe_public_text() {
   case "$1" in
-    *'/Users/'*|*'/home/'*|*'/tmp/'*|*'/var/folders/'*|*'C:\Users\'*) return 1 ;;
+    *'/'Users'/'*|*'/'home'/'*|*'/'tmp'/'*|*'/'var/folders'/'*|*'C:\'Users'\'*) return 1 ;;
   esac
   return 0
 }
