@@ -22,7 +22,7 @@ def call_site(unit, command, argument):
 def is_failure(row):
     # gh exits nonzero for conditional HTTP 304 responses; those are cache hits.
     site = call_site(row[2], row[3], row[4])
-    return str(row[5]) != "0" and (len(row) < 8 or row[7] != "304") and site[2].lower() != "if-none-match"
+    return str(row[5]) != "0" and (len(row) < 8 or row[7] not in ("304", "capacity")) and site[2].lower() != "if-none-match"
 
 
 def spikes(path, now=None):

@@ -4,6 +4,7 @@ Each rule the engine enforces by code and test has a unique stable key in its fi
 
 | Rule | Enforcer |
 |---|---|
+| <a name="rule-n1978-intake-continuation"></a> Intake routes full epics to a marked continuation under the same theme, reuses it until full, and labels the ticket with its actual route; a capacity rejection is excluded from GitHub error spikes. | `engine/intake-priority.sh`; `engine/gh-measure/bin/gh`; `engine/gh-measure/summary.py`; `engine/intake-continuation.test.sh`; `engine/gh-measure/gh-measure.test.sh` |
 | <a name="rule-n1948-repo-wide-audits"></a> Focused selection runs registered repository-wide audits when a changed path matches their Git pathspec, and every tracked engine test with an audit glob or directory must have a selection rule. | `engine/focused-test-paths.mjs`; `engine/repo-wide-audit-tests.json`; `engine/focused-test-paths.test.mjs` |
 | <a name="rule-n1952-engine-tests-concurrency"></a> Engine-tests push runs share a concurrency group per workflow, event and ref without cancelling running work; pull-request runs use their PR number and cancel in-progress runs. | `.github/workflows/engine-tests.yml`; `engine/pr-ci-gate-paths.test.sh` |
 | <a name="rule-51f21503efd5"></a> Each added docs/adr/NNNN-*.md uses a number absent from origin/main and from every earlier-numbered open PR; a conflict names the existing file or PR, and edits to existing ADRs pass. | `tools/check-pr-adr-numbers.mjs`; `tools/check-pr-adr-numbers.test.mjs`; `.github/workflows/engine-tests.yml` |

@@ -25,6 +25,7 @@ case "$1" in
       */not-modified) printf 'HTTP/2 304 Not Modified\n'; exit 1 ;;
       */secondary) echo 'You have exceeded a secondary rate limit.' >&2; exit 1 ;;
       */rate) echo 'API rate limit exceeded' >&2; exit 1 ;;
+      */sub_issues) echo 'gh: Parent cannot have more than 100 sub-issues (HTTP 422)' >&2; exit 1 ;;
       *) cat; exit 3 ;;
     esac ;;
   *) cat; exit 3 ;;
@@ -109,4 +110,13 @@ spikes="$(python3 "$dir/summary.py" spikes "$t/spike.tsv" "$now")"
 python3 "$dir/summary.py" "$t/spike.tsv" > "$t/summary.out"
 call_sites="$(sed -n '/^by call site:/,$p' "$t/summary.out")"
 [ "$(grep -c 'scheduler.sh api If-None-Match$' <<< "$call_sites")" = 1 ] || fail 'call-site table did not normalize ETag headers'
+for i in 1 2 3 4 5; do
+  if ZF_GH_MEASURE_FILE="$t/capacity.tsv" "$dir/bin/gh" api repos/o/r/issues/101/sub_issues --method POST \
+    -F sub_issue_id=123 >/dev/null 2>/dev/null; then fail 'capacity rejection must remain a failure'; fi
+done
+[ "$(tail -1 "$t/capacity.tsv" | cut -f8)" = capacity ] || fail 'capacity rejection was not classified'
+[ -z "$(python3 "$dir/summary.py" spikes "$t/capacity.tsv")" ] || fail 'capacity rejection triggered a spike'
+ZF_GH_MEASURE_FILE="$t/capacity.tsv" "$dir/bin/gh" api repos/o/r/issues/101/sub_issues \
+  >/dev/null 2>/dev/null || true
+[ "$(tail -1 "$t/capacity.tsv" | cut -f8)" = other ] || fail 'a non-POST call was classified as a capacity rejection'
 echo 'gh-measure.test.sh: PASS'
