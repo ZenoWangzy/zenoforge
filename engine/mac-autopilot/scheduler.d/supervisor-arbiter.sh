@@ -90,6 +90,7 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
   # return from this tick. Active arbitration workers keep their own result; all other capped units stop now.
   while IFS= read -r u; do
     [[ -n "$u" ]] || continue
+    id="$(jqf -r .id <<<"$u")"; supervisor_requeue_recover "$id" "$u" && continue
     IFS=$'\t' read -r id u < <(supervisor_arbiter_live_candidate "$u") || continue
     jqf -e --arg id "$id" 'any(.workers[]; .type=="supervise" and .harvested != true and .unit==$id)' "$WORKERS" >/dev/null && continue
     if (( "$(supervisor_arbiter_lifetime_runs "$u")" >= SUPERVISOR_ARBITER_UNIT_CAP )) && ! supervisor_arbiter_owner_ruling_pending "$u"; then
@@ -104,6 +105,7 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
   [[ -r "$prompt_file" ]] || return 0
   while IFS= read -r u; do
     [[ -n "$u" ]] || continue
+    id="$(jqf -r .id <<<"$u")"; supervisor_requeue_recover "$id" "$u" && continue
     IFS=$'\t' read -r id u < <(supervisor_arbiter_live_candidate "$u") || continue
     jqf -e --arg id "$id" 'any(.workers[]; .type=="supervise" and .harvested != true and .unit==$id)' "$WORKERS" >/dev/null && continue
     # The prepass applies the default; retain a hard dispatch guard if a state write failed there.
@@ -355,8 +357,9 @@ supervisor_requeue_retry() { arbiter_retry=true; say "supervisor arbitration uni
 supervisor_requeue_park_failure() { supervisor_budget_park "$1" "$2" "$3" "supervisor requeue failed" "supervisor-requeue-failed" || { arbiter_retry=true; say "supervisor arbitration unit=$1: requeue failed ($2) and durable park failed"; return 1; }; }
 
 supervisor_requeue_unit() { # id action guidance decision —— requeue/reroute 落地：选一个工作环节放回去
-  local id="$1" action="$2" guidance="$3" decision="$4" u target extra="" issue issue_json issue_state issue_stage issue_reason issue_repo="${REPO:-${ZF_REPO:-}}" transition_error failure
+  local id="$1" action="$2" guidance="$3" decision="$4" u target extra="" issue issue_json issue_state issue_stage issue_reason issue_repo="${REPO:-${ZF_REPO:-}}" transition_error failure history_patch
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
+  supervisor_requeue_revalidate "$id" || { supervisor_requeue_retry "$id" "unit changed before requeue"; return $?; }
   if jqf -e 'any((.history // [])[]?; (.stage | test("^review")) or .stage == "repair-delivered" or .stage == "delivered" or .stage == "verdict-missing" or .stage == "review-findings-missing")' <<<"$u" >/dev/null \
      && { [[ "$(jqf -r '.pr // empty' <<<"$u")" =~ ^[0-9]+$ ]] \
        || { [[ "$(jqf -r '.lane // empty' <<<"$u")" == direct-main ]] && [[ -n "$(jqf -r '.branch // empty' <<<"$u")" ]]; } }; then
@@ -394,6 +397,7 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
     issue_state="$(scheduler_issue_state "$issue")" || { supervisor_requeue_retry "$id" "issue #$issue state is unreadable for requeue"; return $?; }
     issue_stage="$(jqf -r 'if type == "object" and (has("state")|not) then "untracked" elif type == "object" and (.state|type) == "string" and (.state|length) > 0 then .state else error("invalid issue state") end' <<<"$issue_state")" || { supervisor_requeue_retry "$id" "issue #$issue state is malformed for requeue"; return $?; }
+    supervisor_requeue_revalidate "$id" || { supervisor_requeue_retry "$id" "unit changed during issue-state read"; return $?; }
     if [[ "$issue_stage" == tracker ]]; then
       local pr tracker_log followup cite_status
       pr="$(jqf -r '.pr // empty' <<<"$u")"
@@ -403,6 +407,7 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
       else
         cite_status=$?
         (( cite_status != 2 )) || { supervisor_requeue_retry "$id" "could not verify continuation issue #$followup for open PR #$pr"; return $?; }
+        supervisor_requeue_revalidate "$id" || { supervisor_requeue_retry "$id" "unit changed during continuation read"; return $?; }
         if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then tracker_log="supervisor arbitration unit=$id: issue #$issue became a tracker; closed the recut unit and left open PR #$pr for head to decide"; else tracker_log="supervisor arbitration unit=$id: issue #$issue became a tracker; closed the recut unit"; fi
         supervisor_close_recut_parent "$id" "issue #$issue became a tracker" "$tracker_log" \
           || { supervisor_requeue_retry "$id" "issue #$issue is a tracker but the unit could not be closed"; return $?; }
@@ -414,13 +419,15 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
       [[ -n "$issue_repo" ]] || { supervisor_requeue_retry "$id" "repository is unavailable for issue #$issue requeue"; return $?; }
       if [[ "$issue_stage" == on-hold ]]; then [[ "$(jqf -r '.hold.holder // empty' <<<"$issue_state")" == scheduler-stop-loss ]] || { supervisor_requeue_park_failure "$id" "issue #$issue has a non-stop-loss hold" "$decision"; return $?; }; issue_reason=hold-requeue; else issue_reason=supervisor-requeue; fi
       issue_json="$(issue_rest_view "$issue" "$issue_repo")" || { supervisor_requeue_retry "$id" "issue #$issue could not be refreshed for requeue"; return $?; }
+      supervisor_requeue_revalidate "$id" || { supervisor_requeue_retry "$id" "unit changed during issue read"; return $?; }
       if ! transition_error="$(scheduler_issue_transition "$issue" ready-for-agent "$issue_reason" . 0 "$issue_json" 2>&1)"; then
         transition_error="${transition_error//$'\n'/ }"; if [[ "$transition_error" == *"issue_transition: refused "* ]]; then failure="issue #$issue could not be requeued to ready-for-agent"; [[ -z "$transition_error" ]] || failure="$failure: ${transition_error:0:400}"; supervisor_requeue_park_failure "$id" "$failure" "$decision"; return $?; fi
         supervisor_requeue_retry "$id" "issue #$issue requeue transition did not complete"; return $?
       fi
     fi
   fi
-  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$(hist "supervisor-$action" "$guidance" "$decision") | .stage=\"$target\"$extra" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
+  history_patch=.; [[ "${SUPERVISOR_REQUEUE_RECORDED:-false}" == true ]] || history_patch="$(hist "supervisor-$action" "$guidance" "$decision")"
+  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$extra" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
   say "supervisor arbitration unit=$id: $action -> $target"
 }
 supervisor_apply_action() { # id action report-path —— 六动作落地，决定/理由/证据/否掉选项写进单元
@@ -746,7 +753,7 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
   model_not_found_cache_observe_worker "$w" "$log" || true
   cap_triage="$(jqf -r '.cap_triage // false' <<<"$w")"
   stream="$(python3 "$USAGE_READER" "$([[ "$provider" == claude ]] && echo claude-stream || echo codex-stream)" "$log" 2>/dev/null || true)"
-  tk="$(jqf -r '.fresh // empty' <<<"$stream")"; [[ "$tk" =~ ^[0-9]+$ ]] && set_unit "$unit" ".tokens = ((.tokens // 0) + $tk)"
+  tk="$(jqf -r '.fresh // empty' <<<"$stream")"; supervisor_arbiter_account_usage "$unit" "$tk" "$report" || return 1
   session_id="$(jqf -r '.session_id // empty' <<<"$stream")"
   [[ "$provider" == claude ]] || python3 "$USAGE_READER" codex-ingest "$log" "$session_id" "$(jqf -r .started <<<"$w")" "$BUDGET_EVENTS" >/dev/null 2>&1 || true
   # The Claude run streams to the log: its final answer becomes the report when the run completed.
@@ -774,18 +781,20 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
       say "supervisor arbitration unit=$unit action=$action"
       decided=true
       supervisor_record_jev_comparison "$w" "$action"
-      supervisor_apply_action "$unit" "$action" "$SUP/$report"
+      supervisor_apply_harvest_action "$unit" "$action" "$SUP/$report"
     else
       set_unit "$unit" "$(hist supervisor-arbiter-invalid "$(head -c 200 "$SUP/$report" | tr '\n' ' ')")"
       say "supervisor arbitration unit=$unit: no single ACTION line in $report"
       supervisor_arbiter_no_answer "$unit" "no ACTION line in $report" false
     fi
   fi
+  [[ "$arbiter_retry" != true ]] || return 1
   # A valid answer ends a no-answer streak; a retry must not hold the next tick at the same head/state mark.
   if [[ "$decided" == true ]]; then
     set_unit "$unit" 'del(.arbiter_no_answer, .arbiter_no_answer_since, .arbiter_retry_after)'
     [[ "$arbiter_retry" == true ]] || supervisor_arbiter_record_left "$unit"
   fi
-  jqf --argjson pid "$pid" --arg finished "$STAMP" \
-    '(.workers[] |= (if .pid==$pid and .type=="supervise" and .harvested!=true then .harvested=true | .finished_at=$finished else . end))' "$WORKERS" | write_state "$WORKERS"
+  if [[ "${action:-}" == requeue && "$cap_triage" != true ]]; then
+    workers_update --argjson pid "$pid" --arg unit "$unit" --arg finished "$STAMP" '(.workers[] |= (if .pid==$pid and .unit==$unit and .type=="supervise" and .harvested!=true then .harvested=true | .finished_at=$finished else . end))'
+  else jqf --argjson pid "$pid" --arg unit "$unit" --arg finished "$STAMP" '(.workers[] |= (if .pid==$pid and .unit==$unit and .type=="supervise" and .harvested!=true then .harvested=true | .finished_at=$finished else . end))' "$WORKERS" | write_state "$WORKERS"; fi
 }

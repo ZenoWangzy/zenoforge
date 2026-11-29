@@ -240,7 +240,7 @@ echo '{"units":[]}' > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"
 harvest_with_reply() { # unit report-body → 用一个已死 worker 回收
   local unit="$1" reply="$2"
   local report="supervise-$unit-reply.md"
-  printf '%s\n' "$reply" > "$sup/$report"
+  printf '%s\n' "$reply" > "$sup/$report"; set_unit "$unit" "$(hist supervisor-arbiter 'dispatched to profile terra') | .supervise_report=$(js "$report")"
   harvest_supervisor_arbiter "$(jq -cn --arg unit "$unit" --arg report "$report" --arg log "supervise-$unit.worker.log" \
     '{pid:99999999,unit:$unit,type:"supervise",log:$log,report:$report,started:"2026-10-27T00:00:00Z",model:"profile:terra"}')"
 }
@@ -1585,8 +1585,8 @@ supervisor_cap_exhausted_sweep
 # Claude arbiter (weekly Codex stop): its stream-json log carries the usage and the final answer. Its tokens count on the
 # unit, and the answer becomes the report that the verdict is read from.
 claude_arb_sid=eeeeeeee-0000-0000-0000-0000000000a1
-units "$(jq -cn '{units:[{id:"pr-640",issue:640,pr:640,lane:"pr",branch:"agent/issue-640",stage:"supervisor-review",
-  history:[{stage:"review-request-changes",result:"F1",at:"2026-10-27T00:00:00Z"}]}]}')"
+units "$(jq -cn '{units:[{id:"pr-640",issue:640,pr:640,lane:"pr",branch:"agent/issue-640",stage:"supervisor-review",supervise_report:"supervise-pr-640-claude.md",
+  history:[{stage:"review-request-changes",result:"F1",at:"2026-10-27T00:00:00Z"},{stage:"supervisor-arbiter",result:"dispatched"}]}]}')"
 cat > "$sup/supervise-pr-640.worker.log" <<JSONL
 {"type":"system","subtype":"init","session_id":"$claude_arb_sid"}
 {"type":"result","subtype":"success","is_error":false,"api_error_status":null,"result":"ACTION: requeue\nREASON: 评审报告缺结论行，可重跑\nEVIDENCE: no VERDICT\nREJECTED: close（产出仍需要）\nGUIDANCE: 先 git merge origin/main","session_id":"$claude_arb_sid","usage":{"input_tokens":3,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":40}}

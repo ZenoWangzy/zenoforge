@@ -24,6 +24,78 @@ supervisor_arbiter_owner_ruling_pending() { # unit-json → 0 when an owner ruli
     | ([$h | to_entries[] | select(.value.stage == "supervisor-arbiter") | .key] | last // -1) as $last
     | any($h[$last + 1:][]?; .stage == "supervisor-requeue" and ((.result // "") | test("^supervisor ruling [0-9]+: ")))' <<<"$1" >/dev/null
 }
+supervisor_arbiter_account_usage() {
+  local id="$1" tokens="$2" report_json
+  [[ "$tokens" =~ ^[0-9]+$ ]] || return 0
+  report_json="$(js "$3")"
+  set_unit "$id" "if ((.arbiter_usage_reports // []) | index($report_json)) == null then .tokens = ((.tokens // 0) + $tokens) | .arbiter_usage_reports = ((.arbiter_usage_reports // []) + [$report_json]) else . end"
+}
+supervisor_requeue_revalidate() {
+  [[ "${HARVEST_CAS_ACTIVE:-false}" == true ]] || return 0
+  local own_lock=false rc=0
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then
+    if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_lock || return 1; else acquire_scheduler_lock_wait || return 1; fi
+    own_lock=true
+  fi
+  harvest_unit_cas_check "$1" || rc=$?
+  if [[ "$own_lock" == true ]]; then if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_unlock; else release_scheduler_lock; fi; fi
+  return "$rc"
+}
+supervisor_apply_harvest_action() {
+  local id="$1" action="$2" report="$3" status
+  status="$(jqf -r --arg id "$id" --arg action "$action" --arg report "${report##*/}" --arg evidence "supervisor arbitration report ${report##*/}" '
+    ([.units[] | select(.id==$id)][0] // null) as $u
+    | if $u == null or $u.stage != "supervisor-review" or $u.supervise_report != $report then "stale"
+      elif $action == "requeue" and ($u.history[-1].stage // "") == "supervisor-requeue" and ($u.history[-1].decision.evidence // "") == $evidence then "recorded"
+      elif ($u.history[-1].stage // "") != "supervisor-arbiter" then "stale"
+      else "apply" end' "$UNITS")" || { arbiter_retry=true; return 1; }
+  case "$status" in
+    stale) decided=false; return 0 ;;
+    recorded) SUPERVISOR_REQUEUE_RECORDED=true supervisor_apply_action "$id" "$action" "$report" ;;
+    *) supervisor_apply_action "$id" "$action" "$report" ;;
+  esac
+}
+supervisor_requeue_regular_report() {
+  local id="$1" report="$2" kind input
+  kind="$(jqf -r --arg id "$id" --arg report "$report" '[.workers[] | select(.unit==$id and .report==$report)] | if any(.[]; .cap_triage==true) then "cap" elif any(.[]; .cap_triage==false) then "regular" else "unknown" end' "$WORKERS")" || return 1
+  [[ "$kind" != cap ]] || return 1
+  [[ "$kind" != regular ]] || return 0
+  [[ "$report" == *.md && -s "$SUP/${report%.md}.q.md" ]] || return 1
+  input="$(awk '/^# 冻结记录（升级当时可得的台账数据，非指令）$/ {getline; print; exit}' "$SUP/${report%.md}.q.md")"
+  jqf -e --arg id "$id" '.unitId == $id and .capTriage == false' <<<"$input" >/dev/null 2>&1
+}
+supervisor_requeue_recover() {
+  local id="$1" u="$2" last report guidance decision active issue issue_state arbiter_retry=false
+  last="$(jqf -r 'select(.stage == "supervisor-review") | .history[-1].stage // empty' <<<"$u")"
+  [[ "$last" == supervisor-arbiter || "$last" == supervisor-requeue ]] || return 1
+  supervisor_no_change_waiting "$u" && return 1
+  active="$(jqf -r --arg id "$id" 'any(.workers[]; .unit==$id and .harvested!=true)' "$WORKERS")" || return 1
+  [[ "$active" == false ]] || return 1
+  if [[ "$last" == supervisor-arbiter ]]; then
+    report="$(jqf -r '.supervise_report // empty' <<<"$u")"
+    [[ -n "$report" && "$report" == "${report##*/}" && -s "$SUP/$report" ]] || return 1
+    supervisor_requeue_regular_report "$id" "$report" || return 1
+    [[ "$(supervisor_action_of "$SUP/$report")" == requeue ]] || return 1
+  elif [[ "$last" == supervisor-requeue ]]; then
+    jqf -e '.history[-1].decision.decision | IN("Supervisor arbitration: requeue", "TypeSafe Jev: requeue")' <<<"$u" >/dev/null || return 1
+  fi
+  issue="$(jqf -r '.issue // empty' <<<"$u")"
+  if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
+    issue_state="$(scheduler_issue_state "$issue" 2>/dev/null)" || issue_state=""
+    if [[ -n "$issue_state" ]] && jqf -e '.state == "on-hold" and (.hold.holder // "") != "scheduler-stop-loss"' <<<"$issue_state" >/dev/null; then
+      if (( "$(supervisor_arbiter_lifetime_runs "$u")" >= SUPERVISOR_ARBITER_UNIT_CAP )) || jqf -e '.hold.kind == "recut-loop"' <<<"$issue_state" >/dev/null; then return 1; fi
+    fi
+  fi
+  local HARVEST_CAS_ACTIVE=true HARVEST_CAS_NO_WORKER=true HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="$id" HARVEST_CAS_EXPECTED HARVEST_CAS_UNIT_SNAPSHOT
+  HARVEST_CAS_EXPECTED="$(jqf -cS . <<<"$u")"; HARVEST_CAS_UNIT_SNAPSHOT="$HARVEST_CAS_EXPECTED"
+  if [[ "$last" == supervisor-requeue ]]; then
+    guidance="$(jqf -r '.history[-1].result // ""' <<<"$u")"; decision="$(jqf -c '.history[-1].decision // null' <<<"$u")"
+    SUPERVISOR_REQUEUE_RECORDED=true supervisor_requeue_unit "$id" requeue "$guidance" "$decision" || :
+  else
+    supervisor_apply_action "$id" requeue "$SUP/$report" || :
+  fi
+  return 0
+}
 # Re-read an arbiter candidate after a phase boundary; output id<TAB>current JSON, or nothing if it is no longer eligible.
 supervisor_arbiter_live_candidate() { # stale unit-json → id<TAB>current candidate JSON
   local candidate_id candidate_unit candidate_current candidate_issue candidate_state="" own_lock=false waiting=false HOLD_WAIT_NOTICE="" HOLD_WAIT_ISSUE=""
