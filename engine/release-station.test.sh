@@ -51,6 +51,7 @@ RELEASE_STATION_INFRA_REPO=example-org/example-infra
 RELEASE_STATION_WORKFLOW=example-release.yml
 calls="$AGENT_HOME/dispatches"
 run_list='[]'
+mock_deployed="$deployed"
 run_view='{"status":"in_progress","conclusion":null}'
 batch_active=0
 dispatch_fails=0
@@ -58,7 +59,7 @@ release_batch_hold_active() { return 1; }
 stage_unit_count() { printf '%s\n' "$batch_active"; }
 stage_dispatch_allowed() { return 0; }
 deploy_is_blocked() { return 1; }
-latest_production_deployment_sha() { printf '%s\n' "$deployed"; }
+latest_production_deployment_sha() { printf '%s\n' "$mock_deployed"; }
 gh() {
   case "$1 $2" in
     'run list') printf '%s\n' "$run_list" ;;
@@ -78,9 +79,9 @@ grep -Fq "source_sha=$newer_green" "$calls" || fail 'dispatch pins the newest gr
 release_station_step
 [[ "$(wc -l < "$calls")" == 1 ]] || fail 'does not dispatch while its release is running'
 run_view='{"status":"completed","conclusion":"success"}'
+mock_deployed="$deployed"
 release_station_step
 [[ "$(wc -l < "$calls")" == 1 ]] || fail 'does not dispatch the same commit again while deployment evidence catches up'
-deployed="$newer_green"
 green_shas="$tip"
 run_list='[{"status":"queued"}]'
 release_station_step
@@ -90,6 +91,7 @@ batch_active=1
 release_station_step
 [[ "$(wc -l < "$calls")" == 1 ]] || fail 'does not dispatch alongside an existing release batch'
 batch_active=0
+mock_deployed="$newer_green"
 release_station_step
 [[ "$(wc -l < "$calls")" == 2 ]] || fail 'dispatches a later green commit after the previous release'
 grep -Fq "source_sha=$tip" "$calls" || fail 'the next dispatch carries the newer commit'
@@ -101,12 +103,14 @@ export AGENT_HOME="$test_env_root/release-station/unknown"
 mkdir -p "$AGENT_HOME"
 calls="$AGENT_HOME/dispatches"
 run_list='[]'
+mock_deployed="$newer_green"
 dispatch_fails=1
 if release_station_step >/dev/null 2>&1; then fail 'an uncertain dispatch must report failure'; fi
 dispatch_fails=0
 if release_station_step >/dev/null 2>&1; then fail 'an unobserved dispatch must remain visible as unresolved'; fi
 [[ "$(wc -l < "$calls")" == 1 ]] || fail 'an uncertain dispatch must not be repeated'
 run_list='[{"status":"completed","databaseId":42,"createdAt":"9999-01-01T00:00:00Z"}]'
+mock_deployed="$newer_green"
 release_station_step
 [[ "$(jq -r '.run_id' "$AGENT_HOME/release-station-dispatch.json")" == 42 ]] || fail 'reconciles an observed dispatch'
 [[ "$(wc -l < "$calls")" == 1 ]] || fail 'reconciliation must not dispatch the same commit again'
