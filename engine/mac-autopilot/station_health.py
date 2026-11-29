@@ -33,6 +33,8 @@ RELEASE_OUT_PRIORITY = {"production-deployment": 0, "release-retained": 1,
 WORK_OUT = {"implement": "implement", "repair": "repair"}
 # The live line is `dispatch claim=owned issue=N mode=.. reason=.. pid=P type=T unit=U`; older logs had no claim/issue/reason.
 DISPATCH_RE = re.compile(r"^\[(\S+)\] dispatch .*?\btype=(review|rereview)\b.*?\bunit=(\S+)")
+INTAKE_HOLD_RE = re.compile(r"^\[(\S+)\] intake held: (?:startable pending \d+ meets target \d+ \(live \d+ max \d+\)|"
+                            r"\d+ total units upstream \(ceiling \d+\)|\d+ units upstream \(max_upstream \d+\))$")
 
 
 def production_deployments():
@@ -266,6 +268,30 @@ def station_rows(wait, ev, now, bounds, paused, held_since=None):
     return rows
 
 
+def add_intake_hold(rows, held_since, scheduler_lines, now):
+    if not held_since:
+        return
+    candidates = (s for s in ("implement", "review", "repair", "merge", "ci", "release") if rows[s]["waiting"])
+    held_by = min(candidates, key=lambda s: (-rows[s]["waiting"], rows[s]["last_out"] or ""), default=None)
+    latest, reason = None, None
+    for raw in scheduler_lines or []:
+        line = raw.rstrip("\r\n")
+        match = INTAKE_HOLD_RE.match(line)
+        at = ts(match.group(1)) if match else None
+        if at and held_since <= at <= now and (latest is None or at >= latest):
+            latest, reason = at, line
+    rows["intake"].update(held_by=held_by, held_by_last_out=rows[held_by]["last_out"] if held_by else None,
+                          hold_reason=reason)
+
+
+def hold_detail(row):
+    if "held_by" not in row:
+        return ""
+    held_by = row["held_by"]
+    last_out = (row["held_by_last_out"] or "never") if held_by else "unknown"
+    return f" held-by={held_by or 'unknown'} held-by-last-out={last_out}"
+
+
 def render(doc):
     head = f"STATIONS {doc['at']} {'PAUSED' if doc['paused'] else ''}".rstrip()
     lines = [head, f"{'station':<10}{'status':<9}{'wait':>5}{'oldest':>8}{'out1h':>6}{'out24h':>7}{'stall':>8}{'bound':>7}  last-out"]
@@ -273,6 +299,8 @@ def render(doc):
         old = "-" if r["oldest_wait_min"] is None else f"{r['oldest_wait_min']:.0f}m"
         lines.append(f"{s:<10}{r['status']:<9}{r['waiting']:>5}{old:>8}{r['out_1h']:>6}{r['out_24h']:>7}"
                      f"{r['stall_min']:>7.0f}m{r['stall_bound_min']:>6}m  {r['last_out'] or '-'}")
+        if "held_by" in r:
+            lines[-1] += hold_detail(r) + f"  {r['hold_reason'] or 'hold reason unavailable'}"
     release_detail = doc["stations"]["release"].get("out_detail") or []
     if release_detail:
         lines.append("release out detail: " + "; ".join(
@@ -300,7 +328,7 @@ def alert(runtime, doc, now):
                 continue
             r = doc["stations"][s]
             out.write(f"[{now:%Y-%m-%dT%H:%M:%SZ}] STATION-STALLED station={s} waiting={r['waiting']} stall-min={r['stall_min']:.0f} "
-                      f"bound-min={r['stall_bound_min']} last-out={r['last_out'] or 'never'} (see NODE-HEALTH.md Stations)\n")
+                      f"bound-min={r['stall_bound_min']} last-out={r['last_out'] or 'never'}{hold_detail(r)} (see NODE-HEALTH.md Stations)\n")
 
 
 def main():
@@ -330,6 +358,7 @@ def main():
     stations = station_rows(waiting(units, list(read_states(args.agent_home)), intake_open(args.runtime, now, bounds["intake"])),
                             outs(units, args.runtime, args.agent_home, now, scheduler_lines, release_detail),
                             now, bounds, paused, held_since)
+    add_intake_hold(stations, held_since, scheduler_lines, now)
     release_detail.sort(key=lambda event: event["at"])
     if release_detail:
         stations["release"]["out_detail"] = release_detail
