@@ -112,7 +112,7 @@ for wf in engine-tests cli-tests; do
   done
 done
 
-portable_shim_job="$(grep -A12 -m1 '^  portable-shim-contract-macos:$' "$root/.github/workflows/engine-tests.yml" || true)"
+portable_shim_job="$(grep -A13 -m1 '^  portable-shim-contract-macos:$' "$root/.github/workflows/engine-tests.yml" || true)"
 [[ -n "$portable_shim_job" ]] || fail "engine-tests.yml has no macOS portable-shim contract job"
 grep -qxF '    runs-on: ${{ matrix.os }}' <<< "$portable_shim_job" || fail "portable-shim contract job does not use its OS matrix"
 grep -qxF '        os: [macos-latest, macos-15-intel]' <<< "$portable_shim_job" || fail "portable-shim contract job does not cover both macOS runners"
