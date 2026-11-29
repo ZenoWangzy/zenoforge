@@ -2,6 +2,8 @@ aged_pr_has_worker() {
   local pr="$1" issue="${2:-0}"
   [[ -s "$WORKERS" && -s "$UNITS" ]] || return 2
   jqf -e --argjson pr "$pr" --argjson issue "$issue" --slurpfile units "$UNITS" '
+    any($units[0].units[]; (.pr == $pr or ($issue > 0 and .issue == $issue)) and
+      (.self_check_pid != null or .precheck_pid != null or .advisor_pid != null)) or
     any(.workers[]?; .harvested != true and (. as $worker |
       (($issue > 0) and (($worker.issue // "" | tostring) == ($issue | tostring))) or
       any($units[0].units[]; .id == $worker.unit and (.pr == $pr or (($issue > 0) and .issue == $issue)))))' "$WORKERS" >/dev/null
@@ -22,7 +24,7 @@ aged_pr_reserve() {
     return 1
   fi
   aged_pr_has_worker "$prn" "$issue" || worker_status=$?
-  if [[ "$worker_status" != 1 ]]; then exec {fd}>&-; return 1; fi
+  if [[ "$worker_status" != 1 ]]; then exec {fd}>&-; [[ "$worker_status" != 0 ]] || return 75; return 1; fi
   tmp="$file.$BASHPID.tmp"
   if ! jqf -cn --argjson pr "$prn" --argjson issue "$issue" --arg branch "$branch" --arg head "$head" \
     --arg created "$created" --argjson age "$age" --arg behind "${behind:-?}" --arg action "$action" \
@@ -37,11 +39,13 @@ aged_pr_reserve() {
 }
 
 aged_pr_find_or_create() {
-  local rows prefix="重做（旧 PR #${prn}）：" url number
+  local rows prefix="重做（旧 PR #${prn}）：" url number labels
   AGED_PR_REPLACEMENT=""
   rows="$(gh api --paginate "repos/{owner}/{repo}/issues?state=all&sort=created&direction=desc&per_page=100&since=$reserved_at" 2>/dev/null)" || return 1
   number="$(jqf -sr --arg prefix "$prefix" '[.[][] | select(.pull_request == null and (.state | ascii_upcase) == "OPEN" and (.title | startswith($prefix)))] | sort_by(.number) | .[0].number // empty' <<<"$rows")" || return 1
   if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then AGED_PR_REPLACEMENT="$number"; return 0; fi
+  labels="$(gh label list --limit 1000 --json name --jq '.[].name' 2>/dev/null)" || return 1
+  if ! grep -Fxq on-hold <<<"$labels"; then gh label create on-hold --color ededed --description 'Issue work is paused' >/dev/null 2>&1 || return 1; fi
   url="$(scheduler_auto_filed_issue_create --title "${prefix}${intent_title}" \
     --body "$(aged_pr_ticket_body "$prn" "$branch" "$age" "$behind" "$n" "$intent_title" "$intent_body")" --label on-hold 2>/dev/null)" || return 1
   number="${url##*/}"
@@ -63,7 +67,7 @@ aged_pr_close_remote_issue() {
 }
 
 aged_pr_make_ready() {
-  gh issue edit "$1" --remove-label on-hold --add-label ready-for-agent >/dev/null 2>&1
+  scheduler_issue_transition "$1" ready-for-agent "bare-hold-release:aged-pr-$prn" >/dev/null 2>&1
 }
 
 aged_pr_discard_replacement() {

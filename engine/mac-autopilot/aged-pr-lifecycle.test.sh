@@ -161,6 +161,7 @@ gh() {
       t=""; b=""; auto_label=""; held_label=false
       [[ "$3" == --title ]] && t="$4"; [[ "$5" == --body ]] && b="$6"
       for arg in "$@"; do [[ "$arg" != auto-filed ]] || auto_label=auto-filed; [[ "$arg" != on-hold ]] || held_label=true; done
+      if [[ "$held_label" == true ]] && ! grep -qx on-hold "$DB/labels"; then return 1; fi
       printf 'issue-create\t%s\t%s\t%s\t%s\n' "$num" "$t" "${b//$'\n'/ }" "$auto_label" >> "$ACTIONS"
       jq --argjson n "$num" --arg title "$t" --arg body "$b" --arg labels "$*" --argjson held "$held_label" '. + [{number:$n,title:$title,body:$body,state:"OPEN",url:("https://github.com/example-maintainer/example-repo/issues/" + ($n|tostring)),labels:((if ($labels | contains("ready-for-agent")) then [{name:"ready-for-agent"}] else [] end) + (if $held then [{name:"on-hold"}] else [] end))}]' "$DB/issues.json" > "$DB/issues.json.tmp"
       mv "$DB/issues.json.tmp" "$DB/issues.json"
@@ -183,6 +184,12 @@ gh() {
     *)
       printf 'unexpected-gh\t%s\n' "$*" >> "$ACTIONS"; return 1 ;;
   esac
+}
+
+scheduler_issue_transition() {
+  [[ "$2" == ready-for-agent && "$3" == bare-hold-release:aged-pr-* ]] || return 1
+  printf 'stage-transition\t%s\t%s\n' "$1" "$2" >> "$ACTIONS"
+  gh issue edit "$1" --remove-label on-hold --add-label ready-for-agent
 }
 
 fail() { echo "aged-pr-lifecycle.test.sh: $*" >&2; exit 1; }
@@ -233,6 +240,7 @@ create_106="$(grep -F $'issue-create\t9001\t' "$ACTIONS")"
 [[ "$create_106" == *"重做（旧 PR #106）：改 c"* ]] || fail "conflict PR's new ticket title should carry the original intent: $create_106"
 [[ "$create_106" == *$'\tauto-filed' ]] || fail "conflict PR's new ticket is missing the auto-filed label: $create_106"
 grep -Fqx $'label-create\tauto-filed' "$ACTIONS" || fail 'auto-filed label was not created before the issue write'
+grep -Fqx $'label-create\ton-hold' "$ACTIONS" || fail 'missing hold label was not created before the issue write'
 [[ "$create_106" == *"#106"* && "$create_106" == *"agent/issue-906"* ]] || fail "conflict PR's new ticket body should link the original PR"
 [[ "$create_106" == *"issue 906 body"* ]] || fail "conflict PR's new ticket body should carry the intent summary"
 grep -q $'^issue-close\t906\t.*#9001' "$ACTIONS" || fail "open original ticket 906 should be superseded by the new ticket"
@@ -369,6 +377,20 @@ run_aged
 exec {admission_busy_fd}>&-
 run_aged
 grep -q $'^pr-close\t115\t' "$ACTIONS" || fail 'the next tick did not retry admission contention'
+
+jq --argjson add "[$(mk_pr 116 agent/issue-905 "$head_901" 10 main "active self-check" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+mv "$DB/prs.json.tmp" "$DB/prs.json"
+jq --argjson pid "$$" '.units += [{id:"pr-116",stage:"review-pending",pr:116,issue:905,branch:"agent/issue-905",self_check_pid:$pid}]' "$UNITS" > "$UNITS.tmp"
+mv "$UNITS.tmp" "$UNITS"
+tick_prs_changed
+command unlink "$A/aged-pr-check.epoch"
+run_aged
+! grep -q $'^pr-close\t116\t' "$ACTIONS" || fail 'an active self-check lost its PR'
+[[ ! -e "$A/aged-pr-check.epoch" ]] || fail 'an active self-check deferred retry for the whole scan interval'
+jq '(.units[] | select(.id == "pr-116")) |= del(.self_check_pid)' "$UNITS" > "$UNITS.tmp"
+mv "$UNITS.tmp" "$UNITS"
+run_aged
+grep -q $'^pr-close\t116\t' "$ACTIONS" || fail 'the next tick did not retry after the self-check finished'
 
 mkdir -p "$root/engine/night" "$MAIN_RED_DIR"
 cat > "$root/engine/night/main-ci-recovery.sh" <<'SH'

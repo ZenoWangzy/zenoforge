@@ -11,5 +11,6 @@
   "engine/mac-autopilot/scheduler.d/merge-lane.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
   "engine/mac-autopilot/scheduler.d/merge-prep.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
   "engine/mac-autopilot/scheduler.d/reports.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
+  "engine/mac-autopilot/scheduler.d/self-check.sh": ["engine/mac-autopilot/incident-report-self-check.test.sh", "engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
   "engine/mac-autopilot/scheduler.d/worker-scope.sh": ["engine/mac-autopilot/worker-scope-start-timeout.test.sh", "engine/mac-autopilot/aged-pr-lifecycle.test.sh"]
 }
