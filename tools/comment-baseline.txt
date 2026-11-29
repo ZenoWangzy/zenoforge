@@ -440,7 +440,6 @@
 3	engine/mac-autopilot/scheduler.d/dispatch-ledger-wait.test.sh
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
 84	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
-3	engine/mac-autopilot/scheduler.d/dispatch-wip-limits.test.sh
 30	engine/mac-autopilot/scheduler.d/dispatch.sh
 11	engine/mac-autopilot/scheduler.d/engine-batch-land.sh
 18	engine/mac-autopilot/scheduler.d/engine-batch-land.test.sh
@@ -463,14 +462,14 @@
 26	engine/mac-autopilot/scheduler.d/harvest-station.sh
 23	engine/mac-autopilot/scheduler.d/harvest-station.test.sh
 70	engine/mac-autopilot/scheduler.d/harvest-workers.sh
-66	engine/mac-autopilot/scheduler.d/health-release.sh
+65	engine/mac-autopilot/scheduler.d/health-release.sh
 10	engine/mac-autopilot/scheduler.d/implement-route-deferred-review.test.sh
 6	engine/mac-autopilot/scheduler.d/intake-author.sh
 25	engine/mac-autopilot/scheduler.d/intake-index.sh
 8	engine/mac-autopilot/scheduler.d/intake-judge-station.sh
 16	engine/mac-autopilot/scheduler.d/intake-steps.sh
 76	engine/mac-autopilot/scheduler.d/intake.sh
-20	engine/mac-autopilot/scheduler.d/land-lane.sh
+19	engine/mac-autopilot/scheduler.d/land-lane.sh
 24	engine/mac-autopilot/scheduler.d/lib-bridge.sh
 12	engine/mac-autopilot/scheduler.d/lock-free-calls.sh
 16	engine/mac-autopilot/scheduler.d/locks-views-empty-pid.test.sh
@@ -605,7 +604,7 @@
 4	engine/night/maintainer-health-mail-idempotency.test.sh
 3	engine/night/maintainer-health-mail-incident.test.sh
 5	engine/night/maintainer-health-mail-output-contract.test.sh
-72	engine/night/maintainer-health-mail.sh
+70	engine/night/maintainer-health-mail.sh
 34	engine/night/maintainer-health-mail.test.sh
 9	engine/night/night-test-progress.mjs
 1	engine/night/night-test-progress.test.mjs
@@ -617,7 +616,7 @@
 3	engine/night/outcomes-pagination-budget.test.sh
 16	engine/night/outcomes-reconciliation.test.sh
 21	engine/night/owner-report-compare.py
-18	engine/night/owner-report-compare.sh
+17	engine/night/owner-report-compare.sh
 19	engine/night/owner-report-daily.test.sh
 17	engine/night/owner-report-ladder.sh
 9	engine/night/owner-report-output.test.sh
