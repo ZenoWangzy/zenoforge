@@ -438,13 +438,13 @@ dispatch_issue_snapshot() {
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
   else dispatch_issue_collect "${issues[@]}"; fi
 }
-dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; [[ -n "${TICK_PRS:-}" ]] || DISPATCH_PR_UNAVAILABLE=true; }
+dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; }
 dispatch_pr_snapshot() {
   local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}" inherited=false
   [[ -z "${TICK_PRS:-}" ]] || return 0
   dispatch_inherited_scheduler_lock && inherited=true
   jqf -e 'any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
-  if [[ "$inherited" == true ]]; then DISPATCH_PR_UNAVAILABLE=true; return 0; fi
+  [[ "$inherited" != true ]] || return 0
   if declare -F slow_call_yield >/dev/null; then
     slow_call_yield "$phase" dispatch_pr_collect || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
@@ -458,19 +458,18 @@ dispatch_order() {
   local started=$SECONDS rc=0 elapsed include_wip="${1:-false}" candidate_limit="${2:-0}" cursor_id="${3:-}" issue_states="${DISPATCH_ISSUE_STATES:-}"
   [[ -n "$issue_states" ]] || issue_states='{}'
   [[ "$candidate_limit" =~ ^[1-9][0-9]*$ ]] || candidate_limit=0
-  jqf -L "$ENGINE_ROOT/engine" -cr --argjson include_wip "$include_wip" --argjson candidate_limit "$candidate_limit" --arg cursor_id "$cursor_id" --argjson pr_unavailable "${DISPATCH_PR_UNAVAILABLE:-false}" --argjson wip_stages "$STARTED_WIP_STAGES" --argjson priority_order "$DISPATCH_PRIORITY_ORDER" --argjson first_issues "${DISPATCH_FIRST_ISSUES:-[]}" \
+  jqf -L "$ENGINE_ROOT/engine" -cr --argjson include_wip "$include_wip" --argjson candidate_limit "$candidate_limit" --arg cursor_id "$cursor_id" --argjson wip_stages "$STARTED_WIP_STAGES" --argjson priority_order "$DISPATCH_PRIORITY_ORDER" --argjson first_issues "${DISPATCH_FIRST_ISSUES:-[]}" \
     --argjson intake_priority "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile dispatch_config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile pr_census <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issue_census <(printf '%s' "$issue_states") '
     import "intake-priority-policy" as intake_policy;
     ($intake_priority + {teammate_pr_authors:$dispatch_config[0].teammate_pr_authors,reporter_label:$dispatch_config[0].reporter_label}) as $dispatch_priority |
     ($pr_census[0] | intake_policy::intake_dispatch_prs) as $pr_authors |
-    ($pr_unavailable and any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and (.supervisor_owned // false) != true and (.hold_handoff_waiting // false) != true and (.advisor_pid // "") == "" and .hotpatch != true and (if .stage == "review-pending" or .stage == "rereview-pending" then .self_check_pid == null or .self_fix_pending == true else true end) and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))) as $hold_lower |
     (.units | map({unit: ., ranked: intake_policy::intake_dispatch_current(.; $pr_authors; $issue_census[0]; $dispatch_priority), started_wip: (.stage as $stage | ($wip_stages | index($stage)) != null), pending: (.stage | test("-pending$"))})) as $dispatch_units |
     (if $include_wip then
       ([$dispatch_units[] | select(.started_wip)] | length) as $started_wip
       | "WIP_COUNT=\($started_wip)"
     else empty end),
     ($dispatch_units
-    | map(select(.pending) | select(($hold_lower | not) or .ranked.main_red == true or intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) < 2))
+    | map(select(.pending))
     | sort_by([
         intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority),
         (.ranked.issue as $issue | if any($first_issues[] | numbers; . == $issue) then 0 else 1 end),

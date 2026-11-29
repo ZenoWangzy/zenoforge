@@ -117,6 +117,16 @@ for step in order row_head room_for review_target reviewer_pick clone checkout p
   [[ "$steps_line" =~ \ $step=[0-9]+\.[0-9]{3}s/1/cpu=([0-9]+\.[0-9]{3}|unknown)s(\ |$) ]] || fail "steps line lacks $step/1 with CPU: $steps_line"
 done
 
+(
+  jq -n '{units:[{id:"issue-4903",issue:4903,stage:"review-pending",pr:503,branch:"agent/issue-4903",lane:"pr",title:"fixture review",history:[]}]}' > "$UNITS"
+  write_workers 7
+  TICK_PRS='[]'; dispatch_calls=0; : > "$LOG"
+  slow_call_yield() { shift; "$@"; LIVE_WORKER_CACHE_UNTIL=0; }
+  dispatch_issue_collect() { write_workers 8; DISPATCH_ISSUE_STATES='{}'; }
+  dispatch_pending true
+  [[ "$dispatch_calls" == 0 ]] && grep -Fq 'capacity 8/8' "$LOG" || fail 'a worker added during the issue snapshot was missed by the capacity check'
+) || exit 1
+
 # A failed pass-level host sample skips normal implement body reads, while review still reaches its PR target.
 jq -n '{units:[
   {id:"issue-4910",stage:"implement-pending",task:"fixture task",branch:"agent/issue-4910",lane:"pr",history:[]},

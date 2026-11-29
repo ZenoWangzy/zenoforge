@@ -53,22 +53,19 @@ dispatch_pr_snapshot dispatch_pending
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'pr-7,issue-2' ]] || { echo "refill sorted before reading the PR author: $actual"; exit 1; }
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending"},{"id":"issue-3","issue":3,"stage":"implement-pending","labels":["hotfix"]},{"id":"main-red","main_red":true,"stage":"implement-pending"},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
-TICK_PRS=''; DISPATCH_PR_UNAVAILABLE=false
+TICK_PRS=''
 tick_prs_prime() { :; }
 dispatch_pr_snapshot dispatch_pending
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
-[[ "$DISPATCH_PR_UNAVAILABLE" == true && "$actual" == 'issue-3,main-red' ]] || { echo "unavailable PR census held recovery or allowed uncertain lower tiers: $actual"; exit 1; }
-unset DISPATCH_PR_UNAVAILABLE
+[[ "$actual" == 'issue-3,issue-2,main-red,pr-7' ]] || { echo "unavailable PR census blocked dispatch: $actual"; exit 1; }
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","supervisor_owned":true},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
-TICK_PRS=''; DISPATCH_PR_UNAVAILABLE=false
+TICK_PRS=''
 dispatch_pr_snapshot dispatch_pending
 [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-2 ]] || { echo 'supervisor-owned PR held unrelated issue dispatch'; exit 1; }
-unset DISPATCH_PR_UNAVAILABLE
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","self_check_pid":123},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
-TICK_PRS=''; DISPATCH_PR_UNAVAILABLE=false
+TICK_PRS=''
 dispatch_pr_snapshot dispatch_pending
 [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-2 ]] || { echo 'self-checking PR held unrelated issue dispatch'; exit 1; }
-unset DISPATCH_PR_UNAVAILABLE
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","hold_handoff_waiting":true},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
 tick_prs_prime() { TICK_PRS='[{"number":7,"author":{"login":"shiyao731"}}]'; }
 TICK_PRS=''
@@ -170,9 +167,9 @@ register_new_prs
 SCHED_LOCK="$test_env_root/inherited-lock"; mkdir -p "$SCHED_LOCK"; printf '%s\n' "$BASHPID" > "$SCHED_LOCK/pid"
 printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending"},{"id":"pr-7","pr":7,"stage":"review-pending"}]}' > "$UNITS"
 (
-  TICK_PRS=''; DISPATCH_PR_UNAVAILABLE=false; DISPATCH_ISSUE_STATES='{}'
+  TICK_PRS=''; DISPATCH_ISSUE_STATES='{}'
   dispatch_issue_snapshot dispatch_pending
   dispatch_pr_snapshot dispatch_pending
-  [[ "$DISPATCH_PR_UNAVAILABLE" == true && "$DISPATCH_ISSUE_STATES" == '{}' ]]
+  [[ -z "$TICK_PRS" && "$DISPATCH_ISSUE_STATES" == '{}' ]]
 ) || { echo 'subshell tried to reacquire its parent scheduler lock'; exit 1; }
 echo 'dispatch priority regression passed'
