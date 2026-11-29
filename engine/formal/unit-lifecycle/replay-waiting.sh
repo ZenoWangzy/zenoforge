@@ -82,7 +82,7 @@ paused_midrun() { return 1; }
 unit_blocked_run_dep() { return 1; }
 token_spend_gate() { return 0; }
 ticket_budget_reason() { :; }
-pick() { PICK_MODEL=gpt-6-luna; PICK_EFFORT=max; PICK_PROVIDER=codex; PICK_HARD=false; PICK_REASON=configured; PICK_ROUTE_PROVIDER=codex; }
+pick() { PICK_MODEL=replay-model; PICK_EFFORT=max; PICK_PROVIDER=codex; PICK_HARD=false; PICK_REASON=configured; PICK_ROUTE_PROVIDER=codex; }
 matt_method_rule() { :; }
 footprint_convoy_alert() { :; }
 tick_pr_head() { printf '%040d\n' 1; }
@@ -100,8 +100,8 @@ jq -n --arg sid "$sid" --arg branch "$branch" --arg dir "$fixture/repo" --arg ou
   '{units:[{id:"issue-2022",issue:2022,pr:1,stage:"review-pending",lane:"pr",branch:$branch,footprint:[],estimated_changed_lines:1,
     self_fix_pending:true,self_fix_active:false,self_check_status:"red",self_check_output:$out,
     self_check_workdir:$dir,self_check_return_stage:"review-pending",self_check_fixes:0,
-    implement_model:"gpt-6-luna",implement_effort:"max",implement_provider:"codex",
-    session_ids:{repair:$sid},sessions:{repair:{id:$sid,provider:"codex",model:"gpt-6-luna"}},history:[]}]}' > "$UNITS"
+    implement_model:"replay-model",implement_effort:"max",implement_provider:"codex",
+    session_ids:{repair:$sid},sessions:{repair:{id:$sid,provider:"codex",model:"replay-model"}},history:[]}]}' > "$UNITS"
 cp "$UNITS" "$fixture/seed.json"
 dispatch_pending
 if jq -e '.workers | length == 0' "$WORKERS" >/dev/null && jq -e --arg sid "$sid" '.units[0] | .stage=="repair-pending" and .self_fix_pending==false and .self_fix_active==false and ([.history[] | select(.stage=="self-fix-session-missing" and (.result | contains($sid)))] | length)==1' "$UNITS" >/dev/null; then
