@@ -227,4 +227,23 @@ unconfigured_output="$(ZF_CONFIG_ROOT="$tmp/disabled/.zenoforge" ZF_PACK_DIR='' 
   bash "$script_dir/run-advisor-batch.sh" 2>&1)"
 grep -Fq 'skip: advisor provider is not configured' <<< "$unconfigured_output"
 
+maintainer_home="$tmp/maintainer-home"
+mkdir -p "$maintainer_home/state"
+AGENT_HOME="$maintainer_home"
+STATE_DIR="$AGENT_HOME/state"
+DRY_RUN=0
+AGENT_DRY_RUN=0
+printf '%s\n' '{"state":"needs-advisor","needs_info_advisor_asks":1,"kept":"yes"}' > "$STATE_DIR/930002.json"
+MAINTAINER_TEST_ORIGINAL_TRANSITION="$(declare -f issue_transition)"
+issue_transition() {
+  local to_json
+  to_json="$(jq -cn --arg state "$2" '$state')" || return 1
+  state_merge "$1" "$4 | .state = $to_json"
+}
+needs_info_advisor_asks_transition 930002 thread-930002
+jq -e '.state == "needs-info" and .needs_info_origin == "advisor" and .needs_info_advisor_asks == 2 and .needs_info_thread_id == "thread-930002" and .kept == "yes"' \
+  "$STATE_DIR/930002.json" >/dev/null
+eval "$MAINTAINER_TEST_ORIGINAL_TRANSITION"
+echo 'ok - maintainer verdict increments needs_info_advisor_asks'
+
 echo 'ok - batch advisor uses target prompts and queue settings before pack fallbacks'

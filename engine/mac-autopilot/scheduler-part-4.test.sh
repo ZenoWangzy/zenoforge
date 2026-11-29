@@ -3,6 +3,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 scheduler_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+SCHEDULER_SCOPE_LIB_DIR="$scheduler_dir/../lib.d"
 SCHED_TEST_PART=4 bash "$scheduler_dir/scheduler.test.sh"
 
 # Cache helpers must share data across command-substitution subshells and ticks.
@@ -18,6 +19,7 @@ declare -A CI_RUN_JOBS_CACHE=()
 TICK_UNFINISHED_LOADED=false TICK_UNFINISHED="" TICK_UNFINISHED_ALL_OK=false
 source "$scheduler_dir/../lib.d/gh-tick-cache.sh"
 source "$scheduler_dir/scheduler.d/core.sh"
+source "$scheduler_dir/scheduler.d/lib-bridge.sh"
 source "$scheduler_dir/scheduler.d/ci-status.sh"
 source "$scheduler_dir/scheduler.d/harvest-station.sh"
 jqf() { command jq "$@"; }

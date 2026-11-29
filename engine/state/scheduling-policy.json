@@ -93,6 +93,7 @@
     },
     "transitions": {
       "implement-pending": [
+        "implement",
         "review-pending",
         "blocked-external",
         "closed",

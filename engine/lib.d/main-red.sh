@@ -732,3 +732,24 @@ main_red_open_direct_revert() {
   [[ "$revert_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
   printf '%s\n' "$revert_sha"
 }
+
+main_red_revert_claim_holder() {
+  local hold_file="${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}/main-red-revert.hold" hold_secs=${ZF_MAIN_RED_REVERT_HOLD_SECS:-7200}
+  local csha cwho cepoch cextra sha
+  [[ -f $hold_file ]] || return 1
+  [[ -r $hold_file ]] || return 2
+  while read -r csha cwho cepoch cextra || [[ -n ${csha:-} ]]; do
+    [[ $csha =~ ^[0-9a-f]{7,}$ && $cepoch =~ ^[0-9]+$ && -n $cwho && -z $cextra ]] || continue
+    for sha in "$@"; do
+      [[ $sha == "$csha"* ]] && (($(date +%s) - cepoch < hold_secs)) && { printf '%s\n' "$cwho"; return 0; }
+    done
+  done < "$hold_file"
+  return 1
+}
+
+main_red_test_file_streak_sweep() {
+  local lib_dir
+  lib_dir="$(cd "$(dirname "$_AGENT_LIB_DIR/lib.sh")" && pwd)"
+  declare -F open_main_red_test_file_streak_sweep >/dev/null 2>&1 || source "$lib_dir/deploy-culprit.sh"
+  open_main_red_test_file_streak_sweep
+}

@@ -1062,9 +1062,7 @@ $MAINTAINER_QUESTION" "$ISSUE_JSON"
       exit 1
     fi
     # Keep the needs-info state and label in one rollback-safe transition.
-    MAINTAINER_PATCH="$(jq -cn --arg t "$MAINTAINER_THREAD_ID" \
-      '{needs_info_origin:"advisor"} + (if $t == "" then {} else {needs_info_thread_id:$t} end)')" || exit 1
-    issue_transition "$N" needs-info advisor-decision-needed "$MAINTAINER_PATCH" || exit 1
+    needs_info_advisor_asks_transition "$N" "$MAINTAINER_THREAD_ID" || exit 1
     ;;
 esac
 

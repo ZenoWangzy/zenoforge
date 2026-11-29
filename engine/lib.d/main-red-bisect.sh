@@ -653,6 +653,9 @@ main_red_bisect_sweep() {
         ;;
     esac
   fi
+  if ! main_red_test_file_streak_sweep; then
+    echo "main-red-bisect: engine-tests streak escalation failed; retrying next tick" >&2
+  fi
   if ! runs="$(main_red_completed_runs)"; then
     echo "main-red-bisect: could not read the completed main verdict list" >&2
     return 1

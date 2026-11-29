@@ -314,7 +314,10 @@ Workers run with broad permissions by default. Codex runs in `danger-full-access
 ## 12. What this page does not cover
 
 - How the implement and release legs run in full. Their scripts are not in this checkout. See [install.md](install.md#not-generic-yet).
-- The eval harness (`engine/eval/README.md`). It has no case files in this checkout.
+- The eval harness (`engine/eval/README.md`) ships `engine/eval/cases/end-to-end.json`,
+  `engine/eval/cases/fresh-agent.json` and `engine/eval/cases/triage.json`.
+  `engine/eval/config.json` sets `case_dir` to `eval/cases`; target-specific case
+  files resolve from that path under the target's config root.
 - The `mechanism-registry.json` and `rule-files.json` seeds.
 
 A target may configure `.zenoforge/build.json` with `hook` (a path relative to

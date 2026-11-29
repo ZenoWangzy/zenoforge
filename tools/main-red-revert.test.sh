@@ -14,6 +14,10 @@ if [[ "$1 $2" == "pr list" ]]; then # the fixture holds the answer after --jq: a
   if [[ -f $PR_FIXTURE ]]; then cat "$PR_FIXTURE"; fi
   exit 0
 fi
+if [[ "$1 $2" == "run view" ]]; then
+  [[ -f $RUN_LOGS/$3 ]] && cat "$RUN_LOGS/$3"
+  exit 0
+fi
 [[ "$1 $2" == "run list" ]] || { echo "fake gh: unexpected $*" >&2; exit 1; }
 cat "$RUNS_JSON"
 GH
@@ -27,8 +31,9 @@ case_dir() { # <name>: fresh bare origin and a clone to run the script in
   git init -q --bare "$d/origin.git"
   git clone -q "$d/origin.git" "$d/work" 2>/dev/null
   git -C "$d/work" checkout -q -B main
+  mkdir -p "$d/logs"
   bare=$d/origin.git work=$d/work
-  export RUNS_JSON=$d/runs.json PR_FIXTURE=$d/pr.txt ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
+  export RUNS_JSON=$d/runs.json RUN_LOGS=$d/logs PR_FIXTURE=$d/pr.txt ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
 }
 put() { # <file> <content> <subject> -> pushes one commit to origin main, prints its sha
   printf '%s\n' "$2" >"$work/$1"
@@ -46,6 +51,11 @@ runs() { # <sha:status:conclusion:id>..., oldest first; written newest first, as
   done
   (IFS=,; printf '[%s]\n' "${items[*]}") >"$RUNS_JSON"
 }
+failed_files() {
+  local id=$1
+  shift
+  printf 'FAIL %s rc=1\n' "$@" >"$RUN_LOGS/$id"
+}
 run() { # [script args] -> out, rc
   rc=0; out=$(cd "$work" && bash "$script" --repo test/zenoforge "$@" 2>&1) || rc=$?
 }
@@ -57,6 +67,7 @@ subject_is() { [[ $(git -C "$bare" log -1 --format=%s main) == "$1" ]]; }
 alert_count_is() { [[ $(wc -l <"$ZF_ALERTS_FILE") -eq $1 ]]; }
 dry_left_nothing() { [[ ! -e $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] && no_alerts; }
 exit_is() { [[ $rc -eq $1 ]]; }
+no_output() { ! grep -q "$1" <<<"$out"; }
 check() { # <name> <command...>
   local name=$1; shift
   if "$@"; then echo "ok - $name"; else echo "not ok - $name"; while IFS= read -r l; do echo "    $l"; done <<<"$out"; failures=$((failures + 1)); fi
@@ -76,6 +87,8 @@ check "(a) alert MAIN-CI-AUTO-REVERT written" alert_has MAIN-CI-AUTO-REVERT
 case_dir b
 g=$(put a.txt good green); b1=$(put a.txt bad "break a"); b2=$(put b.txt bad "break b")
 runs "$g:completed:success:1" "$b1:completed:failure:2" "$b2:completed:failure:3"
+failed_files 2 engine/first.test.sh
+failed_files 3 engine/first.test.sh engine/second.test.sh
 run
 check "(b) exit 0" exit_is 0
 check "(b) older red commit reverted" origin_file_is a.txt good
@@ -224,6 +237,36 @@ run
 check "(q) exit 0" exit_is 0
 check "(q) nothing pushed" head_is "$b"
 check "(q) alert MAIN-RED-FIX-IN-PROGRESS written" alert_has MAIN-RED-FIX-IN-PROGRESS
+
+case_dir r
+g=$(put a.txt good green); middle=$(put a.txt bad "break the build"); latest=$(put latest.txt newer "after red")
+runs "$g:completed:success:1" "$middle:completed:failure:2" "$latest:in_progress::3"
+failed_files 2 engine/middle.test.sh
+run
+check "(r) exit 0" exit_is 0
+check "(r) reverts the completed red middle commit" origin_file_is a.txt good
+check "(r) keeps the newer commit" origin_file_is latest.txt newer
+check "(r) does not report main as not red" no_output 'main is not red'
+
+case_dir s
+g=$(put a.txt good green); first=$(put a.txt bad "break the build"); latest=$(put notes.txt note "later commit")
+runs "$g:completed:success:1" "$first:completed:failure:2" "$latest:completed:failure:3"
+failed_files 2 engine/same.test.sh
+failed_files 3 engine/same.test.sh
+run
+check "(s) leaves main unchanged when the latest red run adds no failing files" head_is "$latest"
+check "(s) writes the judged commit to the decision record" grep -Fxq "$latest" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+
+case_dir t
+g=$(put a.txt good green); middle=$(put a.txt bad "break the build"); latest=$(put latest.txt newer "after red")
+runs "$g:completed:success:1" "$middle:completed:failure:2" "$latest:in_progress::3"
+failed_files 2 engine/middle.test.sh
+mkdir -p "$ZF_MAIN_RED_REVERT_HOME"; echo "${middle:0:7} alice $(date +%s)" >"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold"
+run
+check "(t) does not revert a claimed middle commit" head_is "$latest"
+check "(t) alerts for the claimed commit" grep -q "MAIN-RED-FIX-IN-PROGRESS .*culprit ${middle:0:7} .*alice" <<<"$out"
+check "(t) writes the judged commit to the decision record" grep -Fxq "$middle" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+check "(t) writes one alert" alert_count_is 1
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"

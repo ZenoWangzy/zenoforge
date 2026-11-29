@@ -359,6 +359,7 @@ EOF
 cat > "$local_root/bin/systemd-run" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+printf '%s\n' "$@" > "$SYSTEMD_RUN_ARGS"
 while (($#)) && [[ $1 != -- ]]; do shift; done
 [[ ${1:-} == -- ]] && shift
 exec "$@"
@@ -382,12 +383,14 @@ cat > "$local_root/bin/zcode" <<'EOF'
 printf '%s\n' '{"type":"result","response":"local fallback"}'
 EOF
 chmod +x "$local_root/bin/ssh" "$local_root/bin/systemd-run" "$local_root/bin/systemctl" "$local_root/bin/codex" "$local_root/bin/zcode"
+scope_timeout_case() { awk -v wanted="TimeoutStopSec=$2" '$0 == "-p" { pair=1; next } pair { if ($0 == wanted) found=1; pair=0 } END { exit !found }' "$3" || fail "$1 scope missing -p TimeoutStopSec=$2"; printf '%s scope stop timeout: -p TimeoutStopSec=%s\n' "$1" "$2"; }
 ln -s "$(command -v node)" "$local_root/bin/node"
 mkdir -p "$local_root/home" "$local_root/agent-home" "$local_root/worktree"
 git -C "$local_root/worktree" init -q
 git -C "$local_root/worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 : > "$local_root/prompt"
 env HOME="$local_root/home" AGENT_HOME="$local_root/agent-home" PATH="$local_root/bin:/usr/bin:/bin" \
+  SYSTEMD_RUN_ARGS="$local_root/luna-systemd-run.args" \
   WORKER_SCRATCH_ROOT="$local_root/scratch" ZF_WORKER_HOST=remote-one ZF_WORKER_REMOTE_ROOT="$remote_root/root" \
   ZF_TEST_REMOTE_ROOT="$remote_root" ZF_WORKER_SSH_CONNECT_TIMEOUT=1 LUNA_MIN=2 \
   LUNA_PROC_MEMINFO="$local_root/meminfo" LUNA_PROC_PSI_MEMORY="$local_root/psi" \
@@ -400,13 +403,23 @@ grep -Fq 'falling back to local capacity gate' "$local_root/stderr" || fail 'rem
 grep -Fq 'local.event' "$local_root/scratch/luna/fallback/events.jsonl" || fail 'local worker did not run after remote refusal'
 [[ "$(cat "$local_root/scratch/luna/fallback/cwd")" == "$local_root/worktree" ]] || fail 'luna did not record the requested worker cwd'
 [[ ! -e "$remote_root/root/fallback" ]] || fail 'remote refusal created a remote clone'
+scope_timeout_case luna 15 "$local_root/luna-systemd-run.args"
+env HOME="$local_root/home" AGENT_HOME="$local_root/agent-home" PATH="$local_root/bin:/usr/bin:/bin" \
+  SYSTEMD_RUN_ARGS="$local_root/luna-override-systemd-run.args" ZF_WORKER_SCOPE_STOP_SEC=40 \
+  WORKER_SCRATCH_ROOT="$local_root/scratch" LUNA_MIN=2 LUNA_PROC_MEMINFO="$local_root/meminfo" LUNA_PROC_PSI_MEMORY="$local_root/psi" \
+  LUNA_WORKER_SLICE_DIR="$local_root/no-slice" "$bin/luna" fallback-override "$local_root/worktree" "$local_root/prompt" \
+  > "$local_root/override-stdout" 2> "$local_root/override-stderr" \
+  || fail "luna override failed: $(cat "$local_root/override-stderr")"
+scope_timeout_case luna 40 "$local_root/luna-override-systemd-run.args"
 echo 'ok - remote gate refusal reports its reason and falls back when local capacity admits'
 env HOME="$local_root/home" AGENT_HOME="$local_root/agent-home" PATH="$local_root/bin:/usr/bin:/bin" \
+  SYSTEMD_RUN_ARGS="$local_root/zc-systemd-run.args" \
   WORKER_SCRATCH_ROOT="$local_root/scratch" ZC_OUT_ROOT="$local_root/scratch/luna" ZF_ZCODE_BIN="$local_root/bin/zcode" \
   LUNA_MIN=2 LUNA_PROC_MEMINFO="$local_root/meminfo" LUNA_PROC_PSI_MEMORY="$local_root/psi" \
   LUNA_WORKER_SLICE_DIR="$local_root/no-slice" "$bin/zc" fallback-zc "$local_root/worktree" "$local_root/prompt" \
   > "$local_root/zc-stdout" 2> "$local_root/zc-stderr"
 [[ "$(cat "$local_root/scratch/luna/fallback-zc/cwd")" == "$local_root/worktree" ]] || fail 'zc did not record the requested worker cwd'
+scope_timeout_case zc 15 "$local_root/zc-systemd-run.args"
 echo 'ok - zc records the requested worker cwd'
 
 mkdir -p "$remote_root/writable-root" "$local_root/probe-bin"

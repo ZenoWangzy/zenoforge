@@ -64,6 +64,33 @@ needs_info_supervisor_question_case() (
 assert_eq 'needs-info reconciliation does not resume an issue whose only post-label comment is the supervisor question' '' \
   "$(needs_info_supervisor_question_case)"
 
+needs_info_timeout_exits_case() (
+  NEEDS_INFO_LOG="$AGENT_HOME/needs-info-timeout-exits"
+  REPO=test/repo
+  gh() {
+    case "$2" in
+      repos/test/repo/issues\?*) printf '%s\n' '[{"number":991305,"title":"recut exit","body":"q","state":"open","labels":[{"name":"needs-info"}]},{"number":991306,"title":"close exit","body":"q","state":"open","labels":[{"name":"needs-info"}]}]' ;;
+      */comments\?*) jq -cn --arg body 'Reporter reply' '[{node_id:"timeout-exit-comment",body:$body,created_at:"2026-11-02T00:00:00Z",html_url:"u",user:{login:"fixture"}}]' ;;
+      repos/test/repo/issues/991305) printf '%s\n' '{"number":991305,"title":"recut exit","body":"q","state":"open","labels":[{"name":"needs-info"}]}' ;;
+      repos/test/repo/issues/991306) printf '%s\n' '{"number":991306,"title":"close exit","body":"q","state":"open","labels":[{"name":"needs-info"}]}' ;;
+      *) return 1 ;;
+    esac
+  }
+  is_on_hold() { return 1; }
+  pipeline_system_issue_matches() { return 1; }
+  needs_info_timeout_step() {
+    if [ "$1" = 991305 ]; then NEEDS_INFO_TIMEOUT_ACTION=recut-routed; else NEEDS_INFO_TIMEOUT_ACTION=closed-with-reason; fi
+  }
+  needs_info_resume_answered_issue() { printf 'resume:%s\n' "$1" >> "$NEEDS_INFO_LOG"; }
+  comment_is_bot() { return 1; }
+  RECONCILE_OUTPUT="$(reconcile_needs_info_issues 2>&1)"
+  actions="$(grep -o 'action=[^[:space:]]*' <<< "$RECONCILE_OUTPUT" | cut -d= -f2 | paste -sd, -)"
+  resumed="$(grep '^resume:' "$NEEDS_INFO_LOG" || true)"
+  printf '%s|%s\n' "$actions" "$resumed"
+)
+assert_eq 'needs-info timeout exits are logged separately and do not resume answers' 'recut-routed,closed-with-reason|' \
+  "$(needs_info_timeout_exits_case)"
+
 assert_eq 'fastlane admits a ticket whose only sub-issues are closed' '991100' \
   "$(fastlane_snapshot_candidates '[{"number":991100,"subIssuesSummary":{"total":1,"completed":1}}]' | jq -r '.[0].number')"
 assert_eq 'fastlane blocks a ticket with an open sub-issue' '0' \
@@ -2425,8 +2452,19 @@ run_release_selection() (
   record_release_decision() {
     printf 'release-decision issue=#%s outcome=%s gate=%s object=%s reason=%s\n' "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-}"
   }
-  guarded_write() { record_selector_side_effect blocked-notification; }
-  guarded_issue_comment() { record_selector_side_effect blocked-notification; }
+  guarded_write() {
+    case " $* " in
+      *" --remove-label ready-for-human "*) record_selector_side_effect remove-ready-for-human ;;
+      *) record_selector_side_effect blocked-notification ;;
+    esac
+  }
+  guarded_issue_comment() {
+    case "${2:-}" in
+      *"no longer blocks release selection"*) record_selector_side_effect bot-comment-ready-for-human ;;
+      *) record_selector_side_effect blocked-notification ;;
+    esac
+  }
+  coord_with_ticket() { shift 2; "$@"; }
   notify_email() { record_selector_side_effect blocked-notification; }
   route_to_advisor() { record_selector_side_effect advisor-route; }
   state_merge() { record_selector_side_effect state-merge; }
@@ -2498,6 +2536,9 @@ run_release_selection() (
   eval "$RELEASE_CADENCE_FN"
   eval "$RELEASE_SELECTION_FN"
   select_release_batch || return $?
+  if [[ "$issue_json" == *'"name":"ready-for-human"'* ]]; then
+    printf 'selector-side-effects:%s\n' "${selector_side_effects:-none}"
+  fi
   if [ -n "$fleet_issue" ]; then
     printf 'selector-side-effects:%s\n' "${selector_side_effects:-none}"
     printf 'pending-marker:%s\n' "$(state_read "${fleet_issue%% *}" | jq -r '.fleet_roll_pending.status // empty')"
@@ -2594,8 +2635,8 @@ assert_eq 'invalid deploy state logs its release skip' \
 assert_eq 'on-hold does not block release dispatch for merged code' \
   $'dispatch:release-batch:910103:candidate-sha\nrelease-decision issue=#910103 outcome=dispatched gate=release-batch object=zf-release-batch reason=sha=candidate-sha' \
   "$(run_release_selection '[{"number":910103}]' 910103 910103)"
-assert_eq 'ready-for-human label on the awaiting-release list logs its release skip' \
-  'release-decision issue=#910123 outcome=skipped gate=ready-for-human object=label reason=present' \
+assert_eq 'awaiting-release ticket with ready-for-human is cleared and walked' \
+  $'release-decision issue=#910123 outcome=released-hold-cleared gate=ready-for-human object= reason=\ndispatch:release-batch:910123:candidate-sha\nrelease-decision issue=#910123 outcome=dispatched gate=release-batch object=zf-release-batch reason=sha=candidate-sha\nselector-side-effects:remove-ready-for-human,bot-comment-ready-for-human' \
   "$(run_release_selection '[{"number":910123,"labels":[{"name":"ready-for-human"}]}]' 910123)"
 assert_eq 'released state remains a release-selection skip' \
   'release-decision issue=#910105 outcome=skipped gate=released object=state reason=already-released' \

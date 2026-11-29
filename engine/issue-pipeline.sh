@@ -1274,6 +1274,9 @@ reconcile_needs_info_issues() {
     fi
     case "$NEEDS_INFO_TIMEOUT_ACTION" in
       advisor-routed|default-applied) continue ;;
+      recut-routed|closed-with-reason)
+        echo "issue-pipeline: needs-info timeout issue=#$n action=$NEEDS_INFO_TIMEOUT_ACTION" >&2
+        continue ;;
     esac
     if [ -n "$last_comment_body" ] && ! comment_is_bot "$last_comment_body"; then
       needs_info_resume_answered_issue "$n" "$issue_json"
@@ -2974,7 +2977,7 @@ fi
 profile_mark release
 
 record_release_decision() {
-  local n="$1" outcome="$2" gate="$3" object="$4" reason="$5"
+  local n="$1" outcome="$2" gate="$3" object="${4:-}" reason="${5:-}"
   echo "issue-pipeline: release-decision tick=$IMPLEMENT_TICK_ID issue=#$n outcome=$outcome gate=$gate object=$object reason=$reason" >&2
 }
 
@@ -3088,11 +3091,11 @@ select_release_batch() {
       record_release_decision "$n" skipped main-ancestry "#$release_pr_number" merge-not-ancestor-of-origin-main
       continue
     fi
-    # `on-hold` blocks new issue work, not deploy-time closure after functional E2E.
-    # run-release.sh clears the hold when it closes the deployed ticket.
     if grep -qxF "$n" <<< "$release_hold_ids"; then
-      record_release_decision "$n" skipped ready-for-human label present
-      continue
+      if ! coord_with_ticket "issue-$n" -- release_hold_clear_ready_for_human "$n"; then
+        record_release_decision "$n" skipped ready-for-human-hold-clear ready-for-human mutation-failed; continue
+      fi
+      record_release_decision "$n" released-hold-cleared ready-for-human
     fi
     release_wait_sha="$(jq -r '.release_timing_wait_sha // empty' <<< "$state")"
     if [ -n "$release_wait_sha" ]; then
