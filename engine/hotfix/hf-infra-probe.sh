@@ -3,32 +3,31 @@ set -uo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/../config.sh"
 config=$(zf_config_file hotfix.json) || config=
-if [[ -n $config ]]; then data=$(zf_config_choices hotfix.json "$config" infra_probe.host infra_probe.host_env infra_probe.container infra_probe.container_env infra_probe.cpu_limit infra_probe.memory_limit) || { echo 'hf-infra-probe: invalid hotfix.json' >&2; exit 1; }; fi
 # The engine's shipped default hotfix.json carries other seams' keys: without an infra_probe key it is no probe
 # config and the legacy fallback stays reachable. A config-root or pack file still selects the seam as before.
 if [[ -n $config && $config == "${ZF_ENGINE_DIR%/}/hotfix.json" ]]; then
-  jq -e . <<<"$data" >/dev/null 2>&1 || { echo 'hf-infra-probe: invalid hotfix.json' >&2; exit 1; }
-  jq -e 'type == "object" and has("infra_probe")' <<<"$data" >/dev/null 2>&1 || config=
+  jq -e . "$config" >/dev/null 2>&1 || { echo 'hf-infra-probe: invalid hotfix.json' >&2; exit 1; }
+  jq -e 'type == "object" and has("infra_probe")' "$config" >/dev/null 2>&1 || config=
 fi
 if [[ -z $config ]]; then
   legacy=$(pack_file hotfix/hf-infra-probe.sh) && exec bash "$legacy" "$@"
   echo 'hf-infra-probe: configure infrastructure probe in hotfix.json' >&2; exit 1
 fi
-if ! jq -e '.infra_probe | (.host | type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.@-]*$")) and (.container | type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")) and (.cpu_limit | type == "number" and . > 0 and floor == .) and (.memory_limit | type == "number" and . > 0 and floor == .)' <<<"$data" >/dev/null; then
+if ! jq -e '.infra_probe | (.host | type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.@-]*$")) and (.container | type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")) and (.cpu_limit | type == "number" and . > 0 and floor == .) and (.memory_limit | type == "number" and . > 0 and floor == .)' "$config" >/dev/null; then
   echo 'hf-infra-probe: configure host, container and limits in hotfix.json' >&2; exit 1
 fi
-host=$(jq -r '.infra_probe.host' <<<"$data")
-container=$(jq -r '.infra_probe.container' <<<"$data")
-host_env=$(jq -r '.infra_probe.host_env // ""' <<<"$data")
-container_env=$(jq -r '.infra_probe.container_env // ""' <<<"$data")
+host=$(jq -r '.infra_probe.host' "$config")
+container=$(jq -r '.infra_probe.container' "$config")
+host_env=$(jq -r '.infra_probe.host_env // ""' "$config")
+container_env=$(jq -r '.infra_probe.container_env // ""' "$config")
 for name in "$host_env" "$container_env"; do
   [[ -z $name || $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo 'hf-infra-probe: invalid environment variable name' >&2; exit 1; }
 done
 [[ -z $host_env ]] || host=${!host_env:-$host}
 [[ -z $container_env ]] || container=${!container_env:-$container}
 [[ $host =~ ^[A-Za-z0-9_][A-Za-z0-9_.@-]*$ && $container =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || { echo 'hf-infra-probe: invalid host or container' >&2; exit 1; }
-cpu=$(jq -r '.infra_probe.cpu_limit' <<<"$data")
-mem=$(jq -r '.infra_probe.memory_limit' <<<"$data")
+cpu=$(jq -r '.infra_probe.cpu_limit' "$config")
+mem=$(jq -r '.infra_probe.memory_limit' "$config")
 # Identifiers and numeric limits are validated before inclusion in the remote command.
 ssh -o ConnectTimeout=10 -o BatchMode=yes "$host" "C=$container CPU_LIMIT=$cpu MEM_LIMIT=$mem bash -s" <<'REMOTE'
 id=$(docker inspect -f '{{.Id}}' "$C") || exit 2
