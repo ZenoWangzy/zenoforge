@@ -79,6 +79,13 @@ has_new_failed_files() {
   added=$(comm -13 <(printf '%s\n' "$parent_files") <(printf '%s\n' "$current_files"))
   [[ -z $missing && -n $added ]]
 }
+has_new_failed_files_in_runs() {
+  local parent_files current_files
+  parent_files=$(failed_files "$1") || return 2
+  current_files=$(failed_files "$2") || return 2
+  [[ -n $parent_files && -n $current_files ]] || return 2
+  has_new_failed_files "$parent_files" "$current_files"
+}
 
 read_run "$head"
 echo "HEAD ${head:0:7} run: $st${cc:+ $cc}"
@@ -108,14 +115,12 @@ if [[ -n $parent ]]; then
   if [[ $st == completed && $cc == failure ]]; then
     parent_id=$id
     current_id=$decision_run_id
-    parent_files=$(failed_files "$parent_id") || parent_files=
-    current_files=$(failed_files "$current_id") || current_files=
-    if [[ -n $parent_files && -n $current_files ]]; then
-      if ! has_new_failed_files "$parent_files" "$current_files"; then
-        echo "red run ${decision_sha:0:7} adds no failing files over ${parent:0:7}; nothing to do"
-        decided
-        exit 0
-      fi
+    delta_status=0
+    has_new_failed_files_in_runs "$parent_id" "$current_id" || delta_status=$?
+    if ((delta_status == 1)); then
+      echo "red run ${decision_sha:0:7} adds no failing files over ${parent:0:7}; nothing to do"
+      decided
+      exit 0
     fi
   fi
 fi
@@ -140,9 +145,7 @@ for c in "${cands[@]}"; do
         break
       fi
       if [[ $st == completed && $cc == failure ]]; then
-        parent_files=$(failed_files "$id") || parent_files=
-        current_files=$(failed_files "$candidate_id") || current_files=
-        if has_new_failed_files "$parent_files" "$current_files"; then
+        if has_new_failed_files_in_runs "$id" "$candidate_id"; then
           culprit=$c
           id=$candidate_id
           break
