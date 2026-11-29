@@ -472,8 +472,8 @@ register_new_prs() {
   local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row
   local -a new_rows=()
   tick_prs_prime
-  if jqf -e --argjson prs "${TICK_PRS:-[]}" 'any(.units[]; . as $unit | any($prs[]; .number == $unit.pr and (.author.login // "") != "" and .author != $unit.author))' "$UNITS" >/dev/null; then
-    jqf -c --argjson prs "$TICK_PRS" '($prs | map(select((.author.login // "") != "") | {key:(.number | tostring),value:.author}) | from_entries) as $authors | .units |= map(if $authors[(.pr | tostring)] != null then .author=$authors[(.pr | tostring)] else . end)' "$UNITS" | write_state "$UNITS"
+  if jqf -e --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") 'any(.units[]; . as $unit | any($prs[0][]; .number == $unit.pr and (.author.login // "") != "" and .author != $unit.author))' "$UNITS" >/dev/null; then
+    jqf -c --slurpfile prs <(printf '%s' "$TICK_PRS") '($prs[0] | map(select((.author.login // "") != "") | {key:(.number | tostring),value:.author}) | from_entries) as $authors | .units |= map(if $authors[(.pr | tostring)] != null then .author=$authors[(.pr | tostring)] else . end)' "$UNITS" | write_state "$UNITS"
   fi
   while IFS=$'\t' read -r pr sha branch draft title labels author; do
     scheduler_lock_yield_between_units || return 1

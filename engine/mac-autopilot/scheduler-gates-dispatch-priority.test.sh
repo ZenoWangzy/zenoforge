@@ -4,8 +4,8 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 ENGINE_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/stop-loss.sh"
+source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/core.sh"
 
-jqf() { jq "$@"; }
 UNITS="$test_env_root/units.json"
 CFG='{"intake_priority":{"teammate_pr_authors":["other"],"reporter_label":"other"}}'
 STARTED_WIP_STAGES='[]'
@@ -24,6 +24,8 @@ expected='issue-5,issue-3,pr-1,issue-2,issue-4,issue-1'
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 printf 'expected: %s\nactual:   %s\n' "$expected" "$actual"
 [[ "$actual" == "$expected" ]]
+actual="$(dispatch_order false 3 issue-1 | jq -sr '[.[].id] | join(",")')"
+[[ "$actual" == 'issue-5,issue-3,pr-1' ]] || { echo "cursor bypassed priority: $actual"; exit 1; }
 
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/tick-census.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/health-release.sh"
@@ -52,12 +54,12 @@ register_new_prs
 [[ "$(jq -r '.units[] | select(.id == "pr-1") | .author.login // ""' "$UNITS")" == shiyao731 ]] || { echo 'PR intake lost author'; exit 1; }
 [[ "$(cat "$test_env_root/lanes")" == pr-1 ]] || { echo 'teammate PR did not go before the labeled issue'; exit 1; }
 
-TICK_PRS="$(jq -c '.[0].number=7 | .[0].author.login="1661253700-droid"' <<<"$TICK_PRS")"
+TICK_PRS="$(jq -c '.[0].number=7 | .[0].author.login="1661253700-droid" | .[0].body=("x" * 70000)' <<<"$TICK_PRS")"
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending"}]}' > "$UNITS"
 register_new_prs
 [[ "$(jq -r '.units[0].author.login // ""' "$UNITS")" == 1661253700-droid ]] || { echo 'existing PR lost author'; exit 1; }
 
-TICK_PRS="$(jq -c '.[0].number=8 | .[0].author.login="other"' <<<"$TICK_PRS")"
+TICK_PRS="$(jq -c '.[0].number=8 | .[0].author.login="other" | del(.[0].body)' <<<"$TICK_PRS")"
 printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
 : > "$test_env_root/lanes"
 register_new_prs
