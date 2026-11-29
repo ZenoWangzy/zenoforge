@@ -802,8 +802,7 @@ def front_run(argv, timeout, **kw):
     return proc.stdout
 
 # 每个 worker 的累计字节：network-traffic.py monitor 每 60 秒写 state/traffic-workers.json（键 wt:<unit> / unit:<scope>）
-worker_traffic = read_json(os.path.join(AGENT_HOME, "state", "traffic-workers.json")) or {}
-engine_repo = os.environ.get("ZF_ENGINE_REPO") or repo_identity.origin_repo(os.environ.get("ZF_ENGINE_REPO_DIR") or os.environ.get("ZF_ENGINE_DIR") or _HERE)
+worker_traffic = read_json(os.path.join(AGENT_HOME, "state", "traffic-workers.json")) or {}; engine_repo = os.environ.get("ZF_ENGINE_REPO") or repo_identity.origin_repo(os.environ.get("ZF_ENGINE_REPO_DIR") or os.environ.get("ZF_ENGINE_DIR") or _HERE)
 try: live_workers_data = live_workers.collect(wl, units, UNIT_PREFIX_TRANSIENT, os.environ.get("ZF_LUNA_DIR", os.path.join(os.environ.get("WORKER_SCRATCH_ROOT", os.path.expanduser("~/.zenoforge/scratch")), "luna")), os.path.join(AGENT_HOME, "web-advisor-provider-jobs"), SUP, worker_traffic, SESSION_ROOT, engine_repo=engine_repo)
 except Exception as e: live_workers_data = {"error": str(e)[:200]}
 add_fetch_meta(live_workers_data, utc_at(live_workers_data.get("generated_epoch")), 300)
