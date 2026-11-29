@@ -17,3 +17,4 @@ ADRs record surprising, hard-to-reverse decisions; read the Do not lines before 
 | [0011](0011-retro-lessons-without-measured-gain-are-withdrawn.md) | Retro lessons without measured gain are withdrawn. | accepted | admitted lesson, engine-version window, withdrawal event |
 | [0012](0012-retro-admission-requires-paired-eval.md) | Retro lesson admission requires paired eval evidence. | accepted | automated-check candidate, paired evaluation, frozen case, lesson fragment |
 | [0013](0013-auto-pin-attempt-logs.md) | Auto-pin retries archive the previous attempt. | accepted | auto-pin, pin attempt, retry, `tools/auto-pin.sh` |
+| [0014](0014-release-lane-acquire-waits-through-lease.md) | Release lane acquisition waits through lease takeover. | accepted | release lane, lease takeover, `COORD_LEASE_SECONDS`, `ZF_COORD_RELEASE_LANE_WAIT_SECONDS` |

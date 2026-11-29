@@ -179,7 +179,8 @@ source "$ZF_ENGINE_DIR/lib.d/transport.sh" || exit 1
 REPO_DIR="$ZF_REPO_DIR"
 coord_source_if_enabled
 owner="$(coord_new_owner)" || exit $?
-if coord_lane_acquire release "$owner" "${ZF_COORD_RELEASE_LANE_WAIT_SECONDS:-0}"; then :; else exit $?; fi
+wait_seconds="${ZF_COORD_RELEASE_LANE_WAIT_SECONDS:-$COORD_LEASE_SECONDS}"
+if coord_lane_acquire release "$owner" "$wait_seconds"; then :; else exit $?; fi
 coord_assert_owned lane-release "$owner" || exit $?
 if /bin/bash "$ZF_RELEASE_TRAIN_SCRIPT" >> "$ZF_RELEASE_TRAIN_LOG" 2>&1; then status=0; else status=$?; fi
 if coord_lane_release release "$owner"; then :; elif (( status == 0 )); then status=3; fi
