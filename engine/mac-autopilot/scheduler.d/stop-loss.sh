@@ -408,13 +408,9 @@ repair_cap_admission() { # unit-id unit-json → two failed repair rounds escala
   say "repair cap unit=$1 rounds=$rounds hard-tier repair failed -> supervisor-review"
   return 1
 }
-dispatch_unit_tier() {
+dispatch_priority_ids() {
   local issue_states="${DISPATCH_ISSUE_STATES:-}"; [[ -n "$issue_states" ]] || issue_states='{}'
-  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile prs <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issues <(printf '%s' "$issue_states") 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | p::intake_dispatch_tier(p::intake_dispatch_current(.; ($prs[0] | p::intake_dispatch_prs); $issues[0]; $cfg); $cfg)' <<<"$1"
-}
-dispatch_priority_count() {
-  local issue_states="${DISPATCH_ISSUE_STATES:-}"; [[ -n "$issue_states" ]] || issue_states='{}'
-  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile prs <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issues <(printf '%s' "$issue_states") -sc 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | [ .[] | select(p::intake_dispatch_tier(p::intake_dispatch_current(.; $authors; $issues[0]; $cfg); $cfg) < 3) ] | length' <<<"$1"
+  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile prs <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issues <(printf '%s' "$issue_states") -sr 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | .[] | select(p::intake_dispatch_tier(p::intake_dispatch_current(.; $authors; $issues[0]; $cfg); $cfg) < 3) | .id // empty' <<<"$1"
 }
 dispatch_issue_collect() {
   local snapshot AUTOPI_GH_TIMEOUT_SECONDS=20
@@ -502,7 +498,7 @@ dispatch_order() {
   return "$rc"
 }
 dispatch_prepare_order() {
-  local header
+  local header priority_id
   dispatch_candidate_limit="$dispatch_batch_limit"
   ordered="$(dispatch_order true "$dispatch_selection_limit" "${DISPATCH_STATION_CURSOR:-}")" || return 1
   header="${ordered%%$'\n'*}"
@@ -510,8 +506,10 @@ dispatch_prepare_order() {
     TICK_STARTED_WIP_COUNT="${header#WIP_COUNT=}"
     if [[ "$ordered" == *$'\n'* ]]; then ordered="${ordered#*$'\n'}"; else ordered=''; fi
   fi
+  TICK_DISPATCH_URGENT=()
+  while IFS= read -r priority_id; do [[ -z "$priority_id" ]] || TICK_DISPATCH_URGENT["$priority_id"]=true; done < <(dispatch_priority_ids "$ordered")
   if [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && "$dispatch_candidate_limit" =~ ^[1-9][0-9]*$ ]]; then
-    dispatch_candidate_limit=$((dispatch_candidate_limit + $(dispatch_priority_count "$ordered")))
+    dispatch_candidate_limit=$((dispatch_candidate_limit + ${#TICK_DISPATCH_URGENT[@]}))
     dispatch_candidate_count="$(grep -c . <<<"$ordered" || :)"
     if (( dispatch_candidate_count > dispatch_candidate_limit )); then
       dispatch_next_cursor="$(sed -n "$((dispatch_candidate_limit + 1))p" <<<"$ordered" | jqf -r '.id // empty')"
@@ -523,7 +521,7 @@ dispatch_prepare_order() {
     dispatch_cap_tried_load
     TICK_FOOTPRINT_CAP="$(jqf -r '.issue_intake.refill_max_footprint_candidates // 4' <<<"$CFG")"
     [[ "$TICK_FOOTPRINT_CAP" =~ ^[1-9][0-9]*$ ]] || TICK_FOOTPRINT_CAP=4
-    TICK_FOOTPRINT_CAP=$((TICK_FOOTPRINT_CAP + $(dispatch_priority_count "$ordered")))
+    TICK_FOOTPRINT_CAP=$((TICK_FOOTPRINT_CAP + ${#TICK_DISPATCH_URGENT[@]}))
     TICK_FOOTPRINT_CAP_TRIED=()
     ordered="$(dispatch_cap_tried_order "$ordered")"
   fi

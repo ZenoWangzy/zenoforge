@@ -24,6 +24,7 @@ expected='issue-5,issue-3,pr-1,issue-2,issue-4,issue-1'
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 printf 'expected: %s\nactual:   %s\n' "$expected" "$actual"
 [[ "$actual" == "$expected" ]]
+[[ "$(dispatch_priority_ids "$(dispatch_order)" | paste -sd, -)" == 'issue-5,issue-3,pr-1,issue-2' ]] || { echo 'batch priority omitted or included a unit'; exit 1; }
 actual="$(dispatch_order false 3 issue-1 | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-5,issue-3,pr-1,issue-2,issue-1,issue-4' ]] || { echo "cursor bypassed priority or starved ordinary work: $actual"; exit 1; }
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch-queue.sh"

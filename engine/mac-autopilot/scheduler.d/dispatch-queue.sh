@@ -165,7 +165,7 @@ dispatch_pending_pass() {
   # A refill tick carries its start; a standalone dispatch pass starts on entry.
   local dispatch_refill_started="${TICK_REFILL_STARTED:-$SECONDS}" refill_elapsed dispatch_batch_limit="${2:-0}" dispatch_candidate_limit="${2:-0}" dispatch_selection_limit="${2:-0}" dispatch_candidate_count dispatch_next_cursor
   if [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && "$dispatch_candidate_limit" =~ ^[1-9][0-9]*$ ]]; then dispatch_selection_limit=$((dispatch_candidate_limit + 1)); fi
-  local -A dispatch_step_secs=() dispatch_step_counts=() LIVE_WORKER_CACHE_TYPES=() TICK_FOOTPRINT_WAIT_CACHE=() TICK_FOOTPRINT_WAIT_EPOCH=() TICK_FOOTPRINT_WAIT_STAGE=(); local -a TICK_FOOTPRINT_WAIT_IDS=(); local dispatch_step_at=${EPOCHREALTIME/[.,]/} dispatch_step_last=start
+  local -A dispatch_step_secs=() dispatch_step_counts=() LIVE_WORKER_CACHE_TYPES=() TICK_FOOTPRINT_WAIT_CACHE=() TICK_FOOTPRINT_WAIT_EPOCH=() TICK_FOOTPRINT_WAIT_STAGE=() TICK_DISPATCH_URGENT=(); local -a TICK_FOOTPRINT_WAIT_IDS=(); local dispatch_step_at=${EPOCHREALTIME/[.,]/} dispatch_step_last=start
   local -A dispatch_step_cpu=(); local dispatch_step_cpu_at=""; cpu_snapshot && dispatch_step_cpu_at=$CPU_SAMPLE_MS || :
   # Probe at a fresh waiter's age; rows with a priority waiter keep the existing per-unit decision path.
   if [[ -r "${LUNA_PROC_MEMINFO:-/proc/meminfo}" ]] \
@@ -223,7 +223,7 @@ dispatch_pending_pass() {
     dmark live_workers
     paused_midrun dispatch && break
     [[ "$TICK_FOOTPRINT_CAP_HIT" != true ]] || break # footprint_room said why
-    id="$(jqf -r .id <<<"$u")"; stage="$(jqf -r .stage <<<"$u")"; why_unit="$id"; [[ "$dispatch_pass" != 1 ]] || case "$(dispatch_unit_tier "$u")" in 0|1|2) TICK_FOOTPRINT_DEFER=false ;; *) TICK_FOOTPRINT_DEFER=true ;; esac; say "dispatch detail live_workers unit=$id secs=${TICK_LIVE_CENSUS_SECS}s"; if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(jqf -r '.pr // empty' <<<"$u")" "$(jqf -r '.issue // empty' <<<"$u")"; then dispatch_skip aged-pr-reserved; continue; fi
+    id="$(jqf -r .id <<<"$u")"; stage="$(jqf -r .stage <<<"$u")"; why_unit="$id"; if [[ "$dispatch_pass" == 1 ]]; then if [[ -n "${TICK_DISPATCH_URGENT[$id]:-}" ]]; then TICK_FOOTPRINT_DEFER=false; else TICK_FOOTPRINT_DEFER=true; fi; fi; say "dispatch detail live_workers unit=$id secs=${TICK_LIVE_CENSUS_SECS}s"; if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(jqf -r '.pr // empty' <<<"$u")" "$(jqf -r '.issue // empty' <<<"$u")"; then dispatch_skip aged-pr-reserved; continue; fi
     branch="$(jqf -r '.branch // empty' <<<"$u")"
     # The kill counts from the refill's start, and one start can take a minute under load. 90 matches the merge pass stop.
     if [[ "${TICK_LOCAL_REFILL:-false}" == true ]]; then
