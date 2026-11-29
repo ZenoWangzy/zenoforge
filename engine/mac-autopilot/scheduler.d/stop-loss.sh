@@ -440,13 +440,10 @@ dispatch_issue_snapshot() {
 }
 dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; [[ -n "${TICK_PRS:-}" ]] || DISPATCH_PR_UNAVAILABLE=true; }
 dispatch_pr_snapshot() {
-  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}" held_unit inherited=false
+  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}" inherited=false
   [[ -z "${TICK_PRS:-}" ]] || return 0
   dispatch_inherited_scheduler_lock && inherited=true
-  if [[ "$inherited" != true ]] && declare -F handoff_wait_stale >/dev/null; then
-    while IFS= read -r held_unit; do handoff_wait_stale "$held_unit" || :; done < <(jqf -r '.units[] | select(.pr != null and ((.stage // "") | test("-pending$")) and .hold_handoff_waiting == true) | .id' "$UNITS")
-  fi
-  jqf -e 'any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and (.supervisor_owned // false) != true and (.hold_handoff_waiting // false) != true and (.advisor_pid // "") == "" and .hotpatch != true and (if .stage == "review-pending" or .stage == "rereview-pending" then .self_check_pid == null or .self_fix_pending == true else true end) and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
+  jqf -e 'any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
   if [[ "$inherited" == true ]]; then DISPATCH_PR_UNAVAILABLE=true; return 0; fi
   if declare -F slow_call_yield >/dev/null; then
     slow_call_yield "$phase" dispatch_pr_collect || return 1
@@ -466,13 +463,14 @@ dispatch_order() {
     import "intake-priority-policy" as intake_policy;
     ($intake_priority + {teammate_pr_authors:$dispatch_config[0].teammate_pr_authors,reporter_label:$dispatch_config[0].reporter_label}) as $dispatch_priority |
     ($pr_census[0] | intake_policy::intake_dispatch_prs) as $pr_authors |
+    ($pr_unavailable and any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and (.supervisor_owned // false) != true and (.hold_handoff_waiting // false) != true and (.advisor_pid // "") == "" and .hotpatch != true and (if .stage == "review-pending" or .stage == "rereview-pending" then .self_check_pid == null or .self_fix_pending == true else true end) and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))) as $hold_lower |
     (.units | map({unit: ., ranked: intake_policy::intake_dispatch_current(.; $pr_authors; $issue_census[0]; $dispatch_priority), started_wip: (.stage as $stage | ($wip_stages | index($stage)) != null), pending: (.stage | test("-pending$"))})) as $dispatch_units |
     (if $include_wip then
       ([$dispatch_units[] | select(.started_wip)] | length) as $started_wip
       | "WIP_COUNT=\($started_wip)"
     else empty end),
     ($dispatch_units
-    | map(select(.pending) | select(($pr_unavailable | not) or .ranked.main_red == true or intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) < 2))
+    | map(select(.pending) | select(($hold_lower | not) or .ranked.main_red == true or intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) < 2))
     | sort_by([
         intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority),
         (.ranked.issue as $issue | if any($first_issues[] | numbers; . == $issue) then 0 else 1 end),

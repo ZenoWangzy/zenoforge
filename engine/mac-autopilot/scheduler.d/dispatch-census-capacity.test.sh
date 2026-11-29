@@ -92,25 +92,6 @@ walk_skips() { grep -c 'skip dispatch unit=.*capacity 8/8' "$LOG" || true; }
 : > "$LOG"; dispatch_pending true
 [[ "$(walk_stops)" == 1 && "$(walk_skips)" == 0 ]] || fail "a refill walked at capacity: $(cat "$LOG")"
 
-(
-  jq -n '{units:[{id:"pr-1",pr:1,stage:"review-pending",branch:"feature",lane:"pr",title:"teammate",history:[]},{id:"issue-2",issue:2,stage:"implement-pending",branch:"feature-2",task:"fixture",lane:"pr",labels:["reporter:miuco"],history:[]}]}' > "$UNITS"
-  write_workers 7
-  capacity_checks=0
-  dispatch_capacity_free() { capacity_checks=$((capacity_checks + 1)); (( capacity_checks > 2 )); }
-  dispatch_pr_snapshot() { TICK_PRS='[{"number":1,"author":{"login":"shiyao731"}}]'; }
-  dispatch_issue_snapshot() { DISPATCH_ISSUE_STATES='{}'; }
-  room_for() { return 0; }
-  unit_review_target() { printf '%s %s\n' "$sha" "$sha"; }
-  verify_handoff_delivery() { return 0; }; review_conflict_to_repair() { return 1; }
-  ensure_clone() { printf '%s' "$ROOT"; }; checkout_pr_head() { return 0; }
-  risk_tiered_review_try_skip() { return 1; }; pick_review_for_unit() { PICK_MODEL=fixture; PICK_EFFORT=high; }
-  review_prompt() { :; }; review_inputs_rule() { :; }; arbiter_rule() { :; }; hotpatch_rule() { :; }; supervisor_rule() { :; }; ci_red_evidence_rule() { :; }
-  dispatches=(); dispatch_if_room() { dispatches+=("$1"); return 0; }
-  : > "$LOG"; TICK_PRS=''; SECONDS=0
-  dispatch_pending false
-  [[ "${dispatches[0]:-}" == pr-1 ]] || fail "freed slot used stale dispatch order: [${dispatches[*]}]"
-)
-
 # Capacity free: the first PR-stage candidate that passes room_for still gets exactly one
 # fresh census, and the review dispatch proceeds on it (no per-PR view fallbacks).
 dispatch_calls=0

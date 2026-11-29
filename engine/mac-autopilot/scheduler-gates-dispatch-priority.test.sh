@@ -62,20 +62,18 @@ unset DISPATCH_PR_UNAVAILABLE
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","supervisor_owned":true},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
 TICK_PRS=''; DISPATCH_PR_UNAVAILABLE=false
 dispatch_pr_snapshot dispatch_pending
-[[ "$DISPATCH_PR_UNAVAILABLE" == false ]] || { echo 'supervisor-owned PR held unrelated issue dispatch'; exit 1; }
+[[ "$(dispatch_order | jq -sr '.[0].id')" == issue-2 ]] || { echo 'supervisor-owned PR held unrelated issue dispatch'; exit 1; }
 unset DISPATCH_PR_UNAVAILABLE
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","self_check_pid":123},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
 TICK_PRS=''; DISPATCH_PR_UNAVAILABLE=false
 dispatch_pr_snapshot dispatch_pending
-[[ "$DISPATCH_PR_UNAVAILABLE" == false ]] || { echo 'self-checking PR held unrelated issue dispatch'; exit 1; }
+[[ "$(dispatch_order | jq -sr '.[0].id')" == issue-2 ]] || { echo 'self-checking PR held unrelated issue dispatch'; exit 1; }
 unset DISPATCH_PR_UNAVAILABLE
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","hold_handoff_waiting":true},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
-handoff_wait_stale() { jq '.units |= map(if .id == "pr-7" then del(.hold_handoff_waiting) else . end)' "$UNITS" > "$test_env_root/units-next"; mv "$test_env_root/units-next" "$UNITS"; }
 tick_prs_prime() { TICK_PRS='[{"number":7,"author":{"login":"shiyao731"}}]'; }
 TICK_PRS=''
 dispatch_pr_snapshot dispatch_pending
 [[ "$(dispatch_order | jq -sr '[.[].id] | join(",")')" == 'pr-7,issue-2' ]] || { echo 'stale handoff hid teammate PR priority'; exit 1; }
-unset -f handoff_wait_stale
 
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/tick-census.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/health-release.sh"
