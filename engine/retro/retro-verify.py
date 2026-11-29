@@ -288,9 +288,9 @@ def verify_lesson(root, out_dir, repo_dir, state, change):
     matcher = change.get("check")
     if not isinstance(admitted_at, str) or not isinstance(engine_version, str) or not isinstance(matcher, dict):
         return
-    windows = session_windows(root, admitted_at, engine_version)
+    windows = session_windows(root, admitted_at)
     if windows is None:
-        print(f"retro-verify: waiting for {WINDOW} retained sessions on engine {engine_version} around lesson {lesson}")
+        print(f"retro-verify: waiting for {WINDOW} retained sessions around lesson {lesson}")
         return
     before_sessions, after_sessions = windows
     if "before_count" not in change:
