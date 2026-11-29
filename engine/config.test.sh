@@ -123,12 +123,16 @@ scheduler_policy() {
     AGENT_HOME="$policy_home" ZF_REPO_DIR="$policy_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
     MAC_AUTOPILOT_ROOT="$policy_repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$test_env_root" \
     MAC_AUTOPILOT_RUNTIME_DIR="$policy_runtime" AUTOPI_TEST_LIBRARY_ONLY=true \
-    bash -c 'source "$1/mac-autopilot/scheduler.sh"; model_policy_role_fields work | cut -f2; jq -c .forbidden <<<"$SCHED_MODEL_POLICY_JSON"' _ "$SCRIPT_DIR"
+    bash -c 'source "$1/mac-autopilot/scheduler.sh"; model_policy_role_fields work | cut -f2; jq -c .forbidden <<<"$SCHED_MODEL_POLICY_JSON"; printf "%s|%s\n" "$(review_identity_family custom-work || printf unknown)" "$(review_identity_family GLM-test || printf unknown)"' _ "$SCRIPT_DIR"
 }
-printf '%s\n' '{"roles":{"work":{"model":"terra"}},"forbidden":["a"]}' > "$policy_home/model-policy.json"
-check "scheduler uses the host work model and keeps both forbidden lists" "$(scheduler_policy)" $'terra\n["a","b"]'
+printf '%s\n' '{"roles":{"work":{"model":"terra"}},"forbidden":["a"],"model_families":{"codex":["custom-*"]}}' > "$policy_home/model-policy.json"
+policy_result="$(scheduler_policy)"
+check "scheduler uses the host work model and keeps both forbidden lists" "$(head -n 2 <<<"$policy_result")" $'terra\n["a","b"]'
+check "scheduler uses host model families and retains unset target families" "$(tail -n 1 <<<"$policy_result")" 'codex|glm'
 printf '%s\n' '{"forbidden":["a"]}' > "$policy_home/model-policy.json"
-check "scheduler uses the target work model when the host leaves it unset" "$(scheduler_policy)" $'gpt-6-luna\n["a","b"]'
+policy_result="$(scheduler_policy)"
+check "scheduler uses the target work model when the host leaves it unset" "$(head -n 2 <<<"$policy_result")" $'gpt-6-luna\n["a","b"]'
+check "scheduler uses target model families when the host leaves them unset" "$(tail -n 1 <<<"$policy_result")" 'unknown|glm'
 
 check "engine inside the target: both default to the file's location, home to ~/.zenoforge" \
   "$(resolve "$target/engine" "${unset_all[@]}")" "$target/engine|$target|$HOME/.zenoforge"
