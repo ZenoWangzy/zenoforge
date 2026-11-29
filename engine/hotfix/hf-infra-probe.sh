@@ -3,17 +3,17 @@ set -uo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/../config.sh"
 config=$(zf_config_file hotfix.json) || config=
+if [[ -n $config ]]; then data=$(zf_config_choices hotfix.json "$config" infra_probe.host infra_probe.host_env infra_probe.container infra_probe.container_env infra_probe.cpu_limit infra_probe.memory_limit) || { echo 'hf-infra-probe: invalid hotfix.json' >&2; exit 1; }; fi
 # The engine's shipped default hotfix.json carries other seams' keys: without an infra_probe key it is no probe
 # config and the legacy fallback stays reachable. A config-root or pack file still selects the seam as before.
 if [[ -n $config && $config == "${ZF_ENGINE_DIR%/}/hotfix.json" ]]; then
-  jq -e . "$config" >/dev/null 2>&1 || { echo 'hf-infra-probe: invalid hotfix.json' >&2; exit 1; }
-  jq -e 'type == "object" and has("infra_probe")' "$config" >/dev/null 2>&1 || config=
+  jq -e . <<<"$data" >/dev/null 2>&1 || { echo 'hf-infra-probe: invalid hotfix.json' >&2; exit 1; }
+  jq -e 'type == "object" and has("infra_probe")' <<<"$data" >/dev/null 2>&1 || config=
 fi
 if [[ -z $config ]]; then
   legacy=$(pack_file hotfix/hf-infra-probe.sh) && exec bash "$legacy" "$@"
   echo 'hf-infra-probe: configure infrastructure probe in hotfix.json' >&2; exit 1
 fi
-data=$(zf_config_choices hotfix.json "$config" infra_probe.host infra_probe.host_env infra_probe.container infra_probe.container_env infra_probe.cpu_limit infra_probe.memory_limit) || { echo 'hf-infra-probe: invalid hotfix.json' >&2; exit 1; }
 if ! jq -e '.infra_probe | (.host | type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.@-]*$")) and (.container | type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")) and (.cpu_limit | type == "number" and . > 0 and floor == .) and (.memory_limit | type == "number" and . > 0 and floor == .)' <<<"$data" >/dev/null; then
   echo 'hf-infra-probe: configure host, container and limits in hotfix.json' >&2; exit 1
 fi
