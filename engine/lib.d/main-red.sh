@@ -732,3 +732,10 @@ main_red_open_direct_revert() {
   [[ "$revert_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
   printf '%s\n' "$revert_sha"
 }
+
+main_red_test_file_streak_sweep() {
+  local lib_dir
+  lib_dir="$(cd "$(dirname "$_AGENT_LIB_DIR/lib.sh")" && pwd)"
+  declare -F open_main_red_test_file_streak_sweep >/dev/null 2>&1 || source "$lib_dir/deploy-culprit.sh"
+  open_main_red_test_file_streak_sweep
+}

@@ -309,3 +309,157 @@ open_direct_main_revert() {
   echo "main-red-bisect: direct revert did not land after $max_attempts compare-and-swap attempts for culprit=$culprit" >&2
   return 1
 }
+
+open_main_red_test_file_incident() {
+  local test_file="$1" first_sha="$2" run_id="$3" repo="$REPO" engine_dir upsert body class title status
+  [ "${DRY_RUN:-0}" != 1 ] || return 1
+  main_red_test_file_path_valid "$test_file" || return 64
+  [[ "$first_sha" =~ ^[0-9a-f]{40}$ && "$run_id" =~ ^[1-9][0-9]*$ \
+    && "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 64
+  engine_dir="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)}"
+  upsert="$engine_dir/pipeline-issue-upsert.sh"
+  [[ -r "$upsert" ]] || return 1
+  class="main-red-streak-$(printf '%s\n%s' "$test_file" "$run_id" | shasum -a 256 | cut -c1-40)"
+  title="Main stays green: $test_file failed in three consecutive engine-tests runs"
+  body="$(mktemp "${TMPDIR:-/tmp}/main-red-streak.XXXXXX")" || return 1
+  if ! {
+    printf 'The same test file failed in three consecutive `engine-tests` runs on `main`.\n\n'
+    printf 'Failing test file: `%s`\nFirst red SHA: `%s`\nFirst red run: https://github.com/%s/actions/runs/%s\n' \
+      "$test_file" "$first_sha" "$repo" "$run_id"
+  } > "$body"; then
+    rm -- "$body"
+    return 1
+  fi
+  if ZF_GH_REPO="$repo" ZF_REPO="$repo" ZF_REPO_DIR="$REPO_DIR" ZF_ENGINE_DIR="$engine_dir" \
+      bash "$upsert" --class "$class" --title "$title" --body-file "$body" \
+        --lane pipeline-system --label incident --repo "$repo"; then
+    status=0
+  else
+    status=$?
+  fi
+  rm -- "$body"
+  return "$status"
+}
+
+main_red_test_file_path_valid() {
+  [[ "$1" =~ ^engine/[A-Za-z0-9._/-]+\.test\.(sh|mjs|js|ts)$ ]] || return 1
+  case "/$1/" in */../*) return 1 ;; esac
+}
+
+main_red_test_files_from_log() {
+  sed -nE 's/.*[[:space:]]FAIL (engine\/[A-Za-z0-9._/-]+\.test\.(sh|mjs|js|ts)) rc=[0-9]+.*/\1/p' <<< "$1" | sort -u
+}
+
+main_red_test_file_streak_state_write() {
+  local path="$MAIN_RED_DIR/test-file-streaks.json" tmp
+  mkdir -p -- "$MAIN_RED_DIR" || return 1
+  tmp="$path.tmp.$$"
+  printf '%s\n' "$1" > "$tmp" && mv -- "$tmp" "$path"
+}
+
+open_main_red_test_file_streak_sweep() {
+  local runs recent state_file state state_runs active next_active cached run_json run_id attempt sha log files_json
+  local first_run_id first_sha latest_run_id file entry new_state
+  local -a recent_runs=() run_files=() common_files=()
+  local -A common=() observed=()
+  runs="$(ci_main_completed_push_runs engine-tests.yml)" || {
+    echo "main-red-bisect: could not read engine-tests runs for test-file streak" >&2
+    return 0
+  }
+  recent="$(jq -ce '
+    [.workflow_runs[]? | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure"))]
+    | sort_by([.created_at // "", (.id | tonumber? // 0), (.run_attempt | tonumber? // 0)])
+    | reverse | .[:3]
+  ' <<< "$runs" 2>/dev/null)" || return 0
+  if jq -e 'any(.[]; .conclusion == "success")' <<< "$recent" >/dev/null 2>&1; then
+    main_red_test_file_streak_state_write '{"version":1,"active":{},"runs":{}}' || \
+      echo "main-red-bisect: could not clear test-file streak state" >&2
+    return 0
+  fi
+  jq -e 'length == 3 and all(.[]; .conclusion == "failure")' <<< "$recent" >/dev/null 2>&1 || return 0
+  state_file="$MAIN_RED_DIR/test-file-streaks.json"
+  if [[ -r "$state_file" ]]; then
+    state="$(jq -ce '
+      select(type == "object" and .version == 1 and (.active | type == "object") and (.runs | type == "object")
+        and all(.active | to_entries[];
+          (.key | test("^engine/[A-Za-z0-9._/-]+[.]test[.](sh|mjs|js|ts)$"))
+          and (.value.first_run_id | type == "string" and test("^[1-9][0-9]*$"))
+          and (.value.first_sha | type == "string" and test("^[0-9a-f]{40}$"))
+          and (.value.last_run_id | type == "string" and test("^[1-9][0-9]*$")))
+        and all(.runs | to_entries[];
+          (.key | test("^[1-9][0-9]*$"))
+          and (.value.sha | type == "string" and test("^[0-9a-f]{40}$"))
+          and (.value.attempt | type == "number" and . >= 1 and floor == .)
+          and (.value.files | type == "array" and all(.[]; type == "string")))
+      )
+    ' "$state_file" 2>/dev/null)" || {
+      echo "main-red-bisect: invalid test-file streak state; incident scan deferred" >&2
+      return 0
+    }
+  else
+    state='{"version":1,"active":{},"runs":{}}'
+  fi
+  active="$(jq -c '.active' <<< "$state")"
+  mapfile -t recent_runs < <(jq -c '.[]' <<< "$recent")
+  first_run_id="$(jq -r '.id // empty' <<< "${recent_runs[2]}")"
+  first_sha="$(jq -r '.head_sha // empty' <<< "${recent_runs[2]}")"
+  latest_run_id="$(jq -r '.id // empty' <<< "${recent_runs[0]}")"
+  [[ "$first_run_id" =~ ^[1-9][0-9]*$ && "$latest_run_id" =~ ^[1-9][0-9]*$ \
+    && "$first_sha" =~ ^[0-9a-f]{40}$ ]] || return 0
+  next_active='{}'
+  state_runs='{}'
+  for run_json in "${recent_runs[@]}"; do
+    run_id="$(jq -r '.id // empty' <<< "$run_json")"
+    attempt="$(jq -r '.run_attempt // 1' <<< "$run_json")"
+    sha="$(jq -r '.head_sha // empty' <<< "$run_json")"
+    [[ "$run_id" =~ ^[1-9][0-9]*$ && "$attempt" =~ ^[1-9][0-9]*$ \
+      && "$sha" =~ ^[0-9a-f]{40}$ ]] || return 0
+    cached="$(jq -c --arg id "$run_id" '.[$id] // empty' <<< "$(jq -c '.runs' <<< "$state")")"
+    if [[ -n "$cached" ]] && jq -e --arg sha "$sha" --argjson attempt "$attempt" \
+        '.sha == $sha and .attempt == $attempt' <<< "$cached" >/dev/null 2>&1; then
+      files_json="$(jq -c '.files' <<< "$cached")"
+    else
+      if ! log="$(gh_timeout -k 1 8 run view "$run_id" --repo "$REPO" --attempt "$attempt" --log-failed 2>/dev/null)"; then
+        echo "main-red-bisect: could not read engine-tests run $run_id log; streak scan retries next tick" >&2
+        return 0
+      fi
+      mapfile -t run_files < <(main_red_test_files_from_log "$log")
+      files_json="$(printf '%s\n' "${run_files[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')"
+    fi
+    jq -e 'type == "array" and all(.[]; type == "string")' <<< "$files_json" >/dev/null 2>&1 || return 0
+    mapfile -t run_files < <(jq -r '.[]' <<< "$files_json")
+    observed=()
+    for file in "${run_files[@]}"; do
+      main_red_test_file_path_valid "$file" || continue
+      observed["$file"]=1
+    done
+    if [[ "$run_id" == "$(jq -r '.id' <<< "${recent_runs[0]}")" ]]; then
+      for file in "${!observed[@]}"; do common["$file"]=1; done
+    else
+      for file in "${!common[@]}"; do
+        [[ -n "${observed[$file]:-}" ]] || unset "common[$file]"
+      done
+    fi
+    state_runs="$(jq -c --arg id "$run_id" --arg sha "$sha" --argjson attempt "$attempt" \
+      --argjson files "$files_json" '. + {($id):{sha:$sha,attempt:$attempt,files:$files}}' <<< "$state_runs")" || return 0
+  done
+  mapfile -t common_files < <(printf '%s\n' "${!common[@]}" | LC_ALL=C sort)
+  for file in "${common_files[@]}"; do
+    [[ -n "$file" ]] || continue
+    entry="$(jq -c --arg file "$file" '.[$file] // empty' <<< "$active")"
+    if [[ -n "$entry" ]]; then
+      entry="$(jq -c --arg run "$latest_run_id" '. + {last_run_id:$run}' <<< "$entry")" || return 0
+    elif open_main_red_test_file_incident "$file" "$first_sha" "$first_run_id"; then
+      entry="$(jq -cn --arg first_run "$first_run_id" --arg first_sha "$first_sha" \
+        --arg last_run "$latest_run_id" '{first_run_id:$first_run,first_sha:$first_sha,last_run_id:$last_run}')"
+    else
+      echo "main-red-bisect: test-file streak incident failed for $file; filing retries next tick" >&2
+      continue
+    fi
+    next_active="$(jq -c --arg file "$file" --argjson entry "$entry" '. + {($file):$entry}' <<< "$next_active")" || return 0
+  done
+  new_state="$(jq -cn --argjson active "$next_active" --argjson runs "$state_runs" \
+    '{version:1,active:$active,runs:$runs}')" || return 0
+  main_red_test_file_streak_state_write "$new_state" || \
+    echo "main-red-bisect: could not persist test-file streak state" >&2
+}

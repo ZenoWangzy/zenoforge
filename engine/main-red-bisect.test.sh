@@ -100,23 +100,44 @@ if [ "${1:-}" = api ]; then
   case "$api_path" in
     repos/*/actions/workflows/ci.yml/runs?*) body="$(cat "$state/completed-runs.json")" ;;
     repos/*/actions/workflows/pipeline-suites.yml/runs?*) body="$(cat "$state/pipeline-suites-runs.json")" ;;
+    repos/*/actions/workflows/engine-tests.yml/runs?*) body="$(cat "$state/engine-test-runs.json")" ;;
     repos/*/actions/runs?head_sha=*)
       sha="${api_path#*head_sha=}"; sha="${sha%%&*}"
       body="$(jq -cn --argjson runs "$(cat "$state/per-sha-runs.json")" --arg sha "$sha" \
         '{workflow_runs: ($runs[$sha] // [])}')"
       ;;
+    repos/*/issues) body='[[]]' ;;
+    repos/*/issues/*/sub_issues) body='{}' ;;
+    repos/*/issues/*) body='{"id":900100}' ;;
     *) body='{}' ;;
   esac
   api_response "$body"
   exit 0
 fi
 case "${1:-} ${2:-}" in
+  "label list") printf '%s\n' pipeline-system ready-for-agent auto-filed incident ; exit 0 ;;
+  "label create") exit 0 ;;
+  "issue create")
+    printf '%s\n' "$*" >> "$state/actions.log"
+    body_file=""
+    previous=""
+    for arg in "$@"; do
+      [[ "$previous" != --body-file ]] || body_file="$arg"
+      previous="$arg"
+    done
+    [ -n "$body_file" ] && cp "$body_file" "$state/created-issue-body"
+    printf 'https://github.com/test/repo/issues/9001\n'
+    exit 0 ;;
   "run rerun") printf 'rerun %s\n' "$3" >> "$state/actions.log"; exit 0 ;;
   "workflow run")
     if [ "${FAKE_FAIL_WORKFLOW_DISPATCH:-0}" = 1 ]; then printf '%s\n' "${FAKE_GH_WORKFLOW_ERROR:-fake workflow dispatch failed}" >&2; exit 1; fi
     printf 'dispatch %s %s %s\n' "$3" "$7" "${9#source_sha=}" >> "$state/actions.log"
     exit 0 ;;
   "run view")
+    if [[ " $* " == *" --log-failed "* ]]; then
+      cat "$state/run-$3.log"
+      exit 0
+    fi
     printf '%s\n' "$*" >> "$state/run-view-calls"
     run_view='{"headSha":"0123456789012345678901234567890123456789","attempt":1,"status":"completed","conclusion":"failure","jobs":[{"name":"Pipeline suites focused","status":"completed","conclusion":"success","steps":[{"name":"Run focused pipeline suites","conclusion":"failure"}]}]}'
     if [[ " $* " == *" -q .jobs "* ]]; then jq -c '.jobs' <<< "$run_view"; else printf '%s\n' "$run_view"; fi
@@ -139,7 +160,14 @@ case "${1:-} ${2:-}" in
         exit 0 ;;
     esac
     ;;
-  "issue view") printf '%s\n' "${FAKE_ISSUE_STATE:-CLOSED}"; exit 0 ;;
+  "issue view")
+    if [[ " $* " == *" --json number,title,body,state,labels "* ]]; then
+      jq -cn --argjson number "$3" --rawfile body "$state/created-issue-body" \
+        '{number:$number,title:"Main red streak incident",body:$body,state:"OPEN",labels:[{name:"pipeline-system"},{name:"ready-for-agent"}]}'
+    else
+      printf '%s\n' "${FAKE_ISSUE_STATE:-CLOSED}"
+    fi
+    exit 0 ;;
   "issue reopen") printf 'reopen %s\n' "$3" >> "$state/actions.log"; exit 0 ;;
   "issue edit") printf 'edit %s %s\n' "$3" "$*" >> "$state/actions.log"; exit 0 ;;
   "issue comment")
@@ -783,6 +811,36 @@ assert_eq "failed probe dispatch spends only its current attempt" 1 "$(jq -r .re
 assert_contains "failed probe dispatch logs gh's first error line" "$(cat "$AGENT_HOME/logs/main-red.log")" "probe dispatch failed workflow=pipeline-suites.yml error=gh: HTTP 422: Unexpected inputs: post_land_probe_sha"
 assert_contains "failed probe dispatch reaches the supervisor inbox" "$(cat "$AGENT_HOME/supervisor-inbox")" "main-red-probe-dispatch-failed:pipeline-suites.yml: gh: HTTP 422: Unexpected inputs: post_land_probe_sha"
 assert_eq "failed probe dispatch writes one inbox line" 1 "$(grep -Fc 'main-red-probe-dispatch-failed:pipeline-suites.yml' "$AGENT_HOME/supervisor-inbox")"
+
+mkdir -p "$AGENT_HOME/main-red"
+: > "$FAKE_GH_STATE/actions.log"
+printf '%s\n' '{"roots":[{"number":900,"title":"Roadmap","state":"open","labels":["roadmap"],"milestone":null,"dependents_count":0,"dependents_truncated":false,"children_truncated":false,"blockers_truncated":false,"children_total":1,"children":[{"number":901,"title":"Main red and CI recovery","state":"open","labels":["roadmap-theme"],"milestone":"开发流水线与运行稳定","dependents_count":0,"dependents_truncated":false,"children_truncated":false,"blockers_truncated":false,"children_total":1,"children":[{"number":902,"title":"Main red streak incident","state":"open","labels":["roadmap-epic"],"milestone":null,"dependents_count":0,"dependents_truncated":false,"children_truncated":false,"blockers_truncated":false,"children_total":0,"children":[]}]}]}]}' \
+  > "$test_root/roadmap-tree.json"
+export ZF_ROADMAP_TREE_CACHE_FILE="$test_root/roadmap-tree.json"
+first_streak_sha="$(printf 'c%.0s' {1..40})"
+second_streak_sha="$(printf 'd%.0s' {1..40})"
+third_streak_sha="$(printf 'e%.0s' {1..40})"
+jq -cn --arg first "$first_streak_sha" --arg second "$second_streak_sha" --arg third "$third_streak_sha" \
+  '{workflow_runs:[
+    {id:620,head_sha:$first,head_branch:"main",event:"push",status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-11-28T10:00:00Z"},
+    {id:621,head_sha:$second,head_branch:"main",event:"push",status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-11-28T11:00:00Z"},
+    {id:622,head_sha:$third,head_branch:"main",event:"push",status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-11-28T12:00:00Z"}]}' \
+  > "$FAKE_GH_STATE/engine-test-runs.json"
+for run_id in 620 621 622; do
+  printf '%s\n' 'suites (4) Run FAIL engine/mac-autopilot/scheduler-part-4.test.sh rc=1' \
+    > "$FAKE_GH_STATE/run-$run_id.log"
+done
+MAIN_CI_RED_RECONCILIATION_DONE=1
+main_red_bisect_sweep
+assert_eq "main red streak opens one incident" 1 "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log")"
+assert_contains "main red incident names the failing file" "$(cat "$FAKE_GH_STATE/created-issue-body")" \
+  'engine/mac-autopilot/scheduler-part-4.test.sh'
+assert_contains "main red incident names the first red SHA" "$(cat "$FAKE_GH_STATE/created-issue-body")" \
+  "First red SHA: $first_streak_sha"
+assert_contains "main red incident links the first red run" "$(cat "$FAKE_GH_STATE/created-issue-body")" \
+  'https://github.com/test/repo/actions/runs/620'
+main_red_bisect_sweep
+assert_eq "main red streak: no duplicate incident" 1 "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log")"
 
 if [ "$FAILED" -eq 1 ]; then
   printf 'FAILED\n' >&2
