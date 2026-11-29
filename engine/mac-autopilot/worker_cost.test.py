@@ -260,6 +260,8 @@ class Ledger(unittest.TestCase):
         ])
         self.workers([{"log": name, "unit": "issue-12", "type": "implement", "model": "gpt-6-luna",
                        "mode": "fresh", "rc": 143, "harvested": True}])
+        with open(log + ".pipeline-repo", "w", encoding="utf-8") as out:
+            out.write("example-maintainer/example-repo\n")
 
         facts = usage_reader.codex_stream_facts(log)
         self.assertEqual([(u.input, u.cached, u.output) for u in facts["snapshots"]], [(321, 123, 45)])
@@ -398,11 +400,13 @@ class Ledger(unittest.TestCase):
         row = wc.run_rows(self.sup)[0]
         self.assertEqual((row["phase"], row["unit"]), ("supervise", "pr-9"))
         self.assertEqual((row["usage"].input, row["usage"].output), (50_000, 5_000))
-        event = roi_collect._worker_event(row, {"pr-9": {"id": "pr-9", "issue": 4369}}, "test-host")
+        event = roi_collect._worker_event(row, {"pr-9": {"id": "pr-9", "issue": 4369}}, "test-host", "example-maintainer/example-repo")
         self.assertEqual(event["unit"]["stage"], "supervise")
         self.assertEqual(event["tickets"], [4369])
         self.workers([{"log": "supervise-pr-9-20261020T120000Z.worker.log", "unit": "pr-9",
                        "type": "supervise", "model": "profile:terra", "harvested": True}])
+        with open(row["path"] + ".pipeline-repo", "w", encoding="utf-8") as out:
+            out.write("example-maintainer/example-repo\n")
         result = roi_collect.collect(self.root, self.sup, os.path.join(self.sup, "autopi"))
         self.assertEqual((result["appended"], result["unchanged"]), (1, 0))
         ledger = os.path.join(self.root, "metrics", "units-2026-10.jsonl")
@@ -427,7 +431,7 @@ class Ledger(unittest.TestCase):
                                      [{"input_tokens": 10_000, "cached_input_tokens": 4_000,
                                        "output_tokens": 1_000}]))
         row = wc.run_rows(self.sup)[0]  # workers.json no longer has this harvested row
-        event = roi_collect._worker_event(row, {}, "test-host")
+        event = roi_collect._worker_event(row, {}, "test-host", "example-maintainer/example-repo")
         self.assertEqual(event["models"][0]["model"], "gpt-6-luna")
 
     def test_unit_end_is_the_log_mtime_even_when_a_harvest_record_comes_later(self):
@@ -436,7 +440,7 @@ class Ledger(unittest.TestCase):
                                    [{"input_tokens": 10_000, "cached_input_tokens": 0, "output_tokens": 1_000}]))
         row = wc.run_rows(self.sup)[0]
         row["finished_at"] = datetime(2026, 10, 20, 12, 40, tzinfo=timezone.utc)  # harvested 10 min after the last write
-        event = roi_collect._worker_event(row, {}, "test-host")
+        event = roi_collect._worker_event(row, {}, "test-host", "example-maintainer/example-repo")
         self.assertEqual((event["ts"], event["wall_s"]), ("2026-10-20T12:30:00Z", 1800.0))
         harvest = dict(event, ts="2026-10-20T12:40:00Z", wall_s=2400.0)
         # Old ledgers hold both records under one event_id; the harvest record is written last here.

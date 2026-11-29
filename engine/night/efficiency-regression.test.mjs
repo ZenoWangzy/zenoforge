@@ -767,7 +767,7 @@ try {
           {run_id:'89',run_attempt:1,job_id:'100',head_sha:deliveryHeadSha,testcontainers_job:false,
             started_at:'2026-10-09T03:30:00Z',completed_at:'2026-10-09T04:00:00Z',runner_seconds:1800},
         ],
-        merged_pr: {number:77,merge_sha:'e'.repeat(40),merged_at:'2026-10-09T05:00:00Z'},
+        merged_pr: {number:77,repo:'fixture/example',merge_sha:'e'.repeat(40),merged_at:'2026-10-09T05:00:00Z'},
         production_build: {attempt:2,sha:deliverySha,run_id:'22',started_at:'2026-10-09T06:00:00Z',completed_at:'2026-10-09T07:00:00Z'},
         production_roll: {attempt:2,deployed_sha:deliverySha,started_at:'2026-10-09T07:00:00Z',completed_at:'2026-10-09T08:00:00Z'},
         production_evidence_at:'2026-10-09T12:00:00Z',
@@ -775,7 +775,7 @@ try {
         real_user_path:'URL: https://example.test\nVisible DOM: ready\nSame-run network: 200',
       },
     },
-  });
+  }); assert.equal(deliveryRows.find((row) => row.event_type === 'merged').repo, 'fixture/example');
   const deliveryCensus = Array.from({length:168}, (_, hour) => ({
     record_type:'event',event_type:'lifecycle-census',
     ts:new Date(deliverySince + hour * 60 * 60 * 1000).toISOString(),

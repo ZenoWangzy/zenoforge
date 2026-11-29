@@ -285,11 +285,13 @@ def retro_line(t, day):
 def collect(home, units, live_units, versions_dir, cache_path, now=None, traffic=None, max_workers=None,
             runtime=None, worktree_root=None, repo_root=None):
     """Archive + trend; the per-ticket rollup shells out to GitHub once, so its result is cached for 15 minutes."""
-    events = [e for e in roi_ledger.read_events(home)]
+    repo = os.environ.get("ZF_REPO")
+    events = roi_rollup.repo_events(home, repo)
     out = {"archive": archive(events, units, live_units, limit=60, traffic=traffic)}
     try:
         if time.time() - os.path.getmtime(cache_path) < 900:
             rep = json.load(open(cache_path))
+            if rep.get("repo") != repo: raise ValueError("cached ticket report has a different repo")
         else: raise OSError
     except (OSError, ValueError):
         rep = json.loads(json.dumps(roi_rollup.tickets_report(home, days=14), default=str))
@@ -318,5 +320,5 @@ if __name__ == "__main__":
     _, cmd, home, day = sys.argv
     end = datetime.strptime(day, "%Y-%m-%d").replace(hour=23, minute=59, tzinfo=timezone.utc)
     rep = json.loads(json.dumps(roi_rollup.tickets_report(home, days=14), default=str))
-    line = retro_line(trend(list(roi_ledger.read_events(home)), rep, [], "/nonexistent", now=end), day)
+    line = retro_line(trend(roi_rollup.repo_events(home, os.environ.get("ZF_REPO")), rep, [], "/nonexistent", now=end), day)
     if line: print(line)

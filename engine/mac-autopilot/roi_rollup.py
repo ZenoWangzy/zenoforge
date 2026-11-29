@@ -23,9 +23,6 @@ import gh_caller
 PRICE_FILE = zf_config_file("state/roi-prices.json") or (
     Path(__file__).resolve().parents[1] / "state" / "roi-prices.json"
 )
-DEFAULT_REPO = "example-maintainer/example-repo"
-
-
 def _decimal(value):
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
@@ -90,7 +87,7 @@ def _parse_ts(value):
         return None
 
 
-def _efficiency_rows(home):
+def _efficiency_rows(home, audit=False):
     rows = []
     metrics = Path(home) / "metrics"
     for path in sorted(list(metrics.glob("efficiency-*.jsonl")) + list(metrics.glob("efficiency-*.jsonl.gz"))):
@@ -103,8 +100,25 @@ def _efficiency_rows(home):
                 except ValueError:
                     continue
                 if isinstance(value, dict):
+                    if not isinstance(value.get("repo"), str) or not value["repo"].strip():
+                        if not audit and value.get("event_type") in ("merged", "source-landed", "ticket-closed"):
+                            raise ValueError(f"efficiency event in {path.name} requires repo")
+                        if audit:
+                            value = {**value, "repo": "unknown"}
                     rows.append(value)
     return rows
+
+
+def legacy_audit(home):
+    return {"unit_events": roi_ledger.read_events(home, audit=True),
+            "efficiency_events": _efficiency_rows(home, audit=True)}
+
+
+def repo_events(home, repo):
+    if not isinstance(repo, str) or not repo.strip():
+        raise ValueError("repo is required")
+    return [event for event in roi_ledger.read_events(home)
+            if event.get("event_type") != "unit-end" or event["repo"] == repo]
 
 
 def _landings_and_closures(rows):
@@ -250,9 +264,8 @@ def tickets_report(home, days=7, prices_path=None, repo=None, repo_root=None, no
 
     Delivered means merged or direct-main landed (this deployment has no release gate for
     pipeline tickets). Waste is the cost of units on tickets closed unmerged or reverted.
-    The issue createdAt census targets `repo`, else the ZF_REPO deployment repo, else the
-    placeholder example repo."""
-    repo = repo or os.environ.get("ZF_REPO") or DEFAULT_REPO
+    The issue createdAt census targets `repo` or the configured ZF_REPO deployment repo."""
+    repo = repo or os.environ.get("ZF_REPO")
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=days)
     if prices_path:
@@ -260,17 +273,18 @@ def tickets_report(home, days=7, prices_path=None, repo=None, repo_root=None, no
     else:
         prices = roi_ledger.load_prices(PRICE_FILE, os.path.join(home, "roi-prices.local.json"))
 
-    events = [event for event in roi_ledger.read_events(home)
-              if event.get("event_type") == "unit-end" and since <= _parse_ts(event["ts"]) <= now]
+    events = [event for event in repo_events(home, repo)
+              if event.get("event_type") == "unit-end"
+              and since <= _parse_ts(event["ts"]) <= now]
     for event in events:
         event["_cost"] = _row_cost(event, prices)
         event["_tokens"] = _sum_field(event.get("models") or [], "tokens")
 
-    efficiency = _efficiency_rows(home)
+    efficiency = [row for row in _efficiency_rows(home) if row.get("repo") == repo]
     landings, closures = _landings_and_closures(efficiency)
     created = _issue_created(repo, since - timedelta(days=30))
     reverted = _reverted_shas(repo_root or os.path.join(home, "checkout")) or {}
-    unit_stages = _unit_final_stages(home)
+    unit_stages = _unit_final_stages(home) if repo == os.environ.get("ZF_REPO") else {}
     issueless = sum(1 for row in efficiency
                     if row.get("event_type") == "source-landed" and not row.get("owned_issues")
                     and since <= (_parse_ts(row.get("ts")) or now) <= now)
@@ -290,7 +304,7 @@ def tickets_report(home, days=7, prices_path=None, repo=None, repo_root=None, no
                 overhead["cost_usd"] += event["_cost"]
 
     known_cost = sum((event["_cost"] for event in events if event["_cost"] is not None), Decimal(0))
-    total_tokens = sum(event["_tokens"] or 0 for event in events)
+    total_tokens = sum(event["_tokens"] for event in events) if events and all(event["_tokens"] is not None for event in events) else None
 
     # Landed tickets with no ledger rows still count as delivered, with unmeasured cost.
     for issue, landing in landings.items():
@@ -350,7 +364,7 @@ def tickets_report(home, days=7, prices_path=None, repo=None, repo_root=None, no
             "day": day,
             "delivered": landed_by_day.get(day, 0),
             "units": len(day_events),
-            "tokens": sum(event["_tokens"] or 0 for event in day_events),
+            "tokens": sum(event["_tokens"] for event in day_events) if day_events and all(event["_tokens"] is not None for event in day_events) else None,
             "cost_usd": day_cost,
             "waste_usd": day_waste,
             "waste_pct": round(float(day_waste / day_cost * 100), 2) if day_cost else None,
@@ -362,18 +376,19 @@ def tickets_report(home, days=7, prices_path=None, repo=None, repo_root=None, no
 
     return {
         "schema": "zf-ticket-roi-report/v1",
+        "repo": repo,
         "window": {"from": since.strftime("%Y-%m-%dT%H:%M:%SZ"), "to": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                    "days": days, "timezone": "UTC"},
         "cost_basis": prices.get("cost_basis", "api_list"),
         "price_table_version": prices.get("version"),
-        "scope": "pipeline unit-loop worker units (interactive sessions excluded)",
+        "scope": "pipeline workers for " + repo,
         "components_missing": ["traffic-bytes (per-unit sampler lands with RT-7)",
                                "ci-minutes (per-run ledger rows land with RT-4)"],
         "totals": {
             "unit_rows": len(events),
             "known_cost_usd": known_cost if events else None,
             "unpriced_rows": unpriced_rows,
-            "tokens": total_tokens or None,
+            "tokens": total_tokens,
             "traffic_bytes": None,
             "ci_minutes": None,
             "delivered": len(delivered_rows),
@@ -404,7 +419,7 @@ def tickets_report(home, days=7, prices_path=None, repo=None, repo_root=None, no
             "reconciles": delivered_cost + waste_cost + in_flight_cost + landed_earlier_cost
                           + overhead["cost_usd"] == known_cost,
         },
-        "tickets": [{"ticket": issue, **totals} for issue, totals in
+        "tickets": [{"repo": repo, "ticket": issue, **totals} for issue, totals in
                     sorted(rows.items(), key=lambda item: str(item[1].get("landed_at") or ""), reverse=True)],
         "by_day": day_rows,
     }
@@ -429,6 +444,7 @@ def report(home, days=1, prices_path=None, now=None):
         names = [model.get("model") or "unknown" for model in models]
         rows.append({
             "ts": event["ts"],
+            "repo": event["repo"],
             "tickets": event.get("tickets") or [],
             "stage": (event.get("unit") or {}).get("stage"),
             "unit": (event.get("unit") or {}).get("key"),
@@ -471,12 +487,12 @@ def _render(report_data):
     print(f"Worker cost, last {report_data['window']['days']:g} d UTC | "
           f"{report_data['worker_units']} units | API list known subtotal {subtotal_text} | "
           f"unpriced {report_data['unpriced_units']}")
-    print("ticket\tstage\tunit\tmodel\tinput\tcached\tcache-write\toutput\treasoning\ttokens\tcost-usd")
+    print("repo\tticket\tstage\tunit\tmodel\tinput\tcached\tcache-write\toutput\treasoning\ttokens\tcost-usd")
     for row in report_data["units"]:
         ticket = ",".join(f"#{value}" for value in row["tickets"]) or "-"
         cost = f"${row['cost_usd']:.6f}" if row["cost_usd"] is not None else "n/a"
         print("\t".join(str(value) for value in (
-            ticket, row["stage"] or "-", row["unit"] or "-", row["model"],
+            row["repo"], ticket, row["stage"] or "-", row["unit"] or "-", row["model"],
             _number(row["input"]), _number(row["cached"]), _number(row["cache_write"]),
             _number(row["output"]), _number(row["reasoning"]), _number(row["tokens"]), cost,
         )))
@@ -546,14 +562,20 @@ def main():
                                 or os.path.expanduser("~/.zenoforge"))
     tickets_parser.add_argument("--prices", help="use this price table instead of the host default")
     tickets_parser.add_argument("--repo", default=None,
-                                help="GitHub repo for the issue-createdAt census (default: ZF_REPO, else the example repo)")
+                                help="GitHub repository (default: ZF_REPO)")
     tickets_parser.add_argument("--repo-root", default=None,
                                 help="git checkout scanned for revert commits (default: <home>/checkout)")
     tickets_parser.add_argument("--json", action="store_true")
+    audit_parser = subparsers.add_parser("audit", help="show historical ledger rows, including unknown repositories")
+    audit_parser.add_argument("--home", default=os.environ.get("AGENT_HOME") or os.environ.get("ZF_HOME")
+                              or os.path.expanduser("~/.zenoforge"))
     args = parser.parse_args()
-    if args.days <= 0:
+    if args.command != "audit" and args.days <= 0:
         parser.error("--days must be positive")
     try:
+        if args.command == "audit":
+            print(json.dumps(legacy_audit(args.home), indent=2, ensure_ascii=False))
+            return 0
         if args.command == "report":
             result = report(args.home, args.days, args.prices)
             if not result["worker_units"]:

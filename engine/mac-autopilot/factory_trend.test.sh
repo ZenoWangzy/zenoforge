@@ -85,7 +85,7 @@ assert F.rising_runs([1, 2, None, 3, 4]) == [] and F.rising_runs([1, 2, 2, 3]) =
 import os, tempfile, pathlib, roi_rollup as R
 fixture = pathlib.Path(tempfile.mkdtemp()); (fixture / "metrics").mkdir(parents=True)
 (fixture / "metrics" / "efficiency-2026-10.jsonl").write_text(
-    '{"event_type": "merged", "ts": "2026-10-30T10:00:00Z", "issue": 7, "sha": "aa"}\n')
+    '{"event_type": "merged", "repo": "example-maintainer/example-live", "ts": "2026-10-30T10:00:00Z", "issue": 7, "sha": "aa"}\n')
 os.environ["ZF_REPO"] = "example-maintainer/example-live"
 censused = []
 R._issue_created = lambda repo, cutoff: censused.append(repo) or {7: datetime.datetime(2026, 10, 30, 6, tzinfo=datetime.timezone.utc)}

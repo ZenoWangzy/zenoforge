@@ -27,7 +27,7 @@ def _open_text(path):
         else open(path, encoding="utf-8")
 
 
-def validate_event(event):
+def validate_event(event, audit=False):
     if not isinstance(event, dict) or event.get("schema_version") != 1 or event.get("record_type") != "event":
         raise ValueError("expected a schema_version 1 event")
     if event.get("event_type") not in EVENT_TYPES:
@@ -38,6 +38,9 @@ def validate_event(event):
         raise ValueError("host is required")
     _timestamp(event.get("ts"))
     if event["event_type"] == "unit-end":
+        if not isinstance(event.get("repo"), str) or not event["repo"].strip():
+            if not audit:
+                raise ValueError(f"unit-end {event['event_id']} requires repo")
         if not isinstance(event.get("unit"), dict) or not isinstance(event.get("tickets"), list):
             raise ValueError("unit-end requires unit and tickets")
         if not isinstance(event.get("models"), list):
@@ -88,14 +91,15 @@ def append_rows(home, events):
         try:
             os.fchmod(lock_fd, 0o600)
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            previous = {row["event_id"]: row for row in _rows(path) if isinstance(row.get("event_id"), str)}
+            previous = {(row.get("repo"), row["event_id"]): row for row in _rows(path) if isinstance(row.get("event_id"), str)}
             changed = []
             for event in batch:
-                if previous.get(event["event_id"]) == event:
+                key = (event.get("repo"), event["event_id"])
+                if previous.get(key) == event:
                     unchanged += 1
                     continue
                 changed.append(event)
-                previous[event["event_id"]] = event
+                previous[key] = event
             if changed:
                 file_fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
                 try:
@@ -115,7 +119,7 @@ def append_rows(home, events):
     return {"appended": appended, "unchanged": unchanged, "files": written_paths}
 
 
-def read_events(home):
+def read_events(home, audit=False):
     """Read monthly JSONL files and resolve re-emitted rows by event_id, last row wins."""
     metrics = Path(home) / "metrics"
     if not metrics.is_dir():
@@ -125,8 +129,11 @@ def read_events(home):
     for path in paths:
         for event in _rows(path):
             if event.get("record_type") == "event" and event.get("schema_version") == 1:
-                validate_event(event)
-                kept = latest.get(event["event_id"])
+                validate_event(event, audit=audit)
+                if audit and event["event_type"] == "unit-end" and (not isinstance(event.get("repo"), str) or not event["repo"].strip()):
+                    event = {**event, "repo": "unknown"}
+                key = (event.get("repo"), event["event_id"])
+                kept = latest.get(key)
                 # 11-20: a re-emit whose unit key no longer resolves writes tickets [] (1,307 unit-ends kept 644 with tickets,
                 # 1,291 had them in some row); a row's tickets survive a ticketless row of the same event_id.
                 if kept and not event.get("tickets") and kept.get("tickets"):
@@ -134,9 +141,9 @@ def read_events(home):
                 # Old ledgers hold a harvest-time and a log-mtime record per unit-end; the mtime is the real end and never later.
                 if kept and event["event_type"] == "unit-end" and _timestamp(event["ts"]) > _timestamp(kept["ts"]):
                     if event.get("tickets") and not kept.get("tickets"):
-                        latest[event["event_id"]] = {**kept, "tickets": event["tickets"]}
+                        latest[key] = {**kept, "tickets": event["tickets"]}
                     continue
-                latest[event["event_id"]] = event
+                latest[key] = event
     return list(latest.values())
 
 

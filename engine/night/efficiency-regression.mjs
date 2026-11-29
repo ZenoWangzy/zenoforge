@@ -218,7 +218,7 @@ function transitionMetricRows(transition) {
   const id = String(transition.event_id || `${transition.issue}|${transition.ts}|${transition.from_stage}|${transition.to_stage}`);
   const common = {
     record_type: 'event',
-    ts: transition.ts,
+    ts: transition.ts, repo: transition.repo,
     issue: transition.issue,
     writer: transition.writer,
     kind: transition.kind,
@@ -524,7 +524,7 @@ export function runLifecycleMetricRows(issue, state) {
   add('ci-completed', evidence.ci_completed_at, evidence.ci_head_sha, { attempt: evidence.ci_attempt ?? null });
   const mergedPr = evidence.merged_pr;
   if (mergedPr && String(mergedPr.number) === pr && parseTime(mergedPr.merged_at) !== null) {
-    add('merged', mergedPr.merged_at, mergedPr.merge_sha || null);
+    add('merged', mergedPr.merged_at, mergedPr.merge_sha || null, { repo: mergedPr.repo });
   }
   const build = evidence.production_build || {};
   add('production-build-started', build.started_at, build.sha || null,

@@ -117,8 +117,8 @@ ticket_stage_is_label() {
 
 
 efficiency_metrics_append_rows() {
-  local rows="${1:-}" first month file lock_fd row status=0
-  [ -n "$rows" ] || return 0
+  local rows="${1:-}" first month file lock_fd row status=0 repo="${REPO:-${ZF_REPO:-}}"
+  [ -n "$rows" ] || return 0; rows="$(jq -ce --arg repo "$repo" 'if (.repo | type == "string" and length > 0) then . elif $repo != "" then .repo = $repo else error("efficiency event requires repo") end' <<< "$rows")" || return 1
   first="${rows%%$'\n'*}"
   month="$(jq -r '.ts[0:7] // empty' <<< "$first" 2>/dev/null)" || return 1
   [[ "$month" =~ ^[0-9]{4}-[0-9]{2}$ ]] || return 1
@@ -193,10 +193,10 @@ ticket_stage_record() {
     seed="$n|$from|$to|$ts|$(date +%s%N)|$RANDOM"
     event_id="$(printf '%s' "$seed" | sha256sum | awk '{print $1}')" || return 1
   fi
-  row="$(jq -cn --arg ts "$ts" --argjson issue "$n" --arg from "$from" --arg to "$to" \
+  row="$(jq -cn --arg ts "$ts" --argjson issue "$n" --arg repo "${REPO:-${ZF_REPO:-}}" --arg from "$from" --arg to "$to" \
     --arg writer "$writer" --arg kind "$kind" --arg event_id "$event_id" \
     --argjson progress "$progress" \
-    '{ts:$ts,issue:$issue,from_stage:$from,to_stage:$to,writer:$writer,kind:$kind,progress:$progress,event_id:$event_id}')" || return 1
+    '{ts:$ts,repo:$repo,issue:$issue,from_stage:$from,to_stage:$to,writer:$writer,kind:$kind,progress:$progress,event_id:$event_id}')" || return 1
   exec {lock_fd}>>"$event_file.lock" || return 1
   if ! flock -x "$lock_fd"; then
     exec {lock_fd}>&-

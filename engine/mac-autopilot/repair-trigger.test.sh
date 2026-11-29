@@ -56,7 +56,7 @@ units = {
         ],
     },
 }
-event = roi_collect._worker_event(row, units, "test-host")
+event = roi_collect._worker_event(row, units, "test-host", "example-maintainer/example-repo")
 assert event["event_type"] == "unit-end"
 assert event["unit"].get("trigger") == "ci-test-red", event["unit"]
 PY

@@ -53,11 +53,18 @@ model=${CODEX_MODEL:-gpt-6-luna}
 round_model=$model
 model_fallback=''
 model_started=0
+roi_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}
+roi_attempts=0
+roi_run=$(python3 "$B/../mac-autopilot/roi_collect.py" --begin --home "$roi_home" --cwd "$cwd" --key "$key" --prompt "$prompt" 2>>"$d/roi-error.log") || roi_run=''
 trap 'round_rc=$?
   [[ -z $model_fallback ]] || printf "%s\n" "$model_fallback" >> "$d/stderr.log"
   if (( model_started && round_rc != 143 )); then
     printf "%s %s %s rc=%s\n" "$(date -u +%FT%TZ)" "$key" "$round_model" "$round_rc" >> "$S/luna/rounds.log"
   fi
+  if [[ -n $roi_run ]]; then
+    python3 "$B/../mac-autopilot/roi_collect.py" --finish "$roi_run" --scratch "$d" --attempts "$roi_attempts" --backend "${b:-}" --model "$round_model" --exit-code "$round_rc" 2>>"$d/roi-error.log" || printf "%s\n" "worker: ROI collection failed; see roi-error.log" >&2
+  fi
+  exit "$round_rc"
 ' EXIT
 model_not_found_cache="$S/luna/model-not-found.cache"
 model_not_found_cached() {
@@ -345,6 +352,7 @@ run_backend() {
   if (( brief_read_only )); then
     backend_access=(ZF_AGENT_ACCESS=read ZF_WORKER_BRIEF_READ_ONLY=1 "ZF_WORKER_REPORT=$brief_report" ZC_MODE=plan)
   fi
+  roi_attempts=$((roi_attempts + 1))
   run_reason=''; run_rc=0; run_queued=0; run_started=$(date +%s)
   echo "$backend" > "$d/backend"
   # Keep the previous attempt's logs: 10-29 a failover wiped the zc-stage events that held the only record of who edited
