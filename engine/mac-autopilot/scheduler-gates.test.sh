@@ -2822,7 +2822,7 @@ printf '%s\n' "$first_units" > "$UNITS"
 # Nearest the finish goes first: a fresh direct-main implement does not pass a normal repair.
 units '{"units":[{"id":"a","stage":"implement-pending","lane":"direct-main","history":[]},{"id":"b","stage":"review-pending","history":[]},{"id":"c","stage":"repair-pending","history":[]},{"id":"d","stage":"rereview-pending","history":[]}]}'
 [[ "$(dispatch_order | jq -r .id | tr '\n' ' ')" == "d c b a " ]] || fail "dispatch order is not nearest-the-finish first: $(dispatch_order | jq -r .id | tr '\n' ' ')"
-
+bash "$script_dir/scheduler-gates-dispatch-priority.test.sh"
 # supervisor 裁决进评审提示；没有前置号的 blocked-external 单元交 supervisor
 [[ "$(supervisor_rule '{"note":"CTO: #2535 is an epic"}')" == *"supervisor 裁决"*"#2535 is an epic"* && -z "$(supervisor_rule '{"note":"waiting"}')" ]] || fail 'supervisor ruling not passed to the worker prompt'
 r="$(supervisor_rule '{"note":"CTO: last scoped repair","cto_rulings":["#2535 is an epic, not a predecessor"]}')"
