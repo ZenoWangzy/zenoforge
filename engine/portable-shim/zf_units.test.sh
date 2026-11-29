@@ -237,10 +237,27 @@ runtime_result="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])
 [[ $runtime_result == timeout ]] || fail "RuntimeMaxSec result was $runtime_result"
 monitor_name=zf-monitor-test
 marker="$test_env_root/monitor-child-finished"
-contract_empty env "ZF_MARKER=$marker" "$source_shims/systemd-run" --user --unit "$monitor_name" -- python3 -c 'import os,pathlib,time; time.sleep(0.3); pathlib.Path(os.environ["ZF_MARKER"]).touch(); time.sleep(0.5)'
+monitor_killed="$test_env_root/monitor-killed"
+monitor_release="$test_env_root/monitor-release"
+contract_empty "$source_shims/systemd-run" --user --unit "$monitor_name" -- python3 -c '
+import pathlib, sys, time
+monitor_killed, marker, release = map(pathlib.Path, sys.argv[1:])
+deadline = time.monotonic() + 60
+while not monitor_killed.exists() and time.monotonic() < deadline:
+    time.sleep(0.1)
+if not monitor_killed.exists():
+    raise SystemExit("monitor was not killed")
+marker.touch()
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(0.1)
+if not release.exists():
+    raise SystemExit("monitor was not released")
+' "$monitor_killed" "$marker" "$monitor_release"
 monitor_pid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["MonitorPID"])' "$AGENT_HOME/run/units/$monitor_name/meta.json")"
 [[ "$monitor_pid" =~ ^[1-9][0-9]*$ ]] || fail "monitor PID was $monitor_pid"
+[[ ! -e "$marker" ]] || fail 'child reported progress before the monitor was killed'
 kill -9 "$monitor_pid"
+touch "$monitor_killed"
 for attempt in {1..20}; do
   [[ -e "$marker" ]] && break
   sleep 0.1
@@ -248,6 +265,7 @@ done
 [[ -e "$marker" ]] || fail 'child stopped with the monitor'
 "$source_shims/systemctl" --user is-active "$monitor_name.service" > "$actual"
 cmp -s "$actual" "$source_shims/golden/active.out" || fail 'unit became inactive when the monitor was killed'
+touch "$monitor_release"
 monitor_inactive_rc=0
 for attempt in {1..40}; do
   "$source_shims/systemctl" --user is-active "$monitor_name.service" > "$actual" || monitor_inactive_rc=$?
