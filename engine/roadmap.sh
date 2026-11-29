@@ -456,7 +456,7 @@ roadmap_issue_create() {
   local -a command_args=("$@")
   local -a labels=() parsed_labels=()
   local target_repo="${REPO:-}" title="" body_file="" source="" temp_dir="" cache_file="" tree="" issue_input selected created_url issue_number issue_json status value labels_json stage=""
-  local i cache_valid=0 has_stage_label=0 has_non_triage_stage=0
+  local i cache_valid=0 has_stage_label=0 has_non_triage_stage=0 host_owner="" available_labels
   [[ "${command_args[0]:-}" == gh && "${command_args[1]:-}" == issue && "${command_args[2]:-}" == create ]] || return 64
   if [[ "${DRY_RUN:-0}" == 1 ]]; then
     ROADMAP_ISSUE_CREATE_INNER=1 guarded_write "${command_args[@]}"
@@ -536,6 +536,31 @@ roadmap_issue_create() {
     return 64
   fi
 
+  if [[ "${target_repo,,}" == zenowangzy/zenoforge ]]; then
+    host_owner="$(node "$(dirname -- "${BASH_SOURCE[0]}")/roadmap-path-check.mjs" "$body_file" "$REPO_DIR")" || {
+      status=$?; rm -rf -- "$temp_dir"; return "$status"
+    }
+  fi
+  if [[ -n "$host_owner" ]]; then
+    available_labels="$(gh label list --repo "$target_repo" --limit 1000 --json name -q '.[].name')" || {
+      echo 'roadmap: cannot read labels for host-only routing' >&2; rm -rf -- "$temp_dir"; return 1
+    }
+    if ! grep -Fxq on-hold <<< "$available_labels"; then
+      if ! guarded_write gh label create on-hold --repo "$target_repo" --color ededed --description 'Held outside factory dispatch' >/dev/null; then
+        available_labels="$(gh label list --repo "$target_repo" --limit 1000 --json name -q '.[].name')" || available_labels=""
+        grep -Fxq on-hold <<< "$available_labels" || { rm -rf -- "$temp_dir"; return 1; }
+      fi
+    fi
+    [[ "$host_owner" == @me ]] || host_owner="${host_owner#@}"
+    command_args+=(--assignee "$host_owner")
+    [[ " ${labels[*]} " == *' on-hold '* ]] || command_args+=(--label on-hold)
+    if created_url="$(ROADMAP_ISSUE_CREATE_INNER=1 guarded_write "${command_args[@]}")"; then status=0; else status=$?; fi
+    rm -rf -- "$temp_dir"
+    [[ "$status" == 0 ]] || return "$status"
+    [[ "$created_url" =~ /issues/[1-9][0-9]*$ ]] || { echo 'roadmap: host-only issue create returned no issue number' >&2; return 1; }
+    printf '%s\n' "$created_url"
+    return 0
+  fi
   roadmap_body_check_refuse "$body_file" "${labels[@]}" || { rm -rf -- "$temp_dir"; return 64; }
 
   for value in "${labels[@]}"; do
