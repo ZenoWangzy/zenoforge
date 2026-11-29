@@ -713,6 +713,7 @@ tick_gh() {
       ;;
     'run view') [[ ! -f "$TF/log-unavailable" ]] || return 1; cat "$TF/failed.log" ;;
     'run rerun') echo "rerun $3" >> "$TF/actions"; [[ ! -f "$TF/rerun-unconfirmed" ]] ;;
+    'issue list') [[ "$*" == *'--label on-hold'* ]] && echo '[]' || { tick_gh_unstubbed "$@"; return 127; } ;;
     'issue view')
       if [[ "$*" == *'--json state'* ]]; then
         [[ -f "$TF/issues/$3.json" ]] || { echo "missing issue fixture #$3" >&2; return 97; }
