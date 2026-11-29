@@ -37,6 +37,7 @@ closed_unit_stop_loss_open unit || fail 'invalidated open state was not accepted
 [[ "$(issue_state_calls)" == 2 ]] || fail 'invalidation did not cause a new REST call'
 printf 'issue-state-calls=%s\n' "$(issue_state_calls)"
 
+gh_issue_state_invalidate "$REPO" 7
 FAKE_ISSUE_STATE=weird
 if closed_unit_stop_loss_open unit; then fail 'invalid issue state was accepted'; else rc=$?; fi
 [[ "$rc" == 2 && "$(issue_state_calls)" == 3 ]] || fail 'invalid issue state did not return 2 after one REST call'
