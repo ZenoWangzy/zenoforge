@@ -156,8 +156,9 @@ gh() {
     'issue view 6207 --json state --jq .state') return 1 ;;
     'api repos/example-maintainer/example-repo/issues/6200/sub_issues?per_page=100 --paginate'|\
     'api repos/example-maintainer/example-repo/issues/6203/sub_issues?per_page=100 --paginate'|\
-    'api repos/example-maintainer/example-repo/issues/6210/sub_issues?per_page=100 --paginate'|\
     'api repos/example-maintainer/example-repo/issues/6211/sub_issues?per_page=100 --paginate') echo '[]' ;;
+    'api repos/example-maintainer/example-repo/issues/6210/sub_issues?per_page=100'|\
+    'api repos/example-maintainer/example-repo/issues/6210/sub_issues?per_page=100 --paginate') return 1 ;;
     'api repos/example-maintainer/example-repo/issues/6205/sub_issues?per_page=100 --paginate') echo '[{"number":6206,"state":"open"}]' ;;
     'api repos/example-maintainer/example-repo/issues/6204/sub_issues?per_page=100 --paginate') return 1 ;;
     *) echo "unexpected parent-admission gh call: $*" >&2; return 97 ;;
@@ -175,9 +176,9 @@ spec_parent_json="$(jq -cn --arg body $'Migration overview.\n\nSpec: migration p
 [[ "$(scheduler_issue_intake_parent_reason 6198 "$spec_parent_json")" == 'spec/ADR pilot' ]] || {
   echo 'scheduler.test.sh: a second-line Spec: marker was not classified as a parent' >&2; exit 1;
 }
-spec_leaf_json="$(jq -cn '{number:6210,title:"Fix spec-compliance check",body:"Update the spec-compliance guard",labels:[]}')"
+spec_leaf_json="$(jq -cn '{number:6210,title:"Fix spec-compliance check",body:"Update the spec-compliance guard",labels:[],subIssuesSummary:{total:0}}')"
 leaf_status=0
-scheduler_issue_intake_parent_reason 6210 "$spec_leaf_json" >/dev/null || leaf_status=$?
+TICK_INTAKE_GH_INVOKE=scheduler_gh scheduler_issue_intake_parent_reason 6210 "$spec_leaf_json" >/dev/null || leaf_status=$?
 [[ "$leaf_status" == 1 ]] || { echo 'scheduler.test.sh: a leaf mentioning spec without a Spec: marker was treated as a parent' >&2; exit 1; }
 spec_title_parent_json="$(jq -cn '{number:6197,title:"Runtime pilot spec, ADR-1",body:"Prepare the pilot",labels:[]}')"
 [[ "$(scheduler_issue_intake_parent_reason 6197 "$spec_title_parent_json")" == 'spec/ADR pilot' ]] || {
