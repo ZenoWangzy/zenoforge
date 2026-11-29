@@ -136,7 +136,7 @@ for name in ("target", "engine"):
     repo = os.path.join(fixture, name)
     subprocess.run(["git", "init", "-q", repo], check=True)
     subprocess.run(["git", "-C", repo, "remote", "add", "origin", f"https://github.com/example-maintainer/{name}.git"], check=True)
-for key in ("issue-2012", "issue-2013", "issue-2014"):
+for key in ("issue-2012", "issue-2013", "issue-2014", "issue-2015"):
     os.makedirs(os.path.join(slice_dir, f"luna-{key}-1.scope"))
 for root, key, name, sid in ((launcher, "issue-2012", "engine", "launcher-session"),
                               (launcher, "issue-2013", "engine", "launcher-session"),
@@ -145,6 +145,9 @@ for root, key, name, sid in ((launcher, "issue-2012", "engine", "launcher-sessio
     open(os.path.join(run, "cwd"), "w").write(os.path.join(fixture, name))
     open(os.path.join(run, "events.jsonl"), "w").write(json.dumps({"type": "thread.started", "thread_id": sid}) + "\n")
 os.makedirs(os.path.join(configured, "issue-2014"))
+os.makedirs(os.path.join(launcher, "issue-2015"))
+os.makedirs(os.path.join(fixture, "state"))
+open(os.path.join(launcher, "issue-2015", "cwd"), "w").write(os.path.join(fixture, "state"))
 open(os.path.join(launcher, "issue-2012", "brief.md"), "w").write("# Engine task\nRefs #2012\n")
 for sid, model in (("launcher-session", "launcher-model"), ("configured-session", "configured-model")):
     open(os.path.join(sessions, f"rollout-test-{sid}.jsonl"), "w").write(json.dumps({"type": "turn_context", "payload": {"model": model}}) + "\n")
@@ -160,15 +163,29 @@ L._unit_props = lambda names: {}
 units = [{"issue": 2012, "title": "Target issue 2012", "pr": 22},
          {"issue": 2013, "title": "Target issue 2013", "pr": 23},
          {"issue": 2014, "title": "Target issue 2014", "pr": 24}]
-rows = L.collect([], units, "example", configured, "/nonexistent", codex_root=os.path.join(fixture, "sessions"))["items"]
+rows = L.collect([], units, "example", configured, "/nonexistent", codex_root=os.path.join(fixture, "sessions"), engine_repo="example-maintainer/override")["items"]
 by_key = {row["key"]: row for row in rows}
 assert (by_key["issue-2012"]["repo"], by_key["issue-2012"]["model"], by_key["issue-2012"]["task"], by_key["issue-2012"]["pr"]) == ("example-maintainer/engine", "launcher-model", "Engine task", None), by_key
 assert (by_key["issue-2013"]["repo"], by_key["issue-2013"]["model"], by_key["issue-2013"]["task"], by_key["issue-2013"]["pr"]) == ("example-maintainer/target", "configured-model", "Target issue 2013", 23), by_key
 assert (by_key["issue-2014"]["repo"], by_key["issue-2014"]["task"], by_key["issue-2014"]["pr"]) == (None, "issue-2014", None), by_key
+assert by_key["issue-2015"]["repo"] == "example-maintainer/override", by_key
 assert (by_key["issue-2012-r2"]["task"], by_key["issue-2012-r2"]["pr"]) == ("issue-2012-r2", None), by_key
 open(os.path.join(waiter, "cwd"), "w").write(os.path.join(fixture, "target"))
 rows = L.collect([], units, "example", configured, "/nonexistent")["items"]
 matched_waiter = next(row for row in rows if row.get("key") == "issue-2012-r2")
 assert (matched_waiter["task"], matched_waiter["pr"]) == ("Target issue 2012", 22), matched_waiter
+os.environ["ZF_ENGINE_REPO"] = "example-maintainer/env-engine"
+os.environ["ZF_ENGINE_REPO_DIR"] = os.path.join(fixture, "engine")
+os.environ["ZF_ENGINE_DIR"] = os.path.join(fixture, "target")
+rows = L.collect([], units, "example", configured, "/nonexistent")["items"]
+assert next(row for row in rows if row.get("key") == "issue-2015")["repo"] == "example-maintainer/env-engine", rows
+os.environ.pop("ZF_ENGINE_REPO")
+rows = L.collect([], units, "example", configured, "/nonexistent")["items"]
+assert next(row for row in rows if row.get("key") == "issue-2015")["repo"] == "example-maintainer/engine", rows
+os.environ.pop("ZF_ENGINE_REPO_DIR")
+rows = L.collect([], units, "example", launcher, "/nonexistent")["items"]
+by_key = {row["key"]: row for row in rows}
+assert by_key["issue-2015"]["repo"] == "example-maintainer/target", by_key
+assert by_key["issue-2014"]["repo"] is None, by_key
 PY
 echo "live_workers.test.sh: PASS"
