@@ -794,14 +794,14 @@ refresh_live_worker_cache() {
 }
 live_by_type() {
   local n=0 type
-  (( SECONDS < LIVE_WORKER_CACHE_UNTIL )) || refresh_live_worker_cache
+  [[ "${TICK_LIVE_CENSUS_READY:-false}" == true ]] || (( SECONDS < LIVE_WORKER_CACHE_UNTIL )) || refresh_live_worker_cache
   for type in "${!LIVE_WORKER_CACHE_TYPES[@]}"; do
     [[ "$type" =~ ^($1)$ ]] && n=$((n + LIVE_WORKER_CACHE_TYPES[$type]))
   done
   echo "$n"
 }
 live_workers() {
-  (( SECONDS < LIVE_WORKER_CACHE_UNTIL )) || refresh_live_worker_cache
+  [[ "${TICK_LIVE_CENSUS_READY:-false}" == true ]] || (( SECONDS < LIVE_WORKER_CACHE_UNTIL )) || refresh_live_worker_cache
   echo "$LIVE_WORKER_CACHE_TOTAL"
 }
 

@@ -7,6 +7,42 @@ declare -gA TICK_FOOTPRINT_SCOPE_MEMO=()
 TICK_FOOTPRINT_MAIN=''
 TICK_FOOTPRINT_HOT_CONFLICT_PATHS='[]'
 TICK_FOOTPRINT_HOT_CONFLICT_PATHS_LOADED=false
+footprint_wait_snapshot_load() {
+  local started=$SECONDS rows id owner epoch stage
+  rows="$(jqf -r --slurpfile workers "$WORKERS" '
+    (.units | map({key:(.id|tostring),value:.stage}) | from_entries) as $stages
+    | [$workers[0].workers[] | select(.harvested != true and .lease_expired != true and (.type | IN("implement","repair"))) | .unit] as $live
+    | [.units[] | select((.footprint_wait_owner // "") != "") | {id,stage:(.stage // ""),owner:.footprint_wait_owner,since:(.footprint_wait_since // "")}] as $waiters
+    | if all($waiters[]; . as $w | (($stages[$w.owner] == "implement" or $stages[$w.owner] == "repair")
+        and (($live | index($w.owner)) != null) and ((try ($w.since | fromdateiso8601) catch -1) >= 0)))
+      then $waiters[] | [.id,.owner,(.since | fromdateiso8601),.stage] | @tsv else "__fallback__" end' "$UNITS")" || return 1
+  [[ "$rows" != __fallback__ ]] || return 2
+  TICK_FOOTPRINT_WAIT_CACHE=(); TICK_FOOTPRINT_WAIT_EPOCH=(); TICK_FOOTPRINT_WAIT_STAGE=(); TICK_FOOTPRINT_WAIT_IDS=()
+  while IFS=$'\t' read -r id owner epoch stage; do
+    [[ -n "$id" ]] || continue
+    TICK_FOOTPRINT_WAIT_CACHE["$id"]="$owner"; TICK_FOOTPRINT_WAIT_EPOCH["$id"]="$epoch"; TICK_FOOTPRINT_WAIT_STAGE["$id"]="$stage"; TICK_FOOTPRINT_WAIT_IDS+=("$id")
+  done <<<"$rows"
+  TICK_FOOTPRINT_WAIT_CACHE_SECS=$((SECONDS - started)); TICK_FOOTPRINT_WAIT_CACHE_VALID=true
+}
+footprint_convoy_alert_cached() {
+  local minimum="$1" minutes="$2" id owner since waited max_age line key
+  local -A counts=() ids=() oldest=()
+  for id in "${TICK_FOOTPRINT_WAIT_IDS[@]}"; do
+    [[ "${TICK_FOOTPRINT_WAIT_STAGE[$id]}" == *-pending ]] || continue
+    owner="${TICK_FOOTPRINT_WAIT_CACHE[$id]}"; since="${TICK_FOOTPRINT_WAIT_EPOCH[$id]}"; waited=$((NOW_EPOCH - since))
+    (( waited > minutes * 60 )) || continue
+    counts["$owner"]=$(( ${counts[$owner]:-0} + 1 )); ids["$owner"]+="${ids[$owner]:+,}$id"
+    [[ -n "${oldest[$owner]:-}" ]] && (( oldest[$owner] <= since )) || oldest["$owner"]=$since
+  done
+  for owner in "${!counts[@]}"; do
+    (( counts[$owner] >= minimum )) || continue
+    max_age=$(( (NOW_EPOCH - oldest[$owner]) / 60 ))
+    line="footprint-convoy owner=$owner waiters=${ids[$owner]} oldest_wait_min=$max_age min_waiters=$minimum wait_minutes=$minutes action=recut-overlapping-scopes"
+    key="footprint-convoy:$owner:${oldest[$owner]}"
+    say "$line"
+    (source "$SCHEDULER_AGENT_LIB"; supervisor_inbox_append_once "$key" "$line") || say "footprint-convoy alert not delivered owner=$owner"
+  done
+}
 footprint_hot_conflict_paths_load() {
   [[ "$TICK_FOOTPRINT_HOT_CONFLICT_PATHS_LOADED" == true ]] && return 0
   local archive_file now rc paths
