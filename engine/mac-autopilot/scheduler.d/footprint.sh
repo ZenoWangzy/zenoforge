@@ -404,7 +404,7 @@ footprint_preflight_snapshot() {
     footprint_refresh_conflicts cached || return 1
   fi
   updates="$(jqf -Rn '[inputs | split("\t") | select(length == 2) | {key:.[0],value:(.[1] | fromjson)}] | from_entries' <<<"$scope_rows")" || return 1
-  update_count="$(jqf --slurpfile scopes <(printf '%s' "$updates") '[.units[] | select($scopes[0][.id] != null and (.footprint // []) != $scopes[0][.id])] | length' "$UNITS")" || return 1
+  update_count="$(jqf --slurpfile scopes <(printf '%s' "$updates") '[.units[] | select($scopes[0][.id] != null and .footprint != $scopes[0][.id])] | length' "$UNITS")" || return 1
   if (( update_count > 0 )); then
     units_update --slurpfile scopes <(printf '%s' "$updates") \
       '.units |= map(if $scopes[0][.id] != null then .footprint=$scopes[0][.id] else . end)' || return 1
@@ -533,7 +533,7 @@ footprint_admit_unordered() { # unit-id unit-json: keep the predicted scope for 
   if [[ -n "${TICK_FOOTPRINT_CACHE[$id]+cached}" ]]; then
     [[ "${TICK_FOOTPRINT_CACHE[$id]}" == "$scope" ]] || set_unit "$id" ".footprint=$scope"
   else
-    [[ "$(jqf -c '.footprint // []' <<<"$u")" == "$scope" ]] || set_unit "$id" ".footprint=$scope"
+    [[ "$(jqf -c '.footprint' <<<"$u")" == "$scope" ]] || set_unit "$id" ".footprint=$scope"
   fi
   TICK_FOOTPRINT_CACHE["$id"]="$scope"
   if [[ -n "$owner" ]] && footprint_wait_owner_active "$owner"; then
@@ -573,7 +573,7 @@ _footprint_room() {
   if [[ -n "${TICK_FOOTPRINT_CACHE[$id]+cached}" ]]; then
     [[ "${TICK_FOOTPRINT_CACHE[$id]}" == "$scope" ]] || set_unit "$id" ".footprint=$scope"
   else
-    [[ "$(jqf -c '.footprint // []' <<<"$u")" == "$scope" ]] || set_unit "$id" ".footprint=$scope"
+    [[ "$(jqf -c '.footprint' <<<"$u")" == "$scope" ]] || set_unit "$id" ".footprint=$scope"
   fi
   TICK_FOOTPRINT_CACHE["$id"]="$scope"
   if [[ "${TICK_CHECK_SCOPE_SOURCE[$id]:-}" == "$scope" ]]; then
