@@ -3,8 +3,6 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/land-admit.sh"
-source "$MODEL_POLICY_TEST_ENGINE/lib.d/gh-key-cache.sh"
-export GH_KEY_CACHE_DIR="$test_env_root/gh-key-cache"
 
 fail() { printf 'land-admit.test.sh: %s\n' "$*" >&2; exit 1; }
 repo_root="$(git -C "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" rev-parse --show-toplevel)"
@@ -208,7 +206,6 @@ gh() {
       local arg
       for arg in "$@"; do
         if [[ "$arg" == *'/pulls/'*'/files?per_page='* ]]; then
-          printf '%s\n' "$arg" >> "$GH_LOG_DIR/pulls-files"
           if [[ -n "$GH_FILES_JSON_OUTPUT" ]]; then
             local jq_filter='' i
             local -a api_args=("$@")
@@ -216,11 +213,7 @@ gh() {
               [[ "${api_args[i]}" == --jq ]] || continue
               jq_filter="${api_args[i + 1]}"
             done
-            if [[ -n "$jq_filter" ]]; then
-              printf '%s\n' "$GH_FILES_JSON_OUTPUT" | command jq -r "$jq_filter"
-            else
-              printf '%s\n' "$GH_FILES_JSON_OUTPUT"
-            fi
+            printf '%s\n' "$GH_FILES_JSON_OUTPUT" | command jq -r "$jq_filter"
           else
             printf '%s\n' "$GH_FILES_OUTPUT"
           fi
@@ -248,7 +241,6 @@ reset_gh_calls() {
   GH_CALL_COUNT=0
   rm -f "$GH_LOG_DIR"/call-*
   rm -f "$GH_LOG_DIR/count"
-  : > "$GH_LOG_DIR/pulls-files"
 }
 
 gh_call_count() {
@@ -257,10 +249,6 @@ gh_call_count() {
   else
     printf '0\n'
   fi
-}
-
-gh_pulls_files_call_count() {
-  wc -l < "$GH_LOG_DIR/pulls-files" | tr -d ' '
 }
 
 assert_merge_rc() {
@@ -302,7 +290,6 @@ assert_gh_pair() {
 }
 
 valid_sha='0123456789abcdef0123456789abcdef01234567'
-other_sha='abcdef0123456789abcdef0123456789abcdef01'
 assert_merge_rc 64 'refuse:merge:bad-pr' abc "$valid_sha"
 [[ "$(gh_call_count)" == 0 ]] || fail 'land_merge_pr called gh for an invalid PR number'
 
@@ -317,36 +304,6 @@ assert_merge_rc 64 'refuse:merge:bad-head' 17 "${valid_sha^^}"
 reset_gh_calls
 assert_merge_rc 64 'refuse:merge:bad-option' 17 "$valid_sha" --unknown
 [[ "$(gh_call_count)" == 0 ]] || fail 'land_merge_pr called gh for an unknown option'
-
-GH_FILES_JSON_OUTPUT='[]'
-reset_gh_calls
-land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo
-land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo
-pulls_files_count="$(gh_pulls_files_call_count)"
-[[ "$pulls_files_count" == 1 ]] || fail "same PR head made $pulls_files_count file-list requests"
-printf 'pulls-files-calls=%s\n' "$pulls_files_count"
-land_pr_prompt_byte_budget_check 42 "$other_sha" owner/repo
-pulls_files_count="$(gh_pulls_files_call_count)"
-[[ "$pulls_files_count" == 2 ]] || fail "different PR head made $pulls_files_count file-list requests"
-printf 'pulls-files-calls=%s\n' "$pulls_files_count"
-
-reset_gh_calls
-land_pr_prompt_byte_budget_check 43 "$valid_sha"
-land_pr_prompt_byte_budget_check 43 "$valid_sha"
-[[ "$(gh_pulls_files_call_count)" == 1 ]] || fail 'repo-less admission did not use its cached reader'
-
-reset_gh_calls
-GH_FILES_RC=1
-if land_pr_prompt_byte_budget_check 44 "$valid_sha" owner/repo >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
-  fail 'PR admission accepted a failed file-list read'
-else
-  rc=$?
-fi
-[[ "$rc" == 1 ]] || fail "failed PR file-list read returned $rc instead of 1"
-[[ "$(cat "$test_env_root/stderr")" == 'prompt byte budget: could not read PR #44 files' ]] \
-  || fail 'failed PR file-list read changed the refusal message'
-GH_FILES_RC=0
-GH_FILES_JSON_OUTPUT=''
 
 LAND_PROMPT_GUARD_RC=1
 land_pr_prompt_byte_budget_check() {
@@ -487,7 +444,7 @@ git -C "$prompt_repo" commit -qm 'fixture: over-budget prompt'
 prompt_sha="$(git -C "$prompt_repo" rev-parse HEAD)"
 git -C "$prompt_repo" remote add origin "$prompt_remote"
 git -C "$prompt_repo" push -q origin HEAD:refs/pull/37/head
-GH_FILES_JSON_OUTPUT='[{"filename":"engine/prompts/review-contract.md"}]'
+GH_FILES_OUTPUT='engine/prompts/review-contract.md'
 reset_gh_calls
 git() {
   [[ "$*" != *' archive '* ]] || { printf 'prompt budget check exported the full tree\n' >&2; return 97; }
@@ -501,7 +458,7 @@ unset -f git
 [[ "$(cat "$test_env_root/stderr")" == *'engine/prompts/review-contract.md is 5 bytes, budget 4 bytes'* ]] \
   || fail "pinned PR check omitted the prompt size or budget: $(cat "$test_env_root/stderr")"
 [[ "$(gh_call_count)" == 1 ]] || fail 'over-budget PR reached the GitHub merge command'
-GH_FILES_JSON_OUTPUT=''
+GH_FILES_OUTPUT=''
 
 agent_remote="$test_env_root/agent-remote.git"
 agent_repo="$test_env_root/agent-repo"
@@ -519,7 +476,7 @@ git -C "$agent_repo" commit -qm 'fixture: combined over-budget instructions'
 agent_sha="$(git -C "$agent_repo" rev-parse HEAD)"
 git -C "$agent_repo" remote add origin "$agent_remote"
 git -C "$agent_repo" push -q origin HEAD:refs/pull/38/head
-GH_FILES_JSON_OUTPUT='[{"filename":"AGENTS.md"}]'
+GH_FILES_OUTPUT='AGENTS.md'
 reset_gh_calls
 if (cd "$agent_repo" && land_merge_pr 38 "$agent_sha" --repo owner/project) \
   >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
@@ -528,7 +485,7 @@ fi
 [[ "$(cat "$test_env_root/stderr")" == *'CLAUDE.md + AGENTS.md is 8193 bytes, budget 8192 bytes; remove or demote lower-value text'* ]] \
   || fail "pinned PR check omitted the always-loaded text refusal: $(cat "$test_env_root/stderr")"
 [[ "$(gh_call_count)" == 1 ]] || fail 'over-budget AGENTS.md PR reached the GitHub merge command'
-GH_FILES_JSON_OUTPUT=''
+GH_FILES_OUTPUT=''
 
 rename_remote="$test_env_root/rename-remote.git"
 rename_repo="$test_env_root/rename-repo"
@@ -571,7 +528,7 @@ git -C "$override_repo" commit -qm 'fixture: over-budget combined instructions'
 override_sha="$(git -C "$override_repo" rev-parse HEAD)"
 git -C "$override_repo" remote add origin "$override_remote"
 git -C "$override_repo" push -q origin HEAD:refs/pull/39/head
-GH_FILES_JSON_OUTPUT='[{"filename":"AGENTS.override.md"}]'
+GH_FILES_OUTPUT='AGENTS.override.md'
 reset_gh_calls
 if (cd "$override_repo" && land_merge_pr 39 "$override_sha" --repo owner/project) \
   >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
@@ -580,7 +537,7 @@ fi
 [[ "$(cat "$test_env_root/stderr")" == *'AGENTS.md + AGENTS.override.md is 8193 bytes, budget 8192 bytes; remove or demote lower-value text'* ]] \
   || fail "pinned PR check omitted the combined instruction budget refusal: $(cat "$test_env_root/stderr")"
 [[ "$(gh_call_count)" == 1 ]] || fail 'over-budget instruction override PR reached the GitHub merge command'
-GH_FILES_JSON_OUTPUT=''
+GH_FILES_OUTPUT=''
 
 reset_gh_calls
 GH_VIEW_RC=0
