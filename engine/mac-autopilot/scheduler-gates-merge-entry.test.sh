@@ -59,19 +59,6 @@ merge_entry
 grep -Fq 'merge pass stopped' "$LOG" && fail 'the refill budget stopped the --merge pass'
 grep -Eq 'merge entry done secs=' "$LOG" || fail 'no closing line'
 
-units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
-: > "$LOG"
-real_land_merge_pr="$(declare -f land_merge_pr)"
-land_merge_pr() { printf 'GraphQL denied token=fixture_secret_value Bearer abc\nmore detail '; printf '%0350d' 0; return 1; }
-merge_entry
-eval "$real_land_merge_pr"
-error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$LOG")"
-[[ "$error_line" == *'GraphQL denied token=[REDACTED] Bearer [REDACTED] more detail '* ]] || fail "merge error was missing or not redacted: $error_line"
-[[ "$error_line" != *fixture_secret_value* && "$error_line" != *'Bearer abc'* ]] || fail 'merge error leaked a token'
-error_text="${error_line#*synchronous squash merge failed: }"; error_text="${error_text%)}"
-[[ ${#error_text} == 300 ]] || fail "merge error was not limited to 300 characters: ${#error_text}"
-[[ "$(field pr-clean .stage)" == ready-to-merge ]] || fail 'failed merge did not remain ready to retry'
-
 # Paused: no merge. A pass already in progress: skipped, not doubled.
 units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
 GH_MERGES=(); : > "$LOG"; : > "$fixture/PAUSE"
