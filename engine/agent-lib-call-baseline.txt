@@ -10,6 +10,7 @@ engine/mac-autopilot/scheduler.d/cleanup.sh 0
 engine/mac-autopilot/scheduler.d/clones.sh 0
 engine/mac-autopilot/scheduler.d/conflict-resolve.sh 0
 engine/mac-autopilot/scheduler.d/core.sh 5
+engine/mac-autopilot/scheduler.d/cpu-profile.sh 0
 engine/mac-autopilot/scheduler.d/dead-park-salvage.sh 0
 engine/mac-autopilot/scheduler.d/dependencies-dead-root.sh 1
 engine/mac-autopilot/scheduler.d/dependencies-fresh.sh 0
