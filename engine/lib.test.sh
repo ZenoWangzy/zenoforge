@@ -2806,7 +2806,7 @@ issue_transition() {
   local to_json
   to_json="$(jq -cn --arg state "$2" '$state')" || return 1
   printf 'issue_transition %s %s %s\n' "$1" "$2" "$3" >> "$NEEDS_INFO_TIMEOUT_TEST_WRITES"
-  state_merge "$1" "$4 | .state = $to_json"
+  state_merge "$1" "${4:-.} | .state = $to_json"
 }
 
 write_needs_info_timeout_state() {
