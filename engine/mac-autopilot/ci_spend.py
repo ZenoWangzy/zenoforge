@@ -307,12 +307,14 @@ def main():
         else:
             fetched = dict(fetch_job_minutes(needed, repo_base))
         observed.update(fetched)
+        observed_at = now if args.now else datetime.now(timezone.utc)
         for r in todo:
             key, entry = str(r["id"]), observed[str(r["id"])]
             if r["status"] == "completed":
                 cache[key] = {"created": entry["created"], "jobs": entry["jobs"]}
             if engine:
                 queue_cache[key] = {"created": entry["created"], "queue_waits": entry["queue_waits"],
+                                    "observed_at": f"{observed_at:%Y-%m-%dT%H:%M:%SZ}",
                                     "queue_engine": True, "queue_event": r["event"], "queue_branch": r["branch"]}
     keep = now - timedelta(hours=max(24, args.hours))
     cache = {k: v for k, v in cache.items() if (ts(v.get("created")) or now) >= keep}

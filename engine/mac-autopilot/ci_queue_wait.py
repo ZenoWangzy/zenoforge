@@ -39,9 +39,10 @@ def summarize(cache, now):
     for run in cache.values():
         if not run.get("queue_engine"):
             continue
+        observed = timestamp(run.get("observed_at")) or now
         for job in run.get("queue_waits", []):
             created, started = timestamp(job.get("created_at")), timestamp(job.get("started_at"))
-            if not created or not started or not since <= started <= now or started < created:
+            if not created or not started or not since <= started <= now or started < created or started > observed:
                 continue
             name = job.get("name") or ""
             suite = name.startswith("suites (") or name == "suites"
