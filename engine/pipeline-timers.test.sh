@@ -15,21 +15,21 @@ printf '%s\n' "$*" >> "$CALL_LOG"
 unit="$(printf '%s\n' "$@" | tail -n1)"
 case "${2:-}" in
   daemon-reload) exit 0 ;;
-  is-enabled) [[ -f "$UNIT_DIR/$unit" && -f "$STATE_DIR/$unit.enabled" ]] ;;
-  is-active) [[ -f "$UNIT_DIR/$unit" && -f "$STATE_DIR/$unit.active" ]] ;;
+  is-enabled) [[ -f "$UNIT_DIR/$unit" && -f "$TIMER_STATE_DIR/$unit.enabled" ]] ;;
+  is-active) [[ -f "$UNIT_DIR/$unit" && -f "$TIMER_STATE_DIR/$unit.active" ]] ;;
   enable)
     [[ -f "$UNIT_DIR/$unit" ]] || exit 1
-    touch "$STATE_DIR/$unit.enabled" "$STATE_DIR/$unit.active"
+    touch "$TIMER_STATE_DIR/$unit.enabled" "$TIMER_STATE_DIR/$unit.active"
     ;;
   start)
     [[ -f "$UNIT_DIR/$unit" ]] || exit 1
-    touch "$STATE_DIR/$unit.active"
+    touch "$TIMER_STATE_DIR/$unit.active"
     ;;
 esac
 SYSTEMCTL
 chmod +x "$root/bin/systemctl"
 export PATH="$root/bin:$PATH"
-export CALL_LOG="$root/systemctl.log" STATE_DIR="$root/state" UNIT_DIR="$root/units"
+export CALL_LOG="$root/systemctl.log" TIMER_STATE_DIR="$root/state" UNIT_DIR="$root/units"
 export AGENT_HOME="$root/agent" ZF_HOME="$root/agent" ZF_REPO_DIR="$root/repo"
 export ZF_CONFIG_ROOT="$root/repo/.zenoforge" ZF_ENGINE_DIR="$engine_dir" ZF_REPO=example/repo
 export SYSTEMD_USER_UNIT_DIR="$root/units" ZF_TIMERS=systemd
@@ -41,8 +41,8 @@ run_pipeline_timers
 [[ -f "$UNIT_DIR/acme-probe.timer" ]]
 [[ -f "$UNIT_DIR/acme-probe.service" ]]
 grep -Fxq -- '--user enable --now acme-probe.timer' "$CALL_LOG"
-[[ -f "$STATE_DIR/acme-probe.timer.enabled" ]]
-[[ -f "$STATE_DIR/acme-probe.timer.active" ]]
+[[ -f "$TIMER_STATE_DIR/acme-probe.timer.enabled" ]]
+[[ -f "$TIMER_STATE_DIR/acme-probe.timer.active" ]]
 [[ ! -e "$AGENT_HOME/timer-alerted-acme-probe.timer" ]]
 
 second_root="$(mktemp -d)"
@@ -53,7 +53,7 @@ cp "$root/repo/.zenoforge/systemd/zenoforge-probe.timer" "$second_root/repo/.zen
 cp "$root/bin/systemctl" "$second_root/bin/systemctl"
 touch "$second_root/state/zenoforge-probe.timer.enabled" "$second_root/state/zenoforge-probe.timer.active"
 run_second_pipeline_timers() {
-  CALL_LOG="$second_root/systemctl.log" STATE_DIR="$second_root/state" UNIT_DIR="$second_root/units" \
+  CALL_LOG="$second_root/systemctl.log" TIMER_STATE_DIR="$second_root/state" UNIT_DIR="$second_root/units" \
   AGENT_HOME="$second_root/agent" ZF_HOME="$second_root/agent" ZF_REPO_DIR="$second_root/repo" \
   ZF_CONFIG_ROOT="$second_root/repo/.zenoforge" ZF_ENGINE_DIR="$engine_dir" ZF_REPO=example/repo \
   SYSTEMD_USER_UNIT_DIR="$second_root/units" ZF_TIMERS=systemd ZF_UNIT_PREFIX=zenoforge PATH="$second_root/bin:$PATH" \
