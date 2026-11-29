@@ -8,7 +8,7 @@ supply_cut_worker_active() {
 supply_cut_ready_issue_present() {
   jqf -e '
     [(.rows // "") | split("\n")[] | select(length > 0) | split("\t")
-      | select(length >= 4 and .[1] == "pr")
+      | select(length >= 4)
       | select(try (.[3] | fromjson | index("ready-for-agent") != null) catch false)
     ] | length > 0
   ' "$1" >/dev/null 2>&1

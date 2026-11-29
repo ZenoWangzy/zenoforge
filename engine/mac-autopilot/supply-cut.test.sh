@@ -43,7 +43,7 @@ interval="$(supply_cut_schedule 0 1)"
 [[ "$interval" == *'supply-cut: skipped (interval)'* ]] || fail "second call did not respect interval: $interval"
 
 NOW_EPOCH=$((NOW_EPOCH + 3600))
-jq -cn --arg rows $'123\tpr\tReady issue\t["ready-for-agent"]\t\t' \
+jq -cn --arg rows $'123\tdirect-main\tReady issue\t["ready-for-agent"]\t\t' \
   --argjson created_at "$NOW_EPOCH" '{schema:5,created_at:$created_at,rows:$rows}' \
   > "$A/intake-candidates.json"
 ready="$(supply_cut_schedule 0 1)"
