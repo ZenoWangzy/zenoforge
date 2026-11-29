@@ -78,6 +78,7 @@ release_issue_claim() {
   coord_release "$issue_claim_key" "$issue_claim_owner" >/dev/null 2>&1 || :
 }
 upsert_cleanup() {
+  [[ "$BASHPID" == "$$" ]] || return 0
   release_issue_claim
   rm -f -- "${repeated_body:-}" "${new_body:-}"
 }

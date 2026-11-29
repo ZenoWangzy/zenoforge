@@ -13,9 +13,18 @@ printf '%s\n' "$*" >> "$FAKE_GH_LOG"
 assert_coord_issue_lock() {
   [[ -n "${FAKE_COORD_TEST_REMOTE:-}" ]] || return 0
   local oid record
-  oid="$(git --git-dir="$FAKE_COORD_TEST_REMOTE" rev-parse "refs/claims/$FAKE_COORD_TEST_KEY" 2>/dev/null)" || exit 91
-  record="$(git --git-dir="$FAKE_COORD_TEST_REMOTE" cat-file blob "$oid:claim.json")" || exit 91
-  jq -e --arg key "$FAKE_COORD_TEST_KEY" '.key == $key and .owner != null' <<<"$record" >/dev/null || exit 91
+  oid="$(git --git-dir="$FAKE_COORD_TEST_REMOTE" rev-parse "refs/claims/$FAKE_COORD_TEST_KEY" 2>/dev/null)" || {
+    echo 'assert_coord_issue_lock: claim ref missing' >&2
+    exit 91
+  }
+  record="$(git --git-dir="$FAKE_COORD_TEST_REMOTE" cat-file blob "$oid:claim.json")" || {
+    echo 'assert_coord_issue_lock: claim.json unreadable' >&2
+    exit 91
+  }
+  jq -e --arg key "$FAKE_COORD_TEST_KEY" '.key == $key and .owner != null' <<<"$record" >/dev/null || {
+    echo 'assert_coord_issue_lock: claim owner null' >&2
+    exit 91
+  }
 }
 case "${1:-}:${2:-}" in
   label:list)
