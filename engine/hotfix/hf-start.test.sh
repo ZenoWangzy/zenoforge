@@ -19,7 +19,7 @@ case "$*" in
 esac
 STUB
 chmod +x "$t/git" "$t/lw" "$t/gh"; export PATH="$t:$PATH" WORKER_BIN="$t" HF_ROOT="$t/root" LOG="$t/gitlog" LAUNCH="$t/launch" GH_TOKEN=secret
-{ for i in $(seq 1 12); do echo "context $i"; done; echo "Change engine/hotfix/x.sh"; echo "Add regression-test coverage; PR CI runs it"; echo "Done when green"; } > "$t/brief"
+{ for i in $(seq 1 12); do echo "context $i"; done; echo "Change engine/hotfix/x.sh"; echo "CI runs: bash engine/hotfix/x.test.sh"; echo "Done when green"; } > "$t/brief"
 echo vague > "$t/vague"; ! "$p/hf-start.sh" 123 slug "$t/vague" 2>/dev/null
 "$p/hf-start.sh" nope slug "$t/brief" && exit 1
 "$p/hf-start.sh" 123 slug "$t/brief"
