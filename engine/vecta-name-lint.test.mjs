@@ -41,3 +41,16 @@ test('accepts the Python release-unit default but rejects other literals in tput
 
   assert.deepEqual(findForbiddenVectaNames(diff), ['engine/bin/tput-watch: vecta-unsupported']);
 });
+
+test('accepts the browser wrapper default but rejects other literals in the night dispatcher', () => {
+  const diff = [
+    'diff --git a/engine/night/dispatch.sh b/engine/night/dispatch.sh',
+    '--- a/engine/night/dispatch.sh',
+    '+++ b/engine/night/dispatch.sh',
+    '@@ -0,0 +2 @@',
+    '+BROWSER_WRAPPER_DEFAULT="vecta-browser"',
+    '+OTHER_WRAPPER="vecta-unsupported"',
+  ].join('\n');
+
+  assert.deepEqual(findForbiddenVectaNames(diff), ['engine/night/dispatch.sh: vecta-unsupported']);
+});
