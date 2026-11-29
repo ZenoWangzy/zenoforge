@@ -16,7 +16,7 @@ Turn unstarted work in open roadmap epics into a small number of clear, agent-re
 - Create each issue as a native sub-issue of its open roadmap epic and apply the `ready-for-agent` label.
 - Before opening an issue, search its key terms in both all-state issue and pull-request lists in the current repository, with each result limit capped at 100. Include a `Duplicates checked:` section in the body with the exact search terms and what each search returned. Skip work already open or merged.
 - Never edit, close, or reopen an existing issue. Never touch issues labelled `on-hold` or `needs-info`.
-- Do not create work outside `ZenoWangzy/zenoforge`.
+- Do not create work outside the current Zenoforge checkout.
 
 ## Creation
 
