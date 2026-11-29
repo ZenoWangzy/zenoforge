@@ -12,7 +12,7 @@ unit_repointed_dep() {
   if [[ "$unit" == *'"aged-pr-repointed"'* ]]; then printf '%s\n' "$2" | unit_repointed_stream "$unit"; else printf '%s\n' "$2"; fi
 }
 unit_repointed_stream() {
-  jqf -Rr --argjson unit "$1" 'select(test("^[0-9]+$")) | tonumber | reduce ($unit.history // [])[] as $h (. ;
+  jqf -Rr --slurpfile unit <(printf '%s' "$1") 'select(test("^[0-9]+$")) | tonumber | reduce ($unit[0].history // [])[] as $h (. ;
     . as $current | if $h.stage == "aged-pr-repointed" and (($h.from // []) | index($current)) != null then $h.to else $current end)'
 }
 unit_body_blockers_raw() {

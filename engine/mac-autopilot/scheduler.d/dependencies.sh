@@ -37,7 +37,7 @@ park_blocked() { # unit dep [source: worker-report | review-report | issue-body 
   say "unit $1 blocked on predecessor #$2"
 }
 blocked_by_ids_from_body() { # stdin: issue body → references within its Blocked by section
-  awk 'tolower($0) ~ /^#+[[:space:]]*blocked[[:space:]]+by([[:space:]:]|$)/{s=1;next} s && /^#/{s=0} s' \
+  awk 'tolower($0) ~ /^#+[[:space:]]*blocked[[:space:]]+by([[:space:]:]|$)/{s=1;next} s && /^#+[[:space:]]/{s=0} s' \
     | grep -oE '#[0-9]+' | tr -d '#' | awk '!p[$0]++' || true
 }
 issue_body_blocked_by() { # stdin: saved task text → refs from its issue-body section

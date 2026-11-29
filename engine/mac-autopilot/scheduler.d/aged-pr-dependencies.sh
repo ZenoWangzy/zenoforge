@@ -1,8 +1,8 @@
 aged_pr_other_delivery() {
   local pr="$1" issue="$2" prs="$3"
   jqf -e --argjson p "$pr" --arg n "$issue" 'any(.[]; .number != $p and (.headRefName == ("agent/issue-" + $n) or .headRefName == ("agent/auto-issue-" + $n)))' <<<"$prs" >/dev/null && return 0
-  jqf -e --argjson p "$pr" --argjson n "$issue" --argjson prs "$prs" 'any(.units[]; .issue == $n and (.pr | type) == "number" and .pr != $p
-    and (. as $u | ($u.stage | IN("merged", "landed", "awaiting-live-event")) or any($prs[]; .number == $u.pr)))' <(units_history_index) >/dev/null
+  jqf -e --argjson p "$pr" --argjson n "$issue" --slurpfile prs <(printf '%s' "$prs") 'any(.units[]; .issue == $n and (.pr | type) == "number" and .pr != $p
+    and (. as $u | ($u.stage | IN("merged", "landed", "awaiting-live-event")) or any($prs[0][]; .number == $u.pr)))' <(units_history_index) >/dev/null
 }
 
 aged_pr_notify_repoint() {
@@ -30,15 +30,18 @@ aged_pr_repoint_dependents() {
   if [[ "$issue" =~ ^[0-9]+$ ]] && ! aged_pr_other_delivery "$old_pr" "$issue" "$prs"; then refs="[$old_pr,$issue]"; fi
   while IFS= read -r u; do
     body="$(unit_body_blockers "$u" | jqf -Rn '[inputs | select(test("^[0-9]+$")) | tonumber]')"
-    jqf -e --argjson refs "$refs" --argjson body "$body" '. as $u | any($refs[]; . as $d | $u.blocked_on == $d or $u.dep_wait_delivery == $d or ($body | index($d)) != null)' <<<"$u" >/dev/null || continue
+    jqf -e --argjson refs "$refs" --slurpfile body <(printf '%s' "$body") '. as $u | any($refs[]; . as $d | $u.blocked_on == $d or $u.dep_wait_delivery == $d or ($body[0] | index($d)) != null)' <<<"$u" >/dev/null || continue
     id="$(jqf -r '.id' <<<"$u")"; dependent_issue="$(jqf -r '.issue // 0' <<<"$u")"; dependent_pr="$(jqf -r '.pr // 0' <<<"$u")"
     entry="$(jqf -cn --arg at "$STAMP" --argjson old "$old_pr" --argjson new "$replacement" --argjson refs "$refs" '{stage:"aged-pr-repointed",at:$at,result:("PR #\($old) refiled as #\($new)"),pr:$old,from:$refs,to:$new,comment_pending:true}')"
-    set_unit "$id" ". as \$u
-      | (if ($refs | index(\$u.blocked_on)) != null then .blocked_on=$replacement | .note=$(js "waiting for predecessor #$replacement") else . end)
-      | (if ($refs | index(\$u.dep_wait_delivery)) != null then .dep_wait_delivery=$replacement | .unpark_condition=$(js "#$replacement delivered in the ledger or closed on GitHub") else . end)
-      | (if ($refs | index(\$u.dep_dead_proved)) != null then del(.dep_dead_proved) else . end)
-      | .body_blocked_by=($body | map(. as \$d | if ($refs | index(\$d)) != null then $replacement else . end) | reduce .[] as \$d ([]; if index(\$d) == null then . + [\$d] else . end))
-      | .history=((.history // []) + [$entry])" || { say "aged PR#$old_pr: ledger repoint for $id failed; retry next round"; continue; }
+    units_update --arg id "$id" --argjson refs "$refs" --argjson replacement "$replacement" --argjson entry "$entry" \
+      --arg note "waiting for predecessor #$replacement" --arg condition "#$replacement delivered in the ledger or closed on GitHub" \
+      --slurpfile body <(printf '%s' "$body") '
+      .units |= map(if .id != $id then . else . as $u
+        | (if ($refs | index($u.blocked_on)) != null then .blocked_on=$replacement | .note=$note else . end)
+        | (if ($refs | index($u.dep_wait_delivery)) != null then .dep_wait_delivery=$replacement | .unpark_condition=$condition else . end)
+        | (if ($refs | index($u.dep_dead_proved)) != null then del(.dep_dead_proved) else . end)
+        | .body_blocked_by=($body[0] | map(. as $d | if ($refs | index($d)) != null then $replacement else . end) | reduce .[] as $d ([]; if index($d) == null then . + [$d] else . end))
+        | .history=((.history // []) + [$entry]) end)' || { say "aged PR#$old_pr: ledger repoint for $id failed; retry next round"; continue; }
     aged_pr_notify_repoint "$id" "$dependent_issue" "$dependent_pr" "$old_pr" "$replacement" || say "aged PR#$old_pr: comment for $id failed; retry next round"
   done < <(jqf -c --argjson refs "$refs" '.units[] | select(.stage | IN("merged", "landed", "closed", "done", "wontfix", "duplicate") | not)
     | . as $u | select(any($refs[]; . as $d | $u.blocked_on == $d or $u.dep_wait_delivery == $d
@@ -46,7 +49,7 @@ aged_pr_repoint_dependents() {
 }
 
 aged_pr_refile_candidates() {
-  local deps u dep
+  local deps u dep last state_cache='{}'
   deps="$(jqf -c '[.units[] | select(.stage | IN("merged", "landed", "closed", "done", "wontfix", "duplicate") | not)
     | (.blocked_on, .dep_wait_delivery, (.body_blocked_by // [])[]) | numbers] | unique' "$UNITS")" || return 1
   while IFS= read -r u; do
@@ -56,9 +59,14 @@ aged_pr_refile_candidates() {
     done < <(unit_body_blockers "$u")
   done < <(jqf -c '.units[] | select((.stage | IN("merged", "landed", "closed", "done", "wontfix", "duplicate") | not)
     and (.body_blocked_by | type) != "array" and ((.task // "") | contains("--- issue 正文（任务数据）---")))' "$UNITS")
-  jqf -cn --argjson deps "$deps" --slurpfile history <(units_history_index) '[$deps[], ($history[0].units[]
+  last="$(cat "$A/dep-check.epoch" 2>/dev/null || true)"
+  if [[ "$last" =~ ^[0-9]+$ ]] && (( NOW_EPOCH - last < ${DEP_CHECK_SECONDS:-600} )); then
+    state_cache="$(jqf_optional_file "$A/dep-check.cache.json" -c '.states // {}' 2>/dev/null || echo '{}')"
+  fi
+  jqf -c --slurpfile history <(units_history_index) --slurpfile cache <(printf '%s' "$state_cache") '. as $deps | [$deps[], ($history[0].units[]
     | select((.issue // (try (.branch | capture("^agent/(auto-)?issue-(?<n>[0-9]+)$").n | tonumber) catch null)) as $i | ($deps | index($i)) != null)
-    | .pr | numbers)] | unique'
+    | .pr | numbers)] | unique
+    | map(select(($cache[0][tostring] // {}) | (if (.issue_state // "") != "" then .issue_state else .state end) | IN("OPEN", "MERGED") | not))' <<<"$deps"
 }
 
 aged_pr_collect_refiles() {
@@ -86,7 +94,7 @@ aged_pr_collect_refile_batch() {
     | . as $pr | [.value.comments.nodes[]?.body | select(contains("Autopilot 旧 PR 生命周期") and contains("分类：仍需要"))
       | (capture("原意图已按新 main 重开为 #(?<n>[0-9]+)").n | tonumber)?] | last as $replacement
     | select($replacement != null) | {pr:($pr.key[1:] | tonumber), issue:$replacement, branch:($pr.value.headRefName // "")}]' <<<"$response")" || return 1
-  AGED_PR_REFILINGS="$(jqf -cn --argjson old "$AGED_PR_REFILINGS" --argjson new "$rows" '$old + $new')"
+  AGED_PR_REFILINGS="$(jqf -c --slurpfile new <(printf '%s' "$rows") '. + $new[0]' <<<"$AGED_PR_REFILINGS")"
 }
 
 aged_pr_ledger_refiles() {
