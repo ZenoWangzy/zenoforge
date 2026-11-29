@@ -27,6 +27,7 @@ printf '{"required":[],"current_regression":"","legacy_regression":[]}' > "$REQU
 # ---- 真 git fixture：origin 裸库 + 工作克隆，分支按场景铺 ----------------------------------
 git() { # AGED_LOCK_PROBE=1 时只探分类用的只读子命令（$3：调用形如 git -C <root> <sub>）
   if [[ "${AGED_LOCK_PROBE:-0}" == 1 ]]; then aged_lock_probe "git: $3"; fi
+  if [[ "${RACE_PUSH_PROBE:-0}" == 1 && "${3:-}" == push ]]; then printf 'refill-pushed\n' >> "$ACTIONS"; fi
   command git -c user.name=t -c user.email=t@example.invalid "$@"
 }
 git init -q --bare -b main "$origin"
@@ -94,7 +95,7 @@ A="$MAC_AUTOPILOT_RUNTIME_DIR"
 # The stub must load after the scheduler: core.sh's own gh() wrapper (call counting
 # around `command gh`) would otherwise shadow it and every census would hit real gh.
 gh() {
-  local n c num t b url arg
+  local n c num t b url arg held_label
   if [[ "${SCHED_LOCK_HELD:-false}" == true ]]; then gh_under_lock_record "$@" || return $?; fi
   if [[ "${AGED_LOCK_PROBE:-0}" == 1 ]]; then aged_lock_probe "gh: $1 $2"; fi
   case "$1 $2" in
@@ -118,6 +119,8 @@ gh() {
       else
         printf 'unexpected-gh\t%s\n' "$*" >> "$ACTIONS"; return 1
       fi ;;
+    'api -X')
+      printf 'ci-update\t%s\n' "$4" >> "$ACTIONS" ;;
     'pr close')
       n="$3"; c=""
       [[ "$4" == --comment ]] && c="$5"
@@ -127,6 +130,8 @@ gh() {
         else
           printf 'refill-held\t%s\n' "$n" >> "$ACTIONS"
         fi
+        RACE_PUSH_PROBE=1 recover_local_ahead_head "pr-$n" "$root" "$head_901" agent/issue-905 || :
+        if ci_update_branch "$n" "$head_901"; then printf 'ci-started\t%s\n' "$n" >> "$ACTIONS"; else printf 'ci-held\t%s\n' "$n" >> "$ACTIONS"; fi
       fi
       printf 'pr-close\t%s\t%s\n' "$n" "${c//$'\n'/ }" >> "$ACTIONS"
       jq --argjson n "$n" 'map(if .number == $n then .state = "CLOSED" else . end)' "$DB/prs.json" > "$DB/prs.json.tmp"
@@ -153,11 +158,11 @@ gh() {
       cat "$DB/issues.json" ;;
     'issue create')
       num="$(( $(cat "$NEXT") + 1 ))"; echo "$num" > "$NEXT"
-      t=""; b=""; auto_label=""
+      t=""; b=""; auto_label=""; held_label=false
       [[ "$3" == --title ]] && t="$4"; [[ "$5" == --body ]] && b="$6"
-      for arg in "$@"; do [[ "$arg" != auto-filed ]] || auto_label=auto-filed; done
+      for arg in "$@"; do [[ "$arg" != auto-filed ]] || auto_label=auto-filed; [[ "$arg" != on-hold ]] || held_label=true; done
       printf 'issue-create\t%s\t%s\t%s\t%s\n' "$num" "$t" "${b//$'\n'/ }" "$auto_label" >> "$ACTIONS"
-      jq --argjson n "$num" --arg title "$t" --arg body "$b" --arg labels "$*" '. + [{number:$n,title:$title,body:$body,state:"OPEN",url:("https://github.com/example-maintainer/example-repo/issues/" + ($n|tostring)),labels:(if ($labels | contains("ready-for-agent")) then [{name:"ready-for-agent"}] else [] end)}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+      jq --argjson n "$num" --arg title "$t" --arg body "$b" --arg labels "$*" --argjson held "$held_label" '. + [{number:$n,title:$title,body:$body,state:"OPEN",url:("https://github.com/example-maintainer/example-repo/issues/" + ($n|tostring)),labels:((if ($labels | contains("ready-for-agent")) then [{name:"ready-for-agent"}] else [] end) + (if $held then [{name:"on-hold"}] else [] end))}]' "$DB/issues.json" > "$DB/issues.json.tmp"
       mv "$DB/issues.json.tmp" "$DB/issues.json"
       if [[ -e "$DB/lose-issue-create-response" ]]; then
         command unlink "$DB/lose-issue-create-response"
@@ -166,7 +171,7 @@ gh() {
       printf 'https://github.com/example-maintainer/example-repo/issues/%s\n' "$num" ;;
     'issue edit')
       n="$3"
-      jq --argjson n "$n" 'map(if .number == $n then .labels = ((.labels // []) + [{name:"ready-for-agent"}] | unique_by(.name)) else . end)' "$DB/issues.json" > "$DB/issues.json.tmp"
+      jq --argjson n "$n" 'map(if .number == $n then .labels = ((.labels // [] | map(select(.name != "on-hold"))) + [{name:"ready-for-agent"}] | unique_by(.name)) else . end)' "$DB/issues.json" > "$DB/issues.json.tmp"
       mv "$DB/issues.json.tmp" "$DB/issues.json"
       printf 'issue-ready\t%s\n' "$n" >> "$ACTIONS" ;;
     'issue close')
@@ -311,6 +316,9 @@ grep -q $'^pr-close\t110\t.*分类：仍需要' "$ACTIONS" || fail "PR 110 (body
 grep -q 'aged PR#111: pr view failed; retry next round' "$LOG" || fail "body-unreadable PR should log the retry message"
 
 dispatch_start() { printf 'started\n' >> "$fixture/dispatch-started"; }
+git -C "$root" checkout -q -b agent/issue-905 "$head_901"
+git -C "$root" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m ahead
+git -C "$root" checkout -q main
 jq --argjson add "[$(mk_pr 112 agent/issue-905 "$head_901" 10 main "reserved close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
 mv "$DB/prs.json.tmp" "$DB/prs.json"
 jq '.units += [{id:"pr-112",stage:"review-pending",pr:112,issue:905,branch:"agent/issue-905"}]' "$UNITS" > "$UNITS.tmp"
@@ -319,6 +327,9 @@ tick_prs_changed
 command unlink "$A/aged-pr-check.epoch"
 RACE_PR=112 run_aged
 grep -Fqx $'refill-held\t112' "$ACTIONS" || fail 'refill started a PR while its close was in flight'
+grep -Fqx $'ci-held\t112' "$ACTIONS" || fail 'CI updated a PR while its close was in flight'
+! grep -q '^refill-pushed' "$ACTIONS" || fail 'refill pushed to a PR while its close was in flight'
+! grep -q '^ci-update' "$ACTIONS" || fail 'CI sent an update for a reserved PR'
 [[ ! -e "$fixture/dispatch-started" ]] || fail 'reserved PR reached worker launch'
 
 jq --argjson add "[$(mk_pr 113 agent/issue-913 "$head_903" 10 main "recover creation" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
@@ -331,9 +342,9 @@ command unlink "$A/aged-pr-check.epoch"
 run_aged
 replacement="$(jq -r '[.[] | select(.title | contains("旧 PR #113"))][0].number // empty' "$DB/issues.json")"
 [[ "$replacement" =~ ^[0-9]+$ ]] || fail 'the simulated interrupted create did not create an issue'
-jq -e --argjson n "$replacement" 'any(.[]; .number == $n and all(.labels[]?; .name != "ready-for-agent"))' "$DB/issues.json" >/dev/null || fail 'replacement became runnable before the old issue was retired'
+jq -e --argjson n "$replacement" 'any(.[]; .number == $n and any(.labels[]?; .name == "on-hold") and all(.labels[]?; .name != "ready-for-agent"))' "$DB/issues.json" >/dev/null || fail 'replacement did not stay on hold before the old issue was retired'
 run_aged
-jq -e --argjson n "$replacement" 'any(.[]; .number == 913 and .state == "CLOSED") and any(.[]; .number == $n and .state == "OPEN" and any(.labels[]?; .name == "ready-for-agent")) and ([.[] | select(.title | contains("旧 PR #113"))] | length == 1)' "$DB/issues.json" >/dev/null || fail 'the next tick did not recover the interrupted issue creation without duplicating runnable work'
+jq -e --argjson n "$replacement" 'any(.[]; .number == 913 and .state == "CLOSED") and any(.[]; .number == $n and .state == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold")) and ([.[] | select(.title | contains("旧 PR #113"))] | length == 1)' "$DB/issues.json" >/dev/null || fail 'the next tick did not recover the interrupted issue creation without duplicating runnable work'
 grep -q $'^pr-close\t113\t' "$ACTIONS" || fail 'the recovered replacement left the old PR open'
 
 jq --argjson add "[$(mk_pr 114 agent/issue-905 "$head_901" 10 main "recover close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
@@ -346,5 +357,32 @@ command unlink "$A/aged-pr-check.epoch"
 run_aged
 run_aged
 jq -e 'any(.units[]; .id == "pr-114" and .stage == "closed")' "$UNITS" >/dev/null || fail 'the next tick did not recover an interrupted PR close'
+
+jq --argjson add "[$(mk_pr 115 agent/issue-905 "$head_901" 10 main "retry admission" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+mv "$DB/prs.json.tmp" "$DB/prs.json"
+tick_prs_changed
+command unlink "$A/aged-pr-check.epoch"
+exec {admission_busy_fd}>"$A/.aged-pr-admission.lock"
+flock -s "$admission_busy_fd"
+run_aged
+[[ ! -e "$A/aged-pr-check.epoch" ]] || fail 'busy admission deferred the next attempt for the whole scan interval'
+exec {admission_busy_fd}>&-
+run_aged
+grep -q $'^pr-close\t115\t' "$ACTIONS" || fail 'the next tick did not retry admission contention'
+
+mkdir -p "$root/engine/night" "$MAIN_RED_DIR"
+cat > "$root/engine/night/main-ci-recovery.sh" <<'SH'
+printf x > "$ADMISSION_PROBE_STARTED"
+while [[ ! -e "$ADMISSION_PROBE_RELEASE" ]]; do read -r -t 0.05 <> <(:) || :; done
+printf 'fallback=fixture\n'
+SH
+export ADMISSION_PROBE_STARTED="$fixture/attribution-started" ADMISSION_PROBE_RELEASE="$fixture/attribution-release"
+ZF_ENGINE_DIR="$root/engine" aged_pr_admission_run main_red_launch "$head_901" 123 1
+for _ in {1..100}; do [[ ! -e "$ADMISSION_PROBE_STARTED" ]] || break; read -r -t 0.05 <> <(:) || :; done
+[[ -e "$ADMISSION_PROBE_STARTED" ]] || fail 'attribution did not start'
+exec {admission_probe_fd}>"$A/.aged-pr-admission.lock"
+flock -x -n "$admission_probe_fd" || fail 'detached attribution kept the admission lock'
+exec {admission_probe_fd}>&-
+: > "$ADMISSION_PROBE_RELEASE"
 
 echo "aged-pr-lifecycle.test.sh: all assertions passed"

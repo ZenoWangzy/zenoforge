@@ -13,6 +13,7 @@ aged_pr_reserved() {
 
 aged_pr_admission_run() {
   local fd rc=0
+  if [[ "${AGED_PR_ADMISSION_FD:-}" =~ ^[0-9]+$ ]]; then "$@"; return $?; fi
   [[ -n "${A:-}" && -d "$A" ]] || { "$@"; return $?; }
   exec {fd}>"$A/.aged-pr-admission.lock" || return 1
   flock -s -n "$fd" || { exec {fd}>&-; return 1; }
@@ -20,6 +21,34 @@ aged_pr_admission_run() {
   "$@" || rc=$?
   exec {fd}>&-
   return "$rc"
+}
+
+aged_pr_any_reservation() {
+  local file
+  for file in "${A:-}/.aged-pr-reservations"/pr-*.json; do [[ ! -f "$file" ]] || return 0; done
+  return 1
+}
+
+aged_pr_list_reserved() {
+  local file pr
+  for file in "${A:-}/.aged-pr-reservations"/pr-*.json; do
+    [[ -f "$file" ]] || continue
+    pr="${file##*/pr-}"; pr="${pr%.json}"
+    jqf -e --argjson pr "$pr" 'index($pr) != null' <<<"$1" >/dev/null && return 0
+  done
+  return 1
+}
+
+aged_pr_ci_update() {
+  aged_pr_reserved "$1" "" && return 1
+  local AGED_PR_CI_GUARDED=true
+  ci_update_branch "$@"
+}
+
+aged_pr_conflict_resolve() {
+  aged_pr_reserved "$2" "" && return 1
+  local AGED_PR_CONFLICT_GUARDED=true
+  conflict_auto_resolve "$@"
 }
 
 aged_pr_admission_child_close() {

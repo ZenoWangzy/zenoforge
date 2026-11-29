@@ -300,7 +300,7 @@ aged_pr_classify_candidate() {
 aged_pr_lifecycle() {
   local last pr_json rows prn branch head created created_epoch age behind n intent_title intent_body
   local action close_class close_reason
-  local live_prs done_n=0 left=0 max="${AGED_PR_MAX:-6}" main_ref="refs/remotes/origin/main"
+  local live_prs done_n=0 left=0 reserve_status retry_reservation=false max="${AGED_PR_MAX:-6}" main_ref="refs/remotes/origin/main"
   [[ "${HANDOFF_CENSUS_PARTIAL:-0}" != 1 ]] || { say "aged PR lifecycle deferred: handoff PR census unavailable"; return 0; }
   aged_pr_recover
   last="$(cat "$A/aged-pr-check.epoch" 2>/dev/null || true)"
@@ -333,12 +333,14 @@ aged_pr_lifecycle() {
     jq -e --argjson p "$prn" 'index($p) != null' <<<"$live_prs" >/dev/null && continue
     handoff_pr_waiting "$prn" "${n:-0}" && continue
     [[ "$action" == close || "$action" == reopen ]] || continue
-    aged_pr_reserve || continue
+    reserve_status=0; aged_pr_reserve || reserve_status=$?
+    if (( reserve_status != 0 )); then [[ "$reserve_status" != 75 ]] || retry_reservation=true; continue; fi
     aged_pr_resume "$A/.aged-pr-reservations/pr-$prn.json" || continue
     done_n=$((done_n + 1))
   done <<<"$rows"
   scheduler_lock_yield_between_units || return 1
   (( done_n > 0 || left > 0 )) && say "aged PR lifecycle: classified=$done_n deferred=$left"
   echo "classified=$done_n deferred=$left" > "$A/aged-prs.count"
+  [[ "$retry_reservation" != true ]] || command unlink "$A/aged-pr-check.epoch" 2>/dev/null || :
   return 0
 }

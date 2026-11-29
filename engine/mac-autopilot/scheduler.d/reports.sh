@@ -444,6 +444,7 @@ ready_changes_requested_sweep() {
   [[ -n "${TICK_PRS:-}" ]] || return 0
   while IFS=$'\t' read -r id pr since; do
     [[ "$pr" =~ ^[0-9]+$ ]] || continue
+    if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr" ""; then continue; fi
     requested="$(tick_pr_has_changes_requested "$pr")" || { say "ready unit=$id pr=$pr: human feedback unreadable, retry next tick"; continue; }
     [[ "$requested" == true ]] || continue
     items="$(human_feedback_items "$pr" "$since")" || { say "ready unit=$id pr=$pr: human feedback unreadable, retry next tick"; continue; }

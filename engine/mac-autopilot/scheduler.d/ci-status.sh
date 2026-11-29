@@ -75,7 +75,7 @@ park_ci_red_for_main_red() { # id PR head check-rows-json -> parked when every f
 }
 
 # 所有 update-branch 都走这一个封装：expected_head_sha 钉住观察到的 head，GitHub 在 head 已变时返回 422，不会更新陌生提交。
-ci_update_branch() { # pr head
+ci_update_branch() { if [[ "${AGED_PR_CI_GUARDED:-false}" != true ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run aged_pr_ci_update "$@"; return $?; fi
   if jqf -e --argjson pr "$1" 'any(.units[]; .pr == $pr and .supervisor_owned == true)' "$UNITS" >/dev/null 2>&1; then
     say "update-branch refused PR#$1: supervisor-owned hotfix lane; the hotfix supervisor maintains the branch"
     return 1
@@ -405,7 +405,7 @@ gated_ready() { # id branch approved_head：批准的 head 占到名额（或属
     read -r draft ghead <<<"$census_row"
     [[ "$ghead" =~ $SHA_RE ]] || return 0
   fi
-  GATED_SLOT["$2"]=1
+  if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr" ""; then return 0; fi; GATED_SLOT["$2"]=1
   if [[ "$draft" == false ]] && jqf -e --arg branch "$2" 'index($branch) != null' <<<"${CI_HOTFIX_BRANCHES:-[]}" >/dev/null 2>&1; then
     return 0
   fi
@@ -480,7 +480,7 @@ gated_demote_unapproved() { # 门控 PR 已 ready 但单元不在 ready-to-merge
   local id br stage pr draft ghead
   while IFS=$'\t' read -r id br stage; do
     [[ -n "$id" && -n "${GATED_OF[$br]:-}" && -z "${GATED_SLOT[$br]:-}" ]] || continue
-    read -r pr draft ghead <<<"${GATED_OF[$br]}"
+    read -r pr draft ghead <<<"${GATED_OF[$br]}"; if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr" ""; then continue; fi
     [[ "$draft" == false ]] || continue
     if gated_demote_pr "$pr" "$br" "ci deferred; head is in $stage without an approval"; then
       say "gated unit=$id PR#$pr demoted: approval gone ($stage)"
@@ -690,7 +690,7 @@ ci_defer_unapproved() {
   local id br sha r st jobs n=0
   local -a jobs_to_load=()
   local -A unit_of=()
-  while IFS=$'\t' read -r id br; do [[ -n "$br" ]] && unit_of["$br"]="$id"; done \
+  while IFS=$'\t' read -r id br; do if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(unit_field "$id" '.pr // empty')" "$(unit_field "$id" '.issue // empty')"; then continue; fi; [[ -n "$br" ]] && unit_of["$br"]="$id"; done \
     < <(jqf -r --slurpfile hot <(printf '%s' "${CI_HOTFIX_BRANCHES:-[]}") '.units[] | select((.hold_handoff_waiting // false) == false and (.hotpatch // false) != true
       and ((.branch // "") as $br | $hot[0] | index($br) == null)
       and (.stage | IN("review","review-pending","rereview","rereview-pending")) and (.branch // "") != "") | [.id, .branch] | @tsv' "$UNITS")
@@ -718,7 +718,7 @@ unfinished_runs() { # → 状态为 queued/in_progress/pending/waiting 的 run�
   tmpdir="$(mktemp -d)" || return 1
   # 四个状态列表有界并行取（GH_PARALLEL），条件请求命中 304 时免主限流配额。
   for st in queued in_progress pending waiting; do
-    { if gh_tick_cache_get "actions-runs-$st.json" gh_api_cached -p "runs-$st" "repos/{owner}/{repo}/actions/runs?status=$st&per_page=100" \
+    { { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }; if gh_tick_cache_get "actions-runs-$st.json" gh_api_cached -p "runs-$st" "repos/{owner}/{repo}/actions/runs?status=$st&per_page=100" \
         --jq '.workflow_runs[] | {databaseId: .id, status: .status, event: .event, headBranch: .head_branch, headSha: .head_sha, workflowName: .name, createdAt: .created_at}' \
         >"$tmpdir/$st"; then
       touch "$tmpdir/$st.ok"

@@ -95,7 +95,8 @@ conflict_resolve_files() { # dir paths(newline list) → 0 = every unmerged path
   rm -f -- "$b" "$o" "$t"
 }
 
-conflict_auto_resolve() { # id pr head paths(newline list of every conflicting path) → 0 = resolved and pushed, 1 = fall through to repair
+conflict_auto_resolve() {
+  if [[ "${AGED_PR_CONFLICT_GUARDED:-false}" != true ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run aged_pr_conflict_resolve "$@"; return $?; fi
   local id="$1" pr="$2" head="$3" paths="$4" p class classes="" branch dir new_head unmerged health_only=true
   [[ "$head" =~ $SHA_RE && -n "$paths" ]] || return 1
   (( $(unit_retries "$id" conflict-auto-resolved) < CONFLICT_AUTO_MAX )) || return 1

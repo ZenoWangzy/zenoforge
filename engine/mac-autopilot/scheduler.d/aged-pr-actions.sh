@@ -16,7 +16,8 @@ aged_pr_reserve() {
   local fd file="$A/.aged-pr-reservations/pr-$prn.json" issue="${n:-0}" tmp worker_status=0
   mkdir -p -- "${file%/*}" || return 1
   exec {fd}>"$A/.aged-pr-admission.lock" || return 1
-  if ! flock -x -n "$fd" || aged_pr_reserved "$prn" "$issue"; then
+  if ! flock -x -n "$fd"; then exec {fd}>&-; return 75; fi
+  if aged_pr_reserved "$prn" "$issue"; then
     exec {fd}>&-
     return 1
   fi
@@ -42,7 +43,7 @@ aged_pr_find_or_create() {
   number="$(jqf -sr --arg prefix "$prefix" '[.[][] | select(.pull_request == null and (.state | ascii_upcase) == "OPEN" and (.title | startswith($prefix)))] | sort_by(.number) | .[0].number // empty' <<<"$rows")" || return 1
   if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then AGED_PR_REPLACEMENT="$number"; return 0; fi
   url="$(scheduler_auto_filed_issue_create --title "${prefix}${intent_title}" \
-    --body "$(aged_pr_ticket_body "$prn" "$branch" "$age" "$behind" "$n" "$intent_title" "$intent_body")" 2>/dev/null)" || return 1
+    --body "$(aged_pr_ticket_body "$prn" "$branch" "$age" "$behind" "$n" "$intent_title" "$intent_body")" --label on-hold 2>/dev/null)" || return 1
   number="${url##*/}"
   [[ "$number" =~ ^[1-9][0-9]*$ ]] || return 1
   AGED_PR_REPLACEMENT="$number"
@@ -62,7 +63,7 @@ aged_pr_close_remote_issue() {
 }
 
 aged_pr_make_ready() {
-  gh issue edit "$1" --add-label ready-for-agent >/dev/null 2>&1
+  gh issue edit "$1" --remove-label on-hold --add-label ready-for-agent >/dev/null 2>&1
 }
 
 aged_pr_discard_replacement() {

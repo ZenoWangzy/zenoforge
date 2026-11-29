@@ -101,4 +101,12 @@ jq -S . "$UNITS" > "$fixture/full.json"
 for f in skip full; do jq -S '.units |= map(select(.issue <= 12))' "$fixture/$f.json" > "$fixture/$f.existing.json"; done
 cmp -s "$fixture/skip.existing.json" "$fixture/full.existing.json" || { diff "$fixture/skip.existing.json" "$fixture/full.existing.json" | head >&2; fail "the skip changed the ledger of the existing units"; }
 [[ "$skip_line" == "$full_line" ]] || fail "skip counts differ: '$skip_line' vs '$full_line'"
+setup 1 0
+mkdir -p "$A/.aged-pr-reservations"
+printf '%s\n' '{"pr":1001,"issue":0,"replacement":null}' > "$A/.aged-pr-reservations/pr-1001.json"
+cp "$UNITS" "$fixture/reserved-before.json"
+register_new_issues 1 || true
+cmp -s "$UNITS" "$fixture/reserved-before.json" || fail 'intake changed a unit with a reserved handoff PR'
+[[ "$(pr_views 1001 1001)" == 0 ]] || fail 'intake attempted to adopt a reserved handoff PR'
+command unlink "$A/.aged-pr-reservations/pr-1001.json"
 echo 'intake-handoff-skip.test.sh: pass'
