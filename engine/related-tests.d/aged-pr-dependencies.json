@@ -1,0 +1,15 @@
+{
+  "engine/mac-autopilot/scheduler.d/aged-pr-dependencies.sh": [
+    "engine/mac-autopilot/aged-pr-lifecycle.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/orphan-prs.sh": [
+    "engine/mac-autopilot/aged-pr-lifecycle.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/dependencies-history.sh": [
+    "engine/mac-autopilot/aged-pr-lifecycle.test.sh",
+    "engine/mac-autopilot/dependencies-onepass.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/dependencies.sh": [
+    "engine/mac-autopilot/aged-pr-lifecycle.test.sh"
+  ]
+}

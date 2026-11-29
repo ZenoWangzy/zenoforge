@@ -1,6 +1,7 @@
 declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/aged-pr-reservations.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/aged-pr-actions.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/aged-pr-dependencies.sh"
 
 # ---------- 4b. 环节 SLO 护栏：每个等待环节有预算，超了写 alerts/slo.md（每单元每次停留只报一次） ----------
 handoff_pr_waiting() { # PR issue: unresolved handoffs retain every associated PR
@@ -307,6 +308,7 @@ aged_pr_lifecycle() {
   [[ "$last" =~ ^[0-9]+$ ]] && (( NOW_EPOCH - last < ${AGED_PR_CHECK_SECONDS:-3600} )) && return 0
   echo "$NOW_EPOCH" > "$A/aged-pr-check.epoch"
   slow_call_yield aged_pr_lifecycle aged_pr_collect || return 0
+  aged_pr_reconcile_refiles || return 1
   rows="$(jqf -r 'map(select(.baseRefName == "main" and (.headRefName | test("^(agent|hand)/"))))
       | sort_by(.createdAt) | .[]
       | [.number, .headRefName, .headRefOid, .createdAt] | @tsv' <<<"$pr_json")"
