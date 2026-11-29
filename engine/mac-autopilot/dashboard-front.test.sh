@@ -152,7 +152,7 @@ elif [[ "$1 $2" == "api repos/"* ]]; then
   esac
 elif [[ "$1 $2" == "api --paginate" && " $* " == *"/actions/runners?per_page=100 "* ]]; then
   echo runner >> "$FAKE_GH_LOG"
-  echo '{"runners":[{"name":"fixture","status":"online","busy":false,"labels":[{"name":"cihost-ci"}]}]}'
+  echo '{"runners":[{"name":"fixture","status":"online","busy":false,"labels":[{"name":"cihost-ci"}]},{"name":"fixture-suites","status":"online","busy":false,"labels":[{"name":"lane-x"}]}]}'
 elif [[ "$1 $2" == "api search/issues" ]]; then
   printf '%s\n' "$*" >> "$FAKE_PR_LOG"
   [[ " $* " != *" --slurp "* || " $* " != *" --jq "* ]] || { echo 'the --slurp option is not supported with --jq' >&2; exit 1; }
@@ -181,7 +181,7 @@ export FAKE_GH_LOG="$f/gh.log" FAKE_GRAPHQL="$f/graphql.json" FAKE_GRAPHQL_PAGE2
 export FAKE_OBSERVED_SHA="$deployed" FAKE_OBSERVED_IMAGE=sha256:observed
 export PATH="$f/bin:$PATH"
 front() { sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -c '.front'; }
-run() { python3 "$script_dir/gen_dashboard.py"; }
+run() { ZF_ENGINE_DIR="$(cd -- "$script_dir/.." && pwd -P)" ZF_CI_SUITES_LANE=lane-x python3 "$script_dir/gen_dashboard.py"; }
 
 scorecard_sampled_at="$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
 pause_since="$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)"
@@ -198,6 +198,9 @@ run
 run
 [[ $(grep -c '^runner$' "$FAKE_GH_LOG") == 1 ]] || fail 'dashboard refetched runners before the shared five-minute TTL'
 out="$(front)"
+sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
+  jq -e '.ci_live.pools.PR.total == 2 and .ci_live.pools.PR.online == 2' >/dev/null \
+  || fail 'dashboard did not count the configured suites runner in the PR pool'
 sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
   '.front.github.fetched_at as $front_fetched_at
    | .front.fetched_at == $front_fetched_at
