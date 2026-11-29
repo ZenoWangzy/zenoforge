@@ -6,7 +6,7 @@ Turn unstarted work in open roadmap epics into a small number of clear, agent-re
 
 - This job is scoped to the current Zenoforge checkout. Resolve its repository once with `gh repo view --json nameWithOwner --jq .nameWithOwner`, save that value as `repo`, and use only it for every read and write. Stop without writing if the current checkout does not resolve to a GitHub repository.
 - List open `roadmap-epic` issues with `gh issue list --state open --label roadmap-epic --limit 25`. Select at most 6 epics that match evidence from the last 24 hours, then read their open native sub-issues with `gh api "repos/$repo/issues/<epic-number>/sub_issues?per_page=100"`.
-- Review up to 100 merged pull requests from the last 24 hours with `gh pr list --state merged --search "merged:>=<UTC-date>" --limit 100`, and up to 100 failed workflow runs with `gh run list --status failure --limit 100`, filtering both to the same 24-hour window. Read only entries from that window in the configured head-watch alert file and scheduler or dispatcher journal; do not scan their full history.
+- Review up to 100 merged pull requests from the last 24 hours with `gh pr list --state merged --search "merged:>=<UTC-date-24-hours-ago>" --limit 100`, and up to 100 failed workflow runs with `gh run list --status failure --limit 100`, filtering both to the exact rolling 24-hour window. Read only entries from that window in the configured head-watch alert file and scheduler or dispatcher journal; do not scan their full history.
 - Use the current repository and scheduler runtime for evidence. Do not put host paths, customer names, or private details into issue text.
 
 ## Ticket rules

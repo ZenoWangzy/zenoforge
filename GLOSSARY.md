@@ -13,6 +13,7 @@ Factory terms, definitions only. Why a term works the way it does lives in the A
 - **Receipt**: a green test record for one exact PR head SHA, written by `tools/test-receipt.sh`; a merge needs one. Used in: `AGENTS.md`.
 - **Release train**: the scheduled step that builds and ships what has merged since the last release. Used in: `docs/design/DISTRIBUTED.md`.
 - **Station (工位)**: a scheduler pass with its own lock and its own timer, such as CI admission, merge or harvest. Used in: `docs/architecture.md`.
+- **Supply cut**: an intake-launched worker that turns recent evidence and unfinished roadmap-epic work into `ready-for-agent` sub-issues. Used in: `engine/mac-autopilot/scheduler.d/supply-cut.sh`, `engine/mac-autopilot/supply-cut.prompt.md`.
 - **Tick**: one run of a loop: it decides what happens next, starts detached workers and exits. Used in: `docs/adr/0001-orchestrator-is-deterministic-code.md`.
 - **Unit**: one work item the unit loop runs (implement, review, self-fix, land), recorded in the unit ledger. Used in: `docs/architecture.md`.
 - **Unit loop**: the loop that runs workers and owns the serial merge queue. Used in: `docs/architecture.md`.

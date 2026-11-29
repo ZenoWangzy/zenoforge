@@ -11,16 +11,24 @@ runtime="$fixture/runtime"
 repo="$fixture/repo"
 engine_root="$fixture/engine"
 worker_args="$fixture/worker-args"
+jqf_calls="$fixture/jqf-calls"
+optional_reads="$fixture/optional-reads"
 mkdir -p "$runtime" "$repo" "$engine_root/engine/bin" "$engine_root/engine/mac-autopilot" "$fixture/scratch"
 printf 'ticket cutter prompt\n' > "$engine_root/engine/mac-autopilot/supply-cut.prompt.md"
 cat > "$engine_root/engine/bin/worker" <<'WORKER'
 #!/usr/bin/env bash
-printf '%s\n' "$@" > "$WORKER_ARGS_FILE"
+printf '%s\n' "$@" >> "$WORKER_ARGS_FILE"
 head -c 6291456 /dev/zero
 WORKER
 chmod +x "$engine_root/engine/bin/worker"
 
-jqf() { jq "$@"; }
+jqf() { printf 'jq\n' >> "$jqf_calls"; jq "$@"; }
+jqf_optional_file() {
+  local file="$1"; shift
+  printf 'optional\n' >> "$optional_reads"
+  [[ -e "$file" ]] || return 64
+  jqf "$@" "$file"
+}
 say() { printf '%s\n' "$*"; }
 ROOT="$repo"
 A="$runtime"
@@ -45,6 +53,7 @@ for _ in {1..100}; do [[ "$(wc -c < "$A/supply-cut.log")" -eq 5242880 ]] && brea
 
 interval="$(supply_cut_schedule 0 1)"
 [[ "$interval" == *'supply-cut: skipped (interval)'* ]] || fail "second call did not respect interval: $interval"
+worker_calls_before_ready="$(wc -l < "$worker_args")"
 
 NOW_EPOCH=$((NOW_EPOCH + 3600))
 jq -cn --arg rows $'123\tdirect-main\tReady issue\t["ready-for-agent"]\t\t' \
@@ -53,8 +62,18 @@ jq -cn --arg rows $'123\tdirect-main\tReady issue\t["ready-for-agent"]\t\t' \
 ready="$(supply_cut_schedule 0 1)"
 [[ "$ready" == *'supply-cut: skipped (eligible ready issue present)'* ]] \
   || fail "eligible ready issue did not suppress supply cut: $ready"
+[[ "$(wc -l < "$worker_args")" -eq "$worker_calls_before_ready" ]] || fail 'ready issue started another worker'
 
 jq -cn --argjson created_at "$NOW_EPOCH" '{schema:5,created_at:$created_at,rows:""}' \
   > "$A/intake-candidates.json"
 full="$(supply_cut_schedule 1 1)"
 [[ "$full" == *'supply-cut: skipped (no free slot)'* ]] || fail "full capacity started a worker: $full"
+jqf_calls_before_missing="$(wc -l < "$jqf_calls")"
+optional_reads_before_missing="$(wc -l < "$optional_reads")"
+mv "$A/intake-candidates.json" "$A/intake-candidates.saved"
+missing="$(supply_cut_schedule 0 1)"
+[[ "$missing" == *'supply-cut: skipped (candidate list unavailable or stale)'* ]] \
+  || fail "missing candidate list did not skip: $missing"
+[[ "$(wc -l < "$optional_reads")" -eq $((optional_reads_before_missing + 1)) ]] \
+  || fail 'missing candidate list bypassed the optional file reader'
+[[ "$(wc -l < "$jqf_calls")" -eq "$jqf_calls_before_missing" ]] || fail 'missing candidate list reached jqf'

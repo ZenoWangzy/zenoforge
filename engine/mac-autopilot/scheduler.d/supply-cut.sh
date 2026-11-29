@@ -5,18 +5,9 @@ supply_cut_worker_active() {
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null
 }
 
-supply_cut_ready_issue_present() {
-  jqf -e '
-    [(.rows // "") | split("\n")[] | select(length > 0) | split("\t")
-      | select(length >= 4)
-      | select(try (.[3] | fromjson | index("ready-for-agent") != null) catch false)
-    ] | length > 0
-  ' "$1" >/dev/null 2>&1
-}
-
 supply_cut_schedule() {
   local live="${1:-}" max="${2:-}" root="${ROOT:-}" runtime="${A:-}" engine_root="${ENGINE_ROOT:-}"
-  local interval="${ZF_SUPPLY_CUT_INTERVAL:-1800}" now last cache prompt worker lock_fd reason="" started_pid=""
+  local interval="${ZF_SUPPLY_CUT_INTERVAL:-1800}" now last cache prompt worker lock_fd reason="" started_pid="" candidate_state
   [[ "$live" =~ ^[0-9]+$ && "$max" =~ ^[0-9]+$ ]] || return 0
   (( 10#$live < 10#$max )) || { say 'supply-cut: skipped (no free slot)'; return 0; }
   [[ "${ZF_SUPPLY_CUT:-1}" != 0 ]] || { say 'supply-cut: skipped (disabled)'; return 0; }
@@ -28,20 +19,27 @@ supply_cut_schedule() {
   [[ "$now" =~ ^[0-9]+$ ]] || now="$(date +%s)"
   now=$((10#$now))
   cache="$runtime/intake-candidates.json"
-  if ! jqf -e --argjson now "$now" '
-    (.schema == 4 or .schema == 5)
-    and (.rows | type == "string")
-    and (.created_at | type == "number")
-    and .created_at <= $now
-    and ($now - .created_at) <= 600
-  ' "$cache" >/dev/null 2>&1; then
+  if ! candidate_state="$(jqf_optional_file "$cache" -r --argjson now "$now" '
+    if (.schema == 4 or .schema == 5)
+      and (.rows | type == "string")
+      and (.created_at | type == "number")
+      and .created_at <= $now
+      and ($now - .created_at) <= 600
+    then
+      [(.rows | split("\n")[] | select(length > 0) | split("\t")
+        | select(length >= 4)
+        | select(try (.[3] | fromjson | index("ready-for-agent") != null) catch false))]
+      | if length > 0 then "ready" else "empty" end
+    else "unavailable" end
+  ' 2>/dev/null)"; then
     say 'supply-cut: skipped (candidate list unavailable or stale)'
     return 0
   fi
-  if supply_cut_ready_issue_present "$cache"; then
-    say 'supply-cut: skipped (eligible ready issue present)'
-    return 0
-  fi
+  case "$candidate_state" in
+    ready) say 'supply-cut: skipped (eligible ready issue present)'; return 0 ;;
+    empty) ;;
+    *) say 'supply-cut: skipped (candidate list unavailable or stale)'; return 0 ;;
+  esac
   if [[ -z "$engine_root" ]]; then
     engine_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
   fi
