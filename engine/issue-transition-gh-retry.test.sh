@@ -202,7 +202,7 @@ echo 'ok - successful primary edit does not use REST fallback'
 (
   export GH_MODE=primary
   : > "$GH_CALL_LOG"
-  state_merge 5314 '{"state":"awaiting-release","deploy_state":"pending","run":{"outcome":"merged"},"hold":{"kind":"external"}}'
+  state_merge 5314 '{"state":"awaiting-release","deploy_state":"pending","run":{"outcome":"merged","evidence":{"pr_number":"5315"}},"hold":{"kind":"external"}}'
   before="$(state_read 5314)"
   ISSUE_LABEL_VIEW_STATE[5314]=loaded
   ISSUE_LABEL_VIEW_LABELS[5314]=$'awaiting-release\nready-for-human\non-hold'
