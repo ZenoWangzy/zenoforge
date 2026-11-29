@@ -192,11 +192,14 @@ scheduler_issue_transition() {
   gh issue edit "$1" --remove-label on-hold --add-label ready-for-agent || return 1
   if [[ -e "$DB/lose-ready-response" ]]; then command unlink "$DB/lose-ready-response"; return 1; fi
 }
-scheduler_issue_reconcile_live() {
-  local stage
-  stage="$(jq -r '.labels[0].name' <<<"$2")"
-  mkdir -p "$AGENT_HOME/state"
-  jq -cn --arg stage "$stage" '{state:$stage}' > "$AGENT_HOME/state/$1.json"
+scheduler_issue_complete_aged_release() {
+  local issue_json
+  issue_json="$(gh issue view "$1" --json number,state,labels)" || return 1
+  [[ "$(jq -r .state <<<"$issue_json")" != CLOSED ]] || return 0
+  if jq -e 'any(.labels[]?; .name == "on-hold")' <<<"$issue_json" >/dev/null; then
+    scheduler_issue_transition "$1" ready-for-agent "bare-hold-release:aged-pr-$2" || return 1
+  fi
+  return 0
 }
 
 fail() { echo "aged-pr-lifecycle.test.sh: $*" >&2; exit 1; }
@@ -445,7 +448,7 @@ jq --argjson n "$released" 'map(if .number == $n then .labels = [{name:"needs-ad
 mv "$DB/issues.json.tmp" "$DB/issues.json"
 run_aged
 jq -e --argjson n "$released" 'any(.[]; .number == $n and any(.labels[]?; .name == "needs-advisor") and all(.labels[]?; .name != "ready-for-agent"))' "$DB/issues.json" >/dev/null || fail 'recovery overwrote a later issue stage'
-jq -e '.state == "needs-advisor"' "$AGENT_HOME/state/$released.json" >/dev/null || fail 'recovery did not reconcile the later stage'
+[[ ! -e "$A/.aged-pr-reservations/pr-118.json" ]] || fail 'recovery retained a reservation after the replacement advanced'
 
 jq --argjson add "[$(mk_pr 120 agent/issue-920 "$head_903" 10 main "recover closed release" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
 mv "$DB/prs.json.tmp" "$DB/prs.json"
@@ -470,7 +473,7 @@ run_aged
   coord_release() { :; }
   coord_assert_owned() { [[ "$1" == ticket:issue-4242 && "${ZF_COORD_OWNER:-}" == fixture-owner ]]; }
   gh() { printf '%s\n' '{"number":4242,"state":"OPEN","labels":[{"name":"on-hold"}]}'; }
-  scheduler_issue_transition() { coord_assert_write_scope fixture && [[ "$1" == 4242 && "$2" == ready-for-agent ]]; }
+  scheduler_issue_complete_aged_release() { coord_assert_write_scope fixture && [[ "$1" == 4242 && "$2" == 118 ]]; }
   prn=118
   aged_pr_make_ready 4242 || fail 'replacement transition lacked its ticket coordination scope'
 )

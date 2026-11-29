@@ -97,16 +97,7 @@ aged_pr_close_remote_issue() {
 }
 
 aged_pr_make_ready() {
-  coord_with_ticket "issue-$1" -- aged_pr_ready_if_held "$1"
-}
-
-aged_pr_ready_if_held() {
-  local issue_json
-  issue_json="$(gh issue view "$1" --json number,state,labels 2>/dev/null)" || return 1
-  jqf -e --argjson n "$1" '.number == $n and (.state | IN("OPEN","CLOSED")) and (.labels | type == "array")' <<<"$issue_json" >/dev/null || return 1
-  [[ "$(jqf -r .state <<<"$issue_json")" != CLOSED ]] || return 0
-  if ! jqf -e 'any(.labels[]?; .name == "on-hold")' <<<"$issue_json" >/dev/null; then scheduler_issue_reconcile_live "$1" "$issue_json"; return $?; fi
-  scheduler_issue_transition "$1" ready-for-agent "bare-hold-release:aged-pr-$prn" >/dev/null 2>&1
+  coord_with_ticket "issue-$1" -- scheduler_issue_complete_aged_release "$1" "$prn"
 }
 
 aged_pr_discard_replacement() {

@@ -27,8 +27,13 @@ case "${1:-}:${2:-}" in
     ;;
   issue:list) : ;;
   issue:view)
-    if [[ ( "$3" == 5320 || "$3" == 5321 ) && "$*" == *"--json number,state,labels"* ]]; then
-      printf '{"number":%s,"state":"OPEN","labels":[{"name":"%s"}]}\n' "$3" "${STAGE_EXIT_LIVE_STAGE:-needs-advisor}"
+    if [[ "$3" == 532[0-8] && "$*" == *"--json number,state,labels"* ]]; then
+      if [[ "${STAGE_EXIT_REQUIRE_LOCK:-}" == 1 ]] && flock -n "$AGENT_HOME/state/$3.json.lock" true; then exit 1; fi
+      if [[ -n "${STAGE_EXIT_LIVE_LABELS:-}" ]]; then
+        printf '{"number":%s,"state":"OPEN","labels":%s}\n' "$3" "$STAGE_EXIT_LIVE_LABELS"
+      else
+        printf '{"number":%s,"state":"OPEN","labels":[{"name":"%s"}]}\n' "$3" "${STAGE_EXIT_LIVE_STAGE:-needs-advisor}"
+      fi
     elif [[ "$*" == *"--json number,labels"* ]]; then
       printf '{"number":%s,"labels":[{"name":"ready-for-agent"}]}\n' "$3"
     elif [[ "$*" == *"-q .labels[].name"* ]]; then
@@ -92,15 +97,50 @@ elif ! check_exit 5311 needs-recut; then
 fi
 seed_ready 5320
 export STAGE_EXIT_LIVE_STAGE=needs-advisor
-if ! scheduler_issue_reconcile_live 5320 '{"number":5320,"state":"OPEN","labels":[{"name":"ready-for-agent"}]}'; then
+if ! scheduler_issue_complete_aged_release 5320 123; then
   echo 'not ok - live stage reconciliation failed' >&2; failures=$((failures + 1))
-elif ! jq -e '.state == "needs-advisor"' "$AGENT_HOME/state/5320.json" >/dev/null || grep -Fq 'issue edit 5320' "$STAGE_EXIT_GH_LOG"; then
-  echo 'not ok - live stage reconciliation changed labels or missed the observed stage' >&2; failures=$((failures + 1))
+elif ! jq -e '.state == "ready-for-agent"' "$AGENT_HOME/state/5320.json" >/dev/null || grep -Fq 'issue edit 5320' "$STAGE_EXIT_GH_LOG"; then
+  echo 'not ok - live stage reconciliation changed the later stage' >&2; failures=$((failures + 1))
 fi
 export STAGE_EXIT_LIVE_STAGE=awaiting-release
-if ! scheduler_issue_reconcile_live 5321; then
+if ! scheduler_issue_complete_aged_release 5321 123; then
   echo 'not ok - advanced replacement blocked reservation recovery' >&2; failures=$((failures + 1))
 elif [[ -e "$AGENT_HOME/state/5321.json" ]] || grep -Fq 'issue edit 5321' "$STAGE_EXIT_GH_LOG"; then
   echo 'not ok - advanced replacement fabricated release state' >&2; failures=$((failures + 1))
+fi
+for terminal in released duplicate; do
+  [[ "$terminal" != released ]] || terminal_issue=5322
+  [[ "$terminal" != duplicate ]] || terminal_issue=5323
+  export STAGE_EXIT_LIVE_LABELS="[{\"name\":\"concluded\"},{\"name\":\"$terminal\"}]"
+  if ! scheduler_issue_complete_aged_release "$terminal_issue" 123; then
+    echo "not ok - $terminal replacement blocked reservation recovery" >&2; failures=$((failures + 1))
+  elif [[ -e "$AGENT_HOME/state/$terminal_issue.json" ]] || grep -Fq "issue edit $terminal_issue" "$STAGE_EXIT_GH_LOG"; then
+    echo "not ok - $terminal replacement fabricated terminal state" >&2; failures=$((failures + 1))
+  fi
+done
+unset STAGE_EXIT_LIVE_LABELS
+export STAGE_EXIT_LIVE_STAGE=ready-for-agent STAGE_EXIT_REQUIRE_LOCK=1
+if ! scheduler_issue_complete_aged_release 5324 123; then
+  echo 'not ok - runnable replacement reconciliation failed' >&2; failures=$((failures + 1))
+elif ! jq -e '.state == "ready-for-agent"' "$AGENT_HOME/state/5324.json" >/dev/null || grep -Fq 'issue edit 5324' "$STAGE_EXIT_GH_LOG"; then
+  echo 'not ok - runnable replacement was not reconciled without a label write' >&2; failures=$((failures + 1))
+fi
+for terminal in concluded released; do
+  [[ "$terminal" != concluded ]] || terminal_issue=5325
+  [[ "$terminal" != released ]] || terminal_issue=5326
+  export STAGE_EXIT_LIVE_STAGE="$terminal"
+  if ! scheduler_issue_complete_aged_release "$terminal_issue" 123 || [[ -e "$AGENT_HOME/state/$terminal_issue.json" ]]; then
+    echo "not ok - $terminal replacement fabricated terminal evidence" >&2; failures=$((failures + 1))
+  fi
+done
+export STAGE_EXIT_LIVE_STAGE=on-hold
+if ! scheduler_issue_complete_aged_release 5327 123; then
+  echo 'not ok - held replacement release failed' >&2; failures=$((failures + 1))
+elif ! jq -e '.state == "ready-for-agent"' "$AGENT_HOME/state/5327.json" >/dev/null || ! grep -Fq 'issue edit 5327' "$STAGE_EXIT_GH_LOG"; then
+  echo 'not ok - held replacement was not released under the issue lock' >&2; failures=$((failures + 1))
+fi
+export STAGE_EXIT_LIVE_LABELS='[{"name":"on-hold"},{"name":"needs-advisor"}]'
+if ! scheduler_issue_complete_aged_release 5328 123 || [[ -e "$AGENT_HOME/state/5328.json" ]] || grep -Fq 'issue edit 5328' "$STAGE_EXIT_GH_LOG"; then
+  echo 'not ok - later hold or stage was overwritten' >&2; failures=$((failures + 1))
 fi
 (( failures == 0 ))
