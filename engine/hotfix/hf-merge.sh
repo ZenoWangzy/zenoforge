@@ -19,6 +19,7 @@ fi
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/../config.sh" # deploy.env: a clean environment still sees the deployment's unit prefix
 coord_source_if_enabled
+source "$here/../lib.d/gh-key-cache.sh"
 source "$here/../land-admit.sh"
 # Same setting lib.sh resolves; this script runs without sourcing it.
 UNIT_PREFIX_TRANSIENT="${ZF_UNIT_PREFIX:-zf}"
