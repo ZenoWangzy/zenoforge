@@ -58,6 +58,13 @@ for f in "${gate_files[@]}"; do
 done
 
 engine_tests_self_trigger='.github/workflows/engine-tests.yml'
+adr_check_step="$(sed -n '/^      - name: Check ADR number collisions$/,/^      - id: select$/p' "$root/.github/workflows/engine-tests.yml")"
+[[ "$adr_check_step" == *'if [ -f tools/check-pr-adr-numbers.mjs ]; then'* ]] \
+  || fail "engine-tests.yml does not run the PR-head ADR checker when present"
+[[ "$adr_check_step" == *'git show origin/main:tools/check-pr-adr-numbers.mjs > "$RUNNER_TEMP/check-pr-adr-numbers.mjs"'* ]] \
+  || fail "engine-tests.yml does not load the ADR checker from origin/main for stale PR heads"
+[[ "$adr_check_step" == *'node "$RUNNER_TEMP/check-pr-adr-numbers.mjs"'* ]] \
+  || fail "engine-tests.yml does not run the origin/main ADR checker for stale PR heads"
 for wf in engine-tests cli-tests; do
   file="$root/.github/workflows/$wf.yml"
   [[ -f "$file" ]] || fail "missing $file"
