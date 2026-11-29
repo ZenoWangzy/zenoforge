@@ -594,15 +594,15 @@ sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e --arg 
   node - "$script_dir/dashboard.html" "$f/repo-sections.js" <<'JS'
 const fs = require("fs"), vm = require("vm"), [page, dataFile] = process.argv.slice(2), source = fs.readFileSync(page, "utf8");
 const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1], raw = fs.readFileSync(dataFile, "utf8");
-const D = JSON.parse(raw.replace(/^window\.DASH=/, "").replace(/;\s*$/, ""));
+const D = JSON.parse(raw.replace(/^window\.DASH=/, "").replace(/;\s*$/, "")); D.repo_sections[0].workers[0].model = "gpt-test-model";
 const el = () => ({innerHTML:"",textContent:"",classList:{add(){},remove(){},contains(){return false}},style:{},addEventListener(){},setAttribute(){},removeAttribute(){},appendChild(){},remove(){},dataset:{}});
 const els = {}, store = {}, storage = {getItem:k => store[k] || null,setItem:(k,v) => {store[k]=String(v);}}, document = {getElementById:id => els[id] ||= el(),addEventListener(){},createElement:el,head:el(),documentElement:el(),title:""};
 const context = {document,localStorage:storage,sessionStorage:storage,setInterval(){},setTimeout(){},innerWidth:1440,innerHeight:900,location:{reload(){}},console,Date,Math,JSON,Number,String,Object,Array,Set,encodeURIComponent};
 context.window=context; context.scrollTo=()=>{}; context.DASH=D; vm.createContext(context); vm.runInContext(script,context,{filename:"dashboard.html"});
 const rendered = context.__dash.MODULES.find(module => module.id === "overview").render(D), start = rendered.indexOf('class="panel repo-section"');
 const section = rendered.slice(start, rendered.indexOf("</section>", start)+10);
-if (start < 0 || !section.includes("ZenoWangzy/zenoforge") || !section.includes("zenoforge-issue-1537") || !section.includes("zenoforge-wait-1537") || !section.includes("other-wait-77"))
-  throw new Error("rendered Zenoforge section lacks its counts or workers: " + section);
+if (start < 0 || !section.includes("ZenoWangzy/zenoforge") || !section.includes("zenoforge-issue-1537") || !section.includes("gpt-test-model") || !section.includes("zenoforge-wait-1537") || !section.includes("other-wait-77"))
+  throw new Error("rendered Zenoforge section lacks its counts, workers or worker model: " + section);
 console.log("Zenoforge section: " + section.replace(/<[^>]+>/g," ").replace(/&amp;/g,"&").replace(/\s+/g," ").trim());
 JS
 ) || fail 'rendered per-repository dashboard did not show each repo and its own workers'
