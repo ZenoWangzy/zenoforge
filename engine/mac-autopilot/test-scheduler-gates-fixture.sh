@@ -40,6 +40,11 @@ ci_defer_classified_test() {
   ci_tick_reset
   ci_defer_unapproved
 }
+copy_decision_stage_map() {
+  local repo="$1"
+  mkdir -p "$repo/engine/eval"
+  cp -- "$ROOT/engine/eval/decision-stages.sh" "$repo/engine/eval/decision-stages.sh"
+}
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fixture="$test_env_root/gates"
