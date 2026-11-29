@@ -1,11 +1,11 @@
-
 # Per-row step timing for dispatch_pending: dmark charges the microseconds since the last mark to a named step, dispatch_steps_say logs
 # the pass's `dispatch detail steps` line (name=secs/count). All use dispatch_pending's locals (dynamic scope, like intake_mark).
 # dstep runs a command and marks it; dcapture does the same for `var="$(command)"`; both return the command's status, so the call sites
 # keep their `|| continue`. A row's unmarked skip, park or escalate path lands in after_<last step> at the next row's top.
 dmark() {
-  local now=${EPOCHREALTIME/[.,]/} elapsed detail step=$1 callee=${3:-$1}
+  local now=${EPOCHREALTIME/[.,]/} elapsed detail step=$1 callee=${3:-$1} cpu_now=""
   [[ -n "${dispatch_step_at:-}" ]] || return 0
+  cpu_snapshot && cpu_now=$CPU_SAMPLE_MS || :
   elapsed=$(( now - dispatch_step_at ))
   if (( elapsed >= 2000000 )); then
     case "$callee" in after_* | advisor_harvest | stop_loss_check | stop_loss_escalate | feature_plan) ;;
@@ -17,18 +17,20 @@ dmark() {
     esac
   fi
   dispatch_step_secs[$step]=$(( ${dispatch_step_secs[$step]:-0} + elapsed )); dispatch_step_counts[$step]=$(( ${dispatch_step_counts[$step]:-0} + 1 ))
-  dispatch_step_at=$now; dispatch_step_last=$step
+  if [[ "$cpu_now" =~ ^[0-9]+$ && "${dispatch_step_cpu_at:-}" =~ ^[0-9]+$ ]] && (( cpu_now >= dispatch_step_cpu_at && ${dispatch_step_cpu[$step]:-0} >= 0 )); then dispatch_step_cpu[$step]=$(( ${dispatch_step_cpu[$step]:-0} + cpu_now - dispatch_step_cpu_at )); else dispatch_step_cpu[$step]=-1; fi
+  dispatch_step_at=$now; dispatch_step_last=$step; dispatch_step_cpu_at=$cpu_now
 }
 dstep() { local step=$1 callee=$2 rc=0; shift 2; "$callee" "$@" || rc=$?; dmark "$step" "$rc" "$callee"; return $rc; }
 dcapture() { local var=$1 step=$2 callee=$3 rc=0 out; shift 3; out="$("$callee" "$@")" || rc=$?; printf -v "$var" %s "$out"; dmark "$step" "$rc" "$callee"; return $rc; }
 source "$(dirname -- "${BASH_SOURCE[0]}")/risk-tiered-review.sh"
+declare -F cpu_snapshot >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/cpu-profile.sh"
 dispatch_live_prime() { local started=$SECONDS; refresh_live_worker_cache; TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=$((SECONDS - started)); dmark live_workers; }
 dispatch_steps_say() {
   (( ${#dispatch_step_secs[@]} )) || return 0
-  local step_name step_time step_line="dispatch detail steps refill=$local_refill"
+  local step_name step_time CPU_DELTA step_line="dispatch detail steps refill=$local_refill"
   while IFS= read -r step_name; do
     printf -v step_time '%d.%03d' $(( dispatch_step_secs[$step_name] / 1000000 )) $(( dispatch_step_secs[$step_name] % 1000000 / 1000 ))
-    step_line+=" $step_name=${step_time}s/${dispatch_step_counts[$step_name]}"
+    cpu_delta 0 "${dispatch_step_cpu[$step_name]:-}"; step_line+=" $step_name=${step_time}s/${dispatch_step_counts[$step_name]}/cpu=${CPU_DELTA}s"
   done < <(for step_name in "${!dispatch_step_secs[@]}"; do printf '%s %s\n' "${dispatch_step_secs[$step_name]}" "$step_name"; done | sort -k1,1nr -k2,2 | cut -d' ' -f2)
   say "$step_line"
 }
@@ -176,7 +178,6 @@ dispatch_why_save() { # merges this pass's changes into the file as it is now; p
     && mv -f -- "$A/.dispatch-why.tmp" "$A/.dispatch-why" || :
   DISPATCH_WHY_TOUCHED=(); DISPATCH_WHY_DIRTY=false
 }
-
 dispatch_pending_pass() {
   if declare -F scheduler_scope_lib >/dev/null 2>&1; then
     scheduler_scope_lib gh-key-cache || return 1
@@ -193,6 +194,7 @@ dispatch_pending_pass() {
   local dispatch_refill_started="${TICK_REFILL_STARTED:-$SECONDS}" refill_elapsed dispatch_candidate_limit="${2:-0}" dispatch_selection_limit="${2:-0}" dispatch_candidate_count dispatch_next_cursor
   if [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && "$dispatch_candidate_limit" =~ ^[1-9][0-9]*$ ]]; then dispatch_selection_limit=$((dispatch_candidate_limit + 1)); fi
   local -A dispatch_step_secs=() dispatch_step_counts=() LIVE_WORKER_CACHE_TYPES=() TICK_FOOTPRINT_WAIT_CACHE=() TICK_FOOTPRINT_WAIT_EPOCH=() TICK_FOOTPRINT_WAIT_STAGE=(); local -a TICK_FOOTPRINT_WAIT_IDS=(); local dispatch_step_at=${EPOCHREALTIME/[.,]/} dispatch_step_last=start
+  local -A dispatch_step_cpu=(); local dispatch_step_cpu_at=""; cpu_snapshot && dispatch_step_cpu_at=$CPU_SAMPLE_MS || :
   # Probe at a fresh waiter's age; rows with a priority waiter keep the existing per-unit decision path.
   if [[ -r "${LUNA_PROC_MEMINFO:-/proc/meminfo}" ]] \
     && ! LUNA_CPU_TARGET="${AUTOPI_DISPATCH_CPU_TARGET:-101}" priority_admission_has_room normal 0; then

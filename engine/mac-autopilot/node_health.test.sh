@@ -115,7 +115,10 @@ printf '%s\n' '{"daily_token_budget":10000000}' > "$a/config.json"
 # owner + future expires_at: this PAUSE is a held line WITH hold metadata, so it must not count as a violation
 jq -n --arg timestamp "$pause_since" --arg expires "2026-10-26T00:00:00Z" \
   '{reason:"refactor",caller:"operator",issue:"none",provider:"none",model:"none",timestamp:$timestamp,owner:"founder",expires_at:$expires}' > "$AGENT_HOME/PAUSE"
+printf '[2026-10-19T11:40:00Z] tick-phases kind=full phases=dispatch_pending:10s/2gh/cpu=3.250s,cleanup_tick:5s/0gh/cpu=1.250s\n' >> "$a/scheduler.log"
 out="$(ZF_CONFIG_ROOT="$config_root" python3 "$script_dir/quota_spend.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z --json "$a/node-health.json")"
+jq -e '.scheduler_cpu.top_phases == [{"name":"dispatch_pending","cpu_seconds":3.25},{"name":"cleanup_tick","cpu_seconds":1.25}]' "$a/node-health.json" >/dev/null || fail 'scheduler CPU phases missing from the scorecard'
+grep -Fq 'scheduler control-plane CPU' <<< "$out" || fail 'scheduler CPU missing from scorecard text'
 source_commit="$(git -C "$repo_root" rev-parse HEAD)"
 jq -e --arg sampled_at '2026-10-19T12:00:00Z' --arg source_commit "$source_commit" --arg pause_since "$pause_since" \
   '.generated == $sampled_at and .generated_at == $sampled_at and .source_commit == $source_commit

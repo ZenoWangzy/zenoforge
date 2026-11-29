@@ -102,10 +102,13 @@ harvest_unit_snapshot() { # return the captured unit row during station harvest;
   fi
 }
 hs_timed() { # name command...: add its seconds and gh calls to the pass totals
-  local name="$1" t0=$SECONDS g0 rc=0; shift
+  local name="$1" t0=$SECONDS g0 rc=0 cpu_before=""; shift
+  cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
   phase_mark "$name"
   g0="$(tick_gh_calls_count)"
   "$@" || rc=$?
+  cpu_snapshot || :
+  if [[ "$cpu_before" =~ ^[0-9]+$ && "$CPU_SAMPLE_MS" =~ ^[0-9]+$ ]] && (( CPU_SAMPLE_MS >= cpu_before && ${HS_CPU[$name]:-0} >= 0 )); then HS_CPU[$name]=$(( ${HS_CPU[$name]:-0} + CPU_SAMPLE_MS - cpu_before )); else HS_CPU[$name]=-1; fi
   HS_SECS[$name]=$(( ${HS_SECS[$name]:-0} + SECONDS - t0 ))
   HS_GH[$name]=$(( ${HS_GH[$name]:-0} + $(tick_gh_calls_count) - g0 ))
   return "$rc"
@@ -172,11 +175,11 @@ harvest_station_pass() { # snapshot under lock; harvest and process checks outsi
   hs_unlock
 }
 harvest_station_tick() {
-  local SCHED_STATION=true old limit batch_size gh_calls rest_used name phases="" HARVEST_STATION_DEADLINE=0 GH_ETAG_DIR="$A/.gh-etag-harvest" HS_BATCH_SIZE=16
+  local SCHED_STATION=true old limit batch_size gh_calls rest_used name CPU_DELTA phases="" HARVEST_STATION_DEADLINE=0 GH_ETAG_DIR="$A/.gh-etag-harvest" HS_BATCH_SIZE=16
   local HS_LOCK_WAIT=0 HS_LOCK_HOLD=0 HS_HOLD_FROM=0 HS_WORKERS=0 HS_HARVESTED=0 HS_DEFERRED=0
   local HARVEST_STATION_ACTIVE=true HARVEST_CAS_ACTIVE=false HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="" HARVEST_CAS_PID=""
   local HARVEST_CAS_EXPECTED=null HARVEST_CAS_WORKER_EXPECTED=null HARVEST_CAS_UNIT_SNAPSHOT=null
-  local -A HS_SECS=() HS_GH=()
+  local -A HS_SECS=() HS_GH=() HS_CPU=()
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   if ! mkdir "$HARVEST_STATION_LOCK" 2>/dev/null; then
     old="$(cat "$HARVEST_STATION_LOCK/pid" 2>/dev/null || true)"
@@ -202,7 +205,7 @@ harvest_station_tick() {
     gh_calls="$(tick_gh_calls_summary)"
     rest_used="$(tick_rest_usage_summary)"
     for name in harvest_workers coord_reap coord_systemd coord_scheduler self_check_harvest precheck_harvest recover_orphans; do
-      [[ -n "${HS_SECS[$name]:-}" ]] && phases+="${phases:+,}${name}:${HS_SECS[$name]}s/${HS_GH[$name]}gh"
+      if [[ -n "${HS_SECS[$name]:-}" ]]; then cpu_delta 0 "${HS_CPU[$name]:-}"; phases+="${phases:+,}${name}:${HS_SECS[$name]}s/${HS_GH[$name]}gh/cpu=${CPU_DELTA}s"; fi
     done
     # A PAUSE does not stop it: the paused tick harvests too, and a harvest dispatches nothing.
     say "harvest-station done secs=$SECONDS $gh_calls lock_wait=$HS_LOCK_WAIT lock_hold=$HS_LOCK_HOLD workers=$HS_WORKERS harvested=$HS_HARVESTED deferred=$HS_DEFERRED limit=${limit}s ended=$(date -u +%H:%M:%SZ) phases=${phases:-none} buffer=workers.json batch_size=$HS_BATCH_SIZE $rest_used"
