@@ -4,6 +4,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/transport.sh"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/config.sh"
+REPO_DIR="${REPO_DIR:-${ZF_REPO_DIR:-$SCRIPT_DIR/..}}"
 coord_source_if_enabled
 source "$SCRIPT_DIR/roadmap.sh" # gh_bound_query_run: the label reads are GraphQL and stay under the per-query limit
 repo="${ZF_GH_REPO:-${ZF_REPO:?ZF_REPO is not set}}"

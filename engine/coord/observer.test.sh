@@ -42,7 +42,7 @@ write_ref worker.json refs/status/test-stale \
 write_ref worker.json refs/status/test-bad '{"proto":1,"host":"wrong"}'
 run_coord coord_acquire issue-123 owner-test test-worker 123 zf-implement-123 implement
 
-snapshot="$(ZF_COORD_TEST_HOME="$fixture/observer-snapshot" run_coord coord_observer_snapshot_json)"
+snapshot="$(run_coord coord_observer_snapshot_json)"
 jq -e '.claims_readable and any(.claims[]; .issue == 123 and .stage == "implement")
   and any(.peers[]; .host == "test-live" and .state == "live")
   and any(.peers[]; .host == "test-stale" and .state == "stale")

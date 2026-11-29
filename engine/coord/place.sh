@@ -195,7 +195,7 @@ coord_observer_snapshot_json() {
       row="$(jq -cn --arg key "$key" --argjson issue "$issue" --arg stage "$stage" \
         --arg owner_kind "$owner_kind" '{key:$key,issue:$issue,stage:$stage,owner_kind:$owner_kind}')" \
         || { claims_readable=false; continue; }
-      claims="$(jq -cn --argjson claims "$claims" --argjson row "$row" '$claims + [$row]')" \
+      claims="$(printf '%s\n%s\n' "$claims" "$row" | jq -cs '.[0] + [.[1]]')" \
         || { claims_readable=false; continue; }
     done <<<"$claim_refs"
   else
@@ -247,7 +247,7 @@ coord_observer_snapshot_json() {
           fi
         fi
       fi
-      peers="$(jq -cn --argjson peers "$peers" --argjson row "$row" '$peers + [$row]')" || {
+      peers="$(printf '%s\n%s\n' "$peers" "$row" | jq -cs '.[0] + [.[1]]')" || {
         status_readable=false
         continue
       }
@@ -256,10 +256,10 @@ coord_observer_snapshot_json() {
     status_readable=false
     peers='[{"host":"unknown","state":"unreadable","claims":[]}]'
   fi
-  jq -cn --argjson claims "$claims" --argjson peers "$peers" \
+  printf '%s\n%s\n' "$claims" "$peers" | jq -cs \
     --argjson status_readable "$status_readable" --argjson claims_readable "$claims_readable" \
     '{enabled:true,status_readable:$status_readable,claims_readable:$claims_readable,
-      claims:($claims|sort_by(.issue)),peers:($peers|sort_by(.host))}'
+      claims:(.[0]|sort_by(.issue)),peers:(.[1]|sort_by(.host))}'
 }
 
 coord_event_claim() {
