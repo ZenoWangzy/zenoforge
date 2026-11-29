@@ -250,7 +250,7 @@ register_new_issues_pass() {
   local -A ix_issue=() ix_branch=() ix_pr=() ix_ref=() cx_issue=() cx_has=() cx_hotnum=() cx_bynum=(); local -a ix_id=() ix_stage=() ix_prn=() ix_ep=() ix_prnum=() ix_iany=() cx_num=() cx_amb=() cx_hotf=() cx_head=() cx_ent=() cx_entf=()
   local walk_cursor="$A/intake-existing-cursor" walk_from walk_start='' walk_rows=0 walk_broke=''
   local INTAKE_FULL_SCAN_FLAG="$A/.intake-full-scan.$BASHPID.$RANDOM"
-  local -A intake_known_issues=() intake_skip_counts=() intake_step_secs=() intake_step_counts=() intake_skip_cache_at=() intake_skip_cache_verdict=() intake_skip_cache_stamp=() intake_skip_cache_pending=()
+  local -A intake_known_issues=() intake_seen_candidates=() intake_skip_counts=() intake_step_secs=() intake_step_counts=() intake_skip_cache_at=() intake_skip_cache_verdict=() intake_skip_cache_stamp=() intake_skip_cache_pending=()
   local intake_step_at=$SECONDS skip_key skip_line step_name step_line
   [[ "$refill_mode" != true ]] || refill_room register_new_issues || return 0
   if [[ "$refill_mode" == true ]]; then
@@ -357,6 +357,8 @@ register_new_issues_pass() {
   (( existing_only )) || intake_skip_cache_load; intake_walk_started=$SECONDS # the existing walk never reads the skip cache
   while IFS=$'\t' read -r n lane title labels issue64 issue_updated_at; do
     intake_step_at=$SECONDS; [[ "$n" =~ ^[0-9]+$ ]] || { intake_skip badrow; continue; }
+    [[ -z "${intake_seen_candidates[$n]:-}" ]] || continue
+    intake_seen_candidates[$n]=1
     (( added < want )) || break
     refill_stopped && break # a refused ledger lock wait ended the refill
     # The existing walk always takes its first row, so a census longer than the budget still moves the cursor.

@@ -2452,8 +2452,19 @@ run_release_selection() (
   record_release_decision() {
     printf 'release-decision issue=#%s outcome=%s gate=%s object=%s reason=%s\n' "${1:-}" "${2:-}" "${3:-}" "${4:-}" "${5:-}"
   }
-  guarded_write() { record_selector_side_effect blocked-notification; }
-  guarded_issue_comment() { record_selector_side_effect blocked-notification; }
+  guarded_write() {
+    case " $* " in
+      *" --remove-label ready-for-human "*) record_selector_side_effect remove-ready-for-human ;;
+      *) record_selector_side_effect blocked-notification ;;
+    esac
+  }
+  guarded_issue_comment() {
+    case "${2:-}" in
+      *"no longer blocks release selection"*) record_selector_side_effect bot-comment-ready-for-human ;;
+      *) record_selector_side_effect blocked-notification ;;
+    esac
+  }
+  coord_with_ticket() { shift 2; "$@"; }
   notify_email() { record_selector_side_effect blocked-notification; }
   route_to_advisor() { record_selector_side_effect advisor-route; }
   state_merge() { record_selector_side_effect state-merge; }
@@ -2525,6 +2536,9 @@ run_release_selection() (
   eval "$RELEASE_CADENCE_FN"
   eval "$RELEASE_SELECTION_FN"
   select_release_batch || return $?
+  if [[ "$issue_json" == *'"name":"ready-for-human"'* ]]; then
+    printf 'selector-side-effects:%s\n' "${selector_side_effects:-none}"
+  fi
   if [ -n "$fleet_issue" ]; then
     printf 'selector-side-effects:%s\n' "${selector_side_effects:-none}"
     printf 'pending-marker:%s\n' "$(state_read "${fleet_issue%% *}" | jq -r '.fleet_roll_pending.status // empty')"
@@ -2621,8 +2635,8 @@ assert_eq 'invalid deploy state logs its release skip' \
 assert_eq 'on-hold does not block release dispatch for merged code' \
   $'dispatch:release-batch:910103:candidate-sha\nrelease-decision issue=#910103 outcome=dispatched gate=release-batch object=zf-release-batch reason=sha=candidate-sha' \
   "$(run_release_selection '[{"number":910103}]' 910103 910103)"
-assert_eq 'ready-for-human label on the awaiting-release list logs its release skip' \
-  'release-decision issue=#910123 outcome=skipped gate=ready-for-human object=label reason=present' \
+assert_eq 'awaiting-release ticket with ready-for-human is cleared and walked' \
+  $'release-decision issue=#910123 outcome=released-hold-cleared gate=ready-for-human object= reason=\ndispatch:release-batch:910123:candidate-sha\nrelease-decision issue=#910123 outcome=dispatched gate=release-batch object=zf-release-batch reason=sha=candidate-sha\nselector-side-effects:remove-ready-for-human,bot-comment-ready-for-human' \
   "$(run_release_selection '[{"number":910123,"labels":[{"name":"ready-for-human"}]}]' 910123)"
 assert_eq 'released state remains a release-selection skip' \
   'release-decision issue=#910105 outcome=skipped gate=released object=state reason=already-released' \
