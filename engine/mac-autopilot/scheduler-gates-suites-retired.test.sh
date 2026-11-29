@@ -96,6 +96,7 @@ kept_repo="$fixture/kept-suites-repo"; rm -rf "$kept_repo"
 command git init -q -b main "$kept_repo"
 command git -C "$kept_repo" config user.email t@example.invalid; command git -C "$kept_repo" config user.name t
 mkdir -p "$kept_repo/.github/workflows" "$kept_repo/engine"
+copy_decision_stage_map "$kept_repo" "$ROOT/engine/eval/decision-stages.sh"
 cp -- "$ROOT/engine/rule-lane.sh" "$kept_repo/engine/rule-lane.sh"
 cat > "$kept_repo/.github/workflows/pipeline-suites.yml" <<'YAML'
 on:
