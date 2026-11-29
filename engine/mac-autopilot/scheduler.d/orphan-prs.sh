@@ -44,6 +44,7 @@ orphan_census_collect() { # issue numbers… → ORPHAN_CENSUS（失败为空）
   ORPHAN_CENSUS="$(orphan_issue_states "$@")" || ORPHAN_CENSUS=""
   return 0
 }
+orphan_pr_census_collect() { ORPHAN_PRS="$(tick_prs)" || ORPHAN_PRS=""; }
 orphan_pr_close() { # pr comment → ORPHAN_ACTION_OK；台账锁外运行
   ORPHAN_ACTION_OK=false
   gh pr close "$1" --comment "Autopilot: $2" >/dev/null 2>&1 && ORPHAN_ACTION_OK=true
@@ -100,7 +101,11 @@ reconcile_orphan_prs() {
     [[ "$prn" =~ ^[0-9]+$ ]] || continue
     scheduler_lock_yield_between_units || return 1
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then
-      prs="$(tick_prs)" || continue
+      if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else
+        slow_call_yield reconcile_orphan_prs orphan_pr_census_collect || return 1
+        [[ -n "$ORPHAN_PRS" ]] || continue
+        prs="$ORPHAN_PRS"; TICK_PRS="$prs"
+      fi
       jqf_optional_file "$A/release-blockers.json" -e --argjson p "$prn" 'any(.blockers[]?; . == $p)' >/dev/null 2>&1 || continue
     fi
     if [[ -n "${HANDOFF_PR_CENSUS:-}" && "${HANDOFF_CENSUS_PARTIAL:-0}" == 1 ]]; then
@@ -123,11 +128,17 @@ reconcile_orphan_prs() {
     [[ "$prn" =~ ^[0-9]+$ ]] || continue
     scheduler_lock_yield_between_units || return 1
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then
-      prs="$(tick_prs)" || continue
+      if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else
+        slow_call_yield reconcile_orphan_prs orphan_pr_census_collect || return 1
+        [[ -n "$ORPHAN_PRS" ]] || continue
+        prs="$ORPHAN_PRS"; TICK_PRS="$prs"
+      fi
       jqf -e --argjson p "$prn" --arg branch "$branch" --arg draft "$draft" \
         'any(.[]; .number==$p and .headRefName==$branch and ((.isDraft // false) | tostring)==$draft)' <<<"$prs" >/dev/null || continue
       if [[ "$n" =~ ^[0-9]+$ ]]; then
-        states_by_number="$(orphan_issue_states "$n")" || continue
+        slow_call_yield reconcile_orphan_prs orphan_census_collect "$n" || return 1
+        states_by_number="$ORPHAN_CENSUS"
+        [[ -n "$states_by_number" ]] || continue
         issue_state="$(jqf -r --arg n "$n" '.[$n].state // "UNKNOWN"' <<<"$states_by_number")"
         issue_labels="$(jqf -c --arg n "$n" '.[$n].labels // []' <<<"$states_by_number")"
       fi

@@ -21,7 +21,7 @@ slow_call_yield() { # phase-name fn args… → the callback's rc, or 1 when the
 }
 
 session_release_census() { SESSION_RELEASE_PRS="$(tick_prs)"; }
-pr_adopt_remote_read() { ADOPT_REMOTE="$(git -C "$ROOT" ls-remote origin "refs/heads/$1" 2>/dev/null | awk 'NR==1 {print $1}')"; }
+pr_adopt_remote_read() { ADOPT_REMOTE="$(git -C "$ROOT" ls-remote origin "refs/heads/$1" 2>/dev/null | awk 'NR==1 {print $1}')" || ADOPT_REMOTE=""; }
 scheduler_reservation_active() {
   local pid="$1" start="$2" current
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null || return 1

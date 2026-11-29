@@ -53,7 +53,9 @@ SH
 chmod +x "$test_env_bin/gh"
 git() {
   case "$*" in
-    *'ls-remote origin refs/heads/feature/42'*) printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/heads/feature/42\n' ;;
+    *'ls-remote origin refs/heads/feature/42'*)
+      [[ "$FIXTURE_MODE" != adopt-read-fail || "$2" != "$ROOT" ]] || return 1
+      printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trefs/heads/feature/42\n' ;;
     *'rev-parse -q --verify refs/heads/feature/42'*) printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' ;;
     *) command git "$@" ;;
   esac
@@ -146,16 +148,21 @@ release_scheduler_lock
 if grep -q '^retry-active .* pr create' "$FIXTURE_CALLS"; then fail 'a concurrent retry opened another PR'; fi
 jq -e '.units[0].stage == "implement" and .units[0].pr_open_held.retry_pid != null' "$UNITS" >/dev/null || fail 'a concurrent retry changed the reserved unit'
 
-for mode in normal create-change stale; do
+for mode in normal create-change stale adopt-read-fail; do
   FIXTURE_PHASE="retry-$mode" FIXTURE_MODE="$mode"
   jq -cn --arg report "$fixture/report.md" '{units:[{id:"issue-42",issue:42,title:"fixture",lane:"pr",branch:"feature/42",stage:"implement",history:[],pr_open_held:{report:$report,since:"2026-11-29T00:00:00Z"}}]}' > "$UNITS"
   if [[ "$mode" == stale ]]; then jq '.units[0].pr_open_held += {retry_pid:99999999,retry_start:"1"}' "$UNITS" > "$fixture/units.tmp"; mv "$fixture/units.tmp" "$UNITS"; fi
   tick_prs_changed
+  if [[ "$mode" == adopt-read-fail ]]; then TICK_PRS='[{"number":42,"headRefName":"feature/42","isDraft":false}]'; fi
   acquire_scheduler_lock || fail "could not lock for $mode"
   recover_orphans
   [[ "${SCHED_LOCK_HELD:-false}" == true ]] || fail "retry $mode did not reacquire the ledger lock"
   release_scheduler_lock
-  grep -q "^retry-$mode free pr create" "$FIXTURE_CALLS" || fail "retry $mode did not open a PR outside the lock"
+  if [[ "$mode" == adopt-read-fail ]]; then
+    ! grep -q "^retry-$mode .* pr create" "$FIXTURE_CALLS" || fail 'retry created a PR that was already in the census'
+  else
+    grep -q "^retry-$mode free pr create" "$FIXTURE_CALLS" || fail "retry $mode did not open a PR outside the lock"
+  fi
   if [[ "$mode" != create-change ]]; then
     jq -e '.units[0].stage == "review-pending" and .units[0].pr == 42' "$UNITS" >/dev/null || fail 'successful retry did not advance the unit'
   else
