@@ -41,7 +41,7 @@ source "$SCRIPT_DIR/lib.sh"; gh_tick_cache_begin || exit 1
 source "$SCRIPT_DIR/lib.d/triage-filter.sh"
 source "$SCRIPT_DIR/issue-pipeline-slices.sh"
 source "$SCRIPT_DIR/hand-completion-refill.sh"
-source "$SCRIPT_DIR/lib.d/release-walk.sh"
+source "$SCRIPT_DIR/lib.d/release-walk.sh"; source "$SCRIPT_DIR/lib.d/release-station.sh"
 # shellcheck source=./lib.d/triage-solo.sh
 source "$SCRIPT_DIR/lib.d/triage-solo.sh"
 PIPELINE_CLAIM_KEY=""
@@ -3010,7 +3010,7 @@ latest_production_deployment_sha() {
   PRODUCTION_DEPLOYMENT_SHA_LOADED=1
   local records
   records="$(bash "$SCRIPT_DIR/production-deployment-read.sh" "$REPO")" || return 1
-  PRODUCTION_DEPLOYMENT_SHA="$(jq -r '.[0].sha // empty | select(test("^[0-9a-f]{40}$"))' <<<"$records")"
+  PRODUCTION_DEPLOYMENT_SHA="$(jq -r 'max_by(.success_at // .created_at // "") | .sha // empty | select(test("^[0-9a-f]{40}$"))' <<<"$records")"
   [ -n "$PRODUCTION_DEPLOYMENT_SHA" ] || return 1
   printf '%s' "$PRODUCTION_DEPLOYMENT_SHA"
 }
@@ -3186,5 +3186,5 @@ select_release_batch() {
 
 # awaiting-release 状态由合入方在合并当时写入（mac-autopilot 调度器 merge lane 与 delivery-request
 # 都直接调 conclude_merged_run，#4515 单一事实源）；release tick 不再从 PR 正文反推补状态。
-if [ "$MODE" = release ]; then select_release_batch; fi
+if [ "$MODE" = release ]; then if release_station_configure; then release_station_step; else status=$?; if [ "$status" = 1 ]; then select_release_batch; else exit "$status"; fi; fi; fi
 profile_finish
