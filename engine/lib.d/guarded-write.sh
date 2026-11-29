@@ -265,7 +265,8 @@ guarded_write() {
   fi
   if [ "$status" -eq 0 ]; then
     if [ "${command_args[0]:-}" = gh ] && [ "${command_args[1]:-}" = issue ] \
-      && [ "${command_args[2]:-}" = close ] && declare -F gh_issue_state_invalidate >/dev/null 2>&1; then
+      && [[ "${command_args[2]:-}" == close || "${command_args[2]:-}" == reopen ]] \
+      && declare -F gh_issue_state_invalidate >/dev/null 2>&1; then
       issue_number="${command_args[3]:-}"
       issue_state_repo="${REPO:-${ZF_REPO:-}}"
       for ((i = 4; i < ${#command_args[@]}; i++)); do
