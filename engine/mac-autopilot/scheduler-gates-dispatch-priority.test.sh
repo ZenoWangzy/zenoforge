@@ -13,8 +13,8 @@ DISPATCH_PRIORITY_ORDER='["hotfix","opt","normal"]'
 DISPATCH_FIRST_ISSUES='[]'
 
 jq -n '{units:[
-  {id:"issue-1",issue:1,stage:"implement-pending",labels:["priority:normal"]},
-  {id:"issue-2",issue:2,stage:"implement-pending",labels:["reporter:miuco"]},
+  {id:"issue-1",issue:1,stage:"implement-pending",created_at:"2026-11-01T00:00:00Z",labels:["priority:normal"]},
+  {id:"issue-2",issue:2,stage:"implement-pending",created_at:"2026-11-02T00:00:00Z",labels:["reporter:miuco"]},
   {id:"pr-1",pr:1,stage:"review-pending",author:{login:"shiyao731"}},
   {id:"issue-3",issue:3,stage:"implement-pending",labels:["hotfix"]},
   {id:"issue-4",issue:4,stage:"implement-pending",labels:["bug","priority:top"]},
