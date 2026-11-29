@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d/transport.sh"
 
 supply_cut_gh() {
   local seconds="${ZF_SUPPLY_CUT_GH_TIMEOUT_SECONDS:-45}"
