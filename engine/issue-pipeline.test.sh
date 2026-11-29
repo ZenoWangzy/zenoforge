@@ -2458,6 +2458,11 @@ run_release_selection() (
       *) record_selector_side_effect blocked-notification ;;
     esac
   }
+  issue_transition() {
+    [ "$2" = awaiting-release ] && [ "$3" = release-ready-for-human-clear ] || return 1
+    [ "${RELEASE_CLEAR_STATUS:-0}" -eq 0 ] || return "$RELEASE_CLEAR_STATUS"
+    record_selector_side_effect remove-ready-for-human
+  }
   guarded_issue_comment() {
     case "${2:-}" in
       *"no longer blocks release selection"*) record_selector_side_effect bot-comment-ready-for-human ;;
@@ -2638,6 +2643,12 @@ assert_eq 'on-hold does not block release dispatch for merged code' \
 assert_eq 'awaiting-release ticket with ready-for-human is cleared and walked' \
   $'release-decision issue=#910123 outcome=released-hold-cleared gate=ready-for-human object= reason=\ndispatch:release-batch:910123:candidate-sha\nrelease-decision issue=#910123 outcome=dispatched gate=release-batch object=zf-release-batch reason=sha=candidate-sha\nselector-side-effects:remove-ready-for-human,bot-comment-ready-for-human' \
   "$(run_release_selection '[{"number":910123,"labels":[{"name":"ready-for-human"}]}]' 910123)"
+assert_eq 'ready-for-human cleanup preserves release eligibility on a held ticket' \
+  $'release-decision issue=#910123 outcome=released-hold-cleared gate=ready-for-human object= reason=\ndispatch:release-batch:910123:candidate-sha\nrelease-decision issue=#910123 outcome=dispatched gate=release-batch object=zf-release-batch reason=sha=candidate-sha\nselector-side-effects:remove-ready-for-human,bot-comment-ready-for-human' \
+  "$(run_release_selection '[{"number":910123,"labels":[{"name":"ready-for-human"},{"name":"on-hold"}]}]' 910123 910123)"
+assert_eq 'a failed ready-for-human cleanup stops the release walk for that ticket' \
+  $'release-decision issue=#910123 outcome=skipped gate=ready-for-human-hold-clear object=ready-for-human reason=mutation-failed\nselector-side-effects:none' \
+  "$(RELEASE_CLEAR_STATUS=1 run_release_selection '[{"number":910123,"labels":[{"name":"ready-for-human"}]}]' 910123)"
 assert_eq 'released state remains a release-selection skip' \
   'release-decision issue=#910105 outcome=skipped gate=released object=state reason=already-released' \
   "$(run_release_selection '[{"number":910105}]' 910105 '' 1 910105)"
