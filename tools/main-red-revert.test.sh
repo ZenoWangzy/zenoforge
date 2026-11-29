@@ -60,6 +60,7 @@ run() { # [script args] -> out, rc
   rc=0; out=$(cd "$work" && bash "$script" --repo test/zenoforge "$@" 2>&1) || rc=$?
 }
 origin_file_is() { [[ $(git -C "$bare" show "main:$1") == "$2" ]]; }
+origin_file_absent() { ! git -C "$bare" cat-file -e "main:$1" 2>/dev/null; }
 head_is() { [[ $(git -C "$bare" rev-parse main) == "$1" ]]; }
 alert_has() { [[ -f $ZF_ALERTS_FILE ]] && grep -q " $1 " "$ZF_ALERTS_FILE"; }
 no_alerts() { [[ ! -f $ZF_ALERTS_FILE ]]; }
@@ -279,6 +280,34 @@ previous=$out
 runs "$g:completed:success:1" "$b:completed:failure:3"
 run; out="$previous"$'\n'"$out"
 check "(u) changed run verdict logs again" test "$(grep -Fxc "HEAD ${b:0:7} run: completed failure" <<<"$out" || true)" -eq 2
+
+case_dir v
+for ((i = 1; i <= 30; i++)); do put "older-$i.txt" older "older $i" >/dev/null; done
+parent=$(put a.txt bad "first red")
+newest=$(put b.txt bad "new red file")
+latest=$(put latest.txt new "pending after red")
+runs "$parent:completed:failure:2" "$newest:completed:failure:3" "$latest:in_progress::4"
+failed_files 2 engine/a.test.sh
+failed_files 3 engine/a.test.sh engine/b.test.sh
+run
+check "(v) exit 0" exit_is 0
+check "(v) reverts the newest red commit" subject_is 'Revert "new red file"'
+check "(v) keeps the pending commit" origin_file_is latest.txt new
+check "(v) removes the added failing file" origin_file_absent b.txt
+check "(v) does not report no culprit" no_output MAIN-RED-NO-CULPRIT
+
+case_dir w
+green=$(put a.txt good green)
+put first.txt first "unrun commit one" >/dev/null
+put second.txt second "unrun commit two" >/dev/null
+culprit=$(put a.txt bad "break after unrun commits")
+runs "$green:completed:success:1" "$culprit:completed:failure:2"
+failed_files 2 engine/failure.test.sh
+run
+check "(w) exit 0" exit_is 0
+check "(w) reverts the red commit after unrun commits" origin_file_is a.txt good
+check "(w) reports an automatic revert" alert_has MAIN-CI-AUTO-REVERT
+check "(w) does not report no culprit" no_output MAIN-RED-NO-CULPRIT
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"

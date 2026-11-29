@@ -114,6 +114,7 @@ fi
 
 mapfile -t hist < <(git rev-list --first-parent -n 31 "$decision_sha")
 good=
+culprit=
 for ((i = 1; i < ${#hist[@]}; i++)); do
   read_run "${hist[i]}" completed
   [[ $st == completed && $cc == success ]] && { good=${hist[i]}; break; }
@@ -126,27 +127,38 @@ if [[ -n $parent ]]; then
     current_id=$decision_run_id
     delta_status=0
     has_new_failed_files_in_runs "$parent_id" "$current_id" || delta_status=$?
-    if ((delta_status == 1)); then
+    if [[ -z $good ]] && ((delta_status == 0)); then
+      culprit=$decision_sha
+      id=$decision_run_id
+    elif ((delta_status == 1)); then
       echo "red run ${decision_sha:0:7} adds no failing files over ${parent:0:7}; nothing to do"
       decided
       exit 0
     fi
   fi
 fi
-if [[ -n $good ]]; then
-  mapfile -t cands < <(git rev-list --first-parent --reverse "$good..$decision_sha")
-else
-  mapfile -t cands < <(git rev-list --first-parent --reverse -n 31 "$decision_sha")
-fi
-culprit=
-for c in "${cands[@]}"; do
-  read_run "$c" completed
-  if [[ $st == completed && $cc == success ]]; then good=$c; continue; fi
-  if [[ $st == completed && $cc == failure ]]; then
-    candidate_id=$id
-    candidate_parent=$(git rev-parse --verify -q "$c^1" 2>/dev/null || :)
-    if [[ -n $candidate_parent ]]; then
-      read_run "$candidate_parent" completed
+if [[ -z $culprit ]]; then
+  if [[ -n $good ]]; then
+    mapfile -t cands < <(git rev-list --first-parent --reverse "$good..$decision_sha")
+  else
+    mapfile -t cands < <(git rev-list --first-parent --reverse -n 31 "$decision_sha")
+  fi
+  for c in "${cands[@]}"; do
+    read_run "$c" completed
+    if [[ $st == completed && $cc == success ]]; then good=$c; continue; fi
+    if [[ $st == completed && $cc == failure ]]; then
+      candidate_id=$id
+      candidate_parent=$(git rev-parse --verify -q "$c^1" 2>/dev/null || :)
+      parent_steps=0
+      st=none cc='' id=''
+      while [[ -n $candidate_parent ]] && ((parent_steps < ${#hist[@]})); do
+        read_run "$candidate_parent" completed
+        [[ $st == completed ]] && break
+        read_run "$candidate_parent"
+        if [[ $st != none && $st != completed ]]; then echo "waiting for the parent run of ${c:0:7} ($st)"; exit 0; fi
+        candidate_parent=$(git rev-parse --verify -q "$candidate_parent^1" 2>/dev/null || :)
+        parent_steps=$((parent_steps + 1))
+      done
       if [[ $st == completed && $cc == success ]]; then
         culprit=$c
         good=$candidate_parent
@@ -161,17 +173,16 @@ for c in "${cands[@]}"; do
         fi
         continue
       fi
+      alert MAIN-RED-NO-CULPRIT "commit ${c:0:7} has no completed parent verdict before red ${decision_sha:0:7}; candidates: $(printf '%.7s ' "${cands[@]}")"
+      decided; exit 0
     fi
-    if [[ $st == none ]]; then read_run "$candidate_parent"; fi
-    if [[ $st != none && $st != completed ]]; then echo "waiting for the parent run of ${c:0:7} ($st)"; exit 0; fi
-    alert MAIN-RED-NO-CULPRIT "commit ${c:0:7} has no completed parent verdict before red ${decision_sha:0:7}; candidates: $(printf '%.7s ' "${cands[@]}")"
+    if [[ $st == none ]]; then read_run "$c"; fi
+    [[ $st == none ]] && continue
+    if [[ $st != completed ]]; then echo "waiting for the run of ${c:0:7} ($st)"; exit 0; fi
+    alert MAIN-RED-NO-CULPRIT "commit ${c:0:7} has no usable completed run ($st${cc:+ $cc}) before red ${decision_sha:0:7}; candidates: $(printf '%.7s ' "${cands[@]}")"
     decided; exit 0
-  fi
-  if [[ $st == none ]]; then read_run "$c"; fi
-  if [[ $st != none && $st != completed ]]; then echo "waiting for the run of ${c:0:7} ($st)"; exit 0; fi
-  alert MAIN-RED-NO-CULPRIT "commit ${c:0:7} has no usable completed run ($st${cc:+ $cc}) before red ${decision_sha:0:7}; candidates: $(printf '%.7s ' "${cands[@]}")"
-  decided; exit 0
-done
+  done
+fi
 fi
 [[ -n $culprit ]] || { alert MAIN-RED-NO-CULPRIT "no new failing commit before ${decision_sha:0:7}"; decided; exit 0; }
 if [[ -n ${decision_run_id:-} && $culprit == "${decision_sha:-}" ]]; then id=$decision_run_id; fi
