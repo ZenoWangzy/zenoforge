@@ -27,6 +27,7 @@ case "$1 $2" in
         body:("<!-- vecta-hotfix-acceptance:start -->" + ({schema:"example.hotfix-acceptance/v1",status:"passed",accepted_by:"验收用户",accepted_head_sha:$acc,evidence:"验收用户 verified the fix in production"}|tojson) + "<!-- vecta-hotfix-acceptance:end -->"),
         statusCheckRollup:($required|map(row(.;$gate)))}'
    fi ;;
+ 'api --paginate') printf '%s\n' '[]' ;;
  'pr merge') printf '%s\n' "$@" > "$LOG" ;;
 esac
 STUB
