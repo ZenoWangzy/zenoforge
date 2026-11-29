@@ -395,7 +395,7 @@ test('maps the maintainer rulings registry to its metadata contract test', () =>
 
 test('maps the practices index and AGENTS pointer to their documentation check', () => {
   const suite = 'engine/practices-index.test.mjs';
-  for (const source of ['AGENTS.md', 'docs/agents/practices.md']) {
+  for (const source of ['AGENTS.md', 'docs/agents/practices.md', 'docs/adr/index.md']) {
     assert.deepEqual(focusedTestPaths([source], new Set([suite])), [suite], source);
   }
 });

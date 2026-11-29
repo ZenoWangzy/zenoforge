@@ -101,7 +101,7 @@ export const RELATED_TESTS = (await import('./related-tests-dir.mjs').catch(() =
   ]],
   ['CONTRIBUTING.md', ['engine/mac-autopilot/worker-rules-lanes.test.sh']],
   ['GLOSSARY.md', ['engine/mac-autopilot/worker-rules-lanes.test.sh']],
-  ['docs/adr/**', ['engine/mac-autopilot/worker-rules-lanes.test.sh']],
+  ['docs/adr/**', ['engine/mac-autopilot/worker-rules-lanes.test.sh', 'engine/practices-index.test.mjs']],
   ['.trellis/spec/**', ['engine/mac-autopilot/worker-rules-lanes.test.sh']],
   ['engine/mac-autopilot/required-pr-checks.json', [
     'engine/ci-priority-lane.test.mjs',
