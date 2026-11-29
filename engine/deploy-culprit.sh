@@ -471,10 +471,10 @@ open_main_red_test_file_streak_sweep() {
         continue
       fi
     fi
-    next_active="$(jq -c --arg file "$file" --argjson entry "$entry" '. + {($file):$entry}' <<< "$next_active")" || return 0
+    next_active="$(jq -c --arg file "$file" --slurpfile entry <(printf '%s\n' "$entry") '. + {($file):$entry[0]}' <<< "$next_active")" || return 0
   done
-  new_state="$(jq -cn --argjson active "$next_active" --argjson runs "$state_runs" \
-    '{version:1,active:$active,runs:$runs}')" || return 0
+  new_state="$(jq -cn --slurpfile active <(printf '%s\n' "$next_active") --argjson runs "$state_runs" \
+    '{version:1,active:$active[0],runs:$runs}')" || return 0
   main_red_test_file_streak_state_write "$new_state" || \
     echo "main-red-bisect: could not persist test-file streak state" >&2
 }
