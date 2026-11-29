@@ -63,11 +63,11 @@ def main():
     units = ledger_history.load_units(a)
     workers = json.load(open(os.path.join(a, "workers.json")))["workers"]
     log = os.path.join(a, "scheduler.log")
-    log_rows, future_stamped = ledger_history.scheduler_log_lines(log, now)
+    log_rows, future_stamped = ledger_history.scheduler_log_lines(log, now, history=True, strict=True)
     lines = []
     for raw in log_rows or []:
         m = LINE_RE.match(raw.rstrip("\n"))
-        if m and (t := ts(m.group(1))) and t >= since:
+        if m and (t := ts(m.group(1))) and since <= t <= now:
             lines.append((t, m.group(2)))
 
     # ---- 各环节：耗时（派发→回收）、token、结果 ----
@@ -97,8 +97,8 @@ def main():
     stages = {}
     for u in units:
         stages[u.get("stage")] = stages.get(u.get("stage"), 0) + 1
-    print("stages: " + " ".join(f"{k}={v}" for k, v in sorted(stages.items())))
-    live = sum(1 for w in workers if not w.get("harvested"))
+    print("stages: " + ("unknown" if args.now else " ".join(f"{k}={v}" for k, v in sorted(stages.items()))))
+    live = "unknown" if args.now else sum(1 for w in workers if not w.get("harvested"))
     # capacity-skips: one per unit skipped, and one per walk stopped since #583, so it reads low against older reports.
     print(f"workers: unharvested={live} dispatched={count(r'^dispatch (claim=\S+ (issue=\S+ )?)?mode=')} "
           f"capacity-skips={count(r'(skip dispatch|dispatch walk stopped) .*capacity')} ticks={count(r'^tick done')}")
@@ -126,7 +126,7 @@ def main():
         events = []
         for raw in open(gate, errors="ignore"):
             m = LINE_RE.match(raw.rstrip("\n"))
-            if m and (t := ts(m.group(1))) and "GATE " in m.group(2) and " main=" in m.group(2):
+            if m and (t := ts(m.group(1))) and t <= now and "GATE " in m.group(2) and " main=" in m.group(2):
                 events.append((t, "merge lane held" in m.group(2)))
         # 暂停（PAUSE）的拍只收割/验证，不评估合并车道：同一拍内 "paused by" 与 "tick done" 同戳，剔除后才算评估过门禁的拍。
         paused = {t for t, msg in lines if msg.startswith("paused by")}
@@ -148,13 +148,13 @@ def main():
         print(f"gate: held {held / 3600:.1f}h of {args.hours:g}h" + (" (current)" if held_now else ""))
 
     cooldown = os.path.join(a, "cooldown.json")
-    if os.path.exists(cooldown):
+    if not args.now and os.path.exists(cooldown):
         active = {p: u for p, u in json.load(open(cooldown)).items() if u > now.timestamp()}
         if active:
             print("cooldown active: " + " ".join(f"{p}(until {datetime.fromtimestamp(u, timezone.utc):%H:%MZ})" for p, u in active.items()))
 
     stuck = []
-    for u in units:
+    for u in ([] if args.now else units):
         st = u.get("stage")
         if st not in STUCK_MINUTES:
             continue
@@ -163,6 +163,8 @@ def main():
         age = int((now - entered).total_seconds() // 60) if entered else None
         if STUCK_MINUTES[st] == 0 or (age is not None and age >= STUCK_MINUTES[st]):
             stuck.append((st, u["id"], age, (u.get("note") or "")[:90]))
+    if args.now:
+        print("attention: unknown")
     if stuck:
         print("attention:")
         for st, uid, age, note in sorted(stuck):

@@ -114,7 +114,7 @@ station() {
   encoded="$(printf '%s' "$issue" | base64 -w0)"
   printf -v row '906\tpr\theld wait\t["ready-for-agent"]\t%s' "$encoded"
   jq -cn --argjson created_at "$created_at" --arg rows "$row" '{schema:4,created_at:$created_at,rows:$rows}' > "$A/intake-candidates.json"
-  python3 "$script_dir/station_health.py" --runtime "$A" --agent-home "$AGENT_HOME" --pause-file "$AGENT_HOME/PAUSE" --now "$now" >/dev/null
+  python3 "$script_dir/health-live-fixture.py" station_health --runtime "$A" --agent-home "$AGENT_HOME" --pause-file "$AGENT_HOME/PAUSE" --now "$now" >/dev/null
   jq -r .stations.intake.status "$A/station-health.json"
 }
 [[ "$(station 2026-11-07T01:40:00Z)" == HELD ]] || fail 'a hold under 2 x bound must be HELD'

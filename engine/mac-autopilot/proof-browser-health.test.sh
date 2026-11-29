@@ -91,7 +91,7 @@ small_output=""
 for name in long none small; do
   folder="$base/$name"
   output="$(PATH="$base/bin:$PATH" ZF_REPO=example/repo MAC_AUTOPILOT_RUNTIME_DIR="$folder" \
-    python3 "$script_dir/node_health.py" --runtime "$folder" --audit "$base/audit.jsonl" \
+    python3 "$script_dir/health-live-fixture.py" node_health --runtime "$folder" --audit "$base/audit.jsonl" \
       --hours 5 --now 2026-11-27T12:00:00Z --json "$folder/node-health.json" 2>&1)"
   [[ -n "$output" ]] || { printf 'node_health.py printed no scorecard for %s\n' "$name" >&2; exit 1; }
   [[ "$name" != small ]] || small_output="$output"

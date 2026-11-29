@@ -2,7 +2,13 @@
 # ---------- 3b. 完成清理：终态单元回收 clone，台账瘦身，日志轮转 ----------
 rotate_logs() {
   local f
-  for f in "$LOG" "$A"/alerts/*.md; do
+  if [[ -f "$LOG" ]] && (( $(wc -c < "$LOG") > 5242880 )); then
+    if [[ ! -f "$LOG.1" ]] || { gzip -c -- "$LOG.1" > "$LOG.1.tmp" && mv -f -- "$LOG.1.tmp" "$LOG.$(date -u +%Y%m%dT%H%M%S%N).gz"; }; then
+      mv -f "$LOG" "$LOG.1"
+    fi
+  fi
+  find "$(dirname -- "$LOG")" -maxdepth 1 -type f -name "$(basename -- "$LOG").*.gz" -mtime +30 -delete 2>/dev/null || :
+  for f in "$A"/alerts/*.md; do
     [[ -f "$f" ]] || continue
     (( $(wc -c < "$f") > 5242880 )) && mv -f "$f" "$f.1"
   done

@@ -55,7 +55,7 @@ open(f"{R}/scheduler.log", "w").write(
     "[2026-11-07T05:31:00Z] dispatch claim=owned issue=1 mode=fresh reason=initial pid=8 type=implement unit=issue-1\n")
 PY
 touch -d "$NOW - 1 hour" "$AGENT_HOME/logs/triage-triage-batch-20261107T050000Z-1.log"
-run() { python3 "$here/station_health.py" --runtime "$R" --agent-home "$AGENT_HOME" --pause-file "$AGENT_HOME/PAUSE" --now "$NOW" --alert; }
+run() { python3 "$here/health-live-fixture.py" station_health --runtime "$R" --agent-home "$AGENT_HOME" --pause-file "$AGENT_HOME/PAUSE" --now "$NOW" --alert; }
 field() { jq -r ".stations.$1.$2" "$R/station-health.json"; }
 
 run
@@ -90,7 +90,7 @@ echo 'ok - pause reports PAUSED and raises no alert'
 R="$test_env_root/runtime-held"; H="$test_env_root/home-held"; mkdir -p "$R/alerts" "$H/state" "$H/logs"
 echo '{"units":[]}' > "$R/units.json"
 echo '{"state":"ready-for-agent","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H/state/20.json"
-run() { python3 "$here/station_health.py" --runtime "$R" --agent-home "$H" --pause-file "$H/PAUSE" --now "$NOW" --alert; }
+run() { python3 "$here/health-live-fixture.py" station_health --runtime "$R" --agent-home "$H" --pause-file "$H/PAUSE" --now "$NOW" --alert; }
 stalls() { grep -c 'STATION-STALLED station=intake ' "$R/alerts/node-health.md" || true; }
 run
 [[ "$(field intake status)" == STALLED && "$(stalls)" == 1 ]] || fail 'no marker: intake with a 300 min wait must stay STALLED and alert'
@@ -190,7 +190,7 @@ echo '{"units":[]}' > "$R/units.json"
 echo '{"state":"ready-for-agent","state_changed_at":"2026-11-06T01:00:00Z"}' > "$H/state/4409.json"
 echo '{"state":"ready-for-agent","state_changed_at":"2026-11-06T02:00:00Z"}' > "$H/state/4799.json"
 echo '{"state":"ready-for-agent","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H/state/5563.json"
-run() { python3 "$here/station_health.py" --runtime "$R" --agent-home "$H" --pause-file "$H/PAUSE" --now "$NOW"; }
+run() { python3 "$here/health-live-fixture.py" station_health --runtime "$R" --agent-home "$H" --pause-file "$H/PAUSE" --now "$NOW"; }
 run
 [[ "$(field intake waiting)" == 3 ]] || fail 'without an intake candidate cache every ready-for-agent state must count'
 jq -cn --argjson at 1794030600 '{created_at: $at, schema: 4, rows: "5563\tpr\tTitle\t[\"enhancement\",\"ready-for-agent\"]\tZ2Fyb2Jh"}' > "$R/intake-candidates.json"
@@ -207,7 +207,7 @@ echo 'ok - a stale intake candidates file falls back to every ready-for-agent st
 
 # Release outs include verified production deployments, while a closer for that SHA remains the counted source.
 run_release_fixture() {
-  python3 "$here/station_health.py" --runtime "$R" --agent-home "$H" --pause-file "$H/PAUSE" --now "$NOW"
+  python3 "$here/health-live-fixture.py" station_health --runtime "$R" --agent-home "$H" --pause-file "$H/PAUSE" --now "$NOW"
 }
 SHA="$(printf 'd%.0s' {1..40})"
 SHA_PREFIX="$(printf 'd%.0s' {1..7})"

@@ -529,7 +529,7 @@ cat > "$a/units.json" <<JSON
 JSON
 printf '%s\n' "{\"units\":[{\"id\":\"fp-archived\",\"stage\":\"closed\",\"history\":[{\"stage\":\"review-approve\",\"at\":\"$(iso '-10 hours')\"}]}]}" > "$a/units-archive.json"
 : > "$f/audit.jsonl"
-python3 "$script_dir/node_health.py" --runtime "$a" --audit "$f/audit.jsonl" --hours 5 --now "$now" --json "$a/node-health.json" >/dev/null \
+python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$f/audit.jsonl" --hours 5 --now "$now" --json "$a/node-health.json" >/dev/null \
   || fail "node_health --json failed"
 jq -e '(.metrics | length > 0) and (.metrics | all(has("value_1h") and has("trend_1h") and has("short_window"))) and (.trend_metrics | type == "array")' "$a/node-health.json" >/dev/null \
   || fail "node_health scorecard omitted short-window fields or trend panel data"

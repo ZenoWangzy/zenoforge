@@ -6,6 +6,8 @@ dashboards and issue/PR dedupe need that history, so they read both files:
 units.json first (its row is the fresher copy when an id briefly exists in
 both places), then the archive. Duplicate ids collapse to the live row.
 """
+import glob
+import gzip
 import json
 import os
 import re
@@ -17,25 +19,30 @@ SCHEDULER_LINE_RE = re.compile(r"^\[(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\]")
 SCHEDULER_FUTURE_TOLERANCE = timedelta(seconds=300)
 
 
-def scheduler_log_lines(path, now):
-    """Read scheduler rows, skipping stamps over five minutes ahead; return rows and the skip count."""
-    rows, future_stamped = [], 0
-    try:
-        with open(path, errors="ignore") as source:
-            for raw in source:
-                match = SCHEDULER_LINE_RE.match(raw)
-                if match:
-                    try:
-                        at = datetime.strptime(match.group(1), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-                    except ValueError:
-                        at = None
-                    if at and at > now + SCHEDULER_FUTURE_TOLERANCE:
-                        future_stamped += 1
+def scheduler_log_lines(path, now, history=False, strict=False, contains=None):
+    rows, future_stamped, found = [], 0, False
+    paths = sorted(glob.glob(str(path) + ".*.gz")) + [str(path) + ".1", path] if history else [path]
+    for name in paths:
+        try:
+            opener = gzip.open if str(name).endswith(".gz") else open
+            with opener(name, "rt", errors="ignore") as source:
+                found = True
+                for raw in source:
+                    if contains and not any(word in raw for word in contains):
                         continue
-                rows.append(raw)
-    except OSError:
-        return None, 0
-    return rows, future_stamped
+                    match = SCHEDULER_LINE_RE.match(raw)
+                    if match:
+                        try:
+                            at = datetime.strptime(match.group(1), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                        except ValueError:
+                            at = None
+                        if at and at > now + (timedelta(0) if strict else SCHEDULER_FUTURE_TOLERANCE):
+                            future_stamped += 1
+                            continue
+                    rows.append(raw)
+        except OSError:
+            continue
+    return (rows, future_stamped) if found else (None, 0)
 
 
 def latest_scheduler_tick(path, now):
@@ -85,7 +92,7 @@ def release_acceptances(runtime, now=None, scheduler_rows=_SCHEDULER_ROWS_UNSET)
                 for raw in lines:
                     match = RELEASE_CLOSER_RE.search(raw)
                     at = _scheduler_event_time(raw)
-                    if not at or at > now + SCHEDULER_FUTURE_TOLERANCE:
+                    if not at or at > now:
                         continue
                     if not match:
                         continue
