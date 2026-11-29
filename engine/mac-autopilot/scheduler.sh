@@ -617,20 +617,20 @@ run_refill_intake_dispatch_phases() {
   (( INTAKE_ADDED == 0 || SECONDS >= ${AUTOPI_REFILL_LIMIT_SECONDS:-300} - 60 )) || dispatch_station_fresh || phase dispatch_pending true
 }
 refill_tick() {
-  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS refill_log_offset=0 live metrics rest_used
+  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS REFILL_INITIAL_WAIT_SECS=0 refill_log_offset=0 live metrics rest_used
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   refill_log_offset="$(cat "$A/.refill-dispatch-log-offset" 2>/dev/null || true)"
   if [[ ! "$refill_log_offset" =~ ^[0-9]+$ ]]; then
     [[ -f "$LOG" ]] && refill_log_offset="$(wc -c < "$LOG")"
   fi
-  acquire_scheduler_lock || return 75
+  refill_acquire_scheduler_lock || return 75
   rm -f -- "$A/.refill-stop" # left by a refill that was killed after a refused lock wait
   if ! step_timed state_schema state_schema_ok; then
     say "state schema invalid; refill stopped before external actions"
     echo "[$STAMP] invalid units/workers schema; supervisor recovery required" >> "$A/alerts/state.md"
     return 2
   fi
-  tick_gh_calls_begin
+  tick_gh_calls_begin; TICK_LOCK_WAIT=$REFILL_INITIAL_WAIT_SECS
   tick_roadmap_cache_begin
   MAIN_HEAD="$(git -C "$ROOT" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)"
   harvest_station_fresh || phase harvest_workers true

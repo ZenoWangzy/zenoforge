@@ -137,7 +137,7 @@ ledger_lock_holder_phase_into() { # sets LEDGER_HOLDER_PHASE to phase/pid, the h
 ledger_lock_holder_phase() { ledger_lock_holder_phase_into; printf '%s' "$LEDGER_HOLDER_PHASE"; }
 acquire_scheduler_lock_wait() { # $1: optional wait bound in seconds; past it the wait returns 1 and the caller decides
   local t0=$SECONDS rc=0 w_start holders="" nholders=0 h
-  refill_stopped && return 1
+  if [[ "${2:-}" != initial ]]; then refill_stopped && return 1; fi
   lock_us_now; local w0=$LOCK_US; w_start=$LOCK_US
   local me=$BASHPID ticket_start # $BASHPID inside $(...) would name the subshell, so the ticket records the waiter's own start
   local cls=1; if [[ "${TICK_LOCAL_REFILL:-false}" == true ]]; then cls=0; fi # same test as refill_lock_wait_spent: a refill goes first
@@ -167,6 +167,15 @@ acquire_scheduler_lock_wait() { # $1: optional wait bound in seconds; past it th
   if (( LOCK_US - w_start >= ${SCHED_LOCK_HOLD_LOG_SECS:-20} * 1000000 )); then # long waits name the holders seen while polling (lock-hold-log)
     say "scheduler lock wait pid=$BASHPID secs=$(( (LOCK_US - w_start) / 1000000 )) phase=${SCHED_LOCK_HOLDER_PHASE:-unknown} holders=${holders:-none}"
   fi
+  return "$rc"
+}
+refill_acquire_scheduler_lock() {
+  local started rc=0 outcome=acquired
+  lock_us_now; started=$LOCK_US
+  acquire_scheduler_lock_wait "${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20}" initial || { rc=$?; outcome=busy; }
+  lock_us_now
+  REFILL_INITIAL_WAIT_SECS=$(( (LOCK_US - started) / 1000000 ))
+  say "refill scheduler lock wait ms=$(( (LOCK_US - started) / 1000 )) outcome=$outcome"
   return "$rc"
 }
 reacquire_scheduler_lock_timed() { # the seconds waiting here go to tick-phases lock_wait=
