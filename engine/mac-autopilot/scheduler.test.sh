@@ -7132,7 +7132,7 @@ sched_case_unstubbed_gh() (
   printf '%s\n' '{"state":"ready-for-agent","hold":null}' > "$TF/agent-home/state/8803.json"
   export SCHED_TEST_UNSTUBBED_GH_CALL='api search/issues'
   local output rc
-  if output="$(tick --refill 2>&1)"; then rc=0; else rc=$?; fi
+  if output="$(tick 2>&1)"; then rc=0; else rc=$?; fi
   [[ "$rc" != 0 && "$output" == *'fixture reached real gh: api search/issues '* ]] || {
     printf 'scheduler.test.sh: unstubbed gh tick returned rc=%s output=%s\n' "$rc" "$output" >&2
     exit 1
