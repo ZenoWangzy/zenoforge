@@ -117,6 +117,10 @@ policy_runtime="$test_env_root/policy-runtime"
 policy_home="$test_env_root/policy-home"
 mkdir -p "$policy_repo/.zenoforge" "$policy_runtime/alerts" "$policy_home/mac-autopilot"
 jq '.forbidden = ["b"] | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
+printf '%s\n' '{"worker":{"mem_high":"2G","mem_max":"4G"}}' > "$policy_repo/.zenoforge/config.json"
+printf '%s\n' '{"worker":{"mem_high":"1G"}}' > "$policy_home/config.json"
+check "worker memory caps use host choices and target fallbacks" \
+  "$(env AGENT_HOME="$policy_home" ZF_REPO_DIR="$policy_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" bash -c 'source "$1/config.sh"; printf "%s|%s" "$(zf_worker_mem_cap mem_high)" "$(zf_worker_mem_cap mem_max)"' _ "$SCRIPT_DIR")" '1G|4G'
 printf '%s\n' '{"max_workers":8,"implement_cap":5,"daily_token_budget":100,"merge_gate":{"main_workflow":"target"}}' > "$policy_runtime/config.json"
 printf '%s\n' '{"max_workers":2,"daily_token_budget":30,"merge_gate":{"main_workflow":"host"}}' > "$policy_home/mac-autopilot/config.template.json"
 scheduler_policy() {
