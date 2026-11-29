@@ -143,7 +143,7 @@ fi
 
 source_fixture="$test_env_root/source-fixture"
 mkdir -p "$source_fixture/tools" "$source_fixture/engine/lib.d"
-cp "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh" "$MODEL_POLICY_TEST_REPO/tools/merge-pr-bootstrap.sh" "$MODEL_POLICY_TEST_REPO/tools/merge-pr-view.sh" "$source_fixture/tools/"
+cp "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh" "$MODEL_POLICY_TEST_REPO/tools/merge-pr-bootstrap.sh" "$MODEL_POLICY_TEST_REPO/tools/merge-pr-view.sh" "$MODEL_POLICY_TEST_REPO/tools/merge-pr-pin-dry.sh" "$source_fixture/tools/"
 cp "$MODEL_POLICY_TEST_REPO/engine/land-admit.sh" "$source_fixture/engine/"
 cp "$MODEL_POLICY_TEST_REPO"/engine/lib.d/{gh-key-cache.sh,transport.sh,issue-rest.sh,gh-budget.sh,gh-tick-cache.sh,gh-graphql-fallback.sh,gh-rest-fallback.py,gh-graphql-rest.py} "$source_fixture/engine/lib.d/"
 (cd "$test_env_root" && source "$source_fixture/tools/merge-pr.sh" && declare -F land_receipt_green >/dev/null) \

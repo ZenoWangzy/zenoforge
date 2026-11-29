@@ -135,6 +135,36 @@ run_merge_lane || :
 [[ "$(cat "$GH_MERGES_FILE")" == *'pr merge 772'* && "$(unit_field merge-result-valid .stage)" == merged ]] \
   || fail "a syntactically valid merge result was not allowed through the merge lane; calls=$(cat "$GH_MERGES_FILE"); log=$(tail -n 16 "$LOG")"
 
+original_repo="${REPO:-}"
+REPO=ZenoWangzy/zenoforge
+mkdir -p "$root/tools"
+export PIN_LANE_CALLS="$fixture/pin-lane.calls"
+printf -v PIN_LANE_EXTRA '%0400d' 0
+export PIN_LANE_EXTRA
+cat > "$root/tools/zf-pin-pr.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$PIN_LANE_CALLS"
+if [[ "${PIN_LANE_STALE:-0}" == 1 ]]; then printf 'pin-dry-update-branch:%s\n' "$2" >&2; exit 73; fi
+if [[ "${PIN_LANE_STALE:-0}" == 2 ]]; then printf 'pin-dry-update-branch:%s\n' "$2" >&2; exit 1; fi
+printf 'zf-pin-dry: live lander refused pin file set: .zenoforge/build.json .zenoforge/build/intended-changes.tsv %s; land-direct-main: fixture refusal\n' "$PIN_LANE_EXTRA" >&2
+exit 1
+SH
+set_candidate 772 "$good_head" agent/issue-772 merge-result-pin-refused
+run_merge_lane || :
+[[ ! -s "$GH_MERGES_FILE" ]] || fail 'the merge lane ignored the live lander refusal'
+grep -Fq "772 $good_head" "$PIN_LANE_CALLS" || fail 'the merge lane did not check the approved PR head'
+grep -Fq "$PIN_LANE_EXTRA; land-direct-main: fixture refusal" "$LOG" \
+  || fail 'the merge lane lost the pin file set or live lander message'
+ci_update_branch() { printf '%s\n' "$*" >> "$fixture/update.calls"; }
+set_candidate 772 "$good_head" agent/issue-772 merge-result-pin-stale
+PIN_LANE_STALE=1 run_merge_lane || :
+[[ ! -s "$GH_MERGES_FILE" ]] || fail 'the merge lane merged a stale pin check'
+grep -Fxq "772 $good_head" "$fixture/update.calls" || fail 'stale pin check did not use branch-update admission'
+set_candidate 772 "$good_head" agent/issue-772 merge-result-pin-spoofed
+PIN_LANE_STALE=2 run_merge_lane || :
+[[ "$(wc -l < "$fixture/update.calls")" == 1 ]] || fail 'unrelated failure output triggered a branch update'
+REPO="$original_repo"
+
 export WORKER_SCRATCH_ROOT="$fixture/worker-scratch"
 WT_ROOT="$fixture/worktrees"
 worker_dir="$WORKER_SCRATCH_ROOT/luna/live-merge-worker"

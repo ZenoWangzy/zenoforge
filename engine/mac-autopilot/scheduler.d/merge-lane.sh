@@ -299,7 +299,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/pr-body.sh"
 
 run_merge_lane_pass() {
   local scan_lock scan_skipped merge_max eval_sha gate_run suites grid glf gnet gtest tmpnr ready id pr adoption_pr_number approved head state branch adopted_head adopt_at adopted_label pre_merge_sha merge_sha merge_error merge_error_file merge_status checks red fails missing_required ready_at ready_sha rule_head rule_result rule_event rule_hint rule_actor rule_ok merge_result_errors merge_result_hint candidate_ids cands detail_started detail_elapsed candidate_pr candidate_head candidate_ref behind_main merge_head_fetch_started merge_head_fetch_elapsed merge_head_batch_ok=false carry red_out="" red_facts current_unit verified_by
-  local merge_worker
+  local merge_worker pin_status
   local -A merge_head_ref=()
   local -a merge_head_refspecs=() merge_head_refs=()
   if declare -F scheduler_scope_lib >/dev/null 2>&1; then
@@ -745,9 +745,9 @@ run_merge_lane_pass() {
     if [[ "$pre_merge_sha" =~ $SHA_RE ]]; then
       tick_prs_changed
       merge_error_file="$(mktemp)" || merge_error_file=""
-      merge_status=1
+      merge_status=1; pin_status=0
       if [[ -n "$merge_error_file" ]] && pushd "$ROOT" >/dev/null; then
-        if land_merge_pr "$pr" "$approved" >"$merge_error_file" 2>&1; then merge_status=0; else merge_status=$?; fi
+        if { if merge_lane_engine_pin_dry "$pr" "$approved"; then land_merge_pr "$pr" "$approved"; else pin_status=$?; (exit "$pin_status"); fi; } >"$merge_error_file" 2>&1; then merge_status=0; else merge_status=$?; fi
         popd >/dev/null || true
         merge_error="$(<"$merge_error_file")"
         rm -f -- "$merge_error_file"
@@ -778,8 +778,8 @@ run_merge_lane_pass() {
         merge_conflict_to_repair "$id" "$pr" "conflicts with main" "PR 与最新 main 冲突，GitHub 拒绝合并。git merge --no-edit origin/main，按两边意图解决冲突（迁移编号顺延到 main 之后），只运行静态检查并 push，由 PR CI 验证。" "$head"; pass_step_end conflict-repair "$pr"
       else
         source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/redact-secrets.sh" 2>/dev/null \
-          && merge_error="$(set -o pipefail; redact_secret_text "$merge_error" | tr '\n\t' '  ' | sed -E 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig; s/gh[pousr]_[[:alnum:]_]+|github_pat_[[:alnum:]_]+/[REDACTED]/g')" || merge_error='[redaction failed]'
-        say "merge skipped PR#$pr (synchronous squash merge failed: ${merge_error:0:300})"; pass_step_end skipped-merge-failed "$pr"
+          && merge_error="$(set -o pipefail; redact_secret_text "$merge_error" | tr '\t' ' ' | sed -E 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig; s/gh[pousr]_[[:alnum:]_]+|github_pat_[[:alnum:]_]+/[REDACTED]/g')" || merge_error='[redaction failed]'
+        say "merge skipped PR#$pr (synchronous squash merge failed: $(merge_lane_refusal_summary "$merge_error"))"; merge_lane_pin_update "$pr" "$approved" "$pin_status"; pass_step_end skipped-merge-failed "$pr"
       fi
     else
       say "merge skipped PR#$pr (pre-merge main SHA unavailable)"; pass_step_end skipped-main-sha "$pr"

@@ -3,6 +3,7 @@
 # Same scope as run-engine-tests.sh (every engine/**/*.test.sh). A suite without the bootstrap runs nothing in its shard: #972 reached main red that way.
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/engine/lib.d/gh-key-cache.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/merge-pr-view.sh"
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/merge-pr-pin-dry.sh"
 merge_pr_export_suites() { # pr dir paths...: copy the PR head's version of each path that exists there
   local pr="$1" dir="$2" root ref="refs/zf-merge-pr/$1" path
   shift 2

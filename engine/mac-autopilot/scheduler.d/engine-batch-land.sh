@@ -1,3 +1,28 @@
+merge_lane_engine_pin_dry() {
+  local repo="${REPO:-${ZF_REPO:-}}"
+  if [[ -z "$repo" ]]; then
+    scheduler_lib_context || { printf 'pin dry run: cannot determine merge repository\n' >&2; return 1; }
+    repo="$SCHEDULER_LIB_REPO"
+  fi
+  [[ "${repo,,}" == zenowangzy/zenoforge ]] || return 0
+  [[ -r "$ROOT/tools/zf-pin-pr.sh" ]] || { printf 'pin dry run: merge admission tool is missing\n' >&2; return 1; }
+  (cd "$ROOT" && bash "$ROOT/tools/zf-pin-pr.sh" "$@")
+}
+
+merge_lane_refusal_summary() {
+  local text="$1" line
+  while IFS= read -r line; do
+    if [[ "$line" == *'zf-pin-dry:'*'lander refused pin file set:'* ]]; then printf '%s\n' "$line"; return; fi
+  done <<< "$text"
+  text=${text//$'\n'/ }; text=${text//$'\t'/ }
+  printf '%.300s\n' "$text"
+}
+
+merge_lane_pin_update() {
+  [[ "$3" == 73 ]] || return 0
+  ci_update_branch "$1" "$2" || :
+}
+
 engine_batch_land() {
   local repo script merge_root limit max_prs mtimeout deadline fd list n head draft mergeable try out rc landed=0 skipped=0
   [[ "$(jqf -r '.engine_batch_land.enabled // false' <<<"$CFG")" == true ]] || return 0
@@ -33,11 +58,12 @@ engine_batch_land() {
       mergeable="$(gh pr view "$n" -R "$repo" --json mergeable -q .mergeable 2>/dev/null)" || mergeable=UNKNOWN
     done
     if [[ "$mergeable" != MERGEABLE ]]; then say "engine batch land PR#$n skipped: mergeable=${mergeable:-unknown}"; skipped=$((skipped + 1)); continue; fi
-    rc=0; out="$(cd "$merge_root" && timeout -k 10 "$mtimeout" bash "$script" "$n" 2>&1)" || rc=$?
+    rc=0; out="$(cd "$merge_root" && GH_REPO="$repo" timeout -k 10 "$mtimeout" bash "$script" "$n" "$head" 2>&1)" || rc=$?
     if (( rc == 0 )); then
       landed=$((landed + 1)); say "engine batch land PR#$n merged (head ${head:0:12})"
     else
-      skipped=$((skipped + 1)); say "engine batch land PR#$n skipped: merge-pr rc=$rc: $(grep -m1 -E 'refusing|error|failed' <<<"$out" | cut -c1-200)"
+      skipped=$((skipped + 1)); say "engine batch land PR#$n skipped: merge-pr rc=$rc: $(merge_lane_refusal_summary "$(grep -m1 -E 'refusing|error|failed' <<<"$out")")"
+      (cd "$merge_root" && GH_REPO="$repo" merge_lane_pin_update "$n" "$head" "$rc")
     fi
   done < <(jqf -r 'sort_by(.number) | .[] | [.number, .headRefOid, (.isDraft | tostring), .mergeable] | @tsv' <<<"$list")
   exec {fd}>&-
