@@ -19,11 +19,10 @@ log_output = (
 )
 
 
-def product_commit_age(prefixes):
-    variable = "ZF_PRODUCT_PATH_PREFIXES"
-    if prefixes is None:
-        os.environ.pop(variable, None)
-    else:
+def product_commit_age(prefixes, variable="ZF_PRODUCT_PATH_PREFIXES"):
+    os.environ.pop("ZF_PRODUCT_PATH_PREFIXES", None)
+    os.environ.pop("ZF_PRODUCT_PREFIXES", None)
+    if prefixes is not None:
         os.environ[variable] = prefixes
     loader = importlib.machinery.SourceFileLoader("tput_watch", sys.argv[1])
     spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -45,6 +44,7 @@ def product_commit_age(prefixes):
 
 assert product_commit_age(None) == (1, float(apps_timestamp))
 assert product_commit_age("lib/") == (1, float(lib_timestamp))
+assert product_commit_age("lib/", "ZF_PRODUCT_PREFIXES") == (1, float(lib_timestamp))
 assert product_commit_age("") == (1, float(apps_timestamp))
 PY
 

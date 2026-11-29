@@ -60,6 +60,7 @@ DEFAULT_PRODUCT_PATH_PREFIXES = (
 PRODUCT_PATH_PREFIXES = tuple(
     (
         os.environ.get("ZF_PRODUCT_PATH_PREFIXES")
+        or os.environ.get("ZF_PRODUCT_PREFIXES")
         or ",".join(DEFAULT_PRODUCT_PATH_PREFIXES)
     ).split(",")
 )
