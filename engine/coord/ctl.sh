@@ -3,6 +3,7 @@ set -euo pipefail
 
 engine_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "$engine_dir/config.sh"
+export AGENT_HOME
 REPO_DIR="$ZF_REPO_DIR"
 GIT_FETCH_TIMEOUT_SEC="${GIT_FETCH_TIMEOUT_SEC:-60}"
 source "$engine_dir/lib.d/transport.sh"
@@ -350,6 +351,13 @@ ctl_local_timer_list_update() {
   exec {lock_fd}>&-
 }
 
+ctl_rollback_local_timer() {
+  local timer_was_present="$1" timer="$2"
+  [[ "$timer_was_present" != true ]] || return 0
+  ctl_local_timer_list_update remove "$timer" || return 1
+  systemctl --user daemon-reload
+}
+
 ctl_enable() {
   local host="$1" env_file="$AGENT_HOME/host.env" host_file="$AGENT_HOME/host-id"
   local timers_file="$AGENT_HOME/timers.local.list" timer=zenoforge-renewd.timer timer_state temp timer_was_present=false
@@ -379,16 +387,16 @@ ctl_enable() {
   fi
   if ! systemctl --user daemon-reload; then
     ctl_restore_manager_environment
-    if [[ "$timer_was_present" != true ]] && ! ctl_local_timer_list_update remove "$timer"; then
-      ctl_error 'could not clear the renewal timer after reload failed'
+    if ! ctl_rollback_local_timer "$timer_was_present" "$timer"; then
+      ctl_error 'could not roll back the renewal timer after reload failed'
     fi
     ctl_error 'could not reload the user service manager'
     return 3
   fi
   if ! systemctl --user start "$timer"; then
     ctl_restore_manager_environment
-    if [[ "$timer_was_present" != true ]] && ! ctl_local_timer_list_update remove "$timer"; then
-      ctl_error 'could not clear the renewal timer after startup failed'
+    if ! ctl_rollback_local_timer "$timer_was_present" "$timer"; then
+      ctl_error 'could not roll back the renewal timer after startup failed'
     fi
     ctl_error 'could not start coordination renewal timer'
     return 3

@@ -147,7 +147,18 @@ run_coord test-b coord_release issue-4 owner-b
 run_ctl control set drain=
 cat >"$fixture/bin/systemctl" <<'SYSTEMCTL'
 #!/usr/bin/env bash
-if [[ "${1:-}" == --user && ( "${2:-}" == daemon-reload || "${2:-}" == start ) ]]; then
+if [[ "${1:-}" == --user && "${2:-}" == daemon-reload ]]; then
+  reload_count=0
+  if [[ -f "$ZF_COORD_SYSTEMCTL_LOG" ]]; then
+    reload_count="$(grep -Fc -- '--user daemon-reload' "$ZF_COORD_SYSTEMCTL_LOG" || true)"
+  fi
+  if [[ "$reload_count" == 0 ]]; then
+    [[ -r "$AGENT_HOME/timers.local.list" ]] \
+      && grep -Eq '^zenoforge-renewd\.timer([[:space:]]|$)' "$AGENT_HOME/timers.local.list" \
+      || exit 42
+  fi
+fi
+if [[ "${1:-}" == --user && "${2:-}" == start ]]; then
   [[ -r "$AGENT_HOME/timers.local.list" ]] \
     && grep -Eq '^zenoforge-renewd\.timer([[:space:]]|$)' "$AGENT_HOME/timers.local.list" \
     || exit 42
@@ -194,9 +205,10 @@ fi
   exit 1
 }
 failed_agent="$fixture/agent-failed-timer-start"
+failed_systemctl_log="$fixture/failed-systemctl.log"
 if AGENT_HOME="$failed_agent" ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID=test-a \
   MAC_AUTOPILOT_RUNTIME_DIR="$fixture/autopi" ZF_COORD_TEST_ACTIVE_UNITS="$fixture/active-units" \
-  ZF_COORD_TEST_TIMER_START_STATE=fail ZF_COORD_SYSTEMCTL_LOG="$fixture/systemctl.log" PATH="$fixture/bin:$PATH" \
+  ZF_COORD_TEST_TIMER_START_STATE=fail ZF_COORD_SYSTEMCTL_LOG="$failed_systemctl_log" PATH="$fixture/bin:$PATH" \
   bash "$engine/coord/ctl.sh" enable --host-id test-e; then
   echo 'ctl.test.sh: enable succeeded after the renewal timer failed to start' >&2
   exit 1
@@ -205,7 +217,12 @@ fi
   echo 'ctl.test.sh: enable left settings after the renewal timer failed to start' >&2
   exit 1
 }
-grep -Fxq -- '--user set-environment ZF_COORD=off ZF_HOST_ID=test-a' "$fixture/systemctl.log" || {
+[[ "$(grep -Fc -- '--user daemon-reload' "$failed_systemctl_log")" == 2 ]] || {
+  echo 'ctl.test.sh: failed startup did not reload after removing the local timer entry' >&2
+  exit 1
+}
+grep -Fxq -- '--user set-environment ZF_COORD=off ZF_HOST_ID=test-a' \
+  "$failed_systemctl_log" || {
   echo 'ctl.test.sh: enable did not restore the service environment after startup failed' >&2
   exit 1
 }
@@ -300,7 +317,7 @@ fi
 clear_claim_fixtures
 run_ctl purge
 printf '%s\n' custom.timer zenoforge-renewd.timer >"$agent/timers.local.list"
-AGENT_HOME="$agent" ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID=test-a \
+env -u AGENT_HOME ZF_HOME="$agent" ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID=test-a \
   MAC_AUTOPILOT_RUNTIME_DIR="$fixture/autopi" ZF_COORD_TEST_ACTIVE_UNITS="$fixture/active-units" \
   ZF_COORD_SYSTEMCTL_LOG="$fixture/systemctl.log" PATH="$fixture/bin:$PATH" \
   bash "$engine/coord/ctl.sh" enable --host-id test-c
