@@ -31,7 +31,7 @@ coord_provider_quota_status_json() {
   local -a markers=()
   if declare -F coord_now_s >/dev/null 2>&1; then now="$(coord_now_s)" || return 3; else now="$(date +%s)" || return 3; fi
   [[ "$now" =~ ^[0-9]+$ ]] || return 3
-  runtime="${MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_SUPERVISOR_DIR:-${ZF_REPO_DIR:-${AGENT_HOME:-$HOME}/.scratch-supervisor}/autopi}}"
+  runtime="${MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_SUPERVISOR_DIR:-${ZF_REPO_DIR:-${AGENT_HOME:-$HOME}}/.scratch-supervisor}/autopi}"
   cooldown_file="${ZF_COORD_COOLDOWN_FILE:-$runtime/cooldown.json}"
   if [[ -e "$cooldown_file" ]] && ! jq -e 'type == "object"' "$cooldown_file" >/dev/null 2>&1; then cooldown_unknown=true; fi
   for provider in codex claude zcode web-advisor-provider; do

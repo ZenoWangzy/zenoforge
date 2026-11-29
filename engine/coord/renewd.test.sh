@@ -100,7 +100,8 @@ run_coord_b() {
 }
 
 run_renewd() {
-  env AGENT_HOME="$agent" ZF_COORD=on ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID="${ZF_COORD_TEST_HOST_ID:-test-a}" \
+  env -u MAC_AUTOPILOT_RUNTIME_DIR -u MAC_AUTOPILOT_SUPERVISOR_DIR -u ZF_COORD_COOLDOWN_FILE \
+    AGENT_HOME="$agent" ZF_COORD=on ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID="${ZF_COORD_TEST_HOST_ID:-test-a}" \
     ZF_COORD_CLOCK_FILE="$clock" ZF_COORD_TEST_RUNNER_DIR="$runner" ZF_COORD_TEST_CLOCK_FILE="$clock" \
     ZF_COORD_TEST_STOP_LOG="$ZF_COORD_TEST_STOP_LOG" PATH="$fixture/bin:$PATH" \
     bash "$engine/coord/renewd.sh" --once
@@ -123,6 +124,8 @@ seed_claim() {
 seed_claim
 printf 'test-instance\n' >"$agent/coord/instance"
 : >"$ZF_COORD_TEST_PUSH_LOG"
+mkdir -p "$repo/.scratch-supervisor/autopi"
+printf '{"codex":300}\n' >"$repo/.scratch-supervisor/autopi/cooldown.json"
 run_renewd
 claim="$(git --git-dir="$remote" cat-file blob refs/claims/issue-123:claim.json)"
 jq -e '.owner == "owner-a" and .renewed_at == 0 and .expires_at == 900' <<<"$claim" >/dev/null
@@ -130,6 +133,7 @@ claim_b="$(git --git-dir="$remote" cat-file blob refs/claims/issue-122:claim.jso
 jq -e '.owner == "owner-z" and .renewed_at == 0 and .expires_at == 900' <<<"$claim_b" >/dev/null
 status="$(git --git-dir="$remote" cat-file blob refs/status/test-a:worker.json)"
 jq -e '.host == "test-a" and .instance == "test-instance" and .proto == 1' <<<"$status" >/dev/null
+jq -e '.quota.providers.codex.state == "cooling" and .quota.providers.codex.until == 300' <<<"$status" >/dev/null
 [[ "$(wc -l <"$ZF_COORD_TEST_PUSH_LOG" | tr -d ' ')" == 1 ]]
 run_coord coord_release issue-122 owner-z
 
