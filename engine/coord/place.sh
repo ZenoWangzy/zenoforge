@@ -256,8 +256,20 @@ coord_place_event_claim() {
   fi
 }
 
+coord_place_qualified_hosts() {
+  local hosts="$1" candidate="$2" provider="${3:-}" host caps qualified='[]'
+  while IFS= read -r host; do
+    [[ -n "$host" ]] || continue
+    caps="$(jq -c '.caps' <<<"$host")" || return 3
+    if coord_place_requirements_met "$caps" "$candidate" "$provider"; then
+      qualified="$(jq -cn --slurpfile qualified <(printf '%s\n' "$qualified") --slurpfile host <(printf '%s\n' "$host") '$qualified[0] + [$host[0]]')" || return 3
+    fi
+  done < <(jq -c '.[] | select(.draining != true)' <<<"$hosts")
+  printf '%s\n' "$qualified"
+}
+
 coord_place_candidate() {
-  local candidate="$1" stage="${2:-}" provider="${3:-}" tick_id="${4:-}" number id key claim='{}' status now hosts host caps qualified='[]' self_eligible=false count rank ranked visible_ticks
+  local candidate="$1" stage="${2:-}" provider="${3:-}" tick_id="${4:-}" number id key claim='{}' status now hosts host qualified count rank ranked visible_ticks
   [[ "${ZF_COORD:-off}" == on ]] || { printf 'eligible\n'; return 0; }
   [[ -n "$stage" ]] || return 2
   jq -e 'type == "object"' <<<"$candidate" >/dev/null 2>&1 || return 2
@@ -284,20 +296,18 @@ coord_place_candidate() {
   fi
   now="$(coord_now_s)" || return 3
   hosts="$(coord_place_live_hosts "$now")" || return 3
-  while IFS= read -r host; do
-    [[ -n "$host" ]] || continue
-    caps="$(jq -c '.caps' <<<"$host")" || return 3
-    if coord_place_requirements_met "$caps" "$candidate" "$provider"; then
-      qualified="$(jq -cn --slurpfile qualified <(printf '%s\n' "$qualified") --slurpfile host <(printf '%s\n' "$host") '$qualified[0] + [$host[0]]')" || return 3
-      [[ "$(jq -r '.host' <<<"$host")" != "$ZF_HOST_ID" ]] || self_eligible=true
-    fi
-  done < <(jq -c '.[] | select(.draining != true)' <<<"$hosts")
+  qualified="$(coord_place_qualified_hosts "$hosts" "$candidate" "$provider")" || return 3
+  if [[ "$(jq -r 'length' <<<"$qualified")" == 0 ]]; then
+    coord_remote_refresh force || return 3
+    hosts="$(coord_place_live_hosts "$now")" || return 3
+    qualified="$(coord_place_qualified_hosts "$hosts" "$candidate" "$provider")" || return 3
+  fi
   if [[ "$(jq -r 'length' <<<"$qualified")" == 0 ]]; then
     coord_place_event_claim "$key" || return 3
     printf 'unplaceable\n'
     return 0
   fi
-  [[ "$self_eligible" == true ]] || { printf 'ineligible\n'; return 0; }
+  [[ "$(jq -r --arg host "$ZF_HOST_ID" 'any(.[]; .host == $host)' <<<"$qualified")" == true ]] || { printf 'ineligible\n'; return 0; }
   if coord_place_affinity_wait "$claim" "$stage" "$qualified" "$now"; then
     printf 'affinity\n'
     return 0
