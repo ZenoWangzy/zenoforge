@@ -1456,9 +1456,8 @@ def main():
     flow_details = {"entered": entered, "merged": merged, "wip_age": wip_rows, "wait_by_cause": wait_by_cause}
     ledger_ok = ledger_history.live_ledger_readable(a); metrics["ci.held_ready_pct"] = held_ready_pct(units, ledger_ok); metrics.update(flow_unstarted_health.collect(a, units, now, ledger_ok))
     spend = read_json(os.path.join(a, "ci-spend.json"))
-    metrics["ci.waste_runner_pct"], metrics["ci.pr_failed_cancelled_runner_pct"] = ci_spend_health.collect(spend, ts(spend.get("sampled_at")), now)
+    metrics["ci.waste_runner_pct"], metrics["ci.pr_failed_cancelled_runner_pct"] = ci_spend_health.collect(spend, ts(spend.get("sampled_at")), now); metrics.update(ci_queue_wait.metrics(spend, now)); sample_counts.update(ci_queue_wait.sample_counts(spend, now)); short_windows.update(ci_queue_wait.windows(spend, now))
     metrics[ci_wall_health.METRIC_ID], pr_wall_p90 = ci_wall_health.score_values(spend, now, ts)
-    metrics.update(ci_queue_wait.metrics(spend, now)); sample_counts.update(ci_queue_wait.sample_counts(spend, now)); short_windows.update(ci_queue_wait.windows(spend, now))
     audit = read_cancel_audit(args.audit, repo)
     metrics.update(cancel_metrics(audit, now - timedelta(hours=24), now)[0])  # a 5 h window scaled to a day read one event as 4.8
     _, metrics["ci.priority_hold_runs_48h"] = cancel_metrics(audit, now - timedelta(hours=48), now)
