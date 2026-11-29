@@ -19,4 +19,4 @@ ADRs record surprising, hard-to-reverse decisions; read the Do not lines before 
 | [0013](0013-auto-pin-attempt-logs.md) | Auto-pin retries archive the previous attempt. | accepted | auto-pin, pin attempt, retry, `tools/auto-pin.sh` |
 | [0014](0014-release-lane-acquire-waits-through-lease.md) | Release lane acquisition waits through lease takeover. | accepted | release lane, lease takeover, `COORD_LEASE_SECONDS`, `ZF_COORD_RELEASE_LANE_WAIT_SECONDS` |
 | [0015](0015-prs-use-unique-adr-numbers.md) | PRs reserve unique ADR numbers. | accepted | ADR number, open PR, `origin/main` |
-| [0016](0016-fresh-snapshot-before-writer-admission.md) | Coordinated code-writing dispatches force a fresh footprint snapshot after claim acquisition. | accepted | unit loop, writer claim, footprint, snapshot refresh |
+| [0017](0017-fresh-snapshot-before-writer-admission.md) | Coordinated code-writing dispatches force a fresh footprint snapshot after claim acquisition. | accepted | unit loop, writer claim, footprint, snapshot refresh |
