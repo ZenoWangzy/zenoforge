@@ -152,10 +152,12 @@ worker_scope_exec() { # pid-file output-file launcher... -- command...; executed
 }
 
 worker_scope_close_tick_step_lock() { # close the inherited step lock in the worker launch child
-  local fd="${TICK_STEP_LOCK_FD:-}"
-  [[ "$fd" =~ ^[1-9][0-9]+$ ]] || { unset TICK_STEP_LOCK_FD; return 0; }
-  exec {fd}>&- || return 1
-  unset TICK_STEP_LOCK_FD
+  local fd
+  for fd in ${TICK_STEP_LOCK_FDS:-${TICK_STEP_LOCK_FD:-}}; do
+    [[ "$fd" =~ ^[1-9][0-9]+$ ]] || continue
+    exec {fd}>&- || return 1
+  done
+  unset TICK_STEP_LOCK_FD TICK_STEP_LOCK_FDS
 }
 
 worker_scope_launch() { # pid-file workdir output-file launcher... -- command...; sets WORKER_SCOPE_PID, WORKER_SCOPE_PID_START (scope only) and WORKER_SCOPE_LAUNCHER_PID; returns 3 on a scope start timeout (WORKER_SCOPE_TIMEOUT_SCOPE, WORKER_SCOPE_WAITED), never an unscoped retry

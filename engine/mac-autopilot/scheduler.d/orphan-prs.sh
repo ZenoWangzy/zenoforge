@@ -5,19 +5,27 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/aged-pr-dependencies.sh"
 
 # ---------- 4b. 环节 SLO 护栏：每个等待环节有预算，超了写 alerts/slo.md（每单元每次停留只报一次） ----------
 handoff_pr_waiting() { # PR issue: unresolved handoffs retain every associated PR
-  local pr_number="$1" n="${2:-0}" state_file episode read_status
+  local pr_number="$1" n="${2:-0}" state_file episode read_status related_issues
   jqf -e --argjson pr "$pr_number" 'index($pr) != null' <<<"${HANDOFF_WAIT_PRS:-[]}" >/dev/null && return 0
-  jqf -e --argjson pr "$pr_number" --argjson n "$n" 'any(.units[]; .hold_handoff_waiting == true and (.pr == $pr or .issue == $n or ((.hold_handoff_wait_issues // []) | index($n)) != null))' "$UNITS" >/dev/null && return 0
-  (( n > 0 )) || return 1
-  state_file="${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json"
-  if episode="$(jqf_optional_file "$state_file" -r 'select(.state == "ready-for-agent") | .scheduler_handoff.episode // empty' 2>/dev/null)"; then :
-  else
-    read_status=$?
-    (( read_status == 64 )) || return "$read_status"
-    episode=""
-  fi
-  [[ -n "$episode" ]] || return 1
-  ! units_history_index | jqf -e --argjson n "$n" --arg episode "$episode" 'any(.units[]; .issue == $n and .hold_handoff_episode == $episode)' >/dev/null
+  related_issues="$(jqf -r --argjson pr "$pr_number" '
+    [.[] | select(.number == $pr) | (.body // "")
+      | [match("(?i)\\b(?:fix(?:es)?|closes|resolves)[[:space:]:]+#(?<id>[0-9]+)"; "g") | .captures[0].string] as $fixes
+      | [match("(?im)^[[:space:]]*[-*]?[[:space:]]*refs[[:space:]:]+#(?<id>[0-9]+)"; "g") | .captures[0].string] as $refs
+      | (if ($fixes | length) > 0 then $fixes else $refs end)[] | tonumber] | unique | .[]' <<<"${HANDOFF_PR_CENSUS:-[]}")" || return 0
+  for n in "$n" $related_issues; do
+    jqf -e --argjson pr "$pr_number" --argjson n "$n" 'any(.units[]; .hold_handoff_waiting == true and (.pr == $pr or .issue == $n or ((.hold_handoff_wait_issues // []) | index($n)) != null))' "$UNITS" >/dev/null && return 0
+    (( n > 0 )) || continue
+    state_file="${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json"
+    if episode="$(jqf_optional_file "$state_file" -r 'select(.state == "ready-for-agent") | .scheduler_handoff.episode // empty' 2>/dev/null)"; then :
+    else
+      read_status=$?
+      (( read_status == 64 )) || return "$read_status"
+      episode=""
+    fi
+    [[ -n "$episode" ]] || continue
+    ! units_history_index | jqf -e --argjson n "$n" --arg episode "$episode" 'any(.units[]; .issue == $n and .hold_handoff_episode == $episode)' >/dev/null && return 0
+  done
+  return 1
 }
 orphan_issue_states() { # issue numbers... → {number:{state,labels}} from one targeted GraphQL census
   (( $# > 0 )) || { printf '{}\n'; return 0; }
