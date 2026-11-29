@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
+load_target_config() {
+  set -euo pipefail
+  here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+  source "$here/../config.sh"
+  config=$(zf_config_file hotfix.json) || config=
+  if [[ -z $config || $config != "$ZF_CONFIG_ROOT/hotfix.json" ]]; then
+    echo 'hf-apply-dist: target hotfix.json must define apply_dist' >&2; exit 1
+  fi
+  jq -e . "$config" >/dev/null 2>&1 || { echo 'hf-apply-dist: invalid hotfix.json' >&2; exit 1; }
+  if ! jq -e 'type == "object" and has("apply_dist")' "$config" >/dev/null 2>&1; then
+    echo 'hf-apply-dist: target hotfix.json must define apply_dist' >&2; exit 1
+  fi
+}
 transport_path="$(dirname -- "${BASH_SOURCE[0]}")/../lib.d/transport.sh"
 if [[ ! -f "$transport_path" ]]; then transport_path="$(git rev-parse --show-toplevel)/engine/lib.d/transport.sh"; fi
 source "$transport_path"
+load_target_config
 set -euo pipefail
-here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-source "$here/../config.sh"
-config=$(zf_config_file hotfix.json) || config=
-if [[ -z $config || $config != "$ZF_CONFIG_ROOT/hotfix.json" ]]; then
-  echo 'hf-apply-dist: target hotfix.json must define apply_dist' >&2; exit 1
-fi
-jq -e . "$config" >/dev/null 2>&1 || { echo 'hf-apply-dist: invalid hotfix.json' >&2; exit 1; }
-if ! jq -e 'type == "object" and has("apply_dist")' "$config" >/dev/null 2>&1; then
-  echo 'hf-apply-dist: target hotfix.json must define apply_dist' >&2; exit 1
-fi
 (($# == 3)) && [[ $1 =~ ^[0-9a-f]{7,40}$ && $2 =~ ^[a-z0-9-]+$ && -f $3 ]] || { echo 'usage: hf-apply-dist.sh <main-sha> <tag> <coord.md>' >&2; exit 2; }
 if ! jq -e '.apply_dist | type == "object" and ([.host,.host_env,.repo_env,.release_unit,.backup_root,.coord_root,.registry,.package_dir,.container_path,.repo_home_relative] | all(.[]; type == "string" and test("^[A-Za-z0-9_./@-]+$"))) and ([.host_env,.repo_env] | all(.[]; test("^[A-Za-z_][A-Za-z0-9_]*$"))) and ([.backup_root,.coord_root,.registry,.container_path] | all(.[]; startswith("/"))) and ([.package_dir,.repo_home_relative] | all(.[]; startswith("/") | not)) and (.containers | type == "array" and length > 0 and all(.[]; type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.-]*$"))) and ([.install,.build,.restart] | all(.[]; type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\n") | not))))' "$config" >/dev/null; then
   echo 'hf-apply-dist: invalid distribution installation configuration' >&2; exit 1
