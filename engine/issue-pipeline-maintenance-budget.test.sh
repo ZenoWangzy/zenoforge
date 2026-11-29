@@ -90,11 +90,19 @@ sweep_blocking_issue_roots() { CALLS+=(needs-info-blocker-roots); }
 sweep_unlabeled_issues() { CALLS+=(needs-info-unlabeled); }
 reconcile_needs_info_issues() { CALLS+=(needs-info-loop); }
 sweep_closed_ready_states() { CALLS+=(closed-state-sweep); }
+roadmap_completion_sweep() { [[ "${RECORD_COMPLETION_SWEEPS:-0}" != 1 ]] || CALLS+=(roadmap-completion-sweep); }
+hold_comment_review_sweep() { [[ "${RECORD_COMPLETION_SWEEPS:-0}" != 1 ]] || CALLS+=(hold-comment-review-sweep); }
 manual_pause_is_valid() { return 1; }
 main_red_bisect_sweep() { CALLS+=(main-red-bisect); }
 sweep_batch_state() { CALLS+=(batch-state); }
 
 DRY_RUN=0
+RECORD_COMPLETION_SWEEPS=1
+maintenance_run_optional_step roadmap-completion-sweep
+maintenance_run_optional_step hold-comment-review-sweep
+check 'maintenance runs both completion checks' "${CALLS[*]}" 'roadmap-completion-sweep hold-comment-review-sweep'
+RECORD_COMPLETION_SWEEPS=0
+CALLS=()
 TICK_UNIT_TIMEOUT_SECONDS=120
 MAINTENANCE_STEP_RESERVE_SECONDS=15
 MAINTENANCE_REQUIRED_SLOT_SECONDS=55
@@ -306,6 +314,7 @@ export -f maintenance_step_mark maintenance_resume_cursor
 export -f slice_call checks_blocked_sweep hold_sweep supervisor_hold_sweep hand_completion_events_run_once
 export -f reconcile_maintainer_outcomes flush_maintainer_outcome_digest read_needs_info_email_replies
 export -f sweep_reopened_issues sweep_unlabeled_issues reconcile_needs_info_issues main_red_bisect_sweep
+export -f roadmap_completion_sweep hold_comment_review_sweep
 export -f sweep_batch_state sweep_blocking_issue_roots profile_mark manual_pause_is_valid
 slice_scheduler="$test_env_root/maintenance-slice-scheduler.sh"
 cat > "$slice_scheduler" <<'SH'

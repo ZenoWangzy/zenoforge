@@ -34,12 +34,13 @@
 # containment for a bot with production reach).
 set -euo pipefail
 IMPLEMENT_RECENT_SKIP_SECONDS=600
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=./lib.sh
 source "$SCRIPT_DIR/lib.sh"; gh_tick_cache_begin || exit 1
 source "$SCRIPT_DIR/lib.d/triage-filter.sh"
 source "$SCRIPT_DIR/issue-pipeline-slices.sh"
+source "$SCRIPT_DIR/lib.d/roadmap-completion.sh"
+source "$SCRIPT_DIR/lib.d/hold-comment-review.sh"
 source "$SCRIPT_DIR/hand-completion-refill.sh"
 source "$SCRIPT_DIR/lib.d/release-walk.sh"; source "$SCRIPT_DIR/lib.d/release-station.sh"
 # shellcheck source=./lib.d/triage-solo.sh
@@ -1323,17 +1324,14 @@ maintenance_record_deferred_step() { # section tick; emit one bell signature at 
     fi
   fi
 }
-
 maintenance_scheduler_log() { # one line for node health; a tick without the runtime dir has no health to feed
   local runtime_dir="${MAC_AUTOPILOT_RUNTIME_DIR:-${REPO_DIR:+$REPO_DIR/.scratch-supervisor/autopi}}"
   [[ -n "$runtime_dir" && -d "$runtime_dir" ]] || return 0
   printf '[%s] issue-pipeline: %s\n' "$(date -u +%FT%TZ)" "$1" >> "$runtime_dir/scheduler.log" 2>/dev/null || true
 }
-
 maintenance_clear_deferred_step() {
   rm -f -- "$AGENT_HOME/night/maintenance-deferral-state.json" 2>/dev/null || true
 }
-
 maintenance_now_epoch_ms() {
   local realtime="${EPOCHREALTIME/./}"
   if [[ "$realtime" =~ ^[0-9]+$ ]]; then
@@ -1397,6 +1395,8 @@ maintenance_run_optional_step() { # bounded maintenance work that can yield to r
         echo "issue-pipeline: supervisor hold sweep failed; ownerless tickets remain for next tick" >&2
       fi
       ;;
+    roadmap-completion-sweep) [ "$DRY_RUN" = 1 ] || roadmap_completion_sweep ;;
+    hold-comment-review-sweep) [ "$DRY_RUN" = 1 ] || hold_comment_review_sweep ;;
     closed-state-sweep)
       if [ "$DRY_RUN" != "1" ] && ! sweep_closed_ready_states; then
         echo "issue-pipeline: closed ready-for-agent sweep failed; retrying next tick" >&2
@@ -1480,7 +1480,7 @@ run_post_dispatch_maintenance() {
   local resume_suffix=0 original_gh_deadline="${ZF_GH_CALL_DEADLINE_EPOCH_MS:-}"
   local original_gmail_deadline="${ZF_GMAIL_CALL_DEADLINE_EPOCH_MS:-}" original_email_stop_at="${ZF_NEEDS_INFO_EMAIL_STOP_AT_SECONDS:-}"
   local -a prefix_steps=(checks-blocked-sweep hold-sweep supervisor-hold-sweep hand-completion-events founder-outcome-recovery)
-  local -a suffix_steps=(needs-info-unlabeled needs-info-loop closed-state-sweep main-red-bisect batch-state needs-info-blocker-roots) # roots last: it spends all the time it gets and resumes by its own cursor
+  local -a suffix_steps=(needs-info-unlabeled needs-info-loop roadmap-completion-sweep hold-comment-review-sweep closed-state-sweep main-red-bisect batch-state needs-info-blocker-roots) # roots last: it spends all the time it gets and resumes by its own cursor
   [[ "$required_slot" =~ ^[1-9][0-9]*$ ]] || required_slot=55
   [[ "$reopen_slot" =~ ^[1-9][0-9]*$ ]] || reopen_slot=18
   (( required_slot >= 55 )) || required_slot=55
