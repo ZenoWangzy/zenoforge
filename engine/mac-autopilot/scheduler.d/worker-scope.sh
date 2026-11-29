@@ -139,7 +139,7 @@ worker_scope_exec() { # pid-file output-file launcher... -- command...; executed
   worker_command=("$@")
   if [[ "$WORKER_SCOPE_MODE" == scope ]]; then
     proc_sh="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/proc.sh"
-    exec "$WORKER_SCOPE_SYSTEMD_RUN" --user --scope --quiet --slice="${ZF_WORKER_SLICE:-zf-workers.slice}" -p "TasksMax=$WORKER_TASKS_MAX" \
+    exec "$WORKER_SCOPE_SYSTEMD_RUN" --user --scope --quiet --slice="${ZF_WORKER_SLICE:-zf-workers.slice}" -p "TasksMax=$WORKER_TASKS_MAX" -p "TimeoutStopSec=${ZF_WORKER_SCOPE_STOP_SEC:-15}" \
       -p "CPUQuota=${AGENT_WORKER_CPU_QUOTA:-200%}" -p "CPUWeight=${AGENT_WORKER_CPU_WEIGHT:-10}" -p "MemoryHigh=${AGENT_WORKER_MEM_HIGH:-2G}" -- \
       setsid bash -c 'source "$8" || exit 125
         st="$(pid_start_id "$$")" || exit 125
