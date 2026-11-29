@@ -146,7 +146,7 @@ if [[ -z $culprit ]]; then
 fi
 fi
 [[ -n $culprit ]] || { alert MAIN-RED-NO-CULPRIT "no new failing commit before ${decision_sha:0:7}"; decided; exit 0; }
-[[ $culprit != "$decision_sha" ]] || id=$decision_run_id
+if [[ -n ${decision_run_id:-} && $culprit == "${decision_sha:-}" ]]; then id=$decision_run_id; fi
 git merge-base --is-ancestor "$culprit" "$head" || { alert MAIN-RED-NO-CULPRIT "culprit ${culprit:0:7} is no longer on $branch"; decided; exit 0; }
 subject=$(git log -1 --format=%s "$culprit")
 later=$(git log --format='%s%n%b' "$culprit..$head")
