@@ -192,6 +192,9 @@ for row in sorted(set(every_row) - set(nh.CRITERIA)): problems.append(f"OWNER_RO
 only = os.path.join(tmp, "repair-owners.json"); json.dump({"repair.unchanged_head_token_pct": {"cause": "返工没推出新提交", "owner": "head", "since": iso(now - 60)}}, open(only, "w"))
 text = orc.compare(facts_for("station:repair"), snap, now, "", only)["causes"][0]
 if "返工没推出新提交" not in text: problems.append(f"station:repair did not print the repair no-change row note: {text}")
+only = os.path.join(tmp, "ci-owners.json"); json.dump({"ci.pr_failed_cancelled_runner_pct": {"cause": "失败或取消的检查占用算力", "owner": "head", "since": iso(now - 60)}}, open(only, "w"))
+text = orc.compare(facts_for("station:ci"), snap, now, "", only)["causes"][0]
+if "失败或取消的检查占用算力" not in text: problems.append(f"station:ci did not print the failed or cancelled runner share note: {text}")
 print("\n".join(problems)); sys.exit(1 if problems else 0)
 PY
 # Age rule: a dict row older than 24 h, a bare string and a dict with no parseable since all print the stale line, never their text.
