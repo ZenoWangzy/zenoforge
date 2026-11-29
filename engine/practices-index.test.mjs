@@ -183,7 +183,7 @@ test('the practices index covers its source rules, lints, and links', () => {
 });
 
 test('two independent rule row insertions keep every practices index link valid', () => {
-  const index = readFileSync(indexPath, 'utf8');
+  const index = renderPractices(repo);
   const enforcedPath = path.join(repo, 'docs/enforced-rules.md');
   const enforced = readFileSync(enforcedPath, 'utf8');
   const keys = ruleKeys(enforced);
