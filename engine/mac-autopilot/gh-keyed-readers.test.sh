@@ -71,12 +71,13 @@ gh_commit_check_runs_cached "$sha" >/dev/null || fail 'invalidated check runs co
 sha=dddddddddddddddddddddddddddddddddddddddd
 command jq -cn '{total_count:101,check_runs:[range(0;100) | {name:("check-" + tostring),status:"completed",conclusion:"success"}]}' > "$response"
 command jq -cn '{total_count:101,check_runs:[{name:"check-100",status:"completed",conclusion:"success"}]}' > "$page_two"
+calls_before="$(wc -l < "$calls")"
 GH_TICK_CACHE_DIR="$test_env_root/tick-eight"
 large="$(gh_commit_check_runs_cached "$sha")" || fail 'multi-page check runs were unavailable'
-[[ "$(jq -r '.check_runs | length' <<<"$large")" == 101 && "$(wc -l < "$calls")" == 8 ]] || fail 'check-run fetch did not join every page'
+[[ "$(jq -r '.check_runs | length' <<<"$large")" == 101 && "$(( $(wc -l < "$calls") - calls_before ))" == 2 ]] || fail 'check-run fetch did not join every page'
 GH_TICK_CACHE_DIR="$test_env_root/tick-nine"
 gh_commit_check_runs_cached "$sha" >/dev/null || fail 'multi-page check-run cache read failed'
-[[ "$(wc -l < "$calls")" == 8 ]] || fail 'complete multi-page check runs were not cached'
+[[ "$(( $(wc -l < "$calls") - calls_before ))" == 2 ]] || fail 'complete multi-page check runs were not cached'
 
 gh_runners_cached >/dev/null || fail 'runner read failed'
 gh_runners_cached >/dev/null || fail 'cached runner read failed'
