@@ -8,4 +8,6 @@
 
 Issue #1775 documented a worker spending more than two hours recording local receipts after its commits were complete. PR CI already runs the required suites against the pushed head, so it is the shared source of test evidence. The manual receipt tool stays available for human-run checks; direct-main work continues to use the post-land Pipeline.
 
+The guarded-recut hand template stays at its accepted version because no paired evaluation consumes it. Its older test instructions are overridden by the CI-only policy prepended by both hand dispatchers; the dispatchers explicitly state that precedence.
+
 PR CI is the only receipt, so a failed check named in `ZF_MERGE_OVERRIDE` is left out of the receipt's green and required evaluation, and every other check still has to be green. Without that exclusion the named override passes the failed-check loop and the receipt refuses the same check, which holds every merge while a suite is red on main.
