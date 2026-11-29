@@ -91,13 +91,11 @@ set -Eeuo pipefail
 run_tick() {
   local script_dir="" repo_dir="" engine_repo_dir="" branch
   local fail_count_file alerted_file fail_threshold
-  local timer_list local_timer_list timer_repo timer_gh_timeout_sec timer timer_off_variable timer_alert_marker
   local scheduler_status=0
   local dirty_status quarantine_root quarantine_entry untracked_paths snapshot_stamp refused_path refused_dest
   local fast_forward_old_head fast_forward_new_head
   local landing_count landing_subjects
-  local timer_alerted_file timer_mode
-  local timer_repair_action
+  local timer_engine_dir
   # AGENT_HOME declared+assigned in the SAME statement, not bare
   # `local AGENT_HOME` followed by a separate `AGENT_HOME="${AGENT_HOME:-...}"`
   # later: bash creates a bare `local NAME` as an already-shadowing empty
@@ -112,7 +110,6 @@ run_tick() {
   # without letting a single fetch hold the five-minute timer indefinitely.
   # fetch is read-only/idempotent; each attempt keeps the existing 60s cap.
   local git_fetch_timeout_sec="${GIT_FETCH_TIMEOUT_SEC:-60}"
-  local timer_gh_timeout_sec="${GH_CALL_TIMEOUT_SEC:-60}"
 
   append_supervisor_event() (
     local helper_dir="$script_dir"
@@ -183,20 +180,12 @@ run_tick() {
     fi
     refuse "$tag" "$detail"
   }
-  # Same setting lib.sh resolves; this launcher deliberately does not source lib.sh. Read after config.sh so deploy.env is in effect.
-  local UNIT_PREFIX="${ZF_UNIT_PREFIX:-zenoforge}"
-  local PAUSE_FILE="$AGENT_HOME/PAUSE"
   # The target checkout: ZF_REPO_DIR, else two levels up from engine (the engine lives inside it).
   repo_dir="$ZF_REPO_DIR"
   engine_repo_dir="${ZF_ENGINE_REPO_DIR:-$repo_dir}"
   export ZF_ENGINE_REPO_DIR="$engine_repo_dir"
   # Load before the engine checkout self-updates; the shared function is then held in this shell.
   source "$script_dir/model-policy-fast-forward.sh"
-  timer_list="$(zf_config_file systemd/pipeline-timers.list || true)"
-  local_timer_list="$AGENT_HOME/timers.local.list"
-  # The target repository, as lib.sh derives it: ZF_REPO, else the checkout's origin remote.
-  timer_repo="${ZF_REPO:-$(git -C "$repo_dir" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' || true)}"
-
   # AGENT_HOME (see above) is the same one every other wrapper script
   # resolves via lib.sh — outside the repo, outside git, survives a reboot.
   # Not sourcing lib.sh itself here: lib.sh also does `cd "$REPO_DIR"`
@@ -409,45 +398,6 @@ run_tick() {
   # TimeoutStartSec is a degraded outer safety net, retried automatically
   # next tick -- not the same class of unsafe as running the pipeline
   # against a dirty or diverged checkout.
-  local unit_src_dir unit_candidate
-  local host_unit_src_dir="$(zf_host_ops_dir)/scripts/agent/systemd"
-  local unit_dest_dir="${SYSTEMD_USER_UNIT_DIR:-$HOME/.config/systemd/user}"
-  local unit_src unit_name unit_dest units_changed=0
-  local -A unit_names=()
-  for unit_src_dir in "$ZF_ENGINE_DIR/systemd" "$ZF_CONFIG_ROOT/systemd" "$host_unit_src_dir"; do
-    for unit_candidate in "$unit_src_dir"/*.service "$unit_src_dir"/*.timer; do
-      [ -f "$unit_candidate" ] || continue
-      unit_names["$(basename "$unit_candidate")"]=1
-    done
-  done
-  for unit_name in "${!unit_names[@]}"; do
-    unit_dest="$unit_dest_dir/$unit_name"
-    if ! unit_src="$(zf_config_file "systemd/$unit_name")"; then
-      # Host-ops is only a fallback for units that have not been installed yet.
-      # Existing live units keep their current definition until their unit moves.
-      if [[ -f "$unit_dest" && -f "$host_unit_src_dir/$unit_name" ]]; then
-        continue
-      fi
-      unit_src="$(zf_host_ops_file "scripts/agent/systemd/$unit_name" "$ZF_ENGINE_DIR/systemd/$unit_name")"
-    fi
-    [ -f "$unit_src" ] || continue
-    if [ ! -f "$unit_dest" ] || ! diff -q "$unit_src" "$unit_dest" >/dev/null 2>&1; then
-      if mkdir -p "$unit_dest_dir" 2>/dev/null && cp "$unit_src" "$unit_dest" 2>/dev/null; then
-        echo "run-tick: installed updated unit: $unit_name -> $unit_dest_dir" >&2
-        units_changed=1
-      else
-        echo "run-tick: failed to install unit $unit_name into $unit_dest_dir -- live unit stays stale until this succeeds" >&2
-      fi
-    fi
-  done
-  if [ "$units_changed" = "1" ]; then
-    if systemctl --user daemon-reload; then
-      echo "run-tick: systemctl --user daemon-reload applied the unit change(s) above" >&2
-    else
-      echo "run-tick: systemctl --user daemon-reload failed after installing unit change(s) -- systemd may still be running the OLD definition" >&2
-    fi
-  fi
-
   local host_daemon_check
   host_daemon_check="$(zf_host_ops_file scripts/agent/check-host-daemons.py "$ZF_ENGINE_DIR/check-host-daemons.py")"
   if [[ -f "$host_daemon_check" ]] && ! python3 -B \
@@ -462,76 +412,19 @@ run_tick() {
   # repaired with start, while a disabled timer needs enable --now or it will
   # never recover on this continuously running machine. Markers live outside
   # git, one per timer outage, and clear only after active/off.
-  if [ ! -r "$timer_list" ]; then
-    refuse "unexpected" "pipeline timer list is missing or unreadable: $timer_list"
+  timer_engine_dir="$(readlink -e "$AGENT_HOME/engine-live" 2>/dev/null || true)"
+  if [[ -z "$timer_engine_dir" || ! -x "$timer_engine_dir/pipeline-timers.sh" ]]; then
+    timer_engine_dir="$repo_dir/engine"
   fi
-  timer_pause_resume=""
-  if [ -s "$PAUSE_FILE" ]; then
-    timer_pause_resume="$(jq -r '(.resume? // empty) | strings' "$PAUSE_FILE" 2>/dev/null | tr -s ' \t;,' '\n' || true)"
+  if [[ ! -x "$timer_engine_dir/pipeline-timers.sh" ]]; then
+    timer_engine_dir="$ZF_ENGINE_DIR"
   fi
-  if [ "${ZF_COORD:-off}" != on ]; then
-    local_timer_list=/dev/null
+  if [[ -x "$timer_engine_dir/pipeline-timers.sh" ]]; then
+    AGENT_HOME="$AGENT_HOME" ZF_REPO_DIR="$repo_dir" ZF_ENGINE_DIR="$timer_engine_dir" \
+      bash "$timer_engine_dir/pipeline-timers.sh"
+  else
+    echo 'run-tick: pipeline timer guard is unavailable' >&2
   fi
-  while read -r timer timer_off_variable timer_alert_marker; do
-    case "$timer" in
-      ""|\#*) continue ;;
-    esac
-
-    # The list is data and cannot expand a variable: the word before its first "-" is a placeholder
-    # for the unit prefix, in the timer name and in the marker name that embeds it.
-    timer_alert_marker="${timer_alert_marker/-${timer%%-*}-/-$UNIT_PREFIX-}"
-    timer="$UNIT_PREFIX-${timer#*-}"
-    timer_alerted_file="$AGENT_HOME/$timer_alert_marker"
-    if [ -n "$timer_pause_resume" ] && grep -Fxq -- "$timer" <<<"$timer_pause_resume"; then
-      echo "run-tick: left $timer alone: the PAUSE file names it in resume" >&2
-      rm -f "$timer_alerted_file"
-      continue
-    fi
-    if [ "$timer_off_variable" != "-" ]; then
-      timer_mode="$(gh_timeout "${timer_gh_timeout_sec}s" variable get "$timer_off_variable" \
-        --repo "$timer_repo" 2>/dev/null || echo observe)"
-      timer_mode="$(echo "$timer_mode" | tr -d '[:space:]')"
-      if [ "$timer_mode" = "off" ]; then
-        rm -f "$timer_alerted_file"
-        continue
-      fi
-    fi
-
-    timer_repair_action=""
-    if ! systemctl --user is-enabled --quiet "$timer"; then
-      timer_repair_action="enable --now"
-      if systemctl --user enable --now "$timer"; then
-        echo "run-tick: enabled and started $timer because it was disabled" >&2
-      else
-        echo "run-tick: failed to enable and start $timer because it was disabled" >&2
-      fi
-    elif systemctl --user is-active --quiet "$timer"; then
-      rm -f "$timer_alerted_file"
-      continue
-    else
-      timer_repair_action="start"
-      if systemctl --user start "$timer"; then
-        echo "run-tick: started $timer because it was inactive" >&2
-      else
-        echo "run-tick: failed to start $timer because it was inactive" >&2
-      fi
-    fi
-
-    # A successful systemctl command is not proof that the timer recovered.
-    # Alert only when the repair attempt still leaves it inactive.
-    if systemctl --user is-active --quiet "$timer"; then
-      echo "run-tick: recovered $timer; no alert needed" >&2
-      rm -f "$timer_alerted_file"
-      continue
-    fi
-    echo "run-tick: $timer remains inactive after systemctl --user $timer_repair_action" >&2
-    if [ ! -f "$timer_alerted_file" ]; then
-      append_supervisor_event timer-outage \
-        "timer=$timer observed=inactive repair_command=\"systemctl --user $timer_repair_action $timer\" status_command=\"systemctl --user status $timer\"" \
-        2>/dev/null || true
-      touch "$timer_alerted_file" 2>/dev/null || true
-    fi
-  done < <(cat "$timer_list" "$local_timer_list" 2>/dev/null || true)
 
   export ZF_REPO_DIR="$repo_dir"
   # One deployment-status cache per tick, as scheduler.d/core.sh sets. lib.sh sets none (release wrappers must not cache).

@@ -225,7 +225,7 @@ Before you run this, check the paths in the unit file. The shipped unit sets onl
 Environment=ZF_REPO=owner/name
 ```
 
-**Later installs (by the tick).** Each tick copies every `*.service` and `*.timer` file from `engine/systemd/` into `${SYSTEMD_USER_UNIT_DIR:-~/.config/systemd/user}` when the file differs. It runs `daemon-reload` if anything changed. Then it enables or starts each timer in `pipeline-timers.list`. Two consequences:
+**Later installs (by engine convergence and timer reconciliation).** `engine/pipeline-timers.sh` installs unit definitions through `unitgen.py` into `${SYSTEMD_USER_UNIT_DIR:-~/.config/systemd/user}` and runs `daemon-reload` when a definition changes. It then enables or starts each listed timer unless its switch is `off`. The helper runs after a successful pin, from the issue tick, and from the independent supervisor cadence. Two consequences:
 
 - Edits made in `~/.config/systemd/user` are overwritten by the next tick. (The CLI renders its units into the engine version's own `systemd/` directory, so the tick copies identical files.) Put host-specific settings in drop-ins (`systemctl --user edit <unit>`), which the copy does not touch, or edit `engine/systemd/` and commit.
 - The shipped health units set a local HTTP proxy and `ZF_WORKTREE_ROOT=$HOME/wt`. Change or remove those lines for your host, through a drop-in.

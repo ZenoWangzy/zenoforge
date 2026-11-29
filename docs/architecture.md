@@ -28,8 +28,8 @@ About 50 of the 230 non-test files under `engine/` and `tools/` contain Chinese 
 1. Saves any uncommitted changes in the dedicated checkout to `$AGENT_HOME/quarantine/`, then resets the checkout to HEAD.
 2. Refuses to run unless the checkout is on `main`.
 3. Fetches `origin/main` and fast-forwards to it. If the default model policy changed, it refreshes the live policy copy (`engine/model-policy-fast-forward.sh`).
-4. In systemd mode, copies changed `*.service` and `*.timer` files from `engine/systemd/` into the systemd user directory and runs `daemon-reload`.
-5. In systemd mode, enables or starts each timer listed in `engine/systemd/pipeline-timers.list`, unless that timer's GitHub variable is set to `off`.
+4. `engine/pipeline-timers.sh` installs unit definitions through `unitgen.py` and reloads the user manager when rendered units change.
+5. The same helper reconciles listed timers after a pin and from the independent supervisor cadence; it enables or starts each timer unless its GitHub variable is `off`, and records an outage if it remains inactive.
 6. Runs `engine/issue-pipeline.sh`.
 
 A tick that refuses counts as a failure. After three in a row, it writes an event to the supervisor inbox.

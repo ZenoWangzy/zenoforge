@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname -- "$(readlink -f -- "$0")")/test-env.sh"
+engine_dir="$(cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd -P)"
+root="$(mktemp -d)"
+second_root=""
+mkdir -p "$root/bin" "$root/repo/.zenoforge/systemd" "$root/agent" "$root/units" "$root/state"
+printf '%s\n' 'zenoforge-probe.timer - timer-alerted-zenoforge-probe.timer' > "$root/repo/.zenoforge/systemd/pipeline-timers.list"
+printf '%s\n' '[Unit]' 'Description=probe' '[Service]' 'Type=oneshot' 'ExecStart=/bin/true' > "$root/repo/.zenoforge/systemd/zenoforge-probe.service"
+printf '%s\n' '[Unit]' 'Description=probe' '[Timer]' 'OnActiveSec=1h' '[Install]' 'WantedBy=timers.target' > "$root/repo/.zenoforge/systemd/zenoforge-probe.timer"
+cat > "$root/bin/systemctl" <<'SYSTEMCTL'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$CALL_LOG"
+unit="$(printf '%s\n' "$@" | tail -n1)"
+case "${2:-}" in
+  daemon-reload) exit 0 ;;
+  is-enabled) [[ -f "$UNIT_DIR/$unit" && -f "$TIMER_STATE_DIR/$unit.enabled" ]] ;;
+  is-active) [[ -f "$UNIT_DIR/$unit" && -f "$TIMER_STATE_DIR/$unit.active" ]] ;;
+  enable)
+    [[ -f "$UNIT_DIR/$unit" ]] || exit 1
+    touch "$TIMER_STATE_DIR/$unit.enabled" "$TIMER_STATE_DIR/$unit.active"
+    ;;
+  start)
+    [[ -f "$UNIT_DIR/$unit" ]] || exit 1
+    touch "$TIMER_STATE_DIR/$unit.active"
+    ;;
+esac
+SYSTEMCTL
+chmod +x "$root/bin/systemctl"
+export PATH="$root/bin:$PATH"
+export CALL_LOG="$root/systemctl.log" TIMER_STATE_DIR="$root/state" UNIT_DIR="$root/units"
+export AGENT_HOME="$root/agent" ZF_HOME="$root/agent" ZF_REPO_DIR="$root/repo"
+export ZF_CONFIG_ROOT="$root/repo/.zenoforge" ZF_ENGINE_DIR="$engine_dir" ZF_REPO=example/repo
+export SYSTEMD_USER_UNIT_DIR="$root/units" ZF_TIMERS=systemd
+export ZF_UNIT_PREFIX=acme
+run_pipeline_timers() {
+  bash "$engine_dir/pipeline-timers.sh"
+}
+run_pipeline_timers
+[[ -f "$UNIT_DIR/acme-probe.timer" ]]
+[[ -f "$UNIT_DIR/acme-probe.service" ]]
+grep -Fxq -- '--user enable --now acme-probe.timer' "$CALL_LOG"
+[[ -f "$TIMER_STATE_DIR/acme-probe.timer.enabled" ]]
+[[ -f "$TIMER_STATE_DIR/acme-probe.timer.active" ]]
+[[ ! -e "$AGENT_HOME/timer-alerted-acme-probe.timer" ]]
+
+second_root="$(mktemp -d)"
+mkdir -p "$second_root/bin" "$second_root/repo/.zenoforge/systemd" "$second_root/agent" "$second_root/units" "$second_root/state"
+cp "$root/repo/.zenoforge/systemd/pipeline-timers.list" "$second_root/repo/.zenoforge/systemd/pipeline-timers.list"
+cp "$root/repo/.zenoforge/systemd/zenoforge-probe.service" "$second_root/repo/.zenoforge/systemd/zenoforge-probe.service"
+cp "$root/repo/.zenoforge/systemd/zenoforge-probe.timer" "$second_root/repo/.zenoforge/systemd/zenoforge-probe.timer"
+cp "$root/bin/systemctl" "$second_root/bin/systemctl"
+touch "$second_root/state/zenoforge-probe.timer.enabled" "$second_root/state/zenoforge-probe.timer.active"
+run_second_pipeline_timers() {
+  CALL_LOG="$second_root/systemctl.log" TIMER_STATE_DIR="$second_root/state" UNIT_DIR="$second_root/units" \
+  AGENT_HOME="$second_root/agent" ZF_HOME="$second_root/agent" ZF_REPO_DIR="$second_root/repo" \
+  ZF_CONFIG_ROOT="$second_root/repo/.zenoforge" ZF_ENGINE_DIR="$engine_dir" ZF_REPO=example/repo \
+  SYSTEMD_USER_UNIT_DIR="$second_root/units" ZF_TIMERS=systemd ZF_UNIT_PREFIX=zenoforge PATH="$second_root/bin:$PATH" \
+    bash "$engine_dir/pipeline-timers.sh"
+}
+run_second_pipeline_timers >/dev/null 2>&1
+: > "$second_root/systemctl.log"
+before="$(find "$second_root/units" -type f -printf '%P\n' | LC_ALL=C sort)"
+run_second_pipeline_timers
+after="$(find "$second_root/units" -type f -printf '%P\n' | LC_ALL=C sort)"
+[[ "$before" == "$after" ]]
+if grep -Eq -- '--user (enable|start) ' "$second_root/systemctl.log"; then exit 1; fi
+[[ ! -e "$second_root/agent/timer-alerted-zenoforge-probe.timer" ]]
+[[ ! -e "$second_root/agent/supervisor-inbox" ]]
