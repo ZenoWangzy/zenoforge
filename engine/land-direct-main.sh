@@ -1062,7 +1062,6 @@ preflight() {
     return 2
   }
   ((timeout_seconds > 1800)) && timeout_seconds=1800
-  [[ "$ticket" =~ ^[0-9]{20}$ ]] || ticket=manual
   # Agents often leave a blank line between Plan-Package and Co-Authored-By, which hides the
   # package from git's trailer parser; join it here instead of refusing the landing (three
   # refusals and owner resumes on 2026-10-07/08, landings 265, 302 and 332).
