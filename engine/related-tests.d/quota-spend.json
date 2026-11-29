@@ -1,0 +1,6 @@
+{
+  "engine/mac-autopilot/quota_spend.py": ["engine/mac-autopilot/quota_spend.test.sh", "engine/mac-autopilot/node_health.test.sh"],
+  "engine/mac-autopilot/quota_spend.test.py": ["engine/mac-autopilot/quota_spend.test.sh"],
+  "engine/mac-autopilot/scheduler.d/health-release.sh": ["engine/mac-autopilot/scheduler-gates.test.sh", "engine/mac-autopilot/node_health.test.sh"],
+  "engine/related-tests.d/quota-spend.json": ["engine/focused-test-paths.test.mjs"]
+}
