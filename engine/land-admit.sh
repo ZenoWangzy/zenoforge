@@ -81,21 +81,18 @@ land_pr_prompt_byte_budget_check() {
   local pr="$1" head_sha="$2" repo="${3:-}" pages files root ref tree actual_sha prompt_paths path output='' rc=0
   if [[ -n "$repo" ]]; then
     declare -F gh_pr_files_cached_for_repo >/dev/null \
-      && pages="$(gh_pr_files_cached_for_repo "$repo" "$pr" "$head_sha" 2>/dev/null)" || {
-        printf 'prompt byte budget: could not read PR #%s files\n' "$pr" >&2
-        return 1
-      }
+      && pages="$(gh_pr_files_cached_for_repo "$repo" "$pr" "$head_sha" 2>/dev/null)" || rc=1
   else
     declare -F gh_pr_files_cached >/dev/null && declare -F gh_key_cache_repo >/dev/null \
-      && pages="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$pr" "$head_sha" 2>/dev/null)" || {
-        printf 'prompt byte budget: could not read PR #%s files\n' "$pr" >&2
-        return 1
-      }
+      && pages="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$pr" "$head_sha" 2>/dev/null)" || rc=1
   fi
-  files="$(jq -r '.[] | .filename, (.previous_filename // empty)' <<<"$pages" 2>/dev/null)" || {
+  if (( rc == 0 )); then
+    files="$(jq -r '.[] | .filename, (.previous_filename // empty)' <<<"$pages" 2>/dev/null)" || rc=1
+  fi
+  if (( rc != 0 )); then
     printf 'prompt byte budget: could not read PR #%s files\n' "$pr" >&2
     return 1
-  }
+  fi
   root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
     printf 'prompt byte budget: repository checkout is unavailable\n' >&2
     return 1
