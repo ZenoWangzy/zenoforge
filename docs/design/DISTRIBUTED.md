@@ -275,7 +275,7 @@ git -C "$C" config user.email zenoforge-coord@users.noreply.github.com
 
 The clone inherits global git configuration and the process environment (proxy variables, `GH_TOKEN` through the credential helper). If the product clone carries repository-local credential settings, `coord_init` copies them with `git config --get-regexp '^(credential|http|url)\.'`.
 
-**Snapshot read, at most once per refresh window** (`coord_refresh`, reuses `git_fetch_bounded`, `engine/lib.sh:3895`, so timeouts, proxy retries and transient classification stay in one place):
+**Routine snapshot read, at most once per refresh window** (`coord_refresh`, reuses `git_fetch_bounded`, `engine/lib.sh:3895`, so timeouts, proxy retries and transient classification stay in one place):
 
 ```
 git_fetch_bounded "$C" \
@@ -284,7 +284,7 @@ git_fetch_bounded "$C" \
   '+refs/coord/*:refs/seen/coord/*'
 ```
 
-Exit 0 means the snapshot is complete; anything else means every read in this window is **unknown**. The issue loop and the unit loop on one host share the stamp `$AGENT_HOME/coord/refresh.stamp`, so two loops cost at most one fetch per 30 s.
+Exit 0 means the snapshot is complete; anything else means every read in this window is **unknown**. The issue loop and the unit loop on one host share the stamp `$AGENT_HOME/coord/refresh.stamp`, so routine reads cost at most one fetch per 30 s. With coordination on, writer admission is the exception: after each implement or repair claim is acquired, the unit loop forces a fresh snapshot before checking footprints. An unknown snapshot or an overlap releases the claim and skips size admission.
 
 ```
 git -C "$C" for-each-ref --format='%(refname:strip=3) %(objectname)' refs/seen/claims/
