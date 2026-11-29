@@ -108,6 +108,7 @@ dispatch() {
   return 0
 }
 new_unit="$(jqf -c '.units[] | select(.id == "not-started")' "$UNITS")"
+repair_unit="$(jqf -c '.stage="repair-pending"' <<<"$new_unit")"
 if dispatch_if_room not-started implement implement impl.log impl.md model high prompt "" "" "" "" "$new_unit" false codex false configured codex; then :; else fail 'implement at WIP 10 did not dispatch'; fi
 [[ "$dispatch_calls" == 1 ]] || fail "expected one implement start at WIP 10, got $dispatch_calls"
 [[ "${dispatch_order[*]}" == 'breaker acquire assert size-write dispatch' ]] || fail "claim order was ${dispatch_order[*]}"
@@ -117,16 +118,27 @@ footprint_checks=0
 footprint_room() {
   footprint_checks=$((footprint_checks + 1))
   dispatch_order+=(footprint-check)
+  if (( footprint_checks == 2 )) && [[ "${TICK_FOOTPRINT_DEFER:-false}" != true ]]; then fail 'post-claim footprint check was not strict'; fi
   (( footprint_checks == 1 ))
 }
+coord_remote_refresh() { [[ "${1:-}" == force ]] || fail "post-claim refresh was not forced: ${1:-<none>}"; dispatch_order+=(refresh); }
 coord_release() { dispatch_order+=(release); return 0; }
 dispatch_before="$dispatch_calls"
-if dispatch_if_room not-started implement implement impl.log impl.md model high prompt "" "" "" "" "$new_unit" true codex false configured codex; then
-  fail 'implement dispatched after the post-claim footprint check found a conflict'
+if dispatch_if_room not-started repair repair impl.log impl.md model high prompt "" "" "" "" "$repair_unit" true codex false configured codex; then
+  fail 'repair dispatched after the post-claim footprint check found a conflict'
 fi
 [[ "$footprint_checks" == 2 ]] || fail "expected pre-claim and post-claim footprint checks, got $footprint_checks"
-[[ "${dispatch_order[*]}" == 'breaker acquire assert footprint-check footprint-check release' ]] || fail "post-claim rejection order was ${dispatch_order[*]}"
+[[ "${dispatch_order[*]}" == 'breaker acquire assert refresh footprint-check footprint-check release' ]] || fail "post-claim repair rejection order was ${dispatch_order[*]}"
 [[ "$dispatch_calls" == "$dispatch_before" ]] || fail 'a footprint conflict after claim reached dispatch'
+dispatch_order=()
+footprint_checks=0
+coord_remote_refresh() { dispatch_order+=(refresh-failed); return 1; }
+if dispatch_if_room not-started implement implement impl.log impl.md model high prompt "" "" "" "" "$new_unit" true codex false configured codex; then
+  fail 'implement dispatched after the post-claim footprint snapshot became unknown'
+fi
+[[ "$footprint_checks" == 1 ]] || fail "an unknown post-claim snapshot reached footprint admission $footprint_checks times"
+[[ "${dispatch_order[*]}" == 'breaker acquire assert refresh-failed release' ]] || fail "unknown-snapshot rejection order was ${dispatch_order[*]}"
+[[ "$dispatch_calls" == "$dispatch_before" ]] || fail 'an unknown post-claim snapshot reached dispatch'
 units_before="$(sha256sum "$UNITS" | cut -d' ' -f1)"
 log_before="$(sha256sum "$LOG" | cut -d' ' -f1)"
 coord_remote_enabled() { return 1; }

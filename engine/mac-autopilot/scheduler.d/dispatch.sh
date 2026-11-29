@@ -230,10 +230,17 @@ dispatch_claim_prepare() {
   fi
   SCHEDULER_DISPATCH_CLAIM_KEY="$claim_key"
   SCHEDULER_DISPATCH_CLAIM_OWNER="$claim_owner"
-  if [[ "$check_footprint" == true && ( "$type" == implement || "$type" == repair ) ]] \
-    && ! footprint_room "$unit" "$SCHEDULER_DISPATCH_UNIT_JSON" true; then
-    dispatch_claim_release
-    return 1
+  if [[ "$check_footprint" == true && ( "$type" == implement || "$type" == repair ) ]]; then
+    coord_remote_refresh force || {
+      dispatch_claim_release
+      say "dispatch held unit=$unit reason=footprint-snapshot-unknown"
+      return 1
+    }
+    local TICK_FOOTPRINT_DEFER=true
+    if ! footprint_room "$unit" "$SCHEDULER_DISPATCH_UNIT_JSON" true; then
+      dispatch_claim_release
+      return 1
+    fi
   fi
 }
 
