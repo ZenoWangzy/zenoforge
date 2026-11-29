@@ -4,6 +4,12 @@
 
 release_walk_now() { date +%s; }
 
+release_hold_clear_ready_for_human() {
+  local n="$1"
+  guarded_write gh issue edit "$n" --repo "$REPO" --remove-label ready-for-human \
+    && guarded_issue_comment "$n" "$BOT_DISCLAIMER The legacy ready-for-human label was removed because this ticket is already awaiting release and the label no longer blocks release selection."
+}
+
 # release_walk_begin <newline-separated issue numbers>: start the walk clock and
 # fill RELEASE_PR_CACHE with one bulk read of recent merged main PRs, so
 # merged_pr_main_row answers without a per-PR read.

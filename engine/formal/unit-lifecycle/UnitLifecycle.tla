@@ -31,6 +31,7 @@ Edges == {
   <<"eval-pending","review-pending">>,
   <<"implement-pending","blocked-external">>,
   <<"implement-pending","closed">>,
+  <<"implement-pending","implement">>,
   <<"implement-pending","needs-human">>,
   <<"implement-pending","parked">>,
   <<"implement-pending","review-pending">>,

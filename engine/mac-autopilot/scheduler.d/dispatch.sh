@@ -44,22 +44,26 @@ dispatch_close_merged_pending_unit() {
   state="$(scheduler_issue_state_readonly "$issue" 2>/dev/null)" || { say "implement-pending unit=$id: issue state unavailable; dispatch held"; return 0; }
   if jqf -e '.state == "ready-for-agent"' <<<"$state" >/dev/null 2>&1; then
     jqf -e '.hold == null' <<<"$state" >/dev/null 2>&1 || { say "implement-pending unit=$id: issue is held; dispatch held"; return 0; }
-    refs_pr="$(intake_merged_refs_pr_for_issue "$issue")" || refs_status=$?
-    if (( refs_status == 2 )); then
-      say "implement-pending unit=$id: merged Refs PR check unavailable; dispatch held"
-      return 0
-    elif (( refs_status == 0 )); then
-      IFS=$'\t' read -r pr_number merged_at <<<"$refs_pr"
-      intake_issue_ruling_after_merge "$issue" "$merged_at" || ruling_status=$?
-      if (( ruling_status == 1 )); then
-        scheduler_conclude_merged_pr "$issue" "$pr_number" \
-          || say "implement-pending unit=$id: merged Refs PR #$pr_number could not conclude issue #$issue; dispatch held"
-        set_unit "$id" "if .stage == \"implement-pending\" then $(hist merged-refs-delivered "merged Refs PR #$pr_number superseded this implementation") | .stage=\"closed\" | .note=$(js "superseded by merged Refs PR #$pr_number") else . end" \
-          || say "implement-pending unit=$id: could not close after merged Refs PR #$pr_number; dispatch held"
+    if [[ "${TICK_DISPATCH_LOCAL_REFILL:-false}" == true ]]; then
+      say "implement-pending unit=$id: merged Refs PR lookup skipped during local refill"
+    else
+      refs_pr="$(intake_merged_refs_pr_for_issue "$issue")" || refs_status=$?
+      if (( refs_status == 2 )); then
+        say "implement-pending unit=$id: merged Refs PR check unavailable; dispatch held"
         return 0
-      elif (( ruling_status != 0 )); then
-        say "implement-pending unit=$id: merged Refs ruling state unavailable; dispatch held"
-        return 0
+      elif (( refs_status == 0 )); then
+        IFS=$'\t' read -r pr_number merged_at <<<"$refs_pr"
+        intake_issue_ruling_after_merge "$issue" "$merged_at" || ruling_status=$?
+        if (( ruling_status == 1 )); then
+          scheduler_conclude_merged_pr "$issue" "$pr_number" \
+            || say "implement-pending unit=$id: merged Refs PR #$pr_number could not conclude issue #$issue; dispatch held"
+          set_unit "$id" "if .stage == \"implement-pending\" then $(hist merged-refs-delivered "merged Refs PR #$pr_number superseded this implementation") | .stage=\"closed\" | .note=$(js "superseded by merged Refs PR #$pr_number") else . end" \
+            || say "implement-pending unit=$id: could not close after merged Refs PR #$pr_number; dispatch held"
+          return 0
+        elif (( ruling_status != 0 )); then
+          say "implement-pending unit=$id: merged Refs ruling state unavailable; dispatch held"
+          return 0
+        fi
       fi
     fi
   fi
@@ -194,14 +198,14 @@ dispatch_claim_prepare() {
     start_silent_breaker "$type" || { say "dispatch held unit=$unit reason=start-silent-breaker"; return 1; }
     SCHEDULER_DISPATCH_START_SILENT_CHECKED=true
   fi
-  issue="$(jqf -r '.issue // empty' <<<"$unit_json")" || return 1
+  issue="$(jqf -r '.issue // empty' <<<"$unit_json")" || { say "dispatch held unit=$unit reason=claim-issue-unreadable"; return 1; }
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
-    claim_key="$(coord_issue_key "$issue")" || return 1
+    claim_key="$(coord_issue_key "$issue")" || { say "dispatch held unit=$unit reason=claim-issue-key-unavailable"; return 1; }
   else
-    claim_key="$(coord_unit_key "$unit")" || return 1
+    claim_key="$(coord_unit_key "$unit")" || { say "dispatch held unit=$unit reason=claim-unit-key-unavailable"; return 1; }
   fi
-  claim_owner="$(coord_new_owner)" || return 1
-  [[ -n "$claim_owner" ]] || return 1
+  claim_owner="$(coord_new_owner)" || { say "dispatch held unit=$unit reason=claim-owner-unavailable"; return 1; }
+  [[ -n "$claim_owner" ]] || { say "dispatch held unit=$unit reason=claim-owner-empty"; return 1; }
   if coord_acquire "$claim_key" "$claim_owner" scheduler-worker "$issue" "$unit" "$type"; then
     :
   else
@@ -217,10 +221,11 @@ dispatch_claim_prepare() {
   if [[ "${COORD_REMOTE_RESTORE_REQUIRED:-0}" == 1 ]]; then
     restored="$(jqf -c --arg id "$unit" '[.units[] | select(.id == $id)][0] // empty' "$UNITS")" || {
       coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :
+      say "dispatch held unit=$unit reason=restored-unit-unreadable"
       return 1
     }
-    original_row="$(jqf -S -c '.' <<<"$unit_json")" || { coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; return 1; }
-    restored_row="$(jqf -S -c '.' <<<"$restored")" || { coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; return 1; }
+    original_row="$(jqf -S -c '.' <<<"$unit_json")" || { coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; say "dispatch held unit=$unit reason=claim-unit-json-invalid"; return 1; }
+    restored_row="$(jqf -S -c '.' <<<"$restored")" || { coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; say "dispatch held unit=$unit reason=restored-unit-json-invalid"; return 1; }
     if [[ -z "$restored" || "$original_row" != "$restored_row" ]]; then
       coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :
       say "dispatch held unit=$unit reason=checkpoint-restored"
@@ -294,10 +299,10 @@ dispatch() { # type model effort unit log report prompt [sha] [workdir] [pr-head
   done < <(worker_write_guard_env "$workdir" || true)
   # setsid：worker 自成进程组，超时可整组终止（含 codex 子进程）。
   command -v setsid >/dev/null 2>&1 && launcher=(setsid)
-  build_codex_command "$type" "$model" "$effort" "$unit" "$prompt" "${11-$prompt}" "$workdir" "$provider" "$report_only" "$expected_session_id" || { dispatch_claim_release; return 1; }
+  build_codex_command "$type" "$model" "$effort" "$unit" "$prompt" "${11-$prompt}" "$workdir" "$provider" "$report_only" "$expected_session_id" || { dispatch_claim_release; say "dispatch held unit=$unit reason=worker-command-build-failed"; return 1; }
   issue="$(unit_field "$unit" '.issue // empty')"
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
-    claim_key="$(coord_issue_key "$issue")"
+    claim_key="$(coord_issue_key "$issue")" || { dispatch_claim_release; say "dispatch held unit=$unit reason=claim-issue-key-unavailable"; return 1; }
   else
     claim_key="$(coord_unit_key "$unit")" || { dispatch_claim_release; say "dispatch held unit=$unit reason=invalid-claim-key"; return 1; }
   fi
@@ -334,7 +339,8 @@ dispatch() { # type model effort unit log report prompt [sha] [workdir] [pr-head
     claim_owner="$SCHEDULER_DISPATCH_CLAIM_OWNER"
   else
     dispatch_claim_release
-    claim_owner="$(coord_new_owner)"
+    claim_owner="$(coord_new_owner)" || { say "dispatch held unit=$unit reason=claim-owner-unavailable"; return 1; }
+    [[ -n "$claim_owner" ]] || { say "dispatch held unit=$unit reason=claim-owner-empty"; return 1; }
     if coord_acquire "$claim_key" "$claim_owner" scheduler-worker "$issue" "$unit" "$type"; then
       :
     else
@@ -374,22 +380,19 @@ dispatch() { # type model effort unit log report prompt [sha] [workdir] [pr-head
   rm -f -- "$worker_exit_file"
   launch_command=(bash -c 'exit_file=$1; shift; rc=0; "$@" || rc=$?; printf "{\"type\":\"pipeline.exit\",\"rc\":%s}\\n" "$rc" > "$exit_file"; exit "$rc"' autopilot-worker "$worker_exit_file" "${launch_command[@]}")
   local worker_pid_file WORKER_PIDFILE WORKER_COST_TAG # not exported: the worker must not inherit them; worker_scope_launch reads them
-  local agent_access agent_engine_dir
-  agent_access=read
-  if [[ "$report_only" != true && ( "$type" == implement || "$type" == repair ) ]]; then agent_access=write; fi
-  if [[ "$(unit_field "$unit" '.lane // empty')" == direct-main && "$type" == implement ]]; then agent_access=edit; fi
-  agent_engine_dir="${ZF_ENGINE_DIR:-$ROOT/engine}"
-  local WORKER_AGENT_PROVIDER="$provider" WORKER_AGENT_ACCESS="$agent_access" WORKER_AGENT_ENGINE_DIR="$agent_engine_dir"
-  WORKER_PIDFILE="$(worker_pidfile "$unit")"
+  local WORKER_AGENT_PROVIDER="$provider"
+  WORKER_PIDFILE="$(worker_pidfile "$unit")" || { dispatch_claim_release "$claim_key" "$claim_owner"; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; say "dispatch held unit=$unit reason=worker-pidfile-unavailable"; return 1; }
+  [[ -n "$WORKER_PIDFILE" ]] || { dispatch_claim_release "$claim_key" "$claim_owner"; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; say "dispatch held unit=$unit reason=worker-pidfile-empty"; return 1; }
   WORKER_COST_TAG="type=$type unit=$unit"
-  worker_pid_file="$(mktemp "$A/.worker-start.XXXXXX")" || { coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; return 1; }
+  worker_pid_file="$(mktemp "$A/.worker-start.XXXXXX")" || { coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; say "dispatch held unit=$unit reason=worker-pidfile-create-failed"; return 1; }
   rm -f -- "$worker_pid_file"
   local scope_rc=0
   worker_scope_launch "$worker_pid_file" "$workdir" "$SUP/$log" "${launcher[@]}" -- \
     "${worker_env[@]}" "${launch_command[@]}" || scope_rc=$?
   if (( scope_rc != 0 )); then
     rm -f -- "$worker_pid_file"
-    if (( scope_rc == 3 )); then say "worker scope start timeout unit=$unit scope=${WORKER_SCOPE_TIMEOUT_SCOPE:-none} waited=${WORKER_SCOPE_WAITED:-0}s"; fi
+    if (( scope_rc == 3 )); then say "worker scope start timeout unit=$unit scope=${WORKER_SCOPE_TIMEOUT_SCOPE:-none} waited=${WORKER_SCOPE_WAITED:-0}s"
+    else say "worker scope launch failed unit=$unit rc=$scope_rc"; fi
     coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :
     [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :
     return 1
