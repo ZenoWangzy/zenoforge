@@ -17,7 +17,7 @@ export function findForbiddenVectaNames(diff) {
     if (!line.startsWith('+') || line.startsWith('+++ ') || !path.startsWith('engine/')) continue;
     if (/(?:^|\/)[^/]*\.test\.[^/]+$/.test(path)) continue;
     const source = line.slice(1);
-    const isDefault = (path === 'engine/ci-target-config.mjs' || path === 'engine/bin/tput-watch')
+    const isDefault = (path === 'engine/ci-target-config.mjs' || path === 'engine/bin/tput-watch' || path === 'engine/night/dispatch.sh')
       && TARGET_NAME_DEFAULT_ASSIGNMENT.test(source);
     if (isDefault) continue;
     for (const match of source.matchAll(TARGET_NAME_PATTERN)) findings.push(`${path}: ${match[0]}`);
