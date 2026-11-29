@@ -26,12 +26,21 @@ printf 'expected: %s\nactual:   %s\n' "$expected" "$actual"
 [[ "$actual" == "$expected" ]]
 actual="$(dispatch_order false 3 issue-1 | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-5,issue-3,pr-1' ]] || { echo "cursor bypassed priority: $actual"; exit 1; }
+printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","author":{"login":"shiyao731","pr":1}},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
+[[ "$actual" == 'issue-2,pr-7' ]] || { echo "replaced PR inherited its predecessor's author: $actual"; exit 1; }
+TICK_PRS='[{"number":7,"author":{"login":"shiyao731"}}]'
+actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
+[[ "$actual" == 'pr-7,issue-2' ]] || { echo "current PR census did not rank an existing teammate PR: $actual"; exit 1; }
 
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/tick-census.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/health-release.sh"
 gh_tick_cache_get() {
   printf '%s\n' '[{"number":1,"head":{"sha":"abc","ref":"feature"},"base":{"ref":"main"},"user":{"login":"shiyao731"},"draft":false,"title":"teammate","labels":[]}]'
 }
+A="$test_env_root/census"; mkdir -p "$A"
+printf '%s\n%s\n' "$(date +%s)" '[{"number":1}]' > "$A/.tick-prs-census.json"
+[[ "$(tick_prs_read | jq -r '.[0].author.login // ""')" == shiyao731 ]] || { echo 'old census cache lost author'; exit 1; }
 TICK_PRS="$(tick_prs_rest_snapshot)"
 [[ "$(jq -r '.[0].author.login // ""' <<<"$TICK_PRS")" == shiyao731 ]] || { echo 'PR census lost author'; exit 1; }
 
@@ -64,4 +73,14 @@ printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","
 : > "$test_env_root/lanes"
 register_new_prs
 [[ ! -s "$test_env_root/lanes" ]] || { echo 'new ordinary PR bypassed a higher priority issue'; exit 1; }
+
+TICK_PRS="$(jq -c '.[0].labels=[{"name":"incident"}]' <<<"$TICK_PRS")"
+printf '%s\n' '{"units":[]}' > "$UNITS"
+register_new_prs
+[[ "$(jq -r '.units[0].labels[0] // ""' "$UNITS")" == incident ]] || { echo 'PR intake lost incident labels'; exit 1; }
+
+TICK_PRS="$(jq -cn '[range(2;22) | {number:.,headRefOid:"abc",headRefName:"feature",isDraft:false,title:"ordinary",labels:[],author:{login:"other"}}] + [{number:1,headRefOid:"abc",headRefName:"feature",isDraft:false,title:"teammate",labels:[],author:{login:"shiyao731"}}]')"
+printf '%s\n' '{"units":[]}' > "$UNITS"
+MAX_PENDING_REVIEWS=1 register_new_prs
+[[ "$(jq -r '.units[0].id // ""' "$UNITS")" == pr-1 ]] || { echo 'older teammate PR was excluded by the intake limit'; exit 1; }
 echo 'dispatch priority regression passed'

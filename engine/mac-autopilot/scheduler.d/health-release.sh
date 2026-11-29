@@ -472,8 +472,8 @@ register_new_prs() {
   local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row
   local -a new_rows=()
   tick_prs_prime
-  if jqf -e --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") 'any(.units[]; . as $unit | any($prs[0][]; .number == $unit.pr and (.author.login // "") != "" and .author != $unit.author))' "$UNITS" >/dev/null; then
-    jqf -c --slurpfile prs <(printf '%s' "$TICK_PRS") '($prs[0] | map(select((.author.login // "") != "") | {key:(.number | tostring),value:.author}) | from_entries) as $authors | .units |= map(if $authors[(.pr | tostring)] != null then .author=$authors[(.pr | tostring)] else . end)' "$UNITS" | write_state "$UNITS"
+  if jqf -e --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") 'any(.units[]; . as $unit | any($prs[0][]; .number == $unit.pr and (.author.login // "") != "" and (.author.login != $unit.author.login or .number != $unit.author.pr)))' "$UNITS" >/dev/null; then
+    jqf -c --slurpfile prs <(printf '%s' "$TICK_PRS") '($prs[0] | map(select((.author.login // "") != "") | {key:(.number | tostring),value:(.author + {pr:.number})}) | from_entries) as $authors | .units |= map(if $authors[(.pr | tostring)] != null then .author=$authors[(.pr | tostring)] else . end)' "$UNITS" | write_state "$UNITS"
   fi
   while IFS=$'\t' read -r pr sha branch draft title labels author; do
     scheduler_lock_yield_between_units || return 1
@@ -510,14 +510,14 @@ register_new_prs() {
       say "skip new PR unit=pr-$pr_num focus=release critical=false"
       continue
     fi
-    u="$(jqf -cn --argjson pr_num "$pr_num" --arg title "$title" --arg branch "$branch" --arg author "$author" --argjson critical "$critical" '{id:("pr-"+($pr_num|tostring)),title:$title,stage:"review-pending",pr:$pr_num,branch:$branch,author:{login:$author},critical:$critical,history:[]}')"
+    u="$(jqf -cn --argjson pr_num "$pr_num" --arg title "$title" --arg branch "$branch" --arg author "$author" --argjson labels "$labels" --argjson critical "$critical" '{id:("pr-"+($pr_num|tostring)),title:$title,stage:"review-pending",pr:$pr_num,branch:$branch,author:{login:$author,pr:$pr_num},labels:$labels,critical:$critical,history:[]}')"
     jqf -c --argjson u "$u" '.units += [$u]' "$UNITS" | write_state "$UNITS"
     n_registered=$((n_registered+1))
     if [[ -n "${HANDOFF_PR_CENSUS:-}" ]]; then
       if [[ "${HANDOFF_CENSUS_PARTIAL:-0}" == 1 ]]; then handoff_include_pr "$pr_num" || continue; fi
     fi
     new_rows+=("$pr_num"$'\t'"$branch"$'\t'"$title")
-  done < <(tick_prs | jqf -r 'sort_by(-.number) | .[0:15] | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)\t\(.author.login // "")"' 2>/dev/null)
+  done < <(tick_prs | jqf -L "$ENGINE_ROOT/engine" --slurpfile priority "$ENGINE_ROOT/engine/state/hand-priority.json" -r 'import "intake-priority-policy" as intake_policy; sort_by([intake_policy::intake_dispatch_tier(. + {pr:.number}; $priority[0]), -.number]) | .[0:15] | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)\t\(.author.login // "")"' 2>/dev/null)
   scheduler_lock_yield_between_units || return 1
   # One intake pass sees every new unit. A pass takes minutes, and running one per PR took 531s of a tick with 3 new PRs.
   (( ${#new_rows[@]} == 0 )) || [[ -z "${HANDOFF_PR_CENSUS:-}" ]] || register_new_issues 1 reuse
