@@ -12,9 +12,14 @@ production_status_terminal() {
     and ((max_by(.created_at // "") | .state) | IN("failure", "error", "inactive"))' >/dev/null 2>&1
 }
 
+production_status_cacheable() {
+  jq -e 'type == "array" and all(.[]; (.state | type == "string"))' >/dev/null 2>&1
+}
+
 repo="${1:-${ZF_REPO:?ZF_REPO is not set}}"
 per_page="${2:-20}"
 timeout_seconds="${RELEASE_GH_TIMEOUT_SECONDS:-30}"
+status_cache_ttl="${ZF_PRODUCTION_DEPLOYMENT_STATUS_TTL_SECONDS:-}"
 [[ "$per_page" =~ ^([1-9]|[1-9][0-9]|100)$ ]] || exit 64
 deployments="$(gh_timeout "$timeout_seconds" api "repos/$repo/deployments?environment=production&per_page=$per_page")" || exit 1
 jq -e 'type == "array" and all(.[]; (.id | type == "number") and (.sha | type == "string" and test("^[0-9a-f]{40}$")) and ((.payload // {}) | type == "object"))' \
@@ -37,17 +42,21 @@ while IFS= read -r deployment; do
     statuses="$(cat "$status_cache_file")"
     jq -e 'type == "object" and .reader_failed == true' <<< "$statuses" >/dev/null && exit 1
   else
-    if ! statuses="$(gh_key_cache_get "deployment-status-v2:$repo:$id" forever production_status_terminal production_status_fetch "$repo" "$id" "$timeout_seconds")"; then
+    status_cache_key="deployment-status-v2:$repo:$id"
+    status_cache_ttl_value=forever
+    status_cache_predicate=production_status_terminal
+    if [[ -n "$status_cache_ttl" ]]; then
+      status_cache_key="deployment-status-v3:$repo:$id"
+      status_cache_ttl_value="$status_cache_ttl"
+      status_cache_predicate=production_status_cacheable
+    fi
+    if ! statuses="$(gh_key_cache_get "$status_cache_key" "$status_cache_ttl_value" "$status_cache_predicate" production_status_fetch "$repo" "$id" "$timeout_seconds")"; then
       if [[ -n "$status_cache_file" ]]; then printf '{"reader_failed":true}\n' > "$status_cache_file.tmp.$BASHPID" && mv -f -- "$status_cache_file.tmp.$BASHPID" "$status_cache_file"; fi
       exit 1
     fi
     if [[ -n "$status_cache_file" ]]; then printf '%s\n' "$statuses" > "$status_cache_file.tmp.$BASHPID" && mv -f -- "$status_cache_file.tmp.$BASHPID" "$status_cache_file"; fi
   fi
   jq -e 'type == "array" and all(.[]; (.state | type == "string"))' <<< "$statuses" >/dev/null || exit 1
-  # The NEWEST status decides whether a record is current production: a
-  # rolled-back release posts `inactive` after its success status, and the
-  # newest success would otherwise keep serving a SHA whose images were rolled
-  # back as the next release's baseline (release 4061, #4293).
   jq -c 'max_by(.created_at // "") // empty' <<< "$statuses" > "$latest_file"
   [[ -s "$latest_file" ]] || continue
   jq -e '.state == "success"' "$latest_file" >/dev/null || continue
