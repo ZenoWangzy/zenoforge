@@ -1,0 +1,4 @@
+{
+  "engine/roadmap-path-check.mjs": ["engine/roadmap-issue-create.test.sh"],
+  "engine/roadmap.sh": ["engine/roadmap-issue-create.test.sh"]
+}
