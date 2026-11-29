@@ -2692,7 +2692,7 @@ gh() { case "$1 $2" in
   "label create") : ;;
   *) eval "${gh_issue_stub/gh ()/gh_i ()}"; gh_i "$@" ;;
   esac; }
-rm -f "$A/orphan-check.epoch"; : >"$r898_orphan_counts"; reconcile_orphan_prs || :
+rm -f "$A/orphan-check.epoch"; : >"$r898_orphan_counts"; SCHEDULER_LOCK_YIELDED=true; reconcile_orphan_prs || :
 r898_free="$(grep -c '^free$' "$r898_orphan_counts" || true)"; r898_held="$(grep -c '^held$' "$r898_orphan_counts" || true)"
 [[ "$r898_free" -ge 3 && "$r898_held" == 0 ]] || fail "orphan census/close/edit ran under the ledger lock (free=$r898_free held=$r898_held)"
 [[ "$r898_write_free" == 0 ]] || fail "$r898_write_free orphan ledger writes ran with the lock released"

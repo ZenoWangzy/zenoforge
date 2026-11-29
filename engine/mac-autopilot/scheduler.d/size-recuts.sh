@@ -7,7 +7,7 @@ size_recut_sizes() { # unit-json → "lines limit" from the latest size-recut en
     | (capture("(?<x>[0-9]+) lines exceed (?<y>[0-9]+)") // {x: "unknown", y: "unknown"}) | "\(.x) \(.y)"' <<<"$1"
 }
 reconcile_size_recuts() {
-  local u id issue state hold_note reconcile_note k i n cursor=0 deadline rt refused sizes estimate waived limit extra
+  local u id issue state hold_note reconcile_note k i n cursor=0 deadline rt refused sizes estimate waived limit extra cap_pid cap_start
   local -a pending=()
   # The budget is checked between units, so a unit already running may finish past it. A stopped walk resumes at its unit next tick, so no unit starves.
   deadline=$((SECONDS + ${SIZE_RECUT_RECONCILE_SECONDS:-300}))
@@ -31,6 +31,22 @@ reconcile_size_recuts() {
       return 0
     fi
     issue="$(jqf -r '.issue // empty' <<<"$u")"
+    if jqf -e '.command_cap_route != null' <<<"$u" >/dev/null; then
+      cap_pid="$(jqf -r '.command_cap_route.pid // empty' <<<"$u")"
+      cap_start="$(jqf -r '.command_cap_route.start // empty' <<<"$u")"
+      scheduler_reservation_active "$cap_pid" "$cap_start" && continue
+      if [[ "$(jqf -r '.stage' <<<"$u")" == supervisor-review ]]; then
+        set_unit "$id" 'del(.command_cap_route, .size_recut_pending)' || continue
+        continue
+      fi
+      if [[ -z "$issue" ]]; then
+        stuck_supervisor "$id" 'implement-command-cap: split' 'Split the implement unit before dispatching another worker' 'the command-cap recut was interrupted without an issue' 'issue missing' '["Split the implement unit into smaller units before resuming"]' || continue
+        set_unit "$id" 'del(.command_cap_route, .size_recut_pending)' || continue
+        continue
+      fi
+      set_unit "$id" 'del(.command_cap_route)' || continue
+      u="$(jqf -c --arg id "$id" '.units[] | select(.id==$id)' "$UNITS")"
+    fi
     state="$(scheduler_issue_state "$issue")" || continue
     if jqf -e '.state == "tracker" or (.state == "released" and (has("recut_children") or .tracker_parent == true)) or (.state == "concluded" and .run.outcome == "duplicate" and .closed_by_pipeline == true)' <<<"$state" >/dev/null; then
       supervisor_close_recut_parent "$id" "issue #$issue became a tracker or a closed duplicate" \

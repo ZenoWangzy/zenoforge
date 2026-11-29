@@ -258,7 +258,11 @@ pr_create_backoff_refused() { # gh output rc → true when the shared GitHub bac
   grep -Eiq 'rate-limit backoff active|secondary rate limit|API rate limit (already )?exceeded|pull request already exists' <<<"$output"
 }
 pr_open_held_expr() { # report-path → jq update that marks the PR open as owed; recover_orphans retries it without a worker; keeps the first since
-  printf '.pr_open_held={report:%s,since:%s}' "$(js "$1")" "$(js "${PR_OPEN_HELD_SINCE:-$STAMP}")"
+  if [[ -n "${PR_OPEN_RETRY_PID:-}" ]]; then
+    printf '.pr_open_held={report:%s,since:%s,retry_pid:%s,retry_start:%s}' "$(js "$1")" "$(js "${PR_OPEN_HELD_SINCE:-$STAMP}")" "$PR_OPEN_RETRY_PID" "$(js "$PR_OPEN_RETRY_START")"
+  else
+    printf '.pr_open_held={report:%s,since:%s}' "$(js "$1")" "$(js "${PR_OPEN_HELD_SINCE:-$STAMP}")"
+  fi
 }
 pr_create_held() { # unit branch output report → keep the unit at implement for the next tick; escalate after 3 h of holds
   local unit="$1" branch="$2" out="$3" expr latest
@@ -274,16 +278,39 @@ pr_create_held() { # unit branch output report → keep the unit at implement fo
   [[ "$latest" == pr-create-held ]] || expr="$(hist pr-create-held "${out:0:120}") | $expr"
   set_unit "$unit" "$expr"
 }
-pr_open_retry() { # unit → retry an owed PR open on the finished clone without a new worker (recover_orphans); the field is cleared first, a new hold writes it again
-  local unit="$1" report dir="$WT_ROOT/wt-$1" PR_OPEN_HELD_SINCE
-  report="$(unit_field "$unit" '.pr_open_held.report // empty')"
-  PR_OPEN_HELD_SINCE="$(unit_field "$unit" '.pr_open_held.since // empty')"
-  set_unit "$unit" 'del(.pr_open_held)'
-  if [[ ! -s "$report" || ! -d "$dir" ]]; then
-    to_supervisor "$unit" "PR open retry lost its report or clone on $(unit_field "$unit" .branch)"
+pr_open_retry_active() {
+  local pid start
+  pid="$(unit_field "$1" '.pr_open_held.retry_pid // empty')"
+  start="$(unit_field "$1" '.pr_open_held.retry_start // empty')"
+  scheduler_reservation_active "$pid" "$start"
+}
+pr_open_retry() {
+  local unit="$1" report dir="$WT_ROOT/wt-$1" PR_OPEN_HELD_SINCE PR_OPEN_RETRY_PID="$BASHPID" PR_OPEN_RETRY_START own_lock=false rc=0
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; own_lock=true; fi
+  if ! jqf -e --arg id "$unit" 'any(.units[]; .id==$id and .stage=="implement" and .pr_open_held.report != null)' "$UNITS" >/dev/null \
+    || jqf -e --arg id "$unit" 'any(.workers[]; .unit==$id and .harvested != true)' "$WORKERS" >/dev/null \
+    || pr_open_retry_active "$unit"; then
+    [[ "$own_lock" != true ]] || release_scheduler_lock
     return 0
   fi
-  harvest_pr_implement "$unit" "$report"
+  report="$(unit_field "$unit" '.pr_open_held.report // empty')"
+  PR_OPEN_HELD_SINCE="$(unit_field "$unit" '.pr_open_held.since // empty')"
+  PR_OPEN_RETRY_START="$(coord_process_start_ticks "$PR_OPEN_RETRY_PID" 2>/dev/null || :)"
+  set_unit "$unit" ".pr_open_held.retry_pid=$PR_OPEN_RETRY_PID | .pr_open_held.retry_start=$(js "$PR_OPEN_RETRY_START")" || { [[ "$own_lock" != true ]] || release_scheduler_lock; return 1; }
+  local HARVEST_CAS_ACTIVE=true HARVEST_CAS_NO_WORKER=true HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="$unit"
+  local HARVEST_CAS_EXPECTED HARVEST_CAS_UNIT_SNAPSHOT
+  HARVEST_CAS_UNIT_SNAPSHOT="$(jqf -cS --arg id "$unit" '[.units[] | select(.id==$id)][0] // null' "$UNITS")"
+  HARVEST_CAS_EXPECTED="$HARVEST_CAS_UNIT_SNAPSHOT"
+  if [[ ! -s "$report" || ! -d "$dir" ]]; then
+    slow_call_yield recover_orphans to_supervisor "$unit" "PR open retry lost its report or clone on $(unit_field "$unit" .branch)" || rc=$?
+  else
+    slow_call_yield recover_orphans harvest_pr_implement "$unit" "$report" || rc=$?
+  fi
+  [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1
+  HARVEST_CAS_ACTIVE=false
+  set_unit "$unit" "if .pr_open_held.retry_pid == $PR_OPEN_RETRY_PID and .pr_open_held.retry_start == $(js "$PR_OPEN_RETRY_START") then if .stage == \"implement\" or $HARVEST_CAS_STALE then del(.pr_open_held.retry_pid, .pr_open_held.retry_start) else del(.pr_open_held) end else . end" || rc=1
+  [[ "$own_lock" != true ]] || release_scheduler_lock
+  return "$rc"
 }
 pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (supervisor-review, parked, or implement with an owed PR open); the census only, no GitHub API call
   local id branch row pr draft sha labelled remote cands
@@ -291,10 +318,12 @@ pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (sup
   [[ -n "$cands" ]] || return 0
   # recover_orphans runs in harvest-station and refill ticks that do not load the census; the light census (#1357) is shared through a 60 s file,
   # so this prime is usually no GitHub call and happens only while a candidate exists. A failed read adopts nothing.
-  tick_prs_prime
+  tick_prs_prime || return 1
   [[ -n "${TICK_PRS:-}" ]] || return 0
   while IFS=$'\t' read -r id branch; do
     [[ -n "$id" ]] || continue
+    pr_open_retry_active "$id" && continue
+    jqf -e --arg id "$id" --arg branch "$branch" 'any(.units[]; .id==$id and .branch==$branch and .lane=="pr" and (.pr // null)==null and (.stage=="supervisor-review" or .stage=="parked" or (.stage=="implement" and .pr_open_held != null)))' "$UNITS" >/dev/null || continue
     [[ "$(jqf -r --arg u "$id" '[.workers[] | select(.unit==$u and .harvested != true)] | length' "$WORKERS")" == 0 ]] || continue
     row="$(jqf -r --arg b "$branch" --arg l "$GATED_LABEL" 'map(select(.headRefName == $b))[0] // empty | "\(.number) \(.isDraft) \(.headRefOid // "-") \(any(.labels[]?; .name == $l))"' <<<"$TICK_PRS" 2>/dev/null)" || continue
     [[ -n "$row" ]] || continue
@@ -303,7 +332,11 @@ pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (sup
       say "pr-adopt skipped unit=$id PR#$pr: condition 1 failed (a gated branch needs a draft PR labelled $GATED_LABEL)"; continue
     fi
     # git ls-remote against the scheduler's checkout: a git transport read of the branch head, not a GitHub API call.
-    remote="$(git -C "$ROOT" ls-remote origin "refs/heads/$branch" 2>/dev/null | awk 'NR==1 {print $1}')"
+    slow_call_yield recover_orphans pr_adopt_remote_read "$branch" || return 1
+    remote="$ADOPT_REMOTE"
+    pr_open_retry_active "$id" && continue
+    jqf -e --arg id "$id" --arg branch "$branch" 'any(.units[]; .id==$id and .branch==$branch and .lane=="pr" and (.pr // null)==null and (.stage=="supervisor-review" or .stage=="parked" or (.stage=="implement" and .pr_open_held != null)))' "$UNITS" >/dev/null || continue
+    [[ "$(jqf -r --arg u "$id" '[.workers[] | select(.unit==$u and .harvested != true)] | length' "$WORKERS")" == 0 ]] || continue
     if [[ ! "$sha" =~ $SHA_RE || "$sha" != "$remote" ]]; then
       say "pr-adopt skipped unit=$id PR#$pr: condition 2 failed (PR head ${sha:0:9} is not the branch head ${remote:0:9})"; continue
     fi

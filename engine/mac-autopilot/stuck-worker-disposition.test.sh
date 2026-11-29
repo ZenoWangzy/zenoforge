@@ -417,21 +417,17 @@ echo "stuck-worker-disposition.test.sh: all assertions passed"
 
 # Row 898：止损路由（hold.sh + gh issue comment）在台账锁外跑；停止/台账写回在锁内；
 # 窗口里单元被别的写动过（stuck_probe 没了）就跳过后续写并记一行。
-r898_free=0 r898_held=0 r898_write_free=0
+r898_free=0 r898_held=0
+r898_write_free="$fixture/r898-write-free"; : > "$r898_write_free"
 eval "stuck_stoploss_comment_orig() $(declare -f stuck_stoploss_comment | sed '1d')"
-eval "set_unit_orig() $(declare -f set_unit | sed '1d')"
-eval "workers_update_orig() $(declare -f workers_update | sed '1d')"
+eval "write_state_orig() $(declare -f write_state | sed '1d')"
 stuck_stoploss_comment() {
   if [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)" == "$$" ]]; then r898_held=$((r898_held + 1)); else r898_free=$((r898_free + 1)); fi
   stuck_stoploss_comment_orig "$@"
 }
-set_unit() {
-  [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)" == "$$" ]] || r898_write_free=$((r898_write_free + 1))
-  set_unit_orig "$@"
-}
-workers_update() {
-  [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)" == "$$" ]] || r898_write_free=$((r898_write_free + 1))
-  workers_update_orig "$@"
+write_state() {
+  [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)" == "$$" ]] || printf '%s\n' "$1" >> "$r898_write_free"
+  write_state_orig "$@"
 }
 : > "$FIXTURE_HOLD_LOG"; : > "$FIXTURE_GH_LOG"; : > "$A/scheduler.log"
 scorecard UNHEALTHY > "$A/node-health.json"  # section 8 removed it; the disposition is a no-op without a scorecard
@@ -446,7 +442,7 @@ write_units "$(mk_unit pr-77)" "$(mk_unit pr-88)" \
 STUCK_CONFIRM_MINUTES=$CONFIRM stuck_worker_disposition
 wait_dead "$pid9" || fail "probe run: second stuck worker must be stopped"
 [[ "$r898_free" -ge 1 && "$r898_held" == 0 ]] || fail "stop-loss hold/comment ran under the ledger lock (free=$r898_free held=$r898_held)"
-[[ "$r898_write_free" == 0 ]] || fail "$r898_write_free stuck ledger writes ran with the lock released"
+[[ ! -s "$r898_write_free" ]] || fail "stuck ledger writes ran with the lock released: $(cat "$r898_write_free")"
 jq -e '.units[] | select(.id=="pr-99") | .stage == "supervisor-review"' "$UNITS" >/dev/null || fail "probe run: stop-loss route did not land"
 grep -Fq -- '--hold 4371 --holder scheduler-stop-loss' "$FIXTURE_HOLD_LOG" || fail "probe run: hold ran lock-free but was not applied"
 grep -Fq 'gh issue comment 4371' "$FIXTURE_GH_LOG" || fail "probe run: the stop-loss comment never ran lock-free"
