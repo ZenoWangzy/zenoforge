@@ -41,6 +41,7 @@ export function before() { return 1; }
 // spacer four
 // spacer five
 export function after() { return 2; }
+console.log(`Preflight stage started: ticket=${process.env.ZF_LAND_QUEUE_TICKET} stage=fixture`);
 console.log('Push preflight passed: fixture (development-system-direct-main).');
 JS
 command git -C "$repo" add scripts/branch-delivery-preflight.mjs engine/prompts
@@ -82,15 +83,19 @@ node --check "$fixture/main-side.mjs" || fail 'main side of the fixture must par
 node --check "$fixture/pr-side.mjs" || fail 'branch side of the fixture must parse'
 
 run_lander() {
-  local -a lander_args=(--preflight-only)
+  local -a lander_args=(--preflight-only) ticket_env=(-u ZF_LAND_QUEUE_TICKET)
+  if (($#)); then
+    ticket_env+=("ZF_LAND_QUEUE_TICKET=$1")
+  fi
   if [[ "${FIXTURE_RUN_FULL_LANDER:-0}" == 1 ]]; then
     lander_args=()
   fi
   (
     cd "$repo"
-    PATH="$fixture/bin:$PATH" \
+    env "${ticket_env[@]}" \
+      PATH="$fixture/bin:$PATH" \
       FIXTURE_REPO="$repo" FIXTURE_REMOTE="$remote" FIXTURE_REAL_NODE="$real_node" \
-    AGENT_HOME="$fixture/agent" ZF_AGENT_NAME=direct-main ZF_AGENT_ISSUES='' \
+      AGENT_HOME="$fixture/agent" ZF_AGENT_NAME=direct-main ZF_AGENT_ISSUES='' \
       ZF_ENGINE_DIR="$runtime/engine" ZF_EXECUTION_MODULE_DIR="$runtime/engine" \
       ZF_LAND_CODE_SNAPSHOT="$runtime" ZF_LAND_RESULT_DIR="$fixture/result" \
       ZF_REPO_DIR="$repo" ZF_PACK_REL=engine ZF_LAND_PREFLIGHT_TIMEOUT_SECONDS=30 \
@@ -131,6 +136,14 @@ fi
 grep -Fq 'Push preflight passed:' "$fixture/valid.log" \
   || { cat "$fixture/valid.log" >&2; fail 'valid merge did not reach the existing delivery preflight'; }
 grep -Fq 'preflight-only passed' "$fixture/valid.log" || fail 'valid merge did not complete the preflight-only landing path'
+grep -Fq 'Preflight stage started: ticket=manual stage=fixture' "$fixture/valid.log" \
+  || { cat "$fixture/valid.log" >&2; fail 'unset queue ticket did not default the preflight stage line to manual'; }
+if ! run_lander queue-entry-key > "$fixture/queue-key.log" 2>&1; then
+  cat "$fixture/queue-key.log" >&2
+  fail 'preflight-only run failed with a non-numeric queue key'
+fi
+grep -Fq 'Preflight stage started: ticket=queue-entry-key stage=fixture' "$fixture/queue-key.log" \
+  || { cat "$fixture/queue-key.log" >&2; fail 'preflight stage line did not preserve the non-numeric queue key'; }
 
 command git -C "$repo" checkout -q -B agent/issue-773 "$base"
 printf 'x' >> "$repo/engine/prompts/budget-fixture.md"
