@@ -1,0 +1,9 @@
+{
+  "engine/related-tests.d/coord-checkpoint.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/coord/checkpoint.sh": ["engine/coord/checkpoint.test.sh"],
+  "engine/coord/coordination.test.sh": ["engine/coord/checkpoint.test.sh"],
+  "engine/coord/place.sh": ["engine/coord/checkpoint.test.sh"],
+  "engine/coord/place.test.sh": ["engine/coord/checkpoint.test.sh"],
+  "engine/coord/sim/worker.sh": ["engine/coord/checkpoint.test.sh"],
+  "engine/coord/status.sh": ["engine/coord/checkpoint.test.sh"]
+}

@@ -29,6 +29,9 @@ source "$engine/coord-remote.sh"
 
 fail() { printf 'checkpoint.test.sh: %s\n' "$*" >&2; exit 1; }
 
+checkpoint_clock="$test_env_root/checkpoint-clock"
+printf '100\n' > "$checkpoint_clock"
+ZF_COORD_CLOCK_FILE="$checkpoint_clock"
 checkpoint="$(coord_checkpoint_project "$issue" "$unit")" || fail 'projection failed for real state and unit fixtures'
 jq -e '.state.attempts == 3 and .state.attempts_reset == 1 and .state.advisor_decision.verdict == "APPROVE" and (.state.local_marker == null) and .unit.stage == "repair-pending" and .unit.pr == 42 and .unit.branch == "agent/issue-1510" and .unit.repair_hint == "restore this row" and (.unit.local_marker == null)' <<<"$checkpoint" >/dev/null \
   || fail 'projection did not retain only the recovery fields'
@@ -40,6 +43,7 @@ _coord_remote_acquire "issue-$issue" owner-first scheduler-worker "$issue" "$uni
   || fail 'first acquisition did not publish a claim'
 jq -e --argjson expected "$checkpoint" '.checkpoint == $expected' <<<"$first_acquire_record" >/dev/null \
   || fail 'first acquisition did not include the checkpoint projection'
+unset ZF_COORD_CLOCK_FILE
 
 takeover_source="$(jq -cn --argjson checkpoint "$checkpoint" \
   '{owner:"owner-old",generation:4,checkpoint:$checkpoint}')"
