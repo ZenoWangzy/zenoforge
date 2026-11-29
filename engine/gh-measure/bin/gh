@@ -8,13 +8,16 @@ start="${EPOCHREALTIME/./}"
 capture_dir="$(mktemp -d)" || exit 125
 stdout_file="$capture_dir/stdout"; stderr_file="$capture_dir/stderr"
 trap 'rm -rf -- "$capture_dir"' EXIT
-include_headers=false
+include_headers=false api_method=GET
 if [[ "${1:-}" == api ]]; then
   probe_args=("$@")
   for ((i = 0; i < ${#probe_args[@]}; i++)); do
     case "${probe_args[$i]}" in
       -i|--include) include_headers=true ;;
-      -H|--header|-f|--raw-field|-F|--field|-X|--method|--hostname|--input|--jq|--template) i=$((i + 1)) ;;
+      -X|--method) i=$((i + 1)); api_method="${probe_args[$i]:-}" ;;
+      --method=*) api_method="${probe_args[$i]#--method=}" ;;
+      -X?*) api_method="${probe_args[$i]#-X}" ;;
+      -H|--header|-f|--raw-field|-F|--field|--hostname|--input|--jq|--template) i=$((i + 1)) ;;
     esac
   done
 fi
@@ -114,6 +117,10 @@ git_subcommand="${ZF_GIT_MEASURE_SUBCOMMAND:-}"
       esac
     done
     endpoint="$(sed -E 's/\?.*$//; s/[0-9]+/N/g' <<< "$endpoint")"
+    if [[ "${api_method^^}" == POST && "$endpoint" == repos/*/issues/N/sub_issues ]] \
+      && grep -Eqi 'more than (100|N) sub-issues' "$stderr_file" && grep -q '422' "$stderr_file"; then
+      error_class=capacity
+    fi
   else
     sub="$sub ${2:-}"
   fi

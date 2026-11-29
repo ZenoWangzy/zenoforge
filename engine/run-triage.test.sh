@@ -124,6 +124,10 @@ if [ "${1:-}" = api ] && [[ "${2:-}" =~ ^repos/.*/issues/[0-9]+$ ]]; then
   related="${2##*/}"
   [ "${FAKE_TRIAGE_RELATED_404:-}" = "$related" ] && exit 1
   if [[ "$*" == *"--jq"* ]]; then
+    if [[ "$*" == *'sub_issues_summary'* ]]; then
+      jq -n --argjson number "$related" '{number:$number,title:"triage test issue",body:"",sub_issues_summary:{total:0}}'
+      exit 0
+    fi
     printf '%s\n' "$((related * 10))"
     exit 0
   fi
