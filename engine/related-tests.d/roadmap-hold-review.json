@@ -1,0 +1,7 @@
+{
+  "engine/related-tests.d/roadmap-hold-review.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/issue-pipeline.sh": ["engine/roadmap-completion.test.sh", "engine/hold-comment-review.test.sh"],
+  "engine/lib.d/roadmap-completion.sh": ["engine/roadmap-completion.test.sh"],
+  "engine/lib.d/hold-comment-review.sh": ["engine/hold-comment-review.test.sh"],
+  "engine/supervisor/watch/pipe-watch.sh": ["engine/supervisor-hold-watch.test.sh"]
+}

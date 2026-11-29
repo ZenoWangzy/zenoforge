@@ -14,7 +14,7 @@ supervisor_alert_daily_budget() {
     # unit, landing batch, changed alert file. The 20/day default would hide worker
     # exits at the observed factory rate (84 finished rounds in 26h), which is the
     # silence the head supervisor polled manually to escape.
-    worker-exit|unit-harvest|landing|alert-file) printf '%s\n' -1 ;;
+    worker-exit|unit-harvest|landing|alert-file|hold-recheck) printf '%s\n' -1 ;;
     # Uncapped: one line per founder-requirement stage change (founder_reqs.py); the push to the founder must not hit the 20/day default.
     founder-req) printf '%s\n' -1 ;;
     # Uncapped: one line per exited hand owner and unresolved step (hand-exit-handoff.sh ledger), never a loop.

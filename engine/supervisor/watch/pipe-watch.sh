@@ -18,7 +18,7 @@ while true; do
     rt_lines=$n
   fi
   n=$(wc -l < "$IB" 2>/dev/null || echo 0)
-  if [ "$n" -gt "$ib_lines" ]; then tail -n +$((ib_lines + 1)) "$IB" | grep -E "$W_inbox_events" | cut -c1-300 | sed 's/^/inbox: /'; ib_lines=$n; fi
+  if [ "$n" -gt "$ib_lines" ]; then tail -n +$((ib_lines + 1)) "$IB" | grep -E "$W_inbox_events|(^|[[:space:]])hold-recheck([[:space:]]|$)" | cut -c1-300 | sed 's/^/inbox: /'; ib_lines=$n; fi
   failed=$(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | grep -E "$W_units_pattern" | sort | tr '\n' ' ')
   [ -n "$failed" ] && [ "$failed" != "$(cat "$S/failed" 2>/dev/null)" ] && echo "failed units: $failed"
   echo "$failed" > "$S/failed"
