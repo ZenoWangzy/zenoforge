@@ -235,8 +235,8 @@ write_coord_ref control.json refs/coord/control '{"proto":1,"primary":null,"drai
 write_coord_ref worker.json refs/status/test-upsert \
   "$(jq -cn --argjson at "$(date -u +%s)" '{proto:1,host:"test-upsert",instance:"fixture",heartbeat_at:$at,draining:false,caps:{os:"linux",arch:"x86_64",cli:{gh:"ok"}}}')"
 printf 'coordination lock fixture\n' > "$tmp/coordinated.md"
-if ! FAKE_COORD_TEST_REMOTE="$coord_remote" FAKE_COORD_TEST_KEY="$coord_key" \
-  ZF_COORD=on ZF_REPO_DIR="$coord_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_HOST_ID=test-upsert \
+if ! FAKE_COORD_TEST_REMOTE="$(git -C "$coord_repo" remote get-url origin)" FAKE_COORD_TEST_KEY="$coord_key" \
+  ZF_COORD=on REPO_DIR="$coord_repo" ZF_REPO_DIR="$coord_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_HOST_ID=test-upsert \
   ZF_ISSUE_LOCK_DIR="$tmp/coord-locks" ZF_GH_REPO=test/repo REPO=test/repo \
   bash "$SCRIPT_DIR/pipeline-issue-upsert.sh" --class "$coord_class" \
     --title 'Coordinated issue create' --body-file "$tmp/coordinated.md" >/dev/null; then
