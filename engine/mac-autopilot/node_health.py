@@ -79,7 +79,7 @@ CRITERIA = {**arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_wal
     # token bounds use cache-split history only and fall back here when no such sample is available.
     "workorders.ticket_tokens_p90": ("work-orders", "per-ticket worker fresh tokens p90, tickets closed in 7 d", 800_000, 4_800_000, False),
     "workorders.ticket_wall_p90": ("work-orders", "per-ticket worker wall minutes p90, tickets closed in 7 d", 38, 180, False),
-    "ci.held_ready_pct":       ("ci+merge", "ready-to-merge units whose CI is held for hot patches %", 20, 50, False),
+    "ci.waste_runner_pct": ("ci+merge", "CI runner minutes that could not change a verdict %", 20, 35, False), "ci.pr_failed_cancelled_runner_pct": ("ci+merge", "PR CI runner minutes on failed + cancelled jobs %", 20, 100, False), "ci.held_ready_pct": ("ci+merge", "ready-to-merge units whose CI is held for hot patches %", 20, 50, False),
     "ci.cancel_deferred_per_day": ("ci+merge", "M1 audited cancelled runs/day: ci deferred", 0, 261, False),
     "ci.cancel_slot_wait_per_day": ("ci+merge", "M1 audited cancelled runs/day: ci wip", 0, 213, False),
     "ci.cancel_repair_per_day": ("ci+merge", "M1 audited cancelled runs/day: repair dispatched", 177, 354, False),
@@ -156,7 +156,7 @@ MEANING = {**arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_h
     "ci.approve_to_ship_p50": "批准到合并的中位等待（含仍在等的）：CI 排队与合并车道的速度。",
     "ci.red_after_approve_pct": "批准后 CI 又红的比例：评审没看出的问题，或 CI 环境不稳。",
     "ci.precheck_setup_failures": "本机预检因无法选择受影响的 workspace 包而跳过；CI 可能成为测试第一次运行的位置。",
-    "ci.waste_runner_pct": "CI runner 时间里改变不了结论的部分：被取消的 job、从未获批又被取代的 head、非产品改动触发的产品 CI（L64/L65）。",
+    "ci.waste_runner_pct": "CI runner 时间里改变不了结论的部分：被取消的 job、从未获批又被取代的 head、非产品改动触发的产品 CI（L64/L65）。", "ci.pr_failed_cancelled_runner_pct": "失败或取消的 PR CI job runner 秒数 ÷ 所有 PR CI runner 秒数。",
     "ci.cancel_deferred_per_day": "M1：共享取消审计中，原因是 ci deferred 的不同 PR run 数按天折算；健康为零，bug 线取冻结基线日均数。",
     "ci.cancel_slot_wait_per_day": "M1：共享取消审计中，原因是 ci wip（等待 CI 名额）的不同 PR run 数按天折算；健康为零，bug 线取冻结基线日均数。",
     "ci.cancel_repair_per_day": "M1：共享取消审计中，原因是 repair dispatched 的不同 PR run 数按天折算；健康上限为冻结基线日均数，bug 线为其两倍。",
@@ -234,7 +234,7 @@ SOURCE = {**arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_heal
     "workorders.over_standard": "units.json + worker 日志：每单 token、员工分钟、返工轮、年龄对照下方工作单标准",
     "workorders.ticket_tokens_p90": "worker_cost.ticket_spend.fresh（未缓存输入 + 输出）按 units.json issue 归票；只纳入有缓存拆分的票（票的任一 run 没有用量记录就不算：GLM 与 claude 的 review 不写用量，7 天窗口内没有任何票全程有记录时为 NO-DATA），窗口 7 天，阈值取窗口前 30 天有缓存拆分的已关票 p50/p90；无可用历史时用静态 800k / 4.8M",
     "workorders.ticket_wall_p90": "worker 日志文件名起始 → 最后写入，按 units.json issue 归票（review/repair 日志文件名里的 PR 号经 unit.pr 归到 issue）；窗口 7 天，阈值取窗口前 30 天已关票 p50/p90",
-    "ci.held_ready_pct": "units.json：ready-to-merge 且带 ci_held_sha 的单数 ÷ 就绪单数",
+    "ci.waste_runner_pct": "ci-spend.json（ci_spend.py 每 30 分钟用 GitHub Actions jobs API 统计）", "ci.pr_failed_cancelled_runner_pct": "ci-spend.json（ci_spend.py 按 pull_request / pull_request_target 统计失败或取消 job runner 秒数）", "ci.held_ready_pct": "units.json：ready-to-merge 且带 ci_held_sha 的单数 ÷ 就绪单数",
     "ci.cancel_deferred_per_day": "共享 actions-run-cancellations.jsonl：窗口内不同 run_id 的最后一个非空 reason=ci deferred ÷ 窗口小时 × 24；边界取冻结基线 M1。",
     "ci.cancel_slot_wait_per_day": "共享 actions-run-cancellations.jsonl：窗口内不同 run_id 的最后一个非空 reason=ci wip ÷ 窗口小时 × 24；边界取冻结基线 M1。",
     "ci.cancel_repair_per_day": "共享 actions-run-cancellations.jsonl：窗口内不同 run_id 的最后一个非空 reason=repair dispatched ÷ 窗口小时 × 24；边界取冻结基线 M1。",
@@ -1458,7 +1458,7 @@ def main():
     flow_details = {"entered": entered, "merged": merged, "wip_age": wip_rows, "wait_by_cause": wait_by_cause}
     ledger_ok = ledger_history.live_ledger_readable(a); metrics["ci.held_ready_pct"] = held_ready_pct(units, ledger_ok); metrics.update(flow_unstarted_health.collect(a, units, now, ledger_ok))
     spend = read_json(os.path.join(a, "ci-spend.json"))
-    metrics.update(ci_spend_health.collect(spend, ts(spend.get("sampled_at")), now))
+    metrics["ci.waste_runner_pct"], metrics["ci.pr_failed_cancelled_runner_pct"] = ci_spend_health.collect(spend, ts(spend.get("sampled_at")), now)
     audit = read_cancel_audit(args.audit, repo)
     metrics.update(cancel_metrics(audit, now - timedelta(hours=24), now)[0])  # a 5 h window scaled to a day read one event as 4.8
     _, metrics["ci.priority_hold_runs_48h"] = cancel_metrics(audit, now - timedelta(hours=48), now)
@@ -1502,7 +1502,7 @@ def main():
     print(f"node health {now:%Y-%m-%dT%H:%MZ} window={args.hours:g}h tokens={tokens} runs={len(runs)}{future_note}")
     print(f"  {'node':<12} {'metric':<48} {'value':>7}  healthy  unhealthy  status")
     for node, mid, desc, v, healthy, unhealthy, higher, status in rows:
-        shown = "-" if v is None else ci_spend_health.display_value(mid, v) or f"{v:.0f}"
+        shown = "-" if v is None else (ci_spend_health.display_percent(v, healthy) if mid == "ci.pr_failed_cancelled_runner_pct" else f"{v:.0f}")
         op = ">=" if higher else "<="
         print(f"  {node:<12} {desc:<48} {shown:>7}  {op}{healthy:<6} {'<=' if higher else '>='}{unhealthy:<8} {status}" + (f"  {fork_detail}" if mid == "host.fork_rate_root_max" and fork_detail else "") + (f"\n  delivery    {ledger_history.uncovered_closes_line(delivery['details']['uncovered_closes_7d'])}" if mid == "delivery.issue_to_accept_p50_7d_hours" else ""))
         if mid == ledger_history.REJECTION_ID:

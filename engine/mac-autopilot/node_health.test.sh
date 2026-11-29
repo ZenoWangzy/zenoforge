@@ -107,7 +107,7 @@ for minute in 17 22 27 32 37 42 47 52; do printf '[2026-10-19T11:%s:00Z] tick do
 for minute in 12 14 16 18 20 22 24; do printf '[2026-10-19T11:%s:00Z] harvest-station done\n' "$minute"; done >> "$a/scheduler.log"
 for stamp in 11:10:30 11:12:00 11:13:30 11:15:00 11:16:30 11:18:00 11:19:30; do printf '[2026-10-19T%sZ] existing-walk done\n' "$stamp"; done >> "$a/scheduler.log"
 cat > "$a/ci-spend.json" <<'JSON'
-{"sampled_at":"2026-10-19T11:30:00Z","pr_failed_cancelled_pct":20.0166666667}
+{"sampled_at":"2026-10-19T11:30:00Z","pr_failed_cancelled_pct":20.004}
 JSON
 pause_since="2026-10-19T11:50:00Z"
 mkdir -p "$AGENT_HOME"
@@ -292,7 +292,7 @@ grep -Eq ' 50 .*UNHEALTHY$' <<<"$(row 'active agent PRs with the agent/ci-gated 
 grep -Eq ' 2 .*UNHEALTHY$' <<<"$(row 'unique PR runs cancelled for priority hold in 48 h')" || fail "M13 48-hour priority activity wrong: $(row 'priority hold in 48 h')"
 jq -e '.metrics[] | select(.id == "ci.cancel_deferred_per_day") | .value == 1 and .source != "" and .healthy == 0 and .unhealthy == 261' "$a/node-health.json" >/dev/null || fail 'M1 values, bounds or source missing from scorecard JSON'
 jq -e '.metrics[] | select(.id == "ci.pr_failed_cancelled_runner_pct") | .value > 20 and .value < 20.02 and .status == "WARN" and .source != "" and .healthy == 20 and .unhealthy == 100' "$a/node-health.json" >/dev/null || fail 'failed and cancelled PR runner share or its bounds missing from scorecard JSON'
-grep -Eq '20\.02 .*<=20.*>=100.*WARN$' <<<"$(row 'PR CI runner minutes on failed + cancelled jobs %')" || fail 'PR runner share is missing from the node health table'
+grep -Eq '20\.004 .*<=20.*>=100.*WARN$' <<<"$(row 'PR CI runner minutes on failed + cancelled jobs %')" || fail 'PR runner share is missing from the node health table'
 # A parked cancel 8 h ago is outside the 5 h window but inside the day: one event reads 1 per day, not 4.8 (5 h scaled) or 0.
 jq -e '.metrics[] | select(.id == "ci.cancel_parked_per_day") | .value == 1' "$a/node-health.json" >/dev/null || fail "M1 per-day rows must read a 24 h window: $(jq -c '.metrics[] | select(.id == "ci.cancel_parked_per_day")' "$a/node-health.json")"
 jq -e '.metrics[] | select(.id == "ci.gated_pr_pct") | .value == 50 and .source != "" and .healthy == 80 and .unhealthy == 50' "$a/node-health.json" >/dev/null || fail 'M12 values, bounds or provider source missing from scorecard JSON'

@@ -176,8 +176,11 @@ def classify(runs, minutes, approved):
         total += run_min
         cancelled = sum(m for c, m in rows if c == "cancelled")
         if r["event"] in PR_EVENTS:
-            pr_total_seconds += sum(round(m * 60) for _, m in rows)
-            pr_failed_cancelled_seconds += sum(round(m * 60) for c, m in rows if c in ("failure", "cancelled"))
+            for conclusion, minutes in rows:
+                seconds = round(minutes * 60)
+                pr_total_seconds += seconds
+                if conclusion in ("failure", "cancelled"):
+                    pr_failed_cancelled_seconds += seconds
         if r["event"] == "workflow_dispatch" and r["branch"] == "main" and r["name"] == "CI" and r["skip_ci"]:
             by["nonproduct_postsubmit"] += run_min
         elif (r["event"] in PR_EVENTS and r["head"] != newest.get(r["branch"]) and r["head"] not in approved

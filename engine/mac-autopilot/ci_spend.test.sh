@@ -194,16 +194,22 @@ JSON
 python3 "$script_dir/ci_spend.py" --runtime "$m" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$m/fixture.json" >/dev/null
 jq -e '.main_push == {replaced_while_queued:1,cancelled:1,covered_merges:4,merge_to_cover_median_min:40,merge_to_cover_max_min:45,red_episodes:1,red_longest_min:30,red_open_min:null}' "$m/ci-spend.json" >/dev/null \
   || fail "main push numbers wrong: $(jq -c .main_push "$m/ci-spend.json")"
-p20="$test_env_root/ci-spend-20"; mkdir -p "$p20"; echo '{"units":[]}' > "$p20/units.json"
-cat > "$p20/fixture.json" <<'JSON'
-{"runs":[{"id":1,"name":"CI","event":"pull_request","head_branch":"agent/precision","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","created_at":"2026-10-21T10:00:00Z","head_commit":{"message":"feat"}}],"jobs":{"1":[{"conclusion":"failure","started_at":"2026-10-21T10:00:00Z","completed_at":"2026-10-21T10:00:01Z","runner_name":"r1"},{"conclusion":"success","started_at":"2026-10-21T10:00:00Z","completed_at":"2026-10-21T10:00:04Z","runner_name":"r1"}]}}
+pr_share_case() {
+  local label="$1" failed_seconds="$2" success_seconds="$3" expected="$4"
+  local root="$test_env_root/ci-spend-$label" failed_end success_end jobs
+  mkdir -p "$root"; echo '{"units":[]}' > "$root/units.json"
+  printf -v failed_end '%02d' "$failed_seconds"
+  jobs="{\"conclusion\":\"failure\",\"started_at\":\"2026-10-21T10:00:00Z\",\"completed_at\":\"2026-10-21T10:00:${failed_end}Z\",\"runner_name\":\"r1\"}"
+  if (( success_seconds > 0 )); then
+    printf -v success_end '%02d' "$success_seconds"
+    jobs+=",{\"conclusion\":\"success\",\"started_at\":\"2026-10-21T10:00:00Z\",\"completed_at\":\"2026-10-21T10:00:${success_end}Z\",\"runner_name\":\"r1\"}"
+  fi
+  cat > "$root/fixture.json" <<JSON
+{"runs":[{"id":1,"name":"CI","event":"pull_request","head_branch":"agent/precision","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","created_at":"2026-10-21T10:00:00Z","head_commit":{"message":"feat"}}],"jobs":{"1":[$jobs]}}
 JSON
-python3 "$script_dir/ci_spend.py" --runtime "$p20" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$p20/fixture.json" >/dev/null
-jq -e '.pr_failed_cancelled_pct == 20' "$p20/ci-spend.json" >/dev/null || fail 'an exact 20% PR runner share did not stay at 20%'
-p100="$test_env_root/ci-spend-100"; mkdir -p "$p100"; echo '{"units":[]}' > "$p100/units.json"
-cat > "$p100/fixture.json" <<'JSON'
-{"runs":[{"id":1,"name":"CI","event":"pull_request","head_branch":"agent/precision","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","created_at":"2026-10-21T10:00:00Z","head_commit":{"message":"feat"}}],"jobs":{"1":[{"conclusion":"failure","started_at":"2026-10-21T10:00:00Z","completed_at":"2026-10-21T10:00:05Z","runner_name":"r1"}]}}
-JSON
-python3 "$script_dir/ci_spend.py" --runtime "$p100" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$p100/fixture.json" >/dev/null
-jq -e '.pr_failed_cancelled_pct == 100' "$p100/ci-spend.json" >/dev/null || fail 'a 100% PR runner share did not reach its upper bound'
+  python3 "$script_dir/ci_spend.py" --runtime "$root" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$root/fixture.json" >/dev/null
+  jq -e ".pr_failed_cancelled_pct == $expected" "$root/ci-spend.json" >/dev/null || fail "a $expected% PR runner share was not preserved"
+}
+pr_share_case 20 1 4 20
+pr_share_case 100 5 0 100
 echo 'ci_spend.test.sh: PASS'
