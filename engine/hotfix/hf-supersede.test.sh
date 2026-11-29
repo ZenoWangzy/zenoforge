@@ -155,14 +155,13 @@ set -e
 [[ $rc == 1 && $(grep -c 'SHA is not on main' "$t/err") == 1 ]]
 [[ ! -s $SSH_LOG ]]
 printf 'ok: off-main SHA aborts before any ssh traffic\n'
-# The shipped engine default (no config-root or pack hotfix.json) must drive the whole run by itself.
+jq -e '.apply_dist == {"host":"","host_env":"","repo_env":"","package_dir":"","container_path":"","install":[],"build":[]}' "$here/../hotfix.json" >/dev/null
 rows
 : > "$SSH_LOG"
-env ZF_CONFIG_ROOT="$t/empty" VECTA_REPO_DIR="$t/repo" ZF_PROD_SSH=ship2 bash "$here/hf-supersede.sh" "$registry" 123 "$sha" > "$t/out"
-[[ $(grep -c "carried_by=$sha" "$registry") == 2 ]]
-grep -q '^pnpm: <install> ' "$SSH_LOG"
-grep -q '^pnpm: <--filter> ' "$SSH_LOG"
-grep -q '^ssh: -o ConnectTimeout=8 ship2 bash -s -- 123' "$SSH_LOG"
-build_local
-compare_remote
-printf 'ok: engine default hotfix.json builds locally and ships to the configured host\n'
+set +e
+env ZF_CONFIG_ROOT="$t/empty" VECTA_REPO_DIR="$t/repo" ZF_PROD_SSH=ship2 bash "$here/hf-supersede.sh" "$registry" 123 "$sha" > "$t/out" 2> "$t/err"
+rc=$?
+set -e
+[[ $rc == 1 ]]
+grep -Fq 'hf-supersede: target hotfix.json must define apply_dist' "$t/err"
+[[ ! -s $SSH_LOG ]]
