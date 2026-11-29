@@ -102,13 +102,14 @@ live_writes_union() { # workdir scope_json -> scope ∪ 实际已写路径；wor
     live="$(
       {
         {
+          { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }
           if [[ -n "$base" ]]; then
             timeout --kill-after=1s 3s git -C "$wd" diff --no-renames --name-only -z "$base" || true
           else
             timeout --kill-after=1s 3s git -C "$wd" diff --no-renames --name-only -z HEAD || true
           fi
         } &
-        { timeout --kill-after=1s 3s git -C "$wd" ls-files --others --exclude-standard -z || true; } &
+        { { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }; timeout --kill-after=1s 3s git -C "$wd" ls-files --others --exclude-standard -z || true; } &
         wait || true
       } | jq -Rsc '[splits("\u0000") | select(length>0)]'
     )"
@@ -125,6 +126,7 @@ resolve_active_footprints() { # active-unit JSON array → fresh live scopes; sc
     file="$scan_dir/$index.json"
     memo_keys+=("$TICK_FOOTPRINT_MAIN|$other")
     {
+      { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }
       local other_scope other_workdir other_metadata other_remote
       other_metadata="$(jq -j '(.remote_claim // false),"\n",(.live_workdir // ""),"\u0001"' <<<"$other")" || exit 1
       other_remote="${other_metadata%%$'\n'*}"

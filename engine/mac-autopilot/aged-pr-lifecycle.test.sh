@@ -192,6 +192,12 @@ scheduler_issue_transition() {
   gh issue edit "$1" --remove-label on-hold --add-label ready-for-agent || return 1
   if [[ -e "$DB/lose-ready-response" ]]; then command unlink "$DB/lose-ready-response"; return 1; fi
 }
+scheduler_issue_reconcile_live() {
+  local stage
+  stage="$(jq -r '.labels[0].name' <<<"$2")"
+  mkdir -p "$AGENT_HOME/state"
+  jq -cn --arg stage "$stage" '{state:$stage}' > "$AGENT_HOME/state/$1.json"
+}
 
 fail() { echo "aged-pr-lifecycle.test.sh: $*" >&2; exit 1; }
 actions_of() { grep -F "$(printf '%s\t' "$1")" "$ACTIONS" || true; }
@@ -439,6 +445,22 @@ jq --argjson n "$released" 'map(if .number == $n then .labels = [{name:"needs-ad
 mv "$DB/issues.json.tmp" "$DB/issues.json"
 run_aged
 jq -e --argjson n "$released" 'any(.[]; .number == $n and any(.labels[]?; .name == "needs-advisor") and all(.labels[]?; .name != "ready-for-agent"))' "$DB/issues.json" >/dev/null || fail 'recovery overwrote a later issue stage'
+jq -e '.state == "needs-advisor"' "$AGENT_HOME/state/$released.json" >/dev/null || fail 'recovery did not reconcile the later stage'
+
+jq --argjson add "[$(mk_pr 120 agent/issue-920 "$head_903" 10 main "recover closed release" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+mv "$DB/prs.json.tmp" "$DB/prs.json"
+jq '. + [{number:920,state:"OPEN",title:"closed release issue",body:"release intent",labels:[{name:"ready-for-agent"}]}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+mv "$DB/issues.json.tmp" "$DB/issues.json"
+tick_prs_changed
+command unlink "$A/aged-pr-check.epoch"
+: > "$DB/lose-ready-response"
+run_aged
+released_closed="$(jq -r '[.[] | select(.title | contains("旧 PR #120"))][0].number // empty' "$DB/issues.json")"
+[[ "$released_closed" =~ ^[0-9]+$ ]] || fail 'closed-release fixture did not create a replacement'
+jq --argjson n "$released_closed" 'map(if .number == $n then .state="CLOSED" else . end)' "$DB/issues.json" > "$DB/issues.json.tmp"
+mv "$DB/issues.json.tmp" "$DB/issues.json"
+run_aged
+[[ ! -e "$A/.aged-pr-reservations/pr-120.json" ]] || fail 'recovery retained a reservation after the replacement closed'
 
 (
   source "$repo_root/engine/coord.sh"

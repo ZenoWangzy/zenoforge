@@ -114,6 +114,11 @@ grep -Fq 'intake detail existing_walk start=#4 rows=5 lap_done=true' "$LOG" || {
 [[ "$INTAKE_WALK_ROWS $INTAKE_WALK_LAP" == '5 true' ]] || { echo "not ok - the station's walk result is $INTAKE_WALK_ROWS $INTAKE_WALK_LAP, want 5 true" >&2; exit 1; }
 
 echo 'ok - existing intake walk resumes at its cursor, wraps, and clears it after a lap'
+aged_pr_admission_yield_requested() { return 0; }
+register_new_issues 1
+[[ "$(cat "$cursor")" == 1 && "$INTAKE_WALK_LAP" == false ]] || { echo 'not ok - a waiting reservation lost the unvisited handoff cursor' >&2; exit 1; }
+unset -f aged_pr_admission_yield_requested
+command unlink "$cursor"
 
 # A walk reads the units view a constant number of times, however many rows it has.
 eval "$(declare -f jqf | sed '1s/jqf/real_jqf/')"

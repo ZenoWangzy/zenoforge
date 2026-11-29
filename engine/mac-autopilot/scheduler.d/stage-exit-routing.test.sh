@@ -88,4 +88,10 @@ if ! scheduler_route_to_recut 5311; then
 elif ! check_exit 5311 needs-recut; then
   failures=$((failures + 1))
 fi
+seed_ready 5320
+if ! scheduler_issue_reconcile_live 5320 '{"number":5320,"state":"OPEN","labels":[{"name":"needs-advisor"}]}'; then
+  echo 'not ok - live stage reconciliation failed' >&2; failures=$((failures + 1))
+elif ! jq -e '.state == "needs-advisor"' "$AGENT_HOME/state/5320.json" >/dev/null || grep -Fq 'issue edit 5320' "$STAGE_EXIT_GH_LOG"; then
+  echo 'not ok - live stage reconciliation changed labels or missed the observed stage' >&2; failures=$((failures + 1))
+fi
 (( failures == 0 ))

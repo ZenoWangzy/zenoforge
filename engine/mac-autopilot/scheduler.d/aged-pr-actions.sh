@@ -22,11 +22,10 @@ aged_pr_reserve() {
   if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; own_lock=true; fi
   release_scheduler_lock
   exec {turn_fd}>"$A/.aged-pr-admission-turnstile" || gate_status=1
-  if (( gate_status == 0 )); then flock -x -w "$wait_seconds" "$turn_fd" || gate_status=75; fi
+  if (( gate_status == 0 )); then aged_pr_wait_for_exclusive "$turn_fd" || gate_status=75; fi
   if (( gate_status == 0 )); then exec {fd}>"$A/.aged-pr-admission.lock" || gate_status=1; fi
-  if (( gate_status == 0 )); then flock -x -w "$wait_seconds" "$fd" || gate_status=75; fi
+  if (( gate_status == 0 )); then aged_pr_wait_for_exclusive "$fd" || gate_status=75; fi
   if (( gate_status == 0 )); then
-    tick_prs_changed
     AUTOPI_GH_TIMEOUT_SECONDS=8 aged_pr_read_remote "$prn" || gate_status=1
     if (( gate_status == 0 )); then jqf -e --arg head "$head" '.state == "OPEN" and .headRefOid == $head and .baseRefName == "main"' <<<"$AGED_PR_REMOTE" >/dev/null || gate_status=1; fi
   fi
@@ -84,6 +83,7 @@ aged_pr_find_or_create() {
 }
 
 aged_pr_read_remote() {
+  tick_prs_changed
   AGED_PR_REMOTE="$(gh pr view "$1" --json state,headRefOid,baseRefName 2>/dev/null)"
 }
 
@@ -103,8 +103,9 @@ aged_pr_make_ready() {
 aged_pr_ready_if_held() {
   local issue_json
   issue_json="$(gh issue view "$1" --json number,state,labels 2>/dev/null)" || return 1
-  jqf -e --argjson n "$1" '.number == $n and .state == "OPEN" and (.labels | type == "array")' <<<"$issue_json" >/dev/null || return 1
-  jqf -e 'any(.labels[]?; .name == "on-hold")' <<<"$issue_json" >/dev/null || return 0
+  jqf -e --argjson n "$1" '.number == $n and (.state | IN("OPEN","CLOSED")) and (.labels | type == "array")' <<<"$issue_json" >/dev/null || return 1
+  [[ "$(jqf -r .state <<<"$issue_json")" != CLOSED ]] || return 0
+  if ! jqf -e 'any(.labels[]?; .name == "on-hold")' <<<"$issue_json" >/dev/null; then scheduler_issue_reconcile_live "$1" "$issue_json"; return $?; fi
   scheduler_issue_transition "$1" ready-for-agent "bare-hold-release:aged-pr-$prn" >/dev/null 2>&1
 }
 

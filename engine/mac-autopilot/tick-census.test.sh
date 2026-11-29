@@ -188,6 +188,13 @@ test_census() {
   lists="$(open_calls)"
   views="$(detail_calls)"
   [[ "$DISPATCH_HOOK_N" == 4 && "$lists" == 1 && "$views" == 0 ]] || fail "dispatch expected one fresh census for four PRs, got $lists list(s), $views view(s)"
+  : > "$TEST_GH_CALLS"
+  aged_pr_read_remote 1 || fail 'initial aged PR read failed'
+  [[ "$(jq -r .headRefOid <<<"$AGED_PR_REMOTE")" == 2222222222222222222222222222222222222222 ]] || fail 'initial aged PR head is wrong'
+  jq 'map(if .number == 1 then .headRefOid="3333333333333333333333333333333333333333" else . end)' "$TEST_PRS" > "$TEST_PRS.tmp"
+  mv "$TEST_PRS.tmp" "$TEST_PRS"
+  aged_pr_read_remote 1 || fail 'aged PR reread failed'
+  [[ "$(jq -r .headRefOid <<<"$AGED_PR_REMOTE")" == 3333333333333333333333333333333333333333 && "$(detail_calls)" == 2 ]] || fail 'aged PR revalidation reused a stale per-tick PR response'
   unset TEST_GH_OPEN_INCLUDE_MERGEABLE
 }
 

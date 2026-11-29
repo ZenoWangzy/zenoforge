@@ -35,6 +35,12 @@ aged_pr_admission_yield_requested() {
   [[ "$rc" != 0 ]]
 }
 
+aged_pr_wait_for_exclusive() {
+  local fd="$1" status=0 limit="${AGED_PR_ADMISSION_WAIT_SECONDS:-}"
+  if [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then flock -x -w "$limit" "$fd"; return $?; fi
+  until flock -x -w 10 "$fd"; do status=$?; [[ "$status" == 1 ]] || return "$status"; done
+}
+
 aged_pr_any_reservation() {
   local file
   for file in "${A:-}/.aged-pr-reservations"/pr-*.json; do [[ ! -f "$file" ]] || return 0; done

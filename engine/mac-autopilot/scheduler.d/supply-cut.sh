@@ -64,9 +64,12 @@ supply_cut_schedule() {
       || ! mv -f -- "$runtime/.supply-cut.last.tmp.$BASHPID" "$runtime/.supply-cut.last"; then
       reason='could not record launch'
     else
-      setsid timeout -k 30 3600 env WORKER_BACKEND=luna WORKER_STALL_MINUTES=60 \
-        bash "$runner" "$root" "$runtime" "$engine_root" \
-        > >(tail -c 5242880 > "$runtime/supply-cut.log") 2>&1 < /dev/null &
+      (
+        { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }
+        exec setsid timeout -k 30 3600 env WORKER_BACKEND=luna WORKER_STALL_MINUTES=60 \
+          bash "$runner" "$root" "$runtime" "$engine_root" \
+          > >(tail -c 5242880 > "$runtime/supply-cut.log") 2>&1 < /dev/null
+      ) &
       started_pid=$!
     fi
   fi

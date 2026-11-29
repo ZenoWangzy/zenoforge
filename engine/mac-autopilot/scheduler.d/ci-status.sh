@@ -183,7 +183,7 @@ ci_test_red_checks() { # checks_json [infra-summary] → first line: test-red na
     # Strip ANSI before classifying Vitest output; capture its structured facts in the same bounded log read.
     logfile="$(mktemp)" || continue
     names+=("$name"); logfiles+=("$logfile"); log_status+=("$logfile.ok")
-    { if gh_job_log_cached "$job" > "$logfile.raw" 2>/dev/null && sed 's/\x1b\[[0-9;]*m//g' "$logfile.raw" > "$logfile"; then : > "$logfile.ok"; fi; rm -f "$logfile.raw"; } &
+    { { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }; if gh_job_log_cached "$job" > "$logfile.raw" 2>/dev/null && sed 's/\x1b\[[0-9;]*m//g' "$logfile.raw" > "$logfile"; then : > "$logfile.ok"; fi; rm -f "$logfile.raw"; } &
     pids+=("$!"); gh_par_throttle pids
   done < <(jqf -r '.[] | select(.bucket == "fail") | [.name, (.link // "")] | @tsv' <<<"$1")
   for pid in "${pids[@]}"; do wait "$pid" || :; done
@@ -744,7 +744,7 @@ ci_jobs_prefetch() { # share full per-run job snapshots within this tick (bounde
     # 同一批次同一 id 只排一次；tick 文件缓存也合并批次外的并发 reader
     [[ -n "${CI_RUN_JOBS_CACHE[$id]+cached}" || -e "$job_dir/$id" ]] && continue
     : >"$job_dir/$id"
-    { ci_jobs_data "$id" >"$job_dir/$id" || :; } &
+    { { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }; ci_jobs_data "$id" >"$job_dir/$id" || :; } &
     ids+=("$id"); pids+=("$!"); gh_par_throttle pids
   done
   for pid in "${pids[@]}"; do wait "$pid" || :; done

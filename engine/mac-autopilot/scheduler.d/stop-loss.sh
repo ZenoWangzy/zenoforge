@@ -644,7 +644,7 @@ repair_failure_prompt() { # unit-json review-report -> failure evidence plus bou
         step_file="$tmp/$index.steps"; log_file="$tmp/$index.log"
         names+=("$name"); links+=("$link"); step_files+=("$step_file"); log_files+=("$log_file")
         job_json_file="$tmp/$index.job.json"
-        (unset GH_TOKEN
+        ({ ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }; unset GH_TOKEN
           gh_job_log_cached "$job" "$job_json_file" >"$log_file" || :
           [[ ! -s "$job_json_file" ]] || jqf -r '.steps[]? | select(.conclusion=="failure") | "Failing CI step: " + .name' "$job_json_file" >"$step_file"
         ) 2>/dev/null &
