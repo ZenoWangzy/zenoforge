@@ -141,7 +141,7 @@
 4	engine/host-unit-install-source.test.sh
 5	engine/hotfix/hf-accept.sh
 3	engine/hotfix/hf-accept.test.sh
-4	engine/hotfix/hf-apply-dist.sh
+1	engine/hotfix/hf-apply-dist.sh
 3	engine/hotfix/hf-apply-hook.sh
 2	engine/hotfix/hf-brief-lint.sh
 1	engine/hotfix/hf-demo-gate.sh
@@ -156,7 +156,7 @@
 3	engine/hotfix/hf-source-check.sh
 5	engine/hotfix/hf-stale.sh
 3	engine/hotfix/hf-supersede.sh
-5	engine/hotfix/hf-supersede.test.sh
+4	engine/hotfix/hf-supersede.test.sh
 4	engine/hotfix/hf-worker-stuck.sh
 2	engine/hotfix/hf-worker-stuck.test.sh
 1	engine/hotfix/prepush-config.mjs
