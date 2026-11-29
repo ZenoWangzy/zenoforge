@@ -588,7 +588,6 @@ agent_transport_is_transient() {
   grep -qiE 'Proxy CONNECT aborted|CONNECT tunnel failed|failed to refresh available models.{0,160}(timed out|timeout)|GnuTLS.*(handshake failed|non-properly terminated)|TLS connection.*terminated|response 50[0-9]|HTTP[ /][0-9.]* 50[0-9]|returned error: 50[0-9]|TLS handshake timeout|connection (reset|timed out|refused)|Could not resolve (host|proxy)|Failed to connect|unexpected EOF|Operation timed out|Operation too slow|GnuTLS recv error|No route to host|Network is unreachable' <<< "$1"
 }
 
-
 agent_ref_update_race_is_transient() {
   grep -qiE 'cannot lock ref .*: is at ([0-9a-f]{40}|[0-9a-f]{64}) but expected ([0-9a-f]{40}|[0-9a-f]{64})' <<< "$1"
 }
