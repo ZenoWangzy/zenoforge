@@ -15,6 +15,8 @@ const ruleKeys = (source) => ruleRows(source)
   .map((line) => line.match(/<a name="(rule-[a-z0-9-]+)"><\/a>/)?.[1]);
 const indexRuleKeys = (index) => [...index.matchAll(/\]\(\.\.\/enforced-rules\.md#([^)]+)\)/g)]
   .map((match) => match[1]);
+const primaryRuleKey = (source) => source.match(/\[current register row\]\(\.\.\/enforced-rules\.md#(rule-[^)]+)\)/)?.[1]
+  ?? source.match(/\[register row\]\(\.\.\/enforced-rules\.md#(rule-[^)]+)\)/)?.[1];
 const assertRuleLinks = (source, index, requiredKeys = ruleKeys(source)) => {
   const keys = ruleKeys(source);
   const links = indexRuleKeys(index);
@@ -75,6 +77,14 @@ test('the practices index covers its source rules, lints, and links', () => {
 
   for (const line of agentLines) assert.equal(sourceCounts(agentsPath).get(`L${line}`), 1, `AGENTS.md line ${line}`);
   assertRuleLinks(enforced, index);
+  for (const [practice, key] of [
+    ['The same unit with the same normalised escalation reason', 'rule-0281343c9a6b'],
+    ['Verified post-deploy evidence writes', 'rule-61d56c35c338'],
+  ]) {
+    const row = rows.find(([name]) => name.startsWith(practice));
+    assert.ok(row, practice);
+    assert.equal(primaryRuleKey(row[2]), key, practice);
+  }
 
   for (const adr of readdirSync(path.join(repo, 'docs/adr')).filter((file) => /^\d{4}-.*\.md$/.test(file))) {
     assert.equal(links.filter((href) => path.resolve(indexDir, href.split('#')[0]) === path.join(repo, 'docs/adr', adr)).length, 1, adr);
