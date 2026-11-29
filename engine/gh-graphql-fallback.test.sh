@@ -73,7 +73,12 @@ case "${1:-} ${2:-}" in
         printf '%s\n' '{"total_count":2,"incomplete_results":false,"items":[{"number":7,"title":"First","labels":[]},{"number":10,"title":"Second","labels":[]}]}'
       fi
     elif [[ "$2" == *is%3Aissue* ]]; then
-      printf '%s\n' '{"total_count":1,"incomplete_results":false,"items":[{"number":7,"title":"Task","state":"open","labels":[{"name":"ready-for-agent"}]}]}'
+      stage='{"total_count":1,"incomplete_results":false,"items":[{"number":7,"title":"Task","state":"open","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","labels":[{"name":"ready-for-agent"}]}]}'
+      if [[ -n "${GH_STAGE_INCOMPLETE:-}" ]]; then
+        jq -c --arg field "$GH_STAGE_INCOMPLETE" 'del(.items[0][$field])' <<< "$stage"
+      else
+        printf '%s\n' "$stage"
+      fi
     elif [[ "$2" == *cursorcase* ]]; then
       printf '%s\n' '{"total_count":2,"incomplete_results":false,"items":[{"number":8,"pull_request":{"merged_at":"2026-11-28T00:00:00Z"}},{"number":9,"pull_request":{"merged_at":"2026-11-29T00:00:00Z"}}]}'
     else
@@ -245,6 +250,20 @@ stage = json.loads(result.stdout)["data"]["repository"]["a0"]
 assert stage["totalCount"] == 1 and stage["nodes"][0]["number"] == 7
 PY
 [[ "$(grep -c '^api graphql ' "$GH_STUB_LOG")" == 2 ]]
+
+PYTHONPATH="$engine_dir/mac-autopilot" python3 - <<'PY'
+import os
+import gh_caller
+
+query = 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){a0:issues(states:OPEN,labels:["ready-for-agent"],first:10,orderBy:{field:UPDATED_AT,direction:ASC}){totalCount nodes{number title createdAt updatedAt labels(first:100){nodes{name}}}}}}'
+for missing in ("created_at", "updated_at", "labels"):
+    for text_mode in (True, False):
+        result = gh_caller.run_gh(["gh", "api", "graphql", "-F", "owner=fixture", "-F", "name=repo", "-f", "query=" + query],
+                                  capture_output=True, text=text_mode, env={**os.environ, "GH_STAGE_INCOMPLETE": missing})
+        error = result.stderr if text_mode else result.stderr.decode()
+        assert result.returncode != 0 and not result.stdout
+        assert "REST issue search row is incomplete" in error and "HTTP 504" in error
+PY
 
 : > "$GH_STUB_LOG"
 PYTHONPATH="$engine_dir/mac-autopilot" python3 - <<'PY'

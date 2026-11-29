@@ -270,6 +270,15 @@ def search_connection(repo, query, variables):
     return {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}
 
 
+def stage_rows(rows, query):
+    fields = [("createdAt", "created_at", str), ("updatedAt", "updated_at", str)]
+    if re.search(r"\blabels\s*\(\s*first\s*:", query):
+        fields.append(("labels", "labels", list))
+    if any(field in query and not isinstance(row.get(key), kind) for row in rows for field, key, kind in fields):
+        raise rest.ReadFailure("REST issue search row is incomplete")
+    return rows
+
+
 def stage_connections(repo, query, variables):
     pattern = r'(a[0-9]+)\s*:\s*issues\s*\(\s*states\s*:\s*OPEN\s*,\s*labels\s*:\s*\[\s*("(?:[^"\\]|\\.)*")\s*\]\s*,\s*first\s*:\s*([0-9]+)'
     matches = list(re.finditer(pattern, query))
@@ -280,7 +289,7 @@ def stage_connections(repo, query, variables):
         alias, encoded_label, first = match.groups()
         label = json.loads(encoded_label)
         term = f'repo:{repo} is:issue is:open label:{json.dumps(label)} sort:updated-asc'
-        rows = search_rows(term)
+        rows = stage_rows(search_rows(term), query)
         nodes = [{"number": row["number"], "title": row["title"], "createdAt": row.get("created_at"),
                   "updatedAt": row.get("updated_at"),
                   "labels": {"nodes": [{"name": label["name"]} for label in row.get("labels", [])]}}
@@ -306,7 +315,7 @@ def stage_page(repo, query, variables):
     except (KeyError, ValueError) as error:
         raise rest.ReadFailure("cannot translate an existing GraphQL cursor") from error
     label = json.loads(label_match.group(1))
-    rows = search_rows(f'repo:{repo} is:issue is:open label:{json.dumps(label)} sort:updated-asc')
+    rows = stage_rows(search_rows(f'repo:{repo} is:issue is:open label:{json.dumps(label)} sort:updated-asc'), query)
     if not isinstance(prefix, list) or prefix != [row.get("number") for row in rows[:len(prefix)]]:
         raise rest.ReadFailure("REST issue list no longer matches the completed GraphQL pages")
     nodes = [{"number": row["number"], "title": row["title"], "createdAt": row.get("created_at"),
