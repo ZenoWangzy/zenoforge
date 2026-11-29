@@ -3,14 +3,17 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 engine_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+HERE="$engine_dir/engine/mac-autopilot"
+source "$engine_dir/engine/mac-autopilot/scheduler.d/core.sh"
 source "$engine_dir/engine/mac-autopilot/scheduler.d/locks-views.sh"
 
 fail() { echo "feature-map-maintain.test.sh: $*" >&2; exit 1; }
 fixture="$test_env_root/feature-map-maintain"
 repo="$fixture/repo"
-mkdir -p "$repo/.agents/skills/verify-vecta/features" "$repo/.zenoforge/state"
-printf '# Verify VectA\n' > "$repo/.agents/skills/verify-vecta/SKILL.md"
-printf '# Feature map\n' > "$repo/.agents/skills/verify-vecta/features/README.md"
+export ZF_REPO_DIR="$repo" ZF_CONFIG_ROOT="$repo/.zenoforge" ZF_ENGINE_DIR="$engine_dir/engine"
+mkdir -p "$repo/.agents/skills/feature-map-check/features" "$repo/.zenoforge/state"
+printf '# Verify feature map\n' > "$repo/.agents/skills/feature-map-check/SKILL.md"
+printf '# Feature map\n' > "$repo/.agents/skills/feature-map-check/features/README.md"
 
 node - "$repo/.zenoforge/state/feature-map.json" <<'NODE'
 const fs = require('node:fs');
@@ -31,8 +34,16 @@ NODE
 
 [[ "$(jq '.features | length' "$repo/.zenoforge/state/feature-map.json")" == 23 ]] \
   || fail 'fixture must cover the 23 existing VectA feature-map entries'
-[[ "$(feature_map_maintenance_target "$repo")" == "$repo/.agents/skills/verify-vecta/SKILL.md" ]] \
-  || fail 'VECTA verification skill was not located under .agents/skills'
+printf '{"feature_map":{}}\n' > "$repo/.zenoforge/night.json"
+if feature_map_maintenance_target "$repo" >/dev/null; then
+  fail 'feature-map maintenance ran without a configured skill directory'
+else
+  feature_map_target_rc=$?
+  [[ "$feature_map_target_rc" == 1 ]] || fail "missing skill directory returned $feature_map_target_rc instead of 1"
+fi
+printf '{"feature_map":{"skill_dir":".agents/skills/feature-map-check"}}\n' > "$repo/.zenoforge/night.json"
+[[ "$(feature_map_maintenance_target "$repo")" == "$repo/.agents/skills/feature-map-check/SKILL.md" ]] \
+  || fail 'configured feature-map verification skill was not located under the target root'
 
 clean="$(feature_map_selector_drift "$repo")" || fail 'clean feature map could not be read'
 [[ -z "$clean" ]] || fail "clean run reported selector drift: $clean"
