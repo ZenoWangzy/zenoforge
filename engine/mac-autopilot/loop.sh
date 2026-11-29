@@ -4,6 +4,7 @@
 # 由 systemd 单元（zenoforge-autopilot-scheduler）或 start.sh 托管。
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$HERE/runtime-env.sh"
+source "$HERE/../lib.d/scheduler-model-override.sh"
 A="$MAC_AUTOPILOT_RUNTIME_DIR"
 LIVE="$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-live"
 # 一拍有上限：2026-10-21 22:25 一拍在纯 bash 里处理 50MB 日志转了 17 分钟，期间不派活、不合并、不发布，也没人知道（L76）。
@@ -247,6 +248,7 @@ loop_cycle() {
 [[ "${AUTOPI_LOOP_LIBRARY_ONLY:-false}" == true ]] && return 0
 loop_start_checksum="$(cksum "$LIVE/loop.sh" 2>/dev/null)"
 bash "$HERE/wait-scheduler-lock.sh" || : # a restart keeps the old tick (KillMode=process); do not start a tick that must skip on its lock
+scheduler_model_publish "$A" "${CODEX_MODEL:-}" || echo "scheduler model snapshot unavailable" >> "$A/loop.out"
 n=0
 while true; do
   if [[ "$(cksum "$LIVE/loop.sh" 2>/dev/null || :)" != "$loop_start_checksum" ]]; then

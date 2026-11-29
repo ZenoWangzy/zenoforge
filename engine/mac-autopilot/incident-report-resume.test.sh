@@ -18,6 +18,7 @@ RESUME_DISPATCHES=0
 REVIEW_DISPATCHES=0
 LAST_CONTEXT=''
 LAST_PROMPT=''
+LAST_TIER=''
 
 tick_prs_changed() { :; }
 tick_prs_prime() { :; }
@@ -39,6 +40,7 @@ dispatch() {
       || fail 'report-only continuation did not use the existing repair dispatch path'
     LAST_CONTEXT="$context"
     LAST_PROMPT="${7}"
+    LAST_TIER="${17:-}"
   elif [[ "$type" == review || "$type" == rereview ]]; then
     REVIEW_DISPATCHES=$((REVIEW_DISPATCHES + 1))
   fi
@@ -87,14 +89,22 @@ kind: test
 VERDICT: READY
 REPORT
 write_unit "$missing_report_name"
+jq '.units[0].sessions.repair.model="gpt-6.1-terra"' "$UNITS" > "$fixture/units-tier.json"
+mv "$fixture/units-tier.json" "$UNITS"
 write_worker implement "$missing_report_name" impl-71001-fix-source.worker.log
-harvest_workers
+jq '.workers[0].model="gpt-6.1-terra" | .workers[0].service_tier="default"' "$WORKERS" > "$fixture/workers-tier.json"
+mv "$fixture/workers-tier.json" "$WORKERS"
+CFG="$(jq '.models.implement=["gpt-6-luna","max","default"] | .models.review=["gpt-6.1-terra","max","fast"]' <<<"$CFG")"
+CODEX_MODEL=gpt-6.1-terra harvest_workers
 [[ "$(jqf -r '.units[0].stage' "$UNITS")" == repair && "$RESUME_DISPATCHES" == 1 && "$REVIEW_DISPATCHES" == 0 ]] \
   || fail "missing prior-art did not go to one session resume before review (stage=$(jqf -r '.units[0].stage' "$UNITS") resumes=$RESUME_DISPATCHES reviews=$REVIEW_DISPATCHES)"
 jqf -e '.incident_report_resume == true and .incident_report_resume_session_id == "11111111-2222-3333-4444-555555555555" and .incident_report_resume_source_report == "impl-71001-fix-source.md"' \
   <<<"$LAST_CONTEXT" >/dev/null || fail 'resume context did not retain the source report and exact session id'
 [[ "$LAST_PROMPT" == *'missing ## prior-art'* && "$LAST_PROMPT" == *'Existing report:'* ]] \
   || fail 'resume prompt did not name the structural failure and include the existing report'
+[[ "$LAST_TIER" == default ]] || fail "report-only continuation changed the original service tier to $LAST_TIER"
+jq '.units[0].sessions.repair.model="gpt-6-luna"' "$UNITS" > "$fixture/units-tier.json"
+mv "$fixture/units-tier.json" "$UNITS"
 [[ "$LAST_PROMPT" == *'## how'* && "$LAST_PROMPT" == *'## why'* ]] \
   || fail 'resume prompt did not remind the continuation to include how and why'
 
@@ -107,9 +117,28 @@ build_codex_command repair gpt-6-luna high issue-71001 'report-only prompt' '' "
   || fail 'report-only command was not resumable from the recorded session'
 [[ "$CODEX_MODE" == resume && " ${CODEX_COMMAND[*]} " == *" -s read-only resume $session_id "* ]] \
   || fail "report-only command did not resume the exact session in read-only mode (mode=$CODEX_MODE command=${CODEX_COMMAND[*]})"
+CODEX_MODEL=gpt-6.1-terra build_codex_command repair gpt-6.1-terra high issue-71001 'report-only prompt' '' "$fixture/repo" codex true "$session_id" \
+  || fail 'report-only continuation refused the recorded model when the scheduler override changed'
+[[ "$CODEX_MODE" == resume && "$CODEX_PATH_REASON" == resume-prior-model && "$CODEX_RESUME_MODEL" == gpt-6-luna && " ${CODEX_COMMAND[*]} " == *" -s read-only resume $session_id -m gpt-6-luna "* ]] \
+  || fail 'report-only continuation did not retain the recorded model in the original read-only session'
+CODEX_MODEL='' build_codex_command repair gpt-6.1-terra high issue-71001 'report-only prompt' '' "$fixture/repo" codex true "$session_id" \
+  || fail 'report-only continuation refused the recorded model without an override'
+[[ "$CODEX_PATH_REASON" == resume-prior-model && "$CODEX_RESUME_MODEL" == gpt-6-luna ]] \
+  || fail 'report-only continuation did not retain the recorded model without an override'
 if build_codex_command repair gpt-6-luna high issue-71001 'report-only prompt' '' "$fixture/repo" codex true aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee; then
   fail 'report-only command accepted a different session id'
 fi
+(
+  write_unit "$missing_report_name"
+  jq '.units[0].stage="review-pending"' "$UNITS" > "$fixture/units-tier.json"
+  mv "$fixture/units-tier.json" "$UNITS"
+  write_worker implement "$missing_report_name" impl-71001-fix-source.worker.log
+  jq '.workers[0].service_tier="default"' "$WORKERS" > "$fixture/workers-tier.json"
+  mv "$fixture/workers-tier.json" "$WORKERS"
+  CODEX_MODEL=gpt-6.1-terra dispatch_incident_report_resume "$(jq -c '.workers[0]' "$WORKERS")" "$missing_report_name" 'missing prior-art' \
+    || fail 'an existing session could not continue after the override was enabled'
+  [[ "$LAST_TIER" == default ]] || fail "the new override changed the existing session tier to $LAST_TIER"
+)
 
 passing_report_name=impl-71001-fix-passing.md
 passing_report="$sup/$passing_report_name"

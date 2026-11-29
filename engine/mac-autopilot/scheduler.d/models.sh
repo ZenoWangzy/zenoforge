@@ -47,6 +47,19 @@ provider_of() {
     *) echo unknown ;;
   esac
 }
+effective_dispatch_model() {
+  DISPATCH_MODEL="$1"; DISPATCH_MODEL_SOURCE=configured; DISPATCH_MODEL_TIER=""
+  [[ "$3" == codex && -n "${CODEX_MODEL:-}" ]] || return 0
+  if [[ "$2" == implement || "$2" == repair ]] \
+    && { [[ "$4" == true ]] || jqf -e 'any(.labels[]?; . == "hotfix")' <<<"$5" >/dev/null; } \
+    && model_not_found_cache_has "$CODEX_MODEL"; then
+    DISPATCH_MODEL_SOURCE=model-not-found-cache
+  else
+    DISPATCH_MODEL="$CODEX_MODEL"; DISPATCH_MODEL_SOURCE=CODEX_MODEL
+    DISPATCH_MODEL_TIER="$(jqf -r --arg m "$1" '[.models[] | select(type=="array") | select(.[0]==$m) | .[2] // empty][0] // empty' <<<"$CFG")"
+    DISPATCH_MODEL_TIER="${DISPATCH_MODEL_TIER:-${PICK_SERVICE_TIER:-default}}"
+  fi
+}
 cooling() { # provider → 成功(0) 表示仍在冷却
   local until read_status peer_status
   if until="$(jqf_optional_file "$COOLDOWN" -r --arg p "$1" '.[$p] // 0' 2>/dev/null)"; then :

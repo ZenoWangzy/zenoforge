@@ -27,6 +27,7 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0021](0021-pr-failed-cancelled-runner-share.md) | PR failed and cancelled runner time is a share of all PR runner time. | accepted | PR CI, runner minutes, failed job, cancelled job, node health |
 | [0022](0022-deployment-status-cache-ttl.md) | Dashboard and queue-reconcile deployment status reads use a bounded shared cache. | accepted | production deployment, deployment ID, status, TTL |
 | [0023](0023-main-push-concurrency.md) | Main push concurrency favors queue time over per-commit verdicts. | accepted | main push, pending run, per-commit verdict, main-red-revert |
+| [0024](0024-share-scheduler-model-with-triage.md) | The live unit loop shares its model override with triage through per-target runtime state. | accepted | unit loop, issue loop, model override, detached worker |
 | [0028](0028-add-only-index-fragments.md) | Independent entries avoid shared index conflicts. | accepted | ADR, practice, health row, size baseline, merge lane |
 | [0030](0030-aged-pr-reservation-and-recovery.md) | Aged PR actions reserve work before unlocked GitHub writes and recover on the next tick. | accepted | aged PR, scheduler lock, refill, reservation, recovery |
 | [0033](0033-dispatch-pass-snapshots.md) | A dispatch pass shares a worker census and validated footprint wait snapshot, retaining fresh writer admission. | accepted | unit loop, dispatch pass, worker census, footprint wait, writer admission |

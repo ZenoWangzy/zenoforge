@@ -875,7 +875,7 @@ dispatch_advisor_batch() {
 # One transient unit carries the selected issue IDs; the batch wrapper owns
 # one Codex call and isolates result application per issue.
 dispatch_triage_batch() {
-  local script="$ZF_ENGINE_DIR/run-triage-batch.sh" active_tmp="" active_file="" issues_json="" n memory_max oom_count consume_status budget_result budget_state budget_calls budget_tokens claim_owner claim_unit claim_status; local -a issue_ids=() memory_args=() result_args=()
+  local script="$ZF_ENGINE_DIR/run-triage-batch.sh" active_tmp="" active_file="" issues_json="" n memory_max oom_count consume_status budget_result budget_state budget_calls budget_tokens claim_owner claim_unit claim_status triage_identity triage_model MODEL_CONFIG_FAULT_NAMESPACE=""; local -a issue_ids=() memory_args=() result_args=(); source "$SCRIPT_DIR/lib.d/scheduler-model-override.sh"; triage_model="$(scheduler_model_read "${MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_SUPERVISOR_DIR:-$REPO_DIR/.scratch-supervisor}/autopi}" 2>/dev/null)" || triage_model="${CODEX_MODEL:-}"
   for n in "$@"; do
     [[ "$n" =~ ^[0-9]+$ ]] || continue
     budget_result="$(issue_spend_budget_status "$n")" || { echo "issue-pipeline: #$n spend-budget status failed; not dispatching it this tick" >&2; continue; }
@@ -888,7 +888,7 @@ dispatch_triage_batch() {
     issue_ids+=("$n")
   done
   [ "${#issue_ids[@]}" -gt 0 ] || return 0
-  if model_config_fault_blocked work "$(model_policy identity work)"; then
+  triage_identity="$(model_policy identity work)"; [[ "$triage_identity" != codex:* || -z "$triage_model" ]] || { triage_identity="codex:$triage_model:${triage_identity##*:}"; MODEL_CONFIG_FAULT_NAMESPACE="triage-$triage_model"; }; if MODEL_CONFIG_FAULT_NAMESPACE= model_config_fault_blocked work "$triage_identity" || model_config_fault_blocked work "$triage_identity"; then
     echo "issue-pipeline: triage batch held by work-role model configuration fault" >&2
     return 0
   fi
@@ -936,7 +936,7 @@ dispatch_triage_batch() {
     fi
   fi
   if ZF_COORD_SCOPE="ticket:issue-${issue_ids[0]}" ZF_COORD_OWNER="$claim_owner" pipeline_batch_launch triage "${issue_ids[*]}" guarded_write systemd-run --user --unit "$claim_unit" --collect --slice="${ZF_BATCH_SLICE:-zf-batch.slice}" \
-    -E PATH -E https_proxy -E HTTPS_PROXY -E http_proxy -E HTTP_PROXY -E no_proxy -E NO_PROXY -E NODE_USE_ENV_PROXY -E ZF_ROADMAP_TREE_CACHE_FILE -E TYPESAFE_ENV_FILE \
+    -E PATH -E https_proxy -E HTTPS_PROXY -E http_proxy -E HTTP_PROXY -E no_proxy -E NO_PROXY -E NODE_USE_ENV_PROXY -E ZF_ROADMAP_TREE_CACHE_FILE -E TYPESAFE_ENV_FILE -E "CODEX_MODEL=$triage_model" \
     -E "ZF_TRIAGE_BATCH_ID=$claim_owner" -E "ZF_TRIAGE_TICK_ID=triage-batch-$(date -u +%Y%m%dT%H%M%SZ)-$claim_owner" \
     -p "RuntimeMaxSec=$TRIAGE_RUNTIME_MAX_SEC" \
     "${memory_args[@]}" "${result_args[@]}" \

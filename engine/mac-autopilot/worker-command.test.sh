@@ -89,6 +89,13 @@ contains_arg "$implement_args" '-c tool_output_token_limit=8000' \
   || fail "implement command omitted output limit: ${CODEX_COMMAND[*]}"
 
 build_codex_command review gpt-6-luna max review-1 'review prompt'
+(
+  CFG='{"models":{"implement":["gpt-6-luna","max","default"],"review":["gpt-6.1-terra","max","fast"]}}'
+  build_codex_command implement gpt-6-luna max implement-1 'implement prompt' '' "$ROOT" codex
+  [[ "$CODEX_SERVICE_TIER" == default ]] || fail 'configured worker tier was not recorded'
+  CODEX_MODEL=gpt-6.1-terra build_codex_command implement gpt-6.1-terra max implement-1 'implement prompt' '' "$ROOT" codex false '' default
+  [[ " ${CODEX_COMMAND[*]} " == *' --config service_tier="default" '* ]] || fail 'override used another role service tier'
+)
 review_args=" ${CODEX_COMMAND[*]} "
 contains_arg "$review_args" '-c mcp_servers.chrome-devtools-shared.enabled=false' \
   || fail "review command omitted chrome MCP override: ${CODEX_COMMAND[*]}"

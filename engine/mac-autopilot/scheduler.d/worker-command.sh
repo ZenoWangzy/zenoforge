@@ -138,7 +138,7 @@ build_codex_command() { # type model effort unit cold-prompt [new-failure] [work
   local type="$1" model="$2" effort="$3" unit="$4" prompt="$5" failure="${6-$5}" workdir="${7:-${ROOT:-$PWD}}" provider="${8:-$(provider_of "$2")}" report_only="${9:-false}" expected_session_id="${10:-}" sandbox_mode="danger-full-access" session_id="" session_file="" stored_service_tier="" usage prompt_arg role tier self_fix prior prior_model config_arg review_allowed_tools claude_cli_tools zcode_mode=yolo context_note
   local -a tier_args=() codex_config_args=() zcode_cmd=()
   local output_tokens
-  CODEX_MODE=fresh
+  CODEX_MODE=fresh; CODEX_SERVICE_TIER=""
   CODEX_SESSION_ID=""
   CODEX_PATH_REASON=initial
   WORKER_STDOUT_REPORT=0
@@ -199,9 +199,9 @@ build_codex_command() { # type model effort unit cold-prompt [new-failure] [work
     prompt_arg+="$context_note"
     failure+="$context_note"
   fi
-  tier="$(jqf -r --arg m "$model" '[.models[] | select(type=="array") | select(.[0]==$m) | .[2] // empty][0] // empty' <<<"$CFG")"
+  tier="${11:-}"; [[ -n "$tier" ]] || tier="$(jqf -r --arg m "$model" '[.models[] | select(type=="array") | select(.[0]==$m) | .[2] // empty][0] // empty' <<<"$CFG")"
   [[ -n "$tier" ]] || tier="${PICK_SERVICE_TIER:-default}"
-  tier_args=(--config "service_tier=\"$tier\"")
+  tier_args=(--config "service_tier=\"$tier\""); CODEX_SERVICE_TIER="$tier"
   while IFS= read -r config_arg; do codex_config_args+=("$config_arg"); done < <(codex_mcp_disable_args)
   codex_config_args+=("${CODEX_PLUGINS_OFF_ARGS[@]}")
   # Every codex type gets the cap; implement keeps its older, tighter 8000.

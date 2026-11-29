@@ -260,6 +260,7 @@ dispatch() {
 dispatch_start() {
   local type="${1:-}" model="${2:-}" effort="${3:-}" unit="${4:-}" log="${5:-}" report="${6:-}" prompt="${7:-}" sha="${8:-}" workdir="${9:-$ROOT}" pr_head="${10:-}" provider="${12:-$(provider_of "${2:-}")}" hard_escalation="${13:-false}" route_reason="${14:-configured}" worker_context="${15:-}" report_only=false expected_session_id="" pid cache_fresh=false cache_until="$LIVE_WORKER_CACHE_UNTIL" started=$SECONDS elapsed issue claim_key claim_owner claim_status pr_census dispatch_pr dispatch_body guard_env_word install_guard_path worker_exit_file worker_prompt="" worker_prompt_stage="" worker_prompt_source="" worker_prompt_version=""
   local -a launcher=() worker_env=() launch_command=()
+  local model_source="${16:-configured}"
   case "$type" in
     implement|repair)
       worker_prompt="engine/mac-autopilot/scheduler.d/dispatch-queue.sh"
@@ -307,8 +308,8 @@ dispatch_start() {
   done < <(worker_write_guard_env "$workdir" || true)
   # setsid：worker 自成进程组，超时可整组终止（含 codex 子进程）。
   command -v setsid >/dev/null 2>&1 && launcher=(setsid)
-  build_codex_command "$type" "$model" "$effort" "$unit" "$prompt" "${11-$prompt}" "$workdir" "$provider" "$report_only" "$expected_session_id" || { dispatch_claim_release; say "dispatch held unit=$unit reason=worker-command-build-failed"; return 1; }
-  [[ "$CODEX_PATH_REASON" != resume-prior-model ]] || model="$CODEX_RESUME_MODEL"
+  build_codex_command "$type" "$model" "$effort" "$unit" "$prompt" "${11-$prompt}" "$workdir" "$provider" "$report_only" "$expected_session_id" "${17:-}" || { dispatch_claim_release; say "dispatch held unit=$unit reason=worker-command-build-failed"; return 1; }
+  if [[ "$CODEX_PATH_REASON" == resume-prior-model ]]; then model="$CODEX_RESUME_MODEL"; model_source=recorded-session; fi
   issue="$(unit_field "$unit" '.issue // empty')"
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
     claim_key="$(coord_issue_key "$issue")" || { dispatch_claim_release; say "dispatch held unit=$unit reason=claim-issue-key-unavailable"; return 1; }
@@ -432,8 +433,8 @@ dispatch_start() {
     return 1
   fi
   if [[ "$type" == implement && "$issue" =~ ^[1-9][0-9]*$ ]] && ! scheduler_mark_canary_after_worker_start "$issue"; then say "dispatch canary mark failed unit=$unit issue=$issue"; fi
-  local w; w="$(jqf -cn --argjson pid "${pid:-0}" --argjson pid_start "$pid_started" --arg unit "$unit" --arg type "$type" --arg log "$log" --arg report "$report" --arg at "$STAMP" --arg mode "$CODEX_MODE" --arg session_id "$CODEX_SESSION_ID" --arg sha "$sha" --arg pr_head "$pr_head" --arg workdir "$workdir" --arg model "$model" --arg provider "$provider" --arg effort "$effort" --arg route_reason "$route_reason" --arg prompt "$worker_prompt" --arg prompt_stage "$worker_prompt_stage" --arg prompt_version "$worker_prompt_version" --argjson hard_escalation "$hard_escalation" --arg issue "$issue" --arg claim_key "$claim_key" --arg claim_owner "$claim_owner" --argjson usage_start "$CODEX_USAGE_START" \
-    '{pid:$pid,pid_start:$pid_start,unit:$unit,type:$type,log:$log,report:$report,started:$at,mode:$mode,session_id:$session_id,sha:$sha,pr_head:$pr_head,workdir:$workdir,provider:$provider,model:$model,effort:$effort,hard_escalation:$hard_escalation,route_reason:$route_reason,token_usage_start:$usage_start,issue:$issue,claim_key:$claim_key,claim_owner:$claim_owner} + (if ($prompt_version | test("^[0-9a-f]{64}$")) then {prompt:$prompt,prompt_stage:$prompt_stage,prompt_version:$prompt_version} else {} end)')"
+  local w; w="$(jqf -cn --argjson pid "${pid:-0}" --argjson pid_start "$pid_started" --arg unit "$unit" --arg type "$type" --arg log "$log" --arg report "$report" --arg at "$STAMP" --arg mode "$CODEX_MODE" --arg session_id "$CODEX_SESSION_ID" --arg sha "$sha" --arg pr_head "$pr_head" --arg workdir "$workdir" --arg model "$model" --arg provider "$provider" --arg effort "$effort" --arg service_tier "${CODEX_SERVICE_TIER:-}" --arg route_reason "$route_reason" --arg prompt "$worker_prompt" --arg prompt_stage "$worker_prompt_stage" --arg prompt_version "$worker_prompt_version" --argjson hard_escalation "$hard_escalation" --arg issue "$issue" --arg claim_key "$claim_key" --arg claim_owner "$claim_owner" --argjson usage_start "$CODEX_USAGE_START" \
+    '{pid:$pid,pid_start:$pid_start,unit:$unit,type:$type,log:$log,report:$report,started:$at,mode:$mode,session_id:$session_id,sha:$sha,pr_head:$pr_head,workdir:$workdir,provider:$provider,model:$model,effort:$effort,hard_escalation:$hard_escalation,route_reason:$route_reason,token_usage_start:$usage_start,issue:$issue,claim_key:$claim_key,claim_owner:$claim_owner} + (if $service_tier != "" then {service_tier:$service_tier} else {} end) + (if ($prompt_version | test("^[0-9a-f]{64}$")) then {prompt:$prompt,prompt_stage:$prompt_stage,prompt_version:$prompt_version} else {} end)')"
   [[ -z "$worker_context" ]] || w="$(jqf --argjson context "$worker_context" '. + $context' <<<"$w")"
   if [[ ( "${WORKER_STDOUT_REPORT:-0}" == 1 || "$provider" == claude ) && ${#launcher[@]} -gt 0 ]]; then
     w="$(jqf --argjson pgid "$pid" '. + {process_group:$pgid}' <<<"$w")"
@@ -458,7 +459,7 @@ dispatch_start() {
     LIVE_WORKER_CACHE_TYPES["$type"]=$((${LIVE_WORKER_CACHE_TYPES[$type]:-0} + 1))
     LIVE_WORKER_CACHE_UNTIL=$((SECONDS + 10))
   fi
-  say "dispatch claim=owned issue=${issue:-none} mode=$CODEX_MODE reason=$CODEX_PATH_REASON pid=$pid type=$type unit=$unit"
+  say "dispatch claim=owned issue=${issue:-none} mode=$CODEX_MODE reason=$CODEX_PATH_REASON pid=$pid type=$type unit=$unit model=$model model_source=$model_source"
   elapsed=$((SECONDS - started))
   (( elapsed < 2 )) || say "dispatch detail worker_start unit=$unit secs=${elapsed}s"
 }

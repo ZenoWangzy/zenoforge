@@ -392,7 +392,7 @@ self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quo
   room_for "$id" repair "$u" false || return 1
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
   pick implement "$u" || return 1
-  model="$PICK_MODEL"; effort="$PICK_EFFORT"; provider="$PICK_PROVIDER"
+  model="$PICK_MODEL"; effort="$PICK_EFFORT"; provider="$PICK_PROVIDER"; effective_dispatch_model "$model" repair "$provider" "$PICK_HARD" "$u"; model="$DISPATCH_MODEL"
   hard_escalation="$PICK_HARD"; route_reason="$PICK_REASON"; route_provider="$PICK_ROUTE_PROVIDER"
   dir="$(jqf -r .self_check_workdir <<<"$u")"; branch="$(jqf -r .branch <<<"$u")"
   git -C "$dir" checkout -q "$branch" || return 1
@@ -430,7 +430,7 @@ $(matt_method_rule "$dir")"
   else
     set_unit "$id" '.self_fix_active=false'
   fi
-  if dispatch_if_room "$id" repair repair "${rep%.md}.worker.log" "$rep" "$model" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" true "$provider" "$hard_escalation" "$route_reason" "$route_provider"; then
+  if dispatch_if_room "$id" repair repair "${rep%.md}.worker.log" "$rep" "$PICK_MODEL" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" true "$provider" "$hard_escalation" "$route_reason" "$route_provider"; then
     set_unit "$id" "$(hist self-fix-dispatched) | .self_fix_pending=false | .self_check_fixes=((.self_check_fixes // 0)+1)"
   else
     set_unit "$id" '.self_fix_active=false'
@@ -683,14 +683,14 @@ pre_dispatch_skip() { # unit-json → 0 when retired (one log line), 1 to dispat
 
 dispatch_if_room() { # unit stage type log report model effort prompt [sha] [workdir] [pr-head] [new-failure] [unit-json] [check-footprint] [provider] [hard] [route-reason] [route-provider] [worker-context-json]
   local ledger_filter="" unit_json="${13:-}" prompt="$8" check_output check_status footprint footprint_summary lesson_brief write_start_filter repair_head trigger merge_rebase_head="" \
-    check_footprint="${14:-true}" provider hard_escalation="${16:-false}" route_reason="${17:-configured}" route_provider \
+    check_footprint="${14:-true}" provider hard_escalation="${16:-false}" route_reason="${17:-configured}" route_provider model_source=configured model_tier="" \
     worker_context="${19:-}" report_only=false failure_prompt="${12-$8}"
   provider="${15:-$(provider_of "$6")}"; route_provider="${18:-$provider}"
   refill_stopped && { say "dispatch held unit=$1 reason=refill-ledger-stopped"; return 1; } # never start a worker once a ledger write was refused: its stage write would be refused too
-  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }
+  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }; effective_dispatch_model "$6" "$3" "$provider" "$hard_escalation" "$unit_json"; set -- "$1" "$2" "$3" "$4" "$5" "$DISPATCH_MODEL" "${@:7}"; model_source="$DISPATCH_MODEL_SOURCE"; model_tier="$DISPATCH_MODEL_TIER"
   if [[ "$3" == repair && "$(jqf -r '.merge_rebase_pending // false' <<<"$unit_json")" == true ]]; then merge_rebase_head="$(jqf -r '.merge_rebase_head // empty' <<<"$unit_json")"; [[ "$merge_rebase_head" =~ $SHA_RE ]] || { say "merge rebase start refused unit=$1: invalid PR head"; return 1; }; fi
   if [[ -n "$worker_context" ]]; then
-    report_only="$(jqf -r '.incident_report_resume // false' <<<"$worker_context")"
+    report_only="$(jqf -r '.incident_report_resume // false' <<<"$worker_context")"; if [[ "$report_only" == true ]]; then model_tier="$(jqf -r '.incident_report_service_tier // empty' <<<"$worker_context")"; model_tier="${model_tier:-$DISPATCH_MODEL_TIER}"; fi
   fi
   prompt="$(incident_worker_prompt "$3" "$unit_json" "$prompt")"
   [[ "$report_only" != true ]] || failure_prompt="$prompt"
@@ -722,7 +722,7 @@ $(tail -80 "$check_output" 2>/dev/null)"
     && git -C "${10}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     reviewer_git_identity_configure "${10}" "$provider" "$6" || { dispatch_claim_release; say "dispatch held unit=$1 reason=reviewer-git-identity-failed"; return 1; }
   fi
-  dispatch "$3" "$6" "$7" "$1" "$4" "$5" "$prompt" "${9:-}" "${10:-}" "${11:-}" "$failure_prompt" "$provider" "$hard_escalation" "$route_reason" "$worker_context" || { dispatch_claim_release; dmark dispatch_call; say "dispatch held unit=$1 reason=dispatch-start-refused"; return 1; }
+  dispatch "$3" "$6" "$7" "$1" "$4" "$5" "$prompt" "${9:-}" "${10:-}" "${11:-}" "$failure_prompt" "$provider" "$hard_escalation" "$route_reason" "$worker_context" "$model_source" "$model_tier" || { dispatch_claim_release; dmark dispatch_call; say "dispatch held unit=$1 reason=dispatch-start-refused"; return 1; }
   dmark dispatch_call
   if [[ "$3" == implement && "$report_only" != true && "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true && "${TICK_STARTED_WIP_COUNT:-}" =~ ^[0-9]+$ ]]; then
     TICK_STARTED_WIP_COUNT=$((TICK_STARTED_WIP_COUNT + 1))

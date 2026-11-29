@@ -99,7 +99,7 @@ for continuation in self-fix report-only; do
   else
     context="$(jq -cn --arg sid "$sid" '{incident_report_resume:true,incident_report_resume_session_id:$sid,incident_report_resume_source_type:"implement",incident_report_resume_pending_stage:"review-pending"}')"
   fi
-  dispatch repair gpt-6.1-terra max u prior-model.log prior-model.md 'RECOVERY CONTINUATION' '' "$fixture/repo" '' 'RECOVERY CONTINUATION' codex false configured "$context"
+  CODEX_MODEL=gpt-6.1-terra dispatch repair gpt-6.1-terra max u prior-model.log prior-model.md 'RECOVERY CONTINUATION' '' "$fixture/repo" '' 'RECOVERY CONTINUATION' codex false configured "$context"
   wait "$!"
   assert_call resume 'RECOVERY CONTINUATION' "$sid"
   python3 - "$CALLS" "$continuation" <<'PY'
@@ -110,7 +110,7 @@ if sys.argv[2]=='report-only': assert args[args.index('-s')+1]=='read-only', arg
 PY
   jq -e '.workers[0].mode=="resume" and .workers[0].model=="gpt-6-luna"' "$WORKERS" >/dev/null \
     || fail "$continuation recorded the configured model instead of the session model"
-  grep -q 'mode=resume reason=resume-prior-model .*type=repair unit=u' "$LOG" \
+  grep -q 'mode=resume reason=resume-prior-model .*type=repair unit=u model=gpt-6-luna model_source=recorded-session' "$LOG" \
     || fail "$continuation did not log the prior-model resume"
   jq -Rse 'split("\n") | any(.[] | fromjson?; .type=="pipeline.execution" and .mode=="resume" and .reason=="resume-prior-model")' "$SUP/prior-model.log" >/dev/null \
     || fail "$continuation did not record the prior-model execution"

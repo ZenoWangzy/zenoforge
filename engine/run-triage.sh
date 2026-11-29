@@ -75,17 +75,21 @@ fi
 # that times out here records env:network-timeout against this stage/$N.
 GH_ENV_FAULT_STAGE=triage
 MODEL_POLICY_IDENTITY="$(model_policy dispatch-state-identity "$N" triage)"
+TRIAGE_IDENTITY="$MODEL_POLICY_IDENTITY"; TRIAGE_MODEL_SOURCE=configured; MODEL_CONFIG_FAULT_NAMESPACE=""
+if [[ "$TRIAGE_IDENTITY" == codex:* && -n "${CODEX_MODEL:-}" ]]; then TRIAGE_IDENTITY="codex:$CODEX_MODEL:${TRIAGE_IDENTITY##*:}"; TRIAGE_MODEL_SOURCE=CODEX_MODEL; MODEL_CONFIG_FAULT_NAMESPACE="triage-$CODEX_MODEL"; fi
 MODEL_POLICY_STEP="$(state_read "$N" | jq -r 'if .model_policy.unit == "triage" then .model_policy.step // "work" else "work" end')"
-if model_config_fault_blocked "$(model_policy step-role "$MODEL_POLICY_STEP")" "$MODEL_POLICY_IDENTITY"; then
-  echo "run-triage: model configuration fault remains for $MODEL_POLICY_IDENTITY" >&2
-  exit 0
-fi
 case "$MODEL_POLICY_IDENTITY" in codex:*) ;; *) echo "run-triage: policy step is not a work role; advisor dispatch belongs to the batch runner" >&2; exit 78 ;; esac
 # Over the weekly Codex stop this issue is triaged on Claude haiku, with no Codex call and no Codex budget reservation.
 TRIAGE_ON_CLAUDE=0
 if [ -z "$BATCH_RESULT_FILE" ] && codex_week_stopped; then
   MODEL_POLICY_IDENTITY="$(triage_claude_identity)" || { echo "run-triage: Codex weekly stop and Claude haiku unavailable; issue #$N deferred" >&2; exit 0; }
+  TRIAGE_IDENTITY="$MODEL_POLICY_IDENTITY"; TRIAGE_MODEL_SOURCE=configured; MODEL_CONFIG_FAULT_NAMESPACE=""
   TRIAGE_ON_CLAUDE=1
+fi
+if [ -z "$BATCH_RESULT_FILE" ] && [ "$TRIAGE_ON_CLAUDE" = 0 ] \
+  && { MODEL_CONFIG_FAULT_NAMESPACE= model_config_fault_blocked "$(model_policy step-role "$MODEL_POLICY_STEP")" "$TRIAGE_IDENTITY" || model_config_fault_blocked "$(model_policy step-role "$MODEL_POLICY_STEP")" "$TRIAGE_IDENTITY"; }; then
+  echo "run-triage: model configuration fault remains for $TRIAGE_IDENTITY" >&2
+  exit 0
 fi
 
 # Before any label edit below: see ensure_state_labels()'s comment in lib.sh
@@ -108,7 +112,7 @@ trap 'rc=$?; codex_budget_release "${CODEX_BUDGET_RESERVATION_ID:-}" || true; cl
 if [ -z "$BATCH_RESULT_FILE" ] && [ "$TRIAGE_ON_CLAUDE" = 0 ]; then
   CODEX_BUDGET_ROLE="$(model_policy step-role "$MODEL_POLICY_STEP")"
   CODEX_BUDGET_RESERVATION_ID="run-triage:$N:$$"
-  if ! codex_budget_reserve "$CODEX_BUDGET_ROLE" "$CODEX_BUDGET_RESERVATION_ID" "" 0 "" "$MODEL_POLICY_IDENTITY"; then
+  if ! codex_budget_reserve "$CODEX_BUDGET_ROLE" "$CODEX_BUDGET_RESERVATION_ID" "" 0 "" "$TRIAGE_IDENTITY"; then
     echo "run-triage: Codex budget/provider hold; issue #$N deferred" >&2
     exit 0
   fi
@@ -374,17 +378,19 @@ if [ -n "$BATCH_RESULT_FILE" ]; then
 else
   set +e
   model_policy_mark_started "$N" triage
+  TRIAGE_MODEL="${TRIAGE_IDENTITY#*:}"; TRIAGE_MODEL="${TRIAGE_MODEL%:*}"
+  echo "triage dispatch type=triage model=$TRIAGE_MODEL model_source=$TRIAGE_MODEL_SOURCE" >&2
   if [ "$TRIAGE_ON_CLAUDE" = 1 ]; then
     OUTPUT="$(run_claude_json "$WT" "$MODEL_POLICY_IDENTITY" 45 "$(zf_config_file prompts/triage.schema.json)" "$PROMPT_FILE" \
       "$(zf_config_file prompts/agent-settings.json)")"
   else
     OUTPUT="$(run_model_json "$WT" "$MODEL_POLICY_IDENTITY" 45 \
       "$(zf_config_file prompts/triage.schema.json)" "$PROMPT_FILE" \
-      "$(zf_config_file prompts/agent-settings.json)" work)"
+      "$(zf_config_file prompts/agent-settings.json)" work "${CODEX_MODEL:-}")"
   fi
   STATUS=$?
   set -e
-  record_premium_spend triage "$MODEL_POLICY_IDENTITY" "$N" "$(model_cost_usd "$OUTPUT")" "" "$(jq -r '.tokens_used // empty' <<< "$OUTPUT")"
+  record_premium_spend triage "$TRIAGE_IDENTITY" "$N" "$(model_cost_usd "$OUTPUT")" "" "$(jq -r '.tokens_used // empty' <<< "$OUTPUT")"
 fi
 [ -z "$PROMPT_FILE" ] || rm -f "$PROMPT_FILE"
 
@@ -394,14 +400,14 @@ if [ $STATUS -ne 0 ] || [ "$(echo "$OUTPUT" | jq -r '.is_error' 2>/dev/null || e
   POLICY_STATUS="$STATUS"
   [ "$POLICY_STATUS" -ne 0 ] || POLICY_STATUS=1
   state_bump_attempts "$N"
-  pause_for_backoff "$N" "$OUTPUT" "$STATUS" 0 "$(provider_quota_provider_for_model "$MODEL_POLICY_IDENTITY")" "$MODEL_POLICY_IDENTITY" run-triage:triage || true
+  pause_for_backoff "$N" "$OUTPUT" "$STATUS" 0 "$(provider_quota_provider_for_model "$TRIAGE_IDENTITY")" "$TRIAGE_IDENTITY" run-triage:triage || true
   model_policy_record_failure "$N" "$MODEL_POLICY_STEP" triage \
     "Triage run failed (exit $STATUS); full output in $LOG_FILE" "$(tail -n 80 "$LOG_FILE")" \
     "$POLICY_STATUS" "$MODEL_POLICY_QUEUE_LABEL" triage "$([ "$STATUS" -eq 124 ] && echo 1 || echo 0)" "$VERDICT_SNAPSHOT_JSON" || exit 1
   exit 0
 fi
 
-provider_quota_recovered "$(provider_quota_provider_for_model "$MODEL_POLICY_IDENTITY")" || true
+provider_quota_recovered "$(provider_quota_provider_for_model "$TRIAGE_IDENTITY")" || true
 model_policy_complete_unit "$N" triage
 
 RESULT="$(echo "$OUTPUT" | jq -c '.structured_output')"
