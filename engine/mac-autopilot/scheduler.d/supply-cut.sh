@@ -64,7 +64,8 @@ supply_cut_schedule() {
       reason='could not record launch'
     else
       setsid timeout -k 30 3600 env WORKER_BACKEND=luna WORKER_STALL_MINUTES=60 \
-        bash "$worker" supply-cut "$root" "$prompt" >> "$runtime/supply-cut.log" 2>&1 < /dev/null &
+        bash "$worker" supply-cut "$root" "$prompt" \
+        > >(tail -c 5242880 > "$runtime/supply-cut.log") 2>&1 < /dev/null &
       started_pid=$!
     fi
   fi
