@@ -21,11 +21,8 @@ dmark() {
 }
 dstep() { local step=$1 callee=$2 rc=0; shift 2; "$callee" "$@" || rc=$?; dmark "$step" "$rc" "$callee"; return $rc; }
 dcapture() { local var=$1 step=$2 callee=$3 rc=0 out; shift 3; out="$("$callee" "$@")" || rc=$?; printf -v "$var" %s "$out"; dmark "$step" "$rc" "$callee"; return $rc; }
-# Every caller reads the live-worker count as $(live_workers), and a cache refresh inside that subshell is lost: the cache stayed cold, so each
-# capacity, priority and implement-cap check re-ran the refresh (one jq and three jq per worker plus ps: 2244 of about 8000 processes in a
-# five-unit fixture pass). Refreshing here, in dispatch_pending's own shell, lets those subshells inherit it; the 10 s TTL is unchanged.
 source "$(dirname -- "${BASH_SOURCE[0]}")/risk-tiered-review.sh"
-dispatch_live_prime() { (( SECONDS < ${LIVE_WORKER_CACHE_UNTIL:-0} )) || refresh_live_worker_cache; dmark live_workers; }
+dispatch_live_prime() { local started=$SECONDS; refresh_live_worker_cache; TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=$((SECONDS - started)); dmark live_workers; }
 dispatch_steps_say() {
   (( ${#dispatch_step_secs[@]} )) || return 0
   local step_name step_time step_line="dispatch detail steps refill=$local_refill"
@@ -191,11 +188,11 @@ dispatch_pending_pass() {
   TICK_PRIORITY_ADMISSION_CACHE=()
   TICK_CONTAINER_RUNTIME=""
   local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject prless stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc ordered
-  local TICK_DISPATCH_PENDING_ACTIVE=true TICK_STARTED_WIP_COUNT="" TICK_REVIEW_WAITS="" TICK_FOOTPRINT_ROOM_USEC=0 TICK_FOOTPRINT_ROOM_CALLS=0 TICK_FOOTPRINT_ROOM_WAITS=0 TICK_DISPATCH_HOST_CAPACITY_BLOCKED=false TICK_DISPATCH_HOST_CAPACITY_WHY="" dispatch_host_capacity_skipped=0 pending_started=$SECONDS revalidate_secs loop_started
+  local TICK_DISPATCH_PENDING_ACTIVE=true TICK_LIVE_CENSUS_READY=false TICK_LIVE_CENSUS_SECS=0 LIVE_WORKER_CACHE_UNTIL=0 LIVE_WORKER_CACHE_TOTAL=0 TICK_FOOTPRINT_WAIT_CACHE_VALID=false TICK_FOOTPRINT_WAIT_CACHE_SECS=0 TICK_FOOTPRINT_PREFLIGHT_SECS=0 TICK_FOOTPRINT_MUTEX_ENABLED='' TICK_STARTED_WIP_COUNT="" TICK_REVIEW_WAITS="" TICK_FOOTPRINT_ROOM_USEC=0 TICK_FOOTPRINT_ROOM_CALLS=0 TICK_FOOTPRINT_ROOM_WAITS=0 TICK_DISPATCH_HOST_CAPACITY_BLOCKED=false TICK_DISPATCH_HOST_CAPACITY_WHY="" dispatch_host_capacity_skipped=0 pending_started=$SECONDS revalidate_secs loop_started
   # A refill tick carries its start; a standalone dispatch pass starts on entry.
   local dispatch_refill_started="${TICK_REFILL_STARTED:-$SECONDS}" refill_elapsed dispatch_candidate_limit="${2:-0}" dispatch_selection_limit="${2:-0}" dispatch_candidate_count dispatch_next_cursor
   if [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && "$dispatch_candidate_limit" =~ ^[1-9][0-9]*$ ]]; then dispatch_selection_limit=$((dispatch_candidate_limit + 1)); fi
-  local -A dispatch_step_secs=() dispatch_step_counts=(); local dispatch_step_at=${EPOCHREALTIME/[.,]/} dispatch_step_last=start
+  local -A dispatch_step_secs=() dispatch_step_counts=() LIVE_WORKER_CACHE_TYPES=() TICK_FOOTPRINT_WAIT_CACHE=() TICK_FOOTPRINT_WAIT_EPOCH=() TICK_FOOTPRINT_WAIT_STAGE=(); local -a TICK_FOOTPRINT_WAIT_IDS=(); local dispatch_step_at=${EPOCHREALTIME/[.,]/} dispatch_step_last=start
   # Probe at a fresh waiter's age; rows with a priority waiter keep the existing per-unit decision path.
   if [[ -r "${LUNA_PROC_MEMINFO:-/proc/meminfo}" ]] \
     && ! LUNA_CPU_TARGET="${AUTOPI_DISPATCH_CPU_TARGET:-101}" priority_admission_has_room normal 0; then
@@ -216,8 +213,8 @@ dispatch_pending_pass() {
   local -A TICK_SIZE_RECHECK_MEMO=() # size rechecks of one unit at one head share their read within this pass only
   local TICK_SIZE_RECHECK_PASS=true
   TICK_FOOTPRINT_MAIN="$(git -C "${ROOT:-.}" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)" || TICK_FOOTPRINT_MAIN=''
-  if [[ "$local_refill" != true ]]; then
-    dispatch_live_prime
+  TICK_FOOTPRINT_MUTEX_ENABLED="$(jqf -r 'if .footprint_mutex.enabled == false then "false" else "true" end' <<<"$CFG")" || TICK_FOOTPRINT_MUTEX_ENABLED=''
+  dispatch_live_prime; if [[ "$local_refill" != true ]]; then
     tick_prs_changed # Running workers may have pushed since the previous phase.
     # Load the open-PR census in this shell: $(tick_prs) in a subshell cannot cache it, so every lookup re-ran the 300-PR list.
     # Capacity-gated (incident #5147, #5200 上游化): live 已满时每个候选都会在 room_for 的容量检查处跳过，
@@ -261,10 +258,10 @@ dispatch_pending_pass() {
   while read -r u; do
     [[ -n "$u" ]] || continue; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then break; fi
     dmark "after_$dispatch_step_last" # the previous row's skip, park or escalate path after its last step
-    dispatch_live_prime
+    dmark live_workers
     paused_midrun dispatch && break
     [[ "$TICK_FOOTPRINT_CAP_HIT" != true ]] || break # footprint_room said why
-    id="$(jqf -r .id <<<"$u")"; stage="$(jqf -r .stage <<<"$u")"; why_unit="$id"; if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(jqf -r '.pr // empty' <<<"$u")" "$(jqf -r '.issue // empty' <<<"$u")"; then dispatch_skip aged-pr-reserved; continue; fi
+    id="$(jqf -r .id <<<"$u")"; stage="$(jqf -r .stage <<<"$u")"; why_unit="$id"; say "dispatch detail live_workers unit=$id secs=${TICK_LIVE_CENSUS_SECS}s"; if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(jqf -r '.pr // empty' <<<"$u")" "$(jqf -r '.issue // empty' <<<"$u")"; then dispatch_skip aged-pr-reserved; continue; fi
     branch="$(jqf -r '.branch // empty' <<<"$u")"
     # The kill counts from the refill's start, and one start can take a minute under load. 90 matches the merge pass stop.
     if [[ "${TICK_LOCAL_REFILL:-false}" == true ]]; then
@@ -791,14 +788,13 @@ $deliver"
   dispatch_steps_say
 }
 dispatch_pending() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run dispatch_pending "$@"; return $?; fi
-  local TICK_STEP_LOCK_RESULT=""
+  local TICK_STEP_LOCK_RESULT="" rc=0
   if declare -F tick_step_lock_run >/dev/null 2>&1; then
-    local rc=0
     tick_step_lock_run dispatch_pending dispatch_pending_pass "$@" || rc=$?
     # The pass never ran, so no row skip counts it: it goes to the skip summary the refill line prints (dispatch-lock:N).
     [[ "$TICK_STEP_LOCK_RESULT" != skipped ]] || TICK_DISPATCH_SKIPS[dispatch-lock]=$(( ${TICK_DISPATCH_SKIPS[dispatch-lock]:-0} + 1 ))
-    return "$rc"
   else
-    dispatch_pending_pass "$@"
+    dispatch_pending_pass "$@" || rc=$?
   fi
+  LIVE_WORKER_CACHE_UNTIL=0; return "$rc"
 }

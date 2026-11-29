@@ -439,7 +439,7 @@
 14	engine/mac-autopilot/scheduler.d/dispatch-install-guard.test.sh
 3	engine/mac-autopilot/scheduler.d/dispatch-ledger-wait.test.sh
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
-84	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
+81	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
 30	engine/mac-autopilot/scheduler.d/dispatch.sh
 11	engine/mac-autopilot/scheduler.d/engine-batch-land.sh
 18	engine/mac-autopilot/scheduler.d/engine-batch-land.test.sh

@@ -452,7 +452,8 @@ dispatch_start() {
   if [[ "$type" == implement || "$type" == repair ]]; then
     say "implement-route unit=$unit provider=$provider reason=$route_reason"
   fi
-  if [[ "$cache_fresh" == true ]] && (( SECONDS < cache_until )) && harvest_worker_alive "$w"; then
+  if { [[ "${TICK_LIVE_CENSUS_READY:-false}" == true ]] || { [[ "$cache_fresh" == true ]] && (( SECONDS < cache_until )); }; } \
+    && { harvest_worker_alive "$w" || { [[ "${TICK_LIVE_CENSUS_READY:-false}" == true ]] && harvest_worker_in_grace "$w"; }; }; then
     LIVE_WORKER_CACHE_TOTAL=$((LIVE_WORKER_CACHE_TOTAL + 1))
     LIVE_WORKER_CACHE_TYPES["$type"]=$((${LIVE_WORKER_CACHE_TYPES[$type]:-0} + 1))
     LIVE_WORKER_CACHE_UNTIL=$((SECONDS + 10))
