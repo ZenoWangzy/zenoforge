@@ -4,6 +4,7 @@
     "engine/coord.test.sh"
   ],
   "engine/related-tests.d/release-lane-acquire-wait.json": [
+    "engine/coord.test.sh",
     "engine/focused-test-paths.test.mjs"
   ]
 }
