@@ -125,6 +125,13 @@ if dispatch_if_room not-started implement implement impl.log impl.md model high 
 [[ "$TICK_STARTED_WIP_COUNT" == 11 ]] || fail "successful implement start did not advance WIP to 11 (got $TICK_STARTED_WIP_COUNT)"
 dispatch_order=()
 footprint_checks=0
+dispatch_before="$dispatch_calls"
+if dispatch_if_room not-started repair repair impl.log impl.md model high prompt "" "" "" "" "$repair_unit" false codex false configured codex '{"incident_report_resume":true}'; then :; else fail 'report-only repair resume did not dispatch'; fi
+[[ "$footprint_checks" == 0 ]] || fail "report-only repair resume checked footprint $footprint_checks times"
+[[ "${dispatch_order[*]}" == 'breaker acquire assert dispatch' ]] || fail "report-only repair resume order was ${dispatch_order[*]}"
+[[ "$dispatch_calls" == $((dispatch_before + 1)) ]] || fail 'report-only repair resume did not reach dispatch'
+dispatch_order=()
+footprint_checks=0
 footprint_room() {
   footprint_checks=$((footprint_checks + 1))
   dispatch_order+=(footprint-check)
