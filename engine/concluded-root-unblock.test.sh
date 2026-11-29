@@ -694,7 +694,7 @@ reconcile_blocking_issue_root "$(cat "$TEST_HOME/grace-root.json")" '[]'
 assert_eq "repeat conclusion past the grace window closes not-planned with the reason" 'wontfix:close-not-planned:1' \
   "$(jq -r '[.state, .run.conclusion.route] | join(\":\")' "$STATE_DIR/590130.json"):$(grep -c 'gh issue close 590130 ' "$ROOT_WRITE_LOG" || true)"
 assert_contains "last bot comment gives the repeat conclusion reason" \
-  "$(awk '/^gh issue comment 590130 / { body = ""; capture = 1; next } /^gh / { capture = 0 } capture { body = body $0 "\n" } END { print body }' "$ROOT_WRITE_LOG")" \
+  "$(awk '/^comment:590130$/ { body = ""; capture = 1; next } /^comment:|^gh / { capture = 0 } capture { body = body $0 "\n" } END { print body }' "$ROOT_WRITE_LOG")" \
   'repeated conclusion after recut, no change in 1 h'
 
 cat > "$TEST_HOME/grace-new-episode.json" <<'EOF'

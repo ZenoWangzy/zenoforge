@@ -41,7 +41,7 @@ blocker_repeat_escalation() {
   (( now_epoch - escalated_epoch >= grace )) || return 0
   [ "$(jq -r '.state // empty' <<< "$state")" = concluded ] || return 0
   reason="repeated conclusion after recut, no change in $((grace / 3600)) h"
-  reason_json="$(jq -cn --arg reason "$reason" '$reason')" || return 1
+  reason_json="$(jq -cn --rawfile reason <(printf '%s' "$reason") '$reason')" || return 1
   episode_json="$(jq -cn --arg episode "$episode" '$episode')" || return 1
   escalated_at_json="$(jq -cn --arg at "$escalated_at" '$at')" || return 1
   changed_at_json="$(jq -cn --arg at "$state_changed_at" '$at')" || return 1
@@ -49,7 +49,7 @@ blocker_repeat_escalation() {
   state_merge "$n" "if .state == \"concluded\" and (.run.concluded_at // \"unknown\") == $episode_json and .concluded_blocker_recovery.supervisor_escalated_at == $escalated_at_json and (.state_changed_at // \"\") == $changed_at_json and (.recut_children // []) == $children_json then .run.conclusion.route = \"close-not-planned\" | .run.conclusion.reason = $reason_json else . end" \
     || { blocker_root_fail "repeat-conclusion close route write failed for #$n"; return 1; }
   latest_state="$(state_read "$n")" || { blocker_root_fail "repeat-conclusion state read failed for #$n"; return 1; }
-  jq -e --arg episode "$episode" --arg at "$escalated_at" --arg changed "$state_changed_at" --arg reason "$reason" --argjson children "$children_json" '
+  jq -e --arg episode "$episode" --arg at "$escalated_at" --arg changed "$state_changed_at" --rawfile reason <(printf '%s' "$reason") --argjson children "$children_json" '
     .state == "concluded" and (.run.concluded_at // "unknown") == $episode
     and .concluded_blocker_recovery.supervisor_escalated_at == $at and (.state_changed_at // "") == $changed
     and (.recut_children // []) == $children and .run.conclusion.route == "close-not-planned" and .run.conclusion.reason == $reason
