@@ -17,9 +17,49 @@ jq -n '{units:[
   {id:"issue-2",issue:2,stage:"implement-pending",labels:["reporter:miuco"]},
   {id:"pr-1",pr:1,stage:"review-pending",author:{login:"shiyao731"}},
   {id:"issue-3",issue:3,stage:"implement-pending",labels:["hotfix"]},
-  {id:"issue-4",issue:4,stage:"implement-pending",labels:["bug","priority:top"]}
+  {id:"issue-4",issue:4,stage:"implement-pending",labels:["bug","priority:top"]},
+  {id:"issue-5",issue:5,stage:"repair-pending",hotpatch:true}
 ]}' > "$UNITS"
-expected='issue-3,pr-1,issue-2,issue-4,issue-1'
+expected='issue-5,issue-3,pr-1,issue-2,issue-4,issue-1'
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 printf 'expected: %s\nactual:   %s\n' "$expected" "$actual"
 [[ "$actual" == "$expected" ]]
+
+source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/tick-census.sh"
+source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/health-release.sh"
+gh_tick_cache_get() {
+  printf '%s\n' '[{"number":1,"head":{"sha":"abc","ref":"feature"},"base":{"ref":"main"},"user":{"login":"shiyao731"},"draft":false,"title":"teammate","labels":[]}]'
+}
+TICK_PRS="$(tick_prs_rest_snapshot)"
+[[ "$(jq -r '.[0].author.login // ""' <<<"$TICK_PRS")" == shiyao731 ]] || { echo 'PR census lost author'; exit 1; }
+
+tick_prs_prime() { :; }
+tick_prs() { printf '%s' "$TICK_PRS"; }
+tick_pr_body() { TICK_PR_BODY[$1]=''; }
+scheduler_lock_yield_between_units() { :; }
+scheduler_jq_arg_file() { local file; file="$(mktemp "$test_env_root/body.XXXXXX")"; printf '%s' "$1" > "$file"; printf '%s' "$file"; }
+units_history_doc() { cat "$UNITS"; }
+write_state() { local content; content="$(cat)"; printf '%s\n' "$content" > "$1"; }
+is_hotfix_pr() { return 1; }
+has_critical_label() { return 1; }
+ensure_lane() { printf '%s\n' "$1" >> "$test_env_root/lanes"; printf 'pr\n'; }
+room_for() { return 1; }
+say() { :; }
+CFG='{"auto_dispatch_new_prs":true,"intake_priority":{"teammate_pr_authors":["other"],"reporter_label":"other"}}'
+FOCUS_MODE=all
+printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+register_new_prs
+[[ "$(jq -r '.units[] | select(.id == "pr-1") | .author.login // ""' "$UNITS")" == shiyao731 ]] || { echo 'PR intake lost author'; exit 1; }
+[[ "$(cat "$test_env_root/lanes")" == pr-1 ]] || { echo 'teammate PR did not go before the labeled issue'; exit 1; }
+
+TICK_PRS="$(jq -c '.[0].number=7 | .[0].author.login="1661253700-droid"' <<<"$TICK_PRS")"
+printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending"}]}' > "$UNITS"
+register_new_prs
+[[ "$(jq -r '.units[0].author.login // ""' "$UNITS")" == 1661253700-droid ]] || { echo 'existing PR lost author'; exit 1; }
+
+TICK_PRS="$(jq -c '.[0].number=8 | .[0].author.login="other"' <<<"$TICK_PRS")"
+printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+: > "$test_env_root/lanes"
+register_new_prs
+[[ ! -s "$test_env_root/lanes" ]] || { echo 'new ordinary PR bypassed a higher priority issue'; exit 1; }
+echo 'dispatch priority regression passed'

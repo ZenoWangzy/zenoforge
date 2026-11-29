@@ -469,10 +469,13 @@ label_hotfix_pr() { # PR number, currently known label names
 }
 register_new_prs() {
   [[ "$(jqf -r .auto_dispatch_new_prs <<<"$CFG")" == "true" ]] || return 0
-  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 pr sha pr_head target branch draft title labels pr_num critical u wt rep lane body body_file pr_json new_row
+  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row
   local -a new_rows=()
   tick_prs_prime
-  while IFS=$'\t' read -r pr sha branch draft title labels; do
+  if jqf -e --argjson prs "${TICK_PRS:-[]}" 'any(.units[]; . as $unit | any($prs[]; .number == $unit.pr and (.author.login // "") != "" and .author != $unit.author))' "$UNITS" >/dev/null; then
+    jqf -c --argjson prs "$TICK_PRS" '($prs | map(select((.author.login // "") != "") | {key:(.number | tostring),value:.author}) | from_entries) as $authors | .units |= map(if $authors[(.pr | tostring)] != null then .author=$authors[(.pr | tostring)] else . end)' "$UNITS" | write_state "$UNITS"
+  fi
+  while IFS=$'\t' read -r pr sha branch draft title labels author; do
     scheduler_lock_yield_between_units || return 1
     tick_prs_prime
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]] \
@@ -507,14 +510,14 @@ register_new_prs() {
       say "skip new PR unit=pr-$pr_num focus=release critical=false"
       continue
     fi
-    u="$(jqf -cn --argjson pr_num "$pr_num" --arg title "$title" --arg branch "$branch" --argjson critical "$critical" '{id:("pr-"+($pr_num|tostring)),title:$title,stage:"review-pending",pr:$pr_num,branch:$branch,critical:$critical,history:[]}')"
+    u="$(jqf -cn --argjson pr_num "$pr_num" --arg title "$title" --arg branch "$branch" --arg author "$author" --argjson critical "$critical" '{id:("pr-"+($pr_num|tostring)),title:$title,stage:"review-pending",pr:$pr_num,branch:$branch,author:{login:$author},critical:$critical,history:[]}')"
     jqf -c --argjson u "$u" '.units += [$u]' "$UNITS" | write_state "$UNITS"
     n_registered=$((n_registered+1))
     if [[ -n "${HANDOFF_PR_CENSUS:-}" ]]; then
       if [[ "${HANDOFF_CENSUS_PARTIAL:-0}" == 1 ]]; then handoff_include_pr "$pr_num" || continue; fi
     fi
     new_rows+=("$pr_num"$'\t'"$branch"$'\t'"$title")
-  done < <(tick_prs | jqf -r 'sort_by(-.number) | .[0:15] | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)"' 2>/dev/null)
+  done < <(tick_prs | jqf -r 'sort_by(-.number) | .[0:15] | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)\t\(.author.login // "")"' 2>/dev/null)
   scheduler_lock_yield_between_units || return 1
   # One intake pass sees every new unit. A pass takes minutes, and running one per PR took 531s of a tick with 3 new PRs.
   (( ${#new_rows[@]} == 0 )) || [[ -z "${HANDOFF_PR_CENSUS:-}" ]] || register_new_issues 1 reuse
@@ -531,6 +534,7 @@ register_new_prs() {
       jqf -e --arg id "pr-$pr_num" 'any(.units[]; .id == $id and .hold_handoff_waiting == true)' "$UNITS" >/dev/null && continue
       [[ "$(unit_field "pr-$pr_num" '.stage')" == review-pending ]] || continue
     fi
+    [[ "$(dispatch_order | jqf -sr '.[0].id // empty')" == "pr-$pr_num" ]] || continue
     u="$(jqf -c --arg id "pr-$pr_num" '[.units[] | select(.id==$id)][0]' "$UNITS")"
     lane="$(ensure_lane "pr-$pr_num" "$pr_num")" || { say "new PR unit=pr-$pr_num: lane unavailable"; continue; }
     if [[ "$lane" == direct-main ]]; then cancel_branch_runs "$branch" "direct-main lane; does not use PR CI" || :; fi

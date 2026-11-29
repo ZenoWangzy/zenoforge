@@ -416,7 +416,7 @@ dispatch_order() {
   local started=$SECONDS rc=0 elapsed include_wip="${1:-false}" candidate_limit="${2:-0}" cursor_id="${3:-}"
   [[ "$candidate_limit" =~ ^[1-9][0-9]*$ ]] || candidate_limit=0
   jqf -L "$ENGINE_ROOT/engine" -cr --argjson include_wip "$include_wip" --argjson candidate_limit "$candidate_limit" --arg cursor_id "$cursor_id" --argjson wip_stages "$STARTED_WIP_STAGES" --argjson priority_order "$DISPATCH_PRIORITY_ORDER" --argjson first_issues "${DISPATCH_FIRST_ISSUES:-[]}" \
-    --argjson intake_priority "$(jqf -c '.intake_priority // {}' <<<"$CFG")" '
+    --argjson intake_priority "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile dispatch_config "$ENGINE_ROOT/engine/state/hand-priority.json" '
     import "intake-priority-policy" as intake_policy;
     (.units | map({unit: ., started_wip: (.stage as $stage | ($wip_stages | index($stage)) != null), pending: (.stage | test("-pending$"))})) as $dispatch_units |
     (if $include_wip then
@@ -426,7 +426,7 @@ dispatch_order() {
     ($dispatch_units
     | map(select(.pending) | .unit)
     | sort_by([
-        intake_policy::intake_dispatch_tier(.; $intake_priority),
+        intake_policy::intake_dispatch_tier(.; $intake_priority + {teammate_pr_authors:$dispatch_config[0].teammate_pr_authors,reporter_label:$dispatch_config[0].reporter_label}),
         (.issue as $issue | if any($first_issues[] | numbers; . == $issue) then 0 else 1 end),
         (if .main_red == true then 0 else 1 end),
         (if .hotpatch == true then 0 else 1 end),

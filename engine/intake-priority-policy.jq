@@ -58,8 +58,10 @@ def intake_priority_overlay($issue; $decision; $config):
   | $decision + {priority:$priority,overlay:$overlay};
 
 def intake_dispatch_tier($unit; $config):
-  if intake_hotfix_incident($unit) then 0
-  elif intake_off_market($unit; $config) and (intake_founder_ask($unit; $config) | not) then 3
-  elif intake_bug($unit) then 1
-  else 2
+  if $unit.hotpatch == true or intake_hotfix_incident($unit) then 0
+  elif $unit.pr != null and ((($config.teammate_pr_authors // []) | map(ascii_downcase) | index(($unit.author.login // "") | ascii_downcase)) != null) then 1
+  elif $unit.issue != null and ($config.reporter_label // "") != "" and ((($unit | intake_labels) | index($config.reporter_label)) != null) then 2
+  elif intake_off_market($unit; $config) and (intake_founder_ask($unit; $config) | not) then 5
+  elif intake_bug($unit) then 3
+  else 4
   end;

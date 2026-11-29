@@ -1,6 +1,8 @@
 {
   "order": ["hotfix", "finishing", "optimization", "general"],
   "default": "general",
+  "teammate_pr_authors": ["shiyao731", "1661253700-droid"],
+  "reporter_label": "reporter:miuco",
   "sessions": {
     "example-hotfix-session": "hotfix",
     "example-optimization-session": "optimization"
