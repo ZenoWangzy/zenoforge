@@ -305,6 +305,21 @@ reset_gh_calls
 assert_merge_rc 64 'refuse:merge:bad-option' 17 "$valid_sha" --unknown
 [[ "$(gh_call_count)" == 0 ]] || fail 'land_merge_pr called gh for an unknown option'
 
+reset_gh_calls
+GH_FILES_OUTPUT='src/ordinary.ts'
+(cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr" \
+  || fail "merge from a target without an engine map was refused: $(cat "$test_env_root/stderr")"
+[[ "$(gh_call_count)" == 2 ]] || fail 'ordinary target PR did not reach the squash merge'
+reset_gh_calls
+GH_FILES_OUTPUT='.agents/skills/retro/SKILL.md'
+if (cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
+  fail 'target PR with an unmeasurable skill reached the squash merge'
+fi
+[[ "$(cat "$test_env_root/stderr")" == *'candidate input is unmeasurable; leave it as an observation'* ]] \
+  || fail 'target PR did not use the engine map to reject an unmeasurable skill'
+[[ "$(gh_call_count)" == 1 ]] || fail 'unmeasurable skill reached the squash merge'
+GH_FILES_OUTPUT=''
+
 LAND_PROMPT_GUARD_RC=1
 land_pr_prompt_byte_budget_check() {
   [[ "$1" == 17 && "$2" == "$valid_sha" && "$3" == owner/project ]] \
@@ -466,7 +481,6 @@ git init --bare -q "$agent_remote"
 git init -q "$agent_repo"
 git -C "$agent_repo" config user.email agent@example.invalid
 git -C "$agent_repo" config user.name agent
-seed_eval_map "$agent_repo"
 printf 'x' > "$agent_repo/CLAUDE.md"
 git -C "$agent_repo" add -A
 git -C "$agent_repo" commit -qm 'fixture: accepted Claude instructions'

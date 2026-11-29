@@ -1,5 +1,6 @@
 # Shared admission checks for every landing entry point.
 # Each function returns 0 to admit and 1 to refuse.
+LAND_ADMIT_ENGINE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 land_always_loaded_text_byte_budget_check() {
   local root="${1:-}" changed="${2:-}" path budget=8192 bytes total=0 files=''
   [[ -d "$root" ]] || { printf 'always-loaded text byte budget: repository root is unavailable\n' >&2; return 1; }
@@ -90,7 +91,7 @@ land_pr_prompt_byte_budget_check() {
     printf 'prompt byte budget: repository checkout is unavailable\n' >&2
     return 1
   }
-  land_candidate_eval_admission_check "$root" "$files" || return 1
+  land_candidate_eval_admission_check "$LAND_ADMIT_ENGINE_DIR" "$files" || return 1
   if ! grep -q '^engine/prompts/' <<<"$files" && ! grep -Eq '^(CLAUDE\.md|AGENTS\.md|AGENTS\.override\.md)$' <<<"$files"; then
     return 0
   fi
@@ -132,7 +133,7 @@ land_pr_prompt_byte_budget_check() {
     fi
   done <<<"$prompt_paths"
   if (( rc == 0 )); then
-    output="$(land_prompt_byte_budget_check "$tree" '' '' "$files" "$root" 2>&1)" || rc=$?
+    output="$(land_prompt_byte_budget_check "$tree" '' '' "$files" "$LAND_ADMIT_ENGINE_DIR" 2>&1)" || rc=$?
   fi
   rm -rf -- "$tree"
   git -C "$root" update-ref -d "$ref" 2>/dev/null || true

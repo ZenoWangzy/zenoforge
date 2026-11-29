@@ -777,8 +777,9 @@ run_merge_lane_pass() {
         # 冲突不会自己消失：以前每拍空试 merge（#3885/#3860 空转数小时），现在直接派修复合 main。
         merge_conflict_to_repair "$id" "$pr" "conflicts with main" "PR 与最新 main 冲突，GitHub 拒绝合并。git merge --no-edit origin/main，按两边意图解决冲突（迁移编号顺延到 main 之后），跑受影响测试后 push。" "$head"; pass_step_end conflict-repair "$pr"
       else
-        [[ "$merge_error" != *'engine/prompts/'* && "$merge_error" != *'prompt byte budget:'* ]] || say "merge skipped PR#$pr ($merge_error)"
-        say "merge skipped PR#$pr (synchronous squash merge failed)"; pass_step_end skipped-merge-failed "$pr"
+        source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/redact-secrets.sh" 2>/dev/null \
+          && merge_error="$(set -o pipefail; redact_secret_text "$merge_error" | tr '\n\t' '  ' | sed -E 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig; s/gh[pousr]_[[:alnum:]_]+|github_pat_[[:alnum:]_]+/[REDACTED]/g')" || merge_error='[redaction failed]'
+        say "merge skipped PR#$pr (synchronous squash merge failed: ${merge_error:0:300})"; pass_step_end skipped-merge-failed "$pr"
       fi
     else
       say "merge skipped PR#$pr (pre-merge main SHA unavailable)"; pass_step_end skipped-main-sha "$pr"
