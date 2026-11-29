@@ -212,15 +212,47 @@ coord_key="lock-issue-create-$coord_class"
 git init --bare --quiet "$coord_remote"
 git init --quiet "$coord_repo"
 git -C "$coord_repo" remote add origin "$coord_remote"
+write_coord_ref() {
+  local filename="$1" ref="$2" contents="$3" blob tree commit
+  blob="$(printf '%s\n' "$contents" | git --git-dir="$coord_remote" hash-object -w --stdin)"
+  tree="$(printf '100644 blob %s\t%s\n' "$blob" "$filename" | git --git-dir="$coord_remote" mktree)"
+  commit="$(GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid \
+    git --git-dir="$coord_remote" commit-tree "$tree" -m fixture)"
+  git --git-dir="$coord_remote" update-ref "$ref" "$commit"
+}
+write_coord_ref claim.json refs/claims/event-fixture \
+  '{"proto":1,"version":1,"key":"event-fixture","owner":null,"owner_kind":"event","subject":"fixture","unit":"event-fixture","stage":"alert","expires_at":0}'
+write_coord_ref control.json refs/coord/control '{"proto":1,"primary":null,"drain":[],"min_proto":1}'
+write_coord_ref worker.json refs/status/test-upsert \
+  "$(jq -cn --argjson at "$(date -u +%s)" '{proto:1,host:"test-upsert",instance:"fixture",heartbeat_at:$at,draining:false,caps:{os:"linux",arch:"x86_64",cli:{gh:"ok"}}}')"
 printf 'coordination lock fixture\n' > "$tmp/coordinated.md"
-FAKE_COORD_TEST_REMOTE="$coord_remote" FAKE_COORD_TEST_KEY="$coord_key" \
+if ! FAKE_COORD_TEST_REMOTE="$coord_remote" FAKE_COORD_TEST_KEY="$coord_key" \
   ZF_COORD=on ZF_REPO_DIR="$coord_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_HOST_ID=test-upsert \
   ZF_ISSUE_LOCK_DIR="$tmp/coord-locks" ZF_GH_REPO=test/repo REPO=test/repo \
   bash "$SCRIPT_DIR/pipeline-issue-upsert.sh" --class "$coord_class" \
-    --title 'Coordinated issue create' --body-file "$tmp/coordinated.md" >/dev/null
-[[ "$(jq 'length' "$FAKE_ISSUES")" == 7 ]]
-coord_oid="$(git --git-dir="$coord_remote" rev-parse "refs/claims/$coord_key")"
-coord_claim="$(git --git-dir="$coord_remote" cat-file blob "$coord_oid:claim.json")"
+    --title 'Coordinated issue create' --body-file "$tmp/coordinated.md" >/dev/null; then
+  echo 'not ok - coordinated issue upsert completes under a shared claim' >&2
+  exit 1
+fi
+issue_count="$(jq 'length' "$FAKE_ISSUES")" || {
+  echo 'not ok - coordinated issue upsert issue list is valid JSON' >&2
+  exit 1
+}
+[[ "$issue_count" == 7 ]] || {
+  echo 'not ok - coordinated issue upsert creates exactly one issue' >&2
+  exit 1
+}
+coord_oid="$(git --git-dir="$coord_remote" rev-parse "refs/claims/$coord_key")" || {
+  echo 'not ok - coordinated issue upsert publishes its shared claim' >&2
+  exit 1
+}
+coord_claim="$(git --git-dir="$coord_remote" cat-file blob "$coord_oid:claim.json")" || {
+  echo 'not ok - coordinated issue upsert claim record is readable' >&2
+  exit 1
+}
 jq -e --arg key "$coord_key" '.key == $key and .owner == null and .release_reason == "released"' \
-  <<<"$coord_claim" >/dev/null
+  <<<"$coord_claim" >/dev/null || {
+    echo 'not ok - coordinated issue upsert releases its shared claim after creation' >&2
+    exit 1
+  }
 echo 'ok - coordinated issue upsert holds a shared claim through list and create, then releases it'

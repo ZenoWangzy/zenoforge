@@ -35,6 +35,9 @@ write_ref() {
 
 fresh_at="$((now - 60))"
 stale_at="$((now - 240))"
+write_ref claim.json refs/claims/event-fixture \
+  '{"proto":1,"version":1,"key":"event-fixture","owner":null,"owner_kind":"event","subject":"fixture","unit":"event-fixture","stage":"alert","expires_at":0}'
+write_ref control.json refs/coord/control '{"proto":1,"primary":null,"drain":[],"min_proto":1}'
 write_ref worker.json refs/status/test-live \
   "$(jq -cn --argjson at "$fresh_at" '{proto:1,host:"test-live",instance:"live-instance",heartbeat_at:$at,draining:false,caps:{os:"linux",arch:"x86_64",cli:{gh:"ok"}}}')"
 write_ref worker.json refs/status/test-stale \
