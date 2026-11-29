@@ -3511,14 +3511,14 @@ grep -q 'main-red-bisect' "$script_dir/../issue-pipeline.sh" \
   || fail 'issue-pipeline maintenance does not own main-red recovery'
 # L71：没有 pid 文件时 CI 花费采样必须启动（kill -0 0 恒成功曾让它永不启动）
 here_saved="$HERE"; HERE="$fixture/health-code"; mkdir -p "$HERE"
-printf 'import sys\n' > "$HERE/node_health.py"
+printf 'import sys\n' > "$HERE/node_health.py"; cp "$HERE/node_health.py" "$HERE/quota_spend.py"
 printf 'open("%s/ci-spend.started", "w").write("1")\n' "$A" > "$HERE/ci_spend.py"
 rm -f "$A/.ci-spend.pid" "$A/ci-spend.json" "$A/ci-spend.started"
 run_node_health
 wait "$(cat "$A/.ci-spend.pid")" 2>/dev/null || :
 [[ -e "$A/ci-spend.started" ]] || fail 'CI spend sampler never started without a pid file'
 # 2026-11-19: a paused tick skipped health scoring, node-health.json froze 22 h and head-watch alerted on stale rows.
-printf 'import sys\nopen("%s/nh-argv", "w").write(" ".join(sys.argv[1:]))\n' "$A" > "$HERE/node_health.py"
+printf 'import sys\nopen("%s/nh-argv", "w").write(" ".join(sys.argv[1:]))\n' "$A" > "$HERE/quota_spend.py"
 pause_saved="$PAUSE_FILE"; PAUSE_FILE="$fixture/PAUSE-health"; touch "$PAUSE_FILE"
 run_node_health; wait "$(cat "$A/.ci-spend.pid" 2>/dev/null)" 2>/dev/null || :
 [[ " $(cat "$A/nh-argv") " == *" --json "* && " $(cat "$A/nh-argv") " != *" --file-issues "* ]] || fail 'paused health scoring did not score without filing issues'

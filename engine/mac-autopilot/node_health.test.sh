@@ -115,11 +115,11 @@ printf '%s\n' '{"daily_token_budget":10000000}' > "$a/config.json"
 # owner + future expires_at: this PAUSE is a held line WITH hold metadata, so it must not count as a violation
 jq -n --arg timestamp "$pause_since" --arg expires "2026-10-26T00:00:00Z" \
   '{reason:"refactor",caller:"operator",issue:"none",provider:"none",model:"none",timestamp:$timestamp,owner:"founder",expires_at:$expires}' > "$AGENT_HOME/PAUSE"
-out="$(ZF_CONFIG_ROOT="$config_root" python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z --json "$a/node-health.json")"
+out="$(ZF_CONFIG_ROOT="$config_root" python3 "$script_dir/quota_spend.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z --json "$a/node-health.json")"
 source_commit="$(git -C "$repo_root" rev-parse HEAD)"
 jq -e --arg sampled_at '2026-10-19T12:00:00Z' --arg source_commit "$source_commit" --arg pause_since "$pause_since" \
   '.generated == $sampled_at and .generated_at == $sampled_at and .source_commit == $source_commit
-   and .paused == {since:$pause_since,reason:"refactor"}' \
+   and .paused == {since:$pause_since,reason:"refactor"} and (.quota_spend | type == "object")' \
   "$a/node-health.json" >/dev/null || fail 'scorecard JSON lacks its sample time, source commit or PAUSE details'
 jq -e '.metrics[] | select(.id == "tokens.worker_per_day")
   | .value == 602000 and .healthy == 10000000 and .unhealthy == 10000001 and .source != ""' \
