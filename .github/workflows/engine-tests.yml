@@ -104,7 +104,7 @@ jobs:
           printf 'shards=%s\n' "${selection[2]}" >> "$GITHUB_OUTPUT"
   suites:
     needs: select
-    if: ${{ !cancelled() && ((github.event_name != 'pull_request' && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && needs.select.result == 'success' && needs.select.outputs.suites != '[]')) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.select.result == 'success' && needs.select.outputs.suites != '[]')) }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false

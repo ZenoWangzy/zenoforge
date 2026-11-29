@@ -23,13 +23,40 @@ test('PR selections retain every suite and start at most two suite jobs', () => 
   }
 });
 
-test('full and macOS suite jobs run only on main outside pull requests', () => {
+test('PR suites require a successful nonempty selection and macOS jobs run on main', () => {
   const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n)/)?.[1];
-  assert.match(suites, /github\.ref == 'refs\/heads\/main'/);
-  assert.match(suites, /github\.event_name == 'pull_request'.*needs\.select\.result == 'success'/);
+  assert.match(suites, /github\.event_name != 'pull_request'.*needs\.select\.result == 'success'/);
   assert.match(suites, /needs\.select\.outputs\.suites != '\[\]'/);
   for (const job of ['unitgen-load-macos', 'portable-shim-contract-macos']) {
     const body = workflow.match(new RegExp(`\\n  ${job}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|$)`))?.[1];
     assert.match(body, /github\.event_name != 'pull_request' && github\.ref == 'refs\/heads\/main'/);
   }
+});
+
+test('workflow dispatch on a branch runs the full suite matrix', () => {
+  const selection = workflow.match(/\n  select:\n([\s\S]*?)(?=\n  [\w-]+:\n)/)?.[1];
+  const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n)/)?.[1];
+  assert.match(selection, /if: github\.event_name == 'pull_request'/);
+  assert.match(suites, /needs: select/);
+  const condition = suites.match(/^\s*if: \$\{\{ (.*?) \}\}$/m)?.[1];
+  const matrix = suites.match(/^\s*shard: \$\{\{ (.*?) \}\}$/m)?.[1];
+  assert.ok(condition);
+  assert.ok(matrix);
+  const github = { event_name: 'workflow_dispatch', ref: 'refs/heads/feature' };
+  const needs = { select: { result: 'skipped', outputs: {} } };
+  const runSuites = new Function('github', 'needs', 'cancelled', `return (${condition})`);
+  const getShards = new Function('github', 'needs', 'fromJSON', `return (${matrix})`);
+  assert.equal(runSuites(github, needs, () => false), true);
+  assert.deepEqual(getShards(github, needs, JSON.parse), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(runSuites({ ...github, ref: 'refs/tags/v1' }, needs, () => false), true);
+  assert.equal(runSuites(github, needs, () => true), false);
+  const pullRequest = { event_name: 'pull_request', ref: 'refs/pull/1/merge' };
+  const selected = { select: { result: 'success', outputs: { suites: '["engine/suite.test.sh"]', shards: '[0]' } } };
+  assert.equal(runSuites(pullRequest, selected, () => false), true);
+  assert.deepEqual(getShards(pullRequest, selected, JSON.parse), [0]);
+  selected.select.outputs.suites = '[]';
+  assert.equal(runSuites(pullRequest, selected, () => false), false);
+  selected.select.result = 'failure';
+  selected.select.outputs.suites = '["engine/suite.test.sh"]';
+  assert.equal(runSuites(pullRequest, selected, () => false), false);
 });
