@@ -424,7 +424,7 @@ def main_verdict(workflow):
     return verdict + ("（新一轮进行中）" if runs[0].get("status") != "completed" else "")
 # 套件只认已配置的 Pipeline suites 工作流；配成别的（如 CI）时它不存在，不能把 CI 的 run 当成第二个结果
 suites = main_verdict("Pipeline suites") if (cfg.get("merge_gate") or {}).get("main_workflow") == "Pipeline suites" else "unknown"
-ci = main_verdict("CI")
+ci = main_verdict("CI"); CI_SUITES_LANE = subprocess.check_output(["node", os.path.join(os.path.dirname(_HERE), "ci-target-config.mjs"), "--get", "suitesLane"], text=True).rstrip("\n")
 
 # ---- CI 现状（每拍）：runner、排队、WIP 等待、热修挡板。健康线在 node-health.json 的 ci_standards（node_health.py）----
 CI_RUNNER_PREFIX = os.environ.get("ZF_CI_RUNNER_PREFIX", "cihost-ci")  # default mirrors config.sh
@@ -432,7 +432,7 @@ def runner_pool(r):
     labels = set(r.get("labels") or [])
     if f"{CI_RUNNER_PREFIX}-postsubmit" in labels:
         return "Postsubmit"
-    if labels & {CI_RUNNER_PREFIX, f"{CI_RUNNER_PREFIX}-light", f"{CI_RUNNER_PREFIX}-priority", "vecta-suites"}:
+    if labels & {CI_RUNNER_PREFIX, f"{CI_RUNNER_PREFIX}-light", f"{CI_RUNNER_PREFIX}-priority", CI_SUITES_LANE}:
         return "PR"
     if f"{CI_RUNNER_PREFIX}-main" in labels:
         return "main 专用"

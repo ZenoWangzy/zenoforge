@@ -369,7 +369,7 @@ for i in $(seq 0 9); do
   id="$(printf '%02d' "$i")"
   d="$verify_root/luna/a$id"
   mkdir -p "$d"
-  printf 'engine-a\n' > "$d/engine-version"
+  printf 'engine-b\n' > "$d/engine-version"
   printf '0\n' > "$d/rc"
   printf '%s\n' '{"type":"item.completed"}' '{"type":"tool.event"}' '{"type":"unrelated"}' '{"type":"item.completed"}' > "$d/events.jsonl"
   touch -d "@$((merge_epoch + 1 + i))" "$d/rc"
@@ -637,7 +637,7 @@ jq -e '.changes | any(.[]; .lesson == "automated-regress" and .before_count == 3
   and any(.[]; .lesson == "tool-keep" and .before_count == 3 and .after_count == 1
     and .verdict == "retained" and (has("withdrawn_at") | not))' \
   "$verify_out/retro-verify.json" >/dev/null \
-  || { echo 'retro.test.sh: engine-version lesson verification recorded the wrong verdicts' >&2; cat "$verify_out/retro-verify.json" >&2; exit 1; }
+  || { echo 'retro.test.sh: cross-version lesson verification recorded the wrong verdicts' >&2; cat "$verify_out/retro-verify.json" >&2; exit 1; }
 jq -e '.events | length == 1 and .[0].type == "lesson-withdrawn"
   and .[0].lesson == "automated-regress" and .[0].engine_version == "engine-a"
   and .[0].before_count == 3 and .[0].after_count == 4' \
@@ -651,5 +651,5 @@ test -e "$lesson_repo/lessons/pending/tool-keep.json"
 test -e "$lesson_repo/lessons/full/tool-keep.md"
 grep -Fq 'V-NEXT-tool-keep' "$lesson_repo/lessons/RULES.md"
 grep -Fq 'V-NEXT-tool-keep' "$lesson_repo/lessons/CATALOG.md"
-echo "verification engine-version lesson-withdrawal rc=0"
+echo "verification cross-version lesson-withdrawal rc=0"
 echo 'retro.test.sh: all assertions passed'

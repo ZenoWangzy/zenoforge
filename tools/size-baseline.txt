@@ -1,6 +1,6 @@
 808	engine/execution-admission.py
 950	engine/focused-test-paths.mjs
-3192	engine/issue-pipeline.sh
+3190	engine/issue-pipeline.sh
 1756	engine/land-direct-main.sh
 2077	engine/land-queue.sh
 811	engine/lib.d/blockers.sh
@@ -10,7 +10,7 @@
 969	engine/lib.d/model-policy.sh
 1028	engine/lib.sh
 976	engine/mac-autopilot/bell.sh
-1180	engine/mac-autopilot/gen_dashboard.py
+1177	engine/mac-autopilot/gen_dashboard.py
 1542	engine/mac-autopilot/node_health.py
 804	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
 849	engine/mac-autopilot/scheduler.d/harvest-workers.sh
@@ -21,8 +21,8 @@
 1618	engine/night/maintainer-health-mail.sh
 1391	engine/night/outcomes-audit.sh
 2180	engine/notify.sh
-1943	engine/run-advisor-batch.sh
-1140	engine/run-advisor.sh
+1941	engine/run-advisor-batch.sh
+1135	engine/run-advisor.sh
 899	engine/run-triage.sh
 1372	engine/supervise-pipeline.sh
 3058	engine/worktree-lifecycle.sh

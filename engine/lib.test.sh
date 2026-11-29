@@ -2761,9 +2761,12 @@ mkdir -p "$NEEDS_INFO_TIMEOUT_TEST_HOME/state"
 NEEDS_INFO_TIMEOUT_TEST_WRITES="$(mktemp)"
 NEEDS_INFO_TIMEOUT_ORIGINAL_ROUTE="$(declare -f route_to_advisor)"
 NEEDS_INFO_TIMEOUT_ORIGINAL_WRITE="$(declare -f guarded_write)"
+NEEDS_INFO_TIMEOUT_ORIGINAL_RECUT="$(declare -f route_to_recut)"
+NEEDS_INFO_TIMEOUT_ORIGINAL_TRANSITION="$(declare -f issue_transition)"
 AGENT_HOME="$NEEDS_INFO_TIMEOUT_TEST_HOME"
 STATE_DIR="$AGENT_HOME/state"
 NEEDS_INFO_QUESTION_TIMEOUT_SECONDS=259200
+NEEDS_INFO_ADVISOR_ASK_CAP=2
 NEEDS_INFO_TIMEOUT_TEST_NOW="$(date +%s)"
 
 assert_eq 'question scanner captures a stated recommendation' '建议：A' \
@@ -2792,6 +2795,18 @@ route_to_advisor() {
 
 guarded_write() {
   printf '%s\n' "$*" >> "$NEEDS_INFO_TIMEOUT_TEST_WRITES"
+}
+
+route_to_recut() {
+  state_merge "$1" '.state = "needs-recut"'
+  printf 'route_to_recut %s\n' "$1" >> "$NEEDS_INFO_TIMEOUT_TEST_WRITES"
+}
+
+issue_transition() {
+  local to_json
+  to_json="$(jq -cn --arg state "$2" '$state')" || return 1
+  printf 'issue_transition %s %s %s\n' "$1" "$2" "$3" >> "$NEEDS_INFO_TIMEOUT_TEST_WRITES"
+  state_merge "$1" "${4:-.} | .state = $to_json"
 }
 
 write_needs_info_timeout_state() {
@@ -2897,9 +2912,36 @@ needs_info_timeout_step 950007 "$(needs_info_timeout_issue_json_with_comment 950
 assert_eq 'a threadless human comment starts rather than cancels the timeout' advisor-routed "$NEEDS_INFO_TIMEOUT_ACTION"
 assert_eq 'threadless human-comment timeout routes state to advisor' needs-advisor "$(jq -r '.state' "$STATE_DIR/950007.json")"
 
-unset -f route_to_advisor guarded_write gh needs_info_timeout_issue_json needs_info_timeout_issue_json_with_comment write_threadless_needs_info_timeout_state write_needs_info_timeout_state
+write_needs_info_timeout_state 950008 "$((NEEDS_INFO_TIMEOUT_TEST_NOW - NEEDS_INFO_QUESTION_TIMEOUT_SECONDS - 10))" '' advisor
+state_merge 950008 '.needs_info_advisor_asks = 1'
+: > "$NEEDS_INFO_TIMEOUT_TEST_WRITES"
+NEEDS_INFO_TIMEOUT_ACTION=""
+needs_info_timeout_step 950008 "$(needs_info_timeout_issue_json 950008)" "$NEEDS_INFO_TIMEOUT_TEST_NOW" || true
+assert_eq 'advisor-origin needs-info below the ask cap still routes to the advisor' advisor-routed "$NEEDS_INFO_TIMEOUT_ACTION"
+
+write_needs_info_timeout_state 950009 "$((NEEDS_INFO_TIMEOUT_TEST_NOW - NEEDS_INFO_QUESTION_TIMEOUT_SECONDS - 10))" '' advisor
+state_merge 950009 '.needs_info_advisor_asks = 2'
+: > "$NEEDS_INFO_TIMEOUT_TEST_WRITES"
+NEEDS_INFO_TIMEOUT_ACTION=""
+needs_info_timeout_step 950009 "$(needs_info_timeout_issue_json 950009)" "$NEEDS_INFO_TIMEOUT_TEST_NOW" || true
+assert_eq 'advisor-origin needs-info at the ask cap with no recut history routes to recut' recut-routed "$NEEDS_INFO_TIMEOUT_ACTION"
+assert_eq 'the ask-cap recut path updates the issue state' needs-recut "$(jq -r '.state' "$STATE_DIR/950009.json")"
+
+write_needs_info_timeout_state 950010 "$((NEEDS_INFO_TIMEOUT_TEST_NOW - NEEDS_INFO_QUESTION_TIMEOUT_SECONDS - 10))" '' advisor
+state_merge 950010 '.needs_info_advisor_asks = 2 | .recut_refused_at = "2026-11-28T00:00:00Z"'
+: > "$NEEDS_INFO_TIMEOUT_TEST_WRITES"
+NEEDS_INFO_TIMEOUT_ACTION=""
+needs_info_timeout_step 950010 "$(needs_info_timeout_issue_json 950010)" "$NEEDS_INFO_TIMEOUT_TEST_NOW" || true
+assert_eq 'advisor-origin needs-info at the ask cap after a recut refusal closes with a reason' closed-with-reason "$NEEDS_INFO_TIMEOUT_ACTION"
+assert_eq 'the bounded close records the close-not-planned route' close-not-planned "$(jq -r '.run.conclusion.route' "$STATE_DIR/950010.json")"
+assert_eq 'the bounded close records the advisor ask reason' 'advisor asked 2 times with no answer' "$(jq -r '.run.conclusion.reason' "$STATE_DIR/950010.json")"
+assert_eq 'the bounded close enters the concluded state' concluded "$(jq -r '.state' "$STATE_DIR/950010.json")"
+
+unset -f route_to_advisor route_to_recut issue_transition guarded_write gh needs_info_timeout_issue_json needs_info_timeout_issue_json_with_comment write_threadless_needs_info_timeout_state write_needs_info_timeout_state
 eval "$NEEDS_INFO_TIMEOUT_ORIGINAL_ROUTE"
 eval "$NEEDS_INFO_TIMEOUT_ORIGINAL_WRITE"
+eval "$NEEDS_INFO_TIMEOUT_ORIGINAL_RECUT"
+eval "$NEEDS_INFO_TIMEOUT_ORIGINAL_TRANSITION"
 AGENT_HOME="$LIB_TEST_AGENT_HOME"
 STATE_DIR="$AGENT_HOME/state"
 rm -rf -- "$NEEDS_INFO_TIMEOUT_TEST_HOME" "$NEEDS_INFO_TIMEOUT_TEST_WRITES"

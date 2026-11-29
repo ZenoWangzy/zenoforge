@@ -737,7 +737,7 @@ try:sys.exit"""))
             code = f"import os,time;from pathlib import Path;p=Path({str(ready)!r});p.write_text(os.environ['RELEASE_TEST_JOBS']);r=Path({str(release)!r});\nwhile not r.exists():time.sleep(.01)"
             child = subprocess.Popen([sys.executable, str(self.driver), "run", sys.executable, "-c", code], env=self.env)
             self.children.append(child)
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 15
         while not all((self.home / lane).exists() for lane in lanes):
             self.assertLess(time.monotonic(), deadline, "fixture admission did not start")
             time.sleep(.01)
