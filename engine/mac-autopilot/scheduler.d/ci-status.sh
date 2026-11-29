@@ -766,15 +766,13 @@ ci_jobs_data() { # run id [completed] [attempt] → shared tick snapshot, or dur
 }
 ci_jobs_status() { ci_jobs_data "$1" | jqf '[.[] | .status]'; }
 ci_jobs_active_runner_ids() { ci_jobs_data "$1" | jqf -r '.[] | select(.status == "in_progress") | .runner_id // empty'; }
-CI_TARGET_CONFIG_ENGINE_ROOT="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
-CI_TARGET_CONFIG_SCRIPT="$CI_TARGET_CONFIG_ENGINE_ROOT/ci-target-config.mjs"
+CI_TARGET_CONFIG_SCRIPT="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}/ci-target-config.mjs"
 if [[ ! -f "$CI_TARGET_CONFIG_SCRIPT" ]]; then
   printf 'ci-status: target config script not found: %s\n' "$CI_TARGET_CONFIG_SCRIPT" >&2
   return 1
 fi
 CI_TARGET_SUITES_LANE="$(node "$CI_TARGET_CONFIG_SCRIPT" --get suitesLane)" || {
-  printf 'ci-status: unable to read suites lane from %s\n' "$CI_TARGET_CONFIG_SCRIPT" >&2
-  return 1
+  printf 'ci-status: unable to read suites lane from %s\n' "$CI_TARGET_CONFIG_SCRIPT" >&2; return 1
 }
 ci_pr_free_slots() { # → online PR-capable runners minus runners with a job already assigned
   local runner_pages runner_busy_json runner_count active
