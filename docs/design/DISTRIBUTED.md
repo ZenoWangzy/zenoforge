@@ -498,14 +498,15 @@ Claims, status and control are git transport. Git over HTTPS is not part of the 
 
 | Operation | Transport | REST calls | Frequency per host |
 |---|---|---|---|
-| Snapshot fetch of claims, status, control | git | 0 | at most 1 per 30 s, shared by both loops (so at most 1 per tick) |
+| Routine snapshot fetch of claims, status, control | git | 0 | at most 1 per 30 s, shared by both loops |
+| Writer-admission snapshot fetch | git | 0 | 1 per coordinated implement or repair dispatch, in addition to routine reads |
 | Renewal and status publish, batched | git | 0 | 1 per 60 s, whatever the number of claims |
 | Acquire (create or swap) | git | 0 | 1 per dispatch |
 | Effect intent | git | 0 | 2 per non-idempotent external effect |
 | Targeted `ls-remote` | git | 0 | takeover, lane polls, ambiguity only |
 | Rate-limit probe | REST, not counted | 0 counted | 1 per tick |
 
-So the coordination layer costs about 60 renewal pushes, up to 120 fetches and a few dozen acquires per hour per host (*design target*), and the claims keep renewing even when the REST quota is exhausted, because REST exhaustion does not touch git transport.
+So the coordination layer costs about 60 renewal pushes, up to 120 routine fetches, plus one forced fetch per coordinated implement or repair dispatch, and a few dozen acquires per hour per host (*design target*). Writer-admission fetches scale with those dispatches and bypass the routine refresh stamp. Claims keep renewing even when the REST quota is exhausted, because REST exhaustion does not touch git transport.
 
 The real REST pressure is the engine's own reads, which every host repeats. On the origin deployment one host measured about 2,300 `gh` calls per hour (both loops, after one defective call site was fixed), about 55 per tick on average. The rules for N hosts:
 
