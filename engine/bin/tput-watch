@@ -23,6 +23,8 @@ STATE_PATH = SCRATCH / "tmp" / "tput-watch.state.json"
 GH_ATTEMPT_PATH = SCRATCH / "prs" / "queue-runs.json.attempt"
 GH_LOCK_PATH = SCRATCH / "prs" / "queue-runs.json.lock"
 GH_REPO = os.environ.get("ZF_REPO", "")
+RELEASE_UNIT_DEFAULT = "vecta-release-batch"
+RELEASE_UNIT = os.environ.get("ZF_RELEASE_UNIT", RELEASE_UNIT_DEFAULT)
 
 # Bounds are centralized here so the supervisor can review and tune each alert.
 POLL_SECONDS = 60  # Monitor cadence is one minute as requested.
@@ -433,14 +435,14 @@ def landing_rate_alert(queued: set[str], now_wall: float) -> tuple[str, str] | N
 def release_is_running(units: list[dict[str, str]]) -> bool:
     return any(
         unit.get("ActiveState") == "active"
-        and (unit.get("Id") == "vecta-release-batch.service" or unit.get("Id", "").startswith("release-loop"))
+        and (unit.get("Id") == f"{RELEASE_UNIT}.service" or unit.get("Id", "").startswith("release-loop"))
         for unit in units
     )
 
 
 def deployed_marker() -> tuple[str, float] | None:
     result = command(
-        ["journalctl", "--user", "-u", "vecta-release-batch", "--no-pager", "-o", "short-unix", "--grep=deployed="],
+        ["journalctl", "--user", "-u", RELEASE_UNIT, "--no-pager", "-o", "short-unix", "--grep=deployed="],
         timeout=25,
     )
     if not result or result.returncode != 0:

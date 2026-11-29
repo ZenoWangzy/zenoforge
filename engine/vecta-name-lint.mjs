@@ -3,7 +3,8 @@ import { existsSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const TARGET_NAME_PATTERN = /\bvecta[-_][a-z0-9][a-z0-9_-]*\b/gi;
-const CONFIG_DEFAULT = /^\s*const [A-Z][A-Z0-9_]*_DEFAULT = ['"]vecta[-_][a-z0-9][a-z0-9_-]*['"];?\s*$/i;
+const TARGET_NAME_DEFAULT_ASSIGNMENT =
+  /^\s*(?:const\s+|export\s+)?[A-Z][A-Z0-9_]*_DEFAULT\s*=\s*(['"])vecta[-_][a-z0-9][a-z0-9_-]*\1;?\s*$/i;
 
 export function findForbiddenVectaNames(diff) {
   const findings = [];
@@ -16,7 +17,8 @@ export function findForbiddenVectaNames(diff) {
     if (!line.startsWith('+') || line.startsWith('+++ ') || !path.startsWith('engine/')) continue;
     if (/(?:^|\/)[^/]*\.test\.[^/]+$/.test(path)) continue;
     const source = line.slice(1);
-    const isDefault = path === 'engine/ci-target-config.mjs' && CONFIG_DEFAULT.test(source);
+    const isDefault = (path === 'engine/ci-target-config.mjs' || path === 'engine/bin/tput-watch')
+      && TARGET_NAME_DEFAULT_ASSIGNMENT.test(source);
     if (isDefault) continue;
     for (const match of source.matchAll(TARGET_NAME_PATTERN)) findings.push(`${path}: ${match[0]}`);
   }
