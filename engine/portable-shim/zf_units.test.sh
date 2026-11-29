@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set -E
+trap 'status=$?; printf "%s: line %s: command failed with status %s: %s\n" "${BASH_SOURCE[0]##*/}" "$LINENO" "$status" "$BASH_COMMAND" >&2; exit "$status"' ERR
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
+if [[ ${1:-} == --force-failure ]]; then
+  bash -c 'exit 3'
+fi
 engine="$(cd -- "$(dirname -- "$BASH_SOURCE")/.." && pwd -P)"
 fail() { echo "zf_units.test.sh: $*" >&2; exit 1; }
 source_shims="$(cd -- "$(dirname -- "$BASH_SOURCE")" && pwd -P)"
 shim_dir="$test_env_root/portable-shim"
 golden_dir="$source_shims/golden"
 mkdir -p "$shim_dir"
+failure_output="$test_env_root/failure.out"
+failure_status=0
+bash "$BASH_SOURCE" --force-failure > /dev/null 2> "$failure_output" || failure_status=$?
+[[ $failure_status == 3 ]] || fail "forced failure returned $failure_status, expected 3"
+grep -Eq '^zf_units\.test\.sh: line [0-9]+: command failed with status 3:' "$failure_output" || fail 'forced failure did not name its line and status'
+grep -Fq "bash -c 'exit 3'" "$failure_output" || fail 'forced failure did not name its command'
 for command_name in systemd-run systemctl journalctl; do
   [[ -x "$source_shims/$command_name" ]] || fail "missing executable shim: $command_name"
   cp "$source_shims/$command_name" "$shim_dir/$command_name"
