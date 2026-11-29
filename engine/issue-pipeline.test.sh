@@ -1691,7 +1691,7 @@ assert_contains "triage finds a scheduler snapshot under the supervisor director
   "$(run_fake_triage_batch_dispatch 0 6G 1 gpt-6.1-terra supervisor)" '-E CODEX_MODEL=gpt-6.1-terra'
 EMPTY_SCHEDULER_BATCH="$(CODEX_MODEL=gpt-6.1-terra run_fake_triage_batch_dispatch 0 6G 1 __empty__)"
 assert_contains "an empty live scheduler snapshot clears the issue-loop override" "$EMPTY_SCHEDULER_BATCH" '-E CODEX_MODEL='
-assert_not_contains "an empty live scheduler snapshot does not retain the old override" "$EMPTY_SCHEDULER_BATCH" '-E CODEX_MODEL=gpt-6.1-terra'
+assert_eq "an empty live scheduler snapshot does not retain the old override" false "$(grep -Fq -- '-E CODEX_MODEL=gpt-6.1-terra' <<< "$EMPTY_SCHEDULER_BATCH" && echo true || echo false)"
 assert_contains "first triage batch keeps default 4G MemoryMax" \
   "$FIRST_TRIAGE_BATCH" 'MemoryMax=4G'
 assert_contains "triage batch stop hook receives every issue id" \
