@@ -81,7 +81,7 @@ gh() {
     fi
   elif [[ "$1 ${2:-}" == 'api repos/example-maintainer/example-repo/issues?'* ]]; then
     local label="${2#*labels=}"
-    local page="${2#*page=}"
+    local page="${2#*&page=}"
     label="${label%%&*}"
     page="${page%%&*}"
     printf '%s\n' "$*" >> "$QUERY_CALLS"
