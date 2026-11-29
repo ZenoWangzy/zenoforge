@@ -77,6 +77,7 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | work orders | per-ticket worker wall minutes p90, tickets closed in 7 d (`workorders.ticket_wall_p90`) | same history-derived bounds (p50 x 1.5 healthy, p90 x 2 unhealthy) | ≤ 38 | ≥ 180 | first scorecard sample |
 | CI + merge | CI runner minutes that could not change a verdict % (`ci.waste_runner_pct`, from `ci_spend.py`) | lean: work that cannot change the outcome is waste (muda) | ≤ 20 | ≥ 35 | — |
 | CI + merge | PR CI runner minutes on failed + cancelled jobs % (`ci.pr_failed_cancelled_runner_pct`, from `ci_spend.py`) | failed and cancelled PR job minutes ÷ all PR runner minutes; 20% retains the hand-measured healthy target, and 100% is the maximum share | ≤ 20 | ≥ 100 | — |
+| CI + merge | PR CI wall time p50 minutes (`ci.pr_wall_p50_min`) | completed `pull_request` and `pull_request_target` runs from `run_started_at` to `updated_at`; needs 5 samples; detail reports p90 | ≤ 15 | ≥ 30 | — |
 | CI + merge | ready-to-merge units whose CI is held for hot patches % (`ci.held_ready_pct`) | priority must not become starvation | ≤ 20 | ≥ 50 | — |
 | CI + merge | M1 audited cancelled runs/day: ci deferred (`ci.cancel_deferred_per_day`) | frozen M1: 1,029 / 3.94 days | 0 | ≥ 261 | rolling report |
 | CI + merge | M1 audited cancelled runs/day: ci wip (`ci.cancel_slot_wait_per_day`) | frozen M1: 838 / 3.94 days | 0 | ≥ 213 | rolling report |
@@ -401,7 +402,6 @@ The remaining measurements below were made by hand on 2026-10-20 and are not yet
 
 | Node | Metric | Healthy | Measured 24h |
 |---|---|---|---|
-| PR CI | `CI` pull_request wall p50 / p90 | ≤ 15 / 30 min [3] | — |
 | PR CI | delivery-policy check (`CI` pull_request_target, a 1–2 min job) wall p50 | ≤ 5 min | — |
 
 ## Why these bounds catch the real failures
@@ -494,7 +494,6 @@ Exceptions, with the reason each dimension cannot be measured (no row is faked):
 | ci | tokens | no model call in `scheduler.d/ci-admission.sh` (CI runner minutes are `ci.waste_runner_pct`) |
 | release | tokens | no model call in `run-release.sh` |
 | release | throughput | points at `release.hours_since_release` on the release-age branch (#635, not merged here): release cadence is scored there, so this file carries no separate bound |
-| PR CI | time | not measured by node_health: the CI run wall time needs the GitHub Actions run API, a gh call this tick does not make; the only figure is a hand measurement from 2026-10-20 |
 | PR CI | throughput | not measured: no local record counts completed CI runs; `ci.out_per_day` counts admissions, not runs |
 | PR CI | tokens | no model call in the PR CI workflow |
 | Postsubmit | throughput | not measured: no local record counts Postsubmit runs on main; main merges are counted by `flow.merge_rate_per_hour` |

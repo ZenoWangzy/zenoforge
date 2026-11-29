@@ -19,9 +19,8 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from threading import Lock
 import arbiter_health, existing_walk_health, harvest_health, ledger_history, live_delivery, merge_wait, release_deps_health, metric_windows, fork_rate
-import line_holds, intake_laneless_health, wip_hold, flow_unstarted_health, gh_budget_health
-import release_age
-import ci_spend_health
+import line_holds, intake_laneless_health, wip_hold, flow_unstarted_health, gh_budget_health, ci_wall_health
+import release_age, ci_spend_health
 from cancel_audit import cancel_metrics, read_cancel_audit
 import release_batch
 import release_retained
@@ -53,7 +52,7 @@ def health_doc_reference():
 
 
 # metric id: (node, description, healthy bound, unhealthy bound, higher_is_better)
-CRITERIA = {**arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_walk_health.CRITERIA, **release_deps_health.CRITERIA,**merge_wait.CRITERIA, **live_delivery.CRITERIA, **ledger_history.CRITERIA, **gh_budget_health.CRITERIA,
+CRITERIA = {**arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_walk_health.CRITERIA, **release_deps_health.CRITERIA,**merge_wait.CRITERIA, **live_delivery.CRITERIA, **ledger_history.CRITERIA, **gh_budget_health.CRITERIA, **ci_wall_health.CRITERIA,
     "implement.wall_p50":      ("implement", "implement run minutes p50", 30, 60, False),
     "implement.no_output_pct": ("implement", "implement runs with no report %", 5, 15, False),
     "merge.conflict_repairs_per_day": ("ci+merge", "merge conflicts that a repair run followed, in 24 h", 20, 27, False),
@@ -141,7 +140,7 @@ def resolve_health_standards(criteria=None):
 
 
 # What each number means, in the dashboard's words. Every metric above needs one (node_health.test.sh).
-MEANING = {**arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_health.MEANING, **release_deps_health.MEANING,**merge_wait.MEANING, **live_delivery.MEANING, **ledger_history.MEANING, **gh_budget_health.MEANING,
+MEANING = {**arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_health.MEANING, **release_deps_health.MEANING,**merge_wait.MEANING, **live_delivery.MEANING, **ledger_history.MEANING, **gh_budget_health.MEANING, **ci_wall_health.MEANING,
     "implement.wall_p50": "一次开发从派出到交付的中位时长。偏长多半是任务太大，或卡在环境上。",
     "implement.no_output_pct": "开发员跑完却没交报告的比例：这些 token 全白花，多是进程被杀或崩溃。",
     "merge.conflict_repairs_per_day": "过去 24 小时内发生了合并冲突（merge-conflict）、随后由修复运行接手的次数。多个任务可以同时改同一个文件，撞上了由原任务自己修；这个数偏高说明撞得太多，修复拖慢交付。24 小时值 20 以内健康，27 以上不健康；这两个界来自 9 个有效日的账本均值 15.6、标准差 5.5。",
@@ -210,7 +209,7 @@ MEANING = {**arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_h
     "delivery.unlinked_incidents_30d": "过去 30 天线上事故账本（与负责人邮件同源）里未关联接受单元的事故，加上 head-watch 的线上告警次数（PROD-DB-TIMEOUT，间隔 30 分钟内算一次，与负责人邮件线上告警同口径）；告警不带 issue，一律未关联。告警日志只从 2026-11-04 开始，所以这是下限而非完整 30 天；不会猜测归属。",
 }
 # Where each number comes from (dashboard "来源" column). node_health.test.sh requires one per metric.
-SOURCE = {**arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_health.SOURCE, **release_deps_health.SOURCE,**merge_wait.SOURCE, **live_delivery.SOURCE, **ledger_history.SOURCE, **gh_budget_health.SOURCE,
+SOURCE = {**arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_health.SOURCE, **release_deps_health.SOURCE,**merge_wait.SOURCE, **live_delivery.SOURCE, **ledger_history.SOURCE, **gh_budget_health.SOURCE, **ci_wall_health.SOURCE,
     "implement.wall_p50": "worker 日志 *.worker.log：文件名里的开始时间 → 最后写入时间；只算交了报告的开发轮；24 h 窗口",
     "implement.no_output_pct": "同上；已结束（10 分钟没写日志）却没有报告 .md 的开发轮",
     "merge.conflict_repairs_per_day": "units.json（含 units-archive.json）单元历史：merge-conflict 事件之后出现 write-start（修复运行）的次数，固定滚动 24h。",
@@ -1459,6 +1458,7 @@ def main():
     ledger_ok = ledger_history.live_ledger_readable(a); metrics["ci.held_ready_pct"] = held_ready_pct(units, ledger_ok); metrics.update(flow_unstarted_health.collect(a, units, now, ledger_ok))
     spend = read_json(os.path.join(a, "ci-spend.json"))
     metrics["ci.waste_runner_pct"], metrics["ci.pr_failed_cancelled_runner_pct"] = ci_spend_health.collect(spend, ts(spend.get("sampled_at")), now)
+    metrics[ci_wall_health.METRIC_ID], pr_wall_p90 = ci_wall_health.score_values(spend, now, ts)
     audit = read_cancel_audit(args.audit, repo)
     metrics.update(cancel_metrics(audit, now - timedelta(hours=24), now)[0])  # a 5 h window scaled to a day read one event as 4.8
     _, metrics["ci.priority_hold_runs_48h"] = cancel_metrics(audit, now - timedelta(hours=48), now)
@@ -1525,7 +1525,7 @@ def main():
     if args.json:
         sampled_at = f"{now:%Y-%m-%dT%H:%M:%SZ}"; scorecard_metrics = [{"id": mid, "node": node, "desc": desc, "meaning": MEANING.get(mid, ""), "value": v,
             "healthy": healthy, "unhealthy": unhealthy, "higher_is_better": higher, "status": status, "source": SOURCE.get(mid, ""),
-            "sample_n": sample_counts.get(mid), "standard_basis": standard_bases.get(mid), **short_windows[mid], **({"detail": fork_detail} if mid == "host.fork_rate_root_max" else {"detail": delivery["details"]["first_round_rejections"]} if mid == ledger_history.REJECTION_ID else delivery_diagnostics.data_at(mid, delivery["details"]["rows_from"]))}
+            "sample_n": sample_counts.get(mid), "standard_basis": standard_bases.get(mid), **short_windows[mid], **({"detail": fork_detail} if mid == "host.fork_rate_root_max" else {"detail": delivery["details"]["first_round_rejections"]} if mid == ledger_history.REJECTION_ID else {"detail": ci_wall_health.detail_text(pr_wall_p90)} if mid == ci_wall_health.METRIC_ID else delivery_diagnostics.data_at(mid, delivery["details"]["rows_from"]))}
             for node, mid, desc, v, healthy, unhealthy, higher, status in rows]
         doc = {"generated": sampled_at, "generated_at": sampled_at,
                "source_commit": source_commit(here), "paused": line_holds.pause_state(agent_home),

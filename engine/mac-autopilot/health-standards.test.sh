@@ -15,6 +15,10 @@ def standard(mid, value=2):
     criteria, minimums, bases, invalid = nh.resolve_health_standards()
     return criteria, minimums, bases, invalid, next(r for r in nh.score({mid: value}, criteria, {}, minimums, invalid) if r[1] == mid)
 assert nh.CRITERIA["delivery.merged_not_live"][2:4] == (6, 12)
+criteria, minimums, bases, invalid = nh.resolve_health_standards()
+assert criteria["ci.pr_wall_p50_min"][2:4] == (15, 30)
+assert minimums["ci.pr_wall_p50_min"] == 5 and "ci.pr_wall_p50_min" in bases
+assert "ci.pr_wall_p50_min" in open(os.path.join(os.path.dirname(nh.__file__), "NODE-HEALTH.md")).read()
 write({"flow.merge_rate_per_hour":{"healthy":1.5,"unhealthy":1,"basis":"measured fixture values over a seven day window"}})
 criteria, minimums, bases, invalid, row = standard("flow.merge_rate_per_hour")
 assert row[4:6] == (1.5, 1) and row[7] == "OK" and "seven day window" in bases[row[1]]

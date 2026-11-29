@@ -2051,3 +2051,22 @@ for zbin, want in ((None, []), (f"{sys.argv[2]}/zcode", []), (f"{sys.argv[2]}/go
     assert c.zcode_bin_missing() == want, (zbin, c.zcode_bin_missing())
 print("node_health zcode_bin declared check: PASS")
 CHECK
+python3 - "$script_dir" <<'CHECK' || fail 'PR CI wall metric bounds or freshness changed'
+import datetime as dt, sys
+sys.path.insert(0, sys.argv[1])
+import ci_wall_health as wall
+import node_health as health
+now = dt.datetime(2026, 10, 21, 12, tzinfo=dt.timezone.utc)
+fresh = {"sampled_at": "2026-10-21T11:00:00Z", "pr_wall_p50_min": 12, "pr_wall_p90_min": 28}
+for value, expected in ((12, "OK"), (20, "WARN"), (35, "UNHEALTHY")):
+    sample = {**fresh, "pr_wall_p50_min": value}
+    p50, p90 = wall.score_values(sample, now, health.ts)
+    row = next(row for row in health.score({wall.METRIC_ID: p50}, health.CRITERIA) if row[1] == wall.METRIC_ID)
+    assert row[7] == expected, (value, row)
+    assert wall.detail_text(p90) == "p90=28.0 min"
+stale = {**fresh, "sampled_at": "2026-10-21T09:00:00Z"}
+p50, p90 = wall.score_values(stale, now, health.ts)
+row = next(row for row in health.score({wall.METRIC_ID: p50}, health.CRITERIA) if row[1] == wall.METRIC_ID)
+assert p50 is None and p90 is None and row[7] == "NO-DATA", (p50, p90, row)
+print("node_health PR CI wall score and freshness: PASS")
+CHECK

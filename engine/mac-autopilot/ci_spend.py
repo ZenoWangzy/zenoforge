@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 import ledger_history
 import gh_caller
-from node_health import LARGE_PR_WINDOW_DAYS, is_test_path, size_window_units
+from node_health import LARGE_PR_WINDOW_DAYS, is_test_path, pct, size_window_units
 
 PR_EVENTS = ("pull_request", "pull_request_target")
 MAIN_WORKFLOW = "engine-tests"
@@ -143,6 +143,17 @@ def job_minutes(jobs):
     return out
 
 
+def pr_wall_stats(runs):
+    values = []
+    for run in runs:
+        if run["status"] != "completed" or run["event"] not in PR_EVENTS:
+            continue
+        start, end = ts(run.get("started")), ts(run.get("updated"))
+        if start and end:
+            values.append(max(0.0, (end - start).total_seconds() / 60))
+    return len(values), round(pct(values, .5), 1) if values else None, round(pct(values, .9), 1) if values else None
+
+
 def approved_heads(units):
     # why 2026-11-18: 36.6% waste was 682 of 719 min superseded_unapproved; those heads were approval-carried merge shas, never 40-char results.
     heads = set()
@@ -231,7 +242,7 @@ def main_verdicts(runs, minutes, now):
 def run_rows(raw):
     return sorted(({"id": r["id"], "name": r.get("name") or "", "event": r.get("event") or "",
                     "branch": r.get("head_branch") or "", "head": r.get("head_sha") or "",
-                    "created": r.get("created_at") or "", "updated": r.get("updated_at") or "",
+                    "created": r.get("created_at") or "", "started": r.get("run_started_at") or "", "updated": r.get("updated_at") or "",
                     "status": r.get("status"), "conclusion": r.get("conclusion"),
                     "skip_ci": ((r.get("head_commit") or {}).get("message") or "").startswith("[skip ci]")}
                    for r in raw), key=lambda r: r["created"], reverse=True)
@@ -289,6 +300,9 @@ def main():
     units = ledger_history.load_units(a)
     minutes = {k: v["jobs"] for k, v in cache.items()}
     doc = classify(runs, minutes, approved_heads(units))
+    wall_count, wall_p50, wall_p90 = pr_wall_stats(runs)
+    doc.update({"pr_wall_p50_min": wall_p50 if wall_count >= 5 else None,
+                "pr_wall_p90_min": wall_p90 if wall_count >= 5 else None})
     if engine_raw is not None:
         doc["main_push"] = main_verdicts(engine_runs, minutes, now)
     doc.update({"sampled_at": f"{now:%Y-%m-%dT%H:%M:%SZ}", "window_hours": args.hours, "runs": len(runs)})
@@ -325,6 +339,7 @@ def main():
         os.replace(path + ".tmp", path)
     print(f"ci spend {doc['sampled_at']} window={args.hours:g}h total={doc['total_min']}min "
           f"waste={doc['waste_min']}min ({doc['waste_pct']}%) {doc['by_reason']}")
+    print(f"  pr_wall_p50_min={wall_p50} pr_wall_p90_min={wall_p90} samples={wall_count}")
     if "main_push" in doc:
         print(f"  main push {doc['main_push']}")
     rows = breakdown(runs, minutes)

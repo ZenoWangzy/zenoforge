@@ -22,6 +22,7 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0014](0014-release-lane-acquire-waits-through-lease.md) | Release lane acquisition waits through lease takeover. | accepted | release lane, lease takeover, `COORD_LEASE_SECONDS`, `ZF_COORD_RELEASE_LANE_WAIT_SECONDS` |
 | [0015](0015-prs-use-unique-adr-numbers.md) | PRs reserve unique ADR numbers. | accepted | ADR number, open PR, `origin/main` |
 | [0017](0017-fresh-snapshot-before-writer-admission.md) | Coordinated code-writing dispatches force a fresh footprint snapshot after claim acquisition. | accepted | unit loop, writer claim, footprint, snapshot refresh |
+| [0018](0018-pr-ci-wall-percentiles-require-five-samples.md) | PR CI wall p50 and p90 enter the scorecard only after five completed PR runs. | accepted | PR CI wall time, p50, p90, sample threshold |
 | [0019](0019-pipeline-timer-reconciliation.md) | Pipeline timers reconcile at convergence and outside the issue loop. | accepted | pipeline timer, pin convergence, issue loop, supervisor, unitgen, outage marker |
 | [0020](0020-git-credential-helper-attribution.md) | Credential helper rows carry the Git subcommand that started them. | accepted | credential helper, Git subcommand, gh measurement row |
 | [0021](0021-pr-failed-cancelled-runner-share.md) | PR failed and cancelled runner time is a share of all PR runner time. | accepted | PR CI, runner minutes, failed job, cancelled job, node health |
