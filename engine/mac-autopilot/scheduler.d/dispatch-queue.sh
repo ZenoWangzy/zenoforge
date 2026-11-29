@@ -90,7 +90,7 @@ dispatch_cap_tried_load() {
 dispatch_cap_tried_order() { # rows: keep the existing order within both groups, but visit never-tried units first
   local tried
   tried="$(printf '%s\n' "${!DISPATCH_CAP_TRIED[@]}" | jqf -Rsc 'split("\n") | map(select(length > 0))')"
-  jqf -L "$ENGINE_ROOT/engine" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" -sc --argjson tried "$tried" 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $priority | to_entries | sort_by([p::intake_dispatch_tier(.value; $priority), (.value.id as $id | $tried | index($id)) != null, .key]) | .[].value' <<<"$1"
+  jqf -sc --argjson tried "$tried" 'to_entries | sort_by([(.value.id as $id | $tried | index($id)) != null, .key]) | .[].value' <<<"$1"
 }
 dispatch_cap_tried_save() { # persist this epoch's cap slots; clear it once every pending dispatch unit has had one
   local ids unit complete=true tmp
@@ -206,14 +206,14 @@ dispatch_pending_pass() {
     (( step_elapsed < 2 )) || say "dispatch detail advisor_harvest secs=${step_elapsed}s"
     dmark advisor_harvest
   fi
-  dispatch_capacity_free && DISPATCH_ISSUE_STATES="$(dispatch_issue_snapshot)"; ordered="$(dispatch_order true "$dispatch_selection_limit" "${DISPATCH_STATION_CURSOR:-}")" || true
+  if dispatch_capacity_free; then dispatch_pr_snapshot dispatch_pending && dispatch_issue_snapshot dispatch_pending || return 1; fi; ordered="$(dispatch_order true "$dispatch_selection_limit" "${DISPATCH_STATION_CURSOR:-}")" || true
   local wip_header="${ordered%%$'\n'*}"
   if [[ "$wip_header" == WIP_COUNT=* ]]; then
     TICK_STARTED_WIP_COUNT="${wip_header#WIP_COUNT=}"
     if [[ "$ordered" == *$'\n'* ]]; then ordered="${ordered#*$'\n'}"; else ordered=""; fi
   fi
   if [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && "$dispatch_candidate_limit" =~ ^[1-9][0-9]*$ ]]; then
-    dispatch_candidate_count="$(grep -c . <<<"$ordered" || :)"; if (( dispatch_candidate_count > dispatch_candidate_limit )); then
+    dispatch_candidate_limit=$((dispatch_candidate_limit + $(dispatch_priority_count "$ordered"))); dispatch_candidate_count="$(grep -c . <<<"$ordered" || :)"; if (( dispatch_candidate_count > dispatch_candidate_limit )); then
       dispatch_next_cursor="$(sed -n "$((dispatch_candidate_limit + 1))p" <<<"$ordered" | jqf -r '.id // empty')"; ordered="$(head -n "$dispatch_candidate_limit" <<<"$ordered")"
       dispatch_station_advance_cursor "$dispatch_next_cursor" || say 'dispatch station cursor update failed'; fi
   fi
@@ -226,7 +226,7 @@ dispatch_pending_pass() {
   dmark order
   loop_started=$SECONDS
   # Footprint only orders: pass 1 starts what no live owner overlaps and defers the rest; pass 2 starts the deferred while a slot is free.
-  local dispatch_pass TICK_FOOTPRINT_DEFER=true defer_ids
+  local dispatch_pass TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids
   TICK_FOOTPRINT_DEFERRED=(); TICK_FOOTPRINT_DEFER_DETAIL=()
   for dispatch_pass in 1 2; do
   while read -r u; do
@@ -747,7 +747,7 @@ $deliver"
   (( dispatch_pass == 1 && ${#TICK_FOOTPRINT_DEFERRED[@]} > 0 )) || break
   defer_ids="$(printf '%s\n' "${!TICK_FOOTPRINT_DEFERRED[@]}" | jqf -R . | jqf -sc .)" || break
   ordered="$(jqf -c --argjson ids "$defer_ids" 'select(.id as $i | $ids | index($i))' <<<"$ordered")" || true
-  TICK_FOOTPRINT_DEFER=false; TICK_FOOTPRINT_CAP_HIT=false; dmark pass2_order
+  TICK_FOOTPRINT_DEFER=false; TICK_FOOTPRINT_FIRST_PASS=false; TICK_FOOTPRINT_CAP_HIT=false; dmark pass2_order
   done
   (( dispatch_host_capacity_skipped == 0 )) \
     || say "dispatch skip-all reason=host-capacity units=$dispatch_host_capacity_skipped why=$TICK_DISPATCH_HOST_CAPACITY_WHY"

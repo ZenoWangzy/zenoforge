@@ -409,14 +409,37 @@ repair_cap_admission() { # unit-id unit-json → two failed repair rounds escala
   return 1
 }
 dispatch_unit_tier() {
-  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" 'import "intake-priority-policy" as p; p::intake_dispatch_tier(.; $intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label})' <<<"$1"
+  local issue_states="${DISPATCH_ISSUE_STATES:-}"; [[ -n "$issue_states" ]] || issue_states='{}'
+  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") --slurpfile issues <(printf '%s' "$issue_states") 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | p::intake_dispatch_tier(p::intake_dispatch_current(.; ($prs[0] | p::intake_dispatch_prs); $issues[0]; $cfg); $cfg)' <<<"$1"
+}
+dispatch_priority_count() {
+  local issue_states="${DISPATCH_ISSUE_STATES:-}"; [[ -n "$issue_states" ]] || issue_states='{}'
+  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") --slurpfile issues <(printf '%s' "$issue_states") -sc 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | [ .[] | select(p::intake_dispatch_tier(p::intake_dispatch_current(.; $authors; $issues[0]; $cfg); $cfg) < 3) ] | length' <<<"$1"
+}
+dispatch_issue_collect() {
+  local snapshot AUTOPI_GH_TIMEOUT_SECONDS=5
+  snapshot="$(orphan_issue_states "$@")" && jqf -e 'type == "object"' <<<"$snapshot" >/dev/null && DISPATCH_ISSUE_STATES="$snapshot" || DISPATCH_ISSUE_STATES='{}'
 }
 dispatch_issue_snapshot() {
-  local snapshot; local -a issues=()
-  declare -F orphan_issue_states >/dev/null || { printf '{}'; return; }
+  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"; local -a issues=()
+  DISPATCH_ISSUE_STATES='{}'
+  declare -F orphan_issue_states >/dev/null || return 0
   mapfile -t issues < <(jqf -r '[.units[] | select(.stage | test("-pending$")) | .issue | numbers] | unique | .[]' "$UNITS")
-  (( ${#issues[@]} > 0 )) || { printf '{}'; return; }
-  snapshot="$(orphan_issue_states "${issues[@]}")" && jqf -e 'type == "object"' <<<"$snapshot" >/dev/null && printf '%s' "$snapshot" || printf '{}'
+  (( ${#issues[@]} > 0 )) || return 0
+  if declare -F slow_call_yield >/dev/null; then
+    slow_call_yield "$phase" dispatch_issue_collect "${issues[@]}" || return 1
+    [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
+  else dispatch_issue_collect "${issues[@]}"; fi
+}
+dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=5; tick_prs_prime; }
+dispatch_pr_snapshot() {
+  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"
+  [[ -z "${TICK_PRS:-}" ]] || return 0
+  jqf -e 'any(.units[]; .pr != null and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
+  if declare -F slow_call_yield >/dev/null; then
+    slow_call_yield "$phase" dispatch_pr_collect || return 1
+    [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
+  else dispatch_pr_collect; fi
 }
 # ---------- 2. 派发（焦点与并发；预算只告警） ----------
 # New worker slots apply intake's founder, hotfix, bug, fruit and market tiers before the existing urgency, stage and lane keys.
@@ -430,47 +453,38 @@ dispatch_order() {
     --argjson intake_priority "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile dispatch_config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile pr_census <(printf '%s' "${TICK_PRS:-[]}") --slurpfile issue_census <(printf '%s' "$issue_states") '
     import "intake-priority-policy" as intake_policy;
     ($intake_priority + {teammate_pr_authors:$dispatch_config[0].teammate_pr_authors,reporter_label:$dispatch_config[0].reporter_label}) as $dispatch_priority |
-    ($pr_census[0] | map(select(.number != null and (.author.login // "") != "") | {key:(.number | tostring),value:(.author + {pr:.number})}) | from_entries) as $pr_authors |
-    (.units | map(($issue_census[0][(.issue | tostring)] // null) as $issue | {unit: ((if $pr_authors[(.pr | tostring)] != null then .author=$pr_authors[(.pr | tostring)] else . end) | if $issue == null then . elif $issue.state == "OPEN" then .labels=$issue.labels else .labels=[] end), started_wip: (.stage as $stage | ($wip_stages | index($stage)) != null), pending: (.stage | test("-pending$"))})) as $dispatch_units |
+    ($pr_census[0] | intake_policy::intake_dispatch_prs) as $pr_authors |
+    (.units | map({unit: ., ranked: intake_policy::intake_dispatch_current(.; $pr_authors; $issue_census[0]; $dispatch_priority), started_wip: (.stage as $stage | ($wip_stages | index($stage)) != null), pending: (.stage | test("-pending$"))})) as $dispatch_units |
     (if $include_wip then
       ([$dispatch_units[] | select(.started_wip)] | length) as $started_wip
       | "WIP_COUNT=\($started_wip)"
     else empty end),
     ($dispatch_units
-    | map(select(.pending) | .unit)
+    | map(select(.pending))
     | sort_by([
-        intake_policy::intake_dispatch_tier(.; $dispatch_priority),
-        (.issue as $issue | if any($first_issues[] | numbers; . == $issue) then 0 else 1 end),
-        (if .main_red == true then 0 else 1 end),
-        (if .hotpatch == true then 0 else 1 end),
-        (if .critical == true then 0 else 1 end),
-        (. as $unit
+        intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority),
+        (.ranked.issue as $issue | if any($first_issues[] | numbers; . == $issue) then 0 else 1 end),
+        (if .ranked.main_red == true then 0 else 1 end),
+        (if .ranked.hotpatch == true then 0 else 1 end),
+        (if .ranked.critical == true then 0 else 1 end),
+        (.ranked as $unit
           | ([$unit.labels[]? | if type == "string" then . else .name // "" end]) as $labels
           | if ($labels | index($intake_priority.labels.top // "priority:top")) != null then 0
             elif ($labels | index($intake_priority.labels.high // "priority:high")) != null then 1
             elif ($labels | index($intake_priority.labels.normal // "priority:normal")) != null then 2
             elif ($labels | index($intake_priority.labels.low // "priority:low")) != null then 3 else 2 end),
-        (if .stage == "rereview-pending" then 0 elif .stage == "repair-pending" then 1 elif .stage == "review-pending" then 2 elif .stage == "implement-pending" then 3 else 4 end),
-        ((if .hotpatch == true then "hotfix" elif (.lane // "") == "direct-main" then "opt" else "normal" end) as $tier
+        (if .ranked.stage == "rereview-pending" then 0 elif .ranked.stage == "repair-pending" then 1 elif .ranked.stage == "review-pending" then 2 elif .ranked.stage == "implement-pending" then 3 else 4 end),
+        ((if .ranked.hotpatch == true then "hotfix" elif (.ranked.lane // "") == "direct-main" then "opt" else "normal" end) as $tier
           | ($priority_order | index($tier) // ($priority_order | length))),
-        (.id // "")
+        (.ranked.id // "")
       ])
     | if $candidate_limit > 0 then
-        if $cursor_id == "" then .[0:$candidate_limit]
-        else
-          ([.[].id] | index($cursor_id)) as $cursor_index
-          | if $cursor_index == null then .[0:$candidate_limit]
-            else
-              (.[ $cursor_index ] | intake_policy::intake_dispatch_tier(.; $dispatch_priority)) as $cursor_tier
-              | ([.[] | select(intake_policy::intake_dispatch_tier(.; $dispatch_priority) < $cursor_tier)]) as $earlier
-              | ([.[] | select(intake_policy::intake_dispatch_tier(.; $dispatch_priority) == $cursor_tier)]) as $same
-              | ([.[] | select(intake_policy::intake_dispatch_tier(.; $dispatch_priority) > $cursor_tier)]) as $later
-              | ([$same[].id] | index($cursor_id)) as $offset
-              | ($earlier + $same[$offset:] + $same[:$offset] + $later)[0:$candidate_limit]
-            end
-        end
+        ([.[] | select(intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) < 3)]) as $priority
+        | ([.[] | select(intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) >= 3)]) as $normal
+        | ([$normal[].unit.id] | index($cursor_id)) as $cursor_index
+        | $priority + (if $cursor_index == null then $normal else $normal[$cursor_index:] + $normal[:$cursor_index] end)[0:$candidate_limit]
       else . end
-    | .[])
+    | .[].unit)
   ' "$UNITS" || rc=$?
   elapsed=$((SECONDS - started))
   [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" != true ]] || (( elapsed < 2 )) || say "dispatch detail candidate_order secs=${elapsed}s"

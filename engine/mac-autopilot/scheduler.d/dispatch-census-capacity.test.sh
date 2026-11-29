@@ -347,6 +347,7 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
     {id:"issue-4902",issue:4902,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4902",lane:"pr",history:[]}]}' > "$UNITS"
   write_workers 3
   : > "$A/.dispatch-cap-tried"
+  CFG="$(jq -c '.issue_intake.refill_max_footprint_candidates = 1' <<<"$CFG")"
   priority_admission_has_room() { return 0; }
   room_for() { return 0; }
   park_if_body_blocked() { return 1; }
@@ -358,11 +359,14 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   implement_report_sections() { printf 'fixture'; }; direct_main_worker_prompt() { printf '%s' "$1"; }
   footprint_checked=(); dispatches=()
   _footprint_room() { footprint_checked+=("$1:$TICK_FOOTPRINT_DEFER"); return 0; }
-  dispatch_if_room() { dispatches+=("$1"); return 0; }
+  dispatch_if_room() { dispatches+=("$1"); return 1; }
   : > "$LOG"; SECONDS=0
   dispatch_pending true
   [[ "${dispatches[0]:-}" == issue-4901 && "${footprint_checked[0]:-}" == issue-4901:false ]] \
     || fail "priority issue was deferred behind normal footprint work: [${dispatches[*]}] [${footprint_checked[*]}]"
+  [[ "$(cat "$A/.dispatch-cap-tried")" == issue-4901 ]] || fail 'priority footprint attempt did not consume and record the refill budget'
+  dispatch_pending true
+  [[ "${dispatches[1]:-}" == issue-4902 ]] || fail 'a failed priority attempt starved untried normal work'
 )
 
 # Active footprint waiters do not spend the refill cap ahead of a free unit.

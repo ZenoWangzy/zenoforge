@@ -648,7 +648,7 @@ footprint_room() { # unit type; report checks that materially delay dispatch
     && footprint_wait_owner_active "$wait_owner"; then
     dispatch_why "$1" footprint-wait; return 1; fi
   # Repair reaches this twice (room_for, then the handler); the walk is sequential, so one unit is one candidate.
-  if [[ -n "${TICK_FOOTPRINT_CAP:-}" && "${TICK_FOOTPRINT_DEFER:-false}" == true && "$1" != "$TICK_FOOTPRINT_CAP_LAST" ]]; then
+  if [[ -n "${TICK_FOOTPRINT_CAP:-}" && "${TICK_FOOTPRINT_FIRST_PASS:-${TICK_FOOTPRINT_DEFER:-false}}" == true && "$1" != "$TICK_FOOTPRINT_CAP_LAST" ]]; then
     TICK_FOOTPRINT_CAP_LAST="$1"
     if (( ++TICK_FOOTPRINT_CAP_SEEN > TICK_FOOTPRINT_CAP )); then
       say "dispatch walk stopped at cap $TICK_FOOTPRINT_CAP footprint candidates: units from $1 wait for the next refill"

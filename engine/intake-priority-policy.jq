@@ -65,3 +65,18 @@ def intake_dispatch_tier($unit; $config):
   elif intake_bug($unit) then 3
   else 4
   end;
+
+def intake_dispatch_prs:
+  map(select(.number != null) | {key:(.number | tostring),value:{author:(.author + {pr:.number}),labels:.labels}}) | from_entries;
+
+def intake_dispatch_current($unit; $prs; $issues; $config):
+  ($prs[($unit.pr | tostring)] // null) as $pr
+  | ($issues[($unit.issue | tostring)] // null) as $issue
+  | $unit
+  | if ($pr.author.login // "") != "" then .author=$pr.author else . end
+  | if $issue != null then .labels=(if $issue.state == "OPEN" then $issue.labels else [] end)
+    elif $unit.issue == null and ($pr.labels | type) == "array" then .labels=$pr.labels
+    else . end
+  | if $unit.issue != null and ($pr.labels | type) == "array" then
+      .labels=((.labels // []) + [$pr.labels[] | if type == "string" then . else .name // "" end | select(. != $config.reporter_label)])
+    else . end;
