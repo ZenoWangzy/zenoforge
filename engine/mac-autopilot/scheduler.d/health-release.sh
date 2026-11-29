@@ -1,4 +1,4 @@
-declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"
+declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"; declare -F cpu_snapshot >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/cpu-profile.sh"
 
 # 每拍按 NODE-HEALTH.md 的标准给各环节打分：快照写 node-health.txt，UNHEALTHY 写 alerts/node-health.md（每指标每小时一次）；
 # 持续 3 小时 UNHEALTHY 的指标自动开/续 pipeline-system issue，由流水线自己修（maintainer 2026-10-20：系统要自己发现并报告异常）。
@@ -92,17 +92,19 @@ refill_room() { # stage -> 0 when the stage fits in what is left of the refill, 
 }
 # Dispatch refreshes itself because running workers may have pushed.
 phase() {
-  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 phase_name="$1" elapsed
+  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 phase_name="$1" elapsed cpu_before="" CPU_DELTA
   SCHEDULER_LOCK_YIELDED=false # stays true after a yield so later snapshot rows are revalidated
   refill_stopped && return 1 # a refused ledger lock wait ended the refill: no later phase runs
+  cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
   gh_before="$(tick_gh_calls_count)"
   phase_mark "$phase_name"
   [[ "${TICK_LOCAL_REFILL:-false}" == true || "$phase_name" == dispatch_pending || "$phase_name" == tick_prs_prime ]] || tick_prs_prime || return 1
   "$@" || rc=$?
+  cpu_snapshot || :; cpu_delta "$cpu_before" "$CPU_SAMPLE_MS"
   elapsed=$((SECONDS - t0))
   gh_after="$(tick_gh_calls_count)"
   (( gh_after >= gh_before )) && gh_delta=$((gh_after - gh_before))
-  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}${phase_name}:${elapsed}s/${gh_delta}gh"
+  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}${phase_name}:${elapsed}s/${gh_delta}gh/cpu=${CPU_DELTA}s"
   [[ "${TICK_LOCAL_REFILL:-false}" == true || "${SCHED_STATION:-false}" == true ]] || printf '%s\n' "${phase_name}:${elapsed}s/${gh_delta}gh" >> "$A/.tick-phases" || :
   (( elapsed < 5 )) || TICK_PHASES+=" $phase_name=${elapsed}s"
   case "$phase_name" in refill_merge_pass | register_new_issues) refill_cost_record "$phase_name" "$elapsed" ;; esac
@@ -110,13 +112,15 @@ phase() {
 }
 # A refill step that phase() does not wrap: same tick-phases entry, but it runs even after a refused lock wait, as it did before it was timed.
 step_timed() { # name command...
-  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0
+  local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 cpu_before="" CPU_DELTA
+  cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
   gh_before="$(tick_gh_calls_count)"
   phase_mark "$1"
   "${@:2}" || rc=$?
+  cpu_snapshot || :; cpu_delta "$cpu_before" "$CPU_SAMPLE_MS"
   gh_after="$(tick_gh_calls_count)"
   (( gh_after >= gh_before )) && gh_delta=$((gh_after - gh_before))
-  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}$1:$((SECONDS - t0))s/${gh_delta}gh"
+  TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}$1:$((SECONDS - t0))s/${gh_delta}gh/cpu=${CPU_DELTA}s"
   return "$rc"
 }
 

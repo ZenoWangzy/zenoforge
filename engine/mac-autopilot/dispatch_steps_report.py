@@ -7,7 +7,7 @@ import re
 
 
 DETAIL_LINE = re.compile(r"^\[(?P<stamp>[^\]]+)\]\s+dispatch detail steps refill=(?P<refill>true|false)(?:\s+(?P<steps>.*))?$")
-STEP_VALUE = re.compile(r"(?P<name>[A-Za-z0-9_-]+)=(?P<seconds>\d+(?:\.\d+)?)s/(?P<count>\d+)")
+STEP_VALUE = re.compile(r"(?P<name>[A-Za-z0-9_-]+)=(?P<seconds>\d+(?:\.\d+)?)s/(?P<count>\d+)(?:/cpu=(?:\d+(?:\.\d+)?|unknown)s)?")
 MILLISECOND = Decimal("0.001")
 TENTH = Decimal("0.1")
 

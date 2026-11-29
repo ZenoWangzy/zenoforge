@@ -26,7 +26,7 @@ import release_batch
 import release_retained
 import station_standards
 import pr_census
-import delivery_diagnostics, gh_caller, coordination_observer
+import delivery_diagnostics, gh_caller, coordination_observer, scheduler_cpu_health
 import watch_alerts
 import health_standards
 import worker_cost
@@ -1377,7 +1377,7 @@ def main():
     metrics["loop.advisor_fail_pct"] = ledger_metrics(units, now - timedelta(hours=24), now)["loop.advisor_fail_pct"]
     repo = os.environ.get("ZF_REPO", "")
     log = os.path.join(a, "scheduler.log")
-    log_rows, future_stamped = ledger_history.scheduler_log_lines(log, now)
+    log_rows, future_stamped = ledger_history.scheduler_log_lines(log, now); scheduler_cpu = scheduler_cpu_health.collect(log_rows, a, now, sample=bool(args.json), current=args.now is None)
     release_events = ledger_history.release_acceptances(a, now=now, scheduler_rows=log_rows)
     delivery_unavailable, delivery_served = {}, {}
     issue_rows, pr_rows = gh_delivery_rows(repo, now, units, release_events, delivery_unavailable,
@@ -1508,7 +1508,7 @@ def main():
         if mid == ledger_history.REJECTION_ID:
             print("    causes: " + ", ".join(f"{cause}={count}" for cause, count in delivery["details"]["first_round_rejections"].items()))
     bad = [r for r in rows if r[7] == "UNHEALTHY"]
-    print("unhealthy nodes: " + (", ".join(sorted({r[0] for r in bad})) or "none")); coordination_observer.print_summary(coordination)
+    print("unhealthy nodes: " + (", ".join(sorted({r[0] for r in bad})) or "none")); coordination_observer.print_summary(coordination); scheduler_cpu_health.print_summary(scheduler_cpu)
     if host_missing:
         print("host missing: " + "; ".join(host_missing))
     if closed_open:
@@ -1539,7 +1539,7 @@ def main():
                                 for k, (d, h, u, hi, m, src) in CI_STANDARDS.items()},
                "unit_standards": {k: {"desc": d, "healthy": h, "bug": b} for k, (d, h, b) in UNIT_STANDARDS.items()},
                "work_orders": orders, "ticket_spend": tickets[:60], "ticket_bounds": ticket_bounds,
-               "ci_spend": spend, "host_missing": host_missing}
+               "ci_spend": spend, "host_missing": host_missing, "scheduler_cpu": scheduler_cpu}
         tmp = args.json + ".tmp"
         with open(tmp, "w") as out:
             json.dump(doc, out, ensure_ascii=False)

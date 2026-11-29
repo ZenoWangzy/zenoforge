@@ -114,7 +114,7 @@ dispatch_pending true
 # One steps line per pass: every row step it ran, with seconds and counts, in the shape of `intake detail steps`.
 steps_line="$(grep -F 'dispatch detail steps refill=true' "$LOG")" || fail "no dispatch steps line: $(cat "$LOG")"
 for step in order row_head room_for review_target reviewer_pick clone checkout prompt dispatch; do
-  [[ "$steps_line" =~ \ $step=[0-9]+\.[0-9]{3}s/1(\ |$) ]] || fail "steps line lacks $step/1: $steps_line"
+  [[ "$steps_line" =~ \ $step=[0-9]+\.[0-9]{3}s/1/cpu=([0-9]+\.[0-9]{3}|unknown)s(\ |$) ]] || fail "steps line lacks $step/1 with CPU: $steps_line"
 done
 
 # A failed pass-level host sample skips normal implement body reads, while review still reaches its PR target.

@@ -56,7 +56,7 @@ dispatch_station_tick() {
     fi
     gh_calls="$(tick_gh_calls_summary)"
     rest_used="$(tick_rest_usage_summary)"
-    say "dispatch-station done secs=$((SECONDS - started)) $gh_calls buffer=units.json batch_size=$batch candidates=$DISPATCH_STATION_CANDIDATES limit=${limit}s rc=$rc ended=$(date -u +%H:%M:%SZ) $rest_used"
+    say "dispatch-station done secs=$((SECONDS - started)) $gh_calls buffer=units.json batch_size=$batch candidates=$DISPATCH_STATION_CANDIDATES limit=${limit}s rc=$rc ended=$(date -u +%H:%M:%SZ) $rest_used phases=${TICK_PHASE_DETAILS:-none}"
     tick_step_cleanup
   fi
   [[ "$(cat "$DISPATCH_STATION_LOCK/pid" 2>/dev/null)" != "$BASHPID" ]] || rm -rf -- "$DISPATCH_STATION_LOCK"
