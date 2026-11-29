@@ -787,7 +787,10 @@ register_new_issues_pass() {
   if [[ "$refill_mode" != true && "$existing_only" == 0 && -f "$INTAKE_FULL_SCAN_FLAG" ]]; then
     date +%s > "$INTAKE_FULL_SCAN_FLAG" && mv -f -- "$INTAKE_FULL_SCAN_FLAG" "$A/intake-full-tick-at"
   fi
-  if (( ! existing_only && added == 0 && ! only_pred )); then intake_idle_alert "$live" "$pending"; fi
+  if (( ! existing_only && added == 0 && ! only_pred )); then
+    intake_idle_alert "$live" "$pending"
+    supply_cut_schedule "$live" "$MAX"
+  fi
 }
 
 register_new_issues() { local step=register_new_issues TICK_STEP_LOCK_RESULT=""; [[ "${1:-}" != 1 ]] || step=existing_walk; tick_step_lock_run "$step" register_new_issues_pass "$@"; }

@@ -15,6 +15,7 @@ mkdir -p "$AGENT_HOME/state" "$A"
 
 source "$script_dir/scheduler.d/core.sh"
 source "$script_dir/scheduler.d/intake-steps.sh"
+source "$script_dir/scheduler.d/supply-cut.sh"
 source "$script_dir/scheduler.d/intake-index.sh"
 source "$script_dir/scheduler.d/intake.sh"
 

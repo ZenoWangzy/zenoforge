@@ -155,6 +155,7 @@ Every agent stage has a Matt skill as its default method unless the table names 
 | triage | `ask-matt` routing, then `triage`; the labels are its roles | `prompts/triage.md`, `run-triage.sh`, `run-triage-batch.sh` |
 | advisor | `ask-matt` routes judgment calls to the applicable Matt skill | `prompts/advisor.md`, `run-advisor.sh`, `run-advisor-batch.sh` |
 | recut | `to-tickets`; `to-spec` first when the parent is an unclear idea | `prompts/recut.md`, `run-recut.sh` |
+| supply cut | `to-tickets`; unattended worker returns a proposal plan and the runner checks and files issues | `mac-autopilot/supply-cut.prompt.md`, `mac-autopilot/supply-cut-runner.sh` |
 | implement | `implement`, test-first with `tdd` | `matt_method_rule` in `scheduler.sh`, `prompts/implement-contract.md`, `bin/luna-ticket` |
 | repair, CI repair, self-fix | `diagnosing-bugs`: a command that goes red on the failure comes before the fix; the regression test follows `tdd` | the same `matt_method_rule` |
 | review | `code-review`: Standards and Spec, run in one session | `review_contract_rule` in `scheduler.sh`, `prompts/review-contract.md`, `bin/luna-ticket` |
