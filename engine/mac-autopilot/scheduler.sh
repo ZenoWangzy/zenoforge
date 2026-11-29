@@ -724,6 +724,7 @@ main() {
     phase retire_terminal_units
     phase stuck_worker_disposition
     start_detached_tick_step release_dependency_blocks
+    start_detached_tick_step aged_pr_lifecycle
     if existing_walk_fresh; then intake_census_prime; existing_walked_load; fi
     start_detached_tick_step register_new_issues
     phase retire_landed_pr_units
@@ -738,7 +739,7 @@ main() {
     else
       dispatch_station_fresh || start_detached_tick_step dispatch_pending
       if ! paused_midrun "acting phases"; then
-        phase_yield_lock dispatch_supervisor_arbiters
+        start_detached_tick_step dispatch_supervisor_arbiters
         phase dispatch_prompt_evals
         phase fast_land_lane
         tick_prs_changed # Dispatched workers can push while earlier phases run.
@@ -748,7 +749,6 @@ main() {
     fi
     phase register_new_prs
     phase reconcile_orphan_prs
-    phase aged_pr_lifecycle
     phase run_release_train
     phase stage_slo_watch
     views_mode=full
@@ -784,7 +784,7 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" == "true" ]]; then
 fi
 case "${1:-}" in
   --views) views_entry "${2:-dashboard}" ;;
-  --refill) refill_tick ;;
+  --refill) tick_step_run refill ;;
   --ci-admission) SCHED_STATION=true; ci_station_tick ;;
   --merge) SCHED_STATION=true; merge_entry ;;
   --harvest-station) SCHED_STATION=true; harvest_station_tick ;;

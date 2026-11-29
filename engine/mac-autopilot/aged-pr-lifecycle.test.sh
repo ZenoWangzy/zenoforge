@@ -283,7 +283,7 @@ jq -e '.units[] | select(.id == "pr-199") | .stage == "review-pending"' "$UNITS"
 aged_lock_probe() { # "gh: <sub> <arg>" | "git: <sub>"
   local op="$1" kind state
   case "$op" in
-    'gh: issue view'|'gh: pr view'|'git: cherry'|'git: merge-tree'|'git: diff'|'git: cat-file'|'git: merge-base') kind=read ;;
+    'gh: issue view'|'gh: pr view'|'git: fetch'|'git: cherry'|'git: merge-tree'|'git: diff'|'git: cat-file'|'git: merge-base') kind=read ;;
     'gh: pr close') kind=act ;;
     *) return 0 ;;
   esac
@@ -307,6 +307,7 @@ AGED_LOCK_PROBE=0
 release_scheduler_lock
 [[ ! -s "$LOCK_VIOLATIONS" ]] || fail "classification/act lock discipline violated: $(paste -sd';' "$LOCK_VIOLATIONS")"
 grep -q $'gh: issue view\tread\tfree' "$LOCK_PROBE" || fail "issue view classification never ran lock-free"
+grep -q $'git: fetch\tread\tfree' "$LOCK_PROBE" || fail "aged PR fetch never ran lock-free"
 grep -q $'git: cherry\tread\tfree' "$LOCK_PROBE" || fail "cherry classification never ran lock-free"
 grep -q $'git: cat-file\tread\tfree' "$LOCK_PROBE" || fail "cat-file classification never ran lock-free"
 grep -q $'gh: pr close\tact\tfree' "$LOCK_PROBE" || fail "aged_pr_close did not run outside the lock"
