@@ -151,6 +151,12 @@ source "$script_dir/runtime-env.sh"
 [[ "$(ap_oom_command 5)" == journalctl* ]] || fail 'Linux OOM probe not journalctl'
 declare -F platform_require pid_live pid_start_id >/dev/null || fail 'runtime-env.sh did not load the platform layer and the process helpers'
 
+temp_home="$fixture/temp-home"
+caller_tmp="$fixture/caller-tmp"
+default_tmp="$(env -u AP_TMPDIR HOME="$temp_home" TMPDIR=/tmp bash -c 'uname() { printf "Linux\n"; }; stat() { printf "tmpfs\n"; }; source "$1/runtime-env.sh"; printf %s "$AP_TMPDIR"' _ "$script_dir")"
+caller_tmp_actual="$(env HOME="$temp_home" TMPDIR=/tmp AP_TMPDIR="$caller_tmp" bash -c 'uname() { printf "Linux\n"; }; stat() { printf "tmpfs\n"; }; source "$1/runtime-env.sh"; printf %s "$AP_TMPDIR"' _ "$script_dir")"
+[[ -n "$default_tmp" && "$default_tmp" != *vecta* && "$caller_tmp_actual" == "$caller_tmp" ]] || fail 'runtime temp path did not use a target-neutral default and caller override'
+
 # worker 继承本机测试库地址；显式给出的 PGTEST_URL 优先。
 [[ "$(env -u PGTEST_URL bash -c 'source "$1/runtime-env.sh"; printf %s "$PGTEST_URL"' _ "$script_dir")" == postgresql://example@127.0.0.1:5432/postgres ]] || fail 'runtime env does not give workers the local test Postgres'
 [[ "$(PGTEST_URL=postgresql://x@h:1/postgres bash -c 'source "$1/runtime-env.sh"; printf %s "$PGTEST_URL"' _ "$script_dir")" == postgresql://x@h:1/postgres ]] || fail 'runtime env overrode an explicit PGTEST_URL'
