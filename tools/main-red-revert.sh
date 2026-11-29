@@ -45,7 +45,7 @@ alert() { # <NAME> <details>: echoed always, appended to the alerts file unless 
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $name $repo $branch $details" >>"$alerts"
 }
 decided() {
-  ((dry)) || { mkdir -p "$home"; if [[ -n $pin_culprit ]]; then echo "$culprit" >>"$state"; else echo "$head" >"$state"; fi; }
+  ((dry)) || { mkdir -p "$home"; if [[ -n $pin_culprit ]]; then echo "$culprit" >>"$state"; else echo "${decision_sha:-$head}" >"$state"; fi; }
 }
 
 git fetch -q --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
@@ -66,33 +66,88 @@ read_run() {
   IFS='|' read -r st cc id <<<"$(jq -r --arg s "$1" '[.[] | select(.headSha == $s)] | sort_by(.createdAt) | last // empty | "\(.status)|\(.conclusion // "")|\(.databaseId)"' <<<"$runs")" || true
   [[ -n ${st:-} ]] || st=none
 }
+read_completed_run() {
+  IFS='|' read -r st cc id <<<"$(jq -r --arg s "$1" '[.[] | select(.headSha == $s and .status == "completed")] | sort_by(.createdAt) | last // empty | "\(.status)|\(.conclusion // "")|\(.databaseId)"' <<<"$runs")" || true
+  [[ -n ${st:-} ]] || st=none
+}
+failed_files() {
+  local log
+  log=$(gh run view "$1" --repo "$repo" --log-failed 2>/dev/null) || return 1
+  printf '%s\n' "$log" | sed -nE 's/.*FAIL ([^[:space:]]+) rc=[0-9]+.*/\1/p' | sort -u
+}
+has_new_failed_files() {
+  local parent_files=$1 current_files=$2 missing added
+  [[ -n $parent_files && -n $current_files ]] || return 1
+  missing=$(comm -23 <(printf '%s\n' "$parent_files") <(printf '%s\n' "$current_files"))
+  added=$(comm -13 <(printf '%s\n' "$parent_files") <(printf '%s\n' "$current_files"))
+  [[ -z $missing && -n $added ]]
+}
 
 read_run "$head"
 echo "HEAD ${head:0:7} run: $st${cc:+ $cc}"
-[[ $st == completed && $cc == failure ]] || { echo "main is not red, nothing to do"; exit 0; }
-[[ -f $state && $(cat "$state") == "$head" ]] && { echo "already decided for ${head:0:7}"; exit 0; }
+latest_run=$(jq -c '[.[] | select(.status == "completed")] | sort_by(.createdAt) | last // empty' <<<"$runs")
+[[ -n $latest_run ]] || { echo "no completed main run, nothing to do"; exit 0; }
+decision_sha=$(jq -r '.headSha // empty' <<<"$latest_run")
+cc=$(jq -r '.conclusion // ""' <<<"$latest_run")
+id=$(jq -r '.databaseId // empty' <<<"$latest_run")
+decision_run_id=$id
+echo "NEWEST-COMPLETED ${decision_sha:0:7} run: completed${cc:+ $cc}"
+[[ $cc == failure ]] || { echo "main is not red, nothing to do"; exit 0; }
+[[ $decision_sha =~ ^[0-9a-f]{40}$ ]] || { alert MAIN-RED-NO-CULPRIT "completed red run has no commit"; decided; exit 0; }
+[[ -f $state && $(cat "$state") == "$decision_sha" ]] && { echo "already decided for ${decision_sha:0:7}"; exit 0; }
+if ! git merge-base --is-ancestor "$decision_sha" "$head"; then
+  alert MAIN-RED-NO-CULPRIT "red run ${decision_sha:0:7} is no longer on $branch"
+  decided
+  exit 0
+fi
 
-mapfile -t hist < <(git rev-list --first-parent -n 31 "$head")
+mapfile -t hist < <(git rev-list --first-parent -n 31 "$decision_sha")
 good=
+culprit=
 for ((i = 1; i < ${#hist[@]}; i++)); do
-  read_run "${hist[i]}"
+  read_completed_run "${hist[i]}"
   [[ $st == completed && $cc == success ]] && { good=${hist[i]}; break; }
 done
-if [[ -z $good ]]; then
-  alert MAIN-RED-NO-CULPRIT "no green run in the 30 commits before ${head:0:7}"; decided; exit 0
+parent=$(git rev-parse --verify -q "$decision_sha^1" 2>/dev/null || :)
+if [[ -n $parent ]]; then
+  read_completed_run "$parent"
+  if [[ $st == completed && $cc == success ]]; then
+    culprit=$decision_sha
+    good=$parent
+  elif [[ $st == completed && $cc == failure ]]; then
+    parent_id=$id
+    current_id=$decision_run_id
+    parent_files=$(failed_files "$parent_id") || parent_files=
+    current_files=$(failed_files "$current_id") || current_files=
+    if [[ -n $parent_files && -n $current_files ]]; then
+      if has_new_failed_files "$parent_files" "$current_files"; then
+        culprit=$decision_sha
+      else
+        echo "red run ${decision_sha:0:7} adds no failing files over ${parent:0:7}; nothing to do"
+        decided
+        exit 0
+      fi
+    fi
+  fi
 fi
-
-culprit=
-mapfile -t cands < <(git rev-list --first-parent --reverse "$good..$head")
-for c in "${cands[@]}"; do
-  read_run "$c"
-  if [[ $st == completed && $cc == success ]]; then good=$c; continue; fi
-  if [[ $st == completed && $cc == failure ]]; then culprit=$c; break; fi
-  if [[ $st != none && $st != completed ]]; then echo "waiting for the run of ${c:0:7} ($st)"; exit 0; fi # not decided: the next run decides
-  alert MAIN-RED-NO-CULPRIT "commit ${c:0:7} has no completed run ($st${cc:+ $cc}) between green ${good:0:7} and red ${head:0:7}; candidates: $(printf '%.7s ' "${cands[@]}")"
-  decided; exit 0
-done
+if [[ -z $culprit ]]; then
+  if [[ -z $good ]]; then
+    alert MAIN-RED-NO-CULPRIT "no green run in the 30 commits before ${decision_sha:0:7}"; decided; exit 0
+  fi
+  mapfile -t cands < <(git rev-list --first-parent --reverse "$good..$decision_sha")
+  for c in "${cands[@]}"; do
+    read_run "$c"
+    if [[ $st == completed && $cc == success ]]; then good=$c; continue; fi
+    if [[ $st == completed && $cc == failure ]]; then culprit=$c; break; fi
+    if [[ $st != none && $st != completed ]]; then echo "waiting for the run of ${c:0:7} ($st)"; exit 0; fi
+    alert MAIN-RED-NO-CULPRIT "commit ${c:0:7} has no completed run ($st${cc:+ $cc}) between green ${good:0:7} and red ${decision_sha:0:7}; candidates: $(printf '%.7s ' "${cands[@]}")"
+    decided; exit 0
+  done
 fi
+fi
+[[ -n $culprit ]] || { alert MAIN-RED-NO-CULPRIT "no new failing commit before ${decision_sha:0:7}"; decided; exit 0; }
+[[ $culprit != "$decision_sha" ]] || id=$decision_run_id
+git merge-base --is-ancestor "$culprit" "$head" || { alert MAIN-RED-NO-CULPRIT "culprit ${culprit:0:7} is no longer on $branch"; decided; exit 0; }
 subject=$(git log -1 --format=%s "$culprit")
 later=$(git log --format='%s%n%b' "$culprit..$head")
 if [[ $subject == Revert* ]]; then
