@@ -268,5 +268,17 @@ check "(t) alerts for the claimed commit" grep -q "MAIN-RED-FIX-IN-PROGRESS .*cu
 check "(t) writes the judged commit to the decision record" grep -Fxq "$middle" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
 check "(t) writes one alert" alert_count_is 1
 
+case_dir u
+g=$(put a.txt good green); b=$(put a.txt bad "break")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+mkdir -p "$ZF_MAIN_RED_REVERT_HOME"; echo "${b:0:7} alice $(date +%s)" >"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold"
+run; first=$out
+run; out="$first"$'\n'"$out"
+check "(u) same run verdict logs once" test "$(grep -Fxc "HEAD ${b:0:7} run: completed failure" <<<"$out" || true)" -eq 1
+previous=$out
+runs "$g:completed:success:1" "$b:completed:failure:3"
+run; out="$previous"$'\n'"$out"
+check "(u) changed run verdict logs again" test "$(grep -Fxc "HEAD ${b:0:7} run: completed failure" <<<"$out" || true)" -eq 2
+
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
