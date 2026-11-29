@@ -87,3 +87,23 @@ missing="$(supply_cut_schedule 0 1)"
 [[ "$(wc -l < "$optional_reads")" -eq $((optional_reads_before_missing + 1)) ]] \
   || fail 'missing candidate list bypassed the optional file reader'
 [[ "$(wc -l < "$jqf_calls")" -eq "$jqf_calls_before_missing" ]] || fail 'missing candidate list reached jqf'
+source "$engine_dir/scheduler.d/aged-pr-reservations.sh"
+NOW_EPOCH=$((NOW_EPOCH + 3600))
+jq -cn --argjson created_at "$NOW_EPOCH" '{schema:5,created_at:$created_at,rows:""}' > "$A/intake-candidates.json"
+export SUPPLY_PROBE_STARTED="$fixture/supply-started" SUPPLY_PROBE_RELEASE="$fixture/supply-release"
+cat > "$runner" <<'RUNNER'
+#!/usr/bin/env bash
+printf x > "$SUPPLY_PROBE_STARTED"
+for _ in {1..200}; do
+  [[ -d "${SUPPLY_PROBE_RELEASE%/*}" && ! -e "$SUPPLY_PROBE_RELEASE" ]] || break
+  read -r -t 0.05 <> <(:) || :
+done
+RUNNER
+chmod +x "$runner"
+aged_pr_admission_run supply_cut_schedule 0 1 >/dev/null
+for _ in {1..100}; do [[ ! -e "$SUPPLY_PROBE_STARTED" ]] || break; read -r -t 0.05 <> <(:) || :; done
+[[ -e "$SUPPLY_PROBE_STARTED" ]] || fail 'supply-cut worker did not start'
+exec {probe_fd}>"$A/.aged-pr-admission.lock"
+flock -x -n "$probe_fd" || fail 'detached supply-cut worker retained the admission lock'
+exec {probe_fd}>&-
+: > "$SUPPLY_PROBE_RELEASE"

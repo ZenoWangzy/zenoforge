@@ -102,7 +102,7 @@ intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序�
       [[ -n "$lane" && -n "$label" ]] || continue
       [[ "$refill_mode" != true || $index -lt 1 ]] || break
       query_file="$query_dir/$index.json"
-      issue_rest_list "$repo" open "$label" 200 intake_gh_read >"$query_file" 2>/dev/null &
+      ({ ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; } && issue_rest_list "$repo" open "$label" 200 intake_gh_read) >"$query_file" 2>/dev/null &
       query_pids+=("$!"); query_files+=("$query_file"); query_lanes+=("$lane")
       gh_par_throttle query_pids
       index=$((index + 1))
@@ -226,6 +226,10 @@ startable_pending_count() { # pending units eligible to start under intake's #15
 # time (a long hold is measured from its start) and goes when a pass gets past the held checks, which is when intake can add.
 intake_hold_mark() { [[ -e "$A/intake-held-since" ]] || date -u +%Y-%m-%dT%H:%M:%SZ > "$A/intake-held-since"; }
 intake_census_prime() { # the open-PR census the handoff block reads; register_new_issues calls it, and so does a tick that left the walk to the existing-walk station
+  if [[ -z "${AGED_PR_ADMISSION_FD:-}" && -n "${A:-}" && -d "$A" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then
+    aged_pr_admission_run intake_census_prime "$@" && return 0
+    HANDOFF_CENSUS_PARTIAL=1; HANDOFF_PR_CENSUS='[]'; HANDOFF_WAIT_PRS='[]'; HANDOFF_WAIT_BRANCHES='[]'; return 1
+  fi
   local light
   HANDOFF_CENSUS_PARTIAL=0; HANDOFF_WAIT_PRS='[]'; HANDOFF_WAIT_BRANCHES='[]'
   tick_prs_prime
@@ -233,9 +237,9 @@ intake_census_prime() { # the open-PR census the handoff block reads; register_n
   jqf -e 'type == "array" and all(.[]; (.number | type)=="number" and (.labels | type)=="array" and all(.labels[]; (.name | type)=="string"))' <<<"${HANDOFF_PR_CENSUS:-}" >/dev/null || HANDOFF_PR_CENSUS=""
   if [[ -z "$HANDOFF_PR_CENSUS" ]]; then
     HANDOFF_CENSUS_PARTIAL=1; HANDOFF_PR_CENSUS='[]'
-    while read -r pr_number; do handoff_include_pr "$pr_number" || true; done < <(jqf -r '[.units[] | select((.stage | IN("merged","landed","closed","done","wontfix","duplicate")) | not) | .pr | select(type=="number")] | unique | .[]' "$UNITS")
+    while read -r pr_number; do if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr_number" ""; then continue; fi; handoff_include_pr "$pr_number" || true; done < <(jqf -r '[.units[] | select((.stage | IN("merged","landed","closed","done","wontfix","duplicate")) | not) | .pr | select(type=="number")] | unique | .[]' "$UNITS")
   else
-    units_update '.units |= map(if .hold_handoff_lookup_pending == true then del(.hold_handoff_lookup_pending) | if ((.hold_handoff_wait_issues // []) | length) == 0 then del(.hold_handoff_waiting) else . end else . end)'
+    intake_census_clear_pending
   fi
 }
 register_new_issues_pass() {
@@ -356,7 +360,8 @@ register_new_issues_pass() {
   fi
   (( existing_only )) || intake_skip_cache_load; intake_walk_started=$SECONDS # the existing walk never reads the skip cache
   while IFS=$'\t' read -r n lane title labels issue64 issue_updated_at; do
-    intake_step_at=$SECONDS; [[ "$n" =~ ^[0-9]+$ ]] || { intake_skip badrow; continue; }
+    intake_step_at=$SECONDS; [[ "$n" =~ ^[0-9]+$ ]] || { intake_skip badrow; continue; }; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then walk_broke="$n"; break; fi
+    if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "" "$n"; then intake_skip aged-pr-reserved; continue; fi
     [[ -z "${intake_seen_candidates[$n]:-}" ]] || continue
     intake_seen_candidates[$n]=1
     (( added < want )) || break
@@ -389,6 +394,7 @@ register_new_issues_pass() {
       (( state_read_status == 64 )) || { intake_ops_flush; return "$state_read_status"; }
     fi
     [[ -n "$handoff_all" ]] || handoff_all='{}'
+    if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$handoff_pr" "$n"; then intake_skip aged-pr-reserved; continue; fi
     intake_mark state_read
     (( existing_only )) || ! intake_reopen_refused_recut "$n" "$state_file" || { intake_skip recut_reopen; continue; }
     # A row whose units are all terminal and whose episode (if any) is consumed has nothing to hand off:
@@ -415,12 +421,6 @@ register_new_issues_pass() {
     if [[ -n "$episode" ]]; then
       lookup_fast=0
       if [[ "$n" =~ ^(0|[1-9][0-9]*)$ ]] && intake_index_load && intake_census_load; then lookup_fast=1; fi
-      if (( existing_only )); then
-        # An unavailable PR lookup must not release an already known unit's old approval.
-        if (( lookup_fast )) && ! intake_units_other_episode "$n" "$episode"; then :; else
-          intake_op "$(jqf -cn --argjson n "$n" --arg episode "$episode" '{k:"ep",n:$n,episode:$episode}')"
-        fi
-      fi
       # Recorded PRs can be outside the census or attached to an existing unit.
       # Read their current labels before reusing them, rather than inferring
       # ownership from an old hold snapshot.
@@ -430,6 +430,8 @@ register_new_issues_pass() {
             + (if ($pr | test("^[0-9]+$")) then [($pr | tonumber)] else [] end)) | unique' "$(intake_units_view)")"
         mapfile -t known_list < <(jqf -r '.[]' <<<"$known_prs")
       fi
+      for pr_number in "${known_list[@]}"; do if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr_number" "$n"; then intake_skip aged-pr-reserved; continue 2; fi; done
+      if (( existing_only )); then if (( lookup_fast )) && ! intake_units_other_episode "$n" "$episode"; then :; else intake_op "$(jqf -cn --argjson n "$n" --arg episode "$episode" '{k:"ep",n:$n,episode:$episode}')"; fi; fi
       known_failed=0
       for pr_number in "${known_list[@]}"; do
         if ! intake_pr_in_census "$pr_number"; then
@@ -479,6 +481,7 @@ register_new_issues_pass() {
       # Clear this issue's wait from a PR once its successfully read association
       # no longer points here; other handoffs may still be waiting on the PR.
       if (( lookup_fast )); then ids="$l_ids"; else ids="$(jqf -c '[.[].number] | unique' <<<"$lookup")"; fi
+      if declare -F aged_pr_list_reserved >/dev/null 2>&1 && aged_pr_list_reserved "$ids"; then intake_skip aged-pr-reserved; continue; fi
       if [[ "${HANDOFF_CENSUS_PARTIAL:-0}" == 1 ]]; then
         # Individually read ledger PRs can protect their old approvals, but do not
         # establish that an unregistered PR for this issue does not also exist.
@@ -793,4 +796,5 @@ register_new_issues_pass() {
   fi
 }
 
-register_new_issues() { local step=register_new_issues TICK_STEP_LOCK_RESULT=""; [[ "${1:-}" != 1 ]] || step=existing_walk; tick_step_lock_run "$step" register_new_issues_pass "$@"; }
+register_new_issues() { local step=register_new_issues TICK_STEP_LOCK_RESULT=""; [[ "${1:-}" != 1 ]] || step=existing_walk
+  if declare -F aged_pr_admission_run >/dev/null 2>&1; then tick_step_lock_run "$step" aged_pr_admission_run register_new_issues_pass "$@"; else tick_step_lock_run "$step" register_new_issues_pass "$@"; fi; }

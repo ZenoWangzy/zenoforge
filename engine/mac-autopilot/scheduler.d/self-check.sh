@@ -302,7 +302,7 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
     fi
   fi
   rm -f "$out.verification.json" "$out.verification-output"
-  (
+  ( { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }
     # Run report gates before checks so the original session can repair the report via self-fix.
     reason="$(decision_log_gate_reason "$u")"
     if [[ -n "$reason" ]]; then gate=decision-log; else

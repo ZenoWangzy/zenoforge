@@ -249,7 +249,15 @@ dispatch_claim_prepare() {
   fi
 }
 
-dispatch() { # type model effort unit log report prompt [sha] [workdir] [pr-head] [new-failure] [provider] [hard] [route-reason] [worker-context-json]
+dispatch() {
+  if declare -F aged_pr_admission_run >/dev/null 2>&1; then
+    aged_pr_admission_run aged_pr_dispatch "$@"
+  else
+    dispatch_start "$@"
+  fi
+}
+
+dispatch_start() {
   local type="${1:-}" model="${2:-}" effort="${3:-}" unit="${4:-}" log="${5:-}" report="${6:-}" prompt="${7:-}" sha="${8:-}" workdir="${9:-$ROOT}" pr_head="${10:-}" provider="${12:-$(provider_of "${2:-}")}" hard_escalation="${13:-false}" route_reason="${14:-configured}" worker_context="${15:-}" report_only=false expected_session_id="" pid cache_fresh=false cache_until="$LIVE_WORKER_CACHE_UNTIL" started=$SECONDS elapsed issue claim_key claim_owner claim_status pr_census dispatch_pr dispatch_body guard_env_word install_guard_path worker_exit_file worker_prompt="" worker_prompt_stage="" worker_prompt_source="" worker_prompt_version=""
   local -a launcher=() worker_env=() launch_command=()
   case "$type" in

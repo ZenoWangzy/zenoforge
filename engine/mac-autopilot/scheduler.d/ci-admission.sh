@@ -180,6 +180,7 @@ ci_assign_wip() {
   fi
   while IFS=$'\t' read -r id br head; do
     [[ -n "$id" ]] || continue
+    if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(unit_field "$id" '.pr // empty')" "$(unit_field "$id" '.issue // empty')"; then continue; fi
     tick_prs_prime
     gated=0; gdraft=false
     if [[ -n "${GATED_OF[$br]:-}" ]]; then
@@ -357,7 +358,7 @@ ci_cancel_stale_watch() {
 # Sole CI admission decision point for a scheduler tick. Gate-managed hotfixes are readied first; then
 # review deferral and WIP slots apply, both exempting hotfix branches. The shared cancel set makes the
 # first selected action authoritative for the rest of this pass.
-ci_admission() {
+ci_admission() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run ci_admission "$@"; return $?; fi
   local CI_HOTFIX_BRANCHES
   local detail_started detail_elapsed
   local -A CI_ADMISSION_CANCELLED=()
@@ -368,10 +369,12 @@ ci_admission() {
   (( detail_elapsed < 2 )) || say "ci admission detail hotfix_classification=${detail_elapsed}s"
   detail_started=$SECONDS
   ci_ready_hotfix_gated
+  if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then return 0; fi
   detail_elapsed=$((SECONDS - detail_started))
   (( detail_elapsed < 2 )) || say "ci admission detail gated_ready=${detail_elapsed}s"
   detail_started=$SECONDS
   ci_defer_unapproved
+  if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then return 0; fi
   detail_elapsed=$((SECONDS - detail_started))
   (( detail_elapsed < 2 )) || say "ci admission detail defer_unapproved=${detail_elapsed}s"
   detail_started=$SECONDS
@@ -389,6 +392,7 @@ ci_admission() {
 # the tick yields it. The tick keeps running ci_admission itself unless a station pass started recently.
 ci_in_station() { [[ -n "${CI_STATION_DEADLINE:-}" ]]; }
 ci_pass_stop() { # 0 = stop before the next unit: PAUSE appeared, or the station's own time bound is spent
+  if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then return 0; fi
   ci_in_station || return 1
   if [[ -e "$PAUSE_FILE" ]]; then say "ci station stopped: paused by $PAUSE_FILE"; return 0; fi
   (( SECONDS >= CI_STATION_DEADLINE ))

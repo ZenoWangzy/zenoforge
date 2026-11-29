@@ -1,4 +1,6 @@
 engine/mac-autopilot/scheduler.d/acceptance.sh 1
+engine/mac-autopilot/scheduler.d/aged-pr-actions.sh 0
+engine/mac-autopilot/scheduler.d/aged-pr-reservations.sh 0
 engine/mac-autopilot/scheduler.d/checkpoint.sh 0
 engine/mac-autopilot/scheduler.d/ci-admission.sh 0
 engine/mac-autopilot/scheduler.d/ci-status.sh 2

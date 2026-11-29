@@ -60,6 +60,15 @@ scheduler_issue_transition() ( # issue stage reason：通过 lib.sh 的唯一 st
   [[ -z "$preserved_gh" ]] || eval "$preserved_gh"
   issue_transition "$@"
 )
+scheduler_issue_complete_aged_release() (
+  local preserved_gh=""
+  declare -F gh >/dev/null 2>&1 && preserved_gh="$(declare -f gh)"
+  REPO_DIR="$ROOT"
+  source "$SCHEDULER_AGENT_LIB" || return 1
+  scheduler_scope_lib aged-pr-reconcile || return 1
+  [[ -z "$preserved_gh" ]] || eval "$preserved_gh"
+  aged_pr_complete_release_live "$1" "$2"
+)
 scheduler_route_to_recut() ( # issue：lib.sh 的唯一 needs-recut 入口
   local preserved_gh=""
   declare -F gh >/dev/null 2>&1 && preserved_gh="$(declare -f gh)"

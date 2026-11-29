@@ -401,4 +401,15 @@ self_fix_dispatch "$(jqf -c '.units[0]' "$UNITS")" || fail 'decision-log self-fi
 [[ "$captured" == *'决策日志结构检查'* && "$captured" == *'decision-log check failed'* && "$captured" == *'失败原因'* && "$captured" == *"$sup/$decision_bad"* ]] \
   || fail 'self-fix prompt lacks the decision-log requirements or in-place report path'
 
+write_unit "$good"
+self_check_run() { printf x > "$fixture/self-check-started"; while [[ ! -e "$fixture/self-check-release" ]]; do read -r -t 0.05 <> <(:) || :; done; return 0; }
+aged_pr_admission_run self_check_before_review issue-71002 "$sha" "$fixture/repo" || :
+for _ in {1..100}; do [[ ! -e "$fixture/self-check-started" ]] || break; read -r -t 0.05 <> <(:) || :; done
+[[ -e "$fixture/self-check-started" ]] || fail 'detached self-check did not start'
+exec {admission_probe_fd}>"$A/.aged-pr-admission.lock"
+flock -x -n "$admission_probe_fd" || fail 'detached self-check kept the admission lock'
+exec {admission_probe_fd}>&-
+: > "$fixture/self-check-release"
+wait
+
 echo 'ok - incident report failure is caught in the self-check and repaired by self-fix before review'

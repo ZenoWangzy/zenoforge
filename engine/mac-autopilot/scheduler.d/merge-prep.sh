@@ -101,7 +101,7 @@ revert_squash_merge() { # pr merge_sha [branch]; main 写入仅由 supervisor �
 main_red_launch() { # sha run-id attempt → 后台写 $MAIN_RED_DIR/<sha>.report，一行 culprit=… 或 fallback=…
   local sha="$1" run="$2" attempt="$3" report="$MAIN_RED_DIR/$1.report"
   [[ -f "${ZF_ENGINE_DIR:-$ROOT/engine}/night/main-ci-recovery.sh" ]] || { echo "fallback=worker-missing" > "$report"; return 0; }
-  (cd "$ROOT" && exec setsid timeout -k 5 330 bash -c '
+  ({ ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; } && cd "$ROOT" && exec setsid timeout -k 5 330 bash -c '
     out="$(ZF_REPO_DIR="$1" bash "$1/engine/night/main-ci-recovery.sh" attribute-red "$2" "$3" "$4" 2>/dev/null | tail -n 1)"
     printf "%s\n" "${out:-fallback=attribution-failed}" > "$5.tmp" && mv "$5.tmp" "$5"' _ "$ROOT" "$run" "$attempt" "$sha" "$report") > /dev/null 2>&1 < /dev/null &
 }
