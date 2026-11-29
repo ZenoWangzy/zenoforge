@@ -384,20 +384,48 @@ def timer_mode():
     return os.environ.get("ZF_TIMERS", "launchd" if sys.platform == "darwin" else "systemd")
 
 
-def unitgen(command):
+def unitgen(command, *arguments):
     path = Path(__file__).resolve().parent.parent / "unitgen.py"
     try:
-        return subprocess.run([sys.executable, str(path), command], check=False).returncode
+        return subprocess.run([sys.executable, str(path), command, *arguments], check=False).returncode
     except OSError as error:
         print(str(error), file=sys.stderr)
         return 2
 
 
+def local_timer_enabled(name):
+    agent_home = Path(
+        os.environ.get("AGENT_HOME", os.environ.get("ZF_HOME", Path.home() / ".zenoforge"))
+    )
+    try:
+        lines = (agent_home / "timers.local.list").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    return any(line.split(maxsplit=1)[:1] == [name] for line in lines)
+
+
 def reload_timers():
     if timer_mode() != "launchd":
         return 0
-    result = unitgen("plist")
-    return result if result else unitgen("load")
+    systemd_dir = Path(__file__).resolve().parent.parent / "systemd"
+    timers = sorted(systemd_dir.glob("*.timer"))
+    renewd_enabled = local_timer_enabled("zenoforge-renewd.timer")
+    if not renewd_enabled:
+        timers = [timer for timer in timers if timer.name != "zenoforge-renewd.timer"]
+        plist = Path.home() / "Library" / "LaunchAgents" / "zenoforge.zenoforge-renewd.plist"
+        if plist.exists():
+            domain = f"gui/{os.getuid()}"
+            if launchctl_call(["print", f"{domain}/zenoforge.zenoforge-renewd"]) == 0:
+                result = launchctl_call(["bootout", domain, str(plist)])
+                if result:
+                    return result
+            plist.unlink()
+    result = unitgen("plist", *(str(timer) for timer in timers))
+    if result:
+        return result
+    if renewd_enabled:
+        return unitgen("load")
+    return unitgen("load", "--exclude", "zenoforge.zenoforge-renewd.plist")
 
 
 def launchctl_call(arguments):
@@ -452,7 +480,7 @@ def systemctl(arguments):
             "ExecMainStatus": record.get("ExecMainStatus", 0),
             "ActiveEnterTimestamp": record.get("ActiveEnterTimestamp", ""),
             "LastTriggerUSec": record.get("LastTriggerUSec", ""),
-            "LoadState": "loaded" if record else "not-found",
+            "LoadState": "loaded" if record or unit_file(unit) else "not-found",
         }
         properties = properties or list(values)
         for name in properties:

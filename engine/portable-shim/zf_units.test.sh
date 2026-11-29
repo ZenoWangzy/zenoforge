@@ -159,9 +159,31 @@ printf '%s\n' "$*" >> "$ZF_LAUNCHCTL_LOG"
 LAUNCHCTL
 chmod +x "$fake_bin/launchctl"
 launchctl_log="$test_env_root/launchctl.log"
+ZF_TIMERS=launchd "$source_shims/systemctl" --user show zenoforge-renewd.timer --property=LoadState --value >"$actual"
+[[ "$(<"$actual")" == loaded ]] || fail 'installed renewd timer was not reported as loaded'
 contract_empty env "PATH=$fake_bin:$PATH" "ZF_LAUNCHCTL_LOG=$launchctl_log" ZF_TIMERS=launchd "$source_shims/systemctl" --user daemon-reload
 grep -Fq 'bootout gui/' "$launchctl_log" || fail 'daemon-reload did not unload generated plists'
 grep -Fq 'bootstrap gui/' "$launchctl_log" || fail 'daemon-reload did not load generated plists'
+renewd_plist="$HOME/Library/LaunchAgents/zenoforge.zenoforge-renewd.plist"
+[[ ! -e "$renewd_plist" ]] || fail 'launchd rendered renewd without a host-local timer entry'
+if grep -Fq 'zenoforge.zenoforge-renewd.plist' "$launchctl_log"; then
+  fail 'daemon-reload loaded renewd without a host-local timer entry'
+fi
+printf '%s\n' 'zenoforge-renewd.timer - renewd-alert' >"$AGENT_HOME/timers.local.list"
+contract_empty env -u AGENT_HOME "ZF_HOME=$AGENT_HOME" "PATH=$fake_bin:$PATH" "ZF_LAUNCHCTL_LOG=$launchctl_log" ZF_TIMERS=launchd "$source_shims/systemctl" --user daemon-reload
+[[ -f "$renewd_plist" ]] || fail 'launchd did not render renewd from the host-local timer entry'
+renewd_bootstrap="bootstrap gui/$(id -u) $renewd_plist"
+grep -Fq "$renewd_bootstrap" "$launchctl_log" \
+  || fail 'daemon-reload did not load renewd from the host-local timer entry'
+renewd_bootstrap_count="$(grep -Fc "$renewd_bootstrap" "$launchctl_log")"
+printf '%s\n' 'zenoforge.zenoforge-renewd.plist' >"$HOME/Library/LaunchAgents/.unitgen.changed"
+rm -f "$AGENT_HOME/timers.local.list"
+contract_empty env -u AGENT_HOME "ZF_HOME=$AGENT_HOME" "PATH=$fake_bin:$PATH" "ZF_LAUNCHCTL_LOG=$launchctl_log" ZF_TIMERS=launchd "$source_shims/systemctl" --user daemon-reload
+[[ ! -e "$renewd_plist" ]] || fail 'launchd left renewd rendered without a host-local timer entry'
+grep -Fq "bootout gui/$(id -u) $renewd_plist" "$launchctl_log" \
+  || fail 'daemon-reload did not unload renewd without a host-local timer entry'
+[[ "$(grep -Fc "$renewd_bootstrap" "$launchctl_log")" == "$renewd_bootstrap_count" ]] \
+  || fail 'daemon-reload loaded a pending renewd plist without a host-local timer entry'
 PATH="$fake_bin:$PATH" ZF_LAUNCHCTL_LOG="$launchctl_log" ZF_TIMERS=launchd "$source_shims/systemctl" --user is-enabled zf-contract.timer > "$actual"
 cmp -s "$actual" "$source_shims/golden/enabled.out" || fail 'launchd is-enabled output differs from golden'
 contract_empty env "PATH=$fake_bin:$PATH" "ZF_LAUNCHCTL_LOG=$launchctl_log" ZF_TIMERS=launchd "$source_shims/systemctl" --user start zf-contract.timer

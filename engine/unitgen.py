@@ -367,12 +367,14 @@ def install_units(mode, templates, systemd_dir, launchagents_dir, live):
     return 0
 
 
-def load_launchagents(directory, uid):
+def load_launchagents(directory, uid, excluded=()):
     marker = directory / ".unitgen.changed"
     if not marker.exists():
         return 0
     domain = f"gui/{uid}"
     for name in marker.read_text(encoding="utf-8").splitlines():
+        if name in excluded:
+            continue
         target = directory / name
         if not target.is_file():
             print(f"unitgen load: missing plist {target}", file=sys.stderr)
@@ -425,6 +427,7 @@ def main():
         "--launchagents-dir", type=Path, default=Path.home() / "Library" / "LaunchAgents"
     )
     load.add_argument("--uid", type=int, default=os.getuid())
+    load.add_argument("--exclude", action="append", default=[])
     args = parser.parse_args()
     if args.command == "plist":
         return render_plists(args.paths, args.dir)
@@ -440,7 +443,7 @@ def main():
         )
     if args.command == "load":
         if timer_mode() == "launchd":
-            return load_launchagents(args.launchagents_dir, args.uid)
+            return load_launchagents(args.launchagents_dir, args.uid, args.exclude)
         return 0
     status = 0
     for path in unit_files(args.paths):
