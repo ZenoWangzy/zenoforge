@@ -1,3 +1,4 @@
 {
-  "engine/mac-autopilot/scheduler.d/intake-judge-station.sh": ["engine/mac-autopilot/intake-judge-station.test.sh"]
+  "engine/mac-autopilot/scheduler.d/intake-judge-station.sh": ["engine/mac-autopilot/intake-judge-station.test.sh"],
+  "engine/mac-autopilot/scheduler.d/intake-steps.sh": ["engine/mac-autopilot/intake-judge-station.test.sh"]
 }

@@ -34,28 +34,30 @@ issue_rest_view() {
 }
 
 issue_rest_list_fetch() (
-  local fetch="$1" repo="$2" state="$3" label="$4" limit="$5" page=1 url label_arg tmp_dir rows_file page_file merged_file rows_count=0 page_count
-  [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$state" =~ ^(open|closed|all)$ && "$limit" =~ ^[1-9][0-9]*$ ]] || return 2
+  local fetch="$1" repo="$2" state="$3" label="$4" limit="$5" page=1 url label_arg tmp_dir rows_file page_file rows_count=0 page_count
+  [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$state" =~ ^(open|closed|all)$ && "$limit" =~ ^(all|[1-9][0-9]*)$ ]] || return 2
   label_arg="$(jq -rn --arg label "$label" '$label | @uri')" || return 1
   tmp_dir="$(mktemp -d)" || return 1
   trap 'rm -rf -- "$tmp_dir"' EXIT
-  rows_file="$tmp_dir/rows.json"; page_file="$tmp_dir/page.json"; merged_file="$tmp_dir/merged.json"
-  printf '[]' > "$rows_file" || return 1
-  while (( rows_count < limit )); do
+  rows_file="$tmp_dir/rows.jsonl"; page_file="$tmp_dir/page.json"
+  : > "$rows_file" || return 1
+  while [[ "$limit" == all ]] || (( rows_count < limit )); do
     url="repos/$repo/issues?state=$state&per_page=100&page=$page"
     [[ -z "$label" ]] || url+="&labels=$label_arg"
     "$fetch" api "$url" > "$page_file" || return 1
     jq -e 'type == "array"' "$page_file" >/dev/null 2>&1 || return 1
-    jq -s '.[0] + .[1]' "$rows_file" "$page_file" > "$merged_file" || return 1
-    mv -f -- "$merged_file" "$rows_file" || return 1
+    jq -c '.[]' "$page_file" >> "$rows_file" || return 1
     page=$((page + 1))
-    rows_count="$(jq -r '[.[] | select(.pull_request == null)] | length' "$rows_file")" || return 1
-    (( rows_count < limit )) || break
+    if [[ "$limit" != all ]]; then
+      page_count="$(jq -r '[.[] | select(.pull_request == null)] | length' "$page_file")" || return 1
+      rows_count=$((rows_count + page_count))
+      (( rows_count < limit )) || break
+    fi
     page_count="$(jq -r 'length' "$page_file")" || return 1
     [[ "$page_count" == 100 ]] || break
   done
-  jq -ce --argjson limit "$limit" '
-    [.[] | select(type == "object" and (.pull_request | not))][0:$limit]
+  jq -sce --arg limit "$limit" '
+    [.[] | select(type == "object" and (.pull_request | not))] | if $limit == "all" then . else .[0:($limit | tonumber)] end
     | map({number,title,body:(.body // ""),state:(.state | ascii_upcase),createdAt:.created_at,updatedAt:.updated_at,
         labels:[.labels[]? | {name}],author:{login:(.user.login // "")}})
   ' "$rows_file"
@@ -129,7 +131,7 @@ issue_rest_with_context() {
   issue_rest_context_merge "$rows" "$context"
 }
 
-issue_rest_list_labels_context() (
+issue_rest_list_labels() (
   local repo="$1" state="$2" limit="$3" fetch="$4" label tmp_dir rows_file list_file filtered_file merged_file
   shift 4
   tmp_dir="$(mktemp -d)" || return 1
@@ -142,8 +144,14 @@ issue_rest_list_labels_context() (
     jq -s '.[0] + .[1] | unique_by(.number)' "$rows_file" "$filtered_file" > "$merged_file" || return 1
     mv -f -- "$merged_file" "$rows_file" || return 1
   done
-  issue_rest_with_context "$fetch" < "$rows_file"
+  cat "$rows_file"
 )
+
+issue_rest_list_labels_context() {
+  local rows
+  rows="$(issue_rest_list_labels "$@")" || return 1
+  issue_rest_with_context "$4" <<< "$rows"
+}
 
 # issue_rest_state <issue> [repo] -- prints OPEN or CLOSED; nonzero and silent when unreadable.
 issue_rest_state() {
