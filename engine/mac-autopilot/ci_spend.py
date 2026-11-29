@@ -176,8 +176,8 @@ def classify(runs, minutes, approved):
         total += run_min
         cancelled = sum(m for c, m in rows if c == "cancelled")
         if r["event"] in PR_EVENTS:
-            for conclusion, minutes in rows:
-                seconds = round(minutes * 60)
+            for conclusion, job_min in rows:
+                seconds = round(job_min * 60)
                 pr_total_seconds += seconds
                 if conclusion in ("failure", "cancelled"):
                     pr_failed_cancelled_seconds += seconds
