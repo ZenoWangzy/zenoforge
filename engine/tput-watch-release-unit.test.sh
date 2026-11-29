@@ -2,6 +2,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 python3 - "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" <<'PY'
+import importlib.machinery
 import importlib.util
 import os
 import subprocess
@@ -17,7 +18,8 @@ def load_watch(release_unit):
             os.environ.pop('ZF_RELEASE_UNIT', None)
         else:
             os.environ['ZF_RELEASE_UNIT'] = release_unit
-        spec = importlib.util.spec_from_file_location('tput_watch', script)
+        loader = importlib.machinery.SourceFileLoader('tput_watch', str(script))
+        spec = importlib.util.spec_from_file_location('tput_watch', script, loader=loader)
         watch = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(watch)
     return watch
