@@ -3,7 +3,6 @@
 3190	engine/issue-pipeline.sh
 1755	engine/land-direct-main.sh
 2077	engine/land-queue.sh
-811	engine/lib.d/blockers.sh
 970	engine/lib.d/holds.sh
 1098	engine/lib.d/issue-state.sh
 1064	engine/lib.d/model-calls.sh

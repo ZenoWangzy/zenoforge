@@ -194,8 +194,12 @@ route_to_advisor() {
 # and a timeout that applies a default. State and label move through the same
 # seam as section (a) has always used.
 needs_info_resume_answered_issue() {
-  local n="$1" issue_json="$2"
-  if [ "$(state_read "$n" | jq -r '.needs_info_origin // empty')" = advisor ]; then
+  local n="$1" issue_json="$2" state
+  state="$(state_read "$n")" || return 1
+  if jq -e '.concluded_blocker_recovery.supervisor_escalated_at != null' <<< "$state" >/dev/null; then
+    state_merge "$n" 'del(.concluded_blocker_recovery.supervisor_escalated_at)' || return 1
+  fi
+  if [ "$(jq -r '.needs_info_origin // empty' <<< "$state")" = advisor ]; then
     route_to_advisor "$n" needs-info false "$issue_json"
   else
     issue_transition "$n" needs-triage needs-info-answered
