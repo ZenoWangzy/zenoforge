@@ -24,6 +24,10 @@ cat > "$tmp/bin/gh" <<'GH'
 printf '%s\n' "$*" >> "$GH_BUDGET_CALLS"
 minute="$(( $(cat "$GH_BUDGET_NOW_FILE") / 60 ))"
 [[ -d "$AGENT_HOME/state/gh-budget-minute-$minute" ]] || : > "$GH_BUDGET_CLAIM_MISSING"
+if [[ "$1 ${2:-}" == 'api graphql' ]]; then
+  printf '%s\n' '{"data":{"viewer":{"login":"test"}}}'
+  exit 0
+fi
 [[ "$1 ${2:-}" == 'api rate_limit' ]] || exit 43
 [[ "${GH_BUDGET_FAIL:-0}" != 1 ]] || exit 1
 cat "$GH_BUDGET_RESPONSE_FILE"
@@ -34,6 +38,8 @@ export ZF_AGENT_TEST_MODE=0
 export GH_BUDGET_CLAIM_MISSING="$tmp/claim-missing"
 source "$engine_dir/lib.d/gh-budget.sh"
 source "$engine_dir/lib.d/transport.sh"
+source "$engine_dir/mac-autopilot/scheduler.d/core.sh"
+source "$engine_dir/lib.d/env-fault.sh"
 
 rate_response() {
   jq -cn --argjson gu "$1" --argjson gr "$2" --argjson ru "$3" --argjson rr "$4" \
@@ -124,4 +130,19 @@ rate_response 101 1795654800 201 1795654800
 printf '1795651320\n' > "$GH_BUDGET_NOW_FILE"
 gh_budget_sample 1795651320
 [[ "$(wc -l < "$GH_BUDGET_CALLS" | tr -d ' ')" == 2 ]] || fail 'sampling skipped a new wall-clock minute after a late prior sample'
+
+AGENT_HOME="$tmp/readers-agent"
+GH_BUDGET_CALLS="$tmp/readers-calls"
+SCHEDULER_AGENT_LIB="$engine_dir/lib.sh"
+export AGENT_HOME GH_BUDGET_CALLS SCHEDULER_AGENT_LIB
+mkdir -p "$AGENT_HOME"
+: > "$GH_BUDGET_CALLS"
+for reader_pass in 1 2; do
+  tick_rest_usage_begin || fail 'scheduler rate-limit reader failed'
+  tick_rest_usage_summary >/dev/null || fail 'scheduler rate-limit summary failed'
+  env_fault_probe env:gh-api || fail 'environment-fault rate-limit reader failed'
+  gh_rate_limit_handle_failure graphql 'API rate limit exceeded' >/dev/null 2>&1 || fail 'transport rate-limit reader failed'
+done
+[[ "$(grep -Fc 'api rate_limit' "$GH_BUDGET_CALLS" || true)" == 1 ]] \
+  || fail 'the scheduler, environment-fault, and transport readers did not share one rate_limit call inside the TTL'
 echo 'gh-budget.test.sh: PASS'

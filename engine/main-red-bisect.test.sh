@@ -20,11 +20,14 @@ export DRY_RUN AGENT_DRY_RUN
 
 FAILED=0
 assert_contains() {
-  local desc="$1" haystack="$2" needle="$3"
+  local desc="$1" haystack="$2" needle="$3" failure_log="${4:-}"
   if [[ "$haystack" == *"$needle"* ]]; then
     printf 'ok - %s\n' "$desc"
   else
     printf 'not ok - %s (expected to find [%s])\n' "$desc" "$needle" >&2
+    if (( $# >= 4 )); then
+      printf 'captured log:\n%s\n' "$failure_log" >&2
+    fi
     FAILED=1
   fi
 }
@@ -100,23 +103,47 @@ if [ "${1:-}" = api ]; then
   case "$api_path" in
     repos/*/actions/workflows/ci.yml/runs?*) body="$(cat "$state/completed-runs.json")" ;;
     repos/*/actions/workflows/pipeline-suites.yml/runs?*) body="$(cat "$state/pipeline-suites-runs.json")" ;;
+    repos/*/actions/workflows/engine-tests.yml/runs?*) body="$(cat "$state/engine-test-runs.json")" ;;
     repos/*/actions/runs?head_sha=*)
       sha="${api_path#*head_sha=}"; sha="${sha%%&*}"
       body="$(jq -cn --argjson runs "$(cat "$state/per-sha-runs.json")" --arg sha "$sha" \
         '{workflow_runs: ($runs[$sha] // [])}')"
       ;;
+    repos/*/issues) body='[[]]' ;;
+    repos/*/issues/*/sub_issues) body='{}' ;;
+    repos/*/issues/9001)
+      if [ "${FAKE_ROADMAP_BAD_ID:-0}" = 1 ]; then body='{"id":900100}'; else body='900100'; fi
+      ;;
+    repos/*/issues/*) body='{"id":900100}' ;;
     *) body='{}' ;;
   esac
   api_response "$body"
   exit 0
 fi
 case "${1:-} ${2:-}" in
+  "label list") printf '%s\n' pipeline-system ready-for-agent auto-filed incident ; exit 0 ;;
+  "label create") exit 0 ;;
+  "issue create")
+    printf '%s\n' "$*" >> "$state/actions.log"
+    body_file=""
+    previous=""
+    for arg in "$@"; do
+      [[ "$previous" != --body-file ]] || body_file="$arg"
+      previous="$arg"
+    done
+    [ -n "$body_file" ] && cp "$body_file" "$state/created-issue-body"
+    printf 'https://github.com/test/repo/issues/9001\n'
+    exit 0 ;;
   "run rerun") printf 'rerun %s\n' "$3" >> "$state/actions.log"; exit 0 ;;
   "workflow run")
     if [ "${FAKE_FAIL_WORKFLOW_DISPATCH:-0}" = 1 ]; then printf '%s\n' "${FAKE_GH_WORKFLOW_ERROR:-fake workflow dispatch failed}" >&2; exit 1; fi
     printf 'dispatch %s %s %s\n' "$3" "$7" "${9#source_sha=}" >> "$state/actions.log"
     exit 0 ;;
   "run view")
+    if [[ " $* " == *" --log-failed "* ]]; then
+      cat "$state/run-$3.log"
+      exit 0
+    fi
     printf '%s\n' "$*" >> "$state/run-view-calls"
     run_view='{"headSha":"0123456789012345678901234567890123456789","attempt":1,"status":"completed","conclusion":"failure","jobs":[{"name":"Pipeline suites focused","status":"completed","conclusion":"success","steps":[{"name":"Run focused pipeline suites","conclusion":"failure"}]}]}'
     if [[ " $* " == *" -q .jobs "* ]]; then jq -c '.jobs' <<< "$run_view"; else printf '%s\n' "$run_view"; fi
@@ -139,7 +166,14 @@ case "${1:-} ${2:-}" in
         exit 0 ;;
     esac
     ;;
-  "issue view") printf '%s\n' "${FAKE_ISSUE_STATE:-CLOSED}"; exit 0 ;;
+  "issue view")
+    if [[ " $* " == *" --json number,title,body,state,labels "* ]]; then
+      jq -cn --argjson number "$3" --rawfile body "$state/created-issue-body" \
+        '{number:$number,title:"Main red streak incident",body:$body,state:"OPEN",labels:[{name:"pipeline-system"},{name:"ready-for-agent"}]}'
+    else
+      printf '%s\n' "${FAKE_ISSUE_STATE:-CLOSED}"
+    fi
+    exit 0 ;;
   "issue reopen") printf 'reopen %s\n' "$3" >> "$state/actions.log"; exit 0 ;;
   "issue edit") printf 'edit %s %s\n' "$3" "$*" >> "$state/actions.log"; exit 0 ;;
   "issue comment")
@@ -152,7 +186,9 @@ case "${1:-} ${2:-}" in
     printf 'issue comment %s\n' "$issue_number" >> "$state/actions.log"
     [ -n "$body_file" ] && cat "$body_file" >> "$state/actions.log"
     exit 0 ;;
-  "pr list") exit 0 ;;
+  "pr list")
+    if [[ " $* " == *" --json number,files "* ]]; then cat "$state/open-prs.json"; fi
+    exit 0 ;;
 esac
 exit 0
 GH
@@ -160,6 +196,7 @@ chmod +x "$FAKE_BIN/gh"
 : > "$FAKE_GH_STATE/actions.log"
 printf '{}' > "$FAKE_GH_STATE/per-sha-runs.json"
 printf '{"workflow_runs":[]}\n' > "$FAKE_GH_STATE/pipeline-suites-runs.json"
+printf '[]\n' > "$FAKE_GH_STATE/open-prs.json"
 
 main_runs() { # <green-conclusion> <red-conclusion> [red run_attempt] -> completed-runs.json
   jq -cn --arg green "$GREEN_SHA" --arg red "$RED_SHA" \
@@ -783,6 +820,69 @@ assert_eq "failed probe dispatch spends only its current attempt" 1 "$(jq -r .re
 assert_contains "failed probe dispatch logs gh's first error line" "$(cat "$AGENT_HOME/logs/main-red.log")" "probe dispatch failed workflow=pipeline-suites.yml error=gh: HTTP 422: Unexpected inputs: post_land_probe_sha"
 assert_contains "failed probe dispatch reaches the supervisor inbox" "$(cat "$AGENT_HOME/supervisor-inbox")" "main-red-probe-dispatch-failed:pipeline-suites.yml: gh: HTTP 422: Unexpected inputs: post_land_probe_sha"
 assert_eq "failed probe dispatch writes one inbox line" 1 "$(grep -Fc 'main-red-probe-dispatch-failed:pipeline-suites.yml' "$AGENT_HOME/supervisor-inbox")"
+
+mkdir -p "$AGENT_HOME/main-red"
+: > "$FAKE_GH_STATE/actions.log"
+printf '%s\n' '{"roots":[{"number":900,"title":"Roadmap","state":"open","labels":["roadmap"],"milestone":null,"dependents_count":0,"dependents_truncated":false,"children_truncated":false,"blockers_truncated":false,"children_total":1,"children":[{"number":901,"title":"Main red and CI recovery","state":"open","labels":["roadmap-theme"],"milestone":"开发流水线与运行稳定","dependents_count":0,"dependents_truncated":false,"children_truncated":false,"blockers_truncated":false,"children_total":1,"children":[{"number":902,"title":"Main red streak incident","state":"open","labels":["roadmap-epic"],"milestone":null,"dependents_count":0,"dependents_truncated":false,"children_truncated":false,"blockers_truncated":false,"children_total":0,"children":[]}]}]}]}' \
+  > "$test_root/roadmap-tree.json"
+export ZF_ROADMAP_TREE_CACHE_FILE="$test_root/roadmap-tree.json"
+first_streak_sha="$(printf 'c%.0s' {1..40})"
+second_streak_sha="$(printf 'd%.0s' {1..40})"
+third_streak_sha="$(printf 'e%.0s' {1..40})"
+jq -cn --arg first "$first_streak_sha" --arg second "$second_streak_sha" --arg third "$third_streak_sha" \
+  '{workflow_runs:[
+    {id:620,head_sha:$first,head_branch:"main",event:"push",status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-11-28T10:00:00Z"},
+    {id:621,head_sha:$second,head_branch:"main",event:"push",status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-11-28T11:00:00Z"},
+    {id:622,head_sha:$third,head_branch:"main",event:"push",status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-11-28T12:00:00Z"}]}' \
+  > "$FAKE_GH_STATE/engine-test-runs.json"
+for run_id in 620 621 622; do
+  printf '%s\n' 'suites (4) Run FAIL engine/mac-autopilot/scheduler-part-4.test.sh rc=1' \
+    > "$FAKE_GH_STATE/run-$run_id.log"
+done
+MAIN_CI_RED_RECONCILIATION_DONE=1
+main_red_bisect_sweep
+assert_eq "main red streak opens one incident" 1 "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log")"
+assert_contains "main red incident names the failing file" "$(cat "$FAKE_GH_STATE/created-issue-body")" \
+  'engine/mac-autopilot/scheduler-part-4.test.sh'
+assert_contains "main red incident names the first red SHA" "$(cat "$FAKE_GH_STATE/created-issue-body")" \
+  "First red SHA: \`$first_streak_sha\`"
+assert_contains "main red incident links the first red run" "$(cat "$FAKE_GH_STATE/created-issue-body")" \
+  'https://github.com/test/repo/actions/runs/620'
+main_red_bisect_sweep
+assert_eq "main red streak: no duplicate incident" 1 "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log")"
+
+streak_state="$AGENT_HOME/main-red/test-file-streaks.json" streak_hold_home="$AGENT_HOME/main-red-revert"
+mkdir -p "$streak_hold_home"
+export ZF_MAIN_RED_REVERT_HOME="$streak_hold_home" ZF_MAIN_RED_REVERT_HOLD_SECS=7200
+reset_streak_case() {
+  : > "$FAKE_GH_STATE/actions.log"; printf '%s\n' '{"version":1,"active":{},"runs":{}}' > "$streak_state"
+  : > "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold"; printf '[]\n' > "$FAKE_GH_STATE/open-prs.json"
+}
+run_streak_case() {
+  local scenario="$1" description="$2" expected="$3"
+  reset_streak_case
+  case "$scenario" in
+    fresh) printf '%s\n' 'malformed claim line extra' "$first_streak_sha fixture $(date +%s)" > "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold" ;;
+    expired) printf '%s %s %s\n' "$first_streak_sha" fixture "$(( $(date +%s) - ZF_MAIN_RED_REVERT_HOLD_SECS - 1 ))" > "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold" ;;
+    open-pr) jq -cn --arg path 'engine/mac-autopilot/scheduler-part-4.test.sh' '[{number:1832,files:[{path:$path}]}]' > "$FAKE_GH_STATE/open-prs.json" ;;
+  esac
+  main_red_test_file_streak_sweep
+  assert_eq "$description" "$expected" "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log" || true)"
+}
+run_streak_case fresh "fresh first-red claim suppresses incident" 0
+run_streak_case expired "expired claim does not suppress incident" 1
+run_streak_case open-pr "open PR touching failing test suppresses incident" 0
+
+reset_streak_case
+(
+  export FAKE_ROADMAP_BAD_ID=1
+  main_red_test_file_streak_sweep
+) >"$test_root/placement-failure.log" 2>&1
+assert_eq "roadmap placement failure leaves one created incident" 1 "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log")"
+assert_eq "roadmap placement failure records the streak as filed" "$first_streak_sha" \
+  "$(jq -r '.active["engine/mac-autopilot/scheduler-part-4.test.sh"].first_sha // empty' "$streak_state")"
+main_red_test_file_streak_sweep
+assert_eq "filed incident after placement failure is not retried" 1 "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log")"
 
 if [ "$FAILED" -eq 1 ]; then
   printf 'FAILED\n' >&2
