@@ -10,6 +10,13 @@ cat > "$tmp/bin/gh" <<'FAKE_GH'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$FAKE_GH_LOG"
+assert_coord_issue_lock() {
+  [[ -n "${FAKE_COORD_TEST_REMOTE:-}" ]] || return 0
+  local oid record
+  oid="$(git --git-dir="$FAKE_COORD_TEST_REMOTE" rev-parse "refs/claims/$FAKE_COORD_TEST_KEY" 2>/dev/null)" || exit 91
+  record="$(git --git-dir="$FAKE_COORD_TEST_REMOTE" cat-file blob "$oid:claim.json")" || exit 91
+  jq -e --arg key "$FAKE_COORD_TEST_KEY" '.key == $key and .owner != null' <<<"$record" >/dev/null || exit 91
+}
 case "${1:-}:${2:-}" in
   label:list)
     cat "$FAKE_LABELS"
@@ -19,10 +26,12 @@ case "${1:-}:${2:-}" in
     grep -qx -- "$label" "$FAKE_LABELS" || printf '%s\n' "$label" >> "$FAKE_LABELS"
     ;;
   api:--method)
+    assert_coord_issue_lock
     [[ "${FAKE_GH_LIST_FAIL:-0}" != 1 ]] || exit 42
     jq -c 'if length == 0 then [[]] else [.[0:1], .[1:]] end' "$FAKE_ISSUES"
     ;;
   issue:create)
+    assert_coord_issue_lock
     title=""; body_file=""; previous=""; labels=()
     for arg in "$@"; do
       case "$previous" in
@@ -195,3 +204,23 @@ refuse_out="$(ZF_CONFIG_ROOT="$tmp/refuse-cfg" run_zf_upsert --class refusing-ta
   --title 'Automation issue tracking incident' --body-file "$tmp/incident.md")"
 [[ "$refuse_out" == *'for class refusing-target-check'* ]]
 echo 'ok - a refusing roadmap.body_check_command does not block a pipeline-system incident'
+
+coord_remote="$tmp/coord-remote.git"
+coord_repo="$tmp/coord-repo"
+coord_class=coordinated-create
+coord_key="lock-issue-create-$coord_class"
+git init --bare --quiet "$coord_remote"
+git init --quiet "$coord_repo"
+git -C "$coord_repo" remote add origin "$coord_remote"
+printf 'coordination lock fixture\n' > "$tmp/coordinated.md"
+FAKE_COORD_TEST_REMOTE="$coord_remote" FAKE_COORD_TEST_KEY="$coord_key" \
+  ZF_COORD=on ZF_REPO_DIR="$coord_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_HOST_ID=test-upsert \
+  ZF_ISSUE_LOCK_DIR="$tmp/coord-locks" ZF_GH_REPO=test/repo REPO=test/repo \
+  bash "$SCRIPT_DIR/pipeline-issue-upsert.sh" --class "$coord_class" \
+    --title 'Coordinated issue create' --body-file "$tmp/coordinated.md" >/dev/null
+[[ "$(jq 'length' "$FAKE_ISSUES")" == 7 ]]
+coord_oid="$(git --git-dir="$coord_remote" rev-parse "refs/claims/$coord_key")"
+coord_claim="$(git --git-dir="$coord_remote" cat-file blob "$coord_oid:claim.json")"
+jq -e --arg key "$coord_key" '.key == $key and .owner == null and .release_reason == "released"' \
+  <<<"$coord_claim" >/dev/null
+echo 'ok - coordinated issue upsert holds a shared claim through list and create, then releases it'

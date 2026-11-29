@@ -156,6 +156,136 @@ coord_place_live_hosts() {
   printf '%s\n' "$output"
 }
 
+coord_observer_snapshot_json() {
+  local now renew_s ttl claim_refs status_refs ref key owner record issue stage owner_kind expires row claims='[]' peers='[]'
+  local heartbeat heartbeat_epoch age state status_readable=true claims_readable=true peer_claims draining
+  if ! coord_remote_enabled; then
+    printf '%s\n' '{"enabled":false,"status_readable":true,"claims_readable":true,"claims":[],"peers":[]}'
+    return 0
+  fi
+  if ! coord_remote_refresh; then
+    printf '%s\n' '{"enabled":true,"status_readable":false,"claims_readable":false,"claims":[],"peers":[{"host":"unknown","state":"unreadable","claims":[]}]}'
+    return 0
+  fi
+  now="$(coord_now_s 2>/dev/null || true)"
+  if [[ ! "$now" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' '{"enabled":true,"status_readable":false,"claims_readable":false,"claims":[],"peers":[{"host":"unknown","state":"unreadable","claims":[]}]}'
+    return 0
+  fi
+  renew_s="${ZF_COORD_RENEW_INTERVAL_S:-60}"
+  [[ "$renew_s" =~ ^[1-9][0-9]*$ ]] || renew_s=60
+  ttl=$((renew_s * 3))
+  if claim_refs="$(git -C "$COORD_REMOTE_REPO" for-each-ref --format='%(refname)' refs/seen/claims 2>/dev/null)"; then
+    while IFS= read -r ref; do
+      [[ "$ref" == refs/seen/claims/* ]] || continue
+      key="${ref#refs/seen/claims/}"
+      record="$(git -C "$COORD_REMOTE_REPO" cat-file blob "$ref:claim.json" 2>/dev/null || true)"
+      if [[ -z "$record" ]] || ! _coord_remote_record_valid "$key" "$record"; then
+        claims_readable=false
+        continue
+      fi
+      owner="$(jq -r '.owner // empty' <<<"$record")" || { claims_readable=false; continue; }
+      [[ "$key" =~ ^issue-([1-9][0-9]*)$ && -n "$owner" ]] || continue
+      issue="${BASH_REMATCH[1]}"
+      expires="$(jq -r '.expires_at' <<<"$record")" || { claims_readable=false; continue; }
+      [[ "$expires" =~ ^[0-9]+$ ]] || { claims_readable=false; continue; }
+      (( expires > now )) || continue
+      stage="$(jq -r '.stage' <<<"$record")" || { claims_readable=false; continue; }
+      owner_kind="$(jq -r '.owner_kind' <<<"$record")" || { claims_readable=false; continue; }
+      row="$(jq -cn --arg key "$key" --argjson issue "$issue" --arg stage "$stage" \
+        --arg owner_kind "$owner_kind" '{key:$key,issue:$issue,stage:$stage,owner_kind:$owner_kind}')" \
+        || { claims_readable=false; continue; }
+      claims="$(jq -cn --argjson claims "$claims" --argjson row "$row" '$claims + [$row]')" \
+        || { claims_readable=false; continue; }
+    done <<<"$claim_refs"
+  else
+    claims_readable=false
+  fi
+  if status_refs="$(git -C "$COORD_REMOTE_REPO" for-each-ref --format='%(refname)' refs/seen/status 2>/dev/null)"; then
+    while IFS= read -r ref; do
+      [[ "$ref" == refs/seen/status/* ]] || continue
+      key="${ref#refs/seen/status/}"
+      [[ "$key" != "${ZF_HOST_ID:-}" ]] || continue
+      if [[ ! "$key" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
+        state=unreadable
+        status_readable=false
+        row="$(jq -cn --arg host "$key" '{host:$host,state:"unreadable",claims:[]}')" || continue
+      else
+        record="$(git -C "$COORD_REMOTE_REPO" cat-file blob "$ref:worker.json" 2>/dev/null || true)"
+        if [[ -z "$record" ]] || ! coord_place_status_valid "$record" "$key" \
+          || ! jq -e '(has("claims")|not) or (.claims|type=="array" and all(.[]; type=="object" and (.key|type=="string")))' \
+            <<<"$record" >/dev/null 2>&1; then
+          state=unreadable
+          status_readable=false
+          row="$(jq -cn --arg host "$key" '{host:$host,state:"unreadable",claims:[]}')" || continue
+        else
+          heartbeat="$(jq -c '.heartbeat_at' <<<"$record")" || { status_readable=false; continue; }
+          heartbeat_epoch="$(coord_place_epoch "$(jq -r '.heartbeat_at' <<<"$record")" 2>/dev/null || true)"
+          if [[ ! "$heartbeat_epoch" =~ ^[0-9]+$ ]]; then
+            state=unreadable
+            status_readable=false
+            row="$(jq -cn --arg host "$key" '{host:$host,state:"unreadable",claims:[]}')" || continue
+          else
+            age=$((now - heartbeat_epoch))
+            if (( age < 0 )); then
+              state=unreadable
+              status_readable=false
+              row="$(jq -cn --arg host "$key" '{host:$host,state:"unreadable",claims:[]}')" || continue
+            else
+              state=live
+              (( age <= ttl )) || state=stale
+              draining="$(jq -r '.draining' <<<"$record")" || { status_readable=false; continue; }
+              peer_claims="$(jq -c '[.claims[]? | {key,stage:(.stage // ""),since:(.since // "")}]' <<<"$record")" || {
+                status_readable=false
+                continue
+              }
+              row="$(jq -cn --arg host "$key" --arg state "$state" --argjson heartbeat "$heartbeat" \
+                --argjson age "$age" --argjson draining "$draining" --argjson claims "$peer_claims" \
+                '{host:$host,state:$state,heartbeat_at:$heartbeat,age_s:$age,draining:$draining,claims:$claims}')" \
+                || { status_readable=false; continue; }
+            fi
+          fi
+        fi
+      fi
+      peers="$(jq -cn --argjson peers "$peers" --argjson row "$row" '$peers + [$row]')" || {
+        status_readable=false
+        continue
+      }
+    done <<<"$status_refs"
+  else
+    status_readable=false
+    peers='[{"host":"unknown","state":"unreadable","claims":[]}]'
+  fi
+  jq -cn --argjson claims "$claims" --argjson peers "$peers" \
+    --argjson status_readable "$status_readable" --argjson claims_readable "$claims_readable" \
+    '{enabled:true,status_readable:$status_readable,claims_readable:$claims_readable,
+      claims:($claims|sort_by(.issue)),peers:($peers|sort_by(.host))}'
+}
+
+coord_event_claim() {
+  local kind="${1:-}" day="${2:-}" identity="${3:-}" slug digest key now record status
+  coord_remote_enabled || return 0
+  [[ "$kind" =~ ^[[:alnum:]][[:alnum:]._:-]*$ && "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && -n "$identity" ]] || return 2
+  coord_remote_init || return 3
+  digest="$(printf '%s\0%s' "$kind" "$identity" | git -C "$COORD_REMOTE_REPO" hash-object --stdin 2>/dev/null)" || return 3
+  [[ "$digest" =~ ^[0-9a-f]{40,64}$ ]] || return 3
+  slug="$(printf '%s' "$kind" | LC_ALL=C tr -c 'A-Za-z0-9._-' '-')"
+  slug="${slug:0:32}"
+  key="event-$slug-$day-$digest"
+  if _coord_remote_read "$key"; then
+    return 1
+  else
+    status=$?
+  fi
+  (( status == 1 )) || return "$status"
+  [[ -z "$COORD_RECORD" ]] || return 1
+  now="$(coord_now_s)" || return 3
+  record="$(jq -cn --arg key "$key" --arg subject "$digest" --argjson now "$now" \
+    '{proto:1,version:1,key:$key,owner:null,owner_kind:"event",subject:$subject,unit:$key,stage:"alert",
+      generation:1,acquired_at:$now,renewed_at:$now,expires_at:0,released_at:$now,release_reason:"event"}')" || return 3
+  _coord_remote_store "$key" "" "$record"
+}
+
 coord_place_claim_record() {
   local key="$1" ref="refs/seen/claims/$1" record rc
   if git -C "$COORD_REMOTE_REPO" show-ref --verify --quiet "$ref"; then :; else

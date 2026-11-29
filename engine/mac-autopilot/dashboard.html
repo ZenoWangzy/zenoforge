@@ -1135,7 +1135,9 @@ function vCost(D) {
 const NET = {OK:["正常","ok"], BROKEN:["超预算","bad"], UNKNOWN:["覆盖不全","warn"], STALE:["采样中断","bad"], STARTING:["启动中","warn"], "NOT-INSTALLED":["未安装","bad"]};
 function sumHost(D) {
   const tr = D.traffic || {}, n = NET[tr.status] || ["未知","none"];
-  const st = [n[1], ...modMetrics(D,"host").map(m=>m.status), ...((((D.standards||{}).host_missing)||[]).length ? ["bad"] : [])];
+  const coordination = D.coordination || {}, peers = Array.isArray(coordination.peers) ? coordination.peers.filter(p => p && typeof p === "object") : [];
+  const peerProblem = coordination.enabled === true && (!coordination.status_readable || peers.some(p => p.state === "stale" || p.state === "unreadable"));
+  const st = [n[1], ...modMetrics(D,"host").map(m=>m.status), ...((((D.standards||{}).host_missing)||[]).length ? ["bad"] : []), ...(peerProblem ? ["warn"] : [])];
   return {st, s: worst(st), v: tr.gb_per_hour==null ? "—" : tr.gb_per_hour.toFixed(1), u:"GB/时", l: "网络，" + n[0]};
 }
 function area(pts, budget) {
@@ -1180,6 +1182,13 @@ function trafficTrend(days) {
 }
 function vHost(D) {
   const tr = D.traffic || {}, bud = tr.budget || {}, n = NET[tr.status] || ["未知","none"], c = D.config || {};
+  const coordination = D.coordination || {}, peers = Array.isArray(coordination.peers) ? coordination.peers.filter(p => p && typeof p === "object") : [];
+  const claims = Array.isArray(coordination.claims) ? coordination.claims.filter(x => x && typeof x === "object") : [];
+  const showCoordination = coordination.enabled === true && (peers.length > 0 || claims.length > 0 || !coordination.status_readable || !coordination.claims_readable);
+  const peerName = p => p.state === "live" ? "在线（live）" : p.state === "stale" ? "过期（stale）" : "不可读（unreadable）";
+  const peerRows = peers.map(p => `<div class="srow"><div class="nm">${esc(p.host || "unknown")}</div><b>${esc(peerName(p))}</b><div class="sub">${p.age_s == null ? "状态字段不可读" : `心跳 ${fDur(p.age_s)} 前`}${p.draining ? " · 正在退出" : ""}${(Array.isArray(p.claims) ? p.claims : []).filter(x => x && typeof x === "object").map(x => ` · ${esc(x.key)} ${esc(x.stage||"")}`).join("")}</div></div>`).join("");
+  const claimRows = claims.map(x => `<span class="tag">${x.issue == null ? esc(x.key||"issue claim") : `issue #${esc(x.issue)}`} · ${esc(x.stage||"claim")}</span>`).join("");
+  const coordinationPanel = showCoordination ? panel("network","跨主机协调", `${coordination.status_readable ? "" : `<div class="lg">${stChip("warn","peer status unreadable")}</div>`}${coordination.claims_readable ? "" : `<div class="lg">${stChip("warn","claims unreadable")}</div>`}${peerRows ? `<div class="rows">${peerRows}</div>` : emptyMsg(coordination.status_readable ? "没有远端 peer 状态" : "peer 状态不可读")}${claimRows ? `<div class="sub" style="margin-top:10px">活跃 issue claims</div><div class="issue-chips">${claimRows}</div>` : ""}`) : "";
   const hist = (tr.history||[]).filter(h=>h.gbh!=null).map(h=>({t:h.t, v:h.gbh}));
   const cats = Array.from(new Set([...Object.keys(tr.category_gb_per_hour||{}), ...Object.keys(tr.today_category_gb||{})]));
   const budBul = (label, v, b, unit, tip) => b==null ? "" : bullet({label, value:v, shown:v==null?"—":(v>=10?v.toFixed(0):v>=1?v.toFixed(1):v.toFixed(2)), unit, budget:true, healthy:b, unhealthy:b, status:v==null?"none":v<=b?"ok":"bad", meaning:tip, top:Math.max(b*1.6, 0.01)});
@@ -1193,6 +1202,7 @@ function vHost(D) {
 `)}
     ${panel("timer","每日流量趋势（近 14 天，柱为下载，细条为上传）", trafficTrend(tr.days))}
     ${cats.length ? panel("layers","各类流量对日预算", `<div class="buls">${cats.map(k=>budBul(k, (tr.today_category_gb||{})[k], (bud.category_gb_per_day||{})[k], "GB", `当前 ${((tr.category_gb_per_hour||{})[k]??0).toFixed(3)} GB/时，日预算 ${(bud.category_gb_per_day||{})[k]??"—"} GB`) || `<div class="bul zr s-none"><i class="ad s-none"></i><span class="bul-l">${esc(k)}</span><span></span><span class="bul-v"><b>${num((tr.today_category_gb||{})[k])}</b><small>GB</small></span></div>`).join("")}</div>`) : ""}
+    ${coordinationPanel}
 ${panel("clock","调度", `<div class="kcs">${kcard("clock","每拍间隔",num(Math.round((c.tick_seconds||600)/60))+"<small> 分</small>")}${kcard("workers","同时在岗上限",num(c.max_workers))}${kcard("git","自动合并",stChip(c.auto_merge?"ok":"warn", c.auto_merge?"开":"关"))}</div>`)}
     <details class="panel"><summary class="ph" style="cursor:pointer">${ic("knob")}配置参数</summary><div class="rows">${(D.knobs||[]).map(k=>`<div class="knob" data-tip="${esc(k.meaning)}"><code>${esc(k.key)}</code><b>${esc(typeof k.value==="object"?JSON.stringify(k.value):k.value)}</b></div>`).join("")}</div></details>
   </div>`;

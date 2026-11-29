@@ -398,7 +398,7 @@ file_incident_issue() {
     printf '## Observation\n\n%s\n\n## Evidence lines\n\n%s\n' "$summary" "$evidence"
   } > "$body_file"
   local output status
-  if output="$(ZF_GH_REPO="$INCIDENT_REPO" ZF_REPO="$INCIDENT_REPO" ZF_REPO_DIR="$ROOT" ZF_ENGINE_DIR="$engine_dir" \
+  if output="$(ZF_GH_REPO="$INCIDENT_REPO" ZF_REPO="$INCIDENT_REPO" ZF_REPO_DIR="$ROOT" ZF_ENGINE_DIR="$engine_dir" ZF_COORD="${ZF_COORD:-off}" \
     bash "$upsert" --class "$class" --title "$title" --body-file "$body_file" --lane pipeline-system \
     --label incident --repo "$target" 2>&1)"; then
     [[ -z "$output" ]] || printf '%s\n' "$output" >> "$LOG"
