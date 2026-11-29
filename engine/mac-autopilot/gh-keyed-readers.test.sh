@@ -57,15 +57,16 @@ gh_commit_check_runs_cached "$sha" >/dev/null || fail 'second in-progress read w
 
 sha=cccccccccccccccccccccccccccccccccccccccc
 printf '%s\n' '{"total_count":0,"check_runs":[]}' > "$response"
+calls_before="$(wc -l < "$calls")"
 GH_TICK_CACHE_DIR="$test_env_root/tick-five"
 gh_commit_check_runs_cached "$sha" >/dev/null || fail 'empty completed check runs were unavailable'
 GH_TICK_CACHE_DIR="$test_env_root/tick-six"
 gh_commit_check_runs_cached "$sha" >/dev/null || fail 'empty completed check runs were not shared'
-[[ "$(wc -l < "$calls")" == 5 ]] || fail 'empty completed check runs were not persisted'
+[[ "$(( $(wc -l < "$calls") - calls_before ))" == 1 ]] || fail 'empty completed check runs were not persisted'
 gh_commit_check_runs_invalidate "$sha"
 GH_TICK_CACHE_DIR="$test_env_root/tick-seven"
 gh_commit_check_runs_cached "$sha" >/dev/null || fail 'invalidated check runs could not be refreshed'
-[[ "$(wc -l < "$calls")" == 6 ]] || fail 'check-run invalidation kept the persistent cache'
+[[ "$(( $(wc -l < "$calls") - calls_before ))" == 2 ]] || fail 'check-run invalidation kept the persistent cache'
 
 sha=dddddddddddddddddddddddddddddddddddddddd
 command jq -cn '{total_count:101,check_runs:[range(0;100) | {name:("check-" + tostring),status:"completed",conclusion:"success"}]}' > "$response"
