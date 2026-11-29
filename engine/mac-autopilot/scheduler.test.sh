@@ -5229,7 +5229,7 @@ sched_case_hold_handoff_multiple_clones() {
 sched_run_case hold_handoff_multiple_clones
 
 sched_case_hold_handoff_open_pr() {
-  local existing
+  local existing census
   for existing in no yes outside-census stale; do
     new_tick_fixture "hold-handoff-open-pr-$existing"
     mkdir -p "$TF/agent-home/state"
@@ -5242,6 +5242,12 @@ sched_case_hold_handoff_open_pr() {
     fi
     command jq -n '[{number:779,headRefName:"agent/issue-779",title:"handoff with open PR",body:"Refs #779"}]' \
       > "$TF/handoff-lookup.json"
+    if [[ "$existing" == outside-census ]]; then
+      command jq -n '[]' > "$TF/pr-census.json"
+      census="$(tick_gh pr list --state open --json number,headRefOid,headRefName,baseRefName,isDraft)"
+      command jq -e 'all(.[]; .number != 779)' <<<"$census" >/dev/null \
+        || { echo 'not ok - PR #779 entered the outside-census tick before fallback' >&2; exit 1; }
+    fi
     command jq '.max_workers=1 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
     tick
     command jq -e '(.units|length)==1 and .units[0].issue==779 and .units[0].pr==779 and .units[0].branch=="agent/issue-779" and .units[0].stage=="repair-pending" and (.units[0].repair_hint|contains("issue comments"))' \
