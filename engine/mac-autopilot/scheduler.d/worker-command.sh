@@ -135,7 +135,7 @@ build_claude_implement_command() { # type model effort unit prompt failure workd
 
 # models.<role> = [model, effort, service_tier?]；provider selects codex, claude, or zcode CLI.
 build_codex_command() { # type model effort unit cold-prompt [new-failure] [workdir] [provider] [report-only-resume] [expected-session-id]
-  local type="$1" model="$2" effort="$3" unit="$4" prompt="$5" failure="${6-$5}" workdir="${7:-${ROOT:-$PWD}}" provider="${8:-$(provider_of "$2")}" report_only="${9:-false}" expected_session_id="${10:-}" sandbox_mode="danger-full-access" session_id="" session_file="" stored_service_tier="" usage prompt_arg role tier self_fix prior config_arg review_allowed_tools claude_cli_tools zcode_mode=yolo context_note
+  local type="$1" model="$2" effort="$3" unit="$4" prompt="$5" failure="${6-$5}" workdir="${7:-${ROOT:-$PWD}}" provider="${8:-$(provider_of "$2")}" report_only="${9:-false}" expected_session_id="${10:-}" sandbox_mode="danger-full-access" session_id="" session_file="" stored_service_tier="" usage prompt_arg role tier self_fix prior prior_model config_arg review_allowed_tools claude_cli_tools zcode_mode=yolo context_note
   local -a tier_args=() codex_config_args=() zcode_cmd=()
   local output_tokens
   CODEX_MODE=fresh
@@ -220,9 +220,10 @@ build_codex_command() { # type model effort unit cold-prompt [new-failure] [work
       [[ "$report_only" != true || "$session_id" == "$expected_session_id" ]] || return 1
       session_file="$(session_file_for_id "$session_id")"
       stored_service_tier="$(codex_session_service_tier "$session_file")"
+      prior_model="$(jqf -r '.model // empty' <<<"$prior")"
       if [[ "$(jqf -r '.provider // empty' <<<"$prior")" != codex ]]; then
         CODEX_PATH_REASON=provider-changed
-      elif [[ "$(jqf -r '.model // empty' <<<"$prior")" != "$model" ]]; then
+      elif [[ "$prior_model" != "$model" && ( -z "$prior_model" || ( "$self_fix" != true && "$report_only" != true ) ) ]]; then
         CODEX_PATH_REASON=model-changed
       elif [[ -z "$session_file" ]]; then
         CODEX_PATH_REASON=session-files-missing
@@ -238,6 +239,11 @@ build_codex_command() { # type model effort unit cold-prompt [new-failure] [work
       else
         CODEX_MODE=resume
         CODEX_PATH_REASON=same-provider-model
+        if [[ "$prior_model" != "$model" ]]; then
+          model="$prior_model"
+          CODEX_RESUME_MODEL="$model"
+          CODEX_PATH_REASON=resume-prior-model
+        fi
         CODEX_SESSION_ID="$session_id"
         CODEX_USAGE_START="$(session_usage_for_id "$session_id")"
         if [[ "$report_only" == true && "$session_id" != "$expected_session_id" ]]; then return 1; fi
@@ -245,6 +251,9 @@ build_codex_command() { # type model effort unit cold-prompt [new-failure] [work
           -c "model_reasoning_effort=$effort" ${tier_args[@]+"${tier_args[@]}"} "${CODEX_ENV_ARGS[@]}" \
           ${codex_config_args[@]+"${codex_config_args[@]}"} --json "$failure") || return 1
         return 0
+      fi
+      if [[ "$CODEX_PATH_REASON" != provider-changed && "$prior_model" != "$model" && ( "$self_fix" == true || "$report_only" == true ) ]]; then
+        CODEX_PATH_REASON=model-changed
       fi
     fi
   fi
