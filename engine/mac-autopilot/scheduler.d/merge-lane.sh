@@ -210,7 +210,7 @@ run_merge_lane_guarded() {
 # A unit that turned ready-to-merge after the tick's merge pass waited for the next full tick (about half a cycle).
 # The refill runs one pass when such a unit exists, at most once per merge_refill_min_seconds (60: 440 of 661 refill gaps in 24h were under 120s, p90 pass cost 47s of the 300s limit).
 # Nothing inside the pre-candidate stages can stop at the refill deadline (5 of 7 refill kills since 05:52Z, 2026-11-08), so check the budget between them.
-merge_refill_budget_spent() { # stage
+merge_refill_budget_spent() { if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then return 0; fi
   refill_stopped && return 0 # a refused ledger lock wait ended the refill; its one line is already in the log
   [[ "${TICK_LOCAL_REFILL:-false}" == true ]] && (( SECONDS >= ${AUTOPI_REFILL_LIMIT_SECONDS:-300} - 120 )) || return 1
   say "merge pass stopped before $1 at ${SECONDS}s: the refill budget is spent; the next refill resumes"
@@ -458,7 +458,7 @@ run_merge_lane_pass() {
   detail_started=$SECONDS
   declare -gA PASS_STEP_SECS=() PASS_STEP_COUNT=(); PASS_SLOW_SECS=-1; PASS_SLOW_PR=""; PASS_SLOW_OUTCOME=""
   while IFS= read -r ready; do
-    [[ -z "$ready" || "$ready" == "null" ]] && break
+    [[ -z "$ready" || "$ready" == "null" ]] && break; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then break; fi
     tick_prs_prime
     id="$(jqf -r .id <<<"$ready")"; pr="$(jqf -r .pr <<<"$ready")"
     if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr" "$(jqf -r '.issue // empty' <<<"$ready")"; then continue; fi

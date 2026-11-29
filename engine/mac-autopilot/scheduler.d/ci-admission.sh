@@ -369,10 +369,12 @@ ci_admission() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_a
   (( detail_elapsed < 2 )) || say "ci admission detail hotfix_classification=${detail_elapsed}s"
   detail_started=$SECONDS
   ci_ready_hotfix_gated
+  if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then return 0; fi
   detail_elapsed=$((SECONDS - detail_started))
   (( detail_elapsed < 2 )) || say "ci admission detail gated_ready=${detail_elapsed}s"
   detail_started=$SECONDS
   ci_defer_unapproved
+  if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then return 0; fi
   detail_elapsed=$((SECONDS - detail_started))
   (( detail_elapsed < 2 )) || say "ci admission detail defer_unapproved=${detail_elapsed}s"
   detail_started=$SECONDS
@@ -390,6 +392,7 @@ ci_admission() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_a
 # the tick yields it. The tick keeps running ci_admission itself unless a station pass started recently.
 ci_in_station() { [[ -n "${CI_STATION_DEADLINE:-}" ]]; }
 ci_pass_stop() { # 0 = stop before the next unit: PAUSE appeared, or the station's own time bound is spent
+  if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then return 0; fi
   ci_in_station || return 1
   if [[ -e "$PAUSE_FILE" ]]; then say "ci station stopped: paused by $PAUSE_FILE"; return 0; fi
   (( SECONDS >= CI_STATION_DEADLINE ))

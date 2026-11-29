@@ -12,15 +12,27 @@ aged_pr_reserved() {
 }
 
 aged_pr_admission_run() {
-  local fd rc=0
+  local fd turn_fd rc=0
   if [[ "${AGED_PR_ADMISSION_FD:-}" =~ ^[0-9]+$ ]]; then "$@"; return $?; fi
   [[ -n "${A:-}" && -d "$A" ]] || { "$@"; return $?; }
-  exec {fd}>"$A/.aged-pr-admission.lock" || return 1
-  flock -s -n "$fd" || { exec {fd}>&-; return 1; }
+  exec {turn_fd}>"$A/.aged-pr-admission-turnstile" || return 1
+  flock -s -n "$turn_fd" || { exec {turn_fd}>&-; return 1; }
+  exec {fd}>"$A/.aged-pr-admission.lock" || { exec {turn_fd}>&-; return 1; }
+  flock -s -n "$fd" || { exec {fd}>&-; exec {turn_fd}>&-; return 1; }
+  exec {turn_fd}>&-
   local AGED_PR_ADMISSION_FD="$fd"
   "$@" || rc=$?
   exec {fd}>&-
   return "$rc"
+}
+
+aged_pr_admission_yield_requested() {
+  local fd rc=0
+  [[ "${AGED_PR_ADMISSION_FD:-}" =~ ^[0-9]+$ ]] || return 1
+  exec {fd}>"$A/.aged-pr-admission-turnstile" || return 0
+  flock -s -n "$fd" || rc=$?
+  exec {fd}>&-
+  [[ "$rc" != 0 ]]
 }
 
 aged_pr_any_reservation() {

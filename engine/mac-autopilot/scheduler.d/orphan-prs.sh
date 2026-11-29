@@ -320,6 +320,8 @@ aged_pr_lifecycle() {
     [[ "$prn" =~ ^[0-9]+$ && "$head" =~ $SHA_RE ]] || continue
     jq -e --argjson p "$prn" 'index($p) != null' <<<"$live_prs" >/dev/null && continue
     n="$(aged_pr_intent_issue "$branch")"
+    if [[ -z "$n" ]]; then n="$(jqf -r --argjson pr "$prn" '[.units[] | select(.pr == $pr) | .issue | select(type == "number" and . > 0)] | unique | if length == 1 then .[0] elif length == 0 then empty else "ambiguous" end' <(units_history_index))" || continue; fi
+    [[ "$n" != ambiguous ]] || continue
     handoff_pr_waiting "$prn" "${n:-0}" && continue
     created_epoch="$(ap_iso_epoch "$created")"
     [[ "$created_epoch" =~ ^[0-9]+$ && "$created_epoch" -gt 0 ]] || continue

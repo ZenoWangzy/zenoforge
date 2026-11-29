@@ -15,27 +15,57 @@ aged_pr_save() {
 }
 
 aged_pr_reserve() {
-  local fd file="$A/.aged-pr-reservations/pr-$prn.json" issue="${n:-0}" tmp worker_status=0
+  local fd turn_fd file="$A/.aged-pr-reservations/pr-$prn.json" issue="${n:-0}" tmp worker_status=0 gate_status=0 own_lock=false lock_started
+  local wait_seconds="${AGED_PR_ADMISSION_WAIT_SECONDS:-10}"
+  [[ "$wait_seconds" =~ ^[1-9][0-9]*$ ]] || wait_seconds=10
   mkdir -p -- "${file%/*}" || return 1
-  exec {fd}>"$A/.aged-pr-admission.lock" || return 1
-  if ! flock -x -n "$fd"; then exec {fd}>&-; return 75; fi
-  if aged_pr_reserved "$prn" "$issue"; then
-    exec {fd}>&-
-    return 1
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; own_lock=true; fi
+  release_scheduler_lock
+  exec {turn_fd}>"$A/.aged-pr-admission-turnstile" || gate_status=1
+  if (( gate_status == 0 )); then flock -x -w "$wait_seconds" "$turn_fd" || gate_status=75; fi
+  if (( gate_status == 0 )); then exec {fd}>"$A/.aged-pr-admission.lock" || gate_status=1; fi
+  if (( gate_status == 0 )); then flock -x -w "$wait_seconds" "$fd" || gate_status=75; fi
+  if (( gate_status == 0 )); then
+    tick_prs_changed
+    AUTOPI_GH_TIMEOUT_SECONDS=8 aged_pr_read_remote "$prn" || gate_status=1
+    if (( gate_status == 0 )); then jqf -e --arg head "$head" '.state == "OPEN" and .headRefOid == $head and .baseRefName == "main"' <<<"$AGED_PR_REMOTE" >/dev/null || gate_status=1; fi
   fi
-  aged_pr_has_worker "$prn" "$issue" || worker_status=$?
-  if [[ "$worker_status" != 1 ]]; then exec {fd}>&-; [[ "$worker_status" != 0 ]] || return 75; return 1; fi
+  if (( gate_status != 0 )); then
+    [[ -z "${fd:-}" ]] || exec {fd}>&-; fd=""
+    [[ -z "${turn_fd:-}" ]] || exec {turn_fd}>&-; turn_fd=""
+  fi
+  lock_started=$SECONDS
+  phase_mark lock_wait
+  if ! acquire_scheduler_lock_wait "$wait_seconds"; then
+    TICK_LOCK_WAIT=$((TICK_LOCK_WAIT + SECONDS - lock_started))
+    [[ -z "${fd:-}" ]] || exec {fd}>&-
+    [[ -z "${turn_fd:-}" ]] || exec {turn_fd}>&-
+    reacquire_scheduler_lock_timed || return 1
+    phase_mark aged_pr_lifecycle
+    [[ "$own_lock" != true ]] || release_scheduler_lock
+    return 75
+  fi
+  TICK_LOCK_WAIT=$((TICK_LOCK_WAIT + SECONDS - lock_started))
+  phase_mark aged_pr_lifecycle
+  if (( gate_status == 0 )); then aged_pr_row_revalidate || gate_status=1; fi
+  if (( gate_status == 0 )) && jqf -e --argjson pr "$prn" 'index($pr) != null' <<<"$live_prs" >/dev/null; then gate_status=1; fi
+  if (( gate_status == 0 )) && handoff_pr_waiting "$prn" "$issue"; then gate_status=1; fi
+  if (( gate_status == 0 )) && aged_pr_reserved "$prn" "$issue"; then gate_status=1; fi
+  if (( gate_status == 0 )); then
+    aged_pr_has_worker "$prn" "$issue" || worker_status=$?
+    if [[ "$worker_status" != 1 ]]; then if [[ "$worker_status" == 0 ]]; then gate_status=75; else gate_status=1; fi; fi
+  fi
   tmp="$file.$BASHPID.tmp"
-  if ! jqf -cn --argjson pr "$prn" --argjson issue "$issue" --arg branch "$branch" --arg head "$head" \
+  if (( gate_status == 0 )) && { ! jqf -cn --argjson pr "$prn" --argjson issue "$issue" --arg branch "$branch" --arg head "$head" \
     --arg created "$created" --argjson age "$age" --arg behind "${behind:-?}" --arg action "$action" \
     --arg class "$close_class" --arg reason "$close_reason" --arg title "$intent_title" --arg body "$intent_body" \
     --arg since "$(date -u -d "@$((NOW_EPOCH - 60))" +%FT%TZ)" \
     '{pr:$pr,issue:$issue,branch:$branch,head:$head,created:$created,age:$age,behind:$behind,action:$action,class:$class,reason:$reason,title:$title,body:$body,since:$since,replacement:null,pr_closed:false,issue_closed:false,unit_closed:false}' > "$tmp" \
-    || ! mv -- "$tmp" "$file"; then
-    exec {fd}>&-
-    return 1
-  fi
-  exec {fd}>&-
+    || ! mv -- "$tmp" "$file"; }; then gate_status=1; fi
+  [[ -z "${fd:-}" ]] || exec {fd}>&-
+  [[ -z "${turn_fd:-}" ]] || exec {turn_fd}>&-
+  [[ "$own_lock" != true ]] || release_scheduler_lock
+  return "$gate_status"
 }
 
 aged_pr_find_or_create() {
@@ -67,6 +97,14 @@ aged_pr_close_remote_issue() {
 }
 
 aged_pr_make_ready() {
+  coord_with_ticket "issue-$1" -- aged_pr_ready_if_held "$1"
+}
+
+aged_pr_ready_if_held() {
+  local issue_json
+  issue_json="$(gh issue view "$1" --json number,state,labels 2>/dev/null)" || return 1
+  jqf -e --argjson n "$1" '.number == $n and .state == "OPEN" and (.labels | type == "array")' <<<"$issue_json" >/dev/null || return 1
+  jqf -e 'any(.labels[]?; .name == "on-hold")' <<<"$issue_json" >/dev/null || return 0
   scheduler_issue_transition "$1" ready-for-agent "bare-hold-release:aged-pr-$prn" >/dev/null 2>&1
 }
 

@@ -356,7 +356,7 @@ register_new_issues_pass() {
   fi
   (( existing_only )) || intake_skip_cache_load; intake_walk_started=$SECONDS # the existing walk never reads the skip cache
   while IFS=$'\t' read -r n lane title labels issue64 issue_updated_at; do
-    intake_step_at=$SECONDS; [[ "$n" =~ ^[0-9]+$ ]] || { intake_skip badrow; continue; }
+    intake_step_at=$SECONDS; [[ "$n" =~ ^[0-9]+$ ]] || { intake_skip badrow; continue; }; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then break; fi
     if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "" "$n"; then intake_skip aged-pr-reserved; continue; fi
     [[ -z "${intake_seen_candidates[$n]:-}" ]] || continue
     intake_seen_candidates[$n]=1

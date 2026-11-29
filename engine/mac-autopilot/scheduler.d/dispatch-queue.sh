@@ -259,7 +259,7 @@ dispatch_pending_pass() {
   TICK_FOOTPRINT_DEFERRED=(); TICK_FOOTPRINT_DEFER_DETAIL=()
   for dispatch_pass in 1 2; do
   while read -r u; do
-    [[ -n "$u" ]] || continue
+    [[ -n "$u" ]] || continue; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then break; fi
     dmark "after_$dispatch_step_last" # the previous row's skip, park or escalate path after its last step
     dispatch_live_prime
     paused_midrun dispatch && break

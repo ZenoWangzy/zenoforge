@@ -443,6 +443,7 @@ ready_changes_requested_sweep() {
   local id pr since items requested
   [[ -n "${TICK_PRS:-}" ]] || return 0
   while IFS=$'\t' read -r id pr since; do
+    if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then break; fi
     [[ "$pr" =~ ^[0-9]+$ ]] || continue
     if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr" ""; then continue; fi
     requested="$(tick_pr_has_changes_requested "$pr")" || { say "ready unit=$id pr=$pr: human feedback unreadable, retry next tick"; continue; }
