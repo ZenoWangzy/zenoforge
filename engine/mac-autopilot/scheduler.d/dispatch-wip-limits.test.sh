@@ -163,6 +163,7 @@ coord_acquire() { fail 'coordination-off dispatch acquired a claim'; return 1; }
 dispatch_claim_prepare not-started "$new_unit" implement || fail 'coordination-off claim gate refused'
 [[ "$(sha256sum "$UNITS" | cut -d' ' -f1)" == "$units_before" ]] || fail 'coordination-off claim gate changed units.json'
 [[ "$(sha256sum "$LOG" | cut -d' ' -f1)" == "$log_before" ]] || fail 'coordination-off claim gate changed scheduler.log'
+TICK_STARTED_WIP_COUNT="$STARTED_WIP_LIMIT"
 room_attempt second-implement implement '{"id":"second-implement","stage":"implement-pending"}'
 expect_rc 'implement at WIP limit' 1 "$ROOM_RC"
 grep -Fqx 'dispatch why unit=second-implement gate=wip-limit' "$LOG" || fail 'implement at WIP limit did not record reason wip-limit'
