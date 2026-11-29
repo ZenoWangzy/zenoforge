@@ -692,7 +692,7 @@ assert_eq "repeat conclusion inside the grace window only escalates" 'concluded:
 state_merge 590130 '.concluded_blocker_recovery.supervisor_escalated_at = ((now - 3601) | todate) | .state_changed_at = .concluded_blocker_recovery.supervisor_escalated_at'
 reconcile_blocking_issue_root "$(cat "$TEST_HOME/grace-root.json")" '[]'
 assert_eq "repeat conclusion past the grace window closes not-planned with the reason" 'wontfix:close-not-planned:1' \
-  "$(jq -r '[.state, .run.conclusion.route] | join(\":\")' "$STATE_DIR/590130.json"):$(grep -c 'gh issue close 590130 ' "$ROOT_WRITE_LOG" || true)"
+  "$(jq -r '[.state, .run.conclusion.route] | join(":")' "$STATE_DIR/590130.json"):$(grep -c 'gh issue close 590130 ' "$ROOT_WRITE_LOG" || true)"
 assert_contains "last bot comment gives the repeat conclusion reason" \
   "$(awk '/^comment:590130$/ { body = ""; capture = 1; next } /^comment:|^gh / { capture = 0 } capture { body = body $0 "\n" } END { print body }' "$ROOT_WRITE_LOG")" \
   'repeated conclusion after recut, no change in 1 h'
@@ -708,7 +708,7 @@ state_merge 590132 '.concluded_blocker_recovery.supervisor_escalated_at = ((now 
 old_escalated_at="$(jq -r '.concluded_blocker_recovery.supervisor_escalated_at' "$STATE_DIR/590132.json")"
 reconcile_blocking_issue_root "$(cat "$TEST_HOME/grace-new-episode.json")" '[]'
 assert_eq "a new episode resets the grace clock" 'concluded:true:1:0' \
-  "$(jq -r --arg old "$old_escalated_at" '[.state, (.concluded_blocker_recovery.supervisor_escalated_at != $old | tostring)] | join(\":\")' "$STATE_DIR/590132.json"):$(grep -c 'concluded-blocker-recovery issue=#590132' "$AGENT_HOME/supervisor-inbox"):$(grep -c 'gh issue close 590132 ' "$ROOT_WRITE_LOG" || true)"
+  "$(jq -r --arg old "$old_escalated_at" '[.state, (.concluded_blocker_recovery.supervisor_escalated_at != $old | tostring)] | join(":")' "$STATE_DIR/590132.json"):$(grep -c 'concluded-blocker-recovery issue=#590132' "$AGENT_HOME/supervisor-inbox"):$(grep -c 'gh issue close 590132 ' "$ROOT_WRITE_LOG" || true)"
 
 state_merge 590132 '.state = "needs-info" | .concluded_blocker_recovery.supervisor_escalated_at = ((now - 3601) | todate)'
 needs_info_resume_answered_issue 590132 '{"number":590132,"state":"OPEN","labels":[{"name":"needs-info"}]}'
