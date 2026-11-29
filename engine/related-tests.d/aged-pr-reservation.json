@@ -5,6 +5,7 @@
   "engine/mac-autopilot/scheduler.d/dispatch.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
   "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
   "engine/mac-autopilot/scheduler.d/intake.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh", "engine/mac-autopilot/intake-handoff-skip.test.sh"],
+  "engine/mac-autopilot/scheduler.d/intake-index.sh": ["engine/mac-autopilot/intake-handoff-skip.test.sh"],
   "engine/mac-autopilot/scheduler.d/ci-admission.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
   "engine/mac-autopilot/scheduler.d/ci-status.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
   "engine/mac-autopilot/scheduler.d/conflict-resolve.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],

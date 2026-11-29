@@ -168,6 +168,18 @@ intake_op() { # append one wait-mark operation (a JSON line) to the walk's queue
   [[ -n "$wait_ops" ]] || wait_ops="$A/.intake-wait-ops.$BASHPID.$RANDOM"
   printf '%s\n' "$1" >> "$wait_ops"
 }
+intake_census_clear_pending() {
+  local unit pr issue reserved='[]'
+  local -a reserved_ids=()
+  if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation; then
+    while IFS= read -r unit; do
+      pr="$(jqf -r '.pr // empty' <<<"$unit")"; issue="$(jqf -r '.issue // empty' <<<"$unit")"
+      if aged_pr_reserved "$pr" "$issue"; then reserved_ids+=("$(jqf -r .id <<<"$unit")"); fi
+    done < <(jqf -c '.units[] | select(.hold_handoff_lookup_pending == true) | {id,pr,issue}' "$UNITS")
+    if (( ${#reserved_ids[@]} )); then reserved="$(jqf -n --args '$ARGS.positional' "${reserved_ids[@]}")" || return 1; fi
+  fi
+  units_update --argjson reserved "$reserved" '.units |= map(if .hold_handoff_lookup_pending == true and (.id as $id | $reserved | index($id) == null) then del(.hold_handoff_lookup_pending) | if ((.hold_handoff_wait_issues // []) | length) == 0 then del(.hold_handoff_waiting) else . end else . end)'
+}
 intake_ops_flush() { # the queued wait-mark operations as one ledger update, applied in order with the same jq each row ran one by one
   [[ -n "$wait_ops" ]] || return 0
   if [[ -s "$wait_ops" ]]; then

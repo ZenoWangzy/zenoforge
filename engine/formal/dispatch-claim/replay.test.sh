@@ -24,6 +24,8 @@ fn() { sed -n "/^$2() {/,/^}/p" "$SD/$1"; }  # the real function text, nothing e
 source <(fn core.sh jqf); source <(fn units.sh unit_field)
 [[ ! -f "$SD/worker-scope.sh" ]] || source "$SD/worker-scope.sh"
 source "$SD/harvest-workers.sh"; source <(fn dispatch.sh dispatch)
+source <(fn dispatch.sh dispatch_start)
+[[ ! -f "$SD/aged-pr-reservations.sh" ]] || source "$SD/aged-pr-reservations.sh"
 # Stubs for what dispatch() needs around the claim: the worker command, the GitHub census, state writes, liveness.
 build_codex_command() { CODEX_COMMAND=(sleep 300); CODEX_MODE=fresh; CODEX_PATH_REASON=replay; CODEX_SESSION_ID=""; CODEX_USAGE_START=0; }
 tick_prs() { cat "$GH_PRS"; }
@@ -40,6 +42,12 @@ try() { # refill? -> HELD / LAUNCHED
 }
 result() { echo "RESULT $1: $2"; }
 
+if declare -F aged_pr_reserved >/dev/null 2>&1; then
+  mkdir -p "$A/.aged-pr-reservations"
+  printf '%s\n' '{"pr":501,"issue":99,"replacement":null}' > "$A/.aged-pr-reservations/pr-501.json"
+  [[ "$(try true)" == HELD ]] || { echo "replay setup failed: reserved dispatch launched"; exit 2; }
+  command unlink "$A/.aged-pr-reservations/pr-501.json"
+fi
 # Trace steps (refill-gap.cfg): refill launches w1, w1 opens a PR and dies without a report, the claim is released, a tick dispatches again.
 [[ "$(try true)" == LAUNCHED ]] || { echo "replay setup failed: first dispatch held"; exit 2; }              # Snap/Check/Claim/Launch(refill)
 result live-worker-guard "$(try false)"                                                                       # second tick while w1 lives

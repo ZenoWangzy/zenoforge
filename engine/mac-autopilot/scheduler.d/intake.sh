@@ -226,6 +226,10 @@ startable_pending_count() { # pending units eligible to start under intake's #15
 # time (a long hold is measured from its start) and goes when a pass gets past the held checks, which is when intake can add.
 intake_hold_mark() { [[ -e "$A/intake-held-since" ]] || date -u +%Y-%m-%dT%H:%M:%SZ > "$A/intake-held-since"; }
 intake_census_prime() { # the open-PR census the handoff block reads; register_new_issues calls it, and so does a tick that left the walk to the existing-walk station
+  if [[ -z "${AGED_PR_ADMISSION_FD:-}" && -n "${A:-}" && -d "$A" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then
+    aged_pr_admission_run intake_census_prime "$@" && return 0
+    HANDOFF_CENSUS_PARTIAL=1; HANDOFF_PR_CENSUS='[]'; HANDOFF_WAIT_PRS='[]'; HANDOFF_WAIT_BRANCHES='[]'; return 1
+  fi
   local light
   HANDOFF_CENSUS_PARTIAL=0; HANDOFF_WAIT_PRS='[]'; HANDOFF_WAIT_BRANCHES='[]'
   tick_prs_prime
@@ -233,9 +237,9 @@ intake_census_prime() { # the open-PR census the handoff block reads; register_n
   jqf -e 'type == "array" and all(.[]; (.number | type)=="number" and (.labels | type)=="array" and all(.labels[]; (.name | type)=="string"))' <<<"${HANDOFF_PR_CENSUS:-}" >/dev/null || HANDOFF_PR_CENSUS=""
   if [[ -z "$HANDOFF_PR_CENSUS" ]]; then
     HANDOFF_CENSUS_PARTIAL=1; HANDOFF_PR_CENSUS='[]'
-    while read -r pr_number; do handoff_include_pr "$pr_number" || true; done < <(jqf -r '[.units[] | select((.stage | IN("merged","landed","closed","done","wontfix","duplicate")) | not) | .pr | select(type=="number")] | unique | .[]' "$UNITS")
+    while read -r pr_number; do if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr_number" ""; then continue; fi; handoff_include_pr "$pr_number" || true; done < <(jqf -r '[.units[] | select((.stage | IN("merged","landed","closed","done","wontfix","duplicate")) | not) | .pr | select(type=="number")] | unique | .[]' "$UNITS")
   else
-    units_update '.units |= map(if .hold_handoff_lookup_pending == true then del(.hold_handoff_lookup_pending) | if ((.hold_handoff_wait_issues // []) | length) == 0 then del(.hold_handoff_waiting) else . end else . end)'
+    intake_census_clear_pending
   fi
 }
 register_new_issues_pass() {
