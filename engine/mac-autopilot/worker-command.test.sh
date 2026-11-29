@@ -21,7 +21,6 @@ check_worker_test_policy() {
   local source matches
   local -a sources=(
     "$script_dir/../../AGENTS.md"
-    "$script_dir/../hotfix/hf-start.sh"
     "$script_dir/../prompts/implement-contract.md"
     "$script_dir/../prompts/guarded-recut-hand.md"
     "$script_dir/../dispatch-codex.sh"

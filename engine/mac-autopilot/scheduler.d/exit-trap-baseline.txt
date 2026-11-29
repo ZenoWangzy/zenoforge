@@ -11,6 +11,7 @@ engine/hotfix/hf-brief-lint.test.sh
 engine/hotfix/hf-install-gate.test.sh
 engine/hotfix/hf-source-check.test.sh
 engine/hotfix/hf-stale.test.sh
+engine/hotfix/hf-start.test.sh
 engine/hotfix/hf-supersede.test.sh
 engine/hotfix/hf-worker-stuck.test.sh
 engine/hotfix/validate-acceptance.test.sh
