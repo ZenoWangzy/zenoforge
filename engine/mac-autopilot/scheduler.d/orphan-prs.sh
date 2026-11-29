@@ -332,6 +332,7 @@ aged_pr_lifecycle() {
     [[ "$m_n" =~ ^[0-9]+$ ]] || { say "aged PR#$prn: new ticket URL unparsable: ${m_url:-empty}; PR left open"; continue; }
     if [[ -n "$n" ]]; then
       gh issue close "$n" --comment "Autopilot 旧 PR 生命周期（#4360）：此票的意图已按当前 main 重开为 #${m_n}（原 PR #${prn} 超龄关闭，新票带原意图摘要）。本票随之关闭，如有问题请 reopen。" >/dev/null 2>&1 \
+        && { gh_issue_state_invalidate "${REPO:-${ZF_REPO:-}}" "$n" || :; } \
         || say "aged PR#$prn: supersede-close of issue #$n failed; new ticket #${m_n} stands"
     fi
     aged_pr_close "$prn" "$branch" "$age" "${behind:-?}" "仍需要" "原意图已按新 main 重开为 #${m_n}" "$m_n" || continue

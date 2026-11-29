@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
+
+engine_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+source "$engine_dir/engine/mac-autopilot/scheduler.d/locks-views.sh"
+source "$engine_dir/engine/lib.d/gh-key-cache.sh"
+
+fail() { echo "closed-unit-state-cache.test.sh: $*" >&2; exit 1; }
+jqf() { jq "$@"; }
+unit_field() { printf '7\n'; }
+closed_unit_state_read() { printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}'; }
+
+REPO=fixture/repo
+GH_KEY_CACHE_REPO="$REPO"
+GH_KEY_CACHE_DIR="$test_env_root/issue-state-cache"
+GH_CALLS="$test_env_root/issue-state-calls"
+FAKE_ISSUE_STATE=open
+: > "$GH_CALLS"
+
+gh() {
+  [[ "$*" == "api repos/$REPO/issues/7 --jq .state" ]] || fail "unexpected gh call: $*"
+  printf 'call\n' >> "$GH_CALLS"
+  printf '%s\n' "$FAKE_ISSUE_STATE"
+}
+
+issue_state_calls() { wc -l < "$GH_CALLS" | tr -d ' '; }
+
+for _ in 1 2 3; do
+  closed_unit_stop_loss_open unit || fail 'open stop-loss issue was not accepted'
+done
+[[ "$(issue_state_calls)" == 1 ]] || fail 'three reads did not share one REST call'
+printf 'issue-state-calls=%s\n' "$(issue_state_calls)"
+
+gh_issue_state_invalidate "$REPO" 7
+closed_unit_stop_loss_open unit || fail 'invalidated open state was not accepted'
+[[ "$(issue_state_calls)" == 2 ]] || fail 'invalidation did not cause a new REST call'
+printf 'issue-state-calls=%s\n' "$(issue_state_calls)"
+
+FAKE_ISSUE_STATE=weird
+if closed_unit_stop_loss_open unit; then fail 'invalid issue state was accepted'; else rc=$?; fi
+[[ "$rc" == 2 && "$(issue_state_calls)" == 3 ]] || fail 'invalid issue state did not return 2 after one REST call'
+if closed_unit_stop_loss_open unit; then fail 'invalid issue state was accepted from cache'; else rc=$?; fi
+[[ "$rc" == 2 && "$(issue_state_calls)" == 4 ]] || fail 'invalid issue state was cached or did not return 2'
