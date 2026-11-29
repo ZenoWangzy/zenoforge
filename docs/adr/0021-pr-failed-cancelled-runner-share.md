@@ -1,4 +1,4 @@
-# PR failed and cancelled runner share uses job time
+# ADR 0021: PR failed and cancelled runner share uses job time
 <!-- adr-header v1 -->
 > **Status:** accepted
 > **Decision:** Measure failed and cancelled PR CI runner time as the share of all PR CI runner time, using `pull_request` and `pull_request_target` jobs. Keep the healthy bound at 20%; use 100%, the metric's maximum, as the unhealthy bound.
