@@ -2,7 +2,7 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../test-env.sh"
 here=$(cd "$(dirname "$0")" && pwd -P)
-t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+t=$(mktemp -d)
 mkdir -p "$t/repo/packages/fruit-industry-pack" "$t/bin" "$t/config" "$t/empty" "$t/remote/tmp" "$t/remote/live"
 git init -q --bare "$t/origin.git"
 git init -q -b main "$t/repo"
