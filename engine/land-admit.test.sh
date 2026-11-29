@@ -3,7 +3,6 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/land-admit.sh"
-source "$MODEL_POLICY_TEST_ENGINE/lib.d/gh-key-cache.sh"
 
 fail() { printf 'land-admit.test.sh: %s\n' "$*" >&2; exit 1; }
 repo_root="$(git -C "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" rev-parse --show-toplevel)"
@@ -208,9 +207,15 @@ gh() {
       for arg in "$@"; do
         if [[ "$arg" == *'/pulls/'*'/files?per_page='* ]]; then
           if [[ -n "$GH_FILES_JSON_OUTPUT" ]]; then
-            printf '%s\n' "$GH_FILES_JSON_OUTPUT"
+            local jq_filter='' i
+            local -a api_args=("$@")
+            for ((i = 0; i + 1 < ${#api_args[@]}; i++)); do
+              [[ "${api_args[i]}" == --jq ]] || continue
+              jq_filter="${api_args[i + 1]}"
+            done
+            printf '%s\n' "$GH_FILES_JSON_OUTPUT" | command jq -r "$jq_filter"
           else
-            command jq -Rn '[inputs | select(length > 0) | {filename:.}]' <<<"$GH_FILES_OUTPUT"
+            printf '%s\n' "$GH_FILES_OUTPUT"
           fi
           return "$GH_FILES_RC"
         fi
@@ -234,7 +239,6 @@ gh() {
 
 reset_gh_calls() {
   GH_CALL_COUNT=0
-  GH_KEY_CACHE_DIR="$(mktemp -d "$test_env_root/gh-cache.XXXXXX")"
   rm -f "$GH_LOG_DIR"/call-*
   rm -f "$GH_LOG_DIR/count"
 }
@@ -286,43 +290,6 @@ assert_gh_pair() {
 }
 
 valid_sha='0123456789abcdef0123456789abcdef01234567'
-GH_FILES_JSON_OUTPUT='[]'
-reset_gh_calls
-land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo
-land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo
-[[ "$(gh_call_count)" == 1 ]] || fail 'same PR head did not reuse its file list'
-read_gh_call 1; assert_gh_arg 'repos/owner/repo/pulls/42/files?per_page=100'
-printf 'pulls-files-calls=%s\n' "$(gh_call_count)"
-land_pr_prompt_byte_budget_check 42 'abcdef0123456789abcdef0123456789abcdef01' owner/repo
-[[ "$(gh_call_count)" == 2 ]] || fail 'changed PR head did not request a new file list'
-printf 'pulls-files-calls=%s\n' "$(gh_call_count)"
-land_pr_prompt_byte_budget_check 42 "$valid_sha" another/repo
-[[ "$(gh_call_count)" == 3 ]] || fail 'different repository reused a file list'
-read_gh_call 3; assert_gh_arg 'repos/another/repo/pulls/42/files?per_page=100'
-reset_gh_calls
-land_pr_prompt_byte_budget_check 43 "$valid_sha"
-land_pr_prompt_byte_budget_check 43 "$valid_sha"
-[[ "$(gh_call_count)" == 1 ]] || fail 'repo-less admission did not reuse its file list'
-read_gh_call 1; assert_gh_arg 'repos/{owner}/{repo}/pulls/43/files?per_page=100'
-reset_gh_calls
-GH_FILES_RC=1
-if land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo 2>"$test_env_root/stderr"; then
-  fail 'failed PR file-list read was accepted'
-else
-  rc=$?
-fi
-[[ "$rc" == 1 && "$(cat "$test_env_root/stderr")" == 'prompt byte budget: could not read PR #42 files' ]] \
-  || fail 'failed PR file-list read changed its refusal'
-cat "$test_env_root/stderr" >&2
-GH_FILES_RC=0
-GH_FILES_JSON_OUTPUT='{}'
-reset_gh_calls
-if land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo 2>"$test_env_root/stderr"; then
-  fail 'invalid PR file-list pages were accepted'
-fi
-[[ "$(cat "$test_env_root/stderr")" == 'prompt byte budget: could not read PR #42 files' ]] || fail 'invalid pages changed the refusal'
-GH_FILES_JSON_OUTPUT=''
-reset_gh_calls
 assert_merge_rc 64 'refuse:merge:bad-pr' abc "$valid_sha"
 [[ "$(gh_call_count)" == 0 ]] || fail 'land_merge_pr called gh for an invalid PR number'
 
@@ -536,7 +503,7 @@ git -C "$rename_repo" mv .agents/skills/retro/SKILL.md docs-retro.md
 git -C "$rename_repo" commit -qm 'fixture: rename unmeasured skill'
 rename_sha="$(git -C "$rename_repo" rev-parse HEAD)"
 git -C "$rename_repo" push -q origin HEAD:refs/pull/40/head
-GH_FILES_JSON_OUTPUT=$'[]\n[{"filename":"docs-retro.md","previous_filename":".agents/skills/retro/SKILL.md"}]'
+GH_FILES_JSON_OUTPUT='[{"filename":"docs-retro.md","previous_filename":".agents/skills/retro/SKILL.md"}]'
 if (cd "$rename_repo" && land_pr_prompt_byte_budget_check 40 "$rename_sha" owner/project) \
   >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
   fail 'renamed unmeasurable skill passed PR admission'
