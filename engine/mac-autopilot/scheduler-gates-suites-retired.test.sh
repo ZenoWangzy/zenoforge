@@ -41,6 +41,7 @@ retired_repo="$fixture/retired-suites-repo"; rm -rf "$retired_repo"
 command git init -q -b main "$retired_repo"
 command git -C "$retired_repo" config user.email t@example.invalid; command git -C "$retired_repo" config user.name t
 mkdir -p "$retired_repo/engine"
+copy_decision_stage_map "$retired_repo" "$ROOT/engine/eval/decision-stages.sh"
 cp -- "$ROOT/engine/rule-lane.sh" "$retired_repo/engine/rule-lane.sh"
 echo base > "$retired_repo/base.txt"
 command git -C "$retired_repo" add -A; command git -C "$retired_repo" commit -qm base

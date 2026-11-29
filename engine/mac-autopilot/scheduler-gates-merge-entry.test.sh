@@ -44,6 +44,9 @@ TICK_HOTFIX_ISSUES='[]'; TICK_HOTFIX_ISSUES_LOADED=true # no hotfix issues
 # One open CLEAN PR with a green check, as the census reads it.
 GH_PR_TABLE="$fixture/merge-entry-prs.json"; echo '[]' > "$GH_PR_TABLE"
 gh_pr_open 21 "$H1" false MERGEABLE agent/issue-21 '[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]'
+jq -c 'map(if .number == 21 then .files = [{path:"src/merge.ts"}] else . end)' "$GH_PR_TABLE" > "$GH_PR_TABLE.tmp" && mv "$GH_PR_TABLE.tmp" "$GH_PR_TABLE"
+files="$(gh api --paginate 'repos/{owner}/{repo}/pulls/21/files?per_page=100')"
+[[ "$(jq -r '.[].filename' <<<"$files")" == src/merge.ts ]] || fail "file-list stub returned the wrong PR files: $files"
 # Control: the same pass inside a refill with this budget stops before it merges.
 GH_MERGES=(); : > "$LOG"
 TICK_LOCAL_REFILL=true run_merge_lane || :

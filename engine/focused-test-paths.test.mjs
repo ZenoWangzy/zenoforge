@@ -48,6 +48,20 @@ test('maps retro admission and skill evaluation inputs to their changed suites',
   }
 });
 
+test('maps PR admission changes to the scheduler merge-lane suites', () => {
+  const suites = [
+    'engine/mac-autopilot/scheduler-gates.test.sh',
+    'engine/mac-autopilot/scheduler-gates-merge-station.test.sh',
+    'engine/mac-autopilot/scheduler-gates-merge-entry.test.sh',
+    'engine/mac-autopilot/pr-body-merge-lane.test.sh',
+    'engine/mac-autopilot/scheduler-gates-suites-retired.test.sh',
+    'engine/mac-autopilot/scheduler-gates-main-workflow.test.sh',
+  ];
+  for (const suite of suites) {
+    assert.ok(focusedTestPaths(['engine/land-admit.sh'], new Set([suite])).includes(suite), `${suite} was not selected`);
+  }
+});
+
 test('maps pin-failure triage and its shared revert path to their regression test', () => {
   const suite = 'tools/pin-fail-triage.test.sh';
   for (const source of ['tools/pin-fail-triage.sh', 'tools/main-red-revert.sh']) {
