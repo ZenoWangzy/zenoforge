@@ -100,7 +100,6 @@ fi
 
 mapfile -t hist < <(git rev-list --first-parent -n 31 "$decision_sha")
 good=
-culprit=
 for ((i = 1; i < ${#hist[@]}; i++)); do
   read_run "${hist[i]}" completed
   [[ $st == completed && $cc == success ]] && { good=${hist[i]}; break; }
@@ -108,18 +107,13 @@ done
 parent=$(git rev-parse --verify -q "$decision_sha^1" 2>/dev/null || :)
 if [[ -n $parent ]]; then
   read_run "$parent" completed
-  if [[ $st == completed && $cc == success ]]; then
-    culprit=$decision_sha
-    good=$parent
-  elif [[ $st == completed && $cc == failure ]]; then
+  if [[ $st == completed && $cc == failure ]]; then
     parent_id=$id
     current_id=$decision_run_id
     parent_files=$(failed_files "$parent_id") || parent_files=
     current_files=$(failed_files "$current_id") || current_files=
     if [[ -n $parent_files && -n $current_files ]]; then
-      if has_new_failed_files "$parent_files" "$current_files"; then
-        culprit=$decision_sha
-      else
+      if ! has_new_failed_files "$parent_files" "$current_files"; then
         echo "red run ${decision_sha:0:7} adds no failing files over ${parent:0:7}; nothing to do"
         decided
         exit 0
@@ -127,20 +121,47 @@ if [[ -n $parent ]]; then
     fi
   fi
 fi
-if [[ -z $culprit ]]; then
-  if [[ -z $good ]]; then
-    alert MAIN-RED-NO-CULPRIT "no green run in the 30 commits before ${decision_sha:0:7}"; decided; exit 0
-  fi
+if [[ -n $good ]]; then
   mapfile -t cands < <(git rev-list --first-parent --reverse "$good..$decision_sha")
-  for c in "${cands[@]}"; do
-    read_run "$c"
-    if [[ $st == completed && $cc == success ]]; then good=$c; continue; fi
-    if [[ $st == completed && $cc == failure ]]; then culprit=$c; break; fi
-    if [[ $st != none && $st != completed ]]; then echo "waiting for the run of ${c:0:7} ($st)"; exit 0; fi
-    alert MAIN-RED-NO-CULPRIT "commit ${c:0:7} has no completed run ($st${cc:+ $cc}) between green ${good:0:7} and red ${decision_sha:0:7}; candidates: $(printf '%.7s ' "${cands[@]}")"
-    decided; exit 0
-  done
+else
+  mapfile -t cands < <(git rev-list --first-parent --reverse -n 31 "$decision_sha")
 fi
+culprit=
+for c in "${cands[@]}"; do
+  read_run "$c" completed
+  if [[ $st == completed && $cc == success ]]; then good=$c; continue; fi
+  if [[ $st == completed && $cc == failure ]]; then
+    candidate_id=$id
+    candidate_parent=$(git rev-parse --verify -q "$c^1" 2>/dev/null || :)
+    if [[ -n $candidate_parent ]]; then
+      read_run "$candidate_parent" completed
+      if [[ $st == completed && $cc == success ]]; then
+        culprit=$c
+        good=$candidate_parent
+        id=$candidate_id
+        break
+      fi
+      if [[ $st == completed && $cc == failure ]]; then
+        parent_files=$(failed_files "$id") || parent_files=
+        current_files=$(failed_files "$candidate_id") || current_files=
+        if has_new_failed_files "$parent_files" "$current_files"; then
+          culprit=$c
+          id=$candidate_id
+          break
+        fi
+        continue
+      fi
+    fi
+    if [[ $st == none ]]; then read_run "$candidate_parent"; fi
+    if [[ $st != none && $st != completed ]]; then echo "waiting for the parent run of ${c:0:7} ($st)"; exit 0; fi
+    alert MAIN-RED-NO-CULPRIT "commit ${c:0:7} has no completed parent verdict before red ${decision_sha:0:7}; candidates: $(printf '%.7s ' "${cands[@]}")"
+    decided; exit 0
+  fi
+  if [[ $st == none ]]; then read_run "$c"; fi
+  if [[ $st != none && $st != completed ]]; then echo "waiting for the run of ${c:0:7} ($st)"; exit 0; fi
+  alert MAIN-RED-NO-CULPRIT "commit ${c:0:7} has no usable completed run ($st${cc:+ $cc}) before red ${decision_sha:0:7}; candidates: $(printf '%.7s ' "${cands[@]}")"
+  decided; exit 0
+done
 fi
 [[ -n $culprit ]] || { alert MAIN-RED-NO-CULPRIT "no new failing commit before ${decision_sha:0:7}"; decided; exit 0; }
 if [[ -n ${decision_run_id:-} && $culprit == "${decision_sha:-}" ]]; then id=$decision_run_id; fi

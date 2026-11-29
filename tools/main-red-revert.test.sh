@@ -87,6 +87,8 @@ check "(a) alert MAIN-CI-AUTO-REVERT written" alert_has MAIN-CI-AUTO-REVERT
 case_dir b
 g=$(put a.txt good green); b1=$(put a.txt bad "break a"); b2=$(put b.txt bad "break b")
 runs "$g:completed:success:1" "$b1:completed:failure:2" "$b2:completed:failure:3"
+failed_files 2 engine/first.test.sh
+failed_files 3 engine/first.test.sh engine/second.test.sh
 run
 check "(b) exit 0" exit_is 0
 check "(b) older red commit reverted" origin_file_is a.txt good
