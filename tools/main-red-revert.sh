@@ -11,6 +11,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/main-red.sh"
 home=${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}
 [[ -e $home/main-red-revert.stop ]] && { echo "main-red-revert: stop file present, nothing done"; exit 0; }
 state=$home/main-red-revert.last
+run_log_state=$home/main-red-revert.run.last
 alerts=${ZF_ALERTS_FILE:-${AGENT_HOME:-$HOME/.vecta-agent}/logs/head-watch.alerts}
 dry=0 repo='' workflow=engine-tests branch=main pin_culprit='' reason='' pinned='' failed_head=''
 while (($#)); do
@@ -89,7 +90,14 @@ has_new_failed_files_in_runs() {
 }
 
 read_run "$head"
-echo "HEAD ${head:0:7} run: $st${cc:+ $cc}"
+run_verdict="$repo|$branch|$workflow|$head|${id:-}|$st|${cc:-}"
+if ((dry)) || [[ ! -f $run_log_state ]] || [[ $(<"$run_log_state") != "$run_verdict" ]]; then
+  echo "HEAD ${head:0:7} run: $st${cc:+ $cc}"
+  if ((!dry)); then
+    mkdir -p "$home"
+    printf '%s\n' "$run_verdict" >"$run_log_state"
+  fi
+fi
 read_run "" completed
 [[ $st == completed ]] || { echo "no completed main run, nothing to do"; exit 0; }
 decision_sha=$run_sha
