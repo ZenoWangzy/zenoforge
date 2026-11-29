@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
+
+source "$MAC_AUTOPILOT_ENV_ROOT/engine/mac-autopilot/supply-cut-runner.sh"
+
+fail() { echo "supply-cut-runner.test.sh: $*" >&2; exit 1; }
+fixture="$test_env_root/supply-cut-runner"
+mkdir -p "$fixture"
+repo='ZenoWangzy/zenoforge'
+plan="$fixture/plan.json"
+gh_mode=empty
+gh_calls="$fixture/gh-calls"
+write_calls="$fixture/write-calls"
+write_args="$fixture/write-args"
+: > "$gh_calls"
+: > "$write_calls"
+jq -cn --arg body $'## Why\nRecent scheduler evidence identifies missing acceptance coverage.\n\n## Acceptance criteria\n- [ ] Add a focused regression check.' \
+  '{tickets:[{epic:1521,title:"Add intake acceptance coverage",body:$body,search_terms:["intake acceptance coverage","missing intake regression"]}]}' > "$plan"
+
+gh() {
+  printf '%s\n' "$*" >> "$gh_calls"
+  case "$1 $2" in
+    'issue view')
+      printf '%s\n' '{"number":1521,"state":"OPEN","labels":[{"name":"roadmap-epic"}]}'
+      ;;
+    'issue list')
+      case "$gh_mode" in
+        issue-duplicate) printf '%s\n' '[{"number":1777,"title":"Add intake acceptance coverage","state":"OPEN","url":"https://github.com/ZenoWangzy/zenoforge/issues/1777"}]' ;;
+        *) printf '%s\n' '[]' ;;
+      esac
+      ;;
+    'pr list')
+      case "$gh_mode" in
+        pr-duplicate) printf '%s\n' '[{"number":1778,"title":"Add intake acceptance coverage","state":"MERGED","url":"https://github.com/ZenoWangzy/zenoforge/pull/1778"}]' ;;
+        *) printf '%s\n' '[]' ;;
+      esac
+      ;;
+    *) fail "unexpected gh call: $*" ;;
+  esac
+}
+
+supply_cut_gh() { gh "$@"; }
+REPO="$repo"
+
+guarded_write() {
+  [[ "$1 $2 $3" == 'gh issue create' ]] || fail "write bypassed issue creation guard: $*"
+  printf '%s\n' called >> "$write_calls"
+  printf '%s\n' "$@" > "$write_args"
+  printf '%s\n' 'https://github.com/ZenoWangzy/zenoforge/issues/1779'
+}
+
+coord_lane_run() {
+  shift 2
+  "$@"
+}
+
+supply_cut_apply_plan "$repo" "$plan"
+[[ "$(wc -l < "$write_calls")" == 1 ]] || fail 'a plan with clear duplicate searches was not filed'
+grep -Fxq -- '--parent' "$write_args" && grep -Fxq 1521 "$write_args" || fail 'created issue did not attach to its epic'
+grep -Fxq -- '--label' "$write_args" && grep -Fxq ready-for-agent "$write_args" || fail 'created issue was not ready for an agent'
+grep -Fq 'Duplicates checked:' "$write_args" || fail 'created body omitted duplicate search receipts'
+grep -Fq 'issue search "intake acceptance coverage": none' "$write_args" \
+  && grep -Fq 'pull-request search "intake acceptance coverage": none' "$write_args" \
+  || fail 'duplicate receipt omitted the exact query and result'
+grep -q 'issue list' "$gh_calls" && grep -q 'pr list' "$gh_calls" || fail 'both all-state duplicate searches did not run'
+grep -q 'intake acceptance coverage' "$gh_calls" && grep -q 'missing intake regression' "$gh_calls" || fail 'duplicate searches omitted a key term'
+
+gh_mode=issue-duplicate
+: > "$gh_calls"
+: > "$write_calls"
+supply_cut_apply_plan "$repo" "$plan"
+[[ ! -s "$write_calls" ]] || fail 'an open matching issue was filed again'
+
+gh_mode=pr-duplicate
+: > "$gh_calls"
+: > "$write_calls"
+supply_cut_apply_plan "$repo" "$plan"
+[[ ! -s "$write_calls" ]] || fail 'a merged matching pull request was filed again'
+
+echo 'supply-cut-runner: guarded filing and duplicate skips wired'
