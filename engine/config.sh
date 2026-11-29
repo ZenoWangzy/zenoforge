@@ -329,8 +329,11 @@ zf_config_choices() {
   shift 2
   [[ "$relative_path" != /* ]] || return 2
   case "/$relative_path/" in */../*) return 2 ;; esac
-  [[ -n "$source_file" ]] || source_file="$(zf_config_file "$relative_path")" || return 1
   host_file="$AGENT_HOME/$relative_path"
+  if [[ -z "$source_file" ]]; then
+    source_file="$(zf_config_file "$relative_path" 2>/dev/null)" || source_file=""
+    if [[ -z "$source_file" ]]; then [[ -f "$host_file" ]] || return 1; source_file=/dev/stdin; fi
+  fi
   [[ -e "$host_file" ]] || { cat -- "$source_file"; return; }
   jq -s --arg choices "$*" '
     def present($path):
@@ -347,13 +350,14 @@ zf_config_choices() {
             ($host | getpath($path)) as $override | getpath($path) as $original
             | setpath($path; if ($original | type) == "object" and ($override | type) == "object" then $original * $override else $override end)
           else . end)
-  ' "$source_file" "$host_file"
+  ' "$source_file" "$host_file" <<< '{}'
 }
 
 zf_worker_mem_cap() {
   [[ $# -eq 1 && "$1" =~ ^mem_(high|max)$ ]] || return 2
-  [[ -f "${ZF_CONFIG_ROOT:-}/config.json" ]] || return 0
-  jq -r --arg key "$1" '(.worker // {})[$key]? // empty | select(type == "string" and test("^[1-9][0-9]*[KMGT]$"))' "$ZF_CONFIG_ROOT/config.json" 2>/dev/null || true
+  local config
+  config="$(zf_config_choices config.json "" "worker.$1" 2>/dev/null)" || return 0
+  jq -r --arg key "$1" '(.worker // {})[$key]? // empty | select(type == "string" and test("^[1-9][0-9]*[KMGT]$"))' <<<"$config" 2>/dev/null || true
 }
 
 # zf_incident_guards_read <registry file> -- print the registry merged with the fragments beside it (engine/incident-guards.mjs).
