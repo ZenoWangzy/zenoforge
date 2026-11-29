@@ -30,6 +30,15 @@ source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch-queue.sh"
 DISPATCH_CAP_TRIED=([issue-5]=true [issue-3]=true [pr-1]=true [issue-2]=true)
 actual="$(dispatch_cap_tried_order "$(dispatch_order)" | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == "$expected" ]] || { echo "refill bypassed priority: $actual"; exit 1; }
+printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
+DISPATCH_ISSUE_STATES='{"2":{"state":"OPEN","labels":["reporter:miuco"]}}'
+actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
+[[ "$actual" == 'issue-2,issue-1' ]] || { echo "new issue label was ignored: $actual"; exit 1; }
+printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+DISPATCH_ISSUE_STATES='{"2":{"state":"OPEN","labels":[]}}'
+actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
+[[ "$actual" == 'issue-1,issue-2' ]] || { echo "removed issue label remained active: $actual"; exit 1; }
+unset DISPATCH_ISSUE_STATES
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","author":{"login":"shiyao731","pr":1}},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-2,pr-7' ]] || { echo "replaced PR inherited its predecessor's author: $actual"; exit 1; }
@@ -60,6 +69,7 @@ has_critical_label() { return 1; }
 ensure_lane() { printf '%s\n' "$1" >> "$test_env_root/lanes"; printf 'pr\n'; }
 room_for() { return 1; }
 say() { :; }
+orphan_issue_states() { printf '%s\n' "${ISSUE_LABEL_STATES:-\{\}}"; }
 CFG='{"auto_dispatch_new_prs":true,"intake_priority":{"teammate_pr_authors":["other"],"reporter_label":"other"}}'
 FOCUS_MODE=all
 printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
@@ -73,10 +83,12 @@ register_new_prs
 [[ "$(jq -r '.units[0].author.login // ""' "$UNITS")" == 1661253700-droid ]] || { echo 'existing PR lost author'; exit 1; }
 
 TICK_PRS="$(jq -c '.[0].number=8 | .[0].author.login="other" | del(.[0].body)' <<<"$TICK_PRS")"
-printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+ISSUE_LABEL_STATES='{"2":{"state":"OPEN","labels":["reporter:miuco"]}}'
+printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
 : > "$test_env_root/lanes"
 register_new_prs
 [[ ! -s "$test_env_root/lanes" ]] || { echo 'new ordinary PR bypassed a higher priority issue'; exit 1; }
+unset ISSUE_LABEL_STATES
 
 TICK_PRS="$(jq -c '.[0].labels=[{"name":"incident"}]' <<<"$TICK_PRS")"
 printf '%s\n' '{"units":[]}' > "$UNITS"

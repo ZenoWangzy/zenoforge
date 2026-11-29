@@ -469,7 +469,7 @@ label_hotfix_pr() { # PR number, currently known label names
 }
 register_new_prs() {
   [[ "$(jqf -r .auto_dispatch_new_prs <<<"$CFG")" == "true" ]] || return 0
-  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row
+  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row DISPATCH_ISSUE_STATES='{}'
   local -a new_rows=()
   tick_prs_prime
   if jqf -e --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") 'any(.units[]; . as $unit | any($prs[0][]; .number == $unit.pr and (.author.login // "") != "" and (.author.login != $unit.author.login or .number != $unit.author.pr)))' "$UNITS" >/dev/null; then
@@ -521,6 +521,7 @@ register_new_prs() {
   scheduler_lock_yield_between_units || return 1
   # One intake pass sees every new unit. A pass takes minutes, and running one per PR took 531s of a tick with 3 new PRs.
   (( ${#new_rows[@]} == 0 )) || [[ -z "${HANDOFF_PR_CENSUS:-}" ]] || register_new_issues 1 reuse
+  (( ${#new_rows[@]} == 0 )) || DISPATCH_ISSUE_STATES="$(dispatch_issue_snapshot)"
   for new_row in ${new_rows[@]+"${new_rows[@]}"}; do
     IFS=$'\t' read -r pr_num branch title <<<"$new_row"
     scheduler_lock_yield_between_units || return 1

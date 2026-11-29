@@ -411,19 +411,27 @@ repair_cap_admission() { # unit-id unit-json → two failed repair rounds escala
 dispatch_unit_tier() {
   jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" 'import "intake-priority-policy" as p; p::intake_dispatch_tier(.; $intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label})' <<<"$1"
 }
+dispatch_issue_snapshot() {
+  local snapshot; local -a issues=()
+  declare -F orphan_issue_states >/dev/null || { printf '{}'; return; }
+  mapfile -t issues < <(jqf -r '[.units[] | select(.stage | test("-pending$")) | .issue | numbers] | unique | .[]' "$UNITS")
+  (( ${#issues[@]} > 0 )) || { printf '{}'; return; }
+  snapshot="$(orphan_issue_states "${issues[@]}")" && jqf -e 'type == "object"' <<<"$snapshot" >/dev/null && printf '%s' "$snapshot" || printf '{}'
+}
 # ---------- 2. 派发（焦点与并发；预算只告警） ----------
 # New worker slots apply intake's founder, hotfix, bug, fruit and market tiers before the existing urgency, stage and lane keys.
 # 2026-10-20 三个热修回迁在 review-pending 等了 56 分钟，名额被新收的孤儿 PR 先拿走（L62）。
 # dispatch_pending can request the WIP total from this ledger read; other callers still receive candidate rows only.
 dispatch_order() {
-  local started=$SECONDS rc=0 elapsed include_wip="${1:-false}" candidate_limit="${2:-0}" cursor_id="${3:-}"
+  local started=$SECONDS rc=0 elapsed include_wip="${1:-false}" candidate_limit="${2:-0}" cursor_id="${3:-}" issue_states="${DISPATCH_ISSUE_STATES:-}"
+  [[ -n "$issue_states" ]] || issue_states='{}'
   [[ "$candidate_limit" =~ ^[1-9][0-9]*$ ]] || candidate_limit=0
   jqf -L "$ENGINE_ROOT/engine" -cr --argjson include_wip "$include_wip" --argjson candidate_limit "$candidate_limit" --arg cursor_id "$cursor_id" --argjson wip_stages "$STARTED_WIP_STAGES" --argjson priority_order "$DISPATCH_PRIORITY_ORDER" --argjson first_issues "${DISPATCH_FIRST_ISSUES:-[]}" \
-    --argjson intake_priority "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile dispatch_config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile pr_census <(printf '%s' "${TICK_PRS:-[]}") '
+    --argjson intake_priority "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile dispatch_config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile pr_census <(printf '%s' "${TICK_PRS:-[]}") --slurpfile issue_census <(printf '%s' "$issue_states") '
     import "intake-priority-policy" as intake_policy;
     ($intake_priority + {teammate_pr_authors:$dispatch_config[0].teammate_pr_authors,reporter_label:$dispatch_config[0].reporter_label}) as $dispatch_priority |
     ($pr_census[0] | map(select(.number != null and (.author.login // "") != "") | {key:(.number | tostring),value:(.author + {pr:.number})}) | from_entries) as $pr_authors |
-    (.units | map({unit: (if $pr_authors[(.pr | tostring)] != null then .author=$pr_authors[(.pr | tostring)] else . end), started_wip: (.stage as $stage | ($wip_stages | index($stage)) != null), pending: (.stage | test("-pending$"))})) as $dispatch_units |
+    (.units | map(($issue_census[0][(.issue | tostring)] // null) as $issue | {unit: ((if $pr_authors[(.pr | tostring)] != null then .author=$pr_authors[(.pr | tostring)] else . end) | if $issue == null then . elif $issue.state == "OPEN" then .labels=$issue.labels else .labels=[] end), started_wip: (.stage as $stage | ($wip_stages | index($stage)) != null), pending: (.stage | test("-pending$"))})) as $dispatch_units |
     (if $include_wip then
       ([$dispatch_units[] | select(.started_wip)] | length) as $started_wip
       | "WIP_COUNT=\($started_wip)"
