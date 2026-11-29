@@ -127,7 +127,7 @@ if [[ -n $parent ]]; then
     current_id=$decision_run_id
     delta_status=0
     has_new_failed_files_in_runs "$parent_id" "$current_id" || delta_status=$?
-    if ((delta_status == 0)); then
+    if [[ -z $good ]] && ((delta_status == 0)); then
       culprit=$decision_sha
       id=$decision_run_id
     elif ((delta_status == 1)); then
