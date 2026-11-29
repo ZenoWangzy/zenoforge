@@ -43,7 +43,6 @@ engine/night/prod-errors-readonly.test.sh
 engine/night/production-tenant-marker-readonly.test.sh
 engine/owner-stop-request.test.sh
 engine/pipeline-system-close-evidence.test.sh
-engine/run-advisor.test.sh
 engine/scheduler-gh-timeout-safety.test.sh
 engine/state-json-merge.test.sh
 engine/state-merge-concurrency.test.sh
