@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 // The map loads <repo>/.zenoforge/state/focused-test-map.json when the module loads, and that data replaces Engine
 // entries such as engine/land-direct-main.sh. These tests assert the Engine's own map, so an engine placed inside a
@@ -32,6 +33,37 @@ test('engine shell changes select the stage-label audit, but outside markdown do
   }
   for (const suite of otherAudits) assert.ok(focusedTestPaths(['engine/lib.d/release-walk.sh'], tracked).includes(suite), suite);
   assert.ok(!focusedTestPaths(['docs/notes.md'], tracked).includes(audit));
+});
+
+test('added engine shell sources select model policy audits at any depth', () => {
+  const root = mkdtempSync(join(tmpdir(), 'focused-model-policy-'));
+  const suites = ['engine/lib-model-policy.test.sh', 'engine/apply-model-policy-default-view.test.sh'];
+  const paths = [
+    'engine/formal/x/y.sh', 'engine/lib.d/fixture.sh', 'engine/fixture.sh',
+    'engine/lib.d/model-not-found-cache.bash', 'engine/model-policy-same-failure.guard', 'engine/new/deep/script',
+  ];
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  try {
+    mkdirSync(join(root, 'engine'), { recursive: true });
+    for (const suite of suites) writeFileSync(join(root, suite), 'exit 0\n');
+    for (const path of paths.filter((path) => path.endsWith('.sh'))) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path.replace(/\.sh$/, '.test.sh')), 'exit 0\n');
+    }
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'fixture');
+    git('config', 'user.email', 'fixture@example.invalid');
+    git('add', '.'); git('commit', '-qm', 'base');
+    for (const path of paths) {
+      const base = git('rev-parse', 'HEAD');
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), 'value=fixture\n');
+      git('add', path); git('commit', '-qm', 'add source');
+      assert.equal(git('diff', '--name-only', base, 'HEAD'), path);
+      const selected = execFileSync(process.execPath, [fileURLToPath(new URL('./focused-test-paths.mjs', import.meta.url)), '--range', base, 'HEAD'], { cwd: root, encoding: 'utf8' }).trim().split('\n');
+      for (const suite of suites) assert.ok(selected.includes(suite), `${path} did not select ${suite}`);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('changing an engine test selects the audit selection guard', () => {
