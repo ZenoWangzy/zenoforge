@@ -1823,9 +1823,7 @@ $maintainer_question" "$issue_json" || return 1
         echo "run-advisor-batch: #$n notification was not delivered; leaving the issue in the advisor queue" >&2
         return 1
       fi
-      maintainer_patch="$(jq -cn --arg t "$maintainer_thread_id" \
-        '{needs_info_origin:"advisor"} + (if $t == "" then {} else {needs_info_thread_id:$t} end)')" || return 1
-      issue_transition "$n" needs-info advisor-decision-needed "$maintainer_patch" || return 1
+      needs_info_advisor_asks_transition "$n" "$maintainer_thread_id" || return 1
       ;;
     duplicate)
       batch_apply_comment "$n" "$BOT_DISCLAIMER

@@ -64,6 +64,33 @@ needs_info_supervisor_question_case() (
 assert_eq 'needs-info reconciliation does not resume an issue whose only post-label comment is the supervisor question' '' \
   "$(needs_info_supervisor_question_case)"
 
+needs_info_timeout_exits_case() (
+  NEEDS_INFO_LOG="$AGENT_HOME/needs-info-timeout-exits"
+  REPO=test/repo
+  gh() {
+    case "$2" in
+      repos/test/repo/issues\?*) printf '%s\n' '[{"number":991305,"title":"recut exit","body":"q","state":"open","labels":[{"name":"needs-info"}]},{"number":991306,"title":"close exit","body":"q","state":"open","labels":[{"name":"needs-info"}]}]' ;;
+      */comments\?*) jq -cn --arg body 'Reporter reply' '[{node_id:"timeout-exit-comment",body:$body,created_at:"2026-11-02T00:00:00Z",html_url:"u",user:{login:"fixture"}}]' ;;
+      repos/test/repo/issues/991305) printf '%s\n' '{"number":991305,"title":"recut exit","body":"q","state":"open","labels":[{"name":"needs-info"}]}' ;;
+      repos/test/repo/issues/991306) printf '%s\n' '{"number":991306,"title":"close exit","body":"q","state":"open","labels":[{"name":"needs-info"}]}' ;;
+      *) return 1 ;;
+    esac
+  }
+  is_on_hold() { return 1; }
+  pipeline_system_issue_matches() { return 1; }
+  needs_info_timeout_step() {
+    if [ "$1" = 991305 ]; then NEEDS_INFO_TIMEOUT_ACTION=recut-routed; else NEEDS_INFO_TIMEOUT_ACTION=closed-with-reason; fi
+  }
+  needs_info_resume_answered_issue() { printf 'resume:%s\n' "$1" >> "$NEEDS_INFO_LOG"; }
+  comment_is_bot() { return 1; }
+  RECONCILE_OUTPUT="$(reconcile_needs_info_issues 2>&1)"
+  actions="$(grep -o 'action=[^[:space:]]*' <<< "$RECONCILE_OUTPUT" | cut -d= -f2 | paste -sd, -)"
+  resumed="$(grep '^resume:' "$NEEDS_INFO_LOG" || true)"
+  printf '%s|%s\n' "$actions" "$resumed"
+)
+assert_eq 'needs-info timeout exits are logged separately and do not resume answers' 'recut-routed,closed-with-reason|' \
+  "$(needs_info_timeout_exits_case)"
+
 assert_eq 'fastlane admits a ticket whose only sub-issues are closed' '991100' \
   "$(fastlane_snapshot_candidates '[{"number":991100,"subIssuesSummary":{"total":1,"completed":1}}]' | jq -r '.[0].number')"
 assert_eq 'fastlane blocks a ticket with an open sub-issue' '0' \
