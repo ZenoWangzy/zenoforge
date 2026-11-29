@@ -76,6 +76,7 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | work orders | per-ticket worker fresh tokens p90, tickets closed in 7 d (`workorders.ticket_tokens_p90`) | fresh means uncached input + output, and a ticket counts only when every one of its worker runs (review and repair logs found through `unit.pr`) has a usage record, so the row is NO-DATA while GLM and Claude review runs print none; bounds derive only from preceding 30 d of closed tickets with cache splits — healthy p50 x 1.5, unhealthy p90 x 2 (`worker_cost.ticket_bound`); no usable history falls back to the static values here | ≤ 800 k | ≥ 4.8 M | first scorecard sample |
 | work orders | per-ticket worker wall minutes p90, tickets closed in 7 d (`workorders.ticket_wall_p90`) | same history-derived bounds (p50 x 1.5 healthy, p90 x 2 unhealthy) | ≤ 38 | ≥ 180 | first scorecard sample |
 | CI + merge | CI runner minutes that could not change a verdict % (`ci.waste_runner_pct`, from `ci_spend.py`) | lean: work that cannot change the outcome is waste (muda) | ≤ 20 | ≥ 35 | — |
+| CI + merge | PR CI runner minutes on failed + cancelled jobs % (`ci.pr_failed_cancelled_runner_pct`, from `ci_spend.py`) | failed and cancelled PR job minutes ÷ all PR runner minutes; 20% retains the hand-measured healthy target, and 100% is the maximum share | ≤ 20 | ≥ 100 | — |
 | CI + merge | ready-to-merge units whose CI is held for hot patches % (`ci.held_ready_pct`) | priority must not become starvation | ≤ 20 | ≥ 50 | — |
 | CI + merge | M1 audited cancelled runs/day: ci deferred (`ci.cancel_deferred_per_day`) | frozen M1: 1,029 / 3.94 days | 0 | ≥ 261 | rolling report |
 | CI + merge | M1 audited cancelled runs/day: ci wip (`ci.cancel_slot_wait_per_day`) | frozen M1: 838 / 3.94 days | 0 | ≥ 213 | rolling report |
@@ -396,13 +397,12 @@ the WARN band holds it and the line does not flap; a missing, stale or unreadabl
 and its breach-start epoch (`since`) live in `reliability-breach.json`; each change logs once, and the line that clears the
 set carries `secs=` (recovery minus `since`), the breach-to-recovery time.
 
-Measured by hand on 2026-10-20 (not yet scored automatically, needs the GitHub API):
+The remaining measurements below were made by hand on 2026-10-20 and are not yet scored automatically:
 
 | Node | Metric | Healthy | Measured 24h |
 |---|---|---|---|
 | PR CI | `CI` pull_request wall p50 / p90 | ≤ 15 / 30 min [3] | — |
 | PR CI | delivery-policy check (`CI` pull_request_target, a 1–2 min job) wall p50 | ≤ 5 min | — |
-| PR CI | runner minutes on failed + cancelled jobs | ≤ 20 % | — |
 
 ## Why these bounds catch the real failures
 

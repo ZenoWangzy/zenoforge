@@ -40,6 +40,7 @@ out="$(python3 "$script_dir/ci_spend.py" --runtime "$a" --hours 5 --now 2026-10-
 got="$(jq -c '[.total_min, .waste_min, .by_reason.superseded_unapproved, .by_reason.cancelled, .by_reason.nonproduct_postsubmit]' "$a/ci-spend.json")"
 [[ "$got" == '[127,47,10,5,32]' ]] || fail "classification wrong: $got ($out)"
 [[ "$(jq -r .waste_pct "$a/ci-spend.json")" == 37.0 ]] || fail "waste share wrong: $(jq -r .waste_pct "$a/ci-spend.json")"
+jq -e '.pr_failed_cancelled_pct > 23.6 and .pr_failed_cancelled_pct < 23.7' "$a/ci-spend.json" >/dev/null || fail "failed and cancelled PR runner share wrong: $(jq -r .pr_failed_cancelled_pct "$a/ci-spend.json")"
 grep -Fxq '  success main CI 72min' <<<"$out" && grep -Fxq '  cancelled agent/a CI 5min' <<<"$out" || fail "breakdown rows wrong: $out"
 # 已完成 run 的 job 分钟进缓存，下一次采样不再取
 jq -e 'has("1") and has("6")' "$a/ci-spend-cache.json" >/dev/null || fail 'completed runs not cached'
@@ -193,4 +194,16 @@ JSON
 python3 "$script_dir/ci_spend.py" --runtime "$m" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$m/fixture.json" >/dev/null
 jq -e '.main_push == {replaced_while_queued:1,cancelled:1,covered_merges:4,merge_to_cover_median_min:40,merge_to_cover_max_min:45,red_episodes:1,red_longest_min:30,red_open_min:null}' "$m/ci-spend.json" >/dev/null \
   || fail "main push numbers wrong: $(jq -c .main_push "$m/ci-spend.json")"
+p20="$test_env_root/ci-spend-20"; mkdir -p "$p20"; echo '{"units":[]}' > "$p20/units.json"
+cat > "$p20/fixture.json" <<'JSON'
+{"runs":[{"id":1,"name":"CI","event":"pull_request","head_branch":"agent/precision","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","created_at":"2026-10-21T10:00:00Z","head_commit":{"message":"feat"}}],"jobs":{"1":[{"conclusion":"failure","started_at":"2026-10-21T10:00:00Z","completed_at":"2026-10-21T10:00:01Z","runner_name":"r1"},{"conclusion":"success","started_at":"2026-10-21T10:00:00Z","completed_at":"2026-10-21T10:00:04Z","runner_name":"r1"}]}}
+JSON
+python3 "$script_dir/ci_spend.py" --runtime "$p20" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$p20/fixture.json" >/dev/null
+jq -e '.pr_failed_cancelled_pct == 20' "$p20/ci-spend.json" >/dev/null || fail 'an exact 20% PR runner share did not stay at 20%'
+p100="$test_env_root/ci-spend-100"; mkdir -p "$p100"; echo '{"units":[]}' > "$p100/units.json"
+cat > "$p100/fixture.json" <<'JSON'
+{"runs":[{"id":1,"name":"CI","event":"pull_request","head_branch":"agent/precision","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","created_at":"2026-10-21T10:00:00Z","head_commit":{"message":"feat"}}],"jobs":{"1":[{"conclusion":"failure","started_at":"2026-10-21T10:00:00Z","completed_at":"2026-10-21T10:00:05Z","runner_name":"r1"}]}}
+JSON
+python3 "$script_dir/ci_spend.py" --runtime "$p100" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$p100/fixture.json" >/dev/null
+jq -e '.pr_failed_cancelled_pct == 100' "$p100/ci-spend.json" >/dev/null || fail 'a 100% PR runner share did not reach its upper bound'
 echo 'ci_spend.test.sh: PASS'
