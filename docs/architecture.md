@@ -19,6 +19,8 @@ About 50 of the 230 non-test files under `engine/` and `tools/` contain Chinese 
 
 `engine/config.sh` sets `ZF_ENGINE_DIR`, `ZF_REPO_DIR`, `ZF_CONFIG_ROOT`, and optional `ZF_PACK_DIR`; caller-set values take precedence. `ZF_CONFIG_ROOT` defaults to `$ZF_REPO_DIR/.zenoforge`, an optional directory in the target repository for its own overrides. `ZF_PACK_DIR` may be empty when there is no pack. `zf_config_file <relative path>` checks the target repo's `.zenoforge/` file first, then `ZF_PACK_DIR`, then the engine's shipped default. `bash engine/config-dump.sh` prints each file that covers a lower layer and which layer wins, then the `ZF_`/prefix variables the calling shell exported (not a running service's environment; secret-looking values shown as `<set>`); `engine/config-dump.sh <relative path>` prints the three layers of one file. Both are read-only and ask `zf_config_file` and `zf_env_get` for the answer.
 
+Factory operating choices should use host values when set and target values otherwise; model restrictions are combined, while timer resolution remains target-first pending the host-ops guard decision.
+
 ## 1. The two loops
 
 ### 1.1 Issue loop
