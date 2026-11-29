@@ -40,7 +40,7 @@ if [[ "${PIN_GATE_REFUSE:-1}" == 1 ]]; then
 fi
 SH
 
-merge_pr_root() { printf '%s\n' "$repo"; }
+merge_pr_root() { printf '%s\n' "$fixture/repo"; }
 gh_key_cache_repo() { printf 'ZenoWangzy/zenoforge\n'; }
 gh_pr_files_cached() { jq -cn --argjson files "$PR_FILES" '$files | map(if type == "string" then {filename:.} else . end)'; }
 merge_pr_head_sha() { printf '%s\n' "$sha"; }
@@ -83,7 +83,7 @@ try_change() {
 for path in engine/land-direct-main.sh engine/land-direct-main-policy.sh engine/land-direct-main-bootstrap.sh tools/pin-vecta.sh engine/mac-autopilot/health-standards.json engine/policies/default.yml engine/policies/multiline.json; do
   try_change "$path"
   ((result != 0)) || fail "$path merged after the live lander refused"
-  [[ -s "$PIN_GATE_CALLS" ]] || fail "$path did not run the pin dry check"
+  [[ -s "$PIN_GATE_CALLS" ]] || { cat "$fixture/result.log" >&2; fail "$path did not run the pin dry check"; }
   [[ ! -e "$fixture/merged" ]] || fail "$path reached merge after refusal"
   grep -Fq '.zenoforge/build.json' "$fixture/result.log" || fail 'refusal omitted pin manifest'
   grep -Fq '.zenoforge/build/intended-changes.tsv' "$fixture/result.log" || fail 'refusal omitted intended changes'

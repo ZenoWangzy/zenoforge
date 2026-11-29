@@ -43,22 +43,26 @@ printf 'candidate\n' >> "$repo/data"
 git -C "$repo" add data
 git -C "$repo" commit -qm candidate
 head=$(git -C "$repo" rev-parse HEAD)
+fixture_head="$head"
 git --git-dir="$fixture/origin.git" fetch -q "$repo" "$head"
 git --git-dir="$fixture/origin.git" update-ref refs/pull/17/head "$head"
 CFG=$(jq -c --arg script "$repo/tools/merge-pr.sh" --arg clones "$fixture/clones" '.engine_batch_land={enabled:true,merge_script:$script,clones_dir:$clones}' "$A/config.json")
 CI_HEAD="$head" CI_STATUS=COMPLETED CI_CONCLUSION=SUCCESS CI_WORKFLOW=engine-tests CI_RUN_STATUS=completed CI_RUN_CONCLUSION=success CI_RUN_PR=17 CI_RUN_BASE=main CI_RUN_ASSOC=1 CI_UNIQUE=1 CI_WITH_CLI=0 CI_OLD_FAILURE=0
 CI_FILES='[{"filename":"engine/example.sh"}]'
 export GH_REPO=other/repo
+export GH_KEY_CACHE_DIR="$fixture/cache-initial"
 gh_pr_files_cached() { printf '%s\n' '[{"filename":"engine/other-repository.sh"}]'; }
-gh_pr_files_cached_for_repo() { [[ "$1" == ZenoWangzy/zenoforge ]] || return 1; printf '%s\n' "$CI_FILES"; }
+unset -f gh_pr_files_cached_for_repo
 
 gh() {
   case "$1 $2" in
-    'pr list') jq -cn --arg head "$head" '[{number:17,headRefOid:$head,isDraft:false,mergeable:"MERGEABLE"}]' ;;
+    'pr list') jq -cn --arg head "$fixture_head" '[{number:17,headRefOid:$head,isDraft:false,mergeable:"MERGEABLE"}]' ;;
     'pr view') jq -cn --arg head "$CI_HEAD" --arg status "$CI_STATUS" --arg conclusion "$CI_CONCLUSION" --arg workflow "$CI_WORKFLOW" --argjson cli "$CI_WITH_CLI" --argjson old "$CI_OLD_FAILURE" '{headRefOid:$head,statusCheckRollup:([{__typename:"CheckRun",workflowName:$workflow,name:"select",status:$status,conclusion:$conclusion,startedAt:"2026-11-29T02:00:00Z"},{__typename:"CheckRun",workflowName:$workflow,name:"suites (0)",status:$status,conclusion:$conclusion,startedAt:"2026-11-29T02:00:00Z"}] + (if $cli == 1 then [{__typename:"CheckRun",workflowName:"cli-tests",name:"cli",status:"COMPLETED",conclusion:"SUCCESS"}] else [] end) + (if $old == 1 then [{__typename:"CheckRun",workflowName:$workflow,name:"suites (0)",status:"COMPLETED",conclusion:"FAILURE",startedAt:"2026-11-29T01:00:00Z"}] else [] end))}' ;;
     'api repos/ZenoWangzy/zenoforge/pulls/17') jq -cn --arg head "$CI_HEAD" '{number:17,state:"open",head:{sha:$head,ref:"candidate",repo:{full_name:"ZenoWangzy/zenoforge"}},base:{ref:"main"}}' ;;
     'api --paginate')
-      if [[ "$*" == *'/actions/workflows/'* ]]; then
+      if [[ "$*" == *'repos/ZenoWangzy/zenoforge/pulls/17/files?'* ]]; then
+        printf '%s\n' "$CI_FILES"
+      elif [[ "$*" == *'/actions/workflows/'* ]]; then
         workflow="$CI_WORKFLOW"
         if [[ "$*" == *'/cli-tests.yml/'* ]]; then [[ "$CI_WITH_CLI" == 1 ]] || { printf '[{"workflow_runs":[]}]\n'; return; }; workflow=cli-tests; fi
         jq -cn --arg head "$CI_HEAD" --arg status "$CI_RUN_STATUS" --arg conclusion "$CI_RUN_CONCLUSION" --arg workflow "$workflow" --argjson pr "$CI_RUN_PR" --arg base "$CI_RUN_BASE" --argjson assoc "$CI_RUN_ASSOC" '[{workflow_runs:[{head_sha:$head,head_branch:"candidate",head_repository:{full_name:"ZenoWangzy/zenoforge"},status:$status,conclusion:$conclusion,name:$workflow,event:"pull_request",run_number:1,run_attempt:1,pull_requests:(if $assoc == 1 then [{number:$pr,base:{ref:$base}}] else [] end)}]}]'
@@ -70,6 +74,7 @@ gh() {
 }
 
 engine_batch_land
+[[ -s "$BATCH_RECORD" ]] || { cat "$LOG" >&2; fail 'green PR CI did not admit the exact head without a local receipt'; }
 [[ "$(cat "$BATCH_RECORD")" == "$head" ]] || fail 'green PR CI did not admit the exact head without a local receipt'
 : > "$BATCH_RECORD"
 git init -q "$fixture/clones/red"
@@ -117,21 +122,21 @@ engine_batch_land
 CI_UNIQUE=0
 engine_batch_land
 [[ ! -s "$BATCH_RECORD" ]] || fail 'an unassociated run also matching a closed PR admitted the PR'
-CI_RUN_ASSOC=1 CI_UNIQUE=1 CI_FILES='[{"filename":"engine/land-direct-main.sh"},{"filename":"cli/example.mjs"}]'
+GH_KEY_CACHE_DIR="$fixture/cache-nongate" CI_RUN_ASSOC=1 CI_UNIQUE=1 CI_FILES='[{"filename":"engine/land-direct-main.sh"},{"filename":"cli/example.mjs"}]'
 engine_batch_land
 [[ "$(cat "$BATCH_RECORD")" == "$head" ]] || fail 'a non-gate CLI path waited for an untriggered CLI workflow'
 : > "$BATCH_RECORD"
-CI_RUN_ASSOC=1 CI_UNIQUE=1 CI_FILES='[{"filename":"tools/pin-vecta.sh"}]'
+GH_KEY_CACHE_DIR="$fixture/cache-gate" CI_RUN_ASSOC=1 CI_UNIQUE=1 CI_FILES='[{"filename":"tools/pin-vecta.sh"}]'
 engine_batch_land
 [[ ! -s "$BATCH_RECORD" ]] || fail 'a gate-file PR merged without the CLI receipt'
 CI_WITH_CLI=1
 engine_batch_land
 [[ "$(cat "$BATCH_RECORD")" == "$head" ]] || fail 'a gate-file PR with both workflow receipts was refused'
 : > "$BATCH_RECORD"
-CI_WORKFLOW=engine-tests CI_FILES='[{"filename":".github/workflows/engine-tests.yml"}]'
+GH_KEY_CACHE_DIR="$fixture/cache-workflow" CI_WORKFLOW=engine-tests CI_FILES='[{"filename":".github/workflows/engine-tests.yml"}]'
 engine_batch_land
 [[ ! -s "$BATCH_RECORD" ]] || fail 'a PR changing its CI workflow used CI as its own receipt'
-CI_FILES='[{"filename":"archived-workflow.yml","previous_filename":".github/workflows/engine-tests.yml"}]'
+GH_KEY_CACHE_DIR="$fixture/cache-renamed" CI_FILES='[{"filename":"archived-workflow.yml","previous_filename":".github/workflows/engine-tests.yml"}]'
 engine_batch_land
 [[ ! -s "$BATCH_RECORD" ]] || fail 'a renamed CI workflow used CI as its own receipt'
 
