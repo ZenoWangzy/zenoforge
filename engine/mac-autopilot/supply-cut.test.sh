@@ -94,7 +94,10 @@ export SUPPLY_PROBE_STARTED="$fixture/supply-started" SUPPLY_PROBE_RELEASE="$fix
 cat > "$runner" <<'RUNNER'
 #!/usr/bin/env bash
 printf x > "$SUPPLY_PROBE_STARTED"
-while [[ ! -e "$SUPPLY_PROBE_RELEASE" ]]; do read -r -t 0.05 <> <(:) || :; done
+for _ in {1..200}; do
+  [[ -d "${SUPPLY_PROBE_RELEASE%/*}" && ! -e "$SUPPLY_PROBE_RELEASE" ]] || break
+  read -r -t 0.05 <> <(:) || :
+done
 RUNNER
 chmod +x "$runner"
 aged_pr_admission_run supply_cut_schedule 0 1 >/dev/null

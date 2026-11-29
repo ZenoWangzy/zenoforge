@@ -13,6 +13,7 @@
   "engine/mac-autopilot/scheduler.d/reports.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
   "engine/mac-autopilot/scheduler.d/self-check.sh": ["engine/mac-autopilot/incident-report-self-check.test.sh", "engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
   "engine/mac-autopilot/scheduler.d/lib-bridge.sh": ["engine/mac-autopilot/scheduler.d/stage-exit-routing.test.sh"],
+  "engine/lib.d/aged-pr-reconcile.sh": ["engine/mac-autopilot/scheduler.d/stage-exit-routing.test.sh"],
   "engine/mac-autopilot/scheduler.d/supply-cut.sh": ["engine/mac-autopilot/supply-cut.test.sh"],
   "engine/mac-autopilot/scheduler.d/footprint.sh": ["engine/mac-autopilot/scheduler.d/footprint-convoy.test.sh"],
   "engine/mac-autopilot/scheduler.d/stop-loss.sh": ["engine/mac-autopilot/noop-repair-rounds.test.sh"],

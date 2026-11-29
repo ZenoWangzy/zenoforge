@@ -61,20 +61,13 @@ scheduler_issue_transition() ( # issue stage reason：通过 lib.sh 的唯一 st
   issue_transition "$@"
 )
 scheduler_issue_reconcile_live() (
-  local preserved_gh="" label stage target="" current count=0
+  local preserved_gh=""
   declare -F gh >/dev/null 2>&1 && preserved_gh="$(declare -f gh)"
   REPO_DIR="$ROOT"
   source "$SCHEDULER_AGENT_LIB" || return 1
+  scheduler_scope_lib aged-pr-reconcile || return 1
   [[ -z "$preserved_gh" ]] || eval "$preserved_gh"
-  while IFS= read -r label; do
-    for stage in tracker "${ALL_STATE_LABELS[@]}"; do
-      [[ "$stage" != "$label" ]] || { target="$label"; count=$((count + 1)); }
-    done
-  done < <(jq -r '.labels[]?.name // empty' <<<"$2")
-  (( count == 1 )) || return 1
-  current="$(scheduler_issue_state "$1" | jq -r '.state // "untracked"')" || return 1
-  [[ "$current" != "$target" ]] || return 0
-  scheduler_issue_transition "$1" "$target" aged-pr-release-reconcile . 1 "$2"
+  aged_pr_reconcile_live "$1"
 )
 scheduler_route_to_recut() ( # issue：lib.sh 的唯一 needs-recut 入口
   local preserved_gh=""
