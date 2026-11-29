@@ -112,6 +112,68 @@ run
 [[ "$(field intake out_1h)" == 1 && "$(field intake last_out)" == 2026-11-07T05:50:00Z && "$(field intake status)" == OK ]] || fail 'hold-handoff must count as an intake out'
 echo 'ok - hold-handoff counts as intake output'
 
+R="$test_env_root/runtime-held-by"; H="$test_env_root/home-held-by"; mkdir -p "$R/alerts" "$H/state" "$H/logs"
+cat > "$R/units.json" <<'JSON'
+{"units":[
+  {"id":"issue-31","stage":"ready-to-merge","history":[{"stage":"ci-ready","at":"2026-11-07T01:10:00Z"}]},
+  {"id":"issue-32","stage":"ready-to-merge","history":[{"stage":"ci-ready","at":"2026-11-07T01:20:00Z"}]},
+  {"id":"issue-33","stage":"ready-to-merge","history":[{"stage":"ci-ready","at":"2026-11-07T01:30:00Z"}]},
+  {"id":"issue-34","stage":"review-pending","history":[{"stage":"pr-opened","at":"2026-11-07T01:40:00Z"}]},
+  {"id":"issue-35","stage":"review-pending","history":[{"stage":"pr-opened","at":"2026-11-07T01:50:00Z"}]},
+  {"id":"issue-36","stage":"merged","history":[{"stage":"merged","at":"2026-11-07T00:20:00Z"}]},
+  {"id":"issue-37","stage":"merged","history":[{"stage":"review-approve","at":"2026-11-07T03:00:00Z"}]}
+]}
+JSON
+echo '{"state":"ready-for-agent","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H/state/40.json"
+for n in 41 42 43 44; do echo '{"state":"needs-triage","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H/state/$n.json"; done
+echo 2026-11-07T02:00:00Z > "$R/intake-held-since"
+cat > "$R/scheduler.log" <<'LOG'
+[2026-11-07T05:40:00Z] intake held: startable pending 8 meets target 8 (live 0 max 8)
+[2026-11-07T05:50:00Z] intake held: 23 units upstream (max_upstream 16)
+LOG
+run
+jq -e '.stations.intake | .status == "STALLED" and .held_by == "merge" and .hold_reason == "[2026-11-07T05:50:00Z] intake held: 23 units upstream (max_upstream 16)"' "$R/station-health.json" >/dev/null || fail 'WIP-held intake must identify the downstream station and latest hold line'
+grep -Fq 'held-by=merge held-by-last-out=2026-11-07T00:20:00Z' "$R/alerts/node-health.md" || fail 'intake alert must name merge and its last output'
+grep -Fq 'intake held: 23 units upstream (max_upstream 16)' "$R/station-health.txt" || fail 'text view must include the hold reason'
+
+echo 2026-11-07T05:00:00Z > "$R/intake-held-since"
+: > "$R/alerts/node-health.md"
+run
+jq -e '.stations.intake | .status == "HELD" and .held_by == "merge"' "$R/station-health.json" >/dev/null || fail 'a recent WIP hold must still identify its downstream station'
+[[ "$(stalls)" == 0 ]] || fail 'a recent WIP hold must not alert'
+
+jq '.units += [{"id":"issue-38","stage":"review-pending","history":[{"stage":"pr-opened","at":"2026-11-07T02:00:00Z"}]}]' "$R/units.json" > "$R/units-next.json"
+mv "$R/units-next.json" "$R/units.json"
+run
+[[ "$(field intake held_by)" == merge ]] || fail 'the oldest last output must break a waiting-count tie'
+jq '.units += [{"id":"issue-45","stage":"repair-pending","history":[{"stage":"pr-opened","at":"2026-11-07T02:00:00Z"}]}, {"id":"issue-46","stage":"repair-pending","history":[{"stage":"pr-opened","at":"2026-11-07T02:00:00Z"}]}, {"id":"issue-47","stage":"repair-pending","history":[{"stage":"pr-opened","at":"2026-11-07T02:00:00Z"}]}]' "$R/units.json" > "$R/units-next.json"
+mv "$R/units-next.json" "$R/units.json"
+run
+[[ "$(field intake held_by)" == repair && "$(field intake held_by_last_out)" == null ]] || fail 'a station with no output must be oldest in a waiting-count tie'
+jq '.units += [{"id":"issue-39","stage":"review-pending","history":[{"stage":"pr-opened","at":"2026-11-07T02:00:00Z"}]}]' "$R/units.json" > "$R/units-next.json"
+mv "$R/units-next.json" "$R/units.json"
+run
+[[ "$(field intake held_by)" == review ]] || fail 'the largest downstream buffer must win before last-output age'
+
+echo '{"units":[]}' > "$R/units.json"
+echo 2026-11-07T02:00:00Z > "$R/intake-held-since"
+run
+jq -e '.stations.intake | .status == "STALLED" and .held_by == null' "$R/station-health.json" >/dev/null || fail 'no downstream wait must not name an unrelated station'
+grep -Fq 'held-by=unknown held-by-last-out=unknown' "$R/alerts/node-health.md" || fail 'an unknown downstream station must remain visible in the alert'
+echo 2026-11-07T05:55:00Z > "$R/intake-held-since"
+run
+jq -e '.stations.intake.hold_reason == null' "$R/station-health.json" >/dev/null || fail 'a previous hold reason must not be reused'
+printf '%s\n' '[2026-11-07T05:57:00Z] intake held: startable pending 8 meets target 8 (live 0 max 8)' >> "$R/scheduler.log"
+run
+jq -e '.stations.intake.hold_reason == "[2026-11-07T05:57:00Z] intake held: startable pending 8 meets target 8 (live 0 max 8)"' "$R/station-health.json" >/dev/null || fail 'the pending-target hold reason must be retained'
+printf '%s\n' '[2026-11-07T05:59:00Z] intake held: 32 total units upstream (ceiling 32)' '[2026-11-07T06:01:00Z] intake held: 24 units upstream (max_upstream 16)' >> "$R/scheduler.log"
+run
+jq -e '.stations.intake.hold_reason == "[2026-11-07T05:59:00Z] intake held: 32 total units upstream (ceiling 32)"' "$R/station-health.json" >/dev/null || fail 'the latest nonfuture WIP reason must match the current hold'
+mv "$R/intake-held-since" "$R/finished-hold"
+run
+jq -e '.stations.intake | has("held_by") | not' "$R/station-health.json" >/dev/null || fail 'an ended hold must not name a holding station'
+echo 'ok - WIP holds identify the largest downstream buffer and its last output'
+
 # A release batch that deployed but closed nothing (closed=[]) is one release out, same as release-retained.
 R="$test_env_root/runtime-closer-empty"; H="$test_env_root/home-closer-empty"; mkdir -p "$R/alerts" "$H/state" "$H/logs"
 echo '{"units":[]}' > "$R/units.json"

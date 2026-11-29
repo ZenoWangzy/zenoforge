@@ -311,9 +311,12 @@ total ceiling is reached, or upstream has no room. The first such pass writes th
 later held passes keep it (a marker file, so the station reads one small file, not `scheduler.log`); a pass that gets past those
 checks removes it. While the marker is younger than 2 x the intake bound (180 min at the default 90) an intake that would be
 `STALLED` reports `HELD` and raises no alert; past that it is `STALLED` again, so a hold cannot hide a real stop. The hold is
-measured from the marker's content, not its file time. The held check runs before the candidate walk of the full pass; the
-`existing_only` pass (`run_issue_intake_phases` runs it first) resumes known units from their ownerless handoffs and is not
-bounded by the target (only by the total ceiling), so it still runs on a held tick. The `intake detail candidates secs=277s` of 2026-11-07 was that pass walking
+measured from the marker's content, not its file time. The intake row also names the downstream station with the most waiting
+units (`held_by`), breaking ties by the oldest last output, and includes that output and the latest WIP hold line from the
+current hold. With no downstream wait or retained hold line, the corresponding value is unknown. A stalled intake alert names
+the same station and its last output. The held check runs before the candidate walk of the full pass; the `existing_only` pass
+(`run_issue_intake_phases` runs it first) resumes known units from their ownerless handoffs and is not bounded by the target
+(only by the total ceiling), so it still runs on a held tick. The `intake detail candidates secs=277s` of 2026-11-07 was that pass walking
 its handoff rows, not the candidate walk (`consumed=24` only exists in that pass).
 
 Bounds are 2 x the p90 gap between consecutive out events, rounded up to 10 minutes, measured on the 7 days to
