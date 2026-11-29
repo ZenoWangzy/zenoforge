@@ -124,6 +124,34 @@ remote_rows="$(coord_remote_scheduler_footprints '[{"id":"local-live","stage":"i
 jq -e --arg unit "$unit" 'any(.[]; .id==$unit and .stage=="implement" and .footprint==["engine/coord"] and .remote_claim==true)' \
   <<<"$remote_rows" >/dev/null || fail 'remote scheduler claim footprint was missing'
 
+empty_id=unit-empty-footprint
+empty_unit="$(jq -cn --arg id "$empty_id" '{id:$id,issue:1512,stage:"implement-pending"}')"
+jq -c --argjson row "$empty_unit" '.units += [$row]' "$UNITS" >"$fixture/units.next.json" \
+  && mv -- "$fixture/units.next.json" "$UNITS" || fail 'could not prepare a keyless writer row'
+jq -e --arg id "$empty_id" 'any(.units[]; .id==$id and (has("footprint") | not))' "$UNITS" >/dev/null \
+  || fail 'keyless writer fixture unexpectedly had a footprint'
+TICK_FOOTPRINT_DEFER=true
+TICK_ACTIVE_FOOTPRINTS_VALID=false
+footprint_room "$empty_id" "$empty_unit" true || fail 'real footprint_room rejected an empty predicted scope'
+jq -e --arg id "$empty_id" 'any(.units[]; .id==$id and has("footprint") and .footprint==[])' "$UNITS" >/dev/null \
+  || fail 'real footprint_room did not persist an explicit empty footprint'
+empty_checkpoint="$(coord_checkpoint_project 1512 "$empty_id")" || fail 'keyless writer checkpoint projection failed'
+jq -e '.unit.footprint == []' <<<"$empty_checkpoint" >/dev/null \
+  || fail 'empty footprint was absent from the writer checkpoint'
+empty_claim="$(jq -cn --arg unit "$empty_id" --argjson checkpoint "$empty_checkpoint" \
+  '{version:1,key:"issue-1512",owner:"owner-empty-footprint",owner_kind:"scheduler-worker",subject:"1512",unit:$unit,stage:"implement",expires_at:0,checkpoint:$checkpoint}')"
+empty_blob="$(printf '%s\n' "$empty_claim" | git -C "$claims_repo" hash-object -w --stdin)"
+empty_tree="$(printf '100644 blob %s\tclaim.json\n' "$empty_blob" | git -C "$claims_repo" mktree)"
+empty_commit="$(GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid \
+  git -C "$claims_repo" commit-tree "$empty_tree" -m claim)"
+git -C "$claims_repo" update-ref refs/seen/claims/issue-1512 "$empty_commit"
+mkdir -p "$AGENT_HOME/coord/held"
+printf '%s\n' '{"owner":"owner-empty-footprint","unit":"unit-empty-footprint"}' >"$AGENT_HOME/coord/held/issue-1512"
+empty_remote_rows="$(coord_remote_scheduler_footprints '[]')" \
+  || fail 'real remote footprint reader rejected its own keyless-row claim'
+jq -e --arg id "$empty_id" 'any(.[]; .id==$id and .footprint==[] and .remote_claim==true)' \
+  <<<"$empty_remote_rows" >/dev/null || fail 'real remote footprint reader omitted the empty own claim'
+
 truncated_claim="$(jq -cn --arg unit "$unit" \
   '{version:1,key:"issue-1511",owner:"owner-remote",owner_kind:"scheduler-worker",subject:"1511",unit:$unit,stage:"repair",expires_at:0,checkpoint_truncated:true,checkpoint:{state:{},unit:{}}}')"
 truncated_blob="$(printf '%s\n' "$truncated_claim" | git -C "$claims_repo" hash-object -w --stdin)"
