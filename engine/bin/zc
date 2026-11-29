@@ -101,7 +101,7 @@ prompt_args=(--prompt "$(<"$prompt")")
 (( $(wc -c < "$prompt") < 120000 )) || prompt_args=(--prompt "The attached file is your complete task input; follow it exactly." --attach "$prompt")
 systemd_args=(--user --scope --quiet --slice="${ZF_WORKER_SLICE:-zf-workers.slice}" --unit="$scope")
 TMPDIR="$root/tmp/$key" PATH="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/install-guard:$root/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NODE_USE_ENV_PROXY=1 BASH_MAX_OUTPUT_LENGTH="$(worker_output_cap_chars)" \
-  systemd-run "${systemd_args[@]}" -p MemoryHigh="${mem_high:-1536M}" -p MemoryMax="${mem_max:-2G}" -p CPUQuota="${LUNA_CPU_QUOTA:-${AGENT_WORKER_CPU_QUOTA:-200%}}" -p CPUWeight="$cpu_weight" -p TasksMax="${AGENT_WORKER_TASKS_MAX:-500}" -p MemorySwapMax=0 -p OOMPolicy=continue -- \
+  systemd-run "${systemd_args[@]}" -p TimeoutStopSec="${ZF_WORKER_SCOPE_STOP_SEC:-15}" -p MemoryHigh="${mem_high:-1536M}" -p MemoryMax="${mem_max:-2G}" -p CPUQuota="${LUNA_CPU_QUOTA:-${AGENT_WORKER_CPU_QUOTA:-200%}}" -p CPUWeight="$cpu_weight" -p TasksMax="${AGENT_WORKER_TASKS_MAX:-500}" -p MemorySwapMax=0 -p OOMPolicy=continue -- \
   "$agent_sandbox" zcode "${ZF_AGENT_ACCESS:-read}" "$run_cwd" "" -- \
   "${zcode_cmd[@]}" \
   "${prompt_args[@]}" --cwd "$run_cwd" --mode "${ZC_MODE:-yolo}" --output-format stream-json --no-color \

@@ -7,12 +7,13 @@ engine_dir="$(cd -- "$script_dir/.." && pwd -P)"
 task_root="$test_env_root/worker-scope-start-timeout"
 fake_bin="$task_root/bin"
 mkdir -p "$fake_bin"
-export SCOPE_STUB_PID_FILE="$task_root/scope-stub.pid" SYSTEMCTL_CALLS="$task_root/systemctl.calls"
+export SCOPE_STUB_PID_FILE="$task_root/scope-stub.pid" SYSTEMCTL_CALLS="$task_root/systemctl.calls" SCOPE_ARGS_FILE="$task_root/scope.args"
 fail() { printf 'worker-scope-start-timeout.test.sh: %s\n' "$*" >&2; exit 1; }
 
 # Stub scope: records its pid and never writes the worker pid file, so the launch waits until something ends it.
 cat > "$fake_bin/systemd-run" <<'SH'
 #!/usr/bin/env bash
+printf '%s\n' "$@" > "$SCOPE_ARGS_FILE"
 printf '%s\n' "$$" > "$SCOPE_STUB_PID_FILE"
 exec sleep 300
 SH
@@ -47,6 +48,7 @@ start=$SECONDS rc=0
 worker_scope_launch "$task_root/timeout.pid" "$task_root" "$task_root/timeout.log" setsid -- bash -c ': > "$1"' _ "$marker" || rc=$?
 waited=$((SECONDS - start))
 [[ "$rc" == 3 ]] || fail "timed-out scope start returned $rc, expected 3"
+awk -v wanted='TimeoutStopSec=15' '$0 == "-p" { pair=1; next } pair { if ($0 == wanted) found=1; pair=0 } END { exit !found }' "$SCOPE_ARGS_FILE" || fail 'scheduler launch missing -p TimeoutStopSec=15'
 (( waited < 8 )) || fail "timed-out scope start took ${waited}s with a 1s bound"
 [[ "$(wc -l < "$SYSTEMCTL_CALLS" | tr -d ' ')" == 1 ]] || fail "expected one stop call, got: $(cat "$SYSTEMCTL_CALLS" 2>/dev/null)"
 grep -Eq '^--user stop run-p[0-9]+-i1\.scope$' "$SYSTEMCTL_CALLS" || fail "stop call is not the scope name: $(cat "$SYSTEMCTL_CALLS")"
