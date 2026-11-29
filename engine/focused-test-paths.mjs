@@ -343,6 +343,7 @@ export const RELATED_TESTS = (await import('./related-tests-dir.mjs').catch(() =
   ['engine/worktree-lifecycle.sh', ['engine/worktree-lifecycle.test.sh', 'engine/worktree-lifecycle-transport.test.sh', 'engine/git-fetch-bounded.test.sh', 'engine/execution-admission.test.sh']],
   ['engine/worktree-backlog-sweep.sh', ['engine/worktree-lifecycle.test.sh']],
   ['engine/supervise-pipeline.sh', ['engine/supervise-pipeline.test.sh', 'engine/git-fetch-bounded.test.sh']],
+  ['engine/pipeline-timers.sh', ['engine/pipeline-timers.test.sh', 'engine/run-tick-timer-repair.test.sh']],
   ['engine/run-tick.sh', ['engine/run-tick.test.sh', 'engine/git-fetch-bounded.test.sh', 'engine/run-tick-timer-repair.test.sh']],
   ['engine/main-ci-red-replay.mjs', ['engine/main-ci-red-scope.test.sh']],
   ['engine/lib.sh', [

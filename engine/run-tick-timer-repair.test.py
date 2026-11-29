@@ -8,17 +8,15 @@ import tempfile
 import unittest
 
 
-SOURCE = Path(os.environ.get('RUN_TICK_SOURCE', str(Path(__file__).with_name('run-tick.sh'))))
+SOURCE = Path(os.environ.get('RUN_TICK_SOURCE', str(Path(__file__).with_name('pipeline-timers.sh'))))
 
 
 class TimerRepair(unittest.TestCase):
     def repair(self, agent, maintenance='disabled', off='observe', inactive=True, pause=None, local_timer=False, coordination='on'):
         source = SOURCE.read_text()
-        start = source.index('  if [ ! -r "$timer_list" ]; then')
-        end_marker = '  done < <(cat "$timer_list" "$local_timer_list" 2>/dev/null || true)'
+        start = source.index('timer_pause_resume=""')
+        end_marker = 'done < <(cat "$timer_list" "$local_timer_list" 2>/dev/null || true)'
         end = source.index(end_marker, start) + len(end_marker)
-        pause_line = '  local PAUSE_FILE="$AGENT_HOME/PAUSE"\n'
-        assert pause_line in source
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root/'timers').write_text(
@@ -51,10 +49,10 @@ timeout() { shift; "$@"; }
 gh_timeout() { local timeout_value="$1"; shift; timeout "$timeout_value" gh "$@"; }
 gh() { printf '%s' "$OFF_MODE"; }
 refuse() { exit 99; }
-append_supervisor_event() { printf 'alert\\n' >> "$CALLS"; }
+supervisor_inbox_append() { printf 'alert\\n' >> "$CALLS"; }
 timer_list="$ROOT/timers"; AGENT_HOME="$ROOT"; local_timer_list="$AGENT_HOME/timers.local.list"; ZF_COORD="$COORDINATION"; UNIT_PREFIX=zenoforge; timer_gh_timeout_sec=1; timer_repo=test/repo
 run() {
-''' + pause_line + source[start:end] + '\n}\nrun\n'
+''' + source[start:end] + '\n}\nrun\n'
             env = {
                 **os.environ,
                 'ROOT': str(root),

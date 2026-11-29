@@ -327,6 +327,12 @@ def template_files(template_dir):
     return sorted(template_dir.glob("*.service.in"))
 
 
+def prefixed_unit_name(name, prefix):
+    if name.startswith("zenoforge-"):
+        return f"{prefix}-{name.removeprefix('zenoforge-')}"
+    return name
+
+
 def service_plist(template, live):
     directives = parse(template).get("Service", [])
     starts = [directive["value"] for directive in directives if directive["key"] == "ExecStart"]
@@ -342,29 +348,38 @@ def service_plist(template, live):
     }
 
 
-def install_units(mode, templates, systemd_dir, launchagents_dir, live):
+def install_units(mode, templates, systemd_dir, launchagents_dir, live, units, unit_prefix):
     if mode == "loop":
-        return 0
+        return 0, []
     if mode not in {"systemd", "launchd"}:
         print(f"unitgen install: unsupported ZF_TIMERS={mode}", file=sys.stderr)
-        return 2
+        return 2, []
+    changed = []
     try:
         files = template_files(templates)
-        if not files:
+        if not files and not units:
             raise FileNotFoundError(f"no service templates in {templates}")
         for template in files:
             if mode == "systemd":
-                target_name = template.name.removesuffix(".in")
+                target_name = prefixed_unit_name(template.name.removesuffix(".in"), unit_prefix)
                 data = template.read_text(encoding="utf-8").replace("@LIVE@", live).encode()
-                write_if_changed(systemd_dir, target_name, data)
+                if write_if_changed(systemd_dir, target_name, data):
+                    changed.append(target_name)
             else:
                 target_name = f"zenoforge.{template.name.removesuffix('.service.in')}.plist"
                 data = plistlib.dumps(service_plist(template, live), sort_keys=True)
-                write_if_changed(launchagents_dir, target_name, data, loadable=True)
+                if write_if_changed(launchagents_dir, target_name, data, loadable=True):
+                    changed.append(target_name)
+        for unit in units:
+            if unit.suffix not in {".service", ".timer"}:
+                raise ValueError(f"unsupported unit file {unit}")
+            target_name = prefixed_unit_name(unit.name, unit_prefix)
+            if write_if_changed(systemd_dir, target_name, unit.read_bytes()):
+                changed.append(target_name)
     except (OSError, ValueError) as error:
         print(f"unitgen install: {error}", file=sys.stderr)
-        return 2
-    return 0
+        return 2, changed
+    return 0, changed
 
 
 def load_launchagents(directory, uid, excluded=()):
@@ -422,6 +437,9 @@ def main():
         "--launchagents-dir", type=Path, default=Path.home() / "Library" / "LaunchAgents"
     )
     install.add_argument("--live", type=Path)
+    install.add_argument("--unit", type=Path, action="append", default=[])
+    install.add_argument("--unit-prefix", default=os.environ.get("ZF_UNIT_PREFIX", "zenoforge"))
+    install.add_argument("--report-changes", action="store_true")
     load = commands.add_parser("load")
     load.add_argument(
         "--launchagents-dir", type=Path, default=Path.home() / "Library" / "LaunchAgents"
@@ -434,13 +452,22 @@ def main():
     if args.command == "loop":
         return run_loop(args.paths, args.clock_file, args.stop_at, args.poll_interval)
     if args.command == "install":
-        return install_units(
+        status, changed = install_units(
             timer_mode(),
             args.templates,
             args.systemd_unit_dir,
             args.launchagents_dir,
             live_directory(args.live),
+            args.unit,
+            args.unit_prefix,
         )
+        if args.report_changes:
+            if changed:
+                for name in changed:
+                    print(f"changed:{name}")
+            else:
+                print("unchanged")
+        return status
     if args.command == "load":
         if timer_mode() == "launchd":
             return load_launchagents(args.launchagents_dir, args.uid, args.exclude)

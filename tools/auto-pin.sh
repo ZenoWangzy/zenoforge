@@ -358,6 +358,12 @@ auto_pin_pass() {
   elif ((rc == 0)); then
     # The live wrapper, not the VectA hook: only the wrapper records the swap that the engine canary watches.
     AGENT_HOME=$AGENT_HOME timeout 280 "$AGENT_HOME/engine-live/engine-sync.sh" --converge "$AGENT_HOME/checkout" "$AGENT_HOME" >>"$log" 2>&1 || echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12}"  # live now, not at the next timer run
+    timer_engine_dir="$(readlink -e -- "$AGENT_HOME/engine-live" 2>/dev/null || true)"
+    if [[ -x "$timer_engine_dir/pipeline-timers.sh" ]]; then
+      AGENT_HOME="$AGENT_HOME" ZF_REPO_DIR="$AGENT_HOME/checkout" ZF_ENGINE_DIR="$timer_engine_dir" \
+        bash "$timer_engine_dir/pipeline-timers.sh" >>"$log" 2>&1 \
+        || echo "$(date -u +%H:%M:%S) TIMER-CONVERGE-FAILED ${next:0:12}" >>"$log"
+    fi
     rm -f "$lander_state"
     echo "$next" > "$state"; echo "$(date -u +%H:%M:%S) PINNED ${next:0:12}$via committed=$merged $(git -C "$C" log -1 --format=%s "$next" | cut -c1-70)"
     sync_tool_clone "$next" || :
