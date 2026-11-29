@@ -63,11 +63,8 @@ else
 runs=$(gh run list -R "$repo" --branch "$branch" --workflow "$workflow" --limit 30 --json headSha,status,conclusion,databaseId,createdAt)
 # Newest run on a commit: sets st, cc (conclusion) and id; st=none when the commit has no run.
 read_run() {
-  IFS='|' read -r st cc id <<<"$(jq -r --arg s "$1" '[.[] | select(.headSha == $s)] | sort_by(.createdAt) | last // empty | "\(.status)|\(.conclusion // "")|\(.databaseId)"' <<<"$runs")" || true
-  [[ -n ${st:-} ]] || st=none
-}
-read_completed_run() {
-  IFS='|' read -r st cc id <<<"$(jq -r --arg s "$1" '[.[] | select(.headSha == $s and .status == "completed")] | sort_by(.createdAt) | last // empty | "\(.status)|\(.conclusion // "")|\(.databaseId)"' <<<"$runs")" || true
+  local mode=${2:-all}
+  IFS='|' read -r st cc id <<<"$(jq -r --arg s "$1" --arg m "$mode" '[.[] | select(.headSha == $s and ($m == "all" or .status == "completed"))] | sort_by(.createdAt) | last // empty | "\(.status)|\(.conclusion // "")|\(.databaseId)"' <<<"$runs")" || true
   [[ -n ${st:-} ]] || st=none
 }
 failed_files() {
@@ -105,12 +102,12 @@ mapfile -t hist < <(git rev-list --first-parent -n 31 "$decision_sha")
 good=
 culprit=
 for ((i = 1; i < ${#hist[@]}; i++)); do
-  read_completed_run "${hist[i]}"
+  read_run "${hist[i]}" completed
   [[ $st == completed && $cc == success ]] && { good=${hist[i]}; break; }
 done
 parent=$(git rev-parse --verify -q "$decision_sha^1" 2>/dev/null || :)
 if [[ -n $parent ]]; then
-  read_completed_run "$parent"
+  read_run "$parent" completed
   if [[ $st == completed && $cc == success ]]; then
     culprit=$decision_sha
     good=$parent
