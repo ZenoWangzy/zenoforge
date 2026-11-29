@@ -8,6 +8,7 @@ blocked_on_of() {
     | grep -oE '[0-9]+$' | head -1
 }
 park_blocked() { # unit dep [source: worker-report | review-report | issue-body | dep-marker]
+  set -- "$1" "$(unit_repointed_dep "$1" "$2")" "${3:-worker-report}"
   local source="${3:-worker-report}"
   # A supervisor-dropped dependency does not block again; undo a reviewer-created blocked stage too.
   if unit_dep_dropped "$1" "$2"; then
@@ -36,7 +37,7 @@ park_blocked() { # unit dep [source: worker-report | review-report | issue-body 
   say "unit $1 blocked on predecessor #$2"
 }
 blocked_by_ids_from_body() { # stdin: issue body → references within its Blocked by section
-  awk 'tolower($0) ~ /^#+[[:space:]]*blocked[[:space:]]+by([[:space:]:]|$)/{s=1;next} s && /^#/{s=0} s' \
+  awk 'tolower($0) ~ /^#+[[:space:]]*blocked[[:space:]]+by([[:space:]:]|$)/{s=1;next} s && /^#+[[:space:]]/{s=0} s' \
     | grep -oE '#[0-9]+' | tr -d '#' | awk '!p[$0]++' || true
 }
 issue_body_blocked_by() { # stdin: saved task text → refs from its issue-body section
@@ -46,13 +47,7 @@ issue_body_blocked_by() { # stdin: saved task text → refs from its issue-body 
   blocked_by_ids_from_body <<<"$body"
 }
 unit_body_blockers() { # unit-json → stored full-body IDs, or fallback IDs from older task text, minus dropped_deps (supervisor reroute)
-  {
-    if jqf -e '(.body_blocked_by | type)=="array"' <<<"$1" >/dev/null; then
-      jqf -r '.body_blocked_by[] | select(type=="number")' <<<"$1"
-    else
-      issue_body_blocked_by <<<"$(jqf -r '.task // ""' <<<"$1")"
-    fi
-  } | grep -vxF -f <(jqf -r '(.dropped_deps // [])[] | tostring' <<<"$1") || true
+  unit_body_blockers_repointed "$1"
 }
 dep_delivered_snapshot() {
   local dep pr sha
@@ -345,6 +340,7 @@ release_dependency_blocks_pass() {
   local -A DEP_BLOCKED_PAIR_COUNTS=() intake_step_secs=() intake_step_counts=()
   local intake_step_at=$SECONDS US=$'\x1f'
   tick_prs_prime
+  aged_pr_reconcile_refiles ledger || return 1
   dep_delivered_snapshot
   while IFS=$'\t' read -r blocker_issue dep; do
     [[ "$blocker_issue" =~ ^[0-9]+$ && "$dep" =~ ^[0-9]+$ ]] || continue

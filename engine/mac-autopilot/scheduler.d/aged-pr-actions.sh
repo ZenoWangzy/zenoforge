@@ -159,6 +159,13 @@ aged_pr_resume_locked() {
     fi
     aged_pr_save "$file" unit_closed true || return 1
   fi
+  if [[ "$action" == reopen ]]; then
+    slow_call_yield aged_pr_lifecycle aged_pr_read_repoint_prs || return 1
+    aged_pr_repoint_dependents "$prn" "$replacement" "$n" "$AGED_PR_REPOINT_PRS" || return 1
+    if [[ "$issue" != 0 ]] && aged_pr_other_delivery "$prn" "$issue" "$AGED_PR_REPOINT_PRS"; then
+      aged_pr_save "$file" issue_closed true || return 1
+    fi
+  fi
   if [[ "$action" == reopen && "$issue" != 0 && "$(jqf -r .issue_closed "$file")" != true ]]; then
     slow_call_yield aged_pr_lifecycle aged_pr_close_remote_issue "$issue" "$replacement" "$prn" || return 1
     aged_pr_save "$file" issue_closed true || return 1

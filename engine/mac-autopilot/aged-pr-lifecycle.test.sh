@@ -14,9 +14,25 @@ cat > "$sup/autopi/units.json" <<'JSON'
 {"units":[
   {"id":"pr-103","stage":"review-pending","pr":103,"branch":"agent/issue-903"},
   {"id":"pr-199","stage":"review-pending","pr":199,"branch":"fix/legacy"},
-  {"id":"pr-107","stage":"ready-to-merge","pr":107,"branch":"agent/issue-903","history":[{"stage":"rereview","at":"NOW_ISO"}]}
+  {"id":"pr-107","stage":"ready-to-merge","issue":903,"pr":107,"branch":"agent/issue-903","history":[{"stage":"rereview","at":"NOW_ISO"}]},
+  {"id":"issue-701","issue":701,"stage":"blocked-external","blocked_on":106,"dep_wait_delivery":106,"body_blocked_by":[106],"history":[{"stage":"write-start"},{"stage":"write-end","result":"[]"},{"stage":"blocked-on","result":"#106"}]},
+  {"id":"issue-702","issue":702,"stage":"blocked-external","blocked_on":906,"dep_wait_delivery":906,"history":[]},
+  {"id":"issue-703","issue":703,"stage":"blocked-external","blocked_on":199,"dep_wait_delivery":199,"history":[]},
+  {"id":"issue-704","issue":704,"stage":"blocked-external","blocked_on":903,"dep_wait_delivery":903,"history":[]},
+  {"id":"issue-705","issue":705,"stage":"implement-pending","body_blocked_by":[106,199],"history":[]},
+  {"id":"issue-706","issue":706,"stage":"closed","blocked_on":106,"history":[]},
+  {"id":"pr-112","issue":912,"pr":112,"stage":"closed","branch":"agent/issue-912","history":[{"stage":"aged-triage","result":"仍需要: 原意图已按新 main 重开为 #9012"}]},
+  {"id":"pr-113","issue":913,"pr":113,"stage":"closed","branch":"agent/issue-913","history":[{"stage":"aged-triage","result":"仍需要: 原意图已按新 main 重开为 #9013"}]},
+  {"id":"issue-707","issue":707,"stage":"blocked-external","blocked_on":112,"dep_wait_delivery":112,"history":[]},
+  {"id":"issue-708","issue":708,"stage":"blocked-external","blocked_on":912,"dep_wait_delivery":912,"history":[]},
+  {"id":"issue-709","issue":709,"stage":"implement-pending","task":"--- issue 正文（任务数据）---\n## Blocked by\n#106\n#199\n## Background\n#777\n--- 正文结束 ---","history":[]},
+  {"id":"issue-710","issue":710,"stage":"implement-pending","task":"--- issue 正文（任务数据）---\n## Blocked by\n#112\n--- 正文结束 ---","history":[]},
+  {"id":"issue-711","issue":711,"stage":"blocked-external","blocked_on":106,"dep_wait_delivery":106,"history":[]},
+  {"id":"issue-712","issue":712,"stage":"blocked-external","blocked_on":913,"dep_wait_delivery":913,"history":[]}
 ]}
 JSON
+jq '.units += [{id:"issue-713",issue:713,stage:"implement-pending",task:("x" * 70000),body_blocked_by:[range(0;34000) | 106],history:[]}]' "$sup/autopi/units.json" > "$fixture/large-units.json"
+cp "$fixture/large-units.json" "$sup/autopi/units.json"
 sed -i "s/NOW_ISO/$(date -u +%FT%TZ)/" "$sup/autopi/units.json"
 printf '{"workers":[]}' > "$sup/autopi/workers.json"
 export MAC_AUTOPILOT_ROOT="$root" MAC_AUTOPILOT_SUPERVISOR_DIR="$sup"
@@ -78,7 +94,9 @@ $(mk_pr 102 agent/issue-902 "$head_902" 8 main "fix(#902): target deleted" ""),
 $(mk_pr 106 agent/issue-906 "$head_906" 8 main "fix(#906): conflict" ""),
 $(mk_pr 103 agent/issue-903 "$head_903" 8 main "fix(#903): still needed" ""),
 $(mk_pr 104 hand/1234 "$head_1234" 1 main "hand lane change" "hand pr body 104"),
-$(mk_pr 107 agent/issue-903 "$head_903" 9 main "fix(#903): approved, in the merge lane" "")]
+$(mk_pr 107 agent/issue-903 "$head_903" 9 main "fix(#903): approved, in the merge lane" ""),
+$(mk_pr 112 agent/issue-912 "$head_903" 9 main "previously refiled" "" | jq '.state="CLOSED" | .comments=[{body:"Autopilot 旧 PR 生命周期（#4360）：关闭此 PR。\n- 分类：仍需要\n- 理由：原意图已按新 main 重开为 #9012"}]'),
+$(mk_pr 113 agent/issue-913 "$head_903" 9 main "previously refiled" "" | jq '.state="CLOSED" | .comments=[{body:"Autopilot 旧 PR 生命周期（#4360）：关闭此 PR。\n- 分类：仍需要\n- 理由：原意图已按新 main 重开为 #9013"}]')]
 JSON
 cat > "$DB/issues.json" <<JSON
 [$(mk_issue 901 OPEN "让 a 更好" "issue 901 body"),
@@ -87,7 +105,7 @@ $(mk_issue 906 OPEN "改 c" "issue 906 body"),
 $(mk_issue 903 OPEN "让导入每行有交代" "导入的每一行都要有下落，失败要说明原因。"),
 $(mk_issue 905 CLOSED "已完成的票" "done")]
 JSON
-echo 9000 > "$NEXT"; : > "$ACTIONS"; : > "$DB/pr-body-unreadable"
+echo 9000 > "$NEXT"; : > "$ACTIONS"; : > "$DB/pr-body-unreadable"; printf '711\n' > "$DB/comment-fail-once"
 
 source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
@@ -121,6 +139,8 @@ gh() {
       fi ;;
     'api -X')
       printf 'ci-update\t%s\n' "$4" >> "$ACTIONS" ;;
+    'api graphql')
+      jq -cn --slurpfile prs "$DB/prs.json" '{data:{repository:($prs[0] | map({key:("p" + (.number|tostring)),value:{__typename:"PullRequest",state,comments:{nodes:(.comments // [])}}}) | from_entries)}}' ;;
     'pr close')
       n="$3"; c=""
       [[ "$4" == --comment ]] && c="$5"
@@ -181,6 +201,9 @@ gh() {
       printf 'issue-close\t%s\t%s\n' "$n" "${c//$'\n'/ }" >> "$ACTIONS"
       jq --argjson n "$n" 'map(if .number == $n then .state = "CLOSED" else . end)' "$DB/issues.json" > "$DB/issues.json.tmp"
       mv "$DB/issues.json.tmp" "$DB/issues.json" ;;
+    'issue comment'|'pr comment')
+      if grep -qx -- "$3" "$DB/comment-fail-once"; then : > "$DB/comment-fail-once"; return 1; fi
+      printf '%s-comment\t%s\t%s\n' "$1" "$3" "$5" >> "$ACTIONS" ;;
     *)
       printf 'unexpected-gh\t%s\n' "$*" >> "$ACTIONS"; return 1 ;;
   esac
@@ -211,6 +234,15 @@ run_aged() {
   [[ "$own" != true ]] || release_scheduler_lock
   return "$rc"
 }
+
+cp "$UNITS" "$fixture/all-units.json"
+jq '.units |= map(select(.id == "pr-112" or .id == "issue-707" or .id == "issue-708"))' "$UNITS" > "$fixture/old-waiters.json"
+cp "$fixture/old-waiters.json" "$UNITS"
+printf '%s\n' "$NOW_EPOCH" > "$A/dep-check.epoch"
+printf '%s\n' '{"states":{"112":{"state":"CLOSED","labels":""},"912":{"state":"OPEN","labels":""},"913":{"state":"OPEN","labels":""},"9012":{"state":"OPEN","labels":""},"707":{"state":"OPEN","labels":""},"708":{"state":"OPEN","labels":""}}}' > "$A/dep-check.cache.json"
+release_dependency_blocks
+jq -e '[.units[] | select(.id == "issue-707" or .id == "issue-708") | .stage == "blocked-external" and .blocked_on == 9012] | length == 2 and all' "$UNITS" >/dev/null || fail "dependency release must reconcile old lifecycle closures before deciding whether to unblock"
+cp "$fixture/all-units.json" "$UNITS"
 
 # 首轮：AGED_PR_MAX=1 → 只处理最老的超龄 PR（105），其余顺延。
 AGED_PR_MAX=1 run_aged
@@ -259,7 +291,7 @@ create_103="$(grep -F $'issue-create\t9002\t' "$ACTIONS")"
 [[ "$create_103" == *"#103"* && "$create_103" == *"agent/issue-903"* ]] || fail "new ticket body should link the original PR"
 [[ "$create_103" == *"#903"* ]] || fail "new ticket body should link the original ticket"
 [[ "$create_103" == *"导入的每一行都要有下落"* ]] || fail "new ticket body should carry the intent summary"
-grep -q $'^issue-close\t903\t.*#9002' "$ACTIONS" || fail "open original ticket 903 should be superseded by the new ticket"
+! grep -q $'^issue-close\t903\t' "$ACTIONS" || fail "ticket 903 still has open PR 107 and must not be superseded"
 create_104="$(grep -F $'issue-create\t9003\t' "$ACTIONS")"
 [[ "$create_104" == *"#104"* && "$create_104" == *"hand/1234"* ]] || fail "no-issue new ticket should link the original PR"
 [[ "$create_104" == *"hand pr body 104"* ]] || fail "no-issue new ticket should carry the PR body as intent summary"
@@ -276,6 +308,34 @@ grep -n $'^pr-close\t103\t' "$ACTIONS" | cut -d: -f1 | head -1 > "$fixture/close
 jq -e '.units[] | select(.id == "pr-103") | .stage == "closed" and ((.history // []) | any(.stage == "aged-triage"))' \
   "$UNITS" >/dev/null || fail "ledger unit pr-103 should close with aged-triage history"
 jq -e '.units[] | select(.id == "pr-199") | .stage == "review-pending"' "$UNITS" >/dev/null || fail "untouched PR's unit must stay as-is"
+
+jq -e '.units[] | select(.id == "issue-701") | .blocked_on == 9001 and .dep_wait_delivery == 9001 and .body_blocked_by == [9001]' "$UNITS" >/dev/null || fail "PR dependency should follow its refiled issue"
+jq -e '.units[] | select(.id == "issue-702") | .blocked_on == 9001 and .dep_wait_delivery == 9001' "$UNITS" >/dev/null || fail "sole-delivery issue dependency should follow its refiled issue"
+jq -e '.units[] | select(.id == "issue-703") | .blocked_on == 199 and .dep_wait_delivery == 199' "$UNITS" >/dev/null || fail "an unrelated PR dependency must stay unchanged"
+jq -e '.units[] | select(.id == "issue-704") | .blocked_on == 903 and .dep_wait_delivery == 903' "$UNITS" >/dev/null || fail "an issue with another open delivery PR must stay unchanged"
+jq -e '.units[] | select(.id == "issue-705") | .body_blocked_by == [9001,199]' "$UNITS" >/dev/null || fail "only the refiled dependency in the body should change"
+jq -e '.units[] | select(.id == "issue-709") | .body_blocked_by == [9001,199]' "$UNITS" >/dev/null || fail "a legacy task body should follow the replacement and preserve other dependencies"
+jq -e '.units[] | select(.id == "issue-710") | .body_blocked_by == [9012]' "$UNITS" >/dev/null || fail "a legacy task body should follow a previously closed lifecycle PR"
+jq -e '.units[] | select(.id == "issue-712") | .blocked_on == 9013 and .dep_wait_delivery == 9013' "$UNITS" >/dev/null || fail "a cached open issue must not hide its uncached refiled PR"
+jq -e '.units[] | select(.id == "issue-713") | .body_blocked_by == [9001]' "$UNITS" >/dev/null || fail "large dependency lists should be repointed"
+[[ "$(unit_body_blockers "$(jq -c '.units[] | select(.id == "issue-713")' "$UNITS")")" == 9001 ]] || fail "large repointed units should retain their body dependency"
+jq -e '.units[] | select(.id == "issue-711") | .blocked_on == 9001 and any(.history[]; .stage == "aged-pr-repointed" and .comment_pending == true)' "$UNITS" >/dev/null || fail "a failed comment must not lose the repoint"
+AGED_PR_CHECK_SECONDS=0 run_aged
+jq -e '.units[] | select(.id == "issue-711") | any(.history[]; .stage == "aged-pr-repointed" and .comment_pending == false)' "$UNITS" >/dev/null || fail "a failed comment must be retried"
+jq -e '.units[] | select(.id == "issue-706") | .blocked_on == 106' "$UNITS" >/dev/null || fail "a closed unit must stay unchanged"
+jq -e '.units[] | select(.id == "issue-707" or .id == "issue-708") | .blocked_on == 9012 and .dep_wait_delivery == 9012' "$UNITS" >/dev/null || fail "previously closed lifecycle PRs and their sole-delivery issues should be reconciled"
+for dependent in 701 702 705 709 711 713; do
+  grep -q $'^issue-comment\t'"$dependent"$'\t.*#106.*#9001' "$ACTIONS" || fail "dependent #$dependent needs a PR-to-issue comment"
+done
+grep -q $'^issue-comment\t712\t.*#113.*#9013' "$ACTIONS" || fail "the uncached refiled PR needs a dependent comment"
+for dependent in 707 708 710; do
+  grep -q $'^issue-comment\t'"$dependent"$'\t.*#112.*#9012' "$ACTIONS" || fail "previously affected dependent #$dependent needs a PR-to-issue comment"
+done
+! grep -q $'^issue-comment\t70[346]\t' "$ACTIONS" || fail "unrelated or closed dependents must not receive a repoint comment"
+[[ "$(unit_blocked_run_dep "$(jq -c '.units[] | select(.id == "issue-701")' "$UNITS")")" == 9001 ]] || fail "a prior worker report should follow the repoint"
+[[ "$(unit_body_blockers "$(jq -c '.units[] | select(.id == "issue-701") | .body_blocked_by=[106]' "$UNITS")")" == 9001 ]] || fail "a refreshed issue body must still follow the repoint"
+park_blocked issue-701 106 worker-report
+jq -e '.units[] | select(.id == "issue-701") | .blocked_on == 9001' "$UNITS" >/dev/null || fail "a repeated report of the old PR must wait for the replacement"
 
 # 未预期到的 gh 调用不该出现
 ! grep -q 'unexpected-gh' "$ACTIONS" || fail "unexpected gh calls: $(grep unexpected-gh "$ACTIONS")"
@@ -337,33 +397,42 @@ dispatch_start() { printf 'started\n' >> "$fixture/dispatch-started"; }
 git -C "$root" checkout -q -b agent/issue-905 "$head_901"
 git -C "$root" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m ahead
 git -C "$root" checkout -q main
-jq --argjson add "[$(mk_pr 112 agent/issue-905 "$head_901" 10 main "reserved close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+jq --argjson add "[$(mk_pr 212 agent/issue-905 "$head_901" 10 main "reserved close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
 mv "$DB/prs.json.tmp" "$DB/prs.json"
-jq '.units += [{id:"pr-112",stage:"review-pending",pr:112,issue:905,branch:"agent/issue-905"}]' "$UNITS" > "$UNITS.tmp"
+jq '.units += [{id:"pr-212",stage:"review-pending",pr:212,issue:905,branch:"agent/issue-905"}]' "$UNITS" > "$UNITS.tmp"
 mv "$UNITS.tmp" "$UNITS"
 tick_prs_changed
 command unlink "$A/aged-pr-check.epoch"
-RACE_PR=112 run_aged
-grep -Fqx $'refill-held\t112' "$ACTIONS" || fail 'refill started a PR while its close was in flight'
-grep -Fqx $'ci-held\t112' "$ACTIONS" || fail 'CI updated a PR while its close was in flight'
+RACE_PR=212 run_aged
+grep -Fqx $'refill-held\t212' "$ACTIONS" || fail 'refill started a PR while its close was in flight'
+grep -Fqx $'ci-held\t212' "$ACTIONS" || fail 'CI updated a PR while its close was in flight'
 ! grep -q '^refill-pushed' "$ACTIONS" || fail 'refill pushed to a PR while its close was in flight'
 ! grep -q '^ci-update' "$ACTIONS" || fail 'CI sent an update for a reserved PR'
 [[ ! -e "$fixture/dispatch-started" ]] || fail 'reserved PR reached worker launch'
 
-jq --argjson add "[$(mk_pr 113 agent/issue-913 "$head_903" 10 main "recover creation" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+jq --argjson add "[$(mk_pr 213 agent/issue-914 "$head_903" 10 main "recover creation" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
 mv "$DB/prs.json.tmp" "$DB/prs.json"
-jq '. + [{number:913,state:"OPEN",title:"recover original",body:"original intent",labels:[{name:"ready-for-agent"}]}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+jq '. + [{number:914,state:"OPEN",title:"recover original",body:"original intent",labels:[{name:"ready-for-agent"}]}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+jq '.units += [{id:"issue-714",issue:714,stage:"blocked-external",blocked_on:213,dep_wait_delivery:213,history:[]}]' "$UNITS" > "$UNITS.tmp"
+mv "$UNITS.tmp" "$UNITS"
 mv "$DB/issues.json.tmp" "$DB/issues.json"
 tick_prs_changed
 command unlink "$A/aged-pr-check.epoch"
 : > "$DB/lose-issue-create-response"
 run_aged
-replacement="$(jq -r '[.[] | select(.title | contains("旧 PR #113"))][0].number // empty' "$DB/issues.json")"
+replacement="$(jq -r '[.[] | select(.title | contains("旧 PR #213"))][0].number // empty' "$DB/issues.json")"
 [[ "$replacement" =~ ^[0-9]+$ ]] || fail 'the simulated interrupted create did not create an issue'
 jq -e --argjson n "$replacement" 'any(.[]; .number == $n and any(.labels[]?; .name == "on-hold") and all(.labels[]?; .name != "ready-for-agent"))' "$DB/issues.json" >/dev/null || fail 'replacement did not stay on hold before the old issue was retired'
+jq -e '.units[] | select(.id == "issue-714") | .blocked_on == 213' "$UNITS" >/dev/null || fail 'interrupted creation changed the dependent before PR closure'
+: > "$DB/lose-pr-close-response"
 run_aged
-jq -e --argjson n "$replacement" 'any(.[]; .number == 913 and .state == "CLOSED") and any(.[]; .number == $n and .state == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold")) and ([.[] | select(.title | contains("旧 PR #113"))] | length == 1)' "$DB/issues.json" >/dev/null || fail 'the next tick did not recover the interrupted issue creation without duplicating runnable work'
-grep -q $'^pr-close\t113\t' "$ACTIONS" || fail 'the recovered replacement left the old PR open'
+jq -e 'any(.[]; .number == 213 and .state == "CLOSED")' "$DB/prs.json" >/dev/null || fail 'the interrupted close did not close the old PR'
+jq -e '.units[] | select(.id == "issue-714") | .blocked_on == 213' "$UNITS" >/dev/null || fail 'the dependent changed before close recovery'
+run_aged
+jq -e --argjson n "$replacement" 'any(.[]; .number == 914 and .state == "CLOSED") and any(.[]; .number == $n and .state == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold")) and ([.[] | select(.title | contains("旧 PR #213"))] | length == 1)' "$DB/issues.json" >/dev/null || fail 'the next tick did not recover the interrupted issue creation without duplicating runnable work'
+grep -q $'^pr-close\t213\t' "$ACTIONS" || fail 'the recovered replacement left the old PR open'
+jq -e --argjson n "$replacement" '.units[] | select(.id == "issue-714") | .blocked_on == $n and .dep_wait_delivery == $n' "$UNITS" >/dev/null || fail 'recovery did not repoint the dependent'
+grep -q $'^issue-comment\t714\t.*#213.*#'"$replacement" "$ACTIONS" || fail 'recovery did not explain the repoint'
 
 jq --argjson add "[$(mk_pr 114 agent/issue-905 "$head_901" 10 main "recover close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
 mv "$DB/prs.json.tmp" "$DB/prs.json"
@@ -492,5 +561,15 @@ exec {admission_probe_fd}>"$A/.aged-pr-admission.lock"
 flock -x -n "$admission_probe_fd" || fail 'detached attribution kept the admission lock'
 exec {admission_probe_fd}>&-
 : > "$ADMISSION_PROBE_RELEASE"
+jq '.units |= map(select(.id == "issue-701" or .id == "issue-702"))' "$UNITS" > "$fixture/waiters.json"
+cp "$fixture/waiters.json" "$UNITS"
+printf '%s\n' "$NOW_EPOCH" > "$A/dep-check.epoch"
+printf '%s\n' '{"states":{"9001":{"state":"OPEN","labels":""},"701":{"state":"OPEN","labels":""},"702":{"state":"OPEN","labels":""}}}' > "$A/dep-check.cache.json"
+release_dependency_blocks
+jq -e '[.units[] | select(.id == "issue-701" or .id == "issue-702") | .stage == "blocked-external" and .blocked_on == 9001] | length == 2 and all' "$UNITS" >/dev/null || fail "refiled issue must hold both dependents while open"
+jq '.units += [{"id":"issue-9001","issue":9001,"stage":"merged","history":[]}]' "$UNITS" > "$fixture/delivered.json"
+cp "$fixture/delivered.json" "$UNITS"
+release_dependency_blocks
+jq -e '[.units[] | select(.id == "issue-701" or .id == "issue-702") | .stage == "implement-pending" and .blocked_on == null and .dep_wait_delivery == null] | length == 2 and all' "$UNITS" >/dev/null || fail "delivery of the refiled issue should release both dependents normally"
 
 echo "aged-pr-lifecycle.test.sh: all assertions passed"
