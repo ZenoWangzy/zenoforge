@@ -147,6 +147,7 @@ fi
 [[ "$dispatch_calls" == "$dispatch_before" ]] || fail 'a footprint conflict after claim reached dispatch'
 dispatch_order=()
 footprint_checks=0
+TICK_STARTED_WIP_COUNT=10
 coord_remote_refresh() { dispatch_order+=(refresh-failed); return 1; }
 if dispatch_if_room not-started implement implement impl.log impl.md model high prompt "" "" "" "" "$new_unit" false codex false configured codex; then
   fail 'implement dispatched after the post-claim footprint snapshot became unknown'
