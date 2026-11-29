@@ -433,9 +433,12 @@ dispatch_issue_snapshot() {
 }
 dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; [[ -n "${TICK_PRS:-}" ]] || DISPATCH_PR_UNAVAILABLE=true; }
 dispatch_pr_snapshot() {
-  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"
+  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}" held_unit
   [[ -z "${TICK_PRS:-}" ]] || return 0
-  jqf -e 'any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and (.supervisor_owned // false) != true and (.hold_handoff_waiting // false) != true and (.advisor_pid // "") == "" and .hotpatch != true and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
+  if declare -F handoff_wait_stale >/dev/null; then
+    while IFS= read -r held_unit; do handoff_wait_stale "$held_unit" || :; done < <(jqf -r '.units[] | select(.pr != null and ((.stage // "") | test("-pending$")) and .hold_handoff_waiting == true) | .id' "$UNITS")
+  fi
+  jqf -e 'any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and (.supervisor_owned // false) != true and (.hold_handoff_waiting // false) != true and (.advisor_pid // "") == "" and .hotpatch != true and (if .stage == "review-pending" or .stage == "rereview-pending" then .self_check_pid == null or .self_fix_pending == true else true end) and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
   if declare -F slow_call_yield >/dev/null; then
     slow_call_yield "$phase" dispatch_pr_collect || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
@@ -489,6 +492,34 @@ dispatch_order() {
   elapsed=$((SECONDS - started))
   [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" != true ]] || (( elapsed < 2 )) || say "dispatch detail candidate_order secs=${elapsed}s"
   return "$rc"
+}
+dispatch_prepare_order() {
+  local header
+  dispatch_candidate_limit="$dispatch_batch_limit"
+  ordered="$(dispatch_order true "$dispatch_selection_limit" "${DISPATCH_STATION_CURSOR:-}")" || return 1
+  header="${ordered%%$'\n'*}"
+  if [[ "$header" == WIP_COUNT=* ]]; then
+    TICK_STARTED_WIP_COUNT="${header#WIP_COUNT=}"
+    if [[ "$ordered" == *$'\n'* ]]; then ordered="${ordered#*$'\n'}"; else ordered=''; fi
+  fi
+  if [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && "$dispatch_candidate_limit" =~ ^[1-9][0-9]*$ ]]; then
+    dispatch_candidate_limit=$((dispatch_candidate_limit + $(dispatch_priority_count "$ordered")))
+    dispatch_candidate_count="$(grep -c . <<<"$ordered" || :)"
+    if (( dispatch_candidate_count > dispatch_candidate_limit )); then
+      dispatch_next_cursor="$(sed -n "$((dispatch_candidate_limit + 1))p" <<<"$ordered" | jqf -r '.id // empty')"
+      ordered="$(head -n "$dispatch_candidate_limit" <<<"$ordered")"
+      dispatch_station_advance_cursor "$dispatch_next_cursor" || say 'dispatch station cursor update failed'
+    fi
+  fi
+  if [[ "${local_refill:-false}" == true ]]; then
+    dispatch_cap_tried_load
+    TICK_FOOTPRINT_CAP="$(jqf -r '.issue_intake.refill_max_footprint_candidates // 4' <<<"$CFG")"
+    [[ "$TICK_FOOTPRINT_CAP" =~ ^[1-9][0-9]*$ ]] || TICK_FOOTPRINT_CAP=4
+    TICK_FOOTPRINT_CAP=$((TICK_FOOTPRINT_CAP + $(dispatch_priority_count "$ordered")))
+    TICK_FOOTPRINT_CAP_TRIED=()
+    ordered="$(dispatch_cap_tried_order "$ordered")"
+  fi
+  [[ -z "${DISPATCH_STATION_CANDIDATES+x}" ]] || DISPATCH_STATION_CANDIDATES="$(grep -c . <<<"$ordered" || :)"
 }
 # 合并后验证失败被 revert 的单元回到 repair，但原 PR 已是 MERGED：GitHub 不再把分支新提交挂到它上面，repair 推了也
 # 显示"head 未变"，单元在 repair-no-push / 仲裁评审里空转到升级（2026-10-21 issue-3451 / #4009 空转 4 小时）。

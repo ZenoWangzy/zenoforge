@@ -491,7 +491,7 @@ register_new_prs() {
     [[ "$draft" == "true" ]] && continue
     pr_json="$(jqf -cn --argjson number "$pr_num" --arg branch "$branch" --argjson labels "$labels" '{number:$number,headRefName:$branch,body:"",labels:[$labels[] | {name:.}]}')"
     if is_hotfix_pr "$pr_json"; then
-      if (( n_hotfix_labels < CAP )) && ! jqf -e --arg label "$(hotfix_lane_label)" 'index($label) != null' <<<"$labels" >/dev/null; then label_hotfix_pr "$pr_num" "$labels" || true; n_hotfix_labels=$((n_hotfix_labels + 1)); fi
+      if (( n_hotfix_labels < 15 )) && ! jqf -e --arg label "$(hotfix_lane_label)" 'index($label) != null' <<<"$labels" >/dev/null; then label_hotfix_pr "$pr_num" "$labels" || true; n_hotfix_labels=$((n_hotfix_labels + 1)); fi
       say "skip pr-$pr_num: configured hotfix lane"
       continue
     fi
@@ -504,7 +504,7 @@ register_new_prs() {
     rm -f -- "$body_file"
     # CI 准入与新 PR 收单共用 is_hotfix_pr；热修 PR 由 supervisor 负责，scheduler 不登记。
     if is_hotfix_pr "$pr_json"; then
-      if (( n_hotfix_labels < CAP )) && ! jqf -e --arg label "$(hotfix_lane_label)" 'index($label) != null' <<<"$labels" >/dev/null; then label_hotfix_pr "$pr_num" "$labels" || true; n_hotfix_labels=$((n_hotfix_labels + 1)); fi
+      if (( n_hotfix_labels < 15 )) && ! jqf -e --arg label "$(hotfix_lane_label)" 'index($label) != null' <<<"$labels" >/dev/null; then label_hotfix_pr "$pr_num" "$labels" || true; n_hotfix_labels=$((n_hotfix_labels + 1)); fi
       say "skip pr-$pr_num: configured hotfix lane"
       continue
     fi
@@ -527,7 +527,7 @@ register_new_prs() {
   scheduler_lock_yield_between_units || return 1
   # One intake pass sees every new unit. A pass takes minutes, and running one per PR took 531s of a tick with 3 new PRs.
   (( ${#new_rows[@]} == 0 )) || [[ -z "${HANDOFF_PR_CENSUS:-}" ]] || register_new_issues 1 reuse
-  if (( ${#new_rows[@]} > 0 )) && dispatch_capacity_free; then dispatch_issue_snapshot register_new_prs || return 1; fi
+  if (( ${#new_rows[@]} > 0 )); then dispatch_capacity_free || return 0; dispatch_issue_snapshot register_new_prs || return 1; fi
   DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"
   for new_row in ${new_rows[@]+"${new_rows[@]}"}; do
     IFS=$'\t' read -r pr_num branch title <<<"$new_row"

@@ -163,7 +163,7 @@ dispatch_pending_pass() {
   local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject prless stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc ordered DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS='' DISPATCH_PR_UNAVAILABLE=false
   local TICK_DISPATCH_PENDING_ACTIVE=true TICK_LIVE_CENSUS_READY=false TICK_LIVE_CENSUS_SECS=0 LIVE_WORKER_CACHE_UNTIL=0 LIVE_WORKER_CACHE_TOTAL=0 TICK_FOOTPRINT_WAIT_CACHE_VALID=false TICK_FOOTPRINT_WAIT_CACHE_SECS=0 TICK_FOOTPRINT_PREFLIGHT_SECS=0 TICK_FOOTPRINT_MUTEX_ENABLED='' TICK_STARTED_WIP_COUNT="" TICK_REVIEW_WAITS="" TICK_FOOTPRINT_ROOM_USEC=0 TICK_FOOTPRINT_ROOM_CALLS=0 TICK_FOOTPRINT_ROOM_WAITS=0 TICK_DISPATCH_HOST_CAPACITY_BLOCKED=false TICK_DISPATCH_HOST_CAPACITY_WHY="" dispatch_host_capacity_skipped=0 pending_started=$SECONDS revalidate_secs loop_started
   # A refill tick carries its start; a standalone dispatch pass starts on entry.
-  local dispatch_refill_started="${TICK_REFILL_STARTED:-$SECONDS}" refill_elapsed dispatch_candidate_limit="${2:-0}" dispatch_selection_limit="${2:-0}" dispatch_candidate_count dispatch_next_cursor
+  local dispatch_refill_started="${TICK_REFILL_STARTED:-$SECONDS}" refill_elapsed dispatch_batch_limit="${2:-0}" dispatch_candidate_limit="${2:-0}" dispatch_selection_limit="${2:-0}" dispatch_candidate_count dispatch_next_cursor DISPATCH_REFRESH_PENDING=false dispatch_restart=false
   if [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && "$dispatch_candidate_limit" =~ ^[1-9][0-9]*$ ]]; then dispatch_selection_limit=$((dispatch_candidate_limit + 1)); fi
   local -A dispatch_step_secs=() dispatch_step_counts=() LIVE_WORKER_CACHE_TYPES=() TICK_FOOTPRINT_WAIT_CACHE=() TICK_FOOTPRINT_WAIT_EPOCH=() TICK_FOOTPRINT_WAIT_STAGE=(); local -a TICK_FOOTPRINT_WAIT_IDS=(); local dispatch_step_at=${EPOCHREALTIME/[.,]/} dispatch_step_last=start
   local -A dispatch_step_cpu=(); local dispatch_step_cpu_at=""; cpu_snapshot && dispatch_step_cpu_at=$CPU_SAMPLE_MS || :
@@ -206,31 +206,15 @@ dispatch_pending_pass() {
     (( step_elapsed < 2 )) || say "dispatch detail advisor_harvest secs=${step_elapsed}s"
     dmark advisor_harvest
   fi
-  if dispatch_capacity_free; then dispatch_pr_snapshot dispatch_pending && dispatch_issue_snapshot dispatch_pending || return 1; else TICK_DISPATCH_PAST_DEADLINE=true; fi; DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"; ordered="$(dispatch_order true "$dispatch_selection_limit" "${DISPATCH_STATION_CURSOR:-}")" || true
-  local wip_header="${ordered%%$'\n'*}"
-  if [[ "$wip_header" == WIP_COUNT=* ]]; then
-    TICK_STARTED_WIP_COUNT="${wip_header#WIP_COUNT=}"
-    if [[ "$ordered" == *$'\n'* ]]; then ordered="${ordered#*$'\n'}"; else ordered=""; fi
-  fi
-  if [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && "$dispatch_candidate_limit" =~ ^[1-9][0-9]*$ ]]; then
-    dispatch_candidate_limit=$((dispatch_candidate_limit + $(dispatch_priority_count "$ordered"))); dispatch_candidate_count="$(grep -c . <<<"$ordered" || :)"; if (( dispatch_candidate_count > dispatch_candidate_limit )); then
-      dispatch_next_cursor="$(sed -n "$((dispatch_candidate_limit + 1))p" <<<"$ordered" | jqf -r '.id // empty')"; ordered="$(head -n "$dispatch_candidate_limit" <<<"$ordered")"
-      dispatch_station_advance_cursor "$dispatch_next_cursor" || say 'dispatch station cursor update failed'; fi
-  fi
-  [[ -z "${DISPATCH_STATION_CANDIDATES+x}" ]] || DISPATCH_STATION_CANDIDATES="$(grep -c . <<<"$ordered" || :)"
-  if [[ "$local_refill" == true ]]; then
-    dispatch_cap_tried_load; TICK_FOOTPRINT_CAP=$((TICK_FOOTPRINT_CAP + $(dispatch_priority_count "$ordered")))
-    TICK_FOOTPRINT_CAP_TRIED=()
-    ordered="$(dispatch_cap_tried_order "$ordered")"
-  fi
+  if dispatch_capacity_free; then dispatch_pr_snapshot dispatch_pending && dispatch_issue_snapshot dispatch_pending || return 1; else DISPATCH_REFRESH_PENDING=true; fi; DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"; dispatch_prepare_order || true
   dmark order
   loop_started=$SECONDS
   # Footprint only orders: pass 1 starts what no live owner overlaps and defers the rest; pass 2 starts the deferred while a slot is free.
-  local dispatch_pass TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids
+  local dispatch_pass=1 TICK_FOOTPRINT_DEFER=true TICK_FOOTPRINT_FIRST_PASS=true defer_ids
   TICK_FOOTPRINT_DEFERRED=(); TICK_FOOTPRINT_DEFER_DETAIL=()
-  for dispatch_pass in 1 2; do
+  while (( dispatch_pass <= 2 )); do
   while read -r u; do
-    [[ -n "$u" ]] || continue; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then break; fi
+    [[ -n "$u" ]] || continue; if [[ "$DISPATCH_REFRESH_PENDING" == true ]] && dispatch_capacity_free; then dispatch_pr_snapshot dispatch_pending && dispatch_issue_snapshot dispatch_pending || return 1; DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"; dispatch_prepare_order || return 1; DISPATCH_REFRESH_PENDING=false; dispatch_restart=true; break; fi; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then break; fi
     dmark "after_$dispatch_step_last" # the previous row's skip, park or escalate path after its last step
     dmark live_workers
     paused_midrun dispatch && break
@@ -744,10 +728,10 @@ $deliver"
         if (( dispatch_rc == 0 )); then unset "TICK_FOOTPRINT_CAP_TRIED[$id]" "DISPATCH_CAP_TRIED[$id]"; else dispatch_why_reason "$id" dispatch-claim-not-started; fi ;;
     esac
   done <<<"$ordered"
-  (( dispatch_pass == 1 && ${#TICK_FOOTPRINT_DEFERRED[@]} > 0 )) || break
+  if [[ "$dispatch_restart" == true ]]; then dispatch_restart=false; continue; fi; (( dispatch_pass == 1 && ${#TICK_FOOTPRINT_DEFERRED[@]} > 0 )) || break
   defer_ids="$(printf '%s\n' "${!TICK_FOOTPRINT_DEFERRED[@]}" | jqf -R . | jqf -sc .)" || break
   ordered="$(jqf -c --argjson ids "$defer_ids" 'select(.id as $i | $ids | index($i))' <<<"$ordered")" || true
-  TICK_FOOTPRINT_DEFER=false; TICK_FOOTPRINT_FIRST_PASS=false; TICK_FOOTPRINT_CAP_HIT=false; dmark pass2_order
+  TICK_FOOTPRINT_DEFER=false; TICK_FOOTPRINT_FIRST_PASS=false; TICK_FOOTPRINT_CAP_HIT=false; dispatch_pass=2; dmark pass2_order
   done
   (( dispatch_host_capacity_skipped == 0 )) \
     || say "dispatch skip-all reason=host-capacity units=$dispatch_host_capacity_skipped why=$TICK_DISPATCH_HOST_CAPACITY_WHY"

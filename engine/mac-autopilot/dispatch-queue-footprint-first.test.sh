@@ -27,6 +27,7 @@ declare -F tick_step_lock_run >/dev/null 2>&1 \
 
 jqf() { jq "$@"; }
 dispatch_order() { printf '%s\n' "$unit"; }
+dispatch_prepare_order() { ordered="$(dispatch_order)"; }
 dispatch_unit_tier() { printf '4\n'; }
 ticket_budget_reason() { :; }
 loop_rounds() { printf '0\n'; }

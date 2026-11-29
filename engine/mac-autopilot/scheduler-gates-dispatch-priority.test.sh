@@ -64,6 +64,18 @@ TICK_PRS=''; DISPATCH_PR_UNAVAILABLE=false
 dispatch_pr_snapshot dispatch_pending
 [[ "$DISPATCH_PR_UNAVAILABLE" == false ]] || { echo 'supervisor-owned PR held unrelated issue dispatch'; exit 1; }
 unset DISPATCH_PR_UNAVAILABLE
+printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","self_check_pid":123},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+TICK_PRS=''; DISPATCH_PR_UNAVAILABLE=false
+dispatch_pr_snapshot dispatch_pending
+[[ "$DISPATCH_PR_UNAVAILABLE" == false ]] || { echo 'self-checking PR held unrelated issue dispatch'; exit 1; }
+unset DISPATCH_PR_UNAVAILABLE
+printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","hold_handoff_waiting":true},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+handoff_wait_stale() { jq '.units |= map(if .id == "pr-7" then del(.hold_handoff_waiting) else . end)' "$UNITS" > "$test_env_root/units-next"; mv "$test_env_root/units-next" "$UNITS"; }
+tick_prs_prime() { TICK_PRS='[{"number":7,"author":{"login":"shiyao731"}}]'; }
+TICK_PRS=''
+dispatch_pr_snapshot dispatch_pending
+[[ "$(dispatch_order | jq -sr '[.[].id] | join(",")')" == 'pr-7,issue-2' ]] || { echo 'stale handoff hid teammate PR priority'; exit 1; }
+unset -f handoff_wait_stale
 
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/tick-census.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/health-release.sh"
@@ -109,6 +121,12 @@ printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","
 register_new_prs
 [[ ! -s "$test_env_root/lanes" ]] || { echo 'new ordinary PR bypassed a higher priority issue'; exit 1; }
 unset ISSUE_LABEL_STATES
+printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
+dispatch_capacity_free() { return 1; }
+: > "$test_env_root/lanes"
+register_new_prs
+[[ ! -s "$test_env_root/lanes" ]] || { echo 'new PR bypassed label refresh after capacity filled'; exit 1; }
+dispatch_capacity_free() { return 0; }
 
 TICK_PRS="$(jq -c '.[0].labels=[{"name":"incident"}]' <<<"$TICK_PRS")"
 printf '%s\n' '{"units":[]}' > "$UNITS"
@@ -134,7 +152,7 @@ body_reads=0
 tick_pr_body() { body_reads=$((body_reads + 1)); TICK_PR_BODY[$1]=''; }
 printf '%s\n' '{"units":[]}' > "$UNITS"
 MAX_PENDING_REVIEWS=1 register_new_prs
-[[ "$(jq -r '.units[0].id // ""' "$UNITS")" == pr-1 && "$body_reads" == 1 && "$label_calls" == 1 ]] || { echo "hotfix intake failed: unit=$(jq -r '.units[0].id // ""' "$UNITS") body_reads=$body_reads label_calls=$label_calls"; exit 1; }
+[[ "$(jq -r '.units[0].id // ""' "$UNITS")" == pr-1 && "$body_reads" == 1 && "$label_calls" == 10 ]] || { echo "hotfix intake failed: unit=$(jq -r '.units[0].id // ""' "$UNITS") body_reads=$body_reads label_calls=$label_calls"; exit 1; }
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/lock-free-calls.sh"
 release_scheduler_lock() { SCHED_LOCK_HELD=false; }
 reacquire_scheduler_lock_timed() { SCHED_LOCK_HELD=true; }
