@@ -44,6 +44,7 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | review loop | fresh tokens of repair runs that left the PR head unchanged, % of classified repair runs, rolling 24 h by event time (`repair.unchanged_head_token_pct`; source: `head_class` and `fresh_tokens` on `repair-delivered` / `repair-no-push` ledger events, written at harvest from the PR head recorded at dispatch against the origin branch head at the end; a run whose head cannot be classified, and every event written before the detector, is left out, and a window with no classified run reads NO-DATA, never 0; a run that is expected to leave the head unchanged counts as classified, not as waste) | measured 2026-11-06 07:10Z to 2026-11-07 20:00Z from the unit ledger and scheduler log: 30 of 195 repair runs left the head unchanged, 16.1% of fresh tokens (11.0% on 11-06, 18.7% on 11-07), before the expected-unchanged rule; bounds are provisional until the head approves them | ≤ 5 | ≥ 15 | not live until the detector is pinned |
 | review loop | repairs followed by an incremental rereview % (`loop.incremental_rereview_pct`) | Fagan follow-up: the moderator verifies the rework, not a new inspection [6] | ≥ 60 | ≤ 30 | — |
 | workers | no-output events in window (`workers.deaths`) | — | ≤ 2 | ≥ 8 | — |
+| tokens | worker tokens per day, rolling 24 h by worker start (`tokens.worker_per_day`) | `daily_token_budget` (10M) | ≤ 10M | > 10M | — |
 | CI + merge | approve → merged/landed min p50, waiting units count their age (`ci.approve_to_ship_p50`) | ten-minute build [3]; elite lead time < 1 day [4] | ≤ 60 | ≥ 180 | — |
 | CI + merge | last required check completed → merged, max min over merged PRs in 24 h, both lanes; factory and session-owned split in details (`merge.green_to_merge_max_min`; GitHub check-runs read by `merge_wait.py`'s own 24 h query, `required-pr-checks.json` names, `mergedAt`; a failed or truncated read is NO-DATA; a PR without check data is counted in details, not as zero) | factory lane max 13.9 min since 2026-11-05 10:00Z (pr-wait report, 78 PRs); founder ruling 2026-11-07: a PR wait is held to minutes, and hours are a root-cause item (bounds from the pr-wait report, not a new estimate) | ≤ 15 | ≥ 60 | 31.1 min, WARN, session-owned PR (2026-11-07 15:50Z; `gh pr view` + REST check-runs agree); factory max 13.9 |
 | CI + merge | approved units that then saw CI red % (`ci.red_after_approve_pct`) | elite change failure ≈ 5 % [4] | ≤ 15 | ≥ 30 | — |
@@ -402,7 +403,6 @@ Measured by hand on 2026-10-20 (not yet scored automatically, needs the GitHub A
 | PR CI | `CI` pull_request wall p50 / p90 | ≤ 15 / 30 min [3] | — |
 | PR CI | delivery-policy check (`CI` pull_request_target, a 1–2 min job) wall p50 | ≤ 5 min | — |
 | PR CI | runner minutes on failed + cancelled jobs | ≤ 20 % | — |
-| tokens | worker tokens per day | `daily_token_budget` 10M | — |
 
 ## Why these bounds catch the real failures
 

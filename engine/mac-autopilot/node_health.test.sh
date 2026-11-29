@@ -108,6 +108,7 @@ for minute in 12 14 16 18 20 22 24; do printf '[2026-10-19T11:%s:00Z] harvest-st
 for stamp in 11:10:30 11:12:00 11:13:30 11:15:00 11:16:30 11:18:00 11:19:30; do printf '[2026-10-19T%sZ] existing-walk done\n' "$stamp"; done >> "$a/scheduler.log"
 pause_since="2026-10-19T11:50:00Z"
 mkdir -p "$AGENT_HOME"
+printf '%s\n' '{"daily_token_budget":10000000}' > "$a/config.json"
 # owner + future expires_at: this PAUSE is a held line WITH hold metadata, so it must not count as a violation
 jq -n --arg timestamp "$pause_since" --arg expires "2026-10-26T00:00:00Z" \
   '{reason:"refactor",caller:"operator",issue:"none",provider:"none",model:"none",timestamp:$timestamp,owner:"founder",expires_at:$expires}' > "$AGENT_HOME/PAUSE"
@@ -117,6 +118,15 @@ jq -e --arg sampled_at '2026-10-19T12:00:00Z' --arg source_commit "$source_commi
   '.generated == $sampled_at and .generated_at == $sampled_at and .source_commit == $source_commit
    and .paused == {since:$pause_since,reason:"refactor"}' \
   "$a/node-health.json" >/dev/null || fail 'scorecard JSON lacks its sample time, source commit or PAUSE details'
+jq -e '.metrics[] | select(.id == "tokens.worker_per_day")
+  | .value == 602000 and .healthy == 10000000 and .unhealthy == 10000001 and .source != ""' \
+  "$a/node-health.json" >/dev/null || fail 'daily worker token metric did not report the fixture total and configured budget'
+python3 - "$script_dir" <<'CHECK'
+import sys
+sys.path.insert(0, sys.argv[1]); import node_health as n
+assert n.worker_tokens_per_day([]) is None
+assert n.worker_tokens_per_day([{"tokens": 125}, {"tokens": 375}]) == 500
+CHECK
 # 11-20: while PAUSE stands an idle station reads PAUSED, not UNHEALTHY; the rest of the suite scores an unpaused line.
 grep -Eq ' 50 .*PAUSED$' <<<"$(grep -F 'implement runs with no report' <<<"$out")" || fail "paused station must read PAUSED: $out"
 mv "$AGENT_HOME/PAUSE" "$AGENT_HOME/PAUSE.suite"
