@@ -54,6 +54,7 @@ seed() {
     sessions:{repair:{id:$sid,provider:"codex",model:"gpt-6-luna"}}}]}' > "$UNITS"
   echo '{"workers":[]}' > "$WORKERS"
   counters 1000 0 100 > "$fixture/sessions/2026/10/24/rollout-$sid.jsonl"
+  echo '{"version":1,"provider":"codex","sessions":{}}' > "$BUDGET_EVENTS"
   : > "$CALLS"
 }
 seed
