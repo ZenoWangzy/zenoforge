@@ -47,14 +47,12 @@ expect_rc() {
   [[ "$actual" == "$expected" ]] || fail "$name: expected rc=$expected, got rc=$actual"
 }
 
-# An implement worker at its cap must not consume the independent repair dispatch cap.
 printf '%s\n' '{"workers":[{"unit":"busy-implement","type":"implement"}]}' > "$WORKERS"
 printf '%s\n' '{"units":[{"id":"new-implement","stage":"implement-pending"}]}' > "$UNITS"
 DISPATCH_WHY_LAST=(); DISPATCH_WHY_TOUCHED=(); DISPATCH_WHY_DIRTY=false
 room_attempt repair-unit repair '{"id":"repair-unit","stage":"repair-pending"}'
 expect_rc 'repair at implement cap' 0 "$ROOM_RC"
 
-# Active and merge-wait stages count as started WIP; parked/blocked/needs-human do not; implement starts consume a slot immediately.
 jq -n '{units:[
   {id:"implement-active",stage:"implement"},
   {id:"review-active",stage:"review"},
@@ -77,7 +75,6 @@ jq -n '{units:[
 ]}' > "$UNITS"
 order_with_wip="$(dispatch_order true)"
 [[ "${order_with_wip%%$'\n'*}" == WIP_COUNT=11 ]] || fail "dispatch order WIP snapshot: expected 11, got ${order_with_wip%%$'\n'*}"
-# One successful implement start fills the final slot; a later candidate in the same pass must see that increment.
 jq 'del(.units[] | select(.id == "landing"))' "$UNITS" > "$MAC_AUTOPILOT_RUNTIME_DIR/units.next.json"
 mv "$MAC_AUTOPILOT_RUNTIME_DIR/units.next.json" "$UNITS"
 order_with_wip="$(dispatch_order true)"
@@ -108,10 +105,53 @@ dispatch() {
   return 0
 }
 new_unit="$(jqf -c '.units[] | select(.id == "not-started")' "$UNITS")"
+repair_unit="$(jqf -c '.stage="repair-pending"' <<<"$new_unit")"
+footprint_checks=0
+footprint_room() {
+  footprint_checks=$((footprint_checks + 1))
+  dispatch_order+=(footprint-check)
+  [[ "${TICK_FOOTPRINT_DEFER:-false}" == true ]] || fail 'post-claim footprint check was not strict'
+  return 0
+}
+coord_remote_refresh() { [[ "${1:-}" == force ]] || fail "post-claim refresh was not forced: ${1:-<none>}"; dispatch_order+=(refresh); }
+coord_release() { dispatch_order+=(release); return 0; }
 if dispatch_if_room not-started implement implement impl.log impl.md model high prompt "" "" "" "" "$new_unit" false codex false configured codex; then :; else fail 'implement at WIP 10 did not dispatch'; fi
 [[ "$dispatch_calls" == 1 ]] || fail "expected one implement start at WIP 10, got $dispatch_calls"
-[[ "${dispatch_order[*]}" == 'breaker acquire assert size-write dispatch' ]] || fail "claim order was ${dispatch_order[*]}"
+[[ "$footprint_checks" == 1 ]] || fail "normal dispatch skipped the post-claim footprint check: $footprint_checks"
+[[ "${dispatch_order[*]}" == 'breaker acquire assert refresh footprint-check size-write dispatch' ]] || fail "claim order was ${dispatch_order[*]}"
 [[ "$TICK_STARTED_WIP_COUNT" == 11 ]] || fail "successful implement start did not advance WIP to 11 (got $TICK_STARTED_WIP_COUNT)"
+dispatch_order=()
+footprint_checks=0
+dispatch_before="$dispatch_calls"
+if dispatch_if_room not-started repair repair impl.log impl.md model high prompt "" "" "" "" "$repair_unit" false codex false configured codex '{"incident_report_resume":true}'; then :; else fail 'report-only repair resume did not dispatch'; fi
+[[ "$footprint_checks" == 0 ]] || fail "report-only repair resume checked footprint $footprint_checks times"
+[[ "${dispatch_order[*]}" == 'breaker acquire assert dispatch' ]] || fail "report-only repair resume order was ${dispatch_order[*]}"
+[[ "$dispatch_calls" == $((dispatch_before + 1)) ]] || fail 'report-only repair resume did not reach dispatch'
+dispatch_order=()
+footprint_checks=0
+footprint_room() {
+  footprint_checks=$((footprint_checks + 1))
+  dispatch_order+=(footprint-check)
+  [[ "${TICK_FOOTPRINT_DEFER:-false}" == true ]] || fail 'post-claim footprint check was not strict'
+  return 1
+}
+dispatch_before="$dispatch_calls"
+if dispatch_if_room not-started repair repair impl.log impl.md model high prompt "" "" "" "" "$repair_unit" false codex false configured codex; then
+  fail 'repair dispatched after the post-claim footprint check found a conflict'
+fi
+[[ "$footprint_checks" == 1 ]] || fail "normal repair dispatch skipped the post-claim footprint check: $footprint_checks"
+[[ "${dispatch_order[*]}" == 'breaker acquire assert refresh footprint-check release' ]] || fail "post-claim repair rejection order was ${dispatch_order[*]}"
+[[ "$dispatch_calls" == "$dispatch_before" ]] || fail 'a footprint conflict after claim reached dispatch'
+dispatch_order=()
+footprint_checks=0
+TICK_STARTED_WIP_COUNT=10
+coord_remote_refresh() { dispatch_order+=(refresh-failed); return 1; }
+if dispatch_if_room not-started implement implement impl.log impl.md model high prompt "" "" "" "" "$new_unit" false codex false configured codex; then
+  fail 'implement dispatched after the post-claim footprint snapshot became unknown'
+fi
+[[ "$footprint_checks" == 0 ]] || fail "an unknown post-claim snapshot reached footprint admission $footprint_checks times"
+[[ "${dispatch_order[*]}" == 'breaker acquire assert refresh-failed release' ]] || fail "unknown-snapshot rejection order was ${dispatch_order[*]}"
+[[ "$dispatch_calls" == "$dispatch_before" ]] || fail 'an unknown post-claim snapshot reached dispatch'
 units_before="$(sha256sum "$UNITS" | cut -d' ' -f1)"
 log_before="$(sha256sum "$LOG" | cut -d' ' -f1)"
 coord_remote_enabled() { return 1; }
@@ -120,6 +160,7 @@ coord_acquire() { fail 'coordination-off dispatch acquired a claim'; return 1; }
 dispatch_claim_prepare not-started "$new_unit" implement || fail 'coordination-off claim gate refused'
 [[ "$(sha256sum "$UNITS" | cut -d' ' -f1)" == "$units_before" ]] || fail 'coordination-off claim gate changed units.json'
 [[ "$(sha256sum "$LOG" | cut -d' ' -f1)" == "$log_before" ]] || fail 'coordination-off claim gate changed scheduler.log'
+TICK_STARTED_WIP_COUNT="$STARTED_WIP_LIMIT"
 room_attempt second-implement implement '{"id":"second-implement","stage":"implement-pending"}'
 expect_rc 'implement at WIP limit' 1 "$ROOM_RC"
 grep -Fqx 'dispatch why unit=second-implement gate=wip-limit' "$LOG" || fail 'implement at WIP limit did not record reason wip-limit'

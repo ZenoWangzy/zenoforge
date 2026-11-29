@@ -275,7 +275,7 @@ git -C "$C" config user.email zenoforge-coord@users.noreply.github.com
 
 The clone inherits global git configuration and the process environment (proxy variables, `GH_TOKEN` through the credential helper). If the product clone carries repository-local credential settings, `coord_init` copies them with `git config --get-regexp '^(credential|http|url)\.'`.
 
-**Snapshot read, at most once per refresh window** (`coord_refresh`, reuses `git_fetch_bounded`, `engine/lib.sh:3895`, so timeouts, proxy retries and transient classification stay in one place):
+**Routine snapshot read, at most once per refresh window** (`coord_refresh`, reuses `git_fetch_bounded`, `engine/lib.sh:3895`, so timeouts, proxy retries and transient classification stay in one place):
 
 ```
 git_fetch_bounded "$C" \
@@ -284,7 +284,7 @@ git_fetch_bounded "$C" \
   '+refs/coord/*:refs/seen/coord/*'
 ```
 
-Exit 0 means the snapshot is complete; anything else means every read in this window is **unknown**. The issue loop and the unit loop on one host share the stamp `$AGENT_HOME/coord/refresh.stamp`, so two loops cost at most one fetch per 30 s.
+Exit 0 means the snapshot is complete; anything else means every read in this window is **unknown**. The issue loop and the unit loop on one host share the stamp `$AGENT_HOME/coord/refresh.stamp`, so routine reads cost at most one fetch per 30 s. With coordination on, code-writing admission is the exception: after each implement or repair claim is acquired, the unit loop forces a fresh snapshot before checking footprints. An unknown snapshot or an overlap releases the claim and skips size admission. Report-only repair continuations keep their existing path.
 
 ```
 git -C "$C" for-each-ref --format='%(refname:strip=3) %(objectname)' refs/seen/claims/
@@ -498,14 +498,15 @@ Claims, status and control are git transport. Git over HTTPS is not part of the 
 
 | Operation | Transport | REST calls | Frequency per host |
 |---|---|---|---|
-| Snapshot fetch of claims, status, control | git | 0 | at most 1 per 30 s, shared by both loops (so at most 1 per tick) |
+| Routine snapshot fetch of claims, status, control | git | 0 | at most 1 per 30 s, shared by both loops |
+| Writer-admission snapshot fetch | git | 0 | 1 per coordinated code-writing implement or repair dispatch, in addition to routine reads; report-only continuations are excluded |
 | Renewal and status publish, batched | git | 0 | 1 per 60 s, whatever the number of claims |
 | Acquire (create or swap) | git | 0 | 1 per dispatch |
 | Effect intent | git | 0 | 2 per non-idempotent external effect |
 | Targeted `ls-remote` | git | 0 | takeover, lane polls, ambiguity only |
 | Rate-limit probe | REST, not counted | 0 counted | 1 per tick |
 
-So the coordination layer costs about 60 renewal pushes, up to 120 fetches and a few dozen acquires per hour per host (*design target*), and the claims keep renewing even when the REST quota is exhausted, because REST exhaustion does not touch git transport.
+So the coordination layer costs about 60 renewal pushes, up to 120 routine fetches, plus one forced fetch per coordinated code-writing implement or repair dispatch, and a few dozen acquires per hour per host (*design target*). Writer-admission fetches scale with those dispatches and bypass the routine refresh stamp. Claims keep renewing even when the REST quota is exhausted, because REST exhaustion does not touch git transport.
 
 The real REST pressure is the engine's own reads, which every host repeats. On the origin deployment one host measured about 2,300 `gh` calls per hour (both loops, after one defective call site was fixed), about 55 per tick on average. The rules for N hosts:
 
