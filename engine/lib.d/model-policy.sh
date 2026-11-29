@@ -1,4 +1,5 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/model-routing.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/model-policy-restrictions.sh"
 model_policy_validate_json() {
   jq -e --slurpfile canonical "$MODEL_POLICY_DEFAULT" '
     . as $policy
@@ -369,7 +370,7 @@ model_policy_require_stage_identity() {
 }
 
 model_policy() {
-  local action="${1:-}" arg="${2:-}" field="${3:-}" temporary override effective_policy identity fallback primary_identity
+  local action="${1:-}" arg="${2:-}" field="${3:-}" temporary override effective_policy identity fallback primary_identity selected_model
   # Checks validate legacy state through the effective view without migrating it.
   if [ "$action" = "source-check" ]; then
     [[ -z "${MODEL_POLICY_DEFAULT_REFUSED:-}" ]] && model_policy_validate_file "$MODEL_POLICY_DEFAULT" || { echo "model_policy: versioned policy is invalid" >&2; return 1; }
@@ -430,7 +431,7 @@ model_policy() {
   fi
   case "$action" in
     identity)
-      jq -er --arg role "$arg" '
+      identity="$(jq -er --arg role "$arg" '
         .roles[$role] as $r |
         # A disabled role stays in the policy but resolves to nothing, so dispatch refuses it.
         if $r.disabled == true then error("role disabled")
@@ -439,15 +440,22 @@ model_policy() {
         elif $r.provider == "claude" then "claude:" + $r.model + ":" + $r.effort
         elif $r.provider == "web-advisor-provider" then "web:" + $r.model
         else error("unsupported role provider") end
-      ' <<< "$effective_policy"
+      ' <<< "$effective_policy")" || return 1
+      selected_model="${identity#*:}"
+      [[ "$identity" == web:* ]] || selected_model="${selected_model%:*}"
+      model_policy_sources_allow_role "$selected_model" "$arg" || return 1
+      printf '%s\n' "$identity"
       ;;
     fallback-identity)
-      jq -er --slurpfile defaults "$MODEL_POLICY_DEFAULT" --arg role "$arg" '
+      identity="$(jq -er --slurpfile defaults "$MODEL_POLICY_DEFAULT" --arg role "$arg" '
         .roles[$role] as $r |
         ($r.fallback_model // $defaults[0].roles[$role].fallback_model // empty) as $model |
         if $r.disabled == true or $r.provider != "codex" or $model == "" then error("fallback model unavailable")
         else "codex:" + $model + ":" + $r.effort end
-      ' <<< "$effective_policy"
+      ' <<< "$effective_policy")" || return 1
+      selected_model="${identity#*:}"
+      model_policy_sources_allow_role "${selected_model%:*}" "$arg" || return 1
+      printf '%s\n' "$identity"
       ;;
     dispatch-identity)
       identity="$(model_policy identity "$arg")" || return $?
@@ -466,6 +474,10 @@ model_policy() {
           && ! codex_model_capacity_held "$fallback"; then
           identity="$fallback"
         fi
+      fi
+      if [[ "$identity" != "$primary_identity" ]]; then
+        selected_model="${identity#*:}"
+        model_policy_sources_allow_role "${selected_model%:*}" "$arg" || return 1
       fi
       printf '%s\n' "$identity"
       ;;
@@ -761,27 +773,6 @@ zcode_provider_config_model_matches() {
   [ -r "$ZCODE_PROVIDER_CONFIG_FILE" ] || return 1
   config_model="$(jq -er '.config.defaultModelSelection.modelId | strings' "$ZCODE_PROVIDER_CONFIG_FILE" 2>/dev/null || true)"
   [ -n "$config_model" ] && [ "$config_model" = "$model" ]
-}
-
-model_policy_model_allowed_for_role() {
-  local model="$1" role="$2" policy_json
-  if [[ -s "${MODEL_POLICY_FILE:-}" ]]; then
-    policy_json="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" 2>/dev/null)" || return 1
-  else
-    policy_json="$(cat "$MODEL_POLICY_DEFAULT" 2>/dev/null)" || return 1
-  fi
-  model_policy_validate_json <<< "$policy_json" || return 1
-  jq -e --arg model "$model" --arg role "$role" '
-    . as $policy
-    | [.forbidden[] as $word | select(($model | ascii_downcase | contains($word | ascii_downcase))) | $word] as $matches
-    | all($matches[];
-        if . == "claude" and (($model | ascii_downcase) | startswith("claude-sonnet-"))
-        then (($policy.allow_roles.sonnet // []) | index($role)) != null
-        elif . == "claude" and (($model | ascii_downcase) | startswith("claude-haiku-"))
-        then (($policy.allow_roles.haiku // []) | index($role)) != null
-        else (($policy.allow_roles[.] // []) | index($role)) != null
-        end)
-  ' <<< "$policy_json" >/dev/null 2>&1
 }
 
 # This is the single family table reader used by both identity selection and

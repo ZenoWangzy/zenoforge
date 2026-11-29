@@ -195,6 +195,12 @@ case "$2" in
     CODEX_MODEL=gpt-not-allowed dispatch_if_room fixture implement implement worker.log report.md gpt-6-luna high prompt '' '' '' '' '{}' false codex false >/dev/null 2>&1 || true
     if [[ -e "$A/policy-room-marker" ]]; then printf admitted; else printf refused; fi
     ;;
+  exception)
+    if CODEX_MODEL=gpt-fable effective_dispatch_model gpt-6-luna review codex false '{}'; then printf admitted; else printf refused; fi
+    ;;
+  identity-exception)
+    if model_policy identity review >/dev/null 2>&1; then printf admitted; else printf refused; fi
+    ;;
   caps) printf '%s|%s' "$REPAIR_DISPATCH_CAP" "$SUPERVISOR_CAP_TRIAGE" ;;
   memory) jq -r '.engine.mem_admission.estimates_mb.implement' <<<"$CFG" ;;
 esac
@@ -220,6 +226,27 @@ record_review_case "target hotfix and hard-repair models fill unset host choices
 record_review_case "host effort overrides the target hotfix and hard-repair effort" "$(review_scheduler model-efforts)" 'max|max'
 printf '%s\n' '{"engine":{"mem_admission":{"estimates_mb":{"implement":null}}}}' > "$policy_home/mac-autopilot/config.template.json"
 record_review_case "nested null host memory estimate preserves the target" "$(review_scheduler memory)" '128'
+mkdir -p "$test_env_root/empty-runtime"
+printf '{}\n' > "$test_env_root/empty-runtime/config.json"
+record_review_case "nested null host memory estimate uses the default without a target subtree" \
+  "$(env AGENT_HOME="$policy_home" MAC_AUTOPILOT_RUNTIME_DIR="$test_env_root/empty-runtime" python3 -c 'import importlib.util, pathlib, sys; s=importlib.util.spec_from_file_location("admission", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.memory_admission_settings(pathlib.Path(sys.argv[2]), 512)["estimates_mb"]["implement"])' "$SCRIPT_DIR/execution-admission.py" "$policy_home" 2>/dev/null || printf deferred)" '512'
+jq '.forbidden = ["not-allowed"] | del(.allow_roles.terra) | .allow_roles.fable = ["review"]' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
+printf '%s\n' '{"forbidden":["fable"]}' > "$policy_home/model-policy.json"
+record_review_case "target exception cannot override host restriction" "$(review_scheduler exception)" 'refused'
+jq '.forbidden = ["not-allowed","fable"] | del(.allow_roles.terra, .allow_roles.fable)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
+printf '%s\n' '{"allow_roles":{"fable":["review"]}}' > "$policy_home/model-policy.json"
+record_review_case "host exception cannot override target restriction" "$(review_scheduler exception)" 'refused'
+printf '%s\n' '{"forbidden":["fable"],"allow_roles":{"fable":["review"]}}' > "$policy_home/model-policy.json"
+record_review_case "host exception cannot override a matching target restriction" "$(review_scheduler exception)" 'refused'
+jq '.forbidden = ["not-allowed"] | del(.allow_roles.terra, .allow_roles.fable)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
+record_review_case "host exception permits its own restriction" "$(review_scheduler exception)" 'admitted'
+jq '.forbidden = ["not-allowed","fable"] | del(.allow_roles.terra) | .allow_roles.fable = ["review"]' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
+printf '%s\n' '{"forbidden":["never-use"]}' > "$policy_home/model-policy.json"
+record_review_case "target exception permits its own restriction" "$(review_scheduler exception)" 'admitted'
+jq '.roles.review.model = "gpt-fable"' "$policy_repo/.zenoforge/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.tmp"
+mv "$policy_repo/.zenoforge/model-policy.tmp" "$policy_repo/.zenoforge/model-policy.default.json"
+printf '%s\n' '{"schema_version":3,"forbidden":["fable"]}' > "$policy_home/model-policy.json"
+record_review_case "configured role identity also obeys host restriction" "$(review_scheduler identity-exception)" 'refused'
 (( review_failures == 0 )) || fail "$review_failures factory policy review cases failed"
 
 check "engine inside the target: both default to the file's location, home to ~/.zenoforge" \

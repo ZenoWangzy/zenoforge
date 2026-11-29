@@ -347,8 +347,8 @@ zf_config_choices() {
     | reduce ($choices | split(" ")[]) as $choice ($target;
         ($choice | split(".")) as $path
         | if ($host | present($path)) and ($host | getpath($path)) != null then
-            ($host | getpath($path)) as $override | getpath($path) as $original
-            | setpath($path; if ($original | type) == "object" and ($override | type) == "object" then $original * ($override | walk(if type == "object" then with_entries(select(.value != null)) else . end)) else $override end)
+            ($host | getpath($path) | walk(if type == "object" then with_entries(select(.value != null)) else . end)) as $override | getpath($path) as $original
+            | setpath($path; if ($original | type) == "object" and ($override | type) == "object" then $original * $override else $override end)
           else . end)
   ' "$source_file" "$host_file" <<< '{}'
 }
