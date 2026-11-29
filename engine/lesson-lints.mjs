@@ -13,6 +13,9 @@ import { realpathSync, existsSync, appendFileSync, mkdirSync, readFileSync } fro
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { capturedErrorFailures, shellPath } from './captured-error-lint.mjs';
+
+export { capturedErrorFailures } from './captured-error-lint.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultRepo = path.resolve(scriptDir, '..');
@@ -422,6 +425,12 @@ export const utcStampLint = {
   alternative: 'Put TZ=UTC0 on the stamp\'s own line (TZ=UTC0 printf -v now \'%(%Y-%m-%dT%H:%M:%SZ)T\' -1 in a builtin-only watcher) or use date -u +%Y-%m-%dT%H:%M:%SZ. The lint reads one line at a time, so a TZ set on an earlier line does not count.',
 };
 
+export const capturedErrorLint = {
+  classTag: 'captured-command-error',
+  mode: 'observe',
+  alternative: 'Log the captured error on the failure path with say, log, or printf, or add # error-dropped: <why> on that path.',
+};
+
 export function utcStampFailures(files, readSource) {
   const failures = [];
   for (const file of files.filter((p) => p.endsWith('.sh'))) {
@@ -530,7 +539,7 @@ function effectiveMode(lint) {
   return mode;
 }
 
-export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint];
+export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint, capturedErrorLint];
 
 function lifecycleKey(lint) {
   return `${lint.lesson ?? 'none'}\u0000${lint.classTag}`;
@@ -580,6 +589,34 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', log = (
       verdict,
       head_sha: headSha,
       utc_time: new Date().toISOString(),
+    }, log);
+  }
+  if (paths.some(shellPath)) {
+    let hits = [];
+    let baseline = new Map();
+    try {
+      baseline = new Map(readSource('engine/captured-error-baseline.txt').split(/\r?\n/).filter(Boolean).map((row) => {
+        const [count, file] = row.split('\t');
+        return [file, Number(count)];
+      }));
+    } catch {}
+    try {
+      const counts = new Map();
+      hits = capturedErrorFailures(paths, readSource).filter((hit) => {
+        const file = hit.replace(/:\d+$/, '');
+        const count = (counts.get(file) ?? 0) + 1;
+        counts.set(file, count);
+        return count > (baseline.get(file) ?? 0);
+      });
+    } catch (error) {
+      hits = [`shell scan failed: ${error.message}`];
+    }
+    const mode = effectiveMode(capturedErrorLint);
+    const verdict = hits.length ? (mode === 'observe' ? 'would-fail' : 'fail') : 'pass';
+    for (const hit of hits) log(`lesson-lint: lesson=none incident_class=${capturedErrorLint.classTag} verdict=${verdict} ${formatLintRefusal(capturedErrorLint.alternative, hit)}`);
+    if (mode === 'enforce') failed += hits.length;
+    if (ledgerWritable) ledgerWritable = appendLifecycleRow(ledger, {
+      lesson: 'none', classTag: capturedErrorLint.classTag, mode, verdict, head_sha: headSha, utc_time: new Date().toISOString(),
     }, log);
   }
   return failed;

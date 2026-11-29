@@ -367,6 +367,7 @@ test('the ledger appends one row for each triggered lesson and standalone lint',
       { lesson: 'V936', classTag: 'state-single-writer', verdict: 'fail' },
       { lesson: 'V975', classTag: 'large-json-never-on-argv', verdict: 'pass' },
       { lesson: 'none', classTag: 'local-tz-z-stamp', verdict: 'fail' },
+      { lesson: 'none', classTag: 'captured-command-error', verdict: 'pass' },
     ]);
     assert(rows.every((row) => /^[0-9a-f]{40}$/.test(row.head_sha) && Number.isFinite(Date.parse(row.utc_time))));
   } finally {
