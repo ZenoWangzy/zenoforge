@@ -1,0 +1,5 @@
+{
+  "engine/mac-autopilot/coordination_observer.py": [
+    "engine/mac-autopilot/dashboard-modules.test.sh"
+  ]
+}
