@@ -437,6 +437,7 @@ dispatch_issue_snapshot() {
     slow_call_yield "$phase" dispatch_issue_collect "${issues[@]}" || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
   else dispatch_issue_collect "${issues[@]}"; fi
+  LIVE_WORKER_CACHE_UNTIL=0
 }
 dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; }
 dispatch_pr_snapshot() {
@@ -449,6 +450,7 @@ dispatch_pr_snapshot() {
     slow_call_yield "$phase" dispatch_pr_collect || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
   else dispatch_pr_collect; fi
+  LIVE_WORKER_CACHE_UNTIL=0
 }
 # ---------- 2. 派发（焦点与并发；预算只告警） ----------
 # New worker slots apply intake's founder, hotfix, bug, fruit and market tiers before the existing urgency, stage and lane keys.
