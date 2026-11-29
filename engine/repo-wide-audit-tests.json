@@ -1,0 +1,34 @@
+{
+  "engine/*.sh": [
+    "engine/stage-label-writers.test.sh",
+    "engine/codex-plugins-off-lint.test.sh"
+  ],
+  "engine/lib.d/*.sh": [
+    "engine/agent-lib-call-ratchet.test.sh",
+    "engine/issue-loop-merge-boundary.test.sh"
+  ],
+  "engine/mac-autopilot/*.sh": [
+    "engine/agent-lib-call-ratchet.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/*.sh": [
+    "engine/agent-lib-call-ratchet.test.sh"
+  ],
+  "engine/run-*.sh": [
+    "engine/issue-loop-merge-boundary.test.sh"
+  ],
+  "engine/issue-pipeline*.sh": [
+    "engine/issue-loop-merge-boundary.test.sh"
+  ],
+  "engine/hand-*.sh": [
+    "engine/issue-loop-merge-boundary.test.sh"
+  ],
+  "engine/*.test.sh": [
+    "engine/focused-test-paths.test.mjs"
+  ],
+  "engine/*.test.mjs": [
+    "engine/focused-test-paths.test.mjs"
+  ],
+  "engine/*.test.py": [
+    "engine/focused-test-paths.test.mjs"
+  ]
+}

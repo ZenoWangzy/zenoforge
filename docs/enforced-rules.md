@@ -4,6 +4,7 @@ Each rule the engine enforces by code and test has a unique stable key in its fi
 
 | Rule | Enforcer |
 |---|---|
+| <a name="rule-n1948-repo-wide-audits"></a> Focused selection runs registered repository-wide audits when a changed path matches their Git pathspec, and every tracked engine test with an audit glob or directory must have a selection rule. | `engine/focused-test-paths.mjs`; `engine/repo-wide-audit-tests.json`; `engine/focused-test-paths.test.mjs` |
 | <a name="rule-n1952-engine-tests-concurrency"></a> Engine-tests push runs share a concurrency group per workflow, event and ref without cancelling running work; pull-request runs use their PR number and cancel in-progress runs. | `.github/workflows/engine-tests.yml`; `engine/pr-ci-gate-paths.test.sh` |
 | <a name="rule-51f21503efd5"></a> Each added docs/adr/NNNN-*.md uses a number absent from origin/main and from every earlier-numbered open PR; a conflict names the existing file or PR, and edits to existing ADRs pass. | `tools/check-pr-adr-numbers.mjs`; `tools/check-pr-adr-numbers.test.mjs`; `.github/workflows/engine-tests.yml` |
 | <a name="rule-56b1c88bacf5"></a> An engine-owned resolved-config change is recorded in the pin commit only when its source commit is on engine `origin/main` and has a merged PR to `main`; product-owned paths and changes without that provenance remain refused, and the row carries the pin SHA, PR number and resolved-content SHA-256. | `tools/pin-vecta.sh`; `tools/pin-vecta.test.sh` |

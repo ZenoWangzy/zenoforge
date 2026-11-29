@@ -1,0 +1,14 @@
+{
+  "engine/repo-wide-audit-tests.json": [
+    "engine/focused-test-paths.test.mjs"
+  ],
+  "engine/related-tests.d/repo-wide-audit-selection.json": [
+    "engine/focused-test-paths.test.mjs"
+  ],
+  "engine/lib.sh": [
+    "engine/issue-loop-merge-boundary.test.sh"
+  ],
+  "engine/supervisor-holds.sh": [
+    "engine/issue-loop-merge-boundary.test.sh"
+  ]
+}
