@@ -10,6 +10,10 @@ cat > "$ZF_GH_REAL" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$GH_STUB_LOG"
+if [[ "${GH_GRAPHQL_PARTIAL:-0}" == 1 && "${1:-} ${2:-}" == 'api graphql' ]]; then
+  printf '%s\n' '{"data":{"repository":{"i7":{"state":"CLOSED"},"i99":null}},"errors":[{"type":"NOT_FOUND"}]}'
+  exit 1
+fi
 if [[ "${GH_GRAPHQL_FIRST:-0}" == 1 && "${1:-} ${2:-}" == 'api graphql' && ! -e "$GH_FIRST_MARKER" ]]; then
   : > "$GH_FIRST_MARKER"
   printf '%s\n' '{"data":{"search":{"nodes":[{"number":8,"mergedAt":"2026-11-28T00:00:00Z"}],"pageInfo":{"hasNextPage":true,"endCursor":"cursor-one"}}}}'
@@ -85,6 +89,22 @@ GH
 chmod +x "$ZF_GH_REAL"
 source "$engine_dir/lib.d/transport.sh"
 source "$engine_dir/roadmap.sh"
+
+export GH_GRAPHQL_PARTIAL=1
+partial_query='query=query { repository(owner:"fixture",name:"repo") { i7:issue(number:7) { state } } }'
+expected_partial='{"data":{"repository":{"i7":{"state":"CLOSED"},"i99":null}},"errors":[{"type":"NOT_FOUND"}]}'
+for mode in direct cached; do
+  rc=0
+  if [[ "$mode" == direct ]]; then
+    partial="$(gh api graphql -f "$partial_query" 2>/dev/null)" || rc=$?
+  else
+    partial="$(GH_TICK_CACHE_DIR='' gh_graphql_cached api graphql -f "$partial_query" 2>/dev/null)" || rc=$?
+  fi
+  [[ "$rc" == 1 && "$partial" == "$expected_partial" ]]
+done
+[[ "$(grep -c '^api graphql ' "$GH_STUB_LOG")" == 2 ]]
+unset GH_GRAPHQL_PARTIAL
+: > "$GH_STUB_LOG"
 
 issue="$(gh issue view 7 --repo "$REPO" --json number,title,state,labels)"
 [[ "$(jq -c . <<< "$issue")" == '{"number":7,"title":"Task","state":"OPEN","labels":[{"name":"ready-for-agent"}]}' ]]

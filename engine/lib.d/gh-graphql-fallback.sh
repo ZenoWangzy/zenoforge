@@ -23,10 +23,18 @@ gh_fallback_run() (
   local primary="$1" fallback="$2" result=0 stderr attempt=0 gateway=0 delay
   local max_attempts="${ZF_GH_RETRY_MAX_ATTEMPTS:-3}" backoff="${ZF_GH_RETRY_BACKOFF_SECONDS:-2}" dir
   shift 2
-  [[ "$max_attempts" =~ ^[1-5]$ ]] || max_attempts=3
-  [[ "$backoff" =~ ^[0-9]{1,2}$ ]] || backoff=2
-  backoff="$((10#$backoff))"
-  (( backoff <= 30 )) || backoff=30
+  if [[ "$max_attempts" =~ ^[0-9]+$ ]]; then
+    max_attempts="${max_attempts#"${max_attempts%%[!0]*}"}"
+  fi
+  if [[ ! "$max_attempts" =~ ^[1-9][0-9]*$ ]]; then
+    max_attempts=3
+  elif (( ${#max_attempts} > 1 )) || (( max_attempts > 5 )); then
+    max_attempts=5
+  fi
+  [[ "$backoff" =~ ^[0-9]+$ ]] || backoff=2
+  backoff="${backoff#"${backoff%%[!0]*}"}"
+  [[ -n "$backoff" ]] || backoff=0
+  if (( ${#backoff} > 2 )) || (( backoff > 30 )); then backoff=30; fi
   dir="$(mktemp -d)" || return 1
   trap 'rm -rf -- "$dir"' EXIT
   : > "$dir/metrics"
@@ -46,6 +54,7 @@ gh_fallback_run() (
       (( gateway < 2 )) || break
     elif (( gateway > 0 )) || ! declare -F gh_failure_is_transient >/dev/null || ! gh_failure_is_transient "$stderr" || (( attempt >= max_attempts )); then
       gh_fallback_metric "$dir/metrics" "$result" ''
+      cat "$dir/out"
       cat "$dir/err" >&2
       return "$result"
     fi
@@ -53,6 +62,7 @@ gh_fallback_run() (
     (( delay <= 30 )) || delay=30
     if declare -F gh_tick_retry_fits >/dev/null && ! gh_tick_retry_fits "$delay"; then
       gh_fallback_metric "$dir/metrics" "$result" ''
+      cat "$dir/out"
       cat "$dir/err" >&2
       return "$result"
     fi

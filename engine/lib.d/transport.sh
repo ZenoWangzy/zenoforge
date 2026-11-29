@@ -270,9 +270,9 @@ declare -F gh >/dev/null 2>&1 || gh() {
   export ZF_GH_CALLER
   [[ "${ZF_AGENT_TEST_MODE:-0}" == 1 ]] || gh_budget_sample || :
   if [ "${ZF_PIPELINE_CALL_PROFILE_ENABLED:-0}" = 1 ]; then
-    profile_source="${BASH_SOURCE[1]:-}"
-    profile_function="${FUNCNAME[1]:-main}"
-    profile_line="${BASH_LINENO[0]:-0}"
+    profile_source="${ZF_GH_PROFILE_SOURCE_OVERRIDE:-${BASH_SOURCE[1]:-}}"
+    profile_function="${ZF_GH_PROFILE_FUNCTION_OVERRIDE:-${FUNCNAME[1]:-main}}"
+    profile_line="${ZF_GH_PROFILE_LINE_OVERRIDE:-${BASH_LINENO[0]:-0}}"
     if [ "$profile_function" = guarded_write ]; then
       profile_source="${BASH_SOURCE[2]:-}"
       profile_function="${FUNCNAME[2]:-main}"
@@ -291,10 +291,12 @@ declare -F gh >/dev/null 2>&1 || gh() {
     return 75
   fi
   if [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 ]] && [[ "${1:-}:${2:-}" =~ ^(issue|pr):(view|list)$ ]]; then
-    gh_fallback_run gh_fallback_cli_attempt gh_fallback_cli_rest "$@"
+    ZF_GH_PROFILE_SOURCE_OVERRIDE="$profile_source" ZF_GH_PROFILE_FUNCTION_OVERRIDE="$profile_function" ZF_GH_PROFILE_LINE_OVERRIDE="$profile_line" \
+      gh_fallback_run gh_fallback_cli_attempt gh_fallback_cli_rest "$@"
     return $?
   elif [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 && "${1:-}:${2:-}" == api:graphql ]] && gh_fallback_graphql_read "$@"; then
-    ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_graphql_attempt gh_fallback_graphql_rest gh "$@"
+    ZF_GH_RETRY_MAX_ATTEMPTS=1 ZF_GH_PROFILE_SOURCE_OVERRIDE="$profile_source" ZF_GH_PROFILE_FUNCTION_OVERRIDE="$profile_function" ZF_GH_PROFILE_LINE_OVERRIDE="$profile_line" \
+      gh_fallback_run gh_fallback_graphql_attempt gh_fallback_graphql_rest gh "$@"
     return $?
   fi
   case "${1:-}:${2:-}" in
@@ -486,21 +488,23 @@ gh_timeout() {
   [ "$#" -ge 1 ] || return 2
   timeout_value="$1"
   shift
-  if [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 ]] && [[ "${1:-}:${2:-}" =~ ^(issue|pr):(view|list)$ ]]; then
-    ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_timeout_attempt gh_fallback_timeout_rest "$timeout_value" "${#timeout_options[@]}" "${timeout_options[@]}" "$@"
-    return $?
-  elif [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 && "${1:-}:${2:-}" == api:graphql ]] && gh_fallback_graphql_read "$@"; then
-    ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_timeout_attempt gh_fallback_timeout_graphql_rest "$timeout_value" "${#timeout_options[@]}" "${timeout_options[@]}" "$@"
-    return $?
-  fi
-  [[ "${ZF_AGENT_TEST_MODE:-0}" == 1 ]] || gh_budget_sample || :
   if [ "${ZF_PIPELINE_CALL_PROFILE_ENABLED:-0}" = 1 ]; then
-    profile_source="${BASH_SOURCE[1]:-}"
-    profile_function="${FUNCNAME[1]:-main}"
-    profile_line="${BASH_LINENO[0]:-0}"
+    profile_source="${ZF_GH_PROFILE_SOURCE_OVERRIDE:-${BASH_SOURCE[1]:-}}"
+    profile_function="${ZF_GH_PROFILE_FUNCTION_OVERRIDE:-${FUNCNAME[1]:-main}}"
+    profile_line="${ZF_GH_PROFILE_LINE_OVERRIDE:-${BASH_LINENO[0]:-0}}"
     profile_source="${profile_source##*/}"
     profile_started_us="${EPOCHREALTIME/./}"
   fi
+  if [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 ]] && [[ "${1:-}:${2:-}" =~ ^(issue|pr):(view|list)$ ]]; then
+    ZF_GH_RETRY_MAX_ATTEMPTS=1 ZF_GH_PROFILE_SOURCE_OVERRIDE="$profile_source" ZF_GH_PROFILE_FUNCTION_OVERRIDE="$profile_function" ZF_GH_PROFILE_LINE_OVERRIDE="$profile_line" \
+      gh_fallback_run gh_fallback_timeout_attempt gh_fallback_timeout_rest "$timeout_value" "${#timeout_options[@]}" "${timeout_options[@]}" "$@"
+    return $?
+  elif [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 && "${1:-}:${2:-}" == api:graphql ]] && gh_fallback_graphql_read "$@"; then
+    ZF_GH_RETRY_MAX_ATTEMPTS=1 ZF_GH_PROFILE_SOURCE_OVERRIDE="$profile_source" ZF_GH_PROFILE_FUNCTION_OVERRIDE="$profile_function" ZF_GH_PROFILE_LINE_OVERRIDE="$profile_line" \
+      gh_fallback_run gh_fallback_timeout_attempt gh_fallback_timeout_graphql_rest "$timeout_value" "${#timeout_options[@]}" "${timeout_options[@]}" "$@"
+    return $?
+  fi
+  [[ "${ZF_AGENT_TEST_MODE:-0}" == 1 ]] || gh_budget_sample || :
   api_class="$(gh_rate_limit_api_class "$@")"
   if gh_rate_limit_active "$api_class"; then
     status=75
