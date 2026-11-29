@@ -76,7 +76,13 @@ jobs:
       - name: Check ADR number collisions
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: if [ -f tools/check-pr-adr-numbers.mjs ]; then node tools/check-pr-adr-numbers.mjs; else echo 'PR head predates tools/check-pr-adr-numbers.mjs; rebase onto main to run the ADR number check'; fi
+        run: |
+          if [ -f tools/check-pr-adr-numbers.mjs ]; then
+            node tools/check-pr-adr-numbers.mjs
+          else
+            git show origin/main:tools/check-pr-adr-numbers.mjs > "$RUNNER_TEMP/check-pr-adr-numbers.mjs"
+            node "$RUNNER_TEMP/check-pr-adr-numbers.mjs"
+          fi
       - id: select
         env:
           BASE_REF: ${{ github.base_ref }}
