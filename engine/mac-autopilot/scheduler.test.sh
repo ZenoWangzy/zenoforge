@@ -985,7 +985,7 @@ tick_gh() {
         [[ "${2:-}" == -* ]] || tick_gh_unstubbed "$@"
         return 127
       fi ;;
-    *) return 127 ;;
+    *) tick_gh_unstubbed "$@"; return 127 ;;
   esac
 }
 tick_intake_gh() {
@@ -7138,6 +7138,32 @@ sched_case_unstubbed_gh() (
   }
 )
 sched_run_case unstubbed_gh
+
+sched_case_unstubbed_gh_redirected_stderr() (
+  new_tick_fixture unstubbed-gh-redirected-stderr
+  unset SCHED_TEST_UNSTUBBED_GH_CALL
+  local id=issue-8804 branch=agent/issue-8804 title='split followup fixture' sha dead_pid output rc
+  mkdir -p "$TF/clones/wt-$id"
+  true & dead_pid=$!; wait "$dead_pid"
+  sha="$(command cat "$TF/main-sha")"
+  command jq -n --arg id "$id" --arg branch "$branch" --arg title "$title" \
+    '{units:[{id:$id,issue:8804,title:$title,lane:"pr",branch:$branch,stage:"implement",history:[]}]}' \
+    > "$TF/supervisor/autopi/units.json"
+  command jq -n --arg id "$id" --argjson pid "$dead_pid" \
+    '{workers:[{pid:$pid,unit:$id,type:"implement",log:"split-worker.log",report:"split-worker.md",started:"2026-11-28T00:00:00Z",harvested:false}]}' \
+    > "$TF/supervisor/autopi/workers.json"
+  printf 'SPLIT: remainder after the first slice\n' > "$TF/supervisor/split-worker.md"
+  : > "$TF/supervisor/split-worker.log"
+  command jq -n --arg sha "$sha" --arg branch "$branch" --arg title "$title" \
+    '[{number:8804,headRefOid:$sha,headRefName:$branch,baseRefName:"main",isDraft:false,title:$title,body:"Refs #8804",labels:[],mergeable:"MERGEABLE"}]' \
+    > "$TF/pr-census.json"
+  if output="$(tick --refill 2>&1)"; then rc=0; else rc=$?; fi
+  [[ "$rc" != 0 && "$output" == *'fixture reached real gh: issue list --state open'* ]] || {
+    printf 'scheduler.test.sh: redirected unstubbed gh returned rc=%s output=%s\n' "$rc" "$output" >&2
+    exit 1
+  }
+)
+sched_run_case unstubbed_gh_redirected_stderr
 
 # tools/merge-pr.sh runs only the shared prelude.
 [ "${SCHED_TEST_CASE:-}" != prelude ] || exit 0
