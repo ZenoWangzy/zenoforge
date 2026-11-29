@@ -122,5 +122,53 @@ try:
 finally:
     for child in children:
         child.terminate(); child.wait()
+
+fixture = tempfile.mkdtemp()
+os.environ["HOME"] = fixture
+os.environ["ZF_REPO"] = "EXAMPLE-MAINTAINER/TARGET"
+configured = os.path.join(fixture, "configured", "luna")
+launcher = os.path.join(fixture, ".zenoforge", "scratch", "luna")
+slice_dir = os.path.join(fixture, "slice")
+sessions = os.path.join(fixture, "sessions", "2026", "11", "29")
+slots = os.path.join(fixture, "slots")
+for path in (configured, launcher, slice_dir, sessions, slots): os.makedirs(path)
+for name in ("target", "engine"):
+    repo = os.path.join(fixture, name)
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    subprocess.run(["git", "-C", repo, "remote", "add", "origin", f"https://github.com/example-maintainer/{name}.git"], check=True)
+for key in ("issue-2012", "issue-2013", "issue-2014"):
+    os.makedirs(os.path.join(slice_dir, f"luna-{key}-1.scope"))
+for root, key, name, sid in ((launcher, "issue-2012", "engine", "launcher-session"),
+                              (launcher, "issue-2013", "engine", "launcher-session"),
+                              (configured, "issue-2013", "target", "configured-session")):
+    run = os.path.join(root, key); os.makedirs(run)
+    open(os.path.join(run, "cwd"), "w").write(os.path.join(fixture, name))
+    open(os.path.join(run, "events.jsonl"), "w").write(json.dumps({"type": "thread.started", "thread_id": sid}) + "\n")
+os.makedirs(os.path.join(configured, "issue-2014"))
+open(os.path.join(launcher, "issue-2012", "brief.md"), "w").write("# Engine task\nRefs #2012\n")
+for sid, model in (("launcher-session", "launcher-model"), ("configured-session", "configured-model")):
+    open(os.path.join(sessions, f"rollout-test-{sid}.jsonl"), "w").write(json.dumps({"type": "turn_context", "payload": {"model": model}}) + "\n")
+waiter = os.path.join(configured, "issue-2012-r2"); os.makedirs(waiter)
+open(os.path.join(waiter, "cwd"), "w").write(os.path.join(fixture, "engine"))
+open(os.path.join(waiter, "wrapper.pid"), "w").write(str(os.getpid()))
+open(os.path.join(waiter, "gate-wait"), "w").write(str(int(time.time())))
+open(os.path.join(slots, f"wait-normal-{os.getpid()}"), "w").write(str(int(time.time())))
+os.environ["LUNA_WORKER_SLICE_DIR"] = slice_dir
+os.environ["LUNA_SLOTS"] = slots
+L._active_units = lambda pats: []
+L._unit_props = lambda names: {}
+units = [{"issue": 2012, "title": "Target issue 2012", "pr": 22},
+         {"issue": 2013, "title": "Target issue 2013", "pr": 23},
+         {"issue": 2014, "title": "Target issue 2014", "pr": 24}]
+rows = L.collect([], units, "example", configured, "/nonexistent", codex_root=os.path.join(fixture, "sessions"))["items"]
+by_key = {row["key"]: row for row in rows}
+assert (by_key["issue-2012"]["repo"], by_key["issue-2012"]["model"], by_key["issue-2012"]["task"], by_key["issue-2012"]["pr"]) == ("example-maintainer/engine", "launcher-model", "Engine task", None), by_key
+assert (by_key["issue-2013"]["repo"], by_key["issue-2013"]["model"], by_key["issue-2013"]["task"], by_key["issue-2013"]["pr"]) == ("example-maintainer/target", "configured-model", "Target issue 2013", 23), by_key
+assert (by_key["issue-2014"]["repo"], by_key["issue-2014"]["task"], by_key["issue-2014"]["pr"]) == (None, "issue-2014", None), by_key
+assert (by_key["issue-2012-r2"]["task"], by_key["issue-2012-r2"]["pr"]) == ("issue-2012-r2", None), by_key
+open(os.path.join(waiter, "cwd"), "w").write(os.path.join(fixture, "target"))
+rows = L.collect([], units, "example", configured, "/nonexistent")["items"]
+matched_waiter = next(row for row in rows if row.get("key") == "issue-2012-r2")
+assert (matched_waiter["task"], matched_waiter["pr"]) == ("Target issue 2012", 22), matched_waiter
 PY
 echo "live_workers.test.sh: PASS"
