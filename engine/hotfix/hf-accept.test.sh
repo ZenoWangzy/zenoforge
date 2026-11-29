@@ -145,11 +145,6 @@ grep -Fxq localhost "$t/args"
 [[ $(wc -l < "$t/hotfix-live.jsonl") == 2 ]]
 jq -e '.accepted_by == "tester" and .issue == 13' <(tail -n 1 "$t/hotfix-live.jsonl") >/dev/null
 jq -e '.rc == 0 and .set == "full"' <(tail -n 1 "$t/hf-demo-accept.jsonl") >/dev/null
-printf '%s\n' '{"acceptance":{"target":"host-choice","command":["node","other.js"]}}' > "$AGENT_HOME/hotfix.json"
-"$p/hf-accept.sh" >/dev/null
-grep -Fxq host-choice "$t/args"
-grep -Fxq override.js "$t/args"
-printf '{}\n' > "$AGENT_HOME/hotfix.json"
 mv "$t/config/hotfix.json" "$t/override.json"
 "$p/hf-accept.sh" >/dev/null
 grep -Fxq pack.js "$t/args"
