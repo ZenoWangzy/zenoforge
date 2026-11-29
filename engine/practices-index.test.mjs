@@ -15,8 +15,8 @@ const ruleKeys = (source) => ruleRows(source)
   .map((line) => line.match(/<a name="(rule-[a-z0-9-]+)"><\/a>/)?.[1]);
 const indexRuleKeys = (index) => [...index.matchAll(/\]\(\.\.\/enforced-rules\.md#([^)]+)\)/g)]
   .map((match) => match[1]);
-const primaryRuleKey = (source) => source.match(/\[current register row\]\(\.\.\/enforced-rules\.md#(rule-[^)]+)\)/)?.[1]
-  ?? source.match(/\[register row\]\(\.\.\/enforced-rules\.md#(rule-[^)]+)\)/)?.[1];
+const practiceRuleKeys = (source) => [...source.matchAll(/\[(?:current )?register row\]\(\.\.\/enforced-rules\.md#(rule-[^)]+)\)/g)]
+  .map((match) => match[1]);
 const normalizeRuleText = (value) => value.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const ruleMatchesWithoutTextualPrefix = [
   ['A new ADR uses a number absent from origin/main', 'rule-51f21503efd5'],
@@ -25,6 +25,8 @@ const ruleMatchesWithoutTextualPrefix = [
   ['Public text excludes customer names', 'rule-43c12b1274c2'],
   ['A non-test engine file may not add a literal', 'rule-f9ed569fe4b6'],
   ['Fresh-agent missing-doc and missing-guard results', 'rule-dd159b1ac789'],
+  ['When origin/main moves, the CI admission station runs git merge-tree', 'rule-3ac8688fef95'],
+  ["The merge lane holds an eligible PR while its live Luna run's wrapper", 'rule-d754b4ecb227'],
   ['Decide-only ruling preflight', 'rule-2ae3b6272532'],
   ['The issue loop dispatches bounded concurrent batches', 'rule-e3df5e416a9b'],
   ['A [skip ci] commit is refused by direct-main admission', 'rule-1df9664bd1e9'],
@@ -41,6 +43,7 @@ const ruleMatchesWithoutTextualPrefix = [
   ['Advisor and triage batch loops continue after per-ticket failures', 'rule-9d00151c0810'],
   ['Scheduler library EXIT traps chain previous handlers', 'rule-eb05fc17a078'],
   ['Ratchet and lesson-lint refusals state the finding', 'rule-894906b00a5e'],
+  ['Scheduler-only calls to engine library functions use a scheduler-preloaded module', 'rule-2903bdee7594'],
   ['Evals never gate a merge, but a regression on a delivered input', 'rule-1d907a97537b'],
   ['Before an engine version becomes live, paired eval compares', 'rule-1e305922bea4'],
   ['A review skips only when every changed path has an escape suite', 'rule-d44336f28bf3'],
@@ -82,9 +85,10 @@ const assertPracticeRuleLinks = (source, rows) => {
   const linkedRows = rows.filter(([, , reference]) => reference.includes('enforced-rules.md#'));
   const usedOverrides = new Set();
   for (const [practice, , reference] of linkedRows) {
-    const key = primaryRuleKey(reference);
-    assert.ok(key, practice);
-    assert.equal(key, expectedRuleKey(practice, rules, usedOverrides), practice);
+    const keys = practiceRuleKeys(reference);
+    assert.ok(keys.length > 0, practice);
+    const expected = expectedRuleKey(practice, rules, usedOverrides);
+    for (const key of keys) assert.equal(key, expected, practice);
   }
   assert.equal(usedOverrides.size, ruleMatchesWithoutTextualPrefix.length);
 };
