@@ -3,7 +3,15 @@
   "engine/engine-sync.sh": ["engine/engine-sync.test.sh"],
   "engine/eval/run-eval.mjs": ["engine/eval/skill-prompt.test.mjs"],
   "engine/lib.d/triage-claude.sh": ["engine/triage-claude-fallback.test.sh"],
-  "engine/land-admit.sh": ["engine/land-admit.test.sh"],
+  "engine/land-admit.sh": [
+    "engine/land-admit.test.sh",
+    "engine/mac-autopilot/scheduler-gates.test.sh",
+    "engine/mac-autopilot/scheduler-gates-merge-station.test.sh",
+    "engine/mac-autopilot/scheduler-gates-merge-entry.test.sh",
+    "engine/mac-autopilot/pr-body-merge-lane.test.sh",
+    "engine/mac-autopilot/scheduler-gates-suites-retired.test.sh",
+    "engine/mac-autopilot/scheduler-gates-main-workflow.test.sh"
+  ],
   "engine/mac-autopilot/scheduler.d/worker-command.sh": ["engine/mac-autopilot/worker-command.test.sh"],
   "engine/matt-skills.sh": [
     "engine/config-root.test.sh",

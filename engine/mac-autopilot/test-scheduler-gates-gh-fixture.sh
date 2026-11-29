@@ -138,7 +138,7 @@ gh() {
     "api --paginate")
       case "$3" in
         "repos/{owner}/{repo}/pulls/"*"/files"*)
-          local files_pr="${3#repos/{owner}/{repo}/pulls/}"; files_pr="${files_pr%%/*}"
+          local files_pr="${3#*/pulls/}"; files_pr="${files_pr%%/*}"
           gh_pr_rest_files "$files_pr" ;;
         # 在线 PR runner 名额（60ba960cf）：套调用方的 --jq，让过滤表达式本身被测到
         "repos/{owner}/{repo}/actions/runners?per_page=100")
