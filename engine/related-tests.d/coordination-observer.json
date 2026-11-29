@@ -1,4 +1,11 @@
 {
+  "engine/related-tests.d/coordination-observer.json": [
+    "engine/focused-test-paths.test.mjs"
+  ],
+  "engine/lib.d/supervisor-inbox.sh": [
+    "engine/coord/observer.test.sh",
+    "engine/lib-supervisor-inbox.test.sh"
+  ],
   "engine/mac-autopilot/coordination_observer.py": [
     "engine/mac-autopilot/dashboard-modules.test.sh"
   ]
