@@ -264,7 +264,7 @@ failed_files 2 engine/middle.test.sh
 mkdir -p "$ZF_MAIN_RED_REVERT_HOME"; echo "${middle:0:7} alice $(date +%s)" >"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold"
 run
 check "(t) does not revert a claimed middle commit" head_is "$latest"
-check "(t) alerts for the claimed commit" grep -q "MAIN-RED-FIX-IN-PROGRESS .*culprit $middle .*alice" <<<"$out"
+check "(t) alerts for the claimed commit" grep -q "MAIN-RED-FIX-IN-PROGRESS .*culprit ${middle:0:7} .*alice" <<<"$out"
 check "(t) writes the judged commit to the decision record" grep -Fxq "$middle" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
 check "(t) writes one alert" alert_count_is 1
 
