@@ -71,7 +71,10 @@ if grep -Fq 'jqf error' "$LOG"; then fail "named tuple lookup logged a jq error:
 # Hard repairs keep the configured terra identity until its shared model-not-found cache says to use luna max.
 saved_policy="$SCHED_MODEL_POLICY_JSON"
 saved_model_policy_file="${MODEL_POLICY_FILE:-}"
-SCHED_MODEL_POLICY_JSON="$(jq '.roles.production.model="gpt-6.1-terra" | .roles.production.effort="high"' "$script_dir/../model-policy.default.json")"
+saved_model_policy_default="$MODEL_POLICY_DEFAULT"
+MODEL_POLICY_DEFAULT="$fixture/allowed-model-policy.json"
+jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$saved_model_policy_default" > "$MODEL_POLICY_DEFAULT"
+SCHED_MODEL_POLICY_JSON="$(jq '.roles.production.model="gpt-6.1-terra" | .roles.production.effort="high"' "$MODEL_POLICY_DEFAULT")"
 MODEL_POLICY_FILE="$fixture/review-model-policy.json"
 printf '%s\n' '{"allow_roles":{"sonnet":["review_fallback"]}}' > "$MODEL_POLICY_FILE"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture/bin/claude"
@@ -96,6 +99,7 @@ harvest_workers
 awk -F '\t' -v now="$(date +%s)" '$1 == "gpt-6.1-terra" && $2 ~ /^[0-9]+$/ && $2 > now && $2 <= now + 86400 {found=1} END {exit !found}' "$cache" \
   || fail 'hard repair model_not_found must append the shared model/epoch TSV cache entry'
 SCHED_MODEL_POLICY_JSON="$saved_policy"
+MODEL_POLICY_DEFAULT="$saved_model_policy_default"
 if [[ -n "$saved_model_policy_file" ]]; then MODEL_POLICY_FILE="$saved_model_policy_file"; else unset MODEL_POLICY_FILE; fi
 printf '{"workers":[{"pid":%s,"unit":"synthetic","type":"review","model":"gpt-6-luna","log":"missing.log"}]}\n' "$$" > "$WORKERS"
 

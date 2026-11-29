@@ -240,8 +240,7 @@ def memory_admission_settings(home, default_per_worker):
         supervisor = Path(os.environ.get("MAC_AUTOPILOT_SUPERVISOR_DIR", str(root / ".scratch-supervisor")))
         runtime = str(supervisor / "autopi")
     config_path = Path(runtime) / "config.json"
-    settings = {"calibrate": False,
-                "estimates_mb": {name: default_per_worker for name in MEMORY_ADMISSION_CLASSES}}
+    settings = {"calibrate": False, "estimates_mb": {name: default_per_worker for name in MEMORY_ADMISSION_CLASSES}}
     try:
         if (home / "mac-autopilot/config.template.json").exists():
             sys.path.insert(0, str(Path(__file__).resolve().parent / "mac-autopilot"))
@@ -249,19 +248,17 @@ def memory_admission_settings(home, default_per_worker):
             config = zf_scheduler_config(runtime, home, strict=True)
         else:
             config = json.loads(config_path.read_text())
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        if (home / "mac-autopilot/config.template.json").exists(): raise Deferred("invalid memory admission configuration") from exc
         return settings
     except (OSError, ValueError, ImportError, subprocess.SubprocessError) as exc:
         raise Deferred("invalid memory admission configuration") from exc
     if not isinstance(config, dict):
         raise Deferred("invalid memory admission configuration")
-    engine = config.get("engine", {})
-    if engine is None: engine = {}
+    engine = {} if config.get("engine") is None else config["engine"]
     if not isinstance(engine, dict):
         raise Deferred("invalid memory admission configuration")
-    memory_config = engine.get("mem_admission", {})
-    if memory_config is None:
-        memory_config = {}
+    memory_config = {} if engine.get("mem_admission") is None else engine["mem_admission"]
     if not isinstance(memory_config, dict):
         raise Deferred("invalid memory admission configuration")
     calibrate = memory_config.get("calibrate", False)
@@ -269,17 +266,20 @@ def memory_admission_settings(home, default_per_worker):
     if not isinstance(calibrate, bool) or not isinstance(estimates, dict):
         raise Deferred("invalid memory admission configuration")
     for name in MEMORY_ADMISSION_CLASSES:
-        if name not in estimates:
-            continue
+        if name not in estimates: continue
         value = estimates[name]
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise Deferred("invalid memory admission configuration")
         settings["estimates_mb"][name] = value
     settings["calibrate"] = calibrate
     return settings
+
+
 def execution_class():
     value = os.environ.get("ZF_EXECUTION_CLASS", "")
     return value if value in MEMORY_ADMISSION_CLASSES else ""
+
+
 def memory_peak_samples(home, worker_class):
     """Read valid rows independently so a damaged line cannot hide later samples."""
     path = home / "locks" / "execution-memory-peaks.jsonl"

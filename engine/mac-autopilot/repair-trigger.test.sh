@@ -29,7 +29,7 @@ tick_pr_head() { printf '%040d\n' 1; }
 dispatch_case() { # case-name expected history-json
   local name="$1" expected="$2" history="$3" actual
   jq -n --argjson history "$history" '{units:[{id:"issue-9",issue:9,pr:9,lane:"pr",branch:"agent/issue-9",stage:"repair-pending",estimated_changed_lines:100,footprint:[],history:$history}]}' > "$UNITS"
-  dispatch_if_room issue-9 repair repair repair-9.worker.log repair-9.md GPT-5 high prompt "" "$fixture/repo" "" "" "" false codex false configured codex \
+  dispatch_if_room issue-9 repair repair repair-9.worker.log repair-9.md gpt-6-luna high prompt "" "$fixture/repo" "" "" "" false codex false configured codex \
     || fail "$name repair dispatch was rejected"
   actual="$(field '.history[-1].trigger // "missing"')"
   [[ "$actual" == "$expected" ]] || fail "$name write-start trigger: expected $expected, got $actual"

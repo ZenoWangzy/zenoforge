@@ -155,7 +155,7 @@ check "scheduler uses target model families when the host leaves them unset" "$(
 check "scheduler uses target caps when the host leaves them unset" "$(tail -n 1 <<<"$policy_result")" '8|5|100|target'
 
 jq '.forbidden = ["not-allowed"] | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
-jq '.implement_cap=99 | .repair_dispatch_cap=8 | .models.implement_hotfix=["gpt-6-luna","high"] | .models.hard=["gpt-6-luna","high"] | .supervisor_arbiter.cap_triage=true | .engine.mem_admission.estimates_mb.implement=128' "$SCRIPT_DIR/mac-autopilot/config.template.json" > "$policy_runtime/config.json"
+jq '.implement_cap=99 | .repair_dispatch_cap=8 | .models.implement_hotfix=["gpt-6-hotfix-target","high"] | .models.hard=["gpt-6-hard-target","high"] | .supervisor_arbiter.cap_triage=true | .engine.mem_admission.estimates_mb.implement=128' "$SCRIPT_DIR/mac-autopilot/config.template.json" > "$policy_runtime/config.json"
 printf '%s\n' '{"roles":{"work":{"model":"gpt-6.1-terra"},"production":{"model":"gpt-6.1-terra"}},"forbidden":["never-use"]}' > "$policy_home/model-policy.json"
 printf '%s\n' '{"repair_dispatch_cap":null,"supervisor_arbiter":{"cap_triage":false},"engine":{"mem_admission":{"estimates_mb":{"implement":4096}}}}' > "$policy_home/mac-autopilot/config.template.json"
 review_scheduler() {
@@ -170,16 +170,30 @@ cooling() { return 1; }
 codex_week_stopped() { return 1; }
 model_not_found_cache_has() { return 1; }
 case "$2" in
-  models)
+  models|models-env)
+    if [[ "$2" == models-env ]]; then export CODEX_MODEL=gpt-6-env; fi
     pick_codex_work_identity '{"labels":["hotfix"]}' || exit 1
     printf '%s|' "$PICK_MODEL"
     hard_implementer_fields || exit 1
     printf '%s' "$PICK_MODEL"
     ;;
+  model-efforts)
+    pick_codex_work_identity '{"labels":["hotfix"]}' || exit 1
+    printf '%s|' "$PICK_EFFORT"
+    hard_implementer_fields || exit 1
+    printf '%s' "$PICK_EFFORT"
+    ;;
   forbidden)
     if provider_runtime_ready codex gpt-never-use production '{}'; then printf admitted; else printf refused; fi
     printf '|'
     if CODEX_MODEL=gpt-not-allowed effective_dispatch_model gpt-6-luna implement codex false '{}'; then printf admitted; else printf refused; fi
+    printf '|'
+    if CODEX_MODEL=gpt-never-use effective_dispatch_model gpt-6-luna repair codex true '{}'; then printf admitted; else printf refused; fi
+    printf '|'
+    refill_stopped() { return 1; }
+    room_for() { printf reached > "$A/policy-room-marker"; return 1; }
+    CODEX_MODEL=gpt-not-allowed dispatch_if_room fixture implement implement worker.log report.md gpt-6-luna high prompt '' '' '' '' '{}' false codex false >/dev/null 2>&1 || true
+    if [[ -e "$A/policy-room-marker" ]]; then printf admitted; else printf refused; fi
     ;;
   caps) printf '%s|%s' "$REPAIR_DISPATCH_CAP" "$SUPERVISOR_CAP_TRIAGE" ;;
   memory) jq -r '.engine.mem_admission.estimates_mb.implement' <<<"$CFG" ;;
@@ -189,15 +203,23 @@ SH
 review_failures=0
 record_review_case() { if ( check "$@" ); then :; else review_failures=$((review_failures + 1)); fi; }
 record_review_case "host choices win for hotfix and hard-repair models" "$(review_scheduler models)" 'gpt-6.1-terra|gpt-6.1-terra'
-record_review_case "host and target restrictions reject hard-repair and final environment models" "$(review_scheduler forbidden)" 'refused|refused'
+record_review_case "environment model wins for hotfix and hard repair" "$(review_scheduler models-env)" 'gpt-6-env|gpt-6-env'
+record_review_case "host and target restrictions reject hard-repair and final environment models" "$(review_scheduler forbidden)" 'refused|refused|refused|refused'
 record_review_case "null host repair cap preserves the target cap" "$(review_scheduler caps | cut -d'|' -f1)" '8'
 record_review_case "host memory estimate reaches execution admission" \
   "$(env AGENT_HOME="$policy_home" MAC_AUTOPILOT_RUNTIME_DIR="$policy_runtime" python3 -c 'import importlib.util, pathlib, sys; s=importlib.util.spec_from_file_location("admission", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.memory_admission_settings(pathlib.Path(sys.argv[2]), 512)["estimates_mb"]["implement"])' "$SCRIPT_DIR/execution-admission.py" "$policy_home")|$(review_scheduler memory)" '4096|4096'
+record_review_case "host memory estimate applies without a runtime config" \
+  "$(env AGENT_HOME="$policy_home" MAC_AUTOPILOT_RUNTIME_DIR="$test_env_root/no-runtime" python3 -c 'import importlib.util, pathlib, sys; s=importlib.util.spec_from_file_location("admission", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.memory_admission_settings(pathlib.Path(sys.argv[2]), 512)["estimates_mb"]["implement"])' "$SCRIPT_DIR/execution-admission.py" "$policy_home")" '4096'
 mkdir -p "$test_env_root/no-host" "$test_env_root/no-target" "$test_env_root/pack"
 printf '%s\n' '{"worker":{"mem_max":"8G"}}' > "$test_env_root/pack/config.json"
 record_review_case "worker memory cap ignores pack defaults without host or target config" \
   "$(env AGENT_HOME="$test_env_root/no-host" ZF_CONFIG_ROOT="$test_env_root/no-target" ZF_PACK_DIR="$test_env_root/pack" ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_REPO_DIR="$policy_repo" bash -c 'source "$1/config.sh"; zf_worker_mem_cap mem_max' _ "$SCRIPT_DIR")" ''
 record_review_case "host cap-triage switch wins over the target" "$(review_scheduler caps | cut -d'|' -f2)" 'false'
+printf '%s\n' '{"roles":{"work":{"effort":"max"},"production":{"effort":"max"}},"forbidden":["never-use"]}' > "$policy_home/model-policy.json"
+record_review_case "target hotfix and hard-repair models fill unset host choices" "$(review_scheduler models)" 'gpt-6-hotfix-target|gpt-6-hard-target'
+record_review_case "host effort overrides the target hotfix and hard-repair effort" "$(review_scheduler model-efforts)" 'max|max'
+printf '%s\n' '{"engine":{"mem_admission":{"estimates_mb":{"implement":null}}}}' > "$policy_home/mac-autopilot/config.template.json"
+record_review_case "nested null host memory estimate preserves the target" "$(review_scheduler memory)" '128'
 (( review_failures == 0 )) || fail "$review_failures factory policy review cases failed"
 
 check "engine inside the target: both default to the file's location, home to ~/.zenoforge" \

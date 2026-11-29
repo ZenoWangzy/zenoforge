@@ -229,8 +229,9 @@ pick_claude_implementer() { # hand-claude policy identity -> PICK_* unless the C
 
 # codex_week_stopped lives in lib.d/codex-budget.sh (shared with run-triage*.sh); scheduler.sh and the tests source it first.
 pick_codex_work_identity() { # work policy role, with legacy models.implement as an install-compatible fallback
-  local fields provider model effort tier host_effort host_provider
-  if jqf -e 'any(.labels[]?; . == "hotfix")' <<<"$1" >/dev/null 2>&1 \
+  local fields provider model effort tier host_effort host_provider hotfix=false
+  jqf -e 'any(.labels[]?; . == "hotfix")' <<<"$1" >/dev/null 2>&1 && hotfix=true
+  if [[ "$hotfix" == true ]] \
     && ! jq -e '.roles.work.model | strings | length > 0' "${MODEL_POLICY_FILE:-/dev/null}" >/dev/null 2>&1; then
     if pick_configured_model implement "$1" && [[ "$PICK_PROVIDER" == codex ]]; then
       effective_dispatch_model "$PICK_MODEL" implement codex false "$1" || return 1
@@ -257,7 +258,11 @@ pick_codex_work_identity() { # work policy role, with legacy models.implement as
     [[ "$PICK_PROVIDER" == codex ]] || return 1
   fi
   command -v codex >/dev/null 2>&1 || return 1
+  if [[ "$hotfix" == true ]]; then
+    quota_marker_blocks codex implement >/dev/null && return 1
+  else
   { quota_marker_blocks codex implement >/dev/null || snapshot_week_at "${CODEX_IMPLEMENT_STOP_PCT:-101}" "${CODEX_QUOTA_SNAPSHOT_FILE:-${AGENT_HOME:-$HOME/.zenoforge}/codex-quota.json}" || codex_week_paced; } && ! codex_credits_open implement && return 1 # row 980 pace line; the hotfix branch above is exempt
+  fi
   cooling codex && return 1
   return 0
 }

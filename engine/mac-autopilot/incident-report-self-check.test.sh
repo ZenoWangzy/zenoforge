@@ -145,13 +145,13 @@ printf 'Fixed the test. Report updated in place.\n' > "$sup/$note"
 room_for() { return 0; }; size_admission_write_start() { return 0; }; dispatch() { return 0; }; refill_stopped() { return 1; }
 footprint_merge_changed_owners() { :; }
 write_unit "$bad"
-dispatch_if_room issue-71002 repair repair r.log "$note" GPT-5 high prompt "" "$fixture/repo" "" "" "" false codex false configured codex || fail 'repair dispatch failed'
+dispatch_if_room issue-71002 repair repair r.log "$note" gpt-6-luna high prompt "" "$fixture/repo" "" "" "" false codex false configured codex || fail 'repair dispatch failed'
 jqf -e --arg bad "$bad" --arg note "$note" '.units[0] | .implementation_report == $bad and .repair_note_report == $note and has("incident_base_report") == false' "$UNITS" >/dev/null \
   || fail "repair dispatch moved implementation_report off the edited report: $(jqf -c '.units[0]' "$UNITS")"
 cp "$sup/$good" "$sup/$bad" # the worker added the three headings to the original report in place
 [[ -z "$(incident_report_gate_reason "$(jqf -c '.units[0]' "$UNITS")")" ]] || fail 'the gate did not read the report the repair edited'
 [[ "$(run_self_check_keep)" == pass ]] || fail 'incident sections edited in place were not accepted next to a fix note'
-dispatch_if_room issue-71002 implement implement r.log impl-71002-new.md GPT-5 high prompt "" "$fixture/repo" "" "" "" false codex false configured codex || fail 'implement dispatch failed'
+dispatch_if_room issue-71002 implement implement r.log impl-71002-new.md gpt-6-luna high prompt "" "$fixture/repo" "" "" "" false codex false configured codex || fail 'implement dispatch failed'
 jqf -e --arg new impl-71002-new.md '.units[0] | .implementation_report == $new and has("repair_note_report") == false' "$UNITS" >/dev/null || fail 'a new implementation kept the repair note field'
 printf '## decision-log\nTried the fix and verified it.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: test\n' > "$sup/$bad"
 
