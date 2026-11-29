@@ -46,12 +46,16 @@ console.log('Push preflight passed: fixture (development-system-direct-main).');
 JS
 command git -C "$repo" add scripts/branch-delivery-preflight.mjs engine/prompts
 command git -C "$repo" commit -qm 'fixture base'
-mkdir -p "$repo/docs" "$repo/packages/example/tests" "$repo/.zenoforge" "$repo/.agents" \
+mkdir -p "$repo/docs" "$repo/packages/example/tests" "$repo/.zenoforge/mac-autopilot" "$repo/.agents" \
   "$repo/lessons/full" "$repo/lessons/pending"
 printf 'Original recommendations\n' > "$repo/docs/operating-recommendations.md"
+printf '{"value":"original"}\n' > "$repo/docs/config.template.json"
 printf "readFileSync('docs/operating-recommendations.md');\n" > "$repo/packages/example/recommendations.test.mjs"
 printf "readFileSync('operating-recommendations.md');\n" > "$repo/packages/example/tests/contracts.mjs"
+printf "readFileSync('scripts/agent/mac-autopilot/config.template.json');\n" > "$repo/packages/example/tests/other-config.mjs"
 printf '{"engine":"base"}\n' > "$repo/.zenoforge/build.json"
+printf '{"max_workers":0,"implement_cap":0}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
+printf "readFileSync('.zenoforge/mac-autopilot/config.template.json');\n" > "$repo/packages/example/factory.test.mjs"
 printf 'base pin fixture\n' > "$repo/.agents/pin-fixture.md"
 printf "readFileSync('.zenoforge/build.json'); readFileSync('.agents/pin-fixture.md');\n" \
   > "$repo/packages/example/pin.test.mjs"
@@ -156,6 +160,17 @@ fi
 grep -Fq 'engine/prompts/budget-fixture.md is 5 bytes, budget 4 bytes' "$fixture/prompt-budget.log" \
   || { cat "$fixture/prompt-budget.log" >&2; fail 'direct-main refusal omitted the prompt size and budget'; }
 
+command git -C "$repo" checkout -q -B agent/issue-1956-basename "$main"
+printf '{"value":"updated"}\n' > "$repo/docs/config.template.json"
+command git -C "$repo" add docs/config.template.json
+command git -C "$repo" commit -qm '[skip ci] docs: update config template'
+if ! run_lander > "$fixture/basename-only.log" 2>&1; then
+  cat "$fixture/basename-only.log" >&2
+  fail 'land-direct-main refused a different path with a shared basename'
+fi
+grep -Fq 'preflight-only passed' "$fixture/basename-only.log" \
+  || { cat "$fixture/basename-only.log" >&2; fail 'shared basename did not pass preflight'; }
+
 command git -C "$repo" checkout -q -B agent/issue-774 "$main"
 printf 'Updated recommendations\n' > "$repo/docs/operating-recommendations.md"
 command git -C "$repo" add docs/operating-recommendations.md
@@ -168,8 +183,10 @@ grep -Fq 'changed file docs/operating-recommendations.md' "$fixture/referenced-d
   || { cat "$fixture/referenced-doc.log" >&2; fail 'referenced-doc refusal omitted the changed path'; }
 grep -Fq 'packages/example/recommendations.test.mjs' "$fixture/referenced-doc.log" \
   || { cat "$fixture/referenced-doc.log" >&2; fail 'referenced-doc refusal omitted the path-matching test'; }
-grep -Fq 'packages/example/tests/contracts.mjs' "$fixture/referenced-doc.log" \
-  || { cat "$fixture/referenced-doc.log" >&2; fail 'referenced-doc refusal omitted the basename-matching test'; }
+if grep -Fq 'packages/example/tests/contracts.mjs' "$fixture/referenced-doc.log"; then
+  cat "$fixture/referenced-doc.log" >&2
+  fail 'referenced-doc refusal included a basename-only match'
+fi
 grep -Fq 'land without [skip ci] (PR or CI-running commit) instead' "$fixture/referenced-doc.log" \
   || { cat "$fixture/referenced-doc.log" >&2; fail 'referenced-doc refusal omitted the corrective action'; }
 
@@ -240,12 +257,35 @@ fi
 grep -Fq 'changed file .agents/pin-fixture.md' "$fixture/lesson-with-other-reference.log" \
   || { cat "$fixture/lesson-with-other-reference.log" >&2; fail 'mixed lesson refusal omitted the additional file'; }
 
+command git -C "$repo" checkout -q -B agent/issue-1956-subject "$main"
+printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
+command git -C "$repo" add .zenoforge/mac-autopilot/config.template.json
+command git -C "$repo" commit -qm '[skip ci] config: resume workers'
+if run_skip_ci_policy > "$fixture/factory-other-subject.log" 2>&1; then
+  cat "$fixture/factory-other-subject.log" >&2
+  fail 'skip-ci policy exempted factory config with a different subject'
+fi
+grep -Fq 'changed file .zenoforge/mac-autopilot/config.template.json' "$fixture/factory-other-subject.log" \
+  || { cat "$fixture/factory-other-subject.log" >&2; fail 'factory subject refusal omitted the config'; }
+
+command git -C "$repo" checkout -q -B agent/issue-1956-mixed "$main"
+printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
+printf 'An unreferenced guide\n' > "$repo/docs/unreferenced-guide.md"
+command git -C "$repo" add .zenoforge/mac-autopilot/config.template.json docs/unreferenced-guide.md
+command git -C "$repo" commit -qm '[skip ci] chore(factory): resume workers'
+if run_skip_ci_policy > "$fixture/factory-mixed.log" 2>&1; then
+  cat "$fixture/factory-mixed.log" >&2
+  fail 'skip-ci policy exempted a factory config commit with another file'
+fi
+grep -Fq 'changed file .zenoforge/mac-autopilot/config.template.json' "$fixture/factory-mixed.log" \
+  || { cat "$fixture/factory-mixed.log" >&2; fail 'mixed factory refusal omitted the config'; }
+
 command git -C "$repo" checkout -q -B agent/issue-776 "$main"
 printf 'An unreferenced guide\n' > "$repo/docs/unreferenced-guide.md"
 command git -C "$repo" add docs/unreferenced-guide.md
 command git -C "$repo" commit -qm '[skip ci] docs: add guide before concurrent test'
 command git -C "$repo" checkout -q -B fixture-race "$main"
-printf "readFileSync('unreferenced-guide.md');\n" > "$repo/packages/example/tests/race.mjs"
+printf "readFileSync('docs/unreferenced-guide.md');\n" > "$repo/packages/example/tests/race.mjs"
 command git -C "$repo" add packages/example/tests/race.mjs
 command git -C "$repo" commit -qm 'fixture: add a concurrent test reference'
 race_main="$(command git -C "$repo" rev-parse HEAD)"
@@ -259,5 +299,18 @@ grep -Fq 'changed file docs/unreferenced-guide.md' "$fixture/rebase-reference.lo
   || { cat "$fixture/rebase-reference.log" >&2; fail 'rebase refusal omitted the changed doc'; }
 grep -Fq 'packages/example/tests/race.mjs' "$fixture/rebase-reference.log" \
   || { cat "$fixture/rebase-reference.log" >&2; fail 'rebase refusal omitted the concurrent test'; }
+
+command git --git-dir="$remote" update-ref refs/heads/main "$main"
+command git -C "$repo" update-ref refs/remotes/origin/main "$main"
+command git -C "$repo" checkout -q -B agent/issue-1956-factory "$main"
+printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
+command git -C "$repo" add .zenoforge/mac-autopilot/config.template.json
+command git -C "$repo" commit -qm '[skip ci] chore(factory): resume workers'
+if ! FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/factory-config.log" 2>&1; then
+  cat "$fixture/factory-config.log" >&2
+  fail 'land-direct-main refused a factory-config-only commit'
+fi
+[[ "$(command git --git-dir="$remote" show main:.zenoforge/mac-autopilot/config.template.json)" == '{"max_workers":99,"implement_cap":99}' ]] \
+  || fail 'factory config did not land on the fixture main branch'
 
 printf 'land-merge-result-check.test.sh: PASS\n'

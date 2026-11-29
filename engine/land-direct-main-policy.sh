@@ -7,6 +7,10 @@ skip_ci_test_reference_exemption() {
     (($# == 1)) && [[ "$1" == .zenoforge/build.json ]]
     return
   fi
+  if [[ "$subject" == '[skip ci] chore(factory): '* ]]; then
+    (($# == 1)) && [[ "$1" == .zenoforge/mac-autopilot/config.template.json ]]
+    return
+  fi
   case "$subject" in
     '[skip ci] fold merged lesson fragments'|'[skip ci] fold lesson documentation') kind=fold ;;
     '[skip ci] assign merged lesson IDs') kind=assign ;;
@@ -29,7 +33,7 @@ skip_ci_test_reference_exemption() {
 }
 
 refuse_skip_ci_test_references() {
-  local range="$1" commit subject changed_file basename grep_status test_file
+  local range="$1" commit subject changed_file grep_status test_file
   local matches_file
   local -a test_files=() changed_files=()
   local commits
@@ -46,8 +50,7 @@ refuse_skip_ci_test_references() {
       continue
     fi
     for changed_file in "${changed_files[@]}"; do
-      basename="${changed_file##*/}"
-      if git grep -z -I -l -F -e "$changed_file" -e "$basename" "$commit" -- \
+      if git grep -z -I -l -F -e "$changed_file" "$commit" -- \
         ':(glob)**/*.test.*' ':(glob)**/tests/**' > "$matches_file"; then
         mapfile -d '' -t test_files < "$matches_file"
         printf 'land-direct-main: refusing [skip ci] commit=%s changed file %s is referenced by test files:\n' \
