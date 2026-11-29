@@ -1,7 +1,11 @@
 feature_map_maintenance_target() { # VectA repo root -> project verification skill, or empty
-  local root="${1:-${ROOT:-}}" skill
-  skill="$root/.agents/skills/verify-vecta/SKILL.md"
-  [[ -f "$skill" && -f "$root/.agents/skills/verify-vecta/features/README.md" \
+  local root="${1:-${ROOT:-}}" config_file skill_dir skill
+  config_file="$(sched_config_file night.json 2>/dev/null || true)"
+  [[ -n "$config_file" && -f "$config_file" ]] || return 1
+  skill_dir="$(jq -r '.feature_map.skill_dir // ""' "$config_file" 2>/dev/null)" || return 1
+  [[ -n "$skill_dir" ]] || return 1
+  skill="$root/$skill_dir/SKILL.md"
+  [[ -f "$skill" && -f "$root/$skill_dir/features/README.md" \
     && -f "$root/.zenoforge/state/feature-map.json" ]] || return 1
   printf '%s\n' "$skill"
 }

@@ -1,3 +1,5 @@
 {
-  "engine/mac-autopilot/scheduler.d/feature-map-maintain.sh": ["engine/mac-autopilot/feature-map-maintain.test.sh"]
+  "engine/mac-autopilot/scheduler.d/feature-map-maintain.sh": ["engine/mac-autopilot/feature-map-maintain.test.sh"],
+  "engine/mac-autopilot/scheduler.d/locks-views.sh": ["engine/mac-autopilot/feature-map-maintain.test.sh"],
+  "engine/related-tests.d/feature-map-maintain.json": ["engine/focused-test-paths.test.mjs"]
 }
