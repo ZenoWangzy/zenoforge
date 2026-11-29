@@ -39,7 +39,7 @@ class QuotaSpend(unittest.TestCase):
                 output.write(json.dumps(record, separators=(",", ":")) + "\n")
 
     def worker(self, key, stamp, end, model, records, mode="fresh", baseline=None):
-        name = f"impl-{key}-{stamp}.worker.log"
+        name = f"impl-{key}-{stamp}Z.worker.log"
         path = os.path.join(self.sup, name)
         self.write_jsonl(path, [{"type": "pipeline.execution", "mode": mode, "model": model}] + records)
         at = datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp()
