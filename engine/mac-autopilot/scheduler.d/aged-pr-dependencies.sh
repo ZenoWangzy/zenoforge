@@ -12,20 +12,22 @@ aged_pr_notify_repoint() {
   elif [[ "$id" =~ ^(issue|pr)-([0-9]+)$ ]]; then kind="${BASH_REMATCH[1]}"; number="${BASH_REMATCH[2]}"
   else say "aged PR#$old_pr: dependent $id has no issue or PR for its repoint comment"; return 1
   fi
-  gh "$kind" comment "$number" --body "Autopilot: dependency on PR #$old_pr was re-filed as issue #$replacement; this unit now waits for #$replacement." >/dev/null 2>&1 || return 1
+  slow_call_yield aged_pr_lifecycle gh "$kind" comment "$number" --body "Autopilot: dependency on PR #$old_pr was re-filed as issue #$replacement; this unit now waits for #$replacement." >/dev/null 2>&1 || return 1
   set_unit "$id" "(.history[] | select(.stage == \"aged-pr-repointed\" and .pr == $old_pr and .to == $replacement)) |= . + {comment_pending:false}"
 }
 
 aged_pr_retry_repoint_comments() {
-  local id issue pr old_pr replacement
+  local id issue pr old_pr replacement held="${SCHED_LOCK_HELD:-false}"
   while IFS=$'\t' read -r id issue pr old_pr replacement; do
     aged_pr_notify_repoint "$id" "$issue" "$pr" "$old_pr" "$replacement" || say "aged PR#$old_pr: comment for $id failed; retry next round"
+    [[ "$held" != true || "${SCHED_LOCK_HELD:-false}" == true ]] || return 1
   done < <(jqf -r '.units[] | . as $u | .history[]? | select(.stage == "aged-pr-repointed" and .comment_pending == true)
     | [$u.id, ($u.issue // 0), ($u.pr // 0), .pr, .to] | @tsv' "$UNITS")
 }
 
 aged_pr_repoint_dependents() {
-  local old_pr="$1" replacement="$2" issue="${3:-}" prs="$4" refs u id dependent_issue dependent_pr body entry
+  local old_pr="$1" replacement="$2" issue="${3:-}" prs="$4" refs u id dependent_issue dependent_pr body entry i failed=0 held="${SCHED_LOCK_HELD:-false}"
+  local -a notify_ids=() notify_issues=() notify_prs=()
   refs="[$old_pr]"
   if [[ "$issue" =~ ^[0-9]+$ ]] && ! aged_pr_other_delivery "$old_pr" "$issue" "$prs"; then refs="[$old_pr,$issue]"; fi
   while IFS= read -r u; do
@@ -41,11 +43,16 @@ aged_pr_repoint_dependents() {
         | (if ($refs | index($u.dep_wait_delivery)) != null then .dep_wait_delivery=$replacement | .unpark_condition=$condition else . end)
         | (if ($refs | index($u.dep_dead_proved)) != null then del(.dep_dead_proved) else . end)
         | .body_blocked_by=($body[0] | map(. as $d | if ($refs | index($d)) != null then $replacement else . end) | reduce .[] as $d ([]; if index($d) == null then . + [$d] else . end))
-        | .history=((.history // []) + [$entry]) end)' || { say "aged PR#$old_pr: ledger repoint for $id failed; retry next round"; continue; }
-    aged_pr_notify_repoint "$id" "$dependent_issue" "$dependent_pr" "$old_pr" "$replacement" || say "aged PR#$old_pr: comment for $id failed; retry next round"
+        | .history=((.history // []) + [$entry]) end)' || { say "aged PR#$old_pr: ledger repoint for $id failed; retry next round"; failed=1; continue; }
+    notify_ids+=("$id"); notify_issues+=("$dependent_issue"); notify_prs+=("$dependent_pr")
   done < <(jqf -c --argjson refs "$refs" '.units[] | select(.stage | IN("merged", "landed", "closed", "done", "wontfix", "duplicate") | not)
     | . as $u | select(any($refs[]; . as $d | $u.blocked_on == $d or $u.dep_wait_delivery == $d
       or (($u.body_blocked_by // []) | index($d)) != null or (($u.body_blocked_by | type) != "array" and (($u.task // "") | contains("#" + ($d | tostring))))))' "$UNITS")
+  for i in "${!notify_ids[@]}"; do
+    aged_pr_notify_repoint "${notify_ids[i]}" "${notify_issues[i]}" "${notify_prs[i]}" "$old_pr" "$replacement" || say "aged PR#$old_pr: comment for ${notify_ids[i]} failed; retry next round"
+    [[ "$held" != true || "${SCHED_LOCK_HELD:-false}" == true ]] || return 1
+  done
+  return "$failed"
 }
 
 aged_pr_refile_candidates() {
@@ -106,9 +113,14 @@ aged_pr_ledger_refiles() {
       | {pr:$u.pr, issue:(.result | capture("重开为 #(?<n>[0-9]+)").n | tonumber), branch:($u.branch // "")}]'
 }
 
+aged_pr_read_repoint_prs() {
+  tick_prs_prime
+  AGED_PR_REPOINT_PRS="$(tick_prs)"
+}
+
 aged_pr_reconcile_refiles() {
   local candidates pr replacement branch issue prs own_lock=false
-  aged_pr_retry_repoint_comments
+  aged_pr_retry_repoint_comments || return 1
   if [[ "${1:-}" == ledger ]]; then
     AGED_PR_REFILINGS="$(aged_pr_ledger_refiles)" || return 1
   else
@@ -126,11 +138,15 @@ aged_pr_reconcile_refiles() {
     acquire_scheduler_lock_wait || return 1
     own_lock=true
   fi
-  prs="$(tick_prs)" || { [[ "$own_lock" != true ]] || release_scheduler_lock; return 1; }
+  slow_call_yield aged_pr_lifecycle aged_pr_read_repoint_prs || { [[ "$own_lock" != true ]] || release_scheduler_lock; return 1; }
+  prs="$AGED_PR_REPOINT_PRS"
   while IFS=$'\t' read -r pr replacement branch; do
     issue="$(jqf -r --argjson pr "$pr" '[.units[] | select(.pr == $pr) | .issue | numbers] | unique | if length == 1 then .[0] else empty end' <(units_history_index))"
     [[ -n "$issue" ]] || issue="$(aged_pr_intent_issue "$branch")"
-    aged_pr_repoint_dependents "$pr" "$replacement" "$issue" "$prs"
+    if ! aged_pr_repoint_dependents "$pr" "$replacement" "$issue" "$prs"; then
+      [[ "$own_lock" != true || "${SCHED_LOCK_HELD:-false}" != true ]] || release_scheduler_lock
+      return 1
+    fi
   done < <(jqf -r '.[] | [.pr, .issue, .branch] | @tsv' <<<"$AGED_PR_REFILINGS")
   [[ "$own_lock" != true ]] || release_scheduler_lock
 }

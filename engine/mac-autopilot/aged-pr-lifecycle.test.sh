@@ -320,7 +320,7 @@ jq -e '.units[] | select(.id == "issue-712") | .blocked_on == 9013 and .dep_wait
 jq -e '.units[] | select(.id == "issue-713") | .body_blocked_by == [9001]' "$UNITS" >/dev/null || fail "large dependency lists should be repointed"
 [[ "$(unit_body_blockers "$(jq -c '.units[] | select(.id == "issue-713")' "$UNITS")")" == 9001 ]] || fail "large repointed units should retain their body dependency"
 jq -e '.units[] | select(.id == "issue-711") | .blocked_on == 9001 and any(.history[]; .stage == "aged-pr-repointed" and .comment_pending == true)' "$UNITS" >/dev/null || fail "a failed comment must not lose the repoint"
-AGED_PR_CHECK_SECONDS=0 aged_pr_lifecycle
+AGED_PR_CHECK_SECONDS=0 run_aged
 jq -e '.units[] | select(.id == "issue-711") | any(.history[]; .stage == "aged-pr-repointed" and .comment_pending == false)' "$UNITS" >/dev/null || fail "a failed comment must be retried"
 jq -e '.units[] | select(.id == "issue-706") | .blocked_on == 106' "$UNITS" >/dev/null || fail "a closed unit must stay unchanged"
 jq -e '.units[] | select(.id == "issue-707" or .id == "issue-708") | .blocked_on == 9012 and .dep_wait_delivery == 9012' "$UNITS" >/dev/null || fail "previously closed lifecycle PRs and their sole-delivery issues should be reconciled"
@@ -397,33 +397,42 @@ dispatch_start() { printf 'started\n' >> "$fixture/dispatch-started"; }
 git -C "$root" checkout -q -b agent/issue-905 "$head_901"
 git -C "$root" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m ahead
 git -C "$root" checkout -q main
-jq --argjson add "[$(mk_pr 112 agent/issue-905 "$head_901" 10 main "reserved close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+jq --argjson add "[$(mk_pr 212 agent/issue-905 "$head_901" 10 main "reserved close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
 mv "$DB/prs.json.tmp" "$DB/prs.json"
-jq '.units += [{id:"pr-112",stage:"review-pending",pr:112,issue:905,branch:"agent/issue-905"}]' "$UNITS" > "$UNITS.tmp"
+jq '.units += [{id:"pr-212",stage:"review-pending",pr:212,issue:905,branch:"agent/issue-905"}]' "$UNITS" > "$UNITS.tmp"
 mv "$UNITS.tmp" "$UNITS"
 tick_prs_changed
 command unlink "$A/aged-pr-check.epoch"
-RACE_PR=112 run_aged
-grep -Fqx $'refill-held\t112' "$ACTIONS" || fail 'refill started a PR while its close was in flight'
-grep -Fqx $'ci-held\t112' "$ACTIONS" || fail 'CI updated a PR while its close was in flight'
+RACE_PR=212 run_aged
+grep -Fqx $'refill-held\t212' "$ACTIONS" || fail 'refill started a PR while its close was in flight'
+grep -Fqx $'ci-held\t212' "$ACTIONS" || fail 'CI updated a PR while its close was in flight'
 ! grep -q '^refill-pushed' "$ACTIONS" || fail 'refill pushed to a PR while its close was in flight'
 ! grep -q '^ci-update' "$ACTIONS" || fail 'CI sent an update for a reserved PR'
 [[ ! -e "$fixture/dispatch-started" ]] || fail 'reserved PR reached worker launch'
 
-jq --argjson add "[$(mk_pr 113 agent/issue-913 "$head_903" 10 main "recover creation" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+jq --argjson add "[$(mk_pr 213 agent/issue-914 "$head_903" 10 main "recover creation" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
 mv "$DB/prs.json.tmp" "$DB/prs.json"
-jq '. + [{number:913,state:"OPEN",title:"recover original",body:"original intent",labels:[{name:"ready-for-agent"}]}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+jq '. + [{number:914,state:"OPEN",title:"recover original",body:"original intent",labels:[{name:"ready-for-agent"}]}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+jq '.units += [{id:"issue-714",issue:714,stage:"blocked-external",blocked_on:213,dep_wait_delivery:213,history:[]}]' "$UNITS" > "$UNITS.tmp"
+mv "$UNITS.tmp" "$UNITS"
 mv "$DB/issues.json.tmp" "$DB/issues.json"
 tick_prs_changed
 command unlink "$A/aged-pr-check.epoch"
 : > "$DB/lose-issue-create-response"
 run_aged
-replacement="$(jq -r '[.[] | select(.title | contains("旧 PR #113"))][0].number // empty' "$DB/issues.json")"
+replacement="$(jq -r '[.[] | select(.title | contains("旧 PR #213"))][0].number // empty' "$DB/issues.json")"
 [[ "$replacement" =~ ^[0-9]+$ ]] || fail 'the simulated interrupted create did not create an issue'
 jq -e --argjson n "$replacement" 'any(.[]; .number == $n and any(.labels[]?; .name == "on-hold") and all(.labels[]?; .name != "ready-for-agent"))' "$DB/issues.json" >/dev/null || fail 'replacement did not stay on hold before the old issue was retired'
+jq -e '.units[] | select(.id == "issue-714") | .blocked_on == 213' "$UNITS" >/dev/null || fail 'interrupted creation changed the dependent before PR closure'
+: > "$DB/lose-pr-close-response"
 run_aged
-jq -e --argjson n "$replacement" 'any(.[]; .number == 913 and .state == "CLOSED") and any(.[]; .number == $n and .state == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold")) and ([.[] | select(.title | contains("旧 PR #113"))] | length == 1)' "$DB/issues.json" >/dev/null || fail 'the next tick did not recover the interrupted issue creation without duplicating runnable work'
-grep -q $'^pr-close\t113\t' "$ACTIONS" || fail 'the recovered replacement left the old PR open'
+jq -e 'any(.[]; .number == 213 and .state == "CLOSED")' "$DB/prs.json" >/dev/null || fail 'the interrupted close did not close the old PR'
+jq -e '.units[] | select(.id == "issue-714") | .blocked_on == 213' "$UNITS" >/dev/null || fail 'the dependent changed before close recovery'
+run_aged
+jq -e --argjson n "$replacement" 'any(.[]; .number == 914 and .state == "CLOSED") and any(.[]; .number == $n and .state == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold")) and ([.[] | select(.title | contains("旧 PR #213"))] | length == 1)' "$DB/issues.json" >/dev/null || fail 'the next tick did not recover the interrupted issue creation without duplicating runnable work'
+grep -q $'^pr-close\t213\t' "$ACTIONS" || fail 'the recovered replacement left the old PR open'
+jq -e --argjson n "$replacement" '.units[] | select(.id == "issue-714") | .blocked_on == $n and .dep_wait_delivery == $n' "$UNITS" >/dev/null || fail 'recovery did not repoint the dependent'
+grep -q $'^issue-comment\t714\t.*#213.*#'"$replacement" "$ACTIONS" || fail 'recovery did not explain the repoint'
 
 jq --argjson add "[$(mk_pr 114 agent/issue-905 "$head_901" 10 main "recover close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
 mv "$DB/prs.json.tmp" "$DB/prs.json"
