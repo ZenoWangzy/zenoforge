@@ -651,7 +651,6 @@
 19	engine/proc.sh
 12	engine/proc.test.sh
 4	engine/prod-hotfix-gate.cjs
-4	engine/production-deployment-read.sh
 182	engine/providers/web-advisor-provider.sh
 2	engine/publish-preflight/dropped-file-refs-check.py
 4	engine/publish-preflight/dropped-file-refs-check.test.sh

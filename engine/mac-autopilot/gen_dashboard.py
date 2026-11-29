@@ -515,8 +515,8 @@ DEPLOYMENT_READER = os.path.join(_HERE, "..", "production-deployment-read.sh")
 deployment_records = []
 deployment_readable = False
 try:
-    result = subprocess.run(["bash", DEPLOYMENT_READER, DEPLOYMENT_REPO], capture_output=True,
-                            text=True, timeout=660)
+    result = subprocess.run(["bash", DEPLOYMENT_READER, DEPLOYMENT_REPO], capture_output=True, text=True,
+                            timeout=660, env={**os.environ, "ZF_PRODUCTION_DEPLOYMENT_STATUS_TTL_SECONDS": "300"})
     if result.returncode == 0:
         deployment_records = json.loads(result.stdout or "[]")
         deployment_readable = isinstance(deployment_records, list)

@@ -22,4 +22,5 @@ ADRs record surprising, hard-to-reverse decisions; read the Do not lines before 
 | [0017](0017-fresh-snapshot-before-writer-admission.md) | Coordinated code-writing dispatches force a fresh footprint snapshot after claim acquisition. | accepted | unit loop, writer claim, footprint, snapshot refresh |
 | [0019](0019-pipeline-timer-reconciliation.md) | Pipeline timers reconcile at convergence and outside the issue loop. | accepted | pipeline timer, pin convergence, issue loop, supervisor, unitgen, outage marker |
 | [0020](0020-git-credential-helper-attribution.md) | Credential helper rows carry the Git subcommand that started them. | accepted | credential helper, Git subcommand, gh measurement row |
+| [0022](0022-deployment-status-cache-ttl.md) | Dashboard and queue-reconcile deployment status reads use a bounded shared cache. | accepted | production deployment, deployment ID, status, TTL |
 | [0023](0023-main-push-concurrency.md) | Main push concurrency favors queue time over per-commit verdicts. | accepted | main push, pending run, per-commit verdict, main-red-revert |

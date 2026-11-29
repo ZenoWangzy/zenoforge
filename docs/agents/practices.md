@@ -38,6 +38,7 @@ Each row names one practice, its check, and the source that records why the fact
 | The issue and unit loops are deterministic scripts that decide, dispatch workers, and return. | test: `engine/run-tick.test.sh`; test: `engine/run-tick-slice-isolation.test.sh` | [ADR-0001](../adr/0001-orchestrator-is-deterministic-code.md) |
 | A pin reconciles listed pipeline timers through `unitgen`, and both the issue tick and independent supervisor cadence repair and alert missing or inactive timers even while the issue loop is paused; a timer switched off is not enabled. | test: `engine/pipeline-timers.test.sh`; test: `engine/run-tick-timer-repair.test.py` | [ADR-0019](../adr/0019-pipeline-timer-reconciliation.md); [register row](../enforced-rules.md#rule-2480c6481d36) |
 | Repair rounds stop at the cap and escalate instead of chaining more fix runs. | gate: `engine/mac-autopilot/scheduler.d/stop-loss.sh`; test: `engine/mac-autopilot/noop-repair-rounds.test.sh` | [ADR-0005](../adr/0005-repair-is-capped.md) |
+| Dashboard and queue-reconcile reads cache deployment status arrays by repository and deployment ID for 300 seconds; a new deployment ID gets a fresh read. | test: `engine/production-deployment-read.test.sh` | [ADR-0022](../adr/0022-deployment-status-cache-ttl.md) |
 
 ## Enforced rules
 
