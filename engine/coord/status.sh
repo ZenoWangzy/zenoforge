@@ -77,10 +77,10 @@ coord_provider_quota_status_json() {
       fi
     fi
     (( until <= now )) || state=cooling
-    providers="$(jq -cn --argjson providers "$providers" --arg provider "$provider" --arg account "$account" --arg state "$state" --argjson until "$until" \
-      '$providers + {($provider):{account:$account,state:$state,until:$until}}')" || return 3
+    providers="$(jq -cn --slurpfile providers <(printf '%s\n' "$providers") --arg provider "$provider" --arg account "$account" --arg state "$state" --argjson until "$until" \
+      '$providers[0] + {($provider):{account:$account,state:$state,until:$until}}')" || return 3
   done
-  jq -cn --argjson providers "$providers" '{providers:$providers}'
+  jq -cn --slurpfile providers <(printf '%s\n' "$providers") '{providers:$providers[0]}'
 }
 
 # status_record <host> <instance> <heartbeat_at> <caps-json>: print one worker.json record only with coordination on.
@@ -88,8 +88,9 @@ status_record() {
   [[ ${ZF_COORD:-off} == on ]] || return 0
   local quota="${5:-}"
   [[ -n "$quota" ]] || quota="$(coord_provider_quota_status_json)" || return 3
-  jq -n --arg host "$1" --arg instance "$2" --arg at "$3" --argjson caps "$4" --argjson quota "$quota" \
-    '{proto: 1, host: $host, instance: $instance, heartbeat_at: $at, draining: false, caps: $caps, quota:$quota}'
+  jq -n --arg host "$1" --arg instance "$2" --arg at "$3" \
+    --slurpfile caps <(printf '%s\n' "$4") --slurpfile quota <(printf '%s\n' "$quota") \
+    '{proto: 1, host: $host, instance: $instance, heartbeat_at: $at, draining: false, caps: $caps[0], quota:$quota[0]}'
 }
 
 # status_show <dir>: one line per host record, sorted by host.

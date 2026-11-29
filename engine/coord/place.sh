@@ -136,7 +136,7 @@ coord_place_live_hosts() {
   caps="$(coord_caps_json)" || return 3
   record="$(jq -cn --arg host "$ZF_HOST_ID" --argjson caps "$caps" '{proto:1,host:$host,draining:false,caps:$caps,quota:{providers:{}}}')" || return 3
   record="$(coord_place_apply_control "$record" "$control")" || return 3
-  output="$(jq -cn --argjson output "$output" --argjson record "$record" '$output + [$record]')" || return 3
+  output="$(jq -cn --slurpfile output <(printf '%s\n' "$output") --slurpfile record <(printf '%s\n' "$record") '$output[0] + [$record[0]]')" || return 3
   refs="$(git -C "$COORD_REMOTE_REPO" for-each-ref --format='%(refname)' refs/seen/status 2>/dev/null)" || return 3
   while IFS= read -r ref; do
     [[ "$ref" == refs/seen/status/* ]] || continue
@@ -151,7 +151,7 @@ coord_place_live_hosts() {
     (( age <= ttl )) || continue
     record="$(jq -c '{proto,host,instance,heartbeat_at,draining,caps,quota:(.quota // {providers:{}})}' <<<"$status")" || return 3
     record="$(coord_place_apply_control "$record" "$control")" || return 3
-    output="$(jq -cn --argjson output "$output" --argjson record "$record" '$output + [$record]')" || return 3
+    output="$(jq -cn --slurpfile output <(printf '%s\n' "$output") --slurpfile record <(printf '%s\n' "$record") '$output[0] + [$record[0]]')" || return 3
   done <<<"$refs"
   printf '%s\n' "$output"
 }
@@ -288,7 +288,7 @@ coord_place_candidate() {
     [[ -n "$host" ]] || continue
     caps="$(jq -c '.caps' <<<"$host")" || return 3
     if coord_place_requirements_met "$caps" "$candidate" "$provider"; then
-      qualified="$(jq -cn --argjson qualified "$qualified" --argjson host "$host" '$qualified + [$host]')" || return 3
+      qualified="$(jq -cn --slurpfile qualified <(printf '%s\n' "$qualified") --slurpfile host <(printf '%s\n' "$host") '$qualified[0] + [$host[0]]')" || return 3
       [[ "$(jq -r '.host' <<<"$host")" != "$ZF_HOST_ID" ]] || self_eligible=true
     fi
   done < <(jq -c '.[] | select(.draining != true)' <<<"$hosts")
@@ -331,7 +331,7 @@ coord_place_filter_issues_json() {
       printf 'coord placement unknown stage=%s\n' "$stage" >&2
       return 3
     }
-    [[ "$result" != eligible ]] || output="$(jq -cn --argjson output "$output" --argjson row "$row" '$output + [$row]')" || return 3
+    [[ "$result" != eligible ]] || output="$(jq -cn --slurpfile output <(printf '%s\n' "$output") --slurpfile row <(printf '%s\n' "$row") '$output[0] + [$row[0]]')" || return 3
   done < <(jq -c '.[]' <<<"$input")
   printf '%s\n' "$output"
 }

@@ -118,7 +118,8 @@ sim_publish_status() {
   local instance caps payload ref old_oid blob tree commit
   source "$SIM_ENGINE_DIR/coord/status.sh"
   instance="$(<"$SIM_HOST_DIR/instance")"
-  caps="${SIM_CAPS_JSON:-{\"os\":\"linux\",\"arch\":\"sim\",\"wsl\":false,\"cpus\":1,\"mem_mb\":1,\"cli\":{}}}"
+  caps="${SIM_CAPS_JSON:-}"
+  [[ -n "$caps" ]] || caps='{"os":"linux","arch":"sim","wsl":false,"cpus":1,"mem_mb":1,"cli":{}}'
   payload="$(ZF_COORD=on status_record "$SIM_HOST_ID" "$instance" "$(sim_now)" "$caps")"
   ref="refs/status/$SIM_HOST_ID"
   old_oid="$(sim_ref_oid "$ref")"
