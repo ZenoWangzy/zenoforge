@@ -469,7 +469,7 @@ label_hotfix_pr() { # PR number, currently known label names
 }
 register_new_prs() {
   [[ "$(jqf -r .auto_dispatch_new_prs <<<"$CFG")" == "true" ]] || return 0
-  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS=''
+  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 n_hotfix_labels=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS=''
   local -a new_rows=()
   tick_prs_prime
   if jqf -e --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") 'any(.units[]; . as $unit | any($prs[0][]; .number == $unit.pr and (.author.login // "") != "" and (.author.login != $unit.author.login or .number != $unit.author.pr)))' "$UNITS" >/dev/null; then
@@ -491,7 +491,7 @@ register_new_prs() {
     [[ "$draft" == "true" ]] && continue
     pr_json="$(jqf -cn --argjson number "$pr_num" --arg branch "$branch" --argjson labels "$labels" '{number:$number,headRefName:$branch,body:"",labels:[$labels[] | {name:.}]}')"
     if is_hotfix_pr "$pr_json"; then
-      label_hotfix_pr "$pr_num" "$labels" || true
+      if (( n_hotfix_labels < CAP )); then label_hotfix_pr "$pr_num" "$labels" || true; n_hotfix_labels=$((n_hotfix_labels + 1)); fi
       say "skip pr-$pr_num: configured hotfix lane"
       continue
     fi
@@ -504,7 +504,7 @@ register_new_prs() {
     rm -f -- "$body_file"
     # CI 准入与新 PR 收单共用 is_hotfix_pr；热修 PR 由 supervisor 负责，scheduler 不登记。
     if is_hotfix_pr "$pr_json"; then
-      label_hotfix_pr "$pr_num" "$labels" || true
+      if (( n_hotfix_labels < CAP )); then label_hotfix_pr "$pr_num" "$labels" || true; n_hotfix_labels=$((n_hotfix_labels + 1)); fi
       say "skip pr-$pr_num: configured hotfix lane"
       continue
     fi

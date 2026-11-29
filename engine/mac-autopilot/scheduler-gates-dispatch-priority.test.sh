@@ -52,6 +52,13 @@ tick_prs_prime() { TICK_PRS='[{"number":7,"author":{"login":"shiyao731"}}]'; }
 dispatch_pr_snapshot dispatch_pending
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'pr-7,issue-2' ]] || { echo "refill sorted before reading the PR author: $actual"; exit 1; }
+printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending"},{"id":"issue-3","issue":3,"stage":"implement-pending","labels":["hotfix"]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+TICK_PRS=''; DISPATCH_PR_UNAVAILABLE=false
+tick_prs_prime() { :; }
+dispatch_pr_snapshot dispatch_pending
+actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
+[[ "$DISPATCH_PR_UNAVAILABLE" == true && "$actual" == issue-3 ]] || { echo "unavailable PR census held the hotfix or allowed uncertain lower tiers: $actual"; exit 1; }
+unset DISPATCH_PR_UNAVAILABLE
 
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/tick-census.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/health-release.sh"
@@ -113,12 +120,13 @@ MAX_PENDING_REVIEWS=1 register_new_prs
 [[ "$(jq -r '[.units[].id] | index("pr-99") != null' "$UNITS")" == true ]] || { echo 'known and draft teammate PRs exhausted the intake window'; exit 1; }
 TICK_PRS="$(jq -cn '[range(2;22) | {number:.,headRefOid:"abc",headRefName:"hotfix",isDraft:false,title:"hotfix",labels:[{name:"hotfix"}],author:{login:"other"}}] + [{number:1,headRefOid:"abc",headRefName:"feature",isDraft:false,title:"teammate",labels:[],author:{login:"shiyao731"}}]')"
 is_hotfix_pr() { jqf -e 'any(.labels[]?; .name == "hotfix")' <<<"$1" >/dev/null; }
-label_hotfix_pr() { :; }
+label_calls=0
+label_hotfix_pr() { label_calls=$((label_calls + 1)); }
 body_reads=0
 tick_pr_body() { body_reads=$((body_reads + 1)); TICK_PR_BODY[$1]=''; }
 printf '%s\n' '{"units":[]}' > "$UNITS"
 MAX_PENDING_REVIEWS=1 register_new_prs
-[[ "$(jq -r '.units[0].id // ""' "$UNITS")" == pr-1 && "$body_reads" == 1 ]] || { echo 'hotfix PRs exhausted the intake window or body budget'; exit 1; }
+[[ "$(jq -r '.units[0].id // ""' "$UNITS")" == pr-1 && "$body_reads" == 1 && "$label_calls" == 1 ]] || { echo 'hotfix PRs exhausted the intake window, body budget, or label cap'; exit 1; }
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/lock-free-calls.sh"
 release_scheduler_lock() { SCHED_LOCK_HELD=false; }
 reacquire_scheduler_lock_timed() { SCHED_LOCK_HELD=true; }

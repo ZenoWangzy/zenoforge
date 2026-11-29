@@ -431,7 +431,7 @@ dispatch_issue_snapshot() {
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
   else dispatch_issue_collect "${issues[@]}"; fi
 }
-dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; [[ -n "${TICK_PRS:-}" ]]; }
+dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; [[ -n "${TICK_PRS:-}" ]] || DISPATCH_PR_UNAVAILABLE=true; }
 dispatch_pr_snapshot() {
   local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"
   [[ -z "${TICK_PRS:-}" ]] || return 0
@@ -449,7 +449,7 @@ dispatch_order() {
   local started=$SECONDS rc=0 elapsed include_wip="${1:-false}" candidate_limit="${2:-0}" cursor_id="${3:-}" issue_states="${DISPATCH_ISSUE_STATES:-}"
   [[ -n "$issue_states" ]] || issue_states='{}'
   [[ "$candidate_limit" =~ ^[1-9][0-9]*$ ]] || candidate_limit=0
-  jqf -L "$ENGINE_ROOT/engine" -cr --argjson include_wip "$include_wip" --argjson candidate_limit "$candidate_limit" --arg cursor_id "$cursor_id" --argjson wip_stages "$STARTED_WIP_STAGES" --argjson priority_order "$DISPATCH_PRIORITY_ORDER" --argjson first_issues "${DISPATCH_FIRST_ISSUES:-[]}" \
+  jqf -L "$ENGINE_ROOT/engine" -cr --argjson include_wip "$include_wip" --argjson candidate_limit "$candidate_limit" --arg cursor_id "$cursor_id" --argjson pr_unavailable "${DISPATCH_PR_UNAVAILABLE:-false}" --argjson wip_stages "$STARTED_WIP_STAGES" --argjson priority_order "$DISPATCH_PRIORITY_ORDER" --argjson first_issues "${DISPATCH_FIRST_ISSUES:-[]}" \
     --argjson intake_priority "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile dispatch_config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile pr_census <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issue_census <(printf '%s' "$issue_states") '
     import "intake-priority-policy" as intake_policy;
     ($intake_priority + {teammate_pr_authors:$dispatch_config[0].teammate_pr_authors,reporter_label:$dispatch_config[0].reporter_label}) as $dispatch_priority |
@@ -460,7 +460,7 @@ dispatch_order() {
       | "WIP_COUNT=\($started_wip)"
     else empty end),
     ($dispatch_units
-    | map(select(.pending))
+    | map(select(.pending) | select(($pr_unavailable | not) or intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) < 2))
     | sort_by([
         intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority),
         (.ranked.issue as $issue | if any($first_issues[] | numbers; . == $issue) then 0 else 1 end),
