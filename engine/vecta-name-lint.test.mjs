@@ -28,3 +28,16 @@ test('finds added Vecta names in production engine files outside config defaults
     'engine/new-runner.mjs: vecta-prefixed',
   ]);
 });
+
+test('accepts the Python release-unit default but rejects other literals in tput-watch', () => {
+  const diff = [
+    'diff --git a/engine/bin/tput-watch b/engine/bin/tput-watch',
+    '--- a/engine/bin/tput-watch',
+    '+++ b/engine/bin/tput-watch',
+    '@@ -0,0 +2 @@',
+    "+RELEASE_UNIT_DEFAULT = 'vecta-release-batch'",
+    "+OTHER_UNIT = 'vecta-unsupported'",
+  ].join('\n');
+
+  assert.deepEqual(findForbiddenVectaNames(diff), ['engine/bin/tput-watch: vecta-unsupported']);
+});
