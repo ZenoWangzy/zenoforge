@@ -330,7 +330,8 @@ open_main_red_test_file_incident() {
     rm -- "$body"
     return 1
   fi
-  if ZF_GH_REPO="$repo" ZF_REPO="$repo" ZF_REPO_DIR="$REPO_DIR" ZF_ENGINE_DIR="$engine_dir" \
+  if ZF_ROADMAP_ISSUE_CREATE_BEST_EFFORT_PLACEMENT=1 ZF_GH_REPO="$repo" ZF_REPO="$repo" \
+      ZF_REPO_DIR="$REPO_DIR" ZF_ENGINE_DIR="$engine_dir" \
       bash "$upsert" --class "$class" --title "$title" --body-file "$body" \
         --lane pipeline-system --label incident --repo "$repo"; then
     status=0
