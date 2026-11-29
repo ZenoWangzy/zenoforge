@@ -181,7 +181,7 @@ export FAKE_GH_LOG="$f/gh.log" FAKE_GRAPHQL="$f/graphql.json" FAKE_GRAPHQL_PAGE2
 export FAKE_OBSERVED_SHA="$deployed" FAKE_OBSERVED_IMAGE=sha256:observed
 export PATH="$f/bin:$PATH"
 front() { sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -c '.front'; }
-run() { ZF_ENGINE_DIR="$(cd -- "$script_dir/.." && pwd -P)" ZF_CI_SUITES_LANE=lane-x python3 "$script_dir/gen_dashboard.py"; }
+run() { ZF_ENGINE_DIR="$root/engine" ZF_CI_SUITES_LANE=lane-x python3 "$script_dir/gen_dashboard.py"; }
 
 scorecard_sampled_at="$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
 pause_since="$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)"

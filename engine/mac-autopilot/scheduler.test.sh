@@ -1341,7 +1341,8 @@ sched_case_ci_suites_lane() (
   local config_root="$test_env_root/ci-suites-lane-config"
   mkdir -p "$config_root"
   printf '{}\n' > "$config_root/config.json"
-  export ZF_CONFIG_ROOT="$config_root" ZF_ENGINE_DIR="$repo_root/engine"
+  export ZF_CONFIG_ROOT="$config_root" ENGINE_ROOT="$repo_root"
+  unset ZF_ENGINE_DIR
   ci_suites_lane_slots() (
     local expected="$1" configured_lane="$2" slots
     unset CI_TARGET_SUITES_LANE
