@@ -370,10 +370,14 @@ def install_units(mode, templates, systemd_dir, launchagents_dir, live, units, u
                 data = plistlib.dumps(service_plist(template, live), sort_keys=True)
                 if write_if_changed(launchagents_dir, target_name, data, loadable=True):
                     changed.append(target_name)
+        selected_units = {}
         for unit in units:
             if unit.suffix not in {".service", ".timer"}:
                 raise ValueError(f"unsupported unit file {unit}")
             target_name = prefixed_unit_name(unit.name, unit_prefix)
+            if target_name not in selected_units or unit.name == target_name:
+                selected_units[target_name] = unit
+        for target_name, unit in selected_units.items():
             if write_if_changed(systemd_dir, target_name, unit.read_bytes()):
                 changed.append(target_name)
     except (OSError, ValueError) as error:

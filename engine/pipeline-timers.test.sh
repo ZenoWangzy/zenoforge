@@ -68,3 +68,15 @@ after="$(find "$second_root/units" -type f -printf '%P\n' | LC_ALL=C sort)"
 if grep -Eq -- '--user (enable|start) ' "$second_root/systemctl.log"; then exit 1; fi
 [[ ! -e "$second_root/agent/timer-alerted-zenoforge-probe.timer" ]]
 [[ ! -e "$second_root/agent/supervisor-inbox" ]]
+
+printf '%s\n' 'zenoforge-retro.timer - timer-alerted-zenoforge-retro.timer' >> "$root/repo/.zenoforge/systemd/pipeline-timers.list"
+printf '%s\n' '[Service]' 'ExecStart=/bin/true' > "$root/repo/.zenoforge/systemd/acme-retro.service"
+printf '%s\n' '[Timer]' 'OnCalendar=*-*-01/3 03:30:00 UTC' > "$root/repo/.zenoforge/systemd/acme-retro.timer"
+printf '%s\n' '{"reason":"operator stop","caller":"operator","issue":"none","provider":"none","model":"none","timestamp":"2026-11-30T00:00:00Z"}' > "$AGENT_HOME/PAUSE"
+run_pipeline_timers
+cmp -s "$root/repo/.zenoforge/systemd/acme-retro.service" "$UNIT_DIR/acme-retro.service"
+cmp -s "$root/repo/.zenoforge/systemd/acme-retro.timer" "$UNIT_DIR/acme-retro.timer"
+[[ -f "$TIMER_STATE_DIR/acme-retro.timer.active" ]]
+reloads="$(grep -Fc -- '--user daemon-reload' "$CALL_LOG")"
+run_pipeline_timers
+[[ "$(grep -Fc -- '--user daemon-reload' "$CALL_LOG")" == "$reloads" ]]

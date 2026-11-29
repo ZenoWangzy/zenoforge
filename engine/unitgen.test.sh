@@ -192,6 +192,30 @@ grep -Fxq "ExecStart=$live/bell-loop.sh" "$systemd_out/zenoforge-autopilot-bell.
 ! grep -Fq '@LIVE@' "$systemd_out/zenoforge-autopilot-bell.service"
 [[ -z "$(find "$dir/systemd" -maxdepth 1 -type f -name '*.service.in' -print -quit)" ]] || { echo 'FAIL: templates entered the run-tick service glob' >&2; exit 1; }
 
+collision_dir="$tmp/collision"
+mkdir -p "$collision_dir/source" "$collision_dir/target" "$collision_dir/installed"
+printf '%s\n' '[Timer]' 'OnCalendar=*-*-* 03:30:00 UTC' > "$collision_dir/source/zenoforge-retro.timer"
+printf '%s\n' '[Timer]' 'OnCalendar=*-*-01/3 03:30:00 UTC' > "$collision_dir/target/example-retro.timer"
+printf '%s\n' '[Service]' 'ExecStart=/bin/false' > "$collision_dir/source/zenoforge-retro.service"
+printf '%s\n' '[Service]' 'ExecStart=/bin/true' > "$collision_dir/target/example-retro.service"
+install_colliding_units() {
+  ZF_TIMERS=systemd python3 "$dir/unitgen.py" install --templates "$tmp/no-templates" \
+    --systemd-unit-dir "$collision_dir/installed" --unit-prefix example --report-changes \
+    --unit "$1" --unit "$2" --unit "$3" --unit "$4"
+}
+install_colliding_units \
+  "$collision_dir/target/example-retro.timer" "$collision_dir/source/zenoforge-retro.timer" \
+  "$collision_dir/target/example-retro.service" "$collision_dir/source/zenoforge-retro.service" >/dev/null
+cmp -s "$collision_dir/target/example-retro.timer" "$collision_dir/installed/example-retro.timer" \
+  || { echo 'FAIL: default timer replaced the target calendar' >&2; exit 1; }
+cmp -s "$collision_dir/target/example-retro.service" "$collision_dir/installed/example-retro.service" \
+  || { echo 'FAIL: default service replaced the target service' >&2; exit 1; }
+collision_second_output="$(install_colliding_units \
+  "$collision_dir/source/zenoforge-retro.timer" "$collision_dir/target/example-retro.timer" \
+  "$collision_dir/source/zenoforge-retro.service" "$collision_dir/target/example-retro.service")"
+[[ -z "$collision_second_output" ]] \
+  || { echo 'FAIL: unchanged target units were reinstalled' >&2; exit 1; }
+
 cat > "$tmp/bin/launchctl" <<'LAUNCHCTL'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$LAUNCHCTL_LOG"
