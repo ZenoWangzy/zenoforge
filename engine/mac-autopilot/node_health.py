@@ -63,6 +63,7 @@ CRITERIA = {**arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_wal
     "loop.rework_token_pct":   ("review-loop", "repair+rereview share of worker tokens %", 35, 50, False),
     "loop.incremental_rereview_pct": ("review-loop", "repairs followed by an incremental rereview %", 60, 30, True),
     "workers.deaths":          ("workers", "worker-no-output events in window", 2, 8, False),
+    "tokens.worker_per_day":    ("tokens", "worker tokens per day", 10_000_000, 10_000_001, False),
     "ci.approve_to_ship_p50":  ("ci+merge", "approve -> merged/landed min p50 (incl. waiting)", 60, 180, False),
     "ci.red_after_approve_pct": ("ci+merge", "approved units that then saw CI red %", 15, 30, False),
     "ci.precheck_setup_failures": ("ci+merge", "local prechecks skipped by package selector", 0, 1, False),
@@ -151,6 +152,7 @@ MEANING = {**arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_h
     "loop.rework_token_pct": "返工 + 复检占全部 AI 用量的比例：隐性工厂，越低越好。",
     "loop.incremental_rereview_pct": "修复后只复查修复部分（增量复检）的比例：低说明每轮都在重审整份改动，永不收敛（L63）。",
     "workers.deaths": "窗口内 AI 员工无产出死亡次数。",
+    "tokens.worker_per_day": "滚动 24 小时内 worker 使用的 token 总量，按 worker 日志开始时间归窗；合计可读取的 native usage 或 legacy footer token 数，没有 worker 运行时无读数。",
     "ci.approve_to_ship_p50": "批准到合并的中位等待（含仍在等的）：CI 排队与合并车道的速度。",
     "ci.red_after_approve_pct": "批准后 CI 又红的比例：评审没看出的问题，或 CI 环境不稳。",
     "ci.precheck_setup_failures": "本机预检因无法选择受影响的 workspace 包而跳过；CI 可能成为测试第一次运行的位置。",
@@ -219,6 +221,7 @@ SOURCE = {**arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_heal
     "loop.rework_token_pct": "worker 页脚或 usage_reader 原生 turn 用量减派发基线：repair（含 self-fix）+ rereview ÷ 已计量的 run；未计量的 run 不计入，显示已计量 run 数；全部未计量则 N/A",
     "loop.incremental_rereview_pct": "每次 repair 之后同一单的下一次评审是否为增量复检（rereview）",
     "workers.deaths": "units.json 的 worker-no-output 事件",
+    "tokens.worker_per_day": "worker_cost.run_rows 的 worker 日志，按开始时间筛选滚动 24 小时；worker_runs 的可读取 native fresh token 或 legacy footer token 之和；阈值来自运行时 config.json 的 daily_token_budget；没有 worker 运行时为 NO-DATA",
     "ci.approve_to_ship_p50": "units.json：review-approve → merged/landed；仍在等的按已等时长计",
     "ci.red_after_approve_pct": "units.json：批准后、下一次评审前出现 ci-red / ci-test-red 的比例",
     "ci.precheck_setup_failures": "units.json：窗口内 precheck 结果为 PRECHECK: SKIP workspace package selection failed 的次数",
@@ -658,6 +661,10 @@ def worker_runs(rows, since, now):
                      "minutes": r["minutes"], "tokens": tokens,
                      "output": output, "running": running, "self_fix": r["self_fix"]})
     return runs
+
+
+def worker_tokens_per_day(runs):
+    return sum(r["tokens"] or 0 for r in runs) if runs else None
 
 
 def rework_token_pct(runs):
@@ -1334,6 +1341,10 @@ def main():
     since = now - timedelta(hours=args.hours)
 
     criteria, minimums, standard_bases, invalid_standards = resolve_health_standards(); sample_counts = {}
+    daily_budget = read_json(os.path.join(a, "config.json")).get("daily_token_budget")
+    if type(daily_budget) is int and daily_budget >= 0 and "tokens.worker_per_day" not in standard_bases:
+        node, desc, _, _, higher = criteria["tokens.worker_per_day"]
+        criteria["tokens.worker_per_day"] = (node, desc, daily_budget, daily_budget + 1, higher)
 
     units = ledger_history.load_units(a)
     cost_rows = worker_cost.run_rows(sup); worker_cost.attach_provider_usage(cost_rows, units)  # every row: a ticket's fresh total needs all its runs
@@ -1343,6 +1354,8 @@ def main():
     # Implement and repair run minutes are per-run samples (no time weighting): a 5 h window held 20 to 45 runs
     # and swung on the model mix, so they read the 24 h window.
     day_runs = worker_runs(cost_rows, now - timedelta(hours=WALL_WINDOW_HOURS), now)
+    metrics["tokens.worker_per_day"] = worker_tokens_per_day(day_runs)
+    sample_counts["tokens.worker_per_day"] = sum(r["tokens"] is not None for r in day_runs)
     for node in ("implement", "review", "repair"):
         pool = runs if node == "review" else day_runs
         done = [r["minutes"] for r in pool if r["node"] == node and r["output"]]
