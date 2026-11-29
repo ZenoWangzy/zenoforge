@@ -262,6 +262,15 @@ coord_observer_snapshot_json() {
       claims:(.[0]|sort_by(.issue)),peers:(.[1]|sort_by(.host))}'
 }
 
+_coord_event_claim_record_matches() {
+  jq -e --arg key "$1" --arg subject "$2" '
+    type == "object" and has("owner") and .owner == null
+    and .key == $key and .owner_kind == "event" and .subject == $subject
+    and .unit == $key and .stage == "alert" and .expires_at == 0
+    and .release_reason == "event"
+  ' <<<"${COORD_RECORD:-}" >/dev/null 2>&1
+}
+
 coord_event_claim() {
   local kind="${1:-}" day="${2:-}" identity="${3:-}" slug digest key now record status
   coord_remote_enabled || return 0
@@ -273,17 +282,36 @@ coord_event_claim() {
   slug="${slug:0:32}"
   key="event-$slug-$day-$digest"
   if _coord_remote_read "$key"; then
-    return 1
+    _coord_event_claim_record_matches "$key" "$digest" && return 1
+    return 3
   else
     status=$?
   fi
   (( status == 1 )) || return "$status"
-  [[ -z "$COORD_RECORD" ]] || return 1
+  if [[ -n "${COORD_RECORD:-}" ]]; then
+    _coord_event_claim_record_matches "$key" "$digest" && return 1
+    return 3
+  fi
   now="$(coord_now_s)" || return 3
   record="$(jq -cn --arg key "$key" --arg subject "$digest" --argjson now "$now" \
     '{proto:1,version:1,key:$key,owner:null,owner_kind:"event",subject:$subject,unit:$key,stage:"alert",
       generation:1,acquired_at:$now,renewed_at:$now,expires_at:0,released_at:$now,release_reason:"event"}')" || return 3
-  _coord_remote_store "$key" "" "$record"
+  if _coord_remote_store "$key" "" "$record"; then
+    return 0
+  else
+    status=$?
+  fi
+  (( status == 1 )) || return "$status"
+  if _coord_remote_read "$key"; then
+    _coord_event_claim_record_matches "$key" "$digest" && return 1
+    return 3
+  else
+    status=$?
+  fi
+  if (( status == 1 )) && _coord_event_claim_record_matches "$key" "$digest"; then
+    return 1
+  fi
+  return 3
 }
 
 coord_place_claim_record() {
