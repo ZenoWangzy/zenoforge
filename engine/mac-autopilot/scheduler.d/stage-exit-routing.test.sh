@@ -27,7 +27,7 @@ case "${1:-}:${2:-}" in
     ;;
   issue:list) : ;;
   issue:view)
-    if [[ "$3" == 532[0-8] && "$*" == *"--json number,state,labels"* ]]; then
+    if [[ "$3" == 532[0-9] && "$*" == *"--json number,state,labels"* ]]; then
       if [[ "${STAGE_EXIT_REQUIRE_LOCK:-}" == 1 ]] && flock -n "$AGENT_HOME/state/$3.json.lock" true; then exit 1; fi
       if [[ -n "${STAGE_EXIT_LIVE_LABELS:-}" ]]; then
         printf '{"number":%s,"state":"OPEN","labels":%s}\n' "$3" "$STAGE_EXIT_LIVE_LABELS"
@@ -138,6 +138,12 @@ if ! scheduler_issue_complete_aged_release 5327 123; then
   echo 'not ok - held replacement release failed' >&2; failures=$((failures + 1))
 elif ! jq -e '.state == "ready-for-agent"' "$AGENT_HOME/state/5327.json" >/dev/null || ! grep -Fq 'issue edit 5327' "$STAGE_EXIT_GH_LOG"; then
   echo 'not ok - held replacement was not released under the issue lock' >&2; failures=$((failures + 1))
+fi
+seed_ready 5329
+if ! scheduler_issue_complete_aged_release 5329 123; then
+  echo 'not ok - interrupted held replacement release failed' >&2; failures=$((failures + 1))
+elif ! grep -Fq 'issue edit 5329' "$STAGE_EXIT_GH_LOG"; then
+  echo 'not ok - interrupted held replacement was left on hold' >&2; failures=$((failures + 1))
 fi
 export STAGE_EXIT_LIVE_LABELS='[{"name":"on-hold"},{"name":"needs-advisor"}]'
 if ! scheduler_issue_complete_aged_release 5328 123 || [[ -e "$AGENT_HOME/state/5328.json" ]] || grep -Fq 'issue edit 5328' "$STAGE_EXIT_GH_LOG"; then

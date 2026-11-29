@@ -20,10 +20,11 @@ aged_pr_complete_release_live() (
   current="$(state_read "$issue")" || return 1
   current="$(jq -er 'select(type == "object") | .state // "untracked"' <<<"$current")" || return 1
   issue_transition_state_is_valid "$current" || return 1
-  [[ "$current" == untracked ]] || return 0
   if (( held )); then
+    [[ "$current" == untracked || "$current" == ready-for-agent ]] || return 0
     issue_transition "$issue" ready-for-agent "bare-hold-release:aged-pr-$pr" . 0 "$issue_json" "" 0 "" __issue_transition_lock_held
   else
+    [[ "$current" == untracked ]] || return 0
     issue_transition "$issue" ready-for-agent aged-pr-release-reconcile . 1 "$issue_json" "" 0 "" __issue_transition_lock_held
   fi
 )
