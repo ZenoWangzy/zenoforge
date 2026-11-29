@@ -425,6 +425,7 @@ dispatch_inherited_scheduler_lock() {
 dispatch_issue_snapshot() {
   local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"; local -a issues=()
   DISPATCH_ISSUE_STATES='{}'
+  [[ "${local_refill:-false}" != true ]] || return 0
   declare -F orphan_issue_states >/dev/null || return 0
   mapfile -t issues < <(jqf -r '[.units[] | select(.stage | test("-pending$")) | .issue | numbers] | unique | .[]' "$UNITS")
   (( ${#issues[@]} > 0 )) || return 0
@@ -439,6 +440,9 @@ dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; }
 dispatch_pr_snapshot() {
   local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}" inherited=false
   [[ -z "${TICK_PRS:-}" ]] || return 0
+  if [[ "${local_refill:-false}" == true ]]; then
+    jqf -e 'any(.units[]; .pr != null and (.supervisor_owned // false) != true and ((.stage // "") | IN("repair-pending", "review-pending", "rereview-pending")))' "$UNITS" >/dev/null || return 0
+  fi
   dispatch_inherited_scheduler_lock && inherited=true
   jqf -e 'any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
   [[ "$inherited" != true ]] || return 0
