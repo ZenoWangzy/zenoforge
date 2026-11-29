@@ -678,6 +678,64 @@ reconcile_blocking_issue_root "$(cat "$TEST_HOME/repeat-root.json")" '[]'
 assert_eq "repeat conclusion escalates to supervisor inbox once" 1 \
   "$(grep -c 'concluded-blocker-recovery issue=#500007' "$AGENT_HOME/supervisor-inbox")"
 
+original_concluded_grace_seconds="${CONCLUDED_ESCALATION_GRACE_SECONDS:-86400}"
+CONCLUDED_ESCALATION_GRACE_SECONDS=3600
+cat > "$TEST_HOME/grace-root.json" <<'EOF'
+{"number":590130,"state":"OPEN","labels":[{"name":"concluded"}],"blocking":{"nodes":[{"number":590131,"state":"OPEN"}]}}
+EOF
+cat > "$STATE_DIR/590130.json" <<'EOF'
+{"state":"concluded","recut_comment_scanned":true,"concluded_blocker_recovery":{"auto_exits":1,"last_episode":"2026-09-27T09:03:00Z","last_action":"needs-info"},"run":{"outcome":"not-completed","concluded_at":"2026-09-27T09:03:00Z","conclusion":{"class":"ticket","route":"needs-info","owner":"issue-pipeline","reason":"cap reached"}}}
+EOF
+reconcile_blocking_issue_root "$(cat "$TEST_HOME/grace-root.json")" '[]'
+assert_eq "repeat conclusion inside the grace window only escalates" 'concluded:1:0' \
+  "$(jq -r '.state' "$STATE_DIR/590130.json"):$(grep -c 'concluded-blocker-recovery issue=#590130' "$AGENT_HOME/supervisor-inbox"):$(grep -c 'gh issue close 590130 ' "$ROOT_WRITE_LOG" || true)"
+state_merge 590130 '.concluded_blocker_recovery.supervisor_escalated_at = ((now - 3601) | todate) | .state_changed_at = .concluded_blocker_recovery.supervisor_escalated_at'
+reconcile_blocking_issue_root "$(cat "$TEST_HOME/grace-root.json")" '[]'
+assert_eq "repeat conclusion past the grace window closes not-planned with the reason" 'wontfix:close-not-planned:1' \
+  "$(jq -r '[.state, .run.conclusion.route] | join(":")' "$STATE_DIR/590130.json"):$(grep -c 'gh issue close 590130 ' "$ROOT_WRITE_LOG" || true)"
+assert_contains "last bot comment gives the repeat conclusion reason" \
+  "$(awk '/^comment:590130$/ { body = ""; capture = 1; next } /^comment:|^gh / { capture = 0 } capture { body = body $0 "\n" } END { print body }' "$ROOT_WRITE_LOG")" \
+  'repeated conclusion after recut, no change in 1 h'
+
+cat > "$TEST_HOME/grace-new-episode.json" <<'EOF'
+{"number":590132,"state":"OPEN","labels":[{"name":"concluded"}],"blocking":{"nodes":[{"number":590133,"state":"OPEN"}]}}
+EOF
+cat > "$STATE_DIR/590132.json" <<'EOF'
+{"state":"concluded","recut_comment_scanned":true,"concluded_blocker_recovery":{"auto_exits":1,"last_episode":"2026-09-27T09:04:00Z","last_action":"needs-info"},"run":{"outcome":"not-completed","concluded_at":"2026-09-27T09:04:00Z","conclusion":{"class":"ticket","route":"needs-info","owner":"issue-pipeline","reason":"cap reached"}}}
+EOF
+reconcile_blocking_issue_root "$(cat "$TEST_HOME/grace-new-episode.json")" '[]'
+state_merge 590132 '.concluded_blocker_recovery.supervisor_escalated_at = ((now - 3601) | todate) | .state_changed_at = .concluded_blocker_recovery.supervisor_escalated_at | .run.concluded_at = "2026-09-27T10:04:00Z" | .concluded_blocker_recovery.last_episode = .run.concluded_at'
+old_escalated_at="$(jq -r '.concluded_blocker_recovery.supervisor_escalated_at' "$STATE_DIR/590132.json")"
+reconcile_blocking_issue_root "$(cat "$TEST_HOME/grace-new-episode.json")" '[]'
+assert_eq "a new episode resets the grace clock" 'concluded:true:1:0' \
+  "$(jq -r --arg old "$old_escalated_at" '[.state, (.concluded_blocker_recovery.supervisor_escalated_at != $old | tostring)] | join(":")' "$STATE_DIR/590132.json"):$(grep -c 'concluded-blocker-recovery issue=#590132' "$AGENT_HOME/supervisor-inbox"):$(grep -c 'gh issue close 590132 ' "$ROOT_WRITE_LOG" || true)"
+
+state_merge 590132 '.state = "needs-info" | .concluded_blocker_recovery.supervisor_escalated_at = ((now - 3601) | todate)'
+needs_info_resume_answered_issue 590132 '{"number":590132,"state":"OPEN","labels":[{"name":"needs-info"}]}'
+assert_eq "an answered needs-info clears the previous escalation time" null \
+  "$(jq -r '.concluded_blocker_recovery.supervisor_escalated_at' "$STATE_DIR/590132.json")"
+state_merge 590132 '.state = "concluded"'
+reconcile_blocking_issue_root "$(cat "$TEST_HOME/grace-new-episode.json")" '[]'
+assert_eq "an answered needs-info resets the grace clock" 'concluded:0' \
+  "$(jq -r '.state' "$STATE_DIR/590132.json"):$(grep -c 'gh issue close 590132 ' "$ROOT_WRITE_LOG" || true)"
+state_merge 590132 '.concluded_blocker_recovery.supervisor_escalated_at = ((now - 3601) | todate) | .recut_children = [590134]'
+reconcile_blocking_issue_root "$(cat "$TEST_HOME/grace-new-episode.json")" '[{"number":590133,"state":"OPEN","blockedBy":{"nodes":[{"number":590132,"state":"OPEN"}]}},{"number":590134,"state":"OPEN","blockedBy":{"nodes":[]}}]'
+assert_eq "a new recut child keeps the parent from closing" 0 \
+  "$(grep -c 'gh issue close 590132 ' "$ROOT_WRITE_LOG" || true)"
+
+cat > "$TEST_HOME/grace-advisor-root.json" <<'EOF'
+{"number":590135,"state":"OPEN","labels":[{"name":"concluded"}],"blocking":{"nodes":[{"number":590136,"state":"OPEN"}]}}
+EOF
+cat > "$STATE_DIR/590135.json" <<'EOF'
+{"state":"concluded","recut_comment_scanned":true,"concluded_blocker_recovery":{"auto_exits":1,"last_episode":"2026-09-27T09:05:00Z","last_action":"needs-advisor","escalated_episode":"2026-09-27T09:05:00Z"},"run":{"outcome":"not-completed","concluded_at":"2026-09-27T09:05:00Z","conclusion":{"class":"ticket","route":"needs-info","owner":"advisor","reason":"cap reached"}}}
+EOF
+state_merge 590135 '.concluded_blocker_recovery.supervisor_escalated_at = ((now - 3601) | todate) | .state_changed_at = .concluded_blocker_recovery.supervisor_escalated_at'
+printf '%s\n' 'concluded-blocker-recovery issue=#590135 episode=2026-09-27T09:05:00Z reason=repeat-after-recut blockers=590136' >> "$AGENT_HOME/supervisor-inbox"
+reconcile_blocking_issue_root "$(cat "$TEST_HOME/grace-advisor-root.json")" '[]'
+assert_eq "an escalated advisor exit closes after the grace window" wontfix \
+  "$(jq -r '.state' "$STATE_DIR/590135.json")"
+CONCLUDED_ESCALATION_GRACE_SECONDS="$original_concluded_grace_seconds"
+
 cat > "$TEST_HOME/umbrella-root.json" <<'EOF'
 {"number":500008,"state":"OPEN","labels":[{"name":"enhancement"}],"blocking":{"nodes":[{"number":500018,"state":"OPEN"}]}}
 EOF

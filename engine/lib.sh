@@ -40,7 +40,6 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/env-fault.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/worktree.sh"
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/supervisor-inbox.sh"
-
 ON_HOLD_QUERY_FAILURE_COUNT=0
 ON_HOLD_QUERY_FAILURE_ISSUES=""
 LOCK_FILE="$AGENT_HOME/lock"
@@ -55,6 +54,7 @@ MERGE_LOCK_FILE="$AGENT_HOME/merge-lock"
 IMPLEMENT_RUNTIME_MAX_SEC="${IMPLEMENT_RUNTIME_MAX_SEC:-$((9 * 60 * 60))}"
 POLL_INTERVAL_SECONDS="${POLL_INTERVAL_SECONDS:-$((3 * 60))}"
 NEEDS_INFO_QUESTION_TIMEOUT_SECONDS="${NEEDS_INFO_QUESTION_TIMEOUT_SECONDS:-$((72 * 60 * 60))}"; NEEDS_INFO_ADVISOR_ASK_CAP="${NEEDS_INFO_ADVISOR_ASK_CAP:-2}"
+CONCLUDED_ESCALATION_GRACE_SECONDS="${CONCLUDED_ESCALATION_GRACE_SECONDS:-86400}"
 # A merge sweep runs about once per tick (roughly every six minutes). Three
 # identical skips therefore surfaces a PR after about 18 minutes, while one
 # transient tick cannot page an issue. Transport failures are excluded below.
@@ -475,7 +475,7 @@ DELAY_COST_LABEL_READY=0
 # sweep never blames a phase for a failure one level deeper already explained.
 # Empty while a reconcile succeeds, so only the sweep's failure branch reads it.
 BLOCKER_ROOT_FAIL_REASON=""
-
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/blocker-recovery.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/blockers.sh"
 
 # Refresh only after a mutation: recut-parent edges may expose a concluded
