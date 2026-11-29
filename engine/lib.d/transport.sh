@@ -204,7 +204,6 @@ gh_rate_limit_handle_failure() {
   return 0
 }
 
-
 _gh_api_conditional_call() {
   local attempt_timeout="$1" stderr_file="$2" cache_file="$3" cache_key="$4"
   local cached_key="" etag="" response_file response status code body cache_tmp
@@ -766,16 +765,13 @@ gh_failure_is_transient() {
   grep -qiE 'TLS handshake timeout|i/o timeout|connection reset|connection refused|dial tcp|context deadline exceeded|Temporary failure in name resolution|Could not resolve host|net/http: |HTTP 5[0-9][0-9]|HTTP/1\.[01] 5[0-9][0-9]|HTTP 429|HTTP/1\.[01] 429|too many requests|Gateway Timeout|Service Unavailable|Bad Gateway|unexpected EOF|timed out after [0-9]+s' <<< "$1"
 }
 
-
 gh_failure_graphql_error_line() {
   grep -iE -m 1 'Resource limits for this query exceeded|MAX_NODE_LIMIT_EXCEEDED|GraphQL (validation|syntax|parse) error|Unknown (argument|type|directive) .+|Cannot query field .+ on type|Selections can.t be made on scalars|Expected value of type .+|Variable .+(was provided invalid value|is never used|but not used)|Field .+doesn.t (exist|accept)|Field .+ of type .+ must have a selection|Argument .+ (has an )?invalid value|Fragment .+(was defined, but not used|cannot be spread)|Could not resolve to a (Repository|node|Issue|PullRequest)' <<< "$1"
 }
 
-
 gh_failure_is_non_retryable_graphql() {
   gh_failure_graphql_error_line "$1" >/dev/null
 }
-
 
 gh_failure_log() {
   local message="$1" line

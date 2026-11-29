@@ -10,6 +10,14 @@ cat > "$ZF_GH_REAL" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "$GH_STUB_LOG"
+if [[ -n "${GH_STUB_TIMEOUT:-}" && "${1:-} ${2:-}" == 'issue view' ]]; then
+  if [[ "$GH_STUB_TIMEOUT" == once && -e "$GH_TIMEOUT_MARKER" ]]; then
+    printf '%s\n' '{"number":7,"state":"OPEN"}'
+    exit 0
+  fi
+  : > "$GH_TIMEOUT_MARKER"
+  exit 124
+fi
 if [[ "${GH_GRAPHQL_PARTIAL:-0}" == 1 && "${1:-} ${2:-}" == 'api graphql' ]]; then
   printf '%s\n' '{"data":{"repository":{"i7":{"state":"CLOSED"},"i99":null}},"errors":[{"type":"NOT_FOUND"}]}'
   exit 1
@@ -105,6 +113,27 @@ done
 [[ "$(grep -c '^api graphql ' "$GH_STUB_LOG")" == 2 ]]
 unset GH_GRAPHQL_PARTIAL
 : > "$GH_STUB_LOG"
+
+export GH_TIMEOUT_MARKER="$test_env_root/timeout-marker" GH_STUB_TIMEOUT=once
+GH_ENV_FAULT_STAGE=triage N=7
+record_env_fault() { printf '%s\n' "$*" >> "$test_env_root/timeout-faults"; }
+issue="$(gh issue view 7 --repo "$REPO" --json number,state 2> "$test_env_root/timeout.err")"
+[[ "$issue" == '{"number":7,"state":"OPEN"}' ]]
+[[ "$(grep -c '^issue view ' "$GH_STUB_LOG")" == 2 ]]
+grep -Fq 'retrying after 0s backoff (attempt 2/3)' "$test_env_root/timeout.err"
+[[ ! -e "$test_env_root/timeout-faults" ]]
+
+: > "$GH_STUB_LOG"
+export GH_STUB_TIMEOUT=always
+rc=0
+gh issue view 7 --repo "$REPO" --json number,state > /dev/null 2> "$test_env_root/timeout.err" || rc=$?
+[[ "$rc" == 124 && "$(grep -c '^issue view ' "$GH_STUB_LOG")" == 3 ]]
+[[ "$(wc -l < "$test_env_root/timeout-faults" | tr -d ' ')" == 1 ]]
+grep -Fq 'env:network-timeout triage 7' "$test_env_root/timeout-faults"
+unset GH_STUB_TIMEOUT GH_ENV_FAULT_STAGE N
+unset -f record_env_fault
+: > "$GH_STUB_LOG"
+: > "$ZF_GH_MEASURE_FILE"
 
 issue="$(gh issue view 7 --repo "$REPO" --json number,title,state,labels)"
 [[ "$(jq -c . <<< "$issue")" == '{"number":7,"title":"Task","state":"OPEN","labels":[{"name":"ready-for-agent"}]}' ]]

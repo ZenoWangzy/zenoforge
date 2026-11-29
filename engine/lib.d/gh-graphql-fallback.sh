@@ -19,8 +19,15 @@ gh_fallback_metric() {
     'NR == 1 { $6=result; if (tag != "") $8=tag; print; exit }' "$rows" >> "$log" 2>/dev/null || :
 }
 
+gh_fallback_timeout_fault() {
+  local file="$1" detail
+  [[ -n "${GH_ENV_FAULT_STAGE:-}" ]] && declare -F record_env_fault >/dev/null || return 0
+  detail="$(sed -n 's/ -- treated as an environment fault, not a verdict$//p' "$file" | tail -1)"
+  [[ -z "$detail" ]] || record_env_fault env:network-timeout "$GH_ENV_FAULT_STAGE" "${N:-0}" "$detail"
+}
+
 gh_fallback_run() (
-  local primary="$1" fallback="$2" result=0 stderr attempt=0 gateway=0 delay
+  local primary="$1" fallback="$2" result=0 stderr attempt=0 gateway=0 delay retry_limit
   local max_attempts="${ZF_GH_RETRY_MAX_ATTEMPTS:-3}" backoff="${ZF_GH_RETRY_BACKOFF_SECONDS:-2}" dir
   shift 2
   if [[ "$max_attempts" =~ ^[0-9]+$ ]]; then
@@ -52,10 +59,13 @@ gh_fallback_run() (
     if gh_fallback_gateway_error "$stderr"; then
       gateway=$((gateway + 1))
       (( gateway < 2 )) || break
-    elif (( gateway > 0 )) || ! declare -F gh_failure_is_transient >/dev/null || ! gh_failure_is_transient "$stderr" || (( attempt >= max_attempts )); then
+    elif (( gateway > 0 || attempt >= max_attempts )) || { (( result != 124 )) && { ! declare -F gh_failure_is_transient >/dev/null || ! gh_failure_is_transient "$stderr"; }; }; then
       gh_fallback_metric "$dir/metrics" "$result" ''
       cat "$dir/out"
       cat "$dir/err" >&2
+      if (( result == 124 )) && [[ "$primary" == gh_fallback_cli_attempt ]]; then
+        gh_fallback_timeout_fault "$dir/err"
+      fi
       return "$result"
     fi
     delay=$((backoff * (1 << (attempt - 1))))
@@ -64,7 +74,13 @@ gh_fallback_run() (
       gh_fallback_metric "$dir/metrics" "$result" ''
       cat "$dir/out"
       cat "$dir/err" >&2
+      echo 'gh: skipping read retry because its backoff and bounded attempt would cross the owner-admission deadline' >&2
       return "$result"
+    fi
+    if [[ "$primary" == gh_fallback_cli_attempt ]]; then
+      retry_limit="$max_attempts"
+      (( retry_limit > attempt )) || retry_limit=$((attempt + 1))
+      echo "gh: transient read failed; retrying after ${delay}s backoff (attempt $((attempt + 1))/$retry_limit): gh $*" >&2
     fi
     sleep "$delay"
   done
@@ -82,7 +98,7 @@ gh_fallback_run() (
 )
 
 gh_fallback_cli_attempt() {
-  ZF_GH_FALLBACK_ACTIVE=1 ZF_GH_RETRY_MAX_ATTEMPTS=1 ZF_GH_CALLER_OVERRIDE="$ZF_GH_CALLER" gh "$@"
+  GH_ENV_FAULT_STAGE='' ZF_GH_FALLBACK_ACTIVE=1 ZF_GH_RETRY_MAX_ATTEMPTS=1 ZF_GH_CALLER_OVERRIDE="$ZF_GH_CALLER" gh "$@"
 }
 
 gh_fallback_cli_rest() {
