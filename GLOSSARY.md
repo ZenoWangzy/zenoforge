@@ -8,13 +8,15 @@ Factory terms, definitions only. Why a term works the way it does lives in the A
 - **Lane (direct-main lane)**: the path that squashes an approved PR into one `[skip ci]` commit and lands it on main without a merge button. Used in: `docs/architecture.md`.
 - **Land-direct-main**: the script `engine/land-direct-main.sh`, which performs a lane landing. Used in: `docs/architecture.md`.
 - **Pin**: the engine commit a deployment runs, prepared by `tools/pin-vecta.sh` in an isolated worktree. Used in: `tools/pin-vecta.sh`.
+- **Power (功率)**: how much of the factory's capacity is in use right now: running workers out of the most workers it can run at this moment, named with the limit that caps it (memory, model quota or ready work). Used in: the dashboard overview (to come).
 - **Quick-land**: the one-command path that lands an ordinary change on main with no PR, `tools/quick-land.sh`; code changes need prior art and at least one test. Used in: `AGENTS.md`.
 - **Ratchet**: a count that may fall but never rise, enforced by a check, such as file size above the cap or the number of code comments. Used in: `tools/size-ratchet.sh`, `docs/adr/0007-file-size-only-shrinks-above-cap.md`.
 - **Receipt**: a green test record for one exact PR head SHA, written by `tools/test-receipt.sh`; a merge needs one. Used in: `AGENTS.md`.
 - **Release train**: the scheduled step that builds and ships what has merged since the last release. Used in: `docs/design/DISTRIBUTED.md`.
 - **Station (工位)**: a scheduler pass with its own lock and its own timer, such as CI admission, merge or harvest. Used in: `docs/architecture.md`.
+- **Supervisor (主管)**: an interactive agent session that dispatches workers and decides what they do; it is not a worker. Used in: `docs/architecture.md`.
 - **Supply cut**: an intake-launched worker that turns recent evidence and unfinished roadmap-epic work into `ready-for-agent` sub-issues. Used in: `engine/mac-autopilot/scheduler.d/supply-cut.sh`, `engine/mac-autopilot/supply-cut.prompt.md`.
 - **Tick**: one run of a loop: it decides what happens next, starts detached workers and exits. Used in: `docs/adr/0001-orchestrator-is-deterministic-code.md`.
 - **Unit**: one work item the unit loop runs (implement, review, self-fix, land), recorded in the unit ledger. Used in: `docs/architecture.md`.
 - **Unit loop**: the loop that runs workers and owns the serial merge queue. Used in: `docs/architecture.md`.
-- **Worker**: a detached process a tick starts; agent CLIs run only inside workers, never inside a tick. Used in: `docs/adr/0001-orchestrator-is-deterministic-code.md`.
+- **Worker (AI 员工)**: a detached process that runs one agent CLI on one piece of work, started by a tick or by a supervisor, for any repo on any host; agent CLIs run only inside workers, never inside a tick. Avoid: 员工 alone, agent. Used in: `docs/adr/0001-orchestrator-is-deterministic-code.md`, `engine/mac-autopilot/dashboard.html`.
