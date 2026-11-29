@@ -273,7 +273,7 @@ closed_unit_stop_loss_open() { # id：0 = 已关闭单元的 issue 仍开着且�
   state="$(closed_unit_state_read "$issue" "$mode")" || return 1
   jqf -e '.state == "on-hold" and .hold.holder == "scheduler-stop-loss"' <<<"$state" >/dev/null || return 1
   repo="${REPO:-${ZF_REPO:-}}"; [[ -n "$repo" ]] || return 1
-  rest_state="$(gh api "repos/$repo/issues/$issue" --jq .state 2>/dev/null)" || return 2
+  rest_state="$( (scheduler_scope_lib gh-key-cache && gh_issue_state_cached "$repo" "$issue") 2>/dev/null)" || return 2
   case "$rest_state" in open) return 0 ;; closed) return 1 ;; *) return 2 ;; esac
 }
 closed_unit_recut_open() { # id：0 = recut 或 arbitration cap（supervisor-close）关掉的单元，issue 仍开着、ready-for-agent、无 hold、无 recut 子单；1 = 不符合；2 = 读不到状态（只有 issue 开着才有路：#3405/#1135/#6206）
@@ -290,7 +290,7 @@ closed_unit_recut_open() { # id：0 = recut 或 arbitration cap（supervisor-clo
     *) return 1 ;;
   esac
   repo="${REPO:-${ZF_REPO:-}}"; [[ -n "$repo" ]] || return 2
-  rest_state="$(gh api "repos/$repo/issues/$issue" --jq .state 2>/dev/null)" || return 2
+  rest_state="$( (scheduler_scope_lib gh-key-cache && gh_issue_state_cached "$repo" "$issue") 2>/dev/null)" || return 2
   case "$rest_state" in open) return 0 ;; closed) return 1 ;; *) return 2 ;; esac
 }
 closed_unit_route() { # id：0 = stop-loss hold 路，3 = recut 路（都用 --requeue 重开）；1 = 无路；2 = 读不到 GitHub 状态

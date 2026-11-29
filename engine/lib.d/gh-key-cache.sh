@@ -91,6 +91,25 @@ gh_issue_blocked_by_cached() {
   gh_key_cache_get "blocked-by:$repo:$issue" 600 gh_key_cache_array_valid gh_issue_blocked_by_fetch "$repo" "$issue"
 }
 
+gh_issue_state_fetch() {
+  gh api "repos/$1/issues/$2" --jq .state
+}
+
+gh_issue_state_valid() {
+  local state
+  state="$(cat)"
+  [[ "$state" == open || "$state" == closed ]]
+}
+
+gh_issue_state_cached() {
+  local repo="$1" issue="$2"
+  gh_key_cache_get "issue-state:$repo:$issue" 300 gh_issue_state_valid gh_issue_state_fetch "$repo" "$issue"
+}
+
+gh_issue_state_invalidate() {
+  gh_key_cache_invalidate "issue-state:$1:$2"
+}
+
 gh_runner_pages_fetch() {
   gh api --paginate "repos/$1/actions/runners?per_page=100"
 }

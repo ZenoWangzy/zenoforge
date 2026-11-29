@@ -922,7 +922,7 @@ issue_transition() (
     echo "issue_transition: $write_kind failed for #$n; state rollback status=$restore_status" >&2
     return 1
   fi
-  [ "$open_issue" != open ] || issue_label_cache_invalidate || true
+  [ "$open_issue" != open ] || { gh_issue_state_invalidate "$REPO" "$n" || true; issue_label_cache_invalidate || true; }
   return 0
 )
 

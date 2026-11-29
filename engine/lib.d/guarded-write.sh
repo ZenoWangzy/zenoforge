@@ -63,7 +63,7 @@ _guarded_write_caller() {
 guarded_write() {
   coord_assert_write_scope guarded_write || return $?
   reject_native_auto_merge "$@" || return $?
-  local issue_number lane caller create_repo="${REPO:-}" has_lane_add=0 has_hold_remove=0 has_ready_add=0 has_edit=0 child_status i
+  local issue_number lane caller issue_state_repo create_repo="${REPO:-}" has_lane_add=0 has_hold_remove=0 has_ready_add=0 has_edit=0 child_status i
   local transition_rest_fallback=0 transition_only=1 transition_remove_hold=0 transition_remove_evidence=0
   local transition_stderr transition_stderr_file
   local status profile_source="" profile_function="" profile_line=0
@@ -264,6 +264,20 @@ guarded_write() {
     status=$?
   fi
   if [ "$status" -eq 0 ]; then
+    if [ "${command_args[0]:-}" = gh ] && [ "${command_args[1]:-}" = issue ] \
+      && [[ "${command_args[2]:-}" == close || "${command_args[2]:-}" == reopen ]] \
+      && declare -F gh_issue_state_invalidate >/dev/null 2>&1; then
+      issue_number="${command_args[3]:-}"
+      issue_state_repo="${REPO:-${ZF_REPO:-}}"
+      for ((i = 4; i < ${#command_args[@]}; i++)); do
+        case "${command_args[i]:-}" in
+          --repo|-R) issue_state_repo="${command_args[i + 1]:-}"; break ;;
+          --repo=*) issue_state_repo="${command_args[i]#*=}"; break ;;
+        esac
+      done
+      [[ "$issue_number" =~ ^[1-9][0-9]*$ ]] || issue_number=""
+      [[ -z "$issue_number" || -z "$issue_state_repo" ]] || gh_issue_state_invalidate "$issue_state_repo" "$issue_number" || true
+    fi
     if [ "${1:-}" = gh ] && [ "${2:-}" = issue ] && [ "${3:-}" = edit ]; then
       issue_label_cache_invalidate
     fi

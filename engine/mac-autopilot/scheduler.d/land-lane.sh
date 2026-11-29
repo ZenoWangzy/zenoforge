@@ -93,7 +93,8 @@ obsolete_run_changes() { # unit -> paths at this run's write-end; empty when the
     | select(.stage == "write-end") | (.result | fromjson? // []) | join(" ")' "$UNITS"
 }
 obsolete_issue_close() { # issue first-report-line
-  gh issue close "$1" --comment "Autopilot: no change needed on current main. $2" >/dev/null 2>&1
+  gh issue close "$1" --comment "Autopilot: no change needed on current main. $2" >/dev/null 2>&1 || return $?
+  (scheduler_scope_lib gh-key-cache && gh_issue_state_invalidate "${REPO:-${ZF_REPO:-}}" "$1") || :
 }
 obsolete_unit_close() { # unit issue first-report-line
   local changed; changed="$(obsolete_run_changes "$1")"
