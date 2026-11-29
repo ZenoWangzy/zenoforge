@@ -179,10 +179,17 @@ dispatch_claim_release() {
   dispatch_claim_clear
 }
 dispatch_claim_prepare() {
-  local unit="$1" unit_json="$2" type="$3" issue claim_key claim_owner claim_status restored original_row restored_row
+  local unit="$1" unit_json="$2" type="$3" provider="${4:-}" issue claim_key claim_owner claim_status restored original_row restored_row placement
   dispatch_claim_clear
   SCHEDULER_DISPATCH_UNIT_JSON="$unit_json"
   coord_remote_enabled || return 0
+  placement="$(coord_place_candidate "$unit_json" "$type" "$provider")" \
+    || { say "dispatch held unit=$unit reason=placement-unknown"; dispatch_skip placement-unknown; return 1; }
+  if [[ "$placement" != eligible ]]; then
+    say "dispatch held unit=$unit reason=placement-$placement"
+    dispatch_skip placement
+    return 1
+  fi
   if declare -F start_silent_breaker >/dev/null; then
     start_silent_breaker "$type" || { say "dispatch held unit=$unit reason=start-silent-breaker"; return 1; }
     SCHEDULER_DISPATCH_START_SILENT_CHECKED=true

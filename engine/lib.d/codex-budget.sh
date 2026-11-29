@@ -349,18 +349,26 @@ parse_quota_reset_epoch() {
 # proof the provider recovered, so the outage notification state stays until
 # an actual non-refused call reports success below.
 provider_quota_exhausted() {
-  local provider="$1" marker until now
+  local provider="$1" marker until now peer_status
   # Claude workers stop at CLAUDE_WEEK_STOP_PCT, so the sessions on the same account keep working to the weekly reset.
   if [ "$provider" = claude ] && snapshot_week_at "${CLAUDE_WEEK_STOP_PCT:-95}" "${CLAUDE_QUOTA_SNAPSHOT_FILE:-${AGENT_HOME:-$HOME/.zenoforge}/claude-quota.json}"; then
     return 0
   fi
   if [ "$provider" = codex ] && codex_unavailable; then return 0; fi
-  marker="$(_quota_marker_file "$provider")" || return 1
-  [ -f "$marker" ] || return 1
-  until="$(cat "$marker" 2>/dev/null || true)"
-  case "$until" in ''|*[!0-9]*) return 1 ;; esac
-  now="$(date +%s)"
-  [ "$now" -lt "$until" ]
+  if marker="$(_quota_marker_file "$provider")"; then
+    if [ -f "$marker" ]; then
+      until="$(cat "$marker" 2>/dev/null || true)"
+      if [[ "$until" =~ ^[0-9]+$ ]]; then
+        now="$(date +%s)"
+        [ "$now" -lt "$until" ] && return 0
+      fi
+    fi
+  fi
+  if declare -F coord_provider_peer_cooling >/dev/null 2>&1; then
+    if coord_provider_peer_cooling "$provider"; then return 0; else peer_status=$?; fi
+    (( peer_status == 1 )) || return 0
+  fi
+  return 1
 }
 
 # codex_unavailable -> exit 0 while head's hold on an unusable Codex account (lapsed, outage) is in force. Only head writes

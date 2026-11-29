@@ -13,6 +13,7 @@ COORD_REMOTE_REPO=""
 COORD_REMOTE_OID=""
 COORD_REMOTE_EXPIRED=0
 source "$(dirname -- "${BASH_SOURCE[0]}")/coord/checkpoint.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/coord/place.sh"
 
 coord_now_s() {
   local now

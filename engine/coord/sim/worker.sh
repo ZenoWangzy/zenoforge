@@ -118,7 +118,8 @@ sim_publish_status() {
   local instance caps payload ref old_oid blob tree commit
   source "$SIM_ENGINE_DIR/coord/status.sh"
   instance="$(<"$SIM_HOST_DIR/instance")"
-  caps='{"os":"linux","arch":"sim","wsl":false,"cpus":1,"mem_mb":1,"cli":{}}'
+  caps="${SIM_CAPS_JSON:-}"
+  [[ -n "$caps" ]] || caps='{"os":"linux","arch":"sim","wsl":false,"cpus":1,"mem_mb":1,"cli":{}}'
   payload="$(ZF_COORD=on status_record "$SIM_HOST_ID" "$instance" "$(sim_now)" "$caps")"
   ref="refs/status/$SIM_HOST_ID"
   old_oid="$(sim_ref_oid "$ref")"
@@ -165,6 +166,15 @@ sim_coord_acquire() {
   pid_start="$(coord_process_start_ticks "$pid")"
   coord_acquire "$key" "$owner" "$kind" "$issue" "sim-$issue" "$kind" "$pid" "$pid_start"
   printf '%s\n' "$owner"
+}
+
+sim_coord_place() {
+  local candidate="$1" stage="$2" provider="${3:-}" tick_id="${4:-}"
+  sim_coord_setup
+  if [[ -n "${SIM_CAPS_JSON:-}" ]]; then
+    coord_caps_json() { printf '%s\n' "$SIM_CAPS_JSON"; }
+  fi
+  coord_place_candidate "$candidate" "$stage" "$provider" "$tick_id"
 }
 
 sim_run_renewd() {
@@ -222,6 +232,7 @@ case "${1:-}" in
   effect) shift; sim_run_effect "$@" ;;
   effect-takeover) shift; sim_take_over_effect "$@" ;;
   status) sim_publish_status ;;
+  place) shift; sim_coord_place "${1:?candidate required}" "${2:?stage required}" "${3:-}" "${4:-}" ;;
   coord-hold) shift; sim_coord_hold "${1:?issue required}" "${2:-feeder}" ;;
   coord-acquire) shift; sim_coord_acquire "${1:?issue required}" "${2:-feeder}" ;;
   renewd) sim_run_renewd ;;

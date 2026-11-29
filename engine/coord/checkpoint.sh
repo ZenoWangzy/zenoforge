@@ -11,6 +11,9 @@ coord_checkpoint_valid() {
   coord_checkpoint_spec_valid || return 1
   jq -e --slurpfile spec "$COORD_CHECKPOINT_FILE" '
     type == "object" and (.state | type == "object") and (.unit | type == "object")
+    and ((keys - ["state", "unit", "last_host", "last_host_at"]) | length) == 0
+    and ((has("last_host") | not) or (.last_host | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")))
+    and ((has("last_host_at") | not) or (.last_host_at | type == "number" and floor == . and . >= 0))
     and ((.state | keys) - $spec[0].state | length) == 0
     and ((.unit | keys) - $spec[0].unit | length) == 0
   ' <<<"${1:-}" >/dev/null 2>&1
@@ -18,7 +21,7 @@ coord_checkpoint_valid() {
 
 coord_checkpoint_project() {
   local subject="${1:-}" unit="${2:-}" units_file="${3:-${ZF_COORD_UNITS_FILE:-${UNITS:-}}}"
-  local runtime="${MAC_AUTOPILOT_RUNTIME_DIR:-${A:-${AGENT_HOME:-}/autopilot}}"
+  local runtime="${MAC_AUTOPILOT_RUNTIME_DIR:-${A:-${AGENT_HOME:-}/autopilot}}" host="${ZF_HOST_ID:-}" now
   local state_file="${STATE_DIR:-${AGENT_HOME:-}/state}/${1:-}.json" state_data unit_data
   coord_checkpoint_spec_valid || return 3
   state_data='{}'
@@ -47,7 +50,13 @@ coord_checkpoint_project() {
       | reduce $spec[0].unit[] as $key ({}; if ($row | has($key)) then .[$key] = $row[$key] else . end)
     ')" || return 3
   fi
-  jq -cn --argjson state "$state_data" --argjson unit "$unit_data" '{state:$state,unit:$unit}'
+  if [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$ ]]; then
+    now="$(coord_now_s)" || return 3
+    jq -cn --argjson state "$state_data" --argjson unit "$unit_data" --arg host "$host" --argjson now "$now" \
+      '{state:$state,unit:$unit,last_host:$host,last_host_at:$now}'
+  else
+    jq -cn --argjson state "$state_data" --argjson unit "$unit_data" '{state:$state,unit:$unit}'
+  fi
 }
 
 coord_checkpoint_fit_claim() {
