@@ -169,4 +169,12 @@ SCHEDULER_LOCK_YIELDED=false; : > "$test_env_root/lanes"
 register_new_prs
 [[ "$(jq -r '.units[] | select(.id == "pr-1") | .supervisor_owned' "$UNITS")" == true && ! -s "$test_env_root/lanes" ]] \
   || { echo 'PR made supervisor-owned during the snapshot was dispatched'; exit 1; }
+SCHED_LOCK="$test_env_root/inherited-lock"; mkdir -p "$SCHED_LOCK"; printf '%s\n' "$BASHPID" > "$SCHED_LOCK/pid"
+printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending"},{"id":"pr-7","pr":7,"stage":"review-pending"}]}' > "$UNITS"
+(
+  TICK_PRS=''; DISPATCH_PR_UNAVAILABLE=false; DISPATCH_ISSUE_STATES='{}'
+  dispatch_issue_snapshot dispatch_pending
+  dispatch_pr_snapshot dispatch_pending
+  [[ "$DISPATCH_PR_UNAVAILABLE" == true && "$DISPATCH_ISSUE_STATES" == '{}' ]]
+) || { echo 'subshell tried to reacquire its parent scheduler lock'; exit 1; }
 echo 'dispatch priority regression passed'

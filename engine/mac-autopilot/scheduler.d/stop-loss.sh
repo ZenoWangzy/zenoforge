@@ -420,12 +420,19 @@ dispatch_issue_collect() {
   local snapshot AUTOPI_GH_TIMEOUT_SECONDS=20
   snapshot="$(orphan_issue_states "$@")" && jqf -e 'type == "object"' <<<"$snapshot" >/dev/null && DISPATCH_ISSUE_STATES="$snapshot" || DISPATCH_ISSUE_STATES='{}'
 }
+dispatch_inherited_scheduler_lock() {
+  local holder
+  [[ "${SCHED_LOCK_HELD:-false}" == true && -n "${SCHED_LOCK:-}" ]] || return 1
+  holder="$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)"
+  [[ "$holder" =~ ^[0-9]+$ && "$holder" != "$BASHPID" ]]
+}
 dispatch_issue_snapshot() {
   local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"; local -a issues=()
   DISPATCH_ISSUE_STATES='{}'
   declare -F orphan_issue_states >/dev/null || return 0
   mapfile -t issues < <(jqf -r '[.units[] | select(.stage | test("-pending$")) | .issue | numbers] | unique | .[]' "$UNITS")
   (( ${#issues[@]} > 0 )) || return 0
+  dispatch_inherited_scheduler_lock && return 0
   if declare -F slow_call_yield >/dev/null; then
     slow_call_yield "$phase" dispatch_issue_collect "${issues[@]}" || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
@@ -433,12 +440,14 @@ dispatch_issue_snapshot() {
 }
 dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; [[ -n "${TICK_PRS:-}" ]] || DISPATCH_PR_UNAVAILABLE=true; }
 dispatch_pr_snapshot() {
-  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}" held_unit
+  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}" held_unit inherited=false
   [[ -z "${TICK_PRS:-}" ]] || return 0
-  if declare -F handoff_wait_stale >/dev/null; then
+  dispatch_inherited_scheduler_lock && inherited=true
+  if [[ "$inherited" != true ]] && declare -F handoff_wait_stale >/dev/null; then
     while IFS= read -r held_unit; do handoff_wait_stale "$held_unit" || :; done < <(jqf -r '.units[] | select(.pr != null and ((.stage // "") | test("-pending$")) and .hold_handoff_waiting == true) | .id' "$UNITS")
   fi
   jqf -e 'any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and (.supervisor_owned // false) != true and (.hold_handoff_waiting // false) != true and (.advisor_pid // "") == "" and .hotpatch != true and (if .stage == "review-pending" or .stage == "rereview-pending" then .self_check_pid == null or .self_fix_pending == true else true end) and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
+  if [[ "$inherited" == true ]]; then DISPATCH_PR_UNAVAILABLE=true; return 0; fi
   if declare -F slow_call_yield >/dev/null; then
     slow_call_yield "$phase" dispatch_pr_collect || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
