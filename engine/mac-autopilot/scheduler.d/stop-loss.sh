@@ -435,7 +435,7 @@ dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; [[ -
 dispatch_pr_snapshot() {
   local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"
   [[ -z "${TICK_PRS:-}" ]] || return 0
-  jqf -e 'any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
+  jqf -e 'any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and (.supervisor_owned // false) != true and (.hold_handoff_waiting // false) != true and (.advisor_pid // "") == "" and .hotpatch != true and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
   if declare -F slow_call_yield >/dev/null; then
     slow_call_yield "$phase" dispatch_pr_collect || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
@@ -460,7 +460,7 @@ dispatch_order() {
       | "WIP_COUNT=\($started_wip)"
     else empty end),
     ($dispatch_units
-    | map(select(.pending) | select(($pr_unavailable | not) or intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) < 2))
+    | map(select(.pending) | select(($pr_unavailable | not) or .ranked.main_red == true or intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) < 2))
     | sort_by([
         intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority),
         (.ranked.issue as $issue | if any($first_issues[] | numbers; . == $issue) then 0 else 1 end),

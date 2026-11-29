@@ -206,7 +206,7 @@ dispatch_pending_pass() {
     (( step_elapsed < 2 )) || say "dispatch detail advisor_harvest secs=${step_elapsed}s"
     dmark advisor_harvest
   fi
-  if dispatch_capacity_free; then dispatch_pr_snapshot dispatch_pending && dispatch_issue_snapshot dispatch_pending || return 1; fi; DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"; ordered="$(dispatch_order true "$dispatch_selection_limit" "${DISPATCH_STATION_CURSOR:-}")" || true
+  if dispatch_capacity_free; then dispatch_pr_snapshot dispatch_pending && dispatch_issue_snapshot dispatch_pending || return 1; else TICK_DISPATCH_PAST_DEADLINE=true; fi; DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"; ordered="$(dispatch_order true "$dispatch_selection_limit" "${DISPATCH_STATION_CURSOR:-}")" || true
   local wip_header="${ordered%%$'\n'*}"
   if [[ "$wip_header" == WIP_COUNT=* ]]; then
     TICK_STARTED_WIP_COUNT="${wip_header#WIP_COUNT=}"
