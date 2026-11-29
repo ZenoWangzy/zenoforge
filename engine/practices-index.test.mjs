@@ -17,6 +17,56 @@ const indexRuleKeys = (index) => [...index.matchAll(/\]\(\.\.\/enforced-rules\.m
   .map((match) => match[1]);
 const primaryRuleKey = (source) => source.match(/\[current register row\]\(\.\.\/enforced-rules\.md#(rule-[^)]+)\)/)?.[1]
   ?? source.match(/\[register row\]\(\.\.\/enforced-rules\.md#(rule-[^)]+)\)/)?.[1];
+const normalizeRuleText = (value) => value.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const ruleMatchesWithoutTextualPrefix = [
+  ['A new ADR uses a number absent from origin/main', 'rule-51f21503efd5'],
+  ['Every agent stage names its default Matt skill', 'rule-1ea5793b1a3f'],
+  ['Engine-owned resolved-config changes enter a pin', 'rule-56b1c88bacf5'],
+  ['Public text excludes customer names', 'rule-43c12b1274c2'],
+  ['A non-test engine file may not add a literal', 'rule-f9ed569fe4b6'],
+  ['Fresh-agent missing-doc and missing-guard results', 'rule-dd159b1ac789'],
+  ['Decide-only ruling preflight', 'rule-2ae3b6272532'],
+  ['The issue loop dispatches bounded concurrent batches', 'rule-e3df5e416a9b'],
+  ['A [skip ci] commit is refused by direct-main admission', 'rule-1df9664bd1e9'],
+  ['Landing paths enforce prompt template byte budgets', 'rule-083b79ee60b3'],
+  ['Retro automated checks need a source-event match and ten silent successful sessions before folding', 'rule-62c3c10610e6'],
+  ['Retro automated checks need a source-event match, ten silent successful sessions, and candidate-specific retro', 'rule-26645ce5690a'],
+  ['A pipeline unit never changes the protected paths', 'rule-d22e915064e7'],
+  ['With ZF_COORD=on, a host may acquire a claim', 'rule-1271d80cfebb'],
+  ['With ZF_COORD=on, shared ticket mutations require', 'rule-01f990d767f8'],
+  ['With ZF_COORD=on, the unit loop acquires a verified writer claim', 'rule-04f77d839b29'],
+  ['Roadmap title matching ignores issue-body text', 'rule-c71f5239d2d6'],
+  ['Completed Actions job logs are fetched once', 'rule-bfc54f7571d2'],
+  ['New shellcheck, TypeScript, ESLint and Python suppression directives', 'rule-034a54bfff55'],
+  ['Advisor and triage batch loops continue after per-ticket failures', 'rule-9d00151c0810'],
+  ['Scheduler library EXIT traps chain previous handlers', 'rule-eb05fc17a078'],
+  ['Ratchet and lesson-lint refusals state the finding', 'rule-894906b00a5e'],
+  ['Evals never gate a merge, but a regression on a delivered input', 'rule-1d907a97537b'],
+  ['Before an engine version becomes live, paired eval compares', 'rule-1e305922bea4'],
+  ['A review skips only when every changed path has an escape suite', 'rule-d44336f28bf3'],
+  ['A test file may not extract functions by source text ranges', 'rule-ddc7874edf54'],
+  ['After a PINNED pass, the configured shared tool clone is fetched', 'rule-7569a3964184'],
+  ["An advisor quarantine's grace lift requires a canary provider job", 'rule-c9c7cbea043c'],
+  ['A unit in needs-human returns to supervisor-review when its OPEN issue loses needs-info', 'rule-n1718-needs-human-reentry'],
+  ['The unit stage table matches its model', 'rule-77f2389af5f2'],
+];
+const ruleDetails = (source) => ruleRows(source).map((line) => {
+  const match = line.match(/<a name="(rule-[a-z0-9-]+)"><\/a>\s*([^|]+)/);
+  assert.ok(match, line);
+  return { key: match[1], description: match[2].trim() };
+});
+const expectedRuleKey = (practice, rules, usedOverrides) => {
+  const normalizedPractice = normalizeRuleText(practice);
+  const overrides = ruleMatchesWithoutTextualPrefix.filter(([prefix]) => normalizedPractice.startsWith(normalizeRuleText(prefix)));
+  assert.ok(overrides.length <= 1, practice);
+  if (overrides.length === 1) {
+    usedOverrides.add(overrides[0][0]);
+    return overrides[0][1];
+  }
+  const matches = rules.filter(({ description }) => normalizeRuleText(description).startsWith(normalizedPractice));
+  assert.equal(matches.length, 1, `${practice} must match one enforced rule description`);
+  return matches[0].key;
+};
 const assertRuleLinks = (source, index, requiredKeys = ruleKeys(source)) => {
   const keys = ruleKeys(source);
   const links = indexRuleKeys(index);
@@ -26,6 +76,17 @@ const assertRuleLinks = (source, index, requiredKeys = ruleKeys(source)) => {
     assert.equal(links.filter((link) => link === key).length, 1, key);
   }
   assert.ok(links.every((key) => keys.includes(key)));
+};
+const assertPracticeRuleLinks = (source, rows) => {
+  const rules = ruleDetails(source);
+  const linkedRows = rows.filter(([, , reference]) => reference.includes('enforced-rules.md#'));
+  const usedOverrides = new Set();
+  for (const [practice, , reference] of linkedRows) {
+    const key = primaryRuleKey(reference);
+    assert.ok(key, practice);
+    assert.equal(key, expectedRuleKey(practice, rules, usedOverrides), practice);
+  }
+  assert.equal(usedOverrides.size, ruleMatchesWithoutTextualPrefix.length);
 };
 const insertBeforeRule = (source, key, row) => {
   const lines = source.split(/\r?\n/);
@@ -77,14 +138,7 @@ test('the practices index covers its source rules, lints, and links', () => {
 
   for (const line of agentLines) assert.equal(sourceCounts(agentsPath).get(`L${line}`), 1, `AGENTS.md line ${line}`);
   assertRuleLinks(enforced, index);
-  for (const [practice, key] of [
-    ['The same unit with the same normalised escalation reason', 'rule-0281343c9a6b'],
-    ['Verified post-deploy evidence writes', 'rule-61d56c35c338'],
-  ]) {
-    const row = rows.find(([name]) => name.startsWith(practice));
-    assert.ok(row, practice);
-    assert.equal(primaryRuleKey(row[2]), key, practice);
-  }
+  assertPracticeRuleLinks(enforced, rows);
 
   for (const adr of readdirSync(path.join(repo, 'docs/adr')).filter((file) => /^\d{4}-.*\.md$/.test(file))) {
     assert.equal(links.filter((href) => path.resolve(indexDir, href.split('#')[0]) === path.join(repo, 'docs/adr', adr)).length, 1, adr);
