@@ -54,7 +54,7 @@ MERGE_LOCK_FILE="$AGENT_HOME/merge-lock"
 # implement unit exits.
 IMPLEMENT_RUNTIME_MAX_SEC="${IMPLEMENT_RUNTIME_MAX_SEC:-$((9 * 60 * 60))}"
 POLL_INTERVAL_SECONDS="${POLL_INTERVAL_SECONDS:-$((3 * 60))}"
-NEEDS_INFO_QUESTION_TIMEOUT_SECONDS="${NEEDS_INFO_QUESTION_TIMEOUT_SECONDS:-$((72 * 60 * 60))}"
+NEEDS_INFO_QUESTION_TIMEOUT_SECONDS="${NEEDS_INFO_QUESTION_TIMEOUT_SECONDS:-$((72 * 60 * 60))}"; NEEDS_INFO_ADVISOR_ASK_CAP="${NEEDS_INFO_ADVISOR_ASK_CAP:-2}"
 # A merge sweep runs about once per tick (roughly every six minutes). Three
 # identical skips therefore surfaces a PR after about 18 minutes, while one
 # transient tick cannot page an issue. Transport failures are excluded below.

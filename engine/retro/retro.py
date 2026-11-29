@@ -421,7 +421,7 @@ def record_lesson_change(out_dir, category, key, candidate, admission):
             "engine_version": candidate["engine_version"],
             "admission": admission,
             "verifiable": True,
-            "reason": "measured event check is admitted as a lesson fragment and verified in its engine version around its admission window",
+            "reason": "measured event check is admitted as a lesson fragment and verified in ten-session windows around its admission time",
             "filed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }
         state["changes"].append(change)

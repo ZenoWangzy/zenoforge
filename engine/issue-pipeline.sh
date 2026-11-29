@@ -1274,6 +1274,9 @@ reconcile_needs_info_issues() {
     fi
     case "$NEEDS_INFO_TIMEOUT_ACTION" in
       advisor-routed|default-applied) continue ;;
+      recut-routed|closed-with-reason)
+        echo "issue-pipeline: needs-info timeout issue=#$n action=$NEEDS_INFO_TIMEOUT_ACTION" >&2
+        continue ;;
     esac
     if [ -n "$last_comment_body" ] && ! comment_is_bot "$last_comment_body"; then
       needs_info_resume_answered_issue "$n" "$issue_json"
