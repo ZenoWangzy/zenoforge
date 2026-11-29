@@ -159,7 +159,7 @@ jq -e '.apply_dist == {"host":"","host_env":"","repo_env":"","package_dir":"","c
 rows
 : > "$SSH_LOG"
 set +e
-env ZF_CONFIG_ROOT="$t/empty" VECTA_REPO_DIR="$t/repo" ZF_PROD_SSH=ship2 bash "$here/hf-supersede.sh" "$registry" 123 "$sha" > "$t/out" 2> "$t/err"
+env ZF_CONFIG_ROOT="$t/empty" FIXTURE_REPO="$t/repo" SHIP_HOST=ship2 bash "$here/hf-supersede.sh" "$registry" 123 "$sha" > "$t/out" 2> "$t/err"
 rc=$?
 set -e
 [[ $rc == 1 ]]
