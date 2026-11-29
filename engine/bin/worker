@@ -20,14 +20,34 @@ hold_home=${hold_home:-$HOME/.zenoforge}
 if [[ -n ${HOME:-} ]]; then
   case "$prompt" in
     "$HOME"/.zenoforge/briefs/*|"$HOME"/.zenoforge/state/work/briefs/*)
-      grep -Eq '^Existing path: .{8,}' "$prompt" || {
-        printf '%s\n' 'worker: brief lacks "Existing path: <file:line of how main already handles the nearest sibling case>" (or "Existing path: none, <why>")' >&2
-        exit 2
-      }
+      source "$B/worker-brief.sh"
+      brief_repo=zenoforge
+      brief_origin=$(git -C "$cwd" remote get-url origin 2>/dev/null || :)
+      [[ -z $brief_origin || $brief_origin == *ZenoWangzy/zenoforge* ]] || brief_repo=other
+      zf_worker_brief_check "$prompt" "$brief_repo" || exit $?
       ;;
   esac
 fi
-S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}; d="$S/luna/$key"
+brief_read_only=0
+brief_report=''
+if grep -qE '^Kind: read-only[[:space:]]*$' "$prompt"; then
+  brief_read_only=1
+  brief_report=$(sed -n 's/^Report: //p' "$prompt" | head -1)
+fi
+S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
+if (( brief_read_only )); then
+  scratch_ancestor=$S
+  while [[ ! -d $scratch_ancestor ]]; do
+    previous_ancestor=$scratch_ancestor
+    scratch_ancestor=$(dirname -- "$scratch_ancestor")
+    [[ $scratch_ancestor != "$previous_ancestor" ]] || break
+  done
+  if git -C "$scratch_ancestor" rev-parse --git-dir >/dev/null 2>&1; then
+    printf '%s\n' 'worker: read-only scratch must be outside Git repositories' >&2
+    exit 2
+  fi
+fi
+d="$S/luna/$key"
 mkdir -p "$S/tmp" "$d"
 model=${CODEX_MODEL:-gpt-6-luna}
 round_model=$model
@@ -321,7 +341,10 @@ run_backend() {
   local events_state last_state previous_events previous_last stderr_offset=0 stdout_offset=0 wrapper_stderr_offset=0
   local monitor_reason='' should_stop=0 group_pid zc_prompt="$S/tmp/$key.zc-prompt.md"
   local attempt_prev attempt_stamp
-  local -a backend_cmd
+  local -a backend_cmd backend_access=(ZF_AGENT_ACCESS=write ZF_WORKER_BRIEF_READ_ONLY=0)
+  if (( brief_read_only )); then
+    backend_access=(ZF_AGENT_ACCESS=read ZF_WORKER_BRIEF_READ_ONLY=1 "ZF_WORKER_REPORT=$brief_report" ZC_MODE=plan)
+  fi
   run_reason=''; run_rc=0; run_queued=0; run_started=$(date +%s)
   echo "$backend" > "$d/backend"
   # Keep the previous attempt's logs: 10-29 a failover wiped the zc-stage events that held the only record of who edited
@@ -338,7 +361,10 @@ run_backend() {
   previous_last=$(file_state "$d/last.md")
   last_activity=$(date +%s)
   # Both backends place remotely the same way: the probe checks the backend itself (zcode --version / codex login status).
-  worker_host=$(python3 "$B/worker-remote.py" choose "$backend" 2>>"$d/placement.log") || worker_host=local
+  worker_host=local
+  if (( ! brief_read_only )); then
+    worker_host=$(python3 "$B/worker-remote.py" choose "$backend" 2>>"$d/placement.log") || worker_host=local
+  fi
   [[ -n "$worker_host" ]] || worker_host=local
   if [[ $backend == zc ]]; then
     round_model=GLM-5.3
@@ -346,10 +372,10 @@ run_backend() {
       cat "$prompt"
       [[ -n $schema ]] && printf '\n\nYour final message must be exactly one JSON object that matches this JSON Schema, with no prose and no code fence:\n%s\n' "$(cat "$schema")"
     } > "$zc_prompt"
-    backend_cmd=(env ZF_AGENT_ACCESS=write ZC_OUT_ROOT="$S/luna" ZF_WORKER_HOST="$worker_host" "$B/zc" "$key" "$cwd" "$zc_prompt")
+    backend_cmd=(env "${backend_access[@]}" ZC_OUT_ROOT="$S/luna" ZF_WORKER_HOST="$worker_host" "$B/zc" "$key" "$cwd" "$zc_prompt")
   else
     round_model=$model
-    backend_cmd=(env ZF_AGENT_ACCESS=write CODEX_MODEL="$model" ZF_WORKER_HOST="$worker_host" "$B/luna" "$key" "$cwd" "$prompt" "$schema")
+    backend_cmd=(env "${backend_access[@]}" CODEX_MODEL="$model" ZF_WORKER_HOST="$worker_host" "$B/luna" "$key" "$cwd" "$prompt" "$schema")
   fi
   setsid --wait bash -c 'pid_file=$1; shift; printf "%s\n" "$$" > "$pid_file"; exec "$@"' \
     worker-session "$d/backend-run.pid" "${backend_cmd[@]}" \

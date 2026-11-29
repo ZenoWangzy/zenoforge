@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
+
+bin="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+checker="$bin/worker-brief.sh"
+[[ -r "$checker" ]] || { printf '%s\n' 'missing shared brief checker' >&2; exit 1; }
+source "$checker"
+brief="$test_env_root/brief.md"
+cat > "$brief" <<'BRIEF'
+## Do
+This red is yours; measure latency. not ok - expected a record
+Prior art: https://docs.github.com/en/rest/issues/timeline Theory: systems
+History checked: none
+Existing path: engine/bin/worker:21
+Merge: lane
+Real shape: a single input record from a fixture
+Base check: sibling run passed at the same base
+BRIEF
+zf_worker_brief_check "$brief" zenoforge
+for field in 'Prior art' 'History checked' 'Existing path' 'Merge' 'Real shape' 'Base check'; do
+  grep -v "^$field:" "$brief" > "$test_env_root/missing.md"
+  status=0
+  zf_worker_brief_check "$test_env_root/missing.md" zenoforge 2> "$test_env_root/error" || status=$?
+  [[ $status == 2 ]] || { printf '%s: missing line returned %s\n' "$field" "$status" >&2; exit 1; }
+  grep -Fq "$field:" "$test_env_root/error" || { printf '%s: missing diagnostic\n' "$field" >&2; exit 1; }
+done
+printf '%s\n' '## Do' 'This red is yours; measure latency. not ok - failed' > "$test_env_root/missing.md"
+status=0
+zf_worker_brief_check "$test_env_root/missing.md" zenoforge 2> "$test_env_root/error" || status=$?
+[[ $status == 2 ]]
+for field in 'Prior art' 'History checked' 'Existing path' 'Merge' 'Real shape' 'Base check'; do
+  grep -Fq "$field:" "$test_env_root/error" || { printf '%s: missing aggregate diagnostic\n' "$field" >&2; exit 1; }
+done
+cat > "$test_env_root/read-only.md" <<'BRIEF'
+Kind: read-only
+Prior art: https://docs.github.com/en/rest/issues/timeline Theory: systems
+Existing path: engine/bin/worker:21
+Real shape: a single input record from a fixture
+BRIEF
+zf_worker_brief_check "$test_env_root/read-only.md" zenoforge
+sed 's/^Merge: lane$/Merge: review-hold/' "$brief" > "$test_env_root/hold.md"
+status=0
+zf_worker_brief_check "$test_env_root/hold.md" zenoforge 2> "$test_env_root/error" || status=$?
+[[ $status == 2 ]]
+grep -Fq 'Known defect:' "$test_env_root/error"
+grep -Fq 'Start branch' "$test_env_root/error"
+printf '%s\n' 'Known defect: an existing failure remains' 'Start branch `agent/example`' >> "$test_env_root/hold.md"
+zf_worker_brief_check "$test_env_root/hold.md" zenoforge
+mkdir -p "$HOME/.zenoforge/briefs" "$test_env_root/no-origin"
+git -C "$test_env_root/no-origin" init -q
+grep -v '^Merge:' "$brief" > "$HOME/.zenoforge/briefs/missing-merge.md"
+status=0
+timeout 10 env WORKER_BACKEND=luna WORKER_SCRATCH_ROOT="$test_env_root/scratch" \
+  bash "$bin/worker" test-missing-merge "$test_env_root/no-origin" \
+  "$HOME/.zenoforge/briefs/missing-merge.md" 2> "$test_env_root/error" || status=$?
+[[ $status == 2 ]] || { printf 'missing merge returned %s instead of 2\n' "$status" >&2; exit 1; }
+grep -Fq 'Merge:' "$test_env_root/error"
+printf '%s\n' 'worker-brief.test.sh: pass'
