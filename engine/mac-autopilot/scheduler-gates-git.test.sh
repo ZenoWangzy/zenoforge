@@ -123,4 +123,56 @@ eval "$size_gh_saved"; WT_ROOT="$WT_ROOT_SAVED"
   revert_squash_merge 2 "$rv_conf" && fail 'a conflicting revert reported success'
   grep -q 'merge revert conflict PR#2' "$LOG" && [[ "$(command git -C "$rv/origin.git" rev-parse main)" == "$conf_head" ]] || fail 'a conflicting revert was not refused cleanly'
 )
+(
+  rv="$fixture/revert-push-retry"; mkdir -p "$rv"
+  command git init -q --bare -b main "$rv/origin.git"
+  command git clone -q "$rv/origin.git" "$rv/seed" 2>/dev/null
+  seed_git() { command git -C "$rv/seed" -c user.email=t@example.invalid -c user.name=t "$@"; }
+  seed_git checkout -q -b main
+  echo one > "$rv/seed/f"; seed_git add f; seed_git commit -q -m base
+  echo two > "$rv/seed/f"; seed_git commit -q -am 'squash change'; rv_bad="$(seed_git rev-parse HEAD)"
+  seed_git push -q origin main
+  command git clone -q "$rv/origin.git" "$rv/root" 2>/dev/null
+  ROOT="$rv/root"; WT_ROOT="$rv/wt"; LOG="$rv/say.log"; : > "$LOG"
+  GIT_REAL="$(command -v git)"
+  mkdir -p "$rv/bin"
+  cat > "$rv/bin/git" <<'GIT'
+#!/usr/bin/env bash
+case " $* " in
+  *" push origin HEAD:refs/heads/main "*)
+    attempt=0
+    [[ ! -f $GIT_PUSH_ATTEMPTS ]] || attempt="$(cat "$GIT_PUSH_ATTEMPTS")"
+    attempt=$((attempt + 1))
+    printf '%s\n' "$attempt" > "$GIT_PUSH_ATTEMPTS"
+    if [[ $GIT_PUSH_MODE == transient && $attempt -le $GIT_PUSH_FAILS ]]; then
+      echo "fatal: unable to access 'https://example.invalid/repo.git/': Connection timed out" >&2
+      exit 128
+    fi
+    if [[ $GIT_PUSH_MODE == non-fast-forward ]]; then
+      echo '! [rejected] HEAD -> main (non-fast-forward)' >&2
+      exit 1
+    fi
+    printf '1\n' >> "$GIT_PUSH_SUCCESSES"
+    ;;
+esac
+exec "$GIT_REAL" "$@"
+GIT
+  chmod +x "$rv/bin/git"
+  PATH="$rv/bin:$PATH"; export PATH GIT_REAL
+  sleep() { :; }
+  GIT_PUSH_MODE=transient GIT_PUSH_FAILS=2 GIT_PUSH_ATTEMPTS="$rv/transient.count" GIT_PUSH_SUCCESSES="$rv/transient.successes"
+  export GIT_PUSH_MODE GIT_PUSH_FAILS GIT_PUSH_ATTEMPTS GIT_PUSH_SUCCESSES
+  revert_squash_merge 3 "$rv_bad" 2> "$rv/transient.err" || fail 'a transiently failing revert push did not complete'
+  [[ "$(cat "$GIT_PUSH_ATTEMPTS")" == 3 && "$(wc -l < "$GIT_PUSH_SUCCESSES")" == 1 ]] || fail 'transient revert push did not make two retries and one successful push'
+  [[ "$(grep -c 'git push: transient failure; retrying' "$rv/transient.err")" == 2 ]] || fail 'transient revert push did not log both retries'
+  [[ "$(command git -C "$rv/origin.git" log main --format=%B | grep -c "This reverts commit $rv_bad\.")" == 1 ]] || fail 'transient revert push did not land exactly one revert'
+  seed_git checkout -q main; seed_git pull -q origin main 2>/dev/null
+  echo three > "$rv/seed/f"; seed_git commit -q -am third; rv_reject="$(seed_git rev-parse HEAD)"
+  seed_git push -q origin main
+  reject_head="$(command git -C "$rv/origin.git" rev-parse main)"
+  GIT_PUSH_MODE=non-fast-forward GIT_PUSH_ATTEMPTS="$rv/non-fast-forward.count"; export GIT_PUSH_MODE GIT_PUSH_ATTEMPTS
+  if revert_squash_merge 4 "$rv_reject" 2> "$rv/non-fast-forward.err"; then fail 'a non-fast-forward revert push was reported successful'; fi
+  [[ "$(cat "$GIT_PUSH_ATTEMPTS")" == 1 && "$(grep -c 'git push: transient failure; retrying' "$rv/non-fast-forward.err" || true)" == 0 ]] || fail 'a non-fast-forward revert push was retried'
+  [[ "$(command git -C "$rv/origin.git" rev-parse main)" == "$reject_head" ]] || fail 'a rejected revert changed origin main'
+)
 echo 'scheduler-gates-git.test.sh: PASS'

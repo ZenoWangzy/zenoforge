@@ -20,6 +20,32 @@ approval_carries() { # pr approved head
   [[ "$tree" == "$(git -C "$ROOT" rev-parse "$3^{tree}" 2>/dev/null)" ]]
 }
 
+merge_revert_push() {
+  local revert_repo="$1" target="$2" status=0 stderr_file retry_count=0 retry_delay=1 stderr
+  stderr_file="$(mktemp)" || return 1
+  while :; do
+    if command git -C "$revert_repo" push origin "HEAD:refs/heads/$target" 2>"$stderr_file"; then
+      status=0
+      break
+    else
+      status=$?
+    fi
+    stderr="$(cat "$stderr_file")"
+    if [ "$retry_count" -lt 2 ] && agent_transport_is_transient "$stderr"; then
+      echo "git push: transient failure; retrying after ${retry_delay}s backoff (attempt $((retry_count + 2))/3)" >&2
+      sleep "$retry_delay"
+      retry_count=$((retry_count + 1))
+      retry_delay=$((retry_delay * 2))
+      : > "$stderr_file"
+      continue
+    fi
+    break
+  done
+  cat "$stderr_file" >&2
+  rm -- "$stderr_file"
+  return "$status"
+}
+
 # ---------- 3. 串行 merge queue + 合并后 exact-SHA suites 验证 ----------
 revert_squash_merge() { # pr merge_sha [branch]; main 写入仅由 supervisor 执行时生效；给 branch 就把回退推到该分支（回退 PR），不碰 main
   local pr="$1" merge_sha="$2" target="${3:-main}" origin_url revert_repo
@@ -64,7 +90,7 @@ revert_squash_merge() { # pr merge_sha [branch]; main 写入仅由 supervisor �
   fi
   # Push runs only when this function is executed by the live supervisor.
   tick_prs_changed
-  if ! git -C "$revert_repo" push origin "HEAD:refs/heads/$target"; then
+  if ! merge_revert_push "$revert_repo" "$target"; then
     say "merge revert push failed PR#$pr merge=$merge_sha"
     rm -rf -- "${revert_repo%/r}"
     return 1
