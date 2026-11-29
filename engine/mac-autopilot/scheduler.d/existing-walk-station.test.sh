@@ -136,6 +136,7 @@ unset -f phase intake_census_prime existing_walked_load
 
 # --- case 8: the census the walk and the tick prime is intake's own body-carrying read (the light tick
 # census has no body, and the handoff indexes "Refs #N" claims from bodies), and a full read clears the waiting lists. ---
+source "$engine_dir/mac-autopilot/scheduler.d/supply-cut.sh"
 source "$engine_dir/mac-autopilot/scheduler.d/intake.sh"
 source "$engine_dir/mac-autopilot/scheduler.d/existing-walk-station.sh"
 tick_prs_prime() { :; }
