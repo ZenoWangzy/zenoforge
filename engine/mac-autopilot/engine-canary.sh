@@ -4,6 +4,7 @@
 set -euo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$HERE/runtime-env.sh"
+source "$HERE/config-reconcile.sh"
 
 VERSIONS="$AGENT_HOME/engine-versions"
 STATE="$VERSIONS/.swap-record.json"
@@ -49,10 +50,9 @@ live_autopi_id() {
 }
 
 canary_ticks() {
-  local ticks=2
-  if [[ -r "$MAC_AUTOPILOT_RUNTIME_DIR/config.json" ]]; then
-    ticks="$(jq -r '.engine.canary_ticks // 2' "$MAC_AUTOPILOT_RUNTIME_DIR/config.json" 2>/dev/null || printf '2')"
-  fi
+  local ticks=2 config_file="$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
+  [[ -f "$config_file" ]] || config_file=/dev/stdin
+  ticks="$(scheduler_config_json "$HERE/.." "$config_file" | jq -r '.engine.canary_ticks // 2' 2>/dev/null)" || ticks=2
   [[ "$ticks" =~ ^[0-9]+$ ]] || ticks=2
   printf '%s' "$ticks"
 }

@@ -1,4 +1,23 @@
 #!/usr/bin/env bash
+scheduler_config_json() {
+  local engine_dir="$1" runtime_file="$2"
+  (
+    source "$engine_dir/config.sh"
+    zf_config_choices mac-autopilot/config.template.json "$runtime_file" \
+      max_workers implement_cap repair_dispatch_cap started_wip_limit daily_token_budget tick_seconds models \
+      budget_meter budget_meter_fail_threshold loop_breaker_rounds loop_total_rounds implement_command_cap \
+      ticket_round_budget ticket_wall_budget_minutes token_park_soft_tokens token_park_hard_tokens \
+      size_admission_lines pr_body_fetch_cap pr_create_retry_limit \
+      engine.worker_tasks_max engine.mem_admission engine.canary_ticks engine.eval_on_pin.timeout_minutes \
+      issue_intake.max_upstream issue_intake.max_ready issue_intake.ready_buffer issue_intake.aging_hours \
+      issue_intake.refill_max issue_intake.refill_max_footprint_candidates issue_intake.refill_full_tick_fresh_seconds \
+      issue_intake.remote_reads_per_tick supervisor_arbiter.profile supervisor_arbiter.needs_info_per_tick \
+      supervisor_arbiter.cap_triage supervisor_arbiter.cap_triage_per_tick supervisor_arbiter.max_in_flight supervisor_arbiter.daily_max_per_unit \
+      supervisor_arbiter.unit_cap waste.slow_worker_minutes waste.burn_tokens_no_output waste.stuck_confirm_minutes \
+      waste.max_no_output waste.tool_output_cap_kb station_health.stall_minutes bell.dedup_minutes
+  )
+}
+
 # Sensor: return a compact semantic diff without changing either file.
 config_sensor_diff() { # source runtime
   local source_file="$1" runtime_file="$2" source_json runtime_json

@@ -80,3 +80,30 @@ cmp -s "$root/repo/.zenoforge/systemd/acme-retro.timer" "$UNIT_DIR/acme-retro.ti
 reloads="$(grep -Fc -- '--user daemon-reload' "$CALL_LOG")"
 run_pipeline_timers
 [[ "$(grep -Fc -- '--user daemon-reload' "$CALL_LOG")" == "$reloads" ]]
+
+host_systemd="$AGENT_HOME/host-ops/scripts/agent/systemd"
+mkdir -p "$host_systemd"
+printf '%s\n' 'zenoforge-probe.timer - timer-alerted-zenoforge-probe.timer' > "$host_systemd/pipeline-timers.list"
+printf '%s\n' '[Unit]' 'Description=host-probe' '[Service]' 'Type=oneshot' 'ExecStart=/bin/true' > "$host_systemd/zenoforge-probe.service"
+printf '%s\n' '[Unit]' 'Description=host-probe' '[Timer]' 'OnActiveSec=2h' '[Install]' 'WantedBy=timers.target' > "$host_systemd/zenoforge-probe.timer"
+printf '%s\n' scripts/agent/systemd/pipeline-timers.list scripts/agent/systemd/zenoforge-probe.service \
+  scripts/agent/systemd/zenoforge-probe.timer > "$AGENT_HOME/host-ops/config-files.list"
+: > "$CALL_LOG"
+run_pipeline_timers
+grep -Fq 'Description=host-probe' "$UNIT_DIR/acme-probe.service"
+grep -Fq 'OnActiveSec=2h' "$UNIT_DIR/acme-probe.timer"
+if grep -Fq 'acme-retro.timer' "$CALL_LOG"; then exit 1; fi
+mv "$AGENT_HOME/host-ops/config-files.list" "$AGENT_HOME/host-ops/config-files.saved"
+run_pipeline_timers
+grep -Fq 'Description=probe' "$UNIT_DIR/acme-probe.service"
+grep -Fq 'OnActiveSec=1h' "$UNIT_DIR/acme-probe.timer"
+printf '%s\n' '[Unit]' 'Description=target-prefixed' '[Service]' 'Type=oneshot' 'ExecStart=/bin/true' > "$root/repo/.zenoforge/systemd/acme-probe.service"
+printf '%s\n' '[Unit]' 'Description=target-prefixed' '[Timer]' 'OnActiveSec=3h' '[Install]' 'WantedBy=timers.target' > "$root/repo/.zenoforge/systemd/acme-probe.timer"
+mv "$AGENT_HOME/host-ops/config-files.saved" "$AGENT_HOME/host-ops/config-files.list"
+run_pipeline_timers
+grep -Fq 'Description=host-probe' "$UNIT_DIR/acme-probe.service" || { echo 'declared host service lost to prefixed target' >&2; exit 1; }
+grep -Fq 'OnActiveSec=2h' "$UNIT_DIR/acme-probe.timer" || { echo 'declared host timer lost to prefixed target' >&2; exit 1; }
+mv "$AGENT_HOME/host-ops/config-files.list" "$AGENT_HOME/host-ops/config-files.saved"
+run_pipeline_timers
+grep -Fq 'Description=target-prefixed' "$UNIT_DIR/acme-probe.service"
+grep -Fq 'OnActiveSec=3h' "$UNIT_DIR/acme-probe.timer"
