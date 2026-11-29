@@ -199,6 +199,47 @@ fi
 [[ "$(state_read 5314 | jq -r '.state')" == ready-for-agent ]]
 echo 'ok - successful primary edit does not use REST fallback'
 
+(
+  export GH_MODE=primary
+  : > "$GH_CALL_LOG"
+  state_merge 5314 '{"state":"awaiting-release","deploy_state":"pending","run":{"outcome":"merged"},"hold":{"kind":"external"}}'
+  before="$(state_read 5314)"
+  ISSUE_LABEL_VIEW_STATE[5314]=loaded
+  ISSUE_LABEL_VIEW_LABELS[5314]=$'awaiting-release\nready-for-human\non-hold'
+  ISSUE_LABEL_VIEW_AT[5314]="$SECONDS"
+  issue_transition 5314 awaiting-release release-ready-for-human-clear
+  [[ "$(state_read 5314)" == "$before" ]]
+  grep -Fxq 'issue edit 5314 --repo fixture/repo --remove-label ready-for-human' "$GH_CALL_LOG"
+  [[ "$(grep -Fc 'issue edit 5314 ' "$GH_CALL_LOG")" == 1 ]]
+  echo 'ok - release label repair preserves awaiting-release state and an existing hold'
+
+  export GH_MODE=edit404
+  : > "$GH_CALL_LOG"
+  if issue_transition 5314 awaiting-release release-ready-for-human-clear 2> "$AGENT_HOME/release-label-error.err"; then
+    echo 'not ok - failed release label repair unexpectedly succeeded' >&2
+    exit 1
+  fi
+  [[ "$(state_read 5314)" == "$before" ]]
+  if grep -Eq '^api .*repos/fixture/repo/issues/5314/labels' "$GH_CALL_LOG"; then
+    echo 'not ok - failed release label repair replaced the labels' >&2
+    exit 1
+  fi
+  echo 'ok - failed release label repair leaves state unchanged'
+
+  export GH_MODE=primary
+  : > "$GH_CALL_LOG"
+  state_merge 5314 '{"state":"ready-for-agent"}'
+  if issue_transition 5314 awaiting-release release-ready-for-human-clear 2> "$AGENT_HOME/release-label-stale.err"; then
+    echo 'not ok - release label repair accepted a changed state' >&2
+    exit 1
+  fi
+  if grep -Fq 'issue edit 5314 ' "$GH_CALL_LOG"; then
+    echo 'not ok - release label repair wrote after the state changed' >&2
+    exit 1
+  fi
+  echo 'ok - release label repair refuses a changed state'
+)
+
 # A deterministic GraphQL refusal of the primary `gh issue edit` falls back to
 # the REST labels API: one edit attempt, then the complete label set written
 # through REST with unrelated labels preserved and the state transition kept.

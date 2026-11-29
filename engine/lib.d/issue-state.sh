@@ -485,13 +485,11 @@ PY
   fi
 )
 
-
 issue_transition_state_is_valid() {
   local state="${1:-}"
   [ -n "$state" ] || return 1
   [ -n "${ISSUE_TRANSITION_TABLE[$state]+set}" ]
 }
-
 
 # The state file is a cache of the issue's live GitHub stage label. A writer
 # that edits labels out of band (2026-11-03: a founder-authorized head-proxy
@@ -518,7 +516,6 @@ issue_transition_live_label_state() {
   ((${#state_labels[@]} == 1)) || return 1
   printf '%s\n' "${state_labels[0]}"
 }
-
 
 issue_transition_allowed() {
   local from="$1" to="$2" reason="$3"
@@ -593,7 +590,6 @@ issue_transition_allowed() {
   esac
   return 0
 }
-
 
 issue_transition_rest_label_write() {
   local n="$1" remove_hold="$2" remove_evidence="$3" labels_raw current_labels desired_labels state_labels next_labels
@@ -692,6 +688,7 @@ issue_transition_rollback_snapshot() {
   [ -z "$task_snapshot" ] || node "$_AGENT_LIB_DIR/task-state.mjs" rollback-transition "$AGENT_HOME/task-state" <<< "$task_snapshot" || status=2
   return "$status"
 }
+issue_transition_clear_ready_for_human() { guarded_write gh issue edit "$1" --repo "$REPO" --remove-label ready-for-human; }
 issue_transition() (
   local n="${1:-}" to="${2:-}" reason="${3:-}" patch="${4:-.}" skip_label_write="${5:-0}" intake_json="${6:-}" source_issue="${7:-}" open_issue="${8:-0}" expected_hold="${9:-}" lock_mode="${10:-}" f before from live_from add_label label restore_status=0 transition_lock_fd release_hold_overlay=0
   local had_state=0 requeue_epoch started_epoch merged_epoch merged_at reason_file requeue_transition=0 hold_json write_kind="label write" task_state_snapshot=""
@@ -731,6 +728,9 @@ issue_transition() (
   if ! from="$(jq -r '.state // "untracked"' <<< "$before" 2>/dev/null)"; then
     echo "issue_transition: invalid state JSON for #$n" >&2
     return 1
+  fi
+  if [ "$from" = awaiting-release ] && [ "$to" = awaiting-release ] && [ "$reason" = release-ready-for-human-clear ]; then
+    issue_transition_clear_ready_for_human "$n"; return $?
   fi
   if [ "$from" = on-hold ] && [ "$to" = awaiting-release ] && [ "$reason" = ops-acceptance-passed ]; then
     jq -e '
