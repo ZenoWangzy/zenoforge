@@ -125,9 +125,10 @@ intake_skip_note() {
   intake_skip_stamp "$1" "$2" "$now"
 }
 intake_skip_refused_recut() { intake_skip_note "$1" "unit=$2 stays closed, recut refused and its reopen is spent"; intake_skip recut_refused; }
+INTAKE_PRIORITY_OPEN_UNLABELLED_FILTER='(.state == "OPEN") and ([.labels[]? | if type == "string" then . else .name // "" end] as $labels
+  | ($labels | index("needs-triage") == null) and all($labels[]; startswith("priority:") | not))'
 intake_priority_open_unlabelled_issue() {
-  jqf -e '(.state == "OPEN") and ([.labels[]? | if type == "string" then . else .name // "" end] as $labels
-    | ($labels | index("needs-triage") == null) and all($labels[]; startswith("priority:") | not))' <<<"$1" >/dev/null
+  jqf -e "$INTAKE_PRIORITY_OPEN_UNLABELLED_FILTER" <<<"$1" >/dev/null
 }
 intake_priority_open_unlabelled_cooldown() { # issue number -> 0 while the existing 6 h cooldown applies
   awk -F'\t' -v k="$1 intake priority label not applied" -v now="$(date +%s)" '$1==k && now-$2<21600{f=1} END{exit !f}' \

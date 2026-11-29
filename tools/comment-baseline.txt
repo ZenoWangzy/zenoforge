@@ -466,7 +466,7 @@
 10	engine/mac-autopilot/scheduler.d/implement-route-deferred-review.test.sh
 6	engine/mac-autopilot/scheduler.d/intake-author.sh
 25	engine/mac-autopilot/scheduler.d/intake-index.sh
-8	engine/mac-autopilot/scheduler.d/intake-judge-station.sh
+7	engine/mac-autopilot/scheduler.d/intake-judge-station.sh
 16	engine/mac-autopilot/scheduler.d/intake-steps.sh
 76	engine/mac-autopilot/scheduler.d/intake.sh
 19	engine/mac-autopilot/scheduler.d/land-lane.sh

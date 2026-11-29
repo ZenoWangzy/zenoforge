@@ -42,7 +42,7 @@ intake_judge_claim_end() {
 }
 
 intake_judge_station_query_candidates() {
-  local labels label repo
+  local labels label repo rows
   local -a label_rows=()
   labels="$(jqf -r '[((.issue_intake.labels // [])[]), ((.issue_intake.product_labels // ["ready-for-agent"])[])] | unique | .[]' <<<"$CFG")" || return 1
   while IFS= read -r label; do [[ -z "$label" ]] || label_rows+=("$label"); done <<<"$labels"
@@ -50,10 +50,11 @@ intake_judge_station_query_candidates() {
   repo="${REPO:-${ZF_REPO:-}}"
   if [[ -z "$repo" ]]; then scheduler_lib_context || return 1; repo="$SCHEDULER_LIB_REPO"; fi
   [[ -n "$repo" ]] || return 1
-  issue_rest_list_labels_context "$repo" open 200 gh "${label_rows[@]}"
+  rows="$(issue_rest_list_labels "$repo" open all gh "${label_rows[@]}")" || return 1
+  jqf -c "[.[] | select($INTAKE_PRIORITY_OPEN_UNLABELLED_FILTER)]" <<<"$rows"
 }
 
-intake_judge_station_raw_candidates() { # Share one bounded candidate scan across station passes; successful calls consume rows below.
+intake_judge_station_raw_candidates() {
   local cache="$A/.intake-judge-candidates.json" consumed="$A/.intake-judge-consumed.tsv" now query_started query_file cache_tmp consumed_numbers marker_cutoff
   if [[ -s "$cache" ]] \
     && jqf -e --argjson now "$(date +%s)" '.schema == 1 and (.created_at | type) == "number" and $now >= .created_at and $now - .created_at <= 600 and (.rows | type) == "array"' "$cache" >/dev/null 2>&1; then

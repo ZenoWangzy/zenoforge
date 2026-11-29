@@ -81,7 +81,9 @@ gh() {
     fi
   elif [[ "$1 ${2:-}" == 'api repos/example-maintainer/example-repo/issues?'* ]]; then
     local label="${2#*labels=}"
+    local page="${2#*page=}"
     label="${label%%&*}"
+    page="${page%%&*}"
     printf '%s\n' "$*" >> "$QUERY_CALLS"
     if [[ "${QUERY_OVERLAP:-false}" == true ]]; then
       issue="$(jq -c 'first(.[] | select(.number == 1))' "$CANDIDATE_FILE")"
@@ -89,9 +91,9 @@ gh() {
       intake_priority_judge_issue "$issue" 1 "$REPO" || { intake_judge_claim_end; return 98; }
       intake_judge_claim_end
     fi
-    jq -c --arg label "$label" '[.[] | select((.state // "OPEN") == "OPEN" and any(.labels[]?; .name == $label))
+    jq -c --arg label "$label" --argjson page "$page" '[.[] | select((.state // "OPEN") == "OPEN" and any(.labels[]?; .name == $label))
       | {number,title,body:(.body // ""),state:((.state // "OPEN") | ascii_downcase),created_at:"2026-01-01T00:00:00Z",
-          updated_at:"2026-01-01T00:00:00Z",labels,user:{login:"fixture"}}]' "$CANDIDATE_FILE"
+          updated_at:"2026-01-01T00:00:00Z",labels,user:{login:"fixture"}}] | .[(($page - 1) * 100):($page * 100)]' "$CANDIDATE_FILE"
   elif [[ "$1 ${2:-}" == 'api graphql' ]]; then
     printf '%s\n' "$*" >> "$CONTEXT_CALLS"
     local context='{}' issue_number
@@ -133,11 +135,23 @@ line="$(grep 'intake-judge done' "$LOG")"
 [[ "$line" =~ intake-judge\ done\ secs=[0-9]+\ judged=4\ applied=4\ fallback=2\ deferred=2\ rc=0 ]] || fail "pass summary was wrong: $line"
 [[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 1 ]] || fail 'the station did not populate one candidate snapshot'
 grep -Fq 'labels=ready-for-agent' "$QUERY_CALLS" || fail 'the station did not use the configured intake-label query'
-[[ "$(wc -l < "$CONTEXT_CALLS" | tr -d ' ')" == 1 ]] || fail 'the station did not batch dependency context into one query'
+[[ ! -s "$CONTEXT_CALLS" ]] || fail 'the station fetched dependency context that judging does not use'
 # The next pass consumes the rest of that snapshot without another full candidate scan or a repeat judge.
 ZF_INTAKE_JUDGE_PER_PASS=4 ZF_INTAKE_JUDGE_PARALLEL=2 intake_judge_station_pass || fail 'the cached follow-up pass failed'
 [[ "$(sort -n "$JUDGE_CALLS" | paste -sd, -)" == '1,2,3,4,5,6' ]] || fail "the next pass repeated a judge or skipped candidates: $(cat "$JUDGE_CALLS")"
 [[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 1 ]] || fail 'the station rescanned candidates before its snapshot expired'
+
+reset
+jq -cn '[range(1;251) | {number:.,title:("issue " + tostring),body:"",state:"OPEN",
+  labels:([{name:"ready-for-agent"}] + if . > 2 then [{name:"priority:normal"}] else [] end)}] | reverse' > "$CANDIDATE_FILE"
+ZF_INTAKE_JUDGE_PER_PASS=2 ZF_INTAKE_JUDGE_PARALLEL=2 intake_judge_station_pass || fail 'the paginated pass failed'
+[[ "$(sort -n "$JUDGE_CALLS" | paste -sd, -)" == '1,2' ]] || fail 'the station missed the two oldest unlabelled issues'
+[[ "$(grep 'intake-judge done' "$LOG")" =~ judged=2\ applied=2 ]] || fail 'the paginated pass did not report both issues judged and applied'
+[[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 3 ]] || fail 'the station did not scan all three REST pages once'
+[[ ! -s "$CONTEXT_CALLS" ]] || fail 'the station fetched dependency context that judging does not use'
+ZF_INTAKE_JUDGE_PER_PASS=2 intake_judge_station_pass || fail 'the cached paginated follow-up pass failed'
+[[ "$(wc -l < "$QUERY_CALLS" | tr -d ' ')" == 3 ]] || fail 'the station repeated the paginated scan before its snapshot expired'
+[[ "$(sort -n "$JUDGE_CALLS" | paste -sd, -)" == '1,2' ]] || fail 'the cached pass repeated a judged issue'
 
 # A held-provider deferral neither stamps nor consumes the snapshot row; the next pass retries it.
 reset; JUDGE_MODE=defer
