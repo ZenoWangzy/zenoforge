@@ -142,6 +142,7 @@ coord_remote_run() {
     REPO_DIR="$SIM_WORLD/hosts/$host/coord/repo.git" ZF_COORD=on ZF_HOST_ID="$host" \
     ZF_COORD_LEASE_SECONDS=10 ZF_COORD_CLOCK_FILE="$SIM_WORLD/$host.clock" \
     ZF_COORD_TEST_RACE_DIR="${ZF_COORD_TEST_RACE_DIR:-}" ZF_COORD_TEST_RACE_KEY="${ZF_COORD_TEST_RACE_KEY:-}" \
+    ZF_COORD_TEST_FETCH_RACE_DIR="${ZF_COORD_TEST_FETCH_RACE_DIR:-}" \
     bash -c '
       source "$SIM_ENGINE_DIR/coord.sh"
       source "$SIM_ENGINE_DIR/coord-remote.sh"
@@ -156,8 +157,16 @@ coord_remote_run() {
         return "$status"
       }
       git_fetch_bounded() {
-        local repo="$1"
+        local repo="$1" attempt
         shift
+        if [[ -n "${ZF_COORD_TEST_FETCH_RACE_DIR:-}" && "${1:-}" == "+refs/claims/lane-merge:refs/seen/claims/lane-merge" ]]; then
+          : > "$ZF_COORD_TEST_FETCH_RACE_DIR/$ZF_HOST_ID.ready"
+          for ((attempt = 0; attempt < 1000; attempt++)); do
+            [[ -e "$ZF_COORD_TEST_FETCH_RACE_DIR/go" ]] && break
+            sleep 0.01
+          done
+          [[ -e "$ZF_COORD_TEST_FETCH_RACE_DIR/go" ]] || return 3
+        fi
         git -C "$repo" fetch --quiet origin "$@"
       }
       action="$1"
@@ -444,6 +453,74 @@ jq -e '.owner == "lane-live-owner" and .owner_kind == "lane" and .generation == 
   || fail "main-red lane takeover record is invalid: $lane_takeover_record"
 coord_remote_run B lane-release main-red lane-live-owner || fail 'host B could not release the recovered main-red lane'
 
+lane_race_fail() {
+  local directory="$1" message="$2" host record held
+  for host in A B; do
+    record="$("$SIM_REAL_GIT" -C "$SIM_WORLD/hosts/$host/coord/repo.git" \
+      show refs/seen/claims/lane-merge:claim.json 2>/dev/null)" || record='<no cached claim>'
+    if [[ -r "$SIM_WORLD/hosts/$host/coord/held/lane-merge" ]]; then
+      held="$(<"$SIM_WORLD/hosts/$host/coord/held/lane-merge")"
+    else
+      held='<no held claim>'
+    fi
+    printf 'coord.test.sh: host %s observed claim: %s\ncoord.test.sh: host %s held claim: %s\n' \
+      "$host" "$record" "$host" "$held" >&2
+    if [[ -r "$directory/$host.out" ]]; then
+      printf 'coord.test.sh: host %s output:\n' "$host" >&2
+      cat "$directory/$host.out" >&2
+    fi
+  done
+  record="$("$SIM_REAL_GIT" --git-dir="$SIM_REMOTE" show refs/claims/lane-merge:claim.json 2>/dev/null)" \
+    || record='<no remote claim>'
+  printf 'coord.test.sh: remote claim: %s\n' "$record" >&2
+  fail "$message"
+}
+
+lane_race_check() {
+  local directory="$1" name="$2" rc_a="$3" rc_b="$4" owner_a="$5" owner_b="$6"
+  local winner loser expected record held
+  [[ ( "$rc_a" == 0 && ( "$rc_b" == 1 || "$rc_b" == 3 ) ) || \
+     ( "$rc_b" == 0 && ( "$rc_a" == 1 || "$rc_a" == 3 ) ) ]] \
+    || lane_race_fail "$directory" "$name returned A=$rc_a B=$rc_b instead of one winner"
+  if [[ "$rc_a" == 0 ]]; then
+    winner=A loser=B expected="$owner_a"
+  else
+    winner=B loser=A expected="$owner_b"
+  fi
+  record="$(coord_remote_run A read lane-merge)" \
+    || lane_race_fail "$directory" "$name claim could not be read"
+  jq -e --arg owner "$expected" '.owner == $owner and .owner_kind == "lane" and .key == "lane-merge"
+    and .subject == "merge" and .unit == "lane-merge"' <<<"$record" >/dev/null \
+    || lane_race_fail "$directory" "$name did not publish the winner's claim: $record"
+  held="$SIM_WORLD/hosts/$winner/coord/held/lane-merge"
+  if [[ ! -r "$held" ]] || ! jq -e --arg owner "$expected" '.owner == $owner' "$held" >/dev/null; then
+    lane_race_fail "$directory" "$name did not record the winner's held claim"
+  fi
+  [[ ! -e "$SIM_WORLD/hosts/$loser/coord/held/lane-merge" ]] \
+    || lane_race_fail "$directory" "$name recorded a held claim for the other host"
+}
+
+trial 14a 'a claim changed between lookup and fetch still has one winner'
+lane_fetch_race_dir="$SIM_WORLD/lane-fetch-race"
+mkdir -p "$lane_fetch_race_dir"
+coord_remote_run A lane-acquire merge owner-before-fetch-race 0 || fail 'could not prepare the released lane claim'
+coord_remote_run A lane-release merge owner-before-fetch-race || fail 'could not release the lane claim before the fetch race'
+ZF_COORD_TEST_FETCH_RACE_DIR="$lane_fetch_race_dir" coord_remote_run A lane-acquire merge owner-fetch-A 0 \
+  >"$lane_fetch_race_dir/A.out" 2>&1 &
+lane_fetch_pid_a=$!
+sim_wait_for "$lane_fetch_race_dir/A.ready" \
+  || lane_race_fail "$lane_fetch_race_dir" 'host A did not reach the claim fetch barrier'
+lane_fetch_rc_b=0
+coord_remote_run B lane-acquire merge owner-fetch-B 0 >"$lane_fetch_race_dir/B.out" 2>&1 || lane_fetch_rc_b=$?
+: > "$lane_fetch_race_dir/go"
+lane_fetch_rc_a=0
+wait "$lane_fetch_pid_a" || lane_fetch_rc_a=$?
+[[ "$lane_fetch_rc_a" == 3 && "$lane_fetch_rc_b" == 0 ]] \
+  || lane_race_fail "$lane_fetch_race_dir" "forced lane race returned A=$lane_fetch_rc_a B=$lane_fetch_rc_b instead of A=3 B=0"
+lane_race_check "$lane_fetch_race_dir" 'forced lane race' "$lane_fetch_rc_a" "$lane_fetch_rc_b" owner-fetch-A owner-fetch-B
+coord_remote_run B lane-release merge owner-fetch-B \
+  || lane_race_fail "$lane_fetch_race_dir" 'host B could not release the lane after the fetch race'
+
 trial 14 'one hundred two-host lane races have one owner each'
 lane_race_dir="$SIM_WORLD/lane-race"
 mkdir -p "$lane_race_dir"
@@ -454,25 +531,21 @@ for ((lane_trial = 1; lane_trial <= 100; lane_trial++)); do
   lane_pid_a=$!
   coord_remote_run B lane-acquire merge "owner-B-$lane_trial" 0 >"$lane_race_dir/B.out" 2>&1 &
   lane_pid_b=$!
-  sim_wait_for "$lane_race_dir/A.ready" || fail "lane race $lane_trial host A did not reach the barrier"
-  sim_wait_for "$lane_race_dir/B.ready" || fail "lane race $lane_trial host B did not reach the barrier"
+  sim_wait_for "$lane_race_dir/A.ready" || lane_race_fail "$lane_race_dir" "lane race $lane_trial host A did not reach the barrier"
+  sim_wait_for "$lane_race_dir/B.ready" || lane_race_fail "$lane_race_dir" "lane race $lane_trial host B did not reach the barrier"
   : > "$lane_race_dir/go"
   lane_rc_a=0
   lane_rc_b=0
   wait "$lane_pid_a" || lane_rc_a=$?
   wait "$lane_pid_b" || lane_rc_b=$?
-  [[ ( "$lane_rc_a" == 0 && "$lane_rc_b" == 1 ) || ( "$lane_rc_a" == 1 && "$lane_rc_b" == 0 ) ]] \
-    || fail "lane race $lane_trial returned A=$lane_rc_a B=$lane_rc_b instead of one winner"
-  lane_record="$(coord_remote_run A read lane-merge)" || fail "lane race $lane_trial claim could not be read"
-  lane_owner="$(jq -r '.owner // empty' <<<"$lane_record")"
-  jq -e '.owner_kind == "lane" and .key == "lane-merge" and .subject == "merge" and .unit == "lane-merge"' \
-    <<<"$lane_record" >/dev/null || fail "lane race $lane_trial did not publish a lane claim: $lane_record"
-  if [[ "$lane_owner" == "owner-A-$lane_trial" ]]; then
-    coord_remote_run A lane-release merge "$lane_owner" || fail "lane race $lane_trial host A could not release"
-  elif [[ "$lane_owner" == "owner-B-$lane_trial" ]]; then
-    coord_remote_run B lane-release merge "$lane_owner" || fail "lane race $lane_trial host B could not release"
+  lane_race_check "$lane_race_dir" "lane race $lane_trial" "$lane_rc_a" "$lane_rc_b" \
+    "owner-A-$lane_trial" "owner-B-$lane_trial"
+  if [[ "$lane_rc_a" == 0 ]]; then
+    coord_remote_run A lane-release merge "owner-A-$lane_trial" \
+      || lane_race_fail "$lane_race_dir" "lane race $lane_trial host A could not release"
   else
-    fail "lane race $lane_trial published unexpected owner $lane_owner"
+    coord_remote_run B lane-release merge "owner-B-$lane_trial" \
+      || lane_race_fail "$lane_race_dir" "lane race $lane_trial host B could not release"
   fi
 done
 unset ZF_COORD_TEST_RACE_DIR ZF_COORD_TEST_RACE_KEY
