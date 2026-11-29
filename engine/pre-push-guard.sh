@@ -280,7 +280,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     if ! [[ "$completed_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] || [[ -z "$check_link" ]]; then
       allow_api_failure "$local_sha" "$remote_sha" "$branch"
     fi
-    receipt_contract="$(mktemp /tmp/vecta-ci-receipt.XXXXXX.mjs 2>/dev/null || true)"
+    receipt_contract="$(mktemp /tmp/zf-ci-receipt.XXXXXX.mjs 2>/dev/null || true)"
     receipt_matches=1
     if [[ -n "$receipt_contract" ]] \
       && git show origin/main:engine/ci-repair-receipt.mjs > "$receipt_contract" 2>/dev/null; then

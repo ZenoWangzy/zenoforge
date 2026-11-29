@@ -43,7 +43,7 @@ fi
 # 都 ENOSPC，修复 worker 自行改用 /var/tmp 绕过）。/tmp 是 tmpfs 时 TMPDIR 改到同盘短路径（postgres socket 不超
 # 108 字节），cleanup_tick 回收一天未动的条目。
 if [[ "$(uname -s)" == Linux && "$(stat -f -c %T /tmp 2>/dev/null)" == tmpfs && "${TMPDIR:-/tmp}" == /tmp* ]]; then
-  AP_TMPDIR="${AP_TMPDIR:-${HOME:-}/.vecta-tmp}"
+  AP_TMPDIR="${AP_TMPDIR:-${HOME:-}/.zf-tmp}"
   mkdir -p "$AP_TMPDIR" 2>/dev/null && export AP_TMPDIR TMPDIR="$AP_TMPDIR"
 fi
 
