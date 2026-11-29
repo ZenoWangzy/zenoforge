@@ -68,7 +68,7 @@ for ((i = 0; i < ${#nums[@]}; i += 100)); do
   q="query { repository(owner: \"${owner_repo%/*}\", name: \"${owner_repo#*/}\") {"
   for n in "${nums[@]:i:100}"; do q+=" i$n: issueOrPullRequest(number: $n) { ... on Issue { state } ... on PullRequest { state } }"; done
   q+=" } }"
-  out="$(gh api graphql -f query="$q" 2>/dev/null || :)"
+  out="$(gh_graphql_cached api graphql -f query="$q" 2>/dev/null || :)"
   if jq -e '.data.repository != null and ([.errors[]? | select(.type != "NOT_FOUND")] | length == 0)' > /dev/null 2>&1 <<< "$out"; then
     while read -r k; do [[ -n "$k" ]] && closed["${k#i}"]=1; done < <(jq -r '.data.repository | to_entries[] | select(.value.state == "CLOSED" or .value.state == "MERGED") | .key' <<< "$out")
   else

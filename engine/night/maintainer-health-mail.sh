@@ -23,7 +23,7 @@ fi
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/owner-report-render.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/owner-report-ladder.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/owner-report-compare.sh"
-
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib.d/gh-graphql-fallback.sh"
 # One report per Beijing day; 08:00 Beijing is 00:00 UTC, so the slot is the
 # UTC day and the report date is the Beijing date.
 maintainer_health_mail_slot_key() {
@@ -480,7 +480,7 @@ maintainer_health_mail_issue_catalog() {
     query+=" issue_${issue}: issue(number: ${issue}) { number title state createdAt closedAt labels(first: 100) { nodes { name } } }"
   done
   query+=' } }'
-  response="$(timeout 20 gh api graphql -F owner="$owner" -F name="$name" -f query="$query" 2>/dev/null)" || return 1
+  response="$(ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_external_attempt gh_fallback_external_graphql_rest 20 api graphql -F owner="$owner" -F name="$name" -f query="$query" 2>/dev/null)" || return 1
   jq -e --argjson ids "$issue_numbers" '
     .data.repository as $repository
     | ($ids | map(tostring) | unique) as $wanted
@@ -558,7 +558,7 @@ maintainer_health_mail_active_implements() {
 maintainer_health_mail_work_counts() {
   local home="$1" now="$2" units=null ready_json ready=''
   units="$(maintainer_health_mail_active_implements)" || units=null
-  if ready_json="$(timeout 30 gh issue list --repo "$REPO" --state open --label ready-for-agent --limit 1000 --json number,labels 2>/dev/null)" \
+  if ready_json="$(ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_external_attempt gh_fallback_external_rest 30 issue list --repo "$REPO" --state open --label ready-for-agent --limit 1000 --json number,labels 2>/dev/null)" \
     && jq -e 'type == "array" and length < 1000 and all(.[]; (.number|type)=="number" and (.labels|type)=="array")' <<< "$ready_json" >/dev/null 2>&1; then
     ready="$(jq '[.[] | select(all(.labels[]?.name; . != "pipeline-system" and . != "on-hold" and . != "needs-owner" and . != "needs-advisor" and . != "needs-triage" and . != "concluded"))] | length' <<< "$ready_json")"
   fi

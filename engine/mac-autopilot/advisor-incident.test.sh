@@ -8,7 +8,7 @@ bell="$script_dir/bell.sh"
 fixtures="$script_dir/fixtures"
 tmp="$(mktemp -d "$TMPDIR/advisor-incident.XXXXXX")"
 legacy_bell=""
-trap 'rm -rf -- "$tmp"; [[ -z "${legacy_bell:-}" ]] || rm -f -- "$legacy_bell"' EXIT
+trap 'rm -rf -- "$test_env_root" "$tmp"; [[ -z "${legacy_bell:-}" ]] || rm -f -- "$legacy_bell"' EXIT
 mkdir -p "$tmp/bin"
 
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
@@ -53,7 +53,7 @@ new_case() {
   CASE_CI="$CASE/ci"
   mkdir -p "$CASE_REPO/engine" "$CASE_ENGINE/lib.d" "$CASE_AGENT/logs" "$CASE_AUTOPI/alerts" \
     "$CASE_JOBS" "$CASE_CI" "$CASE/supervisor"
-  cp "$repo_root/engine/lib.d/transport.sh" "$repo_root/engine/lib.d/ci-checks.sh" "$CASE_ENGINE/lib.d/"
+  cp "$repo_root"/engine/lib.d/{transport.sh,ci-checks.sh,issue-rest.sh,gh-budget.sh,gh-tick-cache.sh,gh-graphql-fallback.sh,gh-rest-fallback.py,gh-graphql-rest.py} "$CASE_ENGINE/lib.d/"
   cat > "$CASE_ENGINE/pipeline-issue-upsert.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail

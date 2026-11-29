@@ -266,7 +266,7 @@ declare -F gh >/dev/null 2>&1 || gh() {
       *) caller_source="${caller_source##*/}" ;;
     esac
   fi
-  ZF_GH_CALLER="${caller_source}:${caller_line}"
+  ZF_GH_CALLER="${ZF_GH_CALLER_OVERRIDE:-${caller_source}:${caller_line}}"
   export ZF_GH_CALLER
   [[ "${ZF_AGENT_TEST_MODE:-0}" == 1 ]] || gh_budget_sample || :
   if [ "${ZF_PIPELINE_CALL_PROFILE_ENABLED:-0}" = 1 ]; then
@@ -289,6 +289,13 @@ declare -F gh >/dev/null 2>&1 || gh() {
         "$profile_source" "$profile_function" "$profile_line" "${args[@]}"
     fi
     return 75
+  fi
+  if [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 ]] && [[ "${1:-}:${2:-}" =~ ^(issue|pr):(view|list)$ ]]; then
+    gh_fallback_run gh_fallback_cli_attempt gh_fallback_cli_rest "$@"
+    return $?
+  elif [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 && "${1:-}:${2:-}" == api:graphql ]] && gh_fallback_graphql_read "$@"; then
+    ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_graphql_attempt gh_fallback_graphql_rest gh "$@"
+    return $?
   fi
   case "${1:-}:${2:-}" in
     issue:view|issue:list|pr:view|pr:list|pr:checks|pr:diff|pr:status|run:view|run:list|label:list|repo:view|repo:list|workflow:view|workflow:list|release:view|release:list|variable:get|variable:list|auth:status)
@@ -479,6 +486,13 @@ gh_timeout() {
   [ "$#" -ge 1 ] || return 2
   timeout_value="$1"
   shift
+  if [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 ]] && [[ "${1:-}:${2:-}" =~ ^(issue|pr):(view|list)$ ]]; then
+    ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_timeout_attempt gh_fallback_timeout_rest "$timeout_value" "${#timeout_options[@]}" "${timeout_options[@]}" "$@"
+    return $?
+  elif [[ "${ZF_GH_FALLBACK_ACTIVE:-0}" != 1 && "${1:-}:${2:-}" == api:graphql ]] && gh_fallback_graphql_read "$@"; then
+    ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_timeout_attempt gh_fallback_timeout_graphql_rest "$timeout_value" "${#timeout_options[@]}" "${timeout_options[@]}" "$@"
+    return $?
+  fi
   [[ "${ZF_AGENT_TEST_MODE:-0}" == 1 ]] || gh_budget_sample || :
   if [ "${ZF_PIPELINE_CALL_PROFILE_ENABLED:-0}" = 1 ]; then
     profile_source="${BASH_SOURCE[1]:-}"

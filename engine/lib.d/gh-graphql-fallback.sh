@@ -1,0 +1,133 @@
+gh_fallback_gateway_error() {
+  grep -qiE 'HTTP([/][0-9.]+)?[[:space:]]+(502|503|504)([^0-9]|$)' <<< "$1"
+}
+
+gh_fallback_graphql_read() {
+  local arg query=''
+  for arg in "$@"; do [[ "$arg" != query=* ]] || query="${arg#query=}"; done
+  query="${query#"${query%%[![:space:]]*}"}"
+  case "$query" in query\(*|query\ *|\{*) ;; *) return 1 ;; esac
+  [[ "$query" =~ (issue|Issue|pullRequest|PullRequest|search) ]] || return 1
+  [[ ! "$query" =~ (^|[^[:alnum:]_])mutation([^[:alnum:]_]|$) ]]
+}
+
+gh_fallback_metric() {
+  local rows="$1" result="$2" tag="$3" log
+  [[ -s "$rows" ]] || return 0
+  log="${ZF_GH_MEASURE_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/measure/gh-calls.tsv}"
+  awk -F '\t' -v OFS='\t' -v result="$result" -v tag="$tag" \
+    'NR == 1 { $6=result; if (tag != "") $8=tag; print; exit }' "$rows" >> "$log" 2>/dev/null || :
+}
+
+gh_fallback_run() (
+  local primary="$1" fallback="$2" result=0 stderr attempt=0 gateway=0 delay
+  local max_attempts="${ZF_GH_RETRY_MAX_ATTEMPTS:-3}" backoff="${ZF_GH_RETRY_BACKOFF_SECONDS:-2}" dir
+  shift 2
+  [[ "$max_attempts" =~ ^[1-5]$ ]] || max_attempts=3
+  [[ "$backoff" =~ ^[0-9]{1,2}$ ]] || backoff=2
+  backoff="$((10#$backoff))"
+  (( backoff <= 30 )) || backoff=30
+  dir="$(mktemp -d)" || return 1
+  trap 'rm -rf -- "$dir"' EXIT
+  : > "$dir/metrics"
+  while :; do
+    attempt=$((attempt + 1))
+    result=0
+    ZF_GH_MEASURE_DEFER_FILE="$dir/metrics" "$primary" "$@" > "$dir/out" 2> "$dir/err" || result=$?
+    if (( result == 0 )); then
+      gh_fallback_metric "$dir/metrics" 0 ''
+      cat "$dir/out"
+      cat "$dir/err" >&2
+      return 0
+    fi
+    stderr="$(cat "$dir/err")"
+    if gh_fallback_gateway_error "$stderr"; then
+      gateway=$((gateway + 1))
+      (( gateway < 2 )) || break
+    elif (( gateway > 0 )) || ! declare -F gh_failure_is_transient >/dev/null || ! gh_failure_is_transient "$stderr" || (( attempt >= max_attempts )); then
+      gh_fallback_metric "$dir/metrics" "$result" ''
+      cat "$dir/err" >&2
+      return "$result"
+    fi
+    delay=$((backoff * (1 << (attempt - 1))))
+    (( delay <= 30 )) || delay=30
+    if declare -F gh_tick_retry_fits >/dev/null && ! gh_tick_retry_fits "$delay"; then
+      gh_fallback_metric "$dir/metrics" "$result" ''
+      cat "$dir/err" >&2
+      return "$result"
+    fi
+    sleep "$delay"
+  done
+  result=0
+  "$fallback" "$@" > "$dir/out" 2> "$dir/fallback-err" || result=$?
+  if (( result == 0 )); then
+    gh_fallback_metric "$dir/metrics" 0 fallback
+    cat "$dir/out"
+    cat "$dir/fallback-err" >&2
+    return 0
+  fi
+  gh_fallback_metric "$dir/metrics" "$result" ''
+  cat "$dir/err" "$dir/fallback-err" >&2
+  return "$result"
+)
+
+gh_fallback_cli_attempt() {
+  ZF_GH_FALLBACK_ACTIVE=1 ZF_GH_RETRY_MAX_ATTEMPTS=1 ZF_GH_CALLER_OVERRIDE="$ZF_GH_CALLER" gh "$@"
+}
+
+gh_fallback_cli_rest() {
+  python3 "$(dirname -- "${BASH_SOURCE[0]}")/gh-rest-fallback.py" "$@"
+}
+
+gh_fallback_timeout_attempt() {
+  local timeout="$1" count="$2"
+  shift 2
+  local -a options=("${@:1:count}")
+  shift "$count"
+  ZF_GH_FALLBACK_ACTIVE=1 gh_timeout "${options[@]}" "$timeout" "$@"
+}
+
+gh_fallback_timeout_rest() {
+  local timeout="$1" count="$2"
+  shift 2
+  local -a options=("${@:1:count}")
+  shift "$count"
+  command timeout "${options[@]}" "$timeout" python3 "$(dirname -- "${BASH_SOURCE[0]}")/gh-rest-fallback.py" "$@"
+}
+
+gh_fallback_timeout_graphql_rest() {
+  local timeout="$1" count="$2"
+  shift 2
+  local -a options=("${@:1:count}")
+  shift "$count"
+  command timeout "${options[@]}" "$timeout" python3 "$(dirname -- "${BASH_SOURCE[0]}")/gh-graphql-rest.py" "$@"
+}
+
+gh_fallback_external_attempt() {
+  local timeout="$1"
+  shift
+  command timeout "$timeout" gh "$@"
+}
+
+gh_fallback_external_rest() {
+  local timeout="$1"
+  shift
+  command timeout "$timeout" python3 "$(dirname -- "${BASH_SOURCE[0]}")/gh-rest-fallback.py" "$@"
+}
+
+gh_fallback_external_graphql_rest() {
+  local timeout="$1"
+  shift
+  command timeout "$timeout" python3 "$(dirname -- "${BASH_SOURCE[0]}")/gh-graphql-rest.py" "$@"
+}
+
+gh_fallback_graphql_attempt() {
+  local fetch="$1"
+  shift
+  ZF_GH_FALLBACK_ACTIVE=1 ZF_GH_RETRY_MAX_ATTEMPTS=1 ZF_GH_CALLER_OVERRIDE="${ZF_GH_CALLER:-}" "$fetch" "$@"
+}
+
+gh_fallback_graphql_rest() {
+  shift
+  python3 "$(dirname -- "${BASH_SOURCE[0]}")/gh-graphql-rest.py" "$@"
+}

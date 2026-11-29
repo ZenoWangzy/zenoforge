@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "mac-autopilot"))
+import gh_caller
 from intake_laneless_health import ROADMAP_CONTAINER_LABELS
 
 
@@ -71,7 +72,7 @@ def read_json(path):
 
 def run_json(command, label, timeout=300):
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=timeout)
+        result = gh_caller.run_gh(command, capture_output=True, text=True, check=False, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ReadFailed(f"{label} timed out or could not start") from error
     if result.returncode != 0:

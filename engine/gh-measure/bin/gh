@@ -134,6 +134,6 @@ git_subcommand="${ZF_GIT_MEASURE_SUBCOMMAND:-}"
     caller="${caller##*/}"
   fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "${unit:-?}" "$caller" "$sub" "$endpoint" "$rc" \
-    "$(( (${EPOCHREALTIME/./} - start) / 1000 ))" "$error_class" "$cache_state" "$response_bytes" "$git_subcommand" >> "$log"
+    "$(( (${EPOCHREALTIME/./} - start) / 1000 ))" "$error_class" "$cache_state" "$response_bytes" "$git_subcommand" >> "${ZF_GH_MEASURE_DEFER_FILE:-$log}"
 } 2>/dev/null
 exit "$rc"
