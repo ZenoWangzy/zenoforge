@@ -1337,6 +1337,31 @@ SH
 )
 sched_run_case gh_timeout
 
+sched_case_ci_suites_lane() (
+  local config_root="$test_env_root/ci-suites-lane-config"
+  mkdir -p "$config_root"
+  printf '{}\n' > "$config_root/config.json"
+  export ZF_CONFIG_ROOT="$config_root" ENGINE_ROOT="$repo_root"
+  unset ZF_ENGINE_DIR
+  ci_suites_lane_slots() (
+    local expected="$1" configured_lane="$2" slots
+    unset CI_TARGET_SUITES_LANE
+    if [[ "$configured_lane" == unset ]]; then unset ZF_CI_SUITES_LANE; else export ZF_CI_SUITES_LANE="$configured_lane"; fi
+    source "$script_dir/scheduler.d/ci-status.sh"
+    scheduler_scope_lib() { return 0; }
+    gh_runners_cached() { printf '%s\n' '{"runners":[{"id":1,"status":"online","busy":false,"labels":[{"name":"lane-x"}]}]}'; }
+    say() { :; }
+    slots="$(ci_pr_free_slots)"
+    [[ "$slots" == "$expected" ]] || {
+      printf 'scheduler.test.sh: suites lane %s expected %s slot(s), found %s\n' "$configured_lane" "$expected" "$slots" >&2
+      return 1
+    }
+  )
+  ci_suites_lane_slots 1 lane-x
+  ci_suites_lane_slots 0 unset
+)
+sched_run_case ci_suites_lane
+
 sched_case_ci_admission_priority() {
 new_tick_fixture ci-admission-priority
 command jq '.precheck=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
