@@ -417,6 +417,9 @@ gh_job_log_cached() {
   log="$dir/$id.log"; info="$dir/$id.job.json"; gone="$dir/$id.gone"
   exec {lock_fd}>>"$dir/$id.lock" || return 1
   flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+  local cache_result=miss
+  [[ ! -f "$gone" && ! -f "$log" ]] || cache_result=hit
+  say "gh_job_log_cached result=$cache_result job=$id caller=${FUNCNAME[1]:-main}" || :
   if [[ -f "$gone" ]]; then
     [[ -z "$metadata_output" || ! -f "$info" ]] || cp -- "$info" "$metadata_output" || rc=$?
     (( rc != 0 )) || rc=4

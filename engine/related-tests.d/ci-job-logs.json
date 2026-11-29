@@ -1,0 +1,3 @@
+{
+  "engine/mac-autopilot/scheduler.d/core.sh": ["engine/mac-autopilot/scheduler.d/ci-job-logs.test.sh"]
+}
