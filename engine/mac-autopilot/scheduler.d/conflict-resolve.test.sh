@@ -33,13 +33,14 @@ journal() { # entries as "tag" args, idx from 0
 command git init -q -b main "$source_repo"
 # The target configures one migration directory (the one its renumber hook owns); a second, root migrations/ journal is not renumbered.
 mig=packs/fruit/migrations
-mkdir -p "$source_repo/$mig/meta" "$source_repo/migrations/meta" "$source_repo/lessons" "$source_repo/docs/adr"
+mkdir -p "$source_repo/$mig/meta" "$source_repo/migrations/meta" "$source_repo/lessons" "$source_repo/docs/adr" "$source_repo/engine/mac-autopilot"
 journal 0001_a 0002_b > "$source_repo/$mig/meta/_journal.json"
 journal 0001_a 0002_b > "$source_repo/migrations/meta/_journal.json"
 echo 'select 1;' > "$source_repo/$mig/0001_a.sql"; echo 'select 2;' > "$source_repo/$mig/0002_b.sql"
 echo 'select 1;' > "$source_repo/migrations/0001_a.sql"; echo 'select 2;' > "$source_repo/migrations/0002_b.sql"
 printf '# Catalog\n\nApplies: [V1](RULES.md#v1); full: ./full/one.md\n' > "$source_repo/lessons/CATALOG.md"
 printf '| ADR | Title |\n| --- | --- |\n| [0001](0001-example.md) | Existing decision |\n' > "$source_repo/docs/adr/index.md"
+printf '| Node | Metric | Bound |\n|---|---|---|\n' > "$source_repo/engine/mac-autopilot/NODE-HEALTH.md"
 printf 'one\ntwo\nthree\n' > "$source_repo/shared.txt"
 g add -A; g commit -qm base
 base="$(g rev-parse HEAD)"
@@ -62,6 +63,9 @@ pr_branch agent/issue-904 0003_pr 'Applies: [V9](RULES.md#v9); full: ./full/pr.m
 pr_branch agent/issue-905 0003_pr 'Applies: [V9](RULES.md#v9); full: ./full/pr.md' ''
 pr_branch agent/issue-906 0003_pr '' '' migrations                                           # root journal only: not the renumbered directory
 pr_branch agent/issue-907 '' '' '' "$mig" '| [0003](0003-pr.md) | PR decision |'
+g checkout -q -b agent/issue-908 "$base"
+printf '| pr | `pr.metric` | 2 |\n' >> "$source_repo/engine/mac-autopilot/NODE-HEALTH.md"
+g add -A; g commit -qm health-pr; g checkout -q main
 # main merged another PR's migration 0003 and catalog line, and edited shared.txt
 for d in "$mig" migrations; do
   echo 'select 3;' > "$source_repo/$d/0003_main.sql"
@@ -69,12 +73,13 @@ for d in "$mig" migrations; do
 done
 printf 'Applies: [V8](RULES.md#v8); full: ./full/main.md\n' >> "$source_repo/lessons/CATALOG.md"
 printf '| [0002](0002-main.md) | Main decision |\n' >> "$source_repo/docs/adr/index.md"
+printf '| main | `main.metric` | 1 |\n' >> "$source_repo/engine/mac-autopilot/NODE-HEALTH.md"
 printf 'main side\ntwo\nthree\n' > "$source_repo/shared.txt"
 g add -A; g commit -qm main-moves
 command git init -q --bare -b main "$remote"
 g push -q "$remote" main
 command git clone -q "$remote" "$root"
-for n in 901 902 903 904 905 906 907; do
+for n in 901 902 903 904 905 906 907 908; do
   # As on GitHub: the PR head is on the remote under refs/pull/N/head, and the clone starts without it.
   command git --git-dir="$remote" fetch -q "$source_repo" "agent/issue-$n:refs/heads/agent/issue-$n" "agent/issue-$n:refs/pull/$n/head"
 done
@@ -172,4 +177,11 @@ conflict 907
 new="$(remote_head 907)"
 [[ "$(r show "$new:docs/adr/index.md" | grep -Fxc '| [0002](0002-main.md) | Main decision |')" == 1 ]] || fail 'the merged ADR index must keep main’s row'
 [[ "$(r show "$new:docs/adr/index.md" | grep -Fxc '| [0003](0003-pr.md) | PR decision |')" == 1 ]] || fail 'the merged ADR index must keep the PR’s row'
+reset "$(unit 908 '{"history":[]}')"
+[[ "$(conflict_hot_class engine/mac-autopilot/NODE-HEALTH.md)" == health ]] || fail 'health rows must use the health class'
+conflict 908
+[[ "$(stage_of 908)" == rereview-pending && "$(count 908 merge-conflict)" == 0 ]] || fail 'the first additive health conflict must be resolved'
+new="$(remote_head 908)"
+[[ "$(r show "$new:engine/mac-autopilot/NODE-HEALTH.md" | grep -Fxc '| main | `main.metric` | 1 |')" == 1 ]] || fail 'the health document must keep main’s row'
+[[ "$(r show "$new:engine/mac-autopilot/NODE-HEALTH.md" | grep -Fxc '| pr | `pr.metric` | 2 |')" == 1 ]] || fail 'the health document must keep the PR’s row'
 echo 'conflict-resolve.test.sh: ok'

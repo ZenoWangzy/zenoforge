@@ -21,6 +21,15 @@ fails() { if bash tools/size-ratchet.sh > out.txt 2>&1; then return 1; fi; cat o
 
 [[ "$(run)" == 'size-ratchet ok' ]] || fail 'a file at its baseline was refused'
 
+mkdir -p tools/size-baseline.d/engine
+printf '910\tengine/big.sh\n' > tools/size-baseline.d/engine/big.sh.txt
+seq 1 910 > engine/big.sh
+[[ "$(run)" == 'size-ratchet ok' ]] || fail 'a per-file baseline did not override the legacy entry'
+seq 1 911 > engine/big.sh
+msg=$(fails) || fail 'growth above a per-file baseline passed'
+[[ $msg == *'engine/big.sh has 911 lines'* ]] || fail "fragment refusal lacks the file and size: $msg"
+printf '900\tengine/big.sh\n' > tools/size-baseline.d/engine/big.sh.txt
+
 seq 1 901 > engine/big.sh
 msg=$(fails) || fail 'a grown file passed'
 [[ $msg == *'REFUSAL found="engine/big.sh has 901 lines'*'alternative="'*'documented_in=docs/enforced-rules.md'* ]] || fail "grow refusal lacks finding, alternative or documentation: $msg"

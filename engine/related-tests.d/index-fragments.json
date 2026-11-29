@@ -1,0 +1,8 @@
+{
+  "tools/render-indexes.mjs": ["engine/index-fragments.test.mjs", "engine/practices-index.test.mjs"],
+  "tools/size-ratchet.sh": ["engine/size-ratchet.test.sh", "engine/index-fragments.test.mjs"],
+  "tools/size-baseline.txt": ["engine/size-ratchet.test.sh", "engine/index-fragments.test.mjs"],
+  "engine/mac-autopilot/scheduler.d/conflict-resolve.sh": ["engine/mac-autopilot/scheduler.d/conflict-resolve.test.sh", "engine/index-fragments.test.mjs"],
+  "docs/enforced-rules.md": ["engine/practices-index.test.mjs"],
+  "engine/related-tests.d/index-fragments.json": ["engine/focused-test-paths.test.mjs"]
+}

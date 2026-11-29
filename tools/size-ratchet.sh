@@ -9,15 +9,24 @@ CAP=800 baseline=tools/size-baseline.txt
 declare -A base=()
 while IFS=$'\t' read -r n path; do [[ -n ${path:-} && $n != \#* ]] && base[$path]=$n; done < "$baseline"
 fail=0 seen=" "
+while IFS= read -r -d '' fragment; do
+  while IFS=$'\t' read -r n path; do
+    [[ -n ${path:-} && $n != \#* ]] || continue
+    if [[ "$fragment" != "tools/size-baseline.d/$path.txt" ]]; then
+      fail=1; echo "REFUSAL found=\"$fragment does not match baseline path $path\" alternative=\"use tools/size-baseline.d/$path.txt\" documented_in=docs/enforced-rules.md"; continue
+    fi
+    base[$path]=$n
+  done < "$fragment"
+done < <(find tools/size-baseline.d -type f -name '*.txt' -print0 2>/dev/null)
 # Source = scripts under engine/ and tools/; tests, vendored code and fixtures are out of scope.
 while read -r f; do
   [[ -f $f ]] || continue
   n=$(wc -l < "$f"); seen+="$f "
   b=${base[$f]:-}
   if [[ -z $b ]]; then
-    (( n > CAP )) && { fail=1; echo "REFUSAL found=\"$f has $n lines, over the $CAP-line cap and not in $baseline\" alternative=\"split the file, or if the size is deliberate add the line '$n$(printf '\t')$f' to $baseline in this PR\" documented_in=docs/enforced-rules.md,docs/adr/0007-file-size-only-shrinks-above-cap.md"; }
+    (( n > CAP )) && { fail=1; echo "REFUSAL found=\"$f has $n lines, over the $CAP-line cap and not in the baseline\" alternative=\"split the file, or if the size is deliberate add '$n$(printf '\t')$f' to tools/size-baseline.d/$f.txt in this PR\" documented_in=docs/enforced-rules.md,docs/adr/0007-file-size-only-shrinks-above-cap.md"; }
   elif (( n > b )); then
-    fail=1; echo "REFUSAL found=\"$f has $n lines, above its $b-line baseline in $baseline\" alternative=\"move code out of it, or if the growth is deliberate change that baseline line to '$n$(printf '\t')$f' in this PR\" documented_in=docs/enforced-rules.md,docs/adr/0007-file-size-only-shrinks-above-cap.md"
+    fail=1; echo "REFUSAL found=\"$f has $n lines, above its $b-line baseline\" alternative=\"move code out of it, or if the growth is deliberate add '$n$(printf '\t')$f' to tools/size-baseline.d/$f.txt in this PR\" documented_in=docs/enforced-rules.md,docs/adr/0007-file-size-only-shinks-above-cap.md"
   elif (( n <= CAP )); then
     echo "NOTE $f shrank to $n lines, at or under the $CAP-line cap: delete its line from $baseline."
   elif (( n < b )); then
