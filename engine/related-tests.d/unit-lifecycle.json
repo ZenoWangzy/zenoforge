@@ -1,8 +1,17 @@
 {
-  "engine/formal/unit-lifecycle/gen-edges.sh": [
-    "engine/formal/unit-lifecycle/table-drift.test.sh"
-  ],
-  "engine/formal/unit-lifecycle/verify-model.sh": [
-    "engine/formal/unit-lifecycle/verify-model.test.sh"
-  ]
+  "engine/formal/unit-lifecycle/gen-edges.sh": ["engine/formal/unit-lifecycle/table-drift.test.sh"],
+  "engine/formal/unit-lifecycle/verify-model.sh": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/formal/unit-lifecycle/replay-waiting.sh": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/formal/unit-lifecycle/WaitingStates.tla": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/formal/unit-lifecycle/UnitLifecycle.tla": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/formal/unit-lifecycle/waiting-missing-session.cfg": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/formal/unit-lifecycle/waiting-recovered-session.cfg": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/formal/unit-lifecycle/waiting-all.cfg": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/formal/unit-lifecycle/waiting-adverse.cfg": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/mac-autopilot/test-scheduler-gates-fixture.sh": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/bin/luna": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/bin/zc": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/bin/worker": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/formal/unit-lifecycle/waiting-missing-session-bug.cfg": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
+  "engine/formal/unit-lifecycle/waiting-missing-session-record.cfg": ["engine/formal/unit-lifecycle/verify-model.test.sh"]
 }

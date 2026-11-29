@@ -11,7 +11,8 @@
     "engine/agent-lib-call-ratchet.test.sh"
   ],
   "engine/mac-autopilot/scheduler.d/*.sh": [
-    "engine/agent-lib-call-ratchet.test.sh"
+    "engine/agent-lib-call-ratchet.test.sh",
+    "engine/formal/unit-lifecycle/verify-model.test.sh"
   ],
   "engine/run-*.sh": [
     "engine/issue-loop-merge-boundary.test.sh"
