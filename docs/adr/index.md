@@ -20,4 +20,4 @@ ADRs record surprising, hard-to-reverse decisions; read the Do not lines before 
 | [0014](0014-release-lane-acquire-waits-through-lease.md) | Release lane acquisition waits through lease takeover. | accepted | release lane, lease takeover, `COORD_LEASE_SECONDS`, `ZF_COORD_RELEASE_LANE_WAIT_SECONDS` |
 | [0015](0015-prs-use-unique-adr-numbers.md) | PRs reserve unique ADR numbers. | accepted | ADR number, open PR, `origin/main` |
 | [0017](0017-fresh-snapshot-before-writer-admission.md) | Coordinated code-writing dispatches force a fresh footprint snapshot after claim acquisition. | accepted | unit loop, writer claim, footprint, snapshot refresh |
-| [0019](0019-git-credential-helper-attribution.md) | Credential helper rows carry the Git subcommand that started them. | accepted | credential helper, Git subcommand, gh measurement row |
+| [0020](0020-git-credential-helper-attribution.md) | Credential helper rows carry the Git subcommand that started them. | accepted | credential helper, Git subcommand, gh measurement row |
