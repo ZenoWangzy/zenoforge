@@ -627,7 +627,7 @@ git_fetch_bounded() {
     # stalls failed the release train). Abort a stalled transfer after 20s so
     # the transient retry below gets a fresh tunnel inside the same budget.
     : > "$trace_file"
-    if GIT_TRACE2_PERF="$trace_file" command timeout -k 10 "${GIT_FETCH_TIMEOUT_SEC}s" git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=20 -C "$dir" fetch --no-tags -q origin "$@" 2>"$stderr_file"; then
+    if GIT_TRACE2_PERF="$trace_file" command timeout -k 10 "${GIT_FETCH_TIMEOUT_SEC:-60}s" git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=20 -C "$dir" fetch --no-tags -q origin "$@" 2>"$stderr_file"; then
       status=0
     else
       status=$?
@@ -676,7 +676,7 @@ git_fetch_bounded() {
   cat "$stderr_file" >&2
   rm -f -- "$stderr_file" "$trace_file"
   [ "$status" -eq 124 ] && _bounded_call_timed_out \
-    "git fetch: timed out after ${GIT_FETCH_TIMEOUT_SEC}s: git -C $dir fetch origin $*"
+    "git fetch: timed out after ${GIT_FETCH_TIMEOUT_SEC:-60}s: git -C $dir fetch origin $*"
   return "$status"
 }
 
@@ -688,7 +688,7 @@ git_fetch_hand_bounded() {
   [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 2
   [[ -z "$branch" ]] || refs+=("+refs/heads/$branch:refs/remotes/origin/$branch")
   stderr_file="$(mktemp)" || return 1
-  if remote_refs="$(command timeout -k 10 "${GIT_FETCH_TIMEOUT_SEC}s" git -C "$dir" ls-remote --heads origin "refs/heads/rescued/*issue-$issue*" "refs/heads/rescued/*hand-$issue*" 2>"$stderr_file")"; then
+  if remote_refs="$(command timeout -k 10 "${GIT_FETCH_TIMEOUT_SEC:-60}s" git -C "$dir" ls-remote --heads origin "refs/heads/rescued/*issue-$issue*" "refs/heads/rescued/*hand-$issue*" 2>"$stderr_file")"; then
     status=0
   else
     status=$?

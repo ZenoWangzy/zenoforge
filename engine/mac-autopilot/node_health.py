@@ -26,7 +26,7 @@ import release_batch
 import release_retained
 import station_standards
 import pr_census
-import delivery_diagnostics, gh_caller
+import delivery_diagnostics, gh_caller, coordination_observer
 import watch_alerts
 import health_standards
 import worker_cost
@@ -1372,7 +1372,7 @@ def main():
     issue_rows, pr_rows = gh_delivery_rows(repo, now, units, release_events, delivery_unavailable,
                                            os.path.join(a, delivery_diagnostics.LAST_GOOD), delivery_served)
     incidents = load_prod_incidents(agent_home)
-    repo_root = revert_root(a, here)
+    repo_root = revert_root(a, here); coordination = coordination_observer.snapshot()
     reverted_merge_times = git_revert_times(repo_root, "refs/remotes/origin/main", delivery_unavailable)
     delivery = delivery_metrics(units, issue_rows, pr_rows, release_events, incidents, now, repo, reverted_merge_times,
                                 delivery_unavailable=delivery_unavailable, rows_from=delivery_served.get("rows_from")); sample_counts.update({f"delivery.issue_to_accept_{p}_{target}_hours": delivery["details"].get(f"lead_time_samples_{target}") for target in ("7d", "30d") for p in ("p50", "p95")})
@@ -1497,7 +1497,7 @@ def main():
         if mid == ledger_history.REJECTION_ID:
             print("    causes: " + ", ".join(f"{cause}={count}" for cause, count in delivery["details"]["first_round_rejections"].items()))
     bad = [r for r in rows if r[7] == "UNHEALTHY"]
-    print("unhealthy nodes: " + (", ".join(sorted({r[0] for r in bad})) or "none"))
+    print("unhealthy nodes: " + (", ".join(sorted({r[0] for r in bad})) or "none")); coordination_observer.print_summary(coordination)
     if host_missing:
         print("host missing: " + "; ".join(host_missing))
     if closed_open:
@@ -1523,7 +1523,7 @@ def main():
                "metrics": scorecard_metrics, "trend_metrics": [m for m in scorecard_metrics if "_30d" in m["id"]],
                "time_sinks": sinks, "time_sink_hours": TIME_SINK_HOURS, "rework_by_size": by_size,
                "rework_token_measured": [sum(r["tokens"] is not None for r in runs), len(runs)],
-               "delivery": delivery["details"], "red_after_approve": red_after_approve(units, since)[1], "merge_wait": merge_details, "flow": flow_details, "mechanisms": mechanism_rows,
+               "delivery": delivery["details"], "red_after_approve": red_after_approve(units, since)[1], "merge_wait": merge_details, "flow": flow_details, "mechanisms": mechanism_rows, "coordination": coordination,
                "ci_standards": {k: {"desc": d, "healthy": h, "unhealthy": u, "higher_is_better": hi, "meaning": m, "source": src}
                                 for k, (d, h, u, hi, m, src) in CI_STANDARDS.items()},
                "unit_standards": {k: {"desc": d, "healthy": h, "bug": b} for k, (d, h, b) in UNIT_STANDARDS.items()},

@@ -548,6 +548,7 @@ coord_assert_owned() { # key owner; only a fresh, current owner passes
     case "$scope" in
       ticket:*) key="${scope#ticket:}" ;;
       lane:*) key="lane-${scope#lane:}" ;;
+      issue-create:lock-issue-create-*) key="${scope#issue-create:}" ;;
       *) return 2 ;;
     esac
     owner="${ZF_COORD_OWNER:-${COORD_ENTRY_OWNER:-}}"

@@ -36,7 +36,7 @@ supervisor_inbox_append() {
   esac
   agent_pipeline_write_guard supervisor_inbox_append "$inbox_file" || return 1
   local at day suffix="" wake_suffix="" budget wake_count inbox_lock
-  local issue_ids="" node="" targets='[]' alert_state="" alert_decision="wake" lock_fd duplicate=1 id
+  local issue_ids="" node="" targets='[]' alert_state="" alert_decision="wake" lock_fd duplicate=1 id event_identity event_status
   local collapse_key="" loop_signal=0
   local event_file seen_file wake_file row policy_file
   [[ "$kind" =~ ^[[:alnum:]][[:alnum:]._:-]*$ ]] || return 2
@@ -136,6 +136,26 @@ supervisor_inbox_append() {
       wake_count=0
     fi
     if (( budget >= 0 && wake_count >= budget )) && [ "$loop_signal" != 1 ]; then alert_decision=budget; fi
+  fi
+  if [[ "$alert_decision" == wake || "$alert_decision" == informational ]] \
+    && declare -F coord_event_claim >/dev/null 2>&1; then
+    if [[ -n "$collapse_key" ]]; then
+      event_identity="$collapse_key"
+    elif [[ "$targets" != '[]' ]]; then
+      event_identity="$kind"$'\t'"targets:$targets"$'\t'"state:$alert_state"$'\t'"text:$text"
+    else
+      event_identity="$kind"$'\t'"text:$text"
+    fi
+    if coord_event_claim "$kind" "$day" "$event_identity"; then
+      :
+    else
+      event_status=$?
+      if (( event_status == 1 )); then
+        alert_decision=collapsed
+      else
+        echo "supervisor_inbox_append: cross-host alert dedupe unavailable kind=$kind" >&2
+      fi
+    fi
   fi
   row="$(jq -cn --arg at "$at" --arg kind "$kind" --argjson targets "$targets" \
     --arg state "$alert_state" --arg decision "$alert_decision" \

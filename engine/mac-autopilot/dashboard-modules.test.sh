@@ -21,9 +21,9 @@ fi
 snap="$test_env_root/live.data.js"
 if [[ -n "$live" && -s "$live" ]]; then cp "$live" "$snap"; else : > "$snap"; echo "dashboard-modules.test.sh: no live dashboard.data.js here; empty and synthetic data only" >&2; fi
 
-node - "$script_dir/dashboard.html" "$snap" "$script_dir/fixtures/dashboard-truth.data.js" <<'JS'
+node - "$script_dir/dashboard.html" "$snap" "$script_dir/fixtures/dashboard-truth.data.js" "$script_dir/fixtures/dashboard-peers.data.js" <<'JS'
 const fs = require("fs"), vm = require("vm");
-const [html, dataPath, truthFixturePath] = process.argv.slice(2);
+const [html, dataPath, truthFixturePath, peerFixturePath] = process.argv.slice(2);
 const src = fs.readFileSync(html, "utf8");
 const inline = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 if (inline.length !== 1) throw new Error("expected one inline script, got " + inline.length);
@@ -95,6 +95,13 @@ if (truthHeader.includes("b31045988e8c")) throw new Error(`dashboard header show
 for (const detail of ["GitHub counts 读取于 11-27 19:17 UTC", "issue-2718-luna", "11-27T19:15:00Z", "dispatched", "#1649"])
   if (!truthPanel.includes(detail)) throw new Error(`repo panel lacks ${detail}: ${truthPanel}`);
 if (!truthPanel.includes("数据较旧")) throw new Error(`repo panel did not judge freshness from fetched_at: ${truthPanel}`);
+
+const peerContext = {window: {}};
+vm.runInNewContext(fs.readFileSync(peerFixturePath, "utf8"), peerContext, {filename: peerFixturePath});
+const peerView = load(peerContext.window.DASH);
+const peerHtml = peerView.ctx.__dash.MODULES.find(m => m.id === "host").render(peerContext.window.DASH);
+for (const detail of ["peer-live", "peer-stale", "peer-unreadable", "live", "stale", "unreadable", "issue #2718"])
+  if (!peerHtml.includes(detail)) throw new Error(`host module does not show remote peer detail ${detail}: ${peerHtml}`);
 
 const factoryPanelData = JSON.parse(JSON.stringify(truth));
 factoryPanelData.repo_sections[0].workers = [];

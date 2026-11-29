@@ -21,6 +21,8 @@ coord_renew() { return 0; }
 coord_assert_owned() { return 0; }
 coord_assert_write_scope() { return 0; }
 coord_remote_active() { return 1; }
+coord_observer_snapshot_json() { printf '%s\n' '{"enabled":false,"status_readable":true,"claims_readable":true,"claims":[],"peers":[]}'; }
+coord_event_claim() { return 0; }
 coord_reap_expired() { return 0; }
 coord_reconcile_systemd_workers() { return 0; }
 coord_with_scheduler_lock() { "$@"; }

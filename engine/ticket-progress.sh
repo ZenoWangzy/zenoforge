@@ -116,6 +116,9 @@ if [ -n "$advisor_job_id" ] && systemctl --user is-active --quiet "${UNIT_PREFIX
     || printf '%s' "$batch_members")"
 fi
 now_iso="$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)"
+coordination_snapshot="$(coord_observer_snapshot_json 2>/dev/null || printf '%s\n' '{"enabled":false,"status_readable":true,"claims_readable":true,"claims":[],"peers":[]}')"
+jq -e 'type == "object" and (.enabled | type == "boolean") and (.claims | type == "array")' \
+  <<< "$coordination_snapshot" >/dev/null 2>&1 || coordination_snapshot='{"enabled":false,"status_readable":true,"claims_readable":true,"claims":[],"peers":[]}'
 
 result="$(jq -n \
   --slurpfile issues "$issues_file" \
@@ -127,6 +130,7 @@ result="$(jq -n \
   --argjson batch_members "$batch_members" \
   --slurpfile decisions "$decisions_file" \
   --slurpfile umbrellas "$umbrellas_file" \
+  --argjson coordination "$coordination_snapshot" \
   --argjson priority_top_stage_bound "$priority_top_stage_bound" \
   --argjson now "$now" \
   --argjson flip_threshold "${LOOP_BREAK_THRESHOLD:-4}" \
@@ -166,6 +170,11 @@ result="$(jq -n \
   | ($issues[0] | map(
     . as $issue
     | ($issue.number | tostring) as $id
+    | (if $coordination.enabled == true then
+         [$coordination.claims[]? | select(.issue == ($id | tonumber))][0] // null
+       else null end) as $remote_claim
+    | ($remote_claim != null) as $remote_claim_wait
+    | (($coordination.enabled == true) and ($coordination.claims_readable != true)) as $remote_claim_unknown
     | [$issue.labels[]?.name] as $labels
     | select(any($labels[]; . as $name | ($states | index($name)) != null)
         or any($labels[]; . as $name | ($lane_labels | index($name)) != null)
@@ -242,16 +251,19 @@ result="$(jq -n \
        else $reason end) as $alert_reason
     | {issue:$id,stage:$stage,stage_age_minutes:$stage_age,since_progress_minutes:$since_progress,
        flips:($flips|length),flip_writers:($writers|split(",")|map(select(length>0))),
-       verdict:(if $held or $waiting or $umbrella or $tracker or $lane_wait or $in_batch then "WAITING" elif $looping or $over_bound then "STUCK" else "OK" end),
+       verdict:(if $held or $waiting or $umbrella or $tracker or $lane_wait or $in_batch or $remote_claim_wait or $remote_claim_unknown then "WAITING" elif $looping or $over_bound then "STUCK" else "OK" end),
        reason:(if $held then "on-hold excluded" elif $umbrella then "WAITING on open recut children"
                elif $tracker then "WAITING on child tickets (tracker parent)"
                elif $waiting then "WAITING on \($upstream)"
                elif $in_batch then "WAITING on running \($upstream) batch"
                elif $lane_wait then "WAITING on implement \($implement_gate)"
+               elif $remote_claim_wait then "WAITING on remote \($remote_claim.stage) claim"
+               elif $remote_claim_unknown then "WAITING on unreadable remote claims"
                elif $blocker != "" then "\($reason); blocked by #\($blocker)"
                elif $noncapacity_skip then "\($reason); gate=\($implement_gate)" else $reason end),
        alert_key:$alert_key,alert_reason:$alert_reason,implement_gate:$implement_gate,blocker:$blocker,
-       pipeline_system:$pipeline_system,on_hold:$held,upstream:$upstream}
+       pipeline_system:$pipeline_system,on_hold:$held,upstream:$upstream,
+       active_remote_claim:$remote_claim_wait,remote_claim_stage:($remote_claim.stage // "")}
   )) as $tickets
   | ($issues[0] | map(. as $issue | select(
       any($issue.labels[]?.name; . as $name | ($states | index($name)) != null

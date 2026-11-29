@@ -1,4 +1,5 @@
 {
+  "engine/related-tests.d/dashboard-repos.json": ["engine/focused-test-paths.test.mjs"],
   "engine/mac-autopilot/dashboard_repos.py": [
     "engine/mac-autopilot/dashboard-front.test.sh",
     "engine/mac-autopilot/dashboard_repos.test.sh"
@@ -16,8 +17,12 @@
     "engine/mac-autopilot/dashboard-modules.test.sh",
     "engine/mac-autopilot/models-shape.test.sh"
   ],
+  "engine/mac-autopilot/fixtures/dashboard-peers.data.js": [
+    "engine/mac-autopilot/dashboard-modules.test.sh"
+  ],
   "engine/mac-autopilot/gen_dashboard.py": [
     "engine/mac-autopilot/dashboard-front.test.sh",
+    "engine/mac-autopilot/dashboard-modules.test.sh",
     "engine/mac-autopilot/models-shape.test.sh"
   ]
 }
