@@ -576,15 +576,17 @@ coord_assert_owned() { # key owner; only a fresh, current owner passes
 }
 
 coord_assert_write_scope() {
-  local actor="${1:-write}" status
+  local actor="${1:-write}" scope="${ZF_COORD_SCOPE:-}" status=0
   coord_remote_enabled || return 0
-  if coord_assert_owned "${ZF_COORD_SCOPE:-}" >/dev/null; then
-    return 0
+  if [[ -z "$scope" && -n "${ZF_COORD_LANE:-}" ]]; then
+    scope="lane:${ZF_COORD_LANE}"
+    coord_assert_owned "lane-${ZF_COORD_LANE}" "${ZF_COORD_LANE_OWNER:-}" >/dev/null || status=$?
   else
-    status=$?
+    coord_assert_owned "$scope" >/dev/null || status=$?
   fi
+  (( status == 0 )) && return 0
   printf '%s: refusing write without an owned coordination scope (scope=%s, status=%s)\n' \
-    "$actor" "${ZF_COORD_SCOPE:-unscoped}" "$status" >&2
+    "$actor" "${scope:-unscoped}" "$status" >&2
   return "$status"
 }
 

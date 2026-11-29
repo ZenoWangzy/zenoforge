@@ -8,8 +8,12 @@ source "$SCRIPT_DIR/lib.sh"
 fail() { printf 'mutation-gate.test.sh: %s\n' "$*" >&2; exit 1; }
 coord_remote_enabled() { [[ "${ZF_COORD:-off}" == on ]]; }
 coord_assert_owned() {
-  [[ "$#" == 1 && "$1" == "${ZF_COORD_SCOPE:-}" && "$1" == ticket:issue-* \
-    && "${ZF_COORD_OWNER:-}" == fixture-owner ]]
+  if [[ "$#" == 2 ]]; then
+    [[ "$1" == lane-merge && "$2" == fixture-lane-owner ]]
+  else
+    [[ "$#" == 1 && "$1" == "${ZF_COORD_SCOPE:-}" && "$1" == ticket:issue-* \
+      && "${ZF_COORD_OWNER:-}" == fixture-owner ]]
+  fi
 }
 ensure_state_labels() { :; }
 is_on_hold() { return 1; }
@@ -25,6 +29,11 @@ ZF_COORD_SCOPE=ticket:issue-84001 ZF_COORD_OWNER=fixture-owner
 allowed_write="$test_env_root/allowed-write"
 guarded_write touch "$allowed_write" || fail 'owned write was refused'
 [[ -e "$allowed_write" ]] || fail 'owned write did not reach its command'
+
+lane_write="$test_env_root/lane-write"
+ZF_COORD_SCOPE= ZF_COORD_OWNER= ZF_COORD_LANE=merge ZF_COORD_LANE_OWNER=fixture-lane-owner \
+  guarded_write touch "$lane_write" || fail 'lane-owned write was refused'
+[[ -e "$lane_write" ]] || fail 'lane-owned write did not reach its command'
 
 ZF_COORD=off
 unset ZF_COORD_SCOPE ZF_COORD_OWNER
