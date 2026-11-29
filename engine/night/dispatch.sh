@@ -39,7 +39,8 @@ source "$SCRIPT_DIR/night/hand-crash-recovery.sh"
 [[ -r "$SCRIPT_DIR/night/hand-exit-handoff.sh" ]] && source "$SCRIPT_DIR/night/hand-exit-handoff.sh"
 PATH="$SCRIPT_DIR/gh-shim:$HOME/.local/bin:$PATH"
 export PATH
-export BROWSER="$HOME/.local/bin/vecta-browser" ZF_AUTOMATION=1
+BROWSER_WRAPPER_DEFAULT="vecta-browser"
+export BROWSER="$HOME/.local/bin/${ZF_BROWSER_WRAPPER:-$BROWSER_WRAPPER_DEFAULT}" ZF_AUTOMATION=1
 unset DISPLAY WAYLAND_DISPLAY
 if [ "$#" -gt 9 ]; then echo "usage: $0 WT BRIEF NAME [ROLE] [REPORT] [ATTEMPT] [RESUME_NOTE] [PROVIDER_RETRY] [PROVIDER_EPISODE]" >&2; exit 2; fi
 case "$WT" in "~/"*) WT="$HOME/${WT:2}" ;; esac

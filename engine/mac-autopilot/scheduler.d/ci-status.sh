@@ -766,13 +766,21 @@ ci_jobs_data() { # run id [completed] [attempt] → shared tick snapshot, or dur
 }
 ci_jobs_status() { ci_jobs_data "$1" | jqf '[.[] | .status]'; }
 ci_jobs_active_runner_ids() { ci_jobs_data "$1" | jqf -r '.[] | select(.status == "in_progress") | .runner_id // empty'; }
+CI_TARGET_CONFIG_SCRIPT="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}/ci-target-config.mjs"
+if [[ ! -f "$CI_TARGET_CONFIG_SCRIPT" ]]; then
+  printf 'ci-status: target config script not found: %s\n' "$CI_TARGET_CONFIG_SCRIPT" >&2
+  return 1
+fi
+CI_TARGET_SUITES_LANE="$(node "$CI_TARGET_CONFIG_SCRIPT" --get suitesLane)" || {
+  printf 'ci-status: unable to read suites lane from %s\n' "$CI_TARGET_CONFIG_SCRIPT" >&2; return 1
+}
 ci_pr_free_slots() { # → online PR-capable runners minus runners with a job already assigned
   local runner_pages runner_busy_json runner_count active
   scheduler_scope_lib gh-key-cache || return 1
   local ci_label="${ZF_CI_RUNNER_PREFIX-cihost-ci}" # default mirrors config.sh, which the scheduler does not source
   runner_pages="$(gh_runners_cached)" || return 1
-  runner_busy_json="$(jqf -s --arg ci_label "$ci_label" \
-    '[.[] | .runners[]? | select(.status == "online" and any(.labels[]?; .name | IN($ci_label,$ci_label + "-light",$ci_label + "-priority","vecta-suites"))) | .busy]' \
+  runner_busy_json="$(jqf -s --arg ci_label "$ci_label" --arg suites_lane "$CI_TARGET_SUITES_LANE" \
+    '[.[] | .runners[]? | select(.status == "online" and any(.labels[]?; .name | IN($ci_label,$ci_label + "-light",$ci_label + "-priority",$suites_lane))) | .busy]' \
     <<<"$runner_pages")" || return 1
   runner_count="$(jqf -r 'length' <<<"$runner_busy_json")"
   if (( runner_count == 0 )); then

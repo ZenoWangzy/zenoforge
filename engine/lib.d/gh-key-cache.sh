@@ -65,14 +65,9 @@ gh_pr_commits_cached() {
 }
 
 gh_issue_subissues_fetch() {
-  local repo="$1" issue="$2" first pages
-  first="$(gh api "repos/$repo/issues/$issue/sub_issues?per_page=100")" || return 1
-  if jq -e 'type == "array" and length == 100' <<<"$first" >/dev/null 2>&1; then
-    pages="$(gh api "repos/$repo/issues/$issue/sub_issues?per_page=100" --paginate)" || return 1
-    jq -cs 'add // []' <<<"$pages"
-  else
-    jq -c . <<<"$first"
-  fi
+  local repo="$1" issue="$2" pages
+  pages="$(gh api "repos/$repo/issues/$issue/sub_issues?per_page=100" --paginate)" || return 1
+  jq -cs 'add // []' <<<"$pages"
 }
 
 gh_issue_subissues_cached() {
@@ -133,6 +128,18 @@ gh_commit_check_runs_complete() {
   jq -e 'type == "object" and (.check_runs | type == "array")
     and ((.total_count // (.check_runs | length)) <= (.check_runs | length))
     and all(.check_runs[]; ((.status // "") | ascii_downcase) == "completed")' >/dev/null 2>&1
+}
+
+gh_commit_check_runs_pending() {
+  jq -e 'type == "object" and (.check_runs | type == "array")
+    and ((.total_count // (.check_runs | length)) <= (.check_runs | length))
+    and any(.check_runs[]; ((.status // "") | ascii_downcase) != "completed")' >/dev/null 2>&1
+}
+
+gh_commit_check_runs_pending_cache_fetch() {
+  local sha="$1" repo="$2" endpoint_repo="${3:-}" ttl="${GH_CHECK_RUNS_PENDING_TTL:-30}"
+  [[ -n "$endpoint_repo" ]] || endpoint_repo='{owner}/{repo}'
+  GH_KEY_CACHE_REPO="$repo" gh_key_cache_get "check-runs-pending:$repo:$sha" "$ttl" gh_commit_check_runs_pending gh_commit_check_runs_fetch "$sha" "$endpoint_repo"
 }
 
 gh_actions_runs_for_sha_fetch() {
@@ -202,11 +209,11 @@ gh_run_view_cached_for_repo() {
 gh_commit_check_runs_persisted() {
   local sha="$1" repo="${2:-}"
   if [[ -n "$repo" ]]; then
-    GH_KEY_CACHE_REPO="$repo" gh_key_cache_get "check-runs:$repo:$sha" 600 gh_commit_check_runs_complete gh_commit_check_runs_fetch "$sha" "$repo"
+    GH_KEY_CACHE_REPO="$repo" gh_key_cache_get "check-runs:$repo:$sha" 600 gh_commit_check_runs_complete gh_commit_check_runs_pending_cache_fetch "$sha" "$repo" "$repo"
     return $?
   fi
   repo="$(gh_key_cache_repo)" || { gh_commit_check_runs_fetch "$sha"; return $?; }
-  gh_key_cache_get "check-runs:$repo:$sha" 600 gh_commit_check_runs_complete gh_commit_check_runs_fetch "$sha"
+  GH_KEY_CACHE_REPO="$repo" gh_key_cache_get "check-runs:$repo:$sha" 600 gh_commit_check_runs_complete gh_commit_check_runs_pending_cache_fetch "$sha" "$repo"
 }
 
 gh_commit_check_runs_invalidate() {
@@ -214,6 +221,7 @@ gh_commit_check_runs_invalidate() {
   [[ "$sha" =~ ^[0-9a-f]{40,64}$ ]] || return 0
   repo="$(gh_key_cache_repo)" || return 0
   gh_key_cache_invalidate "check-runs:$repo:$sha"
+  gh_key_cache_invalidate "check-runs-pending:$repo:$sha"
   [[ -z "${GH_TICK_CACHE_DIR:-}" ]] || rm -f -- "$GH_TICK_CACHE_DIR/check-runs-$sha.json"
   if declare -p TICK_PR_CHECK_RUNS >/dev/null 2>&1; then unset "TICK_PR_CHECK_RUNS[$sha]"; fi
   if declare -p CI_MAIN_RED_CHECKS_CACHE >/dev/null 2>&1; then unset "CI_MAIN_RED_CHECKS_CACHE[$sha]"; fi

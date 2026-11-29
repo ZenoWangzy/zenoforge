@@ -156,8 +156,9 @@ gh() {
     'issue view 6207 --json state --jq .state') return 1 ;;
     'api repos/example-maintainer/example-repo/issues/6200/sub_issues?per_page=100 --paginate'|\
     'api repos/example-maintainer/example-repo/issues/6203/sub_issues?per_page=100 --paginate'|\
-    'api repos/example-maintainer/example-repo/issues/6210/sub_issues?per_page=100 --paginate'|\
     'api repos/example-maintainer/example-repo/issues/6211/sub_issues?per_page=100 --paginate') echo '[]' ;;
+    'api repos/example-maintainer/example-repo/issues/6210/sub_issues?per_page=100'|\
+    'api repos/example-maintainer/example-repo/issues/6210/sub_issues?per_page=100 --paginate') return 1 ;;
     'api repos/example-maintainer/example-repo/issues/6205/sub_issues?per_page=100 --paginate') echo '[{"number":6206,"state":"open"}]' ;;
     'api repos/example-maintainer/example-repo/issues/6204/sub_issues?per_page=100 --paginate') return 1 ;;
     *) echo "unexpected parent-admission gh call: $*" >&2; return 97 ;;
@@ -175,9 +176,9 @@ spec_parent_json="$(jq -cn --arg body $'Migration overview.\n\nSpec: migration p
 [[ "$(scheduler_issue_intake_parent_reason 6198 "$spec_parent_json")" == 'spec/ADR pilot' ]] || {
   echo 'scheduler.test.sh: a second-line Spec: marker was not classified as a parent' >&2; exit 1;
 }
-spec_leaf_json="$(jq -cn '{number:6210,title:"Fix spec-compliance check",body:"Update the spec-compliance guard",labels:[]}')"
+spec_leaf_json="$(jq -cn '{number:6210,title:"Fix spec-compliance check",body:"Update the spec-compliance guard",labels:[],subIssuesSummary:{total:0}}')"
 leaf_status=0
-scheduler_issue_intake_parent_reason 6210 "$spec_leaf_json" >/dev/null || leaf_status=$?
+TICK_INTAKE_GH_INVOKE=scheduler_gh scheduler_issue_intake_parent_reason 6210 "$spec_leaf_json" >/dev/null || leaf_status=$?
 [[ "$leaf_status" == 1 ]] || { echo 'scheduler.test.sh: a leaf mentioning spec without a Spec: marker was treated as a parent' >&2; exit 1; }
 spec_title_parent_json="$(jq -cn '{number:6197,title:"Runtime pilot spec, ADR-1",body:"Prepare the pilot",labels:[]}')"
 [[ "$(scheduler_issue_intake_parent_reason 6197 "$spec_title_parent_json")" == 'spec/ADR pilot' ]] || {
@@ -1336,6 +1337,31 @@ SH
     || { echo 'not ok - scheduler.test.sh: gh call counter changed for a timeout' >&2; exit 1; }
 )
 sched_run_case gh_timeout
+
+sched_case_ci_suites_lane() (
+  local config_root="$test_env_root/ci-suites-lane-config"
+  mkdir -p "$config_root"
+  printf '{}\n' > "$config_root/config.json"
+  export ZF_CONFIG_ROOT="$config_root" ENGINE_ROOT="$repo_root"
+  unset ZF_ENGINE_DIR
+  ci_suites_lane_slots() (
+    local expected="$1" configured_lane="$2" slots
+    unset CI_TARGET_SUITES_LANE
+    if [[ "$configured_lane" == unset ]]; then unset ZF_CI_SUITES_LANE; else export ZF_CI_SUITES_LANE="$configured_lane"; fi
+    source "$script_dir/scheduler.d/ci-status.sh"
+    scheduler_scope_lib() { return 0; }
+    gh_runners_cached() { printf '%s\n' '{"runners":[{"id":1,"status":"online","busy":false,"labels":[{"name":"lane-x"}]}]}'; }
+    say() { :; }
+    slots="$(ci_pr_free_slots)"
+    [[ "$slots" == "$expected" ]] || {
+      printf 'scheduler.test.sh: suites lane %s expected %s slot(s), found %s\n' "$configured_lane" "$expected" "$slots" >&2
+      return 1
+    }
+  )
+  ci_suites_lane_slots 1 lane-x
+  ci_suites_lane_slots 0 unset
+)
+sched_run_case ci_suites_lane
 
 sched_case_ci_admission_priority() {
 new_tick_fixture ci-admission-priority
@@ -5228,8 +5254,8 @@ sched_case_hold_handoff_multiple_clones() {
 }
 sched_run_case hold_handoff_multiple_clones
 
-sched_case_hold_handoff_open_pr() {
-  local existing
+sched_case_hold_handoff_open_pr() (
+  local existing census
   for existing in no yes outside-census stale; do
     new_tick_fixture "hold-handoff-open-pr-$existing"
     mkdir -p "$TF/agent-home/state"
@@ -5240,14 +5266,27 @@ sched_case_hold_handoff_open_pr() {
     elif [[ "$existing" == stale ]]; then
       command jq -n '{units:[{id:"issue-779",issue:779,pr:778,branch:"agent/old",lane:"pr",stage:"ready-to-merge",history:[]}]}' > "$TF/supervisor/autopi/units.json"
     fi
-    command jq -n '[{number:779,headRefName:"agent/issue-779",title:"handoff with open PR",body:"Refs #779"}]' \
-      > "$TF/handoff-lookup.json"
+    if [[ "$existing" == outside-census ]]; then
+      command jq -n '[]' > "$TF/handoff-lookup.json"
+      command jq -n '[{number:779,headRefName:"agent/issue-779",title:"handoff with open PR",body:"Refs #779"}]' \
+        > "$TF/handoff-pr-view.json"
+      command jq -n '[]' > "$TF/pr-census.json"
+      census="$(tick_gh pr list --state open --json number,headRefOid,headRefName,baseRefName,isDraft)"
+      command jq -e 'all(.[]; .number != 779)' <<<"$census" >/dev/null \
+        || { echo 'not ok - PR #779 entered the outside-census tick before fallback' >&2; exit 1; }
+    else
+      command jq -n '[{number:779,headRefName:"agent/issue-779",title:"handoff with open PR",body:"Refs #779"}]' \
+        > "$TF/handoff-lookup.json"
+    fi
     command jq '.max_workers=1 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
     tick
     command jq -e '(.units|length)==1 and .units[0].issue==779 and .units[0].pr==779 and .units[0].branch=="agent/issue-779" and .units[0].stage=="repair-pending" and (.units[0].repair_hint|contains("issue comments"))' \
       "$TF/supervisor/autopi/units.json" >/dev/null || { echo "not ok - open PR handoff ($existing existing unit) was not routed to repair" >&2; exit 1; }
+    if [[ "$existing" == outside-census ]]; then
+      rm "$TF/handoff-lookup.json" "$TF/handoff-pr-view.json" "$TF/pr-census.json"
+    fi
   done
-}
+)
 sched_run_case hold_handoff_open_pr
 
 sched_case_hold_handoff_saturation_and_ownership() {
