@@ -100,7 +100,7 @@ run_coord_b() {
 }
 
 run_renewd() {
-  env AGENT_HOME="$agent" ZF_COORD=on ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID=test-a \
+  env AGENT_HOME="$agent" ZF_COORD=on ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID="${ZF_COORD_TEST_HOST_ID:-test-a}" \
     ZF_COORD_CLOCK_FILE="$clock" ZF_COORD_TEST_RUNNER_DIR="$runner" ZF_COORD_TEST_CLOCK_FILE="$clock" \
     ZF_COORD_TEST_STOP_LOG="$ZF_COORD_TEST_STOP_LOG" PATH="$fixture/bin:$PATH" \
     bash "$engine/coord/renewd.sh" --once
@@ -343,6 +343,7 @@ fi
 
 (
   agent="$fixture/agent-lane"
+  ZF_COORD_TEST_HOST_ID=test-lane-a
   lane_pid_file="$fixture/lane-owner.pid"
   lane_gate="$fixture/lane-owner.gate"
   lane_owner_job=""
@@ -354,7 +355,7 @@ fi
     fi
   }
   trap stop_lane_owner EXIT
-  env AGENT_HOME="$agent" ZF_COORD=on ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID=test-a \
+  env AGENT_HOME="$agent" ZF_COORD=on ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID=test-lane-a \
     ZF_COORD_CLOCK_FILE="$clock" ZF_COORD_TEST_LANE_PID_FILE="$lane_pid_file" ZF_COORD_TEST_LANE_GATE="$lane_gate" \
     PATH="$fixture/bin:$PATH" bash -c 'source "$ZF_ENGINE_DIR/config.sh"
 REPO_DIR="$ZF_REPO_DIR"
