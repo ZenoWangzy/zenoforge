@@ -16,7 +16,7 @@ gh() {
   printf '%s\n' "$*" >> "$calls"
   case "$*" in
     'api repos/fixture/repo/issues/1/dependencies/blocked_by'*) printf '%s\n' "$blocked" ;;
-    'api repos/fixture/repo/issues/3/sub_issues?per_page=100 --paginate') cat "$subissues_file" ;;
+    'api repos/fixture/repo/issues/3/sub_issues?per_page=100') cat "$subissues_file" ;;
     'api repos/fixture/repo/issues/2') printf '%s\n' '{"id":22}' ;;
     'api --method POST repos/fixture/repo/issues/1/dependencies/blocked_by'*)
       blocked='[{"id":22,"number":2,"state":"open"}]'

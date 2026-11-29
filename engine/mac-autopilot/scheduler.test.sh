@@ -154,13 +154,13 @@ gh() {
     'issue view 6201 --json state --jq .state') echo OPEN ;;
     'issue view 6202 --json state --jq .state') echo CLOSED ;;
     'issue view 6207 --json state --jq .state') return 1 ;;
-    'api repos/example-maintainer/example-repo/issues/6200/sub_issues?per_page=100 --paginate'|\
-    'api repos/example-maintainer/example-repo/issues/6203/sub_issues?per_page=100 --paginate'|\
-    'api repos/example-maintainer/example-repo/issues/6211/sub_issues?per_page=100 --paginate') echo '[]' ;;
+    'api repos/example-maintainer/example-repo/issues/6200/sub_issues?per_page=100'|\
+    'api repos/example-maintainer/example-repo/issues/6203/sub_issues?per_page=100'|\
+    'api repos/example-maintainer/example-repo/issues/6211/sub_issues?per_page=100') echo '[]' ;;
     'api repos/example-maintainer/example-repo/issues/6210/sub_issues?per_page=100'|\
     'api repos/example-maintainer/example-repo/issues/6210/sub_issues?per_page=100 --paginate') return 1 ;;
-    'api repos/example-maintainer/example-repo/issues/6205/sub_issues?per_page=100 --paginate') echo '[{"number":6206,"state":"open"}]' ;;
-    'api repos/example-maintainer/example-repo/issues/6204/sub_issues?per_page=100 --paginate') return 1 ;;
+    'api repos/example-maintainer/example-repo/issues/6205/sub_issues?per_page=100') echo '[{"number":6206,"state":"open"}]' ;;
+    'api repos/example-maintainer/example-repo/issues/6204/sub_issues?per_page=100') return 1 ;;
     *) echo "unexpected parent-admission gh call: $*" >&2; return 97 ;;
   esac
 }
