@@ -163,7 +163,7 @@ coord_observer_snapshot_json() {
     printf '%s\n' '{"enabled":false,"status_readable":true,"claims_readable":true,"claims":[],"peers":[]}'
     return 0
   fi
-  if ! coord_remote_refresh; then
+  if ! coord_remote_refresh force; then
     printf '%s\n' '{"enabled":true,"status_readable":false,"claims_readable":false,"claims":[],"peers":[{"host":"unknown","state":"unreadable","claims":[]}]}'
     return 0
   fi

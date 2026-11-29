@@ -21,7 +21,11 @@ assert_coord_issue_lock() {
     echo 'assert_coord_issue_lock: claim.json unreadable' >&2
     exit 91
   }
-  jq -e --arg key "$FAKE_COORD_TEST_KEY" '.key == $key and .owner != null' <<<"$record" >/dev/null || {
+  jq -e --arg key "$FAKE_COORD_TEST_KEY" '.key == $key' <<<"$record" >/dev/null || {
+    echo 'assert_coord_issue_lock: claim key mismatch' >&2
+    exit 91
+  }
+  jq -e '.owner != null' <<<"$record" >/dev/null || {
     echo 'assert_coord_issue_lock: claim owner null' >&2
     exit 91
   }
@@ -235,6 +239,10 @@ write_coord_ref control.json refs/coord/control '{"proto":1,"primary":null,"drai
 write_coord_ref worker.json refs/status/test-upsert \
   "$(jq -cn --argjson at "$(date -u +%s)" '{proto:1,host:"test-upsert",instance:"fixture",heartbeat_at:$at,draining:false,caps:{os:"linux",arch:"x86_64",cli:{gh:"ok"}}}')"
 printf 'coordination lock fixture\n' > "$tmp/coordinated.md"
+issue_count_before="$(jq 'length' "$FAKE_ISSUES")" || {
+  echo 'not ok - issue list is valid JSON before coordinated upsert' >&2
+  exit 1
+}
 if ! FAKE_COORD_TEST_REMOTE="$(git -C "$coord_repo" remote get-url origin)" FAKE_COORD_TEST_KEY="$coord_key" \
   ZF_COORD=on REPO_DIR="$coord_repo" ZF_REPO_DIR="$coord_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_HOST_ID=test-upsert \
   ZF_ISSUE_LOCK_DIR="$tmp/coord-locks" ZF_GH_REPO=test/repo REPO=test/repo \
@@ -247,7 +255,7 @@ issue_count="$(jq 'length' "$FAKE_ISSUES")" || {
   echo 'not ok - coordinated issue upsert issue list is valid JSON' >&2
   exit 1
 }
-[[ "$issue_count" == 7 ]] || {
+[[ "$issue_count" == "$((issue_count_before + 1))" ]] || {
   echo 'not ok - coordinated issue upsert creates exactly one issue' >&2
   exit 1
 }
@@ -264,4 +272,15 @@ jq -e --arg key "$coord_key" '.key == $key and .owner == null and .release_reaso
     echo 'not ok - coordinated issue upsert releases its shared claim after creation' >&2
     exit 1
   }
+coord_owner="$(jq -er '.last_owner | select(type == "string" and length > 0)' <<<"$coord_claim")" || {
+  echo 'not ok - released issue-create claim records its previous owner' >&2
+  exit 1
+}
+if ZF_COORD=on REPO_DIR="$coord_repo" ZF_REPO_DIR="$coord_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_HOST_ID=test-upsert \
+  ZF_COORD_SCOPE="issue-create:$coord_key" ZF_COORD_OWNER="$coord_owner" \
+  bash -c 'source "$ZF_ENGINE_DIR/config.sh"; source "$ZF_ENGINE_DIR/lib.d/transport.sh"; coord_source_if_enabled; coord_assert_write_scope issue-create' \
+    >/dev/null 2>&1; then
+  echo 'not ok - a released issue-create claim must not authorize writes' >&2
+  exit 1
+fi
 echo 'ok - coordinated issue upsert holds a shared claim through list and create, then releases it'

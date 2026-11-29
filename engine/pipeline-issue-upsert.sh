@@ -179,7 +179,7 @@ create_args=(gh issue create --repo "$repo")
 for label in "${labels[@]}"; do create_args+=(--label "$label"); done
 create_args+=(--title "$title" --body-file "$new_body")
 for attachment in "${attachments[@]}"; do create_args+=(--attach "$attachment"); done
-url="$(REPO="$repo" ZF_PIPELINE_ISSUE_UPSERT_HELPER=1 \
+url="$(REPO="$repo" ZF_PIPELINE_ISSUE_UPSERT_HELPER=1 ZF_COORD_SCOPE="issue-create:$issue_claim_key" ZF_COORD_OWNER="$issue_claim_owner" \
   bash "$SCRIPT_DIR/roadmap-issue-create.sh" "${create_args[@]}")" || exit 1
 [[ "$url" =~ /issues/([1-9][0-9]*)$ ]] || {
   echo "pipeline-issue-upsert: issue create returned no issue URL" >&2

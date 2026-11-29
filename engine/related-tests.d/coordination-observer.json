@@ -2,6 +2,13 @@
   "engine/related-tests.d/coordination-observer.json": [
     "engine/focused-test-paths.test.mjs"
   ],
+  "engine/lib.d/transport.sh": [
+    "engine/coord/observer.test.sh",
+    "engine/pipeline-issue-upsert.test.sh"
+  ],
+  "engine/coord.sh": [
+    "engine/pipeline-issue-upsert.test.sh"
+  ],
   "engine/lib.d/supervisor-inbox.sh": [
     "engine/coord/observer.test.sh",
     "engine/lib-supervisor-inbox.test.sh"
