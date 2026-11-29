@@ -46,6 +46,7 @@ gh_pr_files_cached() { jq -cn --argjson files "$PR_FILES" '$files | map(if type 
 merge_pr_head_sha() { printf '%s\n' "$sha"; }
 merge_pr_prior_art_ok() { :; }
 merge_pr_bootstrap_ok() { :; }
+merge_pr_test_receipt_ok() { :; }
 merge_pr_size_ok() { :; }
 merge_pr_override_ok() { :; }
 merge_pr_suite_delete_ok() { :; }
