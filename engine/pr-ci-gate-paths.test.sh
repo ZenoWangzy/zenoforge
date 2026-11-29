@@ -58,6 +58,11 @@ for f in "${gate_files[@]}"; do
 done
 
 engine_tests_self_trigger='.github/workflows/engine-tests.yml'
+engine_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/$engine_tests_self_trigger")"
+grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == '\''push'\'' && github.ref) || github.sha }}' <<< "$engine_concurrency" \
+  || fail "engine-tests must group pushes by ref, pull requests by number and dispatches by SHA"
+grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$engine_concurrency" \
+  || fail "engine-tests must cancel in-progress runs only for pull requests"
 adr_check_step="$(sed -n '/^      - name: Check ADR number collisions$/,/^      - id: select$/p' "$root/.github/workflows/engine-tests.yml")"
 [[ "$adr_check_step" == *'if [ -f tools/check-pr-adr-numbers.mjs ]; then'* ]] \
   || fail "engine-tests.yml does not run the PR-head ADR checker when present"
