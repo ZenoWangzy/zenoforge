@@ -166,7 +166,7 @@ def _waiter_rows(luna_dir, slots, by_issue, now):
         owner = priority if priority in ("hotfix", "opt") else "pipeline"
         rows.append({"key": key, "repo": repo, "waiting": True, "waiter_ahead": None, "owner": owner,
                      "task": (ref.get("title") or title or key)[:60], "issue": issue, "pr": ref.get("pr"),
-                     "backend": "zc" if key.startswith("zc-") else "cx", "started_epoch": started,
+                     "backend": "zc" if key.startswith("zc-") else "cx", "model": "", "started_epoch": started,
                      "tip": f"{key} · capacity gate", "tokens": None, "rx": None, "tx": None,
                      "kind": owner, "health": "warn", "gate_ticket": os.path.basename(ticket),
                      "steps": STEPS[owner], "step": 0, "typical_s": TYPICAL.get(owner, 1800),
@@ -234,6 +234,35 @@ def _rollout_for(root, session_id=None, cwd=None, now=None):
     return None
 
 
+def _stream_identity(path):
+    try:
+        with open(path, errors="replace") as f:
+            for _, line in zip(range(20), f):
+                try: event = json.loads(line)
+                except ValueError: continue
+                if not isinstance(event, dict): continue
+                if event.get("type") == "thread.started": return event.get("thread_id") or "", ""
+                if event.get("type") == "system" and event.get("subtype") == "init" and isinstance(event.get("model"), str):
+                    return "", event["model"]
+    except OSError: pass
+    return "", ""
+
+
+def _rollout_model(path):
+    if not path: return ""
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                try: event = json.loads(line)
+                except ValueError: continue
+                if isinstance(event, dict) and event.get("type") == "turn_context":
+                    payload = event.get("payload")
+                    model = payload.get("model") if isinstance(payload, dict) else None
+                    if isinstance(model, str) and model: return model
+    except OSError: pass
+    return ""
+
+
 def _epoch(iso):
     try: return calendar.timegm(time.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S"))
     except Exception: return None
@@ -253,11 +282,17 @@ def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic
         typ = w.get("type") or "implement"
         log = os.path.join(sup, w.get("log") or "x")
         started = _epoch(w.get("started") or "")
+        model = w.get("model") or ""
+        if model == "-" or model.startswith("profile:"): model = ""
+        if not model:
+            session_id, model = _stream_identity(log)
+            session_id = w.get("session_id") or session_id
+            if not model and codex_root and session_id: model = _rollout_model(_rollout_for(codex_root, session_id=session_id))
         # real unit chain: implement -> review -> repair <-> rereview -> land; other kinds (triage, supervise) get a one-step track
         steps = STEPS["pipeline"] if typ in STEPS["pipeline"] else [typ]
         step = steps.index(typ) if typ in steps else 0
         items.append({"owner": "pipeline", "task": (u.get("title") or w.get("unit") or "")[:60], "issue": u.get("issue"), "pr": u.get("pr"),
-                      "backend": _backend(w.get("model")), "steps": steps, "step": step, "kind": typ,
+                      "backend": _backend(model), "model": model, "steps": steps, "step": step, "kind": typ,
                       "tokens": _worker_tokens(w, codex_root) or w.get("tokens") or None, **_bytes(traffic, "wt:" + (os.path.basename(w.get("workdir") or "")[3:] or w.get("unit") or "")),
                       "started_epoch": started, "age_s": max(0, int(now - started)) if started else None,
                       "typical_s": TYPICAL.get(typ, 1800),
@@ -274,7 +309,7 @@ def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic
         try: started = now - max(0, uptime - int(props[n]["ActiveEnterTimestampMonotonic"]) / 1e6)
         except Exception: started = None
         base = re.sub(r"\.(scope|service)$", "", n)
-        it = {"issue": None, "pr": None, "backend": "cx", "started_epoch": int(started) if started else None, "tip": n, "tokens": None, **_bytes(traffic, "unit:" + n)}
+        it = {"issue": None, "pr": None, "backend": "cx", "model": "", "started_epoch": int(started) if started else None, "tip": n, "tokens": None, **_bytes(traffic, "unit:" + n)}
         if "advisor" in base:
             job = re.sub(rf"^{re.escape(prefix)}-(web-advisor-provider-)?advisor-(batch-)?", "", base)
             d = os.path.join(jobs_dir, "advisor-batch-" + job)
@@ -290,8 +325,10 @@ def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic
             ref = by_issue.get(num) or {}
             bk = _first_line(os.path.join(d, "backend"), 20) or ("zc" if base.startswith("luna-zc-") else "luna")
             tk = _zc_total(d + "/events.jsonl") if bk.startswith("zc") else None
+            session_id, model = _stream_identity(d + "/events.jsonl")
+            rollout = _rollout_for(codex_root, session_id=session_id) if codex_root and session_id else None
             if tk is None and bk == "luna":
-                try: tk = _tail_total(_rollout_for(codex_root, cwd=os.readlink(f"/proc/{int(_first_line(d + '/codex.pid', 12))}/cwd"), now=now) or "")
+                try: tk = _tail_total(rollout or _rollout_for(codex_root, cwd=os.readlink(f"/proc/{int(_first_line(d + '/codex.pid', 12))}/cwd"), now=now) or "")
                 except (OSError, ValueError): pass
             repo = _repo_for_run_dir(d)
             if started is None:
@@ -299,6 +336,7 @@ def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic
                 except OSError: pass
             it.update(owner=owner, task=(ref.get("title") or title or key)[:60], issue=num, pr=ref.get("pr"), kind=owner, tokens=tk,
                       backend="zc" if bk.startswith("zc") else "cx" if bk == "luna" else _backend(bk),
+                      model=model or _rollout_model(rollout),
                       health=_health(_fresh_age([d + "/events.jsonl", d + "/stderr.log", d + "/stdout.log"], now)),
                       key=key, repo=repo, waiting=False, waiter_ahead=None,
                       tip=f"{key} · {n}")

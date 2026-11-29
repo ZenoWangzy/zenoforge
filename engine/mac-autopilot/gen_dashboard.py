@@ -248,15 +248,6 @@ cost_data = {
     "budget_tokens_match": day_cost(today_text)["tokens"] == real_daily_tokens if budget.get("date") == today_text else False,
 }
 
-model_config = cfg.get("models", {})
-if not isinstance(model_config, dict):
-    model_config = {}
-model_tuples = {key: value for key, value in model_config.items() if isinstance(value, list)}
-TYPE_MODEL = {stage: model_tuples[role][0] for stage, role in (
-    ("review", "review"), ("rereview", "review"),
-    ("implement", "implement"), ("repair", "implement"), ("triage", "triage"),
-) if model_tuples.get(role)}
-
 def alive(pid):
     try:
         pid = int(pid)
@@ -347,7 +338,7 @@ for w in workers:
         try: el = int((time.time() - calendar.timegm(time.strptime(w["started"][:19], "%Y-%m-%dT%H:%M:%S"))) // 60)
         except Exception: pass
     wl.append({**w, "alive": alive(w["pid"]), "tokens": t, "elapsed_min": el,
-               "model": TYPE_MODEL.get(w.get("type"), "-"),
+               "model": w.get("model") or "-",
                "output": w.get("report", "-") if (os.path.exists(f"{SUP}/{w.get('report','')}") and os.path.getsize(f"{SUP}/{w.get('report','')}") > 0) else ""})
     if wl[-1]["alive"]:
         wl[-1]["activity"] = activity_of(w.get("log", ""))

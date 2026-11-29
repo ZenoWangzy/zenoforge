@@ -97,14 +97,17 @@ awk -F '\t' -v now="$(date +%s)" '$1 == "gpt-6.1-terra" && $2 ~ /^[0-9]+$/ && $2
   || fail 'hard repair model_not_found must append the shared model/epoch TSV cache entry'
 SCHED_MODEL_POLICY_JSON="$saved_policy"
 if [[ -n "$saved_model_policy_file" ]]; then MODEL_POLICY_FILE="$saved_model_policy_file"; else unset MODEL_POLICY_FILE; fi
-printf '{"workers":[{"pid":%s,"unit":"synthetic","type":"review","log":"missing.log"}]}\n' "$$" > "$WORKERS"
+printf '{"workers":[{"pid":%s,"unit":"synthetic","type":"review","model":"gpt-6-luna","log":"missing.log"}]}\n' "$$" > "$WORKERS"
 
 # The Python generator must carry object-shaped implement_share through its normal config output.
-jq '.models.implement_share={zcode:50,codex:50}' "$template" > "$runtime/config.json"
+jq '.models.implement_share={zcode:50,codex:50} | .models.review=["gpt-6.1-terra","high"]' "$template" > "$runtime/config.json"
 PYTHONPATH="$script_dir" python3 "$script_dir/gen_dashboard.py"
 dashboard_json="$(sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
 jq -e '.config.models.implement_share == {zcode:50,codex:50}' <<<"$dashboard_json" >/dev/null \
   || fail 'dashboard generator did not load and preserve the object-shaped model setting'
+jq -e '.config.models.review[0] == "gpt-6.1-terra" and .workers[0].model == "gpt-6-luna" and any(.live_workers.items[]; .owner == "pipeline" and .model == "gpt-6-luna")' <<<"$dashboard_json" >/dev/null \
+  || fail 'dashboard generator replaced the worker model with its configured role default'
+printf '{"workers":[{"pid":%s,"unit":"synthetic","type":"review","log":"missing.log"}]}\n' "$$" > "$WORKERS"
 
 # Named dashboard role values also skip malformed tuples instead of indexing an object.
 jq '.models.implement_share={zcode:50,codex:50} | .models.review={note:"not a tuple"}' \

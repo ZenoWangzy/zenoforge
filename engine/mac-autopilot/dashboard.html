@@ -362,7 +362,7 @@
   .lwg b { color:var(--si); font-variant-numeric:tabular-nums; font-weight:600; min-width:34px; }
   .lwgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:10px; }
   .lwc { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:6px 8px; padding:10px 12px; background:var(--soft); border:0.5px solid var(--hairline); border-radius:6px; min-width:0; }
-  .lw-be { font-family:var(--mono); font-size:12px; font-weight:600; text-transform:uppercase; color:var(--steel); background:var(--sunk); border-radius:4px; padding:2px 4px; }
+  .lw-be { font-family:var(--mono); font-size:12px; font-weight:600; text-transform:uppercase; color:var(--steel); background:var(--sunk); border-radius:4px; padding:2px 4px; } .lw-be .lw-model { text-transform:none; font-weight:400; }
   .lw-t { color:var(--ink); font-size:14px; font-weight:600; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; line-height:1.3; min-width:0; }
   .lw-tr { display:flex; align-items:center; gap:4px; grid-column:1 / 3; }
   .lw-tr i { width:16px; height:5px; border-radius:2px; border:0.5px solid var(--hairline-strong); }
@@ -1265,7 +1265,7 @@ function lwCard(w, nowS, mx) {
   const ref = w.pr ? `<a href="${repoUrl()}/pull/${esc(w.pr)}" target="_blank" rel="noopener">PR ${esc(w.pr)}</a>` : w.issue ? `<a href="${repoUrl()}/issues/${esc(w.issue)}" target="_blank" rel="noopener">#${esc(w.issue)}</a>` : "";
   const hs = {ok:"最近 5 分钟内有输出", warn:"5–30 分钟没有输出", bad:"超过 30 分钟没有输出，可能卡住", none:"无日志可判断"}[w.health] || "";
   return `<div class="lwc s-${sk(w.health)} w-${sev}" style="--oc:${oc}" title="${esc(on+"，"+(w.tip||"")+(el==null?"":"，已用 "+fDur(el)))}">
-    <span class="lw-be">${esc(w.backend||"")}</span><span class="lw-t">${esc(w.task||"")}</span><span class="chip s-${sk(w.health)} lw-ws" title="${esc(hs)}">${esc(WAIT_TXT[sk(w.health)])}</span>
+    <span class="lw-be">${esc(w.backend||"")}${w.model?` <span class="lw-model">${esc(w.model)}</span>`:""}</span><span class="lw-t">${esc(w.task||"")}</span><span class="chip s-${sk(w.health)} lw-ws" title="${esc(hs)}">${esc(WAIT_TXT[sk(w.health)])}</span>
     <div class="lw-tr" style="--sc:${sc}">${steps}</div><span class="lw-ref">${ref}</span>
     <div class="lw-bar s-${es}" title="典型用时（估）${esc(fDur(typ))}"><i style="width:${Math.min(100, 50*(el||0)/typ)}%"></i><b style="left:50%"></b></div><span class="lw-el s-${es}">${el==null?"—":fDur(el)}</span>${usageRows(w, mx)}</div>`;
 }
