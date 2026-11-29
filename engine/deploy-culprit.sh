@@ -359,7 +359,7 @@ main_red_test_file_streak_state_write() {
 
 open_main_red_test_file_streak_sweep() {
   local runs recent state_file state state_runs active next_active cached run_json run_id attempt sha log files_json
-  local first_run_id first_sha latest_run_id file entry new_state
+  local first_run_id first_sha latest_run_id latest_sha file entry new_state open_prs_json='' holder claim_status
   local -a recent_runs=() run_files=() common_files=()
   local -A common=() observed=()
   runs="$(ci_main_completed_push_runs engine-tests.yml)" || {
@@ -403,9 +403,9 @@ open_main_red_test_file_streak_sweep() {
   mapfile -t recent_runs < <(jq -c '.[]' <<< "$recent")
   first_run_id="$(jq -r '.id // empty' <<< "${recent_runs[2]}")"
   first_sha="$(jq -r '.head_sha // empty' <<< "${recent_runs[2]}")"
-  latest_run_id="$(jq -r '.id // empty' <<< "${recent_runs[0]}")"
+  latest_run_id="$(jq -r '.id // empty' <<< "${recent_runs[0]}")" latest_sha="$(jq -r '.head_sha // empty' <<< "${recent_runs[0]}")"
   [[ "$first_run_id" =~ ^[1-9][0-9]*$ && "$latest_run_id" =~ ^[1-9][0-9]*$ \
-    && "$first_sha" =~ ^[0-9a-f]{40}$ ]] || return 0
+    && "$first_sha" =~ ^[0-9a-f]{40}$ && "$latest_sha" =~ ^[0-9a-f]{40}$ ]] || return 0
   next_active='{}'
   state_runs='{}'
   for run_json in "${recent_runs[@]}"; do
@@ -449,12 +449,27 @@ open_main_red_test_file_streak_sweep() {
     entry="$(jq -c --arg file "$file" '.[$file] // empty' <<< "$active")"
     if [[ -n "$entry" ]]; then
       entry="$(jq -c --arg run "$latest_run_id" '. + {last_run_id:$run}' <<< "$entry")" || return 0
-    elif open_main_red_test_file_incident "$file" "$first_sha" "$first_run_id"; then
-      entry="$(jq -cn --arg first_run "$first_run_id" --arg first_sha "$first_sha" \
-        --arg last_run "$latest_run_id" '{first_run_id:$first_run,first_sha:$first_sha,last_run_id:$last_run}')"
     else
-      echo "main-red-bisect: test-file streak incident failed for $file; filing retries next tick" >&2
-      continue
+      if holder="$(main_red_revert_claim_holder "$first_sha" "$latest_sha")"; then
+        echo "main-red-bisect: test-file streak incident deferred for $file; main-red claim by $holder" >&2
+        continue
+      else
+        claim_status=$?
+        ((claim_status == 1)) || { echo "main-red-bisect: could not read main-red claim file; test-file streak incident deferred" >&2; continue; }
+      fi
+      if [[ -z "$open_prs_json" ]]; then
+        open_prs_json="$(gh_timeout -k 1 8 pr list --repo "$REPO" --state open --json number,files --limit 1000 2>/dev/null || echo unreadable)"
+        if [[ "$open_prs_json" != unreadable ]] && ! jq -e 'type == "array" and all(.[]; .files | type == "array")' <<< "$open_prs_json" >/dev/null 2>&1; then open_prs_json=unreadable; fi
+      fi
+      [[ "$open_prs_json" != unreadable ]] || { echo "main-red-bisect: could not check open PR files; test-file streak incident deferred" >&2; continue; }
+      jq -e --arg file "$file" 'any(.[]; any(.files[]; .path == $file))' <<< "$open_prs_json" >/dev/null 2>&1 && { echo "main-red-bisect: test-file streak incident deferred for $file; open PR changes the file" >&2; continue; }
+      if open_main_red_test_file_incident "$file" "$first_sha" "$first_run_id"; then
+        entry="$(jq -cn --arg first_run "$first_run_id" --arg first_sha "$first_sha" \
+          --arg last_run "$latest_run_id" '{first_run_id:$first_run,first_sha:$first_sha,last_run_id:$last_run}')"
+      else
+        echo "main-red-bisect: test-file streak incident failed for $file; filing retries next tick" >&2
+        continue
+      fi
     fi
     next_active="$(jq -c --arg file "$file" --argjson entry "$entry" '. + {($file):$entry}' <<< "$next_active")" || return 0
   done

@@ -6,6 +6,7 @@
 set -euo pipefail
 export ZF_GH_NO_CACHE=1
 source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/transport.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/main-red.sh"
 
 home=${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}
 [[ -e $home/main-red-revert.stop ]] && { echo "main-red-revert: stop file present, nothing done"; exit 0; }
@@ -102,16 +103,13 @@ if grep -Fq -e "Revert \"$subject\"" -e "$culprit" <<<"$later"; then
   alert MAIN-RED-NO-CULPRIT "culprit ${culprit:0:7} is already reverted on $branch"; decided; exit 0
 fi
 # Someone is fixing the culprit: a fresh claim line in the hold file, or an open PR that names it.
-hold_file=$home/main-red-revert.hold hold_secs=${ZF_MAIN_RED_REVERT_HOLD_SECS:-7200}
+hold_file=$home/main-red-revert.hold
 hold_shown=$hold_file; [[ $hold_shown == "$HOME"/* ]] && hold_shown="~${hold_shown#"$HOME"}"
 claimhint="; to fix a commit yourself next time claim it first: echo \"${culprit:0:7} <you> \$(date +%s)\" >> $hold_shown"
-holder=
-if [[ -f $hold_file ]]; then
-  while read -r csha cwho cepoch cextra || [[ -n $csha ]]; do
-    [[ $csha =~ ^[0-9a-f]{7,}$ && $cepoch =~ ^[0-9]+$ && -n $cwho && -z $cextra ]] || continue
-    if [[ $culprit == "$csha"* ]] && (($(date +%s) - cepoch < hold_secs)); then holder=$cwho; break; fi
-  done <"$hold_file"
-fi
+holder="$(main_red_revert_claim_holder "$culprit")" || {
+  claim_status=$?
+  ((claim_status == 1)) || exit "$claim_status"
+}
 if [[ -z $holder ]]; then
   if ! pr=$(gh pr list -R "$repo" --state open --search "${culprit:0:7}" --json number --jq '.[0].number // empty' 2>/dev/null); then
     if [[ -n $pin_culprit ]]; then

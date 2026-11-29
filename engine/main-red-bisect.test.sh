@@ -180,7 +180,9 @@ case "${1:-} ${2:-}" in
     printf 'issue comment %s\n' "$issue_number" >> "$state/actions.log"
     [ -n "$body_file" ] && cat "$body_file" >> "$state/actions.log"
     exit 0 ;;
-  "pr list") exit 0 ;;
+  "pr list")
+    if [[ " $* " == *" --json number,files "* ]]; then cat "$state/open-prs.json"; fi
+    exit 0 ;;
 esac
 exit 0
 GH
@@ -188,6 +190,7 @@ chmod +x "$FAKE_BIN/gh"
 : > "$FAKE_GH_STATE/actions.log"
 printf '{}' > "$FAKE_GH_STATE/per-sha-runs.json"
 printf '{"workflow_runs":[]}\n' > "$FAKE_GH_STATE/pipeline-suites-runs.json"
+printf '[]\n' > "$FAKE_GH_STATE/open-prs.json"
 
 main_runs() { # <green-conclusion> <red-conclusion> [red run_attempt] -> completed-runs.json
   jq -cn --arg green "$GREEN_SHA" --arg red "$RED_SHA" \
@@ -841,6 +844,28 @@ assert_contains "main red incident links the first red run" "$(cat "$FAKE_GH_STA
   'https://github.com/test/repo/actions/runs/620'
 main_red_bisect_sweep
 assert_eq "main red streak: no duplicate incident" 1 "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log")"
+
+streak_state="$AGENT_HOME/main-red/test-file-streaks.json" streak_hold_home="$AGENT_HOME/main-red-revert"
+mkdir -p "$streak_hold_home"
+export ZF_MAIN_RED_REVERT_HOME="$streak_hold_home" ZF_MAIN_RED_REVERT_HOLD_SECS=7200
+reset_streak_case() {
+  : > "$FAKE_GH_STATE/actions.log"; printf '%s\n' '{"version":1,"active":{},"runs":{}}' > "$streak_state"
+  : > "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold"; printf '[]\n' > "$FAKE_GH_STATE/open-prs.json"
+}
+run_streak_case() {
+  local scenario="$1" description="$2" expected="$3"
+  reset_streak_case
+  case "$scenario" in
+    fresh) printf '%s\n' 'malformed claim line extra' "$first_streak_sha fixture $(date +%s)" > "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold" ;;
+    expired) printf '%s %s %s\n' "$first_streak_sha" fixture "$(( $(date +%s) - ZF_MAIN_RED_REVERT_HOLD_SECS - 1 ))" > "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold" ;;
+    open-pr) jq -cn --arg path 'engine/mac-autopilot/scheduler-part-4.test.sh' '[{number:1832,files:[{path:$path}]}]' > "$FAKE_GH_STATE/open-prs.json" ;;
+  esac
+  main_red_test_file_streak_sweep
+  assert_eq "$description" "$expected" "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log" || true)"
+}
+run_streak_case fresh "fresh first-red claim suppresses incident" 0
+run_streak_case expired "expired claim does not suppress incident" 1
+run_streak_case open-pr "open PR touching failing test suppresses incident" 0
 
 if [ "$FAILED" -eq 1 ]; then
   printf 'FAILED\n' >&2
