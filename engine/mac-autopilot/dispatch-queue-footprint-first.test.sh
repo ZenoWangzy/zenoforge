@@ -4,6 +4,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+ENGINE_ROOT="$(cd -- "$here/../.." && pwd -P)"
 queue_source="${1:-$here/scheduler.d/dispatch-queue.sh}"
 [[ -r "$queue_source" ]] || { echo "dispatch-queue-footprint-first: missing queue source: $queue_source" >&2; exit 2; }
 command -v jq >/dev/null || { echo 'dispatch-queue-footprint-first: jq is required' >&2; exit 2; }
@@ -26,6 +27,7 @@ declare -F tick_step_lock_run >/dev/null 2>&1 \
 
 jqf() { jq "$@"; }
 dispatch_order() { printf '%s\n' "$unit"; }
+dispatch_unit_tier() { printf '4\n'; }
 ticket_budget_reason() { :; }
 loop_rounds() { printf '0\n'; }
 tick_prs_prime() { :; }

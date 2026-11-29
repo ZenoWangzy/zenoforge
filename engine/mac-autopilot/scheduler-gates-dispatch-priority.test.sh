@@ -26,6 +26,10 @@ printf 'expected: %s\nactual:   %s\n' "$expected" "$actual"
 [[ "$actual" == "$expected" ]]
 actual="$(dispatch_order false 3 issue-1 | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-5,issue-3,pr-1' ]] || { echo "cursor bypassed priority: $actual"; exit 1; }
+source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch-queue.sh"
+DISPATCH_CAP_TRIED=([issue-5]=true [issue-3]=true [pr-1]=true [issue-2]=true)
+actual="$(dispatch_cap_tried_order "$(dispatch_order)" | jq -sr '[.[].id] | join(",")')"
+[[ "$actual" == "$expected" ]] || { echo "refill bypassed priority: $actual"; exit 1; }
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","author":{"login":"shiyao731","pr":1}},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-2,pr-7' ]] || { echo "replaced PR inherited its predecessor's author: $actual"; exit 1; }

@@ -90,7 +90,7 @@ dispatch_cap_tried_load() {
 dispatch_cap_tried_order() { # rows: keep the existing order within both groups, but visit never-tried units first
   local tried
   tried="$(printf '%s\n' "${!DISPATCH_CAP_TRIED[@]}" | jqf -Rsc 'split("\n") | map(select(length > 0))')"
-  jqf -sc --argjson tried "$tried" 'to_entries | sort_by([(.value.id as $id | $tried | index($id)) != null, .key]) | .[].value' <<<"$1"
+  jqf -L "$ENGINE_ROOT/engine" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" -sc --argjson tried "$tried" 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $priority | to_entries | sort_by([p::intake_dispatch_tier(.value; $priority), (.value.id as $id | $tried | index($id)) != null, .key]) | .[].value' <<<"$1"
 }
 dispatch_cap_tried_save() { # persist this epoch's cap slots; clear it once every pending dispatch unit has had one
   local ids unit complete=true tmp
@@ -235,7 +235,7 @@ dispatch_pending_pass() {
     dmark live_workers
     paused_midrun dispatch && break
     [[ "$TICK_FOOTPRINT_CAP_HIT" != true ]] || break # footprint_room said why
-    id="$(jqf -r .id <<<"$u")"; stage="$(jqf -r .stage <<<"$u")"; why_unit="$id"; say "dispatch detail live_workers unit=$id secs=${TICK_LIVE_CENSUS_SECS}s"; if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(jqf -r '.pr // empty' <<<"$u")" "$(jqf -r '.issue // empty' <<<"$u")"; then dispatch_skip aged-pr-reserved; continue; fi
+    id="$(jqf -r .id <<<"$u")"; stage="$(jqf -r .stage <<<"$u")"; why_unit="$id"; [[ "$dispatch_pass" != 1 ]] || case "$(dispatch_unit_tier "$u")" in 0|1|2) TICK_FOOTPRINT_DEFER=false ;; *) TICK_FOOTPRINT_DEFER=true ;; esac; say "dispatch detail live_workers unit=$id secs=${TICK_LIVE_CENSUS_SECS}s"; if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(jqf -r '.pr // empty' <<<"$u")" "$(jqf -r '.issue // empty' <<<"$u")"; then dispatch_skip aged-pr-reserved; continue; fi
     branch="$(jqf -r '.branch // empty' <<<"$u")"
     # The kill counts from the refill's start, and one start can take a minute under load. 90 matches the merge pass stop.
     if [[ "${TICK_LOCAL_REFILL:-false}" == true ]]; then

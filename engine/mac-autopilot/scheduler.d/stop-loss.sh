@@ -408,6 +408,9 @@ repair_cap_admission() { # unit-id unit-json → two failed repair rounds escala
   say "repair cap unit=$1 rounds=$rounds hard-tier repair failed -> supervisor-review"
   return 1
 }
+dispatch_unit_tier() {
+  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" 'import "intake-priority-policy" as p; p::intake_dispatch_tier(.; $intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label})' <<<"$1"
+}
 # ---------- 2. 派发（焦点与并发；预算只告警） ----------
 # New worker slots apply intake's founder, hotfix, bug, fruit and market tiers before the existing urgency, stage and lane keys.
 # 2026-10-20 三个热修回迁在 review-pending 等了 56 分钟，名额被新收的孤儿 PR 先拿走（L62）。

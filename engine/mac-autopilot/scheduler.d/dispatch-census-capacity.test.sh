@@ -341,6 +341,30 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   [[ ! -s "$A/.dispatch-cap-tried" ]] || fail "the tried list did not reset after every pending unit had a turn: $(cat "$A/.dispatch-cap-tried")"
 )
 
+(
+  jq -n '{units:[
+    {id:"issue-4901",issue:4901,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4901",lane:"pr",labels:["reporter:miuco"],history:[]},
+    {id:"issue-4902",issue:4902,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4902",lane:"pr",history:[]}]}' > "$UNITS"
+  write_workers 3
+  : > "$A/.dispatch-cap-tried"
+  priority_admission_has_room() { return 0; }
+  room_for() { return 0; }
+  park_if_body_blocked() { return 1; }
+  pick() { PICK_MODEL=fixture; PICK_EFFORT=high; PICK_PROVIDER=fixture; PICK_HARD=false; PICK_REASON=fixture; PICK_ROUTE_PROVIDER=fixture; }
+  ensure_clone() { printf '%s\n' "$fixture/repo"; }
+  resume_handoff_integration() { return 0; }
+  matt_method_rule() { :; }; decision_scope() { :; }; feature_verification_prompt() { :; }
+  verification_plan_for_state() { printf '{}'; }; verification_plan_brief() { :; }
+  implement_report_sections() { printf 'fixture'; }; direct_main_worker_prompt() { printf '%s' "$1"; }
+  footprint_checked=(); dispatches=()
+  _footprint_room() { footprint_checked+=("$1:$TICK_FOOTPRINT_DEFER"); return 0; }
+  dispatch_if_room() { dispatches+=("$1"); return 0; }
+  : > "$LOG"; SECONDS=0
+  dispatch_pending true
+  [[ "${dispatches[0]:-}" == issue-4901 && "${footprint_checked[0]:-}" == issue-4901:false ]] \
+    || fail "priority issue was deferred behind normal footprint work: [${dispatches[*]}] [${footprint_checked[*]}]"
+)
+
 # Active footprint waiters do not spend the refill cap ahead of a free unit.
 (
   jq -n '{units:[
