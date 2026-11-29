@@ -1,6 +1,7 @@
 {
   "engine/mac-autopilot/scheduler.d/health-release.sh": [
-    "engine/mac-autopilot/release-lane-acquire-wait.test.sh"
+    "engine/mac-autopilot/release-lane-acquire-wait.test.sh",
+    "engine/coord.test.sh"
   ],
   "engine/related-tests.d/release-lane-acquire-wait.json": [
     "engine/focused-test-paths.test.mjs"
