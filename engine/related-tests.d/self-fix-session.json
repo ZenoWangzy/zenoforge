@@ -1,0 +1,5 @@
+{
+  "engine/mac-autopilot/scheduler.d/self-check.sh": ["engine/mac-autopilot/self-fix-session-missing.test.sh", "engine/repair-resume.test.sh"],
+  "engine/mac-autopilot/scheduler.d/worker-command.sh": ["engine/mac-autopilot/self-fix-session-missing.test.sh", "engine/repair-resume.test.sh"],
+  "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": ["engine/mac-autopilot/self-fix-session-missing.test.sh"]
+}

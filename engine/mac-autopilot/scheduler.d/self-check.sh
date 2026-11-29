@@ -347,7 +347,7 @@ self_check_failure_class() { # log → short class of the first failure line
   esac
 }
 self_check_red_to_repair() { local hint="The deterministic self-check failed. Full output from $2:"$'\n'"$(cat "$2" 2>/dev/null || true)"
-  set_unit "$1" ".self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .stage=\"repair-pending\""; }
+  set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .stage=\"repair-pending\""; }
 self_check_harvest() {
   local id pid out start status fixes sid model verification_json verification_update reason_update checked_head sha defer_rc defer_rc_update
   while IFS=$'\t' read -r id pid out start; do
@@ -387,10 +387,17 @@ self_check_harvest() {
   scheduler_lock_yield_between_units || return 1
 }
 self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quota or hard-tier routing changes it
-  local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure
+  local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure sid session_file
   id="$(jqf -r .id <<<"$u")"
-  room_for "$id" repair "$u" false || return 1
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
+  sid="$(jqf -r 'if .sessions.repair.provider == "codex" then .sessions.repair.id // empty else empty end' <<<"$u")"; if [[ "$sid" =~ $SESSION_RE ]]; then
+    session_file="$(session_file_for_id "$sid")" || return 1
+    if [[ -z "$session_file" ]]; then
+      self_check_red_to_repair "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")" "session-files-missing session=$sid" || return 1
+      say "self-check red unit=$id: routed to repair (session-files-missing session=$sid)"; return 0
+    fi
+  fi
+  room_for "$id" repair "$u" false || return 1
   pick implement "$u" || return 1
   model="$PICK_MODEL"; effort="$PICK_EFFORT"; provider="$PICK_PROVIDER"
   hard_escalation="$PICK_HARD"; route_reason="$PICK_REASON"; route_provider="$PICK_ROUTE_PROVIDER"
@@ -485,7 +492,6 @@ higher_priority_waiting() { # priority → sets waiter and age; always drops sta
   esac
   return 1
 }
-
 declare -gA TICK_PRIORITY_ADMISSION_CACHE=()
 priority_admission_has_room() { # priority age [backend]; dispatch_pending caches one resource sample per priority, waiter age and backend between starts
   local priority="$1" age="$2" backend="${3:-}" result cache_key
@@ -508,7 +514,6 @@ priority_admission_has_room() { # priority age [backend]; dispatch_pending cache
   BOX_ROOM_WHY="${result#hold|}"
   return 1
 }
-
 priority_wait_should_hold() { # normal dispatch yields only while the selected waiter is also blocked
   local priority="$1" waiter="$2" waiter_priority age="${PRIORITY_WAITING_AGE_SECONDS:-0}"
   [[ "$priority" == normal ]] || return 0 # preserve strict hotfix-over-opt ordering
@@ -517,7 +522,6 @@ priority_wait_should_hold() { # normal dispatch yields only while the selected w
   priority_admission_has_room normal "$age" || return 0
   return 1
 }
-
 dispatch_capacity_free() { # worker slot available; the same predicate room_for enforces per unit
   local cur; cur="$(live_workers)"
   (( cur < MAX ))
@@ -619,7 +623,6 @@ room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=
     if (( n_repair >= REPAIR_DISPATCH_CAP )); then say "skip dispatch unit=$1 (repair at cap $n_repair/$REPAIR_DISPATCH_CAP)"; dispatch_why "$1" repair-cap; return 1; fi
   fi
 }
-
 footprint_recurrence_brief() { # unit JSON → up to 3 ranked CATALOG rules, bounded to 1 KB
   local footprint count brief
   footprint_scope_for "$1" footprint || return 0
@@ -630,7 +633,6 @@ footprint_recurrence_brief() { # unit JSON → up to 3 ranked CATALOG rules, bou
   fi
   return 0
 }
-
 # Each write-start entry names its attempt (the worker log, the key spend_runs and the run's tokens share), the model and the
 # dispatch size estimate size_admission_write_start gated on (unit field, else issue state). Recorded for measurement only.
 attempt_estimate() { # unit-json → estimated changed lines, empty when unknown
@@ -660,7 +662,6 @@ dispatch_attempt_fields() { # log model unit-json → jq fields for the write-st
   printf '.history[-1].attempt=%s | .history[-1].model=%s | .history[-1].estimate_lines=%s | .history[-1].estimate_band=%s' \
     "$(js "$(basename "$1")")" "$(js "$2")" "$est" "$(js "$band")"
 }
-
 # 开工前复查（write-start）：PR-less 单元的 issue 已关、或它的修复已合并，就退役而不派 worker（row 161：这类单元烧掉 2100 万 raw token）。
 # 只读派发门禁的依赖缓存（dep_cache_info，DEP_CHECK_SECONDS 批量刷新），不逐单元调 GitHub。
 # shortcut: 未覆盖 c 姊妹 PR、d 事件签名、e 事件源/严重度（缓存与单元里没有这些数据）; upgrade when a per-issue timeline or signature field exists.
@@ -680,7 +681,6 @@ pre_dispatch_skip() { # unit-json → 0 when retired (one log line), 1 to dispat
   else set_unit "$id" "$(hist obsolete "pre-dispatch $reason $evidence") | .stage=\"closed\""; fi
   say "pre-dispatch skip unit=$id reason=$reason evidence=$evidence"
 }
-
 dispatch_if_room() { # unit stage type log report model effort prompt [sha] [workdir] [pr-head] [new-failure] [unit-json] [check-footprint] [provider] [hard] [route-reason] [route-provider] [worker-context-json]
   local ledger_filter="" unit_json="${13:-}" prompt="$8" check_output check_status footprint footprint_summary lesson_brief write_start_filter repair_head trigger merge_rebase_head="" \
     check_footprint="${14:-true}" provider hard_escalation="${16:-false}" route_reason="${17:-configured}" route_provider \
