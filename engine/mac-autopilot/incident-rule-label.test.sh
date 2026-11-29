@@ -217,8 +217,7 @@ fi
   || { echo 'not ok - implement contract does not make PR CI the test receipt' >&2; exit 1; }
 
 for prompt_source in "$repo_root/engine/dispatch-codex.sh" "$repo_root/engine/night/dispatch.sh" \
-  "$repo_root/engine/land-queue.sh" \
-  "$repo_root/engine/prompts/guarded-recut-hand.md"; do
+  "$repo_root/engine/land-queue.sh"; do
   if grep -Eiq 'run focused verification|run (the )?(exact )?test locally|run (focused )?(local )?tests|run tests in the returned candidate|write the local push-guard receipt|run focused suites for the conflicting files|run the tests and type checks' "$prompt_source"; then
     echo "not ok - $prompt_source asks an implement or repair worker to run tests before delivery" >&2
     exit 1

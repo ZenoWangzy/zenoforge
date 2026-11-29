@@ -22,7 +22,6 @@ check_worker_test_policy() {
   local -a sources=(
     "$script_dir/../../AGENTS.md"
     "$script_dir/../prompts/implement-contract.md"
-    "$script_dir/../prompts/guarded-recut-hand.md"
     "$script_dir/../dispatch-codex.sh"
     "$script_dir/../night/dispatch.sh"
     "$script_dir/scheduler.sh"
@@ -58,6 +57,11 @@ check_worker_test_policy() {
   if grep -niE 'Name the full verification command before coding|see each test fail before its fix' \
     "$script_dir/../prompts/implement-contract.md"; then
     fail 'implement contract must use PR CI as the test receipt'
+  fi
+  if grep -R -n -F --include='*.sh' --include='*.mjs' --include='*.py' \
+    --exclude='*.test.sh' --exclude='*.test.mjs' --exclude='*.test.py' --exclude='focused-test-paths.mjs' \
+    'guarded-recut-hand.md' "$script_dir/.."; then
+    fail 'guarded recut hand template gained a runtime reference; review its test policy'
   fi
 }
 
