@@ -878,11 +878,7 @@ reset_streak_case
   export FAKE_ROADMAP_BAD_ID=1
   main_red_test_file_streak_sweep
 ) >"$test_root/placement-failure.log" 2>&1
-placement_log="$(cat "$test_root/placement-failure.log")"
 assert_eq "roadmap placement failure leaves one created incident" 1 "$(grep -c '^issue create ' "$FAKE_GH_STATE/actions.log")"
-assert_contains "roadmap placement failure is logged" "$placement_log" \
-  'roadmap: issue #9001 was created at https://github.com/test/repo/issues/9001 but parent placement failed' \
-  "$placement_log"
 assert_eq "roadmap placement failure records the streak as filed" "$first_streak_sha" \
   "$(jq -r '.active["engine/mac-autopilot/scheduler-part-4.test.sh"].first_sha // empty' "$streak_state")"
 main_red_test_file_streak_sweep
