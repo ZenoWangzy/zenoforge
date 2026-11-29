@@ -32,3 +32,4 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0030](0030-aged-pr-reservation-and-recovery.md) | Aged PR actions reserve work before unlocked GitHub writes and recover on the next tick. | accepted | aged PR, scheduler lock, refill, reservation, recovery |
 | [0033](0033-dispatch-pass-snapshots.md) | A dispatch pass shares a worker census and validated footprint wait snapshot, retaining fresh writer admission. | accepted | unit loop, dispatch pass, worker census, footprint wait, writer admission |
 | [0035](0035-release-station-follows-green-main.md) | Release stations select the newest green main commit after the deployed commit. | accepted | release station, Postsubmit, deployment, first-parent history |
+| [0038](0038-share-scheduler-model-with-triage.md) | The live unit loop shares its model override with triage through per-target runtime state. | accepted | unit loop, issue loop, model override, detached worker |

@@ -114,6 +114,17 @@ dispatch_selected_review "$unit_json" || fail 'GLM-authored rereview did not dis
 [[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'gpt-6-luna:max' ]] || fail "GLM-authored review selected $DISPATCH_MODEL:$DISPATCH_EFFORT"
 [[ "$(provider_of "$DISPATCH_MODEL")" == codex ]] || fail 'Luna review did not resolve to Codex'
 
+(
+  set_config '.models.review=["gpt-6.1-terra","max"] | .models.review_cross=["GLM-5.3","max"] | .models.review_fallback=null'
+  set_policy '.'
+  unit_json="$(unit_for forbidden-review 'zcode:GLM-5.3:max')"
+  write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
+  write_workers '{"workers":[]}'
+  if CODEX_MODEL=gpt-6-luna pick_review_for_unit "$unit_json"; then
+    fail 'a forbidden configured reviewer bypassed the model policy'
+  fi
+)
+
 # A Claude-authored head (hand-claude implement) is reviewed by a different family, never by Claude.
 set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["GLM-5.3","max"] | .models.review_fallback=["claude-sonnet-5-5","high"]'
 set_policy '.allow_roles.sonnet=["review_fallback"]'

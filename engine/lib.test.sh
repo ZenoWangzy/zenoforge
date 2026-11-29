@@ -6397,7 +6397,7 @@ assert_contains "#1377: concurrent quota refusals still refund every affected ti
 assert_contains "#1377: concurrent confirmed recoveries send no operational email" \
   "$QUOTA_CONCURRENT_OUT" "PARALLEL-RECOVERY:0"
 assert_contains "#1457: triage confirms recovery for selected model provider" \
-  "$(cat "$SCRIPT_DIR/run-triage.sh")" 'provider_quota_recovered "$(provider_quota_provider_for_model "$MODEL_POLICY_IDENTITY")"'
+  "$(cat "$SCRIPT_DIR/run-triage.sh")" 'provider_quota_recovered "$(provider_quota_provider_for_model "$TRIAGE_IDENTITY")"'
 assert_contains "#1457: recut confirms recovery for selected model provider" \
   "$(cat "$SCRIPT_DIR/run-recut.sh")" 'provider_quota_recovered "$(provider_quota_provider_for_model "$MODEL_POLICY_IDENTITY")"'
 assert_contains "#1457: triage passes selected provider into quota refusal handling" \

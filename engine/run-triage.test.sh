@@ -485,8 +485,11 @@ if [ -n "$SAVED_ZF_TS_JUDGE_SCRIPT" ]; then export ZF_TS_JUDGE_SCRIPT="$SAVED_ZF
 # --- precut, model says ready-for-human (the #1193 shape): measured, never -
 # --- parked -- the ladder decides, and P1/L3 is the advisor rung ----------
 export FAKE_TRIAGE_STRUCTURED="$(verdict ready-for-human P1 L3)"
-run_once "$PRECUT_BODY"
+CODEX_MODEL=gpt-6.1-terra run_once "$PRECUT_BODY"
 assert_eq "precut + model ready-for-human: exits 0" "0" "$RUN_STATUS"
+assert_contains "single triage passes the scheduler model override" "$(cat "$FAKE_CODEX_ARGS")" '-m gpt-6.1-terra'
+assert_contains "single triage logs the model source" "$RUN_OUTPUT" 'type=triage model=gpt-6.1-terra model_source=CODEX_MODEL'
+assert_contains "single triage spend records the effective model" "$SPEND_CONTENT" $'\ttriage\tcodex:gpt-6.1-terra:'
 assert_contains "...records the triage model call" "$SPEND_CONTENT" $'\ttriage\t'
 assert_eq "...records returned token usage in spend log" "4321" "$(awk -F '\t' '{print $6}' <<< "$SPEND_CONTENT")"
 assert_contains "...label is the advisor rung" "$GH_LOG_CONTENT" "--add-label needs-advisor"

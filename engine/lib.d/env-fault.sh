@@ -187,7 +187,7 @@ codex_runtime_self_repair() {
 
 # Config faults stay closed for the exact role configuration, with no timed
 # canary. The role marker shares one fault across tickets and stages using it.
-model_config_fault_file() { printf '%s/model-config-%s.json\n' "$AGENT_HOME" "$(env_fault_key "$1")"; }
+model_config_fault_file() { printf '%s/model-config-%s%s.json\n' "$AGENT_HOME" "$(env_fault_key "$1")" "${MODEL_CONFIG_FAULT_NAMESPACE:+-$(env_fault_key "$MODEL_CONFIG_FAULT_NAMESPACE")}"; }
 
 
 model_config_fault_blocked() {

@@ -12,10 +12,11 @@ incident_report_resume_prompt() { # gate reason source report destination report
 }
 
 dispatch_incident_report_resume() { # worker-json source-report gate-reason → start one report-only continuation when its existing Codex session is resumable
-  local w="$1" source_report="$2" reason="$3" unit provider model effort workdir session_id sha pr_head safe_id output_report output_log prompt context unit_json pending_stage hard route_provider
+  local w="$1" source_report="$2" reason="$3" unit provider model effort workdir session_id sha pr_head safe_id output_report output_log prompt context unit_json pending_stage hard route_provider service_tier
   unit="$(jqf -r '.unit // empty' <<<"$w")"
   provider="$(jqf -r '.provider // empty' <<<"$w")"; model="$(jqf -r '.model // empty' <<<"$w")"
   effort="$(jqf -r '.effort // empty' <<<"$w")"; workdir="$(jqf -r '.workdir // empty' <<<"$w")"
+  service_tier="$(jqf -r '.service_tier // empty' <<<"$w")"
   session_id="$(jqf -r '.session_id // empty' <<<"$w")"
   sha="$(jqf -r '.sha // empty' <<<"$w")"; pr_head="$(jqf -r '.pr_head // empty' <<<"$w")"
   hard="$(jqf -r '.hard_escalation // false' <<<"$w")"; route_provider="$(jqf -r '.provider // empty' <<<"$w")"
@@ -31,9 +32,9 @@ dispatch_incident_report_resume() { # worker-json source-report gate-reason → 
   output_report="incident-report-${safe_id}-${TAG}.md"
   output_log="incident-report-${safe_id}-${TAG}.worker.log"
   prompt="$(incident_report_resume_prompt "$reason" "$SUP/$source_report" "$SUP/$output_report")" || return 1
-  context="$(jqf -cn --arg source_type "$(jqf -r '.type' <<<"$w")" --arg source_report "$source_report" \
+  context="$(jqf -cn --arg source_type "$(jqf -r '.type' <<<"$w")" --arg source_report "$source_report" --arg service_tier "$service_tier" \
     --arg pending_stage "$pending_stage" --arg session_id "$session_id" \
-    '{incident_report_resume:true,incident_report_resume_source_type:$source_type,incident_report_resume_source_report:$source_report,incident_report_resume_pending_stage:$pending_stage,incident_report_resume_session_id:$session_id}')"
+    '{incident_report_resume:true,incident_report_resume_source_type:$source_type,incident_report_resume_source_report:$source_report,incident_report_resume_pending_stage:$pending_stage,incident_report_resume_session_id:$session_id,incident_report_service_tier:$service_tier}')"
   dispatch_if_room "$unit" repair repair "$output_log" "$output_report" "$model" "$effort" "$prompt" "$sha" "$workdir" "$pr_head" "$prompt" "$unit_json" false "$provider" "$hard" incident-report-resume "$route_provider" "$context" || return 1
   say "report resume dispatched unit=$unit source=$source_report output=$output_report"
 }

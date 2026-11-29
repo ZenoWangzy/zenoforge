@@ -1638,11 +1638,20 @@ assert_contains "recut first attempt stays capped at 4G" "$RECUT_MEMORY_FIRST" '
 
 TRIAGE_BATCH_DISPATCH_FN="$(sed -n '/^dispatch_triage_batch() {/,/^}/p; /^pipeline_batch_launch() {/,/^}/p' "$PIPELINE_SRC")"
 run_fake_triage_batch_dispatch() (
-  local oom_count="$1" retry_cap="$2" batch_count="${3:-1}"
+  local oom_count="$1" retry_cap="$2" batch_count="${3:-1}" scheduler_model="${4:-}" mode="${5:-}" runtime supervisor='' explicit_runtime
   AGENT_HOME="$(mktemp -d "$test_env_root/triage-dispatch.XXXXXX")"
+  runtime="$AGENT_HOME/runtime"; explicit_runtime="$runtime"
+  if [[ "$mode" == supervisor ]]; then supervisor="$AGENT_HOME/supervisor"; runtime="$supervisor/autopi"; explicit_runtime=''; fi
+  mkdir -p "$runtime"
+  if [[ -n "$scheduler_model" ]]; then
+    source "$SCRIPT_DIR/lib.d/scheduler-model-override.sh"
+    [[ "$scheduler_model" != __empty__ ]] || scheduler_model=''
+    scheduler_model_publish "$runtime" "$scheduler_model"
+  fi
   ZF_ENGINE_DIR="$SCRIPT_DIR" UNIT_PREFIX_TRANSIENT=zf \
     AGENT_UNIT_MEMORY_RETRY_MAX="$retry_cap" TRIAGE_OOM_COUNT="$oom_count" \
     REPO_DIR="$(git rev-parse --show-toplevel)" AGENT_HOME="$AGENT_HOME" \
+    MAC_AUTOPILOT_RUNTIME_DIR="$explicit_runtime" MAC_AUTOPILOT_SUPERVISOR_DIR="$supervisor" \
     TRIAGE_BATCH_COUNT="$batch_count" \
     bash -c '
       set -euo pipefail
@@ -1676,6 +1685,13 @@ run_fake_triage_batch_dispatch() (
     ' _ "$TRIAGE_BATCH_DISPATCH_FN" "$SCRIPT_DIR"
 )
 FIRST_TRIAGE_BATCH="$(run_fake_triage_batch_dispatch 0 6G)"
+assert_contains "triage batch forwards the scheduler model override" \
+  "$(run_fake_triage_batch_dispatch 0 6G 1 gpt-6.1-terra)" '-E CODEX_MODEL=gpt-6.1-terra'
+assert_contains "triage finds a scheduler snapshot under the supervisor directory" \
+  "$(run_fake_triage_batch_dispatch 0 6G 1 gpt-6.1-terra supervisor)" '-E CODEX_MODEL=gpt-6.1-terra'
+EMPTY_SCHEDULER_BATCH="$(CODEX_MODEL=gpt-6.1-terra run_fake_triage_batch_dispatch 0 6G 1 __empty__)"
+assert_contains "an empty live scheduler snapshot clears the issue-loop override" "$EMPTY_SCHEDULER_BATCH" '-E CODEX_MODEL='
+assert_eq "an empty live scheduler snapshot does not retain the old override" false "$(grep -Fq -- '-E CODEX_MODEL=gpt-6.1-terra' <<< "$EMPTY_SCHEDULER_BATCH" && echo true || echo false)"
 assert_contains "first triage batch keeps default 4G MemoryMax" \
   "$FIRST_TRIAGE_BATCH" 'MemoryMax=4G'
 assert_contains "triage batch stop hook receives every issue id" \

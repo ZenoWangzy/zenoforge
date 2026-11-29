@@ -554,7 +554,7 @@ run_codex_json() {
   local -a service_tier_args=() codex_context_args=()
   local out_file transcript status=0 body result_text tokens_used timeout_seconds started_at elapsed timeout_detail model_output_present=false sandbox="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}/bin/agent-sandbox-run"
   model_policy_require_implementer_identity "codex:$model:$effort" || { jq -nc '{is_error: true, subtype: "unsupported_model_identity", result: "identity does not match the work role"}'; return 64; }
-  service_tier="$(model_policy tier "codex:$model:$effort")" || return $?
+  service_tier="$(model_policy tier "codex:$model:$effort")" || return $?; model="${6:-$model}"
   [ -z "$service_tier" ] || service_tier_args=(-c "service_tier=\"$service_tier\"")
   timeout_seconds="${CODEX_JSON_TIMEOUT_SECONDS:-2700}"
   out_file="$(mktemp)"; transcript="$(mktemp)"
@@ -798,7 +798,7 @@ run_codex_text() {
   local -a service_tier_args=() codex_context_args=()
   local out_file status=0 started_at elapsed timeout_detail sandbox="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}/bin/agent-sandbox-run"
   model_policy_require_implementer_identity "codex:$model:$effort" || return $?
-  service_tier="$(model_policy tier "codex:$model:$effort")" || return $?
+  service_tier="$(model_policy tier "codex:$model:$effort")" || return $?; model="${7:-$model}"
   [ -z "$service_tier" ] || service_tier_args=(-c "service_tier=\"$service_tier\"")
   out_file="$(mktemp)"
   # `|| status=$?`, not `set +e; ...; set -e` -- see run_codex_json()'s own
@@ -994,7 +994,7 @@ run_model_json() {
         jq -nc --arg identity "$identity" '{is_error: true, subtype: "unsupported_model_identity", result: ("codex identity needs model:effort: " + $identity)}'
         return 64
       fi
-      ( CODEX_JSON_TIMEOUT_SECONDS=$((timeout_minutes * 60)) run_codex_json "$cwd" "${codex_id%:*}" "${codex_id#*:}" "$schema_file" "$prompt_file" )
+      ( CODEX_JSON_TIMEOUT_SECONDS=$((timeout_minutes * 60)) run_codex_json "$cwd" "${codex_id%:*}" "${codex_id#*:}" "$schema_file" "$prompt_file" "${8:-}" )
       ;;
     zcode:*)
       ( run_zcode_json "$cwd" "$identity" "$timeout_minutes" "$schema_file" "$prompt_file" "$role" )
@@ -1018,7 +1018,7 @@ run_model_text() {
     codex:*)
       codex_id="${identity#codex:}"
       [[ "$codex_id" == *:* ]] || { echo "run_model_text: codex identity needs model:effort: $identity" >&2; return 64; }
-      run_codex_text "$cwd" "${codex_id%:*}" "${codex_id#*:}" "$timeout_minutes" "$prompt_file" "$transcript_file"
+      run_codex_text "$cwd" "${codex_id%:*}" "${codex_id#*:}" "$timeout_minutes" "$prompt_file" "$transcript_file" "${7:-}"
       ;;
     web:*)
       echo "run_model_text: web provider does not support raw text calls" >&2

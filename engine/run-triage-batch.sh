@@ -441,10 +441,8 @@ INCLUDED_IDS=("${INCLUDED_BLOCKS[@]}")
 [ "${#INCLUDED_IDS[@]}" -gt 0 ] || exit 0
 
 WORK_ROLE="$(model_policy dispatch-identity work "$(model_policy resolve work AGENT_MODEL)")"
-if model_config_fault_blocked work "$WORK_ROLE"; then
-  echo "run-triage-batch: work-role model configuration fault remains; leaving batch queued" >&2
-  exit 0
-fi
+BATCH_IDENTITY="$WORK_ROLE"; TRIAGE_MODEL_SOURCE=configured; MODEL_CONFIG_FAULT_NAMESPACE=""
+if [[ "$WORK_ROLE" == codex:* && -n "${CODEX_MODEL:-}" ]]; then BATCH_IDENTITY="codex:$CODEX_MODEL:${WORK_ROLE##*:}"; TRIAGE_MODEL_SOURCE=CODEX_MODEL; MODEL_CONFIG_FAULT_NAMESPACE="triage-$CODEX_MODEL"; fi
 for n in "${INCLUDED_IDS[@]}"; do
   identity="$(model_policy dispatch-state-identity "$n" triage)"
   if [ "$identity" != "$WORK_ROLE" ]; then
@@ -456,15 +454,19 @@ done
 # Over the weekly Codex stop the whole batch runs on Claude haiku: no Codex call, no Codex budget reservation.
 BATCH_ON_CLAUDE=0
 BATCH_PROVIDER=codex
-BATCH_IDENTITY="$WORK_ROLE"
 if codex_week_stopped; then
   BATCH_IDENTITY="$(triage_claude_identity)" || { echo "run-triage-batch: Codex weekly stop and Claude haiku unavailable; leaving batch queued" >&2; exit 0; }
+  TRIAGE_MODEL_SOURCE=configured; MODEL_CONFIG_FAULT_NAMESPACE=""
   BATCH_ON_CLAUDE=1
   BATCH_PROVIDER=claude
 else
+  if MODEL_CONFIG_FAULT_NAMESPACE= model_config_fault_blocked work "$BATCH_IDENTITY" || model_config_fault_blocked work "$BATCH_IDENTITY"; then
+    echo "run-triage-batch: work-role model configuration fault remains; leaving batch queued" >&2
+    exit 0
+  fi
   CODEX_BUDGET_ROLE=work
   CODEX_BUDGET_RESERVATION_ID="run-triage-batch:$$"
-  if ! codex_budget_reserve "$CODEX_BUDGET_ROLE" "$CODEX_BUDGET_RESERVATION_ID" "" 0 "" "$WORK_ROLE"; then
+  if ! codex_budget_reserve "$CODEX_BUDGET_ROLE" "$CODEX_BUDGET_RESERVATION_ID" "" 0 "" "$BATCH_IDENTITY"; then
     echo "run-triage-batch: Codex budget/provider hold; leaving batch queued" >&2
     exit 0
   fi
@@ -485,11 +487,13 @@ jq -n --argjson issues "$(printf '%s\n' "${INCLUDED_IDS[@]}" | jq -Rsc 'split("\
 mv "$ACTIVE_TMP" "$ACTIVE_FILE"
 
 set +e
+TRIAGE_MODEL="${BATCH_IDENTITY#*:}"; TRIAGE_MODEL="${TRIAGE_MODEL%:*}"
+echo "triage dispatch type=triage model=$TRIAGE_MODEL model_source=$TRIAGE_MODEL_SOURCE" >&2
 if [ "$BATCH_ON_CLAUDE" = 1 ]; then
   OUTPUT="$(run_claude_text "$WT" "$BATCH_IDENTITY" 50 "$PROMPT_FILE" "$TRANSCRIPT_FILE" "$(zf_config_file prompts/agent-settings.json)")"
 else
   OUTPUT="$(run_model_text "$WT" "$WORK_ROLE" 50 "$PROMPT_FILE" "$TRANSCRIPT_FILE" \
-    "$(zf_config_file prompts/agent-settings.json)")"
+    "$(zf_config_file prompts/agent-settings.json)" "${CODEX_MODEL:-}")"
 fi
 STATUS=$?
 set -e
@@ -585,7 +589,7 @@ triage_batch_fail_issue() {
   # second one instead of returning the issue to a queue (lib.d/triage-solo.sh).
   triage_solo_count_result_failure "$n" "$reason" && return 0
   if [ "$BATCH_FAILURE_KIND" = execution ] && model_call_is_configuration_error "$(tail -c 4000 "$TRANSCRIPT_FILE")" "$STATUS"; then
-    record_model_config_fault "$n" triage work "$WORK_ROLE" "$(tail -c 4000 "$TRANSCRIPT_FILE")" || return 1
+    record_model_config_fault "$n" triage work "$BATCH_IDENTITY" "$(tail -c 4000 "$TRANSCRIPT_FILE")" || return 1
   fi
   if [ "$STATUS" -ne 0 ] && [ "$BATCH_FAILURE_KIND" = transient ]; then
     pause_for_backoff "$n" "$(tail -c 4000 "$TRANSCRIPT_FILE")" "$status" 0 "$BATCH_PROVIDER" "$BATCH_IDENTITY" \
