@@ -20,7 +20,14 @@ printf '{"attempts":1}\n' > "$(state_file 104)"
 
 gh() {
   case "$1 ${2:-}" in
-    'issue list') printf '%s\n' 101 102 103 104 ;;
+    'issue list') printf '%s\n' 101 102 103 104 105 106 107 ;;
+    'issue view')
+      case "${3:-}" in
+        105) printf '%s\n' '{"state":"CLOSED","labels":[{"name":"ready-for-human"}]}' ;;
+        106) printf '%s\n' '{"state":"OPEN","labels":[{"name":"ready-for-human"},{"name":"on-hold"}]}' ;;
+        107) printf '%s\n' '{"state":"OPEN","labels":[]}' ;;
+        *) printf '%s\n' '{"state":"OPEN","labels":[{"name":"ready-for-human"}]}' ;;
+      esac ;;
     *) return 1 ;;
   esac
 }
@@ -55,6 +62,12 @@ assert_case 'attempts>=1 routes to the advisor' \
   "$(grep -Fxq $'103\tready-for-human' "$ADVISOR_CALLS" && ! grep -Fxq $'103\tneeds-triage' "$TRANSITIONS" && echo 1 || echo 0)"
 assert_case 'on-hold ticket is left untouched' \
   "$( ! grep -Fq $'104\t' "$TRANSITIONS" "$ADVISOR_CALLS" "$COMMENTS" && echo 1 || echo 0)"
+assert_case 'closed stale candidate is left untouched' \
+  "$( ! grep -Fq $'105\t' "$TRANSITIONS" "$ADVISOR_CALLS" "$COMMENTS" && echo 1 || echo 0)"
+assert_case 'candidate that gained on-hold is left untouched' \
+  "$( ! grep -Fq $'106\t' "$TRANSITIONS" "$ADVISOR_CALLS" "$COMMENTS" && echo 1 || echo 0)"
+assert_case 'candidate that lost ready-for-human is left untouched' \
+  "$( ! grep -Fq $'107\t' "$TRANSITIONS" "$ADVISOR_CALLS" "$COMMENTS" && echo 1 || echo 0)"
 
 printf '%s\n' "$RUN_OUTPUT" | grep -q 'on-hold' || FAILED=1
 exit "$FAILED"
