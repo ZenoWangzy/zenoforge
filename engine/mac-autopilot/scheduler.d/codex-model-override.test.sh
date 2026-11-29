@@ -47,6 +47,9 @@ build_codex_command() {
   CODEX_SERVICE_TIER="$built_tier"
   CODEX_MODE=fresh; CODEX_PATH_REASON=fixture; CODEX_SESSION_ID=''; CODEX_USAGE_START=null
   WORKER_STDOUT_REPORT=0; CODEX_COMMAND=(fixture); CODEX_FRESH_COMMAND=(fixture)
+  if [[ -n "${SIMULATE_PRIOR_MODEL:-}" ]]; then
+    built_model="$SIMULATE_PRIOR_MODEL"; CODEX_MODE=resume; CODEX_PATH_REASON=resume-prior-model; CODEX_RESUME_MODEL="$SIMULATE_PRIOR_MODEL"
+  fi
 }
 SCHED_LOCK_HELD=true
 TICK_ACTIVE_FOOTPRINTS_VALID=false
@@ -80,6 +83,7 @@ for role in implement review triage repair; do
   configured="$(jq -r --arg role "$configured_role" '.models[$role][0]' <<<"$CFG")"
   check_dispatch "$role" "$configured" codex gpt-6.1-terra CODEX_MODEL
 done
+SIMULATE_PRIOR_MODEL=gpt-6-luna check_dispatch repair gpt-6-luna codex gpt-6-luna recorded-session
 CFG="$(jq '.models.review=["gpt-6.1-terra","max","fast"]' <<<"$CFG")"
 check_dispatch implement gpt-6-luna codex gpt-6.1-terra CODEX_MODEL
 [[ "$built_tier" == default ]] || fail "the override inherited another role's tier: $built_tier"

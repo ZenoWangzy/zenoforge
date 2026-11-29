@@ -722,7 +722,9 @@ $(tail -80 "$check_output" 2>/dev/null)"
     && git -C "${10}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     reviewer_git_identity_configure "${10}" "$provider" "$6" || { dispatch_claim_release; say "dispatch held unit=$1 reason=reviewer-git-identity-failed"; return 1; }
   fi
+  CODEX_PATH_REASON=""
   dispatch "$3" "$6" "$7" "$1" "$4" "$5" "$prompt" "${9:-}" "${10:-}" "${11:-}" "$failure_prompt" "$provider" "$hard_escalation" "$route_reason" "$worker_context" "$model_source" "$model_tier" || { dispatch_claim_release; dmark dispatch_call; say "dispatch held unit=$1 reason=dispatch-start-refused"; return 1; }
+  if [[ "$CODEX_PATH_REASON" == resume-prior-model ]]; then set -- "$1" "$2" "$3" "$4" "$5" "$CODEX_RESUME_MODEL" "${@:7}"; fi
   dmark dispatch_call
   if [[ "$3" == implement && "$report_only" != true && "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true && "${TICK_STARTED_WIP_COUNT:-}" =~ ^[0-9]+$ ]]; then
     TICK_STARTED_WIP_COUNT=$((TICK_STARTED_WIP_COUNT + 1))
