@@ -120,12 +120,12 @@ done
 (
   jq -n '{units:[{id:"issue-4903",issue:4903,stage:"review-pending",pr:503,branch:"agent/issue-4903",lane:"pr",title:"fixture review",history:[]}]}' > "$UNITS"
   slow_call_yield() { shift; "$@"; [[ "$SCHED_LOCK_HELD" != true ]] || LIVE_WORKER_CACHE_UNTIL=0; }
-  dispatch_issue_collect() { local old_until="$LIVE_WORKER_CACHE_UNTIL"; write_workers 8; LIVE_WORKER_CACHE_UNTIL="$old_until"; DISPATCH_ISSUE_STATES='{}'; }
+  dispatch_issue_collect() { local old_until="$LIVE_WORKER_CACHE_UNTIL"; write_workers 8; LIVE_WORKER_CACHE_UNTIL="$old_until"; DISPATCH_ISSUE_STATES='{}'; snapshot_calls=$((snapshot_calls + 1)); }
   for snapshot_lock in true false; do
     write_workers 7
-    TICK_PRS='[]'; dispatch_calls=0; : > "$LOG"; SCHED_LOCK_HELD="$snapshot_lock"
+    TICK_PRS='[]'; dispatch_calls=0; snapshot_calls=0; : > "$LOG"; SCHED_LOCK=''; SCHED_LOCK_HELD="$snapshot_lock"
     dispatch_pending true
-    [[ "$dispatch_calls" == 0 ]] && grep -Fq 'capacity 8/8' "$LOG" || fail "a worker added during the issue snapshot was missed by the capacity check (lock=$snapshot_lock calls=$dispatch_calls log=$(cat "$LOG"))"
+    [[ "$snapshot_calls" == 1 && "$dispatch_calls" == 0 ]] && grep -Fq 'capacity 8/8' "$LOG" || fail "a worker added during the issue snapshot was missed by the capacity check (lock=$snapshot_lock snapshots=$snapshot_calls calls=$dispatch_calls log=$(cat "$LOG"))"
   done
 ) || exit 1
 
