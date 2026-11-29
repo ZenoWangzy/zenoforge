@@ -39,7 +39,7 @@ wf_repo="$fixture/wf-main-gate-repo"; rm -rf "$wf_repo"
 command git init -q -b main "$wf_repo"
 command git -C "$wf_repo" config user.email t@example.invalid; command git -C "$wf_repo" config user.name t
 mkdir -p "$wf_repo/engine"
-copy_decision_stage_map "$wf_repo"
+copy_decision_stage_map "$wf_repo" "$ROOT/engine/eval/decision-stages.sh"
 cp -- "$ROOT/engine/rule-lane.sh" "$wf_repo/engine/rule-lane.sh"
 echo base > "$wf_repo/base.txt"
 command git -C "$wf_repo" add -A; command git -C "$wf_repo" commit -qm 'green base'
