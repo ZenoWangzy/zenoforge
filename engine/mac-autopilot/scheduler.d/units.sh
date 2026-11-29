@@ -273,7 +273,7 @@ supervisor_return_stage() { # unit-json [stage-before-supervisor] → pending st
     implement|repair|review|rereview) printf '%s-pending\n' "$stage" ;;
     blocked-external)
       local resume
-      resume="$(jqf -r '.blocked_resume_stage // empty' <<<"$u")"
+      resume="$(jqf -r 'if .command_cap_route != null then "implement-pending" else .blocked_resume_stage // empty end' <<<"$u")"
       if [[ "$resume" =~ ^(implement|repair|review|rereview)-pending$ ]]; then printf '%s\n' "$resume"
       elif last_review_blocked "$u"; then printf 'review-pending\n'
       elif [[ -n "$(jqf -r '.pr // empty' <<<"$u")" ]]; then printf 'repair-pending\n'
@@ -300,7 +300,7 @@ to_supervisor() { # id note：升级到 supervisor；cap triage acts after the t
   else
     decision="$(decision_entry 'Hand off to supervisor' "$2" "$2" '["Continue automated handling"]' scheduler)"
   fi
-  set_unit "$1" "$(hist supervisor-escalated "$2" "$decision") | .stage=\"supervisor-review\" | .note=$(js "$2") | .supervisor_cap_return_stage=$(js "$return_stage")"
+  set_unit "$1" "$(hist supervisor-escalated "$2" "$decision") | .stage=\"supervisor-review\" | .note=$(js "$2") | .supervisor_cap_return_stage=$(js "$return_stage")" || return 1
   say "supervisor-review unit=$1: $2"
   cancel_unit_runs "$1" "parked for the supervisor"
   if (( $(supervisor_entries "$1") >= 3 )); then

@@ -555,13 +555,13 @@ hotfix_issue_numbers() {
 SESSION_OWNED_LABEL="session-owned"
 release_session_pr_units() {
   [[ "$(jqf -r '.factory_prs_only // false' <<<"$CFG")" == true ]] || return 0
-  local id prs
-  prs="$(tick_prs)" || return 0
+  local id prs rc=0; if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; release_session_pr_units || rc=$?; release_scheduler_lock; return "$rc"; fi
+  slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; return 0; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; SCHEDULER_LOCK_YIELDED=true
   while IFS= read -r id; do
     [[ -n "$id" ]] || continue
     scheduler_lock_yield_between_units || return 1
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then
-      prs="$(tick_prs)" || continue
+      if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; continue; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; fi
       if ! jqf -e --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" --arg id "$id" '
         [$census[0][] | select(any(.labels[]?; .name == $owned)) | .number] as $claimed
         | [$census[0][] | select(any(.labels[]?; .name == $gated) | not) | .number] as $ungated

@@ -20,6 +20,16 @@ slow_call_yield() { # phase-name fn args… → the callback's rc, or 1 when the
   return "$rc"
 }
 
+session_release_census() { SESSION_RELEASE_PRS="$(tick_prs)"; }
+pr_adopt_remote_read() { ADOPT_REMOTE="$(git -C "$ROOT" ls-remote origin "refs/heads/$1" 2>/dev/null | awk 'NR==1 {print $1}')"; }
+scheduler_reservation_active() {
+  local pid="$1" start="$2" current
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null || return 1
+  [[ -n "$start" ]] || return 0
+  current="$(coord_process_start_ticks "$pid" 2>/dev/null)" || return 0
+  [[ "$current" == "$start" ]]
+}
+
 # retire_landed_pr_units's per-unit GitHub reads: PR state, the merged PR's mergeCommit, and the closed-PR
 # issue route. The pure branch tests (ready-to-merge, awaiting-release marks) re-run under the lock at apply
 # time; only the network answers travel through these globals.

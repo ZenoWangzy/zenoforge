@@ -27,6 +27,10 @@ hs_unlock() {
 harvest_worker_cas_check() {
   [[ "${HARVEST_CAS_ACTIVE:-false}" == true ]] || return 0
   [[ "${HARVEST_CAS_STALE:-false}" != true ]] || return 1
+  if [[ "${HARVEST_CAS_NO_WORKER:-false}" == true ]]; then
+    jqf -e --arg unit "$HARVEST_CAS_UNIT" '[.workers[] | select(.unit==$unit and .harvested != true)] | length == 0' "$WORKERS" >/dev/null || { HARVEST_CAS_STALE=true; return 1; }
+    return 0
+  fi
   local current
   current="$(jqf -cS --argjson pid "$HARVEST_CAS_PID" --arg unit "$HARVEST_CAS_UNIT" \
     '[.workers[] | select(.pid==$pid and .unit==$unit)][0] // null' "$WORKERS")" \

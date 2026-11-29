@@ -169,7 +169,17 @@ tick_prs() {
   jqf -e 'type == "array"' <<<"$TICK_PRS" >/dev/null || { TICK_PRS=""; return 1; }
   printf '%s' "$TICK_PRS"
 }
-tick_prs_prime() { [[ -n "$TICK_PRS" ]] || tick_prs >/dev/null 2>&1 || true; }
+tick_prs_prime_read() { tick_prs >/dev/null 2>&1 || :; }
+tick_prs_prime() {
+  [[ -z "$TICK_PRS" ]] || return 0
+  if [[ "${SCHED_LOCK_HELD:-false}" == true && -d "${SCHED_LOCK:-}" ]]; then
+    [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null)" == "$BASHPID" ]] || return 0
+    slow_call_yield "${SCHED_LOCK_HOLDER_PHASE:-tick_prs_prime}" tick_prs_prime_read || return 1
+    SCHEDULER_LOCK_YIELDED=true
+  else
+    tick_prs_prime_read
+  fi
+}
 tick_prs_changed() { # 本拍自己改了 PR（ready/draft/标签/创建/关闭/合并）：进程内缓存与共享文件一起作废
   TICK_PRS=""; TICK_PR_STATE=(); TICK_PR_CHECK_RUNS=(); TICK_PR_BODY=(); TICK_PR_BODY_LOADED=(); TICK_PR_REVIEWS=(); TICK_PR_REVIEWS_LOADED=()
   [[ -z "${GH_TICK_CACHE_DIR:-}" ]] || rm -f -- "$GH_TICK_CACHE_DIR"/open-prs*.json "$GH_TICK_CACHE_DIR"/pr-*.json 2>/dev/null || :

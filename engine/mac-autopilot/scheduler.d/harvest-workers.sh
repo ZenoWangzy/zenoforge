@@ -558,8 +558,9 @@ harvest_worker_alive() { # worker JSON; group survives its leader, and zombies c
 # 只看记录、不看进程：worker 在 harvest_workers 判活之后、本阶段之前退出（中间隔几十秒），按进程判会再派一个，
 # 下一拍又收割原报告，同一单元两条评审/修复链并行（pr-2350 01:30、热修 pr-3588 02:44）。死了未收割的记录交给下一拍收割。
 recover_orphans() {
-  local id st held
-  pr_adopt_held_units # a unit whose branch already has its PR in the census goes to review at any of these stages, before the orphan sweep below
+  local id st held rc=0
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; recover_orphans || rc=$?; release_scheduler_lock; return "$rc"; fi
+  pr_adopt_held_units || return 1 # a unit whose branch already has its PR in the census goes to review at any of these stages, before the orphan sweep below
   report_gate_stale_recover # row 972: once per unit, back through the gate on its last delivered fix note
   while read -r id st held; do
     [[ -z "$id" ]] && continue
@@ -568,7 +569,7 @@ recover_orphans() {
     if [[ "$(jqf -r --arg u "$id" '[.workers[] | select(.unit==$u and .harvested != true)] | length' "$WORKERS")" == 0 ]]; then
       if [[ "$st" == implement && "$held" == held ]]; then
         # The implement worker finished and its branch is pushed: only the PR open is owed. A new worker would write the change again (4-6 min, 1-3 M tokens).
-        [[ "${PR_OPEN_REFUSED_THIS_TICK:-false}" == true ]] || pr_open_retry "$id"
+        [[ "${PR_OPEN_REFUSED_THIS_TICK:-false}" == true ]] || pr_open_retry "$id" || return 1
         continue
       fi
       if [[ "$(unit_field "$id" '.self_fix_active // false')" == true ]]; then

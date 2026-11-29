@@ -1,0 +1,13 @@
+{
+  "engine/mac-autopilot/scheduler.d/ci-status.sh": ["engine/mac-autopilot/scheduler-gh-lock-phases.test.sh"],
+  "engine/mac-autopilot/scheduler.d/harvest-station.sh": ["engine/mac-autopilot/scheduler-gh-lock-phases.test.sh"],
+  "engine/mac-autopilot/scheduler.d/harvest-workers.sh": ["engine/mac-autopilot/scheduler-gh-lock-phases.test.sh", "engine/mac-autopilot/pr-create-retry.test.sh"],
+  "engine/mac-autopilot/scheduler.d/health-release.sh": ["engine/mac-autopilot/scheduler-gh-lock-phases.test.sh"],
+  "engine/mac-autopilot/scheduler.d/lock-free-calls.sh": ["engine/mac-autopilot/scheduler-gh-lock-phases.test.sh"],
+  "engine/mac-autopilot/scheduler.d/size-admission.sh": ["engine/mac-autopilot/scheduler-gh-lock-phases.test.sh", "engine/mac-autopilot/pr-create-retry.test.sh"],
+  "engine/mac-autopilot/scheduler.d/size-recuts.sh": ["engine/mac-autopilot/scheduler-gh-lock-phases.test.sh", "engine/mac-autopilot/scheduler.d/size-recut-cap.test.sh"],
+  "engine/mac-autopilot/scheduler.d/stuck-workers.sh": ["engine/mac-autopilot/scheduler-gh-lock-phases.test.sh", "engine/mac-autopilot/stuck-worker-disposition.test.sh"],
+  "engine/mac-autopilot/scheduler.d/tick-census.sh": ["engine/mac-autopilot/scheduler-gh-lock-phases.test.sh", "engine/mac-autopilot/tick-census.test.sh"],
+  "engine/mac-autopilot/scheduler.d/units.sh": ["engine/mac-autopilot/scheduler-gh-lock-phases.test.sh"],
+  "engine/related-tests.d/scheduler-gh-lock-phases.json": ["engine/focused-test-paths.test.mjs"]
+}
