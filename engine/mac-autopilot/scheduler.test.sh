@@ -5595,8 +5595,8 @@ sched_case_hold_handoff_pr_ambiguity() {
 sched_run_case hold_handoff_pr_ambiguity
 
 sched_case_hold_handoff_orphan_and_aged_pr() {
-  local mode sha branch
-  for mode in ambiguous incomplete live-owner; do
+  local mode sha branch body
+  for mode in ambiguous incomplete live-owner live-owner-refs; do
     new_tick_fixture "hold-handoff-pr-lifecycle-$mode"
     mkdir -p "$TF/agent-home/state"
     command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$TF/agent-home/state/779.json"
@@ -5605,11 +5605,12 @@ sched_case_hold_handoff_orphan_and_aged_pr() {
     command jq -n '{units:[{id:"pr-901",issue:779,pr:901,branch:"fix/one",lane:"pr",stage:"ready-to-merge",history:[]}]}' > "$TF/supervisor/autopi/units.json"
     command jq -n '[{number:901,headRefName:"fix/one",body:"Refs #779"},{number:902,headRefName:"agent/issue-779",body:"Fixes #779"}]' > "$TF/handoff-lookup.json"
     branch=agent/issue-779
-    if [[ "$mode" == live-owner ]]; then
+    if [[ "$mode" == live-owner* ]]; then
       branch=agent/legacy-779
       command jq -n '{units:[{id:"issue-779",issue:779,lane:"pr",stage:"implement",history:[]}]}' > "$TF/supervisor/autopi/units.json"
       command jq -n '{workers:[{pid:99999998,unit:"issue-779",type:"implement",harvested:false}]}' > "$TF/supervisor/autopi/workers.json"
-      command jq -n '[{number:902,headRefName:"agent/legacy-779",body:"Fixes #779"}]' > "$TF/handoff-lookup.json"
+      body='Fixes #779'; [[ "$mode" != live-owner-refs ]] || body='Refs #779'
+      command jq -n --arg body "$body" '[{number:902,headRefName:"agent/legacy-779",body:$body}]' > "$TF/handoff-lookup.json"
       touch "$TF/worker-alive"
     fi
     sha="$(printf '%040x' 902)"
