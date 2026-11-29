@@ -2370,7 +2370,7 @@ tick
 tick
 command jq -e '.units[0].stage=="blocked-external" and .units[0].blocked_on==9901 and ([.units[0].history[].stage] | index("write-start") | not)' \
   "$TF/supervisor/autopi/units.json" >/dev/null || { cat "$TF/tick.out" >&2; echo 'scheduler.test.sh: open Blocked by predecessor reached implement dispatch' >&2; exit 1; }
-[[ "$(grep -Fc 'gh api graphql' "$TF/calls")" == 1 ]] || { cat "$TF/calls" >&2; echo 'scheduler.test.sh: body dependency did not reuse its throttled GraphQL cache' >&2; exit 1; }
+[[ "$(grep -Fc 'issueOrPullRequest(number: 9901)' "$TF/calls")" == 1 ]] || { cat "$TF/calls" >&2; echo 'scheduler.test.sh: body dependency did not reuse its throttled GraphQL cache' >&2; exit 1; }
 [[ ! -e "$TF/codex.calls" ]] || { cat "$TF/codex.calls" >&2; echo 'scheduler.test.sh: body-blocked issue launched a worker' >&2; exit 1; }
 unset DEP_CHECK_SECONDS
 }
