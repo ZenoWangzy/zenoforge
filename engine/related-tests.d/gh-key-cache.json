@@ -1,0 +1,13 @@
+{
+  "engine/lib.d/gh-key-cache.sh": [
+    "engine/gh-key-cache.test.sh",
+    "engine/gh-conditional-get.test.sh",
+    "engine/gh-issue-list-cache.test.sh",
+    "engine/mac-autopilot/gh-keyed-readers.test.sh",
+    "engine/mac-autopilot/dependencies-onepass.test.sh",
+    "engine/mac-autopilot/scheduler.test.sh"
+  ],
+  "engine/mac-autopilot/dependencies-onepass.expected": [
+    "engine/mac-autopilot/dependencies-onepass.test.sh"
+  ]
+}
