@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 import ledger_history
 import gh_caller
-from node_health import LARGE_PR_WINDOW_DAYS, is_test_path, size_window_units
+from node_health import LARGE_PR_WINDOW_DAYS, is_test_path, pct, size_window_units
 
 PR_EVENTS = ("pull_request", "pull_request_target")
 MAIN_WORKFLOW = "engine-tests"
@@ -151,7 +151,7 @@ def pr_wall_stats(runs):
         start, end = ts(run.get("started")), ts(run.get("updated"))
         if start and end:
             values.append(max(0.0, (end - start).total_seconds() / 60))
-    return len(values), round(node_health.pct(values, .5), 1) if values else None, round(node_health.pct(values, .9), 1) if values else None
+    return len(values), round(pct(values, .5), 1) if values else None, round(pct(values, .9), 1) if values else None
 
 
 def approved_heads(units):
