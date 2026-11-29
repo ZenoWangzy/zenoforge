@@ -1,4 +1,5 @@
 {
+  "engine/related-tests.d/dashboard-repos.json": ["engine/focused-test-paths.test.mjs"],
   "engine/mac-autopilot/dashboard_repos.py": [
     "engine/mac-autopilot/dashboard-front.test.sh",
     "engine/mac-autopilot/dashboard_repos.test.sh"
