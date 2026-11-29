@@ -65,9 +65,14 @@ gh_pr_commits_cached() {
 }
 
 gh_issue_subissues_fetch() {
-  local repo="$1" issue="$2" pages
-  pages="$(gh api "repos/$repo/issues/$issue/sub_issues?per_page=100" --paginate)" || return 1
-  jq -cs 'add // []' <<<"$pages"
+  local repo="$1" issue="$2" first pages
+  first="$(gh api "repos/$repo/issues/$issue/sub_issues?per_page=100")" || return 1
+  if jq -e 'type == "array" and length == 100' <<<"$first" >/dev/null 2>&1; then
+    pages="$(gh api "repos/$repo/issues/$issue/sub_issues?per_page=100" --paginate)" || return 1
+    jq -cs 'add // []' <<<"$pages"
+  else
+    jq -c . <<<"$first"
+  fi
 }
 
 gh_issue_subissues_cached() {
