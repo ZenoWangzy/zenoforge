@@ -179,7 +179,7 @@ dispatch_claim_release() {
   dispatch_claim_clear
 }
 dispatch_claim_prepare() {
-  local unit="$1" unit_json="$2" type="$3" provider="${4:-}" check_footprint="${5:-true}" issue claim_key claim_owner claim_status restored original_row restored_row placement
+  local unit="$1" unit_json="$2" type="$3" provider="${4:-}" issue claim_key claim_owner claim_status restored original_row restored_row placement
   dispatch_claim_clear
   SCHEDULER_DISPATCH_UNIT_JSON="$unit_json"
   coord_remote_enabled || return 0
@@ -230,7 +230,7 @@ dispatch_claim_prepare() {
   fi
   SCHEDULER_DISPATCH_CLAIM_KEY="$claim_key"
   SCHEDULER_DISPATCH_CLAIM_OWNER="$claim_owner"
-  if [[ "$check_footprint" == true && ( "$type" == implement || "$type" == repair ) ]]; then
+  if [[ "$type" == implement || "$type" == repair ]]; then
     coord_remote_refresh force || {
       dispatch_claim_release
       say "dispatch held unit=$unit reason=footprint-snapshot-unknown"

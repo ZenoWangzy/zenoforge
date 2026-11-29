@@ -697,7 +697,7 @@ dispatch_if_room() { # unit stage type log report model effort prompt [sha] [wor
   if [[ "$report_only" != true && ( "$3" == implement || "$3" == repair ) ]] && jqf -e '.pr == null' <<<"$unit_json" >/dev/null && pre_dispatch_skip "$unit_json"; then return 1; fi
   room_for "$1" "$3" "$unit_json" true "$check_footprint" "$report_only" || { dmark dispatch_room_for; return 1; }
   dmark dispatch_room_for
-  dispatch_claim_prepare "$1" "$unit_json" "$3" "$provider" "$check_footprint" || return 1; unit_json="$SCHEDULER_DISPATCH_UNIT_JSON"
+  dispatch_claim_prepare "$1" "$unit_json" "$3" "$provider" || return 1; unit_json="$SCHEDULER_DISPATCH_UNIT_JSON"
   if [[ "$report_only" != true && ( "$3" == implement || "$3" == repair ) ]]; then
     local sa_rc=0
     size_admission_write_start "$1" "${10:-}" "$unit_json" || sa_rc=$?

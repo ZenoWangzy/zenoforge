@@ -109,9 +109,19 @@ dispatch() {
 }
 new_unit="$(jqf -c '.units[] | select(.id == "not-started")' "$UNITS")"
 repair_unit="$(jqf -c '.stage="repair-pending"' <<<"$new_unit")"
+footprint_checks=0
+footprint_room() {
+  footprint_checks=$((footprint_checks + 1))
+  dispatch_order+=(footprint-check)
+  [[ "${TICK_FOOTPRINT_DEFER:-false}" == true ]] || fail 'post-claim footprint check was not strict'
+  return 0
+}
+coord_remote_refresh() { [[ "${1:-}" == force ]] || fail "post-claim refresh was not forced: ${1:-<none>}"; dispatch_order+=(refresh); }
+coord_release() { dispatch_order+=(release); return 0; }
 if dispatch_if_room not-started implement implement impl.log impl.md model high prompt "" "" "" "" "$new_unit" false codex false configured codex; then :; else fail 'implement at WIP 10 did not dispatch'; fi
 [[ "$dispatch_calls" == 1 ]] || fail "expected one implement start at WIP 10, got $dispatch_calls"
-[[ "${dispatch_order[*]}" == 'breaker acquire assert size-write dispatch' ]] || fail "claim order was ${dispatch_order[*]}"
+[[ "$footprint_checks" == 1 ]] || fail "normal dispatch skipped the post-claim footprint check: $footprint_checks"
+[[ "${dispatch_order[*]}" == 'breaker acquire assert refresh footprint-check size-write dispatch' ]] || fail "claim order was ${dispatch_order[*]}"
 [[ "$TICK_STARTED_WIP_COUNT" == 11 ]] || fail "successful implement start did not advance WIP to 11 (got $TICK_STARTED_WIP_COUNT)"
 dispatch_order=()
 footprint_checks=0
@@ -121,8 +131,6 @@ footprint_room() {
   if (( footprint_checks == 2 )) && [[ "${TICK_FOOTPRINT_DEFER:-false}" != true ]]; then fail 'post-claim footprint check was not strict'; fi
   (( footprint_checks == 1 ))
 }
-coord_remote_refresh() { [[ "${1:-}" == force ]] || fail "post-claim refresh was not forced: ${1:-<none>}"; dispatch_order+=(refresh); }
-coord_release() { dispatch_order+=(release); return 0; }
 dispatch_before="$dispatch_calls"
 if dispatch_if_room not-started repair repair impl.log impl.md model high prompt "" "" "" "" "$repair_unit" true codex false configured codex; then
   fail 'repair dispatched after the post-claim footprint check found a conflict'
