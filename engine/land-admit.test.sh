@@ -213,7 +213,11 @@ gh() {
               [[ "${api_args[i]}" == --jq ]] || continue
               jq_filter="${api_args[i + 1]}"
             done
-            printf '%s\n' "$GH_FILES_JSON_OUTPUT" | command jq -r "$jq_filter"
+            if [[ -n "$jq_filter" ]]; then
+              printf '%s\n' "$GH_FILES_JSON_OUTPUT" | command jq -r "$jq_filter"
+            else
+              printf '%s\n' "$GH_FILES_JSON_OUTPUT"
+            fi
           else
             printf '%s\n' "$GH_FILES_OUTPUT"
           fi
@@ -290,6 +294,56 @@ assert_gh_pair() {
 }
 
 valid_sha='0123456789abcdef0123456789abcdef01234567'
+(
+  cd "$repo"
+  GH_FILES_JSON_OUTPUT='[{"filename":"src/ordinary.ts"}]'
+  ! declare -F gh_pr_files_cached_for_repo >/dev/null && ! declare -F gh_pr_files_cached >/dev/null || fail 'cache helpers unexpectedly loaded'
+  land_merge_pr 42 "$valid_sha" --repo owner/repo >"$test_env_root/stdout" \
+    || fail 'merge without cache helpers was refused'
+  [[ "$(cat "$test_env_root/stdout")" == 'gh merge output' ]] || fail 'merge without cache helpers did not reach GitHub'
+  GH_FILES_RC=1
+  if land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo 2>"$test_env_root/stderr"; then
+    fail 'uncached admission accepted a failed file-list read'
+  fi
+  [[ "$(cat "$test_env_root/stderr")" == 'prompt byte budget: could not read PR #42 files' ]] \
+    || fail 'uncached failed read changed the refusal'
+  GH_FILES_RC=0
+
+  source "$repo_root/engine/lib.d/gh-key-cache.sh"
+  reset_gh_calls
+  land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo
+  land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo
+  [[ "$(gh_call_count)" == 1 ]] || fail "same PR head made $(gh_call_count) file-list requests"
+  read_gh_call 1; assert_gh_arg 'repos/owner/repo/pulls/42/files?per_page=100'
+  printf 'pulls-files-calls=%s\n' "$(gh_call_count)"
+  land_pr_prompt_byte_budget_check 42 "${valid_sha/a/b}" owner/repo
+  [[ "$(gh_call_count)" == 2 ]] || fail "different PR head made $(gh_call_count) file-list requests"
+  printf 'pulls-files-calls=%s\n' "$(gh_call_count)"
+  land_pr_prompt_byte_budget_check 42 "$valid_sha" another/repo
+  [[ "$(gh_call_count)" == 3 ]] || fail 'different repository reused a file list'
+
+  reset_gh_calls
+  land_pr_prompt_byte_budget_check 43 "$valid_sha"
+  land_pr_prompt_byte_budget_check 43 "$valid_sha"
+  [[ "$(gh_call_count)" == 1 ]] || fail 'repo-less admission did not use its cache'
+  GH_FILES_RC=1
+  if land_pr_prompt_byte_budget_check 42 "${valid_sha/0/9}" owner/repo >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
+    fail 'PR admission accepted a failed file-list read'
+  else
+    rc=$?
+  fi
+  [[ "$rc" == 1 && "$(cat "$test_env_root/stderr")" == 'prompt byte budget: could not read PR #42 files' ]] \
+    || fail 'failed PR file-list read changed the refusal'
+  cat "$test_env_root/stderr" >&2
+  GH_FILES_RC=0
+  GH_FILES_JSON_OUTPUT=$'[{"filename":"src/ordinary.ts"}]\n[{"filename":"docs-retro.md","previous_filename":".agents/skills/retro/SKILL.md"}]'
+  if land_pr_prompt_byte_budget_check 45 "$valid_sha" owner/repo >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
+    fail 'cached PR admission missed a renamed skill on a later page'
+  fi
+  [[ "$(cat "$test_env_root/stderr")" == *'candidate input is unmeasurable; leave it as an observation'* ]] \
+    || fail 'cached PR admission changed the renamed skill refusal'
+)
+reset_gh_calls
 assert_merge_rc 64 'refuse:merge:bad-pr' abc "$valid_sha"
 [[ "$(gh_call_count)" == 0 ]] || fail 'land_merge_pr called gh for an invalid PR number'
 

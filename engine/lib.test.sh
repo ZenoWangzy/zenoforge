@@ -2393,6 +2393,7 @@ cat > "$PR_MERGE_BODY_BIN/gh" <<'FAKE_GH'
 #!/usr/bin/env bash
 set -eu
 if [ "${1:-}" = api ] && [[ "$*" == *"pulls/42/files?per_page=100"* ]]; then
+  printf '[]\n'
   exit 0
 fi
 if [ "${1:-}" = pr ] && [ "${2:-}" = view ]; then
