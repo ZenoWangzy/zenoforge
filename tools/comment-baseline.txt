@@ -179,7 +179,7 @@
 2	engine/issue-pipeline-census-size.test.sh
 10	engine/issue-pipeline-maintenance-budget.test.sh
 40	engine/issue-pipeline-slices.sh
-504	engine/issue-pipeline.sh
+502	engine/issue-pipeline.sh
 97	engine/issue-pipeline.test.sh
 4	engine/issue-rest.test.sh
 33	engine/issue-transition-gh-retry.test.sh
@@ -735,8 +735,6 @@
 38	engine/sweep-brief-banners.test.sh
 19	engine/sweep-merges.sh
 17	engine/sweep-merges.test.sh
-29	engine/sweep-parked-backlog.sh
-20	engine/sweep-parked-backlog.test.sh
 38	engine/sweep-unlabeled-issues.test.sh
 3	engine/sync-matt-skills.test.sh
 3	engine/syntax-only-landing.test.sh
