@@ -47,14 +47,12 @@ expect_rc() {
   [[ "$actual" == "$expected" ]] || fail "$name: expected rc=$expected, got rc=$actual"
 }
 
-# An implement worker at its cap must not consume the independent repair dispatch cap.
 printf '%s\n' '{"workers":[{"unit":"busy-implement","type":"implement"}]}' > "$WORKERS"
 printf '%s\n' '{"units":[{"id":"new-implement","stage":"implement-pending"}]}' > "$UNITS"
 DISPATCH_WHY_LAST=(); DISPATCH_WHY_TOUCHED=(); DISPATCH_WHY_DIRTY=false
 room_attempt repair-unit repair '{"id":"repair-unit","stage":"repair-pending"}'
 expect_rc 'repair at implement cap' 0 "$ROOM_RC"
 
-# Active and merge-wait stages count as started WIP; parked/blocked/needs-human do not; implement starts consume a slot immediately.
 jq -n '{units:[
   {id:"implement-active",stage:"implement"},
   {id:"review-active",stage:"review"},
@@ -77,7 +75,6 @@ jq -n '{units:[
 ]}' > "$UNITS"
 order_with_wip="$(dispatch_order true)"
 [[ "${order_with_wip%%$'\n'*}" == WIP_COUNT=11 ]] || fail "dispatch order WIP snapshot: expected 11, got ${order_with_wip%%$'\n'*}"
-# One successful implement start fills the final slot; a later candidate in the same pass must see that increment.
 jq 'del(.units[] | select(.id == "landing"))' "$UNITS" > "$MAC_AUTOPILOT_RUNTIME_DIR/units.next.json"
 mv "$MAC_AUTOPILOT_RUNTIME_DIR/units.next.json" "$UNITS"
 order_with_wip="$(dispatch_order true)"
