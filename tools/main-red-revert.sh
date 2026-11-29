@@ -64,7 +64,7 @@ runs=$(gh run list -R "$repo" --branch "$branch" --workflow "$workflow" --limit 
 # Newest run on a commit: sets st, cc (conclusion) and id; st=none when the commit has no run.
 read_run() {
   local mode=${2:-all}
-  IFS='|' read -r st cc id <<<"$(jq -r --arg s "$1" --arg m "$mode" '[.[] | select(.headSha == $s and ($m == "all" or .status == "completed"))] | sort_by(.createdAt) | last // empty | "\(.status)|\(.conclusion // "")|\(.databaseId)"' <<<"$runs")" || true
+  IFS='|' read -r st cc id run_sha <<<"$(jq -r --arg s "$1" --arg m "$mode" '[.[] | select(($s == "" or .headSha == $s) and ($m == "all" or .status == "completed"))] | sort_by(.createdAt) | last // empty | "\(.status)|\(.conclusion // "")|\(.databaseId)|\(.headSha)"' <<<"$runs")" || true
   [[ -n ${st:-} ]] || st=none
 }
 failed_files() {
@@ -82,11 +82,9 @@ has_new_failed_files() {
 
 read_run "$head"
 echo "HEAD ${head:0:7} run: $st${cc:+ $cc}"
-latest_run=$(jq -c '[.[] | select(.status == "completed")] | sort_by(.createdAt) | last // empty' <<<"$runs")
-[[ -n $latest_run ]] || { echo "no completed main run, nothing to do"; exit 0; }
-decision_sha=$(jq -r '.headSha // empty' <<<"$latest_run")
-cc=$(jq -r '.conclusion // ""' <<<"$latest_run")
-id=$(jq -r '.databaseId // empty' <<<"$latest_run")
+read_run "" completed
+[[ $st == completed ]] || { echo "no completed main run, nothing to do"; exit 0; }
+decision_sha=$run_sha
 decision_run_id=$id
 echo "NEWEST-COMPLETED ${decision_sha:0:7} run: completed${cc:+ $cc}"
 [[ $cc == failure ]] || { echo "main is not red, nothing to do"; exit 0; }
