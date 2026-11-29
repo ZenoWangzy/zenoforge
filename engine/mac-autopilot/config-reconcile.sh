@@ -12,7 +12,7 @@ scheduler_config_json() {
       issue_intake.max_upstream issue_intake.max_ready issue_intake.ready_buffer issue_intake.aging_hours \
       issue_intake.refill_max issue_intake.refill_max_footprint_candidates issue_intake.refill_full_tick_fresh_seconds \
       issue_intake.remote_reads_per_tick supervisor_arbiter.profile supervisor_arbiter.needs_info_per_tick \
-      supervisor_arbiter.cap_triage supervisor_arbiter.cap_triage_per_tick supervisor_arbiter.max_in_flight supervisor_arbiter.daily_max_per_unit \
+      supervisor_arbiter.cap_triage_per_tick supervisor_arbiter.max_in_flight supervisor_arbiter.daily_max_per_unit \
       supervisor_arbiter.unit_cap waste.slow_worker_minutes waste.burn_tokens_no_output waste.stuck_confirm_minutes \
       waste.max_no_output waste.tool_output_cap_kb station_health.stall_minutes bell.dedup_minutes
   )
