@@ -47,6 +47,32 @@ assert L._tail_total(p) == 202 and L._tail_total(rd + "/nope") is None and L._ro
 assert L._worker_tokens({"session_id": "sess1", "token_usage_start": {"raw": 100}}, rd) == 102 and L._worker_tokens({"session_id": "zz"}, rd) is None
 open(rd + "/ev.jsonl", "w").write('{"type":"x"}\n' + "".join('{"payload":{"type": "model_request_completed", "usage": {"inputTokens": 1, "totalTokens": %d}}}\n' % n for n in (5, 7)))
 assert L._zc_total(rd + "/ev.jsonl") == 12 and L._zc_total(rd + "/none") is None
+model_scratch = tempfile.mkdtemp(); model_luna = model_scratch + "/luna"; model_slice = model_scratch + "/slice"; model_sessions = model_scratch + "/sessions/2026/11/29"
+os.makedirs(model_luna + "/task"); os.makedirs(model_luna + "/glm"); os.makedirs(model_luna + "/unknown")
+os.makedirs(model_slice + "/luna-task-1.scope"); os.makedirs(model_slice + "/luna-zc-glm-2.scope"); os.makedirs(model_slice + "/luna-unknown-3.scope"); os.makedirs(model_sessions)
+open(model_luna + "/task/backend", "w").write("luna\n")
+open(model_luna + "/task/codex.pid", "w").write(str(os.getpid()))
+open(model_luna + "/task/events.jsonl", "w").write(json.dumps({"type": "thread.started", "thread_id": "own-session"}) + "\n")
+open(model_luna + "/glm/backend", "w").write("zc\n")
+open(model_luna + "/glm/events.jsonl", "w").write(json.dumps({"type": "system", "subtype": "init", "model": "GLM-5.3"}) + "\n")
+open(model_luna + "/unknown/codex.pid", "w").write(str(os.getpid()))
+for sid, model in (("own-session", "gpt-6.1-terra"), ("other-session", "gpt-6-luna")):
+    with open(model_sessions + "/rollout-test-" + sid + ".jsonl", "w") as f:
+        f.write(json.dumps({"type": "session_meta", "payload": {"cwd": os.getcwd()}}) + "\n")
+        f.write(json.dumps({"type": "turn_context", "payload": {"model": model}}) + "\n")
+os.utime(model_sessions + "/rollout-test-own-session.jsonl", (time.time() - 1000, time.time() - 1000))
+os.environ["LUNA_WORKER_SLICE_DIR"] = model_slice
+L._active_units = lambda pats: ["example-release-batch-1.service"]
+L._unit_props = lambda names: {}
+workers = [{"alive": True, "unit": "u1", "model": "GLM-5.3"},
+           {"alive": True, "unit": "u2", "session_id": "other-session"},
+           {"alive": True, "unit": "u3"}, {"alive": True, "unit": "u4", "model": "claude-sonnet-5-5"}]
+rows = L.collect(workers, [], "example", model_luna, "/nonexistent", codex_root=model_scratch + "/sessions")["items"]
+assert [row["model"] for row in rows[:4]] == ["GLM-5.3", "gpt-6-luna", "", "claude-sonnet-5-5"], rows
+assert next(row for row in rows if row.get("key") == "task")["model"] == "gpt-6.1-terra", rows
+assert next(row for row in rows if row.get("key") == "glm")["model"] == "GLM-5.3", rows
+assert next(row for row in rows if row.get("key") == "unknown")["model"] == "", rows
+assert next(row for row in rows if row["owner"] == "release")["model"] == "", rows
 # 步骤轨道按真实类型：repair 在第 3 步，supervise 单步
 r = L.collect([{"alive": True, "unit": "a", "type": "repair"}, {"alive": True, "unit": "b", "type": "supervise"}], [], "example", "/nonexistent", "/nonexistent")
 assert [(i["steps"][i["step"]], len(i["steps"])) for i in r["items"][:2]] == [("repair", 5), ("supervise", 1)], r["items"][:2]
@@ -92,6 +118,7 @@ try:
     assert ("zen-wait", "ZenoWangzy/zenoforge", True, "other-ahead") in actual, actual
     assert ("other-ahead", "example-maintainer/other-repo", True, None) in actual, actual
     assert all(isinstance(row.get("started_epoch"), int) for row in rows), rows
+    assert all(row["model"] == "" for row in rows), rows
 finally:
     for child in children:
         child.terminate(); child.wait()

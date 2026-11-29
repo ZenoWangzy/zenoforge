@@ -258,10 +258,11 @@ for (const text of ["近 24 小时用量", "pr-4365", "#4365", "评测用量", "
 if (ledgerOut.cost.includes("NaN")) throw new Error("cost module shows NaN");
 // 总览顶部：现在在干活的员工 = 一张卡一个员工（任务名 + 归属色 + 心跳 + 步骤 + 用时条），没有"N 个"句子；清单不可用时给空态
 const lw = renderAll("live-workers", {live_workers: {load5: 27.2, cpu_psi_avg60: 27, mem_avail_mb: 4096, items: [
-  {owner: "pipeline", task: "fixture title", issue: 4402, pr: 7, backend: "cx", steps: ["a","b"], step: 1, kind: "repair", started_epoch: Math.floor(Date.now()/1000) - 120, typical_s: 1500, health: "ok", tip: "u1"},
-  {owner: "hotfix", task: "ADR-109 cleanup", backend: "zc", steps: ["run","land"], step: 0, started_epoch: null, typical_s: 1800, health: "bad", tip: "k"}]}}).out.overview;
+  {owner: "pipeline", task: "fixture title", issue: 4402, pr: 7, backend: "cx", model: "gpt-6-luna", steps: ["a","b"], step: 1, kind: "repair", started_epoch: Math.floor(Date.now()/1000) - 120, typical_s: 1500, health: "ok", tip: "u1"},
+  {owner: "hotfix", task: "ADR-109 cleanup", backend: "zc", model: "GLM-5.3", steps: ["run","land"], step: 0, started_epoch: null, typical_s: 1800, health: "bad", tip: "k"}]}}).out.overview;
 if ((lw.match(/class="lwc /g)||[]).length !== 2 || !lw.includes("fixture title") || !lw.includes("ADR-109 cleanup") || !lw.includes("lwc s-bad") || !lw.includes("PR 7") || /现在在干活/.test(lw))
   throw new Error("overview lacks one worker card per live worker");
+if (!lw.includes("gpt-6-luna") || !lw.includes("GLM-5.3")) throw new Error("worker cards must show each model");
 if (!lw.includes('class="lwg s-ok" title="CPU"') || !lw.includes("load 27.2 · PSI 27.0"))
   throw new Error("CPU gauge must show load beside healthy PSI, without colouring high load red");
 const cpuOverview = psi => {
