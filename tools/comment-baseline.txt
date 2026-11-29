@@ -781,7 +781,7 @@
 18	engine/zcode-cli-resolver.test.sh
 1	engine/zcode-launch-set.test.sh
 37	tools/auto-pin.sh
-10	tools/main-red-revert.sh
+9	tools/main-red-revert.sh
 24	tools/main-red-revert.test.sh
 3	tools/merge-pr-bootstrap.sh
 49	tools/merge-pr.sh
