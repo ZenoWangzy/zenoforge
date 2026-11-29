@@ -245,9 +245,20 @@ else
 printf 'Revert "%s"\n\nAutomatic revert: %s on %s failed at %s (run %s); last green %s.\nRe-land with a fix.\n' \
   "$subject" "$workflow" "$branch" "${culprit:0:7}" "$id" "${good:0:7}" | git -C "$wt" commit -q -F -
 fi
-if ! git -C "$wt" push -q origin "HEAD:$branch"; then # no force: a moved main is decided by the next run
-  alert MAIN-RED-REVERT-CONFLICT "push of the revert of ${culprit:0:7} was rejected, main moved"; [[ -z $pin_culprit ]] || decided; exit 0
-fi
+push_stderr=$(dirname -- "$wt")/push.stderr
+for attempt in 1 2 3; do
+  if git -C "$wt" push -q origin "HEAD:$branch" 2>"$push_stderr"; then
+    cat "$push_stderr" >&2
+    break
+  fi
+  if ((attempt < 3)) && agent_transport_is_transient "$(<"$push_stderr")"; then
+    echo "git push: transient failure; retrying after ${attempt}s backoff (attempt $((attempt + 1))/3)" >&2
+    sleep "$attempt"
+  else
+    cat "$push_stderr" >&2
+    alert MAIN-RED-REVERT-CONFLICT "push of the revert of ${culprit:0:7} was rejected, main moved"; [[ -z $pin_culprit ]] || decided; exit 0
+  fi
+done
 if [[ -n $pin_culprit ]]; then
   alert MAIN-CI-AUTO-REVERT "culprit $culprit $subject; reverted as $(git -C "$wt" rev-parse --short HEAD)"
 else

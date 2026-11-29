@@ -59,10 +59,38 @@ failed_files() {
 run() { # [script args] -> out, rc
   rc=0; out=$(cd "$work" && bash "$script" --repo test/zenoforge "$@" 2>&1) || rc=$?
 }
+run_push_failure() {
+  local fake_bin=${work%/work}/bin
+  mkdir -p "$fake_bin"
+  export REAL_GIT PUSH_ATTEMPTS PUSH_SLEEPS PUSH_FAILURES PUSH_ERROR
+  REAL_GIT=$(command -v git)
+  PUSH_ATTEMPTS=${work%/work}/push-attempts PUSH_SLEEPS=${work%/work}/push-sleeps
+  PUSH_FAILURES=$1 PUSH_ERROR=$2
+  : >"$PUSH_ATTEMPTS"
+  : >"$PUSH_SLEEPS"
+  cat >"$fake_bin/git" <<'GIT'
+#!/usr/bin/env bash
+if [[ ${1:-} == -C && ${3:-} == push ]]; then
+  printf 'push\n' >>"$PUSH_ATTEMPTS"
+  if (( $(wc -l <"$PUSH_ATTEMPTS") <= PUSH_FAILURES )); then
+    printf '%s\n' "$PUSH_ERROR" >&2
+    exit 1
+  fi
+fi
+exec "$REAL_GIT" "$@"
+GIT
+  cat >"$fake_bin/sleep" <<'SLEEP'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >>"$PUSH_SLEEPS"
+SLEEP
+  chmod +x "$fake_bin/git" "$fake_bin/sleep"
+  PATH="$fake_bin:$PATH" run
+}
 origin_file_is() { [[ $(git -C "$bare" show "main:$1") == "$2" ]]; }
 origin_file_absent() { ! git -C "$bare" cat-file -e "main:$1" 2>/dev/null; }
 head_is() { [[ $(git -C "$bare" rev-parse main) == "$1" ]]; }
 alert_has() { [[ -f $ZF_ALERTS_FILE ]] && grep -q " $1 " "$ZF_ALERTS_FILE"; }
+no_conflict_alert() { ! alert_has MAIN-RED-REVERT-CONFLICT; }
 no_alerts() { [[ ! -f $ZF_ALERTS_FILE ]]; }
 subject_is() { [[ $(git -C "$bare" log -1 --format=%s main) == "$1" ]]; }
 alert_count_is() { [[ $(wc -l <"$ZF_ALERTS_FILE") -eq $1 ]]; }
@@ -308,6 +336,40 @@ check "(w) exit 0" exit_is 0
 check "(w) reverts the red commit after unrun commits" origin_file_is a.txt good
 check "(w) reports an automatic revert" alert_has MAIN-CI-AUTO-REVERT
 check "(w) does not report no culprit" no_output MAIN-RED-NO-CULPRIT
+
+case_dir x
+g=$(put a.txt good green); b=$(put a.txt bad "break")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+run_push_failure 2 'Connection timed out'
+check "(x) exit 0" exit_is 0
+check "(x) transient push failure is retried twice" test "$(wc -l <"$PUSH_ATTEMPTS")" -eq 3
+check "(x) retry delays are one then two seconds" test "$(<"$PUSH_SLEEPS")" = $'1\n2'
+check "(x) exactly two retry lines logged" test "$(grep -c 'git push: transient failure; retrying' <<<"$out" || :)" -eq 2
+check "(x) logs the first retry" grep -Fq 'retrying after 1s backoff (attempt 2/3)' <<<"$out"
+check "(x) logs the second retry" grep -Fq 'retrying after 2s backoff (attempt 3/3)' <<<"$out"
+check "(x) revert lands after retries" origin_file_is a.txt good
+check "(x) automatic revert alert written" alert_has MAIN-CI-AUTO-REVERT
+check "(x) no conflict alert written" no_conflict_alert
+
+case_dir y
+g=$(put a.txt good green); b=$(put a.txt bad "break")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+run_push_failure 3 '! [rejected] HEAD -> main (non-fast-forward)'
+check "(y) exit 0" exit_is 0
+check "(y) non-fast-forward is attempted once" test "$(wc -l <"$PUSH_ATTEMPTS")" -eq 1
+check "(y) no retry delay" test ! -s "$PUSH_SLEEPS"
+check "(y) main is unchanged" head_is "$b"
+check "(y) conflict alert written" alert_has MAIN-RED-REVERT-CONFLICT
+
+case_dir z
+g=$(put a.txt good green); b=$(put a.txt bad "break")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+run_push_failure 3 'Connection timed out'
+check "(z) exit 0" exit_is 0
+check "(z) transient push stops after three attempts" test "$(wc -l <"$PUSH_ATTEMPTS")" -eq 3
+check "(z) retry delays are one then two seconds" test "$(<"$PUSH_SLEEPS")" = $'1\n2'
+check "(z) main is unchanged" head_is "$b"
+check "(z) conflict alert written" alert_has MAIN-RED-REVERT-CONFLICT
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
