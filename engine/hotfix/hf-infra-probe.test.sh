@@ -23,6 +23,10 @@ out=$("$p/hf-infra-probe.sh" 2>&1) && { echo 'expected finding'; exit 1; }
 grep -q 'FINDING: container capped' <<< "$out"
 grep -q 'FINDING: 1 crash recoveries' <<< "$out"
 grep -Fxq override "$SSH_ARGS"
+printf '%s\n' '{"infra_probe":{"host":"host-choice"}}' > "$AGENT_HOME/hotfix.json"
+"$p/hf-infra-probe.sh" >/dev/null 2>&1 || true
+grep -Fxq host-choice "$SSH_ARGS" || { echo 'host hotfix target was ignored' >&2; exit 1; }
+printf '{}\n' > "$AGENT_HOME/hotfix.json"
 mv "$t/config/hotfix.json" "$t/override.json"
 "$p/hf-infra-probe.sh" >/dev/null 2>&1 || true
 grep -Fxq pack "$SSH_ARGS"

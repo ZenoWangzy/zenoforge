@@ -101,8 +101,13 @@ printf '{"workers":[{"pid":%s,"unit":"synthetic","type":"review","model":"gpt-6-
 
 # The Python generator must carry object-shaped implement_share through its normal config output.
 jq '.models.implement_share={zcode:50,codex:50} | .models.review=["gpt-6.1-terra","high"]' "$template" > "$runtime/config.json"
+mkdir -p "$AGENT_HOME/mac-autopilot"
+printf '%s\n' '{"max_workers":3,"daily_token_budget":42}' > "$AGENT_HOME/mac-autopilot/config.template.json"
 PYTHONPATH="$script_dir" python3 "$script_dir/gen_dashboard.py"
 dashboard_json="$(sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT")"
+jq -e '.config.max_workers == 3 and .config.daily_token_budget == 42' <<<"$dashboard_json" >/dev/null \
+  || fail 'dashboard does not report the host worker cap and budget'
+printf '{}\n' > "$AGENT_HOME/mac-autopilot/config.template.json"
 jq -e '.config.models.implement_share == {zcode:50,codex:50}' <<<"$dashboard_json" >/dev/null \
   || fail 'dashboard generator did not load and preserve the object-shaped model setting'
 jq -e '.config.models.review[0] == "gpt-6.1-terra" and .workers[0].model == "gpt-6-luna" and any(.live_workers.items[]; .owner == "pipeline" and .model == "gpt-6-luna")' <<<"$dashboard_json" >/dev/null \
