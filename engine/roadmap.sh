@@ -611,11 +611,19 @@ roadmap_issue_create() {
   if ! issue_json="$(timeout 20s gh issue view "$issue_number" --repo "$target_repo" --json number,title,body,state,labels)"; then
     echo "roadmap: issue #$issue_number was created at $created_url but could not be read for parent placement" >&2
     rm -rf -- "$temp_dir"
+    if [[ "${ZF_ROADMAP_ISSUE_CREATE_BEST_EFFORT_PLACEMENT:-0}" == 1 ]]; then
+      printf '%s\n' "$created_url"
+      return 0
+    fi
     return 1
   fi
   if ! roadmap_place_issue "$cache_file" "$issue_number" "$issue_json" "$source" "" "$stage" >/dev/null; then
     echo "roadmap: issue #$issue_number was created at $created_url but parent placement failed" >&2
     rm -rf -- "$temp_dir"
+    if [[ "${ZF_ROADMAP_ISSUE_CREATE_BEST_EFFORT_PLACEMENT:-0}" == 1 ]]; then
+      printf '%s\n' "$created_url"
+      return 0
+    fi
     return 1
   fi
   rm -rf -- "$temp_dir"
