@@ -98,6 +98,8 @@ elif grep -Eqi 'API rate limit exceeded|primary rate limit' "$stderr_file"; then
   error_class=rate
 fi
 response_bytes="$(wc -c < "$stdout_file" | tr -d '[:space:]')"
+git_subcommand="${ZF_GIT_MEASURE_SUBCOMMAND:-}"
+[[ "$git_subcommand" =~ ^[[:alnum:]_.-]+$ ]] || git_subcommand=""
 
 {
   sub="${1:-}"; endpoint=""
@@ -124,7 +126,7 @@ response_bytes="$(wc -c < "$stdout_file" | tr -d '[:space:]')"
     done
     caller="${caller##*/}"
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "${unit:-?}" "$caller" "$sub" "$endpoint" "$rc" \
-    "$(( (${EPOCHREALTIME/./} - start) / 1000 ))" "$error_class" "$cache_state" "$response_bytes" >> "$log"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "${unit:-?}" "$caller" "$sub" "$endpoint" "$rc" \
+    "$(( (${EPOCHREALTIME/./} - start) / 1000 ))" "$error_class" "$cache_state" "$response_bytes" "$git_subcommand" >> "$log"
 } 2>/dev/null
 exit "$rc"

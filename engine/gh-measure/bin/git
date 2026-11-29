@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+wrapper_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+real_git=""
+IFS=: read -r -a path_dirs <<< "${PATH:-}"
+for path_dir in "${path_dirs[@]}"; do
+  [[ -n "$path_dir" ]] || path_dir=.
+  candidate="$(cd -- "$path_dir" 2>/dev/null && pwd -P)/git" || continue
+  [[ -x "$candidate" && ! -d "$candidate" && ! "$candidate" -ef "${BASH_SOURCE[0]}" ]] || continue
+  real_git="$candidate"
+  break
+done
+[[ -n "$real_git" ]] || exit 127
+
+args=("$@")
+git_subcommand=""
+index=0
+while ((index < ${#args[@]})); do
+  case "${args[$index]}" in
+    -C|-c|--git-dir|--work-tree|--namespace|--config-env|--super-prefix)
+      index=$((index + 2))
+      ;;
+    -C?*|-c?*|--git-dir=*|--work-tree=*|--namespace=*|--config-env=*|--super-prefix=*|--exec-path=*)
+      index=$((index + 1))
+      ;;
+    --)
+      index=$((index + 1))
+      git_subcommand="${args[$index]:-}"
+      break
+      ;;
+    -p|-P|--paginate|--no-pager|--no-replace-objects|--no-optional-locks|--bare|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--exec-path|--help|--version)
+      index=$((index + 1))
+      ;;
+    -*)
+      index=$((index + 1))
+      ;;
+    *)
+      git_subcommand="${args[$index]}"
+      break
+      ;;
+  esac
+done
+[[ "$git_subcommand" =~ ^[[:alnum:]_.-]+$ ]] || git_subcommand=""
+export ZF_GIT_MEASURE_SUBCOMMAND="$git_subcommand"
+exec "$real_git" "$@"
