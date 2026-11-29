@@ -212,4 +212,30 @@ JSON
 }
 pr_share_case 20 1 4 20
 pr_share_case 100 5 0 100
+wall_run() { printf '{"id":%s,"name":"CI","event":"%s","head_branch":"agent/wall","head_sha":"%s","status":"completed","created_at":"2026-10-21T09:00:00Z","run_started_at":"2026-10-21T10:00:00Z","updated_at":"2026-10-21T%s:00Z"}' "$1" "$2" "$3" "$4"; }
+w="$test_env_root/ci-spend-wall-three"; mkdir -p "$w"; echo '{"units":[]}' > "$w/units.json"
+cat > "$w/fixture.json" <<JSON
+{"runs":[
+ $(wall_run 701 pull_request "$A1" 10:10),
+ $(wall_run 702 pull_request "$A2" 10:20),
+ $(wall_run 703 pull_request_target "$B1" 10:40),
+ $(wall_run 704 push "$B2" 11:30)],"jobs":{}}
+JSON
+wall_out="$(python3 "$script_dir/ci_spend.py" --runtime "$w" --now 2026-10-21T12:00:00Z --fixture "$w/fixture.json")"
+grep -Fq 'pr_wall_p50_min=20.0' <<<"$wall_out" || fail "PR wall median did not exclude push run: $wall_out"
+jq -e '.pr_wall_p50_min == null and .pr_wall_p90_min == null' "$w/ci-spend.json" >/dev/null \
+  || fail "small PR wall sample should not be scored: $(jq -c '[.pr_wall_p50_min,.pr_wall_p90_min]' "$w/ci-spend.json")"
+w="$test_env_root/ci-spend-wall-five"; mkdir -p "$w"; echo '{"units":[]}' > "$w/units.json"
+cat > "$w/fixture.json" <<JSON
+{"runs":[
+ $(wall_run 711 pull_request "$A1" 10:10),
+ $(wall_run 712 pull_request "$A2" 10:20),
+ $(wall_run 713 pull_request_target "$B1" 10:40),
+ $(wall_run 714 pull_request_target "$B2" 10:20),
+ $(wall_run 715 pull_request "$A1" 10:20),
+ $(wall_run 716 push "$A2" 11:30)],"jobs":{}}
+JSON
+python3 "$script_dir/ci_spend.py" --runtime "$w" --now 2026-10-21T12:00:00Z --fixture "$w/fixture.json" >/dev/null
+jq -e '.pr_wall_p50_min == 20 and .pr_wall_p90_min == 40' "$w/ci-spend.json" >/dev/null \
+  || fail "PR wall percentiles or five-run threshold wrong: $(jq -c '[.pr_wall_p50_min,.pr_wall_p90_min]' "$w/ci-spend.json")"
 echo 'ci_spend.test.sh: PASS'
