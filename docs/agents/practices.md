@@ -47,6 +47,7 @@ Add new rows as individual [practice fragments](practices.d/). Run `node tools/r
 
 | Practice | Enforcement | Source |
 |---|---|---|
+| PR failed and cancelled runner share uses all PR runner seconds; 20% remains healthy and 100% is its maximum. | test: `engine/mac-autopilot/ci_spend.test.sh`; test: `engine/mac-autopilot/node_health.test.sh` | [ADR-0021](../adr/0021-pr-failed-cancelled-runner-share.md) |
 | Before package builds and tests, pre-review self-check merges the fetched origin/main into a stale unit branch | test: `engine/mac-autopilot/self-check-main-sync.test.sh` | [commit 8bfaf0bc](https://github.com/ZenoWangzy/zenoforge/commit/8bfaf0bc728959b4e3ff24525e464825fbd649d0); [register row](../enforced-rules.md#rule-a93047ea2c23) |
 | Worker pushes on agent and hand branches use the trusted origin/main size counter and the unit's waiver before publishing | test: `engine/pre-push-guard.test.sh` | [issue #1460](https://github.com/ZenoWangzy/zenoforge/issues/1460); [register row](../enforced-rules.md#rule-8cccadfbdbc8) |
 | Agent and hand pushes to non-Zenoforge origins with code changes require a strict green test receipt for the exact pushed SHA; Zenoforge engine-origin pushes and documentation/skill-only changes remain exempt | test: `engine/pre-push-guard.test.sh` | [issue #1339](https://github.com/ZenoWangzy/zenoforge/issues/1339); [register row](../enforced-rules.md#rule-f3ce02dace49) |

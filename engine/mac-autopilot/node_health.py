@@ -21,6 +21,7 @@ from threading import Lock
 import arbiter_health, existing_walk_health, harvest_health, ledger_history, live_delivery, merge_wait, release_deps_health, metric_windows, fork_rate
 import line_holds, intake_laneless_health, wip_hold, flow_unstarted_health, gh_budget_health
 import release_age
+import ci_spend_health
 from cancel_audit import cancel_metrics, read_cancel_audit
 import release_batch
 import release_retained
@@ -78,8 +79,7 @@ CRITERIA = {**arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_wal
     # token bounds use cache-split history only and fall back here when no such sample is available.
     "workorders.ticket_tokens_p90": ("work-orders", "per-ticket worker fresh tokens p90, tickets closed in 7 d", 800_000, 4_800_000, False),
     "workorders.ticket_wall_p90": ("work-orders", "per-ticket worker wall minutes p90, tickets closed in 7 d", 38, 180, False),
-    "ci.waste_runner_pct":     ("ci+merge", "CI runner minutes that could not change a verdict %", 20, 35, False),
-    "ci.held_ready_pct":       ("ci+merge", "ready-to-merge units whose CI is held for hot patches %", 20, 50, False),
+    "ci.waste_runner_pct": ("ci+merge", "CI runner minutes that could not change a verdict %", 20, 35, False), "ci.held_ready_pct": ("ci+merge", "ready-to-merge units whose CI is held for hot patches %", 20, 50, False),
     "ci.cancel_deferred_per_day": ("ci+merge", "M1 audited cancelled runs/day: ci deferred", 0, 261, False),
     "ci.cancel_slot_wait_per_day": ("ci+merge", "M1 audited cancelled runs/day: ci wip", 0, 213, False),
     "ci.cancel_repair_per_day": ("ci+merge", "M1 audited cancelled runs/day: repair dispatched", 177, 354, False),
@@ -234,8 +234,7 @@ SOURCE = {**arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_heal
     "workorders.over_standard": "units.json + worker 日志：每单 token、员工分钟、返工轮、年龄对照下方工作单标准",
     "workorders.ticket_tokens_p90": "worker_cost.ticket_spend.fresh（未缓存输入 + 输出）按 units.json issue 归票；只纳入有缓存拆分的票（票的任一 run 没有用量记录就不算：GLM 与 claude 的 review 不写用量，7 天窗口内没有任何票全程有记录时为 NO-DATA），窗口 7 天，阈值取窗口前 30 天有缓存拆分的已关票 p50/p90；无可用历史时用静态 800k / 4.8M",
     "workorders.ticket_wall_p90": "worker 日志文件名起始 → 最后写入，按 units.json issue 归票（review/repair 日志文件名里的 PR 号经 unit.pr 归到 issue）；窗口 7 天，阈值取窗口前 30 天已关票 p50/p90",
-    "ci.waste_runner_pct": "ci-spend.json（ci_spend.py 每 30 分钟用 GitHub Actions jobs API 统计）",
-    "ci.held_ready_pct": "units.json：ready-to-merge 且带 ci_held_sha 的单数 ÷ 就绪单数",
+    "ci.waste_runner_pct": "ci-spend.json（ci_spend.py 每 30 分钟用 GitHub Actions jobs API 统计）", "ci.held_ready_pct": "units.json：ready-to-merge 且带 ci_held_sha 的单数 ÷ 就绪单数",
     "ci.cancel_deferred_per_day": "共享 actions-run-cancellations.jsonl：窗口内不同 run_id 的最后一个非空 reason=ci deferred ÷ 窗口小时 × 24；边界取冻结基线 M1。",
     "ci.cancel_slot_wait_per_day": "共享 actions-run-cancellations.jsonl：窗口内不同 run_id 的最后一个非空 reason=ci wip ÷ 窗口小时 × 24；边界取冻结基线 M1。",
     "ci.cancel_repair_per_day": "共享 actions-run-cancellations.jsonl：窗口内不同 run_id 的最后一个非空 reason=repair dispatched ÷ 窗口小时 × 24；边界取冻结基线 M1。",
@@ -283,7 +282,7 @@ CRITERIA.update({**line_holds.CRITERIA, **intake_laneless_health.CRITERIA, **flo
 MEANING.update({**line_holds.MEANING, **intake_laneless_health.MEANING, **flow_unstarted_health.MEANING, **station_standards.MEANING, **worker_cost.TOKEN_EFFICIENCY_MEANING})
 SOURCE.update({**line_holds.SOURCE, **intake_laneless_health.SOURCE, **flow_unstarted_health.SOURCE, **station_standards.SOURCE, **worker_cost.TOKEN_EFFICIENCY_SOURCE})
 # release.hours_since_release lives in release_age.py, for the same size-ratchet reason.
-for part in (release_age, release_retained, release_batch): CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
+for part in (release_age, release_retained, release_batch, ci_spend_health): CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
 # Where the time of a work order goes: wait vs work per phase, over the last TIME_SINK_HOURS (enough samples).
 # (description, statistic, healthy minutes, unhealthy minutes, meaning)
 TIME_SINK_HOURS = 24
@@ -1459,8 +1458,7 @@ def main():
     flow_details = {"entered": entered, "merged": merged, "wip_age": wip_rows, "wait_by_cause": wait_by_cause}
     ledger_ok = ledger_history.live_ledger_readable(a); metrics["ci.held_ready_pct"] = held_ready_pct(units, ledger_ok); metrics.update(flow_unstarted_health.collect(a, units, now, ledger_ok))
     spend = read_json(os.path.join(a, "ci-spend.json"))
-    fresh = ts(spend.get("sampled_at"))
-    metrics["ci.waste_runner_pct"] = spend.get("waste_pct") if fresh and (now - fresh).total_seconds() < 7200 else None
+    metrics["ci.waste_runner_pct"], metrics["ci.pr_failed_cancelled_runner_pct"] = ci_spend_health.collect(spend, ts(spend.get("sampled_at")), now)
     audit = read_cancel_audit(args.audit, repo)
     metrics.update(cancel_metrics(audit, now - timedelta(hours=24), now)[0])  # a 5 h window scaled to a day read one event as 4.8
     _, metrics["ci.priority_hold_runs_48h"] = cancel_metrics(audit, now - timedelta(hours=48), now)
@@ -1504,7 +1502,7 @@ def main():
     print(f"node health {now:%Y-%m-%dT%H:%MZ} window={args.hours:g}h tokens={tokens} runs={len(runs)}{future_note}")
     print(f"  {'node':<12} {'metric':<48} {'value':>7}  healthy  unhealthy  status")
     for node, mid, desc, v, healthy, unhealthy, higher, status in rows:
-        shown = "-" if v is None else f"{v:.0f}"
+        shown = "-" if v is None else (ci_spend_health.display_percent(v, healthy) if mid == "ci.pr_failed_cancelled_runner_pct" else f"{v:.0f}")
         op = ">=" if higher else "<="
         print(f"  {node:<12} {desc:<48} {shown:>7}  {op}{healthy:<6} {'<=' if higher else '>='}{unhealthy:<8} {status}" + (f"  {fork_detail}" if mid == "host.fork_rate_root_max" and fork_detail else "") + (f"\n  delivery    {ledger_history.uncovered_closes_line(delivery['details']['uncovered_closes_7d'])}" if mid == "delivery.issue_to_accept_p50_7d_hours" else ""))
         if mid == ledger_history.REJECTION_ID:

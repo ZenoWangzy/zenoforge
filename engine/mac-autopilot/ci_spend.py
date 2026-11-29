@@ -165,7 +165,9 @@ def classify(runs, minutes, approved):
     newest = {}
     for r in runs:
         newest.setdefault(r["branch"], r["head"])
-    total, by = 0.0, {"cancelled": 0.0, "superseded_unapproved": 0.0, "nonproduct_postsubmit": 0.0}
+    total = 0.0
+    pr_total_seconds, pr_failed_cancelled_seconds = 0, 0
+    by = {"cancelled": 0.0, "superseded_unapproved": 0.0, "nonproduct_postsubmit": 0.0}
     for r in runs:
         rows = minutes.get(str(r["id"]))
         if rows is None:
@@ -173,6 +175,12 @@ def classify(runs, minutes, approved):
         run_min = sum(m for _, m in rows)
         total += run_min
         cancelled = sum(m for c, m in rows if c == "cancelled")
+        if r["event"] in PR_EVENTS:
+            for conclusion, job_min in rows:
+                seconds = round(job_min * 60)
+                pr_total_seconds += seconds
+                if conclusion in ("failure", "cancelled"):
+                    pr_failed_cancelled_seconds += seconds
         if r["event"] == "workflow_dispatch" and r["branch"] == "main" and r["name"] == "CI" and r["skip_ci"]:
             by["nonproduct_postsubmit"] += run_min
         elif (r["event"] in PR_EVENTS and r["head"] != newest.get(r["branch"]) and r["head"] not in approved
@@ -183,6 +191,7 @@ def classify(runs, minutes, approved):
     waste = sum(by.values())
     return {"total_min": round(total), "waste_min": round(waste),
             "waste_pct": round(100 * waste / total, 1) if total else None,
+            "pr_failed_cancelled_pct": 100 * pr_failed_cancelled_seconds / pr_total_seconds if pr_total_seconds else None,
             "by_reason": {k: round(v) for k, v in by.items()}}
 
 

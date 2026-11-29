@@ -90,7 +90,7 @@ OWNER_ROWS = {
     "station:implement": ["merge.conflict_repairs_per_day"],
     "station:repair": ["efficiency.repair_phase_pct_7d", "loop.rework_token_pct", "repair.unchanged_head_token_pct"],
     "station:merge": ["flow.merge_rate_per_hour"],
-    "station:ci": ["ci.red_after_approve_pct", "ci.shared_append_rebase_conflict_pct"],
+    "station:ci": ["ci.red_after_approve_pct", "ci.shared_append_rebase_conflict_pct", "ci.pr_failed_cancelled_runner_pct"],
     "station:release": ["release.hours_waiting", "delivery.merged_not_live"],
 }
 # key -> label, kind, unit (stations are added from STATIONS)
