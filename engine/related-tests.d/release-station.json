@@ -1,0 +1,5 @@
+{
+  "engine/lib.d/release-station.sh": ["engine/release-station.test.sh"],
+  "engine/issue-pipeline.sh": ["engine/release-station.test.sh"],
+  "engine/related-tests.d/release-station.json": ["engine/release-station.test.sh"]
+}
