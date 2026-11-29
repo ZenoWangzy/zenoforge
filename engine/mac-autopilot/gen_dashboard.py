@@ -4,7 +4,7 @@ import json, os, glob, time, subprocess, calendar, re, sys
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live
-import coordination_observer
+import coordination_observer, dashboard_budget
 import ledger_history
 import repo_identity
 from config_paths import zf_config_file
@@ -16,7 +16,7 @@ _DEFAULT_ROOT = (_HERE.split("/.scratch-supervisor/autopi-versions/", 1)[0] if "
 ROOT = os.environ.get("MAC_AUTOPILOT_ROOT", _DEFAULT_ROOT)
 SUP = os.environ.get("MAC_AUTOPILOT_SUPERVISOR_DIR", os.path.join(ROOT, ".scratch-supervisor"))
 A = os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR", os.path.join(SUP, "autopi"))
-
+dashboard_budget.install(globals())
 units = ledger_history.load_units(A)
 workers = json.load(open(f"{A}/workers.json"))["workers"]
 cfg = json.load(open(f"{A}/config.json"))
@@ -174,12 +174,12 @@ for log_path in glob.glob(os.path.join(SUP, "*.worker.log")):
         candidates = [suffix, f"pr-{match.group(1)}" if match else ""]
         if suffix.isdigit(): candidates.append(f"pr-{suffix}")
         unit = next((candidate for candidate in candidates if candidate in unit_ids), None)
+    if not unit: continue
     try:
         with open(log_path, encoding="utf-8", errors="ignore") as source:
             log_text = source.read()
     except OSError:
         continue
-    if not unit: continue
     # legacy worker 日志带 "session id:" 页脚；--json 日志的 session id 在 thread.started 事件里
     session_ids = set(re.findall(r"session id: ([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})", log_text))
     session_ids |= set(re.findall(r'"thread_id":"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})"', log_text))

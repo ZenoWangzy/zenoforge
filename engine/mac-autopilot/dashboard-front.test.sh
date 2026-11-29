@@ -193,7 +193,30 @@ printf '{"reason":"marker in ZF_HOME","timestamp":"%s"}\n' "$pause_since" > "$ZF
 printf '{"reason":"marker in ZF_FACTORY_HOME","timestamp":"%s"}\n' "$pause_since" > "$ZF_FACTORY_HOME/PAUSE"
 
 # 1. 全部可用：阶段计数 / 滞留 / 顾问 / triage / 发布；每个数字都有标准和状态
-run
+mkfifo "$sup/unrelated.worker.log"
+ZF_ENGINE_DIR="$root/engine" ZF_CI_SUITES_LANE=lane-x timeout 60 python3 "$script_dir/gen_dashboard.py" \
+  || fail 'an unrelated worker log blocked dashboard generation'
+unlink "$sup/unrelated.worker.log"
+cp "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" "$f/partial-out.js"
+cp "$a/units.json" "$f/units-before-timeout.json"
+jq '.units[0].title = "updated during timed run"' "$a/units.json" > "$f/units-during-timeout.json"
+cp "$f/units-during-timeout.json" "$a/units.json"
+mkfifo "$sup/impl-1.worker.log"
+rc=0
+AUTOPI_DASHBOARD_BUDGET_SECONDS=5 MAC_AUTOPILOT_DASHBOARD_OUTPUT="$f/partial-out.js" \
+  ZF_ENGINE_DIR="$root/engine" ZF_CI_SUITES_LANE=lane-x timeout 30 python3 "$script_dir/gen_dashboard.py" || rc=$?
+fresh_rc=0
+AUTOPI_DASHBOARD_BUDGET_SECONDS=5 MAC_AUTOPILOT_DASHBOARD_OUTPUT="$f/partial-first.js" \
+  ZF_ENGINE_DIR="$root/engine" ZF_CI_SUITES_LANE=lane-x timeout 30 python3 "$script_dir/gen_dashboard.py" || fresh_rc=$?
+unlink "$sup/impl-1.worker.log"
+cp "$f/units-before-timeout.json" "$a/units.json"
+[[ "$rc" == 124 && "$fresh_rc" == 124 ]] || fail "budgeted dashboard returned $rc / $fresh_rc"
+sed 's/^window.DASH=//; s/;$//' "$f/partial-out.js" | jq -e \
+  '.partial == true and any(.units[]; .id == "pr-1" and .title == "updated during timed run") and (.front.stages | type) == "array"' >/dev/null \
+  || fail 'budgeted dashboard did not preserve completed and previously available sections'
+sed 's/^window.DASH=//; s/;$//' "$f/partial-first.js" | jq -e \
+  '.partial == true and any(.units[]; .id == "pr-1" and .title == "updated during timed run")' >/dev/null \
+  || fail 'budgeted dashboard did not create a first partial page'
 [[ $(grep -c '^runner$' "$FAKE_GH_LOG") == 1 ]] || fail 'dashboard did not make one keyed runner read'
 run
 [[ $(grep -c '^runner$' "$FAKE_GH_LOG") == 1 ]] || fail 'dashboard refetched runners before the shared five-minute TTL'

@@ -13,7 +13,11 @@
   "engine/mac-autopilot/dashboard_factory_live.py": [
     "engine/mac-autopilot/dashboard_factory_live.test.sh"
   ],
+  "engine/mac-autopilot/dashboard_budget.py": [
+    "engine/mac-autopilot/dashboard-front.test.sh"
+  ],
   "engine/mac-autopilot/dashboard.html": [
+    "engine/mac-autopilot/dashboard-attention.test.sh",
     "engine/mac-autopilot/dashboard-modules.test.sh",
     "engine/mac-autopilot/models-shape.test.sh"
   ],

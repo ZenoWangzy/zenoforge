@@ -61,6 +61,8 @@ const calm = {generated: iso, summary: {max_workers: 8, billable_daily_tokens: 1
   live_workers: {load5: 3, mem_avail_mb: 9000, items: [w("pipeline", "implement", 300, 2700, "ok")]}, units: [], totals: {ci: "success", suites: "success", merged_today: []},
   standards: {metrics: [], mechanisms: []}};
 eq("calm rows", dash.problems(calm, now), []);
+const partialRows = dash.problems({...calm, partial: true}, now).filter(r => r.kind === "stale");
+eq("partial dashboard is visibly stale", partialRows.map(({s, what, rule}) => [s, what, rule]), [["bad", "部分数据，可能过期", "生成超时"]]);
 const cpuRows = data => dash.problems(data, now).filter(r => r.kind === "cpu-pressure" || r.kind === "load");
 const psiHost = psi => ({...calm, live_workers: {load5: 27.5, ...(psi === undefined ? {} : {cpu_psi_avg60: psi}), mem_avail_mb: 9000, items: []}});
 eq("PSI 75 is bad above load5 16", cpuRows(psiHost(75)).map(({kind, s, val, rule}) => [kind, s, val, rule]),
