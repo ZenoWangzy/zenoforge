@@ -54,18 +54,32 @@ printf "readFileSync('docs/operating-recommendations.md');\n" > "$repo/packages/
 printf "readFileSync('operating-recommendations.md');\n" > "$repo/packages/example/tests/contracts.mjs"
 printf "readFileSync('scripts/agent/mac-autopilot/config.template.json');\n" > "$repo/packages/example/tests/other-config.mjs"
 printf '{"engine":"base"}\n' > "$repo/.zenoforge/build.json"
+cp "$runtime/engine/model-policy.default.json" "$repo/.zenoforge/model-policy.default.json"
+printf "readFileSync('.zenoforge/model-policy.default.json');\n" > "$repo/packages/example/model-policy.test.mjs"
+printf 'printf base\n' > "$repo/.zenoforge/guard.sh"
+printf "readFileSync('.zenoforge/guard.sh');\n" > "$repo/packages/example/guard.test.mjs"
+printf "readFileSync('.zenoforge/other/config.json'); readFileSync('.zenoforge/mac-autopilot/nested/config.json'); readFileSync('.zenoforge/config.json.bak');\n" \
+  > "$repo/packages/example/config-boundaries.test.mjs"
 printf '{"max_workers":0,"implement_cap":0}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
 printf "readFileSync('.zenoforge/mac-autopilot/config.template.json');\n" > "$repo/packages/example/factory.test.mjs"
 printf 'base pin fixture\n' > "$repo/.agents/pin-fixture.md"
-printf "readFileSync('.zenoforge/build.json'); readFileSync('.agents/pin-fixture.md');\n" \
+printf "readFileSync('.zenoforge/build.json'); readFileSync('.zenoforge/build/intended-changes.tsv'); readFileSync('.agents/pin-fixture.md');\n" \
   > "$repo/packages/example/pin.test.mjs"
+cat > "$repo/scripts/fixture-pin-hook.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == --build ]]; then
+  mkdir -p "$5/version/engine"
+  printf 'exit 0\n' > "$5/version/engine/engine-sync.sh"
+fi
+SH
 printf '# Rules\n' > "$repo/lessons/RULES.md"
 printf '# Catalog\n' > "$repo/lessons/CATALOG.md"
 printf 'base full lesson\n' > "$repo/lessons/full/generated.md"
 printf '{"id":"generated"}\n' > "$repo/lessons/pending/generated.json"
 printf "readFileSync('lessons/RULES.md'); readFileSync('lessons/CATALOG.md'); readFileSync('lessons/full/generated.md'); readFileSync('lessons/pending/generated.json');\n" \
   > "$repo/packages/example/lessons.test.mjs"
-command git -C "$repo" add docs packages .zenoforge .agents lessons
+command git -C "$repo" add docs packages .zenoforge .agents lessons scripts/fixture-pin-hook.sh
 command git -C "$repo" commit -qm 'fixture: seed doc references in tests'
 base="$(command git -C "$repo" rev-parse HEAD)"
 { printf 'function runMigrationNumberCheck() { return "main"; }\n'; cat "$repo/scripts/branch-delivery-preflight.mjs"; } > "$fixture/main.mjs"
@@ -190,6 +204,70 @@ fi
 grep -Fq 'land without [skip ci] (PR or CI-running commit) instead' "$fixture/referenced-doc.log" \
   || { cat "$fixture/referenced-doc.log" >&2; fail 'referenced-doc refusal omitted the corrective action'; }
 
+command git -C "$repo" checkout -q -B agent/issue-2017-model "$main"
+jq '.switches["roadmap-order"] |= not' "$repo/.zenoforge/model-policy.default.json" > "$fixture/model-policy-updated.json"
+cp "$fixture/model-policy-updated.json" "$repo/.zenoforge/model-policy.default.json"
+command git -C "$repo" add .zenoforge/model-policy.default.json
+command git -C "$repo" commit -qm '[skip ci] model policy: update defaults'
+if ! FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/model-policy.log" 2>&1; then
+  cat "$fixture/model-policy.log" >&2
+  fail 'land-direct-main refused a test-referenced model-policy-only commit'
+fi
+command git --git-dir="$remote" show main:.zenoforge/model-policy.default.json > "$fixture/model-policy-landed.json"
+cmp -s "$fixture/model-policy-updated.json" "$fixture/model-policy-landed.json" \
+  || fail 'model policy did not land on the fixture main branch'
+command git --git-dir="$remote" update-ref refs/heads/main "$main"
+command git -C "$repo" update-ref refs/remotes/origin/main "$main"
+
+command git -C "$repo" checkout -q -B agent/issue-2017-script "$main"
+printf 'printf updated\n' > "$repo/.zenoforge/guard.sh"
+command git -C "$repo" add .zenoforge/guard.sh
+command git -C "$repo" commit -qm '[skip ci] update guard'
+if run_lander > "$fixture/config-script.log" 2>&1; then
+  cat "$fixture/config-script.log" >&2
+  fail 'land-direct-main accepted a test-referenced script'
+fi
+grep -Fq 'changed file .zenoforge/guard.sh' "$fixture/config-script.log" \
+  || { cat "$fixture/config-script.log" >&2; fail 'script refusal omitted the changed file'; }
+grep -Fq 'packages/example/guard.test.mjs' "$fixture/config-script.log" \
+  || { cat "$fixture/config-script.log" >&2; fail 'script refusal omitted its test'; }
+
+command git -C "$repo" checkout -q -B agent/issue-2017-mixed "$main"
+printf 'printf updated\n' > "$repo/.zenoforge/guard.sh"
+cp "$fixture/model-policy-updated.json" "$repo/.zenoforge/model-policy.default.json"
+command git -C "$repo" add .zenoforge/guard.sh .zenoforge/model-policy.default.json
+command git -C "$repo" commit -qm '[skip ci] update model and guard'
+if run_lander > "$fixture/config-mixed.log" 2>&1; then
+  cat "$fixture/config-mixed.log" >&2
+  fail 'land-direct-main accepted a config and a test-referenced script'
+fi
+grep -Fq 'changed file .zenoforge/guard.sh' "$fixture/config-mixed.log" \
+  || { cat "$fixture/config-mixed.log" >&2; fail 'mixed config refusal omitted the script'; }
+
+command git -C "$repo" checkout -q -B agent/issue-2017-configs "$main"
+cp "$fixture/model-policy-updated.json" "$repo/.zenoforge/model-policy.default.json"
+printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
+command git -C "$repo" add .zenoforge/model-policy.default.json .zenoforge/mac-autopilot/config.template.json
+command git -C "$repo" commit -qm '[SKIP CI] update multiple configs'
+if ! run_skip_ci_policy > "$fixture/multiple-configs.log" 2>&1; then
+  cat "$fixture/multiple-configs.log" >&2
+  fail 'skip-ci policy refused multiple test-referenced config files'
+fi
+
+for config_path in .zenoforge/other/config.json .zenoforge/mac-autopilot/nested/config.json .zenoforge/config.json.bak; do
+  command git -C "$repo" checkout -q -B agent/issue-2017-outside-config "$main"
+  mkdir -p "$repo/${config_path%/*}"
+  printf '{}\n' > "$repo/$config_path"
+  command git -C "$repo" add "$config_path"
+  command git -C "$repo" commit -qm '[skip ci] update another file'
+  if run_skip_ci_policy > "$fixture/outside-config.log" 2>&1; then
+    cat "$fixture/outside-config.log" >&2
+    fail "skip-ci policy exempted $config_path"
+  fi
+  grep -Fq "changed file $config_path" "$fixture/outside-config.log" \
+    || { cat "$fixture/outside-config.log" >&2; fail "refusal omitted $config_path"; }
+done
+
 command git -C "$repo" checkout -q -B agent/issue-775 "$main"
 printf 'An unreferenced guide\n' > "$repo/docs/unreferenced-guide.md"
 command git -C "$repo" add docs/unreferenced-guide.md
@@ -211,6 +289,61 @@ if ! run_skip_ci_policy > "$fixture/pin-only.log" 2>&1; then
   cat "$fixture/pin-only.log" >&2
   fail 'skip-ci policy refused a pin-only build manifest change'
 fi
+
+command git -C "$repo" checkout -q -B agent/issue-2017-pin-intended "$main"
+mkdir -p "$repo/.zenoforge/build"
+printf '{"engine":"pinned","hook":"scripts/fixture-pin-hook.sh"}\n' > "$repo/.zenoforge/build.json"
+printf 'engine/config\tverified engine change\n' > "$repo/.zenoforge/build/intended-changes.tsv"
+command git -C "$repo" add .zenoforge/build.json .zenoforge/build/intended-changes.tsv
+command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
+if ! FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/pin-intended.log" 2>&1; then
+  cat "$fixture/pin-intended.log" >&2
+  fail 'land-direct-main refused a pin with intended changes'
+fi
+command git --git-dir="$remote" show main:.zenoforge/build.json | grep -Fq '"engine":"pinned"' \
+  || fail 'pin manifest did not land on the fixture main branch'
+command git --git-dir="$remote" show main:.zenoforge/build/intended-changes.tsv | grep -Fq 'verified engine change' \
+  || fail 'intended changes did not land on the fixture main branch'
+command git --git-dir="$remote" update-ref refs/heads/main "$main"
+command git -C "$repo" update-ref refs/remotes/origin/main "$main"
+
+command git -C "$repo" checkout -q -B agent/issue-2017-pin-extra-config "$main"
+printf '{"engine":"pinned"}\n' > "$repo/.zenoforge/build.json"
+cp "$fixture/model-policy-updated.json" "$repo/.zenoforge/model-policy.default.json"
+command git -C "$repo" add .zenoforge/build.json .zenoforge/model-policy.default.json
+command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
+if run_skip_ci_policy > "$fixture/pin-extra-config.log" 2>&1; then
+  cat "$fixture/pin-extra-config.log" >&2
+  fail 'skip-ci policy exempted a pin with another config file'
+fi
+grep -Fq 'changed file .zenoforge/build.json' "$fixture/pin-extra-config.log" \
+  || { cat "$fixture/pin-extra-config.log" >&2; fail 'extra-config pin refusal omitted the manifest'; }
+
+command git -C "$repo" checkout -q -B agent/issue-2017-pin-extra-file "$main"
+mkdir -p "$repo/.zenoforge/build"
+printf '{"engine":"pinned"}\n' > "$repo/.zenoforge/build.json"
+printf 'engine/config\tverified engine change\n' > "$repo/.zenoforge/build/intended-changes.tsv"
+printf 'An unreferenced guide\n' > "$repo/docs/unreferenced-guide.md"
+command git -C "$repo" add .zenoforge/build.json .zenoforge/build/intended-changes.tsv docs/unreferenced-guide.md
+command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
+if run_skip_ci_policy > "$fixture/pin-extra-file.log" 2>&1; then
+  cat "$fixture/pin-extra-file.log" >&2
+  fail 'skip-ci policy exempted a pin with intended changes and an extra file'
+fi
+grep -Fq 'changed file .zenoforge/build.json' "$fixture/pin-extra-file.log" \
+  || { cat "$fixture/pin-extra-file.log" >&2; fail 'extra-file pin refusal omitted the manifest'; }
+
+command git -C "$repo" checkout -q -B agent/issue-2017-pin-no-manifest "$main"
+mkdir -p "$repo/.zenoforge/build"
+printf 'engine/config\tverified engine change\n' > "$repo/.zenoforge/build/intended-changes.tsv"
+command git -C "$repo" add .zenoforge/build/intended-changes.tsv
+command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
+if run_skip_ci_policy > "$fixture/pin-no-manifest.log" 2>&1; then
+  cat "$fixture/pin-no-manifest.log" >&2
+  fail 'skip-ci policy exempted intended changes without the pin manifest'
+fi
+grep -Fq 'changed file .zenoforge/build/intended-changes.tsv' "$fixture/pin-no-manifest.log" \
+  || { cat "$fixture/pin-no-manifest.log" >&2; fail 'missing-manifest pin refusal omitted intended changes'; }
 
 command git -C "$repo" checkout -q -B agent/issue-778 "$main"
 printf '{"engine":"pinned"}\n' > "$repo/.zenoforge/build.json"
@@ -261,12 +394,10 @@ command git -C "$repo" checkout -q -B agent/issue-1956-subject "$main"
 printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
 command git -C "$repo" add .zenoforge/mac-autopilot/config.template.json
 command git -C "$repo" commit -qm '[skip ci] config: resume workers'
-if run_skip_ci_policy > "$fixture/factory-other-subject.log" 2>&1; then
+if ! run_skip_ci_policy > "$fixture/factory-other-subject.log" 2>&1; then
   cat "$fixture/factory-other-subject.log" >&2
-  fail 'skip-ci policy exempted factory config with a different subject'
+  fail 'skip-ci policy refused factory config with a different subject'
 fi
-grep -Fq 'changed file .zenoforge/mac-autopilot/config.template.json' "$fixture/factory-other-subject.log" \
-  || { cat "$fixture/factory-other-subject.log" >&2; fail 'factory subject refusal omitted the config'; }
 
 command git -C "$repo" checkout -q -B agent/issue-1956-mixed "$main"
 printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"

@@ -1,12 +1,27 @@
 source "$land_script_dir/rule-file-paths.sh"
 
 skip_ci_test_reference_exemption() {
-  local subject="$1" changed_file kind pack_rel="${ZF_PACK_REL:-engine}"
+  local subject="$1" changed_file kind pack_rel="${ZF_PACK_REL:-engine}" all_config=1 pin_build=0
   shift
   if [[ "$subject" == '[skip ci] chore(engine): pin zenoforge '* ]]; then
-    (($# == 1)) && [[ "$1" == .zenoforge/build.json ]]
+    for changed_file in "$@"; do
+      case "$changed_file" in
+        .zenoforge/build.json) pin_build=1 ;;
+        .zenoforge/build/intended-changes.tsv) ;;
+        *) return 1 ;;
+      esac
+    done
+    ((pin_build))
     return
   fi
+  (($# > 0)) || all_config=0
+  for changed_file in "$@"; do
+    if [[ ! "$changed_file" =~ ^\.zenoforge/([^/]*|mac-autopilot/[^/]*)\.json$ ]]; then
+      all_config=0
+      break
+    fi
+  done
+  ((all_config)) && return 0
   if [[ "$subject" == '[skip ci] chore(factory): '* ]]; then
     (($# == 1)) && [[ "$1" == .zenoforge/mac-autopilot/config.template.json ]]
     return
