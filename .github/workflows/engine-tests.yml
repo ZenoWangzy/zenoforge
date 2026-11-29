@@ -7,6 +7,7 @@ on:
     paths:
       - engine/**
       - tools/**
+      - docs/adr/**
       - .github/workflows/engine-tests.yml
       - tools/merge-pr.sh
       - tools/merge-pr-bootstrap.sh
@@ -56,6 +57,9 @@ concurrency:
 jobs:
   select:
     if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-24.04
     outputs:
       suites: ${{ steps.select.outputs.suites }}
@@ -69,6 +73,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check ADR number collisions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/check-pr-adr-numbers.mjs
       - id: select
         env:
           BASE_REF: ${{ github.base_ref }}

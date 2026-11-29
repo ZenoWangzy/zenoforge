@@ -6,6 +6,7 @@ Each row names one practice, its check, and the source that records why the fact
 
 | Practice | Enforcement | Source |
 |---|---|---|
+| A new ADR uses a number absent from origin/main and earlier open PRs; the earlier PR keeps contested numbers, while edits pass. | test: `tools/check-pr-adr-numbers.test.mjs`; gate: `tools/check-pr-adr-numbers.mjs` | [issue #1842](https://github.com/ZenoWangzy/zenoforge/issues/1842); [register row](../enforced-rules.md#rule-51f21503efd5); [ADR-0015](../adr/0015-prs-use-unique-adr-numbers.md) |
 | The factory removes human handoffs; ready-for-human and needs-info are gaps. | test: `engine/run-triage.test.sh` | [ADR-0004](../adr/0004-human-exits-are-gaps.md); [AGENTS.md#L3](../../AGENTS.md#L3) |
 | Factory terms use the root glossary. | advisory: skill: `.agents/skills/domain-modeling/SKILL.md` | [upstream domain-modeling](https://github.com/mattpocock/skills/blob/abeeaf95660ba9e8b7c753eb38f441ca707a8823/domain-modeling/SKILL.md); [GLOSSARY.md](../../GLOSSARY.md); [AGENTS.md#L7](../../AGENTS.md#L7) |
 | Route work through ask-zeno and follow the shortest applicable skill chain. | advisory: skill: `.agents/skills/ask-zeno/SKILL.md` | [issue #1422](https://github.com/ZenoWangzy/zenoforge/issues/1422); [AGENTS.md#L12](../../AGENTS.md#L12); [AGENTS.md#L26](../../AGENTS.md#L26); [AGENTS.md#L27](../../AGENTS.md#L27) |

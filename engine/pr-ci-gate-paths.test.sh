@@ -78,7 +78,7 @@ for wf in engine-tests cli-tests; do
       || fail "engine-tests.yml pull_request paths lost its workflow self-trigger"
   fi
   for g in "${globs[@]}"; do
-    [[ $wf == engine-tests && ( $g == 'engine/**' || $g == 'tools/**' || $g == "$engine_tests_self_trigger" ) ]] && continue
+    [[ $wf == engine-tests && ( $g == 'engine/**' || $g == 'tools/**' || $g == 'docs/adr/**' || $g == "$engine_tests_self_trigger" ) ]] && continue
     sample="${g//\*\*/sample.sh}"
     [[ "$sample" =~ $regex ]] || fail "$wf.yml path $g is not a gate file in merge-pr.sh"
   done
