@@ -390,7 +390,7 @@ self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quo
   local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure sid session_file
   id="$(jqf -r .id <<<"$u")"
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
-  sid="$(jqf -r 'if .sessions.repair.provider == "codex" then .sessions.repair.id // empty else empty end' <<<"$u")"; if [[ "$sid" =~ $SESSION_RE ]]; then
+  sid="$(jqf -r 'if .sessions.repair == null then .session_ids.repair // empty elif .sessions.repair.provider == "codex" then .sessions.repair.id // empty else empty end' <<<"$u")"; if [[ "$sid" =~ $SESSION_RE ]]; then
     session_file="$(session_file_for_id "$sid")" || return 1
     if [[ -z "$session_file" ]]; then
       self_check_red_to_repair "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")" "session-files-missing session=$sid" || return 1
