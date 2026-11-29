@@ -601,7 +601,7 @@ const repoPanels = D => (D.repo_sections||[]).map(r => {
   const c = r.counts || {}, f = r.factory_live || {}, merged = f.merge_lane_today || [];
   const cell = (label,value) => `<div class="ts-m" title="GitHub repo:${esc(r.repo)}"><span>${label}</span><b>${value==null?"未读取":num(value)}</b></div>`;
   const cells = [["开放 Issue",c.issues_open],["待实现",c.ready_for_agent],["开放 PR",c.prs_open],["24 小时合并 PR",c.prs_merged_24h]].map(([label,value]) => cell(label,value)).join("");
-  const row = (w,waiting) => `<div class="srow"><div class="nm">${esc(w.key||w.task||"worker")}</div><b>${w.age_s==null?"—":fDur(w.age_s)}</b><div class="sub">${waiting?`等待容量门${w.waiter_ahead?` · 前方 ${esc(w.waiter_ahead)}`:""}`:"运行中"}</div></div>`;
+  const row = (w,waiting) => `<div class="srow"><div class="nm">${esc(w.key||w.task||"worker")}</div><b>${w.age_s==null?"—":fDur(w.age_s)}</b><div class="sub">${waiting?`等待容量门${w.waiter_ahead?` · 前方 ${esc(w.waiter_ahead)}`:""}`:"运行中"}${w.model?` · ${esc(w.model)}`:""}</div></div>`;
   const workers = (r.workers||[]).map(w => row(w,false)).join("");
   const waiters = (r.waiters||[]).map(w => row(w,true)).join("");
   const lunaRows = (f.luna_workers||[]).map(w => '<div class="srow"><div class="nm">'+esc(w.key||"worker")+(w.issue!=null?" · #"+esc(w.issue):"")+'</div><b>'+esc(w.started_at||"—")+'</b><div class="sub">'+fDur(w.age_s)+" · "+esc(w.state||"")+(w.rc==null?" · rc —":" · rc "+esc(w.rc))+'</div></div>').join("");
