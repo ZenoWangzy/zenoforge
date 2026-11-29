@@ -789,10 +789,15 @@ model_policy_model_allowed_for_role() {
 REVIEW_IDENTITY_FAMILY_TABLE_SOURCE=""
 REVIEW_IDENTITY_FAMILY_TABLE=""
 review_identity_family() {
-  local identity="$1" family pattern
-  if [[ "$REVIEW_IDENTITY_FAMILY_TABLE_SOURCE" != "$MODEL_POLICY_DEFAULT" ]]; then
-    REVIEW_IDENTITY_FAMILY_TABLE="$(jq -r '.model_families | to_entries[] as $entry | $entry.value[] | "\($entry.key)\t\(.)"' "$MODEL_POLICY_DEFAULT" 2>/dev/null)" || return 1
-    REVIEW_IDENTITY_FAMILY_TABLE_SOURCE="$MODEL_POLICY_DEFAULT"
+  local identity="$1" family pattern policy source="${MODEL_POLICY_DEFAULT}:${MODEL_POLICY_FILE:-}"
+  if [[ "$REVIEW_IDENTITY_FAMILY_TABLE_SOURCE" != "$source" ]]; then
+    if [[ -s "${MODEL_POLICY_FILE:-}" ]]; then
+      policy="$(model_policy_effective_live_json "$MODEL_POLICY_FILE")" || return 1
+    else
+      policy="$(cat "$MODEL_POLICY_DEFAULT")" || return 1
+    fi
+    REVIEW_IDENTITY_FAMILY_TABLE="$(jq -r '.model_families | to_entries[] as $entry | $entry.value[] | "\($entry.key)\t\(.)"' <<<"$policy" 2>/dev/null)" || return 1
+    REVIEW_IDENTITY_FAMILY_TABLE_SOURCE="$source"
   fi
   while IFS=$'\t' read -r family pattern; do
     [[ -n "$family" && -n "$pattern" ]] || continue
