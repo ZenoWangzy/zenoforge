@@ -26,4 +26,5 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0020](0020-git-credential-helper-attribution.md) | Credential helper rows carry the Git subcommand that started them. | accepted | credential helper, Git subcommand, gh measurement row |
 | [0022](0022-deployment-status-cache-ttl.md) | Dashboard and queue-reconcile deployment status reads use a bounded shared cache. | accepted | production deployment, deployment ID, status, TTL |
 | [0023](0023-main-push-concurrency.md) | Main push concurrency favors queue time over per-commit verdicts. | accepted | main push, pending run, per-commit verdict, main-red-revert |
+| [0025](0025-aged-pr-reservation-and-recovery.md) | Aged PR actions reserve work before unlocked GitHub writes and recover on the next tick. | accepted | aged PR, scheduler lock, refill, reservation, recovery |
 | [0028](0028-add-only-index-fragments.md) | Independent entries avoid shared index conflicts. | accepted | ADR, practice, health row, size baseline, merge lane |

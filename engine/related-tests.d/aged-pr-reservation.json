@@ -1,0 +1,9 @@
+{
+  "engine/mac-autopilot/scheduler.d/aged-pr-actions.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
+  "engine/mac-autopilot/scheduler.d/aged-pr-reservations.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
+  "engine/mac-autopilot/scheduler.d/orphan-prs.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
+  "engine/mac-autopilot/scheduler.d/dispatch.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
+  "engine/mac-autopilot/scheduler.d/intake.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
+  "engine/mac-autopilot/scheduler.d/merge-lane.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh"],
+  "engine/mac-autopilot/scheduler.d/worker-scope.sh": ["engine/mac-autopilot/worker-scope-start-timeout.test.sh", "engine/mac-autopilot/aged-pr-lifecycle.test.sh"]
+}

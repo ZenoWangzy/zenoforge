@@ -1,4 +1,6 @@
 declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/aged-pr-reservations.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/aged-pr-actions.sh"
 
 # ---------- 4b. 环节 SLO 护栏：每个等待环节有预算，超了写 alerts/slo.md（每单元每次停留只报一次） ----------
 handoff_pr_waiting() { # PR issue: unresolved handoffs retain every associated PR
@@ -190,8 +192,8 @@ ${body:0:2000}
 ## 说明
 旧 PR 经三分类判定为「仍需要」，未合入的改动按原意图在当前 main 上重做；原 PR 已关闭，理由见其 PR 评论。"
 }
-aged_pr_close() { # prn branch age behind class reason [new-issue] → 0 关闭成功
-  local prn="$1" branch="$2" age="$3" behind="$4" class="$5" reason="$6" m="${7:-}" unit_id comment
+aged_pr_close_write() {
+  local prn="$1" branch="$2" age="$3" behind="$4" class="$5" reason="$6" m="${7:-}" comment
   comment="Autopilot 旧 PR 生命周期（#4360）：关闭此 PR。
 - 分类：${class}
 - 理由：${reason}
@@ -201,13 +203,16 @@ aged_pr_close() { # prn branch age behind class reason [new-issue] → 0 关闭�
     say "aged PR#$prn: close failed; retry next round"
     return 1
   fi
-  unit_id="$(jqf -r --argjson p "$prn" '[.units[] | select(.pr == $p) | .id] | first // empty' "$UNITS")"
-  [[ -n "$unit_id" ]] && set_unit "$unit_id" "$(hist aged-triage "${class}: ${reason}") | .stage=\"closed\""
   say "aged PR#$prn ($branch): ${class} — ${reason}${m:+; reopened as #${m}}"
   return 0
 }
+aged_pr_close() {
+  local unit_id
+  aged_pr_close_write "$@" || return 1
+  unit_id="$(jqf -r --argjson p "$1" '[.units[] | select(.pr == $p) | .id] | first // empty' "$UNITS")"
+  [[ -z "$unit_id" ]] || set_unit "$unit_id" "$(hist aged-triage "${5}: ${6}") | .stage=\"closed\""
+}
 aged_pr_row_revalidate() { # 锁释放过之后（yield 或分类让锁）重取：PR 行未变、live_prs 重读；1 = 这一行跳过
-  pr_json="$(tick_prs)" || return 1
   jqf -e --argjson p "$prn" --arg branch "$branch" --arg head "$head" --arg created "$created" \
     'any(.[]; .number==$p and .baseRefName=="main" and .headRefName==$branch and .headRefOid==$head and .createdAt==$created)' \
     <<<"$pr_json" >/dev/null || return 1
@@ -216,10 +221,7 @@ aged_pr_row_revalidate() { # 锁释放过之后（yield 或分类让锁）重取
       | select(((.supervisor_owned // false) == true) or (([.history[]?.at // empty | try fromdateiso8601 catch 0] | max // 0) > $cut)) | .pr]' <(units_history_doc))"
   return 0
 }
-aged_pr_classify() { # 一个超龄候选的只读慢分类（gh issue view / git cherry / merge-tree / diff / cat-file / gh pr view），
-  # 由 phase_yield_lock_batch 放到台账锁外跑（#541：这串 git/gh 曾在锁内占 770s，补派 15 分钟拿不到锁）；
-  # 结论写 action/close_class/close_reason（与意图摘要），动作由调用方重取锁并重校验后在锁内执行。
-  # 中间层 phase_yield_lock_batch 自带 local rc，这里的草稿变量必须 local，别把它的 rc 写花。
+aged_pr_classify() {
   local rc mt plus total files f missing file_total issue_json
   action="" close_class="" close_reason=""
   # 原 ticket 已关闭：意图已有结局，这个 PR 不再承载活的东西。
@@ -276,21 +278,38 @@ aged_pr_classify() { # 一个超龄候选的只读慢分类（gh issue view / gi
   action=reopen
   return 0
 }
+aged_pr_collect() {
+  tick_prs_prime
+  pr_json="${TICK_PRS:-}"
+  [[ -n "$pr_json" ]] || return 1
+  git -C "$ROOT" fetch -q origin $(jqf -r 'map(select(.baseRefName == "main" and (.headRefName | test("^(agent|hand)/"))) | .headRefName) | unique | .[]' <<<"$pr_json") 2>/dev/null || true
+}
+aged_pr_candidate_behind() {
+  behind=""
+  if git -C "$ROOT" rev-parse -q --verify "$head^{commit}" >/dev/null 2>&1; then
+    behind="$(git -C "$ROOT" rev-list --count "$head..$main_ref" 2>/dev/null)"
+  fi
+}
+aged_pr_classify_candidate() {
+  aged_pr_classify
+  tick_prs_changed
+  tick_prs_prime
+  pr_json="${TICK_PRS:-}"
+  [[ -n "$pr_json" ]]
+}
 aged_pr_lifecycle() {
   local last pr_json rows prn branch head created created_epoch age behind n intent_title intent_body
   local action close_class close_reason
-  local live_prs done_n=0 left=0 max="${AGED_PR_MAX:-6}" main_ref="refs/remotes/origin/main" m_url m_n
+  local live_prs done_n=0 left=0 max="${AGED_PR_MAX:-6}" main_ref="refs/remotes/origin/main"
   [[ "${HANDOFF_CENSUS_PARTIAL:-0}" != 1 ]] || { say "aged PR lifecycle deferred: handoff PR census unavailable"; return 0; }
+  aged_pr_recover
   last="$(cat "$A/aged-pr-check.epoch" 2>/dev/null || true)"
   [[ "$last" =~ ^[0-9]+$ ]] && (( NOW_EPOCH - last < ${AGED_PR_CHECK_SECONDS:-3600} )) && return 0
   echo "$NOW_EPOCH" > "$A/aged-pr-check.epoch"
-  tick_prs_prime
-  pr_json="$(tick_prs 2>/dev/null)" || return 0
+  slow_call_yield aged_pr_lifecycle aged_pr_collect || return 0
   rows="$(jqf -r 'map(select(.baseRefName == "main" and (.headRefName | test("^(agent|hand)/"))))
       | sort_by(.createdAt) | .[]
       | [.number, .headRefName, .headRefOid, .createdAt] | @tsv' <<<"$pr_json")"
-  # 一次批量取回所有候选分支的对象，之后 patch-id/merge-tree/落后计数全是本地判定。
-  git -C "$ROOT" fetch -q origin $(jqf -r 'map(select(.baseRefName == "main" and (.headRefName | test("^(agent|hand)/"))) | .headRefName) | unique | .[]' <<<"$pr_json") 2>/dev/null || true
   # 超龄指无人推进：台账单元在年龄窗口内还有历史记录的 PR 是在途工作，不分类（10-29 同一拍关掉了刚复审 READY 的 #4004 和刚交付全绿的 #4022）。
   # supervisor-owned 热修单元同样视为在途：推进者是热修 supervisor 会话，台账里没有它的节拍，不能据此分类关 PR。
   live_prs="$(jqf -c --argjson cut "$((NOW_EPOCH - AGED_PR_AGE_SECONDS))" '[.units[]
@@ -298,9 +317,6 @@ aged_pr_lifecycle() {
       | select(((.supervisor_owned // false) == true) or (([.history[]?.at // empty | try fromdateiso8601 catch 0] | max // 0) > $cut)) | .pr]' <(units_history_doc))"
   while IFS=$'\t' read -r prn branch head created; do
     scheduler_lock_yield_between_units || return 1
-    if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then
-      aged_pr_row_revalidate || continue
-    fi
     [[ "$prn" =~ ^[0-9]+$ && "$head" =~ $SHA_RE ]] || continue
     jq -e --argjson p "$prn" 'index($p) != null' <<<"$live_prs" >/dev/null && continue
     n="$(aged_pr_intent_issue "$branch")"
@@ -308,34 +324,17 @@ aged_pr_lifecycle() {
     created_epoch="$(ap_iso_epoch "$created")"
     [[ "$created_epoch" =~ ^[0-9]+$ && "$created_epoch" -gt 0 ]] || continue
     age=$(( NOW_EPOCH - created_epoch ))
-    behind=""
-    if git -C "$ROOT" rev-parse -q --verify "$head^{commit}" >/dev/null 2>&1; then
-      behind="$(git -C "$ROOT" rev-list --count "$head..$main_ref" 2>/dev/null)"
-    fi
+    slow_call_yield aged_pr_lifecycle aged_pr_candidate_behind || continue
     if (( age <= AGED_PR_AGE_SECONDS )) && [[ "${behind:-0}" -le $AGED_PR_BEHIND_COMMITS ]]; then continue; fi
     if (( done_n >= max )); then left=$((left + 1)); continue; fi
-    # 只读慢分类让开台账锁（phase_yield_lock_batch，与 mark_supervisor_owned_units 同一个让锁窗口），重取后先按
-    # yielded 分支同款重校验，动作（开新票/关旧票/关 PR/台账写）全部回到锁内。
-    phase_yield_lock_batch aged_pr_classify || return 1
-    phase_mark aged_pr_lifecycle
+    intent_title=""; intent_body=""
+    slow_call_yield aged_pr_lifecycle aged_pr_classify_candidate || continue
     aged_pr_row_revalidate || continue
     jq -e --argjson p "$prn" 'index($p) != null' <<<"$live_prs" >/dev/null && continue
-    if [[ "$action" == close ]]; then
-      aged_pr_close "$prn" "$branch" "$age" "${behind:-?}" "$close_class" "$close_reason" "" || continue
-      done_n=$((done_n + 1)); continue
-    fi
-    [[ "$action" == reopen ]] || continue
-    m_url="$(scheduler_auto_filed_issue_create --title "重做（旧 PR #${prn}）：${intent_title}" \
-      --body "$(aged_pr_ticket_body "$prn" "$branch" "$age" "${behind:-?}" "$n" "$intent_title" "$intent_body")" \
-      --label ready-for-agent 2>/dev/null)" || { say "aged PR#$prn: new ticket create failed; retry next round"; continue; }
-    m_n="${m_url##*/}"
-    [[ "$m_n" =~ ^[0-9]+$ ]] || { say "aged PR#$prn: new ticket URL unparsable: ${m_url:-empty}; PR left open"; continue; }
-    if [[ -n "$n" ]]; then
-      gh issue close "$n" --comment "Autopilot 旧 PR 生命周期（#4360）：此票的意图已按当前 main 重开为 #${m_n}（原 PR #${prn} 超龄关闭，新票带原意图摘要）。本票随之关闭，如有问题请 reopen。" >/dev/null 2>&1 \
-        && { (scheduler_scope_lib gh-key-cache && gh_issue_state_invalidate "${REPO:-${ZF_REPO:-}}" "$n") || :; } \
-        || say "aged PR#$prn: supersede-close of issue #$n failed; new ticket #${m_n} stands"
-    fi
-    aged_pr_close "$prn" "$branch" "$age" "${behind:-?}" "仍需要" "原意图已按新 main 重开为 #${m_n}" "$m_n" || continue
+    handoff_pr_waiting "$prn" "${n:-0}" && continue
+    [[ "$action" == close || "$action" == reopen ]] || continue
+    aged_pr_reserve || continue
+    aged_pr_resume "$A/.aged-pr-reservations/pr-$prn.json" || continue
     done_n=$((done_n + 1))
   done <<<"$rows"
   scheduler_lock_yield_between_units || return 1

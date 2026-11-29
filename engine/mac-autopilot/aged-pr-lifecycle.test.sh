@@ -95,6 +95,7 @@ A="$MAC_AUTOPILOT_RUNTIME_DIR"
 # around `command gh`) would otherwise shadow it and every census would hit real gh.
 gh() {
   local n c num t b url arg
+  if [[ "${SCHED_LOCK_HELD:-false}" == true ]]; then gh_under_lock_record "$@" || return $?; fi
   if [[ "${AGED_LOCK_PROBE:-0}" == 1 ]]; then aged_lock_probe "gh: $1 $2"; fi
   case "$1 $2" in
     'label list') cat "$DB/labels" ;;
@@ -120,26 +121,54 @@ gh() {
     'pr close')
       n="$3"; c=""
       [[ "$4" == --comment ]] && c="$5"
+      if [[ "$n" == "${RACE_PR:-}" ]]; then
+        if dispatch review fixture fixture "pr-$n" fixture fixture fixture; then
+          printf 'refill-started\t%s\n' "$n" >> "$ACTIONS"
+        else
+          printf 'refill-held\t%s\n' "$n" >> "$ACTIONS"
+        fi
+      fi
       printf 'pr-close\t%s\t%s\n' "$n" "${c//$'\n'/ }" >> "$ACTIONS"
       jq --argjson n "$n" 'map(if .number == $n then .state = "CLOSED" else . end)' "$DB/prs.json" > "$DB/prs.json.tmp"
-      mv "$DB/prs.json.tmp" "$DB/prs.json" ;;
+      mv "$DB/prs.json.tmp" "$DB/prs.json"
+      if [[ -e "$DB/lose-pr-close-response" ]]; then
+        command unlink "$DB/lose-pr-close-response"
+        return 1
+      fi ;;
     'pr view')
       # 记在 pr-body-unreadable 里的 PR 模拟正文读失败（row 893 round 2）；--jq 形状是 tick_pr_body 的单正文读。
       if grep -qx -- "$3" "$DB/pr-body-unreadable" 2>/dev/null; then return 1; fi
       if [[ "$*" == *' --jq '* ]]; then
         jq -r --argjson n "$3" 'map(select(.number == $n)) | first | .body // ""' "$DB/prs.json"
       else
-        jq -c --argjson n "$3" 'map(select(.number == $n)) | first | {title, body}' "$DB/prs.json"
+        jq -c --argjson n "$3" 'map(select(.number == $n)) | first | {title, body, state, headRefOid, baseRefName}' "$DB/prs.json"
       fi ;;
     'issue view')
-      jq -c --argjson n "$3" 'map(select(.number == $n)) | first' "$DB/issues.json" ;;
+      if [[ "$*" == *' --jq '* ]]; then
+        jq -r --argjson n "$3" 'map(select(.number == $n)) | first | .state // empty' "$DB/issues.json"
+      else
+        jq -c --argjson n "$3" 'map(select(.number == $n)) | first' "$DB/issues.json"
+      fi ;;
+    'api --paginate')
+      cat "$DB/issues.json" ;;
     'issue create')
       num="$(( $(cat "$NEXT") + 1 ))"; echo "$num" > "$NEXT"
       t=""; b=""; auto_label=""
       [[ "$3" == --title ]] && t="$4"; [[ "$5" == --body ]] && b="$6"
       for arg in "$@"; do [[ "$arg" != auto-filed ]] || auto_label=auto-filed; done
       printf 'issue-create\t%s\t%s\t%s\t%s\n' "$num" "$t" "${b//$'\n'/ }" "$auto_label" >> "$ACTIONS"
+      jq --argjson n "$num" --arg title "$t" --arg body "$b" --arg labels "$*" '. + [{number:$n,title:$title,body:$body,state:"OPEN",url:("https://github.com/example-maintainer/example-repo/issues/" + ($n|tostring)),labels:(if ($labels | contains("ready-for-agent")) then [{name:"ready-for-agent"}] else [] end)}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+      mv "$DB/issues.json.tmp" "$DB/issues.json"
+      if [[ -e "$DB/lose-issue-create-response" ]]; then
+        command unlink "$DB/lose-issue-create-response"
+        return 1
+      fi
       printf 'https://github.com/example-maintainer/example-repo/issues/%s\n' "$num" ;;
+    'issue edit')
+      n="$3"
+      jq --argjson n "$n" 'map(if .number == $n then .labels = ((.labels // []) + [{name:"ready-for-agent"}] | unique_by(.name)) else . end)' "$DB/issues.json" > "$DB/issues.json.tmp"
+      mv "$DB/issues.json.tmp" "$DB/issues.json"
+      printf 'issue-ready\t%s\n' "$n" >> "$ACTIONS" ;;
     'issue close')
       n="$3"; c=""
       [[ "$4" == --comment ]] && c="$5"
@@ -153,9 +182,16 @@ gh() {
 
 fail() { echo "aged-pr-lifecycle.test.sh: $*" >&2; exit 1; }
 actions_of() { grep -F "$(printf '%s\t' "$1")" "$ACTIONS" || true; }
+run_aged() {
+  local own=false rc=0
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock || fail 'cannot acquire scheduler lock'; own=true; fi
+  ZF_GH_UNDER_LOCK=fail aged_pr_lifecycle || rc=$?
+  [[ "$own" != true ]] || release_scheduler_lock
+  return "$rc"
+}
 
 # 首轮：AGED_PR_MAX=1 → 只处理最老的超龄 PR（105），其余顺延。
-AGED_PR_MAX=1 aged_pr_lifecycle
+AGED_PR_MAX=1 run_aged
 [[ "$(actions_of pr-close | wc -l)" == 1 ]] || fail "cap=1 should close exactly one PR, got: $(actions_of pr-close | wc -l)"
 actions_of pr-close | grep -q $'^pr-close\t105\t' || fail "cap=1 should pick the oldest qualifying PR (105)"
 grep -q '原 ticket #905 已关闭' <(actions_of pr-close) || fail "closed-issue PR should cite the closed ticket"
@@ -164,12 +200,12 @@ grep -q 'classified=1 deferred=5' "$A/aged-prs.count" || fail "cap accounting: $
 
 # 间隔门：epoch 未过期时不再产生任何动作。
 before="$(wc -l < "$ACTIONS")"
-aged_pr_lifecycle
+run_aged
 [[ "$(wc -l < "$ACTIONS")" == "$before" ]] || fail "interval gate admitted a second run in the same epoch"
 
 # 次轮：放满额度，清空其余积压。
 rm -f "$A/aged-pr-check.epoch"
-AGED_PR_MAX=10 aged_pr_lifecycle
+AGED_PR_MAX=10 run_aged
 grep -q 'classified=5 deferred=0' "$A/aged-prs.count" || fail "second run accounting: $(cat "$A/aged-prs.count")"
 
 # 三类各自得到正确的动作
@@ -221,8 +257,6 @@ jq -e '.units[] | select(.id == "pr-199") | .stage == "review-pending"' "$UNITS"
 # 未预期到的 gh 调用不该出现
 ! grep -q 'unexpected-gh' "$ACTIONS" || fail "unexpected gh calls: $(grep unexpected-gh "$ACTIONS")"
 
-# #541：超龄 PR 的只读慢分类必须在台账锁外、动作必须在锁内。探针 gh/git 读 $SCHED_LOCK/pid 判断本进程
-# 是否持锁（与 run_refill 同一视角）：分类读看到持锁、关 PR 看到锁空，都记 violation。
 aged_lock_probe() { # "gh: <sub> <arg>" | "git: <sub>"
   local op="$1" kind state
   case "$op" in
@@ -232,7 +266,7 @@ aged_lock_probe() { # "gh: <sub> <arg>" | "git: <sub>"
   esac
   if [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)" == "$$" ]]; then state=held; else state=free; fi
   printf '%s\t%s\t%s\n' "$op" "$kind" "$state" >> "$LOCK_PROBE"
-  if [[ "$kind" == read && "$state" == held || "$kind" == act && "$state" == free ]]; then
+  if [[ "$state" == held ]]; then
     printf '%s\t%s\n' "$op" "$state" >> "$LOCK_VIOLATIONS"
   fi
 }
@@ -245,14 +279,14 @@ jq --argjson add "[$(mk_pr 108 agent/issue-905 "$head_901" 9 main "fix(#905): st
 release_scheduler_lock
 acquire_scheduler_lock || fail "probe run could not take the scheduler lock"
 AGED_LOCK_PROBE=1
-aged_pr_lifecycle
+run_aged
 AGED_LOCK_PROBE=0
 release_scheduler_lock
 [[ ! -s "$LOCK_VIOLATIONS" ]] || fail "classification/act lock discipline violated: $(paste -sd';' "$LOCK_VIOLATIONS")"
 grep -q $'gh: issue view\tread\tfree' "$LOCK_PROBE" || fail "issue view classification never ran lock-free"
 grep -q $'git: cherry\tread\tfree' "$LOCK_PROBE" || fail "cherry classification never ran lock-free"
 grep -q $'git: cat-file\tread\tfree' "$LOCK_PROBE" || fail "cat-file classification never ran lock-free"
-grep -q $'gh: pr close\tact\theld' "$LOCK_PROBE" || fail "aged_pr_close never ran under the lock"
+grep -q $'gh: pr close\tact\tfree' "$LOCK_PROBE" || fail "aged_pr_close did not run outside the lock"
 actions_of pr-close | grep -q $'^pr-close\t108\t' || fail "probe run should close PR 108 (closed ticket)"
 actions_of pr-close | grep -q $'^pr-close\t109\t' || fail "probe run should close PR 109 (deleted targets)"
 
@@ -265,7 +299,7 @@ jq --argjson add "[$(mk_pr 110 hand/5678 "$head_903" 9 main "hand follow-up" "ha
 tick_prs_changed # 上一轮的进程内 census 缓存作废：新加的 PR 要重新列表才可见
 rm -f "$A/aged-pr-check.epoch"
 creates_before="$(grep -c $'^issue-create\t' "$ACTIONS")"
-aged_pr_lifecycle
+run_aged
 create_110="$(grep -F $'issue-create\t9004\t' "$ACTIONS")"
 [[ "$create_110" == *"重做（旧 PR #110）：hand follow-up"* ]] || fail "no-issue new ticket title should come from the census row: $create_110"
 [[ "$create_110" == *"hand pr body 110"* ]] || fail "no-issue new ticket body should be the on-demand PR body: $create_110"
@@ -275,5 +309,42 @@ grep -q $'^pr-close\t110\t.*分类：仍需要' "$ACTIONS" || fail "PR 110 (body
   || fail "body-unreadable PR must not file a ticket: $(grep -c $'^issue-create\t' "$ACTIONS") creates, expected $((creates_before + 1))"
 ! grep -q $'^pr-close\t111\t' <(actions_of pr-close) || fail "body-unreadable PR 111 must stay open for the next round"
 grep -q 'aged PR#111: pr view failed; retry next round' "$LOG" || fail "body-unreadable PR should log the retry message"
+
+dispatch_start() { printf 'started\n' >> "$fixture/dispatch-started"; }
+jq --argjson add "[$(mk_pr 112 agent/issue-905 "$head_901" 10 main "reserved close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+mv "$DB/prs.json.tmp" "$DB/prs.json"
+jq '.units += [{id:"pr-112",stage:"review-pending",pr:112,issue:905,branch:"agent/issue-905"}]' "$UNITS" > "$UNITS.tmp"
+mv "$UNITS.tmp" "$UNITS"
+tick_prs_changed
+command unlink "$A/aged-pr-check.epoch"
+RACE_PR=112 run_aged
+grep -Fqx $'refill-held\t112' "$ACTIONS" || fail 'refill started a PR while its close was in flight'
+[[ ! -e "$fixture/dispatch-started" ]] || fail 'reserved PR reached worker launch'
+
+jq --argjson add "[$(mk_pr 113 agent/issue-913 "$head_903" 10 main "recover creation" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+mv "$DB/prs.json.tmp" "$DB/prs.json"
+jq '. + [{number:913,state:"OPEN",title:"recover original",body:"original intent",labels:[{name:"ready-for-agent"}]}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+mv "$DB/issues.json.tmp" "$DB/issues.json"
+tick_prs_changed
+command unlink "$A/aged-pr-check.epoch"
+: > "$DB/lose-issue-create-response"
+run_aged
+replacement="$(jq -r '[.[] | select(.title | contains("旧 PR #113"))][0].number // empty' "$DB/issues.json")"
+[[ "$replacement" =~ ^[0-9]+$ ]] || fail 'the simulated interrupted create did not create an issue'
+jq -e --argjson n "$replacement" 'any(.[]; .number == $n and all(.labels[]?; .name != "ready-for-agent"))' "$DB/issues.json" >/dev/null || fail 'replacement became runnable before the old issue was retired'
+run_aged
+jq -e --argjson n "$replacement" 'any(.[]; .number == 913 and .state == "CLOSED") and any(.[]; .number == $n and .state == "OPEN" and any(.labels[]?; .name == "ready-for-agent")) and ([.[] | select(.title | contains("旧 PR #113"))] | length == 1)' "$DB/issues.json" >/dev/null || fail 'the next tick did not recover the interrupted issue creation without duplicating runnable work'
+grep -q $'^pr-close\t113\t' "$ACTIONS" || fail 'the recovered replacement left the old PR open'
+
+jq --argjson add "[$(mk_pr 114 agent/issue-905 "$head_901" 10 main "recover close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+mv "$DB/prs.json.tmp" "$DB/prs.json"
+jq '.units += [{id:"pr-114",stage:"review-pending",pr:114,issue:905,branch:"agent/issue-905"}]' "$UNITS" > "$UNITS.tmp"
+mv "$UNITS.tmp" "$UNITS"
+tick_prs_changed
+command unlink "$A/aged-pr-check.epoch"
+: > "$DB/lose-pr-close-response"
+run_aged
+run_aged
+jq -e 'any(.units[]; .id == "pr-114" and .stage == "closed")' "$UNITS" >/dev/null || fail 'the next tick did not recover an interrupted PR close'
 
 echo "aged-pr-lifecycle.test.sh: all assertions passed"

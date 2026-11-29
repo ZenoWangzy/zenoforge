@@ -357,6 +357,7 @@ register_new_issues_pass() {
   (( existing_only )) || intake_skip_cache_load; intake_walk_started=$SECONDS # the existing walk never reads the skip cache
   while IFS=$'\t' read -r n lane title labels issue64 issue_updated_at; do
     intake_step_at=$SECONDS; [[ "$n" =~ ^[0-9]+$ ]] || { intake_skip badrow; continue; }
+    if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "" "$n"; then intake_skip aged-pr-reserved; continue; fi
     [[ -z "${intake_seen_candidates[$n]:-}" ]] || continue
     intake_seen_candidates[$n]=1
     (( added < want )) || break
@@ -793,4 +794,5 @@ register_new_issues_pass() {
   fi
 }
 
-register_new_issues() { local step=register_new_issues TICK_STEP_LOCK_RESULT=""; [[ "${1:-}" != 1 ]] || step=existing_walk; tick_step_lock_run "$step" register_new_issues_pass "$@"; }
+register_new_issues() { local step=register_new_issues TICK_STEP_LOCK_RESULT=""; [[ "${1:-}" != 1 ]] || step=existing_walk
+  if declare -F aged_pr_admission_run >/dev/null 2>&1; then tick_step_lock_run "$step" aged_pr_admission_run register_new_issues_pass "$@"; else tick_step_lock_run "$step" register_new_issues_pass "$@"; fi; }

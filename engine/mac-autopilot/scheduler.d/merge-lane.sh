@@ -184,7 +184,9 @@ merge_census_watch() { # missed=1/0：本拍 merge lane 是否出现 check censu
 # One merge pass at a time across the tick and the refill: the tick yields the ledger lock around its merge pass, so
 # without this a refill pass could merge the same PR concurrently. MERGE_LANE_WAIT is the seconds to wait for the
 # pass in progress (the tick waits; the refill passes 0 and skips).
-run_merge_lane() {
+run_merge_lane() { if declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run run_merge_lane_guarded "$@"; else run_merge_lane_guarded "$@"; fi; }
+
+run_merge_lane_guarded() {
   local fd rc=0 owner="" status wait="${MERGE_LANE_WAIT:-120}"
   exec {fd}>"${A:-${TMPDIR:-/tmp}}/.merge-lane.lock" || return 1 # the build gate sources this file without the runtime dir
   if ! flock -w "$wait" "$fd"; then exec {fd}>&-; say "merge lane busy: pass skipped"; return 0; fi
@@ -459,6 +461,7 @@ run_merge_lane_pass() {
     [[ -z "$ready" || "$ready" == "null" ]] && break
     tick_prs_prime
     id="$(jqf -r .id <<<"$ready")"; pr="$(jqf -r .pr <<<"$ready")"
+    if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr" "$(jqf -r '.issue // empty' <<<"$ready")"; then continue; fi
     pass_step_begin
     refill_stopped && break # a merge whose ledger write is refused would leave a merged PR unrecorded
     # The kill counts from the refill's start, and one merge with its ledger writes took 27 to 45s on 2026-11-07.
