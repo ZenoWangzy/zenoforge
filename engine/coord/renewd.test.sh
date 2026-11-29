@@ -100,7 +100,7 @@ run_coord_b() {
 }
 
 run_renewd() {
-  env AGENT_HOME="$agent" ZF_COORD=on ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID=test-a \
+  env AGENT_HOME="$agent" ZF_COORD=on ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID="${ZF_COORD_TEST_HOST_ID:-test-a}" \
     ZF_COORD_CLOCK_FILE="$clock" ZF_COORD_TEST_RUNNER_DIR="$runner" ZF_COORD_TEST_CLOCK_FILE="$clock" \
     ZF_COORD_TEST_STOP_LOG="$ZF_COORD_TEST_STOP_LOG" PATH="$fixture/bin:$PATH" \
     bash "$engine/coord/renewd.sh" --once
@@ -341,4 +341,70 @@ if grep -Fxq 'zf-implement-131.service' "$ZF_COORD_TEST_STOP_LOG"; then
   exit 1
 fi
 
-printf 'renewd.test.sh: PASS (multi-claim batched renewal, status publish, instance check, lost acknowledgement, same-owner renewal race, dead-run release and takeover, self-fence during outage and takeover, expired lease, janitor)\n'
+(
+  agent="$fixture/agent-lane"
+  ZF_COORD_TEST_HOST_ID=test-lane-a
+  lane_pid_file="$fixture/lane-owner.pid"
+  lane_gate="$fixture/lane-owner.gate"
+  lane_owner_job=""
+  mkfifo "$lane_gate"
+  stop_lane_owner() {
+    if [[ -n "$lane_owner_job" ]]; then
+      kill -TERM "$lane_owner_job" 2>/dev/null || :
+      wait "$lane_owner_job" 2>/dev/null || :
+    fi
+  }
+  trap stop_lane_owner EXIT
+  env AGENT_HOME="$agent" ZF_COORD=on ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_HOST_ID=test-lane-a \
+    ZF_COORD_CLOCK_FILE="$clock" ZF_COORD_TEST_LANE_PID_FILE="$lane_pid_file" ZF_COORD_TEST_LANE_GATE="$lane_gate" \
+    PATH="$fixture/bin:$PATH" bash -c 'source "$ZF_ENGINE_DIR/config.sh"
+REPO_DIR="$ZF_REPO_DIR"
+GIT_FETCH_TIMEOUT_SEC=60
+source "$ZF_ENGINE_DIR/lib.d/transport.sh"
+coord_source_if_enabled
+coord_lane_acquire release owner-release 0 || exit $?
+printf "%s\n" "${BASHPID:-$$}" >"$ZF_COORD_TEST_LANE_PID_FILE"
+read -r _ <"$ZF_COORD_TEST_LANE_GATE"' &
+  lane_owner_job=$!
+  for ((attempt = 0; attempt < 100; attempt++)); do
+    [[ -s "$lane_pid_file" ]] && break
+    sleep 0.01
+  done
+  if [[ ! -s "$lane_pid_file" ]]; then
+    echo 'renewd.test.sh: release lane owner did not start' >&2
+    exit 1
+  fi
+  lane_pid="$(<"$lane_pid_file")"
+  [[ "$lane_pid" == "$lane_owner_job" ]]
+  for ((i = 0; i < 32; i++)); do
+    now="$(<"$clock")"
+    printf '%s\n' "$((now + 60))" >"$clock"
+    run_renewd
+  done
+  claim="$(git --git-dir="$remote" cat-file blob refs/claims/lane-release:claim.json)"
+  jq -e --arg owner owner-release --argjson now "$(<"$clock")" \
+    '.owner == $owner and .renewed_at == $now and .expires_at == ($now + 900)' <<<"$claim" >/dev/null
+  if run_coord_b coord_lane_acquire release owner-peer 0; then
+    echo 'renewd.test.sh: a peer acquired an active release lane after 30 minutes' >&2
+    exit 1
+  else
+    rc=$?
+    [[ "$rc" == 1 ]]
+  fi
+  kill -TERM "$lane_pid" 2>/dev/null || :
+  wait "$lane_owner_job" 2>/dev/null || :
+  lane_owner_job=""
+  run_renewd
+  now="$(<"$clock")"
+  printf '%s\n' "$((now + 299))" >"$clock"
+  run_renewd
+  claim="$(git --git-dir="$remote" cat-file blob refs/claims/lane-release:claim.json)"
+  jq -e '.owner == "owner-release"' <<<"$claim" >/dev/null
+  printf '%s\n' "$((now + 300))" >"$clock"
+  run_renewd
+  claim="$(git --git-dir="$remote" cat-file blob refs/claims/lane-release:claim.json)"
+  jq -e '.owner == null and .release_reason == "run-gone"' <<<"$claim" >/dev/null
+  run_coord_b coord_lane_acquire release owner-peer 0
+)
+
+printf 'renewd.test.sh: PASS (multi-claim batched renewal, status publish, instance check, lost acknowledgement, same-owner renewal race, dead-run release and takeover, lane renewal and takeover, self-fence during outage and takeover, expired lease, janitor)\n'

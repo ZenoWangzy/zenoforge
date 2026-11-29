@@ -104,12 +104,13 @@ renewd_run_state() {
       group="$(jq -r '.process_group // empty' <<<"$worker")" || return 3
       renewd_pid_alive "$pid" "$expected" "$group"
       ;;
-    manual-worker)
+    manual-worker|lane)
       pid="$(jq -r '.pid // empty' <<<"$record")" || return 3
       expected="$(jq -r '.pid_start // empty' <<<"$record")" || return 3
       group="$(jq -r '.process_group // empty' <<<"$record")" || return 3
-      if [[ ! "$pid" =~ ^[1-9][0-9]*$ && "$owner" =~ ^owner-([1-9][0-9]*)- ]]; then pid="${BASH_REMATCH[1]}"; fi
+      if [[ "$kind" == manual-worker && ! "$pid" =~ ^[1-9][0-9]*$ && "$owner" =~ ^owner-([1-9][0-9]*)- ]]; then pid="${BASH_REMATCH[1]}"; fi
       [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 3
+      [[ "$kind" != lane || "$expected" =~ ^[0-9]+$ ]] || return 3
       renewd_pid_alive "$pid" "$expected" "$group"
       ;;
     feeder)
