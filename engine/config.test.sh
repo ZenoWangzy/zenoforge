@@ -112,6 +112,24 @@ target="$(cd -- "$target" && pwd -P)"; other="$(cd -- "$other" && pwd -P)"
 engine_checkout="$(cd -- "$engine_checkout" && pwd -P)"; split_target="$(cd -- "$split_target" && pwd -P)"
 unset_all=(-u ZF_ENGINE_DIR -u ZF_REPO_DIR -u ZF_HOME -u AGENT_HOME)
 
+policy_repo="$test_env_root/policy-target"
+policy_runtime="$test_env_root/policy-runtime"
+policy_home="$test_env_root/policy-home"
+mkdir -p "$policy_repo/.zenoforge" "$policy_runtime/alerts" "$policy_home"
+jq '.forbidden = ["b"] | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
+printf '{}\n' > "$policy_runtime/config.json"
+scheduler_policy() {
+  env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE \
+    AGENT_HOME="$policy_home" ZF_REPO_DIR="$policy_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+    MAC_AUTOPILOT_ROOT="$policy_repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$test_env_root" \
+    MAC_AUTOPILOT_RUNTIME_DIR="$policy_runtime" AUTOPI_TEST_LIBRARY_ONLY=true \
+    bash -c 'source "$1/mac-autopilot/scheduler.sh"; model_policy_role_fields work | cut -f2; jq -c .forbidden <<<"$SCHED_MODEL_POLICY_JSON"' _ "$SCRIPT_DIR"
+}
+printf '%s\n' '{"roles":{"work":{"model":"terra"}},"forbidden":["a"]}' > "$policy_home/model-policy.json"
+check "scheduler uses the host work model and keeps both forbidden lists" "$(scheduler_policy)" $'terra\n["a","b"]'
+printf '%s\n' '{"forbidden":["a"]}' > "$policy_home/model-policy.json"
+check "scheduler uses the target work model when the host leaves it unset" "$(scheduler_policy)" $'gpt-6-luna\n["a","b"]'
+
 check "engine inside the target: both default to the file's location, home to ~/.zenoforge" \
   "$(resolve "$target/engine" "${unset_all[@]}")" "$target/engine|$target|$HOME/.zenoforge"
 check "ZF_ENGINE_DIR defaults to the config file's directory" \
