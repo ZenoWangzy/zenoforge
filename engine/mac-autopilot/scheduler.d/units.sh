@@ -217,6 +217,41 @@ hist() {
     *) echo ".history += [$entry]" ;;
   esac
 }
+dispatch_command_failure_normalize_reason() {
+  local reason
+  reason="$(tr '[:upper:]' '[:lower:]' <<<"${1:-unknown}" | sed -E 's/[0-9a-f]{40,64}/<sha>/g; s/[0-9]+/<n>/g; s/[[:space:]]+/ /g' | cut -c1-160)"
+  printf '%s' "${reason%$'\n'}"
+}
+dispatch_command_build_failure_record() {
+  local id="$1" type="$2" model="$3" effort="$4" provider="$5" report_only="${6:-false}" expected_session_id="${7:-}" head="$8" main_head="$9" raw_reason="${10:-}" service_tier="${11:-}" reason prior prior_head prior_reason prior_attempts attempts=1 pending_stage stopped_reason="" state update
+  reason="$(dispatch_command_failure_normalize_reason "$raw_reason")"
+  [[ -n "$reason" ]] || reason=unknown
+  prior="$(unit_field "$id" '.dispatch_command_failure // {}')" || prior='{}'
+  prior_head="$(jqf -r '.head_sha // empty' <<<"$prior")"
+  prior_reason="$(jqf -r '.normalized_failure_reason // empty' <<<"$prior")"
+  prior_attempts="$(jqf -r '.attempts // 0' <<<"$prior")"
+  if [[ "$head" =~ $SHA_RE && "$head" == "$prior_head" && "$reason" == "$prior_reason" && "$prior_attempts" =~ ^[0-9]+$ ]]; then
+    attempts=$((prior_attempts + 1))
+  fi
+  case "$type" in
+    implement) pending_stage=implement-pending ;;
+    repair) pending_stage=repair-pending ;;
+    review) pending_stage=review-pending ;;
+    rereview) pending_stage=rereview-pending ;;
+    *) pending_stage="" ;;
+  esac
+  if [[ "$head" =~ $SHA_RE && -n "$pending_stage" ]] && (( attempts >= 3 )); then
+    stopped_reason="stopped after three consecutive command-build refusals with normalized failure reason $reason on head $head"
+  fi
+  state="$(jqf -cn --arg reason "$reason" --arg head "$head" --arg main_head "$main_head" --arg type "$type" --arg model "$model" --arg effort "$effort" --arg provider "$provider" --arg report_only "$report_only" --arg expected_session_id "$expected_session_id" --arg pending_stage "$pending_stage" --arg stopped_reason "$stopped_reason" --arg service_tier "$service_tier" --argjson attempts "$attempts" \
+    '{normalized_failure_reason:$reason,head_sha:$head,main_sha:$main_head,attempts:$attempts,type:$type,model:$model,effort:$effort,provider:$provider,report_only:($report_only=="true"),expected_session_id:$expected_session_id,service_tier:$service_tier,pending_stage:$pending_stage,stopped_reason:$stopped_reason}')" || return $?
+  update="$(hist worker-command-build-failed "worker command build refused: $reason") | .history[-1].normalized_failure_reason=$(js "$reason") | .history[-1].head_sha=$(js "$head") | .history[-1].attempt=$attempts | .history[-1].provider=$(js "$provider") | .dispatch_command_failure=$state"
+  if [[ -n "$stopped_reason" ]]; then
+    update+=" | .history[-1].stop_reason=$(js "$stopped_reason") | .stage=\"parked\" | .parked_reason=\"worker-command-build-failed\" | .unpark_condition=\"failure reason or head SHA changes\" | .parked_from_stage=$(js "$pending_stage")"
+  fi
+  set_unit "$id" "$update" || return $?
+  say "dispatch held unit=$id reason=worker-command-build-failed failure=$reason head=${head:-unknown} attempts=$attempts${stopped_reason:+ parked=true}"
+}
 decision_entry() { # decision why evidence rejected-json owner -> history decision object
   jqf -cn --arg decision "$1" --arg why "$2" --arg evidence "$3" --argjson rejected "$4" --arg owner "$5" \
     '{decision:$decision,why:$why,evidence:$evidence,rejected:$rejected,owner:$owner}'

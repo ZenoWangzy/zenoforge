@@ -1,7 +1,7 @@
 {
-  "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": ["engine/mac-autopilot/scheduler.d/dispatch-footprint-pass.test.sh"],
+  "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": ["engine/mac-autopilot/scheduler.d/dispatch-footprint-pass.test.sh", "engine/mac-autopilot/scheduler.d/dispatch-command-failure.test.sh"],
   "engine/mac-autopilot/scheduler.d/footprint.sh": ["engine/mac-autopilot/scheduler.d/dispatch-footprint-pass.test.sh"],
   "engine/mac-autopilot/scheduler.d/footprint-memo.sh": ["engine/mac-autopilot/scheduler.d/dispatch-footprint-pass.test.sh"],
-  "engine/mac-autopilot/scheduler.d/units.sh": ["engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh"],
-  "engine/mac-autopilot/scheduler.d/dispatch.sh": ["engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh"]
+  "engine/mac-autopilot/scheduler.d/units.sh": ["engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh", "engine/mac-autopilot/scheduler.d/dispatch-command-failure.test.sh"],
+  "engine/mac-autopilot/scheduler.d/dispatch.sh": ["engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh", "engine/mac-autopilot/scheduler.d/dispatch-command-failure.test.sh"]
 }
