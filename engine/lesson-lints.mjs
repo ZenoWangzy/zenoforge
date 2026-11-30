@@ -35,21 +35,35 @@ export const reLandLint = {
 };
 
 const reLandPattern = /\bre[\s-]?(?:land(?:ed|ing|s)?|appl(?:y|ied|ies|ying))\b/i;
-const revertedReferencePattern = /\b(?:re[\s-]?(?:land(?:ed|ing|s)?|appl(?:y|ied|ies|ying))|revert(?:ed|ing|s)?)\b/i;
 
 export function reLandPullRequest({ title = '', body = '' } = {}) {
   const text = `${title}\n${body}`;
   const sourcePrs = new Set();
+  const titleCandidate = reLandPattern.test(title);
   for (const line of text.split(/\r?\n/)) {
-    if (!revertedReferencePattern.test(line)) continue;
-    for (const match of line.matchAll(/#([1-9][0-9]*)/g)) {
-      const before = line.slice(Math.max(0, match.index - 12), match.index);
-      if (/(?:refs|closes|fixes|resolves)\s*$/i.test(before)) continue;
-      sourcePrs.add(Number(match[1]));
+    const references = new Set();
+    if (reLandPattern.test(line)) {
+      for (const match of line.matchAll(/#([1-9][0-9]*)/g)) {
+        const before = line.slice(Math.max(0, match.index - 12), match.index);
+        if (!/(?:refs|closes|fixes|resolves)\s*$/i.test(before)) references.add(Number(match[1]));
+      }
     }
+    for (const match of line.matchAll(/\b(?:original|previous|prior|source|reverted)\s+(?:PR|pull request)\s+#([1-9][0-9]*)\b|\b(?:PR|pull request)\s+#([1-9][0-9]*)\s+(?:was|is|has been|got)\s+reverted\b|\brevert(?:ed|ing)?\s+(?:of|for|from)\s+(?:PR|pull request)\s+#([1-9][0-9]*)\b/gi)) {
+      const before = line.slice(Math.max(0, match.index - 12), match.index);
+      if (!/(?:refs|closes|fixes|resolves)\s*$/i.test(before)) {
+        references.add(Number(match[1] ?? match[2] ?? match[3]));
+      }
+    }
+    if (titleCandidate) {
+      for (const match of line.matchAll(/#([1-9][0-9]*)\s+(?:(?:was|is|has been)\s+)?revert(?:ed|ing|s)?\b/gi)) {
+        const before = line.slice(Math.max(0, match.index - 12), match.index);
+        if (!/(?:refs|closes|fixes|resolves)\s*$/i.test(before)) references.add(Number(match[1]));
+      }
+    }
+    for (const sourcePr of references) sourcePrs.add(sourcePr);
   }
   return {
-    candidate: reLandPattern.test(title) || sourcePrs.size > 0,
+    candidate: titleCandidate || sourcePrs.size > 0,
     sourcePrs: [...sourcePrs].sort((left, right) => left - right),
   };
 }

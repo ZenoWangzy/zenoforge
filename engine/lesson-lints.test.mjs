@@ -376,6 +376,16 @@ test('a re-land passes only when its changed registered escape test is reported 
 
 test('ordinary PRs are outside the re-land check', () => {
   assert.equal(reLandPullRequest({ title: 'Fix credentials policy', body: 'Refs #2056' }).candidate, false);
+  assert.equal(reLandPullRequest({
+    title: 'Fix credentials policy',
+    body: 'The #2056 revert had retired a test.\n',
+  }).candidate, false);
+  const reapply = reLandPullRequest({
+    title: 'Reapply credentials policy',
+    body: 'Refs #2048\nThe #2056 revert had retired the regression.\n',
+  });
+  assert.equal(reapply.candidate, true);
+  assert.deepEqual(reapply.sourcePrs, [2056]);
   const reverted = reLandPullRequest({
     title: 'Fix credentials policy',
     body: 'The original PR #2056 was reverted.\n',
