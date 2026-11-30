@@ -44,7 +44,7 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0051](0051-github-stage-label-model.md) | The shared issue and unit loops are model-checked at the GitHub stage-label writer, preserving known counterexamples. | accepted | GitHub stage label, issue loop, unit loop, shared transition writer, stale read |
 | [0052](0052-dashboard-health-views-locks.md) | A full views pass renders the dashboard before health scoring under separate locks. | accepted | dashboard, health scoring, views lock, full views |
 
-| [0053](0053-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
+| [0056](0056-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
 
 ## Added decisions
 
