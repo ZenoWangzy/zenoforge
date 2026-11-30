@@ -43,7 +43,6 @@ assert_result() {
   [[ "$status" == "$expected" ]] || fail "$label classified with exit $status, expected $expected"
 }
 
-# Markdown-only documentation is syntax-only.
 new_case
 mkdir -p "$repo/docs"
 printf '# Guide\n' > "$repo/docs/guide.md"
@@ -51,7 +50,6 @@ git -C "$repo" add docs/guide.md
 git -C "$repo" commit -q -m 'fixture: docs only'
 assert_result 0 "$(git -C "$repo" rev-parse HEAD)" 'docs-only range'
 
-# A ruling and a lesson remain syntax-only together.
 new_case
 mkdir -p "$repo/engine/state" "$repo/lessons"
 printf '{"rulings":[]}\n' > "$repo/engine/state/rulings.json"
@@ -60,13 +58,35 @@ git -C "$repo" add engine/state/rulings.json lessons/L1.md
 git -C "$repo" commit -q -m 'fixture: ruling and lesson'
 assert_result 0 "$(git -C "$repo" rev-parse HEAD)" 'ruling plus lesson range'
 
-# Product source and engine code stay on the full verification path.
+new_case
+mkdir -p "$repo/.zenoforge"
+printf '{"engine":"pin"}\n' > "$repo/.zenoforge/build.json"
+git -C "$repo" add .zenoforge/build.json
+git -C "$repo" commit -q -m 'fixture: engine pin'
+assert_result 0 "$(git -C "$repo" rev-parse HEAD)" 'pin-only range'
+
+new_case
+mkdir -p "$repo/.zenoforge/build"
+printf '{"engine":"pin"}\n' > "$repo/.zenoforge/build.json"
+printf 'path\treason\tsha\n' > "$repo/.zenoforge/build/intended-changes.tsv"
+git -C "$repo" add .zenoforge/build.json .zenoforge/build/intended-changes.tsv
+git -C "$repo" commit -q -m 'fixture: engine pin metadata'
+assert_result 0 "$(git -C "$repo" rev-parse HEAD)" 'pin metadata range'
+
 new_case
 mkdir -p "$repo/packages"
 printf 'export const x = 1;\n' > "$repo/packages/x.ts"
 git -C "$repo" add packages/x.ts
 git -C "$repo" commit -q -m 'fixture: product source'
 assert_result 1 "$(git -C "$repo" rev-parse HEAD)" 'package source range'
+
+new_case
+mkdir -p "$repo/.zenoforge" "$repo/packages"
+printf '{"engine":"pin"}\n' > "$repo/.zenoforge/build.json"
+printf 'export const x = 1;\n' > "$repo/packages/x.ts"
+git -C "$repo" add .zenoforge/build.json packages/x.ts
+git -C "$repo" commit -q -m 'fixture: pin and product source'
+assert_result 1 "$(git -C "$repo" rev-parse HEAD)" 'pin plus product source range'
 
 new_case
 mkdir -p "$repo/engine"

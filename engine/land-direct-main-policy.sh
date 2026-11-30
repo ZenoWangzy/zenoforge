@@ -97,7 +97,7 @@ syntax_only_landing() {
     found=1
     case "$path" in packages/*|infra/*|deploy/*|migrations/*) return 1 ;; esac
     case "$path" in
-      *.md|docs/*|lessons/*|"$pack_rel"/state/*.json|.zenoforge/state/hand-priority.json|.zenoforge/state/incident-guards.json|.zenoforge/state/incident-guards.d/*.json|\
+      *.md|docs/*|lessons/*|"$pack_rel"/state/*.json|.zenoforge/build.json|.zenoforge/build/intended-changes.tsv|.zenoforge/state/hand-priority.json|.zenoforge/state/incident-guards.json|.zenoforge/state/incident-guards.d/*.json|\
         "$pack_rel"/prompts/*|.zenoforge/prompts/*|\
         "$pack_rel"/mac-autopilot/config.template.json|.zenoforge/mac-autopilot/config.template.json|.agents/skills/*) ;;
       *) land_direct_main_judging_path "$path" || return 1 ;;
