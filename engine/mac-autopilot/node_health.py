@@ -24,7 +24,7 @@ import release_age, ci_spend_health
 from cancel_audit import cancel_metrics, read_cancel_audit
 import release_batch
 import release_retained
-import station_standards
+import station_standards, traffic_health
 import pr_census
 import delivery_diagnostics, gh_caller, coordination_observer, scheduler_cpu_health
 import watch_alerts
@@ -277,9 +277,9 @@ SOURCE = {**arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_heal
     "delivery.unlinked_incidents_30d": "night/founder-health-mail.json incidents (issue joined to accepted issue IDs) plus logs/head-watch.alerts PROD-DB-TIMEOUT episodes, which name no issue",
 }
 # Line-hold rows (holds.*) live in line_holds.py: node_health.py is at its size-ratchet baseline.
-CRITERIA.update({**line_holds.CRITERIA, **intake_laneless_health.CRITERIA, **flow_unstarted_health.CRITERIA, **station_standards.CRITERIA, **worker_cost.TOKEN_EFFICIENCY_CRITERIA})
-MEANING.update({**line_holds.MEANING, **intake_laneless_health.MEANING, **flow_unstarted_health.MEANING, **station_standards.MEANING, **worker_cost.TOKEN_EFFICIENCY_MEANING})
-SOURCE.update({**line_holds.SOURCE, **intake_laneless_health.SOURCE, **flow_unstarted_health.SOURCE, **station_standards.SOURCE, **worker_cost.TOKEN_EFFICIENCY_SOURCE})
+CRITERIA.update({**line_holds.CRITERIA, **intake_laneless_health.CRITERIA, **flow_unstarted_health.CRITERIA, **station_standards.CRITERIA, **worker_cost.TOKEN_EFFICIENCY_CRITERIA, **traffic_health.CRITERIA})
+MEANING.update({**line_holds.MEANING, **intake_laneless_health.MEANING, **flow_unstarted_health.MEANING, **station_standards.MEANING, **worker_cost.TOKEN_EFFICIENCY_MEANING, **traffic_health.MEANING})
+SOURCE.update({**line_holds.SOURCE, **intake_laneless_health.SOURCE, **flow_unstarted_health.SOURCE, **station_standards.SOURCE, **worker_cost.TOKEN_EFFICIENCY_SOURCE, **traffic_health.SOURCE})
 # release.hours_since_release lives in release_age.py, for the same size-ratchet reason.
 for part in (release_age, release_retained, release_batch, ci_spend_health): CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
 # Where the time of a work order goes: wait vs work per phase, over the last TIME_SINK_HOURS (enough samples).
@@ -1402,7 +1402,7 @@ def main():
     metrics["advisor.last_answer_age_hours"] = advisor_answer_age_hours(agent_home, repo, now)
     host_missing = host_prereqs_missing(); host_missing = None if host_missing is None else host_missing + zcode_bin_missing()
     metrics["host.prereqs_missing"] = None if host_missing is None else len(host_missing)
-    metrics["host.github_net_failures_per_hour"] = github_net_failures_per_hour(since, now)
+    metrics["host.github_net_failures_per_hour"] = github_net_failures_per_hour(since, now); metrics[traffic_health.METRIC_ID], network_alert = traffic_health.collect(agent_home)
     metrics["host.stale_worktrees"] = stale_worktrees(now); _, fork_detail, metrics["host.fork_rate_root_max"] = fork_rate.sample(args.json or os.path.join(a, "node-health.json"))
     closed_open = ledger_history.closed_units_open_issues(a, agent_home, units)
     metrics["intake.closed_units_open_issues"] = None if closed_open is None else len(closed_open); metrics["intake.laneless_open_issues"] = intake_laneless_health.open_laneless_count(a, repo, now, _gh_json, agent_home, intake_laneless_health.read_native_sub_issues)
@@ -1545,7 +1545,7 @@ def main():
         os.replace(tmp, args.json)
 
     if args.alert:
-        health_standards.write_health_alerts(a, agent_home, rows, now, live_delivery.display_value, health_doc_reference)
+        health_standards.write_health_alerts(a, agent_home, rows, now, live_delivery.display_value, health_doc_reference, {traffic_health.METRIC_ID: network_alert} if network_alert else {})
 
 
 if __name__ == "__main__":

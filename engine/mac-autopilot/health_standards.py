@@ -69,13 +69,14 @@ def _append_hourly_alert(path, hour, key, line):
     with open(path, "a") as out: out.write(line)
 
 
-def write_health_alerts(runtime, agent_home, rows, now, display_value, doc_reference):
+def write_health_alerts(runtime, agent_home, rows, now, display_value, doc_reference, alert_details=None):
     alertable = [r for r in rows if r[7] in ("UNHEALTHY", "STANDARD-INVALID")]
     invalid = [r for r in alertable if r[7] == "STANDARD-INVALID"]
     path = os.path.join(runtime, "alerts", "node-health.md"); hour = f"{now:%Y-%m-%dT%H}"
     for node, mid, desc, v, healthy, unhealthy, higher, status in alertable:
         marker = "NODE-STANDARD-INVALID" if status == "STANDARD-INVALID" else "NODE-UNHEALTHY"
         detail = "status=STANDARD-INVALID" if status == "STANDARD-INVALID" else f"unhealthy-bound={unhealthy}"
+        detail += f" {alert_details[mid]}" if status == "UNHEALTHY" and alert_details and alert_details.get(mid) else ""
         line = f"[{now:%Y-%m-%dT%H:%M:%SZ}] {marker} metric={mid} node={node} value={display_value(v)} {detail} ({desc}; see {doc_reference()})\n"
         _append_hourly_alert(path, hour, f"{marker} metric={mid} ", line)
     if invalid:
