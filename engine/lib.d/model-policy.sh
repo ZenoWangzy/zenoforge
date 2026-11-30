@@ -249,7 +249,7 @@ model_policy_migrate_live() {
       return 1
     }
   fi
-  if (( live_version == default_version )) && [[ "$force" != 1 ]]; then
+  if (( live_version == 0 || live_version == default_version )) && [[ "$force" != 1 ]]; then
     return 0
   fi
   live_json="$(jq -S . "$MODEL_POLICY_FILE" 2>/dev/null)" || {

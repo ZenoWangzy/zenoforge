@@ -130,6 +130,16 @@ scheduler_policy() {
     MAC_AUTOPILOT_RUNTIME_DIR="$policy_runtime" AUTOPI_TEST_LIBRARY_ONLY=true \
     bash -c 'source "$1/mac-autopilot/scheduler.sh"; model_policy_role_fields work | cut -f2; jq -c .forbidden <<<"$SCHED_MODEL_POLICY_JSON"; printf "%s|%s\n" "$(review_identity_family custom-work || printf unknown)" "$(review_identity_family GLM-test || printf unknown)"; printf "%s|%s|%s|%s\n" "$MAX" "$IMPLEMENT_CAP" "$BUDGET" "$(jq -r .merge_gate.main_workflow <<<"$CFG")"' _ "$SCRIPT_DIR"
 }
+partial_home="$test_env_root/partial-policy-home"
+mkdir -p "$partial_home"
+printf '%s\n' '{"roles":{"work":{"model":"gpt-6-host"}},"forbidden":["host-only"]}' > "$partial_home/model-policy.json"
+cp "$partial_home/model-policy.json" "$partial_home/original.json"
+cp "$SCRIPT_DIR/model-policy.default.json" "$policy_repo/.zenoforge/model-policy.default.json"
+partial_identity="$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$partial_home" ZF_REPO_DIR="$policy_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/lib.sh"; model_policy identity work' _ "$SCRIPT_DIR")"
+check "library startup keeps a partial host policy model" "${partial_identity%:*}" 'codex:gpt-6-host'
+check "library startup keeps the partial host policy unchanged" "$(cmp -s "$partial_home/original.json" "$partial_home/model-policy.json" && printf yes || printf no)" 'yes'
+jq '.forbidden = ["b"] | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"roles":{"work":{"model":"terra"}},"forbidden":["a"],"model_families":{"codex":["custom-*"]}}' > "$policy_home/model-policy.json"
 policy_result="$(scheduler_policy)"
 check "scheduler uses the host work model and keeps both forbidden lists" "$(head -n 2 <<<"$policy_result")" $'terra\n["a","b"]'
