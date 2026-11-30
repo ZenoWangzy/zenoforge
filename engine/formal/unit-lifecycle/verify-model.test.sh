@@ -22,6 +22,8 @@ if [[ "$rc" == 0 ]]; then
   [[ "$full" == *'TLC waiting-missing-session-bug: FAIL (expected FAIL; #2022)'* ]]
   [[ "$full" == *'TLC waiting-missing-session-record: PASS (expected PASS; #2039)'* ]]
   [[ "$full" == *'TLC waiting-recovered-session: PASS (expected PASS)'* ]]
+  [[ "$full" == *'TLC waiting-size-recut-needs-advisor: PASS (expected PASS; #2075)'* ]]
+  [[ "$full" == *'TLC waiting-size-recut-needs-advisor-bug: FAIL (expected FAIL; #2075)'* ]]
   [[ "$full" == *'TLC waiting-adverse: PASS (expected PASS)'* ]]
   [[ "$full" == *'REPLAY waiting reason inventory: MATCHED'* ]]
   [[ "$full" == *'REPLAY present self-fix session: RESUMED'* ]]

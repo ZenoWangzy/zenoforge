@@ -28,6 +28,21 @@ fail() { echo "size-recut-cap.test.sh: $*" >&2; exit 1; }
 field() { jq -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }
 scheduler_issue_state() { cat "$AGENT_HOME/state/$1.json"; }
 
+jq -n '{units:[{id:"issue-2075",issue:2075,branch:"agent/issue-2075",stage:"blocked-external",size_recut_pending:true,
+  history:[{stage:"size-recut",result:"issue #2075: 900 lines exceed 800; head=abc123",at:"2026-11-30T00:00:00Z"}]}]}' > "$UNITS"
+printf '%s\n' '{"state":"needs-advisor"}' > "$AGENT_HOME/state/2075.json"
+jq -n '{workers:[{pid:100001,unit:"issue-2075",issue:"2075",type:"implement"}]}' > "$WORKERS"
+reconcile_size_recuts
+[[ "$(field issue-2075 .stage)" == blocked-external ]] || fail "an unharvested worker must keep ownership of the size-recut unit: $(jq -c '.units[0]' "$UNITS")"
+printf '%s\n' '{"workers":[]}' > "$WORKERS"
+reconcile_size_recuts
+[[ "$(field issue-2075 .stage)" == closed ]] || fail "a needs-advisor size-recut unit must hand off in one tick: $(jq -c '.units[0]' "$UNITS")"
+[[ "$(field issue-2075 '.history[-1].stage')" == size-recut-advisor-handoff && "$(field issue-2075 '.size_recut_pending // false')" == false ]] \
+  || fail "advisor handoff must be recorded and clear size-recut ownership: $(jq -c '.units[0]' "$UNITS")"
+reconcile_size_recuts
+[[ "$(field issue-2075 '[.history[] | select(.stage=="size-recut-advisor-handoff")] | length')" == 1 ]] \
+  || fail "advisor handoff must be idempotent: $(jq -c '.units[0]' "$UNITS")"
+
 jq -n '{units:[{id:"issue-6292",issue:6292,branch:"agent/issue-6292",stage:"blocked-external",size_recut_pending:true,
   history:[{stage:"size-recut",result:"issue #6292: 720 lines exceed 640; head=aaa111",at:"2026-11-10T00:00:00Z"}]}]}' > "$UNITS"
 

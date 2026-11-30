@@ -31,6 +31,10 @@ reconcile_size_recuts() {
       return 0
     fi
     issue="$(jqf -r '.issue // empty' <<<"$u")"
+    jqf -e 'type == "object" and (.workers | type) == "array"' "$WORKERS" >/dev/null 2>&1 || continue
+    if jqf -e --arg id "$id" --arg issue "$issue" 'any(.workers[]; .harvested != true and (.unit == $id or ($issue != "" and ((.issue // "") | tostring) == $issue)))' "$WORKERS" >/dev/null; then
+      continue
+    fi
     if jqf -e '.command_cap_route != null' <<<"$u" >/dev/null; then
       cap_pid="$(jqf -r '.command_cap_route.pid // empty' <<<"$u")"
       cap_start="$(jqf -r '.command_cap_route.start // empty' <<<"$u")"
@@ -59,6 +63,9 @@ reconcile_size_recuts() {
       if [[ "$(jqf -r '.note // ""' <<<"$u")" != "$hold_note" ]]; then
         set_unit "$id" "$(hist size-recut-held "$hold_note") | .stage=\"parked\" | .note=$(js "$hold_note") | $(park_fields on-hold 'the on-hold label lifts')"
       fi
+    elif [[ "$(jqf -r '.stage // empty' <<<"$u")" == blocked-external ]] && jqf -e '.state == "needs-advisor"' <<<"$state" >/dev/null; then
+      set_unit "$id" "$(hist size-recut-advisor-handoff "issue #$issue returned to the advisor") | .stage=\"closed\" | .note=null | del(.size_recut_pending)" || continue
+      say "size-recut issue=#$issue action=advisor-handoff unit=$id"
     elif jqf -e '.state == "ready-for-agent"' <<<"$state" >/dev/null; then
       # Refusal, advisor recovery, and release-hold all requeue through the
       # shared issue state machine. Resume the existing unit, not a duplicate.
