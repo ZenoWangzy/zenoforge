@@ -478,7 +478,7 @@
 80	engine/mac-autopilot/scheduler.d/locks-views.sh
 4	engine/mac-autopilot/scheduler.d/main-red-optional-file.test.sh
 17	engine/mac-autopilot/scheduler.d/merge-census-latest.test.sh
-112	engine/mac-autopilot/scheduler.d/merge-lane.sh
+111	engine/mac-autopilot/scheduler.d/merge-lane.sh
 56	engine/mac-autopilot/scheduler.d/merge-prep.sh
 1	engine/mac-autopilot/scheduler.d/merge-result-check.test.sh
 15	engine/mac-autopilot/scheduler.d/merge-tree-sweep.sh

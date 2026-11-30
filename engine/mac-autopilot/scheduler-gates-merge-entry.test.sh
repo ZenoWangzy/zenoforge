@@ -74,7 +74,7 @@ error_text="${error_line#*synchronous squash merge failed: }"; error_text="${err
 
 partial_lane_dir="$fixture/partial-engine/mac-autopilot/scheduler.d"
 mkdir -p "$partial_lane_dir"
-cp "$script_dir/scheduler.d/"{merge-lane.sh,ci-stuck-unqueued.sh,pr-body.sh,lock-free-calls.sh} "$partial_lane_dir/"
+cp "$script_dir/scheduler.d/"{merge-lane.sh,merge-lane-external.sh,ci-stuck-unqueued.sh,pr-body.sh,lock-free-calls.sh} "$partial_lane_dir/"
 units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
 : > "$LOG"
 (

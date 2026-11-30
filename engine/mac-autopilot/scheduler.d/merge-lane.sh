@@ -1,4 +1,5 @@
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/ci-stuck-unqueued.sh"
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/merge-lane-external.sh"
 
 # 打开 PR census 的归一化与按需检查行在 tick-census.sh（pr_census_by_number / pr_census_checks_fill /
 # repair_check_rows）：列表不再携带 statusCheckRollup，检查行按候选的 head SHA 单独取。
@@ -740,14 +741,7 @@ run_merge_lane_pass() {
     fi
     pr_body_refresh "$ready"
     pre_merge_sha="$(git -C "$ROOT" ls-remote origin refs/heads/main 2>/dev/null | awk 'NR==1 {print $1}')"
-    # Live state right before the merge: another pass may have merged this candidate since the pass snapshot. No merge call, no refusal.
-    pstate="$(gh pr view "$pr" --json state --jq .state 2>/dev/null || true)"
-    if [[ "$pstate" == MERGED || "$pstate" == CLOSED ]]; then
-      [[ "$pstate" == MERGED ]] && pstate=merged || pstate=closed
-      set_unit "$id" "$(hist pr-"$pstate" "outside the merge lane") | .stage=\"$pstate\""
-      say "unit=$id PR#$pr already $pstate; left the merge lane"
-      pass_step_end left-lane "$pr"; continue
-    fi
+    if merge_lane_external_done "$id" "$pr" "$ready" "$pre_merge_sha" "$approved"; then pass_step_end left-lane "$pr"; continue; fi
     # main may advance while PR checks run or another lane lands; exact-head PR checks gate the merge,
     # and post-merge exact-SHA CI verifies the resulting main commit without a stable-main barrier.
     if [[ "$pre_merge_sha" =~ $SHA_RE ]]; then
@@ -780,12 +774,12 @@ run_merge_lane_pass() {
         merge_lane_awaiting_release "$ready" "$pr"
         echo "[$STAMP] merged PR#$pr but mergeCommit SHA unavailable; unit=$id marked merged, main CI covers it" >> "$A/alerts/merge.md"
         pass_step_end merged-sha-unavailable "$pr"; break
+      elif merge_lane_external_done "$id" "$pr" "$ready" "$pre_merge_sha" "$approved"; then pass_step_end left-lane "$pr"; continue
       elif mstate="$(pr_view "$pr" mergeable)"; for i in 1 2 3; do [[ "$mstate" == UNKNOWN ]] || break; sleep 2; mstate="$(pr_view "$pr" mergeable)"; done; [[ "$mstate" == CONFLICTING ]]; then
         # GitHub 合并失败后 mergeable 常短暂为 UNKNOWN：以前当成"squash 失败"每拍空试（#3885/#3860 又空转 10+ 小时）
         # 冲突不会自己消失：以前每拍空试 merge（#3885/#3860 空转数小时），现在直接派修复合 main。
         merge_conflict_to_repair "$id" "$pr" "conflicts with main" "PR 与最新 main 冲突，GitHub 拒绝合并。git merge --no-edit origin/main，按两边意图解决冲突（迁移编号顺延到 main 之后），只运行静态检查并 push，由 PR CI 验证。" "$head"; pass_step_end conflict-repair "$pr"
       else
-        pstate="$(gh pr view "$pr" --json state --jq .state 2>/dev/null || true)"; [[ "$pstate" == MERGED ]] && { set_unit "$id" "$(hist pr-merged "merged by another pass after our read") | .stage=\"merged\""; say "unit=$id PR#$pr already merged; left the merge lane"; pass_step_end left-lane "$pr"; continue; }
         source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/redact-secrets.sh" 2>/dev/null \
           && merge_error="$(set -o pipefail; redact_secret_text "$merge_error" | tr '\t' ' ' | sed -E 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig; s/gh[pousr]_[[:alnum:]_]+|github_pat_[[:alnum:]_]+/[REDACTED]/g')" || merge_error='[redaction failed]'
         say "merge skipped PR#$pr (synchronous squash merge failed: $(merge_lane_refusal_summary "$merge_error"))"; merge_lane_pin_update "$pr" "$approved" "$pin_status"; pass_step_end skipped-merge-failed "$pr"
