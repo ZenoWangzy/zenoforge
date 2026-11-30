@@ -89,6 +89,13 @@ if ( jqf() { [[ "${1:-}" != -j || "${2:-}" != 'to_entries[] as $r'* ]] || return
   echo 'FAIL: intake accepted a failed footprint fallback' >&2
   exit 1
 fi
+(
+  jqf() { local i; for ((i=0; i<100000; i++)); do printf '0\0[]\0null\0false\0false\0'; done; }
+  scheduler_footprint_filter_main() { return 42; }
+  export -f jqf scheduler_footprint_filter_main footprint_filter_rows_main_fallback
+  status=0; timeout --foreground -k 2 3 bash -c 'footprint_filter_rows_main_fallback "[]" >/dev/null' || status=$?
+  if (( status == 0 || status == 124 || status == 137 )); then echo "FAIL: failed footprint fallback returned $status" >&2; exit 1; fi
+)
 if ( SCHEDULER_SCOPE_LIB_DIR="$fixture/missing"; intake_footprint_snapshot >/dev/null 2>&1 ); then
   echo 'FAIL: intake proceeded without its scope policy' >&2
   exit 1
