@@ -23,10 +23,12 @@ def write_day(home, day, rx, tx, categories, partial=False):
         "category_rx_bytes": categories, "coverage": coverage}}) + "\n")
     return path
 def scored(value, bounds):
-    criteria = {metric: ("host", "daily wire traffic", *bounds, False)}
+    criteria = {metric: ("host", "daily wire traffic", *bounds)}
+    if len(bounds) == 2:
+        criteria[metric] += (False,)
     return node_health.score({metric: value}, criteria)[0]
 def no_alert(home, runtime, value, detail, now):
-    row = scored(value, (10, 20))
+    row = scored(value, node_health.CRITERIA[metric][2:])
     health_standards.write_health_alerts(runtime, home, [row], now, str, lambda: "NODE-HEALTH.md",
         {metric: detail} if detail else {})
     assert not Path(runtime, "alerts", "node-health.md").exists()
@@ -39,6 +41,9 @@ with tempfile.TemporaryDirectory() as root:
     partial = write_day(home, today, 90_000_000_000, 0, {"ignored": 90_000_000_000}, True)
     value, detail = traffic_health.collect(home)
     assert value == 25 and detail == "largest-category=github", (value, detail)
+    assert traffic_health.baseline(home) is None
+    assert scored(value, node_health.CRITERIA[metric][2:])[-1] == "OK"
+    no_alert(str(home), str(Path(root, "measured-only")), value, detail, now)
     row = scored(value, (10, 20))
     assert row[-1] == "UNHEALTHY", row
     health_standards.write_health_alerts(str(runtime), str(home), [row], now, str,
@@ -56,6 +61,26 @@ with tempfile.TemporaryDirectory() as root:
     value, detail = traffic_health.collect(home)
     assert value is None and detail is None
     no_alert(str(home), str(Path(root, "empty")), value, detail, now)
+with tempfile.TemporaryDirectory() as root:
+    home = Path(root, "home")
+    today = dt.datetime.now(dt.timezone.utc).date()
+    for days_ago, tenths in zip(range(7, 0, -1), (10, 20, 30, 41, 50, 62, 122)):
+        write_day(home, today - dt.timedelta(days=days_ago), tenths * 80_000_000,
+            tenths * 20_000_000, {"largest": tenths * 70_000_000})
+    write_day(home, today, 99_000_000_000, 0, {"partial": 99_000_000_000}, True)
+    value, detail = traffic_health.collect(home)
+    baseline = traffic_health.baseline(home)
+    assert value == 12.2 and detail == "largest-category=largest", (value, detail)
+    assert baseline == {"healthy": 5, "unhealthy": 7, "samples": 7,
+        "start": (today - dt.timedelta(days=7)).isoformat(), "end": (today - dt.timedelta(days=1)).isoformat()}, baseline
+    row = scored(value, (baseline["healthy"], baseline["unhealthy"], False))
+    assert row[-1] == "UNHEALTHY"
+    runtime = Path(root, "baseline-breach")
+    health_standards.write_health_alerts(str(runtime), str(home), [row], dt.datetime.now(dt.timezone.utc), str,
+        lambda: "NODE-HEALTH.md", {metric: detail})
+    alert = Path(runtime, "alerts", "node-health.md").read_text()
+    assert "unhealthy-bound=7" in alert and "largest-category=largest" in alert, alert
+    assert "median" in Path(sys.argv[1], "NODE-HEALTH.md").read_text()
 TRAFFIC
 config_root="$test_env_root/config/.zenoforge"
 mkdir -p "$config_root/state" "$config_root/mac-autopilot"
