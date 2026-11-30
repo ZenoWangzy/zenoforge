@@ -6,7 +6,7 @@ TLA_HOME="${TLA_HOME:-${test_host_home:-$HOME}/.local/opt/tla}"
 [[ -x "$TLA_HOME/jre/bin/java" && -r "$TLA_HOME/tla2tools.jar" ]] || { echo 'BLOCKED: TLC not found; see README.md' >&2; exit 2; }
 waiting_replay="$(bash "$HERE/replay-waiting.sh")" || { printf '%s\n' "$waiting_replay" >&2; exit 1; }
 printf '%s\n' "$waiting_replay"
-EXPECTED_TLC='UnitLifecycle:lifecycle:PASS MergeLane:merge-no-lock:FAIL MergeLane:merge-flock:PASS WaitingStates:waiting-missing-session:PASS WaitingStates:waiting-missing-session-bug:FAIL WaitingStates:waiting-missing-session-record:PASS WaitingStates:waiting-recovered-session:PASS WaitingStates:waiting-all:FAIL WaitingStates:waiting-adverse:PASS'
+EXPECTED_TLC='UnitLifecycle:lifecycle:PASS MergeLane:merge-no-lock:FAIL MergeLane:merge-flock:PASS WaitingStates:waiting-missing-session:PASS WaitingStates:waiting-missing-session-bug:FAIL WaitingStates:waiting-missing-session-record:PASS WaitingStates:waiting-recovered-session:PASS WaitingStates:waiting-size-recut-needs-advisor:PASS WaitingStates:waiting-size-recut-needs-advisor-bug:FAIL WaitingStates:waiting-all:FAIL WaitingStates:waiting-adverse:PASS'
 EXPECTED_REPLAY="lane-free: RAN
 lane-held-refill: SKIPPED
 lane-held-station: SKIPPED
@@ -35,6 +35,8 @@ for pair in $EXPECTED_TLC; do
     echo "TLC $cfg: $got (expected $want; #2039)"
   elif [[ "$cfg" == waiting-all ]]; then
     echo "TLC $cfg: $got (expected $want; #2025)"
+  elif [[ "$cfg" == waiting-size-recut-needs-advisor || "$cfg" == waiting-size-recut-needs-advisor-bug ]]; then
+    echo "TLC $cfg: $got (expected $want; #2075)"
   else
     echo "TLC $cfg: $got (expected $want)"
   fi
