@@ -35,14 +35,17 @@ GH_CHECKS='[{"name":"Pipeline suites","bucket":"pass"}]'
 : > "$A/alerts/gate.md"
 
 GH_LOG="$fixture/body-lane-gh.log"
-tick_prs_fetch() { jq -cn --arg sha "$GH_HEAD" --arg body 'a body rendered from the report as it was when the PR opened' '[{number:87,headRefOid:$sha,headRefName:"fix/branch",baseRefName:"main",isDraft:false,title:"body lane",body:$body,labels:[],mergeable:"MERGEABLE"}]'; }
+tick_prs_fetch() { jq -cn --arg sha "$GH_HEAD" --arg m "${GH_MERGEABLE:-MERGEABLE}" --arg body 'a body rendered from the report as it was when the PR opened' '[{number:87,headRefOid:$sha,headRefName:"fix/branch",baseRefName:"main",isDraft:false,title:"body lane",body:$body,labels:[],mergeable:$m}]'; }
+pr_view() { [[ "$2" == mergeable ]] && { echo "${GH_MERGEABLE:-MERGEABLE}"; return 0; }; tick_pr_rest_field "$1" "$2" 2>/dev/null; }
 lane_gh_saved="$(declare -f gh)"
 gh() {
   [[ "$1 $2" == 'pr view' && " $* " == *" --json state "* ]] && { if [[ -e "$fixture/merged-elsewhere" ]]; then echo MERGED; else echo "${GH_LIVE_STATE:-OPEN}"; fi; return 0; }
+  [[ "$1 $2" == 'pr view' && " $* " == *" --json mergeable"* ]] && { echo "${GH_MERGEABLE:-MERGEABLE}"; return 0; }
   case "$1 $2" in
     'pr edit'|'pr merge') printf '%s %s\n' "$1 $2" "$3" >> "$GH_LOG" ;;
   esac
   [[ "$1 $2" == 'pr merge' && -n "${GH_MERGE_FAIL:-}" ]] && { touch "$fixture/merged-elsewhere"; return 1; }
+  [[ "$1 $2" == 'pr merge' && -n "${GH_MERGE_REFUSE:-}" ]] && return 1
   [[ "$1 $2" == 'pr edit' ]] && { cp "$5" "$fixture/body-lane-edited"; return 0; }
   eval "${lane_gh_saved/gh ()/gh_lane ()}"; gh_lane "$@"
 }
@@ -69,5 +72,19 @@ unset GH_MERGE_FAIL
 grep -q '^pr merge 87' "$GH_LOG" || fail "the race case must attempt the merge once ($(tr '\n' '|' < "$GH_LOG"))"
 grep -q 'already merged outside this pass' "$LOG" || fail "a PR merged by another pass after our read must be recorded as merged outside this pass"
 [[ "$(jq -r '.units[0].stage' "$UNITS")" == merged ]] || fail "a PR merged by another pass must leave the merge lane as merged (stage $(jq -r '.units[0].stage' "$UNITS"))"
+
+units "$(mk "$ok_hash")"
+: > "$GH_LOG"; GH_MERGES=(); rm -f "$fixture/merged-elsewhere"; GH_LIVE_STATE=CLOSED
+run_merge_lane > "$fixture/closed-out" 2>&1 || :
+grep -q '^pr merge' "$GH_LOG" && fail "a CLOSED PR must not reach merge-pr"
+grep -q 'already closed; left the merge lane' "$LOG" || fail "a CLOSED PR must leave the merge lane with a record"
+[[ "$(jq -r '.units[0].stage' "$UNITS")" == closed ]] || fail "a CLOSED PR must leave the merge lane as closed (stage $(jq -r '.units[0].stage' "$UNITS"))"
+
+units "$(mk "$ok_hash")"
+: > "$GH_LOG"; GH_MERGES=(); rm -f "$fixture/merged-elsewhere"; GH_LIVE_STATE=OPEN; GH_MERGEABLE=CONFLICTING; GH_MERGE_REFUSE=1
+: > "$LOG"; run_merge_lane > "$fixture/conflict-out" 2>&1 || :
+unset GH_MERGE_REFUSE GH_MERGEABLE
+grep -q '^pr merge 87' "$GH_LOG" || fail "an OPEN conflicting PR must attempt the merge once ($(tr '\n' '|' < "$GH_LOG"))"
+[[ "$(jq -r '.units[0].stage' "$UNITS")" == repair-pending ]] || fail "a failed merge on a conflicting PR must go to repair-pending (stage $(jq -r '.units[0].stage' "$UNITS"))"
 
 echo 'merged-skip-merge-lane.test.sh: ok'

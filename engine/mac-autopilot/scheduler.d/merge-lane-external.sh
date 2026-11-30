@@ -9,7 +9,7 @@ merge_lane_external_done() {
       set_unit "$id" "$(hist merged "merged outside this pass; main CI verifies ${merge_sha:-the merge}") | (.stage=\"merged\") | $(awaiting_release_mark "$pr")"
       risk_tiered_review_record_escape "$ready" "$pre_merge_sha" "$approved" || say "risk-tiered-review: escape invalidation deferred PR#$pr"
       merge_lane_awaiting_release "$ready" "$pr"
-      say "unit=$id PR#$pr already merged outside this pass; recorded, no merge attempted" ;;
+      say "unit=$id PR#$pr already merged outside this pass; recorded" ;;
     CLOSED)
       set_unit "$id" "$(hist pr-closed "outside the merge lane") | .stage=\"closed\""
       say "unit=$id PR#$pr already closed; left the merge lane" ;;
