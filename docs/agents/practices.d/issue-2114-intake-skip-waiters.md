@@ -1,0 +1,1 @@
+| Capacity-skipped eligible intake issues keep one active ledger row and are offered before fresh candidates by ready age when a slot opens. | test: `engine/mac-autopilot/scheduler.d/intake-skip-ledger.test.sh`; test: `engine/mac-autopilot/intake-refill-flush.test.sh` | [ADR-0055](../../adr/0055-intake-skip-waiters-use-ready-age.md) |

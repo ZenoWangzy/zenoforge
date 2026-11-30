@@ -17,22 +17,20 @@ function relocateLinks(source, from, to) {
   });
 }
 
-function renderFragments(repo, target, directory, heading) {
+function renderFragments(repo, target, directory, heading, baseSource) {
   const baseFile = path.join(repo, target);
   const fragmentDir = path.join(repo, directory);
-  const base = read(baseFile).trimEnd();
-  const present = new Set(base.split(/\r?\n/));
   const entries = fragments(fragmentDir).map((file) => (
     relocateLinks(read(path.join(fragmentDir, file)).trim(), fragmentDir, path.dirname(baseFile))
-  )).filter((entry) => !present.has(entry));
-  if (!entries.length) return `${base}\n`;
-  const section = base.includes(heading.split('\n')[0]) ? '\n' : `\n\n${heading}\n`;
-  return `${base}${section}${entries.join('\n')}\n`;
+  ));
+  return (baseSource ?? read(baseFile)).trimEnd() + (entries.length ? `\n\n${heading}\n${entries.join('\n')}` : '') + '\n';
 }
 
 export function renderPractices(repo = repoRoot) {
+  const index = read(path.join(repo, 'docs/agents/practices.md'));
+  const base = index.replace(/\n\n## Additional practices\n[\s\S]*$/, '');
   return renderFragments(repo, 'docs/agents/practices.md', 'docs/agents/practices.d',
-    '## Additional practices\n\n| Practice | Enforcement | Source |\n|---|---|---|');
+    '## Additional practices\n\n| Practice | Enforcement | Source |\n|---|---|---|', base);
 }
 
 export function renderAdrIndex(repo = repoRoot) {
