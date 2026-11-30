@@ -4990,7 +4990,7 @@ SH
         "$TF/supervisor/autopi/workers.json" >/dev/null || { echo 'not ok - hold handoff dispatched a duplicate worker' >&2; exit 1; }
       for _ in $(seq 600); do [[ -s "$TF/claude-starts" ]] && break; sleep 0.1; done
       starts="$(wc -c < "$TF/claude-starts" 2>/dev/null || echo 0)"; starts="${starts//[[:space:]]/}"
-      [[ "$starts" != 0 ]] || { echo 'not ok - hold handoff worker did not start' >&2; exit 1; }
+      [[ "$starts" != 0 ]] || { jq -c '.workers' "$TF/supervisor/autopi/workers.json" >&2; echo 'not ok - hold handoff worker did not start' >&2; exit 1; }
       [[ "$starts" == 1 ]] || { echo "not ok - hold handoff launched $starts workers, expected 1" >&2; exit 1; }
     fi
   done
