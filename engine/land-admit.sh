@@ -79,14 +79,27 @@ land_prompt_byte_budget_check() {
 }
 
 land_pr_prompt_byte_budget_check() {
-  local pr="$1" head_sha="$2" repo="${3:-}" files root ref tree actual_sha prompt_paths path output='' rc=0
+  local pr="$1" head_sha="$2" repo="${3:-}" pages files root ref tree actual_sha prompt_paths path output='' rc=0
   local -a repo_args=()
   [[ -n "$repo" ]] && repo_args=(--repo "$repo")
-  files="$(gh api --paginate "${repo_args[@]}" --jq '.[] | .filename, (.previous_filename // empty)' \
-    "repos/{owner}/{repo}/pulls/$pr/files?per_page=100" 2>/dev/null)" || {
+  if { [[ -n "$repo" ]] && declare -F gh_pr_files_cached_for_repo >/dev/null; } \
+    || { [[ -z "$repo" ]] && declare -F gh_pr_files_cached >/dev/null && declare -F gh_key_cache_repo >/dev/null; }; then
+    if [[ -n "$repo" ]]; then
+      pages="$(gh_pr_files_cached_for_repo "$repo" "$pr" "$head_sha" 2>/dev/null)" || rc=1
+    else
+      pages="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$pr" "$head_sha" 2>/dev/null)" || rc=1
+    fi
+    if (( rc == 0 )); then
+      files="$(jq -rs 'if length > 0 and all(.[]; type == "array") then .[] | .[] | .filename, (.previous_filename // empty) else error("invalid file list") end' <<<"$pages" 2>/dev/null)" || rc=1
+    fi
+  else
+    files="$(gh api --paginate "${repo_args[@]}" --jq '.[] | .filename, (.previous_filename // empty)' \
+      "repos/{owner}/{repo}/pulls/$pr/files?per_page=100" 2>/dev/null)" || rc=1
+  fi
+  if (( rc != 0 )); then
     printf 'prompt byte budget: could not read PR #%s files\n' "$pr" >&2
     return 1
-  }
+  fi
   root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
     printf 'prompt byte budget: repository checkout is unavailable\n' >&2
     return 1
