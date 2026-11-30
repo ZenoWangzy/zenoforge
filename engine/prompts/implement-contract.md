@@ -108,11 +108,7 @@ with exactly columns `Acceptance criterion` and `Production call site (file:line
 one row per criterion. Copy each criterion verbatim; cite an existing production
 `file:line` in the candidate branch. Omit the table if none parse.
 
-An acceptance criterion may include an indented `Judge: <command>` line. The
-pre-review self-check runs every such command from the candidate checkout. Keep
-the line attached to its criterion in task-derived notes; a nonzero result
-returns the command and its output to repair. A criterion without a Judge line
-keeps the current self-check behavior.
+A criterion may carry an indented `Judge: <command>` line; the pre-review self-check runs it from the candidate checkout, and a nonzero result returns the command and output to repair.
 
 Write no code comments: record a non-obvious decision in an ADR (docs/adr/) and file an issue for a shortcut.
 
