@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/config.sh"
 # dispatch_load_exceeded <1m-load> <nproc> [limit-multiple=$AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER|2] [reject-at-limit=0]:
 # 0 above (or at, when requested), 1 below (or at/below by default), 2 invalid.
 dispatch_load_exceeded() {
@@ -20,7 +19,15 @@ dispatch_load_exceeded() {
 # One scheduling policy for enqueue, resume and both admission gates.
 # An explicit HAND_PRIORITY_STATE wins; otherwise the target config copy of state/hand-priority.json,
 # then the pack, then this engine's own default.
-hand_priority_state() { hand_priority_state_file; }
+hand_priority_state() {
+  if declare -F hand_priority_state_file >/dev/null 2>&1; then hand_priority_state_file; return; fi
+  local candidate
+  [[ -n "${HAND_PRIORITY_STATE:-}" ]] && { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }
+  if declare -F zf_config_file >/dev/null 2>&1 && candidate="$(zf_config_file state/hand-priority.json)"; then
+    printf '%s\n' "$candidate"; return 0
+  fi
+  printf '%s\n' "$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/state/hand-priority.json"
+}
 
 
 hand_dispatch_tier() {
