@@ -9,7 +9,8 @@
     "engine/focused-test-paths.test.mjs"
   ],
   "engine/mac-autopilot/scheduler.d/acceptance-criteria-coverage.py": [
-    "engine/mac-autopilot/incident-report-self-check.test.sh"
+    "engine/mac-autopilot/incident-report-self-check.test.sh",
+    "engine/mac-autopilot/escape-suite-self-check.test.sh"
   ],
   "engine/mac-autopilot/scheduler.d/review-rules.sh": [
     "engine/mac-autopilot/incident-report-self-check.test.sh",
@@ -22,5 +23,12 @@
   ],
   "engine/mac-autopilot/scheduler.d/intake.sh": [
     "engine/mac-autopilot/intake-task-untrusted.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/self-check.sh": [
+    "engine/mac-autopilot/escape-suite-self-check.test.sh",
+    "engine/mac-autopilot/incident-report-self-check.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/self-check-judges.sh": [
+    "engine/mac-autopilot/escape-suite-self-check.test.sh"
   ]
 }

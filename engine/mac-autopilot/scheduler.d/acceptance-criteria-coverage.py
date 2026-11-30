@@ -1,4 +1,5 @@
 import html
+import json
 import re
 import subprocess
 import sys
@@ -18,6 +19,7 @@ NON_PRODUCTION_PARTS = {"doc", "docs", "spec", "specs", "test", "tests", "__test
 TEST_NAME = re.compile(r"(?:^|[._-])(?:test|spec)(?:[._-]|$)", re.IGNORECASE)
 COVERAGE_SECTION = re.compile(r"^\s{0,3}##\s+acceptance-criteria coverage\s*#*\s*$", re.IGNORECASE)
 FULL_CRITERIA_HEADING = re.compile(r"^\s{0,3}##\s+acceptance criteria \(full issue body\)\s*$", re.IGNORECASE)
+JUDGE_LINE = re.compile(r"^[ \t]+Judge:[ \t]*(.+?)\s*$")
 
 
 def normalize(value):
@@ -35,8 +37,7 @@ def issue_body(task):
     return task
 
 
-def acceptance_criteria(task):
-    criteria = []
+def acceptance_criteria_lines(task):
     in_section = False
     fence = None
     lines = issue_body(task).splitlines()
@@ -56,17 +57,44 @@ def acceptance_criteria(task):
             continue
         if CRITERIA_HEADING.match(line) or BOLD_CRITERIA_HEADING.match(line):
             in_section = True
+            yield None
             continue
         if ANY_HEADING.match(line):
             in_section = False
+            yield None
+            continue
         if in_section:
-            match = CHECKLIST_ITEM.match(line)
-            if match:
-                criteria.append(match.group(1).strip())
+            yield line
+
+
+def acceptance_criteria(task):
+    criteria = []
+    for line in acceptance_criteria_lines(task):
+        if line is None:
+            continue
+        match = CHECKLIST_ITEM.match(line)
+        if match:
+            criteria.append(match.group(1).strip())
     unique = {}
     for criterion in criteria:
         unique.setdefault(normalize(criterion), criterion)
     return list(unique.values())
+
+
+def acceptance_judge_commands(task):
+    commands = []
+    has_criterion = False
+    for line in acceptance_criteria_lines(task):
+        if line is None:
+            has_criterion = False
+            continue
+        if CHECKLIST_ITEM.match(line):
+            has_criterion = True
+            continue
+        match = JUDGE_LINE.match(line)
+        if has_criterion and match:
+            commands.append(match.group(1))
+    return commands
 
 
 def table_cells(line):
@@ -231,6 +259,9 @@ def check(repo, base, head, report_path, task):
 if __name__ == "__main__":
     if len(sys.argv) == 2 and sys.argv[1] == "--criteria-markdown":
         print("\n".join("- [ ] " + " ".join(item.split()) for item in acceptance_criteria(sys.stdin.read())))
+        raise SystemExit(0)
+    if len(sys.argv) == 2 and sys.argv[1] == "--judge-commands":
+        print(json.dumps(acceptance_judge_commands(sys.stdin.read())))
         raise SystemExit(0)
     if len(sys.argv) != 5:
         print("acceptance-criteria coverage check failed: expected repo, base, head, and report path")

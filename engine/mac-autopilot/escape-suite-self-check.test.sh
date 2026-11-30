@@ -86,6 +86,50 @@ grep -q '^escape-suite: package=packages/fruit test=packages/fruit/tests/tenant-
 grep -q '^risk-review-check: lesson-lints rc=0$' <<<"$green_output" \
   || { printf '%s\n' "$green_output" >&2; echo 'escape-suite-self-check.test.sh: pre-review self-check omitted the deterministic lint result' >&2; exit 1; }
 
+judge_task=$'## Acceptance criteria\n- [ ] The first Judge failure is reported.\n  Judge: printf \'judge fixture output first\\n\'; exit 7\n- [ ] The second Judge still runs.\n  Judge: printf \'judge fixture output second\\n\'; exit 8'
+judge_unit="$(jq -cn --arg task "$judge_task" '{id:"issue-2098",issue:2098,task:$task}')"
+judge_output=''
+judge_rc=0
+if judge_output="$(self_check_run "$ROOT" "$green_head" pr main issue-2098 "" "" "$judge_unit" 2>&1)"; then :; else judge_rc=$?; fi
+[[ "$judge_rc" != 0 ]] || { printf '%s\n' "$judge_output" >&2; echo 'escape-suite-self-check.test.sh: failing Judge command passed pre-review self-check' >&2; exit 1; }
+[[ "$(grep -Fc 'self-check: Judge red ticket=#2098 command=printf' <<<"$judge_output")" == 2 ]] \
+  || { printf '%s\n' "$judge_output" >&2; echo 'escape-suite-self-check.test.sh: Judge failures omitted a ticket or command' >&2; exit 1; }
+grep -Fq 'judge fixture output first' <<<"$judge_output" && grep -Fq 'judge fixture output second' <<<"$judge_output" \
+  || { printf '%s\n' "$judge_output" >&2; echo 'escape-suite-self-check.test.sh: a Judge failure omitted command output or stopped later commands' >&2; exit 1; }
+
+js() { jq -Rn --arg value "$1" '$value'; }
+set_unit() { REPAIR_ID="$1"; REPAIR_PATCH="$2"; }
+JUDGE_SCHEDULER_LOG="$SUP/judge-scheduler.log"
+say() { printf '%s\n' "$*" >> "$JUDGE_SCHEDULER_LOG"; }
+printf '%s\n' "$judge_output" > "$SUP/judge-red.log"
+> "$JUDGE_SCHEDULER_LOG"
+self_check_log_judge_failures "$SUP/judge-red.log"
+[[ "$(wc -l < "$JUDGE_SCHEDULER_LOG" | tr -d ' ')" == 2 ]] \
+  || { cat "$JUDGE_SCHEDULER_LOG" >&2; echo 'escape-suite-self-check.test.sh: Judge failures were not logged individually' >&2; exit 1; }
+[[ "$(grep -Fc 'self-check: Judge red ticket=#2098 command=printf' "$JUDGE_SCHEDULER_LOG")" == 2 ]] \
+  || { cat "$JUDGE_SCHEDULER_LOG" >&2; echo 'escape-suite-self-check.test.sh: scheduler log omitted a Judge ticket or command' >&2; exit 1; }
+REPAIR_ID=''; REPAIR_PATCH=''
+self_check_red_to_repair issue-2098 "$SUP/judge-red.log"
+[[ "$REPAIR_ID" == issue-2098 && "$REPAIR_PATCH" == *'command=printf'* && "$REPAIR_PATCH" == *'judge fixture output first'* && "$REPAIR_PATCH" == *'judge fixture output second'* && "$REPAIR_PATCH" == *'repair-pending'* ]] \
+  || { printf '%s\n' "$REPAIR_PATCH" >&2; echo 'escape-suite-self-check.test.sh: Judge command and output did not reach the repair worker' >&2; exit 1; }
+
+passing_task=$'## Acceptance criteria\n- [ ] The Judge passes.\n  Judge: printf \'judge fixture pass output\\n\''
+passing_unit="$(jq -cn --arg task "$passing_task" '{id:"issue-2098",issue:2098,task:$task}')"
+passing_output=''
+passing_rc=0
+if passing_output="$(self_check_run "$ROOT" "$green_head" pr main issue-2098 "" "" "$passing_unit" 2>&1)"; then :; else passing_rc=$?; fi
+[[ "$passing_rc" == 0 ]] || { printf '%s\n' "$passing_output" >&2; echo 'escape-suite-self-check.test.sh: passing Judge command made pre-review self-check red' >&2; exit 1; }
+grep -Fq 'self-check: Judge passed ticket=#2098 command=printf' <<<"$passing_output" \
+  || { printf '%s\n' "$passing_output" >&2; echo 'escape-suite-self-check.test.sh: passing Judge command was not reported' >&2; exit 1; }
+
+plain_task=$'## Notes\n- [ ] A Judge line outside acceptance criteria is ignored.\n  Judge: printf \'must not run\\n\'; exit 7\n## Acceptance criteria\n- [ ] The criterion has no Judge command.'
+plain_unit="$(jq -cn --arg task "$plain_task" '{id:"issue-2098",issue:2098,task:$task}')"
+plain_output=''
+plain_rc=0
+if plain_output="$(self_check_run "$ROOT" "$green_head" pr main issue-2098 "" "" "$plain_unit" 2>&1)"; then :; else plain_rc=$?; fi
+[[ "$plain_rc" == 0 && "$plain_output" != *'Judge'* ]] \
+  || { printf '%s\n' "$plain_output" >&2; echo 'escape-suite-self-check.test.sh: a criterion without Judge changed self-check behavior' >&2; exit 1; }
+
 # Opting in runs the touched package's normal test target and records the step duration.
 : > "$PNPM_LOG"
 on_output=''

@@ -1,3 +1,4 @@
+source "$(dirname -- "${BASH_SOURCE[0]}")/self-check-judges.sh"
 self_check_main_fresh() { # clone head [main-sha] → whether the head contains the fetched main
   local main="${3:-}"
   [[ -n "$main" ]] || main="$(git -C "$1" rev-parse --verify refs/remotes/origin/main^{commit} 2>/dev/null)" || return 1
@@ -14,8 +15,7 @@ self_check_run() (
   local delegate_tests=0
   local run_main_pr_tests="${SELF_CHECK_RUN_TESTS_ON_MAIN_PR:-0}"
   local -a builds=()
-  runner_path="$(dirname -- "${BASH_SOURCE[0]}")/escape-suite-runner.mjs"
-  runner_source="$(<"$runner_path")" || return 1
+  runner_path="$(dirname -- "${BASH_SOURCE[0]}")/escape-suite-runner.mjs"; runner_source="$(<"$runner_path")" && self_check_judges_prepare "$unit_json" "$unit_id" || return 1
   cd "$dir" || return 1
   main_head="$(git rev-parse --verify refs/remotes/origin/main^{commit})" || return 1
   if self_check_main_fresh "$dir" "$sha" "$main_head"; then
@@ -124,8 +124,8 @@ self_check_run() (
       set -o pipefail
       export VITEST_MAX_WORKERS=2 VITEST_MAX_FORKS=2 VITEST_MAX_THREADS=2 VITEST_MIN_FORKS=1
       export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 BASE_SHA="$1"
-      step_s="$6" tree="$7" delegate_tests="$8"
-      rc=0
+      step_s="$6" tree="$7" delegate_tests="$8" judges="${12}" judge_ticket="${13}"; eval "${11}" || exit 1
+      rc=0; self_check_judges_run "$judges" "$judge_ticket" "$step_s" || rc=1
       if [[ -n "$2" ]]; then
         # shellcheck disable=SC2086
         timeout -k 10 "$step_s" pnpm $2 --workspace-concurrency=2 --if-present run build || { srg=$?; rc=1; (( srg != 124 )) || echo "self-check: build timed out after ${step_s}s"; }
@@ -155,7 +155,7 @@ self_check_run() (
       done
       if ZF_ESCAPE_SUITE_RUNNER=1 ZF_ESCAPE_SUITE_BASE="$1" ZF_ESCAPE_SUITE_HEAD="$9" ZF_ESCAPE_SUITE_TIMEOUT_S="$step_s" node --input-type=module -e "${10}"; then :; else srg=$?; rc=1; fi; if [[ -f "${ZF_PACK_REL:-engine}/lesson-lints.mjs" ]]; then if node "${ZF_PACK_REL:-engine}/lesson-lints.mjs" --repo "$PWD" --base "$1" --head "$9"; then echo "risk-review-check: lesson-lints rc=0"; else srg=$?; echo "risk-review-check: lesson-lints rc=$srg"; rc=1; fi; else echo "risk-review-check: lesson-lints unavailable"; fi
       exit "$rc"' self-check "$base" "$builds_arg" "$targets" "$test_targets" "$cached_tests" "$step_s" "$tree" "$delegate_tests" \
-      "$sha" "$runner_source" \
+      "$sha" "$runner_source" "$SELF_CHECK_JUDGE_RUNNER_SOURCE" "$SELF_CHECK_JUDGE_COMMANDS" "$SELF_CHECK_JUDGE_TICKET" \
       | tee "$remote_output"; then
       rc=0
     else
@@ -170,7 +170,7 @@ self_check_run() (
     rm -f "$remote_output"
     return "$rc"
   fi
-  if [[ -n "$targets" ]]; then
+  self_check_judges_run "$SELF_CHECK_JUDGE_COMMANDS" "$SELF_CHECK_JUDGE_TICKET" "$step_s" || rc=1; if [[ -n "$targets" ]]; then
     export VITEST_MAX_WORKERS=2 VITEST_MAX_FORKS=2 VITEST_MAX_THREADS=2 VITEST_MIN_FORKS=1
     export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 BASE_SHA="$base"
     timeout 900 pnpm install --frozen-lockfile --offline || timeout 900 pnpm install --frozen-lockfile || return 1
@@ -377,7 +377,7 @@ self_check_harvest() {
     [[ "$status" != red || -n "$reason_update" ]] || reason_update=" | .history[-1].reason=$(js "$(self_check_failure_class "$out")")"
     checked_head="$(cat "$out.head" 2>/dev/null || true)"
     [[ "$checked_head" =~ $SHA_RE ]] || checked_head="$(unit_field "$id" '.self_check_sha // empty')"
-    set_unit "$id" "$(hist "self-check-$status" "$out") | del(.self_check_pid, .self_check_start) | .self_check_sha=$(js "$checked_head") | .self_check_status=$(js "$status")$verification_update$reason_update"
+    set_unit "$id" "$(hist "self-check-$status" "$out") | del(.self_check_pid, .self_check_start) | .self_check_sha=$(js "$checked_head") | .self_check_status=$(js "$status")$verification_update$reason_update"; [[ "$status" != red ]] || self_check_log_judge_failures "$out"
     [[ "$status" == red ]] || continue
     fixes="$(unit_field "$id" '.self_check_fixes // 0')"
     sid="$(unit_field "$id" '.session_ids.repair')"; model="$(unit_field "$id" .implement_model)"
