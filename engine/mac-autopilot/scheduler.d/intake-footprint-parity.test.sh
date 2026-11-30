@@ -100,7 +100,7 @@ if ( SCHEDULER_SCOPE_LIB_DIR="$fixture/missing"; intake_footprint_snapshot >/dev
   echo 'FAIL: intake proceeded without its scope policy' >&2
   exit 1
 fi
-if ( jqf() { [[ "${1:-}" != -j || "${2:-}" != to_entries* ]] || return 42; command jq "$@"; }; intake_footprint_snapshot >/dev/null 2>&1 ); then
+if ( jqf() { [[ "${1:-}" != -c || "${2:-}" != '[to_entries[]'* ]] || return 42; command jq "$@"; }; intake_footprint_snapshot >/dev/null 2>&1 ); then
   echo 'FAIL: intake accepted a failed fallback list' >&2
   exit 1
 fi
