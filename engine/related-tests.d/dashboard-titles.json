@@ -1,0 +1,5 @@
+{
+  "engine/related-tests.d/dashboard-titles.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/mac-autopilot/dashboard_titles.py": ["engine/mac-autopilot/dashboard-front.test.sh"],
+  "engine/mac-autopilot/factory_trend.py": ["engine/mac-autopilot/factory_trend.test.sh"]
+}

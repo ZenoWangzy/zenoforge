@@ -513,12 +513,59 @@ block_out | jq -e '.cost.today.sessions == 2 and .cost.today.billable == 4000000
 python3 - "$script_dir" <<'CHECK' || fail 'fill_titles gave an issue-less card another unit title'
 import sys
 sys.path.insert(0, sys.argv[1]); import dashboard_titles
-rows = [{"issue": None, "task": "fs-triage-default"}, {"issue": 555, "task": "opt-i555"}]
-dashboard_titles.fill_titles(rows, {None: "title of an issue-less unit", 555: "Real issue title"}, "/nonexistent/titles.json",
+rows = [{"issue": None, "task": "fs-triage-default"},
+        {"issue": 555, "task": "opt-i555", "repo": "example/fixture-repo"}]
+dashboard_titles.fill_titles(rows, {("example/fixture-repo", 555): "Real issue title"}, "/nonexistent/titles.json",
                              lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")))
 assert rows[0]["task"] == "fs-triage-default", rows
 assert rows[1]["task"] == "Real issue title", rows
 print("dashboard fill_titles skips issue-less cards: PASS")
+CHECK
+
+python3 - "$script_dir" "$f/issue-titles.json" <<'CHECK' || fail 'fill_titles mixed titles from different repos'
+import json, sys
+sys.path.insert(0, sys.argv[1]); import dashboard_titles
+cache_path = sys.argv[2]
+with open(cache_path, "w", encoding="utf-8") as cache:
+    json.dump({"zenowangzy/zenoforge": {"555": "Zenoforge title"}}, cache)
+rows = [{"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/zenoforge"},
+        {"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/vecta"}]
+calls = []
+def fetch(argv, timeout):
+    calls.append(argv)
+    fields = [argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-F"]
+    assert "owner=ZenoWangzy" in fields and "name=vecta" in fields, fields
+    return json.dumps({"data": {"repository": {"r555": {"title": "VectA title"}}}})
+
+dashboard_titles.fill_titles(rows, {}, cache_path, fetch)
+assert rows[0]["task"] == "Zenoforge title", rows
+assert rows[1]["task"] == "VectA title", rows
+assert len(calls) == 1, calls
+
+cached_rows = [{"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/zenoforge"},
+               {"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/vecta"}]
+dashboard_titles.fill_titles(cached_rows, {}, cache_path,
+                             lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")))
+assert [row["task"] for row in cached_rows] == ["Zenoforge title", "VectA title"], cached_rows
+print("dashboard fill_titles scopes titles and cache by repo: PASS")
+
+batch_rows = [{"issue": number, "task": f"opt-i{number}", "repo": f"ZenoWangzy/{repo}"}
+              for repo in ("zenoforge", "vecta") for number in (555, 556)]
+batch_repos = []
+def fetch_batch(argv, timeout):
+    fields = [argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-F"]
+    repo = next(field.split("=", 1)[1] for field in fields if field.startswith("name="))
+    query = next(argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-f")
+    assert "r555:issueOrPullRequest" in query and "r556:issueOrPullRequest" in query, query
+    batch_repos.append(repo)
+    title = "Zenoforge" if repo == "zenoforge" else "VectA"
+    return json.dumps({"data": {"repository": {
+        "r555": {"title": f"{title} 555"}, "r556": {"title": f"{title} 556"}}}})
+
+dashboard_titles.fill_titles(batch_rows, {}, cache_path + ".batch", fetch_batch)
+assert batch_repos == ["vecta", "zenoforge"], batch_repos
+assert [row["task"] for row in batch_rows] == ["Zenoforge 555", "Zenoforge 556", "VectA 555", "VectA 556"], batch_rows
+print("dashboard fill_titles batches missing issues once per repo: PASS")
 CHECK
 # 8e. 首评通过率只有一个计算：看板 efficiency.review_first_pass 读 node-health.json 里 node_health 的同一个值。
 # Fixture: live approve; blocked-then-approved (first verdict counts); archived approve; expected 2 approved of 3 counted.

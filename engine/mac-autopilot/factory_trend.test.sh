@@ -18,9 +18,10 @@ ev = lambda key, ts, tk, tickets, wall=60.0: {"event_type": "unit-end", "ts": ts
 events = [ev("a", "2026-10-30T10:00:00Z", 100, [1]), ev("b", "2026-10-30T11:00:00Z", 300, [2]), ev("c", "2026-10-29T11:00:00Z", 50, [1])]
 units = [{"id": "a", "title": "A", "stage": "merged", "history": [{"stage": "review-request-changes", "at": "2026-10-30T09:00:00Z"}, {"stage": "review-approve", "at": "2026-10-30T09:30:00Z"}]},
          {"id": "b", "title": "B", "stage": "parked", "history": [{"stage": "review-approve", "at": "2026-10-30T09:00:00Z"}]}]
-arc = F.archive(events, units, {"c"}, traffic={"wt:a": {"rx": 9, "tx": 1}})
+arc = F.archive(events, units, {"c"}, traffic={"wt:a": {"rx": 9, "tx": 1}}, repo="example/fixture-repo")
 assert [r["issue"] for r in F.archive([ev("77", "2026-10-30T10:00:00Z", 1, [4631])], [], set())] == [4631]
 assert [(r["rx"], r["tx"]) for r in arc] == [(None, None), (9, 1)], arc
+assert [r["repo"] for r in arc] == ["example/fixture-repo", "example/fixture-repo"], arc
 assert [(r["task"], r["outcome"]) for r in arc] == [("B", "bad"), ("A", "ok")], arc
 rep = {"tickets": [{"ticket": 1, "outcome": "landed", "landed_at": "2026-10-30T12:00:00Z", "wall_s": 7200, "tokens": 500},
                    {"ticket": 2, "outcome": "closed-unmerged"}]}
