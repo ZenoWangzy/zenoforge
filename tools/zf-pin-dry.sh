@@ -98,7 +98,6 @@ git -C "$scratch/target" commit -q -m "[skip ci] chore(engine): pin zenoforge $e
 pin_sha=$(git -C "$scratch/target" rev-parse HEAD)
 files=$(git -C "$scratch/target" diff-tree --no-commit-id --name-only --no-renames -r "$pin_sha" | paste -sd ' ' -)
 [[ -n "$files" ]] || { printf 'zf-pin-dry: candidate pin has no changed files\n' >&2; exit 1; }
-[[ -n "$files" ]] || { printf 'zf-pin-dry: candidate pin has no changed files\n' >&2; exit 1; }
 
 status=0
 for name in candidate live; do
