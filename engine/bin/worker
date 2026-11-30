@@ -18,15 +18,22 @@ hold_home=${AGENT_HOME:-${ZF_HOME:-$( [[ -f $B/../deploy.env ]] && (source "$B/.
 hold_home=${hold_home:-$HOME/.zenoforge}
 [[ -f $prompt ]] || { echo "worker: prompt file not found: ${prompt:0:80}" >&2; exit 2; }  # 10-31: brief text passed as a path; workers exited silently
 if [[ -n ${HOME:-} ]]; then
+  brief_origin=$(git -C "$cwd" remote get-url origin 2>/dev/null || :)
+  if [[ $brief_origin == *ZenoWangzy/zenoforge* ]]; then
+    source "$B/worker-brief.sh"
+  fi
   case "$prompt" in
     "$HOME"/.zenoforge/briefs/*|"$HOME"/.zenoforge/state/work/briefs/*)
       source "$B/worker-brief.sh"
       brief_repo=zenoforge
-      brief_origin=$(git -C "$cwd" remote get-url origin 2>/dev/null || :)
       [[ -z $brief_origin || $brief_origin == *ZenoWangzy/zenoforge* ]] || brief_repo=other
       zf_worker_brief_check "$prompt" "$brief_repo" || exit $?
       ;;
   esac
+  if [[ $brief_origin == *ZenoWangzy/zenoforge* ]] && ! zf_worker_mark_issue_eligible "$prompt" "$brief_origin" "$B/zf-issue-transition"; then
+    printf '%s\n' 'worker: could not mark the Zenoforge issue ready-for-agent' >&2
+    exit 1
+  fi
 fi
 brief_read_only=0
 brief_report=''

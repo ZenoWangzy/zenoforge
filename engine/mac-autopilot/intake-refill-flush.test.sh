@@ -188,4 +188,54 @@ jq -j '.rows' "$A/intake-candidates.json" > "$fixture/cache-rows-after"
 cmp -s "$cache_rows_file" "$fixture/cache-rows-after" \
   || { echo 'not ok - skip cache flush changed the large candidates rows string' >&2; exit 1; }
 
+MAX=1
+SHA_RE='^[0-9a-f]{40}$'
+CFG='{"issue_intake":{"enabled":true,"max_upstream":8,"max_ready":30,"ready_buffer":0,"refill_max":1,"labels":[],"product_labels":["ready-for-agent"]}}'
+HANDOFF_PR_CENSUS='[]' HANDOFF_CENSUS_PARTIAL=1
+REPO=test/repo
+rm -f "$A/intake-full-tick-at" "$A/intake-skip-ledger.jsonl"
+jq -n '{units:[]}' > "$UNITS"
+for n in 101 102 103 104; do printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/$n.json"; done
+candidate_row() {
+  local n="$1" ready_since="$2" issue
+  issue="$(jq -cn --argjson n "$n" '{number:$n,title:("issue-" + ($n|tostring)),body:"",state:"OPEN",labels:[{name:"ready-for-agent"}],updatedAt:"2026-11-12T00:00:00Z"}')"
+  printf '%s\tpr\tissue-%s\t["ready-for-agent"]\t%s\t2026-11-12T00:00:00Z\t%s\n' "$n" "$n" "$(printf '%s' "$issue" | base64 -w0)" "$ready_since"
+}
+CANDIDATE_PASS=first
+intake_candidates() {
+  local rows
+  if [[ "$CANDIDATE_PASS" == first ]]; then
+    rows="$(candidate_row 101 50; candidate_row 102 200; candidate_row 103 100)"
+  else
+    rows="$(candidate_row 102 200; candidate_row 103 100; candidate_row 104 300)"
+    rows="$(intake_skip_ledger_reorder_rows "$rows")"
+  fi
+  printf '%s\n' "$rows"
+}
+intake_unit_for_row() { existing_id=; }
+intake_row_terminal() { return 1; }
+intake_skip_merged_refs_issue() { return 1; }
+intake_reopen_refused_recut() { return 1; }
+intake_parent_retry_waiting() { return 1; }
+intake_parent_retry_recorded() { return 0; }
+intake_open_pr_holds() { return 1; }
+scheduler_issue_intake_parent_reason() { return 1; }
+intake_author_gate() { return 0; }
+issue_unit_task() { printf '%s\n' '{"task":"fixture task","body_blocked_by":[],"labels":[{"name":"ready-for-agent"}]}'; }
+intake_footprint_snapshot() { printf '%s\n' '[]'; }
+scheduler_footprint() { printf '%s\n' '[]'; }
+active_footprint_conflict() { return 0; }
+live_workers() { printf '0\n'; }
+startable_pending_count() { printf '0\n'; }
+intake_candidates_cache_write() { return 0; }
+intake_ops_flush() { :; }
+register_new_issues_pass 0 true
+jq -s -e 'length == 2 and any(.[]; .issue == 102 and .gate == "intake-capacity" and .reason == "ready-buffer-full" and .next_check == "slot-free") and any(.[]; .issue == 103 and .gate == "intake-capacity" and .reason == "ready-buffer-full" and .next_check == "slot-free")' "$A/intake-skip-ledger.jsonl" >/dev/null \
+  || { echo 'not ok - capacity skips were not kept in the intake ledger' >&2; cat "$A/intake-skip-ledger.jsonl" >&2; exit 1; }
+CANDIDATE_PASS=slot-open
+jq -n '{units:[]}' > "$UNITS"
+register_new_issues_pass 0 true
+[[ "$(jq -r '.units[0].issue' "$UNITS")" == 103 ]] \
+  || { echo 'not ok - the oldest ready waiter was not admitted when a slot opened' >&2; jq -c '.units' "$UNITS" >&2; exit 1; }
+
 echo 'ok - refill intake writes its census_partial wait marks in one ledger update, also on a budget stop'
