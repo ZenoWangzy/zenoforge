@@ -20,10 +20,14 @@ function relocateLinks(source, from, to) {
 function renderFragments(repo, target, directory, heading) {
   const baseFile = path.join(repo, target);
   const fragmentDir = path.join(repo, directory);
+  const base = read(baseFile).trimEnd();
+  const present = new Set(base.split(/\r?\n/));
   const entries = fragments(fragmentDir).map((file) => (
     relocateLinks(read(path.join(fragmentDir, file)).trim(), fragmentDir, path.dirname(baseFile))
-  ));
-  return read(baseFile).trimEnd() + (entries.length ? `\n\n${heading}\n${entries.join('\n')}` : '') + '\n';
+  )).filter((entry) => !present.has(entry));
+  if (!entries.length) return `${base}\n`;
+  const section = base.includes(heading.split('\n')[0]) ? '\n' : `\n\n${heading}\n`;
+  return `${base}${section}${entries.join('\n')}\n`;
 }
 
 export function renderPractices(repo = repoRoot) {
