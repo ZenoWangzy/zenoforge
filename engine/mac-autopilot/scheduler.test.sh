@@ -4978,6 +4978,7 @@ printf x >> "$TF/claude-starts"
 while [[ -f "$TF/worker-alive" ]]; do sleep 0.1; done
 SH
       chmod +x "$TF/bin/claude"
+      for p in codex zcode; do ln -sf "$TF/bin/claude" "$TF/bin/$p"; done
       touch "$TF/allow-dispatch" "$TF/worker-alive"
       command jq '.implement_cap=1' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
       mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
