@@ -41,6 +41,7 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0048](0048-read-only-worker-briefs.md) | Enforce read-only worker briefs at the operating-system boundary for both backends, using a private runtime directory and a separately authorized report file. | accepted | worker, brief, read-only, report |
 | [0049](0049-declare-host-timer-config.md) | Explicitly declared host timer configuration takes precedence without bypassing the engine code guard. | accepted | host-ops, timer configuration, engine code, stale-copy guard |
 | [0050](0050-target-attributes-for-size-admission.md) | Size admission excludes target-marked generated paths and records their changed lines separately. | accepted | size admission, generated path, target branch, `linguist-generated` |
+| [0051](0051-github-stage-label-model.md) | The shared issue and unit loops are model-checked at the GitHub stage-label writer, preserving known counterexamples. | accepted | GitHub stage label, issue loop, unit loop, shared transition writer, stale read |
 
 ## Added decisions
 
