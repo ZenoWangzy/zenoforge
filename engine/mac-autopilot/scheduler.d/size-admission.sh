@@ -167,7 +167,7 @@ size_admission_recheck_impl() { # unit dir branch context [initial-head] [refs-c
   size_admission_exempt_unit "$unit_json" && return 0
   [[ -n "${head}" ]] || say "size recheck without head: $1 $4"
   [[ -n "$2" && -n "$3" ]] || return 0
-  if [[ "$5" =~ $SHA_RE ]] && size_recut_held_on_head "$1" "$5"; then
+  if [[ "${5:-}" =~ $SHA_RE ]] && size_recut_held_on_head "$1" "$5"; then
     say "dispatch detail size recut already routed on head $5 unit=$1"
     return 1
   fi
