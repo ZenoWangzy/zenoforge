@@ -71,18 +71,19 @@ prepare_unit() {
 }
 
 dispatch_failure() {
-  local id="$1" worktree="$WT_ROOT/wt-$1" head rc=0
+  local id="$1" worktree="$WT_ROOT/wt-$1" head sha="${2:-}" rc=0
   head="$(git -C "$worktree" rev-parse HEAD)"
+  [[ -n "$sha" ]] || sha="$head"
   SCHEDULER_DISPATCH_START_SILENT_CHECKED=true
-  dispatch_start implement fixture-model high "$id" worker.log report.md prompt "$head" "$worktree" "" "" codex || rc=$?
+  dispatch_start implement fixture-model high "$id" worker.log report.md prompt "$sha" "$worktree" "" "" codex || rc=$?
   [[ "$rc" == 1 ]] || fail "dispatch failure returned $rc for $id"
 }
 
 dispatch_failure_tick() {
-  local id="$1" pending
+  local id="$1" sha="${2:-}" pending
   dispatch_failure_unpark_sweep || fail 'failure unpark sweep failed during tick'
   pending="$(dispatch_order false)" || fail 'tick could not select pending units'
-  if [[ "$pending" == *"\"id\":\"$id\""* ]]; then dispatch_failure "$id"; fi
+  if [[ "$pending" == *"\"id\":\"$id\""* ]]; then dispatch_failure "$id" "$sha"; fi
 }
 
 prepare_unit unit-reason
@@ -118,13 +119,19 @@ jq -e '.units[] | select(.id=="unit-reason")
   || fail 'a changed failure reason did not begin a fresh retry window'
 
 prepare_unit unit-head
-dispatch_failure_tick unit-head
-dispatch_failure_tick unit-head
-dispatch_failure_tick unit-head
-dispatch_failure_tick unit-head
+stale_head="$(git -C "$WT_ROOT/wt-unit-head" rev-parse HEAD)"
+git -C "$WT_ROOT/wt-unit-head" -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -qm head-before-refusal
+head_before_refusal="$(git -C "$WT_ROOT/wt-unit-head" rev-parse HEAD)"
+dispatch_failure_tick unit-head "$stale_head"
+dispatch_failure_tick unit-head "$stale_head"
+dispatch_failure_tick unit-head "$stale_head"
+dispatch_failure_tick unit-head "$stale_head"
+jq -e --arg head "$head_before_refusal" '.units[] | select(.id=="unit-head")
+  | .stage=="parked" and .dispatch_command_failure.head_sha==$head and .dispatch_command_failure.attempts==3' "$UNITS" >/dev/null \
+  || fail 'a stale caller SHA replaced the current worktree head in refusal state'
 git -C "$WT_ROOT/wt-unit-head" -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -qm head-change
 head_after="$(git -C "$WT_ROOT/wt-unit-head" rev-parse HEAD)"
-dispatch_failure_tick unit-head
+dispatch_failure_tick unit-head "$stale_head"
 jq -e --arg head "$head_after" '.units[] | select(.id=="unit-head")
   | .stage=="implement-pending" and .dispatch_command_failure.head_sha==$head and .dispatch_command_failure.attempts==1' "$UNITS" >/dev/null \
   || fail 'a changed head SHA did not begin a fresh retry window'

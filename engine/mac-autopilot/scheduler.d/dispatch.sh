@@ -258,11 +258,11 @@ dispatch() {
 }
 
 dispatch_command_failure_head() {
-  local candidate
-  for candidate in "${3:-}" "${1:-}"; do
-    [[ "$candidate" =~ $SHA_RE ]] && { printf '%s' "$candidate"; return 0; }
-  done
+  local candidate="${3:-}"
+  [[ "$candidate" =~ $SHA_RE ]] && { printf '%s' "$candidate"; return 0; }
   candidate="$(git -C "${2:-${ROOT:-.}}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
+  [[ "$candidate" =~ $SHA_RE ]] && { printf '%s' "$candidate"; return 0; }
+  candidate="${1:-}"
   [[ "$candidate" =~ $SHA_RE ]] || candidate="$(dispatch_current_main_head)"
   printf '%s' "$candidate"
 }
