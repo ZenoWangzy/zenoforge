@@ -236,7 +236,10 @@ record_review_case "target exception cannot override host restriction" "$(review
 jq '.forbidden = ["not-allowed","fable"] | del(.allow_roles.terra, .allow_roles.fable)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"forbidden":["fable"],"allow_roles":{"fable":["review"]}}' > "$policy_home/model-policy.json"
 record_review_case "host exception cannot override target restriction" "$(review_scheduler exception)" 'refused'
+printf '%s\n' '{"allow_roles":{"fable":["review"]}}' > "$policy_home/model-policy.json"
+record_review_case "host exception without a restriction cannot override the target" "$(review_scheduler exception)" 'refused'
 jq '.forbidden = ["not-allowed"] | del(.allow_roles.terra, .allow_roles.fable)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
+printf '%s\n' '{"forbidden":["fable"],"allow_roles":{"fable":["review"]}}' > "$policy_home/model-policy.json"
 record_review_case "host exception permits its own restriction" "$(review_scheduler exception)" 'admitted'
 jq '.forbidden = ["not-allowed","fable"] | del(.allow_roles.terra) | .allow_roles.fable = ["review"]' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"forbidden":["never-use"]}' > "$policy_home/model-policy.json"
