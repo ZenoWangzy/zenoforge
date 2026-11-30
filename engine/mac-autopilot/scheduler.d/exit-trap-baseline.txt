@@ -23,7 +23,6 @@ engine/land-gate.test.sh
 engine/land-pipeline-suites-absent.test.sh
 engine/land-pipeline-suites-present.test.sh
 engine/land-shared-append.test.sh
-engine/mac-autopilot/daemon-self-check.test.sh
 engine/mac-autopilot/pin-lag.test.sh
 engine/mac-autopilot/scheduler.d/locks-views-trap.test.sh
 engine/mac-autopilot/station-standards.test.sh

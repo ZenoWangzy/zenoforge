@@ -39,4 +39,13 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0044](0044-graphql-rest-fallback-continuity.md) | REST fallback checks the completed GraphQL prefix before continuing a paginated read. | accepted | GraphQL gateway, REST fallback, pagination continuity, gh call-site measurement |
 | [0046](0046-check-the-prepared-pin-before-merge.md) | Check the prepared pin with the candidate and live landers before merge. | accepted | engine pin, intended changes, candidate lander, live lander, merge lane |
 | [0048](0048-read-only-worker-briefs.md) | Enforce read-only worker briefs at the operating-system boundary for both backends, using a private runtime directory and a separately authorized report file. | accepted | worker, brief, read-only, report |
-| [0050](0050-dashboard-health-views-locks.md) | A full views pass renders the dashboard before health scoring under separate locks. | accepted | dashboard, health scoring, views lock, full views |
+| [0049](0049-declare-host-timer-config.md) | Explicitly declared host timer configuration takes precedence without bypassing the engine code guard. | accepted | host-ops, timer configuration, engine code, stale-copy guard |
+| [0050](0050-target-attributes-for-size-admission.md) | Size admission excludes target-marked generated paths and records their changed lines separately. | accepted | size admission, generated path, target branch, `linguist-generated` |
+| [0051](0051-github-stage-label-model.md) | The shared issue and unit loops are model-checked at the GitHub stage-label writer, preserving known counterexamples. | accepted | GitHub stage label, issue loop, unit loop, shared transition writer, stale read |
+| [0052](0052-dashboard-health-views-locks.md) | A full views pass renders the dashboard before health scoring under separate locks. | accepted | dashboard, health scoring, views lock, full views |
+
+## Added decisions
+
+| ADR | Decision | Status | Terms |
+|---|---|---|---|
+| [issue-2056-main-revert-retires-suites](issue-2056-main-revert-retires-suites.md) | When a main revert removes selectable engine suites added by the culprit, push one retirement entry per suite in a follow-up commit in the same push, keyed to the revert SHA. | accepted | main-red-revert, suite-set-check, retired-suites, baseline suite |

@@ -136,31 +136,40 @@ footprint_cache_prune() { # main sha: keep only entries of the current main, the
 }
 
 footprint_filter_rows_main_fallback() { # preserve the old per-scope fallback if one batched Git read fails
-  local rows="$1" records='' i scope old preserve has_old filtered filtered_old
+  local rows="$1" records='' i scope old preserve has_old filtered filtered_old fd producer rc=0
+  exec {fd}< <(jqf -j 'to_entries[] as $r | ($r.key|tostring),"\u0000",($r.value.scope|tojson),"\u0000",($r.value.old_scope|tojson),"\u0000",(($r.value.preserve // false)|tostring),"\u0000",(($r.value|has("old_scope"))|tostring),"\u0000"' <<<"$rows") || return 1
+  producer=$!
   while IFS= read -r -d '' i && IFS= read -r -d '' scope && IFS= read -r -d '' old \
     && IFS= read -r -d '' preserve && IFS= read -r -d '' has_old; do
-    filtered="$(scheduler_footprint_filter_main "$scope" "$preserve")" || return 1
+    filtered="$(scheduler_footprint_filter_main "$scope" "$preserve")" || { rc=1; break; }
     filtered_old='null'
     if [[ "$has_old" == true ]]; then
-      filtered_old="$(scheduler_footprint_filter_main "$old" "$preserve")" || return 1
+      filtered_old="$(scheduler_footprint_filter_main "$old" "$preserve")" || { rc=1; break; }
     fi
     records+="$i"$'\t'"$filtered"$'\t'"$has_old"$'\t'"$filtered_old"$'\n'
-  done < <(jqf -j 'to_entries[] as $r | ($r.key|tostring),"\u0000",($r.value.scope|tojson),"\u0000",($r.value.old_scope|tojson),"\u0000",(($r.value.preserve // false)|tostring),"\u0000",(($r.value|has("old_scope"))|tostring),"\u0000"' <<<"$rows")
+  done <&"$fd"
+  exec {fd}<&-
+  wait "$producer" || rc=1
+  (( rc == 0 )) || return 1
   jqf -Rn --slurpfile rows <(printf '%s' "$rows") '[inputs | split("\t") | select(length >= 4) as $p | ($p[0]|tonumber) as $i
     | $rows[0][$i] + {scope:($p[1]|fromjson)}
     | if $p[2] == "true" then . + {old_scope:($p[3]|fromjson)} else . end]' <<<"$records"
 }
 
 footprint_filter_rows_main() { # filter scope and optional old_scope for every row with one main-tree Git read
-  local rows="$1" main_ref=refs/remotes/origin/main specs='' objects_output='' records='' i field path object kind row_index field_name
+  local rows="$1" main_ref=refs/remotes/origin/main specs='' objects_output='' records='' i field path object kind row_index field_name fd producer
   local -a path_specs=() path_rows=() path_values=() objects=()
   specs="$main_ref^{tree}"$'\n'
-  while IFS= read -r -d '' i && IFS= read -r -d '' field && IFS= read -r -d '' path; do
-    path_specs+=("$main_ref:$path"); path_rows+=("$i"$'\t'"$field"$'\t'"$path"); path_values+=("$path")
-  done < <(jqf -j 'to_entries[] as $r | ["scope","old_scope"][] as $field
+  exec {fd}< <(jqf -j 'to_entries[] as $r | ["scope","old_scope"][] as $field
     | ($r.value[$field] // null) as $scope
     | select(($r.value.preserve // false) != true and ($scope|type) == "array" and all($scope[]; type == "string"))
-    | $scope[] as $path | ($r.key|tostring),"\u0000",$field,"\u0000",$path,"\u0000"' <<<"$rows")
+    | $scope[] as $path | ($r.key|tostring),"\u0000",$field,"\u0000",$path,"\u0000"' <<<"$rows") || return 1
+  producer=$!
+  while IFS= read -r -d '' i && IFS= read -r -d '' field && IFS= read -r -d '' path; do
+    path_specs+=("$main_ref:$path"); path_rows+=("$i"$'\t'"$field"$'\t'"$path"); path_values+=("$path")
+  done <&"$fd"
+  exec {fd}<&-
+  wait "$producer" || { footprint_filter_rows_main_fallback "$rows"; return; }
   ((${#path_specs[@]})) || { printf '%s\n' "$rows"; return 0; }
   for path in "${path_specs[@]}"; do specs+="$path"$'\n'; done
   objects_output="$(printf '%s' "$specs" | git -C "$ROOT" cat-file --batch-check='%(objecttype)' 2>/dev/null)" \

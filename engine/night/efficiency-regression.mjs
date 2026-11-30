@@ -88,11 +88,9 @@ const DAILY_LABELS = Object.assign(Object.create(null), {
   tracker: '需求跟踪',
   closed: '已关闭',
   'Touched packages PR gate': '改动范围检查',
-  'Pinned engine pack PR gate': '固定引擎包检查',
   'Enforce branch delivery policy': '变更合规检查',
   'Pipeline suites': '自动化测试',
   'Pipeline suites focused': '自动化测试重点项',
-  'Pipeline suites focused (post-land)': '合并后重点自动化测试',
   'Pipeline suites shard 0': '自动化测试第一组',
   'Pipeline suites shard 1': '自动化测试第二组',
   'Pipeline suites shard 2': '自动化测试第三组',
@@ -111,6 +109,10 @@ const DAILY_LABELS = Object.assign(Object.create(null), {
   'check-rulings': '规则检查',
   'landing-queue': '主线落地排队',
   review: '代码复核',
+});
+const DAILY_MAIL_ONLY_LABELS = Object.assign(Object.create(null), {
+  'Pinned engine pack PR gate': '固定引擎包检查',
+  'Pipeline suites focused (post-land)': '合并后重点自动化测试',
 });
 function parseTime(value) {
   const time = Date.parse(value || '');
@@ -2032,7 +2034,8 @@ export function compareDailyMetrics(current, history) {
 }
 
 function checkMailLabel(check, mail = false) {
-  const label = DAILY_LABELS[check.name] || DAILY_LABELS[check.key.replace(/^local:/, '')]
+  const label = (mail && DAILY_MAIL_ONLY_LABELS[check.name])
+    || DAILY_LABELS[check.name] || DAILY_LABELS[check.key.replace(/^local:/, '')]
     || (mail ? '其他检查（新检查）' : check.name ? `其他检查：${check.name}` : '其他检查');
   if (check.category !== 'ci') return label;
   return `${check.cohort === 'pr' ? '合并请求' : '主线'}${label}`;

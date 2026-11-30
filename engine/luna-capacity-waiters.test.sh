@@ -99,12 +99,17 @@ sleep 0.05
 : > "$LUNA_PROCESS_FORKS"
 sleep 1
 for _ in {1..100}; do
-  read -r head_count < "$LUNA_HEAD_COUNT_FILE"
-  (( head_count % 2 == 0 )) && break
+  if read -r head_count < "$LUNA_HEAD_COUNT_FILE" \
+    && [[ "$head_count" =~ ^[0-9]+$ ]] \
+    && (( head_count % 2 == 0 )); then
+    break
+  fi
   sleep 0.01
 done
 mapfile -t sampler_forks < "$LUNA_PROCESS_FORKS"
-read -r head_count < "$LUNA_HEAD_COUNT_FILE"
+if ! read -r head_count < "$LUNA_HEAD_COUNT_FILE" || [[ ! "${head_count:-}" =~ ^[0-9]+$ ]]; then
+  fail 'CPU sampler did not publish a valid sample count after counter reset'
+fi
 (( head_count % 2 == 0 )) || fail "CPU sampler made an incomplete /proc/stat pair with $head_count head calls"
 samples=$((head_count / 2))
 (( samples <= 6 )) || fail "30 simulated waiters caused $samples CPU samples in one simulated minute; want at most 6"

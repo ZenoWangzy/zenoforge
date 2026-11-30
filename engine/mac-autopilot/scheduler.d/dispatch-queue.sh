@@ -130,9 +130,10 @@ dispatch_why_load() {
 }
 dispatch_why_save() { # merges this pass's changes into the file as it is now; prunes units that left the ledger; rewrites only when something changed
   local unit gate ids
-  local -A merged=()
+  local -A merged=() live_ids=()
   [[ -n "${A:-}" && -n "${UNITS:-}" ]] || return 0 # a caller without a state dir (a pack stub test) keeps no file
   ids="$(jqf -r '.units[].id' "$UNITS" 2>/dev/null)" || return 0
+  while IFS= read -r unit; do [[ -n "$unit" ]] && live_ids["$unit"]=true; done <<<"$ids"
   if [[ -r "$A/.dispatch-why" ]]; then
     while IFS=$'\t' read -r unit gate; do [[ -n "$unit" && -n "$gate" ]] && merged[$unit]="$gate"; done < "$A/.dispatch-why"
   fi
@@ -140,10 +141,10 @@ dispatch_why_save() { # merges this pass's changes into the file as it is now; p
     if [[ "${DISPATCH_WHY_TOUCHED[$unit]}" == - ]]; then unset "merged[$unit]"; else merged[$unit]="${DISPATCH_WHY_TOUCHED[$unit]}"; fi
   done
   for unit in "${!merged[@]}"; do
-    grep -qxF -- "$unit" <<<"$ids" || { unset "merged[$unit]"; DISPATCH_WHY_DIRTY=true; }
+    [[ -n "${live_ids[$unit]+x}" ]] || { unset "merged[$unit]"; DISPATCH_WHY_DIRTY=true; }
   done
   for unit in "${!DISPATCH_WHY_LAST[@]}"; do
-    grep -qxF -- "$unit" <<<"$ids" || { unset "DISPATCH_WHY_LAST[$unit]"; DISPATCH_WHY_DIRTY=true; }
+    [[ -n "${live_ids[$unit]+x}" ]] || { unset "DISPATCH_WHY_LAST[$unit]"; DISPATCH_WHY_DIRTY=true; }
   done
   [[ "$DISPATCH_WHY_DIRTY" == true ]] || return 0
   for unit in "${!merged[@]}"; do printf '%s\t%s\n' "$unit" "${merged[$unit]}"; done > "$A/.dispatch-why.tmp" \
@@ -697,7 +698,7 @@ $(implement_report_sections)
         else
           deliver="ACCEPTANCE：
 先确认问题在当前 main 上仍存在：已被修复或不再适用就不改代码，报告第一行写 OBSOLETE: <证据：写明当前 main 上的 file:line、commit 或 run 链接；没有数据不算 OBSOLETE>。否则修根因并补回归测试。${OPT_PREMISE_RULE}${BLAST_RADIUS_RULE}
-尺寸准入：${branch} 相对 main 的改动合计（Markdown/文档、生成物、锁文件、测试快照不计入）不超过 ${SIZE_ADMISSION_LINES} 行，push 前用 git diff --numstat origin/main...HEAD 自查。整张票放不进限额时不要硬塞：只实现第一个可独立交付的完整切片（含必要测试），报告第一行改写 SPLIT: <剩余范围一句话>，剩余工作由流水线另开续作票承接；不要为压行数砍掉切片必需的测试。
+尺寸准入：${branch} 相对 main 的改动合计（Markdown/文档、生成物、目标 .gitattributes 标记 linguist-generated 的路径、锁文件、测试快照不计入；标记文件的行数单独记录）不超过 ${SIZE_ADMISSION_LINES} 行。push 前可用 git check-attr linguist-generated -- <path> 查看目标路径属性；raw git diff --numstat 不等于准入计数。整张票放不进限额时不要硬塞：只实现第一个可独立交付的完整切片（含必要测试），报告第一行改写 SPLIT: <剩余范围一句话>，剩余工作由流水线另开续作票承接；不要为压行数砍掉切片必需的测试。
 VERIFY：
 ${VERIFY_LEAD_RULE}${INTEGRATION_RULE}git push -u origin ${branch} 后由 PR CI 验证。
 FORBIDDEN：

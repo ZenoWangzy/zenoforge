@@ -1103,7 +1103,7 @@ new_tick_fixture() {
   command jq -n '{config:{defaultModelSelection:{modelId:"GLM-5.3"}}}' > "$ZCODE_PROVIDER_CONFIG_FILE"
   command jq -n --argjson now "$(date +%s)" '{five_h_pct:1,week_pct:1,cap_5h:85,max_age_seconds:900,freshness:"fresh",read_at:$now}' > "$ZCODE_QUOTA_SNAPSHOT_FILE"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$TF/bin/zcode"
-  command jq --arg wt "$TF/clones" '.engine.worker_tasks_max=0 | .release_train.enabled=false | .max_workers=0 | .auto_merge=false | .auto_dispatch_new_prs=false | .issue_intake.enabled=false | .focus_mode="all" | .worktree_root=$wt' "$tick_template" > "$TF/supervisor/autopi/config.json"
+  command jq --arg wt "$TF/clones" '.engine.worker_tasks_max=0 | .release_train.enabled=false | .max_workers=0 | .auto_merge=false | .auto_dispatch_new_prs=false | .issue_intake.enabled=false | .focus_mode="all" | .models.implement_share={"claude":0,"codex":100,"zcode":0} | .worktree_root=$wt' "$tick_template" > "$TF/supervisor/autopi/config.json"
   echo '{"units":[]}' > "$TF/supervisor/autopi/units.json"
   echo '{"workers":[]}' > "$TF/supervisor/autopi/workers.json"
   echo '{"databaseId":701,"attempt":1,"status":"completed","conclusion":"failure","createdAt":"2026-10-18T00:00:00Z"}' > "$TF/run.json"
@@ -2539,8 +2539,10 @@ JSON
   printf '%s\n' '{"state":"on-hold","hold":{"kind":"production-access"},"recut_refused_at":"now"}' > "$AGENT_HOME/state/922.json"
   touch "$TF/recut-inactive-917" "$TF/recut-inactive-918"
   tick
-  command jq -e '([.units[] | select(.id=="issue-910")][0].stage == "blocked-external") and ([.units[] | select(.id=="issue-911")][0].stage == "parked") and ([.units[] | select(.id=="issue-913" or .id=="issue-914")] | all(.stage == "blocked-external"))' \
+  command jq -e '([.units[] | select(.id=="issue-910")][0].stage == "blocked-external") and ([.units[] | select(.id=="issue-911")][0].stage == "parked") and ([.units[] | select(.id=="issue-914")][0].stage == "blocked-external")' \
     "$TF/supervisor/autopi/units.json" >/dev/null || { echo 'not ok - scheduler.test.sh: refused recut ignored its in-progress or held state' >&2; exit 1; }
+  command jq -e '[.units[] | select(.id=="issue-913")][0] | .stage == "closed" and .size_recut_pending == null and .history[-1].stage == "size-recut-advisor-handoff"' \
+    "$TF/supervisor/autopi/units.json" >/dev/null || { echo 'not ok - scheduler.test.sh: needs-advisor size recut did not hand off in one tick' >&2; exit 1; }
   [[ "$(command jq -r '.units[] | select(.id=="issue-915") | .stage' "$TF/supervisor/autopi/units.json")" == closed ]] \
     || { echo 'not ok - scheduler.test.sh: advisor tracker did not retire the unit' >&2; exit 1; }
   [[ "$(command jq -r '.units[] | select(.id=="issue-916") | .stage' "$TF/supervisor/autopi/units.json")" == closed ]] \
@@ -2580,8 +2582,8 @@ JSON
   tick
   [[ "$(command jq -r '.units[] | select(.id=="issue-911") | .stage' "$TF/supervisor/autopi/units.json")" == implement-pending ]] \
     || { echo 'not ok - scheduler.test.sh: released hold did not resume the parked recut' >&2; exit 1; }
-  [[ "$(command jq -r '.units[] | select(.id=="issue-913") | .stage' "$TF/supervisor/autopi/units.json")" == implement-pending ]] \
-    || { echo 'not ok - scheduler.test.sh: advisor requeue did not resume the failed recut' >&2; exit 1; }
+  command jq -e '[.units[] | select(.id=="issue-913")][0] | .stage == "closed" and .size_recut_pending == null and ([.history[] | select(.stage=="size-recut-advisor-handoff")] | length) == 1' \
+    "$TF/supervisor/autopi/units.json" >/dev/null || { echo 'not ok - scheduler.test.sh: advisor requeue reopened the terminal size-recut unit' >&2; exit 1; }
   printf '%s\n' '{"state":"ready-for-agent","guarded":true,"recut_refused_at":"now"}' > "$AGENT_HOME/state/910.json"
   tick
   [[ "$(command jq -r '.units[] | select(.id=="issue-910") | .stage' "$TF/supervisor/autopi/units.json")" == implement-pending ]] \

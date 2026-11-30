@@ -284,6 +284,8 @@ cp "$guard" "$size_repo/engine/pre-push-guard.sh"
 cp "$root/engine/install-pre-push-guard.sh" "$size_repo/engine/install-pre-push-guard.sh"
 cp "$root/engine/mac-autopilot/scheduler.d/size-admission.sh" "$size_repo/engine/mac-autopilot/scheduler.d/size-admission.sh"
 cp "$root/engine/land-admit.sh" "$size_repo/engine/land-admit.sh"
+mkdir -p "$size_repo/tools"
+printf '%s\n' 'tools/comment-baseline.txt linguist-generated' > "$size_repo/.gitattributes"
 printf 'base\n' > "$size_repo/base.txt"
 git -C "$size_repo" add .
 git -C "$size_repo" commit -qm base
@@ -309,8 +311,9 @@ mkdir -p "$size_worker/src"
 awk 'BEGIN { for (i = 0; i < 801; i++) print "line" }' > "$size_worker/src/change.ts"
 git -C "$size_worker" add src/change.ts
 git -C "$size_worker" commit -qm oversized
-size_count="$(changed_lines_in_checkout "$size_worker" main)"
-[[ "$size_count" == 801 ]] || { echo "not ok - size admission counted $size_count lines instead of 801" >&2; exit 1; }
+size_record="$(changed_lines_in_checkout "$size_worker" main)"
+IFS=$'\t' read -r size_count generated_count <<< "$size_record"
+[[ "$size_count" == 801 && "$generated_count" == 0 ]] || { echo "not ok - size admission counted $size_record instead of 801 and 0" >&2; exit 1; }
 if size_output="$(ZF_TESTS_CI_ONLY=1 git -C "$size_worker" push origin agent/issue-801 2>&1)"; then
   echo 'not ok - 801-line worker push passed' >&2
   exit 1
@@ -327,6 +330,38 @@ if ! ZF_TESTS_CI_ONLY=1 git -C "$size_worker" push -q origin agent/issue-801; th
   exit 1
 fi
 echo 'ok - worker push admits 800 changed lines'
+
+generated_worker="$(setup_size_worker issue-803 agent/issue-803 '{"id":"issue-803","lane":"pr"}')"
+mkdir -p "$generated_worker/tools" "$generated_worker/src"
+seq 1 1890 > "$generated_worker/tools/comment-baseline.txt"
+seq 1 532 > "$generated_worker/src/handwritten.ts"
+git -C "$generated_worker" add tools/comment-baseline.txt src/handwritten.ts
+git -C "$generated_worker" commit -qm 'generated baseline and handwritten change'
+size_record="$(changed_lines_in_checkout "$generated_worker" main)"
+IFS=$'\t' read -r size_count generated_count <<< "$size_record"
+[[ "$size_count" == 532 && "$generated_count" == 1890 ]] || { echo "not ok - generated worker size record was $size_record" >&2; exit 1; }
+if ! ZF_TESTS_CI_ONLY=1 git -C "$generated_worker" push -q origin agent/issue-803; then
+  echo 'not ok - attributed generated lines blocked a 532-line worker push' >&2
+  exit 1
+fi
+echo 'ok - worker push excludes attributed generated lines and keeps their count separate'
+
+unmarked_worker="$(setup_size_worker issue-804 agent/issue-804 '{"id":"issue-804","lane":"pr"}')"
+mkdir -p "$unmarked_worker/tools" "$unmarked_worker/src"
+seq 1 1890 > "$unmarked_worker/tools/unmarked-comment-baseline.txt"
+seq 1 532 > "$unmarked_worker/src/handwritten.ts"
+git -C "$unmarked_worker" add tools/unmarked-comment-baseline.txt src/handwritten.ts
+git -C "$unmarked_worker" commit -qm 'unmarked baseline and handwritten change'
+size_record="$(changed_lines_in_checkout "$unmarked_worker" main)"
+IFS=$'\t' read -r size_count generated_count <<< "$size_record"
+[[ "$size_count" == 2422 && "$generated_count" == 0 ]] || { echo "not ok - unmarked worker size record was $size_record" >&2; exit 1; }
+if size_output="$(ZF_TESTS_CI_ONLY=1 git -C "$unmarked_worker" push origin agent/issue-804 2>&1)"; then
+  echo 'not ok - unmarked 1,890-line worker push passed' >&2
+  exit 1
+fi
+grep -Fq 'SPLIT' <<< "$size_output" || { printf '%s\n' "$size_output" >&2; echo 'not ok - unmarked generated file refusal omitted SPLIT' >&2; exit 1; }
+grep -Fq '2422 changed lines' <<< "$size_output" || { printf '%s\n' "$size_output" >&2; echo 'not ok - unmarked generated lines were not counted' >&2; exit 1; }
+echo 'ok - worker push counts generated-looking files without the attribute'
 
 size_waived_worker="$(setup_size_worker issue-802 agent/issue-802 '{"id":"issue-802","lane":"pr","size_waiver":{"max_lines":1000}}')"
 mkdir -p "$size_waived_worker/src"

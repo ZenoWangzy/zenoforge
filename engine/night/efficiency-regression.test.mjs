@@ -1009,6 +1009,7 @@ else cat "$EFFICIENCY_LARGE_PAGE"; fi
   const ciBaselines = [
     ['small', 'pr', 10, 1],
     ['Touched packages PR gate', 'pr', 200, 10],
+    ['Pinned engine pack PR gate', 'pr', 10, 1],
     ['Unknown Alpha gate', 'pr', 10, 1],
     ['Unknown Beta gate', 'pr', 10, 1],
     ['Tiny gate', 'pr', 10, 1],
@@ -1092,6 +1093,7 @@ else cat "$EFFICIENCY_LARGE_PAGE"; fi
   });
   const ciJobs = [
     ...Array.from({ length: 5 }, () => dailyJob('Touched packages PR gate', 'pr', 1000, 10)),
+    ...Array.from({ length: 5 }, () => dailyJob('Pinned engine pack PR gate', 'pr', 1000, 10)),
     dailyJob('Touched packages PR gate', 'pr', null, 12095, 'cancelled'),
     ...Array.from({ length: 5 }, () => dailyJob('Unknown Alpha gate', 'pr', 500, 1)),
     ...Array.from({ length: 5 }, () => dailyJob('Unknown Beta gate', 'pr', 500, 1)),
@@ -1118,6 +1120,7 @@ else cat "$EFFICIENCY_LARGE_PAGE"; fi
   const sharedInbox = path.join(dailyHome, 'supervisor-inbox');
   const inboxLines = readFileSync(efficiencyInbox, 'utf8').trim().split('\n');
   assert.ok(inboxLines.some((line) => /efficiency-anomaly day=2026-10-11 status=(?:SLOW|BROKEN) type=check label=合并请求改动范围检查/.test(line)));
+  assert.ok(inboxLines.some((line) => /label=合并请求其他检查：Pinned engine pack PR gate/.test(line)), 'inbox keeps the raw name for a mail-mapped check');
   assert.ok(inboxLines.some((line) => /label=合并请求其他检查：Unknown Alpha gate/.test(line)));
   assert.ok(inboxLines.some((line) => /label=合并请求其他检查：Unknown Beta gate/.test(line)));
   assert.ok(inboxLines.some((line) => /label=合并请求其他检查：Fail gate.*fail-cancel-rate/.test(line)),

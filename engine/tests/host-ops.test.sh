@@ -17,7 +17,9 @@ export ZF_HOST_OPS_DIR="$scratch/custom"
 case "$1" in
   sites)
     check_site() { grep -Fq -- "$2" "$repo/engine/$1" || { printf 'missing host-ops resolution: %s\n' "$1" >&2; exit 1; }; }
-    check_site pipeline-timers.sh 'zf_host_ops_dir)/scripts/agent/systemd'
+    check_site pipeline-timers.sh 'host_unit_src_dir="$host_ops_dir/scripts/agent/systemd"'
+    check_site pipeline-timers.sh 'zf_host_ops_file scripts/agent/systemd/pipeline-timers.list'
+    check_site pipeline-timers.sh 'zf_host_ops_file "scripts/agent/systemd/$unit_name"'
     check_site supervise-pipeline.sh 'zf_host_ops_file scripts/agent/supervise-browser-check.sh'
     check_site run-tick.sh 'zf_host_ops_file scripts/agent/check-host-daemons.py'
     check_site land-direct-main.sh 'zf_host_ops_file scripts/agent/check-host-daemons.py'

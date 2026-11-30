@@ -1,4 +1,4 @@
-# 0050 Dashboard and health views use separate locks
+# 0052 Dashboard and health views use separate locks
 <!-- adr-header v1 -->
 > **Status:** accepted
 > **Decision:** A full views pass renders the dashboard under the dashboard lock before health scoring runs under a separate health lock. Dashboard-only passes use the dashboard lock and can render while health scoring is active.

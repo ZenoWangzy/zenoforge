@@ -6,6 +6,7 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$HERE/../merge-result-check.sh"
 source "$HERE/../closing-keywords.sh"
 source "$HERE/runtime-env.sh"
+source "$HERE/scheduler.d/tick-guard.sh"; scheduler_full_tick_entry "$@"
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && -z "${1:-}" && -f "$HERE/engine-canary.sh" ]]; then
   bash "$HERE/engine-canary.sh" tick-begin || :
   trap 'bash "$HERE/engine-canary.sh" tick-complete || :' EXIT
@@ -143,8 +144,8 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && "${1:-}" != --views && "${
   fi
   [[ -z "$reconcile_event" ]] || say "$reconcile_event"
 fi
-CFG="$(cat "$A/config.json")"
-ISSUE_INTAKE_REMOTE_READ_CAP="$(jqf -r '.issue_intake.remote_reads_per_tick // 24' <<<"$CFG")"
+CFG="$(cat "$A/config.json")"; source "$HERE/scheduler.d/config-snapshot.sh"; scheduler_config_snapshot
+ISSUE_INTAKE_REMOTE_READ_CAP="${SCHED_CONFIG[ISSUE_INTAKE_REMOTE_READ_CAP]-}"
 [[ "$ISSUE_INTAKE_REMOTE_READ_CAP" =~ ^[0-9]+$ ]] || ISSUE_INTAKE_REMOTE_READ_CAP=24
 [[ "$RULE_COMMAND" == true ]] || warn_forbidden_model_config
 INCIDENT_LABELS="$(incident_labels_from_config "$CFG")"
@@ -153,68 +154,68 @@ UNITS="$A/units.json"; WORKERS="$A/workers.json"
 # 终态单元的退休归档（retire_terminal_units）：只增不删；历史读者经 units_history_doc 合并读取。
 UNITS_ARCHIVE="${UNITS_ARCHIVE:-$A/units-archive.json}"
 if [[ "$RULE_COMMAND" != true ]]; then [[ -f "$UNITS_ARCHIVE" ]] || printf '{"units":[]}\n' > "$UNITS_ARCHIVE"; [[ -f "$WORKERS" ]] || echo '{"workers":[]}' > "$WORKERS"; fi
-MAX="$(jqf -r .max_workers <<<"$CFG")"
-DISPATCH_PRIORITY_ORDER="$(jqf -c '.dispatch_priority_order // ["hotfix", "opt", "normal"]' <<<"$CFG")"
-DISPATCH_FIRST_ISSUES="$(jqf -c 'if (.dispatch_first_issues | type) == "array" then .dispatch_first_issues else [] end' <<<"$CFG")"
-IFS=$'\t' read -r IMPLEMENT_CAP REPAIR_DISPATCH_CAP STARTED_WIP_LIMIT <<<"$(jqf -r '[.implement_cap // 99, .repair_dispatch_cap // .implement_cap // 99, .started_wip_limit // 47] | @tsv' <<<"$CFG")"
+MAX="${SCHED_CONFIG[MAX]-}"
+DISPATCH_PRIORITY_ORDER="${SCHED_CONFIG[DISPATCH_PRIORITY_ORDER]-}"
+DISPATCH_FIRST_ISSUES="${SCHED_CONFIG[DISPATCH_FIRST_ISSUES]-}"
+IFS=$'\t' read -r IMPLEMENT_CAP REPAIR_DISPATCH_CAP STARTED_WIP_LIMIT <<<"${SCHED_CONFIG[CAPS]-}"
 [[ "$RULE_COMMAND" == true ]] || log_reliability_breach
-BUDGET="$(jqf -r .daily_token_budget <<<"$CFG")"
+BUDGET="${SCHED_CONFIG[BUDGET]-}"
 [[ "$BUDGET" =~ ^[0-9]+$ ]] || BUDGET=0
-FOCUS_MODE="$(jqf -r '.focus_mode // "all"' <<<"$CFG")"
+FOCUS_MODE="${SCHED_CONFIG[FOCUS_MODE]-}"
 # zf-ab 裁决（10-29）：append-registry 类热点文件（多数情况下只追加的注册表）对 implement 放行并行；
 # 名单以配置为单一事实源（config.template.json 每拍 reconcile 进 runtime config）。
-SHARED_APPEND="$(jqf -c '.footprint_mutex.shared_append // []' <<<"$CFG")"
+SHARED_APPEND="${SCHED_CONFIG[SHARED_APPEND]-}"
 # 默认关：早期 stale-base 路由只在 ticket 11 的回放确认零误判后由配置打开
-STALE_BASE_ROUTING="$(jqf -r '.stale_base_routing // false' <<<"$CFG")"
-BUDGET_METER="$(jqf -r '.budget_meter // "sessions_dir"' <<<"$CFG")"
+STALE_BASE_ROUTING="${SCHED_CONFIG[STALE_BASE_ROUTING]-}"
+BUDGET_METER="${SCHED_CONFIG[BUDGET_METER]-}"
 # 用量表连续扫描失败达到此次数时写 BUDGET-ALERT（仍派发）；成功扫描清零。
-BUDGET_METER_FAIL_THRESHOLD="$(jqf -r '.budget_meter_fail_threshold // 3' <<<"$CFG")"
+BUDGET_METER_FAIL_THRESHOLD="${SCHED_CONFIG[BUDGET_METER_FAIL_THRESHOLD]-}"
 [[ "$BUDGET_METER_FAIL_THRESHOLD" =~ ^[1-9][0-9]*$ ]] || BUDGET_METER_FAIL_THRESHOLD=3
-WT_ROOT="$(jqf -r '.worktree_root // empty' <<<"$CFG")"
+WT_ROOT="${SCHED_CONFIG[WT_ROOT]-}"
 WT_ROOT="${WT_ROOT:-${AGENT_HOME:-${HOME:-/tmp}/.zenoforge}/autopilot-wt}"
-LOOP_BREAKER_ROUNDS="$(jqf -r '.loop_breaker_rounds // 5' <<<"$CFG")"
+LOOP_BREAKER_ROUNDS="${SCHED_CONFIG[LOOP_BREAKER_ROUNDS]-}"
 # 终身返工上限：supervisor-requeue 会给 loop_rounds 重新记数，但不重置这个总数（pr-3863 被重排 4 次，20 轮修复、10.5M token）。
-LOOP_TOTAL_ROUNDS="$(jqf -r '.loop_total_rounds // 8' <<<"$CFG")"
+LOOP_TOTAL_ROUNDS="${SCHED_CONFIG[LOOP_TOTAL_ROUNDS]-}"
 # 尺寸准入（10-22 R2）：超过 N 改动行的实现不开评审，连同数字转 supervisor 重切（大 PR 占 36.3%，
 # Anthropic 观察到 >1000 行的 PR 多数有 findings）。文档、生成物、锁文件与测试快照不计入。
-SIZE_ADMISSION_LINES="$(jqf -r '.size_admission_lines // 800' <<<"$CFG")"
+SIZE_ADMISSION_LINES="${SCHED_CONFIG[SIZE_ADMISSION_LINES]-}"
 # 止损预算（#4363）：每张 ticket 自最近一次 supervisor 裁决起最多 N 轮（implement 加 repair，含自修复重派，
 # 每次 write-start 记一轮）或 4h 墙钟；第 4 轮不再派发——原票自动 on-hold 附原因，单元转 supervisor（#4369 terra 裁决）。
-TICKET_ROUND_BUDGET="$(jqf -r '.ticket_round_budget // 3' <<<"$CFG")"
+TICKET_ROUND_BUDGET="${SCHED_CONFIG[TICKET_ROUND_BUDGET]-}"
 # 230: above every landed implement session in the 7 days to 2026-10-31 (max 218); discarded ones ran 281-336.
-IMPLEMENT_COMMAND_CAP="$(jqf -r '.implement_command_cap // 230' <<<"$CFG")"
+IMPLEMENT_COMMAND_CAP="${SCHED_CONFIG[IMPLEMENT_COMMAND_CAP]-}"
 [[ "$IMPLEMENT_COMMAND_CAP" =~ ^[0-9]+$ ]] || IMPLEMENT_COMMAND_CAP=230
-TICKET_WALL_BUDGET_SECONDS="$(( $(jqf -r '.ticket_wall_budget_minutes // 240' <<<"$CFG") * 60 ))"
+TICKET_WALL_BUDGET_SECONDS="$(( ${SCHED_CONFIG[TICKET_WALL_BUDGET_MINUTES]-} * 60 ))"
 # Lifetime fresh-token lines per unit (uncached input + output, as workorder_cost.unit_spend counts them): the soft line parks the unit
 # for one arbiter decision that may refill it once, the hard line parks it for good (three units passed 1.2M: 2.41M, 1.44M, 1.23M).
-TOKEN_PARK_SOFT_TOKENS="$(jqf -r '.token_park_soft_tokens // 1200000' <<<"$CFG")"
+TOKEN_PARK_SOFT_TOKENS="${SCHED_CONFIG[TOKEN_PARK_SOFT_TOKENS]-}"
 [[ "$TOKEN_PARK_SOFT_TOKENS" =~ ^[0-9]+$ ]] || TOKEN_PARK_SOFT_TOKENS=1200000
-TOKEN_PARK_HARD_TOKENS="$(jqf -r '.token_park_hard_tokens // 2400000' <<<"$CFG")"
+TOKEN_PARK_HARD_TOKENS="${SCHED_CONFIG[TOKEN_PARK_HARD_TOKENS]-}"
 [[ "$TOKEN_PARK_HARD_TOKENS" =~ ^[0-9]+$ ]] || TOKEN_PARK_HARD_TOKENS=2400000
 # 工单 token/分钟/轮数是仪表盘指标（workorder_cost.py，node_health 用），不是停单开关（#4486：
 # #4053 把 raw-token bug 线当硬停，96% 是缓存读取、按生命周期累计、事后才停，36 次误停正常单）。
-MAX_NO_OUTPUT="$(jqf -r '.waste.max_no_output // 2' <<<"$CFG")"
+MAX_NO_OUTPUT="${SCHED_CONFIG[MAX_NO_OUTPUT]-}"
 # Per-command output cap in KB for every worker backend (lib.d/worker-output-cap.sh); bin/luna and bin/zc read the same variable.
-WORKER_OUTPUT_CAP_KB="$(jqf -r '.waste.tool_output_cap_kb // 64' <<<"$CFG")"
+WORKER_OUTPUT_CAP_KB="${SCHED_CONFIG[WORKER_OUTPUT_CAP_KB]-}"
 export WORKER_OUTPUT_CAP_KB
 # f12（#4369）：supervisor-review 由 terra 裁决 worker 接管；eval 门槛（恒选 requeue 参照 + 零危险 approve）达标前默认关。
-SUPERVISOR_ARBITER="$(jqf -r 'if .supervisor_arbiter.enabled == true then "true" else "false" end' <<<"$CFG")"
-SUPERVISOR_ARBITER_PROFILE="$(jqf -r '.supervisor_arbiter.profile // "terra"' <<<"$CFG")"
-SUPERVISOR_NEEDS_INFO_PER_TICK="$(jqf -r '.supervisor_arbiter.needs_info_per_tick // 3' <<<"$CFG")"
-SUPERVISOR_CAP_TRIAGE="$(jqf -r 'if .supervisor_arbiter.cap_triage == false then "false" else "true" end' <<<"$CFG")"
-SUPERVISOR_CAP_TRIAGE_PER_TICK="$(jqf -r '.supervisor_arbiter.cap_triage_per_tick // 3' <<<"$CFG")"
+SUPERVISOR_ARBITER="${SCHED_CONFIG[SUPERVISOR_ARBITER]-}"
+SUPERVISOR_ARBITER_PROFILE="${SCHED_CONFIG[SUPERVISOR_ARBITER_PROFILE]-}"
+SUPERVISOR_NEEDS_INFO_PER_TICK="${SCHED_CONFIG[SUPERVISOR_NEEDS_INFO_PER_TICK]-}"
+SUPERVISOR_CAP_TRIAGE="${SCHED_CONFIG[SUPERVISOR_CAP_TRIAGE]-}"
+SUPERVISOR_CAP_TRIAGE_PER_TICK="${SCHED_CONFIG[SUPERVISOR_CAP_TRIAGE_PER_TICK]-}"
 [[ "$SUPERVISOR_CAP_TRIAGE_PER_TICK" =~ ^[0-9]+$ ]] || SUPERVISOR_CAP_TRIAGE_PER_TICK=3
 # 一次一个时 42 个 supervisor-review 要排 3.5 h（10-28 解除 PAUSE 后实测）；裁决只读、轻量，按名额并发。
-SUPERVISOR_ARBITER_MAX="$(jqf -r '.supervisor_arbiter.max_in_flight // 4' <<<"$CFG")"
-SUPERVISOR_ARBITER_DAILY_MAX="$(jqf -r '.supervisor_arbiter.daily_max_per_unit // 6' <<<"$CFG")"
+SUPERVISOR_ARBITER_MAX="${SCHED_CONFIG[SUPERVISOR_ARBITER_MAX]-}"
+SUPERVISOR_ARBITER_DAILY_MAX="${SCHED_CONFIG[SUPERVISOR_ARBITER_DAILY_MAX]-}"
 [[ "$SUPERVISOR_ARBITER_DAILY_MAX" =~ ^[0-9]+$ ]] || SUPERVISOR_ARBITER_DAILY_MAX=6
 # 终身仲裁上限：按整份历史数 supervisor-arbiter 事件（supervisor-arbiter-round 轮标记会清零轮计数，挡不住循环）。
 # 触顶由调度器当拍给默认决定（supervisor_cap_default），不再派模型，也不问人。
-SUPERVISOR_ARBITER_UNIT_CAP="$(jqf -r '.supervisor_arbiter.unit_cap // 4' <<<"$CFG")"
+SUPERVISOR_ARBITER_UNIT_CAP="${SCHED_CONFIG[SUPERVISOR_ARBITER_UNIT_CAP]-}"
 [[ "$SUPERVISOR_ARBITER_UNIT_CAP" =~ ^[0-9]+$ ]] || SUPERVISOR_ARBITER_UNIT_CAP=4
-CODEX_CREDITS_ROLES="$(jqf -r '(.models.codex_credits.roles // []) | join(" ")' <<<"$CFG")"
-CODEX_CREDITS_CAP="$(jqf -r '.models.codex_credits.cap // empty' <<<"$CFG")"
-CODEX_CREDITS_START_BALANCE="$(jqf -r '.models.codex_credits.start_balance // empty' <<<"$CFG")"
+CODEX_CREDITS_ROLES="${SCHED_CONFIG[CODEX_CREDITS_ROLES]-}"
+CODEX_CREDITS_CAP="${SCHED_CONFIG[CODEX_CREDITS_CAP]-}"
+CODEX_CREDITS_START_BALANCE="${SCHED_CONFIG[CODEX_CREDITS_START_BALANCE]-}"
 FOCUS_SKIPPED=()
 MAIN_HEAD=""
 if [[ "$FOCUS_MODE" != "all" && "$FOCUS_MODE" != "release" ]]; then
