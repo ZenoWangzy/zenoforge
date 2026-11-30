@@ -253,8 +253,6 @@ dispatch_pending_pass() {
       if [[ "$stage" == implement-pending ]] && park_if_body_blocked "$u"; then dispatch_skip body-blocked; dispatch_why_reason "$id" body-blocked; continue; fi
       say "dispatch walk stopped at capacity $(live_workers)/$MAX: units from $id wait for a free slot"; break
     fi
-    # The local refill path shares every stage handler with the slow tick. PR stages need one current-head census;
-    # implementation-only refills continue to use local ledger data without a GitHub query.
     [[ "$local_refill" != true || "$stage" == implement-pending || "$stage" == repair-pending \
       || "$stage" == review-pending || "$stage" == rereview-pending ]] || { dispatch_skip refill-stage; continue; }
     dmark row_head

@@ -3251,8 +3251,6 @@ sched_run_case dispatch_mode
 sched_case_refill_entry() {
 local -x TICK_INTAKE_GH_INVOKE=tick_intake_gh
 # #4628：worker 退出后 --refill 本地收割 direct-main 实现结果并派发等待中的实现；其他报告 harvest 留给慢 tick。
-# 实现专用的补派不跑登记/门禁/合并车道、不查询 GitHub 或远端（hotfix_lane.supervisor_owned 关时成立；开着时补派
-# 先跑 supervisor-owned 标记，见 supervisor_owned_deferred 的补派用例）。
 # 共享台账锁被慢 tick 占住时返回 75、状态不动；PAUSE 下不派发。
 new_tick_fixture refill-entry
 command jq '.max_workers=1 | .implement_cap=1 | .hotfix_lane.supervisor_owned=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
