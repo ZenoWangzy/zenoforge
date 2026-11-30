@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+HAND_PRIORITY_STATE="$(mktemp)"; jq '. + {"reporter_label":"reporter:miuco","teammate_pr_authors":["shiyao731","1661253700-droid"]}' "$(dirname -- "${BASH_SOURCE[0]}")/../state/hand-priority.json" > "$HAND_PRIORITY_STATE"; export HAND_PRIORITY_STATE
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 ENGINE_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"

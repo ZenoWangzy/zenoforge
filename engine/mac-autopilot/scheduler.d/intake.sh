@@ -6,6 +6,12 @@
 # WIP 护栏（Little 定律）：开发/评审/返工环节在途 ≤ max_upstream（默认 2×max_workers）；待合并队列 ≥ max_ready（默认 30）时停止收单——瓶颈在合并车道，堆更多 WIP 只会拉长交付时间。
 # founder-test 是维护者提的 issue，队列里排第一（docs/agents/issue-pipeline.md），不是跳过标签（2026-10-20 曾误跳过 30 个）。
 declare -F tick_step_lock_run >/dev/null 2>&1 || source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/tick-steps.sh"
+intake_priority_state_file() { # teammate and reporter settings: HAND_PRIORITY_STATE, then the target config copy, then the engine file (empty defaults in the repo)
+  local candidate
+  [[ -z "${HAND_PRIORITY_STATE:-}" ]] || { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }
+  if declare -F zf_config_file >/dev/null 2>&1 && candidate="$(zf_config_file state/hand-priority.json)" && [[ -f "$candidate" ]]; then printf '%s\n' "$candidate"; return 0; fi
+  printf '%s\n' "${ENGINE_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}/engine/state/hand-priority.json"
+}
 intake_remote_read_reserve() { # Reserve one bounded GH read across this tick and any intake subprocesses.
   local cap="${ISSUE_INTAKE_REMOTE_READ_CAP:-24}" wait="${ISSUE_INTAKE_REMOTE_READ_LOCK_WAIT:-20}" used=0 marker
   [[ -n "${TICK_INTAKE_READS_FILE:-}" ]] || return 0
@@ -121,7 +127,7 @@ intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序�
         jqf -c --arg lane "${query_lanes[$index]}" '.[] | . + {lane:$lane}' "${query_files[$index]}" || true
       done
     } | jqf -cs '.' | (issue_rest_with_context intake_gh_read || { say 'intake dependency context unavailable'; printf '[]\n'; }) \
-      | INTAKE_AGING_HOURS="$aging_hours" PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 "$HERE/intake_rows.py" | tee "$query_dir/rows.json" | jqf -c 'group_by(.number)[] | sort_by(.lane) | .[0]' | intake_priority_open_unlabelled_candidates "$intake_judge_started" "$intake_judge_budget" | jqf -L "$ENGINE_ROOT/engine" --slurpfile priority "$ENGINE_ROOT/engine/state/hand-priority.json" -sr --argjson skip "$skip_labels" '
+      | INTAKE_AGING_HOURS="$aging_hours" PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 "$HERE/intake_rows.py" | tee "$query_dir/rows.json" | jqf -c 'group_by(.number)[] | sort_by(.lane) | .[0]' | intake_priority_open_unlabelled_candidates "$intake_judge_started" "$intake_judge_budget" | jqf -L "$ENGINE_ROOT/engine" --slurpfile priority "$(intake_priority_state_file)" -sr --argjson skip "$skip_labels" '
       import "intake-priority-policy" as p; def rank: [.labels[].name] as $n
         | if ($n | index("founder-test")) then 0 elif ($n | index("priority:top")) then 1
           elif ($n | index("critical-path")) then 2  # 批次 STATE 的关键路径（#4363）：排在普通功能前、遗留后
