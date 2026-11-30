@@ -40,3 +40,9 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0046](0046-check-the-prepared-pin-before-merge.md) | Check the prepared pin with the candidate and live landers before merge. | accepted | engine pin, intended changes, candidate lander, live lander, merge lane |
 | [0048](0048-read-only-worker-briefs.md) | Enforce read-only worker briefs at the operating-system boundary for both backends, using a private runtime directory and a separately authorized report file. | accepted | worker, brief, read-only, report |
 | [0050](0050-target-attributes-for-size-admission.md) | Size admission excludes target-marked generated paths and records their changed lines separately. | accepted | size admission, generated path, target branch, `linguist-generated` |
+
+## Added decisions
+
+| ADR | Decision | Status | Terms |
+|---|---|---|---|
+| [issue-2056-main-revert-retires-suites](issue-2056-main-revert-retires-suites.md) | When a main revert removes selectable engine suites added by the culprit, push one retirement entry per suite in a follow-up commit in the same push, keyed to the revert SHA. | accepted | main-red-revert, suite-set-check, retired-suites, baseline suite |

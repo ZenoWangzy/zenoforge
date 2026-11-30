@@ -224,6 +224,13 @@ if [[ -n $holder ]]; then
 fi
 if ((dry)); then echo "WOULD-REVERT $culprit $subject"; exit 0; fi
 
+mapfile -t added_suites < <(
+  git diff --no-renames --diff-filter=A --name-only "$culprit^1" "$culprit" -- engine/ |
+    while IFS= read -r path; do
+      rel=${path#engine/}
+      [[ $path == engine/* && $rel =~ (\.test\.(sh|mjs)$|(^|/)test-[^/]+\.sh$) ]] && printf '%s\n' "$rel"
+    done | LC_ALL=C sort -u
+)
 wt=$(mktemp -d "${TMPDIR:-/tmp}/main-red-revert.XXXXXX")/wt
 trap 'git worktree remove --force "$wt" 2>/dev/null || true; rm -rf -- "$(dirname -- "$wt")"' EXIT
 git worktree add -q --detach "$wt" "origin/$branch"
@@ -238,12 +245,40 @@ if ! git -C "$wt" revert --no-commit ${mflag:+-m 1} "$culprit" >/dev/null 2>&1; 
   fi
   decided; exit 0
 fi
+retirement_suites=()
+for rel in "${added_suites[@]}"; do
+  [[ -e $wt/engine/$rel || -L $wt/engine/$rel ]] || retirement_suites+=("$rel")
+done
+pr_number=
+if ((${#retirement_suites[@]})); then
+  pr_number=$(sed -nE 's/.*\(#([0-9]+)\).*/\1/p' <<<"$subject" | head -1)
+  if [[ -z $pr_number ]]; then
+    pr_number=$(gh api "repos/$repo/commits/$culprit/pulls" --jq '.[0].number // empty' 2>/dev/null || :)
+  fi
+  if [[ ! $pr_number =~ ^[0-9]+$ ]]; then
+    alert MAIN-RED-NO-CULPRIT "could not identify the PR number for suite-adding culprit ${culprit:0:7}"
+    decided
+    exit 0
+  fi
+fi
 if [[ -n $pin_culprit ]]; then
 printf 'Revert "%s"\n\nAutomatic revert: %s; last pinned %s; failed head %s.\n' \
   "$subject" "$reason" "$pinned" "$failed_head" | git -C "$wt" commit -q -F -
 else
 printf 'Revert "%s"\n\nAutomatic revert: %s on %s failed at %s (run %s); last green %s.\nRe-land with a fix.\n' \
   "$subject" "$workflow" "$branch" "${culprit:0:7}" "$id" "${good:0:7}" | git -C "$wt" commit -q -F -
+fi
+revert_sha=$(git -C "$wt" rev-parse HEAD)
+if ((${#retirement_suites[@]})); then
+  retired_file=engine/publish-preflight/retired-suites.txt
+  mkdir -p "$wt/$(dirname -- "$retired_file")"
+  revert_date=$(git -C "$wt" show -s --format=%cs "$revert_sha")
+  for rel in "${retirement_suites[@]}"; do
+    printf '%s reverted with #%s by %s (%s); returns with the redo\n' \
+      "$rel" "$pr_number" "${revert_sha:0:8}" "$revert_date" >>"$wt/$retired_file"
+  done
+  git -C "$wt" add -- "$retired_file"
+  git -C "$wt" commit -q -m 'Retire suites removed by automatic revert'
 fi
 push_stderr=$(dirname -- "$wt")/push.stderr
 for attempt in 1 2 3; do
@@ -260,8 +295,8 @@ for attempt in 1 2 3; do
   fi
 done
 if [[ -n $pin_culprit ]]; then
-  alert MAIN-CI-AUTO-REVERT "culprit $culprit $subject; reverted as $(git -C "$wt" rev-parse --short HEAD)"
+  alert MAIN-CI-AUTO-REVERT "culprit $culprit $subject; reverted as ${revert_sha:0:7}"
 else
-  alert MAIN-CI-AUTO-REVERT "culprit ${culprit:0:7} $subject run $id; reverted as $(git -C "$wt" rev-parse --short HEAD)$claimhint"
+  alert MAIN-CI-AUTO-REVERT "culprit ${culprit:0:7} $subject run $id; reverted as ${revert_sha:0:7}$claimhint"
 fi
 decided
