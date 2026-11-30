@@ -427,7 +427,7 @@ dispatch_pending_pass() {
         [[ "$local_refill" != true || "$local_refill_prs_primed" == true ]] || { tick_prs_prime; local_refill_prs_primed=true; }; dmark census_prime
         # repair_cap_admission may have just moved this unit onto the hard tier.
         u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"; dmark unit_reload
-        if [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]]; then dstep pick pick_configured_model implement "$u" || { dispatch_skip pick; continue; }; else dstep pick pick implement "$u" || { dispatch_skip pick; continue; }; fi
+        if [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]]; then dstep pick pick_configured_model implement "$u" || dstep pick pick implement "$u" || { dispatch_skip pick; continue; }; else dstep pick pick implement "$u" || { dispatch_skip pick; continue; }; fi
         branch="$(jqf -r '.branch // empty' <<<"$u")"
         # Reject local footprint conflicts before tick_pr_branch can fall back to a remote PR lookup.
         dstep footprint_room footprint_room "$id" "$u" true || continue

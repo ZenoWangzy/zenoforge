@@ -227,6 +227,39 @@ done
   [[ "$dispatch_calls" == 1 ]] || fail 'a second dispatch tick started another rebase for the same head'
 ) || exit 1
 
+(
+  jq -n --arg sha "$sha" '[{number:504,headRefOid:$sha,headRefName:"agent/issue-4904",baseRefName:"main",
+    isDraft:false,title:"fixture",labels:[],body:"",statusCheckRollup:[],mergeable:"CONFLICTING",createdAt:"2026-11-03T00:00:00Z"}]' > "$FIXTURE_PRS"
+  jq -n --arg sha "$sha" '{units:[{id:"issue-4904",issue:4904,stage:"repair-pending",pr:504,branch:"agent/issue-4904",lane:"pr",
+    title:"fixture rebase",repair_hint:"Rebase this PR onto origin/main and preserve both sides.",merge_rebase_pending:true,merge_rebase_head:$sha,history:[{stage:"merge-conflict"}]}]}' > "$UNITS"
+  printf '%s\n' '# fixture' > "$MAC_AUTOPILOT_SUPERVISOR_DIR/review-504.md"
+  room_for() { return 0; }
+  footprint_room() { return 0; }
+  pick_configured_model() { return 1; } # codex week stopped: no configured implement model, so the routed pick must take over
+  pick() { PICK_MODEL=routed-fixture; PICK_EFFORT=high; PICK_PROVIDER=claude; PICK_HARD=false; PICK_REASON=routed-primary; return 0; }
+  ensure_clone() { printf '%s\n' "$fixture/repo"; }
+  pre_dispatch_pr_admission() { printf '%s\n' "$fixture/repo"; }
+  repair_failure_prompt() { printf 'fixture failure'; }
+  human_feedback_block() { :; }
+  resume_handoff_integration() { return 0; }
+  refill_stopped() { return 1; }
+  incident_worker_prompt() { printf '%s' "$3"; }
+  size_admission_write_start() { return 0; }
+  dispatch_attempt_fields() { printf '.history[-1].attempt="fixture"'; }
+  tick_pr_head() { printf '%s' "$sha"; }
+  eval "$dispatch_if_room_definition"
+  dispatch() { captured_model="$2"; dispatch_calls=$((dispatch_calls + 1)); return 0; }
+  matt_method_rule() { :; }
+  decision_scope() { :; }
+  sweep_rule() { :; }
+  supervisor_rule() { :; }
+  repair_demote() { :; }
+  dispatch_calls=0; captured_model=''; SCHED_LOCK_HELD=true; TICK_ACTIVE_FOOTPRINTS_VALID=false
+  write_workers 7; tick_prs_changed; : > "$LOG"
+  dispatch_pending false
+  [[ "$dispatch_calls" == 1 && "$captured_model" == routed-fixture ]] || fail "a merge-rebase unit with no configured implement model was not routed ($dispatch_calls, $captured_model)"
+) || exit 1
+
 jq -n --arg sha "$sha" '[{number:503,headRefOid:$sha,headRefName:"agent/issue-4903",baseRefName:"main",isDraft:false,title:"fixture",labels:[],body:"",
   statusCheckRollup:[],mergeable:"UNKNOWN",createdAt:"2026-11-03T00:00:00Z"}]' > "$FIXTURE_PRS"
 jq -n '{units:[{id:"issue-4903",stage:"review-pending",pr:503,branch:"agent/issue-4903",lane:"pr",title:"fixture review",history:[]}]}' > "$UNITS"
