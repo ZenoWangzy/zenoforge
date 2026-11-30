@@ -274,17 +274,17 @@ dispatch_command_failure_normalize_reason() {
 }
 
 dispatch_command_build_failure_record() {
-  local id="$1" context="$2" raw_reason="${3:-}" type head provider reason prior prior_head prior_reason prior_attempts attempts=1 pending_stage stopped_reason="" state update
+  local id="$1" context="$2" raw_reason="${3:-}" type head provider failure_tag prior prior_head prior_reason prior_attempts attempts=1 pending_stage stopped_reason="" state update
   type="$(jqf -r '.type // empty' <<<"$context")"
   head="$(jqf -r '.head_sha // empty' <<<"$context")"
   provider="$(jqf -r '.provider // empty' <<<"$context")"
-  reason="$(dispatch_command_failure_normalize_reason "$raw_reason")"
-  [[ -n "$reason" ]] || reason=unknown
+  failure_tag="$(dispatch_command_failure_normalize_reason "$raw_reason")"
+  [[ -n "$failure_tag" ]] || failure_tag=unknown
   prior="$(unit_field "$id" '.dispatch_command_failure // {}')" || prior='{}'
   prior_head="$(jqf -r '.head_sha // empty' <<<"$prior")"
   prior_reason="$(jqf -r '.normalized_failure_reason // empty' <<<"$prior")"
   prior_attempts="$(jqf -r '.attempts // 0' <<<"$prior")"
-  if [[ "$head" =~ $SHA_RE && "$head" == "$prior_head" && "$reason" == "$prior_reason" && "$prior_attempts" =~ ^[0-9]+$ ]]; then
+  if [[ "$head" =~ $SHA_RE && "$head" == "$prior_head" && "$failure_tag" == "$prior_reason" && "$prior_attempts" =~ ^[0-9]+$ ]]; then
     attempts=$((prior_attempts + 1))
   fi
   case "$type" in
@@ -295,16 +295,16 @@ dispatch_command_build_failure_record() {
     *) pending_stage="" ;;
   esac
   if [[ "$head" =~ $SHA_RE && -n "$pending_stage" ]] && (( attempts >= 3 )); then
-    stopped_reason="stopped after three consecutive command-build refusals with normalized failure reason $reason on head $head"
+    stopped_reason="stopped after three consecutive command-build refusals with normalized failure reason $failure_tag on head $head"
   fi
-  state="$(jqf -cn --argjson context "$context" --arg reason "$reason" --arg pending_stage "$pending_stage" --arg stopped_reason "$stopped_reason" --argjson attempts "$attempts" \
-    '$context + {normalized_failure_reason:$reason,attempts:$attempts,pending_stage:$pending_stage,stopped_reason:$stopped_reason}')" || return $?
-  update="$(hist worker-command-build-failed "worker command build refused: $reason") | .history[-1].normalized_failure_reason=$(js "$reason") | .history[-1].head_sha=$(js "$head") | .history[-1].attempt=$attempts | .history[-1].provider=$(js "$provider") | .dispatch_command_failure=$state"
+  state="$(jqf -cn --argjson context "$context" --arg failure_tag "$failure_tag" --arg pending_stage "$pending_stage" --arg stopped_reason "$stopped_reason" --argjson attempts "$attempts" \
+    '$context + {normalized_failure_reason:$failure_tag,attempts:$attempts,pending_stage:$pending_stage,stopped_reason:$stopped_reason}')" || return $?
+  update="$(hist worker-command-build-failed "worker command build refused: $failure_tag") | .history[-1].normalized_failure_reason=$(js "$failure_tag") | .history[-1].head_sha=$(js "$head") | .history[-1].attempt=$attempts | .history[-1].provider=$(js "$provider") | .dispatch_command_failure=$state"
   if [[ -n "$stopped_reason" ]]; then
     update+=" | .history[-1].stop_reason=$(js "$stopped_reason") | .stage=\"parked\" | .parked_reason=\"worker-command-build-failed\" | .unpark_condition=\"failure reason or head SHA changes\" | .parked_from_stage=$(js "$pending_stage")"
   fi
   set_unit "$id" "$update" || return $?
-  say "dispatch held unit=$id reason=worker-command-build-failed failure=$reason head=${head:-unknown} attempts=$attempts${stopped_reason:+ parked=true}"
+  say "dispatch held unit=$id reason=worker-command-build-failed failure=$failure_tag head=${head:-unknown} attempts=$attempts${stopped_reason:+ parked=true}"
 }
 
 dispatch_failure_current_head() {
