@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# run_merge_lane_pass re-renders the PR body before it merges: a unit whose report changed since its PR opened gets
-# the body edit (--body-file) ahead of the merge call (order read from the stub gh log); an unchanged report gets no edit.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/test-scheduler-gates-fixture.sh"
@@ -22,7 +20,6 @@ git() {
   elif [[ "${1:-}" == -C && "${3:-}" == rev-parse && ( "${5:-}" == FETCH_HEAD* || "${5:-}" == refs/autopi/merge-candidates/* ) ]]; then echo "$GH_HEAD"
   else command git "$@"; fi
 }
-# A repo without pipeline-suites.yml: no main-suites gate (as scheduler-gates-suites-retired.test.sh).
 repo="$fixture/body-lane-repo"; rm -rf "$repo"
 command git init -q -b main "$repo"
 command git -C "$repo" config user.email t@example.invalid; command git -C "$repo" config user.name t
@@ -52,7 +49,6 @@ printf '%s\n' '## root-cause' 'a' '## prior-art' 'https://example.com/x' > "$sup
 mk() { jq -cn --arg sha "$H1" --arg h "$1" '{units:[{id:"issue-7001",issue:7001,pr:87,stage:"ready-to-merge",lane:"pr",approved_sha:$sha,implementation_report:"impl-lane.md",pr_body_hash:$h,history:[]}]}'; }
 ok_hash="$(pr_body_hash "$(pr_body_source 7001 "$sup/impl-lane.md")")"
 
-# 1. The census reports an open head, but another pass already merged the PR: no merge-pr call, no refusal, the unit leaves the lane.
 units "$(mk "$ok_hash")"
 : > "$GH_LOG"; GH_MERGES=(); GH_LIVE_STATE=MERGED
 run_merge_lane > "$fixture/merged-out" 2>&1 || :
@@ -60,7 +56,6 @@ grep -q '^pr merge' "$GH_LOG" && fail "a PR already MERGED must not reach merge-
 grep -qi 'refus' "$fixture/merged-out" && fail "a PR already MERGED must not log a refusal ($(cat "$fixture/merged-out"))"
 [[ "$(jq -r '.units[0].stage' "$UNITS")" == merged ]] || fail "a MERGED PR must leave the merge lane as merged (stage $(jq -r '.units[0].stage' "$UNITS"))"
 
-# 2. Control: the same candidate with a live OPEN state still merges once.
 units "$(mk "$ok_hash")"
 : > "$GH_LOG"; GH_MERGES=(); GH_LIVE_STATE=OPEN
 run_merge_lane > /dev/null 2>&1 || :
