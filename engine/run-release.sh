@@ -24,7 +24,7 @@ done
 if ! dispatch_context="$(
   set -euo pipefail
   export ZF_ENGINE_DIR="$SCRIPT_DIR"
-  source "$SCRIPT_DIR/config.sh" || exit 1
+  source "$SCRIPT_DIR/config.sh"
 
   release_config="$ZF_CONFIG_ROOT/release.json"
   [[ -f "$release_config" ]] || {

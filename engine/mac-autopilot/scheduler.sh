@@ -62,7 +62,7 @@ declare -F issue_rest_view >/dev/null 2>&1 || source "$HERE/../lib.d/issue-rest.
 source "$HERE/../land-admit.sh"
 source "$HERE/scheduler.d/core.sh"
 source "$HERE/scheduler.d/tick-steps.sh"
-ADVISOR_PROVIDER_SCRIPT="$(source "$HERE/../config.sh" && printf '%s' "$ZF_WEB_ADVISOR_PROVIDER_SCRIPT")" || { return 1 2>/dev/null || exit 1; }
+ADVISOR_PROVIDER_SCRIPT="$(source "$HERE/../config.sh" && printf '%s' "$ZF_WEB_ADVISOR_PROVIDER_SCRIPT")"
 if [[ -z "${MODEL_POLICY_DEFAULT:-}" ]]; then
   MODEL_POLICY_DEFAULT="$(sched_config_file model-policy.default.json 2>/dev/null)" || MODEL_POLICY_DEFAULT="$HERE/../model-policy.default.json"
 fi

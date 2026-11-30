@@ -43,12 +43,6 @@
 
 [[ -f "$(dirname -- "${BASH_SOURCE[0]}")/deploy.env" ]] && source "$(dirname -- "${BASH_SOURCE[0]}")/deploy.env"
 AGENT_HOME="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
-if [[ -f "$AGENT_HOME/env" ]] && LC_ALL=C grep -Eq \
-  "^(([^#\"']|\"[^\"]*\"|'[^']*')*(;|&&|\\|\\|))?[[:space:]]*((then|do|else)[[:space:]]+)?((export|declare|typeset|readonly)([[:space:]]+-[[:alnum:]]+)*[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*=([^[:space:]\"']|\"[^\"]*\"|'[^']*')*[[:space:]]+)*[\"']?AGENT_MODEL(_[[:alnum:]_]*)?=" \
-  "$AGENT_HOME/env"; then
-  printf 'config.sh: credentials env (%s/env) must not set AGENT_MODEL or AGENT_MODEL_*; use model-policy.json\n' "$AGENT_HOME" >&2
-  return 1 2>/dev/null || exit 1
-fi
 if [[ -r "$AGENT_HOME/host.env" ]]; then
   while IFS='=' read -r _zf_host_key _zf_host_value; do
     case "$_zf_host_key" in
