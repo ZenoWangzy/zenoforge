@@ -1,0 +1,4 @@
+{
+  "engine/lib.d/model-policy-restrictions.sh": ["engine/config.test.sh", "engine/lib-model-policy.test.sh"],
+  "engine/related-tests.d/model-policy-restrictions.json": ["engine/focused-test-paths.test.mjs"]
+}

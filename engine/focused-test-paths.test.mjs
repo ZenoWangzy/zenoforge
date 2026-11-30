@@ -115,6 +115,12 @@ test('maps the traffic installer to its executable owner contract', () => {
   assert.deepEqual(focusedTestPaths(['engine/install-traffic-monitor.sh'], new Set(suites)), suites);
 });
 
+test('model policy restrictions select their policy tests', () => {
+  const suites = ['engine/config.test.sh', 'engine/lib-model-policy.test.sh'];
+  const selected = focusedTestPaths(['engine/lib.d/model-policy-restrictions.sh'], new Set(suites));
+  for (const suite of suites) assert.ok(selected.includes(suite), `${suite} was not selected`);
+});
+
 test('maps retro admission and skill evaluation inputs to their changed suites', () => {
   const cases = [
     ['engine/eval/decision-stages.sh', 'engine/mac-autopilot/eval-regression-revert.test.sh'],
