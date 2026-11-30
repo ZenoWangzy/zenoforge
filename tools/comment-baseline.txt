@@ -19,8 +19,6 @@
 44	engine/advisor-stored-verdict.test.sh
 6	engine/agent-lib-call-ratchet.test.sh
 1	engine/agent-scale-principles-doc.test.sh
-2	engine/apply-model-policy-default-view.test.sh
-7	engine/apply-model-policy-default.sh
 37	engine/auto-pin.test.sh
 11	engine/batch-state.test.sh
 7	engine/batch-ticket-return-ratchet.test.sh
@@ -210,7 +208,7 @@
 13	engine/lib-gitnexus.test.sh
 11	engine/lib-migration-gate.sh
 1	engine/lib-migration-gate.test.sh
-11	engine/lib-model-policy.test.sh
+5	engine/lib-model-policy.test.sh
 14	engine/lib-supervisor-inbox.test.sh
 2	engine/lib-test-setup.sh
 196	engine/lib.d/advisor-batch.sh
@@ -240,8 +238,8 @@
 232	engine/lib.d/model-calls.sh
 1	engine/lib.d/model-calls.test.sh
 7	engine/lib.d/model-not-found-cache.bash
-40	engine/lib.d/model-policy-fallback.sh
-49	engine/lib.d/model-policy.sh
+27	engine/lib.d/model-policy-fallback.sh
+38	engine/lib.d/model-policy.sh
 7	engine/lib.d/model-routing.sh
 32	engine/lib.d/model-units.sh
 25	engine/lib.d/open-pr-collision.sh
@@ -263,7 +261,7 @@
 6	engine/lib.d/worker-output-cap.sh
 4	engine/lib.d/worker-remote-handoff.sh
 63	engine/lib.d/worktree.sh
-626	engine/lib.sh
+617	engine/lib.sh
 873	engine/lib.test.sh
 26	engine/luna-capacity.test.sh
 4	engine/luna-plugins-off.test.sh
@@ -574,7 +572,7 @@
 34	engine/merge-pr-helper.test.sh
 6	engine/merge-result-check.sh
 1	engine/model-policy-fast-forward.sh
-18	engine/model-policy-generic.test.sh
+16	engine/model-policy-generic.test.sh
 1	engine/model-policy-live.test.sh
 5	engine/night/acceptance-login-probe.mjs
 3	engine/night/acceptance-login-probe.test.mjs
@@ -699,7 +697,7 @@
 4	engine/run-release.sh
 2	engine/run-tick-slice-isolation.test.sh
 262	engine/run-tick.sh
-99	engine/run-tick.test.sh
+97	engine/run-tick.test.sh
 58	engine/run-triage-batch.sh
 94	engine/run-triage-batch.test.sh
 267	engine/run-triage.sh
