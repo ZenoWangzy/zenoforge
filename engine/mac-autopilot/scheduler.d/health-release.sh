@@ -1,3 +1,4 @@
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../config.sh"
 declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"; declare -F cpu_snapshot >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/cpu-profile.sh"
 
 # 每拍按 NODE-HEALTH.md 的标准给各环节打分：快照写 node-health.txt，UNHEALTHY 写 alerts/node-health.md（每指标每小时一次）；
@@ -532,7 +533,7 @@ register_new_prs() {
       if [[ "${HANDOFF_CENSUS_PARTIAL:-0}" == 1 ]]; then handoff_include_pr "$pr_num" || continue; fi
     fi
     new_rows+=("$pr_num"$'\t'"$branch"$'\t'"$title")
-  done < <(tick_prs | jqf -L "$ENGINE_ROOT/engine" --argjson hotfix_lane "$(jqf -c '.hotfix_lane // {}' <<<"$CFG")" --slurpfile priority "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile history <(units_history_doc) -r 'import "intake-priority-policy" as intake_policy; ([$history[0].units[].pr | numbers] | unique) as $known | map(select(.isDraft != true) | select(.number as $n | ($known | index($n)) == null)) | sort_by([(. as $pr | if any($pr.labels[]?; .name == ($hotfix_lane.label // "hotfix")) or any($hotfix_lane.branch_prefixes[]?; . as $prefix | ($pr.headRefName // "") | startswith($prefix)) then 0 else intake_policy::intake_dispatch_tier($pr + {pr:$pr.number}; $priority[0]) end), -.number]) | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)\t\(.author.login // "")"' 2>/dev/null)
+  done < <(tick_prs | jqf -L "$ENGINE_ROOT/engine" --argjson hotfix_lane "$(jqf -c '.hotfix_lane // {}' <<<"$CFG")" --slurpfile priority "$(hand_priority_state_file)" --slurpfile history <(units_history_doc) -r 'import "intake-priority-policy" as intake_policy; ([$history[0].units[].pr | numbers] | unique) as $known | map(select(.isDraft != true) | select(.number as $n | ($known | index($n)) == null)) | sort_by([(. as $pr | if any($pr.labels[]?; .name == ($hotfix_lane.label // "hotfix")) or any($hotfix_lane.branch_prefixes[]?; . as $prefix | ($pr.headRefName // "") | startswith($prefix)) then 0 else intake_policy::intake_dispatch_tier($pr + {pr:$pr.number}; $priority[0]) end), -.number]) | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)\t\(.author.login // "")"' 2>/dev/null)
   scheduler_lock_yield_between_units || return 1
   # One intake pass sees every new unit. A pass takes minutes, and running one per PR took 531s of a tick with 3 new PRs.
   (( ${#new_rows[@]} == 0 )) || [[ -z "${HANDOFF_PR_CENSUS:-}" ]] || register_new_issues 1 reuse

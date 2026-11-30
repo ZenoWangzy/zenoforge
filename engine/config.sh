@@ -323,6 +323,14 @@ zf_config_file() {
   return 1
 }
 
+# Teammate and reporter settings for the factory: HAND_PRIORITY_STATE, then the target config copy
+# (zf_config_file order), then the engine file (empty defaults in the repo).
+hand_priority_state_file() {
+  [[ -z "${HAND_PRIORITY_STATE:-}" ]] || { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }
+  if zf_config_file state/hand-priority.json; then return 0; fi
+  printf '%s\n' "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/state/hand-priority.json"
+}
+
 zf_config_choices() {
   [[ $# -ge 3 ]] || return 2
   local relative_path="$1" source_file="$2" host_file
