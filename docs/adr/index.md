@@ -46,6 +46,8 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0052](0052-dashboard-health-views-locks.md) | A full views pass renders the dashboard under its own lock when available, logs a held lock as skipped, and runs health under a separate lock. | accepted | dashboard, health scoring, views lock, full views |
 | [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
 
+| [0057](0057-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
+
 ## Added decisions
 
 | ADR | Decision | Status | Terms |
