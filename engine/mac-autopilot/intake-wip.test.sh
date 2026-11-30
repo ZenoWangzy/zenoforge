@@ -146,4 +146,12 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
   jq -e 'any(.units[]; .id=="issue-900") and (.units | length) == 17' "$UNITS" >/dev/null || fail 'a full ordinary buffer excluded the priority issue'
   [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-900 ]] || fail 'new priority issue did not dispatch before older ordinary issues'
 )
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":100}}'
+  jq -n '{units:[range(1;32) | {id:("issue-"+tostring),issue:.,stage:"implement-pending",labels:[]}]}' > "$UNITS"
+  intake_candidates() { local n; for n in 900 901; do printf '%s\tpr\tpriority\t["reporter:miuco"]\t%s\n' "$n" "$(jq -cn --argjson n "$n" '{number:$n,state:"OPEN",subIssuesSummary:{total:0},labels:[{name:"ready-for-agent"},{name:"reporter:miuco"}]}' | base64 -w0)"; done; }
+  issue_unit_task() { printf '%s\n' '{"task":"fixture","body_blocked_by":[],"labels":["ready-for-agent","reporter:miuco"]}'; }
+  register_new_issues 0
+  jq -e '(.units | length) == 32 and any(.units[]; .id=="issue-900") and all(.units[]; .id != "issue-901")' "$UNITS" >/dev/null || fail 'priority admission exceeded the total upstream ceiling'
+)
 echo 'intake-wip.test.sh: pass'

@@ -60,7 +60,7 @@ intake_units_view() {
   printf '%s' "$view"
 }
 intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序；refill 复用近 10 分钟的候选缓存，缓存失效时最多查一个标签
-  local refill_mode="${1:-false}" intake_judge_started="${2:-}" intake_judge_budget="${3:-}"
+  local refill_mode="${1:-false}" intake_judge_started="${2:-}" intake_judge_budget="${3:-}" ENGINE_ROOT="${ENGINE_ROOT:-$(cd -- "$HERE/../.." && pwd -P)}"
   local skip_labels candidate_labels query_dir lane label query_file pid index=0 expected_queries=0 cache_file="$A/intake-candidates.json" cached_at now cache_rows cache_read_status aging_hours repo="${REPO:-${ZF_REPO:-}}"
   local cache_token="$BASHPID.$RANDOM" cache_rows_tmp cache_valid_tmp cache_json_tmp
   local -a query_files=() query_lanes=() query_pids=()
@@ -125,7 +125,7 @@ intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序�
           elif ($n | index("legacy")) then 7 else 6 end;
       def aged_rank: rank as $value | if $value > 0 and ._aged then $value - 1 else $value end;  # intake_rows.py sets _aged
       map(select(([.labels[].name] - $skip) == [.labels[].name]))
-      | sort_by([(if (($priority[0].teammate_pr_authors // []) | length) > 0 or ($priority[0].reporter_label // "") != "" then (p::intake_dispatch_tier(. + {issue:.number}; $priority[0]) | if . < 3 then . else 3 end) else 3 end), aged_rank, ._ready_since_epoch, (if ._auto_filed then 1 else 0 end), -.number])
+      | sort_by([(if p::intake_priority_enabled($priority[0]) then (p::intake_dispatch_tier(. + {issue:.number}; $priority[0]) | if . < 3 then . else 3 end) else 3 end), aged_rank, ._ready_since_epoch, (if ._auto_filed then 1 else 0 end), -.number])
       | .[] | "\(.number)\t\(.lane)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\({number,title,body,state,labels,createdAt,subIssuesSummary,blockedBy} | @base64)\t\(.updatedAt // .updated_at // "")"'
     intake_skip_label_report "$query_dir/rows.json" "$skip_labels"
     if (( valid_queries == expected_queries && ${#query_files[@]} == expected_queries )); then : >"$cache_valid_tmp"; fi
@@ -315,9 +315,8 @@ register_new_issues_pass() {
   total_upstream="$(jqf '[.units[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))] | length' "$UNITS")"
   total_room=$(( 2 * max_up - total_upstream ))
   (( total_room > 0 )) || { intake_hold_mark; say "intake held: $total_upstream total units upstream (ceiling $((2 * max_up)))"; return 0; }
-  (( want <= total_room )) || want=$total_room
   ready_q="$(jqf '[.units[] | select(.stage=="ready-to-merge" or .stage=="landing")] | length' "$UNITS")"
-  upstream_room=$(( max_up - upstream )); if (( upstream_room <= 0 && ! priority_only )); then intake_priority_buffer_room || :; fi; (( ! priority_only )) || upstream_room=$(( max_up - priority_upstream ))
+  upstream_room=$(( max_up - upstream )); if (( upstream_room <= 0 && ! priority_only )); then intake_priority_buffer_room || :; fi; (( ! priority_only )) || upstream_room=$(( max_up - priority_upstream )); (( want <= total_room )) || want=$total_room
   # 合并车道约束时仍只收阻塞在前置上的 issue；与旧路径相同，这种解阻候选不受 max_upstream 限制。
   if (( ready_q >= max_ready )); then
     say "intake held: $ready_q units wait to merge (max_ready $max_ready); the merge lane is the constraint; predecessors still admitted"

@@ -21,6 +21,10 @@ DISPATCH_FIRST_ISSUES='[]'
   printf '%s\n' '{"units":[{"id":"a","stage":"repair-pending"},{"id":"b","stage":"review-pending","critical":true},{"id":"c","stage":"review-pending","hotpatch":true,"critical":true},{"id":"d","stage":"implement-pending","main_red":true}]}' > "$UNITS"
   actual="$(dispatch_order | jq -sr '[.[].id] | join(" ")')"
   [[ "$actual" == 'd c b a' ]] || { echo "unconfigured policy changed legacy order: $actual"; exit 1; }
+  printf '%s\n' '{"units":[{"id":"a","stage":"implement-pending","labels":["hotfix"]},{"id":"b","stage":"implement-pending"},{"id":"c","stage":"implement-pending"}]}' > "$UNITS"
+  actual="$(dispatch_order false 2 c | jq -sr '[.[].id] | join(" ")')"
+  [[ "$actual" == 'c a' ]] || { echo "unconfigured policy changed legacy cursor order: $actual"; exit 1; }
+  [[ -z "$(dispatch_priority_ids "$(dispatch_order)")" ]] || { echo 'unconfigured policy marked legacy rows urgent'; exit 1; }
 )
 
 jq -n '{units:[
@@ -39,6 +43,12 @@ printf 'expected: %s\nactual:   %s\n' "$expected" "$actual"
 actual="$(dispatch_order false 3 issue-1 | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-5,issue-3,pr-1,issue-2,issue-1,issue-4' ]] || { echo "cursor bypassed priority or starved ordinary work: $actual"; exit 1; }
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch-queue.sh"
+(
+  ENGINE_ROOT="$test_env_root/legacy-policy"
+  DISPATCH_CAP_TRIED=([a]=true)
+  actual="$(dispatch_cap_tried_order $'{"id":"a","labels":["hotfix"]}\n{"id":"b"}' | jq -sr '[.[].id] | join(" ")')"
+  [[ "$actual" == 'b a' ]] || { echo "unconfigured policy changed legacy retry order: $actual"; exit 1; }
+)
 DISPATCH_CAP_TRIED=([issue-2]=true [issue-4]=true)
 actual="$(dispatch_cap_tried_order "$(dispatch_order)" | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-5,issue-3,pr-1,issue-2,issue-1,issue-4' ]] || { echo "refill did not advance past a failed candidate: $actual"; exit 1; }

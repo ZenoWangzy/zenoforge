@@ -259,7 +259,7 @@ handoff_include_pr() { # fallback after a failed census: inspect only a known PR
 }
 
 intake_priority_buffer_room() {
-  local counts
+  local counts ENGINE_ROOT="${ENGINE_ROOT:-$(cd -- "$HERE/../.." && pwd -P)}"
   reporter_label="$(jqf -r '.reporter_label // ""' "$ENGINE_ROOT/engine/state/hand-priority.json")" || return 1
   [[ -n "$reporter_label" ]] || return 1
   counts="$(jqf -L "$ENGINE_ROOT/engine" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" -r "import \"intake-priority-policy\" as p; [.units[] $(intake_eligible_filter)] as \$eligible | "'

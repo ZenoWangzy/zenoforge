@@ -410,7 +410,7 @@ repair_cap_admission() { # unit-id unit-json → two failed repair rounds escala
 }
 dispatch_priority_ids() {
   local issue_states="${DISPATCH_ISSUE_STATES:-}"; [[ -n "$issue_states" ]] || issue_states='{}'
-  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile prs <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issues <(printf '%s' "$issue_states") -sr 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | .[] | select(p::intake_dispatch_tier(p::intake_dispatch_current(.; $authors; $issues[0]; $cfg); $cfg) < 3) | .id // empty' <<<"$1"
+  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" --slurpfile prs <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issues <(printf '%s' "$issue_states") -sr 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | .[] | select(p::intake_priority_enabled($cfg)) | select(p::intake_dispatch_tier(p::intake_dispatch_current(.; $authors; $issues[0]; $cfg); $cfg) < 3) | .id // empty' <<<"$1"
 }
 dispatch_issue_collect() {
   local snapshot AUTOPI_GH_TIMEOUT_SECONDS=20 GH_TICK_CACHE_DIR=''
@@ -496,10 +496,15 @@ dispatch_order() {
         (.ranked.id // "")
       ])
     | if $candidate_limit > 0 then
-        ([.[] | select(intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) < 3)]) as $priority
-        | ([.[] | select(intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) >= 3)]) as $normal
-        | ([$normal[].unit.id] | index($cursor_id)) as $cursor_index
-        | $priority + (if $cursor_index == null then $normal else $normal[$cursor_index:] + $normal[:$cursor_index] end)[0:$candidate_limit]
+        if intake_policy::intake_priority_enabled($dispatch_priority) then
+          ([.[] | select(intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) < 3)]) as $priority
+          | ([.[] | select(intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) >= 3)]) as $normal
+          | ([$normal[].unit.id] | index($cursor_id)) as $cursor_index
+          | $priority + (if $cursor_index == null then $normal else $normal[$cursor_index:] + $normal[:$cursor_index] end)[0:$candidate_limit]
+        else
+          ([.[].unit.id] | index($cursor_id)) as $cursor_index
+          | (if $cursor_index == null then . else .[$cursor_index:] + .[:$cursor_index] end)[0:$candidate_limit]
+        end
       else . end
     | .[].unit)
   ' "$UNITS" || rc=$?
