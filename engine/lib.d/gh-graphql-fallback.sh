@@ -27,7 +27,7 @@ gh_fallback_timeout_fault() {
 }
 
 gh_fallback_run() (
-  local primary="$1" fallback="$2" result=0 stderr attempt=0 gateway=0 delay retry_limit
+  local primary="$1" fallback="$2" result=0 stderr attempt=0 gateway=0 delay retry_sleep retry_limit
   local max_attempts="${ZF_GH_RETRY_MAX_ATTEMPTS:-3}" backoff="${ZF_GH_RETRY_BACKOFF_SECONDS:-2}" dir
   shift 2
   if [[ "$max_attempts" =~ ^[0-9]+$ ]]; then
@@ -77,12 +77,13 @@ gh_fallback_run() (
       echo 'gh: skipping read retry because its backoff and bounded attempt would cross the owner-admission deadline' >&2
       return "$result"
     fi
+    retry_sleep="$delay"; (( delay == 0 )) || retry_delay_with_jitter "$delay" retry_sleep
     if [[ "$primary" == gh_fallback_cli_attempt ]]; then
       retry_limit="$max_attempts"
       (( retry_limit > attempt )) || retry_limit=$((attempt + 1))
-      echo "gh: transient read failed; retrying after ${delay}s backoff (attempt $((attempt + 1))/$retry_limit): gh $*" >&2
+      echo "gh: transient read failed; retrying after ${retry_sleep}s backoff (attempt $((attempt + 1))/$retry_limit): gh $*" >&2
     fi
-    sleep "$delay"
+    sleep "$retry_sleep"
   done
   result=0
   "$fallback" "$@" > "$dir/out" 2> "$dir/fallback-err" || result=$?
