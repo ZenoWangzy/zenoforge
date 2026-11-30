@@ -318,6 +318,7 @@ run_prompt_case() {
   local event_log="$test_root/$name.events"
   mkdir -p "$root/tmp" "$home" "$agent_home"
   init_worker_repo "$home"
+  init_worker_repo "$cwd"
   if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-10}" \
     env HOME="$home" AGENT_HOME="$agent_home" CODEX_MODEL=gpt-6-luna \
       WORKER_SCRATCH_ROOT="$root" WORKER_BACKEND=luna \
