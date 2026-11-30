@@ -37,7 +37,6 @@ sha=1111111111111111111111111111111111111111
 ROUTE_LOG="$test_env_root/route.log"
 merge_conflict_to_repair() { printf '%s|%s|%s|%s\n' "$1" "$2" "$3" "$5" >> "$ROUTE_LOG"; }
 
-# A conflict result must hand the unit to the merge-rebase route, not just record the status.
 out="$test_env_root/self-check-u1.log"
 : > "$out"
 printf 'conflict\n' > "$out.result"
@@ -49,7 +48,6 @@ grep -Fq "u1|202|self-check: conflicts with main|$sha" "$ROUTE_LOG" \
 [[ "$(unit_field u1 .self_check_status)" == conflict ]] || fail "conflict status not recorded"
 [[ -z "$(unit_field u1 .self_check_pid)" ]] || fail "conflict left self_check_pid set"
 
-# The same head with a conflict result must not start another self-check.
 dir="$test_env_root/repo"
 git init -q -b main "$dir"
 git -C "$dir" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m base
