@@ -141,7 +141,7 @@ test('property: PR file-list caching is optional and scoped by repository, PR, a
       }
     }
 
-    const cached = runProperty('cached', fixture, cases);
+    const cached = runProperty('cache', fixture, cases);
     assert.equal(cached.result.status, 0, cached.result.stderr || cached.result.stdout);
     assert.equal(cached.calls.length, cases.length);
     for (const [index, item] of cases.entries()) {
