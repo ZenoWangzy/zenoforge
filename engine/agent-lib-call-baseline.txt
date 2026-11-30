@@ -73,3 +73,4 @@ engine/mac-autopilot/scheduler.d/usage-sessions.sh 0
 engine/mac-autopilot/scheduler.d/worker-command.sh 6
 engine/mac-autopilot/scheduler.d/worker-outcomes.sh 0
 engine/mac-autopilot/scheduler.d/worker-scope.sh 0
+engine/mac-autopilot/scheduler.d/merge-lane-external.sh 0
