@@ -183,7 +183,7 @@ gh() {
       for arg in "$@"; do [[ "$arg" != auto-filed ]] || auto_label=auto-filed; [[ "$arg" != on-hold ]] || held_label=true; done
       if [[ "$held_label" == true ]] && ! grep -qx on-hold "$DB/labels"; then return 1; fi
       printf 'issue-create\t%s\t%s\t%s\t%s\n' "$num" "$t" "${b//$'\n'/ }" "$auto_label" >> "$ACTIONS"
-      jq --argjson n "$num" --arg title "$t" --arg body "$b" --arg labels "$*" --argjson held "$held_label" '. + [{number:$n,title:$title,body:$body,state:"OPEN",url:("https://github.com/example-maintainer/example-repo/issues/" + ($n|tostring)),labels:((if ($labels | contains("ready-for-agent")) then [{name:"ready-for-agent"}] else [] end) + (if $held then [{name:"on-hold"}] else [] end))}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+      jq --argjson n "$num" --arg title "$t" --arg body "$b" --arg labels "$*" --argjson held "$held_label" '. + [{number:$n,title:$title,body:$body,state:"OPEN",url:("https://github.com/example-maintainer/example-repo/issues/" + ($n|tostring)),labels:((if ($labels | contains("ready-for-agent")) then [{name:"ready-for-agent"}] else [] end) + (if $held then [{name:"on-hold"}] else [] end) + (if ($labels | contains("priority:high")) then [{name:"priority:high"}] else [] end))}]' "$DB/issues.json" > "$DB/issues.json.tmp"
       mv "$DB/issues.json.tmp" "$DB/issues.json"
       if [[ -e "$DB/lose-issue-create-response" ]]; then
         command unlink "$DB/lose-issue-create-response"
@@ -413,7 +413,7 @@ grep -Fqx $'ci-held\t212' "$ACTIONS" || fail 'CI updated a PR while its close wa
 
 jq --argjson add "[$(mk_pr 213 agent/issue-914 "$head_903" 10 main "recover creation" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
 mv "$DB/prs.json.tmp" "$DB/prs.json"
-jq '. + [{number:914,state:"OPEN",title:"recover original",body:"original intent",labels:[{name:"ready-for-agent"}]}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+jq '. + [{number:914,state:"OPEN",title:"recover original",body:"original intent",labels:[{name:"ready-for-agent"},{name:"priority:high"}]}]' "$DB/issues.json" > "$DB/issues.json.tmp"
 jq '.units += [{id:"issue-714",issue:714,stage:"blocked-external",blocked_on:213,dep_wait_delivery:213,history:[]}]' "$UNITS" > "$UNITS.tmp"
 mv "$UNITS.tmp" "$UNITS"
 mv "$DB/issues.json.tmp" "$DB/issues.json"
@@ -432,6 +432,7 @@ jq -e '.units[] | select(.id == "issue-714") | .blocked_on == 213' "$UNITS" >/de
 run_aged
 jq -e --argjson n "$replacement" 'any(.[]; .number == 914 and .state == "CLOSED") and any(.[]; .number == $n and .state == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold")) and ([.[] | select(.title | contains("旧 PR #213"))] | length == 1)' "$DB/issues.json" >/dev/null || fail 'the next tick did not recover the interrupted issue creation without duplicating runnable work'
 grep -q $'^pr-close\t213\t' "$ACTIONS" || fail 'the recovered replacement left the old PR open'
+jq -e --argjson n "$replacement" 'any(.[]; .number == $n and any(.labels[]?; .name == "priority:high"))' "$DB/issues.json" >/dev/null || fail 'replacement did not carry the intent priority label'
 jq -e --argjson n "$replacement" '.units[] | select(.id == "issue-714") | .blocked_on == $n and .dep_wait_delivery == $n' "$UNITS" >/dev/null || fail 'recovery did not repoint the dependent'
 grep -q $'^issue-comment\t714\t.*#213.*#'"$replacement" "$ACTIONS" || fail 'recovery did not explain the repoint'
 
