@@ -6,6 +6,7 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 fixture="$test_env_root/worker-rounds"
 mkdir -p "$fixture/bin" "$fixture/worktree" "$fixture/scratch/luna" "$fixture/scratch/tmp"
 cp "$script_dir/worker" "$fixture/bin/worker"
+ln -s "$script_dir/../mac-autopilot" "$fixture/mac-autopilot"
 cp "$script_dir/../config.sh" "$fixture/config.sh"
 cat > "$fixture/bin/worker-remote.py" <<'PY'
 print('local')
@@ -21,12 +22,13 @@ printf '%s\n' '0' > "$out/rc"
 BACKEND
 chmod +x "$fixture/bin/luna"
 git -C "$fixture/worktree" init -q
+git -C "$fixture/worktree" remote add origin https://github.com/ZenoWangzy/zenoforge.git
 git -C "$fixture/worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf '%s\n' 'Inspect the worktree.' > "$fixture/prompt.md"
 
 run_worker() {
   local key=$1 expected=$2
-  env WORKER_SCRATCH_ROOT="$fixture/scratch" WORKER_BACKEND=luna CODEX_MODEL=gpt-6-luna \
+  env AGENT_HOME="$fixture/agent-home" WORKER_SCRATCH_ROOT="$fixture/scratch" WORKER_BACKEND=luna CODEX_MODEL=gpt-6-luna \
     ZF_WORKER_HOST=local WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
     bash "$fixture/bin/worker" "$key" "$fixture/worktree" "$fixture/prompt.md"
   [[ $(cat "$fixture/scratch/luna/$key/model") == "$expected" ]] || {
