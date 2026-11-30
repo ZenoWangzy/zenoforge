@@ -2818,7 +2818,7 @@ jq -n '{units:[{id:"a",issue:7,stage:"review-pending"},{id:"b",issue:8,stage:"re
 [[ "$(DISPATCH_FIRST_ISSUES='[]' dispatch_order | jq -r .id | tr '\n' ' ')" == "b c a " ]] || fail "no named issue must keep the stage order"
 [[ "$(DISPATCH_FIRST_ISSUES='[null]' dispatch_order | jq -r .id | tr '\n' ' ')" == "b c a " ]] || fail "a null must not lift units with no issue"
 printf '%s\n' "$first_units" > "$UNITS"
-[[ "$(dispatch_order | jq -r .id | tr '\n' ' ')" == "c d b a " ]] || fail "dispatch order ignores release priority: $(dispatch_order | jq -r .id | tr '\n' ' ')"
+legacy_root="$test_env_root/legacy-sort"; mkdir -p "$legacy_root/engine/state"; cp "$ENGINE_ROOT/engine/intake-priority-policy.jq" "$legacy_root/engine/"; printf '{}\n' > "$legacy_root/engine/state/hand-priority.json"; [[ "$(ENGINE_ROOT="$legacy_root" dispatch_order | jq -r .id | tr '\n' ' ')" == "d c b a " ]] || fail "unconfigured dispatch order ignores release priority"
 # Nearest the finish goes first: a fresh direct-main implement does not pass a normal repair.
 units '{"units":[{"id":"a","stage":"implement-pending","lane":"direct-main","history":[]},{"id":"b","stage":"review-pending","history":[]},{"id":"c","stage":"repair-pending","history":[]},{"id":"d","stage":"rereview-pending","history":[]}]}'
 [[ "$(dispatch_order | jq -r .id | tr '\n' ' ')" == "d c b a " ]] || fail "dispatch order is not nearest-the-finish first: $(dispatch_order | jq -r .id | tr '\n' ' ')"

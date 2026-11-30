@@ -12,6 +12,17 @@ STARTED_WIP_STAGES='[]'
 DISPATCH_PRIORITY_ORDER='["hotfix","opt","normal"]'
 DISPATCH_FIRST_ISSUES='[]'
 
+(
+  legacy_root="$test_env_root/legacy-policy"
+  mkdir -p "$legacy_root/engine/state"
+  cp "$ENGINE_ROOT/engine/intake-priority-policy.jq" "$legacy_root/engine/"
+  printf '{}\n' > "$legacy_root/engine/state/hand-priority.json"
+  UNITS="$test_env_root/legacy-units.json" ENGINE_ROOT="$legacy_root"
+  printf '%s\n' '{"units":[{"id":"a","stage":"repair-pending"},{"id":"b","stage":"review-pending","critical":true},{"id":"c","stage":"review-pending","hotpatch":true,"critical":true},{"id":"d","stage":"implement-pending","main_red":true}]}' > "$UNITS"
+  actual="$(dispatch_order | jq -sr '[.[].id] | join(" ")')"
+  [[ "$actual" == 'd c b a' ]] || { echo "unconfigured policy changed legacy order: $actual"; exit 1; }
+)
+
 jq -n '{units:[
   {id:"issue-1",issue:1,stage:"implement-pending",created_at:"2026-11-01T00:00:00Z",labels:["priority:normal"]},
   {id:"issue-2",issue:2,stage:"implement-pending",created_at:"2026-11-02T00:00:00Z",labels:["reporter:miuco"]},
