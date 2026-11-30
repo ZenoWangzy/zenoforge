@@ -42,6 +42,8 @@ units = [
     {"id": "nul\u0000id", "issue": 17, "footprint_source": "pr-diff", "footprint": ["new/c"]},
     {"id": "multi-json", "issue": 18, "footprint": ["engine/mac-autopilot/scheduler.sh"], "history": [{"stage": "write-end", "result": '["new/first"]\n["new/second"]'}]},
     {"id": "boolean-footprint", "issue": 19, "footprint": True},
+    {"id": "nul-path", "issue": 20, "footprint": ["engine/mac-autopilot/scheduler.sh\u00000", "engine/mac-autopilot/loop.sh"]},
+    {"id": "empty-path", "issue": 21, "footprint": ["", "engine/mac-autopilot/loop.sh"]},
 ]
 for unit in units:
     unit.setdefault("task", "work")
@@ -65,12 +67,12 @@ while IFS= read -r unit; do
   scope="$(scheduler_footprint "$unit")"
   scope="$(jq -cs '.[0]' <<<"$scope")"
   jq -cn --arg id "$id" --argjson scope "$scope" '{id:$id,stage:"implement-pending",footprint:$scope}' >> "$expected"
-done < <(jq -c '.units[0:19][]' "$UNITS")
+done < <(jq -c '.units[0:21][]' "$UNITS")
 intake_footprint_snapshot > "$fixture/actual.json"
 jq -s 'sort_by(.id)' "$expected" > "$fixture/expected.json"
 jq 'sort_by(.id)' "$fixture/actual.json" > "$fixture/sorted.json"
 cmp "$fixture/expected.json" "$fixture/sorted.json" || { echo 'FAIL: batched footprint decisions differ from the existing resolver' >&2; exit 1; }
-jq -e 'length == 19 and any(.[]; .id == "pr-diff" and .footprint == ["new/path"]) and any(.[]; .id == "write-end" and .footprint == ["new/actual"]) and any(.[]; .id == "empty" and .footprint == []) and any(.[]; .id == "invalid-packages" and .footprint == null) and any(.[]; .id == "multi-json" and .footprint == ["new/first"])' "$fixture/actual.json" >/dev/null
+jq -e 'length == 21 and any(.[]; .id == "pr-diff" and .footprint == ["new/path"]) and any(.[]; .id == "write-end" and .footprint == ["new/actual"]) and any(.[]; .id == "empty" and .footprint == []) and any(.[]; .id == "invalid-packages" and .footprint == null) and any(.[]; .id == "multi-json" and .footprint == ["new/first"])' "$fixture/actual.json" >/dev/null
 if ( SCHEDULER_SCOPE_LIB_DIR="$fixture/missing"; intake_footprint_snapshot >/dev/null 2>&1 ); then
   echo 'FAIL: intake proceeded without its scope policy' >&2
   exit 1

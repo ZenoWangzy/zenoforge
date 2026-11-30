@@ -27,10 +27,14 @@ intake_footprint_snapshot() {
     | (if $decoded[0] == false then null
        elif .footprint_source == "pr-diff" and (.footprint | type) == "array" and (.footprint | length) > 0 then .footprint
        elif ($actual | type) == "array" and ($actual | length) > 0 then $actual
-       elif (try (((.footprint // []) | length) > 0) catch false) then .footprint else null end) as $scope
+       elif (try (((.footprint // []) | length) > 0) catch false) then .footprint else null end) as $initial_scope
+    | ((.footprint_source == "pr-diff" and (.footprint | type) == "array" and (.footprint | length) > 0)
+         or (($actual | type) == "array" and ($actual | length) > 0)) as $preserve
+    | (if ($preserve | not) and (if ($initial_scope | type) == "array" then
+          any($initial_scope[]; if type == "string" then . == "" or contains("\u0000") else false end)
+        else false end) then null else $initial_scope end) as $scope
     | {id: (([.id] | @tsv) | gsub("\u0000"; "")),stage,scope:$scope,
-       preserve:((.footprint_source == "pr-diff" and (.footprint | type) == "array" and (.footprint | length) > 0)
-         or (($actual | type) == "array" and ($actual | length) > 0)),
+       preserve:$preserve,
        unit:(if $scope == null then $u else null end)}]' "$UNITS" > "$candidates_file" \
     || { rm -rf -- "$tmpdir"; return 1; }
   if jqf -e 'any(.[]; .scope != null and (.preserve | not))' "$candidates_file" >/dev/null; then
