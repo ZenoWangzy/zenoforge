@@ -44,7 +44,7 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0051](0051-github-stage-label-model.md) | The shared issue and unit loops are model-checked at the GitHub stage-label writer, preserving known counterexamples. | accepted | GitHub stage label, issue loop, unit loop, shared transition writer, stale read |
 | [0052](0052-dashboard-health-views-locks.md) | A full views pass logs a busy dashboard lock and still runs health scoring under a separate lock. | accepted | dashboard, health scoring, views lock, full views |
 | [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
-| [0060](0060-issue-2136-engine-pin-state.md) | The desired engine pin lives in host state while `engine-live` remains the active and rollback pointer. | accepted | engine pin, desired pin, active pin, `engine-live`, `engine-pin` |
+| [0060](0060-issue-2136-engine-pin-state.md) | The desired engine pin and config snapshots live in Zenoforge host state; pin operations make no VectA writes while `engine-live` remains the active and rollback pointer. | accepted | engine pin, desired pin, active pin, `engine-live`, `engine-pin` |
 
 ## Added decisions
 

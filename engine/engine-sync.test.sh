@@ -20,24 +20,25 @@ done
 pin_agent="$test_env_root/pin-agent"
 pin_old=$(printf '1%.0s' {1..40})
 pin_next=$(printf '2%.0s' {1..40})
-pin_config="$pin_agent/engine-pin-configs/$pin_next"
+pin_state="$pin_agent/state"
+pin_config="$pin_state/engine-pin-configs/$pin_next"
 mkdir -p "$pin_agent/engine-versions/$pin_old/engine" "$pin_agent/engine-versions/$pin_next/engine" "$pin_config/build"
 printf 'zenoforge_sha=%s\n' "$pin_old" > "$pin_agent/engine-versions/$pin_old/BUILD-INFO"
 printf 'zenoforge_sha=%s\n' "$pin_next" > "$pin_agent/engine-versions/$pin_next/BUILD-INFO"
 ln -s "engine-versions/$pin_old/engine" "$pin_agent/engine-live"
-printf '%s\n' "$pin_next" > "$pin_agent/engine-pin"
+printf '%s\n' "$pin_next" > "$pin_state/engine-pin"
 printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$pin_next" > "$pin_config/build.json"
 cat > "$pin_config/build/engine-sync.sh" <<'HOOK'
 #!/usr/bin/env bash
 printf '%s|%s\n' "$ZF_BUILD_ENGINE" "$ZF_CONFIG_ROOT"
 HOOK
 chmod +x "$pin_config/build/engine-sync.sh"
-result=$(AGENT_HOME="$pin_agent" ZF_REPO_DIR="$target" "$here/engine-sync.sh" --converge)
+result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_REPO_DIR="$target" "$here/engine-sync.sh" --converge)
 [[ "$result" == "$pin_next|$pin_config" ]]
 explicit_config="$test_env_root/explicit-pin-config"
 mkdir -p "$explicit_config"
 printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_old" > "$explicit_config/build.json"
-result=$(AGENT_HOME="$pin_agent" ZF_CONFIG_ROOT="$explicit_config" ZF_REPO_DIR="$target" \
+result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_CONFIG_ROOT="$explicit_config" ZF_REPO_DIR="$target" \
   "$here/engine-sync.sh" --converge)
 [[ "$result" == "$(printf '%s\n--converge' "$pin_next")" ]]
 mkdir -p "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/new-version/engine"

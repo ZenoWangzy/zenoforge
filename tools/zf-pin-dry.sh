@@ -76,19 +76,28 @@ exec "$ZF_PIN_DRY_REAL_GH" "$@"
 SH
 chmod +x "$scratch/gh"
 if ! AGENT_HOME="$scratch/agent" ZF_ENGINE_SYNC="$live/engine-sync.sh" ZF_LOCAL_CLONE="$scratch/engine" \
-    GH="$scratch/gh" ZF_PIN_DRY_REAL_GH="$real_gh" ZF_PIN_DRY_REAL_ENGINE="$engine_repo" \
+    ZF_STATE_HOME="$scratch/agent/state" GH="$scratch/gh" ZF_PIN_DRY_REAL_GH="$real_gh" ZF_PIN_DRY_REAL_ENGINE="$engine_repo" \
     ZF_PIN_DRY_HEAD="$engine_sha" ZF_PIN_DRY_MAIN="$real_main" ZF_PIN_DRY_PR="$pr" \
-    bash "$scratch/code/tools/pin-vecta.sh" "$engine_sha" "$scratch/target" > "$scratch/pin.log" 2>&1; then
+    bash "$scratch/code/tools/pin-vecta.sh" "$engine_sha" "$scratch/target" --engine-pin > "$scratch/pin.log" 2>&1; then
   printf 'zf-pin-dry: candidate pin preparation failed:\n' >&2
   cat "$scratch/pin.log" >&2
   exit 1
 fi
-pin_sha=$(sed -n 's/^pin-vecta: prepared route=[^ ]* branch=[^ ]* head=\([0-9a-f]*\)$/\1/p' "$scratch/pin.log" | tail -1)
-[[ "$pin_sha" =~ ^[0-9a-f]{40}$ ]] && git -C "$scratch/target" cat-file -e "$pin_sha^{commit}" || {
-  printf 'zf-pin-dry: candidate pin did not report a prepared commit\n' >&2
+snapshot="$scratch/agent/state/engine-pin-configs/$engine_sha"
+[[ "$(cat "$scratch/agent/state/engine-pin")" == "$engine_sha" && -d "$snapshot" ]] || {
+  printf 'zf-pin-dry: candidate pin did not write its temporary host-state snapshot\n' >&2
   exit 1
 }
-files=$(git -C "$scratch/target" diff --name-only --no-renames "$base" "$pin_sha" | paste -sd ' ' -)
+cp -a -- "$snapshot/." "$scratch/target/.zenoforge/"
+git -C "$scratch/target" add .zenoforge
+git -C "$scratch/target" diff --cached --quiet && {
+  printf 'zf-pin-dry: candidate pin has no changed files\n' >&2
+  exit 1
+}
+git -C "$scratch/target" commit -q -m "[skip ci] chore(engine): pin zenoforge $engine_sha"
+pin_sha=$(git -C "$scratch/target" rev-parse HEAD)
+files=$(git -C "$scratch/target" diff-tree --no-commit-id --name-only --no-renames -r "$pin_sha" | paste -sd ' ' -)
+[[ -n "$files" ]] || { printf 'zf-pin-dry: candidate pin has no changed files\n' >&2; exit 1; }
 [[ -n "$files" ]] || { printf 'zf-pin-dry: candidate pin has no changed files\n' >&2; exit 1; }
 
 status=0

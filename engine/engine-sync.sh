@@ -5,8 +5,9 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/config.sh"
 config=$(zf_config_file build.json) || { echo 'engine-sync: build.json not found' >&2; exit 1; }
 engine=$(bash "$here/engine-pin.sh" desired < "$config") || { echo 'engine-sync: engine pin not found' >&2; exit 1; }
-pin_file=${ZF_ENGINE_PIN_FILE:-$AGENT_HOME/engine-pin}
-pin_config_dir="$AGENT_HOME/engine-pin-configs/$engine"
+state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
+pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
+pin_config_dir=$(bash "$here/engine-pin.sh" config-dir "$engine" 2>/dev/null || true)
 if [[ -z "${ZF_BUILD_ENGINE:-}" && -f "$pin_file" && -d "$pin_config_dir" \
   && -n "${_AGENT_CONFIG_ROOT_DERIVED:-}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ]]; then
   current_engine=$(bash "$here/engine-pin.sh" current 2>/dev/null || true)

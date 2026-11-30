@@ -31,6 +31,10 @@ SYNC
 chmod +x "$tmp/bin/gh" "$tmp/bin/systemd-run" "$tmp/bin/engine-sync"
 export PATH="$tmp/bin:$PATH" ZF_ENGINE_SYNC="$tmp/bin/engine-sync"
 fail() { echo "pin-fail-triage.test.sh: $*" >&2; exit 1; }
+git_manifest() {
+  find "$1/.git" -printf '%y %p %s %T@\n' | LC_ALL=C sort
+  find "$1/.git" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
+}
 case_dir() {
   local d=$tmp/$1
   mkdir -p "$d"
@@ -44,8 +48,9 @@ case_dir() {
   mkdir -p "$ZF_AUTO_PIN_HOME" "$engine/tools"
   : > "$CONTROL_CALLS"; : > "$SCOPE_CALLS"; : > "$CANDIDATE_CALLS"
   g=$(put base base baseline)
-  git init -q --bare "$d/product-origin.git"
-  git clone -q "$d/product-origin.git" "$d/product" 2>/dev/null
+  product_bare=$d/product-origin.git
+  git init -q --bare "$product_bare"
+  git clone -q "$product_bare" "$d/product" 2>/dev/null
   git -C "$d/product" checkout -q -b main
   product=$d/product
   mkdir -p "$product/.zenoforge"
@@ -70,7 +75,7 @@ PIN
     cat "$repo/tools/pin-vecta.sh"
   } > "$engine/tools/pin-vecta.sh"
   log=$d/pin.log
-  printf 'pin-vecta: refusing publication build_status=1 check_status=1 preflight_status=1 vecta_gate_status=0\n' > "$log"
+  printf 'pin-vecta: refusing pin build_status=1 check_status=1 preflight_status=1 vecta_gate_status=0\n' > "$log"
 }
 put() {
   printf '%s\n' "$2" > "$engine/$1"
@@ -85,8 +90,16 @@ case_dir product
 h=$(put base bad 'break pin')
 cp "$repo/tools/pin-vecta.sh" "$engine/tools/pin-vecta.sh"
 product_head=$(git -C "$product" rev-parse HEAD)
+product_git_before=$(git_manifest "$product")
+product_refs_before=$(git -C "$product" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
+product_remote_before=$(git --git-dir="$product_bare" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
 export CONTROL_FAIL=1
 run_triage
+[[ "$(git_manifest "$product")" == "$product_git_before" ]] || fail 'triage changed local VectA Git files'
+[[ "$(git -C "$product" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)" == "$product_refs_before" ]] \
+  || fail 'triage changed local VectA refs'
+[[ "$(git --git-dir="$product_bare" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)" == "$product_remote_before" ]] \
+  || fail 'triage changed remote VectA refs'
 alert_has PIN-FAIL-PRODUCT || fail 'control failure did not emit PIN-FAIL-PRODUCT'
 head_is "$h" || fail 'control failure pushed a revert'
 run_triage
@@ -118,7 +131,7 @@ alert_has PIN-FAIL-AUTO-REVERT || fail 'single override conflict did not select 
 
 case_dir gate
 h=$(put base bad 'break gate')
-printf 'pin-vecta: refusing publication build_status=0 check_status=0 preflight_status=0 vecta_gate_status=1\n' > "$log"
+printf 'pin-vecta: refusing pin build_status=0 check_status=0 preflight_status=0 vecta_gate_status=1\n' > "$log"
 run_triage
 alert_has PIN-FAIL-AUTO-REVERT || fail 'single gate failure did not select its culprit'
 [[ $(git -C "$bare" show main:base) == base ]] || fail 'gate failure culprit remains on main'
@@ -143,7 +156,7 @@ head_is "$h" || fail 'claim still pushed a revert'
 
 case_dir excluded
 h=$(put base bad 'break pin')
-for reason in 'rate limit' 'add this row' 'source checkout has changes' 'could not read zenoforge main CI runs' 'result=land-failed'; do
+for reason in 'rate limit' 'add this row' 'pin-vecta: pin refused; proposed host config row' 'source checkout has changes' 'could not read zenoforge main CI runs' 'result=land-failed'; do
   printf '%s\n' "$reason" > "$log"
   run_triage
   [[ ! -s $CONTROL_CALLS && ! -e $ZF_ALERTS_FILE ]] || fail "$reason was triaged"
@@ -156,7 +169,7 @@ done
 
 case_dir preflight
 h=$(put base bad 'preflight only')
-printf 'pin-vecta: refusing publication build_status=0 check_status=0 preflight_status=1 vecta_gate_status=0\n' > "$log"
+printf 'pin-vecta: refusing pin build_status=0 check_status=0 preflight_status=1 vecta_gate_status=0\n' > "$log"
 run_triage
 alert_has PIN-FAIL-NO-CULPRIT || fail 'preflight-only failure selected a culprit'
 head_is "$h" || fail 'preflight-only failure pushed a revert'
