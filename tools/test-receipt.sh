@@ -27,7 +27,7 @@ test_receipt_main() {
     printf 'test-receipt: refused: tracked files differ from HEAD %.12s; commit them first (git status)\n' "$sha" >&2
     return 2
   fi
-  "$@"
+  TEST_RECEIPT=1 "$@"
   rc=$?
   record_text="${*//\\/\\\\}"
   record_text="${record_text//$'\n'/\\n}"
