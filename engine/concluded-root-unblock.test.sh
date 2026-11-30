@@ -423,6 +423,35 @@ jq -cn --argjson started_at "$OLD_BLOCKER_SWEEP_STARTED_AT" --argjson graph '[]'
   '{sweep_started_at:$started_at,graph:$graph}' > "$AGENT_HOME/blocker-root-sweep.cache.json"
 assert_blocker_probe_falls_back "stale blocker-root graph forces a graph read"
 BLOCKER_SEARCH_TOTAL_COUNT=1
+real_cache_invalidate="$(declare -f blocker_root_sweep_graph_cache_invalidate)"
+blocker_root_sweep_graph_cache_invalidate() { return 1; }
+: > "$TEST_HOME/gh-calls.log"
+cache_invalidation_rc=0
+sweep_blocking_issue_roots || cache_invalidation_rc=$?
+eval "$real_cache_invalidate"
+assert_eq "failed cache invalidation still completes a full blocker-root sweep" 0 "$cache_invalidation_rc"
+assert_eq "failed cache invalidation still starts a full graph read" 1 \
+  "$(grep -c '^issue list .*--json number,title,state,labels,author,blockedBy,blocking' "$TEST_HOME/gh-calls.log" || true)"
+real_reconcile="$(declare -f reconcile_blocking_issue_root)"
+real_cache_invalidate="$(declare -f blocker_root_sweep_graph_cache_invalidate)"
+reconcile_blocking_issue_root() { return 1; }
+blocker_root_sweep_graph_cache_invalidate() { return 1; }
+BLOCKER_GRAPH_JSON='[{"number":500100,"title":"Retry failed root","state":"OPEN","labels":[{"name":"concluded"}],"author":{"login":"reporter"},"blockedBy":{"nodes":[]},"blocking":{"nodes":[]}}]'
+: > "$TEST_HOME/gh-calls.log"
+cache_invalidation_failure_rc=0
+sweep_blocking_issue_roots || cache_invalidation_failure_rc=$?
+eval "$real_reconcile"
+eval "$real_cache_invalidate"
+assert_eq "failed root after failed cache invalidation reports a sweep failure" 1 "$cache_invalidation_failure_rc"
+assert_eq "failed root after failed cache invalidation leaves a cursor" true \
+  "$(if [ -e "$AGENT_HOME/blocker-root-sweep.cursor" ]; then echo true; else echo false; fi)"
+BLOCKER_SEARCH_TOTAL_COUNT=0
+BLOCKER_GRAPH_JSON='[]'
+: > "$TEST_HOME/gh-calls.log"
+sweep_blocking_issue_roots
+assert_eq "pending cursor prevents reuse after failed cache invalidation" 1 \
+  "$(grep -c '^issue list .*--json number,title,state,labels,author,blockedBy,blocking' "$TEST_HOME/gh-calls.log" || true)"
+BLOCKER_SEARCH_TOTAL_COUNT=1
 
 cat > "$TEST_HOME/infra-wait.json" <<'EOF'
 {"number":500050,"state":"OPEN","labels":[{"name":"concluded"}],"author":{"login":"reporter"},"blocking":{"nodes":[]}}

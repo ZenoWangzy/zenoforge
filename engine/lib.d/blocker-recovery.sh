@@ -34,6 +34,27 @@ blocker_root_sweep_graph_cache_store() {
     '{sweep_started_at:$sweep_started_at,graph:.}' > "$cache_file"
 }
 
+blocker_root_sweep_cache_invalidation_failed() {
+  local cursor_file="$1" cursor="$2"
+  echo "sweep_blocking_issue_roots: blocker-root graph cache invalidation failed" >&2
+  [ -e "$cursor_file" ] && return 0
+  if ! printf '%s\n' "$cursor" > "$cursor_file"; then
+    echo "sweep_blocking_issue_roots: pending cursor write failed" >&2
+    return 1
+  fi
+}
+
+blocker_root_sweep_cache_finish() {
+  local cache_file="$1" cursor_file="$2" sweep_started_at="$3" graph_json="$4" sweep_failed="$5"
+  [ "$sweep_failed" = 0 ] || return 0
+  if blocker_root_sweep_graph_cache_store "$cache_file" "$sweep_started_at" <<< "$graph_json"; then
+    rm -f "$cursor_file"
+  else
+    echo "sweep_blocking_issue_roots: blocker-root graph cache write failed" >&2
+  fi
+  return 0
+}
+
 blocker_close_not_planned() {
   local n="$1" reason="$2"
   guarded_issue_comment "$n" "$BOT_DISCLAIMER
