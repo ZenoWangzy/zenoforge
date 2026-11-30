@@ -75,6 +75,7 @@ PR_CHILDREN='[]'
 PR_CI_VIEW_ERROR=0
 PR_CI_VIEW_OUTPUT=''
 PR_FILES_API_ERROR=0
+PR_CLI_WORKFLOW="$MODEL_POLICY_TEST_REPO/.github/workflows/cli-tests.yml"
 PR_GRAPHQL_DOWN=0
 PR_REST_RUNS='{"check_runs":[]}'
 PR_REST_STATUS='{"statuses":[]}'
@@ -179,6 +180,10 @@ gh() {
       fi
       local path="${!#}" num
       case "$path" in
+        'repos/{owner}/{repo}/contents/.github/workflows/cli-tests.yml?ref='*)
+          [[ "$path" == "repos/{owner}/{repo}/contents/.github/workflows/cli-tests.yml?ref=$PR_HEAD" && "$*" == *'-H Accept: application/vnd.github.raw'* && "${PR_CLI_WORKFLOW_ERROR:-0}" == 0 ]] || return 1
+          cat "$PR_CLI_WORKFLOW"
+          ;;
         'repos/{owner}/{repo}/pulls/17')
           [[ "${PR_META_ERROR:-}" != 1 && "$PR_BODY" != gh-error ]] || return 1
           if [[ "$PR_GRAPHQL_DOWN" == 1 ]]; then
@@ -640,6 +645,14 @@ PR_CI_ROLLUP="$(ci_rollup | jq -c '[.[] | select(.name == "cla" or .name == "sui
 expect_receipt_merge 'selected suites 0-2 without a CLI gate file'
 selected_jobs="$PR_ENGINE_JOBS"
 selected_rollup="$PR_CI_ROLLUP"
+sed '/^    paths:$/a\      - tools/new-gate.sh' "$PR_CLI_WORKFLOW" > "$fixture/head-cli-added.yml"
+PR_CLI_WORKFLOW="$fixture/head-cli-added.yml" PR_FILES='["tools/new-gate.sh"]' expect_receipt_refusal 'head workflow adds a gate path without cli' 'missing required checks: cli'
+PR_CLI_WORKFLOW="$fixture/head-cli-added.yml" PR_FILES='["tools/new-gate.sh"]' PR_CI_ROLLUP="$(jq -c '. + [{__typename:"CheckRun",name:"cli",workflowName:"cli-tests",status:"COMPLETED",conclusion:"SUCCESS"}]' <<<"$selected_rollup")" expect_receipt_merge 'head workflow adds a gate path with cli'
+sed '/^      - tools\/merge-pr.sh$/d' "$PR_CLI_WORKFLOW" > "$fixture/head-cli-removed.yml"
+PR_CLI_WORKFLOW="$fixture/head-cli-removed.yml" PR_FILES='["tools/merge-pr.sh"]' expect_receipt_refusal 'helper workflow retains a removed gate path' 'missing required checks: cli'
+PR_CLI_WORKFLOW_ERROR=1 PR_FILES='["tools/merge-pr.sh"]' expect_receipt_refusal 'head workflow read fails' "could not read cli-tests pull_request paths at ${PR_HEAD:0:12}"
+printf 'invalid workflow\n' > "$fixture/head-cli-invalid.yml"
+PR_CLI_WORKFLOW="$fixture/head-cli-invalid.yml" PR_FILES='["tools/merge-pr.sh"]' expect_receipt_refusal 'head workflow cannot be parsed' "could not read cli-tests pull_request paths at ${PR_HEAD:0:12}"
 PR_ENGINE_RUNS="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[],status:"completed"}]}')" expect_receipt_merge 'exact-head fork run without a PR association'
 PR_ENGINE_JOBS="$(jq -c '{total_count,jobs:(.jobs[:2])}, {total_count,jobs:(.jobs[2:])}' <<<"$selected_jobs")" expect_receipt_merge 'selected suites across paginated job results'
 retry_jobs="$(jq -c '.total_count=5 | .jobs += [(.jobs[] | select(.name == "suites (1)") | .id=2001 | .run_attempt=2)]' <<<"$selected_jobs")"

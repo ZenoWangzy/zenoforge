@@ -71,8 +71,6 @@ merge_pr_prior_art_ok() {
 }
 
 merge_pr_cli_required() {
-  local workflow
-  workflow="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/.github/workflows/cli-tests.yml"
   python3 -c '
 import json, re, sys
 from pathlib import Path
@@ -137,11 +135,11 @@ def matches(path):
         if pattern.fullmatch(path): included = positive
     return included
 print("true" if any(matches(path) for path in files) else "false")
-' "$workflow" <<<"$1" 2>/dev/null
+' "$2" <<<"$1" 2>/dev/null
 }
 
 merge_pr_ci_green_check_count() {
-  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id jobs files cli result
+  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id jobs files cli head_workflow head_cli result
   runs="$(gh api --paginate "repos/{owner}/{repo}/actions/workflows/engine-tests.yml/runs?head_sha=$head_sha&event=pull_request&per_page=100" 2>/dev/null)" || { printf 'could not read engine-tests runs for %s\n' "$head_sha"; return 1; }
   run="$(jq -sc --arg sha "$head_sha" --argjson pr "$pr" '
     if length == 0 or any(.[]; type != "object" or (.workflow_runs | type != "array"))
@@ -170,7 +168,11 @@ merge_pr_ci_green_check_count() {
     if length == 0 or any(.[]; type != "array") or any(.[][]; (.filename | type != "string" or length == 0) or (.previous_filename != null and (.previous_filename | type != "string" or length == 0))) then error("invalid files") else
       [ .[][] | .filename, (.previous_filename // empty) ] | if length == 0 then error("empty files") else . end end
   ' 2>/dev/null)" || { printf 'could not read PR files for cli checks\n'; return 1; }
-  cli="$(merge_pr_cli_required "$files")" || { printf 'could not read cli-tests pull_request paths\n'; return 1; }
+  cli="$(merge_pr_cli_required "$files" "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/.github/workflows/cli-tests.yml")" || { printf 'could not read cli-tests pull_request paths\n'; return 1; }
+  # shortcut: union of helper and head path lists approximates the merge-commit workflow; upgrade by reading the workflow at the run's head_commit if a removed path ever refuses a valid receipt.
+  head_workflow="$(gh api -H 'Accept: application/vnd.github.raw' "repos/{owner}/{repo}/contents/.github/workflows/cli-tests.yml?ref=$head_sha" 2>/dev/null)" || { printf 'could not read cli-tests pull_request paths at %.12s\n' "$head_sha"; return 1; }
+  head_cli="$(merge_pr_cli_required "$files" <(printf '%s\n' "$head_workflow"))" || { printf 'could not read cli-tests pull_request paths at %.12s\n' "$head_sha"; return 1; }
+  [[ "$head_cli" != true ]] || cli=true
   view="$(if [[ "$with_url" == true ]]; then merge_pr_rollup_rest "$pr"; else gh pr view "$pr" --json headRefOid,statusCheckRollup 2>/dev/null || merge_pr_rollup_rest "$pr" 2>/dev/null; fi)" || { printf 'could not read PR CI checks for %s\n' "$head_sha"; return 1; }
   # headRefOid anchors the rollup to this commit; GitHub CheckRuns have no per-check SHA.
   result="$(jq -erc --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --argjson jobs "$jobs" --argjson cli "$cli" --argjson excluded "$excluded" '
