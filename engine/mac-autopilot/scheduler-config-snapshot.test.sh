@@ -45,6 +45,13 @@ expect CODEX_CREDITS_ROLES 'implement review'
 expect CODEX_CREDITS_CAP 0
 expect CODEX_CREDITS_START_BALANCE 23
 
+CFG='{"focus_mode":"rele\u0000ase","footprint_mutex":{"shared_append":["engine/\u0000file"]},"budget_meter":"sessions_dir","supervisor_arbiter":{"enabled":true}}'
+scheduler_config_snapshot
+expect FOCUS_MODE release
+expect SHARED_APPEND '["engine/\u0000file"]'
+expect BUDGET_METER sessions_dir
+expect SUPERVISOR_ARBITER true
+
 CFG='{}'
 scheduler_config_snapshot
 expect ISSUE_INTAKE_REMOTE_READ_CAP 24

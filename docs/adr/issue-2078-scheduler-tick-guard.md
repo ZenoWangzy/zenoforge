@@ -9,4 +9,6 @@
 
 See [issue #2078](https://github.com/ZenoWangzy/zenoforge/issues/2078).
 
+[POSIX record locks](https://man7.org/linux/man-pages/man2/fcntl_locking.2.html) remain with the process across exec and are released when it exits; a forked child does not inherit them.
+
 The intake index keeps a hard link to the view in the existing per-tick cache directory. It reuses the index only while the live view has the same file identity and is newer than the ledger. Atomic replacement of either file therefore invalidates the index without starting `stat` for every issue. If the link cannot be made, the existing metadata check remains the fallback.

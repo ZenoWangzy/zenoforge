@@ -39,6 +39,6 @@ scheduler_config_snapshot() {
       ["CODEX_CREDITS_ROLES", safe((.models.codex_credits.roles // []) | join(" "))],
       ["CODEX_CREDITS_CAP", safe(.models.codex_credits.cap // "")],
       ["CODEX_CREDITS_START_BALANCE", safe(.models.codex_credits.start_balance // "")]
-    ] | .[] | .[0], "\u0000", (.[1] | if type == "string" then . else tostring end | gsub("\\n+$"; "")), "\u0000"
+    ] | .[] | .[0], "\u0000", (.[1] | if type == "string" then . else tostring end | gsub("\u0000"; "") | gsub("\\n+$"; "")), "\u0000"
   ' <<<"$CFG")
 }
