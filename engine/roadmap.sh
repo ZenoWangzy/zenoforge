@@ -424,12 +424,8 @@ roadmap_place_issue() {
     selected="$(roadmap_choose_epic "$tree" "$issue_json" "$source")" || return 1
   fi
   if ! jq -e '.epic | type == "number" and . > 0' <<< "$selected" >/dev/null 2>&1; then
-    if [[ "$state" == needs-triage ]] || jq -e '((.labels // []) | map(if type == "string" then . else .name // "" end) | index("needs-triage")) != null' <<< "$issue_json" >/dev/null 2>&1; then
-      echo "roadmap: no title-topic match for #$number; leaving it unparented for intake triage" >&2
-      return 0
-    fi
-    echo "roadmap: no title-topic match for #$number outside needs-triage" >&2
-    return 1
+    echo "roadmap: no title-topic match for #$number; leaving it unparented for intake triage" >&2
+    return 0
   fi
   epic="$(jq -er '.epic | select(type == "number" and . > 0)' <<< "$selected")" || { echo "roadmap: no epic number chosen for #$number" >&2; return 1; }
   milestone="$(jq -r '.milestone // empty' <<< "$selected")" || return 1
