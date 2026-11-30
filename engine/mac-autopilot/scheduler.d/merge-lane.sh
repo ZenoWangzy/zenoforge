@@ -726,7 +726,6 @@ run_merge_lane_pass() {
     fi
     pr_body_refresh "$ready"
     pre_merge_sha="$(git -C "$ROOT" ls-remote origin refs/heads/main 2>/dev/null | awk 'NR==1 {print $1}')"
-    # Live state right before the merge: another pass may have merged this candidate since the pass snapshot. No merge call, no refusal.
     pstate="$(gh pr view "$pr" --json state --jq .state 2>/dev/null || true)"
     if [[ "$pstate" == MERGED || "$pstate" == CLOSED ]]; then
       [[ "$pstate" == MERGED ]] && pstate=merged || pstate=closed
