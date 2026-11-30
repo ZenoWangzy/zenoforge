@@ -42,9 +42,9 @@ rule_protect_manifest_path() {
 for manifest_ref in "$base" "$head"; do
   if git cat-file -e "$manifest_ref:$manifest_path" 2>/dev/null; then
     manifest_list="$(git show "$manifest_ref:$manifest_path" | jq -er '
-      if .schema == "zf-rule-files/v1" and (.files | type == "object")
+      if (.schema == "zf-rule-files/v1" or .schema == "vecta-rule-files/v1") and (.files | type == "object")
       then .files | keys[] | strings
-      else error("manifest must be zf-rule-files/v1 with a files object") end')" || {
+      else error("manifest must be zf-rule-files/v1 or vecta-rule-files/v1 with a files object") end')" || {
       echo "rule-lane: rule manifest $manifest_path at $manifest_ref is invalid" >&2
       exit 2
     }
