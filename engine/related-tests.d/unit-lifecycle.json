@@ -1,4 +1,6 @@
 {
+  "engine/formal/unit-lifecycle/verify-model.test.sh": ["engine/formal/unit-lifecycle/verify-model-download.test.sh"],
+  "engine/formal/unit-lifecycle/verify-model-download.test.sh": ["engine/formal/unit-lifecycle/verify-model-download.test.sh"],
   "engine/formal/unit-lifecycle/gen-edges.sh": ["engine/formal/unit-lifecycle/table-drift.test.sh"],
   "engine/formal/unit-lifecycle/verify-model.sh": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
   "engine/formal/unit-lifecycle/replay-waiting.sh": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
