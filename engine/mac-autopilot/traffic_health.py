@@ -1,27 +1,31 @@
 import math
 import statistics
+from datetime import datetime, timedelta, timezone
 
 import traffic_trend
 
 METRIC_ID = "host.network_gb_per_day"
+LOOKBACK_DAYS = 30
+VALUE_WINDOW_DAYS = 14
 CRITERIA = {
-    METRIC_ID: ("host", "daily wire traffic total, GB (measured; dynamic bounds after 7 complete days)", 0, -1, True),
+    METRIC_ID: ("host", "daily wire traffic total, GB (dynamic bounds after 7 complete days in 30 days)", 0, -1, True),
 }
 MEANING = {
-    METRIC_ID: "最新完整 UTC 日的收发流量总和；不完整日跳过，没有可读完整日则无读数；至少 7 个完整日后，最近最多 14 个完整日的中位数为健康界、p90 为告警界，向上取整到 GB。",
+    METRIC_ID: "最近 14 个 UTC 日内最新完整日的收发流量总和；不完整日跳过，没有可读完整日则无读数；30 日内至少 7 个完整日后，最近最多 14 个完整日的中位数为健康界、p90 为告警界，向上取整到 GB。",
 }
 SOURCE = {
-    METRIC_ID: "metrics/traffic-<UTC date>.jsonl daily totals: rx_bytes + tx_bytes; newest complete day, partial days skipped; from 7 complete days, ceil median/p90 bounds over the latest 14 complete days",
+    METRIC_ID: "metrics/traffic-<UTC date>.jsonl daily totals: rx_bytes + tx_bytes; newest complete day in the 14-day value window; baseline scans 30 UTC days and uses up to 14 complete days after at least 7 samples",
 }
 
 
 def complete_days(agent_home):
-    return traffic_trend.days(agent_home, count=14, complete_only=True)
+    return [row for row in traffic_trend.days(agent_home, count=LOOKBACK_DAYS) if not row["partial"]]
 
 
 def collect(agent_home, criteria=None, standard_bases=None, sample_counts=None):
     days = complete_days(agent_home)
-    day = next(reversed(days), None)
+    value_start = (datetime.now(timezone.utc).date() - timedelta(days=VALUE_WINDOW_DAYS - 1)).isoformat()
+    day = next((row for row in reversed(days) if row["day"] >= value_start), None)
     if day is None:
         return None, None
     categories = day["category_rx_gb"]

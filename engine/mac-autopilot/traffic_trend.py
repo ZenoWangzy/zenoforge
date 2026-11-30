@@ -41,34 +41,10 @@ def history(agent_home):
         pass
     return rows
 
-def days(agent_home, count=14, complete_only=False):
-    """Readable daily totals, oldest first; complete_only selects up to count nonpartial records."""
+def days(agent_home, count=14):
+    """Readable daily totals from the last count UTC days, oldest first."""
     out = []
     today = datetime.now(timezone.utc).date()
-    if count <= 0:
-        return out
-    if complete_only:
-        paths = []
-        try:
-            for entry in os.scandir(os.path.join(agent_home, "metrics")):
-                if not entry.is_file() or not entry.name.startswith("traffic-") or not entry.name.endswith(".jsonl"):
-                    continue
-                try:
-                    day = datetime.strptime(entry.name[8:-6], "%Y-%m-%d").date()
-                except ValueError:
-                    continue
-                if day <= today:
-                    paths.append((day, entry.path))
-        except OSError:
-            return out
-        for day, path in sorted(paths, reverse=True):
-            row = _read_day(path, day)
-            if row is None or row["partial"]:
-                continue
-            out.append(row)
-            if len(out) == count:
-                break
-        return list(reversed(out))
     for back in range(count - 1, -1, -1):
         day = today - timedelta(days=back)
         row = _read_day(_day_path(agent_home, day), day)

@@ -85,6 +85,18 @@ with tempfile.TemporaryDirectory() as root:
     alert = Path(runtime, "alerts", "node-health.md").read_text()
     assert "unhealthy-bound=7" in alert and "largest-category=largest" in alert, alert
     assert "median" in Path(sys.argv[1], "NODE-HEALTH.md").read_text()
+with tempfile.TemporaryDirectory() as root:
+    home = Path(root, "home")
+    today = dt.datetime.now(dt.timezone.utc).date()
+    for days_ago, tenths in ((31, 10), (6, 20), (5, 30), (4, 41), (3, 50), (2, 62), (1, 122)):
+        write_day(home, today - dt.timedelta(days=days_ago), tenths * 80_000_000,
+            tenths * 20_000_000, {"largest": tenths * 70_000_000})
+    write_day(home, today, 99_000_000_000, 0, {"partial": 99_000_000_000}, True)
+    assert traffic_health.baseline(home) is None
+    value, detail = traffic_health.collect(home)
+    assert value == 12.2 and detail == "largest-category=largest", (value, detail)
+    assert scored(value, node_health.CRITERIA[metric][2:])[-1] == "OK"
+    no_alert(str(home), str(Path(root, "stale-baseline")), value, detail, dt.datetime.now(dt.timezone.utc))
 TRAFFIC
 config_root="$test_env_root/config/.zenoforge"
 mkdir -p "$config_root/state" "$config_root/mac-autopilot"
