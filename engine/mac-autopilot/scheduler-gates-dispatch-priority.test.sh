@@ -126,6 +126,10 @@ printf '%s\n' '{"units":[{"id":"supervisor-hotpatch","stage":"repair-pending","h
 : > "$test_env_root/lanes"
 register_new_prs
 [[ "$(cat "$test_env_root/lanes")" == pr-1 ]] || { echo 'supervisor-owned hotpatch blocked runnable teammate PR'; exit 1; }
+printf '%s\n' '{"units":[{"id":"runnable-hotpatch","stage":"repair-pending","hotpatch":true,"advisor_pid":""}]}' > "$UNITS"
+: > "$test_env_root/lanes"
+register_new_prs
+[[ ! -s "$test_env_root/lanes" ]] || { echo 'empty advisor pid hid runnable hotpatch'; exit 1; }
 
 
 TICK_PRS="$(jq -c '.[0].number=7 | .[0].author.login="1661253700-droid" | .[0].body=("x" * 70000)' <<<"$TICK_PRS")"
