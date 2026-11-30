@@ -43,7 +43,10 @@ make_swap_fixture() {
   CF_AGENT="$CF_ROOT/agent"
   CF_SUP="$CF_AGENT/supervisor"
   CF_RUNTIME="$CF_SUP/autopi"
+  CF_LOADAVG="$CF_ROOT/proc/loadavg"
+  CF_MEMORY_PRESSURE="$CF_ROOT/proc/pressure/memory"
   mkdir -p "$CF_TARGET/.zenoforge" "$CF_TARGET/bin" "$CF_RUNTIME" \
+    "$CF_ROOT/proc/pressure" \
     "$CF_AGENT/engine-versions/old/engine" "$CF_AGENT/engine-versions/candidate/engine" \
     "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot" \
     "$CF_SUP/autopi-versions/old/engine/mac-autopilot" \
@@ -84,11 +87,14 @@ LIB
   ln -s "$CF_SUP/autopi-versions/old/engine/mac-autopilot" "$CF_SUP/autopi-live"
   : > "$CF_RUNTIME/scheduler.log"
   : > "$CF_RUNTIME/loop.out"
+  printf '0.1 0.1 0.1 1/1 1\n' > "$CF_LOADAVG"
+  printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' > "$CF_MEMORY_PRESSURE"
 }
 
 canary() {
   AGENT_HOME="$CF_AGENT" ZF_REPO_DIR="$CF_TARGET" MAC_AUTOPILOT_ROOT="$CF_TARGET" \
     MAC_AUTOPILOT_SUPERVISOR_DIR="$CF_SUP" MAC_AUTOPILOT_RUNTIME_DIR="$CF_RUNTIME" \
+    ZF_CANARY_PROC_LOADAVG="$CF_LOADAVG" ZF_CANARY_PROC_MEMORY_PRESSURE="$CF_MEMORY_PRESSURE" \
     bash "$here/mac-autopilot/engine-canary.sh" "$@"
 }
 
