@@ -785,6 +785,7 @@ run_merge_lane_pass() {
         # 冲突不会自己消失：以前每拍空试 merge（#3885/#3860 空转数小时），现在直接派修复合 main。
         merge_conflict_to_repair "$id" "$pr" "conflicts with main" "PR 与最新 main 冲突，GitHub 拒绝合并。git merge --no-edit origin/main，按两边意图解决冲突（迁移编号顺延到 main 之后），只运行静态检查并 push，由 PR CI 验证。" "$head"; pass_step_end conflict-repair "$pr"
       else
+        pstate="$(gh pr view "$pr" --json state --jq .state 2>/dev/null || true)"; [[ "$pstate" == MERGED ]] && { set_unit "$id" "$(hist pr-merged "merged by another pass after our read") | .stage=\"merged\""; say "unit=$id PR#$pr already merged; left the merge lane"; pass_step_end left-lane "$pr"; continue; }
         source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/redact-secrets.sh" 2>/dev/null \
           && merge_error="$(set -o pipefail; redact_secret_text "$merge_error" | tr '\t' ' ' | sed -E 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig; s/gh[pousr]_[[:alnum:]_]+|github_pat_[[:alnum:]_]+/[REDACTED]/g')" || merge_error='[redaction failed]'
         say "merge skipped PR#$pr (synchronous squash merge failed: $(merge_lane_refusal_summary "$merge_error"))"; merge_lane_pin_update "$pr" "$approved" "$pin_status"; pass_step_end skipped-merge-failed "$pr"

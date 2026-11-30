@@ -38,10 +38,11 @@ GH_LOG="$fixture/body-lane-gh.log"
 tick_prs_fetch() { jq -cn --arg sha "$GH_HEAD" --arg body 'a body rendered from the report as it was when the PR opened' '[{number:87,headRefOid:$sha,headRefName:"fix/branch",baseRefName:"main",isDraft:false,title:"body lane",body:$body,labels:[],mergeable:"MERGEABLE"}]'; }
 lane_gh_saved="$(declare -f gh)"
 gh() {
-  [[ "$1 $2" == 'pr view' && " $* " == *" --json state "* ]] && { printf '%s\n' "${GH_LIVE_STATE:-OPEN}"; return 0; }
+  [[ "$1 $2" == 'pr view' && " $* " == *" --json state "* ]] && { if [[ -n "${GH_STATE_AFTER_MERGE:-}" ]]; then n=$(cat "$fixture/state-reads" 2>/dev/null || echo 0); echo $((n + 1)) > "$fixture/state-reads"; if (( n == 0 )); then echo OPEN; else echo MERGED; fi; else printf '%s\n' "${GH_LIVE_STATE:-OPEN}"; fi; return 0; }
   case "$1 $2" in
     'pr edit'|'pr merge') printf '%s %s\n' "$1 $2" "$3" >> "$GH_LOG" ;;
   esac
+  [[ "$1 $2" == 'pr merge' && -n "${GH_MERGE_FAIL:-}" ]] && return 1
   [[ "$1 $2" == 'pr edit' ]] && { cp "$5" "$fixture/body-lane-edited"; return 0; }
   eval "${lane_gh_saved/gh ()/gh_lane ()}"; gh_lane "$@"
 }
@@ -60,4 +61,11 @@ units "$(mk "$ok_hash")"
 : > "$GH_LOG"; GH_MERGES=(); GH_LIVE_STATE=OPEN
 run_merge_lane > /dev/null 2>&1 || :
 [[ "$(cat "$GH_LOG")" == 'pr merge 87' ]] || fail "an OPEN PR must merge once ($(tr '\n' '|' < "$GH_LOG"))"
+
+units "$(mk "$ok_hash")"
+: > "$GH_LOG"; GH_MERGES=(); rm -f "$fixture/state-reads"; GH_STATE_AFTER_MERGE=1; GH_MERGE_FAIL=1
+run_merge_lane > "$fixture/race-out" 2>&1 || :
+unset GH_STATE_AFTER_MERGE GH_MERGE_FAIL
+[[ "$(jq -r '.units[0].stage' "$UNITS")" == merged ]] || fail "a PR merged by another pass must leave the merge lane as merged (stage $(jq -r '.units[0].stage' "$UNITS"))"
+
 echo 'merged-skip-merge-lane.test.sh: ok'
