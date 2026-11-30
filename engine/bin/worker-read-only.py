@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+import ctypes
+import errno
+import os
+from pathlib import Path
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+
+libc = ctypes.CDLL(None, use_errno=True)
+write_file = 1 << 1
+truncate = 1 << 14
+write_access = write_file | sum(1 << bit for bit in range(4, 15))
+
+
+def syscall(number, *args):
+    result = libc.syscall(number, *args)
+    if result < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    return result
+
+
+def outside_git(path):
+    result = subprocess.run(['git', '-C', str(path), 'rev-parse', '--git-dir'],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if result.returncode == 0:
+        raise RuntimeError('writable location is inside a Git worktree or repository')
+
+
+def output_file(name):
+    path = Path(os.path.expandvars(os.path.expanduser(name))).resolve()
+    outside_git(path.parent)
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise RuntimeError('report must be a regular file without hard links')
+    finally:
+        os.close(fd)
+    return path
+
+
+def restrict(paths, files):
+    if sys.platform != 'linux' or os.uname().machine not in {'x86_64', 'aarch64', 'arm64', 'riscv64'}:
+        raise RuntimeError('Landlock is unavailable on this architecture')
+    if syscall(444, 0, 0, 1) < 3:
+        raise RuntimeError('Landlock ABI 3 or later is required')
+    rules = ctypes.c_uint64(write_access)
+    rules_fd = syscall(444, ctypes.byref(rules), ctypes.sizeof(rules), 0)
+    class PathRule(ctypes.Structure):
+        _pack_ = 1
+        _fields_ = [('allowed', ctypes.c_uint64), ('parent', ctypes.c_int32)]
+    try:
+        for path, access in [(p, write_access) for p in paths] + [(p, write_file | truncate) for p in files] + [(Path('/dev/null'), write_file)]:
+            path_fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+            try:
+                rule = PathRule(access, path_fd)
+                syscall(445, rules_fd, 1, ctypes.byref(rule), 0)
+            finally:
+                os.close(path_fd)
+        if libc.prctl(38, 1, 0, 0, 0) != 0:
+            raise OSError(ctypes.get_errno(), 'cannot set no_new_privs')
+        syscall(446, rules_fd, 0)
+    finally:
+        os.close(rules_fd)
+    seccomp = ctypes.CDLL('libseccomp.so.2', use_errno=True)
+    seccomp.seccomp_init.argtypes = [ctypes.c_uint32]
+    seccomp.seccomp_init.restype = ctypes.c_void_p
+    seccomp.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
+    seccomp.seccomp_syscall_resolve_name.restype = ctypes.c_int
+    seccomp.seccomp_rule_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint]
+    seccomp.seccomp_load.argtypes = [ctypes.c_void_p]
+    seccomp.seccomp_release.argtypes = [ctypes.c_void_p]
+    context = seccomp.seccomp_init(0x7fff0000)
+    if not context:
+        raise RuntimeError('cannot initialize seccomp')
+    try:
+        for name in ('chmod', 'fchmod', 'fchmodat', 'fchmodat2', 'chown', 'fchown', 'fchownat', 'lchown',
+                     'utime', 'utimes', 'futimesat', 'utimensat', 'setxattr', 'lsetxattr', 'fsetxattr',
+                     'removexattr', 'lremovexattr', 'fremovexattr', 'ptrace', 'process_vm_writev'):
+            number = seccomp.seccomp_syscall_resolve_name(name.encode())
+            if number >= 0 and seccomp.seccomp_rule_add(context, 0x00050000 | errno.EPERM, number, 0) != 0:
+                raise RuntimeError('cannot configure seccomp')
+        if seccomp.seccomp_load(context) != 0:
+            raise RuntimeError('cannot enforce seccomp')
+    finally:
+        seccomp.seccomp_release(context)
+
+
+def copy_if_present(source, destination):
+    if source.is_file():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+        destination.chmod(0o600)
+
+
+def main():
+    provider, repo, capture, *command = sys.argv[1:]
+    if not command or provider not in {'codex', 'zcode'}:
+        raise RuntimeError('invalid read-only worker command')
+    tmp = Path(os.environ['TMPDIR']).resolve(strict=True)
+    outside_git(tmp)
+    files = [output_file(name) for name in (capture, os.environ.get('ZF_WORKER_REPORT', '')) if name]
+    original_home = Path(os.environ['HOME'])
+    with tempfile.TemporaryDirectory(prefix='read-only-', dir=tmp) as temp:
+        home = Path(temp) / 'home'
+        home.mkdir()
+        codex_home = Path(os.environ.get('CODEX_HOME', original_home / '.codex'))
+        credentials = Path(os.environ.get('ZCODE_CREDENTIALS_FILE', original_home / '.zcode/v2/credentials.json'))
+        for source, destination in ((codex_home / 'auth.json', home / '.codex/auth.json'),
+                                    (codex_home / 'config.toml', home / '.codex/config.toml'),
+                                    (credentials, home / '.zcode/v2/credentials.json'),
+                                    (original_home / '.zcode/cli/config.json', home / '.zcode/cli/config.json')):
+            copy_if_present(source, destination)
+        env = os.environ.copy()
+        env.update(HOME=str(home), TMPDIR=temp, CODEX_HOME=str(home / '.codex'),
+                   ZCODE_CREDENTIALS_FILE=str(home / '.zcode/v2/credentials.json'))
+        for key in ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'GH_TOKEN', 'GITHUB_TOKEN'):
+            env.pop(key, None)
+        pid = os.fork()
+        if pid == 0:
+            try:
+                restrict([Path(temp)], files)
+                os.chdir(repo)
+                os.execvpe(command[0], command, env)
+            except (OSError, RuntimeError) as error:
+                print(f'worker: read-only enforcement unavailable: {error}', file=sys.stderr)
+                os._exit(126)
+        def forward(signum, _frame):
+            try:
+                os.kill(pid, signum)
+            except ProcessLookupError:
+                pass
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(sig, forward)
+        _, status = os.waitpid(pid, 0)
+        result = os.waitstatus_to_exitcode(status)
+        return result if result >= 0 else 128 - result
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, KeyError) as error:
+        print(f'worker: read-only enforcement unavailable: {error}', file=sys.stderr)
+        sys.exit(126)

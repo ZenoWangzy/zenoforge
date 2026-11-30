@@ -218,7 +218,7 @@ BACKEND
 # The worker finds its backends beside itself; the scratch root has no bin/ (10-30 rc=127 on every dispatch).
 make_fake_backends "$test_root/bin"
 cp "$script_dir/worker-remote.py" "$test_root/bin/worker-remote.py"
-cp "$script_dir/agent-sandbox-run" "$test_root/bin/agent-sandbox-run"
+cp "$script_dir/agent-sandbox-run" "$script_dir/worker-brief.sh" "$test_root/bin/"
 chmod +x "$test_root/bin/worker-remote.py"
 cp "$worker_script" "$test_root/bin/worker"; worker_script="$test_root/bin/worker"
 cp "$script_dir/zc" "$test_root/bin/real-zc"
@@ -574,11 +574,11 @@ Issue: #6039
 STOP: use the existing main behavior for unknown products.
 BRIEF
 run_prompt_case brief-missing-existing-path "$brief_prompt" "$brief_home" 2
-assert_file_contains "$test_root/brief-missing-existing-path.stderr" 'worker: brief lacks "Existing path: <file:line of how main already handles the nearest sibling case>" (or "Existing path: none, <why>")'
+assert_file_contains "$test_root/brief-missing-existing-path.stderr" 'Existing path: none, no comparable path'
 printf 'PASS a session brief without Existing path fails with rc=2\n'
 
 brief_prompt="$brief_home/.zenoforge/briefs/allow.md"
-cat > "$brief_prompt" <<'BRIEF'
+printf '%s\n' 'Prior art: https://docs.github.com/en/rest/issues/timeline Theory: systems' 'History checked: none' 'Merge: lane' > "$brief_prompt"; cat >> "$brief_prompt" <<'BRIEF'
 Issue: #6039
 STOP: use the existing main behavior for unknown products.
 Existing path: receipt-document-entry.ts:3405 new-SKU on confirm
