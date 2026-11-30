@@ -128,6 +128,9 @@ dispatch_supervisor_arbiters
 jq -e --arg unit pr-601 'any(.workers[]; .unit == $unit and .type == "supervise" and (.model == "profile:terra"))' "$WORKERS" >/dev/null || fail "without a cache the arbiter must record the configured terra profile"
 [[ "$(field pr-601 .stage)" == supervisor-review ]] || fail "dispatch must leave the unit in supervisor-review while arbitrating"
 [[ "$(field pr-601 '.history[-1].stage')" == supervisor-arbiter ]] || fail "dispatch must consume one arbitration budget slot in history"
+jq -e --arg at '2026-10-27T00:01:00Z' --arg profile "$SUPERVISOR_ARBITER_PROFILE" \
+  '.units[] | select(.id=="pr-601") | .history[-1] | .input_ref.at==$at and .input_ref.stage=="supervisor-escalated" and .profile==$profile and .verdict=="pending"' "$UNITS" >/dev/null \
+  || fail "the arbiter run must record its escalation input, profile, and pending verdict"
 q_file="$(ls -t "$sup"/supervise-pr-601-*.q.md | head -1)"
 grep -q 'six actions' "$q_file" || fail "arbitration prompt must carry the six-action prompt"
 grep -q 'CONFIG_SUPERVISOR_PROMPT_OVERRIDE' "$q_file" || fail "arbitration prompt must use target config override"
@@ -135,6 +138,17 @@ frozen="$(sed -n '/^```json$/,/^```$/p' "$q_file" | sed '1d;$d' | grep -v '^#')"
 [[ "$(jq -r '.unitId' <<<"$frozen")" == pr-601 ]] || fail "arbitration prompt must embed the unit id in the frozen record"
 jq -e '.escalationReason.reason == "review report has no single VERDICT line" and (.unitHistory | length == 2) and .reviewFindings.available == true and (.ciEvidence | type == "array")' <<<"$frozen" >/dev/null \
   || fail "arbitration prompt must embed the frozen record (escalation/history/findings/ci)"
+saved_workers="$(cat "$WORKERS")"
+units '{"units":[{"id":"pr-missing-reason","stage":"supervisor-review","history":[{"stage":"supervisor-escalated","at":"2026-10-27T00:01:00Z"}]}]}'
+: > "$A/alerts/events.md"
+dispatch_supervisor_arbiters
+q_file="$(ls -t "$sup"/supervise-pr-missing-reason-*.q.md | head -1)"
+frozen="$(sed -n '/^```json$/,/^```$/p' "$q_file" | sed '1d;$d' | grep -v '^#')"
+jq -e '.escalationReason.reason=="MISSING: escalation reason" and .escalationReason.at=="2026-10-27T00:01:00Z"' <<<"$frozen" >/dev/null \
+  || fail "a missing escalation reason must stay explicit in the frozen input"
+grep -Fq 'supervisor-arbiter unit=pr-missing-reason missing escalation reason' "$A/alerts/events.md" \
+  || fail "a missing escalation reason must alert before arbitration"
+printf '%s\n' "$saved_workers" > "$WORKERS"
 # 在途上限：pr-601 在裁，上限 2 时只再派一个，且不给在裁单元重复派。
 printf '%s\n' "$(jq -cn '{units:[{id:"pr-601",stage:"supervisor-review",history:[{stage:"supervisor-arbiter",result:"x",at:"2026-10-27T00:00:00Z"}]},
   {id:"pr-602",stage:"supervisor-review",history:[{stage:"supervisor-escalated",result:"x",at:"2026-10-27T00:00:00Z"}]},
@@ -238,11 +252,12 @@ echo '{"units":[]}' > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"
 
 # ---- 回收：六个动作逐个断言对外效果 ----
 harvest_with_reply() { # unit report-body → 用一个已死 worker 回收
-  local unit="$1" reply="$2"
+  local unit="$1" reply="$2" started
   local report="supervise-$unit-reply.md"
   printf '%s\n' "$reply" > "$sup/$report"; set_unit "$unit" "$(hist supervisor-arbiter 'dispatched to profile terra') | .supervise_report=$(js "$report")"
+  started="$(field "$unit" '.history[-1].at')"
   harvest_supervisor_arbiter "$(jq -cn --arg unit "$unit" --arg report "$report" --arg log "supervise-$unit.worker.log" \
-    '{pid:99999999,unit:$unit,type:"supervise",log:$log,report:$report,started:"2026-10-27T00:00:00Z",model:"profile:terra"}')"
+    --arg started "$started" '{pid:99999999,unit:$unit,type:"supervise",log:$log,report:$report,started:$started,model:"profile:terra"}')"
 }
 
 units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"pr-611",issue:611,pr:611,lane:"pr",branch:"agent/issue-611",stage:"supervisor-review",
@@ -256,6 +271,8 @@ EVIDENCE: supervisor-escalated no VERDICT
 REJECTED: close（产出仍需要）；approve（无已评审 head）
 GUIDANCE: 先 git merge origin/main 再按类别修复'
 [[ "$(field pr-611 .stage)" == repair-pending ]] || fail "requeue must return the unit to repair-pending"
+jq -e '.units[] | select(.id=="pr-611") | any(.history[]; .stage=="supervisor-arbiter" and .verdict=="requeue")' "$UNITS" >/dev/null \
+  || fail "the arbiter run must record the harvested verdict"
 [[ "$(field pr-611 .repair_hint)" == *'git merge origin/main'* ]] || fail "requeue guidance must reach the repair worker hint"
 grep -Fq 'gh issue edit 611 ' "$GH_CALLS" \
   && grep -Fq -- '--remove-label needs-advisor' "$GH_CALLS" \
@@ -487,9 +504,13 @@ units "$(jq -cn '{units:[{id:"pr-619",stage:"supervisor-review",history:[{stage:
 harvest_with_reply pr-619 '我觉得应该再修一轮。'
 [[ "$(field pr-619 .stage)" == supervisor-review && "$(field pr-619 '.history[-1].stage')" == supervisor-arbiter-invalid ]] \
   || fail "an unparseable reply must record supervisor-arbiter-invalid and keep the unit parked in supervisor-review"
-units "$(jq -cn '{units:[{id:"pr-620",stage:"supervisor-review",history:[{stage:"supervisor-escalated",result:"x",at:"2026-10-27T00:00:00Z"}]}]}')"
+jq -e '.units[] | select(.id=="pr-619") | any(.history[]; .stage=="supervisor-arbiter" and .verdict=="invalid")' "$UNITS" >/dev/null \
+  || fail "an unparseable reply must mark the arbiter verdict invalid"
+units "$(jq -cn '{units:[{id:"pr-620",stage:"supervisor-review",history:[{stage:"supervisor-escalated",result:"x",at:"2026-10-27T00:00:00Z"},{stage:"supervisor-arbiter",at:"2026-10-27T00:00:00Z",verdict:"pending"}]}]}')"
 printf '%s\n' '{"error":{"code":"model_not_found"}}' > "$sup/supervise-pr-620.worker.log"; harvest_supervisor_arbiter "$(jq -cn '{pid:99999999,unit:"pr-620",type:"supervise",log:"supervise-pr-620.worker.log",report:"supervise-pr-620-missing.md",started:"2026-10-27T00:00:00Z",model:"profile:terra"}')"
 [[ "$(field pr-620 '.history[-1].stage')" == supervisor-arbiter-no-output ]] && grep -Eq '^gpt-6\.1-terra[[:space:]]+[0-9]+$' "$WORKER_SCRATCH_ROOT/luna/model-not-found.cache" || fail "a report-less terra arbiter must record its model-not-found cache entry"
+jq -e '.units[] | select(.id=="pr-620") | .history[-2].verdict=="missing"' "$UNITS" >/dev/null \
+  || fail "a report-less arbiter run must record a missing verdict"
 
 # 历史里先有非评审记录再有评审记录（真实单元的形状）：requeue 回 repair，不因 jq 优先级报错落 parked。
 units "$(jq -cn '{units:[{id:"pr-620",pr:620,lane:"pr",branch:"fix/x",stage:"supervisor-review",history:[{stage:"self-check-red",result:"x",at:"2026-10-27T00:00:00Z"},{stage:"review-request-changes",result:"y",at:"2026-10-27T00:01:00Z"},{stage:"supervisor-escalated",result:"blocked-external without a predecessor",at:"2026-10-27T00:02:00Z"}]}]}')"
