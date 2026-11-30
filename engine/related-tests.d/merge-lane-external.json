@@ -2,6 +2,7 @@
   "engine/mac-autopilot/scheduler.d/merge-lane-external.sh": [
     "engine/mac-autopilot/merged-skip-merge-lane.test.sh",
     "engine/mac-autopilot/scheduler-gates-merge-entry.test.sh",
-    "engine/mac-autopilot/scheduler-gates-merge-station.test.sh"
+    "engine/mac-autopilot/scheduler-gates-merge-station.test.sh",
+    "engine/mac-autopilot/risk-tiered-review-runtime.test.sh"
   ]
 }
