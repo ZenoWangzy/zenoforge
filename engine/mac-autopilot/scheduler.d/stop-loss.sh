@@ -182,8 +182,15 @@ stop_loss_same_failure_hold() { # id from-stage label [main-red-sha]
   set_unit "$id" "$set | .parked_from_stage=$(js "$from") | .stop_loss_park_head=$(js "$head")" && say "stop-loss same failure unit=$id: $([[ -n "$red_sha" ]] && echo "waits for main green ($red_sha)" || echo parked)"
 }
 
+stop_loss_pr_heads_collect() {
+  local pr
+  for pr in "$@"; do pr_heads[$pr]="$(tick_pr_head "$pr" 2>/dev/null || true)"; done
+}
 stop_loss_unpark_sweep() { # requeue (refilled budget) when the PR head changed or the main red the unit waited on turned green
-  local id from head red_sha pr park_epoch park_main cur resolved why timed
+  local id from head red_sha pr park_epoch park_main cur resolved why timed parked_prs
+  local -A pr_heads=()
+  parked_prs="$(jqf -r '.units[] | select(.stage == "parked" and .stop_loss_park_head != null and ((.pr // "") | tostring | test("^[0-9]+$"))) | .pr' "$UNITS" | sort -u | tr '\n' ' ')"
+  if [[ -n "$parked_prs" ]]; then slow_call_yield stop_loss_unpark_sweep stop_loss_pr_heads_collect $parked_prs || return 1; fi
   while IFS=$'\t' read -r id from head red_sha pr park_epoch park_main; do
     [[ -n "$id" ]] || continue
     scheduler_lock_yield_between_units || return 1
@@ -200,7 +207,7 @@ stop_loss_unpark_sweep() { # requeue (refilled budget) when the PR head changed 
     fi
     why=""
     if [[ "$pr" =~ ^[0-9]+$ && "$head" =~ $SHA_RE ]]; then
-      cur="$(tick_pr_head "$pr" 2>/dev/null || true)"
+      cur="${pr_heads[$pr]:-}"
       [[ ! "$cur" =~ $SHA_RE || "$cur" == "$head" ]] || why="PR head changed to ${cur:0:9}"
     fi
     if [[ -z "$why" && "$red_sha" =~ $SHA_RE ]]; then
@@ -212,7 +219,7 @@ stop_loss_unpark_sweep() { # requeue (refilled budget) when the PR head changed 
     timed=""
     if [[ -z "$why" && "$park_epoch" =~ ^[0-9]+$ && "$park_main" =~ $SHA_RE && "$MAIN_HEAD" =~ $SHA_RE && "$MAIN_HEAD" != "$park_main" ]] \
       && (( ${NOW_EPOCH:-$(date +%s)} - park_epoch >= ${STOP_LOSS_PARK_RETRY_SECONDS:-86400} )); then
-      cur="$(tick_pr_head "$pr" 2>/dev/null || true)"
+      cur="${pr_heads[$pr]:-}"
       if [[ "$cur" =~ $SHA_RE ]] && ci_update_branch "$pr" "$cur"; then why="parked over 24 h and main advanced to ${MAIN_HEAD:0:9}: branch updated onto it"
       else why="parked over 24 h and main advanced to ${MAIN_HEAD:0:9}: branch update not applied, the worker starts from the latest main"; fi
       timed=" | .stop_loss_timed_requeue=true"

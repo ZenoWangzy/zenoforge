@@ -69,8 +69,13 @@ echo 'ok - second miss on the same head goes to the supervisor once'
 
 new_unit; write_report 'Proof: unavailable no candidate target serves this build'
 rc=0; gate || rc=$?
-[[ "$rc" == 0 && "$(field .stage)" == repair-pending && "$(field '.history[-1].result')" == "$SHA missing features=F1" ]] || fail "Proof: unavailable must count as missing (rc=$rc: $(field '.history[-1].result'))"
-echo 'ok - Proof: unavailable is missing, not a pass'
+[[ "$rc" == 0 && "$(field .stage)" == waiting-candidate && "$(field '.history[-1].stage')" == proof-waiting-candidate && "$(field '[.history[] | select(.stage == "proof-missing")] | length')" == 0 && "$(field .repair_hint)" == null ]] || fail "no candidate target must park without repair (rc=$rc stage=$(field .stage))"
+echo 'ok - no candidate target: parked as waiting-candidate, no repair dispatched'
+
+new_unit; write_report 'Proof: unavailable verification did not run'
+rc=0; gate || rc=$?
+[[ "$rc" == 0 && "$(field .stage)" == repair-pending && "$(field '.history[-1].result')" == "$SHA missing features=F1" ]] || fail "Proof: unavailable without a candidate reason must still count as missing (rc=$rc: $(field '.history[-1].result'))"
+echo 'ok - other Proof: unavailable reasons still route to repair'
 
 new_unit; write_proof "$OTHER" PASS; write_report "Proof: $sup/proof-9.json"
 rc=0; gate || rc=$?

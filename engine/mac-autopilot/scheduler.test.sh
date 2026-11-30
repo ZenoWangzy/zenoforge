@@ -4462,7 +4462,7 @@ sched_case_footprint_holder_stages() (
   local -A expected_decision=(
     [implement]=live [repair]=live
     [implement-pending]=queued [repair-pending]=queued [landing]=queued
-    [supervisor-review]=released [parked]=released [needs-human]=released [blocked-external]=released
+    [supervisor-review]=released [parked]=released [waiting-candidate]=released [needs-human]=released [blocked-external]=released
     [review]=released [rereview]=released [review-pending]=released [rereview-pending]=released [ready-to-merge]=released
     [merged]=released [landed]=released [closed]=released [awaiting-live-event]=released
     [done]=released [wontfix]=released [duplicate]=released

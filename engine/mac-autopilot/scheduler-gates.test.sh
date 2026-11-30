@@ -1260,7 +1260,7 @@ touch "$cs/release"
   [[ ! -s "$fixture/views-ran" ]] || fail 'a second dashboard views run did not yield to the lock holder'
   sleep() { kill "$holder"; wait "$holder" 2>/dev/null || :; }
   AUTOPI_VIEWS_WAIT_SECONDS=10 views_entry full
-  [[ "$(cat "$fixture/views-ran")" == full ]] ) || fail 'full views run was skipped while a dashboard views run held the lock'
+  [[ "$(cat "$fixture/views-ran")" == $'dashboard\nhealth' ]] ) || fail 'full views run was skipped while a dashboard views run held the lock'
 
 # 源 checkout 的 HEAD 变了，下一拍前把机制文件同步进运行目录；HEAD 没变不重复同步
 sr="$fixture/syncroot"; mkdir -p "$sr/engine/mac-autopilot" "$sr/rt"

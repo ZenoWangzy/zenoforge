@@ -275,7 +275,7 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
   if [[ "$(jqf -r '.self_check_sha // empty' <<<"$u")" == "$sha" && -n "$(jqf -r '.self_check_status // empty' <<<"$u")" \
       && "$(jqf -r '.self_check_lane // empty' <<<"$u")" == "$lane" \
       && "$(jqf -r '.self_check_base // empty' <<<"$u")" == "$pr_base" && "$(jqf -r '.self_check_report_hash // empty' <<<"$u")" == "$report_hash" ]]; then
-    if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == red ]]; then self_check_red_to_repair "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")"; return 1; fi
+    if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == red ]]; then self_check_red_to_repair "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")"; return 1; fi; if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == conflict ]]; then return 1; fi
     # No fetched main ref can establish staleness; self_check_run requires one before it runs.
     if self_check_main_fresh "$dir" "$sha" || ! git -C "$dir" rev-parse --verify refs/remotes/origin/main^{commit} >/dev/null 2>&1; then return 0; fi
   fi
@@ -368,7 +368,7 @@ self_check_harvest() {
     fi
     if [[ "$status" == conflict ]]; then
       set_unit "$id" 'del(.self_check_pid, .self_check_start) | .self_check_status="conflict"'
-      continue
+      [[ "$(unit_field "$id" '.lane // empty')" == pr && "$(unit_field "$id" '.pr // empty')" =~ ^[1-9][0-9]*$ ]] && declare -F merge_conflict_to_repair >/dev/null && merge_conflict_to_repair "$id" "$(unit_field "$id" '.pr // empty')" "self-check: conflicts with main" "Rebase this PR branch onto origin/main, resolve conflicts preserving both sides, run only static checks, and publish with git push --force-with-lease origin HEAD:<branch>; PR CI runs the tests and provides the receipt." "$(unit_field "$id" '.self_check_sha // empty')"; continue
     fi
     verification_update=""
     if [[ "$status" == pass && -s "$out.verification.json" ]] && verification_json="$(jq -c . "$out.verification.json" 2>/dev/null)"; then
