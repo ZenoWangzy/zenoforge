@@ -1150,7 +1150,7 @@ else cat "$EFFICIENCY_LARGE_PAGE"; fi
   assert.equal(queueOnlyCheck.run.samples, 0);
   assert.equal(queueOnlyCheck.queue.mean_seconds, 12095);
   assert.match(JSON.parse(readFileSync(path.join(dailyHome, 'night/efficiency/daily-2026-10-11.json'), 'utf8')).mail_summary,
-    /Queue-only gate（排队较久）：运行均值 暂无数据.*排队均值 3.4小时/);
+    /其他检查（新检查）（排队较久）：运行均值 暂无数据.*排队均值 3.4小时/);
   assert.ok(inboxLines.some((line) => /runner_mean_seconds=1000 .*queue_mean_seconds=2024\.166/.test(line)),
     'alert shows runner and queue means separately');
   assert.equal(existsSync(sharedInbox), false, 'daily anomalies route only to efficiency inbox');

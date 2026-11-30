@@ -68,7 +68,7 @@ const stageLabel = {
   implement_to_merge_seconds: '实现到合并',
   merge_to_release_seconds: '合并到上线',
 };
-const DAILY_LABELS = {
+const DAILY_LABELS = Object.assign(Object.create(null), {
   'needs-triage': '待分诊',
   'ready-for-agent': '待开发',
   'needs-advisor': '顾问评估',
@@ -88,9 +88,11 @@ const DAILY_LABELS = {
   tracker: '需求跟踪',
   closed: '已关闭',
   'Touched packages PR gate': '改动范围检查',
+  'Pinned engine pack PR gate': '固定引擎包检查',
   'Enforce branch delivery policy': '变更合规检查',
   'Pipeline suites': '自动化测试',
   'Pipeline suites focused': '自动化测试重点项',
+  'Pipeline suites focused (post-land)': '合并后重点自动化测试',
   'Pipeline suites shard 0': '自动化测试第一组',
   'Pipeline suites shard 1': '自动化测试第二组',
   'Pipeline suites shard 2': '自动化测试第三组',
@@ -109,19 +111,16 @@ const DAILY_LABELS = {
   'check-rulings': '规则检查',
   'landing-queue': '主线落地排队',
   review: '代码复核',
-};
-
+});
 function parseTime(value) {
   const time = Date.parse(value || '');
   return Number.isFinite(time) ? time : null;
 }
-
 function median(values) {
   const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
   // Match throughput-metrics.mjs p50: nearest-rank, lower middle for even sets.
   return sorted.length ? sorted[Math.ceil(sorted.length / 2) - 1] : null;
 }
-
 function readJsonlRecords(file) {
   if (!existsSync(file)) return [];
   return readFileSync(file, 'utf8').split(/\r?\n/).flatMap((line) => {
@@ -2032,9 +2031,9 @@ export function compareDailyMetrics(current, history) {
   return current;
 }
 
-function checkMailLabel(check) {
+function checkMailLabel(check, mail = false) {
   const label = DAILY_LABELS[check.name] || DAILY_LABELS[check.key.replace(/^local:/, '')]
-    || (check.name ? `其他检查：${check.name}` : '其他检查');
+    || (mail ? '其他检查（新检查）' : check.name ? `其他检查：${check.name}` : '其他检查');
   if (check.category !== 'ci') return label;
   return `${check.cohort === 'pr' ? '合并请求' : '主线'}${label}`;
 }
@@ -2080,8 +2079,9 @@ function formatChange(seconds, baseline) {
 
 function dailyMailSummary(row) {
   const lines = ['**流程环节与检查耗时**'];
+  const checkLabels = new Map([...row.checks.ci, ...row.checks.local].map((check) => [check.key, checkMailLabel(check, true)]));
   const changeLine = (label, stat) => `- ${label}：均值 ${formatDuration(stat.mean_seconds)}；较前日 ${formatChange(stat.mean_seconds, stat.comparison?.previous_mean_seconds)}，较七日均值 ${formatChange(stat.mean_seconds, stat.comparison?.seven_day_mean_seconds)}。`;
-  const checkLine = (check) => `- ${checkMailLabel(check)}（${check.slowest_metric === 'queue' ? '排队较久' : '运行较久'}）：运行均值 ${formatDuration(check.run.mean_seconds)}（较前日 ${formatChange(check.run.mean_seconds, check.run.comparison?.previous_mean_seconds)}，较七日均值 ${formatChange(check.run.mean_seconds, check.run.comparison?.seven_day_mean_seconds)}）；排队均值 ${formatDuration(check.queue.mean_seconds)}（较前日 ${formatChange(check.queue.mean_seconds, check.queue.comparison?.previous_mean_seconds)}，较七日均值 ${formatChange(check.queue.mean_seconds, check.queue.comparison?.seven_day_mean_seconds)}）。`;
+  const checkLine = (check) => `- ${checkLabels.get(check.key)}（${check.slowest_metric === 'queue' ? '排队较久' : '运行较久'}）：运行均值 ${formatDuration(check.run.mean_seconds)}（较前日 ${formatChange(check.run.mean_seconds, check.run.comparison?.previous_mean_seconds)}，较七日均值 ${formatChange(check.run.mean_seconds, check.run.comparison?.seven_day_mean_seconds)}）；排队均值 ${formatDuration(check.queue.mean_seconds)}（较前日 ${formatChange(check.queue.mean_seconds, check.queue.comparison?.previous_mean_seconds)}，较七日均值 ${formatChange(check.queue.mean_seconds, check.queue.comparison?.seven_day_mean_seconds)}）。`;
   if (row.slowest_nodes?.length) {
     lines.push('环节：', ...row.slowest_nodes.map((item) => changeLine(item.label, item)));
   } else lines.push('环节：暂无可比数据。');
@@ -2097,7 +2097,7 @@ function dailyMailSummary(row) {
           .map((entry) => `${entry.metric === 'run' ? '运行' : '排队'}比平时多耗 ${Number(entry.excess_hours.toFixed(1))}小时`).join('，')
         : item.excess_hours > 0 ? `比平时多耗 ${Number(item.excess_hours.toFixed(1))}小时` : '';
       const failures = item.reasons.includes('fail-cancel-rate') ? '，失败或取消比例升高' : '';
-      return `- ${status}：${item.label}${extra ? `，${extra}` : ''}${failures}。`;
+      return `- ${status}：${item.kind === 'check' ? checkLabels.get(item.key) : item.label}${extra ? `，${extra}` : ''}${failures}。`;
     }));
   } else lines.push('主要异常：无明显异常。');
   return lines.join('\n');

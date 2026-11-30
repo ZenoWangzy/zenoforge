@@ -1,0 +1,8 @@
+{
+  "engine/night/efficiency-regression.mjs": ["engine/night/daily-perf-ascii.test.sh"],
+  "engine/night/owner-report-compare.py": ["engine/night/daily-perf-ascii.test.sh", "engine/night/owner-report-daily.test.sh"],
+  "engine/night/owner-report-compare.sh": ["engine/night/daily-perf-ascii.test.sh", "engine/night/owner-report-daily.test.sh"],
+  "engine/night/maintainer-health-mail.sh": ["engine/night/daily-perf-ascii.test.sh"],
+  "engine/night/daily-perf-report.sh": ["engine/night/daily-perf-ascii.test.sh"],
+  "engine/related-tests.d/daily-perf-localization.json": ["engine/focused-test-paths.test.mjs"]
+}

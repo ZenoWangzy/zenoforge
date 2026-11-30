@@ -836,10 +836,10 @@ maintainer_health_mail_no_work_reason() {
     *) printf '当前无人处理：仍有待领取事项在队列中。' ;;
   esac
 }
-
 maintainer_health_mail_current_anomalies() {
   [[ "$2" =~ ^[0-9]+$ ]] || { printf '调度评分样本待补'; return 0; }
-  python3 "$OWNER_REPORT_COMPARE_PY" anomalies "$(maintainer_health_mail_runtime_dir "$1")" "$2" "$1"
+  local maintainer_tz; maintainer_tz="$(maintainer_timezone)" || return 1
+  ZF_MAINTAINER_TZ="$maintainer_tz" python3 "$OWNER_REPORT_COMPARE_PY" anomalies "$(maintainer_health_mail_runtime_dir "$1")" "$2" "$1"
 }
 
 maintainer_health_mail_contract_inbox() {
@@ -1329,7 +1329,7 @@ maintainer_health_mail_pipeline_efficiency_block() {
       + (if $check == null then "- 最慢检查：本期无检查样本。"
          else ($check.slowest_metric // "run") as $metric
            | $check[$metric] as $measure
-           | "- 最慢检查：\($check.label)\(if $metric == "queue" then "排队" else "运行" end)，均值 \(duration($measure.mean_seconds))；前一日 "
+           | "- 最慢检查：\(if ($check.label | startswith("其他检查：")) then "其他检查（新检查）" else $check.label end)\(if $metric == "queue" then "排队" else "运行" end)，均值 \(duration($measure.mean_seconds))；前一日 "
              + change($measure.mean_seconds;$measure.comparison.previous_mean_seconds)
              + "；上周 " + change($measure.mean_seconds;$measure.comparison.seven_day_mean_seconds) + "。" end)
   ' <<< "$report"

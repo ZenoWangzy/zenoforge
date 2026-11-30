@@ -18,6 +18,7 @@ import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 # A change is material when it moved at least this share of yesterday's figure (a base of zero counts any
 # movement). PROVISIONAL: a first value chosen 2026-11-07, not measured; below 30 % a daily count of ten moves
@@ -118,6 +119,17 @@ def parse_utc(stamp):
         return None
 
 
+def format_sample_time(stamp):
+    try:
+        sample = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        if sample.tzinfo is None:
+            return "时间待核实"
+        sample = sample.astimezone(ZoneInfo(os.environ.get("ZF_MAINTAINER_TZ", "UTC")))
+        return f"{sample.year}年{sample.month:02d}月{sample.day:02d}日 {sample:%H:%M}"
+    except (ValueError, OverflowError):
+        return "时间待核实"
+
+
 def node_health_source_state(runtime, now, agent_home, max_age=20 * 3600):
     mac = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "mac-autopilot"))
     if mac not in sys.path:
@@ -158,7 +170,7 @@ def current_anomalies(runtime, now, agent_home):
     metrics = [row for row in health["metrics"] if isinstance(row, dict) and row.get("status") == "UNHEALTHY"]
     if source["stale"]:
         reason = "已暂停" if source["paused"] else "已过期"
-        sampled = source["sample_at"] or "时间待核实"
+        sampled = format_sample_time(source["sample_at"])
         if not metrics:
             return f"调度评分样本{reason}（采样于 {sampled}），当前指标待刷新"
         rows = [f"{anomaly_label(row)}（{reason}样本，采样于 {sampled}）" for row in metrics]
@@ -522,7 +534,7 @@ def compare(facts, directory, now, repo, owners_path):
         row = stations.get(key)
         if row and row.get("stale"):
             reason = "已暂停" if row.get("paused") else "已过期"
-            sampled = row.get("sample_at") or "时间待核实"
+            sampled = format_sample_time(row.get("sample_at"))
             station_lines.append(f"- {name}：样本{reason}，采样于 {sampled}，未列为今日值。")
     for key in meta:
         if key not in current or (key == "money" and current[key] == 0):
