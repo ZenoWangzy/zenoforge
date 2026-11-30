@@ -86,6 +86,8 @@ They share GitHub labels and the per-issue state files. The issue loop does not 
 - `launchd` renders LaunchAgents from the timer definitions; this is the macOS default.
 - `loop` runs the timer jobs from those definitions in a foreground polling loop.
 
+For timer lists and systemd unit configuration, a host declares each override by listing its path relative to the host-ops directory in `config-files.list`, one path per line. For example, `scripts/agent/systemd/zenoforge-agent.timer` selects the matching host-ops file before the target, pack, and engine copies. Undeclared files retain the target, pack, and engine order. Declaring a path does not exempt engine executables from the stale-copy guard.
+
 `ZF_RUNNER` independently selects `systemd` or `pidfile`. The systemd runner starts detached stages with `systemd-run`; the pidfile runner uses `engine/portable-shim/` to implement the engine's `systemd-run`, `systemctl`, and `journalctl` command forms. The pidfile runner is the macOS default. Linux and WSL2 hosts without systemd must set `ZF_TIMERS=loop` and `ZF_RUNNER=pidfile` explicitly.
 
 ## 2. Stage chain and labels

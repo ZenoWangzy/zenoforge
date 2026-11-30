@@ -39,9 +39,8 @@ PROD_ERRORS_ROLLUP_WINDOW_SECONDS=3600
 PROD_ANOMALY_LABEL_READY=0
 
 prod_errors_config_ready() {
-  [[ -n "$PROD_ERRORS_CONFIG_FILE" ]] && jq -e '
-    (.jobs.production_errors.enabled == true)
-    and (.production.ssh_hosts.production_errors | type == "string" and length > 0)
+  [[ -n "$PROD_ERRORS_CONFIG_FILE" ]] && zf_config_choices night.json "$PROD_ERRORS_CONFIG_FILE" jobs.production_errors.enabled | jq -e '.jobs.production_errors.enabled == true' >/dev/null 2>&1 && jq -e '
+    (.production.ssh_hosts.production_errors | type == "string" and length > 0)
     and (.production.container_names.production | type == "array" and length > 0)
     and (.credentials.wrapper_env_name | type == "string" and length > 0)
     and (.credentials.environment_home_env_name | type == "string" and length > 0)

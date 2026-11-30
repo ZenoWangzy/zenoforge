@@ -8,6 +8,95 @@ trap 'rm -rf -- "$test_env_root"' EXIT
 fail() { printf 'not ok - %s\n' "$*" >&2; exit 1; }
 check() { [[ "$2" == "$3" ]] || fail "$1: got '$2', want '$3'"; printf 'ok - %s\n' "$1"; }
 
+timer_config="$test_env_root/timer-config"
+mkdir -p "$timer_config/host/scripts/agent/systemd" "$timer_config/engine/systemd" "$timer_config/target"
+printf 'host\n' > "$timer_config/host/scripts/agent/systemd/job.timer"
+printf 'engine\n' > "$timer_config/engine/systemd/job.timer"
+printf 'target\n' > "$timer_config/target/job.timer"
+printf '%s\n' scripts/agent/systemd/job.timer > "$timer_config/host/config-files.list"
+timer_resolve() {
+  env ZF_HOST_OPS_DIR="$timer_config/host" ZF_ENGINE_DIR="$timer_config/engine" \
+    bash -c 'source "$1/config.sh"; zf_host_ops_file scripts/agent/systemd/job.timer "$2" config' _ "$SCRIPT_DIR" "$1"
+}
+check "declared host timer config wins over a different target" \
+  "$(cat "$(timer_resolve "$timer_config/target/job.timer")")" host
+printf '%s\n' scripts/agent/systemd/other.timer > "$timer_config/host/config-files.list"
+check "undeclared host timer config falls back to the target" \
+  "$(cat "$(timer_resolve "$timer_config/target/job.timer")")" target
+check "undeclared host timer config falls back to the engine" \
+  "$(cat "$(timer_resolve "$timer_config/engine/systemd/job.timer")")" engine
+printf 'host code\n' > "$timer_config/host/scripts/agent/tool.sh"
+printf 'engine code\n' > "$timer_config/engine/tool.sh"
+printf '%s\n' scripts/agent/tool.sh >> "$timer_config/host/config-files.list"
+check "declaring a tool as config does not bypass the engine code guard" \
+  "$(env ZF_HOST_OPS_DIR="$timer_config/host" ZF_ENGINE_DIR="$timer_config/engine" bash -c \
+    'source "$1/config.sh"; cat "$(zf_host_ops_file scripts/agent/tool.sh "" config)"' _ "$SCRIPT_DIR")" 'engine code'
+
+factory="$test_env_root/factory"
+mkdir -p "$factory/home/mac-autopilot" "$factory/runtime" "$factory/target" "$factory/repo"
+printf '%s\n' '{"engine":{"canary_ticks":2},"daily_token_budget":100,"supervisor_arbiter":{"cap_triage":true}}' > "$factory/runtime/config.json"
+printf '%s\n' '{"engine":{"canary_ticks":5},"daily_token_budget":200,"supervisor_arbiter":{"cap_triage":false}}' > "$factory/home/mac-autopilot/config.template.json"
+env AGENT_HOME="$factory/home" ZF_REPO_DIR="$factory/repo" MAC_AUTOPILOT_ROOT="$factory/repo" \
+  MAC_AUTOPILOT_SUPERVISOR_DIR="$factory" MAC_AUTOPILOT_RUNTIME_DIR="$factory/runtime" \
+  bash "$SCRIPT_DIR/mac-autopilot/engine-canary.sh" record-swap old new old-engine new-engine old-autopi new-autopi
+check "canary reads the host scheduler setting" \
+  "$(jq -r '.canary_ticks' "$factory/home/engine-versions/.swap-record.json")" 5
+check "health reads host scheduler switches" \
+  "$(env AGENT_HOME="$factory/home" PYTHONPATH="$SCRIPT_DIR/mac-autopilot" python3 - "$factory/runtime" "$factory/home" <<'PY'
+import sys
+from datetime import datetime, timezone
+from node_health import mechanism_heartbeat
+rows, silent = mechanism_heartbeat([{"id": "fixture", "desc": "fixture", "supervisor": "fixture", "silence_hours": 1, "events": [], "held_when_false": "supervisor_arbiter.cap_triage"}], sys.argv[1], sys.argv[2], datetime.now(timezone.utc))
+print(f"{rows[0]['held']}|{silent}")
+PY
+)" 'True|0'
+mkdir -p "$factory/bin"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$factory/bin/gh"
+chmod +x "$factory/bin/gh"
+printf '%s\n' '{"prereqs":[]}' > "$factory/prereqs.json"
+env AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" \
+  PATH="$factory/bin:$PATH" HOST_PREREQS_FILE="$factory/prereqs.json" PGTEST_URL='' NODE_HEALTH_JOURNALCTL=/bin/false \
+  python3 "$SCRIPT_DIR/mac-autopilot/node_health.py" --runtime "$factory/runtime" --audit "$factory/no-audit" \
+  --now 2026-10-19T12:00:00Z --json "$factory/health.json" >/dev/null
+check "health uses the host daily token budget" \
+  "$(jq -r '.metrics[] | select(.id == "tokens.worker_per_day") | .healthy' "$factory/health.json")" 200
+printf '%s\n' '{"acceptance":{"command":["bash","accept.sh"],"person":"target-user","target":"target"}}' > "$factory/target/hotfix.json"
+printf '%s\n' '{"acceptance":{"command":["false"],"person":"host-user","target":"host"}}' > "$factory/home/hotfix.json"
+printf 'printf "%%s\\n" "$2"\n' > "$factory/repo/accept.sh"
+env -u HF_ACCEPT_SET -u HF_HARNESS_SHA -u VECTA_REPO_DIR AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" \
+  HF_ACCEPT_LOG="$factory/accept.log" HF_ISSUE=12 bash "$SCRIPT_DIR/hotfix/hf-accept.sh" >/dev/null
+check "hotfix acceptance uses the host target and person with the target command" \
+  "$(tail -n 1 "$factory/accept.log")|$(jq -r '.accepted_by' "$factory/home/hotfix-live.jsonl")" 'host|host-user'
+printf '%s\n' '{"acceptance":{"command":["bash","accept.sh"],"person":"target-user","target":"production","target_env":"ACCEPTANCE_TEST_ORIGIN"}}' > "$factory/target/hotfix.json"
+printf '%s\n' '{"acceptance":{"person":"host-user","target":"staging"}}' > "$factory/home/hotfix.json"
+env -u HF_ACCEPT_SET -u HF_HARNESS_SHA -u VECTA_REPO_DIR AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" \
+  ACCEPTANCE_TEST_ORIGIN=production HF_ACCEPT_LOG="$factory/accept.log" HF_ISSUE=12 bash "$SCRIPT_DIR/hotfix/hf-accept.sh" >/dev/null
+check "host acceptance target wins over the target environment" "$(tail -n 1 "$factory/accept.log")" staging
+mv "$factory/home/hotfix.json" "$factory/home/hotfix.saved"
+env -u HF_ACCEPT_SET -u HF_HARNESS_SHA -u VECTA_REPO_DIR AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" \
+  ACCEPTANCE_TEST_ORIGIN=canary HF_ACCEPT_LOG="$factory/accept.log" HF_ISSUE=12 bash "$SCRIPT_DIR/hotfix/hf-accept.sh" >/dev/null
+check "target acceptance environment applies without a host target" "$(tail -n 1 "$factory/accept.log")" canary
+printf '%s\n' '{"acceptance":{"command":["bash","accept.sh"],"person":"target-user","target":"target"}}' > "$factory/target/hotfix.json"
+env -u HF_ACCEPT_SET -u HF_HARNESS_SHA -u VECTA_REPO_DIR AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" \
+  HF_ACCEPT_LOG="$factory/accept.log" HF_ISSUE=12 bash "$SCRIPT_DIR/hotfix/hf-accept.sh" >/dev/null
+check "hotfix acceptance falls back to the target when the host leaves it unset" \
+  "$(tail -n 1 "$factory/accept.log")|$(tail -n 1 "$factory/home/hotfix-live.jsonl" | jq -r '.accepted_by')" 'target|target-user'
+printf '%s\n' '{"jobs":{"daily_ledger":{"enabled":true}}}' > "$factory/target/night.json"
+printf '%s\n' '{"jobs":{"daily_ledger":{"enabled":false}}}' > "$factory/home/night.json"
+check "host can switch off a target night job" \
+  "$(env AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" bash "$SCRIPT_DIR/night/demo-ledger-daily.sh")" \
+  'skip: daily ledger monitor is not configured'
+printf '%s\n' '{"jobs":{"production_errors":{"enabled":true}}}' > "$factory/target/night.json"
+printf '%s\n' '{"jobs":{"production_errors":{"enabled":false}}}' > "$factory/home/night.json"
+check "host can switch off the target anomaly monitor" \
+  "$(env AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" bash "$SCRIPT_DIR/night/node-health.sh" --prod-anomaly-only)" \
+  'skip: production anomaly monitor is not configured'
+printf '%s\n' '{"jobs":{"production_errors":{"enabled":false}},"production":{"ssh_hosts":{"production_errors":"fixture"},"container_names":{"production":["fixture"]}},"credentials":{"wrapper_env_name":"WRAPPER","environment_home_env_name":"ENV_HOME","environment_file_name":"env"},"anomaly_rules":{"production_logs":{"window":"1h","min_requests":1,"non_2xx_percent":1,"base_log_line_cap":1,"shard_log_line_cap":1,"ssh_timeout_seconds":1,"remote_timeout_seconds":1}}}' > "$factory/target/night.json"
+printf '%s\n' '{"jobs":{"production_errors":{"enabled":true}}}' > "$factory/home/night.json"
+check "host can enable the monitor while its product configuration stays in the target" \
+  "$(env AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" bash -c \
+    'source "$1/night/node-health-rules.sh"; if prod_errors_config_ready; then printf ready; else printf skipped; fi' _ "$SCRIPT_DIR")" ready
+
 # resolve <dir holding config.sh> [env args...] -> "engine|repo|agent home" as a script that sources it sees them
 resolve() {
   local dir="$1"; shift

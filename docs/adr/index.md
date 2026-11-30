@@ -39,6 +39,7 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0044](0044-graphql-rest-fallback-continuity.md) | REST fallback checks the completed GraphQL prefix before continuing a paginated read. | accepted | GraphQL gateway, REST fallback, pagination continuity, gh call-site measurement |
 | [0046](0046-check-the-prepared-pin-before-merge.md) | Check the prepared pin with the candidate and live landers before merge. | accepted | engine pin, intended changes, candidate lander, live lander, merge lane |
 | [0048](0048-read-only-worker-briefs.md) | Enforce read-only worker briefs at the operating-system boundary for both backends, using a private runtime directory and a separately authorized report file. | accepted | worker, brief, read-only, report |
+| [0049](0049-declare-host-timer-config.md) | Explicitly declared host timer configuration takes precedence without bypassing the engine code guard. | accepted | host-ops, timer configuration, engine code, stale-copy guard |
 | [0050](0050-target-attributes-for-size-admission.md) | Size admission excludes target-marked generated paths and records their changed lines separately. | accepted | size admission, generated path, target branch, `linguist-generated` |
 
 ## Added decisions
