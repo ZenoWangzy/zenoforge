@@ -1,12 +1,3 @@
-# ---------- Harvest station (scheduler.sh --harvest-station) ----------
-# The full tick spent 128-215 s of its 822-1547 s in harvest_workers (17-19 gh calls) before it reached anything else, and held the
-# ledger lock all that time. The station runs the harvest group alone, on loop.sh's short cadence, under its own lock:
-# harvest_workers, the claim sweeps, self_check_harvest, precheck_harvest and recover_orphans (the group the refill already
-# repeats in part). It snapshots worker and unit rows under SCHED_LOCK, runs harvest and independent reconciliations outside it,
-# then commits each changed row under a short lock with compare-and-set. Claim mutations reacquire SCHED_LOCK before their claim lock;
-# coord_reap_expired stays under SCHED_LOCK for expiry callbacks, and the result-file phases stay locked while reading and updating unit rows.
-# The tick harvests itself only while no station
-# pass started within AUTOPI_HARVEST_STATION_FRESH_SECONDS (an older loop.sh without the launcher, or a stuck station).
 harvest_station_fresh() {
   local at; at="$(cat "$A/.harvest-station-epoch" 2>/dev/null)"
   [[ "$at" =~ ^[0-9]+$ ]] && (( $(date +%s) - at < ${AUTOPI_HARVEST_STATION_FRESH_SECONDS:-600} ))
