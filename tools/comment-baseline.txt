@@ -439,7 +439,7 @@
 14	engine/mac-autopilot/scheduler.d/dispatch-install-guard.test.sh
 3	engine/mac-autopilot/scheduler.d/dispatch-ledger-wait.test.sh
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
-81	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
+78	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
 30	engine/mac-autopilot/scheduler.d/dispatch.sh
 11	engine/mac-autopilot/scheduler.d/engine-batch-land.sh
 18	engine/mac-autopilot/scheduler.d/engine-batch-land.test.sh
@@ -517,7 +517,7 @@
 1	engine/mac-autopilot/scheduler.d/worker-rc75.test.sh
 34	engine/mac-autopilot/scheduler.d/worker-scope.sh
 216	engine/mac-autopilot/scheduler.sh
-309	engine/mac-autopilot/scheduler.test.sh
+306	engine/mac-autopilot/scheduler.test.sh
 2	engine/mac-autopilot/self-check-main-sync.test.sh
 3	engine/mac-autopilot/set-unit-compact-ledger.test.sh
 5	engine/mac-autopilot/size-admission-estimate.test.sh
