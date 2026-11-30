@@ -10,6 +10,8 @@ fail() { echo "incident-report-self-check.test.sh: $*" >&2; exit 1; }
 source "$script_dir/scheduler.d/self-check.sh"
 sha="$(git -C "$fixture/repo" rev-parse HEAD)"
 session_id=11111111-2222-3333-4444-555555555555
+mkdir -p "$SESSIONS_DIR/2026/01/01"
+: > "$SESSIONS_DIR/2026/01/01/rollout-$session_id.jsonl"
 TAG=20261107T000000Z
 runs_file="$sup/self-check-runs"; : > "$runs_file"
 # The check runs in a background subshell, so count runs in a file.
