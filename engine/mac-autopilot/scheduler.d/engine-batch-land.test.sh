@@ -40,9 +40,11 @@ CALLS="$fixture/merge.calls"
 cat > "$fixture/merge-pr.sh" <<SH
 #!/usr/bin/env bash
 printf '%s %s\n' "\$1" "\$(basename "\$PWD")" >> "$CALLS"
+printf '%s %s\n' "\$1" "\${2:-}" >> "$fixture/merge.heads"
+printf '%s\n' "\${GH_REPO:-}" >> "$fixture/merge.repos"
 [[ "\${MERGE_SLEEP:-0}" == 0 ]] || sleep "\$MERGE_SLEEP"
 if [[ "\$1" == 3 || "\$1" == 4 ]]; then echo "refusing to merge PR #\$1: PR CI has not completed all required test checks" >&2; exit 1; fi
-if [[ "\$1" == 5 ]]; then echo "refusing to merge PR #5: PR body has no ## prior-art section" >&2; exit 1; fi
+if [[ "\$1" == 5 ]]; then if [[ "\${MERGE_STALE:-0}" == 1 ]]; then echo "refusing: pin-dry-update-branch:$(hd 5)" >&2; exit 73; else echo "refusing to merge PR #5: PR body has no ## prior-art section" >&2; fi; exit 1; fi
 jq -c --argjson n "\$1" 'map(select(.number != \$n))' "$PRS" > "$PRS.new" && mv "$PRS.new" "$PRS"
 SH
 mkdir -p "$fixture/clones/auth1/tools"
@@ -89,6 +91,13 @@ dups="$(sort "$CALLS" | uniq -d | tr '\n' ';')"
 [[ -z "$dups" ]] || fail "a PR reached merge-pr twice: $dups"
 [[ "$(sort -u "$CALLS" | wc -l)" == 6 ]] || fail "the racing passes did not reach 1, 3, 4, 5, 6 and 7 once each: $(tr '\n' ';' < "$CALLS")"
 grep -Fq 'engine batch land busy: pass skipped' "$LOG" || fail 'the second pass did not skip on the lock'
+ci_update_branch() { printf '%s\n' "$*" >> "$fixture/update.calls"; printf '%s\n' "${GH_REPO:-}" >> "$fixture/update.repos"; }
+list_json; : > "$fixture/update.calls"
+GH_REPO=other/repo MERGE_STALE=1 engine_batch_land
+grep -Fxq "5 $(hd 5)" "$fixture/update.calls" || fail 'stale pin check bypassed branch-update admission'
+grep -Fxq 'ZenoWangzy/zenoforge' "$fixture/update.repos" || fail 'branch update used the inherited repository override'
+grep -Fxq 'ZenoWangzy/zenoforge' "$fixture/merge.repos" || fail 'merge helper used the inherited repository override'
+grep -Fxq "5 $(hd 5)" "$fixture/merge.heads" || fail 'merge helper did not receive the listed PR head'
 # Control: without the lock the same race calls merge-pr twice per PR, so the check above is the lock's doing.
 list_json; : > "$CALLS"
 eval "$(declare -f engine_batch_land | sed 's/flock -n "\$fd"/true/')"

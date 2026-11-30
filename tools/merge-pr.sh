@@ -496,10 +496,10 @@ merge_pr_checks_rest() {
 }
 
 merge_pr_checks_and_merge() {
-  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched zenoforge=false
+  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched zenoforge=false repo_name
   local -a override_names=() failed_names=() blocked_names=() overridden_names=()
   [[ $# -ge 1 && $# -le 2 && "$pr" =~ ^[0-9]+$ ]] || { printf 'usage: tools/merge-pr.sh <pr-number>\n' >&2; return 2; }
-  [[ "$(gh api "repos/{owner}/{repo}" 2>/dev/null | jq -er '.full_name | select(type == "string") | ascii_downcase' 2>/dev/null)" == "zenowangzy/zenoforge" ]] && zenoforge=true || :
+  repo_name="$(gh api "repos/{owner}/{repo}" 2>/dev/null | jq -er '.full_name | select(type == "string" and length > 0) | ascii_downcase' 2>/dev/null)" || { merge_pr_refuse "$pr" 'could not determine the merge repository'; return 1; }; [[ "$repo_name" == zenowangzy/zenoforge ]] && zenoforge=true || :
   # The merge pins the head the gate started with, not a re-read at merge time.
   if [[ -z "$gate_sha" ]] && ! gate_sha="$(merge_pr_head_sha "$pr")"; then
     merge_pr_refuse "$pr" 'could not read the PR head to pin the merge'
@@ -594,7 +594,7 @@ merge_pr_checks_and_merge() {
   merge_pr_suite_delete_ok "$pr" "$gate_sha" || return 1
   merge_pr_revert_ok "$pr" "$gate_sha" || return 1
 
-  merge_pr_retarget_children "$pr" || return 1
+  { [[ "$zenoforge" != true ]] || merge_pr_pin_dry_ok "$pr" "$gate_sha"; } && merge_pr_retarget_children "$pr" || return $?
   merge_pr_squash "$pr" "$gate_sha" || return
   merge_pr_cancel_ci "$pr" || true
 }

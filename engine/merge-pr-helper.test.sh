@@ -10,6 +10,7 @@ gh_key_cache_root() {
 }
 merge_pr_static_scans() { return 0; }
 merge_pr_review_family() { return 0; }
+merge_pr_pin_dry_ok() { return 0; }
 ci_rollup() {
   jq -cn '
     ([{name:"cla",workflowName:"CLA"},{name:"cli",workflowName:"cli-tests"}]

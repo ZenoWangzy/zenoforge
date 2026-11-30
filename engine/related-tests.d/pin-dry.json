@@ -1,0 +1,10 @@
+{
+  "tools/zf-pin-dry.sh": ["engine/zf-pin-dry.test.sh"],
+  "tools/zf-pin-pr.sh": ["engine/merge-pr-pin-dry.test.sh", "engine/mac-autopilot/scheduler.d/merge-result-check.test.sh"],
+  "tools/zf-pin-scope.py": ["engine/merge-pr-pin-dry.test.sh"],
+  "tools/merge-pr-pin-dry.sh": ["engine/merge-pr-pin-dry.test.sh"],
+  "tools/merge-pr.sh": ["engine/merge-pr-helper.test.sh", "engine/merge-pr-pin-dry.test.sh"],
+  "tools/merge-pr-bootstrap.sh": ["engine/land-admit.test.sh", "engine/merge-pr-helper.test.sh", "engine/merge-pr-pin-dry.test.sh"],
+  "tools/pin-vecta.sh": ["tools/pin-vecta.test.sh", "engine/zf-pin-dry.test.sh"],
+  "engine/mac-autopilot/scheduler.d/engine-batch-land.sh": ["engine/mac-autopilot/scheduler.d/engine-batch-land.test.sh", "engine/mac-autopilot/scheduler.d/engine-batch-pin-ci.test.sh", "engine/mac-autopilot/scheduler.d/merge-result-check.test.sh"]
+}
