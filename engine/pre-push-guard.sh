@@ -219,16 +219,18 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       printf 'Push refused: size admission could not load its trusted counter. SPLIT: keep the branch within its admitted size.\n' >&2
       refuse size-admission-unavailable "$branch" "$local_sha" "$remote_sha" ""
     fi
-    size_count="$(source "$size_helper"; changed_lines_in_checkout "$size_root" "$size_base")"
+    size_record="$(source "$size_helper"; changed_lines_in_checkout "$size_root" "$size_base")"
     rm -f -- "$size_helper"
+    IFS=$'\t' read -r size_count generated_count <<< "$size_record"
+    [[ "$generated_count" =~ ^[0-9]+$ ]] || generated_count=0
     if [[ ! "$size_count" =~ ^[0-9]+$ ]]; then
       printf 'Push refused: size admission could not count changed lines. SPLIT: keep the branch within its admitted size.\n' >&2
       refuse size-admission-unavailable "$branch" "$local_sha" "$remote_sha" ""
     fi
     if (( size_count > size_limit )); then
-      printf 'Push refused: %s changed lines exceed the %s line limit. SPLIT: keep the first complete slice and leave the remainder for a follow-up unit.\n' \
-        "$size_count" "$size_limit" >&2
-      refuse size-admission-exceeded "$branch" "$local_sha" "$remote_sha" "" "$size_count/$size_limit"
+      printf 'Push refused: %s changed lines exceed the %s line limit; %s linguist-generated lines were excluded. SPLIT: keep the first complete slice and leave the remainder for a follow-up unit.\n' \
+        "$size_count" "$size_limit" "$generated_count" >&2
+      refuse size-admission-exceeded "$branch" "$local_sha" "$remote_sha" "" "$size_count/$size_limit; generated_lines=$generated_count"
     fi
   fi
   [[ "$remote_sha" =~ ^0+$ ]] && continue

@@ -137,8 +137,9 @@ scheduler_recut_route() ( # issue evidence-json → one durable recut route with
   route_to_recut "$1" "" "$evidence"
 )
 scheduler_size_recut() ( # issue lines limit unit branch head → one durable recut route
-  local evidence
-  evidence="$(jq -cn --argjson lines "$2" --argjson limit "$3" --arg unit "$4" --arg branch "$5" --arg head "$6" '{kind:"size-admission",lines:$lines,limit:$limit,unit:$unit,branch:$branch,head:$head}')"
+  local evidence generated_lines="${7:-0}"
+  [[ "$generated_lines" =~ ^[0-9]+$ ]] || generated_lines=0
+  evidence="$(jq -cn --argjson lines "$2" --argjson generated_lines "$generated_lines" --argjson limit "$3" --arg unit "$4" --arg branch "$5" --arg head "$6" '{kind:"size-admission",lines:$lines,generated_lines:$generated_lines,limit:$limit,unit:$unit,branch:$branch,head:$head}')"
   scheduler_recut_route "$1" "$evidence" || return 1
   REPO_DIR="$ROOT"
   source "$SCHEDULER_AGENT_LIB" || return 1
