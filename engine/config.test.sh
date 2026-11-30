@@ -260,6 +260,14 @@ printf '%s\n' '{"schema_version":3,"forbidden":["fable"]}' > "$policy_home/model
 record_review_case "configured role identity also obeys host restriction" "$(review_scheduler identity-exception)" 'refused'
 (( review_failures == 0 )) || fail "$review_failures factory policy review cases failed"
 
+engine_only_repo="$test_env_root/engine-only-target"
+engine_only_home="$test_env_root/engine-only-home"
+mkdir -p "$engine_only_repo" "$engine_only_home"
+printf '%s\n' '{"allow_roles":{"sonnet":["review_fallback"]}}' > "$engine_only_home/model-policy.json"
+check "host may allow a reviewer forbidden only by the engine default" \
+  "$(env AGENT_HOME="$engine_only_home" ZF_REPO_DIR="$engine_only_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+    bash -c 'source "$1/lib.sh"; if model_policy_model_allowed_for_role claude-sonnet-4-5 review_fallback; then printf allowed; else printf refused; fi' _ "$SCRIPT_DIR")" 'allowed'
+
 check "engine inside the target: both default to the file's location, home to ~/.zenoforge" \
   "$(resolve "$target/engine" "${unset_all[@]}")" "$target/engine|$target|$HOME/.zenoforge"
 check "ZF_ENGINE_DIR defaults to the config file's directory" \

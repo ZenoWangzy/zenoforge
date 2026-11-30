@@ -10,10 +10,22 @@ model_policy_model_allowed_for_role() {
 }
 
 model_policy_sources_allow_role() {
-  local model="$1" role="$2"
+  local model="$1" role="$2" engine_default=false
   local -a policy_files=("$MODEL_POLICY_DEFAULT")
+  if [[ "$MODEL_POLICY_DEFAULT" != "${ZF_CONFIG_ROOT:-}/model-policy.default.json" ]] && \
+    { [[ -n "${ZF_ENGINE_DIR:-}" && "$MODEL_POLICY_DEFAULT" -ef "$ZF_ENGINE_DIR/model-policy.default.json" ]] || \
+      [[ -n "${ZF_PACK_DIR:-}" && "$MODEL_POLICY_DEFAULT" -ef "$ZF_PACK_DIR/model-policy.default.json" ]]; }; then
+    engine_default=true
+  fi
   [[ ! -s "${MODEL_POLICY_FILE:-}" ]] || policy_files+=("$MODEL_POLICY_FILE")
-  jq -e -s --arg model "$model" --arg role "$role" '
+  jq -e -s --arg model "$model" --arg role "$role" --argjson engine_default "$engine_default" '
+    (if $engine_default and length > 1 then
+       .[1] as $host
+       | .[0].allow_roles |= ((. // {}) as $defaults
+           | reduce (($host.allow_roles // {}) | to_entries[]) as $entry
+               ($defaults; .[$entry.key] = ((.[$entry.key] // []) + $entry.value | unique)))
+     else . end)
+    |
     all(.[]; . as $policy
     | [(.forbidden // [])[] as $word | select(($model | ascii_downcase | contains($word | ascii_downcase))) | $word] as $matches
     | all($matches[];
