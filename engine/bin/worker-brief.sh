@@ -49,3 +49,12 @@ zf_worker_brief_check() {
     return 2
   fi
 }
+
+zf_worker_mark_issue_eligible() {
+  local brief=$1 origin=$2 transition_cli=$3 issue
+  [[ $origin == *ZenoWangzy/zenoforge* ]] || return 0
+  grep -qE '^Kind: read-only[[:space:]]*$' "$brief" && return 0
+  issue=$(sed -nE 's/^(Refs|Issue|Ticket|Zenoforge ticket)[^#]*#([1-9][0-9]*)([^0-9].*)?$/\2/p' "$brief" | head -1)
+  [[ $issue =~ ^[1-9][0-9]*$ ]] || return 0
+  ZF_REPO=ZenoWangzy/zenoforge bash "$transition_cli" "$issue" ready-for-agent zf-launch >/dev/null
+}

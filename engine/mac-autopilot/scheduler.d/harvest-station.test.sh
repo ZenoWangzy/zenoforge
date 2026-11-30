@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# The harvest group runs as its own station (scheduler.sh --harvest-station), not as the first phases of the 800-1500 s full tick.
-# Replays: the station harvests with no tick running, snapshots and commits under short ledger locks, never harvests one worker twice,
-# defers instead of racing a lock holder, excludes a second pass, writes its heartbeat; the tick skips the group only while that
-# heartbeat is fresh; live workers are visited once per sweep window; the dashboard row is computed from the pass lines.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -28,12 +24,11 @@ A="$td"; LOG="$td/scheduler.log"; UNITS="$td/units.json"; WORKERS="$td/workers.j
 STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; SCHED_LOCK="$td/.scheduler.lock"; SCHED_LOCK_HELD=false
 HARVEST_STATION_LOCK="$td/.harvest-station.lock"; PAUSE_FILE="$td/PAUSE"
 echo '{"units":[]}' > "$UNITS"
-git() { :; } # the fixture root is not a repository
+git() { :; }
 
 two_workers() { printf '%s\n' '{"workers":[{"pid":4101,"unit":"pr-1","type":"review"},{"pid":4102,"unit":"pr-2","type":"repair"}]}' > "$WORKERS"; }
 calls="$td/calls"
-harvest_worker_alive() { return 1; } # both workers have finished
-# The real harvest_workers needs reports, usage logs and GitHub; the station calls it unlocked and commits its ledger writes separately.
+harvest_worker_alive() { return 1; }
 harvest_workers() {
   [[ "${SCHED_LOCK_HELD:-false}" != true && ! -e "$SCHED_LOCK" ]] || { echo "harvest_workers ran with the ledger lock" >> "$calls"; return 1; }
   printf 'harvest local_only=%s only=%s\n' "$1" "${2:-}" >> "$calls"
@@ -54,7 +49,6 @@ for f in coord_reap_expired coord_reconcile_systemd_workers coord_reconcile_sche
 done
 reset() { rm -rf "$SCHED_LOCK" "$HARVEST_STATION_LOCK" "$A/.harvest-station-epoch" "$A/.harvest-live-epoch" "$PAUSE_FILE"; : > "$calls"; : > "$LOG"; two_workers; }
 
-# --- case 1: no tick anywhere, harvest runs unlocked, commits each worker under a short lock, then runs the follow-ups. ---
 reset
 harvest_station_tick
 [[ "$(grep -c '^harvest ' "$calls")" == 2 ]] || fail "expected one harvest per worker: $(cat "$calls")"
@@ -79,7 +73,6 @@ rm -rf "$HARVEST_STATION_LOCK"
 harvest_station_tick
 [[ "$(jq '[.workers[] | select(.harvested == true)] | length' "$WORKERS")" == 3 ]] || fail 'a later harvest batch did not collect the remaining workers'
 
-# --- case 2: a worker another pass harvested after the list was read is not harvested twice. ---
 reset
 real_candidates="$(declare -f hs_candidates)"
 hs_candidates() { printf '4101:pr-1\n4101:pr-1\n'; }
@@ -87,7 +80,6 @@ harvest_station_tick
 eval "$real_candidates"
 [[ "$(grep -c '^harvest ' "$calls")" == 1 ]] || fail "a worker was harvested twice: $(cat "$calls")"
 
-# --- case 3: the ledger lock held by a live pid (the tick) is never taken; the pass defers and keeps its own bound. ---
 reset
 mkdir "$SCHED_LOCK"; printf '%s\n' "$$" > "$SCHED_LOCK/pid"
 SECONDS=0
@@ -110,6 +102,23 @@ grep -Fxq 'self-check ledger locked=true' "$selfcheck_ledger" || fail "a finishe
 rm -rf "$SCHED_LOCK"
 
 # --- case 4: a second pass exits at once while the first runs; the first still finishes and frees its lock. ---
+harvest_workers_saved="$(declare -f harvest_workers)"
+harvest_workers() {
+  printf '%s\n' 'harvest bound spent' >> "$calls"
+  HARVEST_STATION_DEADLINE=$SECONDS
+  mkdir "$SCHED_LOCK"
+  printf '%s\n' "$$" > "$SCHED_LOCK/pid"
+}
+harvest_station_tick
+eval "$harvest_workers_saved"
+grep -Fxq 'precheck_harvest' "$calls" || fail "precheck_harvest did not run after the harvest bound: $(cat "$calls")"
+grep -Fxq 'recover_orphans' "$calls" || fail "recover_orphans did not run after the harvest bound: $(cat "$calls")"
+! grep -q 'ran without the ledger lock' "$calls" || fail "a local follow-up ran without the ledger lock: $(cat "$calls")"
+[[ "$(awk '$0 == "precheck_harvest" { print NR; exit }' "$calls")" -lt "$(awk '$0 == "harvest bound spent" { print NR; exit }' "$calls")" ]] \
+  || fail "precheck_harvest ran after the harvest bound: $(cat "$calls")"
+[[ "$(awk '$0 == "recover_orphans" { print NR; exit }' "$calls")" -lt "$(awk '$0 == "harvest bound spent" { print NR; exit }' "$calls")" ]] \
+  || fail "recover_orphans ran after the harvest bound: $(cat "$calls")"
+
 reset
 harvest_workers_real="$(declare -f harvest_workers)"
 touch "$td/hold"
@@ -117,13 +126,12 @@ harvest_workers() { : >> "$td/in-pass"; while [[ -e "$td/hold" ]]; do read -t 0.
 ( harvest_station_tick ) & first=$!
 for _ in $(seq 100); do [[ -e "$td/in-pass" ]] && break; read -t 0.1 <> <(:) || :; done
 [[ -e "$td/in-pass" ]] || fail 'the first pass never reached a harvest'
-harvest_station_tick # must return at once
+harvest_station_tick
 [[ "$(grep -c 'harvest-station done' "$LOG")" == 0 ]] || fail 'a second pass ran beside the first'
 rm -f "$td/hold"; wait "$first"
 eval "$harvest_workers_real"
 [[ ! -e "$HARVEST_STATION_LOCK" && ! -e "$SCHED_LOCK" ]] || fail 'locks left behind after the first pass'
 
-# --- case 5: both worker harvests run outside the ledger lock. ---
 reset
 between="$td/between"; : > "$between"
 harvest_workers_inner="$(declare -f harvest_workers)"
@@ -135,16 +143,14 @@ harvest_station_tick
 eval "$harvest_workers_inner"
 [[ "$(grep -c '^unlocked$' "$between")" == 2 ]] || fail "both worker harvests must run unlocked: $(cat "$between")"
 
-# --- case 6: PAUSE does not stop the station (the paused tick harvests too); a stale epoch heals. ---
 reset; touch "$PAUSE_FILE"
 harvest_station_tick
 [[ "$(grep -c '^harvest ' "$calls")" == 2 ]] || fail 'a paused pass did not harvest'
 rm -f "$PAUSE_FILE"
 
-# --- case 7: live workers are visited once per sweep window, finished ones every pass. ---
 reset
 printf '%s\n' '{"workers":[{"pid":4101,"unit":"pr-1","type":"review"},{"pid":4102,"unit":"pr-2","type":"repair"}]}' > "$WORKERS"
-harvest_worker_alive() { [[ "$(jqf -r .pid <<<"$1")" == 4101 ]]; } # 4101 still runs
+harvest_worker_alive() { [[ "$(jqf -r .pid <<<"$1")" == 4101 ]]; }
 harvest_station_tick
 grep -Fxq 'harvest local_only=false only=4101:pr-1' "$calls" || fail 'the first pass skipped the live-worker sweep'
 : > "$calls"; printf '%s\n' '{"workers":[{"pid":4101,"unit":"pr-1","type":"review"},{"pid":4103,"unit":"pr-3","type":"repair"}]}' > "$WORKERS"
@@ -154,7 +160,6 @@ harvest_station_tick
 grep -Fxq 'harvest local_only=false only=4103:pr-3' "$calls" || fail 'a finished worker waited for the live sweep'
 harvest_worker_alive() { return 1; }
 
-# --- case 8: the heartbeat gates the tick. ---
 rm -f "$A/.harvest-station-epoch"
 ! harvest_station_fresh || fail 'a missing heartbeat counted as fresh'
 echo $(( $(date +%s) - 1000 )) > "$A/.harvest-station-epoch"
@@ -162,7 +167,6 @@ echo $(( $(date +%s) - 1000 )) > "$A/.harvest-station-epoch"
 echo $(( $(date +%s) - 10 )) > "$A/.harvest-station-epoch"
 harvest_station_fresh || fail 'a recent heartbeat did not count as fresh'
 main_body="$(sed -n '/^main() {/,/^}/p' "$engine_dir/mac-autopilot/scheduler.sh")"
-# The tick runs the whole group only when the station is not fresh: every harvest-class phase and the sweeps sit inside the gate.
 gate="$(awk '/tick_harvests=true/ { g = 1 } g' <<<"$main_body" | sed -n '1,/^  phase reconcile_size_recuts/p')"
 for p in 'phase harvest_workers' 'coord_reap_expired' 'coord_reconcile_systemd_workers' 'coord_reconcile_scheduler_workers'; do
   grep -Fq "$p" <<<"$gate" || fail "the tick's gated block lacks $p"
@@ -177,14 +181,12 @@ for p in 'phase self_check_harvest' 'phase precheck_harvest' 'phase recover_orph
 done
 grep -Fq 'if [[ "$tick_harvests" == true ]]; then' <<<"$after_recut" || fail 'the tick self-check phases are not behind the same gate'
 
-# A station shares $A/.tick-phase with the full tick: its phase marks must not replace the tick's phase, which the TICK-TIMEOUT line names.
 printf '%s\n' reconcile_size_recuts > "$A/.tick-phase"
 ( SCHED_STATION=true; phase_mark harvest_workers )
 [[ "$(cat "$A/.tick-phase")" == reconcile_size_recuts ]] || fail "a station phase mark replaced the tick phase: $(cat "$A/.tick-phase")"
 ( phase_mark dispatch_pending )
 [[ "$(cat "$A/.tick-phase")" == dispatch_pending ]] || fail 'the full tick must keep marking its own phase'
 
-# --- case 9: loop.sh launches the station on its own cadence, detached, and never before it is due. ---
 hl="$fixture/loop"; mkdir -p "$hl/live" "$hl/state"
 cat > "$hl/live/scheduler.sh" <<'SH'
 #!/usr/bin/env bash
@@ -205,7 +207,6 @@ SH
 for _ in $(seq 50); do [[ -s "$hl/calls" ]] && break; command sleep 0.1; done
 [[ "$(cat "$hl/calls")" == '--harvest-station' ]] || fail "the harvest station was not launched once on cadence ($(cat "$hl/calls" 2>/dev/null))"
 
-# --- case 10: a slow refill does not block a due harvest station launch. ---
 rf="$hl/refill"; mkdir -p "$rf/live" "$rf/state"
 cat > "$rf/live/scheduler.sh" <<'SH'
 #!/usr/bin/env bash
@@ -249,7 +250,6 @@ chmod +x "$rf/live/scheduler.sh"
 [[ "$(wc -l < "$rf/refill-calls")" == 1 ]] || fail 'a slow refill was started more than once while it remained in flight'
 grep -Fxq -- '--harvest-station' "$rf/calls" || fail 'the harvest station launch was not recorded'
 
-# --- case 11: slow harvest I/O runs unlocked, and a concurrent unit move survives its delayed write. ---
 reset
 echo '{"units":[{"id":"pr-1","stage":"review","note":"before"}]}' > "$UNITS"
 echo '{"workers":[{"pid":4101,"unit":"pr-1","type":"review"}]}' > "$WORKERS"
@@ -281,7 +281,6 @@ eval "$harvest_workers_saved"
 [[ "$(jqf -r '.units[0].stage' "$UNITS")" == ready-to-merge ]] || fail 'the delayed harvest write overwrote the concurrent unit stage'
 [[ "$(jqf -r '.units[0].note' "$UNITS")" == concurrent ]] || fail 'the delayed harvest write dropped a concurrent unit field'
 
-# --- case 12: coordinator I/O is unlocked, then its claim mutation takes the ledger lock first. ---
 reset
 COORD_DIR="$td/claims"; COORD_LEASE_SECONDS=900
 coord_acquire station-systemd owner-systemd systemd-worker ticket fake.service review || fail 'could not create coordinator fixture'
