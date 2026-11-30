@@ -76,7 +76,6 @@ aged_pr_find_or_create() {
   if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then AGED_PR_REPLACEMENT="$number"; return 0; fi
   labels="$(gh label list --limit 1000 --json name --jq '.[].name' 2>/dev/null)" || return 1
   if ! grep -Fxq on-hold <<<"$labels"; then gh label create on-hold --color ededed --description 'Issue work is paused' >/dev/null 2>&1 || return 1; fi
-  # 意图票的 priority:* 标签跟到重做票上; 没有则不加, 交给 intake 判定 (它会判没有 priority 的票)。
   [[ -z "$n" ]] || prio="$(gh issue view "$n" --json labels 2>/dev/null | jqf -r '[.labels[].name | select(startswith("priority:"))][0] // empty')" || prio=""
   [[ -z "$prio" ]] || prio_args=(--label "$prio")
   url="$(scheduler_auto_filed_issue_create --title "${prefix}${intent_title}" \
