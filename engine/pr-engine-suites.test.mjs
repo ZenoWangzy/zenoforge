@@ -24,18 +24,20 @@ test('PR selections retain every suite and start at most two suite jobs', () => 
 });
 
 test('PR suites require a successful nonempty selection and macOS jobs run on main', () => {
-  const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n)/)?.[1];
+  const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   assert.match(suites, /github\.event_name != 'pull_request'.*needs\.select\.result == 'success'/);
   assert.match(suites, /needs\.select\.outputs\.suites != '\[\]'/);
-  for (const job of ['unitgen-load-macos', 'portable-shim-contract-macos']) {
-    const body = workflow.match(new RegExp(`\\n  ${job}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|$)`))?.[1];
-    assert.match(body, /github\.event_name != 'pull_request' && github\.ref == 'refs\/heads\/main'/);
-  }
+  const macos = readFileSync(new URL('../.github/workflows/engine-tests-macos.yml', import.meta.url), 'utf8');
+  const jobBody = (job) => macos.match(new RegExp(`\\n  ${job}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|\\s*$)`))?.[1];
+  assert.match(macos, /\n  push:\n    branches: \[main\]/);
+  assert.match(macos, /\n  pull_request:\n    paths:\n(?:      - .*\n)*      - engine\/portable-shim\/\*\*\n/);
+  assert.match(jobBody('unitgen-load-macos'), /^    if: github\.event_name != 'pull_request'$/m);
+  assert.doesNotMatch(jobBody('portable-shim-contract-macos'), /^    if:/m);
 });
 
 test('workflow dispatch on a branch runs the full suite matrix', () => {
-  const selection = workflow.match(/\n  select:\n([\s\S]*?)(?=\n  [\w-]+:\n)/)?.[1];
-  const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n)/)?.[1];
+  const selection = workflow.match(/\n  select:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
+  const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   assert.match(selection, /if: github\.event_name == 'pull_request'/);
   assert.match(suites, /needs: select/);
   const condition = suites.match(/^\s*if: \$\{\{ (.*?) \}\}$/m)?.[1];
