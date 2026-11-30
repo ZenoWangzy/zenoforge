@@ -266,6 +266,7 @@ scheduler_footprint_batch_run() {
           | (if $text == "" then null else (try [($text | fromjson)] catch null) end) as $pa
           | if $text != "" and $pa == null then {mode: "exact", unit: ($u | tojson)}
             elif $pa != null and ($pa[0] | type) == "array" and (($pa[0] | length) > 0) then {mode: "ok", scope: $pa[0], preserve: true}
+            elif (try ((($u.footprint // []) | length) > 0) catch false) then {mode: "exact", unit: ($u | tojson)}
             else
               (try [($st[$k] | fromjson)] catch null) as $sp
               | if $sp == null or ($sp[0] | type) != "object" then {mode: "exact", unit: ($u | tojson)}
