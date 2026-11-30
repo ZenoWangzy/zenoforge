@@ -72,4 +72,10 @@ if epoch_errors="$(maintainer_health_mail_report_contract '1970年01月01日 08:
   exit 1
 fi
 [[ "$epoch_errors" == *'epoch-date'* ]] || { printf 'not ok - epoch guard: %s\n' "$epoch_errors" >&2; exit 1; }
+if ! new_year_day_report="$(daily_perf_report_build "$AGENT_HOME" "$TMPDIR/repo" 2027-01-01 '{}' 1 2>"$TMPDIR/new-year-day-error")"; then
+  cat "$TMPDIR/new-year-day-error" >&2
+  exit 1
+fi
+[[ "$new_year_day_report" == *'今日汇总（2027年01月01日）'* ]] \
+  || { printf 'not ok - January 1 reporting day:\n%s\n' "$new_year_day_report" >&2; exit 1; }
 printf 'ok - daily perf mail localizes unknown checks and sample times and passes the output contract\n'
