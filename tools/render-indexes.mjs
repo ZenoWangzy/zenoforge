@@ -17,21 +17,23 @@ function relocateLinks(source, from, to) {
   });
 }
 
-function renderFragments(repo, target, directory, heading) {
+function renderFragments(repo, target, directory, heading, baseSource) {
   const baseFile = path.join(repo, target);
   const fragmentDir = path.join(repo, directory);
   const entries = fragments(fragmentDir).map((file) => (
     relocateLinks(read(path.join(fragmentDir, file)).trim(), fragmentDir, path.dirname(baseFile))
   ));
-  const source = read(baseFile);
+  const source = baseSource ?? read(baseFile);
   const renderedSection = source.lastIndexOf(`\n\n${heading}\n`);
   const base = renderedSection === -1 ? source : source.slice(0, renderedSection);
   return base.trimEnd() + (entries.length ? `\n\n${heading}\n${entries.join('\n')}` : '') + '\n';
 }
 
 export function renderPractices(repo = repoRoot) {
+  const index = read(path.join(repo, 'docs/agents/practices.md'));
+  const base = index.replace(/\n\n## Additional practices\n[\s\S]*$/, '');
   return renderFragments(repo, 'docs/agents/practices.md', 'docs/agents/practices.d',
-    '## Additional practices\n\n| Practice | Enforcement | Source |\n|---|---|---|');
+    '## Additional practices\n\n| Practice | Enforcement | Source |\n|---|---|---|', base);
 }
 
 export function renderAdrIndex(repo = repoRoot) {
