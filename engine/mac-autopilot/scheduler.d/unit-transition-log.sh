@@ -5,7 +5,7 @@ unit_transition_load() {
   local policy rows kind from to
   policy="${UNIT_TRANSITION_POLICY_FILE:-}"
   if [[ -z "$policy" ]]; then
-    policy="$(sched_config_file state/scheduling-policy.json 2>/dev/null)" || policy="$HERE/../state/scheduling-policy.json"
+    policy="$(sched_factory_config_file state/scheduling-policy.json 2>/dev/null)" || policy="$HERE/../state/scheduling-policy.json"
   fi
   [[ -f "$policy" && -r "$policy" ]] || { say "unit transition log off: unreadable policy $policy" || :; return 0; }
   [[ -s "$policy" ]] || { say "unit transition log off: empty policy $policy" || :; return 0; }

@@ -148,6 +148,30 @@ policy_log="$fixture/unreadable-policy.log"
 [[ "$(grep -Fc "unit transition log off: unreadable policy $unreadable_policy" "$policy_log" || true)" == 1 ]] \
   || record_failure 'unreadable policy did not emit exactly one policy-off line'
 
+factory_home="$fixture/factory-home"
+factory_repo="$fixture/factory-repo"
+mkdir -p "$factory_home/state" "$factory_repo/.zenoforge/state"
+jq '.state_machine.initial_states = ["host-policy-initial"]' "$script_dir/../state/scheduling-policy.json" \
+  > "$factory_home/state/scheduling-policy.json"
+jq '.state_machine.initial_states = ["target-policy-initial"]' "$script_dir/../state/scheduling-policy.json" \
+  > "$factory_repo/.zenoforge/state/scheduling-policy.json"
+export AGENT_HOME="$factory_home" ZF_REPO_DIR="$factory_repo" ZF_CONFIG_ROOT="$factory_repo/.zenoforge"
+export ZF_ENGINE_DIR="$script_dir/.."
+UNIT_TRANSITION_POLICY_FILE=""
+UNIT_TRANSITION_POLICY_LOADED=false
+unit_transition_load || record_failure 'factory scheduling policy resolution failed'
+[[ "$UNIT_TRANSITION_INITIAL" == *$'\nhost-policy-initial\n'* ]] \
+  || record_failure 'host scheduling policy did not win over target config'
+[[ "$UNIT_TRANSITION_INITIAL" != *target-policy-initial* ]] \
+  || record_failure 'target scheduling policy overrode factory policy'
+export AGENT_HOME="$fixture/no-factory-home"
+UNIT_TRANSITION_POLICY_LOADED=false
+unit_transition_load || record_failure 'engine scheduling policy resolution failed without a host file'
+[[ "$UNIT_TRANSITION_INITIAL" == *$'\nimplement-pending\n'* ]] \
+  || record_failure 'engine scheduling policy was not selected without a host file'
+[[ "$UNIT_TRANSITION_INITIAL" != *target-policy-initial* ]] \
+  || record_failure 'target scheduling policy overrode the engine default'
+
 if ((${#failures[@]})); then
   printf 'failed negative cases: %s\n' "${failures[*]}" >&2
   exit 1

@@ -353,6 +353,27 @@ zf_config_choices() {
   ' "$source_file" "$host_file" <<< '{}'
 }
 
+zf_factory_config_file() {
+  [[ $# -eq 1 ]] || return 2
+  local relative_path="$1" candidate host_home="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
+  [[ "$relative_path" != /* ]] || return 2
+  case "/$relative_path/" in
+    */../*) return 2 ;;
+  esac
+
+  candidate="$host_home/$relative_path"
+  if [[ -f "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  candidate="$ZF_ENGINE_DIR/$relative_path"
+  if [[ -f "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  return 1
+}
+
 zf_worker_mem_cap() {
   [[ $# -eq 1 && "$1" =~ ^mem_(high|max)$ ]] || return 2
   [[ -f "${ZF_CONFIG_ROOT:-}/config.json" ]] || return 0

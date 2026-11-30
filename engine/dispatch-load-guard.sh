@@ -20,12 +20,15 @@ dispatch_load_exceeded() {
 # An explicit HAND_PRIORITY_STATE wins; otherwise the target config copy of state/hand-priority.json,
 # then the pack, then this engine's own default.
 hand_priority_state() {
-  local candidate
+  local candidate relative_path=state/hand-priority.json host_home="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
   [[ -n "${HAND_PRIORITY_STATE:-}" ]] && { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }
-  if declare -F zf_config_file >/dev/null 2>&1 && candidate="$(zf_config_file state/hand-priority.json)"; then
+  if declare -F zf_factory_config_file >/dev/null 2>&1 && candidate="$(zf_factory_config_file "$relative_path")"; then
     printf '%s\n' "$candidate"; return 0
   fi
-  printf '%s\n' "$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/state/hand-priority.json"
+  if [[ -f "$host_home/$relative_path" ]]; then
+    printf '%s\n' "$host_home/$relative_path"; return 0
+  fi
+  printf '%s\n' "$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/$relative_path"
 }
 
 hand_dispatch_tier() {
