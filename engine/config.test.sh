@@ -155,6 +155,8 @@ check "schema-2 host overlay retains its model, restriction and bytes" "$version
 check "missing host overlay follows target updates without creating a host file" "$missing_result" 'codex:gpt-6-luna:max|codex:gpt-6-luna:high|codex:gpt-6-luna:low|codex:gpt-6-next:high|no|no'
 check "missing host overlay retains the target roadmap switch" \
   "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" bash -c 'source "$1/lib.sh"; roadmap_switch_value' _ "$SCRIPT_DIR")" 'true'
+check "triage uses the target roadmap switch without a host overlay" \
+  "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" PYTHONPATH="$SCRIPT_DIR/mac-autopilot" python3 -c 'import triage_split; print(str(triage_split.roadmap_order_on()).lower())')" 'true'
 jq '.forbidden = ["b"] | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"roles":{"work":{"model":"terra"}},"forbidden":["a"],"model_families":{"codex":["custom-*"]}}' > "$policy_home/model-policy.json"
 policy_result="$(scheduler_policy)"

@@ -77,9 +77,17 @@ def roadmap_order_on():
         return override == "true"
     policy = os.environ.get("MODEL_POLICY_FILE") or os.path.join(
         os.environ.get("AGENT_HOME") or os.environ.get("ZF_HOME") or os.path.expanduser("~/.zenoforge"), "model-policy.json")
+    default = os.environ.get("MODEL_POLICY_DEFAULT") or zf_config_file("model-policy.default.json")
+    if default is None:
+        return False
+    resolver = os.path.join(os.path.dirname(__file__), "..", "lib.d", "model-policy.sh")
     try:
-        return json.load(open(policy)).get("switches", {}).get("roadmap-order") is True
-    except (OSError, ValueError, AttributeError):
+        result = subprocess.run(
+            ["bash", "-c", 'source "$1"; MODEL_POLICY_DEFAULT="$2"; model_policy_effective_live_json "$3"',
+             "_", resolver, str(default), policy], capture_output=True, text=True, check=True,
+        )
+        return json.loads(result.stdout).get("switches", {}).get("roadmap-order") is True
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
         return False
 
 
