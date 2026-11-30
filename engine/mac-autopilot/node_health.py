@@ -1402,17 +1402,7 @@ def main():
     metrics["advisor.last_answer_age_hours"] = advisor_answer_age_hours(agent_home, repo, now)
     host_missing = host_prereqs_missing(); host_missing = None if host_missing is None else host_missing + zcode_bin_missing()
     metrics["host.prereqs_missing"] = None if host_missing is None else len(host_missing)
-    metrics["host.github_net_failures_per_hour"] = github_net_failures_per_hour(since, now); metrics[traffic_health.METRIC_ID], network_alert_detail = traffic_health.collect(agent_home)
-    traffic_baseline = traffic_health.baseline(agent_home)
-    if traffic_baseline:
-        sample_counts[traffic_health.METRIC_ID] = traffic_baseline["samples"]
-        if traffic_health.METRIC_ID not in standard_bases:
-            node, desc, _, _, _ = criteria[traffic_health.METRIC_ID]
-            criteria[traffic_health.METRIC_ID] = (node, desc, traffic_baseline["healthy"], traffic_baseline["unhealthy"], False)
-            standard_bases[traffic_health.METRIC_ID] = (
-                f"{traffic_baseline['samples']} complete UTC days {traffic_baseline['start']} through {traffic_baseline['end']}; "
-                f"median={traffic_baseline['healthy']} GB, p90={traffic_baseline['unhealthy']} GB, rounded up"
-            )
+    metrics["host.github_net_failures_per_hour"] = github_net_failures_per_hour(since, now); metrics[traffic_health.METRIC_ID], network_alert_detail = traffic_health.collect(agent_home, criteria, standard_bases, sample_counts)
     metrics["host.stale_worktrees"] = stale_worktrees(now); _, fork_detail, metrics["host.fork_rate_root_max"] = fork_rate.sample(args.json or os.path.join(a, "node-health.json"))
     closed_open = ledger_history.closed_units_open_issues(a, agent_home, units)
     metrics["intake.closed_units_open_issues"] = None if closed_open is None else len(closed_open); metrics["intake.laneless_open_issues"] = intake_laneless_health.open_laneless_count(a, repo, now, _gh_json, agent_home, intake_laneless_health.read_native_sub_issues)

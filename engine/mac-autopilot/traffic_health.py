@@ -16,23 +16,34 @@ SOURCE = {
 
 
 def complete_days(agent_home):
-    return [row for row in traffic_trend.days(agent_home) if not row["partial"]]
+    return traffic_trend.days(agent_home, count=14, complete_only=True)
 
 
-def collect(agent_home):
-    day = next(reversed(complete_days(agent_home)), None)
+def collect(agent_home, criteria=None, standard_bases=None, sample_counts=None):
+    days = complete_days(agent_home)
+    day = next(reversed(days), None)
     if day is None:
         return None, None
     categories = day["category_rx_gb"]
     largest = max(categories, key=categories.get, default=None)
     category = str(largest).replace("\r", " ").replace("\n", " ") if largest is not None else None
     detail = f"largest-category={category}" if category is not None else None
+    limits = _baseline(days)
+    if limits and criteria is not None and sample_counts is not None:
+        sample_counts[METRIC_ID] = limits["samples"]
+        if standard_bases is not None and METRIC_ID not in standard_bases:
+            node, desc, _, _, _ = criteria[METRIC_ID]
+            criteria[METRIC_ID] = (node, desc, limits["healthy"], limits["unhealthy"], False)
+            standard_bases[METRIC_ID] = (
+                f"{limits['samples']} complete UTC days {limits['start']} through {limits['end']}; "
+                f"median={limits['healthy']} GB, p90={limits['unhealthy']} GB, rounded up"
+            )
     return day["rx_gb"] + day["tx_gb"], detail
 
 
-def baseline(agent_home):
+def _baseline(days):
     observations = []
-    for row in complete_days(agent_home):
+    for row in days:
         value = row["rx_gb"] + row["tx_gb"]
         if math.isfinite(value) and value >= 0:
             observations.append((row["day"], value))
@@ -48,3 +59,7 @@ def baseline(agent_home):
         "start": observations[0][0],
         "end": observations[-1][0],
     }
+
+
+def baseline(agent_home):
+    return _baseline(complete_days(agent_home))

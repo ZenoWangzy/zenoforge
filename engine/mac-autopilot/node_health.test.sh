@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as root:
 with tempfile.TemporaryDirectory() as root:
     home = Path(root, "home")
     today = dt.datetime.now(dt.timezone.utc).date()
-    for days_ago, tenths in zip(range(7, 0, -1), (10, 20, 30, 41, 50, 62, 122)):
+    for days_ago, tenths in ((15, 10), (6, 20), (5, 30), (4, 41), (3, 50), (2, 62), (1, 122)):
         write_day(home, today - dt.timedelta(days=days_ago), tenths * 80_000_000,
             tenths * 20_000_000, {"largest": tenths * 70_000_000})
     write_day(home, today, 99_000_000_000, 0, {"partial": 99_000_000_000}, True)
@@ -72,7 +72,11 @@ with tempfile.TemporaryDirectory() as root:
     baseline = traffic_health.baseline(home)
     assert value == 12.2 and detail == "largest-category=largest", (value, detail)
     assert baseline == {"healthy": 5, "unhealthy": 7, "samples": 7,
-        "start": (today - dt.timedelta(days=7)).isoformat(), "end": (today - dt.timedelta(days=1)).isoformat()}, baseline
+        "start": (today - dt.timedelta(days=15)).isoformat(), "end": (today - dt.timedelta(days=1)).isoformat()}, baseline
+    criteria, bases, counts = {metric: node_health.CRITERIA[metric]}, {}, {}
+    traffic_health.collect(home, criteria, bases, counts)
+    assert criteria[metric][2:] == (5, 7, False) and counts[metric] == 7, (criteria, counts)
+    assert bases[metric] == f"7 complete UTC days {baseline['start']} through {baseline['end']}; median=5 GB, p90=7 GB, rounded up", bases
     row = scored(value, (baseline["healthy"], baseline["unhealthy"], False))
     assert row[-1] == "UNHEALTHY"
     runtime = Path(root, "baseline-breach")

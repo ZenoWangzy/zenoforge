@@ -13,6 +13,22 @@ def _partial(coverage):
         return bool(coverage.get("gaps") or coverage.get("partial") or coverage.get("complete") is False)
     return isinstance(coverage, str) and ("gap" in coverage.lower() or "partial" in coverage.lower())
 
+def _read_day(path, day):
+    try:
+        with open(path) as stream:
+            last = [line for line in stream.read().splitlines() if line.strip()][-1]
+        daily = json.loads(last)["daily"]
+        return {
+            "day": day.isoformat(),
+            "rx_gb": daily["rx_bytes"] / 1e9,
+            "tx_gb": daily["tx_bytes"] / 1e9,
+            "category_rx_gb": {k: v / 1e9 for k, v in (daily.get("category_rx_bytes") or {}).items()},
+            "coverage": daily.get("coverage"),
+            "partial": _partial(daily.get("coverage")),
+        }
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+
 def history(agent_home):
     """Today's hourly samples, last 180 rows: [{"t", "gbh"}]."""
     rows = []
@@ -25,24 +41,37 @@ def history(agent_home):
         pass
     return rows
 
-def days(agent_home, count=14):
-    """The last `count` UTC days, oldest first. A day with no readable totals is left out."""
+def days(agent_home, count=14, complete_only=False):
+    """Readable daily totals, oldest first; complete_only selects up to count nonpartial records."""
     out = []
     today = datetime.now(timezone.utc).date()
+    if count <= 0:
+        return out
+    if complete_only:
+        paths = []
+        try:
+            for entry in os.scandir(os.path.join(agent_home, "metrics")):
+                if not entry.is_file() or not entry.name.startswith("traffic-") or not entry.name.endswith(".jsonl"):
+                    continue
+                try:
+                    day = datetime.strptime(entry.name[8:-6], "%Y-%m-%d").date()
+                except ValueError:
+                    continue
+                if day <= today:
+                    paths.append((day, entry.path))
+        except OSError:
+            return out
+        for day, path in sorted(paths, reverse=True):
+            row = _read_day(path, day)
+            if row is None or row["partial"]:
+                continue
+            out.append(row)
+            if len(out) == count:
+                break
+        return list(reversed(out))
     for back in range(count - 1, -1, -1):
         day = today - timedelta(days=back)
-        try:
-            with open(_day_path(agent_home, day)) as stream:
-                last = [line for line in stream.read().splitlines() if line.strip()][-1]
-            daily = json.loads(last)["daily"]
-            out.append({
-                "day": day.isoformat(),
-                "rx_gb": daily["rx_bytes"] / 1e9,
-                "tx_gb": daily["tx_bytes"] / 1e9,
-                "category_rx_gb": {k: v / 1e9 for k, v in (daily.get("category_rx_bytes") or {}).items()},
-                "coverage": daily.get("coverage"),
-                "partial": _partial(daily.get("coverage")),
-            })
-        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-            continue
+        row = _read_day(_day_path(agent_home, day), day)
+        if row is not None:
+            out.append(row)
     return out
