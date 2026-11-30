@@ -1402,7 +1402,7 @@ def main():
     metrics["advisor.last_answer_age_hours"] = advisor_answer_age_hours(agent_home, repo, now)
     host_missing = host_prereqs_missing(); host_missing = None if host_missing is None else host_missing + zcode_bin_missing()
     metrics["host.prereqs_missing"] = None if host_missing is None else len(host_missing)
-    metrics["host.github_net_failures_per_hour"] = github_net_failures_per_hour(since, now); metrics[traffic_health.METRIC_ID], network_alert = traffic_health.collect(agent_home)
+    metrics["host.github_net_failures_per_hour"] = github_net_failures_per_hour(since, now); metrics[traffic_health.METRIC_ID], network_alert_detail = traffic_health.collect(agent_home)
     metrics["host.stale_worktrees"] = stale_worktrees(now); _, fork_detail, metrics["host.fork_rate_root_max"] = fork_rate.sample(args.json or os.path.join(a, "node-health.json"))
     closed_open = ledger_history.closed_units_open_issues(a, agent_home, units)
     metrics["intake.closed_units_open_issues"] = None if closed_open is None else len(closed_open); metrics["intake.laneless_open_issues"] = intake_laneless_health.open_laneless_count(a, repo, now, _gh_json, agent_home, intake_laneless_health.read_native_sub_issues)
@@ -1545,7 +1545,7 @@ def main():
         os.replace(tmp, args.json)
 
     if args.alert:
-        health_standards.write_health_alerts(a, agent_home, rows, now, live_delivery.display_value, health_doc_reference, {traffic_health.METRIC_ID: network_alert} if network_alert else {})
+        health_standards.write_health_alerts(a, agent_home, rows, now, live_delivery.display_value, health_doc_reference, {traffic_health.METRIC_ID: network_alert_detail} if network_alert_detail else {})
 
 
 if __name__ == "__main__":
