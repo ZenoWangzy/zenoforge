@@ -235,7 +235,7 @@ done
   printf '%s\n' '# fixture' > "$MAC_AUTOPILOT_SUPERVISOR_DIR/review-504.md"
   room_for() { return 0; }
   footprint_room() { return 0; }
-  pick_configured_model() { return 1; } # codex week stopped: no configured implement model, so the routed pick must take over
+  pick_configured_model() { return 1; }
   pick() { PICK_MODEL=routed-fixture; PICK_EFFORT=high; PICK_PROVIDER=claude; PICK_HARD=false; PICK_REASON=routed-primary; return 0; }
   ensure_clone() { printf '%s\n' "$fixture/repo"; }
   pre_dispatch_pr_admission() { printf '%s\n' "$fixture/repo"; }
