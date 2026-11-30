@@ -1,0 +1,1 @@
+| The issue loop and unit loop share one locked GitHub stage-label writer; the model checks one-label cardinality, exits and stale reads, while the deployed-close pair remains tracked in #2102. | test: `engine/formal/github-stage-labels/verify.test.sh`; test: `engine/formal/github-stage-labels/replay.test.sh` | [ADR-0051](../../adr/0051-github-stage-label-model.md) |
