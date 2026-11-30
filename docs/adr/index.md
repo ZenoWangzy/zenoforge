@@ -43,9 +43,16 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0050](0050-target-attributes-for-size-admission.md) | Size admission excludes target-marked generated paths and records their changed lines separately. | accepted | size admission, generated path, target branch, `linguist-generated` |
 | [0051](0051-github-stage-label-model.md) | The shared issue and unit loops are model-checked at the GitHub stage-label writer, preserving known counterexamples. | accepted | GitHub stage label, issue loop, unit loop, shared transition writer, stale read |
 | [0052](0052-dashboard-health-views-locks.md) | A full views pass renders the dashboard before health scoring under separate locks. | accepted | dashboard, health scoring, views lock, full views |
+| [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
 
 ## Added decisions
 
 | ADR | Decision | Status | Terms |
 |---|---|---|---|
 | [issue-2056-main-revert-retires-suites](issue-2056-main-revert-retires-suites.md) | When a main revert removes selectable engine suites added by the culprit, push one retirement entry per suite in a follow-up commit in the same push, keyed to the revert SHA. | accepted | main-red-revert, suite-set-check, retired-suites, baseline suite |
+
+## Added decisions
+
+| ADR | Decision | Status | Terms |
+|---|---|---|---|
+| [issue-2078-scheduler-tick-guard](issue-2078-scheduler-tick-guard.md) | Loop-launched and direct full scheduler ticks take the same nonblocking process-owned record lock for the whole tick. A competing full tick returns 75; the loop follows its existing retry cadence. The lock survives exec but is not inherited on fork, so it ends with the full tick even when detached children remain. | accepted | unit loop, full tick, scheduler lock, timeout, detached worker, station |

@@ -98,6 +98,113 @@ intake_candidates_cache_write() {
       <"$rows_file" >"$json_tmp" && mv -f -- "$json_tmp" "$cache_file"
   )
 }
+declare -gA INTAKE_SKIP_LEDGER=()
+INTAKE_SKIP_LEDGER_DIRTY=false
+INTAKE_SKIP_LEDGER_LOADED=false
+intake_skip_ledger_load() {
+  local file="$A/intake-skip-ledger.jsonl" rows issue gate reason next_check ready_since
+  INTAKE_SKIP_LEDGER=(); INTAKE_SKIP_LEDGER_DIRTY=false; INTAKE_SKIP_LEDGER_LOADED=true
+  [[ -r "$file" ]] || return 0
+  rows="$(jq -r 'select((.issue | type) == "number") | [.issue, (.gate // ""), (.reason // ""), (.next_check // ""), (.ready_since_epoch // 0)] | @tsv' "$file" 2>/dev/null)" || return 0
+  while IFS=$'\t' read -r issue gate reason next_check ready_since; do
+    [[ "$issue" =~ ^[1-9][0-9]*$ ]] || continue
+    INTAKE_SKIP_LEDGER[$issue]="${gate}"$'\t'"${reason}"$'\t'"${next_check}"$'\t'"${ready_since}"
+  done <<<"$rows"
+}
+intake_skip_ledger_record() {
+  local issue="$1" gate="$2" reason="$3" next_check="$4" ready_since="${5:-}" old_gate old_reason old_next old_ready
+  [[ "${INTAKE_SKIP_LEDGER_LOADED:-false}" == true ]] || intake_skip_ledger_load
+  [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 0
+  if ! [[ "$ready_since" =~ ^[1-9][0-9]*$ ]]; then
+    if [[ -n "${INTAKE_SKIP_LEDGER[$issue]+x}" ]]; then
+      IFS=$'\t' read -r old_gate old_reason old_next old_ready <<<"${INTAKE_SKIP_LEDGER[$issue]}"
+    fi
+    if [[ "${old_ready:-}" =~ ^[1-9][0-9]*$ ]]; then ready_since="$old_ready"; else ready_since="${NOW_EPOCH:-$(date +%s)}"; fi
+  fi
+  INTAKE_SKIP_LEDGER[$issue]="${gate}"$'\t'"${reason}"$'\t'"${next_check}"$'\t'"${ready_since}"
+  INTAKE_SKIP_LEDGER_DIRTY=true
+}
+intake_skip_ledger_remove() {
+  local issue="$1"
+  [[ "${INTAKE_SKIP_LEDGER_LOADED:-false}" == true ]] || intake_skip_ledger_load
+  [[ -n "${INTAKE_SKIP_LEDGER[$issue]+x}" ]] || return 0
+  unset 'INTAKE_SKIP_LEDGER[$issue]'
+  INTAKE_SKIP_LEDGER_DIRTY=true
+}
+intake_skip_ledger_save() {
+  local file="$A/intake-skip-ledger.jsonl" tmp rows issue gate reason next_check ready_since
+  [[ "${INTAKE_SKIP_LEDGER_DIRTY:-false}" == true ]] || return 0
+  mkdir -p "$A" || return 1
+  tmp="$file.tmp.$BASHPID"
+  rows="$(for issue in "${!INTAKE_SKIP_LEDGER[@]}"; do
+    IFS=$'\t' read -r gate reason next_check ready_since <<<"${INTAKE_SKIP_LEDGER[$issue]}"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$issue" "$gate" "$reason" "$next_check" "$ready_since"
+  done | sort -t $'\t' -k5,5n -k1,1n)"
+  if [[ -n "$rows" ]]; then
+    printf '%s\n' "$rows" | jq -Rn 'inputs | split("\t") | {issue:(.[0] | tonumber),gate:.[1],reason:.[2],next_check:.[3],ready_since_epoch:(.[4] | tonumber)}' > "$tmp" || { rm -f -- "$tmp"; return 1; }
+  else
+    : > "$tmp" || return 1
+  fi
+  mv -f -- "$tmp" "$file" || { rm -f -- "$tmp"; return 1; }
+  INTAKE_SKIP_LEDGER_DIRTY=false
+}
+intake_skip_ledger_reorder_rows() {
+  local rows="${1:-}" line issue lane title labels issue64 updated_at ready_since gate reason next_check ledger_ready ordered_id
+  local waiting out=""
+  local -A row_by_issue=() age_by_issue=() emitted=()
+  local -a issue_order=()
+  [[ "${INTAKE_SKIP_LEDGER_LOADED:-false}" == true ]] || intake_skip_ledger_load
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    IFS=$'\t' read -r issue lane title labels issue64 updated_at ready_since <<<"$line"
+    [[ "$issue" =~ ^[1-9][0-9]*$ ]] || continue
+    [[ -n "${row_by_issue[$issue]+x}" ]] || issue_order+=("$issue")
+    row_by_issue[$issue]="$line"
+    age_by_issue[$issue]="$ready_since"
+  done <<<"$rows"
+  waiting="$(for issue in "${!INTAKE_SKIP_LEDGER[@]}"; do
+    [[ -n "${row_by_issue[$issue]+x}" ]] || continue
+    IFS=$'\t' read -r gate reason next_check ledger_ready <<<"${INTAKE_SKIP_LEDGER[$issue]}"
+    ready_since="${age_by_issue[$issue]}"
+    [[ "$ready_since" =~ ^[0-9]+$ ]] || ready_since="$ledger_ready"
+    [[ "$ready_since" =~ ^[0-9]+$ ]] || ready_since=0
+    printf '%s\t%s\n' "$ready_since" "$issue"
+  done | sort -t $'\t' -k1,1n -k2,2n | cut -f2)"
+  while IFS= read -r ordered_id; do
+    [[ -n "$ordered_id" && -n "${row_by_issue[$ordered_id]+x}" ]] || continue
+    out+="${out:+$'\n'}${row_by_issue[$ordered_id]}"
+    emitted[$ordered_id]=true
+  done <<<"$waiting"
+  for issue in "${issue_order[@]}"; do
+    [[ -n "${emitted[$issue]+x}" ]] && continue
+    out+="${out:+$'\n'}${row_by_issue[$issue]}"
+  done
+  printf '%s' "$out"
+}
+intake_skip_ledger_reorder_file() {
+  local file="$1" rows tmp
+  [[ "${INTAKE_SKIP_LEDGER_LOADED:-false}" == true ]] || intake_skip_ledger_load
+  rows="$(cat "$file")" || return 1
+  rows="$(intake_skip_ledger_reorder_rows "$rows")"
+  tmp="$file.reordered.$BASHPID"
+  if [[ -n "$rows" ]]; then printf '%s\n' "$rows" > "$tmp"; else : > "$tmp"; fi
+  mv -f -- "$tmp" "$file" || { rm -f -- "$tmp"; return 1; }
+}
+intake_skip_ledger_reconcile_file() {
+  local file="$1" line issue lane title labels issue64 updated_at ready_since
+  local -A current=()
+  [[ "${INTAKE_SKIP_LEDGER_LOADED:-false}" == true ]] || intake_skip_ledger_load
+  intake_skip_ledger_reorder_file "$file" || return 1
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    IFS=$'\t' read -r issue lane title labels issue64 updated_at ready_since <<<"$line"
+    [[ "$issue" =~ ^[1-9][0-9]*$ ]] && current[$issue]=true
+  done <"$file"
+  for issue in "${!INTAKE_SKIP_LEDGER[@]}"; do
+    [[ -n "${current[$issue]+x}" ]] || intake_skip_ledger_remove "$issue"
+  done
+  intake_skip_ledger_save
+}
 intake_skip() {
   intake_skip_counts[$1]=$(( ${intake_skip_counts[$1]:-0} + 1 )); intake_mark "skip_$1"
   if [[ "${2:-}" != cached && -n "${issue_updated_at:-}" && "${n:-}" =~ ^[0-9]+$ ]]; then
