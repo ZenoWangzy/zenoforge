@@ -348,26 +348,6 @@ self_check_failure_class() { # log → short class of the first failure line
 }
 self_check_red_to_repair() { local hint="The deterministic self-check failed. Full output from $2:"$'\n'"$(cat "$2" 2>/dev/null || true)"
   set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .stage=\"repair-pending\""; }
-self_check_yield() {
-  [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]] || { scheduler_lock_yield_between_units; return; }
-  [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 0
-  scheduler_queue_clear "" && return 0
-  release_scheduler_lock
-  SCHEDULER_LOCK_YIELDED=true
-  local n wait_s
-  for n in 1 2 3; do
-    wait_s=$(( HARVEST_STATION_DEADLINE - SECONDS )); (( wait_s > 0 )) || break
-    (( wait_s < ${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20} )) || wait_s=${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20}
-    if acquire_scheduler_lock_wait "$wait_s"; then
-      LIVE_WORKER_CACHE_UNTIL=0
-      TICK_ACTIVE_FOOTPRINTS_VALID=false
-      TICK_FOOTPRINT_CONFLICT_VALID=false
-      return 0
-    fi
-  done
-  say "self-check round abandoned: ledger lock not retaken within the station budget"
-  return 1
-}
 self_check_harvest() {
   local id pid out start status fixes sid model verification_json verification_update reason_update checked_head sha defer_rc defer_rc_update
   while IFS=$'\t' read -r id pid out start; do
