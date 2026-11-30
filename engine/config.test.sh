@@ -268,6 +268,18 @@ check "host may allow a reviewer forbidden only by the engine default" \
   "$(env AGENT_HOME="$engine_only_home" ZF_REPO_DIR="$engine_only_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
     bash -c 'source "$1/lib.sh"; if model_policy_model_allowed_for_role claude-sonnet-4-5 review_fallback; then printf allowed; else printf refused; fi' _ "$SCRIPT_DIR")" 'allowed'
 
+implicit_scheduler_reviewer() {
+  env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE -u ZF_ENGINE_DIR -u ZF_CONFIG_ROOT \
+    AGENT_HOME="$engine_only_home" ZF_REPO_DIR="$1" MAC_AUTOPILOT_ROOT="$1" \
+    MAC_AUTOPILOT_SUPERVISOR_DIR="$test_env_root" MAC_AUTOPILOT_RUNTIME_DIR="$policy_runtime" \
+    AUTOPI_TEST_LIBRARY_ONLY=true bash -c 'source "$1/mac-autopilot/scheduler.sh"; if model_policy_model_allowed_for_role claude-sonnet-4-5 review_fallback; then printf allowed; else printf refused; fi' _ "$SCRIPT_DIR"
+}
+linked_policy_repo="$test_env_root/linked-policy-target"
+mkdir -p "$linked_policy_repo/.zenoforge"
+ln -s "$SCRIPT_DIR/model-policy.default.json" "$linked_policy_repo/.zenoforge/model-policy.default.json"
+check "standalone scheduler keeps a linked target policy restriction" "$(implicit_scheduler_reviewer "$linked_policy_repo")" 'refused'
+check "standalone scheduler permits the host reviewer with implicit engine defaults" "$(implicit_scheduler_reviewer "$engine_only_repo")" 'allowed'
+
 check "engine inside the target: both default to the file's location, home to ~/.zenoforge" \
   "$(resolve "$target/engine" "${unset_all[@]}")" "$target/engine|$target|$HOME/.zenoforge"
 check "ZF_ENGINE_DIR defaults to the config file's directory" \

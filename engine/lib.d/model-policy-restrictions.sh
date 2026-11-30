@@ -10,11 +10,14 @@ model_policy_model_allowed_for_role() {
 }
 
 model_policy_sources_allow_role() {
-  local model="$1" role="$2" engine_default=false
+  local model="$1" role="$2" engine_default=false policy_dir engine_dir target_root
   local -a policy_files=("$MODEL_POLICY_DEFAULT")
-  if [[ "$MODEL_POLICY_DEFAULT" != "${ZF_CONFIG_ROOT:-}/model-policy.default.json" ]] && \
-    { [[ -n "${ZF_ENGINE_DIR:-}" && "$MODEL_POLICY_DEFAULT" -ef "$ZF_ENGINE_DIR/model-policy.default.json" ]] || \
-      [[ -n "${ZF_PACK_DIR:-}" && "$MODEL_POLICY_DEFAULT" -ef "$ZF_PACK_DIR/model-policy.default.json" ]]; }; then
+  policy_dir="${MODEL_POLICY_DEFAULT%/*}"
+  engine_dir="${ZF_ENGINE_DIR:-${BASH_SOURCE[0]%/*}/..}"
+  target_root="${ZF_CONFIG_ROOT:-${ZF_REPO_DIR:-${MAC_AUTOPILOT_ROOT:-}}/.zenoforge}"
+  if [[ "$MODEL_POLICY_DEFAULT" != "$target_root/model-policy.default.json" ]] && \
+    { [[ "$policy_dir" -ef "$engine_dir" ]] || \
+      [[ -n "${ZF_PACK_DIR:-}" && "$policy_dir" -ef "$ZF_PACK_DIR" ]]; }; then
     engine_default=true
   fi
   [[ ! -s "${MODEL_POLICY_FILE:-}" ]] || policy_files+=("$MODEL_POLICY_FILE")
