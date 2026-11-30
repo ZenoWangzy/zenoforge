@@ -27,7 +27,6 @@ declare -F tick_step_lock_run >/dev/null 2>&1 \
 
 jqf() { jq "$@"; }
 dispatch_order() { printf '%s\n' "$unit"; }
-dispatch_prepare_order() { ordered="$(dispatch_order)"; }
 dispatch_unit_tier() { printf '4\n'; }
 ticket_budget_reason() { :; }
 loop_rounds() { printf '0\n'; }
@@ -54,6 +53,22 @@ tick_pr_branch() {
   printf 'pr-branch-lookup\n' >> "$DISPATCH_QUEUE_FOOTPRINT_EVENTS"
   printf 'topic/issue-2095\n'
 }
+
+if ! ( dispatch_order() { printf 'WIP_COUNT=0\n'; }; dispatch_pending true ) > "$test_env_root/empty-order.log" 2>&1; then
+  cat "$test_env_root/empty-order.log" >&2
+  printf 'FAIL: dispatch with an empty order did not complete under nounset\n' >&2
+  exit 1
+fi
+[[ ! -s "$events" ]] || { printf 'FAIL: empty dispatch order processed a unit\n' >&2; exit 1; }
+printf 'PASS: empty dispatch order completed under nounset\n'
+
+if ! ( dispatch_prepare_order() { return 1; }; dispatch_pending true ) > "$test_env_root/failed-order.log" 2>&1; then
+  cat "$test_env_root/failed-order.log" >&2
+  printf 'FAIL: dispatch with an unset order did not complete under nounset\n' >&2
+  exit 1
+fi
+[[ ! -s "$events" ]] || { printf 'FAIL: failed dispatch order processed a unit\n' >&2; exit 1; }
+printf 'PASS: failed dispatch ordering left an empty order under nounset\n'
 
 # A new callee is not this test's subject: it asserts the footprint order below, and bash still names an unknown one on stderr.
 dispatch_pending true >/dev/null || :
