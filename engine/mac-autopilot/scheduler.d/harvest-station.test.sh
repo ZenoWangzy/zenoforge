@@ -101,7 +101,6 @@ eval "$harvest_workers_stub"; eval "$self_check_harvest_stub"
 grep -Fxq 'self-check ledger locked=true' "$selfcheck_ledger" || fail "a finished self-check did not reach the ledger when harvest_workers used the whole budget: $(cat "$selfcheck_ledger")"
 rm -rf "$SCHED_LOCK"
 
-# --- case 4: a second pass exits at once while the first runs; the first still finishes and frees its lock. ---
 harvest_workers_saved="$(declare -f harvest_workers)"
 harvest_workers() {
   printf '%s\n' 'harvest bound spent' >> "$calls"
