@@ -185,8 +185,9 @@ model_policy_require_stage_identity() {
 
 model_policy() {
   local action="${1:-}" arg="${2:-}" field="${3:-}" override effective_policy identity fallback primary_identity selected_model
-  if [ "$action" = "source-check" ]; then
-    [[ -z "${MODEL_POLICY_DEFAULT_REFUSED:-}" ]] && model_policy_validate_file "$MODEL_POLICY_DEFAULT" || { echo "model_policy: versioned policy is invalid" >&2; return 1; }
+  if { [ "$action" = "source-check" ] && [[ -n "${MODEL_POLICY_DEFAULT_REFUSED:-}" ]]; } || ! model_policy_validate_file "$MODEL_POLICY_DEFAULT"; then
+    echo "model_policy: versioned policy is invalid" >&2
+    return 1
   fi
   effective_policy="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" 2>/dev/null)" || {
     echo "model_policy: persistent policy is invalid or contains a forbidden model" >&2
