@@ -1,0 +1,1 @@
+| A full scheduler tick holds a separate nonblocking lock until it finishes; a competing tick retries without stopping independent stations or retaining the lock in detached children. | test: `engine/mac-autopilot/scheduler-tick-overlap.test.sh` | [ADR](../../adr/issue-2078-scheduler-tick-guard.md) |

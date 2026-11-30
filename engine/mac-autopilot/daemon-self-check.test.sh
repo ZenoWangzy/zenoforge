@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 # daemon-self-check.sh: a supervised loop is stale only when its own script or a file it sources differs from the live copy.
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/daemon-self-check-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/daemon-self-check-test.XXXXXX"); trap 'rm -rf "$tmp" "$test_env_root"' EXIT
 fail() { echo "daemon-self-check.test.sh: $*" >&2; exit 1; }
 source "$here/daemon-self-check.sh"
 files=(loop.sh env.sh ../conf.sh)

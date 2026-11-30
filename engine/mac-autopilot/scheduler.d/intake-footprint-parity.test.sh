@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/test-env.sh"
+
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+repo="$(cd -- "$here/../.." && pwd -P)"
+fixture="$test_env_root/intake-footprint"
+mkdir -p "$fixture/supervisor/autopi/alerts" "$fixture/agent/state"
+export MAC_AUTOPILOT_ROOT="$repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
+export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi" AGENT_HOME="$fixture/agent"
+export AUTOPI_TEST_LIBRARY_ONLY=true
+cp "$here/config.template.json" "$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
+printf '%s\n' '{"workers":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/workers.json"
+python3 - "$MAC_AUTOPILOT_RUNTIME_DIR/units.json" "$AGENT_HOME/state" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+states = Path(sys.argv[2])
+(states / "4.json").write_text(json.dumps({"expected_paths": ["engine/mac-autopilot/scheduler.sh", "docs/absent.md"]}))
+(states / "5.json").write_text(json.dumps({"expected_packages": ["packages/example/nested/", "docs/"]}))
+(states / "8.json").write_text("not json")
+(states / "10.json").write_text(json.dumps({"expected_paths": ["engine/mac-autopilot/scheduler.sh"]}))
+units = [
+    {"id": "pr-diff", "issue": 1, "footprint_source": "pr-diff", "footprint": ["new/path"]},
+    {"id": "write-end", "issue": 2, "history": [{"stage": "write-end", "result": '["new/actual"]'}]},
+    {"id": "ledger", "issue": 3, "footprint": ["engine/mac-autopilot/scheduler.sh", "docs/absent.md"]},
+    {"id": "state-paths", "issue": 4},
+    {"id": "state-packages", "issue": 5},
+    {"id": "unit-and-body", "issue": 6, "expected_paths": ["engine/mac-autopilot/scheduler.sh"], "task": "## Key Files\n- docs/design/AGENT-SCALE-PRINCIPLES.md\n## Other\nignored.md"},
+    {"id": "label-body", "issue": 7, "task": "Fix paths: engine/mac-autopilot/scheduler.sh\nNotes:\nignored.md"},
+    {"id": "bad-state", "issue": 8, "expected_packages": ["docs/design/"]},
+    {"id": "empty", "issue": 9},
+    {"id": "float-issue", "issue": 10.0},
+    {"id": "null-history", "issue": 11, "history": [None, {"stage": "implement"}]},
+    {"id": "pr-null-history", "issue": 12, "footprint_source": "pr-diff", "footprint": ["new/pr"], "history": [None, {"stage": "implement"}]},
+]
+for unit in units:
+    unit.setdefault("task", "work")
+    unit.setdefault("history", [])
+    unit["stage"] = "implement-pending"
+units += [
+    {"id": "supervisor", "stage": "implement-pending", "task": "work", "supervisor_owned": True},
+    {"id": "blank", "stage": "implement-pending", "task": ""},
+    {"id": "size", "stage": "repair-pending", "history": [{"stage": "supervisor-escalated", "result": "size admission: too large"}]},
+    {"id": "review", "stage": "review-pending"},
+]
+Path(sys.argv[1]).write_text(json.dumps({"units": units}) + "\n")
+PY
+source "$here/scheduler.sh"
+unset AUTOPI_TEST_LIBRARY_ONLY
+active_footprint_snapshot() { printf '[]\n'; }
+expected="$fixture/expected.jsonl"
+: > "$expected"
+while IFS= read -r unit; do
+  id="$(jq -r .id <<<"$unit")"
+  scope="$(scheduler_footprint "$unit")"
+  jq -cn --arg id "$id" --argjson scope "$scope" '{id:$id,stage:"implement-pending",footprint:$scope}' >> "$expected"
+done < <(jq -c '.units[0:12][]' "$UNITS")
+intake_footprint_snapshot > "$fixture/actual.json"
+jq -s 'sort_by(.id)' "$expected" > "$fixture/expected.json"
+jq 'sort_by(.id)' "$fixture/actual.json" > "$fixture/sorted.json"
+cmp "$fixture/expected.json" "$fixture/sorted.json" || { echo 'FAIL: batched footprint decisions differ from the existing resolver' >&2; exit 1; }
+jq -e 'length == 12 and any(.[]; .id == "pr-diff" and .footprint == ["new/path"]) and any(.[]; .id == "write-end" and .footprint == ["new/actual"]) and any(.[]; .id == "empty" and .footprint == [])' "$fixture/actual.json" >/dev/null
+if ( SCHEDULER_SCOPE_LIB_DIR="$fixture/missing"; intake_footprint_snapshot >/dev/null 2>&1 ); then
+  echo 'FAIL: intake proceeded without its scope policy' >&2
+  exit 1
+fi
+printf 'PASS: batched intake scopes match existing dispatch decisions\n'

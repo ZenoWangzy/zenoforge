@@ -170,45 +170,8 @@ predecessor_candidates() { # 停在前置上的单元：先把前置 issue 批�
       | "\(.number)\t\(if any(.labels[]; .name=="pipeline-system") then "direct-main" else "pr" end)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\(. | @base64)"' <<<"$response"
   done
 }
-intake_footprint_snapshot() { # footprint holders under the shared stage rule: live writers plus queued writers
-  local tmpdir active active_file owners_file candidates_file owner_rows_file scope_file unit id stage encoded
-  tmpdir="$(mktemp -d)" || return 1
-  active_file="$tmpdir/active-owners.json"
-  owners_file="$tmpdir/owners.json"
-  candidates_file="$tmpdir/candidates.jsonl"
-  owner_rows_file="$tmpdir/owner-rows.jsonl"
-  scope_file="$tmpdir/scope.json"
-  active="$(active_footprint_snapshot)" || { rm -rf -- "$tmpdir"; return 1; }
-  jqf -c 'map({id,stage,footprint})' <<<"$active" > "$active_file" \
-    || { rm -rf -- "$tmpdir"; return 1; }
-  jqf -c '.[]' "$active_file" > "$owner_rows_file" \
-    || { rm -rf -- "$tmpdir"; return 1; }
-  # Read units.json once. The streamed full unit is used only to calculate its
-  # footprint; the persisted owner census contains id, stage, and footprint.
-  jqf -r --argjson queued "$FOOTPRINT_QUEUED_WRITER_STAGES" --slurpfile owners "$active_file" '.units[]
-    | select(.stage as $s | $queued | index($s) != null)
-    | select((.supervisor_owned // false) != true)
-    | select(.stage != "implement-pending" or (.task // "") != "")
-    | select(. as $u | (any($owners[0][]; .id==$u.id) | not))
-    | select(((.history // [] | last // {}) as $last
-        | $last.stage == "supervisor-escalated"
-          and (($last.result // "") | startswith("size admission:"))) | not)
-    | [.id,.stage,(. | @base64)] | @tsv' "$UNITS" > "$candidates_file" \
-    || { rm -rf -- "$tmpdir"; return 1; }
-  while IFS=$'\t' read -r id stage encoded; do
-    [[ -n "$id" && -n "$encoded" ]] || continue
-    unit="$(printf '%s' "$encoded" | base64 -d)" \
-      || { rm -rf -- "$tmpdir"; return 1; }
-    scheduler_footprint "$unit" > "$scope_file" \
-      || { rm -rf -- "$tmpdir"; return 1; }
-    jqf -cn --arg id "$id" --arg stage "$stage" --slurpfile scope "$scope_file" \
-      '{id:$id,stage:$stage,footprint:$scope[0]}' >> "$owner_rows_file" \
-      || { rm -rf -- "$tmpdir"; return 1; }
-  done < "$candidates_file"
-  jqf -cs '.' "$owner_rows_file" > "$owners_file" || { rm -rf -- "$tmpdir"; return 1; }
-  if ! cat "$owners_file"; then rm -rf -- "$tmpdir"; return 1; fi
-  rm -rf -- "$tmpdir"
-}
+source "${BASH_SOURCE[0]%/*}/intake-footprint.sh"
+
 intake_eligible_filter() { # Shared jq predicate for startable pending and eligible upstream units.
   cat <<'JQ'
     | select((.footprint_wait_owner // "") == "")

@@ -1,9 +1,16 @@
 {
-  "engine/mac-autopilot/scheduler.sh": ["engine/mac-autopilot/scheduler-tick-latency.test.sh"],
+  "engine/mac-autopilot/scheduler.sh": ["engine/mac-autopilot/scheduler-tick-latency.test.sh", "engine/mac-autopilot/scheduler-config-snapshot.test.sh", "engine/mac-autopilot/scheduler-init-budget.test.sh"],
   "engine/mac-autopilot/scheduler.d/tick-steps.sh": ["engine/mac-autopilot/scheduler.d/dispatch-why.test.sh", "engine/mac-autopilot/scheduler-tick-latency.test.sh", "engine/mac-autopilot/worker-step-lock-fd.test.sh"],
   "engine/mac-autopilot/scheduler.d/worker-scope.sh": ["engine/mac-autopilot/worker-step-lock-fd.test.sh"],
   "engine/mac-autopilot/scheduler.d/orphan-prs.sh": ["engine/mac-autopilot/aged-pr-lifecycle.test.sh", "engine/mac-autopilot/scheduler.test.sh"],
-  "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": ["engine/mac-autopilot/scheduler.d/footprint-convoy.test.sh", "engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh", "engine/mac-autopilot/scheduler.d/dispatch-station.test.sh", "engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh", "engine/mac-autopilot/proof-browser-health.test.sh"],
+  "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": ["engine/mac-autopilot/scheduler.d/footprint-convoy.test.sh", "engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh", "engine/mac-autopilot/scheduler.d/dispatch-station.test.sh", "engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh", "engine/mac-autopilot/proof-browser-health.test.sh", "engine/mac-autopilot/scheduler-fork-census.test.sh"],
   "engine/mac-autopilot/scheduler.d/dispatch-station.sh": ["engine/mac-autopilot/scheduler.d/dispatch-station.test.sh"],
-  "engine/mac-autopilot/loop.sh": ["engine/mac-autopilot/scheduler.d/dispatch-station.test.sh"]
+  "engine/mac-autopilot/scheduler.d/config-snapshot.sh": ["engine/mac-autopilot/scheduler-config-snapshot.test.sh", "engine/mac-autopilot/scheduler-init-budget.test.sh"],
+  "engine/mac-autopilot/scheduler.d/tick-guard.sh": ["engine/mac-autopilot/scheduler-tick-overlap.test.sh", "engine/mac-autopilot/scheduler-tick-latency.test.sh"],
+  "engine/mac-autopilot/scheduler.d/tick-guard.py": ["engine/mac-autopilot/scheduler-tick-overlap.test.sh"],
+  "engine/mac-autopilot/scheduler.d/intake-footprint.sh": ["engine/mac-autopilot/scheduler-fork-census.test.sh", "engine/mac-autopilot/scheduler.d/jqf-argv-growth.test.sh", "engine/mac-autopilot/scheduler.d/intake-footprint-parity.test.sh"],
+  "engine/mac-autopilot/scheduler.d/intake-index.sh": ["engine/mac-autopilot/scheduler.d/intake-index-cache.test.sh", "engine/mac-autopilot/intake-handoff-skip.test.sh"],
+  "engine/mac-autopilot/scheduler.d/health-release.sh": ["engine/mac-autopilot/scheduler-cpu.test.sh", "engine/mac-autopilot/scheduler-init-budget.test.sh"],
+  "engine/mac-autopilot/scheduler-fork-census.py": ["engine/mac-autopilot/scheduler-init-budget.test.sh"],
+  "engine/mac-autopilot/loop.sh": ["engine/mac-autopilot/scheduler.d/dispatch-station.test.sh", "engine/mac-autopilot/scheduler-tick-overlap.test.sh", "engine/mac-autopilot/daemon-self-check.test.sh"]
 }

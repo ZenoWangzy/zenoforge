@@ -4,10 +4,20 @@
 # ran one jq over the whole ledger per row (1.9 s per row on 2026-11-08). One jq pass fills these; they reload only when the view file changes.
 # Tables are used for plain numeric issue/PR keys only; anything else, or an episode the tables cannot hold, takes the per-row jq.
 intake_index_load() {
-  local view sig rows i=0 issue bkey id stage pr ep prnum iany refd
+  local view sig rows i=0 issue bkey id stage pr ep prnum iany refd marker='' marker_tmp
+  [[ -z "${ZF_PRODUCTION_DEPLOYMENT_CACHE_DIR:-}" ]] || marker="$ZF_PRODUCTION_DEPLOYMENT_CACHE_DIR/.intake-index.$BASHPID"
+  if [[ -n "$marker" && -n "$ix_sig" && "$UNITS.view" -nt "$UNITS" && "$UNITS.view" -ef "$marker" ]]; then (( ix_ok )); return; fi
   view="$(intake_units_view)"
-  sig="$(stat -c '%i %s %y' -- "$view" 2>/dev/null)" || sig=''
-  if [[ -n "$sig" && "$sig" == "$ix_sig" ]]; then (( ix_ok )); return; fi
+  if [[ -n "$marker" && "$view" == "$UNITS.view" ]]; then
+    marker_tmp="$marker.$RANDOM"
+    if [[ "$view" -ef "$marker" ]]; then view="$marker"; sig="$marker"
+    elif ln -- "$view" "$marker_tmp" 2>/dev/null && mv -f -- "$marker_tmp" "$marker"; then view="$marker"; sig="$marker"
+    else rm -f -- "$marker_tmp"; marker=''; fi
+  else marker=''; fi
+  if [[ -z "$marker" ]]; then
+    sig="$(stat -c '%i %s %y' -- "$view" 2>/dev/null)" || sig=''
+    if [[ -n "$sig" && "$sig" == "$ix_sig" ]]; then (( ix_ok )); return; fi
+  fi
   ix_sig="$sig"; ix_ok=0; ix_issue=(); ix_branch=(); ix_pr=(); ix_id=(); ix_stage=(); ix_prn=(); ix_ep=(); ix_prnum=(); ix_iany=(); ix_ref=()
   rows="$(jqf -r '.units | if any(.[]; ((.hold_handoff_episode | strings | test("[\n\u001f]")) or (.id | strings | test("[][\\\\\"$`[:space:]\u0001-\u001f]")))) then "UNSAFE" else
       (.[] | [(if (.issue | type) == "number" then (.issue | tostring) else "-" end),
