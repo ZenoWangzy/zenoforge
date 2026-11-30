@@ -1,0 +1,4 @@
+{
+  "engine/related-tests.d/revert-catchability.json": ["engine/focused-test-paths.test.mjs"],
+  "tools/measure-revert-catchability.sh": ["engine/revert-suite-catchability.test.mjs"]
+}
