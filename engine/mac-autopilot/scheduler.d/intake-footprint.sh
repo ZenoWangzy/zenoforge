@@ -1,12 +1,11 @@
 intake_footprint_snapshot() {
-  local tmpdir active active_file owners_file candidates_file fallback_file fallback_input scope_file unit index rows
+  local tmpdir active active_file owners_file candidates_file fallback_file fallback_input unit index rows
   tmpdir="$(mktemp -d)" || return 1
   active_file="$tmpdir/active-owners.json"
   owners_file="$tmpdir/owners.json"
   candidates_file="$tmpdir/candidates.jsonl"
   fallback_file="$tmpdir/fallback.jsonl"
   fallback_input="$tmpdir/fallback-input"
-  scope_file="$tmpdir/scope.json"
   active="$(active_footprint_snapshot)" || { rm -rf -- "$tmpdir"; return 1; }
   jqf -c 'map({id,stage,footprint})' <<<"$active" > "$active_file" \
     || { rm -rf -- "$tmpdir"; return 1; }
@@ -41,14 +40,10 @@ intake_footprint_snapshot() {
     (scheduler_scope_lib selection-scope) || { rm -rf -- "$tmpdir"; return 1; }
   fi
   : > "$fallback_file"
-  jqf -j 'to_entries[] | select(.value.scope == null) | (.key|tostring),"\u0000",(.value.unit|tojson),"\u0000"' "$candidates_file" > "$fallback_input" \
+  jqf -c '[to_entries[] | select(.value.scope == null) | {index: .key, unit: .value.unit}]' "$candidates_file" > "$fallback_input" \
     || { rm -rf -- "$tmpdir"; return 1; }
-  while IFS= read -r -d '' index && IFS= read -r -d '' unit; do
-    scheduler_footprint "$unit" > "$scope_file" \
-      || { rm -rf -- "$tmpdir"; return 1; }
-    jqf -cs --argjson index "$index" '{index:$index,scope:.[0]}' "$scope_file" >> "$fallback_file" \
-      || { rm -rf -- "$tmpdir"; return 1; }
-  done < "$fallback_input"
+  scheduler_footprint_batch "$fallback_input" > "$fallback_file" \
+    || { rm -rf -- "$tmpdir"; return 1; }
   rows="$(jqf -c --slurpfile fallback "$fallback_file" '
     ($fallback | map({key:(.index|tostring),value:.scope}) | from_entries) as $by
     | to_entries | map(.key as $i | .value | if .scope == null then .scope=$by[($i|tostring)] | .preserve=true else . end | del(.unit))' "$candidates_file")" \
