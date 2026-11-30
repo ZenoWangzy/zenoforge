@@ -62,6 +62,7 @@ engine/mac-autopilot/scheduler.d/size-recuts.sh 0
 engine/mac-autopilot/scheduler.d/stop-loss.sh 0
 engine/mac-autopilot/scheduler.d/supply-cut.sh 0
 engine/mac-autopilot/scheduler.d/stuck-workers.sh 0
+engine/mac-autopilot/scheduler.d/supervisor-arbiter-records.sh 0
 engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh 6
 engine/mac-autopilot/scheduler.d/supervisor-owned.sh 0
 engine/mac-autopilot/scheduler.d/tick-census.sh 0
