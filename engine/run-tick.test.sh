@@ -514,7 +514,6 @@ assert_not_contains "successfully healed timers stay silent while supervisor is 
   "$RUN_OUTPUT" "dry-run] send_email"
 unset FAKE_INACTIVE_TIMERS FAKE_SUPERVISOR_MODE FAKE_SYSTEMCTL_LOG
 
-# --- live model policy follows only a changed deployed default --------------
 fixture="$(make_fixture)"
 repo="${fixture%%|*}"
 origin="${fixture#*|}"
@@ -530,7 +529,6 @@ git -C "$publisher" commit -q -m 'change model policy default'
 git -C "$publisher" push -q origin main
 agent_home="$(fresh_agent_home)"
 roster="$(fresh_roster)"
-# A schema-less stale host snapshot is backed up and reset to the deployed default.
 jq 'del(.schema_version, .roles.work.fallback_model, .roles.production.fallback_model, .roles.review)
   | .roles.work.service_tier = "operator-fast"
   | .switches["roadmap-order"] = false
@@ -599,31 +597,25 @@ stale_review_identity="$(sed -n '3p' <<< "$stale_policy_session")"
 assert_eq "new code resolves the old live policy before post-fast-forward sync" "$MODEL_POLICY_TEST_WORK_IDENTITY" "$stale_policy_identity"
 assert_eq "new code loads successfully against the old live policy" "0" "$stale_policy_resolution_status"
 mapfile -t schema_migration_backups < <(find "$agent_home" -maxdepth 1 -type f -name '*.bak.schema-v0.*' -print)
-assert_eq "migrated policy passes source-check in the same view" clean "$stale_policy_check"
-assert_eq "startup migration keeps one recoverable copy of the schema-less policy" \
-  "1" "${#schema_migration_backups[@]}"
-if cmp -s "$agent_home/old-active-model-policy.json" "${schema_migration_backups[0]}"; then
-  migration_backup_status=0
-else
-  migration_backup_status=$?
-fi
-assert_eq "the migration backup retains the original policy bytes" "0" "$migration_backup_status"
-jq -e --slurpfile default "$repo/engine/model-policy.default.json" \
-  '. == $default[0]' "$stale_policy_file" >/dev/null
+assert_eq "schema-less policy passes source-check in the same view" clean "$stale_policy_check"
+assert_eq "startup does not replace or back up the schema-less policy" \
+  "0" "${#schema_migration_backups[@]}"
+assert_eq "startup preserves the schema-less policy view" "0" \
+  "$(cmp -s "$agent_home/old-active-model-policy.json" "$stale_policy_file" && echo 0 || echo 1)"
 stale_policy_check="$(AGENT_HOME="$agent_home" ZF_REPO_DIR="$repo" bash -c '
   MODEL_POLICY_SOURCE_CHECK_ONLY=1
   source "$ZF_REPO_DIR/engine/lib.sh"
   model_policy source-check
 ')"
-assert_eq "the legacy source policy remains clean after active-view migration" clean "$stale_policy_check"
+assert_eq "the legacy source policy remains clean after startup" clean "$stale_policy_check"
 stale_review_identity="$(AGENT_HOME="$agent_home" ZF_REPO_DIR="$repo" bash -c '
   source "$ZF_REPO_DIR/engine/lib.sh"
   model_policy identity review
 ')"
-assert_eq "ordinary migration leaves the Zenoforge-owned policy bytes unchanged" \
+assert_eq "startup leaves the Zenoforge-owned policy bytes unchanged" \
   "$(sha256sum "$agent_home/old-model-policy.json" | cut -d' ' -f1)" \
   "$(sha256sum "$agent_home/model-policy.json" | cut -d' ' -f1)"
-assert_eq "whole-default migration resolves a role from the deployed default" "$MODEL_POLICY_TEST_REVIEW_IDENTITY" "$stale_review_identity"
+assert_eq "an unset host role resolves from the deployed default" "$MODEL_POLICY_TEST_REVIEW_IDENTITY" "$stale_review_identity"
 jq '.roles.work.model = .forbidden[0]' "$agent_home/old-model-policy.json" >"$agent_home/model-policy.json"
 if AGENT_HOME="$agent_home" ZF_REPO_DIR="$repo" bash -c '
   source "$ZF_REPO_DIR/engine/lib.sh"
@@ -638,35 +630,28 @@ cp "$agent_home/old-model-policy.json" "$agent_home/model-policy.json"
 
 run_launcher "$repo" "$agent_home" "$roster"
 assert_eq "a default-changing fast-forward reaches fixture handoff" "1" "$RUN_STATUS"
-assert_contains "a default-changing fast-forward logs live policy sync" \
-  "$RUN_OUTPUT" "model-policy-sync: synchronized live model policy from deployed default"
-assert_eq "a changed default writes one sync record" \
-  "1" "$(grep -cF 'model-policy-sync: synchronized live model policy from deployed default' <<<"$RUN_OUTPUT")"
-if jq -e --slurpfile default "$repo/engine/model-policy.default.json" \
-    '. == $default[0]' "$agent_home/model-policy.json" >/dev/null; then
-  migrated_policy_status=0
-else
-  migrated_policy_status=$?
-fi
-assert_eq "a default-changing fast-forward installs the complete deployed default" \
-  "0" "$migrated_policy_status"
+assert_contains "a default-changing fast-forward logs policy validation" \
+  "$RUN_OUTPUT" "model-policy-sync: validated deployed default and preserved host model policy"
+assert_eq "a changed default writes one validation record" \
+  "1" "$(grep -cF 'model-policy-sync: validated deployed default and preserved host model policy' <<<"$RUN_OUTPUT")"
+assert_eq "a default-changing fast-forward preserves the host policy" \
+  "0" "$(cmp -s "$agent_home/old-model-policy.json" "$agent_home/model-policy.json" && echo 0 || echo 1)"
 resolved_policy_tier="$(AGENT_HOME="$agent_home" ZF_REPO_DIR="$repo" bash -c '
   source "$ZF_REPO_DIR/engine/lib.sh"
   model_policy tier work
 ')"
-assert_eq "a default-changing fast-forward applies the new work service tier" \
-  "$(jq -r '.roles.work.service_tier // empty' "$repo/engine/model-policy.default.json")" \
-  "$resolved_policy_tier"
-assert_eq "the synced live policy is private" "600" "$(stat -c '%a' "$agent_home/model-policy.json")"
+assert_eq "a default-changing fast-forward preserves the host work service tier" \
+  "operator-fast" "$resolved_policy_tier"
 if AGENT_HOME="$agent_home" ZF_REPO_DIR="$repo" bash -c '
+  MODEL_POLICY_SOURCE_CHECK_ONLY=1
   source "$ZF_REPO_DIR/engine/lib.sh"
-  model_policy_validate_file "$AGENT_HOME/model-policy.json"
+  model_policy source-check
 '; then
   policy_validation_status=0
 else
   policy_validation_status=$?
 fi
-assert_eq "the synced policy passes model_policy_validate_file" "0" "$policy_validation_status"
+assert_eq "the preserved host policy passes source-check" "0" "$policy_validation_status"
 
 # An unrelated fast-forward must preserve an existing operator policy byte-for-byte.
 fixture="$(make_fixture)"
@@ -697,7 +682,7 @@ else
 fi
 assert_eq "an unchanged default leaves the live policy untouched" "0" "$policy_cmp_status"
 assert_not_contains "an unchanged default writes no sync record" \
-  "$RUN_OUTPUT" "model-policy-sync: synchronized live model policy from deployed default"
+  "$RUN_OUTPUT" "model-policy-sync: validated deployed default and preserved host model policy"
 
 # If the shared apply cannot fetch its landed source, keep old live bytes and alert with the reason.
 fixture="$(make_fixture)"
