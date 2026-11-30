@@ -74,7 +74,7 @@ contract_empty() {
   cmp -s "$actual" "$source_shims/golden/empty.out" || fail "$command_name output differs from empty golden"
 }
 unit_name=zf-lifecycle-test
-contract_empty "$source_shims/systemd-run" --user --unit "$unit_name" -- python3 -c 'import time; time.sleep(0.5)'
+contract_empty "$source_shims/systemd-run" --user --unit "$unit_name" -- python3 -c 'import time; time.sleep(3)'
 "$source_shims/systemctl" --user is-active "$unit_name.service" > "$actual"
 cmp -s "$actual" "$source_shims/golden/active.out" || fail 'started unit is not active'
 inactive_rc=0
