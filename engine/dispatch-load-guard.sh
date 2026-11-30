@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/config.sh"
 # dispatch_load_exceeded <1m-load> <nproc> [limit-multiple=$AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER|2] [reject-at-limit=0]:
 # 0 above (or at, when requested), 1 below (or at/below by default), 2 invalid.
 dispatch_load_exceeded() {

@@ -3262,7 +3262,7 @@ mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
 true & refill_dead_pid=$!; wait "$refill_dead_pid"
 command jq -n '{units:[
   {id:"issue-8802",lane:"direct-main",branch:"agent/issue-8802",task:"refill fixture task",footprint:[],stage:"implement-pending",history:[]},
-  {id:"issue-8801",issue:8801,lane:"direct-main",branch:"agent/issue-8801",task:"refill completed fixture task",stage:"implement",labels:["reporter:miuco"],history:[]},
+  {id:"issue-8801",issue:8801,lane:"direct-main",branch:"agent/issue-8801",task:"refill completed fixture task",stage:"implement",labels:["reporter:example"],history:[]},
   {id:"issue-8804",lane:"direct-main",branch:"agent/issue-8804",task:"blocked refill fixture",body_blocked_by:[4321],stage:"implement-pending",history:[]},
   {id:"issue-8805",lane:"direct-main",branch:"agent/issue-8805",task:"handoff refill fixture",handoff_start_ref:"rescue",handoff_start_sha:"0123456789abcdef0123456789abcdef01234567",stage:"implement-pending",history:[]},
   {id:"issue-8806",lane:"direct-main",branch:"agent/issue-8806",task:"budget refill fixture",stage:"implement-pending",history:[
@@ -3321,7 +3321,7 @@ command jq -e '.units | length==5
     echo 'scheduler.test.sh: refill tick did not dispatch the waiting unit without harvesting the worker report' >&2
     exit 1
   }
-command jq -e 'any(.units[]; .id=="issue-8801" and ((.labels // []) | index("reporter:miuco")) == null)' "$TF/supervisor/autopi/units.json" >/dev/null \
+command jq -e 'any(.units[]; .id=="issue-8801" and ((.labels // []) | index("reporter:example")) == null)' "$TF/supervisor/autopi/units.json" >/dev/null \
   || { echo 'scheduler.test.sh: refill did not persist the removed reporter label' >&2; exit 1; }
 command jq -e 'any(.workers[]; .unit=="issue-8802" and .type=="implement" and .harvested!=true)' "$TF/supervisor/autopi/workers.json" >/dev/null \
   || { cat "$TF/tick.out" >&2; echo 'scheduler.test.sh: refill tick did not record the dispatched worker' >&2; exit 1; }

@@ -357,7 +357,7 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
 
 (
   jq -n '{units:[
-    {id:"issue-4901",issue:4901,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4901",lane:"pr",labels:["reporter:miuco"],history:[]},
+    {id:"issue-4901",issue:4901,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4901",lane:"pr",labels:["reporter:example"],history:[]},
     {id:"issue-4902",issue:4902,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4902",lane:"pr",history:[]},
     {id:"issue-4903",issue:4903,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4903",lane:"pr",history:[]}]}' > "$UNITS"
   write_workers 3
