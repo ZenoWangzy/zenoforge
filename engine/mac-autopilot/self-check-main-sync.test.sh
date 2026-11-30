@@ -39,6 +39,7 @@ EOF
   cat > "$dir/engine/lesson-lints.mjs" <<'EOF'
 import { writeFileSync } from 'node:fs';
 writeFileSync(process.env.LINT_ARGS, JSON.stringify(process.argv.slice(2)));
+if (process.env.LINT_RC) process.exit(Number(process.env.LINT_RC));
 EOF
   cat > "$dir/packages/fruit/package.json" <<'EOF'
 {"name":"fruit","scripts":{"build":"true","test":"true","lint":"true"}}
@@ -121,6 +122,14 @@ jqf -e 'index("--pr") as $i | .[$i+1] == "303"' "$PR_ARGS" >/dev/null \
   || fail 'self-check did not pass its PR number to lesson-lints'
 grep -Fq 'risk-review-check: lesson-lints rc=0' <<<"$pr_args_output" \
   || fail 'self-check did not run lesson-lints on the PR head'
+deferred_output=""
+deferred_rc=0
+pr_args_deferred_head="$(git -C "$pr_args_dir" rev-parse HEAD)"
+if deferred_output="$(LINT_RC=75 ZF_SELF_CHECK_LOCAL=0 ZF_CIHOST_EXEC="$test_env_bin/fake-cihost-exec" self_check_run \
+  "$pr_args_dir" "$pr_args_deferred_head" pr main pr-args-unit agent/pr-args 303 "$(jqf -cn '{task:"No criteria"}')" 2>&1)"; then :; else deferred_rc=$?; fi
+[[ "$deferred_rc" == 75 ]] || { printf '%s\n' "$deferred_output" >&2; fail "lesson-lint infrastructure failure returned $deferred_rc instead of deferring"; }
+grep -Fq 'risk-review-check: lesson-lints rc=75' <<<"$deferred_output" \
+  || fail 'self-check did not preserve lesson-lint infrastructure status'
 
 run_direct_main_sync() {
   local name="$1" remove_branch="$2" dir origin head main output rc=0 branch

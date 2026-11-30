@@ -388,6 +388,24 @@ test('ordinary PRs are outside the re-land check', () => {
   }).candidate, false);
 });
 
+test('unavailable pull-request metadata defers instead of refusing the PR', () => {
+  const fixture = lintRepoFixture();
+  const fakeBin = path.join(fixture.repo, 'bin');
+  mkdirSync(fakeBin);
+  writeFileSync(path.join(fakeBin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const originalPath = process.env.PATH;
+  const lines = [];
+  process.env.PATH = `${fakeBin}:${originalPath}`;
+  try {
+    assert.equal(runLessonLints({ ...fixture, pr: '303', log: (line) => lines.push(line) }), 75);
+    assert.ok(lines.some((line) => line.includes('incident_class=relanded-change-has-catching-test verdict=defer')));
+    assert.ok(lines.every((line) => !line.includes('incident_class=relanded-change-has-catching-test verdict=fail')));
+  } finally {
+    process.env.PATH = originalPath;
+    fixture.cleanup();
+  }
+});
+
 test('an entry check comparing argv[1] without existsSync and realpathSync fails, in every plain form', () => {
   const sources = {
     'engine/a.mjs': 'if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {',

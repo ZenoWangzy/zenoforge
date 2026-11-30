@@ -664,6 +664,7 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = ''
   const headSha = ledger ? git(repo, ['rev-parse', '--verify', `${head}^{commit}`]).trim() : '';
   let ledgerWritable = true;
   let failed = 0;
+  let metadataUnavailable = false;
   for (const lint of lessonLints) {
     const result = buildLessonLintVerdict({ lint, paths, readSource, ranking });
     if (result.verdict === 'skip') continue;
@@ -738,9 +739,8 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = ''
       info = pullRequest ?? pullRequestInfo(repo, pr);
     } catch (error) {
       const finding = `pull request #${pr} metadata unavailable: ${error instanceof Error ? error.message : String(error)}`;
-      log(`lesson-lint: lesson=none incident_class=${reLandLint.classTag} verdict=fail ${formatLintRefusal(reLandLint.alternative, finding)}`);
-      failed += 1;
-      reLandVerdict = 'fail';
+      log(`lesson-lint: lesson=none incident_class=${reLandLint.classTag} verdict=defer reason=${JSON.stringify(finding)}`);
+      metadataUnavailable = true;
       info = null;
     }
     if (info) {
@@ -784,7 +784,7 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = ''
       utc_time: new Date().toISOString(),
     }, log);
   }
-  return failed;
+  return metadataUnavailable ? 75 : failed;
 }
 
 function lintAddedAt(repo, lint) {
@@ -874,7 +874,8 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
         ledger: options.ledger && path.resolve(options.ledger),
         pr: options.pr,
       });
-      if (failed > 0) process.exitCode = 1;
+      if (failed === 75) process.exitCode = 75;
+      else if (failed > 0) process.exitCode = 1;
     }
   } catch (error) {
     console.error(`lesson-lint: ${formatLintRefusal('correct the command or make the requested Git revision readable', error instanceof Error ? error.message : String(error))}`);
