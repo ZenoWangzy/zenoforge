@@ -154,6 +154,7 @@ Parked == {
   , "parked/token-hard-park"
   , "parked/unlabeled"
   , "parked/waiting-predecessor"
+  , "parked/worker-command-build-failed"
 }
 UnconfirmedParkExits == {
   "parked/cap-recut-failed"
@@ -325,6 +326,7 @@ KnownParks == {
   , "parked/token-hard-park"
   , "parked/unlabeled"
   , "parked/waiting-predecessor"
+  , "parked/worker-command-build-failed"
 }
 KnownUnconfirmedParkExits == {
   "parked/cap-recut-failed"
