@@ -263,16 +263,8 @@ dispatch_command_failure_head() {
   candidate="$(git -C "${2:-${ROOT:-.}}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
   [[ "$candidate" =~ $SHA_RE ]] && { printf '%s' "$candidate"; return 0; }
   candidate="${1:-}"
-  [[ "$candidate" =~ $SHA_RE ]] || candidate="$(dispatch_current_main_head)"
+  [[ "$candidate" =~ $SHA_RE ]] || candidate=""
   printf '%s' "$candidate"
-}
-
-dispatch_current_main_head() {
-  local head
-  head="$(git -C "${ROOT:-.}" rev-parse -q --verify 'refs/remotes/origin/main^{commit}' 2>/dev/null || true)"
-  [[ "$head" =~ $SHA_RE ]] || head="${MAIN_HEAD:-}"
-  [[ "$head" =~ $SHA_RE ]] || head=""
-  printf '%s' "$head"
 }
 
 dispatch_command_failure_normalize_reason() {
@@ -321,7 +313,6 @@ dispatch_failure_current_head() {
     head="$(tick_pr_head "$pr" 2>/dev/null || true)"
   fi
   [[ "$head" =~ $SHA_RE ]] || head="$(git -C "$workdir" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
-  [[ "$head" =~ $SHA_RE ]] || head="$(dispatch_current_main_head)"
   [[ "$head" =~ $SHA_RE ]] || head=""
   printf '%s' "$head"
 }
@@ -358,6 +349,7 @@ dispatch_failure_unpark_sweep() {
     saved_reason="$(jqf -r '.dispatch_command_failure.normalized_failure_reason // empty' <<<"$unit_json")"
     saved_attempts="$(jqf -r '.dispatch_command_failure.attempts // 0' <<<"$unit_json")"
     current_head="$(dispatch_failure_current_head "$pr" "$workdir")"
+    [[ "$current_head" =~ $SHA_RE ]] || current_head="$saved_head"
     why=""
     if [[ "$saved_head" =~ $SHA_RE && "$current_head" =~ $SHA_RE && "$saved_head" != "$current_head" ]]; then
       why="unit head changed from $saved_head to $current_head"

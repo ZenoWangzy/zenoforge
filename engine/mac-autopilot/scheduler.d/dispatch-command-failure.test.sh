@@ -107,9 +107,12 @@ printf '%s\n' changed > "$repo/source"
 git -C "$repo" add source
 git -C "$repo" commit -qm 'advance main without changing the unit head'
 git -C "$repo" update-ref refs/remotes/origin/main HEAD
+saved_wt_root="$WT_ROOT"
+WT_ROOT="$fixture/missing-worktrees"
 dispatch_failure_tick unit-reason
+WT_ROOT="$saved_wt_root"
 [[ "$(grep -c '^dispatch ' "$BUILD_CALLS")" == 3 && "$(jq -r '.units[] | select(.id=="unit-reason") | .stage' "$UNITS")" == parked ]] \
-  || fail 'a main-only change retried dispatch or left the same-head refusal parked'
+  || fail 'a main-only change with no worktree retried dispatch or left the refusal parked'
 [[ "$launch_calls" == 0 ]] || fail 'a refused command build launched a worker'
 
 mock_reason=changed-provider
