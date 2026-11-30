@@ -849,6 +849,7 @@ const ST = {
   parked:    ["已搁置", "var(--c4)"],
   blocked:   ["等前置 issue", "var(--c5)"],
   "awaiting-release": ["已合并，待发布", "var(--c7)"],
+  "release-unknown": ["未测", "var(--stone)"],
   released:  ["已上线，生产可测", "var(--c6)"],
   live:      ["已生效", "var(--c3)"],
   reverted:  ["合并后回退", "#a05a4c"],
@@ -977,7 +978,7 @@ function vRelease(D) {
   let wait;
   if (E.release) wait = unavailable("发布等待（release-train.json / alerts / git）", E.release);
   else if (!RL) wait = emptyMsg("没有发布等待数据");
-  else wait = `<div class="sha"><div class="node"><span>生产</span><code>${esc((RL.prod_sha||"—").slice(0,7))}</code></div>
+  else wait = `<div class="sha"><div class="node"><span>生产</span><code>${esc((RL.prod_sha||"未测").slice(0,7))}</code></div>
         <div class="gap">${ic("arrow")}<span>${RL.main_ahead_commits==null?"—":"+"+RL.main_ahead_commits+" 提交"}</span></div>
         <div class="node"><span>main</span><code>${esc((RL.main_sha||"—").slice(0,7))}</code></div>
         <div class="node"><span>候选</span><code>${esc((RL.candidate||"—").slice(0,7))}</code></div>
