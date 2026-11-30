@@ -13,6 +13,8 @@ import {
   formatLintRefusal,
   lessonLints,
   lessonLintRegistry,
+  reLandCheckFailure,
+  reLandPullRequest,
   runLessonLints,
   utcStampLint,
   utcStampFailures,
@@ -316,6 +318,74 @@ test('every registered lesson lint names its alternative and documentation when 
   } finally {
     fixture.cleanup();
   }
+});
+
+test('a re-land without a changed registered test is refused with the revert and replay command', () => {
+  const revertCommit = 'cb972d164ecee04ea5cbe940ec937857c25eb232';
+  const head = 'a'.repeat(40);
+  const pullRequest = { title: 'Reapply credentials policy', body: 'Reapplies #2056 after the revert.' };
+  const detected = reLandPullRequest(pullRequest);
+  assert.deepEqual(detected.sourcePrs, [2056]);
+  const failure = reLandCheckFailure({
+    ...pullRequest,
+    paths: ['engine/config.mjs'],
+    head,
+    revertCommit,
+    escapeTestRegistered: false,
+  });
+  assert.match(failure, new RegExp(revertCommit));
+  assert.match(failure, /escape-test/);
+  assert.match(failure, /mypc-exec <worktree> -- bash tools\/measure-revert-catchability\.sh/);
+});
+
+test('a re-land passes only when its changed registered escape test is reported caught', () => {
+  const escapeTest = 'engine/credentials-model-policy.test.mjs';
+  const replayResult = {
+    status: 0,
+    stdout: 'caught\n',
+    stderr: `tests went red: ${escapeTest} rc=1\n`,
+  };
+  assert.equal(reLandCheckFailure({
+    title: 'Reapply credentials policy',
+    body: `Reapplies #2056 after the revert.\nescape-test: ${escapeTest}\n`,
+    paths: [escapeTest],
+    head: 'b'.repeat(40),
+    revertCommit: 'cb972d164ecee04ea5cbe940ec937857c25eb232',
+    escapeTestRegistered: true,
+    replayResult,
+  }), null);
+  assert.match(reLandCheckFailure({
+    title: 'Reapply credentials policy',
+    body: `Reapplies #2056 after the revert.\nescape-test: ${escapeTest}\n`,
+    paths: ['engine/config.mjs'],
+    head: 'b'.repeat(40),
+    revertCommit: 'cb972d164ecee04ea5cbe940ec937857c25eb232',
+    escapeTestRegistered: true,
+    replayResult,
+  }), /escape test was not changed/);
+  assert.match(reLandCheckFailure({
+    title: 'Reapply credentials policy',
+    body: `Reapplies #2056 after the revert.\nescape-test: ${escapeTest}\n`,
+    paths: [escapeTest],
+    head: 'b'.repeat(40),
+    revertCommit: 'cb972d164ecee04ea5cbe940ec937857c25eb232',
+    escapeTestRegistered: true,
+    replayResult: { status: 0, stdout: 'not caught\n', stderr: '' },
+  }), /replay=not caught/);
+});
+
+test('ordinary PRs are outside the re-land check', () => {
+  assert.equal(reLandPullRequest({ title: 'Fix credentials policy', body: 'Refs #2056' }).candidate, false);
+  const reverted = reLandPullRequest({
+    title: 'Fix credentials policy',
+    body: 'The original PR #2056 was reverted.\n',
+  });
+  assert.equal(reverted.candidate, true);
+  assert.deepEqual(reverted.sourcePrs, [2056]);
+  assert.equal(reLandPullRequest({
+    title: 'Require replay proof for restored changes',
+    body: 'The lint covers re-landed changes.\nHistorical replay outcomes: #1708, #1646, #2090.\n',
+  }).candidate, false);
 });
 
 test('an entry check comparing argv[1] without existsSync and realpathSync fails, in every plain form', () => {

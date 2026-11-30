@@ -1,4 +1,6 @@
 {
   "engine/related-tests.d/revert-catchability.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/mac-autopilot/scheduler.d/escape-suite-runner.mjs": ["engine/revert-suite-catchability.test.mjs"],
+  "engine/mac-autopilot/scheduler.d/self-check.sh": ["engine/mac-autopilot/self-check-main-sync.test.sh"],
   "tools/measure-revert-catchability.sh": ["engine/revert-suite-catchability.test.mjs"]
 }

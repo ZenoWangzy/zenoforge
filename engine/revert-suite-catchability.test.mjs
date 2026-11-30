@@ -12,7 +12,7 @@ function git(repo, ...args) {
   return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 }
 
-function makeFixture({ red, conflict = false }) {
+function makeFixture({ red, conflict = false, registeredTest = false, baselineFails = false }) {
   const repo = mkdtempSync(join(tmpdir(), 'revert-catchability-'));
   mkdirSync(join(repo, 'engine'));
   mkdirSync(join(repo, 'tools'));
@@ -26,9 +26,11 @@ if (mode !== '--range' || !from || !to) process.exit(64);
 const changed = execFileSync('git', ['diff', '--name-only', '--no-renames', from + '..' + to], { encoding: 'utf8' }).trim();
 if (changed) process.stdout.write('engine/sample.test.sh\\n');
 `);
-  writeFileSync(join(repo, 'engine/sample.test.sh'), red
-    ? '#!/usr/bin/env bash\nset -euo pipefail\ntest "$(cat state.txt)" = old\n'
-    : '#!/usr/bin/env bash\nexit 0\n');
+  writeFileSync(join(repo, 'engine/sample.test.sh'), baselineFails
+    ? '#!/usr/bin/env bash\nexit 1\n'
+    : red
+      ? '#!/usr/bin/env bash\nset -euo pipefail\ntest "$(cat state.txt)" = old\n'
+      : '#!/usr/bin/env bash\nexit 0\n');
   writeFileSync(join(repo, 'state.txt'), 'old\n');
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);
   git(repo, 'config', 'user.name', 'Fixture');
@@ -47,7 +49,18 @@ if (changed) process.stdout.write('engine/sample.test.sh\\n');
     git(repo, 'commit', '-m', 'main change');
   }
   git(repo, 'update-ref', 'refs/remotes/origin/main', git(repo, 'rev-parse', 'HEAD'));
-  return { repo, revert };
+  let head = git(repo, 'rev-parse', 'HEAD');
+  if (registeredTest) {
+    mkdirSync(join(repo, '.zenoforge/state'), { recursive: true });
+    writeFileSync(join(repo, '.zenoforge/state/escape-suites.json'), JSON.stringify({
+      version: 1,
+      packages: { engine: [{ test: 'engine/sample.test.sh', command: ['bash', 'engine/sample.test.sh'] }] },
+    }));
+    git(repo, 'add', '--all');
+    git(repo, 'commit', '-m', 'register candidate escape test');
+    head = git(repo, 'rev-parse', 'HEAD');
+  }
+  return { repo, revert, head };
 }
 
 function runFixture(options) {
@@ -90,6 +103,56 @@ test('prints does not apply when the change conflicts with current main', () => 
   try {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, 'does not apply\n');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('runs the registered PR escape test against the restored change', () => {
+  const { repo, revert, head } = makeFixture({ red: true, registeredTest: true });
+  try {
+    const result = spawnSync('bash', [
+      join(root, 'tools/measure-revert-catchability.sh'),
+      revert,
+      '--head', head,
+      '--test', 'engine/sample.test.sh',
+    ], { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, 'caught\n');
+    assert.match(result.stderr, /tests went red: engine\/sample\.test\.sh rc=1/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('reports not caught when the registered PR escape test stays green', () => {
+  const { repo, revert, head } = makeFixture({ red: false, registeredTest: true });
+  try {
+    const result = spawnSync('bash', [
+      join(root, 'tools/measure-revert-catchability.sh'),
+      revert,
+      '--head', head,
+      '--test', 'engine/sample.test.sh',
+    ], { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, 'not caught\n');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('reports not caught when the registered PR escape test already fails on current main', () => {
+  const { repo, revert, head } = makeFixture({ red: true, registeredTest: true, baselineFails: true });
+  try {
+    const result = spawnSync('bash', [
+      join(root, 'tools/measure-revert-catchability.sh'),
+      revert,
+      '--head', head,
+      '--test', 'engine/sample.test.sh',
+    ], { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, 'not caught\n');
+    assert.match(result.stderr, /Escape test fails on current origin\/main: engine\/sample\.test\.sh rc=1/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

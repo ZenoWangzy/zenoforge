@@ -28,7 +28,7 @@ make_repo() {
   local name="$1" conflict="$2" dir origin
   dir="$test_env_root/$name"
   origin="$test_env_root/$name-origin.git"
-  mkdir -p "$dir/scripts/ci" "$dir/scripts/checks" "$dir/packages/fruit/src"
+  mkdir -p "$dir/scripts/ci" "$dir/scripts/checks" "$dir/packages/fruit/src" "$dir/engine"
   git init -q -b main "$dir"
   git -C "$dir" config user.name fixture
   git -C "$dir" config user.email fixture@example.invalid
@@ -36,6 +36,10 @@ make_repo() {
 console.log(JSON.stringify({rootNames:["fruit"],affectedNames:["fruit"],affectedPaths:["packages/fruit"]}));
 EOF
   printf 'export {};\n' > "$dir/scripts/checks/authenticated-origin-contract-packages.mjs"
+  cat > "$dir/engine/lesson-lints.mjs" <<'EOF'
+import { writeFileSync } from 'node:fs';
+writeFileSync(process.env.LINT_ARGS, JSON.stringify(process.argv.slice(2)));
+EOF
   cat > "$dir/packages/fruit/package.json" <<'EOF'
 {"name":"fruit","scripts":{"build":"true","test":"true","lint":"true"}}
 EOF
@@ -90,6 +94,33 @@ grep -Fq 'self-check main sync: merged clean' <<<"$clean_output" \
 grep -Fq 'acceptance-criteria coverage: skipped' <<<"$clean_output" \
   || fail 'post-merge acceptance coverage was not checked'
 grep -Fq 'run build' "$PNPM_LOG" || fail 'clean main merge did not continue to builds'
+
+mapfile -t pr_args_repo < <(make_repo pr-args false)
+pr_args_dir="${pr_args_repo[0]}"
+pr_args_head="${pr_args_repo[2]}"
+PR_ARGS="$test_env_root/pr-args.json"
+export LINT_ARGS="$PR_ARGS"
+cat > "$test_env_bin/fake-cihost-exec" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+worktree="$1"
+shift
+[[ "$1" == -- ]]
+shift
+cd "$worktree"
+exec "$@"
+EOF
+chmod +x "$test_env_bin/fake-cihost-exec"
+ROOT="$pr_args_dir"
+pr_args_output=""
+pr_args_rc=0
+if pr_args_output="$(ZF_SELF_CHECK_LOCAL=0 ZF_CIHOST_EXEC="$test_env_bin/fake-cihost-exec" self_check_run \
+  "$pr_args_dir" "$pr_args_head" pr main pr-args-unit agent/pr-args 303 "$(jqf -cn '{task:"No criteria"}')" 2>&1)"; then :; else pr_args_rc=$?; fi
+[[ "$pr_args_rc" == 0 ]] || { printf '%s\n' "$pr_args_output" >&2; fail "PR self-check returned $pr_args_rc"; }
+jqf -e 'index("--pr") as $i | .[$i+1] == "303"' "$PR_ARGS" >/dev/null \
+  || fail 'self-check did not pass its PR number to lesson-lints'
+grep -Fq 'risk-review-check: lesson-lints rc=0' <<<"$pr_args_output" \
+  || fail 'self-check did not run lesson-lints on the PR head'
 
 run_direct_main_sync() {
   local name="$1" remove_branch="$2" dir origin head main output rc=0 branch

@@ -10,10 +10,11 @@
 // today and stays test-enforced instead.
 
 import { realpathSync, existsSync, appendFileSync, mkdirSync, readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { capturedErrorFailures, shellPath } from './captured-error-lint.mjs';
+import { escapeTestCommand } from './mac-autopilot/scheduler.d/escape-suite-runner.mjs';
 
 export { capturedErrorFailures } from './captured-error-lint.mjs';
 
@@ -26,6 +27,117 @@ export function formatLintRefusal(alternative, found, documentedIn = lintPath) {
   if (typeof documentedIn !== 'string' || !documentedIn.trim()) throw new Error('lesson lint refusal requires its guidance document');
   const finding = Array.isArray(found) ? found.join('; ') : String(found);
   return `REFUSAL found=${JSON.stringify(finding)} alternative=${JSON.stringify(alternative)} documented_in=${documentedIn}`;
+}
+export const reLandLint = {
+  classTag: 'relanded-change-has-catching-test',
+  mode: 'enforce',
+  alternative: 'A re-land must change one registered escape test and run the original revert through measure-revert-catchability.sh; the replay must print caught and name that test.',
+};
+
+const reLandPattern = /\bre[\s-]?(?:land(?:ed|ing|s)?|appl(?:y|ied|ies|ying))\b/i;
+const revertedReferencePattern = /\b(?:re[\s-]?(?:land(?:ed|ing|s)?|appl(?:y|ied|ies|ying))|revert(?:ed|ing|s)?)\b/i;
+
+export function reLandPullRequest({ title = '', body = '' } = {}) {
+  const text = `${title}\n${body}`;
+  const sourcePrs = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    if (!revertedReferencePattern.test(line)) continue;
+    for (const match of line.matchAll(/#([1-9][0-9]*)/g)) {
+      const before = line.slice(Math.max(0, match.index - 12), match.index);
+      if (/(?:refs|closes|fixes|resolves)\s*$/i.test(before)) continue;
+      sourcePrs.add(Number(match[1]));
+    }
+  }
+  return {
+    candidate: reLandPattern.test(title) || sourcePrs.size > 0,
+    sourcePrs: [...sourcePrs].sort((left, right) => left - right),
+  };
+}
+
+function escapeTestFromBody(body) {
+  const matches = [...String(body ?? '').matchAll(/^[ \t]*(?:[-*][ \t]+)?escape-test:[ \t]*(\S+)[ \t]*$/gm)];
+  return matches.length === 1 ? matches[0][1] : '';
+}
+
+function shellQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+
+export function reLandCheckFailure({
+  title = '',
+  body = '',
+  paths = [],
+  head = '',
+  revertCommit = '',
+  escapeTestRegistered = false,
+  replayResult = null,
+} = {}) {
+  const { candidate, sourcePrs } = reLandPullRequest({ title, body });
+  if (!candidate) return null;
+  const escapeTest = escapeTestFromBody(body);
+  const command = `mypc-exec <worktree> -- bash tools/measure-revert-catchability.sh ${shellQuote(revertCommit || '<revert-commit>')} --head ${shellQuote(head || '<head-sha>')} --test ${shellQuote(escapeTest || '<package>/<test>')}`;
+  let reason = '';
+  if (sourcePrs.length !== 1) reason = `expected one reverted PR reference, found ${sourcePrs.length}`;
+  else if (!revertCommit) reason = `revert commit for PR #${sourcePrs[0]} could not be resolved`;
+  else if (!escapeTest) reason = 'missing exactly one escape-test line';
+  else if (!paths.includes(escapeTest)) reason = `escape test was not changed: ${escapeTest}`;
+  else if (!escapeTestRegistered) reason = `escape test is not registered: ${escapeTest}`;
+  else if (replayResult?.status !== 0 || replayResult.stdout !== 'caught\n'
+    || !String(replayResult.stderr ?? '').includes(`tests went red: ${escapeTest} rc=`)) {
+    const replay = String(replayResult?.stdout ?? '').trim() || `rc=${replayResult?.status ?? 'unavailable'}`;
+    reason = `replay=${replay}${replayResult?.stderr ? ` ${String(replayResult.stderr).trim()}` : ''}`;
+  }
+  if (!reason) return null;
+  return `${reason}; source_pr=${sourcePrs.map((number) => `#${number}`).join(',') || 'unresolved'}; revert=${revertCommit || 'unresolved'}; command: ${command}`;
+}
+
+function pullRequestInfo(repo, pr) {
+  return JSON.parse(execFileSync('gh', ['pr', 'view', String(pr), '--json', 'title,body'], {
+    cwd: repo,
+    encoding: 'utf8',
+    maxBuffer: 8 * 1024 * 1024,
+  }));
+}
+
+function revertCommitForPullRequest(repo, pr) {
+  const entries = git(repo, ['log', 'origin/main', '--format=%H%x09%s', '--grep', `#${pr}`, '--regexp-ignore-case'])
+    .split(/\r?\n/).filter(Boolean).map((line) => {
+      const splitAt = line.indexOf('\t');
+      return { sha: line.slice(0, splitAt), subject: line.slice(splitAt + 1) };
+    });
+  const byNumber = entries.find(({ subject }) => /^Revert\b/i.test(subject)
+    && new RegExp(`#${pr}(?:\\D|$)`).test(subject))?.sha;
+  if (byNumber) return byNumber;
+  try {
+    const mergeCommit = JSON.parse(execFileSync('gh', ['pr', 'view', String(pr), '--json', 'mergeCommit'], {
+      cwd: repo,
+      encoding: 'utf8',
+      maxBuffer: 1024 * 1024,
+    })).mergeCommit?.oid;
+    if (!mergeCommit) return '';
+    const reverted = git(repo, ['log', 'origin/main', '--format=%H%x09%s', '--grep', mergeCommit])
+      .split(/\r?\n/).filter(Boolean).map((line) => {
+        const splitAt = line.indexOf('\t');
+        return { sha: line.slice(0, splitAt), subject: line.slice(splitAt + 1) };
+      });
+    return reverted.find(({ subject }) => /^Revert\b/i.test(subject))?.sha ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function runReLandReplay(repo, revertCommit, head, escapeTest) {
+  return spawnSync('bash', [
+    path.join(repo, 'tools/measure-revert-catchability.sh'),
+    revertCommit,
+    '--head', head,
+    '--test', escapeTest,
+  ], {
+    cwd: repo,
+    encoding: 'utf8',
+    timeout: 900_000,
+    maxBuffer: 8 * 1024 * 1024,
+  });
 }
 const lib = 'engine/lib.sh';
 const libIssueState = 'engine/lib.d/issue-state.sh';
@@ -493,12 +605,12 @@ export function buildLessonLintVerdict({ lint, paths, readSource, ranking }) {
 }
 
 function parseArgs(args) {
-  const options = { repo: defaultRepo, base: '', head: 'HEAD', ledger: '', lifecycle: false, days: 30 };
+  const options = { repo: defaultRepo, base: '', head: 'HEAD', ledger: '', lifecycle: false, days: 30, pr: '' };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--lifecycle') {
       options.lifecycle = true;
-    } else if (arg === '--repo' || arg === '--base' || arg === '--head' || arg === '--ledger' || arg === '--days') {
+    } else if (arg === '--repo' || arg === '--base' || arg === '--head' || arg === '--ledger' || arg === '--days' || arg === '--pr') {
       const value = args[index + 1];
       if (!value) throw new Error(`${arg} requires a value`);
       const key = arg.slice(2);
@@ -539,13 +651,13 @@ function effectiveMode(lint) {
   return mode;
 }
 
-export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint, capturedErrorLint];
+export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint, capturedErrorLint, reLandLint];
 
 function lifecycleKey(lint) {
   return `${lint.lesson ?? 'none'}\u0000${lint.classTag}`;
 }
 
-export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', log = (line) => console.log(line) }) {
+export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = '', pullRequest = null, log = (line) => console.log(line) }) {
   const paths = git(repo, ['diff', '--name-only', `${base}...${head}`, '--']).split(/\r?\n/).filter(Boolean);
   const ranking = JSON.parse(git(repo, ['show', `${head}:${rankingPath}`]));
   const readSource = (file) => git(repo, ['show', `${head}:${file}`]);
@@ -617,6 +729,59 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', log = (
     if (mode === 'enforce') failed += hits.length;
     if (ledgerWritable) ledgerWritable = appendLifecycleRow(ledger, {
       lesson: 'none', classTag: capturedErrorLint.classTag, mode, verdict, head_sha: headSha, utc_time: new Date().toISOString(),
+    }, log);
+  }
+  if (pr) {
+    let info;
+    let reLandVerdict = '';
+    try {
+      info = pullRequest ?? pullRequestInfo(repo, pr);
+    } catch (error) {
+      const finding = `pull request #${pr} metadata unavailable: ${error instanceof Error ? error.message : String(error)}`;
+      log(`lesson-lint: lesson=none incident_class=${reLandLint.classTag} verdict=fail ${formatLintRefusal(reLandLint.alternative, finding)}`);
+      failed += 1;
+      reLandVerdict = 'fail';
+      info = null;
+    }
+    if (info) {
+      const candidate = reLandPullRequest(info);
+      if (candidate.candidate) {
+        const resolvedHead = git(repo, ['rev-parse', '--verify', `${head}^{commit}`]).trim();
+        const revertCommit = candidate.sourcePrs.length === 1
+          ? revertCommitForPullRequest(repo, candidate.sourcePrs[0])
+          : '';
+        const escapeTest = escapeTestFromBody(info.body);
+        let escapeTestRegistered = false;
+        if (escapeTest) {
+          try {
+            escapeTestRegistered = escapeTestCommand(repo, resolvedHead, escapeTest) !== null;
+          } catch {}
+        }
+        const replayResult = revertCommit && escapeTest && paths.includes(escapeTest) && escapeTestRegistered
+          ? runReLandReplay(repo, revertCommit, resolvedHead, escapeTest)
+          : null;
+        const failure = reLandCheckFailure({
+          ...info,
+          paths,
+          head: resolvedHead,
+          revertCommit,
+          escapeTestRegistered,
+          replayResult,
+        });
+        log(failure
+          ? `lesson-lint: lesson=none incident_class=${reLandLint.classTag} verdict=fail ${formatLintRefusal(reLandLint.alternative, failure)}`
+          : `lesson-lint: lesson=none incident_class=${reLandLint.classTag} verdict=pass`);
+        reLandVerdict = failure ? 'fail' : 'pass';
+        if (failure) failed += 1;
+      }
+    }
+    if (reLandVerdict && ledgerWritable) ledgerWritable = appendLifecycleRow(ledger, {
+      lesson: 'none',
+      classTag: reLandLint.classTag,
+      mode: reLandLint.mode,
+      verdict: reLandVerdict,
+      head_sha: headSha,
+      utc_time: new Date().toISOString(),
     }, log);
   }
   return failed;
@@ -707,6 +872,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
         base: options.base,
         head: options.head,
         ledger: options.ledger && path.resolve(options.ledger),
+        pr: options.pr,
       });
       if (failed > 0) process.exitCode = 1;
     }

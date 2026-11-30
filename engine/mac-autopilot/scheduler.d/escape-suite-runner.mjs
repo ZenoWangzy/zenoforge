@@ -56,14 +56,20 @@ export function validateRegistry(registry, label) {
   return packages;
 }
 
-export function escapeTestIsRegistered(cwd, commit, testPath) {
+export function escapeTestCommand(cwd, commit, testPath) {
   const registry = readRegistry(cwd, commit);
-  if (!registry) return false;
+  if (!registry) return null;
   const normalizedTestPath = relativeRepoPath(testPath, 'test path');
   for (const [packagePath, tests] of validateRegistry(registry, 'head registry')) {
-    if (normalizedTestPath.startsWith(packagePath + '/') && tests.has(normalizedTestPath)) return true;
+    if (normalizedTestPath.startsWith(packagePath + '/') && tests.has(normalizedTestPath)) {
+      return [...tests.get(normalizedTestPath).command];
+    }
   }
-  return false;
+  return null;
+}
+
+export function escapeTestIsRegistered(cwd, commit, testPath) {
+  return escapeTestCommand(cwd, commit, testPath) !== null;
 }
 
 function mergedRegistry(cwd, base, head) {
