@@ -542,7 +542,7 @@ register_new_prs() {
       jqf -e --arg id "pr-$pr_num" 'any(.units[]; .id == $id and .hold_handoff_waiting == true)' "$UNITS" >/dev/null && continue
       [[ "$(unit_field "pr-$pr_num" '.stage')" == review-pending ]] || continue
     fi
-    [[ "$(dispatch_order | jqf -sr '.[0].id // empty')" == "pr-$pr_num" ]] || continue
+    [[ "$(dispatch_order | jqf -sr '[.[] | select((.supervisor_owned // false) != true and (.advisor_pid // null) == null)] | .[0].id // empty')" == "pr-$pr_num" ]] || continue
     u="$(jqf -c --arg id "pr-$pr_num" '[.units[] | select(.id==$id)][0]' "$UNITS")"
     lane="$(ensure_lane "pr-$pr_num" "$pr_num")" || { say "new PR unit=pr-$pr_num: lane unavailable"; continue; }
     if [[ "$lane" == direct-main ]]; then cancel_branch_runs "$branch" "direct-main lane; does not use PR CI" || :; fi

@@ -122,6 +122,12 @@ register_new_prs
 [[ "$(jq -r '.units[] | select(.id == "pr-1") | .author.login // ""' "$UNITS")" == shiyao731 ]] || { echo 'PR intake lost author'; exit 1; }
 [[ "$(cat "$test_env_root/lanes")" == pr-1 ]] || { echo 'teammate PR did not go before the labeled issue'; exit 1; }
 
+printf '%s\n' '{"units":[{"id":"supervisor-hotpatch","stage":"repair-pending","hotpatch":true,"supervisor_owned":true}]}' > "$UNITS"
+: > "$test_env_root/lanes"
+register_new_prs
+[[ "$(cat "$test_env_root/lanes")" == pr-1 ]] || { echo 'supervisor-owned hotpatch blocked runnable teammate PR'; exit 1; }
+
+
 TICK_PRS="$(jq -c '.[0].number=7 | .[0].author.login="1661253700-droid" | .[0].body=("x" * 70000)' <<<"$TICK_PRS")"
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending"}]}' > "$UNITS"
 register_new_prs
