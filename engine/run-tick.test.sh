@@ -574,7 +574,7 @@ if AGENT_HOME="$missing_policy_home" ZF_REPO_DIR="$repo" bash -c '
 else
   missing_source_check_status=$?
 fi
-assert_eq "source-check rejects a missing persisted policy" "1" "$missing_source_check_status"
+assert_eq "source-check accepts a missing host overlay" "0" "$missing_source_check_status"
 assert_eq "source-check does not seed a missing persisted policy" "0" "$([[ ! -e "$missing_policy_home/model-policy.json" ]] && echo 0 || echo 1)"
 stale_policy_file="$(policy_active_file "$repo" "$agent_home")"
 cp "$stale_policy_file" "$agent_home/old-active-model-policy.json"

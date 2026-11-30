@@ -22,10 +22,8 @@ if ! cmp -s "$policy_file" "$tmp_dir/landed-policy.json"; then
   exit 1
 fi
 
-[[ -f "$LIVE_FILE" ]] || { echo "apply-model-policy-default: live policy missing; cannot back it up" >&2; exit 1; }
 validation_home="$tmp_dir/validation-home"
 mkdir -p -- "$validation_home"
-cp -- "$LIVE_FILE" "$validation_home/model-policy.json"
 (
   export AGENT_HOME="$validation_home" ZF_REPO_DIR="$REPO_DIR"
   while IFS= read -r variable; do
@@ -33,6 +31,6 @@ cp -- "$LIVE_FILE" "$validation_home/model-policy.json"
   done < <(compgen -e)
   MODEL_POLICY_STRICT_DEFAULT=1 MODEL_POLICY_SOURCE_CHECK_ONLY=1
   source "$SCRIPT_DIR/lib.sh"
-  MODEL_POLICY_FILE="$AGENT_HOME/model-policy.json"
+  MODEL_POLICY_FILE="$LIVE_FILE"
   model_policy source-check
 )

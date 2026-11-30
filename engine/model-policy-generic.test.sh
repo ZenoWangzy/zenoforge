@@ -53,9 +53,8 @@ out="$(load "$t/agent" "$engine" 2>"$t/err")" || fail "refused template: lib.sh 
 load "$t/agent" "$engine" >/dev/null 2>&1 || fail 'refused template: second load failed'
 [[ "$(grep -c ' model-policy-template-refused file=' "$t/agent/supervisor-inbox")" == 1 ]] || fail 'refused template: alert was not once per content'
 
-# A missing live policy is not seeded from the engine default while a template is refused.
 rm -rf "$t/empty"; mkdir -p "$t/empty"
-if load "$t/empty" "$engine" >/dev/null 2>&1; then fail 'refused template: load seeded or accepted a missing live policy'; fi
+load "$t/empty" "$engine" >/dev/null 2>&1 || fail 'refused template: missing host overlay blocked the engine default'
 [[ ! -e "$t/empty/model-policy.json" ]] || fail 'refused template: a missing live policy was seeded from the engine default'
 
 # A valid template is used unchanged, with no line.
@@ -105,11 +104,10 @@ load "$both" "$engine" >/dev/null 2>&1 || fail 'both refused: changed live conte
 if load "$both" "$engine" "$valid" >"$t/out" 2>"$t/err"; then fail 'refused live with a valid template loaded'; fi
 ! grep -q 'model-policy-.*-refused' "$t/err" || fail "refused live with a valid template used a fallback: $(cat "$t/err")"
 
-# Live at a higher schema version than the engine default, template refused: resolves.
 hi="$t/hi"; rm -rf "$hi"; mkdir -p "$hi"
 jq '.schema_version += 1' "$engine_default" > "$hi/model-policy.json"; hi_sum="$(cksum < "$hi/model-policy.json")"
 out="$(load "$hi" "$engine" 2>"$t/err")" || fail "newer live: $(cat "$t/err")"
-[[ "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" && "$(cksum < "$hi/model-policy.json")" == "$hi_sum" ]] && grep -q '^model-policy-live-refused ' "$t/err" || fail "newer live: $(cat "$t/err")"
+[[ "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" && "$(cksum < "$hi/model-policy.json")" == "$hi_sum" ]] && ! grep -q '^model-policy-live-refused ' "$t/err" || fail "newer live: $(cat "$t/err")"
 
 # Reverse direction: an engine whose validator tightened meets a template behind it (the live view takes its extra keys from the engine default, so live stays valid).
 copy_agent_library "$t/tight-engine"

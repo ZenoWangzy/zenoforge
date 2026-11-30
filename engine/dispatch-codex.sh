@@ -282,7 +282,7 @@ dispatch_owner_session() {
   esac
   primary_identity="$(model_policy identity "$role")" || return 1
   identity="codex:$model:$effort"
-  fallback_identity="$(jq -r --arg role "$role" '.roles[$role].fallback_identity // empty' "$MODEL_POLICY_FILE")"
+  fallback_identity="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" | jq -r --arg role "$role" '.roles[$role].fallback_identity // empty')"
   service_tier="$(model_policy tier "$identity")" || return 1
   service_tier_args=(--config "service_tier=\"${service_tier:-default}\"")
   provider="${identity%%:*}"

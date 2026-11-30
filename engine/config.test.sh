@@ -139,6 +139,22 @@ partial_identity="$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME=
   bash -c 'source "$1/lib.sh"; model_policy identity work' _ "$SCRIPT_DIR")"
 check "library startup keeps a partial host policy model" "${partial_identity%:*}" 'codex:gpt-6-host'
 check "library startup keeps the partial host policy unchanged" "$(cmp -s "$partial_home/original.json" "$partial_home/model-policy.json" && printf yes || printf no)" 'yes'
+versioned_home="$test_env_root/versioned-policy-home"
+missing_home="$test_env_root/missing-policy-home"
+changing_repo="$test_env_root/changing-policy-target"
+mkdir -p "$versioned_home" "$missing_home" "$changing_repo/.zenoforge"
+printf '%s\n' '{"schema_version":2,"roles":{"work":{"model":"gpt-6-host"}},"forbidden":["host-only"]}' > "$versioned_home/model-policy.json"
+cp "$versioned_home/model-policy.json" "$versioned_home/original.json"
+cp "$SCRIPT_DIR/model-policy.default.json" "$changing_repo/.zenoforge/model-policy.default.json"
+versioned_result="$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$versioned_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/lib.sh"; printf "%s|%s|" "$(model_policy identity work)" "$(jq -r ".forbidden | index(\"host-only\") != null" "$AGENT_HOME/model-policy.json")"; if cmp -s "$AGENT_HOME/original.json" "$AGENT_HOME/model-policy.json"; then printf preserved; else printf changed; fi' _ "$SCRIPT_DIR")"
+missing_result="$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/lib.sh"; initial="$(model_policy identity work)|$(model_policy identity production)"; if [[ -e "$AGENT_HOME/model-policy.json" ]]; then created=yes; else created=no; fi; jq '\'' .roles.work.effort = "low" | .roles.production.model = "gpt-6-next" '\'' "$MODEL_POLICY_DEFAULT" > "$AGENT_HOME/updated.json"; mv "$AGENT_HOME/updated.json" "$MODEL_POLICY_DEFAULT"; printf "%s|%s|%s|%s|" "$initial" "$(model_policy identity work)" "$(model_policy identity production)" "$created"; if [[ -e "$AGENT_HOME/model-policy.json" ]]; then printf yes; else printf no; fi' _ "$SCRIPT_DIR")"
+printf 'F12 schema-2 overlay: %s\nF16 absent host overlay: %s\n' "$versioned_result" "$missing_result"
+check "schema-2 host overlay retains its model, restriction and bytes" "$versioned_result" 'codex:gpt-6-host:max|true|preserved'
+check "missing host overlay follows target updates without creating a host file" "$missing_result" 'codex:gpt-6-luna:max|codex:gpt-6-luna:high|codex:gpt-6-luna:low|codex:gpt-6-next:high|no|no'
+check "missing host overlay retains the target roadmap switch" \
+  "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" bash -c 'source "$1/lib.sh"; roadmap_switch_value' _ "$SCRIPT_DIR")" 'true'
 jq '.forbidden = ["b"] | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"roles":{"work":{"model":"terra"}},"forbidden":["a"],"model_families":{"codex":["custom-*"]}}' > "$policy_home/model-policy.json"
 policy_result="$(scheduler_policy)"

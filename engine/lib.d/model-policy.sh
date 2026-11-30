@@ -68,56 +68,11 @@ model_policy_validate_file() {
   model_policy_validate_json < "$1"
 }
 
-# Schema v1 allowed a safe, distinct Codex fallback model instead of requiring
-# the canonical work model. Keep its exact validation rules for upgrades: the
-# caller will back up the v1 bytes and install the complete validated default.
-model_policy_validate_v1_json() {
-  jq -e '
-    . as $policy
-    | ([ $policy.roles | to_entries[] | select(.value.fallback_identity != null)
-        | . as $entry
-        | if ($entry.value.fallback_identity | type) != "string"
-             or (($entry.value.fallback_identity | test("^codex:[A-Za-z0-9._-]+:[A-Za-z0-9_-]+$")) | not)
-          then false
-          else ($entry.value.provider == "codex")
-            and (($entry.value.fallback_identity | split(":")[1]) != $entry.value.model)
-            and any($policy.roles[]; .provider == "codex" and .disabled != true
-              and ("codex:" + .model + ":" + .effort) == $entry.value.fallback_identity)
-          end
-      ] | all) as $fallbacks_valid
-    | .schema_version == 1
-    and $fallbacks_valid
-    and (.roles.work.provider == "codex")
-    and (.roles.production.provider == "codex")
-    and (.roles.advisor.provider == "web-advisor-provider")
-    and ([.roles[] | .model] | all(type == "string" and test("^[A-Za-z0-9._-]+$")))
-    and ([.roles[] | if .provider == "codex" then
-      (if has("fallback_model") then
-        (.fallback_model | type == "string" and test("^[A-Za-z0-9._-]+$"))
-        and .fallback_model != .model
-       else true end)
-      else (has("fallback_model") | not) end] | all(. == true))
-    and ([.roles[] | select(.provider == "codex" or .provider == "zcode") | .effort] | all(type == "string" and length > 0 and test("^[A-Za-z0-9_-]+$")))
-    and ([.roles[] | select(has("service_tier")) | .service_tier] | all(.[]; type == "string"))
-    and (.forbidden | type == "array" and length > 0 and all(.[]; type == "string" and test("^[A-Za-z0-9-]+$")))
-    and ([$policy.roles[] as $role | $policy.forbidden[] as $word | (($role.model + " " + ($role.effort // "") + " " + ($role.fallback_model // "")) | ascii_downcase | contains($word | ascii_downcase))]
-      | any | not)
-    and (.escalation.initial_step | type == "string" and length > 0)
-    and (.escalation.steps | type == "array" and length > 0 and all(.[]; (.name | type == "string" and length > 0)))
-    and (.escalation as $e | ([$e.steps[].name] | unique | length) == ($e.steps | length))
-    and (if has("switches") then (.switches | type == "object" and (if has("roadmap-order") then .["roadmap-order"] | type == "boolean" else true end)) else true end)
-    and ([.escalation.steps[].role?] | all(. as $role | $role == null or ($role | type == "string")))
-  ' >/dev/null 2>&1
-}
-
-model_policy_validate_v1_file() {
-  model_policy_validate_v1_json < "$1"
-}
-
 model_policy_effective_live_json() {
+  local live="$1"
+  [[ -s "$live" ]] || live=/dev/null
   jq -s '
-    .[0] as $default | .[1] as $live
-    | ["work", "review", "production"] as $active_codex_roles
+    .[0] as $default | (.[1] // {}) as $live
     | ($default * $live)
     | .schema_version = $default.schema_version
     | .model_families = (($default.model_families // {}) * ($live.model_families // {}))
@@ -135,155 +90,14 @@ model_policy_effective_live_json() {
             else $default_role * $live_role
             end
         ))
-    # Schema v2 allowed fallbacks on the three active Codex roles, while v3
-    # forbids them. A schema upgrade backs up the complete live file and
-    # installs the complete v3 default, so discard legacy active-role
-    # fallbacks from the validation candidate before checking the remaining
-    # settings. This covers both redundant and operator-selected fallbacks.
-    | .roles |= with_entries(
-        if (.key == "work" or .key == "review" or .key == "production")
-           and ($live.schema_version // 0) < $default.schema_version
-        then .value |= del(.fallback_model, .fallback_identity)
-        else . end)
-    # A v1 active fallback is removed above. Its custom target role is also
-    # absent from the upgraded default, so omit that role from the current-
-    # policy candidate only when no other retained policy reference uses it.
-    # This handles fallback_model and fallback_identity alike without
-    # suppressing independently configured roles.
-    | (if ($live.schema_version // 0) < $default.schema_version then
-        [
-          $active_codex_roles[] as $source_role
-          | $live.roles[$source_role] as $source
-          | (
-              (if ($source.fallback_identity? | type) == "string" then
-                ($source.fallback_identity | split(":")) as $identity_parts
-                | {provider:$identity_parts[0], model:$identity_parts[1], effort:$identity_parts[2]}
-               else empty end),
-              (if ($source.fallback_model? | type) == "string" then
-                {provider:$source.provider, model:$source.fallback_model, effort:$source.effort}
-               else empty end)
-            ) as $target_identity
-          | $live.roles | to_entries[]
-          | . as $target
-          | select($target.value.provider == $target_identity.provider
-              and $target.value.model == $target_identity.model
-              and $target.value.effort == $target_identity.effort)
-          | select((($default.roles // {}) | has($target.key)) | not)
-          | select(([$live.escalation.steps[]?.role?] | index($target.key)) == null)
-          | select(([
-              $live.roles | to_entries[]
-              | . as $entry
-              | select(($active_codex_roles | index($entry.key)) == null)
-              | select(
-                  $entry.value.fallback_identity == (
-                    $target_identity.provider + ":" + $target_identity.model + ":" + $target_identity.effort
-                  )
-                  or (
-                    $entry.value.provider == $target_identity.provider
-                    and $entry.value.fallback_model == $target_identity.model
-                    and $entry.value.effort == $target_identity.effort
-                  )
-                )
-            ] | length) == 0)
-          | $target.key
-        ] | unique
-      else [] end) as $discarded_fallback_target_roles
-    | .roles |= with_entries(
-        . as $role
-        | if ($discarded_fallback_target_roles | index($role.key)) == null
-          then $role else empty end)
     | .forbidden = reduce ((($live.forbidden // []) + ($default.forbidden // []))[]) as $word
         ([]; if index($word) == null then . + [$word] else . end)
-  ' "$MODEL_POLICY_DEFAULT" "$1"
-}
-
-model_policy_validate_v1_upgrade_file() {
-  local effective_policy
-  # Validate original settings by the v1 contract, including fallbacks the
-  # upgrade will discard, then validate retained settings by today's policy.
-  model_policy_validate_v1_file "$1" || return 1
-  effective_policy="$(model_policy_effective_live_json "$1" 2>/dev/null)" || return 1
-  model_policy_validate_json <<< "$effective_policy"
-}
-
-model_policy_schema_version() {
-  jq -er '
-    if type != "object" then error("model policy must be an object")
-    elif (has("schema_version") | not) then 0
-    elif (.schema_version | type == "number" and . >= 0 and floor == .) then .schema_version
-    else error("model policy schema_version must be a non-negative integer") end
-  ' "$1" 2>/dev/null
-}
-
-model_policy_migrate_live() {
-  local force="${1:-0}" live_version default_version effective_policy live_json migrated_json backup temporary
-  default_version="$(model_policy_schema_version "$MODEL_POLICY_DEFAULT")" || {
-    echo "model_policy: versioned policy has an invalid schema_version" >&2
-    return 1
-  }
-  live_version="$(model_policy_schema_version "$MODEL_POLICY_FILE")" || {
-    echo "model_policy: persistent policy has an invalid schema_version" >&2
-    return 1
-  }
-  if (( live_version > default_version )); then
-    echo "model_policy: persistent schema version $live_version is newer than supported version $default_version" >&2
-    return 1
-  fi
-
-  model_policy_validate_file "$MODEL_POLICY_DEFAULT" || {
-    echo "model_policy: versioned policy is invalid" >&2
-    return 1
-  }
-  if (( live_version == 1 && live_version < default_version )); then
-    model_policy_validate_v1_upgrade_file "$MODEL_POLICY_FILE" || {
-      echo "model_policy: persistent policy cannot be migrated without changing its valid settings" >&2
-      return 1
-    }
-  else
-    effective_policy="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" 2>/dev/null)" || {
-      echo "model_policy: persistent policy cannot be migrated" >&2
-      return 1
-    }
-    model_policy_validate_json <<< "$effective_policy" || {
-      echo "model_policy: persistent policy cannot be migrated without changing its valid settings" >&2
-      return 1
-    }
-  fi
-  if (( live_version == 0 || live_version == default_version )) && [[ "$force" != 1 ]]; then
-    return 0
-  fi
-  live_json="$(jq -S . "$MODEL_POLICY_FILE" 2>/dev/null)" || {
-    echo "model_policy: persistent policy is not valid JSON" >&2
-    return 1
-  }
-  # The live bytes are recoverable in the backup; schema upgrades and forced
-  # default syncs install the complete policy so host overrides cannot drift.
-  migrated_json="$(jq -S . "$MODEL_POLICY_DEFAULT")" || return 1
-  [[ "$live_json" == "$migrated_json" ]] && return 0
-
-  # HEALTH resolves model identities while inspecting hand agents. Those
-  # lookups must not rewrite the persistent policy before HEALTH can report
-  # whether the original file was missing or stale.
-  [[ "${MODEL_POLICY_READ_ONLY:-0}" == 1 || -n "${MODEL_POLICY_DEFAULT_REFUSED:-}" ]] && return 0
-
-  if (( live_version < default_version )); then
-    backup="$MODEL_POLICY_FILE.bak.schema-v$live_version.$(date -u +%Y%m%dT%H%M%SZ).$$"
-    cp -p -- "$MODEL_POLICY_FILE" "$backup" || {
-      echo "model_policy: could not preserve the pre-migration policy" >&2
-      return 1
-    }
-  fi
-  temporary="$(mktemp "$AGENT_HOME/.model-policy.json.XXXXXX")" || return 1
-  if ! printf '%s\n' "$migrated_json" > "$temporary" \
-    || ! chmod 600 "$temporary" \
-    || ! mv -f -- "$temporary" "$MODEL_POLICY_FILE"; then
-    rm -f -- "$temporary"
-    echo "model_policy: could not atomically update persistent policy" >&2
-    return 1
-  fi
+  ' "$MODEL_POLICY_DEFAULT" "$live"
 }
 
 model_policy_identity_is_allowed() {
+  local effective_policy
+  effective_policy="$(model_policy_effective_live_json "$MODEL_POLICY_FILE")" || return 1
   jq -e --slurpfile defaults "$MODEL_POLICY_DEFAULT" --arg identity "$1" '
     ([.roles[], $defaults[0].roles[]]
       | map(if .provider == "codex" or .provider == "zcode" then
@@ -293,13 +107,13 @@ model_policy_identity_is_allowed() {
       | flatten) as $configured
     | ($configured + [.roles[].fallback_identity?, $defaults[0].roles[].fallback_identity? | select(type == "string")])
     | index($identity) != null
-  ' "$MODEL_POLICY_FILE" >/dev/null 2>&1
+  ' <<< "$effective_policy" >/dev/null 2>&1
 }
 
 model_policy_require_role_identity() {
   local role="$1" identity="$2" expected fallback fallback_model_identity
   expected="$(model_policy identity "$role")" || return 1
-  fallback="$(jq -r --arg role "$role" '.roles[$role].fallback_identity // empty' "$MODEL_POLICY_FILE")"
+  fallback="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" | jq -r --arg role "$role" '.roles[$role].fallback_identity // empty')"
   fallback_model_identity="$(model_policy fallback-identity "$role" 2>/dev/null || true)"
   [ "$identity" = "$expected" ] || { [ -n "$fallback" ] && [ "$identity" = "$fallback" ]; } \
     || { [ -n "$fallback_model_identity" ] && [ "$identity" = "$fallback_model_identity" ]; } || {
@@ -315,7 +129,7 @@ model_policy_require_implementer_identity() {
   local identity="$1" role fallback fallback_model_identity
   for role in work production; do
     [ "$identity" = "$(model_policy identity "$role")" ] && return 0
-    fallback="$(jq -r --arg role "$role" '.roles[$role].fallback_identity // empty' "$MODEL_POLICY_FILE" 2>/dev/null || true)"
+    fallback="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" | jq -r --arg role "$role" '.roles[$role].fallback_identity // empty')"
     [ -n "$fallback" ] && [ "$identity" = "$fallback" ] && return 0
     fallback_model_identity="$(model_policy fallback-identity "$role" 2>/dev/null || true)"
     [ -n "$fallback_model_identity" ] && [ "$identity" = "$fallback_model_identity" ] && return 0
@@ -370,57 +184,10 @@ model_policy_require_stage_identity() {
 }
 
 model_policy() {
-  local action="${1:-}" arg="${2:-}" field="${3:-}" temporary override effective_policy identity fallback primary_identity selected_model
-  # Checks validate legacy state through the effective view without migrating it.
+  local action="${1:-}" arg="${2:-}" field="${3:-}" override effective_policy identity fallback primary_identity selected_model
   if [ "$action" = "source-check" ]; then
     [[ -z "${MODEL_POLICY_DEFAULT_REFUSED:-}" ]] && model_policy_validate_file "$MODEL_POLICY_DEFAULT" || { echo "model_policy: versioned policy is invalid" >&2; return 1; }
-    [ -s "$MODEL_POLICY_FILE" ] || { echo "model_policy: persistent policy is missing" >&2; return 1; }
-    local default_version live_version
-    default_version="$(model_policy_schema_version "$MODEL_POLICY_DEFAULT")" || {
-      echo "model_policy: versioned policy has an invalid schema_version" >&2
-      return 1
-    }
-    live_version="$(model_policy_schema_version "$MODEL_POLICY_FILE")" || {
-      echo "model_policy: persistent policy has an invalid schema_version" >&2
-      return 1
-    }
-    if (( live_version > default_version )); then
-      echo "model_policy: persistent schema version $live_version is newer than supported version $default_version" >&2
-      return 1
-    fi
-    if (( live_version == 1 && live_version < default_version )); then
-      model_policy_validate_v1_upgrade_file "$MODEL_POLICY_FILE" || {
-        echo "model_policy: live policy is invalid or assigns a forbidden model" >&2
-        return 1
-      }
-    else
-      effective_policy="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" 2>/dev/null)" || {
-        echo "model_policy: live policy is invalid or assigns a forbidden model" >&2
-        return 1
-      }
-      model_policy_validate_json <<< "$effective_policy" || {
-        echo "model_policy: live policy is invalid or assigns a forbidden model" >&2
-        return 1
-      }
-    fi
-    model_policy_scan_sources || return 1
-    echo clean
-    return 0
   fi
-  if [ ! -s "$MODEL_POLICY_FILE" ]; then
-    if [[ "${MODEL_POLICY_READ_ONLY:-0}" == 1 || -n "${MODEL_POLICY_DEFAULT_REFUSED:-}" ]]; then
-      echo "model_policy: persistent policy is missing (read-only)" >&2
-      return 1
-    fi
-    mkdir -p "$(dirname -- "$MODEL_POLICY_FILE")" || return 1
-    temporary="$MODEL_POLICY_FILE.tmp.$$"
-    cp -- "$MODEL_POLICY_DEFAULT" "$temporary" && chmod 600 "$temporary" && mv -- "$temporary" "$MODEL_POLICY_FILE" || {
-      rm -f -- "$temporary"
-      echo "model_policy: cannot seed persistent policy" >&2
-      return 1
-    }
-  fi
-  model_policy_migrate_live || return 1
   effective_policy="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" 2>/dev/null)" || {
     echo "model_policy: persistent policy is invalid or contains a forbidden model" >&2
     return 1
@@ -428,6 +195,11 @@ model_policy() {
   if ! model_policy_validate_json <<< "$effective_policy"; then
     echo "model_policy: persistent policy is invalid or contains a forbidden model" >&2
     return 1
+  fi
+  if [ "$action" = "source-check" ]; then
+    model_policy_scan_sources || return 1
+    echo clean
+    return 0
   fi
   case "$action" in
     identity)
@@ -560,7 +332,7 @@ model_policy() {
       # A Codex run older than the live policy file was dispatched under an earlier policy; judging it
       # by today's roles turned 4 in-flight agents BROKEN for hours after a role change (2026-09-30).
       # Forbidden names still apply to it.
-      policy_age=$(( $(date +%s) - $(stat -c %Y "$MODEL_POLICY_FILE") ))
+      policy_age=$(( $(date +%s) - $(stat -c %Y "$(if [[ -s "$MODEL_POLICY_FILE" ]]; then printf %s "$MODEL_POLICY_FILE"; else printf %s "$MODEL_POLICY_DEFAULT"; fi)") ))
       ps -ww -eo etime=,comm=,args= | awk -v forbidden_words="$forbidden_words" \
         -v allowed_identities="$allowed_identities" -v policy_age="$policy_age" \
         -v worktrees="$pipeline_worktrees" -v settings="$pipeline_settings" -v legacy_settings="$legacy_settings" '

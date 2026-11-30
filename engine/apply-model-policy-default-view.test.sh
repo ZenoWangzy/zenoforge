@@ -45,6 +45,9 @@ resolved_model="$(bash -c 'source "$1/lib.sh"; model_policy identity work' _ "$e
 [[ "$resolved_model" == codex:gpt-6-host:* ]] || { echo "not ok - host model was not resolved: $resolved_model" >&2; exit 1; }
 bash "$engine/apply-model-policy-default.sh" > "$tmp/apply.log"
 cmp -s "$tmp/previous.json" "$live" || { echo 'not ok - applying the target policy replaced the host policy' >&2; exit 1; }
+mkdir -p "$tmp/no-host"
+AGENT_HOME="$tmp/no-host" bash "$engine/apply-model-policy-default.sh" > "$tmp/apply.log"
+[[ ! -e "$tmp/no-host/model-policy.json" ]] || { echo 'not ok - applying the target policy created a host policy' >&2; exit 1; }
 printf ' ' >> "$repo/.zenoforge/model-policy.default.json"
 if bash "$engine/apply-model-policy-default.sh" > "$tmp/apply.log" 2>&1; then
   echo 'not ok - an unlanded target policy was accepted' >&2
