@@ -4988,7 +4988,8 @@ SH
       tick
       command jq -e '([.workers[] | select(.unit=="existing" and .type=="implement" and .harvested!=true)] | length)==1' \
         "$TF/supervisor/autopi/workers.json" >/dev/null || { echo 'not ok - hold handoff dispatched a duplicate worker' >&2; exit 1; }
-      [[ "$(wc -c < "$TF/claude-starts")" == 1 ]] || { echo 'not ok - hold handoff launched more than one worker' >&2; exit 1; }
+      for _ in $(seq 100); do [[ -s "$TF/claude-starts" ]] && break; sleep 0.1; done
+      [[ "$(wc -c < "$TF/claude-starts" 2>/dev/null || echo 0)" == 1 ]] || { echo 'not ok - hold handoff launched more than one worker' >&2; exit 1; }
     fi
   done
 }
