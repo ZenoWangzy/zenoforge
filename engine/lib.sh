@@ -18,7 +18,7 @@ source "$_AGENT_LIB_DIR/closing-keywords.sh"
 [[ -r "$_AGENT_LIB_DIR/matt-skills.sh" ]] && source "$_AGENT_LIB_DIR/matt-skills.sh"
 source "${ZF_EXECUTION_MODULE_DIR:-$_AGENT_LIB_DIR}/execution-admission.sh"
 
-source "$(dirname -- "${BASH_SOURCE[0]}")/config.sh" # AGENT_HOME, ZF_ENGINE_DIR, ZF_REPO_DIR
+source "$(dirname -- "${BASH_SOURCE[0]}")/config.sh" || { return 1 2>/dev/null || exit 1; } # AGENT_HOME, ZF_ENGINE_DIR, ZF_REPO_DIR
 coord_source_if_enabled
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/write-guard.sh"
 agent_pipeline_write_guard 'lib.sh initialization' "$AGENT_HOME" || return 1
