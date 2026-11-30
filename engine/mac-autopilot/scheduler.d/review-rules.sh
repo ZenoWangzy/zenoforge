@@ -455,7 +455,7 @@ review_proof_result() {
   printf '%s' "$plan" > "$plan_file"
   out="$(node "$HERE/../verify-proof-check.mjs" --plan "$plan_file" --proof "$proof" --head "$sha")" || out=''
   rm -f "$plan_file"
-  jqf -ce --argjson plan "$plan" '. + {matched:($plan.matched_features // [])}' <<<"$out" 2>/dev/null \
+  jqf -ce --argjson plan "$plan" '. + {matched:($plan.matched_features // []),producer:$plan.producer}' <<<"$out" 2>/dev/null \
     || printf '{"status":"unavailable","matched":[],"features":{},"reasons":["proof checker failed"]}'
 }
 review_proof_blocks() {

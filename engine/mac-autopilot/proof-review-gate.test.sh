@@ -21,7 +21,8 @@ SHA=1111111111111111111111111111111111111111
 OTHER=2222222222222222222222222222222222222222
 REVIEWED=".reviewed_sha=\"$SHA\""
 WORKER='{"workdir":"/nonexistent-review-clone"}'
-PLAN='{"status":"available","phase":"exact-head","matched_features":["F1"]}'
+PRODUCER='custom/e2e/verify-feature.mjs'
+PLAN='{"status":"available","phase":"exact-head","matched_features":["F1"],"producer":"custom/e2e/verify-feature.mjs"}'
 build_verification_exact_plan_json() { printf '%s' "$PLAN"; }
 
 new_unit() {
@@ -50,12 +51,12 @@ rc=0; gate || rc=$?
 [[ "$rc" == 1 && "$(field .stage)" == review ]] || fail "an unavailable plan must not block (rc=$rc)"
 echo 'ok - no matched feature or no plan: behaves as before'
 
-PLAN='{"status":"available","phase":"exact-head","matched_features":["F1"]}'
+PLAN='{"status":"available","phase":"exact-head","matched_features":["F1"],"producer":"custom/e2e/verify-feature.mjs"}'
 new_unit; write_report "Proof: $sup/no-such-proof.json"
 rc=0; gate || rc=$?
 [[ "$rc" == 0 && "$(field .stage)" == repair-pending && "$(field .approved_sha)" == null ]] || fail "a missing proof file must route to repair (rc=$rc stage=$(field .stage))"
-jq -e --arg sha "$SHA" '.units[0] | .history[-1].stage == "proof-missing" and (.history[-1].result | startswith($sha + " missing") and contains("F1"))
-  and (.repair_hint | contains("verify-feature.mjs --feature F1") and contains("Proof: <path>")) and .reviewed_sha == $sha' "$UNITS" > /dev/null \
+jq -e --arg sha "$SHA" --arg producer "$PRODUCER" '.units[0] | .history[-1].stage == "proof-missing" and (.history[-1].result | startswith($sha + " missing") and contains("F1"))
+  and (.repair_hint | contains($producer + " --feature F1") and contains("Proof: <path>")) and .reviewed_sha == $sha' "$UNITS" > /dev/null \
   || fail "proof-missing event or repair hint is wrong: $(field '.history[-1]')"
 [[ ! -e "$gh_calls" ]] || fail "the proof gate consulted GitHub: $(cat "$gh_calls")"
 echo 'ok - missing proof: repair-pending with a proof-missing event and the verify command'

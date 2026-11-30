@@ -124,19 +124,20 @@ proof_no_candidate() {
   [[ "$line" =~ ^Proof:[[:space:]]+unavailable && "$line" == *candidate* ]]
 }
 proof_review_gate() {
-  local unit="$1" w="$2" wsha="$3" reviewed="$4" result status ids reasons
+  local unit="$1" w="$2" wsha="$3" reviewed="$4" result status ids reasons producer
   result="$(review_proof_result "$(harvest_unit_snapshot "$unit")" "$(jqf -r '.workdir // empty' <<<"$w")" "$wsha")"
   review_proof_blocks "$result" || return 1
   status="$(jqf -r '.status' <<<"$result")"
   ids="$(jqf -r '.matched | join(",")' <<<"$result")"
   reasons="$(jqf -r '.reasons | join("; ")' <<<"$result")"
+  producer="$(jqf -r '.producer // empty' <<<"$result")"
   if [[ "$status" == missing ]] && proof_no_candidate "$(harvest_unit_snapshot "$unit")"; then
     set_unit "$unit" "$(hist proof-waiting-candidate "$wsha no candidate target serves this head") | $reviewed | .approved_sha=null | .stage=\"waiting-candidate\""
     say "proof-waiting-candidate unit=$unit head=$wsha: no candidate target serves this head; parked, no repair dispatched"
     return 0
   fi
   if [[ "$(unit_history_count "$unit" proof-missing "^$wsha")" == 0 ]]; then
-    set_unit "$unit" "$(hist proof-missing "$wsha $status features=$ids") | $reviewed | .approved_sha=null | .repair_hint=$(js "Review needs a valid real-product proof for head $wsha: status $status ($reasons). Mapped features: $ids. Run node scripts/e2e/yangfeng-regression/verify-feature.mjs --feature $ids --target <base-url> --json against a candidate target that already serves this head, save the JSON, and record 'Proof: <path>' in the report. With no candidate target, record 'Proof: unavailable <reason>'; that counts as missing.") | .stage=\"repair-pending\""
+    set_unit "$unit" "$(hist proof-missing "$wsha $status features=$ids") | $reviewed | .approved_sha=null | .repair_hint=$(js "Review needs a valid real-product proof for head $wsha: status $status ($reasons). Mapped features: $ids. Run node $producer --feature $ids --target <base-url> --json against a candidate target that already serves this head, save the JSON, and record 'Proof: <path>' in the report. With no candidate target, record 'Proof: unavailable <reason>'; that counts as missing.") | .stage=\"repair-pending\""
     say "proof-missing unit=$unit head=$wsha status=$status features=$ids: READY not accepted, routed to repair"
   else
     set_unit "$unit" "$(hist proof-missing "$wsha $status features=$ids") | $reviewed | .approved_sha=null"
@@ -182,8 +183,9 @@ verification_plan_brief() { # plan-json → worker-facing structured feature evi
       feature_ids:(.matched_features // []),
       unmapped_paths:(.unmapped_paths // []),
       plan_status:(.status // "unavailable"),
-      verify_command:(if ((.matched_features // []) | length) > 0
-        then "node scripts/e2e/yangfeng-regression/verify-feature.mjs --feature \((.matched_features // []) | join(",")) --target <base-url> --json"
+      producer:(.producer // null),
+      verify_command:(if ((.matched_features // []) | length) > 0 and ((.producer // "") | type) == "string" and ((.producer // "") | length) > 0
+        then "node \(.producer) --feature \((.matched_features // []) | join(",")) --target <base-url> --json"
         else null end)
     }
   ' <<<"$1"

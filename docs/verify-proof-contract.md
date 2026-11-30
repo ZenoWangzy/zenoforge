@@ -1,6 +1,6 @@
 # Verify proof contract
 
-`engine/verify-proof-check.mjs` validates the JSON that `scripts/e2e/yangfeng-regression/verify-feature.mjs --json` writes against the plan from `engine/verification-plan.mjs`.
+`engine/verify-proof-check.mjs` validates the JSON written by the target config's `proof.producer` against the catalog at `proof.catalog`, as planned by `engine/verification-plan.mjs`.
 
 Invocation: `node engine/verify-proof-check.mjs --plan <plan.json> --proof <proof.json> --head <sha>`. It prints one JSON line with `status`, `features` and `reasons`, and may include a `performance` field. It exits 0 for every proof status. Exit 2 means a bad invocation (missing or unknown argument, unreadable or malformed plan). Callers read `status`, never the exit code.
 

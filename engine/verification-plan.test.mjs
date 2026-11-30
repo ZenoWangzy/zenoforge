@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import { buildVerificationPlan, DEFAULT_MAP, DEFAULT_ROOT, loadFeatureMap, validateFeatureMap } from './verification-plan.mjs';
 
@@ -58,6 +59,30 @@ function fixture() {
   return { root, map };
 }
 
+function writeCatalog(root, mapPath, features) {
+  const file = path.join(root, mapPath);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ features }));
+}
+
+function runPlan(root, configRoot, changedPath) {
+  const result = spawnSync(process.execPath, [
+    fileURLToPath(new URL('./verification-plan.mjs', import.meta.url)),
+    '--root', root,
+    '--changed-path', changedPath,
+  ], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      ZF_CONFIG_ROOT: configRoot,
+      ZF_PACK_DIR: path.join(root, 'pack'),
+      ZF_REPO_DIR: root,
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
 test('maps changed paths and proof ownership without hiding unmapped paths', () => {
   const { root, map } = fixture();
   const plan = buildVerificationPlan(map, {
@@ -81,6 +106,47 @@ test('reads code surfaces and proofs from the catalog entries themselves', () =>
   assert.deepEqual(plan.matched_features, ['login']);
   assert.deepEqual(plan.owner_proofs, ['tests/login.test.ts']);
   assert.deepEqual(plan.unmapped_paths, ['src/chat/index.ts']);
+});
+
+test('uses configured proof catalog and producer, with defaults when config is absent', () => {
+  const configuredRoot = mkdtempSync(path.join(tmpdir(), 'zf-verification-plan-configured-proof-'));
+  const catalogPath = 'custom/proof/catalog.json';
+  for (const ref of ['src/configured.ts', 'tests/configured.test.ts']) {
+    mkdirSync(path.dirname(path.join(configuredRoot, ref)), { recursive: true });
+    writeFileSync(path.join(configuredRoot, ref), '');
+  }
+  writeCatalog(configuredRoot, catalogPath, [{
+    id: 'configured',
+    name: 'Configured',
+    verification: { paths: ['src/configured.ts'], owner: ['tests/configured.test.ts'] },
+  }]);
+  const configRoot = path.join(configuredRoot, '.zenoforge');
+  mkdirSync(configRoot, { recursive: true });
+  writeFileSync(path.join(configRoot, 'night.json'), JSON.stringify({
+    proof: { catalog: catalogPath },
+  }));
+  const configuredPlan = runPlan(configuredRoot, configRoot, 'src/configured.ts');
+  assert.deepEqual(configuredPlan.matched_features, ['configured']);
+  assert.equal(configuredPlan.producer, 'custom/proof/verify-feature.mjs');
+  writeFileSync(path.join(configRoot, 'night.json'), JSON.stringify({
+    proof: { catalog: catalogPath, producer: 'custom/proof/run.mjs' },
+  }));
+  assert.equal(runPlan(configuredRoot, configRoot, 'src/configured.ts').producer, 'custom/proof/run.mjs');
+
+  const defaultRoot = mkdtempSync(path.join(tmpdir(), 'zf-verification-plan-default-proof-'));
+  mkdirSync(path.dirname(path.join(defaultRoot, DEFAULT_MAP)), { recursive: true });
+  writeCatalog(defaultRoot, DEFAULT_MAP, [{
+    id: 'default',
+    name: 'Default',
+    verification: { paths: ['src/default.ts'] },
+  }]);
+  mkdirSync(path.join(defaultRoot, 'src'), { recursive: true });
+  writeFileSync(path.join(defaultRoot, 'src/default.ts'), '');
+  const defaultConfigRoot = path.join(defaultRoot, '.zenoforge');
+  mkdirSync(defaultConfigRoot, { recursive: true });
+  const defaultPlan = runPlan(defaultRoot, defaultConfigRoot, 'src/default.ts');
+  assert.deepEqual(defaultPlan.matched_features, ['default']);
+  assert.equal(defaultPlan.producer, path.join(path.dirname(DEFAULT_MAP), 'verify-feature.mjs'));
 });
 
 test('uses expected paths and entry surface as advisory intent evidence', () => {

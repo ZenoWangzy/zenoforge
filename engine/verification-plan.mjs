@@ -9,6 +9,12 @@ const SCRIPT_PATH = fileURLToPath(import.meta.url);
 export const DEFAULT_ROOT = path.resolve(path.dirname(SCRIPT_PATH), '..');
 export const DEFAULT_MAP = 'scripts/e2e/yangfeng-regression/catalog.json';
 const PROOF_PATH_STAGES = ['owner', 'wrapper', 'ci', 'release'];
+const proofConfig = (root) => zfConfigJson('night.json', root)?.proof ?? {};
+
+function proofProducer(root) {
+  const proof = proofConfig(root);
+  return proof.producer ?? path.join(path.dirname(proof.catalog ?? DEFAULT_MAP), 'verify-feature.mjs');
+}
 
 // The catalog owns feature IDs. A catalog entry may carry a `verification`
 // object ({ paths, owner, release, surfaces, invariants }) that associates its
@@ -94,11 +100,12 @@ export function validateFeatureMap(map, root = DEFAULT_ROOT) {
   return features;
 }
 
-export function loadFeatureMap(root = DEFAULT_ROOT, mapPath = DEFAULT_MAP) {
-  const absolute = path.resolve(root, mapPath);
+export function loadFeatureMap(root = DEFAULT_ROOT, mapPath) {
+  const configuredMapPath = mapPath ?? proofConfig(root).catalog ?? DEFAULT_MAP;
+  const absolute = path.resolve(root, configuredMapPath);
   if (!absolute.startsWith(path.resolve(root) + path.sep)) throw new Error('feature map must stay inside the repo');
   const parsed = JSON.parse(readFileSync(absolute, 'utf8'));
-  const map = mapPath === DEFAULT_MAP ? catalogFeatureMap(parsed) : parsed;
+  const map = mapPath === undefined || mapPath === DEFAULT_MAP ? catalogFeatureMap(parsed) : parsed;
   validateFeatureMap(map, root);
   return map;
 }
@@ -155,6 +162,7 @@ export function buildVerificationPlan(map, {
   const flatten = (stage) => unique(matches.flatMap((item) => item.proofs[stage] ?? []));
   return {
     map_version: map.version,
+    producer: proofProducer(root),
     matched_features: matches.map((item) => item.id),
     matched_by: Object.fromEntries(matches.map((item) => [item.id, item.matched_by])),
     owner_proofs: flatten('owner'),
@@ -196,7 +204,7 @@ function parseArgs(argv) {
 export function runCli(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   const root = path.resolve(args.root ?? DEFAULT_ROOT);
-  const map = loadFeatureMap(root, args.mapPath ?? DEFAULT_MAP);
+  const map = loadFeatureMap(root, args.mapPath);
   if ((args.base && !args.head) || (!args.base && args.head)) {
     throw new Error('--base and --head must be supplied together');
   }
