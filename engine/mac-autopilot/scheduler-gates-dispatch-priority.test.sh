@@ -18,7 +18,7 @@ DISPATCH_FIRST_ISSUES='[]'
   mkdir -p "$legacy_root/engine/state"
   cp "$ENGINE_ROOT/engine/intake-priority-policy.jq" "$legacy_root/engine/"
   printf '{}\n' > "$legacy_root/engine/state/hand-priority.json"
-  UNITS="$test_env_root/legacy-units.json" ENGINE_ROOT="$legacy_root"
+  UNITS="$test_env_root/legacy-units.json" ENGINE_ROOT="$legacy_root" HAND_PRIORITY_STATE="$legacy_root/engine/state/hand-priority.json"
   printf '%s\n' '{"units":[{"id":"a","stage":"repair-pending"},{"id":"b","stage":"review-pending","critical":true},{"id":"c","stage":"review-pending","hotpatch":true,"critical":true},{"id":"d","stage":"implement-pending","main_red":true}]}' > "$UNITS"
   actual="$(dispatch_order | jq -sr '[.[].id] | join(" ")')"
   [[ "$actual" == 'd c b a' ]] || { echo "unconfigured policy changed legacy order: $actual"; exit 1; }
