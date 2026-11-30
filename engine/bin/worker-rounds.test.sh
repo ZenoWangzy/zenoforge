@@ -5,7 +5,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 fixture="$test_env_root/worker-rounds"
 mkdir -p "$fixture/bin" "$fixture/worktree" "$fixture/scratch/luna" "$fixture/scratch/tmp"
-cp "$script_dir/worker" "$fixture/bin/worker"
+cp "$script_dir/worker" "$script_dir/worker-brief.sh" "$fixture/bin/"
 ln -s "$script_dir/../mac-autopilot" "$fixture/mac-autopilot"
 cp "$script_dir/../config.sh" "$fixture/config.sh"
 cat > "$fixture/bin/worker-remote.py" <<'PY'
