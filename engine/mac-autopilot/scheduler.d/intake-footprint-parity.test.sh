@@ -73,6 +73,22 @@ jq -s 'sort_by(.id)' "$expected" > "$fixture/expected.json"
 jq 'sort_by(.id)' "$fixture/actual.json" > "$fixture/sorted.json"
 cmp "$fixture/expected.json" "$fixture/sorted.json" || { echo 'FAIL: batched footprint decisions differ from the existing resolver' >&2; exit 1; }
 jq -e 'length == 21 and any(.[]; .id == "pr-diff" and .footprint == ["new/path"]) and any(.[]; .id == "write-end" and .footprint == ["new/actual"]) and any(.[]; .id == "empty" and .footprint == []) and any(.[]; .id == "invalid-packages" and .footprint == null) and any(.[]; .id == "multi-json" and .footprint == ["new/first"])' "$fixture/actual.json" >/dev/null
+(
+  jqf() {
+    if [[ "${1:-}" == -j && "${2:-}" == 'to_entries[] as $r | ["scope","old_scope"]'* ]]; then
+      printf '2\0scope\0engine/mac-autopilot/scheduler.sh\0'
+      return 42
+    fi
+    command jq "$@"
+  }
+  intake_footprint_snapshot > "$fixture/partial-batch.json"
+)
+jq 'sort_by(.id)' "$fixture/partial-batch.json" > "$fixture/partial-sorted.json"
+cmp "$fixture/expected.json" "$fixture/partial-sorted.json" || { echo 'FAIL: partial batch output changed footprint decisions' >&2; exit 1; }
+if ( jqf() { [[ "${1:-}" != -j || "${2:-}" != 'to_entries[] as $r'* ]] || return 42; command jq "$@"; }; intake_footprint_snapshot >/dev/null 2>&1 ); then
+  echo 'FAIL: intake accepted a failed footprint fallback' >&2
+  exit 1
+fi
 if ( SCHEDULER_SCOPE_LIB_DIR="$fixture/missing"; intake_footprint_snapshot >/dev/null 2>&1 ); then
   echo 'FAIL: intake proceeded without its scope policy' >&2
   exit 1

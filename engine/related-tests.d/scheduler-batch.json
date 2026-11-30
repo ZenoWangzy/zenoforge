@@ -9,6 +9,7 @@
   "engine/mac-autopilot/scheduler.d/tick-guard.sh": ["engine/mac-autopilot/scheduler-tick-overlap.test.sh", "engine/mac-autopilot/scheduler-tick-latency.test.sh"],
   "engine/mac-autopilot/scheduler.d/tick-guard.py": ["engine/mac-autopilot/scheduler-tick-overlap.test.sh"],
   "engine/mac-autopilot/scheduler.d/intake-footprint.sh": ["engine/mac-autopilot/scheduler-fork-census.test.sh", "engine/mac-autopilot/scheduler.d/jqf-argv-growth.test.sh", "engine/mac-autopilot/scheduler.d/intake-footprint-parity.test.sh"],
+  "engine/mac-autopilot/scheduler.d/footprint-memo.sh": ["engine/mac-autopilot/scheduler.d/footprint-scope-memo.test.sh", "engine/mac-autopilot/scheduler.d/intake-footprint-parity.test.sh"],
   "engine/mac-autopilot/scheduler.d/intake-index.sh": ["engine/mac-autopilot/scheduler.d/intake-index-cache.test.sh", "engine/mac-autopilot/intake-handoff-skip.test.sh"],
   "engine/mac-autopilot/scheduler.d/health-release.sh": ["engine/mac-autopilot/scheduler-cpu.test.sh", "engine/mac-autopilot/scheduler-init-budget.test.sh"],
   "engine/mac-autopilot/scheduler-fork-census.py": ["engine/mac-autopilot/scheduler-init-budget.test.sh"],
