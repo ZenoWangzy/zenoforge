@@ -5,7 +5,7 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-timing.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/risk-tiered-review.sh"
 declare -F cpu_snapshot >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/cpu-profile.sh"
-dispatch_live_prime() { local started=$SECONDS; refresh_live_worker_cache; TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=$((SECONDS - started)); dmark live_workers; }
+dispatch_live_prime() { local started=$SECONDS; refresh_live_worker_cache; TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=$((SECONDS - started)); say "dispatch detail pass_live_census_secs=${TICK_LIVE_CENSUS_SECS}s"; dmark live_workers; }
 # checkout_pr_head 拒绝检出时（本地分支带未推送的修复提交）：分支严格领先 PR head 且含 origin/main 没有的提交就快进推送，
 # 下一拍评审新 head；只有分叉分支转 supervisor 并写明两个 head，瞬时失败静默返回、下一拍重试（row 553，issue-6965 循环 3 h）。
 recover_local_ahead_head() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run recover_local_ahead_head "$@"; return $?; fi
