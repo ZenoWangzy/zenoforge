@@ -1,0 +1,1 @@
+| A full views pass refreshes the dashboard under its own lock before health scoring under a separate lock; dashboard-only passes remain available during slow health scoring. | test: `engine/mac-autopilot/scheduler.d/locks-views-isolation.test.sh` | [ADR-0052](../../adr/0052-dashboard-health-views-locks.md) |

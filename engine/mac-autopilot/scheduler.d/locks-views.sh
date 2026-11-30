@@ -223,28 +223,61 @@ phase_yield_lock_batch() { # Callback that records its own phases while sharing 
   return "$rc"
 }
 run_views() { # full = 体检 + 看板；dashboard = 只渲染看板（暂停时）
-  if [[ "$1" == full ]]; then
-    run_node_health
-    feature_map_maintenance_schedule full || say 'feature-map-maintain scheduling failed'
+  local rc=0 health_rc=0
+  if [[ "$1" != health ]]; then
+    SESSION_TZ="$SESSION_TZ" python3 "$HERE/gen_dashboard.py" 2>>"$A/autopilot.err" || rc=$?
   fi
-  SESSION_TZ="$SESSION_TZ" python3 "$HERE/gen_dashboard.py" 2>>"$A/autopilot.err"
+  if [[ "$1" == full || "$1" == health ]]; then
+    if run_node_health; then
+      feature_map_maintenance_schedule full || say 'feature-map-maintain scheduling failed'
+    else
+      health_rc=$?
+      (( rc == 0 )) || return "$rc"
+      return "$health_rc"
+    fi
+  fi
+  return "$rc"
 }
-views_entry() { # scheduler.sh --views <mode>：分离进程入口，自己持有视图锁
-  local old waited=0
-  # A dashboard-only run (loop.sh cadence) can hold the lock when the tick ends; the full run waits so health scoring is not skipped.
-  while [[ "${1:-}" == full ]] && (( waited < ${AUTOPI_VIEWS_WAIT_SECONDS:-300} )) \
-    && old="$(cat "$VIEWS_LOCK/pid" 2>/dev/null)" && [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; do
+views_lock_release() {
+  local lock="$1" owner="$2"
+  if [[ "$(cat "$lock/pid" 2>/dev/null || true)" == "$owner" ]]; then rm -rf -- "$lock"; fi
+}
+views_lock_acquire() {
+  local lock="$1" mode="$2" owner="$BASHPID" old="" waited=0 cleanup
+  VIEWS_STEP_SKIPPED=false
+  while [[ "$mode" == full ]] && (( waited < ${AUTOPI_VIEWS_WAIT_SECONDS:-300} )) \
+    && old="$(cat "$lock/pid" 2>/dev/null)" && [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; do
     sleep 2; waited=$((waited + 2))
   done
-  if ! mkdir "$VIEWS_LOCK" 2>/dev/null; then
-    old="$(cat "$VIEWS_LOCK/pid" 2>/dev/null || true)"
-    if [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; then return 0; fi
-    rm -rf -- "$VIEWS_LOCK"
-    mkdir "$VIEWS_LOCK" 2>/dev/null || return 0
+  if ! mkdir "$lock" 2>/dev/null; then
+    old="$(cat "$lock/pid" 2>/dev/null || true)"
+    if [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; then VIEWS_STEP_SKIPPED=true; return 0; fi
+    rm -rf -- "$lock"
+    mkdir "$lock" 2>/dev/null || { VIEWS_STEP_SKIPPED=true; return 0; }
   fi
-  echo "$$" > "$VIEWS_LOCK/pid"
-  chain_exit_trap 'if [[ "$(cat "$VIEWS_LOCK/pid" 2>/dev/null || true)" == "$$" ]]; then rm -rf -- "$VIEWS_LOCK"; fi'
-  run_views "${1:-dashboard}"
+  printf '%s\n' "$owner" > "$lock/pid" || { views_lock_release "$lock" "$owner"; return 1; }
+  printf -v cleanup 'views_lock_release %q %q' "$lock" "$owner"
+  chain_exit_trap "$cleanup"
+}
+views_step() {
+  local lock="$1" mode="$2" rc=0
+  shift 2
+  views_lock_acquire "$lock" "$mode" || return $?
+  [[ "$VIEWS_STEP_SKIPPED" == true ]] && return 0
+  "$@" || rc=$?
+  views_lock_release "$lock" "$BASHPID"
+  return "$rc"
+}
+views_entry() { # scheduler.sh --views <mode>：分离进程入口，自己持有视图锁
+  local mode="${1:-dashboard}" health_lock="${HEALTH_VIEWS_LOCK:-${VIEWS_LOCK}.health}" dashboard_rc=0 health_rc=0
+  if [[ "${AUTOPI_VIEWS_INLINE:-false}" == true ]]; then run_views "$mode"; return $?; fi
+  views_step "$VIEWS_LOCK" "$mode" run_views dashboard || dashboard_rc=$?
+  [[ "$VIEWS_STEP_SKIPPED" == true ]] && return 0
+  [[ "$mode" == full ]] || return "$dashboard_rc"
+  views_step "$health_lock" health run_views health || health_rc=$?
+  [[ "$VIEWS_STEP_SKIPPED" == true ]] && return "$dashboard_rc"
+  (( dashboard_rc == 0 )) || return "$dashboard_rc"
+  return "$health_rc"
 }
 launch_views() { # mode；AUTOPI_VIEWS_INLINE=true 时就地跑完（测试与排障）
   if [[ "${AUTOPI_VIEWS_INLINE:-false}" == true ]]; then run_views "$1"; return 0; fi

@@ -42,6 +42,7 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0049](0049-declare-host-timer-config.md) | Explicitly declared host timer configuration takes precedence without bypassing the engine code guard. | accepted | host-ops, timer configuration, engine code, stale-copy guard |
 | [0050](0050-target-attributes-for-size-admission.md) | Size admission excludes target-marked generated paths and records their changed lines separately. | accepted | size admission, generated path, target branch, `linguist-generated` |
 | [0051](0051-github-stage-label-model.md) | The shared issue and unit loops are model-checked at the GitHub stage-label writer, preserving known counterexamples. | accepted | GitHub stage label, issue loop, unit loop, shared transition writer, stale read |
+| [0052](0052-dashboard-health-views-locks.md) | A full views pass renders the dashboard before health scoring under separate locks. | accepted | dashboard, health scoring, views lock, full views |
 
 ## Added decisions
 
