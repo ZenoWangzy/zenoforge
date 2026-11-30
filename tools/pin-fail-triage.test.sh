@@ -50,10 +50,16 @@ case_dir() {
   product=$d/product
   mkdir -p "$product/.zenoforge"
   printf '{"engine":"%s","hook":"build.sh"}\n' "$g" > "$product/.zenoforge/build.json"
+  AGENT_HOME="$d/agent"
+  export AGENT_HOME
+  mkdir -p "$AGENT_HOME/engine-versions/$g/engine"
+  printf 'zenoforge_sha=%s\n' "$g" > "$AGENT_HOME/engine-versions/$g/BUILD-INFO"
+  ln -s "engine-versions/$g/engine" "$AGENT_HOME/engine-live"
   git -C "$product" add -A; git -C "$product" commit -qm product; git -C "$product" push -q -u origin main
   cp "$repo/tools/main-red-revert.sh" "$engine/tools/main-red-revert.sh"
   mkdir -p "$engine/engine"
   cp -R "$repo/engine/lib.d" "$engine/engine/lib.d"
+  cp "$repo/engine/engine-pin.sh" "$engine/engine/engine-pin.sh"
   {
     cat <<'PIN'
 #!/usr/bin/env bash
@@ -71,7 +77,7 @@ put() {
   git -C "$engine" add -- "$1"; git -C "$engine" commit -qm "$3"; git -C "$engine" push -q origin HEAD:main
   git -C "$engine" rev-parse HEAD
 }
-run_triage() { bash "$script" "$engine" "$product" "$h" "$log" "${1:-1}" > "$tmp/out" 2>&1 || :; }
+run_triage() { printf '%s\n' "$h" > "$AGENT_HOME/engine-pin"; bash "$script" "$engine" "$product" "$h" "$log" "${1:-1}" > "$tmp/out" 2>&1 || :; }
 alert_has() { [[ -f $ZF_ALERTS_FILE ]] && grep -q " $1 " "$ZF_ALERTS_FILE"; }
 head_is() { [[ $(git -C "$bare" rev-parse main) == "$1" ]]; }
 

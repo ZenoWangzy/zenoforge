@@ -61,7 +61,7 @@ moved() { rm -f -- "$log.pin-fail-triaged"; no_culprit "$1"; }
 old_product=$(git -C "$target" rev-parse --verify refs/remotes/origin/main^{commit} 2>/dev/null) || no_culprit 'product main unavailable'
 timeout --kill-after=5 60 git -C "$target" fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main || no_culprit 'product fetch failed'
 product_head=$(git -C "$target" rev-parse --verify refs/remotes/origin/main^{commit}) || no_culprit 'product main unavailable'
-pinned=$(git -C "$target" show "$product_head:.zenoforge/build.json" | jq -er '.engine | select(type == "string" and test("^[0-9a-f]{40}$"))') || no_culprit 'product engine pin unavailable'
+pinned=$(AGENT_HOME="$agent_home" bash "$engine/engine/engine-pin.sh" current) || no_culprit 'active engine pin unavailable'
 control_rc=0
 timeout --kill-after=5 500 bash "$script" --control "$engine" "$target" "$pinned" "$product_head" || control_rc=$?
 if ((control_rc == 1)); then

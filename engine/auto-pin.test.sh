@@ -12,7 +12,10 @@ git init -q --bare "$tmp/origin.git"; g clone -q "$tmp/origin.git" "$tmp/work" 2
 mkdir -p "$tmp/work/tools"
 cat > "$tmp/work/tools/pin-vecta.sh" <<'STUB'
 #!/usr/bin/env bash
-echo "$1" >> "$PIN_CALLS"; [[ ! -e "$PIN_RC.rate" ]] || echo 'pin-vecta: GraphQL: API rate limit already exceeded' >&2; exit "$(cat "$PIN_RC" 2>/dev/null || echo 0)"
+echo "$1" >> "$PIN_CALLS"
+printf '%s\n' "$*" >> "$PIN_ARGS"
+[[ ! -e "$PIN_RC.rate" ]] || echo 'pin-vecta: GraphQL: API rate limit already exceeded' >&2
+exit "$(cat "$PIN_RC" 2>/dev/null || echo 0)"
 STUB
 cat > "$tmp/work/tools/pin-fail-triage.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -22,6 +25,14 @@ STUB
 commit() { echo "$1" > "$tmp/work/f"; g -C "$tmp/work" add -A; g -C "$tmp/work" commit -qm "$1"; g -C "$tmp/work" push -q origin main; g -C "$tmp/work" rev-parse HEAD; }
 c1=$(commit one)
 g clone -q "$tmp/origin.git" "$tmp/clone"
+mkdir -p "$tmp/clone/engine"
+cat > "$tmp/clone/engine/engine-sync.sh" <<'SYNC'
+#!/usr/bin/env bash
+[[ "$ZF_REPO_DIR" == "$AGENT_HOME/checkout" ]] || exit 97
+echo converge >> "$PIN_CALLS"
+SYNC
+cp "$repo/engine/engine-pin.sh" "$tmp/clone/engine/engine-pin.sh"
+chmod +x "$tmp/clone/engine/engine-sync.sh"
 git init -q --bare "$tmp/product-origin.git"
 g -C "$tmp/product-origin.git" symbolic-ref HEAD refs/heads/main
 git init -q "$tmp/agent/checkout"; g -C "$tmp/agent/checkout" checkout -q -b main
@@ -35,11 +46,12 @@ g -C "$tmp/agent/checkout" push -q -u origin main; g -C "$tmp/agent/checkout" fe
 g clone -q "$tmp/product-origin.git" "$tmp/product-writer"
 product_commit() { echo "$1" > "$tmp/product-writer/product-state"; g -C "$tmp/product-writer" add -A; g -C "$tmp/product-writer" commit -qm "$1"; g -C "$tmp/product-writer" push -q origin main; g -C "$tmp/product-writer" rev-parse HEAD; }
 
-export ZF_AUTO_PIN_HOME=$tmp/home AGENT_HOME=$tmp/agent ZF_AUTO_PIN_CLONE=$tmp/clone ZF_AUTO_PIN_IDLE_SECS=0 ZF_AUTO_PIN_RETRY_SECS=0.2 ZF_AUTO_PIN_RATE_SECS=0.1
+export ZF_AUTO_PIN_HOME=$tmp/home AGENT_HOME=$tmp/agent ZF_AUTO_PIN_CLONE=$tmp/clone ZF_AUTO_PIN_TOOL_CLONE=$tmp/missing-tool-clone ZF_AUTO_PIN_IDLE_SECS=0 ZF_AUTO_PIN_RETRY_SECS=0.2 ZF_AUTO_PIN_RATE_SECS=0.1
 export GH_KEY_CACHE_DIR=$tmp/gh-key-cache
 export ZF_AUTO_PIN_PSI_FILE=$tmp/cpu-pressure ZF_AUTO_PIN_LOAD_WAIT_SECS=900
 printf 'some avg10=0 avg60=0 avg300=0 total=1\n' > "$ZF_AUTO_PIN_PSI_FILE"
 export PIN_CALLS=$tmp/calls PIN_RC=$tmp/rc TRIAGE_CALLS=$tmp/triage-calls
+export PIN_ARGS=$tmp/pin-args
 unset ZF_AUTO_PIN_PRODUCT_FETCH_SECS
 REAL_GIT=$(command -v git); export REAL_GIT PRODUCT_FETCH_CALLS=$tmp/product-fetches AUTO_PIN_MAIN_FETCH_CALLS=$tmp/main-fetches
 mkdir -p "$tmp/bin"; : > "$PRODUCT_FETCH_CALLS" "$AUTO_PIN_MAIN_FETCH_CALLS"
@@ -97,6 +109,29 @@ wait_for_main_fetches() {
   return 1
 }
 
+migration_home="$tmp/migration-agent"
+migration_active=$(printf '%040d' 1)
+migration_desired=$(printf '%040d' 2)
+mkdir -p "$migration_home/checkout/.zenoforge/build" \
+  "$migration_home/engine-versions/$migration_active/engine" \
+  "$migration_home/engine-versions/$migration_desired/engine" \
+  "$migration_home/engine-pin-configs/$migration_desired"
+printf '{"engine":"%s","hook":".zenoforge/build/engine-sync.sh"}\n' "$migration_active" \
+  > "$migration_home/checkout/.zenoforge/build.json"
+printf 'zenoforge_sha=%s\n' "$migration_active" > "$migration_home/engine-versions/$migration_active/BUILD-INFO"
+printf 'zenoforge_sha=%s\n' "$migration_desired" > "$migration_home/engine-versions/$migration_desired/BUILD-INFO"
+ln -s "engine-versions/$migration_active/engine" "$migration_home/engine-live"
+printf '%s\n' "$migration_desired" > "$migration_home/engine-pin"
+old_agent_home=$AGENT_HOME
+AGENT_HOME=$migration_home
+auto_pin_converge_external_pin || fail 'external pin migration converge failed'
+[[ $(tr '\n' ' ' < "$PIN_CALLS") == 'converge ' ]] || fail 'external pin mismatch did not converge once'
+ln -sfn "engine-versions/$migration_desired/engine" "$migration_home/engine-live"
+: > "$PIN_CALLS"
+auto_pin_converge_external_pin || fail 'already-active external pin check failed'
+[[ ! -s "$PIN_CALLS" ]] || fail 'already-active external pin converged again'
+AGENT_HOME=$old_agent_home
+
 # a failed pin waits in place while main stays put: the pass does not return, state does not move
 c2=$(commit two); echo 1 > "$PIN_RC"
 auto_pin_pass > "$tmp/out" & pass=$!
@@ -112,12 +147,13 @@ auto_pin_pass > /dev/null; [[ $(last) == "$c4" ]] || fail "second pass did not p
 auto_pin_pass > /dev/null; [[ $(last) == "$c4" ]] || fail 'idle pass moved state'
 [[ $(grep -Fc "$c2 1" "$TRIAGE_CALLS") == 1 ]] || fail 'failed pin did not call triage once'
 ! grep -Fq "$c4 " "$TRIAGE_CALLS" || fail 'successful pin called triage'
-! grep -qx converge "$PIN_CALLS" || fail 'a successful pin called the VectA hook directly'
-[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c2 $c4 wrapper " ]] || fail "calls: $(tr '\n' ' ' < "$PIN_CALLS")"
+grep -Fq "$c4 $AGENT_HOME/checkout --engine-pin" "$PIN_ARGS" || fail 'auto-pin did not publish through external engine-pin state'
+! grep -qx wrapper "$PIN_CALLS" || fail 'a successful pin called the current live engine wrapper'
+[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c2 $c4 converge " ]] || fail "calls: $(tr '\n' ' ' < "$PIN_CALLS")"
 # a batch of three merges since the last pin is pinned once, at the newest (ruling zenoforge-batch-land-2026-11-08)
 : > "$PIN_CALLS"; b1=$(commit batch1); b2=$(commit batch2); b3=$(commit batch3)
 auto_pin_pass > /dev/null; [[ $(last) == "$b3" ]] || fail "batch pass did not pin the newest: $(last)"
-[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$b3 wrapper " ]] || fail "batch calls: $(tr '\n' ' ' < "$PIN_CALLS")"
+[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$b3 converge " ]] || fail "batch calls: $(tr '\n' ' ' < "$PIN_CALLS")"
 c4=$b3  # later cases continue from the batch head
 
 # a pin refused for a dirty checkout is retried once the tree clears, with no new main commit
@@ -601,7 +637,7 @@ grep -Fq "LANDER-FALLBACK ${k2:0:12} the live lander refused 2 candidates in a r
 auto_pin_pass > "$tmp/lander3.out"
 [[ $(last) == "$k2" ]] || fail 'lander case: the fallback did not pin the newest candidate'
 grep -q "PINNED ${k2:0:12} via-lander-fallback" "$tmp/lander3.out" || fail 'lander case: PINNED line does not name the fallback'
-[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$k1 $k2 $k2 fallback wrapper " ]] || fail "lander case calls: $(tr '\n' ' ' < "$PIN_CALLS")"
+[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$k1 $k2 $k2 fallback converge " ]] || fail "lander case calls: $(tr '\n' ' ' < "$PIN_CALLS")"
 grep -q 'LANDER-FALLBACK' "$logdir/${k2:0:12}.log" || fail 'lander case: the pin log does not record the fallback'
 grep -q "LANDER-FALLBACK retry commit=$k2" "$lander_alerts" || fail 'lander case: no retry alert'
 grep -q "LANDER-FALLBACK pinned commit=$k2" "$lander_alerts" || fail 'lander case: no pinned alert'
@@ -728,7 +764,7 @@ done
 grep -q "PINNED ${c_already:0:12}" "$tmp/already-pinned.out" || fail 'an already-pinned SHA was not recorded as PINNED'
 ! grep -q PIN-FAILED "$tmp/already-pinned.out" || fail 'an already-pinned SHA was recorded as PIN-FAILED'
 wait "$pass" || fail 'the already-pinned pass returned non-zero'
-[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c_already wrapper " ]] || fail 'an already-pinned SHA did not converge the live engine'
+[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c_already converge " ]] || fail 'an already-pinned SHA did not converge through the candidate engine'
 [[ $(last) == "$c_already" ]] || fail 'the already-pinned SHA did not advance auto-pin state'
 
 export PIN_STUB_MODE=mismatch PIN_ALREADY_SHA=$c_already
@@ -740,7 +776,7 @@ for _ in {1..200}; do
   sleep 0.05
 done
 grep -q "PIN-FAILED ${c_mismatch:0:12}" "$tmp/mismatch.out" || fail 'an already-pinned message for a different SHA was accepted'
-! grep -qx wrapper "$PIN_CALLS" || fail 'a mismatched already-pinned SHA converged the live engine'
+! grep -qx wrapper "$PIN_CALLS" && ! grep -qx converge "$PIN_CALLS" || fail 'a mismatched already-pinned SHA converged the engine'
 unset PIN_STUB_MODE PIN_ALREADY_SHA
 c_mismatch_next=$(commit after-mismatched-pin)
 wait "$pass" || fail 'the mismatched-pin wait did not end after main advanced'

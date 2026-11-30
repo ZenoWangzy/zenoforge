@@ -27,6 +27,8 @@ git -C "$engine_repo" commit -qm 'engine fixture'
 engine_pin="$(git -C "$engine_repo" rev-parse HEAD)"
 hf_blob="$(git -C "$engine_repo" rev-parse "$engine_pin:engine/hotfix/hf-start.sh")"
 export ZF_ENGINE_DIR="$engine_repo"
+wrong_engine_pin="$(printf 'f%.0s' {1..40})"
+printf '%s\n' "$wrong_engine_pin" > "$AGENT_HOME/engine-pin"
 
 # Product fixture: pins the engine, ships one legitimate override row, and branches off main like a product PR.
 product="$test_env_root/product"

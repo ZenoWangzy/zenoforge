@@ -4,8 +4,23 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/config.sh"
 config=$(zf_config_file build.json) || { echo 'engine-sync: build.json not found' >&2; exit 1; }
+engine=$(bash "$here/engine-pin.sh" desired < "$config") || { echo 'engine-sync: engine pin not found' >&2; exit 1; }
+pin_file=${ZF_ENGINE_PIN_FILE:-$AGENT_HOME/engine-pin}
+pin_config_dir="$AGENT_HOME/engine-pin-configs/$engine"
+if [[ -z "${ZF_BUILD_ENGINE:-}" && -f "$pin_file" && -d "$pin_config_dir" \
+  && -n "${_AGENT_CONFIG_ROOT_DERIVED:-}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ]]; then
+  current_engine=$(bash "$here/engine-pin.sh" current 2>/dev/null || true)
+  if [[ "$current_engine" != "$engine" ]]; then
+    ZF_CONFIG_ROOT=$pin_config_dir
+    export ZF_CONFIG_ROOT
+    config=$(zf_config_file build.json) || { echo 'engine-sync: pinned build config not found' >&2; exit 1; }
+  fi
+fi
 hook=$(jq -er '.hook | select(type == "string" and length > 0)' "$config")
-engine=$(jq -er '.engine | select(type == "string" and length > 0)' "$config")
+hook_file="$ZF_REPO_DIR/$hook"
+if [[ "$hook" == .zenoforge/* && -f "$ZF_CONFIG_ROOT/${hook#.zenoforge/}" ]]; then
+  hook_file="$ZF_CONFIG_ROOT/${hook#.zenoforge/}"
+fi
 export ZF_BUILD_ENGINE="$engine"
 engine_versions="$AGENT_HOME/engine-versions"
 engine_failed_marker() {
@@ -358,7 +373,7 @@ if [[ "${1:-}" == --converge ]]; then
   old_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
   old_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"
   hook_status=0
-  ZF_ENGINE_SYNC_CONVERGE=1 "$ZF_REPO_DIR/$hook" "$@" || hook_status=$?
+  ZF_ENGINE_SYNC_CONVERGE=1 "$hook_file" "$@" || hook_status=$?
   new_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
   new_engine_target="$(readlink -- "$live_link" 2>/dev/null || true)"
   new_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"
@@ -377,4 +392,4 @@ if [[ "${1:-}" == --converge ]]; then
   fi
   exit "$hook_status"
 fi
-exec "$ZF_REPO_DIR/$hook" "$@"
+exec "$hook_file" "$@"

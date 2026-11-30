@@ -80,6 +80,7 @@ printf 'candidate %s\n' "$(git rev-parse HEAD)" >> "$PIN_DRY_TRACE"
 [[ "${PIN_DRY_REFUSE_CANDIDATE:-0}" == 0 ]] || { printf 'candidate lander refused\n' >&2; exit 1; }
 SH
 printf 'zf_config_file mac-autopilot/health-standards.json\n' > "$engine_repo/engine/reader.sh"
+cp "$repo_root/engine/engine-pin.sh" "$engine_repo/engine/engine-pin.sh"
 printf '{"value":"old"}\n' > "$engine_repo/engine/mac-autopilot/health-standards.json"
 git init -q -b main "$engine_repo"
 git -C "$engine_repo" add .

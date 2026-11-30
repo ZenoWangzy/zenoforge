@@ -5,15 +5,20 @@ set -euo pipefail
 export ZF_GH_NO_CACHE=1
 
 usage() {
-  echo "usage: $0 <engine-sha> <vecta-checkout> [--land]" >&2
+  echo "usage: $0 <engine-sha> <vecta-checkout> [--land|--engine-pin]" >&2
 }
 
 land=0
+engine_pin=0
 args=()
 for arg in "$@"; do
-  if [[ "$arg" == --land ]]; then land=1; else args+=("$arg"); fi
+  case "$arg" in
+    --land) land=1 ;;
+    --engine-pin) engine_pin=1 ;;
+    *) args+=("$arg") ;;
+  esac
 done
-if ((${#args[@]} != 2)); then usage; exit 2; fi
+if ((${#args[@]} != 2 || land + engine_pin > 1)); then usage; exit 2; fi
 
 requested_engine_sha=${args[0]}
 target_input=${args[1]}
@@ -90,15 +95,15 @@ base_config=$(git -C "$target" show "$start_head:$build_rel") \
   || { echo "pin-vecta: $build_rel is absent at $start_head" >&2; exit 2; }
 hook=$(jq -er '.hook | select(type == "string" and length > 0)' <<<"$base_config") \
   || { echo "pin-vecta: $build_rel has no build hook" >&2; exit 2; }
-old_engine_sha=$(jq -er '.engine | select(type == "string" and test("^[0-9a-f]{40}$"))' <<<"$base_config") \
-  || { echo "pin-vecta: $build_rel has no full engine SHA" >&2; exit 2; }
+agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
+old_engine_sha=$(printf '%s' "$base_config" | AGENT_HOME="$agent_home" bash "$repo_root/engine/engine-pin.sh" desired) \
+  || { echo 'pin-vecta: current engine pin is unavailable' >&2; exit 2; }
 overrides_rel="$(dirname -- "$hook")/overrides.tsv"
-if [[ "$(jq -r '.engine' <<<"$base_config")" == "$engine_sha" ]]; then
-  echo "pin-vecta: $build_rel already pins $engine_sha" >&2
+if [[ "$old_engine_sha" == "$engine_sha" ]]; then
+  echo "pin-vecta: engine pin state already pins $engine_sha" >&2
   exit 1
 fi
 
-agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
 live_engine_sync=${ZF_ENGINE_SYNC:-$agent_home/engine-live/engine-sync.sh}
 if [[ "$live_engine_sync" != */* ]]; then
   live_engine_sync=$(command -v -- "$live_engine_sync") \
@@ -529,8 +534,23 @@ if [[ "$final_route" != "$route" ]] \
 fi
 
 printf 'pin-vecta: prepared route=%s branch=%s head=%s\n' "$route" "$branch" "$head_sha"
+if ((land)) && [[ "$route" == land-direct-main ]]; then engine_pin=1; fi
+if ((engine_pin)); then
+  pin_config_root="$agent_home/engine-pin-configs"
+  pin_config_dir="$pin_config_root/$engine_sha"
+  if [[ ! -d "$pin_config_dir" ]]; then
+    mkdir -p -- "$pin_config_root"
+    pin_config_stage="$pin_config_root/.${engine_sha}.$$"
+    mkdir -p -- "$pin_config_stage"
+    cp -a -- "$worktree/.zenoforge/." "$pin_config_stage/"
+    mv -T -- "$pin_config_stage" "$pin_config_dir"
+  fi
+  AGENT_HOME="$agent_home" bash "$repo_root/engine/engine-pin.sh" write "$engine_sha"
+  printf 'pin-vecta: result=pin-state-updated sha=%s location=engine-pin\n' "$engine_sha"
+  exit 0
+fi
 if ((land == 0)); then
-  echo 'pin-vecta: stopped before pushing (pass --land to publish through the selected route)'
+  echo 'pin-vecta: stopped before applying pin state or the selected PR route (pass --engine-pin or --land)'
   printf 'pin-vecta: result=prepared route=%s landed=no\n' "$route"
   exit 0
 fi

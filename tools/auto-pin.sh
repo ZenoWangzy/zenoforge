@@ -173,7 +173,8 @@ pin_anchor_finding() { # log last next -> 0 always
   patch=$(git -C "$AGENT_HOME/checkout" grep -l -F -e "$(basename -- "$engine")" origin/main -- .zenoforge/build/pack 2>/dev/null \
     | sed -n 's#^.*/\(patch-[^/]*\.py\)$#\1#p' | sort -u | paste -sd, -)
   patch=${patch:-unknown}
-  live=$(git -C "$AGENT_HOME/checkout" show HEAD:.zenoforge/build.json 2>/dev/null | jq -er '.engine' 2>/dev/null) || live=$last
+  live=$(git -C "$AGENT_HOME/checkout" show HEAD:.zenoforge/build.json 2>/dev/null \
+    | AGENT_HOME="$AGENT_HOME" bash "$C/engine/engine-pin.sh" desired 2>/dev/null) || live=$last
   culprits=$(git -C "$C" log --format='%h %s' "$live..$next" -- "$engine" 2>/dev/null | head -5)
   culprits=${culprits:-none in $live..$next}
   title="pin anchor: re-anchor $patch for $engine"
@@ -232,7 +233,8 @@ lander_files_re='^engine/(land-[^/]+|lib|merge-result-check|model-policy-fast-fo
 lander_vecta_side_re='preflight|credential|secret|token|\bNUL\b|intended-changes|conflict|rebase|merge-base|fast-forward|rejected|permission|auth|post-land|landed|fetch|startup sync'
 
 live_engine_sha() {
-  git -C "$AGENT_HOME/checkout" show HEAD:.zenoforge/build.json 2>/dev/null | jq -er '.engine' 2>/dev/null || printf '%s\n' "$1"
+  git -C "$AGENT_HOME/checkout" show HEAD:.zenoforge/build.json 2>/dev/null \
+    | AGENT_HOME="$AGENT_HOME" bash "$C/engine/engine-pin.sh" desired 2>/dev/null || printf '%s\n' "$1"
 }
 
 lander_candidate_files() {
@@ -342,12 +344,12 @@ auto_pin_pass() {
   rc=0
   if [[ -n $lander_override ]]; then
     printf 'zf-auto-pin: LANDER-FALLBACK %s: landing with the candidate lander %s\n' "${next:0:12}" "$lander_override" >>"$log"
-    (cd "$C" && ZF_LAND_DIRECT_MAIN=$lander_override timeout 500 bash tools/pin-vecta.sh "$next" "$AGENT_HOME/checkout" --land) >>"$log" 2>&1 || rc=$?
+    (cd "$C" && ZF_LAND_DIRECT_MAIN=$lander_override timeout 500 bash tools/pin-vecta.sh "$next" "$AGENT_HOME/checkout" --engine-pin) >>"$log" 2>&1 || rc=$?
     [[ $lander_override != "$ZF_AUTO_PIN_HOME"/lander-candidates/* ]] || { chmod -R u+w "${lander_override%/*}"; rm -rf -- "${lander_override%/*}"; }
   else
-    (cd "$C" && timeout 500 bash tools/pin-vecta.sh "$next" "$AGENT_HOME/checkout" --land) >>"$log" 2>&1 || rc=$?
+    (cd "$C" && timeout 500 bash tools/pin-vecta.sh "$next" "$AGENT_HOME/checkout" --engine-pin) >>"$log" 2>&1 || rc=$?
   fi
-  if ((rc == 1)) && grep -Eq "already pins ${next}([[:space:]]|$)" "$log"; then rc=0; fi
+  if ((rc == 1)) && grep -Eq "already (pins|selects) ${next}([[:space:]]|$)" "$log"; then rc=0; fi
   [[ -z $lander_override ]] || lander_alert "$([[ $rc == 0 || $rc == 75 ]] && echo pinned || echo failed-rc-$rc) commit=$next"
   if ((rc == 75)) && merge_override_pin "$log"; then
     # The PR route does not fast-forward the live checkout; the agent tick does, then converges.
@@ -356,8 +358,9 @@ auto_pin_pass() {
     echo "$next" > "$state"; echo "$(date -u +%H:%M:%S) PINNED ${next:0:12} via-pr committed=$merged $(git -C "$C" log -1 --format=%s "$next" | cut -c1-70)"
     sync_tool_clone "$next" || :
   elif ((rc == 0)); then
-    # The live wrapper, not the VectA hook: only the wrapper records the swap that the engine canary watches.
-    AGENT_HOME=$AGENT_HOME timeout 280 "$AGENT_HOME/engine-live/engine-sync.sh" --converge "$AGENT_HOME/checkout" "$AGENT_HOME" >>"$log" 2>&1 || echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12}"  # live now, not at the next timer run
+    AGENT_HOME="$AGENT_HOME" ZF_REPO_DIR="$AGENT_HOME/checkout" ZF_LOCAL_CLONE="$C" timeout 280 bash "$C/engine/engine-sync.sh" \
+      --converge "$AGENT_HOME/checkout" "$AGENT_HOME" >>"$log" 2>&1 \
+      || echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12}" >>"$log"
     timer_engine_dir="$(readlink -e -- "$AGENT_HOME/engine-live" 2>/dev/null || true)"
     if [[ -x "$timer_engine_dir/pipeline-timers.sh" ]]; then
       AGENT_HOME="$AGENT_HOME" ZF_REPO_DIR="$AGENT_HOME/checkout" ZF_ENGINE_DIR="$timer_engine_dir" \
@@ -451,10 +454,27 @@ auto_pin_pass() {
   fi
 }
 
+auto_pin_converge_external_pin() {
+  local pin_file="$AGENT_HOME/engine-pin" helper="$C/engine/engine-pin.sh" config="$AGENT_HOME/checkout/.zenoforge/build.json"
+  local desired current status=0
+  [[ -f "$pin_file" && -f "$helper" && -f "$config" ]] || return 0
+  desired=$(AGENT_HOME="$AGENT_HOME" ZF_BUILD_ENGINE= bash "$helper" desired < "$config") || return 1
+  current=$(AGENT_HOME="$AGENT_HOME" bash "$helper" current 2>/dev/null || true)
+  [[ "$desired" != "$current" ]] || return 0
+  echo "$(date -u +%H:%M:%S) CONVERGE-EXTERNAL-PIN desired=${desired:0:12} active=${current:0:12}"
+  AGENT_HOME="$AGENT_HOME" ZF_BUILD_ENGINE= ZF_REPO_DIR="$AGENT_HOME/checkout" ZF_LOCAL_CLONE="$C" \
+    timeout 280 bash "$C/engine/engine-sync.sh" --converge "$AGENT_HOME/checkout" "$AGENT_HOME" || status=$?
+  if ((status != 0)); then
+    echo "$(date -u +%H:%M:%S) CONVERGE-EXTERNAL-PIN-FAILED desired=${desired:0:12} rc=$status"
+    return "$status"
+  fi
+}
+
 auto_pin_main() {
   mkdir -p "$logdir" "$ZF_AUTO_PIN_HOME/locks"
   exec 8>"$ZF_AUTO_PIN_HOME/locks/auto-pin"; flock -n 8 || { echo 'zf-auto-pin: already running'; exit 1; }
   while [[ ! -e $stop ]]; do
+    auto_pin_converge_external_pin || :
     auto_pin_pass || exit 1
     # A running daemon keeps the script it started with: #656 sat unused for 13 hours. On exit systemd reinstalls the copy from the clone.
     if [[ -f $C/tools/auto-pin.sh ]] && ! cmp -s "$C/tools/auto-pin.sh" "${BASH_SOURCE[0]}"; then

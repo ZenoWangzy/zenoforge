@@ -43,6 +43,7 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0050](0050-target-attributes-for-size-admission.md) | Size admission excludes target-marked generated paths and records their changed lines separately. | accepted | size admission, generated path, target branch, `linguist-generated` |
 | [0051](0051-github-stage-label-model.md) | The shared issue and unit loops are model-checked at the GitHub stage-label writer, preserving known counterexamples. | accepted | GitHub stage label, issue loop, unit loop, shared transition writer, stale read |
 | [0052](0052-dashboard-health-views-locks.md) | A full views pass renders the dashboard before health scoring under separate locks. | accepted | dashboard, health scoring, views lock, full views |
+| [0060](0060-issue-2136-engine-pin-state.md) | The desired engine pin lives in host state while `engine-live` remains the active and rollback pointer. | accepted | engine pin, desired pin, active pin, `engine-live`, `engine-pin` |
 
 ## Added decisions
 

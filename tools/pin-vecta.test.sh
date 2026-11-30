@@ -398,6 +398,33 @@ grep -Fq 'VectA merge-lane gate: fixture passed' "$tmp/direct.out" || fail 'pass
   || fail 'default mode pushed a direct-main pin'
 ok 'pin-only diff is prepared and stopped before publication'
 
+state_target=$(setup_target engine-pin-state)
+state_agent=$(setup_agent engine-pin-state)
+state_calls="$tmp/engine-pin-state.calls"
+state_scopes="$tmp/engine-pin-state.scopes"
+: > "$state_calls"
+: > "$state_scopes"
+state_main=$(git -C "$state_target" rev-parse refs/heads/main)
+if ! run_pin "$state_calls" "$state_scopes" "$state_agent" "$state_target" --engine-pin \
+  > "$tmp/engine-pin-state.out" 2>&1; then
+  cat "$tmp/engine-pin-state.out" >&2
+  fail 'external engine pin state update failed'
+fi
+grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine location=engine-pin" "$tmp/engine-pin-state.out" \
+  || fail 'pin did not report the external engine-pin state location'
+[[ "$(cat "$state_agent/engine-pin")" == "$new_engine" ]] || fail 'external pin state does not contain the candidate SHA'
+[[ "$(jq -r .engine "$state_agent/engine-pin-configs/$new_engine/build.json")" == "$new_engine" ]] \
+  || fail 'candidate build config snapshot does not contain the candidate SHA'
+[[ "$(git -C "$state_target" rev-parse refs/heads/main)" == "$state_main" ]] \
+  || fail 'external pin update moved Vecta main'
+[[ "$(git --git-dir="$tmp/engine-pin-state-origin.git" rev-parse refs/heads/main)" == "$state_main" ]] \
+  || fail 'external pin update pushed a commit to Vecta main'
+[[ "$(readlink "$state_agent/engine-live")" == engine-versions/live/engine ]] \
+  || fail 'external pin update changed the current engine-live pointer before converge'
+! grep -q '^gh:pr create ' "$state_calls" || fail 'external pin update opened a Vecta PR'
+! grep -q '^delivery:' "$state_calls" || fail 'external pin update pushed a Vecta branch'
+ok 'engine pin state and its build config snapshot update without a Vecta main commit or PR'
+
 # A mixed product pin that also touches the pack uses the PR route, and publish
 # preflight still runs. If it rejects a config change, --land cannot push or create a PR.
 pack_target=$(setup_target pack)
@@ -583,41 +610,26 @@ grep -Fxq 'pin-vecta: result=pr-open route=PR landed=no pr=https://github.com/Ze
   || fail 'REST fallback line is not parseable by zf-auto-pin'
 ok 'rate-limited gh pr create falls back to REST and prints the parseable result line'
 
-# land-direct-main refuses a detached HEAD, so it must run in the pin worktree,
-# never in the caller's engine checkout.
 land_target=$(setup_target land)
 land_agent=$(setup_agent land)
 land_calls="$tmp/land.calls"
 land_scopes="$tmp/land.scopes"
 : > "$land_calls"
 : > "$land_scopes"
-cat > "$tmp/fake-lander.sh" <<'LANDER'
-#!/usr/bin/env bash
-printf 'lander-cwd:%s\n' "$PWD" >> "${PIN_CALLS:?}"
-LANDER
-if ! ZF_LAND_DIRECT_MAIN="$tmp/fake-lander.sh" run_pin "$land_calls" "$land_scopes" "$land_agent" "$land_target" --land > "$tmp/land.out" 2>&1; then
-  cat "$tmp/land.out" >&2
-  fail 'passing direct pin did not reach land-direct-main'
-fi
-land_worktree=$(sed -n 's/^pin-vecta: worktree=//p' "$tmp/land.out" | tail -1)
-grep -Fxq "lander-cwd:$land_worktree" "$land_calls" || fail 'land-direct-main did not run from the pin worktree'
-grep -Fq 'pin-vecta: result=landed route=land-direct-main landed=yes' "$tmp/land.out" \
-  || fail 'direct route did not report landed'
-ok 'direct pin lands from the pin worktree'
-
-# A lander that fails (it may already have pushed) must not be reported as landed.
-lf_target=$(setup_target landfail)
-lf_agent=$(setup_agent landfail)
-: > "$tmp/landfail.calls"; : > "$tmp/landfail.scopes"
+land_main=$(git -C "$land_target" rev-parse refs/heads/main)
 printf '#!/usr/bin/env bash\nexit 7\n' > "$tmp/failing-lander.sh"
-set +e
-ZF_LAND_DIRECT_MAIN="$tmp/failing-lander.sh" run_pin "$tmp/landfail.calls" "$tmp/landfail.scopes" "$lf_agent" "$lf_target" --land > "$tmp/landfail.out" 2>&1
-lf_status=$?
-set -e
-((lf_status == 7)) || fail "failing lander exit was not passed through: $lf_status"
-grep -Fq 'result=land-failed route=land-direct-main landed=unknown' "$tmp/landfail.out" || fail 'failed lander did not say landed=unknown'
-! grep -q 'result=landed' "$tmp/landfail.out" || fail 'failed lander reported landed'
-ok 'failed lander reports landed=unknown and keeps its exit code'
+if ! ZF_LAND_DIRECT_MAIN="$tmp/failing-lander.sh" run_pin "$land_calls" "$land_scopes" "$land_agent" "$land_target" --land > "$tmp/land.out" 2>&1; then
+  cat "$tmp/land.out" >&2
+  fail 'legacy --land pin did not update external pin state'
+fi
+grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine location=engine-pin" "$tmp/land.out" \
+  || fail 'legacy --land direct route did not report an external pin update'
+[[ "$(cat "$land_agent/engine-pin")" == "$new_engine" ]] || fail 'legacy --land did not store the desired engine SHA'
+[[ "$(git -C "$land_target" rev-parse refs/heads/main)" == "$land_main" ]] || fail 'legacy --land moved Vecta main'
+[[ "$(git --git-dir="$tmp/land-origin.git" rev-parse refs/heads/main)" == "$land_main" ]] \
+  || fail 'legacy --land pushed a commit to Vecta main'
+! grep -q 'result=landed\|lander-cwd:' "$tmp/land.out" "$land_calls" || fail 'legacy --land called the direct-main lander'
+ok 'legacy --land direct route writes external pin state without publishing to Vecta main'
 
 # A pin plus a pack-only target diff follows the target classifier's direct-main
 # lane, keeps [skip ci], and never tries to create a PR.
@@ -631,8 +643,8 @@ pack_direct_calls="$tmp/pack-direct.calls"
 pack_direct_scopes="$tmp/pack-direct.scopes"
 : > "$pack_direct_calls"
 : > "$pack_direct_scopes"
-if ! ZF_LAND_DIRECT_MAIN="$tmp/fake-lander.sh" \
-  run_pin "$pack_direct_calls" "$pack_direct_scopes" "$pack_direct_agent" "$pack_direct_target" --land \
+if ! ZF_LAND_DIRECT_MAIN="$tmp/failing-lander.sh" \
+  run_pin "$pack_direct_calls" "$pack_direct_scopes" "$pack_direct_agent" "$pack_direct_target" \
   > "$tmp/pack-direct.out" 2>&1; then
   cat "$tmp/pack-direct.out" >&2
   fail 'pack-only direct-main pin did not publish through land-direct-main'
@@ -651,8 +663,7 @@ git -C "$pack_direct_target" diff --name-only origin/main..."$pack_direct_branch
   || fail 'pack-only pin diff omitted its .zenoforge/build/pack/ path'
 grep -Fq "classifier:$pack_direct_worktree/scripts/branch-delivery-policy.mjs --classify-path-set -" "$pack_direct_calls" \
   || fail 'pack-only pin did not classify through the target worktree policy'
-grep -Fxq "lander-cwd:$pack_direct_worktree" "$pack_direct_calls" \
-  || fail 'pack-only pin did not use the direct-main lander'
+! grep -q 'lander-cwd:' "$pack_direct_calls" || fail 'prepared pack-only pin used the direct-main lander'
 ! grep -q '^gh:pr create ' "$pack_direct_calls" \
   || fail 'pack-only direct-main pin called gh pr create'
 ok 'pack-only target diff selects direct-main, keeps [skip ci], and never creates a PR'
