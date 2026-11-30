@@ -45,7 +45,7 @@ actual="$(dispatch_order false 3 issue-1 | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-5,issue-3,pr-1,issue-2,issue-1,issue-4' ]] || { echo "cursor bypassed priority or starved ordinary work: $actual"; exit 1; }
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch-queue.sh"
 (
-  ENGINE_ROOT="$test_env_root/legacy-policy"
+  ENGINE_ROOT="$test_env_root/legacy-policy" HAND_PRIORITY_STATE="$test_env_root/legacy-policy/engine/state/hand-priority.json"
   DISPATCH_CAP_TRIED=([a]=true)
   actual="$(dispatch_cap_tried_order $'{"id":"a","labels":["hotfix"]}\n{"id":"b"}' | jq -sr '[.[].id] | join(" ")')"
   [[ "$actual" == 'b a' ]] || { echo "unconfigured policy changed legacy retry order: $actual"; exit 1; }
