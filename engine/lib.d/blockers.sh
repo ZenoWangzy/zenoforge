@@ -610,7 +610,7 @@ sweep_blocking_issue_roots() {
       echo "sweep_blocking_issue_roots: open issue dependency graph unreadable" >&2
       return 1
     fi
-    if ! blocker_root_graph_json_valid "$graph_json"; then
+    if ! blocker_root_graph_json_valid <<< "$graph_json"; then
       echo "sweep_blocking_issue_roots: open issue dependency graph malformed" >&2
       return 1
     fi
