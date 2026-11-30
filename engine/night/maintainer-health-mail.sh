@@ -836,10 +836,10 @@ maintainer_health_mail_no_work_reason() {
     *) printf '当前无人处理：仍有待领取事项在队列中。' ;;
   esac
 }
-
 maintainer_health_mail_current_anomalies() {
   [[ "$2" =~ ^[0-9]+$ ]] || { printf '调度评分样本待补'; return 0; }
-  python3 "$OWNER_REPORT_COMPARE_PY" anomalies "$(maintainer_health_mail_runtime_dir "$1")" "$2" "$1"
+  local maintainer_tz; maintainer_tz="$(maintainer_timezone)" || return 1
+  ZF_MAINTAINER_TZ="$maintainer_tz" python3 "$OWNER_REPORT_COMPARE_PY" anomalies "$(maintainer_health_mail_runtime_dir "$1")" "$2" "$1"
 }
 
 maintainer_health_mail_contract_inbox() {

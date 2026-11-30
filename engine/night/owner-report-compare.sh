@@ -30,7 +30,9 @@ owner_report_station_facts() {
 }
 
 owner_report_compare() { # <facts> <home> <now> <repo_root> -> {lines,station_lines,causes}
-  python3 "$OWNER_REPORT_COMPARE_PY" compare "$(owner_report_snapshot_dir "$2")" "$3" "$4" "$(owner_report_anomaly_owners_file)" <<< "$1"
+  local maintainer_tz
+  maintainer_tz="$(maintainer_timezone)" || return 1
+  ZF_MAINTAINER_TZ="$maintainer_tz" python3 "$OWNER_REPORT_COMPARE_PY" compare "$(owner_report_snapshot_dir "$2")" "$3" "$4" "$(owner_report_anomaly_owners_file)" <<< "$1"
 }
 
 owner_report_snapshot_write() { # <facts> <home> <now>
