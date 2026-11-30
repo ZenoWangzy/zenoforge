@@ -11,6 +11,7 @@ on:
       - cli/**
       - engine/**
       - .agents/skills/**
+      - docs/**
   workflow_dispatch:
 
 permissions:
