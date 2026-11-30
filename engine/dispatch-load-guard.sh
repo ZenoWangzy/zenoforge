@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# dispatch_load_exceeded <1m-load> <nproc> [limit-multiple=$AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER|2] [reject-at-limit=0]:
-# 0 above (or at, when requested), 1 below (or at/below by default), 2 invalid.
 dispatch_load_exceeded() {
   local load_1m="${1:-}" processors="${2:-}" \
     limit_multiple="${3:-${AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER:-2}}" reject_at_limit="${4:-0}"
@@ -16,9 +14,6 @@ dispatch_load_exceeded() {
     }'
 }
 
-# One scheduling policy for enqueue, resume and both admission gates.
-# An explicit HAND_PRIORITY_STATE wins; otherwise the target config copy of state/hand-priority.json,
-# then the pack, then this engine's own default.
 hand_priority_state() {
   local candidate relative_path=state/hand-priority.json host_home="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
   [[ -n "${HAND_PRIORITY_STATE:-}" ]] && { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }
