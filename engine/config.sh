@@ -508,7 +508,7 @@ zf_host_ops_file() {
       scripts/agent/systemd/*.service|scripts/agent/systemd/*.timer|scripts/agent/systemd/pipeline-timers.list)
         if [[ -f "$host_ops_dir/config-files.list" ]] && grep -Fxq -- "$host_ops_path" "$host_ops_dir/config-files.list"; then
           compare_built=0
-        else
+        elif [[ -f "$fallback" ]]; then
           printf '%s\n' "$fallback"
           return
         fi

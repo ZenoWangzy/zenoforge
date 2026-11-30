@@ -107,3 +107,15 @@ mv "$AGENT_HOME/host-ops/config-files.list" "$AGENT_HOME/host-ops/config-files.s
 run_pipeline_timers
 grep -Fq 'Description=target-prefixed' "$UNIT_DIR/acme-probe.service"
 grep -Fq 'OnActiveSec=3h' "$UNIT_DIR/acme-probe.timer"
+
+printf '%s\n' '[Unit]' 'Description=host-only' '[Service]' 'Type=oneshot' 'ExecStart=/bin/true' > "$host_systemd/zenoforge-hostonly.service"
+printf '%s\n' '[Unit]' 'Description=host-only' '[Timer]' 'OnActiveSec=4h' > "$host_systemd/zenoforge-hostonly.timer"
+printf '%s\n' '[Unit]' 'Description=host-alias' '[Timer]' 'OnActiveSec=5h' > "$host_systemd/zenoforge-alias.timer"
+printf '%s\n' '[Unit]' 'Description=target-alias' '[Timer]' 'OnActiveSec=6h' > "$root/repo/.zenoforge/systemd/acme-alias.timer"
+run_pipeline_timers
+grep -Fq 'Description=host-only' "$UNIT_DIR/acme-hostonly.service"
+grep -Fq 'OnActiveSec=4h' "$UNIT_DIR/acme-hostonly.timer"
+grep -Fq 'OnActiveSec=6h' "$UNIT_DIR/acme-alias.timer"
+printf '%s\n' '[Unit]' 'Description=installed-host-only' '[Service]' 'Type=oneshot' 'ExecStart=/bin/true' > "$UNIT_DIR/acme-hostonly.service"
+run_pipeline_timers
+grep -Fq 'Description=installed-host-only' "$UNIT_DIR/acme-hostonly.service"

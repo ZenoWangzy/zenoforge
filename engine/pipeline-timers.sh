@@ -10,7 +10,8 @@ local_timer_list="$AGENT_HOME/timers.local.list"
 timer_repo="${ZF_REPO:-$REPO}"
 timer_gh_timeout_sec="${GH_CALL_TIMEOUT_SEC:-60}"
 unit_dest_dir="${SYSTEMD_USER_UNIT_DIR:-$HOME/.config/systemd/user}"
-host_unit_src_dir="$(zf_host_ops_dir)/scripts/agent/systemd"
+host_ops_dir="$(zf_host_ops_dir)"
+host_unit_src_dir="$host_ops_dir/scripts/agent/systemd"
 units_changed=0
 declare -A unit_names=() unit_choices=() unit_ranks=()
 unit_files=()
@@ -31,14 +32,18 @@ for unit_name in "${!unit_names[@]}"; do
   unit_rank=0
   if [[ -n "${ZF_PACK_DIR:-}" && "$unit_src" == "$ZF_PACK_DIR/systemd/"* ]]; then unit_rank=2; fi
   if [[ -n "${ZF_CONFIG_ROOT:-}" && "$unit_src" == "$ZF_CONFIG_ROOT/systemd/"* ]]; then unit_rank=4; fi
-  if [[ "$unit_src" == "$host_unit_src_dir/"* ]]; then unit_rank=6; fi
+  if [[ "$unit_src" == "$host_unit_src_dir/"* ]]; then
+    unit_rank=-2
+    if [[ -f "$host_ops_dir/config-files.list" ]] && grep -Fxq -- "scripts/agent/systemd/$unit_name" "$host_ops_dir/config-files.list"; then unit_rank=6; fi
+  fi
   if [[ "$unit_name" == "$unit_key" ]]; then unit_rank=$((unit_rank + 1)); fi
-  if (( unit_rank > ${unit_ranks[$unit_key]:--1} )); then
+  if (( unit_rank > ${unit_ranks[$unit_key]:--3} )); then
     unit_choices["$unit_key"]="$unit_src"
     unit_ranks["$unit_key"]="$unit_rank"
   fi
 done
 for unit_key in "${!unit_choices[@]}"; do
+  if (( unit_ranks[$unit_key] < 0 )) && [[ -f "$unit_dest_dir/$unit_key" ]]; then continue; fi
   unit_files+=("${unit_choices[$unit_key]}")
 done
 

@@ -67,7 +67,16 @@ env -u HF_ACCEPT_SET -u HF_HARNESS_SHA -u VECTA_REPO_DIR AGENT_HOME="$factory/ho
   HF_ACCEPT_LOG="$factory/accept.log" HF_ISSUE=12 bash "$SCRIPT_DIR/hotfix/hf-accept.sh" >/dev/null
 check "hotfix acceptance uses the host target and person with the target command" \
   "$(tail -n 1 "$factory/accept.log")|$(jq -r '.accepted_by' "$factory/home/hotfix-live.jsonl")" 'host|host-user'
+printf '%s\n' '{"acceptance":{"command":["bash","accept.sh"],"person":"target-user","target":"production","target_env":"ACCEPTANCE_TEST_ORIGIN"}}' > "$factory/target/hotfix.json"
+printf '%s\n' '{"acceptance":{"person":"host-user","target":"staging"}}' > "$factory/home/hotfix.json"
+env -u HF_ACCEPT_SET -u HF_HARNESS_SHA -u VECTA_REPO_DIR AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" \
+  ACCEPTANCE_TEST_ORIGIN=production HF_ACCEPT_LOG="$factory/accept.log" HF_ISSUE=12 bash "$SCRIPT_DIR/hotfix/hf-accept.sh" >/dev/null
+check "host acceptance target wins over the target environment" "$(tail -n 1 "$factory/accept.log")" staging
 mv "$factory/home/hotfix.json" "$factory/home/hotfix.saved"
+env -u HF_ACCEPT_SET -u HF_HARNESS_SHA -u VECTA_REPO_DIR AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" \
+  ACCEPTANCE_TEST_ORIGIN=canary HF_ACCEPT_LOG="$factory/accept.log" HF_ISSUE=12 bash "$SCRIPT_DIR/hotfix/hf-accept.sh" >/dev/null
+check "target acceptance environment applies without a host target" "$(tail -n 1 "$factory/accept.log")" canary
+printf '%s\n' '{"acceptance":{"command":["bash","accept.sh"],"person":"target-user","target":"target"}}' > "$factory/target/hotfix.json"
 env -u HF_ACCEPT_SET -u HF_HARNESS_SHA -u VECTA_REPO_DIR AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" \
   HF_ACCEPT_LOG="$factory/accept.log" HF_ISSUE=12 bash "$SCRIPT_DIR/hotfix/hf-accept.sh" >/dev/null
 check "hotfix acceptance falls back to the target when the host leaves it unset" \

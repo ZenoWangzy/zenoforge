@@ -25,7 +25,9 @@ if [[ -n $config ]]; then
   repo_env=$(jq -r '.acceptance.repo_env // ""' <<<"$data")
   repo=$ZF_REPO_DIR
   [[ -z $repo_env ]] || repo=${!repo_env:-$repo}
-  [[ -z $target_env ]] || target=${!target_env:-$target}
+  if [[ -n $target_env ]] && ! jq -e '.acceptance.target? != null' "$AGENT_HOME/hotfix.json" >/dev/null 2>&1; then
+    target=${!target_env:-$target}
+  fi
 else
   # The legacy pack uses VECTA_REPO_DIR, defaulting to the live checkout.
   repo=${VECTA_REPO_DIR:-$AGENT_HOME/checkout}

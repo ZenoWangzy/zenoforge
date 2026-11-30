@@ -52,7 +52,7 @@ live_autopi_id() {
 canary_ticks() {
   local ticks=2 config_file="$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
   [[ -f "$config_file" ]] || config_file=/dev/stdin
-  ticks="$(scheduler_config_json "$HERE/.." "$config_file" | jq -r '.engine.canary_ticks // 2' 2>/dev/null)" || ticks=2
+  ticks="$(scheduler_config_json "$HERE/.." "$config_file" <<< '{}' | jq -r '.engine.canary_ticks // 2' 2>/dev/null)" || ticks=2
   [[ "$ticks" =~ ^[0-9]+$ ]] || ticks=2
   printf '%s' "$ticks"
 }
