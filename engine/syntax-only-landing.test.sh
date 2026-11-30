@@ -23,8 +23,10 @@ git init -q "$repo"
 git -C "$repo" config user.name 'syntax-only-landing fixture'
 git -C "$repo" config user.email 'syntax-only-landing@example.invalid'
 mkdir -p "$repo/seed"
+mkdir -p "$repo/.zenoforge"
+printf '{"hook":"h","engine":"old"}\n' > "$repo/.zenoforge/build.json"
 printf 'fixture\n' > "$repo/seed/base.txt"
-git -C "$repo" add seed/base.txt
+git -C "$repo" add seed/base.txt .zenoforge/build.json
 git -C "$repo" commit -q -m 'fixture: seed classifier repo'
 base="$(git -C "$repo" rev-parse HEAD)"
 
@@ -60,18 +62,24 @@ assert_result 0 "$(git -C "$repo" rev-parse HEAD)" 'ruling plus lesson range'
 
 new_case
 mkdir -p "$repo/.zenoforge"
-printf '{"engine":"pin"}\n' > "$repo/.zenoforge/build.json"
+printf '{"hook":"h","engine":"pin"}\n' > "$repo/.zenoforge/build.json"
 git -C "$repo" add .zenoforge/build.json
 git -C "$repo" commit -q -m 'fixture: engine pin'
 assert_result 0 "$(git -C "$repo" rev-parse HEAD)" 'pin-only range'
 
 new_case
 mkdir -p "$repo/.zenoforge/build"
-printf '{"engine":"pin"}\n' > "$repo/.zenoforge/build.json"
+printf '{"hook":"h","engine":"pin"}\n' > "$repo/.zenoforge/build.json"
 printf 'path\treason\tsha\n' > "$repo/.zenoforge/build/intended-changes.tsv"
 git -C "$repo" add .zenoforge/build.json .zenoforge/build/intended-changes.tsv
 git -C "$repo" commit -q -m 'fixture: engine pin metadata'
 assert_result 0 "$(git -C "$repo" rev-parse HEAD)" 'pin metadata range'
+
+new_case
+printf '{"hook":"other","engine":"pin"}\n' > "$repo/.zenoforge/build.json"
+git -C "$repo" add .zenoforge/build.json
+git -C "$repo" commit -q -m 'fixture: non-pin build.json key'
+assert_result 1 "$(git -C "$repo" rev-parse HEAD)" 'non-pin build.json key range'
 
 new_case
 mkdir -p "$repo/packages"
@@ -82,7 +90,7 @@ assert_result 1 "$(git -C "$repo" rev-parse HEAD)" 'package source range'
 
 new_case
 mkdir -p "$repo/.zenoforge" "$repo/packages"
-printf '{"engine":"pin"}\n' > "$repo/.zenoforge/build.json"
+printf '{"hook":"h","engine":"pin"}\n' > "$repo/.zenoforge/build.json"
 printf 'export const x = 1;\n' > "$repo/packages/x.ts"
 git -C "$repo" add .zenoforge/build.json packages/x.ts
 git -C "$repo" commit -q -m 'fixture: pin and product source'

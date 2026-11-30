@@ -90,6 +90,13 @@ refuse_skip_ci_test_references() {
   rm -f -- "$matches_file"
 }
 
+build_json_pin_only() {
+  local base="$1" head="$2" before after
+  before="$(git show "$base:.zenoforge/build.json" 2>/dev/null | jq -S 'del(.engine)')" || return 1
+  after="$(git show "$head:.zenoforge/build.json" 2>/dev/null | jq -S 'del(.engine)')" || return 1
+  [[ "$before" == "$after" ]]
+}
+
 syntax_only_landing() {
   local base="$1" head="$2" pack_rel="${ZF_PACK_REL:-engine}" path found=0
   while IFS= read -r path; do
@@ -97,7 +104,8 @@ syntax_only_landing() {
     found=1
     case "$path" in packages/*|infra/*|deploy/*|migrations/*) return 1 ;; esac
     case "$path" in
-      *.md|docs/*|lessons/*|"$pack_rel"/state/*.json|.zenoforge/build.json|.zenoforge/build/intended-changes.tsv|.zenoforge/state/hand-priority.json|.zenoforge/state/incident-guards.json|.zenoforge/state/incident-guards.d/*.json|\
+      .zenoforge/build.json) build_json_pin_only "$base" "$head" || return 1 ;;
+      *.md|docs/*|lessons/*|"$pack_rel"/state/*.json|.zenoforge/build/intended-changes.tsv|.zenoforge/state/hand-priority.json|.zenoforge/state/incident-guards.json|.zenoforge/state/incident-guards.d/*.json|\
         "$pack_rel"/prompts/*|.zenoforge/prompts/*|\
         "$pack_rel"/mac-autopilot/config.template.json|.zenoforge/mac-autopilot/config.template.json|.agents/skills/*) ;;
       *) land_direct_main_judging_path "$path" || return 1 ;;
