@@ -358,4 +358,13 @@ assert_eq 'host-only ticket is assigned to its owner' true "$(grep -Eq '^issue c
 assert_eq 'host-only ticket is held out of factory dispatch' true "$(grep -Eq '^issue create .*--label on-hold' "$FAKE_GH_LOG" && echo true || echo false)"
 assert_path_create 'other repositories retain existing behavior' example-maintainer/example-repo "Update $host_path." 0
 
+nomatch_issue='{"number":99300,"title":"Fresh cleanup request","body":"","labels":[{"name":"needs-info"}]}'
+: > "$FAKE_GH_LOG"
+nomatch_rc=0
+roadmap_place_issue "$test_tmp/topic-tree.json" 99300 "$nomatch_issue" "" "" needs-info >/dev/null 2>"$test_tmp/nomatch.stderr" || nomatch_rc=$?
+assert_eq 'no title-topic match outside needs-triage exits 0' 0 "$nomatch_rc"
+assert_eq 'no-match warning names the issue' true "$(grep -Fq 'no title-topic match for #99300' "$test_tmp/nomatch.stderr" && echo true || echo false)"
+assert_eq 'no-match outside needs-triage adds no sub-issue link' '' \
+  "$(sed -nE 's#^api repos/example-maintainer/example-repo/issues/([0-9]+)/sub_issues .*#\1#p' "$FAKE_GH_LOG")"
+
 echo 'roadmap-issue-create.test.sh: PASS'
