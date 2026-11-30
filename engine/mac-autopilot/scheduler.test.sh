@@ -2582,8 +2582,8 @@ JSON
   tick
   [[ "$(command jq -r '.units[] | select(.id=="issue-911") | .stage' "$TF/supervisor/autopi/units.json")" == implement-pending ]] \
     || { echo 'not ok - scheduler.test.sh: released hold did not resume the parked recut' >&2; exit 1; }
-  [[ "$(command jq -r '.units[] | select(.id=="issue-913") | .stage' "$TF/supervisor/autopi/units.json")" == implement-pending ]] \
-    || { echo 'not ok - scheduler.test.sh: advisor requeue did not resume the failed recut' >&2; exit 1; }
+  command jq -e '[.units[] | select(.id=="issue-913")][0] | .stage == "closed" and .size_recut_pending == null and ([.history[] | select(.stage=="size-recut-advisor-handoff")] | length) == 1' \
+    "$TF/supervisor/autopi/units.json" >/dev/null || { echo 'not ok - scheduler.test.sh: advisor requeue reopened the terminal size-recut unit' >&2; exit 1; }
   printf '%s\n' '{"state":"ready-for-agent","guarded":true,"recut_refused_at":"now"}' > "$AGENT_HOME/state/910.json"
   tick
   [[ "$(command jq -r '.units[] | select(.id=="issue-910") | .stage' "$TF/supervisor/autopi/units.json")" == implement-pending ]] \
