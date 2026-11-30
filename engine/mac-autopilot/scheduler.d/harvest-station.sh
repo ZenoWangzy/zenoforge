@@ -1,17 +1,8 @@
-# ---------- Harvest station (scheduler.sh --harvest-station) ----------
-# The full tick spent 128-215 s of its 822-1547 s in harvest_workers (17-19 gh calls) before it reached anything else, and held the
-# ledger lock all that time. The station runs the harvest group alone, on loop.sh's short cadence, under its own lock:
-# harvest_workers, the claim sweeps, self_check_harvest, precheck_harvest and recover_orphans (the group the refill already
-# repeats in part). It snapshots worker and unit rows under SCHED_LOCK, runs harvest and independent reconciliations outside it,
-# then commits each changed row under a short lock with compare-and-set. Claim mutations reacquire SCHED_LOCK before their claim lock;
-# coord_reap_expired stays under SCHED_LOCK for expiry callbacks, and the result-file phases stay locked while reading and updating unit rows.
-# The tick harvests itself only while no station
-# pass started within AUTOPI_HARVEST_STATION_FRESH_SECONDS (an older loop.sh without the launcher, or a stuck station).
-harvest_station_fresh() { # 0 = a station pass started within the freshness window, so the tick skips the harvest group
+harvest_station_fresh() {
   local at; at="$(cat "$A/.harvest-station-epoch" 2>/dev/null)"
   [[ "$at" =~ ^[0-9]+$ ]] && (( $(date +%s) - at < ${AUTOPI_HARVEST_STATION_FRESH_SECONDS:-600} ))
 }
-hs_lock() { # take the ledger lock, waiting only until the pass deadline; the wait and the hold are logged per pass
+hs_lock() {
   local t0=$SECONDS
   until acquire_scheduler_lock; do
     if (( SECONDS >= HARVEST_STATION_DEADLINE )); then HS_LOCK_WAIT=$((HS_LOCK_WAIT + SECONDS - t0)); return 1; fi
@@ -58,7 +49,7 @@ harvest_worker_cas_advance() {
     '[.workers[] | select(.pid==$pid and .unit==$unit)][0] // null' "$WORKERS")" \
     || { HARVEST_CAS_STALE=true; return 1; }
 }
-workers_update() { # jq args; update only from the current workers ledger under one short lock
+workers_update() {
   local own_lock=false rc=0 tmp=""
   if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then
     if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_lock || return 1; else acquire_scheduler_lock_wait || return 1; fi
@@ -75,7 +66,7 @@ workers_update() { # jq args; update only from the current workers ledger under 
   if [[ "$own_lock" == true ]]; then if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_unlock; else release_scheduler_lock; fi; fi
   return "$rc"
 }
-coord_reconcile_scheduler_worker_locked() { # snapshot action; call only under the scheduler ledger lock
+coord_reconcile_scheduler_worker_locked() {
   local worker="$1" action="$2" key owner current expected
   key="$(jqf -r '.claim_key // empty' <<<"$worker")"
   owner="$(jqf -r '.claim_owner // empty' <<<"$worker")"
@@ -83,25 +74,23 @@ coord_reconcile_scheduler_worker_locked() { # snapshot action; call only under t
   expected="$(jqf -cS . <<<"$worker")"
   [[ "$current" == "$expected" ]] || return 0
   case "$action" in
-    release) coord_release "$key" "$owner" >/dev/null 2>&1; (( $? > 1 )) || RECONCILE_SETTLED+=("$owner") ;; # 0 released, 1 gone or not ours
+    release) coord_release "$key" "$owner" >/dev/null 2>&1; (( $? > 1 )) || RECONCILE_SETTLED+=("$owner") ;;
     renew) coord_renew "$key" "$owner" || say "claim renewal lost unit=$(jqf -r '.unit' <<<"$worker")" ;;
   esac
 }
-# A settled claim (released, gone, or another owner's) is marked once; coord_reconcile_scheduler_workers skips marked
-# workers and expired unharvested leases. 11-19 every refill re-released 48 settled claims, about 1000 forks a tick.
 coord_mark_settled_claims() {
   (( ${#RECONCILE_SETTLED[@]} )) || return 0
   workers_update --argjson owners "$(printf '%s\n' "${RECONCILE_SETTLED[@]}" | jq -Rsc 'split("\n")[:-1]')" \
     '(.workers[] | select(.harvested == true and (.claim_owner as $o | $owners | index($o))) | .claim_released) = true'
 }
-harvest_unit_snapshot() { # return the captured unit row during station harvest; otherwise read the ledger
+harvest_unit_snapshot() {
   if [[ "${HARVEST_CAS_ACTIVE:-false}" == true && "$1" == "${HARVEST_CAS_UNIT:-}" ]]; then
     printf '%s\n' "$HARVEST_CAS_UNIT_SNAPSHOT"
   else
     jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS"
   fi
 }
-hs_timed() { # name command...: add its seconds and gh calls to the pass totals
+hs_timed() {
   local name="$1" t0=$SECONDS g0 rc=0 cpu_before=""; shift
   cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
   phase_mark "$name"
@@ -113,18 +102,18 @@ hs_timed() { # name command...: add its seconds and gh calls to the pass totals
   HS_GH[$name]=$(( ${HS_GH[$name]:-0} + $(tick_gh_calls_count) - g0 ))
   return "$rc"
 }
-hs_unharvested() { # pid:unit -> 0 while the ledger still holds that worker as unharvested
+hs_unharvested() {
   jqf -e --argjson pid "${1%%:*}" --arg unit "${1#*:}" \
     '[.workers[] | select(.pid == $pid and .unit == $unit and .harvested != true)] | length > 0' "$WORKERS" >/dev/null 2>&1
 }
-hs_candidates() { # pid:unit lines from the locked worker snapshot. Process checks happen after the lock is released.
+hs_candidates() {
   local w
   while read -r w; do
     if harvest_worker_alive "$w" && [[ "$1" != true ]]; then continue; fi
     printf '%s:%s\n' "$(jqf -r .pid <<<"$w")" "$(jqf -r .unit <<<"$w")"
   done < <(jqf -c '.[]' <<<"${2:-[]}" 2>/dev/null)
 }
-harvest_station_pass() { # snapshot under lock; harvest and process checks outside it; CAS each ledger write
+harvest_station_pass() {
   local key live_due=false last live_every="${AUTOPI_HARVEST_LIVE_SECONDS:-900}" workers_snapshot worker_snapshot unit harvest_this
   [[ "$live_every" =~ ^[1-9][0-9]*$ ]] || live_every=900
   last="$(cat "$A/.harvest-live-epoch" 2>/dev/null)"
@@ -132,6 +121,8 @@ harvest_station_pass() { # snapshot under lock; harvest and process checks outsi
   phase_mark harvest_workers
   hs_lock || { HS_DEFERRED=$((HS_DEFERRED + 1)); return 0; }
   workers_snapshot="$(jqf -c '[.workers[] | select(.harvested != true)]' "$WORKERS" 2>/dev/null || echo '[]')"
+  hs_timed precheck_harvest precheck_harvest || :
+  hs_timed recover_orphans recover_orphans || :
   hs_unlock
   while IFS= read -r key; do
     if (( HS_WORKERS >= HS_BATCH_SIZE )); then HS_DEFERRED=$((HS_DEFERRED + 1)); break; fi
@@ -170,8 +161,6 @@ harvest_station_pass() { # snapshot under lock; harvest and process checks outsi
   phase_mark self_check_harvest
   hs_lock || return 0
   hs_timed self_check_harvest self_check_harvest || :
-  hs_timed precheck_harvest precheck_harvest || :
-  hs_timed recover_orphans recover_orphans || :
   hs_unlock
 }
 harvest_station_tick() {
@@ -183,12 +172,12 @@ harvest_station_tick() {
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   if ! mkdir "$HARVEST_STATION_LOCK" 2>/dev/null; then
     old="$(cat "$HARVEST_STATION_LOCK/pid" 2>/dev/null || true)"
-    if [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; then return 0; fi # a pass is still running
+    if [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; then return 0; fi
     rm -rf -- "$HARVEST_STATION_LOCK"
     mkdir "$HARVEST_STATION_LOCK" 2>/dev/null || return 0
   fi
   echo "$$" > "$HARVEST_STATION_LOCK/pid"
-  date +%s > "$A/.harvest-station-epoch" # also when the pass cannot run: the tick must not start a second harvester
+  date +%s > "$A/.harvest-station-epoch"
   if ! state_schema_ok; then
     say "state schema invalid; harvest station stopped before external actions"
   else
@@ -207,14 +196,13 @@ harvest_station_tick() {
     for name in harvest_workers coord_reap coord_systemd coord_scheduler self_check_harvest precheck_harvest recover_orphans; do
       if [[ -n "${HS_SECS[$name]:-}" ]]; then cpu_delta 0 "${HS_CPU[$name]:-}"; phases+="${phases:+,}${name}:${HS_SECS[$name]}s/${HS_GH[$name]}gh/cpu=${CPU_DELTA}s"; fi
     done
-    # A PAUSE does not stop it: the paused tick harvests too, and a harvest dispatches nothing.
     say "harvest-station done secs=$SECONDS $gh_calls lock_wait=$HS_LOCK_WAIT lock_hold=$HS_LOCK_HOLD workers=$HS_WORKERS harvested=$HS_HARVESTED deferred=$HS_DEFERRED limit=${limit}s ended=$(date -u +%H:%M:%SZ) phases=${phases:-none} buffer=workers.json batch_size=$HS_BATCH_SIZE $rest_used"
     rm -f -- "$GH_TICK_CALLS_FILE" "$TICK_INTAKE_READS_FILE" "$TICK_INTAKE_READS_FILE.lock" "$TICK_INTAKE_READS_FILE.reached" 2>/dev/null || :
   fi
   [[ "$(cat "$HARVEST_STATION_LOCK/pid" 2>/dev/null)" != "$$" ]] || rm -rf -- "$HARVEST_STATION_LOCK"
 }
 
-report_only_pr_requeue_harvest() { # unit worker-json report-name report-path type → handle a report-only supervisor requeue or return 1
+report_only_pr_requeue_harvest() {
   local unit="$1" worker="$2" report_name="$3" report_path="$4" type="$5" pr head started unit_json current_head gate_report_name gate_report_path reason runs runs_json run run_count repo sha_re="${SHA_RE:-}"
   scheduler_scope_lib gh-key-cache || return 1
   [[ -n "$sha_re" ]] || sha_re='^[0-9a-f]{40}$'
@@ -275,7 +263,7 @@ report_only_pr_requeue_harvest() { # unit worker-json report-name report-path ty
   say "report-only requeue unit=$unit PR#$pr passed the report gate; sent unchanged head $head to review"
 }
 
-harvest_implement_worker_result() { # unit worker-type report-path report-name local-only → preserve the existing direct-main/PR/fallback routes
+harvest_implement_worker_result() {
   local unit="$1" type="$2" report_path="$3" report_name="$4" local_only="$5" decision
   if [[ "$type" == implement && -z "$(unit_field "$unit" .pr)" && "$(unit_field "$unit" .lane)" == direct-main ]]; then
     harvest_prless_implement "$unit" "$report_path" "$local_only"

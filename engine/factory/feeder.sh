@@ -6,6 +6,7 @@
 transport_path="$(dirname -- "${BASH_SOURCE[0]}")/../lib.d/transport.sh"
 if [[ ! -f "$transport_path" ]]; then transport_path="$(git rev-parse --show-toplevel)/engine/lib.d/transport.sh"; fi
 source "$transport_path"
+ENGINE_DIR=${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}
 S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}; F=$S/factory; L=$S/luna
 unset GH_TOKEN
 intake() {
@@ -28,6 +29,10 @@ intake() {
     fi
     if [[ -n $why ]]; then
       grep -qx "$n $why" "$F/.intake-excluded" || { echo "$n $why" >> "$F/.intake-excluded"; echo "$(date -u +%FT%TZ) exclude #$n: $why" >> "$F/intake.log"; }
+      continue
+    fi
+    if ! bash "$ENGINE_DIR/bin/zf-issue-transition" "$n" ready-for-agent factory-refill >/dev/null 2>&1; then
+      echo "$(date -u +%FT%TZ) exclude #$n: ready-for-agent transition failed" >> "$F/intake.log"
       continue
     fi
     gh issue edit "$n" -R example-maintainer/example-repo --add-label opt-lane >/dev/null 2>&1
