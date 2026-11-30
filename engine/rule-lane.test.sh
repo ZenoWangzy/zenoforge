@@ -140,7 +140,8 @@ assert_override_rejects .zenoforge/eval/cases/triage.json '{"case":"unit"}'
 
 git -C "$repo" reset --hard -q "$base"
 git -C "$repo" clean -fdq
-git -C "$repo" remote add origin https://example.invalid/vecta.git
+git -C "$repo" remote add origin https://example.invalid/zenoforge.git
+git -C "$repo" remote add pin-source https://example.invalid/vecta.git
 mkdir -p "$repo/.zenoforge/state"
 cat > "$repo/.zenoforge/state/rule-files.json" <<'JSON'
 {
