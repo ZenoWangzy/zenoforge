@@ -4,19 +4,48 @@
 changed_lines_count() {
   awk -F'\t' '$3 ~ /(^|\/)fixtures?\/.*\.json$/ { f += $1 + $2; next } $3 !~ /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$/ && $3 !~ /^(docs|lessons|\.trellis)\// && $3 !~ /(^|\/)[^/]+\.md$/ && $3 !~ /(^|\/)(__snapshots__|generated|dist|build|coverage)(\/|$)/ && $3 !~ /(^|\/)[^/]*\.generated\.[^/]+$/ && $3 !~ /\.snap$/ { n += $1 + $2 } END { if (f > 500) n += f; print n }'  # shortcut: fixture JSON counts only past 500 lines (then in full), hardcoded; move to config if it needs tuning
 }
+changed_line_summary() {
+  local repo="$1" attr_source="$2" numstat="$3" added deleted path attr_path attr_name attr_value lines generated_lines=0 counted_numstat=""
+  local -a paths=()
+  local -A generated=()
+  while IFS=$'\t' read -r added deleted path; do
+    [[ -n "$path" ]] && paths+=("$path")
+  done <<< "$numstat"
+  if ((${#paths[@]})); then
+    while IFS= read -r -d '' attr_path && IFS= read -r -d '' attr_name && IFS= read -r -d '' attr_value; do
+      if [[ "$attr_name" == linguist-generated && ( "$attr_value" == set || "$attr_value" == true ) ]]; then
+        generated["$attr_path"]=1
+      fi
+    done < <(printf '%s\0' "${paths[@]}" | git -C "$repo" check-attr --source "$attr_source" -z --stdin linguist-generated 2>/dev/null)
+  fi
+  while IFS=$'\t' read -r added deleted path; do
+    [[ -n "$path" ]] || continue
+    if [[ -n "${generated[$path]+set}" ]]; then
+      [[ "$added" =~ ^[0-9]+$ ]] || added=0
+      [[ "$deleted" =~ ^[0-9]+$ ]] || deleted=0
+      generated_lines=$((generated_lines + added + deleted))
+    else
+      counted_numstat+="$added"$'\t'"$deleted"$'\t'"$path"$'\n'
+    fi
+  done <<< "$numstat"
+  lines="$(printf '%s' "$counted_numstat" | changed_lines_count)"
+  printf '%s\t%s\n' "$lines" "$generated_lines"
+}
 changed_lines_of() { # dir branch base-branch [refs-current] → 行数或空
-  local base base_branch="${3:-main}" refs_current="${4:-false}"
+  local base base_branch="${3:-main}" refs_current="${4:-false}" numstat
   if [[ "$refs_current" != true || "$base_branch" != main ]]; then
     git -C "$1" fetch -q origin "+refs/heads/$base_branch:refs/remotes/origin/$base_branch" "+refs/heads/$2:refs/remotes/origin/$2" 2>/dev/null || return 0
   fi
   base="$(git -C "$1" merge-base "refs/remotes/origin/$base_branch" "refs/remotes/origin/$2" 2>/dev/null)" || return 0
-  git -C "$1" diff --numstat "$base" "refs/remotes/origin/$2" 2>/dev/null | changed_lines_count
+  numstat="$(git -C "$1" diff --numstat "$base" "refs/remotes/origin/$2" 2>/dev/null)" || return 0
+  changed_line_summary "$1" "refs/remotes/origin/$base_branch" "$numstat"
 }
 changed_lines_in_checkout() { # dir base-branch → checkout diff 行数或空
-  local base
+  local base numstat
   base="$(git -C "$1" merge-base "refs/remotes/origin/$2" HEAD 2>/dev/null)" || return 0
   [[ -n "$base" ]] || return 0
-  git -C "$1" diff --numstat "$base" 2>/dev/null | changed_lines_count
+  numstat="$(git -C "$1" diff --numstat "$base" 2>/dev/null)" || return 0
+  changed_line_summary "$1" "refs/remotes/origin/$2" "$numstat"
 }
 changed_files_of() { # dir branch base-branch → actual diff paths as JSON
   local base
@@ -86,7 +115,9 @@ size_split_admit() { # unit issue lines limit → 0 after recording the one admi
   set_unit "$1" "$(hist size-split-admitted "issue #$2: $3 lines exceed $4 and recut refused; one worker run on the SPLIT contract")"
 }
 size_admission_reject() { # unit lines branch context head estimate actual checkpoint [limit]
-  local issue limit="${9:-$SIZE_ADMISSION_LINES}" refused=false
+  local issue limit="${9:-$SIZE_ADMISSION_LINES}" generated_lines="${10:-0}" refused=false generated_note=""
+  [[ "$generated_lines" =~ ^[0-9]+$ ]] || generated_lines=0
+  if (( generated_lines > 0 )); then generated_note="; generated_lines=$generated_lines excluded"; fi
   issue="$(unit_field "$1" '.issue // empty')"
   if [[ "$5" =~ $SHA_RE && "$issue" =~ ^[0-9]+$ ]]; then
     ! size_recut_refused_on_head "$1" "$5" "$issue" "$2" || refused=true
@@ -100,7 +131,7 @@ size_admission_reject() { # unit lines branch context head estimate actual check
     return 0
   fi
   if [[ "$5" =~ $SHA_RE && "$issue" =~ ^[0-9]+$ && "$refused" == false ]] \
-    && scheduler_size_recut "$issue" "$2" "$limit" "$1" "$3" "$5"; then
+    && scheduler_size_recut "$issue" "$2" "$limit" "$1" "$3" "$5" "$generated_lines"; then
     set_unit "$1" "$(hist_blocked size-recut '' size-admission "issue #$issue: $2 lines exceed $limit; head=$5") | .stage=\"blocked-external\" | .size_recut_pending=true"
     if [[ "$8" == write-start ]]; then
       say "size admission write-start unit=$1 issue=#$issue estimate=${6:-unknown} actual=${7:-unknown} limit=$limit -> needs-recut"
@@ -109,9 +140,9 @@ size_admission_reject() { # unit lines branch context head estimate actual check
     fi
     return 1
   fi
-  to_supervisor "$1" "size admission: ${2} changed lines $4 exceed the ${limit}-line limit (documentation, generated files, lockfiles, and snapshots excluded): re-scope or split before review" \
+  to_supervisor "$1" "size admission: ${2} changed lines $4 exceed the ${limit}-line limit (documentation, generated files, lockfiles, and snapshots excluded)$generated_note: re-scope or split before review" \
     'Request recut or split before review' 'changed lines exceed the size admission limit' \
-    "${2} changed lines $4 exceed ${limit}-line limit" \
+    "${2} changed lines $4 exceed ${limit}-line limit$generated_note" \
     '["Open PR for review without recutting"]'
   if [[ "$8" == write-start ]]; then
     say "size admission write-start unit=$1 issue=${issue:-none} estimate=${6:-unknown} actual=${7:-unknown} limit=$limit -> supervisor-review"
@@ -119,7 +150,7 @@ size_admission_reject() { # unit lines branch context head estimate actual check
   return 1
 }
 size_admission_recheck_impl() { # unit dir branch context [initial-head] [refs-current]
-  local lines base_branch head="${5:-}" files pr raw unit_json limit memo
+  local lines generated_lines record base_branch head="${5:-}" files pr raw unit_json limit memo memo_value
   scheduler_scope_lib gh-key-cache || return 1
   unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")"
   size_admission_exempt_unit "$unit_json" && return 0
@@ -129,10 +160,14 @@ size_admission_recheck_impl() { # unit dir branch context [initial-head] [refs-c
   memo="$1|$head"
   # 同一 pass 内同一 unit、同一 head 已读过：复用行数与文件清单，不再 fetch 也不调 gh（TICK_SIZE_RECHECK_MEMO 与 TICK_SIZE_RECHECK_PASS 由 dispatch_pending_pass 声明，pass 外不生效；${x+set} 对关联数组只看 0 号键，故另设标记）。
   if [[ -n "$head" && "${TICK_SIZE_RECHECK_PASS:-false}" == true && -n "${TICK_SIZE_RECHECK_MEMO[$memo]+set}" ]]; then
-    lines="${TICK_SIZE_RECHECK_MEMO[$memo]%%$'\t'*}"; files="${TICK_SIZE_RECHECK_MEMO[$memo]#*$'\t'}"
+    memo_value="${TICK_SIZE_RECHECK_MEMO[$memo]}"
+    lines="${memo_value%%$'\t'*}"; memo_value="${memo_value#*$'\t'}"
+    generated_lines="${memo_value%%$'\t'*}"; files="${memo_value#*$'\t'}"
   else
-    lines="$(changed_lines_of "$2" "$3" "$base_branch" "${6:-false}")"
+    record="$(changed_lines_of "$2" "$3" "$base_branch" "${6:-false}")"
+    IFS=$'\t' read -r lines generated_lines <<< "$record"
     [[ "$lines" =~ ^[0-9]+$ ]] || return 0
+    [[ "$generated_lines" =~ ^[0-9]+$ ]] || generated_lines=0
     # PR 自己的文件清单（GitHub 权威，不依赖本地 refs 的新旧）；本地 refs 过期时 merge-base 退回旧提交，
     # 把合入分支的 main 改动算进来（#4631 实 13 个文件却记成 362）。超过 100 个文件 gh 会截断，退回 git diff。
     pr="$(unit_field "$1" '.pr // empty')"
@@ -147,7 +182,7 @@ size_admission_recheck_impl() { # unit dir branch context [initial-head] [refs-c
       fi
     fi
     jqf -e 'type == "array" and length > 0 and length < 100' <<<"$files" >/dev/null 2>&1 || files="$(changed_files_of "$2" "$3" "$base_branch")"
-    if [[ -n "$head" && "${TICK_SIZE_RECHECK_PASS:-false}" == true ]]; then TICK_SIZE_RECHECK_MEMO[$memo]="$lines"$'\t'"$files"; fi
+    if [[ -n "$head" && "${TICK_SIZE_RECHECK_PASS:-false}" == true ]]; then TICK_SIZE_RECHECK_MEMO[$memo]="$lines"$'\t'"$generated_lines"$'\t'"$files"; fi
   fi
   if jqf -e 'type == "array"' <<<"$files" >/dev/null 2>&1; then
     # set_unit 要抢调度锁：footprint 没变就不写（每个候选每 pass 都写一次，ledger_write 中位 16 s）。
@@ -157,7 +192,7 @@ size_admission_recheck_impl() { # unit dir branch context [initial-head] [refs-c
   fi
   limit="$(size_admission_limit_for "$unit_json")"
   (( lines > limit )) || return 0
-  size_admission_reject "$1" "$lines" "$3" "$4" "$head" "" "$lines" admission "$limit"
+  size_admission_reject "$1" "$lines" "$3" "$4" "$head" "" "$lines" admission "$limit" "$generated_lines"
 }
 size_admission_recheck() { # Keep the per-candidate diff+fetch visible inside dispatch_pending's phase total.
   local started=$SECONDS rc=0 elapsed
@@ -167,7 +202,7 @@ size_admission_recheck() { # Keep the per-candidate diff+fetch visible inside di
   return "$rc"
 }
 size_admission_write_start() { # unit workdir unit-json → block before worker launch when estimate or current diff is oversized
-  local issue estimate actual="" lines="" source="" branch base_branch head state limit est_limit reject_limit waived
+  local issue estimate actual="" actual_generated=0 actual_record lines="" source="" branch base_branch head state limit est_limit reject_limit waived
   size_admission_exempt_unit "$3" && return 0
   issue="$(jqf -r '.issue // empty' <<<"$3")"
   estimate="$(jqf -r '.estimated_changed_lines // empty' <<<"$3")"
@@ -178,7 +213,9 @@ size_admission_write_start() { # unit workdir unit-json → block before worker 
   branch="$(jqf -r '.branch // empty' <<<"$3")"
   base_branch="$(jqf -r 'if .stacked_on_released == true then "main" else .stacked_on_branch // "main" end' <<<"$3")"
   if [[ -n "$2" && -d "$2" ]]; then
-    actual="$(changed_lines_in_checkout "$2" "$base_branch")"
+    actual_record="$(changed_lines_in_checkout "$2" "$base_branch")"
+    IFS=$'\t' read -r actual actual_generated <<< "$actual_record"
+    [[ "$actual_generated" =~ ^[0-9]+$ ]] || actual_generated=0
   fi
   head="$(git -C "$2" rev-parse -q --verify HEAD 2>/dev/null || true)"
   limit="$(size_admission_limit_for "$3")"
@@ -199,7 +236,7 @@ size_admission_write_start() { # unit workdir unit-json → block before worker 
   # defers an oversized ticket for the slow tick, which owns the existing recut
   # issue transition and records the decision once.
   [[ "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]] || return 2 # 2 = deferred, not a rejection (dispatch_if_room logs it apart)
-  size_admission_reject "$1" "$lines" "$branch" "write-start ($source)" "$head" "${estimate:-unknown}" "${actual:-unknown}" write-start "$reject_limit"
+  size_admission_reject "$1" "$lines" "$branch" "write-start ($source)" "$head" "${estimate:-unknown}" "${actual:-unknown}" write-start "$reject_limit" "$actual_generated"
 }
 pre_dispatch_pr_admission() { # unit branch PR context → prepared clone; nonzero means defer or recut
   local id="$1" branch="$2" pr="$3" context="$4" head dir
