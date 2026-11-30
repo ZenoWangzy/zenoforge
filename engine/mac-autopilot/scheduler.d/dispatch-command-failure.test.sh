@@ -82,6 +82,7 @@ prepare_unit unit-reason
 dispatch_failure unit-reason
 dispatch_failure unit-reason
 dispatch_failure unit-reason
+dispatch_failure unit-reason
 reason_head="$(git -C "$WT_ROOT/wt-unit-reason" rev-parse HEAD)"
 jq -e --arg head "$reason_head" \
   '.units[] | select(.id=="unit-reason")
@@ -89,13 +90,19 @@ jq -e --arg head "$reason_head" \
       and .parked_reason=="worker-command-build-failed"
       and .dispatch_command_failure.normalized_failure_reason=="missing-provider"
       and .dispatch_command_failure.head_sha==$head
-      and .dispatch_command_failure.attempts==3
+      and .dispatch_command_failure.attempts==4
       and (.dispatch_command_failure.stopped_reason | length)>0
       and .history[-1].stop_reason==.dispatch_command_failure.stopped_reason' "$UNITS" >/dev/null \
-  || fail 'three same-head failures did not park with verifiable reason, head, and stop reason'
+  || fail 'four same-head failures did not park with verifiable reason, head, and stop reason'
+printf '%s\n' changed > "$repo/source"
+git -C "$repo" add source
+git -C "$repo" commit -qm 'advance main without changing the unit head'
+git -C "$repo" update-ref refs/remotes/origin/main HEAD
 dispatch_failure_unpark_sweep
-[[ "$(grep -c '^dispatch ' "$BUILD_CALLS")" == 3 && "$(jq -r '.units[] | select(.id=="unit-reason") | .stage' "$UNITS")" == parked ]] \
-  || fail 'the next same-reason tick retried dispatch or left the parked stage'
+[[ "$(grep -c '^dispatch ' "$BUILD_CALLS")" == 4 && "$(jq -r '.units[] | select(.id=="unit-reason") | .stage' "$UNITS")" == parked ]] \
+  || fail 'a main-only change retried dispatch or left the same-head refusal parked'
+pending="$(dispatch_order false)" || fail 'later tick could not select pending units'
+[[ "$pending" != *'"id":"unit-reason"'* ]] || fail 'later tick selected the parked unit for dispatch'
 [[ "$launch_calls" == 0 ]] || fail 'a refused command build launched a worker'
 
 mock_reason=changed-provider
@@ -108,6 +115,7 @@ jq -e '.units[] | select(.id=="unit-reason")
   || fail 'a changed failure reason did not begin a fresh retry window'
 
 prepare_unit unit-head
+dispatch_failure unit-head
 dispatch_failure unit-head
 dispatch_failure unit-head
 dispatch_failure unit-head

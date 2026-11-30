@@ -281,6 +281,7 @@ dispatch_failure_current_head() {
     head="$(tick_pr_head "$pr" 2>/dev/null || true)"
   fi
   [[ "$head" =~ $SHA_RE ]] || head="$(git -C "$workdir" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
+  [[ "$head" =~ $SHA_RE ]] || head="$(dispatch_current_main_head)"
   [[ "$head" =~ $SHA_RE ]] || head=""
   printf '%s' "$head"
 }
@@ -303,7 +304,7 @@ dispatch_command_build_probe() {
 }
 
 dispatch_failure_unpark_sweep() {
-  local unit_json id pr workdir saved_head saved_main saved_reason saved_attempts current_head current_main why probe probe_rc probe_reason pending_stage guard update
+  local unit_json id pr workdir saved_head saved_reason saved_attempts current_head why probe probe_rc probe_reason pending_stage guard update
   while IFS= read -r unit_json; do
     [[ -n "$unit_json" ]] || continue
     id="$(jqf -r '.id // empty' <<<"$unit_json")"
@@ -314,16 +315,12 @@ dispatch_failure_unpark_sweep() {
     pr="$(jqf -r '.pr // empty' <<<"$unit_json")"
     workdir="${WT_ROOT:-}/wt-$id"
     saved_head="$(jqf -r '.dispatch_command_failure.head_sha // empty' <<<"$unit_json")"
-    saved_main="$(jqf -r '.dispatch_command_failure.main_sha // empty' <<<"$unit_json")"
     saved_reason="$(jqf -r '.dispatch_command_failure.normalized_failure_reason // empty' <<<"$unit_json")"
     saved_attempts="$(jqf -r '.dispatch_command_failure.attempts // 0' <<<"$unit_json")"
     current_head="$(dispatch_failure_current_head "$pr" "$workdir")"
-    current_main="$(dispatch_current_main_head)"
     why=""
     if [[ "$saved_head" =~ $SHA_RE && "$current_head" =~ $SHA_RE && "$saved_head" != "$current_head" ]]; then
       why="unit head changed from $saved_head to $current_head"
-    elif [[ "$saved_main" =~ $SHA_RE && "$current_main" =~ $SHA_RE && "$saved_main" != "$current_main" ]]; then
-      why="main head changed from $saved_main to $current_main"
     elif probe="$(dispatch_command_build_probe "$unit_json" "$workdir")"; then
       IFS=$'\t' read -r probe_rc probe_reason <<<"$probe"
       if [[ "$probe_rc" == 0 ]]; then
@@ -345,7 +342,7 @@ dispatch_failure_unpark_sweep() {
 }
 
 dispatch_start() {
-  local type="${1:-}" model="${2:-}" effort="${3:-}" unit="${4:-}" log="${5:-}" report="${6:-}" prompt="${7:-}" sha="${8:-}" workdir="${9:-$ROOT}" pr_head="${10:-}" provider="${12:-$(provider_of "${2:-}")}" hard_escalation="${13:-false}" route_reason="${14:-configured}" worker_context="${15:-}" report_only=false expected_session_id="" pid cache_fresh=false cache_until="$LIVE_WORKER_CACHE_UNTIL" started=$SECONDS elapsed issue claim_key claim_owner claim_status pr_census dispatch_pr dispatch_body guard_env_word install_guard_path worker_exit_file worker_prompt="" worker_prompt_stage="" worker_prompt_source="" worker_prompt_version="" failure_head failure_main_head
+  local type="${1:-}" model="${2:-}" effort="${3:-}" unit="${4:-}" log="${5:-}" report="${6:-}" prompt="${7:-}" sha="${8:-}" workdir="${9:-$ROOT}" pr_head="${10:-}" provider="${12:-$(provider_of "${2:-}")}" hard_escalation="${13:-false}" route_reason="${14:-configured}" worker_context="${15:-}" report_only=false expected_session_id="" pid cache_fresh=false cache_until="$LIVE_WORKER_CACHE_UNTIL" started=$SECONDS elapsed issue claim_key claim_owner claim_status pr_census dispatch_pr dispatch_body guard_env_word install_guard_path worker_exit_file worker_prompt="" worker_prompt_stage="" worker_prompt_source="" worker_prompt_version="" failure_head
   local -a launcher=() worker_env=() launch_command=()
   local model_source="${16:-configured}"
   case "$type" in
@@ -398,8 +395,10 @@ dispatch_start() {
   command -v setsid >/dev/null 2>&1 && launcher=(setsid)
   if ! build_codex_command "$type" "$model" "$effort" "$unit" "$prompt" "${11-$prompt}" "$workdir" "$provider" "$report_only" "$expected_session_id" "${17:-}"; then
     failure_head="$(dispatch_command_failure_head "$sha" "$workdir" "$pr_head")"
-    failure_main_head="$(dispatch_current_main_head)"
-    if ! dispatch_command_build_failure_record "$unit" "$type" "$model" "$effort" "$provider" "$report_only" "$expected_session_id" "$failure_head" "$failure_main_head" "${CODEX_PATH_REASON:-unknown}" "${17:-}"; then
+    local failure_context
+    failure_context="$(jqf -cn --arg type "$type" --arg model "$model" --arg effort "$effort" --arg provider "$provider" --arg report_only "$report_only" --arg expected_session_id "$expected_session_id" --arg head "$failure_head" --arg service_tier "${17:-}" \
+      '{type:$type,model:$model,effort:$effort,provider:$provider,report_only:($report_only=="true"),expected_session_id:$expected_session_id,head_sha:$head,service_tier:$service_tier}')" || { dispatch_claim_release; say "dispatch held unit=$unit reason=worker-command-build-state-failed"; return 1; }
+    if ! dispatch_command_build_failure_record "$unit" "$failure_context" "${CODEX_PATH_REASON:-unknown}"; then
       dispatch_claim_release
       say "dispatch held unit=$unit reason=worker-command-build-failed-ledger-write-failed"
       return 1
