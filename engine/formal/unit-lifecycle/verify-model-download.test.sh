@@ -9,7 +9,7 @@ mkdir -p "$fixture/bin" "$fixture/home/.cache/zenoforge"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture/bin/java"
 chmod +x "$fixture/bin/java"
 fail() { echo "verify-model-download.test.sh: $*" >&2; exit 1; }
-run() { # run CURL_BODY [VAR=value...]: runs verify-model.test.sh with a fake curl; sets status and out
+run() {
   local body="$1"; shift
   printf '#!/usr/bin/env bash\n%s\n' "$body" > "$fixture/bin/curl"; chmod +x "$fixture/bin/curl"
   status=0
