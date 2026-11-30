@@ -71,7 +71,7 @@ done < <(jq -c '.units[0:21][]' "$UNITS")
 intake_footprint_snapshot > "$fixture/actual.json"
 jq -s 'sort_by(.id)' "$expected" > "$fixture/expected.json"
 jq 'sort_by(.id)' "$fixture/actual.json" > "$fixture/sorted.json"
-cmp "$fixture/expected.json" "$fixture/sorted.json" || { echo 'FAIL: batched footprint decisions differ from the existing resolver' >&2; exit 1; }
+cmp "$fixture/expected.json" "$fixture/sorted.json" || { diff "$fixture/expected.json" "$fixture/sorted.json" | head -60 >&2; echo 'FAIL: batched footprint decisions differ from the existing resolver' >&2; exit 1; }
 jq -e 'length == 21 and any(.[]; .id == "pr-diff" and .footprint == ["new/path"]) and any(.[]; .id == "write-end" and .footprint == ["new/actual"]) and any(.[]; .id == "empty" and .footprint == []) and any(.[]; .id == "invalid-packages" and .footprint == null) and any(.[]; .id == "multi-json" and .footprint == ["new/first"])' "$fixture/actual.json" >/dev/null
 (
   jqf() {
