@@ -1,4 +1,5 @@
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/ci-stuck-unqueued.sh"
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/merge-live-luna-worker.sh"
 
 # 打开 PR census 的归一化与按需检查行在 tick-census.sh（pr_census_by_number / pr_census_checks_fill /
 # repair_check_rows）：列表不再携带 statusCheckRollup，检查行按候选的 head SHA 单独取。
@@ -142,21 +143,6 @@ merge_lane_awaiting_release() { # ready-unit-json pr
     say "awaiting-release write failed for issue #$issue after PR#$2 merge"
   fi
   return 0
-}
-
-merge_live_luna_worker_for_clone() {
-  local clone="$1" scratch="${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}/luna" dir cwd pid
-  [[ -d "$clone" && -d "$scratch" ]] || return 1
-  for dir in "$scratch"/*; do
-    [[ -d "$dir" && ! -e "$dir/rc" ]] || continue
-    IFS= read -r cwd < "$dir/cwd" || continue
-    [[ "$cwd" == "$clone" ]] || continue
-    IFS= read -r pid < "$dir/wrapper.pid" || continue
-    [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null || continue
-    printf '%s' "${dir##*/}"
-    return 0
-  done
-  return 1
 }
 
 # 10-29 事故：jqf 吞错后 check census 静默不可用约 2 小时，每拍只有一行不起眼的 skip。连续 2 拍
