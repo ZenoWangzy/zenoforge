@@ -11,6 +11,7 @@ mkdir -p "$fixture/bin" "$live" "$engine_repo/engine/mac-autopilot" "$engine_rep
 export GIT_AUTHOR_NAME='pin dry fixture' GIT_AUTHOR_EMAIL='pin-dry@example.invalid'
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 export PIN_DRY_TRACE="$fixture/landers.log"
+export PIN_DRY_WRITE_GUARD="$repo_root/engine/write-guard.sh"
 export PATH="$fixture/bin:$PATH"
 export GH="$fixture/bin/gh"
 fail() { printf 'zf-pin-dry.test.sh: %s\n' "$*" >&2; exit 1; }
@@ -54,6 +55,7 @@ cat > "$live/land-direct-main.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$*" == --preflight-only ]]
+env -u ZF_AGENT_TEST_MODE _AGENT_WRITE_GUARD_SOURCE_ROOT="$AGENT_HOME/checkout" bash -c 'source "$1"; agent_pipeline_write_guard "live lander" "$AGENT_HOME"' _ "$PIN_DRY_WRITE_GUARD"
 [[ "$(git config --local user.name)" == 'target identity' && "$(git config --local user.email)" == 'target@example.invalid' ]]
 [[ "$(git config --local --get credential.helper)" == 'cache --timeout=10' ]]
 [[ "$(git config --local --get remote.pin-source.proxy)" == 'fixture-proxy' ]]
@@ -72,6 +74,7 @@ cat > "$engine_repo/engine/land-direct-main.sh" <<'SH'
 set -euo pipefail
 [[ "$*" == --preflight-only ]]
 [[ -z "${ZF_LAND_CODE_SNAPSHOT:-}" ]]
+env -u ZF_AGENT_TEST_MODE _AGENT_WRITE_GUARD_SOURCE_ROOT="$AGENT_HOME/checkout" bash -c 'source "$1"; agent_pipeline_write_guard "candidate lander" "$AGENT_HOME"' _ "$PIN_DRY_WRITE_GUARD"
 [[ "$(git config --local user.name)" == 'target identity' && "$(git config --local user.email)" == 'target@example.invalid' ]]
 printf 'candidate %s\n' "$(git rev-parse HEAD)" >> "$PIN_DRY_TRACE"
 [[ "${PIN_DRY_REFUSE_CANDIDATE:-0}" == 0 ]] || { printf 'candidate lander refused\n' >&2; exit 1; }

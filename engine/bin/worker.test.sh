@@ -74,6 +74,7 @@ key=$1 cwd=$2 prompt=$3
 scratch=${WORKER_SCRATCH_ROOT:?}
 d="$scratch/luna/$key"
 mkdir -p "$d"
+[[ -z ${ZF_TEST_EVENT_LOG:-} ]] || printf '%s\n' backend >> "$ZF_TEST_EVENT_LOG"
 if [[ $backend == luna && ${FAKE_REMOTE_LUNA:-0} == 1 ]]; then exec "$REAL_LUNA_SCRIPT" "$@"; fi
 if [[ $backend == zc && ${FAKE_REMOTE_ZC:-0} == 1 ]]; then exec "$REAL_ZC_SCRIPT" "$@"; fi
 if [[ $backend == zc ]]; then mode=${FAKE_ZC_MODE:-success}; else mode=${FAKE_LUNA_MODE:-success}; fi
@@ -236,7 +237,13 @@ while (($#)) && [[ $1 != -- ]]; do shift; done
 [[ ${1:-} == -- ]] && shift
 exec "$@"
 EOF
+cat > "$test_root/bin/zf-issue-transition" <<'EOF'
+#!/usr/bin/env bash
+printf 'transition %s\n' "$*" >> "$ZF_TEST_EVENT_LOG"
+[[ ${ZF_TEST_TRANSITION_FAIL:-0} != 1 ]]
+EOF
 chmod +x "$test_root/bin/systemctl" "$test_root/bin/systemd-run"
+chmod +x "$test_root/bin/zf-issue-transition"
 cat > "$test_root/bin/zf-stop" <<'EOF'
 #!/usr/bin/env bash
 exec bash "$ZF_TEST_WORKER_STOP_SCRIPT" "$@"
@@ -306,16 +313,18 @@ run_case() {
 }
 
 run_prompt_case() {
-  local name=$1 prompt=$2 home=$3 expected_rc=$4
+  local name=$1 prompt=$2 home=$3 expected_rc=$4 cwd=${5:-$test_root} gh_fail=${6:-0}
   local root="$test_root/$name/.scratch" agent_home="$test_root/$name/agent-home" rc=0
+  local event_log="$test_root/$name.events"
   mkdir -p "$root/tmp" "$home" "$agent_home"
   init_worker_repo "$home"
   if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-10}" \
     env HOME="$home" AGENT_HOME="$agent_home" CODEX_MODEL=gpt-6-luna \
       WORKER_SCRATCH_ROOT="$root" WORKER_BACKEND=luna \
       WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
+      PATH="$test_root/bin:$PATH" ZF_TEST_EVENT_LOG="$event_log" ZF_TEST_TRANSITION_FAIL="$gh_fail" \
       FAKE_ZC_MODE=success FAKE_LUNA_MODE=success \
-      bash "$worker_script" "$name" "$home" "$prompt" \
+      bash "$worker_script" "$name" "$cwd" "$prompt" \
       > "$test_root/$name.stdout" 2> "$test_root/$name.stderr"; then
     rc=0
   else
@@ -591,8 +600,16 @@ Issue: #6039
 STOP: use the existing main behavior for unknown products.
 Existing path: receipt-document-entry.ts:3405 new-SKU on confirm
 BRIEF
-run_prompt_case brief-with-existing-path "$brief_prompt" "$brief_home" 0
+brief_wt="$test_root/brief-worktree"
+mkdir -p "$brief_wt"
+git -C "$brief_wt" init -q
+git -C "$brief_wt" remote add origin https://github.com/ZenoWangzy/zenoforge.git
+run_prompt_case brief-with-existing-path "$brief_prompt" "$brief_home" 0 "$brief_wt"
 [[ $(cat "$test_root/brief-with-existing-path/.scratch/luna/brief-with-existing-path/backend") == luna ]] || fail 'valid session brief did not reach the backend'
+[[ $(sed -n '1p' "$test_root/brief-with-existing-path.events") == 'transition 6039 ready-for-agent zf-launch' ]] || fail 'issue eligibility was not recorded before the worker backend started'
+[[ $(sed -n '2p' "$test_root/brief-with-existing-path.events") == backend ]] || fail 'worker backend did not follow eligibility recording'
+run_prompt_case brief-eligibility-write-failed "$brief_prompt" "$brief_home" 1 "$brief_wt" 1
+[[ $(wc -l < "$test_root/brief-eligibility-write-failed.events") == 1 ]] || fail 'worker backend started after eligibility recording failed'
 printf 'PASS a session brief with Existing path reaches the backend\n'
 
 outside_prompt="$test_root/outside-brief-path/prompt.md"

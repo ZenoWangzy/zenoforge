@@ -131,7 +131,7 @@ model_tuple_field() { # models key + tuple index → field; non-array model sett
 pick_configured_model() { # role [unit-json] → PICK_MODEL/PICK_EFFORT；主模型不可用（禁用族或提供方冷却）时按序用下一个键；都不可用返回 1
   # 带 hotfix 标签的单元先用 models.<role>_hotfix（维护者 2026-10-29：生产热修单都给 terra high 做）。
   # 键序固定（hotfix → role → role_fallback），禁用族键永远跳过并记日志：同一配置每次解析到同一个模型。
-  local key m effort service_tier fallback_tuple fallback_model fallback_effort keys=("$1" "$1_fallback") forbidden_hit=""
+  local key m effort service_tier fallback_tuple fallback_model fallback_effort keys=("$1" "$1_fallback") forbidden_hit="" codex_week_hit=""
   jqf -e 'any(.labels[]?; . == "hotfix")' <<<"${2:-"{}"}" >/dev/null 2>&1 && keys=("$1_hotfix" "${keys[@]}")
   for key in "${keys[@]}"; do
     m="$(model_tuple_field "$key" 0)"
@@ -144,7 +144,7 @@ pick_configured_model() { # role [unit-json] → PICK_MODEL/PICK_EFFORT；主模
       continue
     fi
     cooling "$(provider_of "$m")" && continue
-    [[ "$(provider_of "$m")" != codex ]] || ! codex_week_stopped || continue
+    [[ "$(provider_of "$m")" != codex ]] || ! codex_week_stopped || { codex_week_hit=1; continue; }
     effort="$(model_tuple_field "$key" 1)"; service_tier="$(model_tuple_field "$key" 2)"
     if [[ "$key" == implement_hotfix ]] && model_not_found_cache_has "$m"; then
       fallback_tuple="$(model_not_found_fallback_tuple)" || continue
@@ -159,6 +159,8 @@ pick_configured_model() { # role [unit-json] → PICK_MODEL/PICK_EFFORT；主模
   done
   if [[ -n "$forbidden_hit" ]]; then
     say "no $1 model available ($forbidden_hit is forbidden and no allowed key is configured)"
+  elif [[ -n "$codex_week_hit" ]]; then
+    say "no $1 model available (codex week stopped)"
   else
     say "no $1 model available (provider cooldown)"
   fi

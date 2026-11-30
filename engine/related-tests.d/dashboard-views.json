@@ -1,0 +1,4 @@
+{
+  "engine/mac-autopilot/scheduler.d/locks-views.sh": ["engine/mac-autopilot/scheduler.d/locks-views-isolation.test.sh"],
+  "engine/related-tests.d/dashboard-views.json": ["engine/focused-test-paths.test.mjs"]
+}
