@@ -43,6 +43,7 @@ engine/mac-autopilot/scheduler.d/lib-bridge.sh 16
 engine/mac-autopilot/scheduler.d/lock-free-calls.sh 0
 engine/mac-autopilot/scheduler.d/locks-views.sh 0
 engine/mac-autopilot/scheduler.d/merge-lane.sh 1
+engine/mac-autopilot/scheduler.d/merge-live-luna-worker.sh 0
 engine/mac-autopilot/scheduler.d/merge-prep.sh 0
 engine/mac-autopilot/scheduler.d/merge-tree-sweep.sh 0
 engine/mac-autopilot/scheduler.d/models.sh 49
