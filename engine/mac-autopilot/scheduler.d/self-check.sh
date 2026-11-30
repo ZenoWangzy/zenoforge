@@ -348,10 +348,30 @@ self_check_failure_class() { # log → short class of the first failure line
 }
 self_check_red_to_repair() { local hint="The deterministic self-check failed. Full output from $2:"$'\n'"$(cat "$2" 2>/dev/null || true)"
   set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .stage=\"repair-pending\""; }
+self_check_yield() {
+  [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]] || { scheduler_lock_yield_between_units; return; }
+  [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 0
+  scheduler_queue_clear "" && return 0
+  release_scheduler_lock
+  SCHEDULER_LOCK_YIELDED=true
+  local n wait_s
+  for n in 1 2 3; do
+    wait_s=$(( HARVEST_STATION_DEADLINE - SECONDS )); (( wait_s > 0 )) || break
+    (( wait_s < ${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20} )) || wait_s=${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20}
+    if acquire_scheduler_lock_wait "$wait_s"; then
+      LIVE_WORKER_CACHE_UNTIL=0
+      TICK_ACTIVE_FOOTPRINTS_VALID=false
+      TICK_FOOTPRINT_CONFLICT_VALID=false
+      return 0
+    fi
+  done
+  say "self-check round abandoned: ledger lock not retaken within the station budget"
+  return 1
+}
 self_check_harvest() {
   local id pid out start status fixes sid model verification_json verification_update reason_update checked_head sha defer_rc defer_rc_update
   while IFS=$'\t' read -r id pid out start; do
-    scheduler_lock_yield_between_units || return 1
+    self_check_yield || return 1
     [[ "${SCHEDULER_LOCK_YIELDED:-false}" != true \
       || ( "$(unit_field "$id" '.self_check_pid // empty')" == "$pid" \
         && "$(unit_field "$id" '.self_check_output // empty')" == "$out" \
@@ -384,7 +404,7 @@ self_check_harvest() {
     if (( fixes < 2 )) && [[ "$sid" =~ $SESSION_RE && -n "$model" && "$model" != claude-* ]]; then set_unit "$id" '.self_fix_pending=true'
     else self_check_red_to_repair "$id" "$out"; say "self-check red unit=$id: routed to repair (fixes=$fixes, original session=${sid:-unavailable})"; fi
   done < <(jqf -r '.units[] | select(.self_check_pid!=null) | [.id,.self_check_pid,.self_check_output,(.self_check_start // "")] | @tsv' "$UNITS")
-  scheduler_lock_yield_between_units || return 1
+  self_check_yield || return 1
 }
 self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quota or hard-tier routing changes it
   local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure sid session_file

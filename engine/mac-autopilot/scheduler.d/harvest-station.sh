@@ -123,7 +123,7 @@ harvest_station_pass() {
   workers_snapshot="$(jqf -c '[.workers[] | select(.harvested != true)]' "$WORKERS" 2>/dev/null || echo '[]')"
   hs_timed precheck_harvest precheck_harvest || :
   hs_timed recover_orphans recover_orphans || :
-  hs_timed self_check_harvest self_check_harvest || :
+  if (( HARVEST_STATION_DEADLINE - SECONDS < 60 )); then say "self-check skipped: station budget left $(( HARVEST_STATION_DEADLINE - SECONDS ))s"; else hs_timed self_check_harvest self_check_harvest || :; fi
   hs_unlock
   while IFS= read -r key; do
     if (( HS_WORKERS >= HS_BATCH_SIZE )); then HS_DEFERRED=$((HS_DEFERRED + 1)); break; fi
