@@ -98,6 +98,17 @@ grep -Eq 'harvest-station done .*workers=0 harvested=0 deferred=1 ' "$LOG" || fa
 grep -Eq 'lock_wait=[1-9]' "$LOG" || fail "the lock wait was not measured: $(cat "$LOG")"
 rm -rf "$SCHED_LOCK"
 
+reset
+selfcheck_ledger="$td/selfcheck-ledger"; : > "$selfcheck_ledger"
+self_check_harvest_stub="$(declare -f self_check_harvest)"
+self_check_harvest() { echo "self-check ledger locked=$SCHED_LOCK_HELD" >> "$selfcheck_ledger"; }
+harvest_workers_stub="$(declare -f harvest_workers)"
+harvest_workers() { HARVEST_STATION_DEADLINE=$SECONDS; mkdir "$SCHED_LOCK"; printf '%s\n' "$$" > "$SCHED_LOCK/pid"; }
+harvest_station_tick
+eval "$harvest_workers_stub"; eval "$self_check_harvest_stub"
+grep -Fxq 'self-check ledger locked=true' "$selfcheck_ledger" || fail "a finished self-check did not reach the ledger when harvest_workers used the whole budget: $(cat "$selfcheck_ledger")"
+rm -rf "$SCHED_LOCK"
+
 # --- case 4: a second pass exits at once while the first runs; the first still finishes and frees its lock. ---
 reset
 harvest_workers_real="$(declare -f harvest_workers)"

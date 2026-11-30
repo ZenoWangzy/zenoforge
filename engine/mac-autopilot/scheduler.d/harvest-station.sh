@@ -132,6 +132,7 @@ harvest_station_pass() { # snapshot under lock; harvest and process checks outsi
   phase_mark harvest_workers
   hs_lock || { HS_DEFERRED=$((HS_DEFERRED + 1)); return 0; }
   workers_snapshot="$(jqf -c '[.workers[] | select(.harvested != true)]' "$WORKERS" 2>/dev/null || echo '[]')"
+  hs_timed self_check_harvest self_check_harvest || :
   hs_unlock
   while IFS= read -r key; do
     if (( HS_WORKERS >= HS_BATCH_SIZE )); then HS_DEFERRED=$((HS_DEFERRED + 1)); break; fi
@@ -167,9 +168,7 @@ harvest_station_pass() { # snapshot under lock; harvest and process checks outsi
   hs_unlock
   hs_timed coord_systemd coord_reconcile_systemd_workers || say "issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
   hs_timed coord_scheduler coord_reconcile_scheduler_workers || say "scheduler claim reconciliation incomplete; unknown claims remain fail-closed"
-  phase_mark self_check_harvest
   hs_lock || return 0
-  hs_timed self_check_harvest self_check_harvest || :
   hs_timed precheck_harvest precheck_harvest || :
   hs_timed recover_orphans recover_orphans || :
   hs_unlock
