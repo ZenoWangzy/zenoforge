@@ -66,6 +66,7 @@ export PATH="$t/bin:$PATH" ZF_CONFIG_ROOT="$t/config" FIXTURE_REPO="$t/repo" LIV
 cat > "$t/config/hotfix.json" <<'JSON'
 {"apply_dist":{"host":"localship","host_env":"SHIP_HOST","repo_env":"FIXTURE_REPO","repo_home_relative":"checkout","package_dir":"packages/fruit-industry-pack","container_path":"/app/packages/fruit-industry-pack/dist","install":["true"],"build":["build-fixture"]}}
 JSON
+printf '%s\n' '{"apply_dist":{"host":"hostwinner"}}' > "$AGENT_HOME/hotfix.json"
 cp "$t/repo/packages/fruit-industry-pack/a.js" "$t/remote/live/a.js"
 cp "$t/repo/packages/fruit-industry-pack/a.js.map" "$t/remote/live/a.js.map"
 registry="$t/remote/registry"
@@ -88,6 +89,7 @@ compare_remote() { grep -q '^docker: exec service cat -- /app' "$SSH_LOG"; }
 rows
 : > "$SSH_LOG"
 run "$registry" 123 "$sha" > "$t/out"
+grep -q '^ssh: -o ConnectTimeout=8 localship ' "$SSH_LOG" || { echo 'not ok - supersede must use the same target host as the installer' >&2; exit 1; }
 [[ $(grep -c "carried_by=$sha" "$registry") == 2 ]]
 [[ $(find "$t/remote" -maxdepth 1 -name 'registry.backup-*' | wc -l) == 1 ]]
 ! resolver
