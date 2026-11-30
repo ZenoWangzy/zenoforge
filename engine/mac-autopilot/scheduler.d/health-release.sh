@@ -90,17 +90,24 @@ refill_room() { # stage -> 0 when the stage fits in what is left of the refill, 
   say "refill room refused stage=$1 at ${SECONDS}s need=${need}s limit=${limit}s: it waits for the next refill"
   return 1
 }
+scheduler_fork_census_mark() {
+  [[ -n "${AUTOPI_FORK_CENSUS_MARKERS:-}" ]] || return 0
+  { printf '%s\t%s\t%s\t%s\t%s\n' "$EPOCHREALTIME" "$BASHPID" "$1" "$2" "${3:-unknown}" >> "$AUTOPI_FORK_CENSUS_MARKERS"; } 2>/dev/null || :
+}
+scheduler_fork_census_detach() { scheduler_fork_census_mark detach worker; unset AUTOPI_FORK_CENSUS_MARKERS; }
 # Dispatch refreshes itself because running workers may have pushed.
 phase() {
   local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 phase_name="$1" elapsed cpu_before="" CPU_DELTA
   SCHEDULER_LOCK_YIELDED=false # stays true after a yield so later snapshot rows are revalidated
   refill_stopped && return 1 # a refused ledger lock wait ended the refill: no later phase runs
+  scheduler_fork_census_mark start "$phase_name"
   cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
   gh_before="$(tick_gh_calls_count)"
   phase_mark "$phase_name"
-  [[ "${TICK_LOCAL_REFILL:-false}" == true || "$phase_name" == dispatch_pending || "$phase_name" == tick_prs_prime ]] || tick_prs_prime || return 1
+  [[ "${TICK_LOCAL_REFILL:-false}" == true || "$phase_name" == dispatch_pending || "$phase_name" == tick_prs_prime ]] || tick_prs_prime || { scheduler_fork_census_mark end "$phase_name"; return 1; }
   "$@" || rc=$?
   cpu_snapshot || :; cpu_delta "$cpu_before" "$CPU_SAMPLE_MS"
+  scheduler_fork_census_mark end "$phase_name" "$CPU_DELTA"
   elapsed=$((SECONDS - t0))
   gh_after="$(tick_gh_calls_count)"
   (( gh_after >= gh_before )) && gh_delta=$((gh_after - gh_before))
@@ -113,11 +120,13 @@ phase() {
 # A refill step that phase() does not wrap: same tick-phases entry, but it runs even after a refused lock wait, as it did before it was timed.
 step_timed() { # name command...
   local t0=$SECONDS rc=0 gh_before=0 gh_after=0 gh_delta=0 cpu_before="" CPU_DELTA
+  scheduler_fork_census_mark start "$1"
   cpu_snapshot && cpu_before=$CPU_SAMPLE_MS || :
   gh_before="$(tick_gh_calls_count)"
   phase_mark "$1"
   "${@:2}" || rc=$?
   cpu_snapshot || :; cpu_delta "$cpu_before" "$CPU_SAMPLE_MS"
+  scheduler_fork_census_mark end "$1" "$CPU_DELTA"
   gh_after="$(tick_gh_calls_count)"
   (( gh_after >= gh_before )) && gh_delta=$((gh_after - gh_before))
   TICK_PHASE_DETAILS+="${TICK_PHASE_DETAILS:+,}$1:$((SECONDS - t0))s/${gh_delta}gh/cpu=${CPU_DELTA}s"

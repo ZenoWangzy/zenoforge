@@ -130,9 +130,10 @@ dispatch_why_load() {
 }
 dispatch_why_save() { # merges this pass's changes into the file as it is now; prunes units that left the ledger; rewrites only when something changed
   local unit gate ids
-  local -A merged=()
+  local -A merged=() live_ids=()
   [[ -n "${A:-}" && -n "${UNITS:-}" ]] || return 0 # a caller without a state dir (a pack stub test) keeps no file
   ids="$(jqf -r '.units[].id' "$UNITS" 2>/dev/null)" || return 0
+  while IFS= read -r unit; do [[ -n "$unit" ]] && live_ids["$unit"]=true; done <<<"$ids"
   if [[ -r "$A/.dispatch-why" ]]; then
     while IFS=$'\t' read -r unit gate; do [[ -n "$unit" && -n "$gate" ]] && merged[$unit]="$gate"; done < "$A/.dispatch-why"
   fi
@@ -140,10 +141,10 @@ dispatch_why_save() { # merges this pass's changes into the file as it is now; p
     if [[ "${DISPATCH_WHY_TOUCHED[$unit]}" == - ]]; then unset "merged[$unit]"; else merged[$unit]="${DISPATCH_WHY_TOUCHED[$unit]}"; fi
   done
   for unit in "${!merged[@]}"; do
-    grep -qxF -- "$unit" <<<"$ids" || { unset "merged[$unit]"; DISPATCH_WHY_DIRTY=true; }
+    [[ -n "${live_ids[$unit]+x}" ]] || { unset "merged[$unit]"; DISPATCH_WHY_DIRTY=true; }
   done
   for unit in "${!DISPATCH_WHY_LAST[@]}"; do
-    grep -qxF -- "$unit" <<<"$ids" || { unset "DISPATCH_WHY_LAST[$unit]"; DISPATCH_WHY_DIRTY=true; }
+    [[ -n "${live_ids[$unit]+x}" ]] || { unset "DISPATCH_WHY_LAST[$unit]"; DISPATCH_WHY_DIRTY=true; }
   done
   [[ "$DISPATCH_WHY_DIRTY" == true ]] || return 0
   for unit in "${!merged[@]}"; do printf '%s\t%s\n' "$unit" "${merged[$unit]}"; done > "$A/.dispatch-why.tmp" \
