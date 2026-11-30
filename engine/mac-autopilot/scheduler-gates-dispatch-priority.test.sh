@@ -184,15 +184,18 @@ dispatch_issue_snapshot dispatch_pending
   || { echo 'issue snapshot held the ledger lock or missed the timeout'; exit 1; }
 (
   UNITS="$test_env_root/refill-units.json"; local_refill=true; SCHED_LOCK_HELD=false; TICK_PRS=''; unset DISPATCH_PR_CENSUS
-  printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending"},{"id":"issue-2","issue":2,"pr":7,"stage":"implement-pending","labels":["reporter:miuco"]},{"id":"pr-8","pr":8,"stage":"review-pending","supervisor_owned":true}]}' > "$UNITS"
-  : > "$test_env_root/refill-reads"
-  orphan_issue_states() { printf 'issue\n' >> "$test_env_root/refill-reads"; printf '{}\n'; }
-  tick_prs_prime() { printf 'pr\n' >> "$test_env_root/refill-reads"; }
+  printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
+  units_update() { local next="$UNITS.next"; jq "$@" "$UNITS" > "$next" && mv "$next" "$UNITS"; }
+  orphan_issue_states() { printf '%s\n' '{"2":{"state":"OPEN","labels":["reporter:miuco"]}}'; }
   dispatch_issue_snapshot dispatch_pending
-  dispatch_pr_snapshot dispatch_pending
-  [[ ! -s "$test_env_root/refill-reads" && "$(dispatch_order | jq -sr '.[0].id')" == issue-2 ]] \
-    || { echo 'implementation-only refill read GitHub or lost recorded reporter priority'; exit 1; }
+  [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-2 ]] || { echo 'refill missed newly added reporter label'; exit 1; }
+  jq -e '.units[] | select(.id == "issue-2") | .labels | index("reporter:miuco") != null' "$UNITS" >/dev/null || { echo 'refill did not persist added reporter label'; exit 1; }
+  orphan_issue_states() { printf '%s\n' '{"2":{"state":"OPEN","labels":[]}}'; }
+  dispatch_issue_snapshot dispatch_pending
+  [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-1 ]] || { echo 'refill kept removed reporter label'; exit 1; }
+  jq -e '.units[] | select(.id == "issue-2") | .labels | index("reporter:miuco") == null' "$UNITS" >/dev/null || { echo 'refill did not persist removed reporter label'; exit 1; }
 )
+
 TICK_PRS='[{"number":1,"headRefOid":"abc","headRefName":"feature","isDraft":false,"title":"teammate","labels":[],"author":{"login":"shiyao731"}}]'
 reacquire_scheduler_lock_timed() { jq '.units |= map(if .id == "pr-1" then .supervisor_owned=true else . end)' "$UNITS" > "$test_env_root/units-next"; mv "$test_env_root/units-next" "$UNITS"; SCHED_LOCK_HELD=true; }
 SCHEDULER_LOCK_YIELDED=false; : > "$test_env_root/lanes"

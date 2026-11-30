@@ -75,6 +75,6 @@ def intake_dispatch_current($unit; $prs; $issues; $config):
   | $unit
   | if ($pr.author.login // "") != "" then .author=$pr.author else . end
   | if $issue != null then
-      .labels=([(.labels // [])[] | if type == "string" then . else .name // "" end | select(. != $config.reporter_label)]
+      .labels=([(.labels // [])[] | select((if type == "string" then . else .name // "" end) != $config.reporter_label)]
         + (if $issue.state == "OPEN" and (($issue.labels // []) | index($config.reporter_label)) != null then [$config.reporter_label] else [] end))
     else . end;
