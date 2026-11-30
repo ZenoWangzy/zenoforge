@@ -60,6 +60,11 @@ guarded_write() {
 }
 gh() {
   printf '%s\n' "$*" >> "$TEST_HOME/gh-calls.log"
+  if [ "${1:-}" = api ] && [ "${2:-}" = search/issues ]; then
+    [ -z "${BLOCKER_SEARCH_FAIL:-}" ] || return 1
+    printf '%s\n' "${BLOCKER_SEARCH_TOTAL_COUNT:-1}"
+    return 0
+  fi
   # Native sub-issue reads (issue 2046): these fixtures have none.
   if [ "${1:-}" = api ] && [[ "${2:-}" == */sub_issues\?per_page=100 ]]; then
     # The #2511/#2520 shape (2026-10-08 07:37-07:38Z): a transient gh api
@@ -367,6 +372,57 @@ assert_eq "non-risk pipeline-system conclusion still uses plain requeue" pipelin
   "$(jq -r '.run.conclusion.signature' "$STATE_DIR/500054.json")"
 assert_eq "non-risk pipeline-system conclusion returns to ready-for-agent" ready-for-agent \
   "$(jq -r '.state' "$STATE_DIR/500054.json")"
+
+BLOCKER_SEARCH_TOTAL_COUNT=0
+BLOCKER_GRAPH_JSON="$(jq -n '[{number:500081,title:"Stored child",state:"OPEN",labels:[],author:{login:"reporter"},blockedBy:{nodes:[]},blocking:{nodes:[]}}]')"
+: > "$TEST_HOME/gh-calls.log"
+sweep_blocking_issue_roots
+BLOCKER_GRAPH_JSON_STORED="$OPEN_ISSUE_BLOCKER_GRAPH_JSON"
+BLOCKER_GRAPH_JSON='[]'
+sweep_blocking_issue_roots
+assert_eq "two unchanged blocker-root sweeps make one graph read" 1 \
+  "$(grep -c '^issue list .*--json number,title,state,labels,author,blockedBy,blocking' "$TEST_HOME/gh-calls.log" || true)"
+assert_eq "second blocker-root sweep reuses the prior graph" \
+  "$(jq -S -c . <<< "$BLOCKER_GRAPH_JSON_STORED")" \
+  "$(jq -S -c . <<< "$OPEN_ISSUE_BLOCKER_GRAPH_JSON")"
+assert_eq "reused blocker-root graph stays available" available "$OPEN_ISSUE_BLOCKER_GRAPH_STATUS"
+if recut_parent_has_open_child 500080 "$OPEN_ISSUE_BLOCKER_GRAPH_JSON" '{"recut_children":[500081]}' 0; then
+  recut_child_status=0
+else
+  recut_child_status=$?
+fi
+assert_eq "reused blocker-root graph keeps recut children visible" 0 "$recut_child_status"
+assert_contains "blocker-root probe sees issue updates" \
+  "$(grep '^api search/issues' "$TEST_HOME/gh-calls.log" | tail -1)" "is:issue"
+assert_contains "blocker-root probe requests one search result" \
+  "$(grep '^api search/issues' "$TEST_HOME/gh-calls.log" | tail -1)" "per_page=1"
+assert_contains "blocker-root probe includes an update cutoff" \
+  "$(grep '^api search/issues' "$TEST_HOME/gh-calls.log" | tail -1)" "updated:>="
+assert_not_contains "blocker-root probe excludes pull requests" \
+  "$(grep '^api search/issues' "$TEST_HOME/gh-calls.log" | tail -1)" "is:pr"
+
+assert_blocker_probe_falls_back() {
+  local description="$1"
+  : > "$TEST_HOME/gh-calls.log"
+  BLOCKER_GRAPH_JSON='[]'
+  sweep_blocking_issue_roots
+  assert_eq "$description" 1 \
+    "$(grep -c '^issue list .*--json number,title,state,labels,author,blockedBy,blocking' "$TEST_HOME/gh-calls.log" || true)"
+}
+
+BLOCKER_SEARCH_TOTAL_COUNT=1
+assert_blocker_probe_falls_back "updated issues force a blocker-root graph read"
+BLOCKER_SEARCH_FAIL=1
+assert_blocker_probe_falls_back "failed blocker-root probe forces a graph read"
+unset BLOCKER_SEARCH_FAIL
+printf '500080\n' > "$AGENT_HOME/blocker-root-sweep.cursor"
+assert_blocker_probe_falls_back "pending blocker-root cursor forces a graph read"
+BLOCKER_SEARCH_TOTAL_COUNT=0
+OLD_BLOCKER_SWEEP_STARTED_AT=$(( $(date +%s) - 3601 ))
+jq -cn --argjson started_at "$OLD_BLOCKER_SWEEP_STARTED_AT" --argjson graph '[]' \
+  '{sweep_started_at:$started_at,graph:$graph}' > "$AGENT_HOME/blocker-root-sweep.cache.json"
+assert_blocker_probe_falls_back "stale blocker-root graph forces a graph read"
+BLOCKER_SEARCH_TOTAL_COUNT=1
 
 cat > "$TEST_HOME/infra-wait.json" <<'EOF'
 {"number":500050,"state":"OPEN","labels":[{"name":"concluded"}],"author":{"login":"reporter"},"blocking":{"nodes":[]}}
@@ -1147,6 +1203,13 @@ eval "$real_reconcile"
 assert_contains "a failing root does not stop the sweep" "$SWEPT" "500062"
 assert_eq "the sweep still reports the failure" 1 "$sweep_rc"
 assert_contains "a failing root rings the supervisor" "$(cat "$AGENT_HOME/supervisor-inbox")" "blocker-root-failed issue=#500061"
+if jq -e 'type == "object" and (.graph | type == "array")' \
+  "$AGENT_HOME/blocker-root-sweep.cache.json" >/dev/null 2>&1; then
+  failed_sweep_cache_valid=true
+else
+  failed_sweep_cache_valid=false
+fi
+assert_eq "a failed blocker-root sweep leaves no reusable graph" false "$failed_sweep_cache_valid"
 
 # 2026-10-08 07:37:31Z/#2511 and 07:38:18Z/#2520: a ready-for-agent root with
 # open dependents and no recut_children aborted its reconcile on a transient

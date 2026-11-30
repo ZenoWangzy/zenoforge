@@ -44,6 +44,7 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0051](0051-github-stage-label-model.md) | The shared issue and unit loops are model-checked at the GitHub stage-label writer, preserving known counterexamples. | accepted | GitHub stage label, issue loop, unit loop, shared transition writer, stale read |
 | [0052](0052-dashboard-health-views-locks.md) | A full views pass renders the dashboard before health scoring under separate locks. | accepted | dashboard, health scoring, views lock, full views |
 | [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
+| [0059](0059-issue-2153-blocker-root-graph-cache.md) | Reuse the saved blocker-root graph only after a clean issue-update probe; invalidate it before full reads and replace it only after a successful sweep. | accepted | blocker-root sweep, open-issue graph, issue update search, snapshot cache |
 
 ## Added decisions
 

@@ -1,0 +1,1 @@
+| Blocker-root sweeps reuse a recent graph only after the issue-only update search returns zero; failed full sweeps leave no reusable snapshot. | test: `engine/concluded-root-unblock.test.sh` | [ADR-0059](../../adr/0059-issue-2153-blocker-root-graph-cache.md) |

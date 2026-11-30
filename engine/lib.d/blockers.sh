@@ -595,12 +595,41 @@ sweep_blocking_issue_roots() {
   local pass graph_json issue_json n state_file_path has_open_dependents sweep_failed=0
   local snapshot_only="${1:-}"
   local cursor_file="$AGENT_HOME/blocker-root-sweep.cursor" cursor=0 last_done=""
+  local cache_file="$AGENT_HOME/blocker-root-sweep.cache.json" cache_json cache_graph cache_started_at now_epoch probe_since probe_total
+  local cursor_pending=0 sweep_started_at
   local roots_done=0 roots_total=0
   local sweep_deadline=$((SECONDS + BLOCKER_ROOT_SWEEP_BUDGET_SECONDS))
   OPEN_ISSUE_BLOCKER_GRAPH_JSON='[]'
   OPEN_ISSUE_BLOCKER_GRAPH_STATUS=unknown
+  [ ! -e "$cursor_file" ] || cursor_pending=1
   cursor="$(cat "$cursor_file" 2>/dev/null || true)"
   [[ "$cursor" =~ ^[0-9]+$ ]] || cursor=0
+  if [ "$cursor_pending" = 0 ] && [ -r "$cache_file" ]; then
+    cache_json="$(cat "$cache_file" 2>/dev/null || true)"
+    if jq -e 'type == "object" and (.sweep_started_at | type == "number" and . == floor and . > 0)
+      and (.graph | type == "array" and all(.[]; type == "object" and (.number | type) == "number"))' \
+      <<< "$cache_json" >/dev/null 2>&1; then
+      cache_started_at="$(jq -r '.sweep_started_at' <<< "$cache_json")"
+      if [[ "$cache_started_at" =~ ^[0-9]+$ ]]; then
+        now_epoch="$(date +%s)"
+        if (( now_epoch >= cache_started_at && now_epoch - cache_started_at < 3600 )); then
+          cache_graph="$(jq -c '.graph' <<< "$cache_json")"
+          probe_since="$(date -u -d "@$((cache_started_at - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"
+          if [ -n "$probe_since" ] \
+            && probe_total="$(gh api search/issues -f q="repo:$REPO is:issue updated:>=$probe_since" \
+              -F per_page=1 --jq .total_count 2>/dev/null)" \
+            && [[ "$probe_total" =~ ^0$ ]]; then
+            OPEN_ISSUE_BLOCKER_GRAPH_JSON="$cache_graph"
+            OPEN_ISSUE_BLOCKER_GRAPH_STATUS=available
+            BLOCKING_ROOT_GRAPH_CHANGED=0
+            return 0
+          fi
+        fi
+      fi
+    fi
+  fi
+  sweep_started_at="$(date +%s)"
+  printf '{}\n' > "$cache_file" || echo "sweep_blocking_issue_roots: blocker-root graph cache invalidation failed" >&2
   for pass in 1 2; do
     if ! graph_json="$(gh issue list --repo "$REPO" --state open --limit 1000 \
       --json number,title,state,labels,author,blockedBy,blocking)"; then
@@ -660,6 +689,11 @@ sweep_blocking_issue_roots() {
     cursor=0
     [ "$BLOCKING_ROOT_GRAPH_CHANGED" = 1 ] || break
   done
+  if [ "$sweep_failed" = 0 ]; then
+    jq -c --argjson sweep_started_at "$sweep_started_at" \
+      '{sweep_started_at:$sweep_started_at,graph:.}' <<< "$graph_json" > "$cache_file" \
+      || echo "sweep_blocking_issue_roots: blocker-root graph cache write failed" >&2
+  fi
   return "$sweep_failed"
 }
 
