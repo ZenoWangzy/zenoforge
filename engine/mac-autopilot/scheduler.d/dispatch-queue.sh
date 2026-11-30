@@ -121,6 +121,27 @@ dispatch_why_clear() { # unit: it started, so its next skip is news again
   [[ -n "${1:-}" && -n "${DISPATCH_WHY_LAST[$1]:-}" ]] || return 0
   unset "DISPATCH_WHY_LAST[$1]"; DISPATCH_WHY_TOUCHED[$1]=-; DISPATCH_WHY_DIRTY=true
 }
+dispatch_candidate_runnable() {
+  local unit="$1" id="$2"
+  case "$3" in
+    handoff) [[ "$(jqf -r '.hold_handoff_waiting // false' <<<"$unit")" == false ]] || handoff_wait_stale "$id" ;;
+    supervisor) [[ "$(jqf -r '.supervisor_owned // false' <<<"$unit")" != true ]] ;;
+    advisor) [[ -z "$(jqf -r '.advisor_pid // empty' <<<"$unit")" ]] ;;
+    *) return 2 ;;
+  esac
+}
+dispatch_first_runnable_id() {
+  local unit id
+  while IFS= read -r unit; do
+    id="$(jqf -r '.id // empty' <<<"$unit")"
+    dispatch_candidate_runnable "$unit" "$id" handoff || continue
+    dispatch_candidate_runnable "$unit" "$id" supervisor || continue
+    dispatch_candidate_runnable "$unit" "$id" advisor || continue
+    printf '%s\n' "$id"
+    return 0
+  done < <(dispatch_order)
+  return 0
+}
 dispatch_why_load() {
   local unit gate
   DISPATCH_WHY_LAST=(); DISPATCH_WHY_TOUCHED=(); DISPATCH_WHY_DIRTY=false
@@ -208,7 +229,8 @@ dispatch_pending_pass() {
     dmark advisor_harvest
   fi
   if dispatch_capacity_free; then
-    dispatch_pr_snapshot dispatch_pending && dispatch_issue_snapshot dispatch_pending || return 1
+    if declare -F dispatch_pr_snapshot >/dev/null; then dispatch_pr_snapshot dispatch_pending || return 1; fi
+    if declare -F dispatch_issue_snapshot >/dev/null; then dispatch_issue_snapshot dispatch_pending || return 1; fi
     [[ "$LIVE_WORKER_CACHE_UNTIL" != 0 ]] || dispatch_live_prime
   fi
   DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"
@@ -269,7 +291,7 @@ dispatch_pending_pass() {
       set_unit "$id" 'del(.dep_wait_delivery, .unpark_condition)' # satisfied: a later cache read must not park on it again
     fi
     dmark dep_marker
-    [[ "$(jqf -r '.hold_handoff_waiting // false' <<<"$u")" != false ]] && ! handoff_wait_stale "$id" && { dispatch_why "$id" hold-handoff; continue; }
+    dispatch_candidate_runnable "$u" "$id" handoff || { dispatch_why "$id" hold-handoff; continue; }
     # A run that ended blocked-on with no commit starts again only once its blocker clears: a hold handoff or requeue that frees it earlier
     # sends it back to blocked-external, where release_dependency_blocks frees it on delivery or routes a dead blocker (dead_blocker_resolve, dep_dead_sweep).
     if [[ "$stage" == implement-pending || "$stage" == repair-pending ]] && blocked_dep="$(unit_blocked_run_dep "$u")" \
@@ -282,8 +304,8 @@ dispatch_pending_pass() {
       dispatch_skip blocked-run; continue
     fi
     # supervisor-owned 热修单元只计数：评审/修复/复审都由热修 supervisor 会话自己派，这里不派任何 worker。
-    [[ "$(jqf -r '.supervisor_owned // false' <<<"$u")" != true ]] || { dispatch_skip supervisor-owned; continue; }
-    [[ -n "$(jqf -r '.advisor_pid // empty' <<<"$u")" ]] && { dispatch_skip advisor-running; continue; }
+    dispatch_candidate_runnable "$u" "$id" supervisor || { dispatch_skip supervisor-owned; continue; }
+    dispatch_candidate_runnable "$u" "$id" advisor || { dispatch_skip advisor-running; continue; }
     dmark row_gates
     # 慢拍：容量空出（如拍内有 worker 退出）时逐单元补一次 census；满载时不取。
     # refill 不在这里取 census：PR 车道候选先过 room_for（容量、足迹、优先级），

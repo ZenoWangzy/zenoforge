@@ -478,7 +478,7 @@ label_hotfix_pr() { # PR number, currently known label names
 }
 register_new_prs() {
   [[ "$(jqf -r .auto_dispatch_new_prs <<<"$CFG")" == "true" ]] || return 0
-  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 n_hotfix_labels=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS=''
+  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 n_hotfix_labels=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row priority_enabled DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS=''
   local -a new_rows=()
   tick_prs_prime
   if jqf -e --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") 'any(.units[]; . as $unit | any($prs[0][]; .number == $unit.pr and (.author.login // "") != "" and (.author.login != $unit.author.login or .number != $unit.author.pr)))' "$UNITS" >/dev/null; then
@@ -536,7 +536,11 @@ register_new_prs() {
   scheduler_lock_yield_between_units || return 1
   # One intake pass sees every new unit. A pass takes minutes, and running one per PR took 531s of a tick with 3 new PRs.
   (( ${#new_rows[@]} == 0 )) || [[ -z "${HANDOFF_PR_CENSUS:-}" ]] || register_new_issues 1 reuse
-  if (( ${#new_rows[@]} > 0 )); then dispatch_capacity_free || return 0; dispatch_issue_snapshot register_new_prs || return 1; fi
+  if (( ${#new_rows[@]} > 0 )); then
+    dispatch_capacity_free || return 0
+    dispatch_issue_snapshot register_new_prs || return 1
+    priority_enabled="$(dispatch_priority_enabled)" || return 1
+  fi
   DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"
   for new_row in ${new_rows[@]+"${new_rows[@]}"}; do
     IFS=$'\t' read -r pr_num branch title <<<"$new_row"
@@ -551,7 +555,7 @@ register_new_prs() {
       jqf -e --arg id "pr-$pr_num" 'any(.units[]; .id == $id and .hold_handoff_waiting == true)' "$UNITS" >/dev/null && continue
       [[ "$(unit_field "pr-$pr_num" '.stage')" == review-pending ]] || continue
     fi
-    [[ "$(dispatch_order | jqf -sr '[.[] | select((.supervisor_owned // false) != true and (.advisor_pid // "") == "")] | .[0].id // empty')" == "pr-$pr_num" ]] || continue
+    if [[ "$priority_enabled" == true ]]; then [[ "$(dispatch_first_runnable_id)" == "pr-$pr_num" ]] || continue; fi
     u="$(jqf -c --arg id "pr-$pr_num" '[.units[] | select(.id==$id)][0]' "$UNITS")"
     lane="$(ensure_lane "pr-$pr_num" "$pr_num")" || { say "new PR unit=pr-$pr_num: lane unavailable"; continue; }
     if [[ "$lane" == direct-main ]]; then cancel_branch_runs "$branch" "direct-main lane; does not use PR CI" || :; fi

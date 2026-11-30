@@ -132,10 +132,15 @@ register_new_prs
 [[ "$(jq -r '.units[] | select(.id == "pr-1") | .author.login // ""' "$UNITS")" == shiyao731 ]] || { echo 'PR intake lost author'; exit 1; }
 [[ "$(cat "$test_env_root/lanes")" == pr-1 ]] || { echo 'teammate PR did not go before the labeled issue'; exit 1; }
 
+handoff_wait_stale() { return 1; }
 printf '%s\n' '{"units":[{"id":"supervisor-hotpatch","stage":"repair-pending","hotpatch":true,"supervisor_owned":true}]}' > "$UNITS"
 : > "$test_env_root/lanes"
 register_new_prs
 [[ "$(cat "$test_env_root/lanes")" == pr-1 ]] || { echo 'supervisor-owned hotpatch blocked runnable teammate PR'; exit 1; }
+printf '%s\n' '{"units":[{"id":"held-hotpatch","pr":5,"stage":"repair-pending","hotpatch":true,"hold_handoff_waiting":true,"hold_handoff_lookup_pending":true}]}' > "$UNITS"
+: > "$test_env_root/lanes"
+register_new_prs
+[[ "$(cat "$test_env_root/lanes")" == pr-1 ]] || { echo 'held real PR hotpatch blocked runnable teammate PR'; exit 1; }
 printf '%s\n' '{"units":[{"id":"runnable-hotpatch","stage":"repair-pending","hotpatch":true,"advisor_pid":""}]}' > "$UNITS"
 : > "$test_env_root/lanes"
 register_new_prs
@@ -153,6 +158,20 @@ printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","
 : > "$test_env_root/lanes"
 register_new_prs
 [[ ! -s "$test_env_root/lanes" ]] || { echo 'new ordinary PR bypassed a higher priority issue'; exit 1; }
+CFG='{"auto_dispatch_new_prs":true}'
+TICK_PRS='[{"number":9,"headRefOid":"abc","headRefName":"feature","isDraft":false,"title":"ordinary","labels":[],"author":{"login":"other"}}]'
+printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
+: > "$test_env_root/lanes"
+priority_engine_root="$ENGINE_ROOT"
+unconfigured_root="$test_env_root/unconfigured-policy"
+mkdir -p "$unconfigured_root/engine/state"
+cp "$ENGINE_ROOT/engine/intake-priority-policy.jq" "$unconfigured_root/engine/"
+printf '{}\n' > "$unconfigured_root/engine/state/hand-priority.json"
+ENGINE_ROOT="$unconfigured_root"
+register_new_prs
+[[ "$(cat "$test_env_root/lanes")" == pr-9 ]] || { echo 'unconfigured immediate PR dispatch waited for older pending work'; exit 1; }
+ENGINE_ROOT="$priority_engine_root"
+CFG='{"auto_dispatch_new_prs":true,"intake_priority":{"teammate_pr_authors":["other"],"reporter_label":"other"}}'
 unset ISSUE_LABEL_STATES
 printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
 dispatch_capacity_free() { return 1; }
@@ -208,6 +227,17 @@ dispatch_issue_snapshot dispatch_pending
   dispatch_issue_snapshot dispatch_pending
   [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-1 ]] || { echo 'refill kept removed reporter label'; exit 1; }
   jq -e '.units[] | select(.id == "issue-2") | .labels | index("reporter:miuco") == null' "$UNITS" >/dev/null || { echo 'refill did not persist removed reporter label'; exit 1; }
+)
+(
+  unconfigured_root="$test_env_root/unconfigured-policy"
+  mkdir -p "$unconfigured_root/engine/state"
+  printf '{}\n' > "$unconfigured_root/engine/state/hand-priority.json"
+  ENGINE_ROOT="$unconfigured_root"; UNITS="$test_env_root/unconfigured-units.json"
+  CFG='{"intake_priority":{"reporter_label":"reporter:miuco"}}'; SCHED_LOCK_HELD=false
+  printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
+  orphan_issue_states() { : > "$test_env_root/unconfigured-lookup"; printf '{}\n'; }
+  dispatch_issue_snapshot dispatch_pending
+  [[ ! -e "$test_env_root/unconfigured-lookup" ]] || { echo 'unconfigured refill still queried GitHub'; exit 1; }
 )
 
 TICK_PRS='[{"number":1,"headRefOid":"abc","headRefName":"feature","isDraft":false,"title":"teammate","labels":[],"author":{"login":"shiyao731"}}]'
