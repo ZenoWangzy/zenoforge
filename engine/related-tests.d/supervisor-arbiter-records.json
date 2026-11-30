@@ -1,0 +1,3 @@
+{
+  "engine/mac-autopilot/scheduler.d/supervisor-arbiter-records.sh": ["engine/mac-autopilot/supervisor-arbiter.test.sh"]
+}

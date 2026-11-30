@@ -61,4 +61,23 @@ after="$(wc -l < "$DASHBOARD_CALLS")"
 touch "$HEALTH_RELEASE"
 wait "$full_pid"
 
+busy="$fixture/dashboard-busy"
+mkdir -p "$busy"
+export VIEWS_LOCK="$busy/dashboard.lock" HEALTH_VIEWS_LOCK="$busy/health.lock"
+export LOG="$busy/views.log" STAMP=test AUTOPI_VIEWS_WAIT_SECONDS=2
+export DASHBOARD_CALLS="$busy/dashboard.calls" HEALTH_CALLS="$busy/health.calls"
+command sleep 30 & dashboard_holder=$!
+mkdir "$VIEWS_LOCK"
+printf '%s\n' "$dashboard_holder" > "$VIEWS_LOCK/pid"
+unset -f run_views
+source "$script_dir/locks-views.sh"
+run_node_health() { printf 'health\n' >> "$HEALTH_CALLS"; }
+feature_map_maintenance_schedule() { :; }
+views_entry full || { kill "$dashboard_holder" 2>/dev/null || :; wait "$dashboard_holder" 2>/dev/null || :; fail 'full views run failed'; }
+kill "$dashboard_holder" 2>/dev/null || :
+wait "$dashboard_holder" 2>/dev/null || :
+[[ "$(cat "$HEALTH_CALLS" 2>/dev/null)" == health ]] || fail 'health did not run after the dashboard lock wait expired'
+[[ ! -e "$DASHBOARD_CALLS" ]] || fail 'dashboard ran while another pass held its lock'
+grep -q 'views step skipped: dashboard lock is held' "$LOG" || fail 'dashboard lock skip was not logged'
+
 echo 'locks-views-isolation.test.sh: all assertions passed'
