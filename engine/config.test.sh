@@ -157,6 +157,9 @@ check "missing host overlay retains the target roadmap switch" \
   "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" bash -c 'source "$1/lib.sh"; roadmap_switch_value' _ "$SCRIPT_DIR")" 'true'
 check "triage uses the target roadmap switch without a host overlay" \
   "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" PYTHONPATH="$SCRIPT_DIR/mac-autopilot" python3 -c 'import triage_split; print(str(triage_split.roadmap_order_on()).lower())')" 'true'
+mkdir -p "$tmp/no-engine-dir"
+check "triage keeps the engine roadmap switch when the engine dir points elsewhere" \
+  "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$tmp/no-engine-dir" ZF_ENGINE_DIR="$tmp/no-engine-dir" PYTHONPATH="$SCRIPT_DIR/mac-autopilot" python3 -c 'import triage_split; print(str(triage_split.roadmap_order_on()).lower())')" 'true'
 jq '.forbidden = ["b"] | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"roles":{"work":{"model":"terra"}},"forbidden":["a"],"model_families":{"codex":["custom-*"]}}' > "$policy_home/model-policy.json"
 policy_result="$(scheduler_policy)"
