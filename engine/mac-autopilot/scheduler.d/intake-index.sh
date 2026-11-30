@@ -1,3 +1,4 @@
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../config.sh"
 # Sourced next to intake.sh (scheduler.sh, and the tests that source intake.sh). Lookup tables, the handoff lookups they replace, and the queued ledger
 # writes of register_new_issues: they use its locals through dynamic scope, so the table and queue functions only run inside it.
 # Per-walk lookup tables over the units view (register_new_issues' locals, dynamic scope): the terminal check and the unit lookup
