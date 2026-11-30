@@ -49,9 +49,11 @@ make_swap_fixture() {
     "$CF_SUP/autopi-versions/old/engine/mac-autopilot" \
     "$CF_SUP/autopi-versions/candidate/engine/mac-autopilot"
   cp "$here/mac-autopilot/engine-canary.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
+  cp "$here/mac-autopilot/config-reconcile.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
   cp "$here/mac-autopilot/runtime-env.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
   cp "$here/platform-env.sh" "$CF_AGENT/engine-versions/candidate/engine/"
   cp "$here/proc.sh" "$CF_AGENT/engine-versions/candidate/engine/"
+  cp "$here/config.sh" "$CF_AGENT/engine-versions/candidate/engine/"
   printf '{"hook":"bin/build", "engine":"candidate"}\n' > "$CF_TARGET/.zenoforge/build.json"
   printf '{"engine":{"canary_ticks":2}}\n' > "$CF_RUNTIME/config.json"
   cat > "$CF_TARGET/bin/build" <<'HOOK'
@@ -329,10 +331,12 @@ make_gate_fixture() { # name, then the paths the pin's commit touches
     dir="$GF_AGENT/engine-versions/$version"
     mkdir -p "$dir/engine/eval"
     cp "$here/mac-autopilot/engine-canary.sh" "$dir/engine/mac-autopilot/"
+    cp "$here/mac-autopilot/config-reconcile.sh" "$dir/engine/mac-autopilot/"
     cp "$here/mac-autopilot/runtime-env.sh" "$dir/engine/mac-autopilot/"
     cp "$here/eval/decision-stages.sh" "$dir/engine/eval/"
     cp "$here/platform-env.sh" "$dir/engine/"
     cp "$here/proc.sh" "$dir/engine/"
+    cp "$here/config.sh" "$dir/engine/"
     printf 'value="$(zf_config_file mac-autopilot/config.template.json)"\n' > "$dir/engine/config-reader.sh"
     cat > "$dir/engine/lib.sh" <<'LIB'
 supervisor_inbox_append_once() {
