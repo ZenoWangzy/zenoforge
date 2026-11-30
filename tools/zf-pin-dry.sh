@@ -57,7 +57,6 @@ base=$(git -C "$scratch/target" rev-parse HEAD)
 git clone -q --bare --shared "$scratch/target" "$scratch/origin.git"
 git -C "$scratch/target" remote set-url origin "$scratch/origin.git"
 ln -s "$live" "$scratch/agent/engine-live"
-# write-guard.sh accepts the checkout only when its real parent is AGENT_HOME, so the target lives under agent/.
 mv "$scratch/target" "$scratch/agent/target"
 ln -s "$scratch/agent/target" "$scratch/target"
 ln -s "$scratch/agent/target" "$scratch/agent/checkout"

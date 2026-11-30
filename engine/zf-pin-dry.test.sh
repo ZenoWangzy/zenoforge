@@ -55,7 +55,6 @@ cat > "$live/land-direct-main.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$*" == --preflight-only ]]
-# The real lander runs the write guard at lib.sh init with its own guard root; the stub does the same check.
 env -u ZF_AGENT_TEST_MODE _AGENT_WRITE_GUARD_SOURCE_ROOT="$AGENT_HOME/checkout" bash -c 'source "$1"; agent_pipeline_write_guard "live lander" "$AGENT_HOME"' _ "$PIN_DRY_WRITE_GUARD"
 [[ "$(git config --local user.name)" == 'target identity' && "$(git config --local user.email)" == 'target@example.invalid' ]]
 [[ "$(git config --local --get credential.helper)" == 'cache --timeout=10' ]]
