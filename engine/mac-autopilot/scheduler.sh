@@ -571,6 +571,7 @@ SCHED_LOCK_HELD=false
 # ---------- 派生视图：体检评分、看板渲染 ----------
 # 它们只读快照与台账，不参与任何单元决策：拍末起一个分离的进程去跑，拍不等它们（看板一次约 40 秒）。上一轮视图没跑完就让它跑完、本轮跳过。
 VIEWS_LOCK="$A/.views.lock"
+HEALTH_VIEWS_LOCK="$A/.health-views.lock"
 # ci_admission as its own station (ci_station_tick): its own lock, so a pass never waits on the tick or the refill.
 CI_STATION_LOCK="$A/.ci-station.lock"
 # The harvest group as its own station (harvest_station_tick, scheduler.d/harvest-station.sh): its own lock, the ledger lock one worker at a time.
