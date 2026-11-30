@@ -41,16 +41,10 @@ reject_write() {
   exit 90
 }
 printf '%s\n' "$*" >> "$GH_CALLS"
-if [[ ${1:-} == api ]]; then
-  case " $* " in
-    *' -X '*|*' --method '*|*' --method=*)
-      reject_write "$@"
-      ;;
-    *)
-      printf '%s\n' '[{"workflow_runs":[]}]'
-      exit 0
-      ;;
-  esac
+if [[ ${1:-} == api && $# == 4 && ${2:-} == --paginate && ${3:-} == --slurp \
+  && ${4:-} == 'repos/ZenoWangzy/zenoforge/actions/runs?head_sha='* ]]; then
+  printf '%s\n' '[{"workflow_runs":[]}]'
+  exit 0
 fi
 reject_write "$@"
 GH
