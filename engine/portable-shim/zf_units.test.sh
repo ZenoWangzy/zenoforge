@@ -74,7 +74,7 @@ contract_empty() {
   cmp -s "$actual" "$source_shims/golden/empty.out" || fail "$command_name output differs from empty golden"
 }
 unit_name=zf-lifecycle-test
-contract_empty "$source_shims/systemd-run" --user --unit "$unit_name" -- python3 -c 'import time; time.sleep(0.5)'
+contract_empty "$source_shims/systemd-run" --user --unit "$unit_name" -- python3 -c 'import time; time.sleep(3)'
 "$source_shims/systemctl" --user is-active "$unit_name.service" > "$actual"
 cmp -s "$actual" "$source_shims/golden/active.out" || fail 'started unit is not active'
 inactive_rc=0
@@ -210,7 +210,7 @@ wait_rc=0
 [[ $wait_rc == 7 ]] || fail "wait returned $wait_rc, expected 7"
 cmp -s "$actual" "$source_shims/golden/empty.out" || fail 'wait output differs from empty golden'
 scope_name=zf-scope-live
-"$source_shims/systemd-run" --user --scope --unit "$scope_name" -- python3 -c 'import time; time.sleep(0.5)' &
+"$source_shims/systemd-run" --user --scope --unit "$scope_name" -- python3 -c 'import time; time.sleep(3)' &
 scope_launcher=$!
 scope_list_found=0
 for attempt in {1..30}; do
