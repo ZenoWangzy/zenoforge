@@ -217,6 +217,7 @@ BACKEND
 }
 # The worker finds its backends beside itself; the scratch root has no bin/ (10-30 rc=127 on every dispatch).
 make_fake_backends "$test_root/bin"
+ln -s "$script_dir/../mac-autopilot" "$test_root/mac-autopilot"
 cp "$script_dir/worker-remote.py" "$test_root/bin/worker-remote.py"
 cp "$script_dir/agent-sandbox-run" "$script_dir/worker-brief.sh" "$test_root/bin/"
 chmod +x "$test_root/bin/worker-remote.py"
@@ -244,6 +245,12 @@ chmod +x "$test_root/bin/zf-stop"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 assert_file_contains() { grep -Fq -- "$2" "$1" || fail "expected '$2' in $1"; }
+init_worker_repo() {
+  git -C "$1" init -q
+  git -C "$1" remote get-url origin >/dev/null 2>&1 ||
+    git -C "$1" remote add origin https://github.com/team/worker-tests.git
+  git -C "$1" config url."$1".insteadOf https://github.com/team/worker-tests.git
+}
 
 run_case() {
   local name=$1 expected_rc=$2 zc_mode=$3 luna_mode=$4 stall_seconds=$5 timeout_seconds=$6
@@ -270,7 +277,7 @@ run_case() {
     printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$agent_home/codex-exhausted-until"
   fi
   [[ -z $breaker ]] || touch "$root/tmp/${breaker}-breaker"
-  git -C "$wt" init -q
+  init_worker_repo "$wt"
   git -C "$wt" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
   printf 'same brief for both backends\n' > "$prompt"
   if [[ $name == capacity ]]; then
@@ -302,12 +309,13 @@ run_prompt_case() {
   local name=$1 prompt=$2 home=$3 expected_rc=$4
   local root="$test_root/$name/.scratch" agent_home="$test_root/$name/agent-home" rc=0
   mkdir -p "$root/tmp" "$home" "$agent_home"
+  init_worker_repo "$home"
   if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-10}" \
     env HOME="$home" AGENT_HOME="$agent_home" CODEX_MODEL=gpt-6-luna \
       WORKER_SCRATCH_ROOT="$root" WORKER_BACKEND=luna \
       WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
       FAKE_ZC_MODE=success FAKE_LUNA_MODE=success \
-      bash "$worker_script" "$name" "$test_root" "$prompt" \
+      bash "$worker_script" "$name" "$home" "$prompt" \
       > "$test_root/$name.stdout" 2> "$test_root/$name.stderr"; then
     rc=0
   else
@@ -344,7 +352,7 @@ auto_agent_home="$test_root/auto-missing-zc/agent-home"
 auto_worktree="$test_root/auto-missing-zc/worktree"
 auto_prompt="$test_root/auto-missing-zc/brief.md"
 mkdir -p "$auto_root/tmp" "$auto_root/luna" "$auto_home" "$auto_agent_home" "$auto_worktree"
-git -C "$auto_worktree" init -q
+init_worker_repo "$auto_worktree"
 git -C "$auto_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'same brief for both backends\n' > "$auto_prompt"
 [[ ! -e "$auto_root/zc-src" && ! -e "$auto_agent_home/zcode-exhausted-until" &&
@@ -411,7 +419,7 @@ stale_home="$stale_case/home"; stale_agent_home="$stale_case/agent-home"
 stale_zcode="$stale_root/zc-src/bin/zcode"; stale_probe_log="$test_root/zc-stale-cache.probe-log"
 stale_cache="$stale_root/tmp/zc-runnable"; stale_alerts="$stale_agent_home/logs/head-watch.alerts"
 mkdir -p "$stale_root/tmp" "$stale_root/luna" "$stale_root/zc-src/bin" "$stale_home" "$stale_agent_home" "$stale_wt"
-git -C "$stale_wt" init -q
+init_worker_repo "$stale_wt"
 git -C "$stale_wt" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'stale cache brief\n' > "$stale_prompt"
 write_stale_zcode() {  # $1 = the --version probe's exit code, $2 = stub path (default $stale_zcode); rewriting refreshes the mtime
@@ -827,6 +835,7 @@ printf 'PASS open zc breaker routes to luna\n'
 # Simulate lw stop: the worker and backend have different sessions/process groups.
 root="$test_root/term/.scratch"; wt="$test_root/term/worktree"; prompt="$test_root/term/brief.md"; key=test-term
 mkdir -p "$root/tmp" "$root/luna/$key" "$wt"
+init_worker_repo "$wt"
 printf 'stop this backend\n' > "$prompt"
 d="$root/luna/$key"
 setsid env WORKER_SCRATCH_ROOT="$root" WORKER_BACKEND=luna CODEX_MODEL=gpt-6.1-terra \
@@ -1001,7 +1010,7 @@ remote_scratch="$remote_case/.scratch"; remote_worktree="$remote_case/worktree";
 remote_home="$remote_case/home"; remote_agent_home="$remote_case/agent-home"
 mkdir -p "$remote_scratch/tmp" "$remote_scratch/luna" "$remote_worktree" "$remote_home" "$remote_agent_home"
 make_fake_remote "$remote_root"
-git -C "$remote_worktree" init -q
+init_worker_repo "$remote_worktree"
 git -C "$remote_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote sync brief\n' > "$remote_prompt"
 remote_timeout=0
@@ -1028,7 +1037,7 @@ mkdir -p "$userbin_scratch/tmp" "$userbin_scratch/luna" "$userbin_worktree" "$us
 make_fake_remote "$userbin_root"
 mkdir -p "$userbin_root/home/.local/bin"
 mv "$userbin_root/bin/codex" "$userbin_root/home/.local/bin/codex"
-git -C "$userbin_worktree" init -q
+init_worker_repo "$userbin_worktree"
 git -C "$userbin_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote user bin brief\n' > "$userbin_prompt"
 userbin_rc=0
@@ -1050,7 +1059,7 @@ prepare_scratch="$prepare_case/.scratch"; prepare_worktree="$prepare_case/worktr
 prepare_home="$prepare_case/home"; prepare_agent_home="$prepare_case/agent-home"
 mkdir -p "$prepare_scratch/tmp" "$prepare_scratch/luna" "$prepare_worktree" "$prepare_home" "$prepare_agent_home"
 make_fake_remote "$prepare_root"
-git -C "$prepare_worktree" init -q
+init_worker_repo "$prepare_worktree"
 git -C "$prepare_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote prepare timeout brief\n' > "$prepare_prompt"
 prepare_rc=0
@@ -1071,7 +1080,7 @@ transfer_scratch="$transfer_case/.scratch"; transfer_worktree="$transfer_case/wo
 transfer_home="$transfer_case/home"; transfer_agent_home="$transfer_case/agent-home"
 mkdir -p "$transfer_scratch/tmp" "$transfer_scratch/luna" "$transfer_worktree" "$transfer_home" "$transfer_agent_home"
 make_fake_remote "$transfer_root"
-git -C "$transfer_worktree" init -q
+init_worker_repo "$transfer_worktree"
 git -C "$transfer_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote transfer timeout brief\n' > "$transfer_prompt"
 transfer_rc=0
@@ -1093,7 +1102,7 @@ unreachable_prompt="$unreachable_case/brief.md"; unreachable_home="$unreachable_
 unreachable_agent_home="$unreachable_case/agent-home"
 mkdir -p "$unreachable_scratch/tmp" "$unreachable_scratch/luna" "$unreachable_worktree" "$unreachable_home" "$unreachable_agent_home"
 make_fake_remote "$unreachable_root"
-git -C "$unreachable_worktree" init -q
+init_worker_repo "$unreachable_worktree"
 git -C "$unreachable_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'unreachable host brief\n' > "$unreachable_prompt"
 printf 'MemAvailable: 6144000 kB\n' > "$unreachable_case/meminfo"
@@ -1118,7 +1127,7 @@ stop_scratch="$stop_case/.scratch"; stop_worktree="$stop_case/worktree"; stop_pr
 stop_home="$stop_case/home"; stop_agent_home="$stop_case/agent-home"
 mkdir -p "$stop_scratch/tmp" "$stop_scratch/luna" "$stop_worktree" "$stop_home" "$stop_agent_home"
 make_fake_remote "$stop_root"
-git -C "$stop_worktree" init -q
+init_worker_repo "$stop_worktree"
 git -C "$stop_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'stop remote brief\n' > "$stop_prompt"
 env HOME="$stop_home" AGENT_HOME="$stop_agent_home" ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
@@ -1198,7 +1207,7 @@ mkdir -p "$zc_scratch/tmp" "$zc_scratch/luna" "$zc_scratch/zc-src/bin" "$zc_work
 make_fake_remote "$zc_remote_root"
 printf '#!/bin/sh\nexit 0\n' > "$zc_scratch/zc-src/bin/zcode"
 chmod +x "$zc_scratch/zc-src/bin/zcode"
-git -C "$zc_worktree" init -q
+init_worker_repo "$zc_worktree"
 git -C "$zc_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote zc brief\n' > "$zc_prompt_file"
 zc_remote_rc=0
@@ -1239,7 +1248,7 @@ EOF
 chmod +x "$login_refused_root/bin/zcode"
 printf '#!/bin/sh\nexit 0\n' > "$login_refused_scratch/zc-src/bin/zcode"
 chmod +x "$login_refused_scratch/zc-src/bin/zcode"
-git -C "$login_refused_worktree" init -q
+init_worker_repo "$login_refused_worktree"
 git -C "$login_refused_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'refused login brief\n' > "$login_refused_prompt"
 login_refused_rc=0
@@ -1271,7 +1280,7 @@ mkdir -p "$login_ok_scratch/tmp" "$login_ok_scratch/luna" "$login_ok_scratch/zc-
 make_fake_remote "$login_ok_root"
 printf '#!/bin/sh\nexit 0\n' > "$login_ok_scratch/zc-src/bin/zcode"
 chmod +x "$login_ok_scratch/zc-src/bin/zcode"
-git -C "$login_ok_worktree" init -q
+init_worker_repo "$login_ok_worktree"
 git -C "$login_ok_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'cached login brief\n' > "$login_ok_prompt"
 for key in zc-login-cache-a zc-login-cache-b; do

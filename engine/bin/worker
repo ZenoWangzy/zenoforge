@@ -56,6 +56,7 @@ model_started=0
 roi_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}
 roi_attempts=0
 roi_run=$(python3 "$B/../mac-autopilot/roi_collect.py" --begin --home "$roi_home" --cwd "$cwd" --key "$key" --prompt "$prompt" 2>>"$d/roi-error.log") || roi_run=''
+[[ -n $roi_run ]] || { printf '%s\n' 'worker: cannot start without a pending ROI event' >&2; exit 1; }
 trap 'round_rc=$?
   [[ -z $model_fallback ]] || printf "%s\n" "$model_fallback" >> "$d/stderr.log"
   if (( model_started && round_rc != 143 )); then

@@ -142,6 +142,9 @@ def _save(path, value):
 
 
 def begin_run(home, cwd, key, prompt):
+    repo = repo_identity.origin_repo(cwd)
+    if not repo:
+        raise ValueError("worker checkout requires a GitHub origin repository")
     pending = Path(home) / "metrics" / "pending-units"
     pending.mkdir(parents=True, exist_ok=True, mode=0o700)
     run_id = str(uuid.uuid4())
@@ -151,7 +154,7 @@ def begin_run(home, cwd, key, prompt):
     match = re.search(r"(?:^|-)issue-n?([1-9]\d*)(?:-|$)", key, re.IGNORECASE)
     if match:
         tickets.add(int(match[1]))
-    state = {"run_id": run_id, "repo": repo_identity.origin_repo(cwd), "key": key,
+    state = {"run_id": run_id, "repo": repo, "key": key,
              "tickets": sorted(tickets), "start_ts": _iso(datetime.now(timezone.utc)),
              "host": os.environ.get("ZF_HOST_ID") or "origin-wsl"}
     path = pending / (run_id + ".json")

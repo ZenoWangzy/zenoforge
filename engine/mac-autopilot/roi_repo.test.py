@@ -185,6 +185,58 @@ class RepositoryLedger(unittest.TestCase):
         self.assertEqual(tuple(row["models"][0][field] for field in ("input", "cached", "output", "tokens")),
                          (100, 40, 10, 110))
 
+    def test_worker_refuses_to_start_without_a_durable_event(self):
+        repo = self.root / "checkout"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/team/one.git"], check=True)
+        prompt = self.root / "prompt.md"
+        prompt.write_text("Issue: #42\n")
+        fake_engine = self.root / "engine"
+        (fake_engine / "bin").mkdir(parents=True)
+        shutil.copy(ENGINE / "bin" / "worker", fake_engine / "bin" / "worker")
+        (fake_engine / "mac-autopilot").symlink_to(HERE, target_is_directory=True)
+        (fake_engine / "bin" / "worker-remote.py").write_text('print("local")\n')
+        marker = self.root / "backend-started"
+        backend = fake_engine / "bin" / "luna"
+        backend.write_text('#!/usr/bin/env bash\nprintf started > "$WORKER_BACKEND_MARKER"\nexit 0\n')
+        backend.chmod(0o755)
+        unusable_home = self.root / "not-a-directory"
+        unusable_home.write_text("file")
+        env = {**os.environ, "AGENT_HOME": str(unusable_home), "ZF_HOME": str(unusable_home),
+               "WORKER_SCRATCH_ROOT": str(self.root / "scratch"), "WORKER_BACKEND": "luna",
+               "WORKER_BACKEND_MARKER": str(marker), "WORKER_HEALTH_INTERVAL_SECONDS": "0.1"}
+        result = subprocess.run(["bash", str(fake_engine / "bin" / "worker"), "issue-42", str(repo), str(prompt)],
+                                env=env, capture_output=True, text=True, timeout=20)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_worker_refuses_to_start_without_repository_identity(self):
+        repo = self.root / "checkout"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        prompt = self.root / "prompt.md"
+        prompt.write_text("Issue: #42\n")
+        fake_engine = self.root / "engine"
+        (fake_engine / "bin").mkdir(parents=True)
+        shutil.copy(ENGINE / "bin" / "worker", fake_engine / "bin" / "worker")
+        (fake_engine / "mac-autopilot").symlink_to(HERE, target_is_directory=True)
+        (fake_engine / "bin" / "worker-remote.py").write_text('print("local")\n')
+        marker = self.root / "backend-started"
+        backend = fake_engine / "bin" / "luna"
+        backend.write_text('#!/usr/bin/env bash\nd="$WORKER_SCRATCH_ROOT/luna/$1"\n'
+                           'printf started > "$WORKER_BACKEND_MARKER"\n'
+                           'printf "%s\\n" \'{"type":"thread.started","thread_id":"aaaaaaaa-0000-0000-0000-000000000001"}\' '
+                           '\'{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":10}}\' > "$d/events.jsonl"\n')
+        backend.chmod(0o755)
+        env = {**os.environ, "AGENT_HOME": str(self.home), "ZF_HOME": str(self.home),
+               "WORKER_SCRATCH_ROOT": str(self.root / "scratch"), "WORKER_BACKEND": "luna",
+               "WORKER_BACKEND_MARKER": str(marker), "WORKER_HEALTH_INTERVAL_SECONDS": "0.1"}
+        result = subprocess.run(["bash", str(fake_engine / "bin" / "worker"), "issue-42", str(repo), str(prompt)],
+                                env=env, capture_output=True, text=True, timeout=20)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
