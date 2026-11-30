@@ -314,17 +314,19 @@ rm -rf "$SCHED_LOCK"
 
 reset
 yield_log="$td/yield-log"; : > "$yield_log"
-yield_saved="$(declare -f self_check_yield scheduler_queue_clear release_scheduler_lock acquire_scheduler_lock_wait)"
+yield_saved="$(declare -f scheduler_lock_yield_between_units self_check_retake_bounded reacquire_scheduler_lock_timed scheduler_queue_clear release_scheduler_lock acquire_scheduler_lock_wait)"
 scheduler_queue_clear() { echo queued >> "$yield_log"; return 1; }
 release_scheduler_lock() { echo released >> "$yield_log"; SCHED_LOCK_HELD=false; }
 acquire_scheduler_lock_wait() { echo "wait=$1" >> "$yield_log"; return 1; }
+reacquire_scheduler_lock_timed() { echo timed >> "$yield_log"; return 1; }
 HARVEST_STATION_ACTIVE=true; SCHED_LOCK_HELD=true; HARVEST_STATION_DEADLINE=$(( SECONDS + 100 ))
-rc=0; self_check_yield || rc=$?
+rc=0; SELF_CHECK_BOUNDED_YIELD=true scheduler_lock_yield_between_units || rc=$?
 [[ "$rc" == 1 ]] || fail "a self-check whose lock re-take never succeeded did not give up: rc=$rc"
 [[ "$(grep -c '^wait=' "$yield_log")" == 3 ]] || fail "the lock re-take was not capped at 3 tries: $(cat "$yield_log")"
+[[ "$(grep -c '^timed$' "$yield_log")" == 0 ]] || fail "the bounded path fell back to the unbounded re-take"
 [[ "$(grep -c '^released$' "$yield_log")" == 1 ]] || fail "the yield released the lock more than once: $(cat "$yield_log")"
 : > "$yield_log"; HARVEST_STATION_DEADLINE=$SECONDS; SCHED_LOCK_HELD=true
-rc=0; self_check_yield || rc=$?
+rc=0; SELF_CHECK_BOUNDED_YIELD=true scheduler_lock_yield_between_units || rc=$?
 [[ "$rc" == 1 && "$(grep -c '^wait=' "$yield_log")" == 0 ]] || fail "a spent station budget still tried to retake the lock: $(cat "$yield_log")"
 eval "$yield_saved"
 rm -rf "$SCHED_LOCK"

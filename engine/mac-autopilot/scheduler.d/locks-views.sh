@@ -187,13 +187,23 @@ reacquire_scheduler_lock_timed() { # the seconds waiting here go to tick-phases 
 }
 # 2026-11-17: the 00:32:06Z tick held the lock 143s; its refill hit REFILL-TIMEOUT at 00:35:43Z.
 SCHEDULER_LOCK_UNIT_BATCH_SIZE=20
+self_check_retake_bounded() {
+  local n wait_s
+  for n in 1 2 3; do
+    wait_s=$(( HARVEST_STATION_DEADLINE - SECONDS )); (( wait_s > 0 )) || break
+    (( wait_s < ${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20} )) || wait_s=${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20}
+    acquire_scheduler_lock_wait "$wait_s" && return 0
+  done
+  say "self-check round abandoned: ledger lock not retaken within the station budget"
+  return 1
+}
 scheduler_lock_yield_between_units() { # let queued waiters run between units; a pass with no waiter keeps its existing lock
   local resume_phase="${SCHED_LOCK_HOLDER_PHASE:-unknown}"
   [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 0
   scheduler_queue_clear "" && return 0
   release_scheduler_lock
   SCHEDULER_LOCK_YIELDED=true
-  reacquire_scheduler_lock_timed || return 1
+  if [[ "${SELF_CHECK_BOUNDED_YIELD:-false}" == true ]]; then self_check_retake_bounded || return 1; else reacquire_scheduler_lock_timed || return 1; fi
   phase_mark "$resume_phase"
   tick_prs_changed
   LIVE_WORKER_CACHE_UNTIL=0

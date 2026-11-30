@@ -113,26 +113,6 @@ hs_candidates() {
     printf '%s:%s\n' "$(jqf -r .pid <<<"$w")" "$(jqf -r .unit <<<"$w")"
   done < <(jqf -c '.[]' <<<"${2:-[]}" 2>/dev/null)
 }
-self_check_yield() {
-  [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]] || { scheduler_lock_yield_between_units; return; }
-  [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 0
-  scheduler_queue_clear "" && return 0
-  release_scheduler_lock
-  SCHEDULER_LOCK_YIELDED=true
-  local n wait_s
-  for n in 1 2 3; do
-    wait_s=$(( HARVEST_STATION_DEADLINE - SECONDS )); (( wait_s > 0 )) || break
-    (( wait_s < ${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20} )) || wait_s=${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20}
-    if acquire_scheduler_lock_wait "$wait_s"; then
-      LIVE_WORKER_CACHE_UNTIL=0
-      TICK_ACTIVE_FOOTPRINTS_VALID=false
-      TICK_FOOTPRINT_CONFLICT_VALID=false
-      return 0
-    fi
-  done
-  say "self-check round abandoned: ledger lock not retaken within the station budget"
-  return 1
-}
 harvest_station_pass() {
   local key live_due=false last live_every="${AUTOPI_HARVEST_LIVE_SECONDS:-900}" workers_snapshot worker_snapshot unit harvest_this
   [[ "$live_every" =~ ^[1-9][0-9]*$ ]] || live_every=900
@@ -143,7 +123,7 @@ harvest_station_pass() {
   workers_snapshot="$(jqf -c '[.workers[] | select(.harvested != true)]' "$WORKERS" 2>/dev/null || echo '[]')"
   hs_timed precheck_harvest precheck_harvest || :
   hs_timed recover_orphans recover_orphans || :
-  if (( HARVEST_STATION_DEADLINE - SECONDS < 60 )); then say "self-check skipped: station budget left $(( HARVEST_STATION_DEADLINE - SECONDS ))s"; else hs_timed self_check_harvest self_check_harvest || :; fi
+  if (( HARVEST_STATION_DEADLINE - SECONDS < 60 )); then say "self-check skipped: station budget left $(( HARVEST_STATION_DEADLINE - SECONDS ))s"; else SELF_CHECK_BOUNDED_YIELD=true hs_timed self_check_harvest self_check_harvest || :; fi
   hs_unlock
   while IFS= read -r key; do
     if (( HS_WORKERS >= HS_BATCH_SIZE )); then HS_DEFERRED=$((HS_DEFERRED + 1)); break; fi

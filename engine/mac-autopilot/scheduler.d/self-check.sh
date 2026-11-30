@@ -351,7 +351,7 @@ self_check_red_to_repair() { local hint="The deterministic self-check failed. Fu
 self_check_harvest() {
   local id pid out start status fixes sid model verification_json verification_update reason_update checked_head sha defer_rc defer_rc_update
   while IFS=$'\t' read -r id pid out start; do
-    self_check_yield || return 1
+    scheduler_lock_yield_between_units || return 1
     [[ "${SCHEDULER_LOCK_YIELDED:-false}" != true \
       || ( "$(unit_field "$id" '.self_check_pid // empty')" == "$pid" \
         && "$(unit_field "$id" '.self_check_output // empty')" == "$out" \
@@ -384,7 +384,7 @@ self_check_harvest() {
     if (( fixes < 2 )) && [[ "$sid" =~ $SESSION_RE && -n "$model" && "$model" != claude-* ]]; then set_unit "$id" '.self_fix_pending=true'
     else self_check_red_to_repair "$id" "$out"; say "self-check red unit=$id: routed to repair (fixes=$fixes, original session=${sid:-unavailable})"; fi
   done < <(jqf -r '.units[] | select(.self_check_pid!=null) | [.id,.self_check_pid,.self_check_output,(.self_check_start // "")] | @tsv' "$UNITS")
-  self_check_yield || return 1
+  scheduler_lock_yield_between_units || return 1
 }
 self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quota or hard-tier routing changes it
   local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure sid session_file
