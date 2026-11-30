@@ -56,7 +56,7 @@ chmod +x "$factory/bin/gh"
 printf '%s\n' '{"prereqs":[]}' > "$factory/prereqs.json"
 env AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" \
   PATH="$factory/bin:$PATH" HOST_PREREQS_FILE="$factory/prereqs.json" PGTEST_URL='' NODE_HEALTH_JOURNALCTL=/bin/false \
-  python3 "$SCRIPT_DIR/mac-autopilot/node_health.py" --runtime "$factory/runtime" --audit "$factory/no-audit" \
+  python3 "$SCRIPT_DIR/mac-autopilot/health-live-fixture.py" node_health --runtime "$factory/runtime" --audit "$factory/no-audit" \
   --now 2026-10-19T12:00:00Z --json "$factory/health.json" >/dev/null
 check "health uses the host daily token budget" \
   "$(jq -r '.metrics[] | select(.id == "tokens.worker_per_day") | .healthy' "$factory/health.json")" 200
