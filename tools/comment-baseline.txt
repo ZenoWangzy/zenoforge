@@ -88,8 +88,7 @@
 64	engine/detect-label-churn.test.sh
 26	engine/dispatch-codex.sh
 47	engine/dispatch-codex.test.sh
-5	engine/dispatch-load-guard.sh
-4	engine/dispatch-load-guard.test.sh
+2	engine/dispatch-load-guard.test.sh
 1	engine/doctor.sh
 1	engine/efficiency-metrics-sink.sh
 38	engine/engine-sync.sh
