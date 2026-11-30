@@ -740,6 +740,14 @@ run_merge_lane_pass() {
     fi
     pr_body_refresh "$ready"
     pre_merge_sha="$(git -C "$ROOT" ls-remote origin refs/heads/main 2>/dev/null | awk 'NR==1 {print $1}')"
+    # Live state right before the merge: another pass may have merged this candidate since the pass snapshot. No merge call, no refusal.
+    pstate="$(gh pr view "$pr" --json state --jq .state 2>/dev/null || true)"
+    if [[ "$pstate" == MERGED || "$pstate" == CLOSED ]]; then
+      [[ "$pstate" == MERGED ]] && pstate=merged || pstate=closed
+      set_unit "$id" "$(hist pr-"$pstate" "outside the merge lane") | .stage=\"$pstate\""
+      say "unit=$id PR#$pr already $pstate; left the merge lane"
+      pass_step_end left-lane "$pr"; continue
+    fi
     # main may advance while PR checks run or another lane lands; exact-head PR checks gate the merge,
     # and post-merge exact-SHA CI verifies the resulting main commit without a stable-main barrier.
     if [[ "$pre_merge_sha" =~ $SHA_RE ]]; then
