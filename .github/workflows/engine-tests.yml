@@ -145,6 +145,11 @@ jobs:
           fi
       # Installs exactly the lockfile, which includes @typesafe-ai/sdk (engine/ts-judge.mjs's only npm runtime dependency).
       - run: npm ci
+      - name: Cache TLA tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/zenoforge/tla2tools-v1.7.4.jar
+          key: tla2tools-v1.7.4-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
       - name: Run engine suites
         env:
           EVENT_NAME: ${{ github.event_name }}
