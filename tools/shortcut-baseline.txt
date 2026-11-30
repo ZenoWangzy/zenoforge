@@ -33,5 +33,5 @@
 1	engine/supervisor/hooks/policy-inject.mjs
 1	engine/ts-judge.sh
 1	tools/auto-pin.sh
-3	tools/merge-pr.sh
+4	tools/merge-pr.sh
 2	tools/quick-land.sh

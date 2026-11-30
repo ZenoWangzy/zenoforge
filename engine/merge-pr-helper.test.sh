@@ -14,7 +14,7 @@ merge_pr_pin_dry_ok() { return 0; }
 ci_rollup() {
   jq -cn '
     ([{name:"cla",workflowName:"CLA"},{name:"cli",workflowName:"cli-tests"}]
-      + [range(0;8) | {name:("suites (" + tostring + ")"),workflowName:"engine-tests"}])
+      + [range(0;8) | {name:("suites (" + tostring + ")"),workflowName:"engine-tests",detailsUrl:("https://example.invalid/actions/runs/1234/job/\(1000 + .)")}])
     | map(. + {__typename:"CheckRun",status:"COMPLETED",conclusion:"SUCCESS"})'
 }
 ci_external_rollup() {
@@ -75,6 +75,7 @@ PR_CHILDREN='[]'
 PR_CI_VIEW_ERROR=0
 PR_CI_VIEW_OUTPUT=''
 PR_FILES_API_ERROR=0
+PR_CLI_WORKFLOW="$MODEL_POLICY_TEST_REPO/.github/workflows/cli-tests.yml"
 PR_GRAPHQL_DOWN=0
 PR_REST_RUNS='{"check_runs":[]}'
 PR_REST_STATUS='{"statuses":[]}'
@@ -179,6 +180,10 @@ gh() {
       fi
       local path="${!#}" num
       case "$path" in
+        'repos/{owner}/{repo}/contents/.github/workflows/cli-tests.yml?ref='*)
+          [[ "$path" == "repos/{owner}/{repo}/contents/.github/workflows/cli-tests.yml?ref=$PR_HEAD" && "$*" == *'-H Accept: application/vnd.github.raw'* && "${PR_CLI_WORKFLOW_ERROR:-0}" == 0 ]] || return 1
+          cat "$PR_CLI_WORKFLOW"
+          ;;
         'repos/{owner}/{repo}/pulls/17')
           [[ "${PR_META_ERROR:-}" != 1 && "$PR_BODY" != gh-error ]] || return 1
           if [[ "$PR_GRAPHQL_DOWN" == 1 ]]; then
@@ -216,6 +221,12 @@ gh() {
           printf '%s\n' "$*" >> "$workflow_run_calls"
           printf '%s\n' "$PR_REST_ACTIONS"
           ;;
+        'repos/{owner}/{repo}/actions/workflows/engine-tests.yml/runs?head_sha='*)
+          if [[ -n "${PR_ENGINE_RUNS:-}" ]]; then printf '%s\n' "$PR_ENGINE_RUNS"; else jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"completed",created_at:"2026-11-29T00:00:00Z"}]}'; fi
+          ;;
+        'repos/{owner}/{repo}/actions/runs/1234/jobs?per_page=100'*)
+          if [[ -n "${PR_ENGINE_JOBS:-}" ]]; then printf '%s\n' "$PR_ENGINE_JOBS"; else jq -cn --arg sha "$PR_HEAD" --arg failed "${PR_JOB_FAILURE:-}" '{total_count:9,jobs:([{id:999,run_id:1234,head_sha:$sha,run_attempt:1,name:"select",status:"completed",conclusion:"success"}] + [range(0;8) | {id:(1000 + .),run_id:1234,head_sha:$sha,run_attempt:1,name:"suites (\(.))",status:"completed",conclusion:"success"} | if .name == $failed then .conclusion="failure" else . end])}'; fi
+          ;;
         'repos/{owner}/{repo}/pulls?'*)
           [[ "${PR_LIST_ERROR:-}" != 1 ]] || return 1
           printf '%s\n' "$PR_LIST"
@@ -239,27 +250,22 @@ gh() {
       ;;
   esac
 }
-
 PR_FILES='["tools/quick-land.sh"]'
 : > "$fixture/gh-calls"
-
 PR_CI_HEAD="$sha"
 assert_refuses "PR CI has not completed all required test checks for $sha" 'missing PR CI receipt'
 [[ "$(cat "$fixture/gh-calls")" != *merge:* ]] || fail 'missing PR CI receipt reached merge'
-
 PR_CI_ROLLUP="$(ci_external_rollup)"
 : > "$fixture/gh-calls"
 PR_HEAD=ffffffffffffffffffffffffffffffffffffffff
 assert_refuses "PR head $PR_HEAD does not match requested SHA $sha" 'stale SHA'
 [[ "$(cat "$fixture/gh-calls")" == 'view:pr view 17 --json headRefOid' ]] \
   || fail "stale SHA made unexpected gh calls: $(cat "$fixture/gh-calls")"
-
 PR_HEAD="$sha"
 : > "$fixture/gh-calls"
 merge_pr_gate 17 "$sha" "$repo" >/dev/null
 grep -Fxq "merge:pr merge 17 --squash --delete-branch --match-head-commit $PR_HEAD" "$fixture/gh-calls" \
   || fail "same-head green PR CI did not squash merge: $(cat "$fixture/gh-calls")"
-
 # GraphQL refuses the head and `gh pr checks` (shared-account rate limit): the head, the checks and the squash merge all come from REST.
 PR_GRAPHQL_DOWN=1
 ci_rest_external_green
@@ -274,7 +280,6 @@ PR_GRAPHQL_DOWN=0
 PR_REST_RUNS='{"check_runs":[]}'
 PR_REST_STATUS='{"statuses":[]}'
 PR_REST_ACTIONS='{"workflow_runs":[]}'
-
 # The head moved to B after the gate checked A: the pinned squash carries A, GitHub answers 409, and the merge is refused without deleting the branch.
 PR_GRAPHQL_DOWN=1
 PR_MERGE_409=1
@@ -288,10 +293,9 @@ grep -q "^merge:rest .*sha=$sha" "$fixture/gh-calls" || fail "the pinned squash 
 PR_MERGE_409=0
 PR_GRAPHQL_DOWN=0
 PR_REST_RUNS='{"check_runs":[]}'
-
 # The engine gate needs every shard from its workflow: with GraphQL down the workflow name comes from the Actions run that owns each check suite.
 PR_GRAPHQL_DOWN=1
-PR_REST_RUNS="$(jq -cn '{check_runs: ([range(0;8) | {name: "suites (\(.))", check_suite: {id: (100 + .)}, status: "completed", conclusion: "success", started_at: "2026-11-12T10:00:00Z"}] + [{name: "cli", check_suite: {id: 99}, status: "completed", conclusion: "success", started_at: "2026-11-12T10:00:00Z"}])}')"
+PR_REST_RUNS="$(jq -cn '{check_runs: ([range(0;8) | {name: "suites (\(.))", html_url:("https://example.invalid/actions/runs/1234/job/\(1000 + .)"), check_suite: {id: (100 + .)}, status: "completed", conclusion: "success", started_at: "2026-11-12T10:00:00Z"}] + [{name: "cli", check_suite: {id: 99}, status: "completed", conclusion: "success", started_at: "2026-11-12T10:00:00Z"}])}')"
 PR_REST_ACTIONS="$(jq -cn '{workflow_runs: ([range(0;8) | {check_suite_id: (100 + .), name: "engine-tests"}] + [{check_suite_id: 99, name: "cli-tests"}])}')"
 count="$(merge_pr_ci_green_check_count 17 "$sha" true 2>"$fixture/ci-count-error")" || fail "REST rollup did not count the engine gate: $(cat "$fixture/ci-count-error")"
 [[ "$count" == 9 ]] || fail "REST engine gate counted $count checks, want 9"
@@ -300,7 +304,6 @@ if merge_pr_ci_green_check_count 17 "$sha" true >/dev/null 2>&1; then fail 'a fa
 PR_GRAPHQL_DOWN=0
 PR_REST_RUNS='{"check_runs":[]}'
 PR_REST_ACTIONS='{"workflow_runs":[]}'
-
 # GraphQL refuses `gh pr view --json files` for the test receipt: the same paths come from REST pulls/<n>/files, and an empty list still refuses.
 PR_FILES_VIEW_DOWN=1
 PR_FILES='["docs/notes.md"]'
@@ -310,7 +313,6 @@ if merge_pr_test_receipt_ok 17 >"$fixture/receipt-rest-output" 2>&1; then fail '
 [[ "$(cat "$fixture/receipt-rest-output")" == *'could not read the PR file list for the CI receipt'* ]] || fail "empty REST file list gave the wrong refusal: $(cat "$fixture/receipt-rest-output")"
 PR_FILES_VIEW_DOWN=0
 PR_FILES='["tools/quick-land.sh"]'
-
 # Stacked child: deleting the parent's head branch closes open PRs based on it, so the child is retargeted before the merge.
 PR_CHILDREN='[{"number":21}]'
 : > "$fixture/gh-calls"
@@ -319,7 +321,6 @@ merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1 || fail "stacked pare
   || fail "child PR was not retargeted before the squash merge: $(cat "$fixture/gh-calls")"
 [[ "$(cat "$fixture/check-output")" == *'retargeted child PR #21 from parent-branch to main'* ]] \
   || fail "retarget was not logged: $(cat "$fixture/check-output")"
-
 PR_EDIT_ERROR=1
 : > "$fixture/gh-calls"
 if merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'a failed child retarget still merged the parent'; fi
@@ -328,7 +329,6 @@ if merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'a fail
 ! grep -q '^merge:' "$fixture/gh-calls" || fail 'a failed child retarget reached merge'
 PR_EDIT_ERROR=
 PR_CHILDREN='[]'
-
 PR_CHECKS='[{"name":"cla","bucket":"fail"},{"name":"unit","bucket":"fail"},{"name":"CI","bucket":"pending"}]'
 : > "$fixture/gh-calls"
 if ZF_MERGE_OVERRIDE=cla merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then
@@ -341,7 +341,6 @@ check_output="$(cat "$fixture/check-output")"
 if grep -q '^merge:' "$fixture/gh-calls"; then
   fail "an unmatched failed check reached merge: $(cat "$fixture/gh-calls")"
 fi
-
 PR_CHECKS='[{"name":"cla","bucket":"fail"},{"name":"CI","bucket":"pending"}]'
 : > "$fixture/gh-calls"
 check_output="$(ZF_MERGE_OVERRIDE=cla merge_pr_checks_and_merge 17 2>&1)" \
@@ -350,7 +349,6 @@ check_output="$(ZF_MERGE_OVERRIDE=cla merge_pr_checks_and_merge 17 2>&1)" \
   || fail "merge did not print the failed check covered by its override: $check_output"
 [[ "$(cat "$fixture/gh-calls")" == $'view:pr view 17 --json headRefOid\nchecks:pr checks 17 --json bucket,name\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json headRefOid,statusCheckRollup\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nview:pr view 17 --json body,headRefOid\nmerge:pr merge 17 --squash --delete-branch --match-head-commit '"$PR_HEAD"$'\nview:pr view 17 --json headRefOid' ]] \
   || fail "pending check or named override did not reach squash merge: $(cat "$fixture/gh-calls")"
-
 PR_CHECKS=gh-error
 : > "$fixture/gh-calls"
 if merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then
@@ -363,7 +361,6 @@ check_output="$(cat "$fixture/check-output")"
 [[ "$(cat "$fixture/gh-calls")" == $'view:pr view 17 --json headRefOid\nchecks:pr checks 17 --json bucket,name\nview:pr view 17 --json headRefOid' ]] \
   || fail "gh pr checks error made unexpected gh calls: $(cat "$fixture/gh-calls")"
 ! grep -q '^merge:' "$fixture/gh-calls" || fail 'gh pr checks error reached merge'
-
 # Checks that register late: "no checks reported" twice, then JSON, must proceed to merge.
 sleep() { printf 'sleep:%s\n' "$1" >> "$fixture/sleep-calls"; }
 PR_CHECKS='[]'
@@ -374,7 +371,6 @@ merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1 || fail "late checks 
 [[ "$(cat "$fixture/gh-calls")" == *merge:* ]] || fail 'late checks did not reach merge'
 [[ "$(grep -c '^checks:' "$fixture/gh-calls")" == 3 ]] || fail "late checks were not retried twice: $(cat "$fixture/gh-calls")"
 [[ "$(cat "$fixture/sleep-calls")" == $'sleep:10\nsleep:10' ]] || fail "retry gap was not 10 s: $(cat "$fixture/sleep-calls")"
-
 # Checks that never register: the bound (here 30 s) ends the retries and the merge is refused.
 printf '999\n' > "$fixture/no-checks-left"
 : > "$fixture/sleep-calls"
@@ -387,7 +383,6 @@ fi
   || fail "bound was not 30 s of retries: checks=$(cat "$fixture/gh-calls") sleeps=$(cat "$fixture/sleep-calls")"
 unset -f sleep
 rm -f "$fixture/no-checks-left"
-
 # Prior-art gate: body needs "## prior-art" with a URL or "no external prior art: <reason>".
 PR_CHECKS='[]'
 expect_prior_art_refusal() {
@@ -405,9 +400,7 @@ expect_prior_art_merge() {
   merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1 || fail "$label refused: $(cat "$fixture/check-output")"
   [[ "$(cat "$fixture/gh-calls")" == *merge:* ]] || fail "$label did not merge"
 }
-
 PR_HEAD_DATE=2020-01-01T00:00:00Z expect_prior_art_refusal 'stale PR head' 'over 24 hours old'
-
 PR_BODY=$'## summary\nfoo https://example.com/not-in-section\n'
 expect_prior_art_refusal 'missing section' 'has no "## prior-art" section'
 PR_BODY=$'## prior-art\nI thought hard about it.\n\n## notes\nhttps://example.com/elsewhere\n'
@@ -444,7 +437,6 @@ PR_FILES='["tools/quick-land.sh"]'
 rm -f "$repo/tools/size-ratchet.sh" # the fake ratchet must not reach later merges
 ZF_MERGE_OVERRIDE=prior-art expect_prior_art_merge 'prior-art override'
 [[ "$(cat "$fixture/check-output")" == *'skips the prior-art check for PR #17'* ]] || fail 'override was not logged'
-
 # Test bootstrap: a PR suite without the test-env line is refused before the receipt check, and the refusal names it.
 mkdir -p "$repo/engine" "$fixture/head/engine"
 cp "$MODEL_POLICY_TEST_REPO/engine/test-bootstrap-check.sh" "$repo/engine/"
@@ -460,7 +452,6 @@ fi
 [[ "$(cat "$fixture/gh-calls")" != *merge:* ]] || fail 'suite without the bootstrap reached the merge call'
 PR_FILES='["engine/y.test.sh"]'
 merge_pr_bootstrap_ok 17 >"$fixture/check-output" 2>&1 || fail "suite with the bootstrap refused: $(cat "$fixture/check-output")"
-
 # Trap guard: a suite that sources test-env.sh but whose EXIT trap does not name $test_env_root is refused, and the refusal names it.
 cp "$MODEL_POLICY_TEST_REPO/engine/test-exit-trap-check.sh" "$repo/engine/"
 { # the trap is printf-built: a literal bare trap line here would fail exit-trap-lint on this file
@@ -474,7 +465,6 @@ if merge_pr_bootstrap_ok 17 >"$fixture/check-output" 2>&1; then
 fi
 [[ "$(cat "$fixture/check-output")" == *'$test_env_root'*'engine/z.test.sh'* ]] || fail "trap refusal wrong: $(cat "$fixture/check-output")"
 PR_FILES='["tools/quick-land.sh"]'
-
 receipt_dir="$repo/.git/zf-test-receipts"
 rsha=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef
 expect_receipt_refusal() {
@@ -505,7 +495,6 @@ PR_CHECKS='[{"name":"suites (0)","bucket":"pending"}]'
 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1 \
   || fail "Zenoforge merge waited for a local receipt or same-head PR CI: $(cat "$fixture/check-output")"
 [[ "$(cat "$fixture/gh-calls")" == *merge:* ]] || fail 'Zenoforge PR without a local receipt and with green CI did not merge'
-
 PR_CHECKS='[{"name":"unit","bucket":"fail"}]'
 : > "$fixture/gh-calls"
 if merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then
@@ -519,7 +508,6 @@ check_output="$(ZF_MERGE_OVERRIDE=unit merge_pr_checks_and_merge 17 2>&1)" \
 [[ "$check_output" == *'explicit ZF_MERGE_OVERRIDE allows failed checks: unit'* ]] \
   || fail "Zenoforge failed-check override was not reported: $check_output"
 [[ "$(cat "$fixture/gh-calls")" == *merge:* ]] || fail 'Zenoforge PR with an exact failed-check override did not merge'
-
 PR_BODY=''
 PR_CHECKS='[]'
 : >"$fixture/gh-calls"
@@ -529,7 +517,6 @@ fi
 [[ "$(cat "$fixture/check-output")" == *'PR body has no "## prior-art" section'* ]] \
   || fail "Zenoforge missing prior-art was not refused: $(cat "$fixture/check-output")"
 [[ "$(cat "$fixture/gh-calls")" != *merge:* ]] || fail 'Zenoforge PR without prior-art reached merge'
-
 merge_pr_scheduler_prelude() { echo scheduler >> "$fixture/local-test-calls"; return 1; }
 merge_pr_static_scans() { echo scans >> "$fixture/local-test-calls"; return 1; }
 merge_pr_review_family() { echo review-family >> "$fixture/local-test-calls"; return 1; }
@@ -558,13 +545,12 @@ rm -f "$receipt_dir/$rsha"
 merge_pr_scheduler_prelude() { merge_pr_with_tree "$1" merge_pr_prelude_in; }
 merge_pr_static_scans() { return 0; }
 merge_pr_review_family() { return 0; }
-
 PR_REPO_NAME=ZenoWangzy/zenoforge
 PR_BODY=$'## prior-art\nno external prior art: test fixture\n'
 PR_CHECKS='[]'
 PR_FILES='["tools/quick-land.sh"]'
 PR_CI_ROLLUP='[]'
-expect_receipt_refusal 'missing PR CI test checks' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'missing PR CI test checks' 'missing required checks: suites (0)'
 ci_rollup_with_times() {
   ci_rollup | jq -c 'map(. + {startedAt:"2026-11-10T09:55:10Z",completedAt:"2026-11-10T10:14:00Z"})'
 }
@@ -583,37 +569,38 @@ expect_receipt_merge 'all-green CI checks at the head'
 [[ "$(cat "$fixture/check-output")" == *"receipt: ci-green 10 checks at ${rsha:0:12}"* ]] \
   || fail "Zenoforge green CI receipt path was not logged: $(cat "$fixture/check-output")"
 PR_CI_ROLLUP="$(ci_rollup_with_times | jq -c '. + [
-  {__typename:"CheckRun",name:"suites (0)",workflowName:"engine-tests",status:"COMPLETED",conclusion:"FAILURE",startedAt:"2026-11-10T09:55:13Z",completedAt:"2026-11-10T10:08:17Z"},
-  {__typename:"CheckRun",name:"suites (0)",workflowName:"engine-tests",status:"COMPLETED",conclusion:"SUCCESS",startedAt:"2026-11-10T10:24:56Z",completedAt:"2026-11-10T10:40:50Z"}
+  {__typename:"CheckRun",name:"suites (0)",workflowName:"engine-tests",detailsUrl:"https://example.invalid/actions/runs/1234/job/1000",status:"COMPLETED",conclusion:"FAILURE",startedAt:"2026-11-10T09:55:13Z",completedAt:"2026-11-10T10:08:17Z"},
+  {__typename:"CheckRun",name:"suites (0)",workflowName:"engine-tests",detailsUrl:"https://example.invalid/actions/runs/1234/job/1000",status:"COMPLETED",conclusion:"SUCCESS",startedAt:"2026-11-10T10:24:56Z",completedAt:"2026-11-10T10:40:50Z"}
 ]')"
 expect_receipt_merge 'stale same-name failure followed by success'
 PR_CI_ROLLUP="$(ci_rollup_with_times | jq -c '. + [
-  {__typename:"CheckRun",name:"suites (0)",workflowName:"engine-tests",status:"COMPLETED",conclusion:"SUCCESS",startedAt:"2026-11-10T09:55:13Z",completedAt:"2026-11-10T10:08:17Z"},
-  {__typename:"CheckRun",name:"suites (0)",workflowName:"engine-tests",status:"COMPLETED",conclusion:"CANCELLED",startedAt:"2026-11-10T10:24:56Z",completedAt:"2026-11-10T10:40:50Z"}
+  {__typename:"CheckRun",name:"suites (0)",workflowName:"engine-tests",detailsUrl:"https://example.invalid/actions/runs/1234/job/1000",status:"COMPLETED",conclusion:"SUCCESS",startedAt:"2026-11-10T09:55:13Z",completedAt:"2026-11-10T10:08:17Z"},
+  {__typename:"CheckRun",name:"suites (0)",workflowName:"engine-tests",detailsUrl:"https://example.invalid/actions/runs/1234/job/1000",status:"COMPLETED",conclusion:"CANCELLED",startedAt:"2026-11-10T10:24:56Z",completedAt:"2026-11-10T10:40:50Z"}
 ]')"
-expect_receipt_refusal 'newest cancelled same-name run' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'newest cancelled same-name run' 'failed checks: suites (0)'
+PR_FILES='["tools/merge-pr.sh"]'
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set_workflow cli engine-tests
-expect_receipt_refusal 'cli check from engine-tests workflow' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'cli check from engine-tests workflow' 'missing required checks: cli'
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set_workflow 'suites (0)' cli-tests
-expect_receipt_refusal 'suite check from cli-tests workflow' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'suite check from cli-tests workflow' 'missing required checks: suites (0)'
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set cla COMPLETED FAILURE
-expect_receipt_refusal 'failed non-required check' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'failed non-required check' 'failed checks: cla'
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set 'suites (3)' COMPLETED SKIPPED
-expect_receipt_refusal 'skipped required suite' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'skipped required suite' 'failed checks: suites (3)'
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set cli COMPLETED SKIPPED
-expect_receipt_refusal 'skipped required cli' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'skipped required cli' 'failed checks: cli'
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set 'suites (3)' COMPLETED FAILURE
 rm -f "$receipt_dir/$rsha"
-expect_receipt_refusal 'failed CI suite' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'failed CI suite' 'failed checks: suites (3)'
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set 'suites (3)' COMPLETED FAILURE
-PR_CHECKS='[{"name":"suites (3)","bucket":"fail"}]'
+PR_JOB_FAILURE='suites (3)' PR_CHECKS='[{"name":"suites (3)","bucket":"fail"}]'
 : > "$fixture/gh-calls"
 check_output="$(ZF_MERGE_OVERRIDE='suites (3)' merge_pr_checks_and_merge 17 2>&1)" \
   || fail "a failed suite named in ZF_MERGE_OVERRIDE was refused by the receipt: $check_output"
@@ -626,7 +613,7 @@ ci_set 'suites (5)' COMPLETED FAILURE
 if check_output="$(ZF_MERGE_OVERRIDE='suites (3)' merge_pr_checks_and_merge 17 2>&1)"; then
   fail 'an override for one failed suite let another failed suite through the receipt'
 fi
-[[ "$check_output" == *"refusing to merge PR #17: PR CI has not completed all required test checks for $rsha"* ]] \
+[[ "$check_output" == *'refusing to merge PR #17: failed checks: suites (5)'* ]] \
   || fail "another failed suite did not refuse at the receipt: $check_output"
 ! grep -q '^merge:' "$fixture/gh-calls" || fail 'another failed suite reached merge'
 PR_CI_ROLLUP="$(ci_rollup | jq -c 'map(select(.name != "suites (5)"))')"
@@ -635,41 +622,77 @@ ci_set 'suites (3)' COMPLETED FAILURE
 if check_output="$(ZF_MERGE_OVERRIDE='suites (3)' merge_pr_checks_and_merge 17 2>&1)"; then
   fail 'an override for one failed suite let a missing suite through the receipt'
 fi
-[[ "$check_output" == *"refusing to merge PR #17: PR CI has not completed all required test checks for $rsha"* ]] \
+[[ "$check_output" == *'refusing to merge PR #17: missing required checks: suites (5)'* ]] \
   || fail "a missing suite did not refuse at the receipt: $check_output"
 ! grep -q '^merge:' "$fixture/gh-calls" || fail 'a missing suite reached merge'
-PR_CHECKS='[]'
+PR_CHECKS='[]' PR_JOB_FAILURE=''
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set 'suites (3)' IN_PROGRESS ''
-expect_receipt_refusal 'pending CI suite' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'pending CI suite' 'pending checks: suites (3)'
 PR_CI_HEAD=ffffffffffffffffffffffffffffffffffffffff
 PR_CI_ROLLUP="$(ci_rollup)"
-expect_receipt_refusal 'rollup for another head' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'rollup for another head' "could not read PR CI checks for $rsha"
 PR_CI_HEAD="$rsha"
 PR_CI_ROLLUP="$(ci_rollup | jq -c 'map(if .name == "cli" then {__typename:"StatusContext",context:"cli",state:"SUCCESS"} else . end)')"
-expect_receipt_refusal 'StatusContext cannot satisfy cli' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'StatusContext cannot satisfy cli' 'missing required checks: cli'
 PR_CI_ROLLUP="$(ci_rollup | jq -c 'map(if .name == "cli" then del(.workflowName) else . end)')"
-expect_receipt_refusal 'required CheckRun without workflow' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'required CheckRun without workflow' 'missing required checks: cli'
 PR_CI_ROLLUP="$(ci_rollup | jq -c 'map(select(.name != "cli"))')"
-expect_receipt_refusal 'missing cli' "PR CI has not completed all required test checks for $rsha"
-PR_CI_ROLLUP="$(ci_rollup | jq -c '[.[] | select(.name == "cla" or .name == "cli" or .name == "suites (0)" or .name == "suites (1)" or .name == "suites (2)")]')"
-expect_receipt_refusal 'only three of eight suites' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'missing cli' 'missing required checks: cli'
+PR_FILES='["tools/quick-land.sh"]'
+PR_ENGINE_JOBS="$(jq -cn --arg sha "$PR_HEAD" '{total_count:4,jobs:([{id:999,run_id:1234,head_sha:$sha,run_attempt:1,name:"select",status:"completed",conclusion:"success"}] + [range(0;3) | {id:(1000 + .),run_id:1234,head_sha:$sha,run_attempt:1,name:"suites (\(.))",status:"completed",conclusion:"success"}])}')"
+PR_CI_ROLLUP="$(ci_rollup | jq -c '[.[] | select(.name == "cla" or .name == "suites (0)" or .name == "suites (1)" or .name == "suites (2)")]')"
+expect_receipt_merge 'selected suites 0-2 without a CLI gate file'
+selected_jobs="$PR_ENGINE_JOBS"
+selected_rollup="$PR_CI_ROLLUP"
+sed '/^    paths:$/a\      - tools/new-gate.sh' "$PR_CLI_WORKFLOW" > "$fixture/head-cli-added.yml"
+PR_CLI_WORKFLOW="$fixture/head-cli-added.yml" PR_FILES='["tools/new-gate.sh"]' expect_receipt_refusal 'head workflow adds a gate path without cli' 'missing required checks: cli'
+PR_CLI_WORKFLOW="$fixture/head-cli-added.yml" PR_FILES='["tools/new-gate.sh"]' PR_CI_ROLLUP="$(jq -c '. + [{__typename:"CheckRun",name:"cli",workflowName:"cli-tests",status:"COMPLETED",conclusion:"SUCCESS"}]' <<<"$selected_rollup")" expect_receipt_merge 'head workflow adds a gate path with cli'
+sed '/^      - tools\/merge-pr.sh$/d' "$PR_CLI_WORKFLOW" > "$fixture/head-cli-removed.yml"
+PR_CLI_WORKFLOW="$fixture/head-cli-removed.yml" PR_FILES='["tools/merge-pr.sh"]' expect_receipt_refusal 'helper workflow retains a removed gate path' 'missing required checks: cli'
+PR_CLI_WORKFLOW_ERROR=1 PR_FILES='["tools/merge-pr.sh"]' expect_receipt_refusal 'head workflow read fails' "could not read cli-tests pull_request paths at ${PR_HEAD:0:12}"
+printf 'invalid workflow\n' > "$fixture/head-cli-invalid.yml"
+PR_CLI_WORKFLOW="$fixture/head-cli-invalid.yml" PR_FILES='["tools/merge-pr.sh"]' expect_receipt_refusal 'head workflow cannot be parsed' "could not read cli-tests pull_request paths at ${PR_HEAD:0:12}"
+PR_ENGINE_RUNS="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[],status:"completed"}]}')" expect_receipt_merge 'exact-head fork run without a PR association'
+PR_ENGINE_JOBS="$(jq -c '{total_count,jobs:(.jobs[:2])}, {total_count,jobs:(.jobs[2:])}' <<<"$selected_jobs")" expect_receipt_merge 'selected suites across paginated job results'
+retry_jobs="$(jq -c '.total_count=5 | .jobs += [(.jobs[] | select(.name == "suites (1)") | .id=2001 | .run_attempt=2)]' <<<"$selected_jobs")"
+retry_rollup="$(jq -c 'map(if .name == "suites (1)" then .detailsUrl="https://example.invalid/actions/runs/1234/job/2001" else . end)' <<<"$selected_rollup")"
+PR_ENGINE_JOBS="$retry_jobs" PR_CI_ROLLUP="$retry_rollup" expect_receipt_merge 'partial rerun preserves the original suite selection'
+PR_ENGINE_JOBS="$retry_jobs" PR_CI_ROLLUP="$(jq -c 'map(select(.name != "suites (2)"))' <<<"$retry_rollup")" expect_receipt_refusal 'partial rerun still requires other selected suites' 'missing required checks: suites (2)'
+retry_selection="$(jq -c '.total_count=6 | .jobs += [(.jobs[] | select(.name == "select") | .id=1999 | .run_attempt=2), (.jobs[] | select(.name == "suites (1)") | .id=2001 | .run_attempt=2)]' <<<"$selected_jobs")"
+PR_ENGINE_JOBS="$retry_selection" PR_CI_ROLLUP="$(jq -c 'map(select(.name == "cla" or .name == "suites (1)"))' <<<"$retry_rollup")" expect_receipt_merge 'a new selection replaces the older matrix'
+PR_ENGINE_JOBS="$(jq -c --arg sha "$PR_HEAD" '.total_count=5 | .jobs += [{id:1003,run_id:1234,head_sha:$sha,run_attempt:1,name:"suites (3)",status:"completed",conclusion:"success"}]' <<<"$selected_jobs")" expect_receipt_refusal 'selected suite missing from rollup' 'missing required checks: suites (3)'
+PR_CI_ROLLUP="$(jq -c 'map(if .name == "suites (1)" then .detailsUrl="https://example.invalid/actions/runs/99/job/9999" else . end)' <<<"$selected_rollup")" expect_receipt_refusal 'same-named check from another run' 'missing required checks: suites (1)'
+PR_ENGINE_JOBS="$(jq -c '.jobs |= map(if .name == "suites (1)" then .conclusion="failure" else . end)' <<<"$selected_jobs")" expect_receipt_refusal 'failed selected job with a green rollup' 'failed checks: suites (1)'
+PR_ENGINE_JOBS="$(jq -c '.jobs |= map(if .name == "suites (1)" then .status="in_progress" | .conclusion=null else . end)' <<<"$selected_jobs")" expect_receipt_refusal 'pending selected job with a green rollup' 'pending checks: suites (1)'
+PR_FILES='["tools/merge-pr.sh"]' expect_receipt_refusal 'gate file without cli' 'missing required checks: cli'
+PR_FILES='["tools/merge-pr.sh"]' PR_CI_ROLLUP="$(jq -c 'map(if .name == "suites (0)" then .status="IN_PROGRESS" | del(.conclusion) else . end)' <<<"$selected_rollup")" expect_receipt_refusal 'missing cli and pending suite' 'missing required checks: cli; pending checks: suites (0)'
+PR_FILES='["engine/eval/nested/file.sh"]' expect_receipt_refusal 'workflow glob without cli' 'missing required checks: cli'
+PR_FILES='["safe/new.sh"]' PR_FILE_STATUSES='[{"filename":"safe/new.sh","previous_filename":"tools/merge-pr.sh"}]' expect_receipt_refusal 'renamed gate file without cli' 'missing required checks: cli'
+PR_ENGINE_RUNS='{"workflow_runs":[]}' expect_receipt_refusal 'no engine-tests run at the head' 'missing required checks: engine-tests run'
+pending_run="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"in_progress"}]}')"
+PR_ENGINE_RUNS="$pending_run" expect_receipt_refusal 'unfinished engine-tests run' 'pending checks: engine-tests run'
+PR_ENGINE_RUNS="$(jq -c '.workflow_runs[0].status="completed" | .workflow_runs[0].pull_requests[0].number=18' <<<"$pending_run")" expect_receipt_refusal 'another PR run at the same head' 'missing required checks: engine-tests run'
+PR_ENGINE_RUNS="$(jq -c '.workflow_runs[0] |= del(.id)' <<<"$pending_run")" expect_receipt_refusal 'unreadable engine-tests run' 'could not read engine-tests runs'
+PR_ENGINE_JOBS='{"total_count":0,"jobs":[]}' expect_receipt_refusal 'empty suite selection' 'could not read engine-tests suite selection'
+PR_ENGINE_JOBS="$(jq -c '.total_count=5' <<<"$selected_jobs")" expect_receipt_refusal 'incomplete job pages' 'could not read engine-tests suite selection'
+unset PR_ENGINE_JOBS
 for conclusion in CANCELLED TIMED_OUT ACTION_REQUIRED; do
   PR_CI_ROLLUP="$(ci_rollup)"
   ci_set 'suites (3)' COMPLETED "$conclusion"
-  expect_receipt_refusal "suite $conclusion" "PR CI has not completed all required test checks for $rsha"
+  expect_receipt_refusal "suite $conclusion" 'failed checks: suites (3)'
 done
 PR_CI_ROLLUP="$(ci_rollup | jq -c 'map(if .name == "cla" then .conclusion="SKIPPED" else . end) + [{__typename:"CheckRun",name:"optional",workflowName:"other.yml",status:"COMPLETED",conclusion:"NEUTRAL"}]')"
 expect_receipt_merge 'non-required skipped and neutral checks'
 PR_CI_ROLLUP="$(ci_rollup)"
 PR_CI_VIEW_ERROR=1
-expect_receipt_refusal 'gh pr view fails' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'gh pr view fails' 'missing required checks: suites (0)'
 PR_CI_VIEW_ERROR=0
 PR_CI_VIEW_OUTPUT='not JSON'
-expect_receipt_refusal 'non-JSON gh output' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'non-JSON gh output' "could not read PR CI checks for $rsha"
 PR_CI_VIEW_OUTPUT=''
 PR_CI_ROLLUP=null
-expect_receipt_refusal 'null rollup' "PR CI has not completed all required test checks for $rsha"
+expect_receipt_refusal 'null rollup' "could not read PR CI checks for $rsha"
 PR_CI_ROLLUP="$(ci_rollup)"
 PR_FILES='[".github/workflows/engine-tests.yml"]'
 expect_receipt_merge 'workflow-editing PR with green CI'
@@ -712,12 +735,10 @@ expect_receipt_merge 'Markdown-only PR with no receipt'
 PR_FILES='["tools/quick-land.sh"]'
 PR_HEAD="$sha"
 PR_CI_HEAD="$sha"
-
 # tools/test-receipt.sh writes <rc><TAB><command> under the current HEAD and exits with the command's code.
 if (cd "$repo" && bash "$MODEL_POLICY_TEST_REPO/tools/test-receipt.sh" true); then :; else fail 'test-receipt.sh exited non-zero for a passing command'; fi
 if (cd "$repo" && bash "$MODEL_POLICY_TEST_REPO/tools/test-receipt.sh" false); then fail 'test-receipt.sh exited 0 for a failing command'; fi
 [[ "$(cat "$receipt_dir/$sha")" == $'0\ttrue\n1\tfalse' ]] || fail "test-receipt.sh wrote: $(cat "$receipt_dir/$sha" 2>/dev/null)"
-
 # Any engine shell change runs the static scans; a red scan refuses, other changes skip them.
 merge_pr_static_scans() { echo called >> "$fixture/scan-calls"; echo 'not ok - banned shape'; return 1; }
 : > "$fixture/scan-calls"
@@ -748,7 +769,6 @@ if merge_pr_static_scans_ok 17 >"$fixture/check-output" 2>&1; then fail 'a sourc
 [[ "$(cat "$fixture/check-output")" == *'static scan failed: source-extract-ratchet: REFUSAL found="engine/new.test.sh has 1 source-extract lines, baseline 0"'*'alternative="'*'documented_in=docs/enforced-rules.md'* ]] \
   || fail "source-extract refusal lost its scan name: $(cat "$fixture/check-output")"
 merge_pr_static_scans() { return 0; }
-
 # A dispatch-queue change runs review-family.test.sh; a red run refuses, other files skip it.
 merge_pr_review_family() { echo called >> "$fixture/review-family-calls"; echo 'not ok - dispatch line'; return 1; }
 : > "$fixture/review-family-calls"
@@ -759,7 +779,6 @@ PR_FILES='["engine/mac-autopilot/scheduler.d/dispatch-queue.sh"]'
 if merge_pr_review_family_ok 17 >"$fixture/check-output" 2>&1; then fail 'a red review-family did not refuse a dispatch-queue PR'; fi
 [[ "$(cat "$fixture/check-output")" == *'review-family.test.sh failed: not ok - dispatch line'* ]] || fail "review-family refusal lost its reason: $(cat "$fixture/check-output")"
 merge_pr_review_family() { return 0; }
-
 # Missing checkouts refuse both the size gate and the scheduler prelude.
 (
   mkdir -p "$fixture/no-git"
@@ -784,7 +803,6 @@ merge_pr_review_family() { return 0; }
   fi
   (( failures == 0 ))
 ) || fail 'a gate passed or lost its refusal without a git checkout'
-
 # A scheduler change runs the scheduler.test.sh prelude; all-green checks at the head skip it.
 PRELUDE_RC=1
 PRELUDE_OUT='not ok - stale grep'
@@ -808,14 +826,12 @@ unset ZF_MERGE_OVERRIDE
 [[ ! -s "$fixture/prelude-calls" ]] || fail 'all-green head checks still ran the prelude'
 [[ "$(cat "$fixture/check-output")" == *"prelude: ci-green 10 checks at ${sha:0:12}"* ]] || fail "green prelude skip was not logged: $(cat "$fixture/check-output")"
 grep -q '^merge:' "$fixture/gh-calls" || fail 'all-green head checks did not merge'
-
 # Any failed PR check keeps the local prelude in the merge path.
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set 'suites (3)' COMPLETED FAILURE
 : > "$fixture/prelude-calls"
 merge_pr_scheduler_prelude_ok 17 || fail 'a failed PR check stopped the local prelude'
 [[ -s "$fixture/prelude-calls" ]] || fail 'a failed PR check skipped the local prelude'
-
 # A skipped check is green for receipts but does not satisfy the prelude's SUCCESS contract.
 PR_CI_ROLLUP="$(ci_rollup)"
 ci_set 'suites (3)' COMPLETED SKIPPED
@@ -829,7 +845,6 @@ for path in .github/workflows/engine-tests.yml tools/run-engine-tests.sh .zenofo
   merge_pr_scheduler_prelude_ok 17 || fail "green CI did not skip the prelude for a PR touching $path"
   [[ ! -s "$fixture/prelude-calls" ]] || fail "CI suite-selection file $path ran the prelude despite green CI"
 done
-
 # A real prelude timeout reports its exit code and the 900-second bound.
 (
   source "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh"
@@ -843,7 +858,6 @@ done
   [[ "$(cat "$fixture/check-output")" == *'scheduler.test.sh prelude failed rc=124 (timeout 900s):'* ]] || fail "prelude refusal lost its rc or timeout: $(cat "$fixture/check-output")"
   git -C "$repo" remote remove origin
 )
-
 # A gate file waits for its suites; other files keep merging on pending checks.
 PR_CHECKS='[{"name":"cla","bucket":"pass"},{"name":"suites (0)","bucket":"pending"}]' PR_FILES='["tools/merge-pr.sh"]'
 : > "$fixture/gh-calls"
@@ -870,7 +884,6 @@ for guarded in engine/mac-autopilot/scheduler.d/review-rules.sh engine/night/acc
 done
 PR_FILES='["tools/merge-pr.sh"]'
 ZF_MERGE_OVERRIDE=gate-ci merge_pr_gate_ci_ok 17 "$PR_CHECKS" || fail 'the gate-ci override was ignored'
-
 # A PR that deletes or renames away an engine test suite is refused; a pure move, a modify or a non-engine test passes.
 expect_suite() {
   local label="$1" statuses="$2" verdict="$3" out

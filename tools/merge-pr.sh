@@ -3,7 +3,6 @@ set -uo pipefail
 export ZF_GH_NO_CACHE=1
 source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/transport.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/merge-pr-bootstrap.sh"
-MERGE_PR_ENGINE_SHARDS=8
 
 merge_pr_root() { git rev-parse --show-toplevel 2>/dev/null; }
 
@@ -71,11 +70,112 @@ merge_pr_prior_art_ok() {
   fi
 }
 
+merge_pr_cli_required() {
+  python3 -c '
+import json, re, sys
+from pathlib import Path
+
+files = json.load(sys.stdin)
+lines = Path(sys.argv[1]).read_text().splitlines()
+on = pull = paths = found = False
+patterns = []
+for line in lines:
+    if not line.strip() or line.lstrip().startswith("#"):
+        continue
+    if not line.startswith(" "):
+        if paths: break
+        on, pull = line.strip() == "on:", False
+    elif on and line.startswith("  ") and not line.startswith("   "):
+        if paths: break
+        pull = line.strip() == "pull_request:"
+    elif pull and line.startswith("    ") and not line.startswith("     "):
+        if paths: break
+        paths = line.strip() == "paths:"
+        found |= paths
+    elif paths:
+        match = re.fullmatch(r" {6}-\s+(.+?)\s*", line)
+        if not match: raise ValueError("unreadable paths")
+        value = re.split(r"\s+#", match.group(1), maxsplit=1)[0].strip()
+        if value.startswith(chr(34)): value = json.loads(value)
+        elif value.startswith(chr(39)) and value.endswith(chr(39)): value = value[1:-1].replace(chr(39) * 2, chr(39))
+        if not isinstance(value, str) or not value: raise ValueError("empty path")
+        patterns.append(value)
+if not found or not patterns: raise ValueError("missing pull_request paths")
+
+def compile_pattern(pattern):
+    result, i = "", 0
+    while i < len(pattern):
+        c = pattern[i]
+        if c == "\\":
+            i += 1
+            if i == len(pattern): raise ValueError("invalid path escape")
+            result += re.escape(pattern[i])
+        elif c == "*":
+            if pattern[i:i+2] == "**":
+                i += 1
+                if i + 1 < len(pattern) and pattern[i+1] == "/":
+                    result += "(?:.*/)?"
+                    i += 1
+                else: result += ".*"
+            else: result += "[^/]*"
+        elif c == "[":
+            end = pattern.find("]", i + 1)
+            if end < 0: raise ValueError("invalid path range")
+            result += pattern[i:end+1]
+            i = end
+        elif c in "?+": result += c
+        else: result += re.escape(c)
+        i += 1
+    return re.compile("^" + result + "$")
+
+compiled = [(not p.startswith("!"), compile_pattern(p[1:] if p.startswith("!") else p)) for p in patterns]
+def matches(path):
+    included = False
+    for positive, pattern in compiled:
+        if pattern.fullmatch(path): included = positive
+    return included
+print("true" if any(matches(path) for path in files) else "false")
+' "$2" <<<"$1" 2>/dev/null
+}
+
 merge_pr_ci_green_check_count() {
-  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view count
-  view="$(if [[ "$with_url" == true ]]; then merge_pr_rollup_rest "$pr"; else gh pr view "$pr" --json headRefOid,statusCheckRollup 2>/dev/null || merge_pr_rollup_rest "$pr" 2>/dev/null; fi)" || return 1
+  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id jobs files cli head_workflow head_cli result
+  runs="$(gh api --paginate "repos/{owner}/{repo}/actions/workflows/engine-tests.yml/runs?head_sha=$head_sha&event=pull_request&per_page=100" 2>/dev/null)" || { printf 'could not read engine-tests runs for %s\n' "$head_sha"; return 1; }
+  run="$(jq -sc --arg sha "$head_sha" --argjson pr "$pr" '
+    if length == 0 or any(.[]; type != "object" or (.workflow_runs | type != "array"))
+      or any(.[].workflow_runs[]; type != "object" or (.id | type != "number") or (.head_sha | type != "string") or (.event | type != "string") or (.path | type != "string") or (.status | type != "string") or (.pull_requests | type != "array")) then error("invalid runs") else
+      [.[].workflow_runs[] | select(.head_sha == $sha and .event == "pull_request" and .path == ".github/workflows/engine-tests.yml" and ((.pull_requests | length) == 0 or any(.pull_requests[]; .number == $pr)))] | max_by(.id) // null end
+  ' <<<"$runs" 2>/dev/null)" || { printf 'could not read engine-tests runs for %s\n' "$head_sha"; return 1; }
+  [[ "$run" != null ]] || { printf 'missing required checks: engine-tests run\n'; return 1; }
+  [[ "$(jq -r '.status' <<<"$run")" == completed ]] || { printf 'pending checks: engine-tests run\n'; return 1; }
+  run_id="$(jq -r '.id' <<<"$run")"
+  jobs="$(gh api --paginate "repos/{owner}/{repo}/actions/runs/$run_id/jobs?per_page=100&filter=all" 2>/dev/null)" || { printf 'could not read engine-tests suite selection\n'; return 1; }
+  jobs="$(jq -sec --arg sha "$head_sha" --argjson run "$run_id" '
+    if length == 0 or any(.[]; type != "object" or (.jobs | type != "array") or (.total_count | type != "number")) then error("invalid jobs") else
+      (map(.jobs | length) | add) as $length
+      | if any(.[]; .total_count > $length) then error("incomplete jobs") else [.[].jobs[]] end
+      | if any(.[]; (.name | type != "string") or (.run_attempt | type != "number") or .head_sha != $sha or .run_id != $run or (.id | type != "number")) then error("invalid job") else . end
+      | . as $all
+      | ([$all[] | select(.name == "select") | .run_attempt] | max) as $attempt
+      | ([$all[] | select(.run_attempt == $attempt and (.name | startswith("suites")))]) as $selection
+      | if $attempt == null or ($selection | length) == 0 or any($selection[]; .name | test("^suites \\([0-9]+\\)$") | not)
+        or (($selection | map(.name) | unique | length) != ($selection | length)) then error("invalid selection") else
+          ($selection | map(.name)) as $names
+          | [$all[] | select(.run_attempt >= $attempt and (.name as $name | $names | index($name) != null))]
+          | group_by(.name) | map(max_by([.run_attempt, .id])) end end
+  ' <<<"$jobs" 2>/dev/null)" || { printf 'could not read engine-tests suite selection\n'; return 1; }
+  files="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$pr" "$head_sha" 2>/dev/null | jq -sec '
+    if length == 0 or any(.[]; type != "array") or any(.[][]; (.filename | type != "string" or length == 0) or (.previous_filename != null and (.previous_filename | type != "string" or length == 0))) then error("invalid files") else
+      [ .[][] | .filename, (.previous_filename // empty) ] | if length == 0 then error("empty files") else . end end
+  ' 2>/dev/null)" || { printf 'could not read PR files for cli checks\n'; return 1; }
+  cli="$(merge_pr_cli_required "$files" "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/.github/workflows/cli-tests.yml")" || { printf 'could not read cli-tests pull_request paths\n'; return 1; }
+  # shortcut: union of helper and head path lists approximates the merge-commit workflow; upgrade by reading the workflow at the run's head_commit if a removed path ever refuses a valid receipt.
+  head_workflow="$(gh api -H 'Accept: application/vnd.github.raw' "repos/{owner}/{repo}/contents/.github/workflows/cli-tests.yml?ref=$head_sha" 2>/dev/null)" || { printf 'could not read cli-tests pull_request paths at %.12s\n' "$head_sha"; return 1; }
+  head_cli="$(merge_pr_cli_required "$files" <(printf '%s\n' "$head_workflow"))" || { printf 'could not read cli-tests pull_request paths at %.12s\n' "$head_sha"; return 1; }
+  [[ "$head_cli" != true ]] || cli=true
+  view="$(if [[ "$with_url" == true ]]; then merge_pr_rollup_rest "$pr"; else gh pr view "$pr" --json headRefOid,statusCheckRollup 2>/dev/null || merge_pr_rollup_rest "$pr" 2>/dev/null; fi)" || { printf 'could not read PR CI checks for %s\n' "$head_sha"; return 1; }
   # headRefOid anchors the rollup to this commit; GitHub CheckRuns have no per-check SHA.
-  count="$(jq -er --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --argjson shards "$MERGE_PR_ENGINE_SHARDS" --argjson excluded "$excluded" '
+  result="$(jq -erc --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --argjson jobs "$jobs" --argjson cli "$cli" --argjson excluded "$excluded" '
     def check_run_time: .startedAt // .completedAt;
     def unlisted: . as $check | any($excluded[]; . == $check) | not;
     def completed_success:
@@ -85,27 +185,34 @@ merge_pr_ci_green_check_count() {
           else (.conclusion == "SUCCESS" or .conclusion == "SKIPPED" or .conclusion == "NEUTRAL") end)
       elif .__typename == "StatusContext" then .state == "SUCCESS" and $strict == "false"
       else false end;
-    def required_check($need):
-      .__typename == "CheckRun"
-      and (.workflowName | type == "string" and length > 0)
-      and .workflowName == (if $need == "cli" then "cli-tests" else "engine-tests" end)
-      and .name == $need and .status == "COMPLETED" and .conclusion == "SUCCESS";
+    def required_check($need): .__typename == "CheckRun" and .workflowName == $need.workflow
+      and .name == $need.name and (if $need.id then ((.detailsUrl // .htmlUrl // "") | endswith("/job/" + ($need.id | tostring))) else true end);
     . as $view
     | ($view.statusCheckRollup // null) as $checks
     | select($view.headRefOid == $sha)
-    | select($checks | type == "array" and length > 0)
+    | select($checks | type == "array")
     | ([$checks[] | select(.__typename == "CheckRun" and check_run_time != null)]
       | group_by([.workflowName, .name])
       | map(max_by(check_run_time))) as $newest_check_runs
     | ([$checks[] | select(.__typename != "CheckRun" or check_run_time == null)]) as $single_checks
     | ($newest_check_runs + $single_checks) as $current_checks
     | ($current_checks | map(select((.name // .context) | unlisted))) as $counted_checks
-    | select(all($counted_checks[]; completed_success))
-    | (["cli"] + [range(0;$shards) | "suites (\(.))"] | map(select(unlisted))) as $required
-    | select(all($required[]; . as $need | any($counted_checks[]; required_check($need))))
-    | if $details == "true" then [$counted_checks | length, ([$counted_checks[] | select(.workflowName == "engine-tests" and .name == "suites (0)") | (.htmlUrl // .workflowUrl // empty) | select(type == "string" and length > 0)] | first // "")] | @tsv else $counted_checks | length end
-  ' <<<"$view" 2>/dev/null)" || return 1
-  printf '%s\n' "$count"
+    | ([$jobs[] | {name, id, workflow:"engine-tests"}] + (if $cli then [{name:"cli", workflow:"cli-tests"}] else [] end) | map(select(.name | unlisted))) as $required
+    | ([$required[] | . as $need | select(any($counted_checks[]; required_check($need)) | not) | .name]) as $missing
+    | ([$counted_checks[] | select((.__typename == "CheckRun" and .status != "COMPLETED") or (.__typename == "StatusContext" and .state == "PENDING")) | (.name // .context)]
+      + [$jobs[] | select((.name | unlisted) and .status != "completed") | .name] | unique) as $pending
+    | ([$counted_checks[] | select(completed_success | not) | select((.__typename == "CheckRun" and .status == "COMPLETED") or (.__typename == "StatusContext" and .state != "PENDING") or (.__typename != "CheckRun" and .__typename != "StatusContext")) | (.name // .context)]
+      + [$jobs[] | select((.name | unlisted) and .status == "completed" and .conclusion != "success") | .name]
+      + [$required[] | . as $need | $counted_checks[] | select(required_check($need) and .status == "COMPLETED" and .conclusion != "SUCCESS") | .name] | unique) as $failed
+    | ([if ($missing | length) > 0 then "missing required checks: " + ($missing | join(", ")) else empty end,
+        if ($pending | length) > 0 then "pending checks: " + ($pending | join(", ")) else empty end,
+        if ($failed | length) > 0 then "failed checks: " + ($failed | join(", ")) else empty end] | join("; ")) as $error
+    | if $error != "" then {error: $error}
+      elif $details == "true" then {count: ([$counted_checks | length, ([$counted_checks[] | select(.workflowName == "engine-tests") | (.htmlUrl // .workflowUrl // empty) | select(type == "string" and length > 0)] | first // "")] | @tsv)}
+      else {count: ($counted_checks | length | tostring)} end
+  ' <<<"$view" 2>/dev/null)" || { printf 'could not read PR CI checks for %s\n' "$head_sha"; return 1; }
+  if jq -e 'has("error")' <<<"$result" >/dev/null; then jq -r '.error' <<<"$result"; return 1; fi
+  jq -r '.count' <<<"$result"
 }
 
 merge_pr_external_ci_green_check_count() {
@@ -138,7 +245,7 @@ merge_pr_external_ci_green_check_count() {
 }
 
 merge_pr_test_receipt_ok() {
-  local pr="$1" zenoforge="${2:-false}" head_sha="${3:-}" excluded="${4:-[]}" view count
+  local pr="$1" zenoforge="${2:-false}" head_sha="${3:-}" excluded="${4:-[]}" view count reason=''
   if ! view="$(merge_pr_view "$pr" body,files,commits 2>/dev/null)" \
     || ! jq -e '.files | type == "array" and length > 0' <<<"$view" >/dev/null 2>&1; then
     merge_pr_refuse "$pr" 'could not read the PR file list for the CI receipt'
@@ -154,7 +261,7 @@ merge_pr_test_receipt_ok() {
     }
   fi
   if [[ "$zenoforge" == true ]]; then
-    count="$(merge_pr_ci_green_check_count "$pr" "$head_sha" false false "$excluded")" || count=''
+    count="$(merge_pr_ci_green_check_count "$pr" "$head_sha" false false "$excluded")" || { reason="$count"; count=''; }
   else
     count="$(merge_pr_external_ci_green_check_count "$pr" "$head_sha" "$excluded")" || count=''
   fi
@@ -162,7 +269,7 @@ merge_pr_test_receipt_ok() {
     printf 'merge-pr: receipt: ci-green %s checks at %.12s\n' "$count" "$head_sha" >&2
     return 0
   fi
-  merge_pr_refuse "$pr" "PR CI has not completed all required test checks for $head_sha" 'wait for PR CI to pass on this head, then rerun tools/merge-pr.sh <pr>'
+  merge_pr_refuse "$pr" "${reason:-PR CI has not completed all required test checks for $head_sha}" 'wait for PR CI to pass on this head, then rerun tools/merge-pr.sh <pr>'
   return 1
 }
 
