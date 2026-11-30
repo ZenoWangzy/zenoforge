@@ -144,8 +144,7 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && "${1:-}" != --views && "${
   fi
   [[ -z "$reconcile_event" ]] || say "$reconcile_event"
 fi
-CFG="$(scheduler_config_json "$HERE/.." "$A/config.json")" || exit 1
-source "$HERE/scheduler.d/config-snapshot.sh"; scheduler_config_snapshot
+CFG="$(scheduler_config_json "$HERE/.." "$A/config.json")" || exit 1; source "$HERE/scheduler.d/config-snapshot.sh"; scheduler_config_snapshot
 ISSUE_INTAKE_REMOTE_READ_CAP="${SCHED_CONFIG[ISSUE_INTAKE_REMOTE_READ_CAP]-}"
 [[ "$ISSUE_INTAKE_REMOTE_READ_CAP" =~ ^[0-9]+$ ]] || ISSUE_INTAKE_REMOTE_READ_CAP=24
 [[ "$RULE_COMMAND" == true ]] || warn_forbidden_model_config
