@@ -14,11 +14,20 @@ printf 'a\n' > "$tmp/f" && git -C "$tmp" add f && git -C "$tmp" -c user.email=t@
 receipts="$tmp/.git/zf-test-receipts/$(git -C "$tmp" rev-parse HEAD)"
 rc=0; (cd "$tmp" && bash "$SCRIPT_DIR/../tools/test-receipt.sh" true) || rc=$?
 check 'a clean tree records the receipt' '0 1' "$rc $(wc -l < "$receipts" 2>/dev/null || echo 0)"
+for marker in BLOCKED SKIP; do
+  printf "printf '%s: x not found\\n'\n" "$marker" > "$tmp/marker.sh"
+  before="$(wc -l < "$receipts")"
+  rc=0; (cd "$tmp" && bash "$SCRIPT_DIR/../tools/test-receipt.sh" bash "$tmp/marker.sh") || rc=$?
+  check "a $marker marker changes a successful command to rc 2" 2 "$rc"
+  check "a $marker marker adds exactly one receipt line" "$((before + 1))" "$(wc -l < "$receipts")"
+  check "a $marker marker is recorded as rc 2, not rc 0" 2 "$(tail -n 1 "$receipts" | cut -f1)"
+done
+before="$(wc -l < "$receipts")"
 printf 'b\n' > "$tmp/f"
 rc=0; out="$(cd "$tmp" && bash "$SCRIPT_DIR/../tools/test-receipt.sh" true 2>&1)" || rc=$?
 check 'a tracked change refuses with rc 2' 2 "$rc"
 check 'the refusal names the cause' yes "$([[ $out == *'tracked files differ from HEAD'* ]] && echo yes || echo no)"
-check 'no receipt line is added for the dirty run' 1 "$(wc -l < "$receipts")"
+check 'no receipt line is added for the dirty run' "$before" "$(wc -l < "$receipts")"
 git -C "$tmp" checkout -q -- f && printf 'x\n' > "$tmp/untracked"
 rc=0; (cd "$tmp" && bash "$SCRIPT_DIR/../tools/test-receipt.sh" true) || rc=$?
 check 'an untracked file alone does not refuse' 0 "$rc"
