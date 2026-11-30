@@ -86,7 +86,7 @@ gh_tick_attempt_timeout_sec() {
   printf '%s\n' "$timeout_sec"
 }
 
-gh_retry_delay_with_jitter() {
+retry_delay_with_jitter() {
   local delay="$1" lower
   delay=$((10#$delay))
   (( delay > 0 )) || return 2
@@ -463,7 +463,7 @@ declare -F gh >/dev/null 2>&1 || gh() {
         echo "gh: transient read failed after $attempt bounded attempt(s): gh $*" >&2
         return "$status"
       fi
-      retry_sleep="$retry_delay"; (( retry_delay == 0 )) || gh_retry_delay_with_jitter "$retry_delay" retry_sleep
+      retry_sleep="$retry_delay"; (( retry_delay == 0 )) || retry_delay_with_jitter "$retry_delay" retry_sleep
       echo "gh: transient read failed; retrying after ${retry_sleep}s backoff (attempt $((attempt + 1))/$max_attempts): gh $*" >&2; sleep "$retry_sleep"
       continue
     fi
@@ -670,7 +670,7 @@ git_fetch_bounded() {
         | sed -E 's#(https?://)[^/@[:space:]]+@#\1[redacted]@#g' | tail -n 12 >&2
     fi
     if [ "$status" -eq 124 ] && [ "$timeout_retried" -eq 0 ]; then
-      gh_retry_delay_with_jitter "$retry_delay" retry_sleep; echo "git fetch: timed out; retrying once in ${retry_sleep}s" >&2; sleep "$retry_sleep"
+      retry_delay_with_jitter "$retry_delay" retry_sleep; echo "git fetch: timed out; retrying once in ${retry_sleep}s" >&2; sleep "$retry_sleep"
       timeout_retried=1
       : > "$stderr_file"
       continue
@@ -678,7 +678,7 @@ git_fetch_bounded() {
     # A short transport flap or concurrent fetch can break a fetch before caller retry policy runs.
     if [ "$status" -ne 0 ] && [ "$status" -ne 124 ] && [ "$transient_retries" -lt "$transient_retry_limit" ] && \
       agent_fetch_failure_is_transient "$(cat "$stderr_file")"; then
-      gh_retry_delay_with_jitter "$retry_delay" retry_sleep; echo "git fetch: transient failure; retrying in ${retry_sleep}s" >&2; sleep "$retry_sleep"
+      retry_delay_with_jitter "$retry_delay" retry_sleep; echo "git fetch: transient failure; retrying in ${retry_sleep}s" >&2; sleep "$retry_sleep"
       transient_retries=$((transient_retries + 1))
       retry_delay=$((retry_delay >= 15 ? 30 : retry_delay * 2))
       : > "$stderr_file"

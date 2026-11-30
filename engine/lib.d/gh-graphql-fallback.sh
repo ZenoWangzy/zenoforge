@@ -77,7 +77,7 @@ gh_fallback_run() (
       echo 'gh: skipping read retry because its backoff and bounded attempt would cross the owner-admission deadline' >&2
       return "$result"
     fi
-    retry_sleep="$delay"; (( delay == 0 )) || gh_retry_delay_with_jitter "$delay" retry_sleep
+    retry_sleep="$delay"; (( delay == 0 )) || retry_delay_with_jitter "$delay" retry_sleep
     if [[ "$primary" == gh_fallback_cli_attempt ]]; then
       retry_limit="$max_attempts"
       (( retry_limit > attempt )) || retry_limit=$((attempt + 1))
