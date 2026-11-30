@@ -765,11 +765,16 @@ $deliver"
 dispatch_pending() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run dispatch_pending "$@"; return $?; fi
   local TICK_STEP_LOCK_RESULT="" rc=0
   if declare -F tick_step_lock_run >/dev/null 2>&1; then
-    tick_step_lock_run dispatch_pending dispatch_pending_pass "$@" || rc=$?
+    tick_step_lock_run dispatch_pending dispatch_pending_pass_without_step_lock "$@" || rc=$?
     # The pass never ran, so no row skip counts it: it goes to the skip summary the refill line prints (dispatch-lock:N).
     [[ "$TICK_STEP_LOCK_RESULT" != skipped ]] || TICK_DISPATCH_SKIPS[dispatch-lock]=$(( ${TICK_DISPATCH_SKIPS[dispatch-lock]:-0} + 1 ))
   else
     dispatch_pending_pass "$@" || rc=$?
   fi
   LIVE_WORKER_CACHE_UNTIL=0; return "$rc"
+}
+dispatch_pending_pass_without_step_lock() {
+  local TICK_STEP_LOCK_FD="${TICK_STEP_LOCK_FD:-}"
+  tick_step_dispatch_pending_release_step_lock || return 1
+  dispatch_pending_pass "$@"
 }

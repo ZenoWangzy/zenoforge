@@ -3,6 +3,7 @@
 Factory terms, definitions only. Why a term works the way it does lives in the ADRs (`docs/adr/`); how it is built lives in `docs/architecture.md`.
 
 - **ADR**: a short record of one hard-to-reverse decision in `docs/adr/`, with a Decision, Do-not and Terms header. Used in: `docs/adr/`.
+- **Dispatch pass lease**: a reservation that allows only one unit-dispatch pass to run at a time. Used in: `docs/architecture.md`, `docs/adr/0061-issue-2163-dispatch-pending-step-lock-window.md`.
 - **Hotfix**: a unit carrying the `hotfix` label; the model picker tries the `<role>_hotfix` model first for it. Used in: `docs/architecture.md`.
 - **Issue loop**: the loop that decides stage changes and labels for issues on each tick of `engine/run-tick.sh`; it never merges. Used in: `docs/architecture.md`, `docs/adr/0001-orchestrator-is-deterministic-code.md`.
 - **Lane (direct-main lane)**: the path that squashes an approved PR into one `[skip ci]` commit and lands it on main without a merge button. Used in: `docs/architecture.md`.
