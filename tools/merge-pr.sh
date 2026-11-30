@@ -169,7 +169,6 @@ merge_pr_ci_green_check_count() {
       [ .[][] | .filename, (.previous_filename // empty) ] | if length == 0 then error("empty files") else . end end
   ' 2>/dev/null)" || { printf 'could not read PR files for cli checks\n'; return 1; }
   cli="$(merge_pr_cli_required "$files" "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/.github/workflows/cli-tests.yml")" || { printf 'could not read cli-tests pull_request paths\n'; return 1; }
-  # shortcut: union of helper and head path lists approximates the merge-commit workflow; upgrade by reading the workflow at the run's head_commit if a removed path ever refuses a valid receipt.
   head_workflow="$(gh api -H 'Accept: application/vnd.github.raw' "repos/{owner}/{repo}/contents/.github/workflows/cli-tests.yml?ref=$head_sha" 2>/dev/null)" || { printf 'could not read cli-tests pull_request paths at %.12s\n' "$head_sha"; return 1; }
   head_cli="$(merge_pr_cli_required "$files" <(printf '%s\n' "$head_workflow"))" || { printf 'could not read cli-tests pull_request paths at %.12s\n' "$head_sha"; return 1; }
   [[ "$head_cli" != true ]] || cli=true

@@ -371,5 +371,60 @@ check "(z) retry delays are one then two seconds" test "$(<"$PUSH_SLEEPS")" = $'
 check "(z) main is unchanged" head_is "$b"
 check "(z) conflict alert written" alert_has MAIN-RED-REVERT-CONFLICT
 
+case_dir aa
+g=$(put green.txt good green)
+mkdir -p "$work/engine"
+suite_names=(credentials-model-policy.test.sh test-model-policy.sh)
+for suite in "${suite_names[@]}"; do
+  for i in $(seq 1 40); do echo "selectable suite $suite line $i"; done >"$work/engine/$suite"
+done
+git -C "$work" add engine
+git -C "$work" commit -q -m 'Add model policy suites (#2056)'
+git -C "$work" push -q origin HEAD:main
+b=$(git -C "$work" rev-parse HEAD)
+runs "$g:completed:success:1" "$b:completed:failure:2"
+run
+check "(aa) suite-adding culprit is reverted" origin_file_absent engine/credentials-model-policy.test.sh
+check "(aa) second suite from the culprit is reverted" origin_file_absent engine/test-model-policy.sh
+suite_fixture=$(dirname -- "$bare")/suite-set
+mkdir -p "$suite_fixture/base/engine" "$suite_fixture/candidate/engine/publish-preflight"
+for suite in "${suite_names[@]}"; do
+  git -C "$bare" show "$b:engine/$suite" >"$suite_fixture/base/engine/$suite"
+done
+revert_sha=$(git -C "$bare" rev-parse main^)
+revert_date=$(git -C "$bare" show -s --format=%cs "$revert_sha")
+mkdir -p "$suite_fixture/candidate-without-retirement/engine"
+legacy_rc=0
+legacy_out=$(python3 -I "$here/../engine/publish-preflight/suite-set-check.py" \
+  "$suite_fixture/base" "$suite_fixture/candidate-without-retirement" "$bare" main 2>&1) || legacy_rc=$?
+echo "$legacy_out"
+out=$legacy_out
+check "(aa) no-retirement control reproduces the old suite-set failure" test "$legacy_rc" -eq 1
+for suite in "${suite_names[@]}"; do
+  check "(aa) no-retirement control loses $suite" grep -Fq "LOST baseline suite: $suite" <<<"$legacy_out"
+done
+git -C "$bare" show main:engine/publish-preflight/retired-suites.txt >"$suite_fixture/candidate/engine/publish-preflight/retired-suites.txt" 2>/dev/null \
+  || : >"$suite_fixture/candidate/engine/publish-preflight/retired-suites.txt"
+suite_rc=0
+suite_out=$(python3 -I "$here/../engine/publish-preflight/suite-set-check.py" \
+  "$suite_fixture/base" "$suite_fixture/candidate" "$bare" main 2>&1) || suite_rc=$?
+echo "$suite_out"
+out=$suite_out
+check "(aa) suite-set-check passes after the automatic revert" test "$suite_rc" -eq 0
+for suite in "${suite_names[@]}"; do
+  check "(aa) $suite is retired" grep -Fq "retired baseline suite: $suite" <<<"$suite_out"
+  check "(aa) $suite records the revert and redo" grep -Fq \
+    "$suite reverted with #2056 by ${revert_sha:0:8} ($revert_date); returns with the redo" \
+    "$suite_fixture/candidate/engine/publish-preflight/retired-suites.txt"
+done
+retirement_is_separate_commit() {
+  [[ $(git -C "$bare" show -s --format=%s main) == 'Retire suites removed by automatic revert' \
+    && $(git -C "$bare" rev-parse main^) == "$revert_sha" ]]
+}
+revert_has_no_retirement_path() { ! git -C "$bare" diff-tree --no-commit-id --name-only -r "$revert_sha" \
+  | grep -q '^engine/publish-preflight/retired-suites.txt$'; }
+check "(aa) retirement follows the revert in the same push" retirement_is_separate_commit
+check "(aa) the revert commit remains limited to reverting the culprit" revert_has_no_retirement_path
+
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"

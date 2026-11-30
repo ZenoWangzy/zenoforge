@@ -43,6 +43,12 @@
 
 [[ -f "$(dirname -- "${BASH_SOURCE[0]}")/deploy.env" ]] && source "$(dirname -- "${BASH_SOURCE[0]}")/deploy.env"
 AGENT_HOME="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
+if [[ -f "$AGENT_HOME/env" ]] && LC_ALL=C grep -Eq \
+  "^(([^#\"']|\"[^\"]*\"|'[^']*')*(;|&&|\\|\\|))?[[:space:]]*((then|do|else)[[:space:]]+)?((export|declare|typeset|readonly)([[:space:]]+-[[:alnum:]]+)*[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*=([^[:space:]\"']|\"[^\"]*\"|'[^']*')*[[:space:]]+)*[\"']?AGENT_MODEL(_[[:alnum:]_]*)?=" \
+  "$AGENT_HOME/env"; then
+  printf 'config.sh: credentials env (%s/env) must not set AGENT_MODEL or AGENT_MODEL_*; use model-policy.json\n' "$AGENT_HOME" >&2
+  return 1 2>/dev/null || exit 1
+fi
 if [[ -r "$AGENT_HOME/host.env" ]]; then
   while IFS='=' read -r _zf_host_key _zf_host_value; do
     case "$_zf_host_key" in
@@ -317,6 +323,36 @@ zf_config_file() {
   return 1
 }
 
+zf_config_choices() {
+  [[ $# -ge 3 ]] || return 2
+  local relative_path="$1" source_file="$2" host_file
+  shift 2
+  [[ "$relative_path" != /* ]] || return 2
+  case "/$relative_path/" in */../*) return 2 ;; esac
+  host_file="$AGENT_HOME/$relative_path"
+  if [[ -z "$source_file" ]]; then
+    source_file="$(zf_config_file "$relative_path" 2>/dev/null)" || source_file=""
+    if [[ -z "$source_file" ]]; then [[ -f "$host_file" ]] || return 1; source_file=/dev/stdin; fi
+  fi
+  [[ -e "$host_file" ]] || { cat -- "$source_file"; return; }
+  jq -s --arg choices "$*" '
+    def present($path):
+      reduce $path[] as $part ({ok:true,value:.};
+        if .ok and (.value | type) == "object" then
+          if (.value | has($part)) then .value = .value[$part] else .ok = false end
+        else .ok = false end) | .ok;
+    if length != 2 then error("config must contain one object per file") else . end
+    | .[0] as $target | .[1] as $host
+    | if ($target | type) != "object" or ($host | type) != "object" then error("config must be an object") else . end
+    | reduce ($choices | split(" ")[]) as $choice ($target;
+        ($choice | split(".")) as $path
+        | if ($host | present($path)) and ($host | getpath($path)) != null then
+            ($host | getpath($path)) as $override | getpath($path) as $original
+            | setpath($path; if ($original | type) == "object" and ($override | type) == "object" then $original * ($override | walk(if type == "object" then with_entries(select(.value != null)) else . end)) else $override end)
+          else . end)
+  ' "$source_file" "$host_file" <<< '{}'
+}
+
 zf_worker_mem_cap() {
   [[ $# -eq 1 && "$1" =~ ^mem_(high|max)$ ]] || return 2
   [[ -f "${ZF_CONFIG_ROOT:-}/config.json" ]] || return 0
@@ -451,7 +487,7 @@ zf_migration_gate_file() {
 
 # Resolve host-owned files, preserving the caller's existing fallback path.
 zf_host_ops_file() {
-  local relative_path="$1" fallback="${2:-}" host_ops_dir host_ops_path="$1" compare_built=0
+  local relative_path="$1" fallback="${2:-}" kind="${3:-}" host_ops_dir host_ops_path="$1" compare_built=0
   if [[ -z "$fallback" ]]; then
     case "$relative_path" in
       engine/*) fallback="$ZF_ENGINE_DIR/${relative_path#engine/}" ;;
@@ -467,6 +503,18 @@ zf_host_ops_file() {
   fi
   host_ops_dir="$(zf_host_ops_dir)" || return
   local candidate="$host_ops_dir/$host_ops_path"
+  if [[ "$kind" == config ]]; then
+    case "$host_ops_path" in
+      scripts/agent/systemd/*.service|scripts/agent/systemd/*.timer|scripts/agent/systemd/pipeline-timers.list)
+        if [[ -f "$host_ops_dir/config-files.list" ]] && grep -Fxq -- "$host_ops_path" "$host_ops_dir/config-files.list"; then
+          compare_built=0
+        elif [[ -f "$fallback" ]]; then
+          printf '%s\n' "$fallback"
+          return
+        fi
+        ;;
+    esac
+  fi
   if [[ -f "$candidate" ]]; then
     # A copy that differs from the built file is stale: returning it would hide a landed fix.
     if (( ! compare_built )) || [[ ! -f "$fallback" ]] || cmp -s -- "$candidate" "$fallback"; then

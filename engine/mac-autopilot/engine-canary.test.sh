@@ -65,6 +65,20 @@ tick() { # optional signature
 
 live_engine() { readlink -e "$CF_AGENT/engine-live"; }
 
+make_swap missing-runtime old new
+mv "$CF_RUNTIME/config.json" "$CF_RUNTIME/config.saved"
+mkfifo "$CF_ROOT/stdin"
+exec {canary_input}<>"$CF_ROOT/stdin"
+printf '%s\n' 'caller input' >&"$canary_input"
+timeout 10s env AGENT_HOME="$CF_AGENT" ZF_REPO_DIR="$CF_TARGET" MAC_AUTOPILOT_ROOT="$CF_TARGET" \
+  MAC_AUTOPILOT_SUPERVISOR_DIR="$CF_SUP" MAC_AUTOPILOT_RUNTIME_DIR="$CF_RUNTIME" \
+  bash "$here/engine-canary.sh" record-swap old new old-engine new-engine old-autopi new-autopi <&"$canary_input" \
+  || fail 'missing runtime config blocked on caller stdin'
+[[ "$(jq -r '.canary_ticks' "$CF_AGENT/engine-versions/.swap-record.json")" == 2 ]] || fail 'missing runtime config did not use default ticks'
+IFS= read -r -t 1 retained_input <&"$canary_input" || fail 'canary consumed caller stdin'
+[[ "$retained_input" == 'caller input' ]] || fail 'canary changed caller stdin'
+exec {canary_input}>&-
+
 # A REFILL-TIMEOUT under fixture load 30 on 12 CPUs is held with its host evidence.
 make_swap high-load old new
 record_swap

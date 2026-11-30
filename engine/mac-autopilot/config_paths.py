@@ -38,6 +38,30 @@ def zf_config_file(relative_path):
     return None
 
 
+def zf_scheduler_config(runtime, agent_home=None, strict=False):
+    home = Path(agent_home or os.environ.get("AGENT_HOME") or os.environ.get("ZF_HOME") or Path.home() / ".zenoforge")
+    config = Path(runtime) / "config.json"
+    host = home / "mac-autopilot" / "config.template.json"
+    try:
+        if not host.exists():
+            value = json.loads(config.read_text(encoding="utf-8"))
+        else:
+            helper = Path(__file__).resolve().parent / "config-reconcile.sh"
+            result = subprocess.run(
+                ["bash", "-c", 'source "$1"; scheduler_config_json "$2" "$3"', "bash", str(helper), str(helper.parent.parent), str(config) if config.exists() else "/dev/stdin"],
+                env={**os.environ, "AGENT_HOME": str(home)}, input="{}", capture_output=True, text=True, check=True,
+            )
+            value = json.loads(result.stdout)
+        if strict and not isinstance(value, dict):
+            raise ValueError("scheduler config must be an object")
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        if strict:
+            raise
+        print(f"scheduler config unavailable: {error}", file=sys.stderr)
+        return {}
+
+
 def zf_mechanism_registry(overlay=None):
     """The engine registry with the resolved overlay merged over it by id, field by field.
 

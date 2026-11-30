@@ -1,0 +1,1 @@
+| Credentials env files cannot set `AGENT_MODEL` or `AGENT_MODEL_*`; the scheduler and release dispatcher refuse them and point to the model policy. | test: `engine/credentials-model-policy.test.sh` | [issue #2048](https://github.com/ZenoWangzy/zenoforge/issues/2048); [register row](../../enforced-rules.md#rule-n2048-credentials-model-policy) |

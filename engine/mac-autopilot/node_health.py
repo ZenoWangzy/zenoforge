@@ -32,7 +32,7 @@ import health_standards
 import worker_cost
 import workorder_cost
 import usage_reader
-from config_paths import zf_config_file, zf_host_ops_file, zf_incident_guards, zf_mechanism_registry, zcode_bin_missing
+from config_paths import zf_config_file, zf_host_ops_file, zf_incident_guards, zf_mechanism_registry, zf_scheduler_config, zcode_bin_missing
 
 
 def is_test_path(path):
@@ -543,7 +543,7 @@ def mechanism_heartbeat(registry, runtime, agent_home, now):
     is a reason string: the mechanism cannot do its job, so its events prove nothing and its row
     shows that reason instead of a heartbeat."""
     rows, silent = [], 0
-    cfg = read_json(os.path.join(runtime, "config.json"))
+    cfg = zf_scheduler_config(runtime, agent_home)
     for m in registry:
         value = cfg
         for part in (m.get("held_when_false") or "").split("."):
@@ -1338,7 +1338,7 @@ def main():
     since = now - timedelta(hours=args.hours)
 
     criteria, minimums, standard_bases, invalid_standards = resolve_health_standards(); sample_counts = {}
-    daily_budget = read_json(os.path.join(a, "config.json")).get("daily_token_budget")
+    daily_budget = zf_scheduler_config(a, agent_home).get("daily_token_budget")
     if type(daily_budget) is int and daily_budget >= 0 and "tokens.worker_per_day" not in standard_bases:
         node, desc, _, _, higher = criteria["tokens.worker_per_day"]
         criteria["tokens.worker_per_day"] = (node, desc, daily_budget, daily_budget + 1, higher)
