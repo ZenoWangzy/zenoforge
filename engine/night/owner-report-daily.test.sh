@@ -92,7 +92,7 @@ rows="$(owner_report_station_facts "$home" "$now")"
 [[ "$(jq -r '[.[].key] | join(",")' <<< "$rows")" == 'implement,release' ]] || fail 'a station without a figure is dropped, not shown as zero'
 [[ "$(jq -r '.[] | select(.key == "release") | .stall_hours == 10' <<< "$rows")" == true ]] || fail 'a stalled station carries its stall hours'
 stale_at="$(iso $((now - 30 * 3600)))"
-stale_label='11月6日 19:10'
+stale_label='2026年11月06日 19:10'
 jq -n --arg at "$stale_at" '{generated:$at, metrics:[
   {id:"implement.out_per_day",value:60,healthy:51,status:"OK"},
   {id:"ci.red_after_approve_pct",value:33,healthy:0,unhealthy:10,desc:"CI red after approve",status:"UNHEALTHY"}]}' \

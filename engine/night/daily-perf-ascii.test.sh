@@ -37,7 +37,6 @@ maintainer_health_mail_work_counts() { printf '%s\n' '{"active":0,"queued":0}'; 
 maintainer_health_mail_efficiency_block() { printf '效率数据已统计。\n'; }
 maintainer_health_mail_no_launch_reason() { printf '本期没有上线'; }
 maintainer_health_mail_no_work_reason() { :; }
-maintainer_health_mail_pipeline_efficiency_block() { printf '流程效率已统计。\n'; }
 daily_perf_report_guard_section() { printf '守护项已统计。\n'; }
 
 if ! report="$(daily_perf_report_build "$AGENT_HOME" "$TMPDIR/repo" 2026-11-28 '{}' 1 2>"$TMPDIR/report-error")"; then
@@ -49,13 +48,28 @@ now="$(date +%s)"
 maintainer_health_mail_report_contract "$report" "$now"
 [[ "$report" == *'主线其他检查（新检查）'* && "$report" == *'明显变慢：主线其他检查（新检查）'* ]] \
   || { printf 'not ok - unknown check label in report:\n%s\n' "$report" >&2; exit 1; }
+[[ "$report" == *'最慢检查：其他检查（新检查）运行'* ]] \
+  || { printf 'not ok - unknown slowest check in report:\n%s\n' "$report" >&2; exit 1; }
 [[ "$report" == *'合并请求固定引擎包检查'* && "$report" == *'主线合并后重点自动化测试'* ]] \
   || { printf 'not ok - known check labels in report:\n%s\n' "$report" >&2; exit 1; }
-[[ "$report" == *'已暂停样本，采样于 11月25日 01:16'* && "$report" != *'Never Seen release gate'* ]] \
+[[ "$report" == *'已暂停样本，采样于 2026年11月25日 01:16'* && "$report" != *'Never Seen release gate'* ]] \
   || { printf 'not ok - localized sample time in report:\n%s\n' "$report" >&2; exit 1; }
 
 printf '%s\n' '{"maintainer":{"language":"zh-CN","timezone":"America/Los_Angeles","timezone_label":"洛杉矶时间"}}' > "$ZF_COMMS_PROFILE"
 anomalies="$(maintainer_health_mail_current_anomalies "$AGENT_HOME" "$now")"
-[[ "$anomalies" == *'采样于 11月24日 09:16'* ]] \
+[[ "$anomalies" == *'采样于 2026年11月24日 09:16'* ]] \
   || { printf 'not ok - sample time in maintainer timezone: %s\n' "$anomalies" >&2; exit 1; }
+printf '%s\n' '{"maintainer":{"language":"zh-CN","timezone":"Asia/Shanghai","timezone_label":"北京时间"}}' > "$ZF_COMMS_PROFILE"
+printf '%s\n' '{"generated":"2026-01-01T00:00:00Z","metrics":[{"id":"ci.red_after_approve_pct","status":"UNHEALTHY"}]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/node-health.json"
+if ! new_year_report="$(daily_perf_report_build "$AGENT_HOME" "$TMPDIR/repo" 2026-11-28 '{}' 1 2>"$TMPDIR/new-year-error")"; then
+  cat "$TMPDIR/new-year-error" >&2
+  exit 1
+fi
+[[ "$new_year_report" == *'采样于 2026年01月01日 08:00'* ]] \
+  || { printf 'not ok - January 1 sample in report:\n%s\n' "$new_year_report" >&2; exit 1; }
+if epoch_errors="$(maintainer_health_mail_report_contract '1970年01月01日 08:00' "$now")"; then
+  printf 'not ok - epoch placeholder passed the report contract\n' >&2
+  exit 1
+fi
+[[ "$epoch_errors" == *'epoch-date'* ]] || { printf 'not ok - epoch guard: %s\n' "$epoch_errors" >&2; exit 1; }
 printf 'ok - daily perf mail localizes unknown checks and sample times and passes the output contract\n'

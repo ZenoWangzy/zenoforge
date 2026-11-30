@@ -2,12 +2,12 @@
 
 ## Incident and root cause
 
-The founder's daily performance mail was refused on November 28 and 29, 2026. Unmapped check names and ISO sample timestamps reached a report whose output contract permits Chinese text and the word GitHub, so the contract rejected the entire report. See issue #2071.
+The founder's daily performance mail was refused on November 28 and 29, 2026. Unmapped check names and ISO sample timestamps reached a report whose output contract permits Chinese text and the word GitHub, so the contract rejected the entire report. See issue #2071. A separate slowest-check section had the same raw-name path, and a valid January 1 sample collided with the contract's epoch-date guard.
 
 ## Mechanism
 
-The mail renderer substitutes a Chinese label for unknown checks while retaining their names in operational alerts. Sample times use the maintainer's configured timezone and the report's Chinese date format. The output contract remains the final gate.
+The mail renderers substitute a Chinese label for unknown checks while retaining their names in operational alerts. Sample times use the maintainer's configured timezone and a Chinese date with a year and padded month and day. The output contract remains the final gate.
 
 ## Guard
 
-`engine/night/daily-perf-ascii.test.sh` builds the report from an unmapped English check and an ISO sample, then checks the real output contract. The focused test mapping selects this regression for changes to the report's renderers.
+`engine/night/daily-perf-ascii.test.sh` builds the report from an unmapped English check and ISO samples, including January 1, then checks the real output contract. The focused test mapping selects this regression for changes to the report's renderers.

@@ -125,7 +125,7 @@ def format_sample_time(stamp):
         if sample.tzinfo is None:
             return "时间待核实"
         sample = sample.astimezone(ZoneInfo(os.environ.get("ZF_MAINTAINER_TZ", "UTC")))
-        return f"{sample.month}月{sample.day}日 {sample:%H:%M}"
+        return f"{sample.year}年{sample.month:02d}月{sample.day:02d}日 {sample:%H:%M}"
     except (ValueError, OverflowError):
         return "时间待核实"
 
