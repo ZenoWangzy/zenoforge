@@ -247,9 +247,9 @@ The merge lane can rerun a check that admission cancelled before `ci_wip_wait` i
 `ci deferred`), so a day's count is one grep.
 
 The harvest group is a station process too (`scheduler.sh --harvest-station`, `scheduler.d/harvest-station.sh`): `loop.sh` starts a
-detached pass every 60 s (`AUTOPI_HARVEST_STATION_SECONDS`, kill at 600 s) that runs `self_check_harvest` first (local ledger, under the snapshot lock, so it
-runs even when `harvest_workers` spends the whole bound), then `harvest_workers`, the claim sweeps,
-`precheck_harvest` and `recover_orphans` with a 240 s bound (`AUTOPI_HARVEST_STATION_LIMIT_SECONDS`). It takes
+detached pass every 60 s (`AUTOPI_HARVEST_STATION_SECONDS`, kill at 600 s) that runs `precheck_harvest`, `recover_orphans` and `self_check_harvest` first under the snapshot lock (local ledger, so
+they run even when `harvest_workers` spends the whole bound), then `harvest_workers` and the claim sweeps with a 240 s bound
+(`AUTOPI_HARVEST_STATION_LIMIT_SECONDS`). It takes
 the ledger lock one worker at a time, so the tick, refill and merge lane run between workers, and it re-checks under the lock
 that a worker is still unharvested. It reads at most 16 rows from the named `workers.json` buffer per pass by default; set
 `AUTOPI_HARVEST_STATION_BATCH_SIZE` to change that bound. A worker exit wakes harvest directly. The full tick and refill run that
