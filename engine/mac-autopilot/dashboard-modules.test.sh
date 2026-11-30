@@ -68,6 +68,14 @@ function renderAll(name, D) {
 // 1. 空数据：每个模块都给空态而不是抛错
 renderAll("empty", {});
 
+const unknownReleaseData = {units: [{id:"pr-unknown", journey:{status:"release-unknown", age_min:0, since_min:0, split_min:{}, rounds:0}}],
+  front:{release:{prod_sha:null}, errors:{}}, release_train:{}};
+const unknownReleaseView = load(unknownReleaseData);
+const ordersHtml = unknownReleaseView.ctx.__dash.MODULES.find(m=>m.id==="orders").render(unknownReleaseData);
+const releaseHtml = unknownReleaseView.ctx.__dash.MODULES.find(m=>m.id==="release").render(unknownReleaseData);
+if (!ordersHtml.includes("未测")) throw new Error("unknown unit release state is not shown as 未测");
+if (!releaseHtml.includes("未测")) throw new Error("unknown production SHA is not shown as 未测");
+
 // A paused pipeline must remain visible while its last scorecard sample ages past the stale bound.
 const sampledAt = new Date(Date.now() - 901000).toISOString();
 const pausedStale = {generated: new Date().toISOString(), config: {tick_seconds: 120}, standards: {
