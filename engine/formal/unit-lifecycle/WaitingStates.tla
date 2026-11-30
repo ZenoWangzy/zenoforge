@@ -201,6 +201,7 @@ KnownHeld == {
   , "held/footprint-snapshot-unknown"
   , "held/invalid-claim-key"
   , "held/live-worker"
+  , "held/model-policy-refused"
   , "held/open-PR-census-unknown"
   , "held/open-PR-for-issue"
   , "held/placement-refused"
