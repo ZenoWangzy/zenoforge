@@ -75,7 +75,7 @@ jq -n '{units: [range(0;8) | {id:("p-"+tostring),stage:"implement-pending"}]}' >
 rm -f "$walked" "$marker"; : > "$LOG"
 register_new_issues 0
 grep -Fq 'intake held: startable pending 8 meets target 8 (live 0 max 8)' "$LOG" || fail 'held line text changed or missing'
-[[ ! -e "$walked" ]] || fail 'a held pass did candidate work'
+jq -e 'all(.units[]; .id != "issue-900")' "$UNITS" >/dev/null || fail 'a full buffer admitted an ordinary candidate'
 [[ -s "$marker" ]] || fail 'a held pass left no marker'
 printf '%s\n' 2026-11-07T00:00:00Z > "$marker"
 register_new_issues 0
@@ -137,4 +137,13 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
 (( rc != 0 )) || fail 'a jq failure returned zero'
 [[ "$(stat_of)" == "$before" ]] && cmp -s "$UNITS" "$test_env_root/units.keep" || fail 'a jq failure touched the ledger'
 [[ -z "$(temps)" ]] || fail "temp file left behind: $(temps)"
+(
+  CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0}}'
+  jq -n '{units:[range(1;17) | {id:("issue-"+tostring),issue:.,stage:"implement-pending",labels:[],created_at:"2026-11-01T00:00:00Z"}]}' > "$UNITS"
+  intake_candidates() { printf '900\tpr\tpriority\t["reporter:miuco"]\t%s\n' "$(printf '%s' '{"number":900,"state":"OPEN","subIssuesSummary":{"total":0},"labels":[{"name":"ready-for-agent"},{"name":"reporter:miuco"}]}' | base64 -w0)"; }
+  issue_unit_task() { printf '%s\n' '{"task":"fixture","body_blocked_by":[],"labels":["ready-for-agent","reporter:miuco"]}'; }
+  register_new_issues 0
+  jq -e 'any(.units[]; .id=="issue-900") and (.units | length) == 17' "$UNITS" >/dev/null || fail 'a full ordinary buffer excluded the priority issue'
+  [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-900 ]] || fail 'new priority issue did not dispatch before older ordinary issues'
+)
 echo 'intake-wip.test.sh: pass'

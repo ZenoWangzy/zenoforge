@@ -117,15 +117,15 @@ intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序�
         jqf -c --arg lane "${query_lanes[$index]}" '.[] | . + {lane:$lane}' "${query_files[$index]}" || true
       done
     } | jqf -cs '.' | (issue_rest_with_context intake_gh_read || { say 'intake dependency context unavailable'; printf '[]\n'; }) \
-      | INTAKE_AGING_HOURS="$aging_hours" PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 "$HERE/intake_rows.py" | tee "$query_dir/rows.json" | jqf -c 'group_by(.number)[] | sort_by(.lane) | .[0]' | intake_priority_open_unlabelled_candidates "$intake_judge_started" "$intake_judge_budget" | jqf -sr --argjson skip "$skip_labels" '
-      def rank: [.labels[].name] as $n
+      | INTAKE_AGING_HOURS="$aging_hours" PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 "$HERE/intake_rows.py" | tee "$query_dir/rows.json" | jqf -c 'group_by(.number)[] | sort_by(.lane) | .[0]' | intake_priority_open_unlabelled_candidates "$intake_judge_started" "$intake_judge_budget" | jqf -L "$ENGINE_ROOT/engine" --slurpfile priority "$ENGINE_ROOT/engine/state/hand-priority.json" -sr --argjson skip "$skip_labels" '
+      import "intake-priority-policy" as p; def rank: [.labels[].name] as $n
         | if ($n | index("founder-test")) then 0 elif ($n | index("priority:top")) then 1
           elif ($n | index("critical-path")) then 2  # 批次 STATE 的关键路径（#4363）：排在普通功能前、遗留后
           elif ($n | index("focus")) then 3 elif ($n | index("finish-first")) then 4 elif ($n | index("bug")) then 5
           elif ($n | index("legacy")) then 7 else 6 end;
       def aged_rank: rank as $value | if $value > 0 and ._aged then $value - 1 else $value end;  # intake_rows.py sets _aged
       map(select(([.labels[].name] - $skip) == [.labels[].name]))
-      | sort_by([aged_rank, ._ready_since_epoch, (if ._auto_filed then 1 else 0 end), -.number])
+      | sort_by([(if (($priority[0].teammate_pr_authors // []) | length) > 0 or ($priority[0].reporter_label // "") != "" then (p::intake_dispatch_tier(. + {issue:.number}; $priority[0]) | if . < 3 then . else 3 end) else 3 end), aged_rank, ._ready_since_epoch, (if ._auto_filed then 1 else 0 end), -.number])
       | .[] | "\(.number)\t\(.lane)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\({number,title,body,state,labels,createdAt,subIssuesSummary,blockedBy} | @base64)\t\(.updatedAt // .updated_at // "")"'
     intake_skip_label_report "$query_dir/rows.json" "$skip_labels"
     if (( valid_queries == expected_queries && ${#query_files[@]} == expected_queries )); then : >"$cache_valid_tmp"; fi
@@ -248,7 +248,7 @@ register_new_issues_pass() {
   local cached_prs busy_prs issue64
   local existing_only="${1:-0}" only_pred=0 ids lookup handoff_rows matches ids_state pr_number known_prs known_failed hotfix_prs prior_worktree prior_reason episode_hash related_id related_hash unsafe_clones
   local issue_json parent_reason parent_status parent_step parent_transition_status intake_footprint_owners='[]' intake_candidate_json intake_candidate_scope intake_candidate_stage intake_conflict state_read_status state_read_value
-  local refill_mode="${2:-false}" free_slots ready_buffer target_pending max_refill upstream_room intake_walk_refill=false; [[ "$refill_mode" != true ]] || intake_walk_refill=true
+  local refill_mode="${2:-false}" free_slots ready_buffer target_pending max_refill upstream_room priority_only=0 priority_pending=0 priority_upstream=0 reporter_label='' intake_walk_refill=false; [[ "$refill_mode" != true ]] || intake_walk_refill=true
   local intake_budget intake_left intake_started=$SECONDS step_started=$SECONDS candidate_started full_at now fresh_seconds existing_issue issue_updated_at intake_walked=0 intake_cached=0 intake_walk_started=$SECONDS
   local l_ambiguous wait_ops='' wait_ops_on=1 ix_sig='' ix_ok=0 cx_src=$'\001' cx_ok=0 lookup_fast=0 known_prs known_list=() hotfix_prs l_amb l_hot l_count l_first_pr l_first_head l_ids l_hotpath row_consumed lookup_rc
   local -A ix_issue=() ix_branch=() ix_pr=() ix_ref=() cx_issue=() cx_has=() cx_hotnum=() cx_bynum=(); local -a ix_id=() ix_stage=() ix_prn=() ix_ep=() ix_prnum=() ix_iany=() cx_num=() cx_amb=() cx_hotf=() cx_head=() cx_ent=() cx_entf=()
@@ -309,7 +309,7 @@ register_new_issues_pass() {
     ready_buffer="$(jqf -r --argjson max "$MAX" '.issue_intake.ready_buffer // $max' <<<"$CFG")"; [[ "$ready_buffer" =~ ^[0-9]+$ ]] || ready_buffer="$MAX"
     target_pending=$(( MAX - live + ready_buffer ))
     want=$(( target_pending - pending ))
-    (( want > 0 )) || { intake_hold_mark; say "intake held: startable pending $pending meets target $target_pending (live $live max $MAX)"; return 0; }
+    (( want > 0 )) || { intake_hold_mark; say "intake held: startable pending $pending meets target $target_pending (live $live max $MAX)"; intake_priority_buffer_room || return 0; }
   fi
   upstream="$(jqf "[.units[] | select(.stage | test(\"^(implement|review|rereview|repair)(-pending)?$\")) $(intake_eligible_filter)] | length" "$UNITS")"
   total_upstream="$(jqf '[.units[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))] | length' "$UNITS")"
@@ -317,7 +317,7 @@ register_new_issues_pass() {
   (( total_room > 0 )) || { intake_hold_mark; say "intake held: $total_upstream total units upstream (ceiling $((2 * max_up)))"; return 0; }
   (( want <= total_room )) || want=$total_room
   ready_q="$(jqf '[.units[] | select(.stage=="ready-to-merge" or .stage=="landing")] | length' "$UNITS")"
-  upstream_room=$(( max_up - upstream ))
+  upstream_room=$(( max_up - upstream )); if (( upstream_room <= 0 && ! priority_only )); then intake_priority_buffer_room || :; fi; (( ! priority_only )) || upstream_room=$(( max_up - priority_upstream ))
   # 合并车道约束时仍只收阻塞在前置上的 issue；与旧路径相同，这种解阻候选不受 max_upstream 限制。
   if (( ready_q >= max_ready )); then
     say "intake held: $ready_q units wait to merge (max_ready $max_ready); the merge lane is the constraint; predecessors still admitted"
@@ -326,7 +326,7 @@ register_new_issues_pass() {
     want=$upstream_room
   fi
   (( want > 0 )) || { intake_hold_mark; say "intake held: $upstream units upstream (max_upstream $max_up)"; return 0; }
-  rm -f -- "$A/intake-held-since"
+  (( priority_only )) || rm -f -- "$A/intake-held-since"
   # 只按可启动 pending 计目标；footprint 重叠只排序（dispatch 先派不重叠的），不再筛掉候选。
   # 已有 open PR 的 issue 不再收（#3957 已由 #3958 实现，分支名却不是 agent/issue-N）：看分支、标题和正文里是否提到它。
   # Now (intake_open_pr_holds): the branch is agent/issue-N, or a body line starts with Refs/Fixes/Closes/Resolves #N. A title or prose mention holds nothing.
@@ -361,7 +361,7 @@ register_new_issues_pass() {
   (( existing_only )) || intake_skip_cache_load; intake_walk_started=$SECONDS # the existing walk never reads the skip cache
   while IFS=$'\t' read -r n lane title labels issue64 issue_updated_at; do
     intake_step_at=$SECONDS; [[ "$n" =~ ^[0-9]+$ ]] || { intake_skip badrow; continue; }; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then walk_broke="$n"; break; fi
-    if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "" "$n"; then intake_skip aged-pr-reserved; continue; fi
+    if (( priority_only )) && ! jqf -e --arg label "$reporter_label" 'index($label) != null' <<<"${labels:-[]}" >/dev/null; then continue; fi; if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "" "$n"; then intake_skip aged-pr-reserved; continue; fi
     [[ -z "${intake_seen_candidates[$n]:-}" ]] || continue
     intake_seen_candidates[$n]=1
     (( added < want )) || break

@@ -257,3 +257,17 @@ handoff_include_pr() { # fallback after a failed census: inspect only a known PR
     HANDOFF_PR_CENSUS="$(jqf -c --slurpfile row <(printf '%s' "$row") '. + [$row[0]]' <<<"${HANDOFF_PR_CENSUS:-[]}")"
   fi
 }
+
+intake_priority_buffer_room() {
+  local counts
+  reporter_label="$(jqf -r '.reporter_label // ""' "$ENGINE_ROOT/engine/state/hand-priority.json")" || return 1
+  [[ -n "$reporter_label" ]] || return 1
+  counts="$(jqf -L "$ENGINE_ROOT/engine" --slurpfile config "$ENGINE_ROOT/engine/state/hand-priority.json" -r "import \"intake-priority-policy\" as p; [.units[] $(intake_eligible_filter)] as \$eligible | "'
+    [([$eligible[] | select(.stage | test("-pending$")) | select(p::intake_dispatch_tier(.; $config[0]) < 3)] | length),
+       ([$eligible[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))
+         | select(((.stage | endswith("-pending")) | not) or p::intake_dispatch_tier(.; $config[0]) < 3)] | length)] | @tsv' "$UNITS")" || return 1
+  read -r priority_pending priority_upstream <<<"$counts"
+  priority_only=1
+  want=$(( MAX - priority_pending ))
+  (( want > 0 ))
+}
