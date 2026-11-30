@@ -23,7 +23,10 @@ function renderFragments(repo, target, directory, heading) {
   const entries = fragments(fragmentDir).map((file) => (
     relocateLinks(read(path.join(fragmentDir, file)).trim(), fragmentDir, path.dirname(baseFile))
   ));
-  return read(baseFile).trimEnd() + (entries.length ? `\n\n${heading}\n${entries.join('\n')}` : '') + '\n';
+  const source = read(baseFile);
+  const renderedSection = source.lastIndexOf(`\n\n${heading}\n`);
+  const base = renderedSection === -1 ? source : source.slice(0, renderedSection);
+  return base.trimEnd() + (entries.length ? `\n\n${heading}\n${entries.join('\n')}` : '') + '\n';
 }
 
 export function renderPractices(repo = repoRoot) {

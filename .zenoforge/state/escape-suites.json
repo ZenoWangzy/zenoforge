@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "packages": {
+    "engine": [
+      {
+        "test": "engine/land-admit-cache-property.test.mjs",
+        "command": [
+          "node",
+          "--test",
+          "engine/land-admit-cache-property.test.mjs"
+        ]
+      },
+      {
+        "test": "engine/lib.d/transport-wrapper-property.test.mjs",
+        "command": [
+          "node",
+          "--test",
+          "engine/lib.d/transport-wrapper-property.test.mjs"
+        ]
+      },
+      {
+        "test": "engine/mac-autopilot/scheduler.d/scheduler-scope-library-property.test.mjs",
+        "command": [
+          "node",
+          "--test",
+          "engine/mac-autopilot/scheduler.d/scheduler-scope-library-property.test.mjs"
+        ]
+      }
+    ]
+  }
+}
