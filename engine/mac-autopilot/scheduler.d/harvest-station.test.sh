@@ -91,6 +91,24 @@ grep -Eq 'lock_wait=[1-9]' "$LOG" || fail "the lock wait was not measured: $(cat
 rm -rf "$SCHED_LOCK"
 
 reset
+harvest_workers_saved="$(declare -f harvest_workers)"
+harvest_workers() {
+  printf '%s\n' 'harvest bound spent' >> "$calls"
+  HARVEST_STATION_DEADLINE=$SECONDS
+  mkdir "$SCHED_LOCK"
+  printf '%s\n' "$$" > "$SCHED_LOCK/pid"
+}
+harvest_station_tick
+eval "$harvest_workers_saved"
+grep -Fxq 'precheck_harvest' "$calls" || fail "precheck_harvest did not run after the harvest bound: $(cat "$calls")"
+grep -Fxq 'recover_orphans' "$calls" || fail "recover_orphans did not run after the harvest bound: $(cat "$calls")"
+! grep -q 'ran without the ledger lock' "$calls" || fail "a local follow-up ran without the ledger lock: $(cat "$calls")"
+[[ "$(awk '$0 == "precheck_harvest" { print NR; exit }' "$calls")" -lt "$(awk '$0 == "harvest bound spent" { print NR; exit }' "$calls")" ]] \
+  || fail "precheck_harvest ran after the harvest bound: $(cat "$calls")"
+[[ "$(awk '$0 == "recover_orphans" { print NR; exit }' "$calls")" -lt "$(awk '$0 == "harvest bound spent" { print NR; exit }' "$calls")" ]] \
+  || fail "recover_orphans ran after the harvest bound: $(cat "$calls")"
+
+reset
 harvest_workers_real="$(declare -f harvest_workers)"
 touch "$td/hold"
 harvest_workers() { : >> "$td/in-pass"; while [[ -e "$td/hold" ]]; do read -t 0.1 <> <(:) || :; done; eval "${harvest_workers_real#harvest_workers ()}"; }
