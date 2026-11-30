@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
-HAND_PRIORITY_STATE="$(mktemp)"; jq '. + {"reporter_label":"reporter:miuco","teammate_pr_authors":["shiyao731","1661253700-droid"]}' "$(dirname -- "${BASH_SOURCE[0]}")/../state/hand-priority.json" > "$HAND_PRIORITY_STATE"; export HAND_PRIORITY_STATE
+HAND_PRIORITY_STATE="$(mktemp)"; jq '. + {"reporter_label":"reporter:example","teammate_pr_authors":["teammate-a","teammate-b"]}' "$(dirname -- "${BASH_SOURCE[0]}")/../state/hand-priority.json" > "$HAND_PRIORITY_STATE"; export HAND_PRIORITY_STATE
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fixture="$test_env_root/intake-auto-filed"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
@@ -88,7 +88,7 @@ jq -cn --arg aged "$aged_at" --arg band_old "$band_old_at" \
     {number:702,title:"fresh bug",state:"OPEN",labels:[{name:"ready-for-agent"},{name:"bug"}],createdAt:$priority_fresh,updatedAt:$priority_fresh},
     {number:714,title:"older normal",state:"OPEN",labels:[{name:"ready-for-agent"}],createdAt:$band_old,updatedAt:$band_old},
     {number:715,title:"newer normal",state:"OPEN",labels:[{name:"ready-for-agent"}],createdAt:$fresh,updatedAt:$fresh},
-    {number:716,title:"priority report",state:"OPEN",labels:[{name:"ready-for-agent"},{name:"reporter:miuco"}],createdAt:$priority_fresh,updatedAt:$priority_fresh}
+    {number:716,title:"priority report",state:"OPEN",labels:[{name:"ready-for-agent"},{name:"reporter:example"}],createdAt:$priority_fresh,updatedAt:$priority_fresh}
   ]' > "$INTAKE_ISSUES_FILE"
 for entry in "701:$aged_at" "702:$priority_fresh_at" "714:$band_old_at" "715:$fresh_band_at"; do
   issue="${entry%%:*}"
