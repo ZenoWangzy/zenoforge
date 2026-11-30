@@ -21,6 +21,7 @@ states = Path(sys.argv[2])
 (states / "5.json").write_text(json.dumps({"expected_packages": ["packages/example/nested/", "docs/"]}))
 (states / "8.json").write_text("not json")
 (states / "10.json").write_text(json.dumps({"expected_paths": ["engine/mac-autopilot/scheduler.sh"]}))
+(states / "13.json").write_text(json.dumps({"expected_packages": [None]}))
 units = [
     {"id": "pr-diff", "issue": 1, "footprint_source": "pr-diff", "footprint": ["new/path"]},
     {"id": "write-end", "issue": 2, "history": [{"stage": "write-end", "result": '["new/actual"]'}]},
@@ -34,6 +35,13 @@ units = [
     {"id": "float-issue", "issue": 10.0},
     {"id": "null-history", "issue": 11, "history": [None, {"stage": "implement"}]},
     {"id": "pr-null-history", "issue": 12, "footprint_source": "pr-diff", "footprint": ["new/pr"], "history": [None, {"stage": "implement"}]},
+    {"id": "invalid-packages", "issue": 13},
+    {"id": "string-history", "issue": 14, "footprint": ["engine/mac-autopilot/scheduler.sh"], "history": ["legacy", {"stage": "implement"}]},
+    {"id": "escape\\name", "issue": 15, "footprint_source": "pr-diff", "footprint": ["new/a"]},
+    {"id": "escape\nline", "issue": 16, "footprint_source": "pr-diff", "footprint": ["new/b"]},
+    {"id": "nul\u0000id", "issue": 17, "footprint_source": "pr-diff", "footprint": ["new/c"]},
+    {"id": "multi-json", "issue": 18, "footprint": ["engine/mac-autopilot/scheduler.sh"], "history": [{"stage": "write-end", "result": '["new/first"]\n["new/second"]'}]},
+    {"id": "boolean-footprint", "issue": 19, "footprint": True},
 ]
 for unit in units:
     unit.setdefault("task", "work")
@@ -53,17 +61,22 @@ active_footprint_snapshot() { printf '[]\n'; }
 expected="$fixture/expected.jsonl"
 : > "$expected"
 while IFS= read -r unit; do
-  id="$(jq -r .id <<<"$unit")"
+  id="$(jq -r '[.id] | @tsv' <<<"$unit")"
   scope="$(scheduler_footprint "$unit")"
+  scope="$(jq -cs '.[0]' <<<"$scope")"
   jq -cn --arg id "$id" --argjson scope "$scope" '{id:$id,stage:"implement-pending",footprint:$scope}' >> "$expected"
-done < <(jq -c '.units[0:12][]' "$UNITS")
+done < <(jq -c '.units[0:19][]' "$UNITS")
 intake_footprint_snapshot > "$fixture/actual.json"
 jq -s 'sort_by(.id)' "$expected" > "$fixture/expected.json"
 jq 'sort_by(.id)' "$fixture/actual.json" > "$fixture/sorted.json"
 cmp "$fixture/expected.json" "$fixture/sorted.json" || { echo 'FAIL: batched footprint decisions differ from the existing resolver' >&2; exit 1; }
-jq -e 'length == 12 and any(.[]; .id == "pr-diff" and .footprint == ["new/path"]) and any(.[]; .id == "write-end" and .footprint == ["new/actual"]) and any(.[]; .id == "empty" and .footprint == [])' "$fixture/actual.json" >/dev/null
+jq -e 'length == 19 and any(.[]; .id == "pr-diff" and .footprint == ["new/path"]) and any(.[]; .id == "write-end" and .footprint == ["new/actual"]) and any(.[]; .id == "empty" and .footprint == []) and any(.[]; .id == "invalid-packages" and .footprint == null) and any(.[]; .id == "multi-json" and .footprint == ["new/first"])' "$fixture/actual.json" >/dev/null
 if ( SCHEDULER_SCOPE_LIB_DIR="$fixture/missing"; intake_footprint_snapshot >/dev/null 2>&1 ); then
   echo 'FAIL: intake proceeded without its scope policy' >&2
+  exit 1
+fi
+if ( jqf() { [[ "${1:-}" != -j || "${2:-}" != to_entries* ]] || return 42; command jq "$@"; }; intake_footprint_snapshot >/dev/null 2>&1 ); then
+  echo 'FAIL: intake accepted a failed fallback list' >&2
   exit 1
 fi
 printf 'PASS: batched intake scopes match existing dispatch decisions\n'

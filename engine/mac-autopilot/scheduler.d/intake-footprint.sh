@@ -1,10 +1,11 @@
 intake_footprint_snapshot() {
-  local tmpdir active active_file owners_file candidates_file fallback_file scope_file unit index rows
+  local tmpdir active active_file owners_file candidates_file fallback_file fallback_input scope_file unit index rows
   tmpdir="$(mktemp -d)" || return 1
   active_file="$tmpdir/active-owners.json"
   owners_file="$tmpdir/owners.json"
   candidates_file="$tmpdir/candidates.jsonl"
   fallback_file="$tmpdir/fallback.jsonl"
+  fallback_input="$tmpdir/fallback-input"
   scope_file="$tmpdir/scope.json"
   active="$(active_footprint_snapshot)" || { rm -rf -- "$tmpdir"; return 1; }
   jqf -c 'map({id,stage,footprint})' <<<"$active" > "$active_file" \
@@ -17,14 +18,17 @@ intake_footprint_snapshot() {
     | select(((.history // [] | last // {}) as $last
         | $last.stage == "supervisor-escalated"
           and (($last.result // "") | startswith("size admission:"))) | not)
+    | select((([.id] | @tsv) | gsub("\u0000"; "")) != "")
     | . as $u
     | (if .footprint_source == "pr-diff" and (.footprint | type) == "array" and (.footprint | length) > 0 then null
-       else ([.history[]? | select(.stage == "write-end") | .result] | last // null) end) as $last
-    | (if ($last | type) == "string" then try ($last | fromjson) catch null else $last end) as $actual
-    | (if .footprint_source == "pr-diff" and (.footprint | type) == "array" and (.footprint | length) > 0 then .footprint
+       else (try ([.history[]? | select(.stage == "write-end") | .result] | last // null) catch null) end) as $last
+    | (if ($last | type) == "string" then try [true, ($last | fromjson)] catch [false, null] else [true, $last] end) as $decoded
+    | $decoded[1] as $actual
+    | (if $decoded[0] == false then null
+       elif .footprint_source == "pr-diff" and (.footprint | type) == "array" and (.footprint | length) > 0 then .footprint
        elif ($actual | type) == "array" and ($actual | length) > 0 then $actual
-       elif ((.footprint // []) | length) > 0 then .footprint else null end) as $scope
-    | {id,stage,scope:$scope,
+       elif (try (((.footprint // []) | length) > 0) catch false) then .footprint else null end) as $scope
+    | {id: (([.id] | @tsv) | gsub("\u0000"; "")),stage,scope:$scope,
        preserve:((.footprint_source == "pr-diff" and (.footprint | type) == "array" and (.footprint | length) > 0)
          or (($actual | type) == "array" and ($actual | length) > 0)),
        unit:(if $scope == null then $u else null end)}]' "$UNITS" > "$candidates_file" \
@@ -33,13 +37,14 @@ intake_footprint_snapshot() {
     (scheduler_scope_lib selection-scope) || { rm -rf -- "$tmpdir"; return 1; }
   fi
   : > "$fallback_file"
+  jqf -j 'to_entries[] | select(.value.scope == null) | (.key|tostring),"\u0000",(.value.unit|tojson),"\u0000"' "$candidates_file" > "$fallback_input" \
+    || { rm -rf -- "$tmpdir"; return 1; }
   while IFS= read -r -d '' index && IFS= read -r -d '' unit; do
     scheduler_footprint "$unit" > "$scope_file" \
       || { rm -rf -- "$tmpdir"; return 1; }
-    printf '{"index":%s,"scope":' "$index" >> "$fallback_file"
-    cat "$scope_file" >> "$fallback_file"
-    printf '}\n' >> "$fallback_file"
-  done < <(jqf -j 'to_entries[] | select(.value.scope == null) | (.key|tostring),"\u0000",(.value.unit|tojson),"\u0000"' "$candidates_file")
+    jqf -cs --argjson index "$index" '{index:$index,scope:.[0]}' "$scope_file" >> "$fallback_file" \
+      || { rm -rf -- "$tmpdir"; return 1; }
+  done < "$fallback_input"
   rows="$(jqf -c --slurpfile fallback "$fallback_file" '
     ($fallback | map({key:(.index|tostring),value:.scope}) | from_entries) as $by
     | to_entries | map(.key as $i | .value | if .scope == null then .scope=$by[($i|tostring)] | .preserve=true else . end | del(.unit))' "$candidates_file")" \
