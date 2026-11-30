@@ -52,7 +52,12 @@ case "${1:-} ${2:-}" in
     printf 'gh: HTTP %s: gateway error (https://api.github.com/graphql)\n' "$GH_STUB_STATUS" >&2
     exit 1 ;;
   'api repos/fixture/repo/issues/7')
-    printf '%s\n' '{"number":7,"title":"Task","body":"body","state":"open","labels":[{"name":"ready-for-agent"}]}' ;;
+    issue='{"number":7,"title":"Task","body":"body","state":"open","labels":[{"name":"ready-for-agent"}],"user":{"login":"reader"},"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","html_url":"https://github.com/fixture/repo/issues/7","closed_at":null,"state_reason":null}'
+    if [[ -n "${GH_ISSUE_NULL:-}" ]]; then
+      jq -c --arg field "$GH_ISSUE_NULL" '.[$field] = null' <<< "$issue"
+    else
+      printf '%s\n' "$issue"
+    fi ;;
   'api repos/fixture/repo/issues/7/comments?'*)
     printf '%s\n' '[{"body":"note","created_at":"2026-11-29T00:00:00Z","user":{"login":"reader"}}]' ;;
   'api repos/fixture/repo/pulls?'*)
@@ -73,7 +78,12 @@ case "${1:-} ${2:-}" in
         printf '%s\n' '{"total_count":2,"incomplete_results":false,"items":[{"number":7,"title":"First","labels":[]},{"number":10,"title":"Second","labels":[]}]}'
       fi
     elif [[ "$2" == *is%3Aissue* ]]; then
-      printf '%s\n' '{"total_count":1,"incomplete_results":false,"items":[{"number":7,"title":"Task","state":"open","labels":[{"name":"ready-for-agent"}]}]}'
+      stage='{"total_count":1,"incomplete_results":false,"items":[{"number":7,"title":"Task","state":"open","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","labels":[{"name":"ready-for-agent"}]}]}'
+      if [[ -n "${GH_STAGE_INCOMPLETE:-}" ]]; then
+        jq -c --arg field "$GH_STAGE_INCOMPLETE" 'del(.items[0][$field])' <<< "$stage"
+      else
+        printf '%s\n' "$stage"
+      fi
     elif [[ "$2" == *cursorcase* ]]; then
       printf '%s\n' '{"total_count":2,"incomplete_results":false,"items":[{"number":8,"pull_request":{"merged_at":"2026-11-28T00:00:00Z"}},{"number":9,"pull_request":{"merged_at":"2026-11-29T00:00:00Z"}}]}'
     else
@@ -201,6 +211,22 @@ assert json.loads(result.stdout) == {"number": 7, "state": "OPEN"}
 PY
 [[ "$(grep -c '^issue view ' "$GH_STUB_LOG")" == 2 ]]
 
+PYTHONPATH="$engine_dir/mac-autopilot" python3 - <<'PY'
+import json
+import os
+import gh_caller
+
+fields = "number,title,body,author,createdAt,updatedAt,url,closedAt,stateReason"
+args = ["gh", "issue", "view", "7", "--repo", "fixture/repo", "--json", fields]
+result = gh_caller.run_gh(args, capture_output=True, text=True)
+issue = json.loads(result.stdout)
+assert result.returncode == 0 and issue["author"]["login"] == "reader"
+assert issue["closedAt"] is None and issue["stateReason"] is None
+for field in ("created_at", "updated_at", "html_url"):
+    result = gh_caller.run_gh(args, capture_output=True, text=True, env={**os.environ, "GH_ISSUE_NULL": field})
+    assert result.returncode != 0 and not result.stdout, field
+PY
+
 : > "$GH_STUB_LOG"
 PYTHONPATH="$engine_dir/mac-autopilot" python3 - <<'PY'
 import json
@@ -245,6 +271,20 @@ stage = json.loads(result.stdout)["data"]["repository"]["a0"]
 assert stage["totalCount"] == 1 and stage["nodes"][0]["number"] == 7
 PY
 [[ "$(grep -c '^api graphql ' "$GH_STUB_LOG")" == 2 ]]
+
+PYTHONPATH="$engine_dir/mac-autopilot" python3 - <<'PY'
+import os
+import gh_caller
+
+query = 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){a0:issues(states:OPEN,labels:["ready-for-agent"],first:10,orderBy:{field:UPDATED_AT,direction:ASC}){totalCount nodes{number title createdAt updatedAt labels(first:100){nodes{name}}}}}}'
+for missing in ("created_at", "updated_at", "labels"):
+    for text_mode in (True, False):
+        result = gh_caller.run_gh(["gh", "api", "graphql", "-F", "owner=fixture", "-F", "name=repo", "-f", "query=" + query],
+                                  capture_output=True, text=text_mode, env={**os.environ, "GH_STAGE_INCOMPLETE": missing})
+        error = result.stderr if text_mode else result.stderr.decode()
+        assert result.returncode != 0 and not result.stdout
+        assert "REST issue search row is incomplete" in error and "HTTP 504" in error
+PY
 
 : > "$GH_STUB_LOG"
 PYTHONPATH="$engine_dir/mac-autopilot" python3 - <<'PY'

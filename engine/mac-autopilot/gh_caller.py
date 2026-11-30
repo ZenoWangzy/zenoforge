@@ -149,7 +149,9 @@ def run_with_fallback(command, options, script):
                     result = subprocess.CompletedProcess(command, 0, fallback.stdout, fallback.stderr)
                     record_metric(metrics, env, 0, True)
                     return result
-                result = subprocess.CompletedProcess(command, fallback.returncode, fallback.stdout, fallback.stderr)
+                separator = b"\n" if isinstance(result.stderr, bytes) else "\n"
+                stderr = separator.join((fallback.stderr.rstrip(), result.stderr))
+                result = subprocess.CompletedProcess(command, fallback.returncode, fallback.stdout, stderr)
         record_metric(metrics, env, result.returncode)
     if check and result.returncode:
         raise subprocess.CalledProcessError(result.returncode, command, output=result.stdout, stderr=result.stderr)
