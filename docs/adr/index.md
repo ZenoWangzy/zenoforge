@@ -46,6 +46,8 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
 | [0056](0056-factory-operation-config-precedence.md) | Factory-operation settings resolve from host files before engine defaults. | accepted | factory-operation config, hand priority, scheduling policy, ROI prices |
 
+| [0057](0057-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
+
 ## Added decisions
 
 | ADR | Decision | Status | Terms |

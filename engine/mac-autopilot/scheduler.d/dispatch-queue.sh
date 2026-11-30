@@ -199,6 +199,7 @@ dispatch_pending_pass() {
   dmark census
   [[ "$local_refill" == true ]] || ready_changes_requested_sweep
   dispatch_why_load
+  dispatch_failure_unpark_sweep || say 'dispatch failure unpark sweep did not complete'
   TICK_DISPATCH_LOCAL_REFILL="$local_refill"
   if [[ "$local_refill" != true ]] && declare -F advisor_harvest >/dev/null; then
     step_started=$SECONDS
