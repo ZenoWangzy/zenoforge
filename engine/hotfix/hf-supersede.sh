@@ -8,15 +8,14 @@ registry=$1 pr=$2 sha=$3
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/../config.sh"
 config=$(zf_config_file hotfix.json) || { echo 'hf-supersede: hotfix.json unavailable' >&2; exit 1; }
-data=$(cat "$config") || { echo 'hf-supersede: invalid build configuration' >&2; exit 1; }
-jq -e '.apply_dist | (.host | type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.@-]*$")) and (.host_env | type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.repo_env | type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.repo_home_relative | type == "string" and test("^[A-Za-z0-9_./-]+$") and (startswith("/") | not)) and (.package_dir | type == "string" and test("^[A-Za-z0-9_./-]+$") and (startswith("/") | not)) and (.container_path | type == "string" and test("^/[A-Za-z0-9_./-]+$")) and ([.install,.build] | all(.[]; type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\n") | not))))' <<<"$data" >/dev/null || { echo 'hf-supersede: invalid build configuration' >&2; exit 1; }
-mapfile -t fields < <(jq -r '.apply_dist | .host,.host_env,.repo_env,.repo_home_relative,.package_dir,.container_path' <<<"$data")
+jq -e '.apply_dist | (.host | type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_.@-]*$")) and (.host_env | type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.repo_env | type == "string" and test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.repo_home_relative | type == "string" and test("^[A-Za-z0-9_./-]+$") and (startswith("/") | not)) and (.package_dir | type == "string" and test("^[A-Za-z0-9_./-]+$") and (startswith("/") | not)) and (.container_path | type == "string" and test("^/[A-Za-z0-9_./-]+$")) and ([.install,.build] | all(.[]; type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\n") | not))))' "$config" >/dev/null || { echo 'hf-supersede: invalid build configuration' >&2; exit 1; }
+mapfile -t fields < <(jq -r '.apply_dist | .host,.host_env,.repo_env,.repo_home_relative,.package_dir,.container_path' "$config")
 host=${fields[0]} host_env=${fields[1]} repo_env=${fields[2]} repo_relative=${fields[3]} package=${fields[4]} target=${fields[5]%/}
 host=${!host_env:-$host}
 repo=${!repo_env:-$HOME/$repo_relative}
 [[ /$repo_relative/ != */../* && /$package/ != */../* && /$target/ != */../* ]] || { echo 'hf-supersede: invalid path' >&2; exit 1; }
-mapfile -t install < <(jq -r '.apply_dist.install[]' <<<"$data")
-mapfile -t build < <(jq -r '.apply_dist.build[]' <<<"$data")
+mapfile -t install < <(jq -r '.apply_dist.install[]' "$config")
+mapfile -t build < <(jq -r '.apply_dist.build[]' "$config")
 git -C "$repo" fetch -q origin main
 git -C "$repo" merge-base --is-ancestor "$sha" origin/main || { echo 'hf-supersede: SHA is not on main' >&2; exit 1; }
 stage=
