@@ -69,5 +69,5 @@ jobs:
       - if: always()
         run: |
           if [[ -n "${CLEAN_HOST_HOME:-}" ]]; then
-            rm -rf "$CLEAN_HOST_HOME" "$CLEAN_HOST_STUB_BIN"
+            rm -rf "$CLEAN_HOST_HOME" "$CLEAN_HOST_STUB_BIN" || { sleep 1; rm -rf "$CLEAN_HOST_HOME" "$CLEAN_HOST_STUB_BIN" || echo "::warning::could not remove $CLEAN_HOST_HOME; the runner discards it"; }
           fi
