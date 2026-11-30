@@ -43,7 +43,7 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0050](0050-target-attributes-for-size-admission.md) | Size admission excludes target-marked generated paths and records their changed lines separately. | accepted | size admission, generated path, target branch, `linguist-generated` |
 | [0051](0051-github-stage-label-model.md) | The shared issue and unit loops are model-checked at the GitHub stage-label writer, preserving known counterexamples. | accepted | GitHub stage label, issue loop, unit loop, shared transition writer, stale read |
 | [0058](0058-relanded-change-replay-proof.md) | A restored change must prove that a registered escape-test catches the original failure after replay. | accepted | re-land, main revert, escape-test, replay proof |
-| [0052](0052-dashboard-health-views-locks.md) | A full views pass renders the dashboard before health scoring under separate locks. | accepted | dashboard, health scoring, views lock, full views |
+| [0052](0052-dashboard-health-views-locks.md) | A full views pass renders the dashboard under its own lock when available, logs a held lock as skipped, and runs health under a separate lock. | accepted | dashboard, health scoring, views lock, full views |
 | [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
 
 ## Added decisions
