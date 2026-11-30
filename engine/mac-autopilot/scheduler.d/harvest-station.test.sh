@@ -95,9 +95,10 @@ selfcheck_ledger="$td/selfcheck-ledger"; : > "$selfcheck_ledger"
 self_check_harvest_stub="$(declare -f self_check_harvest)"
 self_check_harvest() { echo "self-check ledger locked=$SCHED_LOCK_HELD" >> "$selfcheck_ledger"; }
 harvest_workers_stub="$(declare -f harvest_workers)"
-harvest_workers() { HARVEST_STATION_DEADLINE=$SECONDS; mkdir "$SCHED_LOCK"; printf '%s\n' "$$" > "$SCHED_LOCK/pid"; }
+harvest_workers() { echo "harvest-started" >> "$selfcheck_ledger"; HARVEST_STATION_DEADLINE=$SECONDS; mkdir "$SCHED_LOCK"; printf '%s\n' "$$" > "$SCHED_LOCK/pid"; }
 harvest_station_tick
 eval "$harvest_workers_stub"; eval "$self_check_harvest_stub"
+[[ "$(head -n1 "$selfcheck_ledger")" == 'self-check ledger locked=true' ]] || fail "self_check_harvest did not run before harvest_workers: $(cat "$selfcheck_ledger")"
 grep -Fxq 'self-check ledger locked=true' "$selfcheck_ledger" || fail "a finished self-check did not reach the ledger when harvest_workers used the whole budget: $(cat "$selfcheck_ledger")"
 rm -rf "$SCHED_LOCK"
 
