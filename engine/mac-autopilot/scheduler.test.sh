@@ -918,7 +918,11 @@ tick_gh() {
           [[ -f "$TF/issues/$pred_n.json" ]] || continue
           pred_resp="$(command jq -c --argjson r "$pred_resp" '$r + {("i" + (.number | tostring)): {number, title, body: (.body // ""), state: (.state // "OPEN"), labels: {nodes: (.labels // [])}}}' "$TF/issues/$pred_n.json")"
         done
-        command jq -cn --argjson r "$pred_resp" '{data: {repository: $r}}'
+        if [[ "$*" == *'--jq .data.repository | to_entries'* ]]; then
+          command jq -cn --argjson r "$pred_resp" '$r | to_entries | map({key:(.key[1:]),value:{state:.value.state,labels:[.value.labels.nodes[]?.name]}}) | from_entries'
+        else
+          command jq -cn --argjson r "$pred_resp" '{data: {repository: $r}}'
+        fi
       else
         echo '{}'
       fi ;;
@@ -3258,7 +3262,7 @@ mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
 true & refill_dead_pid=$!; wait "$refill_dead_pid"
 command jq -n '{units:[
   {id:"issue-8802",lane:"direct-main",branch:"agent/issue-8802",task:"refill fixture task",footprint:[],stage:"implement-pending",history:[]},
-  {id:"issue-8801",issue:8801,lane:"direct-main",branch:"agent/issue-8801",task:"refill completed fixture task",stage:"implement",history:[]},
+  {id:"issue-8801",issue:8801,lane:"direct-main",branch:"agent/issue-8801",task:"refill completed fixture task",stage:"implement",labels:["reporter:miuco"],history:[]},
   {id:"issue-8804",lane:"direct-main",branch:"agent/issue-8804",task:"blocked refill fixture",body_blocked_by:[4321],stage:"implement-pending",history:[]},
   {id:"issue-8805",lane:"direct-main",branch:"agent/issue-8805",task:"handoff refill fixture",handoff_start_ref:"rescue",handoff_start_sha:"0123456789abcdef0123456789abcdef01234567",stage:"implement-pending",history:[]},
   {id:"issue-8806",lane:"direct-main",branch:"agent/issue-8806",task:"budget refill fixture",stage:"implement-pending",history:[
@@ -3284,7 +3288,8 @@ touch "$TF/allow-dispatch"
 budget_sample_epoch="$(date +%s)"
 budget_sample_reset=$((budget_sample_epoch + 3600))
 budget_sampled_at="$(date -u +%FT%TZ)"
-mkdir -p "$TF/agent-home/state"
+mkdir -p "$TF/agent-home/state" "$TF/issues"
+command jq -n '{number:8801,state:"OPEN",labels:[]}' > "$TF/issues/8801.json"
 budget_sample_minute="$((budget_sample_epoch / 60))"
 mkdir -p "$TF/agent-home/state/gh-budget-minute-$budget_sample_minute" \
   "$TF/agent-home/state/gh-budget-minute-$((budget_sample_minute + 1))"
@@ -3316,6 +3321,8 @@ command jq -e '.units | length==5
     echo 'scheduler.test.sh: refill tick did not dispatch the waiting unit without harvesting the worker report' >&2
     exit 1
   }
+command jq -e 'any(.units[]; .id=="issue-8801" and ((.labels // []) | index("reporter:miuco")) == null)' "$TF/supervisor/autopi/units.json" >/dev/null \
+  || { echo 'scheduler.test.sh: refill did not persist the removed reporter label' >&2; exit 1; }
 command jq -e 'any(.workers[]; .unit=="issue-8802" and .type=="implement" and .harvested!=true)' "$TF/supervisor/autopi/workers.json" >/dev/null \
   || { cat "$TF/tick.out" >&2; echo 'scheduler.test.sh: refill tick did not record the dispatched worker' >&2; exit 1; }
 command jq -e 'any(.workers[]; .unit=="issue-8801" and .harvested==true)' "$TF/supervisor/autopi/workers.json" >/dev/null \
@@ -3327,9 +3334,11 @@ fi
 refill_calls="$(tail -n +$((calls_before + 1)) "$TF/calls")"
 [[ "$(grep -Fc 'gh api rate_limit' <<<"$refill_calls" || true)" == 0 ]] \
   || { echo 'scheduler.test.sh: refill tick did not reuse its fresh rate-limit sample' >&2; exit 1; }
-if grep -E '^gh ' <<<"$refill_calls" | grep -Evq '^gh api rate_limit$' \
+refill_gh_calls="$(grep '^gh ' <<<"$refill_calls" || true)"
+if [[ "$(grep -c '^gh api graphql ' <<<"$refill_gh_calls" || true)" != 1 || "$refill_gh_calls" == *$'\n'* \
+  || "$refill_gh_calls" != *'i8801: issue(number: 8801) { state labels(first: 100) { nodes { name } } }'* ]] \
   || grep -Eq '^git fetch .* origin([[:space:]]|$)' <<<"$refill_calls"; then
-  printf '%s\n' "$refill_calls" >&2; echo 'scheduler.test.sh: refill tick touched GitHub or fetched a remote' >&2; exit 1
+  printf '%s\n' "$refill_calls" >&2; echo 'scheduler.test.sh: refill made an unexpected GitHub read or remote fetch' >&2; exit 1
 fi
 refill_worker_pid="$(command jq -r '.workers[] | select(.unit=="issue-8802" and .harvested!=true) | .pid' "$TF/supervisor/autopi/workers.json")"
 [[ "$refill_worker_pid" =~ ^[1-9][0-9]*$ ]] && kill -- "-$refill_worker_pid" 2>/dev/null || :
