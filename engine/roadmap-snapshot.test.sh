@@ -64,7 +64,7 @@ efficiency_metrics_record_implement_decision() { :; }
 record_implement_decision 2 dispatched implement-dispatch 'fixture admission allowed' zf-implement-2.service 2> "$AGENT_HOME/decision.log"
 jq -e '.implement_tick_decision.outcome == "dispatched" and (.implement_tick_decision.reason | contains("roadmap_snapshot=reused age_seconds=60 ttl_seconds=7200"))' "$STATE_DIR/2.json" >/dev/null
 grep -q 'roadmap_snapshot=reused' "$AGENT_HOME/decision.log"
-[[ "$(wc -l < "$AGENT_HOME/supervisor-inbox")" == 0 ]]
+[[ ! -e "$AGENT_HOME/supervisor-inbox" || "$(wc -l < "$AGENT_HOME/supervisor-inbox")" == 0 ]]
 
 assert_probe_falls_back() {
   local label="$1"
