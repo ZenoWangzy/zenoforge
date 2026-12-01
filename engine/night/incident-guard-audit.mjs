@@ -270,7 +270,7 @@ function checkSignature(guard) {
 }
 
 function semanticText(guard) {
-  return [guard.class, guard.what_happened, ...(guard.machine_checks ?? []).map((check) => check.why)]
+  return [guard.class, guard.what_happened]
     .filter(Boolean).join(' ').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
