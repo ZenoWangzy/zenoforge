@@ -19,7 +19,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from threading import Lock
 import arbiter_health, existing_walk_health, harvest_health, ledger_history, live_delivery, merge_wait, release_deps_health, metric_windows, fork_rate
-import line_holds, intake_laneless_health, wip_hold, flow_unstarted_health, gh_budget_health, ci_wall_health
+import line_holds, intake_laneless_health, wip_hold, flow_unstarted_health, gh_budget_health, ci_wall_health, dashboard_factory_live
 import release_age, ci_spend_health
 from cancel_audit import cancel_metrics, read_cancel_audit
 import release_batch
@@ -1496,7 +1496,8 @@ def main():
     except OSError:
         metrics["pipeline.orphan_prs"] = None
 
-    short_windows = metric_windows.fill(metrics, short_windows, criteria, SOURCE, args.hours); rows = health_standards.pause_idle(score(metrics, criteria, sample_counts, minimums, invalid_standards), line_holds.pause_state(agent_home))
+    pause_states = dashboard_factory_live.read_pause_states(os.environ.get("AUTOPILOT_PAUSE_FILE") or os.path.join(agent_home, "PAUSE"), os.path.join(os.environ.get("ZF_FACTORY_HOME") or os.environ.get("ZF_HOME") or agent_home, "PAUSE"), now.timestamp())
+    short_windows = metric_windows.fill(metrics, short_windows, criteria, SOURCE, args.hours); rows = health_standards.pause_idle(score(metrics, criteria, sample_counts, minimums, invalid_standards), pause_states)
     future_note = f" future_stamped={future_stamped}" if future_stamped else ""
     print(f"node health {now:%Y-%m-%dT%H:%MZ} window={args.hours:g}h tokens={tokens} runs={len(runs)}{future_note}")
     print(f"  {'node':<12} {'metric':<48} {'value':>7}  healthy  unhealthy  status")
@@ -1527,7 +1528,7 @@ def main():
             "sample_n": sample_counts.get(mid), "standard_basis": standard_bases.get(mid), **short_windows[mid], **({"detail": fork_detail} if mid == "host.fork_rate_root_max" else {"detail": delivery["details"]["first_round_rejections"]} if mid == ledger_history.REJECTION_ID else {"detail": ci_wall_health.detail_text(pr_wall_p90)} if mid == ci_wall_health.METRIC_ID else delivery_diagnostics.data_at(mid, delivery["details"]["rows_from"]))}
             for node, mid, desc, v, healthy, unhealthy, higher, status in rows]
         doc = {"generated": sampled_at, "generated_at": sampled_at,
-               "source_commit": source_commit(here), "paused": line_holds.pause_state(agent_home),
+               "source_commit": source_commit(here), "paused": ({key: pause_states["zenoforge_factory"][key] for key in ("since", "reason")} if pause_states["zenoforge_factory"]["paused"] is True else None),
                "window_hours": args.hours, "release_batch_info": {"failed_14d": metrics.get(release_batch.FAILED_14D)},
                "future_stamped": future_stamped, "github_budget": gh_budget_health.hourly_rollup(agent_home),
                "metrics": scorecard_metrics, "trend_metrics": [m for m in scorecard_metrics if "_30d" in m["id"]],

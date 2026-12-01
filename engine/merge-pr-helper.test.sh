@@ -58,6 +58,28 @@ assert_refuses() {
   output="$(cat "$fixture/gate-output")"
   [[ "$output" == *"refusing to merge PR #17: $expected"* ]] || fail "wrong refusal for $expected: $output"
 }
+assert_refusal_class() {
+  local reason="$1" class="$2" human_line="$3" fix="${4:-}" rc output
+  if merge_pr_refuse 17 "$reason" "$fix" > "$fixture/refusal-output" 2>&1; then
+    fail "refusal unexpectedly accepted $reason"
+  else
+    rc=$?
+  fi
+  [[ "$rc" == 1 ]] || fail "refusal returned $rc for $reason"
+  output="$(cat "$fixture/refusal-output")"
+  [[ "$output" == "$human_line"$'\nrefuse:merge-pr:'"$class" ]] || fail "wrong refusal class or human line for $reason: $output"
+}
+
+assert_refusal_class 'could not read the PR head' transient \
+  'refusing to merge PR #17: could not read the PR head; fix: retry; if it repeats check gh auth status, the network and the checkout path'
+assert_refusal_class 'pending checks: x' pending 'refusing to merge PR #17: pending checks: x'
+assert_refusal_class 'missing required checks: x' fix 'refusing to merge PR #17: missing required checks: x'
+assert_refusal_class 'failed checks: x' fix 'refusing to merge PR #17: failed checks: x'
+assert_refusal_class 'pending checks: x; missing required checks: y' fix \
+  'refusing to merge PR #17: pending checks: x; missing required checks: y'
+assert_refusal_class "PR CI has not completed all required test checks for $sha" fix \
+  "refusing to merge PR #17: PR CI has not completed all required test checks for $sha; fix: wait for PR CI to pass on this head, then rerun tools/merge-pr.sh <pr>" \
+  'wait for PR CI to pass on this head, then rerun tools/merge-pr.sh <pr>'
 
 : > "$fixture/gh-calls"
 PR_HEAD="$sha"

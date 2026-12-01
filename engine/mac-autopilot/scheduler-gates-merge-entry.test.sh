@@ -69,8 +69,23 @@ error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$L
 [[ "$error_line" == *'GraphQL denied token=[REDACTED] Bearer [REDACTED] more detail '* ]] || fail "merge error was missing or not redacted: $error_line"
 [[ "$error_line" != *fixture_secret_value* && "$error_line" != *'Bearer abc'* ]] || fail 'merge error leaked a token'
 error_text="${error_line#*synchronous squash merge failed: }"; error_text="${error_text%)}"
+error_text="${error_text%; class=*}"
 [[ ${#error_text} == 300 ]] || fail "merge error was not limited to 300 characters: ${#error_text}"
 [[ "$(field pr-clean .stage)" == ready-to-merge ]] || fail 'failed merge did not remain ready to retry'
+
+units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
+: > "$LOG"
+land_merge_pr() { printf 'refusing to merge PR #21: pending checks: suite\nrefuse:merge-pr:pending\n' >&2; return 1; }
+merge_entry
+eval "$real_land_merge_pr"
+error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$LOG")"
+[[ "$error_line" == *'; class=pending)'* ]] || fail "pending refusal class was absent from the lane log: $error_line"
+[[ "$(jq -r '[.units[] | select(.id=="pr-clean") | (.history // [])[] | select(.stage=="merge-refused" and .result=="class=pending")] | length' "$UNITS")" == 1 ]] \
+  || fail "pending refusal did not write exactly one history event: $(field pr-clean .history)"
+[[ "$(merge_lane_refusal_class $'refuse:merge:head-moved:1111111111111111111111111111111111111111')" == transient ]] \
+  || fail 'head-moved was not classified as transient'
+[[ "$(merge_lane_refusal_class 'refusal text without a token')" == other ]] \
+  || fail 'untagged refusal text was not classified as other'
 
 partial_lane_dir="$fixture/partial-engine/mac-autopilot/scheduler.d"
 mkdir -p "$partial_lane_dir"
