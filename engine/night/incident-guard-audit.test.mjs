@@ -88,6 +88,10 @@ test('guard audit reports historical drift, missing targets, and duplicate check
     }]),
     guard('duplicate-a', [duplicatedCheck], 'duplicate class', 'same failure'),
     guard('duplicate-b', [duplicatedCheck], 'duplicate class', 'same failure'),
+    guard('duplicate-variant', [{
+      ...duplicatedCheck,
+      command: ['node', '${REPO_DIR}/engine/present.test.mjs', 'variant'],
+    }], 'duplicate class', 'same failure'),
     guard('near-a', [duplicatedCheck], 'approval failure', 'approval step is missing'),
     guard('near-b', [duplicatedCheck], 'approval failures', 'approval step is missing'),
     guard('semantic-a', [{
@@ -163,6 +167,7 @@ test('guard audit reports historical drift, missing targets, and duplicate check
   assert.deepEqual(audit.nearDuplicates, [
     { kind: 'near', guards: ['argv-boundary-a', 'argv-boundary-b'] },
     { kind: 'exact', guards: ['duplicate-a', 'duplicate-b'] },
+    { kind: 'near', guards: ['duplicate-a', 'duplicate-b', 'duplicate-variant'] },
     { kind: 'near', guards: ['near-a', 'near-b'] },
     { kind: 'near', guards: ['semantic-a', 'semantic-b'] },
   ]);
