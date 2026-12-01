@@ -290,42 +290,37 @@ function textSimilarity(left, right) {
 }
 
 function duplicateGroups(incidents) {
-  const buckets = new Map();
-  for (const guard of incidents) {
-    if (!(guard.machine_checks?.length)) continue;
-    const signature = checkSignature(guard);
-    const group = buckets.get(signature) ?? [];
-    group.push(guard);
-    buckets.set(signature, group);
-  }
-  const results = [];
-  for (const guards of buckets.values()) {
-    if (guards.length < 2) continue;
-    const parent = guards.map((_, index) => index);
-    const root = (index) => parent[index] === index ? index : (parent[index] = root(parent[index]));
-    // ponytail: near-duplicate scan requires the same check signature; add broader candidate grouping if real duplicates vary assertions.
-    for (let left = 0; left < guards.length; left += 1) {
-      for (let right = left + 1; right < guards.length; right += 1) {
-        if (textSimilarity(semanticText(guards[left]), semanticText(guards[right])) >= 0.88) {
-          parent[root(right)] = root(left);
-        }
+  const guards = incidents.filter((guard) => guard.machine_checks?.length).map((guard) => ({
+    guard,
+    description: semanticText(guard),
+    signature: checkSignature(guard),
+  }));
+  if (guards.length < 2) return [];
+  const parent = guards.map((_, index) => index);
+  const root = (index) => parent[index] === index ? index : (parent[index] = root(parent[index]));
+  for (let left = 0; left < guards.length; left += 1) {
+    for (let right = left + 1; right < guards.length; right += 1) {
+      if (textSimilarity(guards[left].description, guards[right].description) >= 0.88) {
+        parent[root(right)] = root(left);
       }
     }
-    const connected = new Map();
-    for (let index = 0; index < guards.length; index += 1) {
-      const key = root(index);
-      const group = connected.get(key) ?? [];
-      group.push(guards[index]);
-      connected.set(key, group);
-    }
-    for (const group of connected.values()) {
-      if (group.length < 2) continue;
-      const descriptions = new Set(group.map(semanticText));
-      results.push({
-        kind: descriptions.size === 1 ? 'exact' : 'near',
-        guards: group.map((guard) => guard.id).sort(),
-      });
-    }
+  }
+  const connected = new Map();
+  for (let index = 0; index < guards.length; index += 1) {
+    const key = root(index);
+    const group = connected.get(key) ?? [];
+    group.push(guards[index]);
+    connected.set(key, group);
+  }
+  const results = [];
+  for (const group of connected.values()) {
+    if (group.length < 2) continue;
+    const descriptions = new Set(group.map(({ description }) => description));
+    const signatures = new Set(group.map(({ signature }) => signature));
+    results.push({
+      kind: descriptions.size === 1 && signatures.size === 1 ? 'exact' : 'near',
+      guards: group.map(({ guard }) => guard.id).sort(),
+    });
   }
   return results.sort((left, right) => left.guards[0].localeCompare(right.guards[0]));
 }

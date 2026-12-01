@@ -49,6 +49,7 @@ export function validateRegistry(registry, label) {
           || entry.command.some((arg) => typeof arg !== 'string' || arg.length === 0 || arg.includes('\0'))) {
         fail(`command for ${test} must be a non-empty string array`);
       }
+      if (tests.has(test)) fail(`duplicate escape test for ${packagePath}: ${test}`);
       tests.set(test, { test, command: entry.command });
     }
     packages.set(packagePath, tests);
