@@ -125,7 +125,8 @@ exec {held_lock_fd}>&-
 
 dispatch_pending() { :; }
 acquire_scheduler_lock() { return 0; }
-release_scheduler_lock() { :; }
+acquire_scheduler_lock_wait() { SCHED_LOCK_HELD=true; }
+release_scheduler_lock() { SCHED_LOCK_HELD=false; }
 tick_gh_calls_begin() { :; }
 tick_roadmap_cache_begin() { :; }
 tick_roadmap_cache_end() { :; }

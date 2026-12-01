@@ -55,7 +55,6 @@ _bounded_call_timed_out() {
   fi
 }
 
-
 # Retry only idempotent reads. A timed-out write may have landed before its
 # response was lost, so replaying it can duplicate comments or mutations.
 # An owner-admission caller may set ZF_GH_CALL_DEADLINE_EPOCH_MS as an
@@ -68,7 +67,6 @@ gh_call_now_ms() {
   [[ "$realtime" =~ ^[0-9]+$ ]] || return 1
   printf '%s\n' "$((realtime / 1000))"
 }
-
 
 gh_tick_attempt_timeout_sec() {
   local deadline="${ZF_GH_CALL_DEADLINE_EPOCH_MS:-}" now remaining_ms allowed_ms timeout_sec default_timeout
@@ -88,6 +86,14 @@ gh_tick_attempt_timeout_sec() {
   printf '%s\n' "$timeout_sec"
 }
 
+retry_delay_with_jitter() {
+  local delay="$1" lower
+  delay=$((10#$delay))
+  (( delay > 0 )) || return 2
+  (( delay > 30 )) && delay=30
+  lower=$(((delay + 1) / 2))
+  printf -v "$2" '%d' "$((lower + RANDOM % (delay - lower + 1)))"
+}
 
 gh_tick_retry_fits() {
   local backoff_seconds="${1:-2}" deadline="${ZF_GH_CALL_DEADLINE_EPOCH_MS:-}" now remaining_ms
@@ -99,7 +105,6 @@ gh_tick_retry_fits() {
   # kill grace, and one-second setup slack.
   (( remaining_ms >= backoff_seconds * 1000 + 7000 ))
 }
-
 
 gh_rate_limit_api_class() {
   local arg api_graphql=0 rate_limit_lookup=0
@@ -244,7 +249,7 @@ _gh_api_conditional_call() {
 declare -F gh >/dev/null 2>&1 || gh() {
   local status attempt retry_read=0 api_get=0 api_paginate=0 api_include=0 api_conditional_header=0 api_conditional_get=0
   local api_cache_dir="" api_cache_key="" api_cache_hash="" api_cache_file="" stderr_file stderr i api_method="" api_fields=0 arg attempt_timeout
-  local max_attempts="${ZF_GH_RETRY_MAX_ATTEMPTS:-3}" base_backoff="${ZF_GH_RETRY_BACKOFF_SECONDS:-2}" retry_delay
+  local max_attempts="${ZF_GH_RETRY_MAX_ATTEMPTS:-3}" base_backoff="${ZF_GH_RETRY_BACKOFF_SECONDS:-2}" retry_delay retry_sleep
   local profile_source="" profile_function="" profile_line=0 profile_started_us="" profile_ended_us
   local api_class args=("$@")
   local caller_index=1 caller_source caller_line ZF_GH_CALLER
@@ -458,8 +463,8 @@ declare -F gh >/dev/null 2>&1 || gh() {
         echo "gh: transient read failed after $attempt bounded attempt(s): gh $*" >&2
         return "$status"
       fi
-      echo "gh: transient read failed; retrying after ${retry_delay}s backoff (attempt $((attempt + 1))/$max_attempts): gh $*" >&2
-      sleep "$retry_delay"
+      retry_sleep="$retry_delay"; (( retry_delay == 0 )) || retry_delay_with_jitter "$retry_delay" retry_sleep
+      echo "gh: transient read failed; retrying after ${retry_sleep}s backoff (attempt $((attempt + 1))/$max_attempts): gh $*" >&2; sleep "$retry_sleep"
       continue
     fi
     if [ "$status" -eq 124 ] || gh_failure_is_transient "$stderr"; then
@@ -532,7 +537,6 @@ gh_timeout() {
   return "$status"
 }
 
-
 # git_fetch_remove_stale_lock <repo_dir> <git_stderr> -- remove only an old
 # lock path named by Git's ref-lock diagnostic inside this repository's git dir.
 git_fetch_remove_stale_lock() {
@@ -595,7 +599,6 @@ git_fetch_remove_stale_lock() {
   return 0
 }
 
-
 # git_fetch_bounded <repo_dir> [ref ...] -- bounded `git -C <repo_dir> fetch
 # -q origin [ref ...]`, the one git subcommand in these scripts that
 # reaches the network. Call sites pass whatever ref args they already
@@ -609,7 +612,6 @@ agent_ref_update_race_is_transient() {
   grep -qiE 'cannot lock ref .*: is at ([0-9a-f]{40}|[0-9a-f]{64}) but expected ([0-9a-f]{40}|[0-9a-f]{64})' <<< "$1"
 }
 
-
 agent_fetch_failure_is_transient() {
   agent_transport_is_transient "$1" ||
     agent_ref_update_race_is_transient "$1" ||
@@ -618,7 +620,7 @@ agent_fetch_failure_is_transient() {
 
 
 git_fetch_bounded() {
-  local dir="$1" status stderr_file trace_file transient_retries=0 retry_delay=1 stale_lock_retried=0 timeout_retried=0
+  local dir="$1" status stderr_file trace_file transient_retries=0 retry_delay=1 retry_sleep stale_lock_retried=0 timeout_retried=0
   local profile_source="" profile_function="" profile_line=0 profile_started_us="" profile_ended_us
   local transient_retry_limit="${ZF_GIT_FETCH_TRANSIENT_RETRIES:-2}"
   if [ "${ZF_PIPELINE_CALL_PROFILE_ENABLED:-0}" = 1 ]; then
@@ -668,8 +670,7 @@ git_fetch_bounded() {
         | sed -E 's#(https?://)[^/@[:space:]]+@#\1[redacted]@#g' | tail -n 12 >&2
     fi
     if [ "$status" -eq 124 ] && [ "$timeout_retried" -eq 0 ]; then
-      echo "git fetch: timed out; retrying once in ${retry_delay}s" >&2
-      sleep "$retry_delay"
+      retry_delay_with_jitter "$retry_delay" retry_sleep; echo "git fetch: timed out; retrying once in ${retry_sleep}s" >&2; sleep "$retry_sleep"
       timeout_retried=1
       : > "$stderr_file"
       continue
@@ -677,10 +678,9 @@ git_fetch_bounded() {
     # A short transport flap or concurrent fetch can break a fetch before caller retry policy runs.
     if [ "$status" -ne 0 ] && [ "$status" -ne 124 ] && [ "$transient_retries" -lt "$transient_retry_limit" ] && \
       agent_fetch_failure_is_transient "$(cat "$stderr_file")"; then
-      echo "git fetch: transient failure; retrying in ${retry_delay}s" >&2
-      sleep "$retry_delay"
+      retry_delay_with_jitter "$retry_delay" retry_sleep; echo "git fetch: transient failure; retrying in ${retry_sleep}s" >&2; sleep "$retry_sleep"
       transient_retries=$((transient_retries + 1))
-      retry_delay=$((retry_delay * 2))
+      retry_delay=$((retry_delay >= 15 ? 30 : retry_delay * 2))
       : > "$stderr_file"
       continue
     fi
