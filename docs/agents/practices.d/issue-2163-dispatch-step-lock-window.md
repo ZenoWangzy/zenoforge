@@ -1,0 +1,1 @@
+| A dispatch pass holds a nonblocking pass lease while releasing its step lock before GitHub calls; a competing pass skips without waiting. | test: `engine/mac-autopilot/dispatch-step-lock-window.test.sh`; test: `engine/mac-autopilot/worker-step-lock-fd.test.sh` | [ADR-0061](../../adr/0061-issue-2163-dispatch-pending-step-lock-window.md) |
