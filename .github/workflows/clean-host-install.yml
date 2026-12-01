@@ -4,10 +4,22 @@ on:
   push:
     branches: [main]
   pull_request:
+    paths:
+      - .github/workflows/clean-host-install.yml
+      - package.json
+      - package-lock.json
+      - cli/**
+      - engine/**
+      - .agents/skills/**
+      - docs/**
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   clean-host-install:
@@ -57,5 +69,5 @@ jobs:
       - if: always()
         run: |
           if [[ -n "${CLEAN_HOST_HOME:-}" ]]; then
-            rm -rf "$CLEAN_HOST_HOME" "$CLEAN_HOST_STUB_BIN"
+            rm -rf "$CLEAN_HOST_HOME" "$CLEAN_HOST_STUB_BIN" || { sleep 1; rm -rf "$CLEAN_HOST_HOME" "$CLEAN_HOST_STUB_BIN" || echo "::warning::could not remove $CLEAN_HOST_HOME; the runner discards it"; }
           fi

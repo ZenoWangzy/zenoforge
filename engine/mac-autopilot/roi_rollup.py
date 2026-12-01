@@ -16,11 +16,11 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import roi_ledger
-from config_paths import zf_config_file
+from config_paths import zf_factory_config_file
 import gh_caller
 
 
-PRICE_FILE = zf_config_file("state/roi-prices.json") or (
+PRICE_FILE = zf_factory_config_file("state/roi-prices.json") or (
     Path(__file__).resolve().parents[1] / "state" / "roi-prices.json"
 )
 DEFAULT_REPO = "example-maintainer/example-repo"
