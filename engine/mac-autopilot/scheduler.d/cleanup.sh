@@ -154,7 +154,7 @@ rescue_merge_head() { # clone -> 0 once no merge is in progress; else RESCUE_REF
     fi
     return 1
   fi
-  tick="$(jq -r '.tick_seconds // 120' "$A/config.json" 2>/dev/null)"; [[ "$tick" =~ ^[0-9]+$ ]] || tick=120
+  tick="$(jq -r '.tick_seconds // 120' <<<"$CFG" 2>/dev/null)"; [[ "$tick" =~ ^[0-9]+$ ]] || tick=120
   if (( owner != 1 )) || (( ${NOW_EPOCH:-$(date +%s)} - $(stat -c %Y "$mh") <= tick )); then
     RESCUE_REFUSED="MERGE_HEAD in progress"; return 1
   fi

@@ -85,7 +85,11 @@ gh_bound_query_run() { # prefix page-size -- gh-args; exactly one arg contains t
 
 roadmap_switch_value() {
   local policy="${MODEL_POLICY_FILE:-${AGENT_HOME:-${HOME:?HOME is not set}/.zenoforge}/model-policy.json}"
-  jq -r 'if .switches["roadmap-order"] == true then "true" else "false" end' "$policy" 2>/dev/null || printf 'false\n'
+  if declare -F model_policy_effective_live_json >/dev/null && [[ -n "${MODEL_POLICY_DEFAULT:-}" ]]; then
+    model_policy_effective_live_json "$policy" | jq -r 'if .switches["roadmap-order"] == true then "true" else "false" end' || printf 'false\n'
+  else
+    jq -r 'if .switches["roadmap-order"] == true then "true" else "false" end' "$policy" 2>/dev/null || printf 'false\n'
+  fi
 }
 
 roadmap_cache_path() {

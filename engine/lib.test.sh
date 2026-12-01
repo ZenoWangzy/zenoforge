@@ -7704,4 +7704,103 @@ assert_eq "valid record agrees both ways: check says valid" valid "$SCHEMA_NAMIN
 assert_eq "valid record agrees both ways: namer stays empty" "" \
   "$(triage_result_schema_failure "$SCHEMA_NAMING_DIR/valid.json" "$SCHEMA_NAMING_SCHEMA")"
 
+REOPEN_PROBE_TEST_HOME="$(mktemp -d)"
+LIB_TEST_TMP_DIRS+=("$REOPEN_PROBE_TEST_HOME")
+mkdir -p "$REOPEN_PROBE_TEST_HOME/state" "$REOPEN_PROBE_TEST_HOME/bin"
+jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' \
+  "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$REOPEN_PROBE_TEST_HOME/model-policy.json"
+for issue in 700001 700002 700003; do
+  printf '%s\n' '{"state":"concluded","closed_by_pipeline":true}' \
+    > "$REOPEN_PROBE_TEST_HOME/state/$issue.json"
+done
+cat > "$REOPEN_PROBE_TEST_HOME/bin/gh" <<'REOPEN_PROBE_GH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$REOPEN_PROBE_LOG"
+if [ "${1:-}" = api ] && [ "${2:-}" = search/issues ]; then
+  case "${REOPEN_PROBE_MODE:-empty}" in
+    empty) printf '%s\n' '{"total_count":0,"incomplete_results":false,"items":[]}' ;;
+    candidate) printf '%s\n' '{"total_count":3,"incomplete_results":false,"items":[{"number":700001},{"number":700002},{"number":700003}]}' ;;
+    malformed) printf '%s\n' '{"total_count":1,"items":' ;;
+    incomplete) printf '%s\n' '{"total_count":1,"incomplete_results":true,"items":[{"number":700001}]}' ;;
+    fail) exit 1 ;;
+    *) exit 2 ;;
+  esac
+  exit 0
+fi
+if [ "${1:-}" = issue ] && [ "${2:-}" = list ]; then
+  [ "${REOPEN_FULL_FAIL:-0}" = 1 ] && exit 1
+  if [ "${REOPEN_UNRELATED:-0}" = 1 ]; then seq 1 1000; fi
+  printf '%s\n' 700001 700002 700003
+  exit 0
+fi
+if [ "${1:-}" = issue ] && [ "${2:-}" = view ]; then
+  last="${!#}"
+  [ "$last" = .state ] || exit 0
+  [ "${3:-}" = 700003 ] && printf '%s\n' CLOSED || printf '%s\n' OPEN
+  exit 0
+fi
+exit 2
+REOPEN_PROBE_GH
+chmod +x "$REOPEN_PROBE_TEST_HOME/bin/gh"
+REOPEN_PROBE_TEST_OUTPUT="$(
+  AGENT_HOME="$REOPEN_PROBE_TEST_HOME" AGENT_DRY_RUN=1 DRY_RUN=1 ZF_REPO_DIR="$MODEL_POLICY_TEST_REPO" \
+    REPO=test/repo PATH="$REOPEN_PROBE_TEST_HOME/bin:$PATH" \
+    REOPEN_PROBE_LOG="$REOPEN_PROBE_TEST_HOME/gh.log" \
+    bash -s -- "$SCRIPT_DIR" <<'REOPEN_PROBE_TEST'
+set -euo pipefail
+SCRIPT_DIR="$1"
+source "$SCRIPT_DIR/lib.sh"
+: > "$REOPEN_PROBE_LOG"
+: > "$AGENT_HOME/transitions"
+is_on_hold() { [ "$1" = 700002 ]; }
+issue_transition() { printf '%s\n' "$1" >> "$AGENT_HOME/transitions"; }
+guarded_issue_comment() { :; }
+run_sweep() {
+  local label="$1" status=0 transitions=none full=0 cursor=missing probe=none
+  sweep_reopened_issues || status=$?
+  full="$(grep -c 'issue list' "$REOPEN_PROBE_LOG" || true)"
+  probe="$(grep 'api search/issues' "$REOPEN_PROBE_LOG" | tail -1 || true)"
+  [ -n "$probe" ] || probe=none
+  if [ -s "$AGENT_HOME/transitions" ]; then transitions="$(tr '\n' ',' < "$AGENT_HOME/transitions")"; fi
+  [ -s "$AGENT_HOME/reopened-issue-sweep.cursor" ] && cursor=present
+  printf '%s rc=%s full=%s transitions=%s cursor=%s probe=%s\n' "$label" "$status" "$full" "$transitions" "$cursor" "$probe"
+  : > "$REOPEN_PROBE_LOG"
+  : > "$AGENT_HOME/transitions"
+}
+run_sweep initial
+printf '%s\n' 180 > "$AGENT_HOME/reopened-issue-sweep.cursor"
+REOPEN_PROBE_MODE=empty run_sweep empty
+REOPEN_PROBE_MODE=candidate REOPEN_UNRELATED=1 run_sweep candidate
+REOPEN_PROBE_MODE=malformed run_sweep malformed
+REOPEN_PROBE_MODE=incomplete run_sweep incomplete
+before_cursor="$(cat "$AGENT_HOME/reopened-issue-sweep.cursor")"
+REOPEN_PROBE_MODE=fail REOPEN_FULL_FAIL=1 run_sweep failed
+after_cursor="$(cat "$AGENT_HOME/reopened-issue-sweep.cursor")"
+[ "$before_cursor" = "$after_cursor" ] && printf '%s\n' cursor-unchanged-after-failure
+REOPEN_PROBE_MODE=empty run_sweep empty-again
+REOPEN_PROBE_MODE=candidate run_sweep candidate-again
+REOPEN_PROBE_TEST
+)"
+assert_contains "missing cursor uses the bounded full-scan fallback" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "initial rc=0 full=1"
+assert_contains "successful fallback creates the sweep cursor" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "initial rc=0 full=1 transitions=700001, cursor=present"
+assert_contains "valid empty probe skips the full open-issue list" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "empty rc=0 full=0 transitions=none cursor=present"
+assert_contains "the probe overlaps the prior cursor by 120 seconds" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "updated:>=1970-01-01T00:01:00Z"
+assert_contains "updated candidates are inspected without a full open-issue list" \
+  "$REOPEN_PROBE_TEST_OUTPUT" "candidate rc=0 full=0 transitions=700001, cursor=present"
+assert_contains "on-hold and closed candidates stay untouched" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "candidate rc=0 full=0 transitions=700001, cursor=present"
+assert_contains "malformed probes use the full-scan fallback" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "malformed rc=0 full=1"
+assert_contains "incomplete probes use the full-scan fallback" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "incomplete rc=0 full=1"
+assert_contains "failed probes fail closed when the fallback fails" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "failed rc=1 full=1 transitions=none cursor=present"
+assert_contains "failed sweeps do not advance the cursor" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "cursor-unchanged-after-failure"
+
 lib_case_exit

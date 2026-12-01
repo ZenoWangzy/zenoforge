@@ -5,6 +5,7 @@
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$HERE/runtime-env.sh"
 source "$HERE/../lib.d/scheduler-model-override.sh"
+source "$HERE/config-reconcile.sh"
 A="$MAC_AUTOPILOT_RUNTIME_DIR"
 LIVE="$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-live"
 # 一拍有上限：2026-10-21 22:25 一拍在纯 bash 里处理 50MB 日志转了 17 分钟，期间不派活、不合并、不发布，也没人知道（L76）。
@@ -230,7 +231,7 @@ tick_lock_retry_seconds() {
 loop_cycle() {
   local slow_pid slow_rc=0 tick wait_for
   run_tick & slow_pid=$!
-  tick="$(jq -r '.tick_seconds // 120' "$A/config.json" 2>/dev/null)"
+  tick="$(scheduler_config_json "$HERE/.." "$A/config.json" | jq -r '.tick_seconds // 120' 2>/dev/null)"
   [[ "$tick" =~ ^[0-9]+$ ]] && (( tick >= 30 )) || tick=120
   refill_window 0 "$slow_pid"
   wait "$slow_pid" || slow_rc=$?
