@@ -545,7 +545,20 @@ function lifecycleKey(lint) {
   return `${lint.lesson ?? 'none'}\u0000${lint.classTag}`;
 }
 
+export function validateLessonLintRegistry(registry = lessonLintRegistry) {
+  const identities = new Set();
+  for (const lint of registry) {
+    const key = lifecycleKey(lint);
+    if (identities.has(key)) {
+      throw new Error(`duplicate lesson-lint lifecycle identity: lesson=${lint.lesson ?? 'none'} classTag=${lint.classTag}`);
+    }
+    identities.add(key);
+  }
+  return registry;
+}
+
 export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', log = (line) => console.log(line) }) {
+  validateLessonLintRegistry();
   const paths = git(repo, ['diff', '--name-only', `${base}...${head}`, '--']).split(/\r?\n/).filter(Boolean);
   const ranking = JSON.parse(git(repo, ['show', `${head}:${rankingPath}`]));
   const readSource = (file) => git(repo, ['show', `${head}:${file}`]);
@@ -632,7 +645,8 @@ function lintAddedAt(repo, lint) {
   }
 }
 
-export function runLessonLintLifecycle({ repo, ledger, days = 30, now = Date.now(), log = (line) => console.log(line) }) {
+export function runLessonLintLifecycle({ repo, ledger, days = 30, now = Date.now(), log = (line) => console.log(line), registry = lessonLintRegistry }) {
+  validateLessonLintRegistry(registry);
   const rows = [];
   try {
     for (const line of readFileSync(ledger, 'utf8').split(/\r?\n/).filter(Boolean)) {
@@ -646,7 +660,7 @@ export function runLessonLintLifecycle({ repo, ledger, days = 30, now = Date.now
     if (error.code !== 'ENOENT') throw error;
   }
 
-  const current = new Map(lessonLintRegistry.map((lint) => [lifecycleKey(lint), lint]));
+  const current = new Map(registry.map((lint) => [lifecycleKey(lint), lint]));
   const events = new Map();
   for (const row of rows) {
     if (typeof row?.classTag !== 'string' || typeof row?.utc_time !== 'string') continue;
@@ -660,7 +674,7 @@ export function runLessonLintLifecycle({ repo, ledger, days = 30, now = Date.now
   }
 
   const cutoff = now - days * 24 * 60 * 60 * 1000;
-  const summaries = lessonLintRegistry.map((lint) => {
+  const summaries = registry.map((lint) => {
     const lintEvents = events.get(lifecycleKey(lint)) ?? [];
     const window = lintEvents.filter((event) => event.at.getTime() >= cutoff && event.at.getTime() <= now);
     const first = lintEvents[0];

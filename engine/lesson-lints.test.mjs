@@ -13,9 +13,11 @@ import {
   formatLintRefusal,
   lessonLints,
   lessonLintRegistry,
+  runLessonLintLifecycle,
   runLessonLints,
   utcStampLint,
   utcStampFailures,
+  validateLessonLintRegistry,
 } from './lesson-lints.mjs';
 
 function lintRepoFixture({ headFiles = {}, rankingRows = [], touchRanking = false } = {}) {
@@ -412,4 +414,70 @@ test('the lifecycle report lists old zero-trigger lints and excludes a young lin
   } finally {
     fixture.cleanup();
   }
+});
+
+test('duplicate lifecycle identities are rejected before the lifecycle report starts', () => {
+  const registry = [
+    { lesson: 'V2197', classTag: 'duplicate-identity', mode: 'observe' },
+    { lesson: 'V2197', classTag: 'duplicate-identity', mode: 'observe' },
+  ];
+  assert.throws(
+    () => runLessonLintLifecycle({
+      repo: process.cwd(),
+      ledger: path.join(os.tmpdir(), 'lesson-lints-duplicate-identity.jsonl'),
+      registry,
+      log: () => assert.fail('duplicate registry must fail before reporting'),
+    }),
+    (error) => {
+      assert.match(error.message, /duplicate lesson-lint lifecycle identity/);
+      assert.match(error.message, /lesson=V2197 classTag=duplicate-identity/);
+      return true;
+    },
+  );
+  assert.throws(
+    () => validateLessonLintRegistry(registry),
+    /lesson=V2197 classTag=duplicate-identity/,
+  );
+});
+
+test('lint execution rejects duplicate lifecycle identities before reading the diff', () => {
+  const duplicate = { lesson: 'V2197', classTag: 'duplicate-execution', mode: 'observe' };
+  lessonLintRegistry.push(duplicate, { ...duplicate });
+  try {
+    assert.throws(
+      () => runLessonLints({ repo: process.cwd(), base: 'HEAD', log: () => {} }),
+      /lesson=V2197 classTag=duplicate-execution/,
+    );
+  } finally {
+    lessonLintRegistry.splice(-2);
+  }
+});
+
+test('distinct lesson and standalone identities each appear once in lifecycle output', () => {
+  const registry = [
+    { lesson: 'V2197', classTag: 'first-class', mode: 'observe' },
+    { lesson: 'V2197', classTag: 'second-class', mode: 'observe' },
+    { classTag: 'standalone-first', mode: 'observe' },
+    { classTag: 'standalone-second', mode: 'observe' },
+  ];
+  const now = Date.parse('2026-01-01T00:00:00.000Z');
+  const ledger = path.join(mkdtempSync(path.join(os.tmpdir(), 'lesson-lints-lifecycle-')), 'ledger.jsonl');
+  writeFileSync(ledger, `${registry.map((lint) => JSON.stringify({
+    lesson: lint.lesson,
+    classTag: lint.classTag,
+    verdict: 'pass',
+    utc_time: new Date(now).toISOString(),
+  })).join('\n')}\n`);
+  const lines = [];
+  try {
+    runLessonLintLifecycle({ repo: process.cwd(), ledger, registry, now, log: (line) => lines.push(line) });
+  } finally {
+    rmSync(path.dirname(ledger), { recursive: true, force: true });
+  }
+  assert.deepEqual(lines.filter((line) => line.startsWith('lesson-lifecycle: lesson=')).map((line) => line.split(' mode=')[0]), [
+    'lesson-lifecycle: lesson=V2197 classTag=first-class',
+    'lesson-lifecycle: lesson=V2197 classTag=second-class',
+    'lesson-lifecycle: lesson=none classTag=standalone-first',
+    'lesson-lifecycle: lesson=none classTag=standalone-second',
+  ]);
 });
