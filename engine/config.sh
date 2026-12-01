@@ -79,6 +79,9 @@ _zf_repo_dir_default="${ZF_REPO_DIR:-$(cd -- "$_zf_engine_parent_dir" && pwd -P)
 if [[ -z "${ZF_CONFIG_ROOT+x}" || ( -n "${_AGENT_CONFIG_ROOT_DERIVED+x}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ) ]]; then
   ZF_CONFIG_ROOT="${ZF_REPO_DIR:-$_zf_repo_dir_default}/.zenoforge"
   _AGENT_CONFIG_ROOT_DERIVED="$ZF_CONFIG_ROOT"
+  export _AGENT_CONFIG_ROOT_DERIVED
+else
+  unset _AGENT_CONFIG_ROOT_DERIVED
 fi
 
 # zf_env_get <name> [default] -> the prefixed value, the public ZF_ value, or the supplied default.
@@ -122,6 +125,9 @@ fi
 if [[ -z "${ZF_CONFIG_ROOT+x}" || ( -n "${_AGENT_CONFIG_ROOT_DERIVED+x}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ) ]]; then
   ZF_CONFIG_ROOT="$ZF_REPO_DIR/.zenoforge"
   _AGENT_CONFIG_ROOT_DERIVED="$ZF_CONFIG_ROOT"
+  export _AGENT_CONFIG_ROOT_DERIVED
+else
+  unset _AGENT_CONFIG_ROOT_DERIVED
 fi
 export ZF_CONFIG_ROOT
 
@@ -321,6 +327,12 @@ zf_config_file() {
     return 0
   fi
   return 1
+}
+
+hand_priority_state_file() {
+  [[ -z "${HAND_PRIORITY_STATE:-}" ]] || { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }
+  if zf_config_file state/hand-priority.json; then return 0; fi
+  printf '%s\n' "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/state/hand-priority.json"
 }
 
 zf_config_choices() {

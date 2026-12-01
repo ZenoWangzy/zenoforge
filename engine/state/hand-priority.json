@@ -1,6 +1,8 @@
 {
   "order": ["hotfix", "finishing", "optimization", "general"],
   "default": "general",
+  "teammate_pr_authors": [],
+  "reporter_label": "",
   "sessions": {
     "example-hotfix-session": "hotfix",
     "example-optimization-session": "optimization"
