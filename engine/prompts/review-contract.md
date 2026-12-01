@@ -14,8 +14,7 @@ report and one verdict.
 Try to break the change. Prove each finding with a run against the real code,
 such as a repro or command output showing wrong behavior. For each finding,
 cite the exact command run against the real code, the output it printed, and the
-output the intent requires. Leave out style, naming, structure, and risks that
-need a future change to matter. No findings is valid.
+output the intent requires. Leave out style, naming, structure, and risks that need a future change to matter. No findings is valid.
 
 The scheduler parses this machine-readable contract's verdict line and
 `review-findings` block. Matt Pocock's `code-review` method runs here:
