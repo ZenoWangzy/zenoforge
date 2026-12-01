@@ -53,6 +53,25 @@ def darwin_process_info(pid):
     }
 
 
+def linux_process_info(pid, proc_root, reader):
+    try:
+        stat_text = reader(proc_root / str(pid) / "stat")
+    except (FileNotFoundError, ProcessLookupError) as error:
+        raise ProcessLookupError(pid) from error
+    try:
+        fields = stat_text.rsplit(") ", 1)[1].split()
+        if len(fields) < 20:
+            raise ValueError()
+        return {
+            "pid": int(pid),
+            "ppid": int(fields[1]),
+            "pgid": int(fields[2]),
+            "start_id": int(fields[19]),
+        }
+    except (AttributeError, IndexError, TypeError, ValueError) as error:
+        raise ValueError("invalid /proc/<pid>/stat row") from error
+
+
 def cpu_totals(stat_text):
     fields = stat_text.splitlines()[0].split()
     counters = [int(value) for value in fields[1:]]
@@ -155,9 +174,11 @@ class HostInfo:
         raise ValueError(f"unsupported platform: {self.system}")
 
     def process_info(self, pid):
-        if self.system != "Darwin":
-            raise ValueError(f"unsupported platform: {self.system}")
-        return darwin_process_info(pid)
+        if self.system == "Linux":
+            return linux_process_info(pid, self.proc_root, self.reader)
+        if self.system == "Darwin":
+            return darwin_process_info(pid)
+        raise ValueError(f"unsupported platform: {self.system}")
 
 
 def main(argv=None, proc_root=None, system=None, command_runner=None, reader=None, sleeper=None):
