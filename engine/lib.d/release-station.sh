@@ -45,12 +45,16 @@ release_station_verdict_cache_add() {
 
 release_station_postsubmit_verdict() {
   local sha="$1" history latest run_id jobs run_status run_conclusion job_status job_conclusion status
+  local history_file jobs_file
   if declare -F ci_main_postsubmit_run_history_for_sha >/dev/null 2>&1 \
     && declare -F ci_main_postsubmit_job_for_run >/dev/null 2>&1; then
-    if history="$(ci_main_postsubmit_run_history_for_sha "$sha")"; then
-      :
+    history_file="$(mktemp "${TMPDIR:-/tmp}/zenoforge-release-station.XXXXXX")" || return 2
+    if ci_main_postsubmit_run_history_for_sha "$sha" >"$history_file"; then
+      history="$(<"$history_file")"
+      rm -f -- "$history_file"
     else
       status=$?
+      rm -f -- "$history_file"
       [[ "$status" == 1 ]] && return 3
       return 2
     fi
@@ -72,10 +76,13 @@ release_station_postsubmit_verdict() {
       return 0
     fi
     run_id="$(jq -er '.id | select(type == "number" and . > 0)' <<< "$latest")" || return 2
-    if jobs="$(ci_main_postsubmit_job_for_run "$run_id")"; then
-      :
+    jobs_file="$(mktemp "${TMPDIR:-/tmp}/zenoforge-release-station.XXXXXX")" || return 2
+    if ci_main_postsubmit_job_for_run "$run_id" >"$jobs_file"; then
+      jobs="$(<"$jobs_file")"
+      rm -f -- "$jobs_file"
     else
       status=$?
+      rm -f -- "$jobs_file"
       [[ "$status" == 1 ]] && return 3
       return 2
     fi
@@ -105,7 +112,7 @@ release_station_postsubmit_verdict() {
 
 release_station_candidate() {
   local repo_dir="$1" deployed="$2" commits sha status cache_file='' cache_json='{}' pruned_cache
-  local verdict
+  local verdict verdict_file
   local -A cached_verdicts=()
   [[ "$deployed" =~ ^[0-9a-f]{40}$ ]] || return 2
   git -C "$repo_dir" merge-base --is-ancestor "$deployed" refs/remotes/origin/main || return 2
@@ -129,7 +136,10 @@ release_station_candidate() {
       printf '%s\n' "$sha"
       return 0
     fi
-    if verdict="$(release_station_postsubmit_verdict "$sha")"; then
+    verdict_file="$(mktemp "${TMPDIR:-/tmp}/zenoforge-release-station.XXXXXX")" || return 2
+    if release_station_postsubmit_verdict "$sha" >"$verdict_file"; then
+      verdict="$(<"$verdict_file")"
+      rm -f -- "$verdict_file"
       case "$verdict" in
         green|red) ;;
         *) return 2 ;;
@@ -143,6 +153,7 @@ release_station_candidate() {
       fi
     else
       status=$?
+      rm -f -- "$verdict_file"
       release_station_verdict_cache_write "$cache_file" "$cache_json" || return 2
       return 2
     fi

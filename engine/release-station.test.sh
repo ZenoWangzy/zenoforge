@@ -117,7 +117,10 @@ advanced="$(commit advanced)"
 git -C "$repo_dir" update-ref refs/remotes/origin/main "$advanced"
 jq -n --arg stale "$other" --arg sha "$tip" '{($stale):"green",($sha):"green"}' > "$verdict_cache"
 postsubmit_reader_calls=0
-[[ "$(release_station_candidate "$repo_dir" "$deployed")" == "$advanced" ]] \
+candidate_output="$test_env_root/release-station/candidate"
+release_station_candidate "$repo_dir" "$deployed" >"$candidate_output" \
+  || fail 'selects the new main tip'
+[[ "$(<"$candidate_output")" == "$advanced" ]] \
   || fail 'selects the new main tip'
 [[ "$postsubmit_reader_calls" == 1 ]] || fail 'scans only the new main SHA'
 jq -e --arg sha "$other" 'has($sha) | not' "$verdict_cache" >/dev/null \
@@ -175,6 +178,7 @@ release_station_step
 [[ "$(wc -l < "$calls")" == 1 ]] || fail 'does not dispatch alongside an existing release batch'
 batch_active=0
 mock_deployed="$newer_green"
+printf '%s\n' '{}' > "$AGENT_HOME/release-station-postsubmit-cache.json"
 release_station_step
 [[ "$(wc -l < "$calls")" == 2 ]] || fail 'dispatches a later green commit after the previous release'
 grep -Fq "source_sha=$tip" "$calls" || fail 'the next dispatch carries the newer commit'
