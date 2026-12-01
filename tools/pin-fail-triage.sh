@@ -66,7 +66,7 @@ product_main_head() {
   result=$(timeout --kill-after=5 60 git -C "$target" ls-remote --heads origin refs/heads/main 2>/dev/null) || return 1
   awk '$2 == "refs/heads/main" { print $1 }' <<<"$result"
 }
-old_product=$(product_main_head) || no_culprit 'product main unavailable'
+old_product=$(git -C "$target" rev-parse --verify HEAD^{commit} 2>/dev/null) || no_culprit 'product main unavailable'
 [[ $old_product =~ ^[0-9a-f]{40}$ ]] || no_culprit 'product main unavailable'
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/pin-fail-triage.XXXXXXXX") || no_culprit 'could not create temporary directory'
 trap 'rm -rf -- "$scratch"' EXIT

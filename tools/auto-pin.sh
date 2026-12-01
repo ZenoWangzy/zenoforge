@@ -71,6 +71,7 @@ sync_tool_clone() { # next -> 0 always
 auto_pin_pass() {
   local last next commit_time log rc product_failed_head product_head product_fetch_secs product_fetch_now product_fetch_last product_fetch_rc product_fetch_result product_tries
   local psi_file psi_avg60 psi_max psi_wait_secs psi_waited psi_wait_for
+  mkdir -p "$logdir" || return 1
   git -C "$C" fetch -q origin main || { sleep "$idle"; return 0; }
   last=$(cat "$state")
   next=$(git -C "$C" rev-list -1 --first-parent "$last..origin/main")
