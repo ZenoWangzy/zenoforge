@@ -163,7 +163,7 @@ review_findings_attempt_data() {
   raw="$(review_findings_raw_block "$report")" || return 1
   normalized="$(jqf -c '.findings' <<<"$block")" || return 1
   jqf -c --argjson normalized "$normalized" '
-    (.findings // .) as $raw
+    (if type == "object" then (.findings // []) else . end) as $raw
     | $normalized
     | map(. as $finding
       | (($raw[]? | select(.id == $finding.id)) // {}) as $source
@@ -206,7 +206,7 @@ review_findings_reconcile_filter() {
           | .used += [$id]
           | .next = (if ($id | test("^F[0-9]+$")) and (($id | ltrimstr("F") | tonumber) >= .next)
                      then ($id | ltrimstr("F") | tonumber) + 1 else .next end)
-          | .findings += [$merged])
+          | .findings += [$merged]))
       | .findings as $mapped
       | ($round | .all_findings=$mapped | .findings=[$mapped[] | select(.severity == "P0" or .severity == "P1")]) as $updated
       | $unit | .review_findings = ($history + [$updated])
@@ -225,7 +225,7 @@ review_findings_update() {
   prompt_version="$(jqf -r --arg report "$2" 'if (.type == "review" or .type == "rereview") and .report == $report and (.prompt_version | type == "string" and test("^[0-9a-f]{64}$")) then .prompt_version else empty end' <<<"$worker")"
   if block="$(findings_block_of "$1")"; then
     attempts="$(review_findings_attempt_data "$1")" || return 1
-    rec="$(jqf -c --argjson findings "$attempts" '{block:"ok",findings:[$findings[] | select(.severity=="P0" or .severity=="P1")],all_findings:$findings,dispositions:[],dropped,dropped_findings}' <<<"$block")" || return 1
+    rec="$(jqf -c --arg report "$2" --arg at "$STAMP" --argjson findings "$attempts" '{block:"ok",report:$report,at:$at,findings:[$findings[] | select(.severity=="P0" or .severity=="P1")],all_findings:$findings,dispositions:[],dropped,dropped_findings}' <<<"$block")" || return 1
   else
     rec='{"block":"missing","findings":[],"dispositions":[]}'
   fi
@@ -234,7 +234,9 @@ review_findings_update() {
   fi
   reason="$(jqf -r '([.findings[0].rule?, .findings[0].severity?] | map(select(type=="string" and length>0)) | first // "")[:48]' <<<"$rec")"
   printf ' | %s' "$(review_findings_reconcile_filter "$rec")"
-  if [[ -n "$reason" ]]; then printf ' | .history[-1].reason=%s' "$(js "$reason")"; fi
+  if [[ -n "$reason" ]]; then
+    printf ' | if ((.history // []) | length) > 0 then .history[-1].reason=%s else . end' "$(jqf -cn --arg value "$reason" '$value')"
+  fi
 }
 
 review_dispositions_update() {
