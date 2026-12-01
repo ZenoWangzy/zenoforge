@@ -173,7 +173,7 @@ outcomes_state_label_drift() {
             (if $stale_recut then []
              elif $state == "tracker" then []
              elif $state == "concluded" then
-               (["concluded"] + (if $released then ["released"] else [] end) +
+               ((if $released then ["released"] else ["concluded"] end) +
                  (if $outcome_duplicate then ["duplicate"] else [] end) | unique)
              else [$state]
              end) as $expected |

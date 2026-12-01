@@ -100,27 +100,37 @@ roadmap_snapshot_path() {
   printf '%s\n' "${ZF_ROADMAP_SNAPSHOT_FILE:-${AGENT_HOME:?}/night/roadmap-tree.snapshot.json}"
 }
 
+roadmap_snapshot_cache_write() {
+  local cache_file="$1" tree="$2" tmp; mkdir -p -- "$(dirname -- "$cache_file")" || return 1; tmp="$(mktemp "$cache_file.XXXXXX")" || return 1
+  if printf '%s\n' "$tree" > "$tmp" && mv -f -- "$tmp" "$cache_file"; then return 0; fi; [ ! -e "$tmp" ] || rm -- "$tmp"; return 1
+}
+
+roadmap_reuse_snapshot_for_admission() {
+  local cache_file="$1" repo="$2" snapshot fetched_at now age ttl overlap probe_since probe_total tree
+  snapshot="$(roadmap_snapshot_path)" || return 1; [ -r "$snapshot" ] || return 1
+  now="$(date +%s)" || return 1; ttl="${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"; [[ "$ttl" =~ ^[1-9][0-9]{0,8}$ ]] || return 1
+  fetched_at="$(jq -er --arg repo "$repo" --argjson now "$now" 'select(type == "object" and .repo == $repo) | .fetched_at | select(type == "number" and . > 0 and . <= $now and . == floor)' "$snapshot" 2>/dev/null)" || return 1
+  age=$((now - fetched_at)); (( age <= ttl )) || return 1
+  tree="$(jq -ce 'select(type == "object") | .tree' "$snapshot" 2>/dev/null)" || return 1; roadmap_tree_is_valid "$tree" || return 1
+  overlap="${ZF_ROADMAP_SNAPSHOT_PROBE_OVERLAP_SECONDS:-120}"; [[ "$overlap" =~ ^[0-9]{1,8}$ ]] || overlap=120
+  probe_since="$(date -u -d "@$((fetched_at - overlap))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || return 1
+  probe_total="$(gh api search/issues -f "q=repo:$repo is:issue updated:>=$probe_since" -F per_page=1 --jq .total_count 2>/dev/null)" || return 1; [[ "$probe_total" =~ ^0$ ]] || return 1
+  roadmap_snapshot_cache_write "$cache_file" "$tree" || return 1
+  ROADMAP_TREE_STALE=0; ROADMAP_SNAPSHOT_AGE_SECONDS="$age"; ROADMAP_SNAPSHOT_REUSED=1
+  echo "roadmap: snapshot=reused age_seconds=$age ttl_seconds=$ttl probe_overlap_seconds=$overlap" >&2
+}
+
 # Only admission falls back; HEALTH continues to report the failed live read.
 roadmap_fetch_for_admission() {
-  local cache_file="$1" repo="$2" snapshot tree fetched_at now age tmp
-  local ttl="${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"
-  ROADMAP_TREE_STALE=0
-  ROADMAP_SNAPSHOT_AGE_SECONDS=0
+  local cache_file="$1" repo="$2" snapshot tree fetched_at now age ttl="${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"
+  ROADMAP_TREE_STALE=0; ROADMAP_SNAPSHOT_AGE_SECONDS=0; ROADMAP_SNAPSHOT_REUSED=0; if roadmap_reuse_snapshot_for_admission "$cache_file" "$repo"; then return 0; fi
   if roadmap_fetch_tree "$cache_file" "$repo"; then return 0; fi
-  snapshot="$(roadmap_snapshot_path)" || return 1
-  now="$(date +%s)" || return 1
-  fetched_at="$(jq -er --arg repo "$repo" --argjson now "$now" '
-    select(.repo == $repo) | .fetched_at | select(type == "number" and . > 0 and . <= $now and . == floor)
-  ' "$snapshot" 2>/dev/null)" || fetched_at=0
+  snapshot="$(roadmap_snapshot_path)" || return 1; now="$(date +%s)" || return 1
+  fetched_at="$(jq -er --arg repo "$repo" --argjson now "$now" 'select(.repo == $repo) | .fetched_at | select(type == "number" and . > 0 and . <= $now and . == floor)' "$snapshot" 2>/dev/null)" || fetched_at=0
   age=$((now - fetched_at))
   if [[ "$ttl" =~ ^[1-9][0-9]{0,8}$ ]] && (( fetched_at > 0 && age >= 0 && age <= ttl )) \
     && tree="$(jq -ce '.tree' "$snapshot")" && roadmap_tree_is_valid "$tree"; then
-    mkdir -p -- "$(dirname -- "$cache_file")" || return 1
-    tmp="$(mktemp "$cache_file.XXXXXX")" || return 1
-    if ! printf '%s\n' "$tree" > "$tmp" || ! mv -f -- "$tmp" "$cache_file"; then
-      rm -f -- "$tmp"
-      return 1
-    fi
+    roadmap_snapshot_cache_write "$cache_file" "$tree" || return 1
     ROADMAP_TREE_STALE=1
     ROADMAP_SNAPSHOT_AGE_SECONDS="$age"
     supervisor_inbox_append_once "roadmap-stale:$repo:$fetched_at" \

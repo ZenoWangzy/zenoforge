@@ -235,7 +235,7 @@ Deploy ==
   /\ labels = {"awaiting-release"}
   /\ lockOwner = "none"
   /\ \A actor \in Actors: phase[actor] = "idle"
-  /\ labels' = {"released", "concluded"}
+  /\ labels' = {"released"}
   /\ version' = version + 1
   /\ UNCHANGED <<lockOwner, phase, snapshot, readVersion, staleWrite>>
 Next ==
