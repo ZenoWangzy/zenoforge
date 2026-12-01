@@ -1358,7 +1358,7 @@ sched_case_ci_suites_lane() (
   ci_suites_lane_slots() (
     local expected="$1" configured_lane="$2" slots
     unset CI_TARGET_SUITES_LANE
-    if [[ "$configured_lane" == unset ]]; then unset ZF_CI_SUITES_LANE; else export ZF_CI_SUITES_LANE="$configured_lane"; fi
+    if [[ "$configured_lane" == unset ]]; then export ZF_CI_SUITES_LANE=fixture-suites; else export ZF_CI_SUITES_LANE="$configured_lane"; fi
     source "$script_dir/scheduler.d/ci-status.sh"
     scheduler_scope_lib() { return 0; }
     gh_runners_cached() { printf '%s\n' '{"runners":[{"id":1,"status":"online","busy":false,"labels":[{"name":"lane-x"}]}]}'; }

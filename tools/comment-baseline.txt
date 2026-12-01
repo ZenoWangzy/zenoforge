@@ -48,7 +48,7 @@
 8	engine/check-rulings.test.sh
 8	engine/ci-flake-classification.test.sh
 4	engine/ci-repair-receipt.mjs
-2	engine/ci-reserved-runners.mjs
+1	engine/ci-reserved-runners.mjs
 2	engine/ci-runner-disk-floor.sh
 1	engine/ci-runner-lanes.mjs
 3	engine/ci-toolchain-preflight.mjs
