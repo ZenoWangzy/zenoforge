@@ -18,13 +18,35 @@ merge_lane_refusal_summary() {
   printf '%.300s\n' "$text"
 }
 
+merge_lane_refusal_class() {
+  local text="$1" line
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^refuse:merge-pr:([a-z][a-z0-9-]*)$ ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+      return
+    fi
+    if [[ "$line" == refuse:merge:head-moved || "$line" == refuse:merge:head-moved:* ]]; then
+      printf 'transient\n'
+      return
+    fi
+  done <<< "$text"
+  printf 'other\n'
+}
+
+merge_lane_record_refusal() {
+  local id="$1" pr="$2" text="$3" class
+  class="$(merge_lane_refusal_class "$text")"
+  say "merge skipped PR#$pr (synchronous squash merge failed: $(merge_lane_refusal_summary "$text"); class=$class)"
+  set_unit "$id" "$(hist merge-refused "class=$class")"
+}
+
 merge_lane_pin_update() {
   [[ "$3" == 73 ]] || return 0
   ci_update_branch "$1" "$2" || :
 }
 
 engine_batch_land() {
-  local repo script merge_root limit max_prs mtimeout deadline fd list n head draft mergeable try out rc landed=0 skipped=0
+  local repo script merge_root limit max_prs mtimeout deadline fd list n head draft mergeable try out rc refusal_class landed=0 skipped=0
   [[ "$(jqf -r '.engine_batch_land.enabled // false' <<<"$CFG")" == true ]] || return 0
   repo="$(jqf -r '.engine_batch_land.repo // "ZenoWangzy/zenoforge"' <<<"$CFG")"
   script="$(jqf -r '.engine_batch_land.merge_script // empty' <<<"$CFG")"
@@ -62,7 +84,8 @@ engine_batch_land() {
     if (( rc == 0 )); then
       landed=$((landed + 1)); say "engine batch land PR#$n merged (head ${head:0:12})"
     else
-      skipped=$((skipped + 1)); say "engine batch land PR#$n skipped: merge-pr rc=$rc: $(merge_lane_refusal_summary "$(grep -m1 -E 'refusing|error|failed' <<<"$out")")"
+      refusal_class="$(merge_lane_refusal_class "$out")"
+      skipped=$((skipped + 1)); say "engine batch land PR#$n skipped: merge-pr rc=$rc: $(merge_lane_refusal_summary "$(grep -m1 -E 'refusing|error|failed' <<<"$out")") class=$refusal_class"
       (cd "$merge_root" && GH_REPO="$repo" merge_lane_pin_update "$n" "$head" "$rc")
     fi
   done < <(jqf -r 'sort_by(.number) | .[] | [.number, .headRefOid, (.isDraft | tostring), .mergeable] | @tsv' <<<"$list")
