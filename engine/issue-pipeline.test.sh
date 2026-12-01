@@ -2630,7 +2630,7 @@ lifecycle_node_calls() {
   )
   if [ -f "$log" ]; then wc -l < "$log"; else echo 0; fi
 }
-LIFECYCLE_EVIDENCE='{"number":910401,"merge_sha":"3333333333333333333333333333333333333333","merged_at":"2026-11-13T00:00:00Z"}'
+LIFECYCLE_EVIDENCE='{"number":910401,"repo":"test/repo","merge_sha":"3333333333333333333333333333333333333333","merged_at":"2026-11-13T00:00:00Z"}'
 assert_eq 'lifecycle sync starts no node when the state already holds this PR evidence' \
   '0' "$(LIFECYCLE_STATE="{\"run\":{\"evidence\":{\"merged_pr\":$LIFECYCLE_EVIDENCE}}}" lifecycle_node_calls)"
 assert_eq 'lifecycle sync starts one node when the PR evidence is new' \
