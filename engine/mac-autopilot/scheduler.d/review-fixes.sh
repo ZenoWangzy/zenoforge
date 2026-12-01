@@ -152,3 +152,123 @@ review_harvest_gate() { # worker-json report-path unit worker-type; sets harvest
   report_name="$(jqf -r '.report // empty' <<<"$result")"
   if [[ -n "$report_name" ]]; then report="$report_name"; rep="$SUP/$report_name"; fi
 }
+
+review_findings_raw_block() {
+  awk '/^(```|~~~)review-findings[[:space:]]*$/{on=1;buf="";last="";f=substr($0,1,3);next} on&&$0 ~ ("^" f "[[:space:]]*$"){last=buf;on=0;next} on{buf=buf $0 "\n"} END{printf "%s", last}' "$1" 2>/dev/null
+}
+
+review_findings_attempt_data() {
+  local report="$1" block raw normalized
+  block="$(findings_block_of "$report")" || return 1
+  raw="$(review_findings_raw_block "$report")" || return 1
+  normalized="$(jqf -c '.findings' <<<"$block")" || return 1
+  jqf -c --argjson normalized "$normalized" '
+    (.findings // .) as $raw
+    | $normalized
+    | map(. as $finding
+      | (($raw[]? | select(.id == $finding.id)) // {}) as $source
+      | . + {rerun_command:($source.rerun_command // ""),rerun_output:($source.rerun_output // "")})' <<<"$raw"
+}
+
+review_findings_reconcile_filter() {
+  local rec="$1" filter
+  filter="$(cat <<'EOF'
+(
+  def finding_key: [(.file // ""), ((.line // 0) | tostring), (.severity // ""), (.rule // ""), (.class // ""), (.summary // "")] | join("|");
+  def with_key: . + {_finding_key:(._finding_key // finding_key)};
+  def numeric_id: if (.id | type) == "string" and (.id | test("^F[0-9]+$")) then (.id | ltrimstr("F") | tonumber) else 0 end;
+  . as $unit
+  | ($unit.review_findings // []) as $history
+  | (__REC__ + {round:(($unit.history // []) | map(select(.stage == "review-request-changes")) | length)}) as $round
+  | [$history[]? | (.all_findings // .findings // [])[]? | with_key] as $prior
+  | ($prior | map(.id) | unique) as $prior_ids
+  | ((($prior | map(numeric_id) | max) // 0) + 1) as $initial_next
+  | if $round.block != "ok" then
+      .review_findings = ($history + [$round])
+    else
+      (reduce ($round.all_findings // [])[] as $candidate
+        ({used:[],next:$initial_next,findings:[]};
+          . as $state
+          | ($candidate | with_key) as $fresh
+          | ([$prior[] | select(._finding_key == $fresh._finding_key)
+              | .id as $pid | select(($state.used | index($pid)) == null)] | last // null) as $match
+          | (if $match != null then $match.id
+             elif ($fresh.id | type) == "string"
+               and ($fresh.id | length) > 0
+               and ($prior_ids | index($fresh.id)) == null
+               and ($state.used | index($fresh.id)) == null then $fresh.id
+             else "F\($state.next)" end) as $id
+          | (($match.attempts // $fresh.attempts) // []) as $old_attempts
+          | ($old_attempts + [{round:$round.round,report:$round.report,at:$round.at,
+              rerun_command:($fresh.rerun_command // ""),rerun_output:($fresh.rerun_output // ""),
+              status:$fresh.status,disposition:null}]) as $attempts
+          | ($fresh + {id:$id,_source_id:$fresh.id,_finding_key:$fresh._finding_key,attempts:$attempts}) as $merged
+          | .used += [$id]
+          | .next = (if ($id | test("^F[0-9]+$")) and (($id | ltrimstr("F") | tonumber) >= .next)
+                     then ($id | ltrimstr("F") | tonumber) + 1 else .next end)
+          | .findings += [$merged])
+      | .findings as $mapped
+      | ($round | .all_findings=$mapped | .findings=[$mapped[] | select(.severity == "P0" or .severity == "P1")]) as $updated
+      | $unit | .review_findings = ($history + [$updated])
+    end
+)
+EOF
+  )"
+  filter="${filter//__REC__/$rec}"
+  printf '%s' "$filter"
+}
+
+review_findings_update() {
+  local block rec attempts prompt_version worker reason
+  worker="${3-}"
+  [[ -n "$worker" ]] || worker='{}'
+  prompt_version="$(jqf -r --arg report "$2" 'if (.type == "review" or .type == "rereview") and .report == $report and (.prompt_version | type == "string" and test("^[0-9a-f]{64}$")) then .prompt_version else empty end' <<<"$worker")"
+  if block="$(findings_block_of "$1")"; then
+    attempts="$(review_findings_attempt_data "$1")" || return 1
+    rec="$(jqf -c --argjson findings "$attempts" '{block:"ok",findings:[$findings[] | select(.severity=="P0" or .severity=="P1")],all_findings:$findings,dispositions:[],dropped,dropped_findings}' <<<"$block")" || return 1
+  else
+    rec='{"block":"missing","findings":[],"dispositions":[]}'
+  fi
+  if [[ -n "$prompt_version" ]]; then
+    rec="$(jqf --arg version "$prompt_version" '. + {prompt:"engine/prompts/review-contract.md",prompt_version:$version}' <<<"$rec")" || return 1
+  fi
+  reason="$(jqf -r '([.findings[0].rule?, .findings[0].severity?] | map(select(type=="string" and length>0)) | first // "")[:48]' <<<"$rec")"
+  printf ' | %s' "$(review_findings_reconcile_filter "$rec")"
+  if [[ -n "$reason" ]]; then printf ' | .history[-1].reason=%s' "$(js "$reason")"; fi
+}
+
+review_dispositions_update() {
+  local block record expected filter
+  expected="$(jqf -c '[.review_findings[-1] | (.all_findings // .findings // [])[]?.id] | sort' <<<"$2")"
+  if block="$(findings_block_of "$1")" && [[ "$(jqf -r '.legacy // false' <<<"$block")" == false ]]; then
+    record="$(jqf -c --argjson expected "$expected" --argjson latest "$2" '
+      .dispositions as $d
+      | [$latest.review_findings[-1] | (.all_findings // .findings // [])[]?] as $findings
+      | ($d | map(. as $disposition
+          | ([ $findings[] | select(.id == $disposition.id or (._source_id // "") == $disposition.id) | .id] | first // $disposition.id) as $id
+          | .id=$id)) as $mapped
+      | {disposition_block:(if ([$mapped[].id] | sort)==$expected then "ok" else "incomplete" end),dispositions:$mapped}' <<<"$block")"
+  else
+    record='{"disposition_block":"missing","dispositions":[]}'
+  fi
+  filter="$(cat <<'EOF'
+ | .review_findings = ((.review_findings // []) as $history | (__REC__) as $record
+   | if ($history | length) == 0 then $history else
+       def apply_disposition:
+         . as $finding
+         | ([$record.dispositions[]? | select(.id == $finding.id or .id == ($finding._source_id // ""))] | first // null) as $d
+         | if $d == null then .
+           else .attempts = (if (.attempts | type) == "array" and (.attempts | length) > 0
+             then .attempts[0:-1] + [(.attempts[-1] + {disposition:$d.disposition,disposition_reason:$d.reason})]
+             else [{round:null,report:null,at:null,rerun_command:(.rerun_command // ""),rerun_output:(.rerun_output // ""),status:.status,disposition:$d.disposition,disposition_reason:$d.reason}]
+             end)
+           end;
+       ($history[-1]) as $latest
+       | ($latest.all_findings // $latest.findings // []) | map(apply_disposition) as $updated
+       | $history[0:-1] + [($latest + $record | .all_findings=$updated | .findings=[$updated[] | select(.severity == "P0" or .severity == "P1")])]
+     end)
+EOF
+  )"
+  filter="${filter//__REC__/$record}"
+  printf '%s' "$filter"
+}
