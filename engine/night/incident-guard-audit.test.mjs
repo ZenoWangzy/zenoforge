@@ -97,10 +97,12 @@ test('guard audit reports historical drift, missing targets, and duplicate check
     guard('semantic-a', [{
       ...duplicatedCheck,
       command: ['node', '${REPO_DIR}/engine/present.test.mjs', 'semantic-a'],
+      why: 'Checks recovery status before timeout.',
     }], 'semantic failure', 'same semantic failure'),
     guard('semantic-b', [{
       ...duplicatedCheck,
       command: ['node', '${REPO_DIR}/engine/present.test.mjs', 'semantic-b'],
+      why: 'Inspects the detached worker exit marker.',
     }], 'semantic failure', 'same semantic failure'),
     guard('argv-boundary-a', [{
       ...duplicatedCheck,
