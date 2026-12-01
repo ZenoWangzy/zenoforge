@@ -563,6 +563,8 @@ assert not re.search("[\U0001F300-\U0001FAFF\u2600-\u26FF\u2700-\u27BF]", pathli
 PY
 grep -Fq 'key:["landing"]' "$script_dir/dashboard.html" || { echo 'not ok - scheduler.test.sh: landing units have no pipeline column' >&2; exit 1; }
 override_output="$fixture_supervisor/dashboard.override.js"
+journey_deployment_fixture="$fixture/journey-deployments.json"
+printf '[{"id":1,"sha":"0000000000000000000000000000000000000001","payload":{}}]\n' > "$journey_deployment_fixture"
 MAC_AUTOPILOT_DASHBOARD_OUTPUT="$override_output" PATH="$fixture/bin:$PATH" TZ=Etc/GMT+12 python3 "$script_dir/gen_dashboard.py"
 [[ -s "$override_output" ]] || { echo 'not ok - scheduler.test.sh: dashboard output override was ignored' >&2; exit 1; }
 # 工作单旅程：时间按干活 / 等合并 / 等主管拆分，合并后未进生产的是"待发布"
@@ -574,7 +576,7 @@ cat > "$A/units.json" <<'JSON'
   {"stage":"merged","at":"2020-01-01T05:00:00Z"}]},
  {"id":"pr-k","stage":"closed","history":[]}]}
 JSON
-MAC_AUTOPILOT_DASHBOARD_OUTPUT="$override_output" PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py"
+DEPLOYMENT_FIXTURE="$journey_deployment_fixture" MAC_AUTOPILOT_DASHBOARD_OUTPUT="$override_output" PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py"
 sed 's/^window.DASH=//; s/;$//' "$override_output" | jq -e '(.units[0].journey | .status == "awaiting-release" and .age_min == 300 and .split_min == {work:120, ready:120, supervisor:60} and .rounds == 0) and .units[1].journey.status == "closed"' >/dev/null \
   || { echo 'not ok - scheduler.test.sh: unit journey split/status wrong' >&2; exit 1; }
 # 上线按改动碰到的镜像判：example 改动在 example 镜像发布前不算上线，哪怕别的镜像已发布到更新的提交
@@ -604,13 +606,17 @@ echo "reg/example-pack:live /srv/app/releases/main-${rel_base:0:12}/compose.yml"
 echo "reg/example-admin:live /srv/app/releases/main-${rel_admin:0:12}/compose.yml"
 SH
 deployment_fixture="$fixture/deployments.json"
-cat > "$deployment_fixture" <<JSON
-[{"id":1,"sha":"$rel_admin","payload":{"images":{"example-pack":"sha256:example","example-admin":"sha256:admin"},"image_shas":{"example-pack":"$rel_base","example-admin":"$rel_admin"}}}]
-JSON
+printf '[]\n' > "$deployment_fixture"
 cat > "$A/units.json" <<JSON
 {"units":[{"id":"pr-example","pr":2,"stage":"merged","merge_sha":"$rel_example","history":[]},
  {"id":"pr-admin","pr":3,"stage":"merged","merge_sha":"$rel_admin","history":[]},
  {"id":"pr-wait","pr":4,"stage":"blocked-external","blocked_on":9,"history":[]},{"id":"pr-sup","pr":5,"stage":"supervisor-review","history":[]}]}
+JSON
+DEPLOYMENT_FIXTURE="$deployment_fixture" MAC_AUTOPILOT_ROOT="$rel" MAC_AUTOPILOT_DASHBOARD_OUTPUT="$override_output" PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py"
+sed 's/^window.DASH=//; s/;$//' "$override_output" | jq -e '([.units[] | select(.stage == "merged") | .journey.status] == ["release-unknown","release-unknown"]) and .front.release.prod_sha == null' >/dev/null \
+  || { echo "not ok - scheduler.test.sh: unreadable deployment state was not unknown ($(sed 's/^window.DASH=//; s/;$//' "$override_output" | jq -c '{units: [.units[] | select(.stage == "merged") | .journey.status], prod_sha: .front.release.prod_sha}'))" >&2; exit 1; }
+cat > "$deployment_fixture" <<JSON
+[{"id":1,"sha":"$rel_admin","payload":{"images":{"example-pack":"sha256:example","example-admin":"sha256:admin"},"image_shas":{"example-pack":"$rel_base","example-admin":"$rel_admin"}}}]
 JSON
 DEPLOYMENT_FIXTURE="$deployment_fixture" MAC_AUTOPILOT_ROOT="$rel" MAC_AUTOPILOT_DASHBOARD_OUTPUT="$override_output" PATH="$fixture/bin:$PATH" python3 "$script_dir/gen_dashboard.py"
 sed 's/^window.DASH=//; s/;$//' "$override_output" | jq -e '([.units[] | {(.id): .journey.status}] | add) == {"pr-example":"awaiting-release","pr-admin":"released","pr-wait":"blocked","pr-sup":"waiting"}' >/dev/null \
@@ -4462,7 +4468,7 @@ sched_case_footprint_holder_stages() (
   local -A expected_decision=(
     [implement]=live [repair]=live
     [implement-pending]=queued [repair-pending]=queued [landing]=queued
-    [supervisor-review]=released [parked]=released [needs-human]=released [blocked-external]=released
+    [supervisor-review]=released [parked]=released [waiting-candidate]=released [needs-human]=released [blocked-external]=released
     [review]=released [rereview]=released [review-pending]=released [rereview-pending]=released [ready-to-merge]=released
     [merged]=released [landed]=released [closed]=released [awaiting-live-event]=released
     [done]=released [wontfix]=released [duplicate]=released
@@ -4980,6 +4986,14 @@ sched_case_hold_handoff_existing_unit() {
     command jq -e --arg stage "$expected" '(.units|length)==1 and .units[0].stage==$stage and ([.units[0].history[] | select(.stage=="supervisor-requeue")] | length) <= 1' \
       "$TF/supervisor/autopi/units.json" >/dev/null || { echo "not ok - $mode hold handoff was repeated" >&2; exit 1; }
     if [[ "$mode" == implement ]]; then
+      cat > "$TF/bin/claude" <<'SH'
+#!/usr/bin/env bash
+[[ -f "$TF/allow-dispatch" ]] || exit 97
+printf x >> "$TF/claude-starts"
+while [[ -f "$TF/worker-alive" ]]; do sleep 0.1; done
+SH
+      chmod +x "$TF/bin/claude"
+      for p in codex zcode; do ln -sf "$TF/bin/claude" "$TF/bin/$p"; done
       touch "$TF/allow-dispatch" "$TF/worker-alive"
       command jq '.implement_cap=1' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
       mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
@@ -4990,6 +5004,10 @@ sched_case_hold_handoff_existing_unit() {
       tick
       command jq -e '([.workers[] | select(.unit=="existing" and .type=="implement" and .harvested!=true)] | length)==1' \
         "$TF/supervisor/autopi/workers.json" >/dev/null || { echo 'not ok - hold handoff dispatched a duplicate worker' >&2; exit 1; }
+      for _ in $(seq 600); do [[ -s "$TF/claude-starts" ]] && break; sleep 0.1; done
+      starts="$(wc -c < "$TF/claude-starts" 2>/dev/null || echo 0)"; starts="${starts//[[:space:]]/}"
+      [[ "$starts" != 0 ]] || { jq -c '.workers' "$TF/supervisor/autopi/workers.json" >&2; echo 'not ok - hold handoff worker did not start' >&2; exit 1; }
+      [[ "$starts" == 1 ]] || { echo "not ok - hold handoff launched $starts workers, expected 1" >&2; exit 1; }
     fi
   done
 }

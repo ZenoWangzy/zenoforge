@@ -104,6 +104,7 @@ const insertBeforeRule = (source, key, row) => {
 test('the practices index covers its source rules, lints, and links', () => {
   const index = renderPractices(repo);
   const adrIndex = renderAdrIndex(repo);
+  assert.equal(readFileSync(indexPath, 'utf8'), index);
   const indexDir = path.dirname(indexPath);
   const agentsPath = path.join(repo, 'AGENTS.md');
   const agents = readFileSync(agentsPath, 'utf8');

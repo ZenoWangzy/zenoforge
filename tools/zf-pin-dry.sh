@@ -57,7 +57,9 @@ base=$(git -C "$scratch/target" rev-parse HEAD)
 git clone -q --bare --shared "$scratch/target" "$scratch/origin.git"
 git -C "$scratch/target" remote set-url origin "$scratch/origin.git"
 ln -s "$live" "$scratch/agent/engine-live"
-ln -s "$scratch/target" "$scratch/agent/checkout"
+mv "$scratch/target" "$scratch/agent/target"
+ln -s "$scratch/agent/target" "$scratch/target"
+ln -s "$scratch/agent/target" "$scratch/agent/checkout"
 
 cat > "$scratch/gh" <<'SH'
 #!/usr/bin/env bash

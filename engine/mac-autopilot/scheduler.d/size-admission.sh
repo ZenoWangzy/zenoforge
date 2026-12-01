@@ -93,6 +93,14 @@ size_recut_refused_on_head() { # unit head issue lines
   state="$(scheduler_issue_state "$3" 2>/dev/null)" || return 0
   jqf -e 'has("recut_refused_at") or has("recut_children")' <<<"$state" >/dev/null
 }
+size_recut_held_on_head() {
+  local issue state
+  issue="$(unit_field "$1" '.issue // empty')"
+  [[ "$issue" =~ ^[0-9]+$ ]] || return 1
+  jqf -e --arg id "$1" --arg head "$2" 'any(.units[] | select(.id==$id) | .history[]?; .stage=="size-recut" and ((.result // "") | contains("head="+$head)))' "$UNITS" >/dev/null || return 1
+  state="$(scheduler_issue_state "$issue" 2>/dev/null)" || return 1
+  jqf -e '.state == "on-hold"' <<<"$state" >/dev/null
+}
 unit_history_count() { # unit stage [result-regex] → history entries of that stage whose result matches
   jqf -r --arg id "$1" --arg st "$2" --arg re "${3:-}" '[.units[] | select(.id==$id) | (.history // [])[] | select(.stage==$st and ((.result // "") | test($re)))] | length' "$UNITS"
 }
@@ -115,7 +123,7 @@ size_split_admit() { # unit issue lines limit → 0 after recording the one admi
   set_unit "$1" "$(hist size-split-admitted "issue #$2: $3 lines exceed $4 and recut refused; one worker run on the SPLIT contract")"
 }
 size_admission_reject() { # unit lines branch context head estimate actual checkpoint [limit]
-  local issue limit="${9:-$SIZE_ADMISSION_LINES}" generated_lines="${10:-0}" refused=false generated_note=""
+  local issue limit="${9:-$SIZE_ADMISSION_LINES}" generated_lines="${10:-0}" refused=false generated_note="" route_started=$SECONDS write_started=$SECONDS
   [[ "$generated_lines" =~ ^[0-9]+$ ]] || generated_lines=0
   if (( generated_lines > 0 )); then generated_note="; generated_lines=$generated_lines excluded"; fi
   issue="$(unit_field "$1" '.issue // empty')"
@@ -132,7 +140,10 @@ size_admission_reject() { # unit lines branch context head estimate actual check
   fi
   if [[ "$5" =~ $SHA_RE && "$issue" =~ ^[0-9]+$ && "$refused" == false ]] \
     && scheduler_size_recut "$issue" "$2" "$limit" "$1" "$3" "$5" "$generated_lines"; then
+    say "dispatch detail size_recut_route unit=$1 secs=$((SECONDS - route_started))s"
+    write_started=$SECONDS
     set_unit "$1" "$(hist_blocked size-recut '' size-admission "issue #$issue: $2 lines exceed $limit; head=$5") | .stage=\"blocked-external\" | .size_recut_pending=true"
+    say "dispatch detail size_recut_write unit=$1 secs=$((SECONDS - write_started))s"
     if [[ "$8" == write-start ]]; then
       say "size admission write-start unit=$1 issue=#$issue estimate=${6:-unknown} actual=${7:-unknown} limit=$limit -> needs-recut"
     else
@@ -150,12 +161,16 @@ size_admission_reject() { # unit lines branch context head estimate actual check
   return 1
 }
 size_admission_recheck_impl() { # unit dir branch context [initial-head] [refs-current]
-  local lines generated_lines record base_branch head="${5:-}" files pr raw unit_json limit memo memo_value
+  local lines generated_lines record base_branch head="${5:-}" files pr raw unit_json limit memo memo_value check_started
   scheduler_scope_lib gh-key-cache || return 1
   unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")"
   size_admission_exempt_unit "$unit_json" && return 0
   [[ -n "${head}" ]] || say "size recheck without head: $1 $4"
   [[ -n "$2" && -n "$3" ]] || return 0
+  if [[ "${5:-}" =~ $SHA_RE ]] && size_recut_held_on_head "$1" "$5"; then
+    say "dispatch detail size recut already routed on head $5 unit=$1"
+    return 1
+  fi
   base_branch="$(unit_field "$1" '.stacked_on_branch // "main"')"
   memo="$1|$head"
   # 同一 pass 内同一 unit、同一 head 已读过：复用行数与文件清单，不再 fetch 也不调 gh（TICK_SIZE_RECHECK_MEMO 与 TICK_SIZE_RECHECK_PASS 由 dispatch_pending_pass 声明，pass 外不生效；${x+set} 对关联数组只看 0 号键，故另设标记）。
@@ -164,6 +179,7 @@ size_admission_recheck_impl() { # unit dir branch context [initial-head] [refs-c
     lines="${memo_value%%$'\t'*}"; memo_value="${memo_value#*$'\t'}"
     generated_lines="${memo_value%%$'\t'*}"; files="${memo_value#*$'\t'}"
   else
+    check_started=$SECONDS
     record="$(changed_lines_of "$2" "$3" "$base_branch" "${6:-false}")"
     IFS=$'\t' read -r lines generated_lines <<< "$record"
     [[ "$lines" =~ ^[0-9]+$ ]] || return 0
@@ -182,6 +198,7 @@ size_admission_recheck_impl() { # unit dir branch context [initial-head] [refs-c
       fi
     fi
     jqf -e 'type == "array" and length > 0 and length < 100' <<<"$files" >/dev/null 2>&1 || files="$(changed_files_of "$2" "$3" "$base_branch")"
+    (( SECONDS - check_started < 2 )) || say "dispatch detail size_check unit=$1 secs=$((SECONDS - check_started))s"
     if [[ -n "$head" && "${TICK_SIZE_RECHECK_PASS:-false}" == true ]]; then TICK_SIZE_RECHECK_MEMO[$memo]="$lines"$'\t'"$generated_lines"$'\t'"$files"; fi
   fi
   if jqf -e 'type == "array"' <<<"$files" >/dev/null 2>&1; then

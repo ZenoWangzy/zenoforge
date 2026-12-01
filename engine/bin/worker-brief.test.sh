@@ -47,6 +47,23 @@ grep -Fq 'Known defect:' "$test_env_root/error"
 grep -Fq 'Start branch' "$test_env_root/error"
 printf '%s\n' 'Known defect: an existing failure remains' 'Start branch `agent/example`' >> "$test_env_root/hold.md"
 zf_worker_brief_check "$test_env_root/hold.md" zenoforge
+mkdir -p "$test_env_root/bin"
+cat > "$test_env_root/bin/zf-issue-transition" <<'TRANSITION'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$ZF_TEST_TRANSITION_LOG"
+[[ ${ZF_TEST_TRANSITION_FAIL:-0} != 1 ]]
+TRANSITION
+chmod +x "$test_env_root/bin/zf-issue-transition"
+export ZF_TEST_TRANSITION_LOG="$test_env_root/transition.log"
+printf '%s\n' 'Zenoforge ticket zenoforge#7413 "eligible ticket"' > "$test_env_root/eligible.md"
+zf_worker_mark_issue_eligible "$test_env_root/eligible.md" 'https://github.com/ZenoWangzy/zenoforge.git' "$test_env_root/bin/zf-issue-transition"
+grep -Fqx '7413 ready-for-agent zf-launch' "$ZF_TEST_TRANSITION_LOG"
+zf_worker_mark_issue_eligible "$test_env_root/eligible.md" 'https://github.com/example/other.git' "$test_env_root/bin/zf-issue-transition"
+[[ $(wc -l < "$ZF_TEST_TRANSITION_LOG") == 1 ]]
+export ZF_TEST_TRANSITION_FAIL=1
+if zf_worker_mark_issue_eligible "$test_env_root/eligible.md" 'https://github.com/ZenoWangzy/zenoforge.git' "$test_env_root/bin/zf-issue-transition"; then
+  exit 1
+fi
 mkdir -p "$HOME/.zenoforge/briefs" "$test_env_root/no-origin"
 git -C "$test_env_root/no-origin" init -q
 grep -v '^Merge:' "$brief" > "$HOME/.zenoforge/briefs/missing-merge.md"
