@@ -300,7 +300,7 @@ function duplicateGroups(incidents) {
   const root = (index) => parent[index] === index ? index : (parent[index] = root(parent[index]));
   for (let left = 0; left < guards.length; left += 1) {
     for (let right = left + 1; right < guards.length; right += 1) {
-      if (textSimilarity(guards[left].description, guards[right].description) >= 0.88) {
+      if (textSimilarity(guards[left].description, guards[right].description) >= 0.86) {
         parent[root(right)] = root(left);
       }
     }
