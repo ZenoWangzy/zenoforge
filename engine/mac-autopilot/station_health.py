@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import health_history
 import ledger_history
 from node_health import pct, ts
+from config_paths import zf_scheduler_config
 
 STATIONS = ("intake", "triage", "advisor", "implement", "review", "repair", "merge", "ci", "release")
 LOG_EVENTS = (" dispatch ", " release-closer:", " release-retained:", " intake held:")
@@ -347,7 +348,7 @@ def main():
         print(json.dumps(sample, ensure_ascii=False))
         return
     try:
-        cfg = json.load(open(os.path.join(args.runtime, "config.json"))).get("station_health") or {}
+        cfg = zf_scheduler_config(args.runtime, args.agent_home).get("station_health") or {}
     except (OSError, ValueError, AttributeError):
         cfg = {}
     bounds = dict(DEFAULT_STALL_MINUTES)
