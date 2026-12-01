@@ -17,26 +17,36 @@ test('resolves CI identity from target config environment aliases', (t) => {
 
   assert.deepEqual(ciTargetConfig({
     ZF_CONFIG_ROOT: configRoot,
+    TARGET_CI_RUNNER_PREFIX: 'build-ci',
     TARGET_CI_RUNNER_USER: 'build-runner',
     TARGET_CI_SUITES_LANE: 'build-suites',
   }), {
+    runnerPrefix: 'build-ci',
     runnerUser: 'build-runner',
     suitesLane: 'build-suites',
   });
 });
 
-test('uses the shipped CI identity defaults without target overrides', () => {
-  assert.deepEqual(ciTargetConfig({}), {
-    runnerUser: 'vecta-ci',
-    suitesLane: 'vecta-suites',
-  });
+test('requires target lane configuration instead of product lane defaults', () => {
+  assert.throws(() => ciTargetConfig({
+    ZF_CI_RUNNER_PREFIX: 'build-ci',
+  }), error => error instanceof Error && /CI_SUITES_LANE/.test(error.message) && !/vecta-suites/.test(error.message));
+
+  assert.throws(() => ciTargetConfig({
+    ZF_CI_SUITES_LANE: 'build-suites',
+  }), error => error instanceof Error && /CI_RUNNER_PREFIX/.test(error.message) && !/cihost-ci/.test(error.message));
 });
 
 test('CLI gets target values and rejects unknown keys', (t) => {
   const configRoot = mkdtempSync(join(tmpdir(), 'zf-ci-target-cli-'));
   t.after(() => rmSync(configRoot, { recursive: true, force: true }));
   writeFileSync(join(configRoot, 'config.json'), '{}');
-  const env = { PATH: process.env.PATH, ZF_CONFIG_ROOT: configRoot };
+  const env = {
+    PATH: process.env.PATH,
+    ZF_CONFIG_ROOT: configRoot,
+    ZF_CI_RUNNER_PREFIX: 'cihost-ci',
+    ZF_CI_SUITES_LANE: 'vecta-suites',
+  };
   const run = (key, environment = env) => spawnSync(process.execPath, [configScript, '--get', key], {
     encoding: 'utf8',
     env: environment,
@@ -46,9 +56,14 @@ test('CLI gets target values and rejects unknown keys', (t) => {
   assert.equal(configured.status, 0);
   assert.equal(configured.stdout, 'lane-x\n');
 
-  const defaulted = run('suitesLane');
-  assert.equal(defaulted.status, 0);
-  assert.equal(defaulted.stdout, 'vecta-suites\n');
+  const configuredDefaultTarget = run('suitesLane');
+  assert.equal(configuredDefaultTarget.status, 0);
+  assert.equal(configuredDefaultTarget.stdout, 'vecta-suites\n');
+
+  const { ZF_CI_SUITES_LANE, ...withoutSuitesLane } = env;
+  const missing = run('suitesLane', withoutSuitesLane);
+  assert.ok(missing.status > 0);
+  assert.match(missing.stderr, /CI_SUITES_LANE/);
 
   assert.ok(run('unknown').status > 0);
 });

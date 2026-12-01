@@ -345,7 +345,7 @@ echo 'ok - REST fallback can retain the destination hold'
 printf '%s\n' '[[{"name":"needs-triage"},{"name":"focus"},{"name":"evidence-gate"}]]' > "$GH_LABELS_IN"
 state_merge 5314 '{"state":"needs-triage"}'
 issue_transition 5314 concluded conclude:deployed 2> "$AGENT_HOME/conclude.err"
-jq -e '.labels | index("concluded") != null and index("released") != null and index("evidence-gate") == null and index("focus") != null' \
+jq -e '.labels | index("released") != null and index("concluded") == null and index("evidence-gate") == null and index("focus") != null' \
   "$GH_LABELS_OUT" >/dev/null
 echo 'ok - REST fallback honors explicit evidence removal'
 

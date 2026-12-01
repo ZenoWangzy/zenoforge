@@ -949,7 +949,7 @@ ISSUE_TRANSITION_OUTPUT="$(AGENT_HOME="$ISSUE_TRANSITION_HOME" REPO=test/repo \
     printf "%s\n" '\''{"state":"ready-for-agent","run":{"implement_started_at":"2026-10-07T10:00:00Z"}}'\'' > "$AGENT_HOME/state/740030.json"
     issue_transition 740030 concluded conclude:deployed
     test "$(jq -r .state "$AGENT_HOME/state/740030.json")" = concluded
-    test "$(jq -r '\''[.labels[].name] | sort | join(",")'\'' "$ISSUE_TRANSITION_ISSUE")" = concluded,priority:top,released
+    test "$(jq -r '\''[.labels[].name] | sort | join(",")'\'' "$ISSUE_TRANSITION_ISSUE")" = priority:top,released
     for retirement_state in finish-first needs-info awaiting-release; do
       jq -cn --arg state "$retirement_state" "{state:\$state,labels:[{name:\$state},{name:\"needs-info\"},{name:\"awaiting-release\"},{name:\"in-progress\"},{name:\"priority:top\"}]}" > "$ISSUE_TRANSITION_ISSUE"
       jq -cn --arg state "$retirement_state" "{state:\$state,hold:{holder:\"supervisor\"},advisor_ruled_at:\"stale\"}" > "$AGENT_HOME/state/740030.json"
@@ -3486,8 +3486,10 @@ SWEEP_REOPEN_OUT="$(
   ' "$SCRIPT_DIR" 2>&1
 )"
 SWEEP_REOPEN_WRITE_1="$(grep -F 'issue edit 700001 ' <<< "$SWEEP_REOPEN_OUT" || true)"
-assert_contains "sweep_reopened_issues: reopens a pipeline-closed issue (concluded)" \
+assert_contains "sweep_reopened_issues: reopens a pipeline-closed deployed issue (released)" \
   "$SWEEP_REOPEN_WRITE_1" "--remove-label concluded"
+assert_contains "...clears the deployed release label on reopen" \
+  "$SWEEP_REOPEN_WRITE_1" "--remove-label released"
 assert_contains "...clears previous release state labels" \
   "$SWEEP_REOPEN_WRITE_1" "--remove-label awaiting-release"
 assert_contains "...adds the new triage label" \
