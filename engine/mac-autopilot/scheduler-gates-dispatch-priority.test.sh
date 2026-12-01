@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
+HAND_PRIORITY_STATE="$(mktemp)"; jq '. + {"reporter_label":"reporter:example","teammate_pr_authors":["teammate-a","teammate-b"]}' "$(dirname -- "${BASH_SOURCE[0]}")/../state/hand-priority.json" > "$HAND_PRIORITY_STATE"; export HAND_PRIORITY_STATE
 
 ENGINE_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/stop-loss.sh"
@@ -17,7 +18,7 @@ DISPATCH_FIRST_ISSUES='[]'
   mkdir -p "$legacy_root/engine/state"
   cp "$ENGINE_ROOT/engine/intake-priority-policy.jq" "$legacy_root/engine/"
   printf '{}\n' > "$legacy_root/engine/state/hand-priority.json"
-  UNITS="$test_env_root/legacy-units.json" ENGINE_ROOT="$legacy_root"
+  UNITS="$test_env_root/legacy-units.json" ENGINE_ROOT="$legacy_root" HAND_PRIORITY_STATE="$legacy_root/engine/state/hand-priority.json"
   printf '%s\n' '{"units":[{"id":"a","stage":"repair-pending"},{"id":"b","stage":"review-pending","critical":true},{"id":"c","stage":"review-pending","hotpatch":true,"critical":true},{"id":"d","stage":"implement-pending","main_red":true}]}' > "$UNITS"
   actual="$(dispatch_order | jq -sr '[.[].id] | join(" ")')"
   [[ "$actual" == 'd c b a' ]] || { echo "unconfigured policy changed legacy order: $actual"; exit 1; }
@@ -29,8 +30,8 @@ DISPATCH_FIRST_ISSUES='[]'
 
 jq -n '{units:[
   {id:"issue-1",issue:1,stage:"implement-pending",created_at:"2026-11-01T00:00:00Z",labels:["priority:normal"]},
-  {id:"issue-2",issue:2,stage:"implement-pending",created_at:"2026-11-02T00:00:00Z",labels:["reporter:miuco"]},
-  {id:"pr-1",pr:1,stage:"review-pending",author:{login:"shiyao731"}},
+  {id:"issue-2",issue:2,stage:"implement-pending",created_at:"2026-11-02T00:00:00Z",labels:["reporter:example"]},
+  {id:"pr-1",pr:1,stage:"review-pending",author:{login:"teammate-a"}},
   {id:"issue-3",issue:3,stage:"implement-pending",labels:["hotfix"]},
   {id:"issue-4",issue:4,stage:"implement-pending",labels:["bug","priority:top"]},
   {id:"issue-5",issue:5,stage:"repair-pending",hotpatch:true}
@@ -44,7 +45,7 @@ actual="$(dispatch_order false 3 issue-1 | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-5,issue-3,pr-1,issue-2,issue-1,issue-4' ]] || { echo "cursor bypassed priority or starved ordinary work: $actual"; exit 1; }
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch-queue.sh"
 (
-  ENGINE_ROOT="$test_env_root/legacy-policy"
+  ENGINE_ROOT="$test_env_root/legacy-policy" HAND_PRIORITY_STATE="$test_env_root/legacy-policy/engine/state/hand-priority.json"
   DISPATCH_CAP_TRIED=([a]=true)
   actual="$(dispatch_cap_tried_order $'{"id":"a","labels":["hotfix"]}\n{"id":"b"}' | jq -sr '[.[].id] | join(" ")')"
   [[ "$actual" == 'b a' ]] || { echo "unconfigured policy changed legacy retry order: $actual"; exit 1; }
@@ -53,28 +54,28 @@ DISPATCH_CAP_TRIED=([issue-2]=true [issue-4]=true)
 actual="$(dispatch_cap_tried_order "$(dispatch_order)" | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-5,issue-3,pr-1,issue-2,issue-1,issue-4' ]] || { echo "refill did not advance past a failed candidate: $actual"; exit 1; }
 printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
-DISPATCH_ISSUE_STATES='{"2":{"state":"OPEN","labels":["reporter:miuco"]}}'
+DISPATCH_ISSUE_STATES='{"2":{"state":"OPEN","labels":["reporter:example"]}}'
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-2,issue-1' ]] || { echo "new issue label was ignored: $actual"; exit 1; }
 [[ "$(dispatch_order | jq -c 'select(.id == "issue-2")')" == "$(jq -c '.units[] | select(.id == "issue-2")' "$UNITS")" ]] || { echo 'priority ordering altered the checkpoint row'; exit 1; }
-printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:example"]}]}' > "$UNITS"
 DISPATCH_ISSUE_STATES='{"2":{"state":"OPEN","labels":[]}}'
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-1,issue-2' ]] || { echo "removed issue label remained active: $actual"; exit 1; }
 unset DISPATCH_ISSUE_STATES
-printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","author":{"login":"shiyao731","pr":1}},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","author":{"login":"teammate-a","pr":1}},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:example"]}]}' > "$UNITS"
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-2,pr-7' ]] || { echo "replaced PR inherited its predecessor's author: $actual"; exit 1; }
-TICK_PRS='[{"number":7,"author":{"login":"shiyao731"}}]'
+TICK_PRS='[{"number":7,"author":{"login":"teammate-a"}}]'
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'pr-7,issue-2' ]] || { echo "current PR census did not rank an existing teammate PR: $actual"; exit 1; }
-printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending"},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending"},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:example"]}]}' > "$UNITS"
 TICK_PRS=''
-tick_prs_prime() { TICK_PRS='[{"number":7,"author":{"login":"shiyao731"}}]'; }
+tick_prs_prime() { TICK_PRS='[{"number":7,"author":{"login":"teammate-a"}}]'; }
 dispatch_pr_snapshot dispatch_pending
 actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'pr-7,issue-2' ]] || { echo "refill sorted before reading the PR author: $actual"; exit 1; }
-printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending"},{"id":"issue-3","issue":3,"stage":"implement-pending","labels":["hotfix"]},{"id":"main-red","main_red":true,"stage":"implement-pending"},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending"},{"id":"issue-3","issue":3,"stage":"implement-pending","labels":["hotfix"]},{"id":"main-red","main_red":true,"stage":"implement-pending"},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:example"]}]}' > "$UNITS"
 TICK_PRS=''
 tick_prs_prime() { :; }
 local_refill_prs_primed=false
@@ -86,16 +87,16 @@ tick_prs_prime() { TICK_PRS='[]'; }
 dispatch_pr_snapshot dispatch_pending
 [[ "$local_refill_prs_primed" == true ]] || { echo 'successful PR census was not shared with the refill'; exit 1; }
 unset local_refill_prs_primed
-printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","supervisor_owned":true},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","supervisor_owned":true},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:example"]}]}' > "$UNITS"
 TICK_PRS=''
 dispatch_pr_snapshot dispatch_pending
 [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-2 ]] || { echo 'supervisor-owned PR held unrelated issue dispatch'; exit 1; }
-printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","self_check_pid":123},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","self_check_pid":123},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:example"]}]}' > "$UNITS"
 TICK_PRS=''
 dispatch_pr_snapshot dispatch_pending
 [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-2 ]] || { echo 'self-checking PR held unrelated issue dispatch'; exit 1; }
-printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","hold_handoff_waiting":true},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
-tick_prs_prime() { TICK_PRS='[{"number":7,"author":{"login":"shiyao731"}}]'; }
+printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending","hold_handoff_waiting":true},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:example"]}]}' > "$UNITS"
+tick_prs_prime() { TICK_PRS='[{"number":7,"author":{"login":"teammate-a"}}]'; }
 TICK_PRS=''
 dispatch_pr_snapshot dispatch_pending
 [[ "$(dispatch_order | jq -sr '[.[].id] | join(",")')" == 'pr-7,issue-2' ]] || { echo 'stale handoff hid teammate PR priority'; exit 1; }
@@ -103,13 +104,13 @@ dispatch_pr_snapshot dispatch_pending
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/tick-census.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/health-release.sh"
 gh_tick_cache_get() {
-  printf '%s\n' '[{"number":1,"head":{"sha":"abc","ref":"feature"},"base":{"ref":"main"},"user":{"login":"shiyao731"},"draft":false,"title":"teammate","labels":[]}]'
+  printf '%s\n' '[{"number":1,"head":{"sha":"abc","ref":"feature"},"base":{"ref":"main"},"user":{"login":"teammate-a"},"draft":false,"title":"teammate","labels":[]}]'
 }
 A="$test_env_root/census"; mkdir -p "$A"
 printf '%s\n%s\n' "$(date +%s)" '[{"number":1}]' > "$A/.tick-prs-census.json"
-[[ "$(tick_prs_read | jq -r '.[0].author.login // ""')" == shiyao731 ]] || { echo 'old census cache lost author'; exit 1; }
+[[ "$(tick_prs_read | jq -r '.[0].author.login // ""')" == teammate-a ]] || { echo 'old census cache lost author'; exit 1; }
 TICK_PRS="$(tick_prs_rest_snapshot)"
-[[ "$(jq -r '.[0].author.login // ""' <<<"$TICK_PRS")" == shiyao731 ]] || { echo 'PR census lost author'; exit 1; }
+[[ "$(jq -r '.[0].author.login // ""' <<<"$TICK_PRS")" == teammate-a ]] || { echo 'PR census lost author'; exit 1; }
 
 tick_prs_prime() { :; }
 tick_prs() { printf '%s' "$TICK_PRS"; }
@@ -127,9 +128,9 @@ say() { :; }
 orphan_issue_states() { if [[ -n "${ISSUE_LABEL_STATES:-}" ]]; then printf '%s\n' "$ISSUE_LABEL_STATES"; else printf '{}\n'; fi; }
 CFG='{"auto_dispatch_new_prs":true,"intake_priority":{"teammate_pr_authors":["other"],"reporter_label":"other"}}'
 FOCUS_MODE=all
-printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:miuco"]}]}' > "$UNITS"
+printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:example"]}]}' > "$UNITS"
 register_new_prs
-[[ "$(jq -r '.units[] | select(.id == "pr-1") | .author.login // ""' "$UNITS")" == shiyao731 ]] || { echo 'PR intake lost author'; exit 1; }
+[[ "$(jq -r '.units[] | select(.id == "pr-1") | .author.login // ""' "$UNITS")" == teammate-a ]] || { echo 'PR intake lost author'; exit 1; }
 [[ "$(cat "$test_env_root/lanes")" == pr-1 ]] || { echo 'teammate PR did not go before the labeled issue'; exit 1; }
 
 handoff_wait_stale() { return 1; }
@@ -147,13 +148,13 @@ register_new_prs
 [[ ! -s "$test_env_root/lanes" ]] || { echo 'empty advisor pid hid runnable hotpatch'; exit 1; }
 
 
-TICK_PRS="$(jq -c '.[0].number=7 | .[0].author.login="1661253700-droid" | .[0].body=("x" * 70000)' <<<"$TICK_PRS")"
+TICK_PRS="$(jq -c '.[0].number=7 | .[0].author.login="teammate-b" | .[0].body=("x" * 70000)' <<<"$TICK_PRS")"
 printf '%s\n' '{"units":[{"id":"pr-7","pr":7,"stage":"review-pending"}]}' > "$UNITS"
 register_new_prs
-[[ "$(jq -r '.units[0].author.login // ""' "$UNITS")" == 1661253700-droid ]] || { echo 'existing PR lost author'; exit 1; }
+[[ "$(jq -r '.units[0].author.login // ""' "$UNITS")" == teammate-b ]] || { echo 'existing PR lost author'; exit 1; }
 
 TICK_PRS="$(jq -c '.[0].number=8 | .[0].author.login="other" | del(.[0].body)' <<<"$TICK_PRS")"
-ISSUE_LABEL_STATES='{"2":{"state":"OPEN","labels":["reporter:miuco"]}}'
+ISSUE_LABEL_STATES='{"2":{"state":"OPEN","labels":["reporter:example"]}}'
 printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
 : > "$test_env_root/lanes"
 register_new_prs
@@ -163,14 +164,17 @@ TICK_PRS='[{"number":9,"headRefOid":"abc","headRefName":"feature","isDraft":fals
 printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
 : > "$test_env_root/lanes"
 priority_engine_root="$ENGINE_ROOT"
+priority_state="$HAND_PRIORITY_STATE"
 unconfigured_root="$test_env_root/unconfigured-policy"
 mkdir -p "$unconfigured_root/engine/state"
 cp "$ENGINE_ROOT/engine/intake-priority-policy.jq" "$unconfigured_root/engine/"
 printf '{}\n' > "$unconfigured_root/engine/state/hand-priority.json"
 ENGINE_ROOT="$unconfigured_root"
+HAND_PRIORITY_STATE="$unconfigured_root/engine/state/hand-priority.json"; export HAND_PRIORITY_STATE
 register_new_prs
 [[ "$(cat "$test_env_root/lanes")" == pr-9 ]] || { echo 'unconfigured immediate PR dispatch waited for older pending work'; exit 1; }
 ENGINE_ROOT="$priority_engine_root"
+HAND_PRIORITY_STATE="$priority_state"; export HAND_PRIORITY_STATE
 CFG='{"auto_dispatch_new_prs":true,"intake_priority":{"teammate_pr_authors":["other"],"reporter_label":"other"}}'
 unset ISSUE_LABEL_STATES
 printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
@@ -185,15 +189,15 @@ printf '%s\n' '{"units":[]}' > "$UNITS"
 register_new_prs
 [[ "$(jq -r '.units[0].labels[0] // ""' "$UNITS")" == incident ]] || { echo 'PR intake lost incident labels'; exit 1; }
 
-TICK_PRS="$(jq -cn '[range(2;22) | {number:.,headRefOid:"abc",headRefName:"feature",isDraft:false,title:"ordinary",labels:[],author:{login:"other"}}] + [{number:1,headRefOid:"abc",headRefName:"feature",isDraft:false,title:"teammate",labels:[],author:{login:"shiyao731"}}]')"
+TICK_PRS="$(jq -cn '[range(2;22) | {number:.,headRefOid:"abc",headRefName:"feature",isDraft:false,title:"ordinary",labels:[],author:{login:"other"}}] + [{number:1,headRefOid:"abc",headRefName:"feature",isDraft:false,title:"teammate",labels:[],author:{login:"teammate-a"}}]')"
 printf '%s\n' '{"units":[]}' > "$UNITS"
 MAX_PENDING_REVIEWS=1 register_new_prs
 [[ "$(jq -r '.units[0].id // ""' "$UNITS")" == pr-1 ]] || { echo 'older teammate PR was excluded by the intake limit'; exit 1; }
-TICK_PRS="$(jq -cn '[range(1;17) | {number:.,headRefOid:"abc",headRefName:"feature",isDraft:(. > 8),title:"teammate",labels:[],author:{login:"shiyao731"}}] + [{number:99,headRefOid:"abc",headRefName:"other",isDraft:false,title:"ordinary",labels:[],author:{login:"other"}}]')"
+TICK_PRS="$(jq -cn '[range(1;17) | {number:.,headRefOid:"abc",headRefName:"feature",isDraft:(. > 8),title:"teammate",labels:[],author:{login:"teammate-a"}}] + [{number:99,headRefOid:"abc",headRefName:"other",isDraft:false,title:"ordinary",labels:[],author:{login:"other"}}]')"
 jq -n '{units:[range(1;9) | {id:("pr-" + tostring),pr:.,stage:"review-pending"}]}' > "$UNITS"
 MAX_PENDING_REVIEWS=1 register_new_prs
 [[ "$(jq -r '[.units[].id] | index("pr-99") != null' "$UNITS")" == true ]] || { echo 'known and draft teammate PRs exhausted the intake window'; exit 1; }
-TICK_PRS="$(jq -cn '[range(2;22) | {number:.,headRefOid:"abc",headRefName:"hotfix/fixture",isDraft:false,title:"hotfix",labels:(if . > 11 then [{name:"hotfix"}] else [] end),author:{login:"other"}}] + [{number:1,headRefOid:"abc",headRefName:"feature",isDraft:false,title:"teammate",labels:[],author:{login:"shiyao731"}}]')"
+TICK_PRS="$(jq -cn '[range(2;22) | {number:.,headRefOid:"abc",headRefName:"hotfix/fixture",isDraft:false,title:"hotfix",labels:(if . > 11 then [{name:"hotfix"}] else [] end),author:{login:"other"}}] + [{number:1,headRefOid:"abc",headRefName:"feature",isDraft:false,title:"teammate",labels:[],author:{login:"teammate-a"}}]')"
 CFG="$(jq '.hotfix_lane.branch_prefixes=["hotfix/"]' <<<"$CFG")"
 is_hotfix_pr() { jqf -e 'any(.labels[]?; .name == "hotfix") or (.headRefName | startswith("hotfix/"))' <<<"$1" >/dev/null; }
 hotfix_lane_label() { printf hotfix; }
@@ -209,38 +213,39 @@ source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/lock-free-calls.sh"
 release_scheduler_lock() { SCHED_LOCK_HELD=false; }
 reacquire_scheduler_lock_timed() { SCHED_LOCK_HELD=true; }
 phase_mark() { :; }
-orphan_issue_states() { [[ "$SCHED_LOCK_HELD" == false && "$AUTOPI_GH_TIMEOUT_SECONDS" == 20 ]] || return 1; printf '%s\n' '{"2":{"state":"OPEN","labels":["reporter:miuco"]}}'; }
+orphan_issue_states() { [[ "$SCHED_LOCK_HELD" == false && "$AUTOPI_GH_TIMEOUT_SECONDS" == 20 ]] || return 1; printf '%s\n' '{"2":{"state":"OPEN","labels":["reporter:example"]}}'; }
 printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
 SCHED_LOCK_HELD=true; DISPATCH_ISSUE_STATES='{}'; SCHEDULER_LOCK_YIELDED=false
 dispatch_issue_snapshot dispatch_pending
-[[ "$SCHED_LOCK_HELD" == true && "$SCHEDULER_LOCK_YIELDED" == true && "$(jq -r '.["2"].labels[0] // ""' <<<"$DISPATCH_ISSUE_STATES")" == reporter:miuco ]] \
+[[ "$SCHED_LOCK_HELD" == true && "$SCHEDULER_LOCK_YIELDED" == true && "$(jq -r '.["2"].labels[0] // ""' <<<"$DISPATCH_ISSUE_STATES")" == reporter:example ]] \
   || { echo 'issue snapshot held the ledger lock or missed the timeout'; exit 1; }
 (
   UNITS="$test_env_root/refill-units.json"; local_refill=true; SCHED_LOCK_HELD=false; TICK_PRS=''; unset DISPATCH_PR_CENSUS
   printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
   units_update() { local next="$UNITS.next"; jq "$@" "$UNITS" > "$next" && mv "$next" "$UNITS"; }
-  orphan_issue_states() { printf '%s\n' '{"2":{"state":"OPEN","labels":["reporter:miuco"]}}'; }
+  orphan_issue_states() { printf '%s\n' '{"2":{"state":"OPEN","labels":["reporter:example"]}}'; }
   dispatch_issue_snapshot dispatch_pending
   [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-2 ]] || { echo 'refill missed newly added reporter label'; exit 1; }
-  jq -e '.units[] | select(.id == "issue-2") | .labels | index("reporter:miuco") != null' "$UNITS" >/dev/null || { echo 'refill did not persist added reporter label'; exit 1; }
+  jq -e '.units[] | select(.id == "issue-2") | .labels | index("reporter:example") != null' "$UNITS" >/dev/null || { echo 'refill did not persist added reporter label'; exit 1; }
   orphan_issue_states() { printf '%s\n' '{"2":{"state":"OPEN","labels":[]}}'; }
   dispatch_issue_snapshot dispatch_pending
   [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-1 ]] || { echo 'refill kept removed reporter label'; exit 1; }
-  jq -e '.units[] | select(.id == "issue-2") | .labels | index("reporter:miuco") == null' "$UNITS" >/dev/null || { echo 'refill did not persist removed reporter label'; exit 1; }
+  jq -e '.units[] | select(.id == "issue-2") | .labels | index("reporter:example") == null' "$UNITS" >/dev/null || { echo 'refill did not persist removed reporter label'; exit 1; }
 )
 (
   unconfigured_root="$test_env_root/unconfigured-policy"
   mkdir -p "$unconfigured_root/engine/state"
   printf '{}\n' > "$unconfigured_root/engine/state/hand-priority.json"
-  ENGINE_ROOT="$unconfigured_root"; UNITS="$test_env_root/unconfigured-units.json"
-  CFG='{"intake_priority":{"reporter_label":"reporter:miuco"}}'; SCHED_LOCK_HELD=false
+  ENGINE_ROOT="$unconfigured_root"; HAND_PRIORITY_STATE="$unconfigured_root/engine/state/hand-priority.json"; export HAND_PRIORITY_STATE
+  UNITS="$test_env_root/unconfigured-units.json"
+  CFG='{"intake_priority":{"reporter_label":"reporter:example"}}'; SCHED_LOCK_HELD=false
   printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
   orphan_issue_states() { : > "$test_env_root/unconfigured-lookup"; printf '{}\n'; }
   dispatch_issue_snapshot dispatch_pending
   [[ ! -e "$test_env_root/unconfigured-lookup" ]] || { echo 'unconfigured refill still queried GitHub'; exit 1; }
 )
 
-TICK_PRS='[{"number":1,"headRefOid":"abc","headRefName":"feature","isDraft":false,"title":"teammate","labels":[],"author":{"login":"shiyao731"}}]'
+TICK_PRS='[{"number":1,"headRefOid":"abc","headRefName":"feature","isDraft":false,"title":"teammate","labels":[],"author":{"login":"teammate-a"}}]'
 reacquire_scheduler_lock_timed() { jq '.units |= map(if .id == "pr-1" then .supervisor_owned=true else . end)' "$UNITS" > "$test_env_root/units-next"; mv "$test_env_root/units-next" "$UNITS"; SCHED_LOCK_HELD=true; }
 SCHEDULER_LOCK_YIELDED=false; : > "$test_env_root/lanes"
 register_new_prs

@@ -1,3 +1,4 @@
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
 
 # ---------- 4a. issue 收单：按可启动产能收并维持 ready buffer，不是固定 3 个 ----------
 # 2026-10-20 maintainer：8 个 worker 是雇来干活的。实测平均只 2/8 在干、近半数 tick 0 个在干，而 open issue 有 500+：
@@ -121,7 +122,7 @@ intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序�
         jqf -c --arg lane "${query_lanes[$index]}" '.[] | . + {lane:$lane}' "${query_files[$index]}" || true
       done
     } | jqf -cs '.' | (issue_rest_with_context intake_gh_read || { say 'intake dependency context unavailable'; printf '[]\n'; }) \
-      | INTAKE_AGING_HOURS="$aging_hours" PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 "$HERE/intake_rows.py" | tee "$query_dir/rows.json" | jqf -c 'group_by(.number)[] | sort_by(.lane) | .[0]' | intake_priority_open_unlabelled_candidates "$intake_judge_started" "$intake_judge_budget" | jqf -L "$ENGINE_ROOT/engine" --slurpfile priority "$ENGINE_ROOT/engine/state/hand-priority.json" -sr --argjson skip "$skip_labels" '
+      | INTAKE_AGING_HOURS="$aging_hours" PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 "$HERE/intake_rows.py" | tee "$query_dir/rows.json" | jqf -c 'group_by(.number)[] | sort_by(.lane) | .[0]' | intake_priority_open_unlabelled_candidates "$intake_judge_started" "$intake_judge_budget" | jqf -L "$ENGINE_ROOT/engine" --slurpfile priority "$(hand_priority_state_file)" -sr --argjson skip "$skip_labels" '
       import "intake-priority-policy" as p; def rank: [.labels[].name] as $n
         | if ($n | index("founder-test")) then 0 elif ($n | index("priority:top")) then 1
           elif ($n | index("critical-path")) then 2  # 批次 STATE 的关键路径（#4363）：排在普通功能前、遗留后

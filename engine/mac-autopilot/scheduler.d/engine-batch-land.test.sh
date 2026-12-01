@@ -43,8 +43,9 @@ printf '%s %s\n' "\$1" "\$(basename "\$PWD")" >> "$CALLS"
 printf '%s %s\n' "\$1" "\${2:-}" >> "$fixture/merge.heads"
 printf '%s\n' "\${GH_REPO:-}" >> "$fixture/merge.repos"
 [[ "\${MERGE_SLEEP:-0}" == 0 ]] || sleep "\$MERGE_SLEEP"
-if [[ "\$1" == 3 || "\$1" == 4 ]]; then echo "refusing to merge PR #\$1: PR CI has not completed all required test checks" >&2; exit 1; fi
-if [[ "\$1" == 5 ]]; then if [[ "\${MERGE_STALE:-0}" == 1 ]]; then echo "refusing: pin-dry-update-branch:$(hd 5)" >&2; exit 73; else echo "refusing to merge PR #5: PR body has no ## prior-art section" >&2; fi; exit 1; fi
+if [[ "\$1" == 3 ]]; then echo "refusing to merge PR #3: PR CI has not completed all required test checks" >&2; echo 'refuse:merge-pr:pending' >&2; exit 1; fi
+if [[ "\$1" == 4 ]]; then echo "refusing to merge PR #4: PR CI has not completed all required test checks" >&2; exit 1; fi
+if [[ "\$1" == 5 ]]; then if [[ "\${MERGE_STALE:-0}" == 1 ]]; then echo "refusing: pin-dry-update-branch:$(hd 5)" >&2; exit 73; else echo "refusing to merge PR #5: PR body has no ## prior-art section" >&2; echo 'refuse:merge-pr:fix' >&2; fi; exit 1; fi
 jq -c --argjson n "\$1" 'map(select(.number != \$n))' "$PRS" > "$PRS.new" && mv "$PRS.new" "$PRS"
 SH
 mkdir -p "$fixture/clones/auth1/tools"
@@ -68,9 +69,9 @@ engine_batch_land
 [[ "$(sort "$CALLS" | tr '\n' ';')" == '1 auth1;3 auth1;4 auth1;5 auth1;6 auth1;7 auth1;' ]] || fail "wrong set of merge-pr calls (every mergeable non-draft PR must reach the CI merge gate): $(tr '\n' ';' < "$CALLS")"
 [[ "$(jq -c '[.[].number]' "$PRS")" == '[2,3,4,5,8]' ]] || fail "wrong PRs left open: $(cat "$PRS")"
 for want in 'PR#1 merged' 'PR#6 merged' 'PR#7 merged' 'PR#2 skipped: mergeable=CONFLICTING' \
-  'PR#3 skipped: merge-pr rc=1: refusing to merge PR #3: PR CI has not completed all required test checks' \
-  'PR#4 skipped: merge-pr rc=1: refusing to merge PR #4: PR CI has not completed all required test checks' \
-  'PR#5 skipped: merge-pr rc=1: refusing to merge PR #5: PR body has no ## prior-art section' 'PR#8 skipped: draft' 'done landed=3 skipped=5'; do
+  'PR#3 skipped: merge-pr rc=1: refusing to merge PR #3: PR CI has not completed all required test checks class=pending' \
+  'PR#4 skipped: merge-pr rc=1: refusing to merge PR #4: PR CI has not completed all required test checks class=other' \
+  'PR#5 skipped: merge-pr rc=1: refusing to merge PR #5: PR body has no ## prior-art section class=fix' 'PR#8 skipped: draft' 'done landed=3 skipped=5'; do
   grep -Fq "engine batch land $want" "$LOG" || fail "log lacks: $want ($(cat "$LOG"))"
 done
 

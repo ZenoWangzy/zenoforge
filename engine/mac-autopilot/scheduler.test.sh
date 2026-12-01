@@ -3261,14 +3261,19 @@ sched_run_case dispatch_mode
 sched_case_refill_entry() {
 local -x TICK_INTAKE_GH_INVOKE=tick_intake_gh
 # #4628：worker 退出后 --refill 本地收割 direct-main 实现结果并派发等待中的实现；其他报告 harvest 留给慢 tick。
+# 实现专用的补派不跑登记/门禁/合并车道、不查询 GitHub 或远端（hotfix_lane.supervisor_owned 关时成立；开着时补派
+# 先跑 supervisor-owned 标记，见 supervisor_owned_deferred 的补派用例）。
 # 共享台账锁被慢 tick 占住时返回 75、状态不动；PAUSE 下不派发。
 new_tick_fixture refill-entry
+local priority_state="$TF/priority-state.json"
+jq '. + {"reporter_label":"reporter:example"}' "$repo_root/engine/state/hand-priority.json" > "$priority_state"
+local -x HAND_PRIORITY_STATE="$priority_state"
 command jq '.max_workers=1 | .implement_cap=1 | .hotfix_lane.supervisor_owned=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
 mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
 true & refill_dead_pid=$!; wait "$refill_dead_pid"
 command jq -n '{units:[
   {id:"issue-8802",lane:"direct-main",branch:"agent/issue-8802",task:"refill fixture task",footprint:[],stage:"implement-pending",history:[]},
-  {id:"issue-8801",issue:8801,lane:"direct-main",branch:"agent/issue-8801",task:"refill completed fixture task",stage:"implement",labels:["reporter:miuco"],history:[]},
+  {id:"issue-8801",issue:8801,lane:"direct-main",branch:"agent/issue-8801",task:"refill completed fixture task",stage:"implement",labels:["reporter:example"],history:[]},
   {id:"issue-8804",lane:"direct-main",branch:"agent/issue-8804",task:"blocked refill fixture",body_blocked_by:[4321],stage:"implement-pending",history:[]},
   {id:"issue-8805",lane:"direct-main",branch:"agent/issue-8805",task:"handoff refill fixture",handoff_start_ref:"rescue",handoff_start_sha:"0123456789abcdef0123456789abcdef01234567",stage:"implement-pending",history:[]},
   {id:"issue-8806",lane:"direct-main",branch:"agent/issue-8806",task:"budget refill fixture",stage:"implement-pending",history:[
@@ -3327,7 +3332,7 @@ command jq -e '.units | length==5
     echo 'scheduler.test.sh: refill tick did not dispatch the waiting unit without harvesting the worker report' >&2
     exit 1
   }
-command jq -e 'any(.units[]; .id=="issue-8801" and ((.labels // []) | index("reporter:miuco")) == null)' "$TF/supervisor/autopi/units.json" >/dev/null \
+command jq -e 'any(.units[]; .id=="issue-8801" and ((.labels // []) | index("reporter:example")) == null)' "$TF/supervisor/autopi/units.json" >/dev/null \
   || { echo 'scheduler.test.sh: refill did not persist the removed reporter label' >&2; exit 1; }
 command jq -e 'any(.workers[]; .unit=="issue-8802" and .type=="implement" and .harvested!=true)' "$TF/supervisor/autopi/workers.json" >/dev/null \
   || { cat "$TF/tick.out" >&2; echo 'scheduler.test.sh: refill tick did not record the dispatched worker' >&2; exit 1; }
@@ -6847,7 +6852,8 @@ sched_run_case glm_share_unknown_quota_fails_to_codex
 sched_case_glm_share_hard_after_two_failed_repairs() {
   new_tick_fixture glm-share-hard-tier
   glm_share_fixture
-  local unit u selected
+  local unit u selected MODEL_POLICY_DEFAULT="$TF/allowed-model-policy.json"
+  command jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$repo_root/engine/model-policy.default.json" > "$MODEL_POLICY_DEFAULT"
   unit='issue-6351'
   command jq -n --arg id "$unit" '{units:[{id:$id,issue:6351,stage:"repair-pending",history:[
     {stage:"advisor-ruling"},

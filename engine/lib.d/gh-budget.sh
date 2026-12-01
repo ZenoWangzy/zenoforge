@@ -94,7 +94,7 @@ gh_budget_sample() {
     return 0
   }
   record="$(jq -cn --arg sampled_at "$sampled_at" --argjson sampled_epoch "$sampled_epoch" --argjson rate "$response" \
-    '{sampled_at:$sampled_at,sampled_epoch:$sampled_epoch,resources:{graphql:{used:$rate.resources.graphql.used,remaining:$rate.resources.graphql.remaining,reset:$rate.resources.graphql.reset},core:{used:$rate.resources.core.used,remaining:$rate.resources.core.remaining,reset:$rate.resources.core.reset}}}')" || {
+    '{sampled_at:$sampled_at,sampled_epoch:$sampled_epoch,resources:$rate.resources}')" || {
     return 0
   }
   previous="$(cat -- "$GH_BUDGET_LATEST_FILE" 2>/dev/null || true)"
@@ -121,8 +121,8 @@ gh_rate_limit_quota() {
   local key quota snapshot
   case "$1" in
     graphql) key=graphql ;;
-    rest) key=core ;;
-    *) return 1 ;;
+    rest|core) key=core ;;
+    *) [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || return 1; key="$1" ;;
   esac
   gh_budget_sample '' allow-test || :
   snapshot="$(gh_budget_fresh)" || return 1

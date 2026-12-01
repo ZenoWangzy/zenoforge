@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
+HAND_PRIORITY_STATE="$(mktemp)"; jq '. + {"reporter_label":"reporter:example","teammate_pr_authors":["teammate-a","teammate-b"]}' "$(dirname -- "${BASH_SOURCE[0]}")/../state/hand-priority.json" > "$HAND_PRIORITY_STATE"; export HAND_PRIORITY_STATE
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fixture="$test_env_root/intake-wip"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
@@ -140,8 +141,8 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
 (
   CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":0}}'
   jq -n '{units:[range(1;17) | {id:("issue-"+tostring),issue:.,stage:"implement-pending",labels:[],created_at:"2026-11-01T00:00:00Z"}]}' > "$UNITS"
-  intake_candidates() { printf '900\tpr\tpriority\t["reporter:miuco"]\t%s\n' "$(printf '%s' '{"number":900,"state":"OPEN","subIssuesSummary":{"total":0},"labels":[{"name":"ready-for-agent"},{"name":"reporter:miuco"}]}' | base64 -w0)"; }
-  issue_unit_task() { printf '%s\n' '{"task":"fixture","body_blocked_by":[],"labels":["ready-for-agent","reporter:miuco"]}'; }
+  intake_candidates() { printf '900\tpr\tpriority\t["reporter:example"]\t%s\n' "$(printf '%s' '{"number":900,"state":"OPEN","subIssuesSummary":{"total":0},"labels":[{"name":"ready-for-agent"},{"name":"reporter:example"}]}' | base64 -w0)"; }
+  issue_unit_task() { printf '%s\n' '{"task":"fixture","body_blocked_by":[],"labels":["ready-for-agent","reporter:example"]}'; }
   register_new_issues 0
   jq -e 'any(.units[]; .id=="issue-900") and (.units | length) == 17' "$UNITS" >/dev/null || fail 'a full ordinary buffer excluded the priority issue'
   [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-900 ]] || fail 'new priority issue did not dispatch before older ordinary issues'
@@ -149,8 +150,8 @@ units_update 'error("boom")' 2>/dev/null || rc=$?
 (
   CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30,"ready_buffer":100}}'
   jq -n '{units:[range(1;32) | {id:("issue-"+tostring),issue:.,stage:"implement-pending",labels:[]}]}' > "$UNITS"
-  intake_candidates() { local n; for n in 900 901; do printf '%s\tpr\tpriority\t["reporter:miuco"]\t%s\n' "$n" "$(jq -cn --argjson n "$n" '{number:$n,state:"OPEN",subIssuesSummary:{total:0},labels:[{name:"ready-for-agent"},{name:"reporter:miuco"}]}' | base64 -w0)"; done; }
-  issue_unit_task() { printf '%s\n' '{"task":"fixture","body_blocked_by":[],"labels":["ready-for-agent","reporter:miuco"]}'; }
+  intake_candidates() { local n; for n in 900 901; do printf '%s\tpr\tpriority\t["reporter:example"]\t%s\n' "$n" "$(jq -cn --argjson n "$n" '{number:$n,state:"OPEN",subIssuesSummary:{total:0},labels:[{name:"ready-for-agent"},{name:"reporter:example"}]}' | base64 -w0)"; done; }
+  issue_unit_task() { printf '%s\n' '{"task":"fixture","body_blocked_by":[],"labels":["ready-for-agent","reporter:example"]}'; }
   register_new_issues 0
   jq -e '(.units | length) == 32 and any(.units[]; .id=="issue-900") and all(.units[]; .id != "issue-901")' "$UNITS" >/dev/null || fail 'priority admission exceeded the total upstream ceiling'
 )

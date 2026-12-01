@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
+HAND_PRIORITY_STATE="$(mktemp)"; jq '. + {"reporter_label":"reporter:example","teammate_pr_authors":["teammate-a","teammate-b"]}' "$(dirname -- "${BASH_SOURCE[0]}")/../../state/hand-priority.json" > "$HAND_PRIORITY_STATE"; export HAND_PRIORITY_STATE
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 engine_dir="$(cd -- "$script_dir/../.." && pwd -P)"
@@ -390,7 +391,7 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
 
 (
   jq -n '{units:[
-    {id:"issue-4901",issue:4901,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4901",lane:"pr",labels:["reporter:miuco"],history:[]},
+    {id:"issue-4901",issue:4901,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4901",lane:"pr",labels:["reporter:example"],history:[]},
     {id:"issue-4902",issue:4902,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4902",lane:"pr",history:[]},
     {id:"issue-4903",issue:4903,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4903",lane:"pr",history:[]}]}' > "$UNITS"
   write_workers 3

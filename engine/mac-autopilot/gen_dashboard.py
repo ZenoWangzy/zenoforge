@@ -7,7 +7,7 @@ import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles,
 import coordination_observer, dashboard_budget
 import ledger_history
 import repo_identity
-from config_paths import zf_config_file
+from config_paths import zf_config_file, zf_scheduler_config
 
 _HERE = os.path.dirname(os.path.realpath(__file__))
 _DEFAULT_ROOT = (_HERE.split("/.scratch-supervisor/autopi-versions/", 1)[0] if "/.scratch-supervisor/autopi-versions/" in _HERE else
@@ -19,7 +19,7 @@ A = os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR", os.path.join(SUP, "autopi"))
 dashboard_budget.install(globals())
 units = ledger_history.load_units(A)
 workers = json.load(open(f"{A}/workers.json"))["workers"]
-cfg = json.load(open(f"{A}/config.json"))
+cfg = zf_scheduler_config(A)
 release = json.load(open(f"{A}/release.json")) if os.path.exists(f"{A}/release.json") else {}
 SESSION_TZ = os.environ.get("SESSION_TZ", "America/Los_Angeles")
 SESSION_TIMEZONE = ZoneInfo(SESSION_TZ)
@@ -804,7 +804,7 @@ def front_run(argv, timeout, **kw):
 # 每个 worker 的累计字节：network-traffic.py monitor 每 60 秒写 state/traffic-workers.json（键 wt:<unit> / unit:<scope>）
 worker_traffic = read_json(os.path.join(AGENT_HOME, "state", "traffic-workers.json")) or {}; engine_repo = os.environ.get("ZF_ENGINE_REPO") or repo_identity.origin_repo(os.environ.get("ZF_ENGINE_REPO_DIR") or os.environ.get("ZF_ENGINE_DIR") or _HERE)
 try: live_workers_data = live_workers.collect(wl, units, UNIT_PREFIX_TRANSIENT, os.environ.get("ZF_LUNA_DIR", os.path.join(os.environ.get("WORKER_SCRATCH_ROOT", os.path.expanduser("~/.zenoforge/scratch")), "luna")), os.path.join(AGENT_HOME, "web-advisor-provider-jobs"), SUP, worker_traffic, SESSION_ROOT, engine_repo=engine_repo)
-except Exception as e: live_workers_data = {"error": str(e)[:200]}
+except Exception as e: live_workers_data = {"error": live_workers.error_with_traceback(e)}
 add_fetch_meta(live_workers_data, utc_at(live_workers_data.get("generated_epoch")), 300)
 
 try: factory_data = factory_trend.collect(AGENT_HOME, units, {w["unit"] for w in wl if w["alive"]}, os.path.join(AGENT_HOME, "engine-versions"), os.path.join(A, "factory-trend.cache.json"), traffic=worker_traffic, max_workers=cfg["max_workers"], runtime=A, worktree_root=wt_root, repo_root=ROOT)
