@@ -75,6 +75,49 @@ for name, wait, count in (("long", 6000, 20), ("none", 0, 20), ("small", 6000, 3
         for _ in range(count):
             output.write(json.dumps({"completed_at": "2026-11-27T11:30:00Z",
                                      "lock_wait_ms": wait, "run_ms": 250}) + "\n")
+fixtures = {
+    "mixed": [
+        {"completed_at": "2026-11-27T11:30:00Z", "lock_wait_ms": 100, "run_ms": 250, "exit_code": 0},
+        {"completed_at": "2026-11-27T11:31:00Z", "lock_wait_ms": 300, "run_ms": 250, "exit_code": 0},
+        {"completed_at": "2026-11-27T11:32:00Z", "lock_wait_ms": 700, "run_ms": 250},
+        {"completed_at": "2026-11-27T11:33:00Z", "lock_wait_ms": 9000, "run_ms": 250, "exit_code": 3},
+        {"completed_at": "2026-11-27T11:34:00Z", "lock_wait_ms": "bad", "run_ms": 250},
+        {"completed_at": "2026-11-27T11:35:00Z", "lock_wait_ms": 100, "run_ms": "bad", "exit_code": 0},
+    ],
+    "all-failed": [
+        {"completed_at": "2026-11-27T11:30:00Z", "lock_wait_ms": 6000, "run_ms": 250, "exit_code": 1},
+        {"completed_at": "2026-11-27T11:31:00Z", "lock_wait_ms": "bad", "run_ms": 250, "exit_code": 0},
+        {"completed_at": "2026-11-27T11:32:00Z", "lock_wait_ms": 100, "run_ms": None, "exit_code": 0},
+    ],
+}
+for name, rows in fixtures.items():
+    folder = root / name
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "proof-browser-runs.jsonl").open("w", encoding="utf-8") as output:
+        for row in rows:
+            output.write(json.dumps(row) + "\n")
+PY
+python3 - "$base/mixed" "$base/all-failed" <<'PY'
+import sys
+from datetime import datetime, timezone
+import proof_browser_health
+
+now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc)
+counts = {}
+values = proof_browser_health.collect(sys.argv[1], sys.argv[1], now.replace(hour=0), now, counts)
+assert values[proof_browser_health.LOCK_WAIT_P50] == 300
+assert values[proof_browser_health.LOCK_WAIT_P90] == 700
+assert values[proof_browser_health.WAIT_OVER_THRESHOLD] == 0
+assert values[proof_browser_health.FAILED_SAMPLE_COUNT] == 3
+assert counts[proof_browser_health.LOCK_WAIT_P50] == 3
+assert counts[proof_browser_health.FAILED_SAMPLE_COUNT] == 3
+
+failed_counts = {}
+failed = proof_browser_health.collect(sys.argv[2], sys.argv[2], now.replace(hour=0), now, failed_counts)
+assert all(failed[metric] is None for metric in proof_browser_health.CRITERIA)
+assert failed[proof_browser_health.FAILED_SAMPLE_COUNT] == 3
+assert failed_counts[proof_browser_health.LOCK_WAIT_P50] == 0
+assert failed_counts[proof_browser_health.FAILED_SAMPLE_COUNT] == 3
 PY
 python3 - "$base/long" <<'PY'
 import sys
