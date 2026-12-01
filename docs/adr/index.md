@@ -47,8 +47,8 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0056](0056-factory-operation-config-precedence.md) | Factory-operation settings resolve from host files before engine defaults. | accepted | factory-operation config, hand priority, scheduling policy, ROI prices |
 
 | [0057](0057-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
-| [0060](0060-issue-2154-bounded-traffic-baseline.md) | Derive traffic bounds from up to 14 complete days within a bounded 30-day lookback. | accepted | complete traffic day, traffic baseline, scorecard |
 | [0061](0061-issue-2163-dispatch-pending-step-lock-window.md) | A dispatch pass keeps a nonblocking pass lease while releasing the dispatch step lock before GitHub work. | accepted | unit loop, dispatch pass, dispatch pass lease, step lock, refill |
+| [0062](0062-issue-2154-bounded-traffic-baseline.md) | Derive traffic bounds from up to 14 complete days within a bounded 30-day lookback. | accepted | complete traffic day, traffic baseline, scorecard |
 
 ## Added decisions
 

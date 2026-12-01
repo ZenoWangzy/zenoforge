@@ -1,1 +1,1 @@
-| Traffic baselines use up to 14 complete days in a 30-day lookback and stay measured-only below seven samples. | test: `engine/mac-autopilot/node_health.test.sh`; test: `engine/mac-autopilot/traffic-trend.test.sh` | [ADR-0060](../../adr/0060-issue-2154-bounded-traffic-baseline.md) |
+| Traffic baselines use up to 14 complete days in a 30-day lookback and stay measured-only below seven samples. | test: `engine/mac-autopilot/node_health.test.sh`; test: `engine/mac-autopilot/traffic-trend.test.sh` | [ADR-0062](../../adr/0062-issue-2154-bounded-traffic-baseline.md) |
