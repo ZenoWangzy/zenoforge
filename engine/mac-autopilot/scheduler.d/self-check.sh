@@ -153,9 +153,9 @@ self_check_run() (
         done <<<"$3"
         if [[ "$paths" == test ]]; then echo "self-check: test duration=$((SECONDS-test_started))s"; fi
       done
-      if ZF_ESCAPE_SUITE_RUNNER=1 ZF_ESCAPE_SUITE_BASE="$1" ZF_ESCAPE_SUITE_HEAD="$9" ZF_ESCAPE_SUITE_TIMEOUT_S="$step_s" node --input-type=module -e "${10}"; then :; else srg=$?; rc=1; fi; if [[ -f "${ZF_PACK_REL:-engine}/lesson-lints.mjs" ]]; then if node "${ZF_PACK_REL:-engine}/lesson-lints.mjs" --repo "$PWD" --base "$1" --head "$9"; then echo "risk-review-check: lesson-lints rc=0"; else srg=$?; echo "risk-review-check: lesson-lints rc=$srg"; rc=1; fi; else echo "risk-review-check: lesson-lints unavailable"; fi
+      if ZF_ESCAPE_SUITE_RUNNER=1 ZF_ESCAPE_SUITE_BASE="$1" ZF_ESCAPE_SUITE_HEAD="$9" ZF_ESCAPE_SUITE_TIMEOUT_S="$step_s" node --input-type=module -e "${10}"; then :; else srg=$?; rc=1; fi; if [[ -f "${ZF_PACK_REL:-engine}/lesson-lints.mjs" ]]; then lint_args=(--repo "$PWD" --base "$1" --head "$9"); [[ "${11:-}" =~ ^[1-9][0-9]*$ ]] && lint_args+=(--pr "${11}"); if node "${ZF_PACK_REL:-engine}/lesson-lints.mjs" "${lint_args[@]}"; then echo "risk-review-check: lesson-lints rc=0"; else srg=$?; echo "risk-review-check: lesson-lints rc=$srg"; if [[ "$srg" == 75 && "$rc" == 0 ]]; then rc=75; else rc=1; fi; fi; else echo "risk-review-check: lesson-lints unavailable"; fi
       exit "$rc"' self-check "$base" "$builds_arg" "$targets" "$test_targets" "$cached_tests" "$step_s" "$tree" "$delegate_tests" \
-      "$sha" "$runner_source" \
+      "$sha" "$runner_source" "$pr" \
       | tee "$remote_output"; then
       rc=0
     else
@@ -399,7 +399,7 @@ self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quo
   fi
   room_for "$id" repair "$u" false || return 1
   pick implement "$u" || return 1
-  model="$PICK_MODEL"; effort="$PICK_EFFORT"; provider="$PICK_PROVIDER"; effective_dispatch_model "$model" repair "$provider" "$PICK_HARD" "$u"; model="$DISPATCH_MODEL"
+  model="$PICK_MODEL"; effort="$PICK_EFFORT"; provider="$PICK_PROVIDER"; effective_dispatch_model "$model" repair "$provider" "$PICK_HARD" "$u" || { say "dispatch held unit=$id reason=model-policy-refused"; return 1; }; model="$DISPATCH_MODEL"
   hard_escalation="$PICK_HARD"; route_reason="$PICK_REASON"; route_provider="$PICK_ROUTE_PROVIDER"
   dir="$(jqf -r .self_check_workdir <<<"$u")"; branch="$(jqf -r .branch <<<"$u")"
   git -C "$dir" checkout -q "$branch" || return 1
@@ -687,7 +687,7 @@ dispatch_if_room() { # unit stage type log report model effort prompt [sha] [wor
     worker_context="${19:-}" report_only=false failure_prompt="${12-$8}"
   provider="${15:-$(provider_of "$6")}"; route_provider="${18:-$provider}"
   refill_stopped && { say "dispatch held unit=$1 reason=refill-ledger-stopped"; return 1; } # never start a worker once a ledger write was refused: its stage write would be refused too
-  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }; effective_dispatch_model "$6" "$3" "$provider" "$hard_escalation" "$unit_json"; set -- "$1" "$2" "$3" "$4" "$5" "$DISPATCH_MODEL" "${@:7}"; model_source="$DISPATCH_MODEL_SOURCE"; model_tier="$DISPATCH_MODEL_TIER"
+  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }; effective_dispatch_model "$6" "$3" "$provider" "$hard_escalation" "$unit_json" || { say "dispatch held unit=$1 reason=model-policy-refused"; return 1; }; set -- "$1" "$2" "$3" "$4" "$5" "$DISPATCH_MODEL" "${@:7}"; model_source="$DISPATCH_MODEL_SOURCE"; model_tier="$DISPATCH_MODEL_TIER"
   if [[ "$3" == repair && "$(jqf -r '.merge_rebase_pending // false' <<<"$unit_json")" == true ]]; then merge_rebase_head="$(jqf -r '.merge_rebase_head // empty' <<<"$unit_json")"; [[ "$merge_rebase_head" =~ $SHA_RE ]] || { say "merge rebase start refused unit=$1: invalid PR head"; return 1; }; fi
   if [[ -n "$worker_context" ]]; then
     report_only="$(jqf -r '.incident_report_resume // false' <<<"$worker_context")"; if [[ "$report_only" == true ]]; then model_tier="$(jqf -r '.incident_report_service_tier // empty' <<<"$worker_context")"; model_tier="${model_tier:-$DISPATCH_MODEL_TIER}"; fi

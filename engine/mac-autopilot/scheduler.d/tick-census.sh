@@ -14,7 +14,7 @@ tick_prs_rest_snapshot() {
   fi
   pages="$(gh_tick_cache_get "$cache_key.json" gh_api_cached -p "$cache_key" "$url")" || return 1
   jqf -sc 'add | map({number, headRefOid:.head.sha, headRefName:.head.ref, baseRefName:.base.ref,
-    isDraft:(.draft // false), title, body, labels:[.labels[]? | {name}],
+    isDraft:(.draft // false), title, body, author:{login:(.user.login // "")}, labels:[.labels[]? | {name}],
     mergeable:(if has("mergeable") then (if .mergeable == true then "MERGEABLE" elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end) else null end),
     createdAt:.created_at, updatedAt:.updated_at})' <<<"$pages"
 }
@@ -128,7 +128,7 @@ tick_prs_read() { # → open-PR census JSON；进程内未缓存时先看 60s �
     f="$A/.tick-prs-census.json"
     if out="$(cat "$f" 2>/dev/null)" && [[ "${out%%$'\n'*}" =~ ^[0-9]+$ ]] \
       && now="$(date +%s)" && (( now - ${out%%$'\n'*} < 60 )) \
-      && out="${out#*$'\n'}" && jqf -e 'type == "array"' <<<"$out" >/dev/null 2>&1; then
+      && out="${out#*$'\n'}" && jqf -e 'type == "array" and all(.[]; has("author"))' <<<"$out" >/dev/null 2>&1; then
       printf '%s' "$out"
       return 0
     fi

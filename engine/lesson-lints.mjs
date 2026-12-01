@@ -14,8 +14,10 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { capturedErrorFailures, shellPath } from './captured-error-lint.mjs';
+import { reLandLint, runReLandLint } from './reland-lint.mjs';
 
 export { capturedErrorFailures } from './captured-error-lint.mjs';
+export { reLandCheckFailure, reLandPullRequest } from './reland-lint.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultRepo = path.resolve(scriptDir, '..');
@@ -493,12 +495,12 @@ export function buildLessonLintVerdict({ lint, paths, readSource, ranking }) {
 }
 
 function parseArgs(args) {
-  const options = { repo: defaultRepo, base: '', head: 'HEAD', ledger: '', lifecycle: false, days: 30 };
+  const options = { repo: defaultRepo, base: '', head: 'HEAD', ledger: '', lifecycle: false, days: 30, pr: '' };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--lifecycle') {
       options.lifecycle = true;
-    } else if (arg === '--repo' || arg === '--base' || arg === '--head' || arg === '--ledger' || arg === '--days') {
+    } else if (arg === '--repo' || arg === '--base' || arg === '--head' || arg === '--ledger' || arg === '--days' || arg === '--pr') {
       const value = args[index + 1];
       if (!value) throw new Error(`${arg} requires a value`);
       const key = arg.slice(2);
@@ -539,7 +541,7 @@ function effectiveMode(lint) {
   return mode;
 }
 
-export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint, capturedErrorLint];
+export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint, capturedErrorLint, reLandLint];
 
 function lifecycleKey(lint) {
   return `${lint.lesson ?? 'none'}\u0000${lint.classTag}`;
@@ -557,7 +559,7 @@ export function validateLessonLintRegistry(registry = lessonLintRegistry) {
   return registry;
 }
 
-export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', log = (line) => console.log(line) }) {
+export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = '', pullRequest = null, log = (line) => console.log(line) }) {
   validateLessonLintRegistry();
   const paths = git(repo, ['diff', '--name-only', `${base}...${head}`, '--']).split(/\r?\n/).filter(Boolean);
   const ranking = JSON.parse(git(repo, ['show', `${head}:${rankingPath}`]));
@@ -565,6 +567,7 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', log = (
   const headSha = ledger ? git(repo, ['rev-parse', '--verify', `${head}^{commit}`]).trim() : '';
   let ledgerWritable = true;
   let failed = 0;
+  let metadataUnavailable = false;
   for (const lint of lessonLints) {
     const result = buildLessonLintVerdict({ lint, paths, readSource, ranking });
     if (result.verdict === 'skip') continue;
@@ -632,7 +635,20 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', log = (
       lesson: 'none', classTag: capturedErrorLint.classTag, mode, verdict, head_sha: headSha, utc_time: new Date().toISOString(),
     }, log);
   }
-  return failed;
+  if (pr) {
+    const result = runReLandLint({ repo, pr, pullRequest, paths, head, formatRefusal: formatLintRefusal, log });
+    if (result.deferred) metadataUnavailable = true;
+    if (result.failed) failed += 1;
+    if (result.verdict && ledgerWritable) ledgerWritable = appendLifecycleRow(ledger, {
+      lesson: 'none',
+      classTag: reLandLint.classTag,
+      mode: reLandLint.mode,
+      verdict: result.verdict,
+      head_sha: headSha,
+      utc_time: new Date().toISOString(),
+    }, log);
+  }
+  return metadataUnavailable ? 75 : failed;
 }
 
 function lintAddedAt(repo, lint) {
@@ -721,8 +737,10 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
         base: options.base,
         head: options.head,
         ledger: options.ledger && path.resolve(options.ledger),
+        pr: options.pr,
       });
-      if (failed > 0) process.exitCode = 1;
+      if (failed === 75) process.exitCode = 75;
+      else if (failed > 0) process.exitCode = 1;
     }
   } catch (error) {
     console.error(`lesson-lint: ${formatLintRefusal('correct the command or make the requested Git revision readable', error instanceof Error ? error.message : String(error))}`);
