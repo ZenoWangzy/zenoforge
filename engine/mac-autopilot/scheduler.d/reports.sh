@@ -195,13 +195,13 @@ verification_plan_brief() { # plan-json → worker-facing structured feature evi
 # A canonical finding without a non-blank rerun_command and rerun_output is dropped, not rejected: it never reaches
 # findings, and `dropped` / `dropped_findings` keep the count and reasons visible.
 findings_block_of() { # report → stdout: {findings:[...],dispositions:[...]}
-  local raw
+  local raw normalized
   # 11-08：gpt-6-luna 评审员把块写成 ~~~review-findings（合法的 CommonMark 围栏），旧 awk 只认反引号，两份报告都记 block=missing。
   # 收栏必须与开栏同一围栏字符。
   # 11-14 issue-6638：产品测试是 .test.ts，旧扩展名表 sh|mjs|py 把合法块整块丢成 block=missing（findings_missing_pct 20%）。
   raw="$(awk '/^(```|~~~)review-findings[[:space:]]*$/{on=1;buf="";last="";f=substr($0,1,3);next} on&&$0 ~ ("^" f "[[:space:]]*$"){last=buf;on=0;next} on{buf=buf $0 "\n"} END{printf "%s", last}' "$1" 2>/dev/null)"
   [[ -n "${raw//[[:space:]]/}" ]] || return 1
-  jq -ce '
+  normalized="$(jq -ce '
     def test_case: type=="object" and keys==["name","path"]
       and (.name|type)=="string" and (.name|test("\\S")) and (.name|test("^[^\\r\\n]+$"))
       and (.path|type)=="string" and (.path|test("\\S")) and (.path|test("^[^/].*\\.test\\.(sh|mjs|py|ts|tsx|js)$"))
@@ -245,14 +245,17 @@ findings_block_of() { # report → stdout: {findings:[...],dispositions:[...]}
       | ([($block.decision_log_flags // [])[], ($block.findings[] | .decision_log_flags[]?)] | unique_flags) as $flags
       | ($block | .findings |= map(del(.decision_log_flags)) | .decision_log_flags=$flags) as $normalized
       | if all($normalized.findings[]; finding(false)) and all($normalized.dispositions[]; disposition)
-          and all($normalized.decision_log_flags[]; decision_log_flag)
-          and (([$normalized.findings[].id] | length)==([$normalized.findings[].id] | unique | length))
-          and (([$normalized.dispositions[].id] | length)==([$normalized.dispositions[].id] | unique | length)) then
+          and all($normalized.decision_log_flags[]; decision_log_flag) then
           {findings:($normalized.findings|map(select(evidence_gap==[])|normalized_finding)),dispositions:$normalized.dispositions,decision_log_flags:$normalized.decision_log_flags,legacy:false,
            dropped:([$normalized.findings[]|select(evidence_gap!=[])]|length),
            dropped_findings:[$normalized.findings[]|select(evidence_gap!=[])|{id,severity,status,reason:("no rerunnable evidence: missing "+(evidence_gap|join(", ")))}]}
         else empty end
-    else empty end' <<<"$raw" 2>/dev/null
+    else empty end' <<<"$raw" 2>/dev/null)" || return 1
+  if declare -F review_verdict_record >/dev/null 2>&1; then
+    review_verdict_record "$normalized"
+  else
+    printf '%s\n' "$normalized"
+  fi
 }
 review_decision_log_flags_append() { # review report unit → append marked entries as JSONL in the supervisor directory
   local report="$1" unit="$2" parsed flags
