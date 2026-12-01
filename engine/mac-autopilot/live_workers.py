@@ -1,7 +1,7 @@
 """Every agent process doing pipeline work right now, for the dashboard front page.
 Sources: scheduler workers (pid in /proc), ad-hoc luna/zc/worker scopes, advisor batch units, release batch.
 Reads /proc/<pid>/{comm,cwd}, file mtimes and systemctl properties only; never process args."""
-import calendar, glob, json, os, re, subprocess, time
+import calendar, glob, json, os, re, subprocess, time, traceback
 from repo_identity import origin_repo
 
 STEPS = {"pipeline": ["implement", "review", "repair", "rereview", "land"], "opt": ["run", "land"], "hotfix": ["run", "land"],
@@ -200,8 +200,12 @@ def _tail_total(path, size=262144):
             f.seek(0, 2); f.seek(max(0, f.tell() - size))
             lines = [l for l in f.read().decode("utf-8", "replace").splitlines() if '"token_count"' in l]
         for l in reversed(lines):
-            try: u = (json.loads(l).get("payload") or {}).get("info", {}).get("total_token_usage") or {}
-            except ValueError: continue
+            event = _json_dict(l)
+            if event is None: continue
+            payload = event.get("payload")
+            info = payload.get("info") if isinstance(payload, dict) else None
+            u = info.get("total_token_usage") if isinstance(info, dict) else None
+            u = u if isinstance(u, dict) else {}
             if isinstance(u.get("input_tokens"), int) and isinstance(u.get("output_tokens"), int): return u["input_tokens"] + u["output_tokens"]
     except OSError: pass
     return None
@@ -228,8 +232,11 @@ def _rollout_for(root, session_id=None, cwd=None, now=None):
     now = now or time.time()
     for p in sorted(glob.glob(f"{root}/*/*/*/rollout-*.jsonl"), key=os.path.getmtime, reverse=True)[:60]:
         if now - os.path.getmtime(p) > 900: break
-        try: meta = json.loads(open(p, errors="replace").readline()).get("payload") or {}
-        except (OSError, ValueError): continue
+        try: event = _json_dict(open(p, errors="replace").readline())
+        except OSError: continue
+        if event is None: continue
+        meta = event.get("payload")
+        if not isinstance(meta, dict): continue
         if meta.get("cwd") == cwd: return p
     return None
 
@@ -268,9 +275,24 @@ def _epoch(iso):
     except Exception: return None
 
 
+def _json_dict(line):
+    try: value = json.loads(line)
+    except (TypeError, ValueError): return None
+    return value if isinstance(value, dict) else None
+
+
+def error_with_traceback(exc):
+    frames = traceback.extract_tb(exc.__traceback__)
+    location = f"{os.path.basename(frames[-1].filename)}:{frames[-1].lineno}" if frames else ""
+    message = (str(exc).strip().splitlines() or [type(exc).__name__])[-1][:200]
+    return (f"{type(exc).__name__}: {location}: {message}" if location else f"{type(exc).__name__}: {message}")[:240]
+
+
 def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic=None, codex_root="", engine_repo=None):
     """pipeline_workers: dashboard `wl` rows; units: ledger rows."""
     now = time.time()
+    pipeline_workers = [worker for worker in (pipeline_workers or []) if isinstance(worker, dict)]
+    units = [unit for unit in (units or []) if isinstance(unit, dict)]
     traffic = traffic or {}
     if engine_repo is None:
         engine_repo = os.environ.get("ZF_ENGINE_REPO") or origin_repo(os.environ.get("ZF_ENGINE_REPO_DIR") or os.environ.get("ZF_ENGINE_DIR") or os.path.dirname(os.path.realpath(__file__)))
