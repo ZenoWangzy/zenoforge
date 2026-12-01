@@ -18,6 +18,49 @@ git_manifest() {
   find "$1/.git" -printf '%y %p %s %T@\n' | LC_ALL=C sort
   find "$1/.git" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
 }
+capture_vecta_state() {
+  before_target_head=$(git -C "$vecta_checkout" rev-parse HEAD)
+  before_target_refs=$(git -C "$vecta_checkout" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
+  before_target_commits=$(git -C "$vecta_checkout" rev-list --all | LC_ALL=C sort)
+  before_target_manifest=$(git_manifest "$vecta_checkout")
+  before_remote_refs=$(git --git-dir="$vecta_origin" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
+  before_remote_commits=$(git --git-dir="$vecta_origin" rev-list --all | LC_ALL=C sort)
+}
+assert_vecta_unchanged() {
+  local label=$1
+  [[ "$(git -C "$vecta_checkout" rev-parse HEAD)" == "$before_target_head" ]] || fail "$label: VectA checkout HEAD changed"
+  [[ "$(git -C "$vecta_checkout" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)" == "$before_target_refs" ]] \
+    || fail "$label: VectA checkout refs changed"
+  [[ "$(git -C "$vecta_checkout" rev-list --all | LC_ALL=C sort)" == "$before_target_commits" ]] || fail "$label: VectA checkout gained commits"
+  [[ "$(git --git-dir="$vecta_origin" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)" == "$before_remote_refs" ]] \
+    || fail "$label: VectA fixture remote refs changed"
+  [[ "$(git --git-dir="$vecta_origin" rev-list --all | LC_ALL=C sort)" == "$before_remote_commits" ]] || fail "$label: VectA fixture remote gained commits"
+  [[ "$(GIT_OPTIONAL_LOCKS=0 git -C "$vecta_checkout" status --porcelain)" == '' ]] || fail "$label: VectA checkout is dirty"
+  [[ "$(git_manifest "$vecta_checkout")" == "$before_target_manifest" ]] || fail "$label: VectA local Git files changed"
+}
+assert_zero_vecta_writes() {
+  local label=$1
+  [[ ! -s "$GH_WRITES" ]] || fail "$label: auto-pin attempted a GitHub write"
+  assert_vecta_unchanged "$label"
+}
+run_failed_auto_pin() {
+  local label=$1 output=$2 pass
+  rm -f -- "$ZF_AUTO_PIN_HOME/auto-pin.stop" "$output"
+  auto_pin_pass > "$output" 2>&1 &
+  pass=$!
+  for _ in {1..200}; do
+    grep -q 'PIN-FAILED' "$output" 2>/dev/null && break
+    sleep 0.05
+  done
+  if ! grep -q 'PIN-FAILED' "$output" 2>/dev/null; then
+    : > "$ZF_AUTO_PIN_HOME/auto-pin.stop"
+    wait "$pass" || :
+    fail "$label: auto-pin did not report PIN-FAILED"
+  fi
+  : > "$ZF_AUTO_PIN_HOME/auto-pin.stop"
+  wait "$pass" || fail "$label: auto-pin failure pass did not finish"
+  rm -f -- "$ZF_AUTO_PIN_HOME/auto-pin.stop"
+}
 
 cat > "$tmp/bin/systemd-run" <<'SYSTEMD'
 #!/usr/bin/env bash
@@ -120,6 +163,10 @@ case "${1:-}" in
 #!/usr/bin/env bash
 set -euo pipefail
 [[ ${1:-} == --preflight ]]
+if [[ ${PIN_FAILURE_MODE:-} == anchor ]]; then
+  echo 'engine/example.sh: expected one patch anchor, found 0' >&2
+  exit 1
+fi
 echo 'publish-preflight: OK'
 PREFLIGHT
     chmod +x "$version/engine/engine-sync.sh"
@@ -142,12 +189,7 @@ mkdir -p "$ZF_AUTO_PIN_HOME"
 printf '%s\n' "$base_engine" > "$ZF_AUTO_PIN_HOME/auto-pin.last"
 source "$repo/tools/auto-pin.sh"
 
-before_target_head=$(git -C "$vecta_checkout" rev-parse HEAD)
-before_target_refs=$(git -C "$vecta_checkout" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
-before_target_commits=$(git -C "$vecta_checkout" rev-list --all | LC_ALL=C sort)
-before_target_manifest=$(git_manifest "$vecta_checkout")
-before_remote_refs=$(git --git-dir="$vecta_origin" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
-before_remote_commits=$(git --git-dir="$vecta_origin" rev-list --all | LC_ALL=C sort)
+capture_vecta_state
 
 auto_pin_pass > "$tmp/auto-pin.out" 2>&1 || { cat "$tmp/auto-pin.out" >&2; fail 'auto-pin pass failed'; }
 
@@ -159,16 +201,46 @@ grep -Fq "PINNED ${candidate_engine:0:12}" "$tmp/auto-pin.out" || fail 'auto-pin
 [[ $(grep -c '^converged ' "$PIN_CONVERGE_CALLS") == 1 ]] || fail 'auto-pin did not converge exactly once'
 [[ $(grep -c '^gate passed$' "$PIN_GATE_CALLS") == 1 ]] || fail 'target gate did not run'
 [[ -s "$GH_CALLS" ]] || fail 'CI status read did not go through the fixture gh command'
-[[ ! -s "$GH_WRITES" ]] || fail 'auto-pin attempted a GitHub write'
-[[ "$(git -C "$vecta_checkout" rev-parse HEAD)" == "$before_target_head" ]] || fail 'VectA checkout HEAD changed'
-[[ "$(git -C "$vecta_checkout" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)" == "$before_target_refs" ]] \
-  || fail 'VectA checkout refs changed'
-[[ "$(git -C "$vecta_checkout" rev-list --all | LC_ALL=C sort)" == "$before_target_commits" ]] || fail 'VectA checkout gained commits'
-[[ "$(git --git-dir="$vecta_origin" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)" == "$before_remote_refs" ]] \
-  || fail 'VectA fixture remote refs changed'
-[[ "$(git --git-dir="$vecta_origin" rev-list --all | LC_ALL=C sort)" == "$before_remote_commits" ]] || fail 'VectA fixture remote gained commits'
-[[ "$(GIT_OPTIONAL_LOCKS=0 git -C "$vecta_checkout" status --porcelain)" == '' ]] || fail 'VectA checkout is dirty'
-[[ "$(git_manifest "$vecta_checkout")" == "$before_target_manifest" ]] || fail 'VectA local Git files changed'
+assert_zero_vecta_writes success
 [[ $(git --git-dir="$vecta_origin" for-each-ref --format='%(refname)' | wc -l | tr -d '[:space:]') == 1 ]] || fail 'a VectA remote PR branch was added'
+
+next_engine_commit() {
+  local fixture=$1
+  printf '{"fixture":"%s"}\n' "$fixture" > "$engine_source/engine/hotfix.json"
+  g -C "$engine_source" add engine/hotfix.json
+  g -C "$engine_source" commit -qm "fixture: engine $fixture"
+  g -C "$engine_source" push -q origin main
+  git -C "$engine_source" rev-parse HEAD
+}
+
+: > "$ZF_AUTO_PIN_HOME/pin-fail-triage.stop"
+export ZF_ALERTS_FILE="$tmp/head-watch.alerts"
+: > "$ZF_ALERTS_FILE" "$GH_WRITES"
+patch_anchor_engine=$(next_engine_commit patch-anchor)
+export PIN_FAILURE_MODE=anchor
+capture_vecta_state
+run_failed_auto_pin patch-anchor "$tmp/patch-anchor.out"
+assert_zero_vecta_writes patch-anchor
+[[ $(wc -l < "$ZF_ALERTS_FILE" | tr -d '[:space:]') == 1 ]] || fail 'patch-anchor refusal did not append exactly one alert'
+grep -Eq " PIN-ANCHOR-FIX local sha=$patch_anchor_engine detail=.*expected one patch anchor, found 0$" "$ZF_ALERTS_FILE" \
+  || fail 'patch-anchor refusal alert did not identify the candidate and refusal'
+unset PIN_FAILURE_MODE
+
+base_override_blob=$(git -C "$engine_source" rev-parse "$candidate_engine:engine/hotfix.json")
+jq -c --arg engine "$candidate_engine" '.engine = $engine' "$vecta_checkout/.zenoforge/build.json" > "$tmp/build.json"
+mv -- "$tmp/build.json" "$vecta_checkout/.zenoforge/build.json"
+mkdir -p "$vecta_checkout/.zenoforge/build/pack/scripts/agent"
+printf 'hotfix.json\t%s\tPACK\toverride\n' "$base_override_blob" > "$vecta_checkout/.zenoforge/build/overrides.tsv"
+git -C "$engine_source" show "$candidate_engine:engine/hotfix.json" > "$vecta_checkout/.zenoforge/build/pack/scripts/agent/hotfix.json"
+printf '{"fixture":"pack-local"}\n' > "$vecta_checkout/.zenoforge/build/pack/scripts/agent/hotfix.json"
+g -C "$vecta_checkout" add -A
+g -C "$vecta_checkout" commit -qm 'fixture: VectA override'
+g -C "$vecta_checkout" push -q origin main
+conflict_engine=$(next_engine_commit merge-conflict)
+: > "$GH_WRITES"
+capture_vecta_state
+run_failed_auto_pin merge-conflict "$tmp/merge-conflict.out"
+assert_zero_vecta_writes merge-conflict
+grep -Fq 'three-way merge conflicts' "$tmp/merge-conflict.out" || fail 'merge-conflict refusal was not reported'
 
 printf 'auto-pin-zero-vecta-writes.test.sh: PASS\n'
