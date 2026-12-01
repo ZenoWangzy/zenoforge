@@ -28,6 +28,8 @@ SOURCE = {
     "delivery.oldest_merged_not_live_hours": "production deployment record (release_age.production_deploy), else $AGENT_HOME/state/live-sha.json, plus first-parent origin/main commit times classified by the merge-lane NONPRODUCT_PATHS_RE",
 }
 _SOURCE_DEFAULT = SOURCE.copy()
+EVIDENCE_STATUS = "delivery.evidence_status"
+EVIDENCE_REASON = "delivery.evidence_reason"
 
 
 def valid_sha(value):
@@ -180,40 +182,56 @@ def _add_diff_paths(data, records):
 def health_metrics(repo_root, live_record, now=None):
     """Count product commits in live..origin/main using the merge lane's classifier."""
     empty = {"delivery.merged_not_live": None, "delivery.oldest_merged_not_live_hours": None}
+    def with_evidence(status, reason, values):
+        return {**values, EVIDENCE_STATUS: status, EVIDENCE_REASON: reason}
+
+    if live_record is None:
+        return with_evidence("unavailable", "missing-live-evidence", empty)
     live_sha = live_record.get("sha") if isinstance(live_record, dict) else None
     if not valid_sha(live_sha):
-        return empty
+        return with_evidence("unavailable", "invalid-live-sha", empty)
     root = os.fspath(repo_root)
     try:
+        live = subprocess.run(["git", "-C", root, "rev-parse", "--verify", f"{live_sha}^{{commit}}"],
+                              capture_output=True, check=False)
+        if live.returncode:
+            return with_evidence("unavailable", "invalid-live-sha", empty)
+        origin = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "origin/main^{commit}"],
+                                capture_output=True, check=False)
+        if origin.returncode:
+            return with_evidence("unavailable", "missing-origin-history", empty)
         ancestor = subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", live_sha, "origin/main"],
                                   capture_output=True, check=False)
+        if ancestor.returncode == 1:
+            return with_evidence("unavailable", "non-ancestor-live-sha", empty)
         if ancestor.returncode:
-            return empty
+            return with_evidence("unavailable", "ancestry-check-unavailable", empty)
         commit_range = f"{live_sha}..origin/main"
-        result = subprocess.run(["git", "-C", root, "rev-list", "--first-parent", "--reverse",
-                                 "--timestamp", commit_range], capture_output=True, check=False)
-        if result.returncode:
-            return empty
-        records = _parse_rev_list(result.stdout)
+        rev_list = subprocess.run(["git", "-C", root, "rev-list", "--first-parent", "--reverse",
+                                   "--timestamp", commit_range], capture_output=True, check=False)
+        if rev_list.returncode:
+            return with_evidence("unavailable", "missing-origin-history", empty)
+        records = _parse_rev_list(rev_list.stdout)
         if records is None:
-            return empty
+            return with_evidence("unavailable", "invalid-origin-history", empty)
         if records:
             changed = subprocess.run(["git", "-C", root, "diff-tree", "--root", "-r", "--first-parent", "--diff-merges=first-parent",
                                       "--name-status", "--find-renames", "-z", "--stdin"],
                                      input="".join(f"{record['sha']}\n" for record in records),
                                      capture_output=True, text=True, check=False)
             if changed.returncode or not _add_diff_paths(changed.stdout.encode("utf-8", errors="surrogateescape"), records):
-                return empty
+                return with_evidence("unavailable", "invalid-origin-history", empty)
         products = [commit for commit in records if is_product_change(commit["paths"])]
     except OSError:
-        return empty
+        return with_evidence("unavailable", "evidence-check-failed", empty)
     count = len(products)
     if not count:
-        return {"delivery.merged_not_live": 0, "delivery.oldest_merged_not_live_hours": 0}
+        return with_evidence("available", "zero-backlog", {"delivery.merged_not_live": 0,
+                                                            "delivery.oldest_merged_not_live_hours": 0})
     oldest_at = min(commit["at"] for commit in products)
     current = float(now if now is not None else time.time())
-    return {"delivery.merged_not_live": count,
-            "delivery.oldest_merged_not_live_hours": max(0, (current - oldest_at) / 3600)}
+    return with_evidence("available", "backlog", {"delivery.merged_not_live": count,
+                                                   "delivery.oldest_merged_not_live_hours": max(0, (current - oldest_at) / 3600)})
 
 
 def no_data_status(metric_id, value):
