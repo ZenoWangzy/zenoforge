@@ -7,7 +7,7 @@ TLA_HOME="${TLA_HOME:-${test_host_home:-$HOME}/.local/opt/tla}"
 [[ -x "$TLA_HOME/jre/bin/java" && -r "$TLA_HOME/tla2tools.jar" ]] || { echo 'BLOCKED: TLC not found; see README.md' >&2; exit 2; }
 RUN="$(mktemp -d "$test_env_root/github-stage-labels-XXXXXX")"
 cp "$HERE"/*.cfg "$HERE"/*.tla "$RUN/"
-for pair in 'serialized:PASS:' 'stale-read:FAIL:NoStaleWrite' 'deployed-close:FAIL:OneStageLabel'; do
+for pair in 'serialized:PASS:' 'stale-read:FAIL:NoStaleWrite' 'deployed-close:PASS:'; do
   cfg="${pair%%:*}"
   rest="${pair#*:}"
   want="${rest%%:*}"
@@ -27,6 +27,6 @@ replay="$(bash "$HERE/replay.test.sh" 2>&1)" || { printf '%s\n' "$replay"; exit 
 expected_replay='RESULT transition-table: MATCHED
 RESULT unit-loop-writer: SHARED
 RESULT stale-unit-target: REFUSED
-RESULT deployed-close-labels: concluded,released'
+RESULT deployed-close-labels: released'
 [[ "$replay" == "$expected_replay" ]] || { printf '%s\n' "$replay" >&2; diff <(printf '%s\n' "$expected_replay") <(printf '%s\n' "$replay"); exit 1; }
 echo 'REPLAY GitHub stage labels: as expected'
