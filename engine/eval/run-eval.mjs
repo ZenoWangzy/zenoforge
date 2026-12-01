@@ -489,14 +489,14 @@ function reviewProvider(policy, c) {
   const implementer = dispatchProvider(policy, 'implement', c);
   const review = policy.roles?.review;
   if (!review || review.disabled) return implementer;
-  const crossProvider = review.provider === 'codex' || review.provider === 'zcode';
+  const crossProvider = ['codex', 'claude', 'zcode'].includes(review.provider);
   return crossProvider && review.provider !== implementer && executableOnPath(review.provider)
     ? review.provider : implementer;
 }
 function selectedBackendProviders(selected, policy) {
   const providers = new Set();
   const addProvider = (provider) => {
-    if (provider === 'codex' || provider === 'zcode') providers.add(provider);
+    if (provider === 'codex' || provider === 'claude' || provider === 'zcode') providers.add(provider);
   };
   const addRole = (name) => {
     const role = policy.roles?.[name];

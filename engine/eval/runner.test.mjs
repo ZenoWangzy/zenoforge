@@ -199,6 +199,29 @@ test('review dispatches on the pipeline-resolved provider and records that ident
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('review launches the Claude backend for an active Haiku review role', () => {
+  const dir = mkdtempSync(join(scratch, 'eval-claude-review-test-'));
+  try {
+    const bin = join(dir, 'bin'), home = join(dir, 'home'), artifact = join(dir, 'artifacts');
+    for (const path of [bin, home, artifact, join(home, '.zcode/v2')]) mkdirSync(path, { recursive: true });
+    writeFileSync(join(bin, 'claude'), '#!/usr/bin/env bash\nprintf \'%s\\n\' \'{"is_error":false,"result":"READY\\nfixture Claude review"}\'\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'codex'), '#!/usr/bin/env bash\necho codex must not run >&2\nexit 99\n', { mode: 0o755 });
+    mkdirSync(join(home, '.zenoforge'), { recursive: true });
+    writeFileSync(join(home, '.zenoforge/claude-quota.json'), JSON.stringify({ read_at: Math.floor(Date.now() / 1000), week_pct: 1 }));
+    const policy = applyOverrides(JSON.parse(readFileSync(resolve('engine/model-policy.default.json'), 'utf8')), ['review=claude:claude-haiku-5-5:high']);
+    const policyFile = join(dir, 'policy.json'); writeFileSync(policyFile, JSON.stringify(policy));
+    const input = join(dir, 'input.json'), prompt = join(dir, 'prompt.md');
+    writeFileSync(input, JSON.stringify({ issue: { number: 1 }, priorState: {}, failure: '' })); writeFileSync(prompt, 'fixture');
+    const raw = execFileSync('bash', ['engine/eval/stage-call.sh', 'review', resolve('.'), resolve('.'), prompt, artifact, input], {
+      encoding: 'utf8', env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, GH_TOKEN: '', GITHUB_TOKEN: '',
+        EVAL_POLICY_FILE: policyFile, ZF_AGENT_TEST_MODE: '1', ZF_AGENT_TEST_ROOT: dir,
+        AGENT_EXECUTION_MIN_MEM_MB: '1', AGENT_EXECUTION_MAX_LOAD: '1000000' },
+    });
+    assert.match(raw, /^READY/);
+    assert.equal(readFileSync(join(artifact, 'identity.txt'), 'utf8').trim(), 'claude:claude-haiku-5-5:high');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('supervisor execution uses an isolated historical context and the six-action arbitration prompt', () => {
   const dir = mkdtempSync(join(scratch, 'eval-supervisor-test-'));
   try {
