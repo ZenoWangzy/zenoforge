@@ -47,6 +47,44 @@ STUB
 chmod +x "$root/bin/systemd-run" "$root/bin/systemctl" "$root/bin/agent"
 ln -s agent "$root/bin/codex"
 ln -s agent "$root/bin/zcode"
+mkdir -p "$root/tmp" "$root/host"
+ln -s "$root/host" "$root/worktree/escape"
+capture="$root/reports/capture.md"
+status=0
+env HOME="$root/home" TMPDIR="$root/tmp" ZF_WORKER_REPORT="$root/worktree/escape/report.md" \
+  python3 "$bin/worker-read-only.py" codex "$root/worktree" "$capture" /bin/true > "$root/escape-refusal" 2>&1 || status=$?
+[[ $status == 126 ]] || { printf 'symlink escape returned %s\n' "$status" >&2; exit 1; }
+grep -Fqx 'worker: read-only enforcement unavailable: report path escapes checkout at escape' "$root/escape-refusal"
+grep -Fvq "$root" "$root/escape-refusal"
+status=0
+env HOME="$root/home" TMPDIR="$root/tmp" ZF_WORKER_REPORT="$root/worktree/../escape-report.md" \
+  python3 "$bin/worker-read-only.py" codex "$root/worktree" "$capture" /bin/true > "$root/traversal-refusal" 2>&1 || status=$?
+[[ $status == 126 ]] || { printf 'parent traversal returned %s\n' "$status" >&2; exit 1; }
+grep -Fqx 'worker: read-only enforcement unavailable: report path escapes checkout at ..' "$root/traversal-refusal"
+grep -Fvq "$root" "$root/traversal-refusal"
+ln -s "$root/host" "$root/worktree/tmp-escape"
+status=0
+env HOME="$root/home" TMPDIR="$root/worktree/tmp-escape" \
+  python3 "$bin/worker-read-only.py" codex "$root/worktree" "$capture" /bin/true > "$root/tmp-refusal" 2>&1 || status=$?
+[[ $status == 126 ]] || { printf 'temporary directory escape returned %s\n' "$status" >&2; exit 1; }
+grep -Fqx 'worker: read-only enforcement unavailable: temporary directory path escapes checkout at tmp-escape' "$root/tmp-refusal"
+grep -Fvq "$root" "$root/tmp-refusal"
+mkdir -p "$root/plain-checkout/inside"
+ln -s inside "$root/plain-checkout/inside-link"
+status=0
+env HOME="$root/home" TMPDIR="$root/tmp" ZF_WORKER_REPORT="$root/plain-checkout/inside/normal.md" \
+  python3 "$bin/worker-read-only.py" codex "$root/plain-checkout" "$capture" /bin/true || status=$?
+[[ $status == 0 && -f "$root/plain-checkout/inside/normal.md" ]] || {
+  printf 'normal checkout report returned %s\n' "$status" >&2
+  exit 1
+}
+status=0
+env HOME="$root/home" TMPDIR="$root/tmp" ZF_WORKER_REPORT="$root/plain-checkout/inside-link/symlink.md" \
+  python3 "$bin/worker-read-only.py" codex "$root/plain-checkout" "$capture" /bin/true || status=$?
+[[ $status == 0 && -f "$root/plain-checkout/inside/symlink.md" ]] || {
+  printf 'inside symlink report returned %s\n' "$status" >&2
+  exit 1
+}
 for backend in luna zc; do
   report="$root/reports/$backend.txt"
   : > "$report"
