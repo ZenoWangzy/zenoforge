@@ -27,8 +27,11 @@ run 'printf "not the jar" > "${@: -1}"; exit 0'
 
 printf 'cached jar' > "$fixture/home/.cache/zenoforge/tla2tools-v1.7.4.jar"
 sha="$(printf 'cached jar' | sha256sum | cut -d' ' -f1)"
-run 'echo CURL_MUST_NOT_RUN >&2; exit 22' TLA_JAR_SHA="$sha"
+run 'echo CURL_MUST_NOT_RUN >&2; exit 22' TLA_TEST_JAR_SHA="$sha"
 [[ "$out" != *CURL_MUST_NOT_RUN* ]] || fail 'a cache hit at the default path downloaded again'
 [[ "$out" != *'download failed'* ]] || fail "a cache hit reported a download failure: $out"
+
+run 'printf "cached jar" > "${@: -1}"; exit 0' TLA_JAR_SHA="$sha"
+[[ "$out" == *"TLA tools checksum mismatch: $url"* ]] || fail "TLA_JAR_SHA from the caller env was honored: $out"
 
 printf 'PASS: TLA download failure, checksum mismatch and default cache hit are handled\n'

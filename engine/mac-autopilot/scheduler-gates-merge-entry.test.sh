@@ -89,7 +89,8 @@ error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$L
 
 partial_lane_dir="$fixture/partial-engine/mac-autopilot/scheduler.d"
 mkdir -p "$partial_lane_dir"
-cp "$script_dir/scheduler.d/"{merge-lane.sh,ci-stuck-unqueued.sh,merge-live-luna-worker.sh,pr-body.sh,lock-free-calls.sh} "$partial_lane_dir/"
+cp "$script_dir/scheduler.d/"{merge-lane.sh,merge-lane-external.sh,ci-stuck-unqueued.sh,merge-live-luna-worker.sh,pr-body.sh,lock-free-calls.sh} "$partial_lane_dir/"
+mkdir -p "$fixture/partial-engine/lib.d" && cp "$script_dir/../lib.d/"*.sh "$fixture/partial-engine/lib.d/"
 units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
 : > "$LOG"
 (
