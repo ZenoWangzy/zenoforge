@@ -202,59 +202,58 @@ has_label() {
 }
 
 
-# sweep_reopened_issues -- called once per tick (issue-pipeline.sh, before
-# section (a)), the same "settle transient state before dispatching new
-# work" spot read_needs_info_email_replies() already runs in.
-#
-# A production-proven close needs the same correction path: a human Reopen
-# returns it to triage, while failed outcomes remain open and never enter this
-# sweep. A reopened issue must not sit dead on a
-# terminal label nothing candidate-selects on (every other section below
-# queries a DIFFERENT specific label -- needs-triage, ready-for-agent, ...
-# -- so `concluded`/`wontfix`/`duplicate` alone is invisible to all of
-# them).
-#
-# Every `gh issue close` this pipeline calls also stamps
-# `.closed_by_pipeline = true` on that issue's own state (conclude_run()
-# above, run-triage.sh's wontfix/duplicate branch). The marker, not a stage
-# label, discovers reopens: a human may replace the terminal label before
-# this sweep runs. `concluded` alone is NOT a safe reopen signal by itself;
-# pr-open/not-completed outcomes can carry it while open, so require the
-# marker and confirm each candidate with a live issue read.
+sweep_reopened_issue_probe() {
+  local since="$1" raw
+  raw="$(gh api search/issues -X GET -f q="repo:$REPO is:issue state:open updated:>=$since" -F per_page=100 --paginate --slurp 2>/dev/null)" || return 1
+  jq -e 'def valid_page: type == "object" and (.incomplete_results == false) and (.total_count | type == "number" and . == floor and . >= 0 and . <= 1000) and (.items | type == "array") and all(.items[]; type == "object" and (.number | type == "number" and . > 0 and . == floor)); (if type == "array" then . else [.] end) as $pages | ($pages | length) > 0 and ($pages | all(.[]; valid_page)) and (($pages | map(.total_count) | unique | length) == 1) and (($pages | map(.items | length) | add) == $pages[0].total_count)' <<< "$raw" >/dev/null 2>&1 || return 1
+  jq -r 'if type == "array" then .[].items[].number else .items[].number end' <<< "$raw" | sort -n -u
+}
+
 sweep_reopened_issues() {
-  local open_ids n current_state state_json
-  local -a open_issue_ids=()
-  open_ids="$(gh issue list --repo "$REPO" --limit 1000 --state open --json number -q '.[].number')" || {
-    echo 'sweep_reopened_issues: could not list open issues' >&2
-    return 1
-  }
-  while IFS= read -r n; do
-    [ -n "$n" ] || continue
-    [[ "$n" =~ ^[1-9][0-9]*$ ]] || {
-      echo 'sweep_reopened_issues: open issue list has invalid shape' >&2
+  local cursor_file="$AGENT_HOME/reopened-issue-sweep.cursor" cursor now since_epoch since ids open_ids n current_state state_json
+  local -a issue_ids=()
+  if cursor="$(cat "$cursor_file" 2>/dev/null)" && [[ "$cursor" =~ ^[1-9][0-9]{0,11}$ ]] && now="$(date +%s)" && (( cursor <= now )); then
+    since_epoch=$((cursor - 120)); (( since_epoch < 0 )) && since_epoch=0
+    since="$(date -u -d "@$since_epoch" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" || since=
+    if [ -n "$since" ] && ids="$(sweep_reopened_issue_probe "$since")"; then
+      if [ -z "$ids" ]; then now="$(date +%s)" || return 1; printf '%s\n' "$now" > "$cursor_file" || return 1; return 0; fi
+    else
+      ids=
+    fi
+  else
+    ids=
+  fi
+  if [ -z "$ids" ]; then
+    open_ids="$(gh issue list --repo "$REPO" --limit 1000 --state open --json number -q '.[].number')" || {
+      echo 'sweep_reopened_issues: could not list open issues' >&2
       return 1
     }
-    open_issue_ids+=("$n")
-  done <<< "$open_ids"
-  # ponytail: GH open-issue list caps at 1000; paginate if the repository reaches that many open issues.
-  if ((${#open_issue_ids[@]} >= 1000)); then
-    echo 'sweep_reopened_issues: open issue list reached 1000-record cap' >&2
-    return 1
+    while IFS= read -r n; do
+      [ -n "$n" ] || continue
+      [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo 'sweep_reopened_issues: open issue list has invalid shape' >&2; return 1; }
+      issue_ids+=("$n")
+    done <<< "$open_ids"
+    if ((${#issue_ids[@]} >= 1000)); then
+      echo 'sweep_reopened_issues: open issue list reached 1000-record cap' >&2
+      return 1
+    fi
+  else
+    while IFS= read -r n; do [ -n "$n" ] && issue_ids+=("$n"); done <<< "$ids"
   fi
-  for n in "${open_issue_ids[@]}"; do
+  for n in "${issue_ids[@]}"; do
     state_json="$(state_read "$n")" || return 1
     jq -e '.closed_by_pipeline == true' <<< "$state_json" >/dev/null 2>&1 || continue
     is_on_hold "$n" && continue
-    # Search-index state can lag close/reopen events; confirm each candidate
-    # against the issue resource before applying the durable-marker transition.
     current_state="$(gh issue view "$n" --repo "$REPO" --json state -q '.state' 2>/dev/null || echo "")"
     [ "$current_state" = "OPEN" ] || continue
     echo "issue-pipeline: #$n was closed by this pipeline and is open again -- reopened, re-entering as needs-triage" >&2
     issue_transition "$n" needs-triage reopened-by-human \
       'del(.closed_by_pipeline, .released, .deploy_state, .deployed_sha, .run.evidence.real_user_path)' || return 1
     guarded_issue_comment "$n" "$BOT_DISCLAIMER
-这张票之前被流水线自动关闭过，现在被重新打开了——按现在的规则，这算是新的一轮，重新排进分诊，不需要人工干预。"
+这张票之前被流水线自动关闭过，现在被重新打开了——按现在的规则，这算是新的一轮，重新排进分诊，不需要人工干预。" || return 1
   done
+  now="$(date +%s)" || return 1
+  printf '%s\n' "$now" > "$cursor_file" || return 1
 }
 
 maintainer_test_issue_candidate() {

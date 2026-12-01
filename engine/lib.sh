@@ -76,35 +76,15 @@ REPO_DIR="$ZF_REPO_DIR"
 REPO="${ZF_REPO:-$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' || true)}"
 export ZF_REPO="$REPO"
 
-# Model choice has one persistent source: the operator file, seeded from this
-# versioned policy. Launchers pass role names; this helper owns validation,
-# identity formatting, and escalation transitions.
-# A target-repo policy override wins, followed by the migration pack and then the engine default.
 MODEL_POLICY_DEFAULT="$(zf_config_file model-policy.default.json)" || MODEL_POLICY_DEFAULT="$_AGENT_LIB_DIR/model-policy.default.json"
 MODEL_POLICY_FILE="$AGENT_HOME/model-policy.json"
-# Line B (2026-10-30 flip): the live policy names the advisor provider web-advisor-provider, the Zenoforge engine's id, and
-# this tree's validator only knows web-advisor-provider. Scripts still run from this tree read the policy through a view mapped back to
-# web-advisor-provider; a write lands in the view, never the live file (which the Zenoforge engine owns now). Remove at D2 with the old engine.
-if [ -f "$MODEL_POLICY_FILE" ] && grep -q '"web-advisor-provider"' "$MODEL_POLICY_FILE" 2>/dev/null; then
-  _model_policy_view="$AGENT_HOME/.model-policy.web-advisor-provider-view.json"
-  if jq '(.. | objects | select(.provider? == "web-advisor-provider") | .provider) = "web-advisor-provider"' "$MODEL_POLICY_FILE" > "$_model_policy_view.$$" \
-    && chmod 600 "$_model_policy_view.$$" && mv -f "$_model_policy_view.$$" "$_model_policy_view"; then
-    MODEL_POLICY_FILE="$_model_policy_view"
-  else
-    rm -f "$_model_policy_view.$$"
-  fi
-  unset _model_policy_view
-fi
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/model-policy.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/model-policy-fallback.sh"; model_policy_default_fallback "$_AGENT_LIB_DIR/model-policy.default.json"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/quota-scope.sh"
 # shellcheck source=./dispatch-load-guard.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-load-guard.sh"
-# Read-only policy probes set this before sourcing so library initialization
-# cannot seed or migrate the host file before model_policy source-check runs.
 if [[ "${MODEL_POLICY_SOURCE_CHECK_ONLY:-0}" != 1 ]]; then
-  model_policy identity work >/dev/null || { echo "lib.sh: model policy cannot resolve the work role" >&2; return 1 2>/dev/null || exit 1; }
   for _model_policy_override in AGENT_MODEL ${!AGENT_MODEL_@}; do
     [ -n "${!_model_policy_override:-}" ] || continue
     model_policy_require_role_identity work "${!_model_policy_override}" || {
@@ -113,7 +93,7 @@ if [[ "${MODEL_POLICY_SOURCE_CHECK_ONLY:-0}" != 1 ]]; then
     }
   done
   # Role aliases remain optional overrides, validated by the same policy helper.
-  AGENT_MODEL="$(model_policy resolve work AGENT_MODEL)"
+  AGENT_MODEL="$(model_policy resolve work AGENT_MODEL)" || { echo "lib.sh: model policy cannot resolve the work role" >&2; return 1 2>/dev/null || exit 1; }
   AGENT_MODEL_RETRY="$(model_policy resolve work AGENT_MODEL_RETRY)"
   AGENT_MODEL_REVIEW="$(model_policy resolve work AGENT_MODEL_REVIEW)"
   AGENT_MODEL_ADVISOR="$(model_policy resolve work AGENT_MODEL_ADVISOR)"

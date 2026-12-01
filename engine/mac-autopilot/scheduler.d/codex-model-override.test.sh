@@ -17,6 +17,8 @@ printf '%s\n' '{"workers":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/workers.json"
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$MODEL_POLICY_DEFAULT" > "$fixture/allowed-model-policy.json"
+MODEL_POLICY_DEFAULT="$fixture/allowed-model-policy.json"
 
 fail() { printf 'codex-model-override.test.sh: %s\n' "$*" >&2; exit 1; }
 room_for() { return 0; }
@@ -84,6 +86,13 @@ for role in implement review triage repair; do
   check_dispatch "$role" "$configured" codex gpt-6.1-terra CODEX_MODEL
 done
 SIMULATE_PRIOR_MODEL=gpt-6-luna check_dispatch repair gpt-6-luna codex gpt-6-luna recorded-session
+unit='{"id":"fixture","stage":"repair-pending","pr":123,"history":[],"footprint":[],"labels":[]}'
+printf '{"units":[%s]}\n' "$unit" > "$UNITS"
+printf '%s\n' '{"workers":[]}' > "$WORKERS"
+if SIMULATE_PRIOR_MODEL=gpt-5 dispatch_if_room fixture repair repair worker.log report.md gpt-6-luna max prompt '' '' '' '' "$unit" false codex false configured codex; then
+  fail 'a forbidden recorded-session model reached dispatch'
+fi
+jq -e '.workers | length == 0' "$WORKERS" >/dev/null || fail 'a forbidden recorded-session model started a worker'
 CFG="$(jq '.models.review=["gpt-6.1-terra","max","fast"]' <<<"$CFG")"
 check_dispatch implement gpt-6-luna codex gpt-6.1-terra CODEX_MODEL
 [[ "$built_tier" == default ]] || fail "the override inherited another role's tier: $built_tier"

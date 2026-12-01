@@ -54,6 +54,7 @@ scope_cell() { printf '{"quota_marker_scope":{"%s":{"implement":"%s"}}}\n' "$1" 
 (
   routing_file_path() { printf '%s' "$SCOPE_ROUTING_FILE"; }
   cooling() { return 1; }
+  model_policy_model_allowed_for_role() { return 0; }
   provider_quota_exhausted() { [[ "$1" == claude && -f "$CLAUDE_EXHAUSTED_MARKER_FILE" ]] && (( $(<"$CLAUDE_EXHAUSTED_MARKER_FILE") > $(date +%s) )); }
   printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$CLAUDE_EXHAUSTED_MARKER_FILE"
   scope_cell claude block
@@ -117,6 +118,7 @@ pick_implementer '{"id":"h","history":[{"stage":"hard-escalation"}]}' || fail 'h
 )
 (
   codex_credits_spent() { echo 100; }; CODEX_CREDITS_CAP=5000; CODEX_CREDITS_START_BALANCE=29582
+  model_policy_model_allowed_for_role() { return 0; }
   CODEX_CREDITS_ROLES="implement"; provider_runtime_ready codex gpt-6-luna production '{}' || fail 'hard codex refused past the weekly hold with implement in the credit roles'
   CODEX_CREDITS_ROLES="review arbiter"; if provider_runtime_ready codex gpt-6-luna production '{}'; then fail 'hard codex picked past the weekly hold without implement in the credit roles'; fi
   CODEX_CREDITS_ROLES="implement"; if provider_runtime_ready codex gpt-6-luna work '{}'; then fail 'work role got the implement credit route through provider_runtime_ready'; fi
