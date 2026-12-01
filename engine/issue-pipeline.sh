@@ -1612,9 +1612,7 @@ declare -A HAND_OWNED_DECISIONS_RECORDED=()
 record_implement_decision() {
   local n="$1" outcome="$2" gate="$3" reason="$4" object="$5"
   local object_key gate_count object_count
-  if [ "${ROADMAP_TREE_STALE:-0}" = 1 ]; then
-    reason="$reason; roadmap_snapshot=stale age_seconds=$ROADMAP_SNAPSHOT_AGE_SECONDS ttl_seconds=${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"
-  fi
+  if [ "${ROADMAP_TREE_STALE:-0}" = 1 ]; then reason="$reason; roadmap_snapshot=stale age_seconds=$ROADMAP_SNAPSHOT_AGE_SECONDS ttl_seconds=${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"; elif [ "${ROADMAP_SNAPSHOT_REUSED:-0}" = 1 ] || [[ "${ROADMAP_TREE_STALE:-0}" != 1 && "${ROADMAP_SNAPSHOT_AGE_SECONDS:-0}" =~ ^[1-9][0-9]*$ ]]; then reason="$reason; roadmap_snapshot=reused age_seconds=$ROADMAP_SNAPSHOT_AGE_SECONDS ttl_seconds=${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"; fi
   # Per-ticket state/metrics writes must leave time for the summary. Keep
   # deferred decisions in the journal and counts; never refresh old state.
   if [ "$outcome" = dispatched ] || (( SECONDS < ${IMPLEMENT_DECISION_WRITE_DEADLINE_SECONDS:-2147483647} )); then
