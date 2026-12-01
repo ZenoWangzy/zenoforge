@@ -2,7 +2,7 @@
 
 ADRs record surprising, hard-to-reverse decisions; read the Do not lines before changing the area.
 
-The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug>.md` in this directory; run `node tools/render-indexes.mjs adr` for the complete table, including entries derived from their headers.
+The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; when a decision is numbered under ADR 0015, prefix that stem as `NNNN-issue-<issue>-<slug>.md`. Run `node tools/render-indexes.mjs adr` for the complete table, including entries derived from their headers.
 
 | ADR | Decision | Status | Terms |
 |---|---|---|---|
@@ -45,6 +45,11 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0052](0052-dashboard-health-views-locks.md) | A full views pass logs a busy dashboard lock and still runs health scoring under a separate lock. | accepted | dashboard, health scoring, views lock, full views |
 | [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
 | [0060](0060-issue-2136-engine-pin-state.md) | The desired engine pin and config snapshots live in Zenoforge host state; pin operations make no VectA writes while `engine-live` remains the active and rollback pointer. | accepted | engine pin, desired pin, active pin, `engine-live`, `engine-pin` |
+
+| [0056](0056-factory-operation-config-precedence.md) | Factory-operation settings resolve from host files before engine defaults. | accepted | factory-operation config, hand priority, scheduling policy, ROI prices |
+
+| [0057](0057-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
+| [0061](0061-issue-2163-dispatch-pending-step-lock-window.md) | A dispatch pass keeps a nonblocking pass lease while releasing the dispatch step lock before GitHub work. | accepted | unit loop, dispatch pass, dispatch pass lease, step lock, refill |
 
 ## Added decisions
 
