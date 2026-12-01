@@ -27,7 +27,7 @@ stage wrappers.
 ## Run
 
 ```bash
-# Default: every stage's cases, each twice. The supervisor baseline command below runs once.
+# Default: ordinary stage cases twice and review cases three times. The supervisor baseline command below runs once.
 node engine/eval/run-eval.mjs --label baseline
 
 # One stage or selected IDs (comma-separated), with a distinct experiment label.
@@ -49,6 +49,7 @@ node engine/eval/run-eval.mjs --compare fresh-agent-baseline fresh-agent-rerun
 # Inner loop: failing cases only, in parallel; fill an interrupted label; then one full run.
 node engine/eval/run-eval.mjs --stage review --case zf-4181,zf-4026 --runs 1 --concurrency 3 --label fix-wip
 node engine/eval/run-eval.mjs --stage review --runs 2 --concurrency 3 --resume --label fix-wip
+node engine/eval/run-eval.mjs --stage review --label reviewer-baseline
 
 # Check corpus test discrimination without any models: broken base red, fix green.
 node engine/eval/run-eval.mjs --stage implement --verify-gold --runs 1 --label gold-check
@@ -102,6 +103,9 @@ stage/case/run: pass/fail and reasons, individual call usage/time, summed usage
 The label records the live engine SHA from its start, and every result row carries the SHA active
 when that row ran so a resumed label can span engine versions. Comparison lists paired rows by
 the baseline and candidate engine SHAs.
+Review runs default to three calls per case and print recall, false-block rate,
+unparseable rate and tokens per case after the results path; the same summary is
+stored under `review` in `results.json`.
 Prompt, output, stderr, worker log, candidate diff and hidden-check logs stay
 with the run. Comparison prints pass→fail **first**, totals, fail→pass,
 unpaired case/runs, and mixed pass/fail cases within each label. Compare the
