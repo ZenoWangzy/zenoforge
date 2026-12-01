@@ -604,7 +604,7 @@ implement_runs_since_last_hold_lift() {
   run_lines="$(find "$LOG_DIR" "${find_args[@]}" -printf '%T@ %f\n' 2>/dev/null | sort -n)" || return 1
   [ -n "$run_lines" ] || return 0
   lifted_at="$(gh api "repos/$REPO/issues/$n/timeline" --paginate \
-    --jq '.[] | select(.event=="unlabeled" and (.label.name=="on-hold" or .label.name=="concluded")) | .created_at' 2>/dev/null)" || return 1
+    --jq '.[] | select(.event=="unlabeled" and (.label.name=="on-hold" or .label.name=="concluded" or .label.name=="released")) | .created_at' 2>/dev/null)" || return 1
   lifted_at="$(sort <<< "$lifted_at" | tail -n1)"
   if [ -n "$lifted_at" ]; then
     run_lines="$(find "$LOG_DIR" "${find_args[@]}" -newermt "$lifted_at" \
