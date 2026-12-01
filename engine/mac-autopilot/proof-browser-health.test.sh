@@ -40,20 +40,54 @@ exec "$@"
 LEASE
 chmod +x "$ZF_CDP_BROWSER_LEASE_SCRIPT"
 proof="$base/proof.json"
-python3 "$script_dir/proof_browser_run.py" --json "$proof" -- python3 -c 'import json,sys,time; time.sleep(.12); json.dump({"source_sha":"sample","features":[]}, open(sys.argv[1], "w"))' "$proof"
-python3 - "$proof" "$runtime/proof-browser-runs.jsonl" <<'PY'
+success_arg="proof-command-argument"
+success_env="proof-command-environment"
+export PROOF_COMMAND_ENV="$success_env"
+python3 "$script_dir/proof_browser_run.py" --json "$proof" -- python3 -c 'import json,sys,time; time.sleep(.12); json.dump({"source_sha":"sample","features":[]}, open(sys.argv[1], "w"))' "$proof" "$success_arg"
+unset PROOF_COMMAND_ENV
+failed_proof="$base/failed-proof.json"
+printf '{"source_sha":"failed","features":[]}' > "$failed_proof"
+if python3 "$script_dir/proof_browser_run.py" --json "$failed_proof" -- python3 -c 'import sys; sys.exit(23)' "$success_arg"; then
+  failed_status=0
+else
+  failed_status=$?
+fi
+[[ "$failed_status" == 23 ]] || { printf 'proof wrapper returned %s for failed command\n' "$failed_status" >&2; exit 1; }
+malformed_proof="$base/malformed-proof.json"
+printf '{"source_sha":' > "$malformed_proof"
+malformed_before="$base/malformed-proof.before"
+cp "$malformed_proof" "$malformed_before"
+malformed_error="$base/malformed-proof.error"
+python3 "$script_dir/proof_browser_run.py" --json "$malformed_proof" -- python3 -c 'pass' 2>"$malformed_error"
+grep -Fq 'proof metrics JSON update failed:' "$malformed_error"
+cmp -s "$malformed_before" "$malformed_proof"
+python3 - "$proof" "$failed_proof" "$runtime/proof-browser-runs.jsonl" "$success_arg" "$success_env" <<'PY'
 import json
 import sys
 from pathlib import Path
 
-proof = json.loads(Path(sys.argv[1]).read_text())
-records = [json.loads(line) for line in Path(sys.argv[2]).read_text().splitlines()]
+proof_text = Path(sys.argv[1]).read_text()
+proof = json.loads(proof_text)
+failed_proof = json.loads(Path(sys.argv[2]).read_text())
+records = [json.loads(line) for line in Path(sys.argv[3]).read_text().splitlines()]
 assert proof["source_sha"] == "sample"
 assert proof["lock_wait_ms"] >= 80
 assert proof["run_ms"] >= 80
-assert len(records) == 1
+assert proof["exit_code"] == 0
+assert failed_proof["exit_code"] == 23
+assert len(records) == 3
 assert records[0]["lock_wait_ms"] == proof["lock_wait_ms"]
 assert records[0]["run_ms"] == proof["run_ms"]
+assert records[0]["exit_code"] == 0
+assert records[1]["exit_code"] == 23
+assert records[2]["exit_code"] == 0
+assert records[0]["completed_at"].endswith("Z")
+assert records[1]["completed_at"].endswith("Z")
+sample = Path(sys.argv[3]).read_text()
+assert sys.argv[4] not in proof_text
+assert sys.argv[4] not in sample
+assert sys.argv[5] not in proof_text
+assert sys.argv[5] not in sample
 PY
 mkdir -p "$base/bin"
 cat > "$base/bin/gh" <<'GH'
