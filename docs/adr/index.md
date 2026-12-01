@@ -46,8 +46,8 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0054](0054-conflicting-revert-property-probes.md) | Conflicting targeted reverts are judged by their owning property test against the pre-revert source. | accepted | revert replay, property test, focused test |
 | [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
 | [0056](0056-factory-operation-config-precedence.md) | Factory-operation settings resolve from host files before engine defaults. | accepted | factory-operation config, hand priority, scheduling policy, ROI prices |
-
 | [0057](0057-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
+| [0059](0059-issue-2153-blocker-root-graph-cache.md) | Reuse the saved blocker-root graph only after a clean issue-update probe; invalidate it before full reads and replace it only after a successful sweep. | accepted | blocker-root sweep, open-issue graph, issue update search, snapshot cache |
 | [0061](0061-issue-2163-dispatch-pending-step-lock-window.md) | A dispatch pass keeps a nonblocking pass lease while releasing the dispatch step lock before GitHub work. | accepted | unit loop, dispatch pass, dispatch pass lease, step lock, refill |
 
 ## Added decisions
