@@ -139,7 +139,7 @@ def main():
     if not command or provider not in {'codex', 'zcode'}:
         raise RuntimeError('invalid read-only worker command')
     checkout = Path(repo).resolve(strict=True)
-    tmp = resolve_write_path(os.environ['TMPDIR'], checkout, 'temporary directory')
+    tmp = resolve_write_path(os.environ['TMPDIR'], checkout, 'temporary directory').resolve(strict=True)
     outside_git(tmp)
     files = [output_file(name, checkout) for name in (capture, os.environ.get('ZF_WORKER_REPORT', '')) if name]
     original_home = Path(os.environ['HOME'])
