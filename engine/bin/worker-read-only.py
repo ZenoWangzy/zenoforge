@@ -31,8 +31,43 @@ def outside_git(path):
         raise RuntimeError('writable location is inside a Git worktree or repository')
 
 
-def output_file(name):
-    path = Path(os.path.expandvars(os.path.expanduser(name))).resolve()
+def within(path, root):
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def resolve_write_path(name, checkout):
+    expanded = Path(os.path.expandvars(os.path.expanduser(name)))
+    checkout = checkout.resolve(strict=True)
+    raw_parts = expanded.parts if expanded.is_absolute() else Path.cwd().parts + expanded.parts
+    checkout_parts = checkout.parts
+    if raw_parts[:len(checkout_parts)] != checkout_parts:
+        return expanded.resolve(strict=False)
+    current = checkout
+    for component in raw_parts[len(checkout_parts):]:
+        if component in ('', '.'):
+            continue
+        if component == '..':
+            if current == checkout:
+                raise RuntimeError('report path escapes checkout at ..')
+            current = current.parent
+            continue
+        candidate = current / component
+        try:
+            resolved = candidate.resolve(strict=False)
+        except (OSError, RuntimeError):
+            raise RuntimeError('report path cannot be resolved safely')
+        if not within(resolved, checkout):
+            raise RuntimeError(f'report path escapes checkout at {component}')
+        current = resolved
+    return current
+
+
+def output_file(name, checkout):
+    path = resolve_write_path(name, checkout)
     outside_git(path.parent)
     flags = os.O_WRONLY | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
     fd = os.open(path, flags, 0o600)
@@ -103,9 +138,10 @@ def main():
     provider, repo, capture, *command = sys.argv[1:]
     if not command or provider not in {'codex', 'zcode'}:
         raise RuntimeError('invalid read-only worker command')
+    checkout = Path(repo).resolve(strict=True)
     tmp = Path(os.environ['TMPDIR']).resolve(strict=True)
     outside_git(tmp)
-    files = [output_file(name) for name in (capture, os.environ.get('ZF_WORKER_REPORT', '')) if name]
+    files = [output_file(name, checkout) for name in (capture, os.environ.get('ZF_WORKER_REPORT', '')) if name]
     original_home = Path(os.environ['HOME'])
     with tempfile.TemporaryDirectory(prefix='read-only-', dir=tmp) as temp:
         home = Path(temp) / 'home'
@@ -126,7 +162,7 @@ def main():
         if pid == 0:
             try:
                 restrict([Path(temp)], files)
-                os.chdir(repo)
+                os.chdir(checkout)
                 os.execvpe(command[0], command, env)
             except (OSError, RuntimeError) as error:
                 print(f'worker: read-only enforcement unavailable: {error}', file=sys.stderr)
