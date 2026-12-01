@@ -7,7 +7,7 @@ import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles,
 import coordination_observer, dashboard_budget
 import ledger_history
 import repo_identity
-from config_paths import zf_config_file
+from config_paths import zf_config_file, zf_scheduler_config
 
 _HERE = os.path.dirname(os.path.realpath(__file__))
 _DEFAULT_ROOT = (_HERE.split("/.scratch-supervisor/autopi-versions/", 1)[0] if "/.scratch-supervisor/autopi-versions/" in _HERE else
@@ -19,7 +19,7 @@ A = os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR", os.path.join(SUP, "autopi"))
 dashboard_budget.install(globals())
 units = ledger_history.load_units(A)
 workers = json.load(open(f"{A}/workers.json"))["workers"]
-cfg = json.load(open(f"{A}/config.json"))
+cfg = zf_scheduler_config(A)
 release = json.load(open(f"{A}/release.json")) if os.path.exists(f"{A}/release.json") else {}
 SESSION_TZ = os.environ.get("SESSION_TZ", "America/Los_Angeles")
 SESSION_TIMEZONE = ZoneInfo(SESSION_TZ)

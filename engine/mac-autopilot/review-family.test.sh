@@ -10,7 +10,8 @@ autopi="$sup/autopi"
 mkdir -p "$autopi/alerts" "$fixture/repo/.zenoforge/mac-autopilot" "$fixture/zcode" "$test_env_bin"
 cp "$script_dir/config.template.json" "$autopi/config.json"
 cp "$repo_root/engine/model-policy.default.json" "$fixture/model-policy.json"
-export MODEL_POLICY_DEFAULT="$repo_root/engine/model-policy.default.json"
+export MODEL_POLICY_DEFAULT="$fixture/model-policy-default.json"
+jq '.allow_roles.sonnet += ["review_fallback"]' "$repo_root/engine/model-policy.default.json" > "$MODEL_POLICY_DEFAULT"
 export MODEL_POLICY_FILE="$fixture/model-policy.json"
 export ZCODE_PROVIDER_CONFIG_FILE="$fixture/zcode/provider_config.json"
 export ZF_REPO_DIR="$repo_root" ZF_ENGINE_DIR="$repo_root/engine"
@@ -95,7 +96,7 @@ set_cooldowns() {
 
 # A Luna-authored unit is dispatched to the configured GLM reviewer.
 set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["GLM-5.3","max"] | .models.review_fallback=["claude-sonnet-4-5","high"]'
-set_policy '.allow_roles.sonnet=["review_fallback"]'
+set_policy '.allow_roles.sonnet=["hand-claude","review_fallback"]'
 unit_json="$(unit_for codex-author 'codex:gpt-6-luna:max')"
 write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
 write_workers '{workers:[]}'
@@ -127,7 +128,7 @@ dispatch_selected_review "$unit_json" || fail 'GLM-authored rereview did not dis
 
 # A Claude-authored head (hand-claude implement) is reviewed by a different family, never by Claude.
 set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["GLM-5.3","max"] | .models.review_fallback=["claude-sonnet-5-5","high"]'
-set_policy '.allow_roles.sonnet=["review_fallback"]'
+set_policy '.allow_roles.sonnet=["hand-claude","review_fallback"]'
 set_cooldowns 0 0
 unit_json="$(unit_for claude-author 'claude:claude-sonnet-5-5:high')"
 write_units "$(jq -cn --argjson unit "$unit_json" '{units:[$unit]}')"
@@ -261,11 +262,11 @@ if dispatch_selected_review "$unit_json"; then fail 'a Luna-authored unit dispat
   || fail 'a Luna-authored unit reached Terra review dispatch'
 
 # The Claude exception is limited to the fallback role and to Haiku or Sonnet; implement identity checks stay Codex-only.
-set_policy '.allow_roles.sonnet=["review_fallback"]'
+set_policy '.allow_roles.sonnet=["hand-claude","review_fallback"]'
 model_policy_model_allowed_for_role claude-sonnet-4-5 review_fallback || fail 'named Sonnet review role was not permitted by allow_roles'
-set_policy '.allow_roles.sonnet=["review_fallback"] | .allow_roles.haiku=["review_fallback"]'
+set_policy '.allow_roles.sonnet=["hand-claude","review_fallback"] | .allow_roles.haiku=["triage-haiku","hand-claude","review_fallback","unit-review-fallback"]'
 model_policy_model_allowed_for_role claude-haiku-5-5 review_fallback || fail 'a granted Haiku review role was not permitted'
-set_policy '.allow_roles.sonnet=["review_fallback"]'
+set_policy '.allow_roles.sonnet=["hand-claude","review_fallback"]'
 if model_policy_model_allowed_for_role claude-opus-4-5 review_fallback; then fail 'the exception allowed a Claude model above Sonnet'; fi
 if model_policy_model_allowed_for_role claude-sonnet-4-5 implement; then fail 'Sonnet exception leaked into implement'; fi
 if model_policy_validate_json <<<"$(jq '.allow_roles.claude=["review_fallback"]' "$MODEL_POLICY_FILE")"; then fail 'a broad Claude exception was accepted by model-policy schema'; fi
@@ -428,7 +429,7 @@ set_review_scope codex block
 if implement_route_review_identity_available "codex:gpt-6-luna:max" review codex; then fail 'an implement route must refuse a reviewer blocked by Codex review scope'; fi
 [[ "$IMPLEMENT_REVIEWER_REASON" == codex-hold ]] || fail "a Codex review scope block must report codex-hold, got ${IMPLEMENT_REVIEWER_REASON:-empty}"
 
-set_policy '.allow_roles.sonnet=["review_fallback"]'
+set_policy '.allow_roles.sonnet=["hand-claude","review_fallback"]'
 printf '%s\n' "$(($(date +%s) + 3600))" > "$(_quota_marker_file claude)"
 set_review_scope claude allow
 review_identity_available "claude:claude-sonnet-5-5:high" review_fallback codex || fail 'a Claude marker with review allowed by scope must keep the reviewer available'

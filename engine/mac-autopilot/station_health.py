@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 import ledger_history
 from node_health import pct, ts
+from config_paths import zf_scheduler_config
 
 STATIONS = ("intake", "triage", "advisor", "implement", "review", "repair", "merge", "ci", "release")
 # Minutes without an out event, while work waits, before a station is STALLED: 2 x the p90 gap between out events,
@@ -342,7 +343,7 @@ def main():
     args = ap.parse_args()
     now = ts(args.now) if args.now else datetime.now(timezone.utc)
     try:
-        cfg = json.load(open(os.path.join(args.runtime, "config.json"))).get("station_health") or {}
+        cfg = zf_scheduler_config(args.runtime, args.agent_home).get("station_health") or {}
     except (OSError, ValueError, AttributeError):
         cfg = {}
     bounds = dict(DEFAULT_STALL_MINUTES)
