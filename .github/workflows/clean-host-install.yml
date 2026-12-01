@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -69,5 +69,5 @@ jobs:
       - if: always()
         run: |
           if [[ -n "${CLEAN_HOST_HOME:-}" ]]; then
-            rm -rf "$CLEAN_HOST_HOME" "$CLEAN_HOST_STUB_BIN"
+            rm -rf "$CLEAN_HOST_HOME" "$CLEAN_HOST_STUB_BIN" || { sleep 1; rm -rf "$CLEAN_HOST_HOME" "$CLEAN_HOST_STUB_BIN" || echo "::warning::could not remove $CLEAN_HOST_HOME; the runner discards it"; }
           fi
