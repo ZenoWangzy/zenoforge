@@ -21,6 +21,7 @@ About 50 of the 230 non-test files under `engine/` and `tools/` contain Chinese 
 
 Factory-operation settings use `zf_factory_config_file <relative path>`, which checks `$AGENT_HOME` first and the engine default second. Target `.zenoforge/` values cannot change factory operations; hand priority, scheduling policy, and ROI prices follow this lookup.
 Changing a factory setting needs no target-repo commit; the host/engine value wins per key.
+Factory-operation model restrictions are combined.
 
 ## 1. The two loops
 

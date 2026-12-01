@@ -12,6 +12,9 @@ head="$2"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_dir="$(git rev-parse --show-toplevel)"
 export ZF_REPO_DIR="${ZF_REPO_DIR:-$repo_dir}"
+target_remote="$(git -C "$repo_dir" remote get-url pin-source 2>/dev/null || git -C "$repo_dir" remote get-url origin 2>/dev/null || true)"
+target_repo="$(sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' <<<"$target_remote")"
+target_schema="${target_repo##*/}-rule-files/v1"
 source "$script_dir/config.sh"
 source "$script_dir/rule-file-paths.sh"
 manifest_file="$(zf_config_file state/rule-files.json)" || {
@@ -41,10 +44,10 @@ rule_protect_manifest_path() {
 }
 for manifest_ref in "$base" "$head"; do
   if git cat-file -e "$manifest_ref:$manifest_path" 2>/dev/null; then
-    manifest_list="$(git show "$manifest_ref:$manifest_path" | jq -er '
-      if .schema == "zf-rule-files/v1" and (.files | type == "object")
+    manifest_list="$(git show "$manifest_ref:$manifest_path" | jq -er --arg target_schema "$target_schema" '
+      if (.schema == "zf-rule-files/v1" or .schema == $target_schema) and (.files | type == "object")
       then .files | keys[] | strings
-      else error("manifest must be zf-rule-files/v1 with a files object") end')" || {
+      else error("manifest must use the engine or target rule-files schema with a files object") end')" || {
       echo "rule-lane: rule manifest $manifest_path at $manifest_ref is invalid" >&2
       exit 2
     }
