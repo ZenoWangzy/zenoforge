@@ -42,6 +42,51 @@ intake_recut_refused() { # unit id → true only when this unit's refused recut 
   if intake_index_load; then [[ -n "${ix_ref[$id]:-}" ]]; return; fi
   jqf -e --arg id "$id" 'any(.units[]; .id == $id and .stage == "closed" and .recut_reopen_refused == true)' "$(intake_units_view)" >/dev/null
 }
+intake_recut_refusal_age() {
+  local refused="$1" refused_epoch now
+  refused_epoch="$(agent_epoch -u "$refused" 2>/dev/null || true)"
+  now="${NOW_EPOCH:-$(date +%s)}"
+  [[ "$now" =~ ^[0-9]+$ ]] || now="$(date +%s)"
+  if [[ "$refused_epoch" =~ ^[0-9]+$ ]] && (( now >= refused_epoch )); then
+    printf '%ss\n' "$((now - refused_epoch))"
+  else
+    printf 'unknown\n'
+  fi
+}
+intake_recut_refused_decision() {
+  local id="$1" n="$2" state_file u refused age
+  u="$(jqf -c --arg id "$id" '[.units[] | select(.id == $id)][0] // empty' <(units_history_doc))" || return 1
+  [[ -n "$u" ]] || return 1
+  jqf -e '.stage == "closed" and .recut_reopen_refused == true' <<<"$u" >/dev/null || return 1
+  state_file="${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json"
+  refused="$(jqf_optional_file "$state_file" -r '.recut_refused_at // empty' 2>/dev/null)" || return 1
+  [[ -n "$refused" ]] || return 1
+  jqf -e --arg refused "$refused" '.recut_refused_decision_at == $refused' <<<"$u" >/dev/null && return 0
+  restore_archived_unit "$id" || return 1
+  age="$(intake_recut_refusal_age "$refused")"
+  to_supervisor "$id" \
+    "spent recut refusal for issue #$n (refusal_age=$age): choose recut, close the dependents' edge, or record a park reason with an owner" \
+    'Bounded spent recut refusal decision' \
+    'the one-time recut reopen is spent while the issue remains ready-for-agent' \
+    "recut_refused_at=$refused refusal_age=$age" \
+    '["Retry the spent recut refusal without a new supervisor decision"]' || return 1
+  set_unit "$id" ".recut_refused_decision_at=$(js "$refused")" || return 1
+  say "intake recut-refused decision unit=$id issue=#$n refusal=$refused age=$age: supervisor decision requested once"
+}
+intake_skip_refused_recut() {
+  local n="$1" id="$2" state_file refused age note f now
+  state_file="${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json"
+  refused="$(jqf_optional_file "$state_file" -r '.recut_refused_at // empty' 2>/dev/null || true)"
+  age="$(intake_recut_refusal_age "$refused")"
+  note="unit=$id stays closed, recut refused and its reopen is spent"
+  f="$A/intake-skip-noted.tsv"; now="$(date +%s)"
+  if ! awk -F'\t' -v k="$n $note" -v now="$now" '$1==k && now-$2<21600{f=1} END{exit f}' "$f" 2>/dev/null; then
+    say "intake skip issue #$n: $note; refusal_age=$age"
+    intake_skip_stamp "$n" "$note" "$now"
+  fi
+  intake_skip recut_refused
+  intake_recut_refused_decision "$id" "$n" || say "intake recut-refused decision unit=$id issue=#$n: request not recorded; retry next tick"
+}
 # A reopen is new work, but the terminal skip reads only the ledger, so a reopened issue sat ready-for-agent with no worker
 # and no log line. An unconsumed episode sends it through the hold handoff, which restores the closed unit next tick.
 # An issue that stayed open has no reopen event: its unit closed on purpose and stays closed. The reopen time is fixed, so
