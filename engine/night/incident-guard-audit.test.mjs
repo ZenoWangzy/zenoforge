@@ -90,6 +90,14 @@ test('guard audit reports historical drift, missing targets, and duplicate check
     guard('duplicate-b', [duplicatedCheck], 'duplicate class', 'same failure'),
     guard('near-a', [duplicatedCheck], 'approval failure', 'approval step is missing'),
     guard('near-b', [duplicatedCheck], 'approval failures', 'approval step is missing'),
+    guard('semantic-a', [{
+      ...duplicatedCheck,
+      command: ['node', '${REPO_DIR}/engine/present.test.mjs', 'semantic-a'],
+    }], 'semantic failure', 'same semantic failure'),
+    guard('semantic-b', [{
+      ...duplicatedCheck,
+      command: ['node', '${REPO_DIR}/engine/present.test.mjs', 'semantic-b'],
+    }], 'semantic failure', 'same semantic failure'),
     guard('argv-boundary-a', [{
       ...duplicatedCheck,
       command: ['node', '${REPO_DIR}/engine/present.test.mjs', 'alpha beta'],
@@ -153,8 +161,10 @@ test('guard audit reports historical drift, missing targets, and duplicate check
     { id: 'missing-symbol-guard', targets: [{ kind: 'symbol', target: 'engine/source.mjs#removedSymbol' }] },
   ]);
   assert.deepEqual(audit.nearDuplicates, [
+    { kind: 'near', guards: ['argv-boundary-a', 'argv-boundary-b'] },
     { kind: 'exact', guards: ['duplicate-a', 'duplicate-b'] },
     { kind: 'near', guards: ['near-a', 'near-b'] },
+    { kind: 'near', guards: ['semantic-a', 'semantic-b'] },
   ]);
   assert.deepEqual(JSON.parse(readFileSync(outputPath, 'utf8')), audit);
 });
