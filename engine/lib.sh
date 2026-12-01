@@ -196,10 +196,6 @@ fi
 # splitting" and "a human must decide"; splitting the vocabulary means
 # ready-for-human now means only the latter, the one state this pipeline
 # never automates past.
-# `awaiting-release` is the open state after a successful merge; `released`
-# survives alongside `concluded` on a proven production close so GitHub shows
-# both terminal outcome and deploy position. Every transition out of either
-# still strips both, including reopen recovery.
 ALL_STATE_LABELS=(needs-triage needs-info ready-for-agent ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health released concluded)
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/issue-state.sh"

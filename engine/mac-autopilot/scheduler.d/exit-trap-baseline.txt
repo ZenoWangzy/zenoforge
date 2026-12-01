@@ -34,7 +34,6 @@ engine/night/hand-owned-issues.test.sh
 engine/night/maintainer-health-mail-idempotency.test.sh
 engine/night/maintainer-health-mail-incident.test.sh
 engine/night/maintainer-health-mail.test.sh
-engine/night/outcomes-audit.test.sh
 engine/night/outcomes-pagination-budget.test.sh
 engine/night/outcomes-reconciliation.test.sh
 engine/night/prod-errors-readonly.test.sh
