@@ -7,7 +7,44 @@ shift 4
 [[ "${1:-}" == -- ]] || exit 64
 shift
 cd -- "$repo"
-if [[ ${ZF_WORKER_BRIEF_READ_ONLY:-0} == 1 ]]; then
-  exec python3 "$(dirname -- "${BASH_SOURCE[0]}")/worker-read-only.py" "$provider" "$repo" "$capture" "$@"
+
+report_refusal() {
+  local status="$1"
+  if [[ "$status" == 126 ]]; then
+    printf '%s\n' 'policy-denied' >&2
+  elif [[ "$status" == 127 ]]; then
+    printf '%s\n' 'command-missing' >&2
+  elif (( status >= 129 && status <= 192 )); then
+    printf 'child-signal %s\n' "$((status - 128))" >&2
+  fi
+}
+
+command_name="${1:-}"
+if [[ "$command_name" == */* ]]; then
+  if [[ ! -e "$command_name" ]]; then
+    printf '%s\n' 'command-missing' >&2
+    exit 127
+  fi
+  if [[ ! -x "$command_name" ]]; then
+    printf '%s\n' 'policy-denied' >&2
+    exit 126
+  fi
+elif [[ -n "$command_name" ]] && ! command -v -- "$command_name" >/dev/null 2>&1; then
+  printf '%s\n' 'command-missing' >&2
+  exit 127
 fi
-exec "$@"
+
+if [[ ${ZF_WORKER_BRIEF_READ_ONLY:-0} == 1 ]]; then
+  python3 "$(dirname -- "${BASH_SOURCE[0]}")/worker-read-only.py" "$provider" "$repo" "$capture" "$@" &
+else
+  "$@" &
+fi
+child_pid=$!
+trap 'kill -TERM "$child_pid" 2>/dev/null || true' TERM
+trap 'kill -INT "$child_pid" 2>/dev/null || true' INT
+trap 'kill -HUP "$child_pid" 2>/dev/null || true' HUP
+status=0
+wait "$child_pid" || status=$?
+trap - TERM INT HUP
+report_refusal "$status"
+exit "$status"
