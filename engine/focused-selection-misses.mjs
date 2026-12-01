@@ -159,7 +159,7 @@ function suggestedMappingLine(changedPaths, test, relatedTests, mappings) {
   const source = changedPaths[0] ?? 'engine/related-tests.d/focused-selection-misses.json';
   const existing = relatedTestsFor(relatedTests, source).filter((value) => typeof value === 'string');
   const tests = [...new Set([...existing, test])];
-  return `  ${JSON.stringify(source)}: ${JSON.stringify(tests)}`;
+  return `  ${JSON.stringify(source)}: [${tests.map((value) => JSON.stringify(value)).join(', ')}]`;
 }
 
 function normalizedSelection(selection) {
