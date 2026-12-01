@@ -251,7 +251,7 @@ AGENT_HOME="$test_tmp/agent" ZF_REPO=fixture/repo
 export AGENT_HOME ZF_REPO
 source "$SCRIPT_DIR/lib.sh"
 gh() { printf '10121\n'; }
-jq '.switches["roadmap-order"] = true | .roles.advisor.disabled = false' "$MODEL_POLICY_FILE" > "$test_tmp/policy.next"
+jq '.switches["roadmap-order"] = true | .roles.advisor.disabled = false' "$MODEL_POLICY_DEFAULT" > "$test_tmp/policy.next"
 mv "$test_tmp/policy.next" "$MODEL_POLICY_FILE"
 ZF_ROADMAP_TREE_CACHE_FILE="$test_tmp/tree.json"
 export ZF_ROADMAP_TREE_CACHE_FILE
