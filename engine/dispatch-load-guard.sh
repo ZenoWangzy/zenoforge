@@ -14,6 +14,23 @@ dispatch_load_exceeded() {
     }'
 }
 
+if ! declare -F hand_priority_state_file >/dev/null 2>&1; then
+  hand_priority_state_file() {
+    local candidate relative_path=state/hand-priority.json config_file
+    [[ -n "${HAND_PRIORITY_STATE:-}" ]] && { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }
+    if declare -F zf_config_file >/dev/null 2>&1 && candidate="$(zf_config_file "$relative_path")"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+    config_file="$(dirname -- "${BASH_SOURCE[0]}")/config.sh"
+    if [[ -r "$config_file" ]]; then
+      ( source "$config_file" && hand_priority_state_file )
+      return
+    fi
+    printf '%s\n' "$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/$relative_path"
+  }
+fi
+
 hand_priority_state() {
   local candidate relative_path=state/hand-priority.json host_home="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
   [[ -n "${HAND_PRIORITY_STATE:-}" ]] && { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }

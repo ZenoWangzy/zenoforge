@@ -3259,6 +3259,10 @@ done
 sched_run_case dispatch_mode
 
 sched_case_refill_entry() {
+local priority_state
+priority_state="$(mktemp)"
+jq '. + {"reporter_label":"reporter:example"}' "$repo_root/engine/state/hand-priority.json" > "$priority_state"
+local -x HAND_PRIORITY_STATE="$priority_state"
 local -x TICK_INTAKE_GH_INVOKE=tick_intake_gh
 # #4628：worker 退出后 --refill 本地收割 direct-main 实现结果并派发等待中的实现；其他报告 harvest 留给慢 tick。
 # 实现专用的补派不跑登记/门禁/合并车道、不查询 GitHub 或远端（hotfix_lane.supervisor_owned 关时成立；开着时补派
