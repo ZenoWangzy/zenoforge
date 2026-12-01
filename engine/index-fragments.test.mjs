@@ -49,6 +49,7 @@ test('independent ADR, practice, health and size entries merge in either order',
     assert.equal(git('diff', '--name-only', '--diff-filter=U'), 'engine/mac-autopilot/NODE-HEALTH.md');
     execFileSync('bash', ['-c', 'source "$1"; conflict_resolve_files "$2" "$3"', '-', resolver, repo, 'engine/mac-autopilot/NODE-HEALTH.md']);
     git('commit', '-qm', 'resolve health rows');
+    assert.equal(readFileSync(path.join(repo, 'docs/agents/practices.md'), 'utf8'), '# Practices\n');
     const adr = renderAdrIndex(repo);
     const practices = renderPractices(repo);
     const health = readFileSync(path.join(repo, 'engine/mac-autopilot/NODE-HEALTH.md'), 'utf8');
