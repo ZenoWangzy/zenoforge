@@ -798,7 +798,9 @@ def front_hours_since(epoch, now):
 def front_run(argv, timeout, **kw):
     proc = gh_caller.run_gh(argv, caller_frame=sys._getframe(1), capture_output=True, text=True, timeout=timeout, **kw) if argv and argv[0] == "gh" else subprocess.run(argv, capture_output=True, text=True, timeout=timeout, **kw)
     if proc.returncode != 0:
-        raise RuntimeError(f"{argv[0]} exit {proc.returncode}: " + ((proc.stderr or "").strip().splitlines() or [""])[-1][:200])
+        error = RuntimeError(f"{argv[0]} exit {proc.returncode}: " + ((proc.stderr or "").strip().splitlines() or [""])[-1][:200])
+        error.stdout = proc.stdout
+        raise error
     return proc.stdout
 
 # 每个 worker 的累计字节：network-traffic.py monitor 每 60 秒写 state/traffic-workers.json（键 wt:<unit> / unit:<scope>）

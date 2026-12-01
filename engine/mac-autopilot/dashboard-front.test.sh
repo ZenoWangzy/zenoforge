@@ -520,6 +520,46 @@ assert rows[0]["task"] == "fs-triage-default", rows
 assert rows[1]["task"] == "Real issue title", rows
 print("dashboard fill_titles skips issue-less cards: PASS")
 CHECK
+
+python3 - "$script_dir" "$f/issue-titles-partial.json" <<'CHECK' || fail 'fill_titles discarded partial GraphQL data or retried an unknown number'
+import json, sys
+sys.path.insert(0, sys.argv[1]); import dashboard_titles
+cache_path = sys.argv[2]
+rows = [{"issue": 2066, "task": "opt-i2066"},
+        {"issue": 9999999, "task": "opt-i9999999"}]
+calls = []
+
+def fetch(argv, timeout):
+    calls.append(argv)
+    error = RuntimeError("gh exit 1")
+    error.stdout = json.dumps({
+        "data": {"repository": {"r2066": {"title": "Known title"}, "r9999999": None}},
+        "errors": [{"path": ["repository", "r9999999"], "message": "unknown number"}],
+    })
+    raise error
+
+dashboard_titles.fill_titles(rows, {}, cache_path, fetch)
+assert [row["task"] for row in rows] == ["Known title", "opt-i9999999"], rows
+assert len(calls) == 1, calls
+with open(cache_path, encoding="utf-8") as cache_file:
+    cache = json.load(cache_file)
+assert cache["2066"] == "Known title", cache
+assert cache["9999999"] is None, cache
+
+second = [{"issue": 9999999, "task": "opt-i9999999"}, {"issue": 2067, "task": "opt-i2067"}]
+second_calls = []
+def fetch_second(argv, timeout):
+    second_calls.append(argv)
+    query = argv[-1]
+    assert "r9999999:issueOrPullRequest" not in query, query
+    assert "r2067:issueOrPullRequest" in query, query
+    return json.dumps({"data": {"repository": {"r2067": {"title": "New title"}}}})
+
+dashboard_titles.fill_titles(second, {}, cache_path, fetch_second)
+assert [row["task"] for row in second] == ["opt-i9999999", "New title"], second
+assert len(second_calls) == 1, second_calls
+print("dashboard fill_titles preserves partial GraphQL data and caches misses: PASS")
+CHECK
 # 8e. 首评通过率只有一个计算：看板 efficiency.review_first_pass 读 node-health.json 里 node_health 的同一个值。
 # Fixture: live approve; blocked-then-approved (first verdict counts); archived approve; expected 2 approved of 3 counted.
 now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
