@@ -96,39 +96,7 @@ roadmap_snapshot_path() {
   printf '%s\n' "${ZF_ROADMAP_SNAPSHOT_FILE:-${AGENT_HOME:?}/night/roadmap-tree.snapshot.json}"
 }
 
-# Only admission falls back; HEALTH continues to report the failed live read.
-roadmap_fetch_for_admission() {
-  local cache_file="$1" repo="$2" snapshot tree fetched_at now age tmp
-  local ttl="${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"
-  ROADMAP_TREE_STALE=0
-  ROADMAP_SNAPSHOT_AGE_SECONDS=0
-  if roadmap_fetch_tree "$cache_file" "$repo"; then return 0; fi
-  snapshot="$(roadmap_snapshot_path)" || return 1
-  now="$(date +%s)" || return 1
-  fetched_at="$(jq -er --arg repo "$repo" --argjson now "$now" '
-    select(.repo == $repo) | .fetched_at | select(type == "number" and . > 0 and . <= $now and . == floor)
-  ' "$snapshot" 2>/dev/null)" || fetched_at=0
-  age=$((now - fetched_at))
-  if [[ "$ttl" =~ ^[1-9][0-9]{0,8}$ ]] && (( fetched_at > 0 && age >= 0 && age <= ttl )) \
-    && tree="$(jq -ce '.tree' "$snapshot")" && roadmap_tree_is_valid "$tree"; then
-    mkdir -p -- "$(dirname -- "$cache_file")" || return 1
-    tmp="$(mktemp "$cache_file.XXXXXX")" || return 1
-    if ! printf '%s\n' "$tree" > "$tmp" || ! mv -f -- "$tmp" "$cache_file"; then
-      rm -f -- "$tmp"
-      return 1
-    fi
-    ROADMAP_TREE_STALE=1
-    ROADMAP_SNAPSHOT_AGE_SECONDS="$age"
-    supervisor_inbox_append_once "roadmap-stale:$repo:$fetched_at" \
-      "roadmap-stale node=roadmap status=stale-$fetched_at snapshot=stale age_seconds=$age ttl_seconds=$ttl repo=$repo; fresh tree read failed; admission uses last good tree, holds and blockers still enforced" || true
-    echo "roadmap: snapshot=stale age_seconds=$age ttl_seconds=$ttl" >&2
-    return 0
-  fi
-  rm -f -- "$cache_file" "$cache_file.placed" "$cache_file.linked"
-  supervisor_inbox_append_once "roadmap-unavailable:$repo:$fetched_at" \
-    "roadmap-unavailable node=roadmap status=closed-$fetched_at age_seconds=$age ttl_seconds=$ttl repo=$repo; fresh read failed and snapshot missing, invalid or expired; admission closed" || true
-  return 1
-}
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/roadmap-snapshot.sh"
 
 # Large JSON (the flattened tree, open issues) reaches jq through --slurpfile: as --argjson it
 # exceeded the per-argument limit on 2026-10-11 ("Argument list too long").

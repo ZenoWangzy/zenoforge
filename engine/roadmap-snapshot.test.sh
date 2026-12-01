@@ -7,8 +7,18 @@ source "$(dirname "${BASH_SOURCE[0]}")/issue-pipeline-slices.sh"
 export REPO=fixture/repo DRY_RUN=0
 export ROADMAP_TEST_RESPONSE="$AGENT_HOME/response.json"
 export ROADMAP_TEST_FAIL="$AGENT_HOME/fail"
+export ROADMAP_TEST_PROBE_RESPONSE="$AGENT_HOME/probe-response.json"
+export ROADMAP_TEST_PROBE_FAIL="$AGENT_HOME/probe-fail"
+export ROADMAP_TEST_LOG="$AGENT_HOME/gh.log"
 cat > "$test_env_bin/gh" <<'GH'
 #!/usr/bin/env bash
+if [[ "$*" == *'api search/issues'* ]]; then
+  printf '%s\n' "$*" >> "$ROADMAP_TEST_LOG"
+  [[ ! -f "$ROADMAP_TEST_PROBE_FAIL" ]] || exit 1
+  cat "$ROADMAP_TEST_PROBE_RESPONSE"
+  exit 0
+fi
+printf 'graphql\n' >> "$ROADMAP_TEST_LOG"
 [[ ! -f "$ROADMAP_TEST_FAIL" ]] || exit 1
 cat "$ROADMAP_TEST_RESPONSE"
 GH
@@ -19,10 +29,13 @@ jq -cn '[{data:{repository:{issues:{nodes:[
   {number:3,title:"Held",state:"OPEN",labels:{nodes:[{name:"on-hold"}]},subIssues:{nodes:[]}},
   {number:4,title:"Blocked",state:"OPEN",labels:{nodes:[]},blockedBy:{nodes:[{number:9,state:"OPEN"}]},subIssues:{nodes:[]}}
 ]}}}}]' > "$ROADMAP_TEST_RESPONSE"
+printf '%s\n' '{"total_count":0,"incomplete_results":false,"items":[]}' > "$ROADMAP_TEST_PROBE_RESPONSE"
+: > "$ROADMAP_TEST_LOG"
 ZF_ROADMAP_TREE_CACHE_FILE="$AGENT_HOME/tick-1.json"
 roadmap_fetch_for_admission "$ZF_ROADMAP_TREE_CACHE_FILE" "$REPO"
 snapshot="$AGENT_HOME/night/roadmap-tree.snapshot.json"
 jq -e '.repo == "fixture/repo" and (.fetched_at | type == "number") and (.tree.roots | length == 1)' "$snapshot" >/dev/null
+[[ "$(grep -c '^graphql$' "$ROADMAP_TEST_LOG")" == 1 ]]
 echo 'ok - successful read persists validated tree across ticks'
 
 # Replay the scheduler's actual startup and decision writer in a second tick.
@@ -30,13 +43,20 @@ jq '.switches["roadmap-order"] = true | .roles.advisor.disabled = false' "$MODEL
 mv "$AGENT_HOME/policy.next" "$MODEL_POLICY_FILE"
 touch "$ROADMAP_TEST_FAIL"
 TEST_NOW="$(jq '.fetched_at + 60' "$snapshot")"
+ZF_ROADMAP_SNAPSHOT_PROBE_OVERLAP_SECONDS=17
+snapshot_fetched_at="$(jq -r '.fetched_at' "$snapshot")"
+probe_since="$(command date -u -d "@$((snapshot_fetched_at - 17))" +%Y-%m-%dT%H:%M:%SZ)"
 date() {
   if [[ "$*" == +%s ]]; then printf '%s\n' "$TEST_NOW"; else command date "$@"; fi
 }
 NIGHT="$AGENT_HOME/night"
 ZF_ROADMAP_TREE_CACHE_FILE="$AGENT_HOME/tick-2.json"
 eval "$(sed -n '/^ROADMAP_ORDER_ENABLED=/,/^source .*hand-agent-watchdog.sh/p' "$SCRIPT_DIR/issue-pipeline.sh" | sed '$d')"
-[[ "$ROADMAP_TREE_READY:$ROADMAP_TREE_STALE:$ROADMAP_SNAPSHOT_AGE_SECONDS" == 1:1:60 ]]
+[[ "$ROADMAP_TREE_READY:$ROADMAP_TREE_STALE:$ROADMAP_SNAPSHOT_AGE_SECONDS" == 1:0:60 ]]
+[[ "$ROADMAP_SNAPSHOT_AGE_SECONDS" == 60 ]]
+[[ "$(grep -c '^graphql$' "$ROADMAP_TEST_LOG")" == 1 ]]
+grep -Fq "updated:>=$probe_since" "$ROADMAP_TEST_LOG"
+[[ "$(jq -r '.fetched_at' "$snapshot")" == "$snapshot_fetched_at" ]]
 candidates='[{"number":1,"labels":[]},{"number":2,"labels":[]},{"number":3,"labels":[]},{"number":4,"labels":[]}]'
 [[ "$(roadmap_order_candidates "$ROADMAP_TREE_JSON" "$candidates")" == 2 ]]
 cmp "$AGENT_HOME/tick-1.json" "$AGENT_HOME/tick-2.json"
@@ -44,17 +64,59 @@ eval "$(sed -n '/^record_implement_decision() {/,/^}/p' "$SCRIPT_DIR/issue-pipel
 IMPLEMENT_TICK_ID=stale-fixture
 efficiency_metrics_record_implement_decision() { :; }
 record_implement_decision 2 dispatched implement-dispatch 'fixture admission allowed' zf-implement-2.service 2> "$AGENT_HOME/decision.log"
-jq -e '.implement_tick_decision.outcome == "dispatched" and (.implement_tick_decision.reason | contains("roadmap_snapshot=stale age_seconds=60 ttl_seconds=7200"))' "$STATE_DIR/2.json" >/dev/null
-grep -q 'roadmap_snapshot=stale' "$AGENT_HOME/decision.log"
-[[ "$(wc -l < "$AGENT_HOME/supervisor-inbox")" == 1 ]]
-# A fresh shell has no in-memory tree. Failed reads never renew fetched_at.
+[[ "$(jq -r '.implement_tick_decision.reason' "$STATE_DIR/2.json")" == 'fixture admission allowed' ]]
+[[ "$(wc -l < "$AGENT_HOME/supervisor-inbox")" == 0 ]]
 AGENT_HOME="$AGENT_HOME" DRY_RUN=0 ZF_REPO="$REPO" bash -c '
   source "$1/lib.sh"
   roadmap_fetch_for_admission "$AGENT_HOME/tick-3.json" "$REPO"
-  [[ "$ROADMAP_TREE_STALE" == 1 ]]
+  [[ "$ROADMAP_TREE_STALE" == 0 && "$ROADMAP_SNAPSHOT_AGE_SECONDS" =~ ^[0-9]+$ ]]
 ' _ "$SCRIPT_DIR"
-[[ "$(wc -l < "$AGENT_HOME/supervisor-inbox")" == 1 ]]
-echo 'ok - recent snapshot admits leaf across ticks/processes; hold/blocker/parent gates preserved; stale decision and one bell'
+[[ "$(wc -l < "$AGENT_HOME/supervisor-inbox")" == 0 ]]
+echo 'ok - recent snapshot reuses leaf across ticks/processes; hold/blocker/parent gates preserved'
+
+rm "$ROADMAP_TEST_FAIL"
+printf '%s\n' '{"total_count":1,"incomplete_results":false,"items":[{"number":7}]}' > "$ROADMAP_TEST_PROBE_RESPONSE"
+TEST_NOW="$(jq '.fetched_at + 61' "$snapshot")"
+ZF_ROADMAP_TREE_CACHE_FILE="$AGENT_HOME/tick-changed.json"
+roadmap_fetch_for_admission "$ZF_ROADMAP_TREE_CACHE_FILE" "$REPO"
+[[ "$ROADMAP_TREE_STALE:$ROADMAP_SNAPSHOT_AGE_SECONDS" == 0:0 ]]
+[[ "$(grep -c '^graphql$' "$ROADMAP_TEST_LOG")" == 2 ]]
+cmp "$AGENT_HOME/tick-1.json" "$AGENT_HOME/tick-changed.json"
+echo 'ok - changed issue probe refreshes the full roadmap tree'
+
+touch "$ROADMAP_TEST_FAIL"
+TEST_NOW="$(jq '.fetched_at + 10' "$snapshot")"
+ZF_ROADMAP_TREE_CACHE_FILE="$AGENT_HOME/tick-stale.json"
+if ! roadmap_fetch_for_admission "$ZF_ROADMAP_TREE_CACHE_FILE" "$REPO"; then exit 1; fi
+[[ "$ROADMAP_TREE_STALE:$ROADMAP_SNAPSHOT_AGE_SECONDS" == 1:10 ]]
+[[ "$(grep -c '^graphql$' "$ROADMAP_TEST_LOG")" == 3 ]]
+echo 'ok - changed issue probe keeps the existing stale fallback'
+
+printf '%s\n' '{"total_count":"0","incomplete_results":false}' > "$ROADMAP_TEST_PROBE_RESPONSE"
+TEST_NOW="$(jq '.fetched_at + 20' "$snapshot")"
+ZF_ROADMAP_TREE_CACHE_FILE="$AGENT_HOME/tick-malformed.json"
+if ! roadmap_fetch_for_admission "$ZF_ROADMAP_TREE_CACHE_FILE" "$REPO"; then exit 1; fi
+[[ "$ROADMAP_TREE_STALE:$ROADMAP_SNAPSHOT_AGE_SECONDS" == 1:20 ]]
+[[ "$(grep -c '^graphql$' "$ROADMAP_TEST_LOG")" == 4 ]]
+printf '%s\n' '0' > "$ROADMAP_TEST_PROBE_RESPONSE"
+TEST_NOW="$(jq '.fetched_at + 25' "$snapshot")"
+ZF_ROADMAP_TREE_CACHE_FILE="$AGENT_HOME/tick-scalar.json"
+if ! roadmap_fetch_for_admission "$ZF_ROADMAP_TREE_CACHE_FILE" "$REPO"; then exit 1; fi
+[[ "$ROADMAP_TREE_STALE:$ROADMAP_SNAPSHOT_AGE_SECONDS" == 1:25 ]]
+[[ "$(grep -c '^graphql$' "$ROADMAP_TEST_LOG")" == 5 ]]
+printf '%s\n' '{"total_count":0,"incomplete_results":false}' > "$ROADMAP_TEST_PROBE_RESPONSE"
+TEST_NOW="$(jq '.fetched_at + 27' "$snapshot")"
+ZF_ROADMAP_TREE_CACHE_FILE="$AGENT_HOME/tick-missing-items.json"
+if ! roadmap_fetch_for_admission "$ZF_ROADMAP_TREE_CACHE_FILE" "$REPO"; then exit 1; fi
+[[ "$ROADMAP_TREE_STALE:$ROADMAP_SNAPSHOT_AGE_SECONDS" == 1:27 ]]
+[[ "$(grep -c '^graphql$' "$ROADMAP_TEST_LOG")" == 6 ]]
+touch "$ROADMAP_TEST_PROBE_FAIL"
+TEST_NOW="$(jq '.fetched_at + 30' "$snapshot")"
+ZF_ROADMAP_TREE_CACHE_FILE="$AGENT_HOME/tick-probe-failed.json"
+if ! roadmap_fetch_for_admission "$ZF_ROADMAP_TREE_CACHE_FILE" "$REPO"; then exit 1; fi
+[[ "$ROADMAP_TREE_STALE:$ROADMAP_SNAPSHOT_AGE_SECONDS" == 1:30 ]]
+[[ "$(grep -c '^graphql$' "$ROADMAP_TEST_LOG")" == 7 ]]
+rm "$ROADMAP_TEST_PROBE_FAIL"
 
 TEST_NOW="$(jq '.fetched_at + 7201' "$snapshot")"
 if roadmap_fetch_for_admission "$AGENT_HOME/tick-2.json" "$REPO"; then exit 1; fi
@@ -73,10 +135,12 @@ eval "$(sed -n '/^ROADMAP_ORDER_ENABLED=/,/^source .*hand-agent-watchdog.sh/p' "
 echo 'ok - missing snapshot keeps scheduler admission closed and rings'
 
 rm "$ROADMAP_TEST_FAIL"
+printf '%s\n' '{"total_count":0,"incomplete_results":false,"items":[]}' > "$ROADMAP_TEST_PROBE_RESPONSE"
 roadmap_fetch_for_admission "$AGENT_HOME/tick-5.json" "$REPO"
 [[ "$ROADMAP_TREE_STALE:$ROADMAP_SNAPSHOT_AGE_SECONDS" == 0:0 ]]
 jq -e '.repo == "fixture/repo"' "$snapshot" >/dev/null
 touch "$ROADMAP_TEST_FAIL"
+printf '%s\n' '{"total_count":1,"incomplete_results":false,"items":[{"number":7}]}' > "$ROADMAP_TEST_PROBE_RESPONSE"
 TEST_NOW="$(jq '.fetched_at + 10' "$snapshot")"
 ZF_ROADMAP_SNAPSHOT_TTL_SECONDS=5
 if roadmap_fetch_for_admission "$AGENT_HOME/tick-6.json" "$REPO"; then exit 1; fi
