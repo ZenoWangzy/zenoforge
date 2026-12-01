@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
+HAND_PRIORITY_STATE="$(mktemp)"; jq '. + {"reporter_label":"reporter:example","teammate_pr_authors":["teammate-a","teammate-b"]}' "$(dirname -- "${BASH_SOURCE[0]}")/../../state/hand-priority.json" > "$HAND_PRIORITY_STATE"; export HAND_PRIORITY_STATE
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 engine_dir="$(cd -- "$script_dir/../.." && pwd -P)"
@@ -116,6 +117,20 @@ steps_line="$(grep -F 'dispatch detail steps refill=true' "$LOG")" || fail "no d
 for step in order row_head room_for review_target reviewer_pick clone checkout prompt dispatch; do
   [[ "$steps_line" =~ \ $step=[0-9]+\.[0-9]{3}s/1/cpu=([0-9]+\.[0-9]{3}|unknown)s(\ |$) ]] || fail "steps line lacks $step/1 with CPU: $steps_line"
 done
+
+(
+  jq -n '{units:[{id:"issue-4903",issue:4903,stage:"review-pending",pr:503,branch:"agent/issue-4903",lane:"pr",title:"fixture review",history:[]}]}' > "$UNITS"
+  slow_call_yield() { shift; "$@"; [[ "$SCHED_LOCK_HELD" != true ]] || LIVE_WORKER_CACHE_UNTIL=0; }
+  dispatch_issue_collect() { local old_until="$LIVE_WORKER_CACHE_UNTIL"; write_workers 8; LIVE_WORKER_CACHE_UNTIL="$old_until"; DISPATCH_ISSUE_STATES='{}'; snapshot_calls=$((snapshot_calls + 1)); }
+  tick_prs_changed() { :; }
+  ready_changes_requested_sweep() { :; }
+  for snapshot_lock in true false; do
+    write_workers 7
+    TICK_PRS='[]'; dispatch_calls=0; snapshot_calls=0; : > "$LOG"; SCHED_LOCK=''; SCHED_LOCK_HELD="$snapshot_lock"
+    dispatch_pending false
+    [[ "$snapshot_calls" == 1 && "$dispatch_calls" == 0 ]] && grep -Fq 'capacity 8/8' "$LOG" || fail "a worker added during the issue snapshot was missed by the capacity check (lock=$snapshot_lock snapshots=$snapshot_calls calls=$dispatch_calls log=$(cat "$LOG"))"
+  done
+) || exit 1
 
 # A failed pass-level host sample skips normal implement body reads, while review still reaches its PR target.
 jq -n '{units:[
@@ -372,6 +387,35 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
     || fail "the second refill did not visit units 5 and 6 before retrying 1 and 2: [${footprint_checked[*]}]"
   grep -Fq 'dispatch walk stopped at cap 4 footprint candidates: units from issue-4902 wait for the next refill' "$LOG" || fail "the rotated refill did not stop after four candidates: $(cat "$LOG")"
   [[ ! -s "$A/.dispatch-cap-tried" ]] || fail "the tried list did not reset after every pending unit had a turn: $(cat "$A/.dispatch-cap-tried")"
+)
+
+(
+  jq -n '{units:[
+    {id:"issue-4901",issue:4901,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4901",lane:"pr",labels:["reporter:example"],history:[]},
+    {id:"issue-4902",issue:4902,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4902",lane:"pr",history:[]},
+    {id:"issue-4903",issue:4903,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4903",lane:"pr",history:[]}]}' > "$UNITS"
+  write_workers 3
+  : > "$A/.dispatch-cap-tried"
+  CFG="$(jq -c '.issue_intake.refill_max_footprint_candidates = 1' <<<"$CFG")"
+  priority_admission_has_room() { return 0; }
+  room_for() { return 0; }
+  park_if_body_blocked() { return 1; }
+  pick() { PICK_MODEL=fixture; PICK_EFFORT=high; PICK_PROVIDER=fixture; PICK_HARD=false; PICK_REASON=fixture; PICK_ROUTE_PROVIDER=fixture; }
+  ensure_clone() { printf '%s\n' "$fixture/repo"; }
+  resume_handoff_integration() { return 0; }
+  matt_method_rule() { :; }; decision_scope() { :; }; feature_verification_prompt() { :; }
+  verification_plan_for_state() { printf '{}'; }; verification_plan_brief() { :; }
+  implement_report_sections() { printf 'fixture'; }; direct_main_worker_prompt() { printf '%s' "$1"; }
+  footprint_checked=(); dispatches=()
+  _footprint_room() { footprint_checked+=("$1:$TICK_FOOTPRINT_DEFER"); return 0; }
+  dispatch_if_room() { dispatches+=("$1"); return 1; }
+  : > "$LOG"; SECONDS=0
+  dispatch_pending true
+  [[ "${dispatches[0]:-}" == issue-4901 && "${footprint_checked[0]:-}" == issue-4901:false ]] \
+    || fail "priority issue was deferred behind normal footprint work: [${dispatches[*]}] [${footprint_checked[*]}]"
+  [[ "$(cat "$A/.dispatch-cap-tried")" == $'issue-4901\nissue-4902' ]] || fail 'priority footprint attempt did not consume and record the refill budget'
+  dispatch_pending true
+  [[ "${dispatches[2]:-}" == issue-4901 && "${dispatches[3]:-}" == issue-4903 ]] || fail 'refill did not retry the priority issue before advancing normal work'
 )
 
 # Active footprint waiters do not spend the refill cap ahead of a free unit.

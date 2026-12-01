@@ -79,6 +79,9 @@ _zf_repo_dir_default="${ZF_REPO_DIR:-$(cd -- "$_zf_engine_parent_dir" && pwd -P)
 if [[ -z "${ZF_CONFIG_ROOT+x}" || ( -n "${_AGENT_CONFIG_ROOT_DERIVED+x}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ) ]]; then
   ZF_CONFIG_ROOT="${ZF_REPO_DIR:-$_zf_repo_dir_default}/.zenoforge"
   _AGENT_CONFIG_ROOT_DERIVED="$ZF_CONFIG_ROOT"
+  export _AGENT_CONFIG_ROOT_DERIVED
+else
+  unset _AGENT_CONFIG_ROOT_DERIVED
 fi
 
 # zf_env_get <name> [default] -> the prefixed value, the public ZF_ value, or the supplied default.
@@ -122,6 +125,9 @@ fi
 if [[ -z "${ZF_CONFIG_ROOT+x}" || ( -n "${_AGENT_CONFIG_ROOT_DERIVED+x}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ) ]]; then
   ZF_CONFIG_ROOT="$ZF_REPO_DIR/.zenoforge"
   _AGENT_CONFIG_ROOT_DERIVED="$ZF_CONFIG_ROOT"
+  export _AGENT_CONFIG_ROOT_DERIVED
+else
+  unset _AGENT_CONFIG_ROOT_DERIVED
 fi
 export ZF_CONFIG_ROOT
 
@@ -323,6 +329,12 @@ zf_config_file() {
   return 1
 }
 
+hand_priority_state_file() {
+  [[ -z "${HAND_PRIORITY_STATE:-}" ]] || { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }
+  if zf_config_file state/hand-priority.json; then return 0; fi
+  printf '%s\n' "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/state/hand-priority.json"
+}
+
 zf_config_choices() {
   [[ $# -ge 3 ]] || return 2
   local relative_path="$1" source_file="$2" host_file
@@ -347,8 +359,8 @@ zf_config_choices() {
     | reduce ($choices | split(" ")[]) as $choice ($target;
         ($choice | split(".")) as $path
         | if ($host | present($path)) and ($host | getpath($path)) != null then
-            ($host | getpath($path)) as $override | getpath($path) as $original
-            | setpath($path; if ($original | type) == "object" and ($override | type) == "object" then $original * ($override | walk(if type == "object" then with_entries(select(.value != null)) else . end)) else $override end)
+            ($host | getpath($path) | walk(if type == "object" then with_entries(select(.value != null)) else . end)) as $override | getpath($path) as $original
+            | setpath($path; if ($original | type) == "object" and ($override | type) == "object" then $original * $override else $override end)
           else . end)
   ' "$source_file" "$host_file" <<< '{}'
 }
@@ -376,8 +388,11 @@ zf_factory_config_file() {
 
 zf_worker_mem_cap() {
   [[ $# -eq 1 && "$1" =~ ^mem_(high|max)$ ]] || return 2
-  [[ -f "${ZF_CONFIG_ROOT:-}/config.json" ]] || return 0
-  jq -r --arg key "$1" '(.worker // {})[$key]? // empty | select(type == "string" and test("^[1-9][0-9]*[KMGT]$"))' "$ZF_CONFIG_ROOT/config.json" 2>/dev/null || true
+  local config source_file=/dev/stdin
+  [[ -z "${ZF_CONFIG_ROOT:-}" || ! -f "$ZF_CONFIG_ROOT/config.json" ]] || source_file="$ZF_CONFIG_ROOT/config.json"
+  [[ "$source_file" != /dev/stdin || -f "$AGENT_HOME/config.json" ]] || return 0
+  config="$(zf_config_choices config.json "$source_file" "worker.$1" 2>/dev/null)" || return 0
+  jq -r --arg key "$1" '(.worker // {})[$key]? // empty | select(type == "string" and test("^[1-9][0-9]*[KMGT]$"))' <<<"$config" 2>/dev/null || true
 }
 
 # zf_incident_guards_read <registry file> -- print the registry merged with the fragments beside it (engine/incident-guards.mjs).

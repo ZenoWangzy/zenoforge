@@ -26,7 +26,7 @@ jq -e '.repo == "fixture/repo" and (.fetched_at | type == "number") and (.tree.r
 echo 'ok - successful read persists validated tree across ticks'
 
 # Replay the scheduler's actual startup and decision writer in a second tick.
-jq '.switches["roadmap-order"] = true | .roles.advisor.disabled = false' "$MODEL_POLICY_FILE" > "$AGENT_HOME/policy.next"
+jq '.switches["roadmap-order"] = true | .roles.advisor.disabled = false' "$MODEL_POLICY_DEFAULT" > "$AGENT_HOME/policy.next"
 mv "$AGENT_HOME/policy.next" "$MODEL_POLICY_FILE"
 touch "$ROADMAP_TEST_FAIL"
 TEST_NOW="$(jq '.fetched_at + 60' "$snapshot")"

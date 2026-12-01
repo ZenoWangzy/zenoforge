@@ -943,9 +943,8 @@ unset -f gh
 PATH="$recut_gh_bin:$PATH"
 mkdir -p "$AGENT_HOME/state"
 stoploss_model_policy="$AGENT_HOME/model-policy.json"
-cp -- "$stoploss_model_policy" "$fixture/stoploss-model-policy.saved"
-jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$stoploss_model_policy" > "$fixture/stoploss-model-policy.tmp"
-mv -- "$fixture/stoploss-model-policy.tmp" "$stoploss_model_policy"
+cp -- "$MODEL_POLICY_DEFAULT" "$fixture/stoploss-model-policy.saved"
+jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$MODEL_POLICY_DEFAULT" > "$stoploss_model_policy"
 printf '%s\n' '{"attempts":1,"state":"ready-for-agent","recut_refused_at":"2026-10-28T00:00:00Z"}' > "$AGENT_HOME/state/713.json"
 budget_recut_unit="issue-713-$$"
 units "$(jq -cn --arg id "$budget_recut_unit" --arg at "$sl_at" '{units:[{id:$id,issue:713,stage:"implement-pending",history:[{stage:"write-start",at:$at},{stage:"write-start",at:$at},{stage:"write-start",at:$at}]}]}')"
@@ -2818,11 +2817,11 @@ jq -n '{units:[{id:"a",issue:7,stage:"review-pending"},{id:"b",issue:8,stage:"re
 [[ "$(DISPATCH_FIRST_ISSUES='[]' dispatch_order | jq -r .id | tr '\n' ' ')" == "b c a " ]] || fail "no named issue must keep the stage order"
 [[ "$(DISPATCH_FIRST_ISSUES='[null]' dispatch_order | jq -r .id | tr '\n' ' ')" == "b c a " ]] || fail "a null must not lift units with no issue"
 printf '%s\n' "$first_units" > "$UNITS"
-[[ "$(dispatch_order | jq -r .id | tr '\n' ' ')" == "d c b a " ]] || fail "dispatch order ignores release priority: $(dispatch_order | jq -r .id | tr '\n' ' ')"
+legacy_root="$test_env_root/legacy-sort"; mkdir -p "$legacy_root/engine/state"; cp "$ENGINE_ROOT/engine/intake-priority-policy.jq" "$legacy_root/engine/"; printf '{}\n' > "$legacy_root/engine/state/hand-priority.json"; [[ "$(ENGINE_ROOT="$legacy_root" dispatch_order | jq -r .id | tr '\n' ' ')" == "d c b a " ]] || fail "unconfigured dispatch order ignores release priority"
 # Nearest the finish goes first: a fresh direct-main implement does not pass a normal repair.
 units '{"units":[{"id":"a","stage":"implement-pending","lane":"direct-main","history":[]},{"id":"b","stage":"review-pending","history":[]},{"id":"c","stage":"repair-pending","history":[]},{"id":"d","stage":"rereview-pending","history":[]}]}'
 [[ "$(dispatch_order | jq -r .id | tr '\n' ' ')" == "d c b a " ]] || fail "dispatch order is not nearest-the-finish first: $(dispatch_order | jq -r .id | tr '\n' ' ')"
-
+bash "$script_dir/scheduler-gates-dispatch-priority.test.sh"
 # supervisor 裁决进评审提示；没有前置号的 blocked-external 单元交 supervisor
 [[ "$(supervisor_rule '{"note":"CTO: #2535 is an epic"}')" == *"supervisor 裁决"*"#2535 is an epic"* && -z "$(supervisor_rule '{"note":"waiting"}')" ]] || fail 'supervisor ruling not passed to the worker prompt'
 r="$(supervisor_rule '{"note":"CTO: last scoped repair","cto_rulings":["#2535 is an epic, not a predecessor"]}')"
