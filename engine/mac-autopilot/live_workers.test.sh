@@ -187,5 +187,25 @@ rows = L.collect([], units, "example", launcher, "/nonexistent")["items"]
 by_key = {row["key"]: row for row in rows}
 assert by_key["issue-2015"]["repo"] == "example-maintainer/target", by_key
 assert by_key["issue-2014"]["repo"] is None, by_key
+
+null_root = tempfile.mkdtemp(); os.makedirs(null_root + "/2026/11/30")
+open(null_root + "/2026/11/30/rollout-null.jsonl", "w").write("null\n")
+null_luna = tempfile.mkdtemp(); os.makedirs(null_luna + "/null-run")
+open(null_luna + "/null-run/codex.pid", "w").write(str(os.getpid()))
+null_slice = tempfile.mkdtemp(); os.makedirs(null_slice + "/luna-null-run-1.scope")
+os.environ["LUNA_WORKER_SLICE_DIR"] = null_slice
+L._active_units = lambda pats: ["luna-null-run-1.scope"]
+L._unit_props = lambda names: {}
+null_rows = L.collect([None], [None], "example", null_luna, "/nonexistent", codex_root=null_root)["items"]
+assert len(null_rows) == 1 and null_rows[0]["key"] == "null-run", null_rows
+
+L._unit_props = lambda names: {name: None for name in names}
+try:
+    L.collect([], [], "example", null_luna, "/nonexistent")
+except Exception as exc:
+    error = L.error_with_traceback(exc)
+    assert "live_workers.py:" in error and "NoneType" in error, error
+else:
+    raise AssertionError("the forced live worker census error did not raise")
 PY
 echo "live_workers.test.sh: PASS"

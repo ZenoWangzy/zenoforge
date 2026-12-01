@@ -43,12 +43,13 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0050](0050-target-attributes-for-size-admission.md) | Size admission excludes target-marked generated paths and records their changed lines separately. | accepted | size admission, generated path, target branch, `linguist-generated` |
 | [0051](0051-github-stage-label-model.md) | The shared issue and unit loops are model-checked at the GitHub stage-label writer, preserving known counterexamples. | accepted | GitHub stage label, issue loop, unit loop, shared transition writer, stale read |
 | [0052](0052-dashboard-health-views-locks.md) | A full views pass logs a busy dashboard lock and still runs health scoring under a separate lock. | accepted | dashboard, health scoring, views lock, full views |
+| [0054](0054-conflicting-revert-property-probes.md) | Conflicting targeted reverts are judged by their owning property test against the pre-revert source. | accepted | revert replay, property test, focused test |
 | [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
+| [0059](issue-2157-merge-pr-refusal-classes.md) | Engine merge refusals expose stable classes and the merge lane records them. | accepted | merge-pr refusal, refusal class, CI receipt, merge lane |
 | [0060](0060-issue-2136-engine-pin-state.md) | The desired engine pin and config snapshots live in Zenoforge host state; pin operations make no VectA writes while `engine-live` remains the active and rollback pointer. | accepted | engine pin, desired pin, active pin, `engine-live`, `engine-pin` |
-
 | [0056](0056-factory-operation-config-precedence.md) | Factory-operation settings resolve from host files before engine defaults. | accepted | factory-operation config, hand priority, scheduling policy, ROI prices |
-
 | [0057](0057-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
+| [0059](0059-issue-2153-blocker-root-graph-cache.md) | Reuse the saved blocker-root graph only after a clean issue-update probe; invalidate it before full reads and replace it only after a successful sweep. | accepted | blocker-root sweep, open-issue graph, issue update search, snapshot cache |
 | [0061](0061-issue-2163-dispatch-pending-step-lock-window.md) | A dispatch pass keeps a nonblocking pass lease while releasing the dispatch step lock before GitHub work. | accepted | unit loop, dispatch pass, dispatch pass lease, step lock, refill |
 
 ## Added decisions
@@ -56,4 +57,9 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | ADR | Decision | Status | Terms |
 |---|---|---|---|
 | [issue-2056-main-revert-retires-suites](issue-2056-main-revert-retires-suites.md) | When a main revert removes selectable engine suites added by the culprit, push one retirement entry per suite in a follow-up commit in the same push, keyed to the revert SHA. | accepted | main-red-revert, suite-set-check, retired-suites, baseline suite |
+
+## Added decisions
+
+| ADR | Decision | Status | Terms |
+|---|---|---|---|
 | [issue-2078-scheduler-tick-guard](issue-2078-scheduler-tick-guard.md) | Loop-launched and direct full scheduler ticks take the same nonblocking process-owned record lock for the whole tick. A competing full tick returns 75; the loop follows its existing retry cadence. The lock survives exec but is not inherited on fork, so it ends with the full tick even when detached children remain. | accepted | unit loop, full tick, scheduler lock, timeout, detached worker, station |
