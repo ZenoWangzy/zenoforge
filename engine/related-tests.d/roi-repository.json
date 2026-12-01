@@ -1,0 +1,12 @@
+{
+  "engine/bin/worker": ["engine/mac-autopilot/roi_repo.test.sh", "engine/bin/worker.test.sh"],
+  "engine/lib.d/issue-state.sh": ["engine/mac-autopilot/roi_repo.test.sh"],
+  "engine/lib.d/merge-lane.sh": ["engine/night/efficiency-regression.test.mjs"],
+  "engine/mac-autopilot/factory_trend.py": ["engine/mac-autopilot/factory_trend.test.sh", "engine/mac-autopilot/roi_repo.test.sh"],
+  "engine/mac-autopilot/roi_collect.py": ["engine/mac-autopilot/roi_repo.test.sh"],
+  "engine/mac-autopilot/roi_ledger.py": ["engine/mac-autopilot/roi_repo.test.sh"],
+  "engine/mac-autopilot/roi_rollup.py": ["engine/mac-autopilot/roi_repo.test.sh"],
+  "engine/mac-autopilot/roi_repo.test.py": ["engine/mac-autopilot/roi_repo.test.sh"],
+  "engine/mac-autopilot/scheduler.d/worker-scope.sh": ["engine/mac-autopilot/roi_repo.test.sh", "engine/worker-cpu-cap.test.sh"],
+  "engine/night/efficiency-regression.mjs": ["engine/night/efficiency-regression.test.mjs", "engine/mac-autopilot/roi_repo.test.sh"]
+}

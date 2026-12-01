@@ -22,6 +22,7 @@ const CONTROL_PATHS = [
   'engine/mac-autopilot/scheduler.d/dispatch-queue.sh',
   'engine/mac-autopilot/scheduler.d/self-check.sh',
   'engine/mac-autopilot/scheduler.d/merge-lane.sh',
+  'engine/mac-autopilot/scheduler.d/merge-lane-external.sh',
   'engine/mac-autopilot/scheduler.d/pr-body.sh',
   'engine/lesson-lints.mjs',
   'lessons/recurrence-ranking.json',

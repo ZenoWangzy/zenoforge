@@ -1,3 +1,60 @@
+blocker_root_graph_json_valid() {
+  jq -e 'type == "array" and all(.[]; type == "object" and (.number | type) == "number")' >/dev/null 2>&1
+}
+
+blocker_root_sweep_graph_cache_load() {
+  local cursor_file="$1" cache_file="$2" repo="$3" cache_json cache_graph cache_started_at now_epoch probe_since probe_total
+  [ ! -e "$cursor_file" ] && [ -r "$cache_file" ] || return 1
+  cache_json="$(cat "$cache_file" 2>/dev/null || true)"
+  jq -e 'type == "object" and (.sweep_started_at | type == "number" and . == floor and . > 0)
+    and (.graph | type == "array")' <<< "$cache_json" >/dev/null 2>&1 || return 1
+  cache_started_at="$(jq -r '.sweep_started_at' <<< "$cache_json")"
+  [[ "$cache_started_at" =~ ^[0-9]+$ ]] || return 1
+  now_epoch="$(date +%s)" || return 1
+  (( now_epoch >= cache_started_at && now_epoch - cache_started_at < 3600 )) || return 1
+  cache_graph="$(jq -c '.graph' <<< "$cache_json")" || return 1
+  blocker_root_graph_json_valid <<< "$cache_graph" || return 1
+  probe_since="$(date -u -d "@$((cache_started_at - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"
+  [ -n "$probe_since" ] || return 1
+  probe_total="$(gh api search/issues -f q="repo:$repo is:issue updated:>=$probe_since" -F per_page=1 --jq .total_count 2>/dev/null)" \
+    || return 1
+  [[ "$probe_total" =~ ^0$ ]] || return 1
+  OPEN_ISSUE_BLOCKER_GRAPH_JSON="$cache_graph"
+  OPEN_ISSUE_BLOCKER_GRAPH_STATUS=available
+  BLOCKING_ROOT_GRAPH_CHANGED=0
+}
+
+blocker_root_sweep_graph_cache_invalidate() {
+  printf '{}\n' > "$1"
+}
+
+blocker_root_sweep_graph_cache_store() {
+  local cache_file="$1" sweep_started_at="$2"
+  jq -c --argjson sweep_started_at "$sweep_started_at" \
+    '{sweep_started_at:$sweep_started_at,graph:.}' > "$cache_file"
+}
+
+blocker_root_sweep_cache_invalidation_failed() {
+  local cursor_file="$1" cursor="$2"
+  echo "sweep_blocking_issue_roots: blocker-root graph cache invalidation failed" >&2
+  [ -e "$cursor_file" ] && return 0
+  if ! printf '%s\n' "$cursor" > "$cursor_file"; then
+    echo "sweep_blocking_issue_roots: pending cursor write failed" >&2
+    return 1
+  fi
+}
+
+blocker_root_sweep_cache_finish() {
+  local cache_file="$1" cursor_file="$2" sweep_started_at="$3" graph_json="$4" sweep_failed="$5"
+  [ "$sweep_failed" = 0 ] || return 0
+  if blocker_root_sweep_graph_cache_store "$cache_file" "$sweep_started_at" <<< "$graph_json"; then
+    rm -f "$cursor_file"
+  else
+    echo "sweep_blocking_issue_roots: blocker-root graph cache write failed" >&2
+  fi
+  return 0
+}
+
 blocker_close_not_planned() {
   local n="$1" reason="$2"
   guarded_issue_comment "$n" "$BOT_DISCLAIMER
