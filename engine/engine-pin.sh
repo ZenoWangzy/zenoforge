@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
+legacy_namespace=${ZF_ENGINE_PIN_LEGACY_NAMESPACE:-vecta}
+agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.${legacy_namespace}-agent}}
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
 pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
 legacy_pin_file=${ZF_ENGINE_PIN_LEGACY_FILE:-$agent_home/engine-pin}
