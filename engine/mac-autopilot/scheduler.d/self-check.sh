@@ -124,7 +124,7 @@ self_check_run() (
       set -o pipefail
       export VITEST_MAX_WORKERS=2 VITEST_MAX_FORKS=2 VITEST_MAX_THREADS=2 VITEST_MIN_FORKS=1
       export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 BASE_SHA="$1"
-      step_s="$6" tree="$7" delegate_tests="$8" judges="${12}" judge_ticket="${13}"; eval "${11}" || exit 1
+      step_s="$6" tree="$7" delegate_tests="$8" judges="${13}" judge_ticket="${14}"; eval "${12}" || exit 1
       rc=0; self_check_judges_run "$judges" "$judge_ticket" "$step_s" || rc=1
       if [[ -n "$2" ]]; then
         # shellcheck disable=SC2086
@@ -153,9 +153,9 @@ self_check_run() (
         done <<<"$3"
         if [[ "$paths" == test ]]; then echo "self-check: test duration=$((SECONDS-test_started))s"; fi
       done
-      if ZF_ESCAPE_SUITE_RUNNER=1 ZF_ESCAPE_SUITE_BASE="$1" ZF_ESCAPE_SUITE_HEAD="$9" ZF_ESCAPE_SUITE_TIMEOUT_S="$step_s" node --input-type=module -e "${10}"; then :; else srg=$?; rc=1; fi; if [[ -f "${ZF_PACK_REL:-engine}/lesson-lints.mjs" ]]; then if node "${ZF_PACK_REL:-engine}/lesson-lints.mjs" --repo "$PWD" --base "$1" --head "$9"; then echo "risk-review-check: lesson-lints rc=0"; else srg=$?; echo "risk-review-check: lesson-lints rc=$srg"; rc=1; fi; else echo "risk-review-check: lesson-lints unavailable"; fi
+      if ZF_ESCAPE_SUITE_RUNNER=1 ZF_ESCAPE_SUITE_BASE="$1" ZF_ESCAPE_SUITE_HEAD="$9" ZF_ESCAPE_SUITE_TIMEOUT_S="$step_s" node --input-type=module -e "${10}"; then :; else srg=$?; rc=1; fi; if [[ -f "${ZF_PACK_REL:-engine}/lesson-lints.mjs" ]]; then lint_args=(--repo "$PWD" --base "$1" --head "$9"); [[ "${11:-}" =~ ^[1-9][0-9]*$ ]] && lint_args+=(--pr "${11}"); if node "${ZF_PACK_REL:-engine}/lesson-lints.mjs" "${lint_args[@]}"; then echo "risk-review-check: lesson-lints rc=0"; else srg=$?; echo "risk-review-check: lesson-lints rc=$srg"; if [[ "$srg" == 75 && "$rc" == 0 ]]; then rc=75; else rc=1; fi; fi; else echo "risk-review-check: lesson-lints unavailable"; fi
       exit "$rc"' self-check "$base" "$builds_arg" "$targets" "$test_targets" "$cached_tests" "$step_s" "$tree" "$delegate_tests" \
-      "$sha" "$runner_source" "$SELF_CHECK_JUDGE_RUNNER_SOURCE" "$SELF_CHECK_JUDGE_COMMANDS" "$SELF_CHECK_JUDGE_TICKET" \
+      "$sha" "$runner_source" "$pr" "$SELF_CHECK_JUDGE_RUNNER_SOURCE" "$SELF_CHECK_JUDGE_COMMANDS" "$SELF_CHECK_JUDGE_TICKET" \
       | tee "$remote_output"; then
       rc=0
     else

@@ -90,8 +90,9 @@ PAUSE_IDLE_NODES = {"advisor", "approve", "ci", "efficiency", "flow", "implement
                     "merge", "repair", "rereview", "review", "scheduler", "supervisor", "triage", "workorders"}
 
 
-def pause_idle(rows, paused):
-    """While PAUSE stands, an idle station's off status reads PAUSED instead of UNHEALTHY, WARN, LOW-N or NO-DATA."""
-    if not paused: return rows
+def pause_idle(rows, pause_states):
+    """While the governing pause stands, an idle station's off status reads PAUSED."""
+    paused = pause_states.get("zenoforge_factory", {}).get("paused") if isinstance(pause_states, dict) and "zenoforge_factory" in pause_states else bool(pause_states)
+    if paused is not True: return rows
     return [r[:7] + ("PAUSED",) if r[7] in ("UNHEALTHY", "WARN", "LOW-N", "NO-DATA") and r[1].split(".")[0] in PAUSE_IDLE_NODES else r
             for r in rows]

@@ -104,7 +104,9 @@ const insertBeforeRule = (source, key, row) => {
 test('the practices index covers its source rules, lints, and links', () => {
   const index = renderPractices(repo);
   const adrIndex = renderAdrIndex(repo);
-  assert.equal(readFileSync(indexPath, 'utf8'), index);
+  const committedIndex = readFileSync(indexPath, 'utf8');
+  assert.match(committedIndex, /\[practice fragments\]\(practices\.d\/\)/);
+  assert.doesNotMatch(committedIndex, /^## Additional practices$/m);
   const indexDir = path.dirname(indexPath);
   const agentsPath = path.join(repo, 'AGENTS.md');
   const agents = readFileSync(agentsPath, 'utf8');
@@ -113,6 +115,8 @@ test('the practices index covers its source rules, lints, and links', () => {
   const rows = index.split(/\r?\n/)
     .filter((line) => line.startsWith('|') && !/^\|\s*(Practice|---)/.test(line))
     .map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()));
+  const fragmentsDir = path.join(repo, 'docs/agents/practices.d');
+  const fragmentFiles = readdirSync(fragmentsDir).filter((file) => file.endsWith('.md') && file !== 'README.md');
   const links = [...index.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1]);
   const sourceAnchors = links
     .map((href) => {
@@ -132,6 +136,11 @@ test('the practices index covers its source rules, lints, and links', () => {
   assert.ok(rows.length > 0);
   assert.ok(rows.every((row) => row.length === 3 && row.every(Boolean)));
   assert.equal(new Set(rows.map(([practice]) => practice)).size, rows.length);
+  for (const file of fragmentFiles) {
+    const practice = readFileSync(path.join(fragmentsDir, file), 'utf8').match(/^\|\s*([^|]+?)\s*\|/m)?.[1]?.trim();
+    assert.ok(practice, file);
+    assert.equal(rows.filter(([name]) => name === practice).length, 1, file);
+  }
   assert.ok(rows.every(([, enforcement]) => /^(?:advisory|gap):/i.test(enforcement) || /\b(?:test|lint|ratchet|hook|skill|gate):/i.test(enforcement)));
   for (const [practice, enforcement] of rows) {
     const checkPaths = [...enforcement.matchAll(/\b(?:test|lint|ratchet):\s*`([^`]+)`/gi)];
