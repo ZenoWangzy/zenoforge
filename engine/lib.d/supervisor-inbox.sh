@@ -238,7 +238,7 @@ loop_break_check_locked() {
   # (issue 3050 was frozen after one advisor round trip post-reopen). Read only
   # past the threshold, so scans stay cheap.
   lifted_at="$(gh api "repos/$REPO/issues/$n/timeline" --paginate \
-    --jq '.[] | select(.event=="unlabeled" and (.label.name=="on-hold" or .label.name=="concluded")) | .created_at' 2>/dev/null | sort | tail -n1 || true)"
+    --jq '.[] | select(.event=="unlabeled" and (.label.name=="on-hold" or .label.name=="concluded" or .label.name=="released")) | .created_at' 2>/dev/null | sort | tail -n1 || true)"
   writer_since="$since"
   if [[ -n "$lifted_at" && "$lifted_at" > "$since" ]]; then
     # Rebuild alternations at the new episode boundary; the first post-lift
