@@ -39,7 +39,7 @@ def within(path, root):
     return True
 
 
-def resolve_write_path(name, checkout):
+def resolve_write_path(name, checkout, kind='report'):
     expanded = Path(os.path.expandvars(os.path.expanduser(name)))
     checkout = checkout.resolve(strict=True)
     raw_parts = expanded.parts if expanded.is_absolute() else Path.cwd().parts + expanded.parts
@@ -52,16 +52,16 @@ def resolve_write_path(name, checkout):
             continue
         if component == '..':
             if current == checkout:
-                raise RuntimeError('report path escapes checkout at ..')
+                raise RuntimeError(f'{kind} path escapes checkout at ..')
             current = current.parent
             continue
         candidate = current / component
         try:
             resolved = candidate.resolve(strict=False)
         except (OSError, RuntimeError):
-            raise RuntimeError('report path cannot be resolved safely')
+            raise RuntimeError(f'{kind} path cannot be resolved safely')
         if not within(resolved, checkout):
-            raise RuntimeError(f'report path escapes checkout at {component}')
+            raise RuntimeError(f'{kind} path escapes checkout at {component}')
         current = resolved
     return current
 
@@ -139,7 +139,7 @@ def main():
     if not command or provider not in {'codex', 'zcode'}:
         raise RuntimeError('invalid read-only worker command')
     checkout = Path(repo).resolve(strict=True)
-    tmp = Path(os.environ['TMPDIR']).resolve(strict=True)
+    tmp = resolve_write_path(os.environ['TMPDIR'], checkout, 'temporary directory')
     outside_git(tmp)
     files = [output_file(name, checkout) for name in (capture, os.environ.get('ZF_WORKER_REPORT', '')) if name]
     original_home = Path(os.environ['HOME'])
