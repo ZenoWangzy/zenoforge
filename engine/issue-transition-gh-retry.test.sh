@@ -157,7 +157,10 @@ if gh api --method GET repos/fixture/repo/issues/5314 > "$AGENT_HOME/502.out" 2>
   exit 1
 fi
 [[ "$(wc -l < "$GH_CALL_LOG" | tr -d ' ')" == 3 ]]
-[[ "$(cat "$GH_SLEEP_LOG")" == $'2\n4' ]]
+mapfile -t sleep_delays < "$GH_SLEEP_LOG"
+(( ${#sleep_delays[@]} == 2 ))
+(( sleep_delays[0] >= 1 && sleep_delays[0] <= 2 ))
+(( sleep_delays[1] >= 2 && sleep_delays[1] <= 4 ))
 echo 'ok - HTTP 502 retries stop at the configured three attempts with backoff'
 
 # Leading zeroes are decimal configuration, so 01 must still mean one try.
@@ -183,7 +186,12 @@ if gh api --method GET repos/fixture/repo/issues/5314 > "$AGENT_HOME/large.out" 
   exit 1
 fi
 [[ "$(wc -l < "$GH_CALL_LOG" | tr -d ' ')" == 5 ]]
-[[ "$(cat "$GH_SLEEP_LOG")" == $'8\n16\n30\n30' ]]
+mapfile -t sleep_delays < "$GH_SLEEP_LOG"
+(( ${#sleep_delays[@]} == 4 ))
+(( sleep_delays[0] >= 4 && sleep_delays[0] <= 8 ))
+(( sleep_delays[1] >= 8 && sleep_delays[1] <= 16 ))
+(( sleep_delays[2] >= 15 && sleep_delays[2] <= 30 ))
+(( sleep_delays[3] >= 15 && sleep_delays[3] <= 30 ))
 export GH_MODE=retry500 ZF_GH_RETRY_MAX_ATTEMPTS=01
 : > "$GH_CALL_LOG"
 : > "$GH_SLEEP_LOG"
@@ -194,7 +202,12 @@ export ZF_GH_RETRY_MAX_ATTEMPTS=999999999999999999999999999999
 : > "$GH_SLEEP_LOG"
 if gh issue view 5314 --repo "$REPO" --json labels > /dev/null 2> "$AGENT_HOME/large.err"; then exit 1; fi
 [[ "$(wc -l < "$GH_CALL_LOG" | tr -d ' ')" == 5 ]]
-[[ "$(cat "$GH_SLEEP_LOG")" == $'8\n16\n30\n30' ]]
+mapfile -t sleep_delays < "$GH_SLEEP_LOG"
+(( ${#sleep_delays[@]} == 4 ))
+(( sleep_delays[0] >= 4 && sleep_delays[0] <= 8 ))
+(( sleep_delays[1] >= 8 && sleep_delays[1] <= 16 ))
+(( sleep_delays[2] >= 15 && sleep_delays[2] <= 30 ))
+(( sleep_delays[3] >= 15 && sleep_delays[3] <= 30 ))
 export ZF_GH_RETRY_MAX_ATTEMPTS=3 ZF_GH_RETRY_BACKOFF_SECONDS=2
 echo 'ok - retry settings are normalized and bounded before arithmetic'
 

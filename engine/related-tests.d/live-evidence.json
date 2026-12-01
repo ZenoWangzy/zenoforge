@@ -1,0 +1,6 @@
+{
+  "engine/mac-autopilot/live-evidence.py": ["engine/mac-autopilot/live-evidence.test.sh"],
+  "engine/mac-autopilot/live-evidence.sh": ["engine/mac-autopilot/live-evidence.test.sh"],
+  "engine/mac-autopilot/live-evidence.test.sh": ["engine/mac-autopilot/live-evidence.test.sh"],
+  "engine/related-tests.d/live-evidence.json": ["engine/focused-test-paths.test.mjs"]
+}

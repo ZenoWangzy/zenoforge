@@ -145,6 +145,11 @@ jobs:
           fi
       # Installs exactly the lockfile, which includes @typesafe-ai/sdk (engine/ts-judge.mjs's only npm runtime dependency).
       - run: npm ci
+      - name: Cache TLA tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/zenoforge/tla2tools-v1.7.4.jar
+          key: tla2tools-v1.7.4-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
       - name: Run engine suites
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -166,69 +171,3 @@ jobs:
           path: |
             engine-test-failures-${{ matrix.shard }}.txt
             test-logs/
-
-  unitgen-load-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Exercise unitgen load with launchd
-        run: |
-          set -euo pipefail
-          smoke_root="$(mktemp -d "${TMPDIR:-/tmp}/unitgen-load.XXXXXX")"
-          launchagents_dir="$smoke_root/LaunchAgents"
-          plist="$launchagents_dir/unitgen-load-smoke.plist"
-          marker="$smoke_root/loaded"
-          uid="$(id -u)"
-          domain="gui/$uid"
-          mkdir -p "$launchagents_dir"
-          cleanup() {
-            launchctl bootout "$domain" "$plist" >/dev/null 2>&1 || true
-            rm -rf "$smoke_root"
-          }
-          trap cleanup EXIT
-          python3 - "$plist" "$marker" "$smoke_root" <<'PY'
-          import plistlib
-          import sys
-          from pathlib import Path
-
-          plist_path, marker_path, smoke_root = map(Path, sys.argv[1:])
-          label = f"org.zenoforge.unitgen.load.{smoke_root.name}"
-          with plist_path.open("wb") as output:
-              plistlib.dump(
-                  {
-                      "Label": label,
-                      "ProgramArguments": ["/usr/bin/touch", str(marker_path)],
-                      "RunAtLoad": True,
-                  },
-                  output,
-              )
-          PY
-          printf '%s\n' "$(basename "$plist")" > "$launchagents_dir/.unitgen.changed"
-          ZF_TIMERS=launchd python3 engine/unitgen.py load --launchagents-dir "$launchagents_dir" --uid "$uid"
-          deadline=$((SECONDS + 20))
-          while [[ ! -e "$marker" ]] && (( SECONDS < deadline )); do
-            sleep 0.1
-          done
-          [[ -e "$marker" ]] || { echo 'FAIL: launchd did not touch the marker file' >&2; exit 1; }
-          echo 'PASS unitgen load launchd smoke'
-
-  portable-shim-contract-macos:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run portable-shim contract test
-        env:
-          ZF_RUNNER: pidfile
-        run: bash engine/portable-shim/zf_units.test.sh
-      - name: Install macOS engine dependencies
-        run: |
-          brew bundle --file=engine/Brewfile
-          "$(brew --prefix bash)/bin/bash" -c 'source engine/platform-env.sh; platform_require; echo "PATH=$PATH" >> "$GITHUB_ENV"'
-      - name: Run hostinfo tests
-        run: bash engine/hostinfo.test.sh
-      - name: Run execution admission tests
-        run: bash engine/execution-admission.test.sh

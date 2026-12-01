@@ -701,7 +701,7 @@ def journey(u, now):
     if stage == "landed":
         status = "live"          # 流水线脚本：main 就是它的发布
     elif stage == "merged":
-        status = "reverted" if last == "merge-reverted" else "released" if is_released(sha) else "awaiting-release"
+        status = "reverted" if last == "merge-reverted" else "release-unknown" if not deployment_records else "released" if is_released(sha) else "awaiting-release"
     elif stage in ("closed", "done"):
         status = "closed"
     elif stage == "blocked-external":

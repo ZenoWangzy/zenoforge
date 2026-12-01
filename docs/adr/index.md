@@ -2,7 +2,7 @@
 
 ADRs record surprising, hard-to-reverse decisions; read the Do not lines before changing the area.
 
-The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug>.md` in this directory; run `node tools/render-indexes.mjs adr` for the complete table, including entries derived from their headers.
+The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; when a decision is numbered under ADR 0015, prefix that stem as `NNNN-issue-<issue>-<slug>.md`. Run `node tools/render-indexes.mjs adr` for the complete table, including entries derived from their headers.
 
 | ADR | Decision | Status | Terms |
 |---|---|---|---|
@@ -42,9 +42,13 @@ The table records existing numbered ADRs. New decisions use `issue-<issue>-<slug
 | [0049](0049-declare-host-timer-config.md) | Explicitly declared host timer configuration takes precedence without bypassing the engine code guard. | accepted | host-ops, timer configuration, engine code, stale-copy guard |
 | [0050](0050-target-attributes-for-size-admission.md) | Size admission excludes target-marked generated paths and records their changed lines separately. | accepted | size admission, generated path, target branch, `linguist-generated` |
 | [0051](0051-github-stage-label-model.md) | The shared issue and unit loops are model-checked at the GitHub stage-label writer, preserving known counterexamples. | accepted | GitHub stage label, issue loop, unit loop, shared transition writer, stale read |
-| [0052](0052-dashboard-health-views-locks.md) | A full views pass renders the dashboard before health scoring under separate locks. | accepted | dashboard, health scoring, views lock, full views |
+| [0052](0052-dashboard-health-views-locks.md) | A full views pass logs a busy dashboard lock and still runs health scoring under a separate lock. | accepted | dashboard, health scoring, views lock, full views |
 | [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
+| [0056](0056-factory-operation-config-precedence.md) | Factory-operation settings resolve from host files before engine defaults. | accepted | factory-operation config, hand priority, scheduling policy, ROI prices |
+
+| [0057](0057-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
 | [0060](0060-issue-2154-bounded-traffic-baseline.md) | Derive traffic bounds from up to 14 complete days within a bounded 30-day lookback. | accepted | complete traffic day, traffic baseline, scorecard |
+| [0061](0061-issue-2163-dispatch-pending-step-lock-window.md) | A dispatch pass keeps a nonblocking pass lease while releasing the dispatch step lock before GitHub work. | accepted | unit loop, dispatch pass, dispatch pass lease, step lock, refill |
 
 ## Added decisions
 
