@@ -20,7 +20,7 @@ export TLA_HOME
 full="$(bash "$HERE/verify-model.sh" 2>&1)" || { printf '%s\n' "$full"; exit 1; }
 expected='TLC serialized: PASS (expected PASS)
 TLC stale-read: FAIL (expected FAIL)
-TLC deployed-close: FAIL (expected FAIL)
+TLC deployed-close: PASS (expected PASS)
 REPLAY GitHub stage labels: as expected'
 [[ "$full" == "$expected" ]] || { printf '%s\n' "$full" >&2; diff <(printf '%s\n' "$expected") <(printf '%s\n' "$full"); exit 1; }
 printf '%s\n' "$full"

@@ -38,8 +38,14 @@ echo 'ok - not-planned and duplicate closes reconcile through shared close path'
 state_merge 5306 '{"state":"ready-for-agent","released":true}'
 issue_reconcile_closed_state 5306 '{"number":5306,"state":"CLOSED","stateReason":"COMPLETED","closedAt":"2026-10-12T12:00:00Z","labels":[{"name":"ready-for-agent"}]}'
 [[ "$(state_read 5306 | jq -r .state)" == concluded ]]
-grep -Fq -- '--add-label released' "$GH_WRITES"
-echo 'ok - released close keeps concluded and released stage labels'
+GH_WRITES_5306="$(grep -F 'issue edit 5306' "$GH_WRITES")"
+grep -Fq -- '--add-label released' <<< "$GH_WRITES_5306"
+if grep -Fq -- '--add-label concluded' <<< "$GH_WRITES_5306"; then
+  echo 'not ok - released close wrote the concluded stage label' >&2
+  exit 1
+fi
+[[ "$(outcomes_state_label_drift "$AGENT_HOME" '[{"number":5306,"labels":[{"name":"released"}]}]')" == state-label-drift=0 ]]
+echo 'ok - released close keeps the released stage label and concluded lifecycle state'
 
 state_merge 5310 '{"state":"ready-for-agent","state_changed_at":"2026-10-01T00:00:00Z"}'
 jq '.state_changed_at="2026-10-01T00:00:00Z"' "$(state_file 5310)" > "$AGENT_HOME/state/5310.json.tmp"
