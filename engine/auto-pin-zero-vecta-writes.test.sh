@@ -86,6 +86,9 @@ reject_write() {
 printf '%s\n' "$*" >> "$GH_CALLS"
 if [[ ${1:-} == api && $# == 4 && ${2:-} == --paginate && ${3:-} == --slurp \
   && ${4:-} == 'repos/ZenoWangzy/zenoforge/actions/runs?head_sha='* ]]; then
+  if [[ ${PIN_FAILURE_MODE:-} == anchor || ${PIN_FAILURE_MODE:-} == conflict ]]; then
+    : > "$ZF_AUTO_PIN_HOME/auto-pin.stop"
+  fi
   printf '%s\n' '[{"workflow_runs":[]}]'
   exit 0
 fi
@@ -238,9 +241,11 @@ g -C "$vecta_checkout" commit -qm 'fixture: VectA override'
 g -C "$vecta_checkout" push -q origin main
 conflict_engine=$(next_engine_commit merge-conflict)
 : > "$GH_WRITES"
+export PIN_FAILURE_MODE=conflict
 capture_vecta_state
 run_failed_auto_pin merge-conflict "$tmp/merge-conflict.out"
 assert_zero_vecta_writes merge-conflict
 grep -Fq 'three-way merge conflicts' "$tmp/merge-conflict.out" || fail 'merge-conflict refusal was not reported'
+unset PIN_FAILURE_MODE
 
 printf 'auto-pin-zero-vecta-writes.test.sh: PASS\n'

@@ -5,7 +5,7 @@ script=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -- "${B
 
 control() (
   local engine=$1 target=$2 engine_sha=$3 head_sha=$4 pin=$1/tools/pin-vecta.sh
-  local agent_home=${AGENT_HOME:-${ZF_HOME:-}} live_engine_sync
+  local agent_home=${AGENT_HOME:-${ZF_HOME:-}} state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state} live_engine_sync
   local engine_repo=${ZF_LOCAL_CLONE:-$engine} target_copy target_remote worktree out_root steps scratch build_status check_status
   local -a version_dirs
   [[ -n $agent_home ]] || return 2
