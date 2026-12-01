@@ -270,7 +270,7 @@ function checkSignature(guard) {
 }
 
 function semanticText(guard) {
-  return [guard.class, guard.what_happened, ...(guard.machine_checks ?? []).map((check) => check.why)]
+  return [guard.class, guard.what_happened]
     .filter(Boolean).join(' ').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
@@ -300,7 +300,7 @@ function duplicateGroups(incidents) {
   const root = (index) => parent[index] === index ? index : (parent[index] = root(parent[index]));
   for (let left = 0; left < guards.length; left += 1) {
     for (let right = left + 1; right < guards.length; right += 1) {
-      if (textSimilarity(guards[left].description, guards[right].description) >= 0.88) {
+      if (textSimilarity(guards[left].description, guards[right].description) >= 0.86) {
         parent[root(right)] = root(left);
       }
     }
