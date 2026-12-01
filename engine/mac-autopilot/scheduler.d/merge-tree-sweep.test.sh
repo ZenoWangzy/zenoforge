@@ -115,18 +115,6 @@ reset "$(unit pr-811 811 review-pending)" "$(unit pr-812 812 review-pending)" "$
 MERGE_SWEEP_WORKERS=1 merge_tree_sweep
 [[ "$(mt_calls)" == 4 && "$(mt_max_active)" == 1 ]] || fail 'worker count one did not preserve serial checks'
 
-census 803:agent/issue-803: 801:agent/issue-801:
-reset "$(unit pr-803 803 review-pending)" "$(unit pr-801 801 review-pending)"
-MERGE_SWEEP_WORKERS=2 merge_tree_sweep
-[[ "$(grep 'merge-conflict-attribution' "$LOG" | sed -n 's/.*unit=\([^ ]*\).*/\1/p' | paste -sd, -)" == pr-801,pr-803 ]] || fail 'result application was not in pull request order'
-
-census 811:agent/issue-811:
-reset "$(unit pr-811 811 review-pending)"
-: > "$PAUSE_FILE"
-MERGE_SWEEP_WORKERS=2 merge_tree_sweep
-[[ "$(mt_calls)" == 0 ]] || fail 'a paused sweep started local checks'
-rm -- "$PAUSE_FILE"
-
 # 1. main moved: the conflicting PR goes to repair through the existing route, the clean one is left alone; 2. an unfetched head is fetched.
 census 801:agent/issue-801: 802:agent/issue-802:
 reset "$(unit pr-801 801 ready-to-merge)" "$(unit pr-802 802 review-pending)"
@@ -147,6 +135,18 @@ MAIN_HEAD="$(head_of agent/issue-801)"
 merge_tree_sweep
 [[ "$(mt_calls)" == 2 ]] || fail 'a moved main did not trigger a new check'
 MAIN_HEAD="$(command git -C "$root" rev-parse refs/remotes/origin/main)"
+
+census 803:agent/issue-803: 801:agent/issue-801:
+reset "$(unit pr-803 803 review-pending)" "$(unit pr-801 801 review-pending)"
+MERGE_SWEEP_WORKERS=2 merge_tree_sweep
+[[ "$(grep 'merge-conflict-attribution' "$LOG" | sed -n 's/.*unit=\([^ ]*\).*/\1/p' | paste -sd, -)" == pr-801,pr-803 ]] || fail 'result application was not in pull request order'
+
+census 811:agent/issue-811:
+reset "$(unit pr-811 811 review-pending)"
+: > "$PAUSE_FILE"
+MERGE_SWEEP_WORKERS=2 merge_tree_sweep
+[[ "$(mt_calls)" == 0 ]] || fail 'a paused sweep started local checks'
+rm -- "$PAUSE_FILE"
 
 # 4. only idle stages: a unit already in repair or in a live review is not touched.
 census 801:agent/issue-801:
