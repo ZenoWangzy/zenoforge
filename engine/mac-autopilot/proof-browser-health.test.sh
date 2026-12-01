@@ -3,13 +3,33 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 unset ZF_CDP_BROWSER_LEASE_METRICS_FILE
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-grep -Fq "python3 engine/mac-autopilot/proof_browser_run.py --json <proof-path> -- node scripts/e2e/yangfeng-regression/verify-feature.mjs" "$script_dir/scheduler.d/dispatch-queue.sh"
 base="$test_env_root/proof-browser-health"
 runtime="$base/runtime"
-mkdir -p "$base/bin" "$runtime" "$base/agent"
+mkdir -p "$base/bin" "$runtime" "$base/agent" "$base/supervisor/autopi/alerts" "$base/root" "$base/config/.zenoforge"
+cp "$script_dir/config.template.json" "$base/supervisor/autopi/config.json"
+cp "$script_dir/config.template.json" "$runtime/config.json"
+printf '{"workers":[]}' > "$base/supervisor/autopi/workers.json"
+printf '{"units":[]}' > "$base/supervisor/autopi/units.json"
 export AGENT_HOME="$base/agent" ZF_HOME="$base/agent" ZF_CONFIG_ROOT="$base/config/.zenoforge"
 export MAC_AUTOPILOT_RUNTIME_DIR="$runtime" ZF_CDP_BROWSER_LEASE_SCRIPT="$base/bin/lease"
+export MAC_AUTOPILOT_ROOT="$base/root" MAC_AUTOPILOT_SUPERVISOR_DIR="$base/supervisor" AUTOPI_TEST_LIBRARY_ONLY=true
 export FAKE_LEASE_WAIT_SECONDS=0.12 PYTHONPATH="$script_dir"
+unset GH_TOKEN GITHUB_TOKEN
+source "$script_dir/scheduler.sh"
+proof_project="$base/proof-target"
+mkdir -p "$proof_project/src" "$proof_project/custom/proof"
+printf '' > "$proof_project/src/configured.ts"
+cat > "$proof_project/custom/proof/catalog.json" <<'CATALOG'
+{"features":[{"id":"configured","name":"Configured","verification":{"paths":["src/configured.ts"]}}]}
+CATALOG
+cat > "$ZF_CONFIG_ROOT/night.json" <<'CONFIG'
+{"proof":{"catalog":"custom/proof/catalog.json","producer":"custom/proof/producer.mjs"}}
+CONFIG
+plan="$(verification_plan_for_state "$proof_project" '{"expected_paths":["src/configured.ts"]}')"
+brief="$(verification_plan_brief "$plan")"
+prompt="$(feature_verification_prompt pr "$brief")"
+[[ "$prompt" == *'node custom/proof/producer.mjs --feature configured --target <base-url> --json <proof-path>'* ]] \
+  || { printf 'dispatch prompt omitted configured proof producer: %s\n' "$prompt" >&2; exit 1; }
 cat > "$ZF_CDP_BROWSER_LEASE_SCRIPT" <<'LEASE'
 #!/usr/bin/env bash
 set -euo pipefail

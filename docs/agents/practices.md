@@ -2,7 +2,7 @@
 
 Each row names one practice, its check, and the source that records why the factory follows it. The register links retain the full gate details. A gap row links the open issue tracking its enforcement.
 
-Add new rows as individual [practice fragments](practices.d/). Run `node tools/render-indexes.mjs practices` for the complete table. New ADRs use issue-prefixed filenames and have one practice fragment linking to each ADR. Health rows remain in the protected `engine/mac-autopilot/NODE-HEALTH.md`; the merge lane resolves independent row additions for eligible factory-owned branches.
+Add new rows as individual [practice fragments](practices.d/) and read them directly from that directory on the default branch. The index test renders the combined table in CI and checks every fragment. Do not copy generated rows into this file. New ADRs use issue-prefixed filenames and have one practice fragment linking to each ADR. Health rows remain in the protected `engine/mac-autopilot/NODE-HEALTH.md`; the merge lane resolves independent row additions for eligible factory-owned branches.
 
 ## Agent workflow and architecture
 
