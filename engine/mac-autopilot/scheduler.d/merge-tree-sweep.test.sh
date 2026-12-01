@@ -33,6 +33,7 @@ branch_from_base() { # branch file content: one commit on top of base
 branch_from_base agent/issue-801 shared.txt 'pr side'     # conflicts with main
 branch_from_base agent/issue-802 other.txt 'b'            # merges clean
 for n in 803 804 805 806 807 808 809; do branch_from_base "agent/issue-$n" shared.txt "pr $n"; done
+for n in 811 812 813 814; do branch_from_base "agent/issue-$n" "other-$n.txt" "$n"; done
 branch_from_base hand/issue-810 shared.txt 'pr 810'
 printf 'main side\ntwo\nthree\n' > "$source_repo/shared.txt"; g add -A; g commit -qm main-moves
 command git init -q --bare -b main "$remote"
@@ -44,8 +45,40 @@ for b in $(g for-each-ref --format='%(refname:short)' refs/heads/agent refs/head
 head_of() { g rev-parse "$1"; }
 MAIN_HEAD="$(command git -C "$root" rev-parse refs/remotes/origin/main)"
 SCHED_LOCK_HELD=true
-git() { [[ "$*" != *" merge-tree --write-tree "* || "$*" == *--name-only* ]] || echo x >> "$fixture/mt-calls"; command git "$@"; }
+mt_enter() {
+  while ! mkdir "$fixture/mt-lock" 2>/dev/null; do sleep 0.001; done
+  local active max
+  active="$(cat "$fixture/mt-active")"
+  active=$((active + 1))
+  printf '%s\n' "$active" > "$fixture/mt-active"
+  max="$(cat "$fixture/mt-max-active")"
+  (( active <= max )) || printf '%s\n' "$active" > "$fixture/mt-max-active"
+  rmdir "$fixture/mt-lock"
+}
+mt_leave() {
+  while ! mkdir "$fixture/mt-lock" 2>/dev/null; do sleep 0.001; done
+  local active
+  active="$(cat "$fixture/mt-active")"
+  printf '%s\n' "$((active - 1))" > "$fixture/mt-active"
+  rmdir "$fixture/mt-lock"
+}
+git() {
+  local tracked=false rc=0
+  if [[ "$*" == *" merge-tree --write-tree "* && "$*" != *--name-only* ]]; then
+    tracked=true
+    echo x >> "$fixture/mt-calls"
+    printf '%s\n' "${SCHED_LOCK_HELD:-unset}" >> "$fixture/mt-lock-states"
+    mt_enter
+  fi
+  command git "$@" || rc=$?
+  if [[ "$tracked" == true ]]; then
+    sleep 0.05
+    mt_leave
+  fi
+  return "$rc"
+}
 mt_calls() { wc -l < "$fixture/mt-calls"; }
+mt_max_active() { cat "$fixture/mt-max-active"; }
 gh() { [[ "$1 $2" == 'pr view' ]] && { printf ' %s' "$3" >> "$fixture/gh-views"; printf 'UNKNOWN %s\n' "$(head_of "agent/issue-$3" 2>/dev/null || true)"; return 0; }; return 1; }
 tick_prs() { TICK_PRS="$(cat "$fixture/prs.json")"; printf '%s' "$TICK_PRS"; }
 
@@ -63,9 +96,36 @@ unit() { # id pr stage [extra]
 }
 reset() { # unit json lines...; clears memo, call counters and log
   printf '%s\n' "$@" | jq -cs '{units:.}' > "$UNITS"
-  rm -f -- "$A/merge-tree-sweep.json"; : > "$LOG"; : > "$fixture/mt-calls"; : > "$fixture/gh-views"; TICK_PRS=""
+  rm -f -- "$A/merge-tree-sweep.json"; : > "$LOG"; : > "$fixture/mt-calls"; : > "$fixture/mt-lock-states"; : > "$fixture/gh-views"; printf '0\n' > "$fixture/mt-active"; printf '0\n' > "$fixture/mt-max-active"; TICK_PRS=""
 }
 stage_of() { unit_field "$1" .stage; }
+printf '0\n' > "$fixture/mt-active"
+printf '0\n' > "$fixture/mt-max-active"
+
+census 811:agent/issue-811: 812:agent/issue-812: 813:agent/issue-813: 814:agent/issue-814:
+reset "$(unit pr-811 811 review-pending)" "$(unit pr-812 812 review-pending)" "$(unit pr-813 813 review-pending)" "$(unit pr-814 814 review-pending)"
+MERGE_SWEEP_WORKERS=2 merge_tree_sweep
+[[ "$(mt_calls)" == 4 ]] || fail "worker batch made $(mt_calls) merge-tree calls, want 4"
+[[ "$(mt_max_active)" == 2 ]] || fail "worker batch reached $(mt_max_active) active checks, want 2"
+[[ "$(grep -c '^false$' "$fixture/mt-lock-states")" == 4 ]] || fail 'local worker checks held the scheduler lock'
+[[ -z "$(cat "$fixture/gh-views")" ]] || fail "local worker checks made GitHub calls: $(cat "$fixture/gh-views")"
+[[ "$(jq -r 'keys | join(",")' "$A/merge-tree-sweep.json")" == 811,812,813,814 ]] || fail 'clean worker results did not update the memo in PR order'
+
+reset "$(unit pr-811 811 review-pending)" "$(unit pr-812 812 review-pending)" "$(unit pr-813 813 review-pending)" "$(unit pr-814 814 review-pending)"
+MERGE_SWEEP_WORKERS=1 merge_tree_sweep
+[[ "$(mt_calls)" == 4 && "$(mt_max_active)" == 1 ]] || fail 'worker count one did not preserve serial checks'
+
+census 803:agent/issue-803: 801:agent/issue-801:
+reset "$(unit pr-803 803 review-pending)" "$(unit pr-801 801 review-pending)"
+MERGE_SWEEP_WORKERS=2 merge_tree_sweep
+[[ "$(grep 'merge-conflict-attribution' "$LOG" | sed -n 's/.*unit=\([^ ]*\).*/\1/p' | paste -sd, -)" == pr-801,pr-803 ]] || fail 'result application was not in pull request order'
+
+census 811:agent/issue-811:
+reset "$(unit pr-811 811 review-pending)"
+: > "$PAUSE_FILE"
+MERGE_SWEEP_WORKERS=2 merge_tree_sweep
+[[ "$(mt_calls)" == 0 ]] || fail 'a paused sweep started local checks'
+rm -- "$PAUSE_FILE"
 
 # 1. main moved: the conflicting PR goes to repair through the existing route, the clean one is left alone; 2. an unfetched head is fetched.
 census 801:agent/issue-801: 802:agent/issue-802:
