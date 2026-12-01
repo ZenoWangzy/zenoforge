@@ -6,6 +6,7 @@ bin="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 root="$test_env_root/worker-read-only"
 mkdir -p "$root/bin" "$root/worktree" "$root/other-worktree" "$root/reports" "$root/home/.zenoforge/briefs"
 git -C "$root/worktree" init -q
+git -C "$root/worktree" remote add origin https://github.com/ZenoWangzy/zenoforge.git
 git -C "$root/other-worktree" init -q
 printf 'original\n' > "$root/worktree/seed"
 printf 'original\n' > "$root/other-worktree/seed"
