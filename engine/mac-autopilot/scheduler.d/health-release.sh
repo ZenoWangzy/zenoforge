@@ -1,3 +1,4 @@
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
 declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"; declare -F cpu_snapshot >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/cpu-profile.sh"
 
 # 每拍按 NODE-HEALTH.md 的标准给各环节打分：快照写 node-health.txt，UNHEALTHY 写 alerts/node-health.md（每指标每小时一次）；
@@ -478,10 +479,13 @@ label_hotfix_pr() { # PR number, currently known label names
 }
 register_new_prs() {
   [[ "$(jqf -r .auto_dispatch_new_prs <<<"$CFG")" == "true" ]] || return 0
-  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 pr sha pr_head target branch draft title labels pr_num critical u wt rep lane body body_file pr_json new_row
+  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 n_hotfix_labels=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS=''
   local -a new_rows=()
   tick_prs_prime
-  while IFS=$'\t' read -r pr sha branch draft title labels; do
+  if jqf -e --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") 'any(.units[]; . as $unit | any($prs[0][]; .number == $unit.pr and (.author.login // "") != "" and (.author.login != $unit.author.login or .number != $unit.author.pr)))' "$UNITS" >/dev/null; then
+    jqf -c --slurpfile prs <(printf '%s' "$TICK_PRS") '($prs[0] | map(select((.author.login // "") != "") | {key:(.number | tostring),value:(.author + {pr:.number})}) | from_entries) as $authors | .units |= map(if $authors[(.pr | tostring)] != null then .author=$authors[(.pr | tostring)] else . end)' "$UNITS" | write_state "$UNITS"
+  fi
+  while IFS=$'\t' read -r pr sha branch draft title labels author; do
     scheduler_lock_yield_between_units || return 1
     tick_prs_prime
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]] \
@@ -495,6 +499,12 @@ register_new_prs() {
     (( pr_num > 0 )) || { say "skip non-positive PR number from gh pr list"; continue; }
     (( n_registered >= CAP )) && break
     [[ "$draft" == "true" ]] && continue
+    pr_json="$(jqf -cn --argjson number "$pr_num" --arg branch "$branch" --argjson labels "$labels" '{number:$number,headRefName:$branch,body:"",labels:[$labels[] | {name:.}]}')"
+    if is_hotfix_pr "$pr_json"; then
+      if (( n_hotfix_labels < 15 )) && ! jqf -e --arg label "$(hotfix_lane_label)" 'index($label) != null' <<<"$labels" >/dev/null; then label_hotfix_pr "$pr_num" "$labels" || true; n_hotfix_labels=$((n_hotfix_labels + 1)); fi
+      say "skip pr-$pr_num: configured hotfix lane"
+      continue
+    fi
     # 列表不再携带 body（轻量 census）：热修判定要读正文，按 PR 单取（进程内缓存），本拍读不到就留给下一拍
     tick_pr_body "$pr_num" >/dev/null 2>&1 || { say "skip pr-$pr_num: PR body unreadable for hotfix classification"; continue; }
     body="${TICK_PR_BODY[$pr_num]}" # 本 shell 直接调才写得进缓存
@@ -504,7 +514,7 @@ register_new_prs() {
     rm -f -- "$body_file"
     # CI 准入与新 PR 收单共用 is_hotfix_pr；热修 PR 由 supervisor 负责，scheduler 不登记。
     if is_hotfix_pr "$pr_json"; then
-      label_hotfix_pr "$pr_num" "$labels" || true
+      if (( n_hotfix_labels < 15 )) && ! jqf -e --arg label "$(hotfix_lane_label)" 'index($label) != null' <<<"$labels" >/dev/null; then label_hotfix_pr "$pr_num" "$labels" || true; n_hotfix_labels=$((n_hotfix_labels + 1)); fi
       say "skip pr-$pr_num: configured hotfix lane"
       continue
     fi
@@ -516,23 +526,25 @@ register_new_prs() {
       say "skip new PR unit=pr-$pr_num focus=release critical=false"
       continue
     fi
-    u="$(jqf -cn --argjson pr_num "$pr_num" --arg title "$title" --arg branch "$branch" --argjson critical "$critical" '{id:("pr-"+($pr_num|tostring)),title:$title,stage:"review-pending",pr:$pr_num,branch:$branch,critical:$critical,history:[]}')"
+    u="$(jqf -cn --argjson pr_num "$pr_num" --arg title "$title" --arg branch "$branch" --arg author "$author" --argjson labels "$labels" --argjson critical "$critical" '{id:("pr-"+($pr_num|tostring)),title:$title,stage:"review-pending",pr:$pr_num,branch:$branch,author:{login:$author,pr:$pr_num},labels:$labels,critical:$critical,history:[]}')"
     jqf -c --argjson u "$u" '.units += [$u]' "$UNITS" | write_state "$UNITS"
     n_registered=$((n_registered+1))
     if [[ -n "${HANDOFF_PR_CENSUS:-}" ]]; then
       if [[ "${HANDOFF_CENSUS_PARTIAL:-0}" == 1 ]]; then handoff_include_pr "$pr_num" || continue; fi
     fi
     new_rows+=("$pr_num"$'\t'"$branch"$'\t'"$title")
-  done < <(tick_prs | jqf -r 'sort_by(-.number) | .[0:15] | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)"' 2>/dev/null)
+  done < <(tick_prs | jqf -L "$ENGINE_ROOT/engine" --argjson hotfix_lane "$(jqf -c '.hotfix_lane // {}' <<<"$CFG")" --slurpfile priority "$(hand_priority_state_file)" --slurpfile history <(units_history_doc) -r 'import "intake-priority-policy" as intake_policy; ([$history[0].units[].pr | numbers] | unique) as $known | map(select(.isDraft != true) | select(.number as $n | ($known | index($n)) == null)) | sort_by([(. as $pr | if any($pr.labels[]?; .name == ($hotfix_lane.label // "hotfix")) or any($hotfix_lane.branch_prefixes[]?; . as $prefix | ($pr.headRefName // "") | startswith($prefix)) then 0 else intake_policy::intake_dispatch_tier($pr + {pr:$pr.number}; $priority[0]) end), -.number]) | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)\t\(.author.login // "")"' 2>/dev/null)
   scheduler_lock_yield_between_units || return 1
   # One intake pass sees every new unit. A pass takes minutes, and running one per PR took 531s of a tick with 3 new PRs.
   (( ${#new_rows[@]} == 0 )) || [[ -z "${HANDOFF_PR_CENSUS:-}" ]] || register_new_issues 1 reuse
+  if (( ${#new_rows[@]} > 0 )); then dispatch_capacity_free || return 0; dispatch_issue_snapshot register_new_prs || return 1; fi
+  DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"
   for new_row in ${new_rows[@]+"${new_rows[@]}"}; do
     IFS=$'\t' read -r pr_num branch title <<<"$new_row"
     scheduler_lock_yield_between_units || return 1
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then
       u="$(jqf -c --arg id "pr-$pr_num" '[.units[] | select(.id==$id and .stage=="review-pending"
-        and (.supervisor_owned // false)!=true and (.hotpatch // false)!=true)][0]' "$UNITS")"
+        and (.supervisor_owned // false)!=true and (.hotpatch // false)!=true)][0] // empty' "$UNITS")"
       [[ -n "$u" ]] || continue
       jqf -e --arg id "pr-$pr_num" 'any(.workers[]; .unit==$id and .harvested!=true)' "$WORKERS" >/dev/null && continue
     fi
@@ -540,6 +552,7 @@ register_new_prs() {
       jqf -e --arg id "pr-$pr_num" 'any(.units[]; .id == $id and .hold_handoff_waiting == true)' "$UNITS" >/dev/null && continue
       [[ "$(unit_field "pr-$pr_num" '.stage')" == review-pending ]] || continue
     fi
+    [[ "$(dispatch_order | jqf -sr '[.[] | select((.supervisor_owned // false) != true and (.advisor_pid // "") == "")] | .[0].id // empty')" == "pr-$pr_num" ]] || continue
     u="$(jqf -c --arg id "pr-$pr_num" '[.units[] | select(.id==$id)][0]' "$UNITS")"
     lane="$(ensure_lane "pr-$pr_num" "$pr_num")" || { say "new PR unit=pr-$pr_num: lane unavailable"; continue; }
     if [[ "$lane" == direct-main ]]; then cancel_branch_runs "$branch" "direct-main lane; does not use PR CI" || :; fi
