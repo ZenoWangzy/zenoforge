@@ -351,6 +351,11 @@ way; if it was wrong, correct it properly rather than reapplying it.
      adjacent work excluded from this change. The engine retries a missing or
      malformed plan once and treats a second invalid answer as an advisor
      failure, never as a verdict. `decision_md` does not replace this plan.
+     When the reframe was performed, preserve it with `candidate_problems`:
+     an empty list when no candidates were recorded, or two or three candidate
+     objects whose `name` is the expert term and whose `signal` distinguishes
+     it from the other candidates. Set `selected_problem` to the selected
+     candidate's `name`; omit it when the candidate list is empty.
    - `recut_md`: required when `verdict` is `recut` — the split lines, each
      with its expected classification and which pass the gate today. Empty
      string otherwise.
