@@ -2,8 +2,10 @@ import { realpathSync, existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { validateReservedRunners } from './ci-reserved-runners.mjs';
+import { CI_RUNNER_PREFIX, validateReservedRunners } from './ci-reserved-runners.mjs';
 import { ciTargetConfig } from './ci-target-config.mjs';
+
+const { suitesLane: CI_SUITES_LANE } = ciTargetConfig();
 
 // shortcut: inline runs-on selectors only; add YAML parsing when block selectors appear.
 export function workflowSelectors(source) {
@@ -26,12 +28,11 @@ export function workflowSelectors(source) {
   return { jobs };
 }
 
-export function validateRunnerLanes(runners, workflows, priorityPr = '', targetConfig = ciTargetConfig()) {
-  const { runnerPrefix, suitesLane } = targetConfig;
-  validateReservedRunners(runners, runnerPrefix);
-  const minimums = { [`${runnerPrefix}-main`]: 5, [`${runnerPrefix}-postsubmit`]: 1, [`${runnerPrefix}-light`]: 4, [`${runnerPrefix}-priority`]: 1, [suitesLane]: 3 };
+export function validateRunnerLanes(runners, workflows, priorityPr = '', suitesLane = CI_SUITES_LANE) {
+  validateReservedRunners(runners);
+  const minimums = { [`${CI_RUNNER_PREFIX}-main`]: 5, [`${CI_RUNNER_PREFIX}-postsubmit`]: 1, [`${CI_RUNNER_PREFIX}-light`]: 4, [`${CI_RUNNER_PREFIX}-priority`]: 1, [suitesLane]: 3 };
   const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const laneLabel = new RegExp(`\\b(?:${escapeRegex(runnerPrefix)}(?:-[a-z0-9-]+)?|${escapeRegex(suitesLane)})\\b`, 'g');
+  const laneLabel = new RegExp(`\\b(?:${escapeRegex(CI_RUNNER_PREFIX)}(?:-[a-z0-9-]+)?|${escapeRegex(suitesLane)})\\b`, 'g');
   const counts = [];
   for (const workflow of workflows) {
     for (const [job, config] of Object.entries(workflow.jobs ?? {})) {
@@ -41,14 +42,14 @@ export function validateRunnerLanes(runners, workflows, priorityPr = '', targetC
       const fixed = labels.filter(label => !label.startsWith('${{'));
       const alternatives = labels.flatMap(label => label.match(laneLabel) ?? []);
       assert.ok(!labels.some(label => label.startsWith('${{')) || alternatives.length, `${job}: unresolved runs-on`);
-      for (const lane of new Set(alternatives.filter(label => label !== `${runnerPrefix}-testcontainers`))) {
-        if (lane === `${runnerPrefix}-priority` && !priorityPr) continue;
+      for (const lane of new Set(alternatives.filter(label => label !== `${CI_RUNNER_PREFIX}-testcontainers`))) {
+        if (lane === `${CI_RUNNER_PREFIX}-priority` && !priorityPr) continue;
         const required = [...new Set([...fixed, lane])];
         const online = runners.filter(runner => runner.status === 'online' &&
           required.every(label => runner.labels.some(actual => actual.name === label))).length;
         const minimum = minimums[lane] ?? 2;
         assert.ok(online >= minimum, `${job}/${lane}: need ${minimum} online runners, found ${online} (labels: ${required.join(',')})`);
-        counts.push({ job, lane, minimum, online, source: lane === suitesLane ? 'CI_SUITES_LANE' : 'CI_RUNNER_PREFIX' });
+        counts.push({ job, lane, minimum, online });
       }
     }
   }
