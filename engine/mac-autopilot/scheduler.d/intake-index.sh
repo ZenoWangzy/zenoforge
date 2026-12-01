@@ -1,3 +1,4 @@
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
 # Sourced next to intake.sh (scheduler.sh, and the tests that source intake.sh). Lookup tables, the handoff lookups they replace, and the queued ledger
 # writes of register_new_issues: they use its locals through dynamic scope, so the table and queue functions only run inside it.
 # Per-walk lookup tables over the units view (register_new_issues' locals, dynamic scope): the terminal check and the unit lookup
@@ -266,4 +267,18 @@ handoff_include_pr() { # fallback after a failed census: inspect only a known PR
   if jqf -e '.state == "OPEN"' <<<"$row" >/dev/null; then
     HANDOFF_PR_CENSUS="$(jqf -c --slurpfile row <(printf '%s' "$row") '. + [$row[0]]' <<<"${HANDOFF_PR_CENSUS:-[]}")"
   fi
+}
+
+intake_priority_buffer_room() {
+  local counts ENGINE_ROOT="${ENGINE_ROOT:-$(cd -- "$HERE/../.." && pwd -P)}"
+  reporter_label="$(jqf -r '.reporter_label // ""' "$(hand_priority_state_file)")" || return 1
+  [[ -n "$reporter_label" ]] || return 1
+  counts="$(jqf -L "$ENGINE_ROOT/engine" --slurpfile config "$(hand_priority_state_file)" -r "import \"intake-priority-policy\" as p; [.units[] $(intake_eligible_filter)] as \$eligible | "'
+    [([$eligible[] | select(.stage | test("-pending$")) | select(p::intake_dispatch_tier(.; $config[0]) < 3)] | length),
+       ([$eligible[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))
+         | select(((.stage | endswith("-pending")) | not) or p::intake_dispatch_tier(.; $config[0]) < 3)] | length)] | @tsv' "$UNITS")" || return 1
+  read -r priority_pending priority_upstream <<<"$counts"
+  priority_only=1
+  want=$(( MAX - priority_pending ))
+  (( want > 0 ))
 }

@@ -107,11 +107,11 @@ if supervisor_requeue_rereview "$unverified_units_json"; then fail 'an unverifie
 room_for() { return 0; }; size_admission_write_start() { return 0; }; dispatch() { return 0; }; refill_stopped() { return 1; }
 footprint_merge_changed_owners() { :; }; tick_pr_head() { printf '%s\n' "$H1"; }
 printf '%s\n' '{"units":[{"id":"issue-9","issue":9,"pr":9,"lane":"pr","branch":"agent/issue-9","stage":"repair-pending","history":[]},{"id":"issue-8","issue":8,"lane":"pr","branch":"agent/issue-8","stage":"repair-pending","history":[]}]}' > "$UNITS"
-dispatch_if_room issue-9 repair repair r.log r.md GPT-5 high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex || fail 'repair dispatch failed'
+dispatch_if_room issue-9 repair repair r.log r.md gpt-6-luna high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex || fail 'repair dispatch failed'
 [[ "$(field issue-9 '[.history[] | select(.stage=="write-start")][0].pr_head')" == "$H1" ]] || fail "repair write-start lacks the starting PR head ($(field issue-9 '.history | tojson'))"
-dispatch_if_room issue-9 implement implement r.log r.md GPT-5 high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex || fail 'implement dispatch failed'
+dispatch_if_room issue-9 implement implement r.log r.md gpt-6-luna high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex || fail 'implement dispatch failed'
 [[ "$(field issue-9 '[.history[] | select(.stage=="write-start" and .work_type=="implement")][0].pr_head // "none"')" == none ]] || fail 'an implement run recorded a repair start head'
-dispatch_if_room issue-8 repair repair r.log r.md GPT-5 high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex || fail 'PR-less repair dispatch failed'
+dispatch_if_room issue-8 repair repair r.log r.md gpt-6-luna high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex || fail 'PR-less repair dispatch failed'
 [[ "$(field issue-8 '.history[0].pr_head // "none"')" == none ]] || fail 'a PR-less repair recorded a start head'
 
 # 8b. Pre-dispatch refresh (write-start): a PR-less unit whose issue is closed (a) or whose fix merged (b) retires before any worker starts; an open issue dispatches.
@@ -123,23 +123,23 @@ retired_before_write() { # unit reason evidence: retired as obsolete with no wri
   [[ "$(grep -c "pre-dispatch skip unit=$1 reason=$2 evidence=$3\$" "$LOG")" == 1 ]] || fail "$1 lacks its one pre-dispatch log line for $2 ($3)"
 }
 obsolete_issue_close() { printf '%s %s\n' "$1" "$2" >> "$fixture/issue-closes"; } # row 1002: a b-retire closes its issue
-if dispatch_if_room issue-21 implement implement r.log r.md GPT-5 high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex; then fail 'a unit with a closed issue was dispatched'; fi
+if dispatch_if_room issue-21 implement implement r.log r.md gpt-6-luna high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex; then fail 'a unit with a closed issue was dispatched'; fi
 retired_before_write issue-21 a-issue-closed issue#21
-if dispatch_if_room issue-22 implement implement r.log r.md GPT-5 high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex; then fail 'a unit whose fix merged was dispatched'; fi
+if dispatch_if_room issue-22 implement implement r.log r.md gpt-6-luna high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex; then fail 'a unit whose fix merged was dispatched'; fi
 retired_before_write issue-22 b-linked-fix-merged issue#22
-if dispatch_if_room issue-23 implement implement r.log r.md GPT-5 high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex; then fail 'a unit with a merged closing PR was dispatched'; fi
+if dispatch_if_room issue-23 implement implement r.log r.md gpt-6-luna high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex; then fail 'a unit with a merged closing PR was dispatched'; fi
 retired_before_write issue-23 b-linked-fix-merged PR#3849
 [[ "$(cat "$fixture/issue-closes")" == $'22 pre-dispatch b-linked-fix-merged issue#22\n23 pre-dispatch b-linked-fix-merged PR#3849' ]] \
   || fail "b-retired units must close their issues, and only those ($(cat "$fixture/issue-closes"))"
 obsolete_issue_close() { return 1; }
 jq '.units += [{"id":"issue-25","issue":23,"lane":"pr","stage":"implement-pending","history":[]}]' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
-if dispatch_if_room issue-25 implement implement r.log r.md GPT-5 high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex; then fail 'issue-25 was dispatched'; fi
+if dispatch_if_room issue-25 implement implement r.log r.md gpt-6-luna high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex; then fail 'issue-25 was dispatched'; fi
 [[ "$(field issue-25 .stage)/$(field issue-25 .parked_reason)" == parked/obsolete-close-failed ]] || fail "a failed issue close must park for obsolete_close_retry ($(field issue-25 '.history | tojson'))"
-dispatch_if_room issue-24 implement implement r.log r.md GPT-5 high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex || fail 'an open issue with no merged fix did not dispatch'
+dispatch_if_room issue-24 implement implement r.log r.md gpt-6-luna high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex || fail 'an open issue with no merged fix did not dispatch'
 [[ "$(field issue-24 .stage)" == implement && "$(field issue-24 '[.history[] | select(.stage=="write-start")] | length')" == 1 ]] || fail "open issue did not reach write-start ($(field issue-24 '.history | tojson'))"
 # Row 1002: a ruling resumed issue-22 after its fix merged; the ruling asks for the work again, so it dispatches.
 jq '(.units[] | select(.id=="issue-22")) |= (.stage="implement-pending" | .hold_handoff_episode="ruling-2026-11-21T21:18:39Z")' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
-dispatch_if_room issue-22 implement implement r.log r.md GPT-5 high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex || fail 'a ruling-resumed unit with a merged linked fix was retired'
+dispatch_if_room issue-22 implement implement r.log r.md gpt-6-luna high "prompt" "" "$fixture/wt" "" "" "" false codex false configured codex || fail 'a ruling-resumed unit with a merged linked fix was retired'
 [[ "$(field issue-22 .stage)" == implement ]] || fail "ruling-resumed unit did not dispatch ($(field issue-22 '.history | tojson'))"
 
 # 9. A repair that pushed an over-limit head is recut, not escalated to the supervisor (the harvest passes the repaired head to the recheck).

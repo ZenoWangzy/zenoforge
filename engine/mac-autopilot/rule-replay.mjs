@@ -289,7 +289,7 @@ export function replayRule(ledger, rule, { asOf, generatedAt = asOf } = {}) {
   for (const list of [falseStops, intercepted, unresolved]) {
     list.sort((left, right) => left.trigger.at.localeCompare(right.trigger.at) || left.unitId.localeCompare(right.unitId));
   }
-  return {
+  const report = {
     schema: 'zf-control-rule-replay/v1',
     event: { type: 'control-rule-replay.completed', at: new Date(generatedAtMs).toISOString() },
     rule: { id: rule.id, ...(typeof rule.description === 'string' ? { description: rule.description } : {}), predicate: rule.predicate },
@@ -299,6 +299,8 @@ export function replayRule(ledger, rule, { asOf, generatedAt = asOf } = {}) {
     intercepted,
     unresolved,
   };
+  const replays = replayRecords(ledger, report);
+  return { ...report, replays, ...replayDecision(replays) };
 }
 
 function decisionsByUnit(report) {
@@ -309,7 +311,54 @@ function decisionsByUnit(report) {
   return decisions;
 }
 
-function compareReplays(baseline, candidate) {
+function triggerAtByUnit(report) {
+  const triggers = new Map();
+  for (const list of [report.falseStops, report.intercepted, report.unresolved]) {
+    for (const outcome of list) triggers.set(outcome.unitId, outcome.trigger.at);
+  }
+  return triggers;
+}
+
+function replayRecords(ledger, candidate, baseline) {
+  const baselineDecisions = baseline ? decisionsByUnit(baseline) : new Map();
+  const candidateDecisions = decisionsByUnit(candidate);
+  const baselineTriggers = baseline ? triggerAtByUnit(baseline) : new Map();
+  const candidateTriggers = triggerAtByUnit(candidate);
+  const caseIds = [...new Set(ledger.units.map((unit) => unit.id))];
+  const records = caseIds.map((caseId) => {
+    const baselineResult = baselineDecisions.get(caseId) ?? null;
+    const candidateResult = candidateDecisions.get(caseId) ?? null;
+    const withdrawn = candidateResult === 'falseStop' && baselineResult !== 'falseStop';
+    return {
+      candidateId: candidate.rule.id,
+      caseId,
+      baselineResult,
+      candidateResult,
+      decision: withdrawn ? 'withdrawn' : 'admitted',
+      withdrawalReason: withdrawn
+        ? `candidate false stop on frozen case ${caseId}: baseline=${baselineResult ?? 'none'}, candidate=${candidateResult}`
+        : null,
+    };
+  });
+  records.sort((left, right) => {
+    const leftAt = candidateTriggers.get(left.caseId) ?? baselineTriggers.get(left.caseId);
+    const rightAt = candidateTriggers.get(right.caseId) ?? baselineTriggers.get(right.caseId);
+    if (leftAt === undefined && rightAt !== undefined) return 1;
+    if (leftAt !== undefined && rightAt === undefined) return -1;
+    return (leftAt ?? '').localeCompare(rightAt ?? '') || left.caseId.localeCompare(right.caseId);
+  });
+  return records;
+}
+
+function replayDecision(records) {
+  const withdrawal = records.find((record) => record.decision === 'withdrawn');
+  return {
+    decision: withdrawal ? 'withdrawn' : 'admitted',
+    withdrawalReason: withdrawal?.withdrawalReason ?? null,
+  };
+}
+
+function compareReplays(baseline, candidate, ledger) {
   const baselineDecisions = decisionsByUnit(baseline);
   const candidateDecisions = decisionsByUnit(candidate);
   const unitIds = new Set([...baselineDecisions.keys(), ...candidateDecisions.keys()]);
@@ -322,9 +371,12 @@ function compareReplays(baseline, candidate) {
       candidate: candidateDecisions.get(unitId) ?? null,
     }));
   const baselineFalseStops = new Set(baseline.falseStops.map((outcome) => outcome.unitId));
+  const replays = replayRecords(ledger, candidate, baseline);
 
   return {
     baseline: { rule: baseline.rule },
+    replays,
+    ...replayDecision(replays),
     changedDecisions,
     newFalseStops: candidate.falseStops.filter((outcome) => !baselineFalseStops.has(outcome.unitId)),
   };
@@ -349,11 +401,11 @@ function runCli(argv) {
   const ledger = JSON.parse(readFileSync(ledgerPath, 'utf8'));
   const rule = JSON.parse(readFileSync(rulePath, 'utf8'));
   const baselineRule = baselinePath ? JSON.parse(readFileSync(baselinePath, 'utf8')) : undefined;
-  const generatedAt = new Date().toISOString();
+  const generatedAt = asOf ?? new Date().toISOString();
   const report = replayRule(ledger, rule, { asOf: asOf ?? generatedAt, generatedAt });
   if (baselinePath) {
     const baseline = replayRule(ledger, baselineRule, { asOf: asOf ?? generatedAt, generatedAt });
-    Object.assign(report, compareReplays(baseline, report));
+    Object.assign(report, compareReplays(baseline, report, ledger));
   }
   report.source = {
     ledger: resolve(ledgerPath),

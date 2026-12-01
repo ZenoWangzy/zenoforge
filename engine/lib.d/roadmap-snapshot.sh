@@ -51,6 +51,7 @@ roadmap_fetch_for_admission() {
   ttl="${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"
   ROADMAP_TREE_STALE=0
   ROADMAP_SNAPSHOT_AGE_SECONDS=0
+  ROADMAP_SNAPSHOT_REUSED=0
   snapshot="$(roadmap_snapshot_path)" || return 1
   now="$(date +%s)" || return 1
   if roadmap_snapshot_load "$snapshot" "$repo" "$now" "$ttl"; then
@@ -59,6 +60,7 @@ roadmap_fetch_for_admission() {
     if probe_since="$(roadmap_snapshot_probe_since "$fetched_at")" \
       && roadmap_snapshot_probe "$repo" "$probe_since" \
       && roadmap_snapshot_cache_write "$cache_file" "$tree"; then
+      ROADMAP_SNAPSHOT_REUSED=1
       echo "roadmap: snapshot=reused age_seconds=$ROADMAP_SNAPSHOT_AGE_SECONDS ttl_seconds=$ttl" >&2
       return 0
     fi

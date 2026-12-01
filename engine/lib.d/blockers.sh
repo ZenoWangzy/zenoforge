@@ -35,7 +35,7 @@ reconcile_blocking_issue_root() {
   # Only these fields: the whole state can pass the 128 KiB per-argument limit.
   owner_state="$(jq -c '{run:{conclusion:{route:.run.conclusion.route,owner:.run.conclusion.owner}},hold:{kind:.hold.kind}}' <<< "$state")" \
     || { blocker_root_fail "state projection failed for #$n"; return 1; }
-  terminal_candidate="$(jq -r --argjson owner_state "$owner_state" 'any(.labels[]?; .name == "concluded") or (any(.labels[]?; .name == "on-hold") and (($owner_state.run.conclusion.route // "") == "requeue"))' <<< "$issue_json")"
+  terminal_candidate="$(jq -r --argjson owner_state "$owner_state" 'any(.labels[]?; .name == "concluded" or .name == "released") or (any(.labels[]?; .name == "on-hold") and (($owner_state.run.conclusion.route // "") == "requeue"))' <<< "$issue_json")"
   # A conclusion hold is this function's own (conclusion_hold, or a backfilled record of one).
   # Any other hold belongs to its holder and hold_sweep: requeueing it here was suppressed by
   # the hold guard and repeated every tick, ~4.5s and a history entry each (2026-09-30).
@@ -57,7 +57,7 @@ reconcile_blocking_issue_root() {
     recut_status=$?
     [ "$recut_status" -ne 2 ] || { blocker_root_fail "recut evidence read failed (status $recut_status) for #$n"; return 1; }
     if [ "$recut_status" -eq 1 ] && jq -e '.state == "tracker" or .tracker_parent == true' <<< "$state" >/dev/null 2>&1 \
-      && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
+      && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "released" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
       tracker_skip_active_delivery "$n" && return 0; [ "$?" -eq 1 ] || return 1; tracker_childless_to_triage "$n" "$state" || { [ "$?" -eq 3 ] && return 0; blocker_root_fail "childless tracker triage failed for #$n"; return 1; }
       echo "issue-pipeline: childless-tracker issue=#$n action=needs-triage" >&2
       return 0
@@ -638,7 +638,7 @@ sweep_blocking_issue_roots() {
           or .native_subissue_parent == true
           or .state == "tracker" or .tracker_parent == true
         ' "$state_file_path" >/dev/null 2>&1; } \
-          && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
+          && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "released" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
           last_done="$n"
           roots_done=$((roots_done + 1))
           continue

@@ -924,7 +924,11 @@ tick_gh() {
           [[ -f "$TF/issues/$pred_n.json" ]] || continue
           pred_resp="$(command jq -c --argjson r "$pred_resp" '$r + {("i" + (.number | tostring)): {number, title, body: (.body // ""), state: (.state // "OPEN"), labels: {nodes: (.labels // [])}}}' "$TF/issues/$pred_n.json")"
         done
-        command jq -cn --argjson r "$pred_resp" '{data: {repository: $r}}'
+        if [[ "$*" == *'--jq .data.repository | to_entries'* ]]; then
+          command jq -cn --argjson r "$pred_resp" '$r | to_entries | map({key:(.key[1:]),value:{state:.value.state,labels:[.value.labels.nodes[]?.name]}}) | from_entries'
+        else
+          command jq -cn --argjson r "$pred_resp" '{data: {repository: $r}}'
+        fi
       else
         echo '{}'
       fi ;;
@@ -2376,7 +2380,7 @@ tick
 tick
 command jq -e '.units[0].stage=="blocked-external" and .units[0].blocked_on==9901 and ([.units[0].history[].stage] | index("write-start") | not)' \
   "$TF/supervisor/autopi/units.json" >/dev/null || { cat "$TF/tick.out" >&2; echo 'scheduler.test.sh: open Blocked by predecessor reached implement dispatch' >&2; exit 1; }
-[[ "$(grep -Fc 'gh api graphql' "$TF/calls")" == 1 ]] || { cat "$TF/calls" >&2; echo 'scheduler.test.sh: body dependency did not reuse its throttled GraphQL cache' >&2; exit 1; }
+[[ "$(grep -Fc 'issueOrPullRequest(number: 9901)' "$TF/calls")" == 1 ]] || { cat "$TF/calls" >&2; echo 'scheduler.test.sh: body dependency did not reuse its throttled GraphQL cache' >&2; exit 1; }
 [[ ! -e "$TF/codex.calls" ]] || { cat "$TF/codex.calls" >&2; echo 'scheduler.test.sh: body-blocked issue launched a worker' >&2; exit 1; }
 unset DEP_CHECK_SECONDS
 }
@@ -3261,12 +3265,15 @@ local -x TICK_INTAKE_GH_INVOKE=tick_intake_gh
 # 先跑 supervisor-owned 标记，见 supervisor_owned_deferred 的补派用例）。
 # 共享台账锁被慢 tick 占住时返回 75、状态不动；PAUSE 下不派发。
 new_tick_fixture refill-entry
+local priority_state="$TF/priority-state.json"
+jq '. + {"reporter_label":"reporter:example"}' "$repo_root/engine/state/hand-priority.json" > "$priority_state"
+local -x HAND_PRIORITY_STATE="$priority_state"
 command jq '.max_workers=1 | .implement_cap=1 | .hotfix_lane.supervisor_owned=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
 mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
 true & refill_dead_pid=$!; wait "$refill_dead_pid"
 command jq -n '{units:[
   {id:"issue-8802",lane:"direct-main",branch:"agent/issue-8802",task:"refill fixture task",footprint:[],stage:"implement-pending",history:[]},
-  {id:"issue-8801",issue:8801,lane:"direct-main",branch:"agent/issue-8801",task:"refill completed fixture task",stage:"implement",history:[]},
+  {id:"issue-8801",issue:8801,lane:"direct-main",branch:"agent/issue-8801",task:"refill completed fixture task",stage:"implement",labels:["reporter:example"],history:[]},
   {id:"issue-8804",lane:"direct-main",branch:"agent/issue-8804",task:"blocked refill fixture",body_blocked_by:[4321],stage:"implement-pending",history:[]},
   {id:"issue-8805",lane:"direct-main",branch:"agent/issue-8805",task:"handoff refill fixture",handoff_start_ref:"rescue",handoff_start_sha:"0123456789abcdef0123456789abcdef01234567",stage:"implement-pending",history:[]},
   {id:"issue-8806",lane:"direct-main",branch:"agent/issue-8806",task:"budget refill fixture",stage:"implement-pending",history:[
@@ -3292,7 +3299,8 @@ touch "$TF/allow-dispatch"
 budget_sample_epoch="$(date +%s)"
 budget_sample_reset=$((budget_sample_epoch + 3600))
 budget_sampled_at="$(date -u +%FT%TZ)"
-mkdir -p "$TF/agent-home/state"
+mkdir -p "$TF/agent-home/state" "$TF/issues"
+command jq -n '{number:8801,state:"OPEN",labels:[]}' > "$TF/issues/8801.json"
 budget_sample_minute="$((budget_sample_epoch / 60))"
 mkdir -p "$TF/agent-home/state/gh-budget-minute-$budget_sample_minute" \
   "$TF/agent-home/state/gh-budget-minute-$((budget_sample_minute + 1))"
@@ -3324,6 +3332,8 @@ command jq -e '.units | length==5
     echo 'scheduler.test.sh: refill tick did not dispatch the waiting unit without harvesting the worker report' >&2
     exit 1
   }
+command jq -e 'any(.units[]; .id=="issue-8801" and ((.labels // []) | index("reporter:example")) == null)' "$TF/supervisor/autopi/units.json" >/dev/null \
+  || { echo 'scheduler.test.sh: refill did not persist the removed reporter label' >&2; exit 1; }
 command jq -e 'any(.workers[]; .unit=="issue-8802" and .type=="implement" and .harvested!=true)' "$TF/supervisor/autopi/workers.json" >/dev/null \
   || { cat "$TF/tick.out" >&2; echo 'scheduler.test.sh: refill tick did not record the dispatched worker' >&2; exit 1; }
 command jq -e 'any(.workers[]; .unit=="issue-8801" and .harvested==true)' "$TF/supervisor/autopi/workers.json" >/dev/null \
@@ -3335,9 +3345,11 @@ fi
 refill_calls="$(tail -n +$((calls_before + 1)) "$TF/calls")"
 [[ "$(grep -Fc 'gh api rate_limit' <<<"$refill_calls" || true)" == 0 ]] \
   || { echo 'scheduler.test.sh: refill tick did not reuse its fresh rate-limit sample' >&2; exit 1; }
-if grep -E '^gh ' <<<"$refill_calls" | grep -Evq '^gh api rate_limit$' \
+refill_gh_calls="$(grep '^gh ' <<<"$refill_calls" || true)"
+if [[ "$(grep -c '^gh api graphql ' <<<"$refill_gh_calls" || true)" != 1 || "$refill_gh_calls" == *$'\n'* \
+  || "$refill_gh_calls" != *'i8801: issue(number: 8801) { state labels(first: 100) { nodes { name } } }'* ]] \
   || grep -Eq '^git fetch .* origin([[:space:]]|$)' <<<"$refill_calls"; then
-  printf '%s\n' "$refill_calls" >&2; echo 'scheduler.test.sh: refill tick touched GitHub or fetched a remote' >&2; exit 1
+  printf '%s\n' "$refill_calls" >&2; echo 'scheduler.test.sh: refill made an unexpected GitHub read or remote fetch' >&2; exit 1
 fi
 refill_worker_pid="$(command jq -r '.workers[] | select(.unit=="issue-8802" and .harvested!=true) | .pid' "$TF/supervisor/autopi/workers.json")"
 [[ "$refill_worker_pid" =~ ^[1-9][0-9]*$ ]] && kill -- "-$refill_worker_pid" 2>/dev/null || :
@@ -3413,7 +3425,7 @@ git() {
   command git "$@"
 }
 dispatch() { dispatched+=("$1:$4"); }
-tick_prs_prime() { census_primes=$((census_primes + 1)); }
+tick_prs_prime() { census_primes=$((census_primes + 1)); TICK_PRS='[]'; }
 pick() { PICK_MODEL=fixture-model; PICK_EFFORT=high; }
 # This suite checks scheduler behavior; family availability is covered by
 # review-family.test.sh.
@@ -6840,7 +6852,8 @@ sched_run_case glm_share_unknown_quota_fails_to_codex
 sched_case_glm_share_hard_after_two_failed_repairs() {
   new_tick_fixture glm-share-hard-tier
   glm_share_fixture
-  local unit u selected
+  local unit u selected MODEL_POLICY_DEFAULT="$TF/allowed-model-policy.json"
+  command jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$repo_root/engine/model-policy.default.json" > "$MODEL_POLICY_DEFAULT"
   unit='issue-6351'
   command jq -n --arg id "$unit" '{units:[{id:$id,issue:6351,stage:"repair-pending",history:[
     {stage:"advisor-ruling"},
