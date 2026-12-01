@@ -3,8 +3,8 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/test-env.sh"
 TLA_HOME="${TLA_HOME:-${test_host_home:-$HOME}/.local/opt/tla}"
 TLA_JAR_URL=https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
-TLA_JAR_SHA="${TLA_JAR_SHA:-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88}"
-TLA_JAR_CACHE="${TLA_JAR_CACHE:-${test_host_home:-$HOME}/.cache/zenoforge/tla2tools-v1.7.4.jar}"
+TLA_JAR_SHA="${TLA_TEST_JAR_SHA:-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88}"
+TLA_JAR_CACHE="${test_host_home:-$HOME}/.cache/zenoforge/tla2tools-v1.7.4.jar"
 if [[ "${CI:-}" == true ]] && { [[ ! -x "$TLA_HOME/jre/bin/java" ]] || [[ ! -r "$TLA_HOME/tla2tools.jar" ]]; }; then
   TLA_HOME="$test_env_root/tla"
   mkdir -p "$TLA_HOME/jre/bin" "$(dirname "$TLA_JAR_CACHE")"
