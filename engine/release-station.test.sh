@@ -22,26 +22,109 @@ other="$(commit other-branch)"
 
 green_shas="$older_green $newer_green"
 unreadable_sha=""
+pending_sha=""
+postsubmit_calls=0
 ci_main_postsubmit_green_for_sha() {
+  postsubmit_calls=$((postsubmit_calls + 1))
   [[ "$1" != "$unreadable_sha" ]] || return 2
+  [[ "$1" != "$pending_sha" ]] || return 3
   [[ " $green_shas " == *" $1 "* ]]
 }
 fail() { printf 'not ok - %s\n' "$*" >&2; exit 1; }
+
+verdict_cache="$(release_station_verdict_cache_file)"
+printf '%s\n' '{}' > "$verdict_cache"
 
 if release_station_candidate "$repo_dir" "$other" >/dev/null 2>&1; then
   fail 'a deployment outside main history must not produce a candidate'
 fi
 [[ "$(release_station_candidate "$repo_dir" "$deployed")" == "$newer_green" ]] \
   || fail 'selects the newest green main commit after the deployed commit'
+cached_calls="$postsubmit_calls"
+[[ "$(release_station_candidate "$repo_dir" "$deployed")" == "$newer_green" ]] \
+  || fail 'reuses the newest cached green verdict'
+[[ "$postsubmit_calls" == "$cached_calls" ]] || fail 'does not reread cached verdicts'
+printf '%s\n' '{}' > "$verdict_cache"
 green_shas="$deployed"
 [[ -z "$(release_station_candidate "$repo_dir" "$deployed")" ]] \
   || fail 'does not select the deployed commit or an unverified newer commit'
 green_shas="$older_green $newer_green"
+printf '%s\n' '{}' > "$verdict_cache"
 unreadable_sha="$tip"
 if release_station_candidate "$repo_dir" "$deployed" >/dev/null; then
   fail 'an unreadable newer verdict must not select an older commit'
 fi
 unreadable_sha=""
+printf '%s\n' '{}' > "$verdict_cache"
+pending_sha="$tip"
+if release_station_candidate "$repo_dir" "$deployed" >/dev/null; then
+  fail 'a pending newer verdict must not select an older commit'
+fi
+jq -e --arg sha "$tip" 'has($sha) | not' "$verdict_cache" >/dev/null \
+  || fail 'a pending verdict is not cached'
+pending_sha=""
+green_shas="$tip"
+[[ "$(release_station_candidate "$repo_dir" "$deployed")" == "$tip" ]] \
+  || fail 'selects a pending commit once it becomes green'
+
+postsubmit_detail_mode=red
+postsubmit_reader_calls=0
+postsubmit_job_calls=0
+ci_main_postsubmit_run_history_for_sha() {
+  local sha="$1" run_status=completed run_conclusion=success
+  postsubmit_reader_calls=$((postsubmit_reader_calls + 1))
+  [[ "$postsubmit_detail_mode" == pending ]] && run_status=in_progress
+  [[ "$postsubmit_detail_mode" == red ]] && run_conclusion=failure
+  case "$postsubmit_detail_mode" in
+    red|green|pending)
+      printf '%s\n' "[{\"head_branch\":\"main\",\"head_sha\":\"$sha\",\"event\":\"push\",\"path\":\".github/workflows/ci.yml\",\"status\":\"$run_status\",\"conclusion\":\"$run_conclusion\",\"id\":1}]"
+      ;;
+    *) return 2 ;;
+  esac
+}
+ci_main_postsubmit_job_for_run() {
+  postsubmit_job_calls=$((postsubmit_job_calls + 1))
+  case "$postsubmit_detail_mode" in
+    red) printf '%s\n' '{"status":"completed","conclusion":"failure"}' ;;
+    green) printf '%s\n' '{"status":"completed","conclusion":"success"}' ;;
+    pending) printf '%s\n' '{"status":"in_progress","conclusion":null}' ;;
+    *) return 2 ;;
+  esac
+}
+printf '%s\n' '{}' > "$verdict_cache"
+green_shas=""
+if release_station_candidate "$repo_dir" "$deployed" >/dev/null; then :; else
+  fail 'completed red verdicts do not produce a candidate'
+fi
+red_reader_calls="$postsubmit_reader_calls"
+if release_station_candidate "$repo_dir" "$deployed" >/dev/null; then :; else
+  fail 'cached red verdicts do not produce a candidate'
+fi
+[[ "$postsubmit_reader_calls" == "$red_reader_calls" ]] || fail 'does not reread cached red verdicts'
+[[ "$(jq 'length' "$verdict_cache")" == 3 ]] || fail 'caches completed red verdicts'
+printf '%s\n' '{}' > "$verdict_cache"
+postsubmit_detail_mode=pending
+if release_station_candidate "$repo_dir" "$deployed" >/dev/null; then
+  fail 'a detailed pending verdict must block older green commits'
+fi
+jq -e --arg sha "$tip" 'has($sha) | not' "$verdict_cache" >/dev/null \
+  || fail 'a detailed pending verdict is not cached'
+postsubmit_detail_mode=green
+[[ "$(release_station_candidate "$repo_dir" "$deployed")" == "$tip" ]] \
+  || fail 'a detailed pending commit is selected once green'
+git -C "$repo_dir" checkout -q --detach "$tip"
+advanced="$(commit advanced)"
+git -C "$repo_dir" update-ref refs/remotes/origin/main "$advanced"
+jq -n --arg stale "$other" --arg sha "$tip" '{($stale):"green",($sha):"green"}' > "$verdict_cache"
+postsubmit_reader_calls=0
+[[ "$(release_station_candidate "$repo_dir" "$deployed")" == "$advanced" ]] \
+  || fail 'selects the new main tip'
+[[ "$postsubmit_reader_calls" == 1 ]] || fail 'scans only the new main SHA'
+jq -e --arg sha "$other" 'has($sha) | not' "$verdict_cache" >/dev/null \
+  || fail 'prunes verdicts outside the deployed-to-main range'
+unset -f ci_main_postsubmit_run_history_for_sha ci_main_postsubmit_job_for_run
+pending_sha=""
+green_shas="$older_green $newer_green"
 
 export AGENT_HOME="$test_env_root/release-station/state"
 mkdir -p "$AGENT_HOME"

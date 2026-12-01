@@ -13,19 +13,138 @@ release_station_configure() {
      "$RELEASE_STATION_WORKFLOW" != -release.yml ]] || return 2
 }
 
+release_station_verdict_cache_file() {
+  [[ -n "${AGENT_HOME:-}" ]] || return 1
+  printf '%s/release-station-postsubmit-cache.json\n' "$AGENT_HOME"
+}
+
+release_station_verdict_cache_load() {
+  local file="$1" cache
+  if [[ -r "$file" ]]; then
+    cache="$(jq -c 'if type == "object" then with_entries(select((.key | test("^[0-9a-f]{40}$")) and (.value == "green" or .value == "red"))) else {} end' "$file" 2>/dev/null)" || cache='{}'
+  else
+    cache='{}'
+  fi
+  [[ -n "$cache" ]] || cache='{}'
+  printf '%s\n' "$cache"
+}
+
+release_station_verdict_cache_write() {
+  local file="$1" cache="$2" tmp
+  [[ -n "$file" ]] || return 0
+  mkdir -p -- "${file%/*}" || return 1
+  tmp="$file.$BASHPID"
+  printf '%s\n' "$cache" > "$tmp" || return 1
+  mv -f -- "$tmp" "$file"
+}
+
+release_station_verdict_cache_add() {
+  local cache="$1" sha="$2" verdict="$3"
+  jq -c --arg sha "$sha" --arg verdict "$verdict" '. + {($sha):$verdict}' <<< "$cache"
+}
+
+release_station_postsubmit_verdict() {
+  local sha="$1" history latest run_id jobs run_status run_conclusion job_status job_conclusion status
+  if declare -F ci_main_postsubmit_run_history_for_sha >/dev/null 2>&1 \
+    && declare -F ci_main_postsubmit_job_for_run >/dev/null 2>&1; then
+    if history="$(ci_main_postsubmit_run_history_for_sha "$sha")"; then
+      :
+    else
+      status=$?
+      [[ "$status" == 1 ]] && return 3
+      return 2
+    fi
+    latest="$(jq -c --arg sha "$sha" '
+      (if type == "array" then . else .workflow_runs // [] end)
+      | if type != "array" then error("invalid Postsubmit history") else . end
+      | [.[] | select(.head_branch == "main" and .head_sha == $sha
+        and (.event == "push" or .event == "workflow_dispatch")
+        and .path == ".github/workflows/ci.yml")]
+      | sort_by([.created_at // "", .id // 0, .run_attempt // 0])
+      | last // empty' <<< "$history")" || return 2
+    [[ -n "$latest" && "$latest" != null ]] || return 3
+    run_status="$(jq -r '.status // empty' <<< "$latest")" || return 2
+    [[ "$run_status" == completed ]] || return 3
+    run_conclusion="$(jq -r '.conclusion // empty' <<< "$latest")" || return 2
+    [[ -n "$run_conclusion" ]] || return 3
+    if [[ "$run_conclusion" != success ]]; then
+      printf '%s\n' red
+      return 0
+    fi
+    run_id="$(jq -er '.id | select(type == "number" and . > 0)' <<< "$latest")" || return 2
+    if jobs="$(ci_main_postsubmit_job_for_run "$run_id")"; then
+      :
+    else
+      status=$?
+      [[ "$status" == 1 ]] && return 3
+      return 2
+    fi
+    job_status="$(jq -r '.status // empty' <<< "$jobs")" || return 2
+    [[ "$job_status" == completed ]] || return 3
+    job_conclusion="$(jq -r '.conclusion // empty' <<< "$jobs")" || return 2
+    [[ -n "$job_conclusion" ]] || return 3
+    if [[ "$job_conclusion" == success ]]; then
+      printf '%s\n' green
+    else
+      printf '%s\n' red
+    fi
+    return 0
+  fi
+  if ci_main_postsubmit_green_for_sha "$sha"; then
+    printf '%s\n' green
+    return 0
+  else
+    status=$?
+    case "$status" in
+      1) printf '%s\n' red; return 0 ;;
+      3) return 3 ;;
+      *) return 2 ;;
+    esac
+  fi
+}
+
 release_station_candidate() {
-  local repo_dir="$1" deployed="$2" commits sha status
+  local repo_dir="$1" deployed="$2" commits sha status cache_file='' cache_json='{}' pruned_cache
+  local verdict
+  local -A cached_verdicts=()
   [[ "$deployed" =~ ^[0-9a-f]{40}$ ]] || return 2
   git -C "$repo_dir" merge-base --is-ancestor "$deployed" refs/remotes/origin/main || return 2
   commits="$(git -C "$repo_dir" rev-list --first-parent "$deployed..refs/remotes/origin/main")" || return 2
+  if cache_file="$(release_station_verdict_cache_file 2>/dev/null)"; then
+    cache_json="$(release_station_verdict_cache_load "$cache_file")" || return 2
+  fi
+  pruned_cache='{}'
+  while IFS=$'\t' read -r sha verdict; do
+    [[ "$sha" =~ ^[0-9a-f]{40}$ && ( "$verdict" == green || "$verdict" == red ) ]] || continue
+    grep -Fqx -- "$sha" <<< "$commits" || continue
+    cached_verdicts["$sha"]="$verdict"
+    pruned_cache="$(release_station_verdict_cache_add "$pruned_cache" "$sha" "$verdict")" || return 2
+  done < <(jq -r 'to_entries[] | [.key,.value] | @tsv' <<< "$cache_json")
+  cache_json="$pruned_cache"
+  release_station_verdict_cache_write "$cache_file" "$cache_json" || return 2
   while IFS= read -r sha; do
     [[ -n "$sha" ]] || continue
-    if ci_main_postsubmit_green_for_sha "$sha"; then
+    if [[ -n "${cached_verdicts[$sha]+present}" ]]; then
+      [[ "${cached_verdicts[$sha]}" == green ]] || continue
       printf '%s\n' "$sha"
       return 0
+    fi
+    if verdict="$(release_station_postsubmit_verdict "$sha")"; then
+      case "$verdict" in
+        green|red) ;;
+        *) return 2 ;;
+      esac
+      cache_json="$(release_station_verdict_cache_add "$cache_json" "$sha" "$verdict")" || return 2
+      cached_verdicts["$sha"]="$verdict"
+      release_station_verdict_cache_write "$cache_file" "$cache_json" || return 2
+      if [[ "$verdict" == green ]]; then
+        printf '%s\n' "$sha"
+        return 0
+      fi
     else
       status=$?
-      [[ "$status" == 1 ]] || return 2
+      release_station_verdict_cache_write "$cache_file" "$cache_json" || return 2
+      return 2
     fi
   done <<< "$commits"
 }
