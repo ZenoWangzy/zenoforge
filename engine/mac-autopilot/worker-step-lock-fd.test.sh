@@ -7,6 +7,7 @@ fake_bin="$task_root/bin"
 mkdir -p "$fake_bin" "$task_root/agent"
 A="$task_root/agent"
 lock_file="$A/.tick-step-dispatch_pending.lock"
+pass_lock_file="$A/.tick-step-dispatch_pending-pass.lock"
 refill_lock_file="$A/.tick-step-refill.lock"
 LOCK_TEST_WORKER_PID=''
 LOCK_TEST_LAUNCHER_PID=''
@@ -43,7 +44,7 @@ assert_no_lock_fd() {
   local pid="$1" link target
   for link in "/proc/$pid/fd/"*; do
     target="$(readlink "$link" 2>/dev/null || true)"
-    [[ "$target" != "$lock_file" && "$target" != "$refill_lock_file" ]] || fail "worker $pid inherited $target via $link"
+    [[ "$target" != "$lock_file" && "$target" != "$pass_lock_file" && "$target" != "$refill_lock_file" ]] || fail "worker $pid inherited $target via $link"
   done
 }
 
@@ -75,6 +76,7 @@ for LOCK_TEST_MODE in scope direct; do
   kill -0 "$LOCK_TEST_WORKER_PID" 2>/dev/null || fail "${LOCK_TEST_MODE}: worker did not outlive the step"
   assert_no_lock_fd "$LOCK_TEST_WORKER_PID"
   flock -n "$lock_file" true || fail "${LOCK_TEST_MODE}: worker still holds the step lock after the step returned"
+  flock -n "$pass_lock_file" true || fail "${LOCK_TEST_MODE}: worker still holds the dispatch pass lock after the step returned"
   printf 'PASS %s worker has no step-lock fd and does not hold the lock after the step returns\n' "$LOCK_TEST_MODE"
   cleanup
   LOCK_TEST_WORKER_PID=''
@@ -103,3 +105,4 @@ kill -0 "$LOCK_TEST_WORKER_PID" 2>/dev/null || fail 'nested worker did not outli
 assert_no_lock_fd "$LOCK_TEST_WORKER_PID"
 flock -n "$refill_lock_file" true || fail 'worker still holds the refill step lock'
 flock -n "$lock_file" true || fail 'worker still holds the dispatch step lock'
+flock -n "$pass_lock_file" true || fail 'worker still holds the dispatch pass lock'

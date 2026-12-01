@@ -108,6 +108,19 @@ chmod +x "$ZF_GH_REAL"
 source "$engine_dir/lib.d/transport.sh"
 source "$engine_dir/roadmap.sh"
 
+declare -A sampled_retry_delays=()
+RANDOM=2158
+for ((sample = 0; sample < 200; sample++)); do
+  retry_delay_with_jitter 8 jittered_delay
+  (( jittered_delay >= 4 && jittered_delay <= 8 ))
+  sampled_retry_delays["$jittered_delay"]=1
+done
+(( ${#sampled_retry_delays[@]} > 1 ))
+retry_delay_with_jitter 1 one_second_delay
+[[ "$one_second_delay" == 1 ]]
+retry_delay_with_jitter 64 cap_delay
+(( cap_delay >= 15 && cap_delay <= 30 ))
+
 export GH_GRAPHQL_PARTIAL=1
 partial_query='query=query { repository(owner:"fixture",name:"repo") { i7:issue(number:7) { state } } }'
 expected_partial='{"data":{"repository":{"i7":{"state":"CLOSED"},"i99":null}},"errors":[{"type":"NOT_FOUND"}]}'

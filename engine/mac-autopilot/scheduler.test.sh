@@ -4988,6 +4988,14 @@ sched_case_hold_handoff_existing_unit() {
     command jq -e --arg stage "$expected" '(.units|length)==1 and .units[0].stage==$stage and ([.units[0].history[] | select(.stage=="supervisor-requeue")] | length) <= 1' \
       "$TF/supervisor/autopi/units.json" >/dev/null || { echo "not ok - $mode hold handoff was repeated" >&2; exit 1; }
     if [[ "$mode" == implement ]]; then
+      cat > "$TF/bin/claude" <<'SH'
+#!/usr/bin/env bash
+[[ -f "$TF/allow-dispatch" ]] || exit 97
+printf x >> "$TF/claude-starts"
+while [[ -f "$TF/worker-alive" ]]; do sleep 0.1; done
+SH
+      chmod +x "$TF/bin/claude"
+      for p in codex zcode; do ln -sf "$TF/bin/claude" "$TF/bin/$p"; done
       touch "$TF/allow-dispatch" "$TF/worker-alive"
       command jq '.implement_cap=1' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
       mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
@@ -4998,6 +5006,10 @@ sched_case_hold_handoff_existing_unit() {
       tick
       command jq -e '([.workers[] | select(.unit=="existing" and .type=="implement" and .harvested!=true)] | length)==1' \
         "$TF/supervisor/autopi/workers.json" >/dev/null || { echo 'not ok - hold handoff dispatched a duplicate worker' >&2; exit 1; }
+      for _ in $(seq 600); do [[ -s "$TF/claude-starts" ]] && break; sleep 0.1; done
+      starts="$(wc -c < "$TF/claude-starts" 2>/dev/null || echo 0)"; starts="${starts//[[:space:]]/}"
+      [[ "$starts" != 0 ]] || { jq -c '.workers' "$TF/supervisor/autopi/workers.json" >&2; echo 'not ok - hold handoff worker did not start' >&2; exit 1; }
+      [[ "$starts" == 1 ]] || { echo "not ok - hold handoff launched $starts workers, expected 1" >&2; exit 1; }
     fi
   done
 }

@@ -5424,7 +5424,8 @@ GH_RETRY_OUT="$(PATH="$GH_RETRY_BIN:$PATH" GH_CALL_TIMEOUT_SEC=1 GH_RETRY_COUNT_
   gh issue view 999
 ' "$SCRIPT_DIR" 2>&1)"
 assert_eq "gh(): retries one timed-out API read exactly once" "2" "$(cat "$GH_RETRY_COUNT_FILE")"
-assert_contains "gh(): reports the transient timeout before retry" "$GH_RETRY_OUT" "retrying after 2s backoff (attempt 2/3)"
+assert_true "gh(): reports the jittered timeout backoff" \
+  bash -c '[[ "$1" =~ retrying\ after\ [12]s\ backoff\ \(attempt\ 2/3\) ]]' _ "$GH_RETRY_OUT"
 assert_contains "gh(): returns the recovered API result" "$GH_RETRY_OUT" "GH_RETRY_OK"
 
 : > "$GH_RETRY_COUNT_FILE"
@@ -5433,7 +5434,8 @@ GH_GATEWAY_OUT="$(PATH="$GH_RETRY_BIN:$PATH" GH_CALL_TIMEOUT_SEC=1 GH_RETRY_COUN
   gh issue view 999
 ' "$SCRIPT_DIR" 2>&1)"
 assert_eq "gh(): retries a transient Gateway Timeout read exactly once" "2" "$(cat "$GH_RETRY_COUNT_FILE")"
-assert_contains "gh(): reports the Gateway Timeout retry" "$GH_GATEWAY_OUT" "retrying after 2s backoff (attempt 2/3)"
+assert_true "gh(): reports the jittered Gateway Timeout backoff" \
+  bash -c '[[ "$1" =~ retrying\ after\ [12]s\ backoff\ \(attempt\ 2/3\) ]]' _ "$GH_GATEWAY_OUT"
 assert_contains "gh(): returns the recovered Gateway Timeout read" "$GH_GATEWAY_OUT" "GH_RETRY_OK"
 
 : > "$GH_RETRY_COUNT_FILE"
