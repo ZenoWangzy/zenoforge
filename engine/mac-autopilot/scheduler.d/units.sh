@@ -685,8 +685,6 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
 
 # Row 131: three parks had no exit a machine could meet (cap default, repair breaker, budget park; 21 units, the oldest 229 h on 11-09).
 # Dead parks use the budget-recut route once per 24h; an arbitration-budget PR park gets one repair requeue and never requeues again.
-# Left alone: session-owned issues/PRs, supervisor_owned units, held or awaiting-release issues,
-# release writes in flight, non-stale tracker parents, and other park reasons (recut-refused and token hard park).
 DEAD_PARK_EXIT_PER_TICK="${DEAD_PARK_EXIT_PER_TICK:-3}"
 dead_park_exit() {
   local prs id class n=0 issue issue_state issue_json pr issue_repo="${REPO:-${ZF_REPO:-}}" u return_stage repair_result reopened_at
@@ -734,7 +732,7 @@ dead_park_exit() {
     set_unit "$id" "$(hist dead-park-exit "$class park has no automatic exit; sent to recut")" || continue
     say "dead park exit unit=$id class=$class"
     supervisor_budget_recut "$id" "dead park exit ($class)" null "dead park exit could not complete the recut route" "dead park exit recut" \
-      supervisor-budget-park supervisor-budget-recut true true
+      supervisor-budget-park supervisor-budget-recut true true; [[ "$class" != token-hard-park || "$(unit_field "$id" '.stage // empty')" == closed ]] || set_unit "$id" "$(park_fields token-hard-park 'never: no ruling refills a unit past the hard token line')" || :
   done < <(dead_park_exit_candidates "$prs")
 }
 
