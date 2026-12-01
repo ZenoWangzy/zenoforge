@@ -432,136 +432,20 @@ POLICY_SEED_IDENTITY="$(AGENT_HOME="$POLICY_SEED_HOME" MODEL_POLICY_TEST_SCRIPT_
   source "$MODEL_POLICY_TEST_SCRIPT_DIR/lib.sh"
   model_policy identity work
 ')"
-assert_eq "missing persistent policy seeds from the versioned default" \
+assert_eq "missing host policy resolves from the versioned default" \
   "$POLICY_WORK_IDENTITY" "$POLICY_SEED_IDENTITY"
-assert_eq "seeded persistent policy is private" 600 "$(stat -c '%a' "$POLICY_SEED_HOME/model-policy.json")"
-policy_active_file() {
-  AGENT_HOME="$1" MODEL_POLICY_SOURCE_CHECK_ONLY=1 MODEL_POLICY_TEST_SCRIPT_DIR="$SCRIPT_DIR" bash -c '
-    set -euo pipefail
-    source "$MODEL_POLICY_TEST_SCRIPT_DIR/lib.sh"
-    printf "%s\\n" "$MODEL_POLICY_FILE"
-  '
-}
-POLICY_V1_MIGRATION_HOME="$(mktemp -d)"
-POLICY_V1_MIGRATION_MODEL="gpt-6-legacy"
-jq --arg model "$POLICY_V1_MIGRATION_MODEL" '
-  .schema_version = 1
-  | del(.roles["hand-claude"], .roles["triage-haiku"], .roles["unit-review-fallback"], .roles["unit-implement-hotfix"], .allow_roles)
-  | .roles |= with_entries(if .value.provider == "codex" then del(.value.fallback_model) else . end)
-  | .roles.work.fallback_model = $model
-  | .roles["legacy-fallback"] = {provider:"codex", model:$model, effort:"max", disabled:true}
-' "$SCRIPT_DIR/model-policy.default.json" > "$POLICY_V1_MIGRATION_HOME/model-policy.json"
-chmod 640 "$POLICY_V1_MIGRATION_HOME/model-policy.json"
-cp -- "$POLICY_V1_MIGRATION_HOME/model-policy.json" "$POLICY_V1_MIGRATION_HOME/before.json"
-POLICY_V1_MIGRATION_FILE="$(policy_file_for_home "$POLICY_V1_MIGRATION_HOME")"
-POLICY_V1_MIGRATION_CANONICAL_BEFORE="$(sha256sum "$POLICY_V1_MIGRATION_HOME/model-policy.json" | cut -d' ' -f1)"
-POLICY_V1_MIGRATION_FILE_MODE="$(stat -c '%a' "$POLICY_V1_MIGRATION_FILE")"
-# The quoted inner script reads these variables from its child environment.
-# shellcheck disable=SC2016
-# Source scanning is covered independently below; these cases exercise the policy view.
-POLICY_V1_SOURCE_CHECK="$(ZF_CHECK_RULINGS_POLICY_SOURCE_SCAN_VERIFIED=1 AGENT_HOME="$POLICY_V1_MIGRATION_HOME" MODEL_POLICY_SOURCE_CHECK_ONLY=1 MODEL_POLICY_TEST_SCRIPT_DIR="$SCRIPT_DIR" bash -c '
-  set -euo pipefail
-  source "$MODEL_POLICY_TEST_SCRIPT_DIR/lib.sh"
-  model_policy source-check
-')"
-assert_eq "read-only source-check accepts a safe v1 custom fallback" clean "$POLICY_V1_SOURCE_CHECK"
-assert_true "read-only source-check leaves the v1 policy unchanged" \
-  cmp -s "$POLICY_V1_MIGRATION_HOME/before.json" "$POLICY_V1_MIGRATION_HOME/model-policy.json"
-POLICY_V1_MIGRATION_FILE="$(policy_active_file "$POLICY_V1_MIGRATION_HOME")"
-cp -- "$POLICY_V1_MIGRATION_FILE" "$POLICY_V1_MIGRATION_HOME/active-before.json"
-POLICY_V1_MIGRATION_MODE="$(stat -c '%a' "$POLICY_V1_MIGRATION_FILE")"
-# The quoted inner script reads these variables from its child environment.
-# shellcheck disable=SC2016
-POLICY_V1_MIGRATION_IDENTITY="$(AGENT_HOME="$POLICY_V1_MIGRATION_HOME" MODEL_POLICY_TEST_SCRIPT_DIR="$SCRIPT_DIR" bash -c '
-  set -euo pipefail
+assert_false "resolving the default does not create a host policy" test -e "$POLICY_SEED_HOME/model-policy.json"
+POLICY_V1_HOME="$(mktemp -d)"
+printf '%s\n' '{"schema_version":1,"roles":{"work":{"model":"gpt-6-legacy"}},"forbidden":["host-only"]}' > "$POLICY_V1_HOME/model-policy.json"
+cp "$POLICY_V1_HOME/model-policy.json" "$POLICY_V1_HOME/original.json"
+POLICY_V1_IDENTITY="$(AGENT_HOME="$POLICY_V1_HOME" MODEL_POLICY_TEST_SCRIPT_DIR="$SCRIPT_DIR" bash -c '
   source "$MODEL_POLICY_TEST_SCRIPT_DIR/lib.sh"
   model_policy identity work
 ')"
-assert_eq "ordinary model-policy initialization migrates a valid v1 custom fallback" \
-  "$POLICY_WORK_IDENTITY" "$POLICY_V1_MIGRATION_IDENTITY"
-assert_true "ordinary v1 migration installs the complete current default" \
-  jq -e --slurpfile default "$SCRIPT_DIR/model-policy.default.json" '. == $default[0]' \
-    "$POLICY_V1_MIGRATION_FILE"
-mapfile -t POLICY_V1_MIGRATION_BACKUPS < <(find "$POLICY_V1_MIGRATION_HOME" -maxdepth 1 -type f \
-  -name "$(basename "$POLICY_V1_MIGRATION_FILE").bak.schema-v*" -print)
-assert_eq "ordinary v1 migration preserves the original bytes in one backup" \
-  1 "${#POLICY_V1_MIGRATION_BACKUPS[@]}"
-assert_true "ordinary v1 migration backup retains the original bytes and mode" \
-  bash -c 'cmp -s "$1" "$2" && [[ "$(stat -c %a "$2")" == "$3" ]]' _ \
-    "$POLICY_V1_MIGRATION_HOME/active-before.json" "${POLICY_V1_MIGRATION_BACKUPS[0]}" "$POLICY_V1_MIGRATION_MODE"
-if model_policy_validate_file "$POLICY_V1_MIGRATION_FILE"; then
-  POLICY_V1_MIGRATED_CHECK=clean
-else
-  POLICY_V1_MIGRATED_CHECK=invalid
-fi
-assert_eq "migrated active policy view passes current validation" clean "$POLICY_V1_MIGRATED_CHECK"
-assert_eq "v1 migration leaves the Zenoforge-owned policy bytes unchanged" \
-  "$POLICY_V1_MIGRATION_CANONICAL_BEFORE" \
-  "$(sha256sum "$POLICY_V1_MIGRATION_HOME/model-policy.json" | cut -d' ' -f1)"
-rm -rf "$POLICY_V1_MIGRATION_HOME"
-
-# The v1 contract predates the current "sol" ban. The active-role fallback is
-# discarded during migration, so validate it against the v1 forbidden list and
-# validate the retained policy independently against the current policy.
-POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME="$(mktemp -d)"
-POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_MODEL="gpt-6.1-sol"
-jq --arg model "$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_MODEL" '
-  .schema_version = 1
-  | del(.roles["hand-claude"], .roles["triage-haiku"], .roles["unit-review-fallback"], .roles["unit-implement-hotfix"], .allow_roles)
-  | .forbidden |= map(select(. != "sol"))
-  | .roles |= with_entries(if .value.provider == "codex" then del(.value.fallback_model) else . end)
-  | .roles.work.fallback_model = $model
-' "$SCRIPT_DIR/model-policy.default.json" > \
-  "$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME/model-policy.json"
-cp -- "$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME/model-policy.json" \
-  "$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME/before.json"
-POLICY_V1_CURRENTLY_FORBIDDEN_FILE="$(policy_active_file "$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME")"
-set +e
-POLICY_V1_CURRENTLY_FORBIDDEN_SOURCE_CHECK="$(ZF_CHECK_RULINGS_POLICY_SOURCE_SCAN_VERIFIED=1 AGENT_HOME="$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME" \
-  MODEL_POLICY_SOURCE_CHECK_ONLY=1 MODEL_POLICY_TEST_SCRIPT_DIR="$SCRIPT_DIR" bash -c '
-    set -euo pipefail
-    source "$MODEL_POLICY_TEST_SCRIPT_DIR/lib.sh"
-    model_policy source-check
-  ' 2>/dev/null)"
-POLICY_V1_CURRENTLY_FORBIDDEN_SOURCE_STATUS=$?
-set -e
-assert_eq "read-only source-check accepts a v1 fallback forbidden only by current policy" \
-  0 "$POLICY_V1_CURRENTLY_FORBIDDEN_SOURCE_STATUS"
-assert_eq "read-only source-check reports the v1 fallback policy as clean" \
-  clean "$POLICY_V1_CURRENTLY_FORBIDDEN_SOURCE_CHECK"
-assert_true "read-only source-check leaves the v1 fallback policy unchanged" \
-  cmp -s "$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME/before.json" \
-    "$POLICY_V1_CURRENTLY_FORBIDDEN_FILE"
-set +e
-POLICY_V1_CURRENTLY_FORBIDDEN_IDENTITY="$(AGENT_HOME="$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME" \
-  MODEL_POLICY_TEST_SCRIPT_DIR="$SCRIPT_DIR" bash -c '
-    set -euo pipefail
-    source "$MODEL_POLICY_TEST_SCRIPT_DIR/lib.sh"
-    model_policy identity work
-  ' 2>/dev/null)"
-POLICY_V1_CURRENTLY_FORBIDDEN_IDENTITY_STATUS=$?
-set -e
-assert_eq "migration discards a v1 fallback forbidden only by current policy" \
-  0 "$POLICY_V1_CURRENTLY_FORBIDDEN_IDENTITY_STATUS"
-assert_eq "migration resolves work identity after discarding a v1 fallback forbidden only by current policy" \
-  "$POLICY_WORK_IDENTITY" "$POLICY_V1_CURRENTLY_FORBIDDEN_IDENTITY"
-mapfile -t POLICY_V1_CURRENTLY_FORBIDDEN_BACKUPS < <(find "$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME" -maxdepth 1 -type f \
-  -name "$(basename "$POLICY_V1_CURRENTLY_FORBIDDEN_FILE").bak.schema-v*" -print)
-assert_eq "v1 fallback migration still preserves the original policy in one backup" 1 \
-  "${#POLICY_V1_CURRENTLY_FORBIDDEN_BACKUPS[@]}"
-assert_true "v1 fallback migration installs the complete current default" \
-  jq -e --slurpfile default "$SCRIPT_DIR/model-policy.default.json" '. == $default[0]' \
-    "$POLICY_V1_CURRENTLY_FORBIDDEN_FILE"
-POLICY_V1_CURRENTLY_FORBIDDEN_BACKUPS=("$POLICY_V1_CURRENTLY_FORBIDDEN_FILE".bak.*)
-assert_eq "v1 fallback migration still preserves the original policy in one backup" \
-  1 "${#POLICY_V1_CURRENTLY_FORBIDDEN_BACKUPS[@]}"
-assert_true "v1 fallback migration installs the complete current default" \
-  jq -e --slurpfile default "$SCRIPT_DIR/model-policy.default.json" '. == $default[0]' \
-    "$POLICY_V1_CURRENTLY_FORBIDDEN_FILE"
-assert_true "migration leaves the Zenoforge-owned v1 policy unchanged" \
-  cmp -s "$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME/before.json" \
-    "$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME/model-policy.json"
-rm -rf "$POLICY_V1_CURRENTLY_FORBIDDEN_FALLBACK_HOME"
+assert_eq "schema-1 host policy retains its work model" "codex:gpt-6-legacy:$POLICY_WORK_EFFORT" "$POLICY_V1_IDENTITY"
+assert_true "schema-1 host policy remains byte-identical" cmp -s "$POLICY_V1_HOME/original.json" "$POLICY_V1_HOME/model-policy.json"
+assert_eq "schema-1 host policy creates no backup" 0 "$(find "$POLICY_V1_HOME" -maxdepth 1 -name '*.bak.schema-v*' | wc -l | tr -d '[:space:]')"
+rm -rf "$POLICY_V1_HOME"
 
 POLICY_V1_RETAINED_INVALID_HOME="$(mktemp -d)"
 jq '
@@ -604,10 +488,8 @@ POLICY_READ_ONLY_MISSING_OUTPUT="$(AGENT_HOME="$POLICY_READ_ONLY_MISSING_HOME" \
   ' 2>&1)"
 POLICY_READ_ONLY_MISSING_STATUS=$?
 set -e
-assert_eq "read-only model lookup rejects a missing persistent policy" \
-  1 "$POLICY_READ_ONLY_MISSING_STATUS"
-assert_contains "read-only model lookup explains the missing persisted policy" \
-  "$POLICY_READ_ONLY_MISSING_OUTPUT" "persistent policy is missing (read-only)"
+assert_eq "read-only model lookup accepts a missing host overlay" 0 "$POLICY_READ_ONLY_MISSING_STATUS"
+assert_eq "read-only model lookup resolves the target default" "$POLICY_WORK_IDENTITY" "$POLICY_READ_ONLY_MISSING_OUTPUT"
 assert_eq "read-only model lookup does not seed a missing policy" \
   0 "$([[ ! -e "$POLICY_READ_ONLY_MISSING_HOME/model-policy.json" ]] && echo 0 || echo 1)"
 rm -rf "$POLICY_READ_ONLY_MISSING_HOME"
