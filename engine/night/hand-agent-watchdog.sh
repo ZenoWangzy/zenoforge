@@ -542,8 +542,8 @@ hand_agent_watchdog_enforce() {
   role_identity="$(model_policy identity "${7:-work}" 2>/dev/null || true)"
   # A disabled role (GLM ruling 2026-10-09) dispatches nothing new, but a process it started before
   # then still needs stopping, so fall back to the disabled role's provider.
-  [ -n "$role_identity" ] || role_identity="$(jq -r --arg role "${7:-work}" \
-    '.roles[$role] | select(.disabled == true) | .provider + ":"' "$MODEL_POLICY_FILE" 2>/dev/null || true)"
+  [ -n "$role_identity" ] || role_identity="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" 2>/dev/null | jq -r --arg role "${7:-work}" \
+    '.roles[$role] | select(.disabled == true) | .provider + ":"' 2>/dev/null || true)"
   case "$role_identity" in
     codex:*) runner_provider=codex; codex_pid="$(hand_agent_pipeline_codex_pid "$root_pid" 2>/dev/null)" || return 0 ;;
     zcode:*) runner_provider=zcode; codex_pid="$root_pid" ;;

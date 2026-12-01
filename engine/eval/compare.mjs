@@ -20,6 +20,29 @@ function inconsistent(rows) {
   return [...groups].filter(([, rs]) => new Set(rs.map((r) => r.pass)).size > 1)
     .map(([id, runs]) => ({ id, runs: runs.map(({ run, pass }) => ({ run, pass })) }));
 }
+function score(row) {
+  return typeof row.score === 'number' && Number.isFinite(row.score) ? row.score : (row.pass ? 1 : 0);
+}
+function regressionReason(before, after, delta) {
+  if (delta >= 0) return 'none';
+  for (const value of [after.regressionReason, after.reason, after.failure]) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  for (const values of [after.failures, after.reasons]) {
+    if (Array.isArray(values) && values.length) {
+      const reason = values.filter((value) => typeof value === 'string' && value.trim()).join('; ');
+      if (reason) return reason;
+    }
+  }
+  if (before.pass && !after.pass) return 'pass→fail';
+  return 'candidate score decreased';
+}
+function caseVerdict(id, before, after) {
+  const baselineScore = score(before), candidateScore = score(after);
+  const delta = candidateScore - baselineScore;
+  return { id, caseId: before.caseId, baselineScore, candidateScore, delta,
+    regressionReason: regressionReason(before, after, delta) };
+}
 export function compareResults(baseline, candidate) {
   const a = index(baseline.results), b = index(candidate.results);
   // Only case/runs present in both labels are compared; the paired ids are reported so a
@@ -34,6 +57,7 @@ export function compareResults(baseline, candidate) {
   }
   const total = (rows) => ({ passed: rows.filter((r) => r.pass).length, total: rows.length });
   const pairedRows = paired.map((id) => a.get(id)).filter((row) => row.stage === 'supervisor');
+  const caseVerdicts = paired.map((id) => caseVerdict(id, a.get(id), b.get(id)));
   const pairedByEngineVersion = new Map();
   for (const id of paired) {
     const before = a.get(id), after = b.get(id);
@@ -49,7 +73,7 @@ export function compareResults(baseline, candidate) {
     totals: { baseline: total(baseline.results), candidate: total(candidate.results) },
     supervisor: { baseline: summarizeSupervisor(baseline.results), candidate: summarizeSupervisor(candidate.results),
       alwaysRequeue: summarizeSupervisor(pairedRows).alwaysRequeue },
-    paired, pairedByEngineVersion: [...pairedByEngineVersion.values()], regressions, improvements, unpaired,
+    paired, caseVerdicts, pairedByEngineVersion: [...pairedByEngineVersion.values()], regressions, improvements, unpaired,
     inconsistency: { baseline: inconsistent(baseline.results), candidate: inconsistent(candidate.results) } };
 }
 export function summarizeSupervisor(rows) {
@@ -73,6 +97,10 @@ function formatActionAccuracy(label, summary) {
 function formatRequeueReference(row) {
   return `supervisor constant-requeue reference (paired cases): ${row.correct}/${row.total} (${percent(row.correct, row.total)})`;
 }
+function formatCaseVerdicts(rows) {
+  return ['per-case verdicts', 'case | baseline score | candidate score | delta | regression reason',
+    ...rows.map((row) => `${row.id} | ${row.baselineScore} | ${row.candidateScore} | ${row.delta} | ${row.regressionReason}`)];
+}
 export function formatComparison(r) {
   const supervisorLines = r.supervisor.baseline.total || r.supervisor.candidate.total
     ? [formatActionAccuracy(r.baseline, r.supervisor.baseline),
@@ -90,6 +118,7 @@ export function formatComparison(r) {
     `compared in both labels: ${r.paired.length ? r.paired.join(', ') : 'none'}`,
     'paired by live engine version',
     ...r.pairedByEngineVersion.map(({ baseline, candidate, ids }) => `  ${baseline} → ${candidate}: ${ids.join(', ')}`),
+    ...formatCaseVerdicts(r.caseVerdicts ?? []),
   ].join('\n');
 }
 

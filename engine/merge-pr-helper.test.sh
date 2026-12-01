@@ -718,6 +718,24 @@ expect_receipt_refusal 'null rollup' "could not read PR CI checks for $rsha"
 PR_CI_ROLLUP="$(ci_rollup)"
 PR_FILES='[".github/workflows/engine-tests.yml"]'
 expect_receipt_merge 'workflow-editing PR with green CI'
+PR_FILES='[".github/workflows/clean-host-install.yml"]'
+PR_ENGINE_RUNS='{"workflow_runs":[]}'
+PR_CI_ROLLUP='[
+  {"__typename":"CheckRun","name":"cla","workflowName":"CLA","status":"COMPLETED","conclusion":"SUCCESS"},
+  {"__typename":"CheckRun","name":"guard","workflowName":"guard","status":"COMPLETED","conclusion":"SUCCESS"},
+  {"__typename":"CheckRun","name":"clean-host-install","workflowName":"clean-host-install","status":"COMPLETED","conclusion":"SUCCESS"}
+]'
+if ! merge_pr_ci_green_check_count 17 "$PR_HEAD" true >/dev/null 2>"$fixture/check-output"; then
+  fail "workflow-only clean-host PR without engine-tests was refused: $(cat "$fixture/check-output")"
+fi
+PR_FILES='[".github/workflows/engine-tests.yml"]'
+if merge_pr_ci_green_check_count 17 "$PR_HEAD" true >"$fixture/check-output" 2>&1; then
+  fail 'engine-tests workflow PR passed without an engine-tests run'
+fi
+[[ "$(cat "$fixture/check-output")" == *'missing required checks: engine-tests run'* ]] \
+  || fail "engine-tests workflow PR lost its required-run refusal: $(cat "$fixture/check-output")"
+unset PR_ENGINE_RUNS
+PR_CI_ROLLUP="$(ci_rollup)"
 for path in tools/run-engine-tests.sh .zenoforge/ci.json; do
   PR_FILES="$(jq -cn --arg path "$path" '[$path]')"
   expect_receipt_merge "CI suite-selection file $path with green CI"

@@ -297,8 +297,6 @@ ticket_stage_record_labels() {
   state_to="$(jq -r '.state // empty' <<< "$state_json" 2>/dev/null)"
   state_from="$(jq -r '.state_changed_from // empty' <<< "$state_json" 2>/dev/null)"
   state_changed_at="$(jq -r '.state_changed_at // empty' <<< "$state_json" 2>/dev/null)"
-  # A deployment writes both released and concluded; released is the stage
-  # advancement and concluded is its terminal marker.
   for label in "${added[@]}"; do
     if [ "$label" = released ]; then to=released; break; fi
     [ -n "$to" ] || to="$label"
@@ -839,9 +837,9 @@ issue_transition() (
   fi
 
   case "$to:$reason" in
-    concluded:conclude:deployed) add_labels=(concluded released) ;;
+    concluded:conclude:deployed) add_labels=(released) ;;
     concluded:conclude:duplicate) add_labels=(concluded duplicate) ;;
-    concluded:close-reconcile:deployed) add_labels=(concluded released) ;;
+    concluded:close-reconcile:deployed) add_labels=(released) ;;
     concluded:*) add_labels=(concluded) ;;
     tracker:*) add_labels=(tracker) ;;
     *) add_labels=("$to") ;;

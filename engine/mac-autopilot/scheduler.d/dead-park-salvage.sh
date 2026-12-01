@@ -74,11 +74,18 @@ dead_park_exit_candidates() { # PR census → id<TAB>exit-class
         and ((.pr | type) != "number" or (.pr as $p | $claimed | index($p)) == null)
         and (
           (.stage == "parked"
-            and all($h[]; .stage != "dead-park-exit" or (((.at // "") | sub("\\.[0-9]+Z$"; "Z") | (fromdateiso8601? // 0)) < $since))
             and (
-              (.parked_reason == "repair-breaker" and $l.stage == "repair-breaker")
-              or ((.parked_reason | IN("supervisor-budget", "ticket-stop-loss")) and ($l.stage | IN("supervisor-budget-park", "supervisor-cap-triage-park", "supervisor-requeue-failed")))
-              or (.parked_reason == "supervisor-budget" and any($h[]; .stage == "supervisor-cap-default"))
+              (.parked_reason == "token-hard-park"
+                and all($h[]; .stage != "dead-park-exit")
+                and any($h[]; .stage == "token-park" and ((.result // "") | startswith("hard"))))
+              or (.parked_reason != "token-hard-park"
+                and all($h[]; .stage != "dead-park-exit" or (((.at // "") | sub("\\.[0-9]+Z$"; "Z") | (fromdateiso8601? // 0)) < $since))
+                and (
+                  (.parked_reason == "repair-breaker" and $l.stage == "repair-breaker")
+                  or ((.parked_reason | IN("supervisor-budget", "ticket-stop-loss")) and ($l.stage | IN("supervisor-budget-park", "supervisor-cap-triage-park", "supervisor-requeue-failed")))
+                  or (.parked_reason == "supervisor-budget" and any($h[]; .stage == "supervisor-cap-default"))
+                )
+              )
             )
           )
           or (.stage == "supervisor-review" and .recut_reopened_at != null and (.issue | type) == "number"
@@ -86,6 +93,7 @@ dead_park_exit_candidates() { # PR census → id<TAB>exit-class
         )
       )
     | (if .stage == "supervisor-review" then "reopened-cap-review"
+       elif .parked_reason == "token-hard-park" then "token-hard-park"
        elif .parked_reason == "repair-breaker" and $l.stage == "repair-breaker" then "repair-breaker"
        elif (.parked_reason | IN("supervisor-budget", "ticket-stop-loss")) and ($l.stage | IN("supervisor-budget-park", "supervisor-cap-triage-park", "supervisor-requeue-failed")) then
          (if any($h[]; .stage == "supervisor-cap-default") then "cap-default"
