@@ -778,11 +778,15 @@ dispatch_pending() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_
   LIVE_WORKER_CACHE_UNTIL=0; return "$rc"
 }
 dispatch_pending_pass_without_scheduler_lock() {
-  if [[ "${SCHED_LOCK_HELD:-false}" == true ]]; then
+  if dispatch_pending_scheduler_lock_owned; then
     slow_call_yield dispatch_pending dispatch_pending_pass "$@"
   else
     dispatch_pending_pass "$@"
   fi
+}
+dispatch_pending_scheduler_lock_owned() {
+  [[ "${SCHED_LOCK_HELD:-false}" == true && -n "${SCHED_LOCK:-}" && -d "$SCHED_LOCK" ]] || return 1
+  [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)" == "$BASHPID" ]]
 }
 dispatch_pending_pass_without_step_lock() {
   local TICK_STEP_LOCK_FD="${TICK_STEP_LOCK_FD:-}"
