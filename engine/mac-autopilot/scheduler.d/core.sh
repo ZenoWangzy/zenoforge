@@ -1,5 +1,6 @@
 sched_pack_file() { ( source "$HERE/../config.sh" && pack_file "$1" ); } # relative path -> the pack's copy; fails without a pack or file
 sched_config_file() { ( source "$HERE/../config.sh" && zf_config_file "$1" ); } # target config, then pack, then engine default
+sched_factory_config_file() { ( source "$HERE/../config.sh" && zf_factory_config_file "$1" ); }
 sched_mechanism_registry() { # stdout: path of the engine registry with the target overlay merged over it
   local overlay out="$A/mechanism-registry.merged.json" tmp
   overlay="$(sched_config_file state/mechanism-registry.json)" || return 1

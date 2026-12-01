@@ -11,9 +11,13 @@ if ! source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/engine/la
   return 1 2>/dev/null || exit 1
 fi
 
-merge_pr_refuse() { local fix="${3:-}" # pr reason [fix]
-  case "$2" in 'could not'*|cannot*) : "${fix:=retry; if it repeats check gh auth status, the network and the checkout path}" ;; esac
+merge_pr_refuse() { local fix="${3:-}" refusal_class=fix
+  case "$2" in
+    'could not'*|cannot*) refusal_class=transient; : "${fix:=retry; if it repeats check gh auth status, the network and the checkout path}" ;;
+    *) if [[ "$2" == *'pending checks:'* && "$2" != *'missing required checks:'* && "$2" != *'failed checks:'* ]]; then refusal_class=pending; fi ;;
+  esac
   printf 'refusing to merge PR #%s: %s%s\n' "$1" "$2" "${fix:+; fix: $fix}" >&2
+  printf 'refuse:merge-pr:%s\n' "$refusal_class" >&2
   return 1
 }
 

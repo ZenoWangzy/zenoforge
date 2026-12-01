@@ -59,9 +59,16 @@ feature_verification_prompt() { # lane brief → product feature evidence instru
   if [[ "$1" == direct-main ]]; then
     printf '%s' 'Feature verification plan (direct-main): no product feature verification commands; the lander runs the tests.'
   else
+    local verify_command proof_command=''
+    verify_command="$(jqf -r '.verify_command // empty' <<<"$2")"
+    if [[ -n "$verify_command" ]]; then
+      proof_command="Run python3 engine/mac-autopilot/proof_browser_run.py --json <proof-path> -- $verify_command <proof-path> only when a candidate target already serves this build."
+    fi
     cat <<EOF
 Feature verification plan (from ticket-declared paths): $2
-After implementation, refresh IDs from the actual changed paths with node engine/verification-plan.mjs --root . --base origin/main --head HEAD. Run python3 engine/mac-autopilot/proof_browser_run.py --json <proof-path> -- node scripts/e2e/yangfeng-regression/verify-feature.mjs --feature <IDs> --target <base-url> --json <proof-path> only when a candidate target already serves this build. The wrapper records shared-browser lock wait and proof run time in the proof JSON and proof-browser-runs.jsonl. Record the absolute path on one report line, Proof: <path>. If no candidate target exists, record Proof: unavailable <reason> and do not build a local stack. Review requires a valid proof for head when the plan matches a feature: a missing, invalid, stale or failing proof, or Proof: unavailable, sends the unit back to repair once and then to the supervisor. Pending or red CI never blocks the merge lane through this path.
+After implementation, refresh IDs from the actual changed paths with node engine/verification-plan.mjs --root . --base origin/main --head HEAD.
+$proof_command
+The wrapper records shared-browser lock wait and proof run time in the proof JSON and proof-browser-runs.jsonl. Record the absolute path on one report line, Proof: <path>. If no candidate target exists, record Proof: unavailable <reason> and do not build a local stack. Review requires a valid proof for head when the plan matches a feature: a missing, invalid, stale or failing proof, or Proof: unavailable, sends the unit back to repair once and then to the supervisor. Pending or red CI never blocks the merge lane through this path.
 EOF
   fi
 }
@@ -199,6 +206,7 @@ dispatch_pending_pass() {
   dmark census
   [[ "$local_refill" == true ]] || ready_changes_requested_sweep
   dispatch_why_load
+  dispatch_failure_unpark_sweep || say 'dispatch failure unpark sweep did not complete'
   TICK_DISPATCH_LOCAL_REFILL="$local_refill"
   if [[ "$local_refill" != true ]] && declare -F advisor_harvest >/dev/null; then
     step_started=$SECONDS
@@ -764,11 +772,16 @@ $deliver"
 dispatch_pending() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run dispatch_pending "$@"; return $?; fi
   local TICK_STEP_LOCK_RESULT="" rc=0
   if declare -F tick_step_lock_run >/dev/null 2>&1; then
-    tick_step_lock_run dispatch_pending dispatch_pending_pass "$@" || rc=$?
+    tick_step_lock_run dispatch_pending dispatch_pending_pass_without_step_lock "$@" || rc=$?
     # The pass never ran, so no row skip counts it: it goes to the skip summary the refill line prints (dispatch-lock:N).
     [[ "$TICK_STEP_LOCK_RESULT" != skipped ]] || TICK_DISPATCH_SKIPS[dispatch-lock]=$(( ${TICK_DISPATCH_SKIPS[dispatch-lock]:-0} + 1 ))
   else
     dispatch_pending_pass "$@" || rc=$?
   fi
   LIVE_WORKER_CACHE_UNTIL=0; return "$rc"
+}
+dispatch_pending_pass_without_step_lock() {
+  local TICK_STEP_LOCK_FD="${TICK_STEP_LOCK_FD:-}"
+  tick_step_dispatch_pending_release_step_lock || return 1
+  dispatch_pending_pass "$@"
 }

@@ -1,0 +1,11 @@
+{
+  "engine/land-admit.sh": [
+    "engine/land-admit-cache-property.test.mjs"
+  ],
+  "engine/check-gh-flags.sh": [
+    "engine/lib.d/transport-wrapper-property.test.mjs"
+  ],
+  "engine/mac-autopilot/scheduler.d/merge-lane.sh": [
+    "engine/mac-autopilot/scheduler.d/scheduler-scope-library-property.test.mjs"
+  ]
+}

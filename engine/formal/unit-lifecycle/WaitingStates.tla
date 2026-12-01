@@ -54,6 +54,9 @@ DispatchHeld == {
   , "held/unit-row-missing"
   , "held/unit-row-unreadable"
   , "held/worker-command-build-failed"
+  , "held/worker-command-build-failed-ledger-write-failed"
+  , "held/worker-command-build-state-clear-failed"
+  , "held/worker-command-build-state-failed"
   , "held/worker-pidfile-create-failed"
   , "held/worker-pidfile-empty"
   , "held/worker-pidfile-unavailable"
@@ -152,6 +155,7 @@ Parked == {
   , "parked/token-hard-park"
   , "parked/unlabeled"
   , "parked/waiting-predecessor"
+  , "parked/worker-command-build-failed"
 }
 UnconfirmedParkExits == {
   "parked/cap-recut-failed"
@@ -223,6 +227,9 @@ KnownHeld == {
   , "held/unit-row-missing"
   , "held/unit-row-unreadable"
   , "held/worker-command-build-failed"
+  , "held/worker-command-build-failed-ledger-write-failed"
+  , "held/worker-command-build-state-clear-failed"
+  , "held/worker-command-build-state-failed"
   , "held/worker-pidfile-create-failed"
   , "held/worker-pidfile-empty"
   , "held/worker-pidfile-unavailable"
@@ -321,6 +328,7 @@ KnownParks == {
   , "parked/token-hard-park"
   , "parked/unlabeled"
   , "parked/waiting-predecessor"
+  , "parked/worker-command-build-failed"
 }
 KnownUnconfirmedParkExits == {
   "parked/cap-recut-failed"
