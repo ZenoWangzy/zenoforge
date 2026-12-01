@@ -27,6 +27,10 @@
     "engine/mac-autopilot/scheduler-gates.test.sh",
     "engine/mac-autopilot/risk-tiered-review-runtime.test.sh"
   ],
+  "engine/mac-autopilot/scheduler.d/merge-lane-external.sh": [
+    "engine/mac-autopilot/merged-skip-merge-lane.test.sh",
+    "engine/mac-autopilot/risk-tiered-review-runtime.test.sh"
+  ],
   "engine/mac-autopilot/escape-suite-self-check.test.sh": [
     "engine/mac-autopilot/escape-suite-self-check.test.sh"
   ],
