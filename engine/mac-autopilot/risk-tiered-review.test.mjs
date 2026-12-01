@@ -1,11 +1,87 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assessReviewSkip, countChangedLines, escapeBrake, mergeUnitSnapshots, recordEscapeInvalidations, riskTieredReviewStats } from './risk-tiered-review.mjs';
+import { assessReviewSkip, countChangedLines, escapeBrake, mergeUnitSnapshots, recordEscapeInvalidations, recordJudgmentProvenance, riskTieredReviewStats } from './risk-tiered-review.mjs';
 
 const head = 'a'.repeat(40);
 const path = 'packages/fruit/src/config.js';
 const packagePath = 'packages/fruit';
 const testPath = 'packages/fruit/tests/tenant-timezone.test.sh';
+
+test('review findings keep verdict fields and record judgment provenance', () => {
+  const result = {
+    eligible: false,
+    reason: 'findings',
+    verdict: 'NOT_READY',
+    risk_tier: 'P1',
+    findings: [
+      { id: 'F1', severity: 'P1', kind: 'adversary', summary: 'The behavior can be reproduced.' },
+      { id: 'F2', severity: 'P0', kind: 'style', summary: 'The name is hard to read.' },
+      { id: 'F3', severity: 'P1', kind: 'behavior', summary: 'Production output is incorrect.' },
+    ],
+  };
+
+  assert.deepEqual(recordJudgmentProvenance(result), {
+    eligible: false,
+    reason: 'findings',
+    verdict: 'NOT_READY',
+    risk_tier: 'P1',
+    findings: [
+      {
+        id: 'F1', severity: 'P1', kind: 'adversary', summary: 'The behavior can be reproduced.',
+        judgment_class: 'adversary', rule_id: 'interrogate', review_route: 'blocking',
+      },
+      {
+        id: 'F2', severity: 'P0', kind: 'style', summary: 'The name is hard to read.',
+        judgment_class: 'prose', rule_id: 'unslop', review_route: 'advisory',
+      },
+      {
+        id: 'F3', severity: 'P1', kind: 'behavior', summary: 'Production output is incorrect.',
+        judgment_class: 'severity', rule_id: 'severity-p1', review_route: 'blocking',
+      },
+    ],
+  });
+});
+
+test('style-only findings stay advisory for every risk tier', () => {
+  for (const riskTier of ['P0', 'P1', 'P2', 'P3']) {
+    const [finding] = recordJudgmentProvenance({ findings: [{ severity: riskTier, style_only: true }] }, riskTier).findings;
+    assert.equal(finding.judgment_class, 'prose');
+    assert.equal(finding.review_route, 'advisory');
+    assert.ok(finding.rule_id);
+  }
+});
+
+test('explicit provenance survives while production behavior keeps tiered routing', () => {
+  const [finding] = recordJudgmentProvenance({ findings: [{
+    severity: 'P2', judgment_class: 'severity', rule_id: 'behavior-output', verdict: 'READY',
+  }] }).findings;
+
+  assert.equal(finding.judgment_class, 'severity');
+  assert.equal(finding.rule_id, 'behavior-output');
+  assert.equal(finding.review_route, 'advisory');
+  assert.equal(finding.verdict, 'READY');
+});
+
+test('the skip decision emits provenance only when findings are supplied', () => {
+  const result = assessReviewSkip({
+    paths: [path],
+    changedLines: 8,
+    escapePackages: { [packagePath]: [{ test: testPath, command: ['bash', testPath] }] },
+    lintScopes: { [path]: [{ name: 'V936/state-single-writer', mode: 'enforce' }] },
+    escapeResults: [{ packagePath, test: testPath, rc: 0 }],
+    lessonLintRc: 0,
+    selfCheckStatus: 'pass',
+    selfCheckSha: head,
+    headSha: head,
+    findings: [{ id: 'F1', kind: 'style', severity: 'P0' }],
+  });
+
+  assert.equal(result.eligible, true);
+  assert.deepEqual(result.findings, [{
+    id: 'F1', kind: 'style', severity: 'P0',
+    judgment_class: 'prose', rule_id: 'unslop', review_route: 'advisory',
+  }]);
+});
 
 test('small diffs skip review only with green escape and lint checks on the same head', () => {
   const result = assessReviewSkip({

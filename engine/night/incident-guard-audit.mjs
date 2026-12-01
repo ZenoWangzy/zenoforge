@@ -270,7 +270,7 @@ function checkSignature(guard) {
 }
 
 function semanticText(guard) {
-  return [guard.class, guard.what_happened, ...(guard.machine_checks ?? []).map((check) => check.why)]
+  return [guard.class, guard.what_happened]
     .filter(Boolean).join(' ').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
@@ -300,7 +300,7 @@ function duplicateGroups(incidents) {
   const root = (index) => parent[index] === index ? index : (parent[index] = root(parent[index]));
   for (let left = 0; left < guards.length; left += 1) {
     for (let right = left + 1; right < guards.length; right += 1) {
-      if (textSimilarity(guards[left].description, guards[right].description) >= 0.88) {
+      if (textSimilarity(guards[left].description, guards[right].description) >= 0.86) {
         parent[root(right)] = root(left);
       }
     }
@@ -315,12 +315,20 @@ function duplicateGroups(incidents) {
   const results = [];
   for (const group of connected.values()) {
     if (group.length < 2) continue;
-    const descriptions = new Set(group.map(({ description }) => description));
-    const signatures = new Set(group.map(({ signature }) => signature));
-    results.push({
-      kind: descriptions.size === 1 && signatures.size === 1 ? 'exact' : 'near',
-      guards: group.map(({ guard }) => guard.id).sort(),
-    });
+    const exactGroups = new Map();
+    for (const item of group) {
+      const key = JSON.stringify([item.description, item.signature]);
+      const exact = exactGroups.get(key) ?? [];
+      exact.push(item);
+      exactGroups.set(key, exact);
+    }
+    for (const exact of exactGroups.values()) {
+      if (exact.length < 2) continue;
+      results.push({ kind: 'exact', guards: exact.map(({ guard }) => guard.id).sort() });
+    }
+    if (exactGroups.size > 1) {
+      results.push({ kind: 'near', guards: group.map(({ guard }) => guard.id).sort() });
+    }
   }
   return results.sort((left, right) => left.guards[0].localeCompare(right.guards[0]));
 }

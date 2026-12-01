@@ -1,4 +1,5 @@
 declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
+declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"
 # Per-row step timing for dispatch_pending: dmark charges the microseconds since the last mark to a named step, dispatch_steps_say logs
 # the pass's `dispatch detail steps` line (name=secs/count). All use dispatch_pending's locals (dynamic scope, like intake_mark).
 # dstep runs a command and marks it; dcapture does the same for `var="$(command)"`; both return the command's status, so the call sites
@@ -794,12 +795,23 @@ dispatch_pending() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_
     # The pass never ran, so no row skip counts it: it goes to the skip summary the refill line prints (dispatch-lock:N).
     [[ "$TICK_STEP_LOCK_RESULT" != skipped ]] || TICK_DISPATCH_SKIPS[dispatch-lock]=$(( ${TICK_DISPATCH_SKIPS[dispatch-lock]:-0} + 1 ))
   else
-    dispatch_pending_pass "$@" || rc=$?
+    dispatch_pending_pass_without_scheduler_lock "$@" || rc=$?
   fi
   LIVE_WORKER_CACHE_UNTIL=0; return "$rc"
+}
+dispatch_pending_pass_without_scheduler_lock() {
+  if dispatch_pending_scheduler_lock_owned; then
+    slow_call_yield dispatch_pending dispatch_pending_pass "$@"
+  else
+    dispatch_pending_pass "$@"
+  fi
+}
+dispatch_pending_scheduler_lock_owned() {
+  [[ "${SCHED_LOCK_HELD:-false}" == true && -n "${SCHED_LOCK:-}" && -d "$SCHED_LOCK" ]] || return 1
+  [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)" == "$BASHPID" ]]
 }
 dispatch_pending_pass_without_step_lock() {
   local TICK_STEP_LOCK_FD="${TICK_STEP_LOCK_FD:-}"
   tick_step_dispatch_pending_release_step_lock || return 1
-  dispatch_pending_pass "$@"
+  dispatch_pending_pass_without_scheduler_lock "$@"
 }
