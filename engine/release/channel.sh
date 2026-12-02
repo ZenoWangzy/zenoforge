@@ -3,8 +3,9 @@ set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 
 channel_ref=refs/engine/release-channels
-channel_remote=${ZF_ENGINE_CHANNEL_REMOTE:-https://github.com/ZenoWangzy/zenoforge.git}
 channel_engine_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+source "$channel_engine_dir/release/channel-config.sh"
+channel_remote=$ZF_ENGINE_CHANNEL_REMOTE
 source "$channel_engine_dir/lib.d/transport.sh"
 
 channel_error() {
