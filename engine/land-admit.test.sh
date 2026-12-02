@@ -13,6 +13,8 @@ seed_eval_map() {
 
 land_candidate_eval_admission_check "$repo_root" 'engine/prompts/triage.md' \
   || fail 'paired evaluation admission refused a measured prompt'
+land_candidate_eval_admission_check "$repo_root" 'engine/mac-autopilot/review-contract.sh' \
+  || fail 'paired evaluation admission refused the measured review contract'
 for path in engine/prompts/retro.md .zenoforge/prompts/retro.md .agents/skills/retro/SKILL.md; do
   if land_candidate_eval_admission_check "$repo_root" "$path" >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
     fail "paired evaluation admission accepted unmeasurable input $path"

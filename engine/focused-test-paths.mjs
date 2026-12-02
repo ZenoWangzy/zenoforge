@@ -618,7 +618,7 @@ function sourcesHelper(source, helperPath) {
   return source.split('\n').some((line) => sourceLine.test(line.replace(/(^|\s)#.*$/, '$1')));
 }
 
-const REFERENCE_SOURCE_PATTERN = /\.(?:sh|[cm]?js|ts|py|json|ya?ml)$/;
+const REFERENCE_SOURCE_PATTERN = /(?:\.(?:sh|[cm]?js|ts|py|json|ya?ml)|(?:^|\/)[^/.]+)$/;
 
 function configuredSuiteRoots(repoRoot) {
   const roots = zfConfigJson('ci.json', repoRoot)?.pipeline_suite_roots;
@@ -695,7 +695,7 @@ function filenameReferencedTests(changedPaths, tracked, { headRef, mappingRef, c
     const tests = new Set(references.filter((path) => isSelectableTestPath(path, suiteRoots)));
     for (const reference of references) {
       if (isSelectableTestPath(reference, suiteRoots)) continue;
-      for (const owner of sameNameOwnerTests(reference, tracked)) tests.add(owner);
+      for (const owner of [...sameNameOwnerTests(reference, tracked), ...(RELATED_TESTS.get(reference) ?? [])]) tests.add(owner);
     }
 
     testsByScript.set(changedPath, resolveTrackedSuitePaths([...tests], tracked, cwd));

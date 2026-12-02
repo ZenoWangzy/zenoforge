@@ -106,19 +106,27 @@ export function checkProof(plan, proofText, head, budgetText = null) {
     return result('stale', {}, ['proof.source_sha ' + proof.source_sha + ' differs from head ' + head]);
   }
 
+  const rowsByFeature = new Map();
+  for (const id of matched) {
+    const rows = proof.features.filter((row) => row?.feature_id === id);
+    rowsByFeature.set(id, rows);
+  }
+
   const features = {};
   const reasons = [];
   for (const id of matched) {
-    const rows = proof.features.filter((row) => row?.feature_id === id);
+    const rows = rowsByFeature.get(id);
     if (rows.length === 0) {
       features[id] = 'missing';
       reasons.push('no result for feature ' + id);
-    } else if (rows.every((row) => row.status === 'PASS')) {
+    } else if (rows.length > 1) {
+      features[id] = 'failed';
+      reasons.push('feature ' + id + ' has duplicate result rows; exactly one result row is required');
+    } else if (rows[0].status === 'PASS') {
       features[id] = 'ok';
     } else {
       features[id] = 'failed';
-      const failed = rows.find((row) => row.status !== 'PASS');
-      reasons.push('feature ' + id + ' status is ' + (failed.status ?? 'absent') + ', not PASS');
+      reasons.push('feature ' + id + ' status is ' + (rows[0].status ?? 'absent') + ', not PASS');
     }
   }
   const values = Object.values(features);
@@ -140,13 +148,7 @@ export function checkProof(plan, proofText, head, budgetText = null) {
   const overBudgetReasons = [];
   const performanceFeatures = { ...features };
   for (const id of matched) {
-    const rows = proof.features.filter((row) => row?.feature_id === id);
-    if (rows.length !== 1) {
-      invalidReasons.push('feature ' + id + ' must have exactly one result row for performance metrics');
-      performanceFeatures[id] = 'failed';
-      continue;
-    }
-    const performance = rows[0].performance;
+    const performance = rowsByFeature.get(id)[0].performance;
     const dataReasons = performanceDataReasons(id, performance);
     if (dataReasons.length > 0) {
       invalidReasons.push(...dataReasons);

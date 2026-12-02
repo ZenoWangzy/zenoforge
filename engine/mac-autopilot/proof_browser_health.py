@@ -9,6 +9,7 @@ REVIEW_WAIT_THRESHOLD_MS = 1000
 LOCK_WAIT_P50 = "delivery.proof_browser_lock_wait_p50_ms"
 LOCK_WAIT_P90 = "delivery.proof_browser_lock_wait_p90_ms"
 WAIT_OVER_THRESHOLD = "delivery.proof_browser_wait_over_review_threshold_pct"
+FAILED_SAMPLE_COUNT = "delivery.proof_browser_failed_count"
 CRITERIA = {
     LOCK_WAIT_P50: ("delivery", "proof browser lock wait p50 ms", 100, 1000, False),
     LOCK_WAIT_P90: ("delivery", "proof browser lock wait p90 ms", 1000, 5000, False),
@@ -54,8 +55,9 @@ def _number(value):
 
 def _samples(path, since, now):
     if not path:
-        return []
+        return [], 0
     values = []
+    failed = 0
     try:
         with open(path, encoding="utf-8") as source:
             for line in source:
@@ -66,13 +68,22 @@ def _samples(path, since, now):
                 if not isinstance(row, dict):
                     continue
                 at = _completed_at(row.get("completed_at") or row.get("at"))
+                if not at or not since <= at <= now:
+                    continue
+                if "exit_code" in row:
+                    exit_code = row["exit_code"]
+                    if type(exit_code) is not int or exit_code != 0:
+                        failed += 1
+                        continue
                 wait = row.get("lock_wait_ms")
                 run = row.get("run_ms")
-                if at and since <= at <= now and _number(wait) and _number(run):
+                if _number(wait) and _number(run):
                     values.append(float(wait))
+                else:
+                    failed += 1
     except OSError:
-        return []
-    return values
+        return [], 0
+    return values, failed
 
 
 def _percentile(values, q):
@@ -82,12 +93,14 @@ def _percentile(values, q):
 
 def collect(runtime, agent_home, since, now, sample_counts=None, percentile=None):
     percentile = percentile or _percentile
-    waits = _samples(_sample_path(runtime, agent_home), since, now)
+    waits, failed = _samples(_sample_path(runtime, agent_home), since, now)
     count = len(waits)
     if sample_counts is not None:
         sample_counts.update({metric: count for metric in CRITERIA})
+        sample_counts[FAILED_SAMPLE_COUNT] = failed
     return {
         LOCK_WAIT_P50: percentile(waits, 0.5),
         LOCK_WAIT_P90: percentile(waits, 0.9),
         WAIT_OVER_THRESHOLD: 100 * sum(wait > REVIEW_WAIT_THRESHOLD_MS for wait in waits) / count if count else None,
+        FAILED_SAMPLE_COUNT: failed,
     }

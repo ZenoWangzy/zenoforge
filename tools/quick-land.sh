@@ -143,8 +143,27 @@ quick_land_public_text_check() {
   fi
 }
 
+quick_land_record_selection() {
+  local selector="$QUICK_LAND_DIR/../engine/focused-selection-misses.mjs" common_dir sha changed_paths selected receipt_dir
+  [[ -f "$selector" ]] || return 0
+  common_dir="$(git rev-parse --git-common-dir)" || return 1
+  case "$common_dir" in /*) ;; *) common_dir="$PWD/$common_dir" ;; esac
+  sha="$(git rev-parse HEAD)" || return 1
+  changed_paths="$(git diff --name-only --no-renames origin/main HEAD)" || return 1
+  if [[ -n ${QUICK_LAND_FOCUSED:-} ]]; then
+    selected="$($QUICK_LAND_FOCUSED --range origin/main HEAD)" || return 1
+  else
+    selected="$(node "$QUICK_LAND_DIR/../engine/focused-test-paths.mjs" --range origin/main HEAD)" || return 1
+  fi
+  receipt_dir="$common_dir/zf-test-receipts"
+  mkdir -p "$receipt_dir" || return 1
+  node "$selector" --record --sha "$sha" --changed-paths "$changed_paths" --selected-tests "$selected" \
+    > "$receipt_dir/$sha.focused-selection.json"
+}
+
 quick_land_run_tests() { # test commands...; stops at the first red, the receipt keeps every rc
   local cmd words rc=0
+  quick_land_record_selection || { echo 'quick-land: focused selection record failed' >&2; return 1; }
   for cmd in "$@"; do
     read -r -a words <<<"$cmd"
     bash "$QUICK_LAND_DIR/test-receipt.sh" "${words[@]}" || rc=$?

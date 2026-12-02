@@ -332,12 +332,61 @@ dep_now() { # run a command that reads the ledger it just wrote (to_supervisor c
   local SET_UNIT_QUEUE=0
   "$@"
 }
+dep_cycle_visit() {
+  local v="$1" w component_text chosen n stack_top
+  local -a component=() sorted_component=()
+  DEP_CYCLE_INDEX["$v"]=$DEP_CYCLE_NEXT_INDEX
+  DEP_CYCLE_LOW["$v"]=$DEP_CYCLE_NEXT_INDEX
+  DEP_CYCLE_NEXT_INDEX=$((DEP_CYCLE_NEXT_INDEX + 1))
+  DEP_CYCLE_STACK+=("$v")
+  DEP_CYCLE_ONSTACK["$v"]=1
+  for w in ${DEP_CYCLE_ADJ[$v]:-}; do
+    if [[ -z "${DEP_CYCLE_INDEX[$w]+x}" ]]; then
+      dep_cycle_visit "$w"
+      (( DEP_CYCLE_LOW[$v] <= DEP_CYCLE_LOW[$w] )) || DEP_CYCLE_LOW["$v"]=${DEP_CYCLE_LOW[$w]}
+    elif [[ "${DEP_CYCLE_ONSTACK[$w]:-}" == 1 ]]; then
+      (( DEP_CYCLE_LOW[$v] <= DEP_CYCLE_INDEX[$w] )) || DEP_CYCLE_LOW["$v"]=${DEP_CYCLE_INDEX[$w]}
+    fi
+  done
+  [[ "${DEP_CYCLE_LOW[$v]}" == "${DEP_CYCLE_INDEX[$v]}" ]] || return 0
+  while :; do
+    stack_top=$(( ${#DEP_CYCLE_STACK[@]} - 1 ))
+    w="${DEP_CYCLE_STACK[$stack_top]}"
+    unset "DEP_CYCLE_STACK[$stack_top]"
+    DEP_CYCLE_ONSTACK["$w"]=0
+    component+=("$w")
+    [[ "$w" == "$v" ]] && break
+  done
+  ((${#component[@]} > 2)) || return 0
+  mapfile -t sorted_component < <(printf '%s\n' "${component[@]}" | sort -n)
+  chosen="${sorted_component[${#sorted_component[@]} - 1]}"
+  component_text=""
+  for n in "${sorted_component[@]}"; do component_text+="${component_text:+, }#$n"; done
+  DEP_CYCLE_HANDOFFS["$chosen"]="dependency cycle between $component_text: arbiter, rule which goes first or merge the two"
+}
+dep_cycle_handoffs() {
+  local blocker_issue dep chosen
+  local -A DEP_CYCLE_ADJ=() DEP_CYCLE_INDEX=() DEP_CYCLE_LOW=() DEP_CYCLE_ONSTACK=() DEP_CYCLE_NODES=() DEP_CYCLE_HANDOFFS=()
+  local -a DEP_CYCLE_STACK=()
+  local DEP_CYCLE_NEXT_INDEX=0
+  while IFS=$'\t' read -r blocker_issue dep; do
+    [[ "$blocker_issue" =~ ^[0-9]+$ && "$dep" =~ ^[0-9]+$ ]] || continue
+    DEP_CYCLE_NODES["$blocker_issue"]=1; DEP_CYCLE_NODES["$dep"]=1
+    DEP_CYCLE_ADJ["$blocker_issue"]+="${dep} "
+  done < <(jqf -r '.units[] | select(.stage == "blocked-external" and (.issue | type) == "number" and (.blocked_on | type) == "number") | [.issue, .blocked_on] | @tsv' "$UNITS")
+  for blocker_issue in "${!DEP_CYCLE_NODES[@]}"; do
+    [[ -n "${DEP_CYCLE_INDEX[$blocker_issue]+x}" ]] || dep_cycle_visit "$blocker_issue"
+  done
+  for chosen in "${!DEP_CYCLE_HANDOFFS[@]}"; do
+    printf '%s\t%s\n' "$chosen" "${DEP_CYCLE_HANDOFFS[$chosen]}"
+  done | sort -n -k1,1
+}
 release_dependency_blocks_pass() {
   local id dep issue state labels gh_due=1 last decision dep_results dep_states_json dep_cache_file dep_cache u line fresh
   local local_state state_json issue_state_cache merged_pr release_mark
   local blocker_issue pair_key real_wait recut stacked bb has_info pilot has_note epic_seen marked pilot_label delivered_note
   local -a deps=() unique_deps=()
-  local -A DEP_BLOCKED_PAIR_COUNTS=() intake_step_secs=() intake_step_counts=()
+  local -A DEP_BLOCKED_PAIR_COUNTS=() DEP_CYCLE_HANDOFFS=() intake_step_secs=() intake_step_counts=()
   local intake_step_at=$SECONDS US=$'\x1f'
   tick_prs_prime
   aged_pr_reconcile_refiles ledger || return 1
@@ -441,6 +490,10 @@ release_dependency_blocks_pass() {
     and ((($c[0][(.issue | tostring)].issue_state) // "") == "CLOSED") and ((($c[0][(.issue | tostring)].state_reason) // "") == "NOT_PLANNED")) | [.id, .issue, .pr] | @tsv' "$UNITS")
   dep_q_flush
   intake_mark retire_not_planned
+  while IFS=$'\t' read -r blocker_issue decision; do
+    [[ "$blocker_issue" =~ ^[0-9]+$ && -n "$decision" ]] || continue
+    DEP_CYCLE_HANDOFFS["$blocker_issue"]="$decision"
+  done < <(dep_cycle_handoffs)
   pilot_label="$(stack_pilot_label)"; delivered_note="$(dep_delivered_note '@@')"
   # One row per blocked unit with everything the decisions below read; \x1f keeps empty fields, the unit json only rides along when a helper needs it.
   while IFS="$US" read -r id dep issue recut stacked bb real_wait state labels has_info pilot has_note epic_seen u; do
@@ -452,6 +505,12 @@ release_dependency_blocks_pass() {
     if dep_delivered_in_ledger "$dep"; then
       dep_blocker_forget "$issue" "$dep"
       dep_release_delivered "$id" "$dep" "$has_note"; continue
+    fi
+    decision="${DEP_CYCLE_HANDOFFS[$issue]:-}"
+    if [[ -n "$decision" ]]; then
+      unset "DEP_CYCLE_HANDOFFS[$issue]"
+      dep_now to_supervisor "$id" "$decision"
+      continue
     fi
     # Break an unlatched mutual wait once; a latched cycle goes to the arbiter once.
     pair_key="$dep:$issue"
