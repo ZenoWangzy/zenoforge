@@ -1,3 +1,11 @@
+_git_fetch_measure_source="$(dirname -- "${BASH_SOURCE[0]}")/../git-fetch-measure.sh"
+if [ ! -f "$_git_fetch_measure_source" ]; then
+  _git_fetch_measure_source="$(git rev-parse --show-toplevel 2>/dev/null)/engine/git-fetch-measure.sh"
+fi
+if [ -f "$_git_fetch_measure_source" ]; then
+  source "$_git_fetch_measure_source"
+fi
+unset _git_fetch_measure_source
 
 # _bounded_call_timed_out <detail> -- shared by gh()/git_fetch_bounded()
 # below. Always logs loudly to stderr, so a timeout lands in the
@@ -703,9 +711,6 @@ git_fetch_bounded() {
   GIT_FETCH_LAST_TRANSIENT=0
   GIT_FETCH_LAST_STDERR=""
   stderr_file="$(mktemp)" || return 1
-  # Phase timings for a fetch that times out: the 20s low-speed abort never
-  # fired on the train's 2026-10-22 timeouts, so the stall is not an idle
-  # transfer, and the timeout line alone cannot say which phase held it.
   trace_file="$(mktemp)" || { rm -f -- "$stderr_file"; return 1; }
   while :; do
     [ "${ZF_PIPELINE_CALL_PROFILE_ENABLED:-0}" != 1 ] || profile_started_us="${EPOCHREALTIME/./}"
@@ -713,11 +718,9 @@ git_fetch_bounded() {
     # stalls failed the release train). Abort a stalled transfer after 20s so
     # the transient retry below gets a fresh tunnel inside the same budget.
     : > "$trace_file"
-    if GIT_TRACE2_PERF="$trace_file" command timeout -k 10 "${GIT_FETCH_TIMEOUT_SEC:-60}s" git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=20 -C "$dir" fetch --no-tags -q origin "$@" 2>"$stderr_file"; then
-      status=0
-    else
-      status=$?
-    fi
+    status=0
+    git_fetch_measure_attempt "$trace_file" "$stderr_file" "$dir" \
+      "${BASH_SOURCE[1]##*/}:${BASH_LINENO[0]:-0}" "$@" || status=$?
     if [ -n "$profile_started_us" ]; then
       profile_ended_us="${EPOCHREALTIME/./}"
       _call_profile_record git "$profile_started_us" "$profile_ended_us" "$status" \
@@ -728,9 +731,6 @@ git_fetch_bounded() {
       : > "$stderr_file"
       continue
     fi
-    # GNU timeout returns 137 when its kill-after SIGKILL ends a child that
-    # ignored SIGTERM; preserve callers' existing timeout handling as 124.
-    [ "$status" -eq 137 ] && status=124
     if [ "$status" -eq 124 ]; then
       echo "git fetch: last phases before the timeout (elapsed, region, child):" >&2
       awk -F'|' 'NF > 6 && $NF !~ /def_param|cmd_name|ancestry|version/ { print "  " $6 "|" $7 "|" $NF }' "$trace_file" \

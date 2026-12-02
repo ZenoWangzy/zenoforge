@@ -12,6 +12,15 @@ hostinfo = importlib.util.module_from_spec(hostinfo_spec)
 hostinfo_spec.loader.exec_module(hostinfo)
 
 
+def finite_number(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
+def utc_timestamp():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
 def memory_full_avg60(proc, platform=None):
     try:
         if platform and platform.system != "Linux":
@@ -36,32 +45,47 @@ def resources(proc, memory, load, cpu=None, target=None, priority="", admitted=F
     priority_bypass = priority in ("hotfix", "release")
     if load is None:
         current_load = None
-    elif platform and platform.system != "Linux":
-        current_load = platform.host.load1()
     else:
-        current_load = float((proc / "loadavg").read_text().split()[0])
-    sampled_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
-    result = {"available_mb": available, "load1": current_load if current_load is not None and math.isfinite(current_load) else None,
-              "resource_sampled_at": sampled_at}
-    pressure = (memory_pressure or memory_full_avg60)(proc, platform)
-    if pressure is not None:
-        result["memory_full_avg60"] = pressure
-    fresh = (target is not None and cpu and cpu.get("cpu_state") == "FRESH"
-             and 0 <= time.monotonic() - cpu["cpu_sampled_monotonic"] <= 15)
+        try:
+            current_load = (platform.host.load1() if platform and platform.system != "Linux"
+                            else float((proc / "loadavg").read_text().split()[0]))
+        except (OSError, RuntimeError, TypeError, ValueError, IndexError, AttributeError):
+            current_load = None
+    if not finite_number(current_load):
+        current_load = None
+    try:
+        pressure = (memory_pressure or memory_full_avg60)(proc, platform)
+    except (OSError, RuntimeError, TypeError, ValueError, IndexError, AttributeError):
+        pressure = None
+    if not finite_number(pressure):
+        pressure = None
+    result = {"available_mb": available, "load1": current_load,
+              "load_state": "FRESH" if current_load is not None else "UNKNOWN",
+              "memory_full_avg60": pressure,
+              "memory_pressure_state": "FRESH" if pressure is not None else "UNKNOWN",
+              "resource_sampled_at": utc_timestamp(), "cpu_state": "UNKNOWN", "cpu_percent": None,
+              "cpu_sampled_monotonic": None, "cpu_decision": None}
+    cpu_sampled = cpu.get("cpu_sampled_monotonic") if isinstance(cpu, dict) else None
+    cpu_percent = cpu.get("cpu_percent") if isinstance(cpu, dict) else None
+    if not finite_number(cpu_sampled):
+        cpu_sampled = None
+    fresh = (target is not None and isinstance(cpu, dict) and cpu.get("cpu_state") == "FRESH"
+             and finite_number(cpu_percent) and 0 <= cpu_percent <= 100 and cpu_sampled is not None
+             and 0 <= time.monotonic() - cpu_sampled <= 15)
     if target is not None:
-        result.update(cpu or {"cpu_state": "UNKNOWN", "cpu_percent": None})
-        if not fresh:
-            result.update(cpu_state="UNKNOWN", cpu_percent=None)
-        result["cpu_decision"] = ("overload" if fresh and cpu["cpu_percent"] > 95 else
-                                  "hold" if fresh and cpu["cpu_percent"] >= target else
-                                  "below-target" if fresh else "load-fallback")
+        result.update(cpu_state="FRESH" if fresh else "UNKNOWN", cpu_percent=cpu_percent if fresh else None,
+                      cpu_sampled_monotonic=cpu_sampled,
+                      cpu_decision=("overload" if fresh and cpu_percent > 95 else
+                                    "hold" if fresh and cpu_percent >= target else
+                                    "below-target" if fresh else "load-fallback"))
     load_limit = None if priority_bypass else (load * opt_load_factor if priority == "opt" and load is not None else load)
-    if available < memory or (load_limit is not None and not fresh and (not math.isfinite(current_load) or current_load >= load_limit)):
+    if available < memory or (load_limit is not None and not fresh
+                              and (current_load is None or current_load >= load_limit)):
         raise deferred(f"resource floor: available_mb={available} load={current_load}", **result)
     if not priority_bypass and not admitted and pressure is not None and pressure >= memory_limit:
         raise deferred(f"resource floor: memory_full_avg60={pressure}", **result)
-    if priority not in ("hotfix", "release") and fresh and cpu["cpu_percent"] >= target:
-        raise deferred(f"CPU admission: percent={cpu['cpu_percent']:.2f} target={target:g}", **result)
+    if priority not in ("hotfix", "release") and fresh and cpu_percent >= target:
+        raise deferred(f"CPU admission: percent={cpu_percent:.2f} target={target:g}", **result)
     return result
 
 
