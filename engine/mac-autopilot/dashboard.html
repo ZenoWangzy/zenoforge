@@ -1585,7 +1585,7 @@ function sumReqs(D) { const R = D.founder_reqs;
   if (!R || R.error || !Array.isArray(R.items)) return {s:"bad", v:"—", l:"需求台账不可用"};
   const blocked = R.items.filter(x => x.blocker).length;
   return {s: blocked ? "warn" : "ok", v: R.items.length, l: blocked ? `未完成，${blocked} 条有卡点` : "未完成需求"}; }
-function vRoi(D) { return `<div class="stack16">${roiLinePanel(D)}${archivePanel(D)}${trendPanel(D)}</div>`; }
+function vRoi(D) { return `<div class="stack16">${D.issue_flow ? panel("arrow", "工单流动时间与效率", D.issue_flow_html || emptyMsg("工单流动数据不可用"), fetchedChip("工单流动", D.issue_flow.fetched_at, 900, !!D.issue_flow.source_error)) : ""}${roiLinePanel(D)}${archivePanel(D)}${trendPanel(D)}</div>`; }
 function sumRoi(D) { const F = D.factory, n = F && Array.isArray(F.archive) ? F.archive.length : null; return {s:"none", v: n==null ? "—" : n, l:"最近完成"}; }
 function sumOverview(D) { const f = freshness(D); return {s: f.display_s, v: f.age==null ? "—" : fDur(Math.round(f.age)), l: "数据新鲜度"}; }
 const MODULES = [
