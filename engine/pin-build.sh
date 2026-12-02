@@ -23,12 +23,13 @@ hash_tree() {
 
 copy_pack() {
   local pack_root="$1" version="$2" source rel built place
+  local engine_root="$version/engine"
   mkdir -p "$version/pack"
   cp -a "$pack_root/." "$version/pack/"
   : > "$version/PACK-FILES"
   while IFS= read -r -d '' source; do
     rel=${source#"$pack_root/scripts/agent/"}
-    built="$version/engine/$rel"
+    built="$engine_root/$rel"
     mkdir -p "$(dirname "$built")"
     place=new
     [[ -e "$built" ]] && place=override
@@ -39,7 +40,7 @@ copy_pack() {
 
 build() {
   local engine_sha="$1" product_sha="$2" out_root="$3" snapshot engine_repo pack_root skills_root
-  local pack12 review12 advisor12 id version stage
+  local pack12 review12 advisor12 id version stage engine_root
   engine_repo=${ZF_LOCAL_CLONE:-}
   snapshot=${ZF_PIN_SNAPSHOT:-${ZF_CONFIG_ROOT:-}}
   [[ -n "$engine_repo" ]] || die 'ZF_LOCAL_CLONE is required for a pin build'
@@ -56,8 +57,9 @@ build() {
   advisor12=$(hash_tree "$skills_root/web-advisor-provider")
   id="${engine_sha:0:12}-${pack12:0:12}-${review12:0:12}-${advisor12:0:12}"
   version="$out_root/$id"
+  engine_root="$version/engine"
   if [[ -e "$version" ]]; then
-    [[ -x "$version/engine/engine-sync.sh" ]] || die "existing version is incomplete: $version"
+    [[ -x "$engine_root/engine-sync.sh" ]] || die "existing version is incomplete: $version"
     printf 'pin-build: %s exists\n' "$version"
     return 0
   fi
@@ -86,6 +88,7 @@ build() {
 
 check() {
   local version="$1" id row orig built source place ext
+  local engine_root="$version/engine"
   [[ -d "$version/engine" && -f "$version/BUILD-INFO" && -f "$version/PACK-FILES" ]] \
     || die "not an engine version directory: $version"
   id=$(sed -n 's/^id=//p' "$version/BUILD-INFO")
@@ -96,13 +99,13 @@ check() {
     case "$built" in
       /*|*..*) die "invalid PACK-FILES destination: $built" ;;
     esac
-    [[ -f "$version/engine/$built" ]] || die "pack file is missing: $built"
+    [[ -f "$engine_root/$built" ]] || die "pack file is missing: $built"
     ext=${built##*.}
     case "$ext" in
-      sh) bash -n "$version/engine/$built" ;;
-      py) python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$version/engine/$built" ;;
-      mjs|cjs) command -v node >/dev/null || true; node --check "$version/engine/$built" 2>/dev/null || die "syntax error: $built" ;;
-      json) jq -e . "$version/engine/$built" >/dev/null || die "syntax error: $built" ;;
+      sh) bash -n "$engine_root/$built" ;;
+      py) python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$engine_root/$built" ;;
+      mjs|cjs) command -v node >/dev/null || true; node --check "$engine_root/$built" 2>/dev/null || die "syntax error: $built" ;;
+      json) jq -e . "$engine_root/$built" >/dev/null || die "syntax error: $built" ;;
     esac
   done < "$version/PACK-FILES"
   [[ -n "$review_skill" ]] || die 'ZF_REVIEW_SKILL is required for a pin check'
