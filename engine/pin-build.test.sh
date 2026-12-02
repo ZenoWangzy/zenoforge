@@ -29,6 +29,8 @@ git -C "$engine_repo" config user.email 'pin-build@example.invalid'
 git -C "$engine_repo" add engine
 git -C "$engine_repo" commit -qm initial
 engine_sha=$(git -C "$engine_repo" rev-parse HEAD)
+printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha" > "$snapshot/build.json"
+printf 'zenoforge_sha=%s\n' "$engine_sha" > "$agent/engine-versions/live/BUILD-INFO"
 ln -s engine-versions/live/engine "$agent/engine-live"
 printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
 if output=$(env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
@@ -62,6 +64,7 @@ printf 'revision two\n' > "$engine_repo/engine/revision"
 git -C "$engine_repo" add engine/revision
 git -C "$engine_repo" commit -qm 'fixture revision two'
 engine_sha=$(git -C "$engine_repo" rev-parse HEAD)
+printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha" > "$snapshot/build.json"
 if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
   AGENT_HOME="$agent" \
   ZF_BUILD_ENGINE="$engine_sha" \
