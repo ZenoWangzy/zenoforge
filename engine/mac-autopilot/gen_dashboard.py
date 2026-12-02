@@ -823,9 +823,7 @@ add_fetch_meta(founder_data, file_fetched_at(os.path.join(A, "founder-reqs.cache
 ISSUE_TITLES_PATH = os.path.join(A, "issue-titles.json")
 try:
     title_repo = os.environ.get("ZF_REPO", "")
-    known = {(title_repo, u.get("issue")): u.get("title") for u in units if u.get("issue")}
-    for s in (read_json(FRONT_CACHE_PATH) or {}).get("github", {}).get("stages", []):
-        known.update({(title_repo, i.get("number")): i.get("title") for i in s.get("items") or [] if i.get("number")})
+    known = dashboard_titles.known_titles(units, (read_json(FRONT_CACHE_PATH) or {}).get("github", {}).get("stages", []), title_repo)
     dashboard_titles.fill_titles((live_workers_data.get("items") or []) + (factory_data.get("archive") or []), known,
                                  ISSUE_TITLES_PATH, front_run, title_repo)
 except Exception:

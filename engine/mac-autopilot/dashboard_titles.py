@@ -10,6 +10,13 @@ def read_cache(path):
         return None
 
 
+def known_titles(units, stages, repo):
+    known = {(repo, u.get("issue")): u.get("title") for u in units if u.get("issue")}
+    for stage in stages:
+        known.update({(repo, i.get("number")): i.get("title") for i in stage.get("items") or [] if i.get("number")})
+    return known
+
+
 def fill_titles(rows, known, cache_path, run, default_repo):
     idish = lambda t: not t or re.fullmatch(r"[\w.-]+", t) is not None
     cache = read_cache(cache_path)
