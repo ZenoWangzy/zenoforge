@@ -57,8 +57,8 @@ gh_classify "$@"
 if [[ "$gh_kind" == write ]]; then
   rm -f -- "$cache_dir"/* 2>/dev/null
 elif [[ "$gh_kind" == cache && "${ZF_GH_NO_CACHE:-}" != 1 ]]; then
-  cache_ttl="${ZF_GH_CACHE_TTL:-30}"
-  [[ "$cache_ttl" =~ ^[0-9]+$ ]] || cache_ttl=30
+  cache_ttl="${ZF_GH_CACHE_TTL:-60}"
+  [[ "$cache_ttl" =~ ^[0-9]+$ ]] || cache_ttl=60
   ((cache_ttl <= 60)) || cache_ttl=60
   cache_key="$(printf '%s\0' "${gh_repo:-$PWD}" "$@" | { sha256sum 2>/dev/null || shasum -a 256; })"
   cache_key="${cache_key%% *}"

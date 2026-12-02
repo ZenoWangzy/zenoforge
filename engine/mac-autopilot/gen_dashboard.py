@@ -798,7 +798,9 @@ def front_hours_since(epoch, now):
 def front_run(argv, timeout, **kw):
     proc = gh_caller.run_gh(argv, caller_frame=sys._getframe(1), capture_output=True, text=True, timeout=timeout, **kw) if argv and argv[0] == "gh" else subprocess.run(argv, capture_output=True, text=True, timeout=timeout, **kw)
     if proc.returncode != 0:
-        raise RuntimeError(f"{argv[0]} exit {proc.returncode}: " + ((proc.stderr or "").strip().splitlines() or [""])[-1][:200])
+        error = RuntimeError(f"{argv[0]} exit {proc.returncode}: " + ((proc.stderr or "").strip().splitlines() or [""])[-1][:200])
+        error.stdout = proc.stdout
+        raise error
     return proc.stdout
 
 # 每个 worker 的累计字节：network-traffic.py monitor 每 60 秒写 state/traffic-workers.json（键 wt:<unit> / unit:<scope>）
@@ -820,11 +822,10 @@ add_fetch_meta(founder_data, file_fetched_at(os.path.join(A, "founder-reqs.cache
 
 ISSUE_TITLES_PATH = os.path.join(A, "issue-titles.json")
 try:
-    known = {u.get("issue"): u.get("title") for u in units if u.get("issue")}
-    for s in (read_json(FRONT_CACHE_PATH) or {}).get("github", {}).get("stages", []):
-        known.update({i.get("number"): i.get("title") for i in s.get("items") or [] if i.get("number")})
+    title_repo = os.environ.get("ZF_REPO", "")
+    known = dashboard_titles.known_titles(units, (read_json(FRONT_CACHE_PATH) or {}).get("github", {}).get("stages", []), title_repo)
     dashboard_titles.fill_titles((live_workers_data.get("items") or []) + (factory_data.get("archive") or []), known,
-                                 ISSUE_TITLES_PATH, front_run)
+                                 ISSUE_TITLES_PATH, front_run, title_repo)
 except Exception:
     pass
 
