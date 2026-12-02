@@ -19,6 +19,9 @@ merge_lane_external_done() {
 }
 merge_lane_worker_paths() {
   local raw paths
+  if ! declare -F gh_pr_files_cached >/dev/null 2>&1; then
+    scheduler_scope_lib gh-key-cache || { printf '["*"]'; return 0; }
+  fi
   if ! declare -F gh_pr_files_cached >/dev/null 2>&1; then printf '["*"]'; return 0; fi
   raw="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$1" "$2" 2>/dev/null)" || { printf '["*"]'; return 0; }
   paths="$(jqf -sc '[add[]? | [.filename?, .previous_filename?][] | select(type == "string" and length > 0)] | unique' <<<"$raw" 2>/dev/null)" || paths=""
@@ -33,6 +36,7 @@ merge_lane_worker_paths_overlap() {
 }
 merge_lane_worker_execute() {
   local id="$1" pr="$2" ready="$3" approved="$4" expected_head="$5" fresh_checks="" missing_required="" ready_at="" state="" head="" pre_merge_sha="" merge_sha="" merge_error="" merge_error_file="" merge_status=1 pin_status=0 current_unit="" verified_by="" mstate i
+  if ! declare -F gh_commit_check_runs_invalidate >/dev/null 2>&1; then scheduler_scope_lib gh-key-cache || return 1; fi
   [[ "$approved" =~ $SHA_RE && "$expected_head" == "$approved" ]] || { say "merge worker PR#$pr skipped: candidate head is not the approved head"; return 1; }
   gh_commit_check_runs_invalidate "$approved"
   fresh_checks="$(tick_pr_check_runs "$approved" 2>/dev/null)" || { say "merge worker PR#$pr skipped: required-check result could not be revalidated"; return 1; }
