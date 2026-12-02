@@ -12,7 +12,7 @@ merge_lane_engine_pin_dry() {
 merge_lane_refusal_summary() {
   local text="$1" line
   while IFS= read -r line; do
-    if [[ "$line" == *'zf-pin-dry:'*'lander refused pin file set:'* ]]; then printf '%s\n' "$line"; return; fi
+    if [[ "$line" == *'zf-pin-dry: candidate preflight failed for sha='* ]]; then printf '%s\n' "$line"; return; fi
   done <<< "$text"
   text=${text//$'\n'/ }; text=${text//$'\t'/ }
   printf '%.300s\n' "$text"

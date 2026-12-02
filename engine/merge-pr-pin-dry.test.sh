@@ -5,7 +5,7 @@ source "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh"
 
 fixture="$test_env_root/merge-pr-pin-dry"
 repo="$fixture/repo"
-mkdir -p "$repo/engine/mac-autopilot" "$repo/engine/policies" "$repo/tools" "$fixture/helper"
+mkdir -p "$repo/engine/mac-autopilot" "$repo/engine/policies" "$repo/tools" "$repo/.agents/skills/engine-pin" "$repo/.zenoforge" "$fixture/helper"
 export GIT_AUTHOR_NAME='merge pin fixture' GIT_AUTHOR_EMAIL='merge-pin@example.invalid'
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 export PIN_GATE_CALLS="$fixture/pin.calls"
@@ -21,24 +21,29 @@ printf 'old\n' > "$repo/engine/land-direct-main-policy.sh"
 printf 'old\n' > "$repo/engine/land-direct-main-bootstrap.sh"
 printf 'old\n' > "$repo/engine/ordinary.sh"
 printf 'old\n' > "$repo/tools/pin-vecta.sh"
+printf 'old\n' > "$repo/.agents/skills/engine-pin/SKILL.md"
+printf '{}\n' > "$repo/.zenoforge/build.json"
 git -C "$repo" add .
 git -C "$repo" commit -qm 'fixture base'
 git clone -q --bare "$repo" "$fixture/origin.git"
 git -C "$repo" remote add origin "$fixture/origin.git"
 git -C "$repo" fetch -q origin main:refs/remotes/origin/main
 git -C "$repo" checkout -qb candidate
-cp "$MODEL_POLICY_TEST_REPO/tools/zf-pin-scope.py" "$MODEL_POLICY_TEST_REPO/tools/merge-pr-pin-dry.sh" "$fixture/helper/"
+cp "$MODEL_POLICY_TEST_REPO/tools/merge-pr-pin-dry.sh" "$fixture/helper/"
 source "$fixture/helper/merge-pr-pin-dry.sh"
 cat > "$fixture/helper/zf-pin-dry.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
+[[ $# == 4 ]] || exit 2
+[[ "$4" != "$AGENT_HOME/checkout" ]] || exit 3
 printf '%s\n' "$*" >> "$PIN_GATE_CALLS"
 if [[ "${PIN_GATE_ADVANCE_MAIN:-0}" == 1 ]]; then git --git-dir="$PIN_GATE_REMOTE" update-ref refs/heads/main "$PIN_GATE_NEW_MAIN"; fi
 if [[ "${PIN_GATE_REFUSE:-1}" == 1 ]]; then
-  printf 'zf-pin-dry: live lander refused file set: .zenoforge/build.json .zenoforge/build/intended-changes.tsv\nland-direct-main: fixture refusal\n' >&2
+  printf 'zf-pin-dry: candidate preflight failed: engine-owned pin policy refused\n' >&2
   exit 1
 fi
 SH
+export AGENT_HOME="$fixture/agent"
 
 merge_pr_root() { printf '%s\n' "$fixture/repo"; }
 gh_key_cache_repo() { printf 'ZenoWangzy/zenoforge\n'; }
@@ -48,7 +53,6 @@ merge_pr_prior_art_ok() { :; }
 merge_pr_bootstrap_ok() { :; }
 merge_pr_test_receipt_ok() { :; }
 merge_pr_size_ok() { :; }
-merge_pr_override_ok() { :; }
 merge_pr_suite_delete_ok() { :; }
 merge_pr_revert_ok() { :; }
 merge_pr_retarget_children() { :; }
@@ -86,9 +90,7 @@ for path in engine/land-direct-main.sh engine/land-direct-main-policy.sh engine/
   ((result != 0)) || fail "$path merged after the live lander refused"
   [[ -s "$PIN_GATE_CALLS" ]] || { cat "$fixture/result.log" >&2; fail "$path did not run the pin dry check"; }
   [[ ! -e "$fixture/merged" ]] || fail "$path reached merge after refusal"
-  grep -Fq '.zenoforge/build.json' "$fixture/result.log" || fail 'refusal omitted pin manifest'
-  grep -Fq '.zenoforge/build/intended-changes.tsv' "$fixture/result.log" || fail 'refusal omitted intended changes'
-  grep -Fq 'land-direct-main: fixture refusal' "$fixture/result.log" || fail 'refusal omitted the live lander message'
+  grep -Fq 'engine-owned pin policy refused' "$fixture/result.log" || fail 'refusal omitted engine-owned policy detail'
 done
 
 git -C "$repo" checkout -q -B candidate origin/main
@@ -114,8 +116,8 @@ PIN_GATE_REFUSE=0 try_change engine/land-direct-main.sh
 
 : > "$PIN_GATE_CALLS"
 PIN_GATE_REFUSE=1 try_change engine/ordinary.sh
-((result == 0)) || fail 'ordinary script change was unnecessarily sent through the pin dry check'
-[[ ! -s "$PIN_GATE_CALLS" ]] || fail 'ordinary script change ran the pin dry check'
+((result != 0)) || fail 'engine artifact change merged without the pin dry check'
+[[ -s "$PIN_GATE_CALLS" ]] || fail 'engine artifact change skipped the pin dry check'
 
 git -C "$repo" checkout -q -B future origin/main
 printf 'future main\n' >> "$repo/engine/ordinary.sh"
@@ -164,4 +166,14 @@ grep -Fq 'behind current engine main' "$fixture/stale.log" || fail 'stale head r
 [[ ! -s "$fixture/merged" ]] || fail 'stale PR head reached merge'
 grep -Fq "pin-dry-update-branch:$sha" "$fixture/stale.log" || fail 'stale head did not route the checked head for update'
 [[ ! -s "$PIN_UPDATE_CALLS" ]] || fail 'the pin check bypassed branch-update admission'
+
+: > "$PIN_GATE_CALLS"
+try_change .agents/skills/engine-pin/SKILL.md
+((result != 0)) || fail 'bundled engine skill change merged after the pin dry run refused'
+[[ -s "$PIN_GATE_CALLS" ]] || fail 'bundled engine skill change skipped the pin dry run'
+
+: > "$PIN_GATE_CALLS"
+try_change .zenoforge/build.json
+((result == 0)) || { cat "$fixture/result.log" >&2; fail 'product config was treated as an engine pin artifact change'; }
+[[ ! -s "$PIN_GATE_CALLS" ]] || fail 'product config ran the engine pin dry run'
 printf 'ok - merge admission checks pin-sensitive changes\n'

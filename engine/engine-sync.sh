@@ -1,46 +1,47 @@
 #!/usr/bin/env bash
-# Dispatch build operations to the target repository's configured hook.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-if [[ "${ZF_PIN_PATH:-}" == 1 && -x "$here/pin-build.sh" ]]; then
+if [[ "${ZF_PIN_PATH:-}" == 1 ]]; then
+  [[ -x "$here/pin-build.sh" ]] || {
+    echo 'engine-sync: pin-build.sh is missing or not executable for the engine pin path' >&2
+    exit 1
+  }
   case "${1:-}" in
     --build|--check|--preflight) exec bash "$here/pin-build.sh" "$@" ;;
   esac
-fi
-source "$here/config.sh"
-if [[ -z "${ZF_BUILD_ENGINE:-}" && -n "$ZF_ENGINE_CHANNEL" ]]; then
-  bash "$here/release/channel.sh" validate "$ZF_ENGINE_CHANNEL" >/dev/null || {
-    echo "engine-sync: unknown engine channel '$ZF_ENGINE_CHANNEL'" >&2
-    exit 2
-  }
-  ZF_BUILD_ENGINE=$ZF_ENGINE_CHANNEL
-  export ZF_BUILD_ENGINE
-fi
-state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
-pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
-if [[ -n "${ZF_PIN_PATH:-}" ]]; then
-  config="${ZF_CONFIG_ROOT:-}/build.json"
-  [[ -r "$config" ]] || { echo 'engine-sync: pinned build config not found' >&2; exit 1; }
+  engine=$(bash "$here/engine-pin.sh" desired) || { echo 'engine-sync: engine pin not found in Zenoforge host state' >&2; exit 1; }
+  hook_file="$here/pin-build.sh"
+  printf 'engine-sync: selected engine pin sha=%s\n' "$engine"
 else
+  source "$here/config.sh"
+  if [[ -z "${ZF_BUILD_ENGINE:-}" && -n "$ZF_ENGINE_CHANNEL" ]]; then
+    bash "$here/release/channel.sh" validate "$ZF_ENGINE_CHANNEL" >/dev/null || {
+      echo "engine-sync: unknown engine channel '$ZF_ENGINE_CHANNEL'" >&2
+      exit 2
+    }
+    ZF_BUILD_ENGINE=$ZF_ENGINE_CHANNEL
+    export ZF_BUILD_ENGINE
+  fi
+  state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
+  pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
   config=$(zf_config_file build.json) || { echo 'engine-sync: build.json not found' >&2; exit 1; }
-fi
-engine=$(bash "$here/engine-pin.sh" desired < "$config") || { echo 'engine-sync: engine pin not found' >&2; exit 1; }
-pin_config_dir=$(bash "$here/engine-pin.sh" config-dir "$engine" 2>/dev/null || true)
-if [[ -z "${ZF_BUILD_ENGINE:-}" && -f "$pin_file" && -d "$pin_config_dir" \
-  && -n "${_AGENT_CONFIG_ROOT_DERIVED:-}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ]]; then
-  current_engine=$(bash "$here/engine-pin.sh" current 2>/dev/null || true)
-  if [[ "$current_engine" != "$engine" ]]; then
-    ZF_CONFIG_ROOT=$pin_config_dir
-    export ZF_CONFIG_ROOT
-    config=$(zf_config_file build.json) || { echo 'engine-sync: pinned build config not found' >&2; exit 1; }
+  engine=$(bash "$here/engine-pin.sh" desired < "$config") || { echo 'engine-sync: engine pin not found' >&2; exit 1; }
+  pin_config_dir=$(bash "$here/engine-pin.sh" config-dir "$engine" 2>/dev/null || true)
+  if [[ -z "${ZF_BUILD_ENGINE:-}" && -f "$pin_file" && -d "$pin_config_dir" \
+    && -n "${_AGENT_CONFIG_ROOT_DERIVED:-}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ]]; then
+    current_engine=$(bash "$here/engine-pin.sh" current 2>/dev/null || true)
+    if [[ "$current_engine" != "$engine" ]]; then
+      ZF_CONFIG_ROOT=$pin_config_dir
+      export ZF_CONFIG_ROOT
+      config=$(zf_config_file build.json) || { echo 'engine-sync: pinned build config not found' >&2; exit 1; }
+    fi
+  fi
+  hook=$(jq -er '.hook | select(type == "string" and length > 0)' "$config")
+  hook_file="$ZF_REPO_DIR/$hook"
+  if [[ "$hook" == .zenoforge/* && -f "$ZF_CONFIG_ROOT/${hook#.zenoforge/}" ]]; then
+    hook_file="$ZF_CONFIG_ROOT/${hook#.zenoforge/}"
   fi
 fi
-hook=$(jq -er '.hook | select(type == "string" and length > 0)' "$config")
-hook_file="$ZF_REPO_DIR/$hook"
-if [[ "$hook" == .zenoforge/* && -f "$ZF_CONFIG_ROOT/${hook#.zenoforge/}" ]]; then
-  hook_file="$ZF_CONFIG_ROOT/${hook#.zenoforge/}"
-fi
-[[ "${ZF_PIN_PATH:-}" != 1 || ! -x "$here/pin-build.sh" ]] || hook_file="$here/pin-build.sh"
 export ZF_BUILD_ENGINE="$engine"
 engine_versions="$AGENT_HOME/engine-versions"
 engine_failed_marker() {
@@ -66,7 +67,7 @@ engine_version_was_live() {
 # #162 canary then watches the swap exactly as before. State lives beside the engine
 # versions, keyed by version id, so a gate runs once per id and survives a restart.
 engine_eval_runtime_dir() {
-  printf '%s' "${MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_SUPERVISOR_DIR:-$ZF_REPO_DIR/.scratch-supervisor}/autopi}"
+  printf '%s' "${MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_SUPERVISOR_DIR:-${ZF_REPO_DIR:-$AGENT_HOME}/.scratch-supervisor}/autopi}"
 }
 
 engine_eval_config() { # key, default → runtime config value for engine.eval_on_pin.<key>
@@ -86,7 +87,7 @@ engine_eval_log() { # event line without stamp → the scheduler log the canary 
 }
 
 engine_eval_inform_supervisor() { # live engine dir, key, message → one inbox line through the live engine's lib
-  AGENT_HOME="$AGENT_HOME" ZF_ENGINE_DIR="$1" ZF_REPO_DIR="$ZF_REPO_DIR" \
+  AGENT_HOME="$AGENT_HOME" ZF_ENGINE_DIR="$1" ZF_REPO_DIR="${ZF_REPO_DIR:-$AGENT_HOME}" \
     bash -c 'source "$ZF_ENGINE_DIR/lib.sh" && supervisor_inbox_append_once "$1" "$2"' \
     engine-sync "$2" "$3" || echo "engine-sync: supervisor inbox append failed for $2" >&2
 }
@@ -357,7 +358,7 @@ engine_eval_on_pin() { # new version dir/id, live engine dir/id, live ref, new r
     engine_eval_log "EVAL-START engine $new_id: stages=$stages_csv baseline=$baseline label=$label timeout=${timeout_min}m"
   else
     # Without a resolvable candidate identity the gate cannot run; the deadline still bounds the hold.
-    engine_eval_log "EVAL-HOLD engine $new_id: cannot resolve git identity for $new_ref in $ZF_REPO_DIR"
+    engine_eval_log "EVAL-HOLD engine $new_id: cannot resolve git identity for $new_ref in ${ZF_REPO_DIR:-$AGENT_HOME}"
   fi
   return 1
 }
@@ -432,7 +433,8 @@ fi
 
 if [[ "${1:-}" == --converge ]]; then
   live_link="$AGENT_HOME/engine-live"
-  autopi_link="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$ZF_REPO_DIR/.scratch-supervisor}/autopi-live"
+  sync_repo_dir=${ZF_REPO_DIR:-$AGENT_HOME}
+  autopi_link="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$sync_repo_dir/.scratch-supervisor}/autopi-live"
   old_engine_target="$(readlink -- "$live_link" 2>/dev/null || true)"
   old_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
   old_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"
@@ -445,10 +447,10 @@ if [[ "${1:-}" == --converge ]]; then
     old_engine_id="$(engine_version_id "$old_engine_dir")"
     new_engine_id="$(engine_version_id "$new_engine_dir")"
     if [[ -n "$old_engine_dir" && "$old_engine_id" != "$new_engine_id" ]]; then
-      ZF_ENGINE_DIR="$new_engine_dir" ZF_REPO_DIR="$ZF_REPO_DIR" AGENT_HOME="$AGENT_HOME" \
-        MAC_AUTOPILOT_ROOT="$ZF_REPO_DIR" \
-        MAC_AUTOPILOT_SUPERVISOR_DIR="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$ZF_REPO_DIR/.scratch-supervisor}" \
-        MAC_AUTOPILOT_RUNTIME_DIR="${MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_SUPERVISOR_DIR:-$ZF_REPO_DIR/.scratch-supervisor}/autopi}" \
+      ZF_ENGINE_DIR="$new_engine_dir" ZF_REPO_DIR="$sync_repo_dir" AGENT_HOME="$AGENT_HOME" \
+        MAC_AUTOPILOT_ROOT="$sync_repo_dir" \
+        MAC_AUTOPILOT_SUPERVISOR_DIR="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$sync_repo_dir/.scratch-supervisor}" \
+        MAC_AUTOPILOT_RUNTIME_DIR="${MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_SUPERVISOR_DIR:-$sync_repo_dir/.scratch-supervisor}/autopi}" \
         bash "$new_engine_dir/mac-autopilot/engine-canary.sh" record-swap \
           "$old_engine_id" "$new_engine_id" "$old_engine_target" "$new_engine_target" \
           "$old_autopi_target" "$new_autopi_target"

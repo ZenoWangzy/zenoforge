@@ -3,313 +3,103 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../engine" && pwd -P)/test-env.sh"
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-pin_script="$script_dir/pin-vecta.sh"
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/pin-vecta-test.XXXXXXXX")
-cleanup_pin_vecta_test() {
-  chmod -R u+w -- "$tmp" 2>/dev/null || :
-  rm -rf -- "$tmp"
-  test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
-}
-trap cleanup_pin_vecta_test EXIT
-mkdir -p "$tmp/bin" "$tmp/tmp"
+engine_dir=$(cd -- "$script_dir/../engine" && pwd -P)
+tmp="$test_env_root/pin-vecta"
+engine_repo="$tmp/engine"
+agent="$tmp/agent"
+state="$tmp/state"
+mkdir -p "$tmp/bin" "$tmp/tmp" "$engine_repo/engine" \
+  "$engine_repo/.agents/skills/code-review" "$engine_repo/.agents/skills/web-advisor-provider"
 export TMPDIR="$tmp/tmp" PATH="$tmp/bin:$PATH"
 
-fail() { echo "pin-vecta.test.sh: $*" >&2; exit 1; }
-ok() { echo "pin-vecta.test.sh: $*"; }
-target_manifest() {
-  local target=$1
-  find "$target/.git" -printf '%y %p %s %T@\n' | LC_ALL=C sort
-  find "$target/.git" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
-}
-assert_target_unchanged() {
-  local target=$1 bare=$2 before_head=$3 before_refs=$4 before_remote=$5 before_manifest=$6
-  [[ "$(git -C "$target" rev-parse HEAD)" == "$before_head" ]] || fail 'target HEAD changed'
-  [[ "$(git -C "$target" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)" == "$before_refs" ]] \
-    || fail 'target refs changed'
-  [[ "$(git --git-dir="$bare" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)" == "$before_remote" ]] \
-    || fail 'fixture VectA remote refs changed'
-  [[ "$(GIT_OPTIONAL_LOCKS=0 git -C "$target" status --porcelain)" == '' ]] || fail 'target checkout is dirty'
-  [[ "$(target_manifest "$target")" == "$before_manifest" ]] || fail 'target .git files changed'
-}
+fail() { printf 'pin-vecta.test.sh: %s\n' "$*" >&2; exit 1; }
+ok() { printf 'pin-vecta.test.sh: %s\n' "$*"; }
 
-cat > "$tmp/bin/systemd-run" <<'SYSTEMD'
+cat > "$tmp/bin/systemd-run" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-printf 'scope:%s\n' "$*" >> "${PIN_SCOPE_CALLS:?}"
 while (($#)) && [[ "$1" != -- ]]; do shift; done
-[[ $# -gt 1 ]] || exit 2
 shift
 exec "$@"
-SYSTEMD
-chmod +x "$tmp/bin/systemd-run"
-
-cat > "$tmp/bin/gh" <<'GH'
+SH
+cat > "$tmp/bin/gh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$*" >> "${PIN_GH_CALLS:?}"
-[[ ${1:-} == api && " $* " != *' -X '* ]] || { echo "unexpected gh write: $1 $2" >&2; exit 90; }
 printf '%s\n' '[{"workflow_runs":[]}]'
-GH
-chmod +x "$tmp/bin/gh"
-export GH="$tmp/bin/gh"
+SH
+chmod +x "$tmp/bin/systemd-run" "$tmp/bin/gh"
 
-engine_repo="$tmp/engine"
-git init -q --initial-branch=main "$engine_repo"
-git -C "$engine_repo" config user.name 'pin-vecta test'
-git -C "$engine_repo" config user.email 'pin-vecta@example.invalid'
-mkdir -p "$engine_repo/engine/hotfix"
-printf 'echo old one\necho shared line\n' > "$engine_repo/engine/hotfix/one.sh"
-printf 'echo old two\n' > "$engine_repo/engine/hotfix/two.sh"
-printf '{"value":"old"}\n' > "$engine_repo/engine/hotfix.json"
+cp "$engine_dir/engine-sync.sh" "$engine_dir/pin-build.sh" "$engine_dir/engine-pin.sh" "$engine_repo/engine/"
+cp -a "$engine_dir/publish-preflight" "$engine_repo/engine/"
+printf 'name: code-review\n' > "$engine_repo/.agents/skills/code-review/SKILL.md"
+printf 'name: web-advisor-provider\n' > "$engine_repo/.agents/skills/web-advisor-provider/SKILL.md"
+printf 'module.exports = {}\n' > "$engine_repo/.agents/skills/web-advisor-provider/ask.cjs"
+chmod +x "$engine_repo/engine/engine-sync.sh"
+git init -q "$engine_repo"
+git -C "$engine_repo" config user.name 'pin release fixture'
+git -C "$engine_repo" config user.email 'pin-release@example.invalid'
 git -C "$engine_repo" add -A
-git -C "$engine_repo" commit -qm 'fixture: old engine'
+git -C "$engine_repo" commit -qm 'engine release base'
 old_engine=$(git -C "$engine_repo" rev-parse HEAD)
-old_blob=$(git -C "$engine_repo" rev-parse HEAD:engine/hotfix/one.sh)
-printf 'echo engine-only line\necho shared line\n' > "$engine_repo/engine/hotfix/one.sh"
-printf 'echo engine-only line\n' > "$engine_repo/engine/hotfix/two.sh"
-printf '{"value":"new"}\n' > "$engine_repo/engine/hotfix.json"
-git -C "$engine_repo" add -A
-git -C "$engine_repo" commit -qm 'fixture: engine changes'
+
+printf 'candidate release input\n' > "$engine_repo/engine/release-input.json"
+git -C "$engine_repo" add engine/release-input.json
+git -C "$engine_repo" commit -qm 'engine release candidate'
 new_engine=$(git -C "$engine_repo" rev-parse HEAD)
-git init -q --bare "$tmp/engine-origin.git"
-git -C "$engine_repo" remote add origin "$tmp/engine-origin.git"
-git -C "$engine_repo" push -q -u origin main
 
-cat > "$tmp/bin/engine-sync" <<'SYNC'
-#!/usr/bin/env bash
-set -euo pipefail
-printf 'dispatcher:%s\n' "$*" >> "${PIN_CALLS:?}"
-case "${1:-}" in
-  --build)
-    engine_sha=$2
-    product_sha=$3
-    out_root=$5
-    version="$out_root/${engine_sha:0:12}-fixture"
-    mkdir -p "$version/engine/hotfix"
-    git -C "${ZF_LOCAL_CLONE:?}" show "$engine_sha:engine/hotfix.json" > "$version/engine/hotfix.json"
-    git -C "${ZF_LOCAL_CLONE:?}" show "$engine_sha:engine/hotfix/one.sh" > "$version/engine/hotfix/one.sh"
-    : > "$version/PACK-FILES"
-    printf 'id=%s\nzenoforge_sha=%s\nproduct_sha=%s\n' "${version##*/}" "$engine_sha" "$product_sha" > "$version/BUILD-INFO"
-    cat > "$version/engine/engine-sync.sh" <<'PREFLIGHT'
-#!/usr/bin/env bash
-set -euo pipefail
-printf 'candidate:%s\n' "$*" >> "${PIN_CALLS:?}"
-if [[ "${PIN_PREFLIGHT_CHANGED:-0}" == 1 ]]; then
-  if [[ -n "${3:-}" ]] && awk -F '\t' '$1 == "hotfix.json" && $2 ~ /^engine pin / && $3 ~ /^sha256:/ { found=1 } END { exit !found }' "$3"; then
-    echo 'publish-preflight: OK'
-    exit 0
-  fi
-  echo 'resolved-config-check: CHANGED hotfix.json: live engine aaaaaaaaaaaa -> new engine bbbbbbbbbbbb 123456789012' >&2
-  echo 'publish-preflight: resolved-config check failed' >&2
-  exit 1
-fi
-if [[ "${PIN_PREFLIGHT_FAIL:-0}" == 1 ]]; then
-  echo 'publish-preflight: fixture refusal' >&2
-  exit 1
-fi
-echo 'publish-preflight: OK'
-PREFLIGHT
-    chmod +x "$version/engine/engine-sync.sh"
-    chmod -R a-w "$version"
-    echo "engine-sync: built $version"
-    ;;
-  --check)
-    [[ -f "$2/BUILD-INFO" ]] || exit 1
-    echo "engine-sync: check OK $2"
-    ;;
-  --converge)
-    printf 'converge:%s\n' "$*" >> "${PIN_CALLS:?}"
-    ;;
-  *) echo "unexpected engine-sync mode: ${1:-<none>}" >&2; exit 2 ;;
-esac
-SYNC
-chmod +x "$tmp/bin/engine-sync"
+mkdir -p "$agent/engine-versions"
+AGENT_HOME="$agent" ZF_LOCAL_CLONE="$engine_repo" ZF_BUILD_ENGINE="$old_engine" ZF_PIN_PATH=1 \
+  bash "$engine_dir/engine-sync.sh" --build "$old_engine" --out "$agent/engine-versions" >/dev/null
+ln -s "engine-versions/$old_engine/engine" "$agent/engine-live"
+mkdir -p "$state"
+printf '%s\n' "$old_engine" > "$state/engine-pin"
 
-setup_target() {
-  local name=$1 with_gate=${2:-yes} bare="$tmp/$1-origin.git" target="$tmp/$1-target"
-  git init -q --bare "$bare"
-  git init -q --initial-branch=main "$target"
-  git -C "$target" config user.name 'pin-vecta fixture'
-  git -C "$target" config user.email 'pin-vecta@example.invalid'
-  mkdir -p "$target/.zenoforge/build/pack/scripts/agent/hotfix" "$target/.zenoforge/build/pack/scripts/zenoforge-pack"
-  printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$old_engine" > "$target/.zenoforge/build.json"
-  printf '#!/usr/bin/env bash\nexit 0\n' > "$target/.zenoforge/build/engine-sync.sh"
-  chmod +x "$target/.zenoforge/build/engine-sync.sh"
-  if [[ "$with_gate" == yes ]]; then
-    cat > "$target/.zenoforge/build/pack/scripts/zenoforge-pack/merge-lane-vecta-gate.test.sh" <<'GATE'
-#!/usr/bin/env bash
-set -euo pipefail
-printf 'gate:%s|%s|%s\n' "$PWD" "$(jq -r .engine "$ZF_REPO_DIR/.zenoforge/build.json")" "${PIN_EXPECTED_ENGINE:?}" >> "${PIN_CALLS:?}"
-[[ "$PWD" == "$ZF_REPO_DIR" ]]
-[[ "$(jq -r .engine "$ZF_REPO_DIR/.zenoforge/build.json")" == "$PIN_EXPECTED_ENGINE" ]]
-if [[ -n "${PIN_CAPTURE_PACK:-}" ]]; then
-  cat "$ZF_REPO_DIR/.zenoforge/build/pack/scripts/agent/hotfix/one.sh" > "$PIN_CAPTURE_PACK"
-fi
-echo 'VectA merge-lane gate: fixture passed'
-exit "${PIN_VECTA_GATE_STATUS:-0}"
-GATE
-    chmod +x "$target/.zenoforge/build/pack/scripts/zenoforge-pack/merge-lane-vecta-gate.test.sh"
-  fi
-  git -C "$target" add -A
-  git -C "$target" commit -qm 'fixture: initial VectA state'
-  git -C "$target" remote add origin "$bare"
-  git -C "$target" push -q -u origin main
-  printf '%s\n' "$target"
-}
-
-setup_agent() {
-  local name=$1 agent="$tmp/$1-agent"
-  mkdir -p "$agent/engine-versions/live/engine"
-  ln -s "engine-versions/live/engine" "$agent/engine-live"
-  printf '%s\n' "$agent"
-}
-
-state_home_for() { printf '%s/zenoforge-state/%s\n' "$tmp" "$1"; }
 run_pin() {
-  local calls=$1 scopes=$2 agent=$3 target=$4 name=${3##*/}
-  name=${name%-agent}
-  local engine_sha=${PIN_ENGINE_SHA:-$new_engine}
-  local preflight_changed=${PIN_PREFLIGHT_CHANGED:-0} preflight_fail=${PIN_PREFLIGHT_FAIL:-0}
-  local gate_status=${PIN_VECTA_GATE_STATUS:-0} capture_pack=${PIN_CAPTURE_PACK:-}
-  local state_home=$(state_home_for "$name")
-  mkdir -p "$state_home/engine-pin-configs/$old_engine"
-  cp -a -- "$target/.zenoforge/." "$state_home/engine-pin-configs/$old_engine/"
-  printf '%s\n' "$old_engine" > "$state_home/engine-pin"
-  shift 4
-  PIN_CALLS="$calls" PIN_SCOPE_CALLS="$scopes" PIN_GH_CALLS="$tmp/gh.calls" \
-    AGENT_HOME="$agent" ZF_STATE_HOME="$state_home" \
-    ZF_ENGINE_SYNC="$tmp/bin/engine-sync" PIN_EXPECTED_ENGINE="$engine_sha" \
-    PIN_PREFLIGHT_CHANGED="$preflight_changed" PIN_PREFLIGHT_FAIL="$preflight_fail" \
-    PIN_VECTA_GATE_STATUS="$gate_status" PIN_CAPTURE_PACK="$capture_pack" ZF_LOCAL_CLONE="$engine_repo" \
-    bash "$pin_script" "$engine_sha" "$target" "$@"
-}
-baseline() {
-  local target=$1 bare=$2
-  BEFORE_HEAD=$(git -C "$target" rev-parse HEAD)
-  BEFORE_REFS=$(git -C "$target" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
-  BEFORE_REMOTE=$(git --git-dir="$bare" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
-  BEFORE_MANIFEST=$(target_manifest "$target")
+  local sha="$1"
+  env -u ZF_REPO_DIR -u ZF_CONFIG_ROOT -u ZF_PIN_SNAPSHOT \
+    AGENT_HOME="$agent" ZF_STATE_HOME="$state" ZF_LOCAL_CLONE="$engine_repo" \
+    ZF_PIN_PATH=1 GH="$tmp/bin/gh" bash "$script_dir/pin-vecta.sh" "$sha" --engine-pin
 }
 
-gate_fail_target=$(setup_target gate-fail)
-gate_fail_agent=$(setup_agent gate-fail)
-gate_fail_calls="$tmp/gate-fail.calls"
-gate_fail_scopes="$tmp/gate-fail.scopes"
-: > "$gate_fail_calls" "$gate_fail_scopes" "$tmp/gh.calls"
-baseline "$gate_fail_target" "$tmp/gate-fail-origin.git"
-if ! PIN_VECTA_GATE_STATUS=1 run_pin "$gate_fail_calls" "$gate_fail_scopes" "$gate_fail_agent" "$gate_fail_target" --land > "$tmp/gate-fail.out" 2>&1; then
-  cat "$tmp/gate-fail.out" >&2
-  fail 'target gate status blocked the Zenoforge pin'
+if ! run_pin "$new_engine" > "$tmp/pin.out" 2>&1; then
+  cat "$tmp/pin.out" >&2
+  fail 'engine release pin failed without a target checkout'
 fi
-grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine" "$tmp/gate-fail.out" \
-  || fail 'pin did not complete without a target gate'
-! grep -q '^gate:' "$gate_fail_calls" || fail 'target gate ran during pin preparation'
-assert_target_unchanged "$gate_fail_target" "$tmp/gate-fail-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
-ok 'pin preparation does not run a target gate'
+grep -Fq "pin-vecta: selected sha=$new_engine active=$old_engine" "$tmp/pin.out" \
+  || fail 'pin did not report the selected engine SHA'
+grep -Fq 'pin-build: check OK' "$tmp/pin.out" || fail 'pin artifact was not checked'
+grep -Fq 'publish-preflight: OK' "$tmp/pin.out" || fail 'engine-owned publish preflight did not pass'
+[[ "$(cat "$state/engine-pin")" == "$new_engine" ]] || fail 'desired engine pin has the wrong SHA'
+[[ ! -e "$state/engine-pin-configs" ]] || fail 'pin preparation created a target config snapshot'
+[[ ! -e "$tmp/target" ]] || fail 'pin preparation created or mounted a target checkout'
+ok 'engine release pin uses no target checkout or config snapshot'
 
-direct_target=$(setup_target direct)
-direct_agent=$(setup_agent direct)
-direct_calls="$tmp/direct.calls"
-direct_scopes="$tmp/direct.scopes"
-: > "$direct_calls" "$direct_scopes" "$tmp/gh.calls"
-baseline "$direct_target" "$tmp/direct-origin.git"
-if ! run_pin "$direct_calls" "$direct_scopes" "$direct_agent" "$direct_target" > "$tmp/direct.out" 2>&1; then
-  cat "$tmp/direct.out" >&2
-  fail 'pin preparation failed'
+AGENT_HOME="$agent" ZF_LOCAL_CLONE="$engine_repo" ZF_BUILD_ENGINE="$new_engine" ZF_PIN_PATH=1 \
+  bash "$engine_dir/engine-sync.sh" --build "$new_engine" --out "$agent/engine-versions" >/dev/null
+ln -sfn "engine-versions/$new_engine/engine" "$agent/engine-live"
+if ! run_pin "$old_engine" > "$tmp/rollback.out" 2>&1; then
+  cat "$tmp/rollback.out" >&2
+  fail 'rollback pin failed without a target checkout'
 fi
-direct_worktree=$(sed -n 's/^pin-vecta: worktree=//p' "$tmp/direct.out" | tail -1)
-direct_out=$(sed -n 's/^pin-vecta: out=//p' "$tmp/direct.out" | tail -1)
-[[ -n "$direct_worktree" && ! -e "$direct_worktree" ]] || fail 'temporary target clone remained after pin preparation'
-[[ -n "$direct_out" && ! -e "$direct_out" ]] || fail 'temporary build output remained after pin preparation'
-grep -Fq 'pin-vecta: result=prepared landed=no' "$tmp/direct.out" || fail 'pin did not stop after preparation'
-build_line=$(grep -n '^dispatcher:--build ' "$direct_calls" | cut -d: -f1)
-check_line=$(grep -n '^dispatcher:--check ' "$direct_calls" | cut -d: -f1)
-preflight_line=$(grep -n '^candidate:--preflight ' "$direct_calls" | head -1 | cut -d: -f1)
-[[ -n "$build_line" && -n "$check_line" && -n "$preflight_line" ]] \
-  || fail 'build, check, or publish preflight was skipped'
-((build_line < check_line && check_line < preflight_line)) || fail 'pin preflight steps ran out of order'
-[[ $(wc -l < "$direct_scopes" | tr -d '[:space:]') == 3 ]] || fail 'bounded steps did not include build, check, and preflight'
-! grep -q '^gate:' "$direct_calls" || fail 'target gate ran during pin preparation'
-assert_target_unchanged "$direct_target" "$tmp/direct-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
-! grep -Eq '(^| )(pr|issue) (create|merge)|-X (POST|PATCH|DELETE)' "$tmp/gh.calls" || fail 'pin invoked a GitHub write'
-ok 'pin preparation builds and checks a scratch target without changing VectA'
+grep -Fq "pin-vecta: selected sha=$old_engine active=$new_engine" "$tmp/rollback.out" \
+  || fail 'rollback did not report its selected engine SHA'
+[[ "$(cat "$state/engine-pin")" == "$old_engine" ]] || fail 'rollback did not update the desired engine SHA'
+[[ ! -e "$tmp/target" ]] || fail 'rollback created or mounted a target checkout'
+ok 'rollback is prepared and verified from the engine release artifact'
 
-state_target=$(setup_target state)
-state_agent=$(setup_agent state)
-state_calls="$tmp/state.calls"
-state_scopes="$tmp/state.scopes"
-: > "$state_calls" "$state_scopes" "$tmp/gh.calls"
-baseline "$state_target" "$tmp/state-origin.git"
-if ! run_pin "$state_calls" "$state_scopes" "$state_agent" "$state_target" --engine-pin > "$tmp/state.out" 2>&1; then
-  cat "$tmp/state.out" >&2
-  fail 'external engine pin state update failed'
-fi
-state_home=$(state_home_for state)
-grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine location=$state_home/engine-pin" "$tmp/state.out" \
-  || fail 'pin did not report the Zenoforge host state path'
-[[ "$(cat "$state_home/engine-pin")" == "$new_engine" ]] || fail 'host pin state has the wrong SHA'
-[[ "$(jq -r .engine "$state_home/engine-pin-configs/$new_engine/build.json")" == "$new_engine" ]] \
-  || fail 'host config snapshot has the wrong engine SHA'
-[[ ! -e "$state_agent/engine-pin" && ! -e "$state_agent/engine-pin-configs" ]] || fail 'new pin state was written under the agent home'
-assert_target_unchanged "$state_target" "$tmp/state-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
-ok 'engine pin and config snapshot live in Zenoforge host state'
-
-changed_target=$(setup_target resolved-config)
-changed_agent=$(setup_agent resolved-config)
-changed_calls="$tmp/resolved-config.calls"
-changed_scopes="$tmp/resolved-config.scopes"
-: > "$changed_calls" "$changed_scopes" "$tmp/gh.calls"
-baseline "$changed_target" "$tmp/resolved-config-origin.git"
-if ! PIN_PREFLIGHT_CHANGED=1 run_pin "$changed_calls" "$changed_scopes" "$changed_agent" "$changed_target" --engine-pin > "$tmp/resolved-config.out" 2>&1; then
-  cat "$tmp/resolved-config.out" >&2
-  fail 'engine-owned changed config was not accepted with a host snapshot row'
-fi
-changed_state=$(state_home_for resolved-config)
-grep -Fq 'pin-vecta: recorded verified engine changes in the pin config snapshot:' "$tmp/resolved-config.out" \
-  || fail 'resolved config row was not recorded in host state'
-grep -Fq "engine pin $new_engine changes resolved config" "$changed_state/engine-pin-configs/$new_engine/build/intended-changes.tsv" \
-  || fail 'resolved config row was not included in the snapshot'
-[[ ! -e "$changed_target/.zenoforge/build/intended-changes.tsv" ]] || fail 'resolved config row was written to VectA'
-assert_target_unchanged "$changed_target" "$tmp/resolved-config-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
-ok 'verified intended config rows are stored with the Zenoforge snapshot'
-
-fail_target=$(setup_target preflight-fail)
-fail_agent=$(setup_agent preflight-fail)
-fail_calls="$tmp/preflight-fail.calls"
-fail_scopes="$tmp/preflight-fail.scopes"
-: > "$fail_calls" "$fail_scopes" "$tmp/gh.calls"
-baseline "$fail_target" "$tmp/preflight-fail-origin.git"
-set +e
-PIN_PREFLIGHT_FAIL=1 run_pin "$fail_calls" "$fail_scopes" "$fail_agent" "$fail_target" --land > "$tmp/preflight-fail.out" 2>&1
-fail_status=$?
-set -e
-((fail_status == 1)) || fail 'failed preflight did not refuse the pin'
-grep -Fq 'pin-vecta: refusing pin' "$tmp/preflight-fail.out" || fail 'failed preflight did not report a pin refusal'
-! grep -Fq 'add this row to' "$tmp/preflight-fail.out" || fail 'preflight suggested editing VectA intended changes'
-[[ "$(cat "$(state_home_for preflight-fail)/engine-pin")" == "$old_engine" ]] || fail 'failed preflight changed host pin state'
-assert_target_unchanged "$fail_target" "$tmp/preflight-fail-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
-ok 'failed preflight leaves both host pin and VectA unchanged'
-
-override_target=$(setup_target override)
-printf 'hotfix/one.sh\t%s\tPACK\toverride\n' "$old_blob" > "$override_target/.zenoforge/build/overrides.tsv"
-printf 'echo old one\necho shared line\necho local pack line\n' \
-  > "$override_target/.zenoforge/build/pack/scripts/agent/hotfix/one.sh"
-git -C "$override_target" add -A
-git -C "$override_target" commit -qm 'fixture: local pack override'
-git -C "$override_target" push -q origin main
-override_calls="$tmp/override.calls"
-override_scopes="$tmp/override.scopes"
-: > "$override_calls" "$override_scopes" "$tmp/gh.calls"
-baseline "$override_target" "$tmp/override-origin.git"
-if ! run_pin "$override_calls" "$override_scopes" "$(setup_agent override)" "$override_target" --engine-pin > "$tmp/override.out" 2>&1; then
-  cat "$tmp/override.out" >&2
-  fail 'clean three-way override merge failed in scratch target'
-fi
-grep -Fq 'pin-vecta: merged override hotfix/one.sh' "$tmp/override.out" || fail 'clean override merge was not reported'
-override_snapshot="$(state_home_for override)/engine-pin-configs/$new_engine"
-grep -Fq 'echo engine-only line' "$override_snapshot/build/pack/scripts/agent/hotfix/one.sh" || fail 'engine edit was missing from the pin snapshot'
-grep -Fq 'echo local pack line' "$override_snapshot/build/pack/scripts/agent/hotfix/one.sh" || fail 'local pack edit was missing from the pin snapshot'
-assert_target_unchanged "$override_target" "$tmp/override-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
-ok 'clean override merge is preflighted in scratch and leaves VectA unchanged'
+printf 'resolved-config\n' > "$engine_repo/engine/publish-preflight/pin-gates.tsv"
+git -C "$engine_repo" add engine/publish-preflight/pin-gates.tsv
+git -C "$engine_repo" commit -qm 'engine release policy contains a product gate'
+refused_engine=$(git -C "$engine_repo" rev-parse HEAD)
+status=0
+run_pin "$refused_engine" > "$tmp/refused.out" 2>&1 || status=$?
+[[ "$status" -eq 1 ]] || fail "engine-owned policy refusal had exit $status"
+grep -Fq "pin-vecta: selected sha=$refused_engine active=$new_engine" "$tmp/refused.out" \
+  || fail 'refusal did not report the selected engine SHA'
+grep -Fq 'publish-preflight: unsupported engine pin gate: resolved-config' "$tmp/refused.out" \
+  || fail 'refusal did not report the engine-owned policy reason'
+[[ "$(cat "$state/engine-pin")" == "$old_engine" ]] || fail 'refused pin changed the desired engine SHA'
+[[ ! -e "$tmp/target" ]] || fail 'refusal created or mounted a target checkout'
+ok 'engine-owned refusal preserves the desired pin and names the reason'
 
 printf 'pin-vecta.test.sh: PASS\n'

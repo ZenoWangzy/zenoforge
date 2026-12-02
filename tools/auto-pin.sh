@@ -70,7 +70,7 @@ sync_tool_clone() { # next -> 0 always
 
 # One pass: fetch, pin the oldest unpinned main commit. Returns 1 only when the checkout fails (the unit restarts the daemon).
 auto_pin_pass() {
-  local last next commit_time log rc pin_snapshot
+  local last next commit_time log rc
   local psi_file psi_avg60 psi_max psi_wait_secs psi_waited psi_wait_for
   mkdir -p "$logdir" || return 1
   git -C "$C" fetch -q origin main || { sleep "$idle"; return 0; }
@@ -119,17 +119,17 @@ auto_pin_pass() {
     fi
   fi
   rc=0
-  pin_snapshot="$ZF_STATE_HOME/engine-pin-configs/$next"
-  (cd "$C" && timeout 500 bash tools/pin-vecta.sh "$next" "$pin_snapshot" --engine-pin) >>"$log" 2>&1 || rc=$?
+  (cd "$C" && timeout 500 bash tools/pin-vecta.sh "$next" --engine-pin) >>"$log" 2>&1 || rc=$?
   if ((rc == 1)) && grep -Eq "already (pins|selects) ${next}([[:space:]]|$)" "$log"; then rc=0; fi
   if ((rc == 0)); then
-    AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_REPO_DIR="$pin_snapshot" ZF_CONFIG_ROOT="$pin_snapshot" \
-      ZF_PIN_PATH=1 ZF_PIN_BASE_ENGINE="$(cat "$ZF_STATE_HOME/engine-pin" 2>/dev/null || true)" ZF_LOCAL_CLONE="$C" \
-      timeout 280 bash "$C/engine/engine-sync.sh" --converge "$pin_snapshot" "$AGENT_HOME" >>"$log" 2>&1 \
+    env -u ZF_REPO_DIR -u ZF_CONFIG_ROOT -u ZF_PIN_SNAPSHOT \
+      AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_PIN_PATH=1 \
+      ZF_PIN_BASE_ENGINE="$(cat "$ZF_STATE_HOME/engine-pin" 2>/dev/null || true)" ZF_LOCAL_CLONE="$C" \
+      timeout 280 bash "$C/engine/engine-sync.sh" --converge "$AGENT_HOME" >>"$log" 2>&1 \
       || echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12}" >>"$log"
     timer_engine_dir="$(readlink -e -- "$AGENT_HOME/engine-live" 2>/dev/null || true)"
     if [[ -x "$timer_engine_dir/pipeline-timers.sh" ]]; then
-      AGENT_HOME="$AGENT_HOME" ZF_REPO_DIR="$C" ZF_CONFIG_ROOT="$pin_snapshot" ZF_ENGINE_DIR="$timer_engine_dir" \
+      AGENT_HOME="$AGENT_HOME" ZF_REPO_DIR="$C" ZF_CONFIG_ROOT="$C/.zenoforge" ZF_ENGINE_DIR="$timer_engine_dir" \
         ZF_PIN_PATH=1 \
         bash "$timer_engine_dir/pipeline-timers.sh" >>"$log" 2>&1 || {
           echo "$(date -u +%H:%M:%S) TIMER-CONVERGE-FAILED sha=$next" >>"$log"
@@ -150,7 +150,7 @@ auto_pin_pass() {
         sleep "${ZF_AUTO_PIN_RATE_SECS:-300}"; return 0
       fi
     fi
-    [[ -e $log.pin-fail-triaged ]] || AGENT_HOME=$AGENT_HOME bash "$C/tools/pin-fail-triage.sh" "$C" "$pin_snapshot" "$next" "$log" "$rc" || :
+    [[ -e $log.pin-fail-triaged ]] || AGENT_HOME=$AGENT_HOME bash "$C/tools/pin-fail-triage.sh" "$C" "$next" "$log" "$rc" || :
     # Fix forward: a failed pin must not stop the daemon, the next main commit carries the repair.
     while [[ ! -e $stop ]]; do
       sleep "$retry"; git -C "$C" fetch -q origin main || continue
@@ -163,23 +163,16 @@ auto_pin_pass() {
 auto_pin_converge_external_pin() {
   local pin_file=${ZF_ENGINE_PIN_FILE:-$ZF_STATE_HOME/engine-pin}
   local legacy_pin_file=${ZF_ENGINE_PIN_LEGACY_FILE:-$AGENT_HOME/engine-pin}
-  local helper="$C/engine/engine-pin.sh" snapshot desired current status=0
+  local helper="$C/engine/engine-pin.sh" desired current status=0
   [[ ( -f "$pin_file" || -f "$legacy_pin_file" ) && -f "$helper" ]] || return 0
-  if [[ -f "$pin_file" ]]; then
-    desired=$(cat -- "$pin_file") || return 1
-  else
-    desired=$(cat -- "$legacy_pin_file") || return 1
-  fi
-  [[ "$desired" =~ ^[0-9a-f]{40}$ ]] || return 1
-  snapshot=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" bash "$helper" config-dir "$desired") || return 1
-  [[ -f "$snapshot/build.json" ]] || return 1
-  desired=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= bash "$helper" desired < "$snapshot/build.json") || return 1
+  desired=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= bash "$helper" desired) || return 1
   current=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" bash "$helper" current 2>/dev/null || true)
   [[ "$desired" != "$current" ]] || return 0
   echo "$(date -u +%H:%M:%S) CONVERGE-EXTERNAL-PIN desired=${desired:0:12} active=${current:0:12}"
-  AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= ZF_REPO_DIR="$snapshot" ZF_CONFIG_ROOT="$snapshot" \
+  env -u ZF_REPO_DIR -u ZF_CONFIG_ROOT -u ZF_PIN_SNAPSHOT \
+    AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= \
     ZF_PIN_PATH=1 ZF_PIN_BASE_ENGINE="$current" ZF_LOCAL_CLONE="$C" \
-    timeout 280 bash "$C/engine/engine-sync.sh" --converge "$snapshot" "$AGENT_HOME" || status=$?
+    timeout 280 bash "$C/engine/engine-sync.sh" --converge "$AGENT_HOME" || status=$?
   if ((status != 0)); then
     echo "$(date -u +%H:%M:%S) CONVERGE-EXTERNAL-PIN-FAILED desired=${desired:0:12} rc=$status"
     return "$status"

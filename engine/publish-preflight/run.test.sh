@@ -55,4 +55,28 @@ git -C "$t/repo" add -A && git -C "$t/repo" commit -qm no-fork
 clean_ref=$(git -C "$t/repo" rev-parse HEAD)
 out=$(bash "$here/run.sh" "$t/live" "$t/new" "$t/repo" "$new_ref" "$clean_ref" "$t/intended.tsv" 2>&1) \
   || { echo "FAIL: advisor.json without batchRunner refused: $out"; exit 1; }
+
+pin_live="$t/pin-live"
+pin_new="$t/pin-new"
+mkdir -p "$pin_live/engine" "$pin_new/engine/publish-preflight"
+cp -a "$here" "$pin_new/engine/publish-preflight"
+cp "$here/unit-paths-check.sh" "$pin_new/engine/publish-preflight/"
+cp "$here/dropped-file-refs-check.py" "$pin_new/engine/publish-preflight/"
+cp "$here/suite-set-check.py" "$pin_new/engine/publish-preflight/"
+cp "$here/intended_changes.py" "$pin_new/engine/publish-preflight/"
+printf 'engine-only\n' > "$pin_live/engine/kept.sh"
+cp "$pin_live/engine/kept.sh" "$pin_new/engine/kept.sh"
+printf 'unit-paths\ndropped-file-refs\n' > "$pin_new/engine/publish-preflight/pin-gates.tsv"
+out=$(ZF_REPO_DIR="$t/no-target" ZF_CONFIG_ROOT="$t/no-target/.zenoforge" \
+  bash "$pin_new/engine/publish-preflight/run.sh" --engine-pin "$pin_live" "$pin_new" 2>&1) \
+  || { echo "FAIL: engine-only preflight without target checkout: $out"; exit 1; }
+grep -q 'publish-preflight: checking unit paths' <<<"$out" \
+  && grep -q 'publish-preflight: checking dropped file references' <<<"$out" \
+  && grep -q 'publish-preflight: OK' <<<"$out" || { echo "FAIL: engine-only preflight skipped engine policy: $out"; exit 1; }
+printf 'resolved-config\n' > "$pin_new/engine/publish-preflight/pin-gates.tsv"
+out=$(ZF_REPO_DIR="$t/no-target" ZF_CONFIG_ROOT="$t/no-target/.zenoforge" \
+  bash "$pin_new/engine/publish-preflight/run.sh" --engine-pin "$pin_live" "$pin_new" 2>&1) && \
+  { echo 'FAIL: engine-only preflight accepted a product gate'; exit 1; }
+grep -q 'publish-preflight: unsupported engine pin gate: resolved-config' <<<"$out" \
+  || { echo "FAIL: engine-only refusal did not name the gate: $out"; exit 1; }
 echo "run.test.sh: PASS"

@@ -2,24 +2,17 @@
 set -euo pipefail
 export ZF_GH_NO_CACHE=1
 
-usage() {
-  echo "usage: $0 <engine-sha> <pin-snapshot> [--land|--engine-pin]" >&2
-}
+usage() { echo "usage: $0 <engine-sha> [--land|--engine-pin]" >&2; }
 
-land=0
 engine_pin=0
 args=()
 for arg in "$@"; do
   case "$arg" in
-    --land) land=1 ;;
-    --engine-pin) engine_pin=1 ;;
+    --land|--engine-pin) engine_pin=1 ;;
     *) args+=("$arg") ;;
   esac
 done
-if ((${#args[@]} != 2 || land + engine_pin > 1)); then usage; exit 2; fi
-((land == 0)) || engine_pin=1
-export ZF_PIN_PATH=1
-export ZF_REVIEW_SKILL=${ZF_REVIEW_SKILL_PIN:-vecta-code-review}
+if ((${#args[@]} != 1)); then usage; exit 2; fi
 
 requested_engine_sha=${args[0]}
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -36,6 +29,8 @@ else
   echo 'pin-vecta: engine SHA must be a full SHA or a 7–39 digit prefix' >&2
   exit 2
 fi
+git -C "$engine_repo" cat-file -e "$engine_sha^{commit}" 2>/dev/null \
+  || { echo "pin-vecta: engine commit is unavailable: $engine_sha" >&2; exit 2; }
 
 command -v jq >/dev/null || { echo 'pin-vecta: jq is required' >&2; exit 2; }
 gh_bin=${GH:-gh}
@@ -46,7 +41,7 @@ command -v mktemp >/dev/null || { echo 'pin-vecta: mktemp is required for a fres
 
 main_ci_runs=$("$gh_bin" api --paginate --slurp \
   "repos/ZenoWangzy/zenoforge/actions/runs?head_sha=$engine_sha&branch=main&per_page=100") \
-  || { echo "pin-vecta: refusing pin: could not read zenoforge main CI runs for $engine_sha" >&2; exit 1; }
+  || { echo "pin-vecta: refusing pin sha=$engine_sha: could not read zenoforge main CI runs" >&2; exit 1; }
 if ! jq -e 'type == "array" and length > 0 and all(.[];
     type == "object" and (.workflow_runs | type == "array") and all(.workflow_runs[];
       type == "object" and (.name | type == "string") and (.head_sha | type == "string")
@@ -54,157 +49,61 @@ if ! jq -e 'type == "array" and length > 0 and all(.[];
       and (.status | type == "string") and has("conclusion")
       and (.conclusion == null or (.conclusion | type == "string"))))' \
     <<<"$main_ci_runs" >/dev/null 2>&1; then
-  echo "pin-vecta: refusing pin: could not read zenoforge main CI runs for $engine_sha as valid JSON" >&2
+  echo "pin-vecta: refusing pin sha=$engine_sha: main CI runs were not valid JSON" >&2
   exit 1
 fi
 
-# Founder ruling zenoforge-pin-does-not-wait-ci-2026-11-05: a completed red engine-tests or cli-tests
-# run never blocks the pin. The incident is filed by bell's zf_main_ci_scan (engine/mac-autopilot/zf-main-ci.sh),
-# not here; this only logs one PIN-ON-RED line per red workflow.
 red_runs=$(jq -r --arg sha "$engine_sha" '[.[] | .workflow_runs[]
   | select(.head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "failure"
       and (.name == "engine-tests" or .name == "cli-tests"))]
   | group_by(.name)[] | max_by(.run_number // 0) | [.name, (.html_url // "unknown")] | @tsv' <<<"$main_ci_runs") \
-  || { echo "pin-vecta: refusing pin: could not inspect zenoforge main CI runs for $engine_sha" >&2; exit 1; }
+  || { echo "pin-vecta: refusing pin sha=$engine_sha: could not inspect main CI runs" >&2; exit 1; }
 while IFS=$'\t' read -r red_workflow red_url; do
   [[ -n "$red_workflow" ]] || continue
   printf 'PIN-ON-RED sha=%s workflow=%s run=%s incident=zf_main_ci_scan\n' "$engine_sha" "$red_workflow" "$red_url"
 done <<<"$red_runs"
 
-pin_worktree=''
-candidate_engine_root=''
-out_root=''
-merge_stage=''
-pin_config_stage=''
-cleanup() {
-  [[ -z "$merge_stage" ]] || rm -rf -- "$merge_stage"
-  [[ -z "$pin_config_stage" ]] || rm -rf -- "$pin_config_stage"
-  if [[ -n "$out_root" ]]; then
-    chmod -R u+w -- "$out_root" 2>/dev/null || true
-    rm -rf -- "$out_root"
-  fi
-  [[ -z "$pin_worktree" ]] || rm -rf -- "$pin_worktree"
-  [[ -z "$candidate_engine_root" ]] || rm -rf -- "$candidate_engine_root"
-  return 0
-}
-trap cleanup EXIT
-worktree=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-vecta-snapshot.XXXXXXXX")
-pin_worktree=$worktree
 agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
-pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
-pin_config_root=${ZF_ENGINE_PIN_CONFIG_ROOT:-$state_home/engine-pin-configs}
-old_engine_sha=''
-if [[ -f "$pin_file" ]]; then
-  old_engine_sha=$(cat -- "$pin_file") || exit 1
-elif old_engine_sha=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" bash "$repo_root/engine/engine-pin.sh" current 2>/dev/null); then
-  :
-else
-  echo 'pin-vecta: current engine pin is unavailable' >&2
-  exit 2
-fi
-[[ "$old_engine_sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'pin-vecta: current engine pin is unavailable' >&2; exit 2; }
-source_snapshot=${ZF_ENGINE_PIN_SOURCE_CONFIG:-$pin_config_root/$old_engine_sha}
-[[ -d "$source_snapshot" ]] || { echo "pin-vecta: pin snapshot is missing: $source_snapshot" >&2; exit 2; }
-cp -a -- "$source_snapshot/." "$worktree/"
+active_engine_sha=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
+  bash "$repo_root/engine/engine-pin.sh" current 2>/dev/null) \
+  || { echo 'pin-vecta: current engine release is unavailable' >&2; exit 2; }
+[[ "$active_engine_sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'pin-vecta: current engine release is unavailable' >&2; exit 2; }
+printf 'pin-vecta: selected sha=%s active=%s\n' "$engine_sha" "$active_engine_sha"
 
-build_rel=build.json
-base_config=$(cat -- "$worktree/$build_rel") \
-  || { echo "pin-vecta: $build_rel is absent in the pin snapshot" >&2; exit 2; }
-hook=$(jq -er '.hook | select(type == "string" and length > 0)' <<<"$base_config") \
-  || { echo "pin-vecta: $build_rel has no build hook" >&2; exit 2; }
-hook_rel=${hook#.zenoforge/}
-overrides_rel="$(dirname -- "$hook_rel")/overrides.tsv"
-if [[ "$old_engine_sha" == "$engine_sha" ]]; then
-  echo "pin-vecta: engine pin state already pins $engine_sha" >&2
-  exit 1
-fi
-
-live_engine_sync=${ZF_ENGINE_SYNC:-$agent_home/engine-live/engine-sync.sh}
-if [[ "$live_engine_sync" != */* ]]; then
-  live_engine_sync=$(command -v -- "$live_engine_sync") \
-    || { echo "pin-vecta: engine-sync command not found: ${ZF_ENGINE_SYNC:-engine-sync}" >&2; exit 2; }
-fi
-[[ -f "$live_engine_sync" ]] || { echo "pin-vecta: live engine-sync is missing: $live_engine_sync" >&2; exit 2; }
-
-pin_engine_sync="$live_engine_sync"
-if ! grep -Fq 'ZF_PIN_PATH' "$live_engine_sync" || ! grep -Fq 'pin-build.sh' "$live_engine_sync"; then
-  candidate_engine_root=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-engine.XXXXXXXX")
-  if git -C "$engine_repo" archive "$engine_sha" engine/ | tar -x -C "$candidate_engine_root"; then
-    bootstrap_engine_sync="$candidate_engine_root/engine/engine-sync.sh"
-    [[ -x "$bootstrap_engine_sync" ]] && pin_engine_sync="$bootstrap_engine_sync"
+if [[ "$active_engine_sha" == "$engine_sha" ]]; then
+  if ((engine_pin)); then
+    AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" bash "$repo_root/engine/engine-pin.sh" write "$engine_sha"
+    printf 'pin-vecta: result=pin-state-updated sha=%s location=%s\n' "$engine_sha" "${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}"
   else
-    rm -rf -- "$candidate_engine_root"
-    candidate_engine_root=''
+    printf 'pin-vecta: result=prepared landed=no\n'
   fi
+  printf 'pin-vecta: engine release is already live sha=%s\n' "$engine_sha"
+  exit 0
 fi
 
-pack_agent_rel="build/pack/scripts/agent"
-short_sha=${engine_sha:0:12}
-merge_stage=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-merge.XXXXXXXX")
-merged_rows="$merge_stage/rows.tsv" # path <TAB> new engine blob, rows that were merged
-: > "$merged_rows"
-merge_fail() { echo "pin-vecta: refusing pin: override $1: $2" >&2; exit 1; }
-if table_text=$(cat -- "$worktree/$overrides_rel" 2>/dev/null); then
-  while IFS=$'\t' read -r ov_path ov_base _; do
-    [[ -n "$ov_path" && "$ov_path" != '#'* ]] || continue
-    ov_new=$(git -C "$engine_repo" rev-parse --verify -q "$engine_sha:engine/$ov_path" 2>/dev/null) \
-      || merge_fail "$ov_path" "the engine at $short_sha no longer has engine/$ov_path (deleted or moved); decide by hand, nothing was merged"
-    [[ "$ov_base" != "$ov_new" ]] || continue
-    n=$(wc -l < "$merged_rows"); n=${n//[[:space:]]/}
-    git -C "$engine_repo" cat-file blob "$ov_base" > "$merge_stage/$n.base" 2>/dev/null \
-      || merge_fail "$ov_path" "base blob $ov_base from $overrides_rel is unreadable in $engine_repo"
-    git -C "$engine_repo" cat-file blob "$ov_new" > "$merge_stage/$n.theirs" 2>/dev/null \
-      || merge_fail "$ov_path" "engine blob $ov_new is unreadable in $engine_repo"
-    cat -- "$worktree/$pack_agent_rel/$ov_path" > "$merge_stage/$n.ours" 2>/dev/null \
-      || merge_fail "$ov_path" "pack copy $pack_agent_rel/$ov_path is missing in the pin snapshot"
-    merge_rc=0
-    git merge-file -p "$merge_stage/$n.ours" "$merge_stage/$n.base" "$merge_stage/$n.theirs" \
-      > "$merge_stage/$n.merged" 2>/dev/null || merge_rc=$?
-    if ((merge_rc == 0)); then :
-    elif ((merge_rc < 128)); then
-      merge_fail "$ov_path" "three-way merge conflicts ($merge_rc hunk(s)) between the pack copy and engine ${ov_new:0:12}; resolve the pack copy by hand, nothing was merged"
-    else
-      merge_fail "$ov_path" "three-way merge failed (git merge-file exit $merge_rc)"
-    fi
-    if [[ "$ov_path" == *.sh ]]; then
-      bash -n "$merge_stage/$n.merged" 2>"$merge_stage/syntax.err" \
-        || merge_fail "$ov_path" "merged result fails bash -n: $(head -1 "$merge_stage/syntax.err"); nothing was merged"
-    fi
-    printf '%s\t%s\t%s\t%s\n' "$ov_path" "$ov_new" "$n" "$ov_base" >> "$merged_rows"
-  done <<<"$table_text"
-fi
-
-[[ -f "$worktree/$hook_rel" ]] || { echo "pin-vecta: build hook is missing in the pin snapshot: $hook" >&2; exit 2; }
-
-pin_tmp="$worktree/$build_rel.tmp.$$"
-jq -c --arg engine "$engine_sha" '.engine = $engine' "$worktree/$build_rel" > "$pin_tmp"
-mv -- "$pin_tmp" "$worktree/$build_rel"
-while IFS=$'\t' read -r ov_path ov_new n ov_base; do
-  cat -- "$merge_stage/$n.merged" > "$worktree/$pack_agent_rel/$ov_path"
-  # ENVIRON, not -v: awk -v would interpret backslash escapes in the path.
-  OV_P="$ov_path" OV_B="$ov_new" awk -F '\t' -v OFS='\t' \
-    '$1 == ENVIRON["OV_P"] { $2 = ENVIRON["OV_B"]; hit = 1 } { print } END { exit !hit }' \
-    "$worktree/$overrides_rel" > "$worktree/$overrides_rel.tmp.$$" \
-    || { echo "pin-vecta: refusing pin: override $ov_path: no row to update in $overrides_rel" >&2; exit 1; }
-  mv -- "$worktree/$overrides_rel.tmp.$$" "$worktree/$overrides_rel"
-  printf 'pin-vecta: merged override %s base=%s -> engine=%s (clean three-way merge)\n' \
-    "$ov_path" "${ov_base:0:12}" "${ov_new:0:12}"
-done < "$merged_rows"
-head_sha=$engine_sha
-
-# Use a unique root per invocation: engine-sync output dirs are immutable and a
-# repeat build under the same id would otherwise silently reuse the prior tree.
+release_root=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-engine-release.XXXXXXXX")
 out_root=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-vecta-out.XXXXXXXX")
-printf 'pin-vecta: worktree=%s\npin-vecta: out=%s\npin-vecta: head=%s\n' \
-  "$worktree" "$out_root" "$head_sha"
+cleanup() {
+  for root in "$out_root" "$release_root"; do
+    [[ -z "$root" || ! -d "$root" ]] && continue
+    find "$root" -depth -type d -exec chmod u+w -- {} + 2>/dev/null || true
+    rm -rf -- "$root"
+  done
+}
+trap cleanup EXIT
+git -C "$engine_repo" archive "$engine_sha" engine .agents/skills | tar -x -C "$release_root" \
+  || { echo "pin-vecta: refusing pin sha=$engine_sha: could not extract the engine release artifact" >&2; exit 1; }
+candidate_sync="$release_root/engine/engine-sync.sh"
+[[ -x "$candidate_sync" ]] || { echo "pin-vecta: refusing pin sha=$engine_sha: engine release has no executable engine-sync.sh" >&2; exit 1; }
+printf 'pin-vecta: release=%s out=%s\n' "$engine_sha" "$out_root"
 
-run_bounded_step() { # <step> <command> [args...]
+run_bounded_step() {
   local step="$1" status=0
   shift
-  if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree" ZF_PIN_SNAPSHOT="$worktree" ZF_PIN_PATH=1 \
-    AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" \
-    ZF_PREFLIGHT_LIVE_REF="$old_engine_sha" ZF_PIN_BASE_ENGINE="$old_engine_sha" \
+  if env -u ZF_REPO_DIR -u ZF_CONFIG_ROOT -u ZF_PIN_SNAPSHOT \
+    ZF_BUILD_ENGINE="$engine_sha" ZF_PIN_PATH=1 AGENT_HOME="$agent_home" \
+    ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" \
     systemd-run --user --scope -p TasksMax=300 -p MemoryMax=2G -- timeout 600 "$@" \
       >"$out_root/$step.log" 2>&1; then
     status=0
@@ -216,205 +115,33 @@ run_bounded_step() { # <step> <command> [args...]
 }
 
 build_status=0
-run_bounded_step build "$pin_engine_sync" --build "$engine_sha" "$head_sha" --out "$out_root" || build_status=$?
-
+run_bounded_step build bash "$candidate_sync" --build "$engine_sha" --out "$out_root" || build_status=$?
 version_dirs=()
 mapfile -t version_dirs < <(find "$out_root" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | LC_ALL=C sort)
-version_dir="$out_root"
-if ((${#version_dirs[@]} == 1)); then
-  version_dir=${version_dirs[0]}
-elif ((${#version_dirs[@]} > 1)); then
-  echo "pin-vecta: build left ${#version_dirs[@]} version dirs; --check and --preflight will run against the fresh root and the pin will not be published" >&2
+if (("${#version_dirs[@]}" != 1)); then
+  echo "pin-vecta: refusing pin sha=$engine_sha build_status=$build_status: release build left ${#version_dirs[@]} version directories (expected exactly 1)" >&2
+  exit 1
 fi
+version_dir=${version_dirs[0]}
+candidate_sync="$version_dir/engine/engine-sync.sh"
 
 check_status=0
-run_bounded_step check "$pin_engine_sync" --check "$version_dir" || check_status=$?
-
-intended_file="$worktree/build/intended-changes.tsv"
-preflight_args=(--preflight "$version_dir")
-[[ ! -f "$intended_file" ]] || preflight_args+=("$intended_file")
-candidate_engine_sync="$version_dir/engine/engine-sync.sh"
-preflight_runner=("$live_engine_sync" "${preflight_args[@]}")
-if [[ -f "$candidate_engine_sync" ]]; then
-  preflight_runner=(bash "$candidate_engine_sync" "${preflight_args[@]}")
-fi
+run_bounded_step check bash "$candidate_sync" --check "$version_dir" || check_status=$?
 preflight_status=0
-run_bounded_step preflight "${preflight_runner[@]}" || preflight_status=$?
-
-print_override_diagnostics() {
-  local table="$worktree/$overrides_rel" live_dir pack_map mismatch_file path expected actual orig pack_path diff_file lines_file pack_file shared_count changed_count
-  [[ -f "$table" ]] || return 0
-  live_dir=$(readlink -e -- "$agent_home/engine-live" 2>/dev/null || true)
-  pack_map=''
-  [[ -z "$live_dir" ]] || pack_map="$(dirname -- "$live_dir")/PACK-FILES"
-  mismatch_file="$out_root/override-paths.$$.tmp"
-  awk '/^override changed: / { sub(/^override changed: /, ""); sub(/;.*/, ""); print }' \
-    "$out_root/build.log" | LC_ALL=C sort -u > "$mismatch_file"
-  echo 'pin-vecta: override blob mismatch details:' >&2
-  while IFS= read -r path; do
-    [[ -n "$path" ]] || continue
-    expected=$(awk -F '\t' -v wanted="$path" '$1 == wanted { print $2; exit }' "$table")
-    actual=$(git -C "$engine_repo" rev-parse --verify -q "$engine_sha:engine/$path" 2>/dev/null || true)
-    [[ -n "$actual" && "$expected" == "$actual" ]] && continue
-    printf '  %s expected=%s actual=%s\n' "$path" "${expected:-missing}" "${actual:-missing}" >&2
-    orig=''
-    if [[ -r "$pack_map" ]]; then
-      orig=$(awk -F '\t' -v wanted="$path" '$2 == wanted { print $1; exit }' "$pack_map")
-    fi
-    pack_path=''
-    if [[ -n "$orig" ]]; then pack_path="build/pack/$orig"; fi
-    pack_file="$out_root/pack-copy.$$.tmp"
-    if [[ -z "$pack_path" ]] || ! cat -- "$worktree/$pack_path" > "$pack_file" 2>/dev/null; then
-      pack_path="build/pack/scripts/agent/$path"
-      if ! cat -- "$worktree/$pack_path" > "$pack_file" 2>/dev/null; then
-        printf '    pack copy shares changed lines: unknown (no PACK-FILES mapping or pack source)\n' >&2
-        continue
-      fi
-    fi
-    diff_file="$out_root/override-diff.$$.tmp"
-    lines_file="$out_root/override-lines.$$.tmp"
-    if ! git -C "$engine_repo" diff --no-ext-diff --unified=0 "$old_engine_sha" "$engine_sha" -- "engine/$path" > "$diff_file" 2>/dev/null; then
-      printf '    pack copy shares changed lines: unknown (engine diff unavailable)\n' >&2
-      continue
-    fi
-    grep -E '^[+-]' "$diff_file" | grep -Ev '^(\+\+\+|---)' > "$lines_file" || true
-    shared_count=0
-    changed_count=0
-    while IFS= read -r line; do
-      changed_count=$((changed_count + 1))
-      line=${line:1}
-      if grep -Fqx -- "$line" "$pack_file"; then shared_count=$((shared_count + 1)); fi
-    done < "$lines_file"
-    if ((changed_count == 0)); then
-      printf '    pack copy shares changed lines: unknown (no textual diff)\n' >&2
-    elif ((shared_count > 0)); then
-      printf '    pack copy shares changed lines: yes (%s/%s lines; %s)\n' \
-        "$shared_count" "$changed_count" "$pack_path" >&2
-    else
-      printf '    pack copy shares changed lines: no (0/%s lines; %s)\n' \
-        "$changed_count" "$pack_path" >&2
-    fi
-  done < "$mismatch_file"
-}
-
-print_intended_rows() {
-  local source=${1:-"$out_root/preflight.log"} line detail path reason new_hash scope
-  while IFS= read -r line; do
-    [[ "$line" == 'resolved-config-check: CHANGED '* ]] || continue
-    detail=${line#resolved-config-check: CHANGED }
-    path=${detail%%: live *}
-    [[ "$path" != "$detail" && -n "$path" ]] || continue
-    # The last field is the first 12 hex of the new resolved file's sha256. A content row survives main moving; an engine SHA row does not.
-    new_hash=${detail##* }
-    scope=$engine_sha
-    [[ "$new_hash" =~ ^[0-9a-f]{12}$ ]] && scope="sha256:$new_hash"
-    reason="engine pin $short_sha changes resolved config"
-    echo 'pin-vecta: pin refused; proposed host config row:' >&2
-    printf '%s\t%s\t%s\n' "$path" "$reason" "$scope" >&2
-  done < "$source"
-}
-
-engine_intended_rows() {
-  local source=$1 rows=$2 line detail path commit hash count=0
-  grep -q '^resolved-config-check: CHANGED ' "$source" || return 1
-  : > "$rows"
-  while IFS= read -r line; do
-    [[ "$line" == 'resolved-config-check: CHANGED '* ]] || continue
-    detail=${line#resolved-config-check: CHANGED }
-    path=${detail%%: live *}
-    [[ "$path" != "$detail" && "$path" != /* && "$path" =~ ^[A-Za-z0-9._/-]+$ ]] || return 1
-    case "/$path/" in */../*) return 1 ;; esac
-    if [[ -e "$worktree/$path" || -e "$worktree/build/pack/scripts/agent/$path" ]]; then
-      return 1
-    fi
-    [[ -r "$version_dir/PACK-FILES" ]] || return 1
-    if awk -F '\t' -v p="$path" '$2 == p { found = 1 } END { exit !found }' "$version_dir/PACK-FILES"; then
-      return 1
-    fi
-    [[ -f "$version_dir/engine/$path" ]] || return 1
-    git -C "$engine_repo" cat-file -e "$engine_sha:engine/$path" 2>/dev/null || return 1
-    commit=$(git -C "$engine_repo" log -1 --first-parent --format=%H "$old_engine_sha..$engine_sha" -- "engine/$path" 2>/dev/null) || return 1
-    [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || return 1
-    hash=$(sha256sum -- "$version_dir/engine/$path" | awk '{ print $1 }') || return 1
-    printf '%s\tengine pin %s changes resolved config\tsha256:%s\n' "$path" "$engine_sha" "$hash" >> "$rows"
-    count=$((count + 1))
-  done < "$source"
-  ((count > 0))
-}
-
-record_engine_intended_rows() {
-  local source=$1 rows=$2 backup="$out_root/intended-changes.before.$$" candidate="$out_root/intended-changes.candidate.$$"
-  local had_intended=0 retry_status=0
-  local -a retry_runner
-  engine_intended_rows "$source" "$rows" || return 1
-  if [[ -e "$intended_file" ]]; then
-    cp -- "$intended_file" "$backup" || return 1
-    had_intended=1
-    cp -- "$intended_file" "$candidate" || return 1
-  else
-    : > "$candidate"
-  fi
-  if [[ -s "$candidate" && -n "$(tail -c 1 "$candidate")" ]]; then
-    printf '\n' >> "$candidate" || return 1
-  fi
-  cat -- "$rows" >> "$candidate" || return 1
-  if ! cp -- "$candidate" "$intended_file"; then
-    if ((had_intended)); then cp -- "$backup" "$intended_file"; else rm -f -- "$intended_file"; fi
-    return 1
-  fi
-  retry_runner=("$pin_engine_sync" --preflight "$version_dir" "$intended_file")
-  if [[ -f "$candidate_engine_sync" ]]; then
-    retry_runner=(bash "$candidate_engine_sync" --preflight "$version_dir" "$intended_file")
-  fi
-  run_bounded_step preflight "${retry_runner[@]}" || retry_status=$?
-  if ((retry_status != 0)); then
-    if ((had_intended)); then cp -- "$backup" "$intended_file"; else rm -f -- "$intended_file"; fi
-    preflight_status=$retry_status
-    return 1
-  fi
-  preflight_status=0
-  echo 'pin-vecta: recorded verified engine changes in the pin config snapshot:'
-  sed 's/^/  /' "$rows"
-}
-
-if ((build_status != 0)) && { grep -q 'override guard failed\|override changed:' "$out_root/build.log"; }; then
-  print_override_diagnostics
-fi
-if ((preflight_status != 0)); then
-  original_preflight_log="$out_root/preflight-original.log"
-  auto_rows="$out_root/intended-changes.auto.tsv"
-  cp -- "$out_root/preflight.log" "$original_preflight_log"
-  if ! record_engine_intended_rows "$original_preflight_log" "$auto_rows"; then
-    print_intended_rows "$original_preflight_log"
-  fi
-fi
+run_bounded_step preflight bash "$candidate_sync" --preflight "$version_dir" || preflight_status=$?
 
 if ((build_status != 0 || check_status != 0 || preflight_status != 0)); then
-  printf 'pin-vecta: refusing pin build_status=%s check_status=%s preflight_status=%s\n' \
-    "$build_status" "$check_status" "$preflight_status" >&2
+  printf 'pin-vecta: refusing pin sha=%s build_status=%s check_status=%s preflight_status=%s\n' \
+    "$engine_sha" "$build_status" "$check_status" "$preflight_status" >&2
   exit 1
 fi
 
-printf 'pin-vecta: prepared pin sha=%s head=%s\n' "$engine_sha" "$head_sha"
+printf 'pin-vecta: prepared pin sha=%s\n' "$engine_sha"
 if ((engine_pin)); then
-  pin_config_root=${ZF_ENGINE_PIN_CONFIG_ROOT:-$state_home/engine-pin-configs}
-  pin_config_dir="$pin_config_root/$engine_sha"
-  if [[ ! -d "$pin_config_dir" ]]; then
-    mkdir -p -- "$pin_config_root"
-    chmod 700 -- "$pin_config_root"
-    pin_config_stage="$pin_config_root/.${engine_sha}.$$.$RANDOM"
-    mkdir -p -- "$pin_config_stage"
-    cp -a -- "$worktree/." "$pin_config_stage/"
-    if ! mv -T -- "$pin_config_stage" "$pin_config_dir"; then
-      rm -rf -- "$pin_config_stage"
-      pin_config_stage=''
-      [[ -d "$pin_config_dir" ]] || exit 1
-    else
-      pin_config_stage=''
-    fi
-  fi
-  AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" bash "$repo_root/engine/engine-pin.sh" write "$engine_sha"
-  printf 'pin-vecta: result=pin-state-updated sha=%s location=%s\n' "$engine_sha" "${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}"
+  AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
+    bash "$version_dir/engine/engine-pin.sh" write "$engine_sha"
+  printf 'pin-vecta: result=pin-state-updated sha=%s location=%s\n' \
+    "$engine_sha" "${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}"
   exit 0
 fi
 printf 'pin-vecta: result=prepared landed=no\n'

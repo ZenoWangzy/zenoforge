@@ -36,23 +36,28 @@ pin_agent="$test_env_root/pin-agent"
 pin_old=$(printf '1%.0s' {1..40})
 pin_next=$(printf '2%.0s' {1..40})
 pin_state="$pin_agent/state"
-pin_config="$pin_state/engine-pin-configs/$pin_next"
-mkdir -p "$pin_agent/engine-versions/$pin_old/engine" "$pin_agent/engine-versions/$pin_next/engine" "$pin_config/build"
+mkdir -p "$pin_agent/engine-versions/$pin_old/engine" "$pin_agent/engine-versions/$pin_next/engine"
 printf 'zenoforge_sha=%s\n' "$pin_old" > "$pin_agent/engine-versions/$pin_old/BUILD-INFO"
 printf 'zenoforge_sha=%s\n' "$pin_next" > "$pin_agent/engine-versions/$pin_next/BUILD-INFO"
 ln -s "engine-versions/$pin_old/engine" "$pin_agent/engine-live"
 printf '%s\n' "$pin_next" > "$pin_state/engine-pin"
-printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$pin_next" > "$pin_config/build.json"
-cat > "$pin_config/build/engine-sync.sh" <<'HOOK'
-#!/usr/bin/env bash
-printf '%s|%s\n' "$ZF_BUILD_ENGINE" "$ZF_CONFIG_ROOT"
-HOOK
-chmod +x "$pin_config/build/engine-sync.sh"
-mv -- "$target" "$test_env_root/target-hidden"
-result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_REPO_DIR="$pin_config" ZF_CONFIG_ROOT="$pin_config" \
-  ZF_PIN_PATH=1 "$here/engine-sync.sh" --converge 2>&1 || true)
-mv -- "$test_env_root/target-hidden" "$target"
-[[ "$result" != *"$pin_next|$pin_config"* ]]
+broken_engine="$test_env_root/broken-pin-engine"
+mkdir -p "$broken_engine"
+cp "$here/engine-sync.sh" "$here/engine-pin.sh" "$broken_engine/"
+cat > "$broken_engine/config.sh" <<'CONFIG'
+printf loaded > "$PIN_CONFIG_LOADED"
+ZF_ENGINE_CHANNEL=
+zf_config_file() { printf '%s/%s\n' "$ZF_CONFIG_ROOT" "$1"; }
+CONFIG
+if result=$(PIN_CONFIG_LOADED="$test_env_root/pin-config-loaded" AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" \
+  ZF_REPO_DIR="$target" ZF_CONFIG_ROOT="$target/.zenoforge" ZF_BUILD_ENGINE="$pin_next" ZF_PIN_PATH=1 \
+  bash "$broken_engine/engine-sync.sh" --converge 2>&1); then
+  echo 'FAIL: pin path without pin-build.sh fell through to the target hook' >&2
+  exit 1
+fi
+grep -Fq 'pin-build.sh is missing or not executable' <<<"$result" \
+  || { printf '%s\n' "$result" >&2; echo 'FAIL: incomplete pin artifact was not refused clearly' >&2; exit 1; }
+[[ ! -e "$test_env_root/pin-config-loaded" ]] || { echo 'FAIL: pin path loaded target config' >&2; exit 1; }
 explicit_config="$test_env_root/explicit-pin-config"
 mkdir -p "$explicit_config"
 printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_old" > "$explicit_config/build.json"
@@ -528,5 +533,56 @@ grep -Fq 'EVAL-SKIP engine candidate: returning to a previously live engine' "$G
   || { echo 'FAIL: eval ran on a return to a previously live engine' >&2; exit 1; }
 [[ ! -e "$GF_AGENT/engine-versions/.eval-on-pin-candidate.json" ]] \
   || { echo 'FAIL: previously-live return left eval gate state behind' >&2; exit 1; }
+
+release_repo="$test_env_root/pin-release"
+release_agent="$test_env_root/pin-release-agent"
+release_state="$test_env_root/pin-release-state"
+mkdir -p "$release_repo/engine" "$release_repo/.agents/skills/code-review" \
+  "$release_repo/.agents/skills/web-advisor-provider"
+cp "$here/engine-sync.sh" "$here/pin-build.sh" "$here/engine-pin.sh" "$release_repo/engine/"
+cp -a "$here/publish-preflight" "$release_repo/engine/"
+mkdir -p "$release_repo/engine/mac-autopilot"
+cat > "$release_repo/engine/mac-autopilot/engine-canary.sh" <<'CANARY'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$CANARY_CALLS"
+CANARY
+printf 'name: code-review\n' > "$release_repo/.agents/skills/code-review/SKILL.md"
+printf 'name: web-advisor-provider\n' > "$release_repo/.agents/skills/web-advisor-provider/SKILL.md"
+printf 'module.exports = {}\n' > "$release_repo/.agents/skills/web-advisor-provider/ask.cjs"
+chmod +x "$release_repo/engine/engine-sync.sh" "$release_repo/engine/mac-autopilot/engine-canary.sh"
+git init -q "$release_repo"
+git -C "$release_repo" config user.email 'engine-sync-release@example.invalid'
+git -C "$release_repo" config user.name 'engine sync release fixture'
+git -C "$release_repo" add -A
+git -C "$release_repo" commit -qm 'release base'
+release_old=$(git -C "$release_repo" rev-parse HEAD)
+printf 'candidate\n' > "$release_repo/engine/release-input.json"
+git -C "$release_repo" add engine/release-input.json
+git -C "$release_repo" commit -qm 'release candidate'
+release_new=$(git -C "$release_repo" rev-parse HEAD)
+mkdir -p "$release_agent/engine-versions" "$release_state"
+AGENT_HOME="$release_agent" ZF_LOCAL_CLONE="$release_repo" ZF_BUILD_ENGINE="$release_old" ZF_PIN_PATH=1 \
+  bash "$here/engine-sync.sh" --build "$release_old" --out "$release_agent/engine-versions" >/dev/null
+AGENT_HOME="$release_agent" ZF_LOCAL_CLONE="$release_repo" ZF_BUILD_ENGINE="$release_new" ZF_PIN_PATH=1 \
+  bash "$here/engine-sync.sh" --build "$release_new" --out "$release_agent/engine-versions" >/dev/null
+ln -s "engine-versions/$release_new/engine" "$release_agent/engine-live"
+printf '%s\n' "$release_old" > "$release_state/engine-pin"
+printf '{"old_id":"%s","new_id":"%s","swapped_at":"2026-12-01T00:00:00Z"}\n' \
+  "$release_old" "$release_new" > "$release_agent/engine-versions/.swap-history.jsonl"
+export CANARY_CALLS="$test_env_root/pin-release-canary.calls"
+unset ZF_REPO_DIR ZF_CONFIG_ROOT ZF_PIN_SNAPSHOT ZF_BUILD_ENGINE
+AGENT_HOME="$release_agent" ZF_STATE_HOME="$release_state" ZF_LOCAL_CLONE="$release_repo" ZF_PIN_PATH=1 \
+  MAC_AUTOPILOT_RUNTIME_DIR="$release_agent/runtime" bash "$here/engine-sync.sh" --converge "$release_agent" \
+  > "$test_env_root/pin-release-converge.out" 2>&1 || {
+  cat "$test_env_root/pin-release-converge.out" >&2
+  echo 'FAIL: engine-only rollback failed without a target checkout' >&2
+  exit 1
+}
+[[ "$(readlink -e "$release_agent/engine-live")" == "$release_agent/engine-versions/$release_old/engine" ]] \
+  || { echo 'FAIL: engine-only rollback did not select the requested release SHA' >&2; exit 1; }
+grep -Fq "engine-sync: converged engine-live $release_new -> $release_old" "$test_env_root/pin-release-converge.out" \
+  || { echo 'FAIL: rollback did not report selected and prior engine SHAs' >&2; exit 1; }
+grep -Fq 'record-swap' "$CANARY_CALLS" || { echo 'FAIL: engine-only rollback omitted the swap record' >&2; exit 1; }
 
 echo 'engine-sync.test.sh: canary, rollback and eval-on-pin PASS'

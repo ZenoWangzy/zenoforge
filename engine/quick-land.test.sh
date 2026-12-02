@@ -89,7 +89,7 @@ reset_fixture
 
 printf 'x\n' > engine/over.sh
 git add -A
-[[ -z "$(quick_land_refusal 1 "$pa")" ]] || fail 'an overridden file was refused before its pin dry run (founder 11-19: changes go live directly)'
+[[ -z "$(quick_land_refusal 1 "$pa")" ]] || fail 'an engine file was refused from direct main'
 # Focused tests (11-19, 47bc387): a focused path not named by a --test refuses; the 25-min scheduler suites are left to CI.
 QUICK_LAND_FOCUSED='printf %s\n engine/a.test.sh engine/mac-autopilot/scheduler-part-3.test.sh engine/b.test.mjs #'
 [[ "$(quick_land_missing_focused 'bash engine/a.test.sh')" == engine/b.test.mjs ]] || fail 'a focused test missing from --test was not named'
@@ -98,9 +98,6 @@ QUICK_LAND_FOCUSED='printf %s\n engine/a.test.sh engine/mac-autopilot/scheduler-
 QUICK_LAND_FOCUSED=false
 [[ "$(quick_land_commit_refusal 'bash engine/a.test.sh')" == 'focused-test-paths failed'* ]] || fail 'a failing focused selection was not a refusal'
 QUICK_LAND_FOCUSED=true # the fixture repos below have no focused-test-paths.mjs: select nothing
-[[ "$(quick_land_override_hit engine/over.sh)" == engine/over.sh ]] || fail 'the override table no longer names engine/over.sh, so no pin dry run would run'
-[[ "$(quick_land_override_hit engine/mac-autopilot/patched.sh)" == engine/mac-autopilot/patched.sh ]] || fail 'a file a VectA pack patch rewrites got no pin dry run (11-19 PIN-STALL)'
-[[ -z "$(quick_land_override_hit engine/mac-autopilot/other.sh)" ]] || fail 'a file no pack patch names was sent to the pin dry run'
 reset_fixture
 
 printf 'x\n' > engine/other.sh

@@ -330,4 +330,8 @@ Workers run with broad permissions by default. Codex runs in `danger-full-access
 A target may configure `.zenoforge/build.json` with `hook` (a path relative to
 its checkout) and `engine` (the pinned engine revision). `engine/engine-sync.sh`
 executes that hook with its build, check, or converge arguments and exports the
-pin as `ZF_BUILD_ENGINE`.
+pin as `ZF_BUILD_ENGINE` for regular product operation. Engine pin preparation
+uses the selected engine SHA to build an immutable artifact from `engine/` and
+`.agents/skills/`; the artifact's `publish-preflight/pin-gates.tsv` selects the
+engine-owned gates. Pin preparation, merge dry runs, and rollback do not load
+target `.zenoforge` configuration, pack files, or build hooks.

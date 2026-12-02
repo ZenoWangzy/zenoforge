@@ -19,8 +19,8 @@ exit "$(cat "$PIN_RC" 2>/dev/null || echo 0)"
 STUB
 cat > "$tmp/work/tools/pin-fail-triage.sh" <<'STUB'
 #!/usr/bin/env bash
-printf '%s %s\n' "$3" "$5" >> "$TRIAGE_CALLS"
-: > "$4.pin-fail-triaged"
+printf '%s %s\n' "$2" "$4" >> "$TRIAGE_CALLS"
+: > "$3.pin-fail-triaged"
 STUB
 commit() { echo "$1" > "$tmp/work/f"; g -C "$tmp/work" add -A; g -C "$tmp/work" commit -qm "$1"; g -C "$tmp/work" push -q origin main; g -C "$tmp/work" rev-parse HEAD; }
 c1=$(commit one)
@@ -28,7 +28,8 @@ g clone -q "$tmp/origin.git" "$tmp/clone"
 mkdir -p "$tmp/clone/engine"
 cat > "$tmp/clone/engine/engine-sync.sh" <<'SYNC'
 #!/usr/bin/env bash
-[[ "${ZF_PIN_PATH:-}" == 1 && "$ZF_REPO_DIR" == "$ZF_STATE_HOME/engine-pin-configs/"* ]] || exit 97
+[[ "${ZF_PIN_PATH:-}" == 1 && -z "${ZF_REPO_DIR:-}" && -z "${ZF_CONFIG_ROOT:-}" \
+  && "${1:-}" == --converge && "${2:-}" == "$AGENT_HOME" ]] || exit 97
 echo converge >> "$PIN_CALLS"
 exit "${CONVERGE_RC:-0}"
 SYNC
@@ -69,13 +70,8 @@ wait_for_pass_exit() {
 migration_home="$tmp/migration-agent"
 migration_active=$(printf '%040d' 1)
 migration_desired=$(printf '%040d' 2)
-mkdir -p "$migration_home/checkout/.zenoforge/build" \
-  "$migration_home/engine-versions/$migration_active/engine" \
-  "$migration_home/engine-versions/$migration_desired/engine" \
-  "$migration_home/engine-pin-configs/$migration_desired"
-printf '{"engine":"%s","hook":".zenoforge/build/engine-sync.sh"}\n' "$migration_active" \
-  > "$migration_home/checkout/.zenoforge/build.json"
-cp -a -- "$migration_home/checkout/.zenoforge/." "$migration_home/engine-pin-configs/$migration_desired/"
+mkdir -p "$migration_home/engine-versions/$migration_active/engine" \
+  "$migration_home/engine-versions/$migration_desired/engine"
 printf 'zenoforge_sha=%s\n' "$migration_active" > "$migration_home/engine-versions/$migration_active/BUILD-INFO"
 printf 'zenoforge_sha=%s\n' "$migration_desired" > "$migration_home/engine-versions/$migration_desired/BUILD-INFO"
 ln -s "engine-versions/$migration_active/engine" "$migration_home/engine-live"
@@ -106,7 +102,7 @@ auto_pin_pass > /dev/null; [[ $(last) == "$c4" ]] || fail "second pass did not p
 auto_pin_pass > /dev/null; [[ $(last) == "$c4" ]] || fail 'idle pass moved state'
 [[ $(grep -Fc "$c2 1" "$TRIAGE_CALLS") == 1 ]] || fail 'failed pin did not call triage once'
 ! grep -Fq "$c4 " "$TRIAGE_CALLS" || fail 'successful pin called triage'
-grep -Fq "$c4 $ZF_STATE_HOME/engine-pin-configs/$c4 --engine-pin" "$PIN_ARGS" || fail 'auto-pin did not publish through external engine-pin state'
+grep -Fq "$c4 --engine-pin" "$PIN_ARGS" || fail 'auto-pin did not publish the selected engine SHA'
 ! grep -qx wrapper "$PIN_CALLS" || fail 'a successful pin called the current live engine wrapper'
 [[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c2 $c4 converge " ]] || fail "calls: $(tr '\n' ' ' < "$PIN_CALLS")"
 # a batch of three merges since the last pin is pinned once, at the newest (ruling zenoforge-batch-land-2026-11-08)

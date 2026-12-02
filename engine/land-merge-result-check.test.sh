@@ -281,83 +281,18 @@ grep -Fq 'Push preflight passed:' "$fixture/unreferenced-doc.log" \
 grep -Fq 'preflight-only passed' "$fixture/unreferenced-doc.log" \
   || { cat "$fixture/unreferenced-doc.log" >&2; fail 'unreferenced [skip ci] doc did not pass'; }
 
-command git -C "$repo" checkout -q -B agent/issue-777 "$main"
-printf '{"engine":"pinned"}\n' > "$repo/.zenoforge/build.json"
-command git -C "$repo" add .zenoforge/build.json
-command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
-if ! run_skip_ci_policy > "$fixture/pin-only.log" 2>&1; then
-  cat "$fixture/pin-only.log" >&2
-  fail 'skip-ci policy refused a pin-only build manifest change'
-fi
-
-command git -C "$repo" checkout -q -B agent/issue-2017-pin-intended "$main"
+command git -C "$repo" checkout -q -B agent/issue-2173-legacy-pin "$main"
 mkdir -p "$repo/.zenoforge/build"
-printf '{"engine":"pinned","hook":"scripts/fixture-pin-hook.sh"}\n' > "$repo/.zenoforge/build.json"
-printf 'engine/config\tverified engine change\n' > "$repo/.zenoforge/build/intended-changes.tsv"
+printf '{"engine":"pinned"}\n' > "$repo/.zenoforge/build.json"
+printf 'engine/config\tlegacy target policy\n' > "$repo/.zenoforge/build/intended-changes.tsv"
 command git -C "$repo" add .zenoforge/build.json .zenoforge/build/intended-changes.tsv
 command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
-if ! FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/pin-intended.log" 2>&1; then
-  cat "$fixture/pin-intended.log" >&2
-  fail 'land-direct-main refused a pin with intended changes'
+if run_skip_ci_policy > "$fixture/legacy-pin.log" 2>&1; then
+  cat "$fixture/legacy-pin.log" >&2
+  fail 'legacy engine pin subject bypassed target-config test references'
 fi
-command git --git-dir="$remote" show main:.zenoforge/build.json | grep -Fq '"engine":"pinned"' \
-  || fail 'pin manifest did not land on the fixture main branch'
-command git --git-dir="$remote" show main:.zenoforge/build/intended-changes.tsv | grep -Fq 'verified engine change' \
-  || fail 'intended changes did not land on the fixture main branch'
-command git --git-dir="$remote" update-ref refs/heads/main "$main"
-command git -C "$repo" update-ref refs/remotes/origin/main "$main"
-
-command git -C "$repo" checkout -q -B agent/issue-2017-pin-extra-config "$main"
-printf '{"engine":"pinned"}\n' > "$repo/.zenoforge/build.json"
-cp "$fixture/model-policy-updated.json" "$repo/.zenoforge/model-policy.default.json"
-command git -C "$repo" add .zenoforge/build.json .zenoforge/model-policy.default.json
-command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
-if run_skip_ci_policy > "$fixture/pin-extra-config.log" 2>&1; then
-  cat "$fixture/pin-extra-config.log" >&2
-  fail 'skip-ci policy exempted a pin with another config file'
-fi
-grep -Fq 'changed file .zenoforge/build.json' "$fixture/pin-extra-config.log" \
-  || { cat "$fixture/pin-extra-config.log" >&2; fail 'extra-config pin refusal omitted the manifest'; }
-
-command git -C "$repo" checkout -q -B agent/issue-2017-pin-extra-file "$main"
-mkdir -p "$repo/.zenoforge/build"
-printf '{"engine":"pinned"}\n' > "$repo/.zenoforge/build.json"
-printf 'engine/config\tverified engine change\n' > "$repo/.zenoforge/build/intended-changes.tsv"
-printf 'An unreferenced guide\n' > "$repo/docs/unreferenced-guide.md"
-command git -C "$repo" add .zenoforge/build.json .zenoforge/build/intended-changes.tsv docs/unreferenced-guide.md
-command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
-if run_skip_ci_policy > "$fixture/pin-extra-file.log" 2>&1; then
-  cat "$fixture/pin-extra-file.log" >&2
-  fail 'skip-ci policy exempted a pin with intended changes and an extra file'
-fi
-grep -Fq 'changed file .zenoforge/build.json' "$fixture/pin-extra-file.log" \
-  || { cat "$fixture/pin-extra-file.log" >&2; fail 'extra-file pin refusal omitted the manifest'; }
-
-command git -C "$repo" checkout -q -B agent/issue-2017-pin-no-manifest "$main"
-mkdir -p "$repo/.zenoforge/build"
-printf 'engine/config\tverified engine change\n' > "$repo/.zenoforge/build/intended-changes.tsv"
-command git -C "$repo" add .zenoforge/build/intended-changes.tsv
-command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
-if run_skip_ci_policy > "$fixture/pin-no-manifest.log" 2>&1; then
-  cat "$fixture/pin-no-manifest.log" >&2
-  fail 'skip-ci policy exempted intended changes without the pin manifest'
-fi
-grep -Fq 'changed file .zenoforge/build/intended-changes.tsv' "$fixture/pin-no-manifest.log" \
-  || { cat "$fixture/pin-no-manifest.log" >&2; fail 'missing-manifest pin refusal omitted intended changes'; }
-
-command git -C "$repo" checkout -q -B agent/issue-778 "$main"
-printf '{"engine":"pinned"}\n' > "$repo/.zenoforge/build.json"
-printf 'Updated pin fixture\n' > "$repo/.agents/pin-fixture.md"
-command git -C "$repo" add .zenoforge/build.json .agents/pin-fixture.md
-command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
-if run_skip_ci_policy > "$fixture/pin-with-other-reference.log" 2>&1; then
-  cat "$fixture/pin-with-other-reference.log" >&2
-  fail 'skip-ci policy accepted a pin commit with another test-referenced file'
-fi
-grep -Fq 'changed file .agents/pin-fixture.md' "$fixture/pin-with-other-reference.log" \
-  || { cat "$fixture/pin-with-other-reference.log" >&2; fail 'mixed pin refusal omitted the additional file'; }
-grep -Fq 'packages/example/pin.test.mjs' "$fixture/pin-with-other-reference.log" \
-  || { cat "$fixture/pin-with-other-reference.log" >&2; fail 'mixed pin refusal omitted its test reference'; }
+grep -Fq 'changed file .zenoforge/build.json' "$fixture/legacy-pin.log" \
+  || { cat "$fixture/legacy-pin.log" >&2; fail 'legacy pin refusal omitted the target config'; }
 
 command git -C "$repo" checkout -q -B agent/issue-779 "$main"
 printf '# Folded Rules\n' > "$repo/lessons/RULES.md"

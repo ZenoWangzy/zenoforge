@@ -2,17 +2,31 @@
 set -euo pipefail
 unset ZF_INTENDED_WARNINGS_SUPPRESSED
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-if [[ $# -lt 5 || $# -gt 6 || ( $# -eq 6 && -z "$6" ) ]]; then
+engine_pin=0
+if [[ "${1:-}" == --engine-pin ]]; then
+  [[ $# == 3 ]] || { echo "usage: run.sh --engine-pin <live version dir> <new version dir>" >&2; exit 2; }
+  engine_pin=1
+  gate_file="$here/pin-gates.tsv"
+  live_version=$2
+  new_version=$3
+  target_repo=''
+  live_ref=''
+  new_ref=''
+  intended=()
+else
+  if [[ $# -lt 5 || $# -gt 6 || ( $# -eq 6 && -z "$6" ) ]]; then
   echo "usage: run.sh <live version dir> <new version dir> <target repo> <live ref> <new ref> [intended-change list]" >&2
   exit 2
+  fi
+  gate_file="$here/gates.tsv"
+  live_version=$1
+  new_version=$2
+  target_repo=$3
+  live_ref=$4
+  new_ref=$5
+  intended=()
+  [[ $# -eq 5 ]] || intended=("$6")
 fi
-live_version=$1
-new_version=$2
-target_repo=$3
-live_ref=$4
-new_ref=$5
-intended=()
-[[ $# -eq 5 ]] || intended=("$6")
 
 run_gate() {
   local gate="$1"
@@ -73,7 +87,11 @@ run_gate() {
 
 while IFS= read -r gate; do
   [[ -n "$gate" && "$gate" != \#* ]] || continue
+  if ((engine_pin)) && [[ "$gate" != unit-paths && "$gate" != dropped-file-refs ]]; then
+    echo "publish-preflight: unsupported engine pin gate: $gate" >&2
+    exit 1
+  fi
   run_gate "$gate" || exit $?
-done < "$here/gates.tsv"
+done < "$gate_file"
 
 echo "publish-preflight: OK"
