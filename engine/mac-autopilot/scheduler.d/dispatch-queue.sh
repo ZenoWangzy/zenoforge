@@ -1,10 +1,12 @@
 declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
+declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"
 # Per-row step timing for dispatch_pending: dmark charges the microseconds since the last mark to a named step, dispatch_steps_say logs
 # the pass's `dispatch detail steps` line (name=secs/count). All use dispatch_pending's locals (dynamic scope, like intake_mark).
 # dstep runs a command and marks it; dcapture does the same for `var="$(command)"`; both return the command's status, so the call sites
 # keep their `|| continue`. A row's unmarked skip, park or escalate path lands in after_<last step> at the next row's top.
 source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-timing.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/risk-tiered-review.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-runnable.sh"
 declare -F cpu_snapshot >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/cpu-profile.sh"
 dispatch_live_prime() { local started=$SECONDS; refresh_live_worker_cache; TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=$((SECONDS - started)); say "dispatch detail pass_live_census_secs=${TICK_LIVE_CENSUS_SECS}s"; dmark live_workers; }
 # checkout_pr_head 拒绝检出时（本地分支带未推送的修复提交）：分支严格领先 PR head 且含 origin/main 没有的提交就快进推送，
@@ -217,7 +219,8 @@ dispatch_pending_pass() {
     dmark advisor_harvest
   fi
   if dispatch_capacity_free; then
-    dispatch_pr_snapshot dispatch_pending && dispatch_issue_snapshot dispatch_pending || return 1
+    if declare -F dispatch_pr_snapshot >/dev/null; then dispatch_pr_snapshot dispatch_pending || return 1; fi
+    if declare -F dispatch_issue_snapshot >/dev/null; then dispatch_issue_snapshot dispatch_pending || return 1; fi
     [[ "$LIVE_WORKER_CACHE_UNTIL" != 0 ]] || dispatch_live_prime
   fi
   DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"
@@ -278,7 +281,7 @@ dispatch_pending_pass() {
       set_unit "$id" 'del(.dep_wait_delivery, .unpark_condition)' # satisfied: a later cache read must not park on it again
     fi
     dmark dep_marker
-    [[ "$(jqf -r '.hold_handoff_waiting // false' <<<"$u")" != false ]] && ! handoff_wait_stale "$id" && { dispatch_why "$id" hold-handoff; continue; }
+    dispatch_candidate_runnable "$u" "$id" handoff || { dispatch_why "$id" hold-handoff; continue; }
     # A run that ended blocked-on with no commit starts again only once its blocker clears: a hold handoff or requeue that frees it earlier
     # sends it back to blocked-external, where release_dependency_blocks frees it on delivery or routes a dead blocker (dead_blocker_resolve, dep_dead_sweep).
     if [[ "$stage" == implement-pending || "$stage" == repair-pending ]] && blocked_dep="$(unit_blocked_run_dep "$u")" \
@@ -291,8 +294,8 @@ dispatch_pending_pass() {
       dispatch_skip blocked-run; continue
     fi
     # supervisor-owned 热修单元只计数：评审/修复/复审都由热修 supervisor 会话自己派，这里不派任何 worker。
-    [[ "$(jqf -r '.supervisor_owned // false' <<<"$u")" != true ]] || { dispatch_skip supervisor-owned; continue; }
-    [[ -n "$(jqf -r '.advisor_pid // empty' <<<"$u")" ]] && { dispatch_skip advisor-running; continue; }
+    dispatch_candidate_runnable "$u" "$id" supervisor || { dispatch_skip supervisor-owned; continue; }
+    dispatch_candidate_runnable "$u" "$id" advisor || { dispatch_skip advisor-running; continue; }
     dmark row_gates
     # 慢拍：容量空出（如拍内有 worker 退出）时逐单元补一次 census；满载时不取。
     # refill 不在这里取 census：PR 车道候选先过 room_for（容量、足迹、优先级），
@@ -772,12 +775,23 @@ dispatch_pending() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_
     # The pass never ran, so no row skip counts it: it goes to the skip summary the refill line prints (dispatch-lock:N).
     [[ "$TICK_STEP_LOCK_RESULT" != skipped ]] || TICK_DISPATCH_SKIPS[dispatch-lock]=$(( ${TICK_DISPATCH_SKIPS[dispatch-lock]:-0} + 1 ))
   else
-    dispatch_pending_pass "$@" || rc=$?
+    dispatch_pending_pass_without_scheduler_lock "$@" || rc=$?
   fi
   LIVE_WORKER_CACHE_UNTIL=0; return "$rc"
+}
+dispatch_pending_pass_without_scheduler_lock() {
+  if dispatch_pending_scheduler_lock_owned; then
+    slow_call_yield dispatch_pending dispatch_pending_pass "$@"
+  else
+    dispatch_pending_pass "$@"
+  fi
+}
+dispatch_pending_scheduler_lock_owned() {
+  [[ "${SCHED_LOCK_HELD:-false}" == true && -n "${SCHED_LOCK:-}" && -d "$SCHED_LOCK" ]] || return 1
+  [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)" == "$BASHPID" ]]
 }
 dispatch_pending_pass_without_step_lock() {
   local TICK_STEP_LOCK_FD="${TICK_STEP_LOCK_FD:-}"
   tick_step_dispatch_pending_release_step_lock || return 1
-  dispatch_pending_pass "$@"
+  dispatch_pending_pass_without_scheduler_lock "$@"
 }

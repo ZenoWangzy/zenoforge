@@ -2,10 +2,45 @@
 # Dispatch build operations to the target repository's configured hook.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+if [[ "${ZF_PIN_PATH:-}" == 1 && -x "$here/pin-build.sh" ]]; then
+  case "${1:-}" in
+    --build|--check|--preflight) exec bash "$here/pin-build.sh" "$@" ;;
+  esac
+fi
 source "$here/config.sh"
-config=$(zf_config_file build.json) || { echo 'engine-sync: build.json not found' >&2; exit 1; }
+if [[ -z "${ZF_BUILD_ENGINE:-}" && -n "$ZF_ENGINE_CHANNEL" ]]; then
+  bash "$here/release/channel.sh" validate "$ZF_ENGINE_CHANNEL" >/dev/null || {
+    echo "engine-sync: unknown engine channel '$ZF_ENGINE_CHANNEL'" >&2
+    exit 2
+  }
+  ZF_BUILD_ENGINE=$ZF_ENGINE_CHANNEL
+  export ZF_BUILD_ENGINE
+fi
+state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
+pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
+if [[ -n "${ZF_PIN_PATH:-}" ]]; then
+  config="${ZF_CONFIG_ROOT:-}/build.json"
+  [[ -r "$config" ]] || { echo 'engine-sync: pinned build config not found' >&2; exit 1; }
+else
+  config=$(zf_config_file build.json) || { echo 'engine-sync: build.json not found' >&2; exit 1; }
+fi
+engine=$(bash "$here/engine-pin.sh" desired < "$config") || { echo 'engine-sync: engine pin not found' >&2; exit 1; }
+pin_config_dir=$(bash "$here/engine-pin.sh" config-dir "$engine" 2>/dev/null || true)
+if [[ -z "${ZF_BUILD_ENGINE:-}" && -f "$pin_file" && -d "$pin_config_dir" \
+  && -n "${_AGENT_CONFIG_ROOT_DERIVED:-}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ]]; then
+  current_engine=$(bash "$here/engine-pin.sh" current 2>/dev/null || true)
+  if [[ "$current_engine" != "$engine" ]]; then
+    ZF_CONFIG_ROOT=$pin_config_dir
+    export ZF_CONFIG_ROOT
+    config=$(zf_config_file build.json) || { echo 'engine-sync: pinned build config not found' >&2; exit 1; }
+  fi
+fi
 hook=$(jq -er '.hook | select(type == "string" and length > 0)' "$config")
-engine=$(jq -er '.engine | select(type == "string" and length > 0)' "$config")
+hook_file="$ZF_REPO_DIR/$hook"
+if [[ "$hook" == .zenoforge/* && -f "$ZF_CONFIG_ROOT/${hook#.zenoforge/}" ]]; then
+  hook_file="$ZF_CONFIG_ROOT/${hook#.zenoforge/}"
+fi
+[[ "${ZF_PIN_PATH:-}" != 1 || ! -x "$here/pin-build.sh" ]] || hook_file="$here/pin-build.sh"
 export ZF_BUILD_ENGINE="$engine"
 engine_versions="$AGENT_HOME/engine-versions"
 engine_failed_marker() {
@@ -93,11 +128,16 @@ engine_eval_state() { # state file, key=value... → atomic in-place update (num
 
 engine_eval_stages_for_pin() { # built version dir, live ref, new ref → comma-separated stages; empty when no stage surface is touched
   local dir="$1" paths stages stage csv=''
-  if ! paths="$(git -C "$ZF_REPO_DIR" diff --no-renames --name-only "$2" "$3" 2>/dev/null)"; then
+  if [[ -n "${ZF_PIN_PATH:-}" ]]; then
+    [[ -n "$2" && -n "${ZF_LOCAL_CLONE:-}" ]] || return 1
+    if ! paths="$(git -C "$ZF_LOCAL_CLONE" diff --no-renames --name-only "$2" "$3" 2>/dev/null)"; then
+      return 1
+    fi
+  elif ! paths="$(git -C "$ZF_REPO_DIR" diff --no-renames --name-only "$2" "$3" 2>/dev/null)"; then
     return 1
   fi
   [[ -r "$dir/engine/eval/decision-stages.sh" ]] || return 1
-  stages="$(bash "$dir/engine/eval/decision-stages.sh" --pin <<<"$paths")" || return 1
+  stages="$(bash "$dir/engine/eval/decision-stages.sh" --engine-pin <<<"$paths")" || return 1
   for stage in triage advisor implement review supervisor end-to-end; do
     grep -qw "$stage" <<<"$stages" && csv="${csv:+$csv,}$stage"
   done
@@ -130,16 +170,35 @@ engine_eval_valid_stages() { # comma-separated stages → 0 when every name is a
 
 engine_eval_gate_start() { # version dir, sha, tree, stages, baseline, label, seconds, report, log → background pid
   local dir="$1" sha="$2" tree="$3" stages="$4" baseline="$5" label="$6" seconds="$7" report="$8" log_file="$9"
+  local gate_repo="$dir"
   local -a gate=(node "$dir/engine/eval/decision-gate.mjs")
   # ZF_EVAL_GATE swaps the gate process itself, so tests exercise the state machine without model calls.
   [[ -z "${ZF_EVAL_GATE:-}" ]] || gate=(bash "$ZF_EVAL_GATE")
   local -a launcher=()
   command -v setsid >/dev/null 2>&1 && launcher=(setsid)
+  if [[ "${ZF_PIN_PATH:-}" == 1 ]]; then
+    gate_repo="$(mktemp -d "$engine_versions/.pin-eval.XXXXXXXX")" || return 1
+    if ! git -C "$ZF_LOCAL_CLONE" worktree add --quiet --detach "$gate_repo" "$sha" > "$log_file" 2>&1; then
+      rmdir "$gate_repo" 2>/dev/null || true
+      return 1
+    fi
+  fi
   (
     cd "$dir" || exit 1
+    if [[ "$gate_repo" != "$dir" ]]; then
+      export ZF_REPO_DIR="$gate_repo" ZF_ENGINE_DIR="$gate_repo/engine"
+      exec ${launcher[@]+"${launcher[@]}"} bash -c '
+        source_repo=$1 candidate_dir=$2 deadline=$3
+        shift 3
+        trap '\''git -C "$source_repo" worktree remove --force "$candidate_dir" || echo "engine-sync: eval worktree cleanup failed" >&2'\'' EXIT
+        timeout -k 30 "$deadline" "$@"
+      ' engine-eval "$ZF_LOCAL_CLONE" "$gate_repo" "$seconds" "${gate[@]}" \
+        --repo "$gate_repo" --sha "$sha" --tree "$tree" --stages "$stages" \
+        --baseline "$baseline" --label "$label" --subset --output "$report"
+    fi
     # The gate must outlive this converge tick; `timeout` bounds it at the configured deadline.
     exec ${launcher[@]+"${launcher[@]}"} timeout -k 30 "$seconds" "${gate[@]}" \
-      --repo "$dir" --sha "$sha" --tree "$tree" --stages "$stages" \
+      --repo "$gate_repo" --sha "$sha" --tree "$tree" --stages "$stages" \
       --baseline "$baseline" --label "$label" --subset --output "$report"
   ) > "$log_file" 2>&1 < /dev/null &
   printf '%s' "$!"
@@ -272,6 +331,10 @@ engine_eval_on_pin() { # new version dir/id, live engine dir/id, live ref, new r
   fi
   baseline="$(engine_eval_accepted_label "$live_id")"
   if [[ ! -s "$AGENT_HOME/eval/$baseline/results.json" ]]; then
+    if [[ "${ZF_PIN_PATH:-}" == 1 ]]; then
+      engine_eval_log "EVAL-SKIP engine $new_id: accepted baseline label $baseline for live engine $live_id is missing"
+      return 0
+    fi
     if [[ "$status" != waiting-baseline ]]; then
       engine_eval_state "$state" "engine=$new_id" "live_id=$live_id" "baseline=$baseline" status=waiting-baseline || return 1
       engine_eval_log "EVAL-HOLD engine $new_id: accepted baseline label $baseline for live engine $live_id is missing"
@@ -280,7 +343,11 @@ engine_eval_on_pin() { # new version dir/id, live engine dir/id, live ref, new r
   fi
   label="pin-$(tr -c 'A-Za-z0-9._-' '-' <<<"$new_id" | sed 's/-$//')"
   gate_sha="$new_ref"
-  gate_tree="$(git -C "$ZF_REPO_DIR" rev-parse "${gate_sha}^{tree}" 2>/dev/null || true)"
+  if [[ -n "${ZF_PIN_PATH:-}" && -n "${ZF_LOCAL_CLONE:-}" ]]; then
+    gate_tree="$(git -C "$ZF_LOCAL_CLONE" rev-parse "${gate_sha}^{tree}" 2>/dev/null || true)"
+  else
+    gate_tree="$(git -C "$ZF_REPO_DIR" rev-parse "${gate_sha}^{tree}" 2>/dev/null || true)"
+  fi
   engine_eval_state "$state" "engine=$new_id" "live_id=$live_id" "baseline=$baseline" "label=$label" \
     "stages=$stages_csv" "sha=$gate_sha" "tree=$gate_tree" "started_at=$now" status=running || return 1
   if [[ -n "$gate_tree" ]]; then
@@ -294,6 +361,18 @@ engine_eval_on_pin() { # new version dir/id, live engine dir/id, live ref, new r
   fi
   return 1
 }
+if [[ "${1:-}" == --pin-eval ]]; then
+  [[ $# == 2 && "${ZF_PIN_PATH:-}" == 1 ]] || { echo 'usage: engine-sync.sh --pin-eval <version dir>' >&2; exit 2; }
+  new_version_dir=$(cd -- "$2" 2>/dev/null && pwd -P) || exit 1
+  live_engine_dir=$(readlink -e -- "$AGENT_HOME/engine-live") || exit 1
+  live_ref=$(bash "$here/engine-pin.sh" current) || exit 1
+  new_version_id=$(basename -- "$new_version_dir")
+  previously_live=0
+  engine_version_was_live "$new_version_id" && previously_live=1
+  engine_eval_on_pin "$new_version_dir" "$new_version_id" "$live_engine_dir" "$(engine_version_id "$live_engine_dir")" \
+    "$live_ref" "$engine" "$previously_live"
+  exit $?
+fi
 if [[ "${1:-}" == --preflight ]]; then
   shift
   if [[ $# -lt 1 || $# -gt 2 || ( $# -eq 2 && -z "$2" ) ]]; then
@@ -358,7 +437,7 @@ if [[ "${1:-}" == --converge ]]; then
   old_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
   old_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"
   hook_status=0
-  ZF_ENGINE_SYNC_CONVERGE=1 "$ZF_REPO_DIR/$hook" "$@" || hook_status=$?
+  ZF_ENGINE_SYNC_CONVERGE=1 "$hook_file" "$@" || hook_status=$?
   new_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
   new_engine_target="$(readlink -- "$live_link" 2>/dev/null || true)"
   new_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"
@@ -377,4 +456,4 @@ if [[ "${1:-}" == --converge ]]; then
   fi
   exit "$hook_status"
 fi
-exec "$ZF_REPO_DIR/$hook" "$@"
+exec "$hook_file" "$@"

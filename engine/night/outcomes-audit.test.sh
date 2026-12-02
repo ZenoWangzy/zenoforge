@@ -6,7 +6,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/../lib.sh"
 source "$SCRIPT_DIR/outcomes-audit.sh"
 tmp="$(mktemp -d)"
-trap 'rm -rf -- "$tmp"' EXIT
+trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
 mkdir -p "$tmp/home/state"
 open_snapshot_requests="$tmp/open-snapshot-requests"
 slow_list_budgets="$tmp/slow-list-budgets"
@@ -417,7 +417,7 @@ clean_snapshot='[{"number":42001,"labels":[{"name":"needs-advisor"}]}]'
 assert_eq 'state-label-drift=0' "$(outcomes_state_label_drift "$tmp/home" "$clean_snapshot")" \
   'state-label reconciler accepts matching state'
 jq -n '{state:"concluded",released:true,run:{outcome:"merged"}}' > "$tmp/home/state/42001.json"
-released_snapshot='[{"number":42001,"labels":[{"name":"concluded"},{"name":"released"}]}]'
+released_snapshot='[{"number":42001,"labels":[{"name":"released"}]}]'
 assert_eq 'state-label-drift=0' "$(outcomes_state_label_drift "$tmp/home" "$released_snapshot")" \
   'state-label reconciler accepts released conclusion labels'
 jq -n '{state:"concluded",run:{outcome:"not-completed"}}' > "$tmp/home/state/42001.json"
@@ -585,8 +585,8 @@ CLOSED_JSON='[]'
 AWAITING_JSON='[]'
 OPEN_PRS_JSON='[]'
 OPEN_ISSUES_JSON='[{"number":42004,"title":"Release just completed","state":"OPEN","labels":[{"name":"awaiting-release"}]}]'
-ISSUE_VIEW_OVERRIDES='{"42004":{"number":42004,"title":"Release just completed","state":"OPEN","labels":[{"name":"concluded"},{"name":"released"}]}}'
-STATE_LABEL_BATCH_JSON='{"data":{"repository":{"i42004":{"number":42004,"state":"OPEN","labels":{"nodes":[{"name":"concluded"},{"name":"released"}],"pageInfo":{"hasNextPage":false}}}}}}'
+ISSUE_VIEW_OVERRIDES='{"42004":{"number":42004,"title":"Release just completed","state":"OPEN","labels":[{"name":"released"}]}}'
+STATE_LABEL_BATCH_JSON='{"data":{"repository":{"i42004":{"number":42004,"state":"OPEN","labels":{"nodes":[{"name":"released"}],"pageInfo":{"hasNextPage":false}}}}}}'
 printf '0\n' > "$issue_view_reads"
 : > "$state_label_batch_calls"
 : > "$state_label_batch_sizes"

@@ -3460,16 +3460,16 @@ build_codex_command review gpt-6-luna max pr-60 'p'
 
 # ---------- 模型解析：配置点名 model policy 禁用族 → 确定性跳过 + 日志告警（11-03：models.review=claude-haiku-5-5） ----------
 MODEL_POLICY_FILE=""; MODEL_POLICY_FORBIDDEN_FILE=""; MODEL_POLICY_FORBIDDEN_WORDS=()   # 回到引擎默认 policy（禁用的模型族）
-CFG="$(jq '.models.review=["claude-haiku-5-5","high"] | .models.review_fallback=["gpt-6-luna","max","fast"] | .models.implement_hotfix=["gpt-6.1-terra","high"] | .models.implement=["gpt-6-luna","max","fast"]' <<<"$CFG")"
+CFG="$(jq '.models.review=["claude-opus-4-5","high"] | .models.review_fallback=["gpt-6-luna","max","fast"] | .models.implement_hotfix=["gpt-6.1-terra","high"] | .models.implement=["gpt-6-luna","max","fast"]' <<<"$CFG")"
 rm -f "$A/.models-policy-warned"
 pick review && [[ "$PICK_MODEL" == gpt-6-luna && "$PICK_EFFORT" == max ]] \
   || fail "forbidden review family was not skipped to the deterministic fallback ($PICK_MODEL)"
-grep -q 'models.review=claude-haiku-5-5 is a forbidden family per model policy; skipping to the next key' "$LOG" \
+grep -q 'models.review=claude-opus-4-5 is a forbidden family per model policy; skipping to the next key' "$LOG" \
   || fail 'skipping a forbidden family at pick() was not logged'
 pick review && [[ "$PICK_MODEL" == gpt-6-luna ]] || fail 'forbidden-family resolution is not deterministic across calls'
 # 配置加载检查：坏组合一次性点名；同一配置状态不重复告警
 warn_forbidden_model_config
-grep -Eq 'config models name forbidden model families.*models.review=claude-haiku-5-5.*models.implement_hotfix=gpt-6.1-terra' "$LOG" \
+grep -Eq 'config models name forbidden model families.*models.review=claude-opus-4-5.*models.implement_hotfix=gpt-6.1-terra' "$LOG" \
   || fail 'config-load warning did not name every forbidden models.* key'
 warns_before="$(grep -c 'config models name forbidden model families' "$LOG")"
 warn_forbidden_model_config

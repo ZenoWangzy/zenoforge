@@ -193,15 +193,16 @@ unit_field() {
 }
 # hold_handoff_waiting outlives its hold when the issue leaves ready-for-agent (tracker, closed) with its episode unconsumed:
 # register_new_issues clears the flag only for ready-for-agent rows, so such a unit never dispatches again.
-handoff_wait_stale() { # unit id -> 0 after clearing the flag when no issue it waits on still has a live handoff episode
-  local id="$1" n live rc
+handoff_wait_stale() { local id="$1" n state episode episodes="" issues="" issue_label reason
   [[ "$(unit_field "$id" '.hold_handoff_lookup_pending // false')" != true ]] || return 1
   while read -r n; do
-    live="$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json" -r 'select(.state == "ready-for-agent" and (.scheduler_handoff.episode // "") != "") | "live"' 2>/dev/null)" && rc=0 || rc=$?
-    (( rc == 0 || rc == 64 )) && [[ -z "$live" ]] || return 1 # a live or unreadable state keeps the wait
+    state="$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json" -c '.' 2>/dev/null)" || return 1; jqf -e 'type == "object" and (.state | type) == "string"' <<<"$state" >/dev/null || return 1; jqf -e '.state == "ready-for-agent" and (.scheduler_handoff.episode // "") != ""' <<<"$state" >/dev/null && return 1
+    episode="$(jqf -r '.scheduler_handoff.episode // empty' <<<"$state")"; [[ -n "$episode" ]] || episode="issue-$n"; issues="${issues:+$issues,}#$n"; episodes="${episodes:+$episodes,}$episode"
   done < <(jqf -r --arg id "$id" '.units[] | select(.id == $id) | (.hold_handoff_wait_issues // [])[]' "$UNITS")
-  units_update --arg id "$id" '.units |= map(if .id == $id then del(.hold_handoff_wait_issues, .hold_handoff_waiting) else . end)' || return 1
-  say "handoff wait cleared unit=$id: no issue it waited on has a live handoff episode"
+  if [[ -z "$episodes" ]]; then units_update --arg id "$id" '.units |= map(if .id == $id then del(.hold_handoff_wait_issues, .hold_handoff_waiting) else . end)' || return 1; say "handoff wait cleared unit=$id: no issue it waited on has a live handoff episode"; return 0; fi; jqf -e --arg id "$id" --rawfile episode <(printf '%s' "$episodes") 'any(.units[]; .id==$id and ((.handoff_stale_retry.episode // "") == $episode))' "$UNITS" >/dev/null 2>&1 && return 1
+  [[ "$issues" == *,* ]] && issue_label="issues $issues" || issue_label="issue $issues"
+  reason="stale handoff wait for $issue_label (episode(s) $episodes); retry 1/1"; supervisor_handoff_retry "$id" "$episodes" "$reason" || return 1
+  say "handoff wait cleared unit=$id: no issue it waited on has a live handoff episode"; return 0
 }
 unit_retries() { # unit stage → 历史里该 stage 出现次数；verdict-missing 只数还没因为它升级过的（升级把重问预算花掉，裁决放回 review 后重新计，queue row 917）
   jqf -r --arg id "$1" --arg st "$2" '[.units[] | select(.id==$id) | (.history // []) as $h | ($h | to_entries[]
@@ -685,8 +686,6 @@ supervisor_budget_recut() { # id evidence decision park-reason recut-reason park
 
 # Row 131: three parks had no exit a machine could meet (cap default, repair breaker, budget park; 21 units, the oldest 229 h on 11-09).
 # Dead parks use the budget-recut route once per 24h; an arbitration-budget PR park gets one repair requeue and never requeues again.
-# Left alone: session-owned issues/PRs, supervisor_owned units, held or awaiting-release issues,
-# release writes in flight, non-stale tracker parents, and other park reasons (recut-refused and token hard park).
 DEAD_PARK_EXIT_PER_TICK="${DEAD_PARK_EXIT_PER_TICK:-3}"
 dead_park_exit() {
   local prs id class n=0 issue issue_state issue_json pr issue_repo="${REPO:-${ZF_REPO:-}}" u return_stage repair_result reopened_at
@@ -734,7 +733,7 @@ dead_park_exit() {
     set_unit "$id" "$(hist dead-park-exit "$class park has no automatic exit; sent to recut")" || continue
     say "dead park exit unit=$id class=$class"
     supervisor_budget_recut "$id" "dead park exit ($class)" null "dead park exit could not complete the recut route" "dead park exit recut" \
-      supervisor-budget-park supervisor-budget-recut true true
+      supervisor-budget-park supervisor-budget-recut true true; [[ "$class" != token-hard-park || "$(unit_field "$id" '.stage // empty')" == closed ]] || set_unit "$id" "$(park_fields token-hard-park 'never: no ruling refills a unit past the hard token line')" || :
   done < <(dead_park_exit_candidates "$prs")
 }
 

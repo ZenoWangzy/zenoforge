@@ -19,7 +19,7 @@ set -euo pipefail
 printf '%s\n' "$*" >> "$GH_CALL_LOG"
 if [[ "$1 ${2:-}" == 'api rate_limit' ]]; then
   graphql_remaining=5000
-  graphql_reset="$(($(date +%s) + 3600))"
+  graphql_reset="${GH_RATE_LIMIT_RESET_EPOCH:-$(( $(date +%s) + 3600 ))}"
   core_remaining=5000
   core_reset="$graphql_reset"
   if [[ -n "${GH_QUOTA_LINE:-}" ]]; then read -r graphql_remaining graphql_reset <<< "$GH_QUOTA_LINE"; fi
@@ -345,7 +345,7 @@ echo 'ok - REST fallback can retain the destination hold'
 printf '%s\n' '[[{"name":"needs-triage"},{"name":"focus"},{"name":"evidence-gate"}]]' > "$GH_LABELS_IN"
 state_merge 5314 '{"state":"needs-triage"}'
 issue_transition 5314 concluded conclude:deployed 2> "$AGENT_HOME/conclude.err"
-jq -e '.labels | index("concluded") != null and index("released") != null and index("evidence-gate") == null and index("focus") != null' \
+jq -e '.labels | index("released") != null and index("concluded") == null and index("evidence-gate") == null and index("focus") != null' \
   "$GH_LABELS_OUT" >/dev/null
 echo 'ok - REST fallback honors explicit evidence removal'
 
@@ -388,8 +388,7 @@ echo 'ok - non-GraphQL write failure never touches the REST fallback'
 # Primary GraphQL exhaustion writes one host-visible reset marker. Calls from
 # both wrappers stop before reaching gh, and the marker expiry reopens them.
 export GH_MODE=gql-quota
-export GH_RATE_LIMIT_RESET_AT="$(date -u -d '+45 minutes' '+%Y-%m-%dT%H:%M:%SZ')"
-export GH_RATE_LIMIT_RESET_EPOCH="$(date -u -d '+45 minutes' +%s)"
+export GH_RATE_LIMIT_RESET_EPOCH="$(( $(date -u +%s) + 45 * 60 ))"
 export GH_QUOTA_LINE="0 $GH_RATE_LIMIT_RESET_EPOCH"
 gql_marker="$AGENT_HOME/gh-rate-limit-until.graphql"
 rest_marker="$AGENT_HOME/gh-rate-limit-until.rest"
@@ -404,7 +403,7 @@ else
   quota_rc=$?
 fi
 [[ "$quota_rc" == 75 ]] || { echo "not ok - GraphQL exhaustion returned rc=$quota_rc, expected 75" >&2; exit 1; }
-expected_reset="$(date -u -d "$GH_RATE_LIMIT_RESET_AT" +%s)"
+expected_reset="$GH_RATE_LIMIT_RESET_EPOCH"
 actual_reset="$(cat "$gql_marker")"
 [[ "$actual_reset" == "$expected_reset" ]] || {
   echo "not ok - GraphQL marker reset=$actual_reset expected=$expected_reset" >&2

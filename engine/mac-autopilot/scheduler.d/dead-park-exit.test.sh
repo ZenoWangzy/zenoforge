@@ -117,11 +117,11 @@ ISSUE_STATES='{"9115":{"state":"on-hold","hold":{"holder":"head"}},"9163":{"stat
 
 # Dead park classes recut once; an arbitration-budget PR park gets one repair pass.
 dead_park_exit
-for id in issue-9101 issue-9103 issue-9104; do
+for id in issue-9101 issue-9103 issue-9104 issue-9107; do
   [[ "$(stage "$id")" == closed && "$(events "$id")" == *dead-park-exit,supervisor-budget-recut ]] || fail "$id did not exit through recut: $(unit_json "$id")"
 done
-[[ "$(sort "$ROUTES" | tr '\n' ' ')" == '9101 9103 9104 ' ]] || fail "routes were: $(cat "$ROUTES")"
-[[ "$(sort "$CLOSES" | tr '\n' ' ')" == '9101 9103 9104 ' ]] || fail "PR closes were: $(cat "$CLOSES")"
+[[ "$(sort "$ROUTES" | tr '\n' ' ')" == '9101 9103 9104 9107 ' ]] || fail "routes were: $(cat "$ROUTES")"
+[[ "$(sort "$CLOSES" | tr '\n' ' ')" == '9101 9103 9104 9107 ' ]] || fail "PR closes were: $(cat "$CLOSES")"
 [[ "$(jq -r '.units[] | select(.id == "issue-9101") | .history[-2].result' "$UNITS")" == 'cap-default park has no automatic exit; sent to recut' ]] || fail "exit event does not name the class"
 [[ "$(stage issue-9109)" == repair-pending && "$(events issue-9109)" == *supervisor-budget-park,supervisor-requeue \
     && "$(jq -r '.units[] | select(.id == "issue-9109") | .repair_hint' "$UNITS")" == 'R1 engine/sample.sh:12 — fix the reviewed finding' \
@@ -151,7 +151,7 @@ dead_park_exit
   || fail "a later arbitration-budget park repeated the one-shot repair: $(unit_json issue-9109)"
 
 # Owned, other-class and in-flight handoff units are untouched; the three above prove the pass ran.
-for id in issue-9102 issue-9105 issue-9106 issue-9107 issue-9108 issue-9110 issue-9111 issue-9112 issue-9113 issue-9114 issue-9115 issue-9163 issue-9164 issue-9165; do
+for id in issue-9102 issue-9105 issue-9106 issue-9108 issue-9110 issue-9111 issue-9112 issue-9113 issue-9114 issue-9115 issue-9163 issue-9164 issue-9165; do
   [[ "$(stage "$id")" == parked && "$(events "$id")" != *dead-park-exit* ]] || fail "$id must stay parked and untouched: $(unit_json "$id")"
 done
 [[ "$(stage issue-9162)" == repair-pending && "$(jq -r '[.units[] | select(.id == "issue-9162") | .history[] | select(.stage == "supervisor-requeue" and ((.result // "") | startswith("reopened over-cap repair pass:")))] | length' "$UNITS")" == 1 ]] \
@@ -236,6 +236,7 @@ make_salvage_worktree() {
   jq -c --arg id "issue-$id" --argjson issue "$id" '.units += [{id:$id,issue:$issue,branch:("agent/"+$id),stage:"parked",parked_reason:"supervisor-budget",history:[{stage:"supervisor-budget-park",result:"stop-loss budget",at:"2026-11-01T01:00:00Z"}]}]' "$UNITS" | write_state "$UNITS"
 }
 make_salvage_worktree 9116
+set_unit issue-9116 '.parked_reason="token-hard-park" | .history[-1].stage="token-park" | .history[-1].result="hard: 2400000 lifetime fresh tokens"'
 : > "$ROUTES"; : > "$PUSHES"; : > "$SAYS"; : > "$INBOX"
 dead_park_exit
 [[ "$(stage issue-9116)" == closed && "$(events issue-9116)" == *dead-park-exit,supervisor-budget-recut ]] || fail "salvaged worktree did not recut: $(unit_json issue-9116)"
@@ -340,9 +341,15 @@ dead_park_exit
 
 # A failed salvage push records its error in the park and never routes the issue.
 make_salvage_worktree 9117
+set_unit issue-9117 '.parked_reason="token-hard-park" | .history[-1].stage="token-park" | .history[-1].result="hard: 2400000 lifetime fresh tokens"'
 : > "$ROUTES"; : > "$PUSHES"; : > "$SAYS"; : > "$INBOX"
 SALVAGE_FAIL=true dead_park_exit
-[[ "$(stage issue-9117)" == parked && ! -s "$ROUTES" ]] || fail "failed salvage must stay parked: $(unit_json issue-9117)"
+[[ "$(stage issue-9117)" == parked && "$(jq -r '.units[] | select(.id == "issue-9117") | .parked_reason' "$UNITS")" == token-hard-park && ! -s "$ROUTES" ]] || fail "failed salvage must stay parked: $(unit_json issue-9117)"
 [[ "$(jq -r '.units[] | select(.id == "issue-9117") | .note' "$UNITS")" == *'stubbed salvage push failure'* ]] || fail "salvage push error missing from note: $(unit_json issue-9117)"
+pushes_before="$(wc -l < "$PUSHES")"
+dead_park_exit
+[[ "$(stage issue-9117)" == parked && "$(wc -l < "$PUSHES")" == "$pushes_before" \
+    && "$(jq -r '[.units[] | select(.id == "issue-9117") | .history[] | select(.stage == "dead-park-exit")] | length' "$UNITS")" == 1 ]] \
+  || fail "a token-hard-park salvage failure retried its one exit: $(unit_json issue-9117)"
 
 echo "dead-park-exit.test.sh ok"

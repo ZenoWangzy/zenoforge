@@ -8,6 +8,16 @@ trap 'rm -rf -- "$test_env_root"' EXIT
 fail() { printf 'not ok - %s\n' "$*" >&2; exit 1; }
 check() { [[ "$2" == "$3" ]] || fail "$1: got '$2', want '$3'"; printf 'ok - %s\n' "$1"; }
 
+channel_defaults=$(env -u ZF_ENGINE_CHANNEL -u ZF_ENGINE_CHANNEL_REMOTE AGENT_HOME="$test_env_root/channel-home" \
+  ZF_HOST_ID=fixture ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_REPO_DIR="$test_env_root/channel-target" \
+  bash -c 'source "$1/config.sh"; printf "%s|%s" "$ZF_ENGINE_CHANNEL" "${ZF_ENGINE_CHANNEL_REMOTE:-}"' _ "$SCRIPT_DIR")
+check "release channel defaults to no selection or remote override" "$channel_defaults" '|'
+channel_override=$(env AGENT_HOME="$test_env_root/channel-home" ZF_HOST_ID=fixture ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  ZF_REPO_DIR="$test_env_root/channel-target" ZF_ENGINE_CHANNEL=candidate \
+  ZF_ENGINE_CHANNEL_REMOTE=fixture://channels \
+  bash -c 'source "$1/config.sh"; printf "%s|%s" "$ZF_ENGINE_CHANNEL" "$ZF_ENGINE_CHANNEL_REMOTE"' _ "$SCRIPT_DIR")
+check "release channel settings accept factory environment overrides" "$channel_override" 'candidate|fixture://channels'
+
 timer_config="$test_env_root/timer-config"
 mkdir -p "$timer_config/host/scripts/agent/systemd" "$timer_config/engine/systemd" "$timer_config/target"
 printf 'host\n' > "$timer_config/host/scripts/agent/systemd/job.timer"
@@ -56,7 +66,7 @@ chmod +x "$factory/bin/gh"
 printf '%s\n' '{"prereqs":[]}' > "$factory/prereqs.json"
 env AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" \
   PATH="$factory/bin:$PATH" HOST_PREREQS_FILE="$factory/prereqs.json" PGTEST_URL='' NODE_HEALTH_JOURNALCTL=/bin/false \
-  python3 "$SCRIPT_DIR/mac-autopilot/node_health.py" --runtime "$factory/runtime" --audit "$factory/no-audit" \
+  python3 "$SCRIPT_DIR/mac-autopilot/health-live-fixture.py" node_health --runtime "$factory/runtime" --audit "$factory/no-audit" \
   --now 2026-10-19T12:00:00Z --json "$factory/health.json" >/dev/null
 check "health uses the host daily token budget" \
   "$(jq -r '.metrics[] | select(.id == "tokens.worker_per_day") | .healthy' "$factory/health.json")" 200

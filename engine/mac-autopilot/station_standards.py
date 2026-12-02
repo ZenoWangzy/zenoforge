@@ -279,7 +279,7 @@ def collect(now, units, runs, runtime, agent_home, cost_rows=(), alert=False):
     """The station metric values for one tick: time and tokens over 24 h, throughput per 24 h. alert=True appends STATION-OVER lines."""
     import station_health  # lazy: station_health imports node_health, which imports this module
     values, _, items = _window_values(now, WINDOW_HOURS, units, runs, runtime, agent_home, cost_rows,
-                                      station_health.outs(units, runtime, agent_home))
+                                      station_health.outs(units, runtime, agent_home, now))
     values.update(proof_browser_health.collect(runtime, agent_home, now - timedelta(hours=WINDOW_HOURS), now))
     if alert:
         over_bound(runtime, now, values, items)
@@ -289,7 +289,7 @@ def collect(now, units, runs, runtime, agent_home, cost_rows=(), alert=False):
 def collect_windows(now, units, runs, runtime, agent_home, cost_rows=()):
     """Short readings and one-hour change from the same station event, log and worker records."""
     import station_health
-    outs = station_health.outs(units, runtime, agent_home)
+    outs = station_health.outs(units, runtime, agent_home, now)
     periods = {hours: _window_values(now, hours, units, runs, runtime, agent_home, cost_rows, outs)
                for hours in (1, 6, 24)}
     previous = _window_values(now - timedelta(hours=1), 1, units, runs, runtime, agent_home, cost_rows, outs)
@@ -320,7 +320,7 @@ def samples(now, hours, units, runs, agent_home, runtime):
     """Raw per-item samples over `hours` (for measuring bounds): time and token lists, and daily out counts."""
     import station_health
     since = now - timedelta(hours=hours)
-    outs = station_health.outs(units, runtime, agent_home)
+    outs = station_health.outs(units, runtime, agent_home, now)
     raw = {"merge.wait_p50_min": [m for m, _ in gap_samples(units, since, now, GAP_EVENTS["merge"])],
            "ci.admission_p50_min": [m for m, _ in gap_samples(units, since, now, GAP_EVENTS["ci"])],
            "triage.tokens_per_issue_p50": [v for v, _ in triage_tokens_per_issue(agent_home, since, now)]}

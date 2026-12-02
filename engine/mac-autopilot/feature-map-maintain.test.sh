@@ -13,7 +13,16 @@ repo="$fixture/repo"
 export ZF_REPO_DIR="$repo" ZF_CONFIG_ROOT="$repo/.zenoforge" ZF_ENGINE_DIR="$engine_dir/engine"
 mkdir -p "$repo/.agents/skills/feature-map-check/features" "$repo/.zenoforge/state"
 printf '# Verify feature map\n' > "$repo/.agents/skills/feature-map-check/SKILL.md"
-printf '# Feature map\n' > "$repo/.agents/skills/feature-map-check/features/README.md"
+cat > "$repo/.agents/skills/feature-map-check/features/README.md" <<'EOF'
+# Feature map
+
+- [Chat](chat.md)
+- [Admin](admin.md)
+- [Ontology](ontology.md)
+EOF
+printf '# Chat\n' > "$repo/.agents/skills/feature-map-check/features/chat.md"
+printf '# Admin\n' > "$repo/.agents/skills/feature-map-check/features/admin.md"
+printf '# Ontology\n' > "$repo/.agents/skills/feature-map-check/features/ontology.md"
 
 node - "$repo/.zenoforge/state/feature-map.json" <<'NODE'
 const fs = require('node:fs');
@@ -31,6 +40,7 @@ const features = Object.fromEntries(ids.map((id) => [id, {
 }]));
 fs.writeFileSync(process.argv[2], JSON.stringify({ version: 1, features }, null, 2));
 NODE
+cp "$repo/.zenoforge/state/feature-map.json" "$fixture/feature-map-valid.json"
 
 [[ "$(jq '.features | length' "$repo/.zenoforge/state/feature-map.json")" == 23 ]] \
   || fail 'fixture must cover the 23 existing VectA feature-map entries'
@@ -49,6 +59,24 @@ clean="$(feature_map_selector_drift "$repo")" || fail 'clean feature map could n
 [[ -z "$clean" ]] || fail "clean run reported selector drift: $clean"
 echo 'feature-map selector clean: none'
 
+report="$(feature_map_drift_report "$repo")" || fail 'clean feature map drift report could not be read'
+[[ "$(jq -c '{missing,extra,duplicate,selector_outlier}' <<<"$report")" == \
+  '{"missing":[],"extra":[],"duplicate":[],"selector_outlier":[]}' ]] \
+  || fail "clean feature map drift report was not empty: $report"
+
+mv "$repo/.agents/skills/feature-map-check/features/chat.md" "$fixture/chat.md"
+printf '# Extra\n' > "$repo/.agents/skills/feature-map-check/features/extra.md"
+cat >> "$repo/.agents/skills/feature-map-check/features/README.md" <<'EOF'
+- [Missing](chat.md)
+- [Duplicate](admin.md)
+EOF
+drift_report="$(feature_map_drift_report "$repo")" || fail 'feature map drift report could not be read'
+[[ "$(jq -c '{missing,extra,duplicate}' <<<"$drift_report")" == \
+  '{"missing":["features/chat.md"],"extra":["features/extra.md"],"duplicate":["features/admin.md","features/chat.md"]}' ]] \
+  || fail "feature map index drift was not reported in sorted lists: $drift_report"
+[[ "$drift_report" != *"$repo"* && "$drift_report" != *'ZF_REPO_DIR'* ]] \
+  || fail "feature map drift report exposed an environment path: $drift_report"
+
 jq '.features["dispatch-sheet"].selector = "#injected-drift"' \
   "$repo/.zenoforge/state/feature-map.json" > "$fixture/feature-map.json"
 mv "$fixture/feature-map.json" "$repo/.zenoforge/state/feature-map.json"
@@ -58,9 +86,28 @@ drift="$(feature_map_selector_drift "$repo")" || fail 'drifted feature map could
   || fail "injected selector drift was not reported: $drift"
 printf '%s\n' "$drift"
 
-jq '.features["dispatch-sheet"].selector = "#chat-input"' \
-  "$repo/.zenoforge/state/feature-map.json" > "$fixture/feature-map.json"
-mv "$fixture/feature-map.json" "$repo/.zenoforge/state/feature-map.json"
+report="$(feature_map_drift_report "$repo")" || fail 'selector drift report could not be read'
+[[ "$(jq -r '.selector_outlier | length' <<<"$report")" == 1 ]] \
+  || fail "selector outlier was not included in the structured report: $report"
+[[ "$report" == *'dispatch-sheet'* && "$report" == *'#injected-drift'* ]] \
+  || fail "structured selector outlier omitted feature evidence: $report"
+
+printf '{\n' > "$repo/.zenoforge/state/feature-map.json"
+if feature_map_drift_report "$repo" >/dev/null; then
+  fail 'invalid feature map was accepted by the drift report'
+else
+  drift_report_rc=$?
+  [[ "$drift_report_rc" != 0 ]] || fail 'invalid feature map returned zero'
+fi
+mv "$fixture/chat.md" "$repo/.agents/skills/feature-map-check/features/chat.md"
+mv "$fixture/feature-map-valid.json" "$repo/.zenoforge/state/feature-map.json"
+cat > "$repo/.agents/skills/feature-map-check/features/README.md" <<'EOF'
+# Feature map
+
+- [Chat](chat.md)
+- [Admin](admin.md)
+- [Ontology](ontology.md)
+EOF
 clean="$(feature_map_selector_drift "$repo")" || fail 'restored feature map could not be read'
 [[ -z "$clean" ]] || fail 'restored clean feature map still reported drift'
 grep -Fq 'feature_map_maintenance_schedule' "$engine_dir/engine/mac-autopilot/scheduler.d/locks-views.sh" \

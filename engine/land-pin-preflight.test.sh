@@ -23,6 +23,7 @@ sed -n -e '/^land_cleanup_preflight_private_refs() {/,/^}/p' \
 grep -Fq "land_cleanup_preflight_private_refs' EXIT" "$land_script" || fail 'private ref cleanup is not tied to landing exit'
 land_preflight_private_refs=()
 land_preflight_private_repo=""
+land_script_dir="$script_dir"
 # shellcheck source=/dev/null
 source "$function_file"
 land_pin_preflight_verified_key=""
@@ -93,7 +94,7 @@ case "\${1:-}" in
     id="\${2:0:12}-fixture"
     version="\$5/\$id"
     mkdir -p "\$version/engine"
-    cp "\$engine_src/config.sh" "\$engine_src/engine-sync.sh" "\$version/engine/"
+    cp "\$engine_src/config.sh" "\$engine_src/engine-pin.sh" "\$engine_src/engine-sync.sh" "\$version/engine/"
     cp -a "\$engine_src/publish-preflight" "\$version/engine/"
     git -C "\$engine_repo" archive "\$2" engine | tar -x -C "\$version"
     printf 'id=%s\\nzenoforge_sha=%s\\nproduct_sha=%s\\n' "\$id" "\$2" "\$3" > "\$version/BUILD-INFO"
@@ -122,11 +123,12 @@ git clone --quiet "$repo" "$vecta_fail_repo"
 agent="$tmp/agent"
 export AGENT_HOME="$agent"
 mkdir -p "$agent/engine-versions"
+printf '%s\n' "$engine_v1" > "$agent/engine-pin"
 
 make_version() { # <version dir> <engine SHA> <product SHA>
   local dir="$1" pin="$2" product="$3"
   mkdir -p "$dir/engine"
-  cp "$script_dir/config.sh" "$script_dir/engine-sync.sh" "$dir/engine/"
+  cp "$script_dir/config.sh" "$script_dir/engine-pin.sh" "$script_dir/engine-sync.sh" "$dir/engine/"
   cp -a "$script_dir/publish-preflight" "$dir/engine/"
   git -C "$engine_repo" archive "$pin" engine | tar -x -C "$dir"
   printf 'zenoforge_sha=%s\nproduct_sha=%s\n' "$pin" "$product" > "$dir/BUILD-INFO"
@@ -206,7 +208,7 @@ status=0
 run_preflight "$base" "$head" "$tmp/calls-unlisted.log" || status=$?
 [[ "$status" -eq 1 ]] || fail "unlisted engine-owned file was not refused (exit $status): $(tail -8 "$out")"
 grep -Fq 'resolved-config-check: CHANGED prompts/supervisor-cap-triage.md' "$out" \
-  || fail 'publish preflight did not name the missing intended engine-owned prompt'
+  || fail "publish preflight did not name the missing intended engine-owned prompt: $(tail -8 "$out")"
 grep -Fq 'publish-preflight: resolved-config check failed' "$out" \
   || fail 'publish preflight did not report the resolved-config failure'
 grep -Fq 'next step: declare each engine-owned change in .zenoforge/build/intended-changes.tsv with a reason and a sha256:<first 12 hex of the new file hash> (preferred, survives main moving) or the matching engine SHA' "$out" \

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import usage_reader
+import health_history
 import ledger_history
 import worker_cost
 
@@ -260,11 +261,15 @@ def main():
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--runtime", required=True)
     parser.add_argument("--json", required=True)
+    parser.add_argument("--now")
     args, _ = parser.parse_known_args()
+    scorer = os.path.join(os.path.dirname(os.path.abspath(__file__)), "node_health.py")
+    if args.now:
+        return subprocess.run([sys.executable, scorer, *sys.argv[1:]], check=False).returncode
     stage = f"{args.json}.quota-{os.getpid()}"
     scorer_args = sys.argv[1:]
     scorer_args[scorer_args.index("--json") + 1] = stage
-    scorer = os.path.join(os.path.dirname(os.path.abspath(__file__)), "node_health.py")
+    scorer_args.append("--defer-history")
     result = subprocess.run([sys.executable, scorer, *scorer_args], check=False)
     if result.returncode:
         return result.returncode
@@ -285,6 +290,7 @@ def main():
     with open(stage, "w", encoding="utf-8") as output:
         json.dump(scorecard, output, ensure_ascii=False)
     os.replace(stage, args.json)
+    health_history.append(args.runtime, "node", now, scorecard)
     return 0
 
 
