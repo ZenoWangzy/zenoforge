@@ -208,7 +208,9 @@ gate_fail_target=$(setup_target gate-fail)
 gate_fail_agent=$(setup_agent gate-fail)
 gate_fail_calls="$tmp/gate-fail.calls"
 gate_fail_scopes="$tmp/gate-fail.scopes"
-: > "$gate_fail_calls" "$gate_fail_scopes" "$tmp/gh.calls"
+: > "$gate_fail_calls"
+: > "$gate_fail_scopes"
+: > "$tmp/gh.calls"
 baseline "$gate_fail_target" "$tmp/gate-fail-origin.git"
 if ! PIN_VECTA_GATE_STATUS=1 run_pin "$gate_fail_calls" "$gate_fail_scopes" "$gate_fail_agent" "$gate_fail_target" --land > "$tmp/gate-fail.out" 2>&1; then
   cat "$tmp/gate-fail.out" >&2
@@ -224,7 +226,9 @@ direct_target=$(setup_target direct)
 direct_agent=$(setup_agent direct)
 direct_calls="$tmp/direct.calls"
 direct_scopes="$tmp/direct.scopes"
-: > "$direct_calls" "$direct_scopes" "$tmp/gh.calls"
+: > "$direct_calls"
+: > "$direct_scopes"
+: > "$tmp/gh.calls"
 baseline "$direct_target" "$tmp/direct-origin.git"
 if ! run_pin "$direct_calls" "$direct_scopes" "$direct_agent" "$direct_target" > "$tmp/direct.out" 2>&1; then
   cat "$tmp/direct.out" >&2
@@ -251,7 +255,9 @@ state_target=$(setup_target state)
 state_agent=$(setup_agent state)
 state_calls="$tmp/state.calls"
 state_scopes="$tmp/state.scopes"
-: > "$state_calls" "$state_scopes" "$tmp/gh.calls"
+: > "$state_calls"
+: > "$state_scopes"
+: > "$tmp/gh.calls"
 baseline "$state_target" "$tmp/state-origin.git"
 if ! run_pin "$state_calls" "$state_scopes" "$state_agent" "$state_target" --engine-pin > "$tmp/state.out" 2>&1; then
   cat "$tmp/state.out" >&2
@@ -276,7 +282,9 @@ mkdir -p "$same_source"
 cp -a -- "$same_target/.zenoforge/." "$same_source/"
 same_calls="$tmp/same-sha.calls"
 same_scopes="$tmp/same-sha.scopes"
-: > "$same_calls" "$same_scopes" "$tmp/gh.calls"
+: > "$same_calls"
+: > "$same_scopes"
+: > "$tmp/gh.calls"
 baseline "$same_target" "$tmp/same-sha-origin.git"
 if ! PIN_CALLS="$same_calls" PIN_SCOPE_CALLS="$same_scopes" PIN_GH_CALLS="$tmp/gh.calls" \
   AGENT_HOME="$same_agent" ZF_STATE_HOME="$same_state" ZF_ENGINE_PIN_SOURCE_CONFIG="$same_source" \
@@ -306,7 +314,9 @@ cp -a -- "$fresh_target/.zenoforge/." "$fresh_source/"
 cp -a -- "$fresh_source/." "$engine_repo/.zenoforge/"
 fresh_calls="$tmp/fresh-host.calls"
 fresh_scopes="$tmp/fresh-host.scopes"
-: > "$fresh_calls" "$fresh_scopes" "$tmp/gh.calls"
+: > "$fresh_calls"
+: > "$fresh_scopes"
+: > "$tmp/gh.calls"
 baseline "$fresh_target" "$tmp/fresh-host-origin.git"
 [[ ! -e "$fresh_state/engine-pin" ]] || fail 'fresh host fixture unexpectedly has a pin file'
 if ! PIN_CALLS="$fresh_calls" PIN_SCOPE_CALLS="$fresh_scopes" PIN_GH_CALLS="$tmp/gh.calls" \
@@ -332,7 +342,9 @@ invalid_target=$(setup_target invalid-selection)
 invalid_agent=$(setup_agent invalid-selection)
 invalid_calls="$tmp/invalid-selection.calls"
 invalid_scopes="$tmp/invalid-selection.scopes"
-: > "$invalid_calls" "$invalid_scopes" "$tmp/gh.calls"
+: > "$invalid_calls"
+: > "$invalid_scopes"
+: > "$tmp/gh.calls"
 baseline "$invalid_target" "$tmp/invalid-selection-origin.git"
 if PIN_ENGINE_SELECTION=preview run_pin "$invalid_calls" "$invalid_scopes" "$invalid_agent" "$invalid_target" --engine-pin \
   > "$tmp/invalid-selection.out" 2>&1; then
@@ -351,7 +363,9 @@ unpublished_target=$(setup_target unpublished-selection)
 unpublished_agent=$(setup_agent unpublished-selection)
 unpublished_calls="$tmp/unpublished-selection.calls"
 unpublished_scopes="$tmp/unpublished-selection.scopes"
-: > "$unpublished_calls" "$unpublished_scopes" "$tmp/gh.calls"
+: > "$unpublished_calls"
+: > "$unpublished_scopes"
+: > "$tmp/gh.calls"
 baseline "$unpublished_target" "$tmp/unpublished-selection-origin.git"
 if PIN_ENGINE_SHA="$unpublished_sha" PIN_ENGINE_SELECTION="$unpublished_sha" \
   run_pin "$unpublished_calls" "$unpublished_scopes" "$unpublished_agent" "$unpublished_target" --engine-pin \
@@ -368,7 +382,9 @@ changed_target=$(setup_target resolved-config)
 changed_agent=$(setup_agent resolved-config)
 changed_calls="$tmp/resolved-config.calls"
 changed_scopes="$tmp/resolved-config.scopes"
-: > "$changed_calls" "$changed_scopes" "$tmp/gh.calls"
+: > "$changed_calls"
+: > "$changed_scopes"
+: > "$tmp/gh.calls"
 baseline "$changed_target" "$tmp/resolved-config-origin.git"
 if ! PIN_PREFLIGHT_CHANGED=1 run_pin "$changed_calls" "$changed_scopes" "$changed_agent" "$changed_target" --engine-pin > "$tmp/resolved-config.out" 2>&1; then
   cat "$tmp/resolved-config.out" >&2
@@ -387,7 +403,9 @@ fail_target=$(setup_target preflight-fail)
 fail_agent=$(setup_agent preflight-fail)
 fail_calls="$tmp/preflight-fail.calls"
 fail_scopes="$tmp/preflight-fail.scopes"
-: > "$fail_calls" "$fail_scopes" "$tmp/gh.calls"
+: > "$fail_calls"
+: > "$fail_scopes"
+: > "$tmp/gh.calls"
 baseline "$fail_target" "$tmp/preflight-fail-origin.git"
 set +e
 PIN_PREFLIGHT_FAIL=1 run_pin "$fail_calls" "$fail_scopes" "$fail_agent" "$fail_target" --land > "$tmp/preflight-fail.out" 2>&1
@@ -409,7 +427,9 @@ git -C "$override_target" commit -qm 'fixture: local pack override'
 git -C "$override_target" push -q origin main
 override_calls="$tmp/override.calls"
 override_scopes="$tmp/override.scopes"
-: > "$override_calls" "$override_scopes" "$tmp/gh.calls"
+: > "$override_calls"
+: > "$override_scopes"
+: > "$tmp/gh.calls"
 baseline "$override_target" "$tmp/override-origin.git"
 if ! run_pin "$override_calls" "$override_scopes" "$(setup_agent override)" "$override_target" --engine-pin > "$tmp/override.out" 2>&1; then
   cat "$tmp/override.out" >&2

@@ -20,7 +20,8 @@ git init -q --bare "$tmp/origin.git"; git init -q --initial-branch=main "$tmp/ro
 git -C "$tmp/root" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
 git -C "$tmp/root" remote add origin "$tmp/origin.git"; git -C "$tmp/root" push -q origin main
 main=$(git -C "$tmp/root" rev-parse HEAD)
-pin_clone="$tmp/home/clones/pz-zf-review-verdict-clobber/engine"
+pin_clone_repo="$tmp/home/clones/pz-zf-review-verdict-clobber"
+pin_clone="$pin_clone_repo/engine"
 mkdir -p "$tmp/agent/engine-live" "$pin_clone" "$tmp/home"
 cat > "$pin_clone/engine-pin.sh" <<'PIN'
 #!/usr/bin/env bash
@@ -30,6 +31,7 @@ case "${1:-}" in
   *) exit 2 ;;
 esac
 PIN
+ZF_AUTO_PIN_CLONE="$pin_clone_repo"; export ZF_AUTO_PIN_CLONE
 events=(); add_event() { events+=("$1 $2"); msg=$3; }
 ROOT=$tmp/nonexistent A=$tmp ZF_AUTO_PIN_HOME=$tmp/home AGENT_HOME=$tmp/agent CHECK_ONLY=0 now=100
 mkdir -p "$tmp/home"

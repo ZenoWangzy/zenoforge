@@ -187,6 +187,7 @@ auto_pin_pass() {
       next=$(git -C "$C" rev-list -1 --first-parent origin/main)
     fi
     if [[ -z $next ]]; then sleep "$idle"; return 0; fi
+    git -C "$C" checkout -q --detach "$next" || return 1
     requested_selector=$next
   fi
   commit_time=$(git -C "$C" log -1 --format=%cI "$next"); log="$logdir/${next:0:12}.log"

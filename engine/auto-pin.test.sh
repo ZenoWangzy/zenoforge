@@ -319,6 +319,7 @@ g -C "$tool" remote set-url origin "$tmp/origin.git"
 cat > "$tmp/clone/tools/pin-vecta.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "$1" >> "$PIN_CALLS"
+printf '%s\n' "${ZF_ENGINE_SELECTION:-}" >> "$PIN_SELECTOR_CALLS"
 case "${PIN_STUB_MODE:-}" in
   already)
     echo "pin-vecta: .zenoforge/build.json already pins $1" >&2
