@@ -888,7 +888,8 @@ make_fake_remote() {
   printf 'processor : 0\nprocessor : 1\nprocessor : 2\nprocessor : 3\n' > "$remote/proc/cpuinfo"
   printf 'MemAvailable: 16777216 kB\n' > "$remote/proc/meminfo"
   printf 'some avg10=10 avg60=20 avg300=20 total=1\n' > "$remote/proc/pressure/cpu"
-  cat > "$test_root/bin/ssh" <<'EOF'
+  if [[ ! -x "$test_root/bin/ssh" ]]; then
+    cat > "$test_root/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 connect_timeout=15
@@ -908,7 +909,8 @@ export FAKE_REMOTE_CODEX_MODE="${ZF_TEST_REMOTE_CODEX_MODE:-success}"
 unset ZCODE_BIN ZF_ZCODE_BIN   # a real ssh sends no caller env: the remote side resolves its own zcode
 exec bash -c "$*"
 EOF
-  chmod +x "$test_root/bin/ssh"
+    chmod +x "$test_root/bin/ssh"
+  fi
   cat > "$remote/bin/systemd-run" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -973,7 +975,8 @@ fi
 printf '%s\n' '{"type":"result","response":"remote zc stub ran"}'
 EOF
   chmod +x "$remote/bin/zcode"
-  cat > "$test_root/bin/codex" <<'EOF'
+  if [[ ! -x "$test_root/bin/codex" ]]; then
+    cat > "$test_root/bin/codex" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 output=
@@ -983,7 +986,8 @@ done
 printf '%s\n' '{"type":"local.event"}'
 printf 'local fallback\n' > "$output"
 EOF
-  chmod +x "$test_root/bin/codex"
+    chmod +x "$test_root/bin/codex"
+  fi
 }
 
 seed_origin="$test_root/seed-origin.git"
