@@ -104,14 +104,12 @@ One JSON object with required `findings` and `dispositions` arrays and optional
 - `file`: repository-relative path
 - `line`: positive integer
 - `rule`: the rule or category, for example `Defect`, `Spec`, `Standards`, `Maintainability`
-- Every P0/P1 finding must include `class`.
-- Use the same class for the same defect across different files.
-- `class` (required for P0/P1): defect-category slug; must match `^[a-z0-9][a-z0-9-]{0,49}$`
+- `class`: defect-category slug matching `^[a-z0-9][a-z0-9-]{0,49}$`. Every P0/P1 finding must include `class`. Use the same class for the same defect across different files.
 - `status`: `open`, `unverified`, `resolved`, or `inherited`
 - `summary`: one sentence
 - `introduced_by`: `candidate`, `pre_existing`, or `unknown`
 - `base_evidence`: non-empty text explaining the comparison with the fixed base
-- `rerun_command`: a non-empty command that can verify the finding; when only a test can prove it, name that test for repair or the engine's own test run
+- `rerun_command`: a non-empty command that can verify the finding
 - `rerun_output`: non-empty evidence output, or for an `unverified` test-only finding, a note that the reviewer did not run it and it must be passed to repair or the engine's own test run
 
 Reviewers always write `"dispositions":[]`. The repair author adds exactly one entry per
