@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { zfConfigJson } from './pack-dir.mjs';
-import { buildVerificationPlan, DEFAULT_MAP, DEFAULT_ROOT, loadFeatureMap } from './verification-plan.mjs';
+import { buildVerificationPlan, catalogFeatureMap, DEFAULT_MAP, DEFAULT_ROOT, loadFeatureMap } from './verification-plan.mjs';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 // Extra path prefixes the target config (or, during migration, the pack) counts as user
@@ -131,7 +131,8 @@ export function buildMaintenanceReport({
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (duplicateFeatures.length === 0 || !/duplicate feature id:/.test(message)) throw error;
-    map = readMapDocument(root, mapPath);
+    const document = readMapDocument(root, mapPath);
+    map = mapPath === DEFAULT_MAP ? catalogFeatureMap(document) : document;
   }
   const planningMap = duplicateFeatures.length > 0
     ? { ...map, features: uniqueFeatureDefinitions(map) }

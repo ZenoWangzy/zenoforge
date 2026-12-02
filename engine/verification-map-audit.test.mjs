@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { buildMaintenanceReport } from './verification-map-audit.mjs';
+import { DEFAULT_MAP } from './verification-plan.mjs';
 
 function fixture() {
   const root = mkdtempSync(path.join(tmpdir(), 'zf-map-audit-'));
@@ -66,17 +67,28 @@ test('reports mapped and unmapped user-surface churn without treating tests as p
 
 test('reports duplicate feature ids once without failing the audit', () => {
   const root = fixture();
-  const mapPath = path.join(root, 'docs/verification/features.json');
-  const map = JSON.parse(readFileSync(mapPath, 'utf8'));
-  map.features.push(structuredClone(map.features[0]));
-  writeFileSync(mapPath, JSON.stringify(map));
+  const mapPath = path.join(root, DEFAULT_MAP);
+  mkdirSync(path.dirname(mapPath), { recursive: true });
+  const feature = {
+    id: 'login',
+    name: 'Login',
+    verification: {
+      paths: ['packages/app/src/login.ts'],
+      surfaces: ['Admin Console'],
+      invariants: ['session remains valid'],
+      owner: ['packages/app/tests/login.test.ts'],
+      release: ['release.mjs'],
+    },
+  };
+  writeFileSync(mapPath, JSON.stringify({ version: 1, features: [feature, structuredClone(feature)] }));
 
   const report = buildMaintenanceReport({
     root,
-    mapPath: 'docs/verification/features.json',
+    mapPath: DEFAULT_MAP,
     changedPaths: ['packages/app/src/login.ts'],
   });
   assert.deepEqual(report.diagnostics.duplicate_features, ['login']);
+  assert.deepEqual(report.mapped_features, ['login']);
 });
 
 test('reports duplicate selectors without changing the mapped feature set', () => {
