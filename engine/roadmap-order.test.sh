@@ -199,11 +199,12 @@ assert_eq 'selected route still reads the issue database id before reparenting' 
 assert_eq 'reparenting invalidates both old and new parent lists' $'fixture/repo 904\nfixture/repo 902' \
   "$(cat "$ROADMAP_INVALIDATIONS")"
 ROADMAP_RETRY_COMMANDS="$test_tmp/retry-commands.log"
-MILESTONE_FAIL_ONCE=1
+MILESTONE_FAIL_ONCE="$test_tmp/milestone-fail-once"
+: > "$MILESTONE_FAIL_ONCE"
 guarded_write() {
   printf '%s\n' "$*" >> "$ROADMAP_RETRY_COMMANDS"
-  if [[ "$1 $2" == 'gh issue' && "${3:-}" == edit && "$MILESTONE_FAIL_ONCE" == 1 ]]; then
-    MILESTONE_FAIL_ONCE=0
+  if [[ "$1 $2" == 'gh issue' && "${3:-}" == edit && -e "$MILESTONE_FAIL_ONCE" ]]; then
+    rm "$MILESTONE_FAIL_ONCE"
     return 1
   fi
 }
