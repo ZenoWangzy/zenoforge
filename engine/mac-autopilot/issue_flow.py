@@ -71,16 +71,6 @@ def _point(at, source, reason):
     return {"at": at, "source": source, "reason": reason if at is None else None}
 
 
-def _issue_references(pull):
-    refs = pull.get("closingIssuesReferences")
-    if isinstance(refs, dict):
-        refs = refs.get("nodes")
-    if not isinstance(refs, list):
-        return set()
-    return {number for ref in refs if isinstance(ref, dict)
-            if (number := issue_number(ref.get("number"))) is not None}
-
-
 def _percentile(values, fraction):
     if not values:
         return None
@@ -228,7 +218,7 @@ def _pull_records(pulls, repo, unit_history, merge_events, issue_records):
                  "created_source": _source("拉取请求创建时间", raw.get("url")),
                  "merged_source": _source("拉取请求合并时间", raw.get("url"))}
         by_number[number] = entry
-        for issue in _issue_references(raw):
+        for issue in issue_flow_sources.pull_issue_references(raw, repo):
             by_issue.setdefault(issue, {})[number] = entry.copy()
     for issue, entries in unit_history.items():
         for pr_number, entry in entries.items():
@@ -359,7 +349,9 @@ def _percent_coverage(count, total, complete):
 
 def _weekly_summary(items, start, end, source_complete):
     cohort = [item for item in items if item.get("closed_at") and start <= parse_time(item["closed_at"]) < end]
-    total = len(cohort) if source_complete else None
+    has_unknown_period = any(str(item.get("state") or "").upper() == "CLOSED" and not item.get("closed_at")
+                             for item in items)
+    total = len(cohort) if source_complete and not has_unknown_period else None
     metrics = {}
     for key, label, kind in METRICS:
         values = [item["flow_efficiency_pct"] if kind == "percent" else item["segments"][key]["seconds"]

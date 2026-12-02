@@ -30,14 +30,17 @@ class IssueFlowIntegration(unittest.TestCase):
 
     def test_closed_issue_uses_the_merged_pull_request(self):
         repo = "ZenoWangzy/zenoforge"
+        repo_ref = {"name": "zenoforge", "owner": {"login": "ZenoWangzy"}}
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
         issue = {"repo": repo, "number": 2051, "title": "retry pull request", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2051",
                  "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z"}
         pulls = [
             {"repo": repo, "number": 7041, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7041",
-             "createdAt": "2026-11-29T03:00:00Z", "mergedAt": None, "closingIssuesReferences": [{"number": 2051}]},
+             "createdAt": "2026-11-29T03:00:00Z", "mergedAt": None,
+             "closingIssuesReferences": [{"number": 2051, "repository": repo_ref}]},
             {"repo": repo, "number": 7051, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7051",
-             "createdAt": "2026-11-29T04:00:00Z", "mergedAt": "2026-11-29T06:00:00Z", "closingIssuesReferences": [{"number": 2051}]},
+             "createdAt": "2026-11-29T04:00:00Z", "mergedAt": "2026-11-29T06:00:00Z",
+             "closingIssuesReferences": [{"number": 2051, "repository": repo_ref}]},
         ]
         merge = {"repo": repo, "event_type": "merged", "issue": 2051, "pr_number": 7051, "ts": "2026-11-29T06:00:00Z"}
         report = issue_flow.build_report(
@@ -52,6 +55,8 @@ class IssueFlowIntegration(unittest.TestCase):
 
     def test_daily_and_dashboard_share_repo_scoped_ticket_flow(self):
         repo = "ZenoWangzy/zenoforge"
+        repo_ref = {"name": "zenoforge", "owner": {"login": "ZenoWangzy"}}
+        other_repo_ref = {"name": "other", "owner": {"login": "team"}}
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
         issues = [
             {"repo": repo, "number": 2047, "title": "current closed", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2047", "state": "CLOSED", "createdAt": "2026-11-30T00:00:00Z", "closedAt": "2026-11-30T08:00:00Z"},
@@ -63,13 +68,14 @@ class IssueFlowIntegration(unittest.TestCase):
             {"repo": repo, "number": 2049, "title": "still open", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2049", "state": "OPEN", "createdAt": "2026-12-01T00:00:00Z", "closedAt": None},
         ]
         pulls = [
-            {"repo": repo, "number": 7047, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7047", "createdAt": "2026-11-30T04:00:00Z", "mergedAt": "2026-11-30T07:00:00Z", "closingIssuesReferences": [{"number": 2047}]},
+            {"repo": repo, "number": 7047, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7047", "createdAt": "2026-11-30T04:00:00Z", "mergedAt": "2026-11-30T07:00:00Z", "closingIssuesReferences": [{"number": 2047, "repository": repo_ref}]},
+            {"repo": repo, "number": 7060, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7060", "createdAt": "2026-11-30T04:30:00Z", "mergedAt": "2026-11-30T07:30:00Z", "closingIssuesReferences": [{"number": 2047, "repository": other_repo_ref}]},
             {"repo": "team/other", "number": 7047, "url": "https://github.com/team/other/pull/7047", "createdAt": "2026-11-28T02:00:00Z", "mergedAt": "2026-11-28T03:00:00Z", "closingIssuesReferences": [{"number": 2047}]},
-            {"repo": repo, "number": 7020, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7020", "createdAt": "2026-11-22T03:00:00Z", "mergedAt": "2026-11-22T07:00:00Z", "closingIssuesReferences": [{"number": 2020}]},
-            {"repo": repo, "number": 7048, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7048", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T06:00:00Z", "closingIssuesReferences": [{"number": 2048}]},
-            {"repo": repo, "number": 7050, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7050", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T07:00:00Z", "closingIssuesReferences": [{"number": 2050}]},
-            {"repo": repo, "number": 7049, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7049", "createdAt": "2026-12-01T03:00:00Z", "mergedAt": None, "closingIssuesReferences": [{"number": 2049}]},
-            {"repo": repo, "number": 7059, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7059", "createdAt": "2026-12-01T03:30:00Z", "mergedAt": "2026-12-01T04:00:00Z", "closingIssuesReferences": [{"number": 2049}]},
+            {"repo": repo, "number": 7020, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7020", "createdAt": "2026-11-22T03:00:00Z", "mergedAt": "2026-11-22T07:00:00Z", "closingIssuesReferences": [{"number": 2020, "repository": repo_ref}]},
+            {"repo": repo, "number": 7048, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7048", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T06:00:00Z", "closingIssuesReferences": [{"number": 2048, "repository": repo_ref}]},
+            {"repo": repo, "number": 7050, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7050", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T07:00:00Z", "closingIssuesReferences": [{"number": 2050, "repository": repo_ref}]},
+            {"repo": repo, "number": 7049, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7049", "createdAt": "2026-12-01T03:00:00Z", "mergedAt": None, "closingIssuesReferences": [{"number": 2049, "repository": repo_ref}]},
+            {"repo": repo, "number": 7059, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7059", "createdAt": "2026-12-01T03:30:00Z", "mergedAt": "2026-12-01T04:00:00Z", "closingIssuesReferences": [{"number": 2049, "repository": repo_ref}]},
         ]
         workers = [
             self.worker(repo, 2047, "run-a", "2026-11-30T00:30:00Z", "2026-11-30T02:00:00Z"),
@@ -105,6 +111,7 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual(items[2047]["segments"]["created_to_first_worker"]["seconds"], 1800)
         self.assertEqual(items[2047]["segments"]["first_worker_to_pr"]["seconds"], 12600)
         self.assertEqual(items[2047]["segments"]["pr_to_merge"]["seconds"], 10800)
+        self.assertEqual(items[2047]["pr_created_at"], "2026-11-30T04:00:00Z")
         self.assertEqual(items[2047]["segments"]["merge_to_closed"]["seconds"], 3600)
         self.assertEqual(items[2047]["active_seconds"], 9000)
         self.assertEqual(items[2047]["active_intervals"], [{"start": "2026-11-30T00:30:00Z",
@@ -132,13 +139,16 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual(items[2049]["pr_created_at"], "2026-12-01T03:00:00Z")
         self.assertEqual(items[2049]["merged_at"], None)
         self.assertEqual(items[2049]["flow_efficiency_pct"], None)
-        self.assertEqual(current["closed_tickets"], 3)
+        self.assertIsNone(current["closed_tickets"])
+        self.assertEqual(current["observed_closed_tickets"], 3)
         self.assertEqual(current["metrics"]["created_to_first_worker"]["sample_count"], 1)
-        self.assertEqual(current["metrics"]["created_to_first_worker"]["coverage_pct"], 33.3)
+        self.assertIsNone(current["metrics"]["created_to_first_worker"]["eligible_count"])
+        self.assertIsNone(current["metrics"]["created_to_first_worker"]["coverage_pct"])
         self.assertEqual(current["metrics"]["flow_efficiency"]["p50_pct"], 31.25)
         self.assertEqual(current["metrics"]["flow_efficiency"]["p90_pct"], 31.25)
         self.assertEqual(current["metrics"]["flow_efficiency"]["sample_count"], 1)
-        self.assertEqual(previous["closed_tickets"], 1)
+        self.assertIsNone(previous["closed_tickets"])
+        self.assertEqual(previous["observed_closed_tickets"], 1)
         self.assertEqual(previous["metrics"]["created_to_first_worker"]["p50_seconds"], 3600)
         self.assertEqual(previous["metrics"]["flow_efficiency"]["p50_pct"], 11.11)
         self.assertEqual(previous["metrics"]["flow_efficiency"]["p90_pct"], 11.11)
@@ -151,8 +161,9 @@ class IssueFlowIntegration(unittest.TestCase):
             self.assertIn("前一周（此前七天）", view["html"])
             self.assertIn("31.25%", view["html"])
             self.assertIn("11.11%", view["html"])
-            self.assertIn("1/3个样本", view["html"])
-            self.assertIn("1/1个样本", view["html"])
+            self.assertIn("1个样本，覆盖率未知", view["html"])
+            self.assertNotIn("1/3个样本", view["html"])
+            self.assertNotIn("1/1个样本", view["html"])
             for duration in ("30分钟", "3.5小时", "3小时", "1小时"):
                 self.assertIn(duration, view["html"])
             self.assertIn("2026-11-30T00:30:00Z", view["html"])
@@ -162,8 +173,9 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertIn("run-b", view["html"])
         self.assertIn("31.25%", daily["summary"])
         self.assertIn("11.11%", daily["summary"])
-        self.assertIn("1/3个样本", daily["summary"])
-        self.assertIn("1/1个样本", daily["summary"])
+        self.assertIn("1个样本，覆盖率未知", daily["summary"])
+        self.assertNotIn("1/3个样本", daily["summary"])
+        self.assertNotIn("1/1个样本", daily["summary"])
         self.assertIn("历史代理值 10.76%", daily["summary"])
         self.assertFalse(any(character.isascii() and character.isalpha() for character in daily["summary"]))
         self.assertIn("AI 员工运行账", daily["html"])

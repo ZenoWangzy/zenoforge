@@ -11,12 +11,35 @@ def _repo_matches(row, repo, api_scoped=False):
     return value.lower() == repo.lower() if isinstance(value, str) else api_scoped
 
 
+def repository_matches(repository, repo):
+    owner = repository.get("owner") if isinstance(repository, dict) else None
+    owner = owner.get("login") if isinstance(owner, dict) else None
+    name = repository.get("name") if isinstance(repository, dict) else None
+    return isinstance(owner, str) and isinstance(name, str) and f"{owner}/{name}".lower() == repo.lower()
+
+
 def issue_number(value):
     if type(value) is int and value > 0:
         return value
     if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value):
         return int(value)
     return None
+
+
+def pull_issue_references(pull, repo):
+    references = pull.get("closingIssuesReferences")
+    if isinstance(references, dict):
+        references = references.get("nodes")
+    if not isinstance(references, list):
+        return set()
+    result = set()
+    for reference in references:
+        if not isinstance(reference, dict) or not repository_matches(reference.get("repository"), repo):
+            continue
+        number = issue_number(reference.get("number"))
+        if number is not None:
+            result.add(number)
+    return result
 
 
 def closed_pull_references(issues, repo):
@@ -36,13 +59,8 @@ def closed_pull_references(issues, repo):
             if not isinstance(reference, dict):
                 continue
             number = issue_number(reference.get("number"))
-            repository = reference.get("repository")
-            if isinstance(repository, dict):
-                owner = repository.get("owner")
-                owner = owner.get("login") if isinstance(owner, dict) else None
-                name = repository.get("name")
-                if owner and name and f"{owner}/{name}".lower() != repo.lower():
-                    continue
+            if not repository_matches(reference.get("repository"), repo):
+                continue
             if number is not None:
                 result.setdefault(number_of_issue, {})[number] = {
                     "number": number, "url": reference.get("url")
