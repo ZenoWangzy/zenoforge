@@ -202,26 +202,14 @@ printf 'pin-vecta: worktree=%s\npin-vecta: out=%s\npin-vecta: head=%s\n' \
 run_bounded_step() { # <step> <command> [args...]
   local step="$1" status=0
   shift
-  if [[ "${ZF_PIN_PATH:-}" == 1 ]]; then
-    if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree" ZF_PIN_SNAPSHOT="$worktree" ZF_PIN_PATH=1 \
-      AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" \
-      ZF_PREFLIGHT_LIVE_REF="$old_engine_sha" ZF_PIN_BASE_ENGINE="$old_engine_sha" \
-      systemd-run --user --scope -p TasksMax=300 -p MemoryMax=2G -- timeout 600 "$@" \
-        >"$out_root/$step.log" 2>&1; then
-      status=0
-    else
-      status=$?
-    fi
+  if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree" ZF_PIN_SNAPSHOT="$worktree" ZF_PIN_PATH=1 \
+    AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" \
+    ZF_PREFLIGHT_LIVE_REF="$old_engine_sha" ZF_PIN_BASE_ENGINE="$old_engine_sha" \
+    systemd-run --user --scope -p TasksMax=300 -p MemoryMax=2G -- timeout 600 "$@" \
+      >"$out_root/$step.log" 2>&1; then
+    status=0
   else
-    if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree/.zenoforge" ZF_PIN_SNAPSHOT="$worktree" \
-      AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" \
-      ZF_PREFLIGHT_LIVE_REF="$head_sha" \
-      systemd-run --user --scope -p TasksMax=300 -p MemoryMax=2G -- timeout 600 "$@" \
-        >"$out_root/$step.log" 2>&1; then
-      status=0
-    else
-      status=$?
-    fi
+    status=$?
   fi
   cat "$out_root/$step.log"
   return "$status"
