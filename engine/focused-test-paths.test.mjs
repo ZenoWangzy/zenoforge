@@ -1149,6 +1149,11 @@ test('uses filename-referencing suites when script has no mapped or same-named t
   });
 });
 
+test('maps the extensionless sandbox runner to the dispatch regression', () => {
+  const suite = 'engine/dispatch-codex.test.sh';
+  assert.ok(focusedTestPaths(['engine/bin/agent-sandbox-run'], new Set([suite]), { mappingRef: 'HEAD' }).includes(suite));
+});
+
 test('falls back to filename selection outside a function and after shell parse failure', () => {
   withFilenameFixture(({ root, tracked }) => {
     const baseRef = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
