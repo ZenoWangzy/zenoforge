@@ -392,8 +392,8 @@ echo 'pipeline-timers: fixture reconciliation diagnostic' >&2
 exit "${TIMER_RC:-0}"
 TIMERS
 chmod +x "$timer_engine/pipeline-timers.sh"
-ln -s "$timer_engine" "$AGENT_HOME/engine-live"
-export ZF_ALERTS_FILE=$tmp/timer-alerts CONVERGE_RC=0 TIMER_RC=1
+ln -sfn "$timer_engine" "$AGENT_HOME/engine-live"
+export ZF_ALERTS_FILE=$tmp/timer-alerts SYNC_RC=0 TIMER_RC=1
 : > "$ZF_ALERTS_FILE"
 : > "$PIN_CALLS"
 c_timer_fail=$(commit timers-fail)
@@ -438,11 +438,15 @@ grep -q "PINNED ${c_timer_migration:0:12}" "$tmp/timer-migration.out" || fail 't
   || fail 'timer reconciliation could not resolve the target migration gate from the checkout'
 [[ $(last) == "$c_timer_migration" ]] || fail 'migration gate timer reconciliation did not advance auto-pin state'
 
-export CONVERGE_RC=1 TIMER_RC=1
+ln -sfn "$timer_engine" "$AGENT_HOME/engine-live"
+export SYNC_RC=1 TIMER_RC=1
 c_both_fail=$(commit engine-and-timer-fail)
 auto_pin_pass > "$tmp/engine-and-timer-fail.out"
 both_fail_log=$logdir/${c_both_fail:0:12}.log
 grep -Fq "CONVERGE-FAILED ${c_both_fail:0:12}" "$both_fail_log" || fail 'an engine convergence failure lost its log marker'
+export SYNC_RC=0
+auto_pin_pass > "$tmp/engine-and-timer-fail-retry.out"
+grep -Fq "CONVERGE-FAILED ${c_both_fail:0:12}" "$both_fail_log.1" || fail 'the convergence retry did not preserve the failed attempt log'
 grep -Fq "TIMER-CONVERGE-FAILED sha=$c_both_fail" "$both_fail_log" || fail 'a timer reconciliation failure lost its distinct log marker'
 grep -Fq "TIMER-CONVERGE-FAILED sha=$c_both_fail" "$ZF_ALERTS_FILE" || fail 'the timer alert was not distinguishable from engine convergence failure'
 ! grep -Eq '(^|[[:space:]])CONVERGE-FAILED([[:space:]]|$)' "$ZF_ALERTS_FILE" || fail 'the timer alert was labeled as an engine convergence failure'
