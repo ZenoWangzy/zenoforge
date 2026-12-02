@@ -84,7 +84,7 @@ def fetch_sources(repo, now):
     issue_fields = "number,title,url,state,createdAt,closedAt,closedByPullRequestsReferences"
     commands = [
         ["gh", "issue", "list", *common, "--state", "open", "--json", issue_fields],
-        ["gh", "issue", "list", *common, "--state", "closed", "--search", f"closed:>={cutoff}", "--json", issue_fields],
+        ["gh", "issue", "list", *common, "--state", "closed", "--json", issue_fields],
         ["gh", "pr", "list", *common, "--state", "all", "--search", f"updated:>={cutoff}", "--json",
          "number,url,createdAt,closedAt,mergedAt,closingIssuesReferences"],
     ]

@@ -3,9 +3,12 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import issue_flow
 import issue_flow_index
+import issue_flow_sources
 
 
 class IssueFlowIntegration(unittest.TestCase):
@@ -66,6 +69,7 @@ class IssueFlowIntegration(unittest.TestCase):
             {"repo": repo, "number": 2046, "title": "missing close time", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2046", "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": None},
             {"repo": repo, "number": 2050, "title": "missing worker start", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2050", "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T10:00:00Z"},
             {"repo": repo, "number": 2049, "title": "still open", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2049", "state": "OPEN", "createdAt": "2026-12-01T00:00:00Z", "closedAt": None},
+            {"repo": repo, "number": 2010, "title": "older closed", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2010", "state": "CLOSED", "createdAt": "2026-10-01T00:00:00Z", "closedAt": "2026-10-02T08:00:00Z"},
         ]
         pulls = [
             {"repo": repo, "number": 7047, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7047", "createdAt": "2026-11-30T04:00:00Z", "mergedAt": "2026-11-30T07:00:00Z", "closingIssuesReferences": [{"number": 2047, "repository": repo_ref}]},
@@ -76,6 +80,7 @@ class IssueFlowIntegration(unittest.TestCase):
             {"repo": repo, "number": 7050, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7050", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T07:00:00Z", "closingIssuesReferences": [{"number": 2050, "repository": repo_ref}]},
             {"repo": repo, "number": 7049, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7049", "createdAt": "2026-12-01T03:00:00Z", "mergedAt": None, "closingIssuesReferences": [{"number": 2049, "repository": repo_ref}]},
             {"repo": repo, "number": 7059, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7059", "createdAt": "2026-12-01T03:30:00Z", "mergedAt": "2026-12-01T04:00:00Z", "closingIssuesReferences": [{"number": 2049, "repository": repo_ref}]},
+            {"repo": repo, "number": 7010, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7010", "createdAt": "2026-10-01T04:00:00Z", "mergedAt": "2026-10-02T06:00:00Z", "closingIssuesReferences": [{"number": 2010, "repository": repo_ref}]},
         ]
         workers = [
             self.worker(repo, 2047, "run-a", "2026-11-30T00:30:00Z", "2026-11-30T02:00:00Z"),
@@ -85,6 +90,7 @@ class IssueFlowIntegration(unittest.TestCase):
             self.worker(repo, 2048, "missing-created-run", "2026-11-29T01:00:00Z", "2026-11-29T02:00:00Z"),
             self.worker(repo, 2050, "missing-start-run", None, "2026-11-29T02:00:00Z"),
             self.worker(repo, 2049, "open-run", "2026-12-01T01:00:00Z", "2026-12-01T02:00:00Z"),
+            self.worker(repo, 2010, "old-run", "2026-10-01T01:00:00Z", "2026-10-01T02:00:00Z"),
         ]
         merges = [
             {"repo": repo, "event_type": "merged", "issue": number, "pr_number": str(pr), "ts": merged}
@@ -93,6 +99,7 @@ class IssueFlowIntegration(unittest.TestCase):
                 (2020, 7020, "2026-11-22T07:00:00Z"),
                 (2048, 7048, "2026-11-29T06:00:00Z"),
                 (2050, 7050, "2026-11-29T07:00:00Z"),
+                (2010, 7010, "2026-10-02T06:00:00Z"),
             ]
         ]
         units = [
@@ -107,7 +114,11 @@ class IssueFlowIntegration(unittest.TestCase):
         current = report["weeks"]["current"]
         previous = report["weeks"]["previous"]
 
-        self.assertEqual(set(items), {2047, 2020, 2046, 2048, 2050, 2049})
+        self.assertEqual(set(items), {2047, 2020, 2046, 2048, 2050, 2049, 2010})
+        self.assertEqual(items[2010]["segments"]["created_to_first_worker"]["seconds"], 3600)
+        self.assertEqual(items[2010]["segments"]["first_worker_to_pr"]["seconds"], 7200)
+        self.assertEqual(items[2010]["segments"]["pr_to_merge"]["seconds"], 93600)
+        self.assertEqual(items[2010]["segments"]["merge_to_closed"]["seconds"], 7200)
         self.assertEqual(items[2047]["segments"]["created_to_first_worker"]["seconds"], 1800)
         self.assertEqual(items[2047]["segments"]["first_worker_to_pr"]["seconds"], 12600)
         self.assertEqual(items[2047]["segments"]["pr_to_merge"]["seconds"], 10800)
@@ -183,6 +194,25 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertIn("未知", daily["html"])
         self.assertIn("/issues/2047", daily["html"])
         self.assertNotIn("/team/other/", daily["html"])
+
+    def test_fetch_sources_includes_closed_issues_older_than_two_weeks(self):
+        repo = "ZenoWangzy/zenoforge"
+        issue = {"repo": repo, "number": 2010, "state": "CLOSED", "closedAt": "2026-10-02T08:00:00Z"}
+        commands = []
+
+        def run_gh(command, **_kwargs):
+            commands.append(command)
+            state = command[command.index("--state") + 1] if "--state" in command else None
+            rows = [issue] if state == "closed" else []
+            return SimpleNamespace(returncode=0, stdout=json.dumps(rows))
+
+        with patch.object(issue_flow_sources.gh_caller, "run_gh", side_effect=run_gh):
+            sources = issue_flow_sources.fetch_sources(repo, datetime(2026, 12, 2, tzinfo=timezone.utc))
+
+        closed_command = next(command for command in commands if command[1:3] == ["issue", "list"]
+                              and command[command.index("--state") + 1] == "closed")
+        self.assertNotIn("--search", closed_command)
+        self.assertEqual(sources["issues"], [issue])
 
     @staticmethod
     def worker(repo, issue, event_id, start, end):

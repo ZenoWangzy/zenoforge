@@ -389,8 +389,7 @@ def build_report(repo, issues, pulls, worker_events, efficiency_events, units=No
     for number, row in issue_rows.items():
         closed = row.get("closed")
         state = str(row.get("state") or "UNKNOWN").upper()
-        if state == "OPEN" or (state == "CLOSED" and closed is None) \
-                or (closed and previous_start <= closed <= now):
+        if state in ("OPEN", "CLOSED") or (closed and previous_start <= closed <= now):
             selected[number] = row
     for number, events in close_events.items():
         at = max((row["at"] for row in events), default=None)
