@@ -23,6 +23,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$scratch/code" "$scratch/agent/state/engine-pin-configs"
+ln -s "$live" "$scratch/agent/engine-live"
 git -C "$engine_repo" archive "$engine_sha" engine tools/pin-vecta.sh | tar -x -C "$scratch/code"
 real_main=$(git -C "$engine_repo" rev-parse --verify 'origin/main^{commit}')
 real_gh=$(command -v -- "${GH:-gh}")
