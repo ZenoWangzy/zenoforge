@@ -235,7 +235,7 @@ review_findings_update() {
   reason="$(jqf -r '([.findings[0].rule?, .findings[0].severity?] | map(select(type=="string" and length>0)) | first // "")[:48]' <<<"$rec")"
   printf ' | %s' "$(review_findings_reconcile_filter "$rec")"
   if [[ -n "$reason" ]]; then
-    printf ' | if ((.history // []) | length) > 0 then .history[-1].reason=%s else . end' "$(jqf -cn --arg value "$reason" '$value')"
+    printf ' | if ((.history // []) | length) > 0 then .history[-1].reason=%s else . end' "$(jqf -cn --rawfile value <(printf '%s' "$reason") '$value')"
   fi
 }
 
