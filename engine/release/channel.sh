@@ -19,6 +19,24 @@ channel_sha_valid() {
   [[ "$1" =~ ^[0-9a-f]{40}$ ]]
 }
 
+channel_default_sha() {
+  local version_info="$channel_engine_dir/../BUILD-INFO" sha=''
+  if [[ -r "$version_info" ]]; then
+    sha=$(sed -n -E 's/^(zenoforge_sha|engine_sha)=([0-9a-f]{40})$/\2/p' "$version_info" | head -n 1)
+  fi
+  if ! channel_sha_valid "${sha:-}"; then
+    sha=$(git -C "$channel_engine_dir" rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || {
+      channel_error 'current engine revision is unavailable for default channel'
+      return 3
+    }
+  fi
+  channel_sha_valid "$sha" || {
+    channel_error 'current engine revision is malformed'
+    return 3
+  }
+  printf '%s\n' "$sha"
+}
+
 channel_reason_valid() {
   [[ -n "$1" && "$1" =~ [^[:space:]] ]]
 }
@@ -221,7 +239,7 @@ channel_event() {
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ) || return 3
   id=$(jq -r '((.history | map(.id) | max) // 0) + 1' <<<"$CHANNEL_RECORD") || return 3
   CHANNEL_RECORD=$(jq -c --arg operation "$operation" --arg channel "$channel" --arg from "$from_sha" --arg to "$to_sha" \
-    --arg reason "$reason" --arg at "$at" --arg rollback_of "$rollback_of" --argjson id "$id" \
+    --rawfile reason <(printf '%s' "$reason") --arg at "$at" --arg rollback_of "$rollback_of" --argjson id "$id" \
     '.channels[$channel] = $to
      | .history += [{id:$id,operation:$operation,channel:$channel,from_sha:$from,to_sha:$to,reason:$reason,at:$at}
        + (if $operation == "rollback" then {rollback_of:($rollback_of | tonumber)} else {} end)]' \
@@ -241,7 +259,7 @@ channel_init() {
     (( status == 1 )) || return "$status"
   fi
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ) || return 3
-  record=$(jq -cn --arg stable "$stable_sha" --arg candidate "$candidate_sha" --arg reason "$reason" --arg at "$at" \
+  record=$(jq -cn --arg stable "$stable_sha" --arg candidate "$candidate_sha" --rawfile reason <(printf '%s' "$reason") --arg at "$at" \
     '{version:1,channels:{stable:$stable,candidate:$candidate},history:[
       {id:1,operation:"initialize",channel:"stable",from_sha:null,to_sha:$stable,reason:$reason,at:$at},
       {id:2,operation:"initialize",channel:"candidate",from_sha:null,to_sha:$candidate,reason:$reason,at:$at}
@@ -250,13 +268,20 @@ channel_init() {
 }
 
 channel_resolve() {
-  local selection=$1
+  local selection=$1 status
   if channel_sha_valid "$selection"; then
     printf '%s\n' "$selection"
     return 0
   fi
   channel_name_valid "$selection" || { channel_error "unknown channel '$selection'"; return 2; }
-  channel_read || return $?
+  if channel_remote_oid; then
+    channel_fetch_record "$CHANNEL_REMOTE_OID" || return $?
+  else
+    status=$?
+    (( status == 1 )) || return "$status"
+    channel_default_sha
+    return $?
+  fi
   jq -er --arg channel "$selection" '.channels[$channel]' <<<"$CHANNEL_RECORD"
 }
 

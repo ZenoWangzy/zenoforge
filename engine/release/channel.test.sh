@@ -23,6 +23,9 @@ git -C "$target" commit -qm fixture
 target_head=$(git -C "$target" rev-parse HEAD)
 
 export ZF_ENGINE_CHANNEL_REMOTE="$store"
+default_sha=$(git -C "$engine_dir" rev-parse --verify HEAD)
+[[ "$(bash "$channel_script" resolve stable)" == "$default_sha" ]]
+[[ "$(bash "$channel_script" resolve candidate)" == "$default_sha" ]]
 bash "$channel_script" init "$stable" "$candidate" 'initial shared release channels'
 
 resolved_a=$(AGENT_HOME="$host_a" ZF_STATE_HOME="$host_a/state" ZF_REPO_DIR="$target" ZF_ENGINE_PIN_FILE="$host_a/state/engine-pin" \
