@@ -143,6 +143,9 @@ resolved="$(env -u MAC_AUTOPILOT_ROOT -u MAC_AUTOPILOT_SUPERVISOR_DIR -u MAC_AUT
 resolved="$(env -u MAC_AUTOPILOT_ROOT -u MAC_AUTOPILOT_SUPERVISOR_DIR -u MAC_AUTOPILOT_RUNTIME_DIR \
   bash -c 'source "$1/runtime-env.sh"; printf "%s" "$MAC_AUTOPILOT_ROOT"' _ "$script_dir")"
 [[ "$resolved" == "$repo_root" ]] || fail "repo copy resolved $resolved"
+factory_repo="$(env HOME="$fixture/temp-home" AGENT_HOME="$fixture/default-factory-home" ZF_REPO=fixture/target \
+  bash -c 'source "$1/runtime-env.sh"; source "$1/runtime-env.sh"; printf %s "$ZF_REPO"' _ "$script_dir")"
+[[ "$factory_repo" == fixture/target ]] || fail 'default factory identity overrode the issue repository on a repeated runtime env load'
 
 # L27：已知年龄的旧时间戳必须解析出正确 epoch（age>0），不能静默回退 now。
 source "$script_dir/runtime-env.sh"

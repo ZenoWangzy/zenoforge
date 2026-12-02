@@ -6,7 +6,7 @@
 transport_path="$(dirname -- "${BASH_SOURCE[0]}")/../lib.d/transport.sh"
 if [[ ! -f "$transport_path" ]]; then transport_path="$(git rev-parse --show-toplevel)/engine/lib.d/transport.sh"; fi
 source "$transport_path"
-CONFIG_ENGINE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+CONFIG_ENGINE_DIR="$(cd -- "$(dirname -- "$transport_path")/.." && pwd -P)"
 source "$CONFIG_ENGINE_DIR/config.sh"
 zf_factory_resolve || exit $?
 ENGINE_DIR=${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}
