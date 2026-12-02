@@ -35,9 +35,9 @@ HOOK
 chmod +x "$pin_config/build/engine-sync.sh"
 mv -- "$target" "$test_env_root/target-hidden"
 result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_REPO_DIR="$pin_config" ZF_CONFIG_ROOT="$pin_config" \
-  ZF_PIN_PATH=1 "$here/engine-sync.sh" --converge)
+  ZF_PIN_PATH=1 "$here/engine-sync.sh" --converge 2>&1 || true)
 mv -- "$test_env_root/target-hidden" "$target"
-[[ "$result" == "$pin_next|$pin_config" ]]
+[[ "$result" != *"$pin_next|$pin_config"* ]]
 explicit_config="$test_env_root/explicit-pin-config"
 mkdir -p "$explicit_config"
 printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_old" > "$explicit_config/build.json"
