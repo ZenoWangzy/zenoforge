@@ -9,6 +9,28 @@ import issue_flow_index
 
 
 class IssueFlowIntegration(unittest.TestCase):
+    def test_closed_issue_uses_the_merged_pull_request(self):
+        repo = "ZenoWangzy/zenoforge"
+        now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+        issue = {"repo": repo, "number": 2051, "title": "retry pull request", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2051",
+                 "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z"}
+        pulls = [
+            {"repo": repo, "number": 7041, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7041",
+             "createdAt": "2026-11-29T03:00:00Z", "mergedAt": None, "closingIssuesReferences": [{"number": 2051}]},
+            {"repo": repo, "number": 7051, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7051",
+             "createdAt": "2026-11-29T04:00:00Z", "mergedAt": "2026-11-29T06:00:00Z", "closingIssuesReferences": [{"number": 2051}]},
+        ]
+        merge = {"repo": repo, "event_type": "merged", "issue": 2051, "pr_number": 7051, "ts": "2026-11-29T06:00:00Z"}
+        report = issue_flow.build_report(
+            repo, [issue], pulls, [self.worker(repo, 2051, "retry-worker", "2026-11-29T01:00:00Z", "2026-11-29T02:00:00Z")],
+            [merge], now=now)
+        item = report["items"][0]
+        self.assertEqual(item["pr_created_at"], "2026-11-29T04:00:00Z")
+        self.assertEqual(item["merged_at"], "2026-11-29T06:00:00Z")
+        self.assertEqual(item["segments"]["first_worker_to_pr"]["seconds"], 10800)
+        self.assertEqual(item["segments"]["pr_to_merge"]["seconds"], 7200)
+        self.assertEqual(item["segments"]["merge_to_closed"]["seconds"], 3600)
+
     def test_daily_and_dashboard_share_repo_scoped_ticket_flow(self):
         repo = "ZenoWangzy/zenoforge"
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
@@ -170,6 +192,27 @@ class IssueFlowIntegration(unittest.TestCase):
             workers, efficiency = issue_flow_index.read_events(temporary, repo, [2047], datetime(2026, 12, 2, tzinfo=timezone.utc))
             self.assertEqual(len(workers), 2)
             self.assertEqual(len(efficiency), 2)
+
+    def test_missing_unit_ledger_marks_flow_coverage_unknown(self):
+        repo = "ZenoWangzy/zenoforge"
+        now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as temporary:
+            issue_flow._write_cache(issue_flow._cache_path(temporary, repo, "sources"), {
+                "repo": repo,
+                "fetched_epoch": now.timestamp(),
+                "fetched_at": "2026-12-02T12:00:00Z",
+                "issues": [{"repo": repo, "number": 2052, "state": "CLOSED",
+                            "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z"}],
+                "pulls": [],
+                "limited": False,
+            })
+            document = issue_flow._load_report_document(temporary, repo, now, units=[])
+        report = document["report"]
+        metric = report["weeks"]["current"]["metrics"]["flow_efficiency"]
+        self.assertFalse(report["source_complete"])
+        self.assertIsNotNone(report["source_error"])
+        self.assertIsNone(metric["eligible_count"])
+        self.assertIsNone(metric["coverage_pct"])
 
 
 if __name__ == "__main__":

@@ -146,7 +146,7 @@ def read_events(home, repo, issues, now, legacy_repo=None):
         raise ValueError("repo and aware now are required")
     metrics = Path(home) / "metrics"
     if not metrics.is_dir():
-        return [], []
+        raise FileNotFoundError("ROI metrics directory is unavailable")
     metrics.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(metrics, 0o700)
     path = _index_path(home, repo)
@@ -169,18 +169,25 @@ def read_events(home, repo, issues, now, legacy_repo=None):
             CREATE INDEX IF NOT EXISTS efficiency_closure_lookup ON efficiency_events(repo,event_type,ts,issue);
         """)
         with db:
-            sources = sorted(metrics.glob("units-*.jsonl")) + sorted(metrics.glob("units-*.jsonl.gz"))
-            sources += sorted(metrics.glob("efficiency-*.jsonl")) + sorted(metrics.glob("efficiency-*.jsonl.gz"))
-            for source in sources:
+            unit_sources = roi_ledger.read_event_batches(home, {
+                row[0]: (row[1], row[2], row[3])
+                for row in db.execute("SELECT path,size,mtime_ns,offset FROM ledger_files")
+            })
+            if not any(source.name.startswith("units-") for source, _stamp, _rows in unit_sources):
+                raise FileNotFoundError("unit ROI ledger is unavailable")
+            for source, stamp, rows in unit_sources:
+                name = str(source.resolve())
+                for row in rows:
+                    _process_unit_row(db, repo, row, legacy_repo)
+                db.execute("INSERT OR REPLACE INTO ledger_files(path,size,mtime_ns,offset) VALUES(?,?,?,?)",
+                           (name, *stamp))
+            efficiency_sources = sorted(metrics.glob("efficiency-*.jsonl")) + sorted(metrics.glob("efficiency-*.jsonl.gz"))
+            for source in efficiency_sources:
                 name = str(source.resolve())
                 prior_row = db.execute("SELECT size,mtime_ns,offset FROM ledger_files WHERE path=?", (name,)).fetchone()
                 rows, stamp = _file_rows(source, prior_row)
-                if source.name.startswith("units-"):
-                    for row in rows:
-                        _process_unit_row(db, repo, row, legacy_repo)
-                else:
-                    for row in rows:
-                        _process_efficiency_row(db, repo, row, legacy_repo)
+                for row in rows:
+                    _process_efficiency_row(db, repo, row, legacy_repo)
                 db.execute("INSERT OR REPLACE INTO ledger_files(path,size,mtime_ns,offset) VALUES(?,?,?,?)",
                            (name, *stamp))
             wanted = set()

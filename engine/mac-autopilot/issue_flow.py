@@ -248,6 +248,21 @@ def _pull_records(pulls, repo, unit_history, merge_events):
     return by_issue
 
 
+def _select_pull(linked_pulls, is_closed, closed_at):
+    created = [pull for pull in linked_pulls.values() if pull.get("created")]
+    if not created:
+        return None
+    if not is_closed:
+        return min(created, key=lambda pull: pull["created"])
+    merged = [pull for pull in created if pull.get("merged")
+              and (closed_at is None or pull["merged"] <= closed_at)]
+    if merged:
+        latest_merge = max(pull["merged"] for pull in merged)
+        candidates = [pull for pull in merged if pull["merged"] == latest_merge]
+        return candidates[0] if len(candidates) == 1 else None
+    return created[0] if len(created) == 1 else None
+
+
 def _event_merge_candidates(issue, pulls, merge_events):
     rows = []
     for pull in pulls.get(issue, {}).values():
@@ -382,16 +397,16 @@ def build_report(repo, issues, pulls, worker_events, efficiency_events, units=No
         worker_rows = [row for row in worker_by_issue.get(number, [])]
         first_worker, active_seconds, active_reason, active_intervals = _worker_evidence(
             worker_rows, number, now, created, closed)
-        linked_pulls = pull_by_issue.get(number, {})
-        created_pulls = [row for row in linked_pulls.values() if row.get("created") and row["created"] <= now]
-        first_pull = min(created_pulls, key=lambda row: row["created"]) if created_pulls else None
-        pr_point = _point(first_pull["created"] if first_pull else None,
-                          first_pull.get("created_source") if first_pull else None,
-                          "未关联到有创建时间的拉取请求")
+        linked_pulls = {pr: row for pr, row in pull_by_issue.get(number, {}).items()
+                        if row.get("created") and row["created"] <= now}
+        selected_pull = _select_pull(linked_pulls, closed is not None or state == "CLOSED", closed)
+        pr_point = _point(selected_pull["created"] if selected_pull else None,
+                          selected_pull.get("created_source") if selected_pull else None,
+                          "未关联到唯一且有创建时间的拉取请求")
         merges = _event_merge_candidates(number, pull_by_issue, merge_events)
-        if first_pull:
-            merge = next((row for row in merges if row.get("pr_number") == first_pull["number"]
-                          and row["at"] >= first_pull["created"]), None)
+        if selected_pull:
+            merge = next((row for row in merges if row.get("pr_number") == selected_pull["number"]
+                          and row["at"] >= selected_pull["created"]), None)
         else:
             merge = merges[0] if len(merges) == 1 else None
         merge_point = _point(merge["at"] if merge else None, merge.get("source") if merge else None,
