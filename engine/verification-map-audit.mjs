@@ -143,7 +143,7 @@ export function buildMaintenanceReport({
   const mappedCandidates = candidates.filter((item) => !candidatePlan.unmapped_paths.includes(item));
   const featureIds = new Set(map.features.map((feature) => feature.id));
   const stateEvidence = readStateEvidence(stateDir, featureIds);
-  const selectors = (rawFeatures.length > 0 ? rawFeatures : map.features).flatMap(featureSelectors);
+  const selectors = map.features.flatMap(featureSelectors);
   return {
     map_version: map.version,
     feature_count: map.features.length,

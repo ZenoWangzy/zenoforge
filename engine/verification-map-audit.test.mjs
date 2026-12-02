@@ -110,6 +110,37 @@ test('reports duplicate selectors without changing the mapped feature set', () =
   assert.deepEqual(report.mapped_features, ['login', 'profile']);
 });
 
+test('reports duplicate selectors from effective catalog configuration', () => {
+  const root = fixture();
+  const mapPath = path.join(root, DEFAULT_MAP);
+  const configRoot = path.join(root, '.zenoforge');
+  const packDir = path.join(root, 'pack');
+  mkdirSync(path.dirname(mapPath), { recursive: true });
+  mkdirSync(path.join(configRoot, 'state'), { recursive: true });
+  mkdirSync(packDir);
+  writeFileSync(mapPath, JSON.stringify({
+    features: [
+      { id: 'login', name: 'Login', verification: { paths: ['packages/app/src/login.ts'] } },
+      { id: 'profile', name: 'Profile' },
+    ],
+  }));
+  writeFileSync(path.join(configRoot, 'state/feature-map.json'), JSON.stringify({
+    features: { profile: { paths: ['packages/app/src/login.ts'] } },
+  }));
+
+  const script = fileURLToPath(new URL('./verification-map-audit.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [
+    script, '--root', root, '--map', DEFAULT_MAP, '--changed-path', 'packages/app/src/login.ts',
+  ], {
+    encoding: 'utf8',
+    env: { ...process.env, ZF_CONFIG_ROOT: configRoot, ZF_PACK_DIR: packDir },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report.diagnostics.duplicate_selectors, ['packages/app/src/login.ts']);
+  assert.deepEqual(report.mapped_features, ['login', 'profile']);
+});
+
 test('reports state evidence that names a missing feature definition', () => {
   const root = fixture();
   const stateDir = path.join(root, 'state');
