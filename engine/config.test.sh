@@ -10,9 +10,8 @@ check() { [[ "$2" == "$3" ]] || fail "$1: got '$2', want '$3'"; printf 'ok - %s\
 
 channel_defaults=$(env -u ZF_ENGINE_CHANNEL -u ZF_ENGINE_CHANNEL_REMOTE AGENT_HOME="$test_env_root/channel-home" \
   ZF_HOST_ID=fixture ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_REPO_DIR="$test_env_root/channel-target" \
-  bash -c 'source "$1/config.sh"; printf "%s|%s" "$ZF_ENGINE_CHANNEL" "$ZF_ENGINE_CHANNEL_REMOTE"' _ "$SCRIPT_DIR")
-check "release channel defaults to the Zenoforge shared store" "$channel_defaults" \
-  '|https://github.com/ZenoWangzy/zenoforge.git'
+  bash -c 'source "$1/config.sh"; printf "%s|%s" "$ZF_ENGINE_CHANNEL" "${ZF_ENGINE_CHANNEL_REMOTE:-}"' _ "$SCRIPT_DIR")
+check "release channel defaults to no selection or remote override" "$channel_defaults" '|'
 channel_override=$(env AGENT_HOME="$test_env_root/channel-home" ZF_HOST_ID=fixture ZF_ENGINE_DIR="$SCRIPT_DIR" \
   ZF_REPO_DIR="$test_env_root/channel-target" ZF_ENGINE_CHANNEL=candidate \
   ZF_ENGINE_CHANNEL_REMOTE=fixture://channels \

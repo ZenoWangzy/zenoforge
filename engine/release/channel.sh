@@ -3,9 +3,8 @@ set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 
 channel_ref=refs/engine/release-channels
+channel_remote=${ZF_ENGINE_CHANNEL_REMOTE:-https://github.com/ZenoWangzy/zenoforge.git}
 channel_engine_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-source "$channel_engine_dir/release/channel-config.sh"
-channel_remote=$ZF_ENGINE_CHANNEL_REMOTE
 source "$channel_engine_dir/lib.d/transport.sh"
 
 channel_error() {
@@ -153,19 +152,12 @@ channel_event() {
   local operation=$1 channel=$2 from_sha=$3 to_sha=$4 reason=$5 rollback_of=${6:-} at id
   at=$(date -u +%Y-%m-%dT%H:%M:%SZ) || return 3
   id=$(jq -r '((.history | map(.id) | max) // 0) + 1' <<<"$CHANNEL_RECORD") || return 3
-  if [[ "$operation" == rollback ]]; then
-    CHANNEL_RECORD=$(jq -c --arg channel "$channel" --arg from "$from_sha" --arg to "$to_sha" \
-      --arg reason "$reason" --arg at "$at" --argjson id "$id" --argjson rollback_of "$rollback_of" \
-      '.channels[$channel] = $to
-       | .history += [{id:$id,operation:"rollback",channel:$channel,from_sha:$from,to_sha:$to,reason:$reason,at:$at,rollback_of:$rollback_of}]' \
-      <<<"$CHANNEL_RECORD") || return 3
-  else
-    CHANNEL_RECORD=$(jq -c --arg operation "$operation" --arg channel "$channel" --arg from "$from_sha" --arg to "$to_sha" \
-      --arg reason "$reason" --arg at "$at" --argjson id "$id" \
-      '.channels[$channel] = $to
-       | .history += [{id:$id,operation:$operation,channel:$channel,from_sha:$from,to_sha:$to,reason:$reason,at:$at}]' \
-      <<<"$CHANNEL_RECORD") || return 3
-  fi
+  CHANNEL_RECORD=$(jq -c --arg operation "$operation" --arg channel "$channel" --arg from "$from_sha" --arg to "$to_sha" \
+    --arg reason "$reason" --arg at "$at" --arg rollback_of "$rollback_of" --argjson id "$id" \
+    '.channels[$channel] = $to
+     | .history += [{id:$id,operation:$operation,channel:$channel,from_sha:$from,to_sha:$to,reason:$reason,at:$at}
+       + (if $operation == "rollback" then {rollback_of:($rollback_of | tonumber)} else {} end)]' \
+    <<<"$CHANNEL_RECORD") || return 3
   channel_record_valid "$CHANNEL_RECORD"
 }
 
@@ -233,6 +225,10 @@ channel_rollback() {
 channel_runtime=''
 channel_repo=''
 case "${1:-}" in
+  validate)
+    (($# == 2)) || exit 2
+    channel_name_valid "$2" || { channel_error "unknown channel '$2'"; exit 2; }
+    ;;
   show)
     (($# == 1)) || exit 2
     channel_store_open || exit $?
@@ -261,7 +257,7 @@ case "${1:-}" in
     channel_rollback "$2" "$3" "$4"
     ;;
   *)
-    channel_error 'usage: channel.sh show | resolve <stable|candidate|full-sha> | init <stable-sha> <candidate-sha> <reason> | promote <channel> <full-sha> <reason> | rollback <channel> <promotion-id> <reason>'
+    channel_error 'usage: channel.sh validate <channel> | show | resolve <stable|candidate|full-sha> | init <stable-sha> <candidate-sha> <reason> | promote <channel> <full-sha> <reason> | rollback <channel> <promotion-id> <reason>'
     exit 2
     ;;
 esac

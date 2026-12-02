@@ -15,7 +15,7 @@ resolve_engine_selection() {
   [[ "$selection" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
   if [[ "$selection" =~ ^[0-9a-f]{40}$ ]]; then
     printf '%s\n' "$selection"
-  elif [[ "$selection" == stable || "$selection" == candidate ]]; then
+  elif bash "$script_dir/release/channel.sh" validate "$selection" >/dev/null 2>&1; then
     bash "$script_dir/release/channel.sh" resolve "$selection"
   else
     printf '%s\n' "$selection"
