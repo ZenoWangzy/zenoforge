@@ -223,11 +223,11 @@ assert_eq 'parent retry records completion' complete \
   "$(jq -r '.status' "$AGENT_HOME/night/roadmap-placement-99008.json")"
 
 FAKE_NEXT_ISSUE=99009 FAKE_ISSUE_TITLE='Automated dispatch rule validation retry' \
-  FAKE_ISSUE_BODY='Milestone placement may fail once.' FAKE_ISSUE_LABELS='pipeline-system,needs-triage' \
+  FAKE_ISSUE_BODY='Milestone placement may fail once.' FAKE_ISSUE_LABELS='pipeline-system,ready-for-agent' \
   FAKE_FULL_EPIC='' FAKE_LINK_FAIL=0 FAKE_MILESTONE_FAIL=1
 export FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS FAKE_FULL_EPIC FAKE_LINK_FAIL FAKE_MILESTONE_FAIL
 : > "$FAKE_GH_LOG"
-if guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" --label ready-for-agent --body "$FAKE_ISSUE_BODY" \
+if guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" --label ready-for-agent --label pipeline-system --body "$FAKE_ISSUE_BODY" \
   2> "$test_tmp/milestone-retry.log"; then
   echo 'expected the milestone retry fixture to fail after parent placement' >&2
   exit 1
