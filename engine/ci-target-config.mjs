@@ -1,5 +1,5 @@
 import { zfEnv } from './pack-dir.mjs';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const CI_RUNNER_USER_DEFAULT = 'vecta-ci';
@@ -31,6 +31,27 @@ function missingRequiredTargetValues(environment) {
     .map(key => CI_CONFIG_KEYS[key]);
 }
 
+function unitEnvironment(environmentFile, environment) {
+  const values = {};
+  try {
+    for (const raw of readFileSync(environmentFile, 'utf8').split(/\r?\n/)) {
+      const line = raw.trim();
+      const separator = line.indexOf('=');
+      if (!line || line.startsWith('#') || separator < 1) continue;
+      const name = line.slice(0, separator).trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
+      let value = line.slice(separator + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
+      }
+      values[name] = value;
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+  return { ...values, ...(environment.ZF_CONFIG_ROOT ? { ZF_CONFIG_ROOT: environment.ZF_CONFIG_ROOT } : {}) };
+}
+
 export function ciTargetRunnerUser(environment = process.env) {
   return zfEnv(CI_CONFIG_KEYS.runnerUser, CI_RUNNER_USER_DEFAULT, environment);
 }
@@ -51,8 +72,9 @@ export function ciTargetConfig(environment = process.env) {
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [command, key, ...extra] = process.argv.slice(2);
-  if (command === '--check-required' && key === undefined && extra.length === 0) {
-    const missing = missingRequiredTargetValues(process.env);
+  if (command === '--check-required' && extra.length === 0) {
+    const environment = key === undefined ? process.env : unitEnvironment(key, process.env);
+    const missing = missingRequiredTargetValues(environment);
     if (missing.length) {
       console.error(`Missing target configuration: ${missing.join(', ')}`);
       process.exitCode = 1;
@@ -60,7 +82,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
       process.stdout.write('Required target configuration is present\n');
     }
   } else if (command !== '--get' || extra.length || !Object.hasOwn(CI_CONFIG_KEYS, key)) {
-    console.error(`Usage: node ci-target-config.mjs --get ${Object.keys(CI_CONFIG_KEYS).join('|')} | --check-required`);
+    console.error(`Usage: node ci-target-config.mjs --get ${Object.keys(CI_CONFIG_KEYS).join('|')} | --check-required [unit-environment-file]`);
     process.exitCode = 1;
   } else {
     process.stdout.write(`${ciTargetConfigValue(key)}\n`);

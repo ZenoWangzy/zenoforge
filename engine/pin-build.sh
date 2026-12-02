@@ -123,7 +123,7 @@ check() {
 }
 
 preflight() {
-  local version="$1" agent_home live_engine live_version target_config_output
+  local version="$1" agent_home live_engine live_version target_config_output unit_environment_file
   agent_home=${AGENT_HOME:-${ZF_HOME:-}}
   [[ -n "$agent_home" ]] || die 'AGENT_HOME is required for preflight'
   live_engine=$(readlink -e "$agent_home/engine-live" 2>/dev/null) || die "cannot resolve $agent_home/engine-live"
@@ -131,7 +131,8 @@ preflight() {
   [[ -d "$live_version/engine" && -d "$version/engine" ]] || die 'preflight expects engine directories in live and new versions'
   check "$version"
   if [[ -f "$version/engine/ci-target-config.mjs" ]]; then
-    if ! target_config_output=$(node "$version/engine/ci-target-config.mjs" --check-required 2>&1); then
+    unit_environment_file="$HOME/.zenoforge/engine.env"
+    if ! target_config_output=$(node "$version/engine/ci-target-config.mjs" --check-required "$unit_environment_file" 2>&1); then
       die "required target configuration preflight failed: $target_config_output"
     fi
   fi
