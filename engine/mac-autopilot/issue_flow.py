@@ -8,13 +8,13 @@ import re
 import sqlite3
 import subprocess
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import gh_caller
 import ledger_history
 import issue_flow_index
+import issue_flow_sources
+from issue_flow_sources import issue_number
 
 
 ZENOFORGE_REPO = "ZenoWangzy/zenoforge"
@@ -51,14 +51,6 @@ def parse_time(value):
 
 def iso_time(value):
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if value else None
-
-
-def issue_number(value):
-    if type(value) is int and value > 0:
-        return value
-    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value):
-        return int(value)
-    return None
 
 
 def _repo_matches(row, repo, api_scoped=False):
@@ -165,6 +157,7 @@ def _unit_pr_history(units, repo):
 
 
 def _issue_records(issues, repo):
+    closed_by_pulls = issue_flow_sources.closed_pull_references(issues, repo)
     result = {}
     for raw in (issues if isinstance(issues, list) else []):
         if not isinstance(raw, dict) or not _repo_matches(raw, repo, api_scoped=True):
@@ -173,7 +166,7 @@ def _issue_records(issues, repo):
         if number is None:
             continue
         current = result.setdefault(number, {"number": number, "title": "", "url": None, "state": "UNKNOWN",
-                                             "created": None, "closed": None})
+                                             "created": None, "closed": None, "closed_by_pulls": {}})
         for source_key, target_key in (("title", "title"), ("url", "url"), ("state", "state")):
             if isinstance(raw.get(source_key), str) and raw[source_key]:
                 current[target_key] = raw[source_key]
@@ -186,6 +179,9 @@ def _issue_records(issues, repo):
         elif closed:
             current["closed"] = closed
             current["state"] = "CLOSED"
+    for number, pulls in closed_by_pulls.items():
+        if number in result:
+            result[number]["closed_by_pulls"] = pulls
     return result
 
 
@@ -217,8 +213,9 @@ def _event_records(events, repo, now):
     return workers, merges, closes
 
 
-def _pull_records(pulls, repo, unit_history, merge_events):
+def _pull_records(pulls, repo, unit_history, merge_events, issue_records):
     by_issue = {}
+    by_number = {}
     for raw in (pulls if isinstance(pulls, list) else []):
         if not isinstance(raw, dict) or not _repo_matches(raw, repo, api_scoped=True):
             continue
@@ -230,6 +227,7 @@ def _pull_records(pulls, repo, unit_history, merge_events):
         entry = {"number": number, "url": raw.get("url"), "created": created, "merged": merged,
                  "created_source": _source("拉取请求创建时间", raw.get("url")),
                  "merged_source": _source("拉取请求合并时间", raw.get("url"))}
+        by_number[number] = entry
         for issue in _issue_references(raw):
             by_issue.setdefault(issue, {})[number] = entry.copy()
     for issue, entries in unit_history.items():
@@ -245,6 +243,26 @@ def _pull_records(pulls, repo, unit_history, merge_events):
                 if entry["merged"] is None or row["at"] < entry["merged"]:
                     entry["merged"] = row["at"]
                     entry["merged_source"] = row["source"]
+    for issue, issue_row in issue_records.items():
+        for pr_number, reference in issue_row.get("closed_by_pulls", {}).items():
+            entries = by_issue.setdefault(issue, {})
+            entry = entries.get(pr_number)
+            pull = by_number.get(pr_number)
+            if entry:
+                entry = entry.copy()
+                if pull:
+                    for key in ("url", "created", "merged", "created_source", "merged_source"):
+                        if pull.get(key) is not None:
+                            entry[key] = pull[key]
+                if not entry.get("url"):
+                    entry["url"] = reference.get("url")
+                entries[pr_number] = entry
+            elif pull:
+                entries[pr_number] = pull.copy()
+            else:
+                entries[pr_number] = {"number": pr_number, "url": reference.get("url"),
+                                      "created": None, "merged": None,
+                                      "created_source": None, "merged_source": None}
     return by_issue
 
 
@@ -359,7 +377,7 @@ def build_report(repo, issues, pulls, worker_events, efficiency_events, units=No
     unit_history = _unit_pr_history(units or [], repo)
     worker_by_issue, merge_events, close_events = _event_records(
         [*(worker_events or []), *(efficiency_events or [])], repo, now)
-    pull_by_issue = _pull_records(pulls, repo, unit_history, merge_events)
+    pull_by_issue = _pull_records(pulls, repo, unit_history, merge_events, issue_rows)
     related_issues = set(worker_by_issue) | set(merge_events) | set(close_events) | set(unit_history)
     for issue in related_issues:
         issue_rows.setdefault(issue, {"number": issue, "title": "", "url": f"https://github.com/{repo}/issues/{issue}",
@@ -463,48 +481,28 @@ def build_report(repo, issues, pulls, worker_events, efficiency_events, units=No
                         "worker": "带仓库身份的 unit-end 起止时间", "merge": "带仓库身份的合并事件账本"}}
 
 
-def _gh_rows(command):
-    result = gh_caller.run_gh(command, capture_output=True, text=True, timeout=60)
-    if result.returncode != 0:
-        raise RuntimeError("GitHub list command failed")
-    value = json.loads(result.stdout or "[]")
-    if not isinstance(value, list):
-        raise ValueError("GitHub list response must be an array")
-    return value
-
-
-def _fetch_sources(repo, now):
-    cutoff = (now - timedelta(days=14)).strftime("%Y-%m-%d")
-    common = ["--repo", repo, "--limit", "1000"]
-    issue_fields = "number,title,url,state,createdAt,closedAt"
-    commands = [
-        ["gh", "issue", "list", *common, "--state", "open", "--json", issue_fields],
-        ["gh", "issue", "list", *common, "--state", "closed", "--search", f"closed:>={cutoff}", "--json", issue_fields],
-        ["gh", "pr", "list", *common, "--state", "all", "--search", f"updated:>={cutoff}", "--json",
-         "number,url,createdAt,closedAt,mergedAt,closingIssuesReferences"],
-    ]
-    with ThreadPoolExecutor(max_workers=len(commands)) as pool:
-        open_issues, closed_issues, pulls = list(pool.map(_gh_rows, commands))
-    issues = open_issues + closed_issues
-    limited = any(len(rows) >= 1000 for rows in (open_issues, closed_issues, pulls))
-    return {"repo": repo, "fetched_epoch": now.timestamp(), "fetched_at": iso_time(now),
-            "issues": issues, "pulls": pulls, "limited": limited}
-
-
 def _cache_path(home, repo, kind):
     name = hashlib.sha256(repo.encode("utf-8")).hexdigest()[:20]
     return Path(home) / "metrics" / f"issue-flow-{kind}-{name}.json"
 
 
-def _read_cache(path, repo, now):
+def _read_cache_record(path, repo):
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-        age = now.timestamp() - float(value.get("fetched_epoch"))
-        if value.get("repo") == repo and 0 <= age <= CACHE_TTL_SECONDS:
-            return value
+        return value if value.get("repo") == repo else None
     except (OSError, ValueError, TypeError, AttributeError):
         return None
-    return None
+
+
+def _read_cache(path, repo, now):
+    value = _read_cache_record(path, repo)
+    if value is None:
+        return None
+    try:
+        age = now.timestamp() - float(value.get("fetched_epoch"))
+        return value if 0 <= age <= CACHE_TTL_SECONDS else None
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 def _load_cache(path, repo, now):
@@ -547,11 +545,13 @@ def _load_report_document(home, repo, now=None, units=None):
     if document is not None:
         return document
     path = _cache_path(home, repo, "sources")
+    stale_sources = _read_cache_record(path, repo)
     cached = _load_cache(path, repo, now)
     source_error = None
     if cached is None:
         try:
-            cached = _fetch_sources(repo, now)
+            cached = issue_flow_sources.fetch_sources(repo, now)
+            cached["historical_pulls"] = (stale_sources or {}).get("historical_pulls", {})
             _write_cache(path, cached)
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
             cached = {"issues": [], "pulls": [], "limited": False, "fetched_at": None}
@@ -567,8 +567,30 @@ def _load_report_document(home, repo, now=None, units=None):
         supervisor = os.environ.get("MAC_AUTOPILOT_SUPERVISOR_DIR") or os.path.join(home, "checkout", ".scratch-supervisor")
         runtime = os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR") or os.path.join(supervisor, "autopi")
         units = ledger_history.load_units(runtime)
+    pull_refs = issue_flow_sources.closed_pull_references(cached.get("issues", []), repo)
+    recent_pull_numbers = {issue_number(row.get("number")) for row in cached.get("pulls", [])
+                           if isinstance(row, dict)}
+    wanted_pull_numbers = {number for refs in pull_refs.values() for number in refs}
+    needed_pull_numbers = wanted_pull_numbers - recent_pull_numbers
+    stored_pulls = cached.get("historical_pulls")
+    stored_pulls = stored_pulls if isinstance(stored_pulls, dict) else {}
+    historical_pulls = {number: stored_pulls.get(str(number)) for number in needed_pull_numbers
+                        if isinstance(stored_pulls.get(str(number)), dict)}
+    missing_pull_numbers = needed_pull_numbers - set(historical_pulls)
+    if missing_pull_numbers:
+        try:
+            fetched_pulls = issue_flow_sources.fetch_pull_details(repo, missing_pull_numbers)
+            historical_pulls.update({row["number"]: row for row in fetched_pulls})
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+            source_error = source_error or "工单关联的拉取请求时间戳不可用"
+    cached["historical_pulls"] = {str(number): row for number, row in historical_pulls.items()}
+    try:
+        _write_cache(path, cached)
+    except OSError:
+        pass
     complete = not cached.get("limited") and source_error is None
-    report = build_report(repo, cached.get("issues", []), cached.get("pulls", []), unit_events,
+    report = build_report(repo, cached.get("issues", []),
+                          [*(cached.get("pulls", []) or []), *historical_pulls.values()], unit_events,
                           efficiency_events, units=units, now=now, source_complete=complete,
                           fetched_at=cached.get("fetched_at"), source_error=source_error or (
                               "GitHub 工单或拉取请求清单达到读取上限" if cached.get("limited") else None))
@@ -627,7 +649,8 @@ def render_summary(report):
     for key, label, kind in METRICS:
         current = (weeks.get("current") or {}).get("metrics", {}).get(key, {})
         previous = (weeks.get("previous") or {}).get("metrics", {}).get(key, {})
-        lines.append(f"{label}：本周{_metric_value(current, kind)}，{_coverage(current, report)}；"
+        plain_label = label.replace("AI 员工", "智能员工")
+        lines.append(f"{plain_label}：本周{_metric_value(current, kind)}，{_coverage(current, report)}；"
                      f"前一周{_metric_value(previous, kind)}，{_coverage(previous, report)}")
     if report.get("source_error"):
         lines.append("数据来源不完整，未能核实的时间均标为未知")

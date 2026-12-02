@@ -2,6 +2,7 @@
   "engine/related-tests.d/issue-flow.json": ["engine/focused-test-paths.test.mjs"],
   "engine/mac-autopilot/issue_flow.py": ["engine/mac-autopilot/issue_flow.test.sh"],
   "engine/mac-autopilot/issue_flow_index.py": ["engine/mac-autopilot/issue_flow.test.sh"],
+  "engine/mac-autopilot/issue_flow_sources.py": ["engine/mac-autopilot/issue_flow.test.sh"],
   "engine/mac-autopilot/issue_flow.test.py": ["engine/mac-autopilot/issue_flow.test.sh"],
   "engine/mac-autopilot/issue_flow.test.sh": ["engine/mac-autopilot/issue_flow.test.sh"],
   "engine/mac-autopilot/gen_dashboard.py": [

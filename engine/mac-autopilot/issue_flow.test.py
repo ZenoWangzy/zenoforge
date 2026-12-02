@@ -3,13 +3,31 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
 
 import issue_flow
 import issue_flow_index
 
 
 class IssueFlowIntegration(unittest.TestCase):
+    def test_closed_pull_reference_links_older_pull_data_to_issue(self):
+        repo = "ZenoWangzy/zenoforge"
+        now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+        issue = {"repo": repo, "number": 2054, "title": "delayed close",
+                 "url": "https://github.com/ZenoWangzy/zenoforge/issues/2054", "state": "CLOSED",
+                 "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z",
+                 "closedByPullRequestsReferences": [{"number": 7054,
+                     "url": "https://github.com/ZenoWangzy/zenoforge/pull/7054",
+                     "repository": {"name": "zenoforge", "owner": {"login": "ZenoWangzy"}}}]}
+        pull = {"repo": repo, "number": 7054, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7054",
+                "createdAt": "2026-11-29T04:00:00Z", "mergedAt": "2026-11-29T06:00:00Z"}
+        worker = self.worker(repo, 2054, "delayed-worker", "2026-11-29T01:00:00Z", "2026-11-29T02:00:00Z")
+        report = issue_flow.build_report(repo, [issue], [pull], [worker], [], now=now)
+        item = report["items"][0]
+        self.assertEqual(item["pr_created_at"], "2026-11-29T04:00:00Z")
+        self.assertEqual(item["merged_at"], "2026-11-29T06:00:00Z")
+        self.assertEqual(item["segments"]["pr_to_merge"]["seconds"], 7200)
+        self.assertEqual(item["segments"]["merge_to_closed"]["seconds"], 3600)
+
     def test_closed_issue_uses_the_merged_pull_request(self):
         repo = "ZenoWangzy/zenoforge"
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
@@ -137,6 +155,7 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertIn("1/3个样本", daily["summary"])
         self.assertIn("1/1个样本", daily["summary"])
         self.assertIn("历史代理值 10.76%", daily["summary"])
+        self.assertFalse(any(character.isascii() and character.isalpha() for character in daily["summary"]))
         self.assertIn("AI 员工运行账", daily["html"])
         self.assertIn("拉取请求创建时间", daily["html"])
         self.assertIn("未知", daily["html"])
@@ -197,18 +216,13 @@ class IssueFlowIntegration(unittest.TestCase):
     def test_missing_unit_ledger_marks_flow_coverage_unknown(self):
         repo = "ZenoWangzy/zenoforge"
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+        issue = {"repo": repo, "number": 2052, "state": "CLOSED",
+                 "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z"}
         with tempfile.TemporaryDirectory() as temporary:
-            issue_flow._write_cache(issue_flow._cache_path(temporary, repo, "sources"), {
-                "repo": repo,
-                "fetched_epoch": now.timestamp(),
-                "fetched_at": "2026-12-02T12:00:00Z",
-                "issues": [{"repo": repo, "number": 2052, "state": "CLOSED",
-                            "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z"}],
-                "pulls": [],
-                "limited": False,
-            })
-            document = issue_flow._load_report_document(temporary, repo, now, units=[])
-        report = document["report"]
+            with self.assertRaises(FileNotFoundError):
+                issue_flow_index.read_events(temporary, repo, [2052], now)
+        report = issue_flow.build_report(repo, [issue], [], [], [], now=now,
+                                         source_complete=False, source_error="工单流动事件索引不可用")
         metric = report["weeks"]["current"]["metrics"]["flow_efficiency"]
         self.assertFalse(report["source_complete"])
         self.assertIsNotNone(report["source_error"])
@@ -224,18 +238,12 @@ class IssueFlowIntegration(unittest.TestCase):
             row = self.worker(repo, 2053, "legacy-worker", "2026-11-29T01:00:00Z", "2026-11-29T02:00:00Z")
             row.pop("repo")
             (metrics / "units-2026-11.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
-            issue_flow._write_cache(issue_flow._cache_path(temporary, repo, "sources"), {
-                "repo": repo,
-                "fetched_epoch": now.timestamp(),
-                "fetched_at": "2026-12-02T12:00:00Z",
-                "issues": [{"repo": repo, "number": 2053, "state": "CLOSED",
-                            "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z"}],
-                "pulls": [],
-                "limited": False,
-            })
-            with patch.dict("os.environ", {"ZF_FACTORY_REPO": repo}):
-                document = issue_flow._load_report_document(temporary, repo, now, units=[])
-        report = document["report"]
+            with self.assertRaises(ValueError):
+                issue_flow_index.read_events(temporary, repo, [2053], now)
+        issue = {"repo": repo, "number": 2053, "state": "CLOSED",
+                 "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z"}
+        report = issue_flow.build_report(repo, [issue], [], [], [], now=now,
+                                         source_complete=False, source_error="工单流动事件索引不可用")
         item = next(row for row in report["items"] if row["issue"] == 2053)
         self.assertIsNone(item["active_seconds"])
         self.assertFalse(report["source_complete"])
