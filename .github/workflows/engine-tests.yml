@@ -92,6 +92,13 @@ jobs:
           node engine/vecta-name-lint.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA"
           node engine/public-text-guard.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA"
           suite_list="$(node engine/focused-test-paths.mjs --range "$merge_base" "$HEAD_SHA")"
+          changed_paths="$(git diff --name-only --no-renames "$merge_base..$HEAD_SHA")"
+          # PR heads older than #2265 lack the recorder; CI checks out the PR head, so skip it there.
+          if [ -f engine/focused-selection-misses.mjs ]; then
+            node engine/focused-selection-misses.mjs --record \
+              --sha "$HEAD_SHA" --pr "${{ github.event.pull_request.number }}" --base-sha "$merge_base" \
+              --changed-paths "$changed_paths" --selected-tests "$suite_list" > "$RUNNER_TEMP/focused-selection.json"
+          fi
           selection="$(node -e '
             let input = "";
             process.stdin.setEncoding("utf8");
@@ -108,6 +115,12 @@ jobs:
           printf 'suites=%s\n' "${selection[0]}" >> "$GITHUB_OUTPUT"
           printf 'shard_count=%s\n' "${selection[1]}" >> "$GITHUB_OUTPUT"
           printf 'shards=%s\n' "${selection[2]}" >> "$GITHUB_OUTPUT"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: focused-selection-${{ github.run_id }}
+          path: ${{ runner.temp }}/focused-selection.json
+          if-no-files-found: ignore
   suites:
     needs: select
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.select.result == 'success' && needs.select.outputs.suites != '[]')) }}
