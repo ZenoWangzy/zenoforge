@@ -1006,6 +1006,7 @@ PR_FILE_STATUSES='[]'
 
 
 # GraphQL refuses `gh pr checks` under a shared-account rate limit: the checks come from REST check runs and statuses for the head.
+PR_FILES='["tools/quick-land.sh"]'
 PR_GRAPHQL_DOWN=1
 PR_REST_RUNS='{"check_runs":[{"name":"unit","check_suite":{"id":11},"status":"completed","conclusion":"success","started_at":"2026-11-12T10:00:00Z"}]}'
 PR_REST_ACTIONS='{"workflow_runs":[{"check_suite_id":11,"name":"checks","id":5,"status":"completed"}]}'

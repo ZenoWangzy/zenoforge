@@ -7,6 +7,12 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 land_script="$script_dir/land-direct-main.sh"
 tmp="$test_env_root/land-pin-preflight"
 mkdir -p "$tmp"
+test_env_prior_exit=$(trap -p EXIT)
+cleanup_fixture() {
+  find "$test_env_root" -depth -type d -exec chmod u+w -- {} + 2>/dev/null || :
+  test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
+}
+trap cleanup_fixture EXIT
 fail() { printf 'land-pin-preflight.test.sh: %s\n' "$*" >&2; exit 1; }
 
 function_file="$tmp/land-pin-preflight.sh"

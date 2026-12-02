@@ -21,7 +21,10 @@ fail() { printf 'pin-vecta-real-hook.test.sh: %s\n' "$*" >&2; exit 1; }
 
 cp -a "$repo_root/engine" "$engine_repo/engine"
 mkdir -p "$engine_repo/.agents/skills"
-cp -a "$repo_root/.agents/skills/code-review" "$repo_root/.agents/skills/web-advisor-provider" "$engine_repo/.agents/skills/"
+cp -a "$repo_root/.agents/skills/code-review" "$engine_repo/.agents/skills/"
+mkdir -p "$engine_repo/.agents/skills/web-advisor-provider"
+printf '%s\n' 'name: web-advisor-provider' > "$engine_repo/.agents/skills/web-advisor-provider/SKILL.md"
+printf '%s\n' 'module.exports = {}' > "$engine_repo/.agents/skills/web-advisor-provider/ask.cjs"
 mkdir -p "$engine_repo/engine/mac-autopilot" "$engine_repo/engine/prompts"
 cat > "$engine_repo/engine/mac-autopilot/engine-canary.sh" <<'CANARY'
 #!/usr/bin/env bash
