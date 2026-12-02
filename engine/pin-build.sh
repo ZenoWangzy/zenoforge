@@ -4,6 +4,9 @@ export LC_ALL=C
 
 die() { printf 'pin-build: %s\n' "$*" >&2; exit 1; }
 
+# The target names its review skill directory (the same variable engine/config.sh documents); the engine holds no target names.
+review_skill=${ZF_REVIEW_SKILL:-}
+
 hash_tree() {
   local source="$1" hash_root repo tree
   [[ -d "$source" ]] || die "snapshot tree is missing: $source"
@@ -48,7 +51,8 @@ build() {
   [[ -d "$skills_root" ]] || skills_root="$snapshot/.agents/skills"
   [[ -d "$pack_root/scripts/agent" ]] || die 'pin snapshot pack is missing scripts/agent'
   pack12=$(hash_tree "$pack_root")
-  review12=$(hash_tree "$skills_root/vecta-code-review")
+  [[ -n "$review_skill" ]] || die 'ZF_REVIEW_SKILL is required for a pin build'
+  review12=$(hash_tree "$skills_root/$review_skill")
   advisor12=$(hash_tree "$skills_root/web-advisor-provider")
   id="${engine_sha:0:12}-${pack12:0:12}-${review12:0:12}-${advisor12:0:12}"
   version="$out_root/$id"
@@ -63,7 +67,7 @@ build() {
   [[ -d "$stage/engine" ]] || die "engine tree is missing at $engine_sha"
   copy_pack "$pack_root" "$stage"
   mkdir -p "$stage/.agents/skills"
-  cp -a "$skills_root/vecta-code-review" "$stage/.agents/skills/"
+  cp -a "$skills_root/$review_skill" "$stage/.agents/skills/"
   cp -a "$skills_root/web-advisor-provider" "$stage/.agents/skills/"
   {
     printf 'id=%s\n' "$id"
@@ -101,7 +105,8 @@ check() {
       json) jq -e . "$version/engine/$built" >/dev/null || die "syntax error: $built" ;;
     esac
   done < "$version/PACK-FILES"
-  [[ -f "$version/.agents/skills/vecta-code-review/SKILL.md" ]] || die 'review skill is missing'
+  [[ -n "$review_skill" ]] || die 'ZF_REVIEW_SKILL is required for a pin check'
+  [[ -f "$version/.agents/skills/$review_skill/SKILL.md" ]] || die 'review skill is missing'
   [[ -f "$version/.agents/skills/web-advisor-provider/SKILL.md" ]] || die 'advisor skill is missing'
   [[ -f "$version/.agents/skills/web-advisor-provider/ask.cjs" ]] || die 'advisor provider is missing'
   printf 'pin-build: check OK %s\n' "$version"
@@ -109,7 +114,8 @@ check() {
 
 preflight() {
   local version="$1" agent_home live_engine live_version
-  agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
+  agent_home=${AGENT_HOME:-${ZF_HOME:-}}
+  [[ -n "$agent_home" ]] || die 'AGENT_HOME is required for preflight'
   live_engine=$(readlink -e "$agent_home/engine-live" 2>/dev/null) || die "cannot resolve $agent_home/engine-live"
   live_version=$(dirname "$live_engine")
   [[ -d "$live_version/engine" && -d "$version/engine" ]] || die 'preflight expects engine directories in live and new versions'

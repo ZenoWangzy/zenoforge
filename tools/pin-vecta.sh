@@ -19,6 +19,7 @@ done
 if ((${#args[@]} != 2 || land + engine_pin > 1)); then usage; exit 2; fi
 ((land == 0)) || engine_pin=1
 export ZF_PIN_PATH=1
+export ZF_REVIEW_SKILL=${ZF_REVIEW_SKILL_PIN:-vecta-code-review}
 
 requested_engine_sha=${args[0]}
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
