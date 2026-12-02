@@ -4,7 +4,6 @@ export LC_ALL=C
 
 die() { printf 'pin-build: %s\n' "$*" >&2; exit 1; }
 
-# The target names its review skill directory (the same variable engine/config.sh documents); the engine holds no target names.
 review_skill=${ZF_REVIEW_SKILL:-}
 
 hash_tree() {
