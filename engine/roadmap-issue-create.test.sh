@@ -253,10 +253,57 @@ exit 1
 SH
 chmod +x "$test_tmp/body-check.sh"
 printf '{"roadmap":{"body_check_command":"%s"}}\n' "$test_tmp/body-check.sh" > "$body_cfg/night.json"
-printf 'Feature body without the required section.\n' > "$test_tmp/feature-bad.md"
-printf 'Feature body.\n\ndelivery form: Agent tool and /chat/ UI block.\n' > "$test_tmp/feature-good.md"
+cat > "$test_tmp/baseline-bad.md" <<'BODY'
+Feature body without roadmap sections.
+BODY
+cat > "$test_tmp/feature-bad.md" <<'BODY'
+Feature body without the target-specific section.
+
+## What to build
+
+Implement the feature.
+
+## Paths
+
+- engine/roadmap-body-check.sh
+
+## Acceptance criteria
+
+- [ ] The feature body is checked.
+BODY
+cat > "$test_tmp/feature-good.md" <<'BODY'
+Feature body.
+
+## What to build
+
+Implement the feature.
+
+## Paths
+
+- engine/roadmap-body-check.sh
+
+## Acceptance criteria
+
+- [ ] The feature body is checked.
+
+delivery form: Agent tool and /chat/ UI block.
+BODY
 ZF_ROADMAP_TREE_CACHE_FILE="$test_tmp/tree.json"
 export ZF_ROADMAP_TREE_CACHE_FILE FAKE_LINK_FAIL=0
+
+: > "$FAKE_GH_LOG"
+if ZF_CONFIG_ROOT="$body_none" guarded_write gh issue create --repo "$REPO" --title 'Missing roadmap sections' \
+  --body-file "$test_tmp/baseline-bad.md" --label ready-for-agent,enhancement \
+  > "$test_tmp/baseline-refused.stdout" 2> "$test_tmp/baseline-refused.stderr"; then
+  baseline_refused_rc=0
+else
+  baseline_refused_rc=$?
+fi
+assert_eq 'ready-for-agent feature missing baseline sections is refused with rc 64' 64 "$baseline_refused_rc"
+assert_eq 'baseline refusal does not call gh issue create' false \
+  "$(grep -Eq '^issue create ' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_eq 'baseline refusal names the missing section' true \
+  "$(grep -Fq 'missing required section: ## What to build' "$test_tmp/baseline-refused.stderr" && echo true || echo false)"
 
 : > "$body_check_log"; : > "$FAKE_GH_LOG"
 if ZF_CONFIG_ROOT="$body_cfg" guarded_write gh issue create --repo "$REPO" --title 'Agent feature' \
