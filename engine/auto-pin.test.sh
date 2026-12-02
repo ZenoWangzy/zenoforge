@@ -378,7 +378,7 @@ grep -q "PINNED ${c_timer_success:0:12}" "$tmp/timer-success.out" || fail 'succe
 [[ $(last) == "$c_timer_success" ]] || fail 'successful timer reconciliation did not advance auto-pin state'
 ! grep -Fq "sha=$c_timer_success" "$ZF_ALERTS_FILE" || fail 'successful timer reconciliation created a failure alert'
 
-mkdir -p "$tmp/clone/engine" "$tmp/clone/scripts/release" "$ZF_STATE_HOME/engine-pin-configs"
+mkdir -p "$tmp/clone/engine" "$tmp/clone/scripts/release" "$tmp/clone/.zenoforge"
 cp "$repo/engine/config.sh" "$tmp/clone/engine/config.sh"
 printf 'MIGRATION_GATE_LOADED=yes\n' > "$tmp/clone/scripts/release/lib-migration-gate.sh"
 timer_migration_engine="$tmp/timer-migration-engine"
@@ -393,9 +393,8 @@ TIMERS
 chmod +x "$timer_migration_engine/pipeline-timers.sh"
 ln -sfn "$timer_migration_engine" "$AGENT_HOME/engine-live"
 c_timer_migration=$(commit timer-migration-gate)
-mkdir -p "$ZF_STATE_HOME/engine-pin-configs/$c_timer_migration"
 printf '{"migration":{"gate":"scripts/release/lib-migration-gate.sh"}}\n' \
-  > "$ZF_STATE_HOME/engine-pin-configs/$c_timer_migration/release.json"
+  > "$tmp/clone/.zenoforge/release.json"
 auto_pin_pass > "$tmp/timer-migration.out"
 timer_migration_log=$logdir/${c_timer_migration:0:12}.log
 grep -q "PINNED ${c_timer_migration:0:12}" "$tmp/timer-migration.out" || fail 'target migration gate resolution failed the pin'

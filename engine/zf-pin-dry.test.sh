@@ -15,7 +15,10 @@ fail() { printf 'zf-pin-dry.test.sh: %s\n' "$*" >&2; exit 1; }
 
 cp -a "$repo_root/engine" "$engine_repo/"
 mkdir -p "$engine_repo/.agents/skills"
-cp -a "$repo_root/.agents/skills/code-review" "$repo_root/.agents/skills/web-advisor-provider" "$engine_repo/.agents/skills/"
+cp -a "$repo_root/.agents/skills/code-review" "$engine_repo/.agents/skills/"
+mkdir -p "$engine_repo/.agents/skills/web-advisor-provider"
+printf '%s\n' 'name: web-advisor-provider' > "$engine_repo/.agents/skills/web-advisor-provider/SKILL.md"
+printf '%s\n' 'module.exports = {}' > "$engine_repo/.agents/skills/web-advisor-provider/ask.cjs"
 printf 'exit 0\n' > "$target/.zenoforge/build-hook.sh"
 printf '{"hook":".zenoforge/build-hook.sh","engine":"product-engine"}\n' > "$target/.zenoforge/build.json"
 git -C "$target" add .

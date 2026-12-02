@@ -36,6 +36,7 @@ pin_agent="$test_env_root/pin-agent"
 pin_old=$(printf '1%.0s' {1..40})
 pin_next=$(printf '2%.0s' {1..40})
 pin_state="$pin_agent/state"
+mkdir -p "$pin_state"
 mkdir -p "$pin_agent/engine-versions/$pin_old/engine" "$pin_agent/engine-versions/$pin_next/engine"
 printf 'zenoforge_sha=%s\n' "$pin_old" > "$pin_agent/engine-versions/$pin_old/BUILD-INFO"
 printf 'zenoforge_sha=%s\n' "$pin_next" > "$pin_agent/engine-versions/$pin_next/BUILD-INFO"
