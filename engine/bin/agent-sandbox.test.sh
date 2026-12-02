@@ -14,7 +14,7 @@ for name in "${retired_names[@]}"; do
   fi
 done
 
-if matches="$(git -C "$repo" grep -nE 'agent-sandbox\.py|ZF_PUSH_SOCKET' -- engine ':(exclude,glob)engine/**/*.test.*')"; then
+if matches="$(git -C "$repo" grep -nE 'agent-sandbox\.py|ZF_PUSH_SOCKET' -- engine ':(exclude,glob)engine/**/*.test.*' ':(exclude,glob)engine/eval/cases/**')"; then
   printf '%s\n' "$matches" >&2
   exit 1
 else

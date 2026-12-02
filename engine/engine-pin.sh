@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 legacy_namespace=${ZF_ENGINE_PIN_LEGACY_NAMESPACE:-vecta}
 agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.${legacy_namespace}-agent}}
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
@@ -8,6 +9,18 @@ pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
 legacy_pin_file=${ZF_ENGINE_PIN_LEGACY_FILE:-$agent_home/engine-pin}
 pin_config_root=${ZF_ENGINE_PIN_CONFIG_ROOT:-$state_home/engine-pin-configs}
 legacy_pin_config_root=${ZF_ENGINE_PIN_LEGACY_CONFIG_ROOT:-$agent_home/engine-pin-configs}
+
+resolve_engine_selection() {
+  local selection=$1
+  [[ "$selection" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
+  if [[ "$selection" =~ ^[0-9a-f]{40}$ ]]; then
+    printf '%s\n' "$selection"
+  elif bash "$script_dir/release/channel.sh" validate "$selection" >/dev/null 2>&1; then
+    bash "$script_dir/release/channel.sh" resolve "$selection"
+  else
+    printf '%s\n' "$selection"
+  fi
+}
 
 pin_from_live() {
   local live=${ZF_ENGINE_LIVE:-$agent_home/engine-live} resolved version_dir pin version_id
@@ -25,9 +38,8 @@ pin_from_live() {
 desired_pin() {
   local pin
   if [[ -n "${ZF_BUILD_ENGINE:-}" ]]; then
-    [[ "$ZF_BUILD_ENGINE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
-    printf '%s\n' "$ZF_BUILD_ENGINE"
-    return 0
+    resolve_engine_selection "$ZF_BUILD_ENGINE"
+    return $?
   fi
   if [[ -e "$pin_file" ]]; then
     pin=$(cat -- "$pin_file") || return 1
