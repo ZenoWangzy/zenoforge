@@ -345,13 +345,10 @@ def build_report(repo, issues, pulls, worker_events, efficiency_events, units=No
     worker_by_issue, merge_events, close_events = _event_records(
         [*(worker_events or []), *(efficiency_events or [])], repo, now)
     pull_by_issue = _pull_records(pulls, repo, unit_history, merge_events)
-    for issue in set(worker_by_issue) | set(merge_events) | set(close_events):
+    related_issues = set(worker_by_issue) | set(merge_events) | set(close_events) | set(unit_history)
+    for issue in related_issues:
         issue_rows.setdefault(issue, {"number": issue, "title": "", "url": f"https://github.com/{repo}/issues/{issue}",
                                       "state": "UNKNOWN", "created": None, "closed": None})
-    for issue, entries in unit_history.items():
-        if entries:
-            issue_rows.setdefault(issue, {"number": issue, "title": "", "url": f"https://github.com/{repo}/issues/{issue}",
-                                          "state": "UNKNOWN", "created": None, "closed": None})
     current_start = now - timedelta(days=7)
     previous_start = now - timedelta(days=14)
     selected = {}
@@ -479,39 +476,35 @@ def _fetch_sources(repo, now):
             "issues": issues, "pulls": pulls, "limited": limited}
 
 
-def _cache_path(home, repo):
+def _cache_path(home, repo, kind):
     name = hashlib.sha256(repo.encode("utf-8")).hexdigest()[:20]
-    return Path(home) / "metrics" / f"issue-flow-sources-{name}.json"
+    return Path(home) / "metrics" / f"issue-flow-{kind}-{name}.json"
 
 
-def _report_cache_path(home, repo):
-    name = hashlib.sha256(repo.encode("utf-8")).hexdigest()[:20]
-    return Path(home) / "metrics" / f"issue-flow-report-{name}.json"
-
-
-def _load_cache(path, repo, now):
+def _read_cache(path, repo, now):
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
         age = now.timestamp() - float(value.get("fetched_epoch"))
-        if value.get("repo") == repo and 0 <= age <= CACHE_TTL_SECONDS \
-                and isinstance(value.get("issues"), list) and isinstance(value.get("pulls"), list):
+        if value.get("repo") == repo and 0 <= age <= CACHE_TTL_SECONDS:
             return value
     except (OSError, ValueError, TypeError, AttributeError):
         return None
     return None
 
 
+def _load_cache(path, repo, now):
+    value = _read_cache(path, repo, now)
+    if value and isinstance(value.get("issues"), list) and isinstance(value.get("pulls"), list):
+        return value
+    return None
+
+
 def _load_report_cache(path, repo, now):
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-        age = now.timestamp() - float(value.get("cached_epoch"))
-        report = value.get("report")
-        if value.get("repo") == repo and 0 <= age <= CACHE_TTL_SECONDS \
-                and isinstance(report, dict) and report.get("schema") == "zf-issue-flow/v1" \
-                and report.get("repo") == repo:
-            return report
-    except (OSError, ValueError, TypeError, AttributeError):
-        return None
+    value = _read_cache(path, repo, now)
+    report = value.get("report") if value else None
+    if isinstance(report, dict) and report.get("schema") == "zf-issue-flow/v1" \
+            and report.get("repo") == repo and isinstance(value.get("html"), str):
+        return value
     return None
 
 
@@ -530,15 +523,15 @@ def _write_cache(path, value):
             os.unlink(temporary)
 
 
-def load_report(home, repo=ZENOFORGE_REPO, now=None, units=None):
+def _load_report_document(home, repo, now=None, units=None):
     now = parse_time(now) or datetime.now(timezone.utc)
     if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         raise ValueError("repo must be an owner/name pair")
-    report_path = _report_cache_path(home, repo)
-    report = _load_report_cache(report_path, repo, now)
-    if report is not None:
-        return report
-    path = _cache_path(home, repo)
+    report_path = _cache_path(home, repo, "report")
+    document = _load_report_cache(report_path, repo, now)
+    if document is not None:
+        return document
+    path = _cache_path(home, repo, "sources")
     cached = _load_cache(path, repo, now)
     source_error = None
     if cached is None:
@@ -569,11 +562,22 @@ def load_report(home, repo=ZENOFORGE_REPO, now=None, units=None):
                           efficiency_events, units=units, now=now, source_complete=complete,
                           fetched_at=cached.get("fetched_at"), source_error=source_error or (
                               "GitHub 工单或拉取请求清单达到读取上限" if cached.get("limited") else None))
+    document = {"repo": repo, "fetched_epoch": now.timestamp(), "report": report,
+                "html": render_html(report)}
     try:
-        _write_cache(report_path, {"repo": repo, "cached_epoch": now.timestamp(), "report": report})
+        _write_cache(report_path, document)
     except OSError:
         pass
-    return report
+    return document
+
+
+def load_report(home, repo=ZENOFORGE_REPO, now=None, units=None):
+    return _load_report_document(home, repo, now, units)["report"]
+
+
+def load_dashboard_view(home, repo=ZENOFORGE_REPO, now=None, units=None):
+    document = _load_report_document(home, repo, now, units)
+    return dashboard_view(document["report"], document["html"])
 
 
 def _format_seconds(value):
@@ -587,8 +591,8 @@ def _format_seconds(value):
     return f"{seconds:.0f}秒"
 
 
-def _metric_value(metric, key):
-    if key == "flow_efficiency":
+def _metric_value(metric, kind):
+    if kind == "percent":
         p50, p90 = metric.get("p50_pct"), metric.get("p90_pct")
         return f"中位数{p50:.2f}%，九十分位{p90:.2f}%" if p50 is not None and p90 is not None else "无可计算样本"
     p50, p90 = metric.get("p50_seconds"), metric.get("p90_seconds")
@@ -610,11 +614,11 @@ def _coverage(metric, report):
 def render_summary(report):
     weeks = report.get("weeks") or {}
     lines = []
-    for key, label, _kind in METRICS:
+    for key, label, kind in METRICS:
         current = (weeks.get("current") or {}).get("metrics", {}).get(key, {})
         previous = (weeks.get("previous") or {}).get("metrics", {}).get(key, {})
-        lines.append(f"{label}：本周{_metric_value(current, key)}，{_coverage(current, report)}；"
-                     f"前一周{_metric_value(previous, key)}，{_coverage(previous, report)}")
+        lines.append(f"{label}：本周{_metric_value(current, kind)}，{_coverage(current, report)}；"
+                     f"前一周{_metric_value(previous, kind)}，{_coverage(previous, report)}")
     if report.get("source_error"):
         lines.append("数据来源不完整，未能核实的时间均标为未知")
     lines.append("历史代理值 10.76% 取自含等待的首个工作文件到合并时长，不代表真实活跃效率")
@@ -635,11 +639,11 @@ def _source_html(point):
 
 def _metric_table(report):
     body = []
-    for key, label, _kind in METRICS:
+    for key, label, kind in METRICS:
         for period, period_label in (("current", "本周（近七天）"), ("previous", "前一周（此前七天）")):
             period_row = (report.get("weeks") or {}).get(period) or {}
             metric = period_row.get("metrics", {}).get(key, {})
-            if key == "flow_efficiency":
+            if kind == "percent":
                 p50 = "未知" if metric.get("p50_pct") is None else f'{metric["p50_pct"]:.2f}%'
                 p90 = "未知" if metric.get("p90_pct") is None else f'{metric["p90_pct"]:.2f}%'
             else:
@@ -705,12 +709,14 @@ def render_html(report):
             + "".join(tickets) + '</tbody></table></div></section>')
 
 
-def daily_view(report):
-    return {"report": report, "summary": render_summary(report), "html": render_html(report)}
+def daily_view(report, rendered_html=None):
+    return {"report": report, "summary": render_summary(report),
+            "html": rendered_html if isinstance(rendered_html, str) else render_html(report)}
 
 
-def dashboard_view(report):
-    return {"report": report, "html": render_html(report)}
+def dashboard_view(report, rendered_html=None):
+    return {"report": report,
+            "html": rendered_html if isinstance(rendered_html, str) else render_html(report)}
 
 
 def main():
@@ -723,8 +729,9 @@ def main():
     parser.add_argument("--now", type=float)
     args = parser.parse_args()
     now = datetime.fromtimestamp(args.now, timezone.utc) if args.now else datetime.now(timezone.utc)
-    view = daily_view(load_report(args.home, args.repo, now))
-    print(json.dumps({"report": view["report"], "summary": view["summary"]},
+    document = _load_report_document(args.home, args.repo, now)
+    view = daily_view(document["report"], document["html"])
+    print(json.dumps({"report": view["report"], "summary": view["summary"], "html": view["html"]},
                      ensure_ascii=False, separators=(",", ":")))
     return 0
 

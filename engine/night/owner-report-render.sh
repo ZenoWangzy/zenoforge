@@ -206,7 +206,8 @@ if len(decision_flags)>10: parts.append("<p>仅显示前10条，完整列表见�
 if isinstance((facts.get("issue_flow") or {}).get("report"),dict):
     sys.path.insert(0,os.path.dirname(os.environ["ZF_ISSUE_FLOW_MODULE"]))
     import issue_flow
-    parts.append(issue_flow.render_html(facts["issue_flow"]["report"]))
+    flow_html=(facts["issue_flow"].get("html") if isinstance(facts["issue_flow"],dict) else None)
+    parts.append(flow_html if isinstance(flow_html,str) and flow_html else issue_flow.render_html(facts["issue_flow"]["report"]))
 parts.append("</body></html>")
 print(json.dumps({"html":"".join(parts),"images":images,"attachments":attachments},ensure_ascii=False,separators=(",",":")))
 '
