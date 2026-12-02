@@ -9,16 +9,24 @@ import { focusedTestPaths } from './focused-test-paths.mjs';
 export { focusedTestPaths };
 
 const RUNNER = process.env.ZF_CIHOST_HOST ?? 'cihost'; // default mirrors config.sh
-const ARCHIVE_PATHS = [
+export const ARCHIVE_PATHS = Object.freeze([
+  'engine',
   'scripts',
   '.agents',
+  '.claude',
   'docs/agents',
   'lessons',
   '.github/workflows',
-  'skills-lock.json',
   'CLAUDE.md',
   'CONTRIBUTING.md',
-];
+]);
+export const ARCHIVE_CONTRACT = Object.freeze({
+  executable: '.agents/skills/git-guardrails-claude-code/scripts/block-dangerous-git.sh',
+  symlink: '.claude/skills/ask-zeno',
+  symlinkTarget: '../../.agents/skills/ask-zeno',
+  workflow: '.github/workflows/engine-tests.yml',
+  agent: '.agents/skills/ask-zeno/SKILL.md',
+});
 const REGRESSION_ENV = {
   TEST_WAIT_TIMEOUT_MS: '10000',
   ONNXRUNTIME_NODE_INSTALL_CUDA: 'skip',
@@ -48,6 +56,20 @@ function shellQuote(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+function archiveContractChecks() {
+  const { executable, symlink, symlinkTarget, workflow, agent } = ARCHIVE_CONTRACT;
+  return [
+    'archive_error() { printf "CI toolchain preflight archive validation failed: %s\\n" "$1" >&2; exit 1; }',
+    `test -x "$WORK_DIR/${executable}" || archive_error "executable mode missing: ${executable}"`,
+    `test -L "$WORK_DIR/${symlink}" || archive_error "symlink missing: ${symlink}"`,
+    `test "$(readlink "$WORK_DIR/${symlink}")" = ${shellQuote(symlinkTarget)} || archive_error "symlink target changed: ${symlink}"`,
+    `test -f "$WORK_DIR/${workflow}" || archive_error "workflow path missing: ${workflow}"`,
+    `test -f "$WORK_DIR/${agent}" || archive_error "agent path missing: ${agent}"`,
+    'broken_symlinks=$(find "$WORK_DIR" -type l ! -exec test -e {} \\; -print)',
+    'if [ -n "$broken_symlinks" ]; then printf "CI toolchain preflight archive validation failed: broken symlink(s): %s\\n" "$broken_symlinks" >&2; exit 1; fi',
+  ];
+}
+
 export function remoteScript(changedPaths, testPaths, runnerUser = ciTargetConfig().runnerUser) {
   const syntaxChecks = changedPaths.flatMap((path) => {
     if (path.startsWith('engine/') && path.endsWith('.sh')) {
@@ -65,6 +87,7 @@ export function remoteScript(changedPaths, testPaths, runnerUser = ciTargetConfi
   const checks = [
     'set -eu',
     'cd "$WORK_DIR"',
+    ...archiveContractChecks(),
     'git init -q',
     'git add --all',
     "git -c user.name='CI toolchain fixture' -c user.email='ci-toolchain@example.invalid' commit -qm 'toolchain preflight snapshot'",
@@ -87,7 +110,7 @@ export function remoteScript(changedPaths, testPaths, runnerUser = ciTargetConfi
     'work=$(mktemp -d "${TMPDIR:-/tmp}/zf-pipeline-ci.XXXXXX")',
     'trap \'rm -rf "$work"\' EXIT',
     'mkdir "$work/home"',
-    'tar -xf - -C "$work"',
+    'tar -xpf - -C "$work" || { echo "CI toolchain preflight archive extraction failed" >&2; exit 1; }',
     `chown -R ${shellQuote(`${runnerUser}:${runnerUser}`)} "$work"`,
     `runuser -u ${shellQuote(runnerUser)} -- env HOME="$work/home" TMPDIR="$work" WORK_DIR="$work" bash -c ${shellQuote(checks)}`,
   ].join('\n');
