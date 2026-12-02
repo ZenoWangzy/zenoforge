@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+tmp="$test_env_root/pin-build"
+cleanup_pin_build_test() {
+  chmod -R u+w -- "$tmp" 2>/dev/null || :
+  test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
+}
+trap cleanup_pin_build_test EXIT
+engine_repo="$tmp/engine-repo"
+snapshot="$tmp/snapshot"
+agent="$tmp/agent"
+old_engine="$agent/engine-versions/live/engine"
+mkdir -p "$engine_repo/engine" "$snapshot/build/pack/scripts/agent" \
+  "$snapshot/skills/code-review" "$snapshot/skills/web-advisor-provider" "$old_engine" \
+  "$agent"
+printf '{}\n' > "$snapshot/config.json"
+printf '# Layout\nZF_CI_RUNNER_PREFIX="deploy-ci"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
+: > "$snapshot/build/runtime-deploy-identities.tsv"
+printf 'skill\n' > "$snapshot/skills/code-review/SKILL.md"
+printf 'skill\n' > "$snapshot/skills/web-advisor-provider/SKILL.md"
+printf 'export {}\n' > "$snapshot/skills/web-advisor-provider/ask.cjs"
+cp "$here/engine-sync.sh" "$here/pin-build.sh" "$here/ci-target-config.mjs" "$here/pack-dir.mjs" "$engine_repo/engine/"
+chmod +x "$engine_repo/engine/engine-sync.sh" "$engine_repo/engine/pin-build.sh"
+git -C "$engine_repo" init -q --initial-branch=main
+git -C "$engine_repo" config user.name 'pin build fixture'
+git -C "$engine_repo" config user.email 'pin-build@example.invalid'
+git -C "$engine_repo" add engine
+git -C "$engine_repo" commit -qm initial
+engine_sha=$(git -C "$engine_repo" rev-parse HEAD)
+printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha" > "$snapshot/build.json"
+printf 'zenoforge_sha=%s\n' "$engine_sha" > "$agent/engine-versions/live/BUILD-INFO"
+ln -s engine-versions/live/engine "$agent/engine-live"
+mkdir -p "$tmp/eval-runtime"
+printf '{"engine":{"eval_on_pin":{"enabled":false}}}\n' > "$tmp/eval-runtime/config.json"
+export MAC_AUTOPILOT_RUNTIME_DIR="$tmp/eval-runtime"
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
+if output=$(env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
+  AGENT_HOME="$agent" \
+  ZF_BUILD_ENGINE="$engine_sha" \
+  ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$engine_repo" \
+  ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" 2>&1); then
+  echo 'FAIL: converge flipped to an engine missing CI_SUITES_LANE' >&2
+  exit 1
+fi
+grep -Fq 'CI_SUITES_LANE' <<<"$output" || { echo 'FAIL: missing target value was not logged' >&2; exit 1; }
+[[ "$(readlink -e "$agent/engine-live")" == "$old_engine" ]] || { echo 'FAIL: missing target value did not hold the engine flip' >&2; exit 1; }
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_SUITES_LANE=unit-suites\n' > "$agent/engine.env"
+if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
+  AGENT_HOME="$agent" \
+  ZF_BUILD_ENGINE="$engine_sha" \
+  ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$engine_repo" \
+  ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/converge.out" 2>&1; then
+  cat "$tmp/converge.out" >&2
+  echo 'FAIL: converge did not read target values from the unit environment file' >&2
+  exit 1
+fi
+[[ "$(readlink -e "$agent/engine-live")" != "$old_engine" ]] || { echo 'FAIL: unit values did not allow the engine flip' >&2; exit 1; }
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
+printf '# Layout\nZF_CI_RUNNER_PREFIX="deploy-ci"\nZF_CI_SUITES_LANE="deploy-suites"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
+printf 'revision two\n' > "$engine_repo/engine/revision"
+git -C "$engine_repo" add engine/revision
+git -C "$engine_repo" commit -qm 'fixture revision two'
+engine_sha=$(git -C "$engine_repo" rev-parse HEAD)
+printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha" > "$snapshot/build.json"
+if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
+  AGENT_HOME="$agent" \
+  ZF_BUILD_ENGINE="$engine_sha" \
+  ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$engine_repo" \
+  ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/deploy-env-converge.out" 2>&1; then
+  cat "$tmp/deploy-env-converge.out" >&2
+  echo 'FAIL: converge did not read a required target value from the candidate deploy environment' >&2
+  exit 1
+fi
+candidate_version=$(dirname -- "$(readlink -e "$agent/engine-live")")
+grep -Fqx "zenoforge_sha=$engine_sha" "$candidate_version/BUILD-INFO" || { echo 'FAIL: candidate deploy environment did not allow the engine flip' >&2; exit 1; }
+echo 'pin-build.test.sh: missing unit value holds converge; unit and candidate deploy values allow the flip PASS'

@@ -49,6 +49,32 @@ alert() { # <NAME> <details>: echoed always, appended to the alerts file unless 
 decided() {
   ((dry)) || { mkdir -p "$home"; if [[ -n $pin_culprit ]]; then echo "$culprit" >>"$state"; else echo "${decision_sha:-$head}" >"$state"; fi; }
 }
+open_conflict_issue() (
+  local title="Main-red revert conflict: $culprit" existing_issues issue_number issue_body created_url conflict_list lock_fd
+  mkdir -p "$home" || return 1
+  exec {lock_fd}>"$home/main-red-revert.issue.lock" || return 1
+  flock -x "$lock_fd" || return 1
+  existing_issues=$(gh issue list -R "$repo" --state open --search "$culprit" --limit 100 --json number,title) || return 1
+  issue_number=$(jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty' <<<"$existing_issues")
+  if [[ -z $issue_number ]]; then
+    conflict_list="  - ${conflict_paths//$'\n'/$'\n'  - }"
+    issue_body=$(cat <<EOF
+The automatic revert of a main-red culprit conflicted with later changes.
+
+Culprit SHA: $culprit
+Failed workflow: $workflow
+Failed run: $id
+Current main SHA: $head
+Conflicting paths:
+$conflict_list
+EOF
+)
+    created_url=$(gh issue create -R "$repo" --title "$title" --label bug --label ready-for-agent --label auto-filed --body "$issue_body") || return 1
+    issue_number=${created_url##*/}
+  fi
+  [[ $issue_number =~ ^[1-9][0-9]*$ ]] || return 1
+  printf '%s\n' "$issue_number"
+)
 
 git fetch -q --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
 head=$(git rev-parse "origin/$branch")
@@ -237,11 +263,18 @@ git worktree add -q --detach "$wt" "origin/$branch"
 mflag=
 if (($(git rev-list --parents -n 1 "$culprit" | wc -w) > 2)); then mflag=1; fi # merge commit: revert against its first parent
 if ! git -C "$wt" revert --no-commit ${mflag:+-m 1} "$culprit" >/dev/null 2>&1; then
+  conflict_paths=$(git -C "$wt" diff --name-only --diff-filter=U | LC_ALL=C sort -u)
   git -C "$wt" revert --abort >/dev/null 2>&1 || true
   if [[ -n $pin_culprit ]]; then
     alert MAIN-RED-REVERT-CONFLICT "revert of ${culprit:0:7} ($subject) conflicts with later commits"
+  elif [[ -n $conflict_paths ]]; then
+    if ! conflict_issue=$(open_conflict_issue); then
+      alert MAIN-RED-REVERT-CONFLICT "revert of ${culprit:0:7} ($subject) conflicts with later commits; agent-ready recovery issue creation failed"
+      exit 1
+    fi
+    alert MAIN-RED-REVERT-CONFLICT "revert of ${culprit:0:7} ($subject) conflicts with later commits; recovery issue #$conflict_issue is open"
   else
-    alert MAIN-RED-REVERT-CONFLICT "revert of ${culprit:0:7} ($subject) conflicts with later commits; a human decides$claimhint"
+    alert MAIN-RED-REVERT-CONFLICT "revert of ${culprit:0:7} ($subject) could not be applied"
   fi
   decided; exit 0
 fi

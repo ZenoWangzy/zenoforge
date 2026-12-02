@@ -45,7 +45,7 @@ write_exploration_config() {
   local wall="$1" tokens="$2" max_features="$3" features="$4" timeout="${5:-5}"
   mkdir -p "$ZF_CONFIG_ROOT/state"
   jq -cn --arg driver "$REPO_DIR/driver.sh" --argjson wall "$wall" --argjson tokens "$tokens" --argjson max "$max_features" --argjson timeout "$timeout" \
-    '{enabled:true,driver:{argv:[$driver],timeout_s:$timeout,evidence_dir:"run-evidence"},feature_map:"state/feature-map.json",budget:{wall_seconds:$wall,max_tokens:$tokens,max_features:$max},max_filed_per_run:3,allowed_effects:["read"]}' \
+    '{enabled:true,driver:{argv:[$driver],timeout_s:$timeout,evidence_dir:"run-evidence"},feature_map:"state/feature-map.json",budget:{wall_seconds:$wall,max_tokens:$tokens,max_features:$max},allowed_effects:["read"]}' \
     > "$ZF_CONFIG_ROOT/state/exploration.json"
   printf '%s\n' "$features" | jq -c '{version:1,features:.}' \
     > "$ZF_CONFIG_ROOT/state/feature-map.json"
@@ -225,14 +225,16 @@ check 'unset lease variable runs the driver directly' "$(wc -l < "$LEASE_CALLS" 
 check 'same signature creates one pending intake finding' "$(wc -l < "$UPSERT_LOG" | tr -d ' ')" 1
 contains "$UPSERT_LOG" '--attach' 'issue upsert did not attach the reproduction evidence'
 check 'failed filing remains retryable' "$(jq -r .state "$AGENT_HOME/state/explore/$repro_sha/state.json")" needs-filing
+check 'failed finding metadata remains pending' "$(jq -r .state "$AGENT_HOME/state/explore/$repro_sha/pending/"*.json)" pending
 export UPSERT_FAIL=0
 bash "$SCRIPT_DIR/run-explore.sh" file "$repro_sha" >/dev/null
 check 'pending finding retries with its attachments' "$(wc -l < "$UPSERT_LOG" | tr -d ' ')" 2
 contains "$UPSERT_BODY" 'submit query' 'issue body omitted reproduction steps'
 contains "$UPSERT_BODY" 'screen.png' 'issue body omitted evidence'
+check 'retried finding metadata is filed' "$(jq -r .state "$AGENT_HOME/state/explore/$repro_sha/pending/"*.json)" filed
 check 'completed release run is marked done' "$(jq -r .state "$AGENT_HOME/state/explore/$repro_sha/state.json")" done
-bash "$SCRIPT_DIR/run-explore.sh" run "$repro_sha" >/dev/null
-check 'a second invocation does not run or file the defect again' "$(wc -l < "$UPSERT_LOG" | tr -d ' ')" 2
+bash "$SCRIPT_DIR/run-explore.sh" file "$repro_sha" >/dev/null
+check 'a filed finding is not submitted twice' "$(wc -l < "$UPSERT_LOG" | tr -d ' ')" 2
 
 mismatch_sha=cccccccccccccccccccccccccccccccccccccccc
 write_live "$mismatch_sha"
@@ -280,6 +282,22 @@ check 'token budget stops before a second reproduction session' "$(wc -l < "$DRI
 check 'token budget does not file an unconfirmed defect' "$(wc -l < "$UPSERT_LOG" | tr -d ' ')" 2
 contains "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log" 'release=eeeeeeeeeeee features=1/1 findings=0 filed=0 tokens=5 wall=' 'token usage was not measured by usage_reader'
 contains "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log" 'stop=budget-tokens' 'token budget did not stop the run'
+
+four_sha=abababababababababababababababababababac
+four_features='[{"id":"bug-a","title":"Bug A"},{"id":"bug-b","title":"Bug B"},{"id":"bug-c","title":"Bug C"},{"id":"bug-d","title":"Bug D"}]'
+write_exploration_config 3600 100 4 "$four_features"
+jq '.max_filed_per_run=1' "$ZF_CONFIG_ROOT/state/exploration.json" > "$ZF_CONFIG_ROOT/state/exploration.json.tmp"
+mv "$ZF_CONFIG_ROOT/state/exploration.json.tmp" "$ZF_CONFIG_ROOT/state/exploration.json"
+write_live "$four_sha"
+bash "$SCRIPT_DIR/run-explore.sh" dispatch >/dev/null
+upserts_before_four="$(wc -l < "$UPSERT_LOG" | tr -d ' ')"
+export DRIVER_MODE=repeat
+bash "$SCRIPT_DIR/run-explore.sh" run "$four_sha" >/dev/null
+check 'four findings are upserted with the legacy limit set to one' "$(( $(wc -l < "$UPSERT_LOG" | tr -d ' ') - upserts_before_four ))" 4
+filed_four="$(find "$AGENT_HOME/state/explore/$four_sha/pending" -maxdepth 1 -type f -name '*.json' -exec jq -r 'select(.state=="filed") | .state' {} \; | wc -l | tr -d ' ')"
+pending_four="$(find "$AGENT_HOME/state/explore/$four_sha/pending" -maxdepth 1 -type f -name '*.json' -exec jq -r 'select(.state=="pending") | .state' {} \; | wc -l | tr -d ' ')"
+check 'all four findings are marked filed' "$filed_four" 4
+check 'no findings remain pending after successful upserts' "$pending_four" 0
 
 write_run_state() {
   local sha="$1" state="$2" age_days="$3" run_dir="$AGENT_HOME/state/explore/$1"

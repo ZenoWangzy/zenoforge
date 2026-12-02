@@ -64,17 +64,17 @@ def read_pause_marker(path):
     return {"since": value.get("timestamp"), "reason": value.get("reason") or (raw[:240] if raw else None)}
 
 
-def read_pause_states(line_pause_file, factory_pause_file, now=None):
+def read_pause_states(target_pause_file, factory_pause_file, now=None):
     now = time.time() if now is None else float(now)
     fetched_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
-    line_pause = read_pause_marker(line_pause_file)
+    target_pause = read_pause_marker(target_pause_file)
     factory_pause = read_pause_marker(factory_pause_file)
     def status(value):
         return {"paused": None if value and value.get("error") else value is not None,
                 "since": (value or {}).get("since"), "reason": (value or {}).get("reason"), "fetched_at": fetched_at}
     return {
         "fetched_at": fetched_at,
-        "vecta_line": status(line_pause),
+        "target_line": status(target_pause),
         "zenoforge_factory": status(factory_pause),
     }
 
