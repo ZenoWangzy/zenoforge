@@ -1279,7 +1279,7 @@ land_engine_pin_preflight() { # <base> <head>; no-op unless the range changes th
   local pin_json="" hook="" engine="" overrides_rel="" changed_path touched=0
   if pin_json="$(git show "$head:$pin_rel" 2>/dev/null)"; then
     hook="$(jq -r '.hook // empty | select(type == "string" and length > 0)' <<<"$pin_json" 2>/dev/null || true)"
-    engine="$(jq -r '.engine // empty | select(type == "string" and length > 0)' <<<"$pin_json" 2>/dev/null || true)"
+    engine="$(printf '%s' "$pin_json" | AGENT_HOME="$AGENT_HOME" bash "$land_script_dir/engine-pin.sh" candidate 2>/dev/null || true)"
     [[ -z "$hook" ]] || overrides_rel="$(dirname -- "$hook")/overrides.tsv"
   fi
   while IFS= read -r changed_path; do

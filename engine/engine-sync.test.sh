@@ -17,6 +17,33 @@ for mode in --build --check --converge; do
   result=$(ZF_REPO_DIR="$target" "$here/engine-sync.sh" "$mode" 'argument with spaces')
   [[ $result == "$(printf 'abc123\n%s\nargument with spaces' "$mode")" ]]
 done
+pin_agent="$test_env_root/pin-agent"
+pin_old=$(printf '1%.0s' {1..40})
+pin_next=$(printf '2%.0s' {1..40})
+pin_state="$pin_agent/state"
+pin_config="$pin_state/engine-pin-configs/$pin_next"
+mkdir -p "$pin_agent/engine-versions/$pin_old/engine" "$pin_agent/engine-versions/$pin_next/engine" "$pin_config/build"
+printf 'zenoforge_sha=%s\n' "$pin_old" > "$pin_agent/engine-versions/$pin_old/BUILD-INFO"
+printf 'zenoforge_sha=%s\n' "$pin_next" > "$pin_agent/engine-versions/$pin_next/BUILD-INFO"
+ln -s "engine-versions/$pin_old/engine" "$pin_agent/engine-live"
+printf '%s\n' "$pin_next" > "$pin_state/engine-pin"
+printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$pin_next" > "$pin_config/build.json"
+cat > "$pin_config/build/engine-sync.sh" <<'HOOK'
+#!/usr/bin/env bash
+printf '%s|%s\n' "$ZF_BUILD_ENGINE" "$ZF_CONFIG_ROOT"
+HOOK
+chmod +x "$pin_config/build/engine-sync.sh"
+mv -- "$target" "$test_env_root/target-hidden"
+result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_REPO_DIR="$pin_config" ZF_CONFIG_ROOT="$pin_config" \
+  ZF_PIN_PATH=1 "$here/engine-sync.sh" --converge)
+mv -- "$test_env_root/target-hidden" "$target"
+[[ "$result" == "$pin_next|$pin_config" ]]
+explicit_config="$test_env_root/explicit-pin-config"
+mkdir -p "$explicit_config"
+printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_old" > "$explicit_config/build.json"
+result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_CONFIG_ROOT="$explicit_config" ZF_REPO_DIR="$target" \
+  "$here/engine-sync.sh" --converge)
+[[ "$result" == "$(printf '%s\n--converge' "$pin_next")" ]]
 mkdir -p "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/new-version/engine"
 ln -s "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/agent/engine-live"
 echo '{"pipeline_suite_roots":[]}' > "$target/.zenoforge/ci.json"
@@ -419,14 +446,14 @@ gate_wait_for_report() {
     [[ -s "$GF_AGENT/engine-versions/.eval-on-pin-candidate.report.json" ]] && return 0
     sleep 0.1
   done
-  echo 'FAIL: the eval gate stub never wrote its report' >&2
+  echo "FAIL: the eval gate stub never wrote its report: $(cat "$GF_ROOT/converge.out" 2>/dev/null || true)" >&2
   return 1
 }
 
 # A gate that reports a regression holds the flip, marks the engine failed and does not retry it.
 make_gate_fixture gate-reject 'engine/prompts/triage.md'
 printf 'fail:triage/zf-4186/run-1\n' > "$GF_ROOT/verdict"
-gate_converge >/dev/null 2>&1 || true
+gate_converge >"$GF_ROOT/converge.out" 2>&1 || true
 [[ "$(readlink -e "$GF_AGENT/engine-live")" == "$GF_OLD/engine" ]] \
   || { echo 'FAIL: pending eval gate did not hold the flip on its first tick' >&2; exit 1; }
 gate_wait_for_report
