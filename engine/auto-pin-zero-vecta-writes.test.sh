@@ -64,6 +64,7 @@ printf '%s\n' "$*" >> "$GH_WRITES"
 exit 91
 GH
 chmod +x "$tmp/bin/gh"
+export GH="$tmp/bin/gh"
 
 origin="$tmp/engine-origin.git"
 source_repo="$tmp/engine-source"
