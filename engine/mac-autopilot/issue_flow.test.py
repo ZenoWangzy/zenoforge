@@ -212,21 +212,27 @@ class IssueFlowIntegration(unittest.TestCase):
     def test_fetch_sources_includes_closed_issues_older_than_two_weeks(self):
         repo = "ZenoWangzy/zenoforge"
         issue = {"repo": repo, "number": 2010, "state": "CLOSED", "closedAt": "2026-10-02T08:00:00Z"}
+        first = {"repo": repo, "number": 2011, "state": "OPEN", "createdAt": "2026-10-01T00:00:00Z"}
         commands = []
 
         def run_gh(command, **_kwargs):
             commands.append(command)
-            state = command[command.index("--state") + 1] if "--state" in command else None
-            rows = [issue] if state == "closed" else []
-            return SimpleNamespace(returncode=0, stdout=json.dumps(rows))
+            if command[:3] == ["gh", "api", "graphql"]:
+                after = any(value == "after=cursor-1" for value in command)
+                page = {"totalCount": 2, "nodes": [issue] if after else [first],
+                        "pageInfo": {"hasNextPage": not after, "endCursor": "cursor-1" if not after else None}}
+                payload = {"data": {"repository": {"issues": page}}}
+            else:
+                payload = []
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload))
 
         with patch.object(issue_flow_sources.gh_caller, "run_gh", side_effect=run_gh):
             sources = issue_flow_sources.fetch_sources(repo, datetime(2026, 12, 2, tzinfo=timezone.utc))
 
-        closed_command = next(command for command in commands if command[1:3] == ["issue", "list"]
-                              and command[command.index("--state") + 1] == "closed")
-        self.assertNotIn("--search", closed_command)
-        self.assertEqual(sources["issues"], [issue])
+        pages = [command for command in commands if command[:3] == ["gh", "api", "graphql"]]
+        self.assertEqual(len(pages), 2)
+        self.assertTrue(any("after=cursor-1" in command for command in pages))
+        self.assertEqual({row["number"] for row in sources["issues"]}, {2010, 2011})
         self.assertTrue(sources["issue_history_initialized"])
         self.assertTrue(sources["issue_history_complete"])
 
@@ -240,16 +246,17 @@ class IssueFlowIntegration(unittest.TestCase):
         def run_gh(command, **_kwargs):
             commands.append(command)
             state = command[command.index("--state") + 1] if "--state" in command else None
-            rows = [recent] if state == "closed" else []
+            rows = [recent] if command[1:3] == ["issue", "list"] and state == "all" else []
             return SimpleNamespace(returncode=0, stdout=json.dumps(rows))
 
         with patch.object(issue_flow_sources.gh_caller, "run_gh", side_effect=run_gh):
             sources = issue_flow_sources.fetch_sources(
                 repo, datetime(2026, 12, 2, tzinfo=timezone.utc), previous)
 
-        closed_command = next(command for command in commands if command[1:3] == ["issue", "list"]
-                              and command[command.index("--state") + 1] == "closed")
-        self.assertIn("--search", closed_command)
+        update_command = next(command for command in commands if command[1:3] == ["issue", "list"]
+                              and command[command.index("--state") + 1] == "all")
+        self.assertIn("--search", update_command)
+        self.assertFalse(any(command[:3] == ["gh", "api", "graphql"] for command in commands))
         self.assertEqual({row["number"] for row in sources["issues"]}, {2010, 2071})
         self.assertTrue(sources["issue_history_complete"])
 

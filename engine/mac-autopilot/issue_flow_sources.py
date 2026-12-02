@@ -5,6 +5,12 @@ from datetime import timedelta
 
 import gh_caller
 
+ISSUE_HISTORY_QUERY = ("query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { "
+                       "issues(states: [OPEN, CLOSED], first: 100, after: $after, "
+                       "orderBy: {field: CREATED_AT, direction: ASC}) { totalCount nodes { number title url state "
+                       "createdAt closedAt closedByPullRequestsReferences(first: 100) { nodes { number url "
+                       "repository { name owner { login } } } } } pageInfo { hasNextPage endCursor } } } }")
+
 
 def _repo_matches(row, repo, api_scoped=False):
     value = row.get("repo")
@@ -78,10 +84,10 @@ def _gh_rows(command):
     return value
 
 
-def _merge_issues(previous, open_issues, closed_issues):
+def _merge_issues(previous, updates):
     old_issues = previous.get("issues") if isinstance(previous, dict) else []
     by_number = {}
-    for row in (old_issues if isinstance(old_issues, list) else []) + open_issues + closed_issues:
+    for row in (old_issues if isinstance(old_issues, list) else []) + updates:
         if not isinstance(row, dict):
             continue
         number = issue_number(row.get("number"))
@@ -90,31 +96,77 @@ def _merge_issues(previous, open_issues, closed_issues):
     return list(by_number.values())
 
 
+def _issue_history_page(repo, after):
+    owner, name = repo.split("/", 1)
+    command = ["gh", "api", "graphql", "-F", f"owner={owner}", "-F", f"name={name}"]
+    if after:
+        command.extend(["-F", f"after={after}"])
+    command.extend(["-f", f"query={ISSUE_HISTORY_QUERY}"])
+    result = gh_caller.run_gh(command, capture_output=True, text=True, timeout=60)
+    if result.returncode != 0:
+        raise RuntimeError("GitHub issue history query failed")
+    payload = json.loads(result.stdout or "{}")
+    if not isinstance(payload, dict):
+        raise ValueError("GitHub issue history response is invalid")
+    data = payload.get("data")
+    repository = data.get("repository") if isinstance(data, dict) else None
+    page = repository.get("issues") if isinstance(repository, dict) else None
+    page_info = page.get("pageInfo") if isinstance(page, dict) else None
+    nodes = page.get("nodes") if isinstance(page, dict) else None
+    total = page.get("totalCount") if isinstance(page, dict) else None
+    if (payload.get("errors") or not isinstance(page, dict) or type(total) is not int or total < 0
+            or not isinstance(nodes, list) or not isinstance(page_info, dict)
+            or not isinstance(page_info.get("hasNextPage"), bool)):
+        raise ValueError("GitHub issue history response is incomplete")
+    if any(not isinstance(row, dict) or type(row.get("number")) is not int or row["number"] < 1 for row in nodes):
+        raise ValueError("GitHub issue history contains an invalid issue")
+    return total, nodes, page_info
+
+
+def _all_issue_history(repo):
+    rows, after, total = [], None, None
+    cursors = set()
+    issue_numbers = set()
+    while True:
+        page_total, nodes, page_info = _issue_history_page(repo, after)
+        if total is None:
+            total = page_total
+        elif total != page_total:
+            raise ValueError("GitHub issue history changed during pagination")
+        for row in nodes:
+            if row["number"] in issue_numbers:
+                raise ValueError("GitHub issue history contains a duplicate issue")
+            issue_numbers.add(row["number"])
+        rows.extend(nodes)
+        if not page_info["hasNextPage"]:
+            break
+        after = page_info.get("endCursor")
+        if not isinstance(after, str) or not after or after in cursors:
+            raise ValueError("GitHub issue history pagination cursor is invalid")
+        cursors.add(after)
+    if len(rows) != total:
+        raise ValueError("GitHub issue history pagination is incomplete")
+    return rows
+
+
 def fetch_sources(repo, now, previous=None):
     cutoff = (now - timedelta(days=14)).strftime("%Y-%m-%d")
     common = ["--repo", repo, "--limit", "1000"]
     issue_fields = "number,title,url,state,createdAt,closedAt,closedByPullRequestsReferences"
-    history_initialized = isinstance(previous, dict) and previous.get("issue_history_initialized") is True
-    history_complete = previous.get("issue_history_complete") is True if history_initialized else False
-    closed_command = ["gh", "issue", "list", *common, "--state", "closed"]
-    if history_initialized:
-        closed_command.extend(["--search", f"closed:>={cutoff}"])
-    closed_command.extend(["--json", issue_fields])
+    history_ready = isinstance(previous, dict) and previous.get("issue_history_complete") is True
+    history = [] if history_ready else _all_issue_history(repo)
     commands = [
-        ["gh", "issue", "list", *common, "--state", "open", "--json", issue_fields],
-        closed_command,
+        ["gh", "issue", "list", *common, "--state", "all", "--search", f"updated:>={cutoff}", "--json", issue_fields],
         ["gh", "pr", "list", *common, "--state", "all", "--search", f"updated:>={cutoff}", "--json",
          "number,url,createdAt,closedAt,mergedAt,closingIssuesReferences"],
     ]
     with ThreadPoolExecutor(max_workers=len(commands)) as pool:
-        open_issues, closed_issues, pulls = list(pool.map(_gh_rows, commands))
-    issues = _merge_issues(previous if history_initialized else None, open_issues, closed_issues)
-    if not history_initialized:
-        history_complete = len(closed_issues) < 1000
-    limited = not history_complete or any(len(rows) >= 1000 for rows in (open_issues, closed_issues, pulls))
+        updated_issues, pulls = list(pool.map(_gh_rows, commands))
+    issues = _merge_issues(previous if history_ready else None, history + updated_issues)
+    limited = any(len(rows) >= 1000 for rows in (updated_issues, pulls))
     return {"repo": repo, "fetched_epoch": now.timestamp(), "fetched_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "issues": issues, "pulls": pulls, "limited": limited,
-            "issue_history_initialized": True, "issue_history_complete": history_complete}
+            "issue_history_initialized": True, "issue_history_complete": True}
 
 
 def _pull_batch(repo, numbers):
