@@ -119,7 +119,7 @@ def append_rows(home, events):
     return {"appended": appended, "unchanged": unchanged, "files": written_paths}
 
 
-def read_events(home, audit=False):
+def read_events(home, audit=False, legacy_repo=None):
     """Read monthly JSONL files and resolve re-emitted rows by event_id, last row wins."""
     metrics = Path(home) / "metrics"
     if not metrics.is_dir():
@@ -129,6 +129,8 @@ def read_events(home, audit=False):
     for path in paths:
         for event in _rows(path):
             if event.get("record_type") == "event" and event.get("schema_version") == 1:
+                if legacy_repo and event.get("event_type") == "unit-end" and "repo" not in event:
+                    event = {**event, "repo": legacy_repo}
                 validate_event(event, audit=audit)
                 if audit and event["event_type"] == "unit-end" and (not isinstance(event.get("repo"), str) or not event["repo"].strip()):
                     event = {**event, "repo": "unknown"}

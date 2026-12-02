@@ -64,7 +64,8 @@ build() {
   version="$out_root/$id"
   engine_root="$version/engine"
   if [[ -e "$version" ]]; then
-    [[ -x "$engine_root/engine-sync.sh" ]] || die "existing version is incomplete: $version"
+    [[ -x "$engine_root/engine-sync.sh" && ( ! -f "$snapshot/build/engine.env.flip" || -f "$engine_root/deploy.env" ) ]] \
+      || die "existing version is incomplete: $version"
     printf 'pin-build: %s exists\n' "$version"
     return 0
   fi
@@ -73,6 +74,8 @@ build() {
   git -C "$engine_repo" archive "$engine_sha" engine/ | tar -x -C "$stage"
   [[ -d "$stage/engine" ]] || die "engine tree is missing at $engine_sha"
   copy_pack "$pack_root" "$stage"
+  [[ ! -f "$snapshot/build/engine.env.flip" ]] || deploy_env "$stage/engine" "$snapshot/build"
+  git -C "$engine_repo" archive "$engine_sha" .agents/skills 2>/dev/null | tar -x -C "$stage" || :
   mkdir -p "$stage/.agents/skills"
   cp -a "$skills_root/$review_skill" "$stage/.agents/skills/"
   cp -a "$skills_root/web-advisor-provider" "$stage/.agents/skills/"
@@ -129,6 +132,42 @@ preflight() {
   [[ -d "$live_version/engine" && -d "$version/engine" ]] || die 'preflight expects engine directories in live and new versions'
   check "$version"
   printf 'publish-preflight: OK snapshot=%s live=%s\n' "$version" "$live_version"
+}
+
+deploy_env() {
+  local out=$1/deploy.env BUILD_DIR=$2 key val name mode lit pub
+  local -A kd=()
+  while IFS=$'\t' read -r mode lit pub _; do
+    [[ $mode == KEEP-DEPLOY && -n ${pub:-} ]] && kd[$pub]=$lit
+  done < "$BUILD_DIR/runtime-deploy-identities.tsv"
+  {
+    echo '# deploy.env, written by pin-build.sh --build from the pin snapshot build/engine.env.flip (no secrets); config.sh sources it.'
+    echo '# Caller-set values win; KEEP-DEPLOY rows of runtime-deploy-identities.tsv alias runtime names both ways.'
+    echo '_zf_deploy_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"'
+    awk '/^# Layout$/{f=1; next} /^# Identity and host literals/{f=0} /^# G9 settings/{f=1; next} f && /^[A-Z0-9_]+="/' "$BUILD_DIR/engine.env.flip" | while IFS='=' read -r key val; do
+      val=${val#\"}; val=${val%\"}
+      name=${kd[${key}]:-$key}
+      case $key in
+        ZF_ENGINE_DIR|ZF_ENGINE_LIVE|ZF_PACK_DIR) val='$_zf_deploy_dir' ;;
+        ZF_RELEASE_TRAIN_SCRIPT) val='$_zf_deploy_dir/../scripts/release/mac-autopilot/release_train.sh' ;;
+        *) val=${val/#"$HOME"/\$HOME} ;;
+      esac
+      case $key in
+        ZF_PACK_DIR|ZF_RELEASE_TRAIN_SCRIPT|ZF_CIHOST_*|ZF_CI_RUNNER_PREFIX|ZF_ACCEPTANCE_USER|ZF_INFRA_*|ZF_DEPLOY_*|ZF_PACK_PR_GATE|ZF_PACK_HOOK_STEP|ZF_SECRET_CONFIG_NAMES)
+          printf 'export %s="${%s-%s}"\n' "$name" "$name" "$val" ;;
+        *) printf 'export %s="${%s:-%s}"\n' "$name" "$name" "$val" ;;
+      esac
+    done
+    while IFS=$'\t' read -r mode lit pub _; do
+      [[ $mode == KEEP-DEPLOY && -n ${lit:-} && -n ${pub:-} ]] || continue
+      printf 'if [[ -v %s || -v %s ]]; then\n' "$pub" "$lit"
+      printf '  export %s="${%s-${%s-}}"\n' "$pub" "$pub" "$lit"
+      printf '  export %s="${%s}"\n' "$lit" "$pub"
+      printf 'fi\n'
+    done < "$BUILD_DIR/runtime-deploy-identities.tsv"
+    echo 'export AGENT_HOME="${AGENT_HOME:-$ZF_HOME}"'
+    echo 'unset _zf_deploy_dir'
+  } > "$out"
 }
 
 converge() {

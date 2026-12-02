@@ -31,10 +31,11 @@ git -C "$engine_repo" add .
 git -C "$engine_repo" commit -qm old
 old_engine=$(git -C "$engine_repo" rev-parse HEAD)
 cp "$repo_root/engine/engine-sync.sh" "$repo_root/engine/pin-build.sh" "$engine_repo/engine/"
-mkdir -p "$engine_repo/engine/mac-autopilot"
+mkdir -p "$engine_repo/engine/mac-autopilot" "$engine_repo/.agents/skills/ask-zeno"
 mkdir -p "$engine_repo/engine/eval" "$engine_repo/engine/prompts"
 cp "$repo_root/engine/eval/decision-stages.sh" "$engine_repo/engine/eval/"
 printf 'candidate triage prompt\n' > "$engine_repo/engine/prompts/triage.md"
+printf 'router\n' > "$engine_repo/.agents/skills/ask-zeno/SKILL.md"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "${CANARY_CALLS:?}"\n' > "$engine_repo/engine/mac-autopilot/engine-canary.sh"
 chmod +x "$engine_repo/engine/engine-sync.sh" "$engine_repo/engine/pin-build.sh" "$engine_repo/engine/mac-autopilot/engine-canary.sh"
 git -C "$engine_repo" add .
@@ -57,6 +58,8 @@ esac
 HOOK
 chmod +x "$snapshot/build/engine-sync.sh"
 printf 'printf pack\n' > "$snapshot/build/pack/scripts/agent/pack.sh"
+printf '# Layout\nZF_HOME="%s/zf-home"\n# Identity and host literals\nZF_SECRET_NAME="x"\n' "$HOME" > "$snapshot/build/engine.env.flip"
+printf 'KEEP-DEPLOY\tLEGACY_HOME\tZF_HOME\n' > "$snapshot/build/runtime-deploy-identities.tsv"
 printf 'review skill\n' > "$snapshot/skills/vecta-code-review/SKILL.md"
 printf 'advisor skill\n' > "$snapshot/skills/web-advisor-provider/SKILL.md"
 printf 'module.exports = {};\n' > "$snapshot/skills/web-advisor-provider/ask.cjs"
@@ -121,6 +124,9 @@ version_id=$(basename "$capture")
 [[ "$version_id" =~ ^[0-9a-f]{12}-[0-9a-f]{12}-[0-9a-f]{12}-[0-9a-f]{12}$ ]] || fail "unexpected version id: $version_id"
 grep -Fq "id=$version_id" "$capture/BUILD-INFO" || fail 'BUILD-INFO id does not match version directory'
 grep -Fq $'scripts/agent/pack.sh\tpack.sh' "$capture/PACK-FILES" || fail 'pack mapping is missing'
+[[ -f "$capture/.agents/skills/ask-zeno/SKILL.md" ]] || fail 'engine skills at the pinned SHA are missing from version'
+grep -Fqx 'export LEGACY_HOME="${LEGACY_HOME:-$HOME/zf-home}"' "$capture/engine/deploy.env" || fail 'deploy.env does not carry the layout from engine.env.flip'
+! grep -Fq ZF_SECRET_NAME "$capture/engine/deploy.env" || fail 'deploy.env carries an identity literal'
 
 converge_snapshot="$state/engine-pin-configs/$new_engine"
 mkdir -p "$converge_snapshot"
@@ -223,4 +229,15 @@ if run_converge "$failed_agent"; then fail 'rejected eval did not hold converge'
 [[ "$(readlink -e -- "$failed_agent/engine-live")" == "$failed_agent/engine-versions/$old_engine/engine" ]] \
   || fail 'rejected eval flipped engine-live'
 [[ -e "$failed_agent/engine-versions/.failed-$version_id" ]] || fail 'rejected eval did not mark the version id'
+if ! AGENT_HOME="$agent" ZF_STATE_HOME="$state" ZF_ENGINE_PIN_CONFIG_ROOT="$state/engine-pin-configs" ZF_BUILD_ENGINE= \
+  ZF_REPO_DIR="$converge_snapshot" ZF_CONFIG_ROOT="$converge_snapshot" ZF_PIN_PATH=1 ZF_PIN_BASE_ENGINE="$old_engine" \
+  ZF_LOCAL_CLONE="$engine_repo" HOOK_CALLED="$fixture/hook-called" CANARY_CALLS="$fixture/canary-calls" \
+  bash "$repo_root/engine/engine-sync.sh" --converge "$converge_snapshot" "$agent" >"$fixture/converge.log" 2>&1; then
+  cat "$fixture/converge.log" >&2
+  fail 'converge from a non-git pin snapshot failed'
+fi
+[[ ! -e "$fixture/hook-called" ]] || fail 'converge executed the snapshot VectA hook'
+live_now=$(readlink -e -- "$live")
+[[ "$live_now" == "$agent/engine-versions/${new_engine:0:12}-"*/engine ]] || fail "engine-live did not flip to the new version: $live_now"
+grep -Fq 'record-swap' "$fixture/canary-calls" || fail 'converge did not record the swap for the canary'
 printf 'pin-vecta-real-hook.test.sh: PASS\n'
