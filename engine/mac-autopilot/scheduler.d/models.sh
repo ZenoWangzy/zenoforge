@@ -65,7 +65,10 @@ effective_dispatch_model() {
 dispatch_model_allowed() {
   local role="$2"
   case "$2:$3:$4" in
-    review:claude:*|rereview:claude:*) role=review_fallback ;;
+    review:claude:*|rereview:claude:*)
+      role=review_fallback
+      [[ "$1" == "$(model_policy identity review 2>/dev/null || true)" ]] && role=review
+      ;;
     review:*:*|rereview:*:*) role=review ;;
     implement:claude:*|repair:claude:*) role=hand-claude ;;
     implement:zcode:*|repair:zcode:*) role=hand-zcode ;;
