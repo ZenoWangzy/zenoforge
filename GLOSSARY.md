@@ -8,7 +8,7 @@ Factory terms, definitions only. Why a term works the way it does lives in the A
 - **Issue loop**: the loop that decides stage changes and labels for issues on each tick of `engine/run-tick.sh`; it never merges. Used in: `docs/architecture.md`, `docs/adr/0001-orchestrator-is-deterministic-code.md`.
 - **Lane (direct-main lane)**: the path that squashes an approved PR into one `[skip ci]` commit and lands it on main without a merge button. Used in: `docs/architecture.md`.
 - **Land-direct-main**: the script `engine/land-direct-main.sh`, which performs a lane landing. Used in: `docs/architecture.md`.
-- **Pin**: the engine commit a deployment runs, prepared by `tools/pin-vecta.sh` in an isolated worktree. Used in: `tools/pin-vecta.sh`.
+- **Pin**: the desired engine commit stored in Zenoforge host state at `$ZF_STATE_HOME/engine-pin` (default `$HOME/.zenoforge/state/engine-pin`); the active pin is the `engine-versions` entry selected by `engine-live`. Used in: `engine/engine-pin.sh`, `tools/pin-vecta.sh`.
 - **Power (功率)**: how much of the factory's capacity is in use right now: running workers out of the most workers it can run at this moment, named with the limit that caps it (memory, model quota or ready work). Used in: the dashboard overview (to come).
 - **Quick-land**: the one-command path that lands an ordinary change on main with no PR, `tools/quick-land.sh`; code changes need prior art and at least one test. Used in: `AGENTS.md`.
 - **Ratchet**: a count that may fall but never rise, enforced by a check, such as file size above the cap or the number of code comments. Used in: `tools/size-ratchet.sh`, `docs/adr/0007-file-size-only-shrinks-above-cap.md`.
