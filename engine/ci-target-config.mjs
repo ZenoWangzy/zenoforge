@@ -31,25 +31,28 @@ function missingRequiredTargetValues(environment) {
     .map(key => CI_CONFIG_KEYS[key]);
 }
 
-function unitEnvironment(environmentFile, environment) {
-  const values = {};
-  try {
-    for (const raw of readFileSync(environmentFile, 'utf8').split(/\r?\n/)) {
-      const line = raw.trim();
-      const separator = line.indexOf('=');
-      if (!line || line.startsWith('#') || separator < 1) continue;
-      const name = line.slice(0, separator).trim();
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
-      let value = line.slice(separator + 1).trim();
-      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-        value = value.slice(1, -1);
+function unitEnvironment(environmentFiles, environment) {
+  const values = { ...environment };
+  for (const environmentFile of environmentFiles) {
+    try {
+      for (const raw of readFileSync(environmentFile, 'utf8').split(/\r?\n/)) {
+        let line = raw.trim();
+        if (line.startsWith('export ')) line = line.slice('export '.length).trimStart();
+        const separator = line.indexOf('=');
+        if (!line || line.startsWith('#') || separator < 1) continue;
+        const name = line.slice(0, separator).trim();
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
+        let value = line.slice(separator + 1).trim();
+        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+          value = value.slice(1, -1);
+        }
+        values[name] = value;
       }
-      values[name] = value;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
     }
-  } catch (error) {
-    if (error?.code !== 'ENOENT') throw error;
   }
-  return { ...values, ...(environment.ZF_CONFIG_ROOT ? { ZF_CONFIG_ROOT: environment.ZF_CONFIG_ROOT } : {}) };
+  return values;
 }
 
 export function ciTargetRunnerUser(environment = process.env) {
@@ -72,8 +75,9 @@ export function ciTargetConfig(environment = process.env) {
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [command, key, ...extra] = process.argv.slice(2);
-  if (command === '--check-required' && extra.length === 0) {
-    const environment = key === undefined ? process.env : unitEnvironment(key, process.env);
+  if (command === '--check-required') {
+    const environmentFiles = [key, ...extra].filter(file => file !== undefined);
+    const environment = environmentFiles.length ? unitEnvironment(environmentFiles, process.env) : process.env;
     const missing = missingRequiredTargetValues(environment);
     if (missing.length) {
       console.error(`Missing target configuration: ${missing.join(', ')}`);
@@ -82,7 +86,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
       process.stdout.write('Required target configuration is present\n');
     }
   } else if (command !== '--get' || extra.length || !Object.hasOwn(CI_CONFIG_KEYS, key)) {
-    console.error(`Usage: node ci-target-config.mjs --get ${Object.keys(CI_CONFIG_KEYS).join('|')} | --check-required [unit-environment-file]`);
+    console.error(`Usage: node ci-target-config.mjs --get ${Object.keys(CI_CONFIG_KEYS).join('|')} | --check-required [environment-file ...]`);
     process.exitCode = 1;
   } else {
     process.stdout.write(`${ciTargetConfigValue(key)}\n`);

@@ -105,10 +105,11 @@ test('CLI reports every missing required target value', (t) => {
   assert.equal(missing.stderr, 'Missing target configuration: CI_RUNNER_PREFIX, CI_SUITES_LANE\n');
 });
 
-test('CLI resolves required target values from the unit environment file', (t) => {
+test('CLI resolves required target values from ordered files and the process environment', (t) => {
   const configRoot = mkdtempSync(join(tmpdir(), 'zf-ci-target-unit-env-'));
   t.after(() => rmSync(configRoot, { recursive: true, force: true }));
   const unitEnvironmentFile = join(configRoot, 'engine.env');
+  const deployEnvironmentFile = join(configRoot, 'deploy.env');
   writeFileSync(join(configRoot, 'config.json'), JSON.stringify({ env_prefix: 'TARGET_' }));
   const env = {
     PATH: process.env.PATH,
@@ -116,16 +117,23 @@ test('CLI resolves required target values from the unit environment file', (t) =
     TARGET_CI_RUNNER_PREFIX: 'caller-ci',
     TARGET_CI_SUITES_LANE: 'caller-suites',
   };
-  const run = () => spawnSync(process.execPath, [configScript, '--check-required', unitEnvironmentFile], {
+  const run = (files, environment = env) => spawnSync(process.execPath, [configScript, '--check-required', ...files], {
     encoding: 'utf8',
-    env,
+    env: environment,
   });
 
   writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX="unit-ci"\n');
-  const missing = run();
-  assert.equal(missing.status, 1);
-  assert.equal(missing.stderr, 'Missing target configuration: CI_SUITES_LANE\n');
+  assert.equal(run([unitEnvironmentFile]).status, 0);
 
-  writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX="unit-ci"\nTARGET_CI_SUITES_LANE=unit-suites\n');
-  assert.equal(run().status, 0);
+  writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX="unit-ci"\n');
+  writeFileSync(deployEnvironmentFile, 'export TARGET_CI_SUITES_LANE="deploy-suites"\n');
+  const withoutProcessValues = { PATH: process.env.PATH, ZF_CONFIG_ROOT: configRoot };
+  assert.equal(run([unitEnvironmentFile, deployEnvironmentFile], withoutProcessValues).status, 0);
+
+  writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX=unit-ci\nTARGET_CI_SUITES_LANE=unit-suites\n');
+  writeFileSync(deployEnvironmentFile, 'export TARGET_CI_SUITES_LANE=""\n');
+  const laterMissing = run([unitEnvironmentFile, deployEnvironmentFile], withoutProcessValues);
+  assert.equal(laterMissing.status, 1);
+  assert.equal(laterMissing.stderr, 'Missing target configuration: CI_SUITES_LANE\n');
+  assert.equal(run([deployEnvironmentFile, unitEnvironmentFile], withoutProcessValues).status, 0);
 });

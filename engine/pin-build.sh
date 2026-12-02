@@ -131,8 +131,7 @@ preflight() {
   [[ -d "$live_version/engine" && -d "$version/engine" ]] || die 'preflight expects engine directories in live and new versions'
   check "$version"
   if [[ -f "$version/engine/ci-target-config.mjs" ]]; then
-    unit_environment_file="$HOME/.zenoforge/engine.env"
-    if ! target_config_output=$(node "$version/engine/ci-target-config.mjs" --check-required "$unit_environment_file" 2>&1); then
+    if ! target_config_output=$(node "$version/engine/ci-target-config.mjs" --check-required "$agent_home/engine.env" "$version/engine/deploy.env" 2>&1); then
       die "required target configuration preflight failed: $target_config_output"
     fi
   fi
