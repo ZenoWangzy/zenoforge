@@ -79,6 +79,19 @@ test('a matched feature without a result is missing and named', () => {
   assert.match(out.reasons[0], /chat/);
 });
 
+test('duplicate result rows are invalid before performance budget evaluation', () => {
+  const duplicateProof = JSON.stringify({
+    source_sha: HEAD,
+    features: [row('login'), row('login'), row('chat')],
+  });
+  const out = checkProof(plan, duplicateProof, HEAD, '{oops');
+  assert.equal(out.status, 'invalid');
+  assert.deepEqual(out.features, { login: 'failed', chat: 'ok' });
+  assert.match(out.reasons.join(' '), /feature login.*duplicate/);
+  assert.doesNotMatch(out.reasons.join(' '), /performance budget/);
+  assert.equal(out.performance, undefined);
+});
+
 test('a failed or held feature is invalid and named', () => {
   for (const status of ['FAIL', 'HOLD']) {
     const out = checkProof(plan, proof({ features: [row('login'), row('chat', status)] }), HEAD);

@@ -1,0 +1,7 @@
+{
+  "engine/issue-pipeline.sh": ["engine/roadmap-snapshot.test.sh"],
+  "engine/issue-pipeline-slices.sh": ["engine/roadmap-snapshot.test.sh"],
+  "engine/lib.d/roadmap-snapshot.sh": ["engine/roadmap-snapshot.test.sh"],
+  "engine/roadmap.sh": ["engine/roadmap-snapshot.test.sh"],
+  "engine/related-tests.d/roadmap-snapshot.json": ["engine/focused-test-paths.test.mjs"]
+}
