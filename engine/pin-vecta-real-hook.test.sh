@@ -31,7 +31,9 @@ git -C "$engine_repo" add .
 git -C "$engine_repo" commit -qm old
 old_engine=$(git -C "$engine_repo" rev-parse HEAD)
 cp "$repo_root/engine/engine-sync.sh" "$repo_root/engine/pin-build.sh" "$engine_repo/engine/"
-chmod +x "$engine_repo/engine/engine-sync.sh" "$engine_repo/engine/pin-build.sh"
+mkdir -p "$engine_repo/engine/mac-autopilot"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "${CANARY_CALLS:?}"\n' > "$engine_repo/engine/mac-autopilot/engine-canary.sh"
+chmod +x "$engine_repo/engine/engine-sync.sh" "$engine_repo/engine/pin-build.sh" "$engine_repo/engine/mac-autopilot/engine-canary.sh"
 git -C "$engine_repo" add .
 git -C "$engine_repo" commit -qm candidate
 new_engine=$(git -C "$engine_repo" rev-parse HEAD)
@@ -116,4 +118,21 @@ version_id=$(basename "$capture")
 [[ "$version_id" =~ ^[0-9a-f]{12}-[0-9a-f]{12}-[0-9a-f]{12}-[0-9a-f]{12}$ ]] || fail "unexpected version id: $version_id"
 grep -Fq "id=$version_id" "$capture/BUILD-INFO" || fail 'BUILD-INFO id does not match version directory'
 grep -Fq $'scripts/agent/pack.sh\tpack.sh' "$capture/PACK-FILES" || fail 'pack mapping is missing'
+
+converge_snapshot="$state/engine-pin-configs/$new_engine"
+mkdir -p "$converge_snapshot"
+cp -a "$snapshot/." "$converge_snapshot/"
+printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$new_engine" > "$converge_snapshot/build.json"
+printf '%s\n' "$new_engine" > "$state/engine-pin"
+if ! AGENT_HOME="$agent" ZF_STATE_HOME="$state" ZF_ENGINE_PIN_CONFIG_ROOT="$state/engine-pin-configs" ZF_BUILD_ENGINE= \
+  ZF_REPO_DIR="$converge_snapshot" ZF_CONFIG_ROOT="$converge_snapshot" ZF_PIN_PATH=1 ZF_PIN_BASE_ENGINE="$old_engine" \
+  ZF_LOCAL_CLONE="$engine_repo" HOOK_CALLED="$fixture/hook-called" CANARY_CALLS="$fixture/canary-calls" \
+  bash "$repo_root/engine/engine-sync.sh" --converge "$converge_snapshot" "$agent" >"$fixture/converge.log" 2>&1; then
+  cat "$fixture/converge.log" >&2
+  fail 'converge from a non-git pin snapshot failed'
+fi
+[[ ! -e "$fixture/hook-called" ]] || fail 'converge executed the snapshot VectA hook'
+live_now=$(readlink -e -- "$live")
+[[ "$live_now" == "$agent/engine-versions/${new_engine:0:12}-"*/engine ]] || fail "engine-live did not flip to the new version: $live_now"
+grep -Fq 'record-swap' "$fixture/canary-calls" || fail 'converge did not record the swap for the canary'
 printf 'pin-vecta-real-hook.test.sh: PASS\n'
