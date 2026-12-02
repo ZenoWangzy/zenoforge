@@ -14,7 +14,7 @@ report_refusal() {
     printf '%s\n' 'policy-denied' >&2
   elif [[ "$status" == 127 ]]; then
     printf '%s\n' 'command-missing' >&2
-  elif (( status >= 129 && status <= 192 )); then
+  elif (( status >= 129 && status <= 192 )) && [[ ${ZF_AGENT_SANDBOX_SUPPRESS_SIGNAL:-0} != 1 ]]; then
     printf 'child-signal %s\n' "$((status - 128))" >&2
   fi
 }
