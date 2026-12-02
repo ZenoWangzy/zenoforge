@@ -33,7 +33,10 @@ cat > "$pin_config/build/engine-sync.sh" <<'HOOK'
 printf '%s|%s\n' "$ZF_BUILD_ENGINE" "$ZF_CONFIG_ROOT"
 HOOK
 chmod +x "$pin_config/build/engine-sync.sh"
-result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_REPO_DIR="$target" "$here/engine-sync.sh" --converge)
+mv -- "$target" "$test_env_root/target-hidden"
+result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_REPO_DIR="$pin_config" ZF_CONFIG_ROOT="$pin_config" \
+  ZF_PIN_PATH=1 "$here/engine-sync.sh" --converge)
+mv -- "$test_env_root/target-hidden" "$target"
 [[ "$result" == "$pin_next|$pin_config" ]]
 explicit_config="$test_env_root/explicit-pin-config"
 mkdir -p "$explicit_config"

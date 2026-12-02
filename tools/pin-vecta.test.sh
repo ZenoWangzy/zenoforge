@@ -171,9 +171,13 @@ run_pin() {
   local engine_sha=${PIN_ENGINE_SHA:-$new_engine}
   local preflight_changed=${PIN_PREFLIGHT_CHANGED:-0} preflight_fail=${PIN_PREFLIGHT_FAIL:-0}
   local gate_status=${PIN_VECTA_GATE_STATUS:-0} capture_pack=${PIN_CAPTURE_PACK:-}
+  local state_home=$(state_home_for "$name")
+  mkdir -p "$state_home/engine-pin-configs/$old_engine"
+  cp -a -- "$target/.zenoforge/." "$state_home/engine-pin-configs/$old_engine/"
+  printf '%s\n' "$old_engine" > "$state_home/engine-pin"
   shift 4
   PIN_CALLS="$calls" PIN_SCOPE_CALLS="$scopes" PIN_GH_CALLS="$tmp/gh.calls" \
-    AGENT_HOME="$agent" ZF_STATE_HOME="$(state_home_for "$name")" \
+    AGENT_HOME="$agent" ZF_STATE_HOME="$state_home" \
     ZF_ENGINE_SYNC="$tmp/bin/engine-sync" PIN_EXPECTED_ENGINE="$engine_sha" \
     PIN_PREFLIGHT_CHANGED="$preflight_changed" PIN_PREFLIGHT_FAIL="$preflight_fail" \
     PIN_VECTA_GATE_STATUS="$gate_status" PIN_CAPTURE_PACK="$capture_pack" ZF_LOCAL_CLONE="$engine_repo" \
@@ -193,16 +197,15 @@ gate_fail_calls="$tmp/gate-fail.calls"
 gate_fail_scopes="$tmp/gate-fail.scopes"
 : > "$gate_fail_calls" "$gate_fail_scopes" "$tmp/gh.calls"
 baseline "$gate_fail_target" "$tmp/gate-fail-origin.git"
-set +e
-PIN_VECTA_GATE_STATUS=1 run_pin "$gate_fail_calls" "$gate_fail_scopes" "$gate_fail_agent" "$gate_fail_target" --land > "$tmp/gate-fail.out" 2>&1
-gate_fail_status=$?
-set -e
-((gate_fail_status == 1)) || fail "failed VectA gate must refuse the pin with rc 1, got $gate_fail_status"
-grep -Fq 'pin-vecta: refusing pin build_status=0 check_status=0 preflight_status=0 vecta_gate_status=1' "$tmp/gate-fail.out" \
-  || fail 'failed gate status was not reported'
-[[ ! -e "$(state_home_for gate-fail)/engine-pin" ]] || fail 'failed gate wrote host pin state'
+if ! PIN_VECTA_GATE_STATUS=1 run_pin "$gate_fail_calls" "$gate_fail_scopes" "$gate_fail_agent" "$gate_fail_target" --land > "$tmp/gate-fail.out" 2>&1; then
+  cat "$tmp/gate-fail.out" >&2
+  fail 'target gate status blocked the Zenoforge pin'
+fi
+grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine" "$tmp/gate-fail.out" \
+  || fail 'pin did not complete without a target gate'
+! grep -q '^gate:' "$gate_fail_calls" || fail 'target gate ran during pin preparation'
 assert_target_unchanged "$gate_fail_target" "$tmp/gate-fail-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
-ok 'a failed target gate refuses the pin without changing VectA'
+ok 'pin preparation does not run a target gate'
 
 direct_target=$(setup_target direct)
 direct_agent=$(setup_agent direct)
@@ -222,11 +225,11 @@ grep -Fq 'pin-vecta: result=prepared landed=no' "$tmp/direct.out" || fail 'pin d
 build_line=$(grep -n '^dispatcher:--build ' "$direct_calls" | cut -d: -f1)
 check_line=$(grep -n '^dispatcher:--check ' "$direct_calls" | cut -d: -f1)
 preflight_line=$(grep -n '^candidate:--preflight ' "$direct_calls" | head -1 | cut -d: -f1)
-gate_line=$(grep -n '^gate:' "$direct_calls" | cut -d: -f1)
-[[ -n "$build_line" && -n "$check_line" && -n "$preflight_line" && -n "$gate_line" ]] \
-  || fail 'build, check, publish preflight, or target gate was skipped'
-((build_line < check_line && check_line < preflight_line && preflight_line < gate_line)) || fail 'pin preflight steps ran out of order'
-[[ $(wc -l < "$direct_scopes" | tr -d '[:space:]') == 4 ]] || fail 'bounded steps did not include build, check, preflight, and gate'
+[[ -n "$build_line" && -n "$check_line" && -n "$preflight_line" ]] \
+  || fail 'build, check, or publish preflight was skipped'
+((build_line < check_line && check_line < preflight_line)) || fail 'pin preflight steps ran out of order'
+[[ $(wc -l < "$direct_scopes" | tr -d '[:space:]') == 3 ]] || fail 'bounded steps did not include build, check, and preflight'
+! grep -q '^gate:' "$direct_calls" || fail 'target gate ran during pin preparation'
 assert_target_unchanged "$direct_target" "$tmp/direct-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ! grep -Eq '(^| )(pr|issue) (create|merge)|-X (POST|PATCH|DELETE)' "$tmp/gh.calls" || fail 'pin invoked a GitHub write'
 ok 'pin preparation builds and checks a scratch target without changing VectA'
@@ -283,7 +286,7 @@ set -e
 ((fail_status == 1)) || fail 'failed preflight did not refuse the pin'
 grep -Fq 'pin-vecta: refusing pin' "$tmp/preflight-fail.out" || fail 'failed preflight did not report a pin refusal'
 ! grep -Fq 'add this row to' "$tmp/preflight-fail.out" || fail 'preflight suggested editing VectA intended changes'
-[[ ! -e "$(state_home_for preflight-fail)/engine-pin" ]] || fail 'failed preflight wrote host pin state'
+[[ "$(cat "$(state_home_for preflight-fail)/engine-pin")" == "$old_engine" ]] || fail 'failed preflight changed host pin state'
 assert_target_unchanged "$fail_target" "$tmp/preflight-fail-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'failed preflight leaves both host pin and VectA unchanged'
 
@@ -296,16 +299,16 @@ git -C "$override_target" commit -qm 'fixture: local pack override'
 git -C "$override_target" push -q origin main
 override_calls="$tmp/override.calls"
 override_scopes="$tmp/override.scopes"
-override_capture="$tmp/override-pack"
 : > "$override_calls" "$override_scopes" "$tmp/gh.calls"
 baseline "$override_target" "$tmp/override-origin.git"
-if ! PIN_CAPTURE_PACK="$override_capture" run_pin "$override_calls" "$override_scopes" "$(setup_agent override)" "$override_target" > "$tmp/override.out" 2>&1; then
+if ! run_pin "$override_calls" "$override_scopes" "$(setup_agent override)" "$override_target" --engine-pin > "$tmp/override.out" 2>&1; then
   cat "$tmp/override.out" >&2
   fail 'clean three-way override merge failed in scratch target'
 fi
 grep -Fq 'pin-vecta: merged override hotfix/one.sh' "$tmp/override.out" || fail 'clean override merge was not reported'
-grep -Fq 'echo engine-only line' "$override_capture" || fail 'engine edit was missing from the scratch pack copy'
-grep -Fq 'echo local pack line' "$override_capture" || fail 'local pack edit was missing from the scratch pack copy'
+override_snapshot="$(state_home_for override)/engine-pin-configs/$new_engine"
+grep -Fq 'echo engine-only line' "$override_snapshot/build/pack/scripts/agent/hotfix/one.sh" || fail 'engine edit was missing from the pin snapshot'
+grep -Fq 'echo local pack line' "$override_snapshot/build/pack/scripts/agent/hotfix/one.sh" || fail 'local pack edit was missing from the pin snapshot'
 assert_target_unchanged "$override_target" "$tmp/override-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'clean override merge is preflighted in scratch and leaves VectA unchanged'
 

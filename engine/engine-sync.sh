@@ -3,10 +3,15 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/config.sh"
-config=$(zf_config_file build.json) || { echo 'engine-sync: build.json not found' >&2; exit 1; }
-engine=$(bash "$here/engine-pin.sh" desired < "$config") || { echo 'engine-sync: engine pin not found' >&2; exit 1; }
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
 pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
+if [[ -n "${ZF_PIN_PATH:-}" ]]; then
+  config="${ZF_CONFIG_ROOT:-}/build.json"
+  [[ -r "$config" ]] || { echo 'engine-sync: pinned build config not found' >&2; exit 1; }
+else
+  config=$(zf_config_file build.json) || { echo 'engine-sync: build.json not found' >&2; exit 1; }
+fi
+engine=$(bash "$here/engine-pin.sh" desired < "$config") || { echo 'engine-sync: engine pin not found' >&2; exit 1; }
 pin_config_dir=$(bash "$here/engine-pin.sh" config-dir "$engine" 2>/dev/null || true)
 if [[ -z "${ZF_BUILD_ENGINE:-}" && -f "$pin_file" && -d "$pin_config_dir" \
   && -n "${_AGENT_CONFIG_ROOT_DERIVED:-}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ]]; then
@@ -109,7 +114,12 @@ engine_eval_state() { # state file, key=value... → atomic in-place update (num
 
 engine_eval_stages_for_pin() { # built version dir, live ref, new ref → comma-separated stages; empty when no stage surface is touched
   local dir="$1" paths stages stage csv=''
-  if ! paths="$(git -C "$ZF_REPO_DIR" diff --no-renames --name-only "$2" "$3" 2>/dev/null)"; then
+  if [[ -n "${ZF_PIN_PATH:-}" ]]; then
+    [[ -n "${ZF_PIN_BASE_ENGINE:-}" && -n "${ZF_LOCAL_CLONE:-}" ]] || return 1
+    if ! paths="$(git -C "$ZF_LOCAL_CLONE" diff --no-renames --name-only "$ZF_PIN_BASE_ENGINE" "$3" 2>/dev/null)"; then
+      return 1
+    fi
+  elif ! paths="$(git -C "$ZF_REPO_DIR" diff --no-renames --name-only "$2" "$3" 2>/dev/null)"; then
     return 1
   fi
   [[ -r "$dir/engine/eval/decision-stages.sh" ]] || return 1
@@ -296,7 +306,11 @@ engine_eval_on_pin() { # new version dir/id, live engine dir/id, live ref, new r
   fi
   label="pin-$(tr -c 'A-Za-z0-9._-' '-' <<<"$new_id" | sed 's/-$//')"
   gate_sha="$new_ref"
-  gate_tree="$(git -C "$ZF_REPO_DIR" rev-parse "${gate_sha}^{tree}" 2>/dev/null || true)"
+  if [[ -n "${ZF_PIN_PATH:-}" && -n "${ZF_LOCAL_CLONE:-}" ]]; then
+    gate_tree="$(git -C "$ZF_LOCAL_CLONE" rev-parse "${gate_sha}^{tree}" 2>/dev/null || true)"
+  else
+    gate_tree="$(git -C "$ZF_REPO_DIR" rev-parse "${gate_sha}^{tree}" 2>/dev/null || true)"
+  fi
   engine_eval_state "$state" "engine=$new_id" "live_id=$live_id" "baseline=$baseline" "label=$label" \
     "stages=$stages_csv" "sha=$gate_sha" "tree=$gate_tree" "started_at=$now" status=running || return 1
   if [[ -n "$gate_tree" ]]; then

@@ -36,6 +36,11 @@ desired=$(AGENT_HOME="$pin_home" ZF_STATE_HOME="$state_home" ZF_BUILD_ENGINE="$l
 [[ "$desired" == "$legacy" ]]
 desired=$(AGENT_HOME="$pin_home" ZF_STATE_HOME="$state_home" ZF_BUILD_ENGINE=candidate bash "$pin_script" desired <<<"{\"engine\":\"$first\"}")
 [[ "$desired" == candidate ]]
+if AGENT_HOME="$test_env_root/no-pin-agent" ZF_STATE_HOME="$test_env_root/no-pin-state" ZF_PIN_PATH=1 \
+  bash "$pin_script" desired <<<"{\"engine\":\"$first\"}" >/dev/null 2>&1; then
+  echo 'engine-pin.test.sh: pin path used the build.json fallback' >&2
+  exit 1
+fi
 if AGENT_HOME="$pin_home" ZF_STATE_HOME="$state_home" ZF_BUILD_ENGINE=../escape bash "$pin_script" desired <<<"{\"engine\":\"$first\"}" >/dev/null 2>&1; then
   exit 1
 fi

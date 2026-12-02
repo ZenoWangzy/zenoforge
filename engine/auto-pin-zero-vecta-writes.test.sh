@@ -182,6 +182,7 @@ SYNC
 chmod +x "$tmp/bin/engine-sync"
 
 export AGENT_HOME="$tmp/agent" ZF_AUTO_PIN_HOME="$tmp/zenoforge-home" ZF_STATE_HOME="$tmp/zenoforge-state"
+export AUTO_PIN_TEST_REPO="$repo"
 export ZF_AUTO_PIN_CLONE="$engine_clone" ZF_AUTO_PIN_TOOL_CLONE="$tmp/no-tool-clone"
 export ZF_AUTO_PIN_IDLE_SECS=0 ZF_AUTO_PIN_RETRY_SECS=0.1 ZF_AUTO_PIN_LOAD_WAIT_SECS=0
 export ZF_AUTO_PIN_PSI_FILE="$tmp/cpu-pressure" ZF_ENGINE_SYNC="$tmp/bin/engine-sync"
@@ -189,12 +190,25 @@ export PIN_EXPECTED_ENGINE="$candidate_engine" PIN_CONVERGE_CALLS="$tmp/converge
 printf 'some avg10=0 avg60=0 avg300=0 total=0\n' > "$ZF_AUTO_PIN_PSI_FILE"
 : > "$PIN_CONVERGE_CALLS" "$PIN_GATE_CALLS"
 mkdir -p "$ZF_AUTO_PIN_HOME"
+mkdir -p "$ZF_STATE_HOME/engine-pin-configs/$base_engine"
+cp -a -- "$vecta_checkout/.zenoforge/." "$ZF_STATE_HOME/engine-pin-configs/$base_engine/"
+printf '%s\n' "$base_engine" > "$ZF_STATE_HOME/engine-pin"
 printf '%s\n' "$base_engine" > "$ZF_AUTO_PIN_HOME/auto-pin.last"
 source "$repo/tools/auto-pin.sh"
 
 capture_vecta_state
 
-auto_pin_pass > "$tmp/auto-pin.out" 2>&1 || { cat "$tmp/auto-pin.out" >&2; fail 'auto-pin pass failed'; }
+mv -- "$vecta_checkout" "$tmp/vecta-checkout-hidden"
+set +e
+timeout 20 bash -c 'source "$AUTO_PIN_TEST_REPO/tools/auto-pin.sh"; auto_pin_pass' > "$tmp/no-touch.out" 2>&1
+no_touch_rc=$?
+set -e
+mv -- "$tmp/vecta-checkout-hidden" "$vecta_checkout"
+((no_touch_rc == 0)) || { cat "$tmp/no-touch.out" >&2; fail 'pin touched the absent VectA checkout'; }
+grep -Fq "PINNED ${candidate_engine:0:12}" "$tmp/no-touch.out" || fail 'pin did not succeed without the VectA checkout'
+assert_zero_vecta_writes no-touch
+
+cp -- "$tmp/no-touch.out" "$tmp/auto-pin.out"
 
 grep -Fq "PINNED ${candidate_engine:0:12}" "$tmp/auto-pin.out" || fail 'auto-pin did not pin the candidate commit'
 [[ "$(cat "$ZF_STATE_HOME/engine-pin")" == "$candidate_engine" ]] || fail 'desired pin was not stored in Zenoforge host state'
@@ -202,7 +216,7 @@ grep -Fq "PINNED ${candidate_engine:0:12}" "$tmp/auto-pin.out" || fail 'auto-pin
   || fail 'candidate config snapshot was not stored in Zenoforge host state'
 [[ "$(cat "$ZF_AUTO_PIN_HOME/auto-pin.last")" == "$candidate_engine" ]] || fail 'auto-pin cursor did not advance'
 [[ $(grep -c '^converged ' "$PIN_CONVERGE_CALLS") == 1 ]] || fail 'auto-pin did not converge exactly once'
-[[ $(grep -c '^gate passed$' "$PIN_GATE_CALLS") == 1 ]] || fail 'target gate did not run'
+[[ ! -s "$PIN_GATE_CALLS" ]] || fail 'target gate ran in the Zenoforge pin path'
 [[ -s "$GH_CALLS" ]] || fail 'CI status read did not go through the fixture gh command'
 assert_zero_vecta_writes success
 [[ $(git --git-dir="$vecta_origin" for-each-ref --format='%(refname)' | wc -l | tr -d '[:space:]') == 1 ]] || fail 'a VectA remote PR branch was added'
@@ -239,6 +253,9 @@ printf '{"fixture":"pack-local"}\n' > "$vecta_checkout/.zenoforge/build/pack/scr
 g -C "$vecta_checkout" add -A
 g -C "$vecta_checkout" commit -qm 'fixture: VectA override'
 g -C "$vecta_checkout" push -q origin main
+rm -rf -- "$ZF_STATE_HOME/engine-pin-configs/$candidate_engine"
+mkdir -p "$ZF_STATE_HOME/engine-pin-configs/$candidate_engine"
+cp -a -- "$vecta_checkout/.zenoforge/." "$ZF_STATE_HOME/engine-pin-configs/$candidate_engine/"
 conflict_engine=$(next_engine_commit merge-conflict)
 : > "$GH_WRITES"
 export PIN_FAILURE_MODE=conflict

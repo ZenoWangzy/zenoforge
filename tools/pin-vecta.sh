@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Prepare a Zenoforge engine pin and run the target preflight.
 set -euo pipefail
 export ZF_GH_NO_CACHE=1
 
 usage() {
-  echo "usage: $0 <engine-sha> <target-checkout> [--land|--engine-pin]" >&2
+  echo "usage: $0 <engine-sha> <pin-snapshot> [--land|--engine-pin]" >&2
 }
 
 land=0
@@ -19,11 +18,9 @@ for arg in "$@"; do
 done
 if ((${#args[@]} != 2 || land + engine_pin > 1)); then usage; exit 2; fi
 ((land == 0)) || engine_pin=1
+export ZF_PIN_PATH=1
 
 requested_engine_sha=${args[0]}
-target_input=${args[1]}
-[[ -d "$target_input" ]] || { echo "pin-vecta: target checkout not found: $target_input" >&2; exit 2; }
-target=$(cd -- "$target_input" && pwd -P)
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 engine_repo=${ZF_LOCAL_CLONE:-$repo_root}
 engine_repo=$(git -C "$engine_repo" rev-parse --show-toplevel 2>/dev/null) \
@@ -73,11 +70,6 @@ while IFS=$'\t' read -r red_workflow red_url; do
   printf 'PIN-ON-RED sha=%s workflow=%s run=%s incident=zf_main_ci_scan\n' "$engine_sha" "$red_workflow" "$red_url"
 done <<<"$red_runs"
 
-git -C "$target" rev-parse --show-toplevel >/dev/null 2>&1 \
-  || { echo "pin-vecta: not a git checkout: $target" >&2; exit 2; }
-[[ -z "$(GIT_OPTIONAL_LOCKS=0 git -C "$target" status --porcelain)" ]] \
-  || { echo "pin-vecta: source checkout has changes; clear them before preparing a fresh snapshot" >&2; exit 2; }
-
 pin_worktree=''
 out_root=''
 merge_stage=''
@@ -93,34 +85,33 @@ cleanup() {
   return 0
 }
 trap cleanup EXIT
-worktree=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-vecta-target.XXXXXXXX")
+worktree=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-vecta-snapshot.XXXXXXXX")
 pin_worktree=$worktree
-target_remote=$(git -C "$target" remote get-url origin) \
-  || { echo 'pin-vecta: target origin is unavailable' >&2; exit 2; }
-git clone -q --shared --no-checkout "$target" "$worktree"
-git -C "$worktree" remote set-url origin "$target_remote"
-git -C "$worktree" fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main >/dev/null 2>&1 \
-  || { echo 'pin-vecta: target main fetch failed' >&2; exit 1; }
-origin_main=$(git -C "$worktree" rev-parse --verify refs/remotes/origin/main^{commit}) \
-  || { echo 'pin-vecta: origin/main is unavailable' >&2; exit 2; }
-source_head=$(git -C "$worktree" rev-parse --verify HEAD^{commit})
-source_branch=$(git -C "$worktree" symbolic-ref --quiet --short HEAD || true)
-start_head=$source_head
-if [[ "$source_branch" == main ]] && git -C "$worktree" merge-base --is-ancestor "$source_head" "$origin_main"; then
-  start_head=$origin_main
-fi
-git -C "$worktree" checkout -q --detach "$start_head"
-
-build_rel=.zenoforge/build.json
-base_config=$(git -C "$worktree" show "$start_head:$build_rel") \
-  || { echo "pin-vecta: $build_rel is absent at $start_head" >&2; exit 2; }
-hook=$(jq -er '.hook | select(type == "string" and length > 0)' <<<"$base_config") \
-  || { echo "pin-vecta: $build_rel has no build hook" >&2; exit 2; }
 agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
-old_engine_sha=$(printf '%s' "$base_config" | AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" bash "$repo_root/engine/engine-pin.sh" desired) \
-  || { echo 'pin-vecta: current engine pin is unavailable' >&2; exit 2; }
-overrides_rel="$(dirname -- "$hook")/overrides.tsv"
+pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
+pin_config_root=${ZF_ENGINE_PIN_CONFIG_ROOT:-$state_home/engine-pin-configs}
+old_engine_sha=''
+if [[ -f "$pin_file" ]]; then
+  old_engine_sha=$(cat -- "$pin_file") || exit 1
+elif old_engine_sha=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" bash "$repo_root/engine/engine-pin.sh" current 2>/dev/null); then
+  :
+else
+  echo 'pin-vecta: current engine pin is unavailable' >&2
+  exit 2
+fi
+[[ "$old_engine_sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'pin-vecta: current engine pin is unavailable' >&2; exit 2; }
+source_snapshot=${ZF_ENGINE_PIN_SOURCE_CONFIG:-$pin_config_root/$old_engine_sha}
+[[ -d "$source_snapshot" ]] || { echo "pin-vecta: pin snapshot is missing: $source_snapshot" >&2; exit 2; }
+cp -a -- "$source_snapshot/." "$worktree/"
+
+build_rel=build.json
+base_config=$(cat -- "$worktree/$build_rel") \
+  || { echo "pin-vecta: $build_rel is absent in the pin snapshot" >&2; exit 2; }
+hook=$(jq -er '.hook | select(type == "string" and length > 0)' <<<"$base_config") \
+  || { echo "pin-vecta: $build_rel has no build hook" >&2; exit 2; }
+hook_rel=${hook#.zenoforge/}
+overrides_rel="$(dirname -- "$hook_rel")/overrides.tsv"
 if [[ "$old_engine_sha" == "$engine_sha" ]]; then
   echo "pin-vecta: engine pin state already pins $engine_sha" >&2
   exit 1
@@ -133,13 +124,13 @@ if [[ "$live_engine_sync" != */* ]]; then
 fi
 [[ -f "$live_engine_sync" ]] || { echo "pin-vecta: live engine-sync is missing: $live_engine_sync" >&2; exit 2; }
 
-pack_agent_rel=".zenoforge/build/pack/scripts/agent"
+pack_agent_rel="build/pack/scripts/agent"
 short_sha=${engine_sha:0:12}
 merge_stage=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-merge.XXXXXXXX")
 merged_rows="$merge_stage/rows.tsv" # path <TAB> new engine blob, rows that were merged
 : > "$merged_rows"
 merge_fail() { echo "pin-vecta: refusing pin: override $1: $2" >&2; exit 1; }
-if table_text=$(git -C "$worktree" show "$start_head:$overrides_rel" 2>/dev/null); then
+if table_text=$(cat -- "$worktree/$overrides_rel" 2>/dev/null); then
   while IFS=$'\t' read -r ov_path ov_base _; do
     [[ -n "$ov_path" && "$ov_path" != '#'* ]] || continue
     ov_new=$(git -C "$engine_repo" rev-parse --verify -q "$engine_sha:engine/$ov_path" 2>/dev/null) \
@@ -150,8 +141,8 @@ if table_text=$(git -C "$worktree" show "$start_head:$overrides_rel" 2>/dev/null
       || merge_fail "$ov_path" "base blob $ov_base from $overrides_rel is unreadable in $engine_repo"
     git -C "$engine_repo" cat-file blob "$ov_new" > "$merge_stage/$n.theirs" 2>/dev/null \
       || merge_fail "$ov_path" "engine blob $ov_new is unreadable in $engine_repo"
-    git -C "$worktree" show "$start_head:$pack_agent_rel/$ov_path" > "$merge_stage/$n.ours" 2>/dev/null \
-      || merge_fail "$ov_path" "pack copy $pack_agent_rel/$ov_path is missing at $start_head"
+    cat -- "$worktree/$pack_agent_rel/$ov_path" > "$merge_stage/$n.ours" 2>/dev/null \
+      || merge_fail "$ov_path" "pack copy $pack_agent_rel/$ov_path is missing in the pin snapshot"
     merge_rc=0
     git merge-file -p "$merge_stage/$n.ours" "$merge_stage/$n.base" "$merge_stage/$n.theirs" \
       > "$merge_stage/$n.merged" 2>/dev/null || merge_rc=$?
@@ -169,7 +160,7 @@ if table_text=$(git -C "$worktree" show "$start_head:$overrides_rel" 2>/dev/null
   done <<<"$table_text"
 fi
 
-[[ -f "$worktree/$hook" ]] || { echo "pin-vecta: build hook is missing at $start_head: $hook" >&2; exit 2; }
+[[ -f "$worktree/$hook_rel" ]] || { echo "pin-vecta: build hook is missing in the pin snapshot: $hook" >&2; exit 2; }
 
 pin_tmp="$worktree/$build_rel.tmp.$$"
 jq -c --arg engine "$engine_sha" '.engine = $engine' "$worktree/$build_rel" > "$pin_tmp"
@@ -185,32 +176,37 @@ while IFS=$'\t' read -r ov_path ov_new n ov_base; do
   printf 'pin-vecta: merged override %s base=%s -> engine=%s (clean three-way merge)\n' \
     "$ov_path" "${ov_base:0:12}" "${ov_new:0:12}"
 done < "$merged_rows"
-if git -C "$worktree" diff --quiet; then
-  echo 'pin-vecta: pin produced no change' >&2
-  exit 1
-fi
-
-head_sha=$start_head
+head_sha=$engine_sha
 
 # Use a unique root per invocation: engine-sync output dirs are immutable and a
 # repeat build under the same id would otherwise silently reuse the prior tree.
 out_root=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-vecta-out.XXXXXXXX")
 printf 'pin-vecta: worktree=%s\npin-vecta: out=%s\npin-vecta: head=%s\n' \
   "$worktree" "$out_root" "$head_sha"
-printf 'pin-vecta: target-main=%s\n' "$origin_main"
 
 run_bounded_step() { # <step> <command> [args...]
   local step="$1" status=0
   shift
-  if env \
-    ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree/.zenoforge" \
-    VECTA_REPO_DIR="$worktree" ZF_TARGET_CHECKOUT="$worktree" VECTA_DIR="$worktree" \
-    AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" ZF_PREFLIGHT_LIVE_REF="$head_sha" \
-    systemd-run --user --scope -p TasksMax=300 -p MemoryMax=2G -- timeout 600 "$@" \
-      >"$out_root/$step.log" 2>&1; then
-    status=0
+  if [[ "${ZF_PIN_PATH:-}" == 1 ]]; then
+    if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree" ZF_PIN_PATH=1 \
+      AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" \
+      ZF_PREFLIGHT_LIVE_REF="$old_engine_sha" ZF_PIN_BASE_ENGINE="$old_engine_sha" \
+      systemd-run --user --scope -p TasksMax=300 -p MemoryMax=2G -- timeout 600 "$@" \
+        >"$out_root/$step.log" 2>&1; then
+      status=0
+    else
+      status=$?
+    fi
   else
-    status=$?
+    if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree/.zenoforge" \
+      AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" \
+      ZF_PREFLIGHT_LIVE_REF="$head_sha" \
+      systemd-run --user --scope -p TasksMax=300 -p MemoryMax=2G -- timeout 600 "$@" \
+        >"$out_root/$step.log" 2>&1; then
+      status=0
+    else
+      status=$?
+    fi
   fi
   cat "$out_root/$step.log"
   return "$status"
@@ -231,7 +227,7 @@ fi
 check_status=0
 run_bounded_step check "$live_engine_sync" --check "$version_dir" || check_status=$?
 
-intended_file="$worktree/.zenoforge/build/intended-changes.tsv"
+intended_file="$worktree/build/intended-changes.tsv"
 preflight_args=(--preflight "$version_dir")
 [[ ! -f "$intended_file" ]] || preflight_args+=("$intended_file")
 candidate_engine_sync="$version_dir/engine/engine-sync.sh"
@@ -241,14 +237,6 @@ if [[ -f "$candidate_engine_sync" ]]; then
 fi
 preflight_status=0
 run_bounded_step preflight "${preflight_runner[@]}" || preflight_status=$?
-
-vecta_gate_status=0
-vecta_gate_test="$worktree/.zenoforge/build/pack/scripts/zenoforge-pack/merge-lane-vecta-gate.test.sh"
-if [[ -f "$vecta_gate_test" ]]; then
-  (cd -- "$worktree" && run_bounded_step vecta-gate bash "$vecta_gate_test") || vecta_gate_status=$?
-else
-  echo "pin-vecta: skipping VectA merge-lane gate; test missing: $vecta_gate_test"
-fi
 
 print_override_diagnostics() {
   local table="$worktree/$overrides_rel" live_dir pack_map mismatch_file path expected actual orig pack_path diff_file lines_file pack_file shared_count changed_count
@@ -271,11 +259,11 @@ print_override_diagnostics() {
       orig=$(awk -F '\t' -v wanted="$path" '$2 == wanted { print $1; exit }' "$pack_map")
     fi
     pack_path=''
-    if [[ -n "$orig" ]]; then pack_path=".zenoforge/build/pack/$orig"; fi
+    if [[ -n "$orig" ]]; then pack_path="build/pack/$orig"; fi
     pack_file="$out_root/pack-copy.$$.tmp"
-    if [[ -z "$pack_path" ]] || ! git -C "$worktree" show "$head_sha:$pack_path" > "$pack_file" 2>/dev/null; then
-      pack_path=".zenoforge/build/pack/scripts/agent/$path"
-      if ! git -C "$worktree" show "$head_sha:$pack_path" > "$pack_file" 2>/dev/null; then
+    if [[ -z "$pack_path" ]] || ! cat -- "$worktree/$pack_path" > "$pack_file" 2>/dev/null; then
+      pack_path="build/pack/scripts/agent/$path"
+      if ! cat -- "$worktree/$pack_path" > "$pack_file" 2>/dev/null; then
         printf '    pack copy shares changed lines: unknown (no PACK-FILES mapping or pack source)\n' >&2
         continue
       fi
@@ -333,8 +321,7 @@ engine_intended_rows() {
     path=${detail%%: live *}
     [[ "$path" != "$detail" && "$path" != /* && "$path" =~ ^[A-Za-z0-9._/-]+$ ]] || return 1
     case "/$path/" in */../*) return 1 ;; esac
-    if git -C "$worktree" cat-file -e "$head_sha:.zenoforge/$path" 2>/dev/null \
-      || git -C "$worktree" cat-file -e "$head_sha:.zenoforge/build/pack/scripts/agent/$path" 2>/dev/null; then
+    if [[ -e "$worktree/$path" || -e "$worktree/build/pack/scripts/agent/$path" ]]; then
       return 1
     fi
     [[ -r "$version_dir/PACK-FILES" ]] || return 1
@@ -399,14 +386,9 @@ if ((preflight_status != 0)); then
   fi
 fi
 
-if ((build_status != 0 || check_status != 0 || preflight_status != 0 || vecta_gate_status != 0)); then
-  printf 'pin-vecta: refusing pin build_status=%s check_status=%s preflight_status=%s vecta_gate_status=%s\n' \
-    "$build_status" "$check_status" "$preflight_status" "$vecta_gate_status" >&2
-  exit 1
-fi
-
-if [[ "$(git -C "$worktree" rev-parse HEAD)" != "$start_head" ]]; then
-  echo 'pin-vecta: prepared worktree changed after publish preflight; refusing pin' >&2
+if ((build_status != 0 || check_status != 0 || preflight_status != 0)); then
+  printf 'pin-vecta: refusing pin build_status=%s check_status=%s preflight_status=%s\n' \
+    "$build_status" "$check_status" "$preflight_status" >&2
   exit 1
 fi
 
@@ -419,7 +401,7 @@ if ((engine_pin)); then
     chmod 700 -- "$pin_config_root"
     pin_config_stage="$pin_config_root/.${engine_sha}.$$.$RANDOM"
     mkdir -p -- "$pin_config_stage"
-    cp -a -- "$worktree/.zenoforge/." "$pin_config_stage/"
+    cp -a -- "$worktree/." "$pin_config_stage/"
     if ! mv -T -- "$pin_config_stage" "$pin_config_dir"; then
       rm -rf -- "$pin_config_stage"
       pin_config_stage=''

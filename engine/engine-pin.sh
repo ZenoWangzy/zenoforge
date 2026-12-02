@@ -48,6 +48,7 @@ desired_pin() {
     printf '%s\n' "$pin"
     return 0
   fi
+  [[ -z "${ZF_PIN_PATH:-}" ]] || return 1
   pin=$(jq -er '.engine | select(type == "string" and length > 0)') || return 1
   [[ "$pin" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
   printf '%s\n' "$pin"
