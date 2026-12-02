@@ -30,7 +30,7 @@ cat > "$tmp/clone/engine/engine-sync.sh" <<'SYNC'
 #!/usr/bin/env bash
 [[ "${ZF_PIN_PATH:-}" == 1 && "$ZF_REPO_DIR" == "$ZF_STATE_HOME/engine-pin-configs/"* ]] || exit 97
 echo converge >> "$PIN_CALLS"
-exit "${CONVERGE_RC:-0}"
+exit "${SYNC_RC:-0}"
 SYNC
 cp "$repo/engine/engine-pin.sh" "$tmp/clone/engine/engine-pin.sh"
 chmod +x "$tmp/clone/engine/engine-sync.sh"
@@ -114,6 +114,35 @@ grep -Fq "$c4 $ZF_STATE_HOME/engine-pin-configs/$c4 --engine-pin" "$PIN_ARGS" ||
 auto_pin_pass > /dev/null; [[ $(last) == "$b3" ]] || fail "batch pass did not pin the newest: $(last)"
 [[ $(tr '\n' ' ' < "$PIN_CALLS") == "$b3 converge " ]] || fail "batch calls: $(tr '\n' ' ' < "$PIN_CALLS")"
 c4=$b3  # later cases continue from the batch head
+
+converge_tool=$tmp/converge-tool; g clone -q "$tmp/origin.git" "$converge_tool"; g -C "$converge_tool" checkout -q --detach "$c4"
+converge_engine=$tmp/converge-live-engine; mkdir -p "$converge_engine"
+cat > "$converge_engine/pipeline-timers.sh" <<'TIMERS'
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s\n' "$ZF_ENGINE_DIR" "$ZF_REPO_DIR" "$ZF_CONFIG_ROOT" "${ZF_PIN_PATH:-}" >> "$TIMER_CALLS"
+TIMERS
+chmod +x "$converge_engine/pipeline-timers.sh"
+mkdir -p "$AGENT_HOME"
+ln -s "$converge_engine" "$AGENT_HOME/engine-live"
+export ZF_AUTO_PIN_TOOL_CLONE=$converge_tool TIMER_CALLS=$tmp/timer-calls SYNC_RC=1
+: > "$PIN_CALLS"
+c_converge=$(commit converge-retry); before=$(last)
+auto_pin_pass > "$tmp/converge-failed.out"
+converge_log=$logdir/${c_converge:0:12}.log
+[[ $(last) == "$before" ]] || fail 'failed live convergence advanced auto-pin state'
+! grep -q "PINNED ${c_converge:0:12}" "$tmp/converge-failed.out" || fail 'failed live convergence emitted PINNED'
+grep -Fq "CONVERGE-FAILED ${c_converge:0:12}" "$converge_log" || fail 'failed live convergence was not recorded for the pending commit'
+[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c_converge converge " ]] || fail 'failed live convergence did not attempt the accepted commit once'
+[[ $(g -C "$converge_tool" rev-parse HEAD) == "$c4" ]] || fail 'failed live convergence synced the tool clone'
+[[ ! -s "$TIMER_CALLS" ]] || fail 'failed live convergence reconciled timers'
+export SYNC_RC=0
+auto_pin_pass > "$tmp/converge-succeeded.out"
+[[ $(last) == "$c_converge" ]] || fail 'successful convergence retry did not advance auto-pin state'
+[[ $(grep -c "PINNED ${c_converge:0:12}" "$tmp/converge-succeeded.out") == 1 ]] || fail 'successful convergence retry did not emit one PINNED record'
+[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c_converge converge $c_converge converge " ]] || fail 'successful convergence retry did not retry the same accepted commit'
+[[ $(g -C "$converge_tool" rev-parse HEAD) == "$c_converge" ]] || fail 'successful convergence did not sync the tool clone'
+[[ $(grep -Fxc "$converge_engine|$ZF_STATE_HOME/engine-pin-configs/$c_converge|$ZF_STATE_HOME/engine-pin-configs/$c_converge|1" "$TIMER_CALLS") == 1 ]] || fail 'successful convergence did not reconcile timers'
+export ZF_AUTO_PIN_TOOL_CLONE=$tmp/missing-tool-clone SYNC_RC=0
 
 : > "$PIN_CALLS"; c5=$(commit five); echo 1 > "$PIN_RC"
 auto_pin_pass > "$tmp/out" & pass=$!
