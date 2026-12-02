@@ -49,13 +49,13 @@ def resources(proc, memory, load, cpu=None, target=None, priority="", admitted=F
         try:
             current_load = (platform.host.load1() if platform and platform.system != "Linux"
                             else float((proc / "loadavg").read_text().split()[0]))
-        except (OSError, RuntimeError, TypeError, ValueError, IndexError):
+        except (OSError, RuntimeError, TypeError, ValueError, IndexError, AttributeError):
             current_load = None
     if not finite_number(current_load):
         current_load = None
     try:
         pressure = (memory_pressure or memory_full_avg60)(proc, platform)
-    except (OSError, RuntimeError, TypeError, ValueError, IndexError):
+    except (OSError, RuntimeError, TypeError, ValueError, IndexError, AttributeError):
         pressure = None
     if not finite_number(pressure):
         pressure = None
