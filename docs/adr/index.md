@@ -2,7 +2,7 @@
 
 ADRs record surprising, hard-to-reverse decisions; read the Do not lines before changing the area.
 
-The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; when a decision is numbered under ADR 0015, prefix that stem as `NNNN-issue-<issue>-<slug>.md`. Run `node tools/render-indexes.mjs adr` for the complete table, including entries derived from their headers.
+The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; when a decision is numbered under ADR 0015, prefix that stem as `NNNN-issue-<issue>-<slug>.md`. Workers adding a numbered ADR run `node tools/next-adr-number.mjs` and use its output. Run `node tools/render-indexes.mjs adr` for the complete table, including entries derived from their headers.
 
 | ADR | Decision | Status | Terms |
 |---|---|---|---|
@@ -55,6 +55,8 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0063](0063-issue-2198-roadmap-tree-snapshot.md) | Reuse roadmap trees after a clean issue probe. | accepted | issue loop, roadmap admission, issue update probe, roadmap tree snapshot |
 | [0064](0064-issue-2067-github-fetch-attribution.md) | GitHub measurement windows attribute API and bounded Git fetch bytes to scope and caller; read caching lasts one dispatch cadence and stays capped. | accepted | GitHub fetch, measurement window, process scope, cache hit, repeated path, packfile bytes |
 | [0065](0065-issue-2226-retro-verify-effective-engine.md) | Judge merged retro changes by effective engine exposure and report guard metrics with an INCONCLUSIVE verdict when evidence is insufficient or guards warn. | accepted | retro verification, effective engine exposure, pin-live time, guard metric, INCONCLUSIVE |
+
+| [0066](0066-issue-2301-adr-number-allocation.md) | Workers allocate the next ADR number from origin/main and every open PR. | accepted | ADR number, allocator, open PR, origin/main |
 
 ## Added decisions
 
