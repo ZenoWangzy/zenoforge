@@ -8,6 +8,14 @@ if [[ "${ZF_PIN_PATH:-}" == 1 && -x "$here/pin-build.sh" ]]; then
   esac
 fi
 source "$here/config.sh"
+if [[ -z "${ZF_BUILD_ENGINE+x}" && -n "$ZF_ENGINE_CHANNEL" ]]; then
+  [[ "$ZF_ENGINE_CHANNEL" == stable || "$ZF_ENGINE_CHANNEL" == candidate ]] || {
+    echo "engine-sync: unknown engine channel '$ZF_ENGINE_CHANNEL'" >&2
+    exit 2
+  }
+  ZF_BUILD_ENGINE=$ZF_ENGINE_CHANNEL
+  export ZF_BUILD_ENGINE
+fi
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
 pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
 if [[ -n "${ZF_PIN_PATH:-}" ]]; then

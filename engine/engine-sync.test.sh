@@ -17,6 +17,21 @@ for mode in --build --check --converge; do
   result=$(ZF_REPO_DIR="$target" "$here/engine-sync.sh" "$mode" 'argument with spaces')
   [[ $result == "$(printf 'abc123\n%s\nargument with spaces' "$mode")" ]]
 done
+channel_store="$test_env_root/channel-store.git"
+channel_sha=$(printf '5%.0s' {1..40})
+git init --bare -q "$channel_store"
+ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$here/release/channel.sh" init \
+  "$channel_sha" "$channel_sha" 'initialize engine sync fixture'
+result=$(AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
+  ZF_ENGINE_CHANNEL=stable ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
+  "$here/engine-sync.sh" --build)
+[[ "$result" == "$(printf '%s\n--build' "$channel_sha")" ]]
+if AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
+  ZF_ENGINE_CHANNEL=preview ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
+  "$here/engine-sync.sh" --build >/dev/null 2>&1; then
+  echo 'FAIL: engine sync accepted an unknown channel' >&2
+  exit 1
+fi
 pin_agent="$test_env_root/pin-agent"
 pin_old=$(printf '1%.0s' {1..40})
 pin_next=$(printf '2%.0s' {1..40})
