@@ -123,5 +123,54 @@ class HostInfo(unittest.TestCase):
         self.assertEqual(HOSTINFO.ctypes.sizeof(HOSTINFO.ProcBsdInfo), 136)
         self.assertEqual(calls, [(42, 3, 0, HOSTINFO.ctypes.sizeof(HOSTINFO.ProcBsdInfo))])
 
+    def test_linux_process_info_reads_stat_without_command_arguments(self):
+        stat_fields = ["S", "7", "42"] + ["0"] * 16 + ["987654"]
+        stat_text = "42 (worker (fixture)) " + " ".join(stat_fields)
+        reader_calls = []
+        command_calls = []
+
+        def reader(path):
+            reader_calls.append(path)
+            return stat_text
+
+        def command_runner(command, **kwargs):
+            command_calls.append(command)
+            raise AssertionError(command)
+
+        result = HOSTINFO.HostInfo(
+            proc_root=Path("proc"),
+            system="Linux",
+            reader=reader,
+            command_runner=command_runner,
+        ).process_info(42)
+
+        self.assertEqual(result, {"pid": 42, "ppid": 7, "pgid": 42, "start_id": 987654})
+        self.assertEqual(reader_calls, [Path("proc/42/stat")])
+        self.assertEqual(command_calls, [])
+
+    def test_linux_process_info_rejects_missing_or_malformed_stat(self):
+        command_calls = []
+
+        def command_runner(command, **kwargs):
+            command_calls.append(command)
+            raise AssertionError(command)
+
+        def missing(_path):
+            raise FileNotFoundError()
+
+        host = HOSTINFO.HostInfo(system="Linux", reader=missing, command_runner=command_runner)
+        with self.assertRaisesRegex(ProcessLookupError, "42"):
+            host.process_info(42)
+
+        host.reader = lambda _path: "42 (broken)"
+        with self.assertRaisesRegex(ValueError, "invalid /proc/<pid>/stat row"):
+            host.process_info(42)
+
+        self.assertEqual(command_calls, [])
+
+    def test_unsupported_process_info_error_is_unchanged(self):
+        with self.assertRaisesRegex(ValueError, "unsupported platform: FreeBSD"):
+            HOSTINFO.HostInfo(system="FreeBSD").process_info(42)
+
 if __name__ == "__main__":
     unittest.main()
