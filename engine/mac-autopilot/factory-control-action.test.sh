@@ -59,7 +59,7 @@ assert actions[2]["resulting_state"] == "OK", actions
 assert all(row["schema_version"] == 1 and row["record_type"] == "event"
            and row["event_type"] == "factory.control.action" and row["repo"] == repo for row in rows), rows
 
-station_health.alert(runtime, {"stations": {"review": {"status": "OK"}}, "paused": False},
+station_health.alert(runtime, {"stations": {"review": {"status": "OK", "waiting": 0, "stall_min": 0}}, "paused": False},
                      datetime(2026, 12, 3, 1, 5, tzinfo=timezone.utc))
 station_standards.over_bound(runtime, datetime(2026, 12, 3, 1, 6, tzinfo=timezone.utc),
                               {"merge.wait_p50_min": 30}, {"merge.wait_p50_min": ["issue-101"]}, home)
