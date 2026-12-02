@@ -24,6 +24,7 @@ printf '%s %s\n' "$3" "$5" >> "$TRIAGE_CALLS"
 STUB
 commit() { echo "$1" > "$tmp/work/f"; g -C "$tmp/work" add -A; g -C "$tmp/work" commit -qm "$1"; g -C "$tmp/work" push -q origin main; g -C "$tmp/work" rev-parse HEAD; }
 c1=$(commit one)
+g -C "$tmp/origin.git" symbolic-ref HEAD refs/heads/main
 g clone -q "$tmp/origin.git" "$tmp/clone"
 mkdir -p "$tmp/clone/engine"
 cat > "$tmp/clone/engine/engine-sync.sh" <<'SYNC'
@@ -67,8 +68,8 @@ wait_for_pass_exit() {
   return 1
 }
 migration_home="$tmp/migration-agent"
-migration_active=$(printf '%040d' 1)
-migration_desired=$(printf '%040d' 2)
+migration_active=$(printf '%040d' 1); migration_active=${migration_active/0/1}
+migration_desired=$(printf '%040d' 2); migration_desired=${migration_desired/0/2}
 mkdir -p "$migration_home/checkout/.zenoforge/build" \
   "$migration_home/engine-versions/$migration_active/engine" \
   "$migration_home/engine-versions/$migration_desired/engine" \
