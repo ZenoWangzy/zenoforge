@@ -1,1 +1,0 @@
-| Roadmap issue creation records one bounded parent and milestone outcome, retries only the incomplete placement step, and preserves the original stage label until placement completes. | test: `engine/roadmap-issue-create.test.sh` | [ADR-0067](../../adr/0067-issue-2278-roadmap-placement-retry.md) |
