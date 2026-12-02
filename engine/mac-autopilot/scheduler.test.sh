@@ -17,7 +17,6 @@ worker_command="$script_dir/scheduler.d/worker-command.sh"
 worker_harvest="$script_dir/scheduler.d/harvest-workers.sh"
 harvest_collect="$script_dir/scheduler.d/harvest-collect.sh"
 dispatch_lane="$script_dir/scheduler.d/dispatch.sh"
-# Test files are fixtures, not scheduler code: #2262 put .history[-1].stage="token-park" in dead-park-exit.test.sh and the stage guard read it as a scheduler write.
 scheduler_sources=("$scheduler")
 for scheduler_src in "$script_dir"/scheduler.d/*.sh; do [[ $scheduler_src == *.test.sh ]] || scheduler_sources+=("$scheduler_src"); done
 template="$script_dir/config.template.json"
