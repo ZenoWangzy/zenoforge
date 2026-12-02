@@ -22,7 +22,7 @@ model_policy_default_fallback() {
     local live_schema default_schema
     live_schema="$(jq -er '.schema_version | select(type == "number")' "$MODEL_POLICY_FILE" 2>/dev/null)" || return 0
     default_schema="$(jq -er '.schema_version | select(type == "number")' "$1" 2>/dev/null)" || return 0
-    (( live_schema < default_schema )) && MODEL_POLICY_FILE="$1"
+    (( live_schema == default_schema - 1 )) && MODEL_POLICY_FILE="$1"
     return 0
   fi
   local refused="$MODEL_POLICY_DEFAULT"
