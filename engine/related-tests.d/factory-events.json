@@ -1,0 +1,29 @@
+{
+  "engine/mac-autopilot/scheduler.d/factory-events.sh": [
+    "engine/mac-autopilot/scheduler.d/factory-events.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/factory-events.test.sh": [
+    "engine/mac-autopilot/scheduler.d/factory-events.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/unit-transition-log.sh": [
+    "engine/mac-autopilot/scheduler.d/factory-events.test.sh",
+    "engine/mac-autopilot/unit-transition-log.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/units.sh": [
+    "engine/mac-autopilot/scheduler.d/factory-events.test.sh",
+    "engine/mac-autopilot/unit-transition-log.test.sh",
+    "engine/mac-autopilot/scheduler.d/dispatch-command-failure.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/reports.sh": [
+    "engine/mac-autopilot/scheduler.d/factory-events.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": [
+    "engine/mac-autopilot/scheduler.d/factory-events.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/dispatch.sh": [
+    "engine/mac-autopilot/scheduler.d/factory-events.test.sh"
+  ],
+  "engine/related-tests.d/factory-events.json": [
+    "engine/focused-test-paths.test.mjs"
+  ]
+}
