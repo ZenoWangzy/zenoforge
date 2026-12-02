@@ -83,3 +83,24 @@ test('CLI gets target values and rejects unknown keys', (t) => {
 
   assert.ok(run('unknown').status > 0);
 });
+
+test('CLI reports every missing required target value', (t) => {
+  const configRoot = mkdtempSync(join(tmpdir(), 'zf-ci-target-required-'));
+  t.after(() => rmSync(configRoot, { recursive: true, force: true }));
+  writeFileSync(join(configRoot, 'config.json'), '{}');
+  const env = {
+    PATH: process.env.PATH,
+    ZF_CONFIG_ROOT: configRoot,
+    ZF_CI_RUNNER_PREFIX: 'cihost-ci',
+    ZF_CI_SUITES_LANE: 'vecta-suites',
+  };
+  const run = environment => spawnSync(process.execPath, [configScript, '--check-required'], {
+    encoding: 'utf8',
+    env: environment,
+  });
+
+  assert.equal(run(env).status, 0);
+  const missing = run({ ...env, ZF_CI_RUNNER_PREFIX: '', ZF_CI_SUITES_LANE: '' });
+  assert.equal(missing.status, 1);
+  assert.equal(missing.stderr, 'Missing target configuration: CI_RUNNER_PREFIX, CI_SUITES_LANE\n');
+});

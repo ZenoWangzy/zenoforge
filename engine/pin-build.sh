@@ -123,13 +123,18 @@ check() {
 }
 
 preflight() {
-  local version="$1" agent_home live_engine live_version
+  local version="$1" agent_home live_engine live_version target_config_output
   agent_home=${AGENT_HOME:-${ZF_HOME:-}}
   [[ -n "$agent_home" ]] || die 'AGENT_HOME is required for preflight'
   live_engine=$(readlink -e "$agent_home/engine-live" 2>/dev/null) || die "cannot resolve $agent_home/engine-live"
   live_version=$(dirname "$live_engine")
   [[ -d "$live_version/engine" && -d "$version/engine" ]] || die 'preflight expects engine directories in live and new versions'
   check "$version"
+  if [[ -f "$version/engine/ci-target-config.mjs" ]]; then
+    if ! target_config_output=$(node "$version/engine/ci-target-config.mjs" --check-required 2>&1); then
+      die "required target configuration preflight failed: $target_config_output"
+    fi
+  fi
   printf 'publish-preflight: OK snapshot=%s live=%s\n' "$version" "$live_version"
 }
 
