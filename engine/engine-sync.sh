@@ -129,7 +129,7 @@ engine_eval_stages_for_pin() { # built version dir, live ref, new ref → comma-
     return 1
   fi
   [[ -r "$dir/engine/eval/decision-stages.sh" ]] || return 1
-  stages="$(bash "$dir/engine/eval/decision-stages.sh" --pin <<<"$paths")" || return 1
+  stages="$(bash "$dir/engine/eval/decision-stages.sh" --engine-pin <<<"$paths")" || return 1
   for stage in triage advisor implement review supervisor end-to-end; do
     grep -qw "$stage" <<<"$stages" && csv="${csv:+$csv,}$stage"
   done
