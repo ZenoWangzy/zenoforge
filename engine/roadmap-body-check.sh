@@ -74,7 +74,7 @@ roadmap_body_check_baseline_refuse() {
 }
 
 roadmap_body_check_refuse() {
-  local body_file="$1" config_file check_cmd check_out label is_feature=0
+  local body_file="$1" night_config_file check_cmd check_out label is_feature=0
   shift
   for label in "$@"; do
     case "$label" in
@@ -85,10 +85,10 @@ roadmap_body_check_refuse() {
   [[ "$is_feature" == 1 ]] || return 0
   roadmap_body_check_baseline_refuse "$body_file" || return 1
   declare -F zf_config_file >/dev/null || { echo 'roadmap: refusing to create issue; zf_config_file is undefined' >&2; return 1; }
-  config_file="$(zf_config_file night.json 2>/dev/null || true)"
-  [[ -n "$config_file" && -f "$config_file" ]] || return 0
-  check_cmd="$(jq -r '.roadmap.body_check_command // ""' "$config_file")" || {
-    echo "roadmap: refusing to create issue; $config_file is not readable JSON" >&2
+  night_config_file="$(zf_config_file night.json 2>/dev/null || true)"
+  [[ -n "$night_config_file" && -f "$night_config_file" ]] || return 0
+  check_cmd="$(jq -r '.roadmap.body_check_command // ""' "$night_config_file")" || {
+    echo "roadmap: refusing to create issue; $night_config_file is not readable JSON" >&2
     return 1
   }
   [[ -n "$check_cmd" ]] || return 0

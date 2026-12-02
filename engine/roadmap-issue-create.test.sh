@@ -257,7 +257,7 @@ cat > "$test_tmp/baseline-bad.md" <<'BODY'
 Feature body without roadmap sections.
 BODY
 cat > "$test_tmp/feature-bad.md" <<'BODY'
-Feature body without the target-specific delivery form.
+Feature body without the target-specific section.
 
 ## What to build
 
