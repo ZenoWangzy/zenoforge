@@ -42,7 +42,10 @@ case "${1:-}:${2:-}:${3:-}" in
       --arg labels "${FAKE_ISSUE_LABELS:-}" \
       '{number:$number,title:$title,body:$body,state:"OPEN",labels:[$labels|split(",")[]|select(length>0)|{name:.}]}'
     ;;
-  issue:edit:*) echo '{}' ;;
+  issue:edit:*)
+    [[ "${FAKE_MILESTONE_FAIL:-0}" != 1 ]] || exit 18
+    echo '{}'
+    ;;
   api:repos/*/issues/*/sub_issues:*)
     if [[ -n "${FAKE_FULL_EPIC:-}" && "${2:-}" == "repos/$REPO/issues/$FAKE_FULL_EPIC/sub_issues" ]]; then
       printf 'simulated 422 for full epic #%s\n' "$FAKE_FULL_EPIC" >> "$FAKE_GH_LOG"
@@ -74,6 +77,7 @@ export FAKE_GH_LOG="$test_tmp/gh.log" FAKE_NEXT_ISSUE=99000
 export FAKE_LABELS="$test_tmp/labels"
 export FAKE_ISSUE_TITLE='Unrelated follow-up'
 export FAKE_ISSUE_BODY='Observed evidence with no category keyword.'
+export FAKE_MILESTONE_FAIL=0
 : > "$FAKE_GH_LOG"
 printf '%s\n' needs-triage pipeline-system > "$FAKE_LABELS"
 
@@ -198,8 +202,55 @@ assert_eq 'fake sub-issues API returned a 422 after creating the issue' true \
 assert_eq 'placement failure leaves a created issue with needs-triage' true \
   "$(grep -Eq '^issue create .*--label needs-triage' "$FAKE_GH_LOG" && echo true || echo false)"
 
+FAKE_NEXT_ISSUE=99008 FAKE_ISSUE_TITLE='Domain pack parent retry' \
+  FAKE_ISSUE_BODY='Parent placement may fail once.' FAKE_ISSUE_LABELS=needs-triage \
+  FAKE_FULL_EPIC=902 FAKE_LINK_FAIL=1
+export FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS FAKE_FULL_EPIC FAKE_LINK_FAIL
+: > "$FAKE_GH_LOG"
+if guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" --body "$FAKE_ISSUE_BODY" \
+  2> "$test_tmp/parent-retry.log"; then
+  echo 'expected the parent retry fixture to fail after issue creation' >&2
+  exit 1
+fi
+assert_eq 'parent failure records the incomplete parent step' parent \
+  "$(jq -r '.next_step' "$AGENT_HOME/night/roadmap-placement-99008.json")"
+FAKE_LINK_FAIL=0 FAKE_FULL_EPIC=''
+export FAKE_LINK_FAIL FAKE_FULL_EPIC
+printf '%s\n' '{"switches":{"roadmap-order":true}}' > "$MODEL_POLICY_FILE"
+roadmap_ensure_issue_parent 99008 needs-triage \
+  '{"number":99008,"title":"Domain pack parent retry","body":"Parent placement may fail once.","labels":[{"name":"needs-triage"}]}'
+assert_eq 'parent retry records completion' complete \
+  "$(jq -r '.status' "$AGENT_HOME/night/roadmap-placement-99008.json")"
+
+FAKE_NEXT_ISSUE=99009 FAKE_ISSUE_TITLE='Automated dispatch rule validation retry' \
+  FAKE_ISSUE_BODY='Milestone placement may fail once.' FAKE_ISSUE_LABELS='pipeline-system,ready-for-agent' \
+  FAKE_FULL_EPIC='' FAKE_LINK_FAIL=0 FAKE_MILESTONE_FAIL=1
+export FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS FAKE_FULL_EPIC FAKE_LINK_FAIL FAKE_MILESTONE_FAIL
+: > "$FAKE_GH_LOG"
+if guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" --label ready-for-agent --label pipeline-system --body "$FAKE_ISSUE_BODY" \
+  2> "$test_tmp/milestone-retry.log"; then
+  echo 'expected the milestone retry fixture to fail after parent placement' >&2
+  exit 1
+fi
+assert_eq 'milestone failure records the incomplete milestone step' milestone \
+  "$(jq -r '.next_step' "$AGENT_HOME/night/roadmap-placement-99009.json")"
+assert_eq 'milestone failure keeps the original ready label' true \
+  "$(grep -Eq '^issue create .*--label ready-for-agent' "$FAKE_GH_LOG" && echo true || echo false)"
+FAKE_MILESTONE_FAIL=0
+export FAKE_MILESTONE_FAIL
+roadmap_ensure_issue_parent 99009 needs-triage \
+  '{"number":99009,"title":"Automated dispatch rule validation retry","body":"Milestone placement may fail once.","labels":[{"name":"pipeline-system"},{"name":"needs-triage"}]}'
+assert_eq 'milestone retry records full placement' complete \
+  "$(jq -r '.status' "$AGENT_HOME/night/roadmap-placement-99009.json")"
+assert_eq 'milestone retry does not repost the native parent edge' 1 \
+  "$(grep -c 'sub_issues .*sub_issue_id=99001' "$FAKE_GH_LOG")"
+roadmap_ensure_issue_parent 99009 needs-triage \
+  '{"number":99009,"title":"Automated dispatch rule validation retry","body":"Milestone placement may fail once.","labels":[{"name":"pipeline-system"},{"name":"needs-triage"}]}'
+assert_eq 'completed placement retry is idempotent' 1 \
+  "$(grep -c 'sub_issues .*sub_issue_id=99001' "$FAKE_GH_LOG")"
+
 FAKE_FULL_EPIC=''
-export FAKE_FULL_EPIC
+export FAKE_FULL_EPIC FAKE_MILESTONE_FAIL
 FAKE_ISSUE_LABELS=''
 export FAKE_ISSUE_LABELS
 

@@ -102,7 +102,7 @@ state.write_text(json.dumps({"sampled_at": time.time() - 11, "processes": 10000,
 fake_bin = cli / "bin"; fake_bin.mkdir(); (fake_bin / "gh").symlink_to("/bin/false")
 env = dict(os.environ, NODE_HEALTH_PROC_ROOT=str(proc), ZF_REPO="", PATH=str(fake_bin) + os.pathsep + os.environ["PATH"])
 done = subprocess.run(
-    [sys.executable, str(Path(sys.argv[1]) / "node_health.py"), "--runtime", str(runtime),
+    [sys.executable, str(Path(sys.argv[1]) / "health-live-fixture.py"), "node_health", "--runtime", str(runtime),
      "--audit", str(cli / "audit.jsonl"), "--main-red-dir", str(cli / "main-red"),
      "--now", "2026-10-19T12:00:00Z", "--json", str(runtime / "node-health.json")],
     env=env, capture_output=True, text=True)

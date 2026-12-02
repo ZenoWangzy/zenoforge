@@ -29,6 +29,14 @@ pin_anchor_finding() {
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$next" "$line" >> "$alerts"
   return 0
 }
+pin_timer_finding() {
+  local next=$1 log=$2 alerts
+  alerts=${ZF_ALERTS_FILE:-$AGENT_HOME/logs/head-watch.alerts}
+  mkdir -p "$(dirname -- "$alerts")" 2>/dev/null || return 0
+  printf '%s TIMER-CONVERGE-FAILED sha=%s log=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$next" "$log" >> "$alerts" 2>/dev/null || return 0
+  return 0
+}
 
 # The pin is when main's tools become the live ones, so the same moment moves the shared tool clone that sessions run tools
 # from (quick-land, test-receipt: row 887). Bounded, and log-only on error: the sync never fails, delays or undoes the pin.
@@ -121,10 +129,12 @@ auto_pin_pass() {
       || echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12}" >>"$log"
     timer_engine_dir="$(readlink -e -- "$AGENT_HOME/engine-live" 2>/dev/null || true)"
     if [[ -x "$timer_engine_dir/pipeline-timers.sh" ]]; then
-      AGENT_HOME="$AGENT_HOME" ZF_REPO_DIR="$pin_snapshot" ZF_CONFIG_ROOT="$pin_snapshot" ZF_ENGINE_DIR="$timer_engine_dir" \
+      AGENT_HOME="$AGENT_HOME" ZF_REPO_DIR="$C" ZF_CONFIG_ROOT="$pin_snapshot" ZF_ENGINE_DIR="$timer_engine_dir" \
         ZF_PIN_PATH=1 \
-        bash "$timer_engine_dir/pipeline-timers.sh" >>"$log" 2>&1 \
-        || echo "$(date -u +%H:%M:%S) TIMER-CONVERGE-FAILED ${next:0:12}" >>"$log"
+        bash "$timer_engine_dir/pipeline-timers.sh" >>"$log" 2>&1 || {
+          echo "$(date -u +%H:%M:%S) TIMER-CONVERGE-FAILED sha=$next" >>"$log"
+          pin_timer_finding "$next" "$log" || :
+        }
     fi
     echo "$next" > "$state"; echo "$(date -u +%H:%M:%S) PINNED ${next:0:12} at=$commit_time $(git -C "$C" log -1 --format=%s "$next" | cut -c1-70)"
     sync_tool_clone "$next" || :
