@@ -152,6 +152,7 @@ g -C "$vecta_checkout" push -q -u origin main
 cat > "$tmp/bin/engine-sync" <<'SYNC'
 #!/usr/bin/env bash
 set -euo pipefail
+[[ ${ZF_PIN_PATH:-} == 1 ]] || { echo 'engine-sync fixture serves only the pin path (pin-build.sh)' >&2; exit 2; }
 case "${1:-}" in
   --build)
     engine_sha=$2
