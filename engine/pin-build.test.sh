@@ -32,6 +32,9 @@ engine_sha=$(git -C "$engine_repo" rev-parse HEAD)
 printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha" > "$snapshot/build.json"
 printf 'zenoforge_sha=%s\n' "$engine_sha" > "$agent/engine-versions/live/BUILD-INFO"
 ln -s engine-versions/live/engine "$agent/engine-live"
+mkdir -p "$tmp/eval-runtime"
+printf '{"engine":{"eval_on_pin":{"enabled":false}}}\n' > "$tmp/eval-runtime/config.json"
+export MAC_AUTOPILOT_RUNTIME_DIR="$tmp/eval-runtime"
 printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
 if output=$(env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
   AGENT_HOME="$agent" \
