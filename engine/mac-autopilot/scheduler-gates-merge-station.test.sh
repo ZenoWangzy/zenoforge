@@ -8,6 +8,7 @@ fail() { echo "scheduler-gates-merge-station.test.sh: $*" >&2; exit 1; }
 units() { reset_gate_fixture_reads; printf '%s\n' "$1" > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"; }
 field() { jq -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }
 H1=1111111111111111111111111111111111111111
+H2=2222222222222222222222222222222222222222
 M1=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 M2=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 source "$script_dir/test-scheduler-gates-gh-fixture.sh"
@@ -28,15 +29,71 @@ TICK_HOTFIX_ISSUES='[]'; TICK_HOTFIX_ISSUES_LOADED=true
 GH_PR_TABLE="$fixture/merge-station-prs.json"
 ready_unit() { units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"; }
 open_pr() { echo '[]' > "$GH_PR_TABLE"; gh_pr_open 21 "$H1" false MERGEABLE agent/issue-21 '[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]'; }
+ready_many() {
+  local rows='[]' pr
+  for pr in "$@"; do rows="$(jq -c --arg id "pr-$pr" --argjson pr "$pr" --arg sha "$H1" '. + [{id:$id,pr:$pr,stage:"ready-to-merge",approved_sha:$sha,history:[]}]' <<<"$rows")"; done
+  units "$(jq -cn --argjson units "$rows" '{units:$units}')"
+}
+open_many() {
+  local pr path updated
+  echo '[]' > "$GH_PR_TABLE"
+  while (( $# > 0 )); do
+    pr="$1"; path="$2"; shift 2
+    gh_pr_open "$pr" "$H1" false MERGEABLE "agent/issue-$pr" '[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]'
+    updated="$(jq -c --argjson n "$pr" --arg path "$path" 'map(if .number == $n then .files=[{filename:$path,status:"modified"}] else . end)' "$GH_PR_TABLE")"
+    printf '%s\n' "$updated" > "$GH_PR_TABLE"
+  done
+}
 # Every merge call goes to a file, so background passes and subshells count too; MERGE_CALL_SLEEP widens the window between two passes' reads and their merges.
 MERGE_LOG="$fixture/merge-calls"; MERGE_CALL_SLEEP=0
+MERGE_TRACK_DIR="$fixture/merge-active"; mkdir -p "$MERGE_TRACK_DIR"; MERGE_TRACK_LOCK="$MERGE_TRACK_DIR/lock"
+GH_MOVE_HEAD_PR=""; GH_FAIL_CHECK_REFRESH_PR=""; GH_CHECK_REFRESH_COUNT="$fixture/check-refresh-count"; GH_HEAD_REFRESH_COUNT="$fixture/head-refresh-count"
+printf '0\n' > "$MERGE_TRACK_DIR/active"; printf '0\n' > "$MERGE_TRACK_DIR/max"
+merge_track() {
+  local delta="$1" fd active max
+  exec {fd}>>"$MERGE_TRACK_LOCK"
+  flock -x "$fd"
+  active="$(cat "$MERGE_TRACK_DIR/active")"
+  active=$((active + delta))
+  printf '%s\n' "$active" > "$MERGE_TRACK_DIR/active"
+  max="$(cat "$MERGE_TRACK_DIR/max")"
+  (( active <= max )) || printf '%s\n' "$active" > "$MERGE_TRACK_DIR/max"
+  flock -u "$fd"
+  exec {fd}>&-
+}
+reset_merge_tracking() { : > "$MERGE_LOG"; printf '0\n' > "$MERGE_TRACK_DIR/active"; printf '0\n' > "$MERGE_TRACK_DIR/max"; }
+max_active_merges() { cat "$MERGE_TRACK_DIR/max"; }
 gh_inner_def="$(declare -f gh)"; eval "${gh_inner_def/gh ()/gh_inner ()}"
 gh() {
+  if [[ "$1" == api && "$2" == "repos/{owner}/{repo}/commits/$H1/check-runs?per_page=100" && -n "$GH_FAIL_CHECK_REFRESH_PR" && -e "$GH_CHECK_REFRESH_COUNT" && ! -e "$GH_CHECK_REFRESH_COUNT.used" ]]; then
+    local updated_checks
+    updated_checks="$(jq -c --arg sha "$H1" 'map(if .headRefOid == $sha then .statusCheckRollup=[{__typename:"CheckRun",name:"ci",status:"COMPLETED",conclusion:"FAILURE"}] else . end)' "$GH_PR_TABLE")"
+    printf '%s\n' "$updated_checks" > "$GH_PR_TABLE"
+    : > "$GH_CHECK_REFRESH_COUNT.used"
+    printf '1\n' > "$GH_CHECK_REFRESH_COUNT"
+  fi
+  if [[ "$1" == api && -n "$GH_MOVE_HEAD_PR" && "$(cat "$GH_HEAD_REFRESH_COUNT" 2>/dev/null || true)" == 1 && "$2" == "repos/{owner}/{repo}/pulls/$GH_MOVE_HEAD_PR" ]]; then
+    local updated_head
+    updated_head="$(jq -c --argjson n "$GH_MOVE_HEAD_PR" --arg head "$H2" 'map(if .number == $n then .headRefOid=$head else . end)' "$GH_PR_TABLE")"
+    printf '%s\n' "$updated_head" > "$GH_PR_TABLE"
+  fi
   if [[ "$1 $2" == "pr merge" ]]; then
     printf '%s lock=%s\n' "$*" "$([[ -d "$SCHED_LOCK" ]] && echo held || echo free)" >> "$MERGE_LOG"
+    merge_track 1
     [[ "$MERGE_CALL_SLEEP" == 0 ]] || command sleep "$MERGE_CALL_SLEEP"
+    local merge_rc=0
+    gh_inner "$@" || merge_rc=$?
+    merge_track -1
+    return "$merge_rc"
   fi
   gh_inner "$@"
+}
+check_invalidate_real="$(declare -f gh_commit_check_runs_invalidate)"
+eval "${check_invalidate_real/gh_commit_check_runs_invalidate ()/gh_commit_check_runs_invalidate_real ()}"
+gh_commit_check_runs_invalidate() {
+  gh_commit_check_runs_invalidate_real "$@"
+  if [[ -n "$GH_FAIL_CHECK_REFRESH_PR" && "$1" == "$H1" ]]; then : > "$GH_CHECK_REFRESH_COUNT"; fi
+  if [[ -n "$GH_MOVE_HEAD_PR" && "$1" == "$H1" ]]; then printf '1\n' > "$GH_HEAD_REFRESH_COUNT"; fi
 }
 merges() { grep -c . "$MERGE_LOG" 2>/dev/null || true; }
 fresh_epoch() { date +%s > "$A/.merge-station-epoch"; }
@@ -72,6 +129,28 @@ grep -Fq 'merge_station_fresh || phase_yield_lock run_merge_lane' "$script_dir/s
 rm -f "$A/.merge-station-epoch"; : > "$fixture/PAUSE"; PAUSE_FILE="$fixture/PAUSE" merge_entry; rm -f "$fixture/PAUSE"
 merge_station_fresh || fail 'a paused station pass did not record itself'
 eval "$real_pass"; unset passes
+
+jq -e '.merge_lane_limit == 1' "$script_dir/config.template.json" >/dev/null || fail 'the default merge lane limit is not one'
+CFG="$(jq '.batch_max=3 | .merge_lane_limit=1.5' <<<"$CFG")"
+ready_many 21 22; open_many 21 src/one.ts 22 src/two.ts; reset_merge_tracking; MERGE_CALL_SLEEP=3
+run_merge_lane
+[[ "$(merges)" == 2 && "$(max_active_merges)" == 1 ]] || fail "an invalid lane limit did not fall back to one: merges=$(merges) max=$(max_active_merges)"
+CFG="$(jq '.batch_max=3 | .merge_lane_limit=2' <<<"$CFG")"
+ready_many 21 22 23; open_many 21 src/one.ts 22 src/two.ts 23 src/three.ts; reset_merge_tracking; MERGE_CALL_SLEEP=3
+run_merge_lane
+[[ "$(merges)" == 3 && "$(max_active_merges)" == 2 ]] || fail "disjoint PRs did not overlap within the lane limit: merges=$(merges) max=$(max_active_merges)"
+ready_many 21 22; open_many 21 src/shared.ts 22 src/shared.ts; reset_merge_tracking; MERGE_CALL_SLEEP=3
+run_merge_lane
+[[ "$(merges)" == 2 && "$(max_active_merges)" == 1 ]] || fail "PRs with an intersecting path merged concurrently: merges=$(merges) max=$(max_active_merges)"
+ready_many 21; open_many 21 src/moved.ts; reset_merge_tracking; printf '0\n' > "$GH_HEAD_REFRESH_COUNT"; GH_MOVE_HEAD_PR=21
+run_merge_lane
+[[ "$(merges)" == 0 && "$(jq -r '.[0].headRefOid' "$GH_PR_TABLE")" == "$H2" ]] || fail 'a merge worker did not reject a head that moved after the candidate scan'
+GH_MOVE_HEAD_PR=""
+ready_many 21; open_many 21 src/checks.ts; reset_merge_tracking; GH_FAIL_CHECK_REFRESH_PR=21
+run_merge_lane
+[[ "$(merges)" == 0 && "$(cat "$GH_CHECK_REFRESH_COUNT")" == 1 ]] || fail 'a merge worker did not reject a changed required-check result'
+GH_FAIL_CHECK_REFRESH_PR=""
+MERGE_CALL_SLEEP=0
 
 # loop.sh launches --merge on its own cadence (like the ci station: not before it, once per cadence, a hung pass does not hold the poll)
 ms="$fixture/merge-station-loop"; mkdir -p "$ms/live" "$ms/state"
