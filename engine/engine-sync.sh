@@ -2,6 +2,11 @@
 # Dispatch build operations to the target repository's configured hook.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+if [[ "${ZF_PIN_PATH:-}" == 1 && -x "$here/pin-build.sh" ]]; then
+  case "${1:-}" in
+    --build|--check|--preflight) exec bash "$here/pin-build.sh" "$@" ;;
+  esac
+fi
 source "$here/config.sh"
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
 pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}

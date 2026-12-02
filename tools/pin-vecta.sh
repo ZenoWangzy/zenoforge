@@ -71,6 +71,7 @@ while IFS=$'\t' read -r red_workflow red_url; do
 done <<<"$red_runs"
 
 pin_worktree=''
+candidate_engine_root=''
 out_root=''
 merge_stage=''
 pin_config_stage=''
@@ -82,6 +83,7 @@ cleanup() {
     rm -rf -- "$out_root"
   fi
   [[ -z "$pin_worktree" ]] || rm -rf -- "$pin_worktree"
+  [[ -z "$candidate_engine_root" ]] || rm -rf -- "$candidate_engine_root"
   return 0
 }
 trap cleanup EXIT
@@ -123,6 +125,18 @@ if [[ "$live_engine_sync" != */* ]]; then
     || { echo "pin-vecta: engine-sync command not found: ${ZF_ENGINE_SYNC:-engine-sync}" >&2; exit 2; }
 fi
 [[ -f "$live_engine_sync" ]] || { echo "pin-vecta: live engine-sync is missing: $live_engine_sync" >&2; exit 2; }
+
+pin_engine_sync="$live_engine_sync"
+if ! grep -Fq 'ZF_PIN_PATH' "$live_engine_sync" || ! grep -Fq 'pin-build.sh' "$live_engine_sync"; then
+  candidate_engine_root=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-engine.XXXXXXXX")
+  if git -C "$engine_repo" archive "$engine_sha" engine/ | tar -x -C "$candidate_engine_root"; then
+    bootstrap_engine_sync="$candidate_engine_root/engine/engine-sync.sh"
+    [[ -x "$bootstrap_engine_sync" ]] && pin_engine_sync="$bootstrap_engine_sync"
+  else
+    rm -rf -- "$candidate_engine_root"
+    candidate_engine_root=''
+  fi
+fi
 
 pack_agent_rel="build/pack/scripts/agent"
 short_sha=${engine_sha:0:12}
@@ -188,7 +202,7 @@ run_bounded_step() { # <step> <command> [args...]
   local step="$1" status=0
   shift
   if [[ "${ZF_PIN_PATH:-}" == 1 ]]; then
-    if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree" ZF_PIN_PATH=1 \
+    if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree" ZF_PIN_SNAPSHOT="$worktree" ZF_PIN_PATH=1 \
       AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" \
       ZF_PREFLIGHT_LIVE_REF="$old_engine_sha" ZF_PIN_BASE_ENGINE="$old_engine_sha" \
       systemd-run --user --scope -p TasksMax=300 -p MemoryMax=2G -- timeout 600 "$@" \
@@ -198,7 +212,7 @@ run_bounded_step() { # <step> <command> [args...]
       status=$?
     fi
   else
-    if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree/.zenoforge" \
+    if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree/.zenoforge" ZF_PIN_SNAPSHOT="$worktree" \
       AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" \
       ZF_PREFLIGHT_LIVE_REF="$head_sha" \
       systemd-run --user --scope -p TasksMax=300 -p MemoryMax=2G -- timeout 600 "$@" \
@@ -213,7 +227,7 @@ run_bounded_step() { # <step> <command> [args...]
 }
 
 build_status=0
-run_bounded_step build "$live_engine_sync" --build "$engine_sha" "$head_sha" --out "$out_root" || build_status=$?
+run_bounded_step build "$pin_engine_sync" --build "$engine_sha" "$head_sha" --out "$out_root" || build_status=$?
 
 version_dirs=()
 mapfile -t version_dirs < <(find "$out_root" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | LC_ALL=C sort)
@@ -225,7 +239,7 @@ elif ((${#version_dirs[@]} > 1)); then
 fi
 
 check_status=0
-run_bounded_step check "$live_engine_sync" --check "$version_dir" || check_status=$?
+run_bounded_step check "$pin_engine_sync" --check "$version_dir" || check_status=$?
 
 intended_file="$worktree/build/intended-changes.tsv"
 preflight_args=(--preflight "$version_dir")
@@ -359,7 +373,7 @@ record_engine_intended_rows() {
     if ((had_intended)); then cp -- "$backup" "$intended_file"; else rm -f -- "$intended_file"; fi
     return 1
   fi
-  retry_runner=("$live_engine_sync" --preflight "$version_dir" "$intended_file")
+  retry_runner=("$pin_engine_sync" --preflight "$version_dir" "$intended_file")
   if [[ -f "$candidate_engine_sync" ]]; then
     retry_runner=(bash "$candidate_engine_sync" --preflight "$version_dir" "$intended_file")
   fi

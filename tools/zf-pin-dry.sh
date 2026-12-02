@@ -34,7 +34,8 @@ old_engine=$(cat -- "$source_pin_file" 2>/dev/null || true)
   printf 'zf-pin-dry: source host-state pin is missing\n' >&2
   exit 1
 }
-source_snapshot=${ZF_ENGINE_PIN_SOURCE_CONFIG:-$source_state/engine-pin-configs/$old_engine}
+source_pin_root=${ZF_ENGINE_PIN_SOURCE_CONFIG_ROOT:-${ZF_ENGINE_PIN_CONFIG_ROOT:-$source_state/engine-pin-configs}}
+source_snapshot=${ZF_ENGINE_PIN_SOURCE_CONFIG:-$source_pin_root/$old_engine}
 [[ -d "$source_snapshot" ]] || {
   printf 'zf-pin-dry: source host-state snapshot is missing\n' >&2
   exit 1
@@ -57,7 +58,9 @@ exec "$ZF_PIN_DRY_REAL_GH" "$@"
 SH
 chmod +x "$scratch/gh"
 if ! AGENT_HOME="$scratch/agent" ZF_ENGINE_SYNC="$live/engine-sync.sh" ZF_LOCAL_CLONE="$scratch/engine" \
-    ZF_STATE_HOME="$scratch/agent/state" GH="$scratch/gh" ZF_PIN_DRY_REAL_GH="$real_gh" ZF_PIN_DRY_REAL_ENGINE="$scratch/engine" \
+    ZF_STATE_HOME="$scratch/agent/state" ZF_ENGINE_PIN_CONFIG_ROOT="$scratch/agent/state/engine-pin-configs" \
+    ZF_ENGINE_PIN_SOURCE_CONFIG="$scratch/agent/state/engine-pin-configs/$old_engine" \
+    GH="$scratch/gh" ZF_PIN_DRY_REAL_GH="$real_gh" ZF_PIN_DRY_REAL_ENGINE="$scratch/engine" \
     ZF_PIN_DRY_HEAD="$engine_sha" ZF_PIN_DRY_MAIN="$real_main" ZF_PIN_DRY_PR="$pr" \
     bash "$scratch/code/tools/pin-vecta.sh" "$engine_sha" "$scratch/agent/state/engine-pin-configs/$engine_sha" --engine-pin > "$scratch/pin.log" 2>&1; then
   printf 'zf-pin-dry: candidate pin preparation failed:\n' >&2
@@ -71,4 +74,12 @@ snapshot="$scratch/agent/state/engine-pin-configs/$engine_sha"
 }
 files=$(find "$snapshot" -type f -printf '.zenoforge/%P\n' | LC_ALL=C sort | paste -sd ' ' -)
 [[ -n "$files" ]] || { printf 'zf-pin-dry: candidate pin has no changed files\n' >&2; exit 1; }
+prepared_sha=$(sed -n 's/^pin-vecta: prepared pin sha=\([0-9a-f]\{40\}\) head=\([0-9a-f]\{40\}\)$/\1/p' "$scratch/pin.log" | tail -1)
+prepared_head=$(sed -n 's/^pin-vecta: prepared pin sha=\([0-9a-f]\{40\}\) head=\([0-9a-f]\{40\}\)$/\2/p' "$scratch/pin.log" | tail -1)
+[[ "$prepared_sha" == "$engine_sha" && "$prepared_head" =~ ^[0-9a-f]{40}$ ]] || {
+  printf 'zf-pin-dry: candidate pin did not report its prepared SHA and head\n' >&2
+  exit 1
+}
+git -C "$scratch/engine" cat-file -e "$prepared_head^{commit}"
+printf 'zf-pin-dry: prepared pin sha=%s head=%s\n' "$prepared_sha" "$prepared_head"
 printf 'zf-pin-dry: prepared pin file set: %s\n' "$files"
