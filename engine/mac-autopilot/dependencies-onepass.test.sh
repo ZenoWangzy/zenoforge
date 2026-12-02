@@ -11,7 +11,6 @@ fail() { printf 'dependencies-onepass.test.sh: %s\n' "$*" >&2; exit 1; }
 fixture="$test_env_root/dependencies-onepass"
 mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$fixture/shim"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
-export REPO=test/repo
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
 cp "$engine_dir/mac-autopilot/config.template.json" "$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
 export AUTOPI_TEST_LIBRARY_ONLY=true
@@ -19,6 +18,7 @@ source "$engine_dir/mac-autopilot/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
 source "$engine_dir/lib.d/blockers.sh"
 source "$engine_dir/supervisor-holds.sh"
+efficiency_metrics_append_rows() { :; }
 UNITS="$MAC_AUTOPILOT_RUNTIME_DIR/units.json"; LOG="$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log"; A="$MAC_AUTOPILOT_RUNTIME_DIR"
 STAMP=2026-11-08T10:47:12Z; NOW_EPOCH=1794221232
 real_jq="$(command -v jq)"
