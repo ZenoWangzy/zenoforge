@@ -65,6 +65,7 @@ reset_merge_tracking() { : > "$MERGE_LOG"; printf '0\n' > "$MERGE_TRACK_DIR/acti
 max_active_merges() { cat "$MERGE_TRACK_DIR/max"; }
 gh_inner_def="$(declare -f gh)"; eval "${gh_inner_def/gh ()/gh_inner ()}"
 gh() {
+  local request_arg
   if [[ "$1" == api && "$2" == "repos/{owner}/{repo}/commits/$H1/check-runs?per_page=100" && -n "$GH_FAIL_CHECK_REFRESH_PR" && -e "$GH_CHECK_REFRESH_COUNT" && ! -e "$GH_CHECK_REFRESH_COUNT.used" ]]; then
     local updated_checks
     updated_checks="$(jq -c --arg sha "$H1" 'map(if .headRefOid == $sha then .statusCheckRollup=[{__typename:"CheckRun",name:"ci",status:"COMPLETED",conclusion:"FAILURE"}] else . end)' "$GH_PR_TABLE")"
@@ -72,10 +73,14 @@ gh() {
     : > "$GH_CHECK_REFRESH_COUNT.used"
     printf '1\n' > "$GH_CHECK_REFRESH_COUNT"
   fi
-  if [[ "$1" == api && -n "$GH_MOVE_HEAD_PR" && "$(cat "$GH_HEAD_REFRESH_COUNT" 2>/dev/null || true)" == 1 && "$2" == "repos/{owner}/{repo}/pulls/$GH_MOVE_HEAD_PR" ]]; then
-    local updated_head
-    updated_head="$(jq -c --argjson n "$GH_MOVE_HEAD_PR" --arg head "$H2" 'map(if .number == $n then .headRefOid=$head else . end)' "$GH_PR_TABLE")"
-    printf '%s\n' "$updated_head" > "$GH_PR_TABLE"
+  if [[ "$1" == api && -n "$GH_MOVE_HEAD_PR" && "$(cat "$GH_HEAD_REFRESH_COUNT" 2>/dev/null || true)" == 1 ]]; then
+    for request_arg in "$@"; do
+      [[ "$request_arg" == "repos/{owner}/{repo}/pulls/$GH_MOVE_HEAD_PR" ]] || continue
+      local updated_head
+      updated_head="$(jq -c --argjson n "$GH_MOVE_HEAD_PR" --arg head "$H2" 'map(if .number == $n then .headRefOid=$head else . end)' "$GH_PR_TABLE")"
+      printf '%s\n' "$updated_head" > "$GH_PR_TABLE"
+      break
+    done
   fi
   if [[ "$1 $2" == "pr merge" ]]; then
     printf '%s lock=%s\n' "$*" "$([[ -d "$SCHED_LOCK" ]] && echo held || echo free)" >> "$MERGE_LOG"
