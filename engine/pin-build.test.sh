@@ -3,6 +3,11 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 tmp="$test_env_root/pin-build"
+cleanup_pin_build_test() {
+  chmod -R u+w -- "$tmp" 2>/dev/null || :
+  test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
+}
+trap cleanup_pin_build_test EXIT
 engine_repo="$tmp/engine-repo"
 snapshot="$tmp/snapshot"
 agent="$tmp/agent"
