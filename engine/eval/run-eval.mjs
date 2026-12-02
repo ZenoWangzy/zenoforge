@@ -702,7 +702,8 @@ export async function main(args = process.argv.slice(2)) {
     : '';
   if (values['lesson-fragment'] && !lessonFragment) throw new Error('--lesson-fragment must not be empty');
   const lessonFragmentSha = lessonFragment ? createHash('sha256').update(lessonFragment).digest('hex') : null;
-  if (values.stage && !stages.includes(values.stage)) throw new Error(`unknown stage: ${values.stage}`);
+  const requestedStages = values.stage ? values.stage.split(',') : stages;
+  if (requestedStages.some((stage) => !stages.includes(stage))) throw new Error(`unknown stage: ${values.stage}`);
   const runs = Number(values.runs);
   if (!Number.isSafeInteger(runs) || runs < 1) throw new Error('--runs must be a positive integer');
   const concurrency = Number(values.concurrency);
@@ -726,7 +727,7 @@ export async function main(args = process.argv.slice(2)) {
   const caseArg = values.case ?? values.cases ?? null;
   const wanted = caseArg != null && !caseArg.endsWith('.json') ? new Set(caseArg.split(',').filter(Boolean)) : null;
   const selected = [];
-  for (const stage of values.stage ? [values.stage] : stages) {
+  for (const stage of requestedStages) {
     const set = caseArg?.endsWith('.json')
       ? json(resolve(caseArg))
       : loadEvalCaseSet(stage);
