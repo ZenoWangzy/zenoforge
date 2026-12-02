@@ -16,7 +16,8 @@ pin_lag_check() {
 
 # Needs bell.sh's add_event, ROOT, A, now and CHECK_ONLY. Skips when this install has no auto-pin state, or on --check-only (no file writes).
 auto_pin_scan() {
-  local home=${ZF_AUTO_PIN_HOME:-$HOME/.zenoforge} agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
+  local home=${ZF_AUTO_PIN_HOME:-$HOME/.zenoforge} legacy_namespace=${ZF_ENGINE_PIN_LEGACY_NAMESPACE:-vecta}
+  local agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.${legacy_namespace}-agent}}
   local log pin_script report requested active desired fails first_fail fail_log lag
   log=$home/auto-pin.log
   [[ $CHECK_ONLY != 1 && -s $log ]] || return 0
