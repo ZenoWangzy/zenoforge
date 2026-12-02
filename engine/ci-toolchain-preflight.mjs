@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import process from 'node:process';
 
-import { ciTargetConfig } from './ci-target-config.mjs';
+import { ciTargetRunnerUser } from './ci-target-config.mjs';
 import { focusedTestPaths } from './focused-test-paths.mjs';
 
 export { focusedTestPaths };
@@ -70,7 +70,7 @@ function archiveContractChecks() {
   ];
 }
 
-export function remoteScript(changedPaths, testPaths, runnerUser = ciTargetConfig().runnerUser) {
+export function remoteScript(changedPaths, testPaths, runnerUser = ciTargetRunnerUser()) {
   const syntaxChecks = changedPaths.flatMap((path) => {
     if (path.startsWith('engine/') && path.endsWith('.sh')) {
       return [`bash -n ${shellQuote(path)}`];
