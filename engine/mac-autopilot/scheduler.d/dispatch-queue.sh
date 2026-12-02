@@ -88,6 +88,9 @@ dispatch_why() { # unit gate [detail]
   [[ -n "${1:-}" && -n "${2:-}" && "${DISPATCH_WHY_LAST[$1]:-}" != "$2" ]] || return 0
   DISPATCH_WHY_LAST[$1]="$2"; DISPATCH_WHY_TOUCHED[$1]="$2"; DISPATCH_WHY_DIRTY=true
   say "dispatch why unit=$1 gate=$2${3:+ detail=$3}"
+  if declare -F factory_dispatch_record_gate >/dev/null; then
+    factory_dispatch_record_gate "$1" "$2" || say "factory dispatch event append failed unit=$1 gate=$2"
+  fi
 }
 dispatch_why_reason() { [[ -n "${1:-}" && -n "${2:-}" ]] || return 0; say "dispatch why unit=$1 reason=$2"; }
 dispatch_cap_tried_load() {
