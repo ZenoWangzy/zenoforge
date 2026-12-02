@@ -126,6 +126,8 @@ one row per criterion. Copy each criterion verbatim; cite an existing production
 
 Write no code comments: record a non-obvious decision in an ADR (docs/adr/) and file an issue for a shortcut.
 
+When adding a numbered ADR, run `node tools/next-adr-number.mjs` and use its four-digit output; it checks `origin/main` and every open PR.
+
 When the incident rule applies, include its exact `## root-cause`,
 `## recurrence-guard`, and `## prior-art` sections too. Under `## recurrence-guard`,
 put `kind: <architecture|state|script|lint|test>` on its own line; when
