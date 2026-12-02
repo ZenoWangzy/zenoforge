@@ -321,7 +321,8 @@ Status: `STALLED` when the buffer is not empty and the stall exceeds the bound, 
 file exists (no alert), else `OK`. Stall minutes are `min(now - last out, oldest wait)` while something waits and 0
 when nothing waits: a station that sat idle for days is not stalled by a ticket that arrived five minutes ago.
 A `STATION-STALLED station=... waiting=... stall-min=... bound-min=...` line is appended to `alerts/node-health.md`
-once per station per hour. No human step is involved.
+once per station per hour. Its active episode records a `factory.control.action` no-actuator event and stays active
+until a later station sample observes `OK`; that recovery is recorded before the active alert state is cleared.
 
 Intake can take nothing on purpose: `register_new_issues` prints `intake held: ...` when startable pending meets the target, the
 total ceiling is reached, or upstream has no room. The first such pass writes the time to the runtime file `intake-held-since` and
@@ -466,7 +467,9 @@ over the `--hours` window of worker runs.
 A value past its unhealthy bound appends a `STATION-OVER station=... metric=... side=... value=... bound=... items=...` line to
 `alerts/node-health.md` (once per metric per hour), only on the `--alert` run; a report or `--now` replay writes none.
 `side=over` is a time or token value at or above its bound; `side=under` is a throughput value at or below its bound (starved). Its `root-cause=required` marks the alert open: a root-cause record
-and a guard are needed before it is closed. Closing is manual; nothing in code tracks the record yet. Ledger throughput lines
+and a guard are needed for remediation. A `factory.control.action` no-actuator event records each open metric episode;
+the episode is cleared only after a later sample reaches its healthy bound, with the observed resulting state in the event.
+Ledger throughput lines
 (intake, implement, repair, review, merge, ci, approve, rereview runs) name the unit ids; triage, advisor and release
 throughput name `-` (their batch logs, result JSON and release lines keep counts only). Triage token lines name the batch log
 basenames, because batch logs record no issue ids.
