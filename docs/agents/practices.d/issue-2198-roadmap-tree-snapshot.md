@@ -1,0 +1,1 @@
+| Roadmap admission reuses a fresh tree only after a valid zero-result issue-update probe; changed or unusable probes and snapshots use the full-read or existing stale/closed path. | test: `engine/roadmap-snapshot.test.sh` | [ADR-0063](../../adr/0063-issue-2198-roadmap-tree-snapshot.md) |
