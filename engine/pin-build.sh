@@ -141,11 +141,13 @@ converge() {
   AGENT_HOME="$home" preflight "$version" >/dev/null
   live=$(readlink -e -- "$home/engine-live") || die "cannot resolve $home/engine-live"
   if [[ "$live" == "$(readlink -e -- "$version/engine")" ]]; then
+    rm -f -- "$home/engine-versions/.lag-since"
     printf 'converge: engine-live already at %s\n' "$(basename -- "$version")"
     return 0
   fi
   ln -sfn "engine-versions/$(basename -- "$version")/engine" "$home/.engine-live.$$"
   mv -Tf -- "$home/.engine-live.$$" "$home/engine-live"
+  rm -f -- "$home/engine-versions/.lag-since"
   printf 'engine-sync: converged engine-live %s -> %s\n' "$(basename -- "$(dirname -- "$live")")" "$(basename -- "$version")"
 }
 
