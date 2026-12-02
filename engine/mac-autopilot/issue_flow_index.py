@@ -17,40 +17,6 @@ def _number(value):
     return None
 
 
-def _row_objects(lines):
-    for line in lines:
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(value, dict):
-            yield value
-
-
-def _file_rows(path, previous):
-    stat = path.stat()
-    size, modified = stat.st_size, stat.st_mtime_ns
-    compressed = path.name.endswith(".gz")
-    if previous and previous[0] == size and previous[1] == modified \
-            and (compressed or previous[2] == size):
-        return [], (size, modified, size)
-    if compressed:
-        with roi_ledger._open_text(path) as source:
-            rows = list(_row_objects(source))
-        return rows, (size, modified, size)
-    offset = previous[2] if previous and size >= previous[2] \
-        and not (size == previous[0] and modified != previous[1]) else 0
-    with path.open("rb") as source:
-        source.seek(offset)
-        data = source.read(size - offset)
-    newline = data.rfind(b"\n")
-    complete = data[:newline + 1] if newline >= 0 else b""
-    rows = list(_row_objects(complete.decode("utf-8").splitlines()))
-    return rows, (size, modified, offset + len(complete))
-
-
 def _replace_tickets(db, repo, event_id, tickets):
     db.execute("DELETE FROM worker_tickets WHERE repo=? AND event_id=?", (repo, event_id))
     db.executemany("INSERT OR IGNORE INTO worker_tickets(repo,event_id,issue) VALUES(?,?,?)",
@@ -82,22 +48,18 @@ def _store_worker(db, repo, row):
     _replace_tickets(db, repo, event_id, tickets)
 
 
-def _process_unit_row(db, repo, row, legacy_repo):
+def _process_unit_row(db, repo, row):
     if row.get("record_type") != "event" or row.get("schema_version") != 1:
         return
-    if legacy_repo and "repo" not in row:
-        row = {**row, "repo": legacy_repo}
     roi_ledger.validate_event(row)
     if row.get("event_type") == "unit-end" and row.get("repo") == repo:
         _store_worker(db, repo, row)
 
 
-def _process_efficiency_row(db, repo, row, legacy_repo):
-    if legacy_repo and "repo" not in row:
-        row = {**row, "repo": legacy_repo}
+def _process_efficiency_row(db, repo, row):
     kind = row.get("event_type")
     if not isinstance(row.get("repo"), str) or not row["repo"].strip():
-        if kind in ("merged", "source-landed", "ticket-closed"):
+        if kind in ("merged", "source-landed", "ticket-closed", "github-closed"):
             raise ValueError("efficiency event requires repo")
         return
     if row["repo"] != repo or kind not in ("merged", "ticket-closed", "github-closed"):
@@ -140,7 +102,7 @@ def _query_rows(db, repo, issues, table):
     return values
 
 
-def read_events(home, repo, issues, now, legacy_repo=None):
+def read_events(home, repo, issues, now):
     now = now.astimezone(timezone.utc) if isinstance(now, datetime) and now.tzinfo else None
     if now is None or not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         raise ValueError("repo and aware now are required")
@@ -169,25 +131,24 @@ def read_events(home, repo, issues, now, legacy_repo=None):
             CREATE INDEX IF NOT EXISTS efficiency_closure_lookup ON efficiency_events(repo,event_type,ts,issue);
         """)
         with db:
-            unit_sources = roi_ledger.read_event_batches(home, {
+            cursors = {
                 row[0]: (row[1], row[2], row[3])
                 for row in db.execute("SELECT path,size,mtime_ns,offset FROM ledger_files")
-            })
+            }
+            unit_sources = roi_ledger.read_event_batches(home, cursors)
             if not any(source.name.startswith("units-") for source, _stamp, _rows in unit_sources):
                 raise FileNotFoundError("unit ROI ledger is unavailable")
             for source, stamp, rows in unit_sources:
                 name = str(source.resolve())
                 for row in rows:
-                    _process_unit_row(db, repo, row, legacy_repo)
+                    _process_unit_row(db, repo, row)
                 db.execute("INSERT OR REPLACE INTO ledger_files(path,size,mtime_ns,offset) VALUES(?,?,?,?)",
                            (name, *stamp))
-            efficiency_sources = sorted(metrics.glob("efficiency-*.jsonl")) + sorted(metrics.glob("efficiency-*.jsonl.gz"))
-            for source in efficiency_sources:
+            efficiency_paths = sorted(metrics.glob("efficiency-*.jsonl")) + sorted(metrics.glob("efficiency-*.jsonl.gz"))
+            for source, stamp, rows in roi_ledger.read_jsonl_batches(efficiency_paths, cursors):
                 name = str(source.resolve())
-                prior_row = db.execute("SELECT size,mtime_ns,offset FROM ledger_files WHERE path=?", (name,)).fetchone()
-                rows, stamp = _file_rows(source, prior_row)
                 for row in rows:
-                    _process_efficiency_row(db, repo, row, legacy_repo)
+                    _process_efficiency_row(db, repo, row)
                 db.execute("INSERT OR REPLACE INTO ledger_files(path,size,mtime_ns,offset) VALUES(?,?,?,?)",
                            (name, *stamp))
             wanted = set()

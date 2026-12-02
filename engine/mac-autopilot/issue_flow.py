@@ -557,10 +557,9 @@ def _load_report_document(home, repo, now=None, units=None):
             cached = {"issues": [], "pulls": [], "limited": False, "fetched_at": None}
             source_error = "GitHub 工单或拉取请求时间戳不可用"
     try:
-        legacy_repo = os.environ.get("ZF_FACTORY_REPO")
         issue_numbers = [row.get("number") for row in cached.get("issues", []) if isinstance(row, dict)]
         unit_events, efficiency_events = issue_flow_index.read_events(
-            home, repo, issue_numbers, now, legacy_repo=legacy_repo)
+            home, repo, issue_numbers, now)
     except (OSError, ValueError, sqlite3.Error):
         unit_events, efficiency_events = [], []
         source_error = source_error or "工单流动事件索引不可用"

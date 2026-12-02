@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import issue_flow
 import issue_flow_index
@@ -213,6 +214,32 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertIsNotNone(report["source_error"])
         self.assertIsNone(metric["eligible_count"])
         self.assertIsNone(metric["coverage_pct"])
+
+    def test_legacy_worker_without_repo_is_not_attributed_to_factory(self):
+        repo = "ZenoWangzy/zenoforge"
+        now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as temporary:
+            metrics = Path(temporary) / "metrics"
+            metrics.mkdir()
+            row = self.worker(repo, 2053, "legacy-worker", "2026-11-29T01:00:00Z", "2026-11-29T02:00:00Z")
+            row.pop("repo")
+            (metrics / "units-2026-11.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+            issue_flow._write_cache(issue_flow._cache_path(temporary, repo, "sources"), {
+                "repo": repo,
+                "fetched_epoch": now.timestamp(),
+                "fetched_at": "2026-12-02T12:00:00Z",
+                "issues": [{"repo": repo, "number": 2053, "state": "CLOSED",
+                            "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z"}],
+                "pulls": [],
+                "limited": False,
+            })
+            with patch.dict("os.environ", {"ZF_FACTORY_REPO": repo}):
+                document = issue_flow._load_report_document(temporary, repo, now, units=[])
+        report = document["report"]
+        item = next(row for row in report["items"] if row["issue"] == 2053)
+        self.assertIsNone(item["active_seconds"])
+        self.assertFalse(report["source_complete"])
+        self.assertIsNotNone(report["source_error"])
 
 
 if __name__ == "__main__":

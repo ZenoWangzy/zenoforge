@@ -100,18 +100,22 @@ def _event_batch(path, previous):
     return rows, (size, modified, offset + len(complete))
 
 
-def read_event_batches(home, cursors=None):
-    metrics = Path(home) / "metrics"
-    if not metrics.is_dir():
-        return []
+def read_jsonl_batches(paths, cursors=None):
     previous = cursors or {}
-    paths = sorted(metrics.glob("units-*.jsonl")) + sorted(metrics.glob("units-*.jsonl.gz"))
     batches = []
-    for path in paths:
+    for path in sorted(paths):
         name = str(path.resolve())
         rows, stamp = _event_batch(path, previous.get(name))
         batches.append((path, stamp, rows))
     return batches
+
+
+def read_event_batches(home, cursors=None):
+    metrics = Path(home) / "metrics"
+    if not metrics.is_dir():
+        return []
+    paths = sorted(metrics.glob("units-*.jsonl")) + sorted(metrics.glob("units-*.jsonl.gz"))
+    return read_jsonl_batches(paths, cursors)
 
 
 def append_rows(home, events):
