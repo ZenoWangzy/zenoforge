@@ -143,7 +143,7 @@ print("true" if any(matches(path) for path in files) else "false")
 }
 
 merge_pr_ci_green_check_count() {
-  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id jobs files engine cli head_workflow head_cli result
+  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id jobs files engine cli head_workflow head_cli result check_runs run_ids run_details details
   files="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$pr" "$head_sha" 2>/dev/null | jq -sec '
     if length == 0 or any(.[]; type != "array") or any(.[][]; (.filename | type != "string" or length == 0) or (.previous_filename != null and (.previous_filename | type != "string" or length == 0))) then error("invalid files") else
       [ .[][] | .filename, (.previous_filename // empty) ] | if length == 0 then error("empty files") else . end end
@@ -157,7 +157,27 @@ merge_pr_ci_green_check_count() {
         or any(.[].workflow_runs[]; type != "object" or (.id | type != "number") or (.head_sha | type != "string") or (.event | type != "string") or (.path | type != "string") or (.status | type != "string") or (.pull_requests | type != "array")) then error("invalid runs") else
         [.[].workflow_runs[] | select(.head_sha == $sha and .event == "pull_request" and .path == ".github/workflows/engine-tests.yml" and ((.pull_requests | length) == 0 or any(.pull_requests[]; .number == $pr)))] | max_by(.id) // null end
     ' <<<"$runs" 2>/dev/null)" || { printf 'could not read engine-tests runs for %s\n' "$head_sha"; return 1; }
-    [[ "$run" != null ]] || { printf 'missing required checks: engine-tests run\n'; return 1; }
+    if [[ "$run" == null ]]; then
+      check_runs="$(gh api --paginate "repos/{owner}/{repo}/commits/$head_sha/check-runs?per_page=100" 2>/dev/null)" || { printf 'could not read engine-tests check runs for %s\n' "$head_sha"; return 1; }
+      run_ids="$(jq -sr '
+        if length == 0 or any(.[]; type != "object" or (.check_runs | type != "array")) then error("invalid check runs") else
+          [ .[] | .check_runs[] | .details_url? | select(type == "string") | try capture("/actions/runs/(?<id>[0-9]+)/job/").id catch empty ] | unique | .[]
+        end
+      ' <<<"$check_runs" 2>/dev/null)" || { printf 'could not read engine-tests check runs for %s\n' "$head_sha"; return 1; }
+      if [[ -n "$run_ids" ]]; then
+        run_details=''
+        while IFS= read -r run_id; do
+          details="$(gh api "repos/{owner}/{repo}/actions/runs/$run_id" 2>/dev/null)" || { printf 'could not read engine-tests run %s\n' "$run_id"; return 1; }
+          if [[ -n "$run_details" ]]; then run_details+=$'\n'; fi
+          run_details+="$details"
+        done <<<"$run_ids"
+        run="$(jq -sc --arg sha "$head_sha" --argjson pr "$pr" '
+          if length == 0 or any(.[]; type != "object" or (.id | type != "number") or (.head_sha | type != "string") or (.event | type != "string") or (.path | type != "string") or (.status | type != "string") or (.pull_requests | type != "array")) then error("invalid runs") else
+            [.[] | select(.head_sha == $sha and .event == "pull_request" and .path == ".github/workflows/engine-tests.yml" and ((.pull_requests | length) == 0 or any(.pull_requests[]; .number == $pr)))] | max_by(.id) // null end
+        ' <<<"$run_details" 2>/dev/null)" || { printf 'could not read engine-tests runs for %s\n' "$head_sha"; return 1; }
+      fi
+    fi
+    [[ "$run" != null ]] || { printf 'pending checks: engine-tests run not started\n'; return 1; }
     [[ "$(jq -r '.status' <<<"$run")" == completed ]] || { printf 'pending checks: engine-tests run\n'; return 1; }
     run_id="$(jq -r '.id' <<<"$run")"
     jobs="$(gh api --paginate "repos/{owner}/{repo}/actions/runs/$run_id/jobs?per_page=100&filter=all" 2>/dev/null)" || { printf 'could not read engine-tests suite selection\n'; return 1; }
