@@ -62,6 +62,17 @@ fi
 [[ ! -s "$events" ]] || { printf 'FAIL: empty dispatch order processed a unit\n' >&2; exit 1; }
 printf 'PASS: empty dispatch order completed under nounset\n'
 
+if ! (
+  dispatch_capacity_free() { return 0; }
+  dispatch_order() { printf 'WIP_COUNT=0\n'; }
+  dispatch_pending true
+) > "$test_env_root/empty-order-free-capacity.log" 2>&1; then
+  cat "$test_env_root/empty-order-free-capacity.log" >&2
+  printf 'FAIL: free-capacity empty dispatch did not complete under nounset\n' >&2
+  exit 1
+fi
+printf 'PASS: free-capacity empty dispatch completed under nounset\n'
+
 if ! ( dispatch_prepare_order() { return 1; }; dispatch_pending true ) > "$test_env_root/failed-order.log" 2>&1; then
   cat "$test_env_root/failed-order.log" >&2
   printf 'FAIL: dispatch with an unset order did not complete under nounset\n' >&2
