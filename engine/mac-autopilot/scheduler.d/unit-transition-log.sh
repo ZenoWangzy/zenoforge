@@ -1,3 +1,5 @@
+source "$(dirname -- "${BASH_SOURCE[0]}")/factory-events.sh"
+
 unit_transition_load() {
   [[ "${UNIT_TRANSITION_POLICY_LOADED:-false}" == true ]] && return 0
   UNIT_TRANSITION_POLICY_LOADED=true
@@ -81,37 +83,96 @@ unit_task_state_rollback() {
   return "$status"
 }
 
-unit_transition_observe_ledger() { # old-ledger candidate-ledger caller [unit-id from-stage]
-  local old_file="$1" candidate="$2" caller="$3" id="${4:-}" from="${5:-}" to old_owner owner64 old_history unit64 unit snapshot snapshots=""
-  while IFS=$'\t' read -r id from to owner64 old_history unit64; do
-    [[ -n "$id" ]] || continue
-    if [[ "$from" != "$to" ]]; then
-      unit_transition_log_pair "$id" "$from" "$to" "$caller" || { printf '%s' "$snapshots"; return 1; }
+unit_transition_observe_ledger() {
+  local old_file="$1" candidate="$2" caller="$3" unit_filter="${4:-}" from_override="${5:-}" stage_write="${6:-false}" eligible_override="${7:-}"
+  local transitions="" id from to owner64 old_history unit64 kind old_owner unit unit_issue snapshot snapshots="" rows="" reason policy_from transition_at eligible_at current_eligible eligibility_updates="[]" eligibility_tmp transition_status=0 payload
+  transitions="$(jq -r --slurpfile next "$candidate" --arg id "$unit_filter" --arg from "$from_override" '
+    (.units | INDEX(.id)) as $old_by_id
+    | ($next[0].units | INDEX(.id)) as $new_by_id
+    | ([.units[] as $old
+        | $new_by_id[$old.id] as $new
+        | select($new != null)
+        | select($id == "" or $old.id == $id)
+        | (($old.owner_id // $old.worker_id // "") as $owner
+           | if ($owner | type) == "string" and ($owner | length) > 0 then $owner else $old.id end) as $old_owner
+        | (($new.owner_id // $new.worker_id // "") as $owner
+           | if ($owner | type) == "string" and ($owner | length) > 0 then $owner else $new.id end) as $new_owner
+        | (($old.history // []) | length) as $old_history
+        | (($new.history // []) | length) as $new_history
+        | (($new.history // []) | last // {}) as $last
+        | select(($old.stage // "") != ($new.stage // "") or $old_owner != $new_owner
+          or ($new_history > $old_history and ($last.decision != null
+            or (($last.result // "") as $result | ($result | type) == "string" and ($result | test("supervisor ruling"; "i"))))))
+        | {kind:"existing",id:$old.id,from:(if $from != "" then $from else ($old.stage // "") end),
+           to:($new.stage // ""),owner64:($old_owner | @base64),old_history:($old_history | tostring),unit64:($new | @base64)}]
+       + [$next[0].units[] as $new
+          | select($old_by_id[$new.id] == null)
+          | select($id == "" or $new.id == $id)
+          | {kind:"new",id:$new.id,from:"untracked",to:($new.stage // ""),
+             owner64:($new.id | @base64),old_history:"0",unit64:($new | @base64)}])
+    | .[]
+    | [.kind,.id,.from,.to,.owner64,.old_history,.unit64] | @tsv' "$old_file" 2>/dev/null)" || transition_status=1
+  if (( transition_status == 0 )); then
+    while IFS=$'\t' read -r kind id from to owner64 old_history unit64; do
+      [[ -n "$id" ]] || continue
+      unit="$(base64 -d <<<"$unit64")" || { say "task-state unit decode failed unit=$id"; transition_status=1; break; }
+      unit_issue="$(jq -r '.issue // empty | tostring' <<<"$unit")" || unit_issue=""
+      reason=unit-created
+      if [[ "$kind" == existing ]]; then
+        reason="$(jq -r 'if ((.history // [] | last // {}).result // "") | tostring | length > 0 then ((.history // [] | last).result | tostring) elif (.blocked_on // null) != null then "dependency-blocked-on-\(.blocked_on | tostring)" else empty end' <<<"$unit")" || reason=""
+      fi
+      [[ -n "$reason" ]] || reason="$caller"
+      if [[ "$from" != "$to" ]]; then
+        transition_at="$(factory_events_now)" || { transition_status=1; break; }
+        eligible_at=""
+        if [[ "$to" == *-pending ]]; then
+          [[ -z "$eligible_override" ]] || transition_at="$eligible_override"
+          if [[ -n "$eligible_override" ]]; then
+            eligible_at="$eligible_override"
+          elif [[ "$kind" == new && "$to" == implement-pending ]]; then
+            eligible_at="$(factory_dispatch_eligible_at "$unit_issue" "$unit")" || { transition_status=1; break; }
+            [[ -n "$eligible_at" ]] || eligible_at="$transition_at"
+          else
+            eligible_at="$transition_at"
+          fi
+          current_eligible="$(jq -r '.factory_eligible_at // empty' <<<"$unit")" || current_eligible=""
+          if [[ "$unit_issue" =~ ^[1-9][0-9]*$ && -n "$eligible_at" && "$eligible_at" != "$current_eligible" ]]; then
+            eligibility_updates="$(jq -cn --slurpfile updates <(printf '%s' "$eligibility_updates") --arg unit "$id" --arg at "$eligible_at" '$updates[0] + [{unit:$unit,at:$at}]')" || { transition_status=1; break; }
+          fi
+        fi
+        local stage_rows
+        stage_rows="$(factory_stage_transition_row "$unit" "$from" "$to" "$reason" "$caller" "$transition_at" "$eligible_at")" || { say "factory stage event preparation failed unit=$id"; transition_status=1; break; }
+        rows+="$stage_rows"
+      fi
+      if [[ "$stage_write" == true ]]; then
+        if [[ "$from" != "$to" ]]; then
+          if [[ "$kind" != new || "$unit_issue" =~ ^[1-9][0-9]*$ ]]; then
+            policy_from="$from"
+            [[ "$kind" != new ]] || policy_from=""
+            unit_transition_log_pair "$id" "$policy_from" "$to" "$caller" || { transition_status=1; break; }
+          fi
+        fi
+        if [[ "$kind" == existing ]]; then
+          old_owner="$(base64 -d <<<"$owner64")" || old_owner="$id"
+          snapshot="$(unit_task_state_write "$id" "$from" "$old_owner" "$old_history" "$unit")" || { say "task-state write failed unit=$id stage=$to"; transition_status=1; break; }
+          snapshots+="$snapshot"$'\n'
+        fi
+      fi
+    done <<<"$transitions"
+  fi
+  if (( transition_status == 0 )) && [[ "$eligibility_updates" != "[]" ]]; then
+    eligibility_tmp="$(mktemp "${candidate}.eligibility.XXXXXX")" || transition_status=1
+    if (( transition_status == 0 )); then
+      if ! jq --slurpfile updates <(printf '%s' "$eligibility_updates") '($updates[0] | INDEX(.unit)) as $updates_by_unit | .units |= map(. as $unit | ($updates_by_unit[$unit.id]) as $update | if $update == null then $unit else $unit | .factory_eligible_at = $update.at end)' "$candidate" > "$eligibility_tmp" || ! mv "$eligibility_tmp" "$candidate"; then
+        rm -f -- "$eligibility_tmp"
+        say 'factory eligibility timestamp update failed'
+        transition_status=1
+      fi
     fi
-    old_owner="$(base64 -d <<<"$owner64")" || old_owner="$id"
-    unit="$(base64 -d <<<"$unit64")" || { say "task-state unit decode failed unit=$id"; continue; }
-    snapshot="$(unit_task_state_write "$id" "$from" "$old_owner" "$old_history" "$unit")" \
-      || { say "task-state write failed unit=$id stage=$to"; printf '%s' "$snapshots"; return 1; }
-    snapshots+="$snapshot"$'\n'
-  done < <(jq -r --slurpfile next "$candidate" --arg id "$id" --arg from "$from" '
-    ($next[0].units | INDEX(.id)) as $idx
-    | .units[] as $old
-    | $idx[$old.id] as $new
-    | select($new != null)
-    | select($id == "" or $old.id == $id)
-    | (($old.owner_id // $old.worker_id // "") as $owner
-       | if ($owner | type) == "string" and ($owner | length) > 0 then $owner else $old.id end) as $old_owner
-    | (($new.owner_id // $new.worker_id // "") as $owner
-       | if ($owner | type) == "string" and ($owner | length) > 0 then $owner else $new.id end) as $new_owner
-    | (($old.history // []) | length) as $old_history
-    | (($new.history // []) | length) as $new_history
-    | (($new.history // []) | last // {}) as $last
-    | select(($old.stage // "") != ($new.stage // "") or $old_owner != $new_owner
-      or ($new_history > $old_history and ($last.decision != null
-        or (($last.result // "") as $result | ($result | type) == "string" and ($result | test("supervisor ruling"; "i"))))))
-    | [$old.id, (if $from != "" then $from else ($old.stage // "") end), ($new.stage // ""),
-       ($old_owner | @base64), ($old_history | tostring), ($new | @base64)] | @tsv' "$old_file" 2>/dev/null)
-  printf '%s' "$snapshots"
+  fi
+  payload="$(jq -cn --rawfile snapshots <(printf '%s' "$snapshots") --rawfile rows <(printf '%s' "$rows") '{snapshots:$snapshots,rows:$rows}')" || payload='{"snapshots":"","rows":""}'
+  printf '%s' "$payload"
+  return "$transition_status"
 }
 
 unit_transition_load

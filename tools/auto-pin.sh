@@ -240,7 +240,12 @@ auto_pin_pass() {
       ZF_PIN_PATH=1 ZF_PIN_BASE_ENGINE="$(cat "$ZF_STATE_HOME/engine-pin" 2>/dev/null || true)" ZF_LOCAL_CLONE="$C" \
       ZF_ENGINE_SELECTION="$requested_selector" ZF_BUILD_ENGINE="$next" ZF_ENGINE_CHANNEL= \
       timeout 280 bash "$C/engine/engine-sync.sh" --converge "$pin_snapshot" "$AGENT_HOME" >>"$log" 2>&1 \
-      || echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12}" >>"$log"
+      || rc=$?
+    if ((rc != 0)); then
+      echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12} rc=$rc" >>"$log"
+      echo "CONVERGE-FAILED ${next:0:12} rc=$rc"
+      return 0
+    fi
     timer_engine_dir="$(readlink -e -- "$AGENT_HOME/engine-live" 2>/dev/null || true)"
     if [[ -x "$timer_engine_dir/pipeline-timers.sh" ]]; then
       AGENT_HOME="$AGENT_HOME" ZF_REPO_DIR="$C" ZF_CONFIG_ROOT="$pin_snapshot" ZF_ENGINE_DIR="$timer_engine_dir" \

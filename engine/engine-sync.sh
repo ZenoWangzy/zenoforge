@@ -75,7 +75,7 @@ engine_eval_runtime_dir() {
 engine_eval_config() { # key, default → runtime config value for engine.eval_on_pin.<key>
   local config="$(engine_eval_runtime_dir)/config.json"
   if [[ -r "$config" ]]; then
-    jq -r --arg fallback "$2" ".engine.eval_on_pin.$1 // \$fallback" "$config" 2>/dev/null || printf '%s\n' "$2"
+    jq -r --arg fallback "$2" ".engine.eval_on_pin.$1 | if . == null then \$fallback else . end" "$config" 2>/dev/null || printf '%s\n' "$2"
   else
     printf '%s\n' "$2"
   fi
