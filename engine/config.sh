@@ -43,6 +43,9 @@
 
 [[ -f "$(dirname -- "${BASH_SOURCE[0]}")/deploy.env" ]] && source "$(dirname -- "${BASH_SOURCE[0]}")/deploy.env"
 AGENT_HOME="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
+[[ -n "${ZF_ENGINE_CHANNEL+x}" ]] || ZF_ENGINE_CHANNEL=
+export ZF_ENGINE_CHANNEL
+[[ -z "${ZF_ENGINE_CHANNEL_REMOTE+x}" ]] || export ZF_ENGINE_CHANNEL_REMOTE
 if [[ -f "$AGENT_HOME/env" ]] && LC_ALL=C grep -Eq \
   "^(([^#\"']|\"[^\"]*\"|'[^']*')*(;|&&|\\|\\|))?[[:space:]]*((then|do|else)[[:space:]]+)?((export|declare|typeset|readonly)([[:space:]]+-[[:alnum:]]+)*[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*=([^[:space:]\"']|\"[^\"]*\"|'[^']*')*[[:space:]]+)*[\"']?AGENT_MODEL(_[[:alnum:]_]*)?=" \
   "$AGENT_HOME/env"; then

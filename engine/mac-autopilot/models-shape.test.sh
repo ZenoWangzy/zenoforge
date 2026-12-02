@@ -47,7 +47,7 @@ MODEL_POLICY_FORBIDDEN_WORDS=()
 
 # The object is valid model-sharing configuration; the forbidden tuple must still be scanned.
 CFG="$(jq '.models.implement_share={zcode:50,codex:50}
-  | .models.review=["claude-haiku-5-5","high"]' "$template")"
+  | .models.review=["claude-opus-4-5","high"]' "$template")"
 rm -f "$A/.models-policy-warned"
 : > "$LOG"
 set +e
@@ -56,7 +56,7 @@ warn_status=$?
 set -e
 (( warn_status == 0 )) || fail "model warning scan returned $warn_status"
 if grep -Fq 'jqf error' "$LOG"; then fail "model warning scan logged a jq error: $(grep -F 'jqf error' "$LOG" | head -1)"; fi
-grep -Fq 'models.review=claude-haiku-5-5' "$LOG" \
+grep -Fq 'models.review=claude-opus-4-5' "$LOG" \
   || fail 'model warning scan skipped the forbidden tuple'
 
 # A malformed named tuple is skipped and the configured fallback remains selectable.

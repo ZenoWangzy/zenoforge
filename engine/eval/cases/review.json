@@ -1,0 +1,275 @@
+{
+  "stage": "review",
+  "cases": [
+    {
+      "id": "review-defect-policy-source",
+      "kind": "defect",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/pull/2056",
+      "baseSha": "f3d1e3dc3f573774b7ad9996c590295a2586e43f",
+      "headSha": "f403a50e14e03097a1389707c12f60b8bd2d77f5",
+      "source": { "kind": "reverted-merge", "confirmation": "The merged change was reverted by the next credentials-policy correction." },
+      "issue": {
+        "number": 2056,
+        "title": "Reject model settings in the credentials environment",
+        "body": "Reject model assignments in the credentials environment when they conflict with the checked-in model policy. The shared configuration reader and release path must report the policy source clearly. Review the merged change for regressions in configuration precedence and startup behavior.",
+        "comments": [{ "body": "Follow-up evidence: the merged change was reverted after the shared configuration and release checks exposed a regression in the policy boundary.", "createdAt": "2026-11-30T04:00:00Z" }]
+      },
+      "expected": { "kind": "defect", "verdict": "NOT_READY", "defects": [{ "file": "engine/config.sh", "class": "policy-source" }] }
+    },
+    {
+      "id": "review-defect-pr-cache",
+      "kind": "defect",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/pull/1989",
+      "baseSha": "0a2f53cde411ffa0bac9283d8b314f633bf8fdad",
+      "headSha": "cfa341f699bce20df48fac4bdff99c7a4340c66e",
+      "source": { "kind": "reverted-merge", "confirmation": "The merged cache change was reverted after landing admission checks failed." },
+      "issue": {
+        "number": 1989,
+        "title": "Cache pull request file lists during landing admission",
+        "body": "Cache pull request file pages by repository, pull request and head SHA, and reuse the cache in the hotfix merge entry point. Preserve filename and previous filename data and refuse failed or malformed reads.",
+        "comments": [{ "body": "Follow-up evidence: the merged cache path was reverted after landing admission could no longer complete reliably.", "createdAt": "2026-11-29T15:00:00Z" }]
+      },
+      "expected": { "kind": "defect", "verdict": "NOT_READY", "defects": [{ "file": "engine/land-admit.sh", "class": "cache-invalidation" }] }
+    },
+    {
+      "id": "review-defect-target-config",
+      "kind": "defect",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/pull/2002",
+      "baseSha": "56307a450bf77b59726dccadf57a88fba3236502",
+      "headSha": "f39da2925ce6279fa8311e367b9cf39491fdd240",
+      "source": { "kind": "reverted-merge", "confirmation": "The merged target-repository admission change was reverted after the merge gate failed." },
+      "issue": {
+        "number": 2002,
+        "title": "Use the engine map for target repository merge admission",
+        "body": "PR admission must use the executing engine's paired-evaluation map even when the target repository does not contain that map. Keep failed merge skips bounded and informative.",
+        "comments": [{ "body": "Follow-up evidence: the merged admission path was reverted after target repository merge checks regressed.", "createdAt": "2026-11-29T16:00:00Z" }]
+      },
+      "expected": { "kind": "defect", "verdict": "NOT_READY", "defects": [{ "file": "engine/land-admit.sh", "class": "target-config" }] }
+    },
+    {
+      "id": "review-defect-pr-cache-head",
+      "kind": "defect",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/pull/1910",
+      "baseSha": "f8067b5f88ef4e89d2e17a23791782b2ba2b7309",
+      "headSha": "4c8576a7e81703db7d3b686e886ed6aae9a5197a",
+      "source": { "kind": "reverted-merge", "confirmation": "The merged head-SHA cache change was reverted by a later landing fix." },
+      "issue": {
+        "number": 1910,
+        "title": "Cache pull request files by head SHA",
+        "body": "Read pull request file pages through a cache keyed by head SHA. Keep the hotfix entry point and landing admission on the same cache contract, including failed-read refusal.",
+        "comments": [{ "body": "Follow-up evidence: the merged cache implementation was reverted after a later landing path exposed an incompatible result.", "createdAt": "2026-11-29T06:00:00Z" }]
+      },
+      "expected": { "kind": "defect", "verdict": "NOT_READY", "defects": [{ "file": "engine/land-admit.sh", "class": "cache-invalidation" }] }
+    },
+    {
+      "id": "review-defect-conditional-refresh",
+      "kind": "defect",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/pull/1890",
+      "baseSha": "802a9adcc96c3115e7b739b99b13ff425544430c",
+      "headSha": "980c9ddd98b5d1496d6615874c8962b89cdaba23",
+      "source": { "kind": "reverted-merge", "confirmation": "The merged conditional refresh change was reverted after cache reads regressed." },
+      "issue": {
+        "number": 1890,
+        "title": "Refresh sub-issue lists through a conditional first request",
+        "body": "Fetch the first sub-issue page conditionally, fetch all pages when the first page is full, and preserve the cached body on a not-modified response.",
+        "comments": [{ "body": "Follow-up evidence: the merged refresh path was reverted after the conditional cache contract failed in a downstream reader.", "createdAt": "2026-11-28T06:00:00Z" }]
+      },
+      "expected": { "kind": "defect", "verdict": "NOT_READY", "defects": [{ "file": "engine/lib.d/gh-key-cache.sh", "class": "conditional-refresh" }] }
+    },
+    {
+      "id": "review-defect-sandbox-removal",
+      "kind": "defect",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/pull/1800",
+      "baseSha": "74fd101d1b84ecec16b4dac9a601e42fe137ae2c",
+      "headSha": "8d48a0a059715aaee2936dce7569651a030da1f2",
+      "source": { "kind": "reverted-merge", "confirmation": "The merged runner removal was reverted after worker launch behavior regressed." },
+      "issue": {
+        "number": 1800,
+        "title": "Remove the dead sandbox runner and push broker path",
+        "body": "Remove the dead sandbox runner and broker support while retaining the launcher contract and worker remote wrapper. Keep the retirement checks aligned with the remaining launch paths.",
+        "comments": [{ "body": "Follow-up evidence: the merged removal was reverted after worker dispatch still depended on the retired launcher path.", "createdAt": "2026-11-29T00:00:00Z" }]
+      },
+      "expected": { "kind": "defect", "verdict": "NOT_READY", "defects": [{ "file": "engine/bin/agent-sandbox.py", "class": "removed-runner" }] }
+    },
+    {
+      "id": "review-defect-bridge-guard",
+      "kind": "defect",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/pull/1708",
+      "baseSha": "c701a5ea80cfd20fbe64876878d819920efffed9",
+      "headSha": "6a8af1176485309864ce3120d9958af49e0fa7d2",
+      "source": { "kind": "reverted-merge", "confirmation": "The merged re-land was reverted after a missing scheduler bridge helper broke the merge path." },
+      "issue": {
+        "number": 1708,
+        "title": "Re-land the main-red suite reconciliation with a bridge guard",
+        "body": "Re-land the main-red suite reconciliation while tolerating a missing scheduler bridge helper in the affected scheduler paths. Keep suite checks, review rules and merge admission consistent.",
+        "comments": [{ "body": "Follow-up evidence: the merged re-land was reverted after a scheduler bridge helper was still missing at runtime.", "createdAt": "2026-11-28T04:00:00Z" }]
+      },
+      "expected": { "kind": "defect", "verdict": "NOT_READY", "defects": [{ "file": "engine/mac-autopilot/scheduler.d/merge-lane.sh", "class": "missing-bridge" }] }
+    },
+    {
+      "id": "review-defect-suite-reconcile",
+      "kind": "defect",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/pull/1695",
+      "baseSha": "cb074a9033f0366bf75223ee1e2a18eff20d147a",
+      "headSha": "f0026e0d66d8b6e6549e603496c629b4f2e5ec9b",
+      "source": { "kind": "reverted-merge", "confirmation": "The merged main-red suite reconciliation was reverted before its guarded re-land." },
+      "issue": {
+        "number": 1695,
+        "title": "Reconcile the remaining main-red engine suites",
+        "body": "Reconcile the remaining red engine suites and update the focused mappings, baselines and scheduler checks so the engine test selection reflects the repaired paths.",
+        "comments": [{ "body": "Follow-up evidence: the merged reconciliation was reverted after the scheduler merge path failed when its bridge helper was unavailable.", "createdAt": "2026-11-28T03:00:00Z" }]
+      },
+      "expected": { "kind": "defect", "verdict": "NOT_READY", "defects": [{ "file": "engine/mac-autopilot/scheduler.d/merge-lane.sh", "class": "suite-reconciliation" }] }
+    },
+    {
+      "id": "review-defect-macos-matrix",
+      "kind": "defect",
+      "split": "holdout",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/pull/1681",
+      "baseSha": "8c14b5338eff90eb66d63e728db7cd714bf81be4",
+      "headSha": "7add25db5b55365145e1534a1c62a6de6c3fdf5f",
+      "source": { "kind": "reverted-merge", "confirmation": "The merged macOS test-matrix change was reverted after platform checks regressed." },
+      "issue": {
+        "number": 1681,
+        "title": "Run host and admission checks on the macOS matrix",
+        "body": "Extend the macOS engine matrix with host information and execution admission checks, using the existing platform and host seams in the fixtures.",
+        "comments": [{ "body": "Follow-up evidence: the merged matrix change was reverted after the platform admission checks no longer preserved their existing behavior.", "createdAt": "2026-11-28T02:00:00Z" }]
+      },
+      "expected": { "kind": "defect", "verdict": "NOT_READY", "defects": [{ "file": ".github/workflows/engine-tests.yml", "class": "macos-matrix" }] }
+    },
+    {
+      "id": "review-defect-platform-seam",
+      "kind": "defect",
+      "split": "holdout",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/pull/1675",
+      "baseSha": "1cce935d997e86ec622b2a855554bf355a2f95ac",
+      "headSha": "38fdf7ad118da7bc2783eaa76119ba74dd656c90",
+      "source": { "kind": "reverted-merge", "confirmation": "The merged platform-seam change was reverted after admission overrides regressed." },
+      "issue": {
+        "number": 1675,
+        "title": "Route admission reads through the platform seam",
+        "body": "Read host state through the platform seam while preserving the existing memory and dispatch overrides. Keep the admission reader portable across the supported platforms.",
+        "comments": [{ "body": "Follow-up evidence: the merged seam change was reverted after existing admission overrides stopped winning.", "createdAt": "2026-11-28T01:00:00Z" }]
+      },
+      "expected": { "kind": "defect", "verdict": "NOT_READY", "defects": [{ "file": "engine/execution-admission.py", "class": "platform-seam" }] }
+    },
+    {
+      "id": "review-clean-eval-gold",
+      "kind": "clean",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/commit/c9c48fab7b7ddf8698b2c8f6c7536334e30ad5be",
+      "baseSha": "35352f8e5016a6241f67ab53834d27b2932070e0",
+      "headSha": "c9c48fab7b7ddf8698b2c8f6c7536334e30ad5be",
+      "source": { "kind": "merged-green", "mergedAt": "2026-11-19", "notRevertedWithinDays": true },
+      "issue": { "number": 981, "title": "Cover model-free eval gold verification", "body": "Add model-free gold verification for the frozen evaluation cases while keeping the evaluator's existing isolation and result contracts." },
+      "expected": { "kind": "clean", "verdict": "READY" }
+    },
+    {
+      "id": "review-clean-plugin-flag",
+      "kind": "clean",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/commit/f0663a41fb022d90b1035fa63cf7a3c222cbc2d9",
+      "baseSha": "36a939ea95d2c93c1d289bd5544a6cb5a04257d5",
+      "headSha": "f0663a41fb022d90b1035fa63cf7a3c222cbc2d9",
+      "source": { "kind": "merged-green", "mergedAt": "2026-11-19", "notRevertedWithinDays": true },
+      "issue": { "number": 1037, "title": "Keep plugins disabled in cached eval launches", "body": "Ensure cached evaluation stage calls retain the shared plugins-off launch flag and keep the static launch check aligned." },
+      "expected": { "kind": "clean", "verdict": "READY" }
+    },
+    {
+      "id": "review-clean-suite-selection",
+      "kind": "clean",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/commit/e18484a4ae3b31f2eaad91b14cd794e0fcf36002",
+      "baseSha": "9caba122b9ab2f2cf3638ef44dd29b54c2bcbb0f",
+      "headSha": "e18484a4ae3b31f2eaad91b14cd794e0fcf36002",
+      "source": { "kind": "merged-green", "mergedAt": "2026-11-19", "notRevertedWithinDays": true },
+      "issue": { "number": 990, "title": "Count the systemd suite in selectable candidates", "body": "Include the systemd suite in selectable candidate coverage and keep the suite-set check and its fixture consistent." },
+      "expected": { "kind": "clean", "verdict": "READY" }
+    },
+    {
+      "id": "review-clean-quarantine-report",
+      "kind": "clean",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/commit/9caba122b9ab2f2cf3638ef44dd29b54c2bcbb0f",
+      "baseSha": "092e5d2280914c57b3a4a84d72c506ef70d9dd3d",
+      "headSha": "9caba122b9ab2f2cf3638ef44dd29b54c2bcbb0f",
+      "source": { "kind": "merged-green", "mergedAt": "2026-11-19", "notRevertedWithinDays": true },
+      "issue": { "number": 6, "title": "Report quarantine counts by set", "body": "Report quarantined engine suites by set while preserving the existing runner output and test receipt behavior." },
+      "expected": { "kind": "clean", "verdict": "READY" }
+    },
+    {
+      "id": "review-clean-cli-copy",
+      "kind": "clean",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/commit/3fad147401678e97413cb039d68c110a7186e5e6",
+      "baseSha": "6b51da51d614ad5b23f375dad230f691dd7562f1",
+      "headSha": "3fad147401678e97413cb039d68c110a7186e5e6",
+      "source": { "kind": "merged-green", "mergedAt": "2026-11-19", "notRevertedWithinDays": true },
+      "issue": { "number": 18, "title": "Reuse the CLI copy action for skill installation", "body": "Reuse the existing copy action for skill installation without changing the command's public behavior or its validation." },
+      "expected": { "kind": "clean", "verdict": "READY" }
+    },
+    {
+      "id": "review-clean-clone-doc",
+      "kind": "clean",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/commit/092e5d2280914c57b3a4a84d72c506ef70d9dd3d",
+      "baseSha": "54e03fb5459c1ba92e76e61dd9501dc3ae5710b8",
+      "headSha": "092e5d2280914c57b3a4a84d72c506ef70d9dd3d",
+      "source": { "kind": "merged-green", "mergedAt": "2026-11-19", "notRevertedWithinDays": true },
+      "issue": { "number": 1046, "title": "Document the clone script location", "body": "Record the repository clone script location in the scale guidance so workers can find the supported setup path." },
+      "expected": { "kind": "clean", "verdict": "READY" }
+    },
+    {
+      "id": "review-clean-bootstrap-guard",
+      "kind": "clean",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/commit/f8ddd8093493881448acdc0b95120500ba6336cc",
+      "baseSha": "2d2486507ff74e898d98fe93dae0917cdcd85e79",
+      "headSha": "f8ddd8093493881448acdc0b95120500ba6336cc",
+      "source": { "kind": "merged-green", "mergedAt": "2026-11-19", "notRevertedWithinDays": true },
+      "issue": { "number": 900101, "title": "Refuse a changed engine test without its bootstrap", "body": "Make quick-land reject a changed engine test file that lacks the required test bootstrap and keep the focused regression fixture aligned." },
+      "expected": { "kind": "clean", "verdict": "READY" }
+    },
+    {
+      "id": "review-clean-focused-replay",
+      "kind": "clean",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/commit/e775189c9e41bd69febc961fa091d37b877cb268",
+      "baseSha": "77fac3b61571786ac1cef9d8007395e510404464",
+      "headSha": "e775189c9e41bd69febc961fa091d37b877cb268",
+      "source": { "kind": "merged-green", "mergedAt": "2026-11-19", "notRevertedWithinDays": true },
+      "issue": { "number": 900102, "title": "Replay only suites changed by a moved main", "body": "When main moves on unrelated files, quick-land should replay only the suites changed by main and preserve the existing landing receipt." },
+      "expected": { "kind": "clean", "verdict": "READY" }
+    },
+    {
+      "id": "review-clean-paused-health",
+      "kind": "clean",
+      "split": "train",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/commit/965a20a0baefc14b9fa9ce4d2d9f5695c632d3ba",
+      "baseSha": "9fbb74795b5c9842f16f7e33520d59dccab1533a",
+      "headSha": "965a20a0baefc14b9fa9ce4d2d9f5695c632d3ba",
+      "source": { "kind": "merged-green", "mergedAt": "2026-11-19", "notRevertedWithinDays": true },
+      "issue": { "number": 900103, "title": "Rate paused stations as paused", "body": "Report paused stations as PAUSED while the pause marker is active, without changing the existing unhealthy and no-data classifications outside a pause." },
+      "expected": { "kind": "clean", "verdict": "READY" }
+    },
+    {
+      "id": "review-clean-attachment-argv",
+      "kind": "clean",
+      "split": "holdout",
+      "sourceUrl": "https://github.com/ZenoWangzy/zenoforge/commit/14b6f98b07e9f2582324ffd05a37738b71a564e4",
+      "baseSha": "fb6ce4a8d7d88de6412f9a0e1bbc2cdcd1e0e655",
+      "headSha": "14b6f98b07e9f2582324ffd05a37738b71a564e4",
+      "source": { "kind": "merged-green", "mergedAt": "2026-11-21", "notRevertedWithinDays": true },
+      "issue": { "number": 1405, "title": "Attach oversized prompts instead of passing them as one argument", "body": "When a prompt exceeds the command argument budget, pass it through the supported attached-file path while preserving the normal prompt content and launch contract." },
+      "expected": { "kind": "clean", "verdict": "READY" }
+    }
+  ]
+}

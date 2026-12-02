@@ -30,6 +30,7 @@ cat > "$tmp/clone/engine/engine-sync.sh" <<'SYNC'
 #!/usr/bin/env bash
 [[ "${ZF_PIN_PATH:-}" == 1 && "$ZF_REPO_DIR" == "$ZF_STATE_HOME/engine-pin-configs/"* ]] || exit 97
 echo converge >> "$PIN_CALLS"
+exit "${CONVERGE_RC:-0}"
 SYNC
 cp "$repo/engine/engine-pin.sh" "$tmp/clone/engine/engine-pin.sh"
 chmod +x "$tmp/clone/engine/engine-sync.sh"
@@ -351,5 +352,68 @@ grep -Fq 'second attempt: pin result' "$log_retry_file" || fail 'the retry did n
 [[ $(grep -Fc "$c_log_retry" "$PIN_CALLS") == 2 ]] || fail 'the log retry did not retry the same commit'
 [[ $(last) == "$c_log_retry" ]] || fail 'the log retry did not pin its commit'
 unset PIN_STUB_MODE PIN_ATTEMPT_MARKER
+
+timer_engine=$tmp/timer-engine
+mkdir -p "$timer_engine"
+cat > "$timer_engine/pipeline-timers.sh" <<'TIMERS'
+#!/usr/bin/env bash
+echo 'pipeline-timers: fixture reconciliation diagnostic' >&2
+exit "${TIMER_RC:-0}"
+TIMERS
+chmod +x "$timer_engine/pipeline-timers.sh"
+ln -s "$timer_engine" "$AGENT_HOME/engine-live"
+export ZF_ALERTS_FILE=$tmp/timer-alerts CONVERGE_RC=0 TIMER_RC=1
+: > "$ZF_ALERTS_FILE"
+: > "$PIN_CALLS"
+c_timer_fail=$(commit timers-fail)
+auto_pin_pass > "$tmp/timer-fail.out"
+timer_fail_log=$logdir/${c_timer_fail:0:12}.log
+grep -q "PINNED ${c_timer_fail:0:12}" "$tmp/timer-fail.out" || fail 'a timer reconciliation failure failed the pin'
+[[ $(last) == "$c_timer_fail" ]] || fail 'a timer reconciliation failure did not advance auto-pin state'
+[[ $(grep -Fc "$c_timer_fail" "$PIN_CALLS") == 1 ]] || fail 'a timer reconciliation failure retried the pin'
+grep -Fq 'pipeline-timers: fixture reconciliation diagnostic' "$timer_fail_log" || fail 'the timer diagnostic was not kept in the pin log'
+grep -Fq "TIMER-CONVERGE-FAILED sha=$c_timer_fail" "$timer_fail_log" || fail 'the timer failure marker was not kept in the pin log'
+[[ $(grep -Fc "TIMER-CONVERGE-FAILED sha=$c_timer_fail" "$ZF_ALERTS_FILE") == 1 ]] || fail 'the timer failure did not create one alert with the candidate SHA'
+
+export TIMER_RC=0
+c_timer_success=$(commit timers-success)
+auto_pin_pass > "$tmp/timer-success.out"
+grep -q "PINNED ${c_timer_success:0:12}" "$tmp/timer-success.out" || fail 'successful timer reconciliation did not record PINNED'
+[[ $(last) == "$c_timer_success" ]] || fail 'successful timer reconciliation did not advance auto-pin state'
+! grep -Fq "sha=$c_timer_success" "$ZF_ALERTS_FILE" || fail 'successful timer reconciliation created a failure alert'
+
+mkdir -p "$tmp/clone/engine" "$tmp/clone/scripts/release" "$ZF_STATE_HOME/engine-pin-configs"
+cp "$repo/engine/config.sh" "$tmp/clone/engine/config.sh"
+printf 'MIGRATION_GATE_LOADED=yes\n' > "$tmp/clone/scripts/release/lib-migration-gate.sh"
+timer_migration_engine="$tmp/timer-migration-engine"
+mkdir -p "$timer_migration_engine"
+cat > "$timer_migration_engine/pipeline-timers.sh" <<'TIMERS'
+set -euo pipefail
+source "$ZF_AUTO_PIN_CLONE/engine/config.sh"
+gate="$(zf_migration_gate_file)" || { echo 'lib.sh: could not resolve configured migration gate' >&2; exit 1; }
+source "$gate"
+[[ "${MIGRATION_GATE_LOADED:-}" == yes ]]
+TIMERS
+chmod +x "$timer_migration_engine/pipeline-timers.sh"
+ln -sfn "$timer_migration_engine" "$AGENT_HOME/engine-live"
+c_timer_migration=$(commit timer-migration-gate)
+mkdir -p "$ZF_STATE_HOME/engine-pin-configs/$c_timer_migration"
+printf '{"migration":{"gate":"scripts/release/lib-migration-gate.sh"}}\n' \
+  > "$ZF_STATE_HOME/engine-pin-configs/$c_timer_migration/release.json"
+auto_pin_pass > "$tmp/timer-migration.out"
+timer_migration_log=$logdir/${c_timer_migration:0:12}.log
+grep -q "PINNED ${c_timer_migration:0:12}" "$tmp/timer-migration.out" || fail 'target migration gate resolution failed the pin'
+! grep -Fq "TIMER-CONVERGE-FAILED sha=$c_timer_migration" "$timer_migration_log" \
+  || fail 'timer reconciliation could not resolve the target migration gate from the checkout'
+[[ $(last) == "$c_timer_migration" ]] || fail 'migration gate timer reconciliation did not advance auto-pin state'
+
+export CONVERGE_RC=1 TIMER_RC=1
+c_both_fail=$(commit engine-and-timer-fail)
+auto_pin_pass > "$tmp/engine-and-timer-fail.out"
+both_fail_log=$logdir/${c_both_fail:0:12}.log
+grep -Fq "CONVERGE-FAILED ${c_both_fail:0:12}" "$both_fail_log" || fail 'an engine convergence failure lost its log marker'
+grep -Fq "TIMER-CONVERGE-FAILED sha=$c_both_fail" "$both_fail_log" || fail 'a timer reconciliation failure lost its distinct log marker'
+grep -Fq "TIMER-CONVERGE-FAILED sha=$c_both_fail" "$ZF_ALERTS_FILE" || fail 'the timer alert was not distinguishable from engine convergence failure'
+! grep -Eq '(^|[[:space:]])CONVERGE-FAILED([[:space:]]|$)' "$ZF_ALERTS_FILE" || fail 'the timer alert was labeled as an engine convergence failure'
 
 echo "auto-pin.test.sh: ok"

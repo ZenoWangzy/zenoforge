@@ -88,6 +88,25 @@ test('supervisor comparison reports accuracy by action and the constant-requeue 
   assert.match(output, /supervisor constant-requeue reference \(paired cases\): 2\/7 \(28\.6%\)/);
 });
 
+test('review summary reports recall, false blocks, unparseable reports and tokens per case', async () => {
+  const { formatReviewSummary, summarizeReview } = await import('./compare.mjs');
+  const rows = [
+    { stage: 'review', caseId: 'defect-a', reviewKind: 'defect', run: 1, outcome: 'caught', pass: true, tokens: 100 },
+    { stage: 'review', caseId: 'defect-a', reviewKind: 'defect', run: 2, outcome: 'missed', pass: false, tokens: 200 },
+    { stage: 'review', caseId: 'clean-a', reviewKind: 'clean', run: 1, outcome: 'false-block', pass: false, tokens: 300 },
+    { stage: 'review', caseId: 'clean-a', reviewKind: 'clean', run: 2, outcome: 'clean', pass: true, tokens: 400 },
+    { stage: 'review', caseId: 'clean-b', reviewKind: 'clean', run: 1, outcome: 'unparseable', pass: false, tokens: 50 },
+  ];
+  assert.deepEqual(summarizeReview(rows), {
+    caught: 1, defectRuns: 2, recall: 0.5, falseBlocks: 1, cleanRuns: 3, falseBlockRate: 1 / 3,
+    unparseable: 1, totalRuns: 5, unparseableRate: 0.2, tokens: 1050, cases: 3, tokensPerCase: 350,
+  });
+  assert.match(formatReviewSummary(summarizeReview(rows)), /recall: 1\/2 \(50\.0%\)/);
+  assert.match(formatReviewSummary(summarizeReview(rows)), /false-block rate: 1\/3 \(33\.3%\)/);
+  assert.match(formatReviewSummary(summarizeReview(rows)), /unparseable rate: 1\/5 \(20\.0%\)/);
+  assert.match(formatReviewSummary(summarizeReview(rows)), /tokens per case: 350\.0/);
+});
+
 test('repair comparison counts discordance, excludes skips and preserves unknown usage', async () => {
   const { compareArms, formatArmComparison } = await import('./compare.mjs');
   const arm = (pass, tokens, wall_ms) => ({ pass, reasons: [], tokens, wall_ms, identity: 'codex:fixture:high' });

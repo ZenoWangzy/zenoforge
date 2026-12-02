@@ -34,8 +34,8 @@ current=$(AGENT_HOME="$pin_home" ZF_STATE_HOME="$state_home" bash "$pin_script" 
 
 desired=$(AGENT_HOME="$pin_home" ZF_STATE_HOME="$state_home" ZF_BUILD_ENGINE="$legacy" bash "$pin_script" desired <<<"{\"engine\":\"$first\"}")
 [[ "$desired" == "$legacy" ]]
-desired=$(AGENT_HOME="$pin_home" ZF_STATE_HOME="$state_home" ZF_BUILD_ENGINE=candidate bash "$pin_script" desired <<<"{\"engine\":\"$first\"}")
-[[ "$desired" == candidate ]]
+desired=$(AGENT_HOME="$pin_home" ZF_STATE_HOME="$state_home" ZF_BUILD_ENGINE=release-preview bash "$pin_script" desired <<<"{\"engine\":\"$first\"}")
+[[ "$desired" == release-preview ]]
 if AGENT_HOME="$test_env_root/no-pin-agent" ZF_STATE_HOME="$test_env_root/no-pin-state" ZF_PIN_PATH=1 \
   bash "$pin_script" desired <<<"{\"engine\":\"$first\"}" >/dev/null 2>&1; then
   echo 'engine-pin.test.sh: pin path used the build.json fallback' >&2
@@ -44,6 +44,23 @@ fi
 if AGENT_HOME="$pin_home" ZF_STATE_HOME="$state_home" ZF_BUILD_ENGINE=../escape bash "$pin_script" desired <<<"{\"engine\":\"$first\"}" >/dev/null 2>&1; then
   exit 1
 fi
+
+desired=$(AGENT_HOME="$test_env_root/exact-agent" ZF_STATE_HOME="$test_env_root/exact-state" \
+  ZF_ENGINE_CHANNEL_REMOTE="$test_env_root/missing-channel-store.git" ZF_BUILD_ENGINE="$first" \
+  bash "$pin_script" desired <<<'{"engine":"ignored"}')
+[[ "$desired" == "$first" ]]
+
+channel_store="$test_env_root/engine-channel-store.git"
+git init --bare -q "$channel_store"
+ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$here/release/channel.sh" init "$first" "$second" 'initialize pin resolver fixture'
+desired=$(AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
+  ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_BUILD_ENGINE=stable \
+  bash "$pin_script" desired <<<"{\"engine\":\"$second\"}")
+[[ "$desired" == "$first" ]]
+desired=$(AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
+  ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_BUILD_ENGINE=candidate \
+  bash "$pin_script" desired <<<'{"engine":"ignored"}')
+[[ "$desired" == "$second" ]]
 
 printf 'invalid\n' > "$state_home/engine-pin"
 if AGENT_HOME="$pin_home" ZF_STATE_HOME="$state_home" bash "$pin_script" desired <<<"{\"engine\":\"$first\"}" >/dev/null 2>&1; then
