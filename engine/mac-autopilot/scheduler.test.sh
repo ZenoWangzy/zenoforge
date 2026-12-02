@@ -18,9 +18,7 @@ worker_harvest="$script_dir/scheduler.d/harvest-workers.sh"
 harvest_collect="$script_dir/scheduler.d/harvest-collect.sh"
 dispatch_lane="$script_dir/scheduler.d/dispatch.sh"
 scheduler_sources=("$scheduler")
-for source_file in "$script_dir"/scheduler.d/*.sh; do
-  [[ "$source_file" == *.test.sh ]] || scheduler_sources+=("$source_file")
-done
+for scheduler_src in "$script_dir"/scheduler.d/*.sh; do [[ $scheduler_src == *.test.sh ]] || scheduler_sources+=("$scheduler_src"); done
 template="$script_dir/config.template.json"
 tick_template="$test_env_root/tick-config.template.json"
 jq '.engine.worker_tasks_max=0' "$template" > "$tick_template"
