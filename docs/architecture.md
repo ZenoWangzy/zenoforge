@@ -328,6 +328,18 @@ Workers run with broad permissions by default. Codex runs in `danger-full-access
 - The `mechanism-registry.json` and `rule-files.json` seeds.
 
 A target may configure `.zenoforge/build.json` with `hook` (a path relative to
-its checkout) and `engine` (the pinned engine revision). `engine/engine-sync.sh`
-executes that hook with its build, check, or converge arguments and exports the
-pin as `ZF_BUILD_ENGINE`.
+its checkout) and `engine` (`stable`, `candidate`, or a full engine SHA).
+`tools/pin-vecta.sh` resolves a channel through the shared release-channel
+resolver, then stores the resolved SHA and requested selector in Zenoforge host
+state without writing a target-repository pin. Auto-pin throttles repeat
+channel polls on a healthy host to `ZF_AUTO_PIN_CHANNEL_REFRESH_SECS` (300
+seconds by default; zero disables throttling), and every install uses a fresh
+resolver result. Before persisting pin state, the installer confirms the
+selected commit can be fetched from the engine origin, or is reachable from a
+freshly fetched `origin/main`, even when it already exists in the local object
+database. A fresh host seeds its first snapshot from the engine checkout's
+`.zenoforge` config.
+`engine/engine-sync.sh` exports the resolved SHA as
+`ZF_BUILD_ENGINE` and the request as `ZF_ENGINE_SELECTION`.
+`engine/engine-pin.sh report` reads the active SHA from `engine-live` and
+reports it alongside the stored selector.

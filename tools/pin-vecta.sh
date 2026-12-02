@@ -3,7 +3,7 @@ set -euo pipefail
 export ZF_GH_NO_CACHE=1
 
 usage() {
-  echo "usage: $0 <engine-sha> <pin-snapshot> [--land|--engine-pin]" >&2
+  echo "usage: $0 <engine-selection> <pin-snapshot> [--land|--engine-pin]" >&2
 }
 
 land=0
@@ -21,21 +21,42 @@ if ((${#args[@]} != 2 || land + engine_pin > 1)); then usage; exit 2; fi
 export ZF_PIN_PATH=1
 export ZF_REVIEW_SKILL=${ZF_REVIEW_SKILL_PIN:-vecta-code-review}
 
-requested_engine_sha=${args[0]}
+selection_input=${args[0]}
+requested_engine_selection=${ZF_ENGINE_SELECTION:-$selection_input}
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+if [[ -n "${ZF_ENGINE_SELECTION:-}" ]] \
+  && [[ ! "$requested_engine_selection" =~ ^[0-9a-f]{40}$ ]] \
+  && ! bash "$repo_root/engine/release/channel.sh" validate "$requested_engine_selection" >/dev/null 2>&1; then
+  echo "pin-vecta: invalid requested selector '$requested_engine_selection'" >&2
+  exit 2
+fi
 engine_repo=${ZF_LOCAL_CLONE:-$repo_root}
 engine_repo=$(git -C "$engine_repo" rev-parse --show-toplevel 2>/dev/null) \
   || { echo "pin-vecta: engine checkout is not a git repository: ${ZF_LOCAL_CLONE:-$repo_root}" >&2; exit 2; }
 
-if [[ "$requested_engine_sha" =~ ^[0-9a-f]{40}$ ]]; then
-  engine_sha=$requested_engine_sha
-elif [[ "$requested_engine_sha" =~ ^[0-9a-f]{7,39}$ ]]; then
-  engine_sha=$(git -C "$engine_repo" rev-parse --verify -q "$requested_engine_sha^{commit}") \
+if [[ "$selection_input" =~ ^[0-9a-f]{7,39}$ && ! "$selection_input" =~ ^[0-9a-f]{40}$ ]]; then
+  engine_sha=$(git -C "$engine_repo" rev-parse --verify -q "$selection_input^{commit}") \
     || { echo "pin-vecta: short engine SHA is not available in $engine_repo; pass a full SHA" >&2; exit 2; }
+  [[ -n "${ZF_ENGINE_SELECTION:-}" ]] || requested_engine_selection=$engine_sha
 else
-  echo 'pin-vecta: engine SHA must be a full SHA or a 7–39 digit prefix' >&2
-  exit 2
+  engine_sha=$(bash "$repo_root/engine/engine-pin.sh" resolve "$selection_input") \
+    || { echo "pin-vecta: unknown engine selection '$selection_input'" >&2; exit 2; }
 fi
+if ((engine_pin)); then
+  if ! git -C "$engine_repo" fetch -q origin "$engine_sha" 2>/dev/null; then
+    if ! git -C "$engine_repo" fetch -q origin main 2>/dev/null \
+      || ! git -C "$engine_repo" merge-base --is-ancestor "$engine_sha" refs/remotes/origin/main 2>/dev/null; then
+      echo "pin-vecta: engine commit is not published by origin: $engine_sha" >&2
+      exit 2
+    fi
+  fi
+elif ! git -C "$engine_repo" cat-file -e "$engine_sha^{commit}" 2>/dev/null; then
+  git -C "$engine_repo" fetch -q origin "$engine_sha" 2>/dev/null \
+    || git -C "$engine_repo" fetch -q origin main 2>/dev/null \
+    || { echo "pin-vecta: published engine commit is unavailable: $engine_sha" >&2; exit 2; }
+fi
+git -C "$engine_repo" cat-file -e "$engine_sha^{commit}" 2>/dev/null \
+  || { echo "pin-vecta: published engine commit is unavailable: $engine_sha" >&2; exit 2; }
 
 command -v jq >/dev/null || { echo 'pin-vecta: jq is required' >&2; exit 2; }
 gh_bin=${GH:-gh}
@@ -94,6 +115,28 @@ agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
 pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
 pin_config_root=${ZF_ENGINE_PIN_CONFIG_ROOT:-$state_home/engine-pin-configs}
+persist_engine_pin_state() {
+  local engine_sha=$1 selection=$2 snapshot_source=$3 pin_config_dir="$pin_config_root/$1" selection_tmp
+  if [[ ! -d "$pin_config_dir" ]]; then
+    mkdir -p -- "$pin_config_root" || return 1
+    chmod 700 -- "$pin_config_root" || return 1
+    pin_config_stage="$pin_config_root/.${engine_sha}.$$.$RANDOM"
+    mkdir -p -- "$pin_config_stage" || return 1
+    cp -a -- "$snapshot_source/." "$pin_config_stage/" || return 1
+    if ! mv -T -- "$pin_config_stage" "$pin_config_dir"; then
+      [[ -d "$pin_config_dir" ]] || return 1
+    else
+      pin_config_stage=''
+    fi
+  fi
+  selection_tmp="$pin_config_dir/build.json.tmp.$$"
+  jq -c --arg engine "$engine_sha" '.engine = $engine' "$pin_config_dir/build.json" > "$selection_tmp" || return 1
+  mv -- "$selection_tmp" "$pin_config_dir/build.json" || return 1
+  AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" bash "$repo_root/engine/engine-pin.sh" \
+    record-selection "$engine_sha" "$selection" || return 1
+  AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" bash "$repo_root/engine/engine-pin.sh" \
+    write "$engine_sha" || return 1
+}
 old_engine_sha=''
 if [[ -f "$pin_file" ]]; then
   old_engine_sha=$(cat -- "$pin_file") || exit 1
@@ -104,7 +147,13 @@ else
   exit 2
 fi
 [[ "$old_engine_sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'pin-vecta: current engine pin is unavailable' >&2; exit 2; }
-source_snapshot=${ZF_ENGINE_PIN_SOURCE_CONFIG:-$pin_config_root/$old_engine_sha}
+if [[ -n "${ZF_ENGINE_PIN_SOURCE_CONFIG:-}" ]]; then
+  source_snapshot=$ZF_ENGINE_PIN_SOURCE_CONFIG
+elif [[ -d "$pin_config_root/$old_engine_sha" ]]; then
+  source_snapshot="$pin_config_root/$old_engine_sha"
+else
+  source_snapshot="$engine_repo/.zenoforge"
+fi
 [[ -d "$source_snapshot" ]] || { echo "pin-vecta: pin snapshot is missing: $source_snapshot" >&2; exit 2; }
 cp -a -- "$source_snapshot/." "$worktree/"
 
@@ -116,6 +165,16 @@ hook=$(jq -er '.hook | select(type == "string" and length > 0)' <<<"$base_config
 hook_rel=${hook#.zenoforge/}
 overrides_rel="$(dirname -- "$hook_rel")/overrides.tsv"
 if [[ "$old_engine_sha" == "$engine_sha" ]]; then
+  if ((engine_pin)); then
+    pin_tmp="$worktree/$build_rel.tmp.$$"
+    jq -c --arg engine "$engine_sha" --arg selection "$requested_engine_selection" \
+      '.engine = $engine | .engine_selection = $selection' "$worktree/$build_rel" > "$pin_tmp" || exit 1
+    mv -- "$pin_tmp" "$worktree/$build_rel" || exit 1
+    persist_engine_pin_state "$engine_sha" "$requested_engine_selection" "$worktree" || exit 1
+    printf 'pin-vecta: result=pin-state-updated sha=%s location=%s selector=%s\n' \
+      "$engine_sha" "${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}" "$requested_engine_selection"
+    exit 0
+  fi
   echo "pin-vecta: engine pin state already pins $engine_sha" >&2
   exit 1
 fi
@@ -178,7 +237,8 @@ fi
 [[ -f "$worktree/$hook_rel" ]] || { echo "pin-vecta: build hook is missing in the pin snapshot: $hook" >&2; exit 2; }
 
 pin_tmp="$worktree/$build_rel.tmp.$$"
-jq -c --arg engine "$engine_sha" '.engine = $engine' "$worktree/$build_rel" > "$pin_tmp"
+jq -c --arg engine "$engine_sha" --arg selection "$requested_engine_selection" \
+  '.engine = $engine | .engine_selection = $selection' "$worktree/$build_rel" > "$pin_tmp"
 mv -- "$pin_tmp" "$worktree/$build_rel"
 while IFS=$'\t' read -r ov_path ov_new n ov_base; do
   cat -- "$merge_stage/$n.merged" > "$worktree/$pack_agent_rel/$ov_path"
@@ -204,6 +264,7 @@ run_bounded_step() { # <step> <command> [args...]
   shift
   if env ZF_REPO_DIR="$worktree" ZF_CONFIG_ROOT="$worktree" ZF_PIN_SNAPSHOT="$worktree" ZF_PIN_PATH=1 \
     AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" ZF_LOCAL_CLONE="$engine_repo" \
+    ZF_ENGINE_SELECTION="$requested_engine_selection" ZF_BUILD_ENGINE="$engine_sha" \
     ZF_PREFLIGHT_LIVE_REF="$old_engine_sha" ZF_PIN_BASE_ENGINE="$old_engine_sha" \
     systemd-run --user --scope -p TasksMax=300 -p MemoryMax=2G -- timeout 600 "$@" \
       >"$out_root/$step.log" 2>&1; then
@@ -395,26 +456,11 @@ if ((build_status != 0 || check_status != 0 || preflight_status != 0)); then
   exit 1
 fi
 
-printf 'pin-vecta: prepared pin sha=%s head=%s\n' "$engine_sha" "$head_sha"
+printf 'pin-vecta: prepared pin sha=%s selector=%s head=%s\n' "$engine_sha" "$requested_engine_selection" "$head_sha"
 if ((engine_pin)); then
-  pin_config_root=${ZF_ENGINE_PIN_CONFIG_ROOT:-$state_home/engine-pin-configs}
-  pin_config_dir="$pin_config_root/$engine_sha"
-  if [[ ! -d "$pin_config_dir" ]]; then
-    mkdir -p -- "$pin_config_root"
-    chmod 700 -- "$pin_config_root"
-    pin_config_stage="$pin_config_root/.${engine_sha}.$$.$RANDOM"
-    mkdir -p -- "$pin_config_stage"
-    cp -a -- "$worktree/." "$pin_config_stage/"
-    if ! mv -T -- "$pin_config_stage" "$pin_config_dir"; then
-      rm -rf -- "$pin_config_stage"
-      pin_config_stage=''
-      [[ -d "$pin_config_dir" ]] || exit 1
-    else
-      pin_config_stage=''
-    fi
-  fi
-  AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" bash "$repo_root/engine/engine-pin.sh" write "$engine_sha"
-  printf 'pin-vecta: result=pin-state-updated sha=%s location=%s\n' "$engine_sha" "${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}"
+  persist_engine_pin_state "$engine_sha" "$requested_engine_selection" "$worktree" || exit 1
+  printf 'pin-vecta: result=pin-state-updated sha=%s location=%s selector=%s\n' \
+    "$engine_sha" "${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}" "$requested_engine_selection"
   exit 0
 fi
 printf 'pin-vecta: result=prepared landed=no\n'

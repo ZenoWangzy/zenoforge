@@ -14,6 +14,7 @@ cat > "$tmp/work/tools/pin-vecta.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "$1" >> "$PIN_CALLS"
 printf '%s\n' "$*" >> "$PIN_ARGS"
+printf '%s\n' "${ZF_ENGINE_SELECTION:-}" >> "$PIN_SELECTOR_CALLS"
 [[ ! -e "$PIN_RC.rate" ]] || echo 'pin-vecta: GraphQL: API rate limit already exceeded' >&2
 exit "$(cat "$PIN_RC" 2>/dev/null || echo 0)"
 STUB
@@ -40,6 +41,7 @@ export ZF_AUTO_PIN_PSI_FILE=$tmp/cpu-pressure ZF_AUTO_PIN_LOAD_WAIT_SECS=900
 printf 'some avg10=0 avg60=0 avg300=0 total=1\n' > "$ZF_AUTO_PIN_PSI_FILE"
 export PIN_CALLS=$tmp/calls PIN_RC=$tmp/rc TRIAGE_CALLS=$tmp/triage-calls
 export PIN_ARGS=$tmp/pin-args
+export PIN_SELECTOR_CALLS=$tmp/pin-selectors
 mkdir -p "$tmp/bin"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/systemctl"; chmod +x "$tmp/bin/systemctl"
 PATH="$tmp/bin:$PATH"; export PATH
@@ -114,6 +116,14 @@ grep -Fq "$c4 $ZF_STATE_HOME/engine-pin-configs/$c4 --engine-pin" "$PIN_ARGS" ||
 auto_pin_pass > /dev/null; [[ $(last) == "$b3" ]] || fail "batch pass did not pin the newest: $(last)"
 [[ $(tr '\n' ' ' < "$PIN_CALLS") == "$b3 converge " ]] || fail "batch calls: $(tr '\n' ' ' < "$PIN_CALLS")"
 c4=$b3  # later cases continue from the batch head
+
+: > "$PIN_CALLS"
+: > "$PIN_SELECTOR_CALLS"
+ZF_BUILD_ENGINE="$c1" auto_pin_pass > "$tmp/exact-selection.out"
+grep -q "PINNED ${c1:0:12}" "$tmp/exact-selection.out" || fail 'configured exact SHA was not installed'
+[[ $(last) == "$c1" ]] || fail 'configured exact SHA was not recorded'
+[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c1 converge " ]] || fail 'configured exact SHA did not converge'
+[[ $(cat "$PIN_SELECTOR_CALLS") == "$c1" ]] || fail 'configured selector was not passed to pin-vecta'
 
 : > "$PIN_CALLS"; c5=$(commit five); echo 1 > "$PIN_RC"
 auto_pin_pass > "$tmp/out" & pass=$!

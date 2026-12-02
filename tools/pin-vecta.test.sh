@@ -57,7 +57,11 @@ engine_repo="$tmp/engine"
 git init -q --initial-branch=main "$engine_repo"
 git -C "$engine_repo" config user.name 'pin-vecta test'
 git -C "$engine_repo" config user.email 'pin-vecta@example.invalid'
-mkdir -p "$engine_repo/engine/hotfix"
+mkdir -p "$engine_repo/engine/hotfix" "$engine_repo/.zenoforge/build/pack/scripts/agent" \
+  "$engine_repo/.zenoforge/build/pack/scripts/zenoforge-pack"
+printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"fixture"}\n' > "$engine_repo/.zenoforge/build.json"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$engine_repo/.zenoforge/build/engine-sync.sh"
+chmod +x "$engine_repo/.zenoforge/build/engine-sync.sh"
 printf 'echo old one\necho shared line\n' > "$engine_repo/engine/hotfix/one.sh"
 printf 'echo old two\n' > "$engine_repo/engine/hotfix/two.sh"
 printf '{"value":"old"}\n' > "$engine_repo/engine/hotfix.json"
@@ -74,6 +78,10 @@ new_engine=$(git -C "$engine_repo" rev-parse HEAD)
 git init -q --bare "$tmp/engine-origin.git"
 git -C "$engine_repo" remote add origin "$tmp/engine-origin.git"
 git -C "$engine_repo" push -q -u origin main
+channel_store="$tmp/channel-store.git"
+git init --bare -q "$channel_store"
+ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$script_dir/../engine/release/channel.sh" init \
+  "$new_engine" "$old_engine" 'initialize pin-vecta channel fixture'
 
 cat > "$tmp/bin/engine-sync" <<'SYNC'
 #!/usr/bin/env bash
@@ -82,6 +90,9 @@ printf 'dispatcher:%s\n' "$*" >> "${PIN_CALLS:?}"
 case "${1:-}" in
   --build)
     engine_sha=$2
+    [[ "${ZF_BUILD_ENGINE:-}" == "$engine_sha" ]] || { echo 'engine-sync did not receive the resolved engine SHA' >&2; exit 1; }
+    [[ "${ZF_ENGINE_SELECTION:-}" == "${PIN_EXPECTED_SELECTION:-$engine_sha}" ]] \
+      || { echo 'engine-sync did not receive the requested selector' >&2; exit 1; }
     product_sha=$3
     out_root=$5
     version="$out_root/${engine_sha:0:12}-fixture"
@@ -159,8 +170,9 @@ GATE
 
 setup_agent() {
   local name=$1 agent="$tmp/$1-agent"
-  mkdir -p "$agent/engine-versions/live/engine"
-  ln -s "engine-versions/live/engine" "$agent/engine-live"
+  mkdir -p "$agent/engine-versions/$old_engine/engine"
+  printf 'zenoforge_sha=%s\n' "$old_engine" > "$agent/engine-versions/$old_engine/BUILD-INFO"
+  ln -s "engine-versions/$old_engine/engine" "$agent/engine-live"
   printf '%s\n' "$agent"
 }
 
@@ -169,6 +181,7 @@ run_pin() {
   local calls=$1 scopes=$2 agent=$3 target=$4 name=${3##*/}
   name=${name%-agent}
   local engine_sha=${PIN_ENGINE_SHA:-$new_engine}
+  local engine_selection=${PIN_ENGINE_SELECTION:-$engine_sha}
   local preflight_changed=${PIN_PREFLIGHT_CHANGED:-0} preflight_fail=${PIN_PREFLIGHT_FAIL:-0}
   local gate_status=${PIN_VECTA_GATE_STATUS:-0} capture_pack=${PIN_CAPTURE_PACK:-}
   local state_home=$(state_home_for "$name")
@@ -177,11 +190,11 @@ run_pin() {
   printf '%s\n' "$old_engine" > "$state_home/engine-pin"
   shift 4
   PIN_CALLS="$calls" PIN_SCOPE_CALLS="$scopes" PIN_GH_CALLS="$tmp/gh.calls" \
-    AGENT_HOME="$agent" ZF_STATE_HOME="$state_home" \
+    AGENT_HOME="$agent" ZF_STATE_HOME="$state_home" ZF_ENGINE_CHANNEL_REMOTE="$channel_store" \
     ZF_ENGINE_SYNC="$tmp/bin/engine-sync" PIN_EXPECTED_ENGINE="$engine_sha" \
     PIN_PREFLIGHT_CHANGED="$preflight_changed" PIN_PREFLIGHT_FAIL="$preflight_fail" \
     PIN_VECTA_GATE_STATUS="$gate_status" PIN_CAPTURE_PACK="$capture_pack" ZF_LOCAL_CLONE="$engine_repo" \
-    bash "$pin_script" "$engine_sha" "$target" "$@"
+    bash "$pin_script" "$engine_selection" "$target" "$@"
 }
 baseline() {
   local target=$1 bare=$2
@@ -248,11 +261,108 @@ state_home=$(state_home_for state)
 grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine location=$state_home/engine-pin" "$tmp/state.out" \
   || fail 'pin did not report the Zenoforge host state path'
 [[ "$(cat "$state_home/engine-pin")" == "$new_engine" ]] || fail 'host pin state has the wrong SHA'
+[[ "$(cat "$state_home/engine-selections/$new_engine")" == "$new_engine" ]] || fail 'host state has the wrong selector'
 [[ "$(jq -r .engine "$state_home/engine-pin-configs/$new_engine/build.json")" == "$new_engine" ]] \
   || fail 'host config snapshot has the wrong engine SHA'
 [[ ! -e "$state_agent/engine-pin" && ! -e "$state_agent/engine-pin-configs" ]] || fail 'new pin state was written under the agent home'
 assert_target_unchanged "$state_target" "$tmp/state-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'engine pin and config snapshot live in Zenoforge host state'
+
+same_target=$(setup_target same-sha)
+same_agent=$(setup_agent same-sha)
+same_state=$(state_home_for same-sha)
+same_source="$tmp/same-sha-source"
+mkdir -p "$same_source"
+cp -a -- "$same_target/.zenoforge/." "$same_source/"
+same_calls="$tmp/same-sha.calls"
+same_scopes="$tmp/same-sha.scopes"
+: > "$same_calls" "$same_scopes" "$tmp/gh.calls"
+baseline "$same_target" "$tmp/same-sha-origin.git"
+if ! PIN_CALLS="$same_calls" PIN_SCOPE_CALLS="$same_scopes" PIN_GH_CALLS="$tmp/gh.calls" \
+  AGENT_HOME="$same_agent" ZF_STATE_HOME="$same_state" ZF_ENGINE_PIN_SOURCE_CONFIG="$same_source" \
+  ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_ENGINE_SYNC="$tmp/bin/engine-sync" \
+  PIN_EXPECTED_ENGINE="$old_engine" PIN_EXPECTED_SELECTION=candidate ZF_LOCAL_CLONE="$engine_repo" \
+  bash "$pin_script" candidate "$same_target" --engine-pin > "$tmp/same-sha.out" 2>&1; then
+  cat "$tmp/same-sha.out" >&2
+  fail 'same-SHA channel selection did not record host pin state'
+fi
+[[ "$(cat "$same_state/engine-pin")" == "$old_engine" ]] || fail 'same-SHA install did not persist the active SHA'
+[[ "$(jq -r .engine_selection "$same_state/engine-pin-configs/$old_engine/build.json")" == candidate ]] \
+  || fail 'same-SHA install did not persist the channel selector in its host snapshot'
+[[ "$(cat "$same_state/engine-selections/$old_engine")" == candidate ]] || fail 'same-SHA install did not persist its selector'
+same_report=$(AGENT_HOME="$same_agent" ZF_STATE_HOME="$same_state" bash "$script_dir/../engine/engine-pin.sh" report)
+[[ "$(jq -r .requested_selector <<<"$same_report")" == candidate ]] || fail 'same-SHA live report omitted the requested channel'
+[[ "$(jq -r .active_sha <<<"$same_report")" == "$old_engine" ]] || fail 'same-SHA live report omitted the active SHA'
+[[ ! -s "$same_calls" ]] || fail 'same-SHA install needlessly ran engine build hooks'
+assert_target_unchanged "$same_target" "$tmp/same-sha-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
+ok 'a same-SHA channel selection records host state without touching the target repository'
+
+fresh_target=$(setup_target fresh-host)
+fresh_agent=$(setup_agent fresh-host)
+fresh_state=$(state_home_for fresh-host)
+fresh_source="$tmp/fresh-host-source"
+mkdir -p "$fresh_source"
+cp -a -- "$fresh_target/.zenoforge/." "$fresh_source/"
+cp -a -- "$fresh_source/." "$engine_repo/.zenoforge/"
+fresh_calls="$tmp/fresh-host.calls"
+fresh_scopes="$tmp/fresh-host.scopes"
+: > "$fresh_calls" "$fresh_scopes" "$tmp/gh.calls"
+baseline "$fresh_target" "$tmp/fresh-host-origin.git"
+[[ ! -e "$fresh_state/engine-pin" ]] || fail 'fresh host fixture unexpectedly has a pin file'
+if ! PIN_CALLS="$fresh_calls" PIN_SCOPE_CALLS="$fresh_scopes" PIN_GH_CALLS="$tmp/gh.calls" \
+  AGENT_HOME="$fresh_agent" ZF_STATE_HOME="$fresh_state" \
+  ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_ENGINE_SYNC="$tmp/bin/engine-sync" \
+  PIN_EXPECTED_ENGINE="$new_engine" PIN_EXPECTED_SELECTION=stable ZF_LOCAL_CLONE="$engine_repo" \
+  bash "$pin_script" stable "$fresh_target" --engine-pin > "$tmp/fresh-host.out" 2>&1; then
+  cat "$tmp/fresh-host.out" >&2
+  fail 'channel install failed on a host without an engine-pin file'
+fi
+[[ "$(cat "$fresh_state/engine-pin")" == "$new_engine" ]] || fail 'fresh host did not store the resolved engine SHA'
+[[ "$(jq -r .engine "$fresh_state/engine-pin-configs/$new_engine/build.json")" == "$new_engine" ]] \
+  || fail 'fresh host snapshot did not resolve the selected channel to its SHA'
+[[ "$(jq -r .engine_selection "$fresh_state/engine-pin-configs/$new_engine/build.json")" == stable ]] \
+  || fail 'fresh host snapshot did not record the channel selector'
+[[ "$(cat "$fresh_state/engine-selections/$new_engine")" == stable ]] || fail 'fresh host did not record the channel selector'
+[[ ! -e "$fresh_agent/engine-pin" && ! -e "$fresh_agent/engine-pin-configs" ]] \
+  || fail 'fresh host pin state was written under the agent home'
+assert_target_unchanged "$fresh_target" "$tmp/fresh-host-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
+ok 'a fresh host installs the selected release using only the host snapshot'
+
+invalid_target=$(setup_target invalid-selection)
+invalid_agent=$(setup_agent invalid-selection)
+invalid_calls="$tmp/invalid-selection.calls"
+invalid_scopes="$tmp/invalid-selection.scopes"
+: > "$invalid_calls" "$invalid_scopes" "$tmp/gh.calls"
+baseline "$invalid_target" "$tmp/invalid-selection-origin.git"
+if PIN_ENGINE_SELECTION=preview run_pin "$invalid_calls" "$invalid_scopes" "$invalid_agent" "$invalid_target" --engine-pin \
+  > "$tmp/invalid-selection.out" 2>&1; then
+  fail 'pin-vecta accepted an unknown selector'
+fi
+[[ "$(cat "$(state_home_for invalid-selection)/engine-pin")" == "$old_engine" ]] \
+  || fail 'invalid selector changed host pin state'
+[[ ! -s "$tmp/gh.calls" ]] || fail 'invalid selector reached the GitHub CI lookup'
+assert_target_unchanged "$invalid_target" "$tmp/invalid-selection-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
+ok 'an invalid selector refuses before changing host or target state'
+
+unpublished_tree=$(git -C "$engine_repo" rev-parse "$new_engine^{tree}")
+unpublished_sha=$(printf 'unpublished fixture commit\n' | git -C "$engine_repo" -c user.name=fixture -c user.email=fixture@example.invalid \
+  commit-tree "$unpublished_tree" -p "$new_engine")
+unpublished_target=$(setup_target unpublished-selection)
+unpublished_agent=$(setup_agent unpublished-selection)
+unpublished_calls="$tmp/unpublished-selection.calls"
+unpublished_scopes="$tmp/unpublished-selection.scopes"
+: > "$unpublished_calls" "$unpublished_scopes" "$tmp/gh.calls"
+baseline "$unpublished_target" "$tmp/unpublished-selection-origin.git"
+if PIN_ENGINE_SHA="$unpublished_sha" PIN_ENGINE_SELECTION="$unpublished_sha" \
+  run_pin "$unpublished_calls" "$unpublished_scopes" "$unpublished_agent" "$unpublished_target" --engine-pin \
+  > "$tmp/unpublished-selection.out" 2>&1; then
+  fail 'pin-vecta accepted an unpublished local engine SHA'
+fi
+[[ "$(cat "$(state_home_for unpublished-selection)/engine-pin")" == "$old_engine" ]] \
+  || fail 'unpublished SHA changed host pin state'
+[[ ! -s "$tmp/gh.calls" ]] || fail 'unpublished SHA reached the GitHub CI lookup'
+assert_target_unchanged "$unpublished_target" "$tmp/unpublished-selection-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
+ok 'an unpublished local SHA refuses before changing host or target state'
 
 changed_target=$(setup_target resolved-config)
 changed_agent=$(setup_agent resolved-config)

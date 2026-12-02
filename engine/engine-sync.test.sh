@@ -6,16 +6,20 @@ trap 'rm -rf -- "$test_env_root"' EXIT
 grep -Fq 'diff --no-renames --name-only' "$here/engine-sync.sh" \
   || { echo 'FAIL: engine pin diff can omit a renamed source path' >&2; exit 1; }
 target=$test_env_root/target
+engine_sha=$(printf 'a%.0s' {1..40})
 mkdir -p "$target/.zenoforge" "$target/bin"
-printf '{"hook":"bin/build", "engine":"abc123"}\n' > "$target/.zenoforge/build.json"
+printf '{"hook":"bin/build", "engine":"%s"}\n' "$engine_sha" > "$target/.zenoforge/build.json"
 cat > "$target/bin/build" <<'HOOK'
 #!/usr/bin/env bash
-printf '%s\n' "$ZF_BUILD_ENGINE" "$@"
+printf '%s\n' "$ZF_BUILD_ENGINE" "${ZF_ENGINE_SELECTION:-}" "$@" >> "${SYNC_CALLS:?}"
+printf '%s\n' "$ZF_BUILD_ENGINE" "${ZF_ENGINE_SELECTION:-}" "$@"
 HOOK
 chmod +x "$target/bin/build"
+export SYNC_CALLS="$test_env_root/sync.calls"
+: > "$SYNC_CALLS"
 for mode in --build --check --converge; do
   result=$(ZF_REPO_DIR="$target" "$here/engine-sync.sh" "$mode" 'argument with spaces')
-  [[ $result == "$(printf 'abc123\n%s\nargument with spaces' "$mode")" ]]
+  [[ $result == "$(printf '%s\n%s\n%s\nargument with spaces' "$engine_sha" "$engine_sha" "$mode")" ]]
 done
 channel_store="$test_env_root/channel-store.git"
 channel_sha=$(printf '5%.0s' {1..40})
@@ -25,7 +29,20 @@ ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$here/release/channel.sh" init \
 result=$(AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
   ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL=stable ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
   "$here/engine-sync.sh" --build)
-[[ "$result" == "$(printf '%s\n--build' "$channel_sha")" ]]
+[[ "$result" == "$(printf '%s\nstable\n--build' "$channel_sha")" ]]
+fixed_sha=$(printf '6%.0s' {1..40})
+result=$(AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
+  ZF_BUILD_ENGINE="$fixed_sha" ZF_ENGINE_CHANNEL=stable ZF_ENGINE_SELECTION=stable ZF_ENGINE_CHANNEL_REMOTE="$channel_store" \
+  ZF_REPO_DIR="$target" "$here/engine-sync.sh" --build)
+[[ "$result" == "$(printf '%s\nstable\n--build' "$fixed_sha")" ]]
+before_invalid_calls=$(cat "$SYNC_CALLS")
+if AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
+  ZF_BUILD_ENGINE=preview ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
+  "$here/engine-sync.sh" --build >/dev/null 2>&1; then
+  echo 'FAIL: engine sync accepted an unknown engine selector' >&2
+  exit 1
+fi
+[[ "$(cat "$SYNC_CALLS")" == "$before_invalid_calls" ]]
 if AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
   ZF_ENGINE_CHANNEL=preview ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
   "$here/engine-sync.sh" --build >/dev/null 2>&1; then
