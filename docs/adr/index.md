@@ -51,7 +51,7 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0057](0057-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
 | [0059](0059-issue-2153-blocker-root-graph-cache.md) | Reuse the saved blocker-root graph only after a clean issue-update probe; invalidate it before full reads and replace it only after a successful sweep. | accepted | blocker-root sweep, open-issue graph, issue update search, snapshot cache |
 | [0061](0061-issue-2163-dispatch-pending-step-lock-window.md) | A dispatch pass keeps a nonblocking pass lease while releasing the dispatch step lock before GitHub work. | accepted | unit loop, dispatch pass, dispatch pass lease, step lock, refill |
-| [0063](0063-issue-2226-retro-verify-effective-engine.md) | Judge merged retro changes by effective engine exposure and report guard metrics with an INCONCLUSIVE verdict when evidence is insufficient or guards warn. | accepted | retro verification, effective engine exposure, pin-live time, guard metric, INCONCLUSIVE |
+| [0064](0064-issue-2226-retro-verify-effective-engine.md) | Judge merged retro changes by effective engine exposure and report guard metrics with an INCONCLUSIVE verdict when evidence is insufficient or guards warn. | accepted | retro verification, effective engine exposure, pin-live time, guard metric, INCONCLUSIVE |
 
 ## Added decisions
 
