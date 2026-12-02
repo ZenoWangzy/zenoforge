@@ -72,7 +72,10 @@ class IssueFlowIntegration(unittest.TestCase):
             {"repo": repo, "number": 2046, "title": "missing close time", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2046", "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": None},
             {"repo": repo, "number": 2050, "title": "missing worker start", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2050", "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T10:00:00Z"},
             {"repo": repo, "number": 2049, "title": "still open", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2049", "state": "OPEN", "createdAt": "2026-12-01T00:00:00Z", "closedAt": None},
-            {"repo": repo, "number": 2010, "title": "older closed", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2010", "state": "CLOSED", "createdAt": "2026-10-01T00:00:00Z", "closedAt": "2026-10-02T08:00:00Z"},
+            {"repo": repo, "number": 2010, "title": "older closed", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2010", "state": "CLOSED", "createdAt": "2026-10-01T01:00:00Z", "closedAt": "2026-10-02T08:00:00Z",
+             "closedByPullRequestsReferences": {"nodes": [{"number": 7010,
+                 "url": "https://github.com/ZenoWangzy/zenoforge/pull/7010", "repository": repo_ref}],
+                 "pageInfo": {"hasNextPage": False, "endCursor": None}}},
         ]
         pulls = [
             {"repo": repo, "number": 7047, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7047", "createdAt": "2026-11-30T04:00:00Z", "mergedAt": "2026-11-30T07:00:00Z", "closingIssuesReferences": [{"number": 2047, "repository": repo_ref}]},
@@ -93,7 +96,7 @@ class IssueFlowIntegration(unittest.TestCase):
             self.worker(repo, 2048, "missing-created-run", "2026-11-29T01:00:00Z", "2026-11-29T02:00:00Z"),
             self.worker(repo, 2050, "missing-start-run", None, "2026-11-29T02:00:00Z"),
             self.worker(repo, 2049, "open-run", "2026-12-01T01:00:00Z", "2026-12-01T02:00:00Z"),
-            self.worker(repo, 2010, "old-run", "2026-10-01T01:00:00Z", "2026-10-01T02:00:00Z"),
+            self.worker(repo, 2010, "old-run", "2026-10-01T02:00:00Z", "2026-10-01T03:00:00Z"),
         ]
         merges = [
             {"repo": repo, "event_type": "merged", "issue": number, "pr_number": str(pr), "ts": merged}
