@@ -53,7 +53,7 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0061](0061-issue-2163-dispatch-pending-step-lock-window.md) | A dispatch pass keeps a nonblocking pass lease while releasing the dispatch step lock before GitHub work. | accepted | unit loop, dispatch pass, dispatch pass lease, step lock, refill |
 | [0063](0063-issue-2198-roadmap-tree-snapshot.md) | Reuse roadmap trees after a clean issue probe. | accepted | issue loop, roadmap admission, issue update probe, roadmap tree snapshot |
 | [0065](0065-issue-2226-retro-verify-effective-engine.md) | Judge merged retro changes by effective engine exposure and report guard metrics with an INCONCLUSIVE verdict when evidence is insufficient or guards warn. | accepted | retro verification, effective engine exposure, pin-live time, guard metric, INCONCLUSIVE |
-| [0066](0066-issue-2278-roadmap-placement-retry.md) | Roadmap issue placement stores a bounded outcome and retries only the incomplete native parent or milestone write. | accepted | roadmap issue, native parent, milestone, placement outcome, retry |
+| [0067](0067-issue-2278-roadmap-placement-retry.md) | Roadmap issue placement stores a bounded outcome and retries only the incomplete native parent or milestone write. | accepted | roadmap issue, native parent, milestone, placement outcome, retry |
 
 ## Added decisions
 
