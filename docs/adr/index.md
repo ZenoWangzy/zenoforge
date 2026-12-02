@@ -53,6 +53,7 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0061](0061-issue-2163-dispatch-pending-step-lock-window.md) | A dispatch pass keeps a nonblocking pass lease while releasing the dispatch step lock before GitHub work. | accepted | unit loop, dispatch pass, dispatch pass lease, step lock, refill |
 | [0063](0063-issue-2198-roadmap-tree-snapshot.md) | Reuse roadmap trees after a clean issue probe. | accepted | issue loop, roadmap admission, issue update probe, roadmap tree snapshot |
 | [0064](0064-issue-2067-github-fetch-attribution.md) | GitHub measurement windows attribute API and bounded Git fetch bytes to scope and caller; read caching lasts one dispatch cadence and stays capped. | accepted | GitHub fetch, measurement window, process scope, cache hit, repeated path, packfile bytes |
+| [0065](0065-issue-2226-retro-verify-effective-engine.md) | Judge merged retro changes by effective engine exposure and report guard metrics with an INCONCLUSIVE verdict when evidence is insufficient or guards warn. | accepted | retro verification, effective engine exposure, pin-live time, guard metric, INCONCLUSIVE |
 
 ## Added decisions
 
