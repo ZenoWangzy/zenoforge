@@ -23,7 +23,7 @@ git init --bare -q "$channel_store"
 ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$here/release/channel.sh" init \
   "$channel_sha" "$channel_sha" 'initialize engine sync fixture'
 result=$(AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
-  ZF_ENGINE_CHANNEL=stable ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
+  ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL=stable ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
   "$here/engine-sync.sh" --build)
 [[ "$result" == "$(printf '%s\n--build' "$channel_sha")" ]]
 if AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
