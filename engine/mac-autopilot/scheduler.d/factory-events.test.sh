@@ -26,6 +26,7 @@ git -C "$repo" update-ref refs/remotes/origin/main HEAD
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$engine_dir/mac-autopilot/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+source "$SCHEDULER_AGENT_LIB"
 
 LOG="$runtime/scheduler.log"
 UNITS="$runtime/units.json"
