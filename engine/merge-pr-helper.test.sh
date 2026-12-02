@@ -702,6 +702,7 @@ expect_receipt_merge 'check-runs finds the completed engine-tests run'
 PR_REST_RUNS='{"check_runs":[]}'
 PR_ENGINE_RUN_DETAILS=''
 expect_receipt_refusal 'no engine-tests run at the head' 'pending checks: engine-tests run not started'
+unset PR_ENGINE_RUNS
 pending_run="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"in_progress"}]}')"
 PR_ENGINE_RUNS="$pending_run" expect_receipt_refusal 'unfinished engine-tests run' 'pending checks: engine-tests run'
 PR_ENGINE_RUNS="$(jq -c '.workflow_runs[0].status="completed" | .workflow_runs[0].pull_requests[0].number=18' <<<"$pending_run")" expect_receipt_refusal 'another PR run at the same head' 'pending checks: engine-tests run not started'
