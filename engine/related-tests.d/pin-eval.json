@@ -1,0 +1,6 @@
+{
+  "engine/pin-build.sh": ["engine/pin-vecta-real-hook.test.sh"],
+  "engine/engine-sync.sh": ["engine/pin-vecta-real-hook.test.sh"],
+  "engine/eval/decision-gate.mjs": ["engine/eval/runner.test.mjs"],
+  "engine/related-tests.d/pin-eval.json": ["engine/focused-test-paths.test.mjs"]
+}

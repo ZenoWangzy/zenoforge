@@ -129,14 +129,17 @@ in hidden logs. No Docker, database, production or host operation is required.
 ## Pin gate
 
 `engine-sync.sh --converge` marks its build hook's `--preflight` call after building a
-new engine version and before flipping engine-live. That preflight runs the same decision
-gate on every new pin; a manual `--preflight` remains a build-integrity check. The diff
+new engine version and before flipping engine-live. On the pin path, `pin-build.sh`
+calls the same decision gate before the flip; a manual `--preflight` remains a
+build-integrity check. The diff
 between the live and new engine versions selects the stages through
 `engine/eval/decision-stages.sh` — the one mapping the scheduler's prompt-eval dispatch
 also uses — and `decision-gate.mjs --subset` runs only those stages' cases once
 (`--runs 1`) from inside the built version directory, comparing against the accepted
-baseline label of the currently live version id. The eval runs in the background, so a
-converge tick never waits for it; a later converge flips on the verdict.
+baseline label of the currently live version id. Pin evaluations use a detached candidate
+worktree from the local engine clone, so they keep the candidate SHA if the clone moves.
+The eval runs in the background, so a converge tick never waits for it; a later converge
+flips on the verdict.
 The shared mapping selects stages for root `CLAUDE.md`, `AGENTS.md` and
 `AGENTS.override.md`, and for prompt and skill files named by the existing eval
 stages. A changed prompt or skill that no selected case consumes fails closed and
@@ -151,9 +154,10 @@ A pass stores the pin label as the new id's accepted baseline (`.eval-baselines.
 beside the engine versions; the pipeline's `eval-accepted-label` and then the `baseline`
 label are the fallbacks). The passing label retains accepted rows for stages this pin did
 not run, so a later pin can compare a different stage against the live engine. If the
-selected baseline result is unavailable, the pin is held until it is available; a missing
-comparison never skips the gate. A fail writes the `.failed-<id>` marker the way a canary
-rollback does and logs `EVAL-REJECT`. No verdict within `engine.eval_on_pin.timeout_minutes`
+selected baseline result is unavailable, the pin path logs `EVAL-SKIP` and flips; the
+non-pin path holds until the baseline is available. A fail writes the `.failed-<id>`
+marker the way a canary rollback does and logs `EVAL-REJECT`. No verdict within
+`engine.eval_on_pin.timeout_minutes`
 (default 45) is an `EVAL-TIMEOUT` hold — logged and inboxed like a reject, but with no
 marker, so a later pin is not blocked. Diffs that touch no stage prompt or stage code
 (pure test, doc or lesson changes), returns to a previously live version (#162 rollback

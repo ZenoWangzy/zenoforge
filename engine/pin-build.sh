@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export LC_ALL=C
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
 die() { printf 'pin-build: %s\n' "$*" >&2; exit 1; }
 
@@ -145,6 +146,8 @@ converge() {
     printf 'converge: engine-live already at %s\n' "$(basename -- "$version")"
     return 0
   fi
+  AGENT_HOME="$home" ZF_PIN_PATH=1 ZF_REPO_DIR="$snapshot" ZF_CONFIG_ROOT="$snapshot" \
+    bash "$here/engine-sync.sh" --pin-eval "$version" || return 1
   ln -sfn "engine-versions/$(basename -- "$version")/engine" "$home/.engine-live.$$"
   mv -Tf -- "$home/.engine-live.$$" "$home/engine-live"
   rm -f -- "$home/engine-versions/.lag-since"

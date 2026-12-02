@@ -436,6 +436,45 @@ function cliResumeMetadata(f) {
     overrides: [],
   };
 }
+
+test('the pin gate resumes all selected stages as one case set', () => {
+  const f = cliFixture();
+  try {
+    const configRoot = join(f.dir, 'config');
+    const casesDir = join(configRoot, 'eval/cases');
+    mkdirSync(casesDir, { recursive: true });
+    const selected = [];
+    const rows = [];
+    for (const stage of ['triage', 'advisor', 'implement', 'review', 'end-to-end']) {
+      const cases = ['triage', 'end-to-end'].includes(stage) ? [{ id: `${stage}-case` }] : [];
+      writeFileSync(join(casesDir, `${stage}.json`), JSON.stringify({ stage, cases }));
+      for (const c of cases) {
+        selected.push({ stage, c });
+        rows.push({ stage, caseId: c.id, run: 1, pass: true, failures: [] });
+      }
+    }
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const tree = execFileSync('git', ['rev-parse', `${sha}^{tree}`], { encoding: 'utf8' }).trim();
+    const evalHome = join(f.home, '.zenoforge/eval');
+    for (const label of ['accepted', 'pin-fixture']) mkdirSync(join(evalHome, label), { recursive: true });
+    writeFileSync(join(evalHome, 'accepted/results.json'), JSON.stringify({ label: 'accepted', results: rows }));
+    writeFileSync(join(evalHome, 'pin-fixture/results.json'), JSON.stringify({
+      label: 'pin-fixture', suiteSha: sha, caseSetSha: createHash('sha256').update(JSON.stringify(selected)).digest('hex'),
+      lessonFragmentSha: null, policy: JSON.parse(readFileSync(resolve('engine/model-policy.default.json'), 'utf8')),
+      overrides: [], results: rows,
+    }));
+    const report = join(f.dir, 'gate-report.json');
+    const result = spawnSync(process.execPath, [resolve('engine/eval/decision-gate.mjs'),
+      '--repo', resolve('.'), '--sha', sha, '--tree', tree, '--stages', 'triage,end-to-end',
+      '--baseline', 'accepted', '--label', 'pin-fixture', '--subset', '--output', report], {
+      encoding: 'utf8', env: { ...process.env, HOME: f.home, AGENT_HOME: join(f.home, '.zenoforge'),
+        ZF_CONFIG_ROOT: configRoot, ZF_PACK_DIR: '', ZF_ENGINE_DIR: resolve('engine') },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(readFileSync(report, 'utf8')).status, 'passed');
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
 const overlap = (events) => {
   let active = 0, max = 0;
   for (const line of readFileSync(events, 'utf8').split('\n').filter(Boolean)) { active += line === 'S' ? 1 : -1; max = Math.max(max, active); }

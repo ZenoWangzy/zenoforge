@@ -32,6 +32,9 @@ git -C "$engine_repo" commit -qm old
 old_engine=$(git -C "$engine_repo" rev-parse HEAD)
 cp "$repo_root/engine/engine-sync.sh" "$repo_root/engine/pin-build.sh" "$engine_repo/engine/"
 mkdir -p "$engine_repo/engine/mac-autopilot"
+mkdir -p "$engine_repo/engine/eval" "$engine_repo/engine/prompts"
+cp "$repo_root/engine/eval/decision-stages.sh" "$engine_repo/engine/eval/"
+printf 'candidate triage prompt\n' > "$engine_repo/engine/prompts/triage.md"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "${CANARY_CALLS:?}"\n' > "$engine_repo/engine/mac-autopilot/engine-canary.sh"
 chmod +x "$engine_repo/engine/engine-sync.sh" "$engine_repo/engine/pin-build.sh" "$engine_repo/engine/mac-autopilot/engine-canary.sh"
 git -C "$engine_repo" add .
@@ -124,15 +127,100 @@ mkdir -p "$converge_snapshot"
 cp -a "$snapshot/." "$converge_snapshot/"
 printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$new_engine" > "$converge_snapshot/build.json"
 printf '%s\n' "$new_engine" > "$state/engine-pin"
-if ! AGENT_HOME="$agent" ZF_STATE_HOME="$state" ZF_ENGINE_PIN_CONFIG_ROOT="$state/engine-pin-configs" ZF_BUILD_ENGINE= \
-  ZF_REPO_DIR="$converge_snapshot" ZF_CONFIG_ROOT="$converge_snapshot" ZF_PIN_PATH=1 ZF_PIN_BASE_ENGINE="$old_engine" \
-  ZF_LOCAL_CLONE="$engine_repo" HOOK_CALLED="$fixture/hook-called" CANARY_CALLS="$fixture/canary-calls" \
-  bash "$repo_root/engine/engine-sync.sh" --converge "$converge_snapshot" "$agent" >"$fixture/converge.log" 2>&1; then
-  cat "$fixture/converge.log" >&2
-  fail 'converge from a non-git pin snapshot failed'
+git -C "$engine_repo" checkout -q --detach "$old_engine"
+mkdir -p "$fixture/runtime" "$agent/eval/accepted-old"
+printf '{"results":[]}\n' > "$agent/eval/accepted-old/results.json"
+printf '{"%s":"accepted-old"}\n' "$old_engine" > "$agent/engine-versions/.eval-baselines.json"
+printf 'pass\n' > "$fixture/verdict"
+cat > "$fixture/gate.sh" <<'GATE'
+#!/usr/bin/env bash
+set -euo pipefail
+repo='' sha='' tree='' label='' baseline='' stages='' output=''
+while (($#)); do
+  case "$1" in
+    --repo) repo="$2"; shift 2 ;;
+    --sha) sha="$2"; shift 2 ;;
+    --tree) tree="$2"; shift 2 ;;
+    --label) label="$2"; shift 2 ;;
+    --baseline) baseline="$2"; shift 2 ;;
+    --stages) stages="$2"; shift 2 ;;
+    --output) output="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+[[ "$sha" == "$GATE_ENGINE" && "$(git -C "$repo" rev-parse HEAD)" == "$sha" ]]
+[[ "$(git -C "$repo" rev-parse "$sha^{tree}")" == "$tree" ]]
+[[ "$ZF_REPO_DIR" == "$repo" && "$ZF_ENGINE_DIR" == "$repo/engine" ]]
+[[ "$baseline" == accepted-old && "$stages" == triage,end-to-end ]]
+printf '%s\n' "$sha" >> "$GATE_CALLS"
+if [[ "$(cat "$GATE_VERDICT")" == pass ]]; then
+  printf '{"status":"passed","label":"%s","baseline":"%s"}\n' "$label" "$baseline" > "$output"
+else
+  printf '{"status":"failed","regressions":["triage/rejected"]}\n' > "$output"
 fi
+GATE
+chmod +x "$fixture/gate.sh"
+
+run_converge() {
+  local home="$1"
+  AGENT_HOME="$home" ZF_STATE_HOME="$state" ZF_ENGINE_PIN_CONFIG_ROOT="$state/engine-pin-configs" ZF_BUILD_ENGINE= \
+    ZF_REPO_DIR="$converge_snapshot" ZF_CONFIG_ROOT="$converge_snapshot" ZF_PIN_PATH=1 ZF_PIN_BASE_ENGINE="$new_engine" \
+    ZF_LOCAL_CLONE="$engine_repo" HOOK_CALLED="$fixture/hook-called" CANARY_CALLS="$fixture/canary-calls" \
+    MAC_AUTOPILOT_RUNTIME_DIR="$fixture/runtime" ZF_EVAL_GATE="$fixture/gate.sh" GATE_ENGINE="$new_engine" \
+    GATE_CALLS="$fixture/gate-calls" GATE_VERDICT="$fixture/verdict" \
+    bash "$repo_root/engine/engine-sync.sh" --converge "$converge_snapshot" "$home" >"$fixture/converge.log" 2>&1
+}
+
+wait_for_report() {
+  local home="$1" i
+  for i in $(seq 1 100); do
+    [[ -s "$home/engine-versions/.eval-on-pin-$version_id.report.json" ]] && return 0
+    sleep 0.1
+  done
+  cat "$fixture/converge.log" >&2
+  cat "$home/engine-versions/.eval-on-pin-$version_id.log" >&2 || :
+  fail 'the pin eval did not produce a report'
+}
+
+setup_live() {
+  local home="$1"
+  mkdir -p "$home/engine-versions/$old_engine/engine"
+  printf 'zenoforge_sha=%s\nid=%s\n' "$old_engine" "$old_engine" > "$home/engine-versions/$old_engine/BUILD-INFO"
+  printf 'supervisor_inbox_append_once() { printf "%%s\\n" "$2" >> "$AGENT_HOME/supervisor-inbox"; }\n' \
+    > "$home/engine-versions/$old_engine/engine/lib.sh"
+  ln -s "engine-versions/$old_engine/engine" "$home/engine-live"
+}
+
+if run_converge "$agent"; then fail 'pending eval did not hold converge'; fi
+[[ "$(readlink -e -- "$live")" == "$agent/engine-versions/$old_engine/engine" ]] || fail 'pending eval flipped engine-live'
+wait_for_report "$agent"
+run_converge "$agent" || { cat "$fixture/converge.log" >&2; fail 'passing eval did not converge'; }
 [[ ! -e "$fixture/hook-called" ]] || fail 'converge executed the snapshot VectA hook'
 live_now=$(readlink -e -- "$live")
 [[ "$live_now" == "$agent/engine-versions/${new_engine:0:12}-"*/engine ]] || fail "engine-live did not flip to the new version: $live_now"
+[[ "$(jq -r --arg id "$version_id" '.[$id]' "$agent/engine-versions/.eval-baselines.json")" == "pin-$version_id" ]] \
+  || fail 'passing eval did not record the accepted baseline'
 grep -Fq 'record-swap' "$fixture/canary-calls" || fail 'converge did not record the swap for the canary'
+
+missing_agent="$fixture/agent-missing"
+setup_live "$missing_agent"
+printf '{"status":"waiting-baseline"}\n' > "$missing_agent/engine-versions/.eval-on-pin-$version_id.json"
+run_converge "$missing_agent" || { cat "$fixture/converge.log" >&2; fail 'missing baseline held the pin'; }
+[[ "$(readlink -e -- "$missing_agent/engine-live")" == "$missing_agent/engine-versions/$version_id/engine" ]] \
+  || fail 'missing baseline did not flip engine-live'
+grep -Fq "EVAL-SKIP engine $version_id: accepted baseline" "$fixture/runtime/scheduler.log" \
+  || fail 'missing baseline did not log EVAL-SKIP'
+
+failed_agent="$fixture/agent-failed"
+setup_live "$failed_agent"
+mkdir -p "$failed_agent/eval/accepted-old"
+printf '{"results":[]}\n' > "$failed_agent/eval/accepted-old/results.json"
+printf '{"%s":"accepted-old"}\n' "$old_engine" > "$failed_agent/engine-versions/.eval-baselines.json"
+printf 'fail\n' > "$fixture/verdict"
+if run_converge "$failed_agent"; then fail 'pending rejection did not hold converge'; fi
+wait_for_report "$failed_agent"
+if run_converge "$failed_agent"; then fail 'rejected eval did not hold converge'; fi
+[[ "$(readlink -e -- "$failed_agent/engine-live")" == "$failed_agent/engine-versions/$old_engine/engine" ]] \
+  || fail 'rejected eval flipped engine-live'
+[[ -e "$failed_agent/engine-versions/.failed-$version_id" ]] || fail 'rejected eval did not mark the version id'
 printf 'pin-vecta-real-hook.test.sh: PASS\n'
