@@ -55,6 +55,9 @@ write_state() { # 用法: jqf ... "$1" | write_state "$1"   stdin=新内容 $1=�
       rm -f "$_t"
       return 1
     fi
+    if [[ -n "$factory_stage_rows" ]] && ! declare -F efficiency_metrics_append_rows >/dev/null; then
+      source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/efficiency-metrics-sink.sh" || say 'factory stage metrics sink unavailable'
+    fi
     if [[ -n "$factory_stage_rows" ]] && ! efficiency_metrics_append_rows "$factory_stage_rows"; then
       say 'factory stage transition metrics append failed after ledger commit'
     fi
