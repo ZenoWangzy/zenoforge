@@ -13,6 +13,28 @@ test('counts paired flips even with unchanged totals; regressions print first', 
   assert.equal(result.inconsistency.candidate.length, 0);
   assert.match(formatComparison(result).split('\n')[0], /pass→fail.*a/);
 });
+
+test('comparison emits a stable per-case score table with regression reasons', () => {
+  const before = { label: 'before', results: [
+    { stage: 'triage', caseId: 'z', run: 1, pass: true, score: 0.9 },
+    { stage: 'triage', caseId: 'a', run: 1, pass: true, score: 0.5 },
+  ] };
+  const after = { label: 'after', results: [
+    { stage: 'triage', caseId: 'a', run: 1, pass: true, score: 0.5 },
+    { stage: 'triage', caseId: 'z', run: 1, pass: false, score: 0.4, failures: ['missing guard'] },
+  ] };
+  const result = compareResults(before, after);
+  const repeated = compareResults({ ...before, results: [...before.results].reverse() }, { ...after, results: [...after.results].reverse() });
+  assert.deepEqual(result.caseVerdicts, [
+    { id: 'triage/a/1', caseId: 'a', baselineScore: 0.5, candidateScore: 0.5, delta: 0, regressionReason: 'none' },
+    { id: 'triage/z/1', caseId: 'z', baselineScore: 0.9, candidateScore: 0.4, delta: -0.5, regressionReason: 'missing guard' },
+  ]);
+  assert.deepEqual(result.caseVerdicts, repeated.caseVerdicts);
+  const output = formatComparison(result);
+  assert.match(output, /case \| baseline score \| candidate score \| delta \| regression reason/);
+  assert.match(output, /triage\/z\/1 \| 0\.9 \| 0\.4 \| -0\.5 \| missing guard/);
+});
+
 test('missing cases and repeats are unpaired, never an improvement', () => {
   const r = compareResults(fixture('a', [['x', 1, true]]), fixture('b', [['y', 1, true], ['y', 2, false]]));
   assert.equal(r.unpaired.length, 3);

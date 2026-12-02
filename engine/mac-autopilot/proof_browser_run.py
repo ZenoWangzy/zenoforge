@@ -32,6 +32,7 @@ def write_proof(path, fields):
         print(f"proof metrics JSON update failed: {error}", file=sys.stderr)
         return
     if not isinstance(proof, dict):
+        print("proof metrics JSON update failed: proof must be a JSON object", file=sys.stderr)
         return
     proof.update(fields)
     target = Path(path)
@@ -81,8 +82,9 @@ def record_run(started_ns, proof_path, sample_path, command):
         exit_code = 127
     run_ms = round(max(0, time.monotonic_ns() - run_started_ns) / 1_000_000, 3)
     completed_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    record = {"completed_at": completed_at, "lock_wait_ms": lock_wait_ms, "run_ms": run_ms}
-    write_proof(proof_path, {"lock_wait_ms": lock_wait_ms, "run_ms": run_ms})
+    record = {"completed_at": completed_at, "lock_wait_ms": lock_wait_ms, "run_ms": run_ms,
+              "exit_code": exit_code}
+    write_proof(proof_path, {"lock_wait_ms": lock_wait_ms, "run_ms": run_ms, "exit_code": exit_code})
     append_sample(Path(sample_path), record)
     return exit_code
 

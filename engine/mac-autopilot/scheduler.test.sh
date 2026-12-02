@@ -17,7 +17,9 @@ worker_command="$script_dir/scheduler.d/worker-command.sh"
 worker_harvest="$script_dir/scheduler.d/harvest-workers.sh"
 harvest_collect="$script_dir/scheduler.d/harvest-collect.sh"
 dispatch_lane="$script_dir/scheduler.d/dispatch.sh"
-scheduler_sources=("$scheduler" "$script_dir"/scheduler.d/*.sh)
+# Test files are fixtures, not scheduler code: #2262 put .history[-1].stage="token-park" in dead-park-exit.test.sh and the stage guard read it as a scheduler write.
+scheduler_sources=("$scheduler")
+for scheduler_src in "$script_dir"/scheduler.d/*.sh; do [[ $scheduler_src == *.test.sh ]] || scheduler_sources+=("$scheduler_src"); done
 template="$script_dir/config.template.json"
 tick_template="$test_env_root/tick-config.template.json"
 jq '.engine.worker_tasks_max=0' "$template" > "$tick_template"
@@ -6852,7 +6854,8 @@ sched_run_case glm_share_unknown_quota_fails_to_codex
 sched_case_glm_share_hard_after_two_failed_repairs() {
   new_tick_fixture glm-share-hard-tier
   glm_share_fixture
-  local unit u selected
+  local unit u selected MODEL_POLICY_DEFAULT="$TF/allowed-model-policy.json"
+  command jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$repo_root/engine/model-policy.default.json" > "$MODEL_POLICY_DEFAULT"
   unit='issue-6351'
   command jq -n --arg id "$unit" '{units:[{id:$id,issue:6351,stage:"repair-pending",history:[
     {stage:"advisor-ruling"},

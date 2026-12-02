@@ -30,6 +30,10 @@ dispatch_pending_pass() { gh api /repos/example/repo/pulls; }
 gh() {
   printf '%s\n' "$*" >> "$GH_CALLS"
   : > "$GH_ENTERED"
+  if [[ "${LOCK_WINDOW_MODE:-sleep}" == ledger-free ]]; then
+    [[ ! -d "$SCHED_LOCK" ]] || fail 'dispatch held the ledger lock during a GitHub call'
+    return 0
+  fi
   if [[ "${LOCK_WINDOW_MODE:-sleep}" == step-free ]]; then
     flock -n "$STEP_LOCK" true || fail 'tick-step path held the step lock during a GitHub call'
     return 0
@@ -80,4 +84,9 @@ tick_step_lock_run dispatch_pending tick_step_execute dispatch_pending
 [[ "$(wc -l < "$GH_CALLS" | tr -d ' ')" == 2 ]] || fail 'tick-step census and dispatch did not both use the GitHub stub'
 flock -n "$STEP_LOCK" true || fail 'tick-step path left the step lock held after GitHub work'
 flock -n "$A/.tick-step-dispatch_pending-pass.lock" true || fail 'tick-step path left the pass lease held after dispatch'
+
+acquire_scheduler_lock || fail 'could not acquire the ledger lock for the dispatch pass'
+LOCK_WINDOW_MODE=ledger-free dispatch_pending true
+[[ "${SCHED_LOCK_HELD:-false}" == true && -d "$SCHED_LOCK" ]] || fail 'dispatch did not reacquire the ledger lock after GitHub work'
+release_scheduler_lock
 printf 'dispatch-step-lock-window.test.sh: pass\n'
