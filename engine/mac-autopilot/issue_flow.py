@@ -472,7 +472,7 @@ def build_report(repo, issues, pulls, worker_events, efficiency_events, units=No
     items.sort(key=lambda row: (row.get("closed_at") or row.get("created_at") or "", row["issue"]), reverse=True)
     weeks = {"current": _weekly_summary(items, current_start, now + timedelta(microseconds=1), source_complete),
              "previous": _weekly_summary(items, previous_start, current_start, source_complete)}
-    return {"schema": "zf-issue-flow/v1", "repo": repo, "as_of": iso_time(now), "fetched_at": fetched_at,
+    return {"schema": "zf-issue-flow/v2", "repo": repo, "as_of": iso_time(now), "fetched_at": fetched_at,
             "source_complete": bool(source_complete), "source_error": source_error,
             "period_labels": {"current": "本周（近七天）", "previous": "前一周（此前七天）"},
             "weeks": weeks, "items": items,
@@ -508,7 +508,8 @@ def _read_cache(path, repo, now):
 
 def _load_cache(path, repo, now):
     value = _read_cache(path, repo, now)
-    if value and isinstance(value.get("issues"), list) and isinstance(value.get("pulls"), list):
+    if (value and value.get("issue_history_version") == issue_flow_sources.ISSUE_HISTORY_VERSION
+            and isinstance(value.get("issues"), list) and isinstance(value.get("pulls"), list)):
         return value
     return None
 
@@ -516,7 +517,7 @@ def _load_cache(path, repo, now):
 def _load_report_cache(path, repo, now):
     value = _read_cache(path, repo, now)
     report = value.get("report") if value else None
-    if isinstance(report, dict) and report.get("schema") == "zf-issue-flow/v1" \
+    if isinstance(report, dict) and report.get("schema") == "zf-issue-flow/v2" \
             and report.get("repo") == repo and isinstance(value.get("html"), str):
         return value
     return None

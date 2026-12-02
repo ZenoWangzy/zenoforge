@@ -113,7 +113,7 @@ class IssueFlowIntegration(unittest.TestCase):
         ]
 
         source_data = {"repo": repo, "fetched_epoch": now.timestamp(), "fetched_at": "2026-12-02T12:00:00Z",
-                       "issues": issues, "pulls": pulls, "limited": False}
+                       "issues": issues, "pulls": pulls, "limited": False, "issue_history_version": 3}
         output = StringIO()
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(issue_flow_sources, "fetch_sources", return_value=source_data), \
@@ -211,8 +211,11 @@ class IssueFlowIntegration(unittest.TestCase):
 
     def test_fetch_sources_includes_closed_issues_older_than_two_weeks(self):
         repo = "ZenoWangzy/zenoforge"
-        issue = {"repo": repo, "number": 2010, "state": "CLOSED", "closedAt": "2026-10-02T08:00:00Z"}
-        first = {"repo": repo, "number": 2011, "state": "OPEN", "createdAt": "2026-10-01T00:00:00Z"}
+        no_closed_pulls = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
+        issue = {"repo": repo, "number": 2010, "state": "CLOSED", "closedAt": "2026-10-02T08:00:00Z",
+                 "closedByPullRequestsReferences": no_closed_pulls}
+        first = {"repo": repo, "number": 2011, "state": "OPEN", "createdAt": "2026-10-01T00:00:00Z",
+                 "closedByPullRequestsReferences": no_closed_pulls}
         commands = []
 
         def run_gh(command, **_kwargs):
@@ -235,12 +238,60 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual({row["number"] for row in sources["issues"]}, {2010, 2011})
         self.assertTrue(sources["issue_history_initialized"])
         self.assertTrue(sources["issue_history_complete"])
+        self.assertEqual(sources["issue_history_version"], 3)
+
+    def test_fetch_sources_paginates_closed_pull_references(self):
+        repo = "ZenoWangzy/zenoforge"
+        repo_identity = {"name": "zenoforge", "owner": {"login": "ZenoWangzy"}}
+        first_references = [{"number": number, "url": f"https://github.com/ZenoWangzy/zenoforge/pull/{number}",
+                             "repository": repo_identity} for number in range(1, 101)]
+        last_reference = {"number": 101, "url": "https://github.com/ZenoWangzy/zenoforge/pull/101",
+                          "repository": repo_identity}
+        commands = []
+
+        def run_gh(command, **_kwargs):
+            commands.append(command)
+            if command[:3] == ["gh", "api", "graphql"]:
+                if "number=2100" in command:
+                    issue_payload = {"number": 2100, "closedByPullRequestsReferences": {
+                        "nodes": [last_reference], "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+                    payload = {"data": {"repository": {"issue": issue_payload}}}
+                else:
+                    issue = {"number": 2100, "state": "CLOSED", "createdAt": "2026-10-01T00:00:00Z",
+                             "closedAt": "2026-10-02T00:00:00Z", "closedByPullRequestsReferences": {
+                                 "nodes": first_references,
+                                 "pageInfo": {"hasNextPage": True, "endCursor": "ref-cursor-1"}}}
+                    page = {"totalCount": 1, "nodes": [issue],
+                            "pageInfo": {"hasNextPage": False, "endCursor": None}}
+                    payload = {"data": {"repository": {"issues": page}}}
+            else:
+                payload = []
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload))
+
+        with patch.object(issue_flow_sources.gh_caller, "run_gh", side_effect=run_gh):
+            sources = issue_flow_sources.fetch_sources(repo, datetime(2026, 12, 2, tzinfo=timezone.utc))
+
+        reference_pages = [command for command in commands if command[:3] == ["gh", "api", "graphql"]
+                           and "number=2100" in command]
+        self.assertEqual(len(reference_pages), 1)
+        history_query = next(value for command in commands if command[:3] == ["gh", "api", "graphql"]
+                             and "number=2100" not in command for value in command if value.startswith("query="))
+        references_query = next(value for value in reference_pages[0] if value.startswith("query="))
+        self.assertIn("includeClosedPrs: true", history_query)
+        self.assertIn("includeClosedPrs: true", references_query)
+        references = issue_flow_sources.closed_pull_references(sources["issues"], repo)[2100]
+        self.assertEqual(set(references), set(range(1, 102)))
 
     def test_fetch_sources_reuses_closed_history_and_refreshes_recent_closures(self):
         repo = "ZenoWangzy/zenoforge"
-        old = {"repo": repo, "number": 2010, "state": "CLOSED", "closedAt": "2026-10-02T08:00:00Z"}
+        old_reference = {"number": 6100, "url": "https://github.com/ZenoWangzy/zenoforge/pull/6100",
+                         "repository": {"name": "zenoforge", "owner": {"login": "ZenoWangzy"}}}
+        old = {"repo": repo, "number": 2010, "state": "CLOSED", "closedAt": "2026-10-02T08:00:00Z",
+               "closedByPullRequestsReferences": {"nodes": [old_reference],
+                                                   "pageInfo": {"hasNextPage": False, "endCursor": None}}}
         recent = {"repo": repo, "number": 2071, "state": "CLOSED", "closedAt": "2026-12-01T08:00:00Z"}
-        previous = {"issues": [old], "issue_history_initialized": True, "issue_history_complete": True}
+        previous = {"issues": [old], "issue_history_initialized": True, "issue_history_complete": True,
+                    "issue_history_version": 3}
         commands = []
 
         def run_gh(command, **_kwargs):
@@ -259,6 +310,28 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertFalse(any(command[:3] == ["gh", "api", "graphql"] for command in commands))
         self.assertEqual({row["number"] for row in sources["issues"]}, {2010, 2071})
         self.assertTrue(sources["issue_history_complete"])
+        references = issue_flow_sources.closed_pull_references(sources["issues"], repo)
+        self.assertEqual(set(references[2010]), {6100})
+
+    def test_load_report_document_refreshes_old_reference_cache_schema(self):
+        repo = "ZenoWangzy/zenoforge"
+        now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+        previous = {"repo": repo, "fetched_epoch": now.timestamp(), "fetched_at": "2026-12-02T12:00:00Z",
+                    "issues": [], "pulls": [], "limited": False, "issue_history_complete": True,
+                    "issue_history_version": 2}
+        refreshed = {**previous, "issue_history_version": 3}
+        old_report = {"repo": repo, "fetched_epoch": now.timestamp(), "report": {
+            "schema": "zf-issue-flow/v1", "repo": repo}, "html": "old"}
+
+        with tempfile.TemporaryDirectory() as home:
+            issue_flow._write_cache(issue_flow._cache_path(home, repo, "sources"), previous)
+            issue_flow._write_cache(issue_flow._cache_path(home, repo, "report"), old_report)
+            with patch.object(issue_flow_sources, "fetch_sources", return_value=refreshed) as fetch_sources, \
+                    patch.object(issue_flow_index, "read_events", return_value=([], [])):
+                document = issue_flow._load_report_document(home, repo, now, units=[])
+
+        fetch_sources.assert_called_once_with(repo, now, previous)
+        self.assertEqual(document["report"]["schema"], "zf-issue-flow/v2")
 
     @staticmethod
     def worker(repo, issue, event_id, start, end):
