@@ -3,11 +3,19 @@
 # repo、commit-pinned 版本与过渡期的旧 autopi 副本都可 source；
 # 环境变量显式给出的路径优先（测试与 systemd 单元用）。
 _ap_here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-# Only an immutable deployed engine has deploy.env. Ordinary and pinned the product checkouts must keep
-# ZF_ENGINE_DIR unset so the scheduler continues to resolve its helpers from the live checkout.
-if [[ -f "$_ap_here/../deploy.env" ]]; then
+_ap_factory_config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
+if [[ -f "$_ap_here/../deploy.env" || -n "${ZF_FACTORY_NAME:-}" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || -e "$_ap_factory_config_file" ]]; then
+  _ap_engine_dir_was_set="${ZF_ENGINE_DIR+x}"
+  _ap_engine_dir_value="${ZF_ENGINE_DIR-}"
   source "$_ap_here/../config.sh"
+  if [[ -z "$_ap_engine_dir_was_set" ]]; then unset ZF_ENGINE_DIR; else ZF_ENGINE_DIR="$_ap_engine_dir_value"; fi
+  zf_factory_resolve || return $?
+else
+  ZF_FACTORY_NAME=default
+  ZF_FACTORY_CONFIGURED=0
+  export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
 fi
+unset _ap_factory_config_file _ap_engine_dir_was_set _ap_engine_dir_value
 if [[ -z "${MAC_AUTOPILOT_ROOT:-}" ]]; then
   case "$_ap_here" in
     */.scratch-supervisor/autopi-versions/*/engine/mac-autopilot) MAC_AUTOPILOT_ROOT="${_ap_here%/.scratch-supervisor/autopi-versions/*}" ;;
@@ -16,8 +24,13 @@ if [[ -z "${MAC_AUTOPILOT_ROOT:-}" ]]; then
     *) MAC_AUTOPILOT_ROOT="${ZF_REPO_DIR:-$_ap_here}" ;; # engine outside the target checkout: the target is ZF_REPO_DIR
   esac
 fi
-MAC_AUTOPILOT_SUPERVISOR_DIR="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$MAC_AUTOPILOT_ROOT/.scratch-supervisor}"
-MAC_AUTOPILOT_RUNTIME_DIR="${MAC_AUTOPILOT_RUNTIME_DIR:-$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi}"
+if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+  MAC_AUTOPILOT_SUPERVISOR_DIR="$ZF_FACTORY_STATE_ROOT/.scratch-supervisor"
+  MAC_AUTOPILOT_RUNTIME_DIR="$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi"
+else
+  MAC_AUTOPILOT_SUPERVISOR_DIR="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$MAC_AUTOPILOT_ROOT/.scratch-supervisor}"
+  MAC_AUTOPILOT_RUNTIME_DIR="${MAC_AUTOPILOT_RUNTIME_DIR:-$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi}"
+fi
 export MAC_AUTOPILOT_ROOT MAC_AUTOPILOT_SUPERVISOR_DIR MAC_AUTOPILOT_RUNTIME_DIR
 # Linux/systemd keeps its existing PATH; macOS resolves the GNU toolchain before the shared process helpers load.
 source "$_ap_here/../platform-env.sh"; platform_require
