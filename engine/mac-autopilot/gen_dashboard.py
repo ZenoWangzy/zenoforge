@@ -3,7 +3,7 @@
 import json, os, glob, time, subprocess, calendar, re, sys
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live
+import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live, issue_flow
 import coordination_observer, dashboard_budget
 import ledger_history
 import repo_identity
@@ -1106,7 +1106,7 @@ pause_states = dashboard_factory_live.read_pause_states(line_pause_file, os.path
 source_freshness = dashboard_source_freshness.read_sources(A, dashboard_now, cfg.get("tick_seconds"), (dashboard_pause or {}).get("since"), factory_pause_state["paused"] is True); advisor_loop = front.get("advisor_loop"); add_fetch_meta(advisor_loop, source_freshness["units"]["fetched_at"], source_freshness["units"]["window_s"]) if isinstance(advisor_loop, dict) else None
 factory_live = dashboard_factory_live.read_live(factory_home, dashboard_now, today_text, session_date_of); engine_live = {"pin": dashboard_factory_live.engine_live_pin(AGENT_HOME), "fetched_at": utc_at(dashboard_now)}; front.update(fetched_at=(front.get("github") or {}).get("fetched_at"), stale=bool((front.get("github") or {}).get("stale")), freshness_window_s=(front.get("github") or {}).get("freshness_window_s", FRONT_CACHE_SECONDS))
 ci_live.update(fetched_at=source_freshness["ci_live"]["fetched_at"], freshness_window_s=source_freshness["ci_live"]["window_s"], stale=source_freshness["ci_live"]["stale"]); station_data = read_json(f"{A}/station-health.json") or {}; station_data.update(fetched_at=source_freshness["stations"]["fetched_at"], freshness_window_s=source_freshness["stations"]["window_s"], stale=source_freshness["stations"]["stale"])
-factory_repo = os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or engine_repo; repo_sections = dashboard_repos.sections(os.environ.get("ZF_DASHBOARD_REPOS"), os.environ.get("ZF_REPO", ""), engine_repo, live_workers_data.get("items") or [], front, lambda repo: front_github_stages(front_now, repo), factory_live=factory_live, factory_repo=factory_repo)
+factory_repo = os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or engine_repo; repo_sections = dashboard_repos.sections(os.environ.get("ZF_DASHBOARD_REPOS"), os.environ.get("ZF_REPO", ""), engine_repo, live_workers_data.get("items") or [], front, lambda repo: front_github_stages(front_now, repo), factory_live=factory_live, factory_repo=factory_repo); issue_flow_view = issue_flow.dashboard_view(issue_flow.load_report(AGENT_HOME, issue_flow.ZENOFORGE_REPO, dashboard_now, units)) if factory_repo == issue_flow.ZENOFORGE_REPO else None; issue_flow_data = issue_flow_view["report"] if issue_flow_view else None; issue_flow_html = issue_flow_view["html"] if issue_flow_view else ""
 
 data = {
     "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -1118,7 +1118,7 @@ data = {
     "live_workers": live_workers_data,
     "factory": factory_data, "founder_reqs": founder_data,
     "units": units, "workers": wl, "release": release, "cost": cost_data, "cost_ledger": cost_ledger,
-    "traffic": traffic, "front": front, "stations": station_data,
+    "traffic": traffic, "front": front, "stations": station_data, "issue_flow": issue_flow_data, "issue_flow_html": issue_flow_html,
     "release_train": release_train_state,
     "config": {
         "models": cfg["models"], "max_workers": cfg["max_workers"],

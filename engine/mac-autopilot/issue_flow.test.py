@@ -1,0 +1,104 @@
+import unittest
+from datetime import datetime, timezone
+
+import issue_flow
+
+
+class IssueFlowIntegration(unittest.TestCase):
+    def test_daily_and_dashboard_share_repo_scoped_ticket_flow(self):
+        repo = "ZenoWangzy/zenoforge"
+        now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+        issues = [
+            {"repo": repo, "number": 2047, "title": "current closed", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2047", "state": "CLOSED", "createdAt": "2026-11-30T00:00:00Z", "closedAt": "2026-11-30T08:00:00Z"},
+            {"repo": "team/other", "number": 2047, "title": "other repo", "url": "https://github.com/team/other/issues/2047", "state": "CLOSED", "createdAt": "2026-11-28T00:00:00Z", "closedAt": "2026-11-28T04:00:00Z"},
+            {"repo": repo, "number": 2020, "title": "previous closed", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2020", "state": "CLOSED", "createdAt": "2026-11-22T00:00:00Z", "closedAt": "2026-11-22T09:00:00Z"},
+            {"repo": repo, "number": 2048, "title": "missing creation", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2048", "state": "CLOSED", "createdAt": None, "closedAt": "2026-11-29T12:00:00Z"},
+            {"repo": repo, "number": 2050, "title": "missing worker start", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2050", "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T10:00:00Z"},
+            {"repo": repo, "number": 2049, "title": "still open", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2049", "state": "OPEN", "createdAt": "2026-12-01T00:00:00Z", "closedAt": None},
+        ]
+        pulls = [
+            {"repo": repo, "number": 7047, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7047", "createdAt": "2026-11-30T04:00:00Z", "mergedAt": "2026-11-30T07:00:00Z", "closingIssuesReferences": [{"number": 2047}]},
+            {"repo": "team/other", "number": 7047, "url": "https://github.com/team/other/pull/7047", "createdAt": "2026-11-28T02:00:00Z", "mergedAt": "2026-11-28T03:00:00Z", "closingIssuesReferences": [{"number": 2047}]},
+            {"repo": repo, "number": 7020, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7020", "createdAt": "2026-11-22T03:00:00Z", "mergedAt": "2026-11-22T07:00:00Z", "closingIssuesReferences": [{"number": 2020}]},
+            {"repo": repo, "number": 7048, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7048", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T06:00:00Z", "closingIssuesReferences": [{"number": 2048}]},
+            {"repo": repo, "number": 7050, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7050", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T07:00:00Z", "closingIssuesReferences": [{"number": 2050}]},
+        ]
+        workers = [
+            self.worker(repo, 2047, "run-a", "2026-11-30T00:30:00Z", "2026-11-30T02:00:00Z"),
+            self.worker(repo, 2047, "run-b", "2026-11-30T01:00:00Z", "2026-11-30T03:00:00Z"),
+            self.worker("team/other", 2047, "other-run", "2026-11-28T00:15:00Z", "2026-11-28T05:00:00Z"),
+            self.worker(repo, 2020, "previous-run", "2026-11-22T01:00:00Z", "2026-11-22T02:00:00Z"),
+            self.worker(repo, 2048, "missing-created-run", "2026-11-29T01:00:00Z", "2026-11-29T02:00:00Z"),
+            self.worker(repo, 2050, "missing-start-run", None, "2026-11-29T02:00:00Z"),
+            self.worker(repo, 2049, "open-run", "2026-12-01T01:00:00Z", "2026-12-01T02:00:00Z"),
+        ]
+        merges = [
+            {"repo": repo, "event_type": "merged", "issue": number, "pr_number": str(pr), "ts": merged}
+            for number, pr, merged in [
+                (2047, 7047, "2026-11-30T07:00:00Z"),
+                (2020, 7020, "2026-11-22T07:00:00Z"),
+                (2048, 7048, "2026-11-29T06:00:00Z"),
+                (2050, 7050, "2026-11-29T07:00:00Z"),
+            ]
+        ]
+
+        report = issue_flow.build_report(repo, issues, pulls, workers, merges, now=now)
+        items = {row["issue"]: row for row in report["items"]}
+        current = report["weeks"]["current"]
+        previous = report["weeks"]["previous"]
+
+        self.assertEqual(set(items), {2047, 2020, 2048, 2050, 2049})
+        self.assertEqual(items[2047]["segments"]["created_to_first_worker"]["seconds"], 1800)
+        self.assertEqual(items[2047]["segments"]["first_worker_to_pr"]["seconds"], 12600)
+        self.assertEqual(items[2047]["segments"]["pr_to_merge"]["seconds"], 10800)
+        self.assertEqual(items[2047]["segments"]["merge_to_closed"]["seconds"], 3600)
+        self.assertEqual(items[2047]["active_seconds"], 9000)
+        self.assertEqual(items[2047]["total_seconds"], 28800)
+        self.assertEqual(items[2047]["flow_efficiency_pct"], 31.25)
+        self.assertEqual(items[2048]["segments"]["created_to_first_worker"]["seconds"], None)
+        self.assertEqual(items[2048]["flow_efficiency_pct"], None)
+        self.assertEqual(items[2050]["segments"]["created_to_first_worker"]["seconds"], None)
+        self.assertEqual(items[2050]["active_seconds"], None)
+        self.assertEqual(items[2049]["segments"]["pr_to_merge"]["seconds"], None)
+        self.assertEqual(items[2049]["flow_efficiency_pct"], None)
+        self.assertEqual(current["closed_tickets"], 3)
+        self.assertEqual(current["metrics"]["created_to_first_worker"]["sample_count"], 1)
+        self.assertEqual(current["metrics"]["created_to_first_worker"]["coverage_pct"], 33.3)
+        self.assertEqual(current["metrics"]["flow_efficiency"]["p50_pct"], 31.25)
+        self.assertEqual(current["metrics"]["flow_efficiency"]["p90_pct"], 31.25)
+        self.assertEqual(current["metrics"]["flow_efficiency"]["sample_count"], 1)
+        self.assertEqual(previous["closed_tickets"], 1)
+        self.assertEqual(previous["metrics"]["created_to_first_worker"]["p50_seconds"], 3600)
+        self.assertEqual(previous["metrics"]["flow_efficiency"]["p50_pct"], 11.11)
+        self.assertEqual(previous["metrics"]["flow_efficiency"]["p90_pct"], 11.11)
+
+        daily = issue_flow.daily_view(report)
+        dashboard = issue_flow.dashboard_view(report)
+        self.assertEqual(daily["html"], dashboard["html"])
+        self.assertIn("历史代理值 10.76%", daily["summary"])
+        self.assertIn("工人运行账", daily["html"])
+        self.assertIn("拉取请求创建时间", daily["html"])
+        self.assertIn("未知", daily["html"])
+        self.assertIn("/issues/2047", daily["html"])
+        self.assertNotIn("/team/other/", daily["html"])
+
+    @staticmethod
+    def worker(repo, issue, event_id, start, end):
+        row = {
+            "schema_version": 1,
+            "record_type": "event",
+            "event_type": "unit-end",
+            "event_id": event_id,
+            "repo": repo,
+            "ts": end,
+            "host": "fixture",
+            "unit": {"key": event_id, "stage": "implement"},
+            "tickets": [issue],
+        }
+        if start is not None:
+            row["start_ts"] = start
+        return row
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,681 @@
+#!/usr/bin/env python3
+import hashlib
+import html
+import json
+import math
+import os
+import re
+import subprocess
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import gh_caller
+import ledger_history
+import roi_ledger
+import roi_rollup
+
+
+ZENOFORGE_REPO = "ZenoWangzy/zenoforge"
+CACHE_TTL_SECONDS = 900
+METRICS = (
+    ("created_to_first_worker", "工单创建到首个工作工人", "seconds"),
+    ("first_worker_to_pr", "首个工作工人到拉取请求创建", "seconds"),
+    ("pr_to_merge", "拉取请求创建到合并", "seconds"),
+    ("merge_to_closed", "合并到工单关闭", "seconds"),
+    ("flow_efficiency", "流动效率", "percent"),
+)
+SEGMENTS = tuple((key, label) for key, label, _ in METRICS[:4])
+
+
+def parse_time(value):
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            parsed = datetime.fromtimestamp(value, timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+    elif isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def iso_time(value):
+    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if value else None
+
+
+def issue_number(value):
+    if type(value) is int and value > 0:
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value):
+        return int(value)
+    return None
+
+
+def _repo_matches(row, repo, api_scoped=False):
+    value = row.get("repo")
+    return value == repo if value is not None else api_scoped
+
+
+def _source(label, url=None, detail=None):
+    result = {"label": label}
+    if isinstance(url, str) and url.startswith("https://"):
+        result["url"] = url
+    if isinstance(detail, str) and detail:
+        result["detail"] = detail
+    return result
+
+
+def _point(at, source, reason):
+    return {"at": at, "source": source, "reason": reason if at is None else None}
+
+
+def _issue_references(pull):
+    refs = pull.get("closingIssuesReferences")
+    if isinstance(refs, dict):
+        refs = refs.get("nodes")
+    if not isinstance(refs, list):
+        return set()
+    return {number for ref in refs if isinstance(ref, dict)
+            if (number := issue_number(ref.get("number"))) is not None}
+
+
+def _percentile(values, fraction):
+    if not values:
+        return None
+    ordered = sorted(float(value) for value in values)
+    position = (len(ordered) - 1) * fraction
+    low = math.floor(position)
+    high = math.ceil(position)
+    value = ordered[low] if low == high else ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+    return round(value, 3)
+
+
+def _duration(start, end):
+    if start is None or end is None:
+        return None
+    if end < start:
+        return None
+    return round((end - start).total_seconds(), 3)
+
+
+def _merge_intervals(intervals):
+    if not intervals:
+        return None
+    ordered = sorted(intervals)
+    start, end = ordered[0]
+    seconds = 0.0
+    for next_start, next_end in ordered[1:]:
+        if next_start <= end:
+            end = max(end, next_end)
+        else:
+            seconds += (end - start).total_seconds()
+            start, end = next_start, next_end
+    seconds += (end - start).total_seconds()
+    return round(seconds, 3)
+
+
+def _ticket_numbers(values):
+    if not isinstance(values, list):
+        return set()
+    return {number for value in values if (number := issue_number(value)) is not None}
+
+
+def _unit_pr_history(units, repo):
+    result = {}
+    for unit in (units if isinstance(units, list) else []):
+        if not isinstance(unit, dict) or not _repo_matches(unit, repo, api_scoped=True):
+            continue
+        number = issue_number(unit.get("issue"))
+        if number is None:
+            continue
+        entries = result.setdefault(number, {})
+        pr_number = issue_number(unit.get("pr"))
+        if pr_number is not None:
+            entries.setdefault(pr_number, {"number": pr_number, "url": None, "created": None,
+                                           "merged": None, "created_source": None, "merged_source": None})
+        for event in unit.get("history") or []:
+            if not isinstance(event, dict):
+                continue
+            stage = event.get("stage")
+            at = parse_time(event.get("at"))
+            result_text = event.get("result") or ""
+            match = re.search(r"\bPR#([1-9][0-9]*)\b", result_text) if isinstance(result_text, str) else None
+            event_pr = issue_number(match.group(1)) if match else pr_number
+            if event_pr is None:
+                continue
+            entry = entries.setdefault(event_pr, {"number": event_pr, "url": None, "created": None,
+                                                   "merged": None, "created_source": None, "merged_source": None})
+            if stage == "pr-opened" and at and (entry["created"] is None or at < entry["created"]):
+                entry["created"] = at
+                entry["created_source"] = _source("工人单元历史中的拉取请求创建记录")
+            if stage in ("merged", "pr-merged") and at and (entry["merged"] is None or at < entry["merged"]):
+                entry["merged"] = at
+                entry["merged_source"] = _source("工人单元合并记录")
+    return result
+
+
+def _issue_records(issues, repo):
+    result = {}
+    for raw in (issues if isinstance(issues, list) else []):
+        if not isinstance(raw, dict) or not _repo_matches(raw, repo, api_scoped=True):
+            continue
+        number = issue_number(raw.get("number"))
+        if number is None:
+            continue
+        current = result.setdefault(number, {"number": number, "title": "", "url": None, "state": "UNKNOWN",
+                                             "created": None, "closed": None})
+        for source_key, target_key in (("title", "title"), ("url", "url"), ("state", "state")):
+            if isinstance(raw.get(source_key), str) and raw[source_key]:
+                current[target_key] = raw[source_key]
+        created = parse_time(raw.get("createdAt"))
+        closed = parse_time(raw.get("closedAt"))
+        if created:
+            current["created"] = created
+        if str(raw.get("state") or "").upper() == "OPEN":
+            current["closed"] = None
+        elif closed:
+            current["closed"] = closed
+            current["state"] = "CLOSED"
+    return result
+
+
+def _event_records(events, repo, now):
+    workers = {}
+    merges = {}
+    closes = {}
+    for row in (events if isinstance(events, list) else []):
+        if not isinstance(row, dict) or row.get("repo") != repo:
+            continue
+        kind = row.get("event_type")
+        if kind == "unit-end":
+            numbers = _ticket_numbers(row.get("tickets"))
+            at = parse_time(row.get("ts"))
+            if at and at <= now:
+                for number in numbers:
+                    workers.setdefault(number, []).append(row)
+        elif kind == "merged":
+            number = issue_number(row.get("issue"))
+            at = parse_time(row.get("ts"))
+            if number is not None and at and at <= now:
+                merges.setdefault(number, []).append({"at": at, "pr_number": issue_number(row.get("pr_number")),
+                                                       "source": _source("合并事件账本")})
+        elif kind in ("ticket-closed", "github-closed"):
+            number = issue_number(row.get("issue"))
+            at = parse_time(row.get("ts"))
+            if number is not None and at and at <= now:
+                closes.setdefault(number, []).append({"at": at, "source": _source("工单关闭事件账本")})
+    return workers, merges, closes
+
+
+def _pull_records(pulls, repo, unit_history, merge_events):
+    by_issue = {}
+    for raw in (pulls if isinstance(pulls, list) else []):
+        if not isinstance(raw, dict) or not _repo_matches(raw, repo, api_scoped=True):
+            continue
+        number = issue_number(raw.get("number"))
+        if number is None:
+            continue
+        created = parse_time(raw.get("createdAt"))
+        merged = parse_time(raw.get("mergedAt"))
+        entry = {"number": number, "url": raw.get("url"), "created": created, "merged": merged,
+                 "created_source": _source("拉取请求创建时间", raw.get("url")),
+                 "merged_source": _source("拉取请求合并时间", raw.get("url"))}
+        for issue in _issue_references(raw):
+            by_issue.setdefault(issue, {})[number] = entry.copy()
+    for issue, entries in unit_history.items():
+        for pr_number, entry in entries.items():
+            by_issue.setdefault(issue, {}).setdefault(pr_number, entry.copy())
+    for issue, rows in merge_events.items():
+        for row in rows:
+            pr_number = row.get("pr_number")
+            if pr_number is not None:
+                entry = by_issue.setdefault(issue, {}).setdefault(
+                    pr_number, {"number": pr_number, "url": None, "created": None, "merged": None,
+                                "created_source": None, "merged_source": None})
+                if entry["merged"] is None or row["at"] < entry["merged"]:
+                    entry["merged"] = row["at"]
+                    entry["merged_source"] = row["source"]
+    return by_issue
+
+
+def _event_merge_candidates(issue, pulls, merge_events):
+    rows = []
+    for pull in pulls.get(issue, {}).values():
+        if pull.get("merged"):
+            rows.append({"at": pull["merged"], "source": pull.get("merged_source"), "pr_number": pull["number"]})
+    rows.extend(merge_events.get(issue, []))
+    unique = {}
+    for row in rows:
+        unique[(row["at"], row.get("pr_number"))] = row
+    return sorted(unique.values(), key=lambda row: row["at"])
+
+
+def _worker_evidence(rows, issue, now, created, closed):
+    intervals = []
+    starts = []
+    uncertain = False
+    for row in rows:
+        numbers = _ticket_numbers(row.get("tickets"))
+        if issue not in numbers:
+            continue
+        if len(numbers) != 1:
+            uncertain = True
+            continue
+        start, end = parse_time(row.get("start_ts")), parse_time(row.get("ts"))
+        if start is None or end is None or start > end or end > now:
+            uncertain = True
+            continue
+        if (created and start < created) or (closed and end > closed):
+            uncertain = True
+            continue
+        intervals.append((start, end))
+        starts.append((start, row))
+    if not intervals or uncertain:
+        first = _point(None, None, "工人起止时间缺失或工单关联不确定")
+        active = None
+        active_reason = "工人实际运行区间缺失或归属不确定"
+    else:
+        first_at, _first_event = min(starts, key=lambda value: value[0])
+        first = _point(first_at, _source("工人运行账中的 unit-end 起始时间", detail="运行区间"), None)
+        active = _merge_intervals(intervals)
+        active_reason = None
+    return first, active, active_reason
+
+
+def _segment(start, end, missing_start, missing_end):
+    seconds = _duration(start.get("at"), end.get("at")) if start.get("at") and end.get("at") else None
+    if seconds is not None:
+        reason = None
+    elif not start.get("at"):
+        reason = start.get("reason") or missing_start
+    elif not end.get("at"):
+        reason = end.get("reason") or missing_end
+    else:
+        reason = "时间戳顺序不一致"
+    return {"seconds": seconds, "status": "known" if seconds is not None else "unknown",
+            "reason": reason, "start": {**start, "at": iso_time(start.get("at"))},
+            "end": {**end, "at": iso_time(end.get("at"))}}
+
+
+def _percent_coverage(count, total, complete):
+    if not complete or total is None or total == 0:
+        return None
+    return round(count * 100 / total, 1)
+
+
+def _weekly_summary(items, start, end, source_complete):
+    cohort = [item for item in items if item.get("closed_at") and start <= parse_time(item["closed_at"]) < end]
+    total = len(cohort) if source_complete else None
+    metrics = {}
+    for key, label, kind in METRICS:
+        values = [item["flow_efficiency_pct"] if kind == "percent" else item["segments"][key]["seconds"]
+                  for item in cohort]
+        values = [value for value in values if value is not None]
+        if kind == "percent":
+            metrics[key] = {"label": label, "p50_pct": _percentile(values, 0.5),
+                            "p90_pct": _percentile(values, 0.9), "sample_count": len(values),
+                            "eligible_count": total, "coverage_pct": _percent_coverage(len(values), total, source_complete)}
+        else:
+            metrics[key] = {"label": label, "p50_seconds": _percentile(values, 0.5),
+                            "p90_seconds": _percentile(values, 0.9), "sample_count": len(values),
+                            "eligible_count": total, "coverage_pct": _percent_coverage(len(values), total, source_complete)}
+    return {"start": iso_time(start), "end": iso_time(end), "closed_tickets": total,
+            "observed_closed_tickets": len(cohort), "metrics": metrics}
+
+
+def build_report(repo, issues, pulls, worker_events, efficiency_events, units=None, now=None,
+                 source_complete=True, fetched_at=None, source_error=None):
+    now = parse_time(now) or datetime.now(timezone.utc)
+    if not isinstance(repo, str) or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("repo must be an owner/name pair")
+    issue_rows = _issue_records(issues, repo)
+    unit_history = _unit_pr_history(units or [], repo)
+    worker_by_issue, merge_events, close_events = _event_records(
+        [*(worker_events or []), *(efficiency_events or [])], repo, now)
+    pull_by_issue = _pull_records(pulls, repo, unit_history, merge_events)
+    for issue in set(worker_by_issue) | set(merge_events) | set(close_events):
+        issue_rows.setdefault(issue, {"number": issue, "title": "", "url": f"https://github.com/{repo}/issues/{issue}",
+                                      "state": "UNKNOWN", "created": None, "closed": None})
+    for issue, entries in unit_history.items():
+        if entries:
+            issue_rows.setdefault(issue, {"number": issue, "title": "", "url": f"https://github.com/{repo}/issues/{issue}",
+                                          "state": "UNKNOWN", "created": None, "closed": None})
+    current_start = now - timedelta(days=7)
+    previous_start = now - timedelta(days=14)
+    selected = {}
+    for number, row in issue_rows.items():
+        closed = row.get("closed")
+        state = str(row.get("state") or "UNKNOWN").upper()
+        if state == "OPEN" or (closed and previous_start <= closed <= now):
+            selected[number] = row
+    for number, events in close_events.items():
+        at = max((row["at"] for row in events), default=None)
+        if at and previous_start <= at <= now:
+            selected.setdefault(number, issue_rows[number])
+    items = []
+    for number, issue in selected.items():
+        issue_url = issue.get("url") or f"https://github.com/{repo}/issues/{number}"
+        created = issue.get("created")
+        closed = issue.get("closed")
+        state = str(issue.get("state") or "UNKNOWN").upper()
+        if state == "OPEN":
+            closed = None
+        closed_source = _source("GitHub 工单关闭时间", issue_url) if closed else None
+        if closed is None and state != "OPEN":
+            candidates = [row for row in close_events.get(number, []) if row["at"] <= now]
+            closure = max(candidates, key=lambda row: row["at"], default=None)
+            closed = closure["at"] if closure else None
+            closed_source = closure["source"] if closure else None
+        created_point = _point(created, _source("GitHub 工单创建时间", issue_url), "工单创建时间缺失")
+        closed_point = _point(closed, closed_source,
+                              "工单尚未关闭" if state == "OPEN" else "工单关闭时间缺失或状态未知")
+        worker_rows = [row for row in worker_by_issue.get(number, [])]
+        first_worker, active_seconds, active_reason = _worker_evidence(worker_rows, number, now, created, closed)
+        linked_pulls = pull_by_issue.get(number, {})
+        created_pulls = [row for row in linked_pulls.values() if row.get("created") and row["created"] <= now]
+        first_pull = min(created_pulls, key=lambda row: row["created"]) if created_pulls else None
+        pr_point = _point(first_pull["created"] if first_pull else None,
+                          first_pull.get("created_source") if first_pull else None,
+                          "未关联到有创建时间的拉取请求")
+        merges = _event_merge_candidates(number, pull_by_issue, merge_events)
+        merge = next((row for row in merges if (not first_pull or row["at"] >= first_pull["created"])), None)
+        merge_point = _point(merge["at"] if merge else None, merge.get("source") if merge else None,
+                             "未找到与工单关联的合并时间")
+        segments = {
+            "created_to_first_worker": _segment(created_point, first_worker,
+                                                  "工单创建时间缺失", first_worker.get("reason") or "首个工人时间未知"),
+            "first_worker_to_pr": _segment(first_worker, pr_point,
+                                             first_worker.get("reason") or "首个工人时间未知", pr_point.get("reason") or "拉取请求创建时间未知"),
+            "pr_to_merge": _segment(pr_point, merge_point,
+                                     pr_point.get("reason") or "拉取请求创建时间未知", merge_point.get("reason") or "合并时间未知"),
+            "merge_to_closed": _segment(merge_point, closed_point,
+                                         merge_point.get("reason") or "合并时间未知", closed_point.get("reason") or "工单关闭时间未知"),
+        }
+        total_seconds = _duration(created, closed) if closed else None
+        flow_efficiency = round(active_seconds * 100 / total_seconds, 2) if (
+            active_seconds is not None and total_seconds is not None and total_seconds > 0) else None
+        if total_seconds == 0:
+            total_seconds = None
+        total_source = (_source("GitHub 工单创建与关闭时间", issue_url)
+                        if closed_source and closed_source.get("url")
+                        else _source("工单总时长来源", detail=(
+                            "开始时间来自 GitHub 工单创建时间；结束时间来自 " + closed_source["label"]
+                            if closed_source else "开始时间来自 GitHub 工单创建时间；关闭时间未知")))
+        items.append({"issue": number, "title": issue.get("title") or "", "url": issue_url,
+                      "state": "CLOSED" if closed else ("OPEN" if state == "OPEN" else "UNKNOWN"),
+                      "created_at": iso_time(created), "first_worker_at": first_worker.get("at") and iso_time(first_worker["at"]),
+                      "pr_created_at": iso_time(pr_point.get("at")), "merged_at": iso_time(merge_point.get("at")),
+                      "closed_at": iso_time(closed), "segments": segments,
+                      "active_seconds": active_seconds, "active_reason": active_reason,
+                      "total_seconds": total_seconds,
+                      "total_source": total_source,
+                      "flow_efficiency_pct": flow_efficiency,
+                      "efficiency_reason": None if flow_efficiency is not None else (
+                          "工单未关闭" if not closed else "活跃时间或创建到关闭总时间未知"),
+                      "active_source": _source("工人运行账中不重叠的起止区间", issue_url) if active_seconds is not None else None})
+    items.sort(key=lambda row: (row.get("closed_at") or row.get("created_at") or "", row["issue"]), reverse=True)
+    weeks = {"current": _weekly_summary(items, current_start, now + timedelta(microseconds=1), source_complete),
+             "previous": _weekly_summary(items, previous_start, current_start, source_complete)}
+    return {"schema": "zf-issue-flow/v1", "repo": repo, "as_of": iso_time(now), "fetched_at": fetched_at,
+            "source_complete": bool(source_complete), "source_error": source_error,
+            "period_labels": {"current": "本周（近七天）", "previous": "前一周（此前七天）"},
+            "weeks": weeks, "items": items,
+            "historical_proxy": {"value_pct": 10.76, "label": "历史代理值 10.76%",
+                                 "source": "2026-11-15 至 2026-11-29 复盘；首个工作文件到合并的整段时间，含等待"},
+            "sources": {"issue": "GitHub 工单创建和关闭时间", "pull_request": "GitHub 拉取请求创建和合并时间",
+                        "worker": "带仓库身份的 unit-end 起止时间", "merge": "带仓库身份的合并事件账本"}}
+
+
+def _gh_rows(command):
+    result = gh_caller.run_gh(command, capture_output=True, text=True, timeout=60)
+    if result.returncode != 0:
+        raise RuntimeError("GitHub list command failed")
+    value = json.loads(result.stdout or "[]")
+    if not isinstance(value, list):
+        raise ValueError("GitHub list response must be an array")
+    return value
+
+
+def _fetch_sources(repo, now):
+    cutoff = (now - timedelta(days=14)).strftime("%Y-%m-%d")
+    common = ["--repo", repo, "--limit", "1000"]
+    issue_fields = "number,title,url,state,createdAt,closedAt"
+    commands = [
+        ["gh", "issue", "list", *common, "--state", "open", "--json", issue_fields],
+        ["gh", "issue", "list", *common, "--state", "closed", "--search", f"closed:>={cutoff}", "--json", issue_fields],
+        ["gh", "pr", "list", *common, "--state", "all", "--json",
+         "number,url,createdAt,closedAt,mergedAt,closingIssuesReferences"],
+    ]
+    with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+        open_issues, closed_issues, pulls = list(pool.map(_gh_rows, commands))
+    issues = open_issues + closed_issues
+    limited = any(len(rows) >= 1000 for rows in (open_issues, closed_issues, pulls))
+    return {"repo": repo, "fetched_epoch": now.timestamp(), "fetched_at": iso_time(now),
+            "issues": issues, "pulls": pulls, "limited": limited}
+
+
+def _cache_path(home, repo):
+    name = hashlib.sha256(repo.encode("utf-8")).hexdigest()[:20]
+    return Path(home) / "metrics" / f"issue-flow-sources-{name}.json"
+
+
+def _load_cache(path, repo, now):
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        age = now.timestamp() - float(value.get("fetched_epoch"))
+        if value.get("repo") == repo and 0 <= age <= CACHE_TTL_SECONDS \
+                and isinstance(value.get("issues"), list) and isinstance(value.get("pulls"), list):
+            return value
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return None
+
+
+def _write_cache(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(path.parent, 0o700)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".issue-flow-", suffix=".tmp")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            json.dump(value, output, ensure_ascii=False, separators=(",", ":"))
+            output.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def load_report(home, repo=ZENOFORGE_REPO, now=None, units=None):
+    now = parse_time(now) or datetime.now(timezone.utc)
+    path = _cache_path(home, repo)
+    cached = _load_cache(path, repo, now)
+    source_error = None
+    if cached is None:
+        try:
+            cached = _fetch_sources(repo, now)
+            _write_cache(path, cached)
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+            cached = {"issues": [], "pulls": [], "limited": False, "fetched_at": None}
+            source_error = "GitHub 工单或拉取请求时间戳不可用"
+    try:
+        legacy_repo = os.environ.get("ZF_FACTORY_REPO")
+        unit_events = [row for row in roi_ledger.read_events(home, legacy_repo=legacy_repo)
+                       if row.get("event_type") == "unit-end" and row.get("repo") == repo]
+    except (OSError, ValueError):
+        unit_events = []
+        source_error = source_error or "工人运行时间序列不可用"
+    try:
+        efficiency_events = roi_rollup._efficiency_rows(home, legacy_repo=os.environ.get("ZF_FACTORY_REPO"))
+    except (OSError, ValueError):
+        efficiency_events = []
+        source_error = source_error or "合并和关闭事件账本不可用"
+    if units is None:
+        supervisor = os.environ.get("MAC_AUTOPILOT_SUPERVISOR_DIR") or os.path.join(home, "checkout", ".scratch-supervisor")
+        runtime = os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR") or os.path.join(supervisor, "autopi")
+        units = ledger_history.load_units(runtime)
+    complete = not cached.get("limited") and source_error is None
+    return build_report(repo, cached.get("issues", []), cached.get("pulls", []), unit_events,
+                        efficiency_events, units=units, now=now, source_complete=complete,
+                        fetched_at=cached.get("fetched_at"), source_error=source_error or (
+                            "GitHub 工单或拉取请求清单达到读取上限" if cached.get("limited") else None))
+
+
+def _format_seconds(value):
+    if value is None:
+        return "未知"
+    seconds = float(value)
+    if seconds >= 3600:
+        return f"{seconds / 3600:.1f}小时".replace(".0小时", "小时")
+    if seconds >= 60:
+        return f"{seconds / 60:.1f}分钟".replace(".0分钟", "分钟")
+    return f"{seconds:.0f}秒"
+
+
+def _metric_value(metric, key):
+    if key == "flow_efficiency":
+        p50, p90 = metric.get("p50_pct"), metric.get("p90_pct")
+        return f"中位数{p50:.2f}%，九十分位{p90:.2f}%" if p50 is not None and p90 is not None else "无可计算样本"
+    p50, p90 = metric.get("p50_seconds"), metric.get("p90_seconds")
+    return (f"中位数{_format_seconds(p50)}，九十分位{_format_seconds(p90)}"
+            if p50 is not None and p90 is not None else "无可计算样本")
+
+
+def _coverage(metric, report):
+    count = metric.get("sample_count", 0)
+    total = metric.get("eligible_count")
+    coverage = metric.get("coverage_pct")
+    if total is None or not report.get("source_complete"):
+        return f"{count}个样本，覆盖率未知"
+    if total == 0:
+        return "无已关闭样本，覆盖率未知"
+    return f"{count}/{total}个样本，覆盖率{coverage:.1f}%" if coverage is not None else f"{count}/{total}个样本，覆盖率未知"
+
+
+def render_summary(report):
+    weeks = report.get("weeks") or {}
+    lines = []
+    for key, label, _kind in METRICS:
+        current = (weeks.get("current") or {}).get("metrics", {}).get(key, {})
+        previous = (weeks.get("previous") or {}).get("metrics", {}).get(key, {})
+        lines.append(f"{label}：本周{_metric_value(current, key)}，{_coverage(current, report)}；"
+                     f"前一周{_metric_value(previous, key)}，{_coverage(previous, report)}")
+    if report.get("source_error"):
+        lines.append("数据来源不完整，未能核实的时间均标为未知")
+    lines.append("历史代理值 10.76% 取自含等待的首个工作文件到合并时长，不代表真实活跃效率")
+    return "；".join(lines)
+
+
+def _source_html(point):
+    source = point.get("source") if isinstance(point, dict) else None
+    if not isinstance(source, dict):
+        return "来源未知"
+    label = html.escape(source.get("label") or "来源未知", quote=True)
+    url = source.get("url")
+    if isinstance(url, str) and url.startswith("https://"):
+        return f'<a href="{html.escape(url, quote=True)}" target="_blank" rel="noopener">{label}</a>'
+    detail = source.get("detail")
+    return label + ("（" + html.escape(detail, quote=True) + "）" if detail else "")
+
+
+def _metric_table(report):
+    body = []
+    for key, label, _kind in METRICS:
+        for period, period_label in (("current", "本周（近七天）"), ("previous", "前一周（此前七天）")):
+            period_row = (report.get("weeks") or {}).get(period) or {}
+            metric = period_row.get("metrics", {}).get(key, {})
+            if key == "flow_efficiency":
+                p50 = "未知" if metric.get("p50_pct") is None else f'{metric["p50_pct"]:.2f}%'
+                p90 = "未知" if metric.get("p90_pct") is None else f'{metric["p90_pct"]:.2f}%'
+            else:
+                p50 = _format_seconds(metric.get("p50_seconds"))
+                p90 = _format_seconds(metric.get("p90_seconds"))
+            cells = (html.escape(label), html.escape(period_label), html.escape(p50), html.escape(p90),
+                     html.escape(_coverage(metric, report)))
+            body.append("<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
+    return "<table><thead><tr><th>指标</th><th>时期</th><th>中位数</th><th>九十分位</th><th>样本与覆盖率</th></tr></thead><tbody>" + "".join(body) + "</tbody></table>"
+
+
+def _segment_cell(segment):
+    value = _format_seconds(segment.get("seconds"))
+    sources = "；".join((_source_html(segment.get("start") or {}), _source_html(segment.get("end") or {})))
+    reason = segment.get("reason")
+    details = f"<small>来源：{sources}</small>"
+    if reason:
+        details += f"<small>{html.escape(reason)}</small>"
+    return f"<td><strong>{html.escape(value)}</strong>{details}</td>"
+
+
+def render_html(report):
+    if not isinstance(report, dict):
+        return ""
+    headers = ("工单", "创建到首个工人", "首个工人到拉取请求", "拉取请求到合并", "合并到关闭", "活跃时间/总时间", "流动效率")
+    header = "".join(f"<th>{html.escape(value)}</th>" for value in headers)
+    tickets = []
+    for item in report.get("items") or []:
+        issue = item.get("issue")
+        title = html.escape(item.get("title") or "", quote=True)
+        link = html.escape(item.get("url") or "", quote=True)
+        issue_cell = f'<td><a href="{link}" target="_blank" rel="noopener">#{issue}</a><small>{title}</small></td>'
+        segment_cells = "".join(_segment_cell(item["segments"][key]) for key, _label in SEGMENTS)
+        active = _format_seconds(item.get("active_seconds"))
+        total = _format_seconds(item.get("total_seconds"))
+        active_source = _source_html({"source": item.get("active_source")}) if item.get("active_source") else "来源未知"
+        total_source = _source_html({"source": item.get("total_source")}) if item.get("total_source") else "来源未知"
+        efficiency = item.get("flow_efficiency_pct")
+        efficiency_text = "未知" if efficiency is None else f"{efficiency:.2f}%"
+        reason = html.escape(item.get("efficiency_reason") or item.get("active_reason") or "", quote=True)
+        tickets.append("<tr>" + issue_cell + segment_cells
+                       + f"<td><strong>{html.escape(active)} / {html.escape(total)}</strong><small>来源：{active_source}；{total_source}</small></td>"
+                       + f"<td><strong>{html.escape(efficiency_text)}</strong><small>{reason}</small></td></tr>")
+    if not tickets:
+        tickets.append(f'<tr><td colspan="{len(headers)}">没有可列出的 Zenoforge 工单；时间字段不以零代替未知。</td></tr>')
+    error = report.get("source_error")
+    freshness = f'<p>数据截至 {html.escape(report.get("fetched_at") or "未知")}；按工单关闭时间分组，比较近七天与此前七天。</p>'
+    if error:
+        freshness += f'<p>来源状态：{html.escape(error)}。覆盖率未知的项目不会显示为零。</p>'
+    proxy = report.get("historical_proxy") or {}
+    return ('<section class="issue-flow"><h2>工单流动时间与流动效率</h2>' + freshness
+            + '<p>周样本仅包含该周关闭的工单；分位数只计算已知值，覆盖率以该周关闭工单数为分母。活跃时间按同一工单的工人运行区间取并集，重叠区间只计一次。</p>'
+            + f'<p>{html.escape(proxy.get("label") or "历史代理值 10.76%")}；该值来自含等待的历史代理口径，不与真实活跃时间直接比较。</p>'
+            + _metric_table(report)
+            + '<div style="overflow-x:auto"><table><thead><tr>' + header + '</tr></thead><tbody>'
+            + "".join(tickets) + '</tbody></table></div></section>')
+
+
+def daily_view(report):
+    return {"report": report, "summary": render_summary(report), "html": render_html(report)}
+
+
+def dashboard_view(report):
+    return {"report": report, "html": render_html(report)}
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--home", default=os.environ.get("AGENT_HOME") or os.environ.get("ZF_HOME")
+                        or os.path.expanduser("~/.zenoforge"))
+    parser.add_argument("--repo", default=ZENOFORGE_REPO)
+    parser.add_argument("--now", type=float)
+    args = parser.parse_args()
+    now = datetime.fromtimestamp(args.now, timezone.utc) if args.now else datetime.now(timezone.utc)
+    view = daily_view(load_report(args.home, args.repo, now))
+    print(json.dumps({"report": view["report"], "summary": view["summary"]},
+                     ensure_ascii=False, separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

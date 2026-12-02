@@ -1,0 +1,24 @@
+{
+  "engine/related-tests.d/issue-flow.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/mac-autopilot/issue_flow.py": ["engine/mac-autopilot/issue_flow.test.sh"],
+  "engine/mac-autopilot/issue_flow.test.py": ["engine/mac-autopilot/issue_flow.test.sh"],
+  "engine/mac-autopilot/issue_flow.test.sh": ["engine/mac-autopilot/issue_flow.test.sh"],
+  "engine/mac-autopilot/gen_dashboard.py": [
+    "engine/mac-autopilot/dashboard-front.test.sh",
+    "engine/mac-autopilot/dashboard-modules.test.sh",
+    "engine/mac-autopilot/issue_flow.test.sh"
+  ],
+  "engine/mac-autopilot/dashboard.html": [
+    "engine/mac-autopilot/dashboard-modules.test.sh",
+    "engine/mac-autopilot/issue_flow.test.sh"
+  ],
+  "engine/night/maintainer-health-mail.sh": [
+    "engine/night/owner-report-daily.test.sh",
+    "engine/mac-autopilot/issue_flow.test.sh"
+  ],
+  "engine/night/owner-report-render.sh": [
+    "engine/night/owner-report-daily.test.sh",
+    "engine/night/owner-report-output.test.sh",
+    "engine/mac-autopilot/issue_flow.test.sh"
+  ]
+}
