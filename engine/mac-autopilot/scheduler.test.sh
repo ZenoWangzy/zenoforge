@@ -17,7 +17,8 @@ worker_command="$script_dir/scheduler.d/worker-command.sh"
 worker_harvest="$script_dir/scheduler.d/harvest-workers.sh"
 harvest_collect="$script_dir/scheduler.d/harvest-collect.sh"
 dispatch_lane="$script_dir/scheduler.d/dispatch.sh"
-scheduler_sources=("$scheduler" "$script_dir"/scheduler.d/*.sh)
+scheduler_sources=("$scheduler")
+for scheduler_src in "$script_dir"/scheduler.d/*.sh; do [[ $scheduler_src == *.test.sh ]] || scheduler_sources+=("$scheduler_src"); done
 template="$script_dir/config.template.json"
 tick_template="$test_env_root/tick-config.template.json"
 jq '.engine.worker_tasks_max=0' "$template" > "$tick_template"
@@ -1357,7 +1358,7 @@ sched_case_ci_suites_lane() (
   ci_suites_lane_slots() (
     local expected="$1" configured_lane="$2" slots
     unset CI_TARGET_SUITES_LANE
-    if [[ "$configured_lane" == unset ]]; then unset ZF_CI_SUITES_LANE; else export ZF_CI_SUITES_LANE="$configured_lane"; fi
+    if [[ "$configured_lane" == unset ]]; then export ZF_CI_SUITES_LANE=fixture-suites; else export ZF_CI_SUITES_LANE="$configured_lane"; fi
     source "$script_dir/scheduler.d/ci-status.sh"
     scheduler_scope_lib() { return 0; }
     gh_runners_cached() { printf '%s\n' '{"runners":[{"id":1,"status":"online","busy":false,"labels":[{"name":"lane-x"}]}]}'; }
@@ -1420,7 +1421,7 @@ command jq -e --arg hot "$hotfix_sha" --arg normal "$normal_sha" --arg review "$
 # 第二拍：PR runner 恢复在线（2 个），热修 run 已在 runner 1 上跑（busy=true，6adc3ba00 起按
 # runner busy 折算名额）→ 名额 = 2 − 1 = 1，等名额的 normal-active 补进空槽起跑 CI；
 # 名额算术由日志与 slot 1/1 钉住。
-command jq -n '{"runners":[{"id":1,"status":"online","busy":true,"labels":[{"name":"cihost-ci"}]},{"id":2,"status":"online","busy":false,"labels":[{"name":"vecta-suites"}]},{"id":3,"status":"online","busy":false,"labels":[{"name":"cihost-ci-postsubmit"}]}]}' > "$TF/ci-runners.json"
+command jq -n --arg suites "$ZF_CI_SUITES_LANE" '{"runners":[{"id":1,"status":"online","busy":true,"labels":[{"name":"cihost-ci"}]},{"id":2,"status":"online","busy":false,"labels":[{"name":$suites}]},{"id":3,"status":"online","busy":false,"labels":[{"name":"cihost-ci-postsubmit"}]}]}' > "$TF/ci-runners.json"
 command jq -n --arg hot "$hotfix_sha" --arg normal "$normal_sha" --arg review "$review_sha" \
   '[
     {databaseId:901,status:"in_progress",event:"pull_request",headBranch:"agent/issue-hf-900",headSha:$hot,workflowName:"CI"},

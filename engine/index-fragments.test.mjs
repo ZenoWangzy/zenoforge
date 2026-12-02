@@ -62,6 +62,56 @@ test('independent ADR, practice, health and size entries merge in either order',
   }
 });
 
+test('parallel ADR branches regenerate rendered indexes after a conflict', (t) => {
+  const repo = mkdtempSync(path.join(os.tmpdir(), 'zf-rendered-index-conflict-'));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const write = (name, content) => {
+    const file = path.join(repo, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  };
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  const render = (kind) => write(`docs/${kind === 'adr' ? 'adr/index.md' : 'agents/practices.md'}`, execFileSync('node', [`tools/render-indexes.mjs`, kind], { cwd: repo, encoding: 'utf8' }));
+  const baseAdr = '# ADRs\n\n| ADR | Decision | Status | Terms |\n|---|---|---|---|\n';
+  const basePractices = '# Practices\n';
+  write('docs/adr/index.md', baseAdr);
+  write('docs/agents/practices.md', basePractices);
+  write('tools/render-indexes.mjs', readFileSync(new URL('../tools/render-indexes.mjs', import.meta.url)));
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.com');
+  git('add', '.');
+  git('commit', '-qm', 'base');
+  const base = git('rev-parse', 'HEAD');
+
+  for (const [branch, number] of [['alpha', '0066'], ['beta', '0067']]) {
+    git('checkout', '-qb', branch, base);
+    const adr = `${number}-issue-2316-${branch}.md`;
+    write(`docs/adr/${adr}`, `# ${branch}\n> **Status:** accepted\n> **Decision:** Keep ${branch} entries.\n> **Terms:** ${branch}\n`);
+    write(`docs/agents/practices.d/${branch}.md`, `| ${branch} practice | test: engine/index-fragments.test.mjs | [ADR](../../adr/${adr}) |\n`);
+    render('adr');
+    render('practices');
+    git('add', '.');
+    git('commit', '-qm', branch);
+  }
+
+  git('checkout', '-q', 'alpha');
+  assert.throws(() => git('merge', '-q', '--no-edit', '--no-ff', 'beta'), { status: 1 });
+  const conflicts = git('diff', '--name-only', '--diff-filter=U').split(/\r?\n/).filter(Boolean);
+  assert.deepEqual(conflicts, ['docs/adr/index.md', 'docs/agents/practices.md']);
+  execFileSync('bash', ['-c', 'source "$1"; conflict_resolve_files "$2" "$3"', '-', resolver, repo, conflicts.join('\n')]);
+  assert.equal(git('diff', '--name-only', '--diff-filter=U'), '');
+  git('commit', '-qm', 'regenerate rendered indexes');
+  const adrIndex = readFileSync(path.join(repo, 'docs/adr/index.md'), 'utf8');
+  const practices = readFileSync(path.join(repo, 'docs/agents/practices.md'), 'utf8');
+  for (const [branch, number] of [['alpha', '0066'], ['beta', '0067']]) {
+    assert.match(adrIndex, new RegExp(`\\[${number}\\]\\(${number}-issue-2316-${branch}\\.md\\)`));
+    assert.match(practices, new RegExp(`\\| ${branch} practice \\|`));
+  }
+  assert.doesNotMatch(adrIndex, /<<<<<<<|=======|>>>>>>>/);
+  assert.doesNotMatch(practices, /<<<<<<<|=======|>>>>>>>/);
+});
+
 test('the health resolver refuses conflicting changes to an existing row', (t) => {
   const repo = mkdtempSync(path.join(os.tmpdir(), 'zf-health-conflict-'));
   t.after(() => rmSync(repo, { recursive: true, force: true }));

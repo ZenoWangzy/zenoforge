@@ -38,7 +38,7 @@ unit() { jq -cn --arg id "issue-$1" --argjson pr "$2" --argjson wait "$3" --argj
   '{id:$id,stage:"review-pending",pr:$pr,branch:("agent/"+$id),lane:"pr",title:"fixture",history:[],hold_handoff_waiting:true,hold_handoff_wait_issues:$wait}
    + (if $pending then {hold_handoff_lookup_pending:true} else {} end)'; }
 jq -s '{units:.}' <(unit 5298 504 '[5298]') <(unit 2095 503 '[2095]') <(unit 4001 505 '[4001]' true) <(unit 4002 506 '[4002]') \
-  <(unit 4003 507 '[4001,2095]') <(unit 4004 508 '[]') > "$UNITS"
+  <(unit 4003 507 '[4001,2095]') <(unit 4004 508 '[]') <(unit 4006 509 '[4006]') > "$UNITS"
 
 gh() { case "${1:-} ${2:-}" in 'pr list') echo '[]' ;; *) return 97 ;; esac; }
 alive() { return 0; }
@@ -59,7 +59,14 @@ handoff_wait_stale issue-5298 || fail "tracker issue's wait was kept"
 flag() { jq -r --arg id "$1" '.units[] | select(.id == $id) | .hold_handoff_waiting // false' "$UNITS"; }
 [[ "$(flag issue-5298)" == false ]] || fail "stale wait flag was not cleared"
 [[ "$(jq -r '.units[] | select(.id == "issue-5298") | has("hold_handoff_wait_issues")' "$UNITS")" == false ]] || fail "stale wait list was kept"
-for keep in issue-2095 issue-4001 issue-4002 issue-4003; do
+[[ "$(jq -r '.units[] | select(.id == "issue-5298") | [.history[] | select(.stage == "handoff-stale-retry")] | length' "$UNITS")" == 1 ]] || fail "stale wait retry was not recorded once"
+jq -e '.units[] | select(.id == "issue-5298") | .history[-1].handoff_episode == "2026-11-05T05:28:28Z" and .history[-1].retry_attempt == 1 and .history[-1].retry_outcome == "requeued" and (.history[-1].retry_reason | contains("issue #5298"))' "$UNITS" >/dev/null \
+  || fail "stale wait retry history did not identify the episode and outcome"
+jq '.units |= map(if .id == "issue-5298" then .hold_handoff_waiting=true | .hold_handoff_wait_issues=[5298] else . end)' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
+! handoff_wait_stale issue-5298 || fail "the same stale episode was retried twice"
+[[ "$(flag issue-5298)" == true ]] || fail "the spent stale retry did not remain held"
+[[ "$(jq -r '.units[] | select(.id == "issue-5298") | [.history[] | select(.stage == "handoff-stale-retry")] | length' "$UNITS")" == 1 ]] || fail "the same stale episode added another retry"
+for keep in issue-2095 issue-4001 issue-4002 issue-4003 issue-4006; do
   ! handoff_wait_stale "$keep" || fail "$keep: wait cleared although a handoff is live, pending lookup or unreadable"
   [[ "$(flag "$keep")" == true ]] || fail "$keep: flag lost"
 done

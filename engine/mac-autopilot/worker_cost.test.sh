@@ -83,7 +83,7 @@ touch -d "$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)" "$agent_home/eval/gol
 
 # ---------- node_health：每票 token / 墙钟 p90，阈值取窗口前历史 p50/p90 ----------
 export MAC_AUTOPILOT_ROOT="$repo_root" MAC_AUTOPILOT_SUPERVISOR_DIR="$sup" MAC_AUTOPILOT_RUNTIME_DIR="$a"
-out="$(PATH="$fixture/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$a" \
+out="$(PATH="$fixture/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" \
   --audit "$test_env_root/actions-run-cancellations.jsonl" --hours 5 \
   --now 2026-10-20T12:00:00Z --json "$a/node-health.json")"
 row() { grep -F "$1" <<<"$out" | head -1; }
@@ -137,7 +137,7 @@ PY
 for issue in {4400..4409}; do touch -d 2026-10-20T11:30:00Z "$sample_sup/impl-issue-$issue-20261020T110000Z.worker.log"; done
 cp "$script_dir/config.template.json" "$sample/config.json"
 sample_out="$(MAC_AUTOPILOT_SUPERVISOR_DIR="$sample_sup" MAC_AUTOPILOT_RUNTIME_DIR="$sample" \
-  PATH="$fixture/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$sample" \
+  PATH="$fixture/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$sample" \
     --audit "$test_env_root/actions-run-cancellations.jsonl" --hours 5 \
     --now 2026-10-20T12:00:00Z --json "$sample/node-health.json")"
 grep -Eq 'per-ticket worker fresh tokens p90.* 700000 .*<=800000.*>=4800000.*OK' <<<"$sample_out" \
@@ -159,7 +159,7 @@ printf '%s\n' '{"type":"pipeline.execution","mode":"fresh","model":"gpt-6-luna"}
 touch -d 2026-10-20T11:30:00Z "$hi_sup/impl-issue-4444-20261020T110000Z.worker.log"
 cp "$a/config.json" "$hi/config.json"
 MAC_AUTOPILOT_SUPERVISOR_DIR="$hi_sup" MAC_AUTOPILOT_RUNTIME_DIR="$hi" \
-  PATH="$fixture/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$hi" \
+  PATH="$fixture/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$hi" \
     --audit "$test_env_root/actions-run-cancellations.jsonl" --hours 5 \
     --now 2026-10-20T12:00:00Z --json "$hi/node-health.json" >/dev/null
 jq -e '.metrics[] | select(.id == "workorders.ticket_tokens_p90")
@@ -238,7 +238,7 @@ jq -n --arg a "${token_logs[0]}" --arg b "${token_logs[1]}" --arg c "${token_log
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$token_sup" MAC_AUTOPILOT_RUNTIME_DIR="$token_a"
 export MAC_AUTOPILOT_DASHBOARD_OUTPUT="$token_a/dashboard.data.js" MAC_AUTOPILOT_COST_CACHE="$token_sup/.cost-cache.json"
 token_now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-PATH="$fixture/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$token_a" \
+PATH="$fixture/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$token_a" \
   --audit "$test_env_root/actions-run-cancellations.jsonl" --hours 5 --now "$token_now" \
   --json "$token_a/node-health.json" >/dev/null || fail 'node_health failed on token-efficiency fixture'
 jq -e '
@@ -305,7 +305,7 @@ jq -e '
   and .summary.token_efficiency.first_pass_pct == (200 / 3)
   and .summary.token_efficiency.repair_pct == (100 * 1700 / 6200)' \
   <<<"$token_dashboard" >/dev/null || fail 'dashboard omitted provider-record usage from the token-efficiency KPIs'
-PATH="$fixture/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$token_a" \
+PATH="$fixture/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$token_a" \
   --audit "$test_env_root/actions-run-cancellations.jsonl" --hours 5 --now "$token_now" \
   --json "$token_a/node-health.json" >/dev/null || fail 'node_health failed with provider-usage fixture'
 jq -e '
@@ -324,7 +324,7 @@ jq --arg log "$unknown_log" --arg at "$impl_end" \
 jq --arg log "$unknown_log" \
   '.workers += [{pid:0,log:$log,unit:"issue-7105",type:"implement"}]' \
   "$token_a/workers.json" > "$token_a/workers.json.tmp" && mv "$token_a/workers.json.tmp" "$token_a/workers.json"
-PATH="$fixture/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$token_a" \
+PATH="$fixture/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$token_a" \
   --audit "$test_env_root/actions-run-cancellations.jsonl" --hours 5 --now "$token_now" \
   --json "$token_a/node-health.json" >/dev/null || fail 'node_health failed with unknown usage in the KPI cohort'
 jq -e '
@@ -354,7 +354,7 @@ cat > "$nda/units.json" <<'JSON'
 JSON
 printf 'done\n' > "$nd/supervisor/impl-issue-77-20261105T100000Z.worker.log"
 printf 'report\n' > "$nd/supervisor/impl-issue-77-20261105T100000Z.md"
-PATH="$fixture/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$nda" \
+PATH="$fixture/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$nda" \
   --audit "$test_env_root/actions-run-cancellations.jsonl" --hours 5 \
   --now 2026-11-07T12:00:00Z --json "$nda/node-health.json" >/dev/null
 jq -e '.metrics[] | select(.id == "workorders.ticket_tokens_p90")

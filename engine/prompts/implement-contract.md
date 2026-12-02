@@ -22,6 +22,22 @@ the cause instead of reproducing it locally. Nobody answers questions or
 confirms seams here, so decide from the ticket and the code. Do not run
 `code-review` yourself: an independent reviewer does.
 
+## Prose for the PR body and report
+
+In free prose, cut trailing -ing phrases that add no fact; name sources instead
+of vague attributions; avoid AI vocabulary (additionally, crucial, delve,
+enhance, foster, landscape, pivotal, showcase, testament, underscore, vibrant).
+Use "is" or "has" instead of inflated substitutes; avoid "not just X, but Y".
+Cut chatbot phrases, praise or agreement openers, filler and generic conclusions.
+Name the mechanism or number, cut adverbs, and use plain words such as "use".
+Keep every engine-parsed line byte-exact, including `##` headings such as
+`## prior-art` and `## blast-radius`, `Merge:`, `Refs`, `VERDICT`, and fenced
+blocks. Do not apply unslop rules 13, 14 or 17 to dashes, colons or headings.
+
+In `## prior-art`, before the links, write one line naming two or three
+candidate known problems, each with its expert term and distinguishing sign,
+then name the chosen problem. This adds no refusal for non-incident units.
+
 ## Check known failures first
 
 If the repository has `lessons/CATALOG.md`, search it for the subsystem you are
@@ -111,6 +127,8 @@ one row per criterion. Copy each criterion verbatim; cite an existing production
 A criterion may carry an indented `Judge: <command>` line; the pre-review self-check runs it from the candidate checkout, and a nonzero result returns the command and output to repair.
 
 Write no code comments: record a non-obvious decision in an ADR (docs/adr/) and file an issue for a shortcut.
+
+When adding a numbered ADR, run `node tools/next-adr-number.mjs` and use its four-digit output; it checks `origin/main` and every open PR.
 
 When the incident rule applies, include its exact `## root-cause`,
 `## recurrence-guard`, and `## prior-art` sections too. Under `## recurrence-guard`,

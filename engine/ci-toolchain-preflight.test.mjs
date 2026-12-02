@@ -1,15 +1,117 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import {
+  ARCHIVE_CONTRACT,
+  ARCHIVE_PATHS,
   focusedTestPaths,
   remoteScript,
   runDeterministicRegressionGate,
 } from './ci-toolchain-preflight.mjs';
+
+test('publishes the archive contract for the mirrored fixture runner', () => {
+  assert.deepEqual(ARCHIVE_CONTRACT, {
+    executable: '.agents/skills/git-guardrails-claude-code/scripts/block-dangerous-git.sh',
+    symlink: '.claude/skills/ask-zeno',
+    symlinkTarget: '../../.agents/skills/ask-zeno',
+    workflow: '.github/workflows/engine-tests.yml',
+    agent: '.agents/skills/ask-zeno/SKILL.md',
+  });
+  assert.deepEqual(ARCHIVE_PATHS, [
+    'engine',
+    'scripts',
+    '.agents',
+    '.claude',
+    'docs/agents',
+    'lessons',
+    '.github/workflows',
+    'CLAUDE.md',
+    'CONTRIBUTING.md',
+  ]);
+});
+
+test('the archive fixture preserves executable mode, symlink target, and hidden paths', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'zf-archive-fixture-'));
+  const extracted = mkdtempSync(join(tmpdir(), 'zf-archive-extracted-'));
+  try {
+    mkdirSync(join(fixture, 'engine'), { recursive: true });
+    mkdirSync(join(fixture, 'scripts'), { recursive: true });
+    mkdirSync(join(fixture, '.agents/skills/git-guardrails-claude-code/scripts'), { recursive: true });
+    mkdirSync(join(fixture, '.agents/skills/ask-zeno'), { recursive: true });
+    mkdirSync(join(fixture, '.claude/skills'), { recursive: true });
+    mkdirSync(join(fixture, 'docs/agents'), { recursive: true });
+    mkdirSync(join(fixture, 'lessons'), { recursive: true });
+    mkdirSync(join(fixture, '.github/workflows'), { recursive: true });
+    writeFileSync(join(fixture, 'engine/fixture.mjs'), 'export {}\n');
+    writeFileSync(join(fixture, 'scripts/fixture.mjs'), 'export {}\n');
+    const executable = join(fixture, ARCHIVE_CONTRACT.executable);
+    writeFileSync(executable, '#!/usr/bin/env bash\n');
+    chmodSync(executable, 0o755);
+    writeFileSync(join(fixture, ARCHIVE_CONTRACT.agent), 'fixture\n');
+    writeFileSync(join(fixture, ARCHIVE_CONTRACT.workflow), 'fixture\n');
+    symlinkSync(ARCHIVE_CONTRACT.symlinkTarget, join(fixture, ARCHIVE_CONTRACT.symlink));
+    writeFileSync(join(fixture, 'docs/agents/fixture.md'), 'fixture\n');
+    writeFileSync(join(fixture, 'lessons/fixture.md'), 'fixture\n');
+    writeFileSync(join(fixture, 'CLAUDE.md'), 'fixture\n');
+    writeFileSync(join(fixture, 'CONTRIBUTING.md'), 'fixture\n');
+
+    const init = spawnSync('git', ['init', '-q'], { cwd: fixture, encoding: 'utf8' });
+    assert.equal(init.status, 0, init.stderr);
+    const add = spawnSync('git', ['add', '--all'], { cwd: fixture, encoding: 'utf8' });
+    assert.equal(add.status, 0, add.stderr);
+    const commit = spawnSync('git', [
+      '-c', 'user.name=CI toolchain fixture',
+      '-c', 'user.email=ci-toolchain@example.invalid',
+      'commit', '-qm', 'archive fixture',
+    ], { cwd: fixture, encoding: 'utf8' });
+    assert.equal(commit.status, 0, commit.stderr);
+    const archive = spawnSync('git', ['archive', '--format=tar', 'HEAD', '--', ...ARCHIVE_PATHS], {
+      cwd: fixture,
+      encoding: null,
+    });
+    assert.equal(archive.status, 0, archive.stderr?.toString());
+    const extract = spawnSync('tar', ['-xpf', '-', '-C', extracted], {
+      input: archive.stdout,
+      encoding: 'utf8',
+    });
+    assert.equal(extract.status, 0, extract.stderr);
+
+    assert.equal(statSync(join(extracted, ARCHIVE_CONTRACT.executable)).mode & 0o111, 0o111);
+    assert.equal(readlinkSync(join(extracted, ARCHIVE_CONTRACT.symlink)), ARCHIVE_CONTRACT.symlinkTarget);
+    assert.ok(existsSync(join(extracted, ARCHIVE_CONTRACT.workflow)));
+    assert.ok(existsSync(join(extracted, ARCHIVE_CONTRACT.agent)));
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+    rmSync(extracted, { recursive: true, force: true });
+  }
+});
+
+test('the mirrored runner rejects an incomplete archive before running checks', () => {
+  const script = remoteScript([], [], 'build-runner');
+
+  assert.match(script, /tar -xpf - -C "\$work"/);
+  assert.match(script, /CI toolchain preflight archive extraction failed/);
+  assert.match(script, /CI toolchain preflight archive validation failed: broken symlink/);
+  assert.match(script, /test -x "\$WORK_DIR\/\.agents\/skills\/git-guardrails-claude-code\/scripts\/block-dangerous-git\.sh"/);
+  assert.match(script, /test -L "\$WORK_DIR\/\.claude\/skills\/ask-zeno"/);
+  assert.match(script, /readlink "\$WORK_DIR\/\.claude\/skills\/ask-zeno"/);
+  assert.match(script, /\.github\/workflows\/engine-tests\.yml/);
+  assert.match(script, /\.agents\/skills\/ask-zeno\/SKILL\.md/);
+});
 
 test('the mirrored runner creates a writable Git index before tests that inspect tracked modes', () => {
   const script = remoteScript(

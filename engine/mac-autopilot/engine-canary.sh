@@ -251,7 +251,7 @@ record_swap() {
     --argjson baseline_signatures "$baseline" --argjson baseline_ticks "$count" \
     --argjson pack_change "$pack_change" \
     --argjson scheduler_offset "$(file_bytes "$SCHED_LOG")" --argjson loop_offset "$(file_bytes "$LOOP_LOG")" \
-    '{old_id:$old_id,new_id:$new_id,swapped_at:$swapped_at,generation:$generation,
+    '{old_id:$old_id,new_id:$new_id,swapped_at:$swapped_at,pin_live_at:$swapped_at,generation:$generation,
       old_engine_target:$old_engine_target,new_engine_target:$new_engine_target,
       old_autopi_target:$old_autopi_target,new_autopi_target:$new_autopi_target,
       canary_ticks:$canary_ticks,remaining_ticks:$canary_ticks,baseline_ticks:$baseline_ticks,
@@ -260,7 +260,7 @@ record_swap() {
       rollback_evidence:null,host_load:null,
       status:(if $canary_ticks == 0 then "passed" else "pending" end)}' > "$tmp"
   mv -f -- "$tmp" "$STATE"
-  printf '%s\n' "$(jq -c '{old_id,new_id,swapped_at,old_engine_target,new_engine_target,old_autopi_target,new_autopi_target}' "$STATE")" >> "$SWAPS"
+  printf '%s\n' "$(jq -c '{old_id,new_id,swapped_at,pin_live_at,old_engine_target,new_engine_target,old_autopi_target,new_autopi_target}' "$STATE")" >> "$SWAPS"
 }
 
 hold_timeout() { # signature, host-condition JSON, host-load|data-only

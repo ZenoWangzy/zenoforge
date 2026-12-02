@@ -36,8 +36,9 @@ export function renderPractices(repo = repoRoot) {
 export function renderAdrIndex(repo = repoRoot) {
   const directory = path.join(repo, 'docs/adr');
   const index = read(path.join(directory, 'index.md')).trimEnd();
-  const linked = new Set([...index.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)].map(([, file]) => file));
-  const rows = readdirSync(directory).filter((file) => /^issue-\d+-[a-z0-9-]+\.md$/.test(file)).sort()
+  const base = index.replace(/\n\n## Added decisions[\s\S]*$/, '');
+  const linked = new Set([...base.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)].map(([, file]) => file));
+  const rows = readdirSync(directory).filter((file) => /^(?:\d{4}-|issue-\d+-)[a-z0-9-]+\.md$/.test(file)).sort()
     .filter((file) => !linked.has(file))
     .map((file) => {
       const source = read(path.join(directory, file));
@@ -49,9 +50,10 @@ export function renderAdrIndex(repo = repoRoot) {
       const decision = field('Decision');
       const status = field('Status');
       const terms = field('Terms');
-      return `| [${file.slice(0, -3)}](${file}) | ${decision} | ${status} | ${terms} |`;
+      const label = /^\d{4}-/.test(file) ? file.slice(0, 4) : file.slice(0, -3);
+      return `| [${label}](${file}) | ${decision} | ${status} | ${terms} |`;
     });
-  return index + (rows.length ? `\n\n## Added decisions\n\n| ADR | Decision | Status | Terms |\n|---|---|---|---|\n${rows.join('\n')}` : '') + '\n';
+  return base + (rows.length ? `\n\n## Added decisions\n\n| ADR | Decision | Status | Terms |\n|---|---|---|---|\n${rows.join('\n')}` : '') + '\n';
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
