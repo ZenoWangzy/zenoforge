@@ -93,9 +93,12 @@ jobs:
           node engine/public-text-guard.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA"
           suite_list="$(node engine/focused-test-paths.mjs --range "$merge_base" "$HEAD_SHA")"
           changed_paths="$(git diff --name-only --no-renames "$merge_base..$HEAD_SHA")"
-          node engine/focused-selection-misses.mjs --record \
-            --sha "$HEAD_SHA" --pr "${{ github.event.pull_request.number }}" --base-sha "$merge_base" \
-            --changed-paths "$changed_paths" --selected-tests "$suite_list" > "$RUNNER_TEMP/focused-selection.json"
+          # PR heads older than #2265 lack the recorder; CI checks out the PR head, so skip it there.
+          if [ -f engine/focused-selection-misses.mjs ]; then
+            node engine/focused-selection-misses.mjs --record \
+              --sha "$HEAD_SHA" --pr "${{ github.event.pull_request.number }}" --base-sha "$merge_base" \
+              --changed-paths "$changed_paths" --selected-tests "$suite_list" > "$RUNNER_TEMP/focused-selection.json"
+          fi
           selection="$(node -e '
             let input = "";
             process.stdin.setEncoding("utf8");
