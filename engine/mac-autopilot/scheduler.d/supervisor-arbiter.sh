@@ -333,6 +333,11 @@ supervisor_requeue_followup_cites_pr() { # unit-json → 0 when its open split c
 
 supervisor_requeue_retry() { arbiter_retry=true; say "supervisor arbitration unit=$1: $2; leaving the unit at supervisor-review"; return 1; }
 supervisor_requeue_park_failure() { supervisor_budget_park "$1" "$2" "$3" "supervisor requeue failed" "supervisor-requeue-failed" || { arbiter_retry=true; say "supervisor arbitration unit=$1: requeue failed ($2) and durable park failed"; return 1; }; }
+supervisor_handoff_retry() {
+  local id="$1" episode="$2" reason="$3" event
+  jqf -e --arg id "$id" --arg episode "$episode" 'any(.units[] | select(.id==$id) | (.history // [])[]?; .stage=="handoff-stale-retry" and .handoff_episode==$episode)' "$UNITS" >/dev/null 2>&1 && return 1
+  event="$(hist handoff-stale-retry "$reason")" || return 1; set_unit "$id" "$event | .history[-1].handoff_episode=$(js "$episode") | .history[-1].retry_attempt=1 | .history[-1].retry_reason=$(js "$reason") | .history[-1].retry_outcome=\"requeued\" | .handoff_stale_retry={episode:$(js "$episode"),attempt:1,reason:$(js "$reason"),outcome:\"requeued\"} | del(.hold_handoff_wait_issues,.hold_handoff_waiting)"
+}
 
 supervisor_requeue_unit() { # id action guidance decision —— requeue/reroute 落地：选一个工作环节放回去
   local id="$1" action="$2" guidance="$3" decision="$4" u target extra="" issue issue_json issue_state issue_stage issue_reason issue_repo="${REPO:-${ZF_REPO:-}}" transition_error failure history_patch
@@ -405,6 +410,9 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
     fi
   fi
   history_patch=.; [[ "${SUPERVISOR_REQUEUE_RECORDED:-false}" == true ]] || history_patch="$(hist "supervisor-$action" "$guidance" "$decision")"
+  if [[ "$action" == requeue && "$(jqf -r '.handoff_stale_retry.outcome // empty' <<<"$u")" == requeued ]]; then
+    history_patch+=" | .history[-1].handoff_episode=$(js "$(jqf -r '.handoff_stale_retry.episode' <<<"$u")") | .history[-1].retry_attempt=1 | .history[-1].retry_reason=$(js "$(jqf -r '.handoff_stale_retry.reason' <<<"$u")") | .history[-1].retry_outcome=requeued"
+  fi
   set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$extra" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
   say "supervisor arbitration unit=$id: $action -> $target"
 }
