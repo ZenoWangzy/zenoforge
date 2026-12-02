@@ -1,7 +1,10 @@
 import json
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -109,7 +112,19 @@ class IssueFlowIntegration(unittest.TestCase):
              "history": [{"stage": "pr-opened", "at": "2026-11-30T00:20:00Z", "result": "PR#7998"}]},
         ]
 
-        report = issue_flow.build_report(repo, issues, pulls, workers, merges, units=units, now=now)
+        source_data = {"repo": repo, "fetched_epoch": now.timestamp(), "fetched_at": "2026-12-02T12:00:00Z",
+                       "issues": issues, "pulls": pulls, "limited": False}
+        output = StringIO()
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(issue_flow_sources, "fetch_sources", return_value=source_data), \
+                patch.object(issue_flow_index, "read_events", return_value=(workers, merges)), \
+                patch.object(issue_flow.ledger_history, "load_units", return_value=units), \
+                patch.object(sys, "argv", ["issue_flow.py", "--home", home, "--repo", repo,
+                                            "--now", str(now.timestamp())]), redirect_stdout(output):
+            self.assertEqual(issue_flow.main(), 0)
+            daily = json.loads(output.getvalue())
+            dashboard = issue_flow.load_dashboard_view(home, repo, now, units=units)
+        report = daily["report"]
         items = {row["issue"]: row for row in report["items"]}
         current = report["weeks"]["current"]
         previous = report["weeks"]["previous"]
@@ -164,9 +179,8 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual(previous["metrics"]["flow_efficiency"]["p50_pct"], 11.11)
         self.assertEqual(previous["metrics"]["flow_efficiency"]["p90_pct"], 11.11)
 
-        daily = issue_flow.daily_view(report)
-        dashboard = issue_flow.dashboard_view(report)
         self.assertEqual(daily["html"], dashboard["html"])
+        self.assertEqual(daily["report"], dashboard["report"])
         for view in (daily, dashboard):
             self.assertIn("本周（近七天）", view["html"])
             self.assertIn("前一周（此前七天）", view["html"])
@@ -213,6 +227,31 @@ class IssueFlowIntegration(unittest.TestCase):
                               and command[command.index("--state") + 1] == "closed")
         self.assertNotIn("--search", closed_command)
         self.assertEqual(sources["issues"], [issue])
+        self.assertTrue(sources["issue_history_initialized"])
+        self.assertTrue(sources["issue_history_complete"])
+
+    def test_fetch_sources_reuses_closed_history_and_refreshes_recent_closures(self):
+        repo = "ZenoWangzy/zenoforge"
+        old = {"repo": repo, "number": 2010, "state": "CLOSED", "closedAt": "2026-10-02T08:00:00Z"}
+        recent = {"repo": repo, "number": 2071, "state": "CLOSED", "closedAt": "2026-12-01T08:00:00Z"}
+        previous = {"issues": [old], "issue_history_initialized": True, "issue_history_complete": True}
+        commands = []
+
+        def run_gh(command, **_kwargs):
+            commands.append(command)
+            state = command[command.index("--state") + 1] if "--state" in command else None
+            rows = [recent] if state == "closed" else []
+            return SimpleNamespace(returncode=0, stdout=json.dumps(rows))
+
+        with patch.object(issue_flow_sources.gh_caller, "run_gh", side_effect=run_gh):
+            sources = issue_flow_sources.fetch_sources(
+                repo, datetime(2026, 12, 2, tzinfo=timezone.utc), previous)
+
+        closed_command = next(command for command in commands if command[1:3] == ["issue", "list"]
+                              and command[command.index("--state") + 1] == "closed")
+        self.assertIn("--search", closed_command)
+        self.assertEqual({row["number"] for row in sources["issues"]}, {2010, 2071})
+        self.assertTrue(sources["issue_history_complete"])
 
     @staticmethod
     def worker(repo, issue, event_id, start, end):

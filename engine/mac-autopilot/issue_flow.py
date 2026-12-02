@@ -551,7 +551,7 @@ def _load_report_document(home, repo, now=None, units=None):
     source_error = None
     if cached is None:
         try:
-            cached = issue_flow_sources.fetch_sources(repo, now)
+            cached = issue_flow_sources.fetch_sources(repo, now, stale_sources)
             cached["historical_pulls"] = (stale_sources or {}).get("historical_pulls", {})
             _write_cache(path, cached)
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):

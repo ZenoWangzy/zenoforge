@@ -78,22 +78,43 @@ def _gh_rows(command):
     return value
 
 
-def fetch_sources(repo, now):
+def _merge_issues(previous, open_issues, closed_issues):
+    old_issues = previous.get("issues") if isinstance(previous, dict) else []
+    by_number = {}
+    for row in (old_issues if isinstance(old_issues, list) else []) + open_issues + closed_issues:
+        if not isinstance(row, dict):
+            continue
+        number = issue_number(row.get("number"))
+        if number is not None:
+            by_number[number] = row
+    return list(by_number.values())
+
+
+def fetch_sources(repo, now, previous=None):
     cutoff = (now - timedelta(days=14)).strftime("%Y-%m-%d")
     common = ["--repo", repo, "--limit", "1000"]
     issue_fields = "number,title,url,state,createdAt,closedAt,closedByPullRequestsReferences"
+    history_initialized = isinstance(previous, dict) and previous.get("issue_history_initialized") is True
+    history_complete = previous.get("issue_history_complete") is True if history_initialized else False
+    closed_command = ["gh", "issue", "list", *common, "--state", "closed"]
+    if history_initialized:
+        closed_command.extend(["--search", f"closed:>={cutoff}"])
+    closed_command.extend(["--json", issue_fields])
     commands = [
         ["gh", "issue", "list", *common, "--state", "open", "--json", issue_fields],
-        ["gh", "issue", "list", *common, "--state", "closed", "--json", issue_fields],
+        closed_command,
         ["gh", "pr", "list", *common, "--state", "all", "--search", f"updated:>={cutoff}", "--json",
          "number,url,createdAt,closedAt,mergedAt,closingIssuesReferences"],
     ]
     with ThreadPoolExecutor(max_workers=len(commands)) as pool:
         open_issues, closed_issues, pulls = list(pool.map(_gh_rows, commands))
-    issues = open_issues + closed_issues
-    limited = any(len(rows) >= 1000 for rows in (open_issues, closed_issues, pulls))
+    issues = _merge_issues(previous if history_initialized else None, open_issues, closed_issues)
+    if not history_initialized:
+        history_complete = len(closed_issues) < 1000
+    limited = not history_complete or any(len(rows) >= 1000 for rows in (open_issues, closed_issues, pulls))
     return {"repo": repo, "fetched_epoch": now.timestamp(), "fetched_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "issues": issues, "pulls": pulls, "limited": limited}
+            "issues": issues, "pulls": pulls, "limited": limited,
+            "issue_history_initialized": True, "issue_history_complete": history_complete}
 
 
 def _pull_batch(repo, numbers):
