@@ -236,15 +236,15 @@ assert_target_unchanged "$direct_target" "$tmp/direct-origin.git" "$BEFORE_HEAD"
 ok 'pin preparation builds and checks a scratch target without changing VectA'
 
 state_target=$(setup_target state)
-mkdir -p "$state_target/.zenoforge/build/pack/scripts/release"
 printf '{"migration":{"gate":"scripts/release/lib-migration-gate.sh"}}\n' \
   > "$state_target/.zenoforge/release.json"
-printf 'MIGRATION_GATE_LOADED=yes\n' \
-  > "$state_target/.zenoforge/build/pack/scripts/release/lib-migration-gate.sh"
-git -C "$state_target" add -A
-git -C "$state_target" commit -qm 'fixture: migration gate in target config source'
-git -C "$state_target" push -q origin main
 state_agent=$(setup_agent state)
+mkdir -p "$state_agent/engine-live/scripts/release"
+printf 'MIGRATION_GATE_LOADED=yes\n' \
+  > "$state_agent/engine-live/scripts/release/lib-migration-gate.sh"
+git -C "$state_target" add -A
+git -C "$state_target" commit -qm 'fixture: migration gate config'
+git -C "$state_target" push -q origin main
 state_calls="$tmp/state.calls"
 state_scopes="$tmp/state.scopes"
 : > "$state_calls" "$state_scopes" "$tmp/gh.calls"

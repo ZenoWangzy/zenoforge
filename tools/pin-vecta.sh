@@ -109,7 +109,7 @@ source_snapshot=${ZF_ENGINE_PIN_SOURCE_CONFIG:-$pin_config_root/$old_engine_sha}
 cp -a -- "$source_snapshot/." "$worktree/"
 
 stage_migration_gate() {
-  local release="$worktree/release.json" gate pack_root pack_real='' source_real='' destination destination_real destination_real_dir part child stage root_real
+  local release="$worktree/release.json" gate pack_root pack_real='' source_real='' source_root='' live_engine_root='' destination destination_real='' destination_real_dir part child stage root_real
   local -a destination_parts=()
   root_real=$(readlink -e -- "$worktree") || return 2
   if [[ ! -e "$release" && ! -L "$release" ]]; then return 0; fi
@@ -135,11 +135,22 @@ stage_migration_gate() {
       *) echo 'pin-vecta: pin config pack is outside the pin snapshot' >&2; return 2 ;;
     esac
     source_real=$(readlink -e -- "$pack_real/$gate" 2>/dev/null || true)
+    [[ -z "$source_real" ]] || source_root=$pack_real
+  fi
+  if [[ -z "$source_real" ]]; then
+    destination_real=$(readlink -e -- "$destination" 2>/dev/null || true)
+  fi
+  if [[ -z "$source_real" && -z "$destination_real" ]]; then
+    live_engine_root=$(readlink -e -- "$agent_home/engine-live" 2>/dev/null || true)
+    if [[ -n "$live_engine_root" ]]; then
+      source_real=$(readlink -e -- "$live_engine_root/$gate" 2>/dev/null || true)
+      [[ -z "$source_real" ]] || source_root=$live_engine_root
+    fi
   fi
   if [[ -n "$source_real" ]]; then
     case "$source_real" in
-      "$pack_real"/*) ;;
-      *) echo "pin-vecta: migration gate source escapes the pin config pack: $gate" >&2; return 2 ;;
+      "$source_root"/*) ;;
+      *) echo "pin-vecta: migration gate source escapes its source root: $gate" >&2; return 2 ;;
     esac
     [[ -f "$source_real" ]] || { echo "pin-vecta: migration gate source is not a file: $gate" >&2; return 2; }
     destination_real_dir="$root_real"
@@ -165,7 +176,6 @@ stage_migration_gate() {
     cp -p -- "$source_real" "$stage" || return 2
     mv -fT -- "$stage" "$destination_real_dir/$(basename -- "$gate")" || return 2
   else
-    destination_real=$(readlink -e -- "$destination" 2>/dev/null || true)
     [[ -n "$destination_real" && -f "$destination_real" ]] \
       || { echo "pin-vecta: migration gate is missing from the pin config source: $gate" >&2; return 2; }
     case "$destination_real" in
