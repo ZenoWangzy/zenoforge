@@ -190,7 +190,7 @@ mixed_fixture() {
     [6780]=$'OPEN\t' [6781]=$'OPEN\t')
 }
 snapshot() { # normalised ledger, log without the timing line, and gh calls
-  printf '== ledger\n'; jq -S . "$UNITS"
+  printf '== ledger\n'; jq -S 'del(.units[].factory_eligible_at)' "$UNITS"
   printf '== log\n'; grep -v 'dep detail steps' "$LOG" | sed 's/ secs=[0-9]*s//'
   printf '== gh\n'; cat "$ghlog"
   printf '== cache\n'; jq -S . "$A/dep-check.cache.json"
