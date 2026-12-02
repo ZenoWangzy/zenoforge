@@ -1,7 +1,11 @@
+import json
+import tempfile
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
 
 import issue_flow
+import issue_flow_index
 
 
 class IssueFlowIntegration(unittest.TestCase):
@@ -128,10 +132,44 @@ class IssueFlowIntegration(unittest.TestCase):
             "host": "fixture",
             "unit": {"key": event_id, "stage": "implement"},
             "tickets": [issue],
+            "models": [],
         }
         if start is not None:
             row["start_ts"] = start
         return row
+
+    def test_ledger_index_reads_appends_and_keeps_repository_scope(self):
+        repo = "ZenoWangzy/zenoforge"
+        with tempfile.TemporaryDirectory() as temporary:
+            metrics = Path(temporary) / "metrics"
+            metrics.mkdir()
+            unit_path = metrics / "units-2026-11.jsonl"
+            efficiency_path = metrics / "efficiency-2026-11.jsonl"
+            first = self.worker(repo, 2047, "run-a", "2026-11-30T00:30:00Z", "2026-11-30T01:00:00Z")
+            other = self.worker("team/other", 2047, "other-run", "2026-11-30T00:00:00Z", "2026-11-30T02:00:00Z")
+            merge = {"repo": repo, "event_type": "merged", "event_id": "merge-a", "issue": 2047,
+                     "pr_number": 7047, "ts": "2026-11-30T07:00:00Z"}
+            unit_path.write_text("\n".join(json.dumps(row) for row in (first, other)) + "\n", encoding="utf-8")
+            efficiency_path.write_text(json.dumps(merge) + "\n", encoding="utf-8")
+
+            workers, efficiency = issue_flow_index.read_events(temporary, repo, [2047], datetime(2026, 12, 2, tzinfo=timezone.utc))
+            self.assertEqual([row["event_id"] for row in workers], ["run-a"])
+            self.assertEqual([row["event_id"] for row in efficiency], ["merge-a"])
+
+            close = {"repo": repo, "event_type": "ticket-closed", "event_id": "close-a", "issue": 2047,
+                     "ts": "2026-11-30T08:00:00Z"}
+            with unit_path.open("a", encoding="utf-8") as output:
+                output.write(json.dumps(self.worker(repo, 2047, "run-b", "2026-11-30T02:00:00Z",
+                                                    "2026-11-30T02:30:00Z")) + "\n")
+            with efficiency_path.open("a", encoding="utf-8") as output:
+                output.write(json.dumps(close) + "\n")
+
+            workers, efficiency = issue_flow_index.read_events(temporary, repo, [2047], datetime(2026, 12, 2, tzinfo=timezone.utc))
+            self.assertEqual({row["event_id"] for row in workers}, {"run-a", "run-b"})
+            self.assertEqual({row["event_id"] for row in efficiency}, {"merge-a", "close-a"})
+            workers, efficiency = issue_flow_index.read_events(temporary, repo, [2047], datetime(2026, 12, 2, tzinfo=timezone.utc))
+            self.assertEqual(len(workers), 2)
+            self.assertEqual(len(efficiency), 2)
 
 
 if __name__ == "__main__":

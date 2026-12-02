@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import sqlite3
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -13,8 +14,7 @@ from pathlib import Path
 
 import gh_caller
 import ledger_history
-import roi_ledger
-import roi_rollup
+import issue_flow_index
 
 
 ZENOFORGE_REPO = "ZenoWangzy/zenoforge"
@@ -465,7 +465,7 @@ def _fetch_sources(repo, now):
     commands = [
         ["gh", "issue", "list", *common, "--state", "open", "--json", issue_fields],
         ["gh", "issue", "list", *common, "--state", "closed", "--search", f"closed:>={cutoff}", "--json", issue_fields],
-        ["gh", "pr", "list", *common, "--state", "all", "--json",
+        ["gh", "pr", "list", *common, "--state", "all", "--search", f"updated:>={cutoff}", "--json",
          "number,url,createdAt,closedAt,mergedAt,closingIssuesReferences"],
     ]
     with ThreadPoolExecutor(max_workers=len(commands)) as pool:
@@ -543,16 +543,12 @@ def _load_report_document(home, repo, now=None, units=None):
             source_error = "GitHub 工单或拉取请求时间戳不可用"
     try:
         legacy_repo = os.environ.get("ZF_FACTORY_REPO")
-        unit_events = [row for row in roi_ledger.read_events(home, legacy_repo=legacy_repo)
-                       if row.get("event_type") == "unit-end" and row.get("repo") == repo]
-    except (OSError, ValueError):
-        unit_events = []
-        source_error = source_error or "AI 员工运行时间序列不可用"
-    try:
-        efficiency_events = roi_rollup._efficiency_rows(home, legacy_repo=os.environ.get("ZF_FACTORY_REPO"))
-    except (OSError, ValueError):
-        efficiency_events = []
-        source_error = source_error or "合并和关闭事件账本不可用"
+        issue_numbers = [row.get("number") for row in cached.get("issues", []) if isinstance(row, dict)]
+        unit_events, efficiency_events = issue_flow_index.read_events(
+            home, repo, issue_numbers, now, legacy_repo=legacy_repo)
+    except (OSError, ValueError, sqlite3.Error):
+        unit_events, efficiency_events = [], []
+        source_error = source_error or "工单流动事件索引不可用"
     if units is None:
         supervisor = os.environ.get("MAC_AUTOPILOT_SUPERVISOR_DIR") or os.path.join(home, "checkout", ".scratch-supervisor")
         runtime = os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR") or os.path.join(supervisor, "autopi")
