@@ -32,6 +32,7 @@ hook_file="$ZF_REPO_DIR/$hook"
 if [[ "$hook" == .zenoforge/* && -f "$ZF_CONFIG_ROOT/${hook#.zenoforge/}" ]]; then
   hook_file="$ZF_CONFIG_ROOT/${hook#.zenoforge/}"
 fi
+[[ "${ZF_PIN_PATH:-}" != 1 || ! -x "$here/pin-build.sh" ]] || hook_file="$here/pin-build.sh"
 export ZF_BUILD_ENGINE="$engine"
 engine_versions="$AGENT_HOME/engine-versions"
 engine_failed_marker() {

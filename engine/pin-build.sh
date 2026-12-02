@@ -4,7 +4,12 @@ export LC_ALL=C
 
 die() { printf 'pin-build: %s\n' "$*" >&2; exit 1; }
 
-review_skill=${ZF_REVIEW_SKILL:-}
+review_name() {
+  local root="$1" name=${ZF_REVIEW_SKILL:-}
+  [[ -n "$name" && -d "$root/$name" ]] || name=$(cd -- "$root" 2>/dev/null && compgen -G '*code-review' | head -n 1) || :
+  [[ -n "$name" && -d "$root/$name" ]] || die "review skill directory is missing under $root"
+  printf '%s' "$name"
+}
 
 hash_tree() {
   local source="$1" hash_root repo tree
@@ -51,7 +56,7 @@ build() {
   [[ -d "$skills_root" ]] || skills_root="$snapshot/.agents/skills"
   [[ -d "$pack_root/scripts/agent" ]] || die 'pin snapshot pack is missing scripts/agent'
   pack12=$(hash_tree "$pack_root")
-  [[ -n "$review_skill" ]] || die 'ZF_REVIEW_SKILL is required for a pin build'
+  review_skill=$(review_name "$skills_root") || exit 1
   review12=$(hash_tree "$skills_root/$review_skill")
   advisor12=$(hash_tree "$skills_root/web-advisor-provider")
   id="${engine_sha:0:12}-${pack12:0:12}-${review12:0:12}-${advisor12:0:12}"
@@ -107,7 +112,7 @@ check() {
       json) jq -e . "$engine_root/$built" >/dev/null || die "syntax error: $built" ;;
     esac
   done < "$version/PACK-FILES"
-  [[ -n "$review_skill" ]] || die 'ZF_REVIEW_SKILL is required for a pin check'
+  review_skill=$(review_name "$version/.agents/skills") || exit 1
   [[ -f "$version/.agents/skills/$review_skill/SKILL.md" ]] || die 'review skill is missing'
   [[ -f "$version/.agents/skills/web-advisor-provider/SKILL.md" ]] || die 'advisor skill is missing'
   [[ -f "$version/.agents/skills/web-advisor-provider/ask.cjs" ]] || die 'advisor provider is missing'
@@ -125,6 +130,25 @@ preflight() {
   printf 'publish-preflight: OK snapshot=%s live=%s\n' "$version" "$live_version"
 }
 
+converge() {
+  local snapshot="$1" home="$2" engine=${ZF_BUILD_ENGINE:-} out version live
+  [[ "$engine" =~ ^[0-9a-f]{40}$ ]] || die 'converge needs the desired engine SHA in ZF_BUILD_ENGINE'
+  out=$(ZF_PIN_SNAPSHOT="$snapshot" build "$engine" "$engine" "$home/engine-versions") || exit 1
+  version=${out#pin-build: built }
+  version=${version#pin-build: }
+  version=${version% exists}
+  check "$version" >/dev/null
+  AGENT_HOME="$home" preflight "$version" >/dev/null
+  live=$(readlink -e -- "$home/engine-live") || die "cannot resolve $home/engine-live"
+  if [[ "$live" == "$(readlink -e -- "$version/engine")" ]]; then
+    printf 'converge: engine-live already at %s\n' "$(basename -- "$version")"
+    return 0
+  fi
+  ln -sfn "engine-versions/$(basename -- "$version")/engine" "$home/.engine-live.$$"
+  mv -Tf -- "$home/.engine-live.$$" "$home/engine-live"
+  printf 'engine-sync: converged engine-live %s -> %s\n' "$(basename -- "$(dirname -- "$live")")" "$(basename -- "$version")"
+}
+
 case "${1:-}" in
   --build)
     [[ $# -ge 5 && "$4" == --out && -n "$5" ]] || die 'usage: --build <engine-sha> <product-sha> --out <versions-root>'
@@ -138,7 +162,11 @@ case "${1:-}" in
     [[ $# -ge 2 && $# -le 3 ]] || die 'usage: --preflight <version-dir> [intended-change-list]'
     preflight "$2"
     ;;
+  --converge)
+    [[ $# == 3 ]] || die 'usage: --converge <pin-snapshot> <agent-home>'
+    converge "$2" "$3"
+    ;;
   *)
-    die 'usage: --build <engine-sha> <product-sha> --out <versions-root> | --check <version-dir> | --preflight <version-dir> [intended-change-list]'
+    die 'usage: --build <engine-sha> <product-sha> --out <versions-root> | --check <version-dir> | --preflight <version-dir> [intended-change-list] | --converge <pin-snapshot> <agent-home>'
     ;;
 esac
