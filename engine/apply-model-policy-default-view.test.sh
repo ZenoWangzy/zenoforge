@@ -13,7 +13,7 @@ git -C "$repo" init -q -b main
 git -C "$repo" config user.name 'Policy Test'
 git -C "$repo" config user.email policy-test@example.invalid
 old_policy="$tmp/previous-schema.json"
-jq '.schema_version -= 1 | .forbidden += ["legacy-only"] | .allow_roles |= with_entries(.value - ["review", "unit-review-fallback"])' \
+jq '.schema_version -= 1 | .forbidden += ["legacy-only"] | .allow_roles |= with_entries(.value |= (. - ["review", "unit-review-fallback"]))' \
   "$engine/model-policy.default.json" > "$old_policy"
 cp "$old_policy" "$repo/engine/model-policy.default.json"
 git -C "$repo" add engine/model-policy.default.json

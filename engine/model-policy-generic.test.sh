@@ -33,7 +33,7 @@ t="$test_env_root/template-fallback"
 mkdir -p "$t/target/.zenoforge" "$t/agent"
 engine_default="$engine/model-policy.default.json"
 refused="$t/target/.zenoforge/model-policy.default.json"
-jq '.schema_version -= 1 | .forbidden += ["legacy-only"] | .allow_roles |= with_entries(.value - ["review", "unit-review-fallback"])' "$engine_default" > "$refused"
+jq '.schema_version -= 1 | .forbidden += ["legacy-only"] | .allow_roles |= with_entries(.value |= (. - ["review", "unit-review-fallback"]))' "$engine_default" > "$refused"
 refused_line="model-policy-template-refused file=$refused using=engine-default"
 load() {
   AGENT_HOME="$1" ZF_CONFIG_ROOT="${3:-$t/target/.zenoforge}" bash -c 'source "$1/lib.sh" && identity="$(model_policy identity work)" && printf "%s\n%s\n" "$MODEL_POLICY_DEFAULT" "$identity"' _ "$2"
