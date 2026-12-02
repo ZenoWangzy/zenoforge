@@ -19,6 +19,29 @@ commit forks
 
 run | grep -q 'prompt-contract: OK' || fail 'the engine copies must meet their own contract'
 
+python3 -I - "$prompts/advisor.schema.json" <<'E'
+import json, sys
+path = sys.argv[1]
+schema = json.load(open(path, encoding='utf-8'))
+schema['properties']['plan']['properties'].pop('candidate_problems')
+schema['properties']['plan']['properties'].pop('selected_problem')
+json.dump(schema, open(path, 'w', encoding='utf-8'))
+E
+commit optional-reframe-fields
+run | grep -q 'prompt-contract: OK' || fail 'optional nested fields must not block an older fork'
+restore advisor.schema.json
+python3 -I - "$prompts/advisor.schema.json" <<'E'
+import json, sys
+path = sys.argv[1]
+schema = json.load(open(path, encoding='utf-8'))
+schema['properties']['plan']['properties']['candidate_problems']['items']['required'].remove('signal')
+json.dump(schema, open(path, 'w', encoding='utf-8'))
+E
+commit incomplete-reframe-fields
+rc=0; out=$(run 2>&1) || rc=$?
+[[ $rc == 1 ]] && grep -q 'advisor.schema.json does not require signal at properties/plan/properties/candidate_problems/items' <<<"$out" || fail "a supported candidate without a signal passed: $out"
+restore advisor.schema.json
+
 python3 -I - "$here/prompt-contract.json" "$engine/mac-autopilot/scheduler.d/review-rules.sh" <<'E' || fail 'an implementation report gate section is missing from the prompt contract'
 import json, re, sys
 
