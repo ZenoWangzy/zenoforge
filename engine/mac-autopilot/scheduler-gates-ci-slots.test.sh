@@ -132,7 +132,7 @@ root_saved="$ROOT"; ROOT="$wr"; ci_wip_gate_test; ROOT="$root_saved"
 # 名额按 runner busy 折算（6adc3ba00）：两个在线 PR runner，run 60 的 job 占着 runner 1
 # （busy=true）；runner 3（cihost-ci-main）不是 PR 池不参与，另一个 job 在它上面也不占 PR 名额 → 1 个空槽。
 # GH_RUN_JOBS 仍供取消判定读取。
-GH_RUNNERS='{"runners":[{"id":1,"status":"online","busy":true,"labels":[{"name":"cihost-ci"}]},{"id":2,"status":"online","busy":false,"labels":[{"name":"vecta-suites"}]},{"id":3,"status":"online","busy":true,"labels":[{"name":"cihost-ci-main"}]},{"id":4,"status":"offline","busy":false,"labels":[{"name":"cihost-ci"}]}]}'
+GH_RUNNERS="{\"runners\":[{\"id\":1,\"status\":\"online\",\"busy\":true,\"labels\":[{\"name\":\"cihost-ci\"}]},{\"id\":2,\"status\":\"online\",\"busy\":false,\"labels\":[{\"name\":\"$ZF_CI_SUITES_LANE\"}]},{\"id\":3,\"status\":\"online\",\"busy\":true,\"labels\":[{\"name\":\"cihost-ci-main\"}]},{\"id\":4,\"status\":\"offline\",\"busy\":false,\"labels\":[{\"name\":\"cihost-ci\"}]}]}"
 GH_RUN_JOBS='{"60":{"jobs":[{"status":"in_progress","runner_id":1},{"status":"in_progress","runner_id":3}]}}'
 : > "$wr/cancelled"
 units "{\"units\":[{\"id\":\"pr-52\",\"pr\":52,\"stage\":\"ready-to-merge\",\"branch\":\"p52\",\"approved_sha\":\"$H1\",\"precheck_sha\":\"$H1\",\"ready_since\":1,\"history\":[]},{\"id\":\"pr-53\",\"pr\":53,\"stage\":\"ready-to-merge\",\"branch\":\"p53\",\"approved_sha\":\"$H2\",\"ci_wip_wait\":\"$H2\",\"ready_since\":2,\"history\":[]}]}"
