@@ -52,6 +52,7 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0059](0059-issue-2153-blocker-root-graph-cache.md) | Reuse the saved blocker-root graph only after a clean issue-update probe; invalidate it before full reads and replace it only after a successful sweep. | accepted | blocker-root sweep, open-issue graph, issue update search, snapshot cache |
 | [0061](0061-issue-2163-dispatch-pending-step-lock-window.md) | A dispatch pass keeps a nonblocking pass lease while releasing the dispatch step lock before GitHub work. | accepted | unit loop, dispatch pass, dispatch pass lease, step lock, refill |
 | [0062](0062-issue-2154-bounded-traffic-baseline.md) | Derive traffic bounds from up to 14 complete days within a bounded 30-day lookback. | accepted | complete traffic day, traffic baseline, scorecard |
+| [0063](0063-issue-2198-roadmap-tree-snapshot.md) | Reuse roadmap trees after a clean issue probe. | accepted | issue loop, roadmap admission, issue update probe, roadmap tree snapshot |
 
 ## Added decisions
 

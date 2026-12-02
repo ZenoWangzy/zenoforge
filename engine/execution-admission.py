@@ -139,7 +139,7 @@ class AttemptMetrics:
     def append(self, event, outcome, status, reason):
         try:
             row = dict(self.fields, schema_version=1, record_type="event", event_type=event,
-                       ts=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                       ts=platform_module.utc_timestamp(),
                        event_id=f"{self.attempt_id}:{event}", attempt_id=self.attempt_id,
                        outcome=outcome, status=status, reason=reason,
                        status_scope=("guard-return" if event == "execution-release" else
@@ -703,7 +703,7 @@ def admission_inner(mode, command, attempt=None, platform=None):
         if attempt:
             attempt.fields["cap"] = decision_cap
             attempt.fields["occupied"] = total
-            attempt.fields["occupancy_sampled_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            attempt.fields["occupancy_sampled_at"] = platform_module.utc_timestamp()
         if mode == "check" and total < decision_cap:
             log_admission_decision(
                 home,
