@@ -50,22 +50,71 @@ channel_timeout_seconds() {
   printf '%s\n' "$timeout_seconds"
 }
 
-channel_store_open() {
-  local timeout_seconds
-  [[ -n "$channel_remote" ]] || { channel_error 'shared store remote is empty'; return 2; }
-  channel_runtime=$(mktemp -d "${TMPDIR:-/tmp}/zenoforge-release-channel.XXXXXXXX") || return 3
-  trap channel_store_close EXIT
-  channel_repo="$channel_runtime/store.git"
-  git init --bare --template= --quiet "$channel_repo" || return 3
-  git -C "$channel_repo" config user.name zenoforge-release-channel || return 3
-  git -C "$channel_repo" config user.email zenoforge-release-channel@users.noreply.github.com || return 3
-  git -C "$channel_repo" remote add origin "$channel_remote" || return 3
-  timeout_seconds=$(channel_timeout_seconds)
-  CHANNEL_TIMEOUT_SECONDS=$timeout_seconds
+channel_lock_acquire() {
+  exec {CHANNEL_LOCK_FD}>"$channel_cache_root/repo.lock" || return 3
+  flock -x "$CHANNEL_LOCK_FD" || {
+    exec {CHANNEL_LOCK_FD}>&-
+    CHANNEL_LOCK_FD=''
+    return 3
+  }
 }
 
-channel_store_close() {
-  [[ -z "${channel_runtime:-}" ]] || rm -rf -- "$channel_runtime" || :
+channel_lock_release() {
+  [[ -n "$CHANNEL_LOCK_FD" ]] || return 0
+  flock -u "$CHANNEL_LOCK_FD" || :
+  exec {CHANNEL_LOCK_FD}>&-
+  CHANNEL_LOCK_FD=''
+}
+
+channel_store_open() {
+  local timeout_seconds remote_hash remote_key existing
+  [[ -n "$channel_remote" ]] || { channel_error 'shared store remote is empty'; return 2; }
+  remote_hash=$(printf '%s' "$channel_remote" | cksum) || return 3
+  remote_key=${remote_hash%% *}
+  channel_state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
+  channel_cache_root="$channel_state_home/release-channel/$remote_key"
+  channel_repo="$channel_cache_root/repo.git"
+  (umask 077; mkdir -p -- "$channel_cache_root") || return 3
+  chmod 700 -- "$channel_cache_root" || return 3
+  channel_lock_acquire || return 3
+  if [[ ! -d "$channel_repo" ]]; then
+    (umask 077; git init --bare --template= --quiet "$channel_repo") || {
+      channel_lock_release
+      return 3
+    }
+  fi
+  if [[ "$(git --git-dir="$channel_repo" rev-parse --is-bare-repository 2>/dev/null)" != true ]]; then
+    channel_error 'local release-channel cache is not a bare repository'
+    channel_lock_release
+    return 3
+  fi
+  git -C "$channel_repo" config user.name zenoforge-release-channel || {
+    channel_lock_release
+    return 3
+  }
+  git -C "$channel_repo" config user.email zenoforge-release-channel@users.noreply.github.com || {
+    channel_lock_release
+    return 3
+  }
+  if existing=$(git -C "$channel_repo" remote get-url origin 2>/dev/null); then
+    [[ "$existing" == "$channel_remote" ]] || {
+      channel_error 'local release-channel cache has a different shared store remote'
+      channel_lock_release
+      return 3
+    }
+  else
+    git -C "$channel_repo" remote add origin "$channel_remote" || {
+      channel_lock_release
+      return 3
+    }
+  fi
+  chmod 600 -- "$channel_repo/config" || {
+    channel_lock_release
+    return 3
+  }
+  channel_lock_release
+  timeout_seconds=$(channel_timeout_seconds)
+  CHANNEL_TIMEOUT_SECONDS=$timeout_seconds
 }
 
 channel_remote_oid() {
@@ -86,11 +135,23 @@ channel_remote_oid() {
 
 channel_fetch_record() {
   local oid=$1 actual record
-  git_fetch_bounded "$channel_repo" "+$channel_ref:refs/engine/release-channels" >/dev/null 2>&1 || {
-    channel_error 'shared store fetch failed'
-    return 3
-  }
-  actual=$(git -C "$channel_repo" rev-parse refs/engine/release-channels 2>/dev/null) || return 3
+  actual=$(git -C "$channel_repo" rev-parse refs/engine/release-channels 2>/dev/null) || actual=''
+  if [[ "$actual" != "$oid" ]]; then
+    channel_lock_acquire || return 3
+    actual=$(git -C "$channel_repo" rev-parse refs/engine/release-channels 2>/dev/null) || actual=''
+    if [[ "$actual" != "$oid" ]]; then
+      if ! git_fetch_bounded "$channel_repo" "+$channel_ref:refs/engine/release-channels" >/dev/null 2>&1; then
+        channel_lock_release
+        channel_error 'shared store fetch failed'
+        return 3
+      fi
+      actual=$(git -C "$channel_repo" rev-parse refs/engine/release-channels 2>/dev/null) || {
+        channel_lock_release
+        return 3
+      }
+    fi
+    channel_lock_release
+  fi
   [[ "$actual" == "$oid" ]] || { channel_error 'shared store changed during read'; return 3; }
   record=$(git -C "$channel_repo" cat-file blob "$oid:channels.json" 2>/dev/null) || {
     channel_error 'shared channel record was missing'
@@ -130,12 +191,19 @@ channel_make_commit() {
 }
 
 channel_write() {
-  local record=$1 expected=$2 message=$3
-  channel_make_commit "$record" "$expected" "$message" || return $?
+  local record=$1 expected=$2 message=$3 status
+  channel_lock_acquire || return 3
+  if channel_make_commit "$record" "$expected" "$message"; then :; else
+    status=$?
+    channel_lock_release
+    return "$status"
+  fi
   if command timeout -k 10 "${CHANNEL_TIMEOUT_SECONDS}s" git -C "$channel_repo" push --porcelain \
     --force-with-lease="$channel_ref:$expected" origin "$CHANNEL_NEW_OID:$channel_ref" >/dev/null 2>&1; then
+    channel_lock_release
     return 0
   fi
+  channel_lock_release
   if channel_remote_oid && channel_fetch_record "$CHANNEL_REMOTE_OID"; then
     if [[ "$CHANNEL_REMOTE_OID" == "$CHANNEL_NEW_OID" ]] || \
       git -C "$channel_repo" merge-base --is-ancestor "$CHANNEL_NEW_OID" "$CHANNEL_REMOTE_OID" 2>/dev/null; then
@@ -222,8 +290,10 @@ channel_rollback() {
   channel_write "$CHANNEL_RECORD" "$CHANNEL_REMOTE_OID" "roll back $channel to $target"
 }
 
-channel_runtime=''
+channel_state_home=''
+channel_cache_root=''
 channel_repo=''
+CHANNEL_LOCK_FD=''
 case "${1:-}" in
   validate)
     (($# == 2)) || exit 2

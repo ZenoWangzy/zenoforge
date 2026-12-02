@@ -25,11 +25,18 @@ target_head=$(git -C "$target" rev-parse HEAD)
 export ZF_ENGINE_CHANNEL_REMOTE="$store"
 bash "$channel_script" init "$stable" "$candidate" 'initial shared release channels'
 
-resolved_a=$(AGENT_HOME="$host_a" ZF_REPO_DIR="$target" ZF_ENGINE_PIN_FILE="$host_a/state/engine-pin" \
+resolved_a=$(AGENT_HOME="$host_a" ZF_STATE_HOME="$host_a/state" ZF_REPO_DIR="$target" ZF_ENGINE_PIN_FILE="$host_a/state/engine-pin" \
   GIT_DIR="$target/.git" GIT_WORK_TREE="$target" bash "$channel_script" resolve stable)
-resolved_b=$(AGENT_HOME="$host_b" ZF_REPO_DIR="$target" ZF_ENGINE_PIN_FILE="$host_b/state/engine-pin" \
+resolved_b=$(AGENT_HOME="$host_b" ZF_STATE_HOME="$host_b/state" ZF_REPO_DIR="$target" ZF_ENGINE_PIN_FILE="$host_b/state/engine-pin" \
   GIT_DIR="$target/.git" GIT_WORK_TREE="$target" bash "$channel_script" resolve stable)
 [[ "$resolved_a" == "$stable" && "$resolved_b" == "$stable" ]]
+store_key=$(printf '%s' "$store" | cksum)
+store_key=${store_key%% *}
+cache_a="$host_a/state/release-channel/$store_key/repo.git"
+cache_b="$host_b/state/release-channel/$store_key/repo.git"
+[[ -f "$cache_a/config" && -f "$cache_b/config" ]]
+[[ "$(git --git-dir="$cache_a" rev-parse refs/engine/release-channels)" == \
+  "$(git --git-dir="$cache_b" rev-parse refs/engine/release-channels)" ]]
 [[ ! -e "$host_a/state/engine-pin" && ! -e "$host_b/state/engine-pin" ]]
 [[ "$(cat "$target/engine-pin")" == 'target pin stays untouched' ]]
 [[ "$(git -C "$target" rev-parse HEAD)" == "$target_head" && -z "$(git -C "$target" status --porcelain)" ]]
