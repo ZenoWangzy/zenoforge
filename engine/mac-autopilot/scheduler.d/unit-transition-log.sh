@@ -137,7 +137,7 @@ unit_transition_observe_ledger() {
           fi
           current_eligible="$(jq -r '.factory_eligible_at // empty' <<<"$unit")" || current_eligible=""
           if [[ "$unit_issue" =~ ^[1-9][0-9]*$ && -n "$eligible_at" && "$eligible_at" != "$current_eligible" ]]; then
-            eligibility_updates="$(jq -cn --argjson updates "$eligibility_updates" --arg unit "$id" --arg at "$eligible_at" '$updates + [{unit:$unit,at:$at}]')" || { transition_status=1; break; }
+            eligibility_updates="$(jq -cn --slurpfile updates <(printf '%s' "$eligibility_updates") --arg unit "$id" --arg at "$eligible_at" '$updates[0] + [{unit:$unit,at:$at}]')" || { transition_status=1; break; }
           fi
         fi
         local stage_rows
@@ -163,14 +163,14 @@ unit_transition_observe_ledger() {
   if (( transition_status == 0 )) && [[ "$eligibility_updates" != "[]" ]]; then
     eligibility_tmp="$(mktemp "${candidate}.eligibility.XXXXXX")" || transition_status=1
     if (( transition_status == 0 )); then
-      if ! jq --argjson updates "$eligibility_updates" '($updates | INDEX(.unit)) as $updates_by_unit | .units |= map(. as $unit | ($updates_by_unit[$unit.id]) as $update | if $update == null then $unit else $unit | .factory_eligible_at = $update.at end)' "$candidate" > "$eligibility_tmp" || ! mv "$eligibility_tmp" "$candidate"; then
+      if ! jq --slurpfile updates <(printf '%s' "$eligibility_updates") '($updates[0] | INDEX(.unit)) as $updates_by_unit | .units |= map(. as $unit | ($updates_by_unit[$unit.id]) as $update | if $update == null then $unit else $unit | .factory_eligible_at = $update.at end)' "$candidate" > "$eligibility_tmp" || ! mv "$eligibility_tmp" "$candidate"; then
         rm -f -- "$eligibility_tmp"
         say 'factory eligibility timestamp update failed'
         transition_status=1
       fi
     fi
   fi
-  payload="$(jq -cn --arg snapshots "$snapshots" --arg rows "$rows" '{snapshots:$snapshots,rows:$rows}')" || payload='{"snapshots":"","rows":""}'
+  payload="$(jq -cn --rawfile snapshots <(printf '%s' "$snapshots") --rawfile rows <(printf '%s' "$rows") '{snapshots:$snapshots,rows:$rows}')" || payload='{"snapshots":"","rows":""}'
   printf '%s' "$payload"
   return "$transition_status"
 }

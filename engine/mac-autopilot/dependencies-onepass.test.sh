@@ -11,6 +11,7 @@ fail() { printf 'dependencies-onepass.test.sh: %s\n' "$*" >&2; exit 1; }
 fixture="$test_env_root/dependencies-onepass"
 mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$fixture/shim"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
+export REPO=test/repo
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
 cp "$engine_dir/mac-autopilot/config.template.json" "$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
 export AUTOPI_TEST_LIBRARY_ONLY=true

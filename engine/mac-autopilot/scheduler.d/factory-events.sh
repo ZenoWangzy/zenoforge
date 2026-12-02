@@ -73,7 +73,7 @@ factory_stage_transition_row() {
   [[ -n "$at" ]] || at="$(factory_events_now)" || return 1
   blocker="$(jq -r '(.blocked_on // .dep_wait_delivery // .stacked_on // empty) | tostring' <<<"$unit_json")" || blocker=""
   stage_row="$(jq -cn --arg repo "$repo" --arg issue "$issue" --arg unit "$unit" \
-    --arg from "$from" --arg to "$to" --arg at "$at" --arg reason "$reason" --arg actor "$actor" \
+    --arg from "$from" --arg to "$to" --arg at "$at" --rawfile reason <(printf '%s' "$reason") --arg actor "$actor" \
     '{schema_version:1,record_type:"event",event_type:"factory.stage.transition",ts:$at,repo:$repo,
       issue_id:($issue|tonumber),unit_id:$unit,from:$from,to:$to,at:$at,reason:$reason,actor:$actor,
       event_id:([$issue,$unit,$at,$from,$to] | join("|"))}')" || return 1
