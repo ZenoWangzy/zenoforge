@@ -296,23 +296,32 @@ def _event_merge_candidates(issue, pulls, merge_events):
 def _worker_evidence(rows, issue, now, created, closed):
     intervals = []
     starts = []
+    evidence = []
     uncertain = False
     for row in rows:
         numbers = _ticket_numbers(row.get("tickets"))
         if issue not in numbers:
             continue
-        if len(numbers) != 1:
-            uncertain = True
-            continue
+        unit = row.get("unit") if isinstance(row.get("unit"), dict) else {}
         start, end = parse_time(row.get("start_ts")), parse_time(row.get("ts"))
-        if start is None or end is None or start > end or end > now:
+        entry = {"event_id": row.get("event_id") if isinstance(row.get("event_id"), str) else None,
+                 "unit_key": unit.get("key") if isinstance(unit.get("key"), str) else None,
+                 "stage": unit.get("stage") if isinstance(unit.get("stage"), str) else None,
+                 "start": iso_time(start), "end": iso_time(end), "status": "unknown", "reason": None}
+        if len(numbers) != 1 or start is None or end is None or start > end or end > now:
             uncertain = True
+            entry["reason"] = "工单关联不确定" if len(numbers) != 1 else "AI 员工起止时间缺失或顺序不一致"
+            evidence.append(entry)
             continue
         if (created and start < created) or (closed and end > closed):
             uncertain = True
+            entry["reason"] = "运行区间超出工单生命周期"
+            evidence.append(entry)
             continue
         intervals.append((start, end))
         starts.append((start, row))
+        entry["status"] = "known"
+        evidence.append(entry)
     if not intervals or uncertain:
         first = _point(None, None, "AI 员工起止时间缺失或工单关联不确定")
         active = None
@@ -324,7 +333,7 @@ def _worker_evidence(rows, issue, now, created, closed):
         merged_intervals = _merge_intervals(intervals)
         active = round(sum((end - start).total_seconds() for start, end in merged_intervals), 3)
         active_reason = None
-    return first, active, active_reason, merged_intervals
+    return first, active, active_reason, merged_intervals, evidence
 
 
 def _segment(start, end, missing_start, missing_end):
@@ -413,7 +422,7 @@ def build_report(repo, issues, pulls, worker_events, efficiency_events, units=No
         closed_point = _point(closed, closed_source,
                               "工单尚未关闭" if state == "OPEN" else "工单关闭时间缺失或状态未知")
         worker_rows = [row for row in worker_by_issue.get(number, [])]
-        first_worker, active_seconds, active_reason, active_intervals = _worker_evidence(
+        first_worker, active_seconds, active_reason, active_intervals, worker_evidence = _worker_evidence(
             worker_rows, number, now, created, closed)
         linked_pulls = {pr: row for pr, row in pull_by_issue.get(number, {}).items()
                         if row.get("created") and row["created"] <= now}
@@ -456,6 +465,7 @@ def build_report(repo, issues, pulls, worker_events, efficiency_events, units=No
                       "pr_created_at": iso_time(pr_point.get("at")), "merged_at": iso_time(merge_point.get("at")),
                       "closed_at": iso_time(closed), "segments": segments,
                       "active_seconds": active_seconds, "active_reason": active_reason,
+                      "worker_evidence": worker_evidence,
                       "active_intervals": [{"start": iso_time(start), "end": iso_time(end),
                                             "seconds": round((end - start).total_seconds(), 3)}
                                            for start, end in active_intervals] if active_intervals is not None else None,
@@ -712,6 +722,8 @@ def render_html(report):
         segment_cells = "".join(_segment_cell(item["segments"][key]) for key, _label in SEGMENTS)
         active = _format_seconds(item.get("active_seconds"))
         total = _format_seconds(item.get("total_seconds"))
+        created_at = html.escape(item.get("created_at") or "未知", quote=True)
+        closed_at = html.escape(item.get("closed_at") or "未知", quote=True)
         active_source = _source_html({"source": item.get("active_source")}) if item.get("active_source") else "来源未知"
         total_source = _source_html({"source": item.get("total_source")}) if item.get("total_source") else "来源未知"
         intervals = item.get("active_intervals")
@@ -721,11 +733,24 @@ def render_html(report):
                                 + "".join("<li>" + html.escape(value["start"] + " 至 " + value["end"]
                                                                   + "（" + _format_seconds(value["seconds"]) + "）")
                                           + "</li>" for value in intervals) + "</ul></details>")
+        evidence = [value for value in item.get("worker_evidence") or [] if isinstance(value, dict)]
+        evidence_details = ""
+        if evidence:
+            evidence_details = ("<details><summary>unit-end 运行账证据（" + str(len(evidence)) + "个事件）</summary><ul>"
+                                + "".join("<li>事件 " + html.escape(value.get("event_id") or "未知", quote=True)
+                                         + "；单元 " + html.escape(value.get("unit_key") or "未知", quote=True)
+                                         + "；阶段 " + html.escape(value.get("stage") or "未知", quote=True)
+                                         + "；" + html.escape(value.get("start") or "未知", quote=True)
+                                         + " 至 " + html.escape(value.get("end") or "未知", quote=True)
+                                         + "；" + html.escape(value.get("status") or "unknown", quote=True)
+                                         + ("；" + html.escape(value["reason"], quote=True) if value.get("reason") else "")
+                                         + "</li>" for value in evidence) + "</ul></details>")
         efficiency = item.get("flow_efficiency_pct")
         efficiency_text = "未知" if efficiency is None else f"{efficiency:.2f}%"
         reason = html.escape(item.get("efficiency_reason") or item.get("active_reason") or "", quote=True)
         tickets.append("<tr>" + issue_cell + segment_cells
-                       + f"<td><strong>{html.escape(active)} / {html.escape(total)}</strong><small>来源：{active_source}；{total_source}</small>{interval_details}</td>"
+                       + f"<td><strong>{html.escape(active)} / {html.escape(total)}</strong><small>来源：{active_source}；{total_source}</small>"
+                       + f"<small>总时长范围：{created_at} 至 {closed_at}</small>{interval_details}{evidence_details}</td>"
                        + f"<td><strong>{html.escape(efficiency_text)}</strong><small>{reason}</small></td></tr>")
     if not tickets:
         tickets.append(f'<tr><td colspan="{len(headers)}">没有可列出的 Zenoforge 工单；时间字段不以零代替未知。</td></tr>')

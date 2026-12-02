@@ -110,6 +110,12 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual(items[2047]["active_intervals"], [{"start": "2026-11-30T00:30:00Z",
                                                                "end": "2026-11-30T03:00:00Z",
                                                                "seconds": 9000.0}])
+        self.assertEqual(items[2047]["worker_evidence"], [
+            {"event_id": "run-a", "unit_key": "run-a", "stage": "implement",
+             "start": "2026-11-30T00:30:00Z", "end": "2026-11-30T02:00:00Z", "status": "known", "reason": None},
+            {"event_id": "run-b", "unit_key": "run-b", "stage": "implement",
+             "start": "2026-11-30T01:00:00Z", "end": "2026-11-30T03:00:00Z", "status": "known", "reason": None},
+        ])
         self.assertNotIn("url", items[2047]["active_source"])
         self.assertEqual(items[2047]["total_seconds"], 28800)
         self.assertEqual(items[2047]["flow_efficiency_pct"], 31.25)
@@ -121,6 +127,7 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual(items[2046]["efficiency_reason"], "工单关闭时间未知")
         self.assertEqual(items[2050]["segments"]["created_to_first_worker"]["seconds"], None)
         self.assertEqual(items[2050]["active_seconds"], None)
+        self.assertEqual(items[2050]["worker_evidence"][0]["status"], "unknown")
         self.assertEqual(items[2049]["segments"]["pr_to_merge"]["seconds"], None)
         self.assertEqual(items[2049]["pr_created_at"], "2026-12-01T03:00:00Z")
         self.assertEqual(items[2049]["merged_at"], None)
@@ -150,6 +157,9 @@ class IssueFlowIntegration(unittest.TestCase):
                 self.assertIn(duration, view["html"])
             self.assertIn("2026-11-30T00:30:00Z", view["html"])
             self.assertIn("未知", view["html"])
+        self.assertIn("2026-11-30T00:00:00Z 至 2026-11-30T08:00:00Z", view["html"])
+        self.assertIn("run-a", view["html"])
+        self.assertIn("run-b", view["html"])
         self.assertIn("31.25%", daily["summary"])
         self.assertIn("11.11%", daily["summary"])
         self.assertIn("1/3个样本", daily["summary"])
