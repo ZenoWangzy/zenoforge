@@ -3,6 +3,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../engine" && pwd -P)/test-env.sh"
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+engine_dir=$(cd -- "$script_dir/../engine" && pwd -P)
 pin_script="$script_dir/pin-vecta.sh"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pin-vecta-test.XXXXXXXX")
 cleanup_pin_vecta_test() {
@@ -235,6 +236,14 @@ assert_target_unchanged "$direct_target" "$tmp/direct-origin.git" "$BEFORE_HEAD"
 ok 'pin preparation builds and checks a scratch target without changing VectA'
 
 state_target=$(setup_target state)
+mkdir -p "$state_target/.zenoforge/build/pack/scripts/release"
+printf '{"migration":{"gate":"scripts/release/lib-migration-gate.sh"}}\n' \
+  > "$state_target/.zenoforge/release.json"
+printf 'MIGRATION_GATE_LOADED=yes\n' \
+  > "$state_target/.zenoforge/build/pack/scripts/release/lib-migration-gate.sh"
+git -C "$state_target" add -A
+git -C "$state_target" commit -qm 'fixture: migration gate in target config source'
+git -C "$state_target" push -q origin main
 state_agent=$(setup_agent state)
 state_calls="$tmp/state.calls"
 state_scopes="$tmp/state.scopes"
@@ -250,6 +259,12 @@ grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine location=$state_ho
 [[ "$(cat "$state_home/engine-pin")" == "$new_engine" ]] || fail 'host pin state has the wrong SHA'
 [[ "$(jq -r .engine "$state_home/engine-pin-configs/$new_engine/build.json")" == "$new_engine" ]] \
   || fail 'host config snapshot has the wrong engine SHA'
+gate_snapshot="$state_home/engine-pin-configs/$new_engine"
+gate_module="$gate_snapshot/scripts/release/lib-migration-gate.sh"
+[[ -f "$gate_module" ]] || fail 'pin config snapshot omitted the configured migration gate'
+gate_result=$(ZF_ENGINE_DIR="$engine_dir" ZF_REPO_DIR="$gate_snapshot" ZF_CONFIG_ROOT="$gate_snapshot" ZF_PACK_DIR='' \
+  bash -c 'source "$ZF_ENGINE_DIR/config.sh"; gate=$(zf_migration_gate_file) || exit 1; source "$gate"; printf "%s|%s" "$gate" "${MIGRATION_GATE_LOADED:-}"')
+[[ "$gate_result" == "$gate_module|yes" ]] || fail 'timer migration gate did not resolve from the pin config snapshot'
 [[ ! -e "$state_agent/engine-pin" && ! -e "$state_agent/engine-pin-configs" ]] || fail 'new pin state was written under the agent home'
 assert_target_unchanged "$state_target" "$tmp/state-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'engine pin and config snapshot live in Zenoforge host state'

@@ -413,14 +413,14 @@ grep -q "PINNED ${c_timer_success:0:12}" "$tmp/timer-success.out" || fail 'succe
 [[ $(last) == "$c_timer_success" ]] || fail 'successful timer reconciliation did not advance auto-pin state'
 ! grep -Fq "sha=$c_timer_success" "$ZF_ALERTS_FILE" || fail 'successful timer reconciliation created a failure alert'
 
-mkdir -p "$tmp/clone/engine" "$tmp/clone/scripts/release" "$ZF_STATE_HOME/engine-pin-configs"
+mkdir -p "$tmp/clone/engine" "$ZF_STATE_HOME/engine-pin-configs"
 cp "$repo/engine/config.sh" "$tmp/clone/engine/config.sh"
-printf 'MIGRATION_GATE_LOADED=yes\n' > "$tmp/clone/scripts/release/lib-migration-gate.sh"
 timer_migration_engine="$tmp/timer-migration-engine"
 mkdir -p "$timer_migration_engine"
 cat > "$timer_migration_engine/pipeline-timers.sh" <<'TIMERS'
 set -euo pipefail
 source "$ZF_AUTO_PIN_CLONE/engine/config.sh"
+[[ "$ZF_REPO_DIR" == "$ZF_CONFIG_ROOT" && "$ZF_REPO_DIR" == "$ZF_STATE_HOME/engine-pin-configs/"* ]]
 gate="$(zf_migration_gate_file)" || { echo 'lib.sh: could not resolve configured migration gate' >&2; exit 1; }
 source "$gate"
 [[ "${MIGRATION_GATE_LOADED:-}" == yes ]]
@@ -431,11 +431,14 @@ c_timer_migration=$(commit timer-migration-gate)
 mkdir -p "$ZF_STATE_HOME/engine-pin-configs/$c_timer_migration"
 printf '{"migration":{"gate":"scripts/release/lib-migration-gate.sh"}}\n' \
   > "$ZF_STATE_HOME/engine-pin-configs/$c_timer_migration/release.json"
+mkdir -p "$ZF_STATE_HOME/engine-pin-configs/$c_timer_migration/scripts/release"
+printf 'MIGRATION_GATE_LOADED=yes\n' \
+  > "$ZF_STATE_HOME/engine-pin-configs/$c_timer_migration/scripts/release/lib-migration-gate.sh"
 auto_pin_pass > "$tmp/timer-migration.out"
 timer_migration_log=$logdir/${c_timer_migration:0:12}.log
 grep -q "PINNED ${c_timer_migration:0:12}" "$tmp/timer-migration.out" || fail 'target migration gate resolution failed the pin'
 ! grep -Fq "TIMER-CONVERGE-FAILED sha=$c_timer_migration" "$timer_migration_log" \
-  || fail 'timer reconciliation could not resolve the target migration gate from the checkout'
+  || fail 'timer reconciliation could not resolve the target migration gate from the pin snapshot'
 [[ $(last) == "$c_timer_migration" ]] || fail 'migration gate timer reconciliation did not advance auto-pin state'
 
 ln -sfn "$timer_engine" "$AGENT_HOME/engine-live"
