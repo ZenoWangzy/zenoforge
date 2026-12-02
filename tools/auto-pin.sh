@@ -129,7 +129,7 @@ auto_pin_pass() {
       || echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12}" >>"$log"
     timer_engine_dir="$(readlink -e -- "$AGENT_HOME/engine-live" 2>/dev/null || true)"
     if [[ -x "$timer_engine_dir/pipeline-timers.sh" ]]; then
-      AGENT_HOME="$AGENT_HOME" ZF_REPO_DIR="$pin_snapshot" ZF_CONFIG_ROOT="$pin_snapshot" ZF_ENGINE_DIR="$timer_engine_dir" \
+      AGENT_HOME="$AGENT_HOME" ZF_REPO_DIR="$C" ZF_CONFIG_ROOT="$pin_snapshot" ZF_ENGINE_DIR="$timer_engine_dir" \
         ZF_PIN_PATH=1 \
         bash "$timer_engine_dir/pipeline-timers.sh" >>"$log" 2>&1 || {
           echo "$(date -u +%H:%M:%S) TIMER-CONVERGE-FAILED sha=$next" >>"$log"
