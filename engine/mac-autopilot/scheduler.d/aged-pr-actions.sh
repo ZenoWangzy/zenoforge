@@ -188,11 +188,3 @@ aged_pr_resume() {
   exec {fd}>&-
   return "$rc"
 }
-
-aged_pr_recover() {
-  local file
-  for file in "$A"/.aged-pr-reservations/pr-*.json; do
-    [[ -f "$file" ]] || continue
-    aged_pr_resume "$file" || say "aged PR reservation ${file##*/}: retry next tick"
-  done
-}
