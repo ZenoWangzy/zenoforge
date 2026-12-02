@@ -583,9 +583,28 @@ def verify_change(root, out_dir, repo, engine, state, change):
         print(f"retro-verify: waiting for {WINDOW} retained sessions around issue #{change['issue']}")
         return
     before_sessions, after_sessions = windows
+    pending_counts = {}
+    if len(before_sessions) < MIN_SAMPLE or len(after_sessions) < MIN_SAMPLE:
+        if "before_count" not in change:
+            pending_counts["before_count"] = count_category(
+                root, out_dir, change["category"], before_sessions,
+                change["merged_at"], before=True)
+        if "after_count" not in change:
+            pending_counts["after_count"] = count_category(
+                root, out_dir, change["category"], after_sessions,
+                change["merged_at"], before=False)
+        counts = [
+            change.get("before_count", pending_counts.get("before_count")),
+            change.get("after_count", pending_counts.get("after_count")),
+        ]
+        if any(value is None for value in counts) or all(value == 0 for value in counts):
+            print(f"retro-verify: waiting for {WINDOW} retained sessions around issue #{change['issue']}")
+            return
     if "before_count" not in change:
-        count = count_category(root, out_dir, change["category"], before_sessions,
-                               change["merged_at"], before=True)
+        count = pending_counts.get("before_count")
+        if count is None:
+            count = count_category(root, out_dir, change["category"], before_sessions,
+                                   change["merged_at"], before=True)
         if count is None:
             print(f"retro-verify: waiting for before-window candidates for issue #{change['issue']}")
             return
@@ -593,8 +612,10 @@ def verify_change(root, out_dir, repo, engine, state, change):
         change["before_count"] = count
         retro.write_verify_state(out_dir, state)
     if "after_count" not in change:
-        count = count_category(root, out_dir, change["category"], after_sessions,
-                               change["merged_at"], before=False)
+        count = pending_counts.get("after_count")
+        if count is None:
+            count = count_category(root, out_dir, change["category"], after_sessions,
+                                   change["merged_at"], before=False)
         if count is None:
             print(f"retro-verify: waiting for after-window candidates for issue #{change['issue']}")
             return
