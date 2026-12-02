@@ -63,7 +63,7 @@ assert_not_echoed "$argument_marker" "$signal_output"
 assert_not_echoed "$environment_marker" "$signal_output"
 
 status=0
-ZF_SANDBOX_DIAGNOSTIC_FD=3 "$runner" codex read "$refusal_repo" "" -- sh -c 'kill -TERM "$$"' > "$refusal_root/stdout" 2> "$refusal_root/stderr" 3> "$refusal_root/diagnostic" || status=$?
+ZF_SANDBOX_DIAGNOSTIC_LOG="$refusal_root/diagnostic" "$runner" codex read "$refusal_repo" "" -- sh -c 'kill -TERM "$$"' > "$refusal_root/stdout" 2> "$refusal_root/stderr" || status=$?
 [[ "$status" == 143 ]] || exit 1
 grep -Fxq 'child-signal 15' "$refusal_root/diagnostic"
 [[ ! -s "$refusal_root/stderr" ]] || exit 1

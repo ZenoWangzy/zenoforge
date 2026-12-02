@@ -7,6 +7,10 @@ shift 4
 [[ "${1:-}" == -- ]] || exit 64
 shift
 cd -- "$repo"
+if [[ -n "${ZF_SANDBOX_DIAGNOSTIC_LOG:-}" ]]; then
+  exec 3>> "$ZF_SANDBOX_DIAGNOSTIC_LOG"
+  ZF_SANDBOX_DIAGNOSTIC_FD=3
+fi
 
 report_refusal() {
   local status="$1"
