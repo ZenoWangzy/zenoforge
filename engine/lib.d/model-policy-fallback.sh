@@ -15,13 +15,16 @@ declare -F zf_zcode_bin_argv >/dev/null 2>&1 || zf_zcode_bin_argv() {
 
 model_policy_default_fallback() {
   MODEL_POLICY_DEFAULT_REFUSED=""
+  [[ "${MODEL_POLICY_STRICT_DEFAULT:-0}" != 1 && "${MODEL_POLICY_SOURCE_CHECK_ONLY:-0}" != 1 ]] || return 0
   if [[ "$MODEL_POLICY_DEFAULT" -ef "$1" ]]; then
     [[ -s "$MODEL_POLICY_FILE" ]] || return 0
     ( model_policy_validate_json <<< "$(model_policy_effective_live_json "$MODEL_POLICY_FILE")" ) >/dev/null 2>&1 && return 0
-    MODEL_POLICY_FILE="$1"
+    local live_schema default_schema
+    live_schema="$(jq -er '.schema_version | select(type == "number")' "$MODEL_POLICY_FILE" 2>/dev/null)" || return 0
+    default_schema="$(jq -er '.schema_version | select(type == "number")' "$1" 2>/dev/null)" || return 0
+    (( live_schema < default_schema )) && MODEL_POLICY_FILE="$1"
     return 0
   fi
-  [[ "${MODEL_POLICY_STRICT_DEFAULT:-0}" != 1 && "${MODEL_POLICY_SOURCE_CHECK_ONLY:-0}" != 1 ]] || return 0
   local refused="$MODEL_POLICY_DEFAULT"
   model_policy_validate_file "$refused" >/dev/null 2>&1 && return 0
   MODEL_POLICY_DEFAULT="$1" # the validator reads this file as its canonical policy

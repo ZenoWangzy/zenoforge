@@ -35,8 +35,8 @@ engine_default="$engine/model-policy.default.json"
 refused="$t/target/.zenoforge/model-policy.default.json"
 jq '.schema_version -= 1 | .forbidden += ["legacy-only"] | .allow_roles |= with_entries(.value - ["review", "unit-review-fallback"])' "$engine_default" > "$refused"
 refused_line="model-policy-template-refused file=$refused using=engine-default"
-load() { # load <agent home> <engine dir> [config root]: print the resolved default, then the work identity
-  AGENT_HOME="$1" ZF_CONFIG_ROOT="${3:-$t/target/.zenoforge}" bash -c 'source "$1/lib.sh" && printf "%s\n%s\n" "$MODEL_POLICY_DEFAULT" "$(model_policy identity work)"' _ "$2"
+load() {
+  AGENT_HOME="$1" ZF_CONFIG_ROOT="${3:-$t/target/.zenoforge}" bash -c 'source "$1/lib.sh" && identity="$(model_policy identity work)" && printf "%s\n%s\n" "$MODEL_POLICY_DEFAULT" "$identity"' _ "$2"
 }
 live="$t/agent/model-policy.json"
 jq -S . "$engine_default" > "$live"
@@ -52,6 +52,14 @@ load "$t/agent" "$engine" >"$t/out" 2>"$t/err" || fail 'stale target template: s
 rm -rf "$t/empty"; mkdir -p "$t/empty"
 load "$t/empty" "$engine" >/dev/null 2>&1 || fail 'refused template: missing host overlay blocked the engine default'
 [[ ! -e "$t/empty/model-policy.json" ]] || fail 'refused template: a missing live policy was seeded from the engine default'
+
+stale_live="$t/stale-live"; rm -rf "$stale_live"; mkdir -p "$stale_live"
+jq '.schema_version -= 1 | .forbidden = ["legacy-only"] | .roles.work.model = "gpt-6.1-terra"' "$engine_default" > "$stale_live/model-policy.json"
+stale_live_sum="$(cksum < "$stale_live/model-policy.json")"
+out="$(load "$stale_live" "$engine" 2>"$t/err")" || fail "stale live policy: $(cat "$t/err")"
+[[ "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" ]] || fail "stale live policy used old identity: $out"
+! grep -q '^model-policy-\(template\|live\)-refused ' "$t/err" || fail "stale live policy logged a refusal: $(cat "$t/err")"
+[[ "$(cksum < "$stale_live/model-policy.json")" == "$stale_live_sum" ]] || fail 'stale live policy bytes changed'
 
 valid="$t/cfg-valid"; mkdir -p "$valid"
 jq '.switches["roadmap-order"] = (.switches["roadmap-order"] | not)' "$engine_default" > "$valid/model-policy.default.json"
@@ -81,18 +89,15 @@ sched_out="$(AGENT_HOME="$t/sched-agent" MODEL_POLICY_DEFAULT="$refused" bash -c
 both="$t/both"; rm -rf "$both"; mkdir -p "$both"
 jq '.roles.work.provider = "bogus"' "$engine_default" > "$both/model-policy.json"
 both_sum="$(cksum < "$both/model-policy.json")"
-out="$(load "$both" "$engine" 2>"$t/err")" || fail "both refused: lib.sh did not load: $(cat "$t/err")"
-[[ "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" ]] || fail "both refused: work identity $(sed -n 2p <<< "$out")"
-! grep -q '^model-policy-\(template\|live\)-refused ' "$t/err" || fail "invalid live policy logged a refusal: $(cat "$t/err")"
+if load "$both" "$engine" >"$t/out" 2>"$t/err"; then fail 'invalid live policy was ignored'; fi
 [[ "$(cksum < "$both/model-policy.json")" == "$both_sum" ]] || fail 'both refused: live bytes changed'
-load "$both" "$engine" >"$t/out" 2>"$t/err" || fail 'invalid live policy: second load failed'
-! grep -q '^model-policy-\(template\|live\)-refused ' "$t/err" || fail "invalid live policy logged a refusal on reload: $(cat "$t/err")"
+grep -q 'persistent policy is invalid' "$t/err" || fail "invalid live policy did not fail closed: $(cat "$t/err")"
 jq '.roles.work.provider = "bogus2"' "$engine_default" > "$both/model-policy.json"
-load "$both" "$engine" >"$t/out" 2>"$t/err" || fail 'changed invalid live policy failed'
-! grep -q '^model-policy-\(template\|live\)-refused ' "$t/err" || fail "changed invalid live policy logged a refusal: $(cat "$t/err")"
+if load "$both" "$engine" >"$t/out" 2>"$t/err"; then fail 'changed invalid live policy was ignored'; fi
+grep -q 'persistent policy is invalid' "$t/err" || fail "changed invalid live policy did not fail closed: $(cat "$t/err")"
 
-load "$both" "$engine" "$valid" >"$t/out" 2>"$t/err" || fail "invalid live policy blocked factory load: $(cat "$t/err")"
-! grep -q '^model-policy-\(template\|live\)-refused ' "$t/err" || fail "invalid live policy logged a refusal with target config present: $(cat "$t/err")"
+if load "$both" "$engine" "$valid" >"$t/out" 2>"$t/err"; then fail 'target config caused invalid live policy to be ignored'; fi
+grep -q 'persistent policy is invalid' "$t/err" || fail "invalid live policy did not fail closed with target config present: $(cat "$t/err")"
 
 hi="$t/hi"; rm -rf "$hi"; mkdir -p "$hi"
 jq '.schema_version += 1' "$engine_default" > "$hi/model-policy.json"; hi_sum="$(cksum < "$hi/model-policy.json")"
