@@ -116,7 +116,8 @@ policy_repo="$test_env_root/policy-target"
 policy_runtime="$test_env_root/policy-runtime"
 policy_home="$test_env_root/policy-home"
 mkdir -p "$policy_repo/.zenoforge" "$policy_runtime/alerts" "$policy_home/mac-autopilot"
-jq '.forbidden = ["b"] | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
+jq '.forbidden = ["target-only"] | .roles.work.model = "target-only-model" | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
+engine_forbidden="$(jq -c '.forbidden' "$SCRIPT_DIR/model-policy.default.json")"
 printf '%s\n' '{"worker":{"mem_high":"2G","mem_max":"4G"}}' > "$policy_repo/.zenoforge/config.json"
 printf '%s\n' '{"worker":{"mem_high":"1G"}}' > "$policy_home/config.json"
 check "worker memory caps use host choices and target fallbacks" \
@@ -142,52 +143,59 @@ check "library startup keeps the partial host policy unchanged" "$(cmp -s "$part
 versioned_home="$test_env_root/versioned-policy-home"
 missing_home="$test_env_root/missing-policy-home"
 changing_repo="$test_env_root/changing-policy-target"
-mkdir -p "$versioned_home" "$missing_home" "$changing_repo/.zenoforge"
+changing_engine="$test_env_root/changing-policy-engine"
+mkdir -p "$versioned_home" "$missing_home" "$changing_repo/.zenoforge" "$changing_engine"
 printf '%s\n' '{"schema_version":2,"roles":{"work":{"model":"gpt-6-host"}},"forbidden":["host-only"]}' > "$versioned_home/model-policy.json"
 cp "$versioned_home/model-policy.json" "$versioned_home/original.json"
-cp "$SCRIPT_DIR/model-policy.default.json" "$changing_repo/.zenoforge/model-policy.default.json"
-versioned_result="$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$versioned_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+cp "$SCRIPT_DIR/model-policy.default.json" "$changing_engine/model-policy.default.json"
+jq '.switches["roadmap-order"] = false | .roles.work.model = "target-only-model"' "$SCRIPT_DIR/model-policy.default.json" > "$changing_repo/.zenoforge/model-policy.default.json"
+versioned_result="$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$versioned_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$changing_engine" \
   bash -c 'source "$1/lib.sh"; printf "%s|%s|" "$(model_policy identity work)" "$(jq -r ".forbidden | index(\"host-only\") != null" "$AGENT_HOME/model-policy.json")"; if cmp -s "$AGENT_HOME/original.json" "$AGENT_HOME/model-policy.json"; then printf preserved; else printf changed; fi' _ "$SCRIPT_DIR")"
-missing_result="$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+missing_result="$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$changing_engine" \
   bash -c 'source "$1/lib.sh"; initial="$(model_policy identity work)|$(model_policy identity production)"; if [[ -e "$AGENT_HOME/model-policy.json" ]]; then created=yes; else created=no; fi; jq '\'' .roles.work.effort = "low" | .roles.production.model = "gpt-6-next" '\'' "$MODEL_POLICY_DEFAULT" > "$AGENT_HOME/updated.json"; mv "$AGENT_HOME/updated.json" "$MODEL_POLICY_DEFAULT"; printf "%s|%s|%s|%s|" "$initial" "$(model_policy identity work)" "$(model_policy identity production)" "$created"; if [[ -e "$AGENT_HOME/model-policy.json" ]]; then printf yes; else printf no; fi' _ "$SCRIPT_DIR")"
 printf 'F12 schema-2 overlay: %s\nF16 absent host overlay: %s\n' "$versioned_result" "$missing_result"
 check "schema-2 host overlay retains its model, restriction and bytes" "$versioned_result" 'codex:gpt-6-host:max|true|preserved'
-check "missing host overlay follows target updates without creating a host file" "$missing_result" 'codex:gpt-6-luna:max|codex:gpt-6-luna:high|codex:gpt-6-luna:low|codex:gpt-6-next:high|no|no'
-check "missing host overlay retains the target roadmap switch" \
-  "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" bash -c 'source "$1/lib.sh"; roadmap_switch_value' _ "$SCRIPT_DIR")" 'true'
-check "triage uses the target roadmap switch without a host overlay" \
-  "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" PYTHONPATH="$SCRIPT_DIR/mac-autopilot" python3 -c 'import triage_split; print(str(triage_split.roadmap_order_on()).lower())')" 'true'
+check "missing host overlay follows engine defaults without creating a host file" "$missing_result" 'codex:gpt-6-luna:max|codex:gpt-6-luna:high|codex:gpt-6-luna:low|codex:gpt-6-next:high|no|no'
+check "missing host overlay keeps the engine roadmap switch over the target copy" \
+  "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$changing_engine" bash -c 'source "$1/lib.sh"; roadmap_switch_value' _ "$SCRIPT_DIR")" 'true'
+check "triage uses the engine roadmap switch over the target copy" \
+  "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$changing_engine" PYTHONPATH="$SCRIPT_DIR/mac-autopilot" python3 -c 'import triage_split; print(str(triage_split.roadmap_order_on()).lower())')" 'true'
 mkdir -p "$test_env_root/no-engine-dir"
 check "triage keeps the engine roadmap switch when the engine dir points elsewhere" \
   "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$test_env_root/no-engine-dir" ZF_ENGINE_DIR="$test_env_root/no-engine-dir" PYTHONPATH="$SCRIPT_DIR/mac-autopilot" python3 -c 'import triage_split; print(str(triage_split.roadmap_order_on()).lower())')" 'true'
-jq '.forbidden = ["b"] | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
-printf '%s\n' '{"roles":{"work":{"model":"terra"}},"forbidden":["a"],"model_families":{"codex":["custom-*"]}}' > "$policy_home/model-policy.json"
+jq '.forbidden = ["target-only"] | .roles.work.model = "target-only-model" | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
+printf '%s\n' '{"roles":{"work":{"model":"gpt-6-host"}},"forbidden":["host-only"],"model_families":{"codex":["custom-*"]}}' > "$policy_home/model-policy.json"
+expected_host_forbidden="$(jq -cn --argjson defaults "$engine_forbidden" '["host-only"] + $defaults')"
 policy_result="$(scheduler_policy)"
-check "scheduler uses the host work model and keeps both forbidden lists" "$(head -n 2 <<<"$policy_result")" $'terra\n["a","b"]'
-check "scheduler uses host model families and retains unset target families" "$(sed -n 3p <<<"$policy_result")" 'codex|glm'
+check "scheduler uses the host work model" "$(head -n 1 <<<"$policy_result")" 'gpt-6-host'
+check "scheduler combines host restrictions with engine defaults" "$(sed -n 2p <<<"$policy_result")" "$expected_host_forbidden"
+[[ "$policy_result" != *target-only* ]] || fail "scheduler read the target model-policy template: $policy_result"
+check "scheduler uses host model families and retains unset engine families" "$(sed -n 3p <<<"$policy_result")" 'codex|glm'
 check "scheduler uses host caps and budget while retaining target choices and rules" "$(tail -n 1 <<<"$policy_result")" '2|5|30|target'
 jq '.forbidden = ["not-allowed"]' "$policy_repo/.zenoforge/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.tmp"
 mv "$policy_repo/.zenoforge/model-policy.tmp" "$policy_repo/.zenoforge/model-policy.default.json"
-printf '%s\n' '{"roles":{"work":{"model":"terra"}},"forbidden":["never-use"]}' > "$policy_home/model-policy.json"
+printf '%s\n' '{"roles":{"work":{"model":"gpt-6-host"}},"forbidden":["never-use"]}' > "$policy_home/model-policy.json"
 check "CODEX_MODEL overrides the host and target work models at dispatch" \
   "$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE \
     AGENT_HOME="$policy_home" ZF_REPO_DIR="$policy_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
     MAC_AUTOPILOT_ROOT="$policy_repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$test_env_root" \
     MAC_AUTOPILOT_RUNTIME_DIR="$policy_runtime" AUTOPI_TEST_LIBRARY_ONLY=true CODEX_MODEL=env-model \
     bash -c 'source "$1/mac-autopilot/scheduler.sh"; model="$(model_policy_role_fields work | cut -f2)"; effective_dispatch_model "$model" implement codex false "{}"; printf "%s|%s|%s" "$model" "$DISPATCH_MODEL" "$DISPATCH_MODEL_SOURCE"' _ "$SCRIPT_DIR")" \
-  'terra|env-model|CODEX_MODEL'
-jq '.forbidden = ["b"]' "$policy_repo/.zenoforge/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.tmp"
+  'gpt-6-host|env-model|CODEX_MODEL'
+jq '.forbidden = ["target-only"] | .roles.work.model = "target-only-model"' "$policy_repo/.zenoforge/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.tmp"
 mv "$policy_repo/.zenoforge/model-policy.tmp" "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"forbidden":["a"]}' > "$policy_home/model-policy.json"
 printf '{}\n' > "$policy_home/mac-autopilot/config.template.json"
 policy_result="$(scheduler_policy)"
-check "scheduler uses the target work model when the host leaves it unset" "$(head -n 2 <<<"$policy_result")" $'gpt-6-luna\n["a","b"]'
-check "scheduler uses target model families when the host leaves them unset" "$(sed -n 3p <<<"$policy_result")" 'unknown|glm'
+expected_no_target_forbidden="$(jq -cn --argjson defaults "$engine_forbidden" '["a"] + $defaults')"
+expected_engine_policy=$'gpt-6-luna\n'"$expected_no_target_forbidden"
+check "scheduler uses the engine work model when the host leaves it unset" "$(head -n 2 <<<"$policy_result")" "$expected_engine_policy"
+check "scheduler uses engine model families when the host leaves them unset" "$(sed -n 3p <<<"$policy_result")" 'unknown|glm'
 check "scheduler uses target caps when the host leaves them unset" "$(tail -n 1 <<<"$policy_result")" '8|5|100|target'
 
 jq '.forbidden = ["not-allowed"] | del(.allow_roles.terra)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
 jq '.implement_cap=99 | .repair_dispatch_cap=8 | .models.implement_hotfix=["gpt-6-hotfix-target","high"] | .models.hard=["gpt-6-hard-target","high"] | .supervisor_arbiter.cap_triage=true | .engine.mem_admission.estimates_mb.implement=128' "$SCRIPT_DIR/mac-autopilot/config.template.json" > "$policy_runtime/config.json"
-printf '%s\n' '{"roles":{"work":{"model":"gpt-6.1-terra"},"production":{"model":"gpt-6.1-terra"}},"forbidden":["never-use"]}' > "$policy_home/model-policy.json"
+printf '%s\n' '{"roles":{"work":{"model":"gpt-6-luna"},"production":{"model":"gpt-6-luna"}},"forbidden":["never-use"]}' > "$policy_home/model-policy.json"
 printf '%s\n' '{"repair_dispatch_cap":null,"supervisor_arbiter":{"cap_triage":false},"engine":{"mem_admission":{"estimates_mb":{"implement":4096}}}}' > "$policy_home/mac-autopilot/config.template.json"
 review_scheduler() {
   env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE -u CODEX_MODEL \
@@ -239,9 +247,9 @@ SH
 }
 review_failures=0
 record_review_case() { if ( check "$@" ); then :; else review_failures=$((review_failures + 1)); fi; }
-record_review_case "host choices win for hotfix and hard-repair models" "$(review_scheduler models)" 'gpt-6.1-terra|gpt-6.1-terra'
+record_review_case "host choices win for hotfix and hard-repair models" "$(review_scheduler models)" 'gpt-6-luna|gpt-6-luna'
 record_review_case "environment model wins for hotfix and hard repair" "$(review_scheduler models-env)" 'gpt-6-env|gpt-6-env'
-record_review_case "host and target restrictions reject hard-repair and final environment models" "$(review_scheduler forbidden)" 'refused|refused|refused|refused'
+record_review_case "host restrictions reject host-forbidden models while target defaults do not add restrictions" "$(review_scheduler forbidden)" 'refused|admitted|refused|admitted'
 record_review_case "null host repair cap preserves the target cap" "$(review_scheduler caps | cut -d'|' -f1)" '8'
 record_review_case "host memory estimate reaches execution admission" \
   "$(env AGENT_HOME="$policy_home" MAC_AUTOPILOT_RUNTIME_DIR="$policy_runtime" python3 -c 'import importlib.util, pathlib, sys; s=importlib.util.spec_from_file_location("admission", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.memory_admission_settings(pathlib.Path(sys.argv[2]), 512)["estimates_mb"]["implement"])' "$SCRIPT_DIR/execution-admission.py" "$policy_home")|$(review_scheduler memory)" '4096|4096'
@@ -266,19 +274,19 @@ printf '%s\n' '{"forbidden":["fable"]}' > "$policy_home/model-policy.json"
 record_review_case "target exception cannot override host restriction" "$(review_scheduler exception)" 'refused'
 jq '.forbidden = ["not-allowed","fable"] | del(.allow_roles.terra, .allow_roles.fable)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"forbidden":["fable"],"allow_roles":{"fable":["review"]}}' > "$policy_home/model-policy.json"
-record_review_case "host exception cannot override target restriction" "$(review_scheduler exception)" 'refused'
+record_review_case "host exception permits an engine restriction" "$(review_scheduler exception)" 'admitted'
 printf '%s\n' '{"allow_roles":{"fable":["review"]}}' > "$policy_home/model-policy.json"
-record_review_case "host exception without a restriction cannot override the target" "$(review_scheduler exception)" 'refused'
+record_review_case "host exception permits an engine restriction without a host restriction" "$(review_scheduler exception)" 'admitted'
 jq '.forbidden = ["not-allowed"] | del(.allow_roles.terra, .allow_roles.fable)' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"forbidden":["fable"],"allow_roles":{"fable":["review"]}}' > "$policy_home/model-policy.json"
 record_review_case "host exception permits its own restriction" "$(review_scheduler exception)" 'admitted'
 jq '.forbidden = ["not-allowed","fable"] | del(.allow_roles.terra) | .allow_roles.fable = ["review"]' "$SCRIPT_DIR/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"forbidden":["never-use"]}' > "$policy_home/model-policy.json"
-record_review_case "target exception permits its own restriction" "$(review_scheduler exception)" 'admitted'
+record_review_case "target exception cannot permit a factory model family" "$(review_scheduler exception)" 'refused'
 jq '.roles.review.model = "gpt-fable"' "$policy_repo/.zenoforge/model-policy.default.json" > "$policy_repo/.zenoforge/model-policy.tmp"
 mv "$policy_repo/.zenoforge/model-policy.tmp" "$policy_repo/.zenoforge/model-policy.default.json"
 printf '%s\n' '{"schema_version":3,"forbidden":["fable"]}' > "$policy_home/model-policy.json"
-record_review_case "configured role identity also obeys host restriction" "$(review_scheduler identity-exception)" 'refused'
+record_review_case "target role identity does not replace the engine reviewer" "$(review_scheduler identity-exception)" 'admitted'
 (( review_failures == 0 )) || fail "$review_failures factory policy review cases failed"
 
 engine_only_repo="$test_env_root/engine-only-target"
@@ -298,7 +306,7 @@ implicit_scheduler_reviewer() {
 linked_policy_repo="$test_env_root/linked-policy-target"
 mkdir -p "$linked_policy_repo/.zenoforge"
 ln -s "$SCRIPT_DIR/model-policy.default.json" "$linked_policy_repo/.zenoforge/model-policy.default.json"
-check "standalone scheduler keeps a linked target policy restriction" "$(implicit_scheduler_reviewer "$linked_policy_repo")" 'refused'
+check "standalone scheduler ignores a linked target policy template" "$(implicit_scheduler_reviewer "$linked_policy_repo")" 'allowed'
 check "standalone scheduler permits the host reviewer with implicit engine defaults" "$(implicit_scheduler_reviewer "$engine_only_repo")" 'allowed'
 
 check "engine inside the target: both default to the file's location, home to ~/.zenoforge" \

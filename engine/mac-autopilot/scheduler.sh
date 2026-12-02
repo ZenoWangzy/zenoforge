@@ -65,7 +65,7 @@ source "$HERE/scheduler.d/core.sh"
 source "$HERE/scheduler.d/tick-steps.sh"
 ADVISOR_PROVIDER_SCRIPT="$(source "$HERE/../config.sh" && printf '%s' "$ZF_WEB_ADVISOR_PROVIDER_SCRIPT")" || { return 1 2>/dev/null || exit 1; }
 if [[ -z "${MODEL_POLICY_DEFAULT:-}" ]]; then
-  MODEL_POLICY_DEFAULT="$(sched_config_file model-policy.default.json 2>/dev/null)" || MODEL_POLICY_DEFAULT="$HERE/../model-policy.default.json"
+  MODEL_POLICY_DEFAULT="$HERE/../model-policy.default.json"
 fi
 MODEL_POLICY_FILE="${MODEL_POLICY_FILE:-$AGENT_HOME/model-policy.json}"
 CODEX_EXHAUSTED_MARKER_FILE="${CODEX_EXHAUSTED_MARKER_FILE:-$AGENT_HOME/codex-exhausted-until}"
@@ -256,8 +256,7 @@ ZCODE_EXHAUSTED_MARKER_FILE="${ZCODE_EXHAUSTED_MARKER_FILE:-$AGENT_HOME/zcode-ex
 CLAUDE_EXHAUSTED_MARKER_FILE="${CLAUDE_EXHAUSTED_MARKER_FILE:-$AGENT_HOME/claude-exhausted-until}"
 WEB_ADVISOR_PROVIDER_EXHAUSTED_MARKER_FILE="${WEB_ADVISOR_PROVIDER_EXHAUSTED_MARKER_FILE:-$AGENT_HOME/web-advisor-provider-exhausted-until}"
 source "$HERE/../lib.d/codex-budget.sh"
-SCHED_MODEL_POLICY_FILE="$(sched_config_file model-policy.default.json 2>/dev/null || true)"
-[[ -r "$SCHED_MODEL_POLICY_FILE" ]] || SCHED_MODEL_POLICY_FILE="$ENGINE_ROOT/engine/model-policy.default.json"
+SCHED_MODEL_POLICY_FILE="$MODEL_POLICY_DEFAULT"
 SCHED_MODEL_POLICY_JSON="$(if [[ -s "$MODEL_POLICY_FILE" ]]; then model_policy_effective_live_json "$MODEL_POLICY_FILE"; else cat "$SCHED_MODEL_POLICY_FILE" 2>/dev/null || echo '{}'; fi)" || exit 1
 # 只认提供方错误行的措辞，且只看日志尾部：worker 日志里满是代码/文档/测试输出（曾因技能说明里的
 # "an overloaded word" 误判整个 codex 冷却 30 分钟）。

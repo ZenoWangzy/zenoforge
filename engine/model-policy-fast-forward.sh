@@ -22,7 +22,8 @@ sync_model_policy_default_after_fast_forward() {
   local repo_dir="$1" agent_home="$2" old_head="$3" new_head="$4" policy_file policy_path
   local diff_status apply_status apply_output reason
 
-  policy_file="$(zf_config_file model-policy.default.json)" || return 0
+  policy_file="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)}/model-policy.default.json"
+  [[ -r "$policy_file" ]] || return 0
   if [[ "$policy_file" == "$repo_dir/"* ]]; then
     policy_path="${policy_file#"$repo_dir"/}"
   else
