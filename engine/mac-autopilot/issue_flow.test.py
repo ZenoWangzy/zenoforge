@@ -13,6 +13,7 @@ class IssueFlowIntegration(unittest.TestCase):
             {"repo": "team/other", "number": 2047, "title": "other repo", "url": "https://github.com/team/other/issues/2047", "state": "CLOSED", "createdAt": "2026-11-28T00:00:00Z", "closedAt": "2026-11-28T04:00:00Z"},
             {"repo": repo, "number": 2020, "title": "previous closed", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2020", "state": "CLOSED", "createdAt": "2026-11-22T00:00:00Z", "closedAt": "2026-11-22T09:00:00Z"},
             {"repo": repo, "number": 2048, "title": "missing creation", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2048", "state": "CLOSED", "createdAt": None, "closedAt": "2026-11-29T12:00:00Z"},
+            {"repo": repo, "number": 2046, "title": "missing close time", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2046", "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": None},
             {"repo": repo, "number": 2050, "title": "missing worker start", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2050", "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T10:00:00Z"},
             {"repo": repo, "number": 2049, "title": "still open", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2049", "state": "OPEN", "createdAt": "2026-12-01T00:00:00Z", "closedAt": None},
         ]
@@ -41,22 +42,36 @@ class IssueFlowIntegration(unittest.TestCase):
                 (2050, 7050, "2026-11-29T07:00:00Z"),
             ]
         ]
+        units = [
+            {"repo": "team/other", "issue": 2047, "pr": 7999,
+             "history": [{"stage": "pr-opened", "at": "2026-11-30T00:10:00Z", "result": "PR#7999"}]},
+            {"issue": 2047, "pr": 7998,
+             "history": [{"stage": "pr-opened", "at": "2026-11-30T00:20:00Z", "result": "PR#7998"}]},
+        ]
 
-        report = issue_flow.build_report(repo, issues, pulls, workers, merges, now=now)
+        report = issue_flow.build_report(repo, issues, pulls, workers, merges, units=units, now=now)
         items = {row["issue"]: row for row in report["items"]}
         current = report["weeks"]["current"]
         previous = report["weeks"]["previous"]
 
-        self.assertEqual(set(items), {2047, 2020, 2048, 2050, 2049})
+        self.assertEqual(set(items), {2047, 2020, 2046, 2048, 2050, 2049})
         self.assertEqual(items[2047]["segments"]["created_to_first_worker"]["seconds"], 1800)
         self.assertEqual(items[2047]["segments"]["first_worker_to_pr"]["seconds"], 12600)
         self.assertEqual(items[2047]["segments"]["pr_to_merge"]["seconds"], 10800)
         self.assertEqual(items[2047]["segments"]["merge_to_closed"]["seconds"], 3600)
         self.assertEqual(items[2047]["active_seconds"], 9000)
+        self.assertEqual(items[2047]["active_intervals"], [{"start": "2026-11-30T00:30:00Z",
+                                                               "end": "2026-11-30T03:00:00Z",
+                                                               "seconds": 9000.0}])
+        self.assertNotIn("url", items[2047]["active_source"])
         self.assertEqual(items[2047]["total_seconds"], 28800)
         self.assertEqual(items[2047]["flow_efficiency_pct"], 31.25)
         self.assertEqual(items[2048]["segments"]["created_to_first_worker"]["seconds"], None)
         self.assertEqual(items[2048]["flow_efficiency_pct"], None)
+        self.assertEqual(items[2046]["state"], "CLOSED")
+        self.assertEqual(items[2046]["closed_at"], None)
+        self.assertEqual(items[2046]["segments"]["merge_to_closed"]["seconds"], None)
+        self.assertEqual(items[2046]["efficiency_reason"], "工单关闭时间未知")
         self.assertEqual(items[2050]["segments"]["created_to_first_worker"]["seconds"], None)
         self.assertEqual(items[2050]["active_seconds"], None)
         self.assertEqual(items[2049]["segments"]["pr_to_merge"]["seconds"], None)
@@ -75,6 +90,21 @@ class IssueFlowIntegration(unittest.TestCase):
         daily = issue_flow.daily_view(report)
         dashboard = issue_flow.dashboard_view(report)
         self.assertEqual(daily["html"], dashboard["html"])
+        for view in (daily, dashboard):
+            self.assertIn("本周（近七天）", view["html"])
+            self.assertIn("前一周（此前七天）", view["html"])
+            self.assertIn("31.25%", view["html"])
+            self.assertIn("11.11%", view["html"])
+            self.assertIn("1/3个样本", view["html"])
+            self.assertIn("1/1个样本", view["html"])
+            for duration in ("30分钟", "3.5小时", "3小时", "1小时"):
+                self.assertIn(duration, view["html"])
+            self.assertIn("2026-11-30T00:30:00Z", view["html"])
+            self.assertIn("未知", view["html"])
+        self.assertIn("31.25%", daily["summary"])
+        self.assertIn("11.11%", daily["summary"])
+        self.assertIn("1/3个样本", daily["summary"])
+        self.assertIn("1/1个样本", daily["summary"])
         self.assertIn("历史代理值 10.76%", daily["summary"])
         self.assertIn("工人运行账", daily["html"])
         self.assertIn("拉取请求创建时间", daily["html"])
