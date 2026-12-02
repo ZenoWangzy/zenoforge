@@ -23,6 +23,8 @@ class IssueFlowIntegration(unittest.TestCase):
             {"repo": repo, "number": 7020, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7020", "createdAt": "2026-11-22T03:00:00Z", "mergedAt": "2026-11-22T07:00:00Z", "closingIssuesReferences": [{"number": 2020}]},
             {"repo": repo, "number": 7048, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7048", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T06:00:00Z", "closingIssuesReferences": [{"number": 2048}]},
             {"repo": repo, "number": 7050, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7050", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T07:00:00Z", "closingIssuesReferences": [{"number": 2050}]},
+            {"repo": repo, "number": 7049, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7049", "createdAt": "2026-12-01T03:00:00Z", "mergedAt": None, "closingIssuesReferences": [{"number": 2049}]},
+            {"repo": repo, "number": 7059, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7059", "createdAt": "2026-12-01T03:30:00Z", "mergedAt": "2026-12-01T04:00:00Z", "closingIssuesReferences": [{"number": 2049}]},
         ]
         workers = [
             self.worker(repo, 2047, "run-a", "2026-11-30T00:30:00Z", "2026-11-30T02:00:00Z"),
@@ -75,6 +77,8 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual(items[2050]["segments"]["created_to_first_worker"]["seconds"], None)
         self.assertEqual(items[2050]["active_seconds"], None)
         self.assertEqual(items[2049]["segments"]["pr_to_merge"]["seconds"], None)
+        self.assertEqual(items[2049]["pr_created_at"], "2026-12-01T03:00:00Z")
+        self.assertEqual(items[2049]["merged_at"], None)
         self.assertEqual(items[2049]["flow_efficiency_pct"], None)
         self.assertEqual(current["closed_tickets"], 3)
         self.assertEqual(current["metrics"]["created_to_first_worker"]["sample_count"], 1)
@@ -106,7 +110,7 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertIn("1/3个样本", daily["summary"])
         self.assertIn("1/1个样本", daily["summary"])
         self.assertIn("历史代理值 10.76%", daily["summary"])
-        self.assertIn("工人运行账", daily["html"])
+        self.assertIn("AI 员工运行账", daily["html"])
         self.assertIn("拉取请求创建时间", daily["html"])
         self.assertIn("未知", daily["html"])
         self.assertIn("/issues/2047", daily["html"])

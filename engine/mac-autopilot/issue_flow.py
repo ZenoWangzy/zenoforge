@@ -20,8 +20,8 @@ import roi_rollup
 ZENOFORGE_REPO = "ZenoWangzy/zenoforge"
 CACHE_TTL_SECONDS = 900
 METRICS = (
-    ("created_to_first_worker", "工单创建到首个工作工人", "seconds"),
-    ("first_worker_to_pr", "首个工作工人到拉取请求创建", "seconds"),
+    ("created_to_first_worker", "工单创建到首位 AI 员工", "seconds"),
+    ("first_worker_to_pr", "首位 AI 员工到拉取请求创建", "seconds"),
     ("pr_to_merge", "拉取请求创建到合并", "seconds"),
     ("merge_to_closed", "合并到工单关闭", "seconds"),
     ("flow_efficiency", "流动效率", "percent"),
@@ -157,10 +157,10 @@ def _unit_pr_history(units, repo):
                                                    "merged": None, "created_source": None, "merged_source": None})
             if stage == "pr-opened" and at and (entry["created"] is None or at < entry["created"]):
                 entry["created"] = at
-                entry["created_source"] = _source("工人单元历史中的拉取请求创建记录")
+                entry["created_source"] = _source("AI 员工单元历史中的拉取请求创建记录")
             if stage in ("merged", "pr-merged") and at and (entry["merged"] is None or at < entry["merged"]):
                 entry["merged"] = at
-                entry["merged_source"] = _source("工人单元合并记录")
+                entry["merged_source"] = _source("AI 员工单元合并记录")
     return result
 
 
@@ -281,13 +281,13 @@ def _worker_evidence(rows, issue, now, created, closed):
         intervals.append((start, end))
         starts.append((start, row))
     if not intervals or uncertain:
-        first = _point(None, None, "工人起止时间缺失或工单关联不确定")
+        first = _point(None, None, "AI 员工起止时间缺失或工单关联不确定")
         active = None
-        active_reason = "工人实际运行区间缺失或归属不确定"
+        active_reason = "AI 员工实际运行区间缺失或归属不确定"
         merged_intervals = None
     else:
         first_at, _first_event = min(starts, key=lambda value: value[0])
-        first = _point(first_at, _source("工人运行账中的 unit-end 起始时间", detail="运行区间"), None)
+        first = _point(first_at, _source("AI 员工运行账中的 unit-end 起始时间", detail="运行区间"), None)
         merged_intervals = _merge_intervals(intervals)
         active = round(sum((end - start).total_seconds() for start, end in merged_intervals), 3)
         active_reason = None
@@ -392,14 +392,18 @@ def build_report(repo, issues, pulls, worker_events, efficiency_events, units=No
                           first_pull.get("created_source") if first_pull else None,
                           "未关联到有创建时间的拉取请求")
         merges = _event_merge_candidates(number, pull_by_issue, merge_events)
-        merge = next((row for row in merges if (not first_pull or row["at"] >= first_pull["created"])), None)
+        if first_pull:
+            merge = next((row for row in merges if row.get("pr_number") == first_pull["number"]
+                          and row["at"] >= first_pull["created"]), None)
+        else:
+            merge = merges[0] if len(merges) == 1 else None
         merge_point = _point(merge["at"] if merge else None, merge.get("source") if merge else None,
                              "未找到与工单关联的合并时间")
         segments = {
             "created_to_first_worker": _segment(created_point, first_worker,
-                                                  "工单创建时间缺失", first_worker.get("reason") or "首个工人时间未知"),
+                                                  "工单创建时间缺失", first_worker.get("reason") or "首位 AI 员工时间未知"),
             "first_worker_to_pr": _segment(first_worker, pr_point,
-                                             first_worker.get("reason") or "首个工人时间未知", pr_point.get("reason") or "拉取请求创建时间未知"),
+                                             first_worker.get("reason") or "首位 AI 员工时间未知", pr_point.get("reason") or "拉取请求创建时间未知"),
             "pr_to_merge": _segment(pr_point, merge_point,
                                      pr_point.get("reason") or "拉取请求创建时间未知", merge_point.get("reason") or "合并时间未知"),
             "merge_to_closed": _segment(merge_point, closed_point,
@@ -431,7 +435,7 @@ def build_report(repo, issues, pulls, worker_events, efficiency_events, units=No
                       "efficiency_reason": None if flow_efficiency is not None else (
                           "工单未关闭" if state == "OPEN" else (
                               "工单关闭时间未知" if not closed else "活跃时间或创建到关闭总时间未知")),
-                      "active_source": _source("工人运行账中不重叠的 unit-end 起止区间",
+                      "active_source": _source("AI 员工运行账中不重叠的 unit-end 起止区间",
                                                 detail=f"合并后 {len(active_intervals)} 段")
                       if active_intervals is not None else None})
     items.sort(key=lambda row: (row.get("closed_at") or row.get("created_at") or "", row["issue"]), reverse=True)
@@ -550,7 +554,7 @@ def load_report(home, repo=ZENOFORGE_REPO, now=None, units=None):
                        if row.get("event_type") == "unit-end" and row.get("repo") == repo]
     except (OSError, ValueError):
         unit_events = []
-        source_error = source_error or "工人运行时间序列不可用"
+        source_error = source_error or "AI 员工运行时间序列不可用"
     try:
         efficiency_events = roi_rollup._efficiency_rows(home, legacy_repo=os.environ.get("ZF_FACTORY_REPO"))
     except (OSError, ValueError):
@@ -660,7 +664,7 @@ def _segment_cell(segment):
 def render_html(report):
     if not isinstance(report, dict):
         return ""
-    headers = ("工单", "创建到首个工人", "首个工人到拉取请求", "拉取请求到合并", "合并到关闭", "活跃时间/总时间", "流动效率")
+    headers = ("工单", "创建到首位 AI 员工", "首位 AI 员工到拉取请求", "拉取请求到合并", "合并到关闭", "活跃时间/总时间", "流动效率")
     header = "".join(f"<th>{html.escape(value)}</th>" for value in headers)
     tickets = []
     for item in report.get("items") or []:
@@ -694,7 +698,7 @@ def render_html(report):
         freshness += f'<p>来源状态：{html.escape(error)}。覆盖率未知的项目不会显示为零。</p>'
     proxy = report.get("historical_proxy") or {}
     return ('<section class="issue-flow"><h2>工单流动时间与流动效率</h2>' + freshness
-            + '<p>周样本仅包含该周关闭的工单；分位数只计算已知值，覆盖率以该周关闭工单数为分母。活跃时间按同一工单的工人运行区间取并集，重叠区间只计一次。</p>'
+            + '<p>周样本仅包含该周关闭的工单；分位数只计算已知值，覆盖率以该周关闭工单数为分母。活跃时间按同一工单的 AI 员工运行区间取并集，重叠区间只计一次。</p>'
             + f'<p>{html.escape(proxy.get("label") or "历史代理值 10.76%")}；该值来自含等待的历史代理口径，不与真实活跃时间直接比较。</p>'
             + _metric_table(report)
             + '<div style="overflow-x:auto"><table><thead><tr>' + header + '</tr></thead><tbody>'
