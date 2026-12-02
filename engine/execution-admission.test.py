@@ -1122,5 +1122,74 @@ try:sys.exit"""))
                 self.assertEqual(platform.occupied(self.home), {"zf-implement-fixture": 42})
 
 
+    def test_resource_samples_have_portable_shape_and_unknown_states(self):
+        proc = self.home / "portable-resource-proc"
+        (proc / "pressure").mkdir(parents=True)
+        (proc / "meminfo").write_text("MemAvailable: 8388608 kB\n")
+        (proc / "loadavg").write_text("0.5 0 0 1/2 3\n")
+        (proc / "pressure/memory").write_text("full avg10=0 avg60=3.5 avg300=0 total=1\n")
+
+        class HostInfo:
+            system = "Darwin"
+
+            def mem_avail_mb(self):
+                return 8192
+
+            def load1(self):
+                return 0.5
+
+            def mem_pressure_pct(self):
+                return 3.5
+
+            def cpu_busy_pct(self):
+                raise RuntimeError("cpu sample unavailable")
+
+        with patch.dict(os.environ, {"ZF_EXECUTION_PROC_ROOT": "", "AGENT_DISPATCH_MEMINFO_FILE": ""}):
+            samples = [guard.Platform(proc=proc, system=system, host=HostInfo()).resources(1, 12, None, 90)
+                       for system in ("Linux", "Darwin")]
+
+        required = {"available_mb", "load1", "load_state", "memory_full_avg60", "memory_pressure_state",
+                    "resource_sampled_at", "cpu_state", "cpu_percent", "cpu_sampled_monotonic", "cpu_decision"}
+        for sample in samples:
+            self.assertEqual(set(sample), required)
+            self.assertEqual(sample["load_state"], "FRESH")
+            self.assertEqual(sample["memory_pressure_state"], "FRESH")
+            self.assertEqual(sample["cpu_state"], "UNKNOWN")
+            self.assertIsNone(sample["cpu_percent"])
+            self.assertRegex(sample["resource_sampled_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$")
+        self.assertEqual(samples[0]["available_mb"], samples[1]["available_mb"])
+        self.assertEqual(samples[0]["load1"], samples[1]["load1"])
+        self.assertEqual(samples[0]["memory_full_avg60"], samples[1]["memory_full_avg60"])
+
+        class UnknownHost(HostInfo):
+            def load1(self):
+                raise RuntimeError("load sample unavailable")
+
+            def mem_pressure_pct(self):
+                raise RuntimeError("pressure sample unavailable")
+
+        (proc / "loadavg").write_text("not-a-load\n")
+        (proc / "pressure/memory").write_text("full avg10=0 avg60=not-a-number avg300=0 total=1\n")
+        with patch.dict(os.environ, {"ZF_EXECUTION_PROC_ROOT": "", "AGENT_DISPATCH_MEMINFO_FILE": ""}):
+            for system in ("Linux", "Darwin"):
+                with self.subTest(system=system):
+                    platform = guard.Platform(proc=proc, system=system, host=UnknownHost())
+                    with self.assertRaises(guard.Deferred) as error:
+                        platform.resources(1, 12, None, 90)
+                    self.assertTrue(str(error.exception).startswith("resource floor: available_mb=8192 load=None"))
+                    self.assertIsNone(error.exception.metrics["load1"])
+                    self.assertEqual(error.exception.metrics["load_state"], "UNKNOWN")
+                    self.assertIsNone(error.exception.metrics["memory_full_avg60"])
+                    self.assertEqual(error.exception.metrics["memory_pressure_state"], "UNKNOWN")
+
+            cpu = {"cpu_state": "FRESH", "cpu_percent": 99.0,
+                   "cpu_sampled_monotonic": time.monotonic()}
+            for priority in ("hotfix", "release"):
+                with self.subTest(priority=priority):
+                    sample = guard.Platform(proc=proc, system="Darwin", host=HostInfo()).resources(
+                        1, 12, cpu, 90, priority)
+                    self.assertEqual(sample["cpu_decision"], "overload")
+
+
 if __name__ == "__main__":
     unittest.main()
