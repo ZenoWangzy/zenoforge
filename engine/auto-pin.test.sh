@@ -142,7 +142,7 @@ auto_pin_pass > "$tmp/converge-succeeded.out"
 [[ $(grep -c "PINNED ${c_converge:0:12}" "$tmp/converge-succeeded.out") == 1 ]] || fail 'successful convergence retry did not emit one PINNED record'
 [[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c_converge converge $c_converge converge " ]] || fail 'successful convergence retry did not retry the same accepted commit'
 [[ $(g -C "$converge_tool" rev-parse HEAD) == "$c_converge" ]] || fail 'successful convergence did not sync the tool clone'
-[[ $(grep -Fxc "$converge_engine|$ZF_AUTO_PIN_CLONE|$ZF_STATE_HOME/engine-pin-configs/$c_converge|1" "$TIMER_CALLS") == 1 ]] || fail 'successful convergence did not reconcile timers'
+[[ $(grep -Fxc "$converge_engine|$ZF_STATE_HOME/engine-pin-configs/$c_converge|$ZF_STATE_HOME/engine-pin-configs/$c_converge|1" "$TIMER_CALLS") == 1 ]] || fail 'successful convergence did not reconcile timers'
 c4=$c_converge
 export ZF_AUTO_PIN_TOOL_CLONE=$tmp/missing-tool-clone SYNC_RC=0
 
