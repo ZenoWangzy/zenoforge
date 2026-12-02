@@ -41,7 +41,11 @@ while IFS= read -r path; do
       affected[supervisor]=1 ;;
     engine/model-policy.default.json|.zenoforge/model-policy.default.json)
       affected[triage]=1; affected[advisor]=1; affected[implement]=1; affected[review]=1; affected[end-to-end]=1 ;;
-    engine/prompts/advisor-batch.md|.zenoforge/prompts/advisor-batch.md|engine/prompts/*|.zenoforge/prompts/*|.agents/skills/*|.zenoforge/skills/*|engine/vendor/*|engine/mac-autopilot/review-contract.sh)
+    engine/mac-autopilot/review-contract.sh)
+      if (( pin )); then
+        affected[review]=1; affected[end-to-end]=1
+      fi ;;
+    engine/prompts/advisor-batch.md|.zenoforge/prompts/advisor-batch.md|engine/prompts/*|.zenoforge/prompts/*|.agents/skills/*|.zenoforge/skills/*|engine/vendor/*)
       (( pin )) && unmeasurable+=("$path") || true ;;
   esac
   if (( pin )); then
