@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { isMainThread, parentPort, workerData, Worker } from 'node:worker_threads';
 import { gradeTriage, gradeAdvisor, gradeReview, gradeSupervisor, gradeTests, gradeImplementDecision, validateStageOutput } from './graders.mjs';
 import { buildFreshAgentGapIssues, classifyFailedRun, validateFreshCase } from './fresh-agent.mjs';
-import { compareResults, formatComparison, compareArms, formatArmComparison, summarizeSupervisor } from './compare.mjs';
+import { compareResults, formatComparison, compareArms, formatArmComparison, summarizeSupervisor, summarizeReview, formatReviewSummary } from './compare.mjs';
 import { zfConfigFile } from '../pack-dir.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -34,6 +34,21 @@ export function loadEvalCaseSet(stage) {
   const set = json(caseFile);
   if (set.stage !== stage) throw new Error(`case file stage ${set.stage} differs from ${stage}`);
   return set;
+}
+export function validateReviewCase(c) {
+  const failures = [];
+  if (!['defect', 'clean'].includes(c?.kind)) failures.push('kind: expected defect|clean');
+  if (!['train', 'holdout'].includes(c?.split)) failures.push('split: expected train|holdout');
+  for (const key of ['baseSha', 'headSha']) if (!/^[a-f0-9]{40}$/.test(c?.[key] ?? '')) failures.push(`${key}: expected a commit SHA`);
+  if (!c?.issue || typeof c.issue.title !== 'string' || typeof c.issue.body !== 'string') failures.push('issue: title and body are required');
+  if (!c?.expected || c.expected.kind !== c.kind) failures.push('expected.kind: must match case kind');
+  const defects = c?.expected?.defects;
+  if (c?.kind === 'defect' && (!Array.isArray(defects) || !defects.length || defects.some((defect) => typeof defect?.file !== 'string' || !/^[a-z0-9][a-z0-9-]{0,49}$/.test(defect?.class ?? '')))) {
+    failures.push('expected.defects: each defect needs a file and slug class');
+  }
+  if (c?.kind === 'clean' && c?.expected?.verdict !== 'READY') failures.push('expected.verdict: clean cases require READY');
+  if (c?.kind === 'defect' && c?.expected?.verdict !== 'NOT_READY') failures.push('expected.verdict: defect cases require NOT_READY');
+  return failures;
 }
 function command(argv, cwd = repo, options = {}) {
   const { env: optionEnv = {}, ...spawnOptions } = options;
@@ -358,7 +373,7 @@ export function execute(c, stage, dir, policyFile, { repairArms, fromImplement, 
       return { ...gradeTriage(output, c.expected), calls, ...(size_estimate ? { size_estimate } : {}) };
     }
     if (stage === 'advisor') return { ...gradeAdvisor(call(stage), c.expected), calls };
-    if (stage === 'review') return { ...gradeReview(call(stage), c.expected), calls };
+    if (stage === 'review') return { ...gradeReview(call(stage), c.expected), reviewKind: c.kind ?? c.expected?.kind, calls };
     if (stage === 'implement') implementReport = call(stage);
     else {
       // --from-implement starts the chain at a ready ticket, for decisions downstream of triage and advisor.
@@ -447,7 +462,9 @@ export function execute(c, stage, dir, policyFile, { repairArms, fromImplement, 
     if (stage === 'implement' || stage === 'end-to-end') {
       try { captureDiff(chainWt, c.baseSha, join(dir, 'candidate.patch')); } catch { /* The execution failure remains the result. */ }
     }
-    return { pass: false, failures: [error.message], calls, ...(repair_arms ? { repair_arms } : {}) };
+    return { pass: false, failures: [error.message], calls,
+      ...(stage === 'review' ? { reviewKind: c.kind ?? c.expected?.kind, outcome: 'unparseable' } : {}),
+      ...(repair_arms ? { repair_arms } : {}) };
   } finally { if (coldWt) removeWorktree(coldWt); removeWorktree(wt); }
 }
 export function parseEvalArgs(args) {
@@ -666,6 +683,7 @@ function routeFreshAgentIssues(result, cases, out, resultsPath) {
 }
 export async function main(args = process.argv.slice(2)) {
   const { values, positionals } = parseEvalArgs(args);
+  const runsExplicit = args.some((arg) => arg === '--runs' || arg.startsWith('--runs='));
   if (values['lesson-fragment'] && (values.compare || values['compare-arms'])) throw new Error('--lesson-fragment is only valid for an eval run');
   const labelPath = (label) => {
     if (!label || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(label)) throw new Error('label must be a simple directory name');
@@ -724,6 +742,10 @@ export async function main(args = process.argv.slice(2)) {
         if (failures.length) throw new Error(`invalid fresh-agent case ${c.id ?? '(unknown)'}: ${failures.join('; ')}`);
       }
     }
+    if (stage === 'review') for (const c of set.cases) {
+      const failures = validateReviewCase(c);
+      if (failures.length) throw new Error(`invalid review case ${c.id ?? '(unknown)'}: ${failures.join('; ')}`);
+    }
     for (const c of set.cases) if (!wanted || wanted.has(c.id)) selected.push({ stage, c });
   }
   const unknown = wanted ? [...wanted].filter((id) => !selected.some(({ c }) => c.id === id)) : [];
@@ -744,7 +766,10 @@ export async function main(args = process.argv.slice(2)) {
     caseSetSha, lessonFragmentSha, policy, overrides: values.override ?? [],
     kind: values['verify-gold'] ? 'gold-verification' : 'evaluation', results: [] };
   const jobs = [];
-  for (const { stage, c } of selected) for (let run = 1; run <= runs; run++) jobs.push({ stage, c, run });
+  for (const { stage, c } of selected) {
+    const stageRuns = !runsExplicit && stage === 'review' ? 3 : runs;
+    for (let run = 1; run <= stageRuns; run++) jobs.push({ stage, c, run });
+  }
   const done = new Set((prior?.results ?? []).map((r) => `${r.stage}/${r.caseId}/${r.run}`));
   const pending = jobs.filter(({ stage, c, run }) => !done.has(`${stage}/${c.id}/${run}`));
   if (!values['verify-gold'] && pending.length) requireBackendCli(selectedBackendProviders(pending, policy));
@@ -759,10 +784,13 @@ export async function main(args = process.argv.slice(2)) {
   await runPool(pending, concurrency, async (job) => record(await attemptInWorker(job, plan)));
   const supervisor = summarizeSupervisor(result.results);
   if (supervisor.total) result.supervisor = supervisor;
+  const reviewSelected = selected.some(({ stage }) => stage === 'review');
+  if (reviewSelected) result.review = summarizeReview(result.results);
   writeFileSync(resultsPath, JSON.stringify(result, null, 2) + '\n');
   if (!values['verify-gold'] && !values['no-route-fresh-agent-issues'] && selected.some(({ stage }) => stage === 'fresh-agent')) {
     routeFreshAgentIssues(result, selected.filter(({ stage }) => stage === 'fresh-agent').map(({ c }) => c), out, resultsPath);
   }
+  if (reviewSelected) console.log(formatReviewSummary(result.review));
   console.log(`results: ${resultsPath}`);
 }
 // In a worker, process.argv[1] is this file's path, so the CLI guard below needs isMainThread.
