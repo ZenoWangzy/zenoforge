@@ -104,7 +104,9 @@ One JSON object with required `findings` and `dispositions` arrays and optional
 - `file`: repository-relative path
 - `line`: positive integer
 - `rule`: the rule or category, for example `Defect`, `Spec`, `Standards`, `Maintainability`
-- `class` (optional): defect-category slug, same across files; must match `^[a-z0-9][a-z0-9-]{0,49}$`
+- Every P0/P1 finding must include `class`.
+- Use the same class for the same defect across different files.
+- `class` (required for P0/P1): defect-category slug; must match `^[a-z0-9][a-z0-9-]{0,49}$`
 - `status`: `open`, `unverified`, `resolved`, or `inherited`
 - `summary`: one sentence
 - `introduced_by`: `candidate`, `pre_existing`, or `unknown`
