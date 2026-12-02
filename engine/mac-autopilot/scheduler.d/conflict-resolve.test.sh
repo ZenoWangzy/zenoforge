@@ -64,7 +64,7 @@ pr_branch agent/issue-903 0003_pr '' 'pr side'                                  
 pr_branch agent/issue-904 0003_pr 'Applies: [V9](RULES.md#v9); full: ./full/pr.md' ''   # same shape as 901
 pr_branch agent/issue-905 0003_pr 'Applies: [V9](RULES.md#v9); full: ./full/pr.md' ''
 pr_branch agent/issue-906 0003_pr '' '' migrations                                           # root journal only: not the renumbered directory
-pr_branch agent/issue-907 '' '' '' "$mig" '| [0003](0003-pr.md) | PR decision |'
+pr_branch agent/issue-907 '' '' '' "$mig" '| [0003](0003-pr.md) | PR decision | accepted | PR |'
 g checkout -q agent/issue-907
 printf '# PR decision\n> **Status:** accepted\n> **Decision:** PR decision\n> **Terms:** PR\n' > "$source_repo/docs/adr/0003-pr.md"
 g add -A; g commit -qm 'add PR decision'; g checkout -q main
@@ -81,7 +81,7 @@ for d in "$mig" migrations; do
   journal 0001_a 0002_b 0003_main > "$source_repo/$d/meta/_journal.json"
 done
 printf 'Applies: [V8](RULES.md#v8); full: ./full/main.md\n' >> "$source_repo/lessons/CATALOG.md"
-printf '| [0002](0002-main.md) | Main decision |\n' >> "$source_repo/docs/adr/index.md"
+printf '| [0002](0002-main.md) | Main decision | accepted | main |\n' >> "$source_repo/docs/adr/index.md"
 printf '# Main decision\n> **Status:** accepted\n> **Decision:** Main decision\n> **Terms:** main\n' > "$source_repo/docs/adr/0002-main.md"
 printf '| main | `main.metric` | 1 |\n' >> "$source_repo/engine/mac-autopilot/NODE-HEALTH.md"
 printf 'main side\ntwo\nthree\n' > "$source_repo/shared.txt"
@@ -185,8 +185,8 @@ reset "$(unit 907 '{"history":[]}')"
 conflict 907
 [[ "$(stage_of 907)" == rereview-pending ]] || fail 'an ADR index conflict must be rendered-resolved'
 new="$(remote_head 907)"
-[[ "$(r show "$new:docs/adr/index.md" | grep -Fxc '| [0002](0002-main.md) | Main decision |')" == 1 ]] || fail 'the merged ADR index must keep main’s row'
-[[ "$(r show "$new:docs/adr/index.md" | grep -Fxc '| [0003](0003-pr.md) | PR decision |')" == 1 ]] || fail 'the merged ADR index must keep the PR’s row'
+[[ "$(r show "$new:docs/adr/index.md" | grep -Fxc '| [0002](0002-main.md) | Main decision | accepted | main |')" == 1 ]] || fail 'the merged ADR index must keep main’s row'
+[[ "$(r show "$new:docs/adr/index.md" | grep -Fxc '| [0003](0003-pr.md) | PR decision | accepted | PR |')" == 1 ]] || fail 'the merged ADR index must keep the PR’s row'
 reset "$(unit 909 '{"history":[]}')"
 conflict 909
 [[ "$(stage_of 909)" == repair-pending && "$ensure_calls" == 0 ]] || fail 'a first mixed rendered-index and catalog conflict must keep the retry gate'
