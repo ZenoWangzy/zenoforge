@@ -38,6 +38,7 @@ autopilot_manual_pause_is_valid() (
 # gh 调用计量窗口：$AGENT_HOME/measure/gh.on 存在时，调度器与它派出的单元经计量 shim 调 gh（engine/gh-measure）。
 if [[ -f "$AGENT_HOME/measure/gh.on" && -x "${ZF_ENGINE_DIR:-$MAC_AUTOPILOT_ROOT/engine}/gh-measure/bin/gh" ]]; then
   export PATH="${ZF_ENGINE_DIR:-$MAC_AUTOPILOT_ROOT/engine}/gh-measure/bin:$PATH"
+  export ZF_GIT_MEASURE_FILE="${ZF_GIT_MEASURE_FILE:-${ZF_GH_MEASURE_FILE:-$AGENT_HOME/measure/gh-calls.tsv}}"
 fi
 # WSL 的 /tmp 是 3.9G tmpfs，worker 跑测试的临时目录无人回收会把它写满（2026-10-21 09:10 100%：land 与 #3596 修复
 # 都 ENOSPC，修复 worker 自行改用 /var/tmp 绕过）。/tmp 是 tmpfs 时 TMPDIR 改到同盘短路径（postgres socket 不超

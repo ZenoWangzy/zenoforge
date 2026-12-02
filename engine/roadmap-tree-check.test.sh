@@ -58,6 +58,29 @@ has_rc 1
 has_line 'NO-WHY #2: Needs context'
 has_line 'roadmap-tree-check: findings=1'
 
+fixture two-node-cycle
+jq -n '[
+  {number:2,title:"Cycle left",body:"## Why\nCycle intent.",state:"OPEN",labels:[],parent:{number:3}},
+  {number:3,title:"Cycle right",body:"",state:"OPEN",labels:[],parent:{number:2}}
+]' > "$tmp/two-node-cycle/issues.json"
+printf '[]\n' > "$tmp/two-node-cycle/pull-requests.json"
+run_check two-node-cycle
+has_rc 1
+has_line 'PARENT-CYCLE #2, #3'
+has_line 'roadmap-tree-check: findings=1'
+
+fixture long-cycle
+jq -n '[
+  {number:20,title:"Cycle first",body:"## Why\nCycle intent.",state:"OPEN",labels:[],parent:{number:30}},
+  {number:30,title:"Cycle second",body:"",state:"OPEN",labels:[],parent:{number:40}},
+  {number:40,title:"Cycle third",body:"",state:"OPEN",labels:[],parent:{number:20}}
+]' > "$tmp/long-cycle/issues.json"
+printf '[]\n' > "$tmp/long-cycle/pull-requests.json"
+run_check long-cycle
+has_rc 1
+has_line 'PARENT-CYCLE #20, #30, #40'
+has_line 'roadmap-tree-check: findings=1'
+
 fixture near-limit
 jq -n '[
   {number:1,title:"Roadmap",body:"## Why\nProject intent.",state:"CLOSED",labels:["roadmap"],parent:null},
@@ -133,5 +156,16 @@ run_check failed-read
 has_rc 2
 [[ ! -s "$check_out" ]] || fail "failed read printed findings: $(cat "$check_out")"
 grep -Fq 'roadmap-tree-check: read failed' "$check_err" || fail "failed read was not reported: $(cat "$check_err")"
+
+fixture missing-parent
+jq -n '[
+  {number:1,title:"Roadmap",body:"## Why\nProject intent.",state:"CLOSED",labels:["roadmap"],parent:null},
+  {number:2,title:"Missing parent",body:"",state:"OPEN",labels:[],parent:{number:99}}
+]' > "$tmp/missing-parent/issues.json"
+printf '[]\n' > "$tmp/missing-parent/pull-requests.json"
+run_check missing-parent
+has_rc 2
+[[ ! -s "$check_out" ]] || fail "missing parent printed findings: $(cat "$check_out")"
+grep -Fq 'roadmap-tree-check: read failed' "$check_err" || fail "missing parent was not reported: $(cat "$check_err")"
 
 printf 'roadmap-tree-check.test.sh: PASS\n'
