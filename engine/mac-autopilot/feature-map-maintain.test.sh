@@ -72,7 +72,7 @@ cat >> "$repo/.agents/skills/feature-map-check/features/README.md" <<'EOF'
 EOF
 drift_report="$(feature_map_drift_report "$repo")" || fail 'feature map drift report could not be read'
 [[ "$(jq -c '{missing,extra,duplicate}' <<<"$drift_report")" == \
-  '{"missing":["features/chat.md"],"extra":["features/extra.md"],"duplicate":["features/admin.md"]}' ]] \
+  '{"missing":["features/chat.md"],"extra":["features/extra.md"],"duplicate":["features/admin.md","features/chat.md"]}' ]] \
   || fail "feature map index drift was not reported in sorted lists: $drift_report"
 [[ "$drift_report" != *"$repo"* && "$drift_report" != *'ZF_REPO_DIR'* ]] \
   || fail "feature map drift report exposed an environment path: $drift_report"
