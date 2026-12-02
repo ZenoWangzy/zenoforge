@@ -67,6 +67,23 @@ class RepositoryLedger(unittest.TestCase):
         self.assertEqual(audit["unit_events"][0]["repo"], "unknown")
         self.assertEqual(audit["unit_events"][0]["models"], [{"tokens": 25}])
 
+    def test_legacy_unit_event_belongs_to_factory_repository(self):
+        missing = self.event(None, "old-run")
+        del missing["repo"]
+        self.write_raw("units-2026-10.jsonl", [missing])
+        with patch.dict(os.environ, {"ZF_FACTORY_REPO": "team/factory"}):
+            self.assertEqual(roi_rollup.repo_events(self.home, "team/one"), [])
+            events = roi_rollup.repo_events(self.home, "team/factory")
+            self.assertEqual(events[0]["repo"], "team/factory")
+            import factory_trend
+            self.assertEqual(factory_trend.archive(events, [], set())[0]["repo"], "team/factory")
+            cache = self.root / "cache.json"
+            cache.write_text(json.dumps({"repo": "team/factory", "tickets": []}))
+            with patch.dict(os.environ, {"ZF_REPO": "team/one"}):
+                result = factory_trend.collect(str(self.home), [], set(), str(self.root), str(cache),
+                                               runtime=str(self.root), worktree_root=str(self.root), repo_root=str(self.root))
+            self.assertEqual(result["archive"][0]["repo"], "team/factory")
+
     def test_legacy_efficiency_attribution_requires_repository(self):
         self.write_raw("efficiency-2026-10.jsonl", [
             {"event_type": "merged", "ts": self.now.isoformat(), "issue": 42, "sha": "abc"}
@@ -75,6 +92,11 @@ class RepositoryLedger(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "repo"):
                 roi_rollup.tickets_report(self.home, repo="team/one", now=self.now)
         self.assertEqual(roi_rollup.legacy_audit(self.home)["efficiency_events"][0]["repo"], "unknown")
+        with patch.dict(os.environ, {"ZF_FACTORY_REPO": "team/factory"}), \
+             patch.object(roi_rollup, "_issue_created", return_value={}), \
+             patch.object(roi_rollup, "_reverted_shas", return_value={}):
+            report = roi_rollup.tickets_report(self.home, repo="team/factory", now=self.now)
+            self.assertEqual(report["tickets"][0]["ticket"], 42)
 
     def test_old_worker_log_without_repository_is_not_reassigned(self):
         supervisor = self.root / "supervisor"

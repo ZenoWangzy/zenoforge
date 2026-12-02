@@ -514,8 +514,8 @@ python3 - "$script_dir" <<'CHECK' || fail 'fill_titles gave an issue-less card a
 import sys
 sys.path.insert(0, sys.argv[1]); import dashboard_titles
 rows = [{"issue": None, "task": "fs-triage-default"}, {"issue": 555, "task": "opt-i555"}]
-dashboard_titles.fill_titles(rows, {None: "title of an issue-less unit", 555: "Real issue title"}, "/nonexistent/titles.json",
-                             lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")))
+dashboard_titles.fill_titles(rows, {("team/one", None): "title of an issue-less unit", ("team/one", 555): "Real issue title"}, "/nonexistent/titles.json",
+                             lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")), "team/one")
 assert rows[0]["task"] == "fs-triage-default", rows
 assert rows[1]["task"] == "Real issue title", rows
 print("dashboard fill_titles skips issue-less cards: PASS")
@@ -538,13 +538,13 @@ def fetch(argv, timeout):
     })
     raise error
 
-dashboard_titles.fill_titles(rows, {}, cache_path, fetch)
+dashboard_titles.fill_titles(rows, {}, cache_path, fetch, "team/one")
 assert [row["task"] for row in rows] == ["Known title", "opt-i9999999"], rows
 assert len(calls) == 1, calls
 with open(cache_path, encoding="utf-8") as cache_file:
     cache = json.load(cache_file)
-assert cache["2066"] == "Known title", cache
-assert cache["9999999"] is None, cache
+assert cache["team/one#2066"] == "Known title", cache
+assert cache["team/one#9999999"] is None, cache
 
 second = [{"issue": 9999999, "task": "opt-i9999999"}, {"issue": 2067, "task": "opt-i2067"}]
 second_calls = []
@@ -555,10 +555,19 @@ def fetch_second(argv, timeout):
     assert "r2067:issueOrPullRequest" in query, query
     return json.dumps({"data": {"repository": {"r2067": {"title": "New title"}}}})
 
-dashboard_titles.fill_titles(second, {}, cache_path, fetch_second)
+dashboard_titles.fill_titles(second, {}, cache_path, fetch_second, "team/one")
 assert [row["task"] for row in second] == ["opt-i9999999", "New title"], second
 assert len(second_calls) == 1, second_calls
-print("dashboard fill_titles preserves partial GraphQL data and caches misses: PASS")
+mixed = [{"repo": "team/one", "issue": 42, "task": "i42"}, {"repo": "team/two", "issue": 42, "task": "i42"}]
+def fetch_mixed(argv, timeout):
+    name = argv[argv.index("-F", argv.index("-F") + 1) + 1]
+    return json.dumps({"data": {"repository": {"r42": {"title": name}}}})
+dashboard_titles.fill_titles(mixed, {("team/one", 42): "First repo"}, cache_path, fetch_mixed, "team/one")
+assert [row["task"] for row in mixed] == ["First repo", "name=two"], mixed
+mixed_again = [{"repo": "team/two", "issue": 42, "task": "i42"}]
+dashboard_titles.fill_titles(mixed_again, {}, cache_path, lambda *args: (_ for _ in ()).throw(AssertionError("cache miss")), "team/one")
+assert mixed_again[0]["task"] == "name=two", mixed_again
+print("dashboard fill_titles preserves partial GraphQL data, repo identity and caches misses: PASS")
 CHECK
 # 8e. 首评通过率只有一个计算：看板 efficiency.review_first_pass 读 node-health.json 里 node_health 的同一个值。
 # Fixture: live approve; blocked-then-approved (first verdict counts); archived approve; expected 2 approved of 3 counted.
