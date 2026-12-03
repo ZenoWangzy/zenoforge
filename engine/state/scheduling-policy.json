@@ -9,7 +9,7 @@
     "ledger": ".scratch-supervisor/autopi/units.json",
     "initial_states": [
       "implement-pending",
-      "review-pending"
+      "review-pending", "blocked-external"
     ],
     "_initial_note": "intake 派发进 implement-pending；收养在途 PR（orphan-registered）与 pr-opened/delivered 进 review-pending。",
     "escalation_targets": [
