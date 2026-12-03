@@ -390,7 +390,6 @@ ensure_delay_cost_labels() {
   DELAY_COST_LABEL_READY=1
 }
 
-
 # batch_state_band_map <issues-json> → 每行 "issue<TAB>critical|legacy|feature"。
 # issues-json 是 open issue 数组（含 body/labels）；父票 = 正文含 vecta-batch-state
 # 标记的票。STATE 里 critical_path 列表和 delay_cost=critical 都进关键路径；
@@ -418,6 +417,8 @@ batch_state_band_map() {
   ' <<< "$1" 2>/dev/null
 }
 
+source "$(dirname -- "${BASH_SOURCE[0]}")/batch-state-marker.sh"
+
 
 sweep_batch_state() {
   local issue_pages bands n band names epoch_file="$AGENT_HOME/state/batch-state.epoch" now last
@@ -433,7 +434,7 @@ sweep_batch_state() {
     echo "sweep_batch_state: could not list open issues; retrying next tick" >&2
     return 1
   fi
-  if ! bands="$(batch_state_band_map "$issue_pages")"; then
+  if ! bands="$(batch_state_marker_band_map "$issue_pages")"; then
     echo "sweep_batch_state: could not derive delay-cost bands; retrying next tick" >&2
     return 1
   fi

@@ -1,0 +1,17 @@
+{
+  "engine/lib.d/hold-markers.sh": [
+    "engine/hold.test.sh",
+    "engine/hold-sweep-release.test.sh",
+    "engine/lib.test.sh",
+    "engine/detect-label-churn.test.sh",
+    "engine/bin/zf-issue-transition.test.sh"
+  ],
+  "engine/lib.d/holds.sh": [
+    "engine/hold-sweep-release.test.sh",
+    "engine/lib.test.sh",
+    "engine/detect-label-churn.test.sh"
+  ],
+  "engine/related-tests.d/hold-markers.json": [
+    "engine/focused-test-paths.test.mjs"
+  ]
+}

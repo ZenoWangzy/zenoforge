@@ -410,7 +410,7 @@ assert_contains "supervisor line names writers from observed transition receipts
 assert_eq "active churn returns to the scheduler" ready-for-agent \
   "$(jq -r '.state' "$LAST_AGENT_HOME/state/105.json")"
 assert_eq "active churn records one scheduler handoff comment" '1' \
-  "$(grep -F -c 'vecta-scheduler-handoff issue=105' "$FAKE_GH_WRITE_LOG" || true)"
+  "$(grep -F -c 'zf-hold-scheduler-handoff issue=105' "$FAKE_GH_WRITE_LOG" || true)"
 WRITE_COUNT_BEFORE="$(wc -l < "$FAKE_GH_WRITE_LOG" | tr -d '[:space:]')"
 AGENT_HOME="$LAST_AGENT_HOME" bash "$DETECTOR_SRC" >/dev/null 2>&1
 assert_eq "same churn episode does not repeat writes" "$WRITE_COUNT_BEFORE" \
