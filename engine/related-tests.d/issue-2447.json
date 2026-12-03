@@ -1,0 +1,4 @@
+{
+  "engine/mac-autopilot/scheduler.d/footprint-memo.sh": ["engine/mac-autopilot/scheduler.d/footprint-convoy.test.sh"],
+  "engine/mac-autopilot/scheduler.d/footprint.sh": ["engine/mac-autopilot/scheduler.d/footprint-convoy.test.sh"]
+}
