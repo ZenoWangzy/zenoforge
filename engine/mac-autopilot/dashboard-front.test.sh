@@ -345,14 +345,27 @@ sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
   '.standards.generated_at == $sampled_at and .standards.source_commit == "a1b2c3d4e5f6"
    and .standards.paused.reason == "marker in ZF_FACTORY_HOME"
    and .engine_live.pin == "6da8c7285e8b"
-   and .pipeline_pauses.vecta_line.paused and (.pipeline_pauses.vecta_line.since == $pause_since)
+   and .pipeline_pauses.target_line.paused and (.pipeline_pauses.target_line.since == $pause_since)
    and (.pipeline_pauses.zenoforge_factory.paused == true)
    and (.pipeline_pauses.zenoforge_factory.reason == "marker in ZF_FACTORY_HOME")
    and ([.repo_sections[0].factory_live.luna_workers[].key] | index("issue-2713-factory-home") != null)
    and .repo_sections[0].factory_live.dispatch_decisions[-1].issue == 2713
    and .repo_sections[0].factory_live.merge_lane_today == []
-   and (.pipeline_pauses.vecta_line.fetched_at | type) == "string"' >/dev/null \
-  || fail 'dashboard did not report the independent current VectA and Zenoforge pause states'
+   and (.pipeline_pauses.target_line.fetched_at | type) == "string"' >/dev/null \
+  || fail 'dashboard did not report the independent current target and Zenoforge pause states'
+node - "$script_dir/dashboard.html" "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" <<'JS' || fail 'dashboard pause chips did not render the independent target and factory fixtures'
+const fs = require("fs"), vm = require("vm"), [htmlPath, dataPath] = process.argv.slice(2), src = fs.readFileSync(htmlPath, "utf8");
+const inline = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+const raw = fs.readFileSync(dataPath, "utf8").replace(/^window\.DASH=/, "").replace(/;\s*$/, ""), D = JSON.parse(raw);
+const el = () => ({innerHTML:"",textContent:"",classList:{add(){},remove(){},contains(){return false}},style:{},addEventListener(){},setAttribute(){},removeAttribute(){},appendChild(){},remove(){},dataset:{}});
+const els = {}, storage = {getItem(){return null},setItem(){}}, document = {getElementById:id => els[id] ||= el(),addEventListener(){},createElement:el,head:el(),documentElement:el(),title:""};
+const ctx = {document,localStorage:storage,sessionStorage:storage,setInterval(){},setTimeout(){},innerWidth:1440,innerHeight:900,location:{reload(){}},console,Date,Math,JSON,Number,String,Object,Array,Set,encodeURIComponent};
+ctx.window = ctx; ctx.scrollTo = () => {}; ctx.DASH = D; vm.createContext(ctx); vm.runInContext(inline[0], ctx, {filename:"dashboard.html"});
+const chips = [...els.fresh.innerHTML.matchAll(/<span class="chip [^"]*"[^>]*>(.*?)<\/span>/g)].map(([, text]) => text);
+const target = chips.find(text => text.includes("Target line")), factory = chips.find(text => text.includes("Zenoforge 工厂"));
+if (!target || !target.includes("暂停") || !target.includes("refactor")) throw new Error("target pause chip lost its fixture: " + els.fresh.innerHTML);
+if (!factory || !factory.includes("暂停") || !factory.includes("marker in ZF_FACTORY_HOME")) throw new Error("factory pause chip lost its fixture: " + els.fresh.innerHTML);
+JS
 export ZF_FACTORY_REPO="example/factory-repo" ZF_DASHBOARD_REPOS="$ZF_REPO,example/factory-repo"
 run
 sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \

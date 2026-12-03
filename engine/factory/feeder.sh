@@ -6,12 +6,24 @@
 transport_path="$(dirname -- "${BASH_SOURCE[0]}")/../lib.d/transport.sh"
 if [[ ! -f "$transport_path" ]]; then transport_path="$(git rev-parse --show-toplevel)/engine/lib.d/transport.sh"; fi
 source "$transport_path"
+CONFIG_ENGINE_DIR="$(cd -- "$(dirname -- "$transport_path")/.." && pwd -P)"
+source "$CONFIG_ENGINE_DIR/config.sh"
+zf_factory_resolve || exit $?
 ENGINE_DIR=${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}
-S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}; F=$S/factory; L=$S/luna
+if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+  S="$ZF_FACTORY_STATE_ROOT/scratch"
+  FACTORY_ISSUE_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
+else
+  S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
+  FACTORY_ISSUE_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
+fi
+F=$S/factory; L=$S/luna
+mkdir -p "$F" "$L"
+printf '%s factory=%s feeder started for %s\n' "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$FACTORY_ISSUE_REPO" >> "$F/intake.log"
 unset GH_TOKEN
 intake() {
   local n labels title why key; touch "$F/.intake-seen" "$F/.intake-excluded"
-  gh issue list -R example-maintainer/example-repo --label pipeline-system --state open --limit 200 --json number,title,labels \
+  gh issue list -R "$FACTORY_ISSUE_REPO" --label pipeline-system --state open --limit 200 --json number,title,labels \
     -q '.[] | "\(.number)\t\([.labels[].name] | join(","))\t\(.title)"' 2>/dev/null |
   while IFS=$'\t' read -r n labels title; do
     grep -qx "$n" "$F/.intake-seen" && continue
@@ -24,19 +36,19 @@ intake() {
         [[ -f $L/$key/rc ]] || ! kill -0 "$(cat "$L/$key/wrapper.pid" 2>/dev/null)" 2>/dev/null || why="live worker $key"; done
     fi
     if [[ -z $why ]]; then
-      open_pr_count="$(gh api search/issues -X GET -f q="repo:example-maintainer/example-repo is:pr is:open \"Refs #$n\" in:body" --jq '.total_count' 2>/dev/null || echo 0)"
+      open_pr_count="$(gh api search/issues -X GET -f q="repo:$FACTORY_ISSUE_REPO is:pr is:open \"Refs #$n\" in:body" --jq '.total_count' 2>/dev/null || echo 0)"
       [[ ${open_pr_count:-0} =~ ^[0-9]+$ && ${open_pr_count:-0} -gt 0 ]] && why="open PR"
     fi
     if [[ -n $why ]]; then
-      grep -qx "$n $why" "$F/.intake-excluded" || { echo "$n $why" >> "$F/.intake-excluded"; echo "$(date -u +%FT%TZ) exclude #$n: $why" >> "$F/intake.log"; }
+      grep -qx "$n $why" "$F/.intake-excluded" || { echo "$n $why" >> "$F/.intake-excluded"; echo "$(date -u +%FT%TZ) factory=$ZF_FACTORY_NAME exclude #$n: $why" >> "$F/intake.log"; }
       continue
     fi
     if ! bash "$ENGINE_DIR/bin/zf-issue-transition" "$n" ready-for-agent factory-refill >/dev/null 2>&1; then
-      echo "$(date -u +%FT%TZ) exclude #$n: ready-for-agent transition failed" >> "$F/intake.log"
+      echo "$(date -u +%FT%TZ) factory=$ZF_FACTORY_NAME exclude #$n: ready-for-agent transition failed" >> "$F/intake.log"
       continue
     fi
-    gh issue edit "$n" -R example-maintainer/example-repo --add-label opt-lane >/dev/null 2>&1
-    echo "opt-i$n $n -" >> "$F/queue.txt"; echo "$n" >> "$F/.intake-seen"; echo "$(date -u +%FT%TZ) enqueue #$n: $title" >> "$F/intake.log"
+    gh issue edit "$n" -R "$FACTORY_ISSUE_REPO" --add-label opt-lane >/dev/null 2>&1
+    echo "opt-i$n $n -" >> "$F/queue.txt"; echo "$n" >> "$F/.intake-seen"; echo "$(date -u +%FT%TZ) factory=$ZF_FACTORY_NAME enqueue #$n: $title" >> "$F/intake.log"
   done
 }
 tick=0
@@ -49,6 +61,7 @@ while true; do
   if (( waiting == 0 )) && [[ -s $F/queue.txt && ! -e $F/FEEDER-PAUSE ]]; then
     read -r key issue note < "$F/queue.txt"; sed -i 1d "$F/queue.txt"
     [[ -z $note || $note == - ]] && note= || { [[ $note == /* ]] || note=$F/$note; }  # 10-29: absolute notes were prefixed with $F and launched empty
+    echo "$(date -u +%FT%TZ) factory=$ZF_FACTORY_NAME launch $key #$issue" >> "$F/intake.log"
     (cd "$F" && ./launch.sh "$key" "$issue" $note); sed -i "/^$key\$/d" "$F/.opt-seen"
   fi
   sleep 60

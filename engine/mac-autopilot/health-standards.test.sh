@@ -70,7 +70,7 @@ os.makedirs(os.path.dirname(factory_pause), exist_ok=True)
 json.dump({"timestamp": "2026-11-19T05:24:26Z", "reason": "VectA hold"}, open(line_pause, "w"))
 pause_states = dashboard_factory_live.read_pause_states(line_pause, factory_pause, now.timestamp())
 flow = [("flow", "flow.merge_rate_per_hour", "", 1, 3, 1.5, True, "UNHEALTHY")]
-assert pause_states["vecta_line"]["paused"] is True and pause_states["zenoforge_factory"]["paused"] is False
+assert pause_states["target_line"]["paused"] is True and pause_states["zenoforge_factory"]["paused"] is False
 assert hs.pause_idle(flow, pause_states)[0][7] == "UNHEALTHY"
 html = open(os.path.join(os.environ["PYTHONPATH"], "dashboard.html")).read()
 assert '"STANDARD-INVALID":"bad"' in html and '"LOW-N":"warn"' in html and 'sample_n:m.sample_n' in html and 'n=${o.sample_n}' in html
