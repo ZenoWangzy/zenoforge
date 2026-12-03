@@ -281,6 +281,18 @@ test('V915 accepts a target-configured runner pool and rejects a missing pool so
   assert.match(runLintClassFixture(lint, { [script]: runnerOwnedConfig }), /verdict=fail\b/);
   assert.match(runLintClassFixture(lint, {
     [script]: [
+      "printf '%s\\n' 'runner_labels=\"${CI_RUNNER_LABELS:?}\"'",
+      runnerOwnedConfig,
+    ].join('\n'),
+  }), /verdict=fail\b/);
+  assert.match(runLintClassFixture(lint, {
+    [script]: [
+      'runner_labels="fixture-ci,fixture-containers"',
+      runnerOwnedConfig,
+    ].join('\n'),
+  }), /verdict=fail\b/);
+  assert.match(runLintClassFixture(lint, {
+    [script]: [
       'CI_RUNNER_LABELS="fixture-ci,fixture-containers"',
       'runner_labels="${CI_RUNNER_LABELS:?}"',
       runnerOwnedConfig,

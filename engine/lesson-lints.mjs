@@ -76,10 +76,13 @@ export const lessonLints = [
     files: {
       'scripts/ops/provision-cihost-ci-runner.sh': {
         require: [
-          /runner_labels="\$(?:\{(?:CI_RUNNER_LABELS|[1-9])(?::\?[^}]*)?\}|CI_RUNNER_LABELS|[1-9])"/,
+          /^[\t ]*(?:export[\t ]+)?runner_labels="\$(?:\{(?:CI_RUNNER_LABELS|[1-9])(?::\?[^}]*)?\}|CI_RUNNER_LABELS|[1-9])"/m,
           /install -d -o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config"/,
         ],
-        forbid: [/^[\t ]*(?:export[\t ]+)?CI_RUNNER_LABELS[\t ]*=/m],
+        forbid: [
+          /^[\t ]*(?:export[\t ]+)?CI_RUNNER_LABELS[\t ]*=/m,
+          /(?:^|[;\n])[\t ]*(?:export[\t ]+)?runner_labels="[^$\"]*"/,
+        ],
       },
     },
     alternative: 'Keep the runner label pool in supplied CI_RUNNER_LABELS configuration or positional input and keep ~/.config owned by the runner user at creation time; a root-owned ~/.config breaks rootless setup.',
