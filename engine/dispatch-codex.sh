@@ -32,25 +32,25 @@ WORKTREE_ROOT_PREFIX="${WORKTREE_ROOT%/}/"
 MAX_AGENTS="${MAX_AGENTS:-10}"
 
 prune_completed_dispatch_artifacts() {
-  local now cutoff manifest status finished_at id log_file
+  local now cutoff manifest status finished_at id log_file last_sweep
   [[ -d "$DISPATCH_DIR" && -d "$LOG_ROOT" ]] || return 0
   now="$(date +%s)"; cutoff=$((now - 30 * 86400))
+  last_sweep="$(cat "$LOG_ROOT/.dispatch-retention-sweep" 2>/dev/null || true)"; [[ "${1:-}" == force || ! "$last_sweep" =~ ^[0-9]+$ ]] || (( now - last_sweep >= 86400 )) || return 0
   for manifest in "$DISPATCH_DIR"/*.json; do
     [[ -f "$manifest" ]] || continue
-    status="$(jq -r '.status // empty' "$manifest" 2>/dev/null || true)"
+    IFS=$'\t' read -r status finished_at < <(jq -r '[.status // "", (try (.finished_at | fromdateiso8601) catch "")] | @tsv' "$manifest" 2>/dev/null) || continue
     case "$status" in exited|killed|dispatch-failed) ;; *) continue ;; esac
-    finished_at="$(jq -r 'try (.finished_at | fromdateiso8601) catch empty' "$manifest" 2>/dev/null || true)"
     [[ "$finished_at" =~ ^[0-9]+$ ]] && (( finished_at < cutoff )) || continue
-    id="$(jq -r '.id // empty' "$manifest" 2>/dev/null || true)"
+    IFS=$'\t' read -r id log_file < <(jq -r '[.id // "", .log_file // ""] | @tsv' "$manifest" 2>/dev/null) || continue
     [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] && rm -f -- "$LOG_ROOT/.dispatch-$id.log" "$LOG_ROOT/.dispatch-$id.prompt" || true
-    log_file="$(jq -r '.log_file // empty' "$manifest" 2>/dev/null || true)"
     [[ "$log_file" == "$LOG_ROOT/"* && "${log_file#"$LOG_ROOT/"}" != */* ]] && rm -f -- "$log_file" || true
   done
+  printf '%s\n' "$now" > "$LOG_ROOT/.dispatch-retention-sweep" 2>/dev/null || true
 }
 
 if [[ "${1:-}" == --prune-completed-artifacts ]]; then
   [[ "$#" -eq 1 ]] || { echo "$SCRIPT_NAME: --prune-completed-artifacts takes no arguments" >&2; exit 2; }
-  prune_completed_dispatch_artifacts
+  prune_completed_dispatch_artifacts force
   exit $?
 fi
 
