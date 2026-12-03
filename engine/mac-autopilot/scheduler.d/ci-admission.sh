@@ -1,4 +1,4 @@
-declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/ci-runner-priority.sh"
+declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/ci-runner-priority.sh"
 mark_product_paths() { # 就绪单元第一次见到时查一次 PR 文件，记 .product_paths（true/false）
   local id pr i files product updates='{}' query_timeout limit remote repo_path owner repo_name owner_json repo_json query raw
   local -a ids=() prs=()

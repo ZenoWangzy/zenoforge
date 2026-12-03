@@ -1,4 +1,4 @@
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/tick-census.sh"; declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/ci-runner-priority.sh"
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/tick-census.sh"; declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/ci-runner-priority.sh"
 ci_failed_steps() { # head -> failed step names of each failed run's listed attempt
   local run r attempt runs runs_json jobs
   runs_json="$(gh_run_list_cached --commit "$1")" && runs="$(jqf -r '.[] | select(.conclusion=="failure") | [(.databaseId|tostring),((.attempt // 1)|tostring)] | join(":")' <<<"$runs_json")" || return 1

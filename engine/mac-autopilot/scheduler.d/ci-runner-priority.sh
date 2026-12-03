@@ -14,7 +14,7 @@ ci_priority_queue_refresh() {
   while IFS= read -r run; do
     [[ -n "$run" ]] || continue
     author="$(ci_priority_run_author "$run" "$runs")" || return 1
-    if ! jqf -e --arg author "$author" --argjson authors "$authors" '$authors | index($author | ascii_downcase) != null' >/dev/null; then continue; fi
+    if ! jqf -ne --arg author "$author" --argjson authors "$authors" '$authors | index($author | ascii_downcase) != null' >/dev/null; then continue; fi
     jobs="$(ci_jobs_data "$run")" || return 1
     labels="$(ci_priority_job_labels "$jobs" true)" || return 1
     jqf -e 'length > 0' <<<"$labels" >/dev/null || continue
@@ -42,7 +42,7 @@ ci_priority_job_labels() {
     | [.labels[]? | ascii_downcase] | unique]' <<<"$1"
 }
 ci_priority_labels_intersect() {
-  jqf -e --argjson left "$1" --argjson right "$2" '
+  jqf -ne --argjson left "$1" --argjson right "$2" '
     def generic($label): $label == "self-hosted" or $label == "linux" or $label == "windows"
       or $label == "x64" or $label == "x86" or $label == "x86_64" or $label == "amd64"
       or $label == "arm64" or $label == "aarch64" or ($label | startswith("macos"));
@@ -176,7 +176,7 @@ ci_runner_priority_sync() {
     unit="$(jqf -r --arg branch "$branch" 'first(.units[] | select(.branch == $branch) | .id) // empty' "$UNITS")" || continue
     [[ -n "$unit" ]] || continue
     author="$(ci_priority_run_author "$run" "$runs")" || continue
-    jqf -e --arg author "$author" --argjson authors "$CI_PRIORITY_AUTHORS" '$authors | index($author | ascii_downcase) != null' >/dev/null && continue
+    jqf -ne --arg author "$author" --argjson authors "$CI_PRIORITY_AUTHORS" '$authors | index($author | ascii_downcase) != null' >/dev/null && continue
     jobs="$(ci_jobs_data "$run")" || { say "CI-PRIORITY inspect deferred factory_run=$run: job labels unavailable"; continue; }
     jqf -e 'any(.[]; .status == "in_progress")' <<<"$jobs" >/dev/null && continue
     labels="$(ci_priority_job_labels "$jobs" true)" || continue

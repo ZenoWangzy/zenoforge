@@ -6,7 +6,7 @@ declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURC
 # keep their `|| continue`. A row's unmarked skip, park or escalate path lands in after_<last step> at the next row's top.
 source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-timing.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/risk-tiered-review.sh"
-source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-runnable.sh"; declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/ci-runner-priority.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-runnable.sh"; declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/ci-runner-priority.sh"
 declare -F cpu_snapshot >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/cpu-profile.sh"
 dispatch_live_prime() { local started=$SECONDS; refresh_live_worker_cache; TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=$((SECONDS - started)); say "dispatch detail pass_live_census_secs=${TICK_LIVE_CENSUS_SECS}s"; dmark live_workers; }
 # checkout_pr_head 拒绝检出时（本地分支带未推送的修复提交）：分支严格领先 PR head 且含 origin/main 没有的提交就快进推送，
