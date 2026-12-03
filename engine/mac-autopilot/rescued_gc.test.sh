@@ -97,6 +97,24 @@ out="$(run_gc)" || fail "clean rerun failed: $out"
 [[ "$(wc -l < "$alerts")" == "$alert_lines" ]] || fail 'clean rerun raised an alert'
 git -C "$f/origin.git" rev-parse -q --verify "refs/vecta-rescue/archived/rescued/reject-me-$(sha rescued/reject-me | cut -c1-12)" >/dev/null || fail 'rerun did not archive the previously rejected branch'
 
+mk rescued/reject-delete $old
+printf '#!/bin/sh\ncase "$1" in refs/heads/rescued/reject-delete) echo declined >&2; exit 1;; esac\n' > "$f/origin.git/hooks/update"
+chmod +x "$f/origin.git/hooks/update"
+delete_sha="$(sha rescued/reject-delete)"
+delete_ref="refs/vecta-rescue/archived/rescued/reject-delete-${delete_sha:0:12}"
+rc=0; out="$(run_gc)" || rc=$?
+[[ $rc == 1 ]] || fail "rejected branch delete must exit 1, got $rc: $out"
+[[ "$out" == *'deleted 0 of 1'* ]] || fail "failed delete summary wrong: $out"
+grep -q 'BRANCH-GC-FAILED.*rescued/reject-delete' "$alerts" || fail 'rejected branch delete raised no alert naming the branch'
+[[ "$(git -C "$f/origin.git" rev-parse "$delete_ref")" == "$delete_sha" ]] || fail 'branch delete was attempted without preserving its archive'
+[[ "$(git -C "$f/origin.git" rev-parse refs/heads/rescued/reject-delete)" == "$delete_sha" ]] || fail 'rejected branch delete did not preserve the branch'
+alert_lines="$(wc -l < "$alerts")"
+printf '#!/bin/sh\nexit 0\n' > "$f/origin.git/hooks/update"
+out="$(run_gc)" || fail "clean delete retry failed: $out"
+[[ "$(wc -l < "$alerts")" == "$alert_lines" ]] || fail 'clean delete retry raised an alert'
+! git -C "$f/origin.git" rev-parse -q --verify refs/heads/rescued/reject-delete > /dev/null || fail 'clean delete retry kept the branch'
+[[ "$(git -C "$f/origin.git" rev-parse "$delete_ref")" == "$delete_sha" ]] || fail 'clean delete retry lost the archived branch tip'
+
 mk rescued/issue-77-old $old
 mk rescued/lonely-old $old
 rc=0; out="$(GH_GRAPHQL_FAIL=1 run_gc)" || rc=$?
