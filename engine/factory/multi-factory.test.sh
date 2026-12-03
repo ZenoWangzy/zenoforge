@@ -65,8 +65,11 @@ beta_feeder_one="$(factory_feeder beta host-one)"
 for queue in "$alpha_state/scratch/factory" "$beta_state/scratch/factory"; do
   cat > "$queue/launch.sh" <<'EOF'
 #!/usr/bin/env bash
+if [[ "$ZF_FACTORY_NAME" == alpha && "$ZF_HOST_ID" == host-one ]]; then
+  printf '%s|%s|%s\n' "$ZF_FACTORY_NAME" "$ZF_HOST_ID" "$2" >> "$FACTORY_LAUNCH_LOG.refused"
+  exit 1
+fi
 printf '%s|%s|%s\n' "$ZF_FACTORY_NAME" "$ZF_HOST_ID" "$2" >> "$FACTORY_LAUNCH_LOG"
-[[ "$ZF_FACTORY_NAME" != alpha || "$ZF_HOST_ID" != host-one ]]
 EOF
   chmod +x "$queue/launch.sh"
 done
@@ -77,6 +80,7 @@ factory_feeder beta host-one dispatch
 [[ ! -s "$beta_state/scratch/factory/queue.txt" && "$(cat "$fixture/launches.log")" == 'beta|host-one|512' ]]
 factory_feeder alpha host-one dispatch || :
 [[ -s "$alpha_state/scratch/factory/queue.txt" ]]
+[[ "$(cat "$fixture/launches.log.refused")" == 'alpha|host-one|512' ]]
 rm "$alpha_state/scratch/factory/FEEDER-PAUSE"
 factory_feeder alpha host-one dispatch || :
 [[ -s "$alpha_state/scratch/factory/queue.txt" ]]
