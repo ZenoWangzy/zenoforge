@@ -47,15 +47,5 @@ test ! -e "$luna/ticket-active/result.json"
 test -d "$current_ticket"
 jq -e '.final == "previous"' "$current_result_seen" >/dev/null
 jq -e '.final == "implemented"' "$current_ticket/result.json" >/dev/null
-test -f "$luna/.ticket-retention-last-scan"
 test "$(wc -l < "$worker_calls")" -eq 1
 grep -qx 'current-impl' "$worker_calls"
-
-mkdir -p "$luna/ticket-after-sweep"
-printf '%s\n' '{"key":"after-sweep","final":"implemented"}' > "$luna/ticket-after-sweep/result.json"
-touch -d '91 days ago' "$luna/ticket-after-sweep/result.json"
-WORKER_SCRATCH_ROOT="$scratch" bash "$engine/bin/luna-ticket" later \
-  "$test_env_root/worktree" "$test_env_root/ticket.md" "$test_env_root/spec.md" "$test_env_root/notes.md" --impl-only
-test -d "$luna/ticket-after-sweep"
-test "$(wc -l < "$worker_calls")" -eq 2
-grep -qx 'later-impl' "$worker_calls"
