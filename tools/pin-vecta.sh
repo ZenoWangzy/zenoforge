@@ -177,6 +177,103 @@ fi
 [[ -d "$source_snapshot" ]] || { echo "pin-vecta: pin snapshot is missing: $source_snapshot" >&2; exit 2; }
 cp -a -- "$source_snapshot/." "$worktree/"
 
+stage_migration_gate() {
+  local release="$worktree/release.json" gate pack_root pack_real='' source_real='' source_root='' target_repo_root='' target_agent_home='' live_engine_root='' destination destination_real='' destination_real_dir part child stage root_real
+  local -a destination_parts=()
+  root_real=$(readlink -e -- "$worktree") || return 2
+  if [[ ! -e "$release" && ! -L "$release" ]]; then return 0; fi
+  release=$(readlink -e -- "$release" 2>/dev/null) \
+    || { echo 'pin-vecta: release.json cannot be resolved in the pin snapshot' >&2; return 2; }
+  case "$release" in
+    "$root_real"/*) ;;
+    *) echo 'pin-vecta: release.json is outside the pin snapshot' >&2; return 2 ;;
+  esac
+  [[ -f "$release" ]] || { echo 'pin-vecta: release.json is not a file in the pin snapshot' >&2; return 2; }
+  jq -e . "$release" >/dev/null 2>&1 || { echo 'pin-vecta: release.json is invalid in the pin snapshot' >&2; return 2; }
+  jq -e 'type == "object" and (.migration | type == "object" and has("gate"))' "$release" >/dev/null 2>&1 || return 0
+  gate=$(jq -er '.migration.gate | select(type == "string" and length > 0)' "$release" 2>/dev/null) \
+    || { echo 'pin-vecta: migration.gate is invalid in the pin snapshot' >&2; return 2; }
+  [[ "$gate" != /* && "$gate" != *\\* ]] || { echo 'pin-vecta: migration.gate must be a relative path' >&2; return 2; }
+  case "/$gate/" in */../*) echo 'pin-vecta: migration.gate cannot contain parent traversal' >&2; return 2 ;; esac
+  pack_root="$worktree/build/pack"
+  destination="$root_real/$gate"
+  pack_real=$(readlink -e -- "$pack_root" 2>/dev/null || true)
+  if [[ -n "$pack_real" ]]; then
+    case "$pack_real" in
+      "$root_real"/*) ;;
+      *) echo 'pin-vecta: pin config pack is outside the pin snapshot' >&2; return 2 ;;
+    esac
+    source_real=$(readlink -e -- "$pack_real/$gate" 2>/dev/null || true)
+    [[ -z "$source_real" ]] || source_root=$pack_real
+  fi
+  if [[ -z "$source_real" ]]; then
+    destination_real=$(readlink -e -- "$destination" 2>/dev/null || true)
+  fi
+  if [[ -z "$source_real" && -z "$destination_real" ]]; then
+    if [[ -e "${args[1]}/.git" || -L "${args[1]}/.git" ]]; then
+      target_repo_root=$(readlink -e -- "${args[1]}" 2>/dev/null || true)
+    fi
+    if [[ -z "$target_repo_root" ]]; then
+      target_repo_root=$(readlink -e -- "$agent_home/checkout" 2>/dev/null || true)
+    fi
+    if [[ -z "$target_repo_root" ]]; then
+      live_engine_root=$(readlink -e -- "$agent_home/engine-live" 2>/dev/null || true)
+      if [[ "$live_engine_root" == */engine-versions/*/engine ]]; then
+        target_agent_home=${live_engine_root%/engine-versions/*/engine}
+        target_repo_root=$(readlink -e -- "$target_agent_home/checkout" 2>/dev/null || true)
+      fi
+    fi
+    if [[ -n "$target_repo_root" ]]; then
+      source_real=$(readlink -e -- "$target_repo_root/$gate" 2>/dev/null || true)
+      [[ -z "$source_real" ]] || source_root=$target_repo_root
+    fi
+  fi
+  if [[ -z "$source_real" && -z "$destination_real" ]]; then
+    live_engine_root=$(readlink -e -- "$agent_home/engine-live" 2>/dev/null || true)
+    if [[ -n "$live_engine_root" ]]; then
+      source_real=$(readlink -e -- "$live_engine_root/$gate" 2>/dev/null || true)
+      [[ -z "$source_real" ]] || source_root=$live_engine_root
+    fi
+  fi
+  if [[ -n "$source_real" ]]; then
+    case "$source_real" in
+      "$source_root"/*) ;;
+      *) echo "pin-vecta: migration gate source escapes its source root: $gate" >&2; return 2 ;;
+    esac
+    [[ -f "$source_real" ]] || { echo "pin-vecta: migration gate source is not a file: $gate" >&2; return 2; }
+    destination_real_dir="$root_real"
+    if [[ "$(dirname -- "$gate")" != . ]]; then
+      IFS='/' read -r -a destination_parts <<<"$(dirname -- "$gate")"
+      for part in "${destination_parts[@]}"; do
+        [[ -n "$part" && "$part" != . ]] || continue
+        child="$destination_real_dir/$part"
+        if [[ -e "$child" || -L "$child" ]]; then
+          destination_real_dir=$(readlink -e -- "$child") || { echo "pin-vecta: migration gate destination is invalid: $gate" >&2; return 2; }
+          case "$destination_real_dir" in
+            "$root_real"/*) ;;
+            *) echo "pin-vecta: migration gate destination escapes the pin snapshot: $gate" >&2; return 2 ;;
+          esac
+          [[ -d "$destination_real_dir" ]] || { echo "pin-vecta: migration gate destination parent is not a directory: $gate" >&2; return 2; }
+        else
+          mkdir -- "$child" || return 2
+          destination_real_dir="$child"
+        fi
+      done
+    fi
+    stage=$(mktemp "$destination_real_dir/.migration-gate.XXXXXXXX") || return 2
+    cp -p -- "$source_real" "$stage" || return 2
+    mv -fT -- "$stage" "$destination_real_dir/$(basename -- "$gate")" || return 2
+  else
+    [[ -n "$destination_real" && -f "$destination_real" ]] \
+      || { echo "pin-vecta: migration gate is missing from the pin config source: $gate" >&2; return 2; }
+    case "$destination_real" in
+      "$root_real"/*) ;;
+      *) echo "pin-vecta: migration gate is outside the pin snapshot: $gate" >&2; return 2 ;;
+    esac
+  fi
+}
+stage_migration_gate || exit $?
+
 build_rel=build.json
 base_config=$(cat -- "$worktree/$build_rel") \
   || { echo "pin-vecta: $build_rel is absent in the pin snapshot" >&2; exit 2; }

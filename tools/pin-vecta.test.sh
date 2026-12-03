@@ -3,6 +3,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../engine" && pwd -P)/test-env.sh"
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+engine_dir=$(cd -- "$script_dir/../engine" && pwd -P)
 pin_script="$script_dir/pin-vecta.sh"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pin-vecta-test.XXXXXXXX")
 cleanup_pin_vecta_test() {
@@ -58,10 +59,12 @@ git init -q --initial-branch=main "$engine_repo"
 git -C "$engine_repo" config user.name 'pin-vecta test'
 git -C "$engine_repo" config user.email 'pin-vecta@example.invalid'
 mkdir -p "$engine_repo/engine/hotfix" "$engine_repo/.zenoforge/build/pack/scripts/agent" \
-  "$engine_repo/.zenoforge/build/pack/scripts/zenoforge-pack"
+  "$engine_repo/.zenoforge/build/pack/scripts/zenoforge-pack" "$engine_repo/tools"
 printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"fixture"}\n' > "$engine_repo/.zenoforge/build.json"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$engine_repo/.zenoforge/build/engine-sync.sh"
 chmod +x "$engine_repo/.zenoforge/build/engine-sync.sh"
+cp "$pin_script" "$engine_repo/tools/pin-vecta.sh"
+cp "$engine_dir/engine-pin.sh" "$engine_repo/engine/engine-pin.sh"
 printf 'echo old one\necho shared line\n' > "$engine_repo/engine/hotfix/one.sh"
 printf 'echo old two\n' > "$engine_repo/engine/hotfix/two.sh"
 printf '{"value":"old"}\n' > "$engine_repo/engine/hotfix.json"
@@ -178,7 +181,7 @@ setup_agent() {
 
 state_home_for() { printf '%s/zenoforge-state/%s\n' "$tmp" "$1"; }
 run_pin() {
-  local calls=$1 scopes=$2 agent=$3 target=$4 name=${3##*/}
+  local calls=$1 scopes=$2 agent=$3 target=$4 pin_argument=${PIN_CONFIG_ARGUMENT:-$4} name=${3##*/}
   name=${name%-agent}
   local engine_sha=${PIN_ENGINE_SHA:-$new_engine}
   local engine_selection=${PIN_ENGINE_SELECTION:-$engine_sha}
@@ -194,7 +197,7 @@ run_pin() {
     ZF_ENGINE_SYNC="$tmp/bin/engine-sync" PIN_EXPECTED_ENGINE="$engine_sha" \
     PIN_PREFLIGHT_CHANGED="$preflight_changed" PIN_PREFLIGHT_FAIL="$preflight_fail" \
     PIN_VECTA_GATE_STATUS="$gate_status" PIN_CAPTURE_PACK="$capture_pack" ZF_LOCAL_CLONE="$engine_repo" \
-    bash "$pin_script" "$engine_selection" "$target" "$@"
+    bash "$pin_script" "$engine_selection" "$pin_argument" "$@"
 }
 baseline() {
   local target=$1 bare=$2
@@ -252,7 +255,15 @@ assert_target_unchanged "$direct_target" "$tmp/direct-origin.git" "$BEFORE_HEAD"
 ok 'pin preparation builds and checks a scratch target without changing VectA'
 
 state_target=$(setup_target state)
+printf '{"migration":{"gate":"scripts/release/lib-migration-gate.sh"}}\n' \
+  > "$state_target/.zenoforge/release.json"
 state_agent=$(setup_agent state)
+mkdir -p "$state_agent/engine-live/scripts/release"
+printf 'MIGRATION_GATE_LOADED=yes\n' \
+  > "$state_agent/engine-live/scripts/release/lib-migration-gate.sh"
+git -C "$state_target" add -A
+git -C "$state_target" commit -qm 'fixture: migration gate config'
+git -C "$state_target" push -q origin main
 state_calls="$tmp/state.calls"
 state_scopes="$tmp/state.scopes"
 : > "$state_calls"
@@ -270,6 +281,12 @@ grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine location=$state_ho
 [[ "$(cat "$state_home/engine-selections/$new_engine")" == "$new_engine" ]] || fail 'host state has the wrong selector'
 [[ "$(jq -r .engine "$state_home/engine-pin-configs/$new_engine/build.json")" == "$new_engine" ]] \
   || fail 'host config snapshot has the wrong engine SHA'
+gate_snapshot="$state_home/engine-pin-configs/$new_engine"
+gate_module="$gate_snapshot/scripts/release/lib-migration-gate.sh"
+[[ -f "$gate_module" ]] || fail 'pin config snapshot omitted the configured migration gate'
+gate_result=$(ZF_ENGINE_DIR="$engine_dir" ZF_REPO_DIR="$gate_snapshot" ZF_CONFIG_ROOT="$gate_snapshot" ZF_PACK_DIR='' \
+  bash -c 'source "$ZF_ENGINE_DIR/config.sh"; gate=$(zf_migration_gate_file) || exit 1; source "$gate"; printf "%s|%s" "$gate" "${MIGRATION_GATE_LOADED:-}"')
+[[ "$gate_result" == "$gate_module|yes" ]] || fail 'timer migration gate did not resolve from the pin config snapshot'
 [[ ! -e "$state_agent/engine-pin" && ! -e "$state_agent/engine-pin-configs" ]] || fail 'new pin state was written under the agent home'
 assert_target_unchanged "$state_target" "$tmp/state-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'engine pin and config snapshot live in Zenoforge host state'
@@ -377,6 +394,95 @@ fi
 [[ ! -s "$tmp/gh.calls" ]] || fail 'unpublished SHA reached the GitHub CI lookup'
 assert_target_unchanged "$unpublished_target" "$tmp/unpublished-selection-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'an unpublished local SHA refuses before changing host or target state'
+product_gate_target=$(setup_target product-gate)
+printf '{"migration":{"gate":"scripts/release/lib-migration-gate.sh"}}\n' \
+  > "$product_gate_target/.zenoforge/release.json"
+mkdir -p "$product_gate_target/scripts/release"
+printf 'MIGRATION_GATE_LOADED=product\n' \
+  > "$product_gate_target/scripts/release/lib-migration-gate.sh"
+product_gate_agent=$(setup_agent product-gate)
+ln -s "$product_gate_target" "$product_gate_agent/checkout"
+git -C "$product_gate_target" add -A
+git -C "$product_gate_target" commit -qm 'fixture: product migration gate'
+git -C "$product_gate_target" push -q origin main
+product_gate_calls="$tmp/product-gate.calls"
+product_gate_scopes="$tmp/product-gate.scopes"
+: > "$product_gate_calls" "$product_gate_scopes" "$tmp/gh.calls"
+baseline "$product_gate_target" "$tmp/product-gate-origin.git"
+product_gate_home=$(state_home_for product-gate)
+if ! PIN_CONFIG_ARGUMENT="$product_gate_home/engine-pin-configs/$new_engine" \
+  run_pin "$product_gate_calls" "$product_gate_scopes" "$product_gate_agent" "$product_gate_target" --engine-pin \
+  > "$tmp/product-gate.out" 2>&1; then
+  cat "$tmp/product-gate.out" >&2
+  fail 'product migration gate was not recovered from the target checkout'
+fi
+[[ ! -e "$product_gate_home/engine-pin-configs/$old_engine/scripts/release/lib-migration-gate.sh" ]] \
+  || fail 'product migration gate fixture unexpectedly started in the pin config snapshot'
+product_gate_module="$product_gate_home/engine-pin-configs/$new_engine/scripts/release/lib-migration-gate.sh"
+[[ -f "$product_gate_module" ]] || fail 'pin config snapshot omitted the target migration gate'
+cmp -s "$product_gate_target/scripts/release/lib-migration-gate.sh" "$product_gate_module" \
+  || fail 'pin config snapshot has the wrong target migration gate'
+product_gate_result=$(ZF_ENGINE_DIR="$engine_dir" ZF_REPO_DIR="${product_gate_module%/scripts/release/lib-migration-gate.sh}" \
+  ZF_CONFIG_ROOT="${product_gate_module%/scripts/release/lib-migration-gate.sh}" ZF_PACK_DIR='' \
+  bash -c 'source "$ZF_ENGINE_DIR/config.sh"; gate=$(zf_migration_gate_file) || exit 1; source "$gate"; printf "%s|%s" "$gate" "${MIGRATION_GATE_LOADED:-}"')
+[[ "$product_gate_result" == "$product_gate_module|product" ]] \
+  || fail 'timer migration gate did not resolve from the product gate in the pin snapshot'
+assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
+  "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
+ok 'configured product migration gate is staged from the target checkout'
+
+dry_gate_home=$(state_home_for dry-gate)
+mkdir -p "$dry_gate_home/engine-pin-configs/$old_engine"
+cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$dry_gate_home/engine-pin-configs/$old_engine/"
+printf '%s\n' "$old_engine" > "$dry_gate_home/engine-pin"
+cp "$tmp/bin/engine-sync" "$product_gate_agent/engine-live/engine-sync.sh"
+[[ ! -e "$product_gate_agent/engine-live/scripts/release/lib-migration-gate.sh" ]] \
+  || fail 'dry-run gate fixture unexpectedly exists in the live engine'
+if ! PIN_CALLS="$product_gate_calls" PIN_SCOPE_CALLS="$product_gate_scopes" PIN_GH_CALLS="$tmp/gh.calls" \
+  AGENT_HOME="$product_gate_agent" ZF_PIN_DRY_SOURCE_STATE="$dry_gate_home" \
+  bash "$script_dir/zf-pin-dry.sh" "$engine_repo" "$new_engine" 2346 "$product_gate_target" "$product_gate_agent/engine-live" \
+  > "$tmp/product-gate-dry.out" 2>&1; then
+  cat "$tmp/product-gate-dry.out" >&2
+  fail 'pin dry run did not stage the migration gate from the target checkout'
+fi
+grep -Fq '.zenoforge/scripts/release/lib-migration-gate.sh' "$tmp/product-gate-dry.out" \
+  || fail 'pin dry run snapshot omitted the target migration gate'
+[[ "$(cat "$dry_gate_home/engine-pin")" == "$old_engine" ]] || fail 'pin dry run changed the source host pin'
+[[ ! -e "$dry_gate_home/engine-pin-configs/$new_engine" ]] || fail 'pin dry run published a source host snapshot'
+assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
+  "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
+ok 'pin dry run stages the target-only migration gate with the host-state pin call shape'
+
+old_live_dry_agent="$tmp/old-live-dry-agent"
+old_live_dry_state="$old_live_dry_agent/state"
+old_live_dry_engine="$tmp/old-live-dry-engine"
+old_live_engine=$(cd -- "$product_gate_agent/engine-live" && pwd -P)
+mkdir -p "$old_live_dry_state/engine-pin-configs/$old_engine"
+cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$old_live_dry_state/engine-pin-configs/$old_engine/"
+printf '%s\n' "$old_engine" > "$old_live_dry_state/engine-pin"
+ln -s "$old_live_engine" "$old_live_dry_agent/engine-live"
+git clone -q --shared "$engine_repo" "$old_live_dry_engine"
+[[ ! -e "$old_live_dry_agent/checkout" ]] || fail 'old live dry-run fixture unexpectedly has a scratch checkout link'
+if ! PIN_CALLS="$product_gate_calls" PIN_SCOPE_CALLS="$product_gate_scopes" PIN_GH_CALLS="$tmp/gh.calls" \
+  AGENT_HOME="$old_live_dry_agent" ZF_STATE_HOME="$old_live_dry_state" \
+  ZF_ENGINE_PIN_CONFIG_ROOT="$old_live_dry_state/engine-pin-configs" \
+  ZF_ENGINE_PIN_SOURCE_CONFIG="$old_live_dry_state/engine-pin-configs/$old_engine" \
+  ZF_ENGINE_SYNC="$old_live_engine/engine-sync.sh" ZF_LOCAL_CLONE="$old_live_dry_engine" \
+  GH="$tmp/bin/gh" bash "$pin_script" "$new_engine" "$old_live_dry_state/engine-pin-configs/$new_engine" --engine-pin \
+  > "$tmp/product-gate-old-live.out" 2>&1; then
+  cat "$tmp/product-gate-old-live.out" >&2
+  fail 'pin preparation did not recover the migration gate through the old live dry-run context'
+fi
+old_live_gate="$old_live_dry_state/engine-pin-configs/$new_engine/scripts/release/lib-migration-gate.sh"
+[[ -f "$old_live_gate" ]] || fail 'old live dry-run context omitted the target migration gate'
+cmp -s "$product_gate_target/scripts/release/lib-migration-gate.sh" "$old_live_gate" \
+  || fail 'old live dry-run context staged the wrong migration gate'
+[[ "$(cat "$old_live_dry_state/engine-pin")" == "$new_engine" ]] || fail 'scratch pin state was not updated by pin preparation'
+[[ "$(cat "$dry_gate_home/engine-pin")" == "$old_engine" ]] || fail 'old live dry run changed the source host pin'
+[[ ! -e "$dry_gate_home/engine-pin-configs/$new_engine" ]] || fail 'old live dry run published a source host snapshot'
+assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
+  "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
+ok 'pin preparation stages the target-only gate with the old live dry-run call shape'
 
 changed_target=$(setup_target resolved-config)
 changed_agent=$(setup_agent resolved-config)
