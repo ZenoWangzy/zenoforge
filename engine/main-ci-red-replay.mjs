@@ -27,6 +27,7 @@ const overlap = (left, right) => left.some((a) => right.some((b) => a === b || a
 
 const events = [];
 const malformedEvents = [];
+const episodeLines = [];
 const episodeText = readText(episodeFile);
 for (const [index, line] of episodeText.split(/\r?\n/).entries()) {
   if (!line.trim()) continue;
@@ -34,8 +35,10 @@ for (const [index, line] of episodeText.split(/\r?\n/).entries()) {
     const event = JSON.parse(line);
     if (typeof event.episode_id !== 'string' || !event.episode_id) throw new Error('missing episode_id');
     events.push(event);
+    episodeLines.push({ line, event });
   } catch {
     malformedEvents.push(index + 1);
+    episodeLines.push({ line, event: null });
   }
 }
 
@@ -68,14 +71,21 @@ for (const event of events) {
   allGroups.get(event.episode_id).push(event);
 }
 
-const retainedEpisodeIds = new Set();
+const retainedGroups = new Map();
+const replayStates = new Map();
 for (const [episodeId, rows] of allGroups) {
-  if (replayState(episodeId, rows).retain) retainedEpisodeIds.add(episodeId);
+  const state = replayState(episodeId, rows);
+  if (state.retain) {
+    retainedGroups.set(episodeId, rows);
+    replayStates.set(episodeId, state);
+  }
 }
+const retainedEpisodeIds = new Set(retainedGroups.keys());
 const retainedEvents = events.filter((event) => retainedEpisodeIds.has(event.episode_id));
 if (prune) {
-  if (malformedEvents.length === 0 && fs.existsSync(episodeFile)) {
-    const retainedText = retainedEvents.length ? `${retainedEvents.map((event) => JSON.stringify(event)).join('\n')}\n` : '';
+  if (fs.existsSync(episodeFile)) {
+    const retainedLines = episodeLines.filter(({ event }) => !event || retainedEpisodeIds.has(event.episode_id));
+    const retainedText = retainedLines.length ? `${retainedLines.map(({ line }) => line).join('\n')}\n` : '';
     if (retainedText !== episodeText) {
       const tempFile = `${episodeFile}.tmp-${process.pid}`;
       const mode = fs.statSync(episodeFile).mode & 0o777;
@@ -86,16 +96,9 @@ if (prune) {
   process.exit(0);
 }
 
-const groups = new Map();
-for (const event of retainedEvents) {
-  if (!groups.has(event.episode_id)) groups.set(event.episode_id, []);
-  groups.get(event.episode_id).push(event);
-}
-
 const output = [];
-for (const [episodeId, rows] of groups) {
-  const { opened, lifted, scope, openedAt, liftedAt, isActive, endAt, intersectsWindow } = replayState(episodeId, rows);
-  if (!intersectsWindow && openedAt !== null) continue;
+for (const [episodeId] of retainedGroups) {
+  const { opened, lifted, scope, openedAt, liftedAt, isActive, endAt } = replayStates.get(episodeId);
   const startAt = openedAt !== null ? Math.max(openedAt, windowStart) : null;
   const duration = startAt !== null && endAt !== null ? Math.max(0, endAt - startAt) : 'UNKNOWN';
   const snapshot = opened?.candidate_snapshot;
@@ -142,7 +145,7 @@ for (const [episodeId, rows] of groups) {
   });
 }
 
-const recordedRuns = new Set(events.flatMap((event) => event.failed_run_ids || []).map(String));
+const recordedRuns = new Set(retainedEvents.flatMap((event) => event.failed_run_ids || []).map(String));
 const legacyFaults = new Map();
 for (const line of readText(faultFile).split(/\r?\n/)) {
   const [timestamp, , issue, signature, detail = ''] = line.split('\t');

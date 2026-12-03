@@ -193,6 +193,18 @@ assert_eq 'retention keeps recent completed episode evidence' true \
 assert_eq 'retention leaves seven-day replay totals unchanged' \
   "$(jq -sc 'sort_by(.episode_id) | map({episode_id,quarantine_seconds_in_window,allowed,blocked,unknown,candidate_exposure_seconds})' <<< "$before_retention_replay")" \
   "$(jq -sc 'sort_by(.episode_id) | map({episode_id,quarantine_seconds_in_window,allowed,blocked,unknown,candidate_exposure_seconds})' <<< "$after_retention_replay")"
+jq -cn --argjson now "$retention_now" '
+  [
+    {event:"open",episode_id:"expired-malformed-ledger",opened_at:($now - 864000)},
+    {event:"lift",episode_id:"expired-malformed-ledger",lifted_at:($now - 777600)}
+  ][]
+' > "$episode_file"
+printf '{malformed-event\n' >> "$episode_file"
+main_ci_red_episode_prune
+expired_episode_retained=false
+if grep -Fq '"episode_id":"expired-malformed-ledger"' "$episode_file"; then expired_episode_retained=true; fi
+assert_eq 'malformed evidence does not prevent expired episode pruning' false "$expired_episode_retained"
+assert_eq 'retention preserves malformed evidence' '{malformed-event' "$(tail -n 1 "$episode_file")"
 
 # An open event without retained lift time stays UNKNOWN after the active file is gone.
 fresh_quarantine
