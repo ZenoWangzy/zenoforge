@@ -47,7 +47,7 @@ open_many() {
 # Every merge call goes to a file, so background passes and subshells count too; MERGE_CALL_SLEEP widens the window between two passes' reads and their merges.
 MERGE_LOG="$fixture/merge-calls"; MERGE_CALL_SLEEP=0
 MERGE_TRACK_DIR="$fixture/merge-active"; mkdir -p "$MERGE_TRACK_DIR"; MERGE_TRACK_LOCK="$MERGE_TRACK_DIR/lock"
-GH_MOVE_HEAD_PR=""; GH_FAIL_CHECK_REFRESH_PR=""; GH_CHECK_REFRESH_COUNT="$fixture/check-refresh-count"; GH_HEAD_REFRESH_COUNT="$fixture/head-refresh-count"
+GH_MOVE_HEAD_PR=""; GH_FAIL_CHECK_REFRESH_PR=""; GH_CHECK_REFRESH_COUNT="$fixture/check-refresh-count"
 printf '0\n' > "$MERGE_TRACK_DIR/active"; printf '0\n' > "$MERGE_TRACK_DIR/max"
 merge_track() {
   local delta="$1" fd active max
@@ -73,9 +73,9 @@ gh() {
     : > "$GH_CHECK_REFRESH_COUNT.used"
     printf '1\n' > "$GH_CHECK_REFRESH_COUNT"
   fi
-  if [[ "$1" == api && -n "$GH_MOVE_HEAD_PR" && "$(cat "$GH_HEAD_REFRESH_COUNT" 2>/dev/null || true)" == 1 ]]; then
+  if [[ "$1" == api && -n "$GH_MOVE_HEAD_PR" ]]; then
     for request_arg in "$@"; do
-      [[ "$request_arg" == *"/pulls/$GH_MOVE_HEAD_PR"* ]] || continue
+      [[ "$request_arg" == *"/pulls/$GH_MOVE_HEAD_PR" || "$request_arg" == *"/pulls/$GH_MOVE_HEAD_PR?"* ]] || continue
       local updated_head
       updated_head="$(jq -c --argjson n "$GH_MOVE_HEAD_PR" --arg head "$H2" 'map(if .number == $n then .headRefOid=$head else . end)' "$GH_PR_TABLE")"
       printf '%s\n' "$updated_head" > "$GH_PR_TABLE"
@@ -98,7 +98,6 @@ eval "${check_invalidate_real/gh_commit_check_runs_invalidate ()/gh_commit_check
 gh_commit_check_runs_invalidate() {
   gh_commit_check_runs_invalidate_real "$@"
   if [[ -n "$GH_FAIL_CHECK_REFRESH_PR" && "$1" == "$H1" ]]; then : > "$GH_CHECK_REFRESH_COUNT"; fi
-  if [[ -n "$GH_MOVE_HEAD_PR" && "$1" == "$H1" ]]; then printf '1\n' > "$GH_HEAD_REFRESH_COUNT"; fi
 }
 merges() { grep -c . "$MERGE_LOG" 2>/dev/null || true; }
 fresh_epoch() { date +%s > "$A/.merge-station-epoch"; }
@@ -147,7 +146,7 @@ run_merge_lane
 ready_many 21 22; open_many 21 src/shared.ts 22 src/shared.ts; reset_merge_tracking; MERGE_CALL_SLEEP=3
 run_merge_lane
 [[ "$(merges)" == 2 && "$(max_active_merges)" == 1 ]] || fail "PRs with an intersecting path merged concurrently: merges=$(merges) max=$(max_active_merges)"
-ready_many 21; open_many 21 src/moved.ts; reset_merge_tracking; printf '0\n' > "$GH_HEAD_REFRESH_COUNT"; GH_MOVE_HEAD_PR=21
+ready_many 21; open_many 21 src/moved.ts; reset_merge_tracking; GH_MOVE_HEAD_PR=21
 run_merge_lane
 [[ "$(merges)" == 0 && "$(jq -r '.[0].headRefOid' "$GH_PR_TABLE")" == "$H2" ]] || fail 'a merge worker did not reject a head that moved after the candidate scan'
 GH_MOVE_HEAD_PR=""
