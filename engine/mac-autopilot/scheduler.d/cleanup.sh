@@ -15,6 +15,7 @@ rotate_logs() {
   if [[ -d "$AGENT_HOME/logs" ]]; then
     find "$AGENT_HOME/logs" -maxdepth 1 -type f -name 'triage-triage-batch-*.log' -mtime +7 -delete 2>/dev/null || :
   fi
+  rotate_ci_flake_evidence
   rotate_loop_out
   rotate_gh_measure
   return 0
@@ -36,6 +37,29 @@ rotate_gh_measure() {
   local limit="${ZF_GH_MEASURE_MAX_BYTES:-67108864}"
   [[ -f "$f" ]] && (( $(wc -c < "$f") > limit )) || return 0
   mv -f -- "$f" "$f.1"
+}
+
+ci_flake_retention_cutoff() {
+  date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null
+}
+
+rotate_ci_flake_evidence() {
+  local f="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/logs/ci-flakes.log" cutoff tmp
+  [[ -f "$f" ]] || return 0
+  cutoff="$(ci_flake_retention_cutoff)" || return 0
+  tmp="$(mktemp "$f.XXXXXX")" || return 0
+  if ! awk -F '\t' -v cutoff="$cutoff" \
+    '$1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ && $1 < cutoff {next} {print}' \
+    "$f" > "$tmp"; then
+    rm -- "$tmp"
+    return 0
+  fi
+  if cmp -s "$tmp" "$f"; then
+    rm -- "$tmp"
+    return 0
+  fi
+  mv -f -- "$tmp" "$f" || { rm -- "$tmp"; return 0; }
+  return 0
 }
 
 rescue_unpushed_ref_commit() {
