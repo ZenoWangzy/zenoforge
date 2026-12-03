@@ -19,7 +19,7 @@ land_record_shared_append_rebase() { # base shared_files_json conflict_bool conf
   log="$agent_home/logs/shared-append-rebases.jsonl"
   retention="$log.retention"
   (
-    local now when row normalized first first_at tmp
+    local now when row retention_version first first_at tmp
     exec 9>"$log.lock" || exit 0
     flock -x 9 || exit 0
     when="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 0
@@ -29,11 +29,11 @@ land_record_shared_append_rebase() { # base shared_files_json conflict_bool conf
         --argjson files "$2" --argjson conflict "$3" --argjson cfiles "$4" '
       {schema: "zf-shared-append-rebase/v1", when: $when, repo: $repo, actor: $actor, base: $base,
        shared_files: $files, conflict: $conflict, conflict_files: $cfiles}')" || exit 0
-    normalized=''
+    retention_version=''
     if [[ -f "$retention" ]]; then
-      IFS= read -r normalized < "$retention" || true
+      IFS= read -r retention_version < "$retention" || true
     fi
-    if [[ "$normalized" == v1 ]]; then
+    if [[ "$retention_version" == v1 ]]; then
       first_at=''
       if [[ -f "$log" ]]; then
         while IFS= read -r first; do
