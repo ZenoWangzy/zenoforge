@@ -538,5 +538,22 @@ revert_has_no_retirement_path() { ! git -C "$bare" diff-tree --no-commit-id --na
 check "(aa) retirement follows the revert in the same push" retirement_is_separate_commit
 check "(aa) the revert commit remains limited to reverting the culprit" revert_has_no_retirement_path
 
+case_dir ab
+g=$(put a.txt good green); failed=$(put a.txt bad "break the build"); latest=$(put notes.txt cancelled "newer cancelled run")
+runs "$g:completed:success:1" "$failed:completed:failure:2" "$latest:completed:cancelled:3"
+run
+check "(ab) keeps the HEAD cancelled run log" grep -Fxq "HEAD ${latest:0:7} run: completed cancelled" <<<"$out"
+check "(ab) decides from the newest non-cancelled completed run" grep -Fxq "NEWEST-COMPLETED ${failed:0:7} run: completed failure" <<<"$out"
+check "(ab) reverts the failed ancestor" origin_file_is a.txt good
+check "(ab) does not report main as not red" no_output 'main is not red'
+
+case_dir ac
+g=$(put a.txt good green); failed=$(put a.txt bad "break the build"); success=$(put notes.txt fixed "later successful run"); latest=$(put later.txt cancelled "newer cancelled run")
+runs "$g:completed:success:1" "$failed:completed:failure:2" "$success:completed:success:3" "$latest:completed:cancelled:4"
+run
+check "(ac) decides from the newest non-cancelled completed run" grep -Fxq "NEWEST-COMPLETED ${success:0:7} run: completed success" <<<"$out"
+check "(ac) reports main is not red after the successful run" grep -Fxq 'main is not red, nothing to do' <<<"$out"
+check "(ac) leaves main unchanged" head_is "$latest"
+
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
