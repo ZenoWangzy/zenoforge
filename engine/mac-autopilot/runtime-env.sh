@@ -4,6 +4,12 @@
 # 环境变量显式给出的路径优先（测试与 systemd 单元用）。
 _ap_here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 _ap_factory_config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
+_ap_repo_dir_was_set="${ZF_REPO_DIR+x}"
+_ap_repo_dir_value="${ZF_REPO_DIR-}"
+_ap_config_root_was_set="${ZF_CONFIG_ROOT+x}"
+_ap_config_root_value="${ZF_CONFIG_ROOT-}"
+_ap_config_root_was_derived=0
+[[ -z "${_AGENT_CONFIG_ROOT_DERIVED:-}" || "${ZF_CONFIG_ROOT:-}" != "$_AGENT_CONFIG_ROOT_DERIVED" ]] || _ap_config_root_was_derived=1
 if [[ -f "$_ap_here/../deploy.env" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || -e "$_ap_factory_config_file" \
   || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
   _ap_engine_dir_was_set="${ZF_ENGINE_DIR+x}"
@@ -16,7 +22,27 @@ else
   ZF_FACTORY_CONFIGURED=0
   export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
 fi
-unset _ap_factory_config_file _ap_engine_dir_was_set _ap_engine_dir_value
+if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+  _ap_factory_checkout="$(zf_factory_checkout)" || return $?
+  if [[ -n "$_ap_repo_dir_was_set" && "$_ap_repo_dir_value" != "$_ap_factory_checkout" ]]; then
+    zf_factory_config_error "$ZF_FACTORY_NAME" 'runtime target path does not match selected factory checkout'
+    return 1
+  fi
+  if [[ -n "$_ap_config_root_was_set" && "$_ap_config_root_was_derived" != 1 \
+    && "$_ap_config_root_value" != "$_ap_factory_checkout/.zenoforge" ]]; then
+    zf_factory_config_error "$ZF_FACTORY_NAME" 'runtime config root does not match selected factory checkout'
+    return 1
+  fi
+  zf_factory_validate_target_repository "$_ap_factory_checkout" || return $?
+  ZF_REPO_DIR="$_ap_factory_checkout"
+  ZF_CONFIG_ROOT="$ZF_REPO_DIR/.zenoforge"
+  ZF_ENGINE_LIVE="$ZF_FACTORY_STATE_ROOT/engine-live"
+  ZF_ENGINE_DIR="$ZF_ENGINE_LIVE"
+  MAC_AUTOPILOT_ROOT="$ZF_REPO_DIR"
+  export ZF_REPO_DIR ZF_CONFIG_ROOT ZF_ENGINE_LIVE ZF_ENGINE_DIR MAC_AUTOPILOT_ROOT
+fi
+unset _ap_factory_config_file _ap_engine_dir_was_set _ap_engine_dir_value _ap_repo_dir_was_set _ap_repo_dir_value \
+  _ap_config_root_was_set _ap_config_root_value _ap_config_root_was_derived _ap_factory_checkout
 if [[ -z "${MAC_AUTOPILOT_ROOT:-}" ]]; then
   case "$_ap_here" in
     */.scratch-supervisor/autopi-versions/*/engine/mac-autopilot) MAC_AUTOPILOT_ROOT="${_ap_here%/.scratch-supervisor/autopi-versions/*}" ;;
@@ -45,7 +71,7 @@ export PATH="$PATH:${HOME:-}/.local/bin:${HOME:-}/.npm-global/bin:/usr/local/bin
 source "$_ap_here/../lib.d/scheduler-log.sh"
 # Use the engine's operator-pause validation without loading the full pipeline library.
 autopilot_manual_pause_is_valid() (
-  PAUSE_FILE="$AGENT_HOME/PAUSE"
+  PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-$AGENT_HOME/PAUSE}"
   source "$_ap_here/../lib.d/worktree.sh"
   source "$_ap_here/../lib.d/model-calls.sh"
   manual_pause_is_valid

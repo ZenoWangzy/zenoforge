@@ -15,18 +15,40 @@ declare -F zf_zcode_bin_argv >/dev/null 2>&1 || zf_zcode_bin_argv() {
 
 model_policy_default_fallback() {
   MODEL_POLICY_DEFAULT_REFUSED=""
-  [[ "${MODEL_POLICY_STRICT_DEFAULT:-0}" != 1 && "${MODEL_POLICY_SOURCE_CHECK_ONLY:-0}" != 1 ]] || return 0
+  local refused="$MODEL_POLICY_DEFAULT" requested_json engine_json compatible_json template_compatible=0
+  MODEL_POLICY_ENGINE_DEFAULT="$1"
+  MODEL_POLICY_DEFAULT_JSON=""
+  requested_json="$(model_policy_default_json 2>/dev/null)" || requested_json=""
+  MODEL_POLICY_DEFAULT_JSON="$requested_json"
+  if [[ -n "$requested_json" ]] && model_policy_validate_json <<< "$requested_json"; then return 0; fi
   [[ "$MODEL_POLICY_DEFAULT" -ef "$1" ]] && return 0
-  local refused="$MODEL_POLICY_DEFAULT"
-  model_policy_validate_file "$refused" >/dev/null 2>&1 && return 0
-  MODEL_POLICY_DEFAULT="$1" # the validator reads this file as its canonical policy
-  if ! model_policy_validate_file "$1" >/dev/null 2>&1; then
+  [[ "${MODEL_POLICY_STRICT_DEFAULT:-0}" != 1 && "${MODEL_POLICY_SOURCE_CHECK_ONLY:-0}" != 1 ]] || return 0
+  MODEL_POLICY_DEFAULT="$1"
+  engine_json="$(jq -c . "$1" 2>/dev/null)" || engine_json=""
+  MODEL_POLICY_DEFAULT_JSON="$engine_json"
+  if [[ -z "$engine_json" ]] || ! model_policy_validate_json <<< "$engine_json"; then
     MODEL_POLICY_DEFAULT="$refused"
+    MODEL_POLICY_DEFAULT_JSON="$requested_json"
     return 0
   fi
-  MODEL_POLICY_DEFAULT_REFUSED="$refused"
-  echo "model-policy-template-refused file=$refused using=engine-default" >&2
-  model_policy_refused_alert model-policy-template-refused "$refused" || true
+  if model_policy_target_schema_is_stale "$refused" "$1"; then
+    compatible_json="$(model_policy_stale_work_overlay_json "$engine_json" "$refused" target)" || compatible_json=""
+    if [[ -n "$compatible_json" ]]; then
+      MODEL_POLICY_DEFAULT="$refused"
+      MODEL_POLICY_DEFAULT_JSON="$compatible_json"
+      if model_policy_validate_json <<< "$compatible_json"; then
+        template_compatible=1
+      else
+        MODEL_POLICY_DEFAULT="$1"
+        MODEL_POLICY_DEFAULT_JSON="$engine_json"
+      fi
+    fi
+  fi
+  if [[ "$template_compatible" != 1 ]]; then
+    MODEL_POLICY_DEFAULT_REFUSED="$refused"
+    echo "model-policy-template-refused file=$refused using=engine-default" >&2
+    model_policy_refused_alert model-policy-template-refused "$refused" || true
+  fi
   [[ -s "$MODEL_POLICY_FILE" ]] || return 0
   ( model_policy_validate_json <<< "$(model_policy_effective_live_json "$MODEL_POLICY_FILE")" ) >/dev/null 2>&1 && return 0
   local live="$AGENT_HOME/model-policy.json"

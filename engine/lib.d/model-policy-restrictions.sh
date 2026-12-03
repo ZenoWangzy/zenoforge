@@ -3,15 +3,15 @@ model_policy_model_allowed_for_role() {
   if [[ -s "${MODEL_POLICY_FILE:-}" ]]; then
     policy_json="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" 2>/dev/null)" || return 1
   else
-    policy_json="$(cat "$MODEL_POLICY_DEFAULT" 2>/dev/null)" || return 1
+    policy_json="$(model_policy_default_json 2>/dev/null)" || return 1
   fi
   model_policy_validate_json <<< "$policy_json" || return 1
   model_policy_sources_allow_role "$model" "$role"
 }
 
 model_policy_sources_allow_role() {
-  local model="$1" role="$2" engine_default=false policy_dir engine_dir target_root
-  local -a policy_files=("$MODEL_POLICY_DEFAULT")
+  local model="$1" role="$2" engine_default=false policy_dir engine_dir target_root default_json live_file
+  default_json="$(model_policy_default_json)" || return 1
   policy_dir="${MODEL_POLICY_DEFAULT%/*}"
   engine_dir="${ZF_ENGINE_DIR:-${BASH_SOURCE[0]%/*}/..}"
   target_root="${ZF_CONFIG_ROOT:-${ZF_REPO_DIR:-${MAC_AUTOPILOT_ROOT:-}}/.zenoforge}"
@@ -20,8 +20,11 @@ model_policy_sources_allow_role() {
       [[ -n "${ZF_PACK_DIR:-}" && "$policy_dir" -ef "$ZF_PACK_DIR" ]]; }; then
     engine_default=true
   fi
-  [[ ! -s "${MODEL_POLICY_FILE:-}" ]] || policy_files+=("$MODEL_POLICY_FILE")
-  jq -e -s --arg model "$model" --arg role "$role" --argjson engine_default "$engine_default" '
+  live_file="${MODEL_POLICY_FILE:-/dev/null}"
+  [[ -s "$live_file" ]] || live_file=/dev/null
+  jq -e -n --argjson default "$default_json" --slurpfile host "$live_file" --arg model "$model" --arg role "$role" --argjson engine_default "$engine_default" '
+    ([$default] + $host)
+    |
     (if $engine_default and length > 1 then
        .[1] as $host
        | .[0].allow_roles |= ((. // {}) as $defaults
@@ -38,5 +41,5 @@ model_policy_sources_allow_role() {
         then (($policy.allow_roles.haiku // []) | index($role)) != null
         else (($policy.allow_roles[.] // []) | index($role)) != null
         end))
-  ' "${policy_files[@]}" >/dev/null 2>&1
+  ' >/dev/null 2>&1
 }

@@ -9,6 +9,7 @@ mkdir -p "$fixture/runtime/alerts" "$AGENT_HOME/logs"
 A="$fixture/runtime"
 LOG="$A/scheduler.log"
 ledger="$AGENT_HOME/logs/ci-flakes.log"
+appender_lock_attempted="$fixture/appender-lock-attempted"
 source "$here/scheduler.d/cleanup.sh"
 
 fail() { printf 'ci-flake-retention.test.sh: %s\n' "$*" >&2; exit 1; }
@@ -29,6 +30,14 @@ shared_recent_run_count() { shared_reader main_ci_recent_run_count "$1"; }
 
 shared_evidence() {
   shared_reader main_ci_test_evidence "$1"
+}
+
+shared_append() {
+  (
+    source "$MODEL_POLICY_TEST_REPO/engine/night/main-ci-recovery.sh" handle pipeline-suites 0 0 queued none ""
+    CI_FLAKE_RETENTION_TEST_APPENDER=1
+    main_ci_record_ledger_row "$inside" 'Pipeline suites' 'run-during-prune' 'unit-test-d' "$test_name"
+  )
 }
 
 test_name='engine/mac-autopilot/scheduler-gates.test.sh'
@@ -54,17 +63,31 @@ expected_rows="$(printf '%s\n%s\n%s\n%s' "$recent_row_a" "$recent_row_b" "$recen
 [[ "$before_evidence" == "$expected_evidence_before" ]] || fail 'fixture evidence does not match the recent ledger rows'
 
 real_awk="$(type -P awk)"
+real_flock="$(type -P flock)"
 awk_calls=0
+appender_pid=''
+flock() {
+  [[ "${CI_FLAKE_RETENTION_TEST_APPENDER:-}" == 1 ]] && : > "$appender_lock_attempted"
+  "$real_flock" "$@"
+}
 awk() {
   "$real_awk" "$@" || return $?
-  if (( awk_calls == 0 )); then
-    flock -n "$ledger.lock" true && fail 'prune did not hold the ledger lock while snapshotting'
-    printf '%s\n' "$raced_row" >> "$ledger"
-  fi
   awk_calls=$((awk_calls + 1))
+  if (( awk_calls == 2 )); then
+    flock -n "$ledger.lock" true && fail 'prune did not hold the ledger lock during its final snapshot'
+    shared_append &
+    appender_pid=$!
+    for _ in {1..100}; do
+      [[ -e "$appender_lock_attempted" ]] && break
+      sleep 0.01
+    done
+    [[ -e "$appender_lock_attempted" ]] || fail 'appender did not attempt the ledger lock during the final prune snapshot'
+  fi
 }
 
 rotate_logs
+[[ -n "$appender_pid" ]] || fail 'prune did not start the concurrent appender'
+wait "$appender_pid" || fail 'the concurrent appender failed'
 
 after_count="$(shared_recent_run_count "$since")"
 after_evidence="$(shared_evidence "$since")"
