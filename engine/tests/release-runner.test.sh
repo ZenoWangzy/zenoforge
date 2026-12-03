@@ -4,7 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/release-runner-test.XXXXXX")"
-trap 'rm -rf -- "$tmp"' EXIT
+trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
 trace="$tmp/runner.trace"
 config="$tmp/repo/.zenoforge/release.json"
 
@@ -12,11 +12,22 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 assert_line() { grep -Fxq -- "$1" "$trace" || fail "runner trace lacks: $1"; }
 trace_lines() { wc -l < "$trace"; }
 
-mkdir -p "$tmp/repo/.zenoforge" "$tmp/repo/scripts/release" "$tmp/engine-real" "$tmp/cwd" "$tmp/home"
+mkdir -p "$tmp/repo/.zenoforge/state" "$tmp/repo/scripts/release" "$tmp/engine-real/lib.d" "$tmp/cwd" "$tmp/home/agent/state" "$tmp/bin"
 cp "$root/engine/config.sh" "$tmp/engine-real/config.sh"
+cp "$root/engine/lib.d/release-station.sh" "$tmp/engine-real/lib.d/release-station.sh"
 cp "$root/engine/run-release.sh" "$tmp/engine-real/run-release.sh"
 chmod +x "$tmp/engine-real/run-release.sh"
 ln -s engine-real "$tmp/engine-live"
+
+cat > "$tmp/bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == api ]] || exit 64
+printf '[{"workflow_runs":%s}]\n' "$RELEASE_RUNS"
+GH
+chmod +x "$tmp/bin/gh"
+printf '%s\n' '{"teammate_pr_authors":["alice"]}' > "$tmp/home/agent/state/hand-priority.json"
+printf '%s\n' '{"teammate_pr_authors":[]}' > "$tmp/repo/.zenoforge/state/hand-priority.json"
 
 cat > "$tmp/repo/scripts/release/run-release.sh" <<'RUNNER'
 #!/usr/bin/env bash
@@ -48,14 +59,19 @@ printf '%s\n' '{"release":{"runner":"scripts/release/run-release.sh"}}' > "$conf
 
 dispatch() {
   (cd "$tmp/cwd" && env -i \
-    PATH="$PATH" HOME="$tmp/home" PWD="$tmp/cwd" \
+    PATH="$tmp/bin:$PATH" HOME="$tmp/home" PWD="$tmp/cwd" \
+    AGENT_HOME="$tmp/home/agent" \
     ZF_ENGINE_DIR="$tmp/inherited-engine" \
     ZF_REPO_DIR="$tmp/repo" \
     ZF_CONFIG_ROOT="$tmp/repo/.zenoforge" \
+    ZF_REPO=example-org/product \
+    RELEASE_RUNS="${RELEASE_RUNS:-[]}" \
     RUNNER_MARKER=caller-value RUNNER_TRACE="$trace" \
     bash "$tmp/engine-live/run-release.sh" "$@")
 }
 
+RELEASE_RUNS='[]'
+printf '%s\n' '{"release":{"runner":"scripts/release/run-release.sh","infraWorkflowRepository":"example-org/example-infra","deployHost":"example"}}' > "$config"
 if output="$(dispatch first '' last 2>&1)"; then :; else fail "valid dispatch failed: $output"; fi
 [[ ! -s "$trace" ]] && fail 'configured runner did not start'
 assert_line 'started'
@@ -75,6 +91,21 @@ if grep -q '^leak=' "$trace"; then fail 'config.sh defaults leaked into the targ
 if output="$(dispatch --recheck-deploy-block 2>&1)"; then :; else fail "recheck dispatch failed: $output"; fi
 assert_line 'argc=1'
 assert_line 'argument=<--recheck-deploy-block>'
+
+before="$(trace_lines)"
+RELEASE_RUNS='[{"status":"in_progress","databaseId":701,"actor":{"login":"alice"}}]'
+if output="$(dispatch probe 2>&1)"; then fail 'an active teammate release must stop before the configured runner'; else status=$?; fi
+[[ "$status" == 75 ]] || fail "an active teammate release must defer with status 75: $status"
+[[ "$output" == *'run=701 teammate release'* ]] || fail "the stop line must name the teammate run: $output"
+[[ "$(trace_lines)" == "$before" ]] || fail 'the configured runner started during a teammate release'
+
+RELEASE_RUNS='[{"status":"in_progress","databaseId":702,"actor":{"login":"factory-bot"}}]'
+if output="$(dispatch factory-only 2>&1)"; then :; else fail "a factory-only run blocked the dispatcher: $output"; fi
+assert_line 'argument=<factory-only>'
+
+RELEASE_RUNS='[{"status":"completed","databaseId":703,"actor":{"login":"alice"}}]'
+if output="$(dispatch teammate-finished 2>&1)"; then :; else fail "a finished teammate release kept the lock: $output"; fi
+assert_line 'argument=<teammate-finished>'
 
 expect_failure() {
   local expected="$1" before after output status
