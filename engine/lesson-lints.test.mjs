@@ -299,6 +299,14 @@ test('V915 accepts a target-configured runner pool and rejects a missing pool so
     runnerOwnedConfig,
   ].join('\n'));
   assertRefused([
+    'cat <<FIRST <<SECOND',
+    'provisioning notes',
+    'FIRST',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'SECOND',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
     "printf '%s\\n' 'runner_labels=\"${CI_RUNNER_LABELS:?}\"'",
     runnerOwnedConfig,
   ].join('\n'));
@@ -326,6 +334,11 @@ test('V915 accepts a target-configured runner pool and rejects a missing pool so
     'runner_labels="${CI_RUNNER_LABELS:?}"',
     runnerOwnedConfig,
     'chown root "$runner_home/.config"',
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+    'chown root "$runner_home"/.config',
   ].join('\n'));
 });
 

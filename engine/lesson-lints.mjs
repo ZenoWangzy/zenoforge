@@ -83,8 +83,8 @@ export const lessonLints = [
         forbid: [
           /^[\t ]*(?:export[\t ]+)?CI_RUNNER_LABELS[\t ]*=/m,
           /(?:^|[;\n])[\t ]*(?:export[\t ]+)?runner_labels="[^$\"]*"/,
-          /(?:^|[;\n])[\t ]*(?:sudo[\t ]+)?install -d (?!-o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config")[^\n]*"\$runner_home\/\.config"/,
-          /(?:^|[;\n])[\t ]*(?:sudo[\t ]+)?(?:mkdir|chown|chgrp)\b[^\n]*"\$runner_home\/\.config"/,
+          /(?:^|[;\n])[\t ]*(?:sudo[\t ]+)?install -d (?!-o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config")[^\n]*\.config/,
+          /(?:^|[;\n])[\t ]*(?:sudo[\t ]+)?(?:mkdir|chown|chgrp)\b[^\n]*\.config/,
         ],
       },
     },
@@ -466,14 +466,21 @@ export function lintAppliesTo(lint, paths) {
 }
 
 function stripShellHeredocBodies(source) {
-  const heredoc = /^(?![\t ]*#)([^\n]*?<<(?!<)-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_.-]*)\2[^\n]*)\n[\s\S]*?^[\t ]*\3[\t ]*$/gm;
-  let stripped = source;
-  let previous;
-  do {
-    previous = stripped;
-    stripped = stripped.replace(heredoc, '$1');
-  } while (stripped !== previous);
-  return stripped;
+  const pending = [];
+  return source.split(/\r?\n/).map((line) => {
+    if (pending.length) {
+      const { delimiter, stripTabs } = pending[0];
+      const content = stripTabs ? line.replace(/^\t+/, '') : line;
+      if (content === delimiter) pending.shift();
+      return '';
+    }
+    if (/^[\t ]*#/.test(line)) return line;
+    for (const match of line.matchAll(/<<(?!<)(-?)[\t ]*(['"]?)([A-Za-z_][A-Za-z0-9_.-]*)\2/g)) {
+      if (match.index > 0 && line[match.index - 1] === '<') continue;
+      pending.push({ delimiter: match[3], stripTabs: match[1] === '-' });
+    }
+    return line;
+  }).join('\n');
 }
 
 export function inspectLintSources(lint, readSource) {
