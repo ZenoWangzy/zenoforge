@@ -568,7 +568,7 @@ register_new_issues_pass() {
         lane_policy="$(lane_policy_blob)"
         [[ "$existing_pr" == "$prior_pr" ]] || pr_changed=true
       else
-        [[ -n "$lane" ]] || lane=pr
+        lane=pr
         pr_changed=true
       fi
     else

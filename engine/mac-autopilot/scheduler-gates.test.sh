@@ -2194,6 +2194,43 @@ migrate_direct_main_units_to_pr || fail 'legacy lane migration failed'
 [[ "$(field legacy-no-pr .stage):$(field legacy-no-pr .lane):$(field legacy-no-pr '.approved_sha // "none"'):$(field legacy-no-pr '.reviewed_sha // "none"')" == implement-pending:pr:none:none ]] || fail 'PR-less legacy review did not restart implementation through a PR'
 [[ "$(field legacy-pr .stage):$(field legacy-pr .lane):$(field legacy-pr .approved_sha)" == ready-to-merge:pr:3333333333333333333333333333333333333333 ]] || fail 'legacy PR did not keep its approval while moving to the PR lane'
 
+GH_ISSUE_CALLS=(); GH_ISSUE_LIST='[]'; GH_PR_BRANCHES='[]'
+gh_issue_stub="$(declare -f gh)"
+gh() {
+  if [[ "$1" == api && "$2" == *"/issues?state=open"* ]]; then
+    local request_label="" request_url="$2"
+    if [[ "$request_url" == *"&labels="* ]]; then request_label="${request_url##*&labels=}"; request_label="${request_label%%&*}"; fi
+    jq --arg l "$request_label" '[.[] | select((.state // "open" | ascii_downcase) == "open")
+      | select($l == "" or any(.labels[]?; .name == $l))
+      | .number as $n | . + {state:(.state // "open"),title:(.title // ("t"+($n|tostring))),
+          body:(.body // (if $n==7 then "issue body" else ("issue body\n\n```json\n"+({"acceptance":[{"id":"live-event","event":"factory-f3-release-train"}]}|tojson)+"\n```"+(if $n==20 then "\n\n## Blocked by\n- #9001" else "" end)) end)),
+          created_at:(.created_at // .createdAt // "2026-10-29T00:00:00Z"),
+          updated_at:(.updated_at // .updatedAt // "2026-10-29T00:00:00Z"),user:(.user // {login:(.author.login // "fixture")})}]' \
+      <<< "$GH_ISSUE_LIST"
+  elif [[ "$1 $2" == "api graphql" ]]; then
+    local context_alias context_n context_result='{}' issue_json
+    while IFS=' ' read -r context_alias context_n; do
+      [[ "$context_n" =~ ^[1-9][0-9]*$ ]] || continue
+      issue_json="$(jq -c --argjson n "$context_n" '[.[] | select(.number == $n)] | first // {number:$n}' <<< "$GH_ISSUE_LIST")"
+      context_result="$(jq -cn --argjson result "$context_result" --argjson issue "$issue_json" \
+        --arg alias "$context_alias" \
+        '$result + {($alias):{number:$issue.number,blockedBy:($issue.blockedBy // {nodes:[]}),
+          subIssues:($issue.subIssues // {totalCount:0,nodes:[]}),subIssuesSummary:($issue.subIssuesSummary // {total:0,completed:0})}}')"
+    done < <(grep -oE 'i[0-9]+: issue\(number: [0-9]+\)' <<<"$*" \
+      | sed -E 's/^i([0-9]+): issue\(number: ([0-9]+)\)$/i\1 \2/')
+    jq -cn --argjson result "$context_result" '{data:{repository:$result}}'
+  else
+    case "$1 $2" in
+      "issue close") GH_ISSUE_CALLS+=("$*") ;;
+      "issue list") jq --arg l "$6" '[.[] | select(any(.labels[]; .name == $l)) | .number as $n
+      | . + {state:(.state // "OPEN"), body:(if $n==7 then "issue body" else ("issue body\n\n```json\n"+({"acceptance":[{"id":"live-event","event":"factory-f3-release-train"}]}|tojson)+"\n```"+(if $n==20 then "\n\n## Blocked by\n- #9001" else "" end)) end)}]' <<<"$GH_ISSUE_LIST" ;;
+      "issue view") jq -n --argjson n "$3" '{number:$n,title:("t"+($n|tostring)),body:(if $n==7 then "issue body" else ("issue body\n\n```json\n"+({"acceptance":[{"id":"live-event","event":"factory-f3-release-train"}]}|tojson)+"\n```"+(if $n==20 then "\n\n## Blocked by\n- #9001" else "" end)) end)}' ;;
+      "pr list") echo "$GH_PR_BRANCHES" ;;
+      *) eval "${gh_issue_stub/gh ()/gh_i ()}"; gh_i "$@" ;;
+    esac
+  fi
+}
+
 MAX_SAVED="$MAX"; MAX=4
 INTAKE_CFG_SAVED="$CFG"; CFG="$(jq '.issue_intake.labels=["pipeline-system"] | .issue_intake.ready_buffer=0' <<<"$CFG")"
 GH_ISSUE_LIST='[{"number":23,"title":"p","labels":[{"name":"ready-for-agent"},{"name":"bug"},{"name":"stack-pilot"}]},{"number":24,"title":"t","labels":[{"name":"ready-for-agent"},{"name":"needs-triage"}]},{"number":20,"blockedBy":{"nodes":[{"number":9002,"state":"OPEN"}]},"title":"a","labels":[{"name":"pipeline-system"}]},{"number":21,"title":"b","labels":[{"name":"pipeline-system"},{"name":"on-hold"}]},{"number":22,"title":"c","labels":[{"name":"pipeline-system"}]},{"number":19,"title":"d","labels":[{"name":"pipeline-system"},{"name":"focus"}]},{"number":18,"title":"e","labels":[{"name":"pipeline-system"}]},{"number":17,"title":"f","labels":[{"name":"pipeline-system"}]},{"number":16,"title":"g","labels":[{"name":"pipeline-system"}]}]'
