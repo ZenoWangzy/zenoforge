@@ -1022,7 +1022,15 @@ tick_git() {
   printf 'git %s\n' "$*" >> "$TF/calls"
   case "${1:-}" in
     -c) shift 2; tick_git "$@" ;;
-    ls-remote) [[ "$*" != *--heads* ]] || return 0; printf '%s\trefs/heads/main\n' "$(cat "$TF/main-sha")" ;;
+    ls-remote)
+      [[ "$*" != *--heads* ]] || return 0
+      local ref="${!#}" pr="${!#}"
+      if [[ "$ref" == refs/pull/*/head ]]; then
+        pr="${pr#refs/pull/}"
+        printf '%s\t%s\n' "$(tick_gh pr view "${pr%/head}" --json headRefOid --jq .headRefOid)" "$ref"
+      else
+        printf '%s\trefs/heads/main\n' "$(cat "$TF/main-sha")"
+      fi ;;
     remote) [[ "${2:-}" != get-url ]] || echo "$TF/origin" ;;
     clone) local destination="${!#}"; mkdir -p "$destination/.git" ;;
     rev-parse)

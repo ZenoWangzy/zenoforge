@@ -115,7 +115,7 @@ BRIEF
   [[ $(cat "$report") == 'agent ran' ]]
   grep -Fq 'ROI skipped; reason=read-only brief' "$root/scratch/luna/read-only-$backend/placement.log"
 done
-startup_brief="$root/home/.zenoforge/briefs/startup-failure.md"
+startup_brief="$root/startup-failure.md"
 printf '%s\n' 'Issue: #42' > "$startup_brief"
 status=0
 env HOME="$root/home" AGENT_HOME="$root/agent-home" PATH="$root/bin:$PATH" \
