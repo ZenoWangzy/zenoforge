@@ -342,20 +342,20 @@ def record_scope_memory_peak(home, worker_class, cgroup):
                 existing = sample_path.read_text().splitlines()
             except OSError:
                 existing = []
-            rows = []
+            rows = {name: [] for name in MEMORY_ADMISSION_CLASSES}
             for line in existing:
                 try:
                     row = json.loads(line)
                     value = row.get("memory_peak_mb") if isinstance(row, dict) else None
                     if (row.get("class") in MEMORY_ADMISSION_CLASSES and isinstance(value, int)
                             and not isinstance(value, bool) and value > 0):
-                        rows.append(json.dumps(row, separators=(",", ":")))
+                        rows[row["class"]].append(json.dumps(row, separators=(",", ":")))
                 except (ValueError, TypeError, AttributeError):
                     continue
-            rows.append(json.dumps({"class": worker_class, "memory_peak_mb": peak_mb},
-                                   separators=(",", ":")))
+            rows[worker_class].append(json.dumps({"class": worker_class, "memory_peak_mb": peak_mb},
+                                                 separators=(",", ":")))
             temporary = sample_path.with_suffix(f".{os.getpid()}.tmp")
-            temporary.write_text("\n".join(rows[-MEMORY_ADMISSION_SAMPLE_LIMIT:]) + "\n")
+            temporary.write_text("\n".join(line for samples in rows.values() for line in samples[-MEMORY_ADMISSION_SAMPLE_LIMIT:]) + "\n")
             temporary.chmod(0o600)
             temporary.replace(sample_path)
         return True
