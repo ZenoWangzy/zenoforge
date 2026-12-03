@@ -17,13 +17,13 @@ key="$1" wt="$2" ticket="$3" spec="$4" notes="$5" mode="${6:-}"
 root=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
 L="$root/luna"; dir="$L/ticket-$key"
 reap_terminal_tickets() {
-  local result old
+  local result candidate_dir
   while IFS= read -r -d '' result; do
-    old="${result%/result.json}"
-    [[ "${old%/*}" == "$L" && "${old##*/}" == ticket-* ]] || continue
-    [[ "$old" != "$dir" ]] || continue
+    candidate_dir="${result%/result.json}"
+    [[ "${candidate_dir%/*}" == "$L" && "${candidate_dir##*/}" == ticket-* ]] || continue
+    [[ "$candidate_dir" != "$dir" ]] || continue
     jq -e 'type == "object" and (.final | type == "string") and (.final | length > 0)' "$result" >/dev/null 2>&1 || continue
-    rm -rf -- "$old"
+    rm -rf -- "$candidate_dir"
   done < <(find "$L" -mindepth 2 -maxdepth 2 -type f -name result.json -mmin +129600 -print0 2>/dev/null)
 }
 reap_terminal_tickets
