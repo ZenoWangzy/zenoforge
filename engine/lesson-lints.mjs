@@ -76,12 +76,25 @@ export const lessonLints = [
     files: {
       'scripts/ops/provision-cihost-ci-runner.sh': {
         require: [
-          /runner_labels="cihost-ci,cihost-ci-testcontainers,cihost-ci-light,vecta-suites"/,
-          /install -d -o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config"/,
+          /^[\t ]*(?:export[\t ]+)?runner_labels="\$(?:\{(?:CI_RUNNER_LABELS|[1-9])(?::\?[^}]*)?\}|CI_RUNNER_LABELS|[1-9])"[\t ]*$/m,
+          /^[\t ]*(?:sudo[\t ]+)?install -d -o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config"/m,
+        ],
+        ignoreHeredocBodies: true,
+        rejectRunnerConfigMutations: true,
+        forbid: [
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:(?:(?:export|local|readonly|declare|typeset)(?:[\t ]+-[A-Za-z]+)*[\t ]+)?CI_RUNNER_LABELS(?:\[[^\]]+\])?(?:\+)?=|(?:for|select)[\t ]+CI_RUNNER_LABELS[\t ]+in\b)/m,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:(?:(?:export|local|readonly|declare|typeset)(?:[\t ]+-[A-Za-z]+)*[\t ]+)?runner_labels(?:\[[^\]]+\])?(?!="\$(?:\{(?:CI_RUNNER_LABELS|[1-9])(?::\?[^}]*)?\}|CI_RUNNER_LABELS|[1-9])"[\t ]*(?:;|$))\+?=[^;\n]*|(?:for|select)[\t ]+runner_labels[\t ]+in\b)/m,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*printf[\t ]+-v[\t ]+["']?(?:runner_labels|CI_RUNNER_LABELS)(?:\[[^\]]+\])?["']?[\t ][^;\n]*/m,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:[A-Za-z_][A-Za-z0-9_]*=[^\t ;]*[\t ]+)*read(?:[\t ]+-[A-Za-z]+(?:[\t ]+(?:'[^']*'|"[^"]*"|[^\t ;]+))?)*[\t ]+(?:[A-Za-z_][A-Za-z0-9_]*[\t ]+)*(?:(?:runner_labels|CI_RUNNER_LABELS)(?:\[[^\]]+\])?|["'](?:runner_labels|CI_RUNNER_LABELS)(?:\[[^\]]+\])?["'])(?=[\t ]|$|<)[^;\n]*/m,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:if|while|until|for|select|case)\b(?:(?!^[\t ]*(?:fi|done|esac)\b)[\s\S])*^[\t ]*(?:export[\t ]+)?runner_labels=/ms,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:function[\t ]+[A-Za-z_][A-Za-z0-9_]*(?:[\t ]*\(\))?|[A-Za-z_][A-Za-z0-9_]*[\t ]*\(\))[\t ]*\{(?:(?!\}).)*runner_labels=/ms,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:\(|[^;\n]*\$\(|[^;\n]*[<>]\()(?:(?!^[\t ]*(?:\}|[)]))[\s\S])*^[\t ]*(?:export[\t ]+)?runner_labels=/ms,
+          /(?:^[^\n]*\|[\t ]*\r?\n^[\t ]*(?:export[\t ]+)?runner_labels=|(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*\{(?:(?!^[\t ]*\})[\s\S])*^[\t ]*(?:export[\t ]+)?runner_labels=(?:(?!^[\t ]*\})[\s\S])*^[\t ]*\}[\t ]*(?:\||&))/ms,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:sudo[\t ]+)?install -d (?!-o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config")[^\n]*\.config/,
         ],
       },
     },
-    alternative: 'Keep the corrected PR-runner label pool (cihost-ci,cihost-ci-testcontainers,cihost-ci-light,vecta-suites) in scripts/ops/provision-cihost-ci-runner.sh and keep ~/.config owned by the runner user at creation time; a root-owned ~/.config breaks rootless setup.',
+    alternative: 'Set runner_labels directly at top level from supplied CI_RUNNER_LABELS configuration or positional input, and keep ~/.config owned by the runner user at creation time; a root-owned ~/.config breaks rootless setup.',
   },
   {
     lesson: 'V975',
@@ -457,7 +470,41 @@ export function lintAppliesTo(lint, paths) {
   const exact = new Set(lintPaths(lint));
   return paths.some((file) => exact.has(file));
 }
-
+function stripShellHeredocBodies(source) {
+  const pending = [];
+  return source.split(/\r?\n/).map((line) => {
+    if (pending.length) {
+      const { delimiter, stripTabs } = pending[0];
+      if ((stripTabs ? line.replace(/^\t+/, '') : line) === delimiter) pending.shift();
+      return '';
+    }
+    if (/^[\t ]*#/.test(line)) return line;
+    for (const match of line.matchAll(/<<(?!<)(-?)[\t ]*(?:'([^']*)'|"([^"]*)"|([^\t ;&|()<>]+))/g)) {
+      if ((match.index > 0 && line[match.index - 1] === '<') || [...line.matchAll(/'[^']*'|"(?:\\.|[^"\\])*"/g)].some((quoted) => quoted.index < match.index && match.index < quoted.index + quoted[0].length)) continue;
+      pending.push({ delimiter: match[2] ?? match[3] ?? match[4], stripTabs: match[1] === '-' });
+    }
+    return line;
+  }).join('\n');
+}
+const referencesShellVariable = (source, name) => new RegExp(`\\$\\{?${name}\\}?`).test(source);
+function hasRunnerConfigMutation(source) {
+  const homeVariables = new Set(), configVariables = new Set();
+  for (const statement of source.split(/[\r\n;&|{}()]|\b(?:then|else|do)\b/)) {
+    if (/^[\t ]*#/.test(statement)) continue;
+    const assignment = /^\s*(?:local\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(statement);
+    if (assignment) {
+      const [, name, value] = assignment;
+      const homePath = value.includes('runner_home') || [...homeVariables].some((alias) => referencesShellVariable(value, alias));
+      const configPath = (value.includes('.config') && homePath) || [...configVariables].some((alias) => referencesShellVariable(value, alias));
+      if (homePath) homeVariables.add(name); else homeVariables.delete(name);
+      if (configPath) configVariables.add(name); else configVariables.delete(name);
+    }
+    const aliasPath = [...configVariables].some((alias) => referencesShellVariable(statement, alias));
+    const mutates = /\b(?:mkdir|chown|chgrp)\b/.test(statement) || (/\binstall[\t ]+-d\b/.test(statement) && aliasPath);
+    if (mutates && ((statement.includes('runner_home') && statement.includes('.config')) || aliasPath)) return true;
+  }
+  return false;
+}
 export function inspectLintSources(lint, readSource) {
   const missing = [];
   for (const [file, rules] of Object.entries(lint.files)) {
@@ -467,6 +514,10 @@ export function inspectLintSources(lint, readSource) {
     } catch (error) {
       missing.push(`${file} is unreadable at head (${error.message})`);
       continue;
+    }
+    if (rules.ignoreHeredocBodies) source = stripShellHeredocBodies(source);
+    if (rules.rejectRunnerConfigMutations && hasRunnerConfigMutation(source)) {
+      missing.push(`${file} changes runner config ownership or creation outside the safe install`);
     }
     for (const pattern of rules.require ?? []) {
       if (!pattern.test(source)) missing.push(`${file} no longer matches ${pattern}`);
