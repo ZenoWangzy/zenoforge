@@ -61,6 +61,31 @@ class LineHoldAlertTests(unittest.TestCase):
         state = json.loads((self.runtime / 'alerts' / 'line-holds-seen.json').read_text(encoding='utf-8'))
         self.assertEqual({'day': '2026-10-20', 'holds': ['release_train.enabled']}, state)
 
+    def test_existing_today_alert_seeds_state_before_rollover(self):
+        prior = (
+            '[2026-10-19T08:00:00Z] LINE-HOLD-VIOLATION hold=release_train.enabled '
+            'owner=missing reason=missing problem=no-owner '
+            'action=re-register-with-owner-and-expiry-or-release')
+        self.events.write_text(self.history + prior + '\n', encoding='utf-8')
+
+        self.alert(datetime(2026, 10, 19, 23, 59, tzinfo=timezone.utc))
+        first = self.history + prior + '\n'
+        self.assertEqual(first, self.events.read_text(encoding='utf-8'))
+        self.assertEqual([prior], self.hold_events())
+        state = json.loads((self.runtime / 'alerts' / 'line-holds-seen.json').read_text(encoding='utf-8'))
+        self.assertEqual({'day': '2026-10-19', 'holds': ['release_train.enabled']}, state)
+
+        self.alert(datetime(2026, 10, 19, 23, 59, 30, tzinfo=timezone.utc))
+        self.assertEqual(first, self.events.read_text(encoding='utf-8'))
+
+        self.alert(datetime(2026, 10, 20, 0, 1, tzinfo=timezone.utc))
+        self.assertEqual([
+            prior,
+            '[2026-10-20T00:01:00Z] LINE-HOLD-VIOLATION hold=release_train.enabled '
+            'owner=missing reason=missing problem=no-owner '
+            'action=re-register-with-owner-and-expiry-or-release'
+        ], self.hold_events())
+
 
 if __name__ == '__main__':
     unittest.main()

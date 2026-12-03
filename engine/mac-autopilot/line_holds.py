@@ -133,15 +133,39 @@ def _alert_line(row, now):
             f"problem={row['problem']}{expired} action=re-register-with-owner-and-expiry-or-release")
 
 
+def _event_holds(events, day):
+    seen = set()
+    try:
+        with open(events, errors="ignore") as source:
+            for line in source:
+                if not line.startswith(f"[{day}T"):
+                    continue
+                _, marker, event = line.partition(" LINE-HOLD-VIOLATION hold=")
+                if not marker:
+                    continue
+                hold = event.split(None, 1)[0] if event.strip() else ""
+                if hold in (CONFIG_HOLD_ID, PAUSE_HOLD_ID):
+                    seen.add(hold)
+    except OSError:
+        pass
+    return seen
+
+
+def _write_alert_state(path, day, seen):
+    with open(path, "w", encoding="utf-8") as out:
+        json.dump({"day": day, "holds": sorted(seen)}, out, separators=(",", ":"))
+        out.write("\n")
+
+
 def alert(runtime, agent_home, repo_root, now):
     """One alerts/events.md line and one supervisor inbox line per violating hold per day.
 
     The inbox goes through supervisor_inbox_append_once keyed by hold and day, exactly like
     a founder-req stage change; lib.sh's same-text dedup rolls with the real day, so a
     still-violating hold wakes the supervisor once every day until it is fixed. The bounded
-    line-holds-seen.json sidecar remembers the holds from only the active UTC day. The inbox
-    append is attempted first and the events line only follows a success, so a failed append
-    retries on the next tick."""
+    line-holds-seen.json sidecar remembers only the active UTC day and is seeded from
+    current-day event lines when it is first created. The inbox append is attempted first
+    and the events line only follows a success, so a failed append retries on the next tick."""
     rows = line_violations(_read_json(os.path.join(runtime, "config.json")),
                            os.path.join(agent_home, "PAUSE"), now)
     if not rows:
@@ -150,16 +174,23 @@ def alert(runtime, agent_home, repo_root, now):
     alerts = os.path.join(runtime, "alerts")
     events = os.path.join(alerts, "events.md")
     seen_path = os.path.join(alerts, "line-holds-seen.json")
-    seen = set()
+    state = None
     try:
         with open(seen_path, encoding="utf-8") as source:
             state = json.load(source)
-        if isinstance(state, dict) and state.get("day") == day and isinstance(state.get("holds"), list):
-            seen = {hold for hold in state["holds"] if isinstance(hold, str)}
     except (OSError, ValueError):
         pass
+    state_valid = (isinstance(state, dict) and isinstance(state.get("day"), str)
+                   and isinstance(state.get("holds"), list))
+    if state_valid:
+        seen = ({hold for hold in state["holds"] if isinstance(hold, str)}
+                if state["day"] == day else set())
+    else:
+        seen = _event_holds(events, day)
     lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib.sh")
     os.makedirs(alerts, exist_ok=True)
+    if not state_valid or state["day"] != day:
+        _write_alert_state(seen_path, day, seen)
     for row in rows:
         if row["hold"] in seen:
             continue
@@ -172,6 +203,4 @@ def alert(runtime, agent_home, repo_root, now):
         with open(events, "a") as out:
             out.write(f"[{now:%Y-%m-%dT%H:%M:%SZ}] LINE-HOLD-VIOLATION {_alert_line(row, now)}\n")
         seen.add(row["hold"])
-        with open(seen_path, "w", encoding="utf-8") as out:
-            json.dump({"day": day, "holds": sorted(seen)}, out, separators=(",", ":"))
-            out.write("\n")
+        _write_alert_state(seen_path, day, seen)
