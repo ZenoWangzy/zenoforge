@@ -1283,7 +1283,7 @@ assert_contains "dead-owner hand hold returns to its recorded stage" \
 assert_contains "dead-owner hold posts one comment naming its owner" \
   "$(cat "$HOLD_LIFECYCLE_HOME/comments.log")" "hand-740040"
 assert_eq "dead-owner hold posts exactly one bot comment" 1 \
-  "$(grep -c '<!-- vecta-hold-dead-owner issue=740040 ' "$HOLD_LIFECYCLE_HOME/comments.log")"
+  "$(grep -c '<!-- zf-hold-dead-owner issue=740040 ' "$HOLD_LIFECYCLE_HOME/comments.log")"
 assert_contains "dead-owner hold replaces on-hold with stage label" \
   "$(cat "$HOLD_LIFECYCLE_HOME/writes.log")" "--remove-label on-hold"
 assert_contains "dead-owner hold returns to its recorded state label" \

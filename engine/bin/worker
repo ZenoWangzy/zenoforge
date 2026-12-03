@@ -13,10 +13,11 @@ set -uo pipefail
 {
 key="$1" cwd="$2" prompt="$3" schema="${4:-}"
 B=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) # backends ship beside this script, not in the scratch root
+S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
 factory_registry="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
 if [[ "${ZF_WORKER_REMOTE_INNER:-0}" == 1 ]]; then
   ZF_FACTORY_NAME="${ZF_FACTORY_NAME:-default}"
-  [[ "$ZF_FACTORY_NAME" == default || "$ZF_FACTORY_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo 'worker: invalid remote factory identity' >&2; exit 1; }
+  [[ "$ZF_FACTORY_NAME" == default || "$ZF_FACTORY_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { printf '%s\n' 'worker: invalid remote factory identity' >&2; exit 1; }
   ZF_FACTORY_CONFIGURED=0
   [[ "$ZF_FACTORY_NAME" == default ]] || factory_cache_prefix="$ZF_FACTORY_NAME-"
 elif [[ -f "$factory_registry" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
@@ -33,12 +34,34 @@ else
   ZF_FACTORY_NAME=default
   ZF_FACTORY_CONFIGURED=0
 fi
+worker_startup_failure() {
+  local status=$1 message=$2 scratch_root ancestor previous factory_name=${ZF_FACTORY_NAME:-default}
+  local -a scratch_roots=("$S")
+  if [[ "${ZF_FACTORY_CONFIGURED:-0}" != 1 && "$factory_name" == default ]]; then
+    scratch_roots+=("${HOME:-/tmp}/.zenoforge/scratch")
+  fi
+  for scratch_root in "${scratch_roots[@]}"; do
+    ancestor=$scratch_root
+    while [[ ! -d $ancestor ]]; do
+      previous=$ancestor
+      ancestor=$(dirname -- "$ancestor")
+      [[ $ancestor != "$previous" ]] || break
+    done
+    git -C "$ancestor" rev-parse --git-dir >/dev/null 2>&1 && continue
+    d="$scratch_root/luna/$key"
+    if mkdir -p "$scratch_root/tmp" "$d" && printf '%s\n' "$message" > "$d/startup-error.log"; then
+      break
+    fi
+  done
+  printf '%s\n' "$message" >&2
+  exit "$status"
+}
 factory_cache_prefix="${factory_cache_prefix:-}"
 export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
 # Quota markers live in the agent home. Read it from deploy.env in a subshell: its other exports must not reach the agents.
 hold_home=${AGENT_HOME:-${ZF_HOME:-$( [[ -f $B/../deploy.env ]] && (source "$B/../deploy.env" >/dev/null 2>&1; printf '%s' "${AGENT_HOME:-${ZF_HOME:-}}") )}}
 hold_home=${hold_home:-$HOME/.zenoforge}
-[[ -f $prompt ]] || { echo "worker: prompt file not found: ${prompt:0:80}" >&2; exit 2; }  # 10-31: brief text passed as a path; workers exited silently
+[[ -f $prompt ]] || worker_startup_failure 2 "worker: prompt file not found: ${prompt:0:80}"
 if [[ -n ${HOME:-} ]]; then
   case "$prompt" in
     "$HOME"/.zenoforge/briefs/*|"$HOME"/.zenoforge/state/work/briefs/*)
@@ -47,11 +70,12 @@ if [[ -n ${HOME:-} ]]; then
       if brief_target_repo=$(zf_worker_target_repo "$cwd"); then
         [[ ${brief_target_repo,,} == zenowangzy/zenoforge ]] || brief_repo=other
       fi
-      zf_worker_brief_check "$prompt" "$brief_repo" || exit $?
-      if ! zf_worker_mark_issue_eligible "$prompt" "$cwd" "$B/zf-issue-transition"; then
-        printf '%s\n' 'worker: could not mark the issue ready-for-agent' >&2
-        exit 1
-      fi
+      zf_worker_brief_check "$prompt" "$brief_repo"
+      brief_rc=$?
+      (( brief_rc == 0 )) || worker_startup_failure "$brief_rc" 'worker: brief validation failed'
+      zf_worker_mark_issue_eligible "$prompt" "$cwd" "$B/zf-issue-transition"
+      eligibility_rc=$?
+      (( eligibility_rc == 0 )) || worker_startup_failure "$eligibility_rc" 'worker: could not mark the issue ready-for-agent'
       ;;
   esac
 fi
@@ -61,7 +85,6 @@ if grep -qE '^Kind: read-only[[:space:]]*$' "$prompt"; then
   brief_read_only=1
   brief_report=$(sed -n 's/^Report: //p' "$prompt" | head -1)
 fi
-if [[ "$ZF_FACTORY_CONFIGURED" != 1 ]]; then S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}; fi
 if (( brief_read_only )); then
   scratch_ancestor=$S
   while [[ ! -d $scratch_ancestor ]]; do
@@ -70,8 +93,7 @@ if (( brief_read_only )); then
     [[ $scratch_ancestor != "$previous_ancestor" ]] || break
   done
   if git -C "$scratch_ancestor" rev-parse --git-dir >/dev/null 2>&1; then
-    printf '%s\n' 'worker: read-only scratch must be outside Git repositories' >&2
-    exit 2
+    worker_startup_failure 2 'worker: read-only scratch must be outside Git repositories'
   fi
 fi
 d="$S/luna/$key"
@@ -86,8 +108,13 @@ roi_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}
 [[ "$ZF_FACTORY_CONFIGURED" != 1 ]] || roi_home="$ZF_FACTORY_STATE_ROOT"
 [[ "${ZF_WORKER_REMOTE_INNER:-0}" != 1 ]] || roi_home="$S/factory-state"
 roi_attempts=0
-roi_run=$(python3 "$B/../mac-autopilot/roi_collect.py" --begin --home "$roi_home" --cwd "$cwd" --key "$key" --prompt "$prompt" 2>>"$d/roi-error.log") || roi_run=''
-[[ -n $roi_run ]] || { printf '%s\n' 'worker: cannot start without a pending ROI event' >&2; exit 1; }
+roi_run=''
+if (( brief_read_only )); then
+  printf '[%s] ROI skipped; reason=read-only brief\n' "$(date -u +%FT%TZ)" >> "$d/placement.log"
+else
+  roi_run=$(python3 "$B/../mac-autopilot/roi_collect.py" --begin --home "$roi_home" --cwd "$cwd" --key "$key" --prompt "$prompt" 2>>"$d/roi-error.log") || roi_run=''
+  [[ -n $roi_run ]] || worker_startup_failure 1 'worker: cannot start without a pending ROI event'
+fi
 trap 'round_rc=$?
   [[ -z $model_fallbacks ]] || printf "%s" "$model_fallbacks" >> "$d/stderr.log"
   if (( model_started && round_rc != 143 )); then
@@ -252,8 +279,8 @@ if [[ $b == zc ]] && breaker_open_for zc; then
     printf '[%s] backend=luna skipped; reason=%s\n' "$(date -u +%FT%TZ)" "$luna_hold" >> "$d/failover"
     final_reason="both backends held: zc: $zc_hold; luna: $luna_hold"
     printf '[%s] rc=75 reason=%s\n' "$(date -u +%FT%TZ)" "$final_reason" >> "$d/failover"
-    printf 'worker: %s\n' "$final_reason" >&2
-    echo 75 > "$d/rc"; exit 75
+    echo 75 > "$d/rc"
+    worker_startup_failure 75 "worker: $final_reason"
   else
     b=luna
     # 11-21 queue 884: <run>/backend says luna; the run directory must also say why the requested zc run never started.
@@ -262,7 +289,8 @@ if [[ $b == zc ]] && breaker_open_for zc; then
   fi
 fi
 if [[ $b != luna && $b != zc ]]; then
-  printf 'worker: unsupported backend %s\n' "$b" >&2; echo 2 > "$d/rc"; exit 2
+  echo 2 > "$d/rc"
+  worker_startup_failure 2 "worker: unsupported backend $b"
 fi
 rm -f "$d/rc" "$d/failover"
 echo "$b" > "$d/backend"
@@ -271,7 +299,8 @@ stall_after=${WORKER_STALL_SECONDS:-}
 if [[ -z $stall_after ]]; then
   stall_minutes=${WORKER_STALL_MINUTES:-10}
   if [[ ! $stall_minutes =~ ^[0-9]+$ ]]; then
-    printf 'worker: WORKER_STALL_MINUTES must be an integer\n' >&2; echo 2 > "$d/rc"; exit 2
+    echo 2 > "$d/rc"
+    worker_startup_failure 2 'worker: WORKER_STALL_MINUTES must be an integer'
   fi
   stall_after=$((stall_minutes * 60))
 fi
@@ -279,7 +308,8 @@ health_interval=${WORKER_HEALTH_INTERVAL_SECONDS:-2}
 # The gate relaxes its CPU target after LUNA_AGE_ADMIT_SECONDS; still queued one stall bound later means memory or slots, not load.
 age_admit=${LUNA_AGE_ADMIT_SECONDS:-1200}
 if [[ ! $age_admit =~ ^[0-9]+$ || ! $stall_after =~ ^[0-9]+$ || ! $health_interval =~ ^[0-9]+([.][0-9]+)?$ || $health_interval == 0 || $health_interval == 0.0 ]]; then
-  printf 'worker: invalid health timeout or interval\n' >&2; echo 2 > "$d/rc"; exit 2
+  echo 2 > "$d/rc"
+  worker_startup_failure 2 'worker: invalid health timeout or interval'
 fi
 queue_after=$((age_admit + stall_after))
 gate_queue_seconds=${WORKER_GATE_QUEUE_SECONDS:-}
