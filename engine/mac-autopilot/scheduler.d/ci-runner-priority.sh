@@ -203,6 +203,7 @@ ci_runner_priority_hold_cancelled_run() {
   if [[ "$CI_PRIORITY_QUEUE_READY" != true ]]; then
     ci_priority_queue_refresh || { say "CI-PRIORITY rerun deferred factory_run=$2: queue snapshot unavailable"; return 2; }
   fi
+  jqf -e 'length == 0' <<<"$CI_PRIORITY_QUEUE" >/dev/null && return 1
   jobs="$(ci_jobs_data "$2")" || { say "CI-PRIORITY rerun deferred factory_run=$2: job labels unavailable"; return 2; }
   labels="$(ci_priority_job_labels "$jobs" false)" || return 2
   jqf -e 'length > 0' <<<"$labels" >/dev/null || return 1

@@ -39,8 +39,8 @@ ci_defer_unapproved() { :; }
 ci_assign_wip() { ADMISSION_PASSES=$((ADMISSION_PASSES + 1)); }
 ci_slot_starve_watch() { :; }
 ci_cancel_stale_watch() { :; }
-unfinished_runs() { TICK_UNFINISHED_ALL_OK=true; printf '%s' "$PRIORITY_RUNS"; }
-ci_jobs_data() { printf '%s' "${RUN_JOBS[$1]:-[]}"; }
+unfinished_runs() { printf '%s' "$PRIORITY_RUNS"; }
+ci_jobs_data() { [[ "${JOBS_UNAVAILABLE:-false}" != true ]] || return 1; printf '%s' "${RUN_JOBS[$1]:-[]}"; }
 ci_priority_run_detail() { jq -cn --arg status "${RUN_STATUS[$1]:-}" --arg conclusion "${RUN_CONCLUSION[$1]:-}" --arg head "${RUN_HEAD[$1]:-}" '[$status,$conclusion,$head]'; }
 approved_status_on() { return 0; }
 tick_prs_set_draft() { :; }
@@ -67,6 +67,7 @@ prepare() {
   ]}' > "$UNITS"
   TICK_PRS='[{"number":7001,"headRefName":"hand/teammate","author":{"login":"teammate-a"}},{"number":6001,"headRefName":"agent/issue-6001","author":{"login":"factory"}},{"number":6002,"headRefName":"agent/issue-6002","author":{"login":"factory"}}]'
   PRIORITY_RUNS='[]'
+  TICK_UNFINISHED_ALL_OK=true
   RUN_JOBS=(); RUN_STATUS=(); RUN_CONCLUSION=(); RUN_HEAD=()
   CANCELLED=(); RERUNS=(); READY_PRS=()
   ADMISSION_PASSES=0
@@ -202,9 +203,37 @@ run_gated_ready_lane_case() {
   [[ "${READY_PRS[*]}" == 6001 ]] || fail 'an unconfigured teammate label blocked readiness on configured factory lanes'
 }
 
+run_cancelled_retry_guard_case() {
+  prepare
+  local rc
+  JOBS_UNAVAILABLE=true
+  CI_PRIORITY_QUEUE_READY=false
+  printf '%s\n' '{"teammate_pr_authors":[]}' > "$HAND_PRIORITY_STATE"
+  rc=0; ci_runner_priority_hold_cancelled_run unit-6001 101 || rc=$?
+  [[ "$rc" == 1 ]] || fail 'disabled teammate priority held an ordinary cancelled run behind a job-label lookup'
+
+  printf '%s\n' '{"teammate_pr_authors":["teammate-a"]}' > "$HAND_PRIORITY_STATE"
+  CI_PRIORITY_AUTHORS='["teammate-a"]'
+  CI_PRIORITY_QUEUE_READY=true
+  CI_PRIORITY_QUEUE='[]'
+  rc=0; ci_runner_priority_hold_cancelled_run unit-6001 101 || rc=$?
+  [[ "$rc" == 1 ]] || fail 'an empty teammate queue held an ordinary cancelled run behind a job-label lookup'
+
+  CI_PRIORITY_QUEUE='[{"run_id":"900","labels":[["self-hosted","runner-ci"]]}]'
+  rc=0; ci_runner_priority_hold_cancelled_run unit-6001 101 || rc=$?
+  [[ "$rc" == 2 ]] || fail 'a queued teammate allowed a retry with unavailable factory job labels'
+
+  ci_priority_record_yield unit-6001 101 900 '[["self-hosted","runner-ci"]]'
+  CI_PRIORITY_QUEUE='[]'
+  rc=0; ci_runner_priority_hold_cancelled_run unit-6001 101 || rc=$?
+  [[ "$rc" == 0 ]] || fail 'an empty teammate queue bypassed a recorded yield before its resume was reconciled'
+  JOBS_UNAVAILABLE=false
+}
+
 run_shared_runner_case
 run_unrelated_runner_case
 run_multi_job_label_case
 run_hosted_runner_case
 run_gated_ready_lane_case
+run_cancelled_retry_guard_case
 printf '%s\n' 'ci-runner-priority.test.sh: ok'
