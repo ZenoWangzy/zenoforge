@@ -16,16 +16,23 @@ declare -F matt_skill_md >/dev/null || matt_skill_md() {
 key="$1" wt="$2" ticket="$3" spec="$4" notes="$5" mode="${6:-}"
 root=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
 L="$root/luna"; dir="$L/ticket-$key"
-reap_terminal_tickets() {
-  local result candidate_dir
-  while IFS= read -r -d '' result; do
-    candidate_dir="${result%/result.json}"
-    [[ "${candidate_dir%/*}" == "$L" && "${candidate_dir##*/}" == ticket-* ]] || continue
-    [[ "$candidate_dir" != "$dir" ]] || continue
-    jq -e 'type == "object" and (.final | type == "string") and (.final | length > 0)' "$result" >/dev/null 2>&1 || continue
-    rm -rf -- "$candidate_dir"
-  done < <(find "$L" -mindepth 2 -maxdepth 2 -type f -name result.json -mmin +129600 -print0 2>/dev/null)
-}
+reap_terminal_tickets() (
+  local result candidate_dir scan_marker="$L/.ticket-retention-last-scan"
+  [[ -d "$L" ]] || return 0
+  exec 9>"$L/.ticket-retention.lock" || return 0
+  flock -n 9 || return 0
+  [[ -n "$(find "$scan_marker" -maxdepth 0 -mmin -1440 -print -quit 2>/dev/null)" ]] && return 0
+  if find "$L" -mindepth 2 -maxdepth 2 -type f -name result.json -mmin +129600 -print0 2>/dev/null \
+    | while IFS= read -r -d '' result; do
+      candidate_dir="${result%/result.json}"
+      [[ "${candidate_dir%/*}" == "$L" && "${candidate_dir##*/}" == ticket-* ]] || continue
+      [[ "$candidate_dir" != "$dir" ]] || continue
+      jq -e 'type == "object" and (.final | type == "string") and (.final | length > 0)' "$result" >/dev/null 2>&1 || continue
+      rm -rf -- "$candidate_dir" || exit 1
+    done; then
+    touch "$scan_marker"
+  fi
+)
 reap_terminal_tickets
 mkdir -p "$dir"
 log() { printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$*" >>"$dir/progress.log"; }
