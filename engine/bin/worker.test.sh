@@ -219,7 +219,7 @@ BACKEND
 # The worker finds its backends beside itself; the scratch root has no bin/ (10-30 rc=127 on every dispatch).
 make_fake_backends "$test_root/bin"
 ln -s "$script_dir/../mac-autopilot" "$test_root/mac-autopilot"
-cp "$script_dir/worker-remote.py" "$test_root/bin/worker-remote.py"
+cp "$script_dir/worker-remote.py" "$script_dir/worker_remote_login.py" "$test_root/bin/"
 cp "$script_dir/agent-sandbox-run" "$script_dir/worker-brief.sh" "$test_root/bin/"
 chmod +x "$test_root/bin/worker-remote.py"
 cp "$worker_script" "$test_root/bin/worker"; worker_script="$test_root/bin/worker"
@@ -1319,3 +1319,159 @@ done
 assert_file_contains "$login_ok_scratch/luna/zc-login-cache-b/last.md" 'remote zc stub ran'
 assert_file_contains "$login_ok_scratch/luna/zc-login-cache-b/placement.log" 'worker-host: selected'
 printf 'PASS a passed login probe is cached: two launches, choose plus run-side probes, one prompt\n'
+
+factory_remote_test="$test_root/factory-remote"
+mkdir -p "$factory_remote_test"
+factory_host="$factory_remote_test/host"
+alpha_state="$factory_remote_test/alpha-state"
+beta_state="$factory_remote_test/beta-state"
+alpha_repo="$alpha_state/checkout"
+beta_repo="$beta_state/checkout"
+factory_registry="$factory_host/factories.json"
+factory_prompt="$factory_remote_test/prompt.md"
+shared_scratch="$factory_remote_test/shared-scratch"
+mkdir -p "$factory_host" "$alpha_repo" "$beta_repo"
+for factory_repo in "$alpha_repo" "$beta_repo"; do
+  git -C "$factory_repo" init -q
+  git -C "$factory_repo" config user.name factory-test
+  git -C "$factory_repo" config user.email factory-test@example.invalid
+  git -C "$factory_repo" commit --allow-empty -qm initial
+done
+git -C "$alpha_repo" remote add origin git@github.com:owner/alpha-target.git
+git -C "$beta_repo" remote add origin git@github.com:owner/beta-target.git
+jq -n --arg alpha "$alpha_state" --arg beta "$beta_state" \
+  '{schema_version:1,factories:[
+    {name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$alpha,control_record:($alpha+"/PAUSE")},
+    {name:"beta",target_repository:"owner/beta-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$beta,control_record:($beta+"/PAUSE")}]}' \
+  > "$factory_registry"
+printf 'factory worker state\n' > "$factory_prompt"
+factory_worker_rc=0
+factory_worker_output="$(timeout 15 env -u ZF_FACTORY_NAME HOME="$test_root/home" AGENT_HOME="$factory_host" \
+  ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
+  bash "$worker_script" missing-identity "$alpha_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
+[[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'factory <unset>: identity is required'* ]] \
+  || fail "worker accepted a missing factory identity: $factory_worker_output"
+[[ ! -d "$shared_scratch" && ! -d "$alpha_state/scratch" ]] || fail 'a missing worker identity created scratch state'
+git -C "$alpha_repo" remote set-url origin git@github.com:owner/beta-target.git
+factory_worker_rc=0
+factory_worker_output="$(timeout 15 env HOME="$test_root/home" AGENT_HOME="$factory_host" ZF_FACTORY_NAME=alpha \
+  ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
+  bash "$worker_script" alpha-mismatch "$alpha_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
+[[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'factory alpha: target checkout does not match configured repository owner/alpha-target'* ]] \
+  || fail "worker did not reject an identity-mismatched target before starting: $factory_worker_output"
+[[ ! -d "$alpha_state/scratch" && ! -d "$shared_scratch" ]] || fail 'a mismatched worker target created scratch state'
+git -C "$alpha_repo" remote set-url origin git@github.com:owner/alpha-target.git
+for factory_name in alpha beta; do
+  factory_state="$alpha_state"
+  factory_repo="$alpha_repo"
+  [[ "$factory_name" != beta ]] || { factory_state="$beta_state"; factory_repo="$beta_repo"; }
+  if [[ "$factory_name" == beta ]]; then git -C "$factory_repo" remote set-url origin git@github.com:owner/beta-target.git; fi
+  factory_worker_rc=0
+  factory_worker_output="$(timeout 15 env HOME="$test_root/home" AGENT_HOME="$factory_host" \
+    ZF_FACTORY_NAME="$factory_name" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
+    WORKER_SCRATCH_ROOT="$shared_scratch" WORKER_HEALTH_INTERVAL_SECONDS=0 \
+    bash "$worker_script" "$factory_name-worker" "$factory_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
+  [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'invalid health timeout or interval'* ]] \
+    || fail "$factory_name worker fixture did not stop after preparing its isolated state: $factory_worker_output"
+  [[ -d "$factory_state/scratch/luna/$factory_name-worker" ]] || fail "$factory_name worker did not use its identity scratch root"
+done
+[[ ! -d "$shared_scratch" ]] || fail 'configured factories reused caller scratch state'
+remote_inner_root="$factory_remote_test/remote-inner"
+remote_inner_rc=0
+remote_inner_output="$(env -u ZF_FACTORY_CONFIG_FILE HOME="$test_root/home" AGENT_HOME="$remote_inner_root" ZF_FACTORY_NAME=alpha \
+  ZF_WORKER_REMOTE_INNER=1 WORKER_SCRATCH_ROOT="$remote_inner_root/scratch" WORKER_HEALTH_INTERVAL_SECONDS=0 \
+  bash "$worker_script" remote-inner "$alpha_repo" "$factory_prompt" 2>&1)" || remote_inner_rc=$?
+[[ "$remote_inner_rc" != 0 && "$remote_inner_output" == *'invalid health timeout or interval'* ]] \
+  || fail "remote worker did not keep its factory identity without the host registry: $remote_inner_output"
+[[ "$(cat "$remote_inner_root/scratch/luna/remote-inner/placement.log")" == *'factory=alpha'* ]] \
+  || fail 'remote worker placement log lost the factory identity'
+default_remote_inner_root="$factory_remote_test/default-remote-inner"
+default_remote_inner_rc=0
+default_remote_inner_output="$(env HOME="$test_root/home" AGENT_HOME="$factory_host" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
+  ZF_FACTORY_NAME=default ZF_WORKER_REMOTE_INNER=1 WORKER_SCRATCH_ROOT="$default_remote_inner_root/scratch" \
+  WORKER_HEALTH_INTERVAL_SECONDS=0 bash "$worker_script" default-remote-inner "$alpha_repo" "$factory_prompt" 2>&1)" \
+  || default_remote_inner_rc=$?
+[[ "$default_remote_inner_rc" != 0 && "$default_remote_inner_output" == *'invalid health timeout or interval'* ]] \
+  || fail "default remote worker did not bypass the remote host registry: $default_remote_inner_output"
+[[ "$(cat "$default_remote_inner_root/scratch/luna/default-remote-inner/placement.log")" == *'factory=default'* ]] \
+  || fail 'default remote worker placement log changed its factory identity'
+[[ -d "$default_remote_inner_root/scratch/factory-state/metrics/pending-units" && ! -d "$factory_host/metrics" ]] \
+  || fail 'default remote worker ROI state was shared with the remote host'
+python3 - "$script_dir/worker-remote.py" "$factory_remote_test" <<'PY'
+import contextlib
+import importlib.util
+import io
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(sys.argv[1]).parent))
+import worker_remote_login
+spec = importlib.util.spec_from_file_location("worker_remote", sys.argv[1])
+remote = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(remote)
+root = Path(sys.argv[2])
+os.environ["AGENT_HOME"] = str(root / "agent-home")
+os.environ["ZF_FACTORY_CONFIG_FILE"] = str(root / "host/factories.json")
+os.environ["WORKER_SCRATCH_ROOT"] = str(root / "scratch")
+os.environ.pop("ZF_WORKER_REMOTE_INNER", None)
+probes = []
+worker_remote_login.run_probe = lambda host, remote_call, timeout: probes.append(host) or "ok"
+os.environ.pop("ZF_FACTORY_NAME", None)
+missing_scratch = root / "missing-identity-scratch"
+os.environ["WORKER_SCRATCH_ROOT"] = str(missing_scratch)
+try:
+    remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna")
+except ValueError as error:
+    assert "factory identity" in str(error)
+else:
+    raise AssertionError("remote run accepted a missing factory identity")
+assert not missing_scratch.exists()
+os.environ["WORKER_SCRATCH_ROOT"] = str(root / "scratch")
+for name in ("alpha", "beta"):
+    os.environ["ZF_FACTORY_NAME"] = name
+    assert remote.probe_zc_login("worker-a") is None
+assert probes == ["worker-a", "worker-a"]
+assert (root / "scratch/tmp/zc-login/alpha/worker-a").is_file()
+assert (root / "scratch/tmp/zc-login/beta/worker-a").is_file()
+assert remote.scope_name("same-ticket", "alpha") != remote.scope_name("same-ticket", "beta")
+os.environ["ZF_WORKER_REMOTE_INNER"] = "1"
+os.environ["ZF_FACTORY_NAME"] = "alpha"
+assert remote.factory_identity() == "alpha"
+os.environ["ZF_FACTORY_NAME"] = "default"
+assert remote.factory_identity() == "default"
+os.environ.pop("ZF_WORKER_REMOTE_INNER")
+remote.probe = lambda *args, **kwargs: (None, "load is above capacity")
+os.environ["ZF_FACTORY_NAME"] = "alpha"
+os.environ["ZF_WORKER_HOST"] = "worker-a"
+chosen, placement = io.StringIO(), io.StringIO()
+with contextlib.redirect_stdout(chosen), contextlib.redirect_stderr(placement):
+    assert remote.command_choose("luna") == 0
+assert chosen.getvalue().strip() == "local"
+assert "factory=alpha" in placement.getvalue()
+os.environ["ZF_FACTORY_NAME"] = "beta"
+run_output = root / "run-scratch"
+os.environ["WORKER_SCRATCH_ROOT"] = str(run_output)
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    assert remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna") == 75
+assert "factory=beta" in (run_output / "luna/same-ticket/placement.log").read_text()
+PY
+
+fallback_root="$factory_remote_test/fallback-scratch"
+fallback_bin="$factory_remote_test/fallback-bin"
+mkdir -p "$fallback_bin" "$fallback_root/luna/fallback-ticket"
+cat > "$fallback_bin/python3" <<'PY'
+#!/usr/bin/env bash
+mkdir -p "$WORKER_SCRATCH_ROOT/luna/$4"
+printf '%s\n' 'remote host refused' > "$WORKER_SCRATCH_ROOT/luna/$4/remote-refused"
+exit 75
+PY
+chmod +x "$fallback_bin/python3"
+fallback_rc=0
+fallback_output="$(env PATH="$fallback_bin:/usr/bin:/bin" WORKER_SCRATCH_ROOT="$fallback_root" \
+  ZF_WORKER_HOST=worker-a ZF_FACTORY_NAME=alpha bash -c \
+  'set -uo pipefail; source "$1"; worker_remote_handoff luna "$WORKER_SCRATCH_ROOT/luna/fallback-ticket" fallback-ticket /tmp /dev/null ""' \
+  _ "$script_dir/../lib.d/worker-remote-handoff.sh" 2>&1)" || fallback_rc=$?
+[[ "$fallback_rc" == 1 && "$fallback_output" == *'factory=alpha'* ]] \
+  || fail "remote fallback did not retain the selected factory identity: $fallback_output"
+printf 'PASS remote placement caches, admission, refusal and fallback stay factory-scoped\n'
