@@ -15,7 +15,20 @@ declare -F matt_skill_md >/dev/null || matt_skill_md() {
 }
 key="$1" wt="$2" ticket="$3" spec="$4" notes="$5" mode="${6:-}"
 root=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
-L="$root/luna"; dir="$L/ticket-$key"; mkdir -p "$dir"
+L="$root/luna"; dir="$L/ticket-$key"
+reap_terminal_tickets() {
+  local old result
+  for old in "$L"/ticket-*; do
+    [[ -d "$old" && "$old" != "$dir" ]] || continue
+    result="$old/result.json"
+    [[ -f "$result" ]] || continue
+    jq -e 'type == "object" and (.final | type == "string") and (.final | length > 0)' "$result" >/dev/null 2>&1 || continue
+    [[ -n "$(find "$result" -type f -mmin +129600 -print -quit 2>/dev/null)" ]] || continue
+    rm -rf -- "$old"
+  done
+}
+reap_terminal_tickets
+mkdir -p "$dir"
 log() { printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$*" >>"$dir/progress.log"; }
 stage() { # name prompt-file schema
   # REVIEW_BACKEND puts review stages on the other model, so the verifier is never the author.
