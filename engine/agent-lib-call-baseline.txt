@@ -4,6 +4,7 @@ engine/mac-autopilot/scheduler.d/aged-pr-dependencies.sh 0
 engine/mac-autopilot/scheduler.d/aged-pr-reservations.sh 0
 engine/mac-autopilot/scheduler.d/checkpoint.sh 0
 engine/mac-autopilot/scheduler.d/ci-admission.sh 0
+engine/mac-autopilot/scheduler.d/ci-runner-priority.sh 1
 engine/mac-autopilot/scheduler.d/ci-status.sh 2
 engine/mac-autopilot/scheduler.d/ci-stuck-unqueued.sh 2
 engine/mac-autopilot/scheduler.d/cleanup.sh 0
