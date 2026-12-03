@@ -37,18 +37,19 @@ export PATH="$fake_bin:$PATH"
 
 host="$root/host"
 alpha_state="$root/alpha-state"
-mkdir -p "$host" "$alpha_state/checkout" "$alpha_state/scratch/factory" "$alpha_state/scratch/luna/briefs"
+alpha_host_state="$alpha_state/hosts/host-one"
+mkdir -p "$host" "$alpha_state/checkout" "$alpha_state/scratch/factory" "$alpha_state/scratch/luna/briefs" "$alpha_host_state/scratch/factory"
 printf '%s\n' 'factory note' > "$root/note.md"
 : > "$alpha_state/scratch/factory/common.md"
 : > "$alpha_state/scratch/luna/briefs/_rules.md"
 jq -n --arg state "$alpha_state" \
   '{schema_version:1,factories:[{name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$state,control_record:($state+"/PAUSE")}]}' \
   > "$host/factories.json"
-runtime="$(env HOME="$root/home" AGENT_HOME="$host" ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
+runtime="$(env HOME="$root/home" AGENT_HOME="$host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
   GIT_REMOTE_URL='git@github.com:owner/alpha-target.git' ZF_ENGINE_DIR="$engine" \
   bash -c 'source "$1/mac-autopilot/runtime-env.sh"; printf "%s|%s|%s|%s" "$ZF_FACTORY_NAME" "$ZF_ENGINE_CHANNEL" "$MAC_AUTOPILOT_RUNTIME_DIR" "$AUTOPILOT_PAUSE_FILE"' _ "$engine")"
-[[ "$runtime" == "alpha|candidate|$alpha_state/.scratch-supervisor/autopi|$alpha_state/PAUSE" ]]
-output="$(env HOME="$root/home" AGENT_HOME="$host" ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
+[[ "$runtime" == "alpha|candidate|$alpha_host_state/.scratch-supervisor/autopi|$alpha_state/PAUSE" ]]
+output="$(env HOME="$root/home" AGENT_HOME="$host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
   GIT_REMOTE_URL='git@github.com:owner/alpha-target.git' WORKER_SCRATCH_ROOT="$root/wrong-scratch" PATH="$PATH" \
   bash "$engine/factory/launch.sh" worker-2210 2210 "$root/note.md")"
 [[ "$output" == *'factory=alpha'* ]] || { printf 'launch did not log the selected identity: %s\n' "$output" >&2; exit 1; }
@@ -57,13 +58,14 @@ grep -Fq -- "-C $alpha_state/checkout worktree add" "$git_args"
 grep -Fq -- 'issue edit 2210 --repo ZenoWangzy/zenoforge --add-label opt-lane' "$gh_args"
 grep -Fq '<--unit><alpha-worker-2210>' "$systemd_args"
 grep -Fq '<-E><ZF_FACTORY_NAME>' "$systemd_args"
+grep -Fq '<-E><ZF_HOST_ID=host-one>' "$systemd_args"
 grep -Fq '<-E><ZF_FACTORY_CONFIG_FILE>' "$systemd_args"
 grep -Fq '<-E><ZF_FACTORY_TARGET_REPOSITORY>' "$systemd_args"
 grep -Fq '<-E><ZF_FACTORY_ISSUE_REPOSITORY>' "$systemd_args"
-grep -Fq "WORKER_SCRATCH_ROOT=$alpha_state/scratch" "$systemd_args"
+grep -Fq "WORKER_SCRATCH_ROOT=$alpha_host_state/scratch" "$systemd_args"
 grep -Fq 'ZF_FACTORY_ISSUE_REPOSITORY=ZenoWangzy/zenoforge' "$systemd_args"
 grep -Fq "<$alpha_state/scratch/bin/worker>" "$systemd_args"
-if output="$(env HOME="$root/home" AGENT_HOME="$host" ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
+if output="$(env HOME="$root/home" AGENT_HOME="$host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
   GIT_REMOTE_URL='git@github.com:owner/beta-target.git' PATH="$PATH" \
   bash "$engine/factory/launch.sh" worker-2210-mismatch 2210 "$root/note.md" 2>&1)"; then
   printf 'launch accepted a checkout for another factory repository\n' >&2
@@ -74,8 +76,8 @@ fi
   exit 1
 }
 ! grep -Fq 'worker-2210-mismatch' "$systemd_args"
-mkdir -p "$alpha_state/checkout-wt/worker-2210-stale"
-if output="$(env HOME="$root/home" AGENT_HOME="$host" ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
+mkdir -p "$alpha_host_state/checkout-wt/worker-2210-stale"
+if output="$(env HOME="$root/home" AGENT_HOME="$host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
   GIT_REMOTE_URL='git@github.com:owner/alpha-target.git' GIT_WORKTREE_REMOTE_URL='git@github.com:owner/beta-target.git' PATH="$PATH" \
   bash "$engine/factory/launch.sh" worker-2210-stale 2210 "$root/note.md" 2>&1)"; then
   printf 'launch accepted an existing worker worktree for another repository\n' >&2

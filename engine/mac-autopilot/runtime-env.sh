@@ -53,7 +53,7 @@ if [[ -z "${MAC_AUTOPILOT_ROOT:-}" ]]; then
 fi
 if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
   MAC_AUTOPILOT_SUPERVISOR_DIR="$ZF_FACTORY_STATE_ROOT/.scratch-supervisor"
-  MAC_AUTOPILOT_RUNTIME_DIR="$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi"
+  MAC_AUTOPILOT_RUNTIME_DIR="$ZF_FACTORY_HOST_STATE_ROOT/.scratch-supervisor/autopi"
 else
   MAC_AUTOPILOT_SUPERVISOR_DIR="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$MAC_AUTOPILOT_ROOT/.scratch-supervisor}"
   MAC_AUTOPILOT_RUNTIME_DIR="${MAC_AUTOPILOT_RUNTIME_DIR:-$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi}"
@@ -68,6 +68,7 @@ UNIT_PREFIX_TRANSIENT="${ZF_UNIT_PREFIX:-zf}"
 # 状态根（PAUSE、计量开关）：与 lib.sh/config.sh 同一优先级，部署环境（导出后 ZF_HOME）不改代码即可移走。
 AGENT_HOME="${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}"
 export PATH="$PATH:${HOME:-}/.local/bin:${HOME:-}/.npm-global/bin:/usr/local/bin"
+source "$_ap_here/../lib.d/scheduler-log.sh"
 # Use the engine's operator-pause validation without loading the full pipeline library.
 autopilot_manual_pause_is_valid() (
   PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-$AGENT_HOME/PAUSE}"

@@ -1,12 +1,32 @@
 
 # ---------- 3b. 完成清理：终态单元回收 clone，台账瘦身，日志轮转 ----------
-rotate_logs() {
-  local f
+scheduler_log_has_unread_rows() {
+  local state="$A/bell-state.json" initialized cursor lines
+  [[ -d "$A/.bell.lock" ]] && return 0
+  [[ -r "$state" ]] || return 1
+  initialized="$(jq -r '.monitor_initialized // false' "$state" 2>/dev/null)" || return 0
+  [[ "$initialized" == true ]] || return 1
+  cursor="$(jq -r '.scheduler_lines // empty' "$state" 2>/dev/null)" || return 0
+  [[ "$cursor" =~ ^[0-9]+$ ]] || return 0
+  lines="$(wc -l < "$LOG" | awk '{print $1}')"
+  (( lines != cursor ))
+}
+rotate_scheduler_log() (
+  if declare -F scheduler_scope_lib >/dev/null 2>&1; then scheduler_scope_lib scheduler-log || return 1; fi
   if [[ -f "$LOG" ]] && (( $(wc -c < "$LOG") > 5242880 )); then
-    if [[ ! -f "$LOG.1" ]] || { gzip -c -- "$LOG.1" > "$LOG.1.tmp" && mv -f -- "$LOG.1.tmp" "$LOG.$(date -u +%Y%m%dT%H%M%S%N).gz"; }; then
-      mv -f "$LOG" "$LOG.1"
+    if ! declare -F scheduler_log_lock >/dev/null 2>&1 || scheduler_log_lock "$LOG"; then
+      if [[ -f "$LOG" ]] && (( $(wc -c < "$LOG") > 5242880 )) \
+        && ! scheduler_log_has_unread_rows \
+        && { [[ ! -f "$LOG.1" ]] || { gzip -c -- "$LOG.1" > "$LOG.1.tmp" && mv -f -- "$LOG.1.tmp" "$LOG.$(date -u +%Y%m%dT%H%M%S%N).gz"; }; }; then
+        mv -f "$LOG" "$LOG.1"
+      fi
+      if declare -F scheduler_log_unlock >/dev/null 2>&1; then scheduler_log_unlock; fi
     fi
   fi
+)
+rotate_logs() {
+  local f
+  rotate_scheduler_log || return $?
   find "$(dirname -- "$LOG")" -maxdepth 1 -type f -name "$(basename -- "$LOG").*.gz" -mtime +30 -delete 2>/dev/null || :
   for f in "$A"/alerts/*.md; do
     [[ -f "$f" ]] || continue
