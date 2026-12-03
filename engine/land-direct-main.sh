@@ -1288,9 +1288,10 @@ agent_home="$4"
 release_root="$out_root/.engine-release"
 mkdir -p "$release_root"
 git -C "$engine_repo" archive "$engine_sha" engine | tar -x -C "$release_root"
+release_engine_dir="$release_root/engine"
 env -u ZF_REPO_DIR -u ZF_CONFIG_ROOT -u ZF_PIN_SNAPSHOT \
   AGENT_HOME="$agent_home" ZF_LOCAL_CLONE="$engine_repo" ZF_BUILD_ENGINE="$engine_sha" ZF_PIN_PATH=1 \
-  bash "$release_root/engine/engine-sync.sh" --build "$engine_sha" --out "$out_root" >&2
+  bash "$release_engine_dir/engine-sync.sh" --build "$engine_sha" --out "$out_root" >&2
 listing="$(find "$out_root" -mindepth 1 -maxdepth 1 -type d ! -name ".*" | LC_ALL=C sort)"
 version_dirs=()
 if [[ -n "$listing" ]]; then mapfile -t version_dirs <<< "$listing"; fi
@@ -1299,7 +1300,8 @@ if (("${#version_dirs[@]}" != 1)); then
   exit 1
 fi
 version_dir="${version_dirs[0]}"
-candidate_sync="$version_dir/engine/engine-sync.sh"
+candidate_engine_dir="$version_dir/engine"
+candidate_sync="$candidate_engine_dir/engine-sync.sh"
 env -u ZF_REPO_DIR -u ZF_CONFIG_ROOT -u ZF_PIN_SNAPSHOT \
   AGENT_HOME="$agent_home" ZF_LOCAL_CLONE="$engine_repo" ZF_BUILD_ENGINE="$engine_sha" ZF_PIN_PATH=1 \
   bash "$candidate_sync" --check "$version_dir" >&2

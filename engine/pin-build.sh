@@ -46,38 +46,40 @@ check_files() {
 }
 
 check() {
-  local version="$1" id engine_sha
-  [[ -d "$version/engine" && -f "$version/BUILD-INFO" ]] || die "not an engine release artifact: $version"
+  local version="$1" id engine_sha engine_dir
+  engine_dir="$version/engine"
+  [[ -d "$engine_dir" && -f "$version/BUILD-INFO" ]] || die "not an engine release artifact: $version"
   [[ ! -e "$version/build" && ! -e "$version/pack" ]] || die 'engine release artifact contains a product build or pack'
   id=$(sed -n 's/^id=//p' "$version/BUILD-INFO")
   engine_sha=$(sed -n 's/^zenoforge_sha=//p' "$version/BUILD-INFO")
   [[ "$engine_sha" =~ ^[0-9a-f]{40}$ && "$id" == "$engine_sha" && "$(basename "$version")" == "$id" ]] \
     || die 'engine release artifact id does not match BUILD-INFO'
-  [[ -x "$version/engine/engine-sync.sh" && -x "$version/engine/pin-build.sh" \
-    && -f "$version/engine/engine-pin.sh" \
-    && -f "$version/engine/publish-preflight/pin-gates.tsv" ]] \
+  [[ -x "$engine_dir/engine-sync.sh" && -x "$engine_dir/pin-build.sh" \
+    && -f "$engine_dir/engine-pin.sh" \
+    && -f "$engine_dir/publish-preflight/pin-gates.tsv" ]] \
     || die 'engine release artifact is missing pin inputs'
   [[ -f "$version/.agents/skills/code-review/SKILL.md" \
     && -f "$version/.agents/skills/web-advisor-provider/SKILL.md" \
     && -f "$version/.agents/skills/web-advisor-provider/ask.cjs" ]] \
     || die 'engine release artifact is missing an engine-owned skill'
   [[ -z "$(find "$version" ! -type l -perm /222 -print -quit)" ]] || die "engine release artifact is writable: $version"
-  check_files "$version/engine"
+  check_files "$engine_dir"
   check_files "$version/.agents/skills"
   printf 'pin-build: check OK %s\n' "$version"
 }
 
 preflight() {
-  local version="$1" agent_home live_engine live_version target_config_output unit_environment_file
+  local version="$1" agent_home live_engine live_version target_config_output unit_environment_file engine_dir
   agent_home=${AGENT_HOME:-${ZF_HOME:-}}
   [[ -n "$agent_home" ]] || die 'AGENT_HOME is required for preflight'
   live_engine=$(readlink -e "$agent_home/engine-live" 2>/dev/null) || die "cannot resolve $agent_home/engine-live"
   live_version=$(dirname "$live_engine")
-  [[ -d "$live_version/engine" && -d "$version/engine" ]] || die 'preflight expects engine release artifacts in live and new versions'
+  engine_dir="$version/engine"
+  [[ -d "$live_version/engine" && -d "$engine_dir" ]] || die 'preflight expects engine release artifacts in live and new versions'
   check "$version"
-  bash "$version/engine/publish-preflight/run.sh" --engine-pin "$live_version" "$version"
-  if [[ -f "$version/engine/ci-target-config.mjs" ]]; then
-    if ! target_config_output=$(node "$version/engine/ci-target-config.mjs" --check-required "$agent_home/engine.env" "$version/engine/deploy.env" 2>&1); then
+  bash "$engine_dir/publish-preflight/run.sh" --engine-pin "$live_version" "$version"
+  if [[ -f "$engine_dir/ci-target-config.mjs" ]]; then
+    if ! target_config_output=$(node "$engine_dir/ci-target-config.mjs" --check-required "$agent_home/engine.env" "$engine_dir/deploy.env" 2>&1); then
       die "required target configuration preflight failed: $target_config_output"
     fi
   fi
@@ -85,11 +87,12 @@ preflight() {
 }
 
 converge() {
-  local home="$1" engine=${ZF_BUILD_ENGINE:-} engine_repo=${ZF_LOCAL_CLONE:-} version live
+  local home="$1" engine=${ZF_BUILD_ENGINE:-} engine_repo=${ZF_LOCAL_CLONE:-} version live engine_dir
   [[ "$engine" =~ ^[0-9a-f]{40}$ ]] || die 'converge needs the desired engine SHA in ZF_BUILD_ENGINE'
   [[ -n "$home" ]] || die 'converge needs AGENT_HOME'
   [[ -n "$engine_repo" ]] || die 'converge needs ZF_LOCAL_CLONE'
   version="$home/engine-versions/$engine"
+  engine_dir="$version/engine"
   build "$engine" "$home/engine-versions" >/dev/null
   check "$version" >/dev/null
   AGENT_HOME="$home" preflight "$version" >/dev/null
@@ -101,7 +104,7 @@ converge() {
   fi
   env -u ZF_REPO_DIR -u ZF_CONFIG_ROOT -u ZF_PIN_SNAPSHOT \
     AGENT_HOME="$home" ZF_PIN_PATH=1 ZF_BUILD_ENGINE="$engine" ZF_LOCAL_CLONE="$engine_repo" \
-    bash "$version/engine/engine-sync.sh" --pin-eval "$version" || return 1
+    bash "$engine_dir/engine-sync.sh" --pin-eval "$version" || return 1
   ln -sfn "engine-versions/$engine/engine" "$home/.engine-live.$$"
   mv -Tf -- "$home/.engine-live.$$" "$home/engine-live"
   rm -f -- "$home/engine-versions/.lag-since"
