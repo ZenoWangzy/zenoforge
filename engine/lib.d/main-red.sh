@@ -561,8 +561,35 @@ main_merge_clear() {
 
 
 main_red_log() {
-  mkdir -p "$LOG_DIR" 2>/dev/null || true
-  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG_DIR/main-red.log" 2>/dev/null || true
+  local log="$LOG_DIR/main-red.log" max_bytes="${ZF_MAIN_RED_LOG_MAX_BYTES:-1048576}" line row_bytes log_size_bytes lock_fd tmp status=0
+  mkdir -p "$LOG_DIR" 2>/dev/null || return 0
+  [[ "$max_bytes" =~ ^[1-9][0-9]*$ ]] || max_bytes=1048576
+  printf -v line '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
+  row_bytes="$(LC_ALL=C printf '%s' "$line" | wc -c | awk '{print $1}')" || return 0
+  [[ "$row_bytes" =~ ^[0-9]+$ ]] || return 0
+  (( row_bytes <= max_bytes )) || return 0
+  exec {lock_fd}>>"$log.lock" 2>/dev/null || return 0
+  if ! flock -x "$lock_fd" 2>/dev/null; then exec {lock_fd}>&-; return 0; fi
+  log_size_bytes=0
+  if [[ -f "$log" ]]; then
+    log_size_bytes="$(wc -c < "$log" 2>/dev/null | awk '{print $1}')" || log_size_bytes=0
+    [[ "$log_size_bytes" =~ ^[0-9]+$ ]] || log_size_bytes=0
+  fi
+  if (( log_size_bytes + row_bytes > max_bytes )); then
+    tmp="$(mktemp "$log.1.XXXXXX" 2>/dev/null)" || status=1
+    if (( status == 0 )); then
+      if (( log_size_bytes > max_bytes )); then
+        tail -c "$max_bytes" "$log" 2>/dev/null | awk '/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z /' > "$tmp" || status=1
+      else
+        cat "$log" > "$tmp" || status=1
+      fi
+    fi
+    if (( status == 0 )); then mv -f -- "$tmp" "$log.1" || status=1; fi
+    if (( status == 0 )); then : > "$log" || status=1; fi
+  fi
+  if (( status == 0 )); then printf '%s' "$line" >> "$log" 2>/dev/null || true; fi
+  flock -u "$lock_fd" 2>/dev/null || true
+  exec {lock_fd}>&-
 }
 
 
