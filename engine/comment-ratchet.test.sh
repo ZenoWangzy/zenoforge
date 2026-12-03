@@ -51,9 +51,10 @@ rc=0; out=$(ratchet) || rc=$?
 [[ $rc == 1 && $out == *'REFUSAL found="engine/b.sh has 1 comments'*'alternative='*'documented_in=docs/enforced-rules.md'* ]] || fail "a new file with a comment passed or its refusal lacks guidance: $out"
 rm engine/b.sh
 
+baseline_before=$(cat tools/comment-baseline.txt)
 rc=0; out=$(ratchet --tighten) || rc=$?
 [[ $rc == 1 && $out == *'REFUSAL found="a count above baseline"'*'alternative="remove the added comment before tightening"'*'documented_in=docs/enforced-rules.md'* ]] || fail "--tighten accepted a grown count or its refusal omitted guidance: $out"
-[[ "$(cat tools/comment-baseline.txt)" == $'1\tengine/a.sh' ]] || fail '--tighten changed the baseline after growth'
+[[ "$(cat tools/comment-baseline.txt)" == "$baseline_before" ]] || fail '--tighten changed the baseline after growth'
 
 rm engine/a.sh tools/comment-baseline.txt
 printf '# one\necho one\n' > engine/a.sh
