@@ -94,7 +94,7 @@ const lessonLintFixtures = [
   {
     classTag: 'ci-runner-label-pool',
     sources: {
-      'scripts/ops/provision-cihost-ci-runner.sh': 'runner_labels="cihost-ci,cihost-ci-testcontainers,cihost-ci-light,vecta-suites"\ninstall -d -o "$runner_user" -g "$runner_user" -m 0700 "$runner_home/.config"\n',
+      'scripts/ops/provision-cihost-ci-runner.sh': 'runner_labels="${CI_RUNNER_LABELS:?}"\ninstall -d -o "$runner_user" -g "$runner_user" -m 0700 "$runner_home/.config"\n',
     },
   },
   {
@@ -264,6 +264,26 @@ test('each registered lesson lint refuses a bad fixture and passes a good fixtur
       assert.match(runLintClassFixture(lint, fixture.sources, fixture.touchRanking), /verdict=pass\b/);
     });
   }
+});
+
+test('V915 accepts a target-configured runner pool and rejects a missing pool source or unsafe config ownership', () => {
+  const lint = lessonLints.find(({ lesson }) => lesson === 'V915');
+  const script = 'scripts/ops/provision-cihost-ci-runner.sh';
+  const ownedConfig = 'install -d -o "$runner_user" -g "$runner_user" -m 0700 "$runner_home/.config"';
+  const customPool = [
+    'runner_labels="${TARGET_CI_RUNNER_LABELS:?}"',
+    ownedConfig,
+  ].join('\n');
+
+  assert.equal(lint.mode, 'enforce');
+  assert.match(runLintClassFixture(lint, { [script]: customPool }), /verdict=pass\b/);
+  assert.match(runLintClassFixture(lint, { [script]: ownedConfig }), /verdict=fail\b/);
+  assert.match(runLintClassFixture(lint, {
+    [script]: [
+      'runner_labels="${TARGET_CI_RUNNER_LABELS:?}"',
+      'install -d -o root -g "$runner_user" -m 0700 "$runner_home/.config"',
+    ].join('\n'),
+  }), /verdict=fail\b/);
 });
 
 test('a Z stamp formatted in local time fails; a line with date -u, TZ=UTC0 or no Z passes', () => {
