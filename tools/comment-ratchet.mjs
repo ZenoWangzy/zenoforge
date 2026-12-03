@@ -96,9 +96,9 @@ for (const [f, n] of now) {
   if (n > b) {
     fail = true;
     console.log(`REFUSAL found=${JSON.stringify(`${f} has ${n} comments, baseline in ${baselinePath} is ${b}`)} alternative=${JSON.stringify('remove the comment, record decisions in an ADR, and track a shortcut in an issue')} documented_in=docs/enforced-rules.md,docs/adr/`);
-  } else if (n < b) console.log(`NOTE ${f} shrank to ${n} comments (baseline ${b}): run node tools/comment-ratchet.mjs --tighten.`);
+  } else if (n < b) console.log(`NOTE ${f} shrank to ${n} comments (baseline ${b}): the post-merge ratchet bot will lower the baseline.`);
 }
-for (const [f, b] of base) if (!now.has(f) && (!scope || scope.has(f))) console.log(`NOTE ${f} has no comments left (baseline ${b}): run node tools/comment-ratchet.mjs --tighten.`);
+for (const [f, b] of base) if (!now.has(f) && (!scope || scope.has(f))) console.log(`NOTE ${f} has no comments left (baseline ${b}): the post-merge ratchet bot will remove the baseline.`);
 
 if (argv[0] === '--tighten') {
   if (fail && hasBaseline) {
