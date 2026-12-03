@@ -70,7 +70,7 @@ sync_tool_clone() { # next -> 0 always
 
 # One pass: fetch, pin the oldest unpinned main commit. Returns 1 only when the checkout fails (the unit restarts the daemon).
 auto_pin_pass() {
-  local last next commit_time log rc pin_snapshot
+  local last next commit_time log rc pin_snapshot prev_live prev_pin
   local psi_file psi_avg60 psi_max psi_wait_secs psi_waited psi_wait_for
   mkdir -p "$logdir" || return 1
   git -C "$C" fetch -q origin main || { sleep "$idle"; return 0; }
@@ -120,6 +120,7 @@ auto_pin_pass() {
   fi
   rc=0
   pin_snapshot="$ZF_STATE_HOME/engine-pin-configs/$next"
+  prev_live=$(readlink -- "$AGENT_HOME/engine-live" 2>/dev/null || true); prev_pin=$(cat -- "$ZF_STATE_HOME/engine-pin" 2>/dev/null || true)
   (cd "$C" && timeout 500 bash tools/pin-vecta.sh "$next" "$pin_snapshot" --engine-pin) >>"$log" 2>&1 || rc=$?
   if ((rc == 1)) && grep -Eq "already (pins|selects) ${next}([[:space:]]|$)" "$log"; then rc=0; fi
   if ((rc == 0)); then
@@ -130,6 +131,10 @@ auto_pin_pass() {
     if ((rc != 0)); then
       echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12} rc=$rc" >>"$log"
       echo "CONVERGE-FAILED ${next:0:12} rc=$rc"
+      return 0
+    fi
+    if ! auto_pin_model_guard "$next" "$prev_live" "$prev_pin"; then
+      echo "$next" > "$state"; echo "$(date -u +%H:%M:%S) ENGINE-ROLLBACK ${next:0:12}: work model unresolved, engine-live back on ${prev_pin:0:12}" | tee -a "$log"
       return 0
     fi
     timer_engine_dir="$(readlink -e -- "$AGENT_HOME/engine-live" 2>/dev/null || true)"
@@ -163,6 +168,22 @@ auto_pin_pass() {
     done
     echo "$next" > "$state"
   fi
+}
+
+# 12-03: #2349 went live and its lib.sh could not resolve the work model; every worker launch failed for 15 min until head rolled back by hand.
+auto_pin_model_guard() { # <next sha> <engine-live target before the pin> <engine-pin before the pin>
+  local next=$1 prev_live=$2 prev_pin=$3 dir alerts
+  dir=$(readlink -e -- "$AGENT_HOME/engine-live" 2>/dev/null) || return 0
+  [[ -f $dir/lib.sh ]] || return 0
+  (cd "$dir" && AGENT_HOME="$AGENT_HOME" MODEL_POLICY_READ_ONLY=1 bash -c 'source ./lib.sh >/dev/null 2>&1 && [[ -n ${AGENT_MODEL:-} ]]') && return 0
+  [[ -n $prev_live && $prev_pin =~ ^[0-9a-f]{40}$ ]] || return 1
+  ln -sfn -- "$prev_live" "$AGENT_HOME/engine-live.rollback" && mv -T -- "$AGENT_HOME/engine-live.rollback" "$AGENT_HOME/engine-live" || return 1
+  printf '%s\n' "$prev_pin" > "$ZF_STATE_HOME/engine-pin.rollback" && mv -- "$ZF_STATE_HOME/engine-pin.rollback" "$ZF_STATE_HOME/engine-pin" || return 1
+  alerts=${ZF_ALERTS_FILE:-$AGENT_HOME/logs/head-watch.alerts}
+  mkdir -p "$(dirname -- "$alerts")" 2>/dev/null &&
+    printf '%s ENGINE-ROLLBACK sha=%s: the new engine cannot resolve the work model; engine-live is back on %s and the next main commit pins again\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$next" "${prev_pin:0:12}" >> "$alerts"
+  return 1
 }
 
 auto_pin_converge_external_pin() {
