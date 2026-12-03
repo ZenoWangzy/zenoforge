@@ -74,7 +74,7 @@ jq_arg_file() {
 }
 
 
-state_file() { echo "${STATE_DIR:-${AGENT_HOME:-${ZF_HOME:-${HOME:?HOME is not set}/.zenoforge}/state}}/$1.json"; }
+state_file() { echo "$STATE_DIR/$1.json"; }
 
 # Take the per-issue state lock into fd_var. Re-entrant for nested callers in the
 # same process tree: flock(2) locks an open file description, so a second open of
