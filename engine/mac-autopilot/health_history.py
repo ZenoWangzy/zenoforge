@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -19,6 +19,14 @@ def append(runtime, kind, at, sample):
             raise OSError('incomplete health history write')
     finally:
         os.close(fd)
+    current_month = when.year * 12 + when.month
+    for shard in directory.glob(f'{kind}-????-??.jsonl'):
+        try:
+            month = datetime.strptime(shard.name, f'{kind}-%Y-%m.jsonl')
+        except ValueError:
+            continue
+        if month.year * 12 + month.month < current_month - 2:
+            shard.unlink()
 
 
 def at(runtime, kind, when):

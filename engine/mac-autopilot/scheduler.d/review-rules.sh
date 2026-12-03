@@ -106,6 +106,10 @@ incident_report_gate_reason() { # incident unit [implementation report path] →
     *) printf 'guard kind %s is not allowed (expected architecture, state, script, lint, or test)' "$kind"; return 0 ;;
   esac
   mapfile -t escape_test_lines < <(grep -E '^[[:space:]]*([-*][[:space:]]+|[0-9]+[.)][[:space:]]+)?escape-test:[[:space:]]*' <<<"$guard_section" || true)
+  if [[ "$kind" == test && ${#escape_test_lines[@]} -eq 0 ]]; then
+    printf 'recurrence-guard kind test requires an escape-test line'
+    return 0
+  fi
   for escape_test_line in "${escape_test_lines[@]}"; do
     escape_test="${escape_test_line#*:}"
     escape_test="${escape_test#"${escape_test%%[![:space:]]*}"}"
