@@ -622,11 +622,7 @@ main_red_revert_verify_sweep() { # completed_runs_json
         break
       fi
     done < <(jq -r '.workflow_runs[]? | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure")) | .head_sha // empty' <<< "$runs" | sort -u)
-    if [ "$verified" = 1 ]; then
-      main_red_session_write "$red_sha" reverted '.revert_verified = true' || continue
-      continue
-    fi
-    if [ "$landed" -lt "$covered_epoch" ]; then
+    if [ "$verified" = 0 ] && [ "$landed" -lt "$covered_epoch" ]; then
       exact_runs="$(gh_actions_runs_for_sha_cached "$revert_sha")" || continue
       if jq -se --arg sha "$revert_sha" 'any(.[].workflow_runs[]?;
         .head_sha == $sha and .head_branch == "main"
@@ -634,9 +630,12 @@ main_red_revert_verify_sweep() { # completed_runs_json
         and (.path == ".github/workflows/ci.yml" or .path == ".github/workflows/pipeline-suites.yml")
         and .status == "completed" and (.conclusion == "success" or .conclusion == "failure"))' \
         <<< "$exact_runs" >/dev/null 2>&1; then
-        main_red_session_write "$red_sha" reverted '.revert_verified = true' || continue
-        continue
+        verified=1
       fi
+    fi
+    if [ "$verified" = 1 ]; then
+      main_red_session_write "$red_sha" reverted '.revert_verified = true' || continue
+      continue
     fi
     main_red_session_write "$red_sha" reverted '.revert_unverified = true' || continue
     main_red_supervisor_event "$red_sha" \
