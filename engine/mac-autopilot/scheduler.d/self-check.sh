@@ -440,8 +440,9 @@ $(matt_method_rule "$dir")"
     return 1
   fi
 }
-unit_dispatch_priority() { # unit-json → hotfix|normal
+unit_dispatch_priority() {
   if [[ "$(jqf -r '.hotpatch // false' <<<"$1")" == true ]]; then printf 'hotfix\n'
+  elif [[ "$(jqf -r '.lane // empty' <<<"$1")" == pr ]]; then printf 'opt\n'
   else printf 'normal\n'; fi
 }
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../bin" && pwd -P)/luna-capacity.sh"

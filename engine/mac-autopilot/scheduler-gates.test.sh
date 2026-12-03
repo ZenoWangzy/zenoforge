@@ -3545,7 +3545,7 @@ REPO="$retire_repo_saved"
 priority_admission_case
 priority_memory_case
 rm -f "$LUNA_SLOTS"/wait-*
-units '{"units":[{"id":"issue-9","stage":"review-pending","history":[]},{"id":"issue-opt","lane":"direct-main","stage":"review-pending","history":[]},{"id":"issue-hp","hotpatch":true,"stage":"review-pending","history":[]}]}'
+units '{"units":[{"id":"issue-9","stage":"review-pending","history":[]},{"id":"issue-opt","lane":"pr","stage":"review-pending","history":[]},{"id":"issue-hp","hotpatch":true,"stage":"review-pending","history":[]}]}'
 priority_gate_cpu_busy_real="$(declare -f cpu_busy)"
 priority_gate_meminfo="$fixture/priority-gate-meminfo"; priority_gate_psi="$fixture/priority-gate-psi"
 printf 'MemAvailable: 6291456 kB\n' > "$priority_gate_meminfo"
