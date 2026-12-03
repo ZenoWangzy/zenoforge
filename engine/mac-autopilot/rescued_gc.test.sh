@@ -46,6 +46,10 @@ chmod +x "$f/bin/gh"
 heads() { git -C "$f/origin.git" for-each-ref --format='%(refname:short)' refs/heads/ | sort | tr '\n' ' '; }
 want() { printf '%s\n' "$@" | sort | tr '\n' ' '; }
 run_gc() { PATH="$f/bin:$PATH" PRS_JSON="$f/prs.json" NOW_EPOCH=$now bash "$script_dir/rescued_gc.sh" "$f/repo" "$f/gc.log" 2>&1; }
+install_update_hook() {
+  printf '#!/bin/sh\n%s\n' "$1" > "$f/origin.git/hooks/update"
+  chmod +x "$f/origin.git/hooks/update"
+}
 all_heads="$(heads)"
 alerts="$f/alerts/branch-gc.md"
 
@@ -65,8 +69,7 @@ git -C "$f/repo" push -q origin "$(sha main)":refs/vecta-rescue/archived/tree
 tree_ref="refs/vecta-rescue/archived/rescued/tree-$(sha rescued/tree | cut -c1-12)"
 cleanup_ref="refs/vecta-rescue/archived/backup/pre-cleanup-1-$(sha backup/pre-cleanup-1 | cut -c1-12)"
 git -C "$f/repo" push -q origin "$(sha main)":"$cleanup_ref"
-printf '#!/bin/sh\ncase "$1" in refs/vecta-rescue/*reject-me*) echo declined >&2; exit 1;; esac\n' > "$f/origin.git/hooks/update"
-chmod +x "$f/origin.git/hooks/update"
+install_update_hook 'case "$1" in refs/vecta-rescue/*reject-me*) echo declined >&2; exit 1;; esac'
 tips="$(sha rescued/tree) $(sha backup/pre-cleanup-1)"
 
 rc=0; out="$(run_gc)" || rc=$?
@@ -98,8 +101,7 @@ out="$(run_gc)" || fail "clean rerun failed: $out"
 git -C "$f/origin.git" rev-parse -q --verify "refs/vecta-rescue/archived/rescued/reject-me-$(sha rescued/reject-me | cut -c1-12)" >/dev/null || fail 'rerun did not archive the previously rejected branch'
 
 mk rescued/reject-delete $old
-printf '#!/bin/sh\ncase "$1" in refs/heads/rescued/reject-delete) echo declined >&2; exit 1;; esac\n' > "$f/origin.git/hooks/update"
-chmod +x "$f/origin.git/hooks/update"
+install_update_hook 'case "$1" in refs/heads/rescued/reject-delete) echo declined >&2; exit 1;; esac'
 delete_sha="$(sha rescued/reject-delete)"
 delete_ref="refs/vecta-rescue/archived/rescued/reject-delete-${delete_sha:0:12}"
 rc=0; out="$(run_gc)" || rc=$?
@@ -109,7 +111,7 @@ grep -q 'BRANCH-GC-FAILED.*rescued/reject-delete' "$alerts" || fail 'rejected br
 [[ "$(git -C "$f/origin.git" rev-parse "$delete_ref")" == "$delete_sha" ]] || fail 'branch delete was attempted without preserving its archive'
 [[ "$(git -C "$f/origin.git" rev-parse refs/heads/rescued/reject-delete)" == "$delete_sha" ]] || fail 'rejected branch delete did not preserve the branch'
 alert_lines="$(wc -l < "$alerts")"
-printf '#!/bin/sh\nexit 0\n' > "$f/origin.git/hooks/update"
+install_update_hook 'exit 0'
 out="$(run_gc)" || fail "clean delete retry failed: $out"
 [[ "$(wc -l < "$alerts")" == "$alert_lines" ]] || fail 'clean delete retry raised an alert'
 ! git -C "$f/origin.git" rev-parse -q --verify refs/heads/rescued/reject-delete > /dev/null || fail 'clean delete retry kept the branch'
