@@ -680,13 +680,18 @@ sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e --arg 
 const fs = require("fs"), vm = require("vm"), [page, dataFile] = process.argv.slice(2), source = fs.readFileSync(page, "utf8");
 const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1], raw = fs.readFileSync(dataFile, "utf8");
 const D = JSON.parse(raw.replace(/^window\.DASH=/, "").replace(/;\s*$/, "")); D.repo_sections[0].workers[0].model = "gpt-test-model";
+D.repo_sections[0].dora = {configured:true,fetched_at:new Date().toISOString(),freshness_window_s:3600,stale:false,windows:{
+  "1h":{deployment_frequency:2,change_lead_time_p50_hours:2,change_lead_time_p90_hours:4,change_failure_rate_pct:50,failure_count:1,release_count:2,recovery_time_p50_hours:1,recovery_time_p90_hours:2,failure_causes:{"fixture cause":1}},
+  "14d":{deployment_frequency:4,change_lead_time_p50_hours:4,change_lead_time_p90_hours:8,change_failure_rate_pct:20,failure_count:2,release_count:10,recovery_time_p50_hours:2,recovery_time_p90_hours:4,failure_causes:{"fixture cause":2}}
+},standards:{deployment_frequency:{status:"OK"},change_lead_time_p50_hours:{status:"OK"},change_lead_time_p90_hours:{status:"OK"},change_failure_rate_pct:{status:"WARN"},recovery_time_p50_hours:{status:"OK"},recovery_time_p90_hours:{status:"OK"}}};
 const el = () => ({innerHTML:"",textContent:"",classList:{add(){},remove(){},contains(){return false}},style:{},addEventListener(){},setAttribute(){},removeAttribute(){},appendChild(){},remove(){},dataset:{}});
 const els = {}, store = {}, storage = {getItem:k => store[k] || null,setItem:(k,v) => {store[k]=String(v);}}, document = {getElementById:id => els[id] ||= el(),addEventListener(){},createElement:el,head:el(),documentElement:el(),title:""};
 const context = {document,localStorage:storage,sessionStorage:storage,setInterval(){},setTimeout(){},innerWidth:1440,innerHeight:900,location:{reload(){}},console,Date,Math,JSON,Number,String,Object,Array,Set,encodeURIComponent};
 context.window=context; context.scrollTo=()=>{}; context.DASH=D; vm.createContext(context); vm.runInContext(script,context,{filename:"dashboard.html"});
 const rendered = context.__dash.MODULES.find(module => module.id === "overview").render(D), start = rendered.indexOf('class="panel repo-section"');
 const section = rendered.slice(start, rendered.indexOf("</section>", start)+10);
-if (start < 0 || !section.includes("ZenoWangzy/zenoforge") || !section.includes("zenoforge-issue-1537") || !section.includes("gpt-test-model") || !section.includes("zenoforge-wait-1537") || !section.includes("other-wait-77"))
+if (start < 0 || !section.includes("ZenoWangzy/zenoforge") || !section.includes("zenoforge-issue-1537") || !section.includes("gpt-test-model") || !section.includes("zenoforge-wait-1537") || !section.includes("other-wait-77") ||
+    !["DORA","1 h","14 d","部署频率","变更前置时间 p50/p90","变更失败率","失败恢复时间 p50/p90","fixture cause","2 / 4 h","4 / 8 h"].every(detail => section.includes(detail)))
   throw new Error("rendered Zenoforge section lacks its counts, workers or worker model: " + section);
 console.log("Zenoforge section: " + section.replace(/<[^>]+>/g," ").replace(/&amp;/g,"&").replace(/\s+/g," ").trim());
 JS

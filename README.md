@@ -70,12 +70,12 @@ npx zenoforge rollback    # back to the previous engine version
   <img src=".github/assets/pipeline.svg" alt="Pipeline diagram. Issue loop: needs-triage, triage, recut, and main-red-bisect. Unit loop: implement, PR, review, repair, merge. Triage hands ready issues to implement, recut hands child issues to implement. When main goes red, main-red-bisect sends a revert PR back to merge." width="100%">
 </p>
 
-Two loops share GitHub labels and per-issue state. The issue loop (`engine/run-tick.sh`, every 5 minutes) decides stage changes and never merges. The unit loop (`engine/mac-autopilot/loop.sh`) runs the workers and owns the serial merge queue. A tick only decides and starts detached workers, then exits; the next tick reads what they left. See [docs/architecture.md](docs/architecture.md).
+Two loops share GitHub labels and per-issue state. The issue loop (`engine/run-tick.sh`, every 5 minutes) decides stage changes and never merges. The unit loop (`engine/mac-autopilot/loop.sh`) runs the workers and owns a bounded merge queue that can overlap ready PRs with disjoint changed paths. A tick only decides and starts detached workers, then exits; the next tick reads what they left. See [docs/architecture.md](docs/architecture.md).
 
 ## What it does
 
 <p align="center">
-  <img src=".github/assets/features.svg" alt="Eight feature cards: issue to merge, Matt Pocock's method, cross-provider review, survives quota limits, capacity admission, serial merge queue, health and cost, learns from incidents." width="100%">
+  <img src=".github/assets/features.svg" alt="Eight feature cards: issue to merge, Matt Pocock's method, cross-provider review, survives quota limits, capacity admission, bounded merge queue, health and cost, learns from incidents." width="100%">
 </p>
 
 <details>
@@ -86,7 +86,7 @@ Two loops share GitHub labels and per-issue state. The issue loop (`engine/run-t
 - **Reviews across providers.** Review is meant to use a different model provider from the implementer; when none is available, the fallback is recorded. The shipped unit-loop config uses Claude for review.
 - **Keeps working when a quota runs out.** One worker interface over two coding-agent CLIs, Codex and ZCode, with circuit breakers, failover, and escalation to a stronger model after repeated failures.
 - **Starts work only when the host can take it.** Capacity admission checks CPU and memory before a worker starts, so the host is not overloaded.
-- **Merges one reviewed commit at a time.** Merges pin the reviewed head SHA and go through a serial merge queue. When main goes red, the engine searches for the culprit commit and reverts it automatically.
+- **Merges approved PRs in bounded lanes.** Each merge pins the reviewed head SHA; ready PRs with disjoint changed paths can merge concurrently within the configured limit. When main goes red, the engine searches for the culprit commit and reverts it automatically.
 - **Reports health and cost.** A node health scorecard with healthy and unhealthy bounds, a dashboard, and per-ticket cost and CI-spend accounting.
 - **Learns from incidents.** Incidents can become lessons in the target repository, and the engine can generate enforcement checks from them.
 
@@ -94,7 +94,7 @@ Two loops share GitHub labels and per-issue state. The issue loop (`engine/run-t
 
 ## Why Zenoforge
 
-Zenoforge is not another coding agent. It is the factory around the agent CLIs you already run: capacity limits, a second-provider review where one is available, a serial merge queue, and automatic revert when main turns red.
+Zenoforge is not another coding agent. It is the factory around the agent CLIs you already run: capacity limits, a second-provider review where one is available, bounded merge lanes, and automatic revert when main turns red.
 
 It is **not for you** if you want an assistant inside your editor, if you cannot accept agents running without a sandbox, or if you need commercial use without a commercial license (see [License](#license)).
 

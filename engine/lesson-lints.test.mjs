@@ -77,6 +77,8 @@ function lintRepoFixture({ headFiles = {}, rankingRows = [], touchRanking = fals
   return { repo, base, head: 'HEAD', cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }
 
+const runnerOwnedConfig = 'install -d -o "$runner_user" -g "$runner_user" -m 0700 "$runner_home/.config"';
+
 const lessonLintFixtures = [
   {
     classTag: 'state-single-writer',
@@ -94,7 +96,7 @@ const lessonLintFixtures = [
   {
     classTag: 'ci-runner-label-pool',
     sources: {
-      'scripts/ops/provision-cihost-ci-runner.sh': 'runner_labels="cihost-ci,cihost-ci-testcontainers,cihost-ci-light,vecta-suites"\ninstall -d -o "$runner_user" -g "$runner_user" -m 0700 "$runner_home/.config"\n',
+      'scripts/ops/provision-cihost-ci-runner.sh': ['runner_labels="${1:?}"', runnerOwnedConfig, ''].join('\n'),
     },
   },
   {
@@ -264,6 +266,310 @@ test('each registered lesson lint refuses a bad fixture and passes a good fixtur
       assert.match(runLintClassFixture(lint, fixture.sources, fixture.touchRanking), /verdict=pass\b/);
     });
   }
+});
+
+test('V915 accepts a target-configured runner pool and rejects a missing pool source or unsafe config ownership', () => {
+  const lint = lessonLints.find(({ lesson }) => lesson === 'V915');
+  const script = 'scripts/ops/provision-cihost-ci-runner.sh';
+  const customPool = [
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n');
+  const assertRefused = (source) => assert.match(
+    runLintClassFixture(lint, { [script]: source }),
+    /verdict=fail\b/,
+  );
+
+  assert.equal(lint.mode, 'enforce');
+  assert.match(runLintClassFixture(lint, { [script]: customPool }), /verdict=pass\b/);
+  assertRefused(runnerOwnedConfig);
+  assert.match(runLintClassFixture(lint, {
+    [script]: [
+      "cat <<'TEXT'",
+      'provisioning notes',
+      'TEXT',
+      'runner_labels="${CI_RUNNER_LABELS:?}"',
+      runnerOwnedConfig,
+    ].join('\n'),
+  }), /verdict=pass\b/);
+  assertRefused([
+    "cat <<'TEXT'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'TEXT',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'cat <<FIRST <<SECOND',
+    'provisioning notes',
+    'FIRST',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'SECOND',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'cat <<123',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    '123',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "cat <<'END!'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'END!',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "printf '%s\\n' 'runner_labels=\"${CI_RUNNER_LABELS:?}\"'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "printf '%s\\n' 'install -d -o \"$runner_user\" -g \"$runner_user\" -m 0700 \"$runner_home/.config\"'",
+  ].join('\n'));
+  assertRefused(['runner_labels="fixture-ci,fixture-containers"', runnerOwnedConfig].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "declare runner_labels='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels+='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels=('fixture-ci,fixture-containers')",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "printf -v runner_labels '%s' 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -r runner_labels <<< 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -r 'runner_labels' <<< 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "IFS= read -r runner_labels <<< 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -N 10 runner_labels <<< 'fixture-ci'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -p 'Runner labels: ' runner_labels <<< 'fixture-ci'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'CI_RUNNER_LABELS="fixture-ci,fixture-containers"',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    ":; CI_RUNNER_LABELS='fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "if true; then CI_RUNNER_LABELS='fixture-ci,fixture-containers'; fi",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "set_pool() { CI_RUNNER_LABELS='fixture-ci,fixture-containers'; }",
+    'set_pool',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "case \"$target\" in ci) CI_RUNNER_LABELS='fixture-ci,fixture-containers';; esac",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "for CI_RUNNER_LABELS in 'fixture-ci,fixture-containers'; do :; done",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "CI_RUNNER_LABELS[0]='fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels[0]='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'configure() {',
+    '  local CI_RUNNER_LABELS="fixture-ci,fixture-containers"',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '}',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "declare CI_RUNNER_LABELS='fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "printf -v CI_RUNNER_LABELS '%s' 'fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "read -r CI_RUNNER_LABELS <<< 'fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'install -d -o root -g "$runner_user" -m 0700 "$runner_home/.config"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'mkdir -p "$runner_home/.config"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+    'chown root "$runner_home/.config"',
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+    'chown root "$runner_home"/.config',
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'config_path="$runner_home/.config"',
+    'chown root "$config_path"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'home="$runner_home"',
+    'config="$home/.config"',
+    'chown root "$config"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if false; then',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if [ 1 -eq 0 ]; then',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if [ 1 -ne 1 ]; then',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if [ 1 -lt 0 ]; then',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'unused() { runner_labels="${CI_RUNNER_LABELS:?}"; }',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    ':; unused() {',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '}',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    '(',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    ')',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'pool_check=$(',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    ')',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'pool_fd=<( ',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    ')',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    '{',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '} | cat',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    '{',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '} &',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'shopt -u lastpipe',
+    ': |',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'while false; do',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'done',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    ':; if false; then',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'case "$target" in',
+    '  ci)',
+    '    runner_labels="${CI_RUNNER_LABELS:?}"',
+    '    ;;',
+    'esac',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "printf '<<END'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'install -d -o root -g "$runner_user" -m 0700 "$runner_home/.config"',
+    'END',
+    runnerOwnedConfig,
+  ].join('\n'));
 });
 
 test('a Z stamp formatted in local time fails; a line with date -u, TZ=UTC0 or no Z passes', () => {
