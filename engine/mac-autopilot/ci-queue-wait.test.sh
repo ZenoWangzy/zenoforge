@@ -43,7 +43,7 @@ jq -e '
 jq -e '.queue_wait.last_hour.pr_suites == {n:3,p50_min:3,p90_min:9}' "$a/ci-spend.json" >/dev/null
 jq -e '."101".queue_waits | length == 5' "$a/ci-queue-wait-cache.json" >/dev/null
 jq -e 'has("102") | not' "$a/ci-spend-cache.json" >/dev/null
-jq '.pr_failed_cancelled_pct = 20.004 | .waste_pct = 25' "$a/ci-spend.json" > "$a/ci-spend-with-runner-share.json"
+jq '.pr_failed_cancelled_pct = 20.004 | .waste_pct = 25 | .sampled_at = (now | todate)' "$a/ci-spend.json" > "$a/ci-spend-with-runner-share.json"
 mv "$a/ci-spend-with-runner-share.json" "$a/ci-spend.json"
 
 cat > "$test_env_root/bin/gh" <<'GH'
@@ -52,7 +52,7 @@ printf '%s\n' '{}'
 GH
 chmod +x "$test_env_root/bin/gh"
 export PATH="$test_env_root/bin:$PATH"
-python3 "$script_dir/node_health.py" --runtime "$a" --now 2026-10-21T12:30:00Z --json "$a/scorecard.json" > "$a/scorecard.txt"
+python3 "$script_dir/node_health.py" --runtime "$a" --json "$a/scorecard.json" > "$a/scorecard.txt"
 grep -Fq 'CI queue wait p50 min, last hour' "$a/scorecard.txt"
 grep -Fq 'CI queue wait p90 min, last hour' "$a/scorecard.txt"
 grep -Fq '2026-10-21T12:00:00Z' "$a/scorecard.txt"
