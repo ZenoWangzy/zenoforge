@@ -115,10 +115,17 @@ test('maps the traffic installer to its executable owner contract', () => {
   assert.deepEqual(focusedTestPaths(['engine/install-traffic-monitor.sh'], new Set(suites)), suites);
 });
 
-test('model policy restrictions select their policy tests', () => {
+test('model policy helpers select their policy tests', () => {
   const suites = ['engine/config.test.sh', 'engine/lib-model-policy.test.sh'];
   const selected = focusedTestPaths(['engine/lib.d/model-policy-restrictions.sh'], new Set(suites));
   for (const suite of suites) assert.ok(selected.includes(suite), `${suite} was not selected`);
+  const defaultSuites = [
+    'engine/lib-model-policy.test.sh',
+    'engine/model-policy-generic.test.sh',
+    'engine/model-policy-live.test.sh',
+  ];
+  const defaultSelected = focusedTestPaths(['engine/lib.d/model-policy.sh'], new Set(defaultSuites));
+  for (const suite of defaultSuites) assert.ok(defaultSelected.includes(suite), `${suite} was not selected`);
 });
 
 test('maps retro admission and skill evaluation inputs to their changed suites', () => {

@@ -21,7 +21,7 @@ About 50 of the 230 non-test files under `engine/` and `tools/` contain Chinese 
 
 Factory-operation settings use `zf_factory_config_file <relative path>`, which checks `$AGENT_HOME` first and the engine default second. Target `.zenoforge/` values cannot change factory operations; hand priority, scheduling policy, and ROI prices follow this lookup.
 Changing a factory setting needs no target-repo commit; the host/engine value wins per key.
-Factory-operation model restrictions are combined. The target's `model-policy.default.json` remains authoritative for configured role values. When its schema trails the pinned engine, the engine overlays those values onto its current schema in memory before resolving the host live policy.
+Factory-operation model restrictions are combined. The target's `model-policy.default.json` is overlaid onto the pinned engine schema in memory when its version or structure trails it. If stale role values fail current validation, the engine keeps the target work role and uses current engine roles before resolving the host live policy.
 
 Factory identity uses the host-owned `$AGENT_HOME/factories.json` registry. `ZF_FACTORY_NAME` selects a version-1 record binding the target repository, Zenoforge GitHub issue repository, engine selector, factory state root and control record. Launch and feeder pass the selected identity to workers; without a registry, their legacy single-factory paths remain in use.
 

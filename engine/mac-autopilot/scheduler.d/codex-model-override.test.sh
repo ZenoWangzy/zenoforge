@@ -19,6 +19,7 @@ source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
 jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$MODEL_POLICY_DEFAULT" > "$fixture/allowed-model-policy.json"
 MODEL_POLICY_DEFAULT="$fixture/allowed-model-policy.json"
+MODEL_POLICY_DEFAULT_JSON=""
 
 fail() { printf 'codex-model-override.test.sh: %s\n' "$*" >&2; exit 1; }
 room_for() { return 0; }

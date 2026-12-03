@@ -42,12 +42,15 @@ jq '.roles.review = {provider:"claude",model:"claude-haiku-5-5",effort:"high"}' 
   "$MODEL_POLICY_DEFAULT" > "$POLICY_HAIKU_REVIEW"
 SAVED_MODEL_POLICY_DEFAULT="$MODEL_POLICY_DEFAULT"
 SAVED_MODEL_POLICY_FILE="$MODEL_POLICY_FILE"
+SAVED_MODEL_POLICY_DEFAULT_JSON="${MODEL_POLICY_DEFAULT_JSON:-}"
 MODEL_POLICY_DEFAULT="$POLICY_HAIKU_REVIEW"
+MODEL_POLICY_DEFAULT_JSON=""
 MODEL_POLICY_FILE=/dev/null
 assert_true "model policy permits Claude Haiku for the active review role" model_policy_validate_file "$POLICY_HAIKU_REVIEW"
 assert_eq "Claude Haiku review resolves to the Claude backend" \
   'claude:claude-haiku-5-5:high' "$(model_policy identity review)"
 MODEL_POLICY_DEFAULT="$SAVED_MODEL_POLICY_DEFAULT"
+MODEL_POLICY_DEFAULT_JSON="$SAVED_MODEL_POLICY_DEFAULT_JSON"
 MODEL_POLICY_FILE="$SAVED_MODEL_POLICY_FILE"
 rm -f "$POLICY_HAIKU_REVIEW"
 POLICY_SAME_MODEL_REVIEW="$(mktemp)"

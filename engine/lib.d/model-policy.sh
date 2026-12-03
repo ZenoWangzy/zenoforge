@@ -2,7 +2,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/model-routing.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/model-policy-restrictions.sh"
 model_policy_overlay_json() {
   local default_json="$1" overlay_file="$2" mode="${3:-live}"
-  [[ -s "$overlay_file" ]] || overlay_file=/dev/null
+  [[ -r "$overlay_file" ]] || overlay_file=/dev/null
   jq -s --argjson default "$default_json" --arg mode "$mode" '
     ($default) as $default | (.[0] // {}) as $live
     | ($default * $live)
@@ -25,11 +25,35 @@ model_policy_overlay_json() {
         ([]; if index($word) == null then . + [$word] else . end)
   ' "$overlay_file"
 }
+model_policy_stale_work_overlay_json() {
+  local base_json="$1" target_file="$2" mode="${3:-target}" policy work_model
+  policy="$(model_policy_overlay_json "$base_json" <(jq -c '.roles = {work:.roles.work}' "$target_file") "$mode")" || return 1
+  work_model="$(jq -er '.roles.work.model' <<< "$policy")" || return 1
+  jq --arg work_model "$work_model" '
+    .roles |= with_entries(if .value.provider == "codex" and (.value | has("fallback_model")) then .value.fallback_model = $work_model
+      elif .value.provider == "codex" and (.value.fallback_identity | type == "string") then .value.fallback_identity = "codex:" + $work_model + ":" + (.value.fallback_identity | split(":")[2])
+      else . end)
+  ' <<< "$policy"
+}
+model_policy_target_schema_is_stale() {
+  local target_file="$1" engine_file="${2:-}" engine_json target_json engine_schema target_schema shape_missing
+  [[ -n "$engine_file" ]] || engine_file="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/model-policy.default.json"
+  [[ -r "$target_file" && -r "$engine_file" && ! "$target_file" -ef "$engine_file" ]] || return 1
+  engine_json="$(jq -c . "$engine_file" 2>/dev/null)" || return 1
+  target_json="$(jq -c . "$target_file" 2>/dev/null)" || return 1
+  engine_schema="$(jq -r '.schema_version | select(type == "number") // 0' <<< "$engine_json")"
+  target_schema="$(jq -r '.schema_version | select(type == "number") // 0' <<< "$target_json")"
+  [[ "$engine_schema" =~ ^[0-9]+$ && "$target_schema" =~ ^[0-9]+$ ]] || return 1
+  (( target_schema < engine_schema )) && return 0
+  (( target_schema == engine_schema )) || return 1
+  shape_missing="$(jq -nr --argjson engine "$engine_json" --argjson target "$target_json" 'def missing_keys($source; $target): [($source // {} | keys[]) as $key | select((($target // {}) | has($key)) | not)] | length > 0; missing_keys($engine; $target) or missing_keys($engine.roles; $target.roles) or any(($engine.roles // {}) | to_entries[]; missing_keys(.value; $target.roles[.key])) or missing_keys($engine.model_families; $target.model_families) or missing_keys($engine.escalation; $target.escalation) or missing_keys($engine.hand_loop_breaker; $target.hand_loop_breaker)')"
+  [[ "$shape_missing" == true ]]
+}
 
 model_policy_default_json() {
   [[ -n "${MODEL_POLICY_DEFAULT_JSON:-}" ]] && { printf '%s' "$MODEL_POLICY_DEFAULT_JSON"; return 0; }
   local target_default="${MODEL_POLICY_DEFAULT:-}" engine_default="${MODEL_POLICY_ENGINE_DEFAULT:-}"
-  local engine_json target_json engine_schema target_schema
+  local engine_json target_json
   [[ -n "$target_default" ]] || return 1
   if [[ -z "$engine_default" ]]; then
     engine_default="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/model-policy.default.json"
@@ -41,9 +65,7 @@ model_policy_default_json() {
     return 0
   fi
   target_json="$(jq -c . "$target_default" 2>/dev/null)" || return 1
-  engine_schema="$(jq -r '.schema_version | select(type == "number") // 0' <<< "$engine_json")"
-  target_schema="$(jq -r '.schema_version | select(type == "number") // 0' <<< "$target_json")"
-  if [[ "$engine_schema" =~ ^[0-9]+$ && "$target_schema" =~ ^[0-9]+$ ]] && (( target_schema < engine_schema )); then
+  if model_policy_target_schema_is_stale "$target_default" "$engine_default"; then
     model_policy_overlay_json "$engine_json" "$target_default" target
   else
     printf '%s' "$target_json"
@@ -122,9 +144,15 @@ model_policy_validate_file() {
 }
 
 model_policy_effective_live_json() {
-  local default_json
+  local default_json effective_json
   default_json="$(model_policy_default_json)" || return 1
-  model_policy_overlay_json "$default_json" "$1"
+  effective_json="$(model_policy_overlay_json "$default_json" "$1")" || return 1
+  if model_policy_target_schema_is_stale "${MODEL_POLICY_DEFAULT:-}" "${MODEL_POLICY_ENGINE_DEFAULT:-}" && \
+    ! model_policy_validate_json <<< "$effective_json"; then
+    model_policy_stale_work_overlay_json "$default_json" "$1" live
+  else
+    printf '%s' "$effective_json"
+  fi
 }
 
 model_policy_identity_is_allowed() {
