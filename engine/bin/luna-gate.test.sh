@@ -11,7 +11,8 @@ export LUNA_WORKER_SLICE_DIR="$root/no-slice" # cases below must not read the ho
 # Loads the real box_has_room from the file. PSI some is fixed at 32 (the live value that used to block hotfix).
 # LUNA_MIN=0 keeps the first tier out, and age and cpu are set so only the tier under test can admit.
 gate() {
-  local file=$1 d runs="${7:-0}"; d=$(mktemp -d -p "$root")
+  local file=$1 d runs="${7:-0}" backend; d=$(mktemp -d -p "$root")
+  [[ "${file##*/}" == zc ]] && backend=zc || backend=luna
   printf 'MemAvailable: %s kB\n' "$(( $2 * 1024 ))" >"$d/meminfo"
   printf 'some avg10=32 avg60=35 avg300=36 total=1\nfull avg10=%s avg60=4 avg300=4.6 total=1\n' "$3" >"$d/psi"
   grep -Fq 'luna-capacity.sh' "$file" || fail "$(basename "$file") does not source shared capacity admission"
@@ -21,7 +22,7 @@ gate() {
     source "$bin/luna-capacity.sh"
     codex_runs() { echo "$MOCK_RUNS"; }
     cpu_busy() { echo "$CPU_BUSY"; }
-    if box_has_room; then echo admitted; else printf 'refused|%s\n' "${BOX_ROOM_WHY:-}"; fi
+    if box_has_room 0 "$backend"; then echo admitted; else printf 'refused|%s\n' "${BOX_ROOM_WHY:-}"; fi
   )
 }
 # expect <file> <avail_mb> <full> <priority> <age> <cpu> <want>
@@ -48,25 +49,25 @@ for f in "$bin/luna" "$bin/zc"; do
   d="$root/cleanup-$(basename "$f")"; mkdir -p "$d/out"; : >"$d/wait"; : >"$d/out/gate-wait"; ( wait_f="$d/wait"; out="$d/out"; eval "$(awk '/^chain_exit_trap\(\)/,/^}/; /^chain_exit_trap /' "$f")" )
   [[ ! -e "$d/wait" && ! -e "$d/out/gate-wait" ]] || fail "$(basename "$f") did not clear gate markers on exit"
   #            file avail full prio   age  cpu want
-  expect "$f"  4600   2   hotfix   999999 0   admitted # hotfix tier: 3 GB floor, full < 10
-  expect "$f"  4600  12   hotfix   999999 0   refused  # full 12: refused for every tier
+  expect "$f"  4700   2   hotfix   999999 0   admitted # hotfix tier: 3 GB floor, full < 10
+  expect "$f"  4700  12   hotfix   999999 0   refused  # full 12: refused for every tier
   expect "$f"  2500   2   hotfix   999999 0   refused  # hotfix below 3 GB
-  expect "$f"  4200   0   normal   999999 0   admitted # normal tier: measured floor, full < 10
-  expect "$f"  3000   0   normal   999999 0   refused 0 "runs 0/10 avail 3000MB reserve 800MB effective 2200MB full 0" # normal below measured floor
-  expect "$f"  6000   0   normal        0 0   refused 10 "runs 10/10 avail 6000MB reserve 800MB effective 5200MB full 0" # normal at run cap
+  expect "$f"  4864   0   normal   999999 0   admitted # normal tier: measured floor, full < 10
+  expect "$f"  3000   0   normal   999999 0   refused 0 "runs 0/10 avail 3000MB reserve 1536MB effective 1464MB full 0" # normal below measured floor
+  expect "$f"  6000   0   normal        0 0   refused 10 "runs 10/10 avail 6000MB reserve 1536MB effective 4464MB full 0" # normal at run cap
   expect "$f"  3400  12   normal   999999 0   refused  # normal, full 12
   expect "$f"  6000   2   normal   999999 0   admitted # normal tier: cpu under target, full < 10, 5 GB free
   expect "$f"  6000   2   normal   999999 100 refused  # CPU-full with runs below cap
   expect "$f"  6000  12   normal   999999 0   refused  # normal, full 12
-  expect "$f"  4200   0   normal        0 100  admitted # aging tier alone: cpu busy, aged, measured floor
+  expect "$f"  4864   0   normal        0 100  admitted # aging tier alone: cpu busy, aged, measured floor
   expect "$f"  6000  12   normal        0 100  refused  # aging, full 12
   wait_file_case "$f"
 done
 cache_reason_case() (
-  local mem="$root/cache-meminfo" psi="$root/cache-psi" expected="runs 0/10 avail 3000MB reserve 800MB effective 2200MB full 0"
+  local mem="$root/cache-meminfo" psi="$root/cache-psi" expected="runs 0/10 avail 3000MB reserve 2048MB effective 952MB full 0"
   printf 'MemAvailable: 3072000 kB\n' > "$mem"
   printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
-  export LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=101
+  export LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=101 AGENT_WORKER_MEM_HIGH=2G
   source "$bin/luna-capacity.sh"
   codex_runs() { echo 0; }
   cpu_busy() { echo 0; }

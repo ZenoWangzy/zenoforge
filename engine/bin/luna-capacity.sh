@@ -167,6 +167,28 @@ worker_peak_mb() { # <backend|->: prints "<mb> <set|measured|interim|default>"; 
     printf '%s interim\n' "$LUNA_NO_BACKEND_PEAK_MB"
   fi
 }
+luna_memory_cap_mb() {
+  local cap="$1" amount unit
+  [[ "$cap" =~ ^([1-9][0-9]*)([KMGT])$ ]] || return 1
+  amount="${BASH_REMATCH[1]}"
+  unit="${BASH_REMATCH[2]}"
+  case "$unit" in
+    K) printf '%s\n' "$(((amount + 1023) / 1024))" ;;
+    M) printf '%s\n' "$amount" ;;
+    G) printf '%s\n' "$((amount * 1024))" ;;
+    T) printf '%s\n' "$((amount * 1048576))" ;;
+  esac
+}
+luna_admission_peak_mb() {
+  local backend="$1" peak="$2" source="$3" high
+  [[ "$source" == set || "$source" == measured ]] && { printf '%s\n' "$peak"; return 0; }
+  if [[ "$backend" == luna || "$backend" == zc ]]; then
+    high="${LUNA_MEM_HIGH:-1536M}"
+  else
+    high="${AGENT_WORKER_MEM_HIGH:-2G}"
+  fi
+  luna_memory_cap_mb "$high"
+}
 luna_memory_shed_cooldown_active() {
   local at now cooldown="${LUNA_MEMORY_SHED_COOLDOWN_SECONDS:-600}"
   [[ -e "$LUNA_MEMORY_SHED_FILE" ]] || return 1
@@ -261,7 +283,7 @@ slice_cpu_used() { # latest worker CPU average in cores (zf-workers.slice only; 
 }
 BOX_ROOM_WHY=""
 box_has_room() { # optional waiter age in seconds, then the asking backend (luna|zc); shared by bin/luna, bin/zc, and the priority hold
-  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" runs scope_runs avail reserved_avail cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display
+  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" runs scope_runs avail reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display
   BOX_ROOM_WHY=""
   [[ "$age" =~ ^[0-9]+$ ]] || age=0
   runs=$(codex_runs)
@@ -274,11 +296,12 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
   full="$(host_mem_pressure_pct "${LUNA_PROC_PSI_MEMORY:-}")"
   slice=$(slice_room_mb)
   read -r peak peak_source <<< "$(worker_peak_mb "$backend")"
-  if [[ ! "$avail" =~ ^[0-9]+$ || ! "$peak" =~ ^[1-9][0-9]*$ ]]; then
-    BOX_ROOM_WHY="MemAvailable or worker peak unavailable"
+  reserve_peak="$(luna_admission_peak_mb "$backend" "$peak" "$peak_source")" || reserve_peak=""
+  if [[ ! "$avail" =~ ^[0-9]+$ || ! "$peak" =~ ^[1-9][0-9]*$ || ! "$reserve_peak" =~ ^[1-9][0-9]*$ ]]; then
+    BOX_ROOM_WHY="MemAvailable, worker peak, or MemoryHigh unavailable"
     return 1
   fi
-  reserved_avail=$((avail - peak))
+  reserved_avail=$((avail - reserve_peak))
   (( reserved_avail > 0 )) || reserved_avail=0
   if [[ -n "$slice" ]] && (( slice < peak )); then
     BOX_ROOM_WHY="worker slice ${slice}MB left under memory.high < ${peak}MB worker peak backend=${backend:--} source=${peak_source:-default}"
@@ -311,7 +334,7 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
   # Aging skips only the CPU target; memory pressure, availability, and the run cap still apply.
   (( age >= ${LUNA_AGE_ADMIT_SECONDS:-1200} && runs < cap && full < 10 && reserved_avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )) && return 0
   if ! (( runs < cap && full < 10 && reserved_avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )); then
-    BOX_ROOM_WHY="runs $runs/$cap avail ${avail}MB reserve ${peak}MB effective ${reserved_avail}MB full $full"
+    BOX_ROOM_WHY="runs $runs/$cap avail ${avail}MB reserve ${reserve_peak}MB effective ${reserved_avail}MB full $full"
     return 1
   fi
   # The CPU sample takes 2 s: reuse one from the last LUNA_CPU_SAMPLE_TTL seconds. Assigned here, not inside $(...), so the cache outlives the call.
@@ -328,7 +351,7 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
     cpu=$LUNA_CPU_BUSY_VALUE
   fi
   if (( cpu < ${LUNA_CPU_TARGET:-85} )); then return 0; fi
-  BOX_ROOM_WHY="runs $runs/$cap avail ${avail}MB reserve ${peak}MB effective ${reserved_avail}MB full $full cpu ${cpu}/${LUNA_CPU_TARGET:-85}%"
+  BOX_ROOM_WHY="runs $runs/$cap avail ${avail}MB reserve ${reserve_peak}MB effective ${reserved_avail}MB full $full cpu ${cpu}/${LUNA_CPU_TARGET:-85}%"
   return 1
 }
 

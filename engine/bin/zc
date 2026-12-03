@@ -28,6 +28,8 @@ run_cwd="$cwd"; [[ "$run_cwd" == /* ]] || run_cwd="$PWD/$run_cwd"; printf '%s\n'
 # Shared with bin/luna (lib.d/worker-remote-handoff.sh): a remote run exits there; a refusal falls back to the local gate below.
 source "$B/../lib.d/worker-remote-handoff.sh"
 worker_remote_handoff zc "$out" "$key" "$cwd" "$prompt"
+LUNA_MEM_HIGH="${LUNA_MEM_HIGH:-$(source "$B/../config.sh" >/dev/null 2>&1 && zf_worker_mem_cap mem_high)}"
+LUNA_MEM_HIGH="${LUNA_MEM_HIGH:-1536M}"
 source "$B/luna-capacity.sh"
 slots="${LUNA_SLOTS:-$root/tmp/luna-slots}"; mkdir -p "$slots"
 # A run that cannot start yet publishes wait-<prio>-<pid> (prio = LUNA_PRIORITY, pid = this wrapper): the autopilot
@@ -91,7 +93,6 @@ source "${ZF_ENGINE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}/li
 trap 'exit 143' TERM
 trap 'exit 130' INT
 trap 'exit 129' HUP
-mem_high="${LUNA_MEM_HIGH:-$(source "$B/../config.sh" >/dev/null 2>&1 && zf_worker_mem_cap mem_high)}"
 mem_max="${LUNA_MEM_MAX:-$(source "$B/../config.sh" >/dev/null 2>&1 && zf_worker_mem_cap mem_max)}"
 cpu_weight="${AGENT_WORKER_CPU_WEIGHT:-10}"
 if [[ ${ZF_WORKER_REMOTE_INNER:-0} == 1 ]]; then cpu_weight="${ZF_WORKER_REMOTE_CPU_WEIGHT:-20}"

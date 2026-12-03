@@ -21,7 +21,7 @@ export LUNA_PROC_UPTIME="$root/proc/uptime"
 export LUNA_RUNS_HARD_CAP=10 LUNA_MIN=1 LUNA_MAX=10
 export LUNA_ADMIT_AVAIL_MB=3328 LUNA_WORKER_PEAK_MB=1200
 export LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0
-unset LUNA_PRIORITY WORKER_CPU_PER_RUN WORKER_CPU_PER_RUN_EST WORKER_CPU_FLOOR
+unset LUNA_PRIORITY LUNA_MEM_HIGH AGENT_WORKER_MEM_HIGH WORKER_CPU_PER_RUN WORKER_CPU_PER_RUN_EST WORKER_CPU_FLOOR
 mkdir -p "$LUNA_SLOTS"
 source "$engine/bin/luna-capacity.sh"
 
@@ -52,6 +52,19 @@ if box_has_room 0 luna; then
   failures=$((failures + 1))
 else
   printf 'PASS 3344MB available with a 1500MB worker peak refuses an ordinary run\n'
+fi
+
+unset LUNA_WORKER_PEAK_MB
+LUNA_MEM_HIGH=1536M
+printf 'MemAvailable: 4915200 kB\n' > "$root/proc/meminfo"
+if box_has_room 0 luna; then
+  printf 'FAIL a cold start reserves its 1536MB MemoryHigh: admitted at 4800MB\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'reserve 1536MB effective 3264MB'* ]]; then
+  printf 'PASS a cold start reserves its 1536MB MemoryHigh\n'
+else
+  printf 'FAIL a cold start did not reserve MemoryHigh: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
 fi
 
 shed_file="$AGENT_HOME/state/memory-shed.timestamp"
