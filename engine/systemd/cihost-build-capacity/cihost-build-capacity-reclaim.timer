@@ -1,0 +1,10 @@
+[Unit]
+Description=Check build disk capacity every fifteen minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=15min
+Unit=cihost-build-capacity-reclaim.service
+
+[Install]
+WantedBy=timers.target
