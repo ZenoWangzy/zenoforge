@@ -29,6 +29,35 @@ roadmap_placement_record_read() {
     | select(.next_step == "parent" or .next_step == "milestone" or .next_step == "")' "$file"
 }
 
+roadmap_placement_records_prune() {
+  local dir="${ZF_ROADMAP_PLACEMENT_DIR:-${AGENT_HOME:-${TMPDIR:-/tmp}}/night}" file number record now cutoff lock_fd
+  [[ -d "$dir" ]] || return 0
+  now="$(date +%s)" || return 1
+  cutoff=$((now - 90 * 24 * 60 * 60))
+  for file in "$dir"/roadmap-placement-*.json; do
+    [[ -f "$file" && -r "$file" ]] || continue
+    number="${file##*/roadmap-placement-}"
+    number="${number%.json}"
+    [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
+    if ! exec {lock_fd}>"$file.lock" 2>/dev/null; then continue; fi
+    if flock -n "$lock_fd"; then
+      record="$(roadmap_placement_record_read "$number" 2>/dev/null)" || record=""
+      if [[ -n "$record" ]] && jq -e --argjson issue "$number" --argjson cutoff "$cutoff" '
+        .issue == $issue
+        and .parent.status == "complete"
+        and .milestone.status == "complete"
+        and (if (.updated_at | type) == "number" then
+          .updated_at > 0 and .updated_at == (.updated_at | floor) and .updated_at <= $cutoff
+        else false end)
+      ' <<< "$record" >/dev/null 2>&1; then
+        rm -- "$file" || { flock -u "$lock_fd" || true; exec {lock_fd}>&-; return 1; }
+      fi
+      flock -u "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+    fi
+    exec {lock_fd}>&-
+  done
+}
+
 roadmap_placement_record_write() {
   local number="$1" parent="$2" parent_status="$3" milestone="$4" milestone_status="$5" next_step="$6" status="$7"
   local file tmp
@@ -53,6 +82,7 @@ roadmap_place_issue() (
   mkdir -p -- "${placement_file%/*}" || return 1
   exec {placement_fd}>"$placement_file.lock" || return 1
   flock -x "$placement_fd" || return 1
+  roadmap_placement_records_prune || return 1
   tree="$(cat -- "$cache_file")" || return 1
   roadmap_tree_is_valid "$tree" || return 1
   flat="$(roadmap_flatten "$tree")" || return 1
