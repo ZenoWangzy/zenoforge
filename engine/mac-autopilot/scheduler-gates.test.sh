@@ -3545,7 +3545,7 @@ REPO="$retire_repo_saved"
 priority_admission_case
 priority_memory_case
 rm -f "$LUNA_SLOTS"/wait-*
-units '{"units":[{"id":"issue-9","stage":"review-pending","history":[]},{"id":"issue-opt","lane":"pr","stage":"review-pending","history":[]},{"id":"issue-hp","hotpatch":true,"stage":"review-pending","history":[]}]}'
+units '{"units":[{"id":"issue-9","lane":"pr","stage":"review-pending","history":[]},{"id":"issue-opt","lane":"pr","legacy_direct_main":true,"stage":"review-pending","history":[]},{"id":"issue-hp","hotpatch":true,"stage":"review-pending","history":[]}]}'
 priority_gate_cpu_busy_real="$(declare -f cpu_busy)"
 priority_gate_meminfo="$fixture/priority-gate-meminfo"; priority_gate_psi="$fixture/priority-gate-psi"
 printf 'MemAvailable: 6291456 kB\n' > "$priority_gate_meminfo"
@@ -3574,6 +3574,8 @@ room_for issue-opt implement "" true false && fail 'an opt dispatch was admitted
 room_for issue-hp review || fail 'a hotpatch dispatch was held behind another hotfix waiter'
 grep -q 'skip dispatch unit=issue-opt priority=opt (higher-priority run waiting at luna/zc gate: wait-hotfix-' "$A/scheduler.log" \
   || fail 'the hotfix hold of opt work left no record in scheduler.log'
+set_unit issue-opt '.pr=123'
+room_for issue-opt implement "" true false || fail 'a migrated unit kept opt priority after publishing its PR'
 rm -f "$LUNA_SLOTS/wait-hotfix-$$"
 room_for issue-9 review || fail 'dispatch did not resume after the wait file went away'
 : > "$LUNA_SLOTS/wait-normal-$$"
