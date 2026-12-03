@@ -1,3 +1,4 @@
 {
-  "engine/bin/worker": ["engine/bin/worker.test.sh", "engine/bin/worker-rounds.test.sh"]
+  "engine/bin/worker": ["engine/bin/worker.test.sh", "engine/bin/worker-rounds.test.sh"],
+  "engine/bin/worker-model-fallback-cases.sh": ["engine/bin/worker.test.sh"]
 }
