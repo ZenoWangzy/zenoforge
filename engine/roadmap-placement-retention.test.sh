@@ -4,7 +4,6 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 test_tmp="$TMPDIR/roadmap-placement-retention"
 mkdir -p "$test_tmp" "$AGENT_HOME/night"
-trap 'rm -rf -- "$test_tmp"' EXIT
 
 assert_eq() {
   local name="$1" expected="$2" actual="$3"
