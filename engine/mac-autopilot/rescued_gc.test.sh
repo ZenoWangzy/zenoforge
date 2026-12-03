@@ -19,6 +19,7 @@ mk() {
 }
 sha() { git -C "$f/repo" rev-parse "refs/heads/$1"; }
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+audit_stamp() { date -u -d "@$1" +%Y%m%dT%H%M%SZ; }
 mk main $old
 for b in rescued/issue-10-x rescued/issue-20-y rescued/issue-99-gone rescued/advisor-old rescued/tree rescued/reject-me backup/pre-cleanup-1 salvage/s1 train/t1 backup/open-pr feat/merged feat/fresh-closed feat/moved feat/no-pr; do mk "$b" $old; done
 mk rescued/advisor-new $((now - 3600))
@@ -54,6 +55,12 @@ rc=0; GH_FAIL=1 run_gc >/dev/null || rc=$?
 grep -q 'BRANCH-GC-FAILED' "$alerts" || fail 'GitHub lookup failure raised no alert'
 : > "$alerts"
 
+cutoff=$((now - 365 * 86400))
+old_row="$(audit_stamp "$((cutoff - 1))") deleted seeded/old $(printf '%040d' 1) reason=seed archive=refs/vecta-rescue/archived/seeded/old-000000000001"
+cutoff_row="$(audit_stamp "$cutoff") deleted seeded/cutoff $(printf '%040d' 2) reason=seed archive=refs/vecta-rescue/archived/seeded/cutoff-000000000002"
+recent_row="$(audit_stamp "$((now - 86400))") deleted seeded/recent $(printf '%040d' 3) reason=seed archive=refs/vecta-rescue/archived/seeded/recent-000000000003"
+printf '%s\n' "$old_row" "$cutoff_row" "$recent_row" > "$f/gc.log"
+
 git -C "$f/repo" push -q origin "$(sha main)":refs/vecta-rescue/archived/tree
 tree_ref="refs/vecta-rescue/archived/rescued/tree-$(sha rescued/tree | cut -c1-12)"
 cleanup_ref="refs/vecta-rescue/archived/backup/pre-cleanup-1-$(sha backup/pre-cleanup-1 | cut -c1-12)"
@@ -71,6 +78,12 @@ grep -q 'BRANCH-GC-FAILED.*rescued/reject-me' "$alerts" || fail 'rejected archiv
 [[ "$(git -C "$f/origin.git" rev-parse "$tree_ref")" == "$(echo $tips | cut -d' ' -f1)" ]] || fail 'collision: unique archive ref does not hold the branch tip'
 [[ "$(git -C "$f/origin.git" rev-parse "$cleanup_ref")" == "$(echo $tips | cut -d' ' -f2)" ]] || fail 'stale unique archive ref was not forced to the branch tip'
 [[ "$(git -C "$f/origin.git" rev-parse refs/vecta-rescue/archived/tree)" == "$(sha main)" ]] || fail 'older archive ref was touched'
+! grep -Fxq "$old_row" "$f/gc.log" || fail 'audit row older than the exact 365-day cutoff was retained'
+grep -Fxq "$cutoff_row" "$f/gc.log" || fail 'audit row at the exact 365-day cutoff was pruned'
+grep -Fxq "$recent_row" "$f/gc.log" || fail 'recent audit row was pruned'
+issue10_sha="$(sha rescued/issue-10-x)"
+expected_result="$(audit_stamp "$now") deleted rescued/issue-10-x $issue10_sha reason=closed-issue-10 archive=refs/vecta-rescue/archived/rescued/issue-10-x-${issue10_sha:0:12}"
+grep -Fxq "$expected_result" "$f/gc.log" || fail 'new deletion result did not preserve the UTC timestamp and audit row format'
 grep -q "deleted rescued/issue-10-x .* reason=closed-issue-10" "$f/gc.log" || fail 'closed-issue deletion not logged'
 grep -q "deleted rescued/advisor-old .* reason=rescued-older-14d" "$f/gc.log" || fail 'aged rescued deletion not logged'
 grep -q "deleted feat/merged .* reason=pr-closed-older-7d" "$f/gc.log" || fail 'closed PR head deletion not logged'
