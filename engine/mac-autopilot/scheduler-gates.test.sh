@@ -2352,7 +2352,7 @@ gate_task='你是 the product 流水线的实现 subagent，处理 issue #42：x
 gate_task_single="$gate_task"
 gate_units() { # extra-ledger-json → 覆盖 UNITS：issue-42（正文带 Blocked by #43）+ 传入的额外单元
   jq -cn --arg task "$gate_task" --argjson extra "${1:-[]}" \
-    '{units:([{id:"issue-42",issue:42,lane:"direct-main",branch:"agent/auto-issue-42",stage:"implement-pending",task:$task,history:[]}] + $extra)}'
+    '{units:([{id:"issue-42",issue:42,lane:"pr",branch:"agent/issue-42",stage:"implement-pending",task:$task,history:[]}] + $extra)}'
 }
 gate_gh() { # state —— graphql 桩：按查询里的 issue 号逐行回答 state，分别记录本单与前置
   local n labels="${BODY_GATE_LABELS:-bug}"
