@@ -110,7 +110,7 @@ make_swap_fixture() {
     "$CF_AGENT/engine-versions/old/engine" "$CF_AGENT/engine-versions/$candidate_sha/engine" \
     "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot" \
     "$CF_SUP/autopi-versions/old/engine/mac-autopilot" \
-    "$CF_SUP/autopi-versions/candidate/engine/mac-autopilot"
+    "$CF_SUP/autopi-versions/$candidate_sha/engine/mac-autopilot"
   cp "$here/mac-autopilot/engine-canary.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/"
   cp "$here/mac-autopilot/config-reconcile.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/"
   cp "$here/mac-autopilot/runtime-env.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/"
@@ -127,7 +127,7 @@ case "${1:-}" in
     printf 'converge\n' >> "$AGENT_HOME/hook.calls"
     ln -sfn "$AGENT_HOME/engine-versions/$ZF_BUILD_ENGINE/engine" "$AGENT_HOME/.engine-live.$$"
     mv -Tf "$AGENT_HOME/.engine-live.$$" "$AGENT_HOME/engine-live"
-    ln -sfn "$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-versions/candidate/engine/mac-autopilot" \
+    ln -sfn "$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-versions/$ZF_BUILD_ENGINE/engine/mac-autopilot" \
       "$MAC_AUTOPILOT_SUPERVISOR_DIR/.autopi-live.$$"
     mv -Tf "$MAC_AUTOPILOT_SUPERVISOR_DIR/.autopi-live.$$" "$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-live"
     ;;
@@ -159,14 +159,12 @@ canary() {
 }
 
 slow_tick() {
-  local tick_at
-  tick_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   canary tick-begin
   if [[ -n "${1:-}" ]]; then
-    printf '[%s] %s\n' "$tick_at" "$1" >> "$CF_RUNTIME/scheduler.log"
+    printf '[2026-11-02T00:00:00Z] %s\n' "$1" >> "$CF_RUNTIME/scheduler.log"
     printf '%s\n' "$1" >> "$CF_RUNTIME/loop.out"
   fi
-  printf '[%s] tick done units=0\n' "$tick_at" >> "$CF_RUNTIME/scheduler.log"
+  printf '[2026-11-02T00:00:01Z] tick done units=0\n' >> "$CF_RUNTIME/scheduler.log"
   canary tick-complete
 }
 

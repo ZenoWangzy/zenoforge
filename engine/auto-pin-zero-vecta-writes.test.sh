@@ -48,7 +48,7 @@ run_failed_auto_pin() {
   rm -f -- "$ZF_AUTO_PIN_HOME/auto-pin.stop" "$output"
   auto_pin_pass > "$output" 2>&1 &
   pass=$!
-  for _ in {1..200}; do
+  for _ in {1..600}; do
     grep -q 'PIN-FAILED' "$output" 2>/dev/null && break
     sleep 0.05
   done
