@@ -594,7 +594,7 @@ if [[ "$MONITOR_INITIALIZED" == true ]]; then
       fi
       # KILL/BLOCK 必须大小写敏感：小写的 blocked/unblocked/no-kill 是常规行，不是事故（#266 #314 #320）。
       printf '%s\n' "$line" | grep -Eiq 'SLOW|orphan-recover|budget|merge-revert|error' || printf '%s\n' "$line" | grep -Eq 'KILL|BLOCK' || continue
-      clean_line="$(printf '%s\n' "$line" | sed -E 's/^\[[^]]+\][[:space:]]*//' | tr '\t\r\n' '   ')"
+      clean_line="$(printf '%s' "$line" | sed -E 's/^\[[^]]+\][[:space:]]*//' | tr '\t\r\n' '   ')"
       sev=medium
       { printf '%s\n' "$clean_line" | grep -Eq 'KILL|BLOCK' || printf '%s\n' "$clean_line" | grep -Eiq 'merge-revert|error'; } && sev=high
       if printf '%s\n' "$clean_line" | grep -Eiq 'merge-reverted'; then
@@ -848,9 +848,15 @@ fi
 for item in "${events[@]}"; do
   IFS=$'\t' read -r sev raw summary evidence <<<"$item"
   h="$(printf '%s' "$raw" | shasum -a 256 | awk '{print $1}')"
+  legacy_h=""
+  if [[ "$raw" == scheduler:* ]]; then legacy_h="$(printf '%s ' "$raw" | shasum -a 256 | awk '{print $1}')"; fi
   # prev/count/event_id 一次读出；逐字段读会把整个（MB 级）状态各解析一遍。
-  sig_info="$(jq -r --arg h "$h" '(.signatures[$h] // {}) as $s | [($s.last // 0 | tostring), ($s.count // 0 | tostring), ($s.event_id // "")] | @tsv' <<<"$STATE_JSON" 2>/dev/null || true)"
-  IFS=$'\t' read -r prev count event_id <<<"$sig_info"
+  sig_info="$(jq -r --arg h "$h" --arg legacy "$legacy_h" '
+    (if .signatures[$h] != null then $h elif $legacy != "" and .signatures[$legacy] != null then $legacy else $h end) as $key
+    | (.signatures[$key] // {}) as $s
+    | [$key, ($s.last // 0 | tostring), ($s.count // 0 | tostring), ($s.event_id // "")] | @tsv' <<<"$STATE_JSON" 2>/dev/null || true)"
+  IFS=$'\t' read -r signature_h prev count event_id <<<"$sig_info"
+  [[ "$signature_h" =~ ^[0-9a-f]{64}$ ]] && h="$signature_h"
   [[ "$prev" =~ ^[0-9]+$ ]] || prev=0
   [[ "$count" =~ ^[0-9]+$ ]] || count=0
   if [[ "$raw" == worker-died\ * ]] && worker_died_run_seen "$raw"; then continue
