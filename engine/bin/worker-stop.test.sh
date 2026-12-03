@@ -5,8 +5,45 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 fail() { echo "FAIL $1"; exit 1; }
 rc=0; "$here/worker-stop" >/dev/null || rc=$?; [[ $rc == 64 ]] || fail 'no key must exit 64'
+(
+  export WORKER_SCRATCH_ROOT="$test_env_root/stop-markers" ZF_WORKER_STOP_QUIET=0
+  marker="$WORKER_SCRATCH_ROOT/luna/marker/stopped-by"
+  mkdir -p "${marker%/*}"
+  systemctl() {
+    case "$*" in
+      *--all*) printf 'luna-marker-123.scope loaded active running\n' ;;
+      *' stop '*) cp "$WORKER_SCRATCH_ROOT/luna/marker/stopped-by" "$WORKER_SCRATCH_ROOT/marker-at-stop" ;;
+    esac
+  }
+  sleep() { :; }
+  export -f systemctl sleep
+
+  ZF_STOP_BY=supervisor-test ZF_STOP_REASON='CI green; ending local wait' "$here/worker-stop" marker >/dev/null || fail 'stop with reason failed'
+  [[ -s "$marker" ]] || fail 'stop did not write a marker'
+  text="$(cat "$marker")"
+  [[ "$text" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z[[:space:]] ]] || fail 'stop marker has no UTC timestamp'
+  [[ "$text" == *supervisor-test* && "$text" == *'CI green; ending local wait'* ]] || fail 'stop marker omitted the caller or reason'
+  cmp -s "$marker" "$WORKER_SCRATCH_ROOT/marker-at-stop" || fail 'stop marker was not written before signalling the scope'
+
+  printf 'old stop reason\n' > "$marker"
+  touch -d '2 minutes ago' "$marker"
+  "$here/worker-stop" marker >/dev/null || fail 'stop with an old marker failed'
+  text="$(cat "$marker")"
+  [[ "$text" != *'old stop reason'* && "$text" == *'no reason given'* ]] || fail 'old stop marker was not replaced with the default reason'
+  caller_pattern="by=.+ pid=$BASHPID reason=no reason given"
+  [[ "$text" =~ $caller_pattern ]] || fail 'default stop caller omitted the parent process name or pid'
+  cmp -s "$marker" "$WORKER_SCRATCH_ROOT/marker-at-stop" || fail 'old stop marker was not replaced before signalling the scope'
+
+  printf 'memory shed: preserving the original caller and reason\n' > "$WORKER_SCRATCH_ROOT/expected-marker"
+  cp "$WORKER_SCRATCH_ROOT/expected-marker" "$marker"
+  touch -d '30 seconds ago' "$marker"
+  ZF_STOP_BY=supervisor-test ZF_STOP_REASON='another reason' "$here/worker-stop" marker >/dev/null || fail 'stop with a fresh marker failed'
+  cmp -s "$marker" "$WORKER_SCRATCH_ROOT/expected-marker" || fail 'stop replaced a marker younger than 60 seconds'
+  cmp -s "$marker" "$WORKER_SCRATCH_ROOT/marker-at-stop" || fail 'fresh stop marker changed after signalling the scope'
+  echo 'PASS worker-stop: reason recorded before signals, old marker replaced, fresh marker preserved'
+)
 # The scope cases need a user systemd manager; a CI container has none.
-systemd-run --user --scope --quiet true 2>/dev/null || { echo 'PASS usage only (no user systemd manager here: scope cases skipped)'; exit 0; }
+systemd-run --user --scope --quiet true 2>/dev/null || { echo 'PASS usage and stop markers (no user systemd manager here: scope cases skipped)'; exit 0; }
 T="$(mktemp -d)"; tag="wstest$$"
 cleanup() { systemctl --user stop "luna-$tag-1-$$.scope" "luna-$tag-1-more-$$.scope" >/dev/null 2>&1 || true; [[ -z ${stray:-} ]] || pkill -g "$stray" 2>/dev/null || true; rm -rf -- "$T" "$test_env_root"; }
 trap cleanup EXIT
