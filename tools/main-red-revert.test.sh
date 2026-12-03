@@ -48,6 +48,10 @@ if [[ "$1 $2" == "run view" ]]; then
   [[ -f $RUN_LOGS/$3 ]] && cat "$RUN_LOGS/$3"
   exit 0
 fi
+if [[ "$1 $2" == "run rerun" ]]; then
+  printf 'run rerun %s\n' "$3" >>"$RERUN_LOG"
+  exit 0
+fi
 [[ "$1 $2" == "run list" ]] || { echo "fake gh: unexpected $*" >&2; exit 1; }
 cat "$RUNS_JSON"
 GH
@@ -63,7 +67,8 @@ case_dir() { # <name>: fresh bare origin and a clone to run the script in
   git -C "$d/work" checkout -q -B main
   mkdir -p "$d/logs"
   bare=$d/origin.git work=$d/work
-  export RUNS_JSON=$d/runs.json RUN_LOGS=$d/logs PR_FIXTURE=$d/pr.txt ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
+  export RUNS_JSON=$d/runs.json RUN_LOGS=$d/logs RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
+  : >"$RERUN_LOG"
   printf '[]\n' >"$ISSUES_JSON"
 }
 put() { # <file> <content> <subject> -> pushes one commit to origin main, prints its sha
@@ -73,12 +78,13 @@ put() { # <file> <content> <subject> -> pushes one commit to origin main, prints
   git -C "$work" push -q origin HEAD:main
   git -C "$work" rev-parse HEAD
 }
-runs() { # <sha:status:conclusion:id>..., oldest first; written newest first, as gh prints them
-  local items=() a sha st cc id i=0
+runs() { # <sha:status:conclusion:id:attempt>..., oldest first; written newest first, as gh prints them
+  local items=() a sha st cc id attempt i=0
   for a in "$@"; do
-    IFS=: read -r sha st cc id <<<"$a"
+    IFS=: read -r sha st cc id attempt <<<"$a"
+    attempt=${attempt:-1}
     i=$((i + 1))
-    items=("{\"headSha\":\"$sha\",\"status\":\"$st\",\"conclusion\":\"$cc\",\"databaseId\":$id,\"createdAt\":\"2026-11-19T00:00:$(printf %02d "$i")Z\"}" "${items[@]}")
+    items=("{\"headSha\":\"$sha\",\"status\":\"$st\",\"conclusion\":\"$cc\",\"databaseId\":$id,\"attempt\":$attempt,\"createdAt\":\"2026-11-19T00:00:$(printf %02d "$i")Z\"}" "${items[@]}")
   done
   (IFS=,; printf '[%s]\n' "${items[*]}") >"$RUNS_JSON"
 }
@@ -125,6 +131,8 @@ no_conflict_alert() { ! alert_has MAIN-RED-REVERT-CONFLICT; }
 no_alerts() { [[ ! -f $ZF_ALERTS_FILE ]]; }
 subject_is() { [[ $(git -C "$bare" log -1 --format=%s main) == "$1" ]]; }
 alert_count_is() { [[ $(wc -l <"$ZF_ALERTS_FILE") -eq $1 ]]; }
+rerun_count_is() { [[ $(grep -Fxc "run rerun $1" "$RERUN_LOG" || true) -eq $2 ]]; }
+not_decided() { [[ ! -f $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] || ! grep -Fxq "$1" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"; }
 issue_count_is() { [[ $(jq 'length' "$ISSUES_JSON") -eq $1 ]]; }
 issue_has_label() { jq -e --arg label "$1" 'any(.[0].labels[]; . == $label)' "$ISSUES_JSON" >/dev/null; }
 issue_body_contains() { jq -e --arg expected "$1" 'any(.[]; .body | contains($expected))' "$ISSUES_JSON" >/dev/null; }
@@ -157,18 +165,70 @@ check "(b) exit 0" exit_is 0
 check "(b) older red commit reverted" origin_file_is a.txt good
 check "(b) newer red commit kept" origin_file_is b.txt bad
 
-# (c) a cancelled run between green and the failure: nothing pushed, no culprit
+# (c) a cancelled parent run is rerun once and attribution waits for its verdict
 case_dir c
-g=$(put a.txt good green); n=$(put notes.txt docs "run cancelled before merged PR")
+g=$(put a.txt good green); put notes.txt docs "run cancelled before merged PR" >/dev/null
 m=$(put events.txt merged 'Merge pull request #2342 from test/factory-events')
 b=$(put a.txt bad "post-merge red")
-runs "$g:completed:success:1" "$n:completed:cancelled:2" "$m:completed:cancelled:3" "$b:completed:failure:4"
+runs "$g:completed:success:1" "$m:completed:cancelled:3:1" "$b:completed:failure:4"
 run
 check "(c) exit 0" exit_is 0
-check "(c) nothing pushed" head_is "$b"
-check "(c) marks the red head decided" grep -Fxq "$b" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
-check "(c) one alert names the red SHA and cancelled candidate" grep -Fq "red run $b was not reverted: commit ${n:0:7} has no usable completed run (completed cancelled)" "$ZF_ALERTS_FILE"
-check "(c) writes one head-watch alert" alert_count_is 1
+check "(c) asks GitHub once to rerun the cancelled parent run" rerun_count_is 3 1
+check "(c) logs one MAIN-RED-RERUN line naming the run and commit" test "$(grep -Fc "MAIN-RED-RERUN test/zenoforge main run 3 commit $m" <<<"$out" || true)" -eq 1
+check "(c) records the rerun run ID and attempt" grep -Fxq '3 1' "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.reruns"
+check "(c) leaves the red SHA undecided" not_decided "$b"
+run
+check "(c) ignores the original cancelled attempt after requesting its rerun" no_output MAIN-RED-NO-CULPRIT
+check "(c) does not request a second rerun for the original attempt" rerun_count_is 3 1
+check "(c) keeps the red SHA undecided while waiting for a new attempt" not_decided "$b"
+runs "$g:completed:success:1" "$m:in_progress::3:2" "$b:completed:failure:4"
+run
+check "(c) does not request a second rerun while it is in progress" rerun_count_is 3 1
+check "(c) still leaves the red SHA undecided while waiting" not_decided "$b"
+check "(c) waits without reporting no culprit" no_output MAIN-RED-NO-CULPRIT
+runs "$g:completed:success:1" "$m:completed:success:3:2" "$b:completed:failure:4"
+run
+check "(c) attributes the red commit after the parent rerun passes" origin_file_is a.txt good
+check "(c) writes the automatic revert alert" alert_has MAIN-CI-AUTO-REVERT
+
+case_dir cb
+g=$(put a.txt good green); candidate=$(put a.txt bad "cancelled candidate"); b=$(put b.txt latest "red main")
+runs "$g:completed:success:1" "$candidate:completed:cancelled:2:1" "$b:completed:failure:3"
+run
+check "(cb) requests the cancelled candidate rerun" rerun_count_is 2 1
+check "(cb) does not decide the red head before the rerun" not_decided "$b"
+runs "$g:completed:success:1" "$candidate:completed:failure:2:2" "$b:completed:failure:3"
+run
+check "(cb) reverts the candidate when its parent is green" origin_file_is a.txt good
+check "(cb) keeps the later red commit" origin_file_is b.txt latest
+
+case_dir cc
+g=$(put a.txt good green); candidate=$(put notes.txt cancelled "cancelled candidate"); b=$(put b.txt red "red main")
+runs "$g:completed:success:1" "$candidate:completed:cancelled:2:1" "$b:completed:failure:3"
+run
+runs "$g:completed:success:1" "$candidate:completed:cancelled:2:2" "$b:completed:failure:3"
+run
+check "(cc) keeps MAIN-RED-NO-CULPRIT after the rerun is cancelled again" grep -Fq "MAIN-RED-NO-CULPRIT test/zenoforge main red run $b was not reverted: commit ${candidate:0:7} has no usable completed run (completed cancelled)" <<<"$out"
+check "(cc) decides the red SHA after the rerun is cancelled again" grep -Fxq "$b" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+check "(cc) does not request a third attempt" rerun_count_is 2 1
+
+case_dir cd
+parent=$(put a.txt common "red parent")
+candidate=$(put notes.txt cancelled "cancelled candidate")
+for ((i = 1; i <= 29; i++)); do put "filler-$i.txt" filler "filler $i" >/dev/null; done
+b=$(put b.txt new "red descendant")
+runs "$parent:completed:failure:1" "$candidate:completed:cancelled:2:1" "$b:completed:failure:3"
+failed_files 1 engine/common.test.sh
+failed_files 3 engine/common.test.sh
+run
+check "(cd) requests the cancelled candidate rerun" rerun_count_is 2 1
+runs "$parent:completed:failure:1" "$candidate:completed:failure:2:2" "$b:completed:failure:3"
+failed_files 1 engine/common.test.sh
+failed_files 2 engine/common.test.sh
+failed_files 3 engine/common.test.sh engine/new.test.sh
+run
+check "(cd) keeps scanning when the rerun is red under a red parent" origin_file_absent b.txt
+check "(cd) reverts the later commit that added a failing file" subject_is 'Revert "red descendant"'
 
 # (j) a candidate run still in progress: nothing decided; once it completes, the next run reverts the culprit
 case_dir j
