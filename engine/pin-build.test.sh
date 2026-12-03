@@ -12,7 +12,8 @@ engine_repo="$tmp/engine-repo"
 snapshot="$tmp/snapshot"
 agent="$tmp/agent"
 old_engine="$agent/engine-versions/live/engine"
-mkdir -p "$engine_repo/engine" "$snapshot/build/pack/scripts/agent" \
+mkdir -p "$engine_repo/engine" "$engine_repo/.agents/skills/code-review" \
+  "$engine_repo/.agents/skills/web-advisor-provider" "$snapshot/build/pack/scripts/agent" \
   "$snapshot/skills/code-review" "$snapshot/skills/web-advisor-provider" "$old_engine" \
   "$agent"
 printf '{}\n' > "$snapshot/config.json"
@@ -21,12 +22,17 @@ printf '# Layout\nZF_CI_RUNNER_PREFIX="deploy-ci"\n# Identity and host literals\
 printf 'skill\n' > "$snapshot/skills/code-review/SKILL.md"
 printf 'skill\n' > "$snapshot/skills/web-advisor-provider/SKILL.md"
 printf 'export {}\n' > "$snapshot/skills/web-advisor-provider/ask.cjs"
-cp "$here/engine-sync.sh" "$here/pin-build.sh" "$here/ci-target-config.mjs" "$here/pack-dir.mjs" "$engine_repo/engine/"
+cp "$here/engine-sync.sh" "$here/pin-build.sh" "$here/engine-pin.sh" \
+  "$here/ci-target-config.mjs" "$here/pack-dir.mjs" "$engine_repo/engine/"
+cp -a "$here/publish-preflight" "$engine_repo/engine/"
+printf 'name: code-review\n' > "$engine_repo/.agents/skills/code-review/SKILL.md"
+printf 'name: web-advisor-provider\n' > "$engine_repo/.agents/skills/web-advisor-provider/SKILL.md"
+printf 'module.exports = {}\n' > "$engine_repo/.agents/skills/web-advisor-provider/ask.cjs"
 chmod +x "$engine_repo/engine/engine-sync.sh" "$engine_repo/engine/pin-build.sh"
 git -C "$engine_repo" init -q --initial-branch=main
 git -C "$engine_repo" config user.name 'pin build fixture'
 git -C "$engine_repo" config user.email 'pin-build@example.invalid'
-git -C "$engine_repo" add engine
+git -C "$engine_repo" add engine .agents/skills
 git -C "$engine_repo" commit -qm initial
 engine_sha=$(git -C "$engine_repo" rev-parse HEAD)
 printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha" > "$snapshot/build.json"
@@ -62,9 +68,10 @@ if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
 fi
 [[ "$(readlink -e "$agent/engine-live")" != "$old_engine" ]] || { echo 'FAIL: unit values did not allow the engine flip' >&2; exit 1; }
 printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
-printf '# Layout\nZF_CI_RUNNER_PREFIX="deploy-ci"\nZF_CI_SUITES_LANE="deploy-suites"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
+printf '# Layout\nZF_CI_RUNNER_PREFIX="target-ci"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
+printf 'ZF_CI_RUNNER_PREFIX=deploy-ci\nZF_CI_SUITES_LANE=deploy-suites\n' > "$engine_repo/engine/deploy.env"
 printf 'revision two\n' > "$engine_repo/engine/revision"
-git -C "$engine_repo" add engine/revision
+git -C "$engine_repo" add engine/revision engine/deploy.env
 git -C "$engine_repo" commit -qm 'fixture revision two'
 engine_sha=$(git -C "$engine_repo" rev-parse HEAD)
 printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha" > "$snapshot/build.json"

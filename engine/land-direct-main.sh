@@ -1258,12 +1258,11 @@ land_engine_pin_preflight() {
   local base="$1" head="$2" key="$1:$2"
   [[ "$key" != "$land_pin_preflight_verified_key" ]] || return 0
   land_pin_preflight_verified_key="$key"
-  local changed_path touched=0
+  local engine_repo="$repo_root" engine_sha="$head" changed_path touched=0
   while IFS= read -r changed_path; do
     case "$changed_path" in engine/*|.agents/skills/*|tools/pin-vecta.sh) touched=1; break ;; esac
-  done < <(git diff --name-only --no-renames "$base...$head")
+  done < <(git -C "$engine_repo" diff --name-only --no-renames "$base...$head")
   ((touched == 1)) || return 0
-  local engine_repo="$repo_root" engine_sha="$head"
   local timeout_seconds="${ZF_LAND_PIN_PREFLIGHT_TIMEOUT_SECONDS:-600}" out_root started_ms elapsed_ms status runner_cmd
   git -C "$engine_repo" cat-file -e "$engine_sha^{commit}" 2>/dev/null || {
     echo "land-direct-main: refusing push: engine release commit is unavailable: $engine_sha" >&2

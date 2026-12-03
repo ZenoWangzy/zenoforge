@@ -10,7 +10,7 @@ mkdir -p "$tmp/bin"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 [[ "$1 $2" == 'pr list' ]] || exit 1
-printf '[]\n'
+[[ ! -f ${PR_FIXTURE:-} ]] || cat "$PR_FIXTURE"
 GH
 chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"

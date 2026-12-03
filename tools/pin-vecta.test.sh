@@ -5,6 +5,11 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../engine" && pwd -P)/test-en
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 engine_dir=$(cd -- "$script_dir/../engine" && pwd -P)
 tmp="$test_env_root/pin-vecta"
+cleanup_pin_vecta_test() {
+  chmod -R u+w -- "$tmp" 2>/dev/null || :
+  test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
+}
+trap cleanup_pin_vecta_test EXIT
 engine_repo="$tmp/engine"
 agent="$tmp/agent"
 state="$tmp/state"

@@ -9,7 +9,7 @@ state="$fixture/state"
 agent="$fixture/agent"
 live="$agent/engine-live"
 capture_root="$fixture/version"
-mkdir -p "$fixture/bin" "$fixture/tmp" "$engine_repo" "$agent/engine-versions" "$capture_root"
+mkdir -p "$fixture/bin" "$fixture/tmp" "$engine_repo" "$state" "$agent/engine-versions" "$capture_root"
 export TMPDIR="$fixture/tmp" PATH="$fixture/bin:$PATH"
 test_env_prior_exit=$(trap -p EXIT)
 cleanup_fixture() {
