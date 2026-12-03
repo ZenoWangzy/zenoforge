@@ -2,6 +2,10 @@
 # Dispatch build operations to the target repository's configured hook.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+engine_sync_build_sha() {
+  [[ -r "$1" ]] || return 0
+  sed -nE 's/^(zenoforge_sha|engine_sha)=([0-9a-f]{40})$/\2/p' "$1" | sort -u
+}
 engine_sync_rollback() {
   local selected_sha="$1" agent_home="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
   local live_link="${ZF_ENGINE_LIVE:-$agent_home/engine-live}" engine_versions="$agent_home/engine-versions"
@@ -17,7 +21,7 @@ engine_sync_rollback() {
   }
   old_version_dir=$(dirname -- "$live_engine_dir")
   old_id=$(basename -- "$old_version_dir")
-  old_sha=$(sed -nE 's/^(zenoforge_sha|engine_sha)=([0-9a-f]{40})$/\2/p' "$old_version_dir/BUILD-INFO" 2>/dev/null | sort -u)
+  old_sha=$(engine_sync_build_sha "$old_version_dir/BUILD-INFO" 2>/dev/null || true)
   [[ "$old_sha" =~ ^[0-9a-f]{40}$ ]] || {
     printf 'engine-sync: rollback refused: live engine %s has no unique full SHA in BUILD-INFO\n' "$old_id" >&2
     return 1
@@ -28,7 +32,7 @@ engine_sync_rollback() {
   }
   for info in "$engine_versions"/*/BUILD-INFO; do
     [[ -f "$info" && ! -L "$info" && ! -L "${info%/BUILD-INFO}" ]] || continue
-    artifact_sha=$(sed -nE 's/^(zenoforge_sha|engine_sha)=([0-9a-f]{40})$/\2/p' "$info" | sort -u)
+    artifact_sha=$(engine_sync_build_sha "$info")
     [[ "$artifact_sha" == "$selected_sha" ]] || continue
     artifact_found=1
     version_dir=${info%/BUILD-INFO}
@@ -82,6 +86,16 @@ engine_sync_rollback() {
 }
 if [[ "${1:-}" == --rollback ]]; then
   [[ $# == 2 ]] || { echo 'usage: engine-sync.sh --rollback <full engine SHA>' >&2; exit 2; }
+  rollback_factory_config="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
+  if [[ -e "$rollback_factory_config" || -n "${ZF_FACTORY_CONFIG_FILE:-}" \
+    || ( -n "${ZF_FACTORY_NAME:-}" && "${ZF_FACTORY_NAME:-}" != default ) ]]; then
+    source "$here/config.sh"
+    zf_factory_resolve || exit $?
+    if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
+      AGENT_HOME="$ZF_FACTORY_STATE_ROOT"
+      ZF_ENGINE_LIVE="$ZF_FACTORY_STATE_ROOT/engine-live"
+    fi
+  fi
   engine_sync_rollback "$2"
   exit $?
 fi

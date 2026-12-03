@@ -39,6 +39,24 @@ rollback_output=$(env -i PATH="$PATH" HOME="$test_env_root/rollback-home" AGENT_
 jq -e -s --arg old "$rollback_old_sha" --arg selected "$rollback_selected_sha" \
   'any(.[]; .old_sha == $old and .selected_sha == $selected)' "$rollback_versions/.swap-history.jsonl" >/dev/null \
   || { echo 'FAIL: rollback did not record both SHAs in swap history' >&2; exit 1; }
+rollback_factory_host="$test_env_root/rollback-factory-host"
+rollback_factory_state="$test_env_root/rollback-factory-state"
+mkdir -p "$rollback_factory_host" "$rollback_factory_state/engine-versions"
+cp -a "$rollback_versions/$rollback_old_id" "$rollback_versions/$rollback_selected_id" \
+  "$rollback_factory_state/engine-versions/"
+ln -s "engine-versions/$rollback_old_id/engine" "$rollback_factory_state/engine-live"
+jq -n --arg state "$rollback_factory_state" --arg control "$rollback_factory_state/PAUSE" \
+  '{schema_version:1,factories:[{name:"rollback",target_repository:"owner/unmounted-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$state,control_record:$control}]}' \
+  > "$rollback_factory_host/factories.json"
+rollback_factory_output=$(env -i PATH="$PATH" HOME="$test_env_root/rollback-factory-home" \
+  AGENT_HOME="$rollback_factory_host" ZF_FACTORY_CONFIG_FILE="$rollback_factory_host/factories.json" \
+  ZF_FACTORY_NAME=rollback ZF_HOST_ID=host-one \
+  "$here/engine-sync.sh" --rollback "$rollback_selected_sha" 2>&1)
+[[ "$(readlink -e "$rollback_factory_state/engine-live")" == \
+  "$rollback_factory_state/engine-versions/$rollback_selected_id/engine" ]] \
+  || { echo 'FAIL: rollback did not use the selected factory host state without a target checkout' >&2; exit 1; }
+[[ ! -e "$rollback_factory_host/engine-live" ]] \
+  || { echo 'FAIL: rollback changed host-level state instead of the selected factory state' >&2; exit 1; }
 if rollback_output=$(env -i PATH="$PATH" HOME="$test_env_root/rollback-home" AGENT_HOME="$rollback_agent" \
   "$here/engine-sync.sh" --rollback "$rollback_missing_sha" 2>&1); then
   echo 'FAIL: rollback accepted a missing release artifact' >&2
