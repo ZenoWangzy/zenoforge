@@ -426,9 +426,13 @@ dispatch_priority_enabled() {
     'import "intake-priority-policy" as p; p::intake_priority_enabled($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) | tostring' <<<"{}"
 }
 dispatch_issue_collect() {
-  local snapshot AUTOPI_GH_TIMEOUT_SECONDS=20 GH_TICK_CACHE_DIR=''
-  snapshot="$(orphan_issue_states "$@")" && jqf -e 'type == "object"' <<<"$snapshot" >/dev/null && DISPATCH_ISSUE_STATES="$snapshot" || DISPATCH_ISSUE_STATES='{}'
+  local snapshot expected AUTOPI_GH_TIMEOUT_SECONDS=20 GH_TICK_CACHE_DIR=''
+  expected="$(printf '%s\n' "$@" | jqf -Rn '[inputs | tonumber]')" || return 1
+  snapshot="$(orphan_issue_states "$@")" || return 1
+  jqf -e --argjson expected "$expected" 'type == "object" and all($expected[]; . as $n | (.[$n | tostring].state | IN("OPEN", "CLOSED")) and (.[$n | tostring].assignees | type == "array"))' <<<"$snapshot" >/dev/null || return 1
+  DISPATCH_ISSUE_STATES="$snapshot"
 }
+dispatch_teammate_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20 repo="${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"; DISPATCH_TEAMMATE_PR_CENSUS="$(teammate_open_pr_census "$repo")"; }
 dispatch_inherited_scheduler_lock() {
   local holder
   [[ "${SCHED_LOCK_HELD:-false}" == true && -n "${SCHED_LOCK:-}" ]] || return 1
@@ -438,8 +442,7 @@ dispatch_inherited_scheduler_lock() {
 dispatch_issue_snapshot() {
   local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"; local -a issues=()
   DISPATCH_ISSUE_STATES='{}'
-  declare -F orphan_issue_states >/dev/null || return 0
-  [[ -n "$(jqf -r '.reporter_label // empty' "$(hand_priority_state_file)")" ]] || return 0
+  declare -F orphan_issue_states >/dev/null || return 1
   mapfile -t issues < <(jqf -r '[.units[] | select(.stage | test("-pending$")) | .issue | numbers] | unique | .[]' "$UNITS")
   (( ${#issues[@]} > 0 )) || return 0
   dispatch_inherited_scheduler_lock && return 0
@@ -452,6 +455,9 @@ dispatch_issue_snapshot() {
       import "intake-priority-policy" as p;
       .units |= map(if (.stage | test("-pending$")) and .issue != null and $issues[0][(.issue | tostring)] != null
         then p::intake_dispatch_current(.; {}; $issues[0]; $priority[0]) else . end)' || return 1
+  fi
+  if [[ "$DISPATCH_ISSUE_STATES" != '{}' ]] && declare -F teammate_open_pr_census >/dev/null; then
+    if declare -F slow_call_yield >/dev/null; then slow_call_yield "$phase" dispatch_teammate_pr_collect || return 1; [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true; else dispatch_teammate_pr_collect || return 1; fi
   fi
   LIVE_WORKER_CACHE_UNTIL=0
 }

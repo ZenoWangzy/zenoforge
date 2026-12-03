@@ -213,7 +213,7 @@ source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/lock-free-calls.sh"
 release_scheduler_lock() { SCHED_LOCK_HELD=false; }
 reacquire_scheduler_lock_timed() { SCHED_LOCK_HELD=true; }
 phase_mark() { :; }
-orphan_issue_states() { [[ "$SCHED_LOCK_HELD" == false && "$AUTOPI_GH_TIMEOUT_SECONDS" == 20 ]] || return 1; printf '%s\n' '{"2":{"state":"OPEN","labels":["reporter:example"]}}'; }
+orphan_issue_states() { [[ "$SCHED_LOCK_HELD" == false && "$AUTOPI_GH_TIMEOUT_SECONDS" == 20 ]] || return 1; printf '%s\n' '{"2":{"number":2,"state":"OPEN","assignees":[],"labels":["reporter:example"]}}'; }
 printf '%s\n' '{"units":[{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
 SCHED_LOCK_HELD=true; DISPATCH_ISSUE_STATES='{}'; SCHEDULER_LOCK_YIELDED=false
 dispatch_issue_snapshot dispatch_pending
@@ -223,11 +223,11 @@ dispatch_issue_snapshot dispatch_pending
   UNITS="$test_env_root/refill-units.json"; local_refill=true; SCHED_LOCK_HELD=false; TICK_PRS=''; unset DISPATCH_PR_CENSUS
   printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
   units_update() { local next="$UNITS.next"; jq "$@" "$UNITS" > "$next" && mv "$next" "$UNITS"; }
-  orphan_issue_states() { printf '%s\n' '{"2":{"state":"OPEN","labels":["reporter:example"]}}'; }
+  orphan_issue_states() { printf '%s\n' '{"1":{"number":1,"state":"OPEN","assignees":[],"labels":[]},"2":{"number":2,"state":"OPEN","assignees":[],"labels":["reporter:example"]}}'; }
   dispatch_issue_snapshot dispatch_pending
   [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-2 ]] || { echo 'refill missed newly added reporter label'; exit 1; }
   jq -e '.units[] | select(.id == "issue-2") | .labels | index("reporter:example") != null' "$UNITS" >/dev/null || { echo 'refill did not persist added reporter label'; exit 1; }
-  orphan_issue_states() { printf '%s\n' '{"2":{"state":"OPEN","labels":[]}}'; }
+  orphan_issue_states() { printf '%s\n' '{"1":{"number":1,"state":"OPEN","assignees":[],"labels":[]},"2":{"number":2,"state":"OPEN","assignees":[],"labels":[]}}'; }
   dispatch_issue_snapshot dispatch_pending
   [[ "$(dispatch_order | jq -sr '.[0].id')" == issue-1 ]] || { echo 'refill kept removed reporter label'; exit 1; }
   jq -e '.units[] | select(.id == "issue-2") | .labels | index("reporter:example") == null' "$UNITS" >/dev/null || { echo 'refill did not persist removed reporter label'; exit 1; }
@@ -240,9 +240,9 @@ dispatch_issue_snapshot dispatch_pending
   UNITS="$test_env_root/unconfigured-units.json"
   CFG='{"intake_priority":{"reporter_label":"reporter:example"}}'; SCHED_LOCK_HELD=false
   printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]}]}' > "$UNITS"
-  orphan_issue_states() { : > "$test_env_root/unconfigured-lookup"; printf '{}\n'; }
+  orphan_issue_states() { : > "$test_env_root/unconfigured-lookup"; printf '%s\n' '{"1":{"number":1,"state":"OPEN","assignees":[],"labels":[]}}'; }
   dispatch_issue_snapshot dispatch_pending
-  [[ ! -e "$test_env_root/unconfigured-lookup" ]] || { echo 'unconfigured refill still queried GitHub'; exit 1; }
+  [[ -e "$test_env_root/unconfigured-lookup" ]] || { echo 'teammate claim census skipped without reporter-label priority'; exit 1; }
 )
 
 TICK_PRS='[{"number":1,"headRefOid":"abc","headRefName":"feature","isDraft":false,"title":"teammate","labels":[],"author":{"login":"teammate-a"}}]'

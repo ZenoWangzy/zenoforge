@@ -12,7 +12,7 @@ trap 'rm -rf -- "$ISSUE_PIPELINE_TEST_AGENT_HOME" "$test_env_root"' EXIT
 jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" \
   > "$AGENT_HOME/model-policy.json"
 # shellcheck source=./lib.sh
-source "$SCRIPT_DIR/lib.sh"
+source "$SCRIPT_DIR/lib.sh"; source "$SCRIPT_DIR/lib.d/teammate-claims.sh"
 source "$SCRIPT_DIR/issue-pipeline-slices.sh"
 eval "$(sed -n '/^fastlane_scan_order() {/,/^}/p' "$PIPELINE_SRC")"
 eval "$(sed -n '/^ensure_issue_roadmap_parent_for_dispatch() {/,/^}/p' "$PIPELINE_SRC")"
@@ -397,7 +397,7 @@ if ! FASTLANE_OUTPUT="$(AGENT_HOME="$FASTLANE_HOME" FASTLANE_LOG="$FASTLANE_LOG"
   FASTLANE_HOME="$FASTLANE_HOME" FASTLANE_REPO="$FASTLANE_REPO" VALID_REPORT_SHA="$FASTLANE_VALID_REPORT_SHA" \
   REPO=test/repo ZF_REPO=test/repo ZF_WORKTREE_ROOT="$FASTLANE_HOME/wt" bash -c '
     set -euo pipefail
-    source "$1/lib.sh"
+    source "$1/lib.sh"; source "$1/lib.d/teammate-claims.sh"
     source "$1/night/hand-agent-watchdog.sh"
     eval "$(declare -f supervisor_hold_owner_state | sed '1s/supervisor_hold_owner_state/supervisor_hold_owner_state_real/')"
     eval "$2"
@@ -1007,7 +1007,7 @@ ROADMAP_FASTLANE_TREE='{"roots":[{"number":990000,"title":"Roadmap","state":"ope
 ROADMAP_FASTLANE_OUTPUT="$(AGENT_HOME="$ROADMAP_FASTLANE_HOME" FASTLANE_LOG="$ROADMAP_FASTLANE_LOG" \
   ROADMAP_FASTLANE_TREE="$ROADMAP_FASTLANE_TREE" bash -c '
     set -euo pipefail
-    source "$1/lib.sh"
+    source "$1/lib.sh"; source "$1/lib.d/teammate-claims.sh"
     eval "$2"
     REPO=test/repo
     ROADMAP_ORDER_ENABLED=true
@@ -1019,7 +1019,7 @@ ROADMAP_FASTLANE_OUTPUT="$(AGENT_HOME="$ROADMAP_FASTLANE_HOME" FASTLANE_LOG="$RO
     issue_body_is_direct_main_lane() { return 0; }
     route_pipeline_fastlane_issue() { printf "%s\n" "$1" >> "$FASTLANE_LOG"; }
     gh() {
-      if [ "$1" = api ]; then
+      if [ "$1 $2" = "pr list" ]; then echo '[]'; return; fi; if [ "$1" = api ]; then
         case "$2" in
           graphql)
             cat <<JSON
@@ -1058,7 +1058,7 @@ FASTLANE_PARENT_OUTPUT="$(FASTLANE_PARENT_LOG="$FASTLANE_PARENT_LOG" bash -c '
   issue_body_is_direct_main_lane() { return 0; }
   route_pipeline_fastlane_issue() { printf "DISPATCH:%s\n" "$1" >> "$FASTLANE_PARENT_LOG"; }
   gh() {
-    if [ "$*" = "issue view 991008 --json state --jq .state" ]; then echo OPEN; else return 97; fi
+  if [ "$1 $2" = "pr list" ]; then echo '[]'; return; fi; if [ "$*" = "issue view 991008 --json state --jq .state" ]; then echo OPEN; else return 97; fi
   }
   rows="$(jq -cn \
     --arg spec_body "Migration overview.
