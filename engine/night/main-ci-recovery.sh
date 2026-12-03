@@ -73,12 +73,12 @@ main_ci_log_environmental_reason() {
 }
 
 main_ci_record_ledger_row() {
-  local at="$1" workflow="$2" run_id="$3" job="$4" test_name="$5" ledger="$H/logs/ci-flakes.log"
-  mkdir -p "$(dirname -- "$ledger")"
+  local at="$1" workflow="$2" run_id="$3" job="$4" test_name="$5" ledger="$H/logs/ci-flakes.log" lock_fd status
+  mkdir -p "$(dirname -- "$ledger")"; exec {lock_fd}>>"$ledger.lock" || return 1; flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
   if ! awk -F '\t' -v workflow="$workflow" -v run="$run_id" -v job="$job" -v test="$test_name" \
-    '$2==workflow && $3==run && $4==job && $5==test {found=1} END {exit !found}' "$ledger" 2>/dev/null; then
-    printf '%s\t%s\t%s\t%s\t%s\n' "$at" "$workflow" "$run_id" "$job" "$test_name" >> "$ledger"
-  fi
+    '$2==workflow && $3==run && $4==job && $5==test {found=1} END {exit !found}' "$ledger" 2>/dev/null; then printf '%s\t%s\t%s\t%s\t%s\n' "$at" "$workflow" "$run_id" "$job" "$test_name" >> "$ledger"; fi
+  status=$?
+  flock -u "$lock_fd" || :; exec {lock_fd}>&-; return "$status"
 }
 
 main_ci_recent_run_count() {
