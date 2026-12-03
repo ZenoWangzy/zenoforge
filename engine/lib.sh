@@ -19,15 +19,15 @@ source "$_AGENT_LIB_DIR/closing-keywords.sh"
 source "${ZF_EXECUTION_MODULE_DIR:-$_AGENT_LIB_DIR}/execution-admission.sh"
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/config.sh" || { return 1 2>/dev/null || exit 1; } # AGENT_HOME, ZF_ENGINE_DIR, ZF_REPO_DIR
+zf_factory_apply_runtime_scope || return $?
 coord_source_if_enabled
+[[ "$ZF_FACTORY_CONFIGURED" != 1 ]] || COORD_DIR="$ZF_FACTORY_HOST_STATE_ROOT/coord/claims"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/write-guard.sh"
 agent_pipeline_write_guard 'lib.sh initialization' "$AGENT_HOME" || return 1
 # Host capacity tuning (non-secret) beats the credentials env file. On 2026-10-06 that file pinned
 # AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER=2 into every with-credentials child, so an implement unit held
 # the head of the FIFO preflight queue in a 45-minute load-admission wait and every landing waited behind it.
 if [ -r "$AGENT_HOME/capacity.env" ]; then set -a; . "$AGENT_HOME/capacity.env"; set +a; fi
-STATE_DIR="$AGENT_HOME/state"
-LOG_DIR="$AGENT_HOME/logs"
 # One systemd unit-name prefix for the whole engine, set by ZF_UNIT_PREFIX. Long-lived units are
 # "$UNIT_PREFIX-agent.service", "$UNIT_PREFIX-supervisor.timer", ...; transient worker units started with
 # systemd-run are "$UNIT_PREFIX_TRANSIENT-implement-<n>", "$UNIT_PREFIX_TRANSIENT-release-batch", ... .
@@ -42,12 +42,9 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/worktree.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/supervisor-inbox.sh"
 ON_HOLD_QUERY_FAILURE_COUNT=0
 ON_HOLD_QUERY_FAILURE_ISSUES=""
-LOCK_FILE="$AGENT_HOME/lock"
-PAUSE_FILE="$AGENT_HOME/PAUSE"
 # Distinct from LOCK_FILE above. LOCK_FILE serializes one tick's dispatch
 # decisions; this lock serializes only the `gh pr merge` mutation across
 # implementers and the merge sweeper.
-MERGE_LOCK_FILE="$AGENT_HOME/merge-lock"
 # The implement unit's outer deadline is separate from merge handoff. The
 # sweeper checks unit liveness and can take over a green PR as soon as its
 # implement unit exits.

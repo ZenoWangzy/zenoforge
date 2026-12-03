@@ -80,8 +80,39 @@ if [[ "$1 $2" == "run rerun" ]]; then
   printf 'run rerun %s\n' "$3" >>"$RERUN_LOG"
   exit 0
 fi
-[[ "$1 $2" == "run list" ]] || { echo "fake gh: unexpected $*" >&2; exit 1; }
-cat "$RUNS_JSON"
+if [[ "$1 $2" == "workflow run" ]]; then
+  shift 2
+  workflow=$1
+  shift
+  ref=''
+  while (($#)); do
+    case $1 in
+      --ref) ref=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  printf '%s %s\n' "$workflow" "$ref" >>"$DISPATCH_LOG"
+  sha=${ref#zf-verdict/}
+  run_id=$(jq 'length + 99' "$VERDICT_RUNS_JSON")
+  jq --arg sha "$sha" --arg ref "$ref" --argjson run_id "$run_id" \
+    '. + [{headSha:$sha,headBranch:$ref,status:"queued",conclusion:null,databaseId:$run_id,attempt:1,createdAt:("2026-12-03T00:00:" + (($run_id % 60) | tostring) + "Z")}]' \
+    "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
+  mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
+  exit 0
+fi
+if [[ "$1 $2" == "run list" ]]; then
+  ref=''
+  while (($#)); do
+    case $1 in
+      --branch) ref=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  if [[ $ref == zf-verdict/* ]]; then cat "$VERDICT_RUNS_JSON"; else cat "$RUNS_JSON"; fi
+  exit 0
+fi
+echo "fake gh: unexpected $*" >&2
+exit 1
 GH
 chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"
@@ -95,10 +126,12 @@ case_dir() { # <name>: fresh bare origin and a clone to run the script in
   git -C "$d/work" checkout -q -B main
   mkdir -p "$d/logs"
   bare=$d/origin.git work=$d/work
-  export RUNS_JSON=$d/runs.json RUN_LOGS=$d/logs RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
+  export RUNS_JSON=$d/runs.json VERDICT_RUNS_JSON=$d/verdict-runs.json DISPATCH_LOG=$d/dispatch.log RUN_LOGS=$d/logs RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
   export HAND_PRIORITY_STATE=$d/hand-priority.json COMMIT_AUTHOR_LOGIN=factory-bot COMMIT_AUTHOR_API_FAIL=0
   jq '.teammate_pr_authors=["teammate-a"]' "$here/../engine/state/hand-priority.json" >"$HAND_PRIORITY_STATE"
   : >"$RERUN_LOG"
+  : >"$DISPATCH_LOG"
+  printf '[]\n' >"$VERDICT_RUNS_JSON"
   printf '[]\n' >"$ISSUES_JSON"
 }
 put() { # <file> <content> <subject> -> pushes one commit to origin main, prints its sha
@@ -122,6 +155,15 @@ failed_files() {
   local id=$1
   shift
   printf 'FAIL %s rc=1\n' "$@" >"$RUN_LOGS/$id"
+}
+complete_verdicts() {
+  local conclusion=$1 id
+  shift
+  while IFS= read -r id; do failed_files "$id" "$@"; done < <(
+    jq -r --arg cc "$conclusion" '.[] | select(.status == "queued" and $cc == "failure") | .databaseId' "$VERDICT_RUNS_JSON")
+  jq --arg cc "$conclusion" 'map(if .status == "queued" then .status = "completed" | .conclusion = $cc else . end)' \
+    "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
+  mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
 }
 run() { # [script args] -> out, rc
   rc=0; out=$(cd "$work" && bash "$script" --repo test/zenoforge "$@" 2>&1) || rc=$?
@@ -166,6 +208,9 @@ not_decided() { [[ ! -f $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] || ! gr
 issue_count_is() { [[ $(jq 'length' "$ISSUES_JSON") -eq $1 ]]; }
 issue_has_label() { jq -e --arg label "$1" 'any(.[]; any(.labels[]?; . == $label))' "$ISSUES_JSON" >/dev/null; }
 issue_body_contains() { jq -e --arg expected "$1" 'any(.[]; .body | contains($expected))' "$ISSUES_JSON" >/dev/null; }
+dispatch_count_is() { [[ $(grep -Fxc "$1" "$DISPATCH_LOG" || true) -eq $2 ]]; }
+verdict_ref_exists() { git -C "$bare" show-ref --verify --quiet "refs/heads/zf-verdict/$1"; }
+verdict_ref_absent() { ! git -C "$bare" show-ref --verify --quiet "refs/heads/zf-verdict/$1"; }
 issue_has_assignee() { jq -e --arg assignee "$1" 'any(.[]; any(.assignees[]?; . == $assignee))' "$ISSUES_JSON" >/dev/null; }
 dry_left_nothing() { [[ ! -e $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] && no_alerts; }
 exit_is() { [[ $rc -eq $1 ]]; }
@@ -258,6 +303,11 @@ failed_files 1 engine/common.test.sh
 failed_files 2 engine/common.test.sh
 failed_files 3 engine/common.test.sh engine/new.test.sh
 run
+for ((i = 1; i <= 29; i++)); do
+  complete_verdicts failure engine/common.test.sh
+  run
+done
+check "(cd) dispatches at most one verdict for each missing parent" test "$(wc -l <"$DISPATCH_LOG")" -eq 29
 check "(cd) keeps scanning when the rerun is red under a red parent" origin_file_absent b.txt
 check "(cd) reverts the later commit that added a failing file" subject_is 'Revert "red descendant"'
 
@@ -318,6 +368,9 @@ check "(f) issue lookup prevents duplicates after decision state is lost" issue_
 case_dir g
 g=$(put a.txt good green); put notes.txt docs "docs only" >/dev/null; b=$(put a.txt bad "break")
 runs "$g:completed:success:1" "$b:completed:failure:2"
+run
+check "(g) leaves the red SHA undecided while its parent verdict is queued" not_decided "$b"
+complete_verdicts success
 run; run
 check "(g) second run says already decided" grep -q 'already decided' <<<"$out"
 check "(g) only one alert written for the two runs" alert_count_is 1
@@ -474,6 +527,9 @@ put second.txt second "unrun commit two" >/dev/null
 culprit=$(put a.txt bad "break after unrun commits")
 runs "$green:completed:success:1" "$culprit:completed:failure:2"
 failed_files 2 engine/failure.test.sh
+run
+check "(w) leaves the red SHA undecided while its parent verdict is queued" not_decided "$culprit"
+complete_verdicts success
 run
 check "(w) exit 0" exit_is 0
 check "(w) reverts the red commit after unrun commits" origin_file_is a.txt good
@@ -643,22 +699,71 @@ check "(ah) keeps main unchanged while failed test paths are unavailable" head_i
 check "(ah) leaves the red SHA undecided without failed test paths" not_decided "$failed"
 
 case_dir ai
+g=$(put a.txt good green); middle=$(put middle.txt broken "middle without a verdict"); latest=$(put latest.txt later "red descendant")
+runs "$g:completed:success:1" "$latest:completed:failure:2"
+failed_files 2 engine/latest.test.sh
+run
+check "(ai) requests engine-tests for the missing middle candidate" dispatch_count_is "engine-tests zf-verdict/$middle" 1
+check "(ai) pushes the candidate SHA to its temporary ref" verdict_ref_exists "$middle"
+check "(ai) leaves main unchanged while the dispatched run is queued" head_is "$latest"
+check "(ai) leaves the red SHA undecided while waiting" not_decided "$latest"
+run
+check "(ai) waits for the queued verdict without dispatching twice" dispatch_count_is "engine-tests zf-verdict/$middle" 1
+jq --arg sha "$middle" 'map(if .headSha == $sha then .status = "completed" | .conclusion = "success" | .databaseId = 90 else . end)' \
+  "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
+mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
+run
+check "(ai) uses the dispatched success then reverts the later culprit" origin_file_absent latest.txt
+check "(ai) keeps the missing middle candidate" origin_file_is middle.txt broken
+check "(ai) revert subject names the culprit" subject_is 'Revert "red descendant"'
+check "(ai) deletes the temporary verdict ref" verdict_ref_absent "$middle"
+check "(ai) dispatches only once" dispatch_count_is "engine-tests zf-verdict/$middle" 1
+
+case_dir aj
+g=$(put a.txt good green); middle=$(put middle.txt broken "middle without a verdict"); latest=$(put latest.txt later "red descendant")
+runs "$g:completed:success:1" "$latest:completed:failure:2"
+failed_files 2 engine/latest.test.sh
+run
+complete_verdicts cancelled
+run
+check "(aj) redispatches once after a cancelled verdict run" dispatch_count_is "engine-tests zf-verdict/$middle" 2
+complete_verdicts cancelled
+run
+check "(aj) caps verdict dispatches after one retry" dispatch_count_is "engine-tests zf-verdict/$middle" 2
+check "(aj) records no culprit after both dispatches are cancelled" alert_has MAIN-RED-NO-CULPRIT
+check "(aj) removes the temporary ref after the cap" verdict_ref_absent "$middle"
+check "(aj) records the red decision after the cap" grep -Fxq "$latest" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+
+case_dir ak
+g=$(put a.txt good green); middle=$(put middle.txt skipped "middle has no usable verdict"); latest=$(put latest.txt later "red descendant")
+runs "$g:completed:success:1" "$middle:completed:skipped:2" "$latest:completed:failure:3"
+failed_files 3 engine/latest.test.sh
+run
+check "(ak) dispatches a candidate with a completed but unusable run" dispatch_count_is "engine-tests zf-verdict/$middle" 1
+check "(ak) leaves the red head unchanged while waiting for its verdict" head_is "$latest"
+complete_verdicts success
+run
+check "(ak) uses the dispatched result to revert the later culprit" origin_file_absent latest.txt
+check "(ak) keeps the candidate with the completed replacement verdict" origin_file_is middle.txt skipped
+check "(ak) deletes the temporary ref after attribution" verdict_ref_absent "$middle"
+
+case_dir al
 g=$(put a.txt good green); teammate=$(put a.txt bad "teammate break")
 runs "$g:completed:success:1" "$teammate:completed:failure:2"
 failed_files 2 engine/failure.test.sh
 printf '%s\n' 'not ok - expected green output but got a failure' >>"$RUN_LOGS/2"
 COMMIT_AUTHOR_LOGIN=teammate-a
 run
-check "(ai) leaves a teammate culprit on main" head_is "$teammate"
-check "(ai) alerts MAIN-RED-TEAMMATE" alert_has MAIN-RED-TEAMMATE
-check "(ai) opens one issue" issue_count_is 1
-check "(ai) issue names the full commit" issue_body_contains "$teammate"
-check "(ai) issue names the red workflow run" issue_body_contains 'workflow engine-tests, run #2'
-check "(ai) issue records the failing message" issue_body_contains 'not ok - expected green output but got a failure'
-check "(ai) issue is marked session-owned" issue_has_label session-owned
-check "(ai) issue is assigned to the teammate author" issue_has_assignee teammate-a
+check "(al) leaves a teammate culprit on main" head_is "$teammate"
+check "(al) alerts MAIN-RED-TEAMMATE" alert_has MAIN-RED-TEAMMATE
+check "(al) opens one issue" issue_count_is 1
+check "(al) issue names the full commit" issue_body_contains "$teammate"
+check "(al) issue names the red workflow run" issue_body_contains 'workflow engine-tests, run #2'
+check "(al) issue records the failing message" issue_body_contains 'not ok - expected green output but got a failure'
+check "(al) issue is marked session-owned" issue_has_label session-owned
+check "(al) issue is assigned to the teammate author" issue_has_assignee teammate-a
 
-case_dir aj
+case_dir am
 g=$(put a.txt good green); owner=$(put a.txt bad "owner break")
 runs "$g:completed:success:1" "$owner:completed:failure:2"
 failed_files 2 engine/failure.test.sh
@@ -668,32 +773,32 @@ title="Main-red teammate report: $owner"
 jq -cn --arg title "$title" --arg body "$owner" \
   '[{number:77,title:$title,body:$body,labels:[],assignees:[]}]' >"$ISSUES_JSON"
 run
-check "(aj) leaves the repository owner's culprit on main" head_is "$owner"
-check "(aj) updates the existing issue instead of creating another" issue_count_is 1
-check "(aj) refreshes the existing issue with current failure evidence" issue_body_contains 'not ok - owner failure detail'
-check "(aj) assigns the issue to the repository owner" issue_has_assignee test
-check "(aj) marks the owner issue session-owned" issue_has_label session-owned
-check "(aj) alerts MAIN-RED-TEAMMATE" alert_has MAIN-RED-TEAMMATE
+check "(am) leaves the repository owner's culprit on main" head_is "$owner"
+check "(am) updates the existing issue instead of creating another" issue_count_is 1
+check "(am) refreshes the existing issue with current failure evidence" issue_body_contains 'not ok - owner failure detail'
+check "(am) assigns the issue to the repository owner" issue_has_assignee test
+check "(am) marks the owner issue session-owned" issue_has_label session-owned
+check "(am) alerts MAIN-RED-TEAMMATE" alert_has MAIN-RED-TEAMMATE
 
-case_dir ak
+case_dir an
 g=$(put a.txt good green); factory=$(put a.txt bad "factory break")
 runs "$g:completed:success:1" "$factory:completed:failure:2"
 COMMIT_AUTHOR_LOGIN=factory-bot
 run
-check "(ak) reverts a factory-authored culprit" origin_file_is a.txt good
-check "(ak) reports the current automatic revert" alert_has MAIN-CI-AUTO-REVERT
-check "(ak) does not file a teammate issue" issue_count_is 0
+check "(an) reverts a factory-authored culprit" origin_file_is a.txt good
+check "(an) reports the current automatic revert" alert_has MAIN-CI-AUTO-REVERT
+check "(an) does not file a teammate issue" issue_count_is 0
 
-case_dir al
+case_dir ao
 g=$(put a.txt good green); failed=$(put a.txt bad "factory break")
 runs "$g:completed:success:1" "$failed:completed:failure:2"
 COMMIT_AUTHOR_API_FAIL=1
 run
-check "(al) keeps main unchanged while author lookup is unavailable" head_is "$failed"
-check "(al) leaves the red commit undecided while author lookup is unavailable" not_decided "$failed"
+check "(ao) keeps main unchanged while author lookup is unavailable" head_is "$failed"
+check "(ao) leaves the red commit undecided while author lookup is unavailable" not_decided "$failed"
 COMMIT_AUTHOR_API_FAIL=0
 run
-check "(al) retries author lookup and reverts the factory culprit" origin_file_is a.txt good
+check "(ao) retries author lookup and reverts the factory culprit" origin_file_is a.txt good
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"

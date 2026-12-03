@@ -459,7 +459,7 @@ release_dependency_blocks_pass() {
       [[ "$merged_pr" =~ ^[1-9][0-9]*$ ]] || merged_pr="$(jqf -r '.run.evidence.pr_number // empty' <<<"$state_json" 2>/dev/null || true)"
       release_mark=.
       if [[ "$local_state" == ready-for-agent && "$merged_pr" =~ ^[1-9][0-9]*$ ]]; then
-        if scheduler_conclude_merged_pr "$issue" "$merged_pr" >>"$LOG" 2>&1; then
+        if scheduler_log_capture "$LOG" scheduler_conclude_merged_pr "$issue" "$merged_pr"; then
           say "issue #$issue reached awaiting-release for PR#$merged_pr"
         else
           release_mark="$(awaiting_release_mark "$merged_pr") | .awaiting_release_ready_only=true"
