@@ -76,9 +76,10 @@ export const lessonLints = [
     files: {
       'scripts/ops/provision-cihost-ci-runner.sh': {
         require: [
-          /^[\t ]*(?:export[\t ]+)?runner_labels="\$(?:\{(?:CI_RUNNER_LABELS|[1-9])(?::\?[^}]*)?\}|CI_RUNNER_LABELS|[1-9])"/m,
+          /^[\t ]*(?:export[\t ]+)?runner_labels="\$(?:\{(?:CI_RUNNER_LABELS|[1-9])(?::\?[^}]*)?\}|CI_RUNNER_LABELS|[1-9])"[\t ]*$/m,
           /^[\t ]*(?:sudo[\t ]+)?install -d -o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config"/m,
         ],
+        ignoreHeredocBodies: true,
         forbid: [
           /^[\t ]*(?:export[\t ]+)?CI_RUNNER_LABELS[\t ]*=/m,
           /(?:^|[;\n])[\t ]*(?:export[\t ]+)?runner_labels="[^$\"]*"/,
@@ -464,6 +465,17 @@ export function lintAppliesTo(lint, paths) {
   return paths.some((file) => exact.has(file));
 }
 
+function stripShellHeredocBodies(source) {
+  const heredoc = /^(?![\t ]*#)([^\n]*?<<(?!<)-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_.-]*)\2[^\n]*)\n[\s\S]*?^[\t ]*\3[\t ]*$/gm;
+  let stripped = source;
+  let previous;
+  do {
+    previous = stripped;
+    stripped = stripped.replace(heredoc, '$1');
+  } while (stripped !== previous);
+  return stripped;
+}
+
 export function inspectLintSources(lint, readSource) {
   const missing = [];
   for (const [file, rules] of Object.entries(lint.files)) {
@@ -474,6 +486,7 @@ export function inspectLintSources(lint, readSource) {
       missing.push(`${file} is unreadable at head (${error.message})`);
       continue;
     }
+    if (rules.ignoreHeredocBodies) source = stripShellHeredocBodies(source);
     for (const pattern of rules.require ?? []) {
       if (!pattern.test(source)) missing.push(`${file} no longer matches ${pattern}`);
     }
