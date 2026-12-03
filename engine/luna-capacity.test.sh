@@ -102,6 +102,7 @@ else
   failures=$((failures + 1))
 fi
 
+printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
 make_scopes
 if box_has_room; then
   printf 'FAIL cpu.max 200000 100000 rejects 4 of 4 worker scopes: admitted\n'

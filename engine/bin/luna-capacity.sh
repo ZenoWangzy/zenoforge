@@ -142,6 +142,7 @@ luna_backend_peak_count() { # <backend>: valid samples in that backend's rolling
   luna_backend_peak_values "$1" | wc -l
 }
 luna_backend_peak_p90() { # <backend>: that backend's p90 with the 512 MB floor, or nothing with no samples
+  [[ -s "$LUNA_GATE_HOME/locks/execution-memory-peaks-backend.jsonl" ]] || return 0
   luna_backend_peak_values "$1" | sort -n \
     | awk '{ v[NR] = $1 } END { if (NR) { r = int((9 * NR + 9) / 10); if (r < 1) r = 1; if (v[r] < 512) v[r] = 512; print v[r] } }' || :
 }
@@ -182,7 +183,7 @@ luna_memory_cap_mb() {
 luna_admission_peak_mb() {
   local backend="$1" peak="$2" source="$3" high
   LUNA_ADMISSION_PEAK_MB=""
-  [[ "$source" == set || "$source" == measured || "$source" == interim ]] && { LUNA_ADMISSION_PEAK_MB="$peak"; return 0; }
+  [[ "$source" == set || "$source" == measured ]] && { LUNA_ADMISSION_PEAK_MB="$peak"; return 0; }
   if [[ "$backend" == luna || "$backend" == zc ]]; then
     high="${LUNA_MEM_HIGH:-1536M}"
   else
