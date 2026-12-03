@@ -12,7 +12,7 @@ fixture=$t/fixture; configured_home=$t/deployment-home; probe_log=$t/probe.log
 mkdir -p "$fixture/engine/hotfix" "$fixture/engine/lib.d" "$HOME/.zenoforge"
 cp "$p/hf-stale.sh" "$fixture/engine/hotfix/"
 cp "$p/../config.sh" "$fixture/engine/config.sh"
-cp "$p/../lib.d/transport.sh" "$fixture/engine/lib.d/transport.sh"
+cp "$p/../lib.d/"{transport.sh,issue-rest.sh,gh-budget.sh,gh-tick-cache.sh,gh-graphql-fallback.sh} "$fixture/engine/lib.d/"
 cp "$p/../git-fetch-measure.sh" "$fixture/engine/git-fetch-measure.sh"
 printf 'export ZF_HOME=%q\n' "$configured_home" > "$fixture/engine/deploy.env"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture/engine/hotfix/hf-worker-stuck.sh"
