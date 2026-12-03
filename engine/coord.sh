@@ -4,7 +4,7 @@
 
 declare -F pid_start_id >/dev/null || source "$(dirname -- "${BASH_SOURCE[0]}")/proc.sh" # lazy: tests source coord.sh alone
 
-COORD_DIR="${AGENT_HOME:?AGENT_HOME must be set before loading coord.sh}/coord/claims"
+COORD_DIR="${ZF_FACTORY_HOST_STATE_ROOT:-${AGENT_HOME:?AGENT_HOME must be set before loading coord.sh}}/coord/claims"
 COORD_LEASE_SECONDS="${ZF_COORD_LEASE_SECONDS:-900}"
 # Keep released claims briefly for inspection; readers treat them as absent and sweeps scan every claim file.
 COORD_RELEASED_RETAIN_SECONDS="${ZF_COORD_RELEASED_RETAIN_SECONDS:-3600}"
@@ -29,12 +29,22 @@ coord_now_s() {
 
 coord_issue_key() {
   [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || return 2
-  printf 'issue-%s\n' "$1"
+  if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
+    [[ "${ZF_FACTORY_NAME:-}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || return 2
+    printf 'f-%s-i-%s\n' "$ZF_FACTORY_NAME" "$1"
+  else
+    printf 'issue-%s\n' "$1"
+  fi
 }
 
 coord_unit_key() {
   [[ "${1:-}" =~ ^[A-Za-z0-9._-]+$ ]] || return 2
-  printf 'unit-%s\n' "$1"
+  if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
+    [[ "${ZF_FACTORY_NAME:-}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || return 2
+    printf 'f-%s-u-%s\n' "$ZF_FACTORY_NAME" "$1"
+  else
+    printf 'unit-%s\n' "$1"
+  fi
 }
 
 coord_new_owner() {

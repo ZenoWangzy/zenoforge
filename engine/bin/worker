@@ -24,7 +24,7 @@ elif [[ -f "$factory_registry" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || ( -n "${ZF
   zf_factory_resolve || exit $?
   if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
     zf_factory_validate_target_repository "$cwd" || exit $?
-    S="$ZF_FACTORY_STATE_ROOT/scratch"
+    S="$ZF_FACTORY_HOST_STATE_ROOT/scratch"
     WORKER_SCRATCH_ROOT="$S"
     factory_cache_prefix="$ZF_FACTORY_NAME-"
     export WORKER_SCRATCH_ROOT

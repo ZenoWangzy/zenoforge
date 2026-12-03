@@ -9,15 +9,15 @@ unit_transition_load() {
   if [[ -z "$policy" ]]; then
     policy="$(sched_factory_config_file state/scheduling-policy.json 2>/dev/null)" || policy="$HERE/../state/scheduling-policy.json"
   fi
-  [[ -f "$policy" && -r "$policy" ]] || { say "unit transition log off: unreadable policy $policy" || :; return 0; }
-  [[ -s "$policy" ]] || { say "unit transition log off: empty policy $policy" || :; return 0; }
+  [[ -f "$policy" && -r "$policy" ]] || { say "factory=${ZF_FACTORY_NAME:-default} unit transition log off: unreadable policy $policy" || :; return 0; }
+  [[ -s "$policy" ]] || { say "factory=${ZF_FACTORY_NAME:-default} unit transition log off: empty policy $policy" || :; return 0; }
   rows="$(jq -r '
     .state_machine as $m
     | (($m.transitions // {} | to_entries[] as $entry | $entry.value[] | ["edge", $entry.key, .] | @tsv),
        ($m.escalation_targets[]? | ["escalation", ., ""] | @tsv),
        ($m.states // {} | to_entries[] | select(.value.legacy == true) | ["legacy", .key, ""] | @tsv),
        ($m.initial_states[]? | ["initial", ., ""] | @tsv))' "$policy" 2>/dev/null)" \
-    || { say "unit transition log off: invalid policy $policy" || :; return 0; }
+    || { say "factory=${ZF_FACTORY_NAME:-default} unit transition log off: invalid policy $policy" || :; return 0; }
   UNIT_TRANSITION_EDGES=$'\n'
   UNIT_TRANSITION_ESCALATIONS=$'\n'
   UNIT_TRANSITION_LEGACY=$'\n'
@@ -53,17 +53,17 @@ unit_transition_log_pair() {
   local id="$1" from="$2" to="$3" caller="$4" mode="${UNIT_TRANSITION_MODE:-log}"
   if [[ "${UNIT_TRANSITION_POLICY_READY:-false}" != true ]]; then
     if [[ "$mode" == enforce ]]; then
-      say "unit-transition refused unit=$id from=$from to=$to caller=$caller policy=unavailable" || :
+      say "factory=${ZF_FACTORY_NAME:-default} unit-transition refused unit=$id from=$from to=$to caller=$caller policy=unavailable" || :
       return 1
     fi
     return 0
   fi
   unit_transition_declared "$from" "$to" && return 0
   if [[ "$mode" == enforce ]]; then
-    say "unit-transition refused unit=$id from=$from to=$to caller=$caller" || :
+    say "factory=${ZF_FACTORY_NAME:-default} unit-transition refused unit=$id from=$from to=$to caller=$caller" || :
     return 1
   fi
-  say "unit transition undeclared unit=$id from=$from to=$to by=$caller" || :
+  say "factory=${ZF_FACTORY_NAME:-default} unit transition undeclared unit=$id from=$from to=$to by=$caller" || :
   return 0
 }
 
@@ -115,7 +115,7 @@ unit_transition_observe_ledger() {
   if (( transition_status == 0 )); then
     while IFS=$'\t' read -r kind id from to owner64 old_history unit64; do
       [[ -n "$id" ]] || continue
-      unit="$(base64 -d <<<"$unit64")" || { say "task-state unit decode failed unit=$id"; transition_status=1; break; }
+      unit="$(base64 -d <<<"$unit64")" || { say "factory=${ZF_FACTORY_NAME:-default} task-state unit decode failed unit=$id"; transition_status=1; break; }
       unit_issue="$(jq -r '.issue // empty | tostring' <<<"$unit")" || unit_issue=""
       reason=unit-created
       if [[ "$kind" == existing ]]; then
@@ -141,7 +141,7 @@ unit_transition_observe_ledger() {
           fi
         fi
         local stage_rows
-        stage_rows="$(factory_stage_transition_row "$unit" "$from" "$to" "$reason" "$caller" "$transition_at" "$eligible_at")" || { say "factory stage event preparation failed unit=$id"; transition_status=1; break; }
+        stage_rows="$(factory_stage_transition_row "$unit" "$from" "$to" "$reason" "$caller" "$transition_at" "$eligible_at")" || { say "factory=${ZF_FACTORY_NAME:-default} stage event preparation failed unit=$id"; transition_status=1; break; }
         rows+="$stage_rows"
       fi
       if [[ "$stage_write" == true ]]; then
@@ -154,7 +154,7 @@ unit_transition_observe_ledger() {
         fi
         if [[ "$kind" == existing ]]; then
           old_owner="$(base64 -d <<<"$owner64")" || old_owner="$id"
-          snapshot="$(unit_task_state_write "$id" "$from" "$old_owner" "$old_history" "$unit")" || { say "task-state write failed unit=$id stage=$to"; transition_status=1; break; }
+          snapshot="$(unit_task_state_write "$id" "$from" "$old_owner" "$old_history" "$unit")" || { say "factory=${ZF_FACTORY_NAME:-default} task-state write failed unit=$id stage=$to"; transition_status=1; break; }
           snapshots+="$snapshot"$'\n'
         fi
       fi
@@ -165,7 +165,7 @@ unit_transition_observe_ledger() {
     if (( transition_status == 0 )); then
       if ! jq --slurpfile updates <(printf '%s' "$eligibility_updates") '($updates[0] | INDEX(.unit)) as $updates_by_unit | .units |= map(. as $unit | ($updates_by_unit[$unit.id]) as $update | if $update == null then $unit else $unit | .factory_eligible_at = $update.at end)' "$candidate" > "$eligibility_tmp" || ! mv "$eligibility_tmp" "$candidate"; then
         rm -f -- "$eligibility_tmp"
-        say 'factory eligibility timestamp update failed'
+        say "factory=${ZF_FACTORY_NAME:-default} eligibility timestamp update failed"
         transition_status=1
       fi
     fi

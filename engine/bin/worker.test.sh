@@ -1327,6 +1327,8 @@ alpha_state="$factory_remote_test/alpha-state"
 beta_state="$factory_remote_test/beta-state"
 alpha_repo="$alpha_state/checkout"
 beta_repo="$beta_state/checkout"
+alpha_host_state="$alpha_state/hosts/host-one"
+beta_host_state="$beta_state/hosts/host-one"
 factory_registry="$factory_host/factories.json"
 factory_prompt="$factory_remote_test/prompt.md"
 shared_scratch="$factory_remote_test/shared-scratch"
@@ -1347,19 +1349,19 @@ jq -n --arg alpha "$alpha_state" --arg beta "$beta_state" \
 printf 'factory worker state\n' > "$factory_prompt"
 factory_worker_rc=0
 factory_worker_output="$(timeout 15 env -u ZF_FACTORY_NAME HOME="$test_root/home" AGENT_HOME="$factory_host" \
-  ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
+  ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
   bash "$worker_script" missing-identity "$alpha_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
 [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'factory <unset>: identity is required'* ]] \
   || fail "worker accepted a missing factory identity: $factory_worker_output"
-[[ ! -d "$shared_scratch" && ! -d "$alpha_state/scratch" ]] || fail 'a missing worker identity created scratch state'
+[[ ! -d "$shared_scratch" && ! -d "$alpha_host_state/scratch" ]] || fail 'a missing worker identity created scratch state'
 git -C "$alpha_repo" remote set-url origin git@github.com:owner/beta-target.git
 factory_worker_rc=0
 factory_worker_output="$(timeout 15 env HOME="$test_root/home" AGENT_HOME="$factory_host" ZF_FACTORY_NAME=alpha \
-  ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
+  ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
   bash "$worker_script" alpha-mismatch "$alpha_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
 [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'factory alpha: target checkout does not match configured repository owner/alpha-target'* ]] \
   || fail "worker did not reject an identity-mismatched target before starting: $factory_worker_output"
-[[ ! -d "$alpha_state/scratch" && ! -d "$shared_scratch" ]] || fail 'a mismatched worker target created scratch state'
+[[ ! -d "$alpha_host_state/scratch" && ! -d "$shared_scratch" ]] || fail 'a mismatched worker target created scratch state'
 git -C "$alpha_repo" remote set-url origin git@github.com:owner/alpha-target.git
 for factory_name in alpha beta; do
   factory_state="$alpha_state"
@@ -1368,12 +1370,14 @@ for factory_name in alpha beta; do
   if [[ "$factory_name" == beta ]]; then git -C "$factory_repo" remote set-url origin git@github.com:owner/beta-target.git; fi
   factory_worker_rc=0
   factory_worker_output="$(timeout 15 env HOME="$test_root/home" AGENT_HOME="$factory_host" \
-    ZF_FACTORY_NAME="$factory_name" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
+    ZF_HOST_ID=host-one ZF_FACTORY_NAME="$factory_name" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
     WORKER_SCRATCH_ROOT="$shared_scratch" WORKER_HEALTH_INTERVAL_SECONDS=0 \
     bash "$worker_script" "$factory_name-worker" "$factory_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
   [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'invalid health timeout or interval'* ]] \
     || fail "$factory_name worker fixture did not stop after preparing its isolated state: $factory_worker_output"
-  [[ -d "$factory_state/scratch/luna/$factory_name-worker" ]] || fail "$factory_name worker did not use its identity scratch root"
+  factory_host_state="$alpha_host_state"
+  [[ "$factory_name" != beta ]] || factory_host_state="$beta_host_state"
+  [[ -d "$factory_host_state/scratch/luna/$factory_name-worker" ]] || fail "$factory_name worker did not use its host identity scratch root"
 done
 [[ ! -d "$shared_scratch" ]] || fail 'configured factories reused caller scratch state'
 remote_inner_root="$factory_remote_test/remote-inner"
