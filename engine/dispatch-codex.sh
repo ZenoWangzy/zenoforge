@@ -395,7 +395,7 @@ fi
 
 cleanup() {
   [ -z "$PID_FILE" ] || rm -f -- "$PID_FILE"
-  [ -z "$RENDERED_PROMPT" ] || rm -f -- "$RENDERED_PROMPT"
+  [ -z "$RENDERED_PROMPT" ] || [ -f "$MANIFEST_FILE" ] || rm -f -- "$RENDERED_PROMPT"
   if [ "$DISPATCH_BUDGET_HANDED_OFF" != 1 ] && [ -n "$DISPATCH_BUDGET_ID" ]; then
     codex_budget_release "$DISPATCH_BUDGET_ID" || true
   fi
