@@ -67,19 +67,58 @@ grep -Fq 'exclude #991023: ready-for-agent transition failed' "$F/intake.log"
 
 identity_home="$ZF_AGENT_TEST_ROOT/identity-home"
 identity_state="$ZF_AGENT_TEST_ROOT/identity-state"
+identity_beta_state="$ZF_AGENT_TEST_ROOT/identity-beta-state"
 identity_config="$identity_home/factories.json"
 identity_gh_log="$ZF_AGENT_TEST_ROOT/identity-gh.log"
-mkdir -p "$identity_home" "$identity_state/scratch/factory" "$identity_state/scratch/luna"
-jq -n --arg state "$identity_state" \
-  '{schema_version:1,factories:[{name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$state,control_record:($state+"/PAUSE")}]}' \
+mkdir -p "$identity_home" "$identity_state/scratch/factory" "$identity_beta_state/scratch/factory"
+jq -n --arg state "$identity_state" --arg beta "$identity_beta_state" \
+  '{schema_version:1,factories:[
+    {name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$state,control_record:($state+"/PAUSE")},
+    {name:"beta",target_repository:"owner/beta-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$beta,control_record:($beta+"/PAUSE")}
+  ]}' \
   > "$identity_config"
 (
   unset WORKER_SCRATCH_ROOT FAKE_GH_FAIL_READY
-  export AGENT_HOME="$identity_home" ZF_FACTORY_CONFIG_FILE="$identity_config" ZF_FACTORY_NAME=alpha FAKE_GH_LOG="$identity_gh_log"
+  export AGENT_HOME="$identity_home" ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$identity_config" ZF_FACTORY_NAME=alpha FAKE_GH_LOG="$identity_gh_log"
   source <(sed '/^tick=0/,$d' "$FEEDER_SRC")
   intake
 )
 grep -Fq 'issue list -R ZenoWangzy/zenoforge' "$identity_gh_log"
 grep -Fq 'repo:ZenoWangzy/zenoforge' "$identity_gh_log"
 grep -Fq 'factory=alpha' "$identity_state/scratch/factory/intake.log"
+grep -qx 'opt-i991022 991022 -' "$identity_state/scratch/factory/queue.txt"
+(
+  unset WORKER_SCRATCH_ROOT FAKE_GH_FAIL_READY
+  export AGENT_HOME="$identity_home" ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$identity_config" ZF_FACTORY_NAME=beta FAKE_GH_LOG="$identity_gh_log"
+  source <(sed '/^tick=0/,$d' "$FEEDER_SRC")
+  intake
+)
+grep -qx 'opt-i991022 991022 -' "$identity_beta_state/scratch/factory/queue.txt"
+[[ -d "$identity_state/hosts/host-one/scratch/luna" ]]
+
+recovery_root="$ZF_AGENT_TEST_ROOT/queue-recovery"
+recovery_queue="$recovery_root/scratch/factory"
+mkdir -p "$recovery_queue" "$recovery_root/hosts/one/scratch/factory" "$recovery_root/hosts/two/scratch/factory"
+printf '%s\n' 'opt-i991024 991024 -' > "$recovery_queue/queue.txt"
+: > "$recovery_queue/.opt-seen"
+: > "$recovery_root/hosts/one/scratch/factory/.opt-seen"
+: > "$recovery_root/hosts/two/scratch/factory/.opt-seen"
+recovery_launch_log="$ZF_AGENT_TEST_ROOT/recovery-launch.log"
+cat > "$recovery_queue/launch.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s %s\n' "$FACTORY_HOST_ID" "$2" >> "$FAKE_LAUNCH_LOG"
+[[ "$FAKE_LAUNCH_STATUS" == 0 ]]
+EOF
+chmod +x "$recovery_queue/launch.sh"
+F="$recovery_queue" S="$recovery_root/hosts/one/scratch" ZF_FACTORY_NAME=alpha \
+  FAKE_LAUNCH_LOG="$recovery_launch_log" FACTORY_HOST_ID=one FAKE_LAUNCH_STATUS=1 dispatch_queued || :
+grep -qx 'opt-i991024 991024 -' "$recovery_queue/queue.txt"
+grep -Fq 'factory=alpha launch refused for opt-i991024 #991024; queue row retained' "$recovery_queue/intake.log"
+F="$recovery_queue" S="$recovery_root/hosts/two/scratch" ZF_FACTORY_NAME=alpha \
+  FAKE_LAUNCH_LOG="$recovery_launch_log" FACTORY_HOST_ID=two FAKE_LAUNCH_STATUS=0 dispatch_queued
+[[ ! -s "$recovery_queue/queue.txt" ]]
+[[ "$(wc -l < "$recovery_launch_log")" == 2 ]]
+F="$recovery_queue" S="$recovery_root/hosts/one/scratch" ZF_FACTORY_NAME=alpha \
+  FAKE_LAUNCH_LOG="$recovery_launch_log" FACTORY_HOST_ID=one FAKE_LAUNCH_STATUS=0 dispatch_queued
+[[ "$(wc -l < "$recovery_launch_log")" == 2 ]]
 echo 'feeder.test.sh: ok'

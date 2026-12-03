@@ -13,6 +13,90 @@ release_station_configure() {
      "$RELEASE_STATION_WORKFLOW" != -release.yml ]] || return 2
 }
 
+release_station_priority_state_file() {
+  if [[ -n "${HAND_PRIORITY_STATE:-}" ]]; then
+    printf '%s\n' "$HAND_PRIORITY_STATE"
+  elif declare -F hand_priority_state >/dev/null 2>&1; then
+    hand_priority_state
+  elif declare -F zf_factory_config_file >/dev/null 2>&1; then
+    zf_factory_config_file state/hand-priority.json
+  else
+    return 1
+  fi
+}
+
+release_station_teammate_run_from_json() {
+  local runs="$1" target_repo="${REPO:-${ZF_REPO:-}}" priority_file authors active owner remote current_run="${GITHUB_RUN_ID:-}"
+  local workflow_repo="${GITHUB_REPOSITORY:-}" release_repo="${RELEASE_STATION_INFRA_REPO:-}"
+  [[ -n "$workflow_repo" && "${workflow_repo,,}" == "${release_repo,,}" ]] || current_run=""
+  if [[ -z "$target_repo" && -n "${ZF_REPO_DIR:-}" ]]; then
+    remote="$(git -C "$ZF_REPO_DIR" remote get-url origin 2>/dev/null)" || return 2
+    target_repo="$(sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' <<< "$remote")"
+  fi
+  [[ "$target_repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 2
+  owner="${target_repo%%/*}"
+  priority_file="$(release_station_priority_state_file)" || return 2
+  [[ -r "$priority_file" ]] || return 2
+  authors="$(jq -ce 'if type == "object" and (.teammate_pr_authors | type == "array" and all(.[]; type == "string" and length > 0)) then .teammate_pr_authors else error("invalid teammate authors") end' "$priority_file")" || return 2
+  jq -e 'type == "array" and all(.[]; (.status | type == "string") and (.databaseId | type == "number" and . > 0)
+    and (((.status | IN("queued", "in_progress", "waiting", "requested", "pending")) | not)
+      or ((.actor.login | type == "string") and (.actor.login | length > 0))))' <<< "$runs" >/dev/null || return 2
+  active="$(jq -r --arg owner "$owner" --arg current "$current_run" --argjson authors "$authors" '
+    [ .[] | select(.status | IN("queued", "in_progress", "waiting", "requested", "pending"))
+      | select($current == "" or (.databaseId | tostring) != $current)
+      | (.actor.login | ascii_downcase) as $actor
+      | select($actor == ($owner | ascii_downcase) or any($authors[]; ascii_downcase == $actor))
+      | {id:(.databaseId | tostring), status, createdAt:(.createdAt // "")} ]
+    | sort_by([.createdAt, (.id | tonumber)]) | .[0] // empty
+    | "\(.id)\t\(.status)"' <<< "$runs")" || return 2
+  [[ -n "$active" ]] || return 1
+  printf '%s\n' "$active"
+}
+
+release_station_workflow_runs() {
+  gh api --jq '[.workflow_runs[] | {status, databaseId:.id, createdAt:.created_at, actor:{login:(.triggering_actor.login // .actor.login)}}]' \
+    "repos/$RELEASE_STATION_INFRA_REPO/actions/workflows/$RELEASE_STATION_WORKFLOW/runs?per_page=100"
+}
+
+release_station_active_workflow_runs() {
+  local status pages current='[]' page_runs
+  for status in queued in_progress waiting requested pending; do
+    pages="$(gh api --paginate --slurp "repos/$RELEASE_STATION_INFRA_REPO/actions/workflows/$RELEASE_STATION_WORKFLOW/runs?status=$status&per_page=100")" || return 2
+    page_runs="$(jq -ce 'if type == "array" and all(.[]; type == "object" and (.workflow_runs | type == "array")) then
+      [.[] | .workflow_runs[] | {status, databaseId:.id, createdAt:.created_at, actor:{login:(.triggering_actor.login // .actor.login)}}]
+      else error("invalid workflow run pages") end' <<< "$pages")" || return 2
+    current="$(jq -cn --argjson current "$current" --argjson page_runs "$page_runs" '$current + $page_runs')" || return 2
+  done
+  printf '%s\n' "$current"
+}
+
+release_station_active_teammate_run() {
+  local runs
+  runs="$(release_station_active_workflow_runs)" || return 2
+  release_station_teammate_run_from_json "$runs"
+}
+
+release_station_teammate_gate() {
+  local source="${1:-release-station}" teammate_run run_id run_status status
+  if release_station_configure; then
+    if teammate_run="$(release_station_active_teammate_run)"; then
+      IFS=$'\t' read -r run_id run_status <<< "$teammate_run"
+      printf '%s: skip run=%s teammate release status=%s\n' "$source" "$run_id" "$run_status" >&2
+      return 75
+    else
+      status=$?
+      [[ "$status" == 1 ]] && return 0
+      printf '%s: could not read release workflow runs; refusing production release\n' "$source" >&2
+      return 2
+    fi
+  else
+    status=$?
+    [[ "$status" == 1 ]] && return 0
+    printf '%s: release workflow configuration is invalid; refusing production release\n' "$source" >&2
+    return 2
+  fi
+}
+
 release_station_verdict_cache_file() {
   [[ -n "${AGENT_HOME:-}" ]] || return 1
   printf '%s/release-station-postsubmit-cache.json\n' "$AGENT_HOME"
@@ -168,15 +252,17 @@ release_station_write_record() {
 
 release_station_step() {
   local runs record="$AGENT_HOME/release-station-dispatch.json" previous_sha="" started="" run_id=""
-  local run candidate deployed dispatch_output active_units
+  local run candidate deployed dispatch_output active_units teammate_run teammate_run_id teammate_run_status status
   release_batch_hold_active && return 0
   active_units="$(stage_unit_count release)" || return 1
   [[ "$active_units" =~ ^[0-9]+$ ]] || return 1
   (( active_units == 0 )) || return 0
-  runs="$(gh run list -R "$RELEASE_STATION_INFRA_REPO" --workflow "$RELEASE_STATION_WORKFLOW" \
-    --limit 100 --json status,databaseId,createdAt)" || return 1
-  jq -e 'type == "array" and all(.[]; (.status | type == "string"))' <<< "$runs" >/dev/null || return 1
-  jq -e 'any(.[]; .status != "completed")' <<< "$runs" >/dev/null && return 0
+  runs="$(release_station_workflow_runs)" || return 1
+  if release_station_teammate_gate; then :; else
+    status=$?
+    [[ "$status" == 75 ]] && return 0
+    return 1
+  fi
 
   if [[ -e "$record" ]]; then
     jq -e 'type == "object" and (.sha | type == "string" and test("^[0-9a-f]{40}$"))

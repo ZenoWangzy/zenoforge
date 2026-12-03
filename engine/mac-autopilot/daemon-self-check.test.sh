@@ -32,7 +32,14 @@ grep -q 'zf_daemon_stale "\$HERE" "\$LIVE" bell-loop.sh runtime-env.sh' "$here/b
 loop="$tmp/loop"; mkdir -p "$loop"/{runner,runtime,supervisor/autopi-live}
 cp "$here/loop.sh" "$loop/runner/loop.sh"; cp "$here/loop.sh" "$loop/supervisor/autopi-live/loop.sh"
 export TEST_ROOT="$loop"
-printf 'MAC_AUTOPILOT_RUNTIME_DIR="%s/runtime"\nMAC_AUTOPILOT_SUPERVISOR_DIR="%s/supervisor"\npid_live() { kill -0 "$1" 2>/dev/null; }\n' "$loop" "$loop" > "$loop/runner/runtime-env.sh"
+mkdir -p "$loop/lib.d"
+cat > "$loop/lib.d/scheduler-model-override.sh" <<'EOF'
+scheduler_model_publish() { :; }
+EOF
+cat > "$loop/runner/config-reconcile.sh" <<'EOF'
+scheduler_config_json() { printf '{"tick_seconds":30}\n'; }
+EOF
+printf 'MAC_AUTOPILOT_RUNTIME_DIR="%s/runtime"\nMAC_AUTOPILOT_SUPERVISOR_DIR="%s/supervisor"\npid_live() { kill -0 "$1" 2>/dev/null; }\nscheduler_log_append() { printf "%%s\\n" "$2" >> "$1"; }\n' "$loop" "$loop" > "$loop/runner/runtime-env.sh"
 printf 'exit 0\n' > "$loop/runner/wait-scheduler-lock.sh"
 cat > "$loop/supervisor/autopi-live/scheduler.sh" <<'EOF'
 if [[ "${1:-}" == --refill ]]; then : > "$TEST_ROOT/refill.started"; until [[ -e "$TEST_ROOT/refill.release" ]]; do command sleep .01; done
