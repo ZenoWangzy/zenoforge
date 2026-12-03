@@ -409,9 +409,7 @@ class Ledger(unittest.TestCase):
             out.write("example-maintainer/example-repo\n")
         result = roi_collect.collect(self.root, self.sup, os.path.join(self.sup, "autopi"))
         self.assertEqual((result["appended"], result["unchanged"]), (1, 0))
-        ledger = os.path.join(self.root, "metrics", "units-2026-10.jsonl")
-        with open(ledger, encoding="utf-8") as source:
-            written = json.loads(source.readline())
+        (written,) = roi_ledger.read_events(self.root)
         self.assertEqual(written["unit"]["stage"], "supervise")
         self.assertEqual(written["models"][0]["input"], 50_000)
         self.assertEqual(written["models"][0]["output"], 5_000)

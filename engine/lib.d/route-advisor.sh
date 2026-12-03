@@ -65,7 +65,7 @@ route_to_advisor() {
   case "$pipeline_system_status" in
     0)
       if [ "$pipeline_loop_breaker" = hand-loop-breaker ]; then
-        if ! jq -e --argjson limit "$(jq -er '.hand_loop_breaker.work_no_progress_limit' "$MODEL_POLICY_DEFAULT")" '
+        if ! jq -e --argjson limit "$(jq -er '.hand_loop_breaker.work_no_progress_limit' <<< "$(model_policy_default_json)")" '
           .model_policy.step == "advisor"
           and .model_policy.failure.unit == "implement"
           and (.model_policy.failure.step == "work" or .model_policy.failure.step == "work_retry")
