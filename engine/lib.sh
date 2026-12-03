@@ -20,6 +20,15 @@ source "${ZF_EXECUTION_MODULE_DIR:-$_AGENT_LIB_DIR}/execution-admission.sh"
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/config.sh" || { return 1 2>/dev/null || exit 1; } # AGENT_HOME, ZF_ENGINE_DIR, ZF_REPO_DIR
 zf_factory_apply_runtime_scope || return $?
+REPO="${ZF_REPO:-$(git -C "$ZF_REPO_DIR" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' || true)}"
+export ZF_REPO="$REPO"
+if [[ -n "$REPO" && "${REPO,,}" != "zenowangzy/zenoforge" ]]; then
+  _zf_state_repo="${REPO,,}"
+  [[ "$_zf_state_repo" =~ ^[a-z0-9_.-]+/[a-z0-9_.-]+$ ]] || { echo "lib.sh: invalid repository identity for state isolation: $REPO" >&2; return 1; }
+  _zf_state_repo="${_zf_state_repo/\//__}"
+  STATE_DIR="$STATE_DIR/$_zf_state_repo"
+  unset _zf_state_repo
+fi
 coord_source_if_enabled
 [[ "$ZF_FACTORY_CONFIGURED" != 1 ]] || COORD_DIR="$ZF_FACTORY_HOST_STATE_ROOT/coord/claims"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/write-guard.sh"
@@ -69,10 +78,6 @@ MAIN_RED_DIR="$AGENT_HOME/main-red"
 # die on `cd "$REPO_DIR"` (PR #1355 CI, full-script regression). An explicit
 # ZF_REPO_DIR still wins, so production systemd units are unaffected.
 REPO_DIR="$ZF_REPO_DIR"
-# The target repository as owner/name: ZF_REPO, else derived from the checkout's origin remote. Exported for child processes. A checkout with neither stays empty (|| true: no origin remote is exit 2, which set -e would turn into a silent exit).
-REPO="${ZF_REPO:-$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' || true)}"
-export ZF_REPO="$REPO"
-
 MODEL_POLICY_DEFAULT="$(zf_config_file model-policy.default.json)" || MODEL_POLICY_DEFAULT="$_AGENT_LIB_DIR/model-policy.default.json"
 MODEL_POLICY_FILE="$AGENT_HOME/model-policy.json"
 

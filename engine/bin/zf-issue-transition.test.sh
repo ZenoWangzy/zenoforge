@@ -11,6 +11,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 ENGINE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+export ZF_REPO=ZenoWangzy/zenoforge
 
 CLI="$ENGINE_DIR/bin/zf-issue-transition"
 GH_LOG="$AGENT_HOME/gh-calls.log"
@@ -396,4 +397,20 @@ grep -Fq 'issue_transition: refused tracker parent #5337 -> active state ready-f
   || fail 'unavailable native sub-issue tracker state changed after refusal'
 [ "$(edit_count 5337)" -eq 0 ] || fail 'unavailable native sub-issue refusal wrote labels'
 echo 'ok - an unavailable native sub-issue read keeps its tracker parent parked'
+
+live_labels 5415 tracker
+seed_state 5415 '{"state":"tracker","recut_children":[5416]}'
+printf 'OPEN\n' > "$LIVE_LABELS_DIR/5416.state"
+default_repo_state="$(cat "$AGENT_HOME/state/5415.json")"
+if ! out="$(ZF_REPO=other-owner/other-repo bash "$CLI" 5415 ready-for-agent cross-repo-isolation 2>"$err")"; then
+  cat "$err" >&2
+  fail 'transition in another repository read the default repository tracker state'
+fi
+[ "$out" = 'transition #5415 untracked -> ready-for-agent (reason=cross-repo-isolation)' ] \
+  || fail "unexpected cross-repository success line: $out"
+[ "$(jq -r .state "$AGENT_HOME/state/other-owner__other-repo/5415.json")" = ready-for-agent ] \
+  || fail 'cross-repository transition did not write its repository state'
+[ "$(cat "$AGENT_HOME/state/5415.json")" = "$default_repo_state" ] \
+  || fail 'cross-repository transition modified the default repository state'
+echo 'ok - issue state is isolated by repository'
 echo 'ok - all zf-issue-transition checks passed'
