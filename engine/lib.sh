@@ -76,7 +76,7 @@ REPO_DIR="$ZF_REPO_DIR"
 REPO="${ZF_REPO:-$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' || true)}"
 export ZF_REPO="$REPO"
 
-MODEL_POLICY_DEFAULT="${ZF_ENGINE_DIR:-$_AGENT_LIB_DIR}/model-policy.default.json"
+MODEL_POLICY_DEFAULT="$(zf_config_file model-policy.default.json)" || MODEL_POLICY_DEFAULT="$_AGENT_LIB_DIR/model-policy.default.json"
 MODEL_POLICY_FILE="$AGENT_HOME/model-policy.json"
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/model-policy.sh"

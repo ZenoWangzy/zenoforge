@@ -102,6 +102,7 @@ start_cooldown() { # provider reason
   echo "[$STAMP] PROVIDER-COOLDOWN provider=$1 ${min}min: $2" >> "$A/alerts/waste.md"
   say "provider $1 cooling down ${min}min: $2"
 }
+# 模型族禁用名单与 lib.d/model-policy.sh 同源（目标配置 → pack → 引擎默认的 model-policy.default.json）。
 # 调度器的 models.* 是运维配的，可能点名 policy 禁用的族（11-03：models.review=claude-haiku-5-5 对
 # claude 禁用族）：这里按整个词元匹配（claude-haiku-5-5 含 claude、gpt-6.1-terra 含 terra），与
 # model_policy live 扫描的 prohibited() 同一语义。
@@ -109,7 +110,7 @@ declare -a MODEL_POLICY_FORBIDDEN_WORDS=()
 model_policy_forbidden_words() { # → 0；首次调用把禁用词读进 MODEL_POLICY_FORBIDDEN_WORDS
   local f
   (( ${#MODEL_POLICY_FORBIDDEN_WORDS[@]} )) && return 0
-  f="${MODEL_POLICY_FORBIDDEN_FILE:-${MODEL_POLICY_DEFAULT:-}}"
+  f="${MODEL_POLICY_FORBIDDEN_FILE:-$(sched_config_file model-policy.default.json 2>/dev/null || true)}"
   [[ -n "$f" && -r "$f" ]] || return 0
   mapfile -t MODEL_POLICY_FORBIDDEN_WORDS < <(jq -r '.forbidden[]?' "$f" 2>/dev/null || true)
   return 0
