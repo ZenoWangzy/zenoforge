@@ -16,6 +16,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { readHourlyHistoryWindow, readJsonlRecords } from './efficiency-window.mjs';
 
 const execFileAsync = promisify(execFile);
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -123,18 +124,6 @@ function median(values) {
   // Match throughput-metrics.mjs p50: nearest-rank, lower middle for even sets.
   return sorted.length ? sorted[Math.ceil(sorted.length / 2) - 1] : null;
 }
-function readJsonlRecords(file) {
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split(/\r?\n/).flatMap((line) => {
-    if (!line.trim()) return [];
-    try {
-      return [JSON.parse(line)];
-    } catch {
-      return [];
-    }
-  });
-}
-
 function readHistory(file) {
   return readJsonlRecords(file).filter((row) => parseTime(row.sampled_at) !== null);
 }
@@ -2343,9 +2332,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
       const before = parseTime(options.before);
       if (before === null) throw new Error('--before must be an ISO timestamp');
       if (options.home) migrateLegacyHistory(path.resolve(options.home));
-      const history = options.home
-        ? readHourlyHistory(path.resolve(options.home))
-        : readHistory(path.resolve(options.history));
+      const history = options.home ? readHourlyHistoryWindow(path.resolve(options.home), before, BASELINE_WINDOW_MS) : readHistory(path.resolve(options.history));
       const result = rollingBaseline(history, before);
       process.stdout.write(`${JSON.stringify(result)}\n`);
     } else if (command === 'daily') {

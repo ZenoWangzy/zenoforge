@@ -15,6 +15,12 @@ set -uo pipefail
 key="${1:-}"; [[ -n "$key" && "$key" != -* ]] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
 dir="${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}/luna/$key"
 [[ -d "$dir" ]] || { echo "worker-stop: no worker directory $dir"; exit 64; }
+marker="$dir/stopped-by"
+marker_mtime="$(stat -c %Y "$marker" 2>/dev/null || echo 0)"
+if [[ ! -f "$marker" ]] || (( $(date +%s) - marker_mtime >= 60 )); then
+  caller="${ZF_STOP_BY:-$(ps -o comm= -p "$PPID" 2>/dev/null || echo unknown) pid=$PPID}"
+  printf '%s by=%s reason=%s\n' "$(date -u +%FT%TZ)" "$caller" "${ZF_STOP_REASON:-no reason given}" > "$marker" || exit 1
+fi
 quiet="${ZF_WORKER_STOP_QUIET:-20}"
 worker_bin=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 remote_stop_failed=0; remote_host=""

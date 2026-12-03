@@ -6,7 +6,7 @@ declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURC
 # keep their `|| continue`. A row's unmarked skip, park or escalate path lands in after_<last step> at the next row's top.
 source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-timing.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/risk-tiered-review.sh"
-source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-runnable.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-runnable.sh"; declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/ci-runner-priority.sh"
 declare -F cpu_snapshot >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/cpu-profile.sh"
 dispatch_live_prime() { local started=$SECONDS; refresh_live_worker_cache; TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=$((SECONDS - started)); say "dispatch detail pass_live_census_secs=${TICK_LIVE_CENSUS_SECS}s"; dmark live_workers; }
 # checkout_pr_head 拒绝检出时（本地分支带未推送的修复提交）：分支严格领先 PR head 且含 origin/main 没有的提交就快进推送，
@@ -175,7 +175,7 @@ dispatch_pending_pass() {
   TICK_PRIORITY_ADMISSION_CACHE=()
   TICK_CONTAINER_RUNTIME=""
   local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject prless stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc ordered='' DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS=''
-  local TICK_DISPATCH_PENDING_ACTIVE=true TICK_LIVE_CENSUS_READY=false TICK_LIVE_CENSUS_SECS=0 LIVE_WORKER_CACHE_UNTIL=0 LIVE_WORKER_CACHE_TOTAL=0 TICK_FOOTPRINT_WAIT_CACHE_VALID=false TICK_FOOTPRINT_WAIT_CACHE_SECS=0 TICK_FOOTPRINT_PREFLIGHT_SECS=0 TICK_FOOTPRINT_MUTEX_ENABLED='' TICK_STARTED_WIP_COUNT="" TICK_REVIEW_WAITS="" TICK_FOOTPRINT_ROOM_USEC=0 TICK_FOOTPRINT_ROOM_CALLS=0 TICK_FOOTPRINT_ROOM_WAITS=0 TICK_DISPATCH_HOST_CAPACITY_BLOCKED=false TICK_DISPATCH_HOST_CAPACITY_WHY="" dispatch_host_capacity_skipped=0 pending_started=$SECONDS revalidate_secs loop_started
+  local TICK_DISPATCH_PENDING_ACTIVE=true TICK_LIVE_CENSUS_READY=false TICK_LIVE_CENSUS_SECS=0 LIVE_WORKER_CACHE_UNTIL=0 LIVE_WORKER_CACHE_TOTAL=0 TICK_FOOTPRINT_WAIT_CACHE_VALID=false TICK_FOOTPRINT_WAIT_CACHE_SECS=0 TICK_FOOTPRINT_PREFLIGHT_SECS=0 TICK_FOOTPRINT_MUTEX_ENABLED='' TICK_STARTED_WIP_COUNT="" TICK_REVIEW_WAITS="" TICK_FOOTPRINT_ROOM_USEC=0 TICK_FOOTPRINT_ROOM_CALLS=0 TICK_FOOTPRINT_ROOM_WAITS=0 TICK_DISPATCH_HOST_CAPACITY_BLOCKED=false TICK_DISPATCH_HOST_CAPACITY_WHY="" dispatch_host_capacity_skipped=0 pending_started=$SECONDS revalidate_secs loop_started TICK_FOOTPRINT_TEAMMATE_PR_ROWS='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=false
   # A refill tick carries its start; a standalone dispatch pass starts on entry.
   local dispatch_refill_started="${TICK_REFILL_STARTED:-$SECONDS}" refill_elapsed dispatch_batch_limit="${2:-0}" dispatch_candidate_limit="${2:-0}" dispatch_selection_limit="${2:-0}" dispatch_candidate_count dispatch_next_cursor
   if [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && "$dispatch_candidate_limit" =~ ^[1-9][0-9]*$ ]]; then dispatch_selection_limit=$((dispatch_candidate_limit + 1)); fi
@@ -540,12 +540,12 @@ $(decision_scope "$u")"
             # Repair returned the exact approved head after a CI red: reuse the existing unit-row retry budget,
             # and mark this head rerun so the merge lane does not spend an uncounted first retry.
             local k n=0 r failed_runs failed_runs_json rerun_failed=0
+            local pending_teammate="$(ci_priority_unit_pending_teammate "$id")"; [[ -z "$pending_teammate" ]] || { say "CI-PRIORITY hold teammate_run=$pending_teammate factory_unit=$id"; continue; }
             k="$(unit_field "$id" '.ci_infra_reruns // 0')"; [[ "$k" =~ ^[0-9]+$ ]] || k=0
             if (( k < CI_INFRA_RERUNS )); then
-              failed_runs_json="$(gh_run_list_cached --commit "$sha")" \
-                && failed_runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$failed_runs_json")" \
+              failed_runs_json="$(gh_run_list_cached --commit "$sha")" && failed_runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$failed_runs_json")" \
                 || { to_supervisor "$id" "could not list failed CI runs for unchanged approved head $sha"; continue; }
-              [[ -n "$failed_runs" ]] || { to_supervisor "$id" "no failed CI run found for unchanged approved head $sha"; continue; }
+              [[ -n "$failed_runs" ]] || { to_supervisor "$id" "no failed CI run found for unchanged approved head $sha"; continue; }; ci_priority_runs_held "$id" "$failed_runs" && continue
               for r in $failed_runs; do
                 if gh run rerun "$r" --failed >/dev/null 2>&1; then n=$((n+1)); gh_commit_check_runs_invalidate "$sha"; else rerun_failed=1; fi
               done

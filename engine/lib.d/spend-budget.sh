@@ -145,6 +145,33 @@ issue_spend_budget_guard() {
 }
 
 
+spend_log_retention() (
+  local today cutoff last_day='' file day lock_fd
+  today="$(date -u +%Y-%m-%d)" || return 1
+  if [[ -f "$SPEND_DIR/.retention-day" ]] \
+    && IFS= read -r last_day < "$SPEND_DIR/.retention-day" \
+    && [[ "$last_day" == "$today" ]]; then
+    return 0
+  fi
+  exec {lock_fd}>"$SPEND_DIR/.retention.lock" || return 1
+  flock -n "$lock_fd" || return 0
+  if [[ -f "$SPEND_DIR/.retention-day" ]] \
+    && IFS= read -r last_day < "$SPEND_DIR/.retention-day" \
+    && [[ "$last_day" == "$today" ]]; then
+    return 0
+  fi
+  cutoff="$(date -u -d "$today 365 days ago" +%Y-%m-%d)" || return 1
+  for file in "$SPEND_DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].log; do
+    [[ -f "$file" && ! -L "$file" && "$file" != "$1" ]] || continue
+    day="${file##*/}"
+    day="${day%.log}"
+    [[ "$day" < "$cutoff" ]] || continue
+    [[ "$(date -u -d "$day" +%Y-%m-%d 2>/dev/null)" == "$day" ]] || continue
+    rm -- "$file" || return 1
+  done
+  printf '%s\n' "$today" > "$SPEND_DIR/.retention-day"
+)
+
 # record_premium_spend <role> <model> <issue> <cost_usd|""> [now] [tokens|""] [note|""]
 # One row is one model call, recorded after it returns. The first five fields
 # remain the original epoch/role/model/issue/cost contract; tokens is appended
@@ -154,7 +181,7 @@ issue_spend_budget_guard() {
 # An unobserved cost is marked in field 5, leaving the token field numeric or
 # empty for existing readers. Codex cost stays blank when its token usage exists.
 record_premium_spend() {
-  local role="$1" model="$2" n="$3" cost="${4:-}" now="${5:-$(date +%s)}" tokens="${6:-}" note="${7:-}" row
+  local role="$1" model="$2" n="$3" cost="${4:-}" now="${5:-$(date +%s)}" tokens="${6:-}" note="${7:-}" row file
   if [ -z "$cost" ] && { [ -z "$tokens" ] || [[ "$model" != codex:* ]]; }; then
     cost=unobservable
   fi
@@ -162,10 +189,12 @@ record_premium_spend() {
     echo "[dry-run] record_premium_spend $role $model #$n cost=${cost:-?} tokens=${tokens:-?} note=${note:-?}" >&2
     return 0
   fi
-  mkdir -p "$SPEND_DIR"
+  mkdir -p "$SPEND_DIR" || return 1
+  file="$(spend_file_for_day "$now")" || return 1
   row="$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$now" "$role" "$model" "$n" "$cost" "$tokens")"
   [ -z "$note" ] || row+=$'\t'"$note"
-  printf '%s\n' "$row" >> "$(spend_file_for_day "$now")"
+  printf '%s\n' "$row" >> "$file" || return 1
+  spend_log_retention "$file" 2>/dev/null || :
 }
 
 
