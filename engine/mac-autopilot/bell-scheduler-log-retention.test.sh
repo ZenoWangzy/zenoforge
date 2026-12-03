@@ -103,7 +103,7 @@ jq -e '
   [.pending[] | select(.raw_signature == "scheduler:BUDGET-STOP fixture-unconsumed-alert")] as $events
   | ($events | length) == 1
   and (.signatures[$events[0].signature].count == 1)
-' "$autopi/bell-state.json" >/dev/null || { echo 'bell-scheduler-log-retention.test.sh: unconsumed alert was not recorded once' >&2; exit 1; }
+' "$autopi/bell-state.json" >/dev/null || { jq -c '{scheduler_lines, pending: [.pending[] | .raw_signature], signatures: [.signatures[] | .count]}' "$autopi/bell-state.json" >&2; echo 'bell-scheduler-log-retention.test.sh: unconsumed alert was not recorded once' >&2; exit 1; }
 ! grep -Fq 'scheduler tick stale' "$autopi/BELL-QUEUE.md" 2>/dev/null || { echo 'bell-scheduler-log-retention.test.sh: retained latest tick was not used for freshness' >&2; exit 1; }
 
 run_bell

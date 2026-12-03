@@ -49,7 +49,6 @@ if [[ "${ZF_PIN_PATH:-}" == 1 && -x "$here/pin-build.sh" ]]; then
     --build|--check|--preflight) exec bash "$here/pin-build.sh" "$@" ;;
   esac
 fi
-source "$here/lib.d/scheduler-log.sh"
 if [[ -z "${ZF_BUILD_ENGINE:-}" && -n "$ZF_ENGINE_CHANNEL" ]]; then
   if [[ ! "$ZF_ENGINE_CHANNEL" =~ ^[0-9a-f]{40}$ ]]; then
     bash "$here/release/channel.sh" validate "$ZF_ENGINE_CHANNEL" >/dev/null || {
@@ -135,6 +134,7 @@ engine_eval_log() { # event line without stamp → the scheduler log the canary 
   local runtime
   runtime="$(engine_eval_runtime_dir)"
   mkdir -p "$runtime"
+  source "$here/lib.d/scheduler-log.sh"
   scheduler_log_append "$runtime/scheduler.log" "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $1"
 }
 

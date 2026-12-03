@@ -25,9 +25,12 @@ scheduler_log_tee() {
   return "$status"
 }
 scheduler_log_capture() {
-  local file="$1" output status=0
+  local file="$1" status=0 fd logger_pid
   shift
-  output="$("$@" 2>&1)" || status=$?
-  [[ -z "$output" ]] || scheduler_log_append "$file" "$output" || return 1
+  exec {fd}> >(scheduler_log_tee "$file" >/dev/null) || return 1
+  logger_pid=$!
+  "$@" >&"$fd" 2>&1 || status=$?
+  exec {fd}>&-
+  wait "$logger_pid" || return 1
   return "$status"
 }

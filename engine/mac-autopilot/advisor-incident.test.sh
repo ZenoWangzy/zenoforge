@@ -116,6 +116,8 @@ if [[ "${1:-}" == --plant-old ]]; then
   cp "$fixtures/advisor-timeout-prefixed.answer.err" "$CASE_JOBS/timeout/answer.err"
   result_file timeout job-failed timeout 1 20
   mkdir -p "$tmp/legacy-bell"
+  mkdir -p "$tmp/lib.d"
+  cp "$repo_root/lib.d/scheduler-log.sh" "$tmp/lib.d/"
   cp "$script_dir/runtime-env.sh" "$tmp/legacy-bell/runtime-env.sh"
   legacy_bell="$tmp/legacy-bell/bell.sh"
   sed '/^advisor_incident_scan; main_ci_incident_scan/d' "$bell" > "$legacy_bell"

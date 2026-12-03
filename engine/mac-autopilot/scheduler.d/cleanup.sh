@@ -1,6 +1,5 @@
 
 # ---------- 3b. 完成清理：终态单元回收 clone，台账瘦身，日志轮转 ----------
-if ! declare -F scheduler_log_lock >/dev/null; then scheduler_log_lock() { return 0; }; scheduler_log_unlock() { :; }; fi
 scheduler_log_has_unread_rows() {
   local state="$A/bell-state.json" initialized cursor lines
   [[ -d "$A/.bell.lock" ]] && return 0
@@ -12,16 +11,17 @@ scheduler_log_has_unread_rows() {
   lines="$(wc -l < "$LOG" | awk '{print $1}')"
   (( lines != cursor ))
 }
-rotate_logs() {
+rotate_logs() (
   local f
+  if declare -F scheduler_scope_lib >/dev/null 2>&1; then scheduler_scope_lib scheduler-log || return 1; fi
   if [[ -f "$LOG" ]] && (( $(wc -c < "$LOG") > 5242880 )); then
-    if scheduler_log_lock "$LOG"; then
+    if ! declare -F scheduler_log_lock >/dev/null 2>&1 || scheduler_log_lock "$LOG"; then
       if [[ -f "$LOG" ]] && (( $(wc -c < "$LOG") > 5242880 )) \
         && ! scheduler_log_has_unread_rows \
         && { [[ ! -f "$LOG.1" ]] || { gzip -c -- "$LOG.1" > "$LOG.1.tmp" && mv -f -- "$LOG.1.tmp" "$LOG.$(date -u +%Y%m%dT%H%M%S%N).gz"; }; }; then
         mv -f "$LOG" "$LOG.1"
       fi
-      scheduler_log_unlock
+      if declare -F scheduler_log_unlock >/dev/null 2>&1; then scheduler_log_unlock; fi
     fi
   fi
   find "$(dirname -- "$LOG")" -maxdepth 1 -type f -name "$(basename -- "$LOG").*.gz" -mtime +30 -delete 2>/dev/null || :
@@ -36,7 +36,7 @@ rotate_logs() {
   rotate_loop_out
   rotate_gh_measure
   return 0
-}
+)
 # Copy then truncate in place: the loop holds loop.out open with >> and only a restart would reopen it.
 # Lines written between the copy and the truncate are lost. engine-canary's read_after_offset restarts
 # from 0 when its offset is past the end of the file.
