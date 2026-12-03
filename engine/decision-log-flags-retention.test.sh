@@ -50,7 +50,7 @@ ok 'the renderer excludes expired flags and keeps the exact cutoff in the attach
 
 write_report "$tmp/review.md" 'New flag' 'new evidence'
 review_decision_log_flags_append "$tmp/review.md" issue-2412 "$now" || fail 'the decision flag append did not prune and write'
-[[ "$(jq -r '[.[].entry] | join("|")' "$ledger")" == 'Cutoff flag|Recent flag|New flag' ]] \
+[[ "$(jq -sr '[.[].entry] | join("|")' "$ledger")" == 'Cutoff flag|Recent flag|New flag' ]] \
   || fail 'pruning did not remove only the expired row or preserve the retained order'
 jq -e -s 'all(.[]; (keys|sort)==["at","entry","reason","report","unit"] and all(.[]; type=="string"))' "$ledger" >/dev/null \
   || fail 'the retained rows changed the decision-log flag schema'
@@ -76,14 +76,14 @@ for n in {1..8}; do
   pids+=("$!")
 done
 for pid in "${pids[@]}"; do wait "$pid" || fail 'a concurrent decision flag append failed'; done
-[[ "$(jq -r '[.[].entry | select(startswith("Concurrent flag "))] | length' "$ledger")" == 8 ]] \
+[[ "$(jq -sr '[.[].entry | select(startswith("Concurrent flag "))] | length' "$ledger")" == 8 ]] \
   || fail 'a concurrent decision flag append was lost while pruning'
-[[ "$(jq -r '[.[].entry] | .[0:3] | join("|")' "$ledger")" == 'Cutoff flag|Recent flag|New flag' ]] \
+[[ "$(jq -sr '[.[].entry] | .[0:3] | join("|")' "$ledger")" == 'Cutoff flag|Recent flag|New flag' ]] \
   || fail 'concurrent pruning reordered pre-existing retained rows'
-[[ "$(jq -r '[.[].entry] | any(contains("Expired during concurrency"))' "$ledger")" == false ]] \
+[[ "$(jq -sr '[.[].entry] | any(contains("Expired during concurrency"))' "$ledger")" == false ]] \
   || fail 'the concurrent prune retained an expired flag'
 for n in {1..8}; do
-  jq -e --arg entry "Concurrent flag $n" 'any(.[]; .entry==$entry)' "$ledger" >/dev/null \
+  jq -s -e --arg entry "Concurrent flag $n" 'any(.[]; .entry==$entry)' "$ledger" >/dev/null \
     || fail "the concurrent append for flag $n was lost"
 done
 ok 'concurrent appends survive pruning without reordering retained rows'
