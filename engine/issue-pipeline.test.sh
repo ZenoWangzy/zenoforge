@@ -3323,15 +3323,15 @@ rm -f "$CODEX_UNAVAILABLE_HOLD_LEDGER"
 assert_eq 'the same stored verdict with no hold recorded is discarded (control)' discard-age \
   "$(advisor_stored_verdict_disposition 1 "$verdict_json")"
 rm -f "$CODEX_UNAVAILABLE_TICK_FILE" "$CODEX_UNAVAILABLE_HOLD_LEDGER"
-printf '%s 0\n' "$(( $(date +%s) - 600 ))" > "$CODEX_UNAVAILABLE_TICK_FILE"
+printf '%s 0\n' "$(( $(date +%s) - 300 ))" > "$CODEX_UNAVAILABLE_TICK_FILE"
 printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$CODEX_UNAVAILABLE_MARKER_FILE"
 clock_rc=0; advisor_hold_clock || clock_rc=$?
-assert_eq 'a tick that finds the hold charges the ten minutes since the last tick' 0 "$clock_rc"
+assert_eq 'a tick that finds the hold charges five minutes since the last tick' 0 "$clock_rc"
 hold_s="$(codex_hold_overlap 0 9999999999)"
-assert_eq 'the charged hold is about ten minutes' yes "$([ "$hold_s" -ge 600 ] && [ "$hold_s" -le 602 ] && echo yes || echo no)"
+assert_eq 'the charged hold is about five minutes' yes "$([ "$hold_s" -ge 300 ] && [ "$hold_s" -le 302 ] && echo yes || echo no)"
 rm -f "$CODEX_UNAVAILABLE_MARKER_FILE"
 clock_rc=0; advisor_hold_clock || clock_rc=$?
-assert_eq 'the first tick after the hold ends still charges its last interval' 2 "$(wc -l < "$CODEX_UNAVAILABLE_HOLD_LEDGER")"
+assert_eq 'the first tick after the hold ends closes the existing interval' 1 "$(wc -l < "$CODEX_UNAVAILABLE_HOLD_LEDGER")"
 rm -rf "$HOLD_HOME"
 needs_info_loop_case() (
   NEEDS_INFO_LOG="$(mktemp)"
