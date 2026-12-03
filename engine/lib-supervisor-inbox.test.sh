@@ -255,5 +255,31 @@ supervisor_inbox_append wake-ledger-test 'current-day-key'
 assert_eq 'current-day deduplication remains active after pruning' 20 \
   "$(awk -F '\t' -v day="$prune_day" '$1 >= day "T00:00:00Z" && $1 < day "T24:00:00Z" && $2 == "wake-ledger-test" { count++ } END { print count + 0 }' "$prune_wake_file")"
 
+INBOX_EVENT_PRUNE_HOME="$(mktemp -d)"
+LIB_TEST_TMP_DIRS+=("$INBOX_EVENT_PRUNE_HOME")
+export AGENT_HOME="$INBOX_EVENT_PRUNE_HOME"
+mkdir -p "$INBOX_EVENT_PRUNE_HOME/logs"
+event_today="$(date -u +%Y-%m-%d)"
+event_yesterday="$(date -u -d "$event_today 1 day ago" +%Y-%m-%d)"
+event_two_days_ago="$(date -u -d "$event_today 2 days ago" +%Y-%m-%d)"
+event_expired="$(date -u -d "$event_today 31 days ago" +%Y-%m-%d)"
+for event_seed_day in "$event_today" "$event_yesterday" "$event_two_days_ago"; do
+  printf '{"at":"%sT12:00:00Z","kind":"reader-seed","targets":[],"state":"","decision":"wake"}\n' \
+    "$event_seed_day" > "$INBOX_EVENT_PRUNE_HOME/logs/supervisor-alerts-$event_seed_day.jsonl"
+done
+printf '{"at":"%sT12:00:00Z","kind":"expired-seed","targets":[],"state":"","decision":"wake"}\n' \
+  "$event_expired" > "$INBOX_EVENT_PRUNE_HOME/logs/supervisor-alerts-$event_expired.jsonl"
+supervisor_inbox_append event-shard-retention-test 'fresh alert'
+assert_false 'alert event pruning removes shards older than 30 days' \
+  test -e "$INBOX_EVENT_PRUNE_HOME/logs/supervisor-alerts-$event_expired.jsonl"
+for event_reader_day in "$event_today" "$event_yesterday" "$event_two_days_ago"; do
+  assert_true 'the mail-reader alert shards remain readable' \
+    jq -e -s 'any(.[]; .kind == "reader-seed")' \
+      "$INBOX_EVENT_PRUNE_HOME/logs/supervisor-alerts-$event_reader_day.jsonl"
+done
+assert_true 'the new alert row remains readable in its event shard' \
+  jq -e -s 'any(.[]; .kind == "event-shard-retention-test" and .decision == "wake")' \
+    "$INBOX_EVENT_PRUNE_HOME/logs/supervisor-alerts-$event_today.jsonl"
+
 
 lib_case_exit
