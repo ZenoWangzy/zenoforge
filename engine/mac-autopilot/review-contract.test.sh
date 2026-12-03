@@ -50,6 +50,17 @@ review_contract="$script_dir/../prompts/review-contract.md"
 check_review_contract_example "$review_contract"
 grep -Fq -- '- `rerun_command`:' "$review_contract" || fail 'review contract field list omits rerun_command'
 grep -Fq -- '- `rerun_output`:' "$review_contract" || fail 'review contract field list omits rerun_output'
+grep -Fq -- '## Adversary brief' "$review_contract" || fail 'review contract omits the adversary brief'
+grep -Fq -- 'Try to break the change.' "$review_contract" || fail 'review contract does not ask the reviewer to break the change'
+grep -Fq -- 'run against the real code' "$review_contract" || fail 'review contract does not require a run against the real code'
+grep -Fq -- 'exact command' "$review_contract" || fail 'review contract does not require the exact command'
+grep -Fq -- 'output it printed' "$review_contract" || fail 'review contract does not require printed output'
+grep -Fq -- 'output the intent requires' "$review_contract" || fail 'review contract does not require the intended output'
+grep -Fq -- 'style, naming, structure, and risks that need a future change to matter' "$review_contract" \
+  || fail 'review contract does not name the adversary leave-out list'
+[[ "$(grep -Fc -- 'style, naming, structure, and risks that need a future change to matter' "$review_contract")" == 1 ]] \
+  || fail 'review contract repeats the adversary leave-out list'
+grep -Fq -- 'No findings is valid.' "$review_contract" || fail 'review contract does not allow no findings'
 override_review_contract="$script_dir/../../.zenoforge/prompts/review-contract.md"
 if [[ -f "$override_review_contract" ]]; then check_review_contract_example "$override_review_contract"; fi
 
