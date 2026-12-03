@@ -275,42 +275,43 @@ test('V915 accepts a target-configured runner pool and rejects a missing pool so
     'runner_labels="${CI_RUNNER_LABELS:?}"',
     runnerOwnedConfig,
   ].join('\n');
+  const assertRefused = (source) => assert.match(
+    runLintClassFixture(lint, { [script]: source }),
+    /verdict=fail\b/,
+  );
 
   assert.equal(lint.mode, 'enforce');
   assert.match(runLintClassFixture(lint, { [script]: customPool }), /verdict=pass\b/);
-  assert.match(runLintClassFixture(lint, { [script]: runnerOwnedConfig }), /verdict=fail\b/);
-  assert.match(runLintClassFixture(lint, {
-    [script]: [
-      "printf '%s\\n' 'runner_labels=\"${CI_RUNNER_LABELS:?}\"'",
-      runnerOwnedConfig,
-    ].join('\n'),
-  }), /verdict=fail\b/);
-  assert.match(runLintClassFixture(lint, {
-    [script]: [
-      'runner_labels="${CI_RUNNER_LABELS:?}"',
-      "printf '%s\\n' 'install -d -o \"$runner_user\" -g \"$runner_user\" -m 0700 \"$runner_home/.config\"'",
-    ].join('\n'),
-  }), /verdict=fail\b/);
-  assert.match(runLintClassFixture(lint, {
-    [script]: [
-      'runner_labels="fixture-ci,fixture-containers"',
-      runnerOwnedConfig,
-    ].join('\n'),
-  }), /verdict=fail\b/);
-  assert.match(runLintClassFixture(lint, {
-    [script]: [
-      'CI_RUNNER_LABELS="fixture-ci,fixture-containers"',
-      'runner_labels="${CI_RUNNER_LABELS:?}"',
-      runnerOwnedConfig,
-    ].join('\n'),
-  }), /verdict=fail\b/);
-  assert.match(runLintClassFixture(lint, {
-    [script]: [
-      'runner_labels="${CI_RUNNER_LABELS:?}"',
-      'install -d -o root -g "$runner_user" -m 0700 "$runner_home/.config"',
-      runnerOwnedConfig,
-    ].join('\n'),
-  }), /verdict=fail\b/);
+  assertRefused(runnerOwnedConfig);
+  assertRefused([
+    "printf '%s\\n' 'runner_labels=\"${CI_RUNNER_LABELS:?}\"'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "printf '%s\\n' 'install -d -o \"$runner_user\" -g \"$runner_user\" -m 0700 \"$runner_home/.config\"'",
+  ].join('\n'));
+  assertRefused(['runner_labels="fixture-ci,fixture-containers"', runnerOwnedConfig].join('\n'));
+  assertRefused([
+    'CI_RUNNER_LABELS="fixture-ci,fixture-containers"',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'install -d -o root -g "$runner_user" -m 0700 "$runner_home/.config"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'mkdir -p "$runner_home/.config"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+    'chown root "$runner_home/.config"',
+  ].join('\n'));
 });
 
 test('a Z stamp formatted in local time fails; a line with date -u, TZ=UTC0 or no Z passes', () => {

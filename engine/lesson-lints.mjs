@@ -83,6 +83,7 @@ export const lessonLints = [
           /^[\t ]*(?:export[\t ]+)?CI_RUNNER_LABELS[\t ]*=/m,
           /(?:^|[;\n])[\t ]*(?:export[\t ]+)?runner_labels="[^$\"]*"/,
           /(?:^|[;\n])[\t ]*(?:sudo[\t ]+)?install -d (?!-o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config")[^\n]*"\$runner_home\/\.config"/,
+          /(?:^|[;\n])[\t ]*(?:sudo[\t ]+)?(?:mkdir|chown|chgrp)\b[^\n]*"\$runner_home\/\.config"/,
         ],
       },
     },
