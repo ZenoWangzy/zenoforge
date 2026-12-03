@@ -263,7 +263,10 @@ tick_pr_check_runs() { # head SHA → 归一化检查行 [{name,link,started_at,
   local sha="$1" raw
   [[ "$sha" =~ $SHA_RE ]] || return 1
   if [[ "${2:-}" != fresh && -n "${TICK_PR_CHECK_RUNS[$sha]:-}" ]]; then printf '%s' "${TICK_PR_CHECK_RUNS[$sha]}"; return 0; fi
-  if [[ "${2:-}" == fresh ]]; then raw="$(gh_commit_check_runs_fetch "$sha")"; else raw="$(gh_commit_check_runs_cached "$sha")"; fi || return 1
+  if [[ "${2:-}" == fresh ]]; then
+    if ! declare -F gh_commit_check_runs_fetch >/dev/null 2>&1; then scheduler_scope_lib gh-key-cache || return 1; fi
+    raw="$(gh_commit_check_runs_fetch "$sha")"
+  else raw="$(gh_commit_check_runs_cached "$sha")"; fi || return 1
   raw="$(jqf -c '.check_runs // []' <<<"$raw")" || return 1
   # REST 的 check-run：未完成时 conclusion 是 ""（或 null），不是绿；skipped 映射成 skipping，让同管线的
   # pr-required-aggregate.mjs --latest-checks 照旧在选行前丢弃 SKIPPED 副本（#4687，列表带 statusCheckRollup
