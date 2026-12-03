@@ -3,8 +3,14 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/config.sh"
-zf_factory_resolve || exit $?
-if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+factory_config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
+if [[ -e "$factory_config_file" || -n "${ZF_FACTORY_CONFIG_FILE:-}" \
+  || ( -n "${ZF_FACTORY_NAME:-}" && "${ZF_FACTORY_NAME:-}" != default ) ]]; then
+  zf_factory_resolve || exit $?
+else
+  ZF_FACTORY_CONFIGURED="${ZF_FACTORY_CONFIGURED:-0}"
+fi
+if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
   factory_state_root="$ZF_FACTORY_STATE_ROOT"
   factory_target_checkout="$(zf_factory_checkout)" || exit $?
   if [[ "${ZF_PIN_PATH:-}" != 1 ]]; then
