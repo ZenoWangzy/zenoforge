@@ -11,7 +11,7 @@ Ticket state lives in GitHub labels and comments. The engine also keeps a per-is
 | Loop | Entry point | Cadence | Owns |
 |---|---|---|---|
 | Issue loop | `engine/run-tick.sh` runs `engine/issue-pipeline.sh` | every 5 min (`engine/systemd/zenoforge-agent.timer`) | issue labels and stage changes: triage, advisor, recut, holds, release batches, main-red recovery |
-| Unit loop | `engine/mac-autopilot/loop.sh` runs `scheduler.sh` | every 120 s, with a refill pass every 30 s | work units (implement, review, self-fix, land, and others), the serial merge queue, dashboard and health data |
+| Unit loop | `engine/mac-autopilot/loop.sh` runs `scheduler.sh` | every 120 s, with a refill pass every 30 s | work units (implement, review, self-fix, land, and others), the bounded merge queue, dashboard and health data |
 
 About 50 of the 230 non-test files under `engine/` and `tools/` contain Chinese text (comments, strings, prompts and state files), so expect to read some of it.
 
@@ -246,7 +246,7 @@ With the shipped `model-policy.default.json`, `work` uses Codex (`gpt-6-luna`) a
 
 ## 6. Merging
 
-**Product PRs.** The unit loop merges, in a serial queue (`scheduler.sh`, section 3). The command is `gh pr merge <pr> --squash --match-head-commit <approved-sha>` (`scheduler.sh`, merge queue section 3). GitHub refuses the merge if the head moved after the review that approved it. After the merge, the scheduler runs the suites against the exact merged SHA on main.
+**Product PRs.** The unit loop runs a bounded merge queue (`scheduler.sh`, section 3), defaulting to one worker. It can overlap ready PRs with disjoint changed paths up to the configured lane limit; unknown paths and intersecting paths are serialized. Each merge uses `gh pr merge <pr> --squash --match-head-commit <approved-sha>`, so GitHub refuses it if the head moved after the review that approved it. After the merge, the scheduler runs the suites against the exact merged SHA on main.
 
 **Required checks.** Each PR workflow should end with one always-concluding aggregate job. `engine/ci/pr-required-aggregate.mjs` computes the verdict. A conditional gate can be skipped only when the `--expected` ownership clause says it should not run. Any other skip, failure, or missing result is red. Exit codes: 0 green, 1 red, 2 bad arguments. The scheduler reads the names that must pass from `engine/mac-autopilot/required-pr-checks.json` and refuses any PR that lacks a real pass on each one (`required_checks_without_pass`).
 
