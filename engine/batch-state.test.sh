@@ -35,14 +35,28 @@ assert_contains() {
 # --- 纯解析：batch_state_band_map ---------------------------------------------
 # critical_path 成员与 delay_cost=critical 进关键路径；feature/legacy 按值；
 # 标记存在但解析不出 JSON 的父票以 invalid-parent 行上报，不产出带宽。
-bands="$(batch_state_band_map '[
-  {"number":500,"body":"spec\n<!-- vecta-batch-state\n{\"completion\":\"all merged\",\"critical_path\":[501,502],\"delay_cost\":{\"503\":\"feature\",\"504\":\"legacy\"}}\n-->","labels":[]},
+bands="$(batch_state_marker_band_map '[
+  {"number":500,"body":"spec\n<!-- zf-batch-state\n{\"completion\":\"all merged\",\"critical_path\":[501,502],\"delay_cost\":{\"503\":\"feature\",\"504\":\"legacy\"}}\n-->","labels":[]},
   {"number":501,"body":"child","labels":[]},
   {"number":505,"body":"<!-- vecta-batch-state\n{no closing brace\n-->","labels":[]},
   {"number":9099,"body":"PR row","pull_request":{"url":"x"},"labels":[]}
 ]')"
 assert_eq "band map derives delay-cost bands from the parent STATE" \
   $'invalid-parent:505\n501\tcritical\n502\tcritical\n503\tfeature\n504\tlegacy' "$bands"
+legacy_bands="$(batch_state_marker_band_map '[
+  {"number":600,"body":"<!-- vecta-batch-state\n{\"delay_cost\":{\"601\":\"critical\"}}\n-->","labels":[]},
+  {"number":601,"body":"child","labels":[]}
+]')"
+neutral_bands="$(batch_state_marker_band_map '[
+  {"number":600,"body":"<!-- zf-batch-state\n{\"delay_cost\":{\"601\":\"critical\"}}\n-->","labels":[]},
+  {"number":601,"body":"child","labels":[]}
+]')"
+assert_eq "neutral and legacy markers derive identical bands" "$legacy_bands" "$neutral_bands"
+both_bands="$(batch_state_marker_band_map '[
+  {"number":610,"body":"<!-- zf-batch-state\n{\"delay_cost\":{\"611\":\"critical\"}}\n-->\n<!-- vecta-batch-state\n{\"delay_cost\":{\"611\":\"feature\"}}\n-->","labels":[]},
+  {"number":611,"body":"child","labels":[]}
+]')"
+assert_eq "neutral marker is current when both namespaces appear" $'611\tcritical' "$both_bands"
 
 # --- sweep：STATE → 标签同步 ---------------------------------------------------
 FAKE_GH_ROOT="$test_env_root/gh"
@@ -51,7 +65,7 @@ export FAKE_GH_ROOT FAKE_GH_LOG
 : > "$FAKE_GH_LOG"
 mkdir -p "$FAKE_GH_ROOT/issues" "$AGENT_HOME/state"
 issue_file() { printf '%s\n' "$1" > "$FAKE_GH_ROOT/issues/$2.json"; }
-issue_file '{"number":500,"state":"open","body":"spec\n<!-- vecta-batch-state\n{\"completion\":\"all merged\",\"critical_path\":[501,502],\"delay_cost\":{\"503\":\"feature\",\"506\":\"legacy\"}}\n-->","labels":[]}' 500
+issue_file '{"number":500,"state":"open","body":"spec\n<!-- zf-batch-state\n{\"completion\":\"all merged\",\"critical_path\":[501,502],\"delay_cost\":{\"503\":\"feature\",\"506\":\"legacy\"}}\n-->","labels":[]}' 500
 issue_file '{"number":501,"state":"open","body":"needs both labels fixed","labels":[]}' 501
 issue_file '{"number":502,"state":"open","body":"stale legacy band","labels":[{"name":"legacy"}]}' 502
 issue_file '{"number":503,"state":"open","body":"downgraded to feature","labels":[{"name":"critical-path"}]}' 503
