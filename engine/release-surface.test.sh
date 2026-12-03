@@ -88,6 +88,6 @@ chmod +x "$RUNTIME/bin/gh"
 repo_root="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 delivery_now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 delivery_output="$(AGENT_HOME="$RUNTIME" ZF_REPO="" MAC_AUTOPILOT_ROOT="$repo_root" PATH="$RUNTIME/bin:$PATH" \
-  PYTHONPATH="$SCRIPT_DIR/mac-autopilot" python3 "$SCRIPT_DIR/mac-autopilot/node_health.py" \
+  PYTHONPATH="$SCRIPT_DIR/mac-autopilot" python3 "$SCRIPT_DIR/mac-autopilot/health-live-fixture.py" node_health \
   --runtime "$RUNTIME" --audit /dev/null --now "$delivery_now" 2>/dev/null)"
 grep -Fq 'delivery    uncovered closes (7d): 1' <<< "$delivery_output"

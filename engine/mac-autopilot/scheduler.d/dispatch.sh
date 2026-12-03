@@ -273,6 +273,13 @@ dispatch_command_failure_normalize_reason() {
   printf '%s' "${reason%$'\n'}"
 }
 
+dispatch_factory_refusal() {
+  local unit_id="$1" refusal="$2" worker_id="${3:-}" started_at="${4:-}" decided_at="${5:-}"
+  if declare -F factory_dispatch_record_unit_decision >/dev/null; then
+    factory_dispatch_record_unit_decision "$unit_id" refused "$refusal" "" "$worker_id" "$started_at" "$decided_at" || say "factory dispatch event append failed unit=$unit_id refusal=$refusal"
+  fi
+}
+
 dispatch_command_build_failure_record() {
   local id="$1" context="$2" raw_reason="${3:-}" type head provider failure_tag prior prior_head prior_reason prior_attempts attempts=1 pending_stage stopped_reason="" state update
   type="$(jqf -r '.type // empty' <<<"$context")"
@@ -304,6 +311,7 @@ dispatch_command_build_failure_record() {
     update+=" | .history[-1].stop_reason=$(js "$stopped_reason") | .stage=\"parked\" | .parked_reason=\"worker-command-build-failed\" | .unpark_condition=\"failure reason or head SHA changes\" | .parked_from_stage=$(js "$pending_stage")"
   fi
   set_unit "$id" "$update" || return $?
+  dispatch_factory_refusal "$id" "$failure_tag"
   say "dispatch held unit=$id reason=worker-command-build-failed failure=$failure_tag head=${head:-unknown} attempts=$attempts${stopped_reason:+ parked=true}"
 }
 
@@ -376,6 +384,7 @@ dispatch_failure_unpark_sweep() {
 dispatch_start() {
   local type="${1:-}" model="${2:-}" effort="${3:-}" unit="${4:-}" log="${5:-}" report="${6:-}" prompt="${7:-}" sha="${8:-}" workdir="${9:-$ROOT}" pr_head="${10:-}" provider="${12:-$(provider_of "${2:-}")}" hard_escalation="${13:-false}" route_reason="${14:-configured}" worker_context="${15:-}" report_only=false expected_session_id="" pid cache_fresh=false cache_until="$LIVE_WORKER_CACHE_UNTIL" started=$SECONDS elapsed issue claim_key claim_owner claim_status pr_census dispatch_pr dispatch_body guard_env_word install_guard_path worker_exit_file worker_prompt="" worker_prompt_stage="" worker_prompt_source="" worker_prompt_version="" failure_head
   local -a launcher=() worker_env=() launch_command=()
+  local worker_decided_at="" worker_started_at=""
   local model_source="${16:-configured}"
   case "$type" in
     implement|repair)
@@ -404,7 +413,7 @@ dispatch_start() {
   if [[ "${SCHEDULER_DISPATCH_START_SILENT_CHECKED:-false}" == true ]]; then
     SCHEDULER_DISPATCH_START_SILENT_CHECKED=false
   else
-    ! declare -F start_silent_breaker >/dev/null || start_silent_breaker "$type" || { dispatch_claim_release; say "dispatch held unit=$unit reason=start-silent-breaker"; return 1; }
+    ! declare -F start_silent_breaker >/dev/null || start_silent_breaker "$type" || { dispatch_claim_release; dispatch_factory_refusal "$unit" start-silent-breaker; say "dispatch held unit=$unit reason=start-silent-breaker"; return 1; }
   fi
   # Same install-guard PATH shim the session workers run behind (bin/zc, bin/luna): every dispatched model
   # worker gets it (queue row 906), whatever the provider, so an unsafe install or a whole-suite test run is
@@ -429,9 +438,10 @@ dispatch_start() {
     failure_head="$(dispatch_command_failure_head "$sha" "$workdir" "$pr_head")"
     local failure_context
     failure_context="$(jqf -cn --arg type "$type" --arg model "$model" --arg effort "$effort" --arg provider "$provider" --arg report_only "$report_only" --arg expected_session_id "$expected_session_id" --arg head "$failure_head" --arg service_tier "${17:-}" \
-      '{type:$type,model:$model,effort:$effort,provider:$provider,report_only:($report_only=="true"),expected_session_id:$expected_session_id,head_sha:$head,service_tier:$service_tier}')" || { dispatch_claim_release; say "dispatch held unit=$unit reason=worker-command-build-state-failed"; return 1; }
+      '{type:$type,model:$model,effort:$effort,provider:$provider,report_only:($report_only=="true"),expected_session_id:$expected_session_id,head_sha:$head,service_tier:$service_tier}')" || { dispatch_claim_release; dispatch_factory_refusal "$unit" worker-command-build-state-failed; say "dispatch held unit=$unit reason=worker-command-build-state-failed"; return 1; }
     if ! dispatch_command_build_failure_record "$unit" "$failure_context" "${CODEX_PATH_REASON:-unknown}"; then
       dispatch_claim_release
+      dispatch_factory_refusal "$unit" worker-command-build-failed-ledger-write-failed
       say "dispatch held unit=$unit reason=worker-command-build-failed-ledger-write-failed"
       return 1
     fi
@@ -442,25 +452,27 @@ dispatch_start() {
   if [[ -n "$(unit_field "$unit" '.dispatch_command_failure // empty')" ]]; then
     if ! set_unit "$unit" 'del(.dispatch_command_failure)'; then
       dispatch_claim_release
+      dispatch_factory_refusal "$unit" worker-command-failure-state-clear-failed
       say "dispatch held unit=$unit reason=worker-command-build-state-clear-failed"
       return 1
     fi
   fi
   if [[ "$CODEX_PATH_REASON" == resume-prior-model ]]; then model="$CODEX_RESUME_MODEL"; model_source=recorded-session; fi
-  dispatch_model_allowed "$model" "$type" "$provider" "$hard_escalation" || { dispatch_claim_release; say "dispatch held unit=$unit reason=model-policy-refused"; return 1; }
+  dispatch_model_allowed "$model" "$type" "$provider" "$hard_escalation" || { dispatch_claim_release; dispatch_factory_refusal "$unit" model-policy-refused; say "dispatch held unit=$unit reason=model-policy-refused"; return 1; }
   issue="$(unit_field "$unit" '.issue // empty')"
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
-    claim_key="$(coord_issue_key "$issue")" || { dispatch_claim_release; say "dispatch held unit=$unit reason=claim-issue-key-unavailable"; return 1; }
+    claim_key="$(coord_issue_key "$issue")" || { dispatch_claim_release; dispatch_factory_refusal "$unit" claim-issue-key-unavailable; say "dispatch held unit=$unit reason=claim-issue-key-unavailable"; return 1; }
   else
-    claim_key="$(coord_unit_key "$unit")" || { dispatch_claim_release; say "dispatch held unit=$unit reason=invalid-claim-key"; return 1; }
+    claim_key="$(coord_unit_key "$unit")" || { dispatch_claim_release; dispatch_factory_refusal "$unit" invalid-claim-key; say "dispatch held unit=$unit reason=invalid-claim-key"; return 1; }
   fi
   if [[ "$type" == implement && "$issue" =~ ^[1-9][0-9]*$ \
       && "$(unit_field "$unit" '.lane // empty')" == direct-main \
       && "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]]; then
-    pr_census="$(tick_prs)" || { dispatch_claim_release; say "dispatch held unit=$unit reason=open-PR-census-unknown"; return 1; }
+    pr_census="$(tick_prs)" || { dispatch_claim_release; dispatch_factory_refusal "$unit" open-PR-census-unknown; say "dispatch held unit=$unit reason=open-PR-census-unknown"; return 1; }
     if jqf -e --arg issue "$issue" \
         'any(.[]; (((.title // "") + " " + (.headRefName // "")) | test("(^|[^0-9])#" + $issue + "([^0-9]|$)")))' \
         <<<"$pr_census" >/dev/null; then
+      dispatch_factory_refusal "$unit" open-PR-for-issue
       say "dispatch held unit=$unit reason=open-PR-for-issue"
       dispatch_claim_release
       return 1
@@ -470,8 +482,9 @@ dispatch_start() {
       [[ "$dispatch_pr" =~ ^[0-9]+$ ]] || continue
       # 本 shell 直接调，缓存才落得下来（$(...) 里每个单元都会把所有 open PR 的正文重读一遍）
       tick_pr_body "$dispatch_pr" >/dev/null 2>&1 \
-        || { dispatch_claim_release; say "dispatch held unit=$unit reason=open-PR-for-issue"; return 1; }
+        || { dispatch_claim_release; dispatch_factory_refusal "$unit" open-PR-for-issue; say "dispatch held unit=$unit reason=open-PR-for-issue"; return 1; }
       if grep -qE "(^|[^0-9])#$issue([^0-9]|$)" <<<"${TICK_PR_BODY[$dispatch_pr]}"; then
+        dispatch_factory_refusal "$unit" open-PR-for-issue
         say "dispatch held unit=$unit reason=open-PR-for-issue"
         dispatch_claim_release
         return 1
@@ -479,6 +492,7 @@ dispatch_start() {
     done < <(jqf -r '[.[].number] | .[]' <<<"$pr_census")
   fi
   if coord_scheduler_live_worker "$unit" "$issue"; then
+    dispatch_factory_refusal "$unit" live-worker
     say "dispatch held unit=$unit reason=live-worker"
     dispatch_claim_release
     return 1
@@ -487,12 +501,13 @@ dispatch_start() {
     claim_owner="$SCHEDULER_DISPATCH_CLAIM_OWNER"
   else
     dispatch_claim_release
-    claim_owner="$(coord_new_owner)" || { say "dispatch held unit=$unit reason=claim-owner-unavailable"; return 1; }
-    [[ -n "$claim_owner" ]] || { say "dispatch held unit=$unit reason=claim-owner-empty"; return 1; }
+    claim_owner="$(coord_new_owner)" || { dispatch_factory_refusal "$unit" claim-owner-unavailable; say "dispatch held unit=$unit reason=claim-owner-unavailable"; return 1; }
+    [[ -n "$claim_owner" ]] || { dispatch_factory_refusal "$unit" claim-owner-empty; say "dispatch held unit=$unit reason=claim-owner-empty"; return 1; }
     if coord_acquire "$claim_key" "$claim_owner" scheduler-worker "$issue" "$unit" "$type"; then
       :
     else
       claim_status=$?
+      dispatch_factory_refusal "$unit" "$(if (( claim_status == 1 )); then echo claim-owned; else echo claim-unknown; fi)"
       say "dispatch held unit=$unit reason=$(if (( claim_status == 1 )); then echo claim-owned; else echo claim-unknown; fi)"
       return 1
     fi
@@ -500,6 +515,7 @@ dispatch_start() {
   if ! coord_assert_owned "$claim_key" "$claim_owner" >/dev/null; then
     dispatch_claim_release "$claim_key" "$claim_owner"
     [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :
+    dispatch_factory_refusal "$unit" claim-lost-before-launch
     say "dispatch held unit=$unit reason=claim-lost-before-launch"
     return 1
   fi
@@ -532,12 +548,13 @@ dispatch_start() {
   launch_command=(bash -c 'exit_file=$1; shift; rc=0; "$@" || rc=$?; printf "{\"type\":\"pipeline.exit\",\"rc\":%s}\\n" "$rc" > "$exit_file"; exit "$rc"' autopilot-worker "$worker_exit_file" "${launch_command[@]}")
   local worker_pid_file WORKER_PIDFILE WORKER_COST_TAG # not exported: the worker must not inherit them; worker_scope_launch reads them
   local WORKER_AGENT_PROVIDER="$provider"
-  WORKER_PIDFILE="$(worker_pidfile "$unit")" || { dispatch_claim_release "$claim_key" "$claim_owner"; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; say "dispatch held unit=$unit reason=worker-pidfile-unavailable"; return 1; }
-  [[ -n "$WORKER_PIDFILE" ]] || { dispatch_claim_release "$claim_key" "$claim_owner"; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; say "dispatch held unit=$unit reason=worker-pidfile-empty"; return 1; }
+  WORKER_PIDFILE="$(worker_pidfile "$unit")" || { dispatch_claim_release "$claim_key" "$claim_owner"; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; dispatch_factory_refusal "$unit" worker-pidfile-unavailable; say "dispatch held unit=$unit reason=worker-pidfile-unavailable"; return 1; }
+  [[ -n "$WORKER_PIDFILE" ]] || { dispatch_claim_release "$claim_key" "$claim_owner"; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; dispatch_factory_refusal "$unit" worker-pidfile-empty; say "dispatch held unit=$unit reason=worker-pidfile-empty"; return 1; }
   WORKER_COST_TAG="type=$type unit=$unit"
-  worker_pid_file="$(mktemp "$A/.worker-start.XXXXXX")" || { coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; say "dispatch held unit=$unit reason=worker-pidfile-create-failed"; return 1; }
+  worker_pid_file="$(mktemp "$A/.worker-start.XXXXXX")" || { coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :; dispatch_factory_refusal "$unit" worker-pidfile-create-failed; say "dispatch held unit=$unit reason=worker-pidfile-create-failed"; return 1; }
   rm -f -- "$worker_pid_file"
   local scope_rc=0
+  worker_decided_at="$(factory_events_now)" || worker_decided_at=""
   worker_scope_launch "$worker_pid_file" "$workdir" "$SUP/$log" "${launcher[@]}" -- \
     "${worker_env[@]}" "${launch_command[@]}" || scope_rc=$?
   if (( scope_rc != 0 )); then
@@ -546,8 +563,10 @@ dispatch_start() {
     else say "worker scope launch failed unit=$unit rc=$scope_rc"; fi
     coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :
     [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :
+    dispatch_factory_refusal "$unit" worker-scope-launch-failed
     return 1
   fi
+  worker_started_at="$(factory_events_now)" || worker_started_at=""
   pid="$WORKER_SCOPE_PID"
   rm -f -- "$worker_pid_file"
   local pid_started scope_name
@@ -558,6 +577,7 @@ dispatch_start() {
       coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :
       [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :
     fi
+    dispatch_factory_refusal "$unit" worker-start-identity-unavailable "" "$worker_started_at" "$worker_decided_at"
     say "dispatch stopped unit=$unit reason=worker-start-identity-unavailable"
     return 1
   }
@@ -567,6 +587,7 @@ dispatch_start() {
       coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :
       [[ "$type" != implement || ! "$issue" =~ ^[1-9][0-9]*$ ]] || scheduler_clear_canary_after_failed_start "$issue" || :
     fi
+    dispatch_factory_refusal "$unit" claim-lost-after-launch "${pid}:${pid_started}" "$worker_started_at" "$worker_decided_at"
     say "dispatch stopped unit=$unit reason=claim-lost-after-launch"
     return 1
   fi
@@ -585,8 +606,13 @@ dispatch_start() {
   if ! jqf --argjson w "$w" '.workers += [$w]' "$WORKERS" | write_state "$WORKERS"; then
     stuck_worker_stop "$pid" || :
     if ! alive "$pid"; then coord_release "$claim_key" "$claim_owner" >/dev/null 2>&1 || :; fi
+    dispatch_factory_refusal "$unit" worker-ledger-write-failed "${pid}:${pid_started}" "$worker_started_at" "$worker_decided_at"
     say "dispatch stopped unit=$unit reason=worker-ledger-write-failed"
     return 1
+  fi
+  if declare -F factory_dispatch_record_unit_decision >/dev/null; then
+    factory_dispatch_record_unit_decision "$unit" started "" "" "${pid}:${pid_started}" "$worker_started_at" "$worker_decided_at" \
+      || say "factory dispatch event append failed unit=$unit result=started"
   fi
   if [[ "$type" == implement || "$type" == repair ]]; then
     say "implement-route unit=$unit provider=$provider reason=$route_reason"

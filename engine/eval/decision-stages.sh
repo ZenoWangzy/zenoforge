@@ -13,8 +13,12 @@
 # No output means no eval stage is affected (a pure test, doc or lesson diff).
 set -euo pipefail
 pin=0
-[[ "${1:-}" != --pin ]] || { pin=1; shift; }
-(($# == 0)) || { echo 'usage: decision-stages.sh [--pin] < paths' >&2; exit 2; }
+engine_pin=0
+case "${1:-}" in
+  --pin) pin=1; shift ;;
+  --engine-pin) pin=1; engine_pin=1; shift ;;
+esac
+(($# == 0)) || { echo 'usage: decision-stages.sh [--pin|--engine-pin] < paths' >&2; exit 2; }
 review_skill="${ZF_REVIEW_SKILL:-code-review}"
 declare -A affected=()
 unmeasurable=()
@@ -45,7 +49,9 @@ while IFS= read -r path; do
       if (( pin )); then
         affected[review]=1; affected[end-to-end]=1
       fi ;;
-    engine/prompts/advisor-batch.md|.zenoforge/prompts/advisor-batch.md|engine/prompts/*|.zenoforge/prompts/*|.agents/skills/*|.zenoforge/skills/*|engine/vendor/*)
+    .agents/skills/*)
+      if (( pin && !engine_pin )); then unmeasurable+=("$path"); fi ;;
+    engine/prompts/advisor-batch.md|.zenoforge/prompts/advisor-batch.md|engine/prompts/*|.zenoforge/prompts/*|.zenoforge/skills/*|engine/vendor/*)
       (( pin )) && unmeasurable+=("$path") || true ;;
   esac
   if (( pin )); then

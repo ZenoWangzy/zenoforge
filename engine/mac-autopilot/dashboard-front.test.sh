@@ -345,14 +345,27 @@ sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
   '.standards.generated_at == $sampled_at and .standards.source_commit == "a1b2c3d4e5f6"
    and .standards.paused.reason == "marker in ZF_FACTORY_HOME"
    and .engine_live.pin == "6da8c7285e8b"
-   and .pipeline_pauses.vecta_line.paused and (.pipeline_pauses.vecta_line.since == $pause_since)
+   and .pipeline_pauses.target_line.paused and (.pipeline_pauses.target_line.since == $pause_since)
    and (.pipeline_pauses.zenoforge_factory.paused == true)
    and (.pipeline_pauses.zenoforge_factory.reason == "marker in ZF_FACTORY_HOME")
    and ([.repo_sections[0].factory_live.luna_workers[].key] | index("issue-2713-factory-home") != null)
    and .repo_sections[0].factory_live.dispatch_decisions[-1].issue == 2713
    and .repo_sections[0].factory_live.merge_lane_today == []
-   and (.pipeline_pauses.vecta_line.fetched_at | type) == "string"' >/dev/null \
-  || fail 'dashboard did not report the independent current VectA and Zenoforge pause states'
+   and (.pipeline_pauses.target_line.fetched_at | type) == "string"' >/dev/null \
+  || fail 'dashboard did not report the independent current target and Zenoforge pause states'
+node - "$script_dir/dashboard.html" "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" <<'JS' || fail 'dashboard pause chips did not render the independent target and factory fixtures'
+const fs = require("fs"), vm = require("vm"), [htmlPath, dataPath] = process.argv.slice(2), src = fs.readFileSync(htmlPath, "utf8");
+const inline = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+const raw = fs.readFileSync(dataPath, "utf8").replace(/^window\.DASH=/, "").replace(/;\s*$/, ""), D = JSON.parse(raw);
+const el = () => ({innerHTML:"",textContent:"",classList:{add(){},remove(){},contains(){return false}},style:{},addEventListener(){},setAttribute(){},removeAttribute(){},appendChild(){},remove(){},dataset:{}});
+const els = {}, storage = {getItem(){return null},setItem(){}}, document = {getElementById:id => els[id] ||= el(),addEventListener(){},createElement:el,head:el(),documentElement:el(),title:""};
+const ctx = {document,localStorage:storage,sessionStorage:storage,setInterval(){},setTimeout(){},innerWidth:1440,innerHeight:900,location:{reload(){}},console,Date,Math,JSON,Number,String,Object,Array,Set,encodeURIComponent};
+ctx.window = ctx; ctx.scrollTo = () => {}; ctx.DASH = D; vm.createContext(ctx); vm.runInContext(inline[0], ctx, {filename:"dashboard.html"});
+const chips = [...els.fresh.innerHTML.matchAll(/<span class="chip [^"]*"[^>]*>(.*?)<\/span>/g)].map(([, text]) => text);
+const target = chips.find(text => text.includes("Target line")), factory = chips.find(text => text.includes("Zenoforge 工厂"));
+if (!target || !target.includes("暂停") || !target.includes("refactor")) throw new Error("target pause chip lost its fixture: " + els.fresh.innerHTML);
+if (!factory || !factory.includes("暂停") || !factory.includes("marker in ZF_FACTORY_HOME")) throw new Error("factory pause chip lost its fixture: " + els.fresh.innerHTML);
+JS
 export ZF_FACTORY_REPO="example/factory-repo" ZF_DASHBOARD_REPOS="$ZF_REPO,example/factory-repo"
 run
 sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
@@ -514,11 +527,60 @@ python3 - "$script_dir" <<'CHECK' || fail 'fill_titles gave an issue-less card a
 import sys
 sys.path.insert(0, sys.argv[1]); import dashboard_titles
 rows = [{"issue": None, "task": "fs-triage-default"}, {"issue": 555, "task": "opt-i555"}]
-dashboard_titles.fill_titles(rows, {None: "title of an issue-less unit", 555: "Real issue title"}, "/nonexistent/titles.json",
-                             lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")))
+dashboard_titles.fill_titles(rows, {("team/one", None): "title of an issue-less unit", ("team/one", 555): "Real issue title"}, "/nonexistent/titles.json",
+                             lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")), "team/one")
 assert rows[0]["task"] == "fs-triage-default", rows
 assert rows[1]["task"] == "Real issue title", rows
 print("dashboard fill_titles skips issue-less cards: PASS")
+CHECK
+
+python3 - "$script_dir" "$f/issue-titles-partial.json" <<'CHECK' || fail 'fill_titles discarded partial GraphQL data or retried an unknown number'
+import json, sys
+sys.path.insert(0, sys.argv[1]); import dashboard_titles
+cache_path = sys.argv[2]
+rows = [{"issue": 2066, "task": "opt-i2066"},
+        {"issue": 9999999, "task": "opt-i9999999"}]
+calls = []
+
+def fetch(argv, timeout):
+    calls.append(argv)
+    error = RuntimeError("gh exit 1")
+    error.stdout = json.dumps({
+        "data": {"repository": {"r2066": {"title": "Known title"}, "r9999999": None}},
+        "errors": [{"path": ["repository", "r9999999"], "message": "unknown number"}],
+    })
+    raise error
+
+dashboard_titles.fill_titles(rows, {}, cache_path, fetch, "team/one")
+assert [row["task"] for row in rows] == ["Known title", "opt-i9999999"], rows
+assert len(calls) == 1, calls
+with open(cache_path, encoding="utf-8") as cache_file:
+    cache = json.load(cache_file)
+assert cache["team/one#2066"] == "Known title", cache
+assert cache["team/one#9999999"] is None, cache
+
+second = [{"issue": 9999999, "task": "opt-i9999999"}, {"issue": 2067, "task": "opt-i2067"}]
+second_calls = []
+def fetch_second(argv, timeout):
+    second_calls.append(argv)
+    query = argv[-1]
+    assert "r9999999:issueOrPullRequest" not in query, query
+    assert "r2067:issueOrPullRequest" in query, query
+    return json.dumps({"data": {"repository": {"r2067": {"title": "New title"}}}})
+
+dashboard_titles.fill_titles(second, {}, cache_path, fetch_second, "team/one")
+assert [row["task"] for row in second] == ["opt-i9999999", "New title"], second
+assert len(second_calls) == 1, second_calls
+mixed = [{"repo": "team/one", "issue": 42, "task": "i42"}, {"repo": "team/two", "issue": 42, "task": "i42"}]
+def fetch_mixed(argv, timeout):
+    name = argv[argv.index("-F", argv.index("-F") + 1) + 1]
+    return json.dumps({"data": {"repository": {"r42": {"title": name}}}})
+dashboard_titles.fill_titles(mixed, {("team/one", 42): "First repo"}, cache_path, fetch_mixed, "team/one")
+assert [row["task"] for row in mixed] == ["First repo", "name=two"], mixed
+mixed_again = [{"repo": "team/two", "issue": 42, "task": "i42"}]
+dashboard_titles.fill_titles(mixed_again, {}, cache_path, lambda *args: (_ for _ in ()).throw(AssertionError("cache miss")), "team/one")
+assert mixed_again[0]["task"] == "name=two", mixed_again
+print("dashboard fill_titles preserves partial GraphQL data, repo identity and caches misses: PASS")
 CHECK
 # 8e. 首评通过率只有一个计算：看板 efficiency.review_first_pass 读 node-health.json 里 node_health 的同一个值。
 # Fixture: live approve; blocked-then-approved (first verdict counts); archived approve; expected 2 approved of 3 counted.
@@ -529,7 +591,7 @@ cat > "$a/units.json" <<JSON
 JSON
 printf '%s\n' "{\"units\":[{\"id\":\"fp-archived\",\"stage\":\"closed\",\"history\":[{\"stage\":\"review-approve\",\"at\":\"$(iso '-10 hours')\"}]}]}" > "$a/units-archive.json"
 : > "$f/audit.jsonl"
-python3 "$script_dir/node_health.py" --runtime "$a" --audit "$f/audit.jsonl" --hours 5 --now "$now" --json "$a/node-health.json" >/dev/null \
+python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$f/audit.jsonl" --hours 5 --now "$now" --json "$a/node-health.json" >/dev/null \
   || fail "node_health --json failed"
 jq -e '(.metrics | length > 0) and (.metrics | all(has("value_1h") and has("trend_1h") and has("short_window"))) and (.trend_metrics | type == "array")' "$a/node-health.json" >/dev/null \
   || fail "node_health scorecard omitted short-window fields or trend panel data"

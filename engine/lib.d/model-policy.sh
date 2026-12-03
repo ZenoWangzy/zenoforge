@@ -20,6 +20,7 @@ model_policy_validate_json() {
     and (.roles.work.provider == "codex")
     and (.roles.production.provider == "codex")
     and (.roles.advisor.provider == "web-advisor-provider")
+    and (.roles.review.provider != .roles.work.provider or .roles.review.model != .roles.work.model)
     and ([.roles[] | .model] | all(type == "string" and test("^[A-Za-z0-9._-]+$")))
     and ([.roles | to_entries[] | if (.key == "work" or .key == "review" or .key == "production") then
       (.value | (has("fallback_model") | not) and (has("fallback_identity") | not))
@@ -44,7 +45,7 @@ model_policy_validate_json() {
               and . != "work" and . != "production" and . != "implement"))
           and (if $family == "sonnet"
             then all($roles[]; . == "review_fallback" or . == "hand-claude")
-            elif $family == "haiku" then all($roles[]; . == "triage-haiku" or . == "hand-claude" or . == "review_fallback" or . == "unit-review-fallback")
+            elif $family == "haiku" then all($roles[]; . == "review" or . == "triage-haiku" or . == "hand-claude" or . == "review_fallback" or . == "unit-review-fallback")
             else true end)] | all)
     else true end)
     and ((.forbidden + $canonical[0].forbidden | unique) as $forbidden

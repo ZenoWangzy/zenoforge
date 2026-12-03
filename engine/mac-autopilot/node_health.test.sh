@@ -116,9 +116,11 @@ printf '%s\n' '{"daily_token_budget":10000000}' > "$a/config.json"
 jq -n --arg timestamp "$pause_since" --arg expires "2026-10-26T00:00:00Z" \
   '{reason:"refactor",caller:"operator",issue:"none",provider:"none",model:"none",timestamp:$timestamp,owner:"founder",expires_at:$expires}' > "$AGENT_HOME/PAUSE"
 printf '[2026-10-19T11:40:00Z] tick-phases kind=full phases=dispatch_pending:10s/2gh/cpu=3.250s,cleanup_tick:5s/0gh/cpu=1.250s\n' >> "$a/scheduler.log"
-out="$(ZF_CONFIG_ROOT="$config_root" python3 "$script_dir/quota_spend.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z --json "$a/node-health.json")"
+out="$(ZF_CONFIG_ROOT="$config_root" python3 "$script_dir/health-live-fixture.py" quota_spend --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z --json "$a/node-health.json")"
 jq -e '.scheduler_cpu.top_phases == [{"name":"dispatch_pending","cpu_seconds":3.25},{"name":"cleanup_tick","cpu_seconds":1.25}]' "$a/node-health.json" >/dev/null || fail 'scheduler CPU phases missing from the scorecard'
 grep -Fq 'scheduler control-plane CPU' <<< "$out" || fail 'scheduler CPU missing from scorecard text'
+jq -se --slurpfile live "$a/node-health.json" 'length == 1 and .[0].source == "node_health.py" and .[0].at == "2026-10-19T12:00:00Z" and .[0].sample == $live[0]' \
+  "$a/health-history/node-2026-10.jsonl" >/dev/null || fail 'node history does not match the live sample'
 source_commit="$(git -C "$repo_root" rev-parse HEAD)"
 jq -e --arg sampled_at '2026-10-19T12:00:00Z' --arg source_commit "$source_commit" --arg pause_since "$pause_since" \
   '.generated == $sampled_at and .generated_at == $sampled_at and .source_commit == $source_commit
@@ -136,7 +138,7 @@ CHECK
 # 11-20: while PAUSE stands an idle station reads PAUSED, not UNHEALTHY; the rest of the suite scores an unpaused line.
 grep -Eq ' 50 .*PAUSED$' <<<"$(grep -F 'implement runs with no report' <<<"$out")" || fail "paused station must read PAUSED: $out"
 mv "$AGENT_HOME/PAUSE" "$AGENT_HOME/PAUSE.suite"
-out="$(ZF_CONFIG_ROOT="$config_root" python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z --alert --json "$a/node-health.json")"
+out="$(ZF_CONFIG_ROOT="$config_root" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z --alert --json "$a/node-health.json")"
 row() { grep -F "$1" <<<"$out" | head -1; }
 grep -Eq ' 20 .*OK$' <<<"$(row 'implement run minutes p50')" || fail "implement wall time status wrong: $(row 'implement run minutes')"
 grep -Eq ' 50 .*UNHEALTHY$' <<<"$(row 'implement runs with no report')" || fail "no-report rate wrong: $(row 'no report')"
@@ -285,7 +287,7 @@ rows.append({"when": at(1800), "run_id": "head-b-0", "repo": repo, "reason": "pa
 per_day = n.cancel_metrics(rows, now - dt.timedelta(hours=24), now)[0]["ci.cancel_parked_per_day"]
 assert per_day == 2.0, per_day
 CHECK
-quiet="$(python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 0.2 --now 2026-10-19T12:00:00Z)"
+quiet="$(python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 0.2 --now 2026-10-19T12:00:00Z)"
 grep -Eq 'findings block % +0 +<=5' <<<"$quiet" || fail "no rejection records in the window must show 0, not NO-DATA: $(grep -F 'findings block' <<<"$quiet")"
 grep -Eq ' 1 .*WARN$' <<<"$(row 'M1 audited cancelled runs/day: ci deferred')" || fail "M1 did not count one unique audited deferred run: $(row 'ci deferred')"
 grep -Eq ' 1 .*OK$' <<<"$(row 'M1 audited cancelled runs/day: repair dispatched')" || fail "M1 did not retain the cause for a duplicate no-reason audit: $(row 'repair dispatched')"
@@ -301,13 +303,13 @@ jq -e '.metrics[] | select(.id == "ci.cancel_parked_per_day") | .value == 1' "$a
 jq -e '.metrics[] | select(.id == "ci.gated_pr_pct") | .value == 50 and .source != "" and .healthy == 80 and .unhealthy == 50' "$a/node-health.json" >/dev/null || fail 'M12 values, bounds or provider source missing from scorecard JSON'
 jq -e '.metrics[] | select(.id == "ci.priority_hold_runs_48h") | .value == 2 and .source != "" and .healthy == 0 and .unhealthy == 1' "$a/node-health.json" >/dev/null || fail 'M13 values, bounds or source missing from scorecard JSON'
 ! grep -Fq 'tokens=1649999' <<<"$out" || fail 'run outside the window counted'
-python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:20:00Z --alert >/dev/null
+python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:20:00Z --alert >/dev/null
 [[ "$(grep -c 'metric=loop.rework_token_pct' "$a/alerts/node-health.md")" == 1 ]] || fail "unhealthy metric alerted more than once per hour: $(cat "$a/alerts/node-health.md")"
 # A review with no readable usage is not measured: the rework share reads the measured runs and says how many were measured.
 unknown_review="$sup/review-99-20261019T112000Z.worker.log"
 printf '{"type":"assistant"}\n' > "$unknown_review"
 touch -d '2026-10-19T11:30:00Z' "$unknown_review"
-python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z \
+python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z \
   --json "$a/node-health-unknown-review.json" >/dev/null
 jq -e '([.metrics[] | select(.id == "loop.rework_token_pct")][0] | .value != null and .status != "NO-DATA")
   and .rework_token_measured[0] + 1 == .rework_token_measured[1]' \
@@ -363,20 +365,20 @@ CHECK
 # 发布节点：有当前批次在等时算距批次开始的小时数；热修阻断与孤儿 PR 计数
 echo '{"status":"held","released_at":"2026-10-19T02:00:00Z","started_at":"2026-10-19T02:00:00Z"}' > "$a/release-train.json"
 echo '{"blockers":[3572,3588]}' > "$a/release-blockers.json"; echo 'agent=12 foreign=3' > "$a/orphan-prs.count"
-out="$(python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z)"
+out="$(python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z)"
 grep -Eq ' 10 .*WARN$' <<<"$(row 'hours current release batch has waited')" || fail "release wait age wrong: $(row 'hours current release batch has waited')"
 grep -Eq ' 2 .*UNHEALTHY$' <<<"$(row 'hot patches whose PR')" || fail "hot-patch blockers wrong: $(row 'hot patches')"
 grep -Eq ' 12 .*UNHEALTHY$' <<<"$(row 'agent PRs outside the ledger')" || fail "orphan PRs wrong: $(row 'outside the ledger')"
 # The current batch start, not an older accepted batch, is the wait clock.
 echo '{"status":"delegated","started_at":"2026-10-28T17:05:00Z"}' > "$a/release-train.json"
 printf '[2026-10-23T02:12:00Z] release-closer: deployed=%040d closed=[101] awaiting-release=[]\n' 0 > "$a/alerts/events.md"
-out="$(python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-28T20:12:00Z --json "$a/node-health.json")"
+out="$(python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-28T20:12:00Z --json "$a/node-health.json")"
 grep -Eq ' 3 .*OK$' <<<"$(row 'hours current release batch has waited')" || fail "old batch acceptance inflated the current wait: $(row 'hours current release batch has waited')"
 jq -e '((([.metrics[] | select(.id=="release.hours_waiting")][0].value * 60) | round) == 187)' "$a/node-health.json" >/dev/null \
   || fail 'release wait metric did not use the active batch start'
 # Missing start evidence is unknown; never fall back to a historical acceptance.
 echo '{"status":"delegated"}' > "$a/release-train.json"
-python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-28T20:12:00Z --json "$a/node-health.json" >/dev/null
+python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-28T20:12:00Z --json "$a/node-health.json" >/dev/null
 jq -e '[.metrics[] | select(.id=="release.hours_waiting")][0].value == null' "$a/node-health.json" >/dev/null \
   || fail 'missing active batch start reused historical release acceptance'
 # release.batch_minutes: start to verdict of the latest batch; a running batch reads its age; a batch that ended with no
@@ -468,7 +470,7 @@ cat > "$prs" <<'JSON'
 [{"number":111,"head":{"ref":"agent/issue-111"},"labels":[{"name":"agent/ci-gated"}]},
  {"number":112,"head":{"ref":"agent/issue-112"},"labels":[{"name":"agent/ci-gated"}]}]
 JSON
-nh() { PATH="$test_env_root/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now "$1" --file-issues >/dev/null; }
+nh() { PATH="$test_env_root/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now "$1" --file-issues >/dev/null; }
 rm -f "$a/node-health-state.json"; nh 2026-10-19T12:00:00Z
 ! grep -q 'issue create' "$test_env_root/gh.calls" || fail 'issue filed before the metric was unhealthy for 3 hours'
 nh 2026-10-19T15:10:00Z
@@ -657,24 +659,24 @@ jq '.units += [{"id":"pr-15","pr":15,"stage":"review-pending","history":[{"stage
 # The first line has the live shape (claim, issue, reason), the second the older one; both must count.
 printf '[2026-10-19T10:40:00Z] dispatch claim=owned issue=11 mode=fresh reason=initial pid=1 type=repair unit=pr-11\n[2026-10-19T11:00:00Z] dispatch mode=resume pid=2 type=rereview unit=pr-11\n' >> "$a/scheduler.log"
 echo '{"lines":{"15":900,"16":2000},"nontest_added":{"15":900,"16":2000}}' > "$a/pr-sizes.json"
-out="$(python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z --json "$a/node-health.json")"
+out="$(python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z --json "$a/node-health.json")"
 [[ "$(jq -c '[.time_sinks[] | [.id, (.value | if . == null then null else round end)]]' "$a/node-health.json")" == '[["repair_queue",4],["repair_work",12],["rereview_queue",8],["rereview_work",4],["approve_to_ci_red",10],["approve_to_merge",null]]' ]] \
   || fail "time sinks wrong: $(jq -c '[.time_sinks[] | [.id, .value]]' "$a/node-health.json")"
 # 本机测试库：可达 = 1 OK，不可达或未配置 = 0 UNHEALTHY（重装后静默丢失过 4 天）
 port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
-db_row() { PGTEST_URL="$1" python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z | grep -F 'PGTEST_URL'; }
+db_row() { PGTEST_URL="$1" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z | grep -F 'PGTEST_URL'; }
 grep -Eq ' 0 .*UNHEALTHY$' <<<"$(db_row "postgresql://example@127.0.0.1:$port/postgres")" || fail "closed test DB port not unhealthy: $(db_row "postgresql://example@127.0.0.1:$port/postgres")"
 grep -Eq ' 0 .*UNHEALTHY$' <<<"$(db_row '')" || fail 'missing PGTEST_URL not unhealthy'
 # 监听端口由同一进程持有，体检在它活着时运行：无需轮询等待就绪
 up="$(python3 -c 'import os,socket,subprocess,sys; s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen()
 env=dict(os.environ, PGTEST_URL="postgresql://example@127.0.0.1:%d/postgres" % s.getsockname()[1])
-sys.exit(subprocess.run(sys.argv[1:], env=env).returncode)' python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z | grep -F 'PGTEST_URL')"
+sys.exit(subprocess.run(sys.argv[1:], env=env).returncode)' python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z | grep -F 'PGTEST_URL')"
 grep -Eq ' 1 .*OK$' <<<"$up" || fail "reachable test DB not OK: $up"
 # 主机依赖：host-prereqs.json 每项探测，不响应的计数并列出名字（10-17 重装静默丢了 3 项）
 cat > "$a/prereqs.json" <<JSON
 {"prereqs": [{"name": "dead tcp", "tcp": "127.0.0.1:$port"}, {"name": "dead http", "http": "http://127.0.0.1:$port/json/version"}]}
 JSON
-host="$(HOST_PREREQS_FILE="$a/prereqs.json" python3 "$script_dir/node_health.py" --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z)"
+host="$(HOST_PREREQS_FILE="$a/prereqs.json" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$a" --audit "$audit" --hours 5 --now 2026-10-19T12:00:00Z)"
 grep -Eq 'host services .* 2 .*UNHEALTHY$' <<<"$host" || fail "missing host services not unhealthy: $(grep -F 'host services' <<<"$host")"
 grep -qF 'host missing: dead tcp; dead http' <<<"$host" || fail 'missing host service names not printed'
 # GitHub 网络失败每小时数：只数最终失败行（重试行不算）；没有 journal 时为空，不算 0
@@ -754,16 +756,16 @@ cat > "$window/units.json" <<'JSON'
 ]}
 JSON
 echo '{"lines":{"1":2000,"2":801,"3":800,"4":2000,"5":2000,"6":100},"nontest_added":{"1":2000,"2":900,"3":800,"4":2000,"5":900,"6":100}}' > "$window/pr-sizes.json"
-python3 "$script_dir/node_health.py" --runtime "$window" --audit "$audit" --now 2026-10-19T12:00:00Z --json "$window/result.json" >/dev/null
+python3 "$script_dir/health-live-fixture.py" node_health --runtime "$window" --audit "$audit" --now 2026-10-19T12:00:00Z --json "$window/result.json" >/dev/null
 jq -e '[.metrics[] | select(.id == "review.large_pr_pct")][0] | .value == 50 and .healthy == 10 and .unhealthy == 25 and .status == "UNHEALTHY"' "$window/result.json" >/dev/null \
   || fail 'large-PR share did not honor the 30-day window and 800-line boundary'
 # A window PR with no size row is left out of the share: 1 of the 3 PRs with data is over 800 lines, so 33.3 (not N/A).
 # A temporary failed size fetch must not reset an existing unhealthy episode.
 export FAKE_ISSUE_LIST='[]' FAKE_ISSUE_TITLE='pipeline health: review.large_pr_pct unhealthy'
-size_alert() { python3 "$script_dir/node_health.py" --runtime "$window" --audit "$audit" --now "$1" --file-issues >/dev/null; }
+size_alert() { python3 "$script_dir/health-live-fixture.py" node_health --runtime "$window" --audit "$audit" --now "$1" --file-issues >/dev/null; }
 size_alert 2026-10-19T12:00:00Z
 jq 'del(.nontest_added["5"])' "$window/pr-sizes.json" > "$window/sizes.tmp"; mv "$window/sizes.tmp" "$window/pr-sizes.json"
-python3 "$script_dir/node_health.py" --runtime "$window" --audit "$audit" --now 2026-10-19T12:00:00Z --json "$window/result.json" >/dev/null
+python3 "$script_dir/health-live-fixture.py" node_health --runtime "$window" --audit "$audit" --now 2026-10-19T12:00:00Z --json "$window/result.json" >/dev/null
 jq -e '[.metrics[] | select(.id == "review.large_pr_pct")][0] | .value > 33.3 and .value < 33.4 and .status == "UNHEALTHY"' "$window/result.json" >/dev/null \
   || fail "a window PR without a size row must be left out of the share, not void it: $(jq -c '[.metrics[] | select(.id == "review.large_pr_pct")][0]' "$window/result.json")"
 size_alert 2026-10-19T13:00:00Z
@@ -777,7 +779,7 @@ jq '.nontest_added |= with_entries(.value = 100)' "$window/pr-sizes.json" > "$wi
 size_alert 2026-10-19T15:20:00Z
 ! jq -e 'has("review.large_pr_pct")' "$window/node-health-state.json" >/dev/null || fail 'healthy large-PR sample did not clear the episode'
 jq '(.units[] | select(.id == "no-date").stage) = "closed"' "$window/units.json" > "$window/units.tmp"; mv "$window/units.tmp" "$window/units.json"
-python3 "$script_dir/node_health.py" --runtime "$window" --audit "$audit" --now 2026-12-20T12:00:00Z --json "$window/result.json" >/dev/null
+python3 "$script_dir/health-live-fixture.py" node_health --runtime "$window" --audit "$audit" --now 2026-12-20T12:00:00Z --json "$window/result.json" >/dev/null
 jq -e '[.metrics[] | select(.id == "review.large_pr_pct")][0] | .value == null and .status == "NO-DATA"' "$window/result.json" >/dev/null \
   || fail 'an empty 30-day sample must report NO-DATA'
 jq -e '(.metrics | all(.source != "")) and (.ci_standards.queued_runs.unhealthy == 100)' "$a/node-health.json" >/dev/null || fail 'metric sources or CI standards missing from the dashboard JSON'
@@ -808,14 +810,14 @@ CHECK
 # A merge conflict counts only when a repair run followed it in the same unit, within 24 h.
 rep="$test_env_root/repairs"; mkdir -p "$rep"
 echo '{"units":[{"id":"r1","stage":"merged","history":[{"stage":"merge-conflict","at":"2026-10-24T10:00:00Z"},{"stage":"write-start","at":"2026-10-24T10:05:00Z"}]},{"id":"r2","stage":"merged","history":[{"stage":"merge-conflict","at":"2026-10-24T10:00:00Z"}]},{"id":"r3","stage":"merged","history":[{"stage":"merge-conflict","at":"2026-10-22T10:00:00Z"},{"stage":"write-start","at":"2026-10-22T10:05:00Z"}]}]}' > "$rep/units.json"
-python3 "$script_dir/node_health.py" --runtime "$rep" --audit "$audit" --now 2026-10-24T12:00:00Z --json "$rep/result.json" >/dev/null
+python3 "$script_dir/health-live-fixture.py" node_health --runtime "$rep" --audit "$audit" --now 2026-10-24T12:00:00Z --json "$rep/result.json" >/dev/null
 jq -e '[.metrics[] | select(.id == "merge.conflict_repairs_per_day")][0].value == 1' "$rep/result.json" >/dev/null \
   || fail "conflict repairs must count only the repaired conflict in the window: $(jq -c '[.metrics[] | select(.id == "merge.conflict_repairs_per_day")]' "$rep/result.json")"
 # Standard 20 / 27: twenty repaired conflicts in the day are OK, twenty-seven are UNHEALTHY, in between WARN.
 rep_status() { # n -> status of merge.conflict_repairs_per_day with n repaired conflicts in the window
   local n="$1" d="$test_env_root/repairs-$1"; mkdir -p "$d"
   jq -n --argjson n "$n" '{units:[range(0;$n) | {id:("r"+tostring),stage:"merged",history:[{stage:"merge-conflict",at:"2026-10-24T10:00:00Z"},{stage:"write-start",at:"2026-10-24T10:05:00Z"}]}]}' > "$d/units.json"
-  python3 "$script_dir/node_health.py" --runtime "$d" --audit "$audit" --now 2026-10-24T12:00:00Z --json "$d/result.json" >/dev/null
+  python3 "$script_dir/health-live-fixture.py" node_health --runtime "$d" --audit "$audit" --now 2026-10-24T12:00:00Z --json "$d/result.json" >/dev/null
   jq -r '[.metrics[] | select(.id == "merge.conflict_repairs_per_day")][0].status' "$d/result.json"
 }
 [[ "$(rep_status 20)" == OK && "$(rep_status 23)" == WARN && "$(rep_status 27)" == UNHEALTHY ]] \
@@ -823,7 +825,7 @@ rep_status() { # n -> status of merge.conflict_repairs_per_day with n repaired c
 # The merge rate is a 24 h window: one merge 10 h ago reads 1/24 h, not a starved 5 h queue.
 mr="$test_env_root/mergerate"; mkdir -p "$mr"
 echo '{"units":[{"id":"m1","stage":"merged","history":[{"stage":"implement","at":"2026-10-23T20:00:00Z"},{"stage":"merged","at":"2026-10-24T02:00:00Z"}]}]}' > "$mr/units.json"
-python3 "$script_dir/node_health.py" --runtime "$mr" --audit "$audit" --now 2026-10-24T12:00:00Z --json "$mr/result.json" >/dev/null
+python3 "$script_dir/health-live-fixture.py" node_health --runtime "$mr" --audit "$audit" --now 2026-10-24T12:00:00Z --json "$mr/result.json" >/dev/null
 jq -e '[.metrics[] | select(.id == "flow.merge_rate_per_hour")][0].value | . > 0.041 and . < 0.042' "$mr/result.json" >/dev/null \
   || fail "merge rate must use a 24 h window: $(jq -c '[.metrics[] | select(.id == "flow.merge_rate_per_hour")]' "$mr/result.json")"
 
@@ -1536,7 +1538,7 @@ PY
 printf '[2026-10-19T09:00:00Z] dispatch mode=fresh pid=1 type=repair unit=pr-26\n[2026-10-19T11:00:00Z] dispatch mode=fresh pid=2 type=repair unit=pr-27\n' > "$fa/scheduler.log"
 flowrun() { # <runtime-dir> <extra-args...> —— 统一窗口与固定 now
   local rt="$1"; shift
-  PATH="$test_env_root/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$rt" --audit "$noaudit" \
+  PATH="$test_env_root/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$rt" --audit "$noaudit" \
     --main-red-dir "$rt/main-red" --hours 5 --now 2026-10-19T12:00:00Z "$@"
 }
 # 返工等待：pr-26 07:50→09:00 派出，全程无 repair worker 在跑 = 70 min 空转；
@@ -1679,7 +1681,7 @@ lhsup="$test_env_root/line-hold-sup"; lha="$lhsup/autopi"; mkdir -p "$lha/alerts
 mv "$AGENT_HOME/PAUSE.suite" "$AGENT_HOME/PAUSE"
 lhval() { # <config-json> → metric value and status（固定 now，PAUSE 用套件级 fixture）
   printf '%s' "$1" > "$lha/config.json"
-  PATH="$test_env_root/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$lha" --audit "$noaudit" \
+  PATH="$test_env_root/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$lha" --audit "$noaudit" \
     --hours 5 --now 2026-10-19T12:00:00Z --json "$lha/node-health.json" >/dev/null
   jq -r --arg id holds.line_violations '.metrics[] | select(.id == $id) | "\(.value) \(.status)"' "$lha/node-health.json"
 }
@@ -1699,7 +1701,7 @@ lhpause() { # <pause-contents|-> → metric value and status（config 不停线�
   if [[ "$1" == - ]]; then rm -f "$pause_home/PAUSE"; else printf '%s\n' "$1" > "$pause_home/PAUSE"; fi
   printf '%s' '{"release_train":{"enabled":true}}' > "$lha/config.json"
   AGENT_HOME="$pause_home" PATH="$test_env_root/bin:$PATH" \
-    python3 "$script_dir/node_health.py" --runtime "$lha" --audit "$noaudit" \
+    python3 "$script_dir/health-live-fixture.py" node_health --runtime "$lha" --audit "$noaudit" \
     --hours 5 --now 2026-10-19T12:00:00Z --json "$lha/node-health.json" >/dev/null
   jq -r --arg id holds.line_violations '.metrics[] | select(.id == $id) | "\(.value) \(.status)"' "$lha/node-health.json"
 }
@@ -1721,7 +1723,7 @@ lhpause_home="$lhsup/agent-home"
 echo '{"caller":"operator","reason":"stop","issue":"1","provider":"manual","model":"manual","timestamp":"2026-10-19T11:00:00Z"}' > "$lhpause_home/PAUSE"
 lhinbox="$lhpause_home/supervisor-inbox"
 lhrun() { AGENT_HOME="$lhpause_home" PATH="$test_env_root/bin:$PATH" \
-  python3 "$script_dir/node_health.py" --runtime "$lha" --audit "$noaudit" --hours 5 --now "$1" --inbox >/dev/null; }
+  python3 "$script_dir/health-live-fixture.py" node_health --runtime "$lha" --audit "$noaudit" --hours 5 --now "$1" --inbox >/dev/null; }
 lhrun 2026-10-19T12:00:00Z
 lhlines() { grep -c 'line-hold hold=' "$lhinbox" 2>/dev/null || printf '0\n'; }
 lhevents() { grep -c 'LINE-HOLD-VIOLATION hold=' "$lha/alerts/events.md" 2>/dev/null || printf '0\n'; }
@@ -1924,7 +1926,7 @@ printf '[2026-10-29T11:55:00Z] GATE main=0123456789abcdef run=1 status=pending �
 printf '[2026-10-29T11:55:00Z] medium sig=abc event_id=1-1-1 action=queue=append,notify=off,supervisor=not-required\n' > "$ma/bell.log"
 printf '2026-10-29T11:55:00Z test-kind supervisor inbox fixture line\n' > "$AGENT_HOME/supervisor-inbox"
 printf '2026-10-28T01:00:00Z red abc: bisect named culprit abc\n' > "$AGENT_HOME/logs/main-red.log"
-out="$(PATH="$test_env_root/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$ma" --audit "$noaudit" \
+out="$(PATH="$test_env_root/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$ma" --audit "$noaudit" \
   --hours 1 --now 2026-10-29T12:00:00Z --alert --json "$ma/node-health.json")"
 row() { grep -F "$1" <<<"$out" | head -1; }
 grep -Eq ' 1 .*UNHEALTHY$' <<<"$(row 'registered mechanisms past their silence bound')" \
@@ -1950,7 +1952,7 @@ grep -Fq 'NODE-UNHEALTHY metric=mechanism.silent node=mechanisms value=1 unhealt
 # scheduler.test.sh proves disabling f9 suppresses new footprint-wait lines.
 # Two hours later (14:00): f9's last event is 13h (>12h) and the 1h-bound loop mechanisms
 # (scheduler-tick, bell-triage) and blocker-root-sweep and main-red-read are past 2h quiet; f3 is 28h. Exactly those six must be silent.
-out="$(PATH="$test_env_root/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$ma" --audit "$noaudit" \
+out="$(PATH="$test_env_root/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$ma" --audit "$noaudit" \
   --hours 1 --now 2026-10-29T14:00:00Z --alert --json "$ma/node-health.json")"
 jq -e '.metrics[] | select(.id == "mechanism.silent") | .value == 6 and .status == "UNHEALTHY"' \
   "$ma/node-health.json" >/dev/null || fail 'f9/tick/bell/blocker-root did not become silent after their bounds'
@@ -2015,7 +2017,7 @@ w24="$test_env_root/wall24"; mkdir -p "$w24/autopi"
 printf 'codex\ntokens used\n1000\ndone\n' > "$w24/impl-pr-40-20261018T230000Z.worker.log"
 printf 'report\n' > "$w24/impl-pr-40-20261018T230000Z.md"
 touch -d "2026-10-19T00:30:00Z" "$w24/impl-pr-40-20261018T230000Z.worker.log"
-PATH="$test_env_root/bin:$PATH" python3 "$script_dir/node_health.py" --runtime "$w24/autopi" --audit "$noaudit" \
+PATH="$test_env_root/bin:$PATH" python3 "$script_dir/health-live-fixture.py" node_health --runtime "$w24/autopi" --audit "$noaudit" \
   --main-red-dir "$w24/autopi/main-red" --hours 5 --now 2026-10-19T12:00:00Z --json "$w24/node-health.json" >/dev/null
 jq -e '.metrics[] | select(.id == "implement.wall_p50") | .value == 90' "$w24/node-health.json" >/dev/null \
   || fail "implement wall p50 ignored a run inside the 24 h window: $(jq -c '.metrics[] | select(.id == "implement.wall_p50")' "$w24/node-health.json")"

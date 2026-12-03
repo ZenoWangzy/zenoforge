@@ -64,15 +64,58 @@ def _rows(path):
     if not path.exists():
         return
     with _open_text(path) as source:
-        for line in source:
-            if not line.strip():
-                continue
-            try:
-                value = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(value, dict):
-                yield value
+        yield from _objects(source)
+
+
+def _objects(lines):
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            value = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            yield value
+
+
+def _event_batch(path, previous):
+    stat = path.stat()
+    size, modified = stat.st_size, stat.st_mtime_ns
+    compressed = path.name.endswith(".gz")
+    if previous and previous[0] == size and previous[1] == modified \
+            and (compressed or previous[2] == size):
+        return [], (size, modified, size)
+    if compressed:
+        with _open_text(path) as source:
+            return list(_objects(source)), (size, modified, size)
+    offset = previous[2] if previous and size >= previous[2] \
+        and not (size == previous[0] and modified != previous[1]) else 0
+    with path.open("rb") as source:
+        source.seek(offset)
+        data = source.read(size - offset)
+    newline = data.rfind(b"\n")
+    complete = data[:newline + 1] if newline >= 0 else b""
+    rows = list(_objects(complete.decode("utf-8").splitlines()))
+    return rows, (size, modified, offset + len(complete))
+
+
+def read_jsonl_batches(paths, cursors=None):
+    previous = cursors or {}
+    batches = []
+    for path in sorted(paths):
+        name = str(path.resolve())
+        rows, stamp = _event_batch(path, previous.get(name))
+        batches.append((path, stamp, rows))
+    return batches
+
+
+def read_event_batches(home, cursors=None):
+    metrics = Path(home) / "metrics"
+    if not metrics.is_dir():
+        return []
+    paths = sorted(metrics.glob("units-*.jsonl")) + sorted(metrics.glob("units-*.jsonl.gz"))
+    return read_jsonl_batches(paths, cursors)
 
 
 def append_rows(home, events):
@@ -119,7 +162,7 @@ def append_rows(home, events):
     return {"appended": appended, "unchanged": unchanged, "files": written_paths}
 
 
-def read_events(home, audit=False):
+def read_events(home, audit=False, legacy_repo=None):
     """Read monthly JSONL files and resolve re-emitted rows by event_id, last row wins."""
     metrics = Path(home) / "metrics"
     if not metrics.is_dir():
@@ -129,6 +172,8 @@ def read_events(home, audit=False):
     for path in paths:
         for event in _rows(path):
             if event.get("record_type") == "event" and event.get("schema_version") == 1:
+                if legacy_repo and event.get("event_type") == "unit-end" and "repo" not in event:
+                    event = {**event, "repo": legacy_repo}
                 validate_event(event, audit=audit)
                 if audit and event["event_type"] == "unit-end" and (not isinstance(event.get("repo"), str) or not event["repo"].strip()):
                     event = {**event, "repo": "unknown"}

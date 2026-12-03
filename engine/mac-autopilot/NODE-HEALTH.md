@@ -9,6 +9,22 @@ metric IDs are logged and ignored. Only metric IDs with a sample count are gated
 IDs (`p50`, `p90`, `p95`) default to 10, unless a standard sets another minimum. Below that count,
 `LOW-N` may replace `OK` or `WARN`, but never `UNHEALTHY`; the row carries its sample count.
 
+## History and replay
+
+Each successful node and station sample is appended to `health-history/node-YYYY-MM.jsonl` or
+`health-history/station-YYYY-MM.jsonl` under the runtime directory. Each row records the sample time,
+source and full sample. Scheduler log rotations keep the latest uncompressed rotation and compressed
+older rotations for at least 30 days; station event readers include those rotations. The scheduled node
+sample includes its quota-spend attribution before it is recorded.
+
+`station_health.py --now <UTC time>` prints a JSON replay without changing live samples or alerts. At a
+recorded sample time it returns that sample; otherwise it derives event counts and admission gaps through
+the requested time and leaves unsampled queue and stall state unknown. A window the retained ledger does not
+cover is unknown, not zero. `node_health.py --now <UTC time>`
+returns the recorded node sample at that time, or NO-DATA for every metric when none exists. Use `--json`
+with a separate output path to save a node replay. Neither replay fills missing historical trend rows. The health report also leaves its live stage and worker
+state unknown during a `--now` replay.
+
 ## Node map
 
 ```

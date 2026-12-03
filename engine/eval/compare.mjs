@@ -1,6 +1,40 @@
 const key = (r) => `${r.stage}/${r.caseId}/${r.run}`;
 const supervisorActions = ['approve', 'requeue', 'park', 'close', 'reroute', 'decision'];
 const percent = (numerator, denominator) => denominator ? `${(100 * numerator / denominator).toFixed(1)}%` : 'n/a';
+export function summarizeReview(rows) {
+  const reviewRows = rows.filter((row) => row.stage === 'review');
+  const defectRows = reviewRows.filter((row) => row.reviewKind === 'defect');
+  const cleanRows = reviewRows.filter((row) => row.reviewKind === 'clean');
+  const caught = defectRows.filter((row) => row.outcome === 'caught').length;
+  const falseBlocks = cleanRows.filter((row) => row.outcome === 'false-block').length;
+  const unparseable = reviewRows.filter((row) => row.outcome === 'unparseable').length;
+  const tokenValues = reviewRows.map((row) => row.tokens).filter(Number.isFinite);
+  const tokens = tokenValues.length === reviewRows.length ? tokenValues.reduce((sum, value) => sum + value, 0) : null;
+  const cases = new Set(reviewRows.map((row) => row.caseId)).size;
+  return {
+    caught,
+    defectRuns: defectRows.length,
+    recall: defectRows.length ? caught / defectRows.length : null,
+    falseBlocks,
+    cleanRuns: cleanRows.length,
+    falseBlockRate: cleanRows.length ? falseBlocks / cleanRows.length : null,
+    unparseable,
+    totalRuns: reviewRows.length,
+    unparseableRate: reviewRows.length ? unparseable / reviewRows.length : null,
+    tokens,
+    cases,
+    tokensPerCase: tokens === null || cases === 0 ? null : tokens / cases,
+  };
+}
+export function formatReviewSummary(summary) {
+  const ratio = (value, numerator, denominator) => `${numerator}/${denominator} (${value === null ? 'n/a' : `${(value * 100).toFixed(1)}%`})`;
+  return [
+    `review recall: ${ratio(summary.recall, summary.caught, summary.defectRuns)}`,
+    `review false-block rate: ${ratio(summary.falseBlockRate, summary.falseBlocks, summary.cleanRuns)}`,
+    `review unparseable rate: ${ratio(summary.unparseableRate, summary.unparseable, summary.totalRuns)}`,
+    `review tokens per case: ${summary.tokensPerCase === null ? 'unknown' : summary.tokensPerCase.toFixed(1)}`,
+  ].join('\n');
+}
 function index(rows) {
   const map = new Map();
   for (const row of rows) {

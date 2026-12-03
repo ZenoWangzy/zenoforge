@@ -2,7 +2,7 @@
 
 ADRs record surprising, hard-to-reverse decisions; read the Do not lines before changing the area.
 
-The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; when a decision is numbered under ADR 0015, prefix that stem as `NNNN-issue-<issue>-<slug>.md`. Run `node tools/render-indexes.mjs adr` for the complete table, including entries derived from their headers.
+The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; when a decision is numbered under ADR 0015, prefix that stem as `NNNN-issue-<issue>-<slug>.md`. Workers adding a numbered ADR run `node tools/next-adr-number.mjs` and use its output. Run `node tools/render-indexes.mjs adr` for the complete table, including entries derived from their headers.
 
 | ADR | Decision | Status | Terms |
 |---|---|---|---|
@@ -38,7 +38,7 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0041](0041-retry-pr-opens-outside-ledger-lock.md) | PR-open retries reserve the unit before unlocked GitHub calls and revalidate ledger writes. | accepted | PR open, orphan recovery, scheduler ledger lock, reservation, compare-and-set |
 | [0043](0043-evidence-for-held-issue-rechecks.md) | Re-check free-text holds from observable condition changes and forward holds without a recent result to the supervisor after 24 hours. | accepted | issue loop, hold, condition, re-check, head-watch |
 | [0044](0044-graphql-rest-fallback-continuity.md) | REST fallback checks the completed GraphQL prefix before continuing a paginated read. | accepted | GraphQL gateway, REST fallback, pagination continuity, gh call-site measurement |
-| [0046](0046-check-the-prepared-pin-before-merge.md) | Check the prepared pin with the candidate and live landers before merge. | accepted | engine pin, intended changes, candidate lander, live lander, merge lane |
+| [0046](0046-check-the-prepared-pin-before-merge.md) | Prepare the pin from Zenoforge host state and check its candidate build, check and config preflight before merge. | accepted | engine pin, intended changes, host-state snapshot, merge lane |
 | [0048](0048-read-only-worker-briefs.md) | Enforce read-only worker briefs at the operating-system boundary for both backends, using a private runtime directory and a separately authorized report file. | accepted | worker, brief, read-only, report |
 | [0049](0049-declare-host-timer-config.md) | Explicitly declared host timer configuration takes precedence without bypassing the engine code guard. | accepted | host-ops, timer configuration, engine code, stale-copy guard |
 | [0050](0050-target-attributes-for-size-admission.md) | Size admission excludes target-marked generated paths and records their changed lines separately. | accepted | size admission, generated path, target branch, `linguist-generated` |
@@ -48,12 +48,17 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0058](0058-relanded-change-replay-proof.md) | A restored change must prove that a registered escape-test catches the original failure after replay. | accepted | re-land, main revert, escape-test, replay proof |
 | [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
 | [0059](issue-2157-merge-pr-refusal-classes.md) | Engine merge refusals expose stable classes and the merge lane records them. | accepted | merge-pr refusal, refusal class, CI receipt, merge lane |
+| [0060](0060-issue-2136-engine-pin-state.md) | The desired engine pin and config snapshots live in Zenoforge host state; pin operations read, clone, run and write nothing in a target while `engine-live` remains the active and rollback pointer. | accepted | engine pin, desired pin, active pin, `engine-live`, `engine-pin` |
 | [0056](0056-factory-operation-config-precedence.md) | Factory-operation settings resolve from host files before engine defaults. | accepted | factory-operation config, hand priority, scheduling policy, ROI prices |
 | [0057](0057-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
 | [0059](0059-issue-2153-blocker-root-graph-cache.md) | Reuse the saved blocker-root graph only after a clean issue-update probe; invalidate it before full reads and replace it only after a successful sweep. | accepted | blocker-root sweep, open-issue graph, issue update search, snapshot cache |
 | [0061](0061-issue-2163-dispatch-pending-step-lock-window.md) | A dispatch pass keeps a nonblocking pass lease while releasing the dispatch step lock before GitHub work. | accepted | unit loop, dispatch pass, dispatch pass lease, step lock, refill |
 | [0063](0063-issue-2198-roadmap-tree-snapshot.md) | Reuse roadmap trees after a clean issue probe. | accepted | issue loop, roadmap admission, issue update probe, roadmap tree snapshot |
+| [0064](0064-issue-2067-github-fetch-attribution.md) | GitHub measurement windows attribute API and bounded Git fetch bytes to scope and caller; read caching lasts one dispatch cadence and stays capped. | accepted | GitHub fetch, measurement window, process scope, cache hit, repeated path, packfile bytes |
 | [0065](0065-issue-2226-retro-verify-effective-engine.md) | Judge merged retro changes by effective engine exposure and report guard metrics with an INCONCLUSIVE verdict when evidence is insufficient or guards warn. | accepted | retro verification, effective engine exposure, pin-live time, guard metric, INCONCLUSIVE |
+| [0067](0067-issue-2278-roadmap-placement-retry.md) | Roadmap issue placement stores a bounded outcome and retries only the incomplete native parent or milestone write. | accepted | roadmap issue, native parent, milestone, placement outcome, retry |
+
+| [0066](0066-issue-2301-adr-number-allocation.md) | Workers allocate the next ADR number from origin/main and every open PR. | accepted | ADR number, allocator, open PR, origin/main |
 
 ## Added decisions
 

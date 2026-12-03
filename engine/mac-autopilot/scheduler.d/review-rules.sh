@@ -306,7 +306,7 @@ engine_override_scan() { # checkout head → offending rows: kind, file, line, e
   [[ "$base" =~ $sha_re ]] || return 0
   pin_json="$(git -C "$checkout" show "$head:.zenoforge/build.json" 2>/dev/null)" || return 0
   hook="$(jq -r '.hook // empty | select(type == "string" and length > 0)' <<<"$pin_json" 2>/dev/null || true)"
-  engine="$(jq -r '.engine // empty | select(type == "string" and length > 0)' <<<"$pin_json" 2>/dev/null || true)"
+  engine="$(printf '%s' "$pin_json" | bash "$(dirname -- "${BASH_SOURCE[0]}")/../../engine-pin.sh" candidate 2>/dev/null || true)"
   [[ -n "$hook" && -n "$engine" ]] || return 0
   case "$hook" in */*) hook_dir="${hook%/*}" ;; *) hook_dir="" ;; esac
   overrides_rel="${hook_dir:+$hook_dir/}overrides.tsv"
