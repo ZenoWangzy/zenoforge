@@ -13,6 +13,28 @@ set -uo pipefail
 {
 key="$1" cwd="$2" prompt="$3" schema="${4:-}"
 B=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) # backends ship beside this script, not in the scratch root
+factory_registry="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
+if [[ "${ZF_WORKER_REMOTE_INNER:-0}" == 1 ]]; then
+  ZF_FACTORY_NAME="${ZF_FACTORY_NAME:-default}"
+  [[ "$ZF_FACTORY_NAME" == default || "$ZF_FACTORY_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo 'worker: invalid remote factory identity' >&2; exit 1; }
+  ZF_FACTORY_CONFIGURED=0
+  [[ "$ZF_FACTORY_NAME" == default ]] || factory_cache_prefix="$ZF_FACTORY_NAME-"
+elif [[ -f "$factory_registry" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
+  source "$B/../config.sh"
+  zf_factory_resolve || exit $?
+  if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+    zf_factory_validate_target_repository "$cwd" || exit $?
+    S="$ZF_FACTORY_STATE_ROOT/scratch"
+    WORKER_SCRATCH_ROOT="$S"
+    factory_cache_prefix="$ZF_FACTORY_NAME-"
+    export WORKER_SCRATCH_ROOT
+  fi
+else
+  ZF_FACTORY_NAME=default
+  ZF_FACTORY_CONFIGURED=0
+fi
+factory_cache_prefix="${factory_cache_prefix:-}"
+export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
 # Quota markers live in the agent home. Read it from deploy.env in a subshell: its other exports must not reach the agents.
 hold_home=${AGENT_HOME:-${ZF_HOME:-$( [[ -f $B/../deploy.env ]] && (source "$B/../deploy.env" >/dev/null 2>&1; printf '%s' "${AGENT_HOME:-${ZF_HOME:-}}") )}}
 hold_home=${hold_home:-$HOME/.zenoforge}
@@ -39,7 +61,7 @@ if grep -qE '^Kind: read-only[[:space:]]*$' "$prompt"; then
   brief_read_only=1
   brief_report=$(sed -n 's/^Report: //p' "$prompt" | head -1)
 fi
-S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
+if [[ "$ZF_FACTORY_CONFIGURED" != 1 ]]; then S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}; fi
 if (( brief_read_only )); then
   scratch_ancestor=$S
   while [[ ! -d $scratch_ancestor ]]; do
@@ -54,11 +76,14 @@ if (( brief_read_only )); then
 fi
 d="$S/luna/$key"
 mkdir -p "$S/tmp" "$d"
+printf '[%s] factory=%s worker=%s prepared\n' "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" >> "$d/placement.log"
 model=${CODEX_MODEL:-gpt-6-luna}
 round_model=$model
 model_fallback=''
 model_started=0
 roi_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}
+[[ "$ZF_FACTORY_CONFIGURED" != 1 ]] || roi_home="$ZF_FACTORY_STATE_ROOT"
+[[ "${ZF_WORKER_REMOTE_INNER:-0}" != 1 ]] || roi_home="$S/factory-state"
 roi_attempts=0
 roi_run=$(python3 "$B/../mac-autopilot/roi_collect.py" --begin --home "$roi_home" --cwd "$cwd" --key "$key" --prompt "$prompt" 2>>"$d/roi-error.log") || roi_run=''
 [[ -n $roi_run ]] || { printf '%s\n' 'worker: cannot start without a pending ROI event' >&2; exit 1; }
@@ -72,7 +97,7 @@ trap 'round_rc=$?
   fi
   exit "$round_rc"
 ' EXIT
-model_not_found_cache="$S/luna/model-not-found.cache"
+model_not_found_cache="$S/luna/${factory_cache_prefix}model-not-found.cache"
 model_not_found_cached() {
   local candidate=$1 now
   [[ -r $model_not_found_cache ]] || return 1
@@ -84,7 +109,7 @@ cache_model_not_found() {
   local candidate=$1 now expires temp lock_fd
   [[ $candidate =~ ^[A-Za-z0-9._-]+$ ]] || return 0
   now=$(date +%s); expires=$((now + 86400))
-  exec {lock_fd}>"$S/tmp/model-not-found-cache.lock"
+  exec {lock_fd}>"$S/tmp/${factory_cache_prefix}model-not-found-cache.lock"
   flock "$lock_fd"
   temp="$model_not_found_cache.$$"
   if [[ -f $model_not_found_cache ]]; then
@@ -141,7 +166,7 @@ zc_probe_expired() {
   (( exe_mtime > cache_mtime ))
 }
 zc_runnable() {
-  local boot_id argv_key cache="$S/tmp/zc-runnable" alerts lock_fd
+  local boot_id argv_key cache="$S/tmp/${factory_cache_prefix}zc-runnable" alerts lock_fd
   local -a probe_argv=() cached=()
   probe_argv=("${zc_argv[@]}")
   boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) || boot_id=unknown
@@ -174,7 +199,7 @@ zc_runnable() {
   (( zc_probe_rc == 0 ))
 }
 zc_unavailable_reason() { printf 'zcode executable not runnable: %s (probe rc=%s)' "$zc_executable" "$zc_probe_rc"; }
-breaker_path() { [[ $1 == zc ]] && echo "$S/tmp/zc-breaker" || echo "$S/tmp/luna-breaker"; }
+breaker_path() { [[ $1 == zc ]] && echo "$S/tmp/${factory_cache_prefix}zc-breaker" || echo "$S/tmp/${factory_cache_prefix}luna-breaker"; }
 # 11-21 queue 899: a quota or availability hold with its reason, or nothing. Head owns the marker files; the breaker
 # file below is any worker's verdict on a transient failure, so it never appears here. One helper, both backends.
 hold_reason() {
@@ -207,11 +232,11 @@ if [[ -z $b ]]; then
   elif (( luna_open && !zc_open )); then b=zc
   else
     # 10-28: both quotas reset; spread load so neither provider hits its weekly cap first (zc-only burned GLM's in ~1 h)
-    exec {lk}>"$S/tmp/worker-pick.lock"; flock "$lk"
+    exec {lk}>"$S/tmp/${factory_cache_prefix}worker-pick.lock"; flock "$lk"
     l=$(inflight luna) z=$(inflight zc)
     if (( z < l )); then b=zc; elif (( l < z )); then b=luna
-    else [[ $(cat "$S/tmp/worker-last" 2>/dev/null) == zc ]] && b=luna || b=zc; fi
-    echo "$b" > "$S/tmp/worker-last"
+    else [[ $(cat "$S/tmp/${factory_cache_prefix}worker-last" 2>/dev/null) == zc ]] && b=luna || b=zc; fi
+    echo "$b" > "$S/tmp/${factory_cache_prefix}worker-last"
     flock -u "$lk"; exec {lk}>&-
   fi
 fi

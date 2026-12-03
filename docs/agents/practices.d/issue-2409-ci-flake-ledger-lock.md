@@ -1,0 +1,1 @@
+| The CI flake ledger appender and retention prune share the ledger lock, so an append started during the final prune snapshot waits until the rename completes and remains in the ledger. | test: `engine/mac-autopilot/ci-flake-retention.test.sh` | [issue #2409](https://github.com/ZenoWangzy/zenoforge/issues/2409); [register row](../../enforced-rules.md#rule-n2409-ci-flake-lock) |
