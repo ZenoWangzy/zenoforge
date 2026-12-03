@@ -62,7 +62,7 @@ def score(metrics, criteria, sample_counts, minimums, invalid_standards, status_
     return rows
 
 
-def _append_hourly_alert(path, hour, key, line):
+def append_hourly_alert(path, hour, key, line):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     seen = open(path, errors="ignore").read() if os.path.exists(path) else ""
     stamp = f"[{hour}"
@@ -78,7 +78,7 @@ def write_health_alerts(runtime, agent_home, rows, now, display_value, doc_refer
         marker = "NODE-STANDARD-INVALID" if status == "STANDARD-INVALID" else "NODE-UNHEALTHY"
         detail = "status=STANDARD-INVALID" if status == "STANDARD-INVALID" else f"unhealthy-bound={unhealthy}"
         line = f"[{now:%Y-%m-%dT%H:%M:%SZ}] {marker} metric={mid} node={node} value={display_value(v)} {detail} ({desc}; see {doc_reference()})\n"
-        _append_hourly_alert(path, hour, f"{marker} metric={mid} ", line)
+        append_hourly_alert(path, hour, f"{marker} metric={mid} ", line)
     flow_alert = "NODE-UNHEALTHY metric=flow.wip_age_stage_p90_hours"
     flow_row = next((row for row in rows if row[1] == "flow.wip_age_stage_p90_hours"), None)
     if flow_row and flow_row[7] in ("UNHEALTHY", "OK"):
@@ -88,7 +88,7 @@ def write_health_alerts(runtime, agent_home, rows, now, display_value, doc_refer
                       flow_alert, state, observed_at, active=flow_row[7] == "UNHEALTHY")
     if invalid:
         line = f"[{now:%Y-%m-%dT%H:%M:%SZ}] NODE-STANDARD-INVALID metrics={len(invalid)} (see node-health scorecard)\n"
-        _append_hourly_alert(os.path.join(agent_home, "logs", "head-watch.alerts"), hour, "NODE-STANDARD-INVALID ", line)
+        append_hourly_alert(os.path.join(agent_home, "logs", "head-watch.alerts"), hour, "NODE-STANDARD-INVALID ", line)
 
 
 # Stations PAUSE stops on purpose (11-20: 38 rows read UNHEALTHY/NO-DATA only because the line was paused).
