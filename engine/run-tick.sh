@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/transport.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/scheduler-log.sh"
 # Launcher for one issue-pipeline.sh tick. systemd/zenoforge-agent.service runs
 # THIS script (not issue-pipeline.sh directly); systemd/zenoforge-agent.timer
 # fires it every 5 minutes.
@@ -142,9 +143,7 @@ run_tick() {
     (
       runtime_dir="${MAC_AUTOPILOT_RUNTIME_DIR:-${repo_dir:-}/.scratch-supervisor/autopi}"
       if [ -n "$repo_dir" ] && [ -d "$runtime_dir" ]; then
-        printf '[%s] run-tick: refusing to run this tick — cause=%s observed=%s\n' \
-          "$(date -u +%FT%TZ)" "$tag" "$observed" \
-          >> "$runtime_dir/scheduler.log" 2>/dev/null || true
+        scheduler_log_append "$runtime_dir/scheduler.log" "[$(date -u +%FT%TZ)] run-tick: refusing to run this tick — cause=$tag observed=$observed" 2>/dev/null || true
       fi
     ) || true
 

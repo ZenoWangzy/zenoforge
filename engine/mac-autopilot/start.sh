@@ -21,7 +21,7 @@ SYNC_STEP=init
 sync_fail() { # rc → 一行进 scheduler.log 并回显到 stderr（loop.out 收 stderr）
   printf '[%s] SYNC-FAIL step=%s rc=%s pin=%s; live stays at %s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SYNC_STEP" "$1" "${head:-unknown}" "${previous:-none}" \
-    | tee -a "$A/scheduler.log" >&2
+    | scheduler_log_tee "$A/scheduler.log" >&2
 }
 sync_fail_on_exit() {
   local rc=$?
@@ -91,7 +91,7 @@ template="$( ( source "$SRC/../config.sh" && zf_config_file mac-autopilot/config
 [[ -n "$template" ]] || template="$code/config.template.json"
 reconcile_event="$(reconcile_runtime_config "$template" "$A/config.json" "${ZF_ENGINE_DIR:-$MAC_AUTOPILOT_ROOT/engine}/lib.sh")"
 if [[ -n "$reconcile_event" ]]; then
-  printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$reconcile_event" | tee -a "$A/scheduler.log"
+  printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$reconcile_event" | scheduler_log_tee "$A/scheduler.log"
 fi
 [[ -f "$A/units.json" ]] || echo '{"units":[]}' > "$A/units.json"
 # 终态单元退休归档（与 scheduler.sh 的引导一致）：只增不删，历史读者合并读取。
@@ -154,7 +154,7 @@ if (( IMMUTABLE )) && [[ -n "$previous" ]]; then
     && engine_content_same "$resolved_live" "$resolved_target"; then
     skip_swap=1
     printf '[%s] SYNC-SKIP engine content unchanged; live stays at %s\n' \
-      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$resolved_live" | tee -a "$A/scheduler.log" >&2
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$resolved_live" | scheduler_log_tee "$A/scheduler.log" >&2
   fi
 fi
 SYNC_STEP=switch-live

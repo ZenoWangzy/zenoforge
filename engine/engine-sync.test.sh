@@ -106,6 +106,8 @@ make_swap_fixture() {
   cp "$here/mac-autopilot/engine-canary.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
   cp "$here/mac-autopilot/config-reconcile.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
   cp "$here/mac-autopilot/runtime-env.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
+  mkdir -p "$CF_AGENT/engine-versions/candidate/engine/lib.d"
+  cp "$here/lib.d/scheduler-log.sh" "$CF_AGENT/engine-versions/candidate/engine/lib.d/"
   cp "$here/platform-env.sh" "$CF_AGENT/engine-versions/candidate/engine/"
   cp "$here/proc.sh" "$CF_AGENT/engine-versions/candidate/engine/"
   cp "$here/config.sh" "$CF_AGENT/engine-versions/candidate/engine/"
@@ -387,10 +389,11 @@ make_gate_fixture() { # name, then the paths the pin's commit touches
   GF_NEW_REF="$(git -C "$GF_TARGET" rev-parse HEAD)"
   for version in old candidate; do
     dir="$GF_AGENT/engine-versions/$version"
-    mkdir -p "$dir/engine/eval"
+    mkdir -p "$dir/engine/eval" "$dir/engine/lib.d"
     cp "$here/mac-autopilot/engine-canary.sh" "$dir/engine/mac-autopilot/"
     cp "$here/mac-autopilot/config-reconcile.sh" "$dir/engine/mac-autopilot/"
     cp "$here/mac-autopilot/runtime-env.sh" "$dir/engine/mac-autopilot/"
+    cp "$here/lib.d/scheduler-log.sh" "$dir/engine/lib.d/"
     cp "$here/eval/decision-stages.sh" "$dir/engine/eval/"
     cp "$here/platform-env.sh" "$dir/engine/"
     cp "$here/proc.sh" "$dir/engine/"
@@ -601,7 +604,8 @@ alpha_new=$(printf 'b%.0s' {1..40})
 beta_old=$(printf 'c%.0s' {1..40})
 factory_registry="$factory_host/factories.json"
 factory_supervisor="$alpha_state/.scratch-supervisor"
-factory_runtime="$factory_supervisor/autopi"
+factory_host_state="$alpha_state/hosts/host-one"
+factory_runtime="$factory_host_state/.scratch-supervisor/autopi"
 factory_loadavg="$test_env_root/factory-proc/loadavg"
 factory_memory_pressure="$test_env_root/factory-proc/pressure/memory"
 mkdir -p "$factory_host" "$alpha_target/.zenoforge" "$alpha_target/bin" "$beta_target" "$factory_runtime" \
@@ -623,6 +627,8 @@ jq -n --arg alpha "$alpha_state" --arg beta "$beta_state" --arg alpha_engine "$a
 cp "$here/mac-autopilot/engine-canary.sh" "$alpha_state/engine-versions/$alpha_new/engine/mac-autopilot/"
 cp "$here/mac-autopilot/config-reconcile.sh" "$alpha_state/engine-versions/$alpha_new/engine/mac-autopilot/"
 cp "$here/mac-autopilot/runtime-env.sh" "$alpha_state/engine-versions/$alpha_new/engine/mac-autopilot/"
+mkdir -p "$alpha_state/engine-versions/$alpha_new/engine/lib.d"
+cp "$here/lib.d/scheduler-log.sh" "$alpha_state/engine-versions/$alpha_new/engine/lib.d/"
 cp "$here/platform-env.sh" "$alpha_state/engine-versions/$alpha_new/engine/"
 cp "$here/proc.sh" "$alpha_state/engine-versions/$alpha_new/engine/"
 cp "$here/config.sh" "$alpha_state/engine-versions/$alpha_new/engine/"
@@ -659,7 +665,7 @@ printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.
 factory_runtime_env() {
   local name="$1" state="$2"
   env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
-    ZF_FACTORY_NAME="$name" ZF_ENGINE_DIR="$here" bash -c \
+    ZF_HOST_ID=host-one ZF_FACTORY_NAME="$name" ZF_ENGINE_DIR="$here" bash -c \
     'source "$1/mac-autopilot/runtime-env.sh"; printf "%s|%s|%s|%s|%s|%s|%s" \
       "$ZF_ENGINE_CHANNEL" "$ZF_STATE_HOME" "$ZF_ENGINE_DIR" "$ZF_REPO_DIR" "$MAC_AUTOPILOT_SUPERVISOR_DIR" \
       "$MAC_AUTOPILOT_RUNTIME_DIR" "$AUTOPILOT_PAUSE_FILE"' _ "$here"
@@ -668,9 +674,9 @@ alpha_runtime="$(factory_runtime_env alpha "$alpha_state")"
 beta_runtime="$(factory_runtime_env beta "$beta_state")"
 [[ "$alpha_runtime" == "$alpha_new|$alpha_state|$alpha_state/engine-live|$alpha_target|$alpha_state/.scratch-supervisor|$factory_runtime|$alpha_state/PAUSE" ]] \
   || { printf 'FAIL: alpha runtime did not resolve through alpha identity: %s\n' "$alpha_runtime" >&2; exit 1; }
-[[ "$beta_runtime" == "stable|$beta_state|$beta_state/engine-live|$beta_state/checkout|$beta_state/.scratch-supervisor|$beta_state/.scratch-supervisor/autopi|$beta_state/PAUSE" ]] \
+[[ "$beta_runtime" == "stable|$beta_state|$beta_state/engine-live|$beta_state/checkout|$beta_state/.scratch-supervisor|$beta_state/hosts/host-one/.scratch-supervisor/autopi|$beta_state/PAUSE" ]] \
   || { printf 'FAIL: beta runtime did not resolve through beta identity: %s\n' "$beta_runtime" >&2; exit 1; }
-if factory_output="$(env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_FACTORY_NAME=alpha \
+if factory_output="$(env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha \
   ZF_FACTORY_CONFIG_FILE="$factory_registry" ZF_CONFIG_ROOT="$beta_target/.zenoforge" \
   bash -c 'source "$1/mac-autopilot/runtime-env.sh"' _ "$here" 2>&1)"; then
   printf 'FAIL: runtime accepted a config root from another factory\n' >&2
@@ -686,7 +692,7 @@ fi
 [[ "$factory_output" == *'factory <unset>: identity is required'* ]] \
   || { printf 'FAIL: missing factory identity refusal was unclear: %s\n' "$factory_output" >&2; exit 1; }
 git -C "$alpha_target" remote set-url origin git@github.com:owner/beta-target.git
-if factory_output="$(env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_FACTORY_NAME=alpha \
+if factory_output="$(env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha \
   ZF_FACTORY_CONFIG_FILE="$factory_registry" "$here/engine-sync.sh" --converge 2>&1)"; then
   printf 'FAIL: engine sync accepted a checkout for another factory target\n' >&2
   exit 1
@@ -696,7 +702,7 @@ fi
 [[ "$(readlink "$alpha_state/engine-live")" == engine-versions/$alpha_old/engine && ! -e "$alpha_state/hook.calls" ]] \
   || { echo 'FAIL: mismatched target reached the build hook or changed alpha live state' >&2; exit 1; }
 git -C "$alpha_target" remote set-url origin git@github.com:owner/alpha-target.git
-if factory_output="$(env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_FACTORY_NAME=alpha \
+if factory_output="$(env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha \
   ZF_FACTORY_CONFIG_FILE="$factory_registry" ZF_BUILD_ENGINE="$beta_old" "$here/engine-sync.sh" --converge 2>&1)"; then
   printf 'FAIL: engine sync accepted an engine selection outside alpha identity\n' >&2
   exit 1
@@ -707,7 +713,7 @@ fi
   || { echo 'FAIL: mismatched engine selector reached the build hook or changed alpha live state' >&2; exit 1; }
 multi_canary() {
   env HOME="$factory_host/home" AGENT_HOME="$alpha_state" ZF_FACTORY_NAME=alpha \
-    ZF_FACTORY_CONFIG_FILE="$factory_registry" ZF_CANARY_PROC_LOADAVG="$factory_loadavg" \
+    ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$factory_registry" ZF_CANARY_PROC_LOADAVG="$factory_loadavg" \
     ZF_CANARY_PROC_MEMORY_PRESSURE="$factory_memory_pressure" \
     bash "$here/mac-autopilot/engine-canary.sh" "$@"
 }
@@ -722,7 +728,7 @@ multi_slow_tick() {
 }
 multi_slow_tick
 multi_slow_tick
-env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_FACTORY_NAME=alpha \
+env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha \
   ZF_FACTORY_CONFIG_FILE="$factory_registry" "$here/engine-sync.sh" --converge >/dev/null
 multi_slow_tick 'jqf error (rc=5) in f: invalid regular expression'
 [[ "$(readlink -e "$alpha_state/engine-live")" == "$alpha_state/engine-versions/$alpha_old/engine" ]] \
