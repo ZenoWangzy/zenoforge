@@ -15,13 +15,20 @@ declare -F zf_zcode_bin_argv >/dev/null 2>&1 || zf_zcode_bin_argv() {
 
 model_policy_default_fallback() {
   MODEL_POLICY_DEFAULT_REFUSED=""
-  [[ "${MODEL_POLICY_STRICT_DEFAULT:-0}" != 1 && "${MODEL_POLICY_SOURCE_CHECK_ONLY:-0}" != 1 ]] || return 0
+  local refused="$MODEL_POLICY_DEFAULT" requested_json engine_json
+  MODEL_POLICY_ENGINE_DEFAULT="$1"
+  MODEL_POLICY_DEFAULT_JSON=""
+  requested_json="$(model_policy_default_json 2>/dev/null)" || requested_json=""
+  MODEL_POLICY_DEFAULT_JSON="$requested_json"
+  if [[ -n "$requested_json" ]] && model_policy_validate_json <<< "$requested_json"; then return 0; fi
   [[ "$MODEL_POLICY_DEFAULT" -ef "$1" ]] && return 0
-  local refused="$MODEL_POLICY_DEFAULT"
-  model_policy_validate_file "$refused" >/dev/null 2>&1 && return 0
-  MODEL_POLICY_DEFAULT="$1" # the validator reads this file as its canonical policy
-  if ! model_policy_validate_file "$1" >/dev/null 2>&1; then
+  [[ "${MODEL_POLICY_STRICT_DEFAULT:-0}" != 1 && "${MODEL_POLICY_SOURCE_CHECK_ONLY:-0}" != 1 ]] || return 0
+  MODEL_POLICY_DEFAULT="$1"
+  engine_json="$(jq -c . "$1" 2>/dev/null)" || engine_json=""
+  MODEL_POLICY_DEFAULT_JSON="$engine_json"
+  if [[ -z "$engine_json" ]] || ! model_policy_validate_json <<< "$engine_json"; then
     MODEL_POLICY_DEFAULT="$refused"
+    MODEL_POLICY_DEFAULT_JSON="$requested_json"
     return 0
   fi
   MODEL_POLICY_DEFAULT_REFUSED="$refused"

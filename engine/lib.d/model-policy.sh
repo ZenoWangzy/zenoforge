@@ -1,7 +1,59 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/model-routing.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/model-policy-restrictions.sh"
+model_policy_overlay_json() {
+  local default_json="$1" overlay_file="$2" mode="${3:-live}"
+  [[ -s "$overlay_file" ]] || overlay_file=/dev/null
+  jq -s --argjson default "$default_json" --arg mode "$mode" '
+    ($default) as $default | (.[0] // {}) as $live
+    | ($default * $live)
+    | .schema_version = $default.schema_version
+    | .model_families = (($default.model_families // {}) * ($live.model_families // {}))
+    | .allow_roles = reduce ((($default.allow_roles // {}) + ($live.allow_roles // {})) | keys[]) as $family
+        ({}; .[$family] = ((($default.allow_roles[$family] // []) + ($live.allow_roles[$family] // [])) | unique))
+    | .roles = reduce ((($default.roles // {}) + ($live.roles // {})) | keys[]) as $role
+        ({}; .[$role] = (
+          ($default.roles[$role] // {}) as $default_role
+          | ($live.roles[$role] // {}) as $live_role
+          | if $mode == "live" and ($default_role.provider // null) != null
+               and ($live_role.provider // null) != null
+               and $default_role.provider != $live_role.provider
+            then (($default_role | with_entries(select(.key == "model" or .key == "effort"))) * $live_role)
+            else $default_role * $live_role
+            end
+        ))
+    | .forbidden = reduce ((($live.forbidden // []) + ($default.forbidden // []))[]) as $word
+        ([]; if index($word) == null then . + [$word] else . end)
+  ' "$overlay_file"
+}
+
+model_policy_default_json() {
+  [[ -n "${MODEL_POLICY_DEFAULT_JSON:-}" ]] && { printf '%s' "$MODEL_POLICY_DEFAULT_JSON"; return 0; }
+  local target_default="${MODEL_POLICY_DEFAULT:-}" engine_default="${MODEL_POLICY_ENGINE_DEFAULT:-}"
+  local engine_json target_json engine_schema target_schema
+  [[ -n "$target_default" ]] || return 1
+  if [[ -z "$engine_default" ]]; then
+    engine_default="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/model-policy.default.json"
+  fi
+  [[ -r "$engine_default" ]] || engine_default="$target_default"
+  engine_json="$(jq -c . "$engine_default" 2>/dev/null)" || return 1
+  if [[ "$target_default" -ef "$engine_default" ]]; then
+    printf '%s' "$engine_json"
+    return 0
+  fi
+  target_json="$(jq -c . "$target_default" 2>/dev/null)" || return 1
+  engine_schema="$(jq -r '.schema_version | select(type == "number") // 0' <<< "$engine_json")"
+  target_schema="$(jq -r '.schema_version | select(type == "number") // 0' <<< "$target_json")"
+  if [[ "$engine_schema" =~ ^[0-9]+$ && "$target_schema" =~ ^[0-9]+$ ]] && (( target_schema < engine_schema )); then
+    model_policy_overlay_json "$engine_json" "$target_default" target
+  else
+    printf '%s' "$target_json"
+  fi
+}
+
 model_policy_validate_json() {
-  jq -e --slurpfile canonical "$MODEL_POLICY_DEFAULT" '
+  local canonical
+  canonical="$(model_policy_default_json)" || return 1
+  jq -e --argjson canonical "$canonical" '
     . as $policy
     | ([ $policy.roles | to_entries[] | select(.value.fallback_identity != null)
         | . as $entry
@@ -9,13 +61,13 @@ model_policy_validate_json() {
              or (($entry.value.fallback_identity | test("^codex:[A-Za-z0-9._-]+:[A-Za-z0-9_-]+$")) | not)
           then false
           else ($entry.value.provider == "codex")
-            and (($entry.value.fallback_identity | split(":")[1]) == $canonical[0].roles.work.model)
+            and (($entry.value.fallback_identity | split(":")[1]) == $canonical.roles.work.model)
             and (($entry.value.fallback_identity | split(":")[1]) != $entry.value.model)
             and any($policy.roles[]; .provider == "codex" and .disabled != true
               and ("codex:" + .model + ":" + .effort) == $entry.value.fallback_identity)
           end
       ] | all) as $fallbacks_valid
-    | .schema_version == $canonical[0].schema_version
+    | .schema_version == $canonical.schema_version
     and $fallbacks_valid
     and (.roles.work.provider == "codex")
     and (.roles.production.provider == "codex")
@@ -26,7 +78,7 @@ model_policy_validate_json() {
       (.value | (has("fallback_model") | not) and (has("fallback_identity") | not))
       elif .value.provider == "codex" then
         (if (.value | has("fallback_model")) then
-          .value.fallback_model == $canonical[0].roles.work.model
+          .value.fallback_model == $canonical.roles.work.model
          else .value.disabled == true end)
       else (.value | has("fallback_model") | not) end] | all(. == true))
     and ([.roles[] | select(.provider == "codex" or .provider == "zcode") | .effort] | all(type == "string" and length > 0 and test("^[A-Za-z0-9_-]+$")))
@@ -39,7 +91,7 @@ model_policy_validate_json() {
       (.allow_roles | type == "object")
       and ([.allow_roles | to_entries[] | .key as $family | .value as $roles
         | (($family != "claude")
-          and (($policy.forbidden + $canonical[0].forbidden + ["sonnet", "haiku"] | index($family)) != null))
+          and (($policy.forbidden + $canonical.forbidden + ["sonnet", "haiku"] | index($family)) != null))
           and ($roles | type == "array" and length > 0
             and all(.[]; type == "string" and test("^[A-Za-z0-9_-]+$")
               and . != "work" and . != "production" and . != "implement"))
@@ -48,7 +100,7 @@ model_policy_validate_json() {
             elif $family == "haiku" then all($roles[]; . == "review" or . == "triage-haiku" or . == "hand-claude" or . == "review_fallback" or . == "unit-review-fallback")
             else true end)] | all)
     else true end)
-    and ((.forbidden + $canonical[0].forbidden | unique) as $forbidden
+    and ((.forbidden + $canonical.forbidden | unique) as $forbidden
       | [.roles | to_entries[] as $entry | $forbidden[] as $word
           | select((($entry.value.model + " " + ($entry.value.effort // "") + " " + ($entry.value.fallback_model // "")) | ascii_downcase | contains($word | ascii_downcase))
             and (if $word == "claude" and (($entry.value.model | ascii_downcase) | startswith("claude-sonnet-"))
@@ -70,43 +122,23 @@ model_policy_validate_file() {
 }
 
 model_policy_effective_live_json() {
-  local live="$1"
-  [[ -s "$live" ]] || live=/dev/null
-  jq -s '
-    .[0] as $default | (.[1] // {}) as $live
-    | ($default * $live)
-    | .schema_version = $default.schema_version
-    | .model_families = (($default.model_families // {}) * ($live.model_families // {}))
-    # Live allow_roles add to the default ones: an array merge would let a live list drop the default hand-claude grant.
-    | .allow_roles = reduce ((($default.allow_roles // {}) + ($live.allow_roles // {})) | keys[]) as $family
-        ({}; .[$family] = ((($default.allow_roles[$family] // []) + ($live.allow_roles[$family] // [])) | unique))
-    | .roles = reduce ((($default.roles // {}) + ($live.roles // {})) | keys[]) as $role
-        ({}; .[$role] = (
-          ($default.roles[$role] // {}) as $default_role
-          | ($live.roles[$role] // {}) as $live_role
-          | if ($default_role.provider // null) != null
-               and ($live_role.provider // null) != null
-               and $default_role.provider != $live_role.provider
-            then (($default_role | with_entries(select(.key == "model" or .key == "effort"))) * $live_role)
-            else $default_role * $live_role
-            end
-        ))
-    | .forbidden = reduce ((($live.forbidden // []) + ($default.forbidden // []))[]) as $word
-        ([]; if index($word) == null then . + [$word] else . end)
-  ' "$MODEL_POLICY_DEFAULT" "$live"
+  local default_json
+  default_json="$(model_policy_default_json)" || return 1
+  model_policy_overlay_json "$default_json" "$1"
 }
 
 model_policy_identity_is_allowed() {
-  local effective_policy
+  local effective_policy default_json
   effective_policy="$(model_policy_effective_live_json "$MODEL_POLICY_FILE")" || return 1
-  jq -e --slurpfile defaults "$MODEL_POLICY_DEFAULT" --arg identity "$1" '
-    ([.roles[], $defaults[0].roles[]]
+  default_json="$(model_policy_default_json)" || return 1
+  jq -e --argjson defaults "$default_json" --arg identity "$1" '
+    ([.roles[], $defaults.roles[]]
       | map(if .provider == "codex" or .provider == "zcode" then
           [.provider + ":" + .model + ":" + .effort]
           + (if .fallback_model then [.provider + ":" + .fallback_model + ":" + .effort] else [] end)
         else ["web:" + .model] end)
       | flatten) as $configured
-    | ($configured + [.roles[].fallback_identity?, $defaults[0].roles[].fallback_identity? | select(type == "string")])
+    | ($configured + [.roles[].fallback_identity?, $defaults.roles[].fallback_identity? | select(type == "string")])
     | index($identity) != null
   ' <<< "$effective_policy" >/dev/null 2>&1
 }
@@ -185,8 +217,12 @@ model_policy_require_stage_identity() {
 }
 
 model_policy() {
-  local action="${1:-}" arg="${2:-}" field="${3:-}" override effective_policy identity fallback primary_identity selected_model
-  if { [ "$action" = "source-check" ] && [[ -n "${MODEL_POLICY_DEFAULT_REFUSED:-}" ]]; } || ! model_policy_validate_file "$MODEL_POLICY_DEFAULT"; then
+  local action="${1:-}" arg="${2:-}" field="${3:-}" override effective_policy identity fallback primary_identity selected_model default_json
+  default_json="$(model_policy_default_json)" || {
+    echo "model_policy: versioned policy is invalid" >&2
+    return 1
+  }
+  if { [ "$action" = "source-check" ] && [[ -n "${MODEL_POLICY_DEFAULT_REFUSED:-}" ]]; } || ! model_policy_validate_json <<< "$default_json"; then
     echo "model_policy: versioned policy is invalid" >&2
     return 1
   fi
@@ -221,9 +257,9 @@ model_policy() {
       printf '%s\n' "$identity"
       ;;
     fallback-identity)
-      identity="$(jq -er --slurpfile defaults "$MODEL_POLICY_DEFAULT" --arg role "$arg" '
+      identity="$(jq -er --argjson defaults "$default_json" --arg role "$arg" '
         .roles[$role] as $r |
-        ($r.fallback_model // $defaults[0].roles[$role].fallback_model // empty) as $model |
+        ($r.fallback_model // $defaults.roles[$role].fallback_model // empty) as $model |
         if $r.disabled == true or $r.provider != "codex" or $model == "" then error("fallback model unavailable")
         else "codex:" + $model + ":" + $r.effort end
       ' <<< "$effective_policy")" || return 1
@@ -319,8 +355,8 @@ model_policy() {
     live)
       local forbidden_words allowed_identities pipeline_worktrees pipeline_settings legacy_settings policy_age
       forbidden_words="$(jq -r '.forbidden | join(",")' <<< "$effective_policy")"
-      allowed_identities="$(jq -nr --argjson live "$effective_policy" --slurpfile defaults "$MODEL_POLICY_DEFAULT" '
-        [$live.roles[], $defaults[0].roles[]]
+      allowed_identities="$(jq -nr --argjson live "$effective_policy" --argjson defaults "$default_json" '
+        [$live.roles[], $defaults.roles[]]
           | map(select(.provider == "codex")
             | [.model + ":" + .effort]
               + (if .fallback_model then [.fallback_model + ":" + .effort] else [] end))
@@ -418,6 +454,7 @@ model_policy() {
 
 model_policy_scan_sources() {
   local script_dir file source process_name target_text selection word model scan_detail
+  local default_json
   local expected_id blocked_family approved_filter approved_sanitized_filter approved_policy_input legacy_policy_input expanded_approved_policy_input assertion incident_guards_file rulings_file
   local -a forbidden_words role_models forbidden_patterns role_patterns
   if [[ "${ZF_CHECK_RULINGS_POLICY_SOURCE_SCAN_VERIFIED:-0}" == 1 ]]; then return 0; fi
@@ -428,8 +465,9 @@ model_policy_scan_sources() {
   fi
   incident_guards_file="$(zf_config_file state/incident-guards.json 2>/dev/null || true)"
   rulings_file="$(zf_config_file state/rulings.json 2>/dev/null || true)"
-  mapfile -t forbidden_words < <(jq -r '.forbidden[]' "$MODEL_POLICY_DEFAULT")
-  mapfile -t role_models < <(jq -r '.roles[].model' "$MODEL_POLICY_DEFAULT")
+  default_json="$(model_policy_default_json)" || return 1
+  mapfile -t forbidden_words < <(jq -r '.forbidden[]' <<< "$default_json")
+  mapfile -t role_models < <(jq -r '.roles[].model' <<< "$default_json")
   for word in "${forbidden_words[@]}"; do forbidden_patterns+=( -e "$word" ); done
   for model in "${role_models[@]}"; do role_patterns+=( -e "$model" ); done
   while IFS= read -r -d '' file; do
@@ -556,7 +594,7 @@ REVIEW_IDENTITY_FAMILY_TABLE=""
 review_identity_family() {
   local identity="$1" family pattern policy source="${MODEL_POLICY_DEFAULT}:${MODEL_POLICY_FILE:-}"
   if [[ "$REVIEW_IDENTITY_FAMILY_TABLE_SOURCE" != "$source" ]]; then
-    if [[ -s "${MODEL_POLICY_FILE:-}" ]]; then policy="$(model_policy_effective_live_json "$MODEL_POLICY_FILE")" || return 1; else policy="$(cat "$MODEL_POLICY_DEFAULT")" || return 1; fi
+    if [[ -s "${MODEL_POLICY_FILE:-}" ]]; then policy="$(model_policy_effective_live_json "$MODEL_POLICY_FILE")" || return 1; else policy="$(model_policy_default_json)" || return 1; fi
     REVIEW_IDENTITY_FAMILY_TABLE="$(jq -r '.model_families | to_entries[] as $entry | $entry.value[] | "\($entry.key)\t\(.)"' <<<"$policy" 2>/dev/null)" || return 1; REVIEW_IDENTITY_FAMILY_TABLE_SOURCE="$source"
   fi
   while IFS=$'\t' read -r family pattern; do

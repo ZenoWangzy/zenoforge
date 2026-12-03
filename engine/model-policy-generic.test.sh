@@ -29,12 +29,35 @@ output="$(ZF_PACK_DIR= AGENT_HOME="$test_env_root/no-pack-agent" bash -c '
 ' _ "$engine" 2>&1)" || fail "no-pack default: $output"
 [[ "$output" == ok ]] || fail "no-pack default printed: $output"
 
+t="$test_env_root/stale-target-policy"
+mkdir -p "$t/target/.zenoforge" "$t/agent"
+engine_default="$engine/model-policy.default.json"
+stale_fixture="$t/target/.zenoforge/model-policy.default.json"
+jq '
+  .schema_version -= 1
+  | .forbidden += ["legacy-only"]
+  | .allow_roles |= with_entries(.value |= (. - ["review", "unit-review-fallback"]))
+  | .roles.work.model = "gpt-6-fixture"
+  | .roles.production.model = "gpt-6-fixture"
+  | .roles |= with_entries(if .value.provider == "codex" and (.value | has("fallback_model")) then .value.fallback_model = "gpt-6-fixture" else . end)
+  | .roles.review_fallback = {provider: "claude", model: "claude-haiku-fixture", effort: "high"}
+  | .hand_loop_breaker.known_flakes = ["fixture-only"]
+' "$engine_default" > "$stale_fixture"
+cp "$stale_fixture" "$t/agent/model-policy.json"
+stale_sum="$(cksum < "$t/agent/model-policy.json")"
+stale_output="$(AGENT_HOME="$t/agent" ZF_CONFIG_ROOT="$t/target/.zenoforge" ZF_ENGINE_DIR="$engine" MODEL_POLICY_READ_ONLY=1 \
+  bash -c 'source "$1/lib.sh" && printf "%s\n%s" "$AGENT_MODEL" "$MODEL_POLICY_DEFAULT"' _ "$engine" 2>"$t/load.log")" \
+  || fail "stale target policy: lib.sh did not resolve work model: $(cat "$t/load.log")"
+[[ "$(sed -n '1p' <<< "$stale_output")" == 'codex:gpt-6-fixture:max' ]] || fail "stale target policy resolved $stale_output"
+[[ "$(sed -n '2p' <<< "$stale_output")" == "$stale_fixture" ]] || fail "stale target default was replaced: $stale_output"
+! grep -Eq '^model-policy-(template|live)-refused ' "$t/load.log" || fail "stale target policy was refused: $(cat "$t/load.log")"
+[[ "$(cksum < "$t/agent/model-policy.json")" == "$stale_sum" ]] || fail 'read-only load changed the stale live policy'
+
 # A template the running engine refuses (a tick outlives the checkout fast-forward that publishes a newer one) must not stop
 # lib.sh: the engine's own default stands in, one greppable line says so, the live policy is never written, and the strict
 # publishing path still refuses.
 t="$test_env_root/template-fallback"
 mkdir -p "$t/cfg" "$t/agent"
-engine_default="$engine/model-policy.default.json"
 refused="$t/cfg/model-policy.default.json"
 jq '.roles.work.provider = "bogus"' "$engine_default" > "$refused"
 refused_line="model-policy-template-refused file=$refused using=engine-default"
@@ -111,7 +134,7 @@ out="$(load "$hi" "$engine" 2>"$t/err")" || fail "newer live: $(cat "$t/err")"
 
 # Reverse direction: an engine whose validator tightened meets a template behind it (the live view takes its extra keys from the engine default, so live stays valid).
 copy_agent_library "$t/tight-engine"
-sed -i 's|\.schema_version == \$canonical\[0\]\.schema_version$|& and has("tightened")|' "$t/tight-engine/lib.d/model-policy.sh"
+sed -i 's|\.schema_version == \$canonical\.schema_version$|& and has("tightened")|' "$t/tight-engine/lib.d/model-policy.sh"
 grep -q 'has("tightened")' "$t/tight-engine/lib.d/model-policy.sh" || fail 'tightened validator fixture did not apply'
 jq '.tightened = true' "$engine_default" > "$t/tight-engine/model-policy.default.json"
 tight="$t/tight"; rm -rf "$tight"; mkdir -p "$tight"; jq -S . "$engine_default" > "$tight/model-policy.json"
