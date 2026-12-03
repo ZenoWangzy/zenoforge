@@ -96,6 +96,8 @@ git -C "$engine_repo" archive "$engine_sha" engine .agents/skills | tar -x -C "$
   || { echo "pin-vecta: refusing pin sha=$engine_sha: could not extract the engine release artifact" >&2; exit 1; }
 candidate_sync="$release_root/engine/engine-sync.sh"
 [[ -x "$candidate_sync" ]] || { echo "pin-vecta: refusing pin sha=$engine_sha: engine release has no executable engine-sync.sh" >&2; exit 1; }
+candidate_pin_build="$release_root/engine/pin-build.sh"
+[[ -x "$candidate_pin_build" ]] || { echo "pin-vecta: refusing pin sha=$engine_sha: engine release has no executable pin-build.sh" >&2; exit 1; }
 printf 'pin-vecta: release=%s out=%s\n' "$engine_sha" "$out_root"
 
 run_bounded_step() {
@@ -115,7 +117,7 @@ run_bounded_step() {
 }
 
 build_status=0
-run_bounded_step build bash "$candidate_sync" --build "$engine_sha" --out "$out_root" || build_status=$?
+run_bounded_step build bash "$candidate_pin_build" --build "$engine_sha" --out "$out_root" || build_status=$?
 version_dirs=()
 mapfile -t version_dirs < <(find "$out_root" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | LC_ALL=C sort)
 if (("${#version_dirs[@]}" != 1)); then
@@ -123,12 +125,12 @@ if (("${#version_dirs[@]}" != 1)); then
   exit 1
 fi
 version_dir=${version_dirs[0]}
-candidate_sync="$version_dir/engine/engine-sync.sh"
+candidate_pin_build="$version_dir/engine/pin-build.sh"
 
 check_status=0
-run_bounded_step check bash "$candidate_sync" --check "$version_dir" || check_status=$?
+run_bounded_step check bash "$candidate_pin_build" --check "$version_dir" || check_status=$?
 preflight_status=0
-run_bounded_step preflight bash "$candidate_sync" --preflight "$version_dir" || preflight_status=$?
+run_bounded_step preflight bash "$candidate_pin_build" --preflight "$version_dir" || preflight_status=$?
 
 if ((build_status != 0 || check_status != 0 || preflight_status != 0)); then
   printf 'pin-vecta: refusing pin sha=%s build_status=%s check_status=%s preflight_status=%s\n' \
