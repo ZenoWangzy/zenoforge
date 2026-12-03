@@ -4,8 +4,10 @@ import fcntl
 import gzip
 import json
 import os
+import shutil
+import tempfile
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -67,6 +69,16 @@ def _rows(path):
         yield from _objects(source)
 
 
+def _ledger_sort_key(path):
+    name = Path(path).name
+    return name.removesuffix(".gz"), not name.endswith(".gz")
+
+
+def _ledger_paths(metrics):
+    paths = [*metrics.glob("units-*.jsonl"), *metrics.glob("units-*.jsonl.gz")]
+    return sorted(paths, key=_ledger_sort_key)
+
+
 def _objects(lines):
     for line in lines:
         if not line.strip():
@@ -103,7 +115,7 @@ def _event_batch(path, previous):
 def read_jsonl_batches(paths, cursors=None):
     previous = cursors or {}
     batches = []
-    for path in sorted(paths):
+    for path in sorted(paths, key=_ledger_sort_key):
         name = str(path.resolve())
         rows, stamp = _event_batch(path, previous.get(name))
         batches.append((path, stamp, rows))
@@ -114,8 +126,77 @@ def read_event_batches(home, cursors=None):
     metrics = Path(home) / "metrics"
     if not metrics.is_dir():
         return []
-    paths = sorted(metrics.glob("units-*.jsonl")) + sorted(metrics.glob("units-*.jsonl.gz"))
-    return read_jsonl_batches(paths, cursors)
+    return read_jsonl_batches(_ledger_paths(metrics), cursors)
+
+
+def _archive_contains_source(path, archive):
+    try:
+        with path.open("rb") as source, gzip.open(archive, "rb") as compressed:
+            while chunk := source.read(65536):
+                if compressed.read(len(chunk)) != chunk:
+                    return False
+            while compressed.read(65536):
+                pass
+        return True
+    except (OSError, EOFError):
+        return False
+
+
+def compact_finalized_shards(home, now=None):
+    metrics = Path(home) / "metrics"
+    if not metrics.is_dir():
+        return 0
+    now = _timestamp((now or datetime.now(timezone.utc)).isoformat())
+    cutoff = now - timedelta(days=90)
+    compacted = 0
+    for path in sorted(metrics.glob("units-*.jsonl")):
+        try:
+            month_start = datetime.strptime(path.stem[6:], "%Y-%m").replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        next_month = month_start.replace(year=month_start.year + (month_start.month == 12),
+                                         month=month_start.month % 12 + 1)
+        if next_month > cutoff:
+            continue
+
+        lock_fd = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            os.fchmod(lock_fd, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            if not path.exists():
+                continue
+            archive = Path(str(path) + ".gz")
+            if archive.exists():
+                if _archive_contains_source(path, archive):
+                    path.unlink()
+                    compacted += 1
+                continue
+
+            fd, temporary = tempfile.mkstemp(dir=metrics, prefix=f".{path.name}.")
+            try:
+                with os.fdopen(fd, "wb") as target:
+                    os.fchmod(target.fileno(), 0o600)
+                    with gzip.GzipFile(fileobj=target, mode="wb", filename="") as compressed:
+                        with path.open("rb") as source:
+                            shutil.copyfileobj(source, compressed)
+                    target.flush()
+                    os.fsync(target.fileno())
+                os.replace(temporary, archive)
+                temporary = None
+                directory_fd = os.open(metrics, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+                path.unlink()
+                compacted += 1
+            finally:
+                if temporary is not None and os.path.exists(temporary):
+                    os.unlink(temporary)
+        finally:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+    return compacted
 
 
 def append_rows(home, events):
@@ -134,7 +215,12 @@ def append_rows(home, events):
         try:
             os.fchmod(lock_fd, 0o600)
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            previous = {(row.get("repo"), row["event_id"]): row for row in _rows(path) if isinstance(row.get("event_id"), str)}
+            archive = Path(str(path) + ".gz")
+            if archive.exists() and path.exists() and _archive_contains_source(path, archive):
+                path.unlink()
+            sources = (archive, path) if archive.exists() else (path,)
+            previous = {(row.get("repo"), row["event_id"]): row for source_path in sources for row in _rows(source_path)
+                        if isinstance(row.get("event_id"), str)}
             changed = []
             for event in batch:
                 key = (event.get("repo"), event["event_id"])
@@ -159,6 +245,10 @@ def append_rows(home, events):
         finally:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
             os.close(lock_fd)
+    compact_finalized_shards(home)
+    written_paths = [path + ".gz" if path.endswith(".jsonl") and not os.path.exists(path)
+                     and os.path.exists(path + ".gz") else path
+                     for path in written_paths]
     return {"appended": appended, "unchanged": unchanged, "files": written_paths}
 
 
@@ -168,7 +258,7 @@ def read_events(home, audit=False, legacy_repo=None):
     if not metrics.is_dir():
         return []
     latest = {}
-    paths = sorted(metrics.glob("units-*.jsonl")) + sorted(metrics.glob("units-*.jsonl.gz"))
+    paths = _ledger_paths(metrics)
     for path in paths:
         for event in _rows(path):
             if event.get("record_type") == "event" and event.get("schema_version") == 1:

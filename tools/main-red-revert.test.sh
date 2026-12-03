@@ -541,6 +541,7 @@ check "(aa) the revert commit remains limited to reverting the culprit" revert_h
 case_dir ab
 g=$(put a.txt good green); failed=$(put a.txt bad "break the build"); latest=$(put notes.txt cancelled "newer cancelled run")
 runs "$g:completed:success:1" "$failed:completed:failure:2" "$latest:completed:cancelled:3"
+failed_files 2 engine/first.test.sh
 run
 check "(ab) keeps the HEAD cancelled run log" grep -Fxq "HEAD ${latest:0:7} run: completed cancelled" <<<"$out"
 check "(ab) decides from the newest non-cancelled completed run" grep -Fxq "NEWEST-COMPLETED ${failed:0:7} run: completed failure" <<<"$out"
@@ -554,6 +555,61 @@ run
 check "(ac) decides from the newest non-cancelled completed run" grep -Fxq "NEWEST-COMPLETED ${success:0:7} run: completed success" <<<"$out"
 check "(ac) reports main is not red after the successful run" grep -Fxq 'main is not red, nothing to do' <<<"$out"
 check "(ac) leaves main unchanged" head_is "$latest"
+
+case_dir ad
+g=$(put a.txt good green); failed=$(put a.txt bad "break the build"); mkdir -p "$work/tools"; newer=$(put tools/main-red-revert.sh changed "newer fix in progress")
+runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:in_progress::3"
+failed_files 2 tools/main-red-revert.test.sh
+run
+check "(ad) waits when a pending newer commit changes the failing test source" grep -q "^MAIN-RED-WAIT-NEWER test/zenoforge main .*${newer:0:7}.*in_progress" <<<"$out"
+check "(ad) keeps main unchanged while the newer run is pending" head_is "$newer"
+check "(ad) leaves the red SHA undecided while waiting" not_decided "$failed"
+
+case_dir ae
+g=$(put a.txt good green); failed=$(put a.txt bad "break the build"); mkdir -p "$work/tools"; newer=$(put tools/main-red-revert.sh changed "newer fix cancelled")
+runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:completed:cancelled:3"
+failed_files 2 tools/main-red-revert.test.sh
+mkdir -p "$ZF_MAIN_RED_REVERT_HOME"
+for ((i = 1; i <= 35; i++)); do printf '%s 1\n' "$((100 + i))" >>"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.newer-reruns"; done
+run
+check "(ae) waits when a cancelled newer commit changes the failing test source" grep -q "^MAIN-RED-WAIT-NEWER test/zenoforge main .*${newer:0:7}.*completed cancelled" <<<"$out"
+check "(ae) reruns the cancelled newer run" rerun_count_is 3 1
+check "(ae) records the cancelled newer attempt" grep -Fxq '3 1' "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.newer-reruns"
+check "(ae) bounds cancelled newer rerun state" test "$(wc -l <"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.newer-reruns")" -le 30
+check "(ae) keeps main unchanged while the newer run is cancelled" head_is "$newer"
+check "(ae) leaves the red SHA undecided while waiting" not_decided "$failed"
+runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:completed:cancelled:3:2"
+run
+check "(ae) does not rerun a newer run cancelled after its one retry" rerun_count_is 3 1
+check "(ae) keeps the red SHA undecided after the newer retry is cancelled" not_decided "$failed"
+
+case_dir af
+g=$(put a.txt good green); failed=$(put a.txt bad "break the build"); newer=$(put unrelated.txt changed "unrelated update")
+runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:in_progress::3"
+failed_files 2 tools/main-red-revert.test.sh
+run
+check "(af) attributes the red run when the pending commit changes no failing path or source" origin_file_is a.txt good
+check "(af) keeps the unrelated newer commit" origin_file_is unrelated.txt changed
+check "(af) reports no newer-run wait" no_output MAIN-RED-WAIT-NEWER
+
+case_dir ag
+g=$(put a.txt good green); failed=$(put a.txt bad "break the build"); mkdir -p "$work/engine/supervisor"; newer=$(put engine/supervisor/fix.sh changed "newer fix selected by a source glob")
+runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:in_progress::3"
+failed_files 2 engine/supervisor.test.sh
+run
+check "(ag) waits when a pending commit changes a mapped glob source" grep -q "^MAIN-RED-WAIT-NEWER test/zenoforge main .*${newer:0:7}.*in_progress" <<<"$out"
+check "(ag) keeps main unchanged for a mapped glob source" head_is "$newer"
+check "(ag) leaves the red SHA undecided for a mapped glob source" not_decided "$failed"
+
+case_dir ah
+g=$(put a.txt good green); failed=$(put a.txt bad "break the build"); mkdir -p "$work/tools"; newer=$(put tools/main-red-revert.sh changed "newer fix while failed paths are unavailable")
+runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:completed:cancelled:3"
+: >"$RUN_LOGS/2"
+run
+check "(ah) waits when newer paths may overlap but failed test paths are unavailable" grep -q "^MAIN-RED-WAIT-NEWER test/zenoforge main .*${newer:0:7}.*failed test paths unavailable" <<<"$out"
+check "(ah) reruns the cancelled newer run while failed paths are unavailable" rerun_count_is 3 1
+check "(ah) keeps main unchanged while failed test paths are unavailable" head_is "$newer"
+check "(ah) leaves the red SHA undecided without failed test paths" not_decided "$failed"
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
