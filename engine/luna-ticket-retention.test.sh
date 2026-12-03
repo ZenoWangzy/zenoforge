@@ -9,12 +9,14 @@ worker_calls="$test_env_root/worker-calls"
 current_ticket="$luna/ticket-current"
 current_result_seen="$test_env_root/current-result-seen.json"
 mkdir -p "$scratch/bin" "$luna/ticket-old" "$luna/ticket-recent" \
-  "$luna/ticket-active" "$current_ticket"
+  "$luna/ticket-active" "$luna/not-a-ticket" "$current_ticket"
 printf '%s\n' '{"key":"old","final":"implemented"}' > "$luna/ticket-old/result.json"
 printf '%s\n' '{"key":"recent","final":"implemented"}' > "$luna/ticket-recent/result.json"
 printf '%s\n' 'in progress' > "$luna/ticket-active/progress.log"
+printf '%s\n' '{"key":"other","final":"implemented"}' > "$luna/not-a-ticket/result.json"
 printf '%s\n' '{"key":"current","final":"previous"}' > "$current_ticket/result.json"
-touch -d '91 days ago' "$luna/ticket-old/result.json" "$luna/ticket-active/progress.log" "$current_ticket/result.json"
+touch -d '91 days ago' "$luna/ticket-old/result.json" "$luna/ticket-active/progress.log" \
+  "$luna/not-a-ticket/result.json" "$current_ticket/result.json"
 touch -d '89 days ago' "$luna/ticket-recent/result.json"
 printf '%s\n' 'fixture rules' > "$luna/common-rules.md"
 cat > "$scratch/bin/worker" <<'SH'
@@ -37,6 +39,8 @@ test ! -e "$luna/ticket-old"
 test -d "$luna/ticket-recent"
 test -r "$luna/ticket-recent/result.json"
 jq -e '.final == "implemented"' "$luna/ticket-recent/result.json" >/dev/null
+test -d "$luna/not-a-ticket"
+jq -e '.final == "implemented"' "$luna/not-a-ticket/result.json" >/dev/null
 test -d "$luna/ticket-active"
 test -r "$luna/ticket-active/progress.log"
 test ! -e "$luna/ticket-active/result.json"

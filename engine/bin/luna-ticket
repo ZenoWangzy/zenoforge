@@ -20,6 +20,7 @@ reap_terminal_tickets() {
   local result old
   while IFS= read -r -d '' result; do
     old="${result%/result.json}"
+    [[ "${old%/*}" == "$L" && "${old##*/}" == ticket-* ]] || continue
     [[ "$old" != "$dir" ]] || continue
     jq -e 'type == "object" and (.final | type == "string") and (.final | length > 0)' "$result" >/dev/null 2>&1 || continue
     rm -rf -- "$old"
