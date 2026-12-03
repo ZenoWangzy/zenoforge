@@ -134,6 +134,7 @@ auto_pin_resolve_selection() {
 # One pass: fetch, pin the oldest unpinned main commit. Returns 1 only when the checkout fails (the unit restarts the daemon).
 auto_pin_pass() {
   local last next commit_time log rc pin_snapshot requested_selector active_engine_sha current_pin current_selection prev_live prev_pin
+  local pin_source=''
   local psi_file psi_avg60 psi_max psi_wait_secs psi_waited psi_wait_for
   requested_selector=${ZF_BUILD_ENGINE:-${ZF_ENGINE_CHANNEL:-}}
   if [[ -n "$requested_selector" ]]; then
@@ -234,8 +235,15 @@ auto_pin_pass() {
   fi
   rc=0
   pin_snapshot="$ZF_STATE_HOME/engine-pin-configs/$next"
+  active_engine_sha=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" \
+    bash "$engine_dir/engine-pin.sh" current 2>/dev/null || true)
+  if [[ "$active_engine_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    pin_source=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" \
+      bash "$engine_dir/engine-pin.sh" config-dir "$active_engine_sha" 2>/dev/null || true)
+    [[ -f "$pin_source/build.json" ]] || pin_source=''
+  fi
   prev_live=$(readlink -- "$AGENT_HOME/engine-live" 2>/dev/null || true); prev_pin=$(cat -- "$ZF_STATE_HOME/engine-pin" 2>/dev/null || true)
-  (cd "$C" && ZF_LOCAL_CLONE="$C" ZF_ENGINE_SELECTION="$requested_selector" \
+  (cd "$C" && ZF_LOCAL_CLONE="$C" ZF_ENGINE_SELECTION="$requested_selector" ZF_ENGINE_PIN_SOURCE_CONFIG="$pin_source" \
     timeout 500 bash tools/pin-vecta.sh "$next" "$pin_snapshot" --engine-pin) \
     >>"$log" 2>&1 || rc=$?
   if ((rc == 1)) && grep -Eq "already (pins|selects) ${next}([[:space:]]|$)" "$log"; then rc=0; fi
