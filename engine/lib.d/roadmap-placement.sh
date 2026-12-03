@@ -30,16 +30,25 @@ roadmap_placement_record_read() {
 }
 
 roadmap_placement_records_prune() {
-  local dir="${ZF_ROADMAP_PLACEMENT_DIR:-${AGENT_HOME:-${TMPDIR:-/tmp}}/night}" file number record now cutoff lock_fd
+  local dir="${ZF_ROADMAP_PLACEMENT_DIR:-${AGENT_HOME:-${TMPDIR:-/tmp}}/night}" file number record now cutoff last prune_file prune_fd lock_fd
   [[ -d "$dir" ]] || return 0
   now="$(date +%s)" || return 1
+  prune_file="$dir/.roadmap-placement-prune.lock"
+  if ! { exec {prune_fd}>>"$prune_file"; } 2>/dev/null; then return 0; fi
+  if ! flock -n "$prune_fd"; then exec {prune_fd}>&-; return 0; fi
+  IFS= read -r last < "$prune_file" || last=""
+  if [[ "$last" =~ ^[1-9][0-9]*$ ]] && (( now >= last && now - last < 24 * 60 * 60 )); then
+    flock -u "$prune_fd" || true
+    exec {prune_fd}>&-
+    return 0
+  fi
   cutoff=$((now - 90 * 24 * 60 * 60))
   for file in "$dir"/roadmap-placement-*.json; do
     [[ -f "$file" && -r "$file" ]] || continue
     number="${file##*/roadmap-placement-}"
     number="${number%.json}"
     [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
-    if ! exec {lock_fd}>"$file.lock" 2>/dev/null; then continue; fi
+    if ! { exec {lock_fd}>"$file.lock"; } 2>/dev/null; then continue; fi
     if flock -n "$lock_fd"; then
       record="$(roadmap_placement_record_read "$number" 2>/dev/null)" || record=""
       if [[ -n "$record" ]] && jq -e --argjson issue "$number" --argjson cutoff "$cutoff" '
@@ -50,12 +59,30 @@ roadmap_placement_records_prune() {
           .updated_at > 0 and .updated_at == (.updated_at | floor) and .updated_at <= $cutoff
         else false end)
       ' <<< "$record" >/dev/null 2>&1; then
-        rm -- "$file" || { flock -u "$lock_fd" || true; exec {lock_fd}>&-; return 1; }
+        rm -- "$file" || {
+          flock -u "$lock_fd" || true
+          exec {lock_fd}>&-
+          flock -u "$prune_fd" || true
+          exec {prune_fd}>&-
+          return 1
+        }
       fi
-      flock -u "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+      flock -u "$lock_fd" || {
+        exec {lock_fd}>&-
+        flock -u "$prune_fd" || true
+        exec {prune_fd}>&-
+        return 1
+      }
     fi
     exec {lock_fd}>&-
   done
+  printf '%s\n' "$now" > "$prune_file" || {
+    flock -u "$prune_fd" || true
+    exec {prune_fd}>&-
+    return 1
+  }
+  flock -u "$prune_fd" || { exec {prune_fd}>&-; return 1; }
+  exec {prune_fd}>&-
 }
 
 roadmap_placement_record_write() {
