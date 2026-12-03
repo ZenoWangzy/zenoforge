@@ -6,6 +6,7 @@ if [[ -z "${ZF_ENGINE_DIR:-}" ]]; then
 fi
 export ZF_ENGINE_DIR
 source "$ZF_ENGINE_DIR/config.sh"
+source "$ZF_ENGINE_DIR/lib.d/release-station.sh"
 source "$RELEASE_RUNNER_DIR/delivery.sh"
 source "$RELEASE_RUNNER_DIR/images.sh"
 source "$RELEASE_RUNNER_DIR/drift-filter.sh"

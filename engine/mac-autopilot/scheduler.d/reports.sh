@@ -275,7 +275,7 @@ review_decision_log_flags_append() {
     exec {lock_fd}>>"$ledger.lock" || exit 1
     flock -x "$lock_fd" || exit 1
     tmp="$(mktemp "${ledger}.XXXXXX")" || exit 1
-    trap 'rm -- "$tmp" 2>/dev/null || true' EXIT
+    chain_exit_trap 'rm -- "$tmp" 2>/dev/null || true'
     if [[ -f "$ledger" ]]; then
       python3 - "$ledger" "$tmp" "$now" <<'PY' || exit 1
 import datetime, json, sys

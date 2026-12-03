@@ -660,7 +660,7 @@ retry_awaiting_release() {
         echo "[$STAMP] awaiting-release not written for on-hold issue #$issue PR#$pr; rerun conclude_merged_run #$issue $pr if the hold ends" >> "$A/alerts/merge.md"
         continue ;;
     esac
-    if scheduler_conclude_merged_pr "$issue" "$pr" >>"$LOG" 2>&1; then
+    if scheduler_log_capture "$LOG" scheduler_conclude_merged_pr "$issue" "$pr"; then
       set_unit "$id" "$clear"
       say "issue #$issue reached awaiting-release for PR#$pr on retry"
     elif (( tries + 1 >= ${AWAITING_RELEASE_RETRY_LIMIT:-5} )); then

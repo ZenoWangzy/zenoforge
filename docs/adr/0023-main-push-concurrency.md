@@ -1,10 +1,10 @@
-# Main push concurrency favors queue time over per-commit verdicts
+# Main push concurrency preserves per-commit verdicts
 <!-- adr-header v1 -->
 > **Status:** accepted
-> **Decision:** Group engine-tests push runs by workflow, event and ref with cancellation of running runs disabled. Keep pull-request runs grouped by PR number with cancellation enabled, and manual dispatches grouped by SHA.
-> **Do not:** key push runs by commit SHA or let a pull-request run join a push group.
-> **Rejected:** Preserve every main commit's verdict with a separate group, because merge bursts queue full suites for too long.
-> **Consequences:** Newer pushes replace pending runs, so some main commits receive no verdict. Main-red-revert judges the newest completed run.
+> **Decision:** Group engine-tests push and manual dispatch runs by workflow, event and SHA with cancellation of running runs disabled. Keep pull-request runs grouped by PR number with cancellation enabled. Issue #2455 supersedes the earlier ref-grouping decision.
+> **Do not:** let distinct main commits replace each other's pending runs or let a pull-request run join a push group.
+> **Rejected:** Sharing a ref group bounds the pending queue by silently dropping candidate verdicts, preventing main-red attribution.
+> **Consequences:** Each main SHA retains its existing eight-shard workflow, so a burst of N pushes schedules 8N shard jobs. Missing candidate verdicts are dispatched sequentially with one retry per SHA, at most 60 workflows across the existing 31-commit window.
 > **Terms:** main push, pending run, per-commit verdict, main-red-revert
 
-See [issue #1952](https://github.com/ZenoWangzy/zenoforge/issues/1952) and [issue #1912](https://github.com/ZenoWangzy/zenoforge/issues/1912).
+See [issue #2455](https://github.com/ZenoWangzy/zenoforge/issues/2455), superseding [issue #1952](https://github.com/ZenoWangzy/zenoforge/issues/1952) and [issue #1912](https://github.com/ZenoWangzy/zenoforge/issues/1912).
