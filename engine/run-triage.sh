@@ -786,9 +786,7 @@ if [ "$STATE" != on-hold ]; then
 fi
 
 if [ "$TRIAGE_ESTIMATE_RECUT" = "1" ] && [ -d "$TRIAGE_RUNTIME_DIR" ]; then
-  printf '[%s] size admission estimated issue #%s lines=%s limit=%s pre-implementation route=needs-recut\n' \
-    "$(date -u +%FT%TZ)" "$N" "$TRIAGE_ESTIMATED_CHANGED_LINES" "$TRIAGE_SIZE_LIMIT" \
-    >> "$TRIAGE_RUNTIME_DIR/scheduler.log" \
+  scheduler_log_append "$TRIAGE_RUNTIME_DIR/scheduler.log" "[$(date -u +%FT%TZ)] size admission estimated issue #$N lines=$TRIAGE_ESTIMATED_CHANGED_LINES limit=$TRIAGE_SIZE_LIMIT pre-implementation route=needs-recut" \
     || echo "run-triage: #$N could not append estimated-size admission event to scheduler.log" >&2
 fi
 

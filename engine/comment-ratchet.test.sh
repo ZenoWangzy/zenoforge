@@ -9,7 +9,7 @@ if [[ $rc == 2 && $real == *'is not installed'* && -z ${CI:-} && -z ${TEST_RECEI
   printf 'SKIP comment-ratchet.test.sh: %s\n' "${real//$'\n'/; }"; exit 0
 fi
 (( rc == 0 )) || fail "current tree fails: $real"
-unexpected="$(grep -Ev '^(NOTE .*: run node tools/comment-ratchet\.mjs --tighten\.|comment-ratchet ok)$' <<< "$real" || true)"
+unexpected="$(grep -Ev '^(NOTE .*: the post-merge ratchet bot will (lower|remove) the baseline\.|comment-ratchet ok)$' <<< "$real" || true)"
 [[ -z "$unexpected" && "$(grep -xc 'comment-ratchet ok' <<< "$real")" == 1 ]] || fail "current tree reported unexpected output: $real"
 
 repo="$test_env_root/comment-ratchet"
@@ -32,6 +32,16 @@ printf '1\tengine/a.sh\n' > tools/comment-baseline.txt
 rc=0; out=$(ratchet) || rc=$?
 [[ $rc == 0 && $out == 'comment-ratchet ok' ]] || fail "a heredoc # line or a file at its baseline was refused: $out"
 
+test_issue_1051_shrink_is_green() {
+  printf '2\tengine/a.sh\n' > tools/comment-baseline.txt
+  rc=0; out=$(ratchet) || rc=$?
+  [[ $rc == 0 && $out == *'NOTE engine/a.sh shrank to 1 comments (baseline 2)'* && $out == *'comment-ratchet ok' ]] || fail "issue #1051 regression: shrink was refused: $out"
+  ratchet --tighten >/dev/null || fail 'issue #1051 regression: the bot dry run could not lower the comment baseline'
+  grep -qP '^1\tengine/a\.sh$' tools/comment-baseline.txt || fail "issue #1051 regression: the baseline was not lowered: $(cat tools/comment-baseline.txt)"
+  [[ $(ratchet) == 'comment-ratchet ok' ]] || fail 'issue #1051 regression: the lowered baseline did not pass'
+}
+test_issue_1051_shrink_is_green
+
 printf '# two\n' >> engine/a.sh
 rc=0; out=$(ratchet) || rc=$?
 [[ $rc == 1 && $out == *'REFUSAL found="engine/a.sh has 2 comments'*'alternative='*'documented_in=docs/enforced-rules.md'* ]] || fail "a grown file passed or its refusal lacks finding, alternative or documentation: $out"
@@ -41,9 +51,10 @@ rc=0; out=$(ratchet) || rc=$?
 [[ $rc == 1 && $out == *'REFUSAL found="engine/b.sh has 1 comments'*'alternative='*'documented_in=docs/enforced-rules.md'* ]] || fail "a new file with a comment passed or its refusal lacks guidance: $out"
 rm engine/b.sh
 
+baseline_before=$(cat tools/comment-baseline.txt)
 rc=0; out=$(ratchet --tighten) || rc=$?
 [[ $rc == 1 && $out == *'REFUSAL found="a count above baseline"'*'alternative="remove the added comment before tightening"'*'documented_in=docs/enforced-rules.md'* ]] || fail "--tighten accepted a grown count or its refusal omitted guidance: $out"
-[[ "$(cat tools/comment-baseline.txt)" == $'1\tengine/a.sh' ]] || fail '--tighten changed the baseline after growth'
+[[ "$(cat tools/comment-baseline.txt)" == "$baseline_before" ]] || fail '--tighten changed the baseline after growth'
 
 rm engine/a.sh tools/comment-baseline.txt
 printf '# one\necho one\n' > engine/a.sh
