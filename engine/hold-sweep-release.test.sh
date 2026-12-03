@@ -149,6 +149,30 @@ shuf() {
   FAKE_GH_SHUFFLE_RUN=$((FAKE_GH_SHUFFLE_RUN + 1))
   if (( FAKE_GH_SHUFFLE_RUN == 1 )); then tac; else cat; fi
 }
+marker="$(hold_marker expired 'issue=910813 expires=2026-10-31T00:00:00Z')"
+body="Hold expired. $marker"
+issue_json='{"comments":[],"updatedAt":"2026-11-16T00:00:00Z"}'
+ZF_GH_CALL_DEADLINE_EPOCH_MS=$(($(gh_call_now_ms) + 60000)); export ZF_GH_CALL_DEADLINE_EPOCH_MS
+: > "$FAKE_GH_LOG"
+hold_sweep_expiry_marker 910813 "$issue_json" '{}' "$(date -u +%s)" "$marker" "$body"
+issue_json="$(jq -cn --arg body "$(cat "$FAKE_GH_MARKERS/910813")" '{comments:[{body:$body}],updatedAt:"2026-11-16T00:00:00Z"}')"
+hold_sweep_expiry_marker 910813 "$issue_json" '{}' "$(date -u +%s)" "$marker" "$body"
+assert_contains "new expiry comment uses the neutral marker" "$(cat "$FAKE_GH_MARKERS/910813")" '<!-- zf-hold-expired issue=910813 expires=2026-10-31T00:00:00Z -->'
+assert_eq "new expiry marker suppresses a retry" 1 "$(grep -Fc 'gh issue comment 910813' "$FAKE_GH_LOG" || true)"
+legacy_expiry_json="$(jq -cn --arg body '<!-- vecta-hold-expired issue=910813 expires=2026-10-31T00:00:00Z -->' '{comments:[{body:$body}]}')"
+assert_true "legacy expiry marker suppresses a neutral retry" hold_comment_has_marker "$legacy_expiry_json" "$marker"
+legacy_renewal_json="$(jq -cn --arg body '<!-- vecta-hold-renewed issue=910813 expires=2026-10-31T00:00:00Z -->' '{comments:[{body:$body}]}')"
+renewal_marker="$(hold_marker renewed 'issue=910813 expires=2026-10-31T00:00:00Z')"
+assert_true "legacy renewal marker suppresses a neutral retry" hold_comment_has_marker "$legacy_renewal_json" "$renewal_marker"
+legacy_handoff_json="$(jq -cn --arg body '<!-- vecta-scheduler-handoff issue=910813 hold=episode-1 -->' '{comments:[{body:$body}]}')"
+handoff_marker="$(hold_marker scheduler-handoff 'issue=910813 hold=episode-1')"
+assert_true "legacy handoff marker suppresses a neutral retry" hold_comment_has_marker "$legacy_handoff_json" "$handoff_marker"
+durable_record='{"holder":"operator","release_condition":"approval arrives","expires_at":"2099-01-01T00:00:00Z","stage_before":"ready-for-agent","kind":"manual","created_at":"2026-01-01T00:00:00Z"}'
+durable_encoded="$(jq -rn --argjson record "$durable_record" '$record | @base64')"
+legacy_record_marker="<!-- vecta-hold-record-v1 issue=910814 record=$durable_encoded -->"
+legacy_record_json="$(jq -cn --arg body "$legacy_record_marker" '{comments:[{body:$body}]}')"
+restored_record="$(hold_durable_record_from_issue 910814 "$legacy_record_json")"
+assert_eq "legacy durable record remains recoverable" "$(jq -S -c . <<< "$durable_record")" "$(jq -S -c . <<< "$restored_record")"
 for n in 910810 910811; do
   state_merge "$n" '.state = "on-hold" | .hold = {kind:"stop-loss",holder:"scheduler-stop-loss",release_condition:"stop-loss ended",expires_at:"2026-10-31T00:00:00Z",stage_before:"finish-first",durable_record:true}' >/dev/null
 done
@@ -161,6 +185,9 @@ run_short_hold_sweep() {
 run_short_hold_sweep
 pending_issue="$(jq -r 'select(.hold_sweep_refusal.reason == "expiry-comment-pending") | input_filename | split("/")[-1] | rtrimstr(".json")' "$AGENT_HOME/state/910810.json" "$AGENT_HOME/state/910811.json" | head -n 1)"
 assert_eq "a refused expiry write is retained for the next tick" 910811 "$pending_issue"
+pending_body="$(jq -r '.hold_sweep_refusal.pending_comment' "$AGENT_HOME/state/$pending_issue.json")"
+assert_contains "pending expiry uses the neutral marker" "$pending_body" '<!-- zf-hold-expired issue=910811 expires=2026-10-31T00:00:00Z -->'
+assert_not_contains "pending expiry drops the old target marker" "$pending_body" '<!-- vecta-hold-expired'
 : > "$FAKE_GH_LOG"
 run_short_hold_sweep
 first_issue_action="$(grep -E '^gh (issue comment|api )' "$FAKE_GH_LOG" | head -n 1 | sed -E 's/^gh //')"
@@ -168,9 +195,17 @@ assert_contains "the pending hold retries before another detail read" "$first_is
 for run in 3 4; do run_short_hold_sweep; done
 assert_eq "repeated short sweeps release the first expired hold" finish-first "$(jq -r '.state' "$AGENT_HOME/state/910810.json")"
 assert_eq "repeated short sweeps release the pending expired hold" finish-first "$(jq -r '.state' "$AGENT_HOME/state/910811.json")"
+assert_contains "retried expiry comment uses the neutral marker" "$(cat "$FAKE_GH_MARKERS/910811")" '<!-- zf-hold-expired issue=910811 expires=2026-10-31T00:00:00Z -->'
 
 for n in $(seq 910810 910840); do rm -f "$AGENT_HOME/state/$n.json" "$FAKE_GH_MARKERS/$n"; done
 state_merge 910812 '.state = "on-hold" | .hold = {kind:"stop-loss",holder:"scheduler-stop-loss",release_condition:"stop-loss ended",expires_at:"2026-10-31T00:00:00Z",stage_before:"finish-first",durable_record:true}' >/dev/null
+printf '%s\n' '<!-- vecta-hold-expired issue=910812 expires=2026-10-31T00:00:00Z -->' > "$FAKE_GH_MARKERS/910812"
+ZF_GH_CALL_DEADLINE_EPOCH_MS=$(($(gh_call_now_ms) + 60000)); export ZF_GH_CALL_DEADLINE_EPOCH_MS
+hold_sweep 2> "$AGENT_HOME/legacy-expiry.err"
+assert_eq "legacy expiry marker releases without a duplicate comment" finish-first "$(jq -r '.state' "$AGENT_HOME/state/910812.json")"
+assert_eq "legacy expiry marker is the only comment" '<!-- vecta-hold-expired issue=910812 expires=2026-10-31T00:00:00Z -->' "$(cat "$FAKE_GH_MARKERS/910812")"
+state_merge 910812 '.state = "on-hold" | .hold = {kind:"stop-loss",holder:"scheduler-stop-loss",release_condition:"stop-loss ended",expires_at:"2026-10-31T00:00:00Z",stage_before:"finish-first",durable_record:true}' >/dev/null
+rm -f "$FAKE_GH_MARKERS/910812"
 FAKE_GH_FAIL_ISSUE=910812
 ZF_GH_CALL_DEADLINE_EPOCH_MS=$(($(gh_call_now_ms) + 60000)); export ZF_GH_CALL_DEADLINE_EPOCH_MS
 : > "$FAKE_GH_LOG"
