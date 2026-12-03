@@ -7,7 +7,14 @@ if [[ "${ZF_PIN_PATH:-}" == 1 ]]; then
     exit 1
   }
   case "${1:-}" in
-    --build|--check|--preflight) exec bash "$here/pin-build.sh" "$@" ;;
+    --build|--check) exec bash "$here/pin-build.sh" "$@" ;;
+    --preflight)
+      [[ $# -ge 2 && $# -le 3 ]] || {
+        echo 'engine-sync: usage: --preflight <engine-version-dir> [intended-change-list]' >&2
+        exit 2
+      }
+      exec bash "$here/pin-build.sh" --preflight "$2"
+      ;;
   esac
   engine=$(bash "$here/engine-pin.sh" desired) || { echo 'engine-sync: engine pin not found in Zenoforge host state' >&2; exit 1; }
   hook_file="$here/pin-build.sh"

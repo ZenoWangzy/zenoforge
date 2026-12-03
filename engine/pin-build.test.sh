@@ -67,6 +67,20 @@ if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
   exit 1
 fi
 [[ "$(readlink -e "$agent/engine-live")" != "$old_engine" ]] || { echo 'FAIL: unit values did not allow the engine flip' >&2; exit 1; }
+preflight_version="$agent/engine-versions/$engine_sha"
+intended_changes="$tmp/intended-changes.tsv"
+: > "$intended_changes"
+if output=$(env -u ZF_REPO_DIR -u ZF_CONFIG_ROOT -u ZF_PIN_SNAPSHOT \
+  ZF_BUILD_ENGINE="$engine_sha" ZF_PIN_PATH=1 AGENT_HOME="$agent" \
+  ZF_STATE_HOME="$tmp/state" ZF_LOCAL_CLONE="$engine_repo" \
+  bash "$preflight_version/engine/engine-sync.sh" --preflight "$preflight_version" "$intended_changes" 2>&1); then
+  :
+else
+  printf '%s\n' "$output" >&2
+  echo 'FAIL: pin preflight rejected the optional intended-change list passed by pin-vecta' >&2
+  exit 1
+fi
+grep -Fq 'publish-preflight: OK' <<<"$output" || { echo 'FAIL: pin preflight did not pass its engine-owned gates' >&2; exit 1; }
 printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
 printf '# Layout\nZF_CI_RUNNER_PREFIX="target-ci"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
 printf 'ZF_CI_RUNNER_PREFIX=deploy-ci\nZF_CI_SUITES_LANE=deploy-suites\n' > "$engine_repo/engine/deploy.env"
