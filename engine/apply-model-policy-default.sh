@@ -4,8 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/config.sh"
 REPO_DIR="$(git -C "$ZF_REPO_DIR" rev-parse --show-toplevel)"
-policy_file="$ZF_ENGINE_DIR/model-policy.default.json"
-[[ -r "$policy_file" ]] || { echo 'apply-model-policy-default: model policy default is unavailable' >&2; exit 1; }
+policy_file="$(zf_config_file model-policy.default.json)" \
+  || { echo 'apply-model-policy-default: model policy default is unavailable' >&2; exit 1; }
 if [[ "$policy_file" == "$REPO_DIR/"* ]]; then
   POLICY_PATH="${policy_file#"$REPO_DIR"/}"
 else
