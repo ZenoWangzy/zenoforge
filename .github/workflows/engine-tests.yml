@@ -131,6 +131,8 @@ jobs:
         shard: ${{ fromJSON(github.event_name == 'pull_request' && needs.select.outputs.shards || '[0,1,2,3,4,5,6,7]') }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
