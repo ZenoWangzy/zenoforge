@@ -42,8 +42,9 @@ old_engine=$(git -C "$engine_repo" rev-parse HEAD)
 git clone -q --bare "$engine_repo" "$fixture/engine-origin.git"
 git -C "$engine_repo" remote add origin "$fixture/engine-origin.git"
 git -C "$engine_repo" fetch -q origin main:refs/remotes/origin/main
+cp "$repo_root/engine/engine-sync.sh" "$engine_repo/engine/engine-sync.sh"
 printf 'candidate triage prompt\n' > "$engine_repo/engine/prompts/triage.md"
-git -C "$engine_repo" add engine/prompts/triage.md
+git -C "$engine_repo" add engine/engine-sync.sh engine/prompts/triage.md
 git -C "$engine_repo" commit -qm candidate
 new_engine=$(git -C "$engine_repo" rev-parse HEAD)
 
