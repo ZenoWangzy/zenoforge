@@ -1,5 +1,5 @@
 {
   "engine/roadmap-path-check.mjs": ["engine/roadmap-issue-create.test.sh"],
   "engine/roadmap.sh": ["engine/roadmap-issue-create.test.sh"],
-  "engine/lib.d/roadmap-placement.sh": ["engine/roadmap-issue-create.test.sh"]
+  "engine/lib.d/roadmap-placement.sh": ["engine/roadmap-issue-create.test.sh", "engine/roadmap-placement-retention.test.sh"]
 }

@@ -29,6 +29,49 @@ roadmap_placement_record_read() {
     | select(.next_step == "parent" or .next_step == "milestone" or .next_step == "")' "$file"
 }
 
+roadmap_placement_records_prune() {
+  local dir="${ZF_ROADMAP_PLACEMENT_DIR:-${AGENT_HOME:-${TMPDIR:-/tmp}}/night}" file number record now cutoff last prune_file prune_fd lock_fd failed=0 run_prune=1
+  [[ -d "$dir" ]] || return 0
+  now="$(date +%s)" || return 1
+  prune_file="$dir/.roadmap-placement-prune.lock"
+  if ! { exec {prune_fd}>>"$prune_file"; } 2>/dev/null; then return 0; fi
+  if ! flock -n "$prune_fd"; then exec {prune_fd}>&-; return 0; fi
+  IFS= read -r last < "$prune_file" || last=""
+  if [[ "$last" =~ ^[1-9][0-9]*$ ]] && (( now >= last && now - last < 24 * 60 * 60 )); then
+    run_prune=0
+  fi
+  if (( run_prune )); then
+    cutoff=$((now - 90 * 24 * 60 * 60))
+    for file in "$dir"/roadmap-placement-*.json; do
+      [[ -f "$file" && -r "$file" ]] || continue
+      number="${file##*/roadmap-placement-}"
+      number="${number%.json}"
+      [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
+      if ! { exec {lock_fd}>"$file.lock"; } 2>/dev/null; then continue; fi
+      if flock -n "$lock_fd"; then
+        record="$(roadmap_placement_record_read "$number" 2>/dev/null)" || record=""
+        if [[ -n "$record" ]] && jq -e --argjson issue "$number" --argjson cutoff "$cutoff" '
+          .issue == $issue
+          and .parent.status == "complete"
+          and .milestone.status == "complete"
+          and (if (.updated_at | type) == "number" then
+            .updated_at > 0 and .updated_at == (.updated_at | floor) and .updated_at <= $cutoff
+          else false end)
+        ' <<< "$record" >/dev/null 2>&1; then
+          rm -- "$file" || failed=1
+        fi
+        flock -u "$lock_fd" || failed=1
+      fi
+      exec {lock_fd}>&-
+      if (( failed )); then break; fi
+    done
+  fi
+  if (( run_prune && !failed )); then printf '%s\n' "$now" > "$prune_file" || failed=1; fi
+  flock -u "$prune_fd" || failed=1
+  exec {prune_fd}>&-
+  return "$failed"
+}
+
 roadmap_placement_record_write() {
   local number="$1" parent="$2" parent_status="$3" milestone="$4" milestone_status="$5" next_step="$6" status="$7"
   local file tmp
@@ -53,6 +96,7 @@ roadmap_place_issue() (
   mkdir -p -- "${placement_file%/*}" || return 1
   exec {placement_fd}>"$placement_file.lock" || return 1
   flock -x "$placement_fd" || return 1
+  roadmap_placement_records_prune || return 1
   tree="$(cat -- "$cache_file")" || return 1
   roadmap_tree_is_valid "$tree" || return 1
   flat="$(roadmap_flatten "$tree")" || return 1
