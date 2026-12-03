@@ -80,10 +80,10 @@ factory_feeder beta host-one dispatch
 [[ ! -s "$beta_state/scratch/factory/queue.txt" && "$(cat "$fixture/launches.log")" == 'beta|host-one|512' ]]
 factory_feeder alpha host-one dispatch || :
 [[ -s "$alpha_state/scratch/factory/queue.txt" ]]
-[[ "$(cat "$fixture/launches.log.refused")" == 'alpha|host-one|512' ]]
 rm "$alpha_state/scratch/factory/FEEDER-PAUSE"
 factory_feeder alpha host-one dispatch || :
 [[ -s "$alpha_state/scratch/factory/queue.txt" ]]
+[[ "$(cat "$fixture/launches.log.refused")" == 'alpha|host-one|512' ]]
 factory_feeder alpha host-two dispatch
 [[ ! -s "$alpha_state/scratch/factory/queue.txt" ]]
 [[ "$(wc -l < "$fixture/launches.log")" == 2 ]]
