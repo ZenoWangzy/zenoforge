@@ -45,6 +45,72 @@ retro_result="$(python3 "$here/live-evidence.py" scan --state "$retro/state.json
 jq -e '.missing | length == 1 and .[0].number == 926 and .[0].pattern == "intake-priority: applied"' \
   <<<"$retro_result" >/dev/null || fail "retroactive #926 was not flagged: $retro_result"
 
+evidence="$test_env_root/live-evidence-event-times"
+mkdir -p "$evidence"
+cat > "$evidence/prs.json" <<'JSON'
+[
+  {"number":401,"mergedAt":"2026-12-01T00:00:00Z","body":"Live evidence: undated-history: applied"},
+  {"number":402,"mergedAt":"2026-12-01T00:00:00Z","body":"Live evidence: pre-pin: applied"},
+  {"number":403,"mergedAt":"2026-12-01T00:00:00Z","body":"Live evidence: engine-window: applied"},
+  {"number":404,"mergedAt":"2026-12-01T00:00:00Z","body":"Live evidence: journal-window: applied"},
+  {"number":405,"mergedAt":"2026-12-01T00:00:00Z","body":"Live evidence: journal-late: applied"},
+  {"number":406,"mergedAt":"2026-12-01T00:00:00Z","body":"Live evidence: engine-late: applied"}
+]
+JSON
+cat > "$evidence/pins.json" <<'JSON'
+[{"timestamp":"2026-12-01T00:05:00Z","message":"PINNED bbbbbbbbbbbb committed=x"}]
+JSON
+cat > "$evidence/journal.json" <<'JSON'
+[
+  {"timestamp":"2026-12-01T00:15:00Z","message":"journal-window: applied"},
+  {"timestamp":"2026-12-02T00:05:01Z","message":"journal-late: applied"}
+]
+JSON
+evidence_pin="$(python3 -c 'from datetime import datetime,timezone; print(int(datetime(2026,12,1,0,5,tzinfo=timezone.utc).timestamp()))')"
+python3 - "$evidence" "$evidence_pin" <<'PY'
+import os
+from pathlib import Path
+import sys
+
+directory = Path(sys.argv[1])
+pin_at = int(sys.argv[2])
+history = directory / "history.log"
+history.write_text("undated-history: applied\n2026-12-01T00:04:59Z pre-pin: applied\n", encoding="utf-8")
+os.utime(history, (pin_at - 1, pin_at - 1))
+with history.open("a", encoding="utf-8") as stream:
+    stream.write("[2026-12-01T00:10:00Z] unrelated append\n")
+os.utime(history, (pin_at + 300, pin_at + 300))
+timed = directory / "timed.log"
+timed.write_text("[2026-12-01T00:15:00Z] engine-window: applied\n"
+                 "2026-12-02T00:05:01Z engine-late: applied\n", encoding="utf-8")
+os.utime(timed, (pin_at + 600, pin_at + 600))
+PY
+export ZF_LIVE_EVIDENCE_PR_FIXTURE="$evidence/prs.json"
+export ZF_LIVE_EVIDENCE_PIN_FIXTURE="$evidence/pins.json"
+export ZF_LIVE_EVIDENCE_JOURNAL_FIXTURE="$evidence/journal.json"
+export ZF_LIVE_EVIDENCE_ENGINE_LOGS="$evidence/history.log:$evidence/timed.log"
+evidence_scan() {
+  python3 "$here/live-evidence.py" scan --state "$evidence/state.json" --repo fixture/engine \
+    --repo-dir "$MODEL_POLICY_TEST_REPO" --runtime-dir "$evidence/runtime" --agent-home "$evidence/agent" --now "$1"
+}
+evidence_before="$(evidence_scan "$((evidence_pin + 600))")" || fail 'event-time scan before deadline failed'
+jq -e '.watching == 4 and .matched == 2 and .missing_count == 0 and (.missing | length == 0)' \
+  <<<"$evidence_before" >/dev/null || fail "historical or out-of-window text satisfied a watch: $evidence_before"
+jq -e '.prs | with_entries(.value |= .status) == {"401":"watching","402":"watching", "403":"matched",
+  "404":"matched","405":"watching","406":"watching"}' "$evidence/state.json" >/dev/null \
+  || fail 'event-time watches did not retain the expected watching and matched states'
+evidence_after="$(evidence_scan "$((evidence_pin + 86401))")" || fail 'event-time scan after deadline failed'
+jq -e '.matched == 2 and .watching == 0 and .missing_count == 4 and
+  (.missing | map(.number) | sort == [401,402,405,406])' <<<"$evidence_after" >/dev/null \
+  || fail "unproven watches did not become missing after 24 hours: $evidence_after"
+evidence_state="$(jq -cS '.prs' "$evidence/state.json")"
+evidence_repeat="$(evidence_scan "$((evidence_pin + 86402))")" || fail 'repeated event-time scan failed'
+jq -e '.matched == 2 and .watching == 0 and .missing_count == 4 and (.missing | length == 0)' \
+  <<<"$evidence_repeat" >/dev/null || fail "repeated scan emitted another missing watch: $evidence_repeat"
+[[ "$(jq -cS '.prs' "$evidence/state.json")" == "$evidence_state" ]] \
+  || fail 'repeated scan changed terminal watch identities or state'
+export ZF_LIVE_EVIDENCE_ENGINE_LOGS="$retro/no-engine-log"
+
 pin_repo="$retro/pin-repo"
 mkdir -p "$pin_repo" "$retro/agent/state" "$retro/runtime"
 git -C "$pin_repo" init -q

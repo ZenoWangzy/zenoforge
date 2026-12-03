@@ -10,8 +10,12 @@ fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 assert_eq() { [[ "$1" == "$2" ]] || fail "$3: expected <$2>, got <$1>"; }
 
 repo="$tmp/repo"
-mkdir -p "$repo/.zenoforge"
-export ZF_ENGINE_DIR="$root/engine" ZF_REPO_DIR="$repo" ZF_CONFIG_ROOT="$repo/.zenoforge" ZF_PACK_DIR=""
+agent_home="$tmp/agent"
+mkdir -p "$repo/.zenoforge/state" "$agent_home/state"
+printf '%s\n' '{"teammate_pr_authors":["alice"]}' > "$agent_home/state/hand-priority.json"
+printf '%s\n' '{"teammate_pr_authors":[]}' > "$repo/.zenoforge/state/hand-priority.json"
+export ZF_ENGINE_DIR="$root/engine" ZF_REPO_DIR="$repo" ZF_CONFIG_ROOT="$repo/.zenoforge" ZF_PACK_DIR="" \
+  AGENT_HOME="$agent_home" REPO=example-org/product
 cat > "$repo/.zenoforge/release.json" <<'JSON'
 {"release":{"deployHost":"deploy.example.invalid","imageRegistry":"registry.example.invalid","infraWorkflowRepository":"example/build-tools","infraBuildWorkflow":"build-images.yml","infraWorkflowRunUrl":"https://build.example.invalid/runs","productionUrl":"https://service.example.invalid"}}
 JSON
@@ -24,6 +28,15 @@ SLEEP_TRACE="$tmp/sleep.trace"
 REMOTE_CALLS=0
 SSH_FIRST_RC=0
 SSH_SECOND_RC=0
+run_list='[]'
+gh() {
+  [[ "$1" == api ]] || fail "unexpected GitHub call: $*"
+  if [[ " $* " == *' --slurp '* ]]; then
+    printf '[{"workflow_runs":%s}]\n' "$(jq -c '[.[] | {status, id:.databaseId, created_at:.createdAt, triggering_actor:.actor}]' <<< "$run_list")"
+  else
+    printf '%s\n' "$run_list"
+  fi
+}
 ssh() {
   REMOTE_CALLS=$((REMOTE_CALLS + 1))
   printf '%s\n' "$@" >> "$REMOTE_TRACE"
@@ -32,6 +45,15 @@ ssh() {
 }
 sleep() { printf '%s\n' "$1" >> "$SLEEP_TRACE"; }
 
+: > "$REMOTE_TRACE"
+: > "$SLEEP_TRACE"
+run_list='[{"status":"in_progress","databaseId":801,"createdAt":"2026-12-03T00:00:00Z","actor":{"login":"alice"}}]'
+if output="$(remote_up 'compose up' 2>&1)"; then fail 'a teammate release started before the production command must stop it'; else rc=$?; fi
+assert_eq "$rc" 75 'teammate release status'
+assert_eq "$REMOTE_CALLS" 0 'teammate release remote call count'
+[[ "$output" == *'run=801 teammate release'* ]] || fail "teammate skip line omitted the run id: $output"
+
+run_list='[]'
 : > "$REMOTE_TRACE"
 : > "$SLEEP_TRACE"
 remote_up 'compose up'

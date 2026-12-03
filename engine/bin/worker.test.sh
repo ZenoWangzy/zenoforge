@@ -83,11 +83,15 @@ if [[ $backend == luna ]]; then
   printf '%s\n' "${CODEX_MODEL:-gpt-6-luna}" >> "$d/models"
   cat "$prompt" >> "$d/briefs"
   printf '%s\n' "${4:-}" >> "$d/schemas"
+  if [[ ${CODEX_MODEL:-} == gpt-6.1-terra && -f $d/slow-stop-started && ! -f $d/slow-stop-finished ]]; then touch "$d/overlap"; fi
 fi
 if [[ $mode == capacity && ${CODEX_MODEL:-gpt-6-luna} != "${FAKE_CAPACITY_MODEL:-gpt-6.1-terra}" ]]; then mode=success; fi
 if [[ $mode == capacity_fatal ]]; then
   if [[ ${CODEX_MODEL:-gpt-6-luna} == gpt-6.1-terra ]]; then mode=capacity_always; else mode=fatal; fi
 fi
+if [[ $mode == sequence ]]; then case ${CODEX_MODEL:-gpt-6-luna} in gpt-6-luna) mode=${FAKE_RESULT_LUNA:-success} ;;
+  gpt-6.1-terra) mode=${FAKE_RESULT_TERRA:-success} ;; gpt-6.1-sol) mode=${FAKE_RESULT_SOL:-success} ;; esac; fi
+if [[ $mode == capacity_once ]]; then if [[ -f $d/attempted-${CODEX_MODEL} ]]; then mode=success; else touch "$d/attempted-${CODEX_MODEL}"; mode=capacity_always; fi; fi
 if [[ $mode == builtin_info ]]; then
   printf 'ZCode Built-in missing\n' >> "$d/stderr.log"
   sleep 0.3
@@ -133,7 +137,31 @@ if [[ $mode == model_not_found ]]; then
 fi
 [[ $mode == gated ]] && { sleep 7; mode=success; }   # queued at the capacity gate past the stall threshold
 [[ $mode == hang || $mode == builtin_noise || $mode == queued ]] || echo $$ > "$d/codex.pid"   # real backends write it once past the capacity gate
+if [[ $mode == retry_progress ]]; then
+  for i in {1..30}; do
+    printf '%s\n' '{"type":"error","message":"Reconnecting... 1/5"}' >> "$d/events.jsonl"
+    (( i % 5 != 0 )) || printf '%s\n' '{"type":"item.completed","item":{"type":"reasoning"}}' >> "$d/events.jsonl"
+    sleep 0.1
+  done
+  mode=success
+fi
 case "$mode" in
+  retry_stall)
+    trap 'touch "$d/retry-terminated"; exit 143' TERM
+    while :; do
+      printf '%s\n' '{"type":"error","message":"Reconnecting... 1/5"}' >> "$d/events.jsonl"
+      printf '%s\n' 'Reconnecting... 1/5' 'network still waiting' >> "$d/stderr.log"; sleep 0.1
+    done
+    ;;
+  unsupported)
+    printf '%s\n' 'The selected model is not supported when using Codex with a ChatGPT account' >> "$d/stderr.log"; exit 1
+    ;;
+  unsupported_feature) printf '%s\n' '{"type":"turn.failed","error":{"message":"feature not supported when using Codex with a ChatGPT account"}}' > "$d/events.jsonl"; exit 1 ;;
+  overload)
+    printf '%s\n' '{"error":{"code":"overloaded_error","message":"server overloaded"}}' > "$d/events.jsonl"; exit 1
+    ;;
+  capacity_running) trap 'touch "$d/capacity-terminated"; exit 143' TERM; printf '%s\n' '{"type":"error","message":"Selected model is at capacity"}' > "$d/events.jsonl"; while :; do sleep 0.1; done ;;
+  capacity_slow_stop) trap 'sleep 2; touch "$d/slow-stop-finished"; exit 143' TERM; touch "$d/slow-stop-started"; printf '%s\n' '{"type":"error","message":"Selected model is at capacity"}' > "$d/events.jsonl"; while :; do sleep 0.1; done ;;
   hang|builtin_noise)
     : > "$d/events.jsonl"
     printf 'partial from %s\n' "$backend" > "$cwd/.partial-from-$backend"
@@ -623,35 +651,7 @@ run_prompt_case outside-session-brief "$outside_prompt" "$brief_home" 0
 [[ $(cat "$test_root/outside-session-brief/.scratch/luna/outside-session-brief/backend") == luna ]] || fail 'prompt outside the session brief paths did not reach the backend'
 printf 'PASS a prompt outside the session brief paths needs no Existing path\n'
 
-run_case capacity 0 success capacity 8 4 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'terra capacity did not retry on default exactly once'
-assert_file_contains "$CASE_DIR/stderr.log" 'model-fallback gpt-6.1-terra -> default'
-[[ $(wc -l < "$CASE_DIR/briefs") == 2 ]] || fail 'fallback did not reuse the brief'
-[[ $(sort -u "$CASE_DIR/briefs") == 'same brief for both backends' ]] || fail 'fallback changed the brief'
-[[ $(wc -l < "$CASE_DIR/schemas") == 2 ]] || fail 'fallback did not preserve schema argument'
-[[ $(sort -u "$CASE_DIR/schemas") == "$test_root/capacity/schema.json" ]] || fail 'fallback changed the schema path'
-[[ ! -e $CASE_DIR/failover && $(cat "$CASE_DIR/backend") == luna ]] || fail 'capacity fallback switched backend'
-[[ $(wc -l < "${CASE_DIR%/*}/rounds.log") == 1 ]] || fail 'one worker invocation recorded more than one round'
-grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z test-capacity gpt-6-luna rc=0$' "${CASE_DIR%/*}/rounds.log" || fail 'round log has wrong timestamp, key, model or rc'
-printf 'PASS terra capacity -> default, same brief/unit, one round logged\n'
-
-FAKE_CAPACITY_MODEL=gpt-6.1-sol run_case sol-capacity 0 success capacity 8 4 luna gpt-6.1-sol
-[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-sol\ngpt-6-luna' ]] || fail 'sol capacity did not fall back to default'
-assert_file_contains "$CASE_DIR/stderr.log" 'model-fallback gpt-6.1-sol -> default'
-run_case capacity-limit 1 success capacity_always 8 4 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'capacity retry was not limited to one'
-assert_file_contains "${CASE_DIR%/*}/rounds.log" 'test-capacity-limit gpt-6-luna rc=1'
-run_case default-capacity 1 success capacity_always 8 4 luna
-[[ $(cat "$CASE_DIR/models") == gpt-6-luna ]] || fail 'default model retried without a next model'
-run_case capacity-success 0 success capacity_success 8 4 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == gpt-6.1-terra ]] || fail 'capacity text on rc=0 triggered fallback'
-run_case ordinary-failure 1 success fail 8 4 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == gpt-6.1-terra ]] || fail 'ordinary failure triggered model fallback'
-run_case capacity-health 0 success capacity_fatal 8 4 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'model fallback was skipped before health failover'
-[[ $(cat "$CASE_DIR/backend") == zc ]] || fail 'fatal model retry did not preserve health failover'
-assert_file_contains "$CASE_DIR/stderr.log" 'model-fallback gpt-6.1-terra -> default'
-printf 'PASS terra/sol -> default; retries bounded and limited to nonzero capacity failures\n'
+source "$script_dir/worker-model-fallback-cases.sh"
 
 history=$'2026-10-27T00:00:00Z go1-3861 gpt-6.1-terra rc=1\n2026-10-27T01:00:00Z go2-3861 gpt-6.1-terra rc=75'
 run_case escalated 0 success success 8 4 luna gpt-6.1-terra go3-3861 "$history"
@@ -797,8 +797,8 @@ assert_file_contains "$CASE_DIR/failover" 'evidence=stderr.log: HTTP 403 Forbidd
 printf 'PASS HTTP 403 remains fatal\n'
 
 history=$'2026-11-09T00:00:00Z go1-9169 gpt-6-luna rc=1\n2026-11-09T01:00:00Z go2-9169 gpt-6-luna rc=75'
-run_case terra-cache 1 success model_not_found 8 4 luna gpt-6-luna go3-9169 "$history"
-[[ $(cat "$CASE_DIR/models") == gpt-6.1-terra ]] || fail 'the first eligible escalation did not try terra'
+FAKE_RESULT_TERRA=model_not_found run_case terra-cache 0 success sequence 8 4 luna gpt-6-luna go3-9169 "$history"
+[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6.1-sol' ]] || fail 'unsupported terra did not fall back to sol'
 model_cache="${CASE_DIR%/*}/model-not-found.cache"
 assert_file_contains "$model_cache" 'gpt-6.1-terra'
 cache_expiry=$(awk -F '\t' '$1 == "gpt-6.1-terra" { print $2 }' "$model_cache")
@@ -1327,6 +1327,8 @@ alpha_state="$factory_remote_test/alpha-state"
 beta_state="$factory_remote_test/beta-state"
 alpha_repo="$alpha_state/checkout"
 beta_repo="$beta_state/checkout"
+alpha_host_state="$alpha_state/hosts/host-one"
+beta_host_state="$beta_state/hosts/host-one"
 factory_registry="$factory_host/factories.json"
 factory_prompt="$factory_remote_test/prompt.md"
 shared_scratch="$factory_remote_test/shared-scratch"
@@ -1347,19 +1349,19 @@ jq -n --arg alpha "$alpha_state" --arg beta "$beta_state" \
 printf 'factory worker state\n' > "$factory_prompt"
 factory_worker_rc=0
 factory_worker_output="$(timeout 15 env -u ZF_FACTORY_NAME HOME="$test_root/home" AGENT_HOME="$factory_host" \
-  ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
+  ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
   bash "$worker_script" missing-identity "$alpha_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
 [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'factory <unset>: identity is required'* ]] \
   || fail "worker accepted a missing factory identity: $factory_worker_output"
-[[ ! -d "$shared_scratch" && ! -d "$alpha_state/scratch" ]] || fail 'a missing worker identity created scratch state'
+[[ ! -d "$shared_scratch" && ! -d "$alpha_host_state/scratch" ]] || fail 'a missing worker identity created scratch state'
 git -C "$alpha_repo" remote set-url origin git@github.com:owner/beta-target.git
 factory_worker_rc=0
 factory_worker_output="$(timeout 15 env HOME="$test_root/home" AGENT_HOME="$factory_host" ZF_FACTORY_NAME=alpha \
-  ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
+  ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
   bash "$worker_script" alpha-mismatch "$alpha_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
 [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'factory alpha: target checkout does not match configured repository owner/alpha-target'* ]] \
   || fail "worker did not reject an identity-mismatched target before starting: $factory_worker_output"
-[[ ! -d "$alpha_state/scratch" && ! -d "$shared_scratch" ]] || fail 'a mismatched worker target created scratch state'
+[[ ! -d "$alpha_host_state/scratch" && ! -d "$shared_scratch" ]] || fail 'a mismatched worker target created scratch state'
 git -C "$alpha_repo" remote set-url origin git@github.com:owner/alpha-target.git
 for factory_name in alpha beta; do
   factory_state="$alpha_state"
@@ -1368,12 +1370,14 @@ for factory_name in alpha beta; do
   if [[ "$factory_name" == beta ]]; then git -C "$factory_repo" remote set-url origin git@github.com:owner/beta-target.git; fi
   factory_worker_rc=0
   factory_worker_output="$(timeout 15 env HOME="$test_root/home" AGENT_HOME="$factory_host" \
-    ZF_FACTORY_NAME="$factory_name" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
+    ZF_HOST_ID=host-one ZF_FACTORY_NAME="$factory_name" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
     WORKER_SCRATCH_ROOT="$shared_scratch" WORKER_HEALTH_INTERVAL_SECONDS=0 \
     bash "$worker_script" "$factory_name-worker" "$factory_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
   [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'invalid health timeout or interval'* ]] \
     || fail "$factory_name worker fixture did not stop after preparing its isolated state: $factory_worker_output"
-  [[ -d "$factory_state/scratch/luna/$factory_name-worker" ]] || fail "$factory_name worker did not use its identity scratch root"
+  factory_host_state="$alpha_host_state"
+  [[ "$factory_name" != beta ]] || factory_host_state="$beta_host_state"
+  [[ -d "$factory_host_state/scratch/luna/$factory_name-worker" ]] || fail "$factory_name worker did not use its host identity scratch root"
 done
 [[ ! -d "$shared_scratch" ]] || fail 'configured factories reused caller scratch state'
 remote_inner_root="$factory_remote_test/remote-inner"
