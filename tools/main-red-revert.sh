@@ -576,11 +576,11 @@ if ((${#retirement_suites[@]})); then
   fi
 fi
 if [[ -n $pin_culprit ]]; then
-printf 'Revert "%s"\n\nAutomatic revert: %s; last pinned %s; failed head %s.\n' \
-  "$subject" "$reason" "$pinned" "$failed_head" | git -C "$wt" commit -q -F -
+printf 'Revert "%s"\n\nAutomatic revert: %s; last pinned %s; failed head %s.\n\nThis reverts commit %s.\n' \
+  "$subject" "$reason" "$pinned" "$failed_head" "$culprit" | git -C "$wt" commit -q -F -
 else
-printf 'Revert "%s"\n\nAutomatic revert: %s on %s failed at %s (run %s); last green %s.\nRe-land with a fix.\n' \
-  "$subject" "$workflow" "$branch" "${culprit:0:7}" "$id" "${good:0:7}" | git -C "$wt" commit -q -F -
+printf 'Revert "%s"\n\nAutomatic revert: %s on %s failed at %s (run %s); last green %s.\nRe-land with a fix.\n\nThis reverts commit %s.\n' \
+  "$subject" "$workflow" "$branch" "${culprit:0:7}" "$id" "${good:0:7}" "$culprit" | git -C "$wt" commit -q -F -
 fi
 revert_sha=$(git -C "$wt" rev-parse HEAD)
 if ((${#retirement_suites[@]})); then
@@ -630,7 +630,7 @@ pr_number=$(gh pr list -R "$repo" --head "$revert_branch" --state open --json nu
 if [[ ! $pr_number =~ ^[1-9][0-9]*$ ]]; then
   pr_title="Revert ${subject} after ${workflow} failure"
   pr_body=$(cat <<EOF
-Automated revert after $workflow failed at ${culprit:0:7} (run $id).
+Automated revert after $workflow failed at ${culprit:0:7} (run ${id:-unavailable}).
 
 This reverts commit $culprit.
 

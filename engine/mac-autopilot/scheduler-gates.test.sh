@@ -2117,7 +2117,7 @@ release_scheduler_lock
 LANDS=(); GH_HEAD="$H1"
 units "{\"units\":[{\"id\":\"pr-84\",\"pr\":84,\"stage\":\"ready-to-merge\",\"lane\":\"direct-main\",\"approved_sha\":\"$H1\",\"reviewed_pr_head\":\"$H2\",\"history\":[]}]}"
 migrate_legacy_delivery_lanes || :
-[[ ${#LANDS[@]} == 0 && "$(field pr-84 .stage)" == ready-to-merge && "$(field pr-84 .lane)" == pr ]] \
+[[ ${#LANDS[@]} == 0 && "$(field pr-84 .stage)" == ready-to-merge && "$(field pr-84 .lane)" == pr && "$(field pr-84 '.approved_sha // "none"')" == none && "$(field pr-84 '.reviewed_pr_head // "none"')" == none ]] \
   || fail 'legacy fast-land approval did not return to the PR lane'
 GH_RUNS="[{\"headSha\":\"$M1\",\"conclusion\":\"success\",\"status\":\"completed\",\"createdAt\":\"t\",\"databaseId\":7}]"
 MAIN_HEAD="$M1"; gate_eval_sha() { printf '%s' "$M1"; }

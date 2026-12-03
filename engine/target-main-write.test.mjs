@@ -32,7 +32,7 @@ function writesMain(line, mainDefaultVariables) {
 function writesMainCommand(command, mainDefaultVariables) {
   if (!/\bgit\b.*\bpush\b/.test(command)) return false;
   if (/HEAD:(?:main|refs\/heads\/main)|refs\/heads\/main(?::|\b)/.test(command)) return true;
-  if (/(?:^|[\s"'])main(?=[:\s"']|$)/.test(command)) return true;
+  if (/(?:^|[\s"'])main(?=[:\s"'\x60.,;)}\]]|$)/.test(command)) return true;
   if (/(?:^|\s)--(?:all|mirror)(?:\s|$)/.test(command)) return true;
   if ([...mainDefaultVariables].some((variable) => new RegExp(`(?:HEAD:|refs/heads/)?\\$\\{?${variable}(?:\\[@\\])?(?:\\}|\\b)`).test(command))) return true;
 

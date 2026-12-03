@@ -108,7 +108,7 @@ units "$(pipeline_unit pr-91 91)"
 GH_MERGES=(); run_merge_lane || :
 red_id="main-red-${red_sha:0:9}"
 [[ "$(field "$red_id" .stage)" == implement-pending ]] || fail "a still-red rerun did not open the fix-forward main-red unit ($(field "$red_id" .stage))"
-[[ "$(field "$red_id" .lane)" == direct-main ]] || fail "the main-red unit is not a direct-main unit"
+[[ "$(field "$red_id" .lane)" == pr ]] || fail "the main-red unit is not a PR-lane unit"
 [[ "$(field "$red_id" .title)" == "fix red main CI at ${red_sha:0:9}" ]] || fail "the main-red unit title does not name the configured workflow ($(field "$red_id" .title))"
 grep -q "MAIN-RED unit=$red_id main=$red_sha run=701" <<<"$(gate_alerts_since "$mark")" \
   || fail 'the main-red unit opening was not alerted'

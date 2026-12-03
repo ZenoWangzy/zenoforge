@@ -213,7 +213,7 @@ SLEEP
   chmod +x "$fake_bin/git" "$fake_bin/sleep"
   PATH="$fake_bin:$PATH" run
 }
-revert_ref() { git -C "$bare" for-each-ref --format='%(refname:short)' refs/heads/agent/main-red-revert- | head -1; }
+revert_ref() { git -C "$bare" for-each-ref --format='%(refname:short)' 'refs/heads/agent/main-red-revert-*' | head -1; }
 origin_file_is() { local ref; ref="$(revert_ref)"; [[ -n "$ref" && $(git -C "$bare" show "$ref:$1") == "$2" ]]; }
 origin_file_absent() { local ref; ref="$(revert_ref)"; [[ -n "$ref" ]] && ! git -C "$bare" cat-file -e "$ref:$1" 2>/dev/null; }
 head_is() { [[ $(git -C "$bare" rev-parse main) == "$1" ]]; }

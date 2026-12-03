@@ -251,6 +251,7 @@ issue_change_surface_json() {
 issue_body_mentions_product_scope() {
   local text="${1:-}"
   grep -Eiq '(^|[^[:alnum:]_])(packages|apps)/' <<< "$text" && return 0
+  grep -Eiq '(^|[^[:alnum:]_])Dockerfile([.][[:alnum:]_-]+)?([^[:alnum:]_.-]|$)' <<< "$text" && return 0
   grep -Eiq '(^|[^[:alnum:]_./-])[[:alnum:]_.-]+\.(ts|tsx|sql|mjs)([^[:alnum:]_.-]|$)' <<< "$text"
 }
 

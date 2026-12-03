@@ -64,7 +64,7 @@ needs_pr_route() {
   fi
   set_unit "$1" "$(hist needs-direct "$2") | .lane=\"pr\" | .task += ($(js "
 
-上一轮报告改动无法直接推送：继续使用当前分支，通过 PR 车道交付。")) | .stage=\"implement-pending\""
+上一轮报告改动无法直接推送（$2）：继续使用当前分支，通过 PR 车道交付。")) | .stage=\"implement-pending\""
   say "unit $1 needs direct-main -> PR lane"
 }
 # NEEDS-PR（直落车道判断要改产品/工作流路径）：同一单元转 PR 车道重做，不转人工。harvest 落地被拒与直落实现报告两处共用。

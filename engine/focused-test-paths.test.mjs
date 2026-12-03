@@ -37,7 +37,7 @@ test('engine shell changes select the stage-label audit, but outside markdown do
 
 test('target-main writer audit follows engine and tools source and prompt changes', () => {
   const audit = 'engine/target-main-write.test.mjs';
-  const tracked = new Set([audit]);
+  const tracked = new Set([audit, 'engine/lib.test.sh']);
   for (const path of [
     'engine/factory/common.md',
     'engine/prompts/implement.md',
@@ -48,6 +48,7 @@ test('target-main writer audit follows engine and tools source and prompt change
     'tools/config.json',
     'tools/helper-script',
   ]) assert.ok(focusedTestPaths([path], tracked).includes(audit), path);
+  assert.throws(() => focusedTestPaths(['engine/unmapped-target-writer.sh'], new Set([audit])), /No focused test exists/);
 });
 
 test('target-main writer audit follows executable sources with unknown suffixes', () => {

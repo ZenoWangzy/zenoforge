@@ -10,7 +10,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-runnable.sh"
 declare -F cpu_snapshot >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/cpu-profile.sh"
 dispatch_live_prime() { local started=$SECONDS; refresh_live_worker_cache; TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=$((SECONDS - started)); say "dispatch detail pass_live_census_secs=${TICK_LIVE_CENSUS_SECS}s"; dmark live_workers; }
 migrate_direct_main_units_to_pr() {
-  local id pr stage active next policy pending=false marker tmp candidates active_workers='{}'
+  local id pr stage active next policy approved reviewed pending=false marker tmp candidates active_workers='{}'
   [[ -n "${A:-}" ]] || return 1
   marker="$A/.direct-main-lanes-migrated"
   [[ ! -e "$marker" ]] || return 0
@@ -33,7 +33,13 @@ migrate_direct_main_units_to_pr() {
       set_unit "$id" "$(hist delivery-lane-migrated 'direct-main retired; implementation must publish a PR branch') | .lane=\"pr\" | .legacy_direct_main=true | .lane_policy=$(js "$policy") | .stage=\"$next\" | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null" || return 1
     else
       [[ "$pr" == - || "$stage" != landing ]] || next=ready-to-merge
-      set_unit "$id" "$(hist delivery-lane-migrated 'direct-main retired; routing through PR') | .lane=\"pr\" | .lane_policy=$(js "$policy") | .stage=$(js "$next")$( [[ "$pr" == - ]] && printf ' | .legacy_direct_main=true' )" || return 1
+      approved="$(unit_field "$id" '.approved_sha // empty')"
+      reviewed="$(unit_field "$id" '.reviewed_pr_head // empty')"
+      if [[ "$pr" != - && "$next" == ready-to-merge && "$approved" =~ $SHA_RE && "$reviewed" != "$approved" ]]; then
+        set_unit "$id" "$(hist delivery-lane-migrated 'direct-main retired; stale approval must be reviewed on the PR head') | .lane=\"pr\" | .lane_policy=$(js "$policy") | .stage=$(js "$next") | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null" || return 1
+      else
+        set_unit "$id" "$(hist delivery-lane-migrated 'direct-main retired; routing through PR') | .lane=\"pr\" | .lane_policy=$(js "$policy") | .stage=$(js "$next")$( [[ "$pr" == - ]] && printf ' | .legacy_direct_main=true' )" || return 1
+      fi
     fi
   done <<< "$candidates"
   [[ "$pending" != true ]] || return 0
@@ -212,7 +218,7 @@ dispatch_pending_pass() {
     [[ "$TICK_FOOTPRINT_CAP" =~ ^[1-9][0-9]*$ ]] || TICK_FOOTPRINT_CAP=4
   fi
   dstep revalidate footprint_waiters_revalidate || { say 'dispatch held: footprint wait owners could not be revalidated'; return 1; }
-  migrate_direct_main_units_to_pr || { say 'dispatch held: direct-main unit migration failed'; return 1; }
+  migrate_direct_main_units_to_pr || { say 'dispatch held unit=all reason=legacy-lane-migration-failed'; return 1; }
   revalidate_secs=$((SECONDS - pending_started))
   local TICK_FOOTPRINT_MAIN # rows are memoised against this main; leaving the pass drops the key, so a later phase never reuses them
   local -A TICK_SIZE_RECHECK_MEMO=() # size rechecks of one unit at one head share their read within this pass only
@@ -507,7 +513,7 @@ dispatch_pending_pass() {
         hint+="$human_fb"
         [[ -n "$hint" ]] && hint="
 本轮额外阻断（优先处理；评审报告若已 READY，只需处理这一条）：$hint"
-        verify_rule="2. 补/改回归测试${VERIFY_LEAD_RULE}${INTEGRATION_RULE}"
+        verify_rule="2. 补/改回归测试${VERIFY_LEAD_RULE}${INTEGRATION_RULE}${OPT_PREMISE_RULE}${BLAST_RADIUS_RULE}"
         deliver="只运行静态检查，然后 $(if [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]]; then printf 'git push --force-with-lease origin HEAD:%s 发布重写后的 PR 分支。' "$branch"; else printf 'git push -u origin %s 发布 PR 分支（不推 main、不 force）。' "$branch"; fi)"
         prompt="你是 the product 流水线的实现 subagent，修复 ${subject} 的评审阻断发现。当前目录是隔离 clone：${wt}（分支 ${branch}，已同步 origin）。
 $(matt_method_rule "$wt")
@@ -519,7 +525,9 @@ ${verify_rule}
 3. ${deliver}
    若本地分支已有上一轮未推送的提交（git log origin/${branch}..HEAD 非空），在其基础上继续，不要重做。
 4. 禁止：动主 checkout、合并 PR（gh pr merge）、改 GitHub 状态、部署。0b 的 git merge origin/main 不在此列。
-5. 修复说明写到 $SUP/${rep}，包含改动、验证摘要、交付 SHA 和非空的 ## decision-log（试过什么、失败原因、最终选择、如何验证）；同时就地更新单元实现报告的该节，供复审读取，交付完即结束。
+5. REPORT:
+$(implement_report_sections)
+修复说明写到 $SUP/${rep}，包含改动、验证摘要和交付 SHA；同时就地更新单元实现报告的该节，供复审读取，交付完即结束。
 $(decision_scope "$u")"
         if [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]]; then prompt="你是 the product 流水线的 rebase worker。当前目录是隔离 clone：${wt}（分支 ${branch}）。只处理该 PR 与 origin/main 的冲突。$(matt_method_rule "$wt") 先看 git stash list；若有 autopilot: kept before redispatch，先 git stash pop 恢复。运行 git fetch origin main 和 git rebase origin/main，按两边意图解决冲突，不做无关改动或 merge commit；不能安全解决就记录原因并停止。不运行任何测试文件或套件；只运行静态检查，检查 git status 和 diff，然后 ${deliver}。PR CI runs the tests and provides the receipt. 不要改主 checkout、合并 PR、改 GitHub 状态或部署。将结果、验证命令与退出码、交付 SHA 写入 $SUP/${rep} 的 ## decision-log。"; failure="$prompt"; fi
         sha=""
