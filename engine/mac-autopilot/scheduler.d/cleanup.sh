@@ -43,22 +43,32 @@ ci_flake_retention_cutoff() {
   date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null
 }
 
+ci_flake_retention_filter() {
+  local cutoff="$1" file="$2"
+  awk -F '\t' -v cutoff="$cutoff" \
+    '$1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ && $1 < cutoff {next} {print}' \
+    "$file"
+}
+
 rotate_ci_flake_evidence() {
-  local f="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/logs/ci-flakes.log" cutoff tmp
+  local f="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/logs/ci-flakes.log" cutoff snapshot="" latest_snapshot="" lock_fd status=0
   [[ -f "$f" ]] || return 0
   cutoff="$(ci_flake_retention_cutoff)" || return 0
-  tmp="$(mktemp "$f.XXXXXX")" || return 0
-  if ! awk -F '\t' -v cutoff="$cutoff" \
-    '$1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ && $1 < cutoff {next} {print}' \
-    "$f" > "$tmp"; then
-    rm -- "$tmp"
-    return 0
+  exec {lock_fd}>>"$f.lock" || return 0
+  if ! flock -x "$lock_fd"; then exec {lock_fd}>&-; return 0; fi
+  snapshot="$(mktemp "$f.XXXXXX")" || status=$?
+  if (( status == 0 )); then latest_snapshot="$(mktemp "$f.XXXXXX")" || status=$?; fi
+  if (( status == 0 )) \
+    && ci_flake_retention_filter "$cutoff" "$f" > "$snapshot" \
+    && ! cmp -s "$snapshot" "$f" \
+    && ci_flake_retention_filter "$cutoff" "$f" > "$latest_snapshot" \
+    && ! cmp -s "$latest_snapshot" "$f"; then
+    mv -f -- "$latest_snapshot" "$f" || :
   fi
-  if cmp -s "$tmp" "$f"; then
-    rm -- "$tmp"
-    return 0
-  fi
-  mv -f -- "$tmp" "$f" || { rm -- "$tmp"; return 0; }
+  [[ -z "$snapshot" ]] || rm -f -- "$snapshot" || :
+  [[ -z "$latest_snapshot" ]] || rm -f -- "$latest_snapshot" || :
+  flock -u "$lock_fd" || :
+  exec {lock_fd}>&-
   return 0
 }
 
