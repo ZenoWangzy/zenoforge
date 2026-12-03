@@ -12,6 +12,11 @@ main_ci_red_episode_prune() {
 }
 
 
+main_ci_red_episode_prune_locked() {
+  AGENT_HOME="$AGENT_HOME" node "$_AGENT_LIB_DIR/main-ci-red-replay.mjs" --prune-locked
+}
+
+
 # A main-red quarantine lifts only after a complete CI run for the exact main
 # tip has produced both Postsubmit and static-guard evidence. A green run on
 # an older main SHA does not cover the current candidate.
@@ -73,7 +78,7 @@ main_ci_red_episode_append_open() {
        blocked_epics:($r.blocked_epics // []), scope_known:($r.scope_known == true),
        full_block:($r.full_block == true), candidate_snapshot:$snapshot}
   ' >> "$file" || return 1
-  main_ci_red_episode_prune
+  main_ci_red_episode_prune_locked
 }
 
 
@@ -92,7 +97,7 @@ main_ci_red_episode_append_scope() {
   status=$?
   rm -f "$detail_file"
   [ "$status" -eq 0 ] || return "$status"
-  main_ci_red_episode_prune
+  main_ci_red_episode_prune_locked
 }
 
 
@@ -110,7 +115,7 @@ main_ci_red_episode_append_lift() {
   status=$?
   rm -f "$tmp"
   [ "$status" -eq 0 ] || return "$status"
-  main_ci_red_episode_prune
+  main_ci_red_episode_prune_locked
 }
 
 

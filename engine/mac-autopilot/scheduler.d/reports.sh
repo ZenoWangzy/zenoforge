@@ -263,16 +263,46 @@ findings_block_of() { # report → stdout: {findings:[...],dispositions:[...]}
         else empty end
     else empty end' <<<"$raw" 2>/dev/null
 }
-review_decision_log_flags_append() { # review report unit → append marked entries as JSONL in the supervisor directory
-  local report="$1" unit="$2" parsed flags
+review_decision_log_flags_append() {
+  local report="$1" unit="$2" now="${3:-${STAMP:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}}" parsed flags ledger
   parsed="$(findings_block_of "$report")" || return 0
   flags="$(jq -c '.decision_log_flags[]?' <<<"$parsed")"
   [[ -n "$flags" ]] || return 0
   mkdir -p "$SUP"
-  while IFS= read -r flag; do
-    jq -cn --arg at "${STAMP:-}" --arg unit "$unit" --arg report "${report##*/}" --argjson flag "$flag" \
-      '{at:$at,unit:$unit,report:$report,entry:$flag.entry,reason:$flag.reason}' >> "$SUP/decision-log-flags.jsonl"
-  done <<<"$flags"
+  ledger="$SUP/decision-log-flags.jsonl"
+  (
+    local lock_fd tmp flag
+    exec {lock_fd}>>"$ledger.lock" || exit 1
+    flock -x "$lock_fd" || exit 1
+    tmp="$(mktemp "${ledger}.XXXXXX")" || exit 1
+    chain_exit_trap 'rm -- "$tmp" 2>/dev/null || true'
+    if [[ -f "$ledger" ]]; then
+      python3 - "$ledger" "$tmp" "$now" <<'PY' || exit 1
+import datetime, json, sys
+source_path, target_path, now_text=sys.argv[1:]
+utc=datetime.timezone.utc
+now=datetime.datetime.fromisoformat(now_text.replace("Z","+00:00"))
+if now.tzinfo is None: now=now.replace(tzinfo=utc)
+cutoff=now.astimezone(utc)-datetime.timedelta(days=365)
+with open(source_path, encoding="utf-8") as source, open(target_path,"w",encoding="utf-8") as target:
+    for line in source:
+        try:
+            record=json.loads(line)
+            at=record.get("at") if isinstance(record,dict) else None
+            if isinstance(at,str):
+                recorded_at=datetime.datetime.fromisoformat(at.replace("Z","+00:00"))
+                if recorded_at.tzinfo is None: recorded_at=recorded_at.replace(tzinfo=utc)
+                if recorded_at.astimezone(utc)<cutoff: continue
+        except (json.JSONDecodeError,ValueError,OverflowError): pass
+        target.write(line if line.endswith("\n") else line+"\n")
+PY
+    fi
+    while IFS= read -r flag; do
+      jq -cn --arg at "${STAMP:-}" --arg unit "$unit" --arg report "${report##*/}" --argjson flag "$flag" \
+        '{at:$at,unit:$unit,report:$report,entry:$flag.entry,reason:$flag.reason}' >>"$tmp" || exit 1
+    done <<<"$flags"
+    mv -- "$tmp" "$ledger"
+  )
 }
 review_escape_suite_append() { # review report unit → append the pre-review escape test results to the report
   local report="$1" unit="$2" log results line missing=0

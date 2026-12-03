@@ -1,5 +1,6 @@
 {
   "engine/lib.d/model-policy.sh": [
+    "engine/config.test.sh",
     "engine/lib-model-policy.test.sh",
     "engine/model-policy-generic.test.sh",
     "engine/model-policy-live.test.sh"
