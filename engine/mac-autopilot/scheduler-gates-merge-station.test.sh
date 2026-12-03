@@ -66,13 +66,6 @@ max_active_merges() { cat "$MERGE_TRACK_DIR/max"; }
 gh_inner_def="$(declare -f gh)"; eval "${gh_inner_def/gh ()/gh_inner ()}"
 gh() {
   local request_arg
-  if [[ "$1" == api && "$2" == "repos/{owner}/{repo}/commits/$H1/check-runs?per_page=100" && -n "$GH_FAIL_CHECK_REFRESH_PR" && -e "$GH_CHECK_REFRESH_COUNT" && ! -e "$GH_CHECK_REFRESH_COUNT.used" ]]; then
-    local updated_checks
-    updated_checks="$(jq -c --arg sha "$H1" 'map(if .headRefOid == $sha then .statusCheckRollup=[{__typename:"CheckRun",name:"ci",status:"COMPLETED",conclusion:"FAILURE"}] else . end)' "$GH_PR_TABLE")"
-    printf '%s\n' "$updated_checks" > "$GH_PR_TABLE"
-    : > "$GH_CHECK_REFRESH_COUNT.used"
-    printf '1\n' > "$GH_CHECK_REFRESH_COUNT"
-  fi
   if [[ "$1" == api && -n "$GH_MOVE_HEAD_PR" ]]; then
     for request_arg in "$@"; do
       [[ "$request_arg" == *"/pulls/$GH_MOVE_HEAD_PR" || "$request_arg" == *"/pulls/$GH_MOVE_HEAD_PR?"* ]] || continue
@@ -98,6 +91,17 @@ eval "${check_invalidate_real/gh_commit_check_runs_invalidate ()/gh_commit_check
 gh_commit_check_runs_invalidate() {
   gh_commit_check_runs_invalidate_real "$@"
   if [[ -n "$GH_FAIL_CHECK_REFRESH_PR" && "$1" == "$H1" ]]; then : > "$GH_CHECK_REFRESH_COUNT"; fi
+}
+check_fetch_real="$(declare -f gh_commit_check_runs_fetch)"
+eval "${check_fetch_real/gh_commit_check_runs_fetch ()/gh_commit_check_runs_fetch_real ()}"
+gh_commit_check_runs_fetch() {
+  if [[ -n "$GH_FAIL_CHECK_REFRESH_PR" && "$1" == "$H1" && -e "$GH_CHECK_REFRESH_COUNT" && ! -e "$GH_CHECK_REFRESH_COUNT.used" ]]; then
+    : > "$GH_CHECK_REFRESH_COUNT.used"
+    printf '1\n' > "$GH_CHECK_REFRESH_COUNT"
+    printf '%s\n' '{"total_count":1,"check_runs":[{"name":"ci","status":"completed","conclusion":"failure"}]}'
+    return 0
+  fi
+  gh_commit_check_runs_fetch_real "$@"
 }
 merges() { grep -c . "$MERGE_LOG" 2>/dev/null || true; }
 fresh_epoch() { date +%s > "$A/.merge-station-epoch"; }
