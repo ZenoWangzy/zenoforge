@@ -70,12 +70,15 @@ main_edit reg.ts main-reg-2
 (cd "$repo" && land_rebase_record_shared_append main) || fail 'non-shared replay must succeed'
 [[ "$(wc -l < "$log")" == 2 ]] || fail 'up-to-date or non-shared rebase must not write a row'
 
+agent_home="$tmp/retention-home"
+log="$agent_home/logs/shared-append-rebases.jsonl"
+mkdir -p "$agent_home/logs"
 jq -cn --arg repo "$ZF_REPO" '
   (now - 90000 | gmtime | strftime("%Y-%m-%dT%H:%M:%SZ")) as $old
   | (now - 82800 | gmtime | strftime("%Y-%m-%dT%H:%M:%SZ")) as $recent
   | [
-      {schema:"zf-shared-append-rebase/v1",when:$old,repo:$repo,actor:"fixture",base:"expired-seed",shared_files:["reg.ts"],conflict:true,conflict_files:["reg.ts"]},
-      {schema:"zf-shared-append-rebase/v1",when:$recent,repo:$repo,actor:"fixture",base:"recent-conflict",shared_files:["reg.ts"],conflict:true,conflict_files:["reg.ts"]}
+      {schema:"zf-shared-append-rebase/v1",when:$recent,repo:$repo,actor:"fixture",base:"recent-conflict",shared_files:["reg.ts"],conflict:true,conflict_files:["reg.ts"]},
+      {schema:"zf-shared-append-rebase/v1",when:$old,repo:$repo,actor:"fixture",base:"expired-seed",shared_files:["reg.ts"],conflict:true,conflict_files:["reg.ts"]}
     ][]' > "$log"
 printf 'malformed telemetry row\n' >> "$log"
 git -C "$repo" reset -q --hard main

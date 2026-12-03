@@ -14,11 +14,12 @@ land_shared_append_range_files() { # base -> 落地范围与 shared-append 名�
     | split("\n") | [.[] | select(length > 0) | select(. as $x | any($sa[]; . == $x))]' 2>/dev/null || return 0
 }
 land_record_shared_append_rebase() { # base shared_files_json conflict_bool conflict_files_json
-  local log
+  local log retention
   mkdir -p -- "$agent_home/logs" 2>/dev/null || return 0
   log="$agent_home/logs/shared-append-rebases.jsonl"
+  retention="$log.retention"
   (
-    local now when row first first_at tmp
+    local now when row last_prune tmp
     exec 9>"$log.lock" || exit 0
     flock -x 9 || exit 0
     when="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 0
@@ -28,12 +29,13 @@ land_record_shared_append_rebase() { # base shared_files_json conflict_bool conf
         --argjson files "$2" --argjson conflict "$3" --argjson cfiles "$4" '
       {schema: "zf-shared-append-rebase/v1", when: $when, repo: $repo, actor: $actor, base: $base,
        shared_files: $files, conflict: $conflict, conflict_files: $cfiles}')" || exit 0
-    if [[ -f "$log" ]] && IFS= read -r first < "$log"; then
-      first_at="$(jq -nr --arg line "$first" 'try ($line | fromjson | .when | fromdateiso8601) catch 0' 2>/dev/null)" || exit 0
-      if [[ "$first_at" =~ ^[0-9]+$ ]] && ((first_at >= now - 86400 && first_at <= now)); then
-        printf '%s\n' "$row" >> "$log" 2>/dev/null || exit 0
-        exit 0
-      fi
+    last_prune=''
+    if [[ -f "$retention" ]]; then
+      IFS= read -r last_prune < "$retention" || true
+    fi
+    if [[ "$last_prune" =~ ^[0-9]+$ ]] && ((now >= last_prune && now - last_prune < 3600)); then
+      printf '%s\n' "$row" >> "$log" 2>/dev/null || exit 0
+      exit 0
     fi
     tmp="$(mktemp "$log.XXXXXX")" || exit 0
     trap 'rm -- "$tmp"' EXIT
@@ -51,6 +53,7 @@ land_record_shared_append_rebase() { # base shared_files_json conflict_bool conf
     printf '%s\n' "$row" >> "$tmp" || exit 0
     mv -f -- "$tmp" "$log" 2>/dev/null || exit 0
     trap - EXIT
+    printf '%s\n' "$now" > "$retention" 2>/dev/null || true
   ) 2>/dev/null || true
   return 0
 }
