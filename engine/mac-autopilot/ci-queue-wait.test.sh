@@ -52,14 +52,14 @@ printf '%s\n' '{}'
 GH
 chmod +x "$test_env_root/bin/gh"
 export PATH="$test_env_root/bin:$PATH"
-python3 "$script_dir/node_health.py" --runtime "$a" --now 2026-10-21T12:30:00Z --json "$a/node-health.json" > "$a/scorecard.txt"
+python3 "$script_dir/node_health.py" --runtime "$a" --now 2026-10-21T12:30:00Z --json "$a/scorecard.json" > "$a/scorecard.txt"
 grep -Fq 'CI queue wait p50 min, last hour' "$a/scorecard.txt"
 grep -Fq 'CI queue wait p90 min, last hour' "$a/scorecard.txt"
 grep -Fq '2026-10-21T12:00:00Z' "$a/scorecard.txt"
-jq -e '[.metrics[] | select(.id == "ci.queue_wait_p90_min") | .value] == [9]' "$a/node-health.json" >/dev/null
-jq -e '[.metrics[] | select(.id == "ci.pr_suite_queue_wait_p90_min") | .value] == [9]' "$a/node-health.json" >/dev/null
-jq -e '[.metrics[] | select(.id == "ci.pr_failed_cancelled_runner_pct") | .value] == [20.004]' "$a/node-health.json" >/dev/null
-jq -e '[.metrics[] | select(.id == "ci.waste_runner_pct") | .value] == [25]' "$a/node-health.json" >/dev/null
+jq -e '[.metrics[] | select(.id == "ci.queue_wait_p90_min") | .value] == [9]' "$a/scorecard.json" >/dev/null
+jq -e '[.metrics[] | select(.id == "ci.pr_suite_queue_wait_p90_min") | .value] == [9]' "$a/scorecard.json" >/dev/null
+jq -e '[.metrics[] | select(.id == "ci.pr_failed_cancelled_runner_pct") | .value] == [20.004]' "$a/scorecard.json" >/dev/null
+jq -e '[.metrics[] | select(.id == "ci.waste_runner_pct") | .value] == [25]' "$a/scorecard.json" >/dev/null
 
 python3 "$script_dir/node_health.py" --runtime "$a" --now 2026-10-21T15:00:00Z --json "$a/stale.json" >/dev/null
 jq -e '[.metrics[] | select(.id == "ci.queue_wait_p90_min") | .value] == [null]' "$a/stale.json" >/dev/null
