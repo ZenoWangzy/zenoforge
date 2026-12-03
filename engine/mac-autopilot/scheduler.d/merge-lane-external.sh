@@ -35,7 +35,7 @@ merge_lane_worker_paths_overlap() {
   ' >/dev/null 2>&1
 }
 merge_lane_worker_execute() {
-  local id="$1" pr="$2" ready="$3" approved="$4" expected_head="$5" fresh_checks="" missing_required="" ready_at="" state="" head="" pre_merge_sha="" merge_sha="" merge_error="" merge_error_file="" merge_status=1 pin_status=0 current_unit="" verified_by="" mstate i
+  local id="$1" pr="$2" ready="$3" approved="$4" expected_head="$5" fresh_checks="" missing_required="" ready_at="" pr_snapshot="" state="" head="" pre_merge_sha="" merge_sha="" merge_error="" merge_error_file="" merge_status=1 pin_status=0 current_unit="" verified_by="" mstate i
   if ! declare -F gh_commit_check_runs_invalidate >/dev/null 2>&1; then scheduler_scope_lib gh-key-cache || return 1; fi
   [[ "$approved" =~ $SHA_RE && "$expected_head" == "$approved" ]] || { say "merge worker PR#$pr skipped: candidate head is not the approved head"; return 1; }
   gh_commit_check_runs_invalidate "$approved"
@@ -48,8 +48,9 @@ merge_lane_worker_execute() {
   missing_required="$(required_checks_without_pass "$fresh_checks" "$ready_at")"
   [[ -z "$missing_required" ]] || { say "merge worker PR#$pr skipped: required checks no longer pass: $missing_required"; return 1; }
   tick_prs_changed
-  state="$(pr_view "$pr" state 2>/dev/null)" || state=""
-  head="$(pr_view "$pr" headRefOid 2>/dev/null)" || head=""
+  pr_snapshot="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || pr_snapshot=""
+  state="$(jqf -r 'if .merged_at != null then "MERGED" else (.state // "" | ascii_upcase) end' <<<"$pr_snapshot" 2>/dev/null)" || state=""
+  head="$(jqf -r '.head.sha // empty' <<<"$pr_snapshot" 2>/dev/null)" || head=""
   if [[ "$state" != OPEN || "$head" != "$approved" ]]; then
     if [[ "$state" == MERGED || "$state" == CLOSED ]]; then
       pre_merge_sha="$(git -C "$ROOT" ls-remote origin refs/heads/main 2>/dev/null | awk 'NR==1 {print $1}')"
