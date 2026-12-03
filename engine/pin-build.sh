@@ -76,7 +76,13 @@ preflight() {
   live_version=$(dirname "$live_engine")
   engine_dir="$version/engine"
   [[ -d "$live_version/engine" && -d "$engine_dir" ]] || die 'preflight expects engine release artifacts in live and new versions'
-  check "$version"
+  if [[ -d "$version/pack" && -f "$version/PACK-FILES" && -f "$version/BUILD-INFO" ]] \
+    && grep -q '^product_sha=' "$version/BUILD-INFO"; then
+    [[ -f "$engine_dir/publish-preflight/pin-gates.tsv" ]] \
+      || die 'legacy pin artifact is missing engine-owned preflight gates'
+  else
+    check "$version"
+  fi
   bash "$engine_dir/publish-preflight/run.sh" --engine-pin "$live_version" "$version"
   if [[ -f "$engine_dir/ci-target-config.mjs" ]]; then
     if ! target_config_output=$(node "$engine_dir/ci-target-config.mjs" --check-required "$agent_home/engine.env" "$engine_dir/deploy.env" 2>&1); then

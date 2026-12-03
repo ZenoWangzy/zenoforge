@@ -81,6 +81,23 @@ else
   exit 1
 fi
 grep -Fq 'publish-preflight: OK' <<<"$output" || { echo 'FAIL: pin preflight did not pass its engine-owned gates' >&2; exit 1; }
+legacy_version="$tmp/legacy-version"
+cp -a "$preflight_version" "$legacy_version"
+chmod u+w "$legacy_version" "$legacy_version/BUILD-INFO"
+mkdir "$legacy_version/pack"
+: > "$legacy_version/PACK-FILES"
+printf 'product_sha=%s\npack_sha=snapshot:%s\n' "$engine_sha" "$engine_sha" >> "$legacy_version/BUILD-INFO"
+if output=$(env -u ZF_REPO_DIR -u ZF_CONFIG_ROOT -u ZF_PIN_SNAPSHOT \
+  ZF_BUILD_ENGINE="$engine_sha" ZF_PIN_PATH=1 AGENT_HOME="$agent" \
+  ZF_STATE_HOME="$tmp/state" ZF_LOCAL_CLONE="$engine_repo" \
+  bash "$legacy_version/engine/engine-sync.sh" --preflight "$legacy_version" "$intended_changes" 2>&1); then
+  :
+else
+  printf '%s\n' "$output" >&2
+  echo 'FAIL: pin preflight refused the legacy artifact passed by the landing gate' >&2
+  exit 1
+fi
+grep -Fq 'publish-preflight: OK' <<<"$output" || { echo 'FAIL: legacy pin preflight did not pass its engine-owned gates' >&2; exit 1; }
 printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
 printf '# Layout\nZF_CI_RUNNER_PREFIX="target-ci"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
 printf 'ZF_CI_RUNNER_PREFIX=deploy-ci\nZF_CI_SUITES_LANE=deploy-suites\n' > "$engine_repo/engine/deploy.env"
