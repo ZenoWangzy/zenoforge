@@ -10,6 +10,7 @@ const windowStart = now - 7 * 24 * 60 * 60;
 const episodeFile = path.join(agentHome, 'quarantine', 'main-ci-red-episodes.jsonl');
 const activeFile = path.join(agentHome, 'quarantine', 'implement.json');
 const faultFile = path.join(agentHome, 'env-faults', 'env:main-ci-red.log');
+const prune = process.argv[2] === '--prune';
 
 const readText = (file) => {
   try {
@@ -26,7 +27,8 @@ const overlap = (left, right) => left.some((a) => right.some((b) => a === b || a
 
 const events = [];
 const malformedEvents = [];
-for (const [index, line] of readText(episodeFile).split(/\r?\n/).entries()) {
+const episodeText = readText(episodeFile);
+for (const [index, line] of episodeText.split(/\r?\n/).entries()) {
   if (!line.trim()) continue;
   try {
     const event = JSON.parse(line);
@@ -48,14 +50,7 @@ try {
   // A malformed active record cannot establish that an episode is still open.
 }
 
-const groups = new Map();
-for (const event of events) {
-  if (!groups.has(event.episode_id)) groups.set(event.episode_id, []);
-  groups.get(event.episode_id).push(event);
-}
-
-const output = [];
-for (const [episodeId, rows] of groups) {
+const replayState = (episodeId, rows) => {
   const opened = rows.find((row) => row.event === 'open');
   const lifted = rows.find((row) => row.event === 'lift');
   const scope = [...rows].reverse().find((row) => row.event === 'extend' || row.event === 'fallback') || opened;
@@ -64,6 +59,42 @@ for (const [episodeId, rows] of groups) {
   const isActive = !lifted && activeEpisodeId === episodeId;
   const endAt = liftedAt !== null ? liftedAt : isActive ? now : null;
   const intersectsWindow = openedAt !== null && openedAt <= now && (endAt === null || endAt >= windowStart);
+  return { opened, lifted, scope, openedAt, liftedAt, isActive, endAt, intersectsWindow, retain: openedAt === null || intersectsWindow };
+};
+
+const allGroups = new Map();
+for (const event of events) {
+  if (!allGroups.has(event.episode_id)) allGroups.set(event.episode_id, []);
+  allGroups.get(event.episode_id).push(event);
+}
+
+const retainedEpisodeIds = new Set();
+for (const [episodeId, rows] of allGroups) {
+  if (replayState(episodeId, rows).retain) retainedEpisodeIds.add(episodeId);
+}
+const retainedEvents = events.filter((event) => retainedEpisodeIds.has(event.episode_id));
+if (prune) {
+  if (malformedEvents.length === 0 && fs.existsSync(episodeFile)) {
+    const retainedText = retainedEvents.length ? `${retainedEvents.map((event) => JSON.stringify(event)).join('\n')}\n` : '';
+    if (retainedText !== episodeText) {
+      const tempFile = `${episodeFile}.tmp-${process.pid}`;
+      const mode = fs.statSync(episodeFile).mode & 0o777;
+      fs.writeFileSync(tempFile, retainedText, { mode });
+      fs.renameSync(tempFile, episodeFile);
+    }
+  }
+  process.exit(0);
+}
+
+const groups = new Map();
+for (const event of retainedEvents) {
+  if (!groups.has(event.episode_id)) groups.set(event.episode_id, []);
+  groups.get(event.episode_id).push(event);
+}
+
+const output = [];
+for (const [episodeId, rows] of groups) {
+  const { opened, lifted, scope, openedAt, liftedAt, isActive, endAt, intersectsWindow } = replayState(episodeId, rows);
   if (!intersectsWindow && openedAt !== null) continue;
   const startAt = openedAt !== null ? Math.max(openedAt, windowStart) : null;
   const duration = startAt !== null && endAt !== null ? Math.max(0, endAt - startAt) : 'UNKNOWN';

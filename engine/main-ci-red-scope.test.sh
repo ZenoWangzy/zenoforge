@@ -167,6 +167,33 @@ assert_eq 'replay never claims actual saved ticket-hours' UNKNOWN \
 assert_eq 'replay emits candidate exposure durations' true \
   "$(jq -r '.candidate_exposure_seconds | type == "object" and (.allowed | type == "number") and (.unknown | type == "number")' <<< "$replay")"
 
+retention_now="$(date +%s)"
+episode_file="$(main_ci_red_episode_file)"
+jq -cn --argjson now "$retention_now" '
+  [
+    {event:"open",episode_id:"old-completed",opened_at:($now - 864000),recorded_at:($now - 864000),failed_run_ids:[999991],failed_signatures:["red"],blocked_paths:["packages/red"],blocked_epics:[],scope_known:true,full_block:true,candidate_snapshot:{status:"complete",candidates:[{issue_id:991305,surface:["packages/red"],scope_known:true}]}},
+    {event:"lift",episode_id:"old-completed",lifted_at:($now - 777600),failed_run_ids:[999991],failed_signatures:["red"]},
+    {event:"open",episode_id:"old-open",opened_at:($now - 864000),recorded_at:($now - 864000),failed_run_ids:[999992],failed_signatures:["red"],blocked_paths:["packages/red"],blocked_epics:[],scope_known:true,full_block:true,candidate_snapshot:{status:"complete",candidates:[{issue_id:991306,surface:["packages/red"],scope_known:true}]}},
+    {event:"open",episode_id:"recent-completed",opened_at:($now - 172800),recorded_at:($now - 172800),failed_run_ids:[999993],failed_signatures:["red"],blocked_paths:["packages/red"],blocked_epics:[],scope_known:true,full_block:true,candidate_snapshot:{status:"complete",candidates:[{issue_id:991307,surface:["packages/red"],scope_known:true}]}},
+    {event:"lift",episode_id:"recent-completed",lifted_at:($now - 86400),failed_run_ids:[999993],failed_signatures:["red"]}
+  ][]
+' > "$episode_file"
+jq -n --argjson now "$retention_now" \
+  '{signature:"env:main-ci-red",episode_id:"old-open",since:($now - 864000),main_run_ids:[999992]}' \
+  > "$(quarantine_file implement)"
+before_retention_replay="$(AGENT_HOME="$AGENT_HOME" node "$SCRIPT_DIR/main-ci-red-replay.mjs")"
+main_ci_red_episode_prune
+after_retention_replay="$(AGENT_HOME="$AGENT_HOME" node "$SCRIPT_DIR/main-ci-red-replay.mjs")"
+assert_eq 'retention removes old completed episode evidence' false \
+  "$(jq -s 'any(.[]; .episode_id == "old-completed")' "$episode_file")"
+assert_eq 'retention keeps old open episode evidence' true \
+  "$(jq -s 'any(.[]; .episode_id == "old-open")' "$episode_file")"
+assert_eq 'retention keeps recent completed episode evidence' true \
+  "$(jq -s 'any(.[]; .episode_id == "recent-completed")' "$episode_file")"
+assert_eq 'retention leaves seven-day replay totals unchanged' \
+  "$(jq -sc 'sort_by(.episode_id) | map({episode_id,quarantine_seconds_in_window,allowed,blocked,unknown,candidate_exposure_seconds})' <<< "$before_retention_replay")" \
+  "$(jq -sc 'sort_by(.episode_id) | map({episode_id,quarantine_seconds_in_window,allowed,blocked,unknown,candidate_exposure_seconds})' <<< "$after_retention_replay")"
+
 # An open event without retained lift time stays UNKNOWN after the active file is gone.
 fresh_quarantine
 mkdir -p "$QUARANTINE_DIR"
