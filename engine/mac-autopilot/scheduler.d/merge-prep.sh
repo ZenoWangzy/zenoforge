@@ -104,24 +104,38 @@ main_red_launch() { # sha run-id attempt → 后台写 $MAIN_RED_DIR/<sha>.repor
   ({ ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; } && cd "$ROOT" && exec setsid timeout -k 5 330 bash -c '
     out="$(ZF_REPO_DIR="$1" bash "$1/engine/night/main-ci-recovery.sh" attribute-red "$2" "$3" "$4" 2>/dev/null | tail -n 1)"
     printf "%s\n" "${out:-fallback=attribution-failed}" > "$5.tmp" && mv "$5.tmp" "$5"' _ "$ROOT" "$run" "$attempt" "$sha" "$report") > /dev/null 2>&1 < /dev/null &
+  printf '%s\n' "$!" > "$MAIN_RED_DIR/$sha.started"
 }
+main_red_start() { : > "$MAIN_RED_DIR/$1.started"; main_red_launch "$@"; }
 main_red_attribution() { # sha run-id attempt；置 MAIN_RED_REVERTED（已回退）和 MAIN_RED_PENDING（复现还在跑）
-  local sha="$1" run="$2" attempt="$3" dir="$MAIN_RED_DIR" report line culprit suite uid
+  local sha="$1" run="$2" attempt="$3" dir="$MAIN_RED_DIR" report line culprit suite uid started pid started_epoch
   MAIN_RED_REVERTED=0; MAIN_RED_PENDING=0
   [[ "$sha" =~ $SHA_RE && "$run" =~ ^[0-9]+$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || return 0
   report="$dir/$sha.report"
+  started="$dir/$sha.started"
   mkdir -p "$dir" || return 0
   if [[ -e "$dir/$sha.reverted" ]]; then MAIN_RED_REVERTED=1; return 0; fi
   [[ ! -e "$dir/$sha.revert-failed" ]] || return 0
-  if [[ ! -e "$dir/$sha.started" ]]; then
-    : > "$dir/$sha.started"
-    main_red_launch "$sha" "$run" "$attempt"
+  if [[ ! -e "$started" && ! -s "$report" ]]; then
+    main_red_start "$sha" "$run" "$attempt"
     say "main red $sha run=$run attempt=$attempt: reproduction started"
   fi
   if [[ ! -s "$report" ]]; then
-    # 超过 7 分钟还没有报告就按超时走原路径
-    (( NOW_EPOCH - $(stat -c %Y "$dir/$sha.started" 2>/dev/null || echo 0) < 420 )) && MAIN_RED_PENDING=1
-    return 0
+    pid="$(head -n 1 "$started" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
+      MAIN_RED_PENDING=1
+      return 0
+    fi
+    started_epoch="$(stat -c %Y "$started" 2>/dev/null || echo 0)"
+    if (( NOW_EPOCH - started_epoch >= 420 )) && [[ ! -s "$report" ]]; then
+      main_red_start "$sha" "$run" "$attempt"
+      say "main red $sha run=$run attempt=$attempt: stale attribution restarted"
+    fi
+    if [[ ! -s "$report" ]]; then
+      started_epoch="$(stat -c %Y "$started" 2>/dev/null || echo 0)"
+      (( NOW_EPOCH - started_epoch < 420 )) && MAIN_RED_PENDING=1
+      return 0
+    fi
   fi
   line="$(head -n 1 "$report")"
   [[ "$line" == culprit=* ]] || return 0

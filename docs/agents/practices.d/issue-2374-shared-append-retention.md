@@ -1,0 +1,1 @@
+| Compaction drops shared-append rebase telemetry rows with timestamps outside the rolling 24-hour window, preserves rows without parseable timestamps, and serializes append with compaction. | test: `engine/land-shared-append.test.sh` | [issue #2374](https://github.com/ZenoWangzy/zenoforge/issues/2374); [register row](../../enforced-rules.md#rule-n2374-shared-append-retention) |

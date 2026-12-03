@@ -76,4 +76,56 @@ jq -e 'length == 101 and .[0].number == 1 and .[99].number == 100 and .[100].num
 grep -Fqx 'api repos/fixture/repo/issues/10/sub_issues?per_page=100' "$subissue_calls" || fail '100-row first page was not fetched without --paginate'
 grep -Fqx 'api repos/fixture/repo/issues/10/sub_issues?per_page=100 --paginate' "$subissue_calls" || fail '100-row first page did not trigger the pagination fallback'
 
+cleanup_cache="$test_env_root/cleanup-cache"; export GH_KEY_CACHE_DIR="$cleanup_cache" NOW_EPOCH=100000
+cleanup_calls="$test_env_root/cleanup-calls"; : > "$cleanup_calls"
+fetch_cleanup_json() {
+  printf 'fetch\n' >> "$cleanup_calls"
+  printf '%s\n' '{"items":[3]}'
+}
+set_cache_header() {
+  local file="$1" header="$2" tmp
+  tmp="$file.rewrite"
+  { printf '%s\n' "$header"; tail -n +2 "$file"; } > "$tmp"
+  mv "$tmp" "$file"
+}
+seed_cache_entry() {
+  local key="$1" ttl="$2"
+  gh_key_cache_get "$key" "$ttl" valid_json fetch_cleanup_json >/dev/null
+  printf 'generation\n' > "$(gh_key_cache_file "$key").generation"
+  printf '%s\n' "$(gh_key_cache_file "$key")"
+}
+immutable_old="$(seed_cache_entry immutable-old forever)"
+ttl_expired="$(seed_cache_entry ttl-expired 10)"
+ttl_fresh="$(seed_cache_entry ttl-fresh 600)"
+legacy_expired="$(seed_cache_entry legacy-expired 10)"
+legacy_fresh="$(seed_cache_entry legacy-fresh 600)"
+locked_old="$(seed_cache_entry locked-old forever)"
+set_cache_header "$immutable_old" "$((NOW_EPOCH - 2592001)) forever"
+set_cache_header "$ttl_expired" "$((NOW_EPOCH - 11)) 10"
+set_cache_header "$ttl_fresh" "$((NOW_EPOCH - 10)) 600"
+set_cache_header "$legacy_expired" "$((NOW_EPOCH - 601))"
+set_cache_header "$legacy_fresh" "$((NOW_EPOCH - 10))"
+set_cache_header "$locked_old" "$((NOW_EPOCH - 2592001)) forever"
+NOW_EPOCH=200000
+export NOW_EPOCH
+set_cache_header "$ttl_fresh" "$((NOW_EPOCH - 10)) 600"
+set_cache_header "$legacy_fresh" "$((NOW_EPOCH - 10))"
+exec {locked_fd}>>"$locked_old.lock"
+flock -x "$locked_fd"
+gh_key_cache_get cleanup-trigger 600 valid_json fetch_cleanup_json >/dev/null
+flock -u "$locked_fd"
+exec {locked_fd}>&-
+[[ ! -e "$immutable_old" && ! -e "$immutable_old.generation" && ! -e "$immutable_old.lock" ]] || fail 'old immutable cache entry or sidecars survived cleanup'
+[[ ! -e "$ttl_expired" && ! -e "$ttl_expired.generation" && ! -e "$ttl_expired.lock" ]] || fail 'expired TTL cache entry or sidecars survived cleanup'
+[[ ! -e "$legacy_expired" && ! -e "$legacy_expired.generation" && ! -e "$legacy_expired.lock" ]] || fail 'expired legacy cache entry or sidecars survived cleanup'
+[[ -s "$ttl_fresh" && -s "$ttl_fresh.generation" && -e "$ttl_fresh.lock" ]] || fail 'fresh cache entry or sidecars were removed'
+[[ -s "$legacy_fresh" && -s "$legacy_fresh.generation" && -e "$legacy_fresh.lock" ]] || fail 'fresh legacy cache entry or sidecars were removed'
+[[ -s "$locked_old" && -s "$locked_old.generation" && -e "$locked_old.lock" ]] || fail 'a cache entry locked by a reader or writer was removed'
+cleanup_fetches_before="$(wc -l < "$cleanup_calls")"
+refetched="$(gh_key_cache_get ttl-expired 10 valid_json fetch_cleanup_json)"
+jq -e '.items == [3]' <<<"$refetched" >/dev/null || fail 'cache miss did not fetch and validate the response'
+[[ "$(wc -l < "$cleanup_calls")" == "$((cleanup_fetches_before + 1))" ]] || fail 'cache miss did not fetch once after cleanup'
+cached_after_refetch="$(gh_key_cache_get ttl-expired 10 valid_json fetch_cleanup_json)"
+[[ "$cached_after_refetch" == "$refetched" && "$(wc -l < "$cleanup_calls")" == "$((cleanup_fetches_before + 1))" ]] || fail 'validated response was not cached after cleanup'
+
 printf 'gh-key-cache.test.sh: pass\n'

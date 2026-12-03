@@ -76,6 +76,7 @@ function reviewFindingsBlock(text) {
   }
   return value;
 }
+export { reviewFindingsBlock };
 export function gradeReview(text, expected) {
   const verdicts = [...String(text).matchAll(/^\s*(?:VERDICT:\s*)?(READY|NOT_READY|INPUT_INCOMPLETE|APPROVE|REQUEST-CHANGES|BLOCK)\s*$/gm)]
     .map((m) => ({ APPROVE: 'READY', 'REQUEST-CHANGES': 'NOT_READY', BLOCK: 'INPUT_INCOMPLETE' })[m[1]] ?? m[1]);
