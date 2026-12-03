@@ -3,6 +3,7 @@
 # scheduler_footprint is a pure function of the unit row, the issue state file and origin/main, and costs about 24 processes. One dispatch
 # pass asked for it 3 to 4 times per candidate and once per live owner at every fresh snapshot. TICK_FOOTPRINT_MAIN (set by dispatch_pending;
 # empty anywhere else, which bypasses the memo) keys the rows to the main they were filtered against.
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
 declare -gA TICK_FOOTPRINT_SCOPE_MEMO=()
 TICK_FOOTPRINT_MAIN=''
 TICK_FOOTPRINT_HOT_CONFLICT_PATHS='[]'
@@ -23,6 +24,38 @@ footprint_wait_snapshot_load() {
     TICK_FOOTPRINT_WAIT_CACHE["$id"]="$owner"; TICK_FOOTPRINT_WAIT_EPOCH["$id"]="$epoch"; TICK_FOOTPRINT_WAIT_STAGE["$id"]="$stage"; TICK_FOOTPRINT_WAIT_IDS+=("$id")
   done <<<"$rows"
   TICK_FOOTPRINT_WAIT_CACHE_SECS=$((SECONDS - started)); TICK_FOOTPRINT_WAIT_CACHE_VALID=true
+}
+footprint_teammate_pr_rows() {
+  local priority_file authors prs selected number head pages files rows='[]'
+  priority_file="$(hand_priority_state_file)" || return 1
+  authors="$(jqf -c '.teammate_pr_authors // []' "$priority_file")" || return 1
+  jqf -e 'type == "array" and all(.[]; type == "string")' <<<"$authors" >/dev/null || return 1
+  [[ "$authors" != '[]' ]] || { printf '[]\n'; return 0; }
+  prs="$(tick_prs_rest_snapshot)" || return 1
+  selected="$(jqf -r --argjson authors "$authors" '
+    [.[] | select((.isDraft // false) != true)
+      | select((.author.login // "") as $login | ($authors | index($login)) != null)
+      | [.number, .headRefOid] | @tsv] | .[]' <<<"$prs")" || return 1
+  [[ -n "$selected" ]] || { printf '[]\n'; return 0; }
+  while IFS=$'\t' read -r number head; do
+    [[ "$number" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+    pages="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$number" "$head" 2>/dev/null)" || return 1
+    files="$(jqf -sc 'add | [ .[] | (.filename, .previous_filename)
+      | select(type == "string")
+      | select((startswith("docs/") | not)
+        and ((split(".")[-1] | ascii_downcase) as $ext
+          | (["md", "markdown", "rst", "adoc", "asciidoc", "txt", "text", "log", "json", "jsonl", "ndjson", "yaml", "yml",
+              "toml", "ini", "cfg", "conf", "properties", "csv", "tsv", "lock", "out", "err", "exit", "list", "mmd", "dot",
+              "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "pdf", "zip", "gz", "bz2", "xz", "sqlite", "db",
+              "service", "timer", "plist", "in"] | index($ext)) == null)
+        and ((split("/")[-1] | ascii_downcase) as $base
+          | (["readme", "license", "copying", "notice", "authors", "upstream"] | index($base)) == null)) ] | unique' <<<"$pages")" || return 1
+    jqf -e 'type == "array" and all(.[]; type == "string" and length > 0)' <<<"$files" >/dev/null || return 1
+    [[ "$files" != '[]' ]] || continue
+    rows="$(jqf -cn --argjson rows "$rows" --arg number "$number" --argjson footprint "$files" \
+      '$rows + [{id:("teammate PR #" + $number),stage:"implement",pr:($number|tonumber),footprint:$footprint,remote_claim:true}]')" || return 1
+  done <<<"$selected"
+  printf '%s\n' "$rows"
 }
 footprint_convoy_alert_cached() {
   local minimum="$1" minutes="$2" id owner since waited max_age line key
@@ -100,7 +133,7 @@ footprint_drop_check_scope_cache() {
   TICK_HOTSPOT_COUNTS=()
 }
 footprint_active_rows() { # ledger rows that hold a live implement/repair worker, with the worker's workdir
-  local local_rows remote_rows
+  local local_rows remote_rows teammate_rows
   local_rows="$(jqf -c --slurpfile w "$WORKERS" --argjson live "$FOOTPRINT_LIVE_WRITER_STAGES" '
     [.units[] | . as $u
       | select(.stage as $s | $live | index($s) != null)
@@ -110,6 +143,8 @@ footprint_active_rows() { # ledger rows that hold a live implement/repair worker
     remote_rows="$(coord_remote_scheduler_footprints "$local_rows")" || return $?
     local_rows="$(jqf -cn --argjson local "$local_rows" --argjson remote "$remote_rows" '$local + $remote')" || return 1
   fi
+  teammate_rows="$(footprint_teammate_pr_rows)" || return 1
+  local_rows="$(jqf -cn --argjson local "$local_rows" --argjson teammates "$teammate_rows" '$local + $teammates')" || return 1
   printf '%s\n' "$local_rows"
 }
 # Every snapshot is taken in $( ), where the memo cannot be filled: compute the owners' scopes here, in the caller's shell, first. A repeat
