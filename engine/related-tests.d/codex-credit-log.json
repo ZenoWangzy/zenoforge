@@ -1,0 +1,7 @@
+{
+  "engine/lib.d/codex-budget.sh": [
+    "engine/mac-autopilot/review-family.test.sh"
+  ],
+  "engine/lib.d/codex-credit-log.py": ["engine/mac-autopilot/review-family.test.sh"],
+  "engine/lib.d/codex-credit-log.test.py": ["engine/mac-autopilot/review-family.test.sh"]
+}

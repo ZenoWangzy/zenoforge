@@ -45,6 +45,7 @@ SCHED_LOCK_HELD=true
 unset AUTOPI_TEST_LIBRARY_ONLY
 
 fail() { echo "review-family.test.sh: $*" >&2; exit 1; }
+python3 -B "$script_dir/../lib.d/codex-credit-log.test.py" || fail 'credit log retention failed'
 set_config() { jq "$1" "$script_dir/config.template.json" > "$autopi/config.json"; CFG="$(cat "$autopi/config.json")"; }
 set_policy() { jq "$1" "$repo_root/engine/model-policy.default.json" > "$MODEL_POLICY_FILE"; }
 set_review_scope() {
