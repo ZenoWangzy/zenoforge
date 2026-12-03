@@ -118,3 +118,47 @@ if grep -Fq '.cursor/skills/' "$engine_dir/engine/mac-autopilot/feature-map-main
   fail 'engine-side maintenance prompt still uses Cursor skill paths'
 fi
 echo 'feature-map-maintain scheduling: wired'
+
+schedule_runtime="$fixture/runtime"
+schedule_engine="$fixture/engine"
+schedule_log="$schedule_runtime/feature-map-maintain.log"
+worker_done="$fixture/worker.done"
+worker_scratch="$fixture/worker-scratch"
+mkdir -p "$schedule_runtime" "$schedule_engine/engine/bin" "$schedule_engine/engine/mac-autopilot"
+printf 'fixture prompt\n' > "$schedule_engine/engine/mac-autopilot/feature-map-maintain.prompt.md"
+cat > "$schedule_engine/engine/bin/worker" <<'EOF'
+printf 'fresh worker output\n'
+printf 'done\n' > "$WORKER_TEST_DONE"
+EOF
+chmod +x "$schedule_engine/engine/bin/worker"
+export ROOT="$repo" A="$schedule_runtime" ENGINE_ROOT="$schedule_engine" \
+  WORKER_SCRATCH_ROOT="$worker_scratch" WORKER_TEST_DONE="$worker_done" \
+  NOW_EPOCH=2000000000 STAMP=fixture LOG="$fixture/scheduler.log" \
+  ZF_FEATURE_MAP_MAINTAIN_LOG_MAX_BYTES=32
+
+printf 'completed worker output exceeds the configured limit\n' > "$schedule_log"
+printf 'older generation\n' > "$schedule_log.1"
+feature_map_maintenance_schedule full
+for _ in {1..50}; do [[ -e "$worker_done" ]] && break; sleep 0.1; done
+[[ -e "$worker_done" ]] || fail 'scheduled feature-map worker did not finish'
+[[ "$(cat "$schedule_log.1")" == 'completed worker output exceeds the configured limit' ]] \
+  || fail 'completed oversized worker output was not rotated into the single .1 generation'
+[[ "$(cat "$schedule_log")" == 'fresh worker output' ]] \
+  || fail 'new feature-map worker output was not written to the active log'
+[[ "$(cat "$schedule_log.1")" != *'older generation'* ]] \
+  || fail 'rotation retained more than one .1 generation'
+
+printf 'active worker output exceeds the configured limit\n' > "$schedule_log"
+printf 'retained previous generation\n' > "$schedule_log.1"
+mkdir -p "$worker_scratch/luna/feature-map-maintain"
+printf '%s\n' "$$" > "$worker_scratch/luna/feature-map-maintain/wrapper.pid"
+WORKER_TEST_DONE="$fixture/active-worker-should-not-run"
+export WORKER_TEST_DONE NOW_EPOCH=2000604800
+feature_map_maintenance_schedule full
+sleep 0.1
+[[ "$(cat "$schedule_log")" == 'active worker output exceeds the configured limit' ]] \
+  || fail 'an active feature-map worker log was moved or appended to'
+[[ "$(cat "$schedule_log.1")" == 'retained previous generation' ]] \
+  || fail 'an active feature-map worker replaced the retained log generation'
+[[ ! -e "$WORKER_TEST_DONE" ]] || fail 'another feature-map worker was scheduled while one was active'
+echo 'feature-map-maintain log rotation: bounded and active-worker safe'
