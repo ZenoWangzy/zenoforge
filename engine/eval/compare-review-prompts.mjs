@@ -30,26 +30,59 @@ function splitMetrics(rows, cases, split) {
   };
 }
 
-export function compareReviewPromptResults(baselineRows, candidateRows, cases) {
+function resultProblems(rows, cases, expectedRuns) {
+  const byId = new Map(cases.map((item) => [item.id, item]));
+  const expected = new Set(cases.flatMap((item) => Array.from({ length: expectedRuns }, (_, index) => `${item.id}/${index + 1}`)));
+  const seen = new Set();
+  const problems = [];
+  for (const row of rows) {
+    const key = `${row.caseId}/${row.run}`;
+    const item = byId.get(row.caseId);
+    if (row.stage !== 'review' || !item || !expected.has(key)) {
+      problems.push(`unexpected result ${key}`);
+      continue;
+    }
+    if (seen.has(key)) {
+      problems.push(`duplicate result ${key}`);
+      continue;
+    }
+    seen.add(key);
+    const valid = item.kind === 'defect' ? ['caught', 'missed', 'unparseable'] : ['clean', 'false-block', 'unparseable'];
+    if (!valid.includes(row.outcome)) problems.push(`invalid outcome ${key}`);
+  }
+  for (const key of expected) if (!seen.has(key)) problems.push(`missing result ${key}`);
+  return problems;
+}
+
+export function compareReviewPromptResults(baselineRows, candidateRows, cases, expectedRuns = 3) {
+  if (!Number.isSafeInteger(expectedRuns) || expectedRuns < 1) throw new Error('expectedRuns must be a positive integer');
   const splits = Object.fromEntries(['train', 'holdout'].map((split) => [split, {
     baseline: splitMetrics(baselineRows, cases, split),
     candidate: splitMetrics(candidateRows, cases, split),
   }]));
+  const incomplete = [
+    ...resultProblems(baselineRows, cases, expectedRuns).map((problem) => `baseline ${problem}`),
+    ...resultProblems(candidateRows, cases, expectedRuns).map((problem) => `candidate ${problem}`),
+  ];
   const before = splits.holdout.baseline;
   const after = splits.holdout.candidate;
-  let better = true;
+  let meetsHoldoutThreshold = true;
   let reason = 'holdout recall did not drop and false-block rate did not rise';
-  if (before.recall === null || after.recall === null || before.falseBlockRate === null || after.falseBlockRate === null) {
-    better = false;
+  if (incomplete.length) {
+    meetsHoldoutThreshold = false;
+    const details = incomplete.slice(0, 4).join('; ');
+    reason = `eval results are incomplete: ${details}${incomplete.length > 4 ? `; and ${incomplete.length - 4} more` : ''}`;
+  } else if (before.recall === null || after.recall === null || before.falseBlockRate === null || after.falseBlockRate === null) {
+    meetsHoldoutThreshold = false;
     reason = 'holdout results are incomplete';
   } else if (after.recall < before.recall) {
-    better = false;
+    meetsHoldoutThreshold = false;
     reason = 'holdout recall dropped';
   } else if (after.falseBlockRate > before.falseBlockRate) {
-    better = false;
+    meetsHoldoutThreshold = false;
     reason = 'holdout false-block rate rose';
   }
-  return { splits, better, reason };
+  return { splits, meetsHoldoutThreshold, reason };
 }
 
 function blocker(finding) {
@@ -149,9 +182,9 @@ export function main(args = process.argv.slice(2)) {
   const comparison = compareReviewPromptResults(baselineRows, candidateRows, reviewCases);
   printMetrics(comparison);
   printClusters(clusterTrainFailures(candidateRows, reviewCases));
-  console.log(`better: ${comparison.better ? 'yes' : 'no'} (${comparison.reason})`);
+  console.log(`candidate meets holdout threshold: ${comparison.meetsHoldoutThreshold ? 'yes' : 'no'} (${comparison.reason})`);
   console.log(`results: ${label}-base, ${label}-candidate`);
-  if (!comparison.better) process.exitCode = 1;
+  if (!comparison.meetsHoldoutThreshold) process.exitCode = 1;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

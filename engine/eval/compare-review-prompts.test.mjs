@@ -20,25 +20,33 @@ const rows = (outcomes) => Object.entries(outcomes).map(([caseId, outcome]) => (
 test('train gains do not offset a holdout recall drop', () => {
   const baseline = rows({ 'train-defect': 'missed', 'train-clean': 'clean', 'holdout-defect': 'caught', 'holdout-clean': 'clean' });
   const candidate = rows({ 'train-defect': 'caught', 'train-clean': 'clean', 'holdout-defect': 'missed', 'holdout-clean': 'clean' });
-  const comparison = compareReviewPromptResults(baseline, candidate, caseSet);
+  const comparison = compareReviewPromptResults(baseline, candidate, caseSet, 1);
   assert.equal(comparison.splits.train.candidate.recall, 1);
   assert.equal(comparison.splits.holdout.baseline.recall, 1);
   assert.equal(comparison.splits.holdout.candidate.recall, 0);
-  assert.equal(comparison.better, false);
+  assert.equal(comparison.meetsHoldoutThreshold, false);
 });
 
 test('a holdout recall gain is rejected when false-block rate rises', () => {
   const baseline = rows({ 'train-defect': 'missed', 'train-clean': 'clean', 'holdout-defect': 'missed', 'holdout-clean': 'clean' });
   const candidate = rows({ 'train-defect': 'caught', 'train-clean': 'clean', 'holdout-defect': 'caught', 'holdout-clean': 'false-block' });
-  const comparison = compareReviewPromptResults(baseline, candidate, caseSet);
+  const comparison = compareReviewPromptResults(baseline, candidate, caseSet, 1);
   assert.equal(comparison.splits.holdout.candidate.recall, 1);
   assert.equal(comparison.splits.holdout.candidate.falseBlockRate, 1);
-  assert.equal(comparison.better, false);
+  assert.equal(comparison.meetsHoldoutThreshold, false);
 });
 
 test('equal holdout metrics meet the no-regression threshold', () => {
   const result = rows({ 'train-defect': 'missed', 'train-clean': 'clean', 'holdout-defect': 'caught', 'holdout-clean': 'clean' });
-  assert.equal(compareReviewPromptResults(result, result, caseSet).better, true);
+  assert.equal(compareReviewPromptResults(result, result, caseSet, 1).meetsHoldoutThreshold, true);
+});
+
+test('a result without a grader outcome cannot pass the holdout gate', () => {
+  const result = rows({ 'train-defect': 'caught', 'train-clean': 'clean', 'holdout-defect': 'caught', 'holdout-clean': 'clean' });
+  const incomplete = result.map((row) => row.caseId === 'holdout-clean' ? { ...row, outcome: undefined } : row);
+  const comparison = compareReviewPromptResults(result, incomplete, caseSet, 1);
+  assert.equal(comparison.meetsHoldoutThreshold, false);
+  assert.match(comparison.reason, /invalid outcome holdout-clean\/1/);
 });
 
 test('three train misses form two clusters by finding class and file kind', () => {
