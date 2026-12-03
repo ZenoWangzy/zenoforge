@@ -2,17 +2,60 @@
 # Dispatch build operations to the target repository's configured hook.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$here/config.sh"
+factory_config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
+if [[ -e "$factory_config_file" || -n "${ZF_FACTORY_CONFIG_FILE:-}" \
+  || ( -n "${ZF_FACTORY_NAME:-}" && "${ZF_FACTORY_NAME:-}" != default ) ]]; then
+  zf_factory_resolve || exit $?
+else
+  ZF_FACTORY_CONFIGURED="${ZF_FACTORY_CONFIGURED:-0}"
+fi
+if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
+  factory_state_root="$ZF_FACTORY_STATE_ROOT"
+  factory_target_checkout="$(zf_factory_checkout)" || exit $?
+  if [[ "${ZF_PIN_PATH:-}" != 1 ]]; then
+    if [[ -n "${_AGENT_REPO_DIR_DERIVED:-}" && "$ZF_REPO_DIR" != "$_AGENT_REPO_DIR_DERIVED" \
+      && "$ZF_REPO_DIR" != "$factory_target_checkout" ]] || \
+      [[ -z "${_AGENT_REPO_DIR_DERIVED:-}" && -n "${ZF_REPO_DIR:-}" && "$ZF_REPO_DIR" != "$factory_target_checkout" ]]; then
+      printf 'factory %s: target path does not match selected checkout\n' "$ZF_FACTORY_NAME" >&2
+      exit 1
+    fi
+    if [[ -n "${ZF_CONFIG_ROOT:-}" && -z "${_AGENT_CONFIG_ROOT_DERIVED:-}" \
+      && "$ZF_CONFIG_ROOT" != "$factory_target_checkout/.zenoforge" ]]; then
+      printf 'factory %s: config root does not match selected checkout\n' "$ZF_FACTORY_NAME" >&2
+      exit 1
+    fi
+  fi
+  zf_factory_validate_target_repository "$factory_target_checkout" || exit $?
+  ZF_REPO_DIR="$factory_target_checkout"
+  if [[ "${ZF_PIN_PATH:-}" != 1 || -n "${_AGENT_CONFIG_ROOT_DERIVED:-}" ]]; then
+    ZF_CONFIG_ROOT="$ZF_REPO_DIR/.zenoforge"
+  fi
+  AGENT_HOME="$factory_state_root"
+  ZF_STATE_HOME="$factory_state_root"
+  ZF_ENGINE_LIVE="$factory_state_root/engine-live"
+  MAC_AUTOPILOT_SUPERVISOR_DIR="$factory_state_root/.scratch-supervisor"
+  MAC_AUTOPILOT_RUNTIME_DIR="$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi"
+  if [[ -n "${ZF_BUILD_ENGINE:-}" && "$ZF_BUILD_ENGINE" != "$ZF_ENGINE_CHANNEL" ]]; then
+    printf 'factory %s: requested engine does not match selector\n' "$ZF_FACTORY_NAME" >&2
+    exit 2
+  fi
+  ZF_BUILD_ENGINE="$ZF_ENGINE_CHANNEL"
+  export AGENT_HOME ZF_STATE_HOME ZF_ENGINE_LIVE ZF_REPO_DIR ZF_CONFIG_ROOT ZF_BUILD_ENGINE \
+    MAC_AUTOPILOT_SUPERVISOR_DIR MAC_AUTOPILOT_RUNTIME_DIR
+fi
 if [[ "${ZF_PIN_PATH:-}" == 1 && -x "$here/pin-build.sh" ]]; then
   case "${1:-}" in
     --build|--check|--preflight) exec bash "$here/pin-build.sh" "$@" ;;
   esac
 fi
-source "$here/config.sh"
 if [[ -z "${ZF_BUILD_ENGINE:-}" && -n "$ZF_ENGINE_CHANNEL" ]]; then
-  bash "$here/release/channel.sh" validate "$ZF_ENGINE_CHANNEL" >/dev/null || {
-    echo "engine-sync: unknown engine channel '$ZF_ENGINE_CHANNEL'" >&2
-    exit 2
-  }
+  if [[ ! "$ZF_ENGINE_CHANNEL" =~ ^[0-9a-f]{40}$ ]]; then
+    bash "$here/release/channel.sh" validate "$ZF_ENGINE_CHANNEL" >/dev/null || {
+      echo "engine-sync: unknown engine channel '$ZF_ENGINE_CHANNEL'" >&2
+      exit 2
+    }
+  fi
   ZF_BUILD_ENGINE=$ZF_ENGINE_CHANNEL
   export ZF_BUILD_ENGINE
 fi
@@ -42,9 +85,18 @@ if [[ "$hook" == .zenoforge/* && -f "$ZF_CONFIG_ROOT/${hook#.zenoforge/}" ]]; th
 fi
 [[ "${ZF_PIN_PATH:-}" != 1 || ! -x "$here/pin-build.sh" ]] || hook_file="$here/pin-build.sh"
 export ZF_BUILD_ENGINE="$engine"
+live_link="${ZF_ENGINE_LIVE:-$AGENT_HOME/engine-live}"
 engine_versions="$AGENT_HOME/engine-versions"
 engine_failed_marker() {
-  [[ "$engine" =~ ^[A-Za-z0-9._-]+$ ]] && [[ -e "$engine_versions/.failed-$engine" ]]
+  [[ "$engine" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  [[ -e "$engine_versions/.failed-$engine" ]] && return 0
+  local info version_id
+  for info in "$engine_versions"/*/BUILD-INFO; do
+    [[ -r "$info" ]] && grep -Eq "^(zenoforge_sha|engine_sha)=$engine$" "$info" || continue
+    version_id="${info%/BUILD-INFO}"; version_id="${version_id##*/}"
+    [[ -e "$engine_versions/.failed-$version_id" ]] && return 0
+  done
+  return 1
 }
 engine_version_id() {
   local path="$1"
@@ -207,6 +259,7 @@ engine_eval_gate_start() { # version dir, sha, tree, stages, baseline, label, se
 engine_eval_on_pin() { # new version dir/id, live engine dir/id, live ref, new ref, previously-live flag
   # → 0 = the flip may proceed, 1 = hold it (gate pending, rejected or timed out)
   local new_dir="$1" new_id="$2" live_dir="$3" live_id="$4" live_ref="$5" new_ref="$6" previously_live="$7"
+  engine_versions="${new_dir%/*}"
   if [[ "$(engine_eval_config enabled true)" != true ]]; then
     engine_eval_log "EVAL-SKIP engine $new_id: engine.eval_on_pin disabled"
     return 0
@@ -364,7 +417,7 @@ engine_eval_on_pin() { # new version dir/id, live engine dir/id, live ref, new r
 if [[ "${1:-}" == --pin-eval ]]; then
   [[ $# == 2 && "${ZF_PIN_PATH:-}" == 1 ]] || { echo 'usage: engine-sync.sh --pin-eval <version dir>' >&2; exit 2; }
   new_version_dir=$(cd -- "$2" 2>/dev/null && pwd -P) || exit 1
-  live_engine_dir=$(readlink -e -- "$AGENT_HOME/engine-live") || exit 1
+  live_engine_dir=$(readlink -e -- "$live_link") || exit 1
   live_ref=$(bash "$here/engine-pin.sh" current) || exit 1
   new_version_id=$(basename -- "$new_version_dir")
   previously_live=0
@@ -384,8 +437,8 @@ if [[ "${1:-}" == --preflight ]]; then
     exit 1
   }
   new_version_id="$(basename -- "$new_version_dir")"
-  live_engine_dir=$(readlink -e -- "$AGENT_HOME/engine-live") || {
-    echo "engine-sync: cannot resolve $AGENT_HOME/engine-live" >&2
+  live_engine_dir=$(readlink -e -- "$live_link") || {
+    echo "engine-sync: cannot resolve $live_link" >&2
     exit 1
   }
   live_version_dir=$(dirname -- "$live_engine_dir")
@@ -431,7 +484,6 @@ if [[ "${1:-}" == --converge ]] && engine_failed_marker; then
 fi
 
 if [[ "${1:-}" == --converge ]]; then
-  live_link="$AGENT_HOME/engine-live"
   autopi_link="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$ZF_REPO_DIR/.scratch-supervisor}/autopi-live"
   old_engine_target="$(readlink -- "$live_link" 2>/dev/null || true)"
   old_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
