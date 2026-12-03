@@ -36,6 +36,7 @@ assert sections[1]["fetched_at"] == "2026-11-27T17:59:00Z", sections
 assert sections[1]["stale"] is False, sections
 assert sections[1]["factory_live"] is None, sections
 assert sections[2]["factory_live"] == factory_live, sections
+assert all(section["dora"]["configured"] is False for section in sections), sections
 assert sections[0]["fetched_at"] == "2026-11-27T17:40:00Z", sections
 assert sections[0]["stale"] is True, sections
 assert sections[0]["factory_live"] is None, sections

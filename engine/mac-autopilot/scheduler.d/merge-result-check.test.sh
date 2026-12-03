@@ -84,6 +84,17 @@ gate_note() { :; }
 retry_blocked_units() { :; }
 tick_prs() { TICK_PRS="$(cat "$fixture/prs.json")"; printf '%s' "$TICK_PRS"; }
 gh() {
+  if [[ "$1 $2" == 'api -i' ]]; then
+    local args=(api) skip_next=0 arg response
+    shift 2
+    for arg in "$@"; do
+      ((skip_next)) && { skip_next=0; continue; }
+      case "$arg" in -H) skip_next=1 ;; *) args+=("$arg") ;; esac
+    done
+    response="$(gh "${args[@]}")" || return $?
+    printf 'HTTP/2.0 200 OK\nEtag: "fixture"\n\n%s\n' "$response"
+    return 0
+  fi
   case "$1 $2" in
     'pr merge') printf '%s\n' "$*" >> "$GH_MERGES_FILE"; GH_PR_STATE=MERGED; return 0 ;;
     'api --paginate')
@@ -94,7 +105,8 @@ gh() {
       esac ;;
     'api repos/{owner}/{repo}/pulls/'*)
       jq -cn --arg author "${GH_PR_AUTHOR:-factory-bot}" --arg owner "${GH_REPO%%/*}" --arg head "$GH_HEAD" \
-        '{user:{login:$author},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}' ;;
+        --arg state "$GH_PR_STATE" \
+        '{user:{login:$author},base:{repo:{owner:{login:$owner}}},head:{sha:$head},state:($state | ascii_downcase),merged_at:null}' ;;
     # checks come per head SHA now: serve the fixture row's rollup as REST check-runs
     'api repos/{owner}/{repo}/commits/'*'/check-runs'*)
       jq -c --arg h "$GH_HEAD" '[.[] | select(.headRefOid == $h)][0].statusCheckRollup // []
@@ -106,6 +118,10 @@ gh() {
         printf 'agent/issue-%s\t%s\tfalse\t%s\t%s\n' "${GH_PR_NUMBER:-0}" "$GH_HEAD" "$GH_PR_STATE" "$GH_MERGE_SHA"
       elif [[ "$*" == *'state,headRefOid,mergeCommit'* ]]; then
         printf '%s\t%s\t%s\n' "$GH_PR_STATE" "$GH_HEAD" "$GH_MERGE_SHA"
+      elif [[ "$*" == *'--json state'* ]]; then
+        printf '%s\n' "$GH_PR_STATE"
+      elif [[ "$*" == *'--json headRefOid'* ]]; then
+        printf '%s\n' "$GH_HEAD"
       elif [[ "$*" == *'--json mergeCommit'* ]]; then
         printf '%s\n' "$GH_MERGE_SHA"
       elif [[ "$*" == *'--json mergeable,headRefOid'* ]]; then
