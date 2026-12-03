@@ -950,7 +950,7 @@ main_ci_cancel_run() {
     record="$(jq -cn --arg when "$at" --arg run_id "$run_id" --arg repo "$repo" \
       --arg reason "${ZF_CANCEL_REASON:-}" \
       '{when:$when,run_id:$run_id,repo:$repo} + (if $reason == "" then {} else {reason:$reason} end)')" || return 1
-    printf '%s\n' "$record" >> "$audit_file" || return 1
+    python3 "$SCRIPT_DIR/cancel-audit-append.py" "$audit_file" "$at" <<< "$record" || return 1
   fi
   guarded_write gh run cancel "$run_id" --repo "$repo" || status=$?
   return "$status"
