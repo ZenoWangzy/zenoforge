@@ -78,7 +78,10 @@ def append_and_prune(audit_path, row, now):
             with audit_path.open("a", encoding="utf-8") as audit:
                 audit.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n")
                 audit.flush()
-            prune(audit_path, now_at - timedelta(days=90))
+            try:
+                prune(audit_path, now_at - timedelta(days=90))
+            except OSError as error:
+                print(f"cancel-audit-append: retention failed: {error}", file=sys.stderr)
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 

@@ -1,11 +1,15 @@
+import importlib.util
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 HELPER = Path(__file__).with_name("cancel-audit-append.py")
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -32,6 +36,13 @@ def cancellation_metrics():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mac-autopilot"))
     from cancel_audit import cancel_metrics
     return cancel_metrics
+
+
+def load_appender():
+    spec = importlib.util.spec_from_file_location("cancel_audit_append", HELPER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class CancelAuditAppendTest(unittest.TestCase):
@@ -69,6 +80,26 @@ class CancelAuditAppendTest(unittest.TestCase):
             actual = read_rows(audit)
             self.assertEqual(cancel_metrics(actual, since_24h, now), expected_24h)
             self.assertEqual(cancel_metrics(actual, since_48h, now), expected_48h)
+
+    def test_prune_failure_keeps_appended_audit_row(self):
+        appender = load_appender()
+        now = "2026-04-01T00:00:00Z"
+        appended = {"when": now, "run_id": "current", "repo": "org/repo"}
+
+        with tempfile.TemporaryDirectory() as directory:
+            audit = Path(directory) / "agent" / "logs" / "actions-run-cancellations.jsonl"
+            audit.parent.mkdir(parents=True)
+            audit.write_text(
+                json.dumps({"when": "2025-12-31T23:59:59Z", "run_id": "expired", "repo": "org/repo"}) + "\n",
+                encoding="utf-8",
+            )
+            errors = StringIO()
+            with patch.object(appender, "prune", side_effect=OSError("prune failed")):
+                with redirect_stderr(errors):
+                    appender.append_and_prune(audit, appended, now)
+
+            self.assertEqual([item["run_id"] for item in read_rows(audit)], ["expired", "current"])
+            self.assertIn("retention failed", errors.getvalue())
 
     def test_concurrent_appends_are_not_lost(self):
         now = "2026-04-01T00:00:00Z"
