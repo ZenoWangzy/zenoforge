@@ -109,7 +109,7 @@ source_snapshot=${ZF_ENGINE_PIN_SOURCE_CONFIG:-$pin_config_root/$old_engine_sha}
 cp -a -- "$source_snapshot/." "$worktree/"
 
 stage_migration_gate() {
-  local release="$worktree/release.json" gate pack_root pack_real='' source_real='' source_root='' target_repo_root='' live_engine_root='' destination destination_real='' destination_real_dir part child stage root_real
+  local release="$worktree/release.json" gate pack_root pack_real='' source_real='' source_root='' target_repo_root='' target_agent_home='' live_engine_root='' destination destination_real='' destination_real_dir part child stage root_real
   local -a destination_parts=()
   root_real=$(readlink -e -- "$worktree") || return 2
   if [[ ! -e "$release" && ! -L "$release" ]]; then return 0; fi
@@ -146,6 +146,13 @@ stage_migration_gate() {
     fi
     if [[ -z "$target_repo_root" ]]; then
       target_repo_root=$(readlink -e -- "$agent_home/checkout" 2>/dev/null || true)
+    fi
+    if [[ -z "$target_repo_root" ]]; then
+      live_engine_root=$(readlink -e -- "$agent_home/engine-live" 2>/dev/null || true)
+      if [[ "$live_engine_root" == */engine-versions/*/engine ]]; then
+        target_agent_home=${live_engine_root%/engine-versions/*/engine}
+        target_repo_root=$(readlink -e -- "$target_agent_home/checkout" 2>/dev/null || true)
+      fi
     fi
     if [[ -n "$target_repo_root" ]]; then
       source_real=$(readlink -e -- "$target_repo_root/$gate" 2>/dev/null || true)

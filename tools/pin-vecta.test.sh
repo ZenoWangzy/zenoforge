@@ -330,6 +330,37 @@ assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
   "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'pin dry run stages the target-only migration gate with the host-state pin call shape'
 
+old_live_dry_agent="$tmp/old-live-dry-agent"
+old_live_dry_state="$old_live_dry_agent/state"
+old_live_dry_engine="$tmp/old-live-dry-engine"
+old_live_engine=$(cd -- "$product_gate_agent/engine-live" && pwd -P)
+mkdir -p "$old_live_dry_state/engine-pin-configs/$old_engine"
+cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$old_live_dry_state/engine-pin-configs/$old_engine/"
+printf '%s\n' "$old_engine" > "$old_live_dry_state/engine-pin"
+ln -s "$old_live_engine" "$old_live_dry_agent/engine-live"
+git clone -q --shared "$engine_repo" "$old_live_dry_engine"
+[[ ! -e "$old_live_dry_agent/checkout" ]] || fail 'old live dry-run fixture unexpectedly has a scratch checkout link'
+if ! PIN_CALLS="$product_gate_calls" PIN_SCOPE_CALLS="$product_gate_scopes" PIN_GH_CALLS="$tmp/gh.calls" \
+  AGENT_HOME="$old_live_dry_agent" ZF_STATE_HOME="$old_live_dry_state" \
+  ZF_ENGINE_PIN_CONFIG_ROOT="$old_live_dry_state/engine-pin-configs" \
+  ZF_ENGINE_PIN_SOURCE_CONFIG="$old_live_dry_state/engine-pin-configs/$old_engine" \
+  ZF_ENGINE_SYNC="$old_live_engine/engine-sync.sh" ZF_LOCAL_CLONE="$old_live_dry_engine" \
+  GH="$tmp/bin/gh" bash "$pin_script" "$new_engine" "$old_live_dry_state/engine-pin-configs/$new_engine" --engine-pin \
+  > "$tmp/product-gate-old-live.out" 2>&1; then
+  cat "$tmp/product-gate-old-live.out" >&2
+  fail 'pin preparation did not recover the migration gate through the old live dry-run context'
+fi
+old_live_gate="$old_live_dry_state/engine-pin-configs/$new_engine/scripts/release/lib-migration-gate.sh"
+[[ -f "$old_live_gate" ]] || fail 'old live dry-run context omitted the target migration gate'
+cmp -s "$product_gate_target/scripts/release/lib-migration-gate.sh" "$old_live_gate" \
+  || fail 'old live dry-run context staged the wrong migration gate'
+[[ "$(cat "$old_live_dry_state/engine-pin")" == "$new_engine" ]] || fail 'scratch pin state was not updated by pin preparation'
+[[ "$(cat "$dry_gate_home/engine-pin")" == "$old_engine" ]] || fail 'old live dry run changed the source host pin'
+[[ ! -e "$dry_gate_home/engine-pin-configs/$new_engine" ]] || fail 'old live dry run published a source host snapshot'
+assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
+  "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
+ok 'pin preparation stages the target-only gate with the old live dry-run call shape'
+
 changed_target=$(setup_target resolved-config)
 changed_agent=$(setup_agent resolved-config)
 changed_calls="$tmp/resolved-config.calls"
