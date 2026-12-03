@@ -1,0 +1,3 @@
+{
+  "engine/lib.d/main-red.sh": ["engine/main-red-log-retention.test.sh"]
+}

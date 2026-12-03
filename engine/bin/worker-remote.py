@@ -22,6 +22,7 @@ RUNTIME_FILES = (
     "bin/luna",
     "bin/luna-capacity.sh",
     "bin/zc", "bin/agent-sandbox-run",
+    "bin/worker_remote_login.py",
     "config.sh",
     "lib.d/codex-mcp.sh",
     "lib.d/worker-remote-handoff.sh",
@@ -35,10 +36,6 @@ SENSITIVE_NAMES = (
     "service-account*", "service_account*", "*.pem", "*.key", "*.p12", "*.pfx",
 )
 STOP_REQUESTED = False
-# One zcode login prompt per host: a pass is cached 15 min (a prompt costs quota); a failure 300 s (bin/worker's bound).
-LOGIN_PROMPT, LOGIN_OK_SECONDS, LOGIN_FAIL_SECONDS = "Reply with exactly: ok", 900, 300
-
-
 def setting_seconds(name, default):
     try:
         value = float(os.environ.get(name, default))
@@ -142,42 +139,29 @@ def validate_backend(backend):
     return backend
 
 
-def run_login_probe(host):
-    # `zcode --version` returns 0 with no login (zcode 0.17.1 has no login-status command), so one prompt proves the
-    # credential: bin/zc's flags and NODE_USE_ENV_PROXY, zcode from PATH like the remote run; the temp --cwd is removed.
-    command = (f'd=$(mktemp -d) || exit 1; NODE_USE_ENV_PROXY=1 timeout 60 zcode --prompt {shlex.quote(LOGIN_PROMPT)} '
-               f'--cwd "$d" --mode "${{ZC_MODE:-yolo}}" --output-format stream-json --no-color; rc=$?; rm -rf -- "$d"; exit $rc')
-    try:
-        result = remote_call(host, command, capture_output=True, text=True,
-                             timeout=60 + connect_timeout_seconds() + 15)
-    except (OSError, subprocess.SubprocessError) as error:
-        return f"ssh:{type(error).__name__}"
-    if result.returncode:
-        return f"rc={result.returncode}"
-    if '"turn.failed"' in result.stdout:
-        return "turn.failed"
-    return "ok" if '"turn.completed"' in result.stdout else "no turn.completed"
+def validate_factory_name(name):
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", name): raise ValueError("factory identity must be a stable name")
+    return name
 
 
-def cached_login_detail(cache):
-    try:
-        stamp, detail = cache.read_text().split(None, 1)
-        lifetime = LOGIN_OK_SECONDS if detail.strip() == "ok" else LOGIN_FAIL_SECONDS
-        return detail.strip() if time.time() - int(stamp) <= lifetime else None
-    except (OSError, ValueError):
-        return None
+def factory_identity():
+    name, configured = os.environ.get("ZF_FACTORY_NAME", ""), os.environ.get("ZF_FACTORY_CONFIG_FILE")
+    if os.environ.get("ZF_WORKER_REMOTE_INNER") == "1": return validate_factory_name(name or "default")
+    registry = Path(configured) if configured else Path(os.environ.get("AGENT_HOME") or os.environ.get("ZF_HOME") or Path.home() / ".zenoforge") / "factories.json"
+    if configured and not registry.is_file(): raise ValueError("factory configuration file is missing")
+    if not registry.is_file() and (name not in {"", "default"} and os.environ.get("ZF_WORKER_REMOTE_INNER") != "1"): raise ValueError("factory identity is not configured")
+    if registry.is_file():
+        try: registered = any(row.get("name") == name for row in json.loads(registry.read_text()).get("factories", []))
+        except (OSError, ValueError, AttributeError, TypeError): raise ValueError("factory registry is invalid") from None
+        if not name or not registered: raise ValueError("factory identity is not registered")
+    return validate_factory_name(name or "default")
 
 
 def probe_zc_login(host):
-    # One prompt per host per window; the cache sits under the scratch root beside bin/worker's zc-runnable facts.
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "runtime/engine/bin")); import worker_remote_login
     scratch = Path(os.environ.get("WORKER_SCRATCH_ROOT", str(Path.home() / ".zenoforge/scratch")))
-    cache = scratch / "tmp" / "zc-login" / host
-    detail = cached_login_detail(cache)
-    if detail is None:
-        detail = run_login_probe(host)
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(f"{int(time.time())} {detail}\n")
-    return None if detail == "ok" else f"zcode login probe failed ({detail})"
+    return worker_remote_login.probe(host, factory_identity(), scratch,
+                                     lambda target: worker_remote_login.run_probe(target, remote_call, connect_timeout_seconds))
 
 
 def probe_backend(host, backend):
@@ -239,21 +223,25 @@ def format_metrics(host, metrics):
 
 
 def command_probe(host, backend="luna"):
+    factory = factory_identity()
     metrics, reason = probe(host, backend=backend)
     if metrics is None or reason:
-        print(f"worker-host: {host} refused: {reason}", file=sys.stderr)
+        print(f"worker-host: {host} refused: {reason} factory={factory}", file=sys.stderr)
         return 1
-    print(f"worker-host: admitted {format_metrics(host, metrics)}", file=sys.stderr)
+    print(f"worker-host: admitted {format_metrics(host, metrics)} factory={factory}", file=sys.stderr)
     return 0
 
 
 def command_choose(backend="luna"):
+    factory = factory_identity()
     validate_backend(backend)
     preferred = os.environ.get("ZF_WORKER_HOST", "").strip()
     if preferred == "local":
+        print(f"worker-host: factory={factory} selected local", file=sys.stderr)
         print("local")
         return 0
     if os.environ.get("LUNA_PRIORITY") == "hotfix" and not preferred:
+        print(f"worker-host: factory={factory} selected local for hotfix priority", file=sys.stderr)
         print("local")
         return 0
     hosts = ([preferred] if preferred else []) + os.environ.get("ZF_WORKER_HOSTS", "").split()
@@ -263,16 +251,16 @@ def command_choose(backend="luna"):
             continue
         seen.add(host)
         if not valid_ssh_alias(host):
-            print(f"worker-host: skipping invalid SSH alias {host!r}", file=sys.stderr)
+            print(f"worker-host: skipping invalid SSH alias {host!r} factory={factory}", file=sys.stderr)
             continue
         metrics, reason = probe(host, backend=backend)
         if metrics is not None and not reason:
-            print(f"worker-host: selected {format_metrics(host, metrics)}", file=sys.stderr)
+            print(f"worker-host: selected {format_metrics(host, metrics)} factory={factory}", file=sys.stderr)
             print(host)
             return 0
-        print(f"worker-host: skipping {host}: {reason}", file=sys.stderr)
+        print(f"worker-host: skipping {host}: {reason} factory={factory}", file=sys.stderr)
     if preferred:
-        print(f"worker-host: no remote candidate admitted; falling back to local", file=sys.stderr)
+        print(f"worker-host: no remote candidate admitted; falling back to local factory={factory}", file=sys.stderr)
     print("local")
     return 0
 
@@ -282,10 +270,12 @@ def validate_key(key):
         raise ValueError("worker key contains characters unsafe for a remote directory")
 
 
-def scope_name(key):
+def scope_name(key, factory="default"):
     validate_key(key)
-    suffix = __import__("hashlib").sha256(key.encode()).hexdigest()[:8]
-    safe = re.sub(r"[^A-Za-z0-9_-]", "-", key)[:100]
+    factory = validate_factory_name(factory)
+    identity = key if factory == "default" else f"{factory}-{key}"
+    suffix = __import__("hashlib").sha256(identity.encode()).hexdigest()[:8]
+    safe = re.sub(r"[^A-Za-z0-9_-]", "-", identity)[:100]
     return f"zf-remote-{safe}-{suffix}"
 
 
@@ -363,8 +353,9 @@ def repository_info(cwd):
     return top, relative, branch, origin_url, head, base_branch, base_ref
 
 
-def make_payload(top, cwd, prompt, schema, key, target, archive_path, backend="luna"):
+def make_payload(top, cwd, prompt, schema, key, target, archive_path, backend="luna", factory="default"):
     _, relative, branch, origin, head, base_branch, base_ref = repository_info(cwd)
+    factory = validate_factory_name(factory)
     engine = Path(__file__).resolve().parent.parent
     temp = archive_path.parent
     bundle = temp / "snapshot.bundle"
@@ -389,6 +380,7 @@ def make_payload(top, cwd, prompt, schema, key, target, archive_path, backend="l
                        check=True, stdout=stream, stderr=subprocess.PIPE)
     manifest = {
         "key": key,
+        "factory": factory,
         "backend": validate_backend(backend), "access": os.environ.get("ZF_AGENT_ACCESS", "read"),
         "branch": branch,
         "base_branch": base_branch or branch,
@@ -403,7 +395,7 @@ def make_payload(top, cwd, prompt, schema, key, target, archive_path, backend="l
         "search": bool(os.environ.get("CODEX_SEARCH")),
         "priority": os.environ.get("LUNA_PRIORITY", "normal"),
         "output_cap_kb": os.environ.get("WORKER_OUTPUT_CAP_KB", "64"),
-        "scope": scope_name(key),
+        "scope": scope_name(key, factory),
     }
     if not re.fullmatch(r"[1-9][0-9]*(?:[KMGTP]i?B?)?", manifest["memory_max"], re.I): raise ValueError("ZF_WORKER_REMOTE_MEMORY_MAX must be a systemd size such as 8G")
     if manifest["access"] not in {"read", "edit", "write"}: raise ValueError("ZF_AGENT_ACCESS must be read, edit or write")
@@ -441,8 +433,11 @@ def make_payload(top, cwd, prompt, schema, key, target, archive_path, backend="l
 def remote_prepare(staging, target):
     staging, target = Path(staging), Path(target)
     job = json.loads((staging / "job.json").read_text())
+    factory = validate_factory_name(job.get("factory", "default"))
     key, branch, base_branch, origin = job["key"], job["branch"], job["base_branch"], job["origin"]
     validate_key(key)
+    if ("factory" in job and job.get("target") != str(target)) or (factory != "default" and target.parent.name != factory):
+        raise ValueError("remote target does not match factory identity")
     target.parent.mkdir(parents=True, exist_ok=True)
     fresh = not (target / ".git").exists()
     if origin:
@@ -513,6 +508,7 @@ def remote_prepare(staging, target):
 def remote_run(staging):
     staging = Path(staging)
     job = json.loads((staging / "job.json").read_text())
+    factory = validate_factory_name(job.get("factory", "default"))
     target = Path(job["target"])
     cwd = target / job["cwd"]
     runtime = staging / "runtime/engine"
@@ -535,6 +531,7 @@ def remote_run(staging):
                 env["PATH"] = str(npm_bin) + os.pathsep + env.get("PATH", "")
     env.update({
         "ZF_ENGINE_DIR": str(runtime),
+        "ZF_FACTORY_NAME": factory,
         "WORKER_SCRATCH_ROOT": str(scratch),
         "ZF_WORKER_HOST": "local",
         "ZF_WORKER_REMOTE_INNER": "1", "ZF_AGENT_ACCESS": job.get("access", "read"),
@@ -683,6 +680,7 @@ def cleanup_remote_staging(host, staging):
 def command_run(host, key, cwd, prompt, schema, backend="luna"):
     validate_key(key)
     validate_backend(backend)
+    factory = factory_identity()
     root = os.environ.get("ZF_WORKER_REMOTE_ROOT", "/srv/zf-workers")
     if not root.startswith("/") or ".." in PurePosixPath(root).parts:
         raise ValueError("ZF_WORKER_REMOTE_ROOT must be an absolute remote path")
@@ -702,18 +700,18 @@ def command_run(host, key, cwd, prompt, schema, backend="luna"):
         (local_out / "remote-refused").write_text(detail + "\n")
         # The choose-side refusals land here through bin/worker's redirect; this run-side probe writes its own line.
         with (local_out / "placement.log").open("a") as placement_log:
-            print(f"worker-host: skipping {host}: {detail}", file=placement_log)
-        print(f"worker-remote: refusing {host}: {detail}", file=sys.stderr)
+            print(f"worker-host: skipping {host}: {detail} factory={factory}", file=placement_log)
+        print(f"worker-remote: refusing {host}: {detail} factory={factory}", file=sys.stderr)
         return 75
-    print(f"worker-remote: admitted {format_metrics(host, metrics)}", flush=True)
+    print(f"worker-remote: admitted {format_metrics(host, metrics)} factory={factory}", flush=True)
     staging_id = uuid.uuid4().hex
     staging = posixpath.join(root.rstrip("/"), ".incoming", staging_id)
-    target = posixpath.join(root.rstrip("/"), key)
+    target = posixpath.join(root.rstrip("/"), key) if factory == "default" else posixpath.join(root.rstrip("/"), factory, key)
     local_staging_script = posixpath.join(staging, "worker-remote.py")
     with tempfile.TemporaryDirectory(prefix="zf-worker-remote-") as temp:
         archive_path = Path(temp) / "payload.tar"
         top = Path(git_output(cwd, "rev-parse", "--show-toplevel").stdout.strip()).resolve()
-        manifest = make_payload(top, cwd, prompt, schema, key, target, archive_path, backend)
+        manifest = make_payload(top, cwd, prompt, schema, key, target, archive_path, backend, factory)
         transfer = (f"umask 077; mkdir -p -- {shlex.quote(staging)}; "
                     f"tar -xf - --no-same-owner --no-same-permissions -C {shlex.quote(staging)}")
         try:
