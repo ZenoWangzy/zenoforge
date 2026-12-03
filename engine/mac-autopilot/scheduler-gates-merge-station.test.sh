@@ -75,7 +75,7 @@ gh() {
   fi
   if [[ "$1" == api && -n "$GH_MOVE_HEAD_PR" && "$(cat "$GH_HEAD_REFRESH_COUNT" 2>/dev/null || true)" == 1 ]]; then
     for request_arg in "$@"; do
-      [[ "$request_arg" == "repos/{owner}/{repo}/pulls/$GH_MOVE_HEAD_PR" ]] || continue
+      [[ "$request_arg" == *"/pulls/$GH_MOVE_HEAD_PR"* ]] || continue
       local updated_head
       updated_head="$(jq -c --argjson n "$GH_MOVE_HEAD_PR" --arg head "$H2" 'map(if .number == $n then .headRefOid=$head else . end)' "$GH_PR_TABLE")"
       printf '%s\n' "$updated_head" > "$GH_PR_TABLE"
