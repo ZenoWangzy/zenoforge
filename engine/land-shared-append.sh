@@ -19,7 +19,7 @@ land_record_shared_append_rebase() { # base shared_files_json conflict_bool conf
   log="$agent_home/logs/shared-append-rebases.jsonl"
   retention="$log.retention"
   (
-    local now when row last_prune tmp
+    local now when row normalized first first_at tmp
     exec 9>"$log.lock" || exit 0
     flock -x 9 || exit 0
     when="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 0
@@ -29,31 +29,47 @@ land_record_shared_append_rebase() { # base shared_files_json conflict_bool conf
         --argjson files "$2" --argjson conflict "$3" --argjson cfiles "$4" '
       {schema: "zf-shared-append-rebase/v1", when: $when, repo: $repo, actor: $actor, base: $base,
        shared_files: $files, conflict: $conflict, conflict_files: $cfiles}')" || exit 0
-    last_prune=''
+    normalized=''
     if [[ -f "$retention" ]]; then
-      IFS= read -r last_prune < "$retention" || true
+      IFS= read -r normalized < "$retention" || true
     fi
-    if [[ "$last_prune" =~ ^[0-9]+$ ]] && ((now >= last_prune && now - last_prune < 3600)); then
-      printf '%s\n' "$row" >> "$log" 2>/dev/null || exit 0
-      exit 0
+    if [[ "$normalized" == v1 ]]; then
+      first_at=''
+      if [[ -f "$log" ]]; then
+        while IFS= read -r first; do
+          first_at="$(jq -nr --arg line "$first" 'try ($line | fromjson | .when | fromdateiso8601) catch -1' 2>/dev/null)" || exit 0
+          [[ "$first_at" =~ ^[0-9]+$ ]] && break
+        done < "$log"
+      fi
+      if [[ ! "$first_at" =~ ^[0-9]+$ ]] || ((first_at >= now - 86400 && first_at <= now)); then
+        printf '%s\n' "$row" >> "$log" 2>/dev/null || exit 0
+        exit 0
+      fi
     fi
     tmp="$(mktemp "$log.XXXXXX")" || exit 0
     trap 'rm -- "$tmp"' EXIT
     if [[ -f "$log" ]]; then
+      set -o pipefail
+      { cat "$log"; printf '%s\n' "$row"; } |
       jq -Rr --argjson now "$now" '
         . as $line
         | (try {ok:true,row:($line | fromjson)} catch {ok:false}) as $parsed
         | if ($parsed.ok | not) or ($parsed.row | type != "object") or (($parsed.row.when // null) | type != "string") then $line
           else
             (try ($parsed.row.when | fromdateiso8601) catch null) as $at
-            | if $at == null or ($at >= ($now - 86400) and $at <= $now) then $line else empty end
+            | if $at == null then "~~~~\t\($line)"
+              elif $at >= ($now - 86400) and $at <= $now then "\($at | strftime("%Y-%m-%dT%H:%M:%SZ"))\t\($line)"
+              else empty
+              end
           end' \
-        "$log" > "$tmp" 2>/dev/null || exit 0
+      | LC_ALL=C sort -t $'\t' -k1,1 \
+      | cut -f2- > "$tmp" 2>/dev/null || exit 0
+    else
+      printf '%s\n' "$row" > "$tmp" || exit 0
     fi
-    printf '%s\n' "$row" >> "$tmp" || exit 0
     mv -f -- "$tmp" "$log" 2>/dev/null || exit 0
     trap - EXIT
-    printf '%s\n' "$now" > "$retention" 2>/dev/null || true
+    printf 'v1\n' > "$retention" 2>/dev/null || true
   ) 2>/dev/null || true
   return 0
 }
