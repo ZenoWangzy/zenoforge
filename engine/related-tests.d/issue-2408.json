@@ -1,0 +1,4 @@
+{
+  "docs/agents/practices.d/issue-2408-main-red-wait-newer.md": ["engine/practices-index.test.mjs"],
+  "engine/related-tests.d/issue-2408.json": ["engine/focused-test-paths.test.mjs"]
+}

@@ -503,6 +503,32 @@ zf_factory_resolve() {
     ZF_FACTORY_HOME AUTOPILOT_PAUSE_FILE ZF_REPO ZF_GH_REPO
 }
 
+zf_factory_checkout() {
+  [[ $# -eq 0 && "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]] || return 2
+  printf '%s/checkout\n' "$ZF_FACTORY_STATE_ROOT"
+}
+
+zf_factory_validate_target_repository() {
+  [[ $# -eq 1 && "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]] || return 2
+  local checkout="$1" origin repository
+  origin="$(git -C "$checkout" remote get-url origin 2>/dev/null)" || {
+    zf_factory_config_error "$ZF_FACTORY_NAME" "target checkout is unavailable for configured repository $ZF_FACTORY_TARGET_REPOSITORY"
+    return 1
+  }
+  case "$origin" in
+    https://github.com/*) repository="${origin#https://github.com/}" ;;
+    https://*@github.com/*) repository="${origin##*@github.com/}" ;;
+    ssh://git@github.com/*) repository="${origin#ssh://git@github.com/}" ;;
+    git@github.com:*) repository="${origin#git@github.com:}" ;;
+    *) repository= ;;
+  esac
+  repository="${repository%.git}"
+  [[ "${repository,,}" == "${ZF_FACTORY_TARGET_REPOSITORY,,}" ]] || {
+    zf_factory_config_error "$ZF_FACTORY_NAME" "target checkout does not match configured repository $ZF_FACTORY_TARGET_REPOSITORY"
+    return 1
+  }
+}
+
 zf_worker_mem_cap() {
   [[ $# -eq 1 && "$1" =~ ^mem_(high|max)$ ]] || return 2
   local config source_file=/dev/stdin

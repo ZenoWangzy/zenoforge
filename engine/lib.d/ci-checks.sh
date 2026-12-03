@@ -160,7 +160,7 @@ ci_flake_state_ensure_unlocked() {
   if known_flakes="$(zf_config_file state/ci-known-flakes.json)"; then
     seed="$(jq -c . "$known_flakes")" || return 1
   else
-    seed="$(jq -c '.hand_loop_breaker.known_flakes // []' "$MODEL_POLICY_DEFAULT")" || return 1
+    seed="$(jq -c '.hand_loop_breaker.known_flakes // []' <<< "$(model_policy_default_json)")" || return 1
   fi
   tmp="$(mktemp "$CI_FLAKE_STATE_FILE.XXXXXX")" || return 1
   if ! jq -n --argjson signatures "$seed" '{version:1,signatures:$signatures,occurrences:[]}' > "$tmp"; then
