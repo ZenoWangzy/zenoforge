@@ -2,7 +2,7 @@
 <!-- adr-header v1 -->
 > **Status:** accepted
 > **Decision:** Before merging a lander, pin, or engine-owned resolved-config change, prepare the PR head's pin from the Zenoforge host-state snapshot and run the candidate build, check and config preflight. A disposable engine clone models candidate-ancestry commits as merged by the PR solely to prepare intended-change rows; publication continues to require actual merged-PR provenance.
-> **Do not:** read, clone, run or write a target repository during pin preparation, publish a pin using dry-run provenance, or substitute a fixed file-set fixture for the prepared commit.
+> **Do not:** clone, run or write a target repository during pin preparation; read target repository files other than the configured migration gate when its host snapshot lacks it; publish a pin using dry-run provenance; or substitute a fixed file-set fixture for the prepared commit.
 > **Rejected:** Running candidate or live target landers during pin preparation, because each target checks its own pin on its own side.
 > **Consequences:** The lane refuses with the pin's changed files and the preflight message when preparation fails. A candidate behind engine main, or a main ref that moves during checking, must be checked again; the lane requests an update to a stale PR branch. Preparing and checking the pin adds work only for affected PRs.
 > **Terms:** engine pin, intended changes, merge lane, host-state snapshot
