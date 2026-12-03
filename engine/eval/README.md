@@ -50,6 +50,7 @@ node engine/eval/run-eval.mjs --compare fresh-agent-baseline fresh-agent-rerun
 node engine/eval/run-eval.mjs --stage review --case zf-4181,zf-4026 --runs 1 --concurrency 3 --label fix-wip
 node engine/eval/run-eval.mjs --stage review --runs 2 --concurrency 3 --resume --label fix-wip
 node engine/eval/run-eval.mjs --stage review --label reviewer-baseline
+node engine/eval/compare-review-prompts.mjs /path/to/base-review-prompt.md /path/to/candidate-review-prompt.md
 
 # Check corpus test discrimination without any models: broken base red, fix green.
 node engine/eval/run-eval.mjs --stage implement --verify-gold --runs 1 --label gold-check
@@ -72,6 +73,14 @@ gate, which is what bounds actual machine load. `--resume` continues an
 existing label: finished case/runs are kept exactly as recorded (never rerun
 or rewritten) and only missing ones run, appending to `results.json`. Use it
 after an interrupted run, e.g. a WSL restart.
+
+`compare-review-prompts.mjs` evaluates both supplied static review-prompt
+prefixes against the full review suite, three runs per case. Each file contains
+the code-review skill and review contract text; the runner appends the same
+case-specific context to both. It prints train and holdout recall and
+false-block rates, then groups candidate train misses and false blocks by
+finding class and file extension. It exits non-zero if holdout recall drops or
+false-block rate rises, or holdout metrics are incomplete.
 
 `--lesson-fragment <path>` adds that text to every task prompt for the label.
 The run records the fragment and case-set hashes, and `--resume` refuses a
