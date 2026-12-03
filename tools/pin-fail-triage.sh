@@ -7,14 +7,14 @@ control() (
   local engine=$1 target=$2 engine_sha=$3 head_sha=$4 pin=$1/tools/pin-vecta.sh
   local agent_home=${AGENT_HOME:-${ZF_HOME:-}} state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state} live_engine_sync
   local engine_repo=${ZF_LOCAL_CLONE:-$engine} target_copy target_remote worktree out_root steps scratch build_status check_status
-  local pin_engine_sync old_engine_sha
+  local pin_engine_sync old_engine_sha requested_engine_selection
   local -a version_dirs
   [[ -n $agent_home ]] || return 2
   engine_repo=$(git -C "$engine_repo" rev-parse --show-toplevel 2>/dev/null) || return 2
   live_engine_sync=${ZF_ENGINE_SYNC:-$agent_home/engine-live/engine-sync.sh}
   [[ $live_engine_sync == */* ]] || live_engine_sync=$(command -v -- "$live_engine_sync") || return 2
   [[ -f $live_engine_sync ]] || return 2
-  pin_engine_sync=$live_engine_sync old_engine_sha=$engine_sha
+  pin_engine_sync=$live_engine_sync old_engine_sha=$engine_sha requested_engine_selection=$engine_sha
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/pin-fail-control.XXXXXXXX") || return 2
   target_copy=$scratch/target worktree=$scratch/worktree out_root=$scratch/out steps=$scratch/steps.sh
   cleanup() {

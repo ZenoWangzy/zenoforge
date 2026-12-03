@@ -159,12 +159,14 @@ canary() {
 }
 
 slow_tick() {
+  local tick_at
+  tick_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   canary tick-begin
   if [[ -n "${1:-}" ]]; then
-    printf '[2026-11-02T00:00:00Z] %s\n' "$1" >> "$CF_RUNTIME/scheduler.log"
+    printf '[%s] %s\n' "$tick_at" "$1" >> "$CF_RUNTIME/scheduler.log"
     printf '%s\n' "$1" >> "$CF_RUNTIME/loop.out"
   fi
-  printf '[2026-11-02T00:00:01Z] tick done units=0\n' >> "$CF_RUNTIME/scheduler.log"
+  printf '[%s] tick done units=0\n' "$tick_at" >> "$CF_RUNTIME/scheduler.log"
   canary tick-complete
 }
 
