@@ -330,7 +330,7 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
       return 1
     fi
   fi
-  (( runs < ${LUNA_MIN:-2} && reserved_avail >= 2048 )) && return 0
+  (( runs < ${LUNA_MIN:-2} && reserved_avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )) && return 0
   # Aging skips only the CPU target; memory pressure, availability, and the run cap still apply.
   (( age >= ${LUNA_AGE_ADMIT_SECONDS:-1200} && runs < cap && full < 10 && reserved_avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )) && return 0
   if ! (( runs < cap && full < 10 && reserved_avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )); then

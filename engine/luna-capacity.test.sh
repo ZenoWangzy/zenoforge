@@ -91,6 +91,16 @@ else
 fi
 printf '%s\n' "$((now - 601))" > "$shed_file"
 LUNA_MIN=1 LUNA_WORKER_PEAK_MB=1200
+printf 'MemAvailable: 4403200 kB\n' > "$root/proc/meminfo"
+if box_has_room 0 luna; then
+  printf 'FAIL the minimum-worker shortcut respects the reserved admission floor: admitted\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'effective 3100MB'* ]]; then
+  printf 'PASS the minimum-worker shortcut respects the reserved admission floor\n'
+else
+  printf 'FAIL the minimum-worker shortcut refusal names reserved availability: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
 
 make_scopes
 if box_has_room; then
