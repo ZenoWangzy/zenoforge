@@ -80,11 +80,11 @@ export const lessonLints = [
           /^[\t ]*(?:sudo[\t ]+)?install -d -o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config"/m,
         ],
         ignoreHeredocBodies: true,
+        rejectRunnerConfigMutations: true,
         forbid: [
           /^[\t ]*(?:export[\t ]+)?CI_RUNNER_LABELS[\t ]*=/m,
           /(?:^|[;\n])[\t ]*(?:export[\t ]+)?runner_labels="[^$\"]*"/,
           /(?:^|[;\n])[\t ]*(?:sudo[\t ]+)?install -d (?!-o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config")[^\n]*\.config/,
-          /(?:^|[;\n])[\t ]*(?:sudo[\t ]+)?(?:mkdir|chown|chgrp)\b[^\n]*\.config/,
         ],
       },
     },
@@ -475,12 +475,33 @@ function stripShellHeredocBodies(source) {
       return '';
     }
     if (/^[\t ]*#/.test(line)) return line;
-    for (const match of line.matchAll(/<<(?!<)(-?)[\t ]*(['"]?)([A-Za-z_][A-Za-z0-9_.-]*)\2/g)) {
+    for (const match of line.matchAll(/<<(?!<)(-?)[\t ]*(['"]?)([A-Za-z0-9_][A-Za-z0-9_.-]*)\2/g)) {
       if (match.index > 0 && line[match.index - 1] === '<') continue;
       pending.push({ delimiter: match[3], stripTabs: match[1] === '-' });
     }
     return line;
   }).join('\n');
+}
+
+const referencesShellVariable = (source, name) => new RegExp(`\\$\\{?${name}\\}?`).test(source);
+function hasRunnerConfigMutation(source) {
+  const configVariables = new Set();
+  for (const statement of source.split(/[\r\n;]/)) {
+    if (/^[\t ]*#/.test(statement)) continue;
+    const assignment = /^\s*(?:local\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(statement);
+    if (assignment) {
+      const [, name, value] = assignment;
+      const configPath = (value.includes('runner_home') && value.includes('.config'))
+        || [...configVariables].some((alias) => referencesShellVariable(value, alias));
+      if (configPath) configVariables.add(name);
+      else configVariables.delete(name);
+    }
+    const aliasPath = [...configVariables].some((alias) => referencesShellVariable(statement, alias));
+    const mutates = /\b(?:mkdir|chown|chgrp)\b/.test(statement)
+      || (/\binstall[\t ]+-d\b/.test(statement) && aliasPath);
+    if (mutates && ((statement.includes('runner_home') && statement.includes('.config')) || aliasPath)) return true;
+  }
+  return false;
 }
 
 export function inspectLintSources(lint, readSource) {
@@ -494,6 +515,9 @@ export function inspectLintSources(lint, readSource) {
       continue;
     }
     if (rules.ignoreHeredocBodies) source = stripShellHeredocBodies(source);
+    if (rules.rejectRunnerConfigMutations && hasRunnerConfigMutation(source)) {
+      missing.push(`${file} changes runner config ownership or creation outside the safe install`);
+    }
     for (const pattern of rules.require ?? []) {
       if (!pattern.test(source)) missing.push(`${file} no longer matches ${pattern}`);
     }
