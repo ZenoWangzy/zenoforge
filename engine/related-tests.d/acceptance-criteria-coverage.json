@@ -22,7 +22,8 @@
     "engine/run-triage-batch.test.sh"
   ],
   "engine/mac-autopilot/scheduler.d/intake.sh": [
-    "engine/mac-autopilot/intake-task-untrusted.test.sh"
+    "engine/mac-autopilot/intake-task-untrusted.test.sh",
+    "engine/mac-autopilot/escape-suite-self-check.test.sh"
   ],
   "engine/mac-autopilot/scheduler.d/self-check.sh": [
     "engine/mac-autopilot/escape-suite-self-check.test.sh",

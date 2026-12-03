@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+from datetime import datetime
 
 codex_root, claude_root, clone_root, units_path = sys.argv[1:]
 
@@ -76,6 +77,11 @@ with open(units_path, "w", encoding="utf-8") as output:
         {"id": "unit-2", "review_findings": [{"at": "2026-12-01T10:05:00Z", "findings": [
         {"id": "F1", "class": "scope", "status": "open"},
         {"id": "F3", "class": "scope", "status": "open"}]}]}]}, output)
+
+mtime = datetime.fromisoformat("2026-12-01T11:00:00+00:00").timestamp()
+for root in (codex_root, project):
+    for name in os.listdir(root):
+        os.utime(os.path.join(root, name), (mtime, mtime))
 PY
 
 before="$(find "$fixture" -type f -exec sha256sum {} + | sort)"
@@ -104,5 +110,100 @@ if python3 "$script_dir/skill_reads.py" --days 7 --until 2026-12-01T12:00:00Z \
   exit 1
 fi
 grep -Fq 'pattern found no known read' "$control_error"
+
+python3 - "$script_dir" "$fixture/metadata" <<'PY'
+import builtins
+import io
+import json
+import os
+import sys
+from collections import Counter
+from contextlib import redirect_stdout
+from datetime import datetime
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+import skill_reads
+
+root = sys.argv[2]
+codex_root = os.path.join(root, "codex")
+claude_root = os.path.join(root, "claude")
+clone_root = os.path.join(root, "repo")
+project = os.path.join(claude_root, skill_reads.usage_reader._claude_directory_name(clone_root + "/wt-1"))
+since_text, until_text = "2026-11-24T12:00:00Z", "2026-12-01T12:00:00Z"
+since = datetime.fromisoformat(since_text.replace("Z", "+00:00")).timestamp()
+until = datetime.fromisoformat(until_text.replace("Z", "+00:00")).timestamp()
+
+def codex_read(stamp, skill):
+    return {"timestamp": stamp, "type": "item.completed", "item": {
+        "type": "command_execution", "command": "cat " + skill + "/SKILL.md"}}
+
+def claude_read(stamp, skill):
+    return {"timestamp": stamp, "type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Read", "input": {"file_path": skill + "/SKILL.md"}}]}}
+
+def transcript(path, records, mtime):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as output:
+        for record in records:
+            output.write(json.dumps(record) + "\n")
+    os.utime(path, (mtime, mtime))
+    return path
+
+recent_paths = [
+    transcript(os.path.join(codex_root, "2020", "01", "01", "rollout-11111111-2222-3333-4444-555555555555.jsonl"), [
+        {"timestamp": "2020-01-01T00:00:00Z", "type": "session_meta"},
+        codex_read(since_text, "reframe")], since),
+    transcript(os.path.join(codex_root, "2026", "12", "01", "rollout-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl"), [
+        codex_read(until_text, "interrogate"),
+        codex_read("2026-12-01T12:00:01Z", "unslop")], until + 3600),
+    transcript(os.path.join(project, "session-resumed.jsonl"), [
+        claude_read("2020-01-01T00:00:00Z", "unslop"),
+        claude_read(since_text, "tdd")], since),
+    transcript(os.path.join(project, "session-after-until.jsonl"), [
+        claude_read(until_text, "engine/vendor/pstack/skills/blast-radius"),
+        claude_read("2026-12-01T12:00:01Z", "unslop")], until + 3600),
+]
+units_path = os.path.join(root, "units.json")
+with open(units_path, "w", encoding="utf-8") as output:
+    json.dump([], output)
+
+real_open, real_loads = builtins.open, json.loads
+
+def report_reads():
+    reads, decodes = Counter(), []
+    output = io.StringIO()
+
+    def tracked_open(path, *args, **kwargs):
+        if os.fspath(path).endswith(".jsonl"):
+            reads[os.fspath(path)] += 1
+        return real_open(path, *args, **kwargs)
+
+    def tracked_loads(value, *args, **kwargs):
+        decodes.append(value)
+        return real_loads(value, *args, **kwargs)
+
+    args = ["skill_reads.py", "--since", since_text, "--until", until_text,
+            "--codex-sessions", codex_root, "--claude-projects", claude_root,
+            "--clone-root", clone_root, "--units", units_path]
+    with patch.object(sys, "argv", args), redirect_stdout(output), \
+            patch("builtins.open", tracked_open), patch("json.loads", tracked_loads):
+        assert skill_reads.cli() == 0
+    report = json.loads(output.getvalue())
+    assert report["skills"] == {"interrogate/SKILL.md": 1, "unslop/SKILL.md": 0,
+                                "reframe/SKILL.md": 1, "tdd/SKILL.md": 1,
+                                "engine/vendor/pstack/skills/blast-radius/SKILL.md": 1}, report
+    assert reads == Counter({path: 1 for path in recent_paths}), reads
+    assert len(decodes) == 9, len(decodes)
+    return reads, decodes
+
+baseline = report_reads()
+for index in range(50):
+    transcript(os.path.join(codex_root, "2020", "01", "01", f"rollout-{index:08x}-0000-0000-0000-000000000000.jsonl"), [
+        codex_read(until_text, "unslop")], since - 1)
+    transcript(os.path.join(project, f"session-old-{index}.jsonl"), [
+        claude_read(until_text, "unslop")], since - 1)
+assert report_reads() == baseline, "100 untouched old transcripts added content reads or JSON decodes"
+PY
 
 echo 'skill_reads.test.sh: PASS'

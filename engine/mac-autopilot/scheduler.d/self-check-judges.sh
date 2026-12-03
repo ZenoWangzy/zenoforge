@@ -3,11 +3,11 @@ self_check_judges_run() {
   while IFS= read -r -d '' command; do
     printf 'self-check: Judge ticket=#%s command=%s\n' "$ticket" "$command"
     if timeout -k 10 "$timeout_s" bash -c "$command"; then
-      printf 'self-check: Judge passed ticket=#%s command=%s rc=0\n' "$ticket" "$command"
+      printf '\nself-check: Judge passed ticket=#%s command=%s rc=0\n' "$ticket" "$command"
     else
       judge_rc=$?
       rc=1
-      printf 'self-check: Judge red ticket=#%s command=%s rc=%s\n' "$ticket" "$command" "$judge_rc"
+      printf '\nself-check: Judge red ticket=#%s command=%s rc=%s\n' "$ticket" "$command" "$judge_rc"
       (( judge_rc != 124 )) || printf 'self-check: Judge timed out after %ss ticket=#%s command=%s\n' "$timeout_s" "$ticket" "$command"
     fi
   done < <(jq -j '.[] | ., "\u0000"' <<<"$commands")

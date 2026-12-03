@@ -86,7 +86,9 @@ grep -q '^escape-suite: package=packages/fruit test=packages/fruit/tests/tenant-
 grep -q '^risk-review-check: lesson-lints rc=0$' <<<"$green_output" \
   || { printf '%s\n' "$green_output" >&2; echo 'escape-suite-self-check.test.sh: pre-review self-check omitted the deterministic lint result' >&2; exit 1; }
 
-judge_task=$'## Acceptance criteria\n- [ ] The first Judge failure is reported.\n  Judge: printf \'judge fixture output first\\n\'; exit 7\n- [ ] The second Judge still runs.\n  Judge: printf \'judge fixture output second\\n\'; exit 8'
+judge_body=$'## Acceptance criteria\n- [ ] The first Judge failure is reported.\n  Judge: printf \'judge fixture output first\'; exit 7\n- [ ] The second Judge still runs.\n  Judge: printf \'judge fixture output second\\n\'; exit 8'
+judge_json="$(jq -cn --arg body "$judge_body" '{number:2098,title:"Judge issue",body:$body,blockedBy:{nodes:[]}}')"
+judge_task="$(issue_unit_task 2098 "$judge_json" | jqf -r '.task')"
 judge_unit="$(jq -cn --arg task "$judge_task" '{id:"issue-2098",issue:2098,task:$task}')"
 judge_output=''
 judge_rc=0
