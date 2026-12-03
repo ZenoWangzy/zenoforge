@@ -122,6 +122,9 @@ run_rotation_case() {
   write_rotation_config "$max_features" "$features"
   write_live "$sha"
   bash "$SCRIPT_DIR/run-explore.sh" dispatch >/dev/null
+  if [[ -n "${6:-}" ]]; then
+    printf '{}\n' > "$AGENT_HOME/state/explore/$sha/results/$6-attempt-1.json"
+  fi
   before=0
   if [[ -f "$DRIVER_CALLS" ]]; then before="$(wc -l < "$DRIVER_CALLS" | tr -d ' ')"; fi
   export DRIVER_MODE=pass
@@ -135,6 +138,46 @@ print(",".join(features))
 PY
   )"
   check "$name" "$actual" "$expected"
+}
+run_budget_rotation_case() {
+  local budget="$1" max_features="$2" sha expected release=100 state
+  local AGENT_HOME="$test_env_root/$budget-agent" DRIVER_CALLS="$test_env_root/$budget-driver-calls.log"
+  local DRIVER_MODE="pass-$budget" DRIVER_SESSION_ID=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+  local EXPLORE_TEST_DATE EXPLORE_TEST_CLOCK="$test_env_root/$budget-clock"
+  EXPLORE_TEST_DATE="$(command -v date)"
+  local PATH="$test_env_root/budget-clock-bin:$PATH"
+  export AGENT_HOME DRIVER_CALLS DRIVER_MODE DRIVER_SESSION_ID EXPLORE_TEST_DATE EXPLORE_TEST_CLOCK PATH
+  mkdir -p "$AGENT_HOME" "$test_env_root/budget-clock-bin" "$CODEX_HOME/sessions/2026/10/20"
+  cat > "$test_env_root/budget-clock-bin/date" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == +%s ]]; then
+  now="$("$EXPLORE_TEST_DATE" +%s)"
+  offset="$(cat "$EXPLORE_TEST_CLOCK")"
+  printf '%s\n' "$((now + offset))"
+else
+  exec "$EXPLORE_TEST_DATE" "$@"
+fi
+SH
+  chmod +x "$test_env_root/budget-clock-bin/date"
+  jq -cn '{type:"event_msg",payload:{type:"token_count",info:{total_token_usage:{input_tokens:3,cached_input_tokens:0,output_tokens:2,total_tokens:5}}}}' \
+    > "$CODEX_HOME/sessions/2026/10/20/rollout-$DRIVER_SESSION_ID.jsonl"
+  write_exploration_config 3600 4 "$max_features" \
+    '[{"id":"walk-a","title":"A"},{"id":"walk-b","title":"B"},{"id":"walk-c","title":"C"}]'
+  : > "$DRIVER_CALLS"
+  for expected in walk-a walk-b walk-c; do
+    release=$((release + 1))
+    printf -v sha '%040d' "$release"
+    printf '0\n' > "$EXPLORE_TEST_CLOCK"
+    write_live "$sha"
+    bash "$SCRIPT_DIR/run-explore.sh" dispatch >/dev/null
+    bash "$SCRIPT_DIR/run-explore.sh" run "$sha" >/dev/null
+    state="$AGENT_HOME/state/explore/$sha/state.json"
+    check "$budget-limited release $release completes one feature" "$(jq -r .features_done "$state")" 1
+    check "$budget-limited release $release stops at its budget" "$(jq -r .stop "$state")" "budget-$budget"
+    check "$budget-limited release $release advances in map order" "$(tail -n 1 "$DRIVER_CALLS")" "$expected:1"
+  done
+  check "$budget-limited releases attempt all three features once" "$(wc -l < "$DRIVER_CALLS" | tr -d ' ')" 3
 }
 missing_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 write_live "$missing_sha"
@@ -155,17 +198,22 @@ printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwM
 if [[ "$DRIVER_MODE" == slow ]]; then sleep 3; fi
 error_class=TypeError
 if [[ "$DRIVER_MODE" == mismatched && "$ZF_EXPLORATION_ATTEMPT" == 2 ]]; then error_class=TimeoutError; fi
-if [[ "$DRIVER_MODE" == pass ]]; then
-  jq -cn --arg id "$ZF_EXPLORATION_FEATURE_ID" '{feature_id:$id,status:"pass",steps:["open search"]}' > "$ZF_EXPLORATION_RESULT_FILE"
+session_id=
+if [[ "$DRIVER_MODE" == tokens || "$DRIVER_MODE" == pass-tokens ]]; then session_id="$DRIVER_SESSION_ID"; fi
+if [[ "$DRIVER_MODE" == pass || "$DRIVER_MODE" == pass-tokens || "$DRIVER_MODE" == pass-time ]]; then
+  jq -cn --arg id "$ZF_EXPLORATION_FEATURE_ID" --arg session "$session_id" \
+    '{feature_id:$id,status:"pass",steps:["open search"]} + (if $session=="" then {} else {session_id:$session} end)' \
+    > "$ZF_EXPLORATION_RESULT_FILE"
 else
-  session_id=
-  [[ "$DRIVER_MODE" != tokens ]] || session_id="$DRIVER_SESSION_ID"
   jq -cn --arg id "$ZF_EXPLORATION_FEATURE_ID" --arg error "$error_class" --arg session "$session_id" \
     '{feature_id:$id,status:"fail",steps:["open search","submit query"],failing_step_id:"submit-query",error_class:$error,evidence:["screen.png"]} + (if $session=="" then {} else {session_id:$session} end)' \
     > "$ZF_EXPLORATION_RESULT_FILE"
 fi
+if [[ "$DRIVER_MODE" == pass-time ]]; then printf '3600\n' > "$EXPLORE_TEST_CLOCK"; fi
 SH
 chmod +x "$REPO_DIR/driver.sh"
+run_budget_rotation_case tokens 3
+run_budget_rotation_case time 5
 write_rotation_history
 run_rotation_case ffffffffffffffffffffffffffffffffffffffff 2 \
   '[{"id":"feature-a","title":"A"},{"id":"feature-b","title":"B"},{"id":"feature-c","title":"C"},{"id":"feature-d","title":"D"}]' \
@@ -181,7 +229,10 @@ run_rotation_case 7777777777777777777777777777777777777777 2 \
   'equal result times keep map order' 'tie-a,tie-b'
 run_rotation_case 8888888888888888888888888888888888888888 5 \
   '[{"id":"map-second","title":"Second"},{"id":"map-first","title":"First"}]' \
-  'a map that fits the limit keeps map order' 'map-second,map-first'
+  'a map that fits the limit uses least-recently-attempted order' 'map-first,map-second'
+run_rotation_case 8989898989898989898989898989898989898989 5 \
+  '[{"id":"stable-a","title":"A"},{"id":"stable-b","title":"B"},{"id":"stable-c","title":"C"}]' \
+  'an active run ignores its own results and walks each feature once in map order' 'stable-a,stable-b,stable-c' stable-a
 : > "$SYSTEMD_RUN_LOG"
 : > "$DRIVER_CALLS"
 

@@ -1,0 +1,3 @@
+{
+  "engine/lib.d/spend-budget.sh": ["engine/spend-log-retention.test.sh"]
+}

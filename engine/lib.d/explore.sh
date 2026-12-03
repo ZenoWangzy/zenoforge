@@ -27,18 +27,14 @@ explore_state_file() {
 }
 
 explore_order_features() {
-  local features="$1" max_features="$2"
+  local features="$1"
   printf '%s\n' "$features" | python3 -c '
 import json
 import pathlib
 import sys
 
 root = pathlib.Path(sys.argv[1])
-max_features = int(sys.argv[2])
 features = json.load(sys.stdin)
-if len(features) <= max_features:
-    print(json.dumps(features, separators=(",", ":"), ensure_ascii=False))
-    raise SystemExit
 
 positions = {feature["id"]: index for index, feature in enumerate(features)}
 last_explored = {}
@@ -86,7 +82,7 @@ ordered = sorted(
     ),
 )
 print(json.dumps(ordered, separators=(",", ":"), ensure_ascii=False))
-' "$AGENT_HOME/state/explore" "$max_features"
+' "$AGENT_HOME/state/explore"
 }
 
 explore_state_update() {
@@ -154,7 +150,6 @@ explore_config_load() {
   EXPLORE_WALL_SECONDS="$(jq -r '.budget.wall_seconds // 3600' "$config")"
   EXPLORE_MAX_TOKENS="$(jq -r '.budget.max_tokens // 1500000' "$config")"
   EXPLORE_MAX_FEATURES="$(jq -r '.budget.max_features // 70' "$config")"
-  EXPLORE_FEATURES_JSON="$(explore_order_features "$EXPLORE_FEATURES_JSON" "$EXPLORE_MAX_FEATURES")"
   EXPLORE_DRIVER_TIMEOUT="$(jq -r '.driver.timeout_s' "$config")"
   EXPLORE_EVIDENCE_REL="$(jq -r '.driver.evidence_dir' "$config")"
   mapfile -t EXPLORE_DRIVER_ARGV < <(jq -r '.driver.argv[]' "$config")
@@ -547,6 +542,8 @@ explore_run_release() {
     explore_log "explore: skipped release=${sha:0:12} reason=config-changed"
     return 0
   fi
+  EXPLORE_SELECTED_FEATURES="$(explore_order_features "$EXPLORE_FEATURES_JSON" |
+    jq -c --argjson max "$EXPLORE_MAX_FEATURES" '.[:$max]')"
   total="$EXPLORE_SELECTED_COUNT"
   start_epoch="$(explore_state_started_at_epoch "$sha")"
   [[ "$start_epoch" =~ ^[0-9]+$ ]] || start_epoch="$(date +%s)"
