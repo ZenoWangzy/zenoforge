@@ -74,12 +74,13 @@ existing label: finished case/runs are kept exactly as recorded (never rerun
 or rewritten) and only missing ones run, appending to `results.json`. Use it
 after an interrupted run, e.g. a WSL restart.
 
-`compare-review-prompts.mjs` evaluates both supplied code-review skill prompt
-files against the full review suite, three runs per case. It prints train and
-holdout recall and false-block rates, then groups candidate train misses and
-false blocks by finding class and file extension. It exits non-zero unless
-holdout recall increases without a higher false-block rate. The formal review
-contract remains the same in both runs.
+`compare-review-prompts.mjs` evaluates both supplied static review-prompt
+prefixes against the full review suite, three runs per case. Each file contains
+the code-review skill and review contract text; the runner appends the same
+case-specific context to both. It prints train and holdout recall and
+false-block rates, then groups candidate train misses and false blocks by
+finding class and file extension. It exits non-zero if holdout recall drops or
+false-block rate rises, or holdout metrics are incomplete.
 
 `--lesson-fragment <path>` adds that text to every task prompt for the label.
 The run records the fragment and case-set hashes, and `--resume` refuses a

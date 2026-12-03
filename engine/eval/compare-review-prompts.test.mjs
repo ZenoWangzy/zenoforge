@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { compareReviewPromptResults, clusterTrainFailures } from './compare-review-prompts.mjs';
 import { renderPrompt } from './run-eval.mjs';
 
@@ -36,6 +36,11 @@ test('a holdout recall gain is rejected when false-block rate rises', () => {
   assert.equal(comparison.better, false);
 });
 
+test('equal holdout metrics meet the no-regression threshold', () => {
+  const result = rows({ 'train-defect': 'missed', 'train-clean': 'clean', 'holdout-defect': 'caught', 'holdout-clean': 'clean' });
+  assert.equal(compareReviewPromptResults(result, result, caseSet).better, true);
+});
+
 test('three train misses form two clusters by finding class and file kind', () => {
   const dir = mkdtempSync(join(tmpdir(), 'review-prompt-clusters-'));
   const cases = [
@@ -60,15 +65,17 @@ test('three train misses form two clusters by finding class and file kind', () =
   }
 });
 
-test('review evaluation can load a supplied prompt version', () => {
+test('review evaluation can load a supplied full static prompt prefix', () => {
   const dir = mkdtempSync(join(tmpdir(), 'review-prompt-version-'));
   const promptFile = join(dir, 'candidate.md');
   const previous = process.env.ZF_REVIEW_PROMPT_FILE;
+  const reviewContract = readFileSync(resolve('engine/prompts/review-contract.md'), 'utf8');
   try {
-    writeFileSync(promptFile, 'candidate review skill version');
+    writeFileSync(promptFile, 'candidate full review prompt prefix');
     process.env.ZF_REVIEW_PROMPT_FILE = promptFile;
     const rendered = renderPrompt('review', { baseSha: 'base', issue: { number: 1 } }, { worktree: 'fixture' });
-    assert.match(rendered, /candidate review skill version/);
+    assert.ok(rendered.startsWith('candidate full review prompt prefix'));
+    assert.equal(rendered.includes(reviewContract), false);
   } finally {
     if (previous === undefined) delete process.env.ZF_REVIEW_PROMPT_FILE;
     else process.env.ZF_REVIEW_PROMPT_FILE = previous;

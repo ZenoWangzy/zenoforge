@@ -37,15 +37,19 @@ export function compareReviewPromptResults(baselineRows, candidateRows, cases) {
   }]));
   const before = splits.holdout.baseline;
   const after = splits.holdout.candidate;
-  let reason = 'candidate improves holdout recall without increasing false-block rate';
+  let better = true;
+  let reason = 'holdout recall did not drop and false-block rate did not rise';
   if (before.recall === null || after.recall === null || before.falseBlockRate === null || after.falseBlockRate === null) {
+    better = false;
     reason = 'holdout results are incomplete';
-  } else if (after.recall <= before.recall) {
-    reason = 'holdout recall did not gain';
+  } else if (after.recall < before.recall) {
+    better = false;
+    reason = 'holdout recall dropped';
   } else if (after.falseBlockRate > before.falseBlockRate) {
+    better = false;
     reason = 'holdout false-block rate rose';
   }
-  return { splits, better: reason === 'candidate improves holdout recall without increasing false-block rate', reason };
+  return { splits, better, reason };
 }
 
 function blocker(finding) {
