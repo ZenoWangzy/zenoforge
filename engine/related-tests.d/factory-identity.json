@@ -1,0 +1,12 @@
+{
+  "GLOSSARY.md": ["engine/config.test.sh", "engine/factory/launch.test.sh", "engine/factory/feeder.test.sh"],
+  "docs/architecture.md": ["engine/config.test.sh", "engine/factory/launch.test.sh", "engine/factory/feeder.test.sh", "engine/practices-index.test.mjs"],
+  "docs/enforced-rules.md": ["engine/practices-index.test.mjs"],
+  "docs/agents/practices.d/issue-2210-factory-identity.md": ["engine/practices-index.test.mjs"],
+  "engine/related-tests.d/factory-identity.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/config.sh": ["engine/config.test.sh"],
+  "engine/factory/common.md": ["engine/config.test.sh", "engine/factory/launch.test.sh", "engine/factory/feeder.test.sh"],
+  "engine/factory/feeder.sh": ["engine/factory/feeder.test.sh"],
+  "engine/factory/launch.sh": ["engine/factory/launch.test.sh"],
+  "engine/mac-autopilot/runtime-env.sh": ["engine/config.test.sh", "engine/factory/launch.test.sh", "engine/factory/feeder.test.sh"]
+}

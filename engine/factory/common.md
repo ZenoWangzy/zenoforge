@@ -8,6 +8,17 @@
 
 pipeline（`engine/*` 加 `docs/agents/issue-pipeline.md`）是唯一、持久的系统。`.scratch` 里的工具是临时的，不要在 `.scratch` 里实现任何机制。
 
+Factory configuration is host-owned in `$AGENT_HOME/factories.json`, with `schema_version: 1` and a `factories` array. Select exactly one record by `ZF_FACTORY_NAME`. Each record contains:
+
+- `name`: 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit.
+- `target_repository`: GitHub `owner/repository` for the target checkout.
+- `issue_tracker`: `{ "provider": "github", "repository": "ZenoWangzy/zenoforge" }`.
+- `engine_selector`: `stable`, `candidate` or a full lowercase engine SHA.
+- `state_root`: a unique absolute host-state directory.
+- `control_record`: a path beneath that state root.
+
+A configured registry requires an explicit name and refuses missing, duplicate or malformed records with the factory name in the reason. Configured launch also refuses a checkout or existing worker worktree whose GitHub origin does not match its selected target repository. Without a registry, the single-factory `default` keeps its existing paths. The resolver carries selected values into child processes, and launch and feeder logs include the selected name.
+
 ## 开工
 - 先读 issue 正文：`gh issue view <N> --json body,title,comments`。
 - 先核实问题：在你的 worktree 上（基于当前 origin/main）确认问题仍然存在。已经修好的部分，或者前提不成立的部分，不要改，在报告里写“不适用”，并附 path:line 证据。
