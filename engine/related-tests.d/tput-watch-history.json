@@ -1,0 +1,4 @@
+{
+  "engine/bin/tput-watch-history.py": ["engine/tput-watch-release-unit.test.sh"],
+  "engine/related-tests.d/tput-watch-history.json": ["engine/focused-test-paths.test.mjs"]
+}
