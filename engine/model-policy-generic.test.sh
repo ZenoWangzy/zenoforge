@@ -29,17 +29,14 @@ output="$(ZF_PACK_DIR= AGENT_HOME="$test_env_root/no-pack-agent" bash -c '
 ' _ "$engine" 2>&1)" || fail "no-pack default: $output"
 [[ "$output" == ok ]] || fail "no-pack default printed: $output"
 
-# A template the running engine refuses (a tick outlives the checkout fast-forward that publishes a newer one) must not stop
-# lib.sh: the engine's own default stands in, one greppable line says so, the live policy is never written, and the strict
-# publishing path still refuses.
 t="$test_env_root/template-fallback"
-mkdir -p "$t/cfg" "$t/agent"
+mkdir -p "$t/target/.zenoforge" "$t/agent"
 engine_default="$engine/model-policy.default.json"
-refused="$t/cfg/model-policy.default.json"
-jq '.roles.work.provider = "bogus"' "$engine_default" > "$refused"
+refused="$t/target/.zenoforge/model-policy.default.json"
+jq '.schema_version -= 1 | .forbidden += ["legacy-only"] | .allow_roles |= with_entries(.value |= (. - ["review", "unit-review-fallback"]))' "$engine_default" > "$refused"
 refused_line="model-policy-template-refused file=$refused using=engine-default"
-load() { # load <agent home> <engine dir> [config root]: print the resolved default, then the work identity
-  AGENT_HOME="$1" ZF_CONFIG_ROOT="${3:-$t/cfg}" bash -c 'source "$1/lib.sh" && printf "%s\n%s\n" "$MODEL_POLICY_DEFAULT" "$(model_policy identity work)"' _ "$2"
+load() {
+  AGENT_HOME="$1" ZF_CONFIG_ROOT="${3:-$t/target/.zenoforge}" bash -c 'source "$1/lib.sh" && identity="$(model_policy identity work)" && printf "%s\n%s\n" "$MODEL_POLICY_DEFAULT" "$identity"' _ "$2"
 }
 live="$t/agent/model-policy.json"
 jq -S . "$engine_default" > "$live"
@@ -47,21 +44,27 @@ live_sum="$(cksum < "$live")"
 out="$(load "$t/agent" "$engine" 2>"$t/err")" || fail "refused template: lib.sh did not load: $(cat "$t/err")"
 [[ "$(sed -n 1p <<< "$out")" == "$engine_default" ]] || fail "refused template: default is $(sed -n 1p <<< "$out")"
 [[ "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" ]] || fail "refused template: work identity $(sed -n 2p <<< "$out")"
-[[ "$(grep -c '^model-policy-template-refused ' "$t/err")" == 1 ]] && grep -qxF "$refused_line" "$t/err" || fail "refused template: stderr line: $(cat "$t/err")"
+! grep -q '^model-policy-\(template\|live\)-refused ' "$t/err" || fail "stale target template was read: $(cat "$t/err")"
 [[ "$(cksum < "$live")" == "$live_sum" ]] || fail 'refused template: live policy bytes changed'
-# One inbox alert per template content, not one per load.
-load "$t/agent" "$engine" >/dev/null 2>&1 || fail 'refused template: second load failed'
-[[ "$(grep -c ' model-policy-template-refused file=' "$t/agent/supervisor-inbox")" == 1 ]] || fail 'refused template: alert was not once per content'
+load "$t/agent" "$engine" >"$t/out" 2>"$t/err" || fail 'stale target template: second load failed'
+! grep -q '^model-policy-\(template\|live\)-refused ' "$t/err" || fail "stale target template was read on reload: $(cat "$t/err")"
 
 rm -rf "$t/empty"; mkdir -p "$t/empty"
 load "$t/empty" "$engine" >/dev/null 2>&1 || fail 'refused template: missing host overlay blocked the engine default'
 [[ ! -e "$t/empty/model-policy.json" ]] || fail 'refused template: a missing live policy was seeded from the engine default'
 
-# A valid template is used unchanged, with no line.
+stale_live="$t/stale-live"; rm -rf "$stale_live"; mkdir -p "$stale_live"
+jq '.schema_version -= 1 | .forbidden = ["legacy-only"] | .roles.work.model = "gpt-6.1-terra"' "$engine_default" > "$stale_live/model-policy.json"
+stale_live_sum="$(cksum < "$stale_live/model-policy.json")"
+out="$(load "$stale_live" "$engine" 2>"$t/err")" || fail "stale live policy: $(cat "$t/err")"
+[[ "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" ]] || fail "stale live policy used old identity: $out"
+! grep -q '^model-policy-\(template\|live\)-refused ' "$t/err" || fail "stale live policy logged a refusal: $(cat "$t/err")"
+[[ "$(cksum < "$stale_live/model-policy.json")" == "$stale_live_sum" ]] || fail 'stale live policy bytes changed'
+
 valid="$t/cfg-valid"; mkdir -p "$valid"
 jq '.switches["roadmap-order"] = (.switches["roadmap-order"] | not)' "$engine_default" > "$valid/model-policy.default.json"
 out="$(AGENT_HOME="$t/agent" ZF_CONFIG_ROOT="$valid" bash -c 'source "$1/lib.sh" && printf "%s" "$MODEL_POLICY_DEFAULT"' _ "$engine" 2>"$t/err")" || fail "valid template: $(cat "$t/err")"
-[[ "$out" == "$valid/model-policy.default.json" ]] && ! grep -q 'model-policy-template-refused' "$t/err" || fail 'valid template was replaced or announced'
+[[ "$out" == "$engine_default" ]] && ! grep -q 'model-policy-.*-refused' "$t/err" || fail 'target template changed the factory default'
 
 # Engine default also broken: the hard failure stays.
 copy_agent_library "$t/broken-engine"
@@ -69,7 +72,6 @@ printf '{}\n' > "$t/broken-engine/model-policy.default.json"
 if load "$t/agent" "$t/broken-engine" >"$t/out" 2>"$t/err"; then fail 'broken engine default: lib.sh loaded'; fi
 grep -q 'cannot resolve the work role' "$t/err" && ! grep -q 'model-policy-template-refused' "$t/err" || fail "broken engine default: $(cat "$t/err")"
 
-# The strict publishing path refuses the same template and leaves the live file alone.
 repo="$t/repo"; mkdir -p "$repo/engine" "$repo/.zenoforge"; git init -q -b main "$repo"
 git -C "$repo" config user.name t; git -C "$repo" config user.email t@example.invalid
 cp "$refused" "$repo/.zenoforge/model-policy.default.json"; cp "$refused" "$repo/engine/model-policy.default.json"
@@ -80,36 +82,28 @@ if AGENT_HOME="$t/agent" ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_PACK_DIR
 [[ "$(cksum < "$live")" == "$live_sum" ]] || fail 'apply with a refused template changed the live policy'
 ! grep -q 'model-policy-template-refused' "$t/err" || fail 'apply used the fallback'
 
-# The scheduler sources only lib.d/model-policy.sh (no supervisor-inbox.sh): the same fallback and alert work there.
 rm -rf "$t/sched-agent"; mkdir -p "$t/sched-agent"
 sched_out="$(AGENT_HOME="$t/sched-agent" MODEL_POLICY_DEFAULT="$refused" bash -c 'source "$1/lib.d/model-policy.sh"; source "$1/lib.d/model-policy-fallback.sh"; model_policy_default_fallback "$1/model-policy.default.json"; printf "%s" "$MODEL_POLICY_DEFAULT"' _ "$engine" 2>"$t/err")" || fail "scheduler fallback: $(cat "$t/err")"
 [[ "$sched_out" == "$engine_default" ]] && grep -qxF "$refused_line" "$t/err" && grep -q ' model-policy-template-refused file=' "$t/sched-agent/supervisor-inbox" || fail "scheduler fallback: $sched_out $(cat "$t/err")"
 
-# Template and live both refused (an older engine that outlives apply): the engine default is the effective policy, read-only.
-live_line="model-policy-live-refused file=$t/agent/model-policy.json using=engine-default"
 both="$t/both"; rm -rf "$both"; mkdir -p "$both"
 jq '.roles.work.provider = "bogus"' "$engine_default" > "$both/model-policy.json"
 both_sum="$(cksum < "$both/model-policy.json")"
-out="$(load "$both" "$engine" 2>"$t/err")" || fail "both refused: lib.sh did not load: $(cat "$t/err")"
-[[ "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" ]] || fail "both refused: work identity $(sed -n 2p <<< "$out")"
-[[ "$(grep -c '^model-policy-live-refused ' "$t/err")" == 1 ]] && grep -qxF "model-policy-live-refused file=$both/model-policy.json using=engine-default" "$t/err" || fail "both refused: stderr: $(cat "$t/err")"
+if load "$both" "$engine" >"$t/out" 2>"$t/err"; then fail 'invalid live policy was ignored'; fi
 [[ "$(cksum < "$both/model-policy.json")" == "$both_sum" ]] || fail 'both refused: live bytes changed'
-load "$both" "$engine" >/dev/null 2>&1 || fail 'both refused: second load failed'
-[[ "$(grep -c ' model-policy-live-refused file=' "$both/supervisor-inbox")" == 1 ]] || fail 'both refused: live alert was not once per content'
+grep -q 'persistent policy is invalid' "$t/err" || fail "invalid live policy did not fail closed: $(cat "$t/err")"
 jq '.roles.work.provider = "bogus2"' "$engine_default" > "$both/model-policy.json"
-load "$both" "$engine" >/dev/null 2>&1 || fail 'both refused: changed live content failed'
-[[ "$(grep -c ' model-policy-live-refused file=' "$both/supervisor-inbox")" == 2 ]] || fail 'both refused: new live content was not alerted'
+if load "$both" "$engine" >"$t/out" 2>"$t/err"; then fail 'changed invalid live policy was ignored'; fi
+grep -q 'persistent policy is invalid' "$t/err" || fail "changed invalid live policy did not fail closed: $(cat "$t/err")"
 
-# A refused live file under a valid template still fails hard, with no line.
-if load "$both" "$engine" "$valid" >"$t/out" 2>"$t/err"; then fail 'refused live with a valid template loaded'; fi
-! grep -q 'model-policy-.*-refused' "$t/err" || fail "refused live with a valid template used a fallback: $(cat "$t/err")"
+if load "$both" "$engine" "$valid" >"$t/out" 2>"$t/err"; then fail 'target config caused invalid live policy to be ignored'; fi
+grep -q 'persistent policy is invalid' "$t/err" || fail "invalid live policy did not fail closed with target config present: $(cat "$t/err")"
 
 hi="$t/hi"; rm -rf "$hi"; mkdir -p "$hi"
 jq '.schema_version += 1' "$engine_default" > "$hi/model-policy.json"; hi_sum="$(cksum < "$hi/model-policy.json")"
 out="$(load "$hi" "$engine" 2>"$t/err")" || fail "newer live: $(cat "$t/err")"
 [[ "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" && "$(cksum < "$hi/model-policy.json")" == "$hi_sum" ]] && ! grep -q '^model-policy-live-refused ' "$t/err" || fail "newer live: $(cat "$t/err")"
 
-# Reverse direction: an engine whose validator tightened meets a template behind it (the live view takes its extra keys from the engine default, so live stays valid).
 copy_agent_library "$t/tight-engine"
 sed -i 's|\.schema_version == \$canonical\[0\]\.schema_version$|& and has("tightened")|' "$t/tight-engine/lib.d/model-policy.sh"
 grep -q 'has("tightened")' "$t/tight-engine/lib.d/model-policy.sh" || fail 'tightened validator fixture did not apply'
@@ -118,6 +112,6 @@ tight="$t/tight"; rm -rf "$tight"; mkdir -p "$tight"; jq -S . "$engine_default" 
 mkdir -p "$t/cfg-old"; cp "$engine_default" "$t/cfg-old/model-policy.default.json"
 out="$(load "$tight" "$t/tight-engine" "$t/cfg-old" 2>"$t/err")" || fail "tightened engine: $(cat "$t/err")"
 [[ "$(sed -n 1p <<< "$out")" == "$t/tight-engine/model-policy.default.json" && "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" ]] \
-  && grep -q '^model-policy-template-refused ' "$t/err" && ! grep -q '^model-policy-live-refused ' "$t/err" || fail "tightened engine: $out $(cat "$t/err")"
+  && ! grep -q '^model-policy-\(template\|live\)-refused ' "$t/err" || fail "tightened engine: $out $(cat "$t/err")"
 
 echo 'PASS model-policy default: pack policy with the default pack dir, generic policy without a pack'

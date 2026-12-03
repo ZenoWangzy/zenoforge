@@ -128,7 +128,7 @@ explore_config_load() {
     if ! jq -e '.driver | type=="object" and has("argv")' "$config" >/dev/null 2>&1; then EXPLORE_SKIP_REASON=no-driver; else EXPLORE_SKIP_REASON=invalid-config; fi
     return 1
   fi
-  if ! jq -e '(.driver.timeout_s|type=="number" and .>0 and floor==.) and (.driver.evidence_dir|type=="string" and length>0 and (startswith("/")|not) and (split("/")|index("..")==null) and (contains("\u0000")|not)) and ((.budget.wall_seconds // 3600)|type=="number" and .>0 and .<=86400 and floor==.) and ((.budget.max_tokens // 1500000)|type=="number" and .>0 and floor==.) and ((.budget.max_features // 70)|type=="number" and .>0 and floor==.) and ((.max_filed_per_run // 3)|type=="number" and .>0 and floor==.)' "$config" >/dev/null 2>&1; then
+  if ! jq -e '(.driver.timeout_s|type=="number" and .>0 and floor==.) and (.driver.evidence_dir|type=="string" and length>0 and (startswith("/")|not) and (split("/")|index("..")==null) and (contains("\u0000")|not)) and ((.budget.wall_seconds // 3600)|type=="number" and .>0 and .<=86400 and floor==.) and ((.budget.max_tokens // 1500000)|type=="number" and .>0 and floor==.) and ((.budget.max_features // 70)|type=="number" and .>0 and floor==.)' "$config" >/dev/null 2>&1; then
     EXPLORE_SKIP_REASON=invalid-config
     return 1
   fi
@@ -150,7 +150,6 @@ explore_config_load() {
   EXPLORE_MAX_TOKENS="$(jq -r '.budget.max_tokens // 1500000' "$config")"
   EXPLORE_MAX_FEATURES="$(jq -r '.budget.max_features // 70' "$config")"
   EXPLORE_FEATURES_JSON="$(explore_order_features "$EXPLORE_FEATURES_JSON" "$EXPLORE_MAX_FEATURES")"
-  EXPLORE_MAX_FILED="$(jq -r '.max_filed_per_run // 3' "$config")"
   EXPLORE_DRIVER_TIMEOUT="$(jq -r '.driver.timeout_s' "$config")"
   EXPLORE_EVIDENCE_REL="$(jq -r '.driver.evidence_dir' "$config")"
   mapfile -t EXPLORE_DRIVER_ARGV < <(jq -r '.driver.argv[]' "$config")
@@ -339,7 +338,7 @@ explore_dispatch_live_release() (
   wall="$EXPLORE_WALL_SECONDS"
   mkdir -p -- "$run_dir"
   explore_state_create "$sha" started "" "$unit" "$wall" "$(date -u +%FT%TZ)"
-  explore_state_update "$sha" ".selected_features=$EXPLORE_SELECTED_COUNT | .max_tokens=$EXPLORE_MAX_TOKENS | .max_filed=$EXPLORE_MAX_FILED"
+  explore_state_update "$sha" ".selected_features=$EXPLORE_SELECTED_COUNT | .max_tokens=$EXPLORE_MAX_TOKENS"
   mkdir -p -- "$run_dir/results" "$run_dir/pending" "$run_dir/evidence"
   if explore_start_unit "$sha" run "$wall"; then return 0; else status=$?; fi
   if [[ "$status" == 75 ]] || ! systemctl --user is-active --quiet "$unit" 2>/dev/null; then
@@ -528,7 +527,7 @@ explore_driver_attempt() {
 explore_run_release() {
   local mode="$1" sha="$2" state run_dir start_epoch now elapsed remaining total id title first second first_status second_status
   local first_session second_session first_tokens second_tokens feature_tokens signature error_class step_id hash class issue_title
-  local first_evidence second_evidence body pending_count confirmed max_filed stop=done result_status feature_finding feature_filed class_feature attachment
+  local first_evidence second_evidence body pending_count confirmed stop=done result_status feature_finding feature_filed class_feature attachment
   local -a attachments=()
   local -A used_sessions=()
   local features_done=0 findings=0 filed=0 tokens=0
@@ -544,7 +543,6 @@ explore_run_release() {
     return 0
   fi
   total="$EXPLORE_SELECTED_COUNT"
-  max_filed="$EXPLORE_MAX_FILED"
   start_epoch="$(explore_state_started_at_epoch "$sha")"
   [[ "$start_epoch" =~ ^[0-9]+$ ]] || start_epoch="$(date +%s)"
   EXPLORE_RUN_SHA="$sha"
@@ -658,7 +656,7 @@ explore_run_release() {
         second_evidence="$(explore_evidence_copy "$sha" "$id" 2 "$EXPLORE_ATTEMPT_EVIDENCE_DIR" "$second")" || second_evidence=
         if [[ -z "$first_evidence" || -z "$second_evidence" ]]; then
           explore_log "explore: invalid evidence release=${sha:0:12} feature=$id"
-        elif (( filed < max_filed )); then
+        else
           attachments=()
           while IFS= read -r -d '' attachment; do attachments+=("$attachment"); done < <(explore_evidence_attachment_paths "$sha" "$id" 1 "$first")
           while IFS= read -r -d '' attachment; do attachments+=("$attachment"); done < <(explore_evidence_attachment_paths "$sha" "$id" 2 "$second")
@@ -688,8 +686,6 @@ explore_run_release() {
             trap - TERM INT
             return 1
           fi
-        else
-          explore_log "explore: finding release=${sha:0:12} feature=$id class=$class filed=0 reason=max-filed-per-run"
         fi
         feature_finding=1
         explore_log "explore: reproduced release=${sha:0:12} feature=$id class=$class filed=$feature_filed"

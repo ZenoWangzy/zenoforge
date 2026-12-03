@@ -10,6 +10,36 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
+if [[ "$1 $2" == "issue list" ]]; then
+  search=''
+  while (($#)); do
+    case $1 in
+      --search) search=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  jq --arg search "$search" '[.[] | select((.title + " " + .body) | contains($search))]' "$ISSUES_JSON"
+  exit 0
+fi
+if [[ "$1 $2" == "issue create" ]]; then
+  title='' body='' labels=()
+  while (($#)); do
+    case $1 in
+      --title) title=$2; shift 2 ;;
+      --body) body=$2; shift 2 ;;
+      --label) labels+=("$2"); shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  number=$(jq 'length + 1' "$ISSUES_JSON")
+  label_json=$(printf '%s\n' "${labels[@]}" | jq -Rsc 'split("\n")[:-1]')
+  item=$(jq -cn --argjson number "$number" --arg title "$title" --arg body "$body" --argjson labels "$label_json" \
+    '{number:$number,title:$title,body:$body,labels:$labels}')
+  jq --argjson item "$item" '. + [$item]' "$ISSUES_JSON" >"$ISSUES_JSON.next"
+  mv -- "$ISSUES_JSON.next" "$ISSUES_JSON"
+  printf 'https://github.com/test/zenoforge/issues/%s\n' "$number"
+  exit 0
+fi
 if [[ "$1 $2" == "pr list" ]]; then # the fixture holds the answer after --jq: a PR number, or nothing
   if [[ -f $PR_FIXTURE ]]; then cat "$PR_FIXTURE"; fi
   exit 0
@@ -33,7 +63,8 @@ case_dir() { # <name>: fresh bare origin and a clone to run the script in
   git -C "$d/work" checkout -q -B main
   mkdir -p "$d/logs"
   bare=$d/origin.git work=$d/work
-  export RUNS_JSON=$d/runs.json RUN_LOGS=$d/logs PR_FIXTURE=$d/pr.txt ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
+  export RUNS_JSON=$d/runs.json RUN_LOGS=$d/logs PR_FIXTURE=$d/pr.txt ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
+  printf '[]\n' >"$ISSUES_JSON"
 }
 put() { # <file> <content> <subject> -> pushes one commit to origin main, prints its sha
   printf '%s\n' "$2" >"$work/$1"
@@ -94,6 +125,9 @@ no_conflict_alert() { ! alert_has MAIN-RED-REVERT-CONFLICT; }
 no_alerts() { [[ ! -f $ZF_ALERTS_FILE ]]; }
 subject_is() { [[ $(git -C "$bare" log -1 --format=%s main) == "$1" ]]; }
 alert_count_is() { [[ $(wc -l <"$ZF_ALERTS_FILE") -eq $1 ]]; }
+issue_count_is() { [[ $(jq 'length' "$ISSUES_JSON") -eq $1 ]]; }
+issue_has_label() { jq -e --arg label "$1" 'any(.[0].labels[]; . == $label)' "$ISSUES_JSON" >/dev/null; }
+issue_body_contains() { jq -e --arg expected "$1" 'any(.[]; .body | contains($expected))' "$ISSUES_JSON" >/dev/null; }
 dry_left_nothing() { [[ ! -e $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] && no_alerts; }
 exit_is() { [[ $rc -eq $1 ]]; }
 no_output() { ! grep -q "$1" <<<"$out"; }
@@ -170,6 +204,20 @@ runs "$g:completed:success:1" "$b:completed:failure:2" "$c:completed:failure:3"
 run
 check "(f) nothing pushed" head_is "$c"
 check "(f) alert MAIN-RED-REVERT-CONFLICT written" alert_has MAIN-RED-REVERT-CONFLICT
+check "(f) one recovery issue created" issue_count_is 1
+check "(f) recovery issue has bug label" issue_has_label bug
+check "(f) recovery issue has ready-for-agent label" issue_has_label ready-for-agent
+check "(f) recovery issue has auto-filed label" issue_has_label auto-filed
+check "(f) recovery issue names culprit SHA" issue_body_contains "Culprit SHA: $b"
+check "(f) recovery issue names failed workflow" issue_body_contains "Failed workflow: engine-tests"
+check "(f) recovery issue names failed run" issue_body_contains "Failed run: 2"
+check "(f) recovery issue names current main SHA" issue_body_contains "Current main SHA: $c"
+check "(f) recovery issue names conflicting path" issue_body_contains '  - a.txt'
+run
+check "(f) second run does not create a duplicate" issue_count_is 1
+: >"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+run
+check "(f) issue lookup prevents duplicates after decision state is lost" issue_count_is 1
 
 # (g) a second run on the same red HEAD does nothing
 case_dir g
