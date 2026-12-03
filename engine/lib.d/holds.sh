@@ -1,4 +1,5 @@
 _AGENT_LIB_DIR="${_AGENT_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}" # a module sourced without lib.sh (land snapshot) still finds the lib dir
+source "$(dirname -- "${BASH_SOURCE[0]}")/hold-markers.sh"
 
 hold_stage_label_is_valid() {
   [ "$1" != on-hold ] && [ "$1" != concluded ] && ticket_stage_is_label "$1"
@@ -119,12 +120,6 @@ is_hotfix_lane_issue() {
 }
 
 
-hold_comment_has_marker() {
-  jq -e --arg marker "$2" 'any(.comments[]?; (.body // "") | contains($marker))' \
-    <<< "$1" >/dev/null 2>&1
-}
-
-
 hold_sweep_comments() {
   jq -e '(.comments | type) == "array"' <<< "$2" >/dev/null 2>&1 && { printf '%s\n' "$2"; return; } || issue_rest_view "$1" "$REPO" comments
 }
@@ -180,7 +175,7 @@ hold_durable_record_publish() {
   payload="$(hold_durable_record_payload "$hold_json")" || return 2
   hold_durable_record_valid "$payload" || return 2
   encoded="$(jq -rn --argjson record "$payload" '$record | @base64')" || return 1
-  marker="<!-- vecta-hold-record-v1 issue=$n record=$encoded -->"
+  marker="$(hold_marker record-v1 "issue=$n record=$encoded")"
   [ -n "$issue_json" ] || issue_json="$(gh issue view "$n" --repo "$REPO" --json comments 2>/dev/null)" || return 1
   jq -e 'type == "object" and (.comments | type == "array")' <<< "$issue_json" >/dev/null 2>&1 || return 1
   hold_comment_has_marker "$issue_json" "$marker" && return 0
@@ -192,12 +187,8 @@ $marker"
 
 
 hold_durable_record_from_issue() {
-  local n="$1" issue_json="$2" prefix encoded decoded payload
-  prefix="<!-- vecta-hold-record-v1 issue=$n record="
-  encoded="$(jq -r --arg prefix "$prefix" '
-    [.comments[]? | (.body // "") | select(contains($prefix))
-      | split($prefix)[1] | split(" -->")[0]] | last // empty
-  ' <<< "$issue_json")" || return 2
+  local n="$1" issue_json="$2" encoded decoded payload
+  encoded="$(hold_durable_record_encoded_from_issue "$n" "$issue_json")" || return 2
   [ -n "$encoded" ] || return 1
   decoded="$(jq -Rr '@base64d' <<< "$encoded")" || return 2
   payload="$(hold_durable_record_payload "$decoded")" || return 2
@@ -621,7 +612,7 @@ hold_sweep() {
         stage="$(hold_stage_before "$state_json" "$issue_json")" || { failure=1; continue; }
       fi
       hold_created_at="$(jq -r '.created_at // .expires_at' <<< "$hold_json")"
-      marker="<!-- vecta-hold-dead-owner issue=$n owner=$dead_owner hold=$hold_created_at -->"
+      marker="$(hold_marker dead-owner "issue=$n owner=$dead_owner hold=$hold_created_at")"
       comments_json="$(hold_sweep_comments "$n" "$issue_json")" || { failure=1; continue; }
       if ! hold_comment_has_marker "$comments_json" "$marker"; then
         body="$BOT_DISCLAIMER
@@ -692,7 +683,7 @@ $marker"
         state_lock_take "$n" hold_lock_fd || exit 1
         current="$(state_read "$n")" || exit 1
         jq -e --argjson expected "$hold_json" '.state == "on-hold" and (.hold | del(.aging_window)) == ($expected | del(.aging_window))' <<< "$current" >/dev/null || exit 1
-        marker="<!-- vecta-hold-renewed issue=$n expires=$expires_at -->"
+        marker="$(hold_marker renewed "issue=$n expires=$expires_at")"
         comments_json="$(hold_sweep_comments "$n" "$issue_json")" || exit 1
         if ! hold_comment_has_marker "$comments_json" "$marker"; then
           body="$BOT_DISCLAIMER
@@ -719,7 +710,7 @@ $marker"
     if ! hold_stage_label_is_valid "$stage"; then
       stage="$(hold_stage_before "$state_json" "$issue_json")" || { failure=1; continue; }
     fi
-    marker="<!-- vecta-hold-expired issue=$n expires=$expires_at -->"
+    marker="$(hold_marker expired "issue=$n expires=$expires_at")"
     body="$BOT_DISCLAIMER
 Hold expired. Holder: $holder. Release condition was not met: $release_condition. Resuming at stage $stage.
 $marker"
@@ -948,7 +939,7 @@ scheduler_requeue_issue() {
   context+="
 Existing PRs: $(jq -c '.' <<< "$prs")
 Rescued refs (newest first): ${rescue_refs:-none}"
-  marker="<!-- vecta-scheduler-handoff issue=$n hold=$hold_id -->"
+  marker="$(hold_marker scheduler-handoff "issue=$n hold=$hold_id")"
   if ! hold_comment_has_marker "$issue_json" "$marker"; then
     body="$BOT_DISCLAIMER
 The scheduler will resume this issue: $reason.
