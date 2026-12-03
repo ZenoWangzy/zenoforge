@@ -23,7 +23,7 @@ Factory-operation settings use `zf_factory_config_file <relative path>`, which c
 Changing a factory setting needs no target-repo commit; the host/engine value wins per key.
 Factory engine roles use the pinned engine's `model-policy.default.json` as their only default template; a target `.zenoforge/model-policy.default.json` cannot choose their role defaults. The host `model-policy.json` remains the live overlay, and model restrictions are combined.
 
-Factory identity uses the host-owned `$AGENT_HOME/factories.json` registry. `ZF_FACTORY_NAME` selects a version-1 record binding the target repository, Zenoforge GitHub issue repository, engine selector, factory state root and control record. Launch and feeder pass the selected identity to workers; without a registry, their legacy single-factory paths remain in use.
+Factory identity uses the host-owned `$AGENT_HOME/factories.json` registry. `ZF_FACTORY_NAME` selects a version-1 record binding the target repository, Zenoforge GitHub issue repository, engine selector, factory state root and control record. Runtime, live-engine, worker scratch, cache and remote placement state use that identity; mismatched target or engine selection refuses before mutation. Without a registry, the legacy single-factory paths remain in use.
 
 ## 1. The two loops
 
