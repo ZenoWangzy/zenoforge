@@ -156,6 +156,15 @@ failed_files() {
   shift
   printf 'FAIL %s rc=1\n' "$@" >"$RUN_LOGS/$id"
 }
+complete_verdicts() {
+  local conclusion=$1 id
+  shift
+  while IFS= read -r id; do failed_files "$id" "$@"; done < <(
+    jq -r --arg cc "$conclusion" '.[] | select(.status == "queued" and $cc == "failure") | .databaseId' "$VERDICT_RUNS_JSON")
+  jq --arg cc "$conclusion" 'map(if .status == "queued" then .status = "completed" | .conclusion = $cc else . end)' \
+    "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
+  mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
+}
 run() { # [script args] -> out, rc
   rc=0; out=$(cd "$work" && bash "$script" --repo test/zenoforge "$@" 2>&1) || rc=$?
 }
@@ -294,6 +303,11 @@ failed_files 1 engine/common.test.sh
 failed_files 2 engine/common.test.sh
 failed_files 3 engine/common.test.sh engine/new.test.sh
 run
+for ((i = 1; i <= 29; i++)); do
+  complete_verdicts failure engine/common.test.sh
+  run
+done
+check "(cd) dispatches at most one verdict for each missing parent" test "$(wc -l <"$DISPATCH_LOG")" -eq 29
 check "(cd) keeps scanning when the rerun is red under a red parent" origin_file_absent b.txt
 check "(cd) reverts the later commit that added a failing file" subject_is 'Revert "red descendant"'
 
@@ -354,6 +368,9 @@ check "(f) issue lookup prevents duplicates after decision state is lost" issue_
 case_dir g
 g=$(put a.txt good green); put notes.txt docs "docs only" >/dev/null; b=$(put a.txt bad "break")
 runs "$g:completed:success:1" "$b:completed:failure:2"
+run
+check "(g) leaves the red SHA undecided while its parent verdict is queued" not_decided "$b"
+complete_verdicts success
 run; run
 check "(g) second run says already decided" grep -q 'already decided' <<<"$out"
 check "(g) only one alert written for the two runs" alert_count_is 1
@@ -510,6 +527,9 @@ put second.txt second "unrun commit two" >/dev/null
 culprit=$(put a.txt bad "break after unrun commits")
 runs "$green:completed:success:1" "$culprit:completed:failure:2"
 failed_files 2 engine/failure.test.sh
+run
+check "(w) leaves the red SHA undecided while its parent verdict is queued" not_decided "$culprit"
+complete_verdicts success
 run
 check "(w) exit 0" exit_is 0
 check "(w) reverts the red commit after unrun commits" origin_file_is a.txt good
@@ -704,14 +724,10 @@ g=$(put a.txt good green); middle=$(put middle.txt broken "middle without a verd
 runs "$g:completed:success:1" "$latest:completed:failure:2"
 failed_files 2 engine/latest.test.sh
 run
-jq --arg sha "$middle" 'map(if .headSha == $sha then .status = "completed" | .conclusion = "cancelled" else . end)' \
-  "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
-mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
+complete_verdicts cancelled
 run
 check "(aj) redispatches once after a cancelled verdict run" dispatch_count_is "engine-tests zf-verdict/$middle" 2
-jq 'map(if .databaseId == 100 then .status = "completed" | .conclusion = "cancelled" else . end)' \
-  "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
-mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
+complete_verdicts cancelled
 run
 check "(aj) caps verdict dispatches after one retry" dispatch_count_is "engine-tests zf-verdict/$middle" 2
 check "(aj) records no culprit after both dispatches are cancelled" alert_has MAIN-RED-NO-CULPRIT
@@ -725,9 +741,7 @@ failed_files 3 engine/latest.test.sh
 run
 check "(ak) dispatches a candidate with a completed but unusable run" dispatch_count_is "engine-tests zf-verdict/$middle" 1
 check "(ak) leaves the red head unchanged while waiting for its verdict" head_is "$latest"
-jq --arg sha "$middle" 'map(if .headSha == $sha then .status = "completed" | .conclusion = "success" else . end)' \
-  "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
-mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
+complete_verdicts success
 run
 check "(ak) uses the dispatched result to revert the later culprit" origin_file_absent latest.txt
 check "(ak) keeps the candidate with the completed replacement verdict" origin_file_is middle.txt skipped

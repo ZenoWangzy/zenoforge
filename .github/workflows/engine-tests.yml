@@ -46,11 +46,8 @@ on:
       - engine/systemd/zenoforge-supervisor.service
   workflow_dispatch:
 
-# main: newer pushes replace pending runs, trading per-commit verdicts for queue time; main-red-revert reads the newest completed run.
 concurrency:
-  # A pull_request run that starts after its PR merged resolves github.ref to the base branch; keyed by ref alone it
-  # joined the main group with cancel-in-progress and cancelled main runs (8 in a row on 2026-11-21, row 875).
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

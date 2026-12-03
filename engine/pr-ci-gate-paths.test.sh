@@ -59,8 +59,8 @@ done
 
 engine_tests_self_trigger='.github/workflows/engine-tests.yml'
 engine_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/$engine_tests_self_trigger")"
-grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == '\''push'\'' && github.ref) || github.sha }}' <<< "$engine_concurrency" \
-  || fail "engine-tests must group pushes by ref, pull requests by number and dispatches by SHA"
+grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$engine_concurrency" \
+  || fail "engine-tests must group pushes and dispatches by SHA and pull requests by number"
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$engine_concurrency" \
   || fail "engine-tests must cancel in-progress runs only for pull requests"
 adr_check_step="$(sed -n '/^      - name: Check ADR number collisions$/,/^      - id: select$/p' "$root/.github/workflows/engine-tests.yml")"
