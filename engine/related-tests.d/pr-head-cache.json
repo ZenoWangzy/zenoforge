@@ -1,0 +1,5 @@
+{
+  "engine/mac-autopilot/scheduler.d/clones.sh": [
+    "engine/mac-autopilot/checkout-pr-head-cache.test.sh"
+  ]
+}
