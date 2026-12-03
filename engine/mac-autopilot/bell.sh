@@ -94,6 +94,24 @@ rotate_log_if_large() {
   fi
   rm -f "$tmp_log" "$tmp_log.2" 2>/dev/null || true
 }
+rotate_scheduler_log_if_large() {
+  local f="$A/scheduler.log" max="${BELL_SCHEDULER_LOG_MAX_BYTES:-5242880}" size old_lines kept_lines removed_lines old_cursor tmp
+  [[ -s "$f" && "$max" =~ ^[1-9][0-9]*$ ]] || return 0
+  size="$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_size)' "$f" 2>/dev/null)" || return 0
+  (( size > max )) || return 0
+  old_lines="$(wc -l < "$f" | awk '{print $1}')"
+  tmp="$f.rot.$$"
+  tail -c "$max" "$f" 2>/dev/null | sed '1{/^\[/d;}' > "$tmp" || return 0
+  kept_lines="$(wc -l < "$tmp" | awk '{print $1}')"
+  removed_lines=$((old_lines - kept_lines))
+  mv -f -- "$tmp" "$f" || return 0
+  old_cursor="$(jq -r '.scheduler_lines // 0' <<<"$STATE_JSON")"
+  [[ "$old_cursor" =~ ^[0-9]+$ ]] || old_cursor=0
+  (( old_cursor <= old_lines )) || old_cursor=0
+  old_cursor=$((old_cursor - removed_lines))
+  (( old_cursor > 0 )) || old_cursor=0
+  STATE_JSON="$(jq -c --argjson lines "$old_cursor" '.scheduler_lines=$lines' <<<"$STATE_JSON")"
+}
 acquire_lock() {
   if mkdir "$SCAN_LOCK" 2>/dev/null; then
     printf '%s\n' "$$" > "$SCAN_LOCK/pid"
@@ -119,6 +137,7 @@ if [[ "$CHECK_ONLY" != 1 ]]; then
   acquire_lock || { echo "bell.sh: scan already active"; exit 0; }
   trap release_lock EXIT
   rotate_log_if_large
+  rotate_scheduler_log_if_large
 fi
 
 now="$(date +%s)"
