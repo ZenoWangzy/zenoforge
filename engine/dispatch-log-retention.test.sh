@@ -4,7 +4,7 @@ ENGINE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$ENGINE_DIR/test-env.sh"
 
 TEST_ROOT="$(mktemp -d)"
-trap 'rm -rf -- "$TEST_ROOT"' EXIT
+trap 'rm -rf -- "$TEST_ROOT" "$test_env_root"' EXIT
 AGENT_HOME="$TEST_ROOT/agent-home"
 AGENT_DISPATCH_DIR="$AGENT_HOME/hand-dispatch"
 AGENT_DISPATCH_LOG_DIR="$AGENT_HOME/logs/hand-dispatch"
