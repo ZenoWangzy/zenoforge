@@ -133,19 +133,15 @@ def _alert_line(row, now):
             f"problem={row['problem']}{expired} action=re-register-with-owner-and-expiry-or-release")
 
 
-def _event_holds(events, day):
+def _inbox_seen_holds(agent_home, day):
     seen = set()
+    keys = {f"line-hold:{hold}:{day}": hold for hold in (CONFIG_HOLD_ID, PAUSE_HOLD_ID)}
     try:
-        with open(events, errors="ignore") as source:
+        with open(os.path.join(agent_home, "supervisor-inbox.once"), errors="ignore") as source:
             for line in source:
-                if not line.startswith(f"[{day}T"):
-                    continue
-                _, marker, event = line.partition(" LINE-HOLD-VIOLATION hold=")
-                if not marker:
-                    continue
-                hold = event.split(None, 1)[0] if event.strip() else ""
-                if hold in (CONFIG_HOLD_ID, PAUSE_HOLD_ID):
-                    seen.add(hold)
+                _, separator, key = line.rstrip("\r\n").partition("\t")
+                if separator and key in keys:
+                    seen.add(keys[key])
     except OSError:
         pass
     return seen
@@ -163,9 +159,10 @@ def alert(runtime, agent_home, repo_root, now):
     The inbox goes through supervisor_inbox_append_once keyed by hold and day, exactly like
     a founder-req stage change; lib.sh's same-text dedup rolls with the real day, so a
     still-violating hold wakes the supervisor once every day until it is fixed. The bounded
-    line-holds-seen.json sidecar remembers only the active UTC day and is seeded from
-    current-day event lines when it is first created. The inbox append is attempted first
-    and the events line only follows a success, so a failed append retries on the next tick."""
+    line-holds-seen.json sidecar remembers only the active UTC day and is seeded from the
+    bounded inbox-once ledger when it is first created or rolls to a new day. The inbox
+    append is attempted first and the events line only follows a success, so a failed append
+    retries on the next tick."""
     rows = line_violations(_read_json(os.path.join(runtime, "config.json")),
                            os.path.join(agent_home, "PAUSE"), now)
     if not rows:
@@ -182,11 +179,10 @@ def alert(runtime, agent_home, repo_root, now):
         pass
     state_valid = (isinstance(state, dict) and isinstance(state.get("day"), str)
                    and isinstance(state.get("holds"), list))
-    if state_valid:
-        seen = ({hold for hold in state["holds"] if isinstance(hold, str)}
-                if state["day"] == day else set())
+    if state_valid and state["day"] == day:
+        seen = {hold for hold in state["holds"] if isinstance(hold, str)}
     else:
-        seen = _event_holds(events, day)
+        seen = _inbox_seen_holds(agent_home, day)
     lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib.sh")
     os.makedirs(alerts, exist_ok=True)
     if not state_valid or state["day"] != day:

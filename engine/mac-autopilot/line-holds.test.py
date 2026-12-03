@@ -67,6 +67,10 @@ class LineHoldAlertTests(unittest.TestCase):
             'owner=missing reason=missing problem=no-owner '
             'action=re-register-with-owner-and-expiry-or-release')
         self.events.write_text(self.history + prior + '\n', encoding='utf-8')
+        once = self.agent_home / 'supervisor-inbox.once'
+        once.write_text(
+            f'{int(datetime.now(timezone.utc).timestamp())}\tline-hold:release_train.enabled:2026-10-19\n',
+            encoding='utf-8')
 
         self.alert(datetime(2026, 10, 19, 23, 59, tzinfo=timezone.utc))
         first = self.history + prior + '\n'
