@@ -64,10 +64,6 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 
 | ADR | Decision | Status | Terms |
 |---|---|---|---|
+| [0068](0068-issue-2451-main-red-teammate-revert.md) | When CI attributes a main-red culprit to the repository owner or an author in `teammate_pr_authors`, leave the commit on main and open or update one issue assigned to its author, marked `session-owned`, and containing the commit, failed workflow run, and failure message. Log `MAIN-RED-TEAMMATE`; keep the automatic revert path for factory-authored culprits. This supersedes ADR-0004 only for attributed main-red commits. | accepted | main-red culprit, teammate author, factory author, `session-owned` |
 | [issue-2056-main-revert-retires-suites](issue-2056-main-revert-retires-suites.md) | When a main revert removes selectable engine suites added by the culprit, push one retirement entry per suite in a follow-up commit in the same push, keyed to the revert SHA. | accepted | main-red-revert, suite-set-check, retired-suites, baseline suite |
-
-## Added decisions
-
-| ADR | Decision | Status | Terms |
-|---|---|---|---|
 | [issue-2078-scheduler-tick-guard](issue-2078-scheduler-tick-guard.md) | Loop-launched and direct full scheduler ticks take the same nonblocking process-owned record lock for the whole tick. A competing full tick returns 75; the loop follows its existing retry cadence. The lock survives exec but is not inherited on fork, so it ends with the full tick even when detached children remain. | accepted | unit loop, full tick, scheduler lock, timeout, detached worker, station |

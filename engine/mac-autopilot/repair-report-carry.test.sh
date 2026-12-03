@@ -13,7 +13,7 @@ The original incident report is retained for the repair.
 Prior root cause: the dispatch path omitted report context.
 
 ## recurrence-guard
-kind: test
+kind: script
 Prior recurrence guard: assert the repair prompt keeps report sections.
 
 ## prior-art
