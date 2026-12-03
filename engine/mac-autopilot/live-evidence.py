@@ -257,9 +257,9 @@ def active_engine_logs(runtime_dir, agent_home):
     return list(dict.fromkeys(paths))
 
 
-def line_epoch(line, fallback):
+def line_epoch(line):
     match = LOG_TIME.match(line)
-    return epoch(match.group(1)) if match else fallback
+    return epoch(match.group(1)) if match else None
 
 
 def matching_patterns(watches, journal, log_paths, now):
@@ -285,8 +285,8 @@ def matching_patterns(watches, journal, log_paths, now):
                 continue
             with path.open("r", encoding="utf-8", errors="replace") as stream:
                 for line in stream:
-                    at = line_epoch(line, int(stat.st_mtime))
-                    if at < start or at > end:
+                    at = line_epoch(line)
+                    if at is None or at < start or at > end:
                         continue
                     for key, watch in watches.items():
                         if watch["pin_at"] <= at <= min(now, watch["pin_at"] + WINDOW_SECONDS):
