@@ -186,3 +186,38 @@ jobs:
           path: |
             engine-test-failures-${{ matrix.shard }}.txt
             test-logs/
+  tighten-ratchet-baselines:
+    needs: suites
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.suites.result == 'success' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install comment-ratchet tools
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/shfmt" https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64
+          chmod +x "$RUNNER_TEMP/shfmt"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          npm install -g typescript
+      - name: Tighten ratchet baselines
+        run: |
+          node tools/comment-ratchet.mjs --tighten
+          bash tools/size-ratchet.sh --tighten
+      - name: Commit lowered ratchet baselines
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add tools/comment-baseline.txt tools/size-baseline.txt tools/size-baseline.d
+          if git diff --cached --quiet; then
+            echo 'ratchet baselines already current'
+            exit 0
+          fi
+          git commit -m 'chore: tighten ratchet baselines'
+          git push origin HEAD:main
