@@ -57,6 +57,12 @@ canary_ticks() {
   printf '%s' "$ticks"
 }
 
+canary_chronic_cutoff() {
+  local hours="${ZF_CANARY_CHRONIC_HOURS:-6}"
+  [[ "$hours" =~ ^[0-9]+$ ]] || hours=6
+  date -u -d "@$(( $(date +%s) - hours * 3600 ))" +%Y-%m-%dT%H:%M:%SZ
+}
+
 was_live() {
   local id="$1"
   [[ -r "$SWAPS" ]] && jq -e -s --arg id "$id" \
@@ -194,11 +200,34 @@ append_history() { # engine id, signatures file, completed time
   printf '%s\n' "$row" >> "$HISTORY"
 }
 
+prune_history() {
+  [[ -s "$HISTORY" ]] || return 0
+  local ticks cutoff tmp
+  ticks="$(canary_ticks)"
+  cutoff="$(canary_chronic_cutoff)"
+  tmp="$(mktemp "$VERSIONS/.canary-ticks.XXXXXX")"
+  if ! jq -cs --argjson n "$ticks" --arg cutoff "$cutoff" '
+    to_entries as $rows
+    | ([$rows[] | select((.value.completed_at // "") >= $cutoff)]) as $recent
+    | (if $n > 0 then
+        [$rows[]] | group_by(.value.engine_id) | map(sort_by(.key) | .[-($n):][])
+      else [] end) as $baseline
+    | ($recent + $baseline) | unique_by(.key) | sort_by(.key) | .[].value
+  ' "$HISTORY" > "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if ! mv -f -- "$tmp" "$HISTORY"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
 record_swap() {
   (($# == 6)) || { echo 'usage: engine-canary.sh record-swap OLD NEW OLD_ENGINE_LINK NEW_ENGINE_LINK OLD_AUTOPI_LINK NEW_AUTOPI_LINK' >&2; return 2; }
   local old_id="$1" new_id="$2" old_engine_target="$3" new_engine_target="$4"
   local old_autopi_target="$5" new_autopi_target="$6" ticks baseline count time generation tmp window cutoff window_sigs
-  local min_baseline_ticks chronic_hours chronic_cutoff chronic_log_sigs chronic_history_sigs pack_change
+  local min_baseline_ticks chronic_cutoff chronic_log_sigs chronic_history_sigs pack_change
   [[ "$old_id" != "$new_id" ]] || return 0
   ticks="$(canary_ticks)"
   window="${CANARY_BASELINE_WINDOW_SECS:-3600}"
@@ -207,9 +236,7 @@ record_swap() {
   cutoff="$(date -u -d "@$(( $(date +%s) - window ))" +%Y-%m-%dT%H:%M:%SZ)"
   min_baseline_ticks="${ZF_CANARY_MIN_BASELINE_TICKS:-2}"
   [[ "$min_baseline_ticks" =~ ^[0-9]+$ ]] || min_baseline_ticks=2
-  chronic_hours="${ZF_CANARY_CHRONIC_HOURS:-6}"
-  [[ "$chronic_hours" =~ ^[0-9]+$ ]] || chronic_hours=6
-  chronic_cutoff="$(date -u -d "@$(( $(date +%s) - chronic_hours * 3600 ))" +%Y-%m-%dT%H:%M:%SZ)"
+  chronic_cutoff="$(canary_chronic_cutoff)"
   baseline='[]'; count=0
   if [[ -r "$HISTORY" ]] && (( ticks > 0 )); then
     # Chronic signatures (e.g. REFILL-TIMEOUT) also come from rows of any engine completed within the window, so a pin
@@ -464,6 +491,7 @@ tick_complete() {
     fi
   fi
   append_history "$start_engine_id" "$tmpdir/signatures" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  prune_history || printf '%s\n' 'engine-canary: could not prune canary tick history' >&2
   rm -f -- "$TICK_START"
   rm -rf -- "$tmpdir"
 }
