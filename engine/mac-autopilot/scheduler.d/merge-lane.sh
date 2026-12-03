@@ -131,7 +131,7 @@ merge_lane_awaiting_release() { # ready-unit-json pr
   issue="$(jqf -r '.issue // empty' <<<"$1")"
   [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 0
   before_state="$(scheduler_issue_state "$issue" 2>/dev/null | jqf -r '.state // "untracked"')" || before_state=""
-  if scheduler_conclude_merged_pr "$issue" "$2" >>"$LOG" 2>&1; then
+  if scheduler_log_capture "$LOG" scheduler_conclude_merged_pr "$issue" "$2"; then
     after_state="$(scheduler_issue_state "$issue" 2>/dev/null | jqf -r '.state // "untracked"')" || after_state=""
     set_unit "$(jqf -r .id <<<"$1")" 'del(.awaiting_release_pending) | del(.awaiting_release_tries)'
     if [[ "$after_state" == awaiting-release && -n "$before_state" && "$before_state" != "$after_state" ]]; then
