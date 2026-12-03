@@ -564,6 +564,13 @@ cp "$here/mac-autopilot/runtime-env.sh" "$alpha_state/engine-versions/$alpha_new
 cp "$here/platform-env.sh" "$alpha_state/engine-versions/$alpha_new/engine/"
 cp "$here/proc.sh" "$alpha_state/engine-versions/$alpha_new/engine/"
 cp "$here/config.sh" "$alpha_state/engine-versions/$alpha_new/engine/"
+cat > "$alpha_state/engine-versions/$alpha_old/engine/lib.sh" <<'LIB'
+supervisor_inbox_append_once() {
+  local key="$1"
+  grep -Fq -- "$key" "$AGENT_HOME/supervisor-inbox" 2>/dev/null && return 0
+  printf '%s\n' "$2" >> "$AGENT_HOME/supervisor-inbox"
+}
+LIB
 printf '{"engine":{"canary_ticks":2}}\n' > "$factory_runtime/config.json"
 cat > "$alpha_target/bin/build" <<'HOOK'
 #!/usr/bin/env bash
