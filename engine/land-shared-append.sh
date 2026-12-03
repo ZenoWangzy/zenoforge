@@ -14,23 +14,31 @@ land_shared_append_range_files() { # base -> 落地范围与 shared-append 名�
     | split("\n") | [.[] | select(length > 0) | select(. as $x | any($sa[]; . == $x))]' 2>/dev/null || return 0
 }
 land_record_shared_append_rebase() { # base shared_files_json conflict_bool conflict_files_json
-  local when row log
-  when="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 0
-  row="$(jq -cn --arg when "$when" --arg repo "${ZF_REPO:-example-maintainer/example-repo}" \
-      --arg actor "${ZF_AGENT_NAME:-direct-main}" --arg base "$1" \
-      --argjson files "$2" --argjson conflict "$3" --argjson cfiles "$4" '
-    {schema: "zf-shared-append-rebase/v1", when: $when, repo: $repo, actor: $actor, base: $base,
-     shared_files: $files, conflict: $conflict, conflict_files: $cfiles}')" || return 0
+  local log
   mkdir -p -- "$agent_home/logs" 2>/dev/null || return 0
   log="$agent_home/logs/shared-append-rebases.jsonl"
   (
-    local tmp
+    local now when row first first_at tmp
     exec 9>"$log.lock" || exit 0
     flock -x 9 || exit 0
+    when="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 0
+    now="$(date -u +%s)" || exit 0
+    row="$(jq -cn --arg when "$when" --arg repo "${ZF_REPO:-example-maintainer/example-repo}" \
+        --arg actor "${ZF_AGENT_NAME:-direct-main}" --arg base "$1" \
+        --argjson files "$2" --argjson conflict "$3" --argjson cfiles "$4" '
+      {schema: "zf-shared-append-rebase/v1", when: $when, repo: $repo, actor: $actor, base: $base,
+       shared_files: $files, conflict: $conflict, conflict_files: $cfiles}')" || exit 0
+    if [[ -f "$log" ]] && IFS= read -r first < "$log"; then
+      first_at="$(jq -nr --arg line "$first" 'try ($line | fromjson | .when | fromdateiso8601) catch 0' 2>/dev/null)" || exit 0
+      if [[ "$first_at" =~ ^[0-9]+$ ]] && ((first_at >= now - 86400 && first_at <= now)); then
+        printf '%s\n' "$row" >> "$log" 2>/dev/null || exit 0
+        exit 0
+      fi
+    fi
     tmp="$(mktemp "$log.XXXXXX")" || exit 0
     trap 'rm -- "$tmp"' EXIT
     if [[ -f "$log" ]]; then
-      jq -c 'select(((try (.when | fromdateiso8601) catch 0) as $at | $at >= (now - 86400) and $at <= now))' \
+      jq -Rc --argjson now "$now" 'fromjson? | select(((try (.when | fromdateiso8601) catch 0) as $at | $at >= ($now - 86400) and $at <= $now))' \
         "$log" > "$tmp" 2>/dev/null || exit 0
     fi
     printf '%s\n' "$row" >> "$tmp" || exit 0

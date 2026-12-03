@@ -77,6 +77,7 @@ jq -cn --arg repo "$ZF_REPO" '
       {schema:"zf-shared-append-rebase/v1",when:$old,repo:$repo,actor:"fixture",base:"expired-seed",shared_files:["reg.ts"],conflict:true,conflict_files:["reg.ts"]},
       {schema:"zf-shared-append-rebase/v1",when:$recent,repo:$repo,actor:"fixture",base:"recent-conflict",shared_files:["reg.ts"],conflict:true,conflict_files:["reg.ts"]}
     ][]' > "$log"
+printf 'malformed telemetry row\n' >> "$log"
 git -C "$repo" reset -q --hard main
 branch_edit reg.ts topic-retention
 main_edit other.ts main-retention
