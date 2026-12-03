@@ -3,6 +3,61 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 trap 'rm -rf -- "$test_env_root"' EXIT
+rollback_agent="$test_env_root/rollback-host"
+rollback_versions="$rollback_agent/engine-versions"
+rollback_old_sha=$(printf 'a%.0s' {1..40})
+rollback_selected_sha=$(printf 'b%.0s' {1..40})
+rollback_missing_sha=$(printf 'c%.0s' {1..40})
+rollback_invalid_sha=$(printf 'd%.0s' {1..40})
+rollback_old_id="${rollback_old_sha:0:12}-old"
+rollback_selected_id="${rollback_selected_sha:0:12}-selected"
+rollback_invalid_id="${rollback_invalid_sha:0:12}-invalid"
+rollback_make_artifact() {
+  local id="$1" sha="$2" valid="${3:-1}" version="$rollback_versions/$1"
+  mkdir -p "$version/engine" "$version/.agents/skills/test-code-review" \
+    "$version/.agents/skills/web-advisor-provider"
+  printf 'true\n' > "$version/engine/engine-sync.sh"
+  printf 'id=%s\nzenoforge_sha=%s\n' "$id" "$sha" > "$version/BUILD-INFO"
+  if [[ "$valid" == 1 ]]; then
+    : > "$version/PACK-FILES"
+    printf 'skill\n' > "$version/.agents/skills/test-code-review/SKILL.md"
+    printf 'skill\n' > "$version/.agents/skills/web-advisor-provider/SKILL.md"
+    printf 'process.exit(0)\n' > "$version/.agents/skills/web-advisor-provider/ask.cjs"
+  fi
+  chmod -R a-w "$version"
+}
+rollback_make_artifact "$rollback_old_id" "$rollback_old_sha"
+rollback_make_artifact "$rollback_selected_id" "$rollback_selected_sha"
+mkdir -p "$rollback_agent"
+ln -s "engine-versions/$rollback_old_id/engine" "$rollback_agent/engine-live"
+rollback_output=$(env -i PATH="$PATH" HOME="$test_env_root/rollback-home" AGENT_HOME="$rollback_agent" \
+  "$here/engine-sync.sh" --rollback "$rollback_selected_sha" 2>&1)
+[[ "$(readlink -e "$rollback_agent/engine-live")" == "$rollback_versions/$rollback_selected_id/engine" ]] \
+  || { echo 'FAIL: rollback did not switch engine-live to the selected artifact' >&2; exit 1; }
+[[ "$rollback_output" == *"old_sha=$rollback_old_sha"* && "$rollback_output" == *"selected_sha=$rollback_selected_sha"* ]] \
+  || { printf 'FAIL: rollback did not report both SHAs: %s\n' "$rollback_output" >&2; exit 1; }
+jq -e -s --arg old "$rollback_old_sha" --arg selected "$rollback_selected_sha" \
+  'any(.[]; .old_sha == $old and .selected_sha == $selected)' "$rollback_versions/.swap-history.jsonl" >/dev/null \
+  || { echo 'FAIL: rollback did not record both SHAs in swap history' >&2; exit 1; }
+if rollback_output=$(env -i PATH="$PATH" HOME="$test_env_root/rollback-home" AGENT_HOME="$rollback_agent" \
+  "$here/engine-sync.sh" --rollback "$rollback_missing_sha" 2>&1); then
+  echo 'FAIL: rollback accepted a missing release artifact' >&2
+  exit 1
+fi
+[[ "$rollback_output" == *'no immutable engine release artifact'* ]] \
+  || { printf 'FAIL: missing artifact refusal had no reason: %s\n' "$rollback_output" >&2; exit 1; }
+[[ "$(readlink -e "$rollback_agent/engine-live")" == "$rollback_versions/$rollback_selected_id/engine" ]] \
+  || { echo 'FAIL: missing artifact changed engine-live' >&2; exit 1; }
+rollback_make_artifact "$rollback_invalid_id" "$rollback_invalid_sha" 0
+if rollback_output=$(env -i PATH="$PATH" HOME="$test_env_root/rollback-home" AGENT_HOME="$rollback_agent" \
+  "$here/engine-sync.sh" --rollback "$rollback_invalid_sha" 2>&1); then
+  echo 'FAIL: rollback accepted an invalid release artifact' >&2
+  exit 1
+fi
+[[ "$rollback_output" == *'verification failed'* ]] \
+  || { printf 'FAIL: invalid artifact refusal had no reason: %s\n' "$rollback_output" >&2; exit 1; }
+[[ "$(readlink -e "$rollback_agent/engine-live")" == "$rollback_versions/$rollback_selected_id/engine" ]] \
+  || { echo 'FAIL: invalid artifact changed engine-live' >&2; exit 1; }
 grep -Fq 'diff --no-renames --name-only' "$here/engine-sync.sh" \
   || { echo 'FAIL: engine pin diff can omit a renamed source path' >&2; exit 1; }
 target=$test_env_root/target

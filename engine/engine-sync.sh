@@ -2,6 +2,89 @@
 # Dispatch build operations to the target repository's configured hook.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+engine_sync_rollback() {
+  local selected_sha="$1" agent_home="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
+  local live_link="${ZF_ENGINE_LIVE:-$agent_home/engine-live}" engine_versions="$agent_home/engine-versions"
+  local live_engine_dir old_version_dir old_id old_sha info artifact_sha version_dir selected_version='' selected_id
+  local artifact_found=0 verification_output='' swap_history swap_record temp_link
+  [[ "$selected_sha" =~ ^[0-9a-f]{40}$ ]] || {
+    printf 'engine-sync: rollback refused: expected a full lowercase engine SHA, got %s\n' "$selected_sha" >&2
+    return 2
+  }
+  live_engine_dir=$(readlink -e -- "$live_link") || {
+    printf 'engine-sync: rollback refused: cannot resolve live engine %s\n' "$live_link" >&2
+    return 1
+  }
+  old_version_dir=$(dirname -- "$live_engine_dir")
+  old_id=$(basename -- "$old_version_dir")
+  old_sha=$(sed -nE 's/^(zenoforge_sha|engine_sha)=([0-9a-f]{40})$/\2/p' "$old_version_dir/BUILD-INFO" 2>/dev/null | sort -u)
+  [[ "$old_sha" =~ ^[0-9a-f]{40}$ ]] || {
+    printf 'engine-sync: rollback refused: live engine %s has no unique full SHA in BUILD-INFO\n' "$old_id" >&2
+    return 1
+  }
+  [[ -d "$engine_versions" ]] || {
+    printf 'engine-sync: rollback refused for %s: no immutable engine release artifact is available\n' "$selected_sha" >&2
+    return 1
+  }
+  for info in "$engine_versions"/*/BUILD-INFO; do
+    [[ -f "$info" && ! -L "$info" && ! -L "${info%/BUILD-INFO}" ]] || continue
+    artifact_sha=$(sed -nE 's/^(zenoforge_sha|engine_sha)=([0-9a-f]{40})$/\2/p' "$info" | sort -u)
+    [[ "$artifact_sha" == "$selected_sha" ]] || continue
+    artifact_found=1
+    version_dir=${info%/BUILD-INFO}
+    if [[ ! -d "$version_dir/engine" || -L "$version_dir/engine" ]]; then
+      verification_output='release artifact engine directory is missing or linked'
+      continue
+    fi
+    if ! verification_output=$(bash "$here/pin-build.sh" --check "$version_dir" 2>&1); then
+      continue
+    fi
+    selected_version="$version_dir"
+    break
+  done
+  if [[ -z "$selected_version" ]]; then
+    if (( artifact_found )); then
+      printf 'engine-sync: rollback refused for %s: artifact verification failed: %s\n' \
+        "$selected_sha" "${verification_output:-pin-build check failed}" >&2
+    else
+      printf 'engine-sync: rollback refused for %s: no immutable engine release artifact is available\n' "$selected_sha" >&2
+    fi
+    return 1
+  fi
+  selected_version=$(cd -- "$selected_version" && pwd -P)
+  selected_id=$(basename -- "$selected_version")
+  swap_history="$engine_versions/.swap-history.jsonl"
+  swap_record=$(jq -cn --arg old_id "$old_id" --arg new_id "$selected_id" \
+    --arg old_sha "$old_sha" --arg selected_sha "$selected_sha" \
+    --arg swapped_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{old_id:$old_id,new_id:$new_id,old_sha:$old_sha,selected_sha:$selected_sha,swapped_at:$swapped_at,kind:"rollback"}') || {
+    printf 'engine-sync: rollback refused for %s: could not prepare swap history record\n' "$selected_sha" >&2
+    return 1
+  }
+  if [[ "$live_engine_dir" != "$selected_version/engine" ]]; then
+    temp_link="${live_link}.rollback.${BASHPID}.${RANDOM}"
+    ln -s -- "$selected_version/engine" "$temp_link" || {
+      printf 'engine-sync: rollback refused for %s: could not prepare live engine link\n' "$selected_sha" >&2
+      return 1
+    }
+    if ! mv -Tf -- "$temp_link" "$live_link"; then
+      unlink "$temp_link" 2>/dev/null || true
+      printf 'engine-sync: rollback refused for %s: could not switch live engine link\n' "$selected_sha" >&2
+      return 1
+    fi
+  fi
+  if ! printf '%s\n' "$swap_record" >> "$swap_history"; then
+    printf 'engine-sync: rollback switched live engine but could not record swap history\n' >&2
+    return 1
+  fi
+  printf 'engine-sync: rollback old_sha=%s selected_sha=%s old_id=%s selected_id=%s\n' \
+    "$old_sha" "$selected_sha" "$old_id" "$selected_id"
+}
+if [[ "${1:-}" == --rollback ]]; then
+  [[ $# == 2 ]] || { echo 'usage: engine-sync.sh --rollback <full engine SHA>' >&2; exit 2; }
+  engine_sync_rollback "$2"
+  exit $?
+fi
 source "$here/config.sh"
 factory_config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
 if [[ -e "$factory_config_file" || -n "${ZF_FACTORY_CONFIG_FILE:-}" \
