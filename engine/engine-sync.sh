@@ -154,8 +154,12 @@ engine_eval_log() { # event line without stamp → the scheduler log the canary 
   local runtime
   runtime="$(engine_eval_runtime_dir)"
   mkdir -p "$runtime"
-  source "$here/lib.d/scheduler-log.sh"
-  scheduler_log_append "$runtime/scheduler.log" "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $1"
+  [[ -r "$here/lib.d/scheduler-log.sh" ]] && source "$here/lib.d/scheduler-log.sh"
+  if declare -F scheduler_log_append >/dev/null; then
+    scheduler_log_append "$runtime/scheduler.log" "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $1"
+  else
+    printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$runtime/scheduler.log"
+  fi
 }
 
 engine_eval_inform_supervisor() { # live engine dir, key, message → one inbox line through the live engine's lib
