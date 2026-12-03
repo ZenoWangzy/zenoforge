@@ -321,7 +321,7 @@ def merge_pass_gap_min(units, ledger_ok, a, now):
     """Minutes since run_merge_lane last held the lane (.merge-pass-epoch), while a unit the lane would take waits in ready-to-merge.
     No such unit is 0 when units.json was read; no recorded pass yet is NO-DATA, not a gap."""
     ready = [u for u in units if u.get("stage") == "ready-to-merge" and not u.get("hold_handoff_waiting")
-             and not u.get("supervisor_owned") and u.get("pr") is not None and u.get("lane") != "direct-main"]
+             and not u.get("supervisor_owned") and u.get("pr") is not None]
     if not ready:
         return 0 if ledger_ok else None
     try:

@@ -26,7 +26,7 @@ GH_RUNS="[{\"headSha\":\"$M1\",\"conclusion\":\"success\",\"status\":\"completed
 GH_MERGE_SHA="$M2"
 # The entry starts no work: any dispatch, intake or launch is a failure.
 STARTED=""
-for fn in dispatch_pending dispatch_supervisor_arbiters dispatch_prompt_evals register_new_issues launch_land launch_views fast_land_lane; do
+for fn in dispatch_pending dispatch_supervisor_arbiters dispatch_prompt_evals register_new_issues launch_land launch_views migrate_legacy_delivery_lanes; do
   eval "$fn() { STARTED+=\" $fn\"; return 0; }"
 done
 # Ledger-lock state seen by each write: the entry must not hold the lock across the pass.

@@ -35,6 +35,41 @@ test('engine shell changes select the stage-label audit, but outside markdown do
   assert.ok(!focusedTestPaths(['docs/notes.md'], tracked).includes(audit));
 });
 
+test('target-main writer audit follows engine and tools source and prompt changes', () => {
+  const audit = 'engine/target-main-write.test.mjs';
+  const tracked = new Set([audit]);
+  for (const path of [
+    'engine/factory/common.md',
+    'engine/prompts/implement.md',
+    'engine/state/example.json',
+    'engine/lib.sh',
+    'engine/execution-shim/systemd-run',
+    'tools/automation.sh',
+    'tools/config.json',
+    'tools/helper-script',
+  ]) assert.ok(focusedTestPaths([path], tracked).includes(audit), path);
+});
+
+test('target-main writer audit follows executable sources with unknown suffixes', () => {
+  const root = mkdtempSync(join(tmpdir(), 'focused-target-main-executable-'));
+  const audit = 'engine/target-main-write.test.mjs';
+  const tracked = new Set([audit]);
+  try {
+    for (const path of ['engine/helper.v2', 'tools/release.v1']) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), '#!/bin/sh\ngit push origin main\n', { mode: 0o755 });
+      assert.ok(focusedTestPaths([path], tracked, { cwd: root }).includes(audit), path);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('target-main writer audit follows vendored engine and tools scripts', () => {
+  const audit = 'engine/target-main-write.test.mjs';
+  for (const path of ['engine/vendor/pstack/commands/helper.sh', 'tools/vendor/release/helper.sh']) {
+    assert.ok(focusedTestPaths([path], new Set([audit])).includes(audit), path);
+  }
+});
+
 test('added engine shell sources select model policy audits at any depth', () => {
   const root = mkdtempSync(join(tmpdir(), 'focused-model-policy-'));
   const suites = ['engine/lib-model-policy.test.sh', 'engine/apply-model-policy-default-view.test.sh'];

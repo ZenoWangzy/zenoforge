@@ -7,7 +7,6 @@
 #   ready-for-agent -> implement -> merge (owned by the autopilot scheduler,
 #     not by this script)
 #   merged PR -> release -> production + acceptance checklist on the issue
-#   pipeline-system labels -> lightweight classification -> direct-main
 #     implement -> close once the commit is live in this checkout
 #
 # AGENT_PIPELINE=implement and release behave as triage; the release slice runs
@@ -2202,7 +2201,7 @@ route_nonproduct_path_issue_rows() {
     fi
     reason="non-product paths in #$n bypass product queue"
     issue_context="$(jq -r '(.body // "") + "\n" + ([.comments[]?.body // ""] | join("\n"))' <<< "$issue_json")"
-    issue_body_is_direct_main_lane "$issue_context" || continue
+    issue_body_is_pipeline_system_scope "$issue_context" || continue
     route_pipeline_fastlane_issue "$n" "$issue_json" "$reason" \
       || echo "issue-pipeline: non-product path ticket #$n remains for next tick" >&2
   done < <(jq -c '.[] | select((.state | ascii_downcase) == "open")' <<< "$issue_rows")
@@ -2274,7 +2273,7 @@ reconcile_pipeline_system_delivery() {
     fi
     conclude_run "$n" pipeline-system \
       "Commit $pipeline_sha is in the live pipeline checkout." \
-      || echo "issue-pipeline: #$n stays open; direct-main commit is not yet recorded live" >&2
+      || echo "issue-pipeline: #$n stays open; merged commit is not yet recorded live" >&2
   done <<< "$awaiting"
 }
 

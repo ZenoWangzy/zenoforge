@@ -643,16 +643,16 @@ assert_eq "issue body paths provide an exact candidate scope" \
 assert_eq 'unlabelled historical file mentions are not factory-path evidence' '[]' \
   "$(issue_body_file_paths_json 'Prototype reference: docs/research/2026-10-08-pipeline.md')"
 assert_false 'plan and ADR citations alone are not change-scope evidence' \
-  issue_body_is_direct_main_lane $'Plan: docs/plans/roadmap.md\nDecision: docs/adr/065.md'
+  issue_body_is_pipeline_system_scope $'Plan: docs/plans/roadmap.md\nDecision: docs/adr/065.md'
 assert_false 'bare source filenames cannot establish non-product scope' \
-  issue_body_is_direct_main_lane $'Update query-runtime.ts and source-adapter.ts'
+  issue_body_is_pipeline_system_scope $'Update query-runtime.ts and source-adapter.ts'
 assert_false 'product path mentions anywhere in body or comments veto fastlane scope' \
-  issue_body_is_direct_main_lane $'Fix paths:\n- engine/lib.sh\n\nRelated code: packages/example-pack/src/query-runtime.ts'
+  issue_body_is_pipeline_system_scope $'Fix paths:\n- engine/lib.sh\n\nRelated code: packages/example-pack/src/query-runtime.ts'
 assert_eq 'explicit path section can include blank lines and nested path roots' \
   '["Dockerfile","engine/lib.sh"]' \
   "$(issue_body_file_paths_json $'Fix paths:\n\n- engine/lib.sh\n- Dockerfile\n\nAcceptance criteria:\n- docs/agents/ignored.md')"
 assert_false 'factory path plus Dockerfile evidence stays in product lane' \
-  issue_body_is_direct_main_lane $'Fix paths:\n- engine/lib.sh\n- Dockerfile'
+  issue_body_is_pipeline_system_scope $'Fix paths:\n- engine/lib.sh\n- Dockerfile'
 assert_true 'open blocked child marks ticket as parent tracker' \
   issue_is_parent_tracker '{"blockedBy":{"nodes":[{"number":2911,"state":"OPEN"}]}}'
 assert_true 'sub-issue count marks ticket as parent tracker' \
@@ -662,7 +662,7 @@ assert_false 'completed-only sub-issues do not mark a ticket as parent tracker' 
 assert_false 'ordinary issue without children is not a parent tracker' \
   issue_is_parent_tracker '{"number":2911,"blockedBy":{"nodes":[]},"subIssuesSummary":{"total":0}}'
 assert_false "mixed product and infrastructure paths stay in product lane" \
-  issue_body_is_direct_main_lane $'Fix paths:\n- engine/lib.sh\n- packages/example-admin/src/context/AuthContext.tsx'
+  issue_body_is_pipeline_system_scope $'Fix paths:\n- engine/lib.sh\n- packages/example-admin/src/context/AuthContext.tsx'
 assert_eq "file scopes collapse to package roots for fallback concurrency" \
   '["engine/lib.sh","packages/example"]' \
   "$(selection_scope_roots_json '["packages/example/src/one.ts","engine/lib.sh"]')"

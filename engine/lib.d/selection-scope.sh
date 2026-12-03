@@ -188,82 +188,41 @@ issue_body_file_paths_json() {
 }
 
 
+issue_body_is_pipeline_system_scope() {
+  local text="${1:-}" paths
+  issue_body_mentions_product_scope "$text" && return 1
+  paths="$(issue_body_file_paths_json "$text")" || return 1
+  jq -e 'type == "array" and length > 0' <<< "$paths" >/dev/null 2>&1
+}
+
+
 # brief_lane_verdict <issue-number|0> [note-file] -> worker-facing lane section.
 # The hand dispatcher persists this in the brief before starting an opt worker.
 brief_lane_verdict() {
-  local issue="${1:-}" note="${2:-}" text="" issue_json paths classification verdict="unknown" refs_issue="" recheck_doc
+  local issue="${1:-}" note="${2:-}" text="" paths refs_issue=""
   [[ "$issue" =~ ^[0-9]+$ ]] || { echo 'brief_lane_verdict: issue number must be numeric' >&2; return 64; }
   [[ -z "$note" || -r "$note" ]] || { echo "brief_lane_verdict: note file is unreadable: $note" >&2; return 64; }
-
   [[ -z "$note" ]] || text="$(cat -- "$note")"$'\n'
   if [[ "$issue" != 0 ]]; then
+    refs_issue=" (Refs #$issue)"
+    local issue_json
     issue_json="$(gh issue view "$issue" --repo "$REPO" --json body,comments 2>/dev/null || true)"
     if [[ -n "$issue_json" ]]; then
       text+="$(jq -r '(.body // "") + "\n" + ([.comments[]?.body // ""] | join("\n"))' <<<"$issue_json")"$'\n'
     fi
   fi
-
   paths="$(issue_body_file_paths_json "$text" true)"
   if [[ "$(jq 'length' <<<"$paths")" -eq 0 ]]; then
     paths="$(issue_body_file_paths_json "$text" true true)"
   fi
-  if [[ "$(jq 'length' <<<"$paths")" -gt 0 ]]; then
-    classification="$(node "$REPO_DIR/scripts/branch-delivery-policy.mjs" --classify-path-set - <<<"$paths" 2>/dev/null || true)"
-    case "$classification" in
-      eligible) verdict="direct-main" ;;
-      not-eligible) verdict="pr" ;;
-    esac
-  fi
+  cat <<EOF
+## Delivery lane: PR
 
-  [[ "$issue" == 0 ]] || refs_issue="、正文写 Refs #${issue}"
-  recheck_doc="$(cat <<'EOF'
-第一次写文件时先复核车道（在 worktree 根目录执行，覆盖未提交改动和未跟踪新文件）：
-
-    { git diff --name-only origin/main; git ls-files --others --exclude-standard; } | sort -u \
-      | jq -Rsc 'split("\n") | map(select(length > 0))' \
-      | node scripts/branch-delivery-policy.mjs --classify-path-set -
-
-输出 eligible 才继续 direct-main；输出 not-eligible 立即停，本票改走 PR 车道交付，不要继续实现等 land-direct-main 以 exit 2 拒绝。
-EOF
-)"
-
-  case "$verdict" in
-    direct-main)
-      cat <<EOF
-## 车道判定（launch 时已判：direct-main，#4722）
-
-预计改动路径已用 scripts/branch-delivery-policy.mjs --classify-path-set（land-direct-main 落地时同一份判定）判为 eligible：
+Every change to the target repository, including pipeline and documentation changes, is delivered on a topic branch through an open PR${refs_issue}. PR CI supplies the test receipt; the merge lane applies its review, CI, and release gates. Do not push to the target default branch or close the issue before the PR is merged.
 
 $(jq -r '.[] | "  - " + .' <<<"$paths")
-
-按 brief 用 engine/land-direct-main.sh 落地。要写上面清单之外的路径时，先按下面的命令重判一次；not-eligible 就改走 PR 车道（开 PR${refs_issue}），不要等 land-direct-main 以 exit 2 拒绝。
-
-${recheck_doc}
 EOF
-      ;;
-    pr)
-      cat <<EOF
-## 车道判定（launch 时已判：PR 车道，#4722）
-
-预计改动路径用 scripts/branch-delivery-policy.mjs --classify-path-set（land-direct-main 落地时同一份判定）判为 not-eligible，直落会被 land-direct-main 以 exit 2 拒绝：
-
-$(jq -r '.[] | "  - " + .' <<<"$paths")
-
-从一开始就按 PR 交付：开 PR${refs_issue}，走产品门禁，不要走 land-direct-main，也不要先写完再搬家。
-EOF
-      ;;
-    *)
-      cat <<EOF
-## 车道判定（launch 未能判定，#4722）
-
-brief 里提取不到仓库内路径，无法预判 direct-main 还是 PR 车道。
-
-${recheck_doc}
-EOF
-      ;;
-  esac
 }
-
 
 # issue_change_surface_json <state-json> <body> <labels-json> -> scoped paths.
 # Triage paths/packages stay authoritative; key files and package labels fill
@@ -392,15 +351,6 @@ issue_intake_parent_reason() { # issue number, fetched issue JSON -> reason; 1=l
     return 0
   fi
   return 1
-}
-
-
-issue_body_is_direct_main_lane() {
-  local text="${1:-}" paths
-  if issue_body_mentions_product_scope "$text"; then return 1; fi
-  paths="$(issue_body_file_paths_json "$text")" || return 1
-  jq -e 'type == "array" and length > 0' <<< "$paths" >/dev/null 2>&1 || return 1
-  [ "$(node "$REPO_DIR/scripts/branch-delivery-policy.mjs" --classify-path-set "$paths" 2>/dev/null)" = eligible ]
 }
 
 

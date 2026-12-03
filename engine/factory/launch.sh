@@ -52,8 +52,7 @@ git -C "$C" fetch -q origin main || exit 1
 { if [[ $issue == 0 ]]; then printf '# 你的任务：按下面“本票的补充说明”执行（没有对应的 GitHub issue，issue 号 0 表示无票，不要去查 issue）\n\nworktree：%s\n\n' "$W"
   else printf '# 你的任务：实现 GitHub issue #%s（%s）\n\n先读 issue 正文，再按下面的规则执行。worktree：%s\n\n' "$issue" "$ZF_FACTORY_ISSUE_REPOSITORY" "$W"; fi
   cat "$S/factory/common.md"; [[ -n $note ]] && { printf "\n## 本票的补充说明（CTO 审核）\n"; cat "$note"; }; printf '\n## Shared brief rules\n'; cat "$S/luna/briefs/_rules.md"
-  # maintainer 10-29: notes/issues kept asking for tests and overrode common.md; this line comes last so it wins
-  printf '\n## 最终规则（优先于上文任何测试要求）\n非产品代码：落地前不写测试也不跑测试，改完立即 land-direct-main 落地，落地即生效。验收项里的测试要求一律视为不适用。land-direct-main 自带的 preflight 照常运行，不算你在跑测试，不要因此停下来问。\n'; } > "$B"
+  printf '\n## 最终规则\n所有目标仓库改动都通过 PR 交付，包括 pipeline 与文档改动。按验收项补测试；只运行 bash -n、node --check 和静态 lint/typecheck，不运行测试文件或套件。提交并推送 topic branch，开/更新 PR，正文写 Refs #<N>；PR CI 提供测试收据，merge lane 负责评审与合并。不得直接推送默认分支、合并 PR 或部署。\n'; } > "$B"
 # systemd-run -E passes an unset name as empty, and an empty lower-case proxy beats the upper-case one.
 export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" https_proxy="${https_proxy:-${HTTPS_PROXY:-}}" no_proxy="${no_proxy:-${NO_PROXY:-}}"
 # 10-30 head: opt workers bypassed the luna CPU cap (CPUQuota=infinity); cap every opt worker at start (hotfix weight is 1000)

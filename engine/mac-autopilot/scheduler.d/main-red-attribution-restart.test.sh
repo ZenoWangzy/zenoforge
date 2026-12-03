@@ -41,7 +41,6 @@ ci_classify_run() { CI_CLASS=code; CI_RUN_ID=71; CI_RUN_ATTEMPT=1; CI_REASON='fi
 ci_failure_retry_status() { CI_RETRY_ACTION=hold; CI_RETRY_RECORD=''; }
 open_landed_red_unit() { :; }
 merge_candidates() { :; }
-revert_squash_merge() { REVERTS=$((REVERTS + 1)); }
 GATE_RUN="$(jq -cn --arg sha "$SHA" '{headSha:$sha,status:"completed",conclusion:"failure",createdAt:"test",databaseId:71,attempt:1}')"
 printf '%s\n' "$(jq -cn --arg sha "$SHA" '{units:[{id:"pr-86",pr:86,stage:"ready-to-merge",lane:"pr",approved_sha:$sha,history:[]}]}')" > "$UNITS"
 printf '%s\n' '{"workers":[]}' > "$WORKERS"
@@ -63,6 +62,6 @@ touch "$ATTR_RELEASE"
 wait_for_file "$MAIN_RED_DIR/$SHA.report" || fail 'the live retry did not publish its report'
 run_merge_lane || :
 wait "$pid" 2>/dev/null || :
-[[ "$MAIN_RED_REVERTED" == 1 && "$REVERTS" == 1 && -e "$MAIN_RED_DIR/$SHA.reverted" ]] \
-  || fail 'the report was not consumed after it appeared'
+[[ "$MAIN_RED_REVERTED" == 0 && -e "$MAIN_RED_DIR/$SHA.attributed" && ! -e "$MAIN_RED_DIR/$SHA.reverted" ]] \
+  || fail 'the report was not consumed without reverting main directly'
 [[ "$(wc -l < "$ATTR_STARTED")" == 1 ]] || fail 'report consumption launched a duplicate attribution'

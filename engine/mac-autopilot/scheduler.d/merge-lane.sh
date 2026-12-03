@@ -314,7 +314,6 @@ run_merge_lane_pass() {
     merge_census_watch 0
     return 0
   fi
-  # fast_land_lane may advance main earlier in this tick; refresh the rule-lane and suite-gate base here.
   detail_started=$SECONDS
   if git -C "$ROOT" fetch -q origin main 2>/dev/null; then
     MAIN_HEAD="$(git -C "$ROOT" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)"

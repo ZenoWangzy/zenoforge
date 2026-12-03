@@ -405,11 +405,7 @@ self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quo
   git -C "$dir" checkout -q "$branch" || return 1
   out="$(jqf -r .self_check_output <<<"$u")"; key="$(jqf -r '.pr // .id' <<<"$u")"
   rep="impl-${key}-selfcheck$(( $(jqf -r '.self_check_fixes // 0' <<<"$u") + 1 ))-fix-${TAG}.md"
-  if [[ "$(jqf -r .lane <<<"$u")" == direct-main ]]; then
-    deliver="只运行静态检查，然后在原分支提交，不 push。"
-  else
-    deliver="只运行静态检查，然后 git push -u origin ${branch}；PR CI 验证新 head。"
-  fi
+  deliver="只运行静态检查，然后 git push -u origin ${branch}；PR CI 验证新 head。"
   failure="实现后的确定性自检失败。完整输出：$out
 $(cat "$out")"
   prompt="实现后的确定性自检失败，尚未派出评审。这是原实现会话的自修复，保持原任务范围，修复下列失败，不弱化断言。$failure
@@ -444,9 +440,8 @@ $(matt_method_rule "$dir")"
     return 1
   fi
 }
-unit_dispatch_priority() { # unit-json → hotfix|opt|normal
+unit_dispatch_priority() { # unit-json → hotfix|normal
   if [[ "$(jqf -r '.hotpatch // false' <<<"$1")" == true ]]; then printf 'hotfix\n'
-  elif [[ "$(jqf -r '.lane // empty' <<<"$1")" == direct-main ]]; then printf 'opt\n'
   else printf 'normal\n'; fi
 }
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../bin" && pwd -P)/luna-capacity.sh"
@@ -771,7 +766,7 @@ $(tail -80 "$check_output" 2>/dev/null)"
       write_start_filter+=" | .history[-1].trigger=$(js "$trigger")$([[ -z "$merge_rebase_head" ]] || printf ' | .history[-1].merge_rebase_head=%s' "$(js "$merge_rebase_head")")"
     fi
     # The PR head a repair starts from, so harvest can tell a run that pushed nothing (repair_head_class); unreadable = unclassified.
-    if [[ "$3" == repair && "$report_only" != true && "$(unit_field "$1" '.lane // "pr"')" != direct-main && "$(unit_field "$1" '.pr // empty')" =~ ^[0-9]+$ ]] \
+    if [[ "$3" == repair && "$report_only" != true && "$(unit_field "$1" '.pr // empty')" =~ ^[0-9]+$ ]] \
       && repair_head="$(tick_pr_head "$(unit_field "$1" .pr)" 2>/dev/null)"; then write_start_filter+=" | .history[-1].pr_head=$(js "$repair_head")"; fi
     ledger_filter+=" | $write_start_filter | .implement_route_provider=(.implement_route_provider // $(js "$route_provider")) | .implement_provider=$(js "$provider") | .implement_backend=$(js "$provider") | .implement_model=$(js "$6") | .implement_effort=$(js "$7") | .implement_identity=$(js "$provider:$6:$7")"
     [[ "$hard_escalation" != true ]] || ledger_filter+=' | .hard_escalated=true'

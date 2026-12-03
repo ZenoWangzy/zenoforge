@@ -4,6 +4,7 @@ Each rule the engine enforces by code and test has a unique stable key in its fi
 
 | Rule | Enforcer |
 |---|---|
+| <a name="rule-n2449-target-main-writes"></a> Factory writers publish target changes through a topic branch PR or the target merge queue; a direct push to target main fails the source guard, with only the existing human-operated `tools/quick-land.sh` command allowlisted. | `engine/target-main-write.test.mjs`; `tools/quick-land.sh` |
 | <a name="rule-n2411-codex-hold-ledger"></a> The Codex unavailable ledger keeps two-column intervals, coalesces adjacent held samples, closes on the first unheld sample, separates later holds, and does not bridge an unobserved clock gap. | `engine/lib.d/advisor-batch.sh`; `engine/codex-unavailable-hold-ledger.test.sh` |
 | <a name="rule-n2415-main-red-log-retention"></a> Main-red diagnostics retain complete timestamped rows in the current log and one `.1` generation, each within `ZF_MAIN_RED_LOG_MAX_BYTES` (default 1 MiB), and retained rows remain visible to the mechanism registry. | `engine/lib.d/main-red.sh`; `engine/main-red-log-retention.test.sh` |
 | <a name="rule-n2433-feature-map-maintenance-log-retention"></a> Before scheduling a new feature-map maintenance worker, an oversized completed `feature-map-maintain.log` rotates to one `.1` generation under `ZF_FEATURE_MAP_MAINTAIN_LOG_MAX_BYTES` (default 1 MiB), and an active worker's log is not moved. | `engine/mac-autopilot/scheduler.d/feature-map-maintain.sh`; `engine/mac-autopilot/feature-map-maintain.test.sh` |

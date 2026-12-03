@@ -79,7 +79,7 @@ Every `flock`, lock file and lock directory under `engine/`. "Where" gives the f
 | L9 | Scheduler ledger lock | `engine/mac-autopilot/scheduler.sh:6675` to `:6695`, `:309` to `:327`, `:6743` | `mkdir` lock plus pid, stale test `kill -0` | Writes to `units.json` and `workers.json` (slow tick versus 30 s refill versus the CI admission station, which takes it per write) | **Host-local, keep.** |
 | L10 | Views lock, shared state read | `engine/mac-autopilot/scheduler.sh:6712` to `:6728`; `:1097` to `:1098` | `mkdir` lock; `flock -sn` | One dashboard render; no read mid-transition | **Host-local, keep.** |
 | L11 | Execution admission | `engine/execution-admission.py:481` (gate), `:532` to `:546` (slot locks), `:277` to `:279`; `engine/bin/luna:51` to `:54` | `fcntl.flock` gate plus N slot files plus a CPU sampler | Machine capacity: global cap, memory floor, load, CPU target | **Host-local by nature.** Capacity is per machine. |
-| L12 | Land queue | `engine/land-queue.sh:580`, `:636` (allocator), `:1435`, `:1501`, `:1663` (per request), `:266`; `engine/land-direct-main.sh:160`, `:985` (preflight slot) | flock allocator, per-request and per-slot files | FIFO order of direct-main landings on one host | **Local FIFO stays; cross-host order becomes `lane-land`.** The final `git push origin HEAD:main` (`engine/land-direct-main.sh:1398`) is already an optimistic compare-and-swap; the lander rebases after losing (`land_main_rebase_after_advance`, `:1290`). |
+| L12 | Legacy land queue | `engine/land-queue.sh`; `engine/land-direct-main.sh` preflight | flock allocator, per-request and per-slot files | Legacy landing requests and preflight reconciliation | **No target-main write remains.** The unit scheduler migrates legacy requests to PR delivery; the merge lane owns target writes. |
 | L13 | Release train, release delegate | `engine/mac-autopilot/scheduler.sh:6413` to `:6415`; `engine/issue-pipeline.sh:995` to `:1006` | stamp file plus `systemctl is-active zf-release-train` | One release train | **Becomes `lane-release`.** |
 | L14 | Worktree reaper | `engine/worktree-lifecycle.sh:171`, `:2108` | flock per git common dir | `git worktree` metadata | **Host-local.** |
 | L15 | Mail and health state | `engine/notify.sh:1289`, `:1416`; `engine/night/maintainer-health-mail.sh:66` to `:661` | flock plus files | Mail dedupe state | **Local files kept; repo-wide alerts also take an event claim** (4.8). |
@@ -138,7 +138,7 @@ The issue loop (`engine/run-tick.sh` then `engine/issue-pipeline.sh`, every 5 mi
 | `reconcile_size_recuts`, `aged_pr_lifecycle`, `reconcile_orphan_prs` | issues, PRs | Ticket lease for each object mutated (`coord_with_ticket`). |
 | `register_new_issues`, `register_new_prs`, `retire_landed_pr_units`, `release_dependency_blocks`, `supersede_resolved_main_red_units` | local ledger from GitHub reads | Host-local cache, no lease. Every host registers every unit; only the lease holder advances one. |
 | `dispatch_pending`, `dispatch_supervisor_arbiters`, `dispatch_prompt_evals` | starts workers | **Claim before dispatch** (`dispatch_if_room`). Evals are a capability (`needs:eval`), not a lease. |
-| `fast_land_lane` | pushes to main | `lane-land` |
+| `fast_land_lane` | migrates legacy rows to PR delivery; does not land changes | `lane-land` |
 | `ci_admission` | draft-to-ready flips, WIP slots | Per-unit ticket lease for the flip; the free-slot count already comes from GitHub (runner busy state), so no semaphore (4.8). Not a tick phase while the CI admission station runs: `scheduler.sh --ci-admission` (started by `loop.sh` every 120 s, own lock `.ci-station.lock`, `AUTOPI_CI_ADMISSION_LIMIT_SECONDS` bound of 240 s) runs it beside the tick and the refill. The station never holds the scheduler lock for a pass; each ledger write takes it through `set_unit`. The tick still runs the phase when no station pass started within `AUTOPI_CI_STATION_FRESH_SECONDS` (900). |
 | `run_merge_lane` | `gh pr merge`, post-merge verification, main-red units | `lane-merge`; main-red unit creation under `lane-main-red` |
 | `run_release_train` | release batches, deploy | `lane-release` |
@@ -420,7 +420,7 @@ Keys are logical and reused by retries; host and run ids never take part in dedu
 | Effect | Call site | Class | Key | Authoritative read for reconcile | Blocks |
 |---|---|---|---|---|---|
 | Merge a PR | `guarded_pr_merge` (`engine/lib.sh:4441`, merge at `:4548`); `engine/mac-autopilot/scheduler.sh:5392`; `engine/hotfix/hf-merge.sh:39` | idempotent (head-pinned, the server refuses a repeat) | `merge:pr-<N>` | `gh pr view --json state,mergeCommit` (`guarded_pr_merge` already does this at `:4454` and again after the merge at `:4559`) | the ticket |
-| Push branch, open PR | worker publication; `engine/land-direct-main.sh:1398` | idempotent (compare-and-swap push; PR looked up by head branch) | `push:<branch>`, `pr-open:<branch>` | `git ls-remote`, `gh pr list --head` | the ticket |
+| Push branch, open PR | worker publication | idempotent (compare-and-swap push; PR looked up by head branch) | `push:<branch>`, `pr-open:<branch>` | `git ls-remote`, `gh pr list --head` | the ticket |
 | Revert PR | main-red step; `engine/sweep-merges.sh:49` | idempotent (branch name `agent/revert-main-<issue>-<sha12>` is the key) | `revert:<sha12>` | branch exists | `lane-main-red` |
 | Deploy | `run-release.sh` (not in the public tree; the dispatcher gates it, `engine/issue-pipeline.sh:478`) | once | `deploy:<release-seq>` | `engine/production-deployment-read.sh` | `lane-release`, for every ticket |
 | E-mail | `send_email_strict` (`engine/notify.sh:631`) | once | `mail:<ticket>:<event-no>` | none exists, so an ambiguous send stays `unknown` | nothing; never resent |
@@ -543,7 +543,7 @@ All changes are guarded by the effective switch. With `ZF_COORD` unset, the func
 | Unit-loop dispatch | `room_for` / `dispatch_if_room` `engine/mac-autopilot/scheduler.sh:1721`; 7 callers, one choke | `coord_acquire <unit-id>`; footprint check also reads remote claims. |
 | Unit-loop harvest | `harvest_workers` `:2960` | `coord_release` after the stage advanced and any GitHub effect completed. |
 | Orphan recovery | `recover_orphans` `:3233` | Local dead workers recover as today; remote ones recover through takeover and `coord_unit_restore`. |
-| Land | `engine/land-queue.sh`, `land-direct-main.sh` | `coord_lane_acquire land` around the lander. |
+| Legacy land preflight | `engine/land-queue.sh`, `land-direct-main.sh` | Local reconciliation only; target changes go through the PR merge lane. |
 | Release train | `run_release_train` `scheduler.sh:6408` (in the public tree the train is the hook script named by `ZF_RELEASE_TRAIN_SCRIPT`) | `coord_lane_acquire release` before the hook starts; the local stamp and `is-active` check stay as the host-local fast path. |
 | Main-red | `open_main_red_unit` `scheduler.sh:6444`, main-red step in `issue-pipeline.sh` | `coord_lane_acquire main-red`. |
 | Alerts | `supervisor_inbox_append` `engine/lib.sh:131` | Repo-wide kinds call `coord_event_once` first. |
