@@ -1027,7 +1027,11 @@ tick_git() {
       local ref="${!#}" pr="${!#}"
       if [[ "$ref" == refs/pull/*/head ]]; then
         pr="${pr#refs/pull/}"
-        printf '%s\t%s\n' "$(tick_gh pr view "${pr%/head}" --json headRefOid --jq .headRefOid)" "$ref"
+        if [[ -f "$TF/fetched-head" ]]; then
+          printf '%s\t%s\n' "$(cat "$TF/fetched-head")" "$ref"
+        else
+          printf '%s\t%s\n' "$(tick_gh pr view "${pr%/head}" --json headRefOid --jq .headRefOid)" "$ref"
+        fi
       else
         printf '%s\trefs/heads/main\n' "$(cat "$TF/main-sha")"
       fi ;;

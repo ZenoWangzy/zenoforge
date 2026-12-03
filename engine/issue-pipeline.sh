@@ -306,8 +306,8 @@ if ! codex_dispatch_preflight issue-pipeline; then
   [ "${EVENT_REFILL:-0}" = 0 ] || exit 1
   exit 0
 fi
-coord_reap_expired || echo "issue-pipeline: claim expiry sweep incomplete; dispatch remains fail-closed" >&2
-coord_reconcile_systemd_workers || echo "issue-pipeline: worker claim reconciliation incomplete; dispatch remains fail-closed" >&2
+coord_reap_expired || echo "issue-pipeline: factory=$ZF_FACTORY_NAME claim expiry sweep incomplete; dispatch remains fail-closed" >&2
+coord_reconcile_systemd_workers || echo "issue-pipeline: factory=$ZF_FACTORY_NAME worker claim reconciliation incomplete; dispatch remains fail-closed" >&2
 NIGHT="${ZF_NIGHT_DIR:-$AGENT_HOME/night}"
 INFRA="$ZF_INFRA_REPO"
 PIPELINE_ROADMAP_TICK_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -1708,14 +1708,15 @@ if [ -z "${ZF_PIPELINE_SLICE_TICK:-}" ]; then check_gmail_credential; fi
 # The release train alone may continue its delegated release slice under PAUSE.
 if [ -e "$PAUSE_FILE" ]; then
   if manual_pause_is_valid; then
+    echo "issue-pipeline: factory=$ZF_FACTORY_NAME paused by $PAUSE_FILE" >&2
     if ! main_red_paused_discovery; then
-      echo "issue-pipeline: main-red discovery during PAUSE failed; it will retry next tick" >&2
+      echo "issue-pipeline: factory=$ZF_FACTORY_NAME main-red discovery during PAUSE failed; it will retry next tick" >&2
     fi
     if [ "$PIPELINE_STAGE" != release ] || [ "${ZF_RELEASE_TRAIN_DELEGATE:-0}" != 1 ]; then
       exit 0
     fi
   else
-    echo "issue-pipeline: ignoring invalid PAUSE marker; manual stop requires nonempty JSON metadata" >&2
+    echo "issue-pipeline: factory=$ZF_FACTORY_NAME ignoring invalid PAUSE marker; manual stop requires nonempty JSON metadata" >&2
   fi
 fi
 

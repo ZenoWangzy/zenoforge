@@ -35,7 +35,7 @@ if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
   ZF_STATE_HOME="$factory_state_root"
   ZF_ENGINE_LIVE="$factory_state_root/engine-live"
   MAC_AUTOPILOT_SUPERVISOR_DIR="$factory_state_root/.scratch-supervisor"
-  MAC_AUTOPILOT_RUNTIME_DIR="$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi"
+  MAC_AUTOPILOT_RUNTIME_DIR="$ZF_FACTORY_HOST_STATE_ROOT/.scratch-supervisor/autopi"
   if [[ -n "${ZF_BUILD_ENGINE:-}" && "$ZF_BUILD_ENGINE" != "$ZF_ENGINE_CHANNEL" ]]; then
     printf 'factory %s: requested engine does not match selector\n' "$ZF_FACTORY_NAME" >&2
     exit 2
