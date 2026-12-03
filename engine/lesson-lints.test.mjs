@@ -77,6 +77,8 @@ function lintRepoFixture({ headFiles = {}, rankingRows = [], touchRanking = fals
   return { repo, base, head: 'HEAD', cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }
 
+const runnerOwnedConfig = 'install -d -o "$runner_user" -g "$runner_user" -m 0700 "$runner_home/.config"';
+
 const lessonLintFixtures = [
   {
     classTag: 'state-single-writer',
@@ -94,7 +96,7 @@ const lessonLintFixtures = [
   {
     classTag: 'ci-runner-label-pool',
     sources: {
-      'scripts/ops/provision-cihost-ci-runner.sh': 'runner_labels="${CI_RUNNER_LABELS:?}"\ninstall -d -o "$runner_user" -g "$runner_user" -m 0700 "$runner_home/.config"\n',
+      'scripts/ops/provision-cihost-ci-runner.sh': ['runner_labels="${1:?}"', runnerOwnedConfig, ''].join('\n'),
     },
   },
   {
@@ -269,18 +271,24 @@ test('each registered lesson lint refuses a bad fixture and passes a good fixtur
 test('V915 accepts a target-configured runner pool and rejects a missing pool source or unsafe config ownership', () => {
   const lint = lessonLints.find(({ lesson }) => lesson === 'V915');
   const script = 'scripts/ops/provision-cihost-ci-runner.sh';
-  const ownedConfig = 'install -d -o "$runner_user" -g "$runner_user" -m 0700 "$runner_home/.config"';
   const customPool = [
-    'runner_labels="${TARGET_CI_RUNNER_LABELS:?}"',
-    ownedConfig,
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
   ].join('\n');
 
   assert.equal(lint.mode, 'enforce');
   assert.match(runLintClassFixture(lint, { [script]: customPool }), /verdict=pass\b/);
-  assert.match(runLintClassFixture(lint, { [script]: ownedConfig }), /verdict=fail\b/);
+  assert.match(runLintClassFixture(lint, { [script]: runnerOwnedConfig }), /verdict=fail\b/);
   assert.match(runLintClassFixture(lint, {
     [script]: [
-      'runner_labels="${TARGET_CI_RUNNER_LABELS:?}"',
+      'CI_RUNNER_LABELS="fixture-ci,fixture-containers"',
+      'runner_labels="${CI_RUNNER_LABELS:?}"',
+      runnerOwnedConfig,
+    ].join('\n'),
+  }), /verdict=fail\b/);
+  assert.match(runLintClassFixture(lint, {
+    [script]: [
+      'runner_labels="${CI_RUNNER_LABELS:?}"',
       'install -d -o root -g "$runner_user" -m 0700 "$runner_home/.config"',
     ].join('\n'),
   }), /verdict=fail\b/);

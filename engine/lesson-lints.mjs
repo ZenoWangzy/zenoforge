@@ -76,12 +76,13 @@ export const lessonLints = [
     files: {
       'scripts/ops/provision-cihost-ci-runner.sh': {
         require: [
-          /runner_labels="\$(?:\{(?:[A-Za-z_][A-Za-z0-9_]*|[1-9])(?::\?[^}]*)?\}|[A-Za-z_][A-Za-z0-9_]*|[1-9])"/,
+          /runner_labels="\$(?:\{(?:CI_RUNNER_LABELS|[1-9])(?::\?[^}]*)?\}|CI_RUNNER_LABELS|[1-9])"/,
           /install -d -o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config"/,
         ],
+        forbid: [/^[\t ]*(?:export[\t ]+)?CI_RUNNER_LABELS[\t ]*=/m],
       },
     },
-    alternative: 'Keep the runner label pool in supplied target configuration or inputs and keep ~/.config owned by the runner user at creation time; a root-owned ~/.config breaks rootless setup.',
+    alternative: 'Keep the runner label pool in supplied CI_RUNNER_LABELS configuration or positional input and keep ~/.config owned by the runner user at creation time; a root-owned ~/.config breaks rootless setup.',
   },
   {
     lesson: 'V975',
