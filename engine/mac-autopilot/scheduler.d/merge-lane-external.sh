@@ -39,7 +39,7 @@ merge_lane_worker_execute() {
   if ! declare -F gh_commit_check_runs_invalidate >/dev/null 2>&1; then scheduler_scope_lib gh-key-cache || return 1; fi
   [[ "$approved" =~ $SHA_RE && "$expected_head" == "$approved" ]] || { say "merge worker PR#$pr skipped: candidate head is not the approved head"; return 1; }
   gh_commit_check_runs_invalidate "$approved"
-  fresh_checks="$(tick_pr_check_runs "$approved" 2>/dev/null)" || { say "merge worker PR#$pr skipped: required-check result could not be revalidated"; return 1; }
+  fresh_checks="$(tick_pr_check_runs "$approved" fresh 2>/dev/null)" || { say "merge worker PR#$pr skipped: required-check result could not be revalidated"; return 1; }
   if ! jqf -e 'type == "array" and length > 0 and all(.[]; .bucket != "pending" and .bucket != "fail" and .bucket != "cancel")' <<<"$fresh_checks" >/dev/null 2>&1; then
     say "merge worker PR#$pr skipped: required-check result changed after candidate scan"
     return 1
