@@ -83,7 +83,8 @@ fetch_cleanup_json() {
   printf '%s\n' '{"items":[3]}'
 }
 set_cache_header() {
-  local file="$1" header="$2" tmp="$file.rewrite"
+  local file="$1" header="$2" tmp
+  tmp="$file.rewrite"
   { printf '%s\n' "$header"; tail -n +2 "$file"; } > "$tmp"
   mv "$tmp" "$file"
 }
