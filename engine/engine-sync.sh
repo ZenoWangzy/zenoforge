@@ -35,7 +35,7 @@ if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
   ZF_STATE_HOME="$factory_state_root"
   ZF_ENGINE_LIVE="$factory_state_root/engine-live"
   MAC_AUTOPILOT_SUPERVISOR_DIR="$factory_state_root/.scratch-supervisor"
-  MAC_AUTOPILOT_RUNTIME_DIR="$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi"
+  MAC_AUTOPILOT_RUNTIME_DIR="$ZF_FACTORY_HOST_STATE_ROOT/.scratch-supervisor/autopi"
   if [[ -n "${ZF_BUILD_ENGINE:-}" && "$ZF_BUILD_ENGINE" != "$ZF_ENGINE_CHANNEL" ]]; then
     printf 'factory %s: requested engine does not match selector\n' "$ZF_FACTORY_NAME" >&2
     exit 2
@@ -134,7 +134,8 @@ engine_eval_log() { # event line without stamp → the scheduler log the canary 
   local runtime
   runtime="$(engine_eval_runtime_dir)"
   mkdir -p "$runtime"
-  printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$runtime/scheduler.log"
+  source "$here/lib.d/scheduler-log.sh"
+  scheduler_log_append "$runtime/scheduler.log" "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $1"
 }
 
 engine_eval_inform_supervisor() { # live engine dir, key, message → one inbox line through the live engine's lib

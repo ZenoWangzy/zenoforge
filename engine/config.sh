@@ -395,6 +395,15 @@ zf_factory_config_error() {
   printf 'factory %s: %s\n' "$name" "$2" >&2
 }
 
+zf_factory_host_state_root() {
+  [[ $# -eq 0 && "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]] || return 2
+  [[ "${ZF_HOST_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || {
+    zf_factory_config_error "${ZF_FACTORY_NAME:-}" 'invalid host identity'
+    return 1
+  }
+  printf '%s/hosts/%s\n' "$ZF_FACTORY_STATE_ROOT" "$ZF_HOST_ID"
+}
+
 zf_factory_resolve() {
   [[ $# -eq 0 ]] || return 2
   local name="${ZF_FACTORY_NAME:-}" config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/factories.json}"
@@ -465,6 +474,7 @@ zf_factory_resolve() {
     ZF_FACTORY_CONTROL_RECORD="$control_record"
     ZF_FACTORY_CONFIG_FILE="$config_file"
     ZF_FACTORY_CONFIGURED=1
+    ZF_FACTORY_HOST_STATE_ROOT="$(zf_factory_host_state_root)" || return $?
     ZF_FACTORY_REPO="$target_repository"
     ZF_FACTORY_HOME="$state_root"
     ZF_ENGINE_CHANNEL="$engine_selector"
@@ -473,7 +483,7 @@ zf_factory_resolve() {
     ZF_REPO="$issue_repository"
     ZF_GH_REPO="$issue_repository"
     export ZF_FACTORY_NAME ZF_FACTORY_TARGET_REPOSITORY ZF_FACTORY_ISSUE_TRACKER ZF_FACTORY_ISSUE_REPOSITORY \
-      ZF_FACTORY_STATE_ROOT ZF_FACTORY_CONTROL_RECORD ZF_FACTORY_CONFIG_FILE ZF_FACTORY_CONFIGURED ZF_FACTORY_REPO \
+      ZF_FACTORY_STATE_ROOT ZF_FACTORY_HOST_STATE_ROOT ZF_FACTORY_CONTROL_RECORD ZF_FACTORY_CONFIG_FILE ZF_FACTORY_CONFIGURED ZF_FACTORY_REPO \
       ZF_FACTORY_HOME ZF_ENGINE_CHANNEL ZF_STATE_HOME AUTOPILOT_PAUSE_FILE ZF_REPO ZF_GH_REPO
     return 0
   fi
@@ -492,6 +502,7 @@ zf_factory_resolve() {
   ZF_FACTORY_STATE_ROOT="${ZF_FACTORY_HOME:-$AGENT_HOME}"
   ZF_FACTORY_CONTROL_RECORD="${AUTOPILOT_PAUSE_FILE:-${ZF_FACTORY_CONTROL_RECORD:-$AGENT_HOME/PAUSE}}"
   ZF_FACTORY_CONFIGURED=0
+  unset ZF_FACTORY_HOST_STATE_ROOT
   ZF_FACTORY_REPO="${ZF_FACTORY_REPO:-$ZF_FACTORY_TARGET_REPOSITORY}"
   ZF_FACTORY_HOME="${ZF_FACTORY_HOME:-$AGENT_HOME}"
   AUTOPILOT_PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-$ZF_FACTORY_CONTROL_RECORD}"
@@ -527,6 +538,34 @@ zf_factory_validate_target_repository() {
     zf_factory_config_error "$ZF_FACTORY_NAME" "target checkout does not match configured repository $ZF_FACTORY_TARGET_REPOSITORY"
     return 1
   }
+}
+
+zf_factory_apply_runtime_scope() {
+  local registry="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/factories.json}"
+  if [[ -f "$registry" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
+    zf_factory_resolve || return $?
+  else
+    ZF_FACTORY_NAME=default
+    ZF_FACTORY_CONFIGURED=0
+    export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
+  fi
+  if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+    ZF_REPO_DIR="$(zf_factory_checkout)" || return $?
+    zf_factory_validate_target_repository "$ZF_REPO_DIR" || return $?
+    ZF_CONFIG_ROOT="$ZF_REPO_DIR/.zenoforge"
+    export ZF_REPO_DIR ZF_CONFIG_ROOT
+    STATE_DIR="$ZF_FACTORY_HOST_STATE_ROOT/state"
+    LOG_DIR="$ZF_FACTORY_HOST_STATE_ROOT/logs"
+    LOCK_FILE="$ZF_FACTORY_STATE_ROOT/lock"
+    MERGE_LOCK_FILE="$ZF_FACTORY_STATE_ROOT/merge-lock"
+    PAUSE_FILE="$ZF_FACTORY_CONTROL_RECORD"
+  else
+    STATE_DIR="$AGENT_HOME/state"
+    LOG_DIR="$AGENT_HOME/logs"
+    LOCK_FILE="$AGENT_HOME/lock"
+    MERGE_LOCK_FILE="$AGENT_HOME/merge-lock"
+    PAUSE_FILE="$AGENT_HOME/PAUSE"
+  fi
 }
 
 zf_worker_mem_cap() {
