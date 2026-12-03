@@ -1,0 +1,12 @@
+[Unit]
+Description=Reclaim old build images below the disk capacity target
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/zenoforge/build-capacity-reclaim.env
+ExecStart=/usr/local/libexec/zenoforge/cihost-build-capacity-reclaim.sh
+TimeoutStartSec=30min
+Nice=19
+IOSchedulingClass=idle

@@ -610,6 +610,7 @@ env HOME="$test_root/missing-home" WORKER_SCRATCH_ROOT="$test_root/missing/.scra
   bash "$worker_script" test-missing "$test_root" 'brief text, not a path' > /dev/null 2> "$test_root/missing.stderr" || missing_rc=$?
 [[ $missing_rc == 2 ]] || fail "missing prompt file returned rc=$missing_rc, expected 2"
 assert_file_contains "$test_root/missing.stderr" 'worker: prompt file not found: brief text, not a path'
+assert_file_contains "$test_root/missing/.scratch/luna/test-missing/startup-error.log" 'worker: prompt file not found: brief text, not a path'
 printf 'PASS a prompt that is not a file fails with rc=2\n'
 
 brief_home="$test_root/session-home"
