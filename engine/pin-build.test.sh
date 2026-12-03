@@ -12,7 +12,7 @@ engine_repo="$tmp/engine-repo"
 snapshot="$tmp/snapshot"
 agent="$tmp/agent"
 old_engine="$agent/engine-versions/live/engine"
-mkdir -p "$engine_repo/engine" "$engine_repo/.agents/skills/code-review" \
+mkdir -p "$engine_repo/engine/lib.d" "$engine_repo/.agents/skills/code-review" \
   "$engine_repo/.agents/skills/web-advisor-provider" "$snapshot/build/pack/scripts/agent" \
   "$snapshot/skills/code-review" "$snapshot/skills/web-advisor-provider" "$old_engine" \
   "$agent"
@@ -24,6 +24,7 @@ printf 'skill\n' > "$snapshot/skills/web-advisor-provider/SKILL.md"
 printf 'export {}\n' > "$snapshot/skills/web-advisor-provider/ask.cjs"
 cp "$here/engine-sync.sh" "$here/pin-build.sh" "$here/engine-pin.sh" \
   "$here/ci-target-config.mjs" "$here/pack-dir.mjs" "$engine_repo/engine/"
+cp "$here/lib.d/scheduler-log.sh" "$engine_repo/engine/lib.d/"
 cp -a "$here/publish-preflight" "$engine_repo/engine/"
 printf 'name: code-review\n' > "$engine_repo/.agents/skills/code-review/SKILL.md"
 printf 'name: web-advisor-provider\n' > "$engine_repo/.agents/skills/web-advisor-provider/SKILL.md"
