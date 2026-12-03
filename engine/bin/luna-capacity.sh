@@ -173,21 +173,23 @@ luna_memory_cap_mb() {
   amount="${BASH_REMATCH[1]}"
   unit="${BASH_REMATCH[2]}"
   case "$unit" in
-    K) printf '%s\n' "$(((amount + 1023) / 1024))" ;;
-    M) printf '%s\n' "$amount" ;;
-    G) printf '%s\n' "$((amount * 1024))" ;;
-    T) printf '%s\n' "$((amount * 1048576))" ;;
+    K) LUNA_MEMORY_CAP_MB="$(((amount + 1023) / 1024))" ;;
+    M) LUNA_MEMORY_CAP_MB="$amount" ;;
+    G) LUNA_MEMORY_CAP_MB="$((amount * 1024))" ;;
+    T) LUNA_MEMORY_CAP_MB="$((amount * 1048576))" ;;
   esac
 }
 luna_admission_peak_mb() {
   local backend="$1" peak="$2" source="$3" high
-  [[ "$source" == set || "$source" == measured ]] && { printf '%s\n' "$peak"; return 0; }
+  LUNA_ADMISSION_PEAK_MB=""
+  [[ "$source" == set || "$source" == measured || "$source" == interim ]] && { LUNA_ADMISSION_PEAK_MB="$peak"; return 0; }
   if [[ "$backend" == luna || "$backend" == zc ]]; then
     high="${LUNA_MEM_HIGH:-1536M}"
   else
     high="${AGENT_WORKER_MEM_HIGH:-2G}"
   fi
-  luna_memory_cap_mb "$high"
+  luna_memory_cap_mb "$high" || return 1
+  LUNA_ADMISSION_PEAK_MB="$LUNA_MEMORY_CAP_MB"
 }
 luna_memory_shed_cooldown_active() {
   local at now cooldown="${LUNA_MEMORY_SHED_COOLDOWN_SECONDS:-600}"
@@ -296,7 +298,8 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
   full="$(host_mem_pressure_pct "${LUNA_PROC_PSI_MEMORY:-}")"
   slice=$(slice_room_mb)
   read -r peak peak_source <<< "$(worker_peak_mb "$backend")"
-  reserve_peak="$(luna_admission_peak_mb "$backend" "$peak" "$peak_source")" || reserve_peak=""
+  luna_admission_peak_mb "$backend" "$peak" "$peak_source" || LUNA_ADMISSION_PEAK_MB=""
+  reserve_peak="$LUNA_ADMISSION_PEAK_MB"
   if [[ ! "$avail" =~ ^[0-9]+$ || ! "$peak" =~ ^[1-9][0-9]*$ || ! "$reserve_peak" =~ ^[1-9][0-9]*$ ]]; then
     BOX_ROOM_WHY="MemAvailable, worker peak, or MemoryHigh unavailable"
     return 1

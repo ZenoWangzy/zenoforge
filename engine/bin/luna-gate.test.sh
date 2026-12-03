@@ -283,7 +283,7 @@ env_file_reload_case() {
   local case_root="$root/reload-env" waiter_pid recorded_pid
   mkdir -p "$case_root/agent/locks"
   printf 'LUNA_ADMIT_AVAIL_MB=4096\nLUNA_CPU_TARGET=$(touch "$LUNA_RELOAD_EXECUTED")\nNOT_LUNA=from-file\n' > "$case_root/agent/engine.env"
-  printf 'MemAvailable: 3670016 kB\n' > "$case_root/meminfo"
+  printf 'MemAvailable: 4403200 kB\n' > "$case_root/meminfo"
   printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$case_root/psi"
   printf '%s 0\n' "$(date +%s)" > "$case_root/agent/locks/luna-host-cpu.sample"
   cat > "$case_root/waiter.sh" <<'EOF'
