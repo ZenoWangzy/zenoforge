@@ -29,12 +29,71 @@ output="$(ZF_PACK_DIR= AGENT_HOME="$test_env_root/no-pack-agent" bash -c '
 ' _ "$engine" 2>&1)" || fail "no-pack default: $output"
 [[ "$output" == ok ]] || fail "no-pack default printed: $output"
 
+t="$test_env_root/stale-target-policy"
+mkdir -p "$t/target/.zenoforge" "$t/agent"
+engine_default="$engine/model-policy.default.json"
+stale_fixture="$t/target/.zenoforge/model-policy.default.json"
+cat > "$stale_fixture" <<'JSON'
+{
+  "schema_version": 3,
+  "roles": {
+    "work": {"provider": "codex", "model": "target-work-fixture", "effort": "max"},
+    "production": {"provider": "codex", "model": "legacy-fixture", "effort": "max"},
+    "advisor": {"provider": "web-advisor-provider", "model": "advisor-fixture"},
+    "hand-zcode": {"provider": "zcode", "model": "review-fixture", "effort": "high", "disabled": false},
+    "review": {"provider": "codex", "model": "target-work-fixture", "effort": "max"},
+    "hand-claude": {"provider": "claude", "model": "claude-sonnet-fixture", "effort": "high"},
+    "triage-haiku": {"provider": "claude", "model": "claude-haiku-fixture", "effort": "high"}
+  },
+  "escalation": {
+    "initial_step": "work",
+    "steps": [
+      {"name": "work", "role": "work", "on_failure": "retry"},
+      {"name": "advisor", "role": "advisor", "on_success": "work_retry", "on_failure": "conclude"},
+      {"name": "work_retry", "role": "work", "attempts": 1, "on_failure": "conclude"},
+      {"name": "conclude"}
+    ]
+  },
+  "hand_loop_breaker": {
+    "work_no_progress_limit": 3,
+    "known_flakes": [
+      {"issue": 1, "signature": "neutral-fixture-signature", "requires_passed_tests": true},
+      {"issue": 2, "test": "neutral-fixture-test", "bound_ms": 1000}
+    ]
+  },
+  "switches": {"roadmap-order": true},
+  "forbidden": ["sonnet", "haiku", "legacy", "blocked-fixture", "restricted-fixture"],
+  "allow_roles": {
+    "sonnet": ["review_fallback", "hand-claude"],
+    "haiku": ["review", "triage-haiku", "hand-claude"]
+  },
+  "model_families": {
+    "codex": ["target-*", "work-*", "model-a", "model-b", "model-c", "model-d"],
+    "glm": ["review-*", "other-*", "extra-*"],
+    "claude": ["claude-sonnet-*", "claude-haiku-*"]
+  }
+}
+JSON
+cp "$stale_fixture" "$t/agent/model-policy.json"
+[[ "$(jq -r '.schema_version' "$stale_fixture")" == "$(jq -r '.schema_version' "$engine_default")" ]] \
+  || fail 'stale target fixture should have the engine schema version'
+stale_sum="$(cksum < "$t/agent/model-policy.json")"
+stale_output="$(AGENT_HOME="$t/agent" ZF_CONFIG_ROOT="$t/target/.zenoforge" ZF_ENGINE_DIR="$engine" MODEL_POLICY_READ_ONLY=1 \
+  bash -c 'source "$1/lib.sh" && printf "%s\n%s" "$AGENT_MODEL" "$MODEL_POLICY_DEFAULT"' _ "$engine" 2>"$t/load.log")" \
+  || fail "stale target policy: lib.sh did not resolve work model: $(cat "$t/load.log")"
+target_work_identity='codex:target-work-fixture:max'
+engine_work_identity="$(jq -r '"codex:" + .roles.work.model + ":" + .roles.work.effort' "$engine_default")"
+[[ "$target_work_identity" != "$engine_work_identity" ]] || fail 'stale target fixture work model must differ from the engine default'
+[[ "$(sed -n '1p' <<< "$stale_output")" == "$target_work_identity" ]] || fail "stale target policy resolved $stale_output"
+[[ "$(sed -n '2p' <<< "$stale_output")" == "$stale_fixture" ]] || fail "stale target default was replaced: $stale_output"
+! grep -Eq '^model-policy-(template|live)-refused ' "$t/load.log" || fail "stale target policy was refused: $(cat "$t/load.log")"
+[[ "$(cksum < "$t/agent/model-policy.json")" == "$stale_sum" ]] || fail 'read-only load changed the stale live policy'
+
 # A template the running engine refuses (a tick outlives the checkout fast-forward that publishes a newer one) must not stop
 # lib.sh: the engine's own default stands in, one greppable line says so, the live policy is never written, and the strict
 # publishing path still refuses.
 t="$test_env_root/template-fallback"
 mkdir -p "$t/cfg" "$t/agent"
-engine_default="$engine/model-policy.default.json"
 refused="$t/cfg/model-policy.default.json"
 jq '.roles.work.provider = "bogus"' "$engine_default" > "$refused"
 refused_line="model-policy-template-refused file=$refused using=engine-default"
@@ -109,15 +168,14 @@ jq '.schema_version += 1' "$engine_default" > "$hi/model-policy.json"; hi_sum="$
 out="$(load "$hi" "$engine" 2>"$t/err")" || fail "newer live: $(cat "$t/err")"
 [[ "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" && "$(cksum < "$hi/model-policy.json")" == "$hi_sum" ]] && ! grep -q '^model-policy-live-refused ' "$t/err" || fail "newer live: $(cat "$t/err")"
 
-# Reverse direction: an engine whose validator tightened meets a template behind it (the live view takes its extra keys from the engine default, so live stays valid).
 copy_agent_library "$t/tight-engine"
-sed -i 's|\.schema_version == \$canonical\[0\]\.schema_version$|& and has("tightened")|' "$t/tight-engine/lib.d/model-policy.sh"
+sed -i 's|\.schema_version == \$canonical\.schema_version$|& and has("tightened")|' "$t/tight-engine/lib.d/model-policy.sh"
 grep -q 'has("tightened")' "$t/tight-engine/lib.d/model-policy.sh" || fail 'tightened validator fixture did not apply'
 jq '.tightened = true' "$engine_default" > "$t/tight-engine/model-policy.default.json"
 tight="$t/tight"; rm -rf "$tight"; mkdir -p "$tight"; jq -S . "$engine_default" > "$tight/model-policy.json"
 mkdir -p "$t/cfg-old"; cp "$engine_default" "$t/cfg-old/model-policy.default.json"
 out="$(load "$tight" "$t/tight-engine" "$t/cfg-old" 2>"$t/err")" || fail "tightened engine: $(cat "$t/err")"
-[[ "$(sed -n 1p <<< "$out")" == "$t/tight-engine/model-policy.default.json" && "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" ]] \
-  && grep -q '^model-policy-template-refused ' "$t/err" && ! grep -q '^model-policy-live-refused ' "$t/err" || fail "tightened engine: $out $(cat "$t/err")"
+[[ "$(sed -n 1p <<< "$out")" == "$t/cfg-old/model-policy.default.json" && "$(sed -n 2p <<< "$out")" == "$MODEL_POLICY_TEST_WORK_IDENTITY" ]] \
+  && ! grep -q '^model-policy-.*-refused ' "$t/err" || fail "tightened engine: $out $(cat "$t/err")"
 
 echo 'PASS model-policy default: pack policy with the default pack dir, generic policy without a pack'

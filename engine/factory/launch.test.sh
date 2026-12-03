@@ -44,7 +44,8 @@ printf '%s\n' 'factory note' > "$root/note.md"
 jq -n --arg state "$alpha_state" \
   '{schema_version:1,factories:[{name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$state,control_record:($state+"/PAUSE")}]}' \
   > "$host/factories.json"
-runtime="$(env HOME="$root/home" AGENT_HOME="$host" ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" ZF_ENGINE_DIR="$engine" \
+runtime="$(env HOME="$root/home" AGENT_HOME="$host" ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
+  GIT_REMOTE_URL='git@github.com:owner/alpha-target.git' ZF_ENGINE_DIR="$engine" \
   bash -c 'source "$1/mac-autopilot/runtime-env.sh"; printf "%s|%s|%s|%s" "$ZF_FACTORY_NAME" "$ZF_ENGINE_CHANNEL" "$MAC_AUTOPILOT_RUNTIME_DIR" "$AUTOPILOT_PAUSE_FILE"' _ "$engine")"
 [[ "$runtime" == "alpha|candidate|$alpha_state/.scratch-supervisor/autopi|$alpha_state/PAUSE" ]]
 output="$(env HOME="$root/home" AGENT_HOME="$host" ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
