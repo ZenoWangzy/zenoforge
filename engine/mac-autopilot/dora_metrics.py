@@ -7,7 +7,7 @@ import health_standards
 REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 WINDOWS = (("1h", 3600), ("14d", 14 * 86400))
-STANDARD_DIRECTIONS = {
+HIGHER_IS_BETTER = {
     "deployment_frequency": True,
     "change_lead_time_p50_hours": False,
     "change_lead_time_p90_hours": False,
@@ -161,7 +161,7 @@ def compute(runs, prs, now):
 def evaluate_standards(windows, standards):
     values = windows.get("14d") or {}
     result = {}
-    for metric, higher in STANDARD_DIRECTIONS.items():
+    for metric, higher_is_better in HIGHER_IS_BETTER.items():
         entry = standards.get(metric) if isinstance(standards, dict) else None
         if not isinstance(entry, dict):
             continue
@@ -170,14 +170,14 @@ def evaluate_standards(windows, standards):
         valid = (isinstance(basis, str) and len(basis.strip()) >= 20
                  and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
                          for v in (healthy, unhealthy)))
-        valid = valid and (unhealthy <= healthy if higher else healthy <= unhealthy)
+        valid = valid and (unhealthy <= healthy if higher_is_better else healthy <= unhealthy)
         value = values.get(metric)
         if not valid:
             result[metric] = {"status": "STANDARD-INVALID"}
         elif value is None:
             result[metric] = {"status": "NO-DATA", "healthy": healthy, "unhealthy": unhealthy}
         else:
-            status = ("UNHEALTHY" if value < unhealthy else "WARN" if value < healthy else "OK") if higher else \
+            status = ("UNHEALTHY" if value < unhealthy else "WARN" if value < healthy else "OK") if higher_is_better else \
                      ("UNHEALTHY" if value > unhealthy else "WARN" if value > healthy else "OK")
             result[metric] = {"status": status, "value": value, "healthy": healthy, "unhealthy": unhealthy}
     return result
@@ -203,6 +203,14 @@ def _alert_error(repo, standards, agent_home, now, stale):
         return None
     except OSError:
         return "head-watch alert write failed"
+
+
+def _apply_standards(repo, result, target, agent_home, now, stale=False):
+    result["standards"] = evaluate_standards(result.get("windows", {}), target.get("standards", {}))
+    alert_error = _alert_error(repo, result["standards"], agent_home, now, stale)
+    if alert_error:
+        result["error"] = alert_error
+    return result
 
 
 def _read_json(path):
@@ -348,31 +356,24 @@ def load_target(repo, target, cache_path, now=None, agent_home=None, collector=N
     if fresh and data:
         result = dict(data)
         result["stale"] = False
-        result["standards"] = evaluate_standards(result.get("windows", {}), target.get("standards", {}))
-        alert_error = _alert_error(repo, result.get("standards", {}), agent_home, now, False)
-        if alert_error: result["error"] = alert_error
-        return result
+        return _apply_standards(repo, result, target, agent_home, now)
     try:
         snapshot = (collector or collect_snapshot)(repo, workflow, previous, now)
         windows = compute(snapshot.get("runs", []), snapshot.get("prs", []), now)
-        standards = evaluate_standards(windows, target.get("standards", {}))
         result = {"configured": True, "workflow": workflow, "fetched_at": _iso_time(now),
                   "freshness_window_s": 3600, "stale": False, "error": None,
-                  "windows": windows, "standards": standards}
+                  "windows": windows, "standards": {}}
         repos[repo] = {"fetched_epoch": now, "data": result, **(snapshot.get("cache") or {})}
         cache["repos"] = repos
         _write_json(cache_path, cache)
-        alert_error = _alert_error(repo, standards, agent_home, now, False)
-        if alert_error: result["error"] = alert_error
-        return result
+        return _apply_standards(repo, result, target, agent_home, now)
     except Exception as exc:
         if data:
             result = dict(data)
-            result["standards"] = evaluate_standards(result.get("windows", {}), target.get("standards", {}))
         else:
             result = {"configured": True, "workflow": workflow, "fetched_at": None,
                       "freshness_window_s": 3600, "windows": _empty_windows(),
                       "standards": {}, "stale": True}
         result["stale"] = True
         result["error"] = (str(exc).strip().splitlines() or [type(exc).__name__])[-1][:240]
-        return result
+        return _apply_standards(repo, result, target, agent_home, now, stale=True)
