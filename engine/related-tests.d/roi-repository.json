@@ -6,6 +6,7 @@
   "engine/mac-autopilot/roi_collect.py": ["engine/mac-autopilot/roi_repo.test.sh"],
   "engine/mac-autopilot/roi_ledger.py": ["engine/mac-autopilot/roi_repo.test.sh"],
   "engine/mac-autopilot/roi_rollup.py": ["engine/mac-autopilot/roi_repo.test.sh"],
+  "engine/mac-autopilot/roi_ledger.test.py": ["engine/mac-autopilot/roi_repo.test.sh"],
   "engine/mac-autopilot/roi_repo.test.py": ["engine/mac-autopilot/roi_repo.test.sh"],
   "engine/mac-autopilot/scheduler.d/worker-scope.sh": ["engine/mac-autopilot/roi_repo.test.sh", "engine/worker-cpu-cap.test.sh"],
   "engine/night/efficiency-regression.mjs": ["engine/night/efficiency-regression.test.mjs", "engine/mac-autopilot/roi_repo.test.sh"]

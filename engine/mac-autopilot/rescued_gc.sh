@@ -16,6 +16,16 @@ alert() {
   echo "rescued_gc: $*" >&2
 }
 die() { alert "$*"; exit 1; }
+prune_audit_log() {
+  local cutoff tmp
+  cutoff="$(date -u -d "@$((now - 365 * 86400))" +%Y%m%dT%H%M%SZ)"
+  if [[ -f "$log" ]]; then
+    tmp="$(mktemp "${log}.tmp.XXXXXX")" || die "could not prepare audit log retention"
+    LC_ALL=C awk -v cutoff="$cutoff" '$1 !~ /^[0-9]{8}T[0-9]{6}Z$/ || $1 >= cutoff { print $0 }' "$log" > "$tmp" || die "could not filter audit log retention"
+    chmod --reference="$log" "$tmp" || die "could not preserve audit log permissions"
+    mv -f -- "$tmp" "$log" || die "could not replace audit log"
+  fi
+}
 
 git fetch -q --prune origin '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null || die "fetch of origin heads failed"
 meta="$(gh repo view --json nameWithOwner,defaultBranchRef --jq '[.nameWithOwner, .defaultBranchRef.name] | @tsv' 2>/dev/null)" || die "repository lookup failed"
@@ -90,6 +100,7 @@ for b in "${sorted[@]}"; do
 done
 victims=(); for b in "${sorted[@]}"; do [[ -n "${reason_of["$b"]:-}" ]] && victims+=("$b"); done
 echo "rescued_gc: ${#victims[@]} of ${#tip[@]} authored heads are due for collection, $foreign skipped for another author"
+if (( ${#victims[@]} )); then prune_audit_log; fi
 
 deleted=0 failed=()
 declare -A archived=() remaining=()
