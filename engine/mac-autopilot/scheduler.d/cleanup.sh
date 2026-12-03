@@ -15,6 +15,7 @@ rotate_logs() {
   if [[ -d "$AGENT_HOME/logs" ]]; then
     find "$AGENT_HOME/logs" -maxdepth 1 -type f -name 'triage-triage-batch-*.log' -mtime +7 -delete 2>/dev/null || :
   fi
+  rotate_ci_flake_evidence
   rotate_loop_out
   rotate_gh_measure
   return 0
@@ -36,6 +37,39 @@ rotate_gh_measure() {
   local limit="${ZF_GH_MEASURE_MAX_BYTES:-67108864}"
   [[ -f "$f" ]] && (( $(wc -c < "$f") > limit )) || return 0
   mv -f -- "$f" "$f.1"
+}
+
+ci_flake_retention_cutoff() {
+  date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null
+}
+
+ci_flake_retention_filter() {
+  local cutoff="$1" file="$2"
+  awk -F '\t' -v cutoff="$cutoff" \
+    '$1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ && $1 < cutoff {next} {print}' \
+    "$file"
+}
+
+rotate_ci_flake_evidence() {
+  local f="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/logs/ci-flakes.log" cutoff snapshot="" latest_snapshot="" lock_fd status=0
+  [[ -f "$f" ]] || return 0
+  cutoff="$(ci_flake_retention_cutoff)" || return 0
+  exec {lock_fd}>>"$f.lock" || return 0
+  if ! flock -x "$lock_fd"; then exec {lock_fd}>&-; return 0; fi
+  snapshot="$(mktemp "$f.XXXXXX")" || status=$?
+  if (( status == 0 )); then latest_snapshot="$(mktemp "$f.XXXXXX")" || status=$?; fi
+  if (( status == 0 )) \
+    && ci_flake_retention_filter "$cutoff" "$f" > "$snapshot" \
+    && ! cmp -s "$snapshot" "$f" \
+    && ci_flake_retention_filter "$cutoff" "$f" > "$latest_snapshot" \
+    && ! cmp -s "$latest_snapshot" "$f"; then
+    mv -f -- "$latest_snapshot" "$f" || :
+  fi
+  [[ -z "$snapshot" ]] || rm -f -- "$snapshot" || :
+  [[ -z "$latest_snapshot" ]] || rm -f -- "$latest_snapshot" || :
+  flock -u "$lock_fd" || :
+  exec {lock_fd}>&-
+  return 0
 }
 
 rescue_unpushed_ref_commit() {

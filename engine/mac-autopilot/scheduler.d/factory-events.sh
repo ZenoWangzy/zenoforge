@@ -37,6 +37,9 @@ factory_dispatch_record_decision() {
   [[ -n "$decided_at" ]] || decided_at="$(factory_events_now)" || return 1
   eligible_at="$(factory_dispatch_eligible_at "$issue" "$unit_json")" || return 1
   row="$(factory_dispatch_decision_row "$issue" "$unit" "$eligible_at" "$decided_at" "$result" "$refusal" "$blocker" "$worker_id" "$started_at")" || return 1
+  if ! declare -F efficiency_metrics_append_rows >/dev/null; then
+    source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/efficiency-metrics-sink.sh" || return 1
+  fi
   efficiency_metrics_append_rows "$row"
 }
 
