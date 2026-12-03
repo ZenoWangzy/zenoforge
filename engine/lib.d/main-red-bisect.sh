@@ -594,10 +594,8 @@ main_red_revert_covers() { # red_sha
 # A landed revert with no completed suite run on it or a later main commit
 # within MAIN_RED_REVERT_VERIFY_SECONDS: one event; the lane stays held.
 main_red_revert_verify_sweep() { # completed_runs_json
-  local runs="$1" file session red_sha culprit revert_sha landed idle sha verified covered_since covered_epoch
+  local runs="$1" file session red_sha culprit revert_sha landed idle sha verified covered_since covered_epoch exact_runs
   [ -d "$MAIN_RED_DIR" ] || return 0
-  # The read is the newest 50 runs per workflow. A revert older than the oldest
-  # run of either page cannot be verified from it: skip it, never flag it.
   covered_since="$(jq -r '[.workflow_runs[]? | select(.created_at) | {w: .red_workflow, t: .created_at}] | group_by(.w) | map(map(.t) | min) | max // empty' <<< "$runs")"
   [ -n "$covered_since" ] || return 0
   covered_epoch="$(date -u -d "$covered_since" +%s 2>/dev/null)" || return 0
@@ -605,6 +603,7 @@ main_red_revert_verify_sweep() { # completed_runs_json
     session="$(main_red_session_read_for_file "$file" 2>/dev/null || true)"
     [ "$(jq -r '.status // empty' <<< "$session")" = reverted ] || continue
     [ "$(jq -r '.revert_unverified // false' <<< "$session")" = true ] && continue
+    [ "$(jq -r '.revert_verified // false' <<< "$session")" = true ] && continue
     red_sha="$(jq -r '.red_sha // empty' <<< "$session")"
     culprit="$(jq -r '.culprit // empty' <<< "$session")"
     [[ "$red_sha" =~ ^[0-9a-f]{40}$ && "$culprit" =~ ^[0-9a-f]{40}$ ]] || continue
@@ -613,7 +612,6 @@ main_red_revert_verify_sweep() { # completed_runs_json
     # Clock starts at the revert commit's time, not the session file's last write.
     landed="$(git -C "$REPO_DIR" log -1 --format=%ct "$revert_sha" 2>/dev/null)" || continue
     [[ "$landed" =~ ^[0-9]+$ ]] || continue
-    [ "$landed" -ge "$covered_epoch" ] || continue
     idle=$(( $(date +%s) - landed ))
     [ "$idle" -ge "$MAIN_RED_REVERT_VERIFY_SECONDS" ] || continue
     verified=0
@@ -623,8 +621,23 @@ main_red_revert_verify_sweep() { # completed_runs_json
         verified=1
         break
       fi
-    done < <(jq -r '.workflow_runs[]? | select(.conclusion == "success" or .conclusion == "failure") | .head_sha // empty' <<< "$runs" | sort -u)
-    [ "$verified" = 1 ] && continue
+    done < <(jq -r '.workflow_runs[]? | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure")) | .head_sha // empty' <<< "$runs" | sort -u)
+    if [ "$verified" = 1 ]; then
+      main_red_session_write "$red_sha" reverted '.revert_verified = true' || continue
+      continue
+    fi
+    if [ "$landed" -lt "$covered_epoch" ]; then
+      exact_runs="$(gh_actions_runs_for_sha_cached "$revert_sha")" || continue
+      if jq -se --arg sha "$revert_sha" 'any(.[].workflow_runs[]?;
+        .head_sha == $sha and .head_branch == "main"
+        and (.event == "push" or .event == "workflow_dispatch")
+        and (.path == ".github/workflows/ci.yml" or .path == ".github/workflows/pipeline-suites.yml")
+        and .status == "completed" and (.conclusion == "success" or .conclusion == "failure"))' \
+        <<< "$exact_runs" >/dev/null 2>&1; then
+        main_red_session_write "$red_sha" reverted '.revert_verified = true' || continue
+        continue
+      fi
+    fi
     main_red_session_write "$red_sha" reverted '.revert_unverified = true' || continue
     main_red_supervisor_event "$red_sha" \
       "status=revert-unverified revert=${revert_sha:0:12} idle_seconds=$idle"
