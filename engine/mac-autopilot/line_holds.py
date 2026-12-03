@@ -11,7 +11,7 @@ the demo"; nobody reverted it and 217 h of delivery went dark with no alarm).
 node_health.py sits at its size-ratchet baseline, so these rows' metric tables, the check
 and the once-per-day alerting live here and merge into node_health at import.
 """
-import json, os, re, subprocess
+import json, os, subprocess
 from datetime import datetime, timezone
 
 CRITERIA = {
@@ -138,25 +138,30 @@ def alert(runtime, agent_home, repo_root, now):
 
     The inbox goes through supervisor_inbox_append_once keyed by hold and day, exactly like
     a founder-req stage change; lib.sh's same-text dedup rolls with the real day, so a
-    still-violating hold wakes the supervisor once every day until it is fixed. The inbox
-    append is attempted first and the events line only follows a success (a repeat call is
-    a no-op once the once-key exists), so a failed append retries on the next tick."""
+    still-violating hold wakes the supervisor once every day until it is fixed. The bounded
+    line-holds-seen.json sidecar remembers the holds from only the active UTC day. The inbox
+    append is attempted first and the events line only follows a success, so a failed append
+    retries on the next tick."""
     rows = line_violations(_read_json(os.path.join(runtime, "config.json")),
                            os.path.join(agent_home, "PAUSE"), now)
     if not rows:
         return
     day = f"{now:%Y-%m-%d}"
-    events = os.path.join(runtime, "alerts", "events.md")
-    seen = ""
+    alerts = os.path.join(runtime, "alerts")
+    events = os.path.join(alerts, "events.md")
+    seen_path = os.path.join(alerts, "line-holds-seen.json")
+    seen = set()
     try:
-        seen = open(events, errors="ignore").read()
-    except OSError:
+        with open(seen_path, encoding="utf-8") as source:
+            state = json.load(source)
+        if isinstance(state, dict) and state.get("day") == day and isinstance(state.get("holds"), list):
+            seen = {hold for hold in state["holds"] if isinstance(hold, str)}
+    except (OSError, ValueError):
         pass
     lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib.sh")
-    os.makedirs(os.path.dirname(events), exist_ok=True)
+    os.makedirs(alerts, exist_ok=True)
     for row in rows:
-        if re.search(rf"^\[{re.escape(day)}T.*LINE-HOLD-VIOLATION hold={re.escape(row['hold'])}\b",
-                     seen, re.M):
+        if row["hold"] in seen:
             continue
         done = subprocess.run(
             ["bash", "-c", 'source "$1" && supervisor_inbox_append_once "$2" "$3"',
@@ -166,3 +171,7 @@ def alert(runtime, agent_home, repo_root, now):
             continue
         with open(events, "a") as out:
             out.write(f"[{now:%Y-%m-%dT%H:%M:%SZ}] LINE-HOLD-VIOLATION {_alert_line(row, now)}\n")
+        seen.add(row["hold"])
+        with open(seen_path, "w", encoding="utf-8") as out:
+            json.dump({"day": day, "holds": sorted(seen)}, out, separators=(",", ":"))
+            out.write("\n")
