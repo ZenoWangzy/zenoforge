@@ -77,15 +77,10 @@ def roadmap_order_on():
         return override == "true"
     policy = os.environ.get("MODEL_POLICY_FILE") or os.path.join(
         os.environ.get("AGENT_HOME") or os.environ.get("ZF_HOME") or os.path.expanduser("~/.zenoforge"), "model-policy.json")
-    script_engine_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-    engine_dir = os.environ.get("ZF_ENGINE_DIR") or script_engine_dir
-    default = os.environ.get("MODEL_POLICY_DEFAULT") or os.path.join(engine_dir, "model-policy.default.json")
-    if not os.path.isfile(default):
-        engine_dir = script_engine_dir
-        default = os.path.join(engine_dir, "model-policy.default.json")
+    engine_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    default = os.environ.get("MODEL_POLICY_DEFAULT") or zf_config_file("model-policy.default.json") \
+        or os.path.join(engine_dir, "model-policy.default.json")
     resolver = os.path.join(engine_dir, "lib.d", "model-policy.sh")
-    if not os.path.isfile(resolver):
-        resolver = os.path.join(script_engine_dir, "lib.d", "model-policy.sh")
     try:
         result = subprocess.run(
             ["bash", "-c", 'source "$1"; MODEL_POLICY_DEFAULT="$2"; model_policy_effective_live_json "$3"',

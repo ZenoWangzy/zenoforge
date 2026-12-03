@@ -205,7 +205,7 @@ if [[ -z $culprit ]]; then
     if [[ $st == none ]]; then read_run "$c"; fi
     [[ $st == none ]] && continue
     if [[ $st != completed ]]; then echo "waiting for the run of ${c:0:7} ($st)"; exit 0; fi
-    alert MAIN-RED-NO-CULPRIT "commit ${c:0:7} has no usable completed run ($st${cc:+ $cc}) before red ${decision_sha:0:7}; candidates: $(printf '%.7s ' "${cands[@]}")"
+    alert MAIN-RED-NO-CULPRIT "red run $decision_sha was not reverted: commit ${c:0:7} has no usable completed run ($st${cc:+ $cc}); candidates: $(printf '%.7s ' "${cands[@]}")"
     decided; exit 0
   done
 fi

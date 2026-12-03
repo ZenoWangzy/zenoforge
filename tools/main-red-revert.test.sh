@@ -159,12 +159,16 @@ check "(b) newer red commit kept" origin_file_is b.txt bad
 
 # (c) a cancelled run between green and the failure: nothing pushed, no culprit
 case_dir c
-g=$(put a.txt good green); n=$(put notes.txt docs "docs only"); b=$(put a.txt bad "break")
-runs "$g:completed:success:1" "$n:completed:cancelled:9" "$b:completed:failure:2"
+g=$(put a.txt good green); n=$(put notes.txt docs "run cancelled before merged PR")
+m=$(put events.txt merged 'Merge pull request #2342 from test/factory-events')
+b=$(put a.txt bad "post-merge red")
+runs "$g:completed:success:1" "$n:completed:cancelled:2" "$m:completed:cancelled:3" "$b:completed:failure:4"
 run
 check "(c) exit 0" exit_is 0
 check "(c) nothing pushed" head_is "$b"
-check "(c) alert MAIN-RED-NO-CULPRIT written" alert_has MAIN-RED-NO-CULPRIT
+check "(c) marks the red head decided" grep -Fxq "$b" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+check "(c) one alert names the red SHA and cancelled candidate" grep -Fq "red run $b was not reverted: commit ${n:0:7} has no usable completed run (completed cancelled)" "$ZF_ALERTS_FILE"
+check "(c) writes one head-watch alert" alert_count_is 1
 
 # (j) a candidate run still in progress: nothing decided; once it completes, the next run reverts the culprit
 case_dir j
