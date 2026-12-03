@@ -25,7 +25,7 @@ fast_land_lane() {
   return "$status"
 }
 fast_land_lane_owned() {
-  local u id pr approved target head candidate reviewed_pr_head title wt rep
+  local u id pr approved target head candidate reviewed_pr_head title wt rep branch
   [[ "$(jqf -r .auto_merge <<<"$CFG")" == "true" ]] || return 0
   jqf -e 'any(.units[]; .stage=="landing")' "$UNITS" >/dev/null && return 0
   while read -r u; do
@@ -43,7 +43,8 @@ fast_land_lane_owned() {
     fi
     pr="$(jqf -r '.pr // empty' <<<"$u")"; approved="$(jqf -r '.approved_sha // empty' <<<"$u")"
     [[ "$(ensure_lane "$id" "$pr")" == direct-main ]] || continue
-    target="$(unit_review_target "$id" "$pr" direct-main "$(jqf -r '.branch // empty' <<<"$u")")" || {
+    branch="$(jqf -r '.branch // empty' <<<"$u")"
+    target="$(unit_review_target "$id" "$pr" direct-main "$branch")" || {
       set_unit "$id" "$(hist approval-stale 'current PR head unavailable') | .approved_sha=null | .stage=\"rereview-pending\""
       continue
     }
@@ -54,6 +55,7 @@ fast_land_lane_owned() {
       set_unit "$id" "$(hist approval-stale "approved=${approved:-none} reviewed-pr-head=${reviewed_pr_head:-none} current-pr-head=$head candidate=$candidate") | .approved_sha=null | .stage=\"rereview-pending\""
       continue
     fi
+    if ! pr_branch_writer_gate_for_branch "$id" "$branch" "$head"; then say "fast-land skip unit=$id: branch ownership denied"; continue; fi
     # Row 898: 落地克隆（git 拉取/建工作树）让开台账锁；重取后行仍是 ready-to-merge 且批准 head 未变才继续。
     slow_call_yield fast_land_lane fast_land_clone_collect "$id" || return 1
     if ! jqf -e --arg id "$id" --arg approved "$approved" 'any(.units[]; .id==$id and .stage=="ready-to-merge" and .approved_sha==$approved)' "$UNITS" >/dev/null; then

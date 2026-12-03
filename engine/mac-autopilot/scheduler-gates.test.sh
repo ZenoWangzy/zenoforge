@@ -2049,12 +2049,12 @@ units '{"units":[{"id":"pr-85","pr":85,"stage":"ready-to-merge","lane":"pr","his
 ensure_lane pr-85 85 >/dev/null; p85="$(field pr-85 .lane_policy)"
 GH_FILES_RESPONSE='[{"filename":"packages/example/src/a.ts"}]'
 [[ "$(ensure_lane pr-85 85)" == direct-main && "$(field pr-85 .lane_policy)" == "$p85" ]] || fail 'same policy reclassified again'
-eval "$tick_pr_head_saved"
-LANDS=(); launch_land() { LANDS+=("$2:$3:$8"); }
-GH_HEAD="$H1"; GH_MERGES=()
+pr_branch_writer_gate_saved="$(declare -f pr_branch_writer_gate)"; eval "$tick_pr_head_saved"; pr_branch_writer_gate() { return 1; }
+LANDS=(); launch_land() { LANDS+=("$2:$3:$8"); }; GH_HEAD="$H1"; GH_MERGES=()
 units "{\"units\":[{\"id\":\"pr-82\",\"pr\":82,\"stage\":\"ready-to-merge\",\"lane\":\"direct-main\",\"approved_sha\":\"$H1\",\"reviewed_pr_head\":\"$H1\",\"history\":[]},{\"id\":\"pr-83\",\"pr\":83,\"stage\":\"ready-to-merge\",\"lane\":\"direct-main\",\"approved_sha\":\"$H1\",\"reviewed_pr_head\":\"$H1\",\"history\":[]}]}"
-fast_land_lane || :
-[[ "${LANDS[*]}" == "82:$H1:$H1" && "$(field pr-82 .stage)" == landing && "$(field pr-83 .stage)" == ready-to-merge ]] || fail "fast lane must land one approval with both SHA bindings at a time (${LANDS[*]:-none})"
+fast_land_lane_owned || :; [[ ${#LANDS[@]} == 0 && "$(field pr-82 .stage)" == ready-to-merge ]] || fail 'fast lane merged a PR denied by branch ownership'
+pr_branch_writer_gate() { return 0; }; units "{\"units\":[{\"id\":\"pr-82\",\"pr\":82,\"stage\":\"ready-to-merge\",\"lane\":\"direct-main\",\"approved_sha\":\"$H1\",\"reviewed_pr_head\":\"$H1\",\"history\":[]},{\"id\":\"pr-83\",\"pr\":83,\"stage\":\"ready-to-merge\",\"lane\":\"direct-main\",\"approved_sha\":\"$H1\",\"reviewed_pr_head\":\"$H1\",\"history\":[]}] }"; fast_land_lane || :
+[[ "${LANDS[*]}" == "82:$H1:$H1" && "$(field pr-82 .stage)" == landing && "$(field pr-83 .stage)" == ready-to-merge ]] || fail "fast lane must land one approval with both SHA bindings at a time (${LANDS[*]:-none})"; eval "$pr_branch_writer_gate_saved"
 
 # Row 898: fast-land 的克隆（git 拉取/建工作树）在台账锁外跑；landing 台账写在锁内；
 # 克隆窗口里批准被换掉就跳过派发并记一行。
@@ -3564,7 +3564,7 @@ dep_states() { printf '1\tOPEN\t\n'; }
 gh() {
   if [[ "$1 $2" == 'pr edit' ]]; then printf '%s\n' "$*" >> "$stack_initial_edit_log";
   elif [[ "$1 $2" == 'pr view' ]]; then printf '{"state":"OPEN","headRefOid":"%s"}\n' "$stack_parent_new";
-  elif [[ "$1 $2" == 'pr list' ]]; then printf '[{"number":101,"headRefOid":"%s","headRefName":"agent/issue-1","isDraft":false,"title":"p","labels":[],"body":"","statusCheckRollup":[]}]' "$stack_parent_new";
+  elif [[ "$1 $2" == 'pr list' ]]; then printf '[{"number":101,"headRefOid":"%s","headRefName":"agent/issue-1","isDraft":false,"title":"p","labels":[],"body":"","statusCheckRollup":[]}]' "$stack_parent_new"; elif [[ "$1 $2" == 'api --paginate' && "$3" == *'/pulls/102/commits?per_page=100' ]]; then printf '[{"author":{"login":"t"},"commit":{"author":{"email":"t@example.invalid"}}}]'; elif [[ "$1" == api && "$2" == *'/pulls/102' ]]; then jq -cn --arg head "$(git --git-dir="$stack_remote" rev-parse refs/heads/agent/issue-2)" '{user:{login:"fixture-factory"},base:{repo:{owner:{login:"fixture-org"}}},head:{sha:$head}}';
   fi
 }
 # A unit that already created its local branch before discovering the dependency must still move onto the approved head.

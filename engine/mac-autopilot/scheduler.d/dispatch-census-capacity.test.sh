@@ -461,6 +461,11 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   dispatch_pending true
   [[ "${dispatches[*]}" == issue-4903 ]] || fail "the free unit did not dispatch past active waiters: [${dispatches[*]}]"
   [[ "${footprint_checked[*]}" == issue-4903 ]] || fail "active waiters reached _footprint_room: [${footprint_checked[*]}]"
+  jq -n '{units:[{id:"issue-4903",issue:4903,pr:503,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4903",lane:"pr",history:[]}]}' > "$UNITS"
+  PR_AUTHOR=teammate-a; tick_pr_head() { printf '%s\n' "$sha"; }; dispatches=(); : > "$LOG"
+  dispatch_pending true
+  [[ "${dispatches[*]}" != issue-4903 ]] || fail 'local refill dispatched an implement worker to a teammate-owned PR'
+  grep -Fq "teammate-owned PR#503 head=$sha" "$LOG" || fail 'local refill did not record the teammate-owned PR head'
 )
 
 # A stale owner follows the ordinary footprint path and clears its wait markers after admission.

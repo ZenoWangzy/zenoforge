@@ -2,6 +2,10 @@
   "engine/mac-autopilot/scheduler.d/merge-prep.sh": ["engine/mac-autopilot/scheduler.d/pr-branch-ownership.test.sh"],
   "engine/mac-autopilot/scheduler.d/ci-status.sh": ["engine/mac-autopilot/scheduler.d/pr-branch-ownership.test.sh"],
   "engine/mac-autopilot/scheduler.d/merge-lane.sh": ["engine/mac-autopilot/scheduler.d/pr-branch-ownership.test.sh", "engine/mac-autopilot/scheduler.d/merge-result-check.test.sh", "engine/mac-autopilot/pr-body-merge-lane.test.sh"],
+  "engine/mac-autopilot/scheduler.d/land-lane.sh": ["engine/mac-autopilot/land-lane-ownership.test.sh"],
+  "engine/mac-autopilot/scheduler.d/conflict-resolve.sh": ["engine/mac-autopilot/scheduler.d/conflict-resolve.test.sh"],
+  "engine/mac-autopilot/scheduler.d/self-check.sh": ["engine/mac-autopilot/self-check-main-sync.test.sh", "engine/mac-autopilot/scheduler.d/pr-branch-ownership.test.sh"],
+  "engine/mac-autopilot/scheduler.d/dependencies.sh": ["engine/mac-autopilot/scheduler.d/pr-branch-ownership.test.sh"],
   "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": ["engine/mac-autopilot/scheduler.d/pr-branch-ownership.test.sh", "engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh"],
   "docs/agents/practices.d/issue-2448-branch-ownership.md": ["engine/practices-index.test.mjs"]
 }

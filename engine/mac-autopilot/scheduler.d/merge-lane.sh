@@ -120,6 +120,7 @@ merge_conflict_to_repair() { # id pr cause repair_hint head
 review_conflict_to_repair() { # id pr head
   [[ "$2" =~ ^[0-9]+$ && -n "${TICK_PRS:-}" ]] || return 1
   [[ "$(jqf -r --argjson p "$2" '[.[] | select(.number == $p) | .mergeable][0] // empty' <<<"$TICK_PRS")" == CONFLICTING ]] || return 1
+  pr_branch_writer_gate "$1" "$2" "$3" || return 1
   merge_conflict_to_repair "$1" "$2" "conflicts with main before review" "PR 与最新 main 冲突，评审前发现，评审只会落在合不进去的 head 上。git merge --no-edit origin/main，按两边意图解决冲突，只运行静态检查并 push，由 PR CI 验证。" "$3"
 }
 

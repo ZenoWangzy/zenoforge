@@ -17,17 +17,17 @@ pr_branch_ownership_policy() {
   repo="${GH_REPO:-}"
   owner=""
   [[ "$repo" != */* ]] || owner="${repo%%/*}"
-  jqf -cn --argjson teammates "$teammates" --arg owner "${owner,,}" --arg email "$factory_email" --arg login "$factory_login" \
-    '{teammates:$teammates,owner:$owner,factory_email:$email,factory_login:($login|ascii_downcase)}'
+  jqf -cn --argjson teammates "$teammates" --arg owner "${owner,,}" --arg repo "$repo" --arg email "$factory_email" --arg login "$factory_login" \
+    '{teammates:$teammates,owner:$owner,repo:$repo,factory_email:$email,factory_login:($login|ascii_downcase)}'
 }
 pr_branch_ownership_status() {
-  local pr="$1" expected="${2:-}" policy teammates owner factory_email factory_login pr_doc author live_owner head commits current_head commit_rows status
+  local pr="$1" expected="${2:-}" policy teammates owner factory_email factory_login pr_doc="${3:-}" author live_owner head commits current_head commit_rows commit_count status
   policy="$(pr_branch_ownership_policy)" || return 1
   teammates="$(jqf -c '.teammates' <<<"$policy")" || return 1
   owner="$(jqf -r '.owner // empty' <<<"$policy")" || return 1
   factory_email="$(jqf -r '.factory_email // empty' <<<"$policy")" || return 1
   factory_login="$(jqf -r '.factory_login // empty' <<<"$policy")" || return 1
-  pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || return 1
+  [[ -n "$pr_doc" ]] || pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || return 1
   head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")" || return 1
   author="$(jqf -r '.user.login // empty' <<<"$pr_doc")" || return 1
   live_owner="$(jqf -r '.base.repo.owner.login // empty' <<<"$pr_doc")" || return 1
@@ -42,6 +42,7 @@ pr_branch_ownership_status() {
   fi
   commits="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/commits?per_page=100" 2>/dev/null)" || return 1
   commit_rows="$(jqf -cs 'add // [] | map({login:(.author.login // ""),email:(.commit.author.email // "")}) | .[]' <<<"$commits")" || return 1
+  commit_count="$(jqf -s 'length' <<<"$commit_rows")" || return 1; [[ "$commit_count" =~ ^[0-9]+$ ]] && (( commit_count > 0 && commit_count < 250 )) || return 1
   pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || return 1
   current_head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")" || return 1
   [[ "$current_head" == "$head" ]] || return 1
@@ -65,24 +66,34 @@ pr_branch_ownership_status() {
   printf '%s\t%s\n' "$status" "$head"
 }
 pr_branch_writer_gate() {
-  local id="${1:-}" pr="${2:-}" expected="${3:-}" policy policy_hash result status head cache_key previous
+  local id="${1:-}" pr="${2:-}" expected="${3:-}" policy policy_hash result status head cache_key log_dir log_marker repo_hash pr_doc author live_owner owner teammates
   [[ "$pr" =~ ^[1-9][0-9]*$ ]] || { say "branch ownership unavailable PR#${pr:-unknown}; branch write refused"; return 1; }
   [[ "$expected" =~ $SHA_RE ]] || expected=""
-  [[ -n "$id" ]] || id="$(jqf -r --argjson pr "$pr" 'first(.units[] | select(.pr == $pr) | .id) // empty' "$UNITS" 2>/dev/null || true)"
   policy="$(pr_branch_ownership_policy)" || { say "branch ownership unavailable PR#$pr head=${expected:-unknown}; branch write refused"; return 1; }
   policy_hash="$(printf '%s\n' "$policy" | sha256sum | awk '{print $1}')" || return 1
-  if [[ "$expected" =~ $SHA_RE && -n "$id" && "$(unit_field "$id" '.branch_writer_checked_head // empty')" == "$expected" \
+  pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || { say "branch ownership unavailable PR#$pr head=${expected:-unknown}; branch write refused"; return 1; }
+  head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")"; author="$(jqf -r '.user.login // empty' <<<"$pr_doc")"; live_owner="$(jqf -r '.base.repo.owner.login // empty' <<<"$pr_doc")"
+  owner="$(jqf -r '.owner // empty' <<<"$policy")"; teammates="$(jqf -c '.teammates' <<<"$policy")"
+  [[ "$head" =~ $SHA_RE && -n "$author" && -n "$live_owner" && ( -z "$expected" || "$head" == "$expected" ) \
+    && ( -z "$owner" || "${owner,,}" == "${live_owner,,}" ) ]] \
+    || { say "branch ownership unavailable PR#$pr expected=${expected:-unknown} actual=${head:-unknown}; branch write refused"; return 1; }
+  expected="$head"
+  if [[ "${author,,}" == "${live_owner,,}" ]] || jqf -e --arg login "${author,,}" --argjson teammates "$teammates" '($teammates | index($login)) != null' <<<null >/dev/null 2>&1; then
+    status=teammate-owned
+  elif [[ -n "$id" && "$(unit_field "$id" '.branch_writer_checked_head // empty')" == "$expected" \
       && "$(unit_field "$id" '.branch_writer_checked_policy // empty')" == "$policy_hash" ]]; then
-    [[ "$(unit_field "$id" '.branch_writer_teammate_owned // false')" != true ]] && return 0 || return 1
+    [[ "$(unit_field "$id" '.branch_writer_teammate_owned // false')" == true ]] && status=teammate-owned || status=factory-owned
   fi
   cache_key="$pr:${expected:-unknown}:$policy_hash"
-  if [[ -n "${PR_BRANCH_WRITER_CACHE[$cache_key]+cached}" ]]; then
-    [[ "${PR_BRANCH_WRITER_CACHE[$cache_key]}" == factory-owned ]] && return 0 || return 1
+  if [[ -z "${status:-}" && -n "${PR_BRANCH_WRITER_CACHE[$cache_key]+cached}" ]]; then
+    status="${PR_BRANCH_WRITER_CACHE[$cache_key]}"
   fi
-  result="$(pr_branch_ownership_status "$pr" "$expected")" || result=""
-  status="${result%%$'\t'*}"
-  head="${result#*$'\t'}"
-  [[ "$head" =~ $SHA_RE ]] || head="$expected"
+  if [[ -z "${status:-}" ]]; then
+    result="$(pr_branch_ownership_status "$pr" "$expected" "$pr_doc")" || result=""
+    status="${result%%$'\t'*}"
+    head="${result#*$'\t'}"
+    [[ "$head" =~ $SHA_RE ]] || head="$expected"
+  fi
   if [[ "$status" == factory-owned ]]; then
     PR_BRANCH_WRITER_CACHE["$pr:$head:$policy_hash"]=factory-owned
     if [[ -n "$id" ]]; then
@@ -93,16 +104,37 @@ pr_branch_writer_gate() {
   if [[ "$status" == teammate-owned ]]; then
     PR_BRANCH_WRITER_CACHE["$pr:$head:$policy_hash"]=teammate-owned
     if [[ -n "$id" ]]; then
-      previous="$(unit_field "$id" '.teammate_owned_head // empty')"
-      set_unit "$id" ".branch_writer_checked_head=$(js "$head") | .branch_writer_checked_policy=$(js "$policy_hash") | .branch_writer_teammate_owned=true | .teammate_owned_head=$(js "$head")" || return 1
-      [[ "$previous" == "$head" ]] || say "teammate-owned PR#$pr head=$head"
-    else
-      say "teammate-owned PR#$pr head=$head"
+      set_unit "$id" ".branch_writer_checked_head=$(js "$head") | .branch_writer_checked_policy=$(js "$policy_hash") | .branch_writer_teammate_owned=true" || return 1
     fi
+    repo_hash="$(jqf -r '.repo' <<<"$policy" | sha256sum | awk '{print $1}')"
+    log_dir="$A/.teammate-owned-pr-heads/$repo_hash/$pr"; log_marker="$log_dir/$head"
+    if mkdir -p "$log_dir" && mkdir "$log_marker" 2>/dev/null; then say "teammate-owned PR#$pr head=$head"
+    elif [[ ! -d "$log_marker" ]]; then say "teammate-owned PR#$pr head=$head (log persistence unavailable)"; fi
     return 1
   fi
   say "branch ownership unavailable PR#$pr head=${head:-${expected:-unknown}}; branch write refused"
   return 1
+}
+pr_branch_writer_gate_for_branch() {
+  local id="${1:-}" branch="${2:-}" expected="${3:-}" pr row census_head
+  pr=""; [[ -z "$id" ]] || pr="$(unit_field "$id" '.pr // empty')"
+  if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then pr_branch_writer_gate "$id" "$pr" "$expected"; return $?; fi
+  [[ -n "$branch" ]] || { say "branch ownership unavailable unit=${id:-unknown} branch=unknown; branch write refused"; return 1; }
+  tick_prs_prime || { say "branch ownership unavailable unit=${id:-unknown} branch=$branch; branch write refused"; return 1; }
+  [[ -n "${TICK_PRS:-}" ]] || { say "branch ownership unavailable unit=${id:-unknown} branch=$branch; branch write refused"; return 1; }
+  row="$(jqf -r --arg branch "$branch" '
+    [.[] | select(.headRefName == $branch)]
+    | if length == 0 then "" elif length == 1 then "\(.[0].number)\t\(.[0].headRefOid // \"\")" else error("ambiguous branch PR") end
+  ' <<<"$TICK_PRS")" || { say "branch ownership unavailable unit=${id:-unknown} branch=$branch; branch write refused"; return 1; }
+  [[ -n "$row" ]] || return 0
+  IFS=$'\t' read -r pr census_head <<<"$row"
+  [[ "$pr" =~ ^[1-9][0-9]*$ && "$census_head" =~ $SHA_RE ]] \
+    || { say "branch ownership unavailable unit=${id:-unknown} branch=$branch; branch write refused"; return 1; }
+  if [[ -n "$expected" && "$expected" != "$census_head" ]]; then
+    say "branch ownership unavailable PR#$pr branch=$branch expected=$expected census=$census_head; branch write refused"
+    return 1
+  fi
+  pr_branch_writer_gate "$id" "$pr" "${expected:-$census_head}"
 }
 
 pr_behind_main() { # pr head → 0 = head 不含当前 origin/main
