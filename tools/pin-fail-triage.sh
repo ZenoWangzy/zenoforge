@@ -26,7 +26,7 @@ control() (
   trap 'exit 124' TERM INT
   # A changed block must be checked before the control can execute it.
   awk '/^run_bounded_step\(\) \{/ { copy=1; starts++ } copy { print } copy && /^run_bounded_step check / { ends++; copy=0 } END { if (starts != 1 || ends != 1 || copy) exit 1 }' "$pin" > "$steps" || return 2
-  [[ $(git -C "$engine" hash-object --stdin < "$steps") == ce3553cfd82c51449596e3e7ff1e05ee5bba83b ]] || return 2
+  [[ $(git -C "$engine" hash-object --stdin < "$steps") == ce3553cfd82c51449596e3e7dff1e05ee5bba83b ]] || return 2
   bash -n "$steps" || return 2
   mkdir -p "$out_root" || return 2
   git clone -q --shared --no-checkout "$target" "$target_copy" || return 2

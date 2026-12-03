@@ -76,7 +76,7 @@ mkdir -p "$explicit_config"
 printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_old" > "$explicit_config/build.json"
 result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_CONFIG_ROOT="$explicit_config" ZF_REPO_DIR="$target" \
   "$here/engine-sync.sh" --converge)
-[[ "$result" == "$(printf '%s\n--converge' "$pin_next")" ]]
+[[ "$result" == "$(printf '%s\n%s\n--converge' "$pin_next" "$pin_next")" ]]
 mkdir -p "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/new-version/engine"
 ln -s "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/agent/engine-live"
 echo '{"pipeline_suite_roots":[]}' > "$target/.zenoforge/ci.json"

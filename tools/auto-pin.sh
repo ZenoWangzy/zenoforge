@@ -135,14 +135,14 @@ auto_pin_pass() {
   local psi_file psi_avg60 psi_max psi_wait_secs psi_waited psi_wait_for
   requested_selector=${ZF_BUILD_ENGINE:-${ZF_ENGINE_CHANNEL:-}}
   if [[ -n "$requested_selector" ]]; then
+    auto_pin_channel_refresh_due "$requested_selector" || return 0
+    git -C "$C" fetch -q origin main || { sleep "$idle"; return 0; }
+    git -C "$C" checkout -q --detach origin/main || return 1
     if [[ ! "$requested_selector" =~ ^[0-9a-f]{40}$ ]] \
       && ! bash "$C/engine/release/channel.sh" validate "$requested_selector" >/dev/null 2>&1; then
       echo "auto-pin: invalid engine selection '$requested_selector'" >&2
       return 2
     fi
-    auto_pin_channel_refresh_due "$requested_selector" || return 0
-    git -C "$C" fetch -q origin main || { sleep "$idle"; return 0; }
-    git -C "$C" checkout -q --detach origin/main || return 1
     next=$(auto_pin_resolve_selection "$requested_selector") || {
       echo "auto-pin: could not resolve engine selection '$requested_selector'" >&2
       return 2

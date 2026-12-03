@@ -43,12 +43,18 @@ else
     || { echo "pin-vecta: unknown engine selection '$selection_input'" >&2; exit 2; }
 fi
 if ((engine_pin)); then
-  if ! git -C "$engine_repo" fetch -q origin "$engine_sha" 2>/dev/null; then
-    if ! git -C "$engine_repo" fetch -q origin main 2>/dev/null \
-      || ! git -C "$engine_repo" merge-base --is-ancestor "$engine_sha" refs/remotes/origin/main 2>/dev/null; then
-      echo "pin-vecta: engine commit is not published by origin: $engine_sha" >&2
-      exit 2
-    fi
+  publication_ref="refs/zenoforge/engine-pin-verification/$$"
+  git -C "$engine_repo" update-ref -d "$publication_ref" 2>/dev/null || :
+  if git -C "$engine_repo" fetch -q --no-tags origin "$engine_sha:$publication_ref" 2>/dev/null \
+    && [[ "$(git -C "$engine_repo" rev-parse --verify "$publication_ref^{commit}" 2>/dev/null)" == "$engine_sha" ]]; then
+    git -C "$engine_repo" update-ref -d "$publication_ref" 2>/dev/null || :
+  elif git -C "$engine_repo" fetch -q --no-tags origin '+refs/heads/main:refs/remotes/origin/main' 2>/dev/null \
+    && git -C "$engine_repo" merge-base --is-ancestor "$engine_sha" refs/remotes/origin/main 2>/dev/null; then
+    git -C "$engine_repo" update-ref -d "$publication_ref" 2>/dev/null || :
+  else
+    git -C "$engine_repo" update-ref -d "$publication_ref" 2>/dev/null || :
+    echo "pin-vecta: engine commit is not published by origin: $engine_sha" >&2
+    exit 2
   fi
 elif ! git -C "$engine_repo" cat-file -e "$engine_sha^{commit}" 2>/dev/null; then
   git -C "$engine_repo" fetch -q origin "$engine_sha" 2>/dev/null \
