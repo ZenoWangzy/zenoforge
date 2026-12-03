@@ -3,7 +3,7 @@ set -euo pipefail
 export ZF_GH_NO_CACHE=1
 
 usage() {
-  echo "usage: $0 <engine-sha> <pin-snapshot> [--land|--engine-pin]" >&2
+  echo "usage: $0 <engine-sha> <legacy-context> [--land|--engine-pin]" >&2
 }
 
 land=0
@@ -23,19 +23,51 @@ export ZF_REVIEW_SKILL=${ZF_REVIEW_SKILL_PIN:-vecta-code-review}
 
 requested_engine_sha=${args[0]}
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
+state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
+pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
+pin_config_root=${ZF_ENGINE_PIN_CONFIG_ROOT:-$state_home/engine-pin-configs}
+active_engine_sha=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
+  bash "$repo_root/engine/engine-pin.sh" current 2>/dev/null) || active_engine_sha=''
 engine_repo=${ZF_LOCAL_CLONE:-$repo_root}
-engine_repo=$(git -C "$engine_repo" rev-parse --show-toplevel 2>/dev/null) \
-  || { echo "pin-vecta: engine checkout is not a git repository: ${ZF_LOCAL_CLONE:-$repo_root}" >&2; exit 2; }
-
-if [[ "$requested_engine_sha" =~ ^[0-9a-f]{40}$ ]]; then
-  engine_sha=$requested_engine_sha
-elif [[ "$requested_engine_sha" =~ ^[0-9a-f]{7,39}$ ]]; then
-  engine_sha=$(git -C "$engine_repo" rev-parse --verify -q "$requested_engine_sha^{commit}") \
-    || { echo "pin-vecta: short engine SHA is not available in $engine_repo; pass a full SHA" >&2; exit 2; }
-else
-  echo 'pin-vecta: engine SHA must be a full SHA or a 7–39 digit prefix' >&2
+engine_repo=$(git -C "$engine_repo" rev-parse --show-toplevel 2>/dev/null) || {
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine checkout is unavailable\n' \
+    "$requested_engine_sha" "${active_engine_sha:-unavailable}" >&2
+  exit 2
+}
+if [[ ! "$requested_engine_sha" =~ ^[0-9a-f]{40}$ ]]; then
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine SHA must be a full commit SHA\n' \
+    "$requested_engine_sha" "${active_engine_sha:-unavailable}" >&2
   exit 2
 fi
+engine_sha=$(git -C "$engine_repo" rev-parse --verify -q "$requested_engine_sha^{commit}" 2>/dev/null) \
+  || engine_sha=''
+if [[ "$engine_sha" != "$requested_engine_sha" ]]; then
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine commit is unavailable in the checkout\n' \
+    "$requested_engine_sha" "${active_engine_sha:-unavailable}" >&2
+  exit 2
+fi
+[[ "$active_engine_sha" =~ ^[0-9a-f]{40}$ ]] || {
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=unavailable reason=active engine pin is unavailable in Zenoforge host state\n' \
+    "$engine_sha" >&2
+  exit 2
+}
+if [[ -f "$pin_file" ]]; then
+  old_engine_sha=$(cat -- "$pin_file") || {
+    printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=desired engine pin could not be read from Zenoforge host state\n' \
+      "$engine_sha" "$active_engine_sha" >&2
+    exit 2
+  }
+else
+  old_engine_sha=$active_engine_sha
+fi
+[[ "$old_engine_sha" =~ ^[0-9a-f]{40}$ ]] || {
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=desired engine pin is unavailable in Zenoforge host state\n' \
+    "$engine_sha" "$active_engine_sha" >&2
+  exit 2
+}
+printf 'pin-vecta: selected sha=%s active sha=%s desired sha=%s\n' \
+  "$engine_sha" "$active_engine_sha" "$old_engine_sha"
 
 command -v jq >/dev/null || { echo 'pin-vecta: jq is required' >&2; exit 2; }
 gh_bin=${GH:-gh}
@@ -90,26 +122,12 @@ cleanup() {
 trap cleanup EXIT
 worktree=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-vecta-snapshot.XXXXXXXX")
 pin_worktree=$worktree
-agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
-state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
-pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
-pin_config_root=${ZF_ENGINE_PIN_CONFIG_ROOT:-$state_home/engine-pin-configs}
-old_engine_sha=''
-if [[ -f "$pin_file" ]]; then
-  old_engine_sha=$(cat -- "$pin_file") || exit 1
-elif old_engine_sha=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" bash "$repo_root/engine/engine-pin.sh" current 2>/dev/null); then
-  :
-else
-  echo 'pin-vecta: current engine pin is unavailable' >&2
-  exit 2
-fi
-[[ "$old_engine_sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'pin-vecta: current engine pin is unavailable' >&2; exit 2; }
 source_snapshot=${ZF_ENGINE_PIN_SOURCE_CONFIG:-$pin_config_root/$old_engine_sha}
 [[ -d "$source_snapshot" ]] || { echo "pin-vecta: pin snapshot is missing: $source_snapshot" >&2; exit 2; }
 cp -a -- "$source_snapshot/." "$worktree/"
 
 stage_migration_gate() {
-  local release="$worktree/release.json" gate pack_root pack_real='' source_real='' source_root='' target_repo_root='' target_agent_home='' live_engine_root='' destination destination_real='' destination_real_dir part child stage root_real
+  local release="$worktree/release.json" gate pack_root pack_real='' source_real='' source_root='' live_engine_root='' destination destination_real='' destination_real_dir part child stage root_real
   local -a destination_parts=()
   root_real=$(readlink -e -- "$worktree") || return 2
   if [[ ! -e "$release" && ! -L "$release" ]]; then return 0; fi
@@ -139,25 +157,6 @@ stage_migration_gate() {
   fi
   if [[ -z "$source_real" ]]; then
     destination_real=$(readlink -e -- "$destination" 2>/dev/null || true)
-  fi
-  if [[ -z "$source_real" && -z "$destination_real" ]]; then
-    if [[ -e "${args[1]}/.git" || -L "${args[1]}/.git" ]]; then
-      target_repo_root=$(readlink -e -- "${args[1]}" 2>/dev/null || true)
-    fi
-    if [[ -z "$target_repo_root" ]]; then
-      target_repo_root=$(readlink -e -- "$agent_home/checkout" 2>/dev/null || true)
-    fi
-    if [[ -z "$target_repo_root" ]]; then
-      live_engine_root=$(readlink -e -- "$agent_home/engine-live" 2>/dev/null || true)
-      if [[ "$live_engine_root" == */engine-versions/*/engine ]]; then
-        target_agent_home=${live_engine_root%/engine-versions/*/engine}
-        target_repo_root=$(readlink -e -- "$target_agent_home/checkout" 2>/dev/null || true)
-      fi
-    fi
-    if [[ -n "$target_repo_root" ]]; then
-      source_real=$(readlink -e -- "$target_repo_root/$gate" 2>/dev/null || true)
-      [[ -z "$source_real" ]] || source_root=$target_repo_root
-    fi
   fi
   if [[ -z "$source_real" && -z "$destination_real" ]]; then
     live_engine_root=$(readlink -e -- "$agent_home/engine-live" 2>/dev/null || true)
@@ -487,8 +486,8 @@ if ((preflight_status != 0)); then
 fi
 
 if ((build_status != 0 || check_status != 0 || preflight_status != 0)); then
-  printf 'pin-vecta: refusing pin build_status=%s check_status=%s preflight_status=%s\n' \
-    "$build_status" "$check_status" "$preflight_status" >&2
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=build_status=%s check_status=%s preflight_status=%s\n' \
+    "$engine_sha" "$active_engine_sha" "$build_status" "$check_status" "$preflight_status" >&2
   exit 1
 fi
 

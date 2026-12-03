@@ -19,8 +19,9 @@ exit "$(cat "$PIN_RC" 2>/dev/null || echo 0)"
 STUB
 cat > "$tmp/work/tools/pin-fail-triage.sh" <<'STUB'
 #!/usr/bin/env bash
-printf '%s %s\n' "$3" "$5" >> "$TRIAGE_CALLS"
-: > "$4.pin-fail-triaged"
+[[ $# == 4 ]] || exit 97
+printf '%s %s\n' "$2" "$4" >> "$TRIAGE_CALLS"
+: > "$3.pin-fail-triaged"
 STUB
 commit() { echo "$1" > "$tmp/work/f"; g -C "$tmp/work" add -A; g -C "$tmp/work" commit -qm "$1"; g -C "$tmp/work" push -q origin main; g -C "$tmp/work" rev-parse HEAD; }
 c1=$(commit one)
@@ -44,7 +45,10 @@ export PIN_ARGS=$tmp/pin-args
 mkdir -p "$tmp/bin"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/systemctl"; chmod +x "$tmp/bin/systemctl"
 PATH="$tmp/bin:$PATH"; export PATH
-mkdir -p "$ZF_AUTO_PIN_HOME/auto-pin-logs"; echo "$c1" > "$ZF_AUTO_PIN_HOME/auto-pin.last"; : > "$PIN_CALLS"; : > "$TRIAGE_CALLS"
+mkdir -p "$ZF_AUTO_PIN_HOME/auto-pin-logs" "$AGENT_HOME/engine-versions/$c1/engine"
+printf 'zenoforge_sha=%s\n' "$c1" > "$AGENT_HOME/engine-versions/$c1/BUILD-INFO"
+ln -s "engine-versions/$c1/engine" "$AGENT_HOME/engine-live"
+echo "$c1" > "$ZF_AUTO_PIN_HOME/auto-pin.last"; : > "$PIN_CALLS"; : > "$TRIAGE_CALLS"
 source "$repo/tools/auto-pin.sh"; set +e  # the daemon runs without -e
 mkdir -p "$tmp/deployed/bin"
 cp "$repo/tools/auto-pin.sh" "$tmp/deployed/bin/zf-auto-pin"
@@ -102,10 +106,14 @@ kill -0 "$pass" 2>/dev/null || fail 'daemon exited after a failed pin'
 c3=$(commit three); c4=$(commit four); echo 0 > "$PIN_RC"
 wait "$pass" || fail 'pass returned non-zero'
 grep -q PIN-FAILED "$tmp/out" || fail 'no PIN-FAILED line'
+grep -Fq "PIN-FAILED ${c2:0:12} selected=$c2 active=$c1" "$tmp/out" \
+  || fail 'failed pin did not report selected and active full SHAs'
 [[ $(last) == "$c2" ]] || fail "failed commit not skipped: $(last)"
-auto_pin_pass > /dev/null; [[ $(last) == "$c4" ]] || fail "second pass did not pin main's head: $(last)"
+auto_pin_pass > "$tmp/pinned.out"; [[ $(last) == "$c4" ]] || fail "second pass did not pin main's head: $(last)"
+grep -Fq "PINNED ${c4:0:12} selected=$c4 active=$c1" "$tmp/pinned.out" \
+  || fail 'successful pin did not report selected and active full SHAs'
 auto_pin_pass > /dev/null; [[ $(last) == "$c4" ]] || fail 'idle pass moved state'
-[[ $(grep -Fc "$c2 1" "$TRIAGE_CALLS") == 1 ]] || fail 'failed pin did not call triage once'
+[[ $(grep -Fc "$c2 1" "$TRIAGE_CALLS") == 1 ]] || fail 'failed pin did not call targetless triage once'
 ! grep -Fq "$c4 " "$TRIAGE_CALLS" || fail 'successful pin called triage'
 grep -Fq "$c4 $ZF_STATE_HOME/engine-pin-configs/$c4 --engine-pin" "$PIN_ARGS" || fail 'auto-pin did not publish through external engine-pin state'
 ! grep -qx wrapper "$PIN_CALLS" || fail 'a successful pin called the current live engine wrapper'
@@ -117,7 +125,8 @@ auto_pin_pass > /dev/null; [[ $(last) == "$b3" ]] || fail "batch pass did not pi
 c4=$b3  # later cases continue from the batch head
 
 converge_tool=$tmp/converge-tool; g clone -q "$tmp/origin.git" "$converge_tool"; g -C "$converge_tool" checkout -q --detach "$c4"
-converge_engine=$tmp/converge-live-engine; mkdir -p "$converge_engine"
+converge_version=$tmp/converge-live-version; converge_engine=$converge_version/engine; mkdir -p "$converge_engine"
+printf 'zenoforge_sha=%s\n' "$c4" > "$converge_version/BUILD-INFO"
 cat > "$converge_engine/pipeline-timers.sh" <<'TIMERS'
 #!/usr/bin/env bash
 printf '%s|%s|%s|%s\n' "$ZF_ENGINE_DIR" "$ZF_REPO_DIR" "$ZF_CONFIG_ROOT" "${ZF_PIN_PATH:-}" >> "$TIMER_CALLS"
@@ -384,8 +393,10 @@ grep -Fq 'second attempt: pin result' "$log_retry_file" || fail 'the retry did n
 [[ $(last) == "$c_log_retry" ]] || fail 'the log retry did not pin its commit'
 unset PIN_STUB_MODE PIN_ATTEMPT_MARKER
 
-timer_engine=$tmp/timer-engine
+timer_version=$tmp/timer-engine
+timer_engine=$timer_version/engine
 mkdir -p "$timer_engine"
+printf 'zenoforge_sha=%s\n' "$c4" > "$timer_version/BUILD-INFO"
 cat > "$timer_engine/pipeline-timers.sh" <<'TIMERS'
 #!/usr/bin/env bash
 echo 'pipeline-timers: fixture reconciliation diagnostic' >&2
@@ -415,8 +426,10 @@ grep -q "PINNED ${c_timer_success:0:12}" "$tmp/timer-success.out" || fail 'succe
 
 mkdir -p "$tmp/clone/engine" "$ZF_STATE_HOME/engine-pin-configs"
 cp "$repo/engine/config.sh" "$tmp/clone/engine/config.sh"
-timer_migration_engine="$tmp/timer-migration-engine"
+timer_migration_version="$tmp/timer-migration-engine"
+timer_migration_engine="$timer_migration_version/engine"
 mkdir -p "$timer_migration_engine"
+printf 'zenoforge_sha=%s\n' "$c4" > "$timer_migration_version/BUILD-INFO"
 cat > "$timer_migration_engine/pipeline-timers.sh" <<'TIMERS'
 set -euo pipefail
 source "$ZF_AUTO_PIN_CLONE/engine/config.sh"
