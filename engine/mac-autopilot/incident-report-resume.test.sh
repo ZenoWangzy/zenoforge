@@ -4,6 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-scheduler-gates-fixture.sh"
 jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$MODEL_POLICY_DEFAULT" > "$fixture/allowed-model-policy.json"
 MODEL_POLICY_DEFAULT="$fixture/allowed-model-policy.json"
+MODEL_POLICY_DEFAULT_JSON=""
 
 fail() { echo "incident-report-resume.test.sh: $*" >&2; exit 1; }
 
