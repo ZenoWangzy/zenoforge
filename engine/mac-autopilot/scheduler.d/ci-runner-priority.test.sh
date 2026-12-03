@@ -9,6 +9,7 @@ mkdir -p "$supervisor/autopi/alerts" "$fixture/repo"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$supervisor" \
   MAC_AUTOPILOT_RUNTIME_DIR="$supervisor/autopi" REQUIRED_PR_CHECKS_FILE="$fixture/required-pr-checks.json" \
   GH_REPO="fixture-org/fixture-repo" HAND_PRIORITY_STATE="$fixture/hand-priority.json"
+export ZF_CI_RUNNER_PREFIX=runner-ci ZF_CI_SUITES_LANE=vecta-suites
 printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' > "$REQUIRED_PR_CHECKS_FILE"
 printf '%s\n' '{"teammate_pr_authors":["teammate-a"]}' > "$HAND_PRIORITY_STATE"
 jq '.precheck = false | .auto_merge = true' "$engine_dir/mac-autopilot/config.template.json" > "$supervisor/autopi/config.json"
@@ -28,12 +29,13 @@ TICK_PRS='[]'
 PRIORITY_RUNS='[]'
 declare -A RUN_JOBS=() RUN_STATUS=() RUN_CONCLUSION=() RUN_HEAD=()
 declare -a CANCELLED=() RERUNS=()
+ADMISSION_STARTED=0
 
 tick_prs_prime() { :; }
 ci_hotfix_branches() { printf '[]\n'; }
 ci_ready_hotfix_gated() { :; }
 ci_defer_unapproved() { :; }
-ci_assign_wip() { :; }
+ci_assign_wip() { ADMISSION_STARTED=$((ADMISSION_STARTED + 1)); }
 ci_slot_starve_watch() { :; }
 ci_cancel_stale_watch() { :; }
 unfinished_runs() { TICK_UNFINISHED_ALL_OK=true; printf '%s' "$PRIORITY_RUNS"; }
@@ -63,6 +65,7 @@ prepare() {
   PRIORITY_RUNS='[]'
   RUN_JOBS=(); RUN_STATUS=(); RUN_CONCLUSION=(); RUN_HEAD=()
   CANCELLED=(); RERUNS=()
+  ADMISSION_STARTED=0
   : > "$LOG"
 }
 
@@ -84,6 +87,7 @@ run_shared_runner_case() {
   ci_admission
   [[ "${CANCELLED[*]}" == '101 102' ]] || fail "yield cancelled ${CANCELLED[*]} instead of both queued factory runs"
   [[ "${RERUNS[*]}" == '' ]] || fail 'factory runs were re-run while the teammate run was still queued'
+  [[ "$ADMISSION_STARTED" == 0 ]] || fail 'factory CI admissions continued on a queued teammate label'
   grep -Fq 'CI-PRIORITY yield teammate_run=900 factory_run=101' "$LOG" || fail 'the first yield did not log its teammate run id'
   grep -Fq 'CI-PRIORITY yield teammate_run=900 factory_run=102' "$LOG" || fail 'the second yield did not log its teammate run id'
   PRIORITY_RUNS='[{"databaseId":900,"status":"in_progress","event":"pull_request","headBranch":"hand/teammate","actor":"maintainer","pullRequests":[7001]}]'
@@ -91,8 +95,41 @@ run_shared_runner_case() {
   RUN_JOBS[900]='[{"status":"in_progress","labels":["self-hosted","runner-ci"]}]'
   ci_admission
   [[ "${RERUNS[*]}" == '101 102' ]] || fail "released runs were not both re-run: ${RERUNS[*]}"
+  [[ "$ADMISSION_STARTED" == 1 ]] || fail 'factory CI admission stayed held after the teammate run started'
   grep -Fq 'CI-PRIORITY resume teammate_run=900 factory_run=101' "$LOG" || fail 'the first re-run did not log its teammate run id'
   grep -Fq 'CI-PRIORITY resume teammate_run=900 factory_run=102' "$LOG" || fail 'the second re-run did not log its teammate run id'
+  PRIORITY_RUNS='[
+    {"databaseId":901,"status":"queued","event":"pull_request","headBranch":"hand/teammate","actor":"maintainer","pullRequests":[7001]},
+    {"databaseId":101,"status":"queued","event":"pull_request","headBranch":"agent/issue-6001","actor":"factory","pullRequests":[6001]},
+    {"databaseId":102,"status":"queued","event":"pull_request","headBranch":"agent/issue-6002","actor":"factory","pullRequests":[6002]}
+  ]'
+  RUN_STATUS[901]=queued; RUN_JOBS[901]='[{"status":"queued","labels":["self-hosted","runner-ci"]}]'
+  ci_admission
+  [[ "${CANCELLED[*]}" == '101 102 101 102' ]] || fail 'a new teammate queue did not yield both resumed factory runs again'
+  grep -Fq 'CI-PRIORITY yield teammate_run=901 factory_run=101' "$LOG" || fail 'the second yield did not log its teammate run id'
+  PRIORITY_RUNS='[{"databaseId":901,"status":"in_progress","event":"pull_request","headBranch":"hand/teammate","actor":"maintainer","pullRequests":[7001]}]'
+  RUN_STATUS[901]=in_progress; RUN_JOBS[901]='[{"status":"in_progress","labels":["self-hosted","runner-ci"]}]'
+  ci_admission
+  [[ "${RERUNS[*]}" == '101 102 101 102' ]] || fail "re-yielded runs were not re-run: ${RERUNS[*]}"
+  [[ "$ADMISSION_STARTED" == 2 ]] || fail 'factory CI admission stayed held after the second teammate run started'
+  grep -Fq 'CI-PRIORITY resume teammate_run=901 factory_run=101' "$LOG" || fail 'the re-yielded run did not log its latest teammate run id'
+}
+
+run_unrelated_runner_case() {
+  prepare
+  PRIORITY_RUNS='[
+    {"databaseId":900,"status":"queued","event":"pull_request","headBranch":"hand/teammate","actor":"maintainer","pullRequests":[7001]},
+    {"databaseId":101,"status":"queued","event":"pull_request","headBranch":"agent/issue-6001","actor":"factory","pullRequests":[6001]}
+  ]'
+  RUN_JOBS[900]='[{"status":"queued","labels":["self-hosted","runner-other"]}]'
+  RUN_JOBS[101]='[{"status":"queued","labels":["self-hosted","runner-ci"]}]'
+  RUN_STATUS[900]=queued; RUN_STATUS[101]=queued
+  ci_admission
+  [[ "${CANCELLED[*]}" == '' ]] || fail 'a teammate queue on another self-hosted label cancelled factory CI'
+  [[ "$ADMISSION_STARTED" == 1 ]] || fail 'a teammate queue on another self-hosted label blocked factory CI admission'
+  if ci_priority_labels_intersect '["self-hosted","linux","arm64","runner-ci"]' '["self-hosted","windows","x64","runner-ci"]'; then
+    fail 'runner labels with the same custom label but incompatible OS/architecture overlapped'
+  fi
 }
 
 run_hosted_runner_case() {
@@ -111,5 +148,6 @@ run_hosted_runner_case() {
 }
 
 run_shared_runner_case
+run_unrelated_runner_case
 run_hosted_runner_case
 printf '%s\n' 'ci-runner-priority.test.sh: ok'
