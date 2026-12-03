@@ -313,6 +313,12 @@ test('V915 accepts a target-configured runner pool and rejects a missing pool so
     runnerOwnedConfig,
   ].join('\n'));
   assertRefused([
+    "cat <<'END!'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'END!',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
     "printf '%s\\n' 'runner_labels=\"${CI_RUNNER_LABELS:?}\"'",
     runnerOwnedConfig,
   ].join('\n'));
@@ -322,7 +328,115 @@ test('V915 accepts a target-configured runner pool and rejects a missing pool so
   ].join('\n'));
   assertRefused(['runner_labels="fixture-ci,fixture-containers"', runnerOwnedConfig].join('\n'));
   assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "declare runner_labels='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels+='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels=('fixture-ci,fixture-containers')",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "printf -v runner_labels '%s' 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -r runner_labels <<< 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -r 'runner_labels' <<< 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "IFS= read -r runner_labels <<< 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -N 10 runner_labels <<< 'fixture-ci'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -p 'Runner labels: ' runner_labels <<< 'fixture-ci'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
     'CI_RUNNER_LABELS="fixture-ci,fixture-containers"',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    ":; CI_RUNNER_LABELS='fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "if true; then CI_RUNNER_LABELS='fixture-ci,fixture-containers'; fi",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "set_pool() { CI_RUNNER_LABELS='fixture-ci,fixture-containers'; }",
+    'set_pool',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "case \"$target\" in ci) CI_RUNNER_LABELS='fixture-ci,fixture-containers';; esac",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "for CI_RUNNER_LABELS in 'fixture-ci,fixture-containers'; do :; done",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "CI_RUNNER_LABELS[0]='fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels[0]='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'configure() {',
+    '  local CI_RUNNER_LABELS="fixture-ci,fixture-containers"',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '}',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "declare CI_RUNNER_LABELS='fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "printf -v CI_RUNNER_LABELS '%s' 'fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "read -r CI_RUNNER_LABELS <<< 'fixture-ci,fixture-containers'",
     'runner_labels="${CI_RUNNER_LABELS:?}"',
     runnerOwnedConfig,
   ].join('\n'));
@@ -350,6 +464,110 @@ test('V915 accepts a target-configured runner pool and rejects a missing pool so
     'runner_labels="${CI_RUNNER_LABELS:?}"',
     'config_path="$runner_home/.config"',
     'chown root "$config_path"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'home="$runner_home"',
+    'config="$home/.config"',
+    'chown root "$config"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if false; then',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if [ 1 -eq 0 ]; then',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if [ 1 -ne 1 ]; then',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if [ 1 -lt 0 ]; then',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'unused() { runner_labels="${CI_RUNNER_LABELS:?}"; }',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    ':; unused() {',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '}',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    '(',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    ')',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'pool_check=$(',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    ')',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'pool_fd=<( ',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    ')',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    '{',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '} | cat',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    '{',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '} &',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'shopt -u lastpipe',
+    ': |',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'while false; do',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'done',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    ':; if false; then',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'case "$target" in',
+    '  ci)',
+    '    runner_labels="${CI_RUNNER_LABELS:?}"',
+    '    ;;',
+    'esac',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "printf '<<END'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'install -d -o root -g "$runner_user" -m 0700 "$runner_home/.config"',
+    'END',
     runnerOwnedConfig,
   ].join('\n'));
 });
