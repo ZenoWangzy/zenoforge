@@ -94,7 +94,7 @@ review_block="$(sed -n '/^      review-pending)/,/^      implement-pending)/p' "
 skip_line="$(grep -n 'risk_tiered_review_try_skip' <<<"$review_block" | cut -d: -f1)"
 pick_line="$(grep -n 'pick_review_for_unit' <<<"$review_block" | cut -d: -f1)"
 [[ "$skip_line" =~ ^[0-9]+$ && "$pick_line" =~ ^[0-9]+$ ]] && (( skip_line < pick_line ))
-grep -q 'risk_tiered_review_record_escape "$ready" "$pre_merge_sha" "$approved"' "$(dirname -- "$BASH_SOURCE")/scheduler.d/merge-lane.sh"
+grep -q 'risk_tiered_review_record_escape "$ready" "$pre_merge_sha" "$approved"' "$(dirname -- "$BASH_SOURCE")/scheduler.d/merge-lane-external.sh"
 decision_units="$SUP/decision-units.json"
 jq -n --argjson unit "$unit" --slurpfile history "$SUP/matured-units.json" \
   '{units:([$unit] + $history[0].units)}' > "$decision_units"
