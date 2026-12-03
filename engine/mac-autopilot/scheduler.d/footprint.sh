@@ -323,9 +323,11 @@ footprint_shadow_directory_rule() {
   [[ -z "$old_owner" ]] || say "footprint-shadow-old-rule-would-block unit=$id owner=$old_owner source=directory-prefix"
 }
 footprint_refresh_conflicts() {
-  local refresh="${1:-true}" started=$SECONDS active candidates conflicts id owner elapsed
+  local refresh="${1:-true}" started=$SECONDS active candidates conflicts id owner elapsed TICK_FOOTPRINT_ACTIVE_ROWS='' TICK_FOOTPRINT_ACTIVE_ROWS_LOADED=false
   if [[ "$refresh" == true ]]; then
     footprint_teammate_pr_rows_cache_load || { footprint_drop_check_scope_cache; return 1; }
+    TICK_FOOTPRINT_ACTIVE_ROWS="$(footprint_active_rows)" || { footprint_drop_check_scope_cache; return 1; }
+    TICK_FOOTPRINT_ACTIVE_ROWS_LOADED=true
     footprint_prime_owner_scopes
     active="$(active_footprint_snapshot)" || { footprint_drop_check_scope_cache; return 1; }
     TICK_ACTIVE_FOOTPRINTS="$active"

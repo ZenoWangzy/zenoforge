@@ -150,6 +150,10 @@ footprint_drop_check_scope_cache() {
 }
 footprint_active_rows() { # ledger rows that hold a live implement/repair worker, with the worker's workdir
   local local_rows remote_rows teammate_rows priority_file
+  if [[ "${TICK_FOOTPRINT_ACTIVE_ROWS_LOADED:-false}" == true ]]; then
+    printf '%s\n' "$TICK_FOOTPRINT_ACTIVE_ROWS"
+    return 0
+  fi
   local_rows="$(jqf -c --slurpfile w "$WORKERS" --argjson live "$FOOTPRINT_LIVE_WRITER_STAGES" '
     [.units[] | . as $u
       | select(.stage as $s | $live | index($s) != null)
