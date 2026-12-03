@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 import argparse
+import fcntl
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SAMPLES_FILE = "proof-browser-runs.jsonl"
@@ -54,16 +55,58 @@ def write_proof(path, fields):
         print(f"proof metrics JSON update failed: {error}", file=sys.stderr)
 
 
+def expired_sample(line, cutoff):
+    try:
+        row = json.loads(line)
+    except ValueError:
+        return False
+    if not isinstance(row, dict):
+        return False
+    value = row.get("completed_at") or row.get("at")
+    if not isinstance(value, str):
+        return False
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp < cutoff
+
+
+def prune_samples(path, cutoff):
+    with path.open("rb") as source:
+        if not any(expired_sample(line, cutoff) for line in source):
+            return
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=path.name + ".",
+                                         suffix=".tmp", delete=False) as stream:
+            temporary = stream.name
+            with path.open("rb") as source:
+                for line in source:
+                    if not expired_sample(line, cutoff):
+                        stream.write(line)
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary:
+            os.unlink(temporary)
+
+
 def append_sample(path, record):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
-        try:
-            payload = (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
-            if os.write(descriptor, payload) != len(payload):
-                raise OSError("short write")
-        finally:
-            os.close(descriptor)
+        with path.with_name(path.name + ".lock").open("a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            descriptor = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+            try:
+                payload = (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
+                if os.write(descriptor, payload) != len(payload):
+                    raise OSError("short write")
+            finally:
+                os.close(descriptor)
+            prune_samples(path, datetime.now(timezone.utc) - timedelta(days=7))
     except OSError as error:
         print(f"proof browser metrics write failed: {error}", file=sys.stderr)
 
