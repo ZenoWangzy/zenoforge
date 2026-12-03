@@ -6854,7 +6854,7 @@ sched_case_glm_share_hard_after_two_failed_repairs() {
   new_tick_fixture glm-share-hard-tier
   glm_share_fixture
   local unit u selected MODEL_POLICY_DEFAULT="$TF/allowed-model-policy.json"
-  command jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$repo_root/engine/model-policy.default.json" > "$MODEL_POLICY_DEFAULT"
+  command jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$repo_root/engine/model-policy.default.json" > "$MODEL_POLICY_DEFAULT" && MODEL_POLICY_DEFAULT_JSON=""
   unit='issue-6351'
   command jq -n --arg id "$unit" '{units:[{id:$id,issue:6351,stage:"repair-pending",history:[
     {stage:"advisor-ruling"},
