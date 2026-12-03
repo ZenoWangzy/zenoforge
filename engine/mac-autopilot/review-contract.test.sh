@@ -50,6 +50,8 @@ review_contract="$script_dir/../prompts/review-contract.md"
 check_review_contract_example "$review_contract"
 grep -Fq -- '- `rerun_command`:' "$review_contract" || fail 'review contract field list omits rerun_command'
 grep -Fq -- '- `rerun_output`:' "$review_contract" || fail 'review contract field list omits rerun_output'
+grep -Fq -- 'Every P0/P1 finding must include `class`.' "$review_contract" || fail 'review contract does not require a class for every P0/P1 finding'
+grep -Fq -- 'Use the same class for the same defect across different files.' "$review_contract" || fail 'review contract does not keep defect classes stable across files'
 grep -Fq -- '## Adversary brief' "$review_contract" || fail 'review contract omits the adversary brief'
 grep -Fq -- 'Try to break the change.' "$review_contract" || fail 'review contract does not ask the reviewer to break the change'
 grep -Fq -- 'run against the real code' "$review_contract" || fail 'review contract does not require a run against the real code'
@@ -234,9 +236,15 @@ EOF
 chmod +x "$recur_upsert"
 parsed_class_log="$tmp/recur/parsed-class-upsert.log"
 parsed_class_upsert="$tmp/recur/parsed-class-upsert.sh"
+parsed_class_body_log="$tmp/recur/parsed-class-upsert.body"
+parsed_class_repo_log="$tmp/recur/parsed-class-upsert.repo"
 cat >"$parsed_class_upsert" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$parsed_class_log"
+printf 'ZF_REPO=%s ZF_GH_REPO=%s\n' "\${ZF_REPO:-}" "\${ZF_GH_REPO:-}" >>"$parsed_class_repo_log"
+while (( \$# )); do
+  if [[ "\$1" == --body-file ]]; then cat -- "\$2" >>"$parsed_class_body_log"; printf '\n' >>"$parsed_class_body_log"; shift 2; else shift; fi
+done
 EOF
 chmod +x "$parsed_class_upsert"
 write_finding_report() {
@@ -250,19 +258,25 @@ write_finding_report() {
     printf '%s\n' '```'
   } >"$path"
 }
-write_finding_report "$tmp/recur/class-a.md" class-a src/a.ts '"null-guard"'
+write_finding_report "$tmp/recur/class-a.md" class-a engine/a.sh '"null-guard"'
 class_a_report="$(findings_block_of "$tmp/recur/class-a.md")" || fail 'a finding with class did not parse'
 [[ "$(jq -r '.findings|length' <<<"$class_a_report")" == 1 && "$(jq -r '.dropped' <<<"$class_a_report")" == 0 ]] \
   || fail 'a class finding did not produce a usable canonical block'
 [[ "$(jq -r '.findings[0].class' <<<"$class_a_report")" == null-guard ]] || fail 'the parser dropped the finding class'
-review_findings_record_classes "$(jq -c '.findings' <<<"$class_a_report")" "$tmp/recur/class-state.json" "$parsed_class_upsert" class-unit-a \
+REPO=ZenoWangzy/vecta REVIEW_CLASS_STATE="$tmp/recur/class-state.json" REVIEW_CLASS_UPSERT="$parsed_class_upsert" \
+  review_class_recurrence_record "$tmp/recur/class-a.md" class-unit-a \
   || fail 'the parsed class finding did not record'
-write_finding_report "$tmp/recur/class-b.md" class-b src/b.ts '"null-guard"'
+write_finding_report "$tmp/recur/class-b.md" class-b engine/b.sh '"null-guard"'
 class_b_report="$(findings_block_of "$tmp/recur/class-b.md")" || fail 'a second finding with class did not parse'
-review_findings_record_classes "$(jq -c '.findings' <<<"$class_b_report")" "$tmp/recur/class-state.json" "$parsed_class_upsert" class-unit-b \
+REPO=ZenoWangzy/vecta REVIEW_CLASS_STATE="$tmp/recur/class-state.json" REVIEW_CLASS_UPSERT="$parsed_class_upsert" \
+  review_class_recurrence_record "$tmp/recur/class-b.md" class-unit-b \
   || fail 'the second parsed class finding did not record'
 [[ "$(jq -r '."null-guard"' "$tmp/recur/class-state.json")" == 2 ]] || fail 'the parsed class was not counted across units'
 [[ "$(grep -c -- '--class review-null-guard' "$parsed_class_log")" == 1 ]] || fail 'the parsed class did not open exactly one rule ticket across files'
+grep -Fq -- '--repo ZenoWangzy/zenoforge' "$parsed_class_log" || fail 'an engine finding was not routed to the Zenoforge repository'
+grep -Fq -- '--label ready-for-agent' "$parsed_class_log" || fail 'an engine rule ticket did not request the ready-for-agent label'
+grep -Fq -- 'Roadmap: #1520' "$parsed_class_body_log" || fail 'an engine rule ticket did not identify roadmap #1520'
+grep -Fq -- 'ZF_REPO=ZenoWangzy/vecta' "$parsed_class_repo_log" || fail 'the routing test did not exercise a different configured repository'
 write_finding_report "$tmp/recur/class-invalid.md" invalid-class src/invalid.ts '"Bad Class"'
 invalid_class_report="$(findings_block_of "$tmp/recur/class-invalid.md")" || fail 'a malformed class made the block fail'
 [[ "$(jq -r '.findings[0] | has("class")' <<<"$invalid_class_report")" == false ]] || fail 'a malformed class was not removed'

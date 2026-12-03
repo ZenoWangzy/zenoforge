@@ -92,8 +92,8 @@ else
 runs=$(gh run list -R "$repo" --branch "$branch" --workflow "$workflow" --limit 30 --json headSha,status,conclusion,databaseId,createdAt,attempt)
 # Newest run on a commit: sets st, cc (conclusion) and id; st=none when the commit has no run.
 read_run() {
-  local mode=${2:-all}
-  IFS='|' read -r st cc id run_sha run_attempt <<<"$(jq -r --arg s "$1" --arg m "$mode" '[.[] | select(($s == "" or .headSha == $s) and ($m == "all" or .status == "completed"))] | sort_by(.createdAt) | last // empty | "\(.status)|\(.conclusion // "")|\(.databaseId)|\(.headSha)|\(.attempt // 1)"' <<<"$runs")" || true
+  local mode=${2:-all} filter=${3:-none}
+  IFS='|' read -r st cc id run_sha run_attempt <<<"$(jq -r --arg s "$1" --arg m "$mode" --arg f "$filter" '[.[] | select(($s == "" or .headSha == $s) and ($m == "all" or .status == "completed") and ($f != "ignore-cancelled" or .conclusion != "cancelled"))] | sort_by(.createdAt) | last // empty | "\(.status)|\(.conclusion // "")|\(.databaseId)|\(.headSha)|\(.attempt // 1)"' <<<"$runs")" || true
   [[ -n ${st:-} ]] || st=none
   [[ ${run_attempt:-} =~ ^[1-9][0-9]*$ ]] || run_attempt=1
 }
@@ -126,7 +126,7 @@ if ((dry)) || [[ ! -f $run_log_state ]] || [[ $(<"$run_log_state") != "$run_verd
     printf '%s\n' "$run_verdict" >"$run_log_state"
   fi
 fi
-read_run "" completed
+read_run "" completed ignore-cancelled
 [[ $st == completed ]] || { echo "no completed main run, nothing to do"; exit 0; }
 decision_sha=$run_sha
 decision_run_id=$id

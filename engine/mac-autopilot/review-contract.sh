@@ -61,7 +61,8 @@ review_findings_record_classes() { # normalized findings JSON, state file, upser
   (
     flock -x 9
     declare -A seen=()
-    local rc=0 finding key count body first
+    local rc=0 finding key count body first first_file finding_file engine_finding
+    local -a upsert_args=()
     [[ -s "$state" ]] || printf '{}\n' > "$state"
     [[ -s "$evidence" ]] || printf '{}\n' > "$evidence"
     while IFS= read -r finding; do
@@ -71,12 +72,23 @@ review_findings_record_classes() { # normalized findings JSON, state file, upser
       jq -e --arg k "$key" --arg u "$unit" '(.[$k].units // []) | index($u) == null' "$evidence" >/dev/null || continue
       count="$(jq -r --arg k "$key" '(.[$k] // 0) + 1' "$state")" || { rc=1; continue; }
       first="$(jq -r --arg k "$key" '.[$k].first // empty | "unit `\(.unit)`, \(.file):\(.line): \(.summary)"' "$evidence")"
+      first_file="$(jq -r --arg k "$key" '.[$k].first.file // ""' "$evidence")"
+      finding_file="$(jq -r '.file // .path // ""' <<<"$finding")"
       if (( count >= 2 )); then
         body="$(mktemp)"
+        engine_finding=0
+        if [[ "$first_file" == engine/* || "$finding_file" == engine/* ]]; then
+          engine_finding=1
+          printf 'Roadmap: #1520\n\n' > "$body"
+        fi
         printf 'Blocking review finding class `%s` recurred in unit `%s`.\n\n- This finding: %s\n- Earlier finding: %s\n\nAdd a deterministic check that makes this finding impossible: a lint, a test, a type or a structure rule. A check, not another review comment.\n' \
-          "$key" "$unit" "$(jq -r '"\(.file):\(.line): \(.summary)"' <<<"$finding")" "${first:-not recorded}" > "$body"
-        if ! bash "$upsert" --lane pipeline-system --class "review-$key" --title "Repeated review finding: $key" \
-          --body-file "$body" --label principle-encode-lessons-in-structure >/dev/null; then
+          "$key" "$unit" "$(jq -r '"\(.file):\(.line): \(.summary)"' <<<"$finding")" "${first:-not recorded}" >> "$body"
+        upsert_args=(--lane pipeline-system --class "review-$key" --title "Repeated review finding: $key" \
+          --body-file "$body" --label principle-encode-lessons-in-structure)
+        if (( engine_finding )); then
+          upsert_args+=(--repo ZenoWangzy/zenoforge --label ready-for-agent)
+        fi
+        if ! bash "$upsert" "${upsert_args[@]}" >/dev/null; then
           rc=1
           rm -f -- "$body"
           continue
