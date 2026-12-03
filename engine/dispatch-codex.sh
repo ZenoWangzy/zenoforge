@@ -31,6 +31,29 @@ WORKTREE_ROOT="${ZF_WORKTREE_ROOT:-$HOME/wt}"
 WORKTREE_ROOT_PREFIX="${WORKTREE_ROOT%/}/"
 MAX_AGENTS="${MAX_AGENTS:-10}"
 
+prune_completed_dispatch_artifacts() {
+  local now cutoff manifest status finished_at id log_file
+  [[ -d "$DISPATCH_DIR" && -d "$LOG_ROOT" ]] || return 0
+  now="$(date +%s)"; cutoff=$((now - 30 * 86400))
+  for manifest in "$DISPATCH_DIR"/*.json; do
+    [[ -f "$manifest" ]] || continue
+    status="$(jq -r '.status // empty' "$manifest" 2>/dev/null || true)"
+    case "$status" in exited|killed|dispatch-failed) ;; *) continue ;; esac
+    finished_at="$(jq -r 'try (.finished_at | fromdateiso8601) catch empty' "$manifest" 2>/dev/null || true)"
+    [[ "$finished_at" =~ ^[0-9]+$ ]] && (( finished_at < cutoff )) || continue
+    id="$(jq -r '.id // empty' "$manifest" 2>/dev/null || true)"
+    [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] && rm -f -- "$LOG_ROOT/.dispatch-$id.log" "$LOG_ROOT/.dispatch-$id.prompt" || true
+    log_file="$(jq -r '.log_file // empty' "$manifest" 2>/dev/null || true)"
+    [[ "$log_file" == "$LOG_ROOT/"* && "${log_file#"$LOG_ROOT/"}" != */* ]] && rm -f -- "$log_file" || true
+  done
+}
+
+if [[ "${1:-}" == --prune-completed-artifacts ]]; then
+  [[ "$#" -eq 1 ]] || { echo "$SCRIPT_NAME: --prune-completed-artifacts takes no arguments" >&2; exit 2; }
+  prune_completed_dispatch_artifacts
+  exit $?
+fi
+
 # shellcheck source=./lib.sh
 source "$SCRIPT_DIR/lib.sh"
 source "$SCRIPT_DIR/lib.d/codex-mcp.sh"
@@ -96,6 +119,7 @@ SANDBOX_ARGS=()
 usage() {
   cat >&2 <<EOF
 usage: $SCRIPT_NAME --kind work|hard|production --prompt-file PATH [--access investigation|delivery] [--worktree PATH] [--branch BRANCH]
+       $SCRIPT_NAME --prune-completed-artifacts
 
 Kind selects the only allowed Codex configuration:
   work        persistent work role
@@ -549,6 +573,7 @@ dispatch_codex_config_guard "$config_fault_stage" || exit 1
 
 umask 077
 mkdir -p "$DISPATCH_DIR" "$LOG_ROOT"
+prune_completed_dispatch_artifacts
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_ID="$STAMP-$$"
 OWNER_UNIT=""
