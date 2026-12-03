@@ -25,6 +25,8 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$scratch/source" "$scratch/versions" "$scratch/agent"
 ln -s -- "$live" "$scratch/agent/engine-live"
+source_env=${AGENT_HOME:-$HOME/.vecta-agent}/engine.env
+[[ ! -f "$source_env" ]] || ln -s -- "$source_env" "$scratch/agent/engine.env"
 git -C "$engine_repo" archive "$engine_sha" engine .agents/skills | tar -x -C "$scratch/source"
 candidate_sync="$scratch/source/engine/engine-sync.sh"
 [[ -x "$candidate_sync" ]] || {

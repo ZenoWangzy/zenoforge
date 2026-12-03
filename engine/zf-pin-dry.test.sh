@@ -11,6 +11,15 @@ mkdir -p "$engine_repo" "$live_version" "$target/.zenoforge"
 git init -q "$target"
 export GIT_AUTHOR_NAME='pin dry fixture' GIT_AUTHOR_EMAIL='pin-dry@example.invalid'
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+export PATH="$fixture/bin:$PATH" GH="$fixture/bin/gh" AGENT_HOME="$fixture/agent-home"
+mkdir -p "$fixture/bin" "$AGENT_HOME"
+printf 'ZF_CI_SUITES_LANE=fixture\n' > "$AGENT_HOME/engine.env"
+cat > "$fixture/bin/gh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' '[{"workflow_runs":[]}]'
+SH
+chmod +x "$fixture/bin/gh"
 fail() { printf 'zf-pin-dry.test.sh: %s\n' "$*" >&2; exit 1; }
 
 cp -a "$repo_root/engine" "$engine_repo/"
