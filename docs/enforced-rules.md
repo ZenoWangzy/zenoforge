@@ -4,6 +4,7 @@ Each rule the engine enforces by code and test has a unique stable key in its fi
 
 | Rule | Enforcer |
 |---|---|
+| <a name="rule-n2411-codex-hold-ledger"></a> The Codex unavailable ledger keeps two-column intervals, coalesces adjacent held samples, closes on the first unheld sample, separates later holds, and does not bridge an unobserved clock gap. | `engine/lib.d/advisor-batch.sh`; `engine/codex-unavailable-hold-ledger.test.sh` |
 | <a name="rule-n2374-shared-append-retention"></a> Compaction drops shared-append rebase telemetry rows with timestamps outside the rolling 24-hour window, preserves rows without parseable timestamps, and serializes append with compaction. | `engine/land-shared-append.sh`; `engine/land-shared-append.test.sh` |
 | <a name="rule-n2048-credentials-model-policy"></a> Credentials env files cannot set `AGENT_MODEL` or `AGENT_MODEL_*`; the scheduler and release dispatcher refuse them and point to the model policy. | `engine/config.sh`; `engine/lib.sh`; `engine/mac-autopilot/scheduler.sh`; `engine/run-release.sh`; `engine/credentials-model-policy.test.sh` |
 | <a name="rule-n1978-intake-continuation"></a> Intake routes full epics to a marked continuation under the same theme, reuses it until full, and labels the ticket with its actual route; a capacity rejection is excluded from GitHub error spikes. | `engine/intake-priority.sh`; `engine/gh-measure/bin/gh`; `engine/gh-measure/summary.py`; `engine/intake-continuation.test.sh`; `engine/gh-measure/gh-measure.test.sh` |
