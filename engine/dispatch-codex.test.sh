@@ -464,6 +464,8 @@ assert_file "dispatch writes a durable record" "$RECORD"
 if [ -f "$RECORD" ]; then
   assert_eq "manual manifest identifies its budget reservation" "hand-dispatch:$(jq -r '.id' "$RECORD")" \
     "$(jq -r '.codex_budget_reservation_id' "$RECORD")"
+  assert_file "dispatch keeps the rendered prompt while its manifest exists" \
+    "$LOG_DIR/.dispatch-$(jq -r '.id' "$RECORD").prompt"
   BRIEF="$(jq -r '.brief_file' "$RECORD")"
   assert_file "dispatch copies the replay brief outside session scratch" "$BRIEF"
   assert_eq "record keeps original brief bytes" "$(cat "$PROMPT_FILE")" "$(cat "$BRIEF")"

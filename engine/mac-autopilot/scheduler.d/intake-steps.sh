@@ -246,7 +246,9 @@ intake_priority_judge_issue() { # issue-json number repo; preserve the tick's ca
   INTAKE_PRIORITY_JUDGE_OUTPUT="" INTAKE_PRIORITY_JUDGE_APPLIED=false INTAKE_PRIORITY_JUDGE_FALLBACK=false INTAKE_PRIORITY_JUDGE_DEFERRED=false
   output="$(printf '%s\n' "$issue" | bash "$priority_script" triage "$number" ready-for-agent "$repo" 2>&1)" || priority_rc=$?
   INTAKE_PRIORITY_JUDGE_OUTPUT="$output"
-  [[ -z "$output" ]] || printf '%s\n' "$output" >>"$LOG"
+  if [[ -n "$output" ]]; then
+    if declare -F scheduler_log_append >/dev/null; then scheduler_log_append "$LOG" "$output"; else printf '%s\n' "$output" >>"$LOG"; fi
+  fi
   case "$output" in
     *'intake-priority: skipped (disabled)'*|*'intake-priority: skipped (missing-typesafe-key)'*|*'intake-priority: skipped (invalid-config)'*)
       if declare -F intake_judge_station_consume_candidate >/dev/null; then intake_judge_station_consume_candidate "$number" || return $?; fi

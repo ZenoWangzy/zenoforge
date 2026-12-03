@@ -46,6 +46,16 @@ write_rollout("rollout-bbbbbbbb-cccc-dddd-eeee-ffffffffffff.jsonl", base() + [
         "type": "command_execution", "command": "ls engine/vendor/pstack/skills",
         "aggregated_output": "tdd/SKILL.md reframe/SKILL.md"}},
 ])
+write_rollout("rollout-cccccccc-dddd-eeee-ffff-000000000000.jsonl", base() + [
+    {"type": "item.completed", "timestamp": "2026-12-01T10:02:30.000Z", "item": {
+        "type": "command_execution", "command": "cat engine/vendor/pstack/skills/blast-radius/SKILL.md",
+        "aggregated_output": "skill text"}},
+])
+write_rollout("rollout-dddddddd-eeee-ffff-0000-111111111111.jsonl", base() + [
+    {"type": "item.completed", "timestamp": "2026-12-01T10:02:45.000Z", "item": {
+        "type": "command_execution", "command": "echo engine/vendor/pstack/skills/blast-radius/SKILL.md",
+        "aggregated_output": "engine/vendor/pstack/skills/blast-radius/SKILL.md"}},
+])
 
 directory = re.sub(r"[^A-Za-z0-9]", "-", clone_root.rstrip("/") + "/wt-1")
 project = os.path.join(claude_root, directory)
@@ -54,6 +64,10 @@ with open(os.path.join(project, "session.jsonl"), "w", encoding="utf-8") as outp
     output.write(json.dumps({"type": "assistant", "timestamp": "2026-12-01T10:03:00.000Z", "message": {
         "id": "message-1", "content": [{"type": "tool_use", "name": "Read", "input": {
             "file_path": os.path.join(clone_root, ".agents", "skills", "tdd", "SKILL.md")}}]}}) + "\n")
+with open(os.path.join(project, "session-blast-radius.jsonl"), "w", encoding="utf-8") as output:
+    output.write(json.dumps({"type": "assistant", "timestamp": "2026-12-01T10:04:00.000Z", "message": {
+        "id": "message-2", "content": [{"type": "tool_use", "name": "Read", "input": {
+            "file_path": os.path.join(clone_root, "engine", "vendor", "pstack", "skills", "blast-radius", "SKILL.md")}}]}}) + "\n")
 
 with open(units_path, "w", encoding="utf-8") as output:
     json.dump({"units": [{"id": "unit-1", "review_findings": [{"at": "2026-12-01T10:00:00Z", "all_findings": [
@@ -72,6 +86,15 @@ after="$(find "$fixture" -type f -exec sha256sum {} + | sort)"
 [[ "$before" == "$after" ]] || { echo 'skill_reads changed its inputs' >&2; exit 1; }
 jq -e '.skills["interrogate/SKILL.md"] == 1 and .skills["unslop/SKILL.md"] == 1 and .skills["tdd/SKILL.md"] == 1' <<<"$report" >/dev/null
 jq -e '.findings.scope.open == 2 and .findings.quality.resolved == 1 and (.finding_total == 3)' <<<"$report" >/dev/null
+
+default_report="$(python3 "$script_dir/skill_reads.py" --days 7 --until 2026-12-01T12:00:00Z \
+  --codex-sessions "$codex" --claude-projects "$claude" --clone-root "$clone" --units "$runtime/units.json")"
+jq -e '.skills["engine/vendor/pstack/skills/blast-radius/SKILL.md"] == 2' <<<"$default_report" >/dev/null
+
+selected_report="$(python3 "$script_dir/skill_reads.py" --days 7 --until 2026-12-01T12:00:00Z \
+  --codex-sessions "$codex" --claude-projects "$claude" --clone-root "$clone" --units "$runtime/units.json" \
+  --skill engine/vendor/pstack/skills/blast-radius/SKILL.md)"
+jq -e '.skills["engine/vendor/pstack/skills/blast-radius/SKILL.md"] == 2' <<<"$selected_report" >/dev/null
 
 control_error="$fixture/control-error.txt"
 if python3 "$script_dir/skill_reads.py" --days 7 --until 2026-12-01T12:00:00Z \

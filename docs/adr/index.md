@@ -28,7 +28,7 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0020](0020-git-credential-helper-attribution.md) | Credential helper rows carry the Git subcommand that started them. | accepted | credential helper, Git subcommand, gh measurement row |
 | [0021](0021-pr-failed-cancelled-runner-share.md) | PR failed and cancelled runner time is a share of all PR runner time. | accepted | PR CI, runner minutes, failed job, cancelled job, node health |
 | [0022](0022-deployment-status-cache-ttl.md) | Dashboard and queue-reconcile deployment status reads use a bounded shared cache. | accepted | production deployment, deployment ID, status, TTL |
-| [0023](0023-main-push-concurrency.md) | Main push concurrency favors queue time over per-commit verdicts. | accepted | main push, pending run, per-commit verdict, main-red-revert |
+| [0023](0023-main-push-concurrency.md) | Main push concurrency preserves per-commit verdicts. | accepted | main push, pending run, per-commit verdict, main-red-revert |
 | [0028](0028-add-only-index-fragments.md) | Independent entries avoid shared index conflicts. | accepted | ADR, practice, health row, size baseline, merge lane |
 | [0030](0030-aged-pr-reservation-and-recovery.md) | Aged PR actions reserve work before unlocked GitHub writes and recover on the next tick. | accepted | aged PR, scheduler lock, refill, reservation, recovery |
 | [0033](0033-dispatch-pass-snapshots.md) | A dispatch pass shares a worker census and validated footprint wait snapshot, retaining fresh writer admission. | accepted | unit loop, dispatch pass, worker census, footprint wait, writer admission |
@@ -63,10 +63,6 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 
 | ADR | Decision | Status | Terms |
 |---|---|---|---|
+| [0068](0068-issue-2451-main-red-teammate-revert.md) | When CI attributes a main-red culprit to the repository owner or an author in `teammate_pr_authors`, leave the commit on main and open or update one issue assigned to its author, marked `session-owned`, and containing the commit, failed workflow run, and failure message. Log `MAIN-RED-TEAMMATE`; keep the automatic revert path for factory-authored culprits. This supersedes ADR-0004 only for attributed main-red commits. | accepted | main-red culprit, teammate author, factory author, `session-owned` |
 | [issue-2056-main-revert-retires-suites](issue-2056-main-revert-retires-suites.md) | When a main revert removes selectable engine suites added by the culprit, push one retirement entry per suite in a follow-up commit in the same push, keyed to the revert SHA. | accepted | main-red-revert, suite-set-check, retired-suites, baseline suite |
-
-## Added decisions
-
-| ADR | Decision | Status | Terms |
-|---|---|---|---|
 | [issue-2078-scheduler-tick-guard](issue-2078-scheduler-tick-guard.md) | Loop-launched and direct full scheduler ticks take the same nonblocking process-owned record lock for the whole tick. A competing full tick returns 75; the loop follows its existing retry cadence. The lock survives exec but is not inherited on fork, so it ends with the full tick even when detached children remain. | accepted | unit loop, full tick, scheduler lock, timeout, detached worker, station |

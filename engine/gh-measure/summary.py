@@ -92,9 +92,10 @@ def fetchers(path, day, top=5):
         if len(f) < 10 or f[0][:10] != day or not f[9].isdigit():
             continue
         scope, caller = f[1] or "?", f[2] or "?"
+        remote = f[11] if len(f) > 11 and f[10] == "fetch" and f[11] else "-"
         endpoint = f[4] or f[3] or "?"
         downloaded = 0 if f[8] == "hit" else int(f[9])
-        group = groups[(scope, caller)]
+        group = groups[(scope, caller, remote)]
         group["requests"] += 1
         group["download_bytes"] += downloaded
         path_stats = group["paths"][endpoint]
@@ -103,15 +104,15 @@ def fetchers(path, day, top=5):
             group["repeated_bytes"] += downloaded
         path_stats[0] += 1
         path_stats[1] += downloaded
-    print("fetcher\tscope\tcaller\trequests\tdownload_bytes\tunique_paths\trepeated_paths\trepeated_requests\trepeated_bytes\ttop_repeated_path")
-    for (scope, caller), group in sorted(
+    print("fetcher\tscope\tcaller\tremote\trequests\tdownload_bytes\tunique_paths\trepeated_paths\trepeated_requests\trepeated_bytes\ttop_repeated_path")
+    for (scope, caller, remote), group in sorted(
         groups.items(), key=lambda item: (-item[1]["download_bytes"], item[0])
     )[:top]:
         repeated = [(path, stats) for path, stats in group["paths"].items() if stats[0] > 1]
         repeated.sort(key=lambda item: (-item[1][1], -item[1][0], item[0]))
         top_path = repeated[0][0] if repeated else "-"
         print("\t".join([
-            f"{scope}/{caller}", scope, caller, str(group["requests"]),
+            f"{scope}/{caller}", scope, caller, remote, str(group["requests"]),
             str(group["download_bytes"]), str(len(group["paths"])), str(len(repeated)),
             str(group["repeated_requests"]), str(group["repeated_bytes"]), top_path,
         ]))
