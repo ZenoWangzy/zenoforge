@@ -389,6 +389,120 @@ zf_factory_config_file() {
   return 1
 }
 
+zf_factory_config_error() {
+  local name="${1:-<unset>}"
+  [[ "$name" == '<unset>' ]] || printf -v name '%q' "$name"
+  printf 'factory %s: %s\n' "$name" "$2" >&2
+}
+
+zf_factory_resolve() {
+  [[ $# -eq 0 ]] || return 2
+  local name="${ZF_FACTORY_NAME:-}" config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/factories.json}"
+  local configured_path="${ZF_FACTORY_CONFIG_FILE:-}" matches resolved target_repository issue_provider issue_repository engine_selector state_root control_record
+  if [[ -n "$name" && ! "$name" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
+    zf_factory_config_error "$name" 'invalid stable name'
+    return 1
+  fi
+  if [[ -e "$config_file" && ! -f "$config_file" ]]; then
+    zf_factory_config_error "$name" 'configuration path is not a file'
+    return 1
+  fi
+  if [[ -f "$config_file" ]]; then
+    [[ -n "$name" ]] || { zf_factory_config_error '' 'identity is required'; return 1; }
+    resolved="$(jq -er --arg name "$name" '
+      def valid_name: type == "string" and test("^[a-z0-9][a-z0-9-]{0,31}$");
+      def valid_repo: type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
+      def valid_path: type == "string" and test("^/[^[:cntrl:]]+$") and (endswith("/") | not)
+        and (contains("\\") | not) and (split("/") | .[0] == "" and all(.[1:][]; length > 0 and . != "." and . != ".."));
+      def valid_record($factory; $registry; $name):
+        ($factory | type) == "object"
+        and ($factory | keys) == ["control_record", "engine_selector", "issue_tracker", "name", "state_root", "target_repository"]
+        and ($factory.name | valid_name)
+        and ($factory.target_repository | valid_repo)
+        and ($factory.issue_tracker | type == "object" and keys == ["provider", "repository"])
+        and $factory.issue_tracker.provider == "github"
+        and ($factory.issue_tracker.repository | valid_repo)
+        and ($factory.issue_tracker.repository | ascii_downcase == "zenowangzy/zenoforge")
+        and ($factory.engine_selector | type == "string" and (. == "stable" or . == "candidate" or test("^[0-9a-f]{40}$")))
+        and ($factory.state_root | valid_path and . != "/")
+        and ($factory.control_record | valid_path and startswith($factory.state_root + "/"))
+        and all($registry.factories[]; .name == $name or
+          (.target_repository != $factory.target_repository and .state_root != $factory.state_root and .control_record != $factory.control_record));
+      if type != "object" or .schema_version != 1 or (.factories | type) != "array" then ["invalid-registry"]
+      else . as $registry
+        | [$registry.factories[] | select(type == "object" and .name == $name)] as $matches
+        | if ($matches | length) == 0 then ["missing"]
+          elif ($matches | length) > 1 then ["duplicate"]
+          else $matches[0] as $factory
+            | if valid_record($factory; $registry; $name)
+              then ["ok", $factory.target_repository, $factory.issue_tracker.provider, $factory.issue_tracker.repository,
+                $factory.engine_selector, $factory.state_root, $factory.control_record]
+              else ["invalid-record"] end
+          end
+      end | @tsv
+    ' "$config_file" 2>/dev/null)" || {
+      zf_factory_config_error "$name" 'invalid factory registry'
+      return 1
+    }
+    IFS=$'\t' read -r matches target_repository issue_provider issue_repository engine_selector state_root control_record <<<"$resolved"
+    case "$matches" in
+      missing) zf_factory_config_error "$name" 'configuration record is missing'; return 1 ;;
+      duplicate) zf_factory_config_error "$name" 'identity is duplicated'; return 1 ;;
+      invalid-registry) zf_factory_config_error "$name" 'invalid factory registry'; return 1 ;;
+      invalid-record) zf_factory_config_error "$name" 'invalid configuration record'; return 1 ;;
+      ok) ;;
+      *) zf_factory_config_error "$name" 'invalid factory registry'; return 1 ;;
+    esac
+    [[ -n "$target_repository" && -n "$issue_provider" && -n "$issue_repository" && -n "$engine_selector" && -n "$state_root" && -n "$control_record" ]] || {
+      zf_factory_config_error "$name" 'invalid configuration record'
+      return 1
+    }
+    ZF_FACTORY_NAME="$name"
+    ZF_FACTORY_TARGET_REPOSITORY="$target_repository"
+    ZF_FACTORY_ISSUE_TRACKER="$issue_provider"
+    ZF_FACTORY_ISSUE_REPOSITORY="$issue_repository"
+    ZF_FACTORY_STATE_ROOT="$state_root"
+    ZF_FACTORY_CONTROL_RECORD="$control_record"
+    ZF_FACTORY_CONFIG_FILE="$config_file"
+    ZF_FACTORY_CONFIGURED=1
+    ZF_FACTORY_REPO="$target_repository"
+    ZF_FACTORY_HOME="$state_root"
+    ZF_ENGINE_CHANNEL="$engine_selector"
+    ZF_STATE_HOME="$state_root"
+    AUTOPILOT_PAUSE_FILE="$control_record"
+    ZF_REPO="$issue_repository"
+    ZF_GH_REPO="$issue_repository"
+    export ZF_FACTORY_NAME ZF_FACTORY_TARGET_REPOSITORY ZF_FACTORY_ISSUE_TRACKER ZF_FACTORY_ISSUE_REPOSITORY \
+      ZF_FACTORY_STATE_ROOT ZF_FACTORY_CONTROL_RECORD ZF_FACTORY_CONFIG_FILE ZF_FACTORY_CONFIGURED ZF_FACTORY_REPO \
+      ZF_FACTORY_HOME ZF_ENGINE_CHANNEL ZF_STATE_HOME AUTOPILOT_PAUSE_FILE ZF_REPO ZF_GH_REPO
+    return 0
+  fi
+  if [[ -n "$configured_path" ]]; then
+    zf_factory_config_error "$name" 'configuration file is missing'
+    return 1
+  fi
+  if [[ -n "$name" && "$name" != default ]]; then
+    zf_factory_config_error "$name" 'configuration file is missing'
+    return 1
+  fi
+  ZF_FACTORY_NAME=default
+  ZF_FACTORY_TARGET_REPOSITORY="${ZF_FACTORY_REPO:-${ZF_REPO:-}}"
+  ZF_FACTORY_ISSUE_TRACKER=github
+  ZF_FACTORY_ISSUE_REPOSITORY=ZenoWangzy/zenoforge
+  ZF_FACTORY_STATE_ROOT="${ZF_FACTORY_HOME:-$AGENT_HOME}"
+  ZF_FACTORY_CONTROL_RECORD="${AUTOPILOT_PAUSE_FILE:-${ZF_FACTORY_CONTROL_RECORD:-$AGENT_HOME/PAUSE}}"
+  ZF_FACTORY_CONFIGURED=0
+  ZF_FACTORY_REPO="${ZF_FACTORY_REPO:-$ZF_FACTORY_TARGET_REPOSITORY}"
+  ZF_FACTORY_HOME="${ZF_FACTORY_HOME:-$AGENT_HOME}"
+  AUTOPILOT_PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-$ZF_FACTORY_CONTROL_RECORD}"
+  ZF_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
+  ZF_GH_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
+  unset ZF_FACTORY_CONFIG_FILE
+  export ZF_FACTORY_NAME ZF_FACTORY_TARGET_REPOSITORY ZF_FACTORY_ISSUE_TRACKER ZF_FACTORY_ISSUE_REPOSITORY \
+    ZF_FACTORY_STATE_ROOT ZF_FACTORY_CONTROL_RECORD ZF_FACTORY_CONFIGURED ZF_FACTORY_REPO \
+    ZF_FACTORY_HOME AUTOPILOT_PAUSE_FILE ZF_REPO ZF_GH_REPO
+}
+
 zf_worker_mem_cap() {
   [[ $# -eq 1 && "$1" =~ ^mem_(high|max)$ ]] || return 2
   local config source_file=/dev/stdin

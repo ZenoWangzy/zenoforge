@@ -8,6 +8,68 @@ trap 'rm -rf -- "$test_env_root"' EXIT
 fail() { printf 'not ok - %s\n' "$*" >&2; exit 1; }
 check() { [[ "$2" == "$3" ]] || fail "$1: got '$2', want '$3'"; printf 'ok - %s\n' "$1"; }
 
+factory_identity_root="$test_env_root/factory-identity"
+factory_identity_home="$factory_identity_root/host"
+factory_alpha_state="$factory_identity_root/alpha-state"
+factory_beta_state="$factory_identity_root/beta-state"
+mkdir -p "$factory_identity_home" "$factory_alpha_state" "$factory_beta_state"
+factory_identity_file="$factory_identity_home/factories.json"
+jq -n --arg alpha_state "$factory_alpha_state" --arg beta_state "$factory_beta_state" \
+  '{schema_version:1,factories:[
+    {name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$alpha_state,control_record:($alpha_state+"/PAUSE")},
+    {name:"beta",target_repository:"owner/beta-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$beta_state,control_record:($beta_state+"/PAUSE")}
+  ]}' > "$factory_identity_file"
+factory_alpha="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_FACTORY_NAME=alpha ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve; printf "%s|%s|%s|%s|%s|%s|%s|%s|%s" "$ZF_FACTORY_NAME" "$ZF_FACTORY_TARGET_REPOSITORY" "$ZF_FACTORY_ISSUE_TRACKER" "$ZF_FACTORY_ISSUE_REPOSITORY" "$ZF_ENGINE_CHANNEL" "$ZF_FACTORY_STATE_ROOT" "$ZF_FACTORY_CONTROL_RECORD" "$ZF_STATE_HOME" "$ZF_FACTORY_CONFIGURED"' _ "$SCRIPT_DIR")"
+check "factory identity resolves alpha from its own record" "$factory_alpha" \
+  "alpha|owner/alpha-target|github|ZenoWangzy/zenoforge|candidate|$factory_alpha_state|$factory_alpha_state/PAUSE|$factory_alpha_state|1"
+factory_beta="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_FACTORY_NAME=beta ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve; printf "%s|%s|%s|%s|%s|%s|%s|%s|%s" "$ZF_FACTORY_NAME" "$ZF_FACTORY_TARGET_REPOSITORY" "$ZF_FACTORY_ISSUE_TRACKER" "$ZF_FACTORY_ISSUE_REPOSITORY" "$ZF_ENGINE_CHANNEL" "$ZF_FACTORY_STATE_ROOT" "$ZF_FACTORY_CONTROL_RECORD" "$ZF_STATE_HOME" "$ZF_FACTORY_CONFIGURED"' _ "$SCRIPT_DIR")"
+check "factory identity resolves beta without alpha values" "$factory_beta" \
+  "beta|owner/beta-target|github|ZenoWangzy/zenoforge|stable|$factory_beta_state|$factory_beta_state/PAUSE|$factory_beta_state|1"
+if factory_error="$(env -u ZF_FACTORY_NAME AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
+  fail 'factory resolver accepted an omitted identity with a registry'
+fi
+[[ "$factory_error" == *'factory <unset>: identity is required'* ]] || fail "omitted factory identity reason was not named: $factory_error"
+printf '%s\n' 'ok - omitted factory identity fails closed with a reason'
+if factory_error="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" 'ZF_FACTORY_NAME=Alpha One' ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
+  fail 'factory resolver accepted an invalid identity'
+fi
+[[ "$factory_error" == *'factory Alpha\ One: invalid stable name'* ]] || fail "invalid factory identity reason was not named: $factory_error"
+printf '%s\n' 'ok - invalid factory identity fails closed with a reason'
+factory_duplicate_file="$factory_identity_root/duplicate.json"
+jq '.factories += [.factories[0]]' "$factory_identity_file" > "$factory_duplicate_file"
+if factory_error="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_duplicate_file" ZF_FACTORY_NAME=alpha ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
+  fail 'factory resolver accepted a duplicate identity'
+fi
+[[ "$factory_error" == *'factory alpha: identity is duplicated'* ]] || fail "duplicate factory identity reason was not named: $factory_error"
+printf '%s\n' 'ok - duplicate factory identity fails closed with a reason'
+factory_invalid_file="$factory_identity_root/invalid.json"
+jq '(.factories[] | select(.name == "alpha")).engine_selector = "unstable"' "$factory_identity_file" > "$factory_invalid_file"
+if factory_error="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_invalid_file" ZF_FACTORY_NAME=alpha ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
+  fail 'factory resolver accepted a malformed record'
+fi
+[[ "$factory_error" == *'factory alpha: invalid configuration record'* ]] || fail "malformed factory record reason was not named: $factory_error"
+printf '%s\n' 'ok - malformed factory record fails closed with a reason'
+factory_external_issues_file="$factory_identity_root/external-issues.json"
+jq '(.factories[] | select(.name == "alpha")).issue_tracker.repository = "owner/external-issues"' "$factory_identity_file" > "$factory_external_issues_file"
+if factory_error="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_external_issues_file" ZF_FACTORY_NAME=alpha ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
+  fail 'factory resolver accepted an issue tracker outside Zenoforge'
+fi
+[[ "$factory_error" == *'factory alpha: invalid configuration record'* ]] || fail "external issue tracker reason was not named: $factory_error"
+printf '%s\n' 'ok - factory issue tracker stays on the Zenoforge repository'
+factory_legacy_home="$factory_identity_root/legacy-home"
+mkdir -p "$factory_legacy_home"
+factory_legacy="$(env -u ZF_FACTORY_NAME -u ZF_FACTORY_CONFIG_FILE AGENT_HOME="$factory_legacy_home" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve; printf "%s|%s|%s|%s|%s|%s|%s" "$ZF_FACTORY_NAME" "$ZF_FACTORY_CONFIGURED" "$ZF_FACTORY_STATE_ROOT" "$ZF_FACTORY_CONTROL_RECORD" "$ZF_FACTORY_ISSUE_REPOSITORY" "$ZF_REPO" "$ZF_GH_REPO"' _ "$SCRIPT_DIR")"
+check "single-factory defaults retain their roots and use the Zenoforge issue tracker" "$factory_legacy" \
+  "default|0|$factory_legacy_home|$factory_legacy_home/PAUSE|ZenoWangzy/zenoforge|ZenoWangzy/zenoforge|ZenoWangzy/zenoforge"
+
 channel_defaults=$(env -u ZF_ENGINE_CHANNEL -u ZF_ENGINE_CHANNEL_REMOTE AGENT_HOME="$test_env_root/channel-home" \
   ZF_HOST_ID=fixture ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_REPO_DIR="$test_env_root/channel-target" \
   bash -c 'source "$1/config.sh"; printf "%s|%s" "$ZF_ENGINE_CHANNEL" "${ZF_ENGINE_CHANNEL_REMOTE:-}"' _ "$SCRIPT_DIR")

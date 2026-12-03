@@ -46,6 +46,8 @@ export PATH="$FAKE_BIN:$PATH"
 gh() { "$FAKE_BIN/gh" "$@"; }
 source <(sed '/^tick=0/,$d' "$FEEDER_SRC")
 intake
+grep -Fq 'issue list -R ZenoWangzy/zenoforge' "$FAKE_GH_LOG"
+grep -Fq 'repo:ZenoWangzy/zenoforge' "$FAKE_GH_LOG"
 grep -qx '991021 open PR' "$F/.intake-excluded"
 grep -qx 'opt-i991022 991022 -' "$F/queue.txt"
 grep -Fq 'api search/issues -X GET -f q=' "$FAKE_GH_LOG"
@@ -62,4 +64,22 @@ intake
 grep -Fq 'exclude #991023: ready-for-agent transition failed' "$F/intake.log"
 ! grep -q '^opt-i991023 ' "$F/queue.txt"
 ! grep -F 'issue edit 991023 ' "$FAKE_GH_LOG" | grep -Fq -- '--add-label opt-lane'
+
+identity_home="$ZF_AGENT_TEST_ROOT/identity-home"
+identity_state="$ZF_AGENT_TEST_ROOT/identity-state"
+identity_config="$identity_home/factories.json"
+identity_gh_log="$ZF_AGENT_TEST_ROOT/identity-gh.log"
+mkdir -p "$identity_home" "$identity_state/scratch/factory" "$identity_state/scratch/luna"
+jq -n --arg state "$identity_state" \
+  '{schema_version:1,factories:[{name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$state,control_record:($state+"/PAUSE")}]}' \
+  > "$identity_config"
+(
+  unset WORKER_SCRATCH_ROOT FAKE_GH_FAIL_READY
+  export AGENT_HOME="$identity_home" ZF_FACTORY_CONFIG_FILE="$identity_config" ZF_FACTORY_NAME=alpha FAKE_GH_LOG="$identity_gh_log"
+  source <(sed '/^tick=0/,$d' "$FEEDER_SRC")
+  intake
+)
+grep -Fq 'issue list -R ZenoWangzy/zenoforge' "$identity_gh_log"
+grep -Fq 'repo:ZenoWangzy/zenoforge' "$identity_gh_log"
+grep -Fq 'factory=alpha' "$identity_state/scratch/factory/intake.log"
 echo 'feeder.test.sh: ok'
