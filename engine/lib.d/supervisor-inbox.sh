@@ -27,6 +27,28 @@ supervisor_alert_daily_budget() {
 }
 
 
+supervisor_wake_ledger_append() {
+  (($# == 3)) || return 2
+  local wake_file="$1" at="$2" row="$3" day="${2%%T*}" retain_day retain_since lock_fd status=0
+  retain_day="$(date -u -d "$day 7 days ago" +%Y-%m-%d)" || return 1
+  retain_since="${retain_day}T00:00:00Z"
+  exec {lock_fd}>>"$wake_file.lock" || return 1
+  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+  if [ -f "$wake_file" ]; then
+    if ! awk -F '\t' -v since="$retain_since" '$1 >= since { print }' "$wake_file" > "$wake_file.prune" \
+      || ! mv -f -- "$wake_file.prune" "$wake_file"; then
+      flock -u "$lock_fd"
+      exec {lock_fd}>&-
+      return 1
+    fi
+  fi
+  printf '%s\n' "$row" >> "$wake_file" || status=$?
+  flock -u "$lock_fd"
+  exec {lock_fd}>&-
+  return "$status"
+}
+
+
 supervisor_inbox_append() {
   (($# == 2 || $# == 3)) || return 2
   local kind="$1" text="$2" inbox_file="${3:-$AGENT_HOME/supervisor-inbox}"
@@ -39,6 +61,7 @@ supervisor_inbox_append() {
   local issue_ids="" node="" targets='[]' alert_state="" alert_decision="wake" lock_fd duplicate=1 id event_identity event_status
   local collapse_key="" loop_signal=0
   local event_file seen_file wake_file row policy_file
+  local stale_seen_file
   [[ "$kind" =~ ^[[:alnum:]][[:alnum:]._:-]*$ ]] || return 2
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
   [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
@@ -84,6 +107,10 @@ supervisor_inbox_append() {
   [[ "$inbox_file" == "$AGENT_HOME/supervisor-inbox" ]] || inbox_lock="$inbox_file.lock"
   exec {lock_fd}>>"$inbox_lock" || return 1
   flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+  for stale_seen_file in "$AGENT_HOME"/logs/supervisor-alert-seen-*.tsv; do
+    [[ -f "$stale_seen_file" && "$stale_seen_file" != "$seen_file" ]] || continue
+    unlink "$stale_seen_file" || { flock -u "$lock_fd"; exec {lock_fd}>&-; return 1; }
+  done
 
   if [[ "$kind" == node-stuck-30min || "$kind" == efficiency-regression ]]; then
     duplicate=0
@@ -193,7 +220,8 @@ supervisor_inbox_append() {
     exec {lock_fd}>&-
     return 0
   fi
-  printf '%s\t%s%s\n' "$at" "$kind" "$wake_suffix" >> "$wake_file"
+  row="$(printf '%s\t%s%s' "$at" "$kind" "$wake_suffix")"
+  supervisor_wake_ledger_append "$wake_file" "$at" "$row"
   local status=$?
   flock -u "$lock_fd"
   exec {lock_fd}>&-
