@@ -105,7 +105,7 @@ test('the practices index covers its source rules, lints, and links', () => {
   const adrIndex = renderAdrIndex(repo);
   const committedIndex = readFileSync(indexPath, 'utf8');
   assert.match(committedIndex, /\[practice fragments\]\(practices\.d\/\)/);
-  assert.doesNotMatch(committedIndex, /^## Additional practices$/m);
+  assert.equal(committedIndex, index);
   const indexDir = path.dirname(indexPath);
   const agentsPath = path.join(repo, 'AGENTS.md');
   const agents = readFileSync(agentsPath, 'utf8');
