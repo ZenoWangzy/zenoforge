@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+if [[ "${ZF_PIN_PATH:-}" == 1 ]]; then
+  if [[ "${1:-}" != --pin-eval && ! -x "$here/pin-build.sh" ]]; then
+    echo 'engine-sync: pin-build.sh is missing or not executable' >&2
+    exit 1
+  fi
+  if [[ -x "$here/pin-build.sh" ]]; then
+    case "${1:-}" in
+      --build|--check) exec bash "$here/pin-build.sh" "$@" ;;
+      --preflight)
+        [[ $# -ge 2 && $# -le 3 ]] || {
+          echo 'engine-sync: usage: --preflight <engine-version-dir> [intended-change-list]' >&2
+          exit 2
+        }
+        exec bash "$here/pin-build.sh" --preflight "$2"
+        ;;
+    esac
+  fi
+fi
 source "$here/config.sh"
 factory_config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
 if [[ -e "$factory_config_file" || -n "${ZF_FACTORY_CONFIG_FILE:-}" \
@@ -42,18 +60,6 @@ if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
   ZF_BUILD_ENGINE="$ZF_ENGINE_CHANNEL"
   export AGENT_HOME ZF_STATE_HOME ZF_ENGINE_LIVE ZF_REPO_DIR ZF_CONFIG_ROOT ZF_BUILD_ENGINE \
     MAC_AUTOPILOT_SUPERVISOR_DIR MAC_AUTOPILOT_RUNTIME_DIR
-fi
-if [[ "${ZF_PIN_PATH:-}" == 1 && -x "$here/pin-build.sh" ]]; then
-  case "${1:-}" in
-    --build|--check) exec bash "$here/pin-build.sh" "$@" ;;
-    --preflight)
-      [[ $# -ge 2 && $# -le 3 ]] || {
-        echo 'engine-sync: usage: --preflight <engine-version-dir> [intended-change-list]' >&2
-        exit 2
-      }
-      exec bash "$here/pin-build.sh" --preflight "$2"
-      ;;
-  esac
 fi
 if [[ -z "${ZF_BUILD_ENGINE:-}" && -n "$ZF_ENGINE_CHANNEL" ]]; then
   if [[ ! "$ZF_ENGINE_CHANNEL" =~ ^[0-9a-f]{40}$ ]]; then
