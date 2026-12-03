@@ -134,4 +134,5 @@ timeout 10 env HOME="$root/home" AGENT_HOME="$root/agent-home" PATH="$root/bin:$
   printf 'read-only worker wrote scratch into a Git worktree (rc=%s)\n' "$status" >&2
   exit 1
 }
+grep -Fqx 'worker: read-only scratch must be outside Git repositories' "$root/home/.zenoforge/scratch/luna/read-only-bad-scratch/startup-error.log"
 printf '%s\n' 'worker-read-only.test.sh: pass'

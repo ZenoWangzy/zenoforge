@@ -13,17 +13,41 @@ set -uo pipefail
 {
 key="$1" cwd="$2" prompt="$3" schema="${4:-}"
 B=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) # backends ship beside this script, not in the scratch root
+S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
+worker_startup_failure() {
+  local status=$1 message=$2 scratch_root ancestor previous
+  local -a scratch_roots=("$S" "${HOME:-/tmp}/.zenoforge/scratch" "${TMPDIR:-/tmp}/zenoforge-worker-scratch")
+  for scratch_root in "${scratch_roots[@]}"; do
+    ancestor=$scratch_root
+    while [[ ! -d $ancestor ]]; do
+      previous=$ancestor
+      ancestor=$(dirname -- "$ancestor")
+      [[ $ancestor != "$previous" ]] || break
+    done
+    git -C "$ancestor" rev-parse --git-dir >/dev/null 2>&1 && continue
+    d="$scratch_root/luna/$key"
+    if mkdir -p "$scratch_root/tmp" "$d" && printf '%s\n' "$message" > "$d/startup-error.log"; then
+      break
+    fi
+  done
+  printf '%s\n' "$message" >&2
+  exit "$status"
+}
 factory_registry="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
 if [[ "${ZF_WORKER_REMOTE_INNER:-0}" == 1 ]]; then
   ZF_FACTORY_NAME="${ZF_FACTORY_NAME:-default}"
-  [[ "$ZF_FACTORY_NAME" == default || "$ZF_FACTORY_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo 'worker: invalid remote factory identity' >&2; exit 1; }
+  [[ "$ZF_FACTORY_NAME" == default || "$ZF_FACTORY_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || worker_startup_failure 1 'worker: invalid remote factory identity'
   ZF_FACTORY_CONFIGURED=0
   [[ "$ZF_FACTORY_NAME" == default ]] || factory_cache_prefix="$ZF_FACTORY_NAME-"
 elif [[ -f "$factory_registry" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
   source "$B/../config.sh"
-  zf_factory_resolve || exit $?
+  zf_factory_resolve
+  factory_rc=$?
+  (( factory_rc == 0 )) || worker_startup_failure "$factory_rc" 'worker: factory identity resolution failed'
   if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
-    zf_factory_validate_target_repository "$cwd" || exit $?
+    zf_factory_validate_target_repository "$cwd"
+    factory_target_rc=$?
+    (( factory_target_rc == 0 )) || worker_startup_failure "$factory_target_rc" 'worker: target checkout failed factory identity validation'
     S="$ZF_FACTORY_STATE_ROOT/scratch"
     WORKER_SCRATCH_ROOT="$S"
     factory_cache_prefix="$ZF_FACTORY_NAME-"
@@ -38,7 +62,7 @@ export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
 # Quota markers live in the agent home. Read it from deploy.env in a subshell: its other exports must not reach the agents.
 hold_home=${AGENT_HOME:-${ZF_HOME:-$( [[ -f $B/../deploy.env ]] && (source "$B/../deploy.env" >/dev/null 2>&1; printf '%s' "${AGENT_HOME:-${ZF_HOME:-}}") )}}
 hold_home=${hold_home:-$HOME/.zenoforge}
-[[ -f $prompt ]] || { echo "worker: prompt file not found: ${prompt:0:80}" >&2; exit 2; }  # 10-31: brief text passed as a path; workers exited silently
+[[ -f $prompt ]] || worker_startup_failure 2 "worker: prompt file not found: ${prompt:0:80}"
 if [[ -n ${HOME:-} ]]; then
   case "$prompt" in
     "$HOME"/.zenoforge/briefs/*|"$HOME"/.zenoforge/state/work/briefs/*)
@@ -47,11 +71,12 @@ if [[ -n ${HOME:-} ]]; then
       if brief_target_repo=$(zf_worker_target_repo "$cwd"); then
         [[ ${brief_target_repo,,} == zenowangzy/zenoforge ]] || brief_repo=other
       fi
-      zf_worker_brief_check "$prompt" "$brief_repo" || exit $?
-      if ! zf_worker_mark_issue_eligible "$prompt" "$cwd" "$B/zf-issue-transition"; then
-        printf '%s\n' 'worker: could not mark the issue ready-for-agent' >&2
-        exit 1
-      fi
+      zf_worker_brief_check "$prompt" "$brief_repo"
+      brief_rc=$?
+      (( brief_rc == 0 )) || worker_startup_failure "$brief_rc" 'worker: brief validation failed'
+      zf_worker_mark_issue_eligible "$prompt" "$cwd" "$B/zf-issue-transition"
+      eligibility_rc=$?
+      (( eligibility_rc == 0 )) || worker_startup_failure "$eligibility_rc" 'worker: could not mark the issue ready-for-agent'
       ;;
   esac
 fi
@@ -70,19 +95,12 @@ if (( brief_read_only )); then
     [[ $scratch_ancestor != "$previous_ancestor" ]] || break
   done
   if git -C "$scratch_ancestor" rev-parse --git-dir >/dev/null 2>&1; then
-    printf '%s\n' 'worker: read-only scratch must be outside Git repositories' >&2
-    exit 2
+    worker_startup_failure 2 'worker: read-only scratch must be outside Git repositories'
   fi
 fi
 d="$S/luna/$key"
 mkdir -p "$S/tmp" "$d"
 printf '[%s] factory=%s worker=%s prepared\n' "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" >> "$d/placement.log"
-worker_startup_failure() {
-  local status=$1 message=$2
-  printf '%s\n' "$message" > "$d/startup-error.log"
-  printf '%s\n' "$message" >&2
-  exit "$status"
-}
 model=${CODEX_MODEL:-gpt-6-luna}
 round_model=$model
 model_fallback=''
