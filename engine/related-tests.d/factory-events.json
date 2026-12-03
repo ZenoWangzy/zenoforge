@@ -23,6 +23,11 @@
   "engine/mac-autopilot/scheduler.d/dispatch.sh": [
     "engine/mac-autopilot/scheduler.d/factory-events.test.sh"
   ],
+  "engine/lib.d/efficiency-metrics.sh": [
+    "engine/delivery-metrics.test.sh",
+    "engine/execution-admission-metrics.test.sh",
+    "engine/mac-autopilot/scheduler.d/factory-events.test.sh"
+  ],
   "engine/related-tests.d/factory-events.json": [
     "engine/focused-test-paths.test.mjs"
   ]
