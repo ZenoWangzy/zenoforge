@@ -8,6 +8,9 @@ declare -gA TICK_FOOTPRINT_SCOPE_MEMO=()
 TICK_FOOTPRINT_MAIN=''
 TICK_FOOTPRINT_HOT_CONFLICT_PATHS='[]'
 TICK_FOOTPRINT_HOT_CONFLICT_PATHS_LOADED=false
+TICK_FOOTPRINT_TEAMMATE_PR_ROWS=''
+TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE=''
+TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=false
 footprint_wait_snapshot_load() {
   local started=$SECONDS rows id owner epoch stage
   rows="$(jqf -r --slurpfile workers "$WORKERS" '
@@ -26,36 +29,49 @@ footprint_wait_snapshot_load() {
   TICK_FOOTPRINT_WAIT_CACHE_SECS=$((SECONDS - started)); TICK_FOOTPRINT_WAIT_CACHE_VALID=true
 }
 footprint_teammate_pr_rows() {
-  local priority_file authors prs selected number head pages files rows='[]'
-  priority_file="$(hand_priority_state_file)" || return 1
-  authors="$(jqf -c '.teammate_pr_authors // []' "$priority_file")" || return 1
-  jqf -e 'type == "array" and all(.[]; type == "string")' <<<"$authors" >/dev/null || return 1
+  local priority_file="${1:-}" authors prs selected number head pages files
+  [[ -n "$priority_file" ]] || priority_file="$(hand_priority_state_file)" || return 1
+  authors="$(jqf -c '
+    (.teammate_pr_authors // []) as $authors
+    | if ($authors | type) == "array" and all($authors[]; type == "string")
+      then $authors else error("invalid teammate PR author list") end' "$priority_file")" || return 1
   [[ "$authors" != '[]' ]] || { printf '[]\n'; return 0; }
   prs="$(tick_prs_rest_snapshot)" || return 1
-  selected="$(jqf -r --argjson authors "$authors" '
+  selected="$(jqf -r --slurpfile authors <(printf '%s' "$authors") '
     [.[] | select((.isDraft // false) != true)
-      | select((.author.login // "") as $login | ($authors | index($login)) != null)
+      | select((.author.login // "") as $login | ($authors[0] | index($login)) != null)
       | [.number, .headRefOid] | @tsv] | .[]' <<<"$prs")" || return 1
   [[ -n "$selected" ]] || { printf '[]\n'; return 0; }
-  while IFS=$'\t' read -r number head; do
-    [[ "$number" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
-    pages="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$number" "$head" 2>/dev/null)" || return 1
-    files="$(jqf -sc 'add | [ .[] | (.filename, .previous_filename)
-      | select(type == "string")
-      | select((startswith("docs/") | not)
-        and ((split(".")[-1] | ascii_downcase) as $ext
-          | (["md", "markdown", "rst", "adoc", "asciidoc", "txt", "text", "log", "json", "jsonl", "ndjson", "yaml", "yml",
-              "toml", "ini", "cfg", "conf", "properties", "csv", "tsv", "lock", "out", "err", "exit", "list", "mmd", "dot",
-              "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "pdf", "zip", "gz", "bz2", "xz", "sqlite", "db",
-              "service", "timer", "plist", "in"] | index($ext)) == null)
-        and ((split("/")[-1] | ascii_downcase) as $base
-          | (["readme", "license", "copying", "notice", "authors", "upstream"] | index($base)) == null)) ] | unique' <<<"$pages")" || return 1
-    jqf -e 'type == "array" and all(.[]; type == "string" and length > 0)' <<<"$files" >/dev/null || return 1
-    [[ "$files" != '[]' ]] || continue
-    rows="$(jqf -cn --argjson rows "$rows" --arg number "$number" --argjson footprint "$files" \
-      '$rows + [{id:("teammate PR #" + $number),stage:"implement",pr:($number|tonumber),footprint:$footprint,remote_claim:true}]')" || return 1
-  done <<<"$selected"
-  printf '%s\n' "$rows"
+  {
+    while IFS=$'\t' read -r number head; do
+      [[ "$number" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+      if ! declare -F gh_pr_files_cached >/dev/null 2>&1; then scheduler_scope_lib gh-key-cache || return 1; fi
+      pages="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$number" "$head" 2>/dev/null)" || return 1
+      files="$(jqf -sc 'add | [ .[] | (.filename, .previous_filename)
+        | select(type == "string")
+        | select((startswith("docs/") | not)
+          and ((split(".")[-1] | ascii_downcase) as $ext
+            | (["md", "markdown", "rst", "adoc", "asciidoc", "txt", "text", "log", "json", "jsonl", "ndjson", "yaml", "yml",
+                "toml", "ini", "cfg", "conf", "properties", "csv", "tsv", "lock", "out", "err", "exit", "list", "mmd", "dot",
+                "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "pdf", "zip", "gz", "bz2", "xz", "sqlite", "db",
+                "service", "timer", "plist", "in"] | index($ext)) == null)
+          and ((split("/")[-1] | ascii_downcase) as $base
+            | (["readme", "license", "copying", "notice", "authors", "upstream"] | index($base)) == null)) ] | unique' <<<"$pages")" || return 1
+      jqf -e 'type == "array" and all(.[]; type == "string" and length > 0)' <<<"$files" >/dev/null || return 1
+      [[ "$files" != '[]' ]] || continue
+      jqf -cn --arg number "$number" --slurpfile footprint <(printf '%s' "$files") \
+        '{id:("teammate PR #" + $number),stage:"implement",pr:($number|tonumber),footprint:$footprint[0],remote_claim:true}'
+    done <<<"$selected"
+  } | jqf -cs '.'
+}
+footprint_teammate_pr_rows_cache_load() {
+  local priority_file
+  [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true ]] || return 0
+  priority_file="$(hand_priority_state_file)" || return 1
+  [[ "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED" != true || "$priority_file" != "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE" ]] || return 0
+  TICK_FOOTPRINT_TEAMMATE_PR_ROWS="$(footprint_teammate_pr_rows "$priority_file")" || return 1
+  TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE="$priority_file"
+  TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=true
 }
 footprint_convoy_alert_cached() {
   local minimum="$1" minutes="$2" id owner since waited max_age line key
@@ -133,7 +149,7 @@ footprint_drop_check_scope_cache() {
   TICK_HOTSPOT_COUNTS=()
 }
 footprint_active_rows() { # ledger rows that hold a live implement/repair worker, with the worker's workdir
-  local local_rows remote_rows teammate_rows
+  local local_rows remote_rows teammate_rows priority_file
   local_rows="$(jqf -c --slurpfile w "$WORKERS" --argjson live "$FOOTPRINT_LIVE_WRITER_STAGES" '
     [.units[] | . as $u
       | select(.stage as $s | $live | index($s) != null)
@@ -143,7 +159,13 @@ footprint_active_rows() { # ledger rows that hold a live implement/repair worker
     remote_rows="$(coord_remote_scheduler_footprints "$local_rows")" || return $?
     local_rows="$(jqf -cn --argjson local "$local_rows" --argjson remote "$remote_rows" '$local + $remote')" || return 1
   fi
-  teammate_rows="$(footprint_teammate_pr_rows)" || return 1
+  priority_file="$(hand_priority_state_file)" || return 1
+  if [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true && "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED" == true \
+    && "$priority_file" == "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE" ]]; then
+    teammate_rows="$TICK_FOOTPRINT_TEAMMATE_PR_ROWS"
+  else
+    teammate_rows="$(footprint_teammate_pr_rows "$priority_file")" || return 1
+  fi
   local_rows="$(jqf -cn --argjson local "$local_rows" --argjson teammates "$teammate_rows" '$local + $teammates')" || return 1
   printf '%s\n' "$local_rows"
 }

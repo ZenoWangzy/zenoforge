@@ -146,6 +146,8 @@ TICK_FOOTPRINT_MAIN="$(git -C "$ROOT" rev-parse refs/remotes/origin/main)"
 TICK_FOOTPRINT_SCOPE_MEMO=(); TICK_FOOTPRINT_CACHE=(); TICK_CHECK_SCOPE_SOURCE=(); TICK_CHECK_SCOPE=(); TICK_OLD_SCOPE=(); TICK_HOTSPOT_COUNTS=()
 TICK_FOOTPRINT_PREFLIGHT_CONFLICT=(); TICK_FOOTPRINT_PREFLIGHT_IDS=(); TICK_FOOTPRINT_PREFLIGHT_STATUS=not-started
 TICK_FOOTPRINT_CONFLICT_VALID=false; TICK_ACTIVE_FOOTPRINTS_VALID=false; TICK_FOOTPRINT_HOT_CONFLICT_PATHS='[]'
+TICK_DISPATCH_PENDING_ACTIVE=true
+TICK_FOOTPRINT_TEAMMATE_PR_ROWS=''; TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE=''; TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=false
 process_count_bin="$fixture/process-count-bin"; mkdir -p "$process_count_bin"
 real_jq="$(command -v jq)"; real_git="$(command -v git)"
 jq_git_count_file="$fixture/preflight-jq-git-count"; fork_count_file="$fixture/preflight-fork-count"
@@ -189,6 +191,7 @@ TICK_FOOTPRINT_PREFLIGHT_STATUS=not-started; TICK_FOOTPRINT_CONFLICT_VALID=false
 measure_preflight hit
 preflight_jq_git_calls=$MEASURED_JQ_GIT_CALLS; preflight_fork_count=$MEASURED_FORKS; preflight_elapsed_us=$MEASURED_ELAPSED_US
 PATH="$saved_path"; export PATH
+TICK_DISPATCH_PENDING_ACTIVE=false
 [[ "$FOOTPRINT_CACHE_PREFLIGHT" == hit && "${#TICK_FOOTPRINT_PREFLIGHT_IDS[@]}" == 14 ]] || fail '14-candidate preflight did not hit the cache'
 for ((i=0;i<14;i++)); do
   [[ -z "${TICK_FOOTPRINT_PREFLIGHT_CONFLICT[batch-$i]:-}" && "${TICK_CHECK_SCOPE[batch-$i]:-}" == "[\"src/batch-$i\"]" ]] \

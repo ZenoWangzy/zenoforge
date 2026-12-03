@@ -325,6 +325,7 @@ footprint_shadow_directory_rule() {
 footprint_refresh_conflicts() {
   local refresh="${1:-true}" started=$SECONDS active candidates conflicts id owner elapsed
   if [[ "$refresh" == true ]]; then
+    footprint_teammate_pr_rows_cache_load || { footprint_drop_check_scope_cache; return 1; }
     footprint_prime_owner_scopes
     active="$(active_footprint_snapshot)" || { footprint_drop_check_scope_cache; return 1; }
     TICK_ACTIVE_FOOTPRINTS="$active"
