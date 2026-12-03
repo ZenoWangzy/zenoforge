@@ -415,22 +415,66 @@ verify_handoff_delivery() { # unit PR branch reviewed-candidate
 # 评审 clone 检出被评审的 PR head：评审读的就是要合并的代码，diff 走本地 git，不依赖网络 API。
 checkout_pr_head() { # dir pr candidate-sha observed-pr-head [branch]（candidate 可以是该 head 的本地修复后代）
   [[ -z "$2" ]] && { git -C "$1" checkout -q --detach "$3"; return; }
-  local fetched_head branch_head
-  git -C "$1" fetch -q origin "refs/pull/$2/head" \
-    && fetched_head="$(git -C "$1" rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null)" \
-    && [[ "$fetched_head" == "$4" ]] \
-    && {
-      if [[ "${5:-}" =~ ^[A-Za-z0-9._/-]+$ && "${5:-}" != main ]] \
-        && git -C "$1" check-ref-format --branch "$5" >/dev/null 2>&1; then
-        branch_head="$(git -C "$1" rev-parse -q --verify "refs/heads/$5^{commit}" 2>/dev/null || true)"
-        # 11-17: a branch made from origin/main has no work to lose; refusing it blocked issue-6662's review for 7 h.
-        [[ -z "$branch_head" || "$branch_head" == "$3" ]] \
-          || git -C "$1" merge-base --is-ancestor "$branch_head" "$3" 2>/dev/null \
-          || git -C "$1" merge-base --is-ancestor "$branch_head" refs/remotes/origin/main 2>/dev/null \
-          || return 1
-        git -C "$1" checkout -q -B "$5" "$3"
-      else
-        git -C "$1" checkout -q --detach "$3"
+  local fetched_head branch_head cache_root cache_remote worker_remote remote_head lease_ref="" now stale_ref stale_stamp rc=0
+  [[ "$4" =~ ^[0-9a-f]{40}$ ]] || return 1
+  cache_root="${ROOT:-$1}"
+  if [[ "$cache_root" != "$1" ]]; then
+    worker_remote="$(git -C "$1" remote get-url origin 2>/dev/null)" || worker_remote=""
+    cache_remote="$(git -C "$cache_root" remote get-url origin 2>/dev/null)" || cache_remote=""
+    [[ -n "$worker_remote" && "$worker_remote" == "$cache_remote" ]] || cache_root="$1"
+  fi
+  if [[ "$cache_root" == "$1" ]]; then
+    git -C "$1" fetch -q origin "refs/pull/$2/head" || return 1
+    fetched_head="$(git -C "$1" rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null)" || return 1
+    [[ "$fetched_head" == "$4" ]] || return 1
+  else
+    remote_head="$(git -C "$cache_root" ls-remote --refs origin "refs/pull/$2/head" 2>/dev/null)" || return 1
+    remote_head="${remote_head%%$'\t'*}"
+    [[ "$remote_head" == "$4" ]] || return 1
+    now="$(date +%s)" || return 1
+    while IFS= read -r stale_ref; do
+      stale_stamp="${stale_ref##*/}"
+      stale_stamp="${stale_stamp%%-*}"
+      if [[ "$stale_stamp" =~ ^[0-9]+$ ]] && (( stale_stamp < now - 86400 )); then
+        git -C "$cache_root" update-ref -d "$stale_ref" >/dev/null 2>&1 || true
       fi
-    }
+    done < <(git -C "$cache_root" for-each-ref --format='%(refname)' refs/autopi/pr-head-cache)
+    lease_ref="refs/autopi/pr-head-cache/$now-${BASHPID:-$$}-$RANDOM"
+    if git -C "$cache_root" cat-file -e "$4^{commit}" 2>/dev/null; then
+      git -C "$cache_root" update-ref "$lease_ref" "$4" || return 1
+    else
+      if ! git -C "$cache_root" fetch -q --no-write-fetch-head origin "+refs/pull/$2/head:$lease_ref"; then
+        git -C "$cache_root" update-ref -d "$lease_ref" >/dev/null 2>&1 || true
+        return 1
+      fi
+      fetched_head="$(git -C "$cache_root" rev-parse --verify "$lease_ref^{commit}" 2>/dev/null)" || {
+        git -C "$cache_root" update-ref -d "$lease_ref" >/dev/null 2>&1 || true
+        return 1
+      }
+      if [[ "$fetched_head" != "$4" ]]; then
+        git -C "$cache_root" update-ref -d "$lease_ref" "$fetched_head" >/dev/null 2>&1 || true
+        return 1
+      fi
+    fi
+    git -C "$1" fetch -q "$cache_root" "$lease_ref" || rc=1
+    if (( rc == 0 )); then
+      fetched_head="$(git -C "$1" rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null)" || rc=1
+    fi
+    if (( rc == 0 )) && [[ "$fetched_head" != "$4" ]]; then rc=1; fi
+  fi
+  if (( rc == 0 )) && [[ "${5:-}" =~ ^[A-Za-z0-9._/-]+$ && "${5:-}" != main ]] \
+    && git -C "$1" check-ref-format --branch "$5" >/dev/null 2>&1; then
+    branch_head="$(git -C "$1" rev-parse -q --verify "refs/heads/$5^{commit}" 2>/dev/null || true)"
+    if [[ -n "$branch_head" && "$branch_head" != "$3" ]] \
+      && ! git -C "$1" merge-base --is-ancestor "$branch_head" "$3" 2>/dev/null \
+      && ! git -C "$1" merge-base --is-ancestor "$branch_head" refs/remotes/origin/main 2>/dev/null; then
+      rc=1
+    else
+      git -C "$1" checkout -q -B "$5" "$3" || rc=$?
+    fi
+  elif (( rc == 0 )); then
+    git -C "$1" checkout -q --detach "$3" || rc=$?
+  fi
+  [[ -z "$lease_ref" ]] || git -C "$cache_root" update-ref -d "$lease_ref" "$4" >/dev/null 2>&1 || rc=1
+  return "$rc"
 }
