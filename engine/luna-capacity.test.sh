@@ -68,6 +68,7 @@ else
 fi
 
 shed_file="$AGENT_HOME/state/memory-shed.timestamp"
+LUNA_MIN=1
 mkdir -p "${shed_file%/*}"
 now=$(date +%s)
 printf '%s\n' "$((now - 60))" > "$shed_file"
