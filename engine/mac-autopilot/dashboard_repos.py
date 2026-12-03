@@ -2,6 +2,7 @@ import json, os, re, time
 from datetime import datetime
 
 REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
+REPO_CACHE_RETENTION_SECONDS = 24 * 60 * 60
 
 
 def cache_get(path, repo, primary, now, max_age, read_json):
@@ -17,7 +18,16 @@ def cache_store(path, repo, primary, now, stages, counts, read_json):
     main = repo.casefold() == primary.casefold(); cache_path = path if main else path + ".repos"
     cache = read_json(cache_path) or {}; entry = {"fetched_epoch": now, "stages": stages, "search_counts": counts}
     if main: cache["github"] = entry
-    else: cache.setdefault("github_by_repo", {})[repo] = entry
+    else:
+        by_repo = cache.get("github_by_repo")
+        if isinstance(by_repo, dict):
+            cache["github_by_repo"] = {
+                key: cached for key, cached in by_repo.items()
+                if isinstance(cached, dict)
+                and isinstance(cached.get("fetched_epoch"), (int, float))
+                and 0 <= now - cached["fetched_epoch"] < REPO_CACHE_RETENTION_SECONDS
+            }
+        cache.setdefault("github_by_repo", {})[repo] = entry
     try:
         with open(cache_path + ".tmp", "w", encoding="utf-8") as out: json.dump(cache, out, ensure_ascii=False)
         os.replace(cache_path + ".tmp", cache_path)
