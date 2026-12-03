@@ -38,7 +38,14 @@ land_record_shared_append_rebase() { # base shared_files_json conflict_bool conf
     tmp="$(mktemp "$log.XXXXXX")" || exit 0
     trap 'rm -- "$tmp"' EXIT
     if [[ -f "$log" ]]; then
-      jq -Rc --argjson now "$now" 'fromjson? | select(((try (.when | fromdateiso8601) catch 0) as $at | $at >= ($now - 86400) and $at <= $now))' \
+      jq -Rr --argjson now "$now" '
+        . as $line
+        | (try {ok:true,row:($line | fromjson)} catch {ok:false}) as $parsed
+        | if ($parsed.ok | not) or ($parsed.row | type != "object") or (($parsed.row.when // null) | type != "string") then $line
+          else
+            (try ($parsed.row.when | fromdateiso8601) catch null) as $at
+            | if $at == null or ($at >= ($now - 86400) and $at <= $now) then $line else empty end
+          end' \
         "$log" > "$tmp" 2>/dev/null || exit 0
     fi
     printf '%s\n' "$row" >> "$tmp" || exit 0

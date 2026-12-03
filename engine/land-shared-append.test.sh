@@ -82,13 +82,14 @@ git -C "$repo" reset -q --hard main
 branch_edit reg.ts topic-retention
 main_edit other.ts main-retention
 (cd "$repo" && land_rebase_record_shared_append main) || fail 'retention replay must succeed'
-[[ "$(wc -l < "$log" | tr -d ' ')" == 2 ]] || fail 'recording a rebase must remove only expired telemetry rows'
-jq -s -e '
+[[ "$(wc -l < "$log" | tr -d ' ')" == 3 ]] || fail 'recording a rebase must remove expired rows and retain unknown input'
+grep -Fxq 'malformed telemetry row' "$log" || fail 'retention must preserve rows without a timestamp'
+grep -vFx 'malformed telemetry row' "$log" | jq -s -e '
   length == 2
   and all(.[]; .base != "expired-seed")
   and any(.[]; .base == "recent-conflict" and .conflict == true and .conflict_files == ["reg.ts"])
   and any(.[]; .base != "recent-conflict" and .conflict == false and .shared_files == ["reg.ts"])
-' "$log" >/dev/null || fail 'retention must preserve recent conflict inputs and the new rebase row'
+' >/dev/null || fail 'retention must preserve recent conflict inputs and the new rebase row'
 # The startup sync rebases first and leaves nothing to replay later, so it must record too.
 grep -q 'land_rebase_record_shared_append "$land_main_base"' "$script_dir/land-direct-main-bootstrap.sh" || fail 'bootstrap startup sync does not record its rebase'
 echo 'land-shared-append.test.sh: ok'
