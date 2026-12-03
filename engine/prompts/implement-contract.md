@@ -119,6 +119,8 @@ hex characters) and linked issues as `#N` where available.
 Every implement report must also include a non-empty `## decision-log` section:
 what was tried, what failed and why, the final choice, and how it was verified.
 
+End `## decision-log` with `Next lever: <next change for 10x less lead time or escapes> | evidence: <file:line or number> | proof: <outside check>`, or `Next lever: none`. Do not build it here.
+
 For parseable `## Acceptance criteria`, add `## acceptance-criteria coverage`
 with exactly columns `Acceptance criterion` and `Production call site (file:line)`,
 one row per criterion. Copy each criterion verbatim; cite an existing production

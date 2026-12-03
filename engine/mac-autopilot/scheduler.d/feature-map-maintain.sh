@@ -87,6 +87,17 @@ feature_map_maintenance_worker_active() {
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null
 }
 
+feature_map_maintenance_rotate_log() {
+  local log="$1" max_bytes="${ZF_FEATURE_MAP_MAINTAIN_LOG_MAX_BYTES:-1048576}" size
+  [[ -f "$log" ]] || return 0
+  [[ "$max_bytes" =~ ^[1-9][0-9]*$ ]] || max_bytes=1048576
+  size="$(wc -c < "$log" 2>/dev/null)" || return 1
+  size="${size//[[:space:]]/}"
+  [[ "$size" =~ ^[0-9]+$ ]] || return 1
+  (( 10#$size > 10#$max_bytes )) || return 0
+  mv -f -- "$log" "$log.1"
+}
+
 feature_map_maintenance_schedule() {
   local root="${ROOT:-}" runtime="${A:-}" engine_root="${ENGINE_ROOT:-}" target prompt worker
   local lock_fd now interval=604800 last drift prompt_run
@@ -131,6 +142,12 @@ feature_map_maintenance_schedule() {
     exec {lock_fd}>&-
     return 0
   }
+  if ! feature_map_maintenance_rotate_log "$runtime/feature-map-maintain.log"; then
+    say 'feature-map-maintain skipped: could not rotate completed worker log'
+    flock -u "$lock_fd" || :
+    exec {lock_fd}>&-
+    return 0
+  fi
   printf '%s\n' "$now" > "$runtime/.feature-map-maintain.last.tmp" \
     && mv -f -- "$runtime/.feature-map-maintain.last.tmp" "$runtime/.feature-map-maintain.last" || {
       rm -f -- "$runtime/.feature-map-maintain.last.tmp"

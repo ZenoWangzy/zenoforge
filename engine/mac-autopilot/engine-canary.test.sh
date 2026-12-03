@@ -152,7 +152,7 @@ history="$CF_AGENT/engine-versions/.canary-ticks.jsonl"
 stale_stamp="$(date -u -d '2 days ago' +%Y-%m-%dT%H:%M:%SZ)"
 baseline_stamp="$(date -u -d '12 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
 recent_stamp="$(date -u -d '8 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
-chronic_stamp="$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)"
+chronic_stamp="$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
 {
   printf '{"engine_id":"old","completed_at":"%s","signatures":["STALE-CANARY-TICK"]}\n' "$stale_stamp"
   printf '{"engine_id":"old","completed_at":"%s","signatures":["REFILL-TIMEOUT"]}\n' "$baseline_stamp"
