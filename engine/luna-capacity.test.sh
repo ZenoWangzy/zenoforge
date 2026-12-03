@@ -102,6 +102,7 @@ else
   failures=$((failures + 1))
 fi
 
+printf '200000 100000\n' > "$root/cgroup/zf.slice/cpu.max"
 printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
 make_scopes
 if box_has_room; then
