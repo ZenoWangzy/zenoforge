@@ -71,15 +71,23 @@ maintainer_health_mail_build_body() {
 }
 
 maintainer_health_mail_build_html() {
-  local decision_flags_file="" owners_file="${ZF_ANOMALY_OWNERS_FILE:-$HOME/.zenoforge/state/work/anomaly-owners.json}" agent_home="${3:-${AGENT_HOME:-}}" flow_module
+  local decision_flags_file="" owners_file="${ZF_ANOMALY_OWNERS_FILE:-$HOME/.zenoforge/state/work/anomaly-owners.json}" agent_home="${3:-${AGENT_HOME:-}}" now="${4:-}" flow_module
   flow_module="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../mac-autopilot" && pwd -P)/issue_flow.py"
   [[ -z "$agent_home" ]] || decision_flags_file="$agent_home/checkout/.scratch-supervisor/decision-log-flags.jsonl"
-  { printf '%s\n' "$1"; printf '%s' "$2"; } | ZF_ISSUE_FLOW_MODULE="$flow_module" ZF_DECISION_LOG_FLAGS_FILE="$decision_flags_file" ZF_ANOMALY_OWNERS_FILE="$owners_file" python3 -c '
+  { printf '%s\n' "$1"; printf '%s' "$2"; } | ZF_ISSUE_FLOW_MODULE="$flow_module" ZF_DECISION_LOG_FLAGS_FILE="$decision_flags_file" ZF_DECISION_LOG_NOW="$now" ZF_ANOMALY_OWNERS_FILE="$owners_file" python3 -c '
 import datetime, html, json, math, os, sys
 raw = sys.stdin.read()
 facts_text, body = raw.split("\n", 1)
 facts = json.loads(facts_text)
 decision_flags=[]
+decision_flags_now=os.environ.get("ZF_DECISION_LOG_NOW")
+if decision_flags_now:
+    parsed_now=datetime.datetime.fromisoformat(decision_flags_now.replace("Z","+00:00"))
+    if parsed_now.tzinfo is None: parsed_now=parsed_now.replace(tzinfo=datetime.timezone.utc)
+    decision_flags_now=parsed_now.astimezone(datetime.timezone.utc)
+else:
+    decision_flags_now=datetime.datetime.now(datetime.timezone.utc)
+decision_flags_cutoff=decision_flags_now-datetime.timedelta(days=365)
 flags_file=os.environ.get("ZF_DECISION_LOG_FLAGS_FILE")
 if flags_file:
     try:
@@ -87,7 +95,15 @@ if flags_file:
             for line in source:
                 try:
                     flag=json.loads(line)
-                    if isinstance(flag,dict) and isinstance(flag.get("entry"),str) and isinstance(flag.get("reason"),str): decision_flags.append(flag)
+                    if isinstance(flag,dict) and isinstance(flag.get("entry"),str) and isinstance(flag.get("reason"),str):
+                        flag_at=flag.get("at")
+                        if isinstance(flag_at,str):
+                            try:
+                                parsed_at=datetime.datetime.fromisoformat(flag_at.replace("Z","+00:00"))
+                                if parsed_at.tzinfo is None: parsed_at=parsed_at.replace(tzinfo=datetime.timezone.utc)
+                                if parsed_at.astimezone(datetime.timezone.utc)<decision_flags_cutoff: continue
+                            except ValueError: pass
+                        decision_flags.append(flag)
                 except json.JSONDecodeError: pass
     except FileNotFoundError: pass
 owners={}

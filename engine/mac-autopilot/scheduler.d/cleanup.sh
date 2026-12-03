@@ -33,10 +33,12 @@ rotate_loop_out() {
 }
 
 rotate_gh_measure() {
-  local f="${ZF_GH_MEASURE_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/measure/gh-calls.tsv}"
+  local f default_file="${ZF_GH_MEASURE_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/measure/gh-calls.tsv}" git_file="${ZF_GIT_MEASURE_FILE:-}"
   local limit="${ZF_GH_MEASURE_MAX_BYTES:-67108864}"
-  [[ -f "$f" ]] && (( $(wc -c < "$f") > limit )) || return 0
-  mv -f -- "$f" "$f.1"
+  for f in "$default_file" "$git_file"; do
+    [[ -n "$f" && -f "$f" ]] && (( $(wc -c < "$f") > limit )) || continue
+    mv -f -- "$f" "$f.1"
+  done
 }
 
 ci_flake_retention_cutoff() {
