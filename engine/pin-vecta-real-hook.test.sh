@@ -27,6 +27,7 @@ git init -q -b main "$engine_repo"
 git -C "$engine_repo" config user.name fixture
 git -C "$engine_repo" config user.email fixture@example.invalid
 printf '#!/usr/bin/env bash\nexit 97\n' > "$engine_repo/engine/engine-sync.sh"
+cp "$repo_root/engine/config.sh" "$engine_repo/engine/"
 git -C "$engine_repo" add .
 git -C "$engine_repo" commit -qm old
 old_engine=$(git -C "$engine_repo" rev-parse HEAD)
