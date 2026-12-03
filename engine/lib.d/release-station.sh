@@ -39,7 +39,7 @@ release_station_teammate_run_from_json() {
   [[ -r "$priority_file" ]] || return 2
   authors="$(jq -ce 'if type == "object" and (.teammate_pr_authors | type == "array" and all(.[]; type == "string" and length > 0)) then .teammate_pr_authors else error("invalid teammate authors") end' "$priority_file")" || return 2
   jq -e 'type == "array" and all(.[]; (.status | type == "string") and (.databaseId | type == "number" and . > 0)
-    and ((.status | IN("queued", "in_progress", "waiting", "requested", "pending")) | not
+    and (((.status | IN("queued", "in_progress", "waiting", "requested", "pending")) | not)
       or ((.actor.login | type == "string") and (.actor.login | length > 0))))' <<< "$runs" >/dev/null || return 2
   active="$(jq -r --arg owner "$owner" --arg current "$current_run" --argjson authors "$authors" '
     [ .[] | select(.status | IN("queued", "in_progress", "waiting", "requested", "pending"))
