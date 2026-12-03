@@ -37,7 +37,7 @@ git -C "$engine_repo" add -A
 git -C "$engine_repo" commit -qm 'engine release base'
 base="$(git -C "$engine_repo" rev-parse HEAD)"
 
-printf 'candidate\n' > "$engine_repo/engine/release-input.json"
+printf '{"release_input":"candidate"}\n' > "$engine_repo/engine/release-input.json"
 git -C "$engine_repo" add engine/release-input.json
 git -C "$engine_repo" commit -qm 'engine release candidate'
 head="$(git -C "$engine_repo" rev-parse HEAD)"

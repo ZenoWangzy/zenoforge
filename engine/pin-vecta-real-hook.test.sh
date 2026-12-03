@@ -95,7 +95,7 @@ capture="$capture_root/$new_engine"
 [[ -f "$capture/.agents/skills/web-advisor-provider/ask.cjs" ]] || fail 'engine advisor provider is missing'
 grep -Fq "id=$new_engine" "$capture/BUILD-INFO" || fail 'artifact identity does not match selected SHA'
 
-bash "$repo_root/engine/engine-pin.sh" write "$new_engine"
+AGENT_HOME="$agent" ZF_STATE_HOME="$state" bash "$repo_root/engine/engine-pin.sh" write "$new_engine"
 mkdir -p "$fixture/runtime" "$agent/eval/accepted-old"
 printf '{"results":[]}\n' > "$agent/eval/accepted-old/results.json"
 printf '{"%s":"accepted-old"}\n' "$old_engine" > "$agent/engine-versions/.eval-baselines.json"

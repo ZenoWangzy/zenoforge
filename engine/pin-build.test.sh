@@ -48,7 +48,7 @@ if output=$(env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
   ZF_CONFIG_ROOT="$snapshot" \
   ZF_LOCAL_CLONE="$engine_repo" \
   ZF_REVIEW_SKILL=code-review \
-  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" 2>&1); then
+  bash "$here/pin-build.sh" --converge "$agent" 2>&1); then
   echo 'FAIL: converge flipped to an engine missing CI_SUITES_LANE' >&2
   exit 1
 fi
@@ -61,7 +61,7 @@ if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
   ZF_CONFIG_ROOT="$snapshot" \
   ZF_LOCAL_CLONE="$engine_repo" \
   ZF_REVIEW_SKILL=code-review \
-  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/converge.out" 2>&1; then
+  bash "$here/pin-build.sh" --converge "$agent" > "$tmp/converge.out" 2>&1; then
   cat "$tmp/converge.out" >&2
   echo 'FAIL: converge did not read target values from the unit environment file' >&2
   exit 1
@@ -81,7 +81,7 @@ if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
   ZF_CONFIG_ROOT="$snapshot" \
   ZF_LOCAL_CLONE="$engine_repo" \
   ZF_REVIEW_SKILL=code-review \
-  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/deploy-env-converge.out" 2>&1; then
+  bash "$here/pin-build.sh" --converge "$agent" > "$tmp/deploy-env-converge.out" 2>&1; then
   cat "$tmp/deploy-env-converge.out" >&2
   echo 'FAIL: converge did not read a required target value from the candidate deploy environment' >&2
   exit 1
