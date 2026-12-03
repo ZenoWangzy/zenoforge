@@ -31,6 +31,11 @@ footprint_wait_snapshot_load() {
 footprint_teammate_pr_rows() {
   local priority_file="${1:-}" authors prs selected number head pages files
   [[ -n "$priority_file" ]] || priority_file="$(hand_priority_state_file)" || return 1
+  if [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true && "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED" == true \
+    && "$priority_file" == "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE" ]]; then
+    printf '%s\n' "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS"
+    return 0
+  fi
   authors="$(jqf -c '
     (.teammate_pr_authors // []) as $authors
     | if ($authors | type) == "array" and all($authors[]; type == "string")
@@ -72,6 +77,19 @@ footprint_teammate_pr_rows_cache_load() {
   TICK_FOOTPRINT_TEAMMATE_PR_ROWS="$(footprint_teammate_pr_rows "$priority_file")" || return 1
   TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE="$priority_file"
   TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=true
+}
+footprint_teammate_pr_room() {
+  local active scope conflict
+  footprint_teammate_pr_rows_cache_load || return 1
+  active="$(footprint_teammate_pr_rows)" || return 1
+  [[ "$active" != '[]' ]] || return 0
+  footprint_scope_for "$2" scope || return 1
+  conflict="$(active_footprint_conflict "$scope" "$active" "$1" "$scope")" || return 1
+  [[ -n "$conflict" ]] || return 0
+  local TICK_ACTIVE_FOOTPRINTS="$active"
+  TICK_FOOTPRINT_CACHE["$1"]="$scope"
+  footprint_wait_mark "$1" "$conflict" "$2" || return 1
+  return 1
 }
 footprint_convoy_alert_cached() {
   local minimum="$1" minutes="$2" id owner since waited max_age line key
@@ -149,7 +167,7 @@ footprint_drop_check_scope_cache() {
   TICK_HOTSPOT_COUNTS=()
 }
 footprint_active_rows() { # ledger rows that hold a live implement/repair worker, with the worker's workdir
-  local local_rows remote_rows teammate_rows priority_file
+  local local_rows remote_rows teammate_rows
   if [[ "${TICK_FOOTPRINT_ACTIVE_ROWS_LOADED:-false}" == true ]]; then
     printf '%s\n' "$TICK_FOOTPRINT_ACTIVE_ROWS"
     return 0
@@ -163,13 +181,7 @@ footprint_active_rows() { # ledger rows that hold a live implement/repair worker
     remote_rows="$(coord_remote_scheduler_footprints "$local_rows")" || return $?
     local_rows="$(jqf -cn --argjson local "$local_rows" --argjson remote "$remote_rows" '$local + $remote')" || return 1
   fi
-  priority_file="$(hand_priority_state_file)" || return 1
-  if [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true && "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED" == true \
-    && "$priority_file" == "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE" ]]; then
-    teammate_rows="$TICK_FOOTPRINT_TEAMMATE_PR_ROWS"
-  else
-    teammate_rows="$(footprint_teammate_pr_rows "$priority_file")" || return 1
-  fi
+  teammate_rows="$(footprint_teammate_pr_rows)" || return 1
   local_rows="$(jqf -cn --argjson local "$local_rows" --argjson teammates "$teammate_rows" '$local + $teammates')" || return 1
   printf '%s\n' "$local_rows"
 }

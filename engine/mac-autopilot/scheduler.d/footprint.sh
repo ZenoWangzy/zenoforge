@@ -539,6 +539,7 @@ footprint_wait_mark() { # unit owner unit_json：记等待方与起始时间，i
 }
 footprint_admit_unordered() { # unit-id unit-json: keep the predicted scope for write-start; log what the old gate would have held
   local id="$1" u="$2" scope owner="${TICK_FOOTPRINT_DEFERRED[$1]:-}"
+  footprint_teammate_pr_room "$id" "$u" || return 1
   footprint_scope_for "$u" scope || return 1
   if [[ -n "${TICK_FOOTPRINT_CACHE[$id]+cached}" ]]; then
     [[ "${TICK_FOOTPRINT_CACHE[$id]}" == "$scope" ]] || set_unit "$id" ".footprint=$scope"
