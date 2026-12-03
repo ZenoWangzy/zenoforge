@@ -18,6 +18,7 @@ printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' >
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$HERE/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+pr_branch_writer_gate() { return 0; }
 
 bug_unit='{"id":"incident-bug","issue":5389,"labels":["bug"]}'
 plain_unit='{"id":"ordinary","issue":5390,"labels":["enhancement"]}'

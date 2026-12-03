@@ -1765,14 +1765,7 @@ printf '%s\n' '{"units":[
   {"id":"pr-9","pr":9,"branch":"fix/plain","stage":"ready-to-merge","history":[]}]}' > "$fixture/ub-units.test.json"
 UNITS="$fixture/ub-units.test.json"
 : > "$fixture/update-branch.calls"
-gh() {
-  if [[ "$1" == "api" && "$*" == *'/update-branch'* ]]; then
-    printf '%s\n' "$*" >> "$fixture/update-branch.calls"
-    return 0
-  fi
-  echo "unexpected gh call: $*" >&2
-  return 97
-}
+gh() { local owner="${GH_REPO:-example-maintainer}"; owner="${owner%%/*}"; case "$*" in *'/commits?per_page=100'*) echo '[]' ;; *'/pulls/4894') jq -cn --arg owner "$owner" --arg head 0000000000000000000000000000000000000001 '{user:{login:"factory-bot"},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}' ;; *'/pulls/9') jq -cn --arg owner "$owner" --arg head 0000000000000000000000000000000000000002 '{user:{login:"factory-bot"},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}' ;; *'/update-branch'*) printf '%s\n' "$*" >> "$fixture/update-branch.calls" ;; *) echo "unexpected gh call: $*" >&2; return 97 ;; esac; }
 owned_rc=0; ci_update_branch 4894 0000000000000000000000000000000000000001 || owned_rc=$?
 plain_rc=0; ci_update_branch 9 0000000000000000000000000000000000000002 || plain_rc=$?
 unset -f gh

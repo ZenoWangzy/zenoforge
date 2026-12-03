@@ -12,6 +12,8 @@ remote="$fixture/origin.git"
 mkdir -p "$supervisor/autopi/alerts" "$fixture"
 export MAC_AUTOPILOT_ROOT="$root" MAC_AUTOPILOT_SUPERVISOR_DIR="$supervisor" \
   MAC_AUTOPILOT_RUNTIME_DIR="$supervisor/autopi" REQUIRED_PR_CHECKS_FILE="$fixture/required-pr-checks.json"
+export GH_REPO=fixture-org/fixture-repo HAND_PRIORITY_STATE="$fixture/hand-priority.json"
+printf '%s\n' '{"teammate_pr_authors":["teammate-a"]}' > "$HAND_PRIORITY_STATE"
 printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' > "$REQUIRED_PR_CHECKS_FILE"
 jq '.auto_merge = true | .batch_max = 1' "$engine_dir/mac-autopilot/config.template.json" > "$supervisor/autopi/config.json"
 echo '{"units":[]}' > "$supervisor/autopi/units.json"
@@ -84,7 +86,15 @@ tick_prs() { TICK_PRS="$(cat "$fixture/prs.json")"; printf '%s' "$TICK_PRS"; }
 gh() {
   case "$1 $2" in
     'pr merge') printf '%s\n' "$*" >> "$GH_MERGES_FILE"; GH_PR_STATE=MERGED; return 0 ;;
-    'api --paginate') printf '%s\n' '[{"filename":"scripts/branch-delivery-preflight.mjs","additions":1,"deletions":0,"status":"modified"}]' ;;
+    'api --paginate')
+      case "$3" in
+        *"/commits?per_page=100") printf '%s\n' '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]' ;;
+        *"/files"*) printf '%s\n' '[{"filename":"scripts/branch-delivery-preflight.mjs","additions":1,"deletions":0,"status":"modified"}]' ;;
+        *) return 1 ;;
+      esac ;;
+    'api repos/{owner}/{repo}/pulls/'*)
+      jq -cn --arg author "${GH_PR_AUTHOR:-factory-bot}" --arg owner "${GH_REPO%%/*}" --arg head "$GH_HEAD" \
+        '{user:{login:$author},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}' ;;
     # checks come per head SHA now: serve the fixture row's rollup as REST check-runs
     'api repos/{owner}/{repo}/commits/'*'/check-runs'*)
       jq -c --arg h "$GH_HEAD" '[.[] | select(.headRefOid == $h)][0].statusCheckRollup // []
@@ -134,6 +144,13 @@ set_candidate 772 "$good_head" agent/issue-772 merge-result-valid
 run_merge_lane || :
 [[ "$(cat "$GH_MERGES_FILE")" == *'pr merge 772'* && "$(unit_field merge-result-valid .stage)" == merged ]] \
   || fail "a syntactically valid merge result was not allowed through the merge lane; calls=$(cat "$GH_MERGES_FILE"); log=$(tail -n 16 "$LOG")"
+
+GH_PR_AUTHOR=teammate-a
+set_candidate 773 "$good_head" agent/issue-773 merge-result-teammate
+run_merge_lane || :
+[[ ! -s "$GH_MERGES_FILE" ]] || fail 'the merge lane merged a teammate-authored PR'
+grep -Fq "teammate-owned PR#773 head=$good_head" "$LOG" || fail 'the merge lane did not log teammate ownership'
+unset GH_PR_AUTHOR
 
 original_repo="${REPO:-}"
 REPO=ZenoWangzy/zenoforge

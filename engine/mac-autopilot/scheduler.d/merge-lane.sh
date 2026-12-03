@@ -489,6 +489,7 @@ run_merge_lane_pass() {
     fi
     if [[ -n "${READIED_PRS[$pr]:-}" ]]; then say "merge skipped PR#$pr (readied this pass; CI starts now)"; pass_step_end skipped-readied "$pr"; continue; fi
     [[ "$head" =~ $SHA_RE ]] || head="$(pr_view "$pr" headRefOid)"
+    if ! pr_branch_writer_gate "$id" "$pr" "$head"; then pass_step_end teammate-owned "$pr"; continue; fi
     # 先沿用批准再跳过 draft：slot_sync 的 update-branch 会换 draft 的 head，不沿用的话 gated_ready 永远不 ready 它
     if [[ "$approved" =~ $SHA_RE && "$head" =~ $SHA_RE && "$head" != "$approved" ]] && approval_carries "$pr" "$approved" "$head"; then
       # 门控单元的 ready 证据跟批准换到同一 head：update-branch 的新 head 晚于原 ready 事件才存在，新 head 的检查必然

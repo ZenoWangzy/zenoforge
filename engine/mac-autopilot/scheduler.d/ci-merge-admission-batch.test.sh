@@ -49,6 +49,15 @@ make_census
 gh() {
   printf '%s\n' "$*" >> "$GH_CALLS"
   case "${1:-} ${2:-}" in
+    'api --paginate')
+      [[ "$3" == *"/commits?per_page=100" ]] || return 97
+      printf '%s\n' '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]' ;;
+    'api repos/{owner}/{repo}/pulls/'*)
+      local pr="${2%%\?*}" head; pr="${pr##*/}"
+      head="$(jqf -r --argjson n "$pr" '[.[] | select(.number == $n)][0].headRefOid // empty' "$CENSUS")"
+      [[ -n "$head" ]] || head="$(jqf -r --argjson n "$pr" '[.units[] | select(.pr == $n)][0].approved_sha // empty' "$UNITS")"
+      jq -cn --arg head "$head" --arg author "${PR_AUTHOR:-factory-bot}" --arg owner "${GH_REPO%%/*}" \
+        '{user:{login:$author},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}' ;;
     'api -i')
       if [[ "$*" == *'pulls?state=open&per_page=100'* ]]; then
         local census_json

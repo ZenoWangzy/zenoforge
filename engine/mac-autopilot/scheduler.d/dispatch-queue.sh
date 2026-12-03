@@ -446,7 +446,7 @@ dispatch_pending_pass() {
           [[ -n "$branch" ]] && set_unit "$id" ".branch=$(js "$branch")"
         fi
         dmark branch_lookup
-        [[ -n "$branch" ]] || { say "repair-pending unit=$id: PR branch unavailable"; continue; }
+        [[ -n "$branch" ]] || { say "repair-pending unit=$id: PR branch unavailable"; continue; }; if [[ "$pr_num" =~ ^[1-9][0-9]*$ && "$lane" != direct-main ]]; then pr_head="$(tick_pr_head "$pr_num")"; [[ "$pr_head" =~ $SHA_RE ]] || { say "repair-pending unit=$id: PR head unavailable"; continue; }; pr_branch_writer_gate "$id" "$pr_num" "$pr_head" || continue; fi
         wt=""
         if [[ "$pr_num" =~ ^[0-9]+$ && "$lane" != direct-main ]]; then
           dcapture wt size_admission pre_dispatch_pr_admission "$id" "$branch" "$pr_num" "repair-pending before dispatch" || { dispatch_skip size-admission; continue; }

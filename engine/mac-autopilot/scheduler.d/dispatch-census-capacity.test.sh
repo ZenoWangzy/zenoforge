@@ -10,6 +10,7 @@ mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$fixture/agent"
 export MAC_AUTOPILOT_ROOT="$fixture/repo"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
 export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
+export GH_REPO=fixture-org/fixture-repo
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
 jq '.max_workers=8 | .implement_cap=8 | .hotfix_lane.supervisor_owned=false' \
   "$engine_dir/mac-autopilot/config.template.json" > "$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
@@ -54,6 +55,10 @@ pr_rest_response() {
 gh() {
   printf '%s %s\n' "${1:-}" "${2:-}" >> "$GH_CALLS"
   case "${1:-} ${2:-}" in
+    'api --paginate')
+      [[ "$3" == *"/commits?per_page=100" ]] || return 97
+      printf '%s\n' '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]' ;;
+    'api repos/{owner}/{repo}/pulls/'*) jq -cn --arg login "${PR_AUTHOR:-factory-bot}" --arg sha "$sha" '{user:{login:$login},base:{repo:{owner:{login:"fixture-org"}}},head:{sha:$sha}}' ;;
     'api -i') pr_rest_response ;;
     'pr list') cat "$FIXTURE_PRS" ;;
     'pr view') printf 'CONFLICTING %s\n' "$sha" ;; # the one GitHub re-check merge_conflict_to_repair makes
@@ -168,7 +173,7 @@ gh() {
     *) printf 'unexpected gh query during host-capacity dispatch: %s\n' "$*" >&2; return 97 ;;
   esac
 }
-: > "$REVIEW_TARGET_CALLS"; dispatch_calls=0; : > "$GH_CALLS"; : > "$LOG"; : > "$A/.dispatch-why"
+: > "$REVIEW_TARGET_CALLS"; dispatch_calls=0; PR_AUTHOR=teammate-a; : > "$GH_CALLS"; : > "$LOG"; : > "$A/.dispatch-why"
 tick_prs_changed; dispatch_if_room() { dispatch_calls=$((dispatch_calls + 1)); return 1; }
 dispatch_pending true
 [[ "${#body_calls[@]}" == 0 ]] || fail "host-blocked implement rows read issue bodies: ${body_calls[*]}"
@@ -181,6 +186,7 @@ for unit in issue-4910 issue-4911 issue-4912; do
 done
 ! grep -Fqx $'issue-4903\thost-capacity' "$A/.dispatch-why" || fail 'the review unit was recorded as host-capacity skipped'
 [[ -z "$(dispatch_skip_summary)" ]] || fail "host-capacity skips changed dispatch skip counts: $(dispatch_skip_summary)"
+unset PR_AUTHOR
 eval "$host_admission_saved"; eval "$review_target_saved"; eval "$review_conflict_saved"; eval "$body_saved"; eval "$gh_saved"; eval "$dispatch_if_room_saved"
 
 # A CONFLICTING census row sends a review-pending and a rereview-pending unit to conflict repair, not review: no worker is
@@ -240,6 +246,14 @@ done
   grep -Fq "merge rebase started PR#501 head=$sha attempt=1" "$LOG" || fail 'the actual rebase start was not logged'
   dispatch_pending false
   [[ "$dispatch_calls" == 1 ]] || fail 'a second dispatch tick started another rebase for the same head'
+  PR_AUTHOR=teammate-a
+  jq -n --arg sha "$sha" '{units:[{id:"issue-4905",issue:4905,stage:"repair-pending",pr:505,branch:"agent/issue-4905",lane:"pr",
+    title:"fixture teammate rebase",repair_hint:"Rebase this PR onto origin/main.",merge_rebase_pending:true,merge_rebase_head:$sha,history:[{stage:"merge-conflict"}]}]}' > "$UNITS"
+  printf '%s\n' '# fixture' > "$MAC_AUTOPILOT_SUPERVISOR_DIR/review-505.md"
+  dispatch_calls=0; write_workers 7; tick_prs_changed; : > "$LOG"
+  dispatch_pending false
+  [[ "$dispatch_calls" == 0 ]] || fail 'a teammate-owned rebase was dispatched'
+  grep -Fq "teammate-owned PR#505 head=$sha" "$LOG" || fail 'the skipped rebase did not log teammate ownership'
 ) || exit 1
 
 (
