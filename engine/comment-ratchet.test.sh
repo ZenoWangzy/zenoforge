@@ -9,7 +9,7 @@ if [[ $rc == 2 && $real == *'is not installed'* && -z ${CI:-} && -z ${TEST_RECEI
   printf 'SKIP comment-ratchet.test.sh: %s\n' "${real//$'\n'/; }"; exit 0
 fi
 (( rc == 0 )) || fail "current tree fails: $real"
-unexpected="$(grep -Ev '^(NOTE .*: run node tools/comment-ratchet\.mjs --tighten\.|comment-ratchet ok)$' <<< "$real" || true)"
+unexpected="$(grep -Ev '^(NOTE .*: the post-merge ratchet bot will (lower|remove) the baseline\.|comment-ratchet ok)$' <<< "$real" || true)"
 [[ -z "$unexpected" && "$(grep -xc 'comment-ratchet ok' <<< "$real")" == 1 ]] || fail "current tree reported unexpected output: $real"
 
 repo="$test_env_root/comment-ratchet"
@@ -31,6 +31,16 @@ printf '%s\n' 'from pathlib import Path # noqa: E402' 'value = 1 # type: ignore[
 printf '1\tengine/a.sh\n' > tools/comment-baseline.txt
 rc=0; out=$(ratchet) || rc=$?
 [[ $rc == 0 && $out == 'comment-ratchet ok' ]] || fail "a heredoc # line or a file at its baseline was refused: $out"
+
+test_issue_1051_shrink_is_green() {
+  printf '2\tengine/a.sh\n' > tools/comment-baseline.txt
+  rc=0; out=$(ratchet) || rc=$?
+  [[ $rc == 0 && $out == *'NOTE engine/a.sh shrank to 1 comments (baseline 2)'* && $out == *'comment-ratchet ok' ]] || fail "issue #1051 regression: shrink was refused: $out"
+  ratchet --tighten >/dev/null || fail 'issue #1051 regression: the bot dry run could not lower the comment baseline'
+  grep -qP '^1\tengine/a\.sh$' tools/comment-baseline.txt || fail "issue #1051 regression: the baseline was not lowered: $(cat tools/comment-baseline.txt)"
+  [[ $(ratchet) == 'comment-ratchet ok' ]] || fail 'issue #1051 regression: the lowered baseline did not pass'
+}
+test_issue_1051_shrink_is_green
 
 printf '# two\n' >> engine/a.sh
 rc=0; out=$(ratchet) || rc=$?
