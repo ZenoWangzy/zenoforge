@@ -45,6 +45,17 @@ cat > "$bin/gh" <<'SH'
 #!/usr/bin/env bash
 exit 1
 SH
+export BELL_TEST_REAL_TAIL="$(command -v tail)" BELL_TEST_APPEND_MARKER="$tmp/tail-append.marker"
+cat > "$bin/tail" <<'SH'
+#!/usr/bin/env bash
+"$BELL_TEST_REAL_TAIL" "$@"
+status=$?
+if [[ "$1" == -c && "${BELL_TEST_APPEND_AFTER_TAIL:-}" == true && ! -e "$BELL_TEST_APPEND_MARKER" ]]; then
+  : > "$BELL_TEST_APPEND_MARKER"
+  printf '[%s] BUDGET-STOP fixture-appended-during-retention\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" >> "$BELL_AUTOPI_DIR/scheduler.log"
+fi
+exit "$status"
+SH
 chmod +x "$bin/"*
 export PATH="$bin:$PATH"
 
@@ -54,7 +65,9 @@ print((datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M
 PY
 )"
 fresh_tick="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-python3 - "$autopi/scheduler.log" "$old_tick" "$fresh_tick" <<'PY'
+write_scheduler_fixture() {
+  local runtime="$1"
+  python3 - "$runtime/scheduler.log" "$old_tick" "$fresh_tick" <<'PY'
 import sys
 
 path, old_tick, fresh_tick = sys.argv[1:]
@@ -64,7 +77,9 @@ with open(path, "w") as log:
     log.write(f"[{old_tick}] BUDGET-STOP fixture-unconsumed-alert\n")
     log.write(f"[{fresh_tick}] tick done units=0 live=0 secs=1\n")
 PY
-jq -n '{monitor_initialized:true,scheduler_lines:250,alert_mtimes:{},merge_events:{},signatures:{},pending:[]}' > "$autopi/bell-state.json"
+  jq -n '{monitor_initialized:true,scheduler_lines:250,alert_mtimes:{},merge_events:{},signatures:{},pending:[]}' > "$runtime/bell-state.json"
+}
+write_scheduler_fixture "$autopi"
 
 run_bell() {
   bash "$bell"
@@ -100,5 +115,21 @@ jq -e '
   and (.signatures[$events[0].signature].count == 1)
 ' "$autopi/bell-state.json" >/dev/null || { echo 'bell-scheduler-log-retention.test.sh: alert was repeated on the second pass' >&2; exit 1; }
 ! grep -Fq 'scheduler tick stale' "$autopi/BELL-QUEUE.md" 2>/dev/null || { echo 'bell-scheduler-log-retention.test.sh: recent tick was not fresh on the second pass' >&2; exit 1; }
+
+race_autopi="$tmp/race-autopi"
+mkdir -p "$race_autopi/alerts"
+cp "$autopi/config.json" "$race_autopi/config.json"
+printf 'window.DASH={};\n' > "$race_autopi/dashboard.data.js"
+printf '%s\n' '{"units":[]}' > "$race_autopi/units.json"
+printf '%s\n' '{"workers":[]}' > "$race_autopi/workers.json"
+write_scheduler_fixture "$race_autopi"
+BELL_AUTOPI_DIR="$race_autopi" BELL_TEST_APPEND_AFTER_TAIL=true run_bell
+jq -e '[.pending[] | select(.raw_signature == "scheduler:BUDGET-STOP fixture-appended-during-retention")] | length == 1' \
+  "$race_autopi/bell-state.json" >/dev/null || { echo 'bell-scheduler-log-retention.test.sh: concurrent append was lost' >&2; exit 1; }
+BELL_AUTOPI_DIR="$race_autopi" run_bell
+size="$(wc -c < "$race_autopi/scheduler.log" | awk '{print $1}')"
+(( size <= limit )) || { echo 'bell-scheduler-log-retention.test.sh: raced scheduler log was not retained on the next pass' >&2; exit 1; }
+jq -e '[.pending[] | select(.raw_signature == "scheduler:BUDGET-STOP fixture-appended-during-retention")] | length == 1' \
+  "$race_autopi/bell-state.json" >/dev/null || { echo 'bell-scheduler-log-retention.test.sh: concurrent append was repeated' >&2; exit 1; }
 
 echo 'bell-scheduler-log-retention.test.sh: PASS'
