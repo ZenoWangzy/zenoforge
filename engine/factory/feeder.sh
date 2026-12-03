@@ -11,18 +11,26 @@ source "$CONFIG_ENGINE_DIR/config.sh"
 zf_factory_resolve || exit $?
 ENGINE_DIR=${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}
 if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
-  S="$ZF_FACTORY_STATE_ROOT/scratch"
+  S="$ZF_FACTORY_HOST_STATE_ROOT/scratch"
+  QUEUE_SCRATCH="$ZF_FACTORY_STATE_ROOT/scratch"
   FACTORY_ISSUE_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
 else
   S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
+  QUEUE_SCRATCH="$S"
   FACTORY_ISSUE_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
 fi
-F=$S/factory; L=$S/luna
-mkdir -p "$F" "$L"
+F=$QUEUE_SCRATCH/factory; L=$S/luna
+mkdir -p "$F" "$L" "$S/factory"
+touch "$S/factory/.opt-seen"
+WORKER_SCRATCH_ROOT="$S"
+export WORKER_SCRATCH_ROOT
 printf '%s factory=%s feeder started for %s\n' "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$FACTORY_ISSUE_REPO" >> "$F/intake.log"
 unset GH_TOKEN
 intake() {
-  local n labels title why key; touch "$F/.intake-seen" "$F/.intake-excluded"
+  local n labels title why key queue_lock_fd
+  exec {queue_lock_fd}>"$F/.queue.lock"
+  flock -x "$queue_lock_fd"
+  touch "$F/.intake-seen" "$F/.intake-excluded"
   gh issue list -R "$FACTORY_ISSUE_REPO" --label pipeline-system --state open --limit 200 --json number,title,labels \
     -q '.[] | "\(.number)\t\([.labels[].name] | join(","))\t\(.title)"' 2>/dev/null |
   while IFS=$'\t' read -r n labels title; do
@@ -50,6 +58,26 @@ intake() {
     gh issue edit "$n" -R "$FACTORY_ISSUE_REPO" --add-label opt-lane >/dev/null 2>&1
     echo "opt-i$n $n -" >> "$F/queue.txt"; echo "$n" >> "$F/.intake-seen"; echo "$(date -u +%FT%TZ) factory=$ZF_FACTORY_NAME enqueue #$n: $title" >> "$F/intake.log"
   done
+  flock -u "$queue_lock_fd"; exec {queue_lock_fd}>&-
+}
+dispatch_queued() {
+  local queue_lock_fd key issue note
+  exec {queue_lock_fd}>"$F/.queue.lock" || return 1
+  flock -x "$queue_lock_fd" || { exec {queue_lock_fd}>&-; return 1; }
+  if [[ -s "$F/queue.txt" && ! -e "$F/FEEDER-PAUSE" ]]; then
+    read -r key issue note < "$F/queue.txt"
+    [[ -z "$note" || "$note" == - ]] && note= || { [[ "$note" == /* ]] || note="$F/$note"; }
+    echo "$(date -u +%FT%TZ) factory=$ZF_FACTORY_NAME launch $key #$issue" >> "$F/intake.log"
+    if (cd "$F" && ./launch.sh "$key" "$issue" $note); then
+      sed -i 1d "$F/queue.txt"
+      sed -i "/^$key\$/d" "$S/factory/.opt-seen"
+    else
+      printf '%s factory=%s launch refused for %s #%s; queue row retained\n' "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" "$issue" >> "$F/intake.log"
+      flock -u "$queue_lock_fd"; exec {queue_lock_fd}>&-
+      return 1
+    fi
+  fi
+  flock -u "$queue_lock_fd"; exec {queue_lock_fd}>&-
 }
 tick=0
 while true; do
@@ -57,12 +85,6 @@ while true; do
   waiting=0
   for d in "$L"/opt-*; do [[ -f $d/rc || ! -f $d/wrapper.pid ]] && continue; kill -0 "$(cat "$d/wrapper.pid")" 2>/dev/null || continue
     [[ -f $d/codex.pid ]] && kill -0 "$(cat "$d/codex.pid")" 2>/dev/null || waiting=$((waiting+1)); done
-  # Hotfixes come first (maintainer 10-29): the hotfix supervisor pauses intake by touching FEEDER-PAUSE.
-  if (( waiting == 0 )) && [[ -s $F/queue.txt && ! -e $F/FEEDER-PAUSE ]]; then
-    read -r key issue note < "$F/queue.txt"; sed -i 1d "$F/queue.txt"
-    [[ -z $note || $note == - ]] && note= || { [[ $note == /* ]] || note=$F/$note; }  # 10-29: absolute notes were prefixed with $F and launched empty
-    echo "$(date -u +%FT%TZ) factory=$ZF_FACTORY_NAME launch $key #$issue" >> "$F/intake.log"
-    (cd "$F" && ./launch.sh "$key" "$issue" $note); sed -i "/^$key\$/d" "$F/.opt-seen"
-  fi
+  (( waiting == 0 )) && dispatch_queued || :
   sleep 60
 done

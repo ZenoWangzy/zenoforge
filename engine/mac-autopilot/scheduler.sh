@@ -139,7 +139,7 @@ RULE_COMMAND=false; [[ "${1:-}" == --rule || "${1:-}" == --rule-check || "${1:-}
 
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && "${1:-}" != --views && "${1:-}" != --refill && "${1:-}" != --ci-admission && "${1:-}" != --merge && "${1:-}" != --harvest-station && "${1:-}" != --dispatch-station && "${1:-}" != --existing-walk && "${1:-}" != --intake-judge && "${1:-}" != --release-deps && "${1:-}" != --tick-step && "${1:-}" != --rule && "${1:-}" != --rule-check && "${1:-}" != --size-waiver-check ]]; then
   if ! reconcile_event="$(reconcile_runtime_config "$(sched_config_file mac-autopilot/config.template.json)" "$A/config.json" "${ZF_ENGINE_DIR:-$ROOT/engine}/lib.sh")"; then
-    say "config-reconcile failed; tick stopped before reading config"
+    say "factory=$ZF_FACTORY_NAME config-reconcile failed; tick stopped before reading config"
     exit 1
   fi
   [[ -z "$reconcile_event" ]] || say "$reconcile_event"
@@ -579,7 +579,7 @@ RELEASE_DEPS_STATION_LOCK="$A/.release-deps-station.lock"
 paused_midrun() {
   refill_stopped && return 0 # a refused ledger lock wait ended this refill (already logged once)
   [[ -e "$PAUSE_FILE" ]] || return 1
-  say "$1 stopped: paused by $PAUSE_FILE"
+  say "factory=$ZF_FACTORY_NAME $1 stopped: paused by $PAUSE_FILE"
 }
 run_issue_intake_phases() {
   local rc=0
@@ -618,16 +618,16 @@ refill_tick() {
   tick_roadmap_cache_begin
   MAIN_HEAD="$(git -C "$ROOT" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)"
   harvest_station_fresh || phase harvest_workers true
-  harvest_station_fresh || step_timed coord_reap coord_reap_expired || say "claim expiry sweep incomplete; unreadable claims remain fail-closed"
-  harvest_station_fresh || step_timed coord_systemd coord_reconcile_systemd_workers || say "issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
-  harvest_station_fresh || step_timed coord_scheduler coord_reconcile_scheduler_workers
+  harvest_station_fresh || step_timed coord_reap coord_reap_expired || say "factory=$ZF_FACTORY_NAME claim expiry sweep incomplete; unreadable claims remain fail-closed"
+  harvest_station_fresh || step_timed coord_systemd coord_reconcile_systemd_workers || say "factory=$ZF_FACTORY_NAME issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
+  harvest_station_fresh || step_timed coord_scheduler coord_reconcile_scheduler_workers || say "factory=$ZF_FACTORY_NAME scheduler claim reconciliation incomplete; unknown claims remain fail-closed"
   # 与慢拍同序：门收割先于 dispatch_pending，本拍收完本拍就派评审；harvest 类阶段要求补派同跑
   # （scheduler.test.sh refill_harvest_coverage），缺一个就是又一类「空等慢拍」回归。
   harvest_station_fresh || phase self_check_harvest
   harvest_station_fresh || phase precheck_harvest
   harvest_station_fresh || phase recover_orphans
   if [[ -e "$PAUSE_FILE" ]]; then
-    say "refill paused by $PAUSE_FILE: no dispatch"
+    say "factory=$ZF_FACTORY_NAME refill paused by $PAUSE_FILE: no dispatch"
   else
     # 补派进程看不到慢拍的标记结果：自己先跑 supervisor-owned 标记（开关关时不发任何 GitHub 请求），
     # 分类不可用就本拍不派发——未标记的热修车道单元不能由补派抢走。可启动 pending 少于空槽时先收 issue，
@@ -657,7 +657,7 @@ refill_tick() {
 main() {
   local views_mode=dashboard gh_calls=0 rest_used tick_harvests=false
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
-  acquire_scheduler_lock || { echo "[$STAMP] scheduler tick skipped: another tick holds $SCHED_LOCK" >> "$LOG"; return 75; } # loop.sh retries soon
+  acquire_scheduler_lock || { scheduler_log_append "$LOG" "[$STAMP] scheduler tick skipped: another tick holds $SCHED_LOCK"; return 75; } # loop.sh retries soon
   if ! state_schema_ok; then
     say "state schema invalid; tick stopped before external actions"
     echo "[$STAMP] invalid units/workers schema; supervisor recovery required" >> "$A/alerts/state.md"
@@ -685,9 +685,9 @@ main() {
   if [[ "$tick_harvests" == true ]]; then
     phase harvest_workers
     phase_mark coord_sweeps
-    coord_reap_expired || say "claim expiry sweep incomplete; unreadable claims remain fail-closed"
-    coord_reconcile_systemd_workers || say "issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
-    coord_reconcile_scheduler_workers
+    coord_reap_expired || say "factory=$ZF_FACTORY_NAME claim expiry sweep incomplete; unreadable claims remain fail-closed"
+    coord_reconcile_systemd_workers || say "factory=$ZF_FACTORY_NAME issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
+    coord_reconcile_scheduler_workers || say "factory=$ZF_FACTORY_NAME scheduler claim reconciliation incomplete; unknown claims remain fail-closed"
   fi
   phase reconcile_size_recuts
   if [[ "$tick_harvests" == true ]]; then
@@ -699,7 +699,7 @@ main() {
   phase live_event_watch
   if [[ -e "$PAUSE_FILE" ]]; then
     # 用户的后端 Codex 暂停开关：保留回收、验证与发布列车，不派发、不合并。
-    say "paused by $PAUSE_FILE: harvest and release train only, no dispatch or merge"
+    say "factory=$ZF_FACTORY_NAME paused by $PAUSE_FILE: harvest and release train only, no dispatch or merge"
     phase run_release_train
     views_mode=full # health scoring keeps the dashboard and anomaly rows current while paused (frozen 22 h from 2026-11-19 05:31Z)
   else

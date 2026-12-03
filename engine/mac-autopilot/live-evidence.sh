@@ -10,6 +10,7 @@ live_evidence_scan() {
   [[ "$CHECK_ONLY" != 1 ]] || args+=(--check-only)
   if ! report="$(python3 "$checker" "${args[@]}" 2>&1)"; then
     if [[ "$CHECK_ONLY" == 1 ]]; then printf '%s\n' "$report" >&2
+    elif declare -F scheduler_log_append >/dev/null; then scheduler_log_append "$LOG" "[$stamp] live-evidence scan failed: $report"
     else printf '[%s] live-evidence scan failed: %s\n' "$stamp" "$report" >> "$LOG"; fi
     return 0
   fi
@@ -23,7 +24,8 @@ live_evidence_scan() {
   if [[ "$CHECK_ONLY" == 1 ]]; then
     add_event info "$scan_line" "$scan_line" "$scan_line"
   else
-    printf '[%s] %s\n' "$stamp" "$scan_line" >> "$LOG"
+    if declare -F scheduler_log_append >/dev/null; then scheduler_log_append "$LOG" "[$stamp] $scan_line"
+    else printf '[%s] %s\n' "$stamp" "$scan_line" >> "$LOG"; fi
   fi
   while IFS= read -r row; do
     [[ -n "$row" ]] || continue
