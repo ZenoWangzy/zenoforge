@@ -2039,6 +2039,10 @@ GH_FILES_RESPONSE='[{"filename":"engine/lib.sh"},{"filename":"engine/new-name.ts
 [[ "$(classify_lane 81)" == pr ]] || fail 'renamed product path was classified as direct-main'
 GH_FILES_RESPONSE='[{"filename":"packages/example/src/a.ts"},{"filename":"engine/lib.sh"}]'
 [[ "$(classify_lane 81)" == pr ]] || fail 'product PR classified as direct-main'
+GH_FILES_RESPONSE='not-json'
+if classify_lane 82 >/dev/null 2>&1; then fail 'unreadable PR files were accepted during classification'; fi
+GH_FILES_RESPONSE='[]'
+[[ "$(classify_lane 83)" == pr ]] || fail 'an empty readable PR file list did not use the PR lane'
 # 策略变了，之前记成 pr 的单元重分一次；同一策略下不重复查 GitHub
 GH_FILES_RESPONSE='[{"filename":"engine/lib.sh"}]'
 units '{"units":[{"id":"pr-84","pr":84,"stage":"ready-to-merge","lane":"pr","lane_policy":"old-policy","history":[]}]}'

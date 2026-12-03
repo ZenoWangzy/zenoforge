@@ -35,7 +35,7 @@ migrate_direct_main_units_to_pr() {
       [[ "$pr" == - || "$stage" != landing ]] || next=ready-to-merge
       approved="$(unit_field "$id" '.approved_sha // empty')"
       reviewed="$(unit_field "$id" '.reviewed_pr_head // empty')"
-      if [[ "$pr" != - && "$next" == ready-to-merge && "$approved" =~ $SHA_RE && "$reviewed" != "$approved" ]]; then
+      if [[ "$pr" != - && "$next" == ready-to-merge && "$approved" =~ $SHA_RE && "$reviewed" =~ $SHA_RE && "$reviewed" != "$approved" ]]; then
         set_unit "$id" "$(hist delivery-lane-migrated 'direct-main retired; stale approval must be reviewed on the PR head') | .lane=\"pr\" | .lane_policy=$(js "$policy") | .stage=$(js "$next") | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null" || return 1
       else
         set_unit "$id" "$(hist delivery-lane-migrated 'direct-main retired; routing through PR') | .lane=\"pr\" | .lane_policy=$(js "$policy") | .stage=$(js "$next")$( [[ "$pr" == - ]] && printf ' | .legacy_direct_main=true' )" || return 1

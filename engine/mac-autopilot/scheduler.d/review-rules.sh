@@ -544,6 +544,19 @@ tick_pr_mergeable() { # Missing mergeability and PRs outside the census use the 
   printf '%s\n' "$state"
 }
 classify_lane() {
+  local files head
+  if declare -F scheduler_scope_lib >/dev/null 2>&1; then
+    scheduler_scope_lib gh-key-cache || return 1
+  elif ! declare -F gh_pr_files_cached >/dev/null 2>&1; then
+    source "${SCHEDULER_SCOPE_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../lib.d" && pwd -P)}/gh-key-cache.sh" || return 1
+  fi
+  if declare -F gh_pr_files_cached >/dev/null 2>&1 && declare -F tick_pr_head >/dev/null 2>&1; then
+    head="$(tick_pr_head "$1")" || return 1
+    files="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$1" "$head" 2>/dev/null)" || return 1
+  else
+    files="$(gh api --paginate "repos/{owner}/{repo}/pulls/$1/files?per_page=100" 2>/dev/null)" || return 1
+  fi
+  jqf -e 'type == "array" and all(.[]; (.filename | type) == "string")' <<<"$files" >/dev/null || return 1
   printf '%s\n' pr
 }
 lane_policy_blob() { git -C "$ROOT" rev-parse "HEAD:${POLICY_SCRIPT#"$ROOT"/}" 2>/dev/null || echo unknown; }

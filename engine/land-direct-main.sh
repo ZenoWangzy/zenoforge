@@ -1517,10 +1517,6 @@ if [[ -n "$reconcile_pr" ]]; then
   fi
 fi
 
-# Direct-main landings serialise on the main ref itself: the push of HEAD:main is the compare-and-swap.
-# Git rejects a non-fast-forward, so a landing that lost the race fetches, rebases onto the winner,
-# recomputes the metadata that depended on the main it saw and pushes again.
-# No host-wide lock is taken; a killed landing leaves nothing for the next one to wait on.
 tested_base=""
 land_retry_count=0
 land_main_rebase_after_advance() {
@@ -1629,5 +1625,8 @@ if [[ "$preflight_only" == 1 ]]; then
   exit 0
 fi
 
+land_git_fetch_main || exit $?
+latest_main="$(git rev-parse origin/main)"
+[[ "$latest_main" == "$tested_base" ]] || land_main_rebase_after_advance "$latest_main" || exit $?
 echo 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' >&2
 exit 2

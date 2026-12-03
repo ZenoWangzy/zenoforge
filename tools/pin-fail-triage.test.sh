@@ -320,7 +320,9 @@ git -C "$engine" push -q origin HEAD:main
 h=$(git -C "$engine" rev-parse HEAD)
 run_triage
 alert_has PIN-FAIL-AUTO-REVERT || fail 'merge culprit was not reverted'
-! git -C "$bare" cat-file -e main:feature 2>/dev/null || fail 'merge was not reverted against first parent'
+head_is "$h" || fail 'merge culprit was reverted directly on main'
+! git -C "$bare" cat-file -e "$(revert_ref):feature" 2>/dev/null || fail 'merge was not reverted against first parent'
+revert_pr_is_open || fail 'merge culprit revert PR was not opened against main'
 
 case_dir stop
 h=$(put base bad 'break pin')

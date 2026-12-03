@@ -617,7 +617,7 @@ revert_date=$(git -C "$bare" show -s --format=%cs "$revert_sha")
 mkdir -p "$suite_fixture/candidate-without-retirement/engine"
 legacy_rc=0
 legacy_out=$(python3 -I "$here/../engine/publish-preflight/suite-set-check.py" \
-  "$suite_fixture/base" "$suite_fixture/candidate-without-retirement" "$bare" main 2>&1) || legacy_rc=$?
+  "$suite_fixture/base" "$suite_fixture/candidate-without-retirement" "$bare" "$revert_target" 2>&1) || legacy_rc=$?
 echo "$legacy_out"
 out=$legacy_out
 check "(aa) no-retirement control reproduces the old suite-set failure" test "$legacy_rc" -eq 1
@@ -628,7 +628,7 @@ git -C "$bare" show "$revert_target:engine/publish-preflight/retired-suites.txt"
   || : >"$suite_fixture/candidate/engine/publish-preflight/retired-suites.txt"
 suite_rc=0
 suite_out=$(python3 -I "$here/../engine/publish-preflight/suite-set-check.py" \
-  "$suite_fixture/base" "$suite_fixture/candidate" "$bare" main 2>&1) || suite_rc=$?
+  "$suite_fixture/base" "$suite_fixture/candidate" "$bare" "$revert_target" 2>&1) || suite_rc=$?
 echo "$suite_out"
 out=$suite_out
 check "(aa) suite-set-check passes after the automatic revert" test "$suite_rc" -eq 0

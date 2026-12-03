@@ -142,6 +142,7 @@ dispatch_pending false >/dev/null
   && "$captured_prompt" == *'不 push main'* && "$captured_prompt" == *'PR CI'* ]] \
   || { echo 'not ok - legacy direct-main implementation did not dispatch through the PR lane' >&2; exit 1; }
 jq -n '{units:[{id:"issue-prompt-repair",issue:902,pr:902,review_report:"review-902.md",branch:"agent/issue-prompt-repair",stage:"repair-pending",lane:"direct-main",title:"prompt fixture",history:[{stage:"review-request-changes"}]}]}' > "$UNITS"
+if [[ -e "$A/.direct-main-lanes-migrated" ]]; then mv -- "$A/.direct-main-lanes-migrated" "$A/.direct-main-lanes-migrated.previous"; fi
 dispatch_pending false >/dev/null
 [[ "$captured_type" == repair && -z "$captured_head" && "$(jq -r '.units[0].lane' "$UNITS")" == pr \
   && "$captured_prompt" == *'git push -u origin agent/issue-prompt-repair'* && "$captured_prompt" == *'PR CI'* ]] \
@@ -249,6 +250,7 @@ for missing_head_work in implement repair; do
       ;;
   esac
   captured_type=''; captured_head='missing-dispatch'
+  if [[ -e "$A/.direct-main-lanes-migrated" ]]; then mv -- "$A/.direct-main-lanes-migrated" "$A/.direct-main-lanes-migrated.previous"; fi
   dispatch_pending false >/dev/null
   [[ "$captured_type" == "$missing_head_work" && -z "$captured_head" \
     && "$(jq -r '.units[0].stage' "$UNITS")" == review-pending ]] \
