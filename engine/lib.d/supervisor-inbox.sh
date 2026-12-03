@@ -49,6 +49,22 @@ supervisor_wake_ledger_append() {
 }
 
 
+supervisor_alert_event_prune() {
+  (($# == 1)) || return 2
+  local day="$1" retain_day event_file event_day
+  retain_day="$(date -u -d "$day 30 days ago" +%Y-%m-%d)" || return 1
+  for event_file in "$AGENT_HOME"/logs/supervisor-alerts-*.jsonl; do
+    [[ -f "$event_file" ]] || continue
+    [[ "$event_file" =~ /supervisor-alerts-([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl$ ]] || continue
+    event_day="${BASH_REMATCH[1]}"
+    [[ "$event_day" < "$retain_day" ]] || continue
+    if ! unlink "$event_file" 2>/dev/null; then
+      [[ ! -e "$event_file" && ! -L "$event_file" ]] || return 1
+    fi
+  done
+}
+
+
 supervisor_inbox_append() {
   (($# == 2 || $# == 3)) || return 2
   local kind="$1" text="$2" inbox_file="${3:-$AGENT_HOME/supervisor-inbox}"
@@ -71,6 +87,7 @@ supervisor_inbox_append() {
   mkdir -p "${inbox_file%/*}" || return 1
   event_file="$AGENT_HOME/logs/supervisor-alerts-$day.jsonl"
   if [ "$budget" -eq 0 ]; then
+    supervisor_alert_event_prune "$day" || return 1
     # ponytail: one append-only write per report-only candidate; add a lock if rows become multi-write.
     printf '{"at":"%s","kind":"%s","targets":[],"state":"","decision":"report-only"}\n' \
       "$at" "$kind" >> "$event_file"
@@ -107,6 +124,7 @@ supervisor_inbox_append() {
   [[ "$inbox_file" == "$AGENT_HOME/supervisor-inbox" ]] || inbox_lock="$inbox_file.lock"
   exec {lock_fd}>>"$inbox_lock" || return 1
   flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+  supervisor_alert_event_prune "$day" || { flock -u "$lock_fd"; exec {lock_fd}>&-; return 1; }
   for stale_seen_file in "$AGENT_HOME"/logs/supervisor-alert-seen-*.tsv; do
     [[ -f "$stale_seen_file" && "$stale_seen_file" != "$seen_file" ]] || continue
     unlink "$stale_seen_file" || { flock -u "$lock_fd"; exec {lock_fd}>&-; return 1; }
