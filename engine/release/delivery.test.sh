@@ -31,7 +31,11 @@ SSH_SECOND_RC=0
 run_list='[]'
 gh() {
   [[ "$1" == api ]] || fail "unexpected GitHub call: $*"
-  printf '[{"workflow_runs":%s}]\n' "$run_list"
+  if [[ " $* " == *' --slurp '* ]]; then
+    printf '[{"workflow_runs":%s}]\n' "$(jq -c '[.[] | {status, id:.databaseId, created_at:.createdAt, triggering_actor:.actor}]' <<< "$run_list")"
+  else
+    printf '%s\n' "$run_list"
+  fi
 }
 ssh() {
   REMOTE_CALLS=$((REMOTE_CALLS + 1))

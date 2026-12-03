@@ -157,7 +157,11 @@ gh() {
   case "$1" in
     api)
       if [[ " $* " == *' --slurp '* ]]; then
-        if [[ -n "${mock_active_pages:-}" ]]; then printf '%s\n' "$mock_active_pages"; else printf '[{"workflow_runs":%s}]\n' "$run_list"; fi
+        if [[ -n "${mock_active_pages:-}" ]]; then
+          printf '%s\n' "$mock_active_pages"
+        else
+          printf '[{"workflow_runs":%s}]\n' "$(jq -c '[.[] | {status, id:.databaseId, created_at:.createdAt, triggering_actor:.actor}]' <<< "$run_list")"
+        fi
       else
         printf '%s\n' "$run_list"
       fi

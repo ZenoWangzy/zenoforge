@@ -23,7 +23,11 @@ cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$1" == api ]] || exit 64
-printf '[{"workflow_runs":%s}]\n' "$RELEASE_RUNS"
+if [[ " $* " == *' --slurp '* ]]; then
+  printf '[{"workflow_runs":%s}]\n' "$(jq -c '[.[] | {status, id:.databaseId, created_at:.createdAt, triggering_actor:.actor}]' <<< "$RELEASE_RUNS")"
+else
+  printf '%s\n' "$RELEASE_RUNS"
+fi
 GH
 chmod +x "$tmp/bin/gh"
 printf '%s\n' '{"teammate_pr_authors":["alice"]}' > "$tmp/home/agent/state/hand-priority.json"
