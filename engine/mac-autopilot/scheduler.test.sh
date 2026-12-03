@@ -13,6 +13,7 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd "$script_dir/../.." && pwd -P)"
 scheduler="$script_dir/scheduler.sh"
 merge_lane="$script_dir/scheduler.d/merge-lane.sh"
+merge_lane_external="$script_dir/scheduler.d/merge-lane-external.sh"
 worker_command="$script_dir/scheduler.d/worker-command.sh"
 worker_harvest="$script_dir/scheduler.d/harvest-workers.sh"
 harvest_collect="$script_dir/scheduler.d/harvest-collect.sh"
@@ -42,7 +43,7 @@ if grep -nF "$unsafe_update_pattern" "$scheduler"; then
   echo 'not ok - scheduler.test.sh: jq select update can delete unmatched units' >&2
   exit 1
 fi
-grep -Fq 'land_merge_pr "$pr" "$approved"' "$merge_lane" || { echo 'scheduler.test.sh: merge lane bypasses shared landing admission' >&2; exit 1; }; ! grep -Fq 'gh pr merge "$pr" --squash' "$merge_lane" || { echo 'scheduler.test.sh: merge lane bypasses shared landing admission' >&2; exit 1; }
+grep -Fq 'land_merge_pr "$pr" "$approved"' "$merge_lane_external" || { echo 'scheduler.test.sh: merge lane bypasses shared landing admission' >&2; exit 1; }; ! grep -Fq 'gh pr merge "$pr" --squash' "$merge_lane" "$merge_lane_external" || { echo 'scheduler.test.sh: merge lane bypasses shared landing admission' >&2; exit 1; }
 grep -Fq 'resume "$session_id" -m "$model"' "$worker_command"
 grep -Fq 'focus_mode' "$scheduler"
 grep -Fq 'session id: ' "$harvest_collect"
@@ -1024,8 +1025,14 @@ tick_git() {
     -c) shift 2; tick_git "$@" ;;
     ls-remote)
       [[ "$*" != *--heads* ]] || return 0
-      if [[ "${!#}" == refs/pull/*/head && -f "$TF/fetched-head" ]]; then
-        printf '%s\t%s\n' "$(cat "$TF/fetched-head")" "${!#}"
+      local ref="${!#}" pr="${!#}"
+      if [[ "$ref" == refs/pull/*/head ]]; then
+        pr="${pr#refs/pull/}"
+        if [[ -f "$TF/fetched-head" ]]; then
+          printf '%s\t%s\n' "$(cat "$TF/fetched-head")" "$ref"
+        else
+          printf '%s\t%s\n' "$(tick_gh pr view "${pr%/head}" --json headRefOid --jq .headRefOid)" "$ref"
+        fi
       else
         printf '%s\trefs/heads/main\n' "$(cat "$TF/main-sha")"
       fi ;;
