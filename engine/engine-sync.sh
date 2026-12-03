@@ -259,6 +259,7 @@ engine_eval_gate_start() { # version dir, sha, tree, stages, baseline, label, se
 engine_eval_on_pin() { # new version dir/id, live engine dir/id, live ref, new ref, previously-live flag
   # → 0 = the flip may proceed, 1 = hold it (gate pending, rejected or timed out)
   local new_dir="$1" new_id="$2" live_dir="$3" live_id="$4" live_ref="$5" new_ref="$6" previously_live="$7"
+  engine_versions="${new_dir%/*}"
   if [[ "$(engine_eval_config enabled true)" != true ]]; then
     engine_eval_log "EVAL-SKIP engine $new_id: engine.eval_on_pin disabled"
     return 0
