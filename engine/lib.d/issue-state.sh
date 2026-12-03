@@ -1,4 +1,5 @@
 _AGENT_LIB_DIR="${_AGENT_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}" # a module sourced without lib.sh (land snapshot) still finds the lib dir
+source "$_AGENT_LIB_DIR/lib.d/efficiency-metrics.sh"
 
 # 2026-09-15 00:14:51 PDT, zf-triage-1203.service: the two labels above
 # were added to ALL_STATE_LABELS by the advisor-leg commit, so EVERY triage
@@ -113,28 +114,6 @@ ticket_stage_is_label() {
     [ "$candidate" = "$label" ] && return 0
   done
   return 1
-}
-
-
-efficiency_metrics_append_rows() {
-  local rows="${1:-}" first month file lock_fd row status=0 repo="${REPO:-${ZF_REPO:-}}"
-  [ -n "$rows" ] || return 0; rows="$(jq -ce --arg repo "$repo" 'if (.repo | type == "string" and length > 0) then . elif $repo != "" then .repo = $repo else error("efficiency event requires repo") end' <<< "$rows")" || return 1
-  first="${rows%%$'\n'*}"
-  month="$(jq -r '.ts[0:7] // empty' <<< "$first" 2>/dev/null)" || return 1
-  [[ "$month" =~ ^[0-9]{4}-[0-9]{2}$ ]] || return 1
-  mkdir -p -- "$AGENT_HOME/metrics" || return 1
-  chmod 700 -- "$AGENT_HOME/metrics" || return 1
-  file="$AGENT_HOME/metrics/efficiency-$month.jsonl"
-  exec {lock_fd}>>"$file.lock" || return 1
-  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
-  while IFS= read -r row; do
-    [ -n "$row" ] || continue
-    printf '%s\n' "$row" >> "$file" || { status=1; break; }
-  done <<< "$rows"
-  [ ! -f "$file" ] || chmod 600 -- "$file" || status=1
-  flock -u "$lock_fd" || true
-  exec {lock_fd}>&-
-  return "$status"
 }
 
 
