@@ -687,5 +687,20 @@ check "(aj) records no culprit after both dispatches are cancelled" alert_has MA
 check "(aj) removes the temporary ref after the cap" verdict_ref_absent "$middle"
 check "(aj) records the red decision after the cap" grep -Fxq "$latest" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
 
+case_dir ak
+g=$(put a.txt good green); middle=$(put middle.txt skipped "middle has no usable verdict"); latest=$(put latest.txt later "red descendant")
+runs "$g:completed:success:1" "$middle:completed:skipped:2" "$latest:completed:failure:3"
+failed_files 3 engine/latest.test.sh
+run
+check "(ak) dispatches a candidate with a completed but unusable run" dispatch_count_is "engine-tests zf-verdict/$middle" 1
+check "(ak) leaves the red head unchanged while waiting for its verdict" head_is "$latest"
+jq --arg sha "$middle" 'map(if .headSha == $sha then .status = "completed" | .conclusion = "success" else . end)' \
+  "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
+mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
+run
+check "(ak) uses the dispatched result to revert the later culprit" origin_file_absent latest.txt
+check "(ak) keeps the candidate with the completed replacement verdict" origin_file_is middle.txt skipped
+check "(ak) deletes the temporary ref after attribution" verdict_ref_absent "$middle"
+
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
