@@ -26,7 +26,9 @@ The target opts in with `.zenoforge/state/exploration.json`. Missing configurati
 }
 ```
 
-`driver.argv` is executed as an argv array from the target checkout. The engine supplies `ZF_EXPLORATION_RELEASE_SHA`, `ZF_EXPLORATION_FEATURE_ID`, `ZF_EXPLORATION_FEATURE_TITLE`, `ZF_EXPLORATION_ATTEMPT`, `ZF_EXPLORATION_RUN_ID`, `ZF_EXPLORATION_FRESH_SESSION`, `ZF_EXPLORATION_EVIDENCE_DIR`, `ZF_EXPLORATION_RESULT_FILE`, `ZF_EXPLORATION_MAX_TOKENS`, and `ZF_EXPLORATION_ALLOWED_EFFECTS`. Each feature entry in the map has an `id` and `title`; entries run in map order up to `max_features`.
+`driver.argv` is executed as an argv array from the target checkout. The engine supplies `ZF_EXPLORATION_RELEASE_SHA`, `ZF_EXPLORATION_FEATURE_ID`, `ZF_EXPLORATION_FEATURE_TITLE`, `ZF_EXPLORATION_ATTEMPT`, `ZF_EXPLORATION_RUN_ID`, `ZF_EXPLORATION_FRESH_SESSION`, `ZF_EXPLORATION_EVIDENCE_DIR`, `ZF_EXPLORATION_RESULT_FILE`, `ZF_EXPLORATION_MAX_TOKENS`, and `ZF_EXPLORATION_ALLOWED_EFFECTS`. Each feature entry in the map has an `id` and `title`; the runner selects up to `max_features` entries.
+
+Selection uses local result history to place never-attempted features first, then features whose latest attempt is oldest. Result-file modification times determine recency; ties and a map with no history keep map order. This ordering applies even when the whole map fits `max_features`, so subsequent releases advance to unvisited features after a wall or token budget stops a walk early. Results from `started` runs are ignored, and the selected order stays fixed throughout an active walk. With sufficient budgets, the walk attempts every selected feature once.
 
 When the host provides an executable `ZF_CDP_BROWSER_LEASE_SCRIPT`, the driver runs under the shared-browser lease.
 
