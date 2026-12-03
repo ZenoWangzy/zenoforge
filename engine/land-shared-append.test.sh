@@ -69,6 +69,25 @@ git -C "$repo" checkout -q topic
 main_edit reg.ts main-reg-2
 (cd "$repo" && land_rebase_record_shared_append main) || fail 'non-shared replay must succeed'
 [[ "$(wc -l < "$log")" == 2 ]] || fail 'up-to-date or non-shared rebase must not write a row'
+
+jq -cn --arg repo "$ZF_REPO" '
+  (now - 90000 | gmtime | strftime("%Y-%m-%dT%H:%M:%SZ")) as $old
+  | (now - 82800 | gmtime | strftime("%Y-%m-%dT%H:%M:%SZ")) as $recent
+  | [
+      {schema:"zf-shared-append-rebase/v1",when:$old,repo:$repo,actor:"fixture",base:"expired-seed",shared_files:["reg.ts"],conflict:true,conflict_files:["reg.ts"]},
+      {schema:"zf-shared-append-rebase/v1",when:$recent,repo:$repo,actor:"fixture",base:"recent-conflict",shared_files:["reg.ts"],conflict:true,conflict_files:["reg.ts"]}
+    ][]' > "$log"
+git -C "$repo" reset -q --hard main
+branch_edit reg.ts topic-retention
+main_edit other.ts main-retention
+(cd "$repo" && land_rebase_record_shared_append main) || fail 'retention replay must succeed'
+[[ "$(wc -l < "$log" | tr -d ' ')" == 2 ]] || fail 'recording a rebase must remove only expired telemetry rows'
+jq -s -e '
+  length == 2
+  and all(.[]; .base != "expired-seed")
+  and any(.[]; .base == "recent-conflict" and .conflict == true and .conflict_files == ["reg.ts"])
+  and any(.[]; .base != "recent-conflict" and .conflict == false and .shared_files == ["reg.ts"])
+' "$log" >/dev/null || fail 'retention must preserve recent conflict inputs and the new rebase row'
 # The startup sync rebases first and leaves nothing to replay later, so it must record too.
 grep -q 'land_rebase_record_shared_append "$land_main_base"' "$script_dir/land-direct-main-bootstrap.sh" || fail 'bootstrap startup sync does not record its rebase'
 echo 'land-shared-append.test.sh: ok'

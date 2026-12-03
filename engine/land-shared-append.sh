@@ -14,7 +14,7 @@ land_shared_append_range_files() { # base -> 落地范围与 shared-append 名�
     | split("\n") | [.[] | select(length > 0) | select(. as $x | any($sa[]; . == $x))]' 2>/dev/null || return 0
 }
 land_record_shared_append_rebase() { # base shared_files_json conflict_bool conflict_files_json
-  local when row
+  local when row log
   when="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 0
   row="$(jq -cn --arg when "$when" --arg repo "${ZF_REPO:-example-maintainer/example-repo}" \
       --arg actor "${ZF_AGENT_NAME:-direct-main}" --arg base "$1" \
@@ -22,7 +22,22 @@ land_record_shared_append_rebase() { # base shared_files_json conflict_bool conf
     {schema: "zf-shared-append-rebase/v1", when: $when, repo: $repo, actor: $actor, base: $base,
      shared_files: $files, conflict: $conflict, conflict_files: $cfiles}')" || return 0
   mkdir -p -- "$agent_home/logs" 2>/dev/null || return 0
-  printf '%s\n' "$row" >> "$agent_home/logs/shared-append-rebases.jsonl" 2>/dev/null || return 0
+  log="$agent_home/logs/shared-append-rebases.jsonl"
+  (
+    local tmp
+    exec 9>"$log.lock" || exit 0
+    flock -x 9 || exit 0
+    tmp="$(mktemp "$log.XXXXXX")" || exit 0
+    trap 'rm -- "$tmp"' EXIT
+    if [[ -f "$log" ]]; then
+      jq -c 'select(((try (.when | fromdateiso8601) catch 0) as $at | $at >= (now - 86400) and $at <= now))' \
+        "$log" > "$tmp" 2>/dev/null || exit 0
+    fi
+    printf '%s\n' "$row" >> "$tmp" || exit 0
+    mv -f -- "$tmp" "$log" 2>/dev/null || exit 0
+    trap - EXIT
+  ) 2>/dev/null || true
+  return 0
 }
 land_rebase_record_shared_append() { # base；rebase 本体失败照旧向上返回，rebase 停在冲突态时可见未合并路径
   local base="$1" files cfiles='[]'
