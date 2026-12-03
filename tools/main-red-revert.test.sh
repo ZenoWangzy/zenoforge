@@ -11,6 +11,7 @@ mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 if [[ "$1" == api ]]; then
+  [[ "${COMMIT_AUTHOR_API_FAIL:-0}" != 1 ]] || exit 1
   case "$2" in
     repos/*/commits/*/pulls) exit 0 ;;
     repos/*/commits/*) printf '%s\n' "$COMMIT_AUTHOR_LOGIN"; exit 0 ;;
@@ -95,7 +96,7 @@ case_dir() { # <name>: fresh bare origin and a clone to run the script in
   mkdir -p "$d/logs"
   bare=$d/origin.git work=$d/work
   export RUNS_JSON=$d/runs.json RUN_LOGS=$d/logs RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
-  export HAND_PRIORITY_STATE=$d/hand-priority.json COMMIT_AUTHOR_LOGIN=factory-bot
+  export HAND_PRIORITY_STATE=$d/hand-priority.json COMMIT_AUTHOR_LOGIN=factory-bot COMMIT_AUTHOR_API_FAIL=0
   jq '.teammate_pr_authors=["teammate-a"]' "$here/../engine/state/hand-priority.json" >"$HAND_PRIORITY_STATE"
   : >"$RERUN_LOG"
   printf '[]\n' >"$ISSUES_JSON"
@@ -682,6 +683,17 @@ run
 check "(ak) reverts a factory-authored culprit" origin_file_is a.txt good
 check "(ak) reports the current automatic revert" alert_has MAIN-CI-AUTO-REVERT
 check "(ak) does not file a teammate issue" issue_count_is 0
+
+case_dir al
+g=$(put a.txt good green); failed=$(put a.txt bad "factory break")
+runs "$g:completed:success:1" "$failed:completed:failure:2"
+COMMIT_AUTHOR_API_FAIL=1
+run
+check "(al) keeps main unchanged while author lookup is unavailable" head_is "$failed"
+check "(al) leaves the red commit undecided while author lookup is unavailable" not_decided "$failed"
+COMMIT_AUTHOR_API_FAIL=0
+run
+check "(al) retries author lookup and reverts the factory culprit" origin_file_is a.txt good
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"

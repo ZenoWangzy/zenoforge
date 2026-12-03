@@ -373,13 +373,11 @@ if grep -Fq -e "Revert \"$subject\"" -e "$culprit" <<<"$later"; then
 fi
 if [[ -z $pin_culprit ]]; then
   if ! culprit_author=$(gh api "repos/$repo/commits/$culprit" --jq '.author.login // empty'); then
-    alert MAIN-RED-NO-CULPRIT "could not read the GitHub author for culprit ${culprit:0:7}"
-    decided
+    echo "main-red-revert: waiting for GitHub author lookup for culprit ${culprit:0:7}"
     exit 0
   fi
   if [[ -z $culprit_author ]]; then
-    alert MAIN-RED-NO-CULPRIT "culprit ${culprit:0:7} has no GitHub author identity; not reverted"
-    decided
+    echo "main-red-revert: waiting for GitHub author identity for culprit ${culprit:0:7}"
     exit 0
   fi
   repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -391,8 +389,7 @@ if [[ -z $pin_culprit ]]; then
   fi
   if [[ ! -r $priority_file ]] || ! jq -e 'type == "object" and (.teammate_pr_authors | type == "array") and all(.teammate_pr_authors[]; type == "string")' \
     "$priority_file" >/dev/null 2>&1; then
-    alert MAIN-RED-NO-CULPRIT "teammate author policy is unavailable for culprit ${culprit:0:7}"
-    decided
+    echo "main-red-revert: waiting for teammate author policy for culprit ${culprit:0:7}"
     exit 0
   fi
   if jq -e --arg author "$culprit_author" --arg owner "${repo%%/*}" '
