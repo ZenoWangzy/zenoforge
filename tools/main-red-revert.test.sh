@@ -52,8 +52,37 @@ if [[ "$1 $2" == "run rerun" ]]; then
   printf 'run rerun %s\n' "$3" >>"$RERUN_LOG"
   exit 0
 fi
-[[ "$1 $2" == "run list" ]] || { echo "fake gh: unexpected $*" >&2; exit 1; }
-cat "$RUNS_JSON"
+if [[ "$1 $2" == "workflow run" ]]; then
+  shift 2
+  workflow=$1
+  shift
+  ref=''
+  while (($#)); do
+    case $1 in
+      --ref) ref=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  printf '%s %s\n' "$workflow" "$ref" >>"$DISPATCH_LOG"
+  sha=${ref#zf-verdict/}
+  jq --arg sha "$sha" --arg ref "$ref" '. + [{headSha:$sha,headBranch:$ref,status:"queued",conclusion:null,databaseId:99,attempt:1,createdAt:"2026-12-03T00:00:00Z"}]' \
+    "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
+  mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
+  exit 0
+fi
+if [[ "$1 $2" == "run list" ]]; then
+  ref=''
+  while (($#)); do
+    case $1 in
+      --branch) ref=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  if [[ $ref == zf-verdict/* ]]; then cat "$VERDICT_RUNS_JSON"; else cat "$RUNS_JSON"; fi
+  exit 0
+fi
+echo "fake gh: unexpected $*" >&2
+exit 1
 GH
 chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"
@@ -67,8 +96,10 @@ case_dir() { # <name>: fresh bare origin and a clone to run the script in
   git -C "$d/work" checkout -q -B main
   mkdir -p "$d/logs"
   bare=$d/origin.git work=$d/work
-  export RUNS_JSON=$d/runs.json RUN_LOGS=$d/logs RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
+  export RUNS_JSON=$d/runs.json VERDICT_RUNS_JSON=$d/verdict-runs.json DISPATCH_LOG=$d/dispatch.log RUN_LOGS=$d/logs RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
   : >"$RERUN_LOG"
+  : >"$DISPATCH_LOG"
+  printf '[]\n' >"$VERDICT_RUNS_JSON"
   printf '[]\n' >"$ISSUES_JSON"
 }
 put() { # <file> <content> <subject> -> pushes one commit to origin main, prints its sha
@@ -136,6 +167,9 @@ not_decided() { [[ ! -f $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] || ! gr
 issue_count_is() { [[ $(jq 'length' "$ISSUES_JSON") -eq $1 ]]; }
 issue_has_label() { jq -e --arg label "$1" 'any(.[0].labels[]; . == $label)' "$ISSUES_JSON" >/dev/null; }
 issue_body_contains() { jq -e --arg expected "$1" 'any(.[]; .body | contains($expected))' "$ISSUES_JSON" >/dev/null; }
+dispatch_count_is() { [[ $(grep -Fxc "$1" "$DISPATCH_LOG" || true) -eq $2 ]]; }
+verdict_ref_exists() { git -C "$bare" show-ref --verify --quiet "refs/heads/zf-verdict/$1"; }
+verdict_ref_absent() { ! git -C "$bare" show-ref --verify --quiet "refs/heads/zf-verdict/$1"; }
 dry_left_nothing() { [[ ! -e $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] && no_alerts; }
 exit_is() { [[ $rc -eq $1 ]]; }
 no_output() { ! grep -q "$1" <<<"$out"; }
@@ -610,6 +644,27 @@ check "(ah) waits when newer paths may overlap but failed test paths are unavail
 check "(ah) reruns the cancelled newer run while failed paths are unavailable" rerun_count_is 3 1
 check "(ah) keeps main unchanged while failed test paths are unavailable" head_is "$newer"
 check "(ah) leaves the red SHA undecided without failed test paths" not_decided "$failed"
+
+case_dir ai
+g=$(put a.txt good green); middle=$(put middle.txt broken "middle without a verdict"); latest=$(put latest.txt later "red descendant")
+runs "$g:completed:success:1" "$latest:completed:failure:2"
+failed_files 2 engine/latest.test.sh
+run
+check "(ai) requests engine-tests for the missing middle candidate" dispatch_count_is "engine-tests zf-verdict/$middle" 1
+check "(ai) pushes the candidate SHA to its temporary ref" verdict_ref_exists "$middle"
+check "(ai) leaves main unchanged while the dispatched run is queued" head_is "$latest"
+check "(ai) leaves the red SHA undecided while waiting" not_decided "$latest"
+run
+check "(ai) waits for the queued verdict without dispatching twice" dispatch_count_is "engine-tests zf-verdict/$middle" 1
+jq --arg sha "$middle" 'map(if .headSha == $sha then .status = "completed" | .conclusion = "success" | .databaseId = 90 else . end)' \
+  "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
+mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
+run
+check "(ai) uses the dispatched success then reverts the later culprit" origin_file_absent latest.txt
+check "(ai) keeps the missing middle candidate" origin_file_is middle.txt broken
+check "(ai) revert subject names the culprit" subject_is 'Revert "red descendant"'
+check "(ai) deletes the temporary verdict ref" verdict_ref_absent "$middle"
+check "(ai) dispatches only once" dispatch_count_is "engine-tests zf-verdict/$middle" 1
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
