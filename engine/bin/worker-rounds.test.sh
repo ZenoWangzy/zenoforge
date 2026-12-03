@@ -11,7 +11,7 @@ cp "$script_dir/../config.sh" "$fixture/config.sh"
 mkdir -p "$fixture/lib.d"
 cp "$script_dir/../lib.d/model-policy.sh" "$script_dir/../lib.d/model-routing.sh" \
   "$script_dir/../lib.d/model-policy-restrictions.sh" "$fixture/lib.d/"
-cp "$script_dir/../model-policy.default.json" "$fixture/model-policy.default.json"
+jq '.forbidden |= map(select(. != "terra"))' "$script_dir/../model-policy.default.json" > "$fixture/model-policy.default.json"
 cat > "$fixture/bin/worker-remote.py" <<'PY'
 print('local')
 PY

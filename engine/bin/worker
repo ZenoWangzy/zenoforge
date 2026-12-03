@@ -81,18 +81,13 @@ worker_model_policy_config() {
   source "$B/../config.sh" >/dev/null 2>&1 || return 1
   printf '%s\n%s\n%s\n' "$ZF_ENGINE_DIR" "$ZF_CONFIG_ROOT" "$(zf_config_file model-policy.default.json 2>/dev/null || true)"
 }
-worker_model_policy_loaded=0
+mapfile -t worker_model_policy_paths < <(worker_model_policy_config)
+worker_model_policy_engine_dir=${worker_model_policy_paths[0]:-${ZF_ENGINE_DIR:-$B/..}}
+worker_model_policy_config_root=${worker_model_policy_paths[1]:-${ZF_CONFIG_ROOT:-}}
+MODEL_POLICY_DEFAULT=${MODEL_POLICY_DEFAULT:-${worker_model_policy_paths[2]:-$B/../model-policy.default.json}}
+MODEL_POLICY_FILE=${MODEL_POLICY_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/model-policy.json}
+source "$B/../lib.d/model-policy.sh"
 fallback_model_allowed() {
-  if (( ! worker_model_policy_loaded )); then
-    local -a worker_model_policy_paths=()
-    mapfile -t worker_model_policy_paths < <(worker_model_policy_config)
-    worker_model_policy_engine_dir=${worker_model_policy_paths[0]:-${ZF_ENGINE_DIR:-$B/..}}
-    worker_model_policy_config_root=${worker_model_policy_paths[1]:-${ZF_CONFIG_ROOT:-}}
-    MODEL_POLICY_DEFAULT=${MODEL_POLICY_DEFAULT:-${worker_model_policy_paths[2]:-$B/../model-policy.default.json}}
-    MODEL_POLICY_FILE=${MODEL_POLICY_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/model-policy.json}
-    source "$B/../lib.d/model-policy.sh" || return 1
-    worker_model_policy_loaded=1
-  fi
   ZF_ENGINE_DIR="$worker_model_policy_engine_dir" ZF_CONFIG_ROOT="$worker_model_policy_config_root" \
     MODEL_POLICY_DEFAULT="$MODEL_POLICY_DEFAULT" MODEL_POLICY_FILE="$MODEL_POLICY_FILE" \
     model_policy_model_allowed_for_role "$1" work
