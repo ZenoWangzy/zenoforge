@@ -5,7 +5,7 @@ test_root="$ZF_AGENT_TEST_ROOT"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 source "$SCRIPT_DIR/lib.sh"
-trap 'rm -rf -- "$test_root"' EXIT
+trap 'rm -rf -- "$test_env_root"' EXIT
 candidate_file="$test_root/main-red-candidates.json"
 printf '[]\n' > "$candidate_file"
 
