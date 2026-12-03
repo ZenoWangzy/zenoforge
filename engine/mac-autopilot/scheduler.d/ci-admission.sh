@@ -1,4 +1,4 @@
-source "$(dirname -- "${BASH_SOURCE[0]}")/ci-runner-priority.sh"
+declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/ci-runner-priority.sh"
 mark_product_paths() { # 就绪单元第一次见到时查一次 PR 文件，记 .product_paths（true/false）
   local id pr i files product updates='{}' query_timeout limit remote repo_path owner repo_name owner_json repo_json query raw
   local -a ids=() prs=()
@@ -152,7 +152,7 @@ slot_sync() { # id head gated next
 }
 
 ci_assign_wip() {
-  local wip k=0 id br head r st jobs n=0 started=0 gated_started=0 pre_id="" precheck_on gated gdraft ghead synced_pr cancelled_runs cancelled_runs_json sync_rc priority_rc deferred=0 stopped=0
+  local wip k=0 id br head r st jobs n=0 started=0 gated_started=0 pre_id="" precheck_on gated gdraft ghead synced_pr cancelled_runs cancelled_runs_json sync_rc priority_rc pending_teammate deferred=0 stopped=0
   local detail_started detail_elapsed
   local -a jobs_to_load=()
   SLOT_SYNC_SPENT=0
@@ -181,6 +181,7 @@ ci_assign_wip() {
   fi
   while IFS=$'\t' read -r id br head; do
     [[ -n "$id" ]] || continue
+    pending_teammate="$(ci_priority_unit_pending_teammate "$id")"; [[ -z "$pending_teammate" ]] || { say "CI-PRIORITY hold teammate_run=$pending_teammate factory_unit=$id"; continue; }
     if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(unit_field "$id" '.pr // empty')" "$(unit_field "$id" '.issue // empty')"; then continue; fi
     tick_prs_prime
     gated=0; gdraft=false
@@ -363,7 +364,7 @@ ci_cancel_stale_watch() {
 # first selected action authoritative for the rest of this pass.
 ci_admission() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run ci_admission "$@"; return $?; fi
   local CI_HOTFIX_BRANCHES
-  local detail_started detail_elapsed teammate_run
+  local detail_started detail_elapsed
   local -A CI_ADMISSION_CANCELLED=()
   tick_prs_prime
   detail_started=$SECONDS
@@ -372,10 +373,6 @@ ci_admission() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_a
   (( detail_elapsed < 2 )) || say "ci admission detail hotfix_classification=${detail_elapsed}s"
   if ! ci_runner_priority_sync; then
     say "CI-PRIORITY admission held: queued-run snapshot unavailable"
-    return 0
-  fi
-  if teammate_run="$(ci_priority_admission_teammate)"; then
-    say "CI-PRIORITY admission held teammate_run=$teammate_run"
     return 0
   fi
   detail_started=$SECONDS

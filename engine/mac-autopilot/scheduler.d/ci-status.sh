@@ -1,4 +1,4 @@
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/tick-census.sh"
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/tick-census.sh"; declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/ci-runner-priority.sh"
 ci_failed_steps() { # head -> failed step names of each failed run's listed attempt
   local run r attempt runs runs_json jobs
   runs_json="$(gh_run_list_cached --commit "$1")" && runs="$(jqf -r '.[] | select(.conclusion=="failure") | [(.databaseId|tostring),((.attempt // 1)|tostring)] | join(":")' <<<"$runs_json")" || return 1
@@ -430,6 +430,7 @@ gated_ready() { # id branch approved_head：批准的 head 占到名额（或属
     draft=true
   fi
   approved_status_on "$3" || gated_status "$3" success agent/ci-approved "approved by the reviewer" || return 0
+  ci_priority_gated_ready_hold "$1" "$3" && return 0
   ready_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   gh pr ready "$pr" >/dev/null 2>&1 || { tick_prs_changed; return 0; }
   tick_prs_set_draft "$pr" false
@@ -796,5 +797,4 @@ ci_pr_free_slots() { # → online PR-capable runners minus runners with a job al
     printf '0\n'
   fi
 }
-
 source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"

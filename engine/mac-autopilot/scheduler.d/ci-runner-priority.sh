@@ -39,7 +39,7 @@ ci_priority_run_author() {
 ci_priority_job_labels() {
   jqf -c --arg queued "$2" '[.[]
     | select(($queued != "true" or .status == "queued") and any(.labels[]?; ascii_downcase == "self-hosted"))
-    | .labels[]? | ascii_downcase] | unique' <<<"$1"
+    | [.labels[]? | ascii_downcase] | unique]' <<<"$1"
 }
 ci_priority_labels_intersect() {
   jqf -e --argjson left "$1" --argjson right "$2" '
@@ -50,10 +50,12 @@ ci_priority_labels_intersect() {
     def os($labels): [$labels[] | select(. == "linux" or . == "windows" or startswith("macos"))];
     def arch($labels): [$labels[] | select(. == "x64" or . == "x86" or . == "x86_64" or . == "amd64" or . == "arm64" or . == "aarch64")];
     def common($a; $b): any($a[]; . as $label | $b | index($label) != null);
-    (specific($left)) as $left_specific | (specific($right)) as $right_specific
-    | ((os($left) | length) == 0 or (os($right) | length) == 0 or common(os($left); os($right)))
-      and ((arch($left) | length) == 0 or (arch($right) | length) == 0 or common(arch($left); arch($right)))
-      and (($left_specific | length) == 0 or ($right_specific | length) == 0 or common($left_specific; $right_specific))
+    def compatible($a; $b):
+      (specific($a)) as $a_specific | (specific($b)) as $b_specific
+      | ((os($a) | length) == 0 or (os($b) | length) == 0 or common(os($a); os($b)))
+        and ((arch($a) | length) == 0 or (arch($b) | length) == 0 or common(arch($a); arch($b)))
+        and (($a_specific | length) == 0 or ($b_specific | length) == 0 or common($a_specific; $b_specific));
+    any($left[]; . as $a | any($right[]; compatible($a; .)))
   ' >/dev/null
 }
 ci_priority_teammate_for_labels() {
@@ -63,15 +65,6 @@ ci_priority_teammate_for_labels() {
     labels="$(jqf -c --arg run "$run" '[.[] | select(.run_id == $run)][0].labels // []' <<<"$CI_PRIORITY_QUEUE")" || return 1
     if ci_priority_labels_intersect "$1" "$labels"; then printf '%s\n' "$run"; return 0; fi
   done < <(jqf -r '.[].run_id' <<<"$CI_PRIORITY_QUEUE")
-  return 1
-}
-ci_priority_admission_teammate() {
-  local prefix="${ZF_CI_RUNNER_PREFIX-cihost-ci}" label labels teammate
-  for label in "$prefix" "$prefix-light" "$prefix-priority" "$prefix-testcontainers" "${CI_TARGET_SUITES_LANE:-}"; do
-    [[ -n "$label" ]] || continue
-    labels="$(jqf -cn --arg label "$label" '["self-hosted",$label]')" || return 1
-    if teammate="$(ci_priority_teammate_for_labels "$labels")"; then printf '%s\n' "$teammate"; return 0; fi
-  done
   return 1
 }
 ci_priority_pending_teammate() {
@@ -85,6 +78,37 @@ ci_priority_unit_pending_teammate() {
     first(.units[] | select(.id == $unit) | .ci_runner_yields[]?)
     | .teammate_run_id // empty
   ' "$UNITS"
+}
+ci_priority_gated_ready_teammate() {
+  local unit="$1" head="$2" pending runs run jobs labels prefix label teammate
+  pending="$(ci_priority_unit_pending_teammate "$unit")" || return 2
+  [[ -z "$pending" ]] || { printf '%s\n' "$pending"; return 0; }
+  [[ "$CI_PRIORITY_QUEUE_READY" == true ]] || ci_priority_queue_refresh || return 2
+  jqf -e 'length == 0' <<<"$CI_PRIORITY_AUTHORS" >/dev/null && return 1
+  runs="$(unfinished_runs)" || return 2
+  jqf -e 'type == "array"' <<<"$runs" >/dev/null || return 2
+  while IFS= read -r run; do
+    [[ -n "$run" ]] || continue
+    jobs="$(ci_jobs_data "$run")" || return 2
+    labels="$(ci_priority_job_labels "$jobs" false)" || return 2
+    jqf -e 'length > 0' <<<"$labels" >/dev/null || continue
+    if teammate="$(ci_priority_teammate_for_labels "$labels")"; then printf '%s\n' "$teammate"; return 0; fi
+  done < <(jqf -r --arg head "$head" '.[] | select(.headSha == $head) | .databaseId' <<<"$runs")
+  prefix="${ZF_CI_RUNNER_PREFIX-cihost-ci}"
+  for label in "$prefix" "$prefix-light" "$prefix-priority" "$prefix-testcontainers" "${CI_TARGET_SUITES_LANE:-}"; do
+    [[ -n "$label" ]] || continue
+    labels="$(jqf -cn --arg label "$label" '[["self-hosted",$label]]')" || return 2
+    if teammate="$(ci_priority_teammate_for_labels "$labels")"; then printf '%s\n' "$teammate"; return 0; fi
+  done
+  return 1
+}
+ci_priority_gated_ready_hold() {
+  local teammate rc=0
+  teammate="$(ci_priority_gated_ready_teammate "$1" "$2")" || rc=$?
+  if (( rc == 0 )); then say "CI-PRIORITY hold teammate_run=$teammate factory_unit=$1: readiness deferred"; return 0; fi
+  (( rc == 1 )) && return 1
+  say "CI-PRIORITY readiness deferred factory_unit=$1: runner label snapshot unavailable"
+  return 0
 }
 ci_priority_record_yield() {
   local entry run_json
@@ -117,7 +141,11 @@ ci_priority_resume_yields() {
     conclusion="$(jqf -r '.[1] // empty' <<<"$detail")"
     head="$(jqf -r '.[2] // empty' <<<"$detail")"
     if [[ "$resumed" == true ]]; then
-      ci_priority_clear_yield "$unit" "$run" || say "CI-PRIORITY state clear failed teammate_run=$teammate factory_run=$run"
+      if [[ "$status" == queued || "$status" == waiting || "$status" == pending ]]; then
+        say "CI-PRIORITY resume deferred teammate_run=$teammate factory_run=$run: factory retry remains queued"
+      else
+        ci_priority_clear_yield "$unit" "$run" || say "CI-PRIORITY state clear failed teammate_run=$teammate factory_run=$run"
+      fi
     elif [[ "$status" == completed && "$conclusion" == cancelled ]]; then
       if gh run rerun "$run" --failed >/dev/null 2>&1; then
         [[ "$head" =~ $SHA_RE ]] && gh_commit_check_runs_invalidate "$head"
@@ -127,7 +155,7 @@ ci_priority_resume_yields() {
       else
         say "CI-PRIORITY resume failed teammate_run=$teammate factory_run=$run"
       fi
-    elif [[ "$status" == queued ]]; then
+    elif [[ "$status" == queued || "$status" == waiting || "$status" == pending ]]; then
       say "CI-PRIORITY resume deferred teammate_run=$teammate factory_run=$run: cancellation still resolving"
     elif [[ "$status" == in_progress || "$status" == completed ]]; then
       ci_priority_clear_yield "$unit" "$run" || say "CI-PRIORITY state clear failed teammate_run=$teammate factory_run=$run"
