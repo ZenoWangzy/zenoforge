@@ -131,8 +131,8 @@ if [[ $mode == auth_turn_failed ]]; then
   printf '%s\n' '{"type":"turn.failed","error":{"code":"authentication_error","message":"Authentication failed: token expired (401)"}}' > "$d/events.jsonl"
   exit 1
 fi
-if [[ $mode == model_not_found || $mode == model_404 ]]; then
-  if [[ $mode == model_404 ]]; then printf '%s\n' "{\"type\":\"error\",\"status\":404,\"message\":\"Model ${CODEX_MODEL:-gpt-6-luna} not found\"}" > "$d/events.jsonl"; else printf '%s\n' '{"type":"turn.failed","error":{"code":"model_not_found","message":"The requested model is not supported"}}' > "$d/events.jsonl"; fi
+if [[ $mode == model_not_found || $mode == model_404 || $mode == model_404_turn_failed ]]; then
+  if [[ $mode == model_404 ]]; then printf '%s\n' "{\"type\":\"error\",\"status\":404,\"message\":\"Model ${CODEX_MODEL:-gpt-6-luna} not found\"}" > "$d/events.jsonl"; elif [[ $mode == model_404_turn_failed ]]; then printf '%s\n' "{\"type\":\"turn.failed\",\"status\":404,\"message\":\"Model ${CODEX_MODEL:-gpt-6-luna} not supported\"}" > "$d/events.jsonl"; else printf '%s\n' '{"type":"turn.failed","error":{"code":"model_not_found","message":"The requested model is not supported"}}' > "$d/events.jsonl"; fi
   exit 1
 fi
 [[ $mode == gated ]] && { sleep 7; mode=success; }   # queued at the capacity gate past the stall threshold

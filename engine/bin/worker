@@ -397,10 +397,13 @@ provider_model_not_found_event() {
       and (
         (($event.error.code? // $event.code? // "") | tostring | ascii_downcase) == "model_not_found"
         or (
-          ([$event.message?, $event.error.message?] | map(select(type == "string")) | join(" ") | ascii_downcase) as $message
-          | (([$event.status?, $event.status_code?, $event.error.status?, $event.error.status_code?, $event.code?, $event.error.code?]
-              | any(.[]; tostring | test("(^|[^0-9])404([^0-9]|$)"))) or ($message | test("(^|[^0-9])404([^0-9]|$)")))
-            and ($message | contains($model | ascii_downcase))
+          $event.type == "error"
+          and (
+            ([$event.message?, $event.error.message?] | map(select(type == "string")) | join(" ") | ascii_downcase) as $message
+            | (([$event.status?, $event.status_code?, $event.error.status?, $event.error.status_code?, $event.code?, $event.error.code?]
+                | any(.[]; tostring | test("(^|[^0-9])404([^0-9]|$)"))) or ($message | test("(^|[^0-9])404([^0-9]|$)")))
+              and ($message | contains($model | ascii_downcase))
+          )
         )
       )
     )

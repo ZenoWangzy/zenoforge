@@ -36,6 +36,9 @@ FAKE_RESULT_LUNA=unsupported run_case unsupported-text 0 success sequence 8 8 lu
 FAKE_RESULT_TERRA=model_404 run_case model-404-cache 0 success sequence 8 8 luna gpt-6.1-terra
 [[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'a provider 404 for the model did not fall back'
 assert_file_contains "${CASE_DIR%/*}/model-not-found.cache" 'gpt-6.1-terra'
+FAKE_RESULT_TERRA=model_404_turn_failed run_case model-404-turn-failed 0 success sequence 8 8 luna gpt-6.1-terra
+[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'a turn.failed 404 did not fall back'
+[[ ! -e ${CASE_DIR%/*}/model-not-found.cache ]] || fail 'a turn.failed 404 populated the model cache'
 
 FAKE_RESULT_LUNA=unsupported FAKE_RESULT_TERRA=unsupported \
   run_case all-unsupported 1 success sequence 8 8 luna gpt-6-luna
