@@ -9,6 +9,8 @@ FAKE_CAPACITY_MODEL=gpt-6-luna run_case capacity 0 success capacity 8 8 luna gpt
 grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z test-capacity gpt-6.1-terra rc=0$' "${CASE_DIR%/*}/rounds.log" || fail 'round log has wrong timestamp, key, model or rc'
 FAKE_RESULT_LUNA=capacity_running run_case capacity-running 0 success sequence 60 8 luna gpt-6-luna
 [[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra' && -f $CASE_DIR/capacity-terminated ]] || fail 'capacity error did not stop the running model'
+FAKE_RESULT_LUNA=capacity_slow_stop run_case capacity-slow-stop 0 success sequence 60 15 luna gpt-6-luna
+[[ -f $CASE_DIR/slow-stop-finished && ! -e $CASE_DIR/overlap ]] || fail 'next model started before the prior attempt stopped'
 
 run_case terra-capacity 0 success capacity 8 8 luna gpt-6.1-terra
 [[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6.1-sol' ]] || fail 'terra capacity did not switch to sol'

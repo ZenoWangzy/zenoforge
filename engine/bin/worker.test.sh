@@ -83,15 +83,14 @@ if [[ $backend == luna ]]; then
   printf '%s\n' "${CODEX_MODEL:-gpt-6-luna}" >> "$d/models"
   cat "$prompt" >> "$d/briefs"
   printf '%s\n' "${4:-}" >> "$d/schemas"
+  if [[ ${CODEX_MODEL:-} == gpt-6.1-terra && -f $d/slow-stop-started && ! -f $d/slow-stop-finished ]]; then touch "$d/overlap"; fi
 fi
 if [[ $mode == capacity && ${CODEX_MODEL:-gpt-6-luna} != "${FAKE_CAPACITY_MODEL:-gpt-6.1-terra}" ]]; then mode=success; fi
 if [[ $mode == capacity_fatal ]]; then
   if [[ ${CODEX_MODEL:-gpt-6-luna} == gpt-6.1-terra ]]; then mode=capacity_always; else mode=fatal; fi
 fi
-if [[ $mode == sequence ]]; then
-  case ${CODEX_MODEL:-gpt-6-luna} in gpt-6-luna) mode=${FAKE_RESULT_LUNA:-success} ;;
-    gpt-6.1-terra) mode=${FAKE_RESULT_TERRA:-success} ;; gpt-6.1-sol) mode=${FAKE_RESULT_SOL:-success} ;; esac
-fi
+if [[ $mode == sequence ]]; then case ${CODEX_MODEL:-gpt-6-luna} in gpt-6-luna) mode=${FAKE_RESULT_LUNA:-success} ;;
+  gpt-6.1-terra) mode=${FAKE_RESULT_TERRA:-success} ;; gpt-6.1-sol) mode=${FAKE_RESULT_SOL:-success} ;; esac; fi
 if [[ $mode == capacity_once ]]; then if [[ -f $d/attempted-${CODEX_MODEL} ]]; then mode=success; else touch "$d/attempted-${CODEX_MODEL}"; mode=capacity_always; fi; fi
 if [[ $mode == builtin_info ]]; then
   printf 'ZCode Built-in missing\n' >> "$d/stderr.log"
@@ -162,6 +161,7 @@ case "$mode" in
     printf '%s\n' '{"error":{"code":"overloaded_error","message":"server overloaded"}}' > "$d/events.jsonl"; exit 1
     ;;
   capacity_running) trap 'touch "$d/capacity-terminated"; exit 143' TERM; printf '%s\n' '{"type":"error","message":"Selected model is at capacity"}' > "$d/events.jsonl"; while :; do sleep 0.1; done ;;
+  capacity_slow_stop) trap 'sleep 2; touch "$d/slow-stop-finished"; exit 143' TERM; touch "$d/slow-stop-started"; printf '%s\n' '{"type":"error","message":"Selected model is at capacity"}' > "$d/events.jsonl"; while :; do sleep 0.1; done ;;
   hang|builtin_noise)
     : > "$d/events.jsonl"
     printf 'partial from %s\n' "$backend" > "$cwd/.partial-from-$backend"
