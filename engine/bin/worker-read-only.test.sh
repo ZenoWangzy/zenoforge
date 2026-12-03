@@ -4,7 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 bin="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 root="$test_env_root/worker-read-only"
-mkdir -p "$root/bin" "$root/worktree" "$root/other-worktree" "$root/reports" "$root/home/.zenoforge/briefs"
+mkdir -p "$root/bin" "$root/worktree" "$root/other-worktree" "$root/non-git-cwd" "$root/reports" "$root/home/.zenoforge/briefs"
 git -C "$root/worktree" init -q
 git -C "$root/worktree" remote add origin https://github.com/ZenoWangzy/zenoforge.git
 git -C "$root/other-worktree" init -q
@@ -103,7 +103,7 @@ BRIEF
     WORKER_STALL_SECONDS=20 WORKER_HEALTH_INTERVAL_SECONDS=0.1 ZCODE_BIN="$root/bin/zcode" \
     TEST_WORKTREE="$root/worktree" TEST_OTHER_WORKTREE="$root/other-worktree" \
     TEST_REPORT="$report" TEST_OUTSIDE="$root/outside" \
-    bash "$bin/worker" "read-only-$backend" "$root/worktree" "$brief" || status=$?
+    bash "$bin/worker" "read-only-$backend" "$root/non-git-cwd" "$brief" || status=$?
   if (( status )); then
     printf '%s worker returned %s\n' "$backend" "$status" >&2
     cat "$root/scratch/luna/read-only-$backend/stderr.log" >&2 2>/dev/null || :
@@ -113,7 +113,18 @@ BRIEF
   [[ $(cat "$root/worktree/seed") == original && $(cat "$root/other-worktree/seed") == original ]]
   [[ ! -e "$root/outside" ]]
   [[ $(cat "$report") == 'agent ran' ]]
+  grep -Fq 'ROI skipped; reason=read-only brief' "$root/scratch/luna/read-only-$backend/placement.log"
 done
+startup_brief="$root/home/.zenoforge/briefs/startup-failure.md"
+printf '%s\n' 'Issue: #42' > "$startup_brief"
+status=0
+env HOME="$root/home" AGENT_HOME="$root/agent-home" PATH="$root/bin:$PATH" \
+  WORKER_SCRATCH_ROOT="$root/startup-scratch" WORKER_BACKEND=luna ZF_WORKER_HOST=local \
+  ZF_WORKER_REMOTE_INNER=1 \
+  bash "$bin/worker" startup-no-origin "$root/non-git-cwd" "$startup_brief" \
+  > "$root/startup-no-origin.stdout" 2> "$root/startup-no-origin.stderr" || status=$?
+[[ $status == 1 ]] || { printf 'worker without an origin returned %s\n' "$status" >&2; exit 1; }
+grep -Fqx 'worker: cannot start without a pending ROI event' "$root/startup-scratch/luna/startup-no-origin/startup-error.log"
 status=0
 timeout 10 env HOME="$root/home" AGENT_HOME="$root/agent-home" PATH="$root/bin:$PATH" \
   WORKER_SCRATCH_ROOT="$root/worktree/scratch" WORKER_BACKEND=luna ZF_WORKER_HOST=local \
