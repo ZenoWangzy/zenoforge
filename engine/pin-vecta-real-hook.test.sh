@@ -27,10 +27,11 @@ git init -q -b main "$engine_repo"
 git -C "$engine_repo" config user.name fixture
 git -C "$engine_repo" config user.email fixture@example.invalid
 printf '#!/usr/bin/env bash\nexit 97\n' > "$engine_repo/engine/engine-sync.sh"
+cp "$repo_root/engine/config.sh" "$engine_repo/engine/"
 git -C "$engine_repo" add .
 git -C "$engine_repo" commit -qm old
 old_engine=$(git -C "$engine_repo" rev-parse HEAD)
-cp "$repo_root/engine/engine-sync.sh" "$repo_root/engine/pin-build.sh" "$repo_root/engine/config.sh" "$engine_repo/engine/"
+cp "$repo_root/engine/engine-sync.sh" "$repo_root/engine/pin-build.sh" "$engine_repo/engine/"
 mkdir -p "$engine_repo/engine/mac-autopilot" "$engine_repo/.agents/skills/ask-zeno"
 mkdir -p "$engine_repo/engine/eval" "$engine_repo/engine/prompts"
 cp "$repo_root/engine/eval/decision-stages.sh" "$engine_repo/engine/eval/"
