@@ -146,6 +146,8 @@ TICK_FOOTPRINT_MAIN="$(git -C "$ROOT" rev-parse refs/remotes/origin/main)"
 TICK_FOOTPRINT_SCOPE_MEMO=(); TICK_FOOTPRINT_CACHE=(); TICK_CHECK_SCOPE_SOURCE=(); TICK_CHECK_SCOPE=(); TICK_OLD_SCOPE=(); TICK_HOTSPOT_COUNTS=()
 TICK_FOOTPRINT_PREFLIGHT_CONFLICT=(); TICK_FOOTPRINT_PREFLIGHT_IDS=(); TICK_FOOTPRINT_PREFLIGHT_STATUS=not-started
 TICK_FOOTPRINT_CONFLICT_VALID=false; TICK_ACTIVE_FOOTPRINTS_VALID=false; TICK_FOOTPRINT_HOT_CONFLICT_PATHS='[]'
+TICK_DISPATCH_PENDING_ACTIVE=true
+TICK_FOOTPRINT_TEAMMATE_PR_ROWS=''; TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE=''; TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=false
 process_count_bin="$fixture/process-count-bin"; mkdir -p "$process_count_bin"
 real_jq="$(command -v jq)"; real_git="$(command -v git)"
 jq_git_count_file="$fixture/preflight-jq-git-count"; fork_count_file="$fixture/preflight-fork-count"
@@ -189,6 +191,7 @@ TICK_FOOTPRINT_PREFLIGHT_STATUS=not-started; TICK_FOOTPRINT_CONFLICT_VALID=false
 measure_preflight hit
 preflight_jq_git_calls=$MEASURED_JQ_GIT_CALLS; preflight_fork_count=$MEASURED_FORKS; preflight_elapsed_us=$MEASURED_ELAPSED_US
 PATH="$saved_path"; export PATH
+TICK_DISPATCH_PENDING_ACTIVE=false
 [[ "$FOOTPRINT_CACHE_PREFLIGHT" == hit && "${#TICK_FOOTPRINT_PREFLIGHT_IDS[@]}" == 14 ]] || fail '14-candidate preflight did not hit the cache'
 for ((i=0;i<14;i++)); do
   [[ -z "${TICK_FOOTPRINT_PREFLIGHT_CONFLICT[batch-$i]:-}" && "${TICK_CHECK_SCOPE[batch-$i]:-}" == "[\"src/batch-$i\"]" ]] \
@@ -471,5 +474,77 @@ remote_conflict="$(active_footprint_conflict '["src/hot"]' "$remote_active" remo
 coord_remote_scheduler_footprints() { return 3; }
 if footprint_active_rows >/dev/null; then fail 'unknown remote claim snapshot was admitted'; fi
 if active_footprint_snapshot remote-candidate >/dev/null; then fail 'unknown remote claim snapshot reached footprint admission'; fi
+
+(
+  source "$script_dir/footprint.sh"
+  HAND_PRIORITY_STATE="$fixture/hand-priority.json"
+  jq '.teammate_pr_authors=["teammate-a"]' "$engine_dir/state/hand-priority.json" > "$HAND_PRIORITY_STATE"
+  export HAND_PRIORITY_STATE
+  write_units '{units:[]}'
+  printf '%s\n' '{"workers":[]}' > "$WORKERS"
+  TICK_PRS="$(jq -cn '[
+    {number:2470,headRefOid:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",isDraft:false,author:{login:"teammate-a"}},
+    {number:2471,headRefOid:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",isDraft:true,author:{login:"teammate-a"}},
+    {number:2472,headRefOid:"cccccccccccccccccccccccccccccccccccccccc",isDraft:false,author:{login:"other"}}]')"
+  PR_FILE_CALLS="$fixture/teammate-pr-file-calls"
+  : > "$PR_FILE_CALLS"
+  tick_prs_rest_snapshot() { printf '%s' "$TICK_PRS"; }
+  gh_key_cache_repo() { printf 'fixture/repo'; }
+  gh_pr_files_cached() {
+    local repo="$1" number="$2" head="$3"
+    printf '%s\t%s\t%s\n' "$repo" "$number" "$head" >> "$PR_FILE_CALLS"
+    case "$number" in
+      2470) jq -n '[{filename:"src/hot.sh"},{filename:"src/renamed.sh",previous_filename:"src/old.sh"},{filename:"src/view.tsx"},{filename:"src/service.go"},{filename:"src/schema.sql"},{filename:"src/Calculator.groovy"},{filename:"src/data.json"},{filename:"docs/example.md"}]' ;;
+      *) return 97 ;;
+    esac
+  }
+  coord_remote_enabled() { return 1; }
+  footprint_expand_rows() {
+    local id scope
+    while IFS=$'\t' read -r id scope; do
+      TICK_CHECK_SCOPE["$id"]="$scope"
+      TICK_HOTSPOT_COUNTS["$id"]='{}'
+    done < <(jqf -r '.[] | [.id, (.scope|tojson)] | @tsv' <<<"$1")
+  }
+  TICK_FOOTPRINT_DEFER=true
+  TICK_FOOTPRINT_MAIN=''
+  TICK_ACTIVE_FOOTPRINTS_VALID=false
+  TICK_FOOTPRINT_CACHE=()
+  TICK_CHECK_SCOPE=()
+  TICK_CHECK_SCOPE_SOURCE=()
+  TICK_OLD_SCOPE=()
+  TICK_HOTSPOT_COUNTS=()
+  active="$(active_footprint_snapshot)" || fail 'teammate PR footprint snapshot failed'
+  jqf -e 'length == 1 and .[0].id == "teammate PR #2470" and .[0].stage == "implement" and .[0].footprint == ["src/Calculator.groovy","src/hot.sh","src/old.sh","src/renamed.sh","src/schema.sql","src/service.go","src/view.tsx"]' \
+    <<<"$active" >/dev/null || fail "snapshot included an ineligible teammate PR or lost its changed path: $active"
+  [[ "$(cat "$PR_FILE_CALLS")" == $'fixture/repo\t2470\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ]] \
+    || fail 'draft or non-teammate PR files were fetched, or the cache key omitted the repo, PR, or head'
+  : > "$LOG"
+  write_units '{units:[{id:"overlap",stage:"implement-pending",footprint_source:"pr-diff",footprint:["src/old.sh"],history:[]}]}'
+  overlap_unit="$(jqf -c '.units[0]' "$UNITS")"
+  if footprint_room overlap "$overlap_unit" true; then fail 'overlapping work passed the teammate PR footprint gate'; fi
+  [[ "$(jqf -r '.units[0].footprint_wait_owner // empty' "$UNITS")" == 'teammate PR #2470' ]] || fail 'overlap did not record its teammate PR owner'
+  grep -Fq 'owner=teammate PR #2470' "$LOG" || fail 'overlap skip did not name its PR and author role'
+  ! grep -Fq 'teammate-a' "$LOG" || fail 'overlap skip exposed the PR author name'
+  TICK_FOOTPRINT_DEFER=false
+  if footprint_room overlap "$overlap_unit" true; then fail 'second-pass work passed the teammate PR footprint gate'; fi
+  TICK_FOOTPRINT_DEFER=true
+  write_units '{units:[{id:"clear",stage:"implement-pending",footprint_source:"pr-diff",footprint:["src/candidate.sh"],history:[]}]}'
+  TICK_ACTIVE_FOOTPRINTS_VALID=false
+  clear_unit="$(jqf -c '.units[0]' "$UNITS")"
+  footprint_room clear "$clear_unit" true || fail 'disjoint work was blocked by a teammate PR'
+  TICK_FOOTPRINT_DEFER=false
+  footprint_room clear "$clear_unit" true || fail 'second-pass disjoint work was blocked by a teammate PR'
+  TICK_PRS='[]'
+  TICK_ACTIVE_FOOTPRINTS_VALID=false
+  write_units '{units:[{id:"overlap",stage:"implement-pending",footprint_source:"pr-diff",footprint:["src/old.sh"],footprint_wait_owner:"teammate PR #2470",footprint_wait_since:"2026-12-01T00:00:00Z",history:[]}]}'
+  after_close_unit="$(jqf -c '.units[0]' "$UNITS")"
+  footprint_room overlap "$after_close_unit" true || fail 'closed teammate PR retained its footprint hold'
+  jqf -e '(.units[0] | has("footprint_wait_owner") or has("footprint_wait_since")) | not' "$UNITS" >/dev/null \
+    || fail 'closed teammate PR left a stale footprint wait marker'
+  TICK_FOOTPRINT_DEFER=true
+  TICK_ACTIVE_FOOTPRINTS_VALID=false
+  footprint_room overlap "$after_close_unit" true || fail 'closed teammate PR retained its first-pass footprint hold'
+) || fail 'teammate PR footprint admission failed'
 
 echo 'footprint-convoy.test.sh: pass (stale-owner release, live-owner lock, convoy dedupe, refill metrics, expansion cache, refill expansion reuse)'
