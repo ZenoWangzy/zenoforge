@@ -18,10 +18,11 @@ pin_lag_check() {
 auto_pin_scan() {
   local home=${ZF_AUTO_PIN_HOME:-$HOME/.zenoforge} legacy_namespace=${ZF_ENGINE_PIN_LEGACY_NAMESPACE:-vecta}
   local agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.${legacy_namespace}-agent}}
-  local log pin_script report requested active desired fails first_fail fail_log lag
+  local log engine_dir pin_script report requested active desired fails first_fail fail_log lag
   log=$home/auto-pin.log
   [[ $CHECK_ONLY != 1 && -s $log ]] || return 0
-  pin_script=${ZF_AUTO_PIN_CLONE:-$home/clones/pz-zf-review-verdict-clobber}/engine/engine-pin.sh
+  engine_dir=${ZF_ENGINE_DIR:-$agent_home/engine-live}
+  pin_script=$engine_dir/engine-pin.sh
   [[ -f $pin_script ]] || pin_script=$agent_home/engine-live/engine-pin.sh
   [[ -f $pin_script ]] || return 0
   report=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}" \

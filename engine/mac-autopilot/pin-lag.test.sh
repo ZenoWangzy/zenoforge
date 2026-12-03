@@ -22,8 +22,13 @@ git -C "$tmp/root" remote add origin "$tmp/origin.git"; git -C "$tmp/root" push 
 main=$(git -C "$tmp/root" rev-parse HEAD)
 pin_clone_repo="$tmp/home/clones/pz-zf-review-verdict-clobber"
 pin_clone="$pin_clone_repo/engine"
-mkdir -p "$tmp/agent/engine-live" "$pin_clone" "$tmp/home"
+pin_engine_dir="$tmp/agent/engine-live"
+mkdir -p "$pin_clone" "$pin_engine_dir" "$tmp/home"
 cat > "$pin_clone/engine-pin.sh" <<'PIN'
+#!/usr/bin/env bash
+exit 2
+PIN
+cat > "$pin_engine_dir/engine-pin.sh" <<'PIN'
 #!/usr/bin/env bash
 case "${1:-}" in
   report) printf '{"requested_selector":"%s","active_sha":"%s"}\n' "$PIN_REQUESTED" "$PIN_ACTIVE" ;;
@@ -31,6 +36,7 @@ case "${1:-}" in
   *) exit 2 ;;
 esac
 PIN
+unset ZF_ENGINE_DIR
 ZF_AUTO_PIN_CLONE="$pin_clone_repo"; export ZF_AUTO_PIN_CLONE
 events=(); add_event() { events+=("$1 $2"); msg=$3; }
 ROOT=$tmp/nonexistent A=$tmp ZF_AUTO_PIN_HOME=$tmp/home AGENT_HOME=$tmp/agent CHECK_ONLY=0 now=100
