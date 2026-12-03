@@ -43,6 +43,8 @@ run_case capacity-success 0 success capacity_success 8 8 luna gpt-6.1-terra
 run_case ordinary-failure 1 success fail 8 8 luna gpt-6.1-terra
 [[ $(cat "$CASE_DIR/models") == gpt-6.1-terra ]] || fail 'ordinary failure triggered model fallback'
 ! grep -q '^model-fallback ' "$CASE_DIR/stderr.log" || fail 'ordinary failure logged a model switch'
+FAKE_RESULT_LUNA=unsupported_feature run_case unsupported-feature 1 success sequence 8 8 luna gpt-6-luna
+[[ $(cat "$CASE_DIR/models") == gpt-6-luna && ! -e ${CASE_DIR%/*}/model-not-found.cache ]] || fail 'an unrelated unsupported feature was treated as an unsupported model'
 run_case capacity-health 0 success capacity_fatal 8 8 luna gpt-6.1-terra
 [[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6.1-sol' ]] || fail 'model fallback was skipped before health failover'
 [[ $(cat "$CASE_DIR/backend") == zc ]] || fail 'fatal model retry did not preserve health failover'

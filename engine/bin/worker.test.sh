@@ -92,8 +92,7 @@ if [[ $mode == sequence ]]; then
   case ${CODEX_MODEL:-gpt-6-luna} in gpt-6-luna) mode=${FAKE_RESULT_LUNA:-success} ;;
     gpt-6.1-terra) mode=${FAKE_RESULT_TERRA:-success} ;; gpt-6.1-sol) mode=${FAKE_RESULT_SOL:-success} ;; esac
 fi
-if [[ $mode == capacity_once ]]; then
-  if [[ -f $d/attempted-${CODEX_MODEL} ]]; then mode=success; else touch "$d/attempted-${CODEX_MODEL}"; mode=capacity_always; fi; fi
+if [[ $mode == capacity_once ]]; then if [[ -f $d/attempted-${CODEX_MODEL} ]]; then mode=success; else touch "$d/attempted-${CODEX_MODEL}"; mode=capacity_always; fi; fi
 if [[ $mode == builtin_info ]]; then
   printf 'ZCode Built-in missing\n' >> "$d/stderr.log"
   sleep 0.3
@@ -158,6 +157,7 @@ case "$mode" in
   unsupported)
     printf '%s\n' 'The selected model is not supported when using Codex with a ChatGPT account' >> "$d/stderr.log"; exit 1
     ;;
+  unsupported_feature) printf '%s\n' '{"type":"turn.failed","error":{"message":"feature not supported when using Codex with a ChatGPT account"}}' > "$d/events.jsonl"; exit 1 ;;
   overload)
     printf '%s\n' '{"error":{"code":"overloaded_error","message":"server overloaded"}}' > "$d/events.jsonl"; exit 1
     ;;

@@ -79,7 +79,7 @@ mkdir -p "$S/tmp" "$d"
 printf '[%s] factory=%s worker=%s prepared\n' "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" >> "$d/placement.log"
 model=${CODEX_MODEL:-gpt-6-luna}
 round_model=$model
-model_fallbacks=()
+model_fallbacks=''
 declare -A unsupported_models=()
 model_started=0
 roi_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}
@@ -89,7 +89,7 @@ roi_attempts=0
 roi_run=$(python3 "$B/../mac-autopilot/roi_collect.py" --begin --home "$roi_home" --cwd "$cwd" --key "$key" --prompt "$prompt" 2>>"$d/roi-error.log") || roi_run=''
 [[ -n $roi_run ]] || { printf '%s\n' 'worker: cannot start without a pending ROI event' >&2; exit 1; }
 trap 'round_rc=$?
-  if ((${#model_fallbacks[@]})); then printf "%s\n" "${model_fallbacks[@]}" >> "$d/stderr.log"; fi
+  [[ -z $model_fallbacks ]] || printf "%s" "$model_fallbacks" >> "$d/stderr.log"
   if (( model_started && round_rc != 143 )); then
     printf "%s %s %s rc=%s\n" "$(date -u +%FT%TZ)" "$key" "$round_model" "$round_rc" >> "$S/luna/rounds.log"
   fi
@@ -379,7 +379,7 @@ model_failure_reason() {
       [[ -f $log ]] && fatal_stderr_without_model_refresh "$log"
     done
   )
-  if grep -Eiq 'model_not_found|model.{0,80}(not supported|unsupported)|not supported.{0,80}(model|codex|chatgpt)' <<< "$evidence"; then
+  if grep -Eiq 'model_not_found|model.{0,80}(not supported|unsupported)|not supported.{0,80}model' <<< "$evidence"; then
     echo unsupported
   elif grep -Eiq 'selected[[:space:]]+model.{0,80}capacity|(^|[^[:alnum:]_])at[[:space:]]+capacity([^[:alnum:]_]|$)' <<< "$evidence"; then
     echo capacity
@@ -511,7 +511,7 @@ run_backend() {
 }
 
 run_with_model_fallback() {
-  local backend=$1 reason from next delay=1 candidate i
+  local backend=$1 reason from next delay=1 candidate i entry
   local -A attempted=()
   if [[ $backend != luna ]]; then run_backend "$backend"; return; fi
   while :; do
@@ -546,8 +546,9 @@ run_with_model_fallback() {
     [[ -n $next ]] || { run_rc=1; run_reason=''; return; }
     model=$next
     if [[ $from != "$model" ]]; then
-      model_fallbacks+=("model-fallback $from -> $model ($reason)")
-      printf '%s\n' "${model_fallbacks[-1]}" >&2
+      entry="model-fallback $from -> $model ($reason)"
+      model_fallbacks+="$entry"$'\n'
+      printf '%s\n' "$entry" >&2
     fi
   done
 }
