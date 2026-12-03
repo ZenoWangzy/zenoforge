@@ -193,6 +193,8 @@ for ((i = 0; i < ${#CODEX_COMMAND[@]}; i++)); do
   fi
 done
 [[ -n "$allowed_tools" ]] || fail 'Sonnet fallback command omitted --allowedTools'
+[[ " ${CODEX_COMMAND[*]} " == *" --add-dir $ENGINE_ROOT/engine/vendor/pstack/skills "* ]] \
+  || fail 'Sonnet fallback command cannot read vendored pstack skills'
 for write_grant in 'Edit(' 'Write(' 'Bash(git add:' 'Bash(git commit:' 'Bash(git push' 'Bash(pnpm:' 'Bash(npx vitest:' 'Bash(node --test:' 'Bash(bash *.test.sh)'; do
   [[ "$allowed_tools" != *"$write_grant"* ]] || fail "reviewer has a write or test grant: $allowed_tools"
 done
