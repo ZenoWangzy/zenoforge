@@ -47,7 +47,7 @@ mkdir -p "$test_root/home" "$test_root/agent-home"
 export HOME="$test_root/home" AGENT_HOME="$test_root/agent-home"
 export ZF_WORKER_HOST=local
 mkdir -p "$test_root/config-root" "$test_root/lib.d"
-cp "$script_dir/../config.sh" "$test_root/config.sh" && cp "$script_dir/../task-state.mjs" "$test_root/task-state.mjs" && jq '.forbidden |= map(select(. != "terra"))' "$script_dir/../model-policy.default.json" > "$test_root/config-root/model-policy.default.json"
+cp "$script_dir/../config.sh" "$test_root/config.sh" && cp "$script_dir/../task-state.mjs" "$test_root/task-state.mjs" && jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$script_dir/../model-policy.default.json" > "$test_root/config-root/model-policy.default.json"
 cp "$script_dir/../lib.d/worker-remote-handoff.sh" "$test_root/lib.d/worker-remote-handoff.sh"
 cat > "$test_root/thread-budget.sh" <<'EOF'
 agent_thread_budget() { :; }
