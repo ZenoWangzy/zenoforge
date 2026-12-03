@@ -19,7 +19,7 @@ land_record_shared_append_rebase() { # base shared_files_json conflict_bool conf
   log="$agent_home/logs/shared-append-rebases.jsonl"
   retention="$log.retention"
   (
-    local now when row retention_version first first_at tmp
+    local now when row retention_version first_line first_at tmp
     exec 9>"$log.lock" || exit 0
     flock -x 9 || exit 0
     when="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || exit 0
@@ -36,8 +36,8 @@ land_record_shared_append_rebase() { # base shared_files_json conflict_bool conf
     if [[ "$retention_version" == v1 ]]; then
       first_at=''
       if [[ -f "$log" ]]; then
-        while IFS= read -r first; do
-          first_at="$(jq -nr --arg line "$first" 'try ($line | fromjson | .when | fromdateiso8601) catch -1' 2>/dev/null)" || exit 0
+        while IFS= read -r first_line; do
+          first_at="$(jq -nr --arg line "$first_line" 'try ($line | fromjson | .when | fromdateiso8601) catch -1' 2>/dev/null)" || exit 0
           [[ "$first_at" =~ ^[0-9]+$ ]] && break
         done < "$log"
       fi
@@ -54,7 +54,7 @@ land_record_shared_append_rebase() { # base shared_files_json conflict_bool conf
       jq -Rr --argjson now "$now" '
         . as $line
         | (try {ok:true,row:($line | fromjson)} catch {ok:false}) as $parsed
-        | if ($parsed.ok | not) or ($parsed.row | type != "object") or (($parsed.row.when // null) | type != "string") then $line
+        | if ($parsed.ok | not) or ($parsed.row | type != "object") or (($parsed.row.when // null) | type != "string") then "~~~~\t\($line)"
           else
             (try ($parsed.row.when | fromdateiso8601) catch null) as $at
             | if $at == null then "~~~~\t\($line)"

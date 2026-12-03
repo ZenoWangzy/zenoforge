@@ -80,14 +80,15 @@ jq -cn --arg repo "$ZF_REPO" '
       {schema:"zf-shared-append-rebase/v1",when:$recent,repo:$repo,actor:"fixture",base:"recent-conflict",shared_files:["reg.ts"],conflict:true,conflict_files:["reg.ts"]},
       {schema:"zf-shared-append-rebase/v1",when:$old,repo:$repo,actor:"fixture",base:"expired-seed",shared_files:["reg.ts"],conflict:true,conflict_files:["reg.ts"]}
     ][]' > "$log"
-printf 'malformed telemetry row\n' >> "$log"
+unknown_row=$'malformed\ttelemetry row'
+printf '%s\n' "$unknown_row" >> "$log"
 git -C "$repo" reset -q --hard main
 branch_edit reg.ts topic-retention
 main_edit other.ts main-retention
 (cd "$repo" && land_rebase_record_shared_append main) || fail 'retention replay must succeed'
 [[ "$(wc -l < "$log" | tr -d ' ')" == 3 ]] || fail 'recording a rebase must remove expired rows and retain unknown input'
-grep -Fxq 'malformed telemetry row' "$log" || fail 'retention must preserve rows without a timestamp'
-grep -vFx 'malformed telemetry row' "$log" | jq -s -e '
+grep -Fxq "$unknown_row" "$log" || fail 'retention must preserve rows without a timestamp'
+grep -vFx "$unknown_row" "$log" | jq -s -e '
   length == 2
   and all(.[]; .base != "expired-seed")
   and any(.[]; .base == "recent-conflict" and .conflict == true and .conflict_files == ["reg.ts"])
