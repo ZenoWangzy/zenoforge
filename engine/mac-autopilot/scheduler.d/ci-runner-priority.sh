@@ -191,7 +191,7 @@ ci_runner_priority_sync() {
     else
       say "CI-PRIORITY yield failed teammate_run=$teammate factory_run=$run"
     fi
-  done < <(jqf -r '.[] | select(.status == "queued") | [.databaseId | tostring,.headBranch] | @tsv' <<<"$runs")
+  done < <(jqf -r '.[] | select(.status == "queued") | [.databaseId,.headBranch] | @tsv' <<<"$runs")
   ci_priority_resume_yields
 }
 ci_runner_priority_hold_cancelled_run() {
