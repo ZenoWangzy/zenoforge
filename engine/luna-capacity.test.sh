@@ -43,6 +43,41 @@ prime_cpu_sample() {
   printf '100.00 0.00\n' > "$LUNA_PROC_UPTIME"
 }
 
+make_n_scopes 0
+printf 'max 100000\n' > "$root/cgroup/zf.slice/cpu.max"
+LUNA_MIN=0 LUNA_WORKER_PEAK_MB=1500
+printf 'MemAvailable: 3424256 kB\n' > "$root/proc/meminfo"
+if box_has_room 0 luna; then
+  printf 'FAIL 3344MB available with a 1500MB worker peak refuses an ordinary run: admitted\n'
+  failures=$((failures + 1))
+else
+  printf 'PASS 3344MB available with a 1500MB worker peak refuses an ordinary run\n'
+fi
+
+shed_file="$AGENT_HOME/state/memory-shed.timestamp"
+mkdir -p "${shed_file%/*}"
+now=$(date +%s)
+printf '%s\n' "$((now - 60))" > "$shed_file"
+printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
+LUNA_MEMORY_SHED_COOLDOWN_SECONDS=600
+if LUNA_PRIORITY=normal box_has_room 0 luna; then
+  printf 'FAIL a recent memory shed refuses an ordinary run: admitted\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'memory shed cooldown'* ]]; then
+  printf 'PASS a recent memory shed refuses an ordinary run\n'
+else
+  printf 'FAIL a recent memory shed refusal names its cooldown: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+if LUNA_PRIORITY=hotfix box_has_room 0 luna; then
+  printf 'PASS a recent memory shed still admits a hotfix run\n'
+else
+  printf 'FAIL a recent memory shed still admits a hotfix run: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+rm -f -- "$shed_file"
+LUNA_MIN=1 LUNA_WORKER_PEAK_MB=1200
+
 make_scopes
 if box_has_room; then
   printf 'FAIL cpu.max 200000 100000 rejects 4 of 4 worker scopes: admitted\n'
