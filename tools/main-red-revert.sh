@@ -12,6 +12,7 @@ home=${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}
 [[ -e $home/main-red-revert.stop ]] && { echo "main-red-revert: stop file present, nothing done"; exit 0; }
 state=$home/main-red-revert.last
 rerun_state=$home/main-red-revert.reruns
+newer_rerun_state=$home/main-red-revert.newer-reruns
 run_log_state=$home/main-red-revert.run.last
 alerts=${ZF_ALERTS_FILE:-${AGENT_HOME:-$HOME/.vecta-agent}/logs/head-watch.alerts}
 dry=0 repo='' workflow=engine-tests branch=main pin_culprit='' reason='' pinned='' failed_head=''
@@ -129,10 +130,36 @@ for (const [source, tests] of RELATED_TESTS) {
 NODE
 }
 wait_newer() {
-  local commit=$1 reason=${2:-} state
+  local commit=$1 reason=${2:-} state requested_attempt
   read_run "$commit"
   state="$st${cc:+ $cc}"
   alert MAIN-RED-WAIT-NEWER "red run ${decision_sha:0:7} may be fixed by newer commit ${commit:0:7} while its run is $state${reason:+; $reason}"
+  if [[ $st == completed && $cc == cancelled && $id =~ ^[1-9][0-9]*$ ]]; then
+    requested_attempt=
+    if [[ -f $newer_rerun_state ]]; then
+      requested_attempt=$(awk -v run_id="$id" '$1 == run_id { attempt = $2 } END { print attempt }' "$newer_rerun_state")
+    fi
+    if [[ -n $requested_attempt ]]; then
+      if [[ ! $requested_attempt =~ ^[1-9][0-9]*$ ]]; then
+        echo "main-red-revert: invalid newer rerun state for run $id" >&2
+        exit 1
+      fi
+      if ((run_attempt <= requested_attempt)); then
+        echo "waiting for the rerun of ${commit:0:7} (attempt $((requested_attempt + 1)))"
+      fi
+      exit 0
+    fi
+    if ((dry)); then echo "WOULD-RERUN $id $commit"; exit 0; fi
+    mkdir -p "$home"
+    if gh run rerun "$id" --repo "$repo" >/dev/null; then
+      printf '%s %s\n' "$id" "$run_attempt" >>"$newer_rerun_state"
+      tail -n 30 "$newer_rerun_state" >"$newer_rerun_state.tmp"
+      mv -- "$newer_rerun_state.tmp" "$newer_rerun_state"
+      alert MAIN-RED-RERUN "run $id commit $commit red run $decision_sha"
+    else
+      echo "main-red-revert: rerun request failed for run $id; retrying next tick"
+    fi
+  fi
   exit 0
 }
 
