@@ -3,14 +3,25 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 const agentHome = process.env.AGENT_HOME || path.join(os.homedir(), '.zenoforge');
-const now = Math.floor(Date.now() / 1000);
+const requestedNow = process.env.ZF_TEST_MAIN_CI_RED_REPLAY_NOW;
+const now = requestedNow === undefined ? Math.floor(Date.now() / 1000) : Number(requestedNow);
+if (!Number.isSafeInteger(now) || now < 0 || now > 8_640_000_000_000) throw new Error('invalid replay time');
 const windowStart = now - 7 * 24 * 60 * 60;
 const episodeFile = path.join(agentHome, 'quarantine', 'main-ci-red-episodes.jsonl');
 const activeFile = path.join(agentHome, 'quarantine', 'implement.json');
 const faultFile = path.join(agentHome, 'env-faults', 'env:main-ci-red.log');
-const prune = process.argv[2] === '--prune';
+const prune = process.argv[2] === '--prune' || process.argv[2] === '--prune-locked';
+
+if (process.argv[2] === '--prune') {
+  const lockFile = path.join(agentHome, 'locks', 'main-ci-red.lock');
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  const result = spawnSync('flock', ['-x', lockFile, process.execPath, process.argv[1], '--prune-locked'], { stdio: 'inherit' });
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}
 
 const readText = (file) => {
   try {
@@ -91,6 +102,26 @@ if (prune) {
       const mode = fs.statSync(episodeFile).mode & 0o777;
       fs.writeFileSync(tempFile, retainedText, { mode });
       fs.renameSync(tempFile, episodeFile);
+    }
+  }
+  if (fs.existsSync(faultFile)) {
+    const faultText = readText(faultFile);
+    const chunks = faultText.match(/.*?(?:\r?\n|$)/gs)?.filter(Boolean) ?? [];
+    const retainedChunks = chunks.filter((chunk) => {
+      const line = chunk.replace(/\r?\n$/, '');
+      const fields = line.split('\t');
+      const [timestamp, scope, issue, signature] = fields;
+      if (fields.length !== 5 || !/^\d+$/.test(timestamp || '') || !scope
+        || !/^\d+$/.test(issue || '') || signature !== 'env:main-ci-red') return true;
+      const at = Number(timestamp);
+      return !Number.isSafeInteger(at) || at >= windowStart;
+    });
+    const retainedText = retainedChunks.join('');
+    if (retainedText !== faultText) {
+      const tempFile = `${faultFile}.tmp-${process.pid}`;
+      const mode = fs.statSync(faultFile).mode & 0o777;
+      fs.writeFileSync(tempFile, retainedText, { mode });
+      fs.renameSync(tempFile, faultFile);
     }
   }
   process.exit(0);
