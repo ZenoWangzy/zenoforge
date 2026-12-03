@@ -77,11 +77,12 @@ export const lessonLints = [
       'scripts/ops/provision-cihost-ci-runner.sh': {
         require: [
           /^[\t ]*(?:export[\t ]+)?runner_labels="\$(?:\{(?:CI_RUNNER_LABELS|[1-9])(?::\?[^}]*)?\}|CI_RUNNER_LABELS|[1-9])"/m,
-          /install -d -o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config"/,
+          /^[\t ]*(?:sudo[\t ]+)?install -d -o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config"/m,
         ],
         forbid: [
           /^[\t ]*(?:export[\t ]+)?CI_RUNNER_LABELS[\t ]*=/m,
           /(?:^|[;\n])[\t ]*(?:export[\t ]+)?runner_labels="[^$\"]*"/,
+          /(?:^|[;\n])[\t ]*(?:sudo[\t ]+)?install -d (?!-o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config")[^\n]*"\$runner_home\/\.config"/,
         ],
       },
     },
