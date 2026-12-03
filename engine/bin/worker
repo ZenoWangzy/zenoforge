@@ -14,9 +14,32 @@ set -uo pipefail
 key="$1" cwd="$2" prompt="$3" schema="${4:-}"
 B=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) # backends ship beside this script, not in the scratch root
 S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
+factory_registry="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
+if [[ "${ZF_WORKER_REMOTE_INNER:-0}" == 1 ]]; then
+  ZF_FACTORY_NAME="${ZF_FACTORY_NAME:-default}"
+  [[ "$ZF_FACTORY_NAME" == default || "$ZF_FACTORY_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { printf '%s\n' 'worker: invalid remote factory identity' >&2; exit 1; }
+  ZF_FACTORY_CONFIGURED=0
+  [[ "$ZF_FACTORY_NAME" == default ]] || factory_cache_prefix="$ZF_FACTORY_NAME-"
+elif [[ -f "$factory_registry" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
+  source "$B/../config.sh"
+  zf_factory_resolve || exit $?
+  if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+    zf_factory_validate_target_repository "$cwd" || exit $?
+    S="$ZF_FACTORY_STATE_ROOT/scratch"
+    WORKER_SCRATCH_ROOT="$S"
+    factory_cache_prefix="$ZF_FACTORY_NAME-"
+    export WORKER_SCRATCH_ROOT
+  fi
+else
+  ZF_FACTORY_NAME=default
+  ZF_FACTORY_CONFIGURED=0
+fi
 worker_startup_failure() {
-  local status=$1 message=$2 scratch_root ancestor previous
-  local -a scratch_roots=("$S" "${HOME:-/tmp}/.zenoforge/scratch" "${TMPDIR:-/tmp}/zenoforge-worker-scratch")
+  local status=$1 message=$2 scratch_root ancestor previous factory_name=${ZF_FACTORY_NAME:-default}
+  local -a scratch_roots=("$S")
+  if [[ "${ZF_FACTORY_CONFIGURED:-0}" != 1 && "$factory_name" == default ]]; then
+    scratch_roots+=("${HOME:-/tmp}/.zenoforge/scratch")
+  fi
   for scratch_root in "${scratch_roots[@]}"; do
     ancestor=$scratch_root
     while [[ ! -d $ancestor ]]; do
@@ -33,30 +56,6 @@ worker_startup_failure() {
   printf '%s\n' "$message" >&2
   exit "$status"
 }
-factory_registry="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
-if [[ "${ZF_WORKER_REMOTE_INNER:-0}" == 1 ]]; then
-  ZF_FACTORY_NAME="${ZF_FACTORY_NAME:-default}"
-  [[ "$ZF_FACTORY_NAME" == default || "$ZF_FACTORY_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || worker_startup_failure 1 'worker: invalid remote factory identity'
-  ZF_FACTORY_CONFIGURED=0
-  [[ "$ZF_FACTORY_NAME" == default ]] || factory_cache_prefix="$ZF_FACTORY_NAME-"
-elif [[ -f "$factory_registry" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
-  source "$B/../config.sh"
-  zf_factory_resolve
-  factory_rc=$?
-  (( factory_rc == 0 )) || worker_startup_failure "$factory_rc" 'worker: factory identity resolution failed'
-  if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
-    zf_factory_validate_target_repository "$cwd"
-    factory_target_rc=$?
-    (( factory_target_rc == 0 )) || worker_startup_failure "$factory_target_rc" 'worker: target checkout failed factory identity validation'
-    S="$ZF_FACTORY_STATE_ROOT/scratch"
-    WORKER_SCRATCH_ROOT="$S"
-    factory_cache_prefix="$ZF_FACTORY_NAME-"
-    export WORKER_SCRATCH_ROOT
-  fi
-else
-  ZF_FACTORY_NAME=default
-  ZF_FACTORY_CONFIGURED=0
-fi
 factory_cache_prefix="${factory_cache_prefix:-}"
 export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
 # Quota markers live in the agent home. Read it from deploy.env in a subshell: its other exports must not reach the agents.
@@ -86,7 +85,6 @@ if grep -qE '^Kind: read-only[[:space:]]*$' "$prompt"; then
   brief_read_only=1
   brief_report=$(sed -n 's/^Report: //p' "$prompt" | head -1)
 fi
-if [[ "$ZF_FACTORY_CONFIGURED" != 1 ]]; then S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}; fi
 if (( brief_read_only )); then
   scratch_ancestor=$S
   while [[ ! -d $scratch_ancestor ]]; do
