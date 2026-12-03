@@ -47,7 +47,7 @@ test ! -e "$luna/ticket-active/result.json"
 test -d "$current_ticket"
 jq -e '.final == "previous"' "$current_result_seen" >/dev/null
 jq -e '.final == "implemented"' "$current_ticket/result.json" >/dev/null
-test -d "$luna/.ticket-retention-last-scan"
+test -f "$luna/.ticket-retention-last-scan"
 test "$(wc -l < "$worker_calls")" -eq 1
 grep -qx 'current-impl' "$worker_calls"
 
