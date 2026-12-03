@@ -1312,8 +1312,7 @@ maintenance_record_deferred_step() { # section tick; emit one bell signature at 
     stamp="$(date -u +%FT%TZ)"
     runtime_dir="${MAC_AUTOPILOT_RUNTIME_DIR:-${REPO_DIR:+$REPO_DIR/.scratch-supervisor/autopi}}"
     if [[ -n "$runtime_dir" && -d "$runtime_dir" ]]; then
-      if printf '[%s] issue-pipeline: maintenance deferred streak section=%s consecutive=%s tick=%s\n' \
-        "$stamp" "$section" "$count" "$tick" >> "$runtime_dir/scheduler.log" 2>/dev/null; then
+      if scheduler_log_append "$runtime_dir/scheduler.log" "[$stamp] issue-pipeline: maintenance deferred streak section=$section consecutive=$count tick=$tick" 2>/dev/null; then
         signature_written=1
       fi
     fi
@@ -1327,7 +1326,7 @@ maintenance_record_deferred_step() { # section tick; emit one bell signature at 
 maintenance_scheduler_log() { # one line for node health; a tick without the runtime dir has no health to feed
   local runtime_dir="${MAC_AUTOPILOT_RUNTIME_DIR:-${REPO_DIR:+$REPO_DIR/.scratch-supervisor/autopi}}"
   [[ -n "$runtime_dir" && -d "$runtime_dir" ]] || return 0
-  printf '[%s] issue-pipeline: %s\n' "$(date -u +%FT%TZ)" "$1" >> "$runtime_dir/scheduler.log" 2>/dev/null || true
+  scheduler_log_append "$runtime_dir/scheduler.log" "[$(date -u +%FT%TZ)] issue-pipeline: $1" 2>/dev/null || true
 }
 maintenance_clear_deferred_step() {
   rm -f -- "$AGENT_HOME/night/maintenance-deferral-state.json" 2>/dev/null || true

@@ -302,7 +302,7 @@ hold_timeout() { # signature, host-condition JSON, host-load|data-only
   status=held-data-only
   [[ "$hold_kind" == host-load ]] && status=held-host-load
   if (( log_once )); then
-    printf '[%s] CANARY-HOLD host load %s/%s on %s\n' "$at" "$load_display" "$cpus" "$signature" >> "$SCHED_LOG"
+    scheduler_log_append "$SCHED_LOG" "[$at] CANARY-HOLD host load $load_display/$cpus on $signature"
   fi
   tmp="$(mktemp "$VERSIONS/.swap-record.XXXXXX")"
   jq --arg signature "$signature" --arg at "$at" --arg kind "$hold_kind" --arg status "$status" \
@@ -361,7 +361,7 @@ rollback() { # first new signature
   : > "$marker"
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   log_line="ROLLBACK engine $new_id -> $old_id: $signature"
-  printf '[%s] %s\n' "$at" "$log_line" >> "$SCHED_LOG"
+  scheduler_log_append "$SCHED_LOG" "[$at] $log_line"
   old_engine_dir="$(readlink -e -- "$engine_link" 2>/dev/null || true)"
   AGENT_HOME="$AGENT_HOME" ZF_ENGINE_DIR="$old_engine_dir" ZF_REPO_DIR="$MAC_AUTOPILOT_ROOT" \
     bash -c 'source "$ZF_ENGINE_DIR/lib.sh" && supervisor_inbox_append_once "$1" "$2"' \

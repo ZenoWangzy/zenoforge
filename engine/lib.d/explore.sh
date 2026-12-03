@@ -1,8 +1,13 @@
+[[ -r "$(dirname -- "${BASH_SOURCE[0]}")/scheduler-log.sh" ]] && source "$(dirname -- "${BASH_SOURCE[0]}")/scheduler-log.sh"
 explore_log() {
   local runtime_dir="${MAC_AUTOPILOT_RUNTIME_DIR:-${REPO_DIR:+$REPO_DIR/.scratch-supervisor/autopi}}"
   [[ -n "$runtime_dir" ]] || return 0
   mkdir -p -- "$runtime_dir" 2>/dev/null || return 0
-  printf '[%s] issue-pipeline: %s\n' "$(date -u +%FT%TZ)" "$1" >> "$runtime_dir/scheduler.log" 2>/dev/null || true
+  if declare -F scheduler_log_append >/dev/null; then
+    scheduler_log_append "$runtime_dir/scheduler.log" "[$(date -u +%FT%TZ)] issue-pipeline: $1" 2>/dev/null || true
+  else
+    printf '[%s] issue-pipeline: %s\n' "$(date -u +%FT%TZ)" "$1" >> "$runtime_dir/scheduler.log" 2>/dev/null || true
+  fi
 }
 
 explore_sha_valid() {
