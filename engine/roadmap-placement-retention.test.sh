@@ -52,6 +52,7 @@ cat > "$test_tmp/tree.json" <<'JSON'
 JSON
 : > "$test_tmp/gh.log"
 roadmap_place_issue "$test_tmp/tree.json" 99020 '{"number":99020}'
+write_record 99016 "$((cutoff - 1))"
 roadmap_place_issue "$test_tmp/tree.json" 99020 '{"number":99020}'
 
 assert_eq 'old completed receipt is removed' false \
@@ -66,5 +67,7 @@ assert_eq 'unreadable receipt is kept' true \
   "$(test -L "$AGENT_HOME/night/roadmap-placement-99015.json" && echo true || echo false)"
 assert_eq 'actively locked receipt is kept' true \
   "$(test -e "$AGENT_HOME/night/roadmap-placement-99014.json" && echo true || echo false)"
+assert_eq 'recent cleanup cadence skips a second full scan' true \
+  "$(test -e "$AGENT_HOME/night/roadmap-placement-99016.json" && echo true || echo false)"
 assert_eq 'reprocessing an existing placement creates no parent link' 0 \
   "$(grep -c . "$test_tmp/gh.log" || true)"
