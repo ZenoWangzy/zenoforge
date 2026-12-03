@@ -11,7 +11,8 @@ state="$fixture/state"
 mkdir -p "$fixture/bin" "$live" "$engine_repo/engine/mac-autopilot" "$engine_repo/tools"
 export GIT_AUTHOR_NAME='pin dry fixture' GIT_AUTHOR_EMAIL='pin-dry@example.invalid'
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
-export PATH="$fixture/bin:$PATH" GH="$fixture/bin/gh"
+export PATH="$fixture/bin:$PATH" GH="$fixture/bin/gh" AGENT_HOME="$fixture/agent-home"
+mkdir -p "$AGENT_HOME" && printf 'ZF_CI_SUITES_LANE=fixture\n' > "$AGENT_HOME/engine.env"
 fail() { printf 'zf-pin-dry.test.sh: %s\n' "$*" >&2; exit 1; }
 git_manifest() {
   find "$1/.git" -printf '%y %p %s %T@\n' | LC_ALL=C sort
@@ -43,6 +44,7 @@ case "$1" in
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "${1:-}" == --preflight ]]
+grep -qx 'ZF_CI_SUITES_LANE=fixture' "$AGENT_HOME/engine.env" || { echo 'preflight: Missing target configuration: CI_SUITES_LANE' >&2; exit 1; }
 [[ "${PIN_DRY_NO_CONFIG_CHANGE:-0}" == 1 ]] && exit 0
 if [[ -n "${3:-}" ]] && grep -q '^mac-autopilot/health-standards.json' "$3"; then exit 0; fi
 hash=$(sha256sum "$2/engine/mac-autopilot/health-standards.json")

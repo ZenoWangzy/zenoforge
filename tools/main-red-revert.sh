@@ -11,6 +11,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/main-red.sh"
 home=${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}
 [[ -e $home/main-red-revert.stop ]] && { echo "main-red-revert: stop file present, nothing done"; exit 0; }
 state=$home/main-red-revert.last
+rerun_state=$home/main-red-revert.reruns
 run_log_state=$home/main-red-revert.run.last
 alerts=${ZF_ALERTS_FILE:-${AGENT_HOME:-$HOME/.vecta-agent}/logs/head-watch.alerts}
 dry=0 repo='' workflow=engine-tests branch=main pin_culprit='' reason='' pinned='' failed_head=''
@@ -88,12 +89,13 @@ if [[ -n $pin_culprit ]]; then
   [[ ! -f $state ]] || ! grep -Fxq "$culprit" "$state" || { echo "already decided for ${culprit:0:7}"; exit 0; }
   good=$pinned
 else
-runs=$(gh run list -R "$repo" --branch "$branch" --workflow "$workflow" --limit 30 --json headSha,status,conclusion,databaseId,createdAt)
+runs=$(gh run list -R "$repo" --branch "$branch" --workflow "$workflow" --limit 30 --json headSha,status,conclusion,databaseId,createdAt,attempt)
 # Newest run on a commit: sets st, cc (conclusion) and id; st=none when the commit has no run.
 read_run() {
   local mode=${2:-all}
-  IFS='|' read -r st cc id run_sha <<<"$(jq -r --arg s "$1" --arg m "$mode" '[.[] | select(($s == "" or .headSha == $s) and ($m == "all" or .status == "completed"))] | sort_by(.createdAt) | last // empty | "\(.status)|\(.conclusion // "")|\(.databaseId)|\(.headSha)"' <<<"$runs")" || true
+  IFS='|' read -r st cc id run_sha run_attempt <<<"$(jq -r --arg s "$1" --arg m "$mode" '[.[] | select(($s == "" or .headSha == $s) and ($m == "all" or .status == "completed"))] | sort_by(.createdAt) | last // empty | "\(.status)|\(.conclusion // "")|\(.databaseId)|\(.headSha)|\(.attempt // 1)"' <<<"$runs")" || true
   [[ -n ${st:-} ]] || st=none
+  [[ ${run_attempt:-} =~ ^[1-9][0-9]*$ ]] || run_attempt=1
 }
 failed_files() {
   local log
@@ -205,7 +207,33 @@ if [[ -z $culprit ]]; then
     if [[ $st == none ]]; then read_run "$c"; fi
     [[ $st == none ]] && continue
     if [[ $st != completed ]]; then echo "waiting for the run of ${c:0:7} ($st)"; exit 0; fi
-    alert MAIN-RED-NO-CULPRIT "commit ${c:0:7} has no usable completed run ($st${cc:+ $cc}) before red ${decision_sha:0:7}; candidates: $(printf '%.7s ' "${cands[@]}")"
+    if [[ $cc == cancelled && $id =~ ^[1-9][0-9]*$ ]]; then
+      requested_attempt=
+      if [[ -f $rerun_state ]]; then
+        requested_attempt=$(awk -v run_id="$id" '$1 == run_id { print $2; exit }' "$rerun_state")
+      fi
+      if [[ -n $requested_attempt ]]; then
+        if [[ ! $requested_attempt =~ ^[1-9][0-9]*$ ]]; then
+          echo "main-red-revert: invalid rerun state for run $id" >&2
+          exit 1
+        fi
+        if ((run_attempt <= requested_attempt)); then
+          echo "waiting for the rerun of ${c:0:7} (attempt $((requested_attempt + 1)))"
+          exit 0
+        fi
+      else
+        if ((dry)); then echo "WOULD-RERUN $id $c"; exit 0; fi
+        mkdir -p "$home"
+        if gh run rerun "$id" --repo "$repo" >/dev/null; then
+          printf '%s %s\n' "$id" "$run_attempt" >>"$rerun_state"
+          alert MAIN-RED-RERUN "run $id commit $c red run $decision_sha"
+        else
+          echo "main-red-revert: rerun request failed for run $id; retrying next tick"
+        fi
+        exit 0
+      fi
+    fi
+    alert MAIN-RED-NO-CULPRIT "red run $decision_sha was not reverted: commit ${c:0:7} has no usable completed run ($st${cc:+ $cc}); candidates: $(printf '%.7s ' "${cands[@]}")"
     decided; exit 0
   done
 fi
