@@ -408,7 +408,7 @@ gh_run_jobs_fetch() {
   local id="$1" attempt="${2:-1}" key pages
   key="$(gh_run_jobs_cache_key "$id" "$attempt")" || return 1
   pages="$(gh_api_cached -p "runjobs-$key" "repos/{owner}/{repo}/actions/runs/$id/jobs?per_page=100" \
-    --jq '[.jobs[] | {status, runner_id, conclusion, steps}]')" || return 1
+    --jq '[.jobs[] | {status, runner_id, conclusion, labels, steps}]')" || return 1
   jqf -s 'add' <<<"$pages"
 }
 gh_job_log_cached() {

@@ -85,8 +85,8 @@ ci_update_branch() { if [[ "${AGED_PR_CI_GUARDED:-false}" != true ]] && declare 
 }
 
 ci_red() { # id pr head names：同一 head 首次红只重跑失败的 run（多为 runner 抖动），重跑后仍红才派 repair
-  local r n=0 runs runs_json infra_rc failed_steps
-  scheduler_scope_lib gh-key-cache || return 1
+  local r n=0 runs runs_json infra_rc failed_steps pending_teammate
+  pending_teammate="$(ci_priority_unit_pending_teammate "$1")"; [[ -z "$pending_teammate" ]] || { say "CI-PRIORITY hold teammate_run=$pending_teammate factory_unit=$1"; return 0; }; scheduler_scope_lib gh-key-cache || return 1
   if [[ "${5:-}" != dagger-engine-loss ]] && ci_stale_base_hop_available "$1" && [[ "$(unit_field "$1" .ci_rerun_sha)" != "$3" ]] && pr_behind_main "$2" "$3" && [[ "$(tick_pr_mergeable "$2")" == MERGEABLE ]]; then
     # A stale-base failure reruns on main via update-branch; a clean new head carries approval.
     if ci_update_branch "$2" "$3"; then
@@ -97,7 +97,7 @@ ci_red() { # id pr head names：同一 head 首次红只重跑失败的 run（�
   fi
   if [[ "${5:-}" != dagger-engine-loss && "$(unit_field "$1" .ci_deferred_sha)" == "$3" ]]; then
     runs_json="$(gh_run_list_cached --commit "$3")" || { say "CI deferred unit=$1: could not list failed or cancelled runs for head $3"; return 1; }
-    runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$runs_json")" || { say "CI deferred unit=$1: could not list failed or cancelled runs for head $3"; return 1; }
+    runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$runs_json")" || { say "CI deferred unit=$1: could not list failed or cancelled runs for head $3"; return 1; }; ci_priority_runs_held "$1" "$runs" && return 0
     for r in $runs; do
       gh run rerun "$r" --failed >/dev/null 2>&1 && { n=$((n+1)); gh_commit_check_runs_invalidate "$3"; }
     done
@@ -107,7 +107,7 @@ ci_red() { # id pr head names：同一 head 首次红只重跑失败的 run（�
   fi
   if [[ "${5:-}" != dagger-engine-loss && "$(unit_field "$1" .ci_rerun_sha)" != "$3" ]]; then
     runs_json="$(gh_run_list_cached --commit "$3")" || { say "CI red unit=$1: could not list failed runs for head $3"; return 1; }
-    runs="$(jqf -r '.[] | select(.conclusion=="failure") | .databaseId' <<<"$runs_json")" || { say "CI red unit=$1: could not list failed runs for head $3"; return 1; }
+    runs="$(jqf -r '.[] | select(.conclusion=="failure") | .databaseId' <<<"$runs_json")" || { say "CI red unit=$1: could not list failed runs for head $3"; return 1; }; ci_priority_runs_held "$1" "$runs" && return 0
     for r in $runs; do
       gh run rerun "$r" --failed >/dev/null 2>&1 && { n=$((n+1)); gh_commit_check_runs_invalidate "$3"; }
     done
@@ -122,7 +122,7 @@ ci_red() { # id pr head names：同一 head 首次红只重跑失败的 run（�
     echo "[$STAMP] RUNNER-INFRA-RED PR#$2 head=$3 steps: $(sort -u <<<"$failed_steps" | paste -sd ';') (rerun $((k+1))/$CI_INFRA_RERUNS)" >> "$A/alerts/gate.md"
     if (( k < CI_INFRA_RERUNS )); then
       runs_json="$(gh_run_list_cached --commit "$3")" || { say "CI infra red unit=$1: could not list failed or cancelled runs for head $3"; return 1; }
-      runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$runs_json")" || { say "CI infra red unit=$1: could not list failed or cancelled runs for head $3"; return 1; }
+      runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$runs_json")" || { say "CI infra red unit=$1: could not list failed or cancelled runs for head $3"; return 1; }; ci_priority_runs_held "$1" "$runs" && return 0
       for r in $runs; do
         gh run rerun "$r" --failed >/dev/null 2>&1 && { n=$((n+1)); gh_commit_check_runs_invalidate "$3"; }
       done
@@ -142,18 +142,17 @@ ci_red() { # id pr head names：同一 head 首次红只重跑失败的 run（�
   say "merge skipped PR#$2 (checks still red after rerun: $4) -> repair-pending"
 }
 ci_cancelled_upstream() { # checks_json
-  jqf -e '([.[] | select(.bucket == "fail") | .name] == ["Pipeline suites"])
-    and any(.[]; (.name == "Select pipeline-suite scope" or (.name | startswith("Pipeline suites "))) and .bucket == "cancel")' <<<"$1" >/dev/null
+  jqf -e '([.[] | select(.bucket == "fail") | .name] == ["Pipeline suites"]) and any(.[]; (.name == "Select pipeline-suite scope" or (.name | startswith("Pipeline suites "))) and .bucket == "cancel")' <<<"$1" >/dev/null
 }
 
 # The cancel audit precedes the cancel, so its latest reason resolves the window before .ci_wip_wait lands.
 ci_admission_cancelled() { # run-id -> 0 when the audit's latest reason for the run is admission's (ci wip / ci deferred)
-  tail -n 2000 "$AGENT_HOME/logs/actions-run-cancellations.jsonl" 2>/dev/null \
-    | jqf -es --arg r "$1" '[.[] | select(.run_id == $r and (.reason // "") != "")] | last | (.reason // "" | split(";")[0]) | IN("ci wip", "ci deferred")' >/dev/null 2>&1
+  tail -n 2000 "$AGENT_HOME/logs/actions-run-cancellations.jsonl" 2>/dev/null | jqf -es --arg r "$1" '[.[] | select(.run_id == $r and (.reason // "") != "")] | last | (.reason // "" | split(";")[0]) | IN("ci wip", "ci deferred")' >/dev/null 2>&1
 }
 ci_cancelled() { # id pr head names [upstream]：只重启被取消的 job，不动批准与重跑额度；同一 head 第 CI_CANCEL_RERUNS 次后交 supervisor；upstream=1 时 run 结论是聚合 job 的 failure
-  local r n=0 k up="${5:-}" decision runs runs_json
+  local r n=0 k up="${5:-}" decision runs runs_json priority_rc pending_teammate
   scheduler_scope_lib gh-key-cache || return 1
+  pending_teammate="$(ci_priority_unit_pending_teammate "$1")"; [[ -z "$pending_teammate" ]] || { say "CI-PRIORITY hold teammate_run=$pending_teammate factory_unit=$1"; return 0; }
   k=0; [[ "$(unit_field "$1" .ci_cancel_head)" == "$3" ]] && k="$(unit_field "$1" .ci_cancel_reruns)"
   [[ "$k" =~ ^[0-9]+$ ]] || k=0
   if (( k >= CI_CANCEL_RERUNS )); then
@@ -166,6 +165,7 @@ ci_cancelled() { # id pr head names [upstream]：只重启被取消的 job，不
   runs_json="$(gh_run_list_cached --commit "$3")" || { say "CI cancelled unit=$1: could not list cancelled runs for head $3"; return 1; }
   runs="$(jqf -r ".[] | select($sel) | .databaseId" <<<"$runs_json")" || { say "CI cancelled unit=$1: could not list cancelled runs for head $3"; return 1; }
   for r in $runs; do
+    priority_rc=0; ci_runner_priority_hold_cancelled_run "$1" "$r" || priority_rc=$?; (( priority_rc == 1 )) || return 0
     ci_admission_cancelled "$r" && say "ci cancel-rerun unit=$1 head=$3 run=$r: rerun of a check admission cancelled"
     gh run rerun "$r" --failed >/dev/null 2>&1 && { n=$((n+1)); gh_commit_check_runs_invalidate "$3"; }
   done
@@ -719,7 +719,7 @@ unfinished_runs() { # → 状态为 queued/in_progress/pending/waiting 的 run�
   # 四个状态列表有界并行取（GH_PARALLEL），条件请求命中 304 时免主限流配额。
   for st in queued in_progress pending waiting; do
     { { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }; if gh_tick_cache_get "actions-runs-$st.json" gh_api_cached -p "runs-$st" "repos/{owner}/{repo}/actions/runs?status=$st&per_page=100" \
-        --jq '.workflow_runs[] | {databaseId: .id, status: .status, event: .event, headBranch: .head_branch, headSha: .head_sha, workflowName: .name, createdAt: .created_at}' \
+        --jq '.workflow_runs[] | {databaseId: .id, status: .status, event: .event, headBranch: .head_branch, headSha: .head_sha, workflowName: .name, createdAt: .created_at, actor: (.actor.login // ""), pullRequests: [.pull_requests[]?.number]}' \
         >"$tmpdir/$st"; then
       touch "$tmpdir/$st.ok"
     fi; } &

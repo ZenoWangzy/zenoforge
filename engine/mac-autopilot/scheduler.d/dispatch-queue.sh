@@ -540,12 +540,12 @@ $(decision_scope "$u")"
             # Repair returned the exact approved head after a CI red: reuse the existing unit-row retry budget,
             # and mark this head rerun so the merge lane does not spend an uncounted first retry.
             local k n=0 r failed_runs failed_runs_json rerun_failed=0
+            local pending_teammate="$(ci_priority_unit_pending_teammate "$id")"; [[ -z "$pending_teammate" ]] || { say "CI-PRIORITY hold teammate_run=$pending_teammate factory_unit=$id"; continue; }
             k="$(unit_field "$id" '.ci_infra_reruns // 0')"; [[ "$k" =~ ^[0-9]+$ ]] || k=0
             if (( k < CI_INFRA_RERUNS )); then
-              failed_runs_json="$(gh_run_list_cached --commit "$sha")" \
-                && failed_runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$failed_runs_json")" \
+              failed_runs_json="$(gh_run_list_cached --commit "$sha")" && failed_runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$failed_runs_json")" \
                 || { to_supervisor "$id" "could not list failed CI runs for unchanged approved head $sha"; continue; }
-              [[ -n "$failed_runs" ]] || { to_supervisor "$id" "no failed CI run found for unchanged approved head $sha"; continue; }
+              [[ -n "$failed_runs" ]] || { to_supervisor "$id" "no failed CI run found for unchanged approved head $sha"; continue; }; ci_priority_runs_held "$id" "$failed_runs" && continue
               for r in $failed_runs; do
                 if gh run rerun "$r" --failed >/dev/null 2>&1; then n=$((n+1)); gh_commit_check_runs_invalidate "$sha"; else rerun_failed=1; fi
               done
