@@ -116,6 +116,25 @@ has_new_failed_files_in_runs() {
   [[ -n $parent_files && -n $current_files ]] || return 2
   has_new_failed_files "$parent_files" "$current_files"
 }
+related_sources_for_tests() {
+  local root
+  root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+  node --input-type=module - "$root/engine/focused-test-paths.mjs" "$@" <<'NODE'
+import { pathToFileURL } from "node:url";
+const { RELATED_TESTS } = await import(pathToFileURL(process.argv[2]));
+const failedTests = new Set(process.argv.slice(3));
+for (const [source, tests] of RELATED_TESTS) {
+  if (tests.some((test) => failedTests.has(test))) process.stdout.write(`${source}\n`);
+}
+NODE
+}
+wait_newer() {
+  local commit=$1 reason=${2:-} state
+  read_run "$commit"
+  state="$st${cc:+ $cc}"
+  alert MAIN-RED-WAIT-NEWER "red run ${decision_sha:0:7} may be fixed by newer commit ${commit:0:7} while its run is $state${reason:+; $reason}"
+  exit 0
+}
 
 read_run "$head"
 run_verdict="$repo|$branch|$workflow|$head|${id:-}|$st|${cc:-}"
@@ -138,6 +157,54 @@ if ! git merge-base --is-ancestor "$decision_sha" "$head"; then
   alert MAIN-RED-NO-CULPRIT "red run ${decision_sha:0:7} is no longer on $branch"
   decided
   exit 0
+fi
+mapfile -t run_commits < <(jq -r '[.[] | .headSha | select(type == "string")] | unique[]' <<<"$runs")
+waiting_commits=()
+for c in "${run_commits[@]}"; do
+  [[ $c =~ ^[0-9a-f]{40}$ && $c != "$decision_sha" ]] || continue
+  git merge-base --is-ancestor "$decision_sha" "$c" || continue
+  git merge-base --is-ancestor "$c" "$head" || continue
+  read_run "$c"
+  if [[ $st != none && ( $st != completed || $cc == cancelled ) ]]; then
+    waiting_commits+=("$c")
+  fi
+done
+if ((${#waiting_commits[@]})); then
+  failed_test_text=
+  if ! failed_test_text=$(failed_files "$decision_run_id") || [[ -z $failed_test_text ]]; then
+    for newer in "${waiting_commits[@]}"; do
+      parent=$(git rev-parse --verify -q "$newer^1" 2>/dev/null || :)
+      [[ -n $parent ]] || continue
+      if ! git diff --quiet --no-renames "$parent" "$newer"; then
+        wait_newer "$newer" "failed test paths unavailable"
+      fi
+    done
+  else
+    mapfile -t failed_test_paths <<<"$failed_test_text"
+    related_source_text=$(related_sources_for_tests "${failed_test_paths[@]}") || {
+      echo "main-red-revert: could not map failed test files to sources" >&2
+      exit 1
+    }
+    relevant_paths=("${failed_test_paths[@]}")
+    if [[ -n $related_source_text ]]; then
+      mapfile -t related_source_paths <<<"$related_source_text"
+      relevant_paths+=("${related_source_paths[@]}")
+    fi
+    for newer in "${waiting_commits[@]}"; do
+      parent=$(git rev-parse --verify -q "$newer^1" 2>/dev/null || :)
+      [[ -n $parent ]] || continue
+      mapfile -t changed_paths < <(git diff --no-renames --name-only "$parent" "$newer")
+      for changed in "${changed_paths[@]}"; do
+        for relevant in "${relevant_paths[@]}"; do
+          case $changed in
+            $relevant)
+              wait_newer "$newer"
+              ;;
+          esac
+        done
+      done
+    done
+  fi
 fi
 
 mapfile -t hist < <(git rev-list --first-parent -n 31 "$decision_sha")
