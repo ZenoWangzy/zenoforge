@@ -5,11 +5,11 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 HOLD_HOME="$AGENT_HOME/codex-hold-ledger"
 mkdir -p "$HOLD_HOME"
+source "$SCRIPT_DIR/lib.d/codex-budget.sh"
+source "$SCRIPT_DIR/lib.d/advisor-batch.sh"
 CODEX_UNAVAILABLE_MARKER_FILE="$HOLD_HOME/marker"
 CODEX_UNAVAILABLE_HOLD_LEDGER="$HOLD_HOME/ledger"
 CODEX_UNAVAILABLE_TICK_FILE="$HOLD_HOME/tick"
-eval "$(sed -n '/^codex_unavailable_until() {/,/^}/p; /^codex_unavailable() {/p; /^codex_hold_overlap() {/,/^}/p' "$SCRIPT_DIR/lib.d/codex-budget.sh")"
-eval "$(sed -n '/^advisor_hold_clock() {/,/^}/p' "$SCRIPT_DIR/lib.d/advisor-batch.sh")"
 
 NOW=1000
 date() {
@@ -67,23 +67,20 @@ assert_eq 'the later hold contributes only its own observed seconds' 180 "$(code
 
 RESTART_HOME="$HOLD_HOME/restart"
 mkdir -p "$RESTART_HOME"
-CODEX_UNAVAILABLE_MARKER_FILE="$RESTART_HOME/marker"
-CODEX_UNAVAILABLE_HOLD_LEDGER="$RESTART_HOME/ledger"
-CODEX_UNAVAILABLE_TICK_FILE="$RESTART_HOME/tick"
+CODEX_UNAVAILABLE_MARKER_FILE="$RESTART_HOME/codex-unavailable-until"
+CODEX_UNAVAILABLE_HOLD_LEDGER="$RESTART_HOME/codex-unavailable-held.log"
+CODEX_UNAVAILABLE_TICK_FILE="$RESTART_HOME/codex-unavailable-tick"
 printf '%s\n' 100000 > "$CODEX_UNAVAILABLE_MARKER_FILE"
 NOW=1000
 printf '%s 1\n' "$NOW" > "$CODEX_UNAVAILABLE_TICK_FILE"
 NOW=1060
 advisor_hold_clock
 NOW=10000
-NOW="$NOW" \
-  CODEX_UNAVAILABLE_MARKER_FILE="$CODEX_UNAVAILABLE_MARKER_FILE" \
-  CODEX_UNAVAILABLE_HOLD_LEDGER="$CODEX_UNAVAILABLE_HOLD_LEDGER" \
-  CODEX_UNAVAILABLE_TICK_FILE="$CODEX_UNAVAILABLE_TICK_FILE" \
+AGENT_HOME="$RESTART_HOME" NOW="$NOW" \
   bash -c '
     SCRIPT_DIR="$1"
-    eval "$(sed -n "/^codex_unavailable_until() {/,/^}/p; /^codex_unavailable() {/p" "$SCRIPT_DIR/lib.d/codex-budget.sh")"
-    eval "$(sed -n "/^advisor_hold_clock() {/,/^}/p" "$SCRIPT_DIR/lib.d/advisor-batch.sh")"
+    source "$SCRIPT_DIR/lib.d/codex-budget.sh"
+    source "$SCRIPT_DIR/lib.d/advisor-batch.sh"
     date() { printf "%s\\n" "$NOW"; }
     advisor_hold_clock
   ' _ "$SCRIPT_DIR"
