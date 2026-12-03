@@ -184,7 +184,7 @@ function renderBasePrompt(stage, c, context = {}) {
       + (decisions ? `\n${decisions}\n` : '')
       + ((context.failure ?? c.repair?.failureText) ? `\n## Previous attempt failed\n${context.failure ?? c.repair.failureText}\nRepair the failure without weakening a gate.\n` : '');
   }
-  return readFileSync(mattSkillFile(productRoot, process.env.ZF_REVIEW_SKILL || 'code-review'), 'utf8') + '\n' + prompt('review-contract')
+  return readFileSync(process.env.ZF_REVIEW_PROMPT_FILE ?? mattSkillFile(productRoot, process.env.ZF_REVIEW_SKILL || 'code-review'), 'utf8') + '\n' + prompt('review-contract')
     + boundary + `\nReview the local diff from ${c.baseSha} to this checkout and use the report format in the formal review contract.\n`
     + issueData(c.issue) + `\n## Implementer report\n${context.report ?? ''}\n`;
 }
