@@ -65,7 +65,9 @@ if [[ "$1 $2" == "workflow run" ]]; then
   done
   printf '%s %s\n' "$workflow" "$ref" >>"$DISPATCH_LOG"
   sha=${ref#zf-verdict/}
-  jq --arg sha "$sha" --arg ref "$ref" '. + [{headSha:$sha,headBranch:$ref,status:"queued",conclusion:null,databaseId:99,attempt:1,createdAt:"2026-12-03T00:00:00Z"}]' \
+  run_id=$(jq 'length + 99' "$VERDICT_RUNS_JSON")
+  jq --arg sha "$sha" --arg ref "$ref" --argjson run_id "$run_id" \
+    '. + [{headSha:$sha,headBranch:$ref,status:"queued",conclusion:null,databaseId:$run_id,attempt:1,createdAt:("2026-12-03T00:00:" + (($run_id % 60) | tostring) + "Z")}]' \
     "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
   mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
   exit 0
@@ -665,6 +667,25 @@ check "(ai) keeps the missing middle candidate" origin_file_is middle.txt broken
 check "(ai) revert subject names the culprit" subject_is 'Revert "red descendant"'
 check "(ai) deletes the temporary verdict ref" verdict_ref_absent "$middle"
 check "(ai) dispatches only once" dispatch_count_is "engine-tests zf-verdict/$middle" 1
+
+case_dir aj
+g=$(put a.txt good green); middle=$(put middle.txt broken "middle without a verdict"); latest=$(put latest.txt later "red descendant")
+runs "$g:completed:success:1" "$latest:completed:failure:2"
+failed_files 2 engine/latest.test.sh
+run
+jq --arg sha "$middle" 'map(if .headSha == $sha then .status = "completed" | .conclusion = "cancelled" else . end)' \
+  "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
+mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
+run
+check "(aj) redispatches once after a cancelled verdict run" dispatch_count_is "engine-tests zf-verdict/$middle" 2
+jq 'map(if .databaseId == 100 then .status = "completed" | .conclusion = "cancelled" else . end)' \
+  "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
+mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
+run
+check "(aj) caps verdict dispatches after one retry" dispatch_count_is "engine-tests zf-verdict/$middle" 2
+check "(aj) records no culprit after both dispatches are cancelled" alert_has MAIN-RED-NO-CULPRIT
+check "(aj) removes the temporary ref after the cap" verdict_ref_absent "$middle"
+check "(aj) records the red decision after the cap" grep -Fxq "$latest" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"

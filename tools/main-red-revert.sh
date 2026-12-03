@@ -106,6 +106,7 @@ read_run() {
 read_verdict_run() {
   local sha=$1 ref="zf-verdict/$1" run_data
   run_data=$(gh run list -R "$repo" --branch "$ref" --workflow "$workflow" --limit 10 --json headSha,status,conclusion,databaseId,createdAt,attempt) || return 1
+  verdict_run_count=$(jq --arg s "$sha" '[.[] | select(.headSha == $s)] | length' <<<"$run_data") || return 1
   read_run "$sha" all none "$run_data"
 }
 forget_verdict_dispatch() {
@@ -119,9 +120,19 @@ forget_verdict_dispatch() {
     mv -- "$state_tmp" "$verdict_dispatch_state"
   fi
 }
+record_verdict_dispatch() {
+  local sha=$1
+  mkdir -p "$home"
+  if [[ ! -f $verdict_dispatch_state ]] || ! grep -Fxq "$sha" "$verdict_dispatch_state"; then
+    printf '%s\n' "$sha" >>"$verdict_dispatch_state"
+  fi
+  tail -n 30 "$verdict_dispatch_state" >"$verdict_dispatch_state.tmp"
+  mv -- "$verdict_dispatch_state.tmp" "$verdict_dispatch_state"
+}
 cleanup_completed_verdicts() {
   local sha
   local -a dispatched=()
+  ((dry)) && return 0
   [[ -f $verdict_dispatch_state ]] || return 0
   mapfile -t dispatched <"$verdict_dispatch_state"
   for sha in "${dispatched[@]}"; do
@@ -136,18 +147,14 @@ dispatch_verdict() {
   local sha=$1 ref="zf-verdict/$1"
   git push -q origin "$sha:refs/heads/$ref" || { echo "main-red-revert: could not push verdict ref $ref" >&2; return 1; }
   gh workflow run "$workflow" --repo "$repo" --ref "$ref" >/dev/null || { echo "main-red-revert: could not dispatch $workflow for $sha" >&2; return 1; }
-  mkdir -p "$home"
-  if [[ ! -f $verdict_dispatch_state ]] || ! grep -Fxq "$sha" "$verdict_dispatch_state"; then
-    printf '%s\n' "$sha" >>"$verdict_dispatch_state"
-  fi
-  tail -n 30 "$verdict_dispatch_state" >"$verdict_dispatch_state.tmp"
-  mv -- "$verdict_dispatch_state.tmp" "$verdict_dispatch_state"
+  record_verdict_dispatch "$sha"
   echo "MAIN-RED-VERDICT-DISPATCH $repo $branch candidate $sha ref $ref"
 }
 await_candidate_verdict() {
   local sha=$1
   read_verdict_run "$sha"
   if [[ $st == completed && ( $cc == success || $cc == failure ) ]]; then
+    ((dry)) || record_verdict_dispatch "$sha"
     return 0
   fi
   if [[ $st != none && $st != completed ]]; then
@@ -156,6 +163,13 @@ await_candidate_verdict() {
   fi
   if [[ $st == none && -f $verdict_dispatch_state ]] && grep -Fxq "$sha" "$verdict_dispatch_state"; then
     echo "waiting for the dispatched verdict of ${sha:0:7}"
+    exit 0
+  fi
+  if [[ $st == completed && $verdict_run_count -ge 2 ]]; then
+    if ((dry)); then echo "WOULD-STOP-DISPATCH $sha"; exit 0; fi
+    alert MAIN-RED-NO-CULPRIT "candidate ${sha:0:7} has no usable verdict after $verdict_run_count dispatched runs"
+    forget_verdict_dispatch "$sha" || { echo "main-red-revert: could not delete verdict ref zf-verdict/$sha" >&2; exit 1; }
+    decided
     exit 0
   fi
   if ((dry)); then echo "WOULD-DISPATCH $sha"; exit 0; fi
@@ -334,6 +348,9 @@ if [[ -z $culprit ]]; then
     if [[ $st != completed || ( $cc != success && $cc != failure ) ]]; then
       read_run "$c"
       if [[ $st != none && $st != completed ]]; then echo "waiting for the run of ${c:0:7} ($st)"; exit 0; fi
+      if [[ $st == completed && $cc != cancelled && $cc != success && $cc != failure ]]; then
+        await_candidate_verdict "$c"
+      fi
       if [[ -f $verdict_dispatch_state ]] && grep -Fxq "$c" "$verdict_dispatch_state"; then
         await_candidate_verdict "$c"
       fi
