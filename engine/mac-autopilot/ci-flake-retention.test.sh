@@ -9,7 +9,7 @@ mkdir -p "$fixture/runtime/alerts" "$AGENT_HOME/logs"
 A="$fixture/runtime"
 LOG="$A/scheduler.log"
 ledger="$AGENT_HOME/logs/ci-flakes.log"
-appender_started="$fixture/appender-started"
+appender_lock_attempted="$fixture/appender-lock-attempted"
 source "$here/scheduler.d/cleanup.sh"
 
 fail() { printf 'ci-flake-retention.test.sh: %s\n' "$*" >&2; exit 1; }
@@ -35,7 +35,7 @@ shared_evidence() {
 shared_append() {
   (
     source "$MODEL_POLICY_TEST_REPO/engine/night/main-ci-recovery.sh" handle pipeline-suites 0 0 queued none ""
-    : > "$appender_started"
+    CI_FLAKE_RETENTION_TEST_APPENDER=1
     main_ci_record_ledger_row "$inside" 'Pipeline suites' 'run-during-prune' 'unit-test-d' "$test_name"
   )
 }
@@ -63,8 +63,13 @@ expected_rows="$(printf '%s\n%s\n%s\n%s' "$recent_row_a" "$recent_row_b" "$recen
 [[ "$before_evidence" == "$expected_evidence_before" ]] || fail 'fixture evidence does not match the recent ledger rows'
 
 real_awk="$(type -P awk)"
+real_flock="$(type -P flock)"
 awk_calls=0
 appender_pid=''
+flock() {
+  [[ "${CI_FLAKE_RETENTION_TEST_APPENDER:-}" == 1 ]] && : > "$appender_lock_attempted"
+  "$real_flock" "$@"
+}
 awk() {
   "$real_awk" "$@" || return $?
   awk_calls=$((awk_calls + 1))
@@ -73,11 +78,10 @@ awk() {
     shared_append &
     appender_pid=$!
     for _ in {1..100}; do
-      [[ -e "$appender_started" ]] && break
+      [[ -e "$appender_lock_attempted" ]] && break
       sleep 0.01
     done
-    [[ -e "$appender_started" ]] || fail 'appender did not start during the final prune snapshot'
-    sleep 0.05
+    [[ -e "$appender_lock_attempted" ]] || fail 'appender did not attempt the ledger lock during the final prune snapshot'
   fi
 }
 
