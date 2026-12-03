@@ -25,7 +25,7 @@ git -C "$fixture/source" commit -q --allow-empty -m pr-head-one
 pr_head_one="$(git -C "$fixture/source" rev-parse HEAD)"
 git -C "$fixture/source" push -q origin "$pr_head_one:refs/fixture/pr-head-one"
 git --git-dir="$fixture/origin.git" update-ref refs/pull/40/head "$pr_head_one"
-git clone -q "$fixture/origin.git" "$fixture/shared-checkout"
+git clone -q --no-local "$fixture/origin.git" "$fixture/shared-checkout"
 
 real_git="$(command -v git)"
 fetch_log="$fixture/upstream-fetches"
@@ -59,8 +59,8 @@ ROOT="$fixture/shared-checkout"
 
 worker_one="$fixture/worker-one"
 worker_two="$fixture/worker-two"
-git clone -q "$fixture/origin.git" "$worker_one"
-git clone -q "$fixture/origin.git" "$worker_two"
+git clone -q --no-local "$fixture/origin.git" "$worker_one"
+git clone -q --no-local "$fixture/origin.git" "$worker_two"
 checkout_pr_head "$worker_one" 40 "$pr_head_one" "$pr_head_one" review/one \
   || fail 'first worker did not check out the observed PR head'
 checkout_pr_head "$worker_two" 40 "$pr_head_one" "$pr_head_one" review/two \
@@ -80,7 +80,7 @@ pr_head_two="$(git -C "$fixture/source" rev-parse HEAD)"
 git -C "$fixture/source" push -q origin "$pr_head_two:refs/fixture/pr-head-two"
 git --git-dir="$fixture/origin.git" update-ref refs/pull/40/head "$pr_head_two"
 worker_three="$fixture/worker-three"
-git clone -q "$fixture/origin.git" "$worker_three"
+git clone -q --no-local "$fixture/origin.git" "$worker_three"
 checkout_pr_head "$worker_three" 40 "$pr_head_two" "$pr_head_two" review/three \
   || fail 'worker did not check out the changed PR head'
 [[ "$(git -C "$worker_three" rev-parse HEAD)" == "$pr_head_two" ]] \
@@ -97,7 +97,7 @@ export CACHE_TEST_DRIFT_TO="$pr_head_two"
 git -C "$fixture/source" push -q origin "$unobserved_head:refs/fixture/unobserved-head"
 git --git-dir="$fixture/origin.git" update-ref refs/pull/40/head "$unobserved_head"
 touch "$CACHE_TEST_DRIFT_FILE"
-git clone -q "$fixture/origin.git" "$worker_mismatch"
+git clone -q --no-local "$fixture/origin.git" "$worker_mismatch"
 if checkout_pr_head "$worker_mismatch" 40 "$unobserved_head" "$unobserved_head" review/mismatch; then
   fail 'a fetched head that differed from the observed PR head was accepted'
 fi

@@ -415,9 +415,14 @@ verify_handoff_delivery() { # unit PR branch reviewed-candidate
 # 评审 clone 检出被评审的 PR head：评审读的就是要合并的代码，diff 走本地 git，不依赖网络 API。
 checkout_pr_head() { # dir pr candidate-sha observed-pr-head [branch]（candidate 可以是该 head 的本地修复后代）
   [[ -z "$2" ]] && { git -C "$1" checkout -q --detach "$3"; return; }
-  local fetched_head branch_head cache_root remote_head lease_ref="" now stale_ref stale_stamp rc=0
+  local fetched_head branch_head cache_root cache_remote worker_remote remote_head lease_ref="" now stale_ref stale_stamp rc=0
   [[ "$4" =~ ^[0-9a-f]{40}$ ]] || return 1
   cache_root="${ROOT:-$1}"
+  if [[ "$cache_root" != "$1" ]]; then
+    worker_remote="$(git -C "$1" remote get-url origin 2>/dev/null)" || worker_remote=""
+    cache_remote="$(git -C "$cache_root" remote get-url origin 2>/dev/null)" || cache_remote=""
+    [[ -n "$worker_remote" && "$worker_remote" == "$cache_remote" ]] || cache_root="$1"
+  fi
   if [[ "$cache_root" == "$1" ]]; then
     git -C "$1" fetch -q origin "refs/pull/$2/head" || return 1
     fetched_head="$(git -C "$1" rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null)" || return 1
