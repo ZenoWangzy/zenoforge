@@ -22,6 +22,7 @@ fails() { if bash tools/size-ratchet.sh "$@" > out.txt 2>&1; then return 1; fi; 
 [[ "$(run)" == 'size-ratchet ok' ]] || fail 'a file at its baseline was refused'
 
 test_fragment_baselines_are_tightened() {
+  mkdir -p tools/size-baseline.d/engine
   printf '920\tengine/fragment.sh\n' > tools/size-baseline.d/engine/fragment.sh.txt
   seq 1 920 > engine/fragment.sh
   [[ "$(run)" == 'size-ratchet ok' ]] || fail 'a file at its fragment baseline was refused'
@@ -52,12 +53,13 @@ test_issue_1051_shrink_is_green() {
   out=$(run)
   [[ $out == *'NOTE engine/big.sh shrank to 850'*'lower its baseline'* && $out == *'size-ratchet ok' ]] || fail "issue #1051 regression: shrink was refused: $out"
   bash tools/size-ratchet.sh --tighten > out.txt || fail "issue #1051 regression: the bot dry run could not lower the baseline: $(cat out.txt)"
-  grep -qx $'850\tengine/big.sh' tools/size-baseline.txt || fail "issue #1051 regression: the baseline was not lowered: $(cat tools/size-baseline.txt)"
+  grep -qx $'850\tengine/big.sh' tools/size-baseline.d/engine/big.sh.txt || fail "issue #1051 regression: the baseline was not lowered: $(cat tools/size-baseline.d/engine/big.sh.txt)"
   [[ $(run) == 'size-ratchet ok' ]] || fail 'issue #1051 regression: the lowered baseline did not pass'
   seq 1 851 > engine/big.sh
   msg=$(fails --tighten) || fail 'issue #1051 regression: growth above the lowered baseline passed'
   [[ $msg == *'engine/big.sh has 851 lines'* ]] || fail "issue #1051 regression: growth refusal lacks the count: $msg"
-  grep -qx $'850\tengine/big.sh' tools/size-baseline.txt || fail 'issue #1051 regression: a failed tighten changed the baseline'
+  grep -qx $'850\tengine/big.sh' tools/size-baseline.d/engine/big.sh.txt || fail 'issue #1051 regression: a failed tighten changed the baseline'
+  seq 1 850 > engine/big.sh
 }
 test_issue_1051_shrink_is_green
 
