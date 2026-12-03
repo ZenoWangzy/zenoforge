@@ -77,6 +77,24 @@ EOF
   [[ $issue_number =~ ^[1-9][0-9]*$ ]] || return 1
   printf '%s\n' "$issue_number"
 )
+open_teammate_issue() (
+  local title="Main-red teammate report: $culprit" existing_issues issue_number created_url lock_fd
+  mkdir -p "$home" || return 1
+  exec {lock_fd}>"$home/main-red-revert.issue.lock" || return 1
+  flock -x "$lock_fd" || return 1
+  existing_issues=$(gh issue list -R "$repo" --state open --search "$culprit" --limit 100 --json number,title) || return 1
+  issue_number=$(jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty' <<<"$existing_issues")
+  if [[ -z $issue_number ]]; then
+    created_url=$(gh issue create -R "$repo" --title "$title" --label bug --label auto-filed --label session-owned \
+      --assignee "$culprit_author" --body "$teammate_issue_body") || return 1
+    issue_number=${created_url##*/}
+  else
+    gh issue edit "$issue_number" -R "$repo" --body "$teammate_issue_body" --add-label bug --add-label auto-filed \
+      --add-label session-owned --add-assignee "$culprit_author" >/dev/null || return 1
+  fi
+  [[ $issue_number =~ ^[1-9][0-9]*$ ]] || return 1
+  printf '%s\n' "$issue_number"
+)
 
 git fetch -q --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
 head=$(git rev-parse "origin/$branch")
@@ -102,6 +120,16 @@ failed_files() {
   local log
   log=$(gh run view "$1" --repo "$repo" --log-failed 2>/dev/null) || return 1
   printf '%s\n' "$log" | sed -nE 's/.*FAIL ([^[:space:]]+) rc=[0-9]+.*/\1/p' | sort -u
+}
+main_red_failure_message() {
+  local log line
+  log=$(gh run view "$1" --repo "$repo" --log-failed 2>/dev/null) || return 1
+  line=$(grep -m1 -E 'not ok - |AssertionError|Error:' <<<"$log" || true)
+  [[ -n $line ]] || line=$(grep -m1 -E 'FAIL .* rc=[0-9]+' <<<"$log" || true)
+  [[ -n $line ]] || return 1
+  if [[ $line == *"not ok - "* ]]; then line="not ok - ${line#*not ok - }"; fi
+  line=$(tr '\r\t' '  ' <<<"$line")
+  printf '%s\n' "${line:0:500}"
 }
 has_new_failed_files() {
   local parent_files=$1 current_files=$2 missing added
@@ -342,6 +370,56 @@ if [[ $subject == Revert* ]]; then
 fi
 if grep -Fq -e "Revert \"$subject\"" -e "$culprit" <<<"$later"; then
   alert MAIN-RED-NO-CULPRIT "culprit ${culprit:0:7} is already reverted on $branch"; decided; exit 0
+fi
+if [[ -z $pin_culprit ]]; then
+  if ! culprit_author=$(gh api "repos/$repo/commits/$culprit" --jq '.author.login // empty'); then
+    alert MAIN-RED-NO-CULPRIT "could not read the GitHub author for culprit ${culprit:0:7}"
+    decided
+    exit 0
+  fi
+  if [[ -z $culprit_author ]]; then
+    alert MAIN-RED-NO-CULPRIT "culprit ${culprit:0:7} has no GitHub author identity; not reverted"
+    decided
+    exit 0
+  fi
+  repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+  priority_file=${HAND_PRIORITY_STATE:-}
+  if [[ -z $priority_file ]]; then
+    priority_root=${ZF_CONFIG_ROOT:-${ZF_REPO_DIR:-$repo_root}/.zenoforge}
+    priority_file=$priority_root/state/hand-priority.json
+    [[ -r $priority_file ]] || priority_file=${ZF_ENGINE_DIR:-$repo_root/engine}/state/hand-priority.json
+  fi
+  if [[ ! -r $priority_file ]] || ! jq -e 'type == "object" and (.teammate_pr_authors | type == "array") and all(.teammate_pr_authors[]; type == "string")' \
+    "$priority_file" >/dev/null 2>&1; then
+    alert MAIN-RED-NO-CULPRIT "teammate author policy is unavailable for culprit ${culprit:0:7}"
+    decided
+    exit 0
+  fi
+  if jq -e --arg author "$culprit_author" --arg owner "${repo%%/*}" '
+    ($author | ascii_downcase) as $author
+    | ($owner | ascii_downcase) as $owner
+    | $author != "" and ($author == $owner or any(.teammate_pr_authors[]; ascii_downcase == $author))
+  ' "$priority_file" >/dev/null 2>&1; then
+    if ((dry)); then echo "WOULD-REPORT-TEAMMATE $culprit @$culprit_author"; exit 0; fi
+    failure_message=$(main_red_failure_message "$id") || failure_message="No failure message was present in workflow run #$id."
+    teammate_issue_body=$(cat <<EOF
+The attributed main-red commit was authored by a teammate. The automatic revert was skipped.
+
+Commit: [$culprit](https://github.com/$repo/commit/$culprit)
+Subject: $subject
+Author: @$culprit_author
+Red check: [workflow $workflow, run #$id](https://github.com/$repo/actions/runs/$id)
+Failing message: $failure_message
+EOF
+)
+    if ! teammate_issue=$(open_teammate_issue); then
+      alert MAIN-RED-TEAMMATE "culprit $culprit author @$culprit_author; issue open or update failed"
+      exit 1
+    fi
+    alert MAIN-RED-TEAMMATE "culprit $culprit author @$culprit_author $subject; not reverted; issue #$teammate_issue; workflow $workflow run $id"
+    decided
+    exit 0
+  fi
 fi
 # Someone is fixing the culprit: a fresh claim line in the hold file, or an open PR that names it.
 hold_file=$home/main-red-revert.hold

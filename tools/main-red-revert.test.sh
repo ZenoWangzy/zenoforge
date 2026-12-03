@@ -10,6 +10,12 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
+if [[ "$1" == api ]]; then
+  case "$2" in
+    repos/*/commits/*/pulls) exit 0 ;;
+    repos/*/commits/*) printf '%s\n' "$COMMIT_AUTHOR_LOGIN"; exit 0 ;;
+  esac
+fi
 if [[ "$1 $2" == "issue list" ]]; then
   search=''
   while (($#)); do
@@ -22,22 +28,43 @@ if [[ "$1 $2" == "issue list" ]]; then
   exit 0
 fi
 if [[ "$1 $2" == "issue create" ]]; then
-  title='' body='' labels=()
+  title='' body='' assignee='' labels=()
   while (($#)); do
     case $1 in
       --title) title=$2; shift 2 ;;
       --body) body=$2; shift 2 ;;
       --label) labels+=("$2"); shift 2 ;;
+      --assignee) assignee=$2; shift 2 ;;
       *) shift ;;
     esac
   done
   number=$(jq 'length + 1' "$ISSUES_JSON")
   label_json=$(printf '%s\n' "${labels[@]}" | jq -Rsc 'split("\n")[:-1]')
-  item=$(jq -cn --argjson number "$number" --arg title "$title" --arg body "$body" --argjson labels "$label_json" \
-    '{number:$number,title:$title,body:$body,labels:$labels}')
+  assignee_json=$(jq -cn --arg assignee "$assignee" 'if $assignee == "" then [] else [$assignee] end')
+  item=$(jq -cn --argjson number "$number" --arg title "$title" --arg body "$body" --argjson labels "$label_json" --argjson assignees "$assignee_json" \
+    '{number:$number,title:$title,body:$body,labels:$labels,assignees:$assignees}')
   jq --argjson item "$item" '. + [$item]' "$ISSUES_JSON" >"$ISSUES_JSON.next"
   mv -- "$ISSUES_JSON.next" "$ISSUES_JSON"
   printf 'https://github.com/test/zenoforge/issues/%s\n' "$number"
+  exit 0
+fi
+if [[ "$1 $2" == "issue edit" ]]; then
+  number=$3; shift 3
+  body='' assignee='' labels=()
+  while (($#)); do
+    case $1 in
+      -R|--repo) shift 2 ;;
+      --body) body=$2; shift 2 ;;
+      --add-label) labels+=("$2"); shift 2 ;;
+      --add-assignee) assignee=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  label_json=$(printf '%s\n' "${labels[@]}" | jq -Rsc 'split("\n")[:-1]')
+  jq --argjson number "$number" --arg body "$body" --arg assignee "$assignee" --argjson labels "$label_json" \
+    'map(if .number == $number then .body=$body | .labels=((.labels // []) + $labels | unique) | .assignees=((.assignees // []) + (if $assignee == "" then [] else [$assignee] end) | unique) else . end)' \
+    "$ISSUES_JSON" >"$ISSUES_JSON.next"
+  mv -- "$ISSUES_JSON.next" "$ISSUES_JSON"
   exit 0
 fi
 if [[ "$1 $2" == "pr list" ]]; then # the fixture holds the answer after --jq: a PR number, or nothing
@@ -68,6 +95,8 @@ case_dir() { # <name>: fresh bare origin and a clone to run the script in
   mkdir -p "$d/logs"
   bare=$d/origin.git work=$d/work
   export RUNS_JSON=$d/runs.json RUN_LOGS=$d/logs RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
+  export HAND_PRIORITY_STATE=$d/hand-priority.json COMMIT_AUTHOR_LOGIN=factory-bot
+  jq '.teammate_pr_authors=["teammate-a"]' "$here/../engine/state/hand-priority.json" >"$HAND_PRIORITY_STATE"
   : >"$RERUN_LOG"
   printf '[]\n' >"$ISSUES_JSON"
 }
@@ -134,8 +163,9 @@ alert_count_is() { [[ $(wc -l <"$ZF_ALERTS_FILE") -eq $1 ]]; }
 rerun_count_is() { [[ $(grep -Fxc "run rerun $1" "$RERUN_LOG" || true) -eq $2 ]]; }
 not_decided() { [[ ! -f $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] || ! grep -Fxq "$1" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"; }
 issue_count_is() { [[ $(jq 'length' "$ISSUES_JSON") -eq $1 ]]; }
-issue_has_label() { jq -e --arg label "$1" 'any(.[0].labels[]; . == $label)' "$ISSUES_JSON" >/dev/null; }
+issue_has_label() { jq -e --arg label "$1" 'any(.[]; any(.labels[]?; . == $label))' "$ISSUES_JSON" >/dev/null; }
 issue_body_contains() { jq -e --arg expected "$1" 'any(.[]; .body | contains($expected))' "$ISSUES_JSON" >/dev/null; }
+issue_has_assignee() { jq -e --arg assignee "$1" 'any(.[]; any(.assignees[]?; . == $assignee))' "$ISSUES_JSON" >/dev/null; }
 dry_left_nothing() { [[ ! -e $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] && no_alerts; }
 exit_is() { [[ $rc -eq $1 ]]; }
 no_output() { ! grep -q "$1" <<<"$out"; }
@@ -610,6 +640,48 @@ check "(ah) waits when newer paths may overlap but failed test paths are unavail
 check "(ah) reruns the cancelled newer run while failed paths are unavailable" rerun_count_is 3 1
 check "(ah) keeps main unchanged while failed test paths are unavailable" head_is "$newer"
 check "(ah) leaves the red SHA undecided without failed test paths" not_decided "$failed"
+
+case_dir ai
+g=$(put a.txt good green); teammate=$(put a.txt bad "teammate break")
+runs "$g:completed:success:1" "$teammate:completed:failure:2"
+failed_files 2 engine/failure.test.sh
+printf '%s\n' 'not ok - expected green output but got a failure' >>"$RUN_LOGS/2"
+COMMIT_AUTHOR_LOGIN=teammate-a
+run
+check "(ai) leaves a teammate culprit on main" head_is "$teammate"
+check "(ai) alerts MAIN-RED-TEAMMATE" alert_has MAIN-RED-TEAMMATE
+check "(ai) opens one issue" issue_count_is 1
+check "(ai) issue names the full commit" issue_body_contains "$teammate"
+check "(ai) issue names the red workflow run" issue_body_contains 'workflow engine-tests, run #2'
+check "(ai) issue records the failing message" issue_body_contains 'not ok - expected green output but got a failure'
+check "(ai) issue is marked session-owned" issue_has_label session-owned
+check "(ai) issue is assigned to the teammate author" issue_has_assignee teammate-a
+
+case_dir aj
+g=$(put a.txt good green); owner=$(put a.txt bad "owner break")
+runs "$g:completed:success:1" "$owner:completed:failure:2"
+failed_files 2 engine/failure.test.sh
+printf '%s\n' 'not ok - owner failure detail' >>"$RUN_LOGS/2"
+COMMIT_AUTHOR_LOGIN=test
+title="Main-red teammate report: $owner"
+jq -cn --arg title "$title" --arg body "$owner" \
+  '[{number:77,title:$title,body:$body,labels:[],assignees:[]}]' >"$ISSUES_JSON"
+run
+check "(aj) leaves the repository owner's culprit on main" head_is "$owner"
+check "(aj) updates the existing issue instead of creating another" issue_count_is 1
+check "(aj) refreshes the existing issue with current failure evidence" issue_body_contains 'not ok - owner failure detail'
+check "(aj) assigns the issue to the repository owner" issue_has_assignee test
+check "(aj) marks the owner issue session-owned" issue_has_label session-owned
+check "(aj) alerts MAIN-RED-TEAMMATE" alert_has MAIN-RED-TEAMMATE
+
+case_dir ak
+g=$(put a.txt good green); factory=$(put a.txt bad "factory break")
+runs "$g:completed:success:1" "$factory:completed:failure:2"
+COMMIT_AUTHOR_LOGIN=factory-bot
+run
+check "(ak) reverts a factory-authored culprit" origin_file_is a.txt good
+check "(ak) reports the current automatic revert" alert_has MAIN-CI-AUTO-REVERT
+check "(ak) does not file a teammate issue" issue_count_is 0
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
