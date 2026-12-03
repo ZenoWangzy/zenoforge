@@ -52,7 +52,6 @@ cat > "$bin/tail" <<'SH'
 status=$?
 if [[ "$1" == -c && "${BELL_TEST_APPEND_AFTER_TAIL:-}" == true && ! -e "$BELL_TEST_APPEND_MARKER" ]]; then
   : > "$BELL_TEST_APPEND_MARKER"
-  printf '[%s] BUDGET-STOP fixture-appended-during-retention\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" >> "$BELL_AUTOPI_DIR/scheduler.log"
 fi
 exit "$status"
 SH
@@ -123,13 +122,32 @@ printf 'window.DASH={};\n' > "$race_autopi/dashboard.data.js"
 printf '%s\n' '{"units":[]}' > "$race_autopi/units.json"
 printf '%s\n' '{"workers":[]}' > "$race_autopi/workers.json"
 write_scheduler_fixture "$race_autopi"
+(
+  while [[ ! -e "$BELL_TEST_APPEND_MARKER" ]]; do sleep 0.01; done
+  exec 9>>"$race_autopi/scheduler.log.lock"
+  flock -x 9
+  printf '[%s] BUDGET-STOP fixture-appended-during-retention\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" >> "$race_autopi/scheduler.log"
+  flock -u 9
+) &
+writer_pid=$!
 BELL_AUTOPI_DIR="$race_autopi" BELL_TEST_APPEND_AFTER_TAIL=true run_bell
-jq -e '[.pending[] | select(.raw_signature == "scheduler:BUDGET-STOP fixture-appended-during-retention")] | length == 1' \
-  "$race_autopi/bell-state.json" >/dev/null || { echo 'bell-scheduler-log-retention.test.sh: concurrent append was lost' >&2; exit 1; }
+wait "$writer_pid"
 BELL_AUTOPI_DIR="$race_autopi" run_bell
 size="$(wc -c < "$race_autopi/scheduler.log" | awk '{print $1}')"
 (( size <= limit )) || { echo 'bell-scheduler-log-retention.test.sh: raced scheduler log was not retained on the next pass' >&2; exit 1; }
-jq -e '[.pending[] | select(.raw_signature == "scheduler:BUDGET-STOP fixture-appended-during-retention")] | length == 1' \
+jq -e '
+  [.pending[] | select(.raw_signature == "scheduler:BUDGET-STOP fixture-appended-during-retention")] as $events
+  | ($events | length) == 1
+  and (.signatures[$events[0].signature].count == 1)
+' \
   "$race_autopi/bell-state.json" >/dev/null || { echo 'bell-scheduler-log-retention.test.sh: concurrent append was repeated' >&2; exit 1; }
+
+recovery_autopi="$tmp/recovery-autopi"
+mkdir -p "$recovery_autopi"
+printf '[%s] consumed row\n[%s] retained row\n' "$fresh_tick" "$fresh_tick" > "$recovery_autopi/scheduler.log"
+jq -n '{monitor_initialized:true,scheduler_lines:250}' > "$recovery_autopi/bell-state.json"
+A="$recovery_autopi" LOG="$recovery_autopi/scheduler.log"
+source "$script_dir/scheduler.d/cleanup.sh"
+scheduler_log_has_unread_rows || { echo 'bell-scheduler-log-retention.test.sh: stale cursor did not defer scheduler rotation' >&2; exit 1; }
 
 echo 'bell-scheduler-log-retention.test.sh: PASS'

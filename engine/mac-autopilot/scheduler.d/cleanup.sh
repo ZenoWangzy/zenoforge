@@ -1,10 +1,27 @@
 
 # ---------- 3b. 完成清理：终态单元回收 clone，台账瘦身，日志轮转 ----------
+if ! declare -F scheduler_log_lock >/dev/null; then scheduler_log_lock() { return 0; }; scheduler_log_unlock() { :; }; fi
+scheduler_log_has_unread_rows() {
+  local state="$A/bell-state.json" initialized cursor lines
+  [[ -d "$A/.bell.lock" ]] && return 0
+  [[ -r "$state" ]] || return 1
+  initialized="$(jq -r '.monitor_initialized // false' "$state" 2>/dev/null)" || return 0
+  [[ "$initialized" == true ]] || return 1
+  cursor="$(jq -r '.scheduler_lines // empty' "$state" 2>/dev/null)" || return 0
+  [[ "$cursor" =~ ^[0-9]+$ ]] || return 0
+  lines="$(wc -l < "$LOG" | awk '{print $1}')"
+  (( lines != cursor ))
+}
 rotate_logs() {
   local f
   if [[ -f "$LOG" ]] && (( $(wc -c < "$LOG") > 5242880 )); then
-    if [[ ! -f "$LOG.1" ]] || { gzip -c -- "$LOG.1" > "$LOG.1.tmp" && mv -f -- "$LOG.1.tmp" "$LOG.$(date -u +%Y%m%dT%H%M%S%N).gz"; }; then
-      mv -f "$LOG" "$LOG.1"
+    if scheduler_log_lock "$LOG"; then
+      if [[ -f "$LOG" ]] && (( $(wc -c < "$LOG") > 5242880 )) \
+        && ! scheduler_log_has_unread_rows \
+        && { [[ ! -f "$LOG.1" ]] || { gzip -c -- "$LOG.1" > "$LOG.1.tmp" && mv -f -- "$LOG.1.tmp" "$LOG.$(date -u +%Y%m%dT%H%M%S%N).gz"; }; }; then
+        mv -f "$LOG" "$LOG.1"
+      fi
+      scheduler_log_unlock
     fi
   fi
   find "$(dirname -- "$LOG")" -maxdepth 1 -type f -name "$(basename -- "$LOG").*.gz" -mtime +30 -delete 2>/dev/null || :

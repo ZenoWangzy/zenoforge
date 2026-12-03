@@ -8,6 +8,7 @@ if [[ "${ZF_PIN_PATH:-}" == 1 && -x "$here/pin-build.sh" ]]; then
   esac
 fi
 source "$here/config.sh"
+source "$here/lib.d/scheduler-log.sh"
 if [[ -z "${ZF_BUILD_ENGINE:-}" && -n "$ZF_ENGINE_CHANNEL" ]]; then
   bash "$here/release/channel.sh" validate "$ZF_ENGINE_CHANNEL" >/dev/null || {
     echo "engine-sync: unknown engine channel '$ZF_ENGINE_CHANNEL'" >&2
@@ -82,7 +83,7 @@ engine_eval_log() { # event line without stamp → the scheduler log the canary 
   local runtime
   runtime="$(engine_eval_runtime_dir)"
   mkdir -p "$runtime"
-  printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$runtime/scheduler.log"
+  scheduler_log_append "$runtime/scheduler.log" "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $1"
 }
 
 engine_eval_inform_supervisor() { # live engine dir, key, message → one inbox line through the live engine's lib
