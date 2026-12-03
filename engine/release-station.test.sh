@@ -132,6 +132,13 @@ green_shas="$older_green $newer_green"
 export AGENT_HOME="$test_env_root/release-station/state"
 mkdir -p "$AGENT_HOME"
 REPO_DIR="$repo_dir"
+REPO=example-org/product
+ZF_REPO="$REPO"
+HAND_PRIORITY_STATE="$AGENT_HOME/hand-priority.json"
+printf '%s\n' '{"teammate_pr_authors":["alice"]}' > "$HAND_PRIORITY_STATE"
+ZF_CONFIG_ROOT="$test_env_root/release-station/config"
+mkdir -p "$ZF_CONFIG_ROOT"
+printf '%s\n' '{"release":{"infraWorkflowRepository":"example-org/example-infra","deployHost":"example"}}' > "$ZF_CONFIG_ROOT/release.json"
 DRY_RUN=0
 RELEASE_STATION_INFRA_REPO=example-org/example-infra
 RELEASE_STATION_WORKFLOW=example-release.yml
@@ -147,9 +154,19 @@ stage_dispatch_allowed() { return 0; }
 deploy_is_blocked() { return 1; }
 latest_production_deployment_sha() { printf '%s\n' "$mock_deployed"; }
 gh() {
-  case "$1 $2" in
-    'run list') printf '%s\n' "$run_list" ;;
-    'run view') printf '%s\n' "$run_view" ;;
+  case "$1" in
+    api)
+      if [[ " $* " == *' --slurp '* ]]; then
+        if [[ -n "${mock_active_pages:-}" ]]; then
+          printf '%s\n' "$mock_active_pages"
+        else
+          printf '[{"workflow_runs":%s}]\n' "$(jq -c '[.[] | {status, id:.databaseId, created_at:.createdAt, triggering_actor:.actor}]' <<< "$run_list")"
+        fi
+      else
+        printf '%s\n' "$run_list"
+      fi
+      ;;
+    run) [[ "$2" == view ]] || fail "unexpected gh call: $*"; printf '%s\n' "$run_view" ;;
     *) fail "unexpected gh call: $*" ;;
   esac
 }
@@ -159,19 +176,53 @@ guarded_write() {
   printf '%s\n' 'https://github.com/example-org/example-infra/actions/runs/42'
 }
 
+run_list='[{"status":"in_progress","databaseId":41,"createdAt":"2026-12-03T00:00:00Z","actor":{"login":"alice"}}]'
+[[ "$(release_station_teammate_run_from_json "$run_list")" == $'41\tin_progress' ]] \
+  || fail 'an in-progress teammate run holds the release lock'
+if GITHUB_RUN_ID=41 GITHUB_REPOSITORY=example-org/example-infra release_station_teammate_run_from_json "$run_list" >/dev/null; then
+  fail 'a workflow run must not hold its own release lock'
+else
+  lock_status=$?
+  [[ "$lock_status" == 1 ]] || fail 'the current workflow run must be excluded from the lock'
+fi
+run_list='[{"status":"in_progress","databaseId":42,"createdAt":"2026-12-03T00:00:00Z","actor":{"login":"factory-bot"}}]'
+if release_station_teammate_run_from_json "$run_list" >/dev/null; then
+  fail 'a factory-only run must not hold the teammate release lock'
+else
+  lock_status=$?
+  [[ "$lock_status" == 1 ]] || fail 'a factory-only run must be readable without holding the lock'
+fi
+run_list='[{"status":"completed","databaseId":43,"createdAt":"2026-12-03T00:00:00Z","actor":{"login":"alice"}}]'
+if release_station_teammate_run_from_json "$run_list" >/dev/null; then
+  fail 'a finished teammate run must release the lock'
+else
+  lock_status=$?
+  [[ "$lock_status" == 1 ]] || fail 'a finished teammate run must be readable without holding the lock'
+fi
+mock_active_pages='[{"workflow_runs":[]},{"workflow_runs":[{"status":"in_progress","id":47,"created_at":"2026-12-03T00:00:00Z","triggering_actor":{"login":"alice"}}]}]'
+[[ "$(release_station_active_teammate_run)" == $'47\tin_progress' ]] || fail 'reads active teammate runs from later workflow pages'
+mock_active_pages=''
+
+run_list='[{"status":"in_progress","databaseId":44,"createdAt":"2026-12-03T00:00:00Z","actor":{"login":"factory-bot"}}]'
 release_station_step
 [[ "$(wc -l < "$calls")" == 1 ]] || fail 'dispatches one release'
 grep -Fq "source_sha=$newer_green" "$calls" || fail 'dispatch pins the newest green commit'
 release_station_step
 [[ "$(wc -l < "$calls")" == 1 ]] || fail 'does not dispatch while its release is running'
+run_list='[{"status":"in_progress","databaseId":45,"createdAt":"2026-12-03T00:00:00Z","actor":{"login":"alice"}}]'
+if output="$(release_station_step 2>&1)"; then :; else fail "active teammate release check failed: $output"; fi
+[[ "$output" == *'run=45 teammate release'* ]] || fail 'the skip line names the teammate release run'
+[[ "$(wc -l < "$calls")" == 1 ]] || fail 'a teammate release in progress blocks dispatch'
+run_list='[{"status":"completed","databaseId":45,"createdAt":"2026-12-03T00:00:00Z","actor":{"login":"alice"}}]'
 run_view='{"status":"completed","conclusion":"success"}'
 mock_deployed="$deployed"
 release_station_step
 [[ "$(wc -l < "$calls")" == 1 ]] || fail 'does not dispatch the same commit again while deployment evidence catches up'
 green_shas="$tip"
-run_list='[{"status":"queued"}]'
-release_station_step
-[[ "$(wc -l < "$calls")" == 1 ]] || fail 'does not dispatch alongside another queued release'
+run_list='[{"status":"queued","databaseId":46,"createdAt":"2026-12-03T00:00:00Z","actor":{"login":"example-org"}}]'
+if output="$(release_station_step 2>&1)"; then :; else fail "queued teammate release check failed: $output"; fi
+[[ "$output" == *'run=46 teammate release'* ]] || fail 'the skip line names a queued teammate release'
+[[ "$(wc -l < "$calls")" == 1 ]] || fail 'does not dispatch alongside a queued teammate release'
 run_list='[]'
 batch_active=1
 release_station_step
@@ -196,14 +247,12 @@ if release_station_step >/dev/null 2>&1; then fail 'an uncertain dispatch must r
 dispatch_fails=0
 if release_station_step >/dev/null 2>&1; then fail 'an unobserved dispatch must remain visible as unresolved'; fi
 [[ "$(wc -l < "$calls")" == 1 ]] || fail 'an uncertain dispatch must not be repeated'
-run_list='[{"status":"completed","databaseId":42,"createdAt":"9999-01-01T00:00:00Z"}]'
+run_list='[{"status":"completed","databaseId":42,"createdAt":"9999-01-01T00:00:00Z","actor":{"login":"factory-bot"}}]'
 mock_deployed="$newer_green"
 release_station_step
 [[ "$(jq -r '.run_id' "$AGENT_HOME/release-station-dispatch.json")" == 42 ]] || fail 'reconciles an observed dispatch'
 [[ "$(wc -l < "$calls")" == 1 ]] || fail 'reconciliation must not dispatch the same commit again'
 
-ZF_CONFIG_ROOT="$test_env_root/release-station/config"
-mkdir -p "$ZF_CONFIG_ROOT"
 printf '%s\n' '{"release":{"infraWorkflowRepository":"example-org/example-infra","deployHost":"example"}}' > "$ZF_CONFIG_ROOT/release.json"
 release_station_configure || fail 'reads the configured release workflow'
 [[ "$RELEASE_STATION_WORKFLOW" == example-release.yml ]] || fail 'derives the workflow from the configured deployment host'
