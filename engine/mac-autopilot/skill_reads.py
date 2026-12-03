@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import sys
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -170,48 +171,43 @@ def skill_reads_in_codex(path, targets, since, until):
     return found
 
 
-def codex_paths(sessions_root, since, until):
+def transcripts_modified_since(paths, since):
+    cutoff = since.timestamp()
+    recent = []
+    for path in paths:
+        try:
+            metadata = os.stat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(metadata.st_mode) and metadata.st_mtime >= cutoff:
+            recent.append(path)
+    return sorted(recent)
+
+
+def codex_paths(sessions_root, since):
     if not sessions_root or not os.path.isdir(sessions_root):
         return []
-    since_text = since.strftime("%Y-%m-%dT%H:%M:%SZ")
-    until_text = until.strftime("%Y-%m-%dT%H:%M:%SZ")
-    discovered = set()
-    try:
-        session_stats = usage_reader.codex_sessions_between(sessions_root, since_text, until_text)
-    except (OSError, ValueError, KeyError, TypeError, usage_reader.Unavailable):
-        session_stats = {}
-    for session_id in session_stats:
-        path = usage_reader.find_codex_session_file(sessions_root, session_id)
-        if path:
-            discovered.add(path)
     pattern = os.path.join(sessions_root, "*", "*", "*", "*.jsonl")
-    discovered.update(path for path in glob.glob(pattern) if os.path.isfile(path))
-    return sorted(discovered)
+    return transcripts_modified_since(glob.iglob(pattern), since)
 
 
-def claude_paths(projects_root, clone_root, since, until):
+def claude_paths(projects_root, clone_root, since):
     if not projects_root or not clone_root or not os.path.isdir(projects_root):
         return []
-    since_text = since.strftime("%Y-%m-%dT%H:%M:%SZ")
-    until_text = until.strftime("%Y-%m-%dT%H:%M:%SZ")
-    try:
-        usage_reader.claude_unit_sessions(projects_root, clone_root, since_text, until_text)
-    except (OSError, ValueError, KeyError, TypeError, usage_reader.Unavailable):
-        pass
     prefix = usage_reader._claude_directory_name(clone_root.rstrip("/") + "/wt-")
     paths = []
     for directory in sorted(os.listdir(projects_root)):
         if directory.startswith(prefix):
             paths.extend(glob.glob(os.path.join(projects_root, directory, "*.jsonl")))
-    return sorted(path for path in paths if os.path.isfile(path))
+    return transcripts_modified_since(paths, since)
 
 
 def skill_session_counts(codex_root, claude_root, clone_root, targets, since, until):
     sessions_by_skill = defaultdict(set)
-    for path in codex_paths(codex_root, since, until):
+    for path in codex_paths(codex_root, since):
         for target in skill_reads_in_codex(path, targets, since, until):
             sessions_by_skill[target].add(("codex", path))
-    for path in claude_paths(claude_root, clone_root, since, until):
+    for path in claude_paths(claude_root, clone_root, since):
         found = set()
         for record in json_records(path):
             stamp = stamp_of(record) or since
