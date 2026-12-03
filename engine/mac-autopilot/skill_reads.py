@@ -14,7 +14,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import usage_reader
 
 
-DEFAULT_SKILLS = ("interrogate/SKILL.md", "unslop/SKILL.md", "reframe/SKILL.md", "tdd/SKILL.md")
+DEFAULT_SKILLS = ("interrogate/SKILL.md", "unslop/SKILL.md", "reframe/SKILL.md", "tdd/SKILL.md",
+                  "engine/vendor/pstack/skills/blast-radius/SKILL.md")
 READERS = frozenset(("cat", "sed", "head", "tail", "awk", "grep", "rg", "less", "more", "bat"))
 COMMAND_TOOLS = frozenset(("exec", "exec_command", "shell", "bash", "zsh"))
 STAMP_KEYS = ("timestamp", "created_at", "createdAt", "time")

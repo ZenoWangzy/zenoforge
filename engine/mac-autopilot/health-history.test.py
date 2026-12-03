@@ -118,6 +118,33 @@ class HealthHistoryTest(unittest.TestCase):
             self.assertEqual([row['source'] for row in rows], ['station_health.py', 'station_health.py'])
             self.assertEqual([row['sample'] for row in rows], [station, station | {'at': stamp(NOW + timedelta(seconds=1))}])
 
+    def test_history_keeps_current_and_two_prior_utc_months(self):
+        with tempfile.TemporaryDirectory() as root:
+            samples = {'node': {}, 'station': {}}
+            for month in (8, 9, 10):
+                when = datetime(2026, month, 15, tzinfo=timezone.utc)
+                samples['node'][month] = {'generated_at': stamp(when), 'metrics': [{'id': 'host.cpu', 'value': month}]}
+                samples['station'][month] = {'at': stamp(when), 'stations': {'implement': {'waiting': month}}}
+                health_history.append(root, 'node', when, samples['node'][month])
+                health_history.append(root, 'station', when, samples['station'][month])
+
+            current = datetime(2026, 12, 1, 12, tzinfo=timezone(timedelta(hours=13)))
+            current_utc = current.astimezone(timezone.utc)
+            samples['node'][11] = {'generated_at': stamp(current_utc), 'metrics': [{'id': 'host.cpu', 'value': 11}]}
+            samples['station'][11] = {'at': stamp(current_utc), 'stations': {'implement': {'waiting': 11}}}
+            health_history.append(root, 'node', current, samples['node'][11])
+            health_history.append(root, 'station', current, samples['station'][11])
+
+            history = Path(root) / 'health-history'
+            self.assertEqual(sorted(path.name for path in history.glob('*.jsonl')),
+                             ['node-2026-09.jsonl', 'node-2026-10.jsonl', 'node-2026-11.jsonl',
+                              'station-2026-09.jsonl', 'station-2026-10.jsonl', 'station-2026-11.jsonl'])
+            for kind in ('node', 'station'):
+                self.assertIsNone(health_history.at(root, kind, datetime(2026, 8, 15, tzinfo=timezone.utc)))
+                for month in (9, 10, 11):
+                    when = current_utc if month == 11 else datetime(2026, month, 15, tzinfo=timezone.utc)
+                    self.assertEqual(health_history.at(root, kind, when), samples[kind][month])
+
     def test_live_station_sample_is_recorded_and_replayed(self):
         with tempfile.TemporaryDirectory() as root:
             runtime, home = Path(root) / 'runtime', Path(root) / 'agent'
