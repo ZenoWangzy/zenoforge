@@ -266,7 +266,7 @@ SH
       reconcile_size_recuts self_check_harvest precheck_harvest recover_orphans recover_orphan_landing \
       live_event_watch retire_terminal_units stuck_worker_disposition retire_landed_pr_units \
       supersede_resolved_main_red_units mark_supervisor_owned_units release_session_pr_units \
-      dispatch_supervisor_arbiters dispatch_prompt_evals fast_land_lane register_new_prs \
+      dispatch_supervisor_arbiters dispatch_prompt_evals migrate_legacy_delivery_lanes register_new_prs \
       reconcile_orphan_prs aged_pr_lifecycle run_release_train stage_slo_watch footprint_hog_alert \
       flush_focus_alert publish_pr_run_snapshot launch_views cleanup_tick tick_prs_prime; do
     eval "$stub() { :; }"

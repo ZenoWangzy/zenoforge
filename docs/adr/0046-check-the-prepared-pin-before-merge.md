@@ -1,14 +1,14 @@
-# Check the prepared pin before merge
+# Check the engine artifact before merge
 <!-- adr-header v1 -->
 > **Status:** accepted
-> **Decision:** Before merging a lander, pin, or engine-owned resolved-config change, prepare the PR head's pin in an isolated target checkout and run that same commit through the candidate and live landers. A disposable engine clone models candidate-ancestry commits as merged by the PR solely to prepare intended-change rows; publication continues to require actual merged-PR provenance.
-> **Do not:** publish a pin using dry-run provenance or substitute a fixed file-set fixture for the prepared commit.
-> **Rejected:** Checking only the candidate lander or a pin containing only the build manifest, because the current live lander may refuse the file set the next pin actually produces.
-> **Consequences:** The lane refuses with the pin's changed files and the lander's message if either check fails. A candidate behind engine main, or a main ref that moves during checking, must be checked again; the lane requests an update to a stale PR branch. Preparing and checking the pin adds work only for affected PRs.
-> **Terms:** engine pin, intended changes, candidate lander, live lander, merge lane
+> **Decision:** Before an engine change is merged or pinned, prepare an immutable release artifact from its selected full SHA and run the artifact's build, check and engine-owned preflight. The artifact contains the engine tree and bundled engine skills; its preflight reads only the artifact and its `pin-gates.tsv` policy. Product integration checks stay in product factory CI.
+> **Do not:** mount or read a target checkout, target build config, overrides, product pack or intended-change list during artifact build, check or preflight; allow a target-specific gate to decide whether an engine version exists or is live; publish a pin using dry-run provenance; or substitute a fixed file-set fixture for the prepared commit.
+> **Rejected:** Reusing product publish-preflight gates for an engine artifact, because those gates inspect product inputs and each product factory owns its integration checks.
+> **Consequences:** The artifact records and verifies its selected SHA and refuses unsupported target-specific gates with that SHA and the reason. A candidate behind engine main, or a main ref that moves during checking, must be checked again; the lane requests an update to a stale PR branch. Preparing and checking the artifact adds work only for affected PRs.
+> **Terms:** engine pin, engine release artifact, engine-owned gate, merge lane, full SHA
 
-The pin is prepared in a disposable clone whose remote is a local snapshot of target main. Each lander receives its own worktree at the same pin commit, so either preflight can rebase or amend without changing the other's input. The PR head is not on engine main yet; the disposable engine clone treats that head as main and supplies the prospective PR association only for its unmerged ancestry. The real pin script and its publication rules remain unchanged.
+The artifact copies `engine/` and `.agents/skills/` from the selected commit. Its `BUILD-INFO` binds the full SHA to both included trees. Build, check and preflight commands run from that artifact, and the preflight runner accepts only engine-owned gates implemented in the runner.
 
-The merge call pins the PR head but cannot atomically pin the engine or target main ref. A main ref can still move between the final check and the merge.
+The merge call pins the PR head but cannot atomically pin the engine main ref. A main ref can still move between the final artifact check and the merge.
 
 See [issue #2037](https://github.com/ZenoWangzy/zenoforge/issues/2037) and [ADR-0009](0009-skip-ci-must-not-hide-tested-files.md).

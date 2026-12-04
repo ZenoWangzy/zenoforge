@@ -11,6 +11,10 @@ command -v jq >/dev/null || { echo 'dispatch-queue-footprint-first: jq is requir
 
 events="$(mktemp)"
 UNITS="$(mktemp)"
+A="$test_env_root/autopi"
+WORKERS="$A/workers.json"
+mkdir -p "$A"
+printf '{"workers":[]}\n' > "$WORKERS"
 trap 'rm -rf -- "$events" "$UNITS" "$test_env_root"' EXIT
 export DISPATCH_QUEUE_FOOTPRINT_EVENTS="$events"
 
@@ -39,6 +43,8 @@ js() { printf '"%s"' "$1"; }
 set_unit() { :; }
 say() { :; }
 footprint_waiters_revalidate() { :; }
+lane_policy_blob() { printf 'pr\n'; }
+priority_admission_has_room() { return 0; }
 footprint_convoy_alert() { :; }
 dispatch_capacity_free() { return 1; }
 repair_cap_admission() { :; }
@@ -61,6 +67,17 @@ if ! ( dispatch_order() { printf 'WIP_COUNT=0\n'; }; dispatch_pending true ) > "
 fi
 [[ ! -s "$events" ]] || { printf 'FAIL: empty dispatch order processed a unit\n' >&2; exit 1; }
 printf 'PASS: empty dispatch order completed under nounset\n'
+
+if ! (
+  dispatch_capacity_free() { return 0; }
+  dispatch_order() { printf 'WIP_COUNT=0\n'; }
+  dispatch_pending true
+) > "$test_env_root/empty-order-free-capacity.log" 2>&1; then
+  cat "$test_env_root/empty-order-free-capacity.log" >&2
+  printf 'FAIL: free-capacity empty dispatch did not complete under nounset\n' >&2
+  exit 1
+fi
+printf 'PASS: free-capacity empty dispatch completed under nounset\n'
 
 if ! ( dispatch_prepare_order() { return 1; }; dispatch_pending true ) > "$test_env_root/failed-order.log" 2>&1; then
   cat "$test_env_root/failed-order.log" >&2

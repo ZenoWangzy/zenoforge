@@ -132,11 +132,18 @@ async function main() {
   for (const stage of selectedStages) {
     const cases = loadCases(repo, stage);
     if (!cases.length) throw new Error(`no evaluation cases for affected stage ${stage}`);
+    if (values.subset) continue;
     const args = ['--stage', stage, '--case', cases.map((c) => c.id).join(','), '--runs', '1',
       '--concurrency', String(concurrency), '--label', values.label];
     if (resuming) args.push('--resume');
     runEval(repo, args);
     resuming = true;
+  }
+  if (values.subset) {
+    const args = ['--stage', selectedStages.join(','), '--runs', '1',
+      '--concurrency', String(concurrency), '--label', values.label];
+    if (resuming) args.push('--resume');
+    runEval(repo, args);
   }
   // The final full run stays scoped to the product stages: run-eval's own stage list also carries
   // 'supervisor', whose 141 terra arbitrations are not part of a full gate label (see stages above).

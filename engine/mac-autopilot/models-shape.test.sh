@@ -47,7 +47,7 @@ MODEL_POLICY_FORBIDDEN_WORDS=()
 
 # The object is valid model-sharing configuration; the forbidden tuple must still be scanned.
 CFG="$(jq '.models.implement_share={zcode:50,codex:50}
-  | .models.review=["claude-haiku-5-5","high"]' "$template")"
+  | .models.review=["claude-opus-4-5","high"]' "$template")"
 rm -f "$A/.models-policy-warned"
 : > "$LOG"
 set +e
@@ -56,7 +56,7 @@ warn_status=$?
 set -e
 (( warn_status == 0 )) || fail "model warning scan returned $warn_status"
 if grep -Fq 'jqf error' "$LOG"; then fail "model warning scan logged a jq error: $(grep -F 'jqf error' "$LOG" | head -1)"; fi
-grep -Fq 'models.review=claude-haiku-5-5' "$LOG" \
+grep -Fq 'models.review=claude-opus-4-5' "$LOG" \
   || fail 'model warning scan skipped the forbidden tuple'
 
 # A malformed named tuple is skipped and the configured fallback remains selectable.
@@ -72,7 +72,9 @@ if grep -Fq 'jqf error' "$LOG"; then fail "named tuple lookup logged a jq error:
 saved_policy="$SCHED_MODEL_POLICY_JSON"
 saved_model_policy_file="${MODEL_POLICY_FILE:-}"
 saved_model_policy_default="$MODEL_POLICY_DEFAULT"
+saved_model_policy_default_json="${MODEL_POLICY_DEFAULT_JSON:-}"
 MODEL_POLICY_DEFAULT="$fixture/allowed-model-policy.json"
+MODEL_POLICY_DEFAULT_JSON=""
 jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra) | .allow_roles.sonnet += ["review_fallback"]' "$saved_model_policy_default" > "$MODEL_POLICY_DEFAULT"
 SCHED_MODEL_POLICY_JSON="$(jq '.roles.production.model="gpt-6.1-terra" | .roles.production.effort="high"' "$MODEL_POLICY_DEFAULT")"
 MODEL_POLICY_FILE="$fixture/review-model-policy.json"
@@ -100,6 +102,7 @@ awk -F '\t' -v now="$(date +%s)" '$1 == "gpt-6.1-terra" && $2 ~ /^[0-9]+$/ && $2
   || fail 'hard repair model_not_found must append the shared model/epoch TSV cache entry'
 SCHED_MODEL_POLICY_JSON="$saved_policy"
 MODEL_POLICY_DEFAULT="$saved_model_policy_default"
+MODEL_POLICY_DEFAULT_JSON="$saved_model_policy_default_json"
 if [[ -n "$saved_model_policy_file" ]]; then MODEL_POLICY_FILE="$saved_model_policy_file"; else unset MODEL_POLICY_FILE; fi
 printf '{"workers":[{"pid":%s,"unit":"synthetic","type":"review","model":"gpt-6-luna","log":"missing.log"}]}\n' "$$" > "$WORKERS"
 

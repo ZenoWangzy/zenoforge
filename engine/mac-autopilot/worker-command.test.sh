@@ -193,6 +193,8 @@ for ((i = 0; i < ${#CODEX_COMMAND[@]}; i++)); do
   fi
 done
 [[ -n "$allowed_tools" ]] || fail 'Sonnet fallback command omitted --allowedTools'
+[[ " ${CODEX_COMMAND[*]} " == *" --add-dir $ENGINE_ROOT/engine/vendor/pstack/skills "* ]] \
+  || fail 'Sonnet fallback command cannot read vendored pstack skills'
 for write_grant in 'Edit(' 'Write(' 'Bash(git add:' 'Bash(git commit:' 'Bash(git push' 'Bash(pnpm:' 'Bash(npx vitest:' 'Bash(node --test:' 'Bash(bash *.test.sh)'; do
   [[ "$allowed_tools" != *"$write_grant"* ]] || fail "reviewer has a write or test grant: $allowed_tools"
 done
@@ -365,7 +367,7 @@ review_denied="$(claude_review_disallowed_tools)"
 [[ ",$implement_tools," == *",Bash(git mv:*),"* ]] || fail "claude implement tools lack Bash(git mv:*)"
 [[ "$review_tools" != *"Bash(git rm"* && "$review_tools" != *"Bash(git mv"* ]] || fail "claude review tools allow git rm or git mv"
 [[ ",$review_denied," == *",Bash(git commit:*),"* ]] || fail "claude review deny list lost Bash(git commit:*)"
-for want in "Bash(git -C $test_env_root/wt diff:*)" "Bash(git -C $test_env_root/wt add:*)" "Bash(git -C $test_env_root/wt commit:*)" 'Bash(git ls-tree:*)' 'Bash(gh pr list:*)'; do
+for want in "Bash(git -C $test_env_root/wt diff:*)" "Bash(git -C $test_env_root/wt add:*)" "Bash(git -C $test_env_root/wt commit:*)" 'Bash(git ls-tree:*)' 'Bash(gh pr list:*)' 'Bash(node tools/next-adr-number.mjs:*)'; do
   [[ ",$implement_tools," == *",$want,"* ]] || fail "claude implement tools lack $want"
 done
 [[ ",$implement_tools," != *',Bash(cp:'* && ",$implement_tools," != *',Bash(rm:'* ]] || fail "claude implement tools allow cp or rm: $implement_tools"

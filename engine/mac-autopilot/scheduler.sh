@@ -139,7 +139,7 @@ RULE_COMMAND=false; [[ "${1:-}" == --rule || "${1:-}" == --rule-check || "${1:-}
 
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && "${1:-}" != --views && "${1:-}" != --refill && "${1:-}" != --ci-admission && "${1:-}" != --merge && "${1:-}" != --harvest-station && "${1:-}" != --dispatch-station && "${1:-}" != --existing-walk && "${1:-}" != --intake-judge && "${1:-}" != --release-deps && "${1:-}" != --tick-step && "${1:-}" != --rule && "${1:-}" != --rule-check && "${1:-}" != --size-waiver-check ]]; then
   if ! reconcile_event="$(reconcile_runtime_config "$(sched_config_file mac-autopilot/config.template.json)" "$A/config.json" "${ZF_ENGINE_DIR:-$ROOT/engine}/lib.sh")"; then
-    say "config-reconcile failed; tick stopped before reading config"
+    say "factory=$ZF_FACTORY_NAME config-reconcile failed; tick stopped before reading config"
     exit 1
   fi
   [[ -z "$reconcile_event" ]] || say "$reconcile_event"
@@ -358,8 +358,6 @@ WORKER_POLL_RULE='
 【终端等待】等后台命令（测试、构建、长脚本）时，write_stdin 的 yield_time_ms 取工具允许的最大值（不低于 30000），一次等到有输出或命令结束；预计 10 秒内结束的命令直接前台运行，不放后台。不要每隔几秒发一次空输入去轮询——每次轮询都会把整个上下文重发一遍。'
 WORKER_LARGE_FILE_RULE='
 【大文件】超过约 20 KB 的文件先用 rg -n 或 grep -n 定位，再用 sed -n "起,止p" 只读那一段区间，不整份读入；本会话已经读过的文件不要重读。'
-# 文档读取范围规则只给产品车道的 implement/repair：pipeline-system、direct-main、main-red、hot-patch 单元被评审按
-# 流水线契约文档判定（maintainer 裁决：阶段必须与流水线文档一致），评审也照旧读项目规则，它们都不豁免。
 # 堵的失败：被跳过的文档里独有的规则，成了评审打回理由。豁免只覆盖项目指令的路由表，硬性边界原文随规则附上。
 # 唯一维护的文档清单（用途|仓库相对路径）：重构搬文件只改这里；worker-rules-lanes.test.sh 逐条核对它们存在且被 git 跟踪。
 # 提示按用途称呼文档，不写项目指令的标题（标题会被重构改名）。
@@ -402,9 +400,6 @@ declare -A TICK_FOOTPRINT_DEFERRED=()
 declare -A TICK_FOOTPRINT_DEFER_DETAIL=()
 declare -a TICK_FOOTPRINT_PREFLIGHT_IDS=()
 
-# #4621（维护者 2026-10-29 严格优先级 hotfix > opt > 普通 pipeline）：bin/luna、bin/zc 的门在 run 等待时写
-# $LUNA_SLOTS/wait-<prio>-<pid>。产品 PR worker 让位给 hotfix/opt；direct-main opt worker 只让位给 hotfix；已运行的不动。
-# 门口的 run 进门、文件消失后下一拍恢复派发；wrapper 已退出的旧文件不挡派发，顺手清掉。
 LUNA_SLOTS="${LUNA_SLOTS:-${ZF_SCRATCH_ROOT:-${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}}/tmp/luna-slots}"
 ARBITER_RULE='
 【仲裁评审】本单元已多轮返工未收敛（或修复者认为发现不成立、未推新提交）。请按正式评审契约完成一次完整复核，并将作者处置作为逐条复核的输入。'
@@ -415,8 +410,6 @@ HOTPATCH_REVIEW_RULE='
 # 裁决累积在 .cto_rulings：.note 会被后来的备注覆盖，旧裁决随之丢失（2026-10-21 issue-2536 改派定点修复时
 # 覆盖了"#2535 是 epic"，评审第三次 BLOCKED-ON #2535）。
 
-# 非产品快车道（2026-10-19 CTO 裁决）：PR 改动全是非产品路径 → lane=direct-main，优先派发，
-# 批准后由 land worker 压成 [skip ci] 提交经 land-direct-main.sh 直落 main（不走 PR CI 等待与合并车道）。
 POLICY_SCRIPT="${AUTOPILOT_POLICY_SCRIPT:-$ROOT/scripts/branch-delivery-policy.mjs}"
 declare -A DEP_DELIVERED_CACHE=()
 
@@ -517,8 +510,6 @@ declare -A CI_RUN_JOBS_CACHE=()
 # ）：它们多是在给约束扩容（#4044 Mac runner），排队等于自己挡自己。
 NONPRODUCT_PATHS_RE='^(scripts|lessons|docs|ops|[.]agents|[.]trellis|[.]github)/|^[^/]+[.]md$'
 
-# Pipeline-suites 首红：并行跑本机复现（detached，tick 不等它）和 GitHub 原生 rerun。复现证明「父提交过、候选败」才回退；
-# 回退走 revert_squash_merge（main 的历史是幂等记录，push 的非快进拒绝是唯一并发控制）。其余情形保持原路径。
 MAIN_RED_DIR="$A/main-red"
 
 # main 的 Pipeline suites run 每个慢 tick 只列一次；逐提交的结论从同一份结果取，不再一提交一次 gh run list。
@@ -527,12 +518,6 @@ MAIN_RED_DIR="$A/main-red"
 MAIN_SUITES_RUNS=""
 MAIN_SUITES_RUNS_LOADED=false
 
-# ---------- 4z. M5 生效即验收（#4495/#4501）：直落单等登记的生产事件才关票 ----------
-# pipeline-system 票的验收块是 issue 正文 ```json 围栏里带 acceptance 数组的对象，至少一项
-# id=live-event，通过 event 字段或登记表 acceptance_item_ids 绑定到登记机制。
-# 派发时把验收块存进 unit 记录；direct-main 落地后不立即关票（stage=awaiting-live-event），
-# 观测到该机制晚于落地时间的事件行才关票（评论附证据行），超过该机制的沉默上限转 supervisor；
-# 关票前对比存档的验收块，worker 改过验收项就拒绝关票。
 MECH_REGISTRY_FILE="$([[ "$RULE_COMMAND" == true ]] || sched_mechanism_registry)" || { MECH_REGISTRY_FILE=""; say "mechanism registry unavailable: live-event acceptance cannot resolve a mechanism this tick"; }
 
 # 孤儿 PR 对账（2026-10-20：159 个 open PR 里 120 个不在台账，其中 100 个是 agent 做出来的）：
@@ -585,7 +570,6 @@ INTAKE_JUDGE_LOCK="$A/.intake-judge-station.lock"
 RELEASE_DEPS_STATION_LOCK="$A/.release-deps-station.lock"
 
 # 补派循环入口（#4628）：loop.sh 与慢 tick 并行检查本地台账，30 秒一次或发现新退出的 worker 时触发。
-# 慢阶段只在等待 GitHub 时让出同一 SCHED_LOCK；补派本地收割 direct-main 实现结果，另每次最多收割 2 个已结束且带报告的 PR 车道 implement/review/rereview/repair worker（释放槽位，有少量 GitHub 调用）、回收孤儿记录，
 # 并收已结束的后台门（self_check_harvest / precheck_harvest，纯本地读写，不占 gh 配额）——否则自检早已
 # 结束的单元要空等下一次慢拍才派评审（2026-11-03 03:12Z 起空槽 0-2/8 干等 20 分钟）；
 # 当可启动 pending 少于空槽时先收 issue，再派发 implement/repair/review/rereview-pending。新候选优先复用慢拍缓存，
@@ -595,7 +579,7 @@ RELEASE_DEPS_STATION_LOCK="$A/.release-deps-station.lock"
 paused_midrun() {
   refill_stopped && return 0 # a refused ledger lock wait ended this refill (already logged once)
   [[ -e "$PAUSE_FILE" ]] || return 1
-  say "$1 stopped: paused by $PAUSE_FILE"
+  say "factory=$ZF_FACTORY_NAME $1 stopped: paused by $PAUSE_FILE"
 }
 run_issue_intake_phases() {
   local rc=0
@@ -634,16 +618,16 @@ refill_tick() {
   tick_roadmap_cache_begin
   MAIN_HEAD="$(git -C "$ROOT" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)"
   harvest_station_fresh || phase harvest_workers true
-  harvest_station_fresh || step_timed coord_reap coord_reap_expired || say "claim expiry sweep incomplete; unreadable claims remain fail-closed"
-  harvest_station_fresh || step_timed coord_systemd coord_reconcile_systemd_workers || say "issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
-  harvest_station_fresh || step_timed coord_scheduler coord_reconcile_scheduler_workers
+  harvest_station_fresh || step_timed coord_reap coord_reap_expired || say "factory=$ZF_FACTORY_NAME claim expiry sweep incomplete; unreadable claims remain fail-closed"
+  harvest_station_fresh || step_timed coord_systemd coord_reconcile_systemd_workers || say "factory=$ZF_FACTORY_NAME issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
+  harvest_station_fresh || step_timed coord_scheduler coord_reconcile_scheduler_workers || say "factory=$ZF_FACTORY_NAME scheduler claim reconciliation incomplete; unknown claims remain fail-closed"
   # 与慢拍同序：门收割先于 dispatch_pending，本拍收完本拍就派评审；harvest 类阶段要求补派同跑
   # （scheduler.test.sh refill_harvest_coverage），缺一个就是又一类「空等慢拍」回归。
   harvest_station_fresh || phase self_check_harvest
   harvest_station_fresh || phase precheck_harvest
   harvest_station_fresh || phase recover_orphans
   if [[ -e "$PAUSE_FILE" ]]; then
-    say "refill paused by $PAUSE_FILE: no dispatch"
+    say "factory=$ZF_FACTORY_NAME refill paused by $PAUSE_FILE: no dispatch"
   else
     # 补派进程看不到慢拍的标记结果：自己先跑 supervisor-owned 标记（开关关时不发任何 GitHub 请求），
     # 分类不可用就本拍不派发——未标记的热修车道单元不能由补派抢走。可启动 pending 少于空槽时先收 issue，
@@ -673,7 +657,7 @@ refill_tick() {
 main() {
   local views_mode=dashboard gh_calls=0 rest_used tick_harvests=false
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
-  acquire_scheduler_lock || { echo "[$STAMP] scheduler tick skipped: another tick holds $SCHED_LOCK" >> "$LOG"; return 75; } # loop.sh retries soon
+  acquire_scheduler_lock || { scheduler_log_append "$LOG" "[$STAMP] scheduler tick skipped: another tick holds $SCHED_LOCK"; return 75; } # loop.sh retries soon
   if ! state_schema_ok; then
     say "state schema invalid; tick stopped before external actions"
     echo "[$STAMP] invalid units/workers schema; supervisor recovery required" >> "$A/alerts/state.md"
@@ -701,9 +685,9 @@ main() {
   if [[ "$tick_harvests" == true ]]; then
     phase harvest_workers
     phase_mark coord_sweeps
-    coord_reap_expired || say "claim expiry sweep incomplete; unreadable claims remain fail-closed"
-    coord_reconcile_systemd_workers || say "issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
-    coord_reconcile_scheduler_workers
+    coord_reap_expired || say "factory=$ZF_FACTORY_NAME claim expiry sweep incomplete; unreadable claims remain fail-closed"
+    coord_reconcile_systemd_workers || say "factory=$ZF_FACTORY_NAME issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
+    coord_reconcile_scheduler_workers || say "factory=$ZF_FACTORY_NAME scheduler claim reconciliation incomplete; unknown claims remain fail-closed"
   fi
   phase reconcile_size_recuts
   if [[ "$tick_harvests" == true ]]; then
@@ -715,7 +699,7 @@ main() {
   phase live_event_watch
   if [[ -e "$PAUSE_FILE" ]]; then
     # 用户的后端 Codex 暂停开关：保留回收、验证与发布列车，不派发、不合并。
-    say "paused by $PAUSE_FILE: harvest and release train only, no dispatch or merge"
+    say "factory=$ZF_FACTORY_NAME paused by $PAUSE_FILE: harvest and release train only, no dispatch or merge"
     phase run_release_train
     views_mode=full # health scoring keeps the dashboard and anomaly rows current while paused (frozen 22 h from 2026-11-19 05:31Z)
   else
@@ -741,7 +725,7 @@ main() {
       if ! paused_midrun "acting phases"; then
         start_detached_tick_step dispatch_supervisor_arbiters
         phase dispatch_prompt_evals
-        phase fast_land_lane
+        phase migrate_legacy_delivery_lanes
         tick_prs_changed # Dispatched workers can push while earlier phases run.
         ci_station_fresh || phase_yield_lock ci_admission # a live station admits; an older loop.sh without it leaves this to the tick
         merge_station_fresh || phase_yield_lock run_merge_lane # a live merge station merges; an older loop.sh without it leaves this to the tick

@@ -123,6 +123,7 @@ harvest_station_pass() {
   workers_snapshot="$(jqf -c '[.workers[] | select(.harvested != true)]' "$WORKERS" 2>/dev/null || echo '[]')"
   hs_timed precheck_harvest precheck_harvest || :
   hs_timed recover_orphans recover_orphans || :
+  if (( HARVEST_STATION_DEADLINE - SECONDS < 60 )); then say "self-check skipped: station budget left $(( HARVEST_STATION_DEADLINE - SECONDS ))s"; else SELF_CHECK_BOUNDED_YIELD=true hs_timed self_check_harvest self_check_harvest || :; fi
   hs_unlock
   while IFS= read -r key; do
     if (( HS_WORKERS >= HS_BATCH_SIZE )); then HS_DEFERRED=$((HS_DEFERRED + 1)); break; fi
@@ -158,10 +159,6 @@ harvest_station_pass() {
   hs_unlock
   hs_timed coord_systemd coord_reconcile_systemd_workers || say "issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
   hs_timed coord_scheduler coord_reconcile_scheduler_workers || say "scheduler claim reconciliation incomplete; unknown claims remain fail-closed"
-  phase_mark self_check_harvest
-  hs_lock || return 0
-  hs_timed self_check_harvest self_check_harvest || :
-  hs_unlock
 }
 harvest_station_tick() {
   local SCHED_STATION=true old limit batch_size gh_calls rest_used name CPU_DELTA phases="" HARVEST_STATION_DEADLINE=0 GH_ETAG_DIR="$A/.gh-etag-harvest" HS_BATCH_SIZE=16

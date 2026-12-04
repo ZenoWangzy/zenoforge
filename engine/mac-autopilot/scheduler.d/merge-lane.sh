@@ -131,7 +131,7 @@ merge_lane_awaiting_release() { # ready-unit-json pr
   issue="$(jqf -r '.issue // empty' <<<"$1")"
   [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 0
   before_state="$(scheduler_issue_state "$issue" 2>/dev/null | jqf -r '.state // "untracked"')" || before_state=""
-  if scheduler_conclude_merged_pr "$issue" "$2" >>"$LOG" 2>&1; then
+  if scheduler_log_capture "$LOG" scheduler_conclude_merged_pr "$issue" "$2"; then
     after_state="$(scheduler_issue_state "$issue" 2>/dev/null | jqf -r '.state // "untracked"')" || after_state=""
     set_unit "$(jqf -r .id <<<"$1")" 'del(.awaiting_release_pending) | del(.awaiting_release_tries)'
     if [[ "$after_state" == awaiting-release && -n "$before_state" && "$before_state" != "$after_state" ]]; then
@@ -285,18 +285,23 @@ pass_steps_line() { # "name=<secs>s/<count> ..." slowest first
 source "$(dirname -- "${BASH_SOURCE[0]}")/pr-body.sh"
 
 run_merge_lane_pass() {
-  local scan_lock scan_skipped merge_max eval_sha gate_run suites grid glf gnet gtest tmpnr ready id pr adoption_pr_number approved head state branch adopted_head adopt_at adopted_label pre_merge_sha merge_sha merge_error merge_error_file merge_status checks red fails missing_required ready_at ready_sha rule_head rule_result rule_event rule_hint rule_actor rule_ok merge_result_errors merge_result_hint candidate_ids cands detail_started detail_elapsed candidate_pr candidate_head candidate_ref behind_main merge_head_fetch_started merge_head_fetch_elapsed merge_head_batch_ok=false carry red_out="" red_facts current_unit verified_by
-  local merge_worker pin_status
+  local scan_lock scan_skipped merge_max merge_lane_limit eval_sha gate_run suites grid glf gnet gtest tmpnr ready id pr adoption_pr_number approved head state branch adopted_head adopt_at adopted_label checks red fails missing_required ready_at ready_sha rule_head rule_result rule_event rule_hint rule_actor rule_ok merge_result_errors merge_result_hint candidate_ids cands detail_started detail_elapsed candidate_pr candidate_head candidate_ref behind_main merge_head_fetch_started merge_head_fetch_elapsed merge_head_batch_ok=false carry red_out="" red_facts worker_status
+  local merge_worker
   local -A merge_head_ref=()
   local -a merge_head_refspecs=() merge_head_refs=()
-  if declare -F scheduler_scope_lib >/dev/null 2>&1; then
-    scheduler_scope_lib gh-key-cache || return 1
-  elif ! declare -F gh_key_cache_repo >/dev/null 2>&1; then
-    source "${SCHEDULER_SCOPE_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../lib.d" && pwd -P)}/gh-key-cache.sh" || return 1
+  local MERGE_WORKER_LIMIT=1 MERGE_WORKER_MAX=1 MERGE_WORKER_SUCCEEDED=0
+  local -a MERGE_WORKER_PIDS=() MERGE_WORKER_PRS=() MERGE_WORKER_PATHS=() MERGE_WORKER_DONE=() MERGE_WORKER_LOGS=()
+  local -A MERGE_WORKER_SEEN_PRS=()
+  if ! declare -F gh_key_cache_repo >/dev/null 2>&1; then
+    if declare -F scheduler_scope_lib >/dev/null 2>&1; then
+      scheduler_scope_lib gh-key-cache || return 1
+    else
+      source "${SCHEDULER_SCOPE_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../lib.d" && pwd -P)}/gh-key-cache.sh" || return 1
+    fi
   fi
   # 所有 PR（含流水线 PR）都只由自己 head 上的必需检查把关，合并后由 main CI 验证；没有待验证批、没有合并后等裁决的 merging 态。
   # main 已完成的红裁决仍拦流水线 PR（pipe_open）；产品 PR 照旧不被脚本红拦（2026-10-20：15 个产品 PR 排队 3–22 小时）。
-  local pipe_open=1 pipe_dep merged_count=0 mstate i
+  local pipe_open=1 pipe_dep mstate i
   MERGE_CENSUS_MISSED=0
   [[ "$(jqf -r .auto_merge <<<"$CFG")" == "true" ]] || return 0
   if ! jqf -e 'any(.units[]; .stage == "ready-to-merge" and (.hold_handoff_waiting // false) == false
@@ -314,7 +319,6 @@ run_merge_lane_pass() {
     merge_census_watch 0
     return 0
   fi
-  # fast_land_lane may advance main earlier in this tick; refresh the rule-lane and suite-gate base here.
   detail_started=$SECONDS
   if git -C "$ROOT" fetch -q origin main 2>/dev/null; then
     MAIN_HEAD="$(git -C "$ROOT" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)"
@@ -324,6 +328,9 @@ run_merge_lane_pass() {
   merge_refill_budget_spent suite_gate_lookup && return 0
   merge_max="$(jqf -r '.batch_max // 4' <<<"$CFG")"
   [[ "$merge_max" =~ ^[1-9][0-9]*$ ]] || merge_max=4
+  merge_lane_limit="$(jqf -r --argjson max "$merge_max" '(.merge_lane_limit // 1) as $n | if ($n | type) == "number" and $n >= 1 and $n == ($n | floor) then [$n, $max] | min | floor else 1 end' <<<"$CFG")"
+  [[ "$merge_lane_limit" =~ ^[1-9][0-9]*$ ]] || merge_lane_limit=1
+  MERGE_WORKER_LIMIT="$merge_lane_limit"; MERGE_WORKER_MAX="$merge_max"
   eval_sha=""; gate_run=""
   local candidate suites_gate=1
   merge_gate_suites_active || suites_gate=0
@@ -726,55 +733,15 @@ run_merge_lane_pass() {
       pass_step_end skipped-supervisor-owned "$pr"; continue
     fi
     pr_body_refresh "$ready"
-    pre_merge_sha="$(git -C "$ROOT" ls-remote origin refs/heads/main 2>/dev/null | awk 'NR==1 {print $1}')"
-    if merge_lane_external_done "$id" "$pr" "$ready" "$pre_merge_sha" "$approved"; then pass_step_end left-lane "$pr"; continue; fi
-
-    # main may advance while PR checks run or another lane lands; exact-head PR checks gate the merge,
-    # and post-merge exact-SHA CI verifies the resulting main commit without a stable-main barrier.
-    if [[ "$pre_merge_sha" =~ $SHA_RE ]]; then
-      tick_prs_changed
-      merge_error_file="$(mktemp)" || merge_error_file=""
-      merge_status=1; pin_status=0
-      if [[ -n "$merge_error_file" ]] && pushd "$ROOT" >/dev/null; then
-        if { if merge_lane_engine_pin_dry "$pr" "$approved"; then land_merge_pr "$pr" "$approved"; else pin_status=$?; (exit "$pin_status"); fi; } >"$merge_error_file" 2>&1; then merge_status=0; else merge_status=$?; fi
-        popd >/dev/null || true
-        merge_error="$(<"$merge_error_file")"
-        rm -f -- "$merge_error_file"
-      else
-        [[ -z "$merge_error_file" ]] || rm -f -- "$merge_error_file"
-        merge_error="could not capture merge admission result"
-      fi
-      if (( merge_status == 0 )); then
-        current_unit="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")"; verified_by="$(unit_verification_stamp "$current_unit" "$head" "$checks")"
-        merge_sha="$(gh pr view "$pr" --json mergeCommit --jq '.mergeCommit.oid // empty' 2>/dev/null)"; [[ "$merge_sha" =~ $SHA_RE ]] || merge_sha=""
-        if [[ -n "$merge_sha" ]]; then
-          set_unit "$id" "$(hist merged "verified_by=$verified_by; merged on green PR CI; main CI verifies $merge_sha") | (.stage=\"merged\") | .verified_by=\"$verified_by\" | .merge_sha=\"$merge_sha\" | .pre_merge_sha=\"$pre_merge_sha\" | $(awaiting_release_mark "$pr")"
-          risk_tiered_review_record_escape "$ready" "$pre_merge_sha" "$approved" || say "risk-tiered-review: escape invalidation deferred PR#$pr"
-          merge_lane_awaiting_release "$ready" "$pr"
-          merged_count=$((merged_count + 1))
-          say "merged PR#$pr merge=$merge_sha (own checks green; main CI verifies)"
-          (( merged_count >= merge_max )) && { pass_step_end merged "$pr"; break; }
-          pass_step_end merged "$pr"; continue
-        fi
-        set_unit "$id" "$(hist merged "verified_by=$verified_by; merged on green PR CI; mergeCommit SHA unavailable") | (.stage=\"merged\") | .verified_by=\"$verified_by\" | $(awaiting_release_mark "$pr")"
-        risk_tiered_review_record_escape "$ready" "$pre_merge_sha" "$approved" || say "risk-tiered-review: escape invalidation deferred PR#$pr"
-        merge_lane_awaiting_release "$ready" "$pr"
-        echo "[$STAMP] merged PR#$pr but mergeCommit SHA unavailable; unit=$id marked merged, main CI covers it" >> "$A/alerts/merge.md"
-        pass_step_end merged-sha-unavailable "$pr"; break
-      elif merge_lane_external_done "$id" "$pr" "$ready" "$pre_merge_sha" "$approved"; then pass_step_end left-lane "$pr"; continue
-      elif mstate="$(pr_view "$pr" mergeable)"; for i in 1 2 3; do [[ "$mstate" == UNKNOWN ]] || break; sleep 2; mstate="$(pr_view "$pr" mergeable)"; done; [[ "$mstate" == CONFLICTING ]]; then
-        # GitHub 合并失败后 mergeable 常短暂为 UNKNOWN：以前当成"squash 失败"每拍空试（#3885/#3860 又空转 10+ 小时）
-        # 冲突不会自己消失：以前每拍空试 merge（#3885/#3860 空转数小时），现在直接派修复合 main。
-        merge_conflict_to_repair "$id" "$pr" "conflicts with main" "PR 与最新 main 冲突，GitHub 拒绝合并。git merge --no-edit origin/main，按两边意图解决冲突（迁移编号顺延到 main 之后），只运行静态检查并 push，由 PR CI 验证。" "$head"; pass_step_end conflict-repair "$pr"
-      else
-        source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/redact-secrets.sh" 2>/dev/null \
-          && merge_error="$(set -o pipefail; redact_secret_text "$merge_error" | tr '\t' ' ' | sed -E 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig; s/gh[pousr]_[[:alnum:]_]+|github_pat_[[:alnum:]_]+/[REDACTED]/g')" || merge_error='[redaction failed]'
-        merge_lane_record_refusal "$id" "$pr" "$merge_error"; merge_lane_pin_update "$pr" "$approved" "$pin_status"; pass_step_end skipped-merge-failed "$pr"
-      fi
+    if merge_lane_worker_admit "$id" "$pr" "$ready" "$approved" "$head"; then
+      pass_step_end merge-started "$pr"
     else
-      say "merge skipped PR#$pr (pre-merge main SHA unavailable)"; pass_step_end skipped-main-sha "$pr"
+      worker_status=$?
+      if (( worker_status == 2 )); then break; fi
+      pass_step_end merge-worker-skipped "$pr"
     fi
   done <<<"$cands"
+  merge_lane_workers_wait_all
   merge_census_watch "$MERGE_CENSUS_MISSED"
   detail_elapsed=$((SECONDS - detail_started))
   (( detail_elapsed < 2 )) || say "merge detail candidate_pass=${detail_elapsed}s"

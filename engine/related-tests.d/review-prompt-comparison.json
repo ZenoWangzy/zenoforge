@@ -1,0 +1,7 @@
+{
+  "engine/eval/compare-review-prompts.mjs": ["engine/eval/compare-review-prompts.test.mjs"],
+  "engine/eval/compare-review-prompts.test.mjs": ["engine/eval/compare-review-prompts.test.mjs"],
+  "engine/eval/graders.mjs": ["engine/eval/graders.test.mjs", "engine/eval/compare-review-prompts.test.mjs"],
+  "engine/eval/run-eval.mjs": ["engine/eval/compare-review-prompts.test.mjs"],
+  "engine/related-tests.d/review-prompt-comparison.json": ["engine/focused-test-paths.test.mjs"]
+}

@@ -423,23 +423,46 @@ assert_eq "an unverified revert keeps the merge lane held" held "$GATE_UNVERIFIE
 assert_not_contains "an unverified revert opens no second revert PR" "$(cat "$FAKE_GH_STATE/calls.log")" "pr create"
 assert_not_contains "an unverified revert dispatches no probe or second revert" "$(cat "$FAKE_GH_STATE/actions.log")" "dispatch"
 
-# --- A revert older than the oldest run the read covers is not flagged: it cannot be verified from that read.
-jq 'del(.revert_unverified)' "$AGENT_HOME/main-red/$RED_SHA.json" > "$test_root/session-covered.json"
-mv "$test_root/session-covered.json" "$AGENT_HOME/main-red/$RED_SHA.json"
-TOMORROW="$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ)"
-jq -cn --arg rev "$REVERTED_MAIN_SHA" --arg later "$TOMORROW" \
-  '{workflow_runs:[
-    {id:402,head_sha:$rev,head_branch:"main",event:"push",status:"completed",conclusion:"cancelled",created_at:$later}]}' \
+jq 'del(.revert_unverified,.revert_verified)' "$AGENT_HOME/main-red/$RED_SHA.json" > "$test_root/session-rollover.json"
+mv "$test_root/session-rollover.json" "$AGENT_HOME/main-red/$RED_SHA.json"
+ROLLOVER_CREATED_AT="$(date -u -d "@$(($(git -C "$repo" log -1 --format=%ct "$REVERTED_MAIN_SHA") + 60))" +%FT%TZ)"
+jq -cn --arg head "$CULPRIT_SHA" --arg created "$ROLLOVER_CREATED_AT" \
+  '{workflow_runs:[range(0;50) as $i | {id:(5000+$i),head_sha:$head,head_branch:"main",event:"push",path:".github/workflows/ci.yml",status:"completed",conclusion:"success",created_at:$created}]}' \
   > "$FAKE_GH_STATE/completed-runs.json"
+printf '{"%s":[]}' "$REVERTED_MAIN_SHA" > "$FAKE_GH_STATE/per-sha-runs.json"
+gh_key_cache_invalidate "workflow-runs:$REPO:$REVERTED_MAIN_SHA"
 : > "$EVENTS"
+: > "$FAKE_GH_STATE/calls.log"
+MAIN_RED_REVERT_VERIFY_SECONDS=0
+maintenance_tick
+maintenance_tick
+MAIN_RED_REVERT_VERIFY_SECONDS=7200
+assert_contains "a rolled-over revert looks up exact-SHA run evidence" "$(cat "$FAKE_GH_STATE/calls.log")" \
+  "actions/runs?head_sha=$REVERTED_MAIN_SHA"
+assert_eq "an old revert with no covering completed run is flagged once" 1 \
+  "$(grep -c "status=revert-unverified revert=${REVERTED_MAIN_SHA:0:12}" "$EVENTS")"
+
+jq 'del(.revert_unverified,.revert_verified)' "$AGENT_HOME/main-red/$RED_SHA.json" > "$test_root/session-exact-success.json"
+mv "$test_root/session-exact-success.json" "$AGENT_HOME/main-red/$RED_SHA.json"
+jq -cn --arg sha "$REVERTED_MAIN_SHA" --arg created "$ROLLOVER_CREATED_AT" \
+  --argjson existing "$(cat "$FAKE_GH_STATE/per-sha-runs.json")" \
+  '$existing * {($sha): [{id:7001,head_sha:$sha,head_branch:"main",event:"push",path:".github/workflows/ci.yml",status:"completed",conclusion:"success",created_at:$created}]}' \
+  > "$FAKE_GH_STATE/per-sha-runs.json"
+gh_key_cache_invalidate "workflow-runs:$REPO:$REVERTED_MAIN_SHA"
+: > "$EVENTS"
+: > "$FAKE_GH_STATE/calls.log"
 MAIN_RED_REVERT_VERIFY_SECONDS=0
 maintenance_tick
 MAIN_RED_REVERT_VERIFY_SECONDS=7200
-assert_eq "a revert older than the read's oldest run sends no revert-unverified event" 0 \
+assert_contains "a rolled-over revert checks the exact-SHA success" "$(cat "$FAKE_GH_STATE/calls.log")" \
+  "actions/runs?head_sha=$REVERTED_MAIN_SHA"
+assert_eq "an exact covering success does not flag the old revert" 0 \
   "$(grep -c 'status=revert-unverified' "$EVENTS")"
+assert_eq "an exact covering success is recorded on the session" true \
+  "$(session_json | jq -r '.revert_verified // false')"
 
 # --- An old session file over a just-landed revert is not idle: the clock starts at the revert commit.
-jq 'del(.revert_unverified)' "$AGENT_HOME/main-red/$RED_SHA.json" > "$test_root/session-reset.json"
+jq 'del(.revert_unverified,.revert_verified)' "$AGENT_HOME/main-red/$RED_SHA.json" > "$test_root/session-reset.json"
 mv "$test_root/session-reset.json" "$AGENT_HOME/main-red/$RED_SHA.json"
 touch -d '3 hours ago' "$AGENT_HOME/main-red/$RED_SHA.json"
 : > "$EVENTS"

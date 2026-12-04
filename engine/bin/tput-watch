@@ -16,6 +16,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import tput_watch_history
+
 
 SCRATCH = Path(__file__).resolve().parents[1]
 REPO = SCRATCH.parent
@@ -133,62 +135,11 @@ def emit_alerts(alerts: list[tuple[str, str]], state: dict[str, Any], now: float
         print(line, flush=True)
 
 
-def number_tokens(value: str) -> list[str]:
-    return re.findall(r"(?<![A-Za-z0-9])(\d{3,})(?!\d)", value)
+number_tokens = tput_watch_history.number_tokens
 
 
-def read_queue() -> tuple[str, set[str], set[str]]:
-    path = SCRATCH / "prs" / "queue.txt"
-    try:
-        raw = path.read_text(errors="replace")
-    except OSError:
-        return "", set(), set()
-
-    queued: set[str] = set()
-    green: set[str] = set()
-    for line in raw.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith(("#", ";")):
-            continue
-        ids = number_tokens(stripped)
-        if not ids:
-            continue
-        pr = ids[0]
-        queued.add(pr)
-        if re.search(r"\b(GREEN|READY)\b", stripped, re.IGNORECASE):
-            green.add(pr)
-
-    cache_path = SCRATCH / "prs" / "queue-runs.json"
-    try:
-        cache = json.loads(cache_path.read_text())
-    except (OSError, json.JSONDecodeError):
-        cache = None
-    if isinstance(cache, list):
-        for run in cache:
-            if not isinstance(run, dict):
-                continue
-            if str(run.get("status", "")).lower() != "completed" or str(run.get("conclusion", "")).lower() != "success":
-                continue
-            run_prs: set[str] = set()
-            for key in ("pr", "pull_request_number"):
-                if run.get(key) is not None:
-                    run_prs.update(number_tokens(str(run[key])))
-            pull_requests = run.get("pull_requests")
-            if isinstance(pull_requests, list):
-                for pull in pull_requests:
-                    if isinstance(pull, dict) and pull.get("number") is not None:
-                        run_prs.update(number_tokens(str(pull["number"])))
-            green.update(run_prs & queued)
-
-    log_path = SCRATCH / "prs" / "queue.log"
-    try:
-        log_lines = log_path.read_text(errors="replace").splitlines()
-    except OSError:
-        log_lines = []
-    for line in log_lines:
-        if re.search(r"\b(GREEN|READY)\b", line, re.IGNORECASE):
-            green.update(set(number_tokens(line)) & queued)
-    return raw, queued, green
+def read_queue(history: tput_watch_history.History | None = None) -> tuple[str, set[str], set[str]]:
+    return (history or tput_watch_history.History(SCRATCH)).queue_state()
 
 
 def queue_tokens(queue_raw: str) -> set[str]:
@@ -199,12 +150,15 @@ def queue_tokens(queue_raw: str) -> set[str]:
     }
 
 
-def train_and_landed_prs() -> tuple[set[str], set[str]]:
+def train_and_landed_prs(history: tput_watch_history.History | None = None) -> tuple[set[str], set[str]]:
     in_train: set[str] = set()
-    landed: set[str] = set()
+    history = history or tput_watch_history.History(SCRATCH)
+    landed = history.landed_prs()
     train_root = SCRATCH / "prs" / "train"
     if train_root.is_dir():
         for prs_file in train_root.glob("*/prs"):
+            if (prs_file.parent / "landed-sha").exists():
+                continue
             try:
                 prs = set(number_tokens(prs_file.read_text(errors="replace")))
             except OSError:
@@ -213,22 +167,9 @@ def train_and_landed_prs() -> tuple[set[str], set[str]]:
                 requeued = set(number_tokens((prs_file.parent / "requeued").read_text(errors="replace")))
             except OSError:
                 requeued = set()
-            if (prs_file.parent / "landed-sha").exists():
-                landed.update(prs)
-            else:
-                in_train.update(prs - requeued)
+            in_train.update(prs - requeued)
 
-    event_log = SCRATCH / "prs" / "merge-events.log"
-    try:
-        lines = event_log.read_text(errors="replace").splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        match = re.search(r"\bTRAIN LANDED\s+\S+.*?\bprs=([^;]+)", line, re.IGNORECASE)
-        if match:
-            landed.update(number_tokens(match.group(1)))
-
-    log = command(["git", "log", "origin/main", "--first-parent", "--format=%s"], cwd=REPO, timeout=30)
+    log = command(["git", "log", "origin/main", "--first-parent", "--format=%s", "-n", "1000"], cwd=REPO, timeout=30)
     if log and log.returncode == 0:
         for subject in log.stdout.splitlines():
             merge = re.match(r"Merge\s+#(\d+)\b", subject, re.IGNORECASE)
@@ -311,9 +252,9 @@ def green_worker_work(queue_raw: str, queued: set[str], in_train: set[str], land
     return pending
 
 
-def local_runner_work() -> tuple[set[str], list[tuple[str, str | None]], set[str], set[str]]:
-    queue_raw, queued, green_prs = read_queue()
-    in_train, landed = train_and_landed_prs()
+def local_runner_work(history: tput_watch_history.History | None = None) -> tuple[str, list[tuple[str, str | None]], set[str], set[str]]:
+    queue_raw, queued, green_prs = read_queue(history)
+    in_train, landed = train_and_landed_prs(history)
     untrained_green = green_prs - in_train - landed
     workers = green_worker_work(queue_raw, queued, in_train, landed)
     return queue_raw, workers, untrained_green, queued
@@ -626,46 +567,12 @@ def maintainer_mail_stale_alert(now_wall: float) -> tuple[str, str] | None:
     return ("maintainer_health_mail_stale:maintainer", line)
 
 
-def train_outcomes() -> list[tuple[str, str]]:
-    events: list[tuple[float, int, str, str]] = []
-    sequence = 0
-    files = [SCRATCH / "prs" / "merge-events.log", SCRATCH / "prs" / "queue.log"]
-    for file_index, path in enumerate(files):
-        try:
-            lines = path.read_text(errors="replace").splitlines()
-            fallback_time = path.stat().st_mtime
-        except OSError:
-            continue
-        for line_index, line in enumerate(lines):
-            match = re.search(r"\bTRAIN\s+(RED|GREEN|LANDED)\s+(b\d+(?:-[A-Za-z0-9-]+)?)\b", line, re.IGNORECASE)
-            if not match and path.name == "queue.log":
-                match = re.search(r"\b(red|green)\s+(b\d+(?:-[A-Za-z0-9-]+)?)\b", line, re.IGNORECASE)
-            if not match:
-                continue
-            status, train = match.group(1).upper(), match.group(2)
-            stamp = re.search(r"\[(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ?)\]", line)
-            order = fallback_time
-            if stamp:
-                try:
-                    import datetime
-
-                    value = stamp.group(1).replace("Z", "+00:00")
-                    order = datetime.datetime.fromisoformat(value).timestamp()
-                except ValueError:
-                    pass
-            sequence += 1
-            events.append((order, sequence + file_index * (len(lines) + 1) + line_index, train, "RED" if status == "RED" else "GREEN"))
-    latest: dict[str, tuple[float, int, str]] = {}
-    for order, seq, train, status in events:
-        previous = latest.get(train)
-        if previous is None or (order, seq) >= (previous[0], previous[1]):
-            latest[train] = (order, seq, status)
-    ordered = sorted(((stamp, seq, train, status) for train, (stamp, seq, status) in latest.items()), reverse=True)
-    return [(train, status) for _, _, train, status in ordered[:TRAIN_WINDOW_SIZE]]
+def train_outcomes(history: tput_watch_history.History | None = None) -> list[tuple[str, str]]:
+    return (history or tput_watch_history.History(SCRATCH)).train_outcomes(TRAIN_WINDOW_SIZE)
 
 
-def train_red_alert() -> tuple[str, str] | None:
-    outcomes = train_outcomes()
+def train_red_alert(history: tput_watch_history.History | None = None) -> tuple[str, str] | None:
+    outcomes = train_outcomes(history)
     if len(outcomes) < TRAIN_WINDOW_SIZE:
         return None
     red = sum(status == "RED" for _, status in outcomes)
@@ -685,47 +592,18 @@ def worker_ticket(key: str) -> str | None:
     return groups[-1] if groups else None
 
 
-def worker_round_counts() -> Counter[str]:
-    failed_rounds: Counter[str] = Counter()
-    rounds_log = SCRATCH / "luna" / "rounds.log"
-    try:
-        lines = rounds_log.read_text(errors="replace").splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        match = re.fullmatch(
-            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\s+(\S+)\s+\S+\s+rc=(-?\d+)",
-            line.strip(),
-        )
-        if not match:
-            continue
-        ticket = worker_ticket(match.group(1))
-        if ticket is None:
-            continue
-        if int(match.group(2)) != 0:
-            failed_rounds[ticket] += 1
-    return failed_rounds
+def worker_round_counts(tickets: set[str], history: tput_watch_history.History | None = None) -> Counter[str]:
+    return (history or tput_watch_history.History(SCRATCH)).worker_round_counts(tickets, worker_ticket)
 
 
-def landed_worker_prs() -> set[str]:
-    landed: set[str] = set()
-    event_log = SCRATCH / "prs" / "merge-events.log"
-    try:
-        lines = event_log.read_text(errors="replace").splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        match = re.search(r"\bTRAIN LANDED\b.*?\bprs=([^;]+)", line, re.IGNORECASE)
-        if match:
-            landed.update(number_tokens(match.group(1)))
-    return landed
+def landed_worker_prs(tickets: set[str] | None = None, history: tput_watch_history.History | None = None) -> set[str]:
+    return (history or tput_watch_history.History(SCRATCH)).landed_prs(tickets)
 
 
-def worker_round_alerts(units: list[dict[str, str]]) -> list[tuple[str, str]]:
+def worker_round_alerts(units: list[dict[str, str]], history: tput_watch_history.History | None = None) -> list[tuple[str, str]]:
     alerts: list[tuple[str, str]] = []
-    failed_rounds = worker_round_counts()
-    _, queued, _ = read_queue()
-    landed = landed_worker_prs()
+    history = history or tput_watch_history.History(SCRATCH)
+    _, queued, _ = read_queue(history)
     active_workers = {
         ticket
         for unit in units
@@ -733,6 +611,11 @@ def worker_round_alerts(units: list[dict[str, str]]) -> list[tuple[str, str]]:
         if (key := worker_unit_key(unit.get("Id", ""))) is not None
         if (ticket := worker_ticket(key)) is not None
     }
+    relevant = queued | active_workers
+    if not relevant:
+        return alerts
+    failed_rounds = worker_round_counts(relevant, history)
+    landed = landed_worker_prs(relevant, history)
     for ticket in sorted(failed_rounds, key=lambda value: (int(value), value)):
         round_count = failed_rounds[ticket]
         if round_count < WORKER_ROUNDS_LIMIT:
@@ -858,7 +741,8 @@ def check_once(state: dict[str, Any]) -> None:
     if mail_alert:
         alerts.append(mail_alert)
 
-    queue_raw, workers, green_queue, queued = local_runner_work()
+    history = tput_watch_history.History(SCRATCH)
+    queue_raw, workers, green_queue, queued = local_runner_work(history)
     del queue_raw
     # landing_rate_low/train_red_rate read the legacy drive-train queue (dead since 10-28); node_health flow covers merges.
     pending_count = len(green_queue) + len(workers)
@@ -872,7 +756,7 @@ def check_once(state: dict[str, Any]) -> None:
     load = load_alert(state, now_mono, bool(pending_count or queued))
     if load:
         alerts.append(load)
-    alerts.extend(worker_round_alerts(units))
+    alerts.extend(worker_round_alerts(units, history))
     alerts.extend(unit_alerts(units, now_mono, now_wall))
 
     emit_alerts(alerts, state, now_wall)

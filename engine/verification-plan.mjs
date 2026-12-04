@@ -28,7 +28,7 @@ const packSurfaces = (caseFeature) => (PACK_FEATURE_MAP.surfaces ?? []).find((ru
 
 const emptyProofs = () => ({ owner: [], wrapper: [], ci: [], review: [], release: [] });
 
-function catalogFeatureMap(catalog) {
+export function catalogFeatureMap(catalog) {
   if (!catalog || !Array.isArray(catalog.features)) throw new Error('Acceptance catalog must contain a features array');
   return {
     version: 1,

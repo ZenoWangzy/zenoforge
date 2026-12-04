@@ -14,10 +14,14 @@ run_node_health() {
   fi
   # CI 花费采样要逐个取 job（首次几百次 API 调用）：每 30 分钟在后台跑一次，不占调度拍。
   # 没有 pid 文件时不能退成 kill -0 0：0 是本进程组，永远成功，采样就永远不启动（L71 体检时 CI 浪费一直 NO-DATA）。
-  local cs_pid; cs_pid="$(cat "$A/.ci-spend.pid" 2>/dev/null || true)"
+  local cs_pid cs_log="$A/ci-spend.log" cs_limit="${ZF_CI_SPEND_LOG_MAX_BYTES:-5242880}"
+  cs_pid="$(cat "$A/.ci-spend.pid" 2>/dev/null || true)"
   if [[ -f "$HERE/ci_spend.py" ]] && ! { [[ "$cs_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$cs_pid" 2>/dev/null; } \
     && [[ -z "$(find "$A" -maxdepth 1 -name ci-spend.json -mmin -30 2>/dev/null)" ]]; then
-    (cd "$ROOT" && exec setsid python3 "$HERE/ci_spend.py" --runtime "$A" --hours 5 --engine-repo "${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}") >> "$A/ci-spend.log" 2>&1 < /dev/null &
+    if [[ -f "$cs_log" ]] && (( $(wc -c < "$cs_log") > cs_limit )); then
+      mv -f -- "$cs_log" "$cs_log.1" || { say "CI spend log rotation failed"; return 0; }
+    fi
+    (cd "$ROOT" && exec setsid python3 "$HERE/ci_spend.py" --runtime "$A" --hours 5 --engine-repo "${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}") >> "$cs_log" 2>&1 < /dev/null &
     echo $! > "$A/.ci-spend.pid"
   fi
 }
@@ -246,7 +250,7 @@ open_main_red_unit_owned() {
 ${failed:-（日志里没解析出 FAILED suite= 行，用 gh run view $2 --attempt $attempt --log-failed 自查）}
 用 gh run view $2 --attempt $attempt --log-failed 看完整失败。根据 CI 日志判断是测试/fixture 跟不上新改动、真实回归，还是 CI 负载下的超时（超时看 engine/run-ci-suites.sh 的 suite_weight_seconds：超时 = 3×权重，按实测刷新）。不在本机或测试 runner 运行测试；修根因、补回归测试，只做静态检查并推送，由 CI 验证。不弱化断言、不删测试。"
   units_update --arg id "$id" --arg sha "$1" --arg task "$task" --arg run "$2" --argjson attempt "$attempt" --arg wf "$(main_gate_workflow)" \
-    '.units += [{id:$id, main_red:true, critical:true, ci_sha:$sha, ci_run_id:$run, ci_run_attempt:$attempt, title:("fix red main "+$wf+" at "+$sha[0:9]), stage:"implement-pending", lane:"direct-main", branch:("agent/"+$id), task:$task, history:[]}]'
+    '.units += [{id:$id, main_red:true, critical:true, ci_sha:$sha, ci_run_id:$run, ci_run_attempt:$attempt, title:("fix red main "+$wf+" at "+$sha[0:9]), stage:"implement-pending", lane:"pr", branch:("agent/"+$id), task:$task, history:[]}]'
   say "main suites red at $1 (run $2) -> opened $id"
   echo "[$STAMP] MAIN-RED unit=$id main=$1 run=$2" >> "$A/alerts/gate.md"
 }
@@ -302,7 +306,7 @@ first_error：${first_error}
 用 gh run view ${run} --attempt ${attempt} --log-failed 看完整失败，并根据 CI 日志定位根因；不在本机或测试 runner 运行测试，只做静态检查、补回归测试并推送，由 CI 验证。不弱化断言、不删测试。若该 suite 覆盖线上运行面（advisor、调度器等），在报告写明 live 组件是否受影响。"
   units_update --arg id "$id" --arg owner "$owner" --arg suite "$suite" --arg sha "$head" --arg run "$run" \
     --argjson attempt "$attempt" --arg url "$url" --arg task "$task" \
-    '.units += [{id:$id, main_red:true, landed_red:true, critical:true, landed_sha:$owner, landed_suite:$suite, ci_sha:$sha, ci_run_id:$run, ci_run_attempt:$attempt, ci_run_url:$url, title:("fix post-land red "+($suite|split("/")|last)+" at "+$owner[0:9]), stage:"implement-pending", lane:"direct-main", branch:("agent/"+$id), task:$task, history:[]}]'
+    '.units += [{id:$id, main_red:true, landed_red:true, critical:true, landed_sha:$owner, landed_suite:$suite, ci_sha:$sha, ci_run_id:$run, ci_run_attempt:$attempt, ci_run_url:$url, title:("fix post-land red "+($suite|split("/")|last)+" at "+$owner[0:9]), stage:"implement-pending", lane:"pr", branch:("agent/"+$id), task:$task, history:[]}]'
   say "landed red at $head (run $run): suite $suite owned by landing $owner -> opened $id"
   echo "[$STAMP] LANDED-RED unit=$id landing=$owner suite=$suite run=$run" >> "$A/alerts/gate.md"
 }
@@ -479,7 +483,7 @@ label_hotfix_pr() { # PR number, currently known label names
 }
 register_new_prs() {
   [[ "$(jqf -r .auto_dispatch_new_prs <<<"$CFG")" == "true" ]] || return 0
-  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 n_hotfix_labels=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS=''
+  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 n_hotfix_labels=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row priority_enabled DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS=''
   local -a new_rows=()
   tick_prs_prime
   if jqf -e --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") 'any(.units[]; . as $unit | any($prs[0][]; .number == $unit.pr and (.author.login // "") != "" and (.author.login != $unit.author.login or .number != $unit.author.pr)))' "$UNITS" >/dev/null; then
@@ -537,7 +541,11 @@ register_new_prs() {
   scheduler_lock_yield_between_units || return 1
   # One intake pass sees every new unit. A pass takes minutes, and running one per PR took 531s of a tick with 3 new PRs.
   (( ${#new_rows[@]} == 0 )) || [[ -z "${HANDOFF_PR_CENSUS:-}" ]] || register_new_issues 1 reuse
-  if (( ${#new_rows[@]} > 0 )); then dispatch_capacity_free || return 0; dispatch_issue_snapshot register_new_prs || return 1; fi
+  if (( ${#new_rows[@]} > 0 )); then
+    dispatch_capacity_free || return 0
+    dispatch_issue_snapshot register_new_prs || return 1
+    priority_enabled="$(dispatch_priority_enabled)" || return 1
+  fi
   DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"
   for new_row in ${new_rows[@]+"${new_rows[@]}"}; do
     IFS=$'\t' read -r pr_num branch title <<<"$new_row"
@@ -552,10 +560,9 @@ register_new_prs() {
       jqf -e --arg id "pr-$pr_num" 'any(.units[]; .id == $id and .hold_handoff_waiting == true)' "$UNITS" >/dev/null && continue
       [[ "$(unit_field "pr-$pr_num" '.stage')" == review-pending ]] || continue
     fi
-    [[ "$(dispatch_order | jqf -sr '[.[] | select((.supervisor_owned // false) != true and (.advisor_pid // "") == "")] | .[0].id // empty')" == "pr-$pr_num" ]] || continue
+    if [[ "$priority_enabled" == true ]]; then [[ "$(dispatch_first_runnable_id)" == "pr-$pr_num" ]] || continue; fi
     u="$(jqf -c --arg id "pr-$pr_num" '[.units[] | select(.id==$id)][0]' "$UNITS")"
     lane="$(ensure_lane "pr-$pr_num" "$pr_num")" || { say "new PR unit=pr-$pr_num: lane unavailable"; continue; }
-    if [[ "$lane" == direct-main ]]; then cancel_branch_runs "$branch" "direct-main lane; does not use PR CI" || :; fi
     room_for "pr-$pr_num" review || continue
     pick_review_for_unit "$u" || continue
     wt="$(ensure_clone "pr-$pr_num")" || { say "new PR unit=pr-$pr_num: clone unavailable; stays review-pending"; continue; }

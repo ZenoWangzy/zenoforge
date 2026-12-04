@@ -1016,7 +1016,7 @@ ROADMAP_FASTLANE_OUTPUT="$(AGENT_HOME="$ROADMAP_FASTLANE_HOME" FASTLANE_LOG="$RO
     NIGHT="$AGENT_HOME/night"
     pipeline_system_issue_matches() { return 1; }
     issue_is_parent_tracker() { return 1; }
-    issue_body_is_direct_main_lane() { return 0; }
+    issue_body_is_pipeline_system_scope() { return 0; }
     route_pipeline_fastlane_issue() { printf "%s\n" "$1" >> "$FASTLANE_LOG"; }
     gh() {
       if [ "$1" = api ]; then
@@ -1055,7 +1055,7 @@ FASTLANE_PARENT_OUTPUT="$(FASTLANE_PARENT_LOG="$FASTLANE_PARENT_LOG" bash -c '
   eval "$2"
   REPO=test/repo
   pipeline_system_issue_matches() { return 1; }
-  issue_body_is_direct_main_lane() { return 0; }
+  issue_body_is_pipeline_system_scope() { return 0; }
   route_pipeline_fastlane_issue() { printf "DISPATCH:%s\n" "$1" >> "$FASTLANE_PARENT_LOG"; }
   gh() {
     if [ "$*" = "issue view 991008 --json state --jq .state" ]; then echo OPEN; else return 97; fi
@@ -1347,7 +1347,7 @@ assert_eq "AGENT_TRIAGE_CAP overrides triage cap" '3' "$CONFIGURED_TRIAGE_CAP"
 assert_cond "fastlane stage no longer routes pipeline-system tickets to a hand" \
   "$(grep -qF 'route_pipeline_system_candidates' "$PIPELINE_SRC" && echo 0 || echo 1)"
 assert_cond "path-only ticket routing reuses shared delivery classifier" \
-  "$(route_body="$(sed -n '/^route_nonproduct_path_issue_rows() {/,/^}/p; /^route_nonproduct_path_candidates() {/,/^}/p' "$PIPELINE_SRC")"; grep -qF 'issue_body_is_direct_main_lane' <<< "$route_body" && grep -qF 'pipeline_system_issue_matches' <<< "$route_body" && echo 1 || echo 0)"
+  "$(route_body="$(sed -n '/^route_nonproduct_path_issue_rows() {/,/^}/p; /^route_nonproduct_path_candidates() {/,/^}/p' "$PIPELINE_SRC")"; grep -qF 'issue_body_is_pipeline_system_scope' <<< "$route_body" && grep -qF 'pipeline_system_issue_matches' <<< "$route_body" && echo 1 || echo 0)"
 assert_cond "configured non-product tickets are excluded from recut and release dispatch snapshots" \
   "$(grep -A2 -F 'for next_recut in $(coord_place_filter_issues_json' "$PIPELINE_SRC" | grep -qF '$lane_labels' && grep -A8 -F 'if ! release_list_json=' "$PIPELINE_SRC" | grep -qF '$lane_labels' && echo 1 || echo 0)"
 assert_cond "pipeline-system triage uses lightweight classification before model prompt" \
@@ -3323,15 +3323,15 @@ rm -f "$CODEX_UNAVAILABLE_HOLD_LEDGER"
 assert_eq 'the same stored verdict with no hold recorded is discarded (control)' discard-age \
   "$(advisor_stored_verdict_disposition 1 "$verdict_json")"
 rm -f "$CODEX_UNAVAILABLE_TICK_FILE" "$CODEX_UNAVAILABLE_HOLD_LEDGER"
-printf '%s 0\n' "$(( $(date +%s) - 600 ))" > "$CODEX_UNAVAILABLE_TICK_FILE"
+printf '%s 0\n' "$(( $(date +%s) - 300 ))" > "$CODEX_UNAVAILABLE_TICK_FILE"
 printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$CODEX_UNAVAILABLE_MARKER_FILE"
 clock_rc=0; advisor_hold_clock || clock_rc=$?
-assert_eq 'a tick that finds the hold charges the ten minutes since the last tick' 0 "$clock_rc"
+assert_eq 'a tick that finds the hold charges five minutes since the last tick' 0 "$clock_rc"
 hold_s="$(codex_hold_overlap 0 9999999999)"
-assert_eq 'the charged hold is about ten minutes' yes "$([ "$hold_s" -ge 600 ] && [ "$hold_s" -le 602 ] && echo yes || echo no)"
+assert_eq 'the charged hold is about five minutes' yes "$([ "$hold_s" -ge 300 ] && [ "$hold_s" -le 302 ] && echo yes || echo no)"
 rm -f "$CODEX_UNAVAILABLE_MARKER_FILE"
 clock_rc=0; advisor_hold_clock || clock_rc=$?
-assert_eq 'the first tick after the hold ends still charges its last interval' 2 "$(wc -l < "$CODEX_UNAVAILABLE_HOLD_LEDGER")"
+assert_eq 'the first tick after the hold ends closes the existing interval' 1 "$(wc -l < "$CODEX_UNAVAILABLE_HOLD_LEDGER")"
 rm -rf "$HOLD_HOME"
 needs_info_loop_case() (
   NEEDS_INFO_LOG="$(mktemp)"

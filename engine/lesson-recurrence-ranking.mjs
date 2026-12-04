@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 import { realpathSync, existsSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { zfConfigFile, zfEnv } from './pack-dir.mjs';
@@ -340,7 +340,10 @@ function recordFootprintLessonHits(runtimeDir, brief) {
   const events = [`[${timestamp}] lesson-rule-observed matches=${lessonIds.length}\n`,
     ...lessonIds.map((lessonId) => `[${timestamp}] lesson-rule-hit lesson=${lessonId} source=implement-brief\n`)].join('');
   try {
-    appendFileSync(path.join(runtimeDir, 'scheduler.log'), events, 'utf8');
+    const logPath = path.join(runtimeDir, 'scheduler.log');
+    const result = spawnSync('flock', ['-x', `${logPath}.lock`, 'tee', '-a', logPath], { input: events, encoding: 'utf8' });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(`scheduler log append failed: ${result.status}`);
   } catch {
     // Measurement must not prevent the implement dispatch that produced the brief.
   }

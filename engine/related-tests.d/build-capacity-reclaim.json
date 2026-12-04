@@ -1,0 +1,9 @@
+{
+  "engine/systemd/cihost-build-capacity-reclaim.sh": ["engine/systemd/cihost-build-capacity-reclaim.test.sh"],
+  "engine/systemd/sync-cihost-build-capacity-reclaim.sh": ["engine/systemd/cihost-build-capacity-reclaim.test.sh"],
+  "engine/systemd/build-capacity-gate.sh": ["engine/systemd/cihost-build-capacity-reclaim.test.sh"],
+  "engine/systemd/cihost-build-capacity/cihost-build-capacity-reclaim.service": ["engine/systemd/cihost-build-capacity-reclaim.test.sh"],
+  "engine/systemd/cihost-build-capacity/cihost-build-capacity-reclaim.timer": ["engine/systemd/cihost-build-capacity-reclaim.test.sh"],
+  "engine/related-tests.d/build-capacity-reclaim.json": ["engine/focused-test-paths.test.mjs"],
+  "docs/agents/practices.d/issue-2478-build-capacity-reclaim.md": ["engine/practices-index.test.mjs"]
+}

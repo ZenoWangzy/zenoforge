@@ -87,7 +87,7 @@ def _parse_ts(value):
         return None
 
 
-def _efficiency_rows(home, audit=False):
+def _efficiency_rows(home, audit=False, legacy_repo=None):
     rows = []
     metrics = Path(home) / "metrics"
     for path in sorted(list(metrics.glob("efficiency-*.jsonl")) + list(metrics.glob("efficiency-*.jsonl.gz"))):
@@ -100,6 +100,8 @@ def _efficiency_rows(home, audit=False):
                 except ValueError:
                     continue
                 if isinstance(value, dict):
+                    if legacy_repo and "repo" not in value:
+                        value = {**value, "repo": legacy_repo}
                     if not isinstance(value.get("repo"), str) or not value["repo"].strip():
                         if not audit and value.get("event_type") in ("merged", "source-landed", "ticket-closed"):
                             raise ValueError(f"efficiency event in {path.name} requires repo")
@@ -117,7 +119,7 @@ def legacy_audit(home):
 def repo_events(home, repo):
     if not isinstance(repo, str) or not repo.strip():
         raise ValueError("repo is required")
-    return [event for event in roi_ledger.read_events(home)
+    return [event for event in roi_ledger.read_events(home, legacy_repo=os.environ.get("ZF_FACTORY_REPO"))
             if event.get("event_type") != "unit-end" or event["repo"] == repo]
 
 
@@ -280,7 +282,7 @@ def tickets_report(home, days=7, prices_path=None, repo=None, repo_root=None, no
         event["_cost"] = _row_cost(event, prices)
         event["_tokens"] = _sum_field(event.get("models") or [], "tokens")
 
-    efficiency = [row for row in _efficiency_rows(home) if row.get("repo") == repo]
+    efficiency = [row for row in _efficiency_rows(home, legacy_repo=os.environ.get("ZF_FACTORY_REPO")) if row.get("repo") == repo]
     landings, closures = _landings_and_closures(efficiency)
     created = _issue_created(repo, since - timedelta(days=30))
     reverted = _reverted_shas(repo_root or os.path.join(home, "checkout")) or {}

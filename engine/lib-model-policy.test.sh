@@ -37,6 +37,28 @@ jq '.roles.review = {provider:"zcode",model:"GLM-5.3",effort:"max"}' "$MODEL_POL
 assert_true "model policy permits a ZCode cross-provider review role without a fallback" \
   model_policy_validate_file "$POLICY_ZCODE_REVIEW"
 rm -f "$POLICY_ZCODE_REVIEW"
+POLICY_HAIKU_REVIEW="$(mktemp)"
+jq '.roles.review = {provider:"claude",model:"claude-haiku-5-5",effort:"high"}' \
+  "$MODEL_POLICY_DEFAULT" > "$POLICY_HAIKU_REVIEW"
+SAVED_MODEL_POLICY_DEFAULT="$MODEL_POLICY_DEFAULT"
+SAVED_MODEL_POLICY_FILE="$MODEL_POLICY_FILE"
+SAVED_MODEL_POLICY_DEFAULT_JSON="${MODEL_POLICY_DEFAULT_JSON:-}"
+MODEL_POLICY_DEFAULT="$POLICY_HAIKU_REVIEW"
+MODEL_POLICY_DEFAULT_JSON=""
+MODEL_POLICY_FILE=/dev/null
+assert_true "model policy permits Claude Haiku for the active review role" model_policy_validate_file "$POLICY_HAIKU_REVIEW"
+assert_eq "Claude Haiku review resolves to the Claude backend" \
+  'claude:claude-haiku-5-5:high' "$(model_policy identity review)"
+MODEL_POLICY_DEFAULT="$SAVED_MODEL_POLICY_DEFAULT"
+MODEL_POLICY_DEFAULT_JSON="$SAVED_MODEL_POLICY_DEFAULT_JSON"
+MODEL_POLICY_FILE="$SAVED_MODEL_POLICY_FILE"
+rm -f "$POLICY_HAIKU_REVIEW"
+POLICY_SAME_MODEL_REVIEW="$(mktemp)"
+jq '.roles.review = {provider:.roles.work.provider,model:.roles.work.model,effort:"high"}' \
+  "$MODEL_POLICY_DEFAULT" > "$POLICY_SAME_MODEL_REVIEW"
+assert_false "model policy rejects a review role that uses the work model" \
+  model_policy_validate_file "$POLICY_SAME_MODEL_REVIEW"
+rm -f "$POLICY_SAME_MODEL_REVIEW"
 POLICY_NON_CODEX_FALLBACK="$(mktemp)"
 jq '.roles.advisor.fallback_model = "unused"' "$MODEL_POLICY_DEFAULT" > "$POLICY_NON_CODEX_FALLBACK"
 assert_false "model policy rejects fallback on non-Codex roles" model_policy_validate_file "$POLICY_NON_CODEX_FALLBACK"

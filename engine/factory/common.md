@@ -8,6 +8,17 @@
 
 pipeline（`engine/*` 加 `docs/agents/issue-pipeline.md`）是唯一、持久的系统。`.scratch` 里的工具是临时的，不要在 `.scratch` 里实现任何机制。
 
+Factory configuration is host-owned in `$AGENT_HOME/factories.json`, with `schema_version: 1` and a `factories` array. Select exactly one record by `ZF_FACTORY_NAME`. Each record contains:
+
+- `name`: 1 to 32 lowercase letters, digits or hyphens, starting with a letter or digit.
+- `target_repository`: GitHub `owner/repository` for the target checkout.
+- `issue_tracker`: `{ "provider": "github", "repository": "ZenoWangzy/zenoforge" }`.
+- `engine_selector`: `stable`, `candidate` or a full lowercase engine SHA.
+- `state_root`: a unique absolute host-state directory.
+- `control_record`: a path beneath that state root.
+
+A configured registry requires an explicit name and refuses missing, duplicate or malformed records with the factory name in the reason. Configured launch also refuses a checkout or existing worker worktree whose GitHub origin does not match its selected target repository. Without a registry, the single-factory `default` keeps its existing paths. The resolver carries selected values into child processes, and launch and feeder logs include the selected name.
+
 ## 开工
 - 先读 issue 正文：`gh issue view <N> --json body,title,comments`。
 - 先核实问题：在你的 worktree 上（基于当前 origin/main）确认问题仍然存在。已经修好的部分，或者前提不成立的部分，不要改，在报告里写“不适用”，并附 path:line 证据。
@@ -28,22 +39,15 @@ pipeline（`engine/*` 加 `docs/agents/issue-pipeline.md`）是唯一、持久�
 - 运行态只读：`~/.zenoforge/checkout/.scratch-supervisor/autopi/` 下的 units.json、config.json、workers 账本等由调度器和 head supervisor 写，你只读。需要重排队、改 cap、改单元状态的，写进报告的 `runtime_requests`，由 supervisor 执行。
 - 例外：eval（run-eval.mjs）要调用 codex/zcode，只能在 WSL 本机跑；cihost 上没有这两个 CLI。
 
-## 测试（非产品代码不测，写完马上落地）
-- 落地前不写新测试，也不跑任何测试。改完就落地：land-direct-main 会 fast-forward live checkout，落地即生效。
-- 落地后 Pipeline suites 自动跑；main 红了 fix-forward，不要回头补测。
-- 例外：改到产品包（`packages/*`、`deploy/*`）的票照常走产品门禁，不适用本节。
-
-## 落地（你自己完成）
-- 在你的 worktree 里执行：`unset GH_TOKEN; TMPDIR=${HOME:-/tmp}/.zenoforge/scratch/tmp bash engine/land-direct-main.sh`。
-- 退出码 75（land-lock 被占用）：等 2 分钟重试，最多 10 次。
-- rebase 冲突：其他 factory ticket 也在改 lib.sh、调度器。自己 rebase 到最新的 origin/main，解决冲突，再落地。不要覆盖别人的改动。
-- 如果最后判定落地车道是 PR 路径（`branch-delivery-policy` 的判定），开 PR，正文写 `Refs #<N>`，在报告里写明，不要硬推。
-
+## 验证与交付
+- 按验收项补齐或更新测试，但不要在本机运行测试文件或套件；只运行 `bash -n`、`node --check`、静态 lint/typecheck。
+- 所有目标仓库改动都提交到 topic branch，推送该分支并开/更新 PR，正文写 `Refs #<N>`。PR CI 提供测试收据，merge lane 负责评审、CI 与合并。
+- 不得向目标仓库的默认分支直接推送，也不得自行合并 PR 或部署。
+- 只有 PR 合并后才关闭 issue；报告记录 PR、head SHA、验收结果与静态检查命令及退出码。
 ## 报告
-- 最终 JSON 报告逐条列出验收项：met、not met 或 not applicable，并附证据（path:line、命令加退出码，或输出文件路径）。另外写明落地的 SHA。
+- 最终 JSON 报告逐条列出验收项：met、not met 或 not applicable，并附证据（path:line、命令加退出码，或输出文件路径）。另外写明 PR 与 head SHA。
 - GitHub REST 预算：每张 ticket ≤200 次调用。核心额度剩余 <1500 时停下来报告。
-- 落地后自己关票：`gh issue close <N> --comment "已落地 <SHA>（direct-main）"`；走 PR 路径的不关。
 - commit trailer：Codex 用通用规则里的那条；ZCode 用 "Co-Authored-By: ZCode glm-5.3 <noreply@z.ai>"。
-- 完成清单（全部勾上才能报 done）：已部署 SHA、验收结果、issue 已关、worktree 已清理、创始人已通知。
+- 完成清单（全部勾上才能报 done）：PR 已合并、验收结果、issue 已按发布状态处理、worktree 已清理。
 - 理论下限：<如 CI 25 分钟 + 发布 30 分钟>。ETA 一律写区间，不写单一时间点。
 - 自己做，不要派子 agent：子 agent 继承你的模型与 effort，3 天里 72 个 worker 会话派了 78 个，一张票付两份 token 和 CPU。

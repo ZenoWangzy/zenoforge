@@ -114,7 +114,7 @@ retire_terminal_units() {
 
 set_unit() { # id jq_update_expression（.stage=... 等，可用 | 连接）; rc 3 when no row has the id (logged ledger-write-missed, nothing written)
   [[ "${SET_UNIT_QUEUE:-0}" != 1 ]] || { dep_q_enqueue "$@"; return 0; } # release_dependency_blocks batches its writes, see dep_q_flush
-  local own_lock=false rc=0 started=$SECONDS elapsed old_stage="" new_stage="" new_unit="" old_unit="{}" row n_rows lock_secs write_secs write_started holder_phase=unknown; local -x UNIT_TRANSITION_STAGE_WRITE=false UNIT_TRANSITION_UNIT_ID="$1" UNIT_TRANSITION_FROM="" UNIT_TRANSITION_CALLER="${FUNCNAME[1]:-top}"
+  local own_lock=false rc=0 started=$SECONDS elapsed old_stage="" new_stage="" new_unit="" old_unit="{}" row n_rows lock_secs write_secs write_started holder_phase=unknown update unit_issue; local -x UNIT_TRANSITION_STAGE_WRITE=false UNIT_TRANSITION_UNIT_ID="$1" UNIT_TRANSITION_FROM="" UNIT_TRANSITION_CALLER="${FUNCNAME[1]:-top}" UNIT_TRANSITION_ELIGIBLE_AT=""
   if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" != true ]] || ! declare -F ledger_lock_holder_phase >/dev/null || holder_phase="$(ledger_lock_holder_phase)"; if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_lock || return 1; else acquire_scheduler_lock_wait || return 1; fi; own_lock=true; fi; lock_secs=$((SECONDS - started)); write_started=$SECONDS
   if declare -F harvest_unit_cas_check >/dev/null; then harvest_unit_cas_check "$1" || { if [[ "$own_lock" == true ]]; then if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_unlock; else release_scheduler_lock; fi; fi; return 1; }; fi
   # 2026-11-18 measured: compact ledger 2.65 MB vs pretty 3.23 MB, one jq read 64 ms vs 82 ms; retain the matched row for transition details.
@@ -124,10 +124,9 @@ set_unit() { # id jq_update_expression（.stage=... 等，可用 | 连接）; rc
   if [[ "$n_rows" == 0 ]]; then
     say "ledger-write-missed unit=$1 caller=${FUNCNAME[1]:-top}"; rc=3
   else
-    new_unit="$(jqf -cn --arg id "$1" --slurpfile unit <(printf '%s' "$old_unit") '$unit[0] | ('"$2"')')" || rc=$?; if (( rc == 0 )); then jqf -c --arg id "$1" "(.units[] |= (if .id==\$id then ($2) else . end))" "$UNITS" | write_state "$UNITS" || rc=$?; fi
+    new_unit="$(jqf -cn --arg id "$1" --slurpfile unit <(printf '%s' "$old_unit") '$unit[0] | ('"$2"')')" || rc=$?; if (( rc == 0 )); then new_stage="$(jqf -r '.stage // empty' <<<"$new_unit")" || new_stage=""; unit_issue="$(jqf -r '.issue // empty | tostring' <<<"$new_unit")" || unit_issue=""; update="$2"; if [[ "$unit_issue" =~ ^[1-9][0-9]*$ && "$new_stage" == *-pending && "$new_stage" != "$old_stage" ]]; then UNIT_TRANSITION_ELIGIBLE_AT="$(factory_events_now)" || rc=$?; if (( rc == 0 )); then new_unit="$(jqf --arg at "$UNIT_TRANSITION_ELIGIBLE_AT" '. + {factory_eligible_at:$at}' <<<"$new_unit")" || rc=$?; update="$2 | .factory_eligible_at=$(js "$UNIT_TRANSITION_ELIGIBLE_AT")"; fi; fi; (( rc != 0 )) || jqf -c --arg id "$1" "(.units[] |= (if .id==\$id then ($update) else . end))" "$UNITS" | write_state "$UNITS" || rc=$?; fi
   fi
   if (( rc == 0 )) && declare -F harvest_unit_cas_advance >/dev/null; then harvest_unit_cas_advance "$1" || rc=$?; fi
-  if (( rc == 0 )); then new_stage="$(jqf -r '.stage // empty' <<< "$new_unit")" || new_stage=""; fi
   if [[ "$own_lock" == true ]]; then if [[ "${HARVEST_STATION_ACTIVE:-false}" == true ]]; then hs_unlock; else release_scheduler_lock; fi; fi
   write_secs=$((SECONDS - write_started)); elapsed=$((SECONDS - started))
   [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true ]] && (( lock_secs >= 2 || write_secs >= 2 )) && say "dispatch detail ledger_write unit=$1 secs=${elapsed}s lock_wait=${lock_secs}s write=${write_secs}s holder_phase=$holder_phase"
@@ -135,18 +134,14 @@ set_unit() { # id jq_update_expression（.stage=... 等，可用 | 连接）; rc
   return "$rc"
 }
 units_update() { # jq args; transactionally update the unit ledger under the shared scheduler lock
-  local own_lock=false rc=0 new; local -x UNIT_TRANSITION_STAGE_WRITE=true UNIT_TRANSITION_UNIT_ID="" UNIT_TRANSITION_FROM="" UNIT_TRANSITION_CALLER="${FUNCNAME[1]:-top}"
-  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then
-    acquire_scheduler_lock_wait || return 1
-    own_lock=true
-  fi
+  local own_lock=false rc=0 new; local -x UNIT_TRANSITION_STAGE_WRITE=true UNIT_TRANSITION_UNIT_ID="" UNIT_TRANSITION_FROM="" UNIT_TRANSITION_CALLER="${FUNCNAME[1]:-top}" UNIT_TRANSITION_ELIGIBLE_AT=""
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; own_lock=true; fi
   # A no-op update skips the write: intake's consumed handoff rows made three per row, and each rewrite renewed the
   # ledger's mtime (dropping the history view cache) and ran write_state's validation (128-146 s for 24 rows).
   new="$(mktemp "$UNITS.noop.XXXXXX")" || rc=1
   if (( rc == 0 )); then
     jqf -c "$@" "$UNITS" > "$new" || rc=$?
-    if (( rc == 0 )) && ! cmp -s "$new" "$UNITS"; then write_state "$UNITS" < "$new" || rc=$?; fi
-    rm -f -- "$new"
+    if (( rc == 0 )) && ! cmp -s "$new" "$UNITS"; then UNIT_TRANSITION_ELIGIBLE_AT="$(factory_events_now)" || rc=$?; (( rc != 0 )) || write_state "$UNITS" < "$new" || rc=$?; fi; rm -f -- "$new"
   fi
   if [[ "$own_lock" == true ]]; then release_scheduler_lock; fi
   return "$rc"
@@ -193,15 +188,16 @@ unit_field() {
 }
 # hold_handoff_waiting outlives its hold when the issue leaves ready-for-agent (tracker, closed) with its episode unconsumed:
 # register_new_issues clears the flag only for ready-for-agent rows, so such a unit never dispatches again.
-handoff_wait_stale() { # unit id -> 0 after clearing the flag when no issue it waits on still has a live handoff episode
-  local id="$1" n live rc
+handoff_wait_stale() { local id="$1" n state episode episodes="" issues="" issue_label reason
   [[ "$(unit_field "$id" '.hold_handoff_lookup_pending // false')" != true ]] || return 1
   while read -r n; do
-    live="$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json" -r 'select(.state == "ready-for-agent" and (.scheduler_handoff.episode // "") != "") | "live"' 2>/dev/null)" && rc=0 || rc=$?
-    (( rc == 0 || rc == 64 )) && [[ -z "$live" ]] || return 1 # a live or unreadable state keeps the wait
+    state="$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json" -c '.' 2>/dev/null)" || return 1; jqf -e 'type == "object" and (.state | type) == "string"' <<<"$state" >/dev/null || return 1; jqf -e '.state == "ready-for-agent" and (.scheduler_handoff.episode // "") != ""' <<<"$state" >/dev/null && return 1
+    episode="$(jqf -r '.scheduler_handoff.episode // empty' <<<"$state")"; [[ -n "$episode" ]] || episode="issue-$n"; issues="${issues:+$issues,}#$n"; episodes="${episodes:+$episodes,}$episode"
   done < <(jqf -r --arg id "$id" '.units[] | select(.id == $id) | (.hold_handoff_wait_issues // [])[]' "$UNITS")
-  units_update --arg id "$id" '.units |= map(if .id == $id then del(.hold_handoff_wait_issues, .hold_handoff_waiting) else . end)' || return 1
-  say "handoff wait cleared unit=$id: no issue it waited on has a live handoff episode"
+  if [[ -z "$episodes" ]]; then units_update --arg id "$id" '.units |= map(if .id == $id then del(.hold_handoff_wait_issues, .hold_handoff_waiting) else . end)' || return 1; say "handoff wait cleared unit=$id: no issue it waited on has a live handoff episode"; return 0; fi; jqf -e --arg id "$id" --rawfile episode <(printf '%s' "$episodes") 'any(.units[]; .id==$id and ((.handoff_stale_retry.episode // "") == $episode))' "$UNITS" >/dev/null 2>&1 && return 1
+  [[ "$issues" == *,* ]] && issue_label="issues $issues" || issue_label="issue $issues"
+  reason="stale handoff wait for $issue_label (episode(s) $episodes); retry 1/1"; supervisor_handoff_retry "$id" "$episodes" "$reason" || return 1
+  say "handoff wait cleared unit=$id: no issue it waited on has a live handoff episode"; return 0
 }
 unit_retries() { # unit stage → 历史里该 stage 出现次数；verdict-missing 只数还没因为它升级过的（升级把重问预算花掉，裁决放回 review 后重新计，queue row 917）
   jqf -r --arg id "$1" --arg st "$2" '[.units[] | select(.id==$id) | (.history // []) as $h | ($h | to_entries[]

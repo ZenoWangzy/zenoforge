@@ -8,6 +8,78 @@ trap 'rm -rf -- "$test_env_root"' EXIT
 fail() { printf 'not ok - %s\n' "$*" >&2; exit 1; }
 check() { [[ "$2" == "$3" ]] || fail "$1: got '$2', want '$3'"; printf 'ok - %s\n' "$1"; }
 
+factory_identity_root="$test_env_root/factory-identity"
+factory_identity_home="$factory_identity_root/host"
+factory_alpha_state="$factory_identity_root/alpha-state"
+factory_beta_state="$factory_identity_root/beta-state"
+mkdir -p "$factory_identity_home" "$factory_alpha_state" "$factory_beta_state"
+factory_identity_file="$factory_identity_home/factories.json"
+jq -n --arg alpha_state "$factory_alpha_state" --arg beta_state "$factory_beta_state" \
+  '{schema_version:1,factories:[
+    {name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$alpha_state,control_record:($alpha_state+"/PAUSE")},
+    {name:"beta",target_repository:"owner/beta-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$beta_state,control_record:($beta_state+"/PAUSE")}
+  ]}' > "$factory_identity_file"
+factory_alpha="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_FACTORY_NAME=alpha ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve; printf "%s|%s|%s|%s|%s|%s|%s|%s|%s" "$ZF_FACTORY_NAME" "$ZF_FACTORY_TARGET_REPOSITORY" "$ZF_FACTORY_ISSUE_TRACKER" "$ZF_FACTORY_ISSUE_REPOSITORY" "$ZF_ENGINE_CHANNEL" "$ZF_FACTORY_STATE_ROOT" "$ZF_FACTORY_CONTROL_RECORD" "$ZF_STATE_HOME" "$ZF_FACTORY_CONFIGURED"' _ "$SCRIPT_DIR")"
+check "factory identity resolves alpha from its own record" "$factory_alpha" \
+  "alpha|owner/alpha-target|github|ZenoWangzy/zenoforge|candidate|$factory_alpha_state|$factory_alpha_state/PAUSE|$factory_alpha_state|1"
+factory_beta="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_FACTORY_NAME=beta ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve; printf "%s|%s|%s|%s|%s|%s|%s|%s|%s" "$ZF_FACTORY_NAME" "$ZF_FACTORY_TARGET_REPOSITORY" "$ZF_FACTORY_ISSUE_TRACKER" "$ZF_FACTORY_ISSUE_REPOSITORY" "$ZF_ENGINE_CHANNEL" "$ZF_FACTORY_STATE_ROOT" "$ZF_FACTORY_CONTROL_RECORD" "$ZF_STATE_HOME" "$ZF_FACTORY_CONFIGURED"' _ "$SCRIPT_DIR")"
+check "factory identity resolves beta without alpha values" "$factory_beta" \
+  "beta|owner/beta-target|github|ZenoWangzy/zenoforge|stable|$factory_beta_state|$factory_beta_state/PAUSE|$factory_beta_state|1"
+if factory_error="$(env -u ZF_FACTORY_NAME AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
+  fail 'factory resolver accepted an omitted identity with a registry'
+fi
+[[ "$factory_error" == *'factory <unset>: identity is required'* ]] || fail "omitted factory identity reason was not named: $factory_error"
+printf '%s\n' 'ok - omitted factory identity fails closed with a reason'
+if factory_error="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_identity_file" 'ZF_FACTORY_NAME=Alpha One' ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
+  fail 'factory resolver accepted an invalid identity'
+fi
+[[ "$factory_error" == *'factory Alpha\ One: invalid stable name'* ]] || fail "invalid factory identity reason was not named: $factory_error"
+printf '%s\n' 'ok - invalid factory identity fails closed with a reason'
+factory_duplicate_file="$factory_identity_root/duplicate.json"
+jq '.factories += [.factories[0]]' "$factory_identity_file" > "$factory_duplicate_file"
+if factory_error="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_duplicate_file" ZF_FACTORY_NAME=alpha ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
+  fail 'factory resolver accepted a duplicate identity'
+fi
+[[ "$factory_error" == *'factory alpha: identity is duplicated'* ]] || fail "duplicate factory identity reason was not named: $factory_error"
+printf '%s\n' 'ok - duplicate factory identity fails closed with a reason'
+factory_invalid_file="$factory_identity_root/invalid.json"
+jq '(.factories[] | select(.name == "alpha")).engine_selector = "unstable"' "$factory_identity_file" > "$factory_invalid_file"
+if factory_error="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_invalid_file" ZF_FACTORY_NAME=alpha ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
+  fail 'factory resolver accepted a malformed record'
+fi
+[[ "$factory_error" == *'factory alpha: invalid configuration record'* ]] || fail "malformed factory record reason was not named: $factory_error"
+printf '%s\n' 'ok - malformed factory record fails closed with a reason'
+factory_external_issues_file="$factory_identity_root/external-issues.json"
+jq '(.factories[] | select(.name == "alpha")).issue_tracker.repository = "owner/external-issues"' "$factory_identity_file" > "$factory_external_issues_file"
+if factory_error="$(env AGENT_HOME="$factory_identity_home" ZF_FACTORY_CONFIG_FILE="$factory_external_issues_file" ZF_FACTORY_NAME=alpha ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve' _ "$SCRIPT_DIR" 2>&1)"; then
+  fail 'factory resolver accepted an issue tracker outside Zenoforge'
+fi
+[[ "$factory_error" == *'factory alpha: invalid configuration record'* ]] || fail "external issue tracker reason was not named: $factory_error"
+printf '%s\n' 'ok - factory issue tracker stays on the Zenoforge repository'
+factory_legacy_home="$factory_identity_root/legacy-home"
+mkdir -p "$factory_legacy_home"
+factory_legacy="$(env -u ZF_FACTORY_NAME -u ZF_FACTORY_CONFIG_FILE AGENT_HOME="$factory_legacy_home" ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  bash -c 'source "$1/config.sh"; zf_factory_resolve; printf "%s|%s|%s|%s|%s|%s|%s" "$ZF_FACTORY_NAME" "$ZF_FACTORY_CONFIGURED" "$ZF_FACTORY_STATE_ROOT" "$ZF_FACTORY_CONTROL_RECORD" "$ZF_FACTORY_ISSUE_REPOSITORY" "$ZF_REPO" "$ZF_GH_REPO"' _ "$SCRIPT_DIR")"
+check "single-factory defaults retain their roots and use the Zenoforge issue tracker" "$factory_legacy" \
+  "default|0|$factory_legacy_home|$factory_legacy_home/PAUSE|ZenoWangzy/zenoforge|ZenoWangzy/zenoforge|ZenoWangzy/zenoforge"
+
+channel_defaults=$(env -u ZF_ENGINE_CHANNEL -u ZF_ENGINE_CHANNEL_REMOTE AGENT_HOME="$test_env_root/channel-home" \
+  ZF_HOST_ID=fixture ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_REPO_DIR="$test_env_root/channel-target" \
+  bash -c 'source "$1/config.sh"; printf "%s|%s" "$ZF_ENGINE_CHANNEL" "${ZF_ENGINE_CHANNEL_REMOTE:-}"' _ "$SCRIPT_DIR")
+check "release channel defaults to no selection or remote override" "$channel_defaults" '|'
+channel_override=$(env AGENT_HOME="$test_env_root/channel-home" ZF_HOST_ID=fixture ZF_ENGINE_DIR="$SCRIPT_DIR" \
+  ZF_REPO_DIR="$test_env_root/channel-target" ZF_ENGINE_CHANNEL=candidate \
+  ZF_ENGINE_CHANNEL_REMOTE=fixture://channels \
+  bash -c 'source "$1/config.sh"; printf "%s|%s" "$ZF_ENGINE_CHANNEL" "$ZF_ENGINE_CHANNEL_REMOTE"' _ "$SCRIPT_DIR")
+check "release channel settings accept factory environment overrides" "$channel_override" 'candidate|fixture://channels'
+
 timer_config="$test_env_root/timer-config"
 mkdir -p "$timer_config/host/scripts/agent/systemd" "$timer_config/engine/systemd" "$timer_config/target"
 printf 'host\n' > "$timer_config/host/scripts/agent/systemd/job.timer"
@@ -56,7 +128,7 @@ chmod +x "$factory/bin/gh"
 printf '%s\n' '{"prereqs":[]}' > "$factory/prereqs.json"
 env AGENT_HOME="$factory/home" ZF_CONFIG_ROOT="$factory/target" ZF_REPO_DIR="$factory/repo" \
   PATH="$factory/bin:$PATH" HOST_PREREQS_FILE="$factory/prereqs.json" PGTEST_URL='' NODE_HEALTH_JOURNALCTL=/bin/false \
-  python3 "$SCRIPT_DIR/mac-autopilot/node_health.py" --runtime "$factory/runtime" --audit "$factory/no-audit" \
+  python3 "$SCRIPT_DIR/mac-autopilot/health-live-fixture.py" node_health --runtime "$factory/runtime" --audit "$factory/no-audit" \
   --now 2026-10-19T12:00:00Z --json "$factory/health.json" >/dev/null
 check "health uses the host daily token budget" \
   "$(jq -r '.metrics[] | select(.id == "tokens.worker_per_day") | .healthy' "$factory/health.json")" 200
@@ -149,7 +221,7 @@ cp "$SCRIPT_DIR/model-policy.default.json" "$changing_repo/.zenoforge/model-poli
 versioned_result="$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$versioned_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
   bash -c 'source "$1/lib.sh"; printf "%s|%s|" "$(model_policy identity work)" "$(jq -r ".forbidden | index(\"host-only\") != null" "$AGENT_HOME/model-policy.json")"; if cmp -s "$AGENT_HOME/original.json" "$AGENT_HOME/model-policy.json"; then printf preserved; else printf changed; fi' _ "$SCRIPT_DIR")"
 missing_result="$(env -u MODEL_POLICY_DEFAULT -u MODEL_POLICY_FILE AGENT_HOME="$missing_home" ZF_REPO_DIR="$changing_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" \
-  bash -c 'source "$1/lib.sh"; initial="$(model_policy identity work)|$(model_policy identity production)"; if [[ -e "$AGENT_HOME/model-policy.json" ]]; then created=yes; else created=no; fi; jq '\'' .roles.work.effort = "low" | .roles.production.model = "gpt-6-next" '\'' "$MODEL_POLICY_DEFAULT" > "$AGENT_HOME/updated.json"; mv "$AGENT_HOME/updated.json" "$MODEL_POLICY_DEFAULT"; printf "%s|%s|%s|%s|" "$initial" "$(model_policy identity work)" "$(model_policy identity production)" "$created"; if [[ -e "$AGENT_HOME/model-policy.json" ]]; then printf yes; else printf no; fi' _ "$SCRIPT_DIR")"
+  bash -c 'source "$1/lib.sh"; initial="$(model_policy identity work)|$(model_policy identity production)"; if [[ -e "$AGENT_HOME/model-policy.json" ]]; then created=yes; else created=no; fi; jq '\'' .roles.work.effort = "low" | .roles.production.model = "gpt-6-next" '\'' "$MODEL_POLICY_DEFAULT" > "$AGENT_HOME/updated.json"; mv "$AGENT_HOME/updated.json" "$MODEL_POLICY_DEFAULT"; MODEL_POLICY_DEFAULT_JSON=""; printf "%s|%s|%s|%s|" "$initial" "$(model_policy identity work)" "$(model_policy identity production)" "$created"; if [[ -e "$AGENT_HOME/model-policy.json" ]]; then printf yes; else printf no; fi' _ "$SCRIPT_DIR")"
 printf 'F12 schema-2 overlay: %s\nF16 absent host overlay: %s\n' "$versioned_result" "$missing_result"
 check "schema-2 host overlay retains its model, restriction and bytes" "$versioned_result" 'codex:gpt-6-host:max|true|preserved'
 check "missing host overlay follows target updates without creating a host file" "$missing_result" 'codex:gpt-6-luna:max|codex:gpt-6-luna:high|codex:gpt-6-luna:low|codex:gpt-6-next:high|no|no'
@@ -490,11 +562,17 @@ else
   [[ "$lint_status" == 1 ]] || fail "could not scan engine paths for the lint (git grep rc=$lint_status): $forbidden_paths"
 fi
 checkout_engine_paths_added() {
-  local root="$1" base_ref="$2" base diff
-  base="$(git -C "$root" merge-base "$base_ref" HEAD)" || {
-    [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] || return 2
-    base="$base_ref"
-  }
+  local root="$1" base_ref="$2" base diff head_parents
+  head_parents="$(git -C "$root" show -s --format=%P HEAD)" || return 2
+  if [[ "$head_parents" == *' '* ]] \
+    && [[ "$(git -C "$root" rev-parse "$base_ref")" != "$(git -C "$root" rev-parse HEAD)" ]]; then
+    base="$(git -C "$root" rev-parse "${head_parents%% *}")" || return 2
+  else
+    base="$(git -C "$root" merge-base "$base_ref" HEAD)" || {
+      [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] || return 2
+      base="$base_ref"
+    }
+  fi
   diff="$(git -C "$root" diff --unified=0 "$base" HEAD -- engine ':!**/*.test.*')" || return 2
   grep -nE '^\+[^+].*(\$\{[A-Za-z_][A-Za-z_0-9]*[^}]*\}"?/engine/|\$[A-Za-z_][A-Za-z_0-9]*"?/engine/)' <<<"$diff"
 }
@@ -515,6 +593,31 @@ if fixture_path="$(checkout_engine_paths_added "$lint_fixture" HEAD^ 2>&1)"; the
 else
   lint_status=$?
   fail "checkout-path lint missed an alternate checkout root (rc=$lint_status)"
+fi
+merge_lint_fixture="$test_env_root/checkout-engine-merge-lint"
+git init -q -b main "$merge_lint_fixture"
+git -C "$merge_lint_fixture" config user.email test@example.com
+git -C "$merge_lint_fixture" config user.name Test
+mkdir -p "$merge_lint_fixture/engine"
+printf 'seed\n' > "$merge_lint_fixture/engine/seed.sh"
+git -C "$merge_lint_fixture" add engine/seed.sh
+git -C "$merge_lint_fixture" commit -q -m seed
+merge_lint_base="$(git -C "$merge_lint_fixture" rev-parse HEAD)"
+git -C "$merge_lint_fixture" switch -q -c base-update
+printf 'source "$ENGINE_ROOT/engine/base.sh"\n' > "$merge_lint_fixture/engine/base.sh"
+git -C "$merge_lint_fixture" add engine/base.sh
+git -C "$merge_lint_fixture" commit -q -m base-update
+git -C "$merge_lint_fixture" switch -q -c pull-request "$merge_lint_base"
+printf 'safe\n' > "$merge_lint_fixture/engine/pr.sh"
+git -C "$merge_lint_fixture" add engine/pr.sh
+git -C "$merge_lint_fixture" commit -q -m pull-request
+git -C "$merge_lint_fixture" switch -q base-update
+git -C "$merge_lint_fixture" merge -q --no-ff pull-request -m merged
+if merge_fixture_path="$(checkout_engine_paths_added "$merge_lint_fixture" "$merge_lint_base" 2>&1)"; then
+  fail "checkout-path lint attributed a base-only path to the pull request: $merge_fixture_path"
+else
+  lint_status=$?
+  [[ "$lint_status" == 1 ]] || fail "checkout-path lint could not inspect a merged fixture (rc=$lint_status): $merge_fixture_path"
 fi
 lint_base_ref=origin/main
 git -C "$repo_root" rev-parse --verify "$lint_base_ref" >/dev/null 2>&1 || lint_base_ref=HEAD

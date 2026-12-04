@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+tmp="$test_env_root/pin-build"
+cleanup_pin_build_test() {
+  chmod -R u+w -- "$tmp" 2>/dev/null || :
+  test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
+}
+trap cleanup_pin_build_test EXIT
+engine_repo="$tmp/engine-repo"
+snapshot="$tmp/snapshot"
+agent="$tmp/agent"
+old_engine="$agent/engine-versions/live/engine"
+mkdir -p "$engine_repo/engine" "$snapshot/build/pack/scripts/agent" \
+  "$snapshot/skills/code-review" "$snapshot/skills/web-advisor-provider" "$old_engine" \
+  "$agent"
+printf '{}\n' > "$snapshot/config.json"
+printf '# Layout\nZF_CI_RUNNER_PREFIX="deploy-ci"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
+: > "$snapshot/build/runtime-deploy-identities.tsv"
+printf 'skill\n' > "$snapshot/skills/code-review/SKILL.md"
+printf 'skill\n' > "$snapshot/skills/web-advisor-provider/SKILL.md"
+printf 'export {}\n' > "$snapshot/skills/web-advisor-provider/ask.cjs"
+cp "$here/engine-sync.sh" "$here/pin-build.sh" "$here/ci-target-config.mjs" "$here/pack-dir.mjs" "$engine_repo/engine/"
+chmod +x "$engine_repo/engine/engine-sync.sh" "$engine_repo/engine/pin-build.sh"
+git -C "$engine_repo" init -q --initial-branch=main
+git -C "$engine_repo" config user.name 'pin build fixture'
+git -C "$engine_repo" config user.email 'pin-build@example.invalid'
+git -C "$engine_repo" add engine
+git -C "$engine_repo" commit -qm initial
+engine_sha=$(git -C "$engine_repo" rev-parse HEAD)
+printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha" > "$snapshot/build.json"
+printf 'zenoforge_sha=%s\n' "$engine_sha" > "$agent/engine-versions/live/BUILD-INFO"
+ln -s engine-versions/live/engine "$agent/engine-live"
+mkdir -p "$tmp/eval-runtime"
+printf '{"engine":{"eval_on_pin":{"enabled":false}}}\n' > "$tmp/eval-runtime/config.json"
+export MAC_AUTOPILOT_RUNTIME_DIR="$tmp/eval-runtime"
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
+if output=$(env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
+  AGENT_HOME="$agent" \
+  ZF_BUILD_ENGINE="$engine_sha" \
+  ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$engine_repo" \
+  ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" 2>&1); then
+  echo 'FAIL: converge flipped to an engine missing CI_SUITES_LANE' >&2
+  exit 1
+fi
+grep -Fq 'CI_SUITES_LANE' <<<"$output" || { echo 'FAIL: missing target value was not logged' >&2; exit 1; }
+[[ "$(readlink -e "$agent/engine-live")" == "$old_engine" ]] || { echo 'FAIL: missing target value did not hold the engine flip' >&2; exit 1; }
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_SUITES_LANE=unit-suites\n' > "$agent/engine.env"
+if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
+  AGENT_HOME="$agent" \
+  ZF_BUILD_ENGINE="$engine_sha" \
+  ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$engine_repo" \
+  ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/converge.out" 2>&1; then
+  cat "$tmp/converge.out" >&2
+  echo 'FAIL: converge did not read target values from the unit environment file' >&2
+  exit 1
+fi
+[[ "$(readlink -e "$agent/engine-live")" != "$old_engine" ]] || { echo 'FAIL: unit values did not allow the engine flip' >&2; exit 1; }
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
+printf '# Layout\nZF_CI_RUNNER_PREFIX="deploy-ci"\nZF_CI_SUITES_LANE="deploy-suites"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
+printf 'revision two\n' > "$engine_repo/engine/revision"
+git -C "$engine_repo" add engine/revision
+git -C "$engine_repo" commit -qm 'fixture revision two'
+engine_sha=$(git -C "$engine_repo" rev-parse HEAD)
+printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha" > "$snapshot/build.json"
+if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
+  AGENT_HOME="$agent" \
+  ZF_BUILD_ENGINE="$engine_sha" \
+  ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$engine_repo" \
+  ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/deploy-env-converge.out" 2>&1; then
+  cat "$tmp/deploy-env-converge.out" >&2
+  echo 'FAIL: converge did not read a required target value from the candidate deploy environment' >&2
+  exit 1
+fi
+candidate_version=$(dirname -- "$(readlink -e "$agent/engine-live")")
+grep -Fqx "zenoforge_sha=$engine_sha" "$candidate_version/BUILD-INFO" || { echo 'FAIL: candidate deploy environment did not allow the engine flip' >&2; exit 1; }
+
+release_repo="$tmp/release-repo"
+release_root="$tmp/engine-releases"
+release_artifact=''
+mkdir -p "$release_repo/engine/publish-preflight" \
+  "$release_repo/.agents/skills/implement" "$release_repo/.agents/skills/code-review" \
+  "$release_repo/.agents/skills/tdd" "$release_repo/build/pack/scripts/agent" "$release_repo/.zenoforge"
+cp "$here/pin-build.sh" "$release_repo/engine/pin-build.sh"
+cp "$here/publish-preflight/run.sh" "$release_repo/engine/publish-preflight/run.sh"
+cp "$here/publish-preflight/gates.tsv" "$release_repo/engine/publish-preflight/gates.tsv"
+cp "$here/publish-preflight/pin-gates.tsv" "$release_repo/engine/publish-preflight/pin-gates.tsv"
+printf 'true\n' > "$release_repo/engine/release-input.sh"
+printf 'skill\n' > "$release_repo/.agents/skills/implement/SKILL.md"
+printf 'skill\n' > "$release_repo/.agents/skills/code-review/SKILL.md"
+printf 'skill\n' > "$release_repo/.agents/skills/tdd/SKILL.md"
+printf '{"hook":"product-build"}\n' > "$release_repo/.zenoforge/build.json"
+printf 'product pack\n' > "$release_repo/build/pack/scripts/agent/product.sh"
+git -C "$release_repo" init -q --initial-branch=main
+git -C "$release_repo" config user.name 'release artifact fixture'
+git -C "$release_repo" config user.email 'release-artifact@example.invalid'
+git -C "$release_repo" add -A
+git -C "$release_repo" commit -qm 'engine release fixture'
+release_sha=$(git -C "$release_repo" rev-parse HEAD)
+release_artifact="$release_root/$release_sha"
+artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "$release_sha" --out "$release_root" 2>&1) \
+  || { printf 'FAIL: artifact build refused: %s\n' "$artifact_build_output" >&2; exit 1; }
+grep -Fq "SHA=$release_sha" <<<"$artifact_build_output" \
+  || { printf 'FAIL: artifact build did not report its full SHA: %s\n' "$artifact_build_output" >&2; exit 1; }
+grep -Fqx "engine_sha=$release_sha" "$release_artifact/BUILD-INFO" \
+  || { echo 'FAIL: release artifact omitted its full engine SHA' >&2; exit 1; }
+grep -Fqx "zenoforge_sha=$release_sha" "$release_artifact/BUILD-INFO" \
+  || { echo 'FAIL: release artifact omitted its Zenoforge SHA' >&2; exit 1; }
+[[ -f "$release_artifact/engine/release-input.sh" && -f "$release_artifact/.agents/skills/implement/SKILL.md" ]] \
+  || { echo 'FAIL: release artifact omitted engine code or bundled skills' >&2; exit 1; }
+[[ ! -e "$release_artifact/build" && ! -e "$release_artifact/.zenoforge" ]] \
+  || { echo 'FAIL: release artifact contains product build input' >&2; exit 1; }
+[[ ! -w "$release_artifact/engine/release-input.sh" ]] \
+  || { echo 'FAIL: release artifact is writable after build' >&2; exit 1; }
+check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check "$release_artifact" 2>&1) \
+  || { printf 'FAIL: targetless artifact check refused: %s\n' "$check_output" >&2; exit 1; }
+grep -Fq "SHA=$release_sha" <<<"$check_output" \
+  || { printf 'FAIL: artifact check omitted its full SHA: %s\n' "$check_output" >&2; exit 1; }
+preflight_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-preflight "$release_artifact" 2>&1) \
+  || { printf 'FAIL: targetless artifact preflight refused: %s\n' "$preflight_output" >&2; exit 1; }
+grep -Fq "OK SHA=$release_sha" <<<"$preflight_output" \
+  || { printf 'FAIL: artifact preflight omitted its full SHA: %s\n' "$preflight_output" >&2; exit 1; }
+chmod u+w "$release_artifact/engine/release-input.sh"
+printf 'changed\n' >> "$release_artifact/engine/release-input.sh"
+chmod a-w "$release_artifact/engine/release-input.sh"
+if check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check "$release_artifact" 2>&1); then
+  echo 'FAIL: artifact check accepted changed engine content' >&2
+  exit 1
+fi
+grep -Fq "SHA=$release_sha" <<<"$check_output" && grep -Fq 'engine tree does not match BUILD-INFO' <<<"$check_output" \
+  || { printf 'FAIL: tampered artifact refusal lacked its SHA or reason: %s\n' "$check_output" >&2; exit 1; }
+metadata_repo="$tmp/metadata-repo"
+mkdir -p "$metadata_repo"
+cp -a "$release_artifact/engine/." "$metadata_repo/"
+chmod u+w -- "$metadata_repo"
+git -C "$metadata_repo" init -q --initial-branch=main
+git -C "$metadata_repo" add -A -f
+metadata_engine_tree=$(git -C "$metadata_repo" write-tree)
+awk -F= -v tree="$metadata_engine_tree" '$1 == "engine_tree" { print "engine_tree=" tree; next } { print }' \
+  "$release_artifact/BUILD-INFO" > "$tmp/BUILD-INFO"
+chmod u+w "$release_artifact/BUILD-INFO"
+cat "$tmp/BUILD-INFO" > "$release_artifact/BUILD-INFO"
+chmod a-w "$release_artifact/BUILD-INFO"
+if check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check "$release_artifact" 2>&1); then
+  echo 'FAIL: artifact check accepted matching modified content and tree metadata under the old SHA' >&2
+  exit 1
+fi
+grep -Fq "SHA=$release_sha" <<<"$check_output" && grep -Fq 'source binding does not match the selected SHA' <<<"$check_output" \
+  || { printf 'FAIL: source-binding refusal lacked its SHA or reason: %s\n' "$check_output" >&2; exit 1; }
+if artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "${release_sha:0:12}" --out "$release_root" 2>&1); then
+  echo 'FAIL: artifact build accepted a short SHA' >&2
+  exit 1
+fi
+grep -Fq "SHA=${release_sha:0:12}" <<<"$artifact_build_output" && grep -Fq 'full engine SHA' <<<"$artifact_build_output" \
+  || { printf 'FAIL: short SHA refusal lacked its value or reason: %s\n' "$artifact_build_output" >&2; exit 1; }
+git -C "$release_repo" rm engine/publish-preflight/pin-gates.tsv
+git -C "$release_repo" commit -qm 'engine release fixture without pin policy'
+missing_policy_sha=$(git -C "$release_repo" rev-parse HEAD)
+if artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "$missing_policy_sha" --out "$release_root" 2>&1); then
+  echo 'FAIL: artifact build accepted a missing engine-owned pin policy' >&2
+  exit 1
+fi
+grep -Fq "SHA=$missing_policy_sha" <<<"$artifact_build_output" \
+  && grep -Fq 'engine build or pin policy input is missing' <<<"$artifact_build_output" \
+  || { printf 'FAIL: missing policy refusal lacked its SHA or reason: %s\n' "$artifact_build_output" >&2; exit 1; }
+echo 'pin-build.test.sh: targetless full-SHA engine artifact build, check and preflight; product inputs excluded; bad SHA, missing policy and tampering refused PASS'

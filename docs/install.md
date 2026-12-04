@@ -148,7 +148,7 @@ These are the keys the admission check reads (`configuration()` in `engine/execu
 
 Bad values make the admission check defer. They do not fall back to defaults.
 
-The unit-loop class estimates live in `$AGENT_HOME/checkout/.scratch-supervisor/autopi/config.json` under `engine.mem_admission`. Defaults are `calibrate: false` and `estimates_mb.implement`, `.repair`, `.review`, and `.advisor` at 1024 MiB each. Set `engine.mem_admission.calibrate` to `true` to use the class p90 from `locks/execution-memory-peaks.jsonl` when samples exist; the estimate has a 512 MiB floor. The file keeps the latest 200 valid worker peaks. Missing class samples use that class's configured estimate.
+The unit-loop class estimates live in `$AGENT_HOME/checkout/.scratch-supervisor/autopi/config.json` under `engine.mem_admission`. Defaults are `calibrate: false` and `estimates_mb.implement`, `.repair`, `.review`, and `.advisor` at 1024 MiB each. Set `engine.mem_admission.calibrate` to `true` to use the class p90 from `locks/execution-memory-peaks.jsonl` when samples exist; the estimate has a 512 MiB floor. The file keeps the latest 200 valid worker peaks independently for implement, repair, review and advisor, with at most 800 rows total. Missing class samples use that class's configured estimate.
 
 ## 6. Environment variables
 

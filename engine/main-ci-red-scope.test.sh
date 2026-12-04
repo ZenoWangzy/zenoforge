@@ -5,7 +5,7 @@ test_root="$ZF_AGENT_TEST_ROOT"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 source "$SCRIPT_DIR/lib.sh"
-trap 'rm -rf -- "$test_root"' EXIT
+trap 'rm -rf -- "$test_env_root"' EXIT
 candidate_file="$test_root/main-red-candidates.json"
 printf '[]\n' > "$candidate_file"
 
@@ -166,6 +166,45 @@ assert_eq 'replay never claims actual saved ticket-hours' UNKNOWN \
   "$(jq -r '.actual_saved_ticket_hours' <<< "$replay")"
 assert_eq 'replay emits candidate exposure durations' true \
   "$(jq -r '.candidate_exposure_seconds | type == "object" and (.allowed | type == "number") and (.unknown | type == "number")' <<< "$replay")"
+
+retention_now="$(date +%s)"
+episode_file="$(main_ci_red_episode_file)"
+jq -cn --argjson now "$retention_now" '
+  [
+    {event:"open",episode_id:"old-completed",opened_at:($now - 864000),recorded_at:($now - 864000),failed_run_ids:[999991],failed_signatures:["red"],blocked_paths:["packages/red"],blocked_epics:[],scope_known:true,full_block:true,candidate_snapshot:{status:"complete",candidates:[{issue_id:991305,surface:["packages/red"],scope_known:true}]}},
+    {event:"lift",episode_id:"old-completed",lifted_at:($now - 777600),failed_run_ids:[999991],failed_signatures:["red"]},
+    {event:"open",episode_id:"old-open",opened_at:($now - 864000),recorded_at:($now - 864000),failed_run_ids:[999992],failed_signatures:["red"],blocked_paths:["packages/red"],blocked_epics:[],scope_known:true,full_block:true,candidate_snapshot:{status:"complete",candidates:[{issue_id:991306,surface:["packages/red"],scope_known:true}]}},
+    {event:"open",episode_id:"recent-completed",opened_at:($now - 172800),recorded_at:($now - 172800),failed_run_ids:[999993],failed_signatures:["red"],blocked_paths:["packages/red"],blocked_epics:[],scope_known:true,full_block:true,candidate_snapshot:{status:"complete",candidates:[{issue_id:991307,surface:["packages/red"],scope_known:true}]}},
+    {event:"lift",episode_id:"recent-completed",lifted_at:($now - 86400),failed_run_ids:[999993],failed_signatures:["red"]}
+  ][]
+' > "$episode_file"
+jq -n --argjson now "$retention_now" \
+  '{signature:"env:main-ci-red",episode_id:"old-open",since:($now - 864000),main_run_ids:[999992]}' \
+  > "$(quarantine_file implement)"
+before_retention_replay="$(AGENT_HOME="$AGENT_HOME" node "$SCRIPT_DIR/main-ci-red-replay.mjs")"
+main_ci_red_episode_prune
+after_retention_replay="$(AGENT_HOME="$AGENT_HOME" node "$SCRIPT_DIR/main-ci-red-replay.mjs")"
+assert_eq 'retention removes old completed episode evidence' false \
+  "$(jq -s 'any(.[]; .episode_id == "old-completed")' "$episode_file")"
+assert_eq 'retention keeps old open episode evidence' true \
+  "$(jq -s 'any(.[]; .episode_id == "old-open")' "$episode_file")"
+assert_eq 'retention keeps recent completed episode evidence' true \
+  "$(jq -s 'any(.[]; .episode_id == "recent-completed")' "$episode_file")"
+assert_eq 'retention leaves seven-day replay totals unchanged' \
+  "$(jq -sc 'sort_by(.episode_id) | map({episode_id,quarantine_seconds_in_window,allowed,blocked,unknown,candidate_exposure_seconds})' <<< "$before_retention_replay")" \
+  "$(jq -sc 'sort_by(.episode_id) | map({episode_id,quarantine_seconds_in_window,allowed,blocked,unknown,candidate_exposure_seconds})' <<< "$after_retention_replay")"
+jq -cn --argjson now "$retention_now" '
+  [
+    {event:"open",episode_id:"expired-malformed-ledger",opened_at:($now - 864000)},
+    {event:"lift",episode_id:"expired-malformed-ledger",lifted_at:($now - 777600)}
+  ][]
+' > "$episode_file"
+printf '{malformed-event\n' >> "$episode_file"
+main_ci_red_episode_prune
+expired_episode_retained=false
+if grep -Fq '"episode_id":"expired-malformed-ledger"' "$episode_file"; then expired_episode_retained=true; fi
+assert_eq 'malformed evidence does not prevent expired episode pruning' false "$expired_episode_retained"
+assert_eq 'retention preserves malformed evidence' '{malformed-event' "$(tail -n 1 "$episode_file")"
 
 # An open event without retained lift time stays UNKNOWN after the active file is gone.
 fresh_quarantine

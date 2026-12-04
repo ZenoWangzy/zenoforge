@@ -8,17 +8,30 @@ model_not_found_cache_has() { # model → true only while the shared worker-cach
   done < "$cache"
   return 1
 }
-model_not_found_cache_record() { # append model<TAB>expiry once per 24h outage window
-  local model="$1" cache lock_fd now
+model_not_found_cache_record() (
+  local model="$1" cache lock lock_fd now temp input=/dev/null
   [[ "$model" =~ ^[A-Za-z0-9._-]+$ ]] || return 0
-  cache="$(model_not_found_cache_file)"; mkdir -p "${cache%/*}" || return 1
-  exec {lock_fd}>"$cache.lock" || return 1
-  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
-  if model_not_found_cache_has "$model"; then flock -u "$lock_fd"; exec {lock_fd}>&-; return 0; fi
-  now="$(date +%s)" || { flock -u "$lock_fd"; exec {lock_fd}>&-; return 1; }
-  printf '%s\t%s\n' "$model" "$((now + 86400))" >> "$cache"
-  flock -u "$lock_fd"; exec {lock_fd}>&-
-}
+  cache="$(model_not_found_cache_file)"
+  lock="${cache%/*}/../tmp/${cache##*/}"
+  lock="${lock%.cache}-cache.lock"
+  mkdir -p -- "${cache%/*}" "${lock%/*}" || return 1
+  exec {lock_fd}>"$lock" || return 1
+  flock -x "$lock_fd" || return 1
+  now="$(date +%s)" || return 1
+  temp="$(mktemp "$cache.XXXXXX")" || return 1
+  trap '[[ ! -e "$temp" ]] || rm -- "$temp"' EXIT
+  [[ ! -f "$cache" ]] || input="$cache"
+  awk -F '\t' -v now="$now" -v model="$model" '
+    NF == 2 && $1 ~ /^[A-Za-z0-9._-]+$/ && $2 ~ /^[0-9]+$/ && $2 > now {
+      if ($2 > expires[$1]) expires[$1] = $2
+    }
+    END {
+      if (!(model in expires)) expires[model] = now + 86400
+      for (cached in expires) printf "%s\t%s\n", cached, expires[cached]
+    }
+  ' "$input" > "$temp" || return 1
+  mv -- "$temp" "$cache"
+)
 model_not_found_fallback_tuple() { # current policy work identity -> fallback model<TAB>effort
   local identity provider model effort
   identity="$(model_policy identity work 2>/dev/null)" || return 1

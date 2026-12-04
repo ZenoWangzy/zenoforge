@@ -11,7 +11,7 @@ Ticket state lives in GitHub labels and comments. The engine also keeps a per-is
 | Loop | Entry point | Cadence | Owns |
 |---|---|---|---|
 | Issue loop | `engine/run-tick.sh` runs `engine/issue-pipeline.sh` | every 5 min (`engine/systemd/zenoforge-agent.timer`) | issue labels and stage changes: triage, advisor, recut, holds, release batches, main-red recovery |
-| Unit loop | `engine/mac-autopilot/loop.sh` runs `scheduler.sh` | every 120 s, with a refill pass every 30 s | work units (implement, review, self-fix, land, and others), the serial merge queue, dashboard and health data |
+| Unit loop | `engine/mac-autopilot/loop.sh` runs `scheduler.sh` | every 120 s, with a refill pass every 30 s | work units (implement, review, self-fix, land, and others), the bounded merge queue, dashboard and health data |
 
 About 50 of the 230 non-test files under `engine/` and `tools/` contain Chinese text (comments, strings, prompts and state files), so expect to read some of it.
 
@@ -21,7 +21,9 @@ About 50 of the 230 non-test files under `engine/` and `tools/` contain Chinese 
 
 Factory-operation settings use `zf_factory_config_file <relative path>`, which checks `$AGENT_HOME` first and the engine default second. Target `.zenoforge/` values cannot change factory operations; hand priority, scheduling policy, and ROI prices follow this lookup.
 Changing a factory setting needs no target-repo commit; the host/engine value wins per key.
-Factory-operation model restrictions are combined.
+Factory-operation model restrictions are combined. The target's `model-policy.default.json` is overlaid onto the pinned engine schema in memory when its version or structure trails it. If stale role values fail current validation, the engine keeps the target work role and uses current engine roles before resolving the host live policy.
+
+Factory identity uses the host-owned `$AGENT_HOME/factories.json` registry. `ZF_FACTORY_NAME` selects a version-1 record binding the target repository, Zenoforge GitHub issue repository, engine selector, factory state root and control record. Runtime, live-engine, worker scratch, cache and remote placement state use that identity; mismatched target or engine selection refuses before mutation. Without a registry, the legacy single-factory paths remain in use.
 
 ## 1. The two loops
 
@@ -244,17 +246,17 @@ With the shipped `model-policy.default.json`, `work` uses Codex (`gpt-6-luna`) a
 
 ## 6. Merging
 
-**Product PRs.** The unit loop merges, in a serial queue (`scheduler.sh`, section 3). The command is `gh pr merge <pr> --squash --match-head-commit <approved-sha>` (`scheduler.sh`, merge queue section 3). GitHub refuses the merge if the head moved after the review that approved it. After the merge, the scheduler runs the suites against the exact merged SHA on main.
+**Product PRs.** The unit loop runs a bounded merge queue (`scheduler.sh`, section 3), defaulting to one worker. It can overlap ready PRs with disjoint changed paths up to the configured lane limit; unknown paths and intersecting paths are serialized. Each merge uses `gh pr merge <pr> --squash --match-head-commit <approved-sha>`, so GitHub refuses it if the head moved after the review that approved it. After the merge, the scheduler runs the suites against the exact merged SHA on main.
 
 **Required checks.** Each PR workflow should end with one always-concluding aggregate job. `engine/ci/pr-required-aggregate.mjs` computes the verdict. A conditional gate can be skipped only when the `--expected` ownership clause says it should not run. Any other skip, failure, or missing result is red. Exit codes: 0 green, 1 red, 2 bad arguments. The scheduler reads the names that must pass from `engine/mac-autopilot/required-pr-checks.json` and refuses any PR that lacks a real pass on each one (`required_checks_without_pass`).
 
-**Red main.** The issue loop has a `main-red-bisect` step. Each tick runs one bounded step of recovery: a flaky rerun, then culprit attribution, then a revert PR named `agent/revert-main-<issue>-<sha12>`, then a reopened ticket. A flaky rerun cancelled by a newer push has no verdict: the sweep re-requests it once (`MAIN_RED_PROBE_DISPATCH_ATTEMPTS`), then closes the session `unattributed`. The culprit search is `main_ci_find_first_failing_pipeline_candidate` in `engine/night/main-ci-recovery.sh`. Despite the step name, it does not binary-search. It walks the candidate commits in order, and blames the first commit where the suite is green on its parent and red on itself. The search has a 240-second ceiling. An optional judge (`engine/ts-judge.mjs`) can replace the culprit only when it reports `adopted`. A red at or after a landed revert is never attributed again: the session closes `unattributed` with one `reason=red-after-revert` event and no second revert. A landed revert with no completed `success` or `failure` run on it or a later main commit within `MAIN_RED_REVERT_VERIFY_SECONDS` (default 7200) of the revert commit's own time sends one `status=revert-unverified` event, and the merge lane stays held until a later green Postsubmit. The check reads the newest 50 completed runs per workflow, so a revert older than the oldest run in that read is skipped, not flagged.
+**Red main.** The issue loop has a `main-red-bisect` step. Each tick runs one bounded step of recovery: a flaky rerun, then culprit attribution, then a revert PR named `agent/revert-main-<issue>-<sha12>`, then a reopened ticket. A flaky rerun cancelled by a newer push has no verdict: the sweep re-requests it once (`MAIN_RED_PROBE_DISPATCH_ATTEMPTS`), then closes the session `unattributed`. The culprit search is `main_ci_find_first_failing_pipeline_candidate` in `engine/night/main-ci-recovery.sh`. Despite the step name, it does not binary-search. It walks the candidate commits in order, and blames the first commit where the suite is green on its parent and red on itself. The search has a 240-second ceiling. An optional judge (`engine/ts-judge.mjs`) can replace the culprit only when it reports `adopted`. A red at or after a landed revert is never attributed again: the session closes `unattributed` with one `reason=red-after-revert` event and no second revert. A landed revert with no completed `success` or `failure` run on it or a later main commit within `MAIN_RED_REVERT_VERIFY_SECONDS` (default 7200) of the revert commit's own time sends one `status=revert-unverified` event, and the merge lane stays held until a later green Postsubmit. The check reads the newest 50 completed runs per workflow and looks up workflow history for the exact revert SHA when that page has rolled past it; unavailable lookups defer the verdict.
 
 **Eval regression.** Evals never gate a merge. The first failing report only schedules one rerun of the same SHA under a fresh label (`.eval_gate.confirm`, as red main reruns once before blaming a commit); a provider timeout or LLM variance that fails a case does not revert anything. When the confirming report still shows a pass-to-fail regression, `harvest_prompt_eval` (`engine/mac-autopilot/scheduler.d/evals-arbiter.sh`) opens a revert PR through the same helper, `open_deploy_revert_pr` with kind `eval`, on branch `agent/revert-eval-<issue>-<sha12>`, and still escalates the evidence to the supervisor. The eval tree carries every earlier change on main, so the revert is opened only when every regressed stage is one the unit's own diff affects (`.eval_gate.stages`) and no earlier delivered change (ancestor of the culprit) has an eval that is not yet `passed` on those stages (`eval_regression_attributable`); otherwise only the escalation happens. A change is reverted at most once: the unit remembers its revert PR, and a revert commit already on main (or a culprit that is itself a revert) stops a second one. Changes to mapped prompts, skills and root instructions are evaluated like the other prompt inputs. If the change is not yet delivered or the revert cannot be built, only the escalation happens.
 
 `engine/sweep-merges.sh` merges the revert PR once its checks are green, through the same head-pinned merge. A failed production release is attributed by `engine/deploy-culprit.sh` to the one merged change that touched the failed migration or image. Its revert branch is `agent/revert-deploy-<issue>-<sha12>`.
 
-**Direct-main lane.** Changes that do not need a PR review go through `engine/mac-autopilot/land-pr.sh`. It squashes the approved PR into one `[skip ci]` commit and lands it with `engine/land-direct-main.sh`. Before it lands, it asks the target repository's `scripts/branch-delivery-policy.mjs` to classify the change. That file is not part of this engine, and the bootstrap refuses to land without it. `engine/land-queue.sh` stores each landing request with its head SHA, and refuses to land if the branch no longer points at that SHA.
+**Target writes.** Every factory change uses a topic branch, PR CI, and the target merge queue. The scheduler migrates legacy direct-main units to PR delivery; `engine/mac-autopilot/land-pr.sh` refuses direct landing, and `engine/land-direct-main.sh` retains preflight reconciliation without writing to target main.
 
 ## 7. Hotfix lane
 
@@ -273,6 +275,8 @@ A change enters the hotfix lane when the issue has the `hotfix` label, or the br
 
 ## 8. Health, dashboard, and cost
 
+DORA metrics refresh hourly from the dashboard cadence and appear per configured repository for the last hour and 14 days. Scheduler config uses dora_metrics.targets, keyed by owner/repo; each entry has a release_workflow and standards. Standard keys are deployment_frequency, change_lead_time_p50_hours, change_lead_time_p90_hours, change_failure_rate_pct, recovery_time_p50_hours, and recovery_time_p90_hours. Each standard has healthy, unhealthy, and a measured basis of at least 20 characters. Deployment frequency is a minimum; the other standards are maximums. Missing or invalid standards do not alert. The collector caches run logs and comparisons between hourly refreshes, and writes over-standard events to head-watch.alerts.
+
 - **Node health.** `engine/mac-autopilot/node_health.py` scores each node of the flow (intake, implement, review, PR CI, merge, main Postsubmit, release, production, close, plus the scheduler tick, workers, and supervisor). Delivery health reads the live commit from production's deployment record (`release_age.production_deploy`; `$AGENT_HOME/state/live-sha.json` when that read fails) and counts first-parent `origin/main` commits after that SHA whose paths are product paths under the merge lane's `NONPRODUCT_PATHS_RE`; with no readable record the row is unhealthy NO-DATA. Each node is healthy, unhealthy, or WARN in between. Standards are in `engine/mac-autopilot/NODE-HEALTH.md` and measured overrides live in `health-standards.json`, resolved through `zf_config_file`. Every override includes its bounds and measured basis. `--alert` writes unhealthy nodes to the alerts file. `--file-issues` can open or comment on GitHub issues, and runs only when you pass the flag.
 - **Bell.** `bell.sh` runs every 120 seconds and includes a stale-dashboard check.
 - **Dashboard.** `gen_dashboard.py` writes the dashboard data. `dashboard.html` is a static page in the runtime directory.
@@ -289,7 +293,7 @@ Lessons are stored in the target repository, under `lessons/`, and not in this e
 - `engine/lesson-lints.mjs` adds landing-time checks for lessons that have recurred at least twice and have a structural prevention anchor.
 - `engine/lesson-recurrence-ranking.mjs` ranks lessons by recurrence.
 - `engine/lesson-fragments.sh` tracks lesson fragments and their guard registration.
-- `engine/retro/retro.py` retains source events and parent lesson IDs for every admitted candidate. An automated-check matcher must match its cited event and stay silent across ten successful recorded sessions. Admission also runs the default eval case set with candidate-specific baseline and candidate labels, adding only the candidate lesson fragment to the candidate prompts; mismatched labels, unpaired cases, regressions and unmeasurable candidates stay observations. Lesson folding rejects missing admission evidence. `engine/bin/luna` records the live engine version for each run. `engine/retro/retro-verify.py` compares the admitted matcher's candidates from equal ten-session windows around admission across engine versions, withdraws it when the positive after-window count is at least the before-window count, and records the event. A withdrawn lesson remains withdrawn across later checkouts. Retraction tickets name transitive descendants.
+- `engine/retro/retro.py` retains source events and parent lesson IDs for every admitted candidate. An automated-check matcher must match its cited event and stay silent across ten successful recorded sessions. Admission also runs the default eval case set with candidate-specific baseline and candidate labels, adding only the candidate lesson fragment to the candidate prompts; mismatched labels, unpaired cases, regressions and unmeasurable candidates stay observations. Lesson folding rejects missing admission evidence. `engine/bin/luna` records the live engine version for each run. `engine/retro/retro-verify.py` compares the admitted matcher's candidates from equal ten-session windows around admission across engine versions, and judges merged changes in windows selected by each session's effective engine exposure or the first live pin time. It records the target and NODE-HEALTH guard metrics, returns `IMPROVED`, `REGRESSED` or `INCONCLUSIVE` for short windows or warning-band guards, withdraws lessons when the positive after-window count is at least the before-window count, and records the event. A withdrawn lesson remains withdrawn across later checkouts. Retraction tickets name transitive descendants.
 - Landing checks cap root `CLAUDE.md`, `AGENTS.md` and `AGENTS.override.md` at 8192 bytes total. Engine pin evaluation uses paired evals for mapped instructions, prompts and named target skills before switching the live version; a changed input that the existing cases do not consume stays an observation. Target prompts and skills resolve to their accepted product copy until that revision passes, and missing `BUILD-INFO` keeps target overrides inactive. Codex and Claude sessions use accepted root instructions while target instructions are unaccepted; paired evals receive the candidate instruction files.
 
 `engine/state/mechanism-registry.json` also exists. This page does not cover it.
@@ -327,7 +331,22 @@ Workers run with broad permissions by default. Codex runs in `danger-full-access
   files resolve from that path under the target's config root.
 - The `mechanism-registry.json` and `rule-files.json` seeds.
 
-A target may configure `.zenoforge/build.json` with `hook` (a path relative to
-its checkout) and `engine` (the pinned engine revision). `engine/engine-sync.sh`
-executes that hook with its build, check, or converge arguments and exports the
-pin as `ZF_BUILD_ENGINE`.
+## 13. Engine release artifacts
+
+An engine release artifact is keyed by its selected full SHA. `pin-build.sh --artifact-build <engine-repository> <full-engine-sha> --out <artifact-root>`
+archives only `engine/` and `.agents/skills/` from that commit and records the
+full SHA and both included tree hashes in `BUILD-INFO`, with commit and root
+tree objects that bind those hashes back to the selected SHA. The artifact is
+read-only. `--artifact-check` verifies the SHA, tree hashes, required inputs,
+and allowed paths. `--artifact-preflight` runs the artifact's own
+`publish-preflight/run.sh` and `pin-gates.tsv`; only supported engine-owned
+gates run, and unsupported target-specific gates refuse with the selected SHA
+and reason. These commands do not read target config, overrides, product build
+or pack content, or intended-change lists. Product factories own their target
+build hooks and integration checks; those checks do not decide whether an
+engine artifact exists or is live.
+
+Separately, a target may configure `.zenoforge/build.json` with `hook` (a path
+relative to its checkout) and `engine` (the pinned engine revision).
+`engine/engine-sync.sh` executes that hook with its build, check, or converge
+arguments and exports the pin as `ZF_BUILD_ENGINE`.
