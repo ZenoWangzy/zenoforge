@@ -11,7 +11,6 @@ cat > "$tmp/bin/gh" <<'GH'
 [[ "$1 $2" == 'pr list' ]] || exit 1
 [[ ${PR_FAIL:-0} != 1 ]] || exit 1
 [[ ! -f $PR_FIXTURE ]] || cat "$PR_FIXTURE"
-[[ -f $PR_FIXTURE ]] || printf '[]\n'
 GH
 chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"
