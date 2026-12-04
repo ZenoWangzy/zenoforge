@@ -7,7 +7,6 @@
 #   ready-for-agent -> implement -> merge (owned by the autopilot scheduler,
 #     not by this script)
 #   merged PR -> release -> production + acceptance checklist on the issue
-#   pipeline-system labels -> lightweight classification -> direct-main
 #     implement -> close once the commit is live in this checkout
 #
 # AGENT_PIPELINE=implement and release behave as triage; the release slice runs
@@ -306,8 +305,8 @@ if ! codex_dispatch_preflight issue-pipeline; then
   [ "${EVENT_REFILL:-0}" = 0 ] || exit 1
   exit 0
 fi
-coord_reap_expired || echo "issue-pipeline: claim expiry sweep incomplete; dispatch remains fail-closed" >&2
-coord_reconcile_systemd_workers || echo "issue-pipeline: worker claim reconciliation incomplete; dispatch remains fail-closed" >&2
+coord_reap_expired || echo "issue-pipeline: factory=$ZF_FACTORY_NAME claim expiry sweep incomplete; dispatch remains fail-closed" >&2
+coord_reconcile_systemd_workers || echo "issue-pipeline: factory=$ZF_FACTORY_NAME worker claim reconciliation incomplete; dispatch remains fail-closed" >&2
 NIGHT="${ZF_NIGHT_DIR:-$AGENT_HOME/night}"
 INFRA="$ZF_INFRA_REPO"
 PIPELINE_ROADMAP_TICK_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -604,7 +603,7 @@ implement_runs_since_last_hold_lift() {
   run_lines="$(find "$LOG_DIR" "${find_args[@]}" -printf '%T@ %f\n' 2>/dev/null | sort -n)" || return 1
   [ -n "$run_lines" ] || return 0
   lifted_at="$(gh api "repos/$REPO/issues/$n/timeline" --paginate \
-    --jq '.[] | select(.event=="unlabeled" and (.label.name=="on-hold" or .label.name=="concluded")) | .created_at' 2>/dev/null)" || return 1
+    --jq '.[] | select(.event=="unlabeled" and (.label.name=="on-hold" or .label.name=="concluded" or .label.name=="released")) | .created_at' 2>/dev/null)" || return 1
   lifted_at="$(sort <<< "$lifted_at" | tail -n1)"
   if [ -n "$lifted_at" ]; then
     run_lines="$(find "$LOG_DIR" "${find_args[@]}" -newermt "$lifted_at" \
@@ -1312,8 +1311,7 @@ maintenance_record_deferred_step() { # section tick; emit one bell signature at 
     stamp="$(date -u +%FT%TZ)"
     runtime_dir="${MAC_AUTOPILOT_RUNTIME_DIR:-${REPO_DIR:+$REPO_DIR/.scratch-supervisor/autopi}}"
     if [[ -n "$runtime_dir" && -d "$runtime_dir" ]]; then
-      if printf '[%s] issue-pipeline: maintenance deferred streak section=%s consecutive=%s tick=%s\n' \
-        "$stamp" "$section" "$count" "$tick" >> "$runtime_dir/scheduler.log" 2>/dev/null; then
+      if scheduler_log_append "$runtime_dir/scheduler.log" "[$stamp] issue-pipeline: maintenance deferred streak section=$section consecutive=$count tick=$tick" 2>/dev/null; then
         signature_written=1
       fi
     fi
@@ -1327,7 +1325,7 @@ maintenance_record_deferred_step() { # section tick; emit one bell signature at 
 maintenance_scheduler_log() { # one line for node health; a tick without the runtime dir has no health to feed
   local runtime_dir="${MAC_AUTOPILOT_RUNTIME_DIR:-${REPO_DIR:+$REPO_DIR/.scratch-supervisor/autopi}}"
   [[ -n "$runtime_dir" && -d "$runtime_dir" ]] || return 0
-  printf '[%s] issue-pipeline: %s\n' "$(date -u +%FT%TZ)" "$1" >> "$runtime_dir/scheduler.log" 2>/dev/null || true
+  scheduler_log_append "$runtime_dir/scheduler.log" "[$(date -u +%FT%TZ)] issue-pipeline: $1" 2>/dev/null || true
 }
 maintenance_clear_deferred_step() {
   rm -f -- "$AGENT_HOME/night/maintenance-deferral-state.json" 2>/dev/null || true
@@ -1612,9 +1610,7 @@ declare -A HAND_OWNED_DECISIONS_RECORDED=()
 record_implement_decision() {
   local n="$1" outcome="$2" gate="$3" reason="$4" object="$5"
   local object_key gate_count object_count
-  if [ "${ROADMAP_TREE_STALE:-0}" = 1 ]; then
-    reason="$reason; roadmap_snapshot=stale age_seconds=$ROADMAP_SNAPSHOT_AGE_SECONDS ttl_seconds=${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"
-  fi
+  if [ "${ROADMAP_TREE_STALE:-0}" = 1 ]; then reason="$reason; roadmap_snapshot=stale age_seconds=$ROADMAP_SNAPSHOT_AGE_SECONDS ttl_seconds=${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"; elif [ "${ROADMAP_SNAPSHOT_REUSED:-0}" = 1 ] || [[ "${ROADMAP_TREE_STALE:-0}" != 1 && "${ROADMAP_SNAPSHOT_AGE_SECONDS:-0}" =~ ^[1-9][0-9]*$ ]]; then reason="$reason; roadmap_snapshot=reused age_seconds=$ROADMAP_SNAPSHOT_AGE_SECONDS ttl_seconds=${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"; fi
   # Per-ticket state/metrics writes must leave time for the summary. Keep
   # deferred decisions in the journal and counts; never refresh old state.
   if [ "$outcome" = dispatched ] || (( SECONDS < ${IMPLEMENT_DECISION_WRITE_DEADLINE_SECONDS:-2147483647} )); then
@@ -1711,14 +1707,15 @@ if [ -z "${ZF_PIPELINE_SLICE_TICK:-}" ]; then check_gmail_credential; fi
 # The release train alone may continue its delegated release slice under PAUSE.
 if [ -e "$PAUSE_FILE" ]; then
   if manual_pause_is_valid; then
+    echo "issue-pipeline: factory=$ZF_FACTORY_NAME paused by $PAUSE_FILE" >&2
     if ! main_red_paused_discovery; then
-      echo "issue-pipeline: main-red discovery during PAUSE failed; it will retry next tick" >&2
+      echo "issue-pipeline: factory=$ZF_FACTORY_NAME main-red discovery during PAUSE failed; it will retry next tick" >&2
     fi
     if [ "$PIPELINE_STAGE" != release ] || [ "${ZF_RELEASE_TRAIN_DELEGATE:-0}" != 1 ]; then
       exit 0
     fi
   else
-    echo "issue-pipeline: ignoring invalid PAUSE marker; manual stop requires nonempty JSON metadata" >&2
+    echo "issue-pipeline: factory=$ZF_FACTORY_NAME ignoring invalid PAUSE marker; manual stop requires nonempty JSON metadata" >&2
   fi
 fi
 
@@ -2204,7 +2201,7 @@ route_nonproduct_path_issue_rows() {
     fi
     reason="non-product paths in #$n bypass product queue"
     issue_context="$(jq -r '(.body // "") + "\n" + ([.comments[]?.body // ""] | join("\n"))' <<< "$issue_json")"
-    issue_body_is_direct_main_lane "$issue_context" || continue
+    issue_body_is_pipeline_system_scope "$issue_context" || continue
     route_pipeline_fastlane_issue "$n" "$issue_json" "$reason" \
       || echo "issue-pipeline: non-product path ticket #$n remains for next tick" >&2
   done < <(jq -c '.[] | select((.state | ascii_downcase) == "open")' <<< "$issue_rows")
@@ -2276,7 +2273,7 @@ reconcile_pipeline_system_delivery() {
     fi
     conclude_run "$n" pipeline-system \
       "Commit $pipeline_sha is in the live pipeline checkout." \
-      || echo "issue-pipeline: #$n stays open; direct-main commit is not yet recorded live" >&2
+      || echo "issue-pipeline: #$n stays open; merged commit is not yet recorded live" >&2
   done <<< "$awaiting"
 }
 

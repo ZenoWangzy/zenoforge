@@ -626,7 +626,7 @@ def station_counts_at(agent_home, runtime, at):
     first = min((t for u in units for t, _ in station_health.history(u)), default=None)
     if first is None or first > start:
         return {}  # the ledger does not reach back to this day: a count of zero would be a guess
-    events = station_health.outs(units, runtime, agent_home)
+    events = station_health.outs(units, runtime, agent_home, stop)
     counts = {}
     for key, _, _, _, _ in STATIONS:
         if key == "release":

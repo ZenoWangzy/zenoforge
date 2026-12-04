@@ -4,6 +4,7 @@ engine/mac-autopilot/scheduler.d/aged-pr-dependencies.sh 0
 engine/mac-autopilot/scheduler.d/aged-pr-reservations.sh 0
 engine/mac-autopilot/scheduler.d/checkpoint.sh 0
 engine/mac-autopilot/scheduler.d/ci-admission.sh 0
+engine/mac-autopilot/scheduler.d/ci-runner-priority.sh 1
 engine/mac-autopilot/scheduler.d/ci-status.sh 2
 engine/mac-autopilot/scheduler.d/ci-stuck-unqueued.sh 2
 engine/mac-autopilot/scheduler.d/cleanup.sh 0
@@ -18,12 +19,14 @@ engine/mac-autopilot/scheduler.d/dependencies-fresh.sh 0
 engine/mac-autopilot/scheduler.d/dependencies-history.sh 0
 engine/mac-autopilot/scheduler.d/dependencies.sh 0
 engine/mac-autopilot/scheduler.d/dispatch-queue.sh 0
+engine/mac-autopilot/scheduler.d/dispatch-runnable.sh 0
 engine/mac-autopilot/scheduler.d/dispatch-station.sh 0
 engine/mac-autopilot/scheduler.d/dispatch-timing.sh 0
 engine/mac-autopilot/scheduler.d/dispatch.sh 1
 engine/mac-autopilot/scheduler.d/engine-batch-land.sh 0
 engine/mac-autopilot/scheduler.d/evals-arbiter.sh 0
 engine/mac-autopilot/scheduler.d/existing-walk-station.sh 0
+engine/mac-autopilot/scheduler.d/factory-events.sh 1
 engine/mac-autopilot/scheduler.d/feature-map-maintain.sh 0
 engine/mac-autopilot/scheduler.d/footprint-memo.sh 0
 engine/mac-autopilot/scheduler.d/footprint.sh 1
@@ -57,6 +60,7 @@ engine/mac-autopilot/scheduler.d/risk-tiered-review.sh 0
 engine/mac-autopilot/scheduler.d/reports.sh 0
 engine/mac-autopilot/scheduler.d/review-fixes.sh 0
 engine/mac-autopilot/scheduler.d/review-rules.sh 2
+engine/mac-autopilot/scheduler.d/self-check-judges.sh 0
 engine/mac-autopilot/scheduler.d/self-check.sh 0
 engine/mac-autopilot/scheduler.d/size-admission.sh 0
 engine/mac-autopilot/scheduler.d/size-recuts.sh 0
@@ -75,3 +79,4 @@ engine/mac-autopilot/scheduler.d/usage-sessions.sh 0
 engine/mac-autopilot/scheduler.d/worker-command.sh 6
 engine/mac-autopilot/scheduler.d/worker-outcomes.sh 0
 engine/mac-autopilot/scheduler.d/worker-scope.sh 0
+engine/mac-autopilot/scheduler.d/merge-lane-external.sh 0

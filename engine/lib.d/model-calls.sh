@@ -919,13 +919,13 @@ run_codex_implement() {
   # Admission diagnostics are not model output. Capture them separately until
   # transcript emptiness is determined, then retain them in the same log.
   codex_mcp_context_mode_sentinel_dir "${TMPDIR:-/tmp}" && pipeline_execution_run bash -c 'log=$1; shift; exec "$@" > "$log" 2>&1' _ "$log_file" \
-    timeout "${timeout_minutes}m" env -u GH_TOKEN -u GITHUB_TOKEN "$sandbox" codex write "$cwd" "$out_file" -- codex exec "${CODEX_PLUGINS_OFF_ARGS[@]}" \
+    timeout "${timeout_minutes}m" env -u GH_TOKEN -u GITHUB_TOKEN ZF_SANDBOX_DIAGNOSTIC_LOG="$guard_log" "$sandbox" codex write "$cwd" "$out_file" -- codex exec "${CODEX_PLUGINS_OFF_ARGS[@]}" \
     --sandbox "$CODEX_SANDBOX_MODE" "${codex_context_args[@]}" --ephemeral \
     -m "$model" -c model_reasoning_effort="$effort" "${service_tier_args[@]}" \
     -c sandbox_workspace_write.network_access=true \
     -c mcp_servers.gitnexus.enabled=false \
     --output-last-message "$out_file" \
-    - < <(matt_codex_prompt_input "$prompt_file" "$cwd" "$MATT_CODEX_CONTEXT_ROOT") 2> "$guard_log" || status=$?
+    - < <(matt_codex_prompt_input "$prompt_file" "$cwd" "$MATT_CODEX_CONTEXT_ROOT") 2>> "$guard_log" || status=$?
   elapsed=$(( $(date +%s) - started_at ))
   if [ -s "$log_file" ] || [ -s "$out_file" ]; then transcript_empty=false; fi
   cat "$guard_log" >> "$log_file"

@@ -55,11 +55,40 @@ tick_step_dispatch_pending_skip_count_at_least() { # threshold; compare decimal 
   [[ "$count" == "$threshold" || "$count" > "$threshold" ]]
 }
 
+tick_step_dispatch_pending_release_step_lock() {
+  local step_lock_fd="${TICK_STEP_LOCK_FD:-}"
+  if [[ -n "$step_lock_fd" ]] && ! flock -u "$step_lock_fd"; then
+    say 'dispatch_pending could not release step lock before GitHub work'
+    return 1
+  fi
+  TICK_STEP_LOCK_FD=""
+}
+
+tick_step_dispatch_pending_pass_lock_close() {
+  local pass_lock_fd="${1:-}"
+  [[ -z "$pass_lock_fd" ]] || { flock -u "$pass_lock_fd" || :; exec {pass_lock_fd}>&-; }
+}
+
 tick_step_lock_run() { # step command...; the caller's dynamic lock marker prevents nested flock opens
-  local step="$1" lock_fd rc=0; shift
+  local step="$1" lock_fd dispatch_lock_fd="" rc=0; shift
   case "$step" in dispatch_pending | register_new_issues | release_dependency_blocks | existing_walk | aged_pr_lifecycle | dispatch_supervisor_arbiters | refill) ;; *) return 64 ;; esac
   [[ "${TICK_STEP_LOCK_HELD:-}" != "$step" ]] || { "$@"; return $?; }
-  if ! exec {lock_fd}>>"$A/.tick-step-$step.lock"; then say "tick-step lock unavailable step=$step"; return 1; fi
+  if [[ "$step" == dispatch_pending ]]; then
+    if ! exec {dispatch_lock_fd}>>"$A/.tick-step-dispatch_pending-pass.lock" || ! flock -n "$dispatch_lock_fd"; then
+      TICK_STEP_LOCK_RESULT=skipped
+      say 'tick-step skipped step=dispatch_pending reason=pass-active'
+      if ! tick_step_dispatch_pending_skips_update increment; then
+        say 'tick-step skip counter update failed step=dispatch_pending'
+      fi
+      [[ -z "$dispatch_lock_fd" ]] || exec {dispatch_lock_fd}>&-
+      return 0
+    fi
+  fi
+  if ! exec {lock_fd}>>"$A/.tick-step-$step.lock"; then
+    say "tick-step lock unavailable step=$step"
+    tick_step_dispatch_pending_pass_lock_close "$dispatch_lock_fd"
+    return 1
+  fi
   if ! flock -n "$lock_fd"; then
     TICK_STEP_LOCK_RESULT=skipped
     say "tick-step skipped step=$step reason=lock-held"
@@ -67,6 +96,7 @@ tick_step_lock_run() { # step command...; the caller's dynamic lock marker preve
       say 'tick-step skip counter update failed step=dispatch_pending'
     fi
     exec {lock_fd}>&-
+    tick_step_dispatch_pending_pass_lock_close "$dispatch_lock_fd"
     return 0
   fi
   TICK_STEP_LOCK_RESULT=acquired
@@ -78,11 +108,13 @@ tick_step_lock_run() { # step command...; the caller's dynamic lock marker preve
   fi
   local TICK_STEP_LOCK_HELD="$step" TICK_STEP_LOCK_FD="$lock_fd"
   local TICK_STEP_LOCK_FDS="${TICK_STEP_LOCK_FDS:+$TICK_STEP_LOCK_FDS }$lock_fd"
+  [[ -z "$dispatch_lock_fd" ]] || TICK_STEP_LOCK_FDS+=" $dispatch_lock_fd"
   local TICK_STEP_LOCK_RESULT=acquired
   export TICK_STEP_LOCK_FD TICK_STEP_LOCK_FDS
   "$@" || rc=$?
   flock -u "$lock_fd" || :
   exec {lock_fd}>&-
+  tick_step_dispatch_pending_pass_lock_close "$dispatch_lock_fd"
   return "$rc"
 }
 
@@ -115,6 +147,7 @@ tick_step_execute() { # step: initialize an independent scheduler context, then 
       [[ "$aged_own_lock" != true ]] || release_scheduler_lock
       ;;
     dispatch_pending)
+      tick_step_dispatch_pending_release_step_lock || return 1
       if existing_walk_fresh; then intake_census_prime; existing_walked_load; fi
       record_run_spend || :
       if ! tick_step_dispatch_pending_skips_update reset; then say 'tick-step skip counter reset failed step=dispatch_pending'; fi

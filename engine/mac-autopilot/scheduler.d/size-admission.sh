@@ -421,7 +421,7 @@ harvest_pr_implement() { # unit report-path
     obsolete_unit_close "$1" "$issue" "$first"; return 0
   fi
   if [[ "$first" == NEEDS-DIRECT:* ]]; then
-    needs_direct_route "$1" "$first"; return 0
+    needs_pr_route "$1" "$first"; return 0
   fi
   head="$(git -C "$dir" ls-remote origin "refs/heads/$branch" 2>/dev/null | awk 'NR==1 {print $1}')"
   if [[ "$head" =~ $SHA_RE ]]; then

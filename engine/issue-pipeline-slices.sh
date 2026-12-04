@@ -95,8 +95,7 @@ pipeline_slice_failure_note() { # tick stage status
   local runtime_dir="${MAC_AUTOPILOT_RUNTIME_DIR:-${REPO_DIR:+$REPO_DIR/.scratch-supervisor/autopi}}"
   [ -n "$runtime_dir" ] || return 0
   mkdir -p -- "$runtime_dir" 2>/dev/null || return 0
-  printf '[%s] issue-pipeline: slice-failed tick=%s stage=%s status=%s\n' \
-    "$(date -u +%FT%TZ)" "$1" "$2" "$3" >> "$runtime_dir/scheduler.log" 2>/dev/null || true
+  scheduler_log_append "$runtime_dir/scheduler.log" "[$(date -u +%FT%TZ)] issue-pipeline: slice-failed tick=$1 stage=$2 status=$3" 2>/dev/null || true
 }
 
 maintenance_step_mark() {

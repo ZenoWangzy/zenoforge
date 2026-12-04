@@ -52,7 +52,7 @@ gh_api_cached() {
       ;;
     runjobs-*)
       printf '%s\n' "$*" >> "$JOB_CALLS"
-      printf '[{"status":"completed","runner_id":null,"conclusion":"failure","steps":[{"name":"test","conclusion":"failure"}]}]\n'
+      printf '[{"status":"completed","runner_id":null,"conclusion":"failure","labels":["self-hosted","runner-ci"],"steps":[{"name":"test","conclusion":"failure"}]}]\n'
       ;;
     *) return 97 ;;
   esac
@@ -99,6 +99,12 @@ gh api -X POST repos/test/repo/actions/runs/901/rerun >/dev/null
 [[ ! -e "$A/.gh-run-jobs/901.json" ]] || fail 'REST rerun kept its completed snapshot'
 ci_jobs_data 901 true >/dev/null
 [[ "$(wc -l < "$JOB_CALLS" | tr -d ' ')" == 3 ]] || fail 'REST rerun did not refresh the job snapshot'
+printf '[{"status":"completed","runner_id":null,"conclusion":"failure","steps":[]} ]\n' > "$A/.gh-run-jobs/903.json"
+CI_RUN_JOBS_CACHE=()
+stale_jobs="$(ci_jobs_data 903 true)"
+jqf -e 'all(.[]; has("labels")) and .[0].labels == ["self-hosted","runner-ci"]' <<<"$stale_jobs" >/dev/null \
+  || fail 'a durable job snapshot without runner labels was not refreshed'
+[[ "$(wc -l < "$JOB_CALLS" | tr -d ' ')" == 4 ]] || fail 'a durable job snapshot without labels did not fetch fresh job data'
 tick_rest_usage_begin
 RATE_LIMIT_SAMPLE='{"resources":{"core":{"remaining":4993,"reset":1790000000}}}'
 [[ "$(tick_rest_usage_summary)" == 'rest_used=7' ]] || fail 'REST delta did not report remaining-before minus remaining-after'

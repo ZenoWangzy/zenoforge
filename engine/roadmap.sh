@@ -85,7 +85,11 @@ gh_bound_query_run() { # prefix page-size -- gh-args; exactly one arg contains t
 
 roadmap_switch_value() {
   local policy="${MODEL_POLICY_FILE:-${AGENT_HOME:-${HOME:?HOME is not set}/.zenoforge}/model-policy.json}"
-  jq -r 'if .switches["roadmap-order"] == true then "true" else "false" end' "$policy" 2>/dev/null || printf 'false\n'
+  if declare -F model_policy_effective_live_json >/dev/null && [[ -n "${MODEL_POLICY_DEFAULT:-}" ]]; then
+    model_policy_effective_live_json "$policy" | jq -r 'if .switches["roadmap-order"] == true then "true" else "false" end' || printf 'false\n'
+  else
+    jq -r 'if .switches["roadmap-order"] == true then "true" else "false" end' "$policy" 2>/dev/null || printf 'false\n'
+  fi
 }
 
 roadmap_cache_path() {
@@ -96,39 +100,7 @@ roadmap_snapshot_path() {
   printf '%s\n' "${ZF_ROADMAP_SNAPSHOT_FILE:-${AGENT_HOME:?}/night/roadmap-tree.snapshot.json}"
 }
 
-# Only admission falls back; HEALTH continues to report the failed live read.
-roadmap_fetch_for_admission() {
-  local cache_file="$1" repo="$2" snapshot tree fetched_at now age tmp
-  local ttl="${ZF_ROADMAP_SNAPSHOT_TTL_SECONDS:-7200}"
-  ROADMAP_TREE_STALE=0
-  ROADMAP_SNAPSHOT_AGE_SECONDS=0
-  if roadmap_fetch_tree "$cache_file" "$repo"; then return 0; fi
-  snapshot="$(roadmap_snapshot_path)" || return 1
-  now="$(date +%s)" || return 1
-  fetched_at="$(jq -er --arg repo "$repo" --argjson now "$now" '
-    select(.repo == $repo) | .fetched_at | select(type == "number" and . > 0 and . <= $now and . == floor)
-  ' "$snapshot" 2>/dev/null)" || fetched_at=0
-  age=$((now - fetched_at))
-  if [[ "$ttl" =~ ^[1-9][0-9]{0,8}$ ]] && (( fetched_at > 0 && age >= 0 && age <= ttl )) \
-    && tree="$(jq -ce '.tree' "$snapshot")" && roadmap_tree_is_valid "$tree"; then
-    mkdir -p -- "$(dirname -- "$cache_file")" || return 1
-    tmp="$(mktemp "$cache_file.XXXXXX")" || return 1
-    if ! printf '%s\n' "$tree" > "$tmp" || ! mv -f -- "$tmp" "$cache_file"; then
-      rm -f -- "$tmp"
-      return 1
-    fi
-    ROADMAP_TREE_STALE=1
-    ROADMAP_SNAPSHOT_AGE_SECONDS="$age"
-    supervisor_inbox_append_once "roadmap-stale:$repo:$fetched_at" \
-      "roadmap-stale node=roadmap status=stale-$fetched_at snapshot=stale age_seconds=$age ttl_seconds=$ttl repo=$repo; fresh tree read failed; admission uses last good tree, holds and blockers still enforced" || true
-    echo "roadmap: snapshot=stale age_seconds=$age ttl_seconds=$ttl" >&2
-    return 0
-  fi
-  rm -f -- "$cache_file" "$cache_file.placed" "$cache_file.linked"
-  supervisor_inbox_append_once "roadmap-unavailable:$repo:$fetched_at" \
-    "roadmap-unavailable node=roadmap status=closed-$fetched_at age_seconds=$age ttl_seconds=$ttl repo=$repo; fresh read failed and snapshot missing, invalid or expired; admission closed" || true
-  return 1
-}
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/roadmap-snapshot.sh"
 
 # Large JSON (the flattened tree, open issues) reaches jq through --slurpfile: as --argjson it
 # exceeded the per-argument limit on 2026-10-11 ("Argument list too long").
@@ -358,93 +330,13 @@ roadmap_epics() {
 }
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/roadmap-choose-epic.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/roadmap-placement.sh"
 
 roadmap_source_issue() {
   jq -r '(.body // "") | try capture("(?:由[[:space:]]*|父票[：:]?[[:space:]]*)#(?<number>[1-9][0-9]*)").number catch ""' \
     <<< "${1:-{}}" 2>/dev/null || true
 }
 
-roadmap_ledger_add() {
-  local ledger="$1" number="$2" lock_file="${3:-$1.lock}" lock_fd
-  exec {lock_fd}>"$lock_file" || return 1
-  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
-  if ! grep -Fqx -- "$number" "$ledger" 2>/dev/null; then
-    if ! (umask 077; printf '%s\n' "$number" >> "$ledger"); then
-      flock -u "$lock_fd"; exec {lock_fd}>&-; return 1
-    fi
-  fi
-  if ! chmod 600 "$ledger" 2>/dev/null; then
-    flock -u "$lock_fd"; exec {lock_fd}>&-; return 1
-  fi
-  flock -u "$lock_fd"
-  exec {lock_fd}>&-
-}
-
-roadmap_place_issue() {
-  local cache_file="$1" number="$2" issue_json="$3" source="${4:-}" explicit_epic="${5:-}" state="${6:-}" tree flat existing existing_parent="" selected epic milestone placed_file linked_file sub_issue_id link_out
-  [[ "$number" =~ ^[1-9][0-9]*$ && -r "$cache_file" ]] || return 64
-  [[ -z "$explicit_epic" || "$explicit_epic" =~ ^[1-9][0-9]*$ ]] || return 64
-  tree="$(cat -- "$cache_file")" || return 1
-  roadmap_tree_is_valid "$tree" || return 1
-  flat="$(roadmap_flatten "$tree")" || return 1
-  if [[ -n "$explicit_epic" ]]; then
-    selected="$(jq -ce --argjson epic "$explicit_epic" '
-      [.[] | select(.number == $epic and .depth == 2 and ((.state // "") | ascii_downcase) == "open"
-        and (.labels | index("roadmap-epic") != null))][0]
-      | select(. != null) | {epic:.number,milestone:.theme_milestone}
-    ' <<< "$flat")" || { echo "roadmap: selected route #$explicit_epic is not an open epic" >&2; return 1; }
-  fi
-  if existing="$(jq -ce --argjson number "$number" '[.[] | select(.number == $number)][0] // empty' <<< "$flat")"; then
-    if jq -e 'any(.children[]?; ((.state // "OPEN") | ascii_downcase) == "open")
-      or any(.labels[]?; . == "roadmap" or . == "roadmap-theme" or . == "roadmap-epic")' <<< "$existing" >/dev/null; then
-      echo "roadmap: refusing to place container #$number as a ticket" >&2
-      return 1
-    fi
-    existing_parent="$(jq -r '.parent // empty' <<< "$existing")" || return 1
-    if [[ -z "$explicit_epic" ]]; then
-      milestone="$(jq -r '.theme_milestone // empty' <<< "$existing")" || return 1
-      if [[ -n "$milestone" && "$(jq -r '.milestone // empty' <<< "$existing")" != "$milestone" ]]; then
-        guarded_write gh issue edit "$number" --repo "$REPO" --milestone "$milestone" || return 1
-      fi
-      return 0
-    fi
-    if [[ "$existing_parent" == "$explicit_epic" ]]; then
-      milestone="$(jq -r '.milestone // empty' <<< "$selected")" || return 1
-      if [[ -n "$milestone" && "$(jq -r '.milestone // empty' <<< "$existing")" != "$milestone" ]]; then
-        guarded_write gh issue edit "$number" --repo "$REPO" --milestone "$milestone" || return 1
-      fi
-      return 0
-    fi
-  fi
-  placed_file="$cache_file.placed"
-  if [[ -z "$explicit_epic" ]] && [ -r "$placed_file" ] && grep -Fqx -- "$number" "$placed_file"; then return 0; fi
-  linked_file="$cache_file.linked"
-  if [[ -z "$explicit_epic" ]]; then
-    [[ "$source" =~ ^[1-9][0-9]*$ ]] || source="$(roadmap_source_issue "$issue_json")"
-    selected="$(roadmap_choose_epic "$tree" "$issue_json" "$source")" || return 1
-  fi
-  if ! jq -e '.epic | type == "number" and . > 0' <<< "$selected" >/dev/null 2>&1; then
-    echo "roadmap: no title-topic match for #$number; leaving it unparented for intake triage" >&2
-    return 0
-  fi
-  epic="$(jq -er '.epic | select(type == "number" and . > 0)' <<< "$selected")" || { echo "roadmap: no epic number chosen for #$number" >&2; return 1; }
-  milestone="$(jq -r '.milestone // empty' <<< "$selected")" || return 1
-  if [[ -n "$explicit_epic" ]] || ! grep -Fqx -- "$number" "$linked_file" 2>/dev/null; then
-    sub_issue_id="$(gh api "repos/$REPO/issues/$number" --jq '.id | select(type == "number" and . > 0)')" || { echo "roadmap: could not read the id of #$number" >&2; return 1; }
-    [[ "$sub_issue_id" =~ ^[1-9][0-9]*$ ]] || { echo "roadmap: invalid id for #$number" >&2; return 1; }
-    # "duplicate sub-issues" = already under this epic (stale tree cache): goal met.
-    link_out="$(guarded_write gh api "repos/$REPO/issues/$epic/sub_issues" --method POST \
-      -F "sub_issue_id=$sub_issue_id" -F replace_parent=true 2>&1)" \
-      || { [[ "$link_out" == *"may not contain duplicate sub-issues"* ]] || { printf '%s\n' "$link_out" >&2; return 1; }; }
-    gh_issue_subissues_invalidate "$REPO" "$epic"
-    [[ -z "$existing_parent" || "$existing_parent" == "$epic" ]] || gh_issue_subissues_invalidate "$REPO" "$existing_parent"
-    roadmap_ledger_add "$linked_file" "$number" "$placed_file.lock" || return 1
-  fi
-  if [[ -n "$milestone" ]]; then
-    guarded_write gh issue edit "$number" --repo "$REPO" --milestone "$milestone" || return 1
-  fi
-  roadmap_ledger_add "$placed_file" "$number" "$placed_file.lock"
-}
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/roadmap-body-check.sh" # roadmap_body_check_refuse
 

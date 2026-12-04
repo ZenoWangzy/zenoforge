@@ -45,7 +45,7 @@ model_policy_record_failure() {
     echo "model_policy: #$n $step configuration fault at $stage; kept rung until role configuration changes" >&2
     return 0
   fi
-  loop_limit="$(jq -er '.hand_loop_breaker.work_no_progress_limit | select(type == "number" and . > 0)' "$MODEL_POLICY_DEFAULT")" || return 1
+  loop_limit="$(jq -er '.hand_loop_breaker.work_no_progress_limit | select(type == "number" and . > 0)' <<< "$(model_policy_default_json)")" || return 1
   if [ "$provider_outage" = true ]; then
     case "$provider_kind" in
       codex-binary-missing)

@@ -26,13 +26,15 @@ GH_RUNS="[{\"headSha\":\"$M1\",\"conclusion\":\"success\",\"status\":\"completed
 GH_MERGE_SHA="$M2"
 # The entry starts no work: any dispatch, intake or launch is a failure.
 STARTED=""
-for fn in dispatch_pending dispatch_supervisor_arbiters dispatch_prompt_evals register_new_issues launch_land launch_views fast_land_lane; do
+for fn in dispatch_pending dispatch_supervisor_arbiters dispatch_prompt_evals register_new_issues launch_land launch_views migrate_legacy_delivery_lanes; do
   eval "$fn() { STARTED+=\" $fn\"; return 0; }"
 done
 # Ledger-lock state seen by each write: the entry must not hold the lock across the pass.
-HELD_AT_MERGE=""
+HELD_AT_MERGE_FILE="$fixture/held-at-merge"
+export HELD_AT_MERGE_FILE
+: > "$HELD_AT_MERGE_FILE"
 gh_before_entry="$(declare -f gh)"; eval "${gh_before_entry/gh ()/gh_inner ()}"
-gh() { [[ "$1 $2" != "pr merge" ]] || HELD_AT_MERGE="${SCHED_LOCK_HELD:-false}"; gh_inner "$@"; }
+gh() { [[ "$1 $2" != "pr merge" ]] || printf '%s\n' "${SCHED_LOCK_HELD:-false}" > "$HELD_AT_MERGE_FILE"; gh_inner "$@"; }
 # A spent refill budget: merge_refill_budget_spent fires only when TICK_LOCAL_REFILL is set, which --merge never sets.
 SECONDS=290; AUTOPI_REFILL_LIMIT_SECONDS=300
 
@@ -55,7 +57,8 @@ GH_MERGES=(); : > "$LOG"
 merge_entry
 [[ "${GH_MERGES[0]:-}" == *"pr merge 21"*"--match-head-commit $H1"* && "$(field pr-clean .stage)" == merged ]] || fail "--merge did not merge the CLEAN PR (${GH_MERGES[*]:-none}; $(tail -n 5 "$LOG"))"
 [[ -z "$STARTED" ]] || fail "--merge started work:$STARTED"
-[[ "$HELD_AT_MERGE" == false ]] || fail "--merge held the ledger lock across the merge ($HELD_AT_MERGE)"
+held_at_merge="$(cat "$HELD_AT_MERGE_FILE")"
+[[ "$held_at_merge" == false ]] || fail "--merge held the ledger lock across the merge ($held_at_merge)"
 grep -Fq 'merge pass stopped' "$LOG" && fail 'the refill budget stopped the --merge pass'
 grep -Eq 'merge entry done secs=' "$LOG" || fail 'no closing line'
 
@@ -69,12 +72,28 @@ error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$L
 [[ "$error_line" == *'GraphQL denied token=[REDACTED] Bearer [REDACTED] more detail '* ]] || fail "merge error was missing or not redacted: $error_line"
 [[ "$error_line" != *fixture_secret_value* && "$error_line" != *'Bearer abc'* ]] || fail 'merge error leaked a token'
 error_text="${error_line#*synchronous squash merge failed: }"; error_text="${error_text%)}"
+error_text="${error_text%; class=*}"
 [[ ${#error_text} == 300 ]] || fail "merge error was not limited to 300 characters: ${#error_text}"
 [[ "$(field pr-clean .stage)" == ready-to-merge ]] || fail 'failed merge did not remain ready to retry'
 
+units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
+: > "$LOG"
+land_merge_pr() { printf 'refusing to merge PR #21: pending checks: suite\nrefuse:merge-pr:pending\n' >&2; return 1; }
+merge_entry
+eval "$real_land_merge_pr"
+error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$LOG")"
+[[ "$error_line" == *'; class=pending)'* ]] || fail "pending refusal class was absent from the lane log: $error_line"
+[[ "$(jq -r '[.units[] | select(.id=="pr-clean") | (.history // [])[] | select(.stage=="merge-refused" and .result=="class=pending")] | length' "$UNITS")" == 1 ]] \
+  || fail "pending refusal did not write exactly one history event: $(field pr-clean .history)"
+[[ "$(merge_lane_refusal_class $'refuse:merge:head-moved:1111111111111111111111111111111111111111')" == transient ]] \
+  || fail 'head-moved was not classified as transient'
+[[ "$(merge_lane_refusal_class 'refusal text without a token')" == other ]] \
+  || fail 'untagged refusal text was not classified as other'
+
 partial_lane_dir="$fixture/partial-engine/mac-autopilot/scheduler.d"
 mkdir -p "$partial_lane_dir"
-cp "$script_dir/scheduler.d/"{merge-lane.sh,ci-stuck-unqueued.sh,merge-live-luna-worker.sh,pr-body.sh,lock-free-calls.sh} "$partial_lane_dir/"
+cp "$script_dir/scheduler.d/"{merge-lane.sh,merge-lane-external.sh,ci-stuck-unqueued.sh,merge-live-luna-worker.sh,pr-body.sh,lock-free-calls.sh} "$partial_lane_dir/"
+mkdir -p "$fixture/partial-engine/lib.d" && cp "$script_dir/../lib.d/"*.sh "$fixture/partial-engine/lib.d/"
 units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
 : > "$LOG"
 (

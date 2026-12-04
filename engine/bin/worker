@@ -13,27 +13,71 @@ set -uo pipefail
 {
 key="$1" cwd="$2" prompt="$3" schema="${4:-}"
 B=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) # backends ship beside this script, not in the scratch root
+S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
+factory_registry="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
+if [[ "${ZF_WORKER_REMOTE_INNER:-0}" == 1 ]]; then
+  ZF_FACTORY_NAME="${ZF_FACTORY_NAME:-default}"
+  [[ "$ZF_FACTORY_NAME" == default || "$ZF_FACTORY_NAME" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { printf '%s\n' 'worker: invalid remote factory identity' >&2; exit 1; }
+  ZF_FACTORY_CONFIGURED=0
+  [[ "$ZF_FACTORY_NAME" == default ]] || factory_cache_prefix="$ZF_FACTORY_NAME-"
+elif [[ -f "$factory_registry" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
+  source "$B/../config.sh"
+  zf_factory_resolve || exit $?
+  if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+    zf_factory_validate_target_repository "$cwd" || exit $?
+    S="$ZF_FACTORY_HOST_STATE_ROOT/scratch"
+    WORKER_SCRATCH_ROOT="$S"
+    factory_cache_prefix="$ZF_FACTORY_NAME-"
+    export WORKER_SCRATCH_ROOT
+  fi
+else
+  ZF_FACTORY_NAME=default
+  ZF_FACTORY_CONFIGURED=0
+fi
+worker_startup_failure() {
+  local status=$1 message=$2 scratch_root ancestor previous factory_name=${ZF_FACTORY_NAME:-default}
+  local -a scratch_roots=("$S")
+  if [[ "${ZF_FACTORY_CONFIGURED:-0}" != 1 && "$factory_name" == default ]]; then
+    scratch_roots+=("${HOME:-/tmp}/.zenoforge/scratch")
+  fi
+  for scratch_root in "${scratch_roots[@]}"; do
+    ancestor=$scratch_root
+    while [[ ! -d $ancestor ]]; do
+      previous=$ancestor
+      ancestor=$(dirname -- "$ancestor")
+      [[ $ancestor != "$previous" ]] || break
+    done
+    git -C "$ancestor" rev-parse --git-dir >/dev/null 2>&1 && continue
+    d="$scratch_root/luna/$key"
+    if mkdir -p "$scratch_root/tmp" "$d" && printf '%s\n' "$message" > "$d/startup-error.log"; then
+      break
+    fi
+  done
+  printf '%s\n' "$message" >&2
+  exit "$status"
+}
+factory_cache_prefix="${factory_cache_prefix:-}"
+export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
 # Quota markers live in the agent home. Read it from deploy.env in a subshell: its other exports must not reach the agents.
 hold_home=${AGENT_HOME:-${ZF_HOME:-$( [[ -f $B/../deploy.env ]] && (source "$B/../deploy.env" >/dev/null 2>&1; printf '%s' "${AGENT_HOME:-${ZF_HOME:-}}") )}}
 hold_home=${hold_home:-$HOME/.zenoforge}
-[[ -f $prompt ]] || { echo "worker: prompt file not found: ${prompt:0:80}" >&2; exit 2; }  # 10-31: brief text passed as a path; workers exited silently
+[[ -f $prompt ]] || worker_startup_failure 2 "worker: prompt file not found: ${prompt:0:80}"
 if [[ -n ${HOME:-} ]]; then
-  brief_origin=$(git -C "$cwd" remote get-url origin 2>/dev/null || :)
-  if [[ $brief_origin == *ZenoWangzy/zenoforge* ]]; then
-    source "$B/worker-brief.sh"
-  fi
   case "$prompt" in
     "$HOME"/.zenoforge/briefs/*|"$HOME"/.zenoforge/state/work/briefs/*)
       source "$B/worker-brief.sh"
       brief_repo=zenoforge
-      [[ -z $brief_origin || $brief_origin == *ZenoWangzy/zenoforge* ]] || brief_repo=other
-      zf_worker_brief_check "$prompt" "$brief_repo" || exit $?
+      if brief_target_repo=$(zf_worker_target_repo "$cwd"); then
+        [[ ${brief_target_repo,,} == zenowangzy/zenoforge ]] || brief_repo=other
+      fi
+      zf_worker_brief_check "$prompt" "$brief_repo"
+      brief_rc=$?
+      (( brief_rc == 0 )) || worker_startup_failure "$brief_rc" 'worker: brief validation failed'
+      zf_worker_mark_issue_eligible "$prompt" "$cwd" "$B/zf-issue-transition"
+      eligibility_rc=$?
+      (( eligibility_rc == 0 )) || worker_startup_failure "$eligibility_rc" 'worker: could not mark the issue ready-for-agent'
       ;;
   esac
-  if [[ $brief_origin == *ZenoWangzy/zenoforge* ]] && ! zf_worker_mark_issue_eligible "$prompt" "$brief_origin" "$B/zf-issue-transition"; then
-    printf '%s\n' 'worker: could not mark the Zenoforge issue ready-for-agent' >&2
-    exit 1
-  fi
 fi
 brief_read_only=0
 brief_report=''
@@ -41,7 +85,6 @@ if grep -qE '^Kind: read-only[[:space:]]*$' "$prompt"; then
   brief_read_only=1
   brief_report=$(sed -n 's/^Report: //p' "$prompt" | head -1)
 fi
-S=${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}
 if (( brief_read_only )); then
   scratch_ancestor=$S
   while [[ ! -d $scratch_ancestor ]]; do
@@ -50,23 +93,59 @@ if (( brief_read_only )); then
     [[ $scratch_ancestor != "$previous_ancestor" ]] || break
   done
   if git -C "$scratch_ancestor" rev-parse --git-dir >/dev/null 2>&1; then
-    printf '%s\n' 'worker: read-only scratch must be outside Git repositories' >&2
-    exit 2
+    worker_startup_failure 2 'worker: read-only scratch must be outside Git repositories'
   fi
 fi
 d="$S/luna/$key"
 mkdir -p "$S/tmp" "$d"
+printf '[%s] factory=%s worker=%s prepared\n' "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" >> "$d/placement.log"
+worker_model_policy_config() {
+  source "$B/../config.sh" >/dev/null 2>&1 || return 1
+  printf '%s\n%s\n%s\n' "$ZF_ENGINE_DIR" "$ZF_CONFIG_ROOT" "$(zf_config_file model-policy.default.json 2>/dev/null || true)"
+}
+worker_model_policy_loaded=0
+fallback_model_allowed() {
+  if (( ! worker_model_policy_loaded )); then
+    local -a worker_model_policy_paths=()
+    mapfile -t worker_model_policy_paths < <(worker_model_policy_config)
+    worker_model_policy_engine_dir=${worker_model_policy_paths[0]:-${ZF_ENGINE_DIR:-$B/..}}
+    worker_model_policy_config_root=${worker_model_policy_paths[1]:-${ZF_CONFIG_ROOT:-}}
+    MODEL_POLICY_DEFAULT=${MODEL_POLICY_DEFAULT:-${worker_model_policy_paths[2]:-$B/../model-policy.default.json}}
+    MODEL_POLICY_FILE=${MODEL_POLICY_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/model-policy.json}
+    source "$B/../lib.d/model-policy.sh" || return 1
+    worker_model_policy_loaded=1
+  fi
+  ZF_ENGINE_DIR="$worker_model_policy_engine_dir" ZF_CONFIG_ROOT="$worker_model_policy_config_root" \
+    MODEL_POLICY_DEFAULT="$MODEL_POLICY_DEFAULT" MODEL_POLICY_FILE="$MODEL_POLICY_FILE" \
+    model_policy_model_allowed_for_role "$1" work
+}
 model=${CODEX_MODEL:-gpt-6-luna}
 round_model=$model
-model_fallback=''
+model_fallbacks=''
+declare -A unsupported_models=()
 model_started=0
+roi_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}
+[[ "$ZF_FACTORY_CONFIGURED" != 1 ]] || roi_home="$ZF_FACTORY_STATE_ROOT"
+[[ "${ZF_WORKER_REMOTE_INNER:-0}" != 1 ]] || roi_home="$S/factory-state"
+roi_attempts=0
+roi_run=''
+if (( brief_read_only )); then
+  printf '[%s] ROI skipped; reason=read-only brief\n' "$(date -u +%FT%TZ)" >> "$d/placement.log"
+else
+  roi_run=$(python3 "$B/../mac-autopilot/roi_collect.py" --begin --home "$roi_home" --cwd "$cwd" --key "$key" --prompt "$prompt" 2>>"$d/roi-error.log") || roi_run=''
+  [[ -n $roi_run ]] || worker_startup_failure 1 'worker: cannot start without a pending ROI event'
+fi
 trap 'round_rc=$?
-  [[ -z $model_fallback ]] || printf "%s\n" "$model_fallback" >> "$d/stderr.log"
+  [[ -z $model_fallbacks ]] || printf "%s" "$model_fallbacks" >> "$d/stderr.log"
   if (( model_started && round_rc != 143 )); then
     printf "%s %s %s rc=%s\n" "$(date -u +%FT%TZ)" "$key" "$round_model" "$round_rc" >> "$S/luna/rounds.log"
   fi
+  if [[ -n $roi_run ]]; then
+    python3 "$B/../mac-autopilot/roi_collect.py" --finish "$roi_run" --scratch "$d" --attempts "$roi_attempts" --backend "${b:-}" --model "$round_model" --exit-code "$round_rc" 2>>"$d/roi-error.log" || printf "%s\n" "worker: ROI collection failed; see roi-error.log" >&2
+  fi
+  exit "$round_rc"
 ' EXIT
-model_not_found_cache="$S/luna/model-not-found.cache"
+model_not_found_cache="$S/luna/${factory_cache_prefix}model-not-found.cache"
 model_not_found_cached() {
   local candidate=$1 now
   [[ -r $model_not_found_cache ]] || return 1
@@ -78,7 +157,7 @@ cache_model_not_found() {
   local candidate=$1 now expires temp lock_fd
   [[ $candidate =~ ^[A-Za-z0-9._-]+$ ]] || return 0
   now=$(date +%s); expires=$((now + 86400))
-  exec {lock_fd}>"$S/tmp/model-not-found-cache.lock"
+  exec {lock_fd}>"$S/tmp/${factory_cache_prefix}model-not-found-cache.lock"
   flock "$lock_fd"
   temp="$model_not_found_cache.$$"
   if [[ -f $model_not_found_cache ]]; then
@@ -114,7 +193,7 @@ if [[ -f $S/luna/rounds.log ]] && awk -v key="$key" '
   wanted != "" && ticket($2) == wanted && $4 ~ /^rc=[0-9]+$/ && $4 != "rc=0" && $4 != "rc=143" { failed++ }
   END { exit !(failed >= 2) }
 ' "$S/luna/rounds.log"; then
-  model_not_found_cached gpt-6.1-terra || model=gpt-6.1-terra  # maintainer 10-29: no sol, escalate unless cached unsupported
+  if ! model_not_found_cached gpt-6.1-terra && fallback_model_allowed gpt-6.1-terra; then model=gpt-6.1-terra; fi
 fi
 b=${WORKER_BACKEND:-}  # 10-28: zc's 84% failure was our wrapper (json output, Built-in fatal), fixed
 inflight() { local n=0 f; for f in "$S"/luna/*/backend; do [[ $(cat "$f" 2>/dev/null) == "$1" && ! -f ${f%/backend}/rc ]] && n=$((n+1)); done; echo "$n"; }
@@ -135,7 +214,7 @@ zc_probe_expired() {
   (( exe_mtime > cache_mtime ))
 }
 zc_runnable() {
-  local boot_id argv_key cache="$S/tmp/zc-runnable" alerts lock_fd
+  local boot_id argv_key cache="$S/tmp/${factory_cache_prefix}zc-runnable" alerts lock_fd
   local -a probe_argv=() cached=()
   probe_argv=("${zc_argv[@]}")
   boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null) || boot_id=unknown
@@ -168,7 +247,7 @@ zc_runnable() {
   (( zc_probe_rc == 0 ))
 }
 zc_unavailable_reason() { printf 'zcode executable not runnable: %s (probe rc=%s)' "$zc_executable" "$zc_probe_rc"; }
-breaker_path() { [[ $1 == zc ]] && echo "$S/tmp/zc-breaker" || echo "$S/tmp/luna-breaker"; }
+breaker_path() { [[ $1 == zc ]] && echo "$S/tmp/${factory_cache_prefix}zc-breaker" || echo "$S/tmp/${factory_cache_prefix}luna-breaker"; }
 # 11-21 queue 899: a quota or availability hold with its reason, or nothing. Head owns the marker files; the breaker
 # file below is any worker's verdict on a transient failure, so it never appears here. One helper, both backends.
 hold_reason() {
@@ -201,11 +280,11 @@ if [[ -z $b ]]; then
   elif (( luna_open && !zc_open )); then b=zc
   else
     # 10-28: both quotas reset; spread load so neither provider hits its weekly cap first (zc-only burned GLM's in ~1 h)
-    exec {lk}>"$S/tmp/worker-pick.lock"; flock "$lk"
+    exec {lk}>"$S/tmp/${factory_cache_prefix}worker-pick.lock"; flock "$lk"
     l=$(inflight luna) z=$(inflight zc)
     if (( z < l )); then b=zc; elif (( l < z )); then b=luna
-    else [[ $(cat "$S/tmp/worker-last" 2>/dev/null) == zc ]] && b=luna || b=zc; fi
-    echo "$b" > "$S/tmp/worker-last"
+    else [[ $(cat "$S/tmp/${factory_cache_prefix}worker-last" 2>/dev/null) == zc ]] && b=luna || b=zc; fi
+    echo "$b" > "$S/tmp/${factory_cache_prefix}worker-last"
     flock -u "$lk"; exec {lk}>&-
   fi
 fi
@@ -220,8 +299,8 @@ if [[ $b == zc ]] && breaker_open_for zc; then
     printf '[%s] backend=luna skipped; reason=%s\n' "$(date -u +%FT%TZ)" "$luna_hold" >> "$d/failover"
     final_reason="both backends held: zc: $zc_hold; luna: $luna_hold"
     printf '[%s] rc=75 reason=%s\n' "$(date -u +%FT%TZ)" "$final_reason" >> "$d/failover"
-    printf 'worker: %s\n' "$final_reason" >&2
-    echo 75 > "$d/rc"; exit 75
+    echo 75 > "$d/rc"
+    worker_startup_failure 75 "worker: $final_reason"
   else
     b=luna
     # 11-21 queue 884: <run>/backend says luna; the run directory must also say why the requested zc run never started.
@@ -230,7 +309,8 @@ if [[ $b == zc ]] && breaker_open_for zc; then
   fi
 fi
 if [[ $b != luna && $b != zc ]]; then
-  printf 'worker: unsupported backend %s\n' "$b" >&2; echo 2 > "$d/rc"; exit 2
+  echo 2 > "$d/rc"
+  worker_startup_failure 2 "worker: unsupported backend $b"
 fi
 rm -f "$d/rc" "$d/failover"
 echo "$b" > "$d/backend"
@@ -239,7 +319,8 @@ stall_after=${WORKER_STALL_SECONDS:-}
 if [[ -z $stall_after ]]; then
   stall_minutes=${WORKER_STALL_MINUTES:-10}
   if [[ ! $stall_minutes =~ ^[0-9]+$ ]]; then
-    printf 'worker: WORKER_STALL_MINUTES must be an integer\n' >&2; echo 2 > "$d/rc"; exit 2
+    echo 2 > "$d/rc"
+    worker_startup_failure 2 'worker: WORKER_STALL_MINUTES must be an integer'
   fi
   stall_after=$((stall_minutes * 60))
 fi
@@ -247,7 +328,8 @@ health_interval=${WORKER_HEALTH_INTERVAL_SECONDS:-2}
 # The gate relaxes its CPU target after LUNA_AGE_ADMIT_SECONDS; still queued one stall bound later means memory or slots, not load.
 age_admit=${LUNA_AGE_ADMIT_SECONDS:-1200}
 if [[ ! $age_admit =~ ^[0-9]+$ || ! $stall_after =~ ^[0-9]+$ || ! $health_interval =~ ^[0-9]+([.][0-9]+)?$ || $health_interval == 0 || $health_interval == 0.0 ]]; then
-  printf 'worker: invalid health timeout or interval\n' >&2; echo 2 > "$d/rc"; exit 2
+  echo 2 > "$d/rc"
+  worker_startup_failure 2 'worker: invalid health timeout or interval'
 fi
 queue_after=$((age_admit + stall_after))
 gate_queue_seconds=${WORKER_GATE_QUEUE_SECONDS:-}
@@ -309,6 +391,20 @@ fatal_reason() {
   fi
   return 1
 }
+read_only_sandbox_start_failure() {
+  local log
+  (( brief_read_only )) || return 1
+  for log in "$d/last.md" "$d/stderr.log" "$d/backend-run.stderr.log"; do
+    [[ -f $log ]] || continue
+    if grep -Fqxi 'bwrap: setting up uid map: permission denied' "$log"; then
+      printf '[%s] SANDBOX-START-FAILED: bwrap uid map Permission denied\n' \
+        "$(date -u +%FT%TZ)" >> "$d/failover"
+      printf '%s\n' 'worker: SANDBOX-START-FAILED: bwrap uid map Permission denied' >&2
+      return 0
+    fi
+  done
+  return 1
+}
 # 11-21 queue 899: all zcode processes on a host share one sqlite database; ERR_SQLITE_ERROR "database is locked" is
 # transient contention between them, not a provider failure. The code is read from the turn.failed event itself,
 # never from a text grep of the whole log.
@@ -321,42 +417,96 @@ locked_db_failure() {
   printf '%s' "$failed" | grep -E '"code"[[:space:]]*:[[:space:]]*"ERR_SQLITE_ERROR"' >/dev/null &&
     printf '%s' "$failed" | grep -E '"message"[[:space:]]*:[[:space:]]*"database is locked"' >/dev/null
 }
-stderr_has_meaningful_delta() {
-  local file=$1 previous=$2 current delta
+output_has_meaningful_delta() {
+  local file=$1 previous=$2 kind=${3:-output} current delta line meaningful=0
   [[ -f $file ]] || return 1
   current=$(stat -c %s "$file" 2>/dev/null) || return 1
+  (( current >= previous )) || previous=0
   (( current > previous )) || return 1
   delta=$(tail -c +$((previous + 1)) "$file" 2>/dev/null || true)
-  if [[ -n $delta ]] && printf '%s' "$delta" | grep -Eivq 'skipped[[:space:]]*\(not-due\)|^ZCode Built-in '; then return 0; fi
-  return 1
+  while IFS= read -r line; do
+    [[ -n $line && ! ${line,,} =~ skipped[[:space:]]*\(not-due\) && ${line,,} != 'zcode built-in '* ]] || continue
+    if [[ $backend == luna && ${line,,} =~ (reconnecting|retrying|will[[:space:]]+retry|retry[[:space:]]+(in|[0-9])|stream[[:space:]]+disconnected) ]] &&
+      [[ $kind != events || $line =~ \"type\"[[:space:]]*:[[:space:]]*\"error\" ]]; then
+      retry_delta=1
+    else
+      meaningful=1
+    fi
+  done <<< "$delta"
+  (( meaningful ))
+}
+provider_model_not_found_event() {
+  local events
+  [[ -r $d/events.jsonl ]] || return 1
+  events=$(grep -E '^\{"type"[[:space:]]*:[[:space:]]*"(error|turn[.]failed)"' "$d/events.jsonl" 2>/dev/null || true)
+  [[ -n $events ]] || return 1
+  jq -e -s --arg model "$model" '
+    any(.[]; . as $event
+      | ($event.type == "error" or $event.type == "turn.failed")
+      and (
+        (($event.error.code? // $event.code? // "") | tostring | ascii_downcase) == "model_not_found"
+        or (
+          $event.type == "error"
+          and (
+            ([$event.message?, $event.error.message?] | map(select(type == "string")) | join(" ") | ascii_downcase) as $message
+            | (([$event.status?, $event.status_code?, $event.error.status?, $event.error.status_code?, $event.code?, $event.error.code?]
+                | any(.[]; tostring | test("(^|[^0-9])404([^0-9]|$)"))) or ($message | test("(^|[^0-9])404([^0-9]|$)")))
+              and ($message | contains($model | ascii_downcase))
+          )
+        )
+      )
+    )
+  ' <<< "$events" >/dev/null 2>&1
+}
+model_failure_reason() {
+  local evidence log
+  evidence=$(
+    grep -E '^\{"type"[[:space:]]*:[[:space:]]*"(error|turn[.]failed)"' "$d/events.jsonl" 2>/dev/null || true
+    for log in "$d/stderr.log" "$d/backend-run.stderr.log"; do
+      [[ -f $log ]] && fatal_stderr_without_model_refresh "$log"
+    done
+  )
+  if provider_model_not_found_event || grep -Eiq 'model_not_found|model.{0,80}(not supported|unsupported)|not supported.{0,80}model' <<< "$evidence"; then
+    echo unsupported
+  elif grep -Eiq 'selected[[:space:]]+model.{0,80}capacity|(^|[^[:alnum:]_])at[[:space:]]+capacity([^[:alnum:]_]|$)' <<< "$evidence"; then
+    echo capacity
+  elif grep -Eiq 'overload(ed)?(_error)?' <<< "$evidence"; then
+    echo overload
+  else
+    return 1
+  fi
 }
 stop_backend_group() {
   local pid=$1 i
   # pid is the session/process-group leader saved by this wrapper, never discovered by process-name scans.
   kill -TERM -- "-$pid" 2>/dev/null || true
-  for ((i=0; i<10; i++)); do
+  for ((i=0; i<300; i++)); do
     kill -0 -- "-$pid" 2>/dev/null || return 0
     sleep 0.1
   done
   kill -KILL -- "-$pid" 2>/dev/null || true
+  return 1
 }
 run_reason=''
 run_rc=0
 run_queued=0
+run_stop_failed=0
 run_backend() {
   local backend=$1 pid backend_pid last_activity now progress run_started current_worktree previous_worktree
-  local events_state last_state previous_events previous_last stderr_offset=0 stdout_offset=0 wrapper_stderr_offset=0
+  local events_state last_state previous_events previous_last stderr_offset=0 stdout_offset=0 wrapper_stderr_offset=0 events_offset=0
+  local retry_seen=0 retry_delta=0 output_progress=0 model_error=''
   local monitor_reason='' should_stop=0 group_pid zc_prompt="$S/tmp/$key.zc-prompt.md"
   local attempt_prev attempt_stamp
   local -a backend_cmd backend_access=(ZF_AGENT_ACCESS=write ZF_WORKER_BRIEF_READ_ONLY=0)
   if (( brief_read_only )); then
     backend_access=(ZF_AGENT_ACCESS=read ZF_WORKER_BRIEF_READ_ONLY=1 "ZF_WORKER_REPORT=$brief_report" ZC_MODE=plan)
   fi
-  run_reason=''; run_rc=0; run_queued=0; run_started=$(date +%s)
+  roi_attempts=$((roi_attempts + 1))
+  run_reason=''; run_rc=0; run_queued=0; run_stop_failed=0; run_started=$(date +%s)
   echo "$backend" > "$d/backend"
   # Keep the previous attempt's logs: 10-29 a failover wiped the zc-stage events that held the only record of who edited
   # live state; 11-21 queue 899 keeps its stderr too, because the line behind the verdict must survive the next attempt.
-  attempt_prev=$(cat "$d/attempt-backend" 2>/dev/null || echo prev); attempt_stamp=$(date -u +%H%M%S)
+  attempt_prev=$(cat "$d/attempt-backend" 2>/dev/null || echo prev); attempt_stamp="$(date -u +%H%M%S).$roi_attempts"
   [[ -s $d/events.jsonl ]] && mv "$d/events.jsonl" "$d/events.$attempt_prev.$attempt_stamp.jsonl"
   [[ -s $d/stderr.log ]] && mv "$d/stderr.log" "$d/stderr.$attempt_prev.$attempt_stamp.log"
   [[ -s $d/backend-run.stderr.log ]] && mv "$d/backend-run.stderr.log" "$d/backend-run.stderr.$attempt_prev.$attempt_stamp.log"
@@ -394,23 +544,33 @@ run_backend() {
   while kill -0 "$pid" 2>/dev/null; do
     # Builtin read, not $(cat): a TERM to the worker's group kills the substitution and would blank backend_pid, so the TERM trap would signal no group and orphan the backend.
     [[ ! -s $d/backend-run.pid ]] || { read -r group_pid < "$d/backend-run.pid" && [[ $group_pid =~ ^[0-9]+$ ]] && backend_pid=$group_pid; } || true
+    if [[ $backend == luna ]]; then
+      model_error=$(model_failure_reason || true)
+      if [[ -n $model_error ]]; then monitor_reason="model $model_error"; should_stop=1; break; fi
+    fi
     monitor_reason=$(fatal_reason || true)
     if [[ -n $monitor_reason ]]; then should_stop=1; break; fi
-    now=$(date +%s); progress=0
+    now=$(date +%s); progress=0; retry_delta=0; output_progress=0
     current_worktree=$(worktree_state)
     [[ $current_worktree == "$previous_worktree" ]] || progress=1
     previous_worktree=$current_worktree
     events_state=$(file_state "$d/events.jsonl")
     last_state=$(file_state "$d/last.md")
-    if [[ $events_state != "$previous_events" || $last_state != "$previous_last" ]]; then progress=1; fi
+    if [[ $backend == luna ]]; then
+      output_has_meaningful_delta "$d/events.jsonl" "$events_offset" events && progress=1
+      events_offset=$(stat -c %s "$d/events.jsonl" 2>/dev/null || echo "$events_offset")
+    elif [[ $events_state != "$previous_events" ]]; then progress=1; fi
+    [[ $last_state == "$previous_last" ]] || progress=1
     previous_events=$events_state; previous_last=$last_state
-    stderr_has_meaningful_delta "$d/stderr.log" "$stderr_offset" && progress=1
-    stderr_has_meaningful_delta "$d/backend-run.stdout.log" "$stdout_offset" && progress=1
-    stderr_has_meaningful_delta "$d/backend-run.stderr.log" "$wrapper_stderr_offset" && progress=1
+    output_has_meaningful_delta "$d/stderr.log" "$stderr_offset" && output_progress=1
+    output_has_meaningful_delta "$d/backend-run.stdout.log" "$stdout_offset" && output_progress=1
+    output_has_meaningful_delta "$d/backend-run.stderr.log" "$wrapper_stderr_offset" && output_progress=1
     stderr_offset=$(stat -c %s "$d/stderr.log" 2>/dev/null || echo "$stderr_offset")
     stdout_offset=$(stat -c %s "$d/backend-run.stdout.log" 2>/dev/null || echo "$stdout_offset")
     wrapper_stderr_offset=$(stat -c %s "$d/backend-run.stderr.log" 2>/dev/null || echo "$wrapper_stderr_offset")
-    if (( progress )); then last_activity=$now; fi
+    if (( output_progress && !retry_seen && !retry_delta )); then progress=1; fi
+    if (( progress )); then last_activity=$now; retry_seen=$retry_delta
+    elif (( retry_delta )); then retry_seen=1; fi
     # Backends write codex.pid only once past the shared capacity gate; queueing there is not a stall (w3 was killed 2026-10-26).
     if [[ ! -s $d/codex.pid ]]; then
       last_activity=$now
@@ -420,40 +580,89 @@ run_backend() {
       fi
     fi
     if (( now - last_activity >= stall_after )); then
-      monitor_reason="no progress for ${stall_after}s: events/output unchanged and git status --porcelain plus HEAD unchanged"
+      if [[ $backend == luna ]] && (( retry_seen )); then monitor_reason="model retry stalled for ${stall_after}s"
+      else monitor_reason="no progress for ${stall_after}s: events/output unchanged and git status --porcelain plus HEAD unchanged"; fi
       should_stop=1; break
     fi
     sleep "$health_interval"
   done
   if (( should_stop )) && kill -0 "$pid" 2>/dev/null; then
     group_pid=$(cat "$d/backend-run.pid" 2>/dev/null || true)
-    [[ $group_pid =~ ^[0-9]+$ ]] && stop_backend_group "$group_pid"
+    [[ $group_pid =~ ^[0-9]+$ ]] || group_pid=$backend_pid
+    stop_backend_group "$group_pid" || run_stop_failed=1
   fi
   wait "$pid"; run_rc=$?
   trap - TERM INT HUP
   rm -f "$d/backend-run.pid"
   [[ ! -s $d/codex.pid ]] || model_started=1
-  if [[ $backend == luna ]] && grep -qiF 'model_not_found' "$d/events.jsonl" 2>/dev/null; then
-    cache_model_not_found "$round_model"
-  fi
-  if [[ -n $monitor_reason ]]; then run_reason=$monitor_reason
+  if (( run_stop_failed )); then
+    run_rc=1; run_reason=''; printf '%s\n' 'worker: backend session did not stop; refusing to relaunch' >&2
+  elif [[ -n $monitor_reason ]]; then run_reason=$monitor_reason
   else run_reason=$(fatal_reason || true); fi
+  if read_only_sandbox_start_failure; then
+    run_rc=1
+    run_reason=''
+  fi
   printf '%s\n' "$run_rc" > "$d/rc"
 }
 
 run_with_model_fallback() {
-  local backend=$1 from to
-  run_backend "$backend"
-  if [[ $backend == luna && $run_rc != 0 ]] && grep -Fq 'Selected model is at capacity' "$d/events.jsonl" 2>/dev/null; then
-    from=$model
-    case $model in
-      gpt-6.1-terra|gpt-6.1-sol) model=gpt-6-luna; to=default ;;  # maintainer 10-29: no sol
-      *) return ;;
-    esac
-    # Backends replace stderr.log; append this at worker exit, even if health failover follows.
-    model_fallback="model-fallback $from -> $to"
-    run_backend luna
-  fi
+  local backend=$1 reason from next delay=1 candidate i entry untried_allowed=0
+  local -A attempted=()
+  if [[ $backend != luna ]]; then run_backend "$backend"; return; fi
+  while :; do
+    if [[ -n ${unsupported_models[$model]+x} ]] || model_not_found_cached "$model"; then
+      reason=unsupported
+    else
+      if [[ -n ${attempted[$model]+x} ]]; then
+        sleep "$((delay + RANDOM % (delay + 1)))"
+        (( delay >= 32 )) || delay=$((delay * 2))
+        attempted=()
+      fi
+      attempted[$model]=1
+      run_backend luna
+      (( run_stop_failed )) && return
+      (( run_rc != 0 )) || return
+      if [[ $run_reason == 'model retry stalled for '* ]]; then reason=retry-stalled
+      else reason=$(model_failure_reason || true); fi
+      [[ -n $reason ]] || return
+      if [[ $reason == unsupported ]]; then
+        unsupported_models[$model]=1
+        provider_model_not_found_event && cache_model_not_found "$model"
+      fi
+      if [[ $reason != retry-stalled ]]; then
+        untried_allowed=0
+        for candidate in gpt-6-luna gpt-6.1-terra gpt-6.1-sol; do
+          if fallback_model_allowed "$candidate" && [[ -z ${unsupported_models[$candidate]+x} ]] &&
+            ! model_not_found_cached "$candidate" && [[ -z ${attempted[$candidate]+x} ]]; then
+            untried_allowed=1; break
+          fi
+        done
+      fi
+      if [[ $reason != retry-stalled ]] && (( ! untried_allowed )); then
+        run_rc=1
+        run_reason=''
+        printf '%s\n' 'model-fallback exhausted: no untried allowed model remains' >&2
+        return
+      fi
+    fi
+    from=$model; candidate=$model; next=''
+    for ((i=0; i<3; i++)); do
+      case $candidate in
+        gpt-6-luna) candidate=gpt-6.1-terra ;;
+        gpt-6.1-terra) candidate=gpt-6.1-sol ;;
+        *) candidate=gpt-6-luna ;;
+      esac
+      if fallback_model_allowed "$candidate" && [[ -z ${unsupported_models[$candidate]+x} ]] && ! model_not_found_cached "$candidate"; then next=$candidate; break; fi
+    done
+    [[ -n $next ]] || { run_rc=1; run_reason=''; return; }
+    model=$next
+    if [[ $from != "$model" ]]; then
+      entry="model-fallback $from -> $model ($reason)"
+      model_fallbacks+="$entry"$'\n'
+      printf '%s\n' "$entry" >&2
+    fi
+  done
 }
 
 # The next attempt starts with no memory of this one: 10-29 #4486 opened a second PR for the same ticket after failover.

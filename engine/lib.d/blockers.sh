@@ -35,7 +35,7 @@ reconcile_blocking_issue_root() {
   # Only these fields: the whole state can pass the 128 KiB per-argument limit.
   owner_state="$(jq -c '{run:{conclusion:{route:.run.conclusion.route,owner:.run.conclusion.owner}},hold:{kind:.hold.kind}}' <<< "$state")" \
     || { blocker_root_fail "state projection failed for #$n"; return 1; }
-  terminal_candidate="$(jq -r --argjson owner_state "$owner_state" 'any(.labels[]?; .name == "concluded") or (any(.labels[]?; .name == "on-hold") and (($owner_state.run.conclusion.route // "") == "requeue"))' <<< "$issue_json")"
+  terminal_candidate="$(jq -r --argjson owner_state "$owner_state" 'any(.labels[]?; .name == "concluded" or .name == "released") or (any(.labels[]?; .name == "on-hold") and (($owner_state.run.conclusion.route // "") == "requeue"))' <<< "$issue_json")"
   # A conclusion hold is this function's own (conclusion_hold, or a backfilled record of one).
   # Any other hold belongs to its holder and hold_sweep: requeueing it here was suppressed by
   # the hold guard and repeated every tick, ~4.5s and a history entry each (2026-09-30).
@@ -57,7 +57,7 @@ reconcile_blocking_issue_root() {
     recut_status=$?
     [ "$recut_status" -ne 2 ] || { blocker_root_fail "recut evidence read failed (status $recut_status) for #$n"; return 1; }
     if [ "$recut_status" -eq 1 ] && jq -e '.state == "tracker" or .tracker_parent == true' <<< "$state" >/dev/null 2>&1 \
-      && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
+      && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "released" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
       tracker_skip_active_delivery "$n" && return 0; [ "$?" -eq 1 ] || return 1; tracker_childless_to_triage "$n" "$state" || { [ "$?" -eq 3 ] && return 0; blocker_root_fail "childless tracker triage failed for #$n"; return 1; }
       echo "issue-pipeline: childless-tracker issue=#$n action=needs-triage" >&2
       return 0
@@ -592,23 +592,26 @@ issue_blocker_root_summary() {
 }
 
 sweep_blocking_issue_roots() {
-  local pass graph_json issue_json n state_file_path has_open_dependents sweep_failed=0
-  local snapshot_only="${1:-}"
-  local cursor_file="$AGENT_HOME/blocker-root-sweep.cursor" cursor=0 last_done=""
+  local pass graph_json issue_json n state_file_path has_open_dependents sweep_failed=0 sweep_started_at
+  local snapshot_only="${1:-}" cursor_file="$AGENT_HOME/blocker-root-sweep.cursor" cache_file="$AGENT_HOME/blocker-root-sweep.cache.json" cursor=0 last_done=""
   local roots_done=0 roots_total=0
   local sweep_deadline=$((SECONDS + BLOCKER_ROOT_SWEEP_BUDGET_SECONDS))
   OPEN_ISSUE_BLOCKER_GRAPH_JSON='[]'
   OPEN_ISSUE_BLOCKER_GRAPH_STATUS=unknown
   cursor="$(cat "$cursor_file" 2>/dev/null || true)"
   [[ "$cursor" =~ ^[0-9]+$ ]] || cursor=0
+  blocker_root_sweep_graph_cache_load "$cursor_file" "$cache_file" "$REPO" && return 0
+  sweep_started_at="$(date +%s)"
+  if ! blocker_root_sweep_graph_cache_invalidate "$cache_file"; then
+    blocker_root_sweep_cache_invalidation_failed "$cursor_file" "$cursor" || return 1
+  fi
   for pass in 1 2; do
     if ! graph_json="$(gh issue list --repo "$REPO" --state open --limit 1000 \
       --json number,title,state,labels,author,blockedBy,blocking)"; then
       echo "sweep_blocking_issue_roots: open issue dependency graph unreadable" >&2
       return 1
     fi
-    if ! jq -e 'type == "array" and all(.[]; type == "object" and (.number | type) == "number")' \
-      <<< "$graph_json" >/dev/null; then
+    if ! blocker_root_graph_json_valid <<< "$graph_json"; then
       echo "sweep_blocking_issue_roots: open issue dependency graph malformed" >&2
       return 1
     fi
@@ -635,7 +638,7 @@ sweep_blocking_issue_roots() {
           or .native_subissue_parent == true
           or .state == "tracker" or .tracker_parent == true
         ' "$state_file_path" >/dev/null 2>&1; } \
-          && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
+          && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "released" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
           last_done="$n"
           roots_done=$((roots_done + 1))
           continue
@@ -656,10 +659,11 @@ sweep_blocking_issue_roots() {
       roots_done=$((roots_done + 1))
     done < <(jq -c --argjson cursor "$cursor" '[.[] | select((.state | ascii_downcase) == "open")] | sort_by(.number)
       | (map(select(.number > $cursor)) + map(select(.number <= $cursor)))[]' <<< "$graph_json")
-    rm -f "$cursor_file"
     cursor=0
     [ "$BLOCKING_ROOT_GRAPH_CHANGED" = 1 ] || break
   done
+  blocker_root_sweep_cache_finish "$cache_file" "$cursor_file" "$sweep_started_at" \
+    "$graph_json" "$sweep_failed"
   return "$sweep_failed"
 }
 

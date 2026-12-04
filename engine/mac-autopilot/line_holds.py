@@ -11,7 +11,7 @@ the demo"; nobody reverted it and 217 h of delivery went dark with no alarm).
 node_health.py sits at its size-ratchet baseline, so these rows' metric tables, the check
 and the once-per-day alerting live here and merge into node_health at import.
 """
-import json, os, re, subprocess
+import json, os, subprocess
 from datetime import datetime, timezone
 
 CRITERIA = {
@@ -133,30 +133,62 @@ def _alert_line(row, now):
             f"problem={row['problem']}{expired} action=re-register-with-owner-and-expiry-or-release")
 
 
+def _inbox_seen_holds(agent_home, day):
+    seen = set()
+    keys = {f"line-hold:{hold}:{day}": hold for hold in (CONFIG_HOLD_ID, PAUSE_HOLD_ID)}
+    try:
+        with open(os.path.join(agent_home, "supervisor-inbox.once"), errors="ignore") as source:
+            for line in source:
+                _, separator, key = line.rstrip("\r\n").partition("\t")
+                if separator and key in keys:
+                    seen.add(keys[key])
+    except OSError:
+        pass
+    return seen
+
+
+def _write_alert_state(path, day, seen):
+    with open(path, "w", encoding="utf-8") as out:
+        json.dump({"day": day, "holds": sorted(seen)}, out, separators=(",", ":"))
+        out.write("\n")
+
+
 def alert(runtime, agent_home, repo_root, now):
     """One alerts/events.md line and one supervisor inbox line per violating hold per day.
 
     The inbox goes through supervisor_inbox_append_once keyed by hold and day, exactly like
     a founder-req stage change; lib.sh's same-text dedup rolls with the real day, so a
-    still-violating hold wakes the supervisor once every day until it is fixed. The inbox
-    append is attempted first and the events line only follows a success (a repeat call is
-    a no-op once the once-key exists), so a failed append retries on the next tick."""
+    still-violating hold wakes the supervisor once every day until it is fixed. The bounded
+    line-holds-seen.json sidecar remembers only the active UTC day and is seeded from the
+    bounded inbox-once ledger when it is first created or rolls to a new day. The inbox
+    append is attempted first and the events line only follows a success, so a failed append
+    retries on the next tick."""
     rows = line_violations(_read_json(os.path.join(runtime, "config.json")),
                            os.path.join(agent_home, "PAUSE"), now)
     if not rows:
         return
     day = f"{now:%Y-%m-%d}"
-    events = os.path.join(runtime, "alerts", "events.md")
-    seen = ""
+    alerts = os.path.join(runtime, "alerts")
+    events = os.path.join(alerts, "events.md")
+    seen_path = os.path.join(alerts, "line-holds-seen.json")
+    state = None
     try:
-        seen = open(events, errors="ignore").read()
-    except OSError:
+        with open(seen_path, encoding="utf-8") as source:
+            state = json.load(source)
+    except (OSError, ValueError):
         pass
+    state_valid = (isinstance(state, dict) and isinstance(state.get("day"), str)
+                   and isinstance(state.get("holds"), list))
+    if state_valid and state["day"] == day:
+        seen = {hold for hold in state["holds"] if isinstance(hold, str)}
+    else:
+        seen = _inbox_seen_holds(agent_home, day)
     lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib.sh")
-    os.makedirs(os.path.dirname(events), exist_ok=True)
+    os.makedirs(alerts, exist_ok=True)
+    if not state_valid or state["day"] != day:
+        _write_alert_state(seen_path, day, seen)
     for row in rows:
-        if re.search(rf"^\[{re.escape(day)}T.*LINE-HOLD-VIOLATION hold={re.escape(row['hold'])}\b",
-                     seen, re.M):
+        if row["hold"] in seen:
             continue
         done = subprocess.run(
             ["bash", "-c", 'source "$1" && supervisor_inbox_append_once "$2" "$3"',
@@ -166,3 +198,5 @@ def alert(runtime, agent_home, repo_root, now):
             continue
         with open(events, "a") as out:
             out.write(f"[{now:%Y-%m-%dT%H:%M:%SZ}] LINE-HOLD-VIOLATION {_alert_line(row, now)}\n")
+        seen.add(row["hold"])
+        _write_alert_state(seen_path, day, seen)
