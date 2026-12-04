@@ -1016,7 +1016,7 @@ ROADMAP_FASTLANE_OUTPUT="$(AGENT_HOME="$ROADMAP_FASTLANE_HOME" FASTLANE_LOG="$RO
     NIGHT="$AGENT_HOME/night"
     pipeline_system_issue_matches() { return 1; }
     issue_is_parent_tracker() { return 1; }
-    issue_body_is_direct_main_lane() { return 0; }
+    issue_body_is_pipeline_system_scope() { return 0; }
     route_pipeline_fastlane_issue() { printf "%s\n" "$1" >> "$FASTLANE_LOG"; }
     gh() {
       if [ "$1" = api ]; then
@@ -1055,7 +1055,7 @@ FASTLANE_PARENT_OUTPUT="$(FASTLANE_PARENT_LOG="$FASTLANE_PARENT_LOG" bash -c '
   eval "$2"
   REPO=test/repo
   pipeline_system_issue_matches() { return 1; }
-  issue_body_is_direct_main_lane() { return 0; }
+  issue_body_is_pipeline_system_scope() { return 0; }
   route_pipeline_fastlane_issue() { printf "DISPATCH:%s\n" "$1" >> "$FASTLANE_PARENT_LOG"; }
   gh() {
     if [ "$*" = "issue view 991008 --json state --jq .state" ]; then echo OPEN; else return 97; fi
@@ -1347,7 +1347,7 @@ assert_eq "AGENT_TRIAGE_CAP overrides triage cap" '3' "$CONFIGURED_TRIAGE_CAP"
 assert_cond "fastlane stage no longer routes pipeline-system tickets to a hand" \
   "$(grep -qF 'route_pipeline_system_candidates' "$PIPELINE_SRC" && echo 0 || echo 1)"
 assert_cond "path-only ticket routing reuses shared delivery classifier" \
-  "$(route_body="$(sed -n '/^route_nonproduct_path_issue_rows() {/,/^}/p; /^route_nonproduct_path_candidates() {/,/^}/p' "$PIPELINE_SRC")"; grep -qF 'issue_body_is_direct_main_lane' <<< "$route_body" && grep -qF 'pipeline_system_issue_matches' <<< "$route_body" && echo 1 || echo 0)"
+  "$(route_body="$(sed -n '/^route_nonproduct_path_issue_rows() {/,/^}/p; /^route_nonproduct_path_candidates() {/,/^}/p' "$PIPELINE_SRC")"; grep -qF 'issue_body_is_pipeline_system_scope' <<< "$route_body" && grep -qF 'pipeline_system_issue_matches' <<< "$route_body" && echo 1 || echo 0)"
 assert_cond "configured non-product tickets are excluded from recut and release dispatch snapshots" \
   "$(grep -A2 -F 'for next_recut in $(coord_place_filter_issues_json' "$PIPELINE_SRC" | grep -qF '$lane_labels' && grep -A8 -F 'if ! release_list_json=' "$PIPELINE_SRC" | grep -qF '$lane_labels' && echo 1 || echo 0)"
 assert_cond "pipeline-system triage uses lightweight classification before model prompt" \

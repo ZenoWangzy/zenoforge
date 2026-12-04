@@ -295,24 +295,6 @@ main_red_step_session() { # sha run_json run_history ; advances one session by o
         return 0
       fi
       main_red_session_write "$red_sha" culprit-found '.revert_attempts = ((.revert_attempts // 0) + 1)'
-      if [[ -n "$direct_request" ]]; then
-        if ! revert_sha="$(main_red_open_direct_revert "$issue" "$culprit" "$red_sha" "$red_run_id")" \
-            || ! [[ "$revert_sha" =~ ^[0-9a-f]{40}$ ]]; then
-          echo "main-red-bisect: direct-main revert for ${culprit:0:12} could not be completed (attempt $((attempts + 1))/$MAIN_RED_REVERT_ATTEMPTS)" >&2
-          return 0
-        fi
-        main_red_session_write "$red_sha" revert-open \
-          ".issue = $issue | .revert_sha = \"$revert_sha\" | .culprit_subject = $subject_json" || return 0
-        if main_red_reopen_ticket "$issue" "$culprit" "$red_sha" "$red_run_id" "direct-main commit $revert_sha"; then
-          main_red_session_write "$red_sha" reverted '.ticket_reopened = true' || return 0
-          main_red_supervisor_event "$red_sha" \
-            "status=reverted workflow=$workflow culprit=${culprit:0:12} issue=$issue revert=${revert_sha:0:12} run=$red_run_id"
-          main_red_log "red ${red_sha:0:12}: direct-main revert ${revert_sha:0:12} landed for culprit ${culprit:0:12}; ticket #$issue reopened"
-        else
-          echo "main-red-bisect: direct revert landed as ${revert_sha:0:12}, but ticket #$issue handoff will retry next tick" >&2
-        fi
-        return 0
-      fi
       if ! issue_pr="$(main_red_open_revert_pr "$issue" "$culprit" "$red_sha" "$red_run_id")" \
         || ! [[ "$issue_pr" =~ ^[0-9]+$ ]]; then
         echo "main-red-bisect: revert PR for ${culprit:0:12} could not be opened (attempt $((attempts + 1))/$MAIN_RED_REVERT_ATTEMPTS)" >&2

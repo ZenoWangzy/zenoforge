@@ -391,6 +391,20 @@ fatal_reason() {
   fi
   return 1
 }
+read_only_sandbox_start_failure() {
+  local log
+  (( brief_read_only )) || return 1
+  for log in "$d/last.md" "$d/stderr.log" "$d/backend-run.stderr.log"; do
+    [[ -f $log ]] || continue
+    if grep -Fqxi 'bwrap: setting up uid map: permission denied' "$log"; then
+      printf '[%s] SANDBOX-START-FAILED: bwrap uid map Permission denied\n' \
+        "$(date -u +%FT%TZ)" >> "$d/failover"
+      printf '%s\n' 'worker: SANDBOX-START-FAILED: bwrap uid map Permission denied' >&2
+      return 0
+    fi
+  done
+  return 1
+}
 # 11-21 queue 899: all zcode processes on a host share one sqlite database; ERR_SQLITE_ERROR "database is locked" is
 # transient contention between them, not a provider failure. The code is read from the turn.failed event itself,
 # never from a text grep of the whole log.
@@ -585,6 +599,10 @@ run_backend() {
     run_rc=1; run_reason=''; printf '%s\n' 'worker: backend session did not stop; refusing to relaunch' >&2
   elif [[ -n $monitor_reason ]]; then run_reason=$monitor_reason
   else run_reason=$(fatal_reason || true); fi
+  if read_only_sandbox_start_failure; then
+    run_rc=1
+    run_reason=''
+  fi
   printf '%s\n' "$run_rc" > "$d/rc"
 }
 

@@ -830,7 +830,6 @@ main_ci_reconcile_red_quarantine() {
   return 11
 }
 
-# Attribution only: the scheduler owns the revert push (revert_squash_merge) and the unit hand-back.
 # One report line: culprit=<sha> suite=<path> ..., or fallback=<reason> to keep the current rerun-verdict path.
 main_ci_attribute_red() {
   local run_id="$1" attempt="$2" run_head="$3" window green_sha red_run red_sha red_attempt

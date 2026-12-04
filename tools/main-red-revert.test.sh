@@ -72,6 +72,24 @@ if [[ "$1 $2" == "pr list" ]]; then # the fixture holds the answer after --jq: a
   if [[ -f $PR_FIXTURE ]]; then cat "$PR_FIXTURE"; fi
   exit 0
 fi
+if [[ "$1 $2" == "pr create" ]]; then
+  title='' base='' head='' body=''
+  while (($#)); do
+    case $1 in
+      --title) title=$2; shift 2 ;;
+      --base) base=$2; shift 2 ;;
+      --head) head=$2; shift 2 ;;
+      --body) body=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  number=${PR_NUMBER:-77}
+  jq -cn --arg number "$number" --arg title "$title" --arg base "$base" --arg head "$head" --arg body "$body" \
+    '{number:$number,title:$title,base:$base,head:$head,body:$body}' > "$PR_CREATED"
+  printf '%s\n' "$number" > "$PR_FIXTURE"
+  printf 'https://github.com/test/zenoforge/pull/%s\n' "$number"
+  exit 0
+fi
 if [[ "$1 $2" == "run view" ]]; then
   [[ -f $RUN_LOGS/$3 ]] && cat "$RUN_LOGS/$3"
   exit 0
@@ -126,7 +144,7 @@ case_dir() { # <name>: fresh bare origin and a clone to run the script in
   git -C "$d/work" checkout -q -B main
   mkdir -p "$d/logs"
   bare=$d/origin.git work=$d/work
-  export RUNS_JSON=$d/runs.json VERDICT_RUNS_JSON=$d/verdict-runs.json DISPATCH_LOG=$d/dispatch.log RUN_LOGS=$d/logs RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
+  export RUNS_JSON=$d/runs.json VERDICT_RUNS_JSON=$d/verdict-runs.json DISPATCH_LOG=$d/dispatch.log RUN_LOGS=$d/logs RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt PR_CREATED=$d/pr-created.json ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
   export HAND_PRIORITY_STATE=$d/hand-priority.json COMMIT_AUTHOR_LOGIN=factory-bot COMMIT_AUTHOR_API_FAIL=0
   jq '.teammate_pr_authors=["teammate-a"]' "$here/../engine/state/hand-priority.json" >"$HAND_PRIORITY_STATE"
   : >"$RERUN_LOG"
@@ -195,13 +213,15 @@ SLEEP
   chmod +x "$fake_bin/git" "$fake_bin/sleep"
   PATH="$fake_bin:$PATH" run
 }
-origin_file_is() { [[ $(git -C "$bare" show "main:$1") == "$2" ]]; }
-origin_file_absent() { ! git -C "$bare" cat-file -e "main:$1" 2>/dev/null; }
+revert_ref() { git -C "$bare" for-each-ref --format='%(refname:short)' 'refs/heads/agent/main-red-revert-*' | head -1; }
+origin_file_is() { local ref; ref="$(revert_ref)"; [[ -n "$ref" && $(git -C "$bare" show "$ref:$1") == "$2" ]]; }
+origin_file_absent() { local ref; ref="$(revert_ref)"; [[ -n "$ref" ]] && ! git -C "$bare" cat-file -e "$ref:$1" 2>/dev/null; }
 head_is() { [[ $(git -C "$bare" rev-parse main) == "$1" ]]; }
 alert_has() { [[ -f $ZF_ALERTS_FILE ]] && grep -q " $1 " "$ZF_ALERTS_FILE"; }
 no_conflict_alert() { ! alert_has MAIN-RED-REVERT-CONFLICT; }
 no_alerts() { [[ ! -f $ZF_ALERTS_FILE ]]; }
-subject_is() { [[ $(git -C "$bare" log -1 --format=%s main) == "$1" ]]; }
+subject_is() { local ref; ref="$(revert_ref)"; [[ -n "$ref" && $(git -C "$bare" log -1 --format=%s "$ref") == "$1" ]]; }
+pr_created_for_main() { jq -e --arg head "$(revert_ref)" --arg body_marker '## prior-art' '.base == "main" and .head == $head and (.body | contains($body_marker))' "$PR_CREATED" >/dev/null 2>&1; }
 alert_count_is() { [[ $(wc -l <"$ZF_ALERTS_FILE") -eq $1 ]]; }
 rerun_count_is() { [[ $(grep -Fxc "run rerun $1" "$RERUN_LOG" || true) -eq $2 ]]; }
 not_decided() { [[ ! -f $ZF_MAIN_RED_REVERT_HOME/main-red-revert.last ]] || ! grep -Fxq "$1" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"; }
@@ -220,15 +240,16 @@ check() { # <name> <command...>
   if "$@"; then echo "ok - $name"; else echo "not ok - $name"; while IFS= read -r l; do echo "    $l"; done <<<"$out"; failures=$((failures + 1)); fi
 }
 
-# (a) one red commit right after green: reverted, pushed, alert written
 case_dir a
 g=$(put a.txt good green); b=$(put a.txt bad "break the build")
 runs "$g:completed:success:1" "$b:completed:failure:2"
 run
 check "(a) exit 0" exit_is 0
-check "(a) origin main has the green content again" origin_file_is a.txt good
+check "(a) revert PR has the green content" origin_file_is a.txt good
 check "(a) revert commit has the Revert subject" subject_is 'Revert "break the build"'
 check "(a) alert MAIN-CI-AUTO-REVERT written" alert_has MAIN-CI-AUTO-REVERT
+check "(a) main remains red until the PR is merged" head_is "$b"
+check "(a) PR uses main and includes prior art" pr_created_for_main
 
 # (b) two red commits: the older failed run is the culprit, the newer commit stays
 case_dir b
@@ -590,23 +611,24 @@ mkdir -p "$suite_fixture/base/engine" "$suite_fixture/candidate/engine/publish-p
 for suite in "${suite_names[@]}"; do
   git -C "$bare" show "$b:engine/$suite" >"$suite_fixture/base/engine/$suite"
 done
-revert_sha=$(git -C "$bare" rev-parse main^)
+revert_target="$(revert_ref)"
+revert_sha=$(git -C "$bare" rev-parse "$revert_target^")
 revert_date=$(git -C "$bare" show -s --format=%cs "$revert_sha")
 mkdir -p "$suite_fixture/candidate-without-retirement/engine"
 legacy_rc=0
 legacy_out=$(python3 -I "$here/../engine/publish-preflight/suite-set-check.py" \
-  "$suite_fixture/base" "$suite_fixture/candidate-without-retirement" "$bare" main 2>&1) || legacy_rc=$?
+  "$suite_fixture/base" "$suite_fixture/candidate-without-retirement" "$bare" "$revert_target" 2>&1) || legacy_rc=$?
 echo "$legacy_out"
 out=$legacy_out
 check "(aa) no-retirement control reproduces the old suite-set failure" test "$legacy_rc" -eq 1
 for suite in "${suite_names[@]}"; do
   check "(aa) no-retirement control loses $suite" grep -Fq "LOST baseline suite: $suite" <<<"$legacy_out"
 done
-git -C "$bare" show main:engine/publish-preflight/retired-suites.txt >"$suite_fixture/candidate/engine/publish-preflight/retired-suites.txt" 2>/dev/null \
+git -C "$bare" show "$revert_target:engine/publish-preflight/retired-suites.txt" >"$suite_fixture/candidate/engine/publish-preflight/retired-suites.txt" 2>/dev/null \
   || : >"$suite_fixture/candidate/engine/publish-preflight/retired-suites.txt"
 suite_rc=0
 suite_out=$(python3 -I "$here/../engine/publish-preflight/suite-set-check.py" \
-  "$suite_fixture/base" "$suite_fixture/candidate" "$bare" main 2>&1) || suite_rc=$?
+  "$suite_fixture/base" "$suite_fixture/candidate" "$bare" "$revert_target" 2>&1) || suite_rc=$?
 echo "$suite_out"
 out=$suite_out
 check "(aa) suite-set-check passes after the automatic revert" test "$suite_rc" -eq 0
@@ -617,8 +639,8 @@ for suite in "${suite_names[@]}"; do
     "$suite_fixture/candidate/engine/publish-preflight/retired-suites.txt"
 done
 retirement_is_separate_commit() {
-  [[ $(git -C "$bare" show -s --format=%s main) == 'Retire suites removed by automatic revert' \
-    && $(git -C "$bare" rev-parse main^) == "$revert_sha" ]]
+  [[ $(git -C "$bare" show -s --format=%s "$revert_target") == 'Retire suites removed by automatic revert' \
+    && $(git -C "$bare" rev-parse "$revert_target^") == "$revert_sha" ]]
 }
 revert_has_no_retirement_path() { ! git -C "$bare" diff-tree --no-commit-id --name-only -r "$revert_sha" \
   | grep -q '^engine/publish-preflight/retired-suites.txt$'; }
