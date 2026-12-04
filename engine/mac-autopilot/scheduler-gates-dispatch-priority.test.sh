@@ -224,7 +224,9 @@ printf '%s\n' '{"units":[]}' > "$UNITS"
 MAX_PENDING_REVIEWS=1 register_new_prs
 [[ "$(jq -r '.units[0].id // ""' "$UNITS")" == pr-1 && "$body_reads" == 1 && "$label_calls" == 10 ]] || { echo "hotfix intake failed: unit=$(jq -r '.units[0].id // ""' "$UNITS") body_reads=$body_reads label_calls=$label_calls"; exit 1; }
 SCHEDULER_SCOPE_LIB_DIR="$ENGINE_ROOT/engine/lib.d"
+scheduler_jq_arg_file_fixture="$(declare -f scheduler_jq_arg_file)"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/lib-bridge.sh"
+eval "$scheduler_jq_arg_file_fixture"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch.sh"
 dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
 (
