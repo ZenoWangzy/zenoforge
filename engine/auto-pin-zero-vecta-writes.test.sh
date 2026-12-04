@@ -214,6 +214,9 @@ export ZF_AUTO_PIN_PSI_FILE="$tmp/cpu-pressure" ZF_ENGINE_SYNC="$tmp/bin/engine-
 export ZF_ENGINE_CHANNEL_REMOTE="$channel_store"
 export ZF_AUTO_PIN_CHANNEL_REFRESH_SECS=300
 export PIN_EXPECTED_ENGINE="$candidate_engine" PIN_CONVERGE_CALLS="$tmp/converge.calls" PIN_GATE_CALLS="$tmp/gate.calls"
+mkdir -p "$AGENT_HOME/engine-versions/$base_engine/engine"
+printf 'zenoforge_sha=%s\n' "$base_engine" > "$AGENT_HOME/engine-versions/$base_engine/BUILD-INFO"
+ln -s "engine-versions/$base_engine/engine" "$AGENT_HOME/engine-live"
 printf 'some avg10=0 avg60=0 avg300=0 total=0\n' > "$ZF_AUTO_PIN_PSI_FILE"
 : > "$PIN_CONVERGE_CALLS" "$PIN_GATE_CALLS"
 mkdir -p "$ZF_AUTO_PIN_HOME"

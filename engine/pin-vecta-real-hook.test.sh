@@ -109,12 +109,14 @@ output="$fixture/pin.log"
 if ! AGENT_HOME="$agent" ZF_STATE_HOME="$state" ZF_ENGINE_PIN_CONFIG_ROOT="$state/engine-pin-configs" \
   ZF_ENGINE_SYNC="$live/engine-sync.sh" ZF_LOCAL_CLONE="$engine_repo" GH="$fixture/bin/gh" \
   HOOK_CALLED="$fixture/hook-called" PIN_CAPTURE_VERSION="$capture_root" \
-  bash "$repo_root/tools/pin-vecta.sh" "$new_engine" "$snapshot" >"$output" 2>&1; then
+  bash "$repo_root/tools/pin-vecta.sh" "$new_engine" "$fixture/target-not-mounted" >"$output" 2>&1; then
   cat "$output" >&2
   fail 'real snapshot hook pin build failed'
 fi
 
-grep -Fq 'pin-vecta: prepared pin sha=' "$output" || fail 'pin preparation did not report the prepared SHA'
+grep -Fq "pin-vecta: selected sha=$new_engine active sha=$old_engine desired sha=$old_engine" "$output" \
+  || fail 'pin preparation did not report selected and active full SHAs'
+[[ ! -e "$fixture/target-not-mounted" ]] || fail 'pin preparation created a target checkout'
 [[ ! -e "$fixture/hook-called" ]] || fail 'the snapshot VectA hook was executed'
 capture=$(find "$capture_root" -mindepth 1 -maxdepth 1 -type d -print -quit)
 [[ -d "$capture/engine" && -s "$capture/PACK-FILES" ]] || fail 'captured version is incomplete'
