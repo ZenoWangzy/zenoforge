@@ -534,6 +534,54 @@ assert rows[1]["task"] == "Real issue title", rows
 print("dashboard fill_titles skips issue-less cards: PASS")
 CHECK
 
+python3 - "$script_dir" "$f/issue-titles.json" <<'CHECK' || fail 'fill_titles mixed titles from different repos'
+import json, sys
+sys.path.insert(0, sys.argv[1]); import dashboard_titles
+cache_path = sys.argv[2]
+with open(cache_path, "w", encoding="utf-8") as cache:
+    json.dump({"zenowangzy/zenoforge": {"555": "Zenoforge title"}}, cache)
+rows = [{"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/zenoforge"},
+        {"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/vecta"}]
+calls = []
+def fetch(argv, timeout):
+    calls.append(argv)
+    fields = [argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-F"]
+    assert "owner=ZenoWangzy" in fields and "name=vecta" in fields, fields
+    return json.dumps({"data": {"repository": {"r555": {"title": "VectA title"}}}})
+
+dashboard_titles.fill_titles(rows, {}, cache_path, fetch, "ZenoWangzy/zenoforge")
+assert [row["task"] for row in rows] == ["Zenoforge title", "VectA title"], rows
+assert len(calls) == 1, calls
+with open(cache_path, encoding="utf-8") as cache_file:
+    cache = json.load(cache_file)
+assert cache["zenowangzy/zenoforge#555"] == "Zenoforge title", cache
+assert cache["zenowangzy/vecta#555"] == "VectA title", cache
+
+cached_rows = [{"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/zenoforge"},
+               {"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/vecta"}]
+dashboard_titles.fill_titles(cached_rows, {}, cache_path,
+                             lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")), "")
+assert [row["task"] for row in cached_rows] == ["Zenoforge title", "VectA title"], cached_rows
+
+batch_rows = [{"issue": number, "task": f"opt-i{number}", "repo": f"ZenoWangzy/{repo}"}
+              for repo in ("zenoforge", "vecta") for number in (555, 556)]
+batch_repos = []
+def fetch_batch(argv, timeout):
+    fields = [argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-F"]
+    repo = next(field.split("=", 1)[1] for field in fields if field.startswith("name="))
+    query = next(argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-f")
+    assert "r555:issueOrPullRequest" in query and "r556:issueOrPullRequest" in query, query
+    batch_repos.append(repo)
+    title = "Zenoforge" if repo == "zenoforge" else "VectA"
+    return json.dumps({"data": {"repository": {
+        "r555": {"title": f"{title} 555"}, "r556": {"title": f"{title} 556"}}}})
+
+dashboard_titles.fill_titles(batch_rows, {}, cache_path + ".batch", fetch_batch, "")
+assert batch_repos == ["vecta", "zenoforge"], batch_repos
+assert [row["task"] for row in batch_rows] == ["Zenoforge 555", "Zenoforge 556", "VectA 555", "VectA 556"], batch_rows
+print("dashboard fill_titles scopes titles and batches missing issues by repo: PASS")
+CHECK
+
 python3 - "$script_dir" "$f/issue-titles-partial.json" <<'CHECK' || fail 'fill_titles discarded partial GraphQL data or retried an unknown number'
 import json, sys
 sys.path.insert(0, sys.argv[1]); import dashboard_titles
