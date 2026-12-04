@@ -509,6 +509,8 @@ old_live_dry_agent="$tmp/old-live-dry-agent"
 old_live_dry_state="$old_live_dry_agent/state"
 old_live_dry_engine="$tmp/old-live-dry-engine"
 old_live_engine=$(cd -- "$product_gate_agent/engine-live" && pwd -P)
+cp "$tmp/bin/engine-sync" "$old_live_engine/engine-sync.sh"
+chmod +x "$old_live_engine/engine-sync.sh"
 mkdir -p "$old_live_dry_state/engine-pin-configs/$old_engine"
 cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$old_live_dry_state/engine-pin-configs/$old_engine/"
 printf '%s\n' "$old_engine" > "$old_live_dry_state/engine-pin"

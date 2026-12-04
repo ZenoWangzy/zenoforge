@@ -113,7 +113,7 @@ quick_land_commit_refusal() { # [test commands]
   [[ -f engine/rule-lane.sh ]] || { echo 'engine/rule-lane.sh is missing'; return 0; }
   bash engine/rule-lane.sh origin/main HEAD >/dev/null 2>&1 || { echo 'rule-lane refused the change'; return 0; }
   out="$(quick_land_engine_artifact_preflight origin/main HEAD 2>&1)" || { echo "$out"; return 0; }
-  [[ -z "$out" ]] || echo "$out"
+  [[ -z "$out" ]] || printf '%s\n' "$out" >&2
   # Main CI checks every engine *.test.sh for the bootstrap before any suite runs; the focused suites do not
   # (2026-11-20: a new test file without it turned main red for 46 minutes).
   local -a suites; mapfile -t suites < <(git diff --name-only --diff-filter=AM origin/main HEAD -- ':(glob)engine/**/*.test.sh')

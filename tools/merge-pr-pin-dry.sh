@@ -6,9 +6,9 @@ merge_pr_pin_update_branch() {
 merge_pr_pin_dry_tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 merge_pr_pin_dry_ok() (
-  local pr="$1" head_sha="$2" raw paths path root ref fetched output home live_engine_link live_artifact repo main_sha current_main
+  local pr="$1" head_sha="$2" raw paths path root ref fetched output home live_engine_link live_artifact pr_repo main_sha current_main
   local -a files=()
-  repo="$(gh_key_cache_repo)" && raw="$(gh_pr_files_cached "$repo" "$pr" "$head_sha")" \
+  pr_repo="$(gh_key_cache_repo)" && raw="$(gh_pr_files_cached "$pr_repo" "$pr" "$head_sha")" \
     && paths="$(jq -rs 'add // [] | [.[] | (.filename, .previous_filename // empty)] | unique | join("\n")' <<<"$raw")" || {
       merge_pr_refuse "$pr" 'could not read PR files for the engine artifact preflight'
       return 1

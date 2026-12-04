@@ -118,14 +118,13 @@ grep -Fq "selected sha=$engine_head refused: fixture refusal: unsupported engine
   || fail "refusal omitted the selected SHA or reason: $output"
 
 mkdir -p "$fixture/bin"
-cat > "$fixture/bin/timeout" <<'TIMEOUT'
+cat > "$fixture/bin/timeout" <<TIMEOUT
 #!/usr/bin/env bash
-printf '%s\n' "$*" > "$TIMEOUT_ARGS"
+printf '%s\n' "\$*" > "$fixture/timeout.args"
 printf 'simulated timeout\n' >&2
 exit 124
 TIMEOUT
 chmod +x "$fixture/bin/timeout"
-export TIMEOUT_ARGS="$fixture/timeout.args"
 if output="$(PATH="$fixture/bin:$PATH" land_engine_artifact_preflight "$engine_repo" "$engine_head" "$live_artifact" 2>&1)"; then
   fail 'a timed-out artifact preflight was accepted'
 else

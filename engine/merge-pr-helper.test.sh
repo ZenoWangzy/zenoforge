@@ -276,7 +276,7 @@ gh() {
       ;;
   esac
 }
-PR_FILES='["tools/quick-land.sh"]'
+PR_FILES='["tools/pin-fail-triage.sh"]'
 : > "$fixture/gh-calls"
 PR_CI_HEAD="$sha"
 assert_refuses "PR CI has not completed all required test checks for $sha" 'missing PR CI receipt'
