@@ -30,36 +30,6 @@ if [[ -n "${ZF_ENGINE_SELECTION:-}" ]] \
   echo "pin-vecta: invalid requested selector '$requested_engine_selection'" >&2
   exit 2
 fi
-agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
-state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
-pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
-active_engine_sha=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
-  bash "$repo_root/engine/engine-pin.sh" current 2>/dev/null) || active_engine_sha=''
-if [[ ! "$engine_sha" =~ ^[0-9a-f]{40}$ ]]; then
-  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine SHA must be a full commit SHA\n' \
-    "$engine_sha" "${active_engine_sha:-unavailable}" >&2
-  exit 2
-fi
-[[ "$active_engine_sha" =~ ^[0-9a-f]{40}$ ]] || {
-  printf 'pin-vecta: refusing pin selected sha=%s active sha=unavailable reason=active engine pin is unavailable in Zenoforge host state\n' \
-    "$engine_sha" >&2
-  exit 2
-}
-if [[ -f "$pin_file" ]]; then
-  old_engine_sha=$(cat -- "$pin_file") || {
-    printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=desired engine pin could not be read from Zenoforge host state\n' \
-      "$engine_sha" "$active_engine_sha" >&2
-    exit 2
-  }
-else
-  old_engine_sha=$active_engine_sha
-fi
-[[ "$old_engine_sha" =~ ^[0-9a-f]{40}$ ]] || {
-  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=desired engine pin is unavailable in Zenoforge host state\n' \
-    "$engine_sha" "$active_engine_sha" >&2
-  exit 2
-}
-printf 'pin-vecta: selected sha=%s active sha=%s desired sha=%s\n' "$engine_sha" "$active_engine_sha" "$old_engine_sha"
 engine_repo=${ZF_LOCAL_CLONE:-$repo_root}
 engine_repo=$(git -C "$engine_repo" rev-parse --show-toplevel 2>/dev/null) \
   || { echo "pin-vecta: engine checkout is not a git repository: ${ZF_LOCAL_CLONE:-$repo_root}" >&2; exit 2; }
@@ -107,6 +77,37 @@ elif ! git -C "$engine_repo" cat-file -e "$engine_sha^{commit}" 2>/dev/null; the
 fi
 git -C "$engine_repo" cat-file -e "$engine_sha^{commit}" 2>/dev/null \
   || { echo "pin-vecta: published engine commit is unavailable: $engine_sha" >&2; exit 2; }
+
+agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
+state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
+pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
+active_engine_sha=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
+  bash "$repo_root/engine/engine-pin.sh" current 2>/dev/null) || active_engine_sha=''
+if [[ ! "$engine_sha" =~ ^[0-9a-f]{40}$ ]]; then
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine SHA must be a full commit SHA\n' \
+    "$engine_sha" "${active_engine_sha:-unavailable}" >&2
+  exit 2
+fi
+[[ "$active_engine_sha" =~ ^[0-9a-f]{40}$ ]] || {
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=unavailable reason=active engine pin is unavailable in Zenoforge host state\n' \
+    "$engine_sha" >&2
+  exit 2
+}
+if [[ -f "$pin_file" ]]; then
+  old_engine_sha=$(cat -- "$pin_file") || {
+    printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=desired engine pin could not be read from Zenoforge host state\n' \
+      "$engine_sha" "$active_engine_sha" >&2
+    exit 2
+  }
+else
+  old_engine_sha=$active_engine_sha
+fi
+[[ "$old_engine_sha" =~ ^[0-9a-f]{40}$ ]] || {
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=desired engine pin is unavailable in Zenoforge host state\n' \
+    "$engine_sha" "$active_engine_sha" >&2
+  exit 2
+}
+printf 'pin-vecta: selected sha=%s active sha=%s desired sha=%s\n' "$engine_sha" "$active_engine_sha" "$old_engine_sha"
 
 command -v jq >/dev/null || { echo 'pin-vecta: jq is required' >&2; exit 2; }
 gh_bin=${GH:-gh}
