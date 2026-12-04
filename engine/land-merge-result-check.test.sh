@@ -209,15 +209,20 @@ jq '.switches["roadmap-order"] |= not' "$repo/.zenoforge/model-policy.default.js
 cp "$fixture/model-policy-updated.json" "$repo/.zenoforge/model-policy.default.json"
 command git -C "$repo" add .zenoforge/model-policy.default.json
 command git -C "$repo" commit -qm '[skip ci] model policy: update defaults'
-if ! FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/model-policy.log" 2>&1; then
-  cat "$fixture/model-policy.log" >&2
-  fail 'land-direct-main refused a test-referenced model-policy-only commit'
+if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/model-policy.log" 2>&1; then
+  fail 'land-direct-main accepted a test-referenced model-policy-only commit'
 fi
-command git --git-dir="$remote" show main:.zenoforge/model-policy.default.json > "$fixture/model-policy-landed.json"
-cmp -s "$fixture/model-policy-updated.json" "$fixture/model-policy-landed.json" \
-  || fail 'model policy did not land on the fixture main branch'
-command git --git-dir="$remote" update-ref refs/heads/main "$main"
-command git -C "$repo" update-ref refs/remotes/origin/main "$main"
+grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/model-policy.log" \
+  || { cat "$fixture/model-policy.log" >&2; fail 'model-policy-only direct-main attempt did not report the PR route'; }
+command git -C "$repo" show HEAD:.zenoforge/model-policy.default.json > "$fixture/model-policy-branch.json"
+cmp -s "$fixture/model-policy-updated.json" "$fixture/model-policy-branch.json" \
+  || fail 'model policy change was not retained on its topic branch'
+command git --git-dir="$remote" show main:.zenoforge/model-policy.default.json > "$fixture/model-policy-main.json"
+command git -C "$repo" show "$main:.zenoforge/model-policy.default.json" > "$fixture/model-policy-base.json"
+cmp -s "$fixture/model-policy-base.json" "$fixture/model-policy-main.json" \
+  || fail 'model-policy-only direct-main attempt changed main content'
+[[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$main" ]] \
+  || fail 'model-policy-only direct-main attempt changed the fixture main branch'
 
 command git -C "$repo" checkout -q -B agent/issue-2017-script "$main"
 printf 'printf updated\n' > "$repo/.zenoforge/guard.sh"
@@ -296,16 +301,17 @@ printf '{"engine":"pinned","hook":"scripts/fixture-pin-hook.sh"}\n' > "$repo/.ze
 printf 'engine/config\tverified engine change\n' > "$repo/.zenoforge/build/intended-changes.tsv"
 command git -C "$repo" add .zenoforge/build.json .zenoforge/build/intended-changes.tsv
 command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
-if ! FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/pin-intended.log" 2>&1; then
-  cat "$fixture/pin-intended.log" >&2
-  fail 'land-direct-main refused a pin with intended changes'
+if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/pin-intended.log" 2>&1; then
+  fail 'land-direct-main accepted a pin with intended changes'
 fi
-command git --git-dir="$remote" show main:.zenoforge/build.json | grep -Fq '"engine":"pinned"' \
-  || fail 'pin manifest did not land on the fixture main branch'
-command git --git-dir="$remote" show main:.zenoforge/build/intended-changes.tsv | grep -Fq 'verified engine change' \
-  || fail 'intended changes did not land on the fixture main branch'
-command git --git-dir="$remote" update-ref refs/heads/main "$main"
-command git -C "$repo" update-ref refs/remotes/origin/main "$main"
+grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/pin-intended.log" \
+  || { cat "$fixture/pin-intended.log" >&2; fail 'pin-intended direct-main attempt did not report the PR route'; }
+command git -C "$repo" show HEAD:.zenoforge/build.json | grep -Fq '"engine":"pinned"' \
+  || fail 'pin manifest was not retained on its topic branch'
+command git -C "$repo" show HEAD:.zenoforge/build/intended-changes.tsv | grep -Fq 'verified engine change' \
+  || fail 'intended changes were not retained on their topic branch'
+[[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$main" ]] \
+  || fail 'pin-intended direct-main attempt changed the fixture main branch'
 
 command git -C "$repo" checkout -q -B agent/issue-2017-pin-extra-config "$main"
 printf '{"engine":"pinned"}\n' > "$repo/.zenoforge/build.json"
@@ -437,11 +443,14 @@ command git -C "$repo" checkout -q -B agent/issue-1956-factory "$main"
 printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
 command git -C "$repo" add .zenoforge/mac-autopilot/config.template.json
 command git -C "$repo" commit -qm '[skip ci] chore(factory): resume workers'
-if ! FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/factory-config.log" 2>&1; then
-  cat "$fixture/factory-config.log" >&2
-  fail 'land-direct-main refused a factory-config-only commit'
+if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/factory-config.log" 2>&1; then
+  fail 'land-direct-main accepted a factory-config-only commit'
 fi
-[[ "$(command git --git-dir="$remote" show main:.zenoforge/mac-autopilot/config.template.json)" == '{"max_workers":99,"implement_cap":99}' ]] \
-  || fail 'factory config did not land on the fixture main branch'
+grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/factory-config.log" \
+  || { cat "$fixture/factory-config.log" >&2; fail 'factory-config direct-main attempt did not report the PR route'; }
+[[ "$(command git -C "$repo" show HEAD:.zenoforge/mac-autopilot/config.template.json)" == '{"max_workers":99,"implement_cap":99}' ]] \
+  || fail 'factory config was not retained on its topic branch'
+[[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$main" ]] \
+  || fail 'factory-config direct-main attempt changed the fixture main branch'
 
 printf 'land-merge-result-check.test.sh: PASS\n'

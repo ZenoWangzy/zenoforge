@@ -127,8 +127,6 @@ HAND_ISSUE_IDS="$(hand_agent_issue_ids_from_brief "$NAME" "$BRIEF" "${HAND_ISSUE
 }
 if [[ "$TIER" == optimization && "$ROLE" =~ ^(work|hard)$ && -n "$HAND_ISSUE_IDS" ]] \
   && ! grep -Fq '## 车道判定（launch' "$BRIEF"; then
-  # Decide the direct-main vs PR lane before the worker starts. Keep the
-  # verdict in the durable brief so supervisor recovery sees the same route.
   lane_issue="${HAND_ISSUE_IDS%% *}"
   lane_verdict="$(brief_lane_verdict "$lane_issue" "$BRIEF")"
   printf '\n%s\n' "$lane_verdict" >> "$BRIEF"
@@ -229,12 +227,11 @@ rendered="$NIGHT/.rendered-$NAME.md"
 
 Publish each independently complete unit before beginning the next:
 run only static checks (`bash -n`, `node --check`, and static lint/typecheck
-scans), commit, push (direct to main for pipeline-system changes; open or
-update a PR for product code), and leave the issue/PR record.
+scans), commit to a topic branch, push it, open or update a PR, and leave the
+issue/PR record. Every target-repository change uses this PR route.
 Do not run test files or suites locally or record local test receipts.
 This test policy overrides conflicting instructions in the operator brief and skills.
-Product PR CI supplies the test receipt; the post-land pipeline verifies direct-main changes.
-For product code, open/update the PR, record it in your report, then exit.
+PR CI supplies the test receipt. Record the PR and head in your report, then exit.
 The night caretaker merges PRs after checks turn green. Do not poll CI or wait
 for a queue. Start the next unit immediately after publishing.
 Before finishing, every PR you opened is merged or closed, or its handoff is
@@ -259,18 +256,18 @@ The night tick tracks the dependency and redispatches this brief in the same
 worktree when it lands. Do not poll or idle-wait. SPINNING token threshold:
 `ZF_AGENT_SPIN_THRESHOLD_SECONDS` (default 1200 seconds).
 
-## Delivery lane (maintainer rulings 2026-09-23 / 2026-09-24: pipeline changes land directly and fast)
+## Delivery lane
 
-- **Pipeline-system changes** — anything under `engine/`, `.agents/skills/`, `docs/agents/`, `lessons/`, and the operator scripts — do NOT go through PR / CI queue / Postsubmit / release. Run only static checks before committing; the post-land Pipeline suites verify the change. Write issue references as `issue NNNN`, never `Fixes #NNNN`. Commit on your own branch with `[skip ci]` in every subject. Add a `Plan-Package` trailer, then run `bash engine/land-direct-main.sh --enqueue`. It records the request and returns immediately; the detached unit serializes rebase, fast local preflight, and push. Exit with `STATUS: LANDING-QUEUED`; the unit updates your report to `DONE` with `LANDED <sha>`. If landing fails, it writes `BLOCKED-ON landing-failed <ticket>` and night tick resumes you in the same worktree. Never wait for the unit or CI. Never check out `main` in any worktree; never touch `$HOME/src/target-repo` or `@AGENT_HOME@/checkout`. Keep pipeline-only and docs-only commits separate. The pipeline runs from `@AGENT_HOME@/checkout`, which fast-forwards to main on its next tick — that is the deploy.
+- **Pipeline-system changes** — anything under `engine/`, `.agents/skills/`, `docs/agents/`, `lessons/`, and the operator scripts — use the same topic branch, PR CI, review, merge queue, and release lane as other changes. Run only static checks locally. Write issue references as `Refs #NNNN`. Do not add `[skip ci]` to PR commits. Never push the target default branch, merge a PR directly, deploy, or modify GitHub state outside PR creation and updates. The night caretaker processes the PR after checks pass.
 - **the product product code** (`packages/`, `apps/`, anything that ships in a production image) keeps the full flow: topic branch → PR → CI → merge → release leg → production acceptance.
 - **This dev box has no container runtime.** Testcontainers integration suites and image builds run in PR CI ("Run touched Postsubmit integration gates" and the image jobs). Run only static checks locally, then commit, push and open the PR. A missing local Docker is never a reason to hold back a commit, a push or a PR, and never a `BLOCKED-ON`.
-- `.github/workflows/*` other than the agent-workflow-contract file are not in the direct lane; they still need a PR.
+- `.github/workflows/*` changes use the same PR lane.
 
 ## Follow-up and final status contract
 
 - A hand's observation about a ticket it owns stays on that ticket: comment with evidence and acceptance; do not open a follow-up issue for that observation. File a new issue only for a distinct, independently actionable defect, with observed evidence and testable acceptance criteria. Product work gets `needs-triage`; pipeline-system work gets `pipeline-system` and `needs-triage`.
 - A fix for a stuck pipeline stage stays out of band through node-auto-owner. Do not enqueue that fix behind the stage it repairs.
-- End your final report with exactly one line: `STATUS: DONE`, `STATUS: FOLLOWUP(123, 456)`, `STATUS: NEEDS-DECISION`, `STATUS: FAILED`, or (after accepted pipeline enqueue) `STATUS: LANDING-QUEUED`.
+- End your final report with exactly one line: `STATUS: DONE`, `STATUS: FOLLOWUP(123, 456)`, `STATUS: NEEDS-DECISION`, or `STATUS: FAILED`.
 - Write to `@AGENT_HOME@/supervisor-inbox` only for `NEEDS-DECISION`, `FAILED`, or a guard breach. `DONE` and `FOLLOWUP(...)` never write there.
 
 ## Code graph tools

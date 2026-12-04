@@ -108,7 +108,7 @@ units "$(pipeline_unit pr-91 91)"
 GH_MERGES=(); run_merge_lane || :
 red_id="main-red-${red_sha:0:9}"
 [[ "$(field "$red_id" .stage)" == implement-pending ]] || fail "a still-red rerun did not open the fix-forward main-red unit ($(field "$red_id" .stage))"
-[[ "$(field "$red_id" .lane)" == direct-main ]] || fail "the main-red unit is not a direct-main unit"
+[[ "$(field "$red_id" .lane)" == pr ]] || fail "the main-red unit is not a PR-lane unit"
 [[ "$(field "$red_id" .title)" == "fix red main CI at ${red_sha:0:9}" ]] || fail "the main-red unit title does not name the configured workflow ($(field "$red_id" .title))"
 grep -q "MAIN-RED unit=$red_id main=$red_sha run=701" <<<"$(gate_alerts_since "$mark")" \
   || fail 'the main-red unit opening was not alerted'
@@ -156,21 +156,15 @@ if jq -e 'any(.units[]; .main_red == true)' "$UNITS" >/dev/null; then fail 'a mi
 [[ "$SUITES_RUN_QUERIES" -eq 0 ]] || fail "the gate still queried Pipeline suites runs ($SUITES_RUN_QUERIES times)"
 [[ "$SUITES_DISPATCHES" -eq 0 ]] || fail "the gate dispatched pipeline-suites.yml ($SUITES_DISPATCHES times)"
 
-# ---------- 红 main 的回退落地后：替代门禁工作流不代派 pipeline-suites.yml，只留一条操作者可见的说明 ----------
 mr_dir_saved="$MAIN_RED_DIR"; MAIN_RED_DIR="$fixture/mr-wf-dir"; rm -rf "$MAIN_RED_DIR"; mkdir -p "$MAIN_RED_DIR"
-revert_squash_merge() { return 0; }
 printf 'culprit=%s suite=engine/x.test.sh first-red-run=701 green=%s\n' "$M2" "$green_sha" > "$MAIN_RED_DIR/$red_sha.report"
 : > "$MAIN_RED_DIR/$red_sha.started"
 : > "$LOG"
 eval "$main_red_real"
 MAIN_RED_REVERTED=0; main_red_attribution "$red_sha" 701 2 || :
-[[ -e "$MAIN_RED_DIR/$red_sha.reverted" && "$MAIN_RED_REVERTED" == 1 ]] || fail 'the revert did not complete for a configured-workflow gate'
+[[ -e "$MAIN_RED_DIR/$red_sha.attributed" && ! -e "$MAIN_RED_DIR/$red_sha.reverted" && "$MAIN_RED_REVERTED" == 0 ]] || fail 'main-red attribution attempted a direct revert'
 [[ "$SUITES_DISPATCHES" -eq 0 ]] || fail 'a configured-workflow repo still dispatched Pipeline suites after a revert'
-grep -q 'CI run on the revert push verifies it; no pipeline-suites dispatch' "$LOG" \
-  || fail "the revert verification path was not explained to the operator: $(tail -5 "$LOG")"
-grep -q "MAIN-RED-REVERTED main=$red_sha" "$A/alerts/gate.md" || fail 'the revert alert is missing'
 main_red_attribution() { MAIN_RED_REVERTED=0; MAIN_RED_PENDING=0; }
-unset -f revert_squash_merge
 MAIN_RED_DIR="$mr_dir_saved"
 
 ROOT="$wf_root_saved"

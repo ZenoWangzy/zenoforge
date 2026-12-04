@@ -380,10 +380,10 @@ guard_run guard-ruled-fourth.log bash keep "$next_refusal_head" repair
 jq -e '.units[0] | .stage == "repair-pending" and ([.history[] | select(.stage == "worker-guard-refused")] | length == 4) and ([.history[] | select(.stage == "supervisor-escalated")] | length == 1)' "$UNITS" >/dev/null \
   || { echo "one refusal after a supervisor ruling parked again: $(jq -c '.units[0]' "$UNITS")" >&2; exit 1; }
 
-guard_review_rule="$(lane_rule direct-main test-head)"
-[[ "$guard_review_rule" == *'评审阶段不得运行测试命令'* && "$guard_review_rule" == *'测试文件可只读检查'* && "$guard_review_rule" == *'Focused 检查在 land 后的 Pipeline 运行'* && "$guard_review_rule" == *'test evidence: not run, post-land'* ]] \
-  || { echo 'direct-main review does not tell reviewers to inspect tests without running them' >&2; exit 1; }
-echo 'ok - test-guard outcomes, repeated refusals, and direct-main review evidence'
+guard_review_rule="$(review_fix_prompt_rule pr)"
+[[ "$guard_review_rule" == *'评审中不得编辑代码、创建提交、推送分支或运行测试'* ]] \
+  || { echo 'review instructions do not keep test execution out of review' >&2; exit 1; }
+echo 'ok - test-guard outcomes, repeated refusals, and PR review evidence'
 
 # Row 898: the frozen-log collect (usage reader, whole-log jq, session usage) runs with the ledger lock
 # released; the ledger writes (set_unit, workers_update) see it held; a worker row that changed while the

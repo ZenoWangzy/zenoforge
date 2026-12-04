@@ -12,7 +12,13 @@ test('advisor schema defines the plan contract and exempts terminal close verdic
   const plan = schema.properties?.plan;
   assert.ok(plan, 'advisor schema is missing the plan contract');
   assert.deepEqual(plan.required, ['changes', 'tests_fail_first', 'non_goals']);
-  assert.deepEqual(Object.keys(plan.properties), ['changes', 'tests_fail_first', 'non_goals']);
+  assert.deepEqual(Object.keys(plan.properties), [
+    'changes',
+    'tests_fail_first',
+    'non_goals',
+    'candidate_problems',
+    'selected_problem',
+  ]);
   assert.deepEqual(plan.properties.changes.items.required, ['file', 'symbol', 'change']);
 
   const conditional = schema.allOf?.find((rule) => rule.if?.properties?.verdict);
@@ -31,6 +37,56 @@ test('advisor schema defines the plan contract and exempts terminal close verdic
       non_goals: ['Do not change provider selection.'],
     },
   }), 'valid');
+});
+
+test('an advisor plan records candidate problem names, signals, and the selected problem', () => {
+  const plan = {
+    changes: [{ file: 'engine/worker.sh', symbol: 'dispatch_worker', change: 'Preserve the selected route.' }],
+    tests_fail_first: ['bash engine/worker.test.sh'],
+    non_goals: ['Do not change provider selection.'],
+    candidate_problems: [
+      { name: 'cache stampede', signal: 'many workers miss one key together' },
+      { name: 'thundering herd', signal: 'retries synchronize after one shared failure' },
+      { name: 'stale read', signal: 'the value is old without concurrent misses' },
+    ],
+    selected_problem: 'cache stampede',
+  };
+
+  assert.equal(advisorPlanAction({ verdict: 'advised', plan }), 'valid');
+  const brief = advisorPlanBrief('Issue brief.\n\n## prior-art\nhttps://example.com/prior-art', plan);
+  assert.ok(brief.includes(JSON.stringify(plan)));
+  assert.match(brief, /cache stampede/);
+  assert.match(brief, /many workers miss one key together/);
+  assert.match(brief, /Selected problem: cache stampede/);
+  assert.match(brief, /## prior-art\nhttps:\/\/example\.com\/prior-art/);
+});
+
+test('a selected problem must be one of the recorded candidates', () => {
+  const plan = {
+    changes: [{ file: 'engine/worker.sh', symbol: 'dispatch_worker', change: 'Preserve the selected route.' }],
+    tests_fail_first: ['bash engine/worker.test.sh'],
+    non_goals: ['Do not change provider selection.'],
+    candidate_problems: [
+      { name: 'cache stampede', signal: 'many workers miss one key together' },
+      { name: 'thundering herd', signal: 'retries synchronize after one shared failure' },
+    ],
+    selected_problem: 'stale read',
+  };
+
+  assert.equal(advisorPlanAction({ verdict: 'advised', plan }), 'reask');
+  assert.equal(advisorPlanAction({ verdict: 'advised', plan }, true), 'failure');
+});
+
+test('an empty candidate list stays valid and reports missing reframe data', () => {
+  const plan = {
+    changes: [{ file: 'engine/worker.sh', symbol: 'dispatch_worker', change: 'Preserve the selected route.' }],
+    tests_fail_first: ['bash engine/worker.test.sh'],
+    non_goals: ['Do not change provider selection.'],
+    candidate_problems: [],
+  };
+
+  assert.equal(advisorPlanAction({ verdict: 'advised', plan }), 'valid');
+  assert.match(advisorPlanBrief('Issue brief.', plan), /missing reframe data/i);
 });
 
 test('a missing or malformed non-close plan gets one re-ask, then becomes an advisor failure', () => {

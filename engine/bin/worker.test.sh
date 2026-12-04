@@ -47,8 +47,10 @@ mkdir -p "$test_root/home" "$test_root/agent-home"
 export HOME="$test_root/home" AGENT_HOME="$test_root/agent-home"
 export ZF_WORKER_HOST=local
 mkdir -p "$test_root/config-root" "$test_root/lib.d"
-cp "$script_dir/../config.sh" "$test_root/config.sh" && cp "$script_dir/../task-state.mjs" "$test_root/task-state.mjs"
+cp "$script_dir/../config.sh" "$test_root/config.sh" && cp "$script_dir/../task-state.mjs" "$test_root/task-state.mjs" && jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$script_dir/../model-policy.default.json" > "$test_root/config-root/model-policy.default.json"
 cp "$script_dir/../lib.d/worker-remote-handoff.sh" "$test_root/lib.d/worker-remote-handoff.sh"
+cp "$script_dir/../lib.d/model-policy.sh" "$script_dir/../lib.d/model-routing.sh" \
+  "$script_dir/../lib.d/model-policy-restrictions.sh" "$test_root/lib.d/"
 cat > "$test_root/thread-budget.sh" <<'EOF'
 agent_thread_budget() { :; }
 EOF
@@ -131,8 +133,8 @@ if [[ $mode == auth_turn_failed ]]; then
   printf '%s\n' '{"type":"turn.failed","error":{"code":"authentication_error","message":"Authentication failed: token expired (401)"}}' > "$d/events.jsonl"
   exit 1
 fi
-if [[ $mode == model_not_found ]]; then
-  printf '%s\n' '{"type":"turn.failed","error":{"code":"model_not_found","message":"The requested model is not supported"}}' > "$d/events.jsonl"
+if [[ $mode == model_not_found || $mode == model_404 || $mode == model_404_turn_failed ]]; then
+  if [[ $mode == model_404 ]]; then printf '%s\n' "{\"type\":\"error\",\"status\":404,\"message\":\"Model ${CODEX_MODEL:-gpt-6-luna} not found\"}" > "$d/events.jsonl"; elif [[ $mode == model_404_turn_failed ]]; then printf '%s\n' "{\"type\":\"turn.failed\",\"status\":404,\"message\":\"Model ${CODEX_MODEL:-gpt-6-luna} not supported\"}" > "$d/events.jsonl"; else printf '%s\n' '{"type":"turn.failed","error":{"code":"model_not_found","message":"The requested model is not supported"}}' > "$d/events.jsonl"; fi
   exit 1
 fi
 [[ $mode == gated ]] && { sleep 7; mode=success; }   # queued at the capacity gate past the stall threshold
@@ -156,9 +158,9 @@ case "$mode" in
   unsupported)
     printf '%s\n' 'The selected model is not supported when using Codex with a ChatGPT account' >> "$d/stderr.log"; exit 1
     ;;
-  unsupported_feature) printf '%s\n' '{"type":"turn.failed","error":{"message":"feature not supported when using Codex with a ChatGPT account"}}' > "$d/events.jsonl"; exit 1 ;;
+  unsupported_feature|command_output_error) event='{"type":"turn.failed","error":{"message":"feature not supported when using Codex with a ChatGPT account"}}'; [[ $mode != command_output_error ]] || event='{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"{\"type\":\"error\",\"message\":\"model gpt-6-luna not supported\"}"}}'; printf '%s\n' "$event" > "$d/events.jsonl"; exit 1 ;;
   overload)
-    printf '%s\n' '{"error":{"code":"overloaded_error","message":"server overloaded"}}' > "$d/events.jsonl"; exit 1
+    printf '%s\n' '{"type":"error","error":{"code":"overloaded_error","message":"server overloaded"}}' > "$d/events.jsonl"; exit 1
     ;;
   capacity_running) trap 'touch "$d/capacity-terminated"; exit 143' TERM; printf '%s\n' '{"type":"error","message":"Selected model is at capacity"}' > "$d/events.jsonl"; while :; do sleep 0.1; done ;;
   capacity_slow_stop) trap 'sleep 2; touch "$d/slow-stop-finished"; exit 143' TERM; touch "$d/slow-stop-started"; printf '%s\n' '{"type":"error","message":"Selected model is at capacity"}' > "$d/events.jsonl"; while :; do sleep 0.1; done ;;
@@ -191,7 +193,7 @@ case "$mode" in
     exit 1
     ;;
   capacity|capacity_always)
-    printf '{"error":"Selected model is at capacity"}\n' > "$d/events.jsonl"
+    printf '%s\n' '{"type":"error","message":"Selected model is at capacity"}' > "$d/events.jsonl"
     exit 1
     ;;
   capacity_success)
@@ -799,7 +801,7 @@ printf 'PASS HTTP 403 remains fatal\n'
 
 history=$'2026-11-09T00:00:00Z go1-9169 gpt-6-luna rc=1\n2026-11-09T01:00:00Z go2-9169 gpt-6-luna rc=75'
 FAKE_RESULT_TERRA=model_not_found run_case terra-cache 0 success sequence 8 4 luna gpt-6-luna go3-9169 "$history"
-[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6.1-sol' ]] || fail 'unsupported terra did not fall back to sol'
+[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'unsupported terra did not fall back to an allowed model'
 model_cache="${CASE_DIR%/*}/model-not-found.cache"
 assert_file_contains "$model_cache" 'gpt-6.1-terra'
 cache_expiry=$(awk -F '\t' '$1 == "gpt-6.1-terra" { print $2 }' "$model_cache")
@@ -886,7 +888,8 @@ make_fake_remote() {
   printf 'processor : 0\nprocessor : 1\nprocessor : 2\nprocessor : 3\n' > "$remote/proc/cpuinfo"
   printf 'MemAvailable: 16777216 kB\n' > "$remote/proc/meminfo"
   printf 'some avg10=10 avg60=20 avg300=20 total=1\n' > "$remote/proc/pressure/cpu"
-  cat > "$test_root/bin/ssh" <<'EOF'
+  if [[ ! -x "$test_root/bin/ssh" ]]; then
+    cat > "$test_root/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 connect_timeout=15
@@ -906,7 +909,8 @@ export FAKE_REMOTE_CODEX_MODE="${ZF_TEST_REMOTE_CODEX_MODE:-success}"
 unset ZCODE_BIN ZF_ZCODE_BIN   # a real ssh sends no caller env: the remote side resolves its own zcode
 exec bash -c "$*"
 EOF
-  chmod +x "$test_root/bin/ssh"
+    chmod +x "$test_root/bin/ssh"
+  fi
   cat > "$remote/bin/systemd-run" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -971,7 +975,8 @@ fi
 printf '%s\n' '{"type":"result","response":"remote zc stub ran"}'
 EOF
   chmod +x "$remote/bin/zcode"
-  cat > "$test_root/bin/codex" <<'EOF'
+  if [[ ! -x "$test_root/bin/codex" ]]; then
+    cat > "$test_root/bin/codex" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 output=
@@ -981,7 +986,8 @@ done
 printf '%s\n' '{"type":"local.event"}'
 printf 'local fallback\n' > "$output"
 EOF
-  chmod +x "$test_root/bin/codex"
+    chmod +x "$test_root/bin/codex"
+  fi
 }
 
 seed_origin="$test_root/seed-origin.git"

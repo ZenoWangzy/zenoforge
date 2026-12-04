@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Takes out the commit that turned <workflow> red on <branch>, so main passes its tests again; the fix comes afterwards.
-# Engine changes land on main without waiting for CI, so this acts after the fact: no merge queue. Run it in a clone of the repo.
 # Stop: touch "${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}/main-red-revert.stop".
 # Hold: a line "<sha-prefix> <who> <epoch-seconds>" in "${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}/main-red-revert.hold" makes it only alert for ZF_MAIN_RED_REVERT_HOLD_SECS (default 7200); malformed or expired lines are ignored.
 set -euo pipefail
@@ -578,11 +576,11 @@ if ((${#retirement_suites[@]})); then
   fi
 fi
 if [[ -n $pin_culprit ]]; then
-printf 'Revert "%s"\n\nAutomatic revert: %s; last pinned %s; failed head %s.\n' \
-  "$subject" "$reason" "$pinned" "$failed_head" | git -C "$wt" commit -q -F -
+printf 'Revert "%s"\n\nAutomatic revert: %s; last pinned %s; failed head %s.\n\nThis reverts commit %s.\n' \
+  "$subject" "$reason" "$pinned" "$failed_head" "$culprit" | git -C "$wt" commit -q -F -
 else
-printf 'Revert "%s"\n\nAutomatic revert: %s on %s failed at %s (run %s); last green %s.\nRe-land with a fix.\n' \
-  "$subject" "$workflow" "$branch" "${culprit:0:7}" "$id" "${good:0:7}" | git -C "$wt" commit -q -F -
+printf 'Revert "%s"\n\nAutomatic revert: %s on %s failed at %s (run %s); last green %s.\nRe-land with a fix.\n\nThis reverts commit %s.\n' \
+  "$subject" "$workflow" "$branch" "${culprit:0:7}" "$id" "${good:0:7}" "$culprit" | git -C "$wt" commit -q -F -
 fi
 revert_sha=$(git -C "$wt" rev-parse HEAD)
 if ((${#retirement_suites[@]})); then
@@ -596,23 +594,59 @@ if ((${#retirement_suites[@]})); then
   git -C "$wt" add -- "$retired_file"
   git -C "$wt" commit -q -m 'Retire suites removed by automatic revert'
 fi
-push_stderr=$(dirname -- "$wt")/push.stderr
-for attempt in 1 2 3; do
-  if git -C "$wt" push -q origin "HEAD:$branch" 2>"$push_stderr"; then
-    cat "$push_stderr" >&2
-    break
+revert_branch="agent/main-red-revert-${culprit:0:12}"
+remote_revert="$(git -C "$wt" ls-remote --heads origin "refs/heads/$revert_branch")" \
+  || { alert MAIN-RED-REVERT-CONFLICT "could not check revert branch for ${culprit:0:7}"; exit 1; }
+remote_revert_sha="${remote_revert%%$'\t'*}"
+if [[ -n "$remote_revert_sha" ]]; then
+  git -C "$wt" fetch -q origin "refs/heads/$revert_branch:refs/remotes/origin/$revert_branch" \
+    || { alert MAIN-RED-REVERT-CONFLICT "could not fetch existing revert branch for ${culprit:0:7}"; exit 1; }
+  existing_revert_message="$(git -C "$wt" show -s --format=%B "refs/remotes/origin/$revert_branch")" || existing_revert_message=''
+  if ! grep -Fxq "This reverts commit $culprit." <<<"$existing_revert_message"; then
+    alert MAIN-RED-REVERT-CONFLICT "existing revert branch does not revert ${culprit:0:7}"
+    exit 1
   fi
-  if ((attempt < 3)) && agent_transport_is_transient "$(<"$push_stderr")"; then
-    echo "git push: transient failure; retrying after ${attempt}s backoff (attempt $((attempt + 1))/3)" >&2
-    sleep "$attempt"
-  else
-    cat "$push_stderr" >&2
-    alert MAIN-RED-REVERT-CONFLICT "push of the revert of ${culprit:0:7} was rejected, main moved"; [[ -z $pin_culprit ]] || decided; exit 0
-  fi
-done
-if [[ -n $pin_culprit ]]; then
-  alert MAIN-CI-AUTO-REVERT "culprit $culprit $subject; reverted as ${revert_sha:0:7}"
+  git -C "$wt" checkout -q --detach "refs/remotes/origin/$revert_branch" \
+    || { alert MAIN-RED-REVERT-CONFLICT "could not reuse existing revert branch for ${culprit:0:7}"; exit 1; }
+  revert_sha="$remote_revert_sha"
 else
-  alert MAIN-CI-AUTO-REVERT "culprit ${culprit:0:7} $subject run $id; reverted as ${revert_sha:0:7}$claimhint"
+  git -C "$wt" switch -q -c "$revert_branch" || { alert MAIN-RED-REVERT-CONFLICT "could not prepare revert branch for ${culprit:0:7}"; exit 1; }
+  push_stderr=$(dirname -- "$wt")/push.stderr
+  for attempt in 1 2 3; do
+    if git -C "$wt" push -q -u origin "$revert_branch" 2>"$push_stderr"; then
+      cat "$push_stderr" >&2
+      break
+    fi
+    if ((attempt < 3)) && agent_transport_is_transient "$(<"$push_stderr")"; then
+      echo "git push: transient failure; retrying after ${attempt}s backoff (attempt $((attempt + 1))/3)" >&2
+      sleep "$attempt"
+    else
+      cat "$push_stderr" >&2
+      alert MAIN-RED-REVERT-CONFLICT "push of revert branch for ${culprit:0:7} failed"; [[ -z $pin_culprit ]] || decided; exit 0
+    fi
+  done
+fi
+pr_number=$(gh pr list -R "$repo" --head "$revert_branch" --state open --json number -q '.[0].number // empty' 2>/dev/null || true)
+if [[ ! $pr_number =~ ^[1-9][0-9]*$ ]]; then
+  pr_title="Revert ${subject} after ${workflow} failure"
+  pr_body=$(cat <<EOF
+Automated revert after $workflow failed at ${culprit:0:7} (run ${id:-unavailable}).
+
+This reverts commit $culprit.
+
+## prior-art
+
+no external prior art: this PR reverts the commit identified by the failed workflow.
+EOF
+)
+  pr_url=$(gh pr create -R "$repo" --base "$branch" --head "$revert_branch" --title "$pr_title" --body "$pr_body") \
+    || { alert MAIN-RED-REVERT-CONFLICT "could not open revert PR for ${culprit:0:7}"; exit 1; }
+  pr_number=${pr_url##*/}
+fi
+[[ $pr_number =~ ^[1-9][0-9]*$ ]] || { alert MAIN-RED-REVERT-CONFLICT "revert PR number unavailable for ${culprit:0:7}"; exit 1; }
+if [[ -n $pin_culprit ]]; then
+  alert MAIN-CI-AUTO-REVERT "culprit $culprit $subject; revert PR #$pr_number opened at ${revert_sha:0:7}"
+else
+  alert MAIN-CI-AUTO-REVERT "culprit ${culprit:0:7} $subject run $id; revert PR #$pr_number opened at ${revert_sha:0:7}$claimhint"
 fi
 decided
