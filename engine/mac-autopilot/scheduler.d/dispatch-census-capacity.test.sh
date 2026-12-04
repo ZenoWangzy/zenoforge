@@ -470,11 +470,11 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   [[ "${footprint_checked[*]}" == issue-4903 ]] || fail "active waiters reached _footprint_room: [${footprint_checked[*]}]"
   eval "$dispatch_gate_real"
   jq -n '{units:[{id:"issue-4903",issue:4903,pr:503,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4903",lane:"pr",history:[]}]}' > "$UNITS"
-  gh() { case "${1:-} ${2:-}" in 'api repos/{owner}/{repo}/pulls/'*) printf '{"user":{"login":"teammate-a"},"base":{"repo":{"owner":{"login":"fixture-org"}}},"head":{"sha":"%s"}}\n' "$sha" ;; *) return 0 ;; esac; }
-  PR_AUTHOR=teammate-a; tick_pr_head() { printf '%s\n' "$sha"; }; dispatches=(); : > "$LOG"; rm -rf "$A/.teammate-owned-pr-heads"
+  gh() { case "${1:-} ${2:-}" in 'api repos/{owner}/{repo}/pulls/'*) printf '{"user":{"login":"teammate-a"},"base":{"repo":{"owner":{"login":"fixture-org"}}},"head":{"sha":"%s"}}\n' "$DISPATCH_FIXTURE_HEAD" ;; *) return 0 ;; esac; }
+  PR_AUTHOR=teammate-a; tick_pr_head() { printf '%s\n' "$DISPATCH_FIXTURE_HEAD"; }; dispatches=(); : > "$LOG"; rm -rf "$A/.teammate-owned-pr-heads"
   dispatch_pending true
   [[ "${dispatches[*]}" != issue-4903 ]] || fail 'local refill dispatched an implement worker to a teammate-owned PR'
-  grep -Fq "teammate-owned PR#503 head=$sha" "$LOG" || fail "local refill did not record the teammate-owned PR head: why=$(tail -3 "$A/.dispatch-why" 2>/dev/null) log=$(tail -3 "$LOG")"
+  grep -Fq "teammate-owned PR#503 head=$sha" "$LOG" || fail "local refill did not record the teammate-owned PR head"
 )
 
 # A stale owner follows the ordinary footprint path and clears its wait markers after admission.
