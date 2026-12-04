@@ -550,8 +550,9 @@ merge_pr_review_family() { echo review-family >> "$fixture/local-test-calls"; re
 : > "$fixture/gh-calls"
 PR_BODY=$'## prior-art\nno external prior art: test fixture\n'
 PR_FILES='["engine/mac-autopilot/scheduler.d/x.sh","engine/mac-autopilot/scheduler.d/dispatch-queue.sh"]'
-ZF_MERGE_OVERRIDE=override-merge merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1 \
+AGENT_HOME="$fixture/no-target" merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1 \
   || fail "Zenoforge merge refused a PR with scheduler files: $(cat "$fixture/check-output")"
+[[ "$(cat "$fixture/check-output")" != *'could not read the target'* ]] || fail 'Zenoforge merge consulted a target checkout'
 [[ ! -s "$fixture/local-test-calls" ]] || fail "Zenoforge merge ran a local test check: $(cat "$fixture/local-test-calls")"
 [[ "$(cat "$fixture/check-output")" == *"receipt: ci-green 10 checks at ${rsha:0:12}"* ]] \
   || fail "Zenoforge PR CI was not used as the receipt: $(cat "$fixture/check-output")"
@@ -924,7 +925,9 @@ PR_CHECKS='[{"name":"suites (0)","bucket":"skipping"}]'
 merge_pr_gate_ci_ok 17 "$PR_CHECKS" || fail 'an empty focused selection (skipped suites) was refused'
 PR_CHECKS='[{"name":"suites (0)","bucket":"pending"}]' PR_FILES='["tools/quick-land.sh"]'
 merge_pr_gate_ci_ok 17 "$PR_CHECKS" || fail 'a non-gate file waited for pending suites'
-for preserved in engine/worktree-lifecycle.sh engine/mac-autopilot/rescued_gc.sh engine/mac-autopilot/scheduler.d/cleanup.sh engine/mac-autopilot/scheduler.d/units.sh; do
+for preserved in engine/land-direct-main.sh engine/land-direct-main-policy.sh engine/mac-autopilot/scheduler.d/engine-batch-land.sh \
+  tools/merge-pr-pin-dry.sh tools/zf-pin-dry.sh tools/quick-land.sh \
+  engine/worktree-lifecycle.sh engine/mac-autopilot/rescued_gc.sh engine/mac-autopilot/scheduler.d/cleanup.sh engine/mac-autopilot/scheduler.d/units.sh; do
   PR_FILES="[\"$preserved\"]"
   if merge_pr_gate_ci_ok 17 "$PR_CHECKS" >"$fixture/check-output" 2>&1; then fail "$preserved merged with pending suites"; fi
 done

@@ -5,100 +5,75 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 repo_root="$MODEL_POLICY_TEST_REPO"
 fixture="$test_env_root/pin-dry"
 engine_repo="$fixture/engine"
-target="$fixture/target"
-live="$fixture/live"
-state="$fixture/state"
-mkdir -p "$fixture/bin" "$live" "$engine_repo/engine/mac-autopilot" "$engine_repo/tools"
-export GIT_AUTHOR_NAME='pin dry fixture' GIT_AUTHOR_EMAIL='pin-dry@example.invalid'
-export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
-export PATH="$fixture/bin:$PATH" GH="$fixture/bin/gh" AGENT_HOME="$fixture/agent-home"
-mkdir -p "$AGENT_HOME" && printf 'ZF_CI_SUITES_LANE=fixture\n' > "$AGENT_HOME/engine.env"
-fail() { printf 'zf-pin-dry.test.sh: %s\n' "$*" >&2; exit 1; }
-git_manifest() {
-  find "$1/.git" -printf '%y %p %s %T@\n' | LC_ALL=C sort
-  find "$1/.git" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
-}
+live_artifact="$fixture/live"
+calls="$fixture/calls"
+mkdir -p "$engine_repo/engine" "$live_artifact/engine"
+git init -q -b main "$engine_repo"
+git -C "$engine_repo" config user.name 'pin dry fixture'
+git -C "$engine_repo" config user.email 'pin-dry@example.invalid'
+printf 'candidate engine input\n' > "$engine_repo/engine/runtime.sh"
+git -C "$engine_repo" add engine/runtime.sh
+git -C "$engine_repo" commit -qm 'fixture engine input'
+head="$(git -C "$engine_repo" rev-parse HEAD)"
 
-cat > "$fixture/bin/systemd-run" <<'SH'
+fail() { printf 'zf-pin-dry.test.sh: %s\n' "$*" >&2; exit 1; }
+
+cat > "$live_artifact/engine/pin-build.sh" <<RUNNER
 #!/usr/bin/env bash
 set -euo pipefail
-while (($#)) && [[ "$1" != -- ]]; do shift; done
-shift
-exec "$@"
-SH
-cat > "$fixture/bin/gh" <<'SH'
-#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\n' '[{"workflow_runs":[]}]'
-SH
-cat > "$live/engine-sync.sh" <<'SH'
-#!/usr/bin/env bash
-set -euo pipefail
-case "$1" in
-  --build)
-    version="$5/version"
-    mkdir -p "$version/engine/mac-autopilot"
-    git -C "$ZF_LOCAL_CLONE" show "$2:engine/mac-autopilot/health-standards.json" > "$version/engine/mac-autopilot/health-standards.json"
-    : > "$version/PACK-FILES"
-    cat > "$version/engine/engine-sync.sh" <<'PREFLIGHT'
-#!/usr/bin/env bash
-set -euo pipefail
-[[ "${1:-}" == --preflight ]]
-grep -qx 'ZF_CI_SUITES_LANE=fixture' "$AGENT_HOME/engine.env" || { echo 'preflight: Missing target configuration: CI_SUITES_LANE' >&2; exit 1; }
-[[ "${PIN_DRY_NO_CONFIG_CHANGE:-0}" == 1 ]] && exit 0
-if [[ -n "${3:-}" ]] && grep -q '^mac-autopilot/health-standards.json' "$3"; then exit 0; fi
-hash=$(sha256sum "$2/engine/mac-autopilot/health-standards.json")
-printf 'resolved-config-check: CHANGED mac-autopilot/health-standards.json: live engine old -> new engine new %s\n' "${hash:0:12}" >&2
-exit 1
-PREFLIGHT
+runner_dir="\$(cd -- "\$(dirname -- "\${BASH_SOURCE[0]}")" && pwd -P)"
+case "\${1:-}" in
+  --artifact-build)
+    [[ \$# == 5 && \$4 == --out && \$2 == "$engine_repo" && \$3 == "$head" ]] || exit 2
+    printf 'build %s %s\\n' "\$2" "\$3" >> "$calls"
+    mkdir -p "\$5/\$3/engine"
+    printf 'engine_sha=%s\\n' "\$3" > "\$5/\$3/BUILD-INFO"
     ;;
-  --check) exit 0 ;;
+  --artifact-check)
+    [[ \$# == 2 && -f \$2/BUILD-INFO && ! -e \$2/PACK-FILES && ! -e \$2/.zenoforge ]] || exit 3
+    printf 'check %s\\n' "\$2" >> "$calls"
+    ;;
+  --artifact-preflight)
+    [[ \$# == 2 && -f \$2/BUILD-INFO ]] || exit 4
+    [[ ! -v AGENT_HOME && ! -v ZF_REPO_DIR && ! -v ZF_CONFIG_ROOT && ! -v VECTA_REPO_DIR && ! -v ZF_LOCAL_CLONE ]] || exit 5
+    printf 'preflight %s\\n' "\$2" >> "$calls"
+    if [[ -f "\$runner_dir/refuse-preflight" ]]; then
+      printf 'fixture refusal: unsupported engine gate\\n' >&2
+      exit 7
+    fi
+    ;;
   *) exit 2 ;;
 esac
-SH
-chmod +x "$fixture/bin/systemd-run" "$fixture/bin/gh" "$live/engine-sync.sh"
-cp "$repo_root/tools/pin-vecta.sh" "$engine_repo/tools/pin-vecta.sh"
-cp "$repo_root/engine/engine-pin.sh" "$engine_repo/engine/engine-pin.sh"
-printf '{"value":"old"}\n' > "$engine_repo/engine/mac-autopilot/health-standards.json"
-git init -q -b main "$engine_repo"
-git -C "$engine_repo" add .
-git -C "$engine_repo" commit -qm 'fixture engine base'
-old_engine=$(git -C "$engine_repo" rev-parse HEAD)
-git clone -q --bare "$engine_repo" "$fixture/engine-origin.git"
-git -C "$engine_repo" remote add origin "$fixture/engine-origin.git"
-git -C "$engine_repo" fetch -q origin main:refs/remotes/origin/main
-git -C "$engine_repo" checkout -qb candidate
-printf '{"value":"new"}\n' > "$engine_repo/engine/mac-autopilot/health-standards.json"
-git -C "$engine_repo" add engine/mac-autopilot/health-standards.json
-git -C "$engine_repo" commit -qm 'fixture resolved config change'
-head=$(git -C "$engine_repo" rev-parse HEAD)
+RUNNER
+chmod +x "$live_artifact/engine/pin-build.sh"
 
-git init -q -b main "$target"
-mkdir -p "$target/.zenoforge/build"
-printf '{"engine":"%s","hook":".zenoforge/build/engine-sync.sh"}\n' "$old_engine" > "$target/.zenoforge/build.json"
-printf 'exit 0\n' > "$target/.zenoforge/build/engine-sync.sh"
-git -C "$target" add .
-git -C "$target" commit -qm 'fixture target base'
-mkdir -p "$state/engine-pin-configs/$old_engine"
-cp -a "$target/.zenoforge/." "$state/engine-pin-configs/$old_engine/"
-printf '%s\n' "$old_engine" > "$state/engine-pin"
+: > "$calls"
+output="$(AGENT_HOME="$fixture/no-agent-home" ZF_REPO_DIR="$fixture/no-target" \
+  ZF_CONFIG_ROOT="$fixture/no-target-config" VECTA_REPO_DIR="$fixture/no-target" \
+  bash "$repo_root/tools/zf-pin-dry.sh" "$engine_repo" "$head" "$live_artifact" 2>&1)" \
+  || fail "targetless artifact preflight refused: $output"
+grep -Fq "selected sha=$head passed" <<<"$output" || fail 'pass output omitted the selected SHA'
+[[ "$(wc -l < "$calls")" == 3 ]] || fail 'artifact build, check, and preflight did not each run once'
+grep -Fq "build $engine_repo $head" "$calls" || fail 'artifact builder did not receive the engine repository and full SHA'
+[[ "$(tail -1 "$calls")" == preflight\ */"$head" ]] || fail 'preflight did not receive the built candidate artifact'
 
-target_manifest=$(git_manifest "$target")
-mv "$target" "$fixture/target-hidden"
-if ! ZF_PIN_DRY_SOURCE_STATE="$state" bash "$repo_root/tools/zf-pin-dry.sh" "$engine_repo" "$head" 2037 "$target" "$live" > "$fixture/pass.log" 2>&1; then
-  cat "$fixture/pass.log" >&2
-  fail 'pin dry run failed without a target checkout'
+touch "$live_artifact/engine/refuse-preflight"
+if output="$(bash "$repo_root/tools/zf-pin-dry.sh" "$engine_repo" "$head" "$live_artifact" 2>&1)"; then
+  fail 'a failed artifact preflight was accepted'
+else
+  status=$?
 fi
-mv "$fixture/target-hidden" "$target"
-grep -Fq '.zenoforge/build.json' "$fixture/pass.log" || fail 'pin dry output omitted the pin manifest'
-grep -Fq '.zenoforge/build/intended-changes.tsv' "$fixture/pass.log" || fail 'pin dry output omitted intended changes'
-[[ "$(git_manifest "$target")" == "$target_manifest" ]] || fail 'pin dry run changed the target Git files'
+[[ "$status" == 1 ]] || fail "artifact refusal returned unexpected status $status"
+grep -Fq "selected sha=$head refused: fixture refusal: unsupported engine gate" <<<"$output" \
+  || fail "artifact refusal omitted the selected SHA or reason: $output"
 
-: > "$fixture/pass.log"
-if ! PIN_DRY_NO_CONFIG_CHANGE=1 ZF_PIN_DRY_SOURCE_STATE="$state" bash "$repo_root/tools/zf-pin-dry.sh" "$engine_repo" "$head" 2037 "$fixture/missing-target" "$live" > "$fixture/build-only.log" 2>&1; then
-  cat "$fixture/build-only.log" >&2
-  fail 'build-only pin dry run failed without a target checkout'
+if bash "$repo_root/tools/zf-pin-dry.sh" "$engine_repo" "$head" "$live_artifact" "$fixture/no-target" >"$fixture/arguments.log" 2>&1; then
+  fail 'the artifact preflight runner accepted a target checkout argument'
+else
+  status=$?
 fi
-grep -Fq '.zenoforge/build.json' "$fixture/build-only.log" || fail 'build-only output omitted the pin manifest'
+[[ "$status" == 2 ]] || fail "unexpected runner argument status $status"
+grep -Fq 'usage: zf-pin-dry.sh <engine-repository> <full-candidate-sha> <live-engine-artifact>' "$fixture/arguments.log" \
+  || fail 'runner usage does not expose its three engine-owned inputs'
 
-printf 'ok - pin dry preparation uses Zenoforge state without touching a target\n'
+printf 'zf-pin-dry.test.sh: engine artifact preflight requires no target checkout PASS\n'

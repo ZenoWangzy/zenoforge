@@ -12,7 +12,7 @@ merge_lane_engine_pin_dry() {
 merge_lane_refusal_summary() {
   local text="$1" line
   while IFS= read -r line; do
-    if [[ "$line" == *'zf-pin-dry:'*'lander refused pin file set:'* ]]; then printf '%s\n' "$line"; return; fi
+    if [[ "$line" == *'zf-pin-dry: selected sha='*' refused:'* ]]; then printf '%s\n' "$line"; return; fi
   done <<< "$text"
   text=${text//$'\n'/ }; text=${text//$'\t'/ }
   printf '%.300s\n' "$text"
@@ -85,7 +85,7 @@ engine_batch_land() {
       landed=$((landed + 1)); say "engine batch land PR#$n merged (head ${head:0:12})"
     else
       refusal_class="$(merge_lane_refusal_class "$out")"
-      skipped=$((skipped + 1)); say "engine batch land PR#$n skipped: merge-pr rc=$rc: $(merge_lane_refusal_summary "$(grep -m1 -E 'refusing|error|failed' <<<"$out")") class=$refusal_class"
+      skipped=$((skipped + 1)); say "engine batch land PR#$n skipped: merge-pr rc=$rc: $(merge_lane_refusal_summary "$out") class=$refusal_class"
       (cd "$merge_root" && GH_REPO="$repo" merge_lane_pin_update "$n" "$head" "$rc")
     fi
   done < <(jqf -r 'sort_by(.number) | .[] | [.number, .headRefOid, (.isDraft | tostring), .mergeable] | @tsv' <<<"$list")
