@@ -56,6 +56,7 @@ quick_land_push() { # <the --test commands>; a rejected push replays onto the mo
     [[ -z "$(comm -12 <(git diff --name-only "$base" HEAD | sort -u) <(printf '%s\n' "$theirs"))" ]] || return 1
     git rebase -q origin/main 2>/dev/null || { git rebase --abort 2>/dev/null; return 1; }
     quick_land_public_text_check origin/main HEAD || return 1
+    quick_land_engine_artifact_preflight origin/main HEAD || return 1
     rerun=()
     for cmd in "$@"; do
       for word in $cmd; do [[ $word == *.test.* ]] && grep -qxF -- "$word" <<<"$theirs" && { rerun+=("$cmd"); break; }; done

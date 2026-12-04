@@ -293,4 +293,12 @@ land 0 --test "bash $test_env_root/comment-main.sh" --test 'bash engine/ok.test.
 [[ "$(cut -f2 "$(git rev-parse --git-common-dir)/zf-test-receipts/$(origin_main)" | tail -1)" == 'bash engine/ok.test.sh' ]] || fail 'the moved suite did not run again at the replayed head'
 reset_fixture
 
+: > "$PIN_GATE_CALLS"
+printf 'engine replay\n' > engine/runtime.sh
+land 0 --test "bash $test_env_root/move-main.sh unrelated.md" --prior-art "$pa" 'gates replayed engine head'
+[[ "$(awk '$1 == "build" { print $3 }' "$PIN_GATE_CALLS" | sort -u | wc -l)" == 2 ]] \
+  || fail 'quick-land did not rerun the engine artifact gate for the replayed head'
+[[ "$(wc -l < "$PIN_GATE_CALLS")" == 6 ]] || fail 'quick-land did not build, check, and preflight both engine candidate SHAs'
+reset_fixture
+
 echo 'quick-land.test.sh: PASS'
