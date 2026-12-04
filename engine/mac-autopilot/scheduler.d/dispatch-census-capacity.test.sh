@@ -470,7 +470,7 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   [[ "${footprint_checked[*]}" == issue-4903 ]] || fail "active waiters reached _footprint_room: [${footprint_checked[*]}]"
   eval "$dispatch_gate_real"
   jq -n '{units:[{id:"issue-4903",issue:4903,pr:503,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4903",lane:"pr",history:[]}]}' > "$UNITS"
-  PR_AUTHOR=teammate-a; tick_pr_head() { printf '%s\n' "$sha"; }; dispatches=(); : > "$LOG"
+  PR_AUTHOR=teammate-a; tick_pr_head() { printf '%s\n' "$sha"; }; dispatches=(); : > "$LOG"; rm -rf "$A/.teammate-owned-pr-heads" # the once-per-head log marker was set by the review block above
   dispatch_pending true
   [[ "${dispatches[*]}" != issue-4903 ]] || fail 'local refill dispatched an implement worker to a teammate-owned PR'
   grep -Fq "teammate-owned PR#503 head=$sha" "$LOG" || fail 'local refill did not record the teammate-owned PR head'

@@ -3505,6 +3505,7 @@ gh() {
   esac
 }
 NOW_EPOCH=$((NOW_EPOCH + 1))
+pr_branch_writer_gate_for_branch() { return 0; } # this fixture has no PR doc for the ownership stub; the restack is what is under test
 set_unit issue-2 '.dep_wait_delivery = .blocked_on' # a marked child still frees on a real delivery
 release_dependency_blocks
 stack_child_released="$(command git --git-dir="$stack_remote" rev-parse refs/heads/agent/issue-2)"
@@ -3517,6 +3518,7 @@ stack_child_released="$(command git --git-dir="$stack_remote" rev-parse refs/hea
   && "$(field issue-2 .stage)" == review-pending \
   && "$(cat "$stack_pr_edit_log")" == 'pr edit 102 --base main' ]] \
   || fail 'dependent unit did not restack onto main after its predecessor release'
+eval "$stack_initial_gate_real"
 eval "$stack_pr_view_real"
 eval "$stack_dep_states_real"
 ROOT="$stack_saved_root"; WT_ROOT="$stack_saved_wt_root"; MAIN_HEAD="$stack_saved_main_head"
