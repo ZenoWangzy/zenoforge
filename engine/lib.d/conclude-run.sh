@@ -1,4 +1,5 @@
 _AGENT_LIB_DIR="${_AGENT_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}" # a module sourced without lib.sh (land snapshot) still finds the lib dir
+source "$(dirname -- "${BASH_SOURCE[0]}")/outcome-comment-markers.sh"
 
 # conclusion_classification_for_state <issue> <state-json> <needs-md>
 # Returns the stable class, route, and owner written before a terminal ticket
@@ -406,7 +407,7 @@ $needs_md
   if [ "$outcome" = "merged" ]; then
     state_merge "$n" ".run.needs_md = $needs_json" || { echo "conclude_run: could not record needs_md for #$n" >&2; return 1; }
     mark_awaiting_release "$n" "$pr_number" "$expected_hold" || { echo "conclude_run: awaiting-release handoff failed for #$n PR #$pr_number" >&2; return 1; }
-    local merged_comment_marker="<!-- vecta-merged-outcome issue=$n pr=$pr_number -->" merged_comments_json
+    local merged_comment_marker="$(outcome_merged_marker "$n" "$pr_number")" merged_comments_json
     if [ "${AGENT_DRY_RUN:-0}" != 1 ] && [ "${DRY_RUN:-0}" != 1 ]; then
       merged_comments_json="$(gh api "repos/$REPO/issues/$n/comments?per_page=100" --paginate --slurp)" || {
         echo "conclude_run: cannot inspect merged-outcome comments for #$n; leaving merge reconciliation retryable" >&2
@@ -421,8 +422,8 @@ $needs_md
       merged_comments_json='[]'
     fi
     # The exact-PR text check recognizes handoff comments posted before the marker existed.
-    if ! jq -e --arg marker "$merged_comment_marker" --arg pr "PR #$pr_number" --arg disclaimer "$BOT_DISCLAIMER" '
-      any(flatten[]?.body; contains($marker) or (startswith($disclaimer) and contains("这张票的实现已合并") and test("(^|[^0-9])" + $pr + "([^0-9]|$)")))
+    if ! jq -e --arg marker_re "$(outcome_merged_marker_re)" --arg issue "$n" --arg pr_num "$pr_number" --arg pr "PR #$pr_number" --arg disclaimer "$BOT_DISCLAIMER" '
+      any(flatten[]?.body; test($marker_re + $issue + " pr=" + $pr_num + " -->") or (startswith($disclaimer) and contains("这张票的实现已合并") and test("(^|[^0-9])" + $pr + "([^0-9]|$)")))
     ' <<< "$merged_comments_json" >/dev/null 2>&1; then
       needs_md+=$'\n\n'"$merged_comment_marker"
       guarded_issue_comment "$n" "$BOT_DISCLAIMER
