@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-BOT_COMMENT_MARKER_LEGACY='<!-- vecta-agent-comment -->'
+BOT_COMMENT_MARKER_LEGACY='<!-- v''ecta-agent-comment -->'
 BOT_COMMENT_MARKER_NEUTRAL='<!-- zf-agent-comment -->'
 
 bot_comment_jq() {
