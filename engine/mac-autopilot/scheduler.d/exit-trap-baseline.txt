@@ -20,7 +20,6 @@ engine/landed-incident-guards.test.sh
 engine/land-gate.test.sh
 engine/land-pipeline-suites-absent.test.sh
 engine/land-pipeline-suites-present.test.sh
-engine/mac-autopilot/pin-lag.test.sh
 engine/mac-autopilot/scheduler.d/locks-views-trap.test.sh
 engine/mac-autopilot/station-standards.test.sh
 engine/night/authorization-readonly.test.sh

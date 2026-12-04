@@ -78,12 +78,12 @@ snapshot="$scratch/agent/state/engine-pin-configs/$engine_sha"
 }
 files=$(find "$snapshot" -type f -printf '.zenoforge/%P\n' | LC_ALL=C sort | paste -sd ' ' -)
 [[ -n "$files" ]] || { printf 'zf-pin-dry: candidate pin has no changed files\n' >&2; exit 1; }
-prepared_sha=$(sed -n 's/^pin-vecta: prepared pin sha=\([0-9a-f]\{40\}\) head=\([0-9a-f]\{40\}\)$/\1/p' "$scratch/pin.log" | tail -1)
-prepared_head=$(sed -n 's/^pin-vecta: prepared pin sha=\([0-9a-f]\{40\}\) head=\([0-9a-f]\{40\}\)$/\2/p' "$scratch/pin.log" | tail -1)
-[[ "$prepared_sha" == "$engine_sha" && "$prepared_head" =~ ^[0-9a-f]{40}$ ]] || {
-  printf 'zf-pin-dry: candidate pin did not report its prepared SHA and head\n' >&2
+prepared=$(sed -n 's/^pin-vecta: prepared pin sha=\([0-9a-f]\{40\}\) selector=\([A-Za-z0-9._-]\{1,\}\) head=\([0-9a-f]\{40\}\)$/\1\t\2\t\3/p' "$scratch/pin.log" | tail -1)
+IFS=$'\t' read -r prepared_sha prepared_selector prepared_head <<<"$prepared"
+[[ "$prepared_sha" == "$engine_sha" && -n "$prepared_selector" && "$prepared_head" =~ ^[0-9a-f]{40}$ ]] || {
+  printf 'zf-pin-dry: candidate pin did not report its prepared SHA, selector and head\n' >&2
   exit 1
 }
 git -C "$scratch/engine" cat-file -e "$prepared_head^{commit}"
-printf 'zf-pin-dry: prepared pin sha=%s head=%s\n' "$prepared_sha" "$prepared_head"
+printf 'zf-pin-dry: prepared pin sha=%s selector=%s head=%s\n' "$prepared_sha" "$prepared_selector" "$prepared_head"
 printf 'zf-pin-dry: prepared pin file set: %s\n' "$files"

@@ -156,6 +156,8 @@ if [[ -z "${ZF_BUILD_ENGINE:-}" && -n "$ZF_ENGINE_CHANNEL" ]]; then
   ZF_BUILD_ENGINE=$ZF_ENGINE_CHANNEL
   export ZF_BUILD_ENGINE
 fi
+selection_is_explicit=0
+[[ -z "${ZF_BUILD_ENGINE:-}" ]] || selection_is_explicit=1
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
 pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
 if [[ -n "${ZF_PIN_PATH:-}" ]]; then
@@ -164,9 +166,10 @@ if [[ -n "${ZF_PIN_PATH:-}" ]]; then
 else
   config=$(zf_config_file build.json) || { echo 'engine-sync: build.json not found' >&2; exit 1; }
 fi
+requested_selection=$(bash "$here/engine-pin.sh" selection < "$config") || { echo 'engine-sync: engine selector not found' >&2; exit 1; }
 engine=$(bash "$here/engine-pin.sh" desired < "$config") || { echo 'engine-sync: engine pin not found' >&2; exit 1; }
 pin_config_dir=$(bash "$here/engine-pin.sh" config-dir "$engine" 2>/dev/null || true)
-if [[ -z "${ZF_BUILD_ENGINE:-}" && -f "$pin_file" && -d "$pin_config_dir" \
+if [[ "$selection_is_explicit" == 0 && -f "$pin_file" && -d "$pin_config_dir" \
   && -n "${_AGENT_CONFIG_ROOT_DERIVED:-}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ]]; then
   current_engine=$(bash "$here/engine-pin.sh" current 2>/dev/null || true)
   if [[ "$current_engine" != "$engine" ]]; then
@@ -181,7 +184,7 @@ if [[ "$hook" == .zenoforge/* && -f "$ZF_CONFIG_ROOT/${hook#.zenoforge/}" ]]; th
   hook_file="$ZF_CONFIG_ROOT/${hook#.zenoforge/}"
 fi
 [[ "${ZF_PIN_PATH:-}" != 1 || ! -x "$here/pin-build.sh" ]] || hook_file="$here/pin-build.sh"
-export ZF_BUILD_ENGINE="$engine"
+export ZF_ENGINE_SELECTION="${ZF_ENGINE_SELECTION:-$requested_selection}" ZF_BUILD_ENGINE="$engine"
 live_link="${ZF_ENGINE_LIVE:-$AGENT_HOME/engine-live}"
 engine_versions="$AGENT_HOME/engine-versions"
 engine_failed_marker() {
@@ -603,6 +606,11 @@ if [[ "${1:-}" == --converge ]]; then
           "$old_engine_id" "$new_engine_id" "$old_engine_target" "$new_engine_target" \
           "$old_autopi_target" "$new_autopi_target"
     fi
+  fi
+  active_engine_sha=$(bash "$here/engine-pin.sh" current 2>/dev/null || true)
+  if [[ -n "$active_engine_sha" && "$active_engine_sha" == "$engine" ]]; then
+    bash "$here/engine-pin.sh" record-selection "$active_engine_sha" "${ZF_ENGINE_SELECTION:-$requested_selection}" \
+      || echo "engine-sync: could not record selector for active engine $active_engine_sha" >&2
   fi
   exit "$hook_status"
 fi

@@ -73,6 +73,7 @@ printf '{"value":"new"}\n' > "$engine_repo/engine/mac-autopilot/health-standards
 git -C "$engine_repo" add engine/mac-autopilot/health-standards.json
 git -C "$engine_repo" commit -qm 'fixture resolved config change'
 head=$(git -C "$engine_repo" rev-parse HEAD)
+git -C "$engine_repo" push -q origin candidate
 
 git init -q -b main "$target"
 mkdir -p "$target/.zenoforge/build"
