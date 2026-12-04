@@ -462,10 +462,13 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   footprint_checked=(); dispatches=()
   _footprint_room() { footprint_checked+=("$1"); [[ "$1" == issue-4903 ]]; }
   dispatch_if_room() { dispatches+=("$1"); return 0; }
+  dispatch_gate_real="$(declare -f pr_branch_writer_gate_for_branch)"
+  pr_branch_writer_gate_for_branch() { return 0; }
   : > "$LOG"; SECONDS=0
   dispatch_pending true
   [[ "${dispatches[*]}" == issue-4903 ]] || fail "the free unit did not dispatch past active waiters: [${dispatches[*]}]"
   [[ "${footprint_checked[*]}" == issue-4903 ]] || fail "active waiters reached _footprint_room: [${footprint_checked[*]}]"
+  eval "$dispatch_gate_real"
   jq -n '{units:[{id:"issue-4903",issue:4903,pr:503,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4903",lane:"pr",history:[]}]}' > "$UNITS"
   PR_AUTHOR=teammate-a; tick_pr_head() { printf '%s\n' "$sha"; }; dispatches=(); : > "$LOG"
   dispatch_pending true

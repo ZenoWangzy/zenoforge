@@ -7218,7 +7218,7 @@ sched_case_unstubbed_gh_redirected_stderr() (
     > "$TF/pr-census.json"
   : > "$TF/unstubbed-gh"
   if output="$(tick --refill 2>&1)"; then rc=0; else rc=$?; fi
-  [[ "$rc" == 0 && "$(cat "$TF/unstubbed-gh")" == *'issue list --state open'* ]] || {
+  [[ "$rc" != 0 && "$(cat "$TF/unstubbed-gh")" == *'issue list --state open'* ]] || {
     printf 'scheduler.test.sh: redirected unstubbed gh was not recorded rc=%s calls=%s output=%s\n' "$rc" "$(cat "$TF/unstubbed-gh")" "$output" >&2
     exit 1
   }

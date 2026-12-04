@@ -3463,7 +3463,9 @@ units "$(jq -cn --arg parent "$stack_parent_new" --arg old "$stack_parent_old" -
   {id:"issue-1",issue:1,pr:101,branch:"agent/issue-1",stage:"ready-to-merge",approved_sha:$parent,reviewed_pr_head:$parent,history:[]},
   {id:"issue-2",issue:2,pr:102,branch:"agent/issue-2",stage:"ready-to-merge",blocked_on:1,stacked_on:"issue-1@\($old)",stacked_on_unit:"issue-1",stacked_on_sha:$old,stacked_on_branch:"agent/issue-1",approved_sha:$child,reviewed_pr_head:$child,history:[]}
 ]}')"
+pr_branch_writer_gate_for_branch() { return 0; }
 reconcile_stacked_units
+eval "$stack_initial_gate_real"
 stack_verify="$fixture/stack-verify"
 command git clone -q "$stack_remote" "$stack_verify"
 stack_child_new="$(command git -C "$stack_verify" rev-parse refs/remotes/origin/agent/issue-2)"
