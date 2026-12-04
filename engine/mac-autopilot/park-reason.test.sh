@@ -104,14 +104,13 @@ obsolete_unit_close issue-914 914 'OBSOLETE: handled at a.ts:1'
 [[ "$(field issue-914 .stage)" == closed ]] || fail 'an empty write-end must not refuse this close'
 unset -f gh
 
-# NEEDS-DIRECT moves the lane once, and never under an open PR.
 unit 915 'x' | jq -c '.stage="implement" | .lane="pr" | .task="t"' | ledger
-needs_direct_route issue-915 'NEEDS-DIRECT: only docs changed'
-[[ "$(field issue-915 .stage):$(field issue-915 .lane)" == implement-pending:direct-main && "$(field issue-915 .task)" == *'only docs changed'* ]] || fail 'NEEDS-DIRECT must rerun on the direct-main lane'
-set_unit issue-915 '.stage="implement"'; needs_direct_route issue-915 'NEEDS-DIRECT: again'
+needs_pr_route issue-915 'NEEDS-DIRECT: only docs changed'
+[[ "$(field issue-915 .stage):$(field issue-915 .lane)" == implement-pending:pr && "$(field issue-915 .task)" == *'only docs changed'* ]] || fail 'NEEDS-DIRECT must retry on the PR lane'
+set_unit issue-915 '.stage="implement"'; needs_pr_route issue-915 'NEEDS-DIRECT: again'
 [[ "$(field issue-915 .stage)" == supervisor-review ]] || fail 'a second NEEDS-DIRECT must go to the supervisor'
 unit 916 'x' | jq -c '.stage="implement" | .lane="pr" | .pr=77' | ledger
-needs_direct_route issue-916 'NEEDS-DIRECT: only docs changed'
+needs_pr_route issue-916 'NEEDS-DIRECT: only docs changed'
 [[ "$(field issue-916 .stage):$(field issue-916 .lane)" == supervisor-review:pr ]] || fail 'a unit with a PR must not change lane on a report'
 
 # Rulings move one unit per sweep, each once.

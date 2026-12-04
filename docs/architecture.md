@@ -256,7 +256,7 @@ With the shipped `model-policy.default.json`, `work` uses Codex (`gpt-6-luna`) a
 
 `engine/sweep-merges.sh` merges the revert PR once its checks are green, through the same head-pinned merge. A failed production release is attributed by `engine/deploy-culprit.sh` to the one merged change that touched the failed migration or image. Its revert branch is `agent/revert-deploy-<issue>-<sha12>`.
 
-**Direct-main lane.** Changes that do not need a PR review go through `engine/mac-autopilot/land-pr.sh`. It squashes the approved PR into one `[skip ci]` commit and lands it with `engine/land-direct-main.sh`. Before it lands, it asks the target repository's `scripts/branch-delivery-policy.mjs` to classify the change. That file is not part of this engine, and the bootstrap refuses to land without it. `engine/land-queue.sh` stores each landing request with its head SHA, and refuses to land if the branch no longer points at that SHA.
+**Target writes.** Every factory change uses a topic branch, PR CI, and the target merge queue. The scheduler migrates legacy direct-main units to PR delivery; `engine/mac-autopilot/land-pr.sh` refuses direct landing, and `engine/land-direct-main.sh` retains preflight reconciliation without writing to target main.
 
 ## 7. Hotfix lane
 
@@ -331,7 +331,22 @@ Workers run with broad permissions by default. Codex runs in `danger-full-access
   files resolve from that path under the target's config root.
 - The `mechanism-registry.json` and `rule-files.json` seeds.
 
-A target may configure `.zenoforge/build.json` with `hook` (a path relative to
-its checkout) and `engine` (the pinned engine revision). `engine/engine-sync.sh`
-executes that hook with its build, check, or converge arguments and exports the
-pin as `ZF_BUILD_ENGINE`.
+## 13. Engine release artifacts
+
+An engine release artifact is keyed by its selected full SHA. `pin-build.sh --artifact-build <engine-repository> <full-engine-sha> --out <artifact-root>`
+archives only `engine/` and `.agents/skills/` from that commit and records the
+full SHA and both included tree hashes in `BUILD-INFO`, with commit and root
+tree objects that bind those hashes back to the selected SHA. The artifact is
+read-only. `--artifact-check` verifies the SHA, tree hashes, required inputs,
+and allowed paths. `--artifact-preflight` runs the artifact's own
+`publish-preflight/run.sh` and `pin-gates.tsv`; only supported engine-owned
+gates run, and unsupported target-specific gates refuse with the selected SHA
+and reason. These commands do not read target config, overrides, product build
+or pack content, or intended-change lists. Product factories own their target
+build hooks and integration checks; those checks do not decide whether an
+engine artifact exists or is live.
+
+Separately, a target may configure `.zenoforge/build.json` with `hook` (a path
+relative to its checkout) and `engine` (the pinned engine revision).
+`engine/engine-sync.sh` executes that hook with its build, check, or converge
+arguments and exports the pin as `ZF_BUILD_ENGINE`.

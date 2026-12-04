@@ -54,6 +54,7 @@ const ruleMatchesWithoutTextualPrefix = [
   ['A unit in needs-human returns to supervisor-review when its OPEN issue loses needs-info', 'rule-n1718-needs-human-reentry'],
   ['The unit stage table matches its model', 'rule-77f2389af5f2'],
 ];
+const exactPracticeRuleKeys = new Set(['rule-n2136-pin-state-no-vecta-writes']);
 const ruleDetails = (source) => ruleRows(source).map((line) => {
   const match = line.match(/<a name="(rule-[a-z0-9-]+)"><\/a>\s*([^|]+)/);
   assert.ok(match, line);
@@ -90,6 +91,9 @@ const assertPracticeRuleLinks = (source, rows) => {
     assert.ok(keys.length > 0, practice);
     const expected = expectedRuleKey(practice, rules, usedOverrides);
     for (const key of keys) assert.equal(key, expected, practice);
+    if (exactPracticeRuleKeys.has(expected)) {
+      assert.equal(practice, rules.find(({ key }) => key === expected)?.description, practice);
+    }
   }
   assert.equal(usedOverrides.size, ruleMatchesWithoutTextualPrefix.length);
 };

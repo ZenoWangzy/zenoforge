@@ -40,10 +40,10 @@
         "meaning": "改动 prompt/评审契约/模型策略，待 eval 门回调（#4368）"
       },
       "landing": {
-        "meaning": "direct-main 快车道已派 land worker，落地中"
+        "meaning": "legacy direct-main work record; new delivery uses PRs"
       },
       "landed": {
-        "meaning": "direct-main 落地完成（merged-is-not-deployed：落地≠部署）"
+        "meaning": "legacy direct-main delivery record; merged is not deployed"
       },
       "merged": {
         "meaning": "PR 合入 main，awaiting-release 记账，待发布批次"
@@ -217,7 +217,7 @@
       "rulings": []
     },
     "lane-routing": {
-      "rule": "改动全落非产品路径走 direct-main 快车道（land-direct-main 压单提交直落，suites 后置）；产品改动走 PR 车道；生产热修走 expedited PR（hotfix lane，CI 子集先行、全量后置）；评审过的 PR 用既有单列车单 CI 路径，不默认更慢的逐 PR presubmit。",
+      "rule": "所有目标仓库改动都走 topic branch PR 和合并车道；生产热修继续走 expedited PR（hotfix lane，CI 子集先行、全量后置）；评审过的 PR 用既有单列车单 CI 路径，不默认更慢的逐 PR presubmit。",
       "enforced_by": [
         "engine/mac-autopilot/scheduler.sh",
         "engine/land-direct-main.sh",
