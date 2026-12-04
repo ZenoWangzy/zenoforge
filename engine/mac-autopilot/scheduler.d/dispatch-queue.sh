@@ -725,7 +725,7 @@ $(implement_report_sections)
         feature_issue="$(jqf -r '.issue // empty' <<<"$u")"
         feature_state='{}'
         if [[ -n "$feature_issue" && -n "${STATE_DIR:-}" ]]; then
-          feature_state="$(cat "$STATE_DIR/$feature_issue.json" 2>/dev/null)"
+          feature_state="$(cat "$ZF_ISSUE_STATE_DIR/$feature_issue.json" 2>/dev/null)"
           [[ -n "$feature_state" ]] || feature_state='{}'
         fi
         plan_started=$SECONDS

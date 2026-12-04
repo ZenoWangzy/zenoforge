@@ -24,6 +24,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/owner-report-rend
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/owner-report-ladder.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/owner-report-compare.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib.d/gh-graphql-fallback.sh"
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib.d/repo-state-scope.sh"
 # One report per Beijing day; 08:00 Beijing is 00:00 UTC, so the slot is the
 # UTC day and the report date is the Beijing date.
 maintainer_health_mail_slot_key() {
@@ -497,11 +498,12 @@ maintainer_health_mail_issue_catalog() {
 }
 
 maintainer_health_mail_deployment_catalog() {
-  local home="$1"
+  local home="$1" state_dir
   local -a state_files=()
-  [ -d "$home/state" ] && [ -r "$home/state" ] && [ -x "$home/state" ] || { printf 'null\n'; return 0; }
+  state_dir="$(zf_issue_state_dir "$home/state")" || return 1
+  [ -d "$state_dir" ] && [ -r "$state_dir" ] && [ -x "$state_dir" ] || { printf 'null\n'; return 0; }
   shopt -s nullglob
-  state_files=("$home"/state/*.json)
+  state_files=("$state_dir"/*.json)
   shopt -u nullglob
   ((${#state_files[@]})) || { printf 'null\n'; return 0; }
   jq -cn '
@@ -523,9 +525,10 @@ maintainer_health_mail_deployment_catalog() {
 }
 
 maintainer_health_mail_deployed_at() {
-  local home="$1" issue="$2" state_file
+  local home="$1" issue="$2" state_file state_dir
   [[ "$issue" =~ ^[0-9]+$ ]] || return 0
-  state_file="$home/state/$issue.json"
+  state_dir="$(zf_issue_state_dir "$home/state")" || return 1
+  state_file="$state_dir/$issue.json"
   [ -r "$state_file" ] || return 0
   jq -r '.deployed_at // .run.deployed_at // .run.evidence.production_evidence_at // empty' "$state_file" 2>/dev/null || true
 }
@@ -933,7 +936,8 @@ maintainer_health_mail_tick() {
 
 maintainer_health_mail_alert_stats() {
   local agent_dir="$1" end_epoch="$2" repo_root="$3" end_iso since_iso day offset
-  local transition_file="$agent_dir/state/ticket-transitions.jsonl"
+  local global_state_dir="${STATE_DIR:-${ZF_STATE_DIR:-$agent_dir/state}}"
+  local transition_file="$global_state_dir/ticket-transitions.jsonl"
   local -a alert_files=()
   local alert_filter
   end_iso="$(date -u -d "@$end_epoch" +%Y-%m-%dT%H:%M:%SZ)" || return 1
@@ -992,6 +996,7 @@ maintainer_health_mail_measure() {
   local agent_dir="$1" day="$2" end_epoch="$3" repo_root="${4:-}"
   local start_epoch end_iso start_iso wake_since_iso week_start end_stamp
   local spend_file incident_file wake_file spend_facts incident_facts wake_facts alert_facts
+  local global_state_dir="${STATE_DIR:-${ZF_STATE_DIR:-$agent_dir/state}}"
   local calls=0 tokens=0 released=0 deploys=0 wakeups_24h=null wakeups_day=null tokens_per_release=null
   local wake_tracking=false
   local recurrence_tracking=false recurrences_day=0 recurrences_7d=0 recurrence_categories='[]'
@@ -1024,7 +1029,9 @@ maintainer_health_mail_measure() {
   fi
   # 2026-10-05: three jq processes per state file (855 files) took ~20 s at load 27;
   # one jq over every file takes under a second.
-  local -a state_files=("$agent_dir"/state/*.json)
+  local state_dir
+  state_dir="$(zf_issue_state_dir "$agent_dir/state")" || return 1
+  local -a state_files=("$state_dir"/*.json)
   if [ -f "${state_files[0]}" ]; then
     state_facts="$(jq -nr --arg day "$day" --arg since "$wake_since_iso" --arg time_end "$end_iso" '
       reduce inputs as $s ([0,0,0,0];
@@ -1053,21 +1060,21 @@ maintainer_health_mail_measure() {
     stamp="${stamp:0:4}-${stamp:4:2}-${stamp:6:2}T${stamp:9:2}:${stamp:11:2}:${stamp:13:2}Z"
     [[ "$stamp" > "$wake_since_iso" && "$stamp" < "$end_iso" ]] && implement_runs=$((implement_runs + 1))
   done
-  if [ -r "$agent_dir/state/ticket-stage-status.json" ]; then
+  if [ -r "$global_state_dir/ticket-stage-status.json" ]; then
     oldest_queue_age="$(jq -r --argjson now "$end_epoch" '
       (.sampled_at | fromdateiso8601) as $sampled
       | if $sampled > $now or ($now - $sampled) > 14400 then null
         else ([.tickets[]? | select(.stage == "ready-for-agent" and (.stage_age_minutes|type) == "number")
           | .stage_age_minutes + (($now - $sampled) / 60 | floor)] | max // null) end' \
-      "$agent_dir/state/ticket-stage-status.json" 2>/dev/null || printf 'null')" || return 1
+      "$global_state_dir/ticket-stage-status.json" 2>/dev/null || printf 'null')" || return 1
   fi
-  if [ -r "$agent_dir/state/ticket-transitions.jsonl" ]; then
+  if [ -r "$global_state_dir/ticket-transitions.jsonl" ]; then
     false_freezes="$(jq -sr --arg since "$wake_since_iso" --arg time_end "$end_iso" '
       . as $events
       | [ $events[] | select(.kind == "park" and .to_stage == "on-hold" and .ts >= $since and .ts <= $time_end) as $park
         | select(any($events[]; .issue == $park.issue and .from_stage == "on-hold" and .ts > $park.ts
           and .ts <= (($park.ts | fromdateiso8601) + 86400 | todateiso8601))) ] | length' \
-      "$agent_dir/state/ticket-transitions.jsonl" 2>/dev/null || printf '0')" || return 1
+      "$global_state_dir/ticket-transitions.jsonl" 2>/dev/null || printf '0')" || return 1
   fi
   alert_facts="$(maintainer_health_mail_alert_stats "$agent_dir" "$end_epoch" "$repo_root")" || return 1
   alert_tracking="$(jq -r '.tracking' <<< "$alert_facts")" || return 1

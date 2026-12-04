@@ -235,7 +235,8 @@ function transitionMetricRows(transition) {
 }
 
 function syncTicketTransitionEvents(home) {
-  const transitionFile = path.join(home, 'state', 'ticket-transitions.jsonl');
+  const stateDir = process.env.ZF_STATE_DIR || path.join(home, 'state');
+  const transitionFile = path.join(stateDir, 'ticket-transitions.jsonl');
   if (!existsSync(transitionFile)) return;
   const seen = new Set(readMetricRows(home).map((row) => row.source_event_id).filter(Boolean));
   const missing = readJsonlRecords(transitionFile)
@@ -539,7 +540,8 @@ export function runLifecycleMetricRows(issue, state) {
 
 function syncRunLifecycleEvents(home, now = new Date()) {
   const errors = [];
-  const events = listStateFiles(path.join(home, 'state'), errors)
+  const stateDir = process.env.ZF_ISSUE_STATE_DIR || path.join(home, 'state');
+  const events = listStateFiles(stateDir, errors)
     .flatMap(({ issue, state }) => runLifecycleMetricRows(issue, state));
   const hour = Math.floor(now.getTime() / HOUR_MS);
   appendMetricRecords(home, [...events, { record_type: 'event', event_type: 'lifecycle-census',
@@ -547,7 +549,8 @@ function syncRunLifecycleEvents(home, now = new Date()) {
 }
 
 export function syncIssueLifecycleEvents(home, issue) {
-  const state = readJson(path.join(home, 'state', `${issue}.json`), null);
+  const stateDir = process.env.ZF_ISSUE_STATE_DIR || path.join(home, 'state');
+  const state = readJson(path.join(stateDir, `${issue}.json`), null);
   if (!state || typeof state !== 'object' || Array.isArray(state)) return 0;
   const events = runLifecycleMetricRows(issue, state);
   appendMetricRecords(home, events);

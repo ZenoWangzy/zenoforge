@@ -164,7 +164,8 @@ def pin_contains(repo_dir, merge_commit, pin_sha):
 
 
 def close_refusal_reason(agent_home, number, merge_commit):
-    path = Path(agent_home) / "state" / f"{number}.json"
+    state_dir = os.environ.get("ZF_ISSUE_STATE_DIR") or os.path.join(agent_home, "state")
+    path = Path(state_dir) / f"{number}.json"
     try:
         state = read_json(path, {})
     except EvidenceUnavailable:
