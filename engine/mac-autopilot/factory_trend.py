@@ -173,7 +173,7 @@ def archive(events, units, live_units, limit=12, traffic=None, repo=None):
         u = by_id.get(key) or {}
         tk = [t for t in e.get("tickets") or [] if isinstance(t, int)]
         m = re.search(r"\d{3,5}", str(key))
-        rows.append({"task": (u.get("title") or key or "")[:60], "issue": u.get("issue") or (tk[0] if tk else int(m[0]) if m else None), "pr": u.get("pr"), "repo": repo,
+        rows.append({"repo": e.get("repo") or repo, "task": (u.get("title") or key or "")[:60], "issue": u.get("issue") or (tk[0] if tk else int(m[0]) if m else None), "pr": u.get("pr"),
                      "kind": (e["unit"] or {}).get("stage"), "backend": (e["unit"] or {}).get("backend") or "",
                      "rx": ((traffic or {}).get("wt:" + str(key)) or {}).get("rx"), "tx": ((traffic or {}).get("wt:" + str(key)) or {}).get("tx"),
                      "wall_s": e.get("wall_s"), "tokens": _event_tokens(e), "end_epoch": _epoch(e["ts"]),
@@ -285,14 +285,16 @@ def retro_line(t, day):
 def collect(home, units, live_units, versions_dir, cache_path, now=None, traffic=None, max_workers=None,
             runtime=None, worktree_root=None, repo_root=None):
     """Archive + trend; the per-ticket rollup shells out to GitHub once, so its result is cached for 15 minutes."""
-    events = [e for e in roi_ledger.read_events(home)]
-    out = {"archive": archive(events, units, live_units, limit=60, traffic=traffic, repo=os.environ.get("ZF_REPO", ""))}
+    repo = os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO")
+    events = roi_rollup.repo_events(home, repo)
+    out = {"archive": archive(events, units, live_units, limit=60, traffic=traffic, repo=repo)}
     try:
         if time.time() - os.path.getmtime(cache_path) < 900:
             rep = json.load(open(cache_path))
+            if rep.get("repo") != repo: raise ValueError("cached ticket report has a different repo")
         else: raise OSError
     except (OSError, ValueError):
-        rep = json.loads(json.dumps(roi_rollup.tickets_report(home, days=14), default=str))
+        rep = json.loads(json.dumps(roi_rollup.tickets_report(home, days=14, repo=repo), default=str))
         with open(cache_path + ".tmp", "w") as f: json.dump(rep, f)
         os.replace(cache_path + ".tmp", cache_path)
     prices = roi_ledger.load_prices(roi_rollup.PRICE_FILE, os.path.join(home, "roi-prices.local.json"))
@@ -318,5 +320,5 @@ if __name__ == "__main__":
     _, cmd, home, day = sys.argv
     end = datetime.strptime(day, "%Y-%m-%d").replace(hour=23, minute=59, tzinfo=timezone.utc)
     rep = json.loads(json.dumps(roi_rollup.tickets_report(home, days=14), default=str))
-    line = retro_line(trend(list(roi_ledger.read_events(home)), rep, [], "/nonexistent", now=end), day)
+    line = retro_line(trend(roi_rollup.repo_events(home, os.environ.get("ZF_REPO")), rep, [], "/nonexistent", now=end), day)
     if line: print(line)

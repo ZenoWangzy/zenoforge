@@ -35,9 +35,9 @@ gh() {
 }
 rc_of() { local rc=0; "$@" > "$test_env_root/out" 2>/dev/null || rc=$?; printf '%s' "$rc"; }
 
-FAKE_ISSUE='{"number":7,"title":"t","body":null,"state":"open","state_reason":null,"closed_at":null,"labels":[{"name":"on-hold","id":1},{"name":"bug"}]}'
+FAKE_ISSUE='{"number":7,"title":"t","body":null,"state":"open","state_reason":null,"closed_at":null,"labels":[{"name":"on-hold","id":1},{"name":"bug"}],"assignees":[{"login":"teammate-a"}]}'
 view="$(issue_rest_view 7)"
-check "open issue keeps the gh issue view shape" '{"number":7,"title":"t","body":"","state":"OPEN","stateReason":null,"closedAt":null,"labels":[{"name":"on-hold"},{"name":"bug"}]}' "$view"
+check "open issue keeps the gh issue view shape and assignees" '{"number":7,"title":"t","body":"","state":"OPEN","stateReason":null,"assignees":[{"login":"teammate-a"}],"closedAt":null,"labels":[{"name":"on-hold"},{"name":"bug"}]}' "$view"
 check "comments are absent unless asked for" false "$(jq 'has("comments")' <<< "$view")"
 check "issue_rest_state prints OPEN" OPEN "$(issue_rest_state 7)"
 
@@ -49,10 +49,11 @@ paged_list="$(issue_rest_list_fetch gh test/repo open ready-for-agent 100)"
 check "REST issue limit fills after dropping pull-request rows" 100 "$(jq 'length' <<< "$paged_list")"
 check "REST list keeps paginating until it has enough issues" 'list 1,list 2' "$(paste -sd, "$FAKE_CALLS")"
 FAKE_LIST_PAGE1=''; FAKE_LIST_PAGE2=''; : > "$FAKE_CALLS"
-FAKE_LIST='[{"number":7,"title":"t","body":"b","state":"open","created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-02T00:00:00Z","labels":[{"name":"ready-for-agent"}],"user":{"login":"a"}},{"number":8,"title":"pr","body":"","state":"open","pull_request":{"url":"u"},"created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-02T00:00:00Z","labels":[{"name":"ready-for-agent"}],"user":{"login":"b"}}]'
+FAKE_LIST='[{"number":7,"title":"t","body":"b","state":"open","created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-02T00:00:00Z","labels":[{"name":"ready-for-agent"}],"assignees":[{"login":"teammate-a"}],"user":{"login":"a"}},{"number":8,"title":"pr","body":"","state":"open","pull_request":{"url":"u"},"created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-02T00:00:00Z","labels":[{"name":"ready-for-agent"}],"user":{"login":"b"}}]'
 first_list="$(issue_rest_list test/repo open ready-for-agent)"
 second_list="$(issue_rest_list test/repo open ready-for-agent)"
 check "REST label snapshots drop pull requests" '[7]' "$(jq -c '[.[].number]' <<< "$first_list")"
+check "REST issue snapshots preserve assignee logins" '["teammate-a"]' "$(jq -c '.[0].assignees | map(.login)' <<< "$first_list")"
 check "two reads of one label share one REST request per tick" 1 "$(grep -c '^list ' "$FAKE_CALLS")"
 before_graphql="$(grep -c '^graphql$' "$FAKE_CALLS" || true)"
 multi_label_rows="$(issue_rest_list_labels_context test/repo open 1000 gh needs-triage ready-for-agent)"

@@ -22,7 +22,7 @@ release_run_rollback() {
   local repo_dir="${REPO_DIR:-$ZF_REPO_DIR}" sha="${1:?release SHA required}" mode="${2:?rollback mode required}"
   local deployed_sha="${3:-}" old_sha="${4:-}" script_rel hook_rel skill_rel known_dir remote_root main_ref
   local hook_hashes skill_hashes remote_dir remote_script remote_hook remote_skill remote_main_hook remote_main_skill path
-  local q_known q_script q_hook q_skill q_main_hook q_main_skill env command output rc=0
+  local q_known q_script q_hook q_skill q_main_hook q_main_skill env command output='' rc=0
   case "$mode" in check|restore) ;; *) printf 'run-release: invalid rollback mode %s\n' "$mode" >&2; return 1 ;; esac
   [[ "$sha" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]] || { printf 'run-release: invalid rollback source SHA\n' >&2; return 1; }
   script_rel="$(release_config_value rollbackScriptPath)" || return 1
@@ -74,7 +74,11 @@ release_run_rollback() {
       ;;
     restore)
       command="K=$q_known; sed 's/^/KNOWN hook /' \"\$K/hook.md5\" && sed 's/^/KNOWN skill /' \"\$K/skill.md5\" && { $env bash $q_script >&2; CHECK=1 $env bash $q_script; }"
-      output="$(release_rollback_pin_remote "$command")" || rc=$?
+      if release_station_teammate_gate run-release; then
+        output="$(release_rollback_pin_remote "$command")" || rc=$?
+      else
+        rc=$?
+      fi
       ;;
   esac
   release_rollback_pin_remote "unlink $q_script && unlink $q_hook && unlink $q_skill && unlink $q_main_hook && unlink $q_main_skill && rmdir $(printf '%q' "$remote_dir")" >/dev/null 2>&1 ||

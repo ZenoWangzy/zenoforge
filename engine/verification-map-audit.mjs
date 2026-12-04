@@ -6,12 +6,65 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { zfConfigJson } from './pack-dir.mjs';
-import { buildVerificationPlan, DEFAULT_MAP, DEFAULT_ROOT, loadFeatureMap } from './verification-plan.mjs';
+import { buildVerificationPlan, catalogFeatureMap, DEFAULT_MAP, DEFAULT_ROOT, loadFeatureMap } from './verification-plan.mjs';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 // Extra path prefixes the target config (or, during migration, the pack) counts as user
 // surface: state/user-surface-paths.json ({ prefixes: [...] }); none without either.
 const PACK_SURFACE_PREFIXES = zfConfigJson('state/user-surface-paths.json')?.prefixes ?? [];
+
+function sortedUnique(values) {
+  return [...new Set(values)].sort();
+}
+
+function duplicateValues(values) {
+  const counts = new Map();
+  for (const value of values) {
+    if (typeof value !== 'string' || value.length === 0) continue;
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([value]) => value)
+    .sort();
+}
+
+function readMapDocument(root, mapPath) {
+  return JSON.parse(readFileSync(path.resolve(root, mapPath), 'utf8'));
+}
+
+function readRawFeatures(root, mapPath) {
+  try {
+    const document = readMapDocument(root, mapPath);
+    return Array.isArray(document?.features) ? document.features : [];
+  } catch {
+    return [];
+  }
+}
+
+function featureSelectors(feature) {
+  const selectors = [];
+  const add = (value) => {
+    if (Array.isArray(value)) selectors.push(...value.filter((item) => typeof item === 'string' && item.length > 0));
+    else if (typeof value === 'string' && value.length > 0) selectors.push(value);
+  };
+  add(feature?.path_prefixes);
+  add(feature?.selectors);
+  add(feature?.selector);
+  add(feature?.verification?.paths);
+  add(feature?.verification?.selectors);
+  add(feature?.verification?.selector);
+  return selectors;
+}
+
+function uniqueFeatureDefinitions(map) {
+  const seen = new Set();
+  return map.features.filter((feature) => {
+    if (seen.has(feature.id)) return false;
+    seen.add(feature.id);
+    return true;
+  });
+}
 
 function gitChangedPaths(root, base, head) {
   if (!base || !head) return [];
@@ -31,7 +84,7 @@ function isCandidateUserSurface(file) {
   return /^packages\/[^/]+\/src\//.test(file);
 }
 
-function readStateEvidence(stateDir) {
+function readStateEvidence(stateDir, featureIds = new Set()) {
   const result = {
     state_files: 0,
     planned: 0,
@@ -40,7 +93,8 @@ function readStateEvidence(stateDir) {
     with_unmapped_paths: 0,
     feature_counts: {},
   };
-  if (!stateDir || !existsSync(stateDir)) return result;
+  const unmappedFeatures = new Set();
+  if (!stateDir || !existsSync(stateDir)) return { result, unmappedFeatures };
   for (const name of readdirSync(stateDir).filter((item) => item.endsWith('.json'))) {
     result.state_files += 1;
     let state;
@@ -57,9 +111,10 @@ function readStateEvidence(stateDir) {
     if (Array.isArray(plan.unmapped_paths) && plan.unmapped_paths.length > 0) result.with_unmapped_paths += 1;
     for (const feature of Array.isArray(plan.matched_features) ? plan.matched_features : []) {
       result.feature_counts[feature] = (result.feature_counts[feature] ?? 0) + 1;
+      if (typeof feature === 'string' && !featureIds.has(feature)) unmappedFeatures.add(feature);
     }
   }
-  return result;
+  return { result, unmappedFeatures };
 }
 
 export function buildMaintenanceReport({
@@ -68,11 +123,27 @@ export function buildMaintenanceReport({
   changedPaths = [],
   stateDir = '',
 } = {}) {
-  const map = loadFeatureMap(root, mapPath);
-  const plan = buildVerificationPlan(map, { root, changedPaths });
+  const rawFeatures = readRawFeatures(root, mapPath);
+  const duplicateFeatures = duplicateValues(rawFeatures.map((feature) => feature?.id));
+  let map;
+  try {
+    map = loadFeatureMap(root, mapPath);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (duplicateFeatures.length === 0 || !/duplicate feature id:/.test(message)) throw error;
+    const document = readMapDocument(root, mapPath);
+    map = mapPath === DEFAULT_MAP ? catalogFeatureMap(document) : document;
+  }
+  const planningMap = duplicateFeatures.length > 0
+    ? { ...map, features: uniqueFeatureDefinitions(map) }
+    : map;
+  const plan = buildVerificationPlan(planningMap, { root, changedPaths });
   const candidates = changedPaths.filter(isCandidateUserSurface);
-  const candidatePlan = buildVerificationPlan(map, { root, changedPaths: candidates });
+  const candidatePlan = buildVerificationPlan(planningMap, { root, changedPaths: candidates });
   const mappedCandidates = candidates.filter((item) => !candidatePlan.unmapped_paths.includes(item));
+  const featureIds = new Set(map.features.map((feature) => feature.id));
+  const stateEvidence = readStateEvidence(stateDir, featureIds);
+  const selectors = map.features.flatMap(featureSelectors);
   return {
     map_version: map.version,
     feature_count: map.features.length,
@@ -82,7 +153,12 @@ export function buildMaintenanceReport({
     mapping_coverage_ratio: candidates.length === 0 ? null : mappedCandidates.length / candidates.length,
     mapped_features: plan.matched_features,
     unmapped_candidate_paths: candidatePlan.unmapped_paths,
-    state_evidence: readStateEvidence(stateDir),
+    state_evidence: stateEvidence.result,
+    diagnostics: {
+      duplicate_features: duplicateFeatures,
+      duplicate_selectors: duplicateValues(selectors),
+      unmapped_features: sortedUnique([...stateEvidence.unmappedFeatures]),
+    },
   };
 }
 

@@ -28,12 +28,12 @@ record_failure() { failures+=("$1"); echo "not ok - $1" >&2; }
 write_stage u review-pending || fail 'declared set_unit transition failed'
 ! grep -q 'unit transition undeclared' "$LOG" || fail 'declared transition was logged'
 write_stage u implement-pending || fail 'undeclared set_unit transition was refused'
-grep -F 'unit transition undeclared unit=u from=review-pending to=implement-pending by=write_stage' "$LOG" >/dev/null \
+grep -F 'factory=default unit transition undeclared unit=u from=review-pending to=implement-pending by=write_stage' "$LOG" >/dev/null \
   || fail 'set_unit did not log the undeclared transition with its caller'
 [[ "$(unit_field u '.stage')" == implement-pending ]] || fail 'log-only mode did not write the undeclared transition'
 
 batch_stage batch implement-pending || fail 'undeclared units_update transition was refused'
-grep -F 'unit transition undeclared unit=batch from=review-pending to=implement-pending by=batch_stage' "$LOG" >/dev/null \
+grep -F 'factory=default unit transition undeclared unit=batch from=review-pending to=implement-pending by=batch_stage' "$LOG" >/dev/null \
   || fail 'units_update did not log the undeclared transition with its caller'
 [[ "$(unit_field batch '.stage')" == implement-pending ]] || fail 'log-only mode did not write the batch transition'
 [[ "$(grep -c 'unit transition undeclared' "$LOG")" == 2 ]] || fail 'expected one log line for each undeclared transition'
@@ -66,7 +66,7 @@ jq -se 'length == 5 and .[4].record_type == "decision" and .[4].decision == "app
 
 batch_stage batch review-pending || fail 'could not prepare the indirect transition'
 batch_stage_indirect batch implement-pending || fail 'indirect units_update transition was refused'
-grep -F 'unit transition undeclared unit=batch from=review-pending to=implement-pending by=batch_stage_indirect' "$LOG" >/dev/null \
+grep -F 'factory=default unit transition undeclared unit=batch from=review-pending to=implement-pending by=batch_stage_indirect' "$LOG" >/dev/null \
   || record_failure 'units_update missed a stage change written through setpath'
 [[ "$(unit_field batch '.stage')" == implement-pending ]] || fail 'indirect units_update did not write the stage'
 
@@ -74,14 +74,14 @@ UNIT_TRANSITION_MODE=enforce
 cp "$UNITS" "$fixture/before-set-unit-refusal.json"
 if write_stage u landing; then fail 'enforce mode accepted an undeclared set_unit transition'; fi
 cmp -s "$fixture/before-set-unit-refusal.json" "$UNITS" || fail 'refused set_unit transition changed the ledger'
-grep -F 'unit-transition refused unit=u from=supervisor-review to=landing caller=write_stage' "$LOG" >/dev/null \
+grep -F 'factory=default unit-transition refused unit=u from=supervisor-review to=landing caller=write_stage' "$LOG" >/dev/null \
   || fail 'set_unit refusal did not log unit, stages and caller'
 
 cp "$UNITS" "$fixture/before-units-update-refusal.json"
 if batch_mixed_stage; then fail 'enforce mode accepted an undeclared units_update transition'; fi
 cmp -s "$fixture/before-units-update-refusal.json" "$UNITS" \
   || fail 'refused units_update transition wrote the other legal stage change'
-grep -F 'unit-transition refused unit=batch from=implement-pending to=landing caller=batch_mixed_stage' "$LOG" >/dev/null \
+grep -F 'factory=default unit-transition refused unit=batch from=implement-pending to=landing caller=batch_mixed_stage' "$LOG" >/dev/null \
   || fail 'units_update refusal did not log unit, stages and caller'
 unset UNIT_TRANSITION_MODE
 declare -A intake_step_secs=() intake_step_counts=()
@@ -147,6 +147,30 @@ policy_log="$fixture/unreadable-policy.log"
 )
 [[ "$(grep -Fc "unit transition log off: unreadable policy $unreadable_policy" "$policy_log" || true)" == 1 ]] \
   || record_failure 'unreadable policy did not emit exactly one policy-off line'
+
+factory_home="$fixture/factory-home"
+factory_repo="$fixture/factory-repo"
+mkdir -p "$factory_home/state" "$factory_repo/.zenoforge/state"
+jq '.state_machine.initial_states = ["host-policy-initial"]' "$script_dir/../state/scheduling-policy.json" \
+  > "$factory_home/state/scheduling-policy.json"
+jq '.state_machine.initial_states = ["target-policy-initial"]' "$script_dir/../state/scheduling-policy.json" \
+  > "$factory_repo/.zenoforge/state/scheduling-policy.json"
+export AGENT_HOME="$factory_home" ZF_REPO_DIR="$factory_repo" ZF_CONFIG_ROOT="$factory_repo/.zenoforge"
+export ZF_ENGINE_DIR="$script_dir/.."
+UNIT_TRANSITION_POLICY_FILE=""
+UNIT_TRANSITION_POLICY_LOADED=false
+unit_transition_load || record_failure 'factory scheduling policy resolution failed'
+[[ "$UNIT_TRANSITION_INITIAL" == *$'\nhost-policy-initial\n'* ]] \
+  || record_failure 'host scheduling policy did not win over target config'
+[[ "$UNIT_TRANSITION_INITIAL" != *target-policy-initial* ]] \
+  || record_failure 'target scheduling policy overrode factory policy'
+export AGENT_HOME="$fixture/no-factory-home"
+UNIT_TRANSITION_POLICY_LOADED=false
+unit_transition_load || record_failure 'engine scheduling policy resolution failed without a host file'
+[[ "$UNIT_TRANSITION_INITIAL" == *$'\nimplement-pending\n'* ]] \
+  || record_failure 'engine scheduling policy was not selected without a host file'
+[[ "$UNIT_TRANSITION_INITIAL" != *target-policy-initial* ]] \
+  || record_failure 'target scheduling policy overrode the engine default'
 
 if ((${#failures[@]})); then
   printf 'failed negative cases: %s\n' "${failures[*]}" >&2

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
+HAND_PRIORITY_STATE="$(mktemp)"; jq '. + {"reporter_label":"reporter:example","teammate_pr_authors":["teammate-a","teammate-b"]}' "$(dirname -- "${BASH_SOURCE[0]}")/../state/hand-priority.json" > "$HAND_PRIORITY_STATE"; export HAND_PRIORITY_STATE
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fixture="$test_env_root/intake-auto-filed"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
@@ -53,7 +54,7 @@ intake_gh_read() {
 CFG='{"issue_intake":{"labels":["founder-test","priority:top","focus"],"product_labels":["ready-for-agent"]}}'
 rows="$(intake_candidates false)"
 numbers="$(cut -f1 <<<"$rows" | paste -sd, -)"
-expected='101,102,201,202,301,304,303,302'
+expected='102,304,101,201,202,301,303,302'
 [[ "$numbers" == "$expected" ]] || {
   printf 'intake-auto-filed.test.sh: expected order %s, got %s\n' "$expected" "$numbers" >&2
   exit 1
@@ -86,7 +87,8 @@ jq -cn --arg aged "$aged_at" --arg band_old "$band_old_at" \
     {number:701,title:"aged normal",state:"OPEN",labels:[{name:"ready-for-agent"},{name:"auto-filed"}],createdAt:$aged,updatedAt:$aged},
     {number:702,title:"fresh bug",state:"OPEN",labels:[{name:"ready-for-agent"},{name:"bug"}],createdAt:$priority_fresh,updatedAt:$priority_fresh},
     {number:714,title:"older normal",state:"OPEN",labels:[{name:"ready-for-agent"}],createdAt:$band_old,updatedAt:$band_old},
-    {number:715,title:"newer normal",state:"OPEN",labels:[{name:"ready-for-agent"}],createdAt:$fresh,updatedAt:$fresh}
+    {number:715,title:"newer normal",state:"OPEN",labels:[{name:"ready-for-agent"}],createdAt:$fresh,updatedAt:$fresh},
+    {number:716,title:"priority report",state:"OPEN",labels:[{name:"ready-for-agent"},{name:"reporter:example"}],createdAt:$priority_fresh,updatedAt:$priority_fresh}
   ]' > "$INTAKE_ISSUES_FILE"
 for entry in "701:$aged_at" "702:$priority_fresh_at" "714:$band_old_at" "715:$fresh_band_at"; do
   issue="${entry%%:*}"
@@ -95,6 +97,7 @@ for entry in "701:$aged_at" "702:$priority_fresh_at" "714:$band_old_at" "715:$fr
 done
 CFG='{"issue_intake":{"labels":[],"product_labels":["ready-for-agent"],"aging_hours":75}}'
 aged_numbers="$(intake_candidates false | cut -f1)"
+[[ "${aged_numbers%%$'\n'*}" == 716 ]] || { echo "not ok - reporter priority followed ordinary candidates: $aged_numbers" >&2; exit 1; }
 position() { awk -v issue="$1" '$0 == issue { print NR; exit }' <<<"$aged_numbers"; }
 failures=0
 older_position="$(position 714)"

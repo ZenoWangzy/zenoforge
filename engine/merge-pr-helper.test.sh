@@ -58,6 +58,28 @@ assert_refuses() {
   output="$(cat "$fixture/gate-output")"
   [[ "$output" == *"refusing to merge PR #17: $expected"* ]] || fail "wrong refusal for $expected: $output"
 }
+assert_refusal_class() {
+  local reason="$1" class="$2" human_line="$3" fix="${4:-}" rc output
+  if merge_pr_refuse 17 "$reason" "$fix" > "$fixture/refusal-output" 2>&1; then
+    fail "refusal unexpectedly accepted $reason"
+  else
+    rc=$?
+  fi
+  [[ "$rc" == 1 ]] || fail "refusal returned $rc for $reason"
+  output="$(cat "$fixture/refusal-output")"
+  [[ "$output" == "$human_line"$'\nrefuse:merge-pr:'"$class" ]] || fail "wrong refusal class or human line for $reason: $output"
+}
+
+assert_refusal_class 'could not read the PR head' transient \
+  'refusing to merge PR #17: could not read the PR head; fix: retry; if it repeats check gh auth status, the network and the checkout path'
+assert_refusal_class 'pending checks: x' pending 'refusing to merge PR #17: pending checks: x'
+assert_refusal_class 'missing required checks: x' fix 'refusing to merge PR #17: missing required checks: x'
+assert_refusal_class 'failed checks: x' fix 'refusing to merge PR #17: failed checks: x'
+assert_refusal_class 'pending checks: x; missing required checks: y' fix \
+  'refusing to merge PR #17: pending checks: x; missing required checks: y'
+assert_refusal_class "PR CI has not completed all required test checks for $sha" fix \
+  "refusing to merge PR #17: PR CI has not completed all required test checks for $sha; fix: wait for PR CI to pass on this head, then rerun tools/merge-pr.sh <pr>" \
+  'wait for PR CI to pass on this head, then rerun tools/merge-pr.sh <pr>'
 
 : > "$fixture/gh-calls"
 PR_HEAD="$sha"
@@ -226,6 +248,10 @@ gh() {
           ;;
         'repos/{owner}/{repo}/actions/runs/1234/jobs?per_page=100'*)
           if [[ -n "${PR_ENGINE_JOBS:-}" ]]; then printf '%s\n' "$PR_ENGINE_JOBS"; else jq -cn --arg sha "$PR_HEAD" --arg failed "${PR_JOB_FAILURE:-}" '{total_count:9,jobs:([{id:999,run_id:1234,head_sha:$sha,run_attempt:1,name:"select",status:"completed",conclusion:"success"}] + [range(0;8) | {id:(1000 + .),run_id:1234,head_sha:$sha,run_attempt:1,name:"suites (\(.))",status:"completed",conclusion:"success"} | if .name == $failed then .conclusion="failure" else . end])}'; fi
+          ;;
+        'repos/{owner}/{repo}/actions/runs/'*)
+          [[ -n "${PR_ENGINE_RUN_DETAILS:-}" ]] || return 1
+          printf '%s\n' "$PR_ENGINE_RUN_DETAILS"
           ;;
         'repos/{owner}/{repo}/pulls?'*)
           [[ "${PR_LIST_ERROR:-}" != 1 ]] || return 1
@@ -669,10 +695,17 @@ PR_FILES='["tools/merge-pr.sh"]' expect_receipt_refusal 'gate file without cli' 
 PR_FILES='["tools/merge-pr.sh"]' PR_CI_ROLLUP="$(jq -c 'map(if .name == "suites (0)" then .status="IN_PROGRESS" | del(.conclusion) else . end)' <<<"$selected_rollup")" expect_receipt_refusal 'missing cli and pending suite' 'missing required checks: cli; pending checks: suites (0)'
 PR_FILES='["engine/eval/nested/file.sh"]' expect_receipt_refusal 'workflow glob without cli' 'missing required checks: cli'
 PR_FILES='["safe/new.sh"]' PR_FILE_STATUSES='[{"filename":"safe/new.sh","previous_filename":"tools/merge-pr.sh"}]' expect_receipt_refusal 'renamed gate file without cli' 'missing required checks: cli'
-PR_ENGINE_RUNS='{"workflow_runs":[]}' expect_receipt_refusal 'no engine-tests run at the head' 'missing required checks: engine-tests run'
+PR_ENGINE_RUNS='{"workflow_runs":[]}'
+PR_REST_RUNS='{"check_runs":[{"details_url":"https://example.invalid/actions/runs/1234/job/1000"}]}'
+PR_ENGINE_RUN_DETAILS="$(jq -cn --arg sha "$PR_HEAD" '{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"completed"}')"
+expect_receipt_merge 'check-runs finds the completed engine-tests run'
+PR_REST_RUNS='{"check_runs":[]}'
+PR_ENGINE_RUN_DETAILS=''
+expect_receipt_refusal 'no engine-tests run at the head' 'pending checks: engine-tests run not started'
+unset PR_ENGINE_RUNS
 pending_run="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"in_progress"}]}')"
 PR_ENGINE_RUNS="$pending_run" expect_receipt_refusal 'unfinished engine-tests run' 'pending checks: engine-tests run'
-PR_ENGINE_RUNS="$(jq -c '.workflow_runs[0].status="completed" | .workflow_runs[0].pull_requests[0].number=18' <<<"$pending_run")" expect_receipt_refusal 'another PR run at the same head' 'missing required checks: engine-tests run'
+PR_ENGINE_RUNS="$(jq -c '.workflow_runs[0].status="completed" | .workflow_runs[0].pull_requests[0].number=18' <<<"$pending_run")" expect_receipt_refusal 'another PR run at the same head' 'pending checks: engine-tests run not started'
 PR_ENGINE_RUNS="$(jq -c '.workflow_runs[0] |= del(.id)' <<<"$pending_run")" expect_receipt_refusal 'unreadable engine-tests run' 'could not read engine-tests runs'
 PR_ENGINE_JOBS='{"total_count":0,"jobs":[]}' expect_receipt_refusal 'empty suite selection' 'could not read engine-tests suite selection'
 PR_ENGINE_JOBS="$(jq -c '.total_count=5' <<<"$selected_jobs")" expect_receipt_refusal 'incomplete job pages' 'could not read engine-tests suite selection'
@@ -696,6 +729,24 @@ expect_receipt_refusal 'null rollup' "could not read PR CI checks for $rsha"
 PR_CI_ROLLUP="$(ci_rollup)"
 PR_FILES='[".github/workflows/engine-tests.yml"]'
 expect_receipt_merge 'workflow-editing PR with green CI'
+PR_FILES='[".github/workflows/clean-host-install.yml"]'
+PR_ENGINE_RUNS='{"workflow_runs":[]}'
+PR_CI_ROLLUP='[
+  {"__typename":"CheckRun","name":"cla","workflowName":"CLA","status":"COMPLETED","conclusion":"SUCCESS"},
+  {"__typename":"CheckRun","name":"guard","workflowName":"guard","status":"COMPLETED","conclusion":"SUCCESS"},
+  {"__typename":"CheckRun","name":"clean-host-install","workflowName":"clean-host-install","status":"COMPLETED","conclusion":"SUCCESS"}
+]'
+if ! merge_pr_ci_green_check_count 17 "$PR_HEAD" true >/dev/null 2>"$fixture/check-output"; then
+  fail "workflow-only clean-host PR without engine-tests was refused: $(cat "$fixture/check-output")"
+fi
+PR_FILES='[".github/workflows/engine-tests.yml"]'
+if merge_pr_ci_green_check_count 17 "$PR_HEAD" true >"$fixture/check-output" 2>&1; then
+  fail 'engine-tests workflow PR passed without an engine-tests run'
+fi
+[[ "$(cat "$fixture/check-output")" == *'pending checks: engine-tests run not started'* ]] \
+  || fail "engine-tests workflow PR lost its required-run refusal: $(cat "$fixture/check-output")"
+unset PR_ENGINE_RUNS
+PR_CI_ROLLUP="$(ci_rollup)"
 for path in tools/run-engine-tests.sh .zenoforge/ci.json; do
   PR_FILES="$(jq -cn --arg path "$path" '[$path]')"
   expect_receipt_merge "CI suite-selection file $path with green CI"

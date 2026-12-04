@@ -1,5 +1,5 @@
 {
-  "engine/bin/agent-sandbox-run": ["engine/bin/agent-sandbox-dispatch.test.sh"],
+  "engine/bin/agent-sandbox-run": ["engine/bin/agent-sandbox-dispatch.test.sh", "engine/lib.test.sh"],
   "engine/bin/luna": ["engine/bin/agent-sandbox-dispatch.test.sh"],
   "engine/bin/zc": ["engine/bin/agent-sandbox-dispatch.test.sh"],
   "engine/bin/worker": ["engine/bin/agent-sandbox-dispatch.test.sh"],

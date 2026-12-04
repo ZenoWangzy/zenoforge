@@ -2,7 +2,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/pin-lag-test.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/pin-lag-test.XXXXXX"); trap 'rm -rf "$tmp" "$test_env_root"' EXIT
 fail() { echo "pin-lag.test.sh: $*" >&2; exit 1; }
 source "$here/pin-lag.sh"
 st=$tmp/stamp
@@ -20,23 +20,47 @@ git init -q --bare "$tmp/origin.git"; git init -q --initial-branch=main "$tmp/ro
 git -C "$tmp/root" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
 git -C "$tmp/root" remote add origin "$tmp/origin.git"; git -C "$tmp/root" push -q origin main
 main=$(git -C "$tmp/root" rev-parse HEAD)
-events=(); add_event() { events+=("$1 $2"); }
-ROOT=$tmp/root A=$tmp ZF_AUTO_PIN_HOME=$tmp/home CHECK_ONLY=0 now=100
+pin_clone_repo="$tmp/home/clones/pz-zf-review-verdict-clobber"
+pin_clone="$pin_clone_repo/engine"
+pin_engine_dir="$tmp/agent/engine-live"
+mkdir -p "$pin_clone" "$pin_engine_dir" "$tmp/home"
+cat > "$pin_clone/engine-pin.sh" <<'PIN'
+#!/usr/bin/env bash
+exit 2
+PIN
+cat > "$pin_engine_dir/engine-pin.sh" <<'PIN'
+#!/usr/bin/env bash
+case "${1:-}" in
+  report) printf '{"requested_selector":"%s","active_sha":"%s"}\n' "$PIN_REQUESTED" "$PIN_ACTIVE" ;;
+  resolve) [[ "$2" != stable ]] || { printf '%s\n' "$PIN_DESIRED"; exit 0; }; printf '%s\n' "$2" ;;
+  *) exit 2 ;;
+esac
+PIN
+unset ZF_ENGINE_DIR
+ZF_AUTO_PIN_CLONE="$pin_clone_repo"; export ZF_AUTO_PIN_CLONE
+events=(); add_event() { events+=("$1 $2"); msg=$3; }
+ROOT=$tmp/nonexistent A=$tmp ZF_AUTO_PIN_HOME=$tmp/home AGENT_HOME=$tmp/agent CHECK_ONLY=0 now=100
 mkdir -p "$tmp/home"
 auto_pin_scan; ((${#events[@]} == 0)) && [[ ! -e $tmp/auto-pin-lag.stamp ]] || fail 'absent state must skip'
+pin_active=$(printf 'a%.0s' {1..40})
+pin_desired=$(printf 'b%.0s' {1..40})
+PIN_REQUESTED=stable PIN_ACTIVE="$pin_active" PIN_DESIRED="$pin_desired"; export PIN_REQUESTED PIN_ACTIVE PIN_DESIRED
 echo '10:00:00 PINNED deadbeef0000 committed=x' > "$tmp/home/auto-pin.log"
 CHECK_ONLY=1 auto_pin_scan; [[ ! -e $tmp/auto-pin-lag.stamp ]] || fail '--check-only must not write'
 auto_pin_scan; ((${#events[@]} == 0)) || fail 'first sight raised'
-now=2000 auto_pin_scan; [[ ${events[*]} == 'high auto-pin-stalled' ]] || fail "events: ${events[*]:-none}"
-events=(); echo "10:00:00 PINNED ${main:0:12} committed=x" > "$tmp/home/auto-pin.log"; now=3000 auto_pin_scan
+now=2000 auto_pin_scan; [[ ${events[*]} == 'high auto-pin-stalled' && "$msg" == *"selected=stable active=${pin_active:0:12} desired=${pin_desired:0:12}"* ]] \
+  || fail "events: ${events[*]:-none} | ${msg:-none}"
+events=(); PIN_ACTIVE="$pin_desired"; export PIN_ACTIVE; echo "10:00:00 PINNED ${main:0:12} committed=x" > "$tmp/home/auto-pin.log"; now=3000 auto_pin_scan
 ((${#events[@]} == 0)) && [[ ! -e $tmp/auto-pin-lag.stamp ]] || fail 'caught up must clear'
 
 # failed pins: PINNED then 3 PIN-FAILED alerts on the first scan, naming the count and first failed SHA; 1 does not
 mkdir -p "$tmp/fail/home"; A=$tmp/fail; ZF_AUTO_PIN_HOME=$tmp/fail/home; events=(); now=100
 add_event() { events+=("$1 $2"); msg=$3; }
+PIN_ACTIVE="$pin_desired"; export PIN_ACTIVE
 printf '%s\n' '10:00:00 PINNED aaaaaaaaaaaa committed=x' '10:05:00 PIN-FAILED bbbbbbbbbbbb log=/h/bbbb.log' \
   '10:10:00 PIN-FAILED cccccccccccc log=/h/cccc.log' '10:15:00 PIN-FAILED dddddddddddd log=/h/dddd.log' > "$tmp/fail/home/auto-pin.log"
-auto_pin_scan; [[ ${events[*]} == 'high auto-pin-failing' && $msg == 'auto-pin-failing: 3 PIN-FAILED since the last pin aaaaaaaaaaaa; first failed bbbbbbbbbbbb; log /h/bbbb.log' ]] \
+auto_pin_scan; [[ ${events[*]} == 'high auto-pin-failing' && $msg == *'auto-pin-failing: 3 PIN-FAILED since the last pin aaaaaaaaaaaa; first failed bbbbbbbbbbbb; log /h/bbbb.log'* \
+  && $msg == *"selected=stable active=${pin_desired:0:12}"* ]] \
   || fail "failing alert: ${events[*]:-none} | $msg"
 events=(); printf '%s\n' '10:00:00 PINNED aaaaaaaaaaaa committed=x' '10:05:00 PIN-FAILED bbbbbbbbbbbb log=/h/bbbb.log' > "$tmp/fail/home/auto-pin.log"
 auto_pin_scan; [[ ${events[*]} != *auto-pin-failing* ]] || fail 'one PIN-FAILED must not alert'

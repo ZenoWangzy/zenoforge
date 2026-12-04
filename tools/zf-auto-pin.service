@@ -5,7 +5,7 @@
 # restart, and a merged fix reached the host only by hand (row 608, 2026-11-18). A new file is moved over the old one, because
 # the running daemon reads its script while it runs. The leading "-" keeps the previous copy when the fetch fails.
 [Unit]
-Description=zf-auto-pin: pin each new zenoforge main commit into the vecta checkout
+Description=zf-auto-pin: select each new zenoforge main commit in host engine pin state
 
 [Service]
 # gh, node and pnpm live here; systemd's default PATH has none of them.

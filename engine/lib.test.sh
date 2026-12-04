@@ -643,16 +643,16 @@ assert_eq "issue body paths provide an exact candidate scope" \
 assert_eq 'unlabelled historical file mentions are not factory-path evidence' '[]' \
   "$(issue_body_file_paths_json 'Prototype reference: docs/research/2026-10-08-pipeline.md')"
 assert_false 'plan and ADR citations alone are not change-scope evidence' \
-  issue_body_is_direct_main_lane $'Plan: docs/plans/roadmap.md\nDecision: docs/adr/065.md'
+  issue_body_is_pipeline_system_scope $'Plan: docs/plans/roadmap.md\nDecision: docs/adr/065.md'
 assert_false 'bare source filenames cannot establish non-product scope' \
-  issue_body_is_direct_main_lane $'Update query-runtime.ts and source-adapter.ts'
+  issue_body_is_pipeline_system_scope $'Update query-runtime.ts and source-adapter.ts'
 assert_false 'product path mentions anywhere in body or comments veto fastlane scope' \
-  issue_body_is_direct_main_lane $'Fix paths:\n- engine/lib.sh\n\nRelated code: packages/example-pack/src/query-runtime.ts'
+  issue_body_is_pipeline_system_scope $'Fix paths:\n- engine/lib.sh\n\nRelated code: packages/example-pack/src/query-runtime.ts'
 assert_eq 'explicit path section can include blank lines and nested path roots' \
   '["Dockerfile","engine/lib.sh"]' \
   "$(issue_body_file_paths_json $'Fix paths:\n\n- engine/lib.sh\n- Dockerfile\n\nAcceptance criteria:\n- docs/agents/ignored.md')"
 assert_false 'factory path plus Dockerfile evidence stays in product lane' \
-  issue_body_is_direct_main_lane $'Fix paths:\n- engine/lib.sh\n- Dockerfile'
+  issue_body_is_pipeline_system_scope $'Fix paths:\n- engine/lib.sh\n- Dockerfile'
 assert_true 'open blocked child marks ticket as parent tracker' \
   issue_is_parent_tracker '{"blockedBy":{"nodes":[{"number":2911,"state":"OPEN"}]}}'
 assert_true 'sub-issue count marks ticket as parent tracker' \
@@ -662,7 +662,7 @@ assert_false 'completed-only sub-issues do not mark a ticket as parent tracker' 
 assert_false 'ordinary issue without children is not a parent tracker' \
   issue_is_parent_tracker '{"number":2911,"blockedBy":{"nodes":[]},"subIssuesSummary":{"total":0}}'
 assert_false "mixed product and infrastructure paths stay in product lane" \
-  issue_body_is_direct_main_lane $'Fix paths:\n- engine/lib.sh\n- packages/example-admin/src/context/AuthContext.tsx'
+  issue_body_is_pipeline_system_scope $'Fix paths:\n- engine/lib.sh\n- packages/example-admin/src/context/AuthContext.tsx'
 assert_eq "file scopes collapse to package roots for fallback concurrency" \
   '["engine/lib.sh","packages/example"]' \
   "$(selection_scope_roots_json '["packages/example/src/one.ts","engine/lib.sh"]')"
@@ -949,7 +949,7 @@ ISSUE_TRANSITION_OUTPUT="$(AGENT_HOME="$ISSUE_TRANSITION_HOME" REPO=test/repo \
     printf "%s\n" '\''{"state":"ready-for-agent","run":{"implement_started_at":"2026-10-07T10:00:00Z"}}'\'' > "$AGENT_HOME/state/740030.json"
     issue_transition 740030 concluded conclude:deployed
     test "$(jq -r .state "$AGENT_HOME/state/740030.json")" = concluded
-    test "$(jq -r '\''[.labels[].name] | sort | join(",")'\'' "$ISSUE_TRANSITION_ISSUE")" = concluded,priority:top,released
+    test "$(jq -r '\''[.labels[].name] | sort | join(",")'\'' "$ISSUE_TRANSITION_ISSUE")" = priority:top,released
     for retirement_state in finish-first needs-info awaiting-release; do
       jq -cn --arg state "$retirement_state" "{state:\$state,labels:[{name:\$state},{name:\"needs-info\"},{name:\"awaiting-release\"},{name:\"in-progress\"},{name:\"priority:top\"}]}" > "$ISSUE_TRANSITION_ISSUE"
       jq -cn --arg state "$retirement_state" "{state:\$state,hold:{holder:\"supervisor\"},advisor_ruled_at:\"stale\"}" > "$AGENT_HOME/state/740030.json"
@@ -1283,7 +1283,7 @@ assert_contains "dead-owner hand hold returns to its recorded stage" \
 assert_contains "dead-owner hold posts one comment naming its owner" \
   "$(cat "$HOLD_LIFECYCLE_HOME/comments.log")" "hand-740040"
 assert_eq "dead-owner hold posts exactly one bot comment" 1 \
-  "$(grep -c '<!-- vecta-hold-dead-owner issue=740040 ' "$HOLD_LIFECYCLE_HOME/comments.log")"
+  "$(grep -c '<!-- zf-hold-dead-owner issue=740040 ' "$HOLD_LIFECYCLE_HOME/comments.log")"
 assert_contains "dead-owner hold replaces on-hold with stage label" \
   "$(cat "$HOLD_LIFECYCLE_HOME/writes.log")" "--remove-label on-hold"
 assert_contains "dead-owner hold returns to its recorded state label" \
@@ -3486,8 +3486,10 @@ SWEEP_REOPEN_OUT="$(
   ' "$SCRIPT_DIR" 2>&1
 )"
 SWEEP_REOPEN_WRITE_1="$(grep -F 'issue edit 700001 ' <<< "$SWEEP_REOPEN_OUT" || true)"
-assert_contains "sweep_reopened_issues: reopens a pipeline-closed issue (concluded)" \
+assert_contains "sweep_reopened_issues: reopens a pipeline-closed deployed issue (released)" \
   "$SWEEP_REOPEN_WRITE_1" "--remove-label concluded"
+assert_contains "...clears the deployed release label on reopen" \
+  "$SWEEP_REOPEN_WRITE_1" "--remove-label released"
 assert_contains "...clears previous release state labels" \
   "$SWEEP_REOPEN_WRITE_1" "--remove-label awaiting-release"
 assert_contains "...adds the new triage label" \
@@ -5424,7 +5426,8 @@ GH_RETRY_OUT="$(PATH="$GH_RETRY_BIN:$PATH" GH_CALL_TIMEOUT_SEC=1 GH_RETRY_COUNT_
   gh issue view 999
 ' "$SCRIPT_DIR" 2>&1)"
 assert_eq "gh(): retries one timed-out API read exactly once" "2" "$(cat "$GH_RETRY_COUNT_FILE")"
-assert_contains "gh(): reports the transient timeout before retry" "$GH_RETRY_OUT" "retrying after 2s backoff (attempt 2/3)"
+assert_true "gh(): reports the jittered timeout backoff" \
+  bash -c '[[ "$1" =~ retrying\ after\ [12]s\ backoff\ \(attempt\ 2/3\) ]]' _ "$GH_RETRY_OUT"
 assert_contains "gh(): returns the recovered API result" "$GH_RETRY_OUT" "GH_RETRY_OK"
 
 : > "$GH_RETRY_COUNT_FILE"
@@ -5433,7 +5436,8 @@ GH_GATEWAY_OUT="$(PATH="$GH_RETRY_BIN:$PATH" GH_CALL_TIMEOUT_SEC=1 GH_RETRY_COUN
   gh issue view 999
 ' "$SCRIPT_DIR" 2>&1)"
 assert_eq "gh(): retries a transient Gateway Timeout read exactly once" "2" "$(cat "$GH_RETRY_COUNT_FILE")"
-assert_contains "gh(): reports the Gateway Timeout retry" "$GH_GATEWAY_OUT" "retrying after 2s backoff (attempt 2/3)"
+assert_true "gh(): reports the jittered Gateway Timeout backoff" \
+  bash -c '[[ "$1" =~ retrying\ after\ [12]s\ backoff\ \(attempt\ 2/3\) ]]' _ "$GH_GATEWAY_OUT"
 assert_contains "gh(): returns the recovered Gateway Timeout read" "$GH_GATEWAY_OUT" "GH_RETRY_OK"
 
 : > "$GH_RETRY_COUNT_FILE"
@@ -7701,5 +7705,104 @@ fi
 assert_eq "valid record agrees both ways: check says valid" valid "$SCHEMA_NAMING_VALID_VERDICT"
 assert_eq "valid record agrees both ways: namer stays empty" "" \
   "$(triage_result_schema_failure "$SCHEMA_NAMING_DIR/valid.json" "$SCHEMA_NAMING_SCHEMA")"
+
+REOPEN_PROBE_TEST_HOME="$(mktemp -d)"
+LIB_TEST_TMP_DIRS+=("$REOPEN_PROBE_TEST_HOME")
+mkdir -p "$REOPEN_PROBE_TEST_HOME/state" "$REOPEN_PROBE_TEST_HOME/bin"
+jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' \
+  "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$REOPEN_PROBE_TEST_HOME/model-policy.json"
+for issue in 700001 700002 700003; do
+  printf '%s\n' '{"state":"concluded","closed_by_pipeline":true}' \
+    > "$REOPEN_PROBE_TEST_HOME/state/$issue.json"
+done
+cat > "$REOPEN_PROBE_TEST_HOME/bin/gh" <<'REOPEN_PROBE_GH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$REOPEN_PROBE_LOG"
+if [ "${1:-}" = api ] && [ "${2:-}" = search/issues ]; then
+  case "${REOPEN_PROBE_MODE:-empty}" in
+    empty) printf '%s\n' '{"total_count":0,"incomplete_results":false,"items":[]}' ;;
+    candidate) printf '%s\n' '{"total_count":3,"incomplete_results":false,"items":[{"number":700001},{"number":700002},{"number":700003}]}' ;;
+    malformed) printf '%s\n' '{"total_count":1,"items":' ;;
+    incomplete) printf '%s\n' '{"total_count":1,"incomplete_results":true,"items":[{"number":700001}]}' ;;
+    fail) exit 1 ;;
+    *) exit 2 ;;
+  esac
+  exit 0
+fi
+if [ "${1:-}" = issue ] && [ "${2:-}" = list ]; then
+  [ "${REOPEN_FULL_FAIL:-0}" = 1 ] && exit 1
+  if [ "${REOPEN_UNRELATED:-0}" = 1 ]; then seq 1 1000; fi
+  printf '%s\n' 700001 700002 700003
+  exit 0
+fi
+if [ "${1:-}" = issue ] && [ "${2:-}" = view ]; then
+  last="${!#}"
+  [ "$last" = .state ] || exit 0
+  [ "${3:-}" = 700003 ] && printf '%s\n' CLOSED || printf '%s\n' OPEN
+  exit 0
+fi
+exit 2
+REOPEN_PROBE_GH
+chmod +x "$REOPEN_PROBE_TEST_HOME/bin/gh"
+REOPEN_PROBE_TEST_OUTPUT="$(
+  AGENT_HOME="$REOPEN_PROBE_TEST_HOME" AGENT_DRY_RUN=1 DRY_RUN=1 ZF_REPO_DIR="$MODEL_POLICY_TEST_REPO" \
+    REPO=test/repo PATH="$REOPEN_PROBE_TEST_HOME/bin:$PATH" \
+    REOPEN_PROBE_LOG="$REOPEN_PROBE_TEST_HOME/gh.log" \
+    bash -s -- "$SCRIPT_DIR" <<'REOPEN_PROBE_TEST'
+set -euo pipefail
+SCRIPT_DIR="$1"
+source "$SCRIPT_DIR/lib.sh"
+: > "$REOPEN_PROBE_LOG"
+: > "$AGENT_HOME/transitions"
+is_on_hold() { [ "$1" = 700002 ]; }
+issue_transition() { printf '%s\n' "$1" >> "$AGENT_HOME/transitions"; }
+guarded_issue_comment() { :; }
+run_sweep() {
+  local label="$1" status=0 transitions=none full=0 cursor=missing probe=none
+  sweep_reopened_issues || status=$?
+  full="$(grep -c 'issue list' "$REOPEN_PROBE_LOG" || true)"
+  probe="$(grep 'api search/issues' "$REOPEN_PROBE_LOG" | tail -1 || true)"
+  [ -n "$probe" ] || probe=none
+  if [ -s "$AGENT_HOME/transitions" ]; then transitions="$(tr '\n' ',' < "$AGENT_HOME/transitions")"; fi
+  [ -s "$AGENT_HOME/reopened-issue-sweep.cursor" ] && cursor=present
+  printf '%s rc=%s full=%s transitions=%s cursor=%s probe=%s\n' "$label" "$status" "$full" "$transitions" "$cursor" "$probe"
+  : > "$REOPEN_PROBE_LOG"
+  : > "$AGENT_HOME/transitions"
+}
+run_sweep initial
+printf '%s\n' 180 > "$AGENT_HOME/reopened-issue-sweep.cursor"
+REOPEN_PROBE_MODE=empty run_sweep empty
+REOPEN_PROBE_MODE=candidate REOPEN_UNRELATED=1 run_sweep candidate
+REOPEN_PROBE_MODE=malformed run_sweep malformed
+REOPEN_PROBE_MODE=incomplete run_sweep incomplete
+before_cursor="$(cat "$AGENT_HOME/reopened-issue-sweep.cursor")"
+REOPEN_PROBE_MODE=fail REOPEN_FULL_FAIL=1 run_sweep failed
+after_cursor="$(cat "$AGENT_HOME/reopened-issue-sweep.cursor")"
+[ "$before_cursor" = "$after_cursor" ] && printf '%s\n' cursor-unchanged-after-failure
+REOPEN_PROBE_MODE=empty run_sweep empty-again
+REOPEN_PROBE_MODE=candidate run_sweep candidate-again
+REOPEN_PROBE_TEST
+)"
+assert_contains "missing cursor uses the bounded full-scan fallback" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "initial rc=0 full=1"
+assert_contains "successful fallback creates the sweep cursor" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "initial rc=0 full=1 transitions=700001, cursor=present"
+assert_contains "valid empty probe skips the full open-issue list" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "empty rc=0 full=0 transitions=none cursor=present"
+assert_contains "the probe overlaps the prior cursor by 120 seconds" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "updated:>=1970-01-01T00:01:00Z"
+assert_contains "updated candidates are inspected without a full open-issue list" \
+  "$REOPEN_PROBE_TEST_OUTPUT" "candidate rc=0 full=0 transitions=700001, cursor=present"
+assert_contains "on-hold and closed candidates stay untouched" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "candidate rc=0 full=0 transitions=700001, cursor=present"
+assert_contains "malformed probes use the full-scan fallback" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "malformed rc=0 full=1"
+assert_contains "incomplete probes use the full-scan fallback" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "incomplete rc=0 full=1"
+assert_contains "failed probes fail closed when the fallback fails" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "failed rc=1 full=1 transitions=none cursor=present"
+assert_contains "failed sweeps do not advance the cursor" "$REOPEN_PROBE_TEST_OUTPUT" \
+  "cursor-unchanged-after-failure"
 
 lib_case_exit

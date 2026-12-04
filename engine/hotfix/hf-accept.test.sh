@@ -22,39 +22,27 @@ STUB
 chmod +x "$t/node"
 export PATH="$t:$PATH" AGENT_HOME=$t ZF_CONFIG_ROOT=$t/config ZF_PACK_DIR=$t/pack ZF_REPO_DIR=$t/repo HF_ACCEPT_LOG=$t/accept.log CWD_LOG=$t/cwd ARGS_LOG=$t/args CALLS_LOG=$t/calls HF_ISSUE='12 13' HF_PR=14 HF_SHA=abc
 printf '%s\n' '{"acceptance":{"command":["node","pack.js"],"person":"pack","target":"pack"}}' > "$t/pack/hotfix.json"
-printf '%s\n' '{"acceptance":{"command":["node","override.js"],"person":"tester","target":"localhost","repo_env":"VECTA_REPO_DIR"}}' > "$t/config/hotfix.json"
+printf '%s\n' '{"acceptance":{"command":["node","override script.js"],"person":"tester","target":"localhost","repo_env":"VECTA_REPO_DIR"}}' > "$t/config/hotfix.json"
 mkdir -p "$t/checkout"
 ln -s "$t/checkout" "$t/checkout-link"
 resolved_checkout=$(cd "$t/checkout-link" && pwd -P)
-# With no hotfix.json the pack's legacy acceptance is the executable fallback.
 mkdir -p "$t/pack/hotfix"
 printf '#!/usr/bin/env bash\nprintf legacy > "$LEGACY_LOG"\nprintf "%%s" "${VECTA_REPO_DIR:-}" > "$LEGACY_REPO_LOG"\n' > "$t/pack/hotfix/hf-accept.sh"
 export LEGACY_LOG=$t/legacy LEGACY_REPO_LOG=$t/legacy-repo
 mv "$t/config/hotfix.json" "$t/configured.json"
 mv "$t/pack/hotfix.json" "$t/pack-configured.json"
 rc=0
-HF_ACCEPT_SET=demo HF_HARNESS_SHA="$harness_head" VECTA_REPO_DIR="$t/checkout-link" "$p/hf-accept.sh" > "$t/legacy-live.out" 2>&1 || rc=$?
-if [[ $rc != 3 ]]; then
-  echo "expected legacy demo acceptance from the live checkout to be refused with rc=3; got $rc" >&2
+HF_ACCEPT_SET=demo HF_HARNESS_SHA="$harness_head" VECTA_REPO_DIR="$t/repo" "$p/hf-accept.sh" > "$t/missing-acceptance.out" 2>&1 || rc=$?
+if [[ $rc == 0 || -e $LEGACY_LOG || -e $HF_ACCEPT_LOG ]]; then
+  echo 'expected missing acceptance configuration to refuse before using the legacy checker or repository' >&2
   exit 1
 fi
-grep -Fq "refusing demo acceptance from the live checkout: $resolved_checkout" "$t/legacy-live.out"
-[[ ! -e $LEGACY_LOG ]]
-jq -e '.rc == 3 and .set == "demo-refused"' <(tail -n 1 "$t/hf-demo-accept.jsonl") >/dev/null
+grep -Fq 'configure acceptance in hotfix.json' "$t/missing-acceptance.out"
+printf '%s\n' '{"acceptance":{"command":[],"person":"tester","target":"localhost"}}' > "$t/config/hotfix.json"
 rc=0
-HF_ACCEPT_SET=demo HF_HARNESS_SHA="$harness_head" env -u VECTA_REPO_DIR "$p/hf-accept.sh" > "$t/legacy-default-live.out" 2>&1 || rc=$?
-[[ $rc == 3 && ! -e $LEGACY_LOG ]]
-grep -Fq "refusing demo acceptance from the live checkout: $resolved_checkout" "$t/legacy-default-live.out"
-rc=0
-HF_ACCEPT_SET=demo VECTA_REPO_DIR="$t/repo" "$p/hf-accept.sh" > "$t/legacy-missing-sha.out" 2>&1 || rc=$?
-[[ $rc == 3 && ! -e $LEGACY_LOG ]]
-grep -Fq 'refusing demo acceptance without HF_HARNESS_SHA' "$t/legacy-missing-sha.out"
-rc=0
-HF_ACCEPT_SET=demo HF_HARNESS_SHA=wrong VECTA_REPO_DIR="$t/repo" "$p/hf-accept.sh" > "$t/legacy-sha-mismatch.out" 2>&1 || rc=$?
-[[ $rc == 3 && ! -e $LEGACY_LOG ]]
-grep -Fq 'refusing harness SHA mismatch' "$t/legacy-sha-mismatch.out"
-HF_ACCEPT_SET=demo HF_HARNESS_SHA="$harness_head" VECTA_REPO_DIR="$t/repo" "$p/hf-accept.sh"
-[[ $(cat "$LEGACY_LOG") == legacy && $(cat "$LEGACY_REPO_LOG") == "$t/repo" ]]
+VECTA_REPO_DIR="$t/repo" "$p/hf-accept.sh" > "$t/invalid-acceptance.out" 2>&1 || rc=$?
+[[ $rc != 0 && ! -e $LEGACY_LOG && ! -e $HF_ACCEPT_LOG ]]
+grep -Fq 'configure acceptance command, person and target in hotfix.json' "$t/invalid-acceptance.out"
 rm -f "$LEGACY_LOG" "$LEGACY_REPO_LOG" "$t/hf-demo-accept.jsonl" "$t/accept.log"
 mv "$t/configured.json" "$t/config/hotfix.json"
 mv "$t/pack-configured.json" "$t/pack/hotfix.json"
@@ -140,7 +128,7 @@ NODE_RC=1 "$p/hf-accept.sh" >/dev/null || true
 [[ ! -e $t/hotfix-live.jsonl ]]
 "$p/hf-accept.sh" >/dev/null
 [[ $(cat "$t/cwd") == "$t/repo" ]]
-grep -Fxq override.js "$t/args"
+grep -Fxq 'override script.js' "$t/args"
 grep -Fxq localhost "$t/args"
 [[ $(wc -l < "$t/hotfix-live.jsonl") == 2 ]]
 jq -e '.accepted_by == "tester" and .issue == 13' <(tail -n 1 "$t/hotfix-live.jsonl") >/dev/null
@@ -157,5 +145,7 @@ fi
 mkdir -p "$t/pack/hotfix"
 printf '#!/usr/bin/env bash\nprintf legacy > "$LEGACY_LOG"\n' > "$t/pack/hotfix/hf-accept.sh"
 export LEGACY_LOG=$t/legacy
-"$p/hf-accept.sh"
-[[ $(cat "$LEGACY_LOG") == legacy ]]
+rc=0
+"$p/hf-accept.sh" > "$t/legacy-fallback.out" 2>&1 || rc=$?
+[[ $rc != 0 && ! -e $LEGACY_LOG ]]
+grep -Fq 'configure acceptance in hotfix.json' "$t/legacy-fallback.out"

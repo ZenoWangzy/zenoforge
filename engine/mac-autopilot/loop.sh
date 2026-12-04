@@ -5,6 +5,7 @@
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$HERE/runtime-env.sh"
 source "$HERE/../lib.d/scheduler-model-override.sh"
+source "$HERE/config-reconcile.sh"
 A="$MAC_AUTOPILOT_RUNTIME_DIR"
 LIVE="$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-live"
 # 一拍有上限：2026-10-21 22:25 一拍在纯 bash 里处理 50MB 日志转了 17 分钟，期间不派活、不合并、不发布，也没人知道（L76）。
@@ -15,7 +16,7 @@ run_tick() {
   if (( rc == 124 || rc == 137 )); then
     # The one line is also the alert (waste.md), so a kill names its phase and the finished ones without a log read.
     echo "[$(date -u +%FT%TZ)] TICK-TIMEOUT scheduler tick killed after ${AUTOPI_TICK_LIMIT_SECONDS:-1800}s in phase $(cat "$A/.tick-phase" 2>/dev/null || echo unknown) after done: $(paste -sd, "$A/.tick-phases" 2>/dev/null || echo none); the next tick clears the stale lock" \
-      | tee -a "$A/scheduler.log" >> "$A/alerts/waste.md"
+      | scheduler_log_tee "$A/scheduler.log" >> "$A/alerts/waste.md"
   fi
   (( rc == 75 )) && return 75 # another tick holds .scheduler.lock: loop_cycle retries soon instead of waiting a whole window
   return 0
@@ -32,7 +33,7 @@ refill_refused_log() {
     return 0
   fi
   holder="$(cut -f2 "$A/.scheduler.lock/holder-phase" 2>/dev/null || true)"
-  echo "[$(date -u +%FT%TZ)] refill refused: scheduler lock busy holder=${holder:-unknown}" >> "$A/scheduler.log"
+  scheduler_log_append "$A/scheduler.log" "[$(date -u +%FT%TZ)] refill refused: scheduler lock busy holder=${holder:-unknown}"
 }
 run_refill() {
   local rc=0
@@ -40,19 +41,20 @@ run_refill() {
   (( rc != 75 )) || { refill_refused_log; return 75; } # shared scheduler lock is busy; keep the refill due and retry on the next poll
   if (( rc == 124 || rc == 137 )); then
     echo "[$(date -u +%FT%TZ)] REFILL-TIMEOUT refill tick killed after ${AUTOPI_REFILL_LIMIT_SECONDS:-300}s in phase $(cat "$A/.refill-phase" 2>/dev/null || echo unknown); the next tick clears the stale lock" \
-      | tee -a "$A/scheduler.log" >> "$A/alerts/waste.md"
+      | scheduler_log_tee "$A/scheduler.log" >> "$A/alerts/waste.md"
   fi
   return 0
 }
 # Dashboard data on its own cadence, not the tick's: a full tick takes 730-920s and gen_dashboard runs only at its end, so the page
 # aged past bell.sh's 900s stale line. A detached `--views dashboard` owns VIEWS_LOCK (overlaps skip themselves), so this never blocks the poll.
 launch_dashboard_views() {
-  local every="${AUTOPI_DASHBOARD_SECONDS:-300}"
-  [[ "$every" =~ ^[0-9]+$ ]] && (( every >= 30 )) || every=300
+  local every="${AUTOPI_DASHBOARD_SECONDS:-180}" live
+  [[ "$every" =~ ^[0-9]+$ ]] && (( every >= 30 )) || every=180
   DASH_NEXT="${DASH_NEXT:-$((SECONDS + every))}" # first run one cadence after loop start: the tick-end full run covers the start
   (( SECONDS >= DASH_NEXT )) || return 0
   DASH_NEXT=$((SECONDS + every))
-  setsid timeout -k 30 900 bash "$LIVE/scheduler.sh" --views dashboard >> "$A/views.log" 2>&1 < /dev/null &
+  live="$(cd -- "$LIVE" && pwd -P)" || return 1
+  setsid python3 "$live/dashboard_views.py" dashboard >> "$A/views.log" 2>&1 < /dev/null &
 }
 # ci_admission as its own station (scheduler.sh --ci-admission): a free CI slot must not wait on the 20+ minute tick or the 300 s refill.
 # The scheduler holds its own lock and a pass still running makes a new one exit at once, so this only paces the launches. The
@@ -215,7 +217,7 @@ sync_from_main() {
   [[ "$head" == "$(cat "$A/.synced-head" 2>/dev/null)" ]] && return 0
   if bash "$src/start.sh" --sync-only >> "$A/loop.out" 2>&1; then
     echo "$head" > "$A/.synced-head"
-    echo "[$(date -u +%FT%TZ)] SYNC runtime from main $head" >> "$A/scheduler.log"
+    scheduler_log_append "$A/scheduler.log" "[$(date -u +%FT%TZ)] SYNC runtime from main $head"
   fi
 }
 # A full tick that found the scheduler lock held (exit 75) did nothing. Waiting out a whole tick window after it made the gap a multiple of
@@ -230,7 +232,7 @@ tick_lock_retry_seconds() {
 loop_cycle() {
   local slow_pid slow_rc=0 tick wait_for
   run_tick & slow_pid=$!
-  tick="$(jq -r '.tick_seconds // 120' "$A/config.json" 2>/dev/null)"
+  tick="$(scheduler_config_json "$HERE/.." "$A/config.json" | jq -r '.tick_seconds // 120' 2>/dev/null)"
   [[ "$tick" =~ ^[0-9]+$ ]] && (( tick >= 30 )) || tick=120
   refill_window 0 "$slow_pid"
   wait "$slow_pid" || slow_rc=$?
@@ -239,7 +241,7 @@ loop_cycle() {
     LOCK_SKIPS=$(( ${LOCK_SKIPS:-0} + 1 ))
     [[ -e "${AUTOPILOT_PAUSE_FILE:-$AGENT_HOME/PAUSE}" ]] || wait_for="$(tick_lock_retry_seconds)"
     (( LOCK_SKIPS == 1 || LOCK_SKIPS % 10 == 0 )) \
-      && echo "[$(date -u +%FT%TZ)] loop: full tick skipped, scheduler lock held ($LOCK_SKIPS in a row); next try in ${wait_for}s" >> "$A/scheduler.log"
+      && scheduler_log_append "$A/scheduler.log" "[$(date -u +%FT%TZ)] loop: full tick skipped, scheduler lock held ($LOCK_SKIPS in a row); next try in ${wait_for}s"
   else
     LOCK_SKIPS=0
   fi
@@ -256,7 +258,7 @@ while true; do
       while refill_running; do sleep 1; done
       wait "$REFILL_PID" || :
     fi
-    echo "[$(date -u +%FT%TZ)] loop: autopi-live/loop.sh changed since start, exiting for systemd to restart" >> "$A/scheduler.log"
+    scheduler_log_append "$A/scheduler.log" "[$(date -u +%FT%TZ)] loop: autopi-live/loop.sh changed since start, exiting for systemd to restart"
     exit 0
   fi
   sync_from_main

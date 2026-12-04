@@ -18,6 +18,7 @@ source "$engine_dir/mac-autopilot/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
 source "$engine_dir/lib.d/blockers.sh"
 source "$engine_dir/supervisor-holds.sh"
+efficiency_metrics_append_rows() { :; }
 UNITS="$MAC_AUTOPILOT_RUNTIME_DIR/units.json"; LOG="$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log"; A="$MAC_AUTOPILOT_RUNTIME_DIR"
 STAMP=2026-11-08T10:47:12Z; NOW_EPOCH=1794221232
 real_jq="$(command -v jq)"
@@ -189,7 +190,7 @@ mixed_fixture() {
     [6780]=$'OPEN\t' [6781]=$'OPEN\t')
 }
 snapshot() { # normalised ledger, log without the timing line, and gh calls
-  printf '== ledger\n'; jq -S . "$UNITS"
+  printf '== ledger\n'; jq -S 'del(.units[].factory_eligible_at)' "$UNITS"
   printf '== log\n'; grep -v 'dep detail steps' "$LOG" | sed 's/ secs=[0-9]*s//'
   printf '== gh\n'; cat "$ghlog"
   printf '== cache\n'; jq -S . "$A/dep-check.cache.json"
@@ -518,6 +519,23 @@ assert_blocker_cache_write_failure_refetches() {
 }
 assert_blocker_cache_write_failure_refetches 9000106 ids-json
 assert_blocker_cache_write_failure_refetches 9000107 entry-json
+
+cycle_fixture() {
+  printf '%s\n' \
+    "$(unit issue-7001 7001 blocked-external '.blocked_on=7002 | .dep_wait_delivery=7002 | .body_blocked_by=[7002]')" \
+    "$(unit issue-7002 7002 blocked-external '.blocked_on=7003 | .dep_wait_delivery=7003 | .body_blocked_by=[7003]')" \
+    "$(unit issue-7003 7003 blocked-external '.blocked_on=7001 | .dep_wait_delivery=7001 | .body_blocked_by=[7001]')" \
+    | jq -s '{units:.}' > "$UNITS"
+  printf '{"workers":[]}\n' > "$A/workers.json"
+  DEP_DELIVERED_CACHE=(); CACHE_ROWS=([7001]=$'OPEN\t' [7002]=$'OPEN\t' [7003]=$'OPEN\t')
+}
+cycle_fixture; reset_run; run_counted
+[[ "$(jq '[.units[] | .history[]? | select(.stage == "supervisor-escalated")] | length' "$UNITS")" == 1 ]] \
+  || fail 'a three-node dependency cycle must make one supervisor request'
+cycle_note="$(jq -r '[.units[] | select(.stage == "supervisor-review") | .note] | .[0]' "$UNITS")"
+for cycle_issue in 7001 7002 7003; do
+  [[ "$cycle_note" == *"#$cycle_issue"* ]] || fail "the cycle handoff must list #$cycle_issue: $cycle_note"
+done
 assert_blocker_cache_write_failure_refetches 9000108 update-json
 
 export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"

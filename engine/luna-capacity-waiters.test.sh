@@ -97,14 +97,13 @@ done
 sleep 0.05
 : > "$LUNA_HEAD_COUNT_FILE"
 : > "$LUNA_PROCESS_FORKS"
-sleep 1
-for _ in {1..100}; do
+for _ in {1..400}; do
   if read -r head_count < "$LUNA_HEAD_COUNT_FILE" \
     && [[ "$head_count" =~ ^[0-9]+$ ]] \
     && (( head_count % 2 == 0 )); then
     break
   fi
-  sleep 0.01
+  sleep 0.025
 done
 mapfile -t sampler_forks < "$LUNA_PROCESS_FORKS"
 if ! read -r head_count < "$LUNA_HEAD_COUNT_FILE" || [[ ! "${head_count:-}" =~ ^[0-9]+$ ]]; then
@@ -162,17 +161,17 @@ slice_cpu_floor_run_cap() { printf 'slice_cpu_floor_run_cap %s\n' "$BASHPID" >> 
 slice_room_mb() { printf 'slice_room_mb %s\n' "$BASHPID" >> "$LUNA_FORKS"; }
 luna_run_cap() { printf 'luna_run_cap %s\n' "$BASHPID" >> "$LUNA_FORKS"; printf '40\n'; }
 LUNA_WAIT_ROOM_CHECK_AT=""
-start_seconds=$SECONDS
 for _ in {1..60}; do
   luna_waiter_has_room "$root/high-cpu-slots" "$high_head" normal 0 luna || :
 done
 mapfile -t fork_calls < "$LUNA_FORKS"
 (( ${#fork_calls[@]} == 9 )) || fail "60 blocked head polls spawned ${#fork_calls[@]} measured gate processes; want 9"
-SECONDS=$((start_seconds + 30))
+last_room_check=$LUNA_WAIT_ROOM_CHECK_AT
+SECONDS=$((last_room_check + 30))
 luna_waiter_has_room "$root/high-cpu-slots" "$high_head" normal 0 luna || :
 mapfile -t fork_calls < "$LUNA_FORKS"
 (( ${#fork_calls[@]} == 9 )) || fail 'blocked-check throttle expired before the 30-second backoff ceiling'
-SECONDS=$((start_seconds + 31))
+SECONDS=$((last_room_check + 31))
 luna_waiter_has_room "$root/high-cpu-slots" "$high_head" normal 0 luna || :
 mapfile -t fork_calls < "$LUNA_FORKS"
 (( ${#fork_calls[@]} == 18 )) || fail "full capacity check did not refresh at 31 seconds: ${#fork_calls[@]} measured gate processes"

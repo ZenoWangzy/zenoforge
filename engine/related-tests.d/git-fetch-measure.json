@@ -1,0 +1,4 @@
+{
+  "engine/git-fetch-measure.sh": ["engine/git-fetch-measure.test.sh"],
+  "engine/gh-measure/summary.py": ["engine/gh-measure/gh-fetchers.test.sh"]
+}

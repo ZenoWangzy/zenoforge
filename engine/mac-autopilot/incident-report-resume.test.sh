@@ -2,6 +2,9 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-scheduler-gates-fixture.sh"
+jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$MODEL_POLICY_DEFAULT" > "$fixture/allowed-model-policy.json"
+MODEL_POLICY_DEFAULT="$fixture/allowed-model-policy.json"
+MODEL_POLICY_DEFAULT_JSON=""
 
 fail() { echo "incident-report-resume.test.sh: $*" >&2; exit 1; }
 
@@ -84,7 +87,7 @@ Commit 97ed8be added this report gate for issue #880.
 The persisted state was selected incorrectly.
 
 ## recurrence-guard
-kind: test
+kind: script
 
 VERDICT: READY
 REPORT
@@ -156,7 +159,7 @@ Commit 97ed8be added this report gate for issue #880.
 The persisted state was selected incorrectly.
 
 ## recurrence-guard
-kind: test
+kind: script
 
 ## prior-art
 Source: https://example.invalid/incident-reference
@@ -270,7 +273,7 @@ Commit 97ed8be added this report gate for issue #880.
 The persisted state was selected incorrectly.
 
 ## recurrence-guard
-kind: test
+kind: script
 
 ## prior-art
 Source: https://example.invalid/incident-reference
@@ -293,7 +296,7 @@ Commit 97ed8be added this report gate for issue #880.
 The original root-cause text that review reads.
 
 ## recurrence-guard
-kind: test
+kind: script
 
 Done: unique-6597-done-line verified against the fixture.
 
@@ -413,7 +416,7 @@ The report gate preserves the expected structure.
 The report did not cite its design history.
 
 ## recurrence-guard
-kind: test
+kind: script
 
 ## prior-art
 Source: https://example.invalid/report-gate
@@ -441,7 +444,7 @@ Commit 97ed8be added this report gate for issue #880.
 The persisted state was selected incorrectly.
 
 ## recurrence-guard
-kind: test
+kind: script
 
 ## prior-art
 Source: https://example.invalid/incident-reference

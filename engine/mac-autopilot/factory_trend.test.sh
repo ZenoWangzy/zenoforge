@@ -4,6 +4,35 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+engine_dir="$(cd -- "$script_dir/.." && pwd -P)"
+price_fixture="$test_env_root/roi-price-precedence"
+mkdir -p "$price_fixture/host/state" "$price_fixture/target/.zenoforge/state"
+cp "$engine_dir/state/roi-prices.json" "$price_fixture/host/state/roi-prices.json"
+cp "$engine_dir/state/roi-prices.json" "$price_fixture/target/.zenoforge/state/roi-prices.json"
+resolved_price="$(AGENT_HOME="$price_fixture/host" ZF_CONFIG_ROOT="$price_fixture/target/.zenoforge" \
+  ZF_REPO_DIR="$price_fixture/target" ZF_ENGINE_DIR="$engine_dir" python3 -I - "$script_dir" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import roi_rollup
+print(roi_rollup.PRICE_FILE)
+PY
+)"
+[[ "$resolved_price" == "$price_fixture/host/state/roi-prices.json" ]] || {
+  echo "not ok - host ROI prices must win over target config (got $resolved_price)" >&2
+  exit 1
+}
+resolved_price="$(AGENT_HOME="$price_fixture/no-host" ZF_CONFIG_ROOT="$price_fixture/target/.zenoforge" \
+  ZF_REPO_DIR="$price_fixture/target" ZF_ENGINE_DIR="$engine_dir" python3 -I - "$script_dir" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import roi_rollup
+print(roi_rollup.PRICE_FILE)
+PY
+)"
+[[ "$resolved_price" == "$engine_dir/state/roi-prices.json" ]] || {
+  echo "not ok - engine ROI prices must beat target config (got $resolved_price)" >&2
+  exit 1
+}
 python3 -I - "$script_dir" <<'PY'
 import sys, datetime; sys.path.insert(0, sys.argv[1]); import factory_trend as F
 prices = F.roi_ledger.load_prices(F.roi_rollup.PRICE_FILE)
@@ -86,7 +115,7 @@ assert F.rising_runs([1, 2, None, 3, 4]) == [] and F.rising_runs([1, 2, 2, 3]) =
 import os, tempfile, pathlib, roi_rollup as R
 fixture = pathlib.Path(tempfile.mkdtemp()); (fixture / "metrics").mkdir(parents=True)
 (fixture / "metrics" / "efficiency-2026-10.jsonl").write_text(
-    '{"event_type": "merged", "ts": "2026-10-30T10:00:00Z", "issue": 7, "sha": "aa"}\n')
+    '{"event_type": "merged", "repo": "example-maintainer/example-live", "ts": "2026-10-30T10:00:00Z", "issue": 7, "sha": "aa"}\n')
 os.environ["ZF_REPO"] = "example-maintainer/example-live"
 censused = []
 R._issue_created = lambda repo, cutoff: censused.append(repo) or {7: datetime.datetime(2026, 10, 30, 6, tzinfo=datetime.timezone.utc)}

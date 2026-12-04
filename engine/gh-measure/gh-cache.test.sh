@@ -91,4 +91,10 @@ ZF_GH_CACHE_TTL=9999 g run list -L 3 > /dev/null
 read -r exp < "$t"/gh-cache/*
 [ "$exp" -le $(( $(date +%s) + 60 )) ] || fail "TTL not capped at 60 seconds: $exp"
 echo 'ok - an expired entry refetches and the TTL is capped at 60 seconds'
+
+default_cache="$t/default-cache"
+ZF_GH_CACHE_DIR="$default_cache" g run list -L 3 > /dev/null
+read -r exp < "$default_cache"/*
+[ "$exp" -ge $(( $(date +%s) + 45 )) ] || fail "default TTL is shorter than one dispatch cadence: $exp"
+echo 'ok - default TTL covers one dispatch cadence'
 echo 'gh-cache.test.sh: PASS'

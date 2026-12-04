@@ -7,6 +7,16 @@ main_ci_red_episode_file() {
 }
 
 
+main_ci_red_episode_prune() {
+  AGENT_HOME="$AGENT_HOME" node "$_AGENT_LIB_DIR/main-ci-red-replay.mjs" --prune
+}
+
+
+main_ci_red_episode_prune_locked() {
+  AGENT_HOME="$AGENT_HOME" node "$_AGENT_LIB_DIR/main-ci-red-replay.mjs" --prune-locked
+}
+
+
 # A main-red quarantine lifts only after a complete CI run for the exact main
 # tip has produced both Postsubmit and static-guard evidence. A green run on
 # an older main SHA does not cover the current candidate.
@@ -67,7 +77,8 @@ main_ci_red_episode_append_open() {
        failed_signatures:($r.failed_test_ids // []), blocked_paths:($r.blocked_paths // []),
        blocked_epics:($r.blocked_epics // []), scope_known:($r.scope_known == true),
        full_block:($r.full_block == true), candidate_snapshot:$snapshot}
-  ' >> "$file"
+  ' >> "$file" || return 1
+  main_ci_red_episode_prune_locked
 }
 
 
@@ -85,7 +96,8 @@ main_ci_red_episode_append_scope() {
   ' >> "$file"
   status=$?
   rm -f "$detail_file"
-  return "$status"
+  [ "$status" -eq 0 ] || return "$status"
+  main_ci_red_episode_prune_locked
 }
 
 
@@ -102,7 +114,8 @@ main_ci_red_episode_append_lift() {
   ' >> "$file"
   status=$?
   rm -f "$tmp"
-  return "$status"
+  [ "$status" -eq 0 ] || return "$status"
+  main_ci_red_episode_prune_locked
 }
 
 
@@ -553,8 +566,35 @@ main_merge_clear() {
 
 
 main_red_log() {
-  mkdir -p "$LOG_DIR" 2>/dev/null || true
-  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG_DIR/main-red.log" 2>/dev/null || true
+  local log="$LOG_DIR/main-red.log" max_bytes="${ZF_MAIN_RED_LOG_MAX_BYTES:-1048576}" line row_bytes log_size_bytes lock_fd tmp status=0
+  mkdir -p "$LOG_DIR" 2>/dev/null || return 0
+  [[ "$max_bytes" =~ ^[1-9][0-9]*$ ]] || max_bytes=1048576
+  printf -v line '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
+  row_bytes="$(LC_ALL=C printf '%s' "$line" | wc -c | awk '{print $1}')" || return 0
+  [[ "$row_bytes" =~ ^[0-9]+$ ]] || return 0
+  (( row_bytes <= max_bytes )) || return 0
+  exec {lock_fd}>>"$log.lock" 2>/dev/null || return 0
+  if ! flock -x "$lock_fd" 2>/dev/null; then exec {lock_fd}>&-; return 0; fi
+  log_size_bytes=0
+  if [[ -f "$log" ]]; then
+    log_size_bytes="$(wc -c < "$log" 2>/dev/null | awk '{print $1}')" || log_size_bytes=0
+    [[ "$log_size_bytes" =~ ^[0-9]+$ ]] || log_size_bytes=0
+  fi
+  if (( log_size_bytes + row_bytes > max_bytes )); then
+    tmp="$(mktemp "$log.1.XXXXXX" 2>/dev/null)" || status=1
+    if (( status == 0 )); then
+      if (( log_size_bytes > max_bytes )); then
+        tail -c "$max_bytes" "$log" 2>/dev/null | awk '/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z /' > "$tmp" || status=1
+      else
+        cat "$log" > "$tmp" || status=1
+      fi
+    fi
+    if (( status == 0 )); then mv -f -- "$tmp" "$log.1" || status=1; fi
+    if (( status == 0 )); then : > "$log" || status=1; fi
+  fi
+  if (( status == 0 )); then printf '%s' "$line" >> "$log" 2>/dev/null || true; fi
+  flock -u "$lock_fd" 2>/dev/null || true
+  exec {lock_fd}>&-
 }
 
 
@@ -722,16 +762,6 @@ main_red_open_revert_pr() {
   printf '%s\n' "$pr"
 }
 
-
-main_red_open_direct_revert() {
-  local issue="$1" culprit="$2" red_sha="$3" run_id="$4" lib_dir revert_sha
-  [ "$DRY_RUN" != 1 ] || return 1
-  lib_dir="$(cd "$(dirname "$_AGENT_LIB_DIR/lib.sh")" && pwd)"
-  declare -F open_direct_main_revert >/dev/null 2>&1 || source "$lib_dir/deploy-culprit.sh"
-  revert_sha="$(open_direct_main_revert "$issue" "$culprit" "$red_sha" "$run_id")" || return 1
-  [[ "$revert_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
-  printf '%s\n' "$revert_sha"
-}
 
 main_red_revert_claim_holder() {
   local hold_file="${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}/main-red-revert.hold" hold_secs=${ZF_MAIN_RED_REVERT_HOLD_SECS:-7200}

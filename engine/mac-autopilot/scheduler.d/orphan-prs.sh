@@ -27,17 +27,17 @@ handoff_pr_waiting() { # PR issue: unresolved handoffs retain every associated P
   done
   return 1
 }
-orphan_issue_states() { # issue numbers... → {number:{state,labels}} from one targeted GraphQL census
+orphan_issue_states() { # issue numbers... → {number:{number,state,assignees,labels}} from one targeted GraphQL census
   (( $# > 0 )) || { printf '{}\n'; return 0; }
   local query="" number
   for number in "$@"; do
     [[ "$number" =~ ^[0-9]+$ ]] || continue
-    query+=" i$number: issue(number: $number) { state labels(first: 100) { nodes { name } } }"
+    query+=" i$number: issue(number: $number) { number state assignees(first: 100) { nodes { login } } labels(first: 100) { nodes { name } } }"
   done
   [[ -n "$query" ]] || { printf '{}\n'; return 0; }
   gh_graphql_cached api graphql -F owner='{owner}' -F name='{repo}' \
     -f query="query(\$owner: String!, \$name: String!) { repository(owner: \$owner, name: \$name) {$query} }" \
-    --jq '.data.repository | to_entries | map(select(.value != null) | {key:(.key[1:]),value:{state:.value.state,labels:[.value.labels.nodes[]?.name]}}) | from_entries' 2>/dev/null
+    --jq '.data.repository | to_entries | map(select(.value != null) | {key:(.key[1:]),value:{number:.value.number,state:.value.state,assignees:[.value.assignees.nodes[]?.login],labels:[.value.labels.nodes[]?.name]}}) | from_entries' 2>/dev/null
 }
 # Row 898：孤儿处理的 GitHub 调用让开台账锁（decide 在锁内、调用在 slow_call_yield 窗口、写回前重校验）。
 orphan_census_collect() { # issue numbers… → ORPHAN_CENSUS（失败为空）；台账锁外运行

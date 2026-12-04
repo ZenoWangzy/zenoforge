@@ -10,9 +10,7 @@ engine/gitnexus-wrapper.test.sh
 engine/hotfix/hf-brief-lint.test.sh
 engine/hotfix/hf-install-gate.test.sh
 engine/hotfix/hf-source-check.test.sh
-engine/hotfix/hf-stale.test.sh
 engine/hotfix/hf-start.test.sh
-engine/hotfix/hf-supersede.test.sh
 engine/hotfix/hf-worker-stuck.test.sh
 engine/hotfix/validate-acceptance.test.sh
 engine/join-plan-package-trailer.test.sh
@@ -22,11 +20,8 @@ engine/landed-incident-guards.test.sh
 engine/land-gate.test.sh
 engine/land-pipeline-suites-absent.test.sh
 engine/land-pipeline-suites-present.test.sh
-engine/land-shared-append.test.sh
-engine/mac-autopilot/pin-lag.test.sh
 engine/mac-autopilot/scheduler.d/locks-views-trap.test.sh
 engine/mac-autopilot/station-standards.test.sh
-engine/main-ci-red-scope.test.sh
 engine/night/authorization-readonly.test.sh
 engine/night/demo-ledger-daily.test.sh
 engine/night/efficiency-metrics-events.test.sh
@@ -34,7 +29,6 @@ engine/night/hand-owned-issues.test.sh
 engine/night/maintainer-health-mail-idempotency.test.sh
 engine/night/maintainer-health-mail-incident.test.sh
 engine/night/maintainer-health-mail.test.sh
-engine/night/outcomes-audit.test.sh
 engine/night/outcomes-pagination-budget.test.sh
 engine/night/outcomes-reconciliation.test.sh
 engine/night/prod-errors-readonly.test.sh
@@ -48,5 +42,4 @@ engine/supervise-exceptions.test.sh
 engine/sweep-merges.test.sh
 engine/test-env-exit.test.sh
 engine/tests/fix-forward-release-helper.test.sh
-engine/tests/release-runner.test.sh
 engine/web-advisor-provider-job.test.sh

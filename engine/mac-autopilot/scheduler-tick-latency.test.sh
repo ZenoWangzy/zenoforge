@@ -60,13 +60,47 @@ active_footprint_conflict() { printf '\n'; }
 intake_merged_refs_pr_for_issue() { return 1; }
 intake_author_gate() { return 0; } # the author gate has its own test (intake-author.test.sh)
 
+failures=()
+
+aged_pr_reservation_batch_case() (
+  local batch="$fixture/aged-pr-reservation-batch" log
+  rm -rf -- "$batch"
+  mkdir -p "$batch/.aged-pr-reservations"
+  A="$batch"; log="$batch/recovered"
+  AGED_PR_RESERVATION_BATCH_SIZE=2
+  aged_pr_resume() { printf '%s\n' "${1##*/}" >> "$log"; command unlink "$1"; }
+
+  aged_pr_recover
+  [[ ! -e "$A/.aged-pr-reservations.cursor" ]] || return 1
+  grep -q '^processed=0 deferred=0$' "$A/aged-pr-reservations.count" || return 1
+
+  printf '%s\n' '{"pr":2}' > "$A/.aged-pr-reservations/pr-2.json"
+  printf '%s\n' '{"pr":10}' > "$A/.aged-pr-reservations/pr-10.json"
+  aged_pr_recover
+  [[ "$(cat "$log")" == $'pr-2.json\npr-10.json' ]] || return 1
+  [[ ! -e "$A/.aged-pr-reservations.cursor" ]] || return 1
+  grep -q '^processed=2 deferred=0$' "$A/aged-pr-reservations.count" || return 1
+
+  printf '%s\n' '{"pr":20}' > "$A/.aged-pr-reservations/pr-20.json"
+  printf '%s\n' '{"pr":30}' > "$A/.aged-pr-reservations/pr-30.json"
+  printf '%s\n' '{"pr":40}' > "$A/.aged-pr-reservations/pr-40.json"
+  aged_pr_recover
+  [[ "$(cat "$A/.aged-pr-reservations.cursor")" == 30 ]] || return 1
+  grep -q '^processed=2 deferred=1$' "$A/aged-pr-reservations.count" || return 1
+  aged_pr_recover
+  [[ "$(cat "$log")" == $'pr-2.json\npr-10.json\npr-20.json\npr-30.json\npr-40.json' ]] || return 1
+  [[ ! -e "$A/.aged-pr-reservations.cursor" ]] || return 1
+  grep -q '^processed=1 deferred=0$' "$A/aged-pr-reservations.count" || return 1
+  [[ "$(sort "$log" | uniq -d)" == '' ]]
+)
+if ! aged_pr_reservation_batch_case; then failures+=('aged PR reservation recovery must process a stable, bounded, resumable batch without duplicates'); fi
+
 # The real lock helper releases the ledger around registration's remote reads.
 acquire_scheduler_lock || fail 'could not acquire fixture ledger lock'
 phase_yield_lock register_new_issues || fail 'issue intake phase failed'
 [[ "$SCHED_LOCK_HELD" == true && -d "$SCHED_LOCK" ]] || fail 'yield helper did not reacquire the ledger lock'
 
 calls="$(wc -l < "$GH_TEST_CALLS" | tr -d ' ')"
-failures=()
 (( calls <= ISSUE_INTAKE_REMOTE_READ_CAP )) \
   || failures+=("remote reads exceeded cap $ISSUE_INTAKE_REMOTE_READ_CAP: $calls calls")
 [[ "$(jq -r '.units | length' "$UNITS")" == "$GH_TEST_COUNT" ]] \
@@ -232,7 +266,7 @@ SH
       reconcile_size_recuts self_check_harvest precheck_harvest recover_orphans recover_orphan_landing \
       live_event_watch retire_terminal_units stuck_worker_disposition retire_landed_pr_units \
       supersede_resolved_main_red_units mark_supervisor_owned_units release_session_pr_units \
-      dispatch_supervisor_arbiters dispatch_prompt_evals fast_land_lane register_new_prs \
+      dispatch_supervisor_arbiters dispatch_prompt_evals migrate_legacy_delivery_lanes register_new_prs \
       reconcile_orphan_prs aged_pr_lifecycle run_release_train stage_slo_watch footprint_hog_alert \
       flush_focus_alert publish_pr_run_snapshot launch_views cleanup_tick tick_prs_prime; do
     eval "$stub() { :; }"

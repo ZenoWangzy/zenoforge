@@ -24,7 +24,7 @@ git -C "$ROOT" config user.email fixture@example.invalid
 printf 'exit 0\n' > "$ROOT/$escape_test"
 
 write_report() {
-  printf '## decision-log\nTried the registered escape gate and verified its result.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added the report gate for issue #880.\n\n## root-cause\nThe incident report did not connect the recurrence guard to a registered test.\n\n## recurrence-guard\nkind: test\n'
+  printf '## decision-log\nTried the registered escape gate and verified its result.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added the report gate for issue #880.\n\n## root-cause\nThe incident report did not connect the recurrence guard to a registered test.\n\n## recurrence-guard\nkind: %s\n' "${2:-test}"
   if [[ -n "${1:-}" ]]; then printf 'escape-test: %s\n' "$1"; fi
   printf '\n## prior-art\nSource: https://example.invalid/incident-reference\n'
 }
@@ -32,7 +32,14 @@ write_report() {
 incident_unit='{"id":"issue-1688","issue":1688,"labels":["bug"]}'
 write_report > "$report"
 reason="$(incident_report_gate_reason "$incident_unit" "$report")"
-[[ -z "$reason" ]] || fail "a report without escape-test changed its result: $reason"
+expected_reason='recurrence-guard kind test requires an escape-test line'
+[[ "$reason" == "$expected_reason" ]] || fail "expected '$expected_reason', got '$reason'"
+
+for kind in architecture state script lint; do
+  write_report '' "$kind" > "$report"
+  reason="$(incident_report_gate_reason "$incident_unit" "$report")"
+  [[ -z "$reason" ]] || fail "a $kind report without escape-test was rejected: $reason"
+done
 
 printf '{"version":1,"packages":{"packages/fruit":[{"test":"%s","command":["bash","%s"]}]}}\n' "$escape_test" "$escape_test" > "$ROOT/.zenoforge/state/escape-suites.json"
 git -C "$ROOT" add .

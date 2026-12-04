@@ -15,7 +15,7 @@ write_calls="$fixture/write-calls"
 write_args="$fixture/write-args"
 : > "$gh_calls"
 : > "$write_calls"
-jq -cn --arg body $'## Why\nRecent scheduler evidence identifies missing acceptance coverage.\n\n## Acceptance criteria\n- [ ] Add a focused regression check.' \
+jq -cn --arg body $'## Why\nRecent scheduler evidence identifies missing acceptance coverage.\n\n## Acceptance criteria\n- [ ] The report file is non-empty.\n  Judge: test -s report.txt\n- [ ] The report reads clearly.' \
   '{tickets:[{epic:1521,title:"Add intake acceptance coverage",body:$body,search_terms:["intake acceptance coverage","missing intake regression"]}]}' > "$plan"
 
 gh() {
@@ -60,6 +60,9 @@ supply_cut_apply_plan "$repo" "$plan"
 grep -Fxq -- '--parent' "$write_args" && grep -Fxq 1521 "$write_args" || fail 'created issue did not attach to its epic'
 grep -Fxq -- '--label' "$write_args" && grep -Fxq ready-for-agent "$write_args" || fail 'created issue was not ready for an agent'
 grep -Fq 'Duplicates checked:' "$write_args" || fail 'created body omitted duplicate search receipts'
+grep -Fq 'Judge: test -s report.txt' "$write_args" || fail 'created ticket omitted the Judge for its checkable criterion'
+grep -Fq 'The report reads clearly.' "$write_args" || fail 'created ticket dropped the criterion with no command check'
+[[ "$(grep -Fc 'Judge:' "$write_args" || true)" == 1 ]] || fail 'created ticket added a Judge to a criterion with no command check'
 grep -Fq 'issue search "intake acceptance coverage": none' "$write_args" \
   && grep -Fq 'pull-request search "intake acceptance coverage": none' "$write_args" \
   || fail 'duplicate receipt omitted the exact query and result'

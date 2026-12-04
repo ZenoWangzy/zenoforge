@@ -64,8 +64,21 @@ intake_sync_blocked_by() {
 intake_tick_sync_blocked_by() {
   local issues
   [[ "${ZF_INTAKE_BLOCKED_BY_ENABLED:-1}" == 1 ]] || return 0
-  issues="$(gh issue list --repo "$REPO" --state open --limit 1000 --json number,body)" || return 1
+  issues="$(gh issue list --repo "$REPO" --state open --limit 1000 --json number,body,labels)" || return 1
   jq -e 'type == "array"' <<< "$issues" >/dev/null || return 1
+  issues="$(jq -c '
+    def ready: (.labels // []) | map(.name) | any(. == "ready-for-agent" or . == "in-progress");
+    def note_nums: reduce (((.body // "") | split("\n"))[]) as $l ({on: false, out: []};
+      if ($l | test("^\\s*[#*]*\\s*Same-file note"; "i")) then (.on = true | .out += [$l])
+      elif ($l | test("^#+ ")) then .on = false
+      elif .on then .out += [$l]
+      else . end) | [.out[] | scan("#[0-9]+") | ltrimstr("#") | tonumber];
+    . as $all
+    | ([$all[] | select(ready) | .number]) as $cand
+    | map(if ready then . as $i
+        | .body = ((.body // "") + ([$i | note_nums | .[] | select(. < $i.number and (. as $m | $cand | index($m) != null))]
+          | map("\nBlocked by: #\(.)") | join("")))
+      else . end)' <<< "$issues")" || return 1
   INTAKE_BLOCKED_BY_ADDED=0
   intake_sync_blocked_by "$REPO" "$issues"
   (( INTAKE_BLOCKED_BY_ADDED == 0 )) || echo "issue-pipeline: blocked-by edges added=$INTAKE_BLOCKED_BY_ADDED" >&2

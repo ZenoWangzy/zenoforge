@@ -70,7 +70,9 @@ elapsed=$((SECONDS - started))
 [[ "$(wc -l < "$FOOTPRINT_SNAPSHOTS")" == 1 ]] || fail 'the footprint snapshot was read more than once'
 (( elapsed < 30 )) || fail "30 held units took ${elapsed}s"
 grep -Fq 'footprint-convoy owner=owner' "$LOG" || fail 'the aged convoy was not reported'
-for detail in live_workers footprint_check room_footprint; do
+[[ "$(grep -c 'dispatch detail pass_live_census_secs=' "$LOG")" == 1 ]] || fail 'the live-worker census was not logged once per pass'
+[[ "$(grep -c 'dispatch detail live_workers unit=' "$LOG")" == 0 ]] || fail 'the live-worker census was logged per unit'
+for detail in footprint_check room_footprint; do
   [[ "$(grep -c "dispatch detail $detail unit=waiter-" "$LOG")" == 30 ]] \
     || fail "missing per-unit $detail timing"
   [[ "$(grep "dispatch detail $detail unit=waiter-" "$LOG" | sed -n 's/.* secs=\([0-9]*s\).*/\1/p' | sort -u | wc -l)" == 1 ]] \

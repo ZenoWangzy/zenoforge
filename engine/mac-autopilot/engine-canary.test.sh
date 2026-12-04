@@ -147,4 +147,44 @@ record_swap
 tick 'REFILL-TIMEOUT refill tick killed after 300s'
 [[ "$(live_engine)" == "$CF_AGENT/engine-versions/new/engine" ]] || fail 'chronic four-hour-old timeout rolled back the swap'
 
+make_swap bounded-history old new
+history="$CF_AGENT/engine-versions/.canary-ticks.jsonl"
+stale_stamp="$(date -u -d '2 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+baseline_stamp="$(date -u -d '12 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+recent_stamp="$(date -u -d '8 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+chronic_stamp="$(date -u -d '30 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
+{
+  printf '{"engine_id":"old","completed_at":"%s","signatures":["STALE-CANARY-TICK"]}\n' "$stale_stamp"
+  printf '{"engine_id":"old","completed_at":"%s","signatures":["REFILL-TIMEOUT"]}\n' "$baseline_stamp"
+  printf '{"engine_id":"old","completed_at":"%s","signatures":["TICK-TIMEOUT"]}\n' "$recent_stamp"
+  printf '{"engine_id":"other","completed_at":"%s","signatures":["RECENT-CHRONIC"]}\n' "$chronic_stamp"
+} >> "$history"
+record_swap
+baseline_before="$(jq -cS '.baseline_signatures' "$CF_AGENT/engine-versions/.swap-record.json")"
+[[ "$baseline_before" == '["RECENT-CHRONIC","REFILL-TIMEOUT","TICK-TIMEOUT"]' ]] \
+  || fail 'full baseline fixture did not include the old engine and chronic-window evidence'
+tick 'REFILL-TIMEOUT refill tick killed after 300s'
+verdict_before="$(jq -r '[.status,.remaining_ticks] | join(" ")' "$CF_AGENT/engine-versions/.swap-record.json")"
+[[ "$verdict_before" == 'pending 1' ]] || fail 'full baseline did not preserve the canary verdict'
+[[ "$(live_engine)" == "$CF_AGENT/engine-versions/new/engine" ]] || fail 'full baseline rolled back the swap'
+[[ "$(jq -sc 'length' "$history")" == 4 ]] || fail 'pruned history retained rows outside the baseline and chronic windows'
+jq -es --arg old 'old' --arg other 'other' \
+  'any(.[]; .engine_id == $old and any(.signatures[]?; . == "REFILL-TIMEOUT"))
+   and any(.[]; .engine_id == $old and any(.signatures[]?; . == "TICK-TIMEOUT"))
+   and any(.[]; .engine_id == $other and any(.signatures[]?; . == "RECENT-CHRONIC"))' \
+  "$history" >/dev/null || fail 'pruned history dropped baseline or chronic-window evidence'
+if jq -es 'any(.[]; any(.signatures[]?; . == "STALE-CANARY-TICK"))' "$history" >/dev/null; then
+  fail 'pruned history retained an irrelevant old tick'
+fi
+record_swap
+baseline_after="$(jq -cS '.baseline_signatures' "$CF_AGENT/engine-versions/.swap-record.json")"
+[[ "$baseline_after" == "$baseline_before" ]] || fail 'pruning changed the canary baseline'
+tick 'REFILL-TIMEOUT refill tick killed after 300s'
+verdict_after="$(jq -r '[.status,.remaining_ticks] | join(" ")' "$CF_AGENT/engine-versions/.swap-record.json")"
+[[ "$verdict_after" == "$verdict_before" ]] || fail 'pruned baseline changed the canary verdict'
+[[ "$(live_engine)" == "$CF_AGENT/engine-versions/new/engine" ]] || fail 'second tick restored or rolled back the swap'
+if jq -es 'any(.[]; any(.signatures[]?; . == "STALE-CANARY-TICK"))' "$history" >/dev/null; then
+  fail 'second tick restored discarded canary history'
+fi
+
 echo 'engine-canary.test.sh: PASS'

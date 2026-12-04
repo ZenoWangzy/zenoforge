@@ -735,24 +735,24 @@ maintainer_health_mail_decision_facts() {
 # cannot read its source leaves null, and the renderer drops that figure.
 maintainer_health_mail_daily_facts() {
   local home="$1" ledger="$2" now="$3" repo_root="$4"
-  local start=$((now - 86400)) output deploy_at spend spend_prev merges quality decisions day reason stations facts compare
+  local start=$((now - 86400)) output deploy_at spend spend_prev merges quality decisions day reason stations facts compare flow flow_repo
   output="$(maintainer_health_mail_ladder_facts "$home" "$now")" || output=null
   deploy_at="$(maintainer_health_mail_last_deploy)" || deploy_at=null
   [[ "$deploy_at" =~ ^[0-9]+$ ]] || deploy_at=null
   spend="$(maintainer_health_mail_spend_facts "$home" "$start" "$now")" || spend=null
   spend_prev="$(maintainer_health_mail_spend_facts "$home" "$((start - 86400))" "$start")" || spend_prev=null
   merges="$(python3 "$OWNER_REPORT_COMPARE_PY" merges "$home" "$now")" || merges=null
-  quality="$(maintainer_health_mail_quality_facts "$ledger" "$home" "$start" "$now" "$repo_root")" || quality='{}'
+  quality="$(maintainer_health_mail_quality_facts "$ledger" "$home" "$start" "$now" "$repo_root")" || quality='{}'; flow=null; flow_repo="${ZF_FACTORY_REPO:-${ZF_REPO:-${REPO:-}}}"; if [[ "$flow_repo" == "ZenoWangzy/zenoforge" ]]; then flow="$(python3 "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../mac-autopilot" && pwd -P)/issue_flow.py" --home "$home" --repo "$flow_repo" --now "$now" 2>/dev/null)" || flow=null; fi
   decisions="$(maintainer_health_mail_decision_facts "$ledger")" || decisions='{"items":[],"total":null,"incomplete":0}'
   day="$(maintainer_health_mail_report_day "$now")" || return 1
   reason="$(maintainer_health_mail_conclusion_facts "$output" "$quality")"
   stations="$(owner_report_station_facts "$home" "$now")" || stations=null
   facts="$(jq -cn --arg day "$day" --rawfile reason <(printf '%s' "$reason") --argjson now "$now" \
     --argjson output "$output" --argjson deploy_at "$deploy_at" --argjson spend "$spend" --argjson spend_prev "$spend_prev" \
-    --argjson merges "$merges" --argjson quality "$quality" --argjson decisions "$decisions" --argjson stations "$stations" \
+    --argjson merges "$merges" --argjson quality "$quality" --argjson decisions "$decisions" --argjson stations "$stations" --argjson issue_flow "$flow" \
     '{report_day:$day,conclusion:{reason:$reason},window:{end:$now},
       output:$output,last_deploy_at:$deploy_at,
-      spend:{day:$spend,prev_day:$spend_prev},merges:$merges,quality:$quality,decisions:$decisions,stations:$stations}')" || return 1
+      spend:{day:$spend,prev_day:$spend_prev},merges:$merges,quality:$quality,decisions:$decisions,stations:$stations,issue_flow:$issue_flow}')" || return 1
   # A failed comparison leaves the report without those lines, never with a guessed one.
   compare="$(owner_report_compare "$facts" "$home" "$now" "$repo_root")" || compare=null
   jq -c --argjson compare "$compare" '.compare=$compare' <<< "$facts"

@@ -33,5 +33,7 @@ assert_contains "unresolved L2 continues with impact evidence unavailable" 'reco
 assert_contains "scope calls are recorded for the implementer" 'record the scope call for the implementer in `brief_md`, and return `ready-for-agent`'
 assert_contains "advisor_reason is honored on ready-for-agent" 'With `none` (or a missing field) a `ready-for-agent` verdict proceeds through the wrapper'
 assert_contains "unknown impact cannot admit or reject L2" 'Do not admit or reject based on it'
+assert_contains "triage brief output adds Judge under each checkable criterion" 'Under `## Acceptance criteria` in `brief_md`, put an indented `Judge: <command>` line directly below every criterion a command can check'
+assert_contains "triage brief output keeps criteria without a command" 'Keep a criterion with no command check as a checklist row without `Judge`; do not refuse the issue for it'
 jq -e '.properties.state.enum == ["needs-info", "ready-for-agent", "duplicate", "finish-first", "awaiting-release", "wontfix"]' \
   "$SCRIPT_DIR/prompts/triage.schema.json" >/dev/null

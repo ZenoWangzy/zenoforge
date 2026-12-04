@@ -221,4 +221,65 @@ large_gate="$(findings_block_of "$rep")" || fail 'large fix refusal did not keep
   && "$(jq -r '.findings[0].summary' <<<"$large_gate")" == *'limit 20'* ]] \
   || fail 'the refused large finding was not reopened with the scope reason'
 
-echo 'reviewer-fixes.test.sh: PASS (small fix approved in one harvest; large fix returned as request-changes)'
+identity_report_one="$SUP/review-identity-one.md"
+cat >"$identity_report_one" <<'REPORT'
+VERDICT: NOT_READY
+
+```review-findings
+{"findings":[{"id":"F1","severity":"P1","file":"src/service.sh","line":12,"rule":"Defect","status":"open","summary":"The service accepts an empty token.","introduced_by":"candidate","base_evidence":"The base has no token guard.","rerun_command":"grep -n token src/service.sh","rerun_output":"12: token is used without a guard"},{"id":"F2","severity":"P2","file":"src/service.sh","line":20,"rule":"Maintainability","status":"open","summary":"The helper is hard to read.","introduced_by":"candidate","base_evidence":"The helper was added on the candidate.","rerun_command":"sed -n '20p' src/service.sh","rerun_output":"20: helper"}],"dispositions":[]}
+```
+REPORT
+STAMP=2026-12-02T00:00:00Z
+identity_update="$(review_findings_update "$identity_report_one" review-identity-one.md '{}')"
+identity_unit_one="$(jq -c ". $identity_update" <<<'{"history":[],"review_findings":[]}')"
+[[ "$(jq -r '.review_findings[0].findings | map(.id) | join(",")' <<<"$identity_unit_one")" == F1 ]] \
+  || fail 'the first repair round did not keep only the P1 finding in routing'
+[[ "$(jq -r '.review_findings[0].all_findings | map(.id) | join(",")' <<<"$identity_unit_one")" == F1,F2 ]] \
+  || fail 'the first repair round did not retain the P2 finding in history'
+
+identity_repair="$SUP/repair-identity-one.md"
+cat >"$identity_repair" <<'REPORT'
+```review-findings
+{"findings":[{"id":"F1","severity":"P1","file":"src/service.sh","line":12,"rule":"Defect","status":"open","summary":"The service accepts an empty token.","introduced_by":"candidate","base_evidence":"The base has no token guard.","rerun_command":"grep -n token src/service.sh","rerun_output":"12: token is used without a guard"},{"id":"F2","severity":"P2","file":"src/service.sh","line":20,"rule":"Maintainability","status":"open","summary":"The helper is hard to read.","introduced_by":"candidate","base_evidence":"The helper was added on the candidate.","rerun_command":"sed -n '20p' src/service.sh","rerun_output":"20: helper"}],"dispositions":[{"id":"F1","disposition":"fixed","reason":"The guard was added."},{"id":"F2","disposition":"out-of-scope","reason":"The helper is unchanged."}]}
+```
+REPORT
+identity_disposition_update="$(review_dispositions_update "$identity_repair" "$identity_unit_one")"
+identity_unit_one="$(jq -c ". $identity_disposition_update" <<<"$identity_unit_one")"
+
+identity_report_two="$SUP/review-identity-two.md"
+cat >"$identity_report_two" <<'REPORT'
+VERDICT: NOT_READY
+
+```review-findings
+{"findings":[{"id":"R7","severity":"P1","file":"src/service.sh","line":12,"rule":"Defect","status":"resolved","summary":"The service accepts an empty token.","introduced_by":"candidate","base_evidence":"The base has no token guard.","rerun_command":"grep -n token src/service.sh","rerun_output":"12: token is guarded now"}],"dispositions":[]}
+```
+REPORT
+identity_update="$(review_findings_update "$identity_report_two" review-identity-two.md '{}')"
+identity_unit_two="$(jq -c ". $identity_update" <<<"$identity_unit_one")"
+[[ "$(jq -r '.review_findings | map(.findings[].id) | join(",")' <<<"$identity_unit_two")" == F1,F1 ]] \
+  || fail 'the same finding did not retain one identity across repair rounds'
+[[ "$(jq -r '.review_findings[-1].all_findings[0].attempts | length' <<<"$identity_unit_two")" == 2 \
+  && "$(jq -r '.review_findings[-1].all_findings[0].attempts[0].rerun_command' <<<"$identity_unit_two")" == 'grep -n token src/service.sh' \
+  && "$(jq -r '.review_findings[-1].all_findings[0].attempts[0].rerun_output' <<<"$identity_unit_two")" == '12: token is used without a guard' \
+  && "$(jq -r '.review_findings[-1].all_findings[0].attempts[0].status' <<<"$identity_unit_two")" == open \
+  && "$(jq -r '.review_findings[-1].all_findings[0].attempts[0].disposition' <<<"$identity_unit_two")" == fixed \
+  && "$(jq -r '.review_findings[-1].all_findings[0].attempts[1].rerun_output' <<<"$identity_unit_two")" == '12: token is guarded now' \
+  && "$(jq -r '.review_findings[-1].all_findings[0].attempts[1].status' <<<"$identity_unit_two")" == resolved ]] \
+  || fail 'the same finding did not retain ordered rerun evidence and disposition'
+
+identity_report_three="$SUP/review-identity-three.md"
+cat >"$identity_report_three" <<'REPORT'
+VERDICT: NOT_READY
+
+```review-findings
+{"findings":[{"id":"F1","severity":"P1","file":"src/service.sh","line":13,"rule":"Defect","status":"open","summary":"The service accepts an empty token.","introduced_by":"candidate","base_evidence":"The base has no token guard.","rerun_command":"grep -n token src/service.sh","rerun_output":"13: token is used without a guard"}],"dispositions":[]}
+```
+REPORT
+identity_update="$(review_findings_update "$identity_report_three" review-identity-three.md '{}')"
+identity_unit_three="$(jq -c ". $identity_update" <<<"$identity_unit_two")"
+[[ "$(jq -r '.review_findings[-1].all_findings[0].id' <<<"$identity_unit_three")" == F3 \
+  && "$(jq -r '.review_findings[0].all_findings[0].id' <<<"$identity_unit_three")" == F1 \
+  && "$(jq -r '.review_findings | length' <<<"$identity_unit_three")" == 3 ]] \
+  || fail 'a changed production call site did not allocate a new identity or retain history'
+
+echo 'reviewer-fixes.test.sh: PASS (review gate and finding history)'

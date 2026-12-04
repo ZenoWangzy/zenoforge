@@ -9,6 +9,22 @@ metric IDs are logged and ignored. Only metric IDs with a sample count are gated
 IDs (`p50`, `p90`, `p95`) default to 10, unless a standard sets another minimum. Below that count,
 `LOW-N` may replace `OK` or `WARN`, but never `UNHEALTHY`; the row carries its sample count.
 
+## History and replay
+
+Each successful node and station sample is appended to `health-history/node-YYYY-MM.jsonl` or
+`health-history/station-YYYY-MM.jsonl` under the runtime directory. Each row records the sample time,
+source and full sample. Scheduler log rotations keep the latest uncompressed rotation and compressed
+older rotations for at least 30 days; station event readers include those rotations. The scheduled node
+sample includes its quota-spend attribution before it is recorded.
+
+`station_health.py --now <UTC time>` prints a JSON replay without changing live samples or alerts. At a
+recorded sample time it returns that sample; otherwise it derives event counts and admission gaps through
+the requested time and leaves unsampled queue and stall state unknown. A window the retained ledger does not
+cover is unknown, not zero. `node_health.py --now <UTC time>`
+returns the recorded node sample at that time, or NO-DATA for every metric when none exists. Use `--json`
+with a separate output path to save a node replay. Neither replay fills missing historical trend rows. The health report also leaves its live stage and worker
+state unknown during a `--now` replay.
+
 ## Node map
 
 ```
@@ -76,6 +92,8 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | work orders | open work orders past a spend bug bound (`workorders.over_standard`) | — | 0 | ≥ 3 | — |
 | work orders | per-ticket worker fresh tokens p90, tickets closed in 7 d (`workorders.ticket_tokens_p90`) | fresh means uncached input + output, and a ticket counts only when every one of its worker runs (review and repair logs found through `unit.pr`) has a usage record, so the row is NO-DATA while GLM and Claude review runs print none; bounds derive only from preceding 30 d of closed tickets with cache splits — healthy p50 x 1.5, unhealthy p90 x 2 (`worker_cost.ticket_bound`); no usable history falls back to the static values here | ≤ 800 k | ≥ 4.8 M | first scorecard sample |
 | work orders | per-ticket worker wall minutes p90, tickets closed in 7 d (`workorders.ticket_wall_p90`) | same history-derived bounds (p50 x 1.5 healthy, p90 x 2 unhealthy) | ≤ 38 | ≥ 180 | first scorecard sample |
+| CI + merge | engine-tests job queue wait p50 / p90 minutes, last hour (`ci.queue_wait_p50_min`, `ci.queue_wait_p90_min`); hourly p50 / p90 and sample counts for all jobs, PR suites and main suites are retained for 24 h | GitHub Actions job `created_at` → `started_at`, grouped by the UTC start hour; jobs without a runner or valid times are excluded. The first 24 h of data accumulates as the existing 30-minute sampler runs. Both overall rows are observational; sentinel bounds leave them unscored. | — | — | ci-spend sampler |
+| CI + merge | PR engine suite queue wait p90 minutes, last hour (`ci.pr_suite_queue_wait_p90_min`) | issue #1987 target: p90 below 5 minutes; a stale or empty sample is NO-DATA | < 5 | ≥ 5 | ci-spend sampler |
 | CI + merge | CI runner minutes that could not change a verdict % (`ci.waste_runner_pct`, from `ci_spend.py`) | lean: work that cannot change the outcome is waste (muda) | ≤ 20 | ≥ 35 | — |
 | CI + merge | PR CI runner minutes on failed + cancelled jobs % (`ci.pr_failed_cancelled_runner_pct`, from `ci_spend.py`) | failed and cancelled PR job minutes ÷ all PR runner minutes; 20% retains the hand-measured healthy target, and 100% is the maximum share | ≤ 20 | ≥ 100 | — |
 | CI + merge | PR CI wall time p50 minutes (`ci.pr_wall_p50_min`) | completed `pull_request` and `pull_request_target` runs from `run_started_at` to `updated_at`; needs 5 samples; detail reports p90 | ≤ 15 | ≥ 30 | — |
@@ -98,6 +116,7 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | workers | local test Postgres reachable (`workers.local_test_db`, TCP probe of `PGTEST_URL`) | historical availability metric; implement/repair workers leave test execution to PR CI | 1 | 0 | — |
 | host | host services from `host-prereqs.json` that do not answer (`host.prereqs_missing`; names printed as `host missing:`) | every dependency of a machine is declared and probed (infrastructure as code) | 0 | ≥ 1 | — |
 | host | GitHub fetch/API network failures per hour from the user journal (`host.github_net_failures_per_hour`): final `origin fetch failed`, `git fetch: timed out after`, `api.github.com` TLS handshake timeout | every unit that talks to GitHub reaches it (on WSL only through the egress proxy) | ≤ 2 | ≥ 10 | — |
+| host | daily network wire traffic total, GB (`host.network_gb_per_day`; sum rx + tx for the newest complete UTC day in the latest 14 UTC days; partial days are skipped; no readable complete day is NO-DATA) | compares each day against its recent complete-day distribution | `ceil(median)` of the latest up to 14 complete UTC days within a 30-day lookback, once at least 7 exist | `ceil(p90)` of those days; the scorecard `standard_basis` records sample count, date range and rounded bounds | fewer than 7 complete days in the 30-day lookback stays measured-only with no alert; the lookback bounds file reads and prevents stale baselines |
 | GitHub | GraphQL points used in the current rate-limit hour (`gh_budget.graphql_used_per_hour`); `--alert` records an unhealthy metric once per hour | factory target is at most 600 points/h; alert at the 2,500-point threshold | ≤ 600 | ≥ 2,500 | latest `resources.graphql.used` from the once-a-minute `rate_limit` sample |
 | GitHub | counted REST requests used in the current rate-limit hour (`gh_budget.rest_used_per_hour`); `--alert` records an unhealthy metric once per hour | factory target is at most 2,000 requests/h; alert at the 3,500-request threshold | ≤ 2,000 | ≥ 3,500 | latest `resources.core.used` from the once-a-minute `rate_limit` sample |
 | intake | open `ready-for-agent` issues whose units all ended (`intake.closed_units_open_issues`; ids printed as `closed units under open issues:`) | intake's terminal skip starts no worker for these and logs them only as one aggregated line, so each is a stopped ticket nobody is told about (2026-11-06: 8 rows) | 0 | 10 | — |
@@ -116,6 +135,7 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | delivery | completed proof shared-browser lock wait p50, rolling 24 h (`delivery.proof_browser_lock_wait_p50_ms`) | time from requesting the lease to starting the proof command | ≤ 100 ms | ≥ 1,000 ms | `proof-browser-runs.jsonl`; minimum 20 samples; under 20 reports LOW-N |
 | delivery | completed proof shared-browser lock wait p90, rolling 24 h (`delivery.proof_browser_lock_wait_p90_ms`) | long-tail time from requesting the lease to starting the proof command | ≤ 1,000 ms | ≥ 5,000 ms | `proof-browser-runs.jsonl`; minimum 20 samples; under 20 reports LOW-N |
 | delivery | proof runs with shared-browser lock wait over 1,000 ms, rolling 24 h (`delivery.proof_browser_wait_over_review_threshold_pct`) | share of proof runs whose wait crosses the review threshold | ≤ 5% | ≥ 20% | `proof-browser-runs.jsonl`; minimum 20 samples; under 20 reports LOW-N |
+| delivery | release-exploration features left unconfirmed, share of feature rows in runs started in 7 d (`delivery.explore_unconfirmed_pct_7d`; measured, no bound) | outcomes driver-error, unconfirmed-budget-time, unconfirmed-budget-tokens and invalid-evidence ÷ all feature rows; a sign the explorer only hits driver or budget limits | — | — | `state/explore/<sha>/progress.jsonl` feature rows; basis: none yet, the host had 0 explore runs at 2026-12-04 (fewer than 20 rows, so measured only) |
 | intake | oldest open ready-for-agent issue with no unit ever started, hours since issue creation (`intake.oldest_never_started_rfa_hours`; owner: intake) | a ready issue nobody has started is a dispatch miss; one day waiting is stalled; no eligible issue is 0 | ≤ 24 | > 24 | fresh `intake-candidates.json` (`createdAt`) plus `units.json` and `units-archive.json` start history; no new GitHub call; missing or stale input is NO-DATA |
 | supervisor | oldest unit currently in supervisor-review, stage age from its latest ledger event (`supervisor.oldest_review_hours`; owner: supervisor) | unit 5389 waited 14.5 h on 2026-11-08; a four-hour review wait is stalled; an empty queue is 0 | ≤ 4 | > 4 | `units.json` latest history event; same clock as `flow.wip_age_stage_p90_hours`; unreadable input is NO-DATA |
 | delivery | fully linked units accepted in the last 30 d that have since been reverted % (`delivery.revert_rate_30d_pct`) | elite change failure rate < 5 % [4]; 10 % is twice that bound | ≤ 5 | ≥ 10 | first scorecard sample |
@@ -247,8 +267,9 @@ The merge lane can rerun a check that admission cancelled before `ci_wip_wait` i
 `ci deferred`), so a day's count is one grep.
 
 The harvest group is a station process too (`scheduler.sh --harvest-station`, `scheduler.d/harvest-station.sh`): `loop.sh` starts a
-detached pass every 60 s (`AUTOPI_HARVEST_STATION_SECONDS`, kill at 600 s) that runs `harvest_workers`, the claim sweeps,
-`self_check_harvest`, `precheck_harvest` and `recover_orphans` with a 240 s bound (`AUTOPI_HARVEST_STATION_LIMIT_SECONDS`). It takes
+detached pass every 60 s (`AUTOPI_HARVEST_STATION_SECONDS`, kill at 600 s) that runs `precheck_harvest`, `recover_orphans` and `self_check_harvest` first under the snapshot lock (local ledger, so
+they run even when `harvest_workers` spends the whole bound), then `harvest_workers` and the claim sweeps with a 240 s bound
+(`AUTOPI_HARVEST_STATION_LIMIT_SECONDS`). It takes
 the ledger lock one worker at a time, so the tick, refill and merge lane run between workers, and it re-checks under the lock
 that a worker is still unharvested. It reads at most 16 rows from the named `workers.json` buffer per pass by default; set
 `AUTOPI_HARVEST_STATION_BATCH_SIZE` to change that bound. A worker exit wakes harvest directly. The full tick and refill run that

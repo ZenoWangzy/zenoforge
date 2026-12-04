@@ -12,6 +12,7 @@ Read the `to-tickets` Matt skill named for this run. Do not ask questions, start
 - Select at most 6 epics whose scope matches the evidence in the rolling 24-hour window.
 - Prefer unfinished work not already represented by an open native sub-issue of the epic.
 - Each proposal must describe one change that can ship in one pull request and include observable acceptance criteria.
+- For every proposal criterion a command can check, put an indented `Judge: <command>` line directly below it. Use a command that checks that criterion. Keep a criterion with no command check as a checklist row without `Judge`; do not refuse the proposal for it.
 - Set `epic` to an open epic number from the evidence snapshot.
 - Use a concise title and a body with `## Why` and `## Acceptance criteria` sections. Explain which recent evidence supports the work.
 - Include one to three distinctive `search_terms` for the wrapper's all-state issue and pull-request duplicate checks.

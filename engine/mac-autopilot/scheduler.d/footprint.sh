@@ -323,8 +323,11 @@ footprint_shadow_directory_rule() {
   [[ -z "$old_owner" ]] || say "footprint-shadow-old-rule-would-block unit=$id owner=$old_owner source=directory-prefix"
 }
 footprint_refresh_conflicts() {
-  local refresh="${1:-true}" started=$SECONDS active candidates conflicts id owner elapsed
+  local refresh="${1:-true}" started=$SECONDS active candidates conflicts id owner elapsed TICK_FOOTPRINT_ACTIVE_ROWS='' TICK_FOOTPRINT_ACTIVE_ROWS_LOADED=false
   if [[ "$refresh" == true ]]; then
+    footprint_teammate_pr_rows_cache_load || { footprint_drop_check_scope_cache; return 1; }
+    TICK_FOOTPRINT_ACTIVE_ROWS="$(footprint_active_rows)" || { footprint_drop_check_scope_cache; return 1; }
+    TICK_FOOTPRINT_ACTIVE_ROWS_LOADED=true
     footprint_prime_owner_scopes
     active="$(active_footprint_snapshot)" || { footprint_drop_check_scope_cache; return 1; }
     TICK_ACTIVE_FOOTPRINTS="$active"
@@ -536,6 +539,7 @@ footprint_wait_mark() { # unit owner unit_json：记等待方与起始时间，i
 }
 footprint_admit_unordered() { # unit-id unit-json: keep the predicted scope for write-start; log what the old gate would have held
   local id="$1" u="$2" scope owner="${TICK_FOOTPRINT_DEFERRED[$1]:-}"
+  footprint_teammate_pr_room "$id" "$u" || return 1
   footprint_scope_for "$u" scope || return 1
   if [[ -n "${TICK_FOOTPRINT_CACHE[$id]+cached}" ]]; then
     [[ "${TICK_FOOTPRINT_CACHE[$id]}" == "$scope" ]] || set_unit "$id" ".footprint=$scope"
@@ -648,7 +652,7 @@ footprint_room() { # unit type; report checks that materially delay dispatch
     && footprint_wait_owner_active "$wait_owner"; then
     dispatch_why "$1" footprint-wait; return 1; fi
   # Repair reaches this twice (room_for, then the handler); the walk is sequential, so one unit is one candidate.
-  if [[ -n "${TICK_FOOTPRINT_CAP:-}" && "${TICK_FOOTPRINT_DEFER:-false}" == true && "$1" != "$TICK_FOOTPRINT_CAP_LAST" ]]; then
+  if [[ -n "${TICK_FOOTPRINT_CAP:-}" && "${TICK_FOOTPRINT_FIRST_PASS:-${TICK_FOOTPRINT_DEFER:-false}}" == true && "$1" != "$TICK_FOOTPRINT_CAP_LAST" ]]; then
     TICK_FOOTPRINT_CAP_LAST="$1"
     if (( ++TICK_FOOTPRINT_CAP_SEEN > TICK_FOOTPRINT_CAP )); then
       say "dispatch walk stopped at cap $TICK_FOOTPRINT_CAP footprint candidates: units from $1 wait for the next refill"
