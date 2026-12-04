@@ -60,6 +60,7 @@ engine/mac-autopilot/scheduler.d/risk-tiered-review.sh 0
 engine/mac-autopilot/scheduler.d/reports.sh 0
 engine/mac-autopilot/scheduler.d/review-fixes.sh 0
 engine/mac-autopilot/scheduler.d/review-rules.sh 2
+engine/mac-autopilot/scheduler.d/self-check-judges.sh 0
 engine/mac-autopilot/scheduler.d/self-check.sh 0
 engine/mac-autopilot/scheduler.d/size-admission.sh 0
 engine/mac-autopilot/scheduler.d/size-recuts.sh 0

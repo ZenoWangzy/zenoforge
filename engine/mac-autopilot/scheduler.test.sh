@@ -27,8 +27,6 @@ jq '.engine.worker_tasks_max=0' "$template" > "$tick_template"
 # runs the real aggregate check policy through gh-shim and the unit ledger.
 export REQUIRED_PR_CHECKS_FILE="$test_env_root/required-pr-checks.json"
 printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' > "$REQUIRED_PR_CHECKS_FILE"
-# The product's scripts/branch-delivery-policy.mjs is not exported: classify_lane asks AUTOPILOT_POLICY_SCRIPT for a verdict on a PR's
-# paths. This stand-in (the same one scheduler-gates.test.sh uses) calls everything outside packages/ and .github/ direct-main eligible.
 POLICY_FIXTURE="$test_env_root/branch-delivery-policy.fixture.mjs"
 cat > "$POLICY_FIXTURE" <<'JS'
 import { readFileSync } from 'node:fs';
@@ -3826,36 +3824,12 @@ classify_case() ( # files... → classify_lane 的输出或 FAIL
   eval "$(command sed -n '/^classify_lane() {/,/^}/p' "$scheduler")"
   classify_lane 77 || echo FAIL
 )
-[[ "$(classify_case engine/lib.sh docs/agents/issue-pipeline.md)" == direct-main ]] || { echo 'non-product PR not classified direct-main' >&2; exit 1; }
+[[ "$(classify_case engine/lib.sh docs/agents/issue-pipeline.md)" == pr ]] || { echo 'non-product PR not classified for the PR lane' >&2; exit 1; }
 [[ "$(classify_case engine/lib.sh packages/example-service/src/app.ts)" == pr ]] || { echo 'product PR not classified pr' >&2; exit 1; }
-[[ "$(classify_case)" == FAIL ]] || { echo 'an empty file list was classified' >&2; exit 1; }
+[[ "$(classify_case)" == pr ]] || { echo 'an empty file list did not stay on the PR lane' >&2; exit 1; }
 rm -rf "$lane_dir"
 }
 sched_run_case classify_lane
-
-sched_case_fast_land() {
-# 快车道候选：策略过期的 pr 车道单元要回来重分；策略当前的 pr 车道单元不进
-fl_dir="$(mktemp -d)"
-cat > "$fl_dir/units.json" <<'JSON'
-{"units":[
- {"id":"pr-1","pr":1,"stage":"ready-to-merge","lane":"pr","lane_policy":"old"},
- {"id":"pr-2","pr":2,"stage":"ready-to-merge","lane":"pr","lane_policy":"cur"},
- {"id":"pr-3","pr":3,"stage":"ready-to-merge","lane":"pr"},
- {"id":"pr-4","pr":4,"stage":"ready-to-merge"},
- {"id":"pr-5","pr":5,"stage":"reviewing","lane":"pr","lane_policy":"old"}
-]}
-JSON
-got="$(
-  UNITS="$fl_dir/units.json"
-  jqf() { command jq "$@" 2>/dev/null; }
-  eval "$(command sed -n '/^lane_policy_blob() {/p; /^fast_land_candidates() {/,/^}/p' "$scheduler")"
-  lane_policy_blob() { echo cur; }
-  fast_land_candidates | command jq -r .id | paste -sd' '
-)"
-[[ "$got" == "pr-1 pr-3 pr-4" ]] || { echo "fast-land candidates wrong: $got" >&2; exit 1; }
-rm -rf "$fl_dir"
-}
-sched_run_case fast_land
 
 sched_case_footprint_main_paths() (
 # Dead predictions release waiters, while tracked paths keep their mutex.
@@ -4849,8 +4823,8 @@ sched_case_hold_handoff_resume() {
   command jq -n '{number:777,title:"direct recovered work",body:"finish",labels:[{name:"ready-for-agent"},{name:"pipeline-system"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=1 | .implement_cap=0 | .issue_intake.enabled=true | .issue_intake.labels=["pipeline-system"]' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   tick
-  command jq -e --arg branch "agent/auto-issue-777-recovered-${rescue_sha:0:12}" '.units[0].lane=="direct-main" and .units[0].branch==$branch' "$TF/supervisor/autopi/units.json" >/dev/null \
-    || { echo 'not ok - direct-main intake did not select a fresh rescue branch' >&2; exit 1; }
+  command jq -e --arg branch "agent/issue-777-recovered-${rescue_sha:0:12}" '.units[0].lane=="pr" and .units[0].branch==$branch' "$TF/supervisor/autopi/units.json" >/dev/null \
+    || { echo 'not ok - PR intake did not select a fresh rescue branch' >&2; exit 1; }
 }
 sched_run_case hold_handoff_resume
 
@@ -4865,7 +4839,7 @@ sched_case_hold_handoff_retired_unit() {
   printf '%s\n' '{"units":[]}' > "$TF/supervisor/autopi/units.json"
   printf '%s\n' '{"units":[{"id":"retired","issue":779,"title":"resume retired work","task":"prior work","lane":"direct-main","branch":"agent/auto-issue-779","history":[],"stage":"closed"}]}' > "$TF/supervisor/autopi/units-archive.json"
   tick
-  command jq -e '(.units|length)==1 and .units[0].id=="retired" and .units[0].stage=="implement-pending" and .units[0].lane=="direct-main" and .units[0].hold_handoff_episode=="hold-779"' \
+  command jq -e '(.units|length)==1 and .units[0].id=="retired" and .units[0].stage=="implement-pending" and .units[0].lane=="pr" and .units[0].hold_handoff_episode=="hold-779"' \
     "$TF/supervisor/autopi/units.json" >/dev/null || { echo 'not ok - a handoff to a retired unit lost its lane or never resumed it' >&2; exit 1; }
 }
 sched_run_case hold_handoff_retired_unit
@@ -5049,8 +5023,7 @@ sched_case_hold_handoff_new_pr_contract() {
     printf '%s\n' "$sha" > "$TF/pr-head-779"
     command git -C "$TF/repo" checkout -q main
     previous_pr=778; previous_lane=direct-main; expected_lane=pr
-    [[ "$mode" != nonproduct ]] || { previous_lane=pr; expected_lane=direct-main; }
-    [[ "$mode" != closed ]] || expected_lane=direct-main
+    [[ "$mode" != nonproduct ]] || previous_lane=pr
     [[ "$mode" != absent ]] || { previous_pr=null; previous_lane=pr; expected_lane=pr; }
     [[ "$mode" != same ]] || { previous_pr=779; previous_lane=pr; expected_lane=pr; }
     [[ "$mode" != same-changed ]] || { previous_pr=779; previous_lane=direct-main; expected_lane=pr; }
@@ -5124,7 +5097,7 @@ sched_case_hold_handoff_auto_registered_pr() {
   ! grep -q 'dispatch mode=.*unit=pr-779' "$TF/supervisor/autopi/scheduler.log" || { echo 'not ok - unclassified handoff was dispatched' >&2; exit 1; }
   rm "$TF/pr-files-fail"
   tick
-  command jq -e '.units | length==1 and .[0].issue==779 and .[0].stage=="repair-pending" and .[0].lane=="direct-main" and .[0].hold_handoff_episode=="hold-779"' "$TF/supervisor/autopi/units.json" >/dev/null \
+      command jq -e '.units | length==1 and .[0].issue==779 and .[0].stage=="repair-pending" and .[0].lane=="pr" and .[0].hold_handoff_episode=="hold-779"' "$TF/supervisor/autopi/units.json" >/dev/null \
     || { echo 'not ok - automatically registered PR did not resume on its classified lane' >&2; exit 1; }
 }
 sched_run_case hold_handoff_auto_registered_pr
@@ -7071,7 +7044,7 @@ sched_case_retire_landed_lock_yield() (
       reconcile_size_recuts self_check_harvest precheck_harvest recover_orphans recover_orphan_landing \
       live_event_watch retire_terminal_units stuck_worker_disposition supersede_resolved_main_red_units \
       mark_supervisor_owned_units release_session_pr_units dispatch_supervisor_arbiters dispatch_prompt_evals \
-      fast_land_lane register_new_prs reconcile_orphan_prs aged_pr_lifecycle run_release_train stage_slo_watch \
+      migrate_legacy_delivery_lanes register_new_prs reconcile_orphan_prs aged_pr_lifecycle run_release_train stage_slo_watch \
       footprint_hog_alert flush_focus_alert publish_pr_run_snapshot launch_views cleanup_tick tick_prs_prime; do
     eval "$stub() { :; }"
   done

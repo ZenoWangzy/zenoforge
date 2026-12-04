@@ -51,8 +51,13 @@ source "$script_dir/scheduler.d/harvest-workers.sh"
 
 fail() { printf 'worker-tasksmax.test.sh: %s\n' "$*" >&2; exit 1; }
 for launch_file in dispatch.sh evals-arbiter.sh supervisor-arbiter.sh land-lane.sh; do
-  grep -Fq 'worker_scope_launch' "$script_dir/scheduler.d/$launch_file" \
-    || fail "$launch_file bypasses the bounded worker launcher"
+  if [[ "$launch_file" == land-lane.sh ]]; then
+    ! grep -Fq 'worker_scope_launch' "$script_dir/scheduler.d/$launch_file" \
+      || fail 'retired land lane still launches direct-main workers'
+  else
+    grep -Fq 'worker_scope_launch' "$script_dir/scheduler.d/$launch_file" \
+      || fail "$launch_file bypasses the bounded worker launcher"
+  fi
 done
 grep -Fq 'source "$HERE/scheduler.d/worker-scope.sh"' "$script_dir/scheduler.sh" \
   || fail 'scheduler.sh does not load the bounded worker launcher'
