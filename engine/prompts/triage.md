@@ -423,7 +423,11 @@ Triage runs Matt Pocock's `ask-matt` router, then its `triage` skill. The line
    scope — named by symbol/type/contract throughout. Acceptance criteria must
    be things the reporter can check themselves once the change is deployed —
    concrete commands, URLs, or UI steps, written in the reporter's language,
-   not "works correctly". Add the exact line
+   not "works correctly". Under `## Acceptance criteria` in `brief_md`, put
+   an indented `Judge: <command>` line directly below every criterion a
+   command can check. Use a command that checks that criterion. Keep a
+   criterion with no command check as a checklist row without `Judge`; do not
+   refuse the issue for it. Add the exact line
    `**User outcome:** <sentence>`: one plain-language sentence, in the
    language of the issue, saying who can now do what, where, or
    `**User outcome:** None` for work with no user-visible effect. Never reuse

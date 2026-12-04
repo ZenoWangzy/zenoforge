@@ -6,6 +6,11 @@ engine_dir="$MAC_AUTOPILOT_ENV_ROOT/engine/mac-autopilot"
 source "$engine_dir/scheduler.d/supply-cut.sh"
 
 fail() { echo "supply-cut.test.sh: $*" >&2; exit 1; }
+source_prompt="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/supply-cut.prompt.md"
+grep -Fq 'For every proposal criterion a command can check, put an indented `Judge: <command>` line directly below it' "$source_prompt" \
+  || fail 'ticket proposal output must add Judge below each checkable criterion'
+grep -Fq 'Keep a criterion with no command check as a checklist row without `Judge`; do not refuse the proposal for it' "$source_prompt" \
+  || fail 'ticket proposal output must keep criteria that have no command check'
 fixture="$test_env_root/supply-cut"
 runtime="$fixture/runtime"
 repo="$fixture/repo"

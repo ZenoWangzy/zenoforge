@@ -831,7 +831,7 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
     if (!candidates && path.startsWith('lessons/')) candidates = [packPath('engine/land-direct-main.test.sh')];
     if (!candidates && path.startsWith(PACK_PREFIX) && /\.(?:sh|[cm]?js|ts|py)$/.test(path)) {
       candidates = [path.replace(/\.(?:sh|[cm]?js|ts|py)$/, path.endsWith('.sh') || path.endsWith('.py') ? '.test.sh' : '.test.mjs')];
-    } else if (!candidates && path.startsWith(`${PACK_PREFIX}prompts/`)) {
+    } else if (path.startsWith(`${PACK_PREFIX}prompts/`)) {
       const prompt = path.slice(`${PACK_PREFIX}prompts/`.length);
       const promptOwner = new Map([
         ['triage.md', 'run-triage'], ['byte-budgets.tsv', 'run-triage-batch'],
@@ -844,8 +844,10 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
         ['retro.schema.json', 'retro/retro'],
       ]).get(prompt);
       // Every .md prompt also runs run-triage-batch.test.sh: it holds the prompt byte budgets (#1281 went past one; main red).
-      candidates = [...(Array.isArray(promptOwner) ? promptOwner : promptOwner ? [promptOwner] : []), ...(prompt.endsWith('.md') ? ['run-triage-batch'] : [])]
+      // A RELATED_TESTS fragment row for the same prompt adds to these owners; it never replaces them.
+      const owned = [...(Array.isArray(promptOwner) ? promptOwner : promptOwner ? [promptOwner] : []), ...(prompt.endsWith('.md') ? ['run-triage-batch'] : [])]
         .map((owner) => `${PACK_PREFIX}${owner}.test.sh`);
+      candidates = [...(candidates ?? []), ...owned];
       if (!candidates.length) candidates = undefined;
     }
     if (!candidates && path === 'scripts/code-intelligence-preflight.mjs') candidates = ['scripts/code-intelligence-preflight.test.mjs'];
