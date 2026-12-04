@@ -10,6 +10,7 @@ import glob
 import gzip
 import json
 import os
+import repo_state
 import re
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
@@ -199,7 +200,7 @@ def closed_units_open_issues(runtime, agent_home, units):
         if not n.isdigit():
             continue
         own = [u for u in units if u.get("issue") == int(n) or u.get("branch") == f"agent/issue-{n}"]
-        state = _read_dict(os.path.join(agent_home, "state", f"{n}.json"))
+        state = _read_dict(os.path.join(repo_state.state_dir(agent_home), f"{n}.json"))
         if state.get("state", "ready-for-agent") != "ready-for-agent":  # the census is older than a merge: awaiting-release is not hidden
             continue
         episode = (state.get("scheduler_handoff") or {}).get("episode")

@@ -402,9 +402,9 @@ assert_contains "state_requeue removes concluded state label" \
 rm -rf "$STATE_REQUEUE_HOME"
 
 HOLD_EXPIRY_HOME="$(mktemp -d)"
-mkdir -p "$HOLD_EXPIRY_HOME/state"
+mkdir -p "$(test_state_dir_for "$HOLD_EXPIRY_HOME" "$ZF_REPO")"
 printf '%s\n' '{"attempts":4,"state":"on-hold","pipeline_system":{"enabled":true,"resume_artifact_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","resume_artifact_attempt":4},"hold":{"holder":"supervisor","release_condition":"review complete","expires_at":"2000-01-01T00:00:00Z","stage_before":"ready-for-agent","kind":"conclusion"}}' \
-  > "$HOLD_EXPIRY_HOME/state/509988.json"
+  > "$(test_state_dir_for "$HOLD_EXPIRY_HOME" "$ZF_REPO")/509988.json"
 HOLD_EXPIRY_STATE="$(AGENT_HOME="$HOLD_EXPIRY_HOME" REPO=test/repo bash -c '
   set -euo pipefail
   source "$1/lib.sh"

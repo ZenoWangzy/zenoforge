@@ -22,13 +22,11 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/config.sh" || { return 1 2>/dev/null |
 zf_factory_apply_runtime_scope || return $?
 REPO="${ZF_REPO:-$(git -C "$ZF_REPO_DIR" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' || true)}"
 export ZF_REPO="$REPO"
-if [[ -n "$REPO" && "${REPO,,}" != "zenowangzy/zenoforge" ]]; then
-  _zf_state_repo="${REPO,,}"
-  [[ "$_zf_state_repo" =~ ^[a-z0-9_.-]+/[a-z0-9_.-]+$ ]] || { echo "lib.sh: invalid repository identity for state isolation: $REPO" >&2; return 1; }
-  _zf_state_repo="${_zf_state_repo/\//__}"
-  STATE_DIR="$STATE_DIR/$_zf_state_repo"
-  unset _zf_state_repo
-fi
+source "$_AGENT_LIB_DIR/lib.d/repo-state-scope.sh"
+STATE_DIR="$(zf_repo_state_dir "$STATE_DIR" "$REPO")" \
+  || { echo "lib.sh: invalid repository identity for state isolation: $REPO" >&2; return 1; }
+ZF_STATE_REPO_SCOPE="${REPO,,}"
+export ZF_STATE_REPO_SCOPE STATE_DIR
 coord_source_if_enabled
 [[ "$ZF_FACTORY_CONFIGURED" != 1 ]] || COORD_DIR="$ZF_FACTORY_HOST_STATE_ROOT/coord/claims"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/write-guard.sh"

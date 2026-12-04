@@ -2,6 +2,7 @@
 import json, os, sys, time
 from datetime import datetime, timezone
 import founder_reqs
+import repo_state
 
 
 def epoch(value):
@@ -28,7 +29,7 @@ def ready_since(row, state_dir):
 def main():
     rows = json.load(sys.stdin)
     prefix = founder_reqs.configured_anomaly_prefix()
-    state_dir = os.path.join(os.environ.get("AGENT_HOME", os.path.expanduser("~/.zenoforge")), "state")
+    state_dir = os.environ.get("STATE_DIR") or repo_state.state_dir(os.environ.get("AGENT_HOME", os.path.expanduser("~/.zenoforge")))
     hours = os.environ.get("INTAKE_AGING_HOURS", "")
     hours = int(hours) if hours.isdigit() else 75
     now = int(time.time())

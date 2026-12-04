@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
+export ZF_REPO=example-maintainer/example-repo
 # Output contract (#4480): a green run prints one summary line; a failing run
 # prints the failing check's message, or the ERR trap's "not ok - ... line N"
 # naming the failing command. Run one case with SCHED_TEST_CASE=<case> (names:
@@ -808,7 +809,7 @@ tick_gh() {
             return 1
           else
             fixture_branch="$(command jq -r --argjson n "$3" '[.units[] | select(.pr==$n) | .branch // empty][0] // empty' "$TF/supervisor/autopi/units.json")"
-            [[ -n "$fixture_branch" || ! -f "$TF/agent-home/state/$3.json" ]] || fixture_branch="$(command jq -r '.scheduler_handoff.open_branch // empty' "$TF/agent-home/state/$3.json")"
+            [[ -n "$fixture_branch" || ! -f "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/$3.json" ]] || fixture_branch="$(command jq -r '.scheduler_handoff.open_branch // empty' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/$3.json")"
             command jq -cn --argjson n "$3" --arg branch "${fixture_branch:-agent/issue-$3}" '{number:$n,headRefName:$branch,title:"fixture",body:"",state:"OPEN",labels:[]}'
           fi ;;
         *files*) printf 'packages/fixture/src/index.ts\n' ;;
@@ -1442,7 +1443,7 @@ command jq -n --arg hot "$hotfix_sha" --arg normal "$normal_sha" --arg review "$
     {databaseId:903,status:"queued",event:"pull_request",headBranch:"agent/issue-902",headSha:$review,workflowName:"CI"}
   ]' > "$TF/ci-admission-runs.json"
 command jq -n '{"901":[{"status":"in_progress","runner_id":1}]}' > "$TF/ci-admission-jobs.json"
-GH_KEY_CACHE_DIR="$TF/agent-home/state/gh-key-cache" \
+GH_KEY_CACHE_DIR="$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/gh-key-cache" \
   GH_KEY_CACHE_REPO=example-maintainer/example-repo \
   gh_key_cache_invalidate 'runners:example-maintainer/example-repo'
 tick
@@ -2504,9 +2505,9 @@ JSON
     printf 'implementation delivered\n' > "$TF/supervisor/implement-$n.md"
   done
   touch "$TF/real-clone-git"
-  mkdir -p "$AGENT_HOME/state"
-  printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/909.json"
-  printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/912.json"
+  mkdir -p "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+  printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/909.json"
+  printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/912.json"
   command jq -n '{units:[909,912] | map({id:("issue-"+tostring),issue:.,lane:"pr",branch:("agent/issue-"+tostring),stage:"implement",task:"implement",history:[]})}' \
     > "$TF/supervisor/autopi/units.json"
   command jq -n --arg clones "$TF/clones" '{workers:[909,912] | map({pid:(9000000+.),unit:("issue-"+tostring),type:"implement",log:"missing.log",report:("implement-"+tostring+".md"),workdir:($clones+"/wt-issue-"+tostring)})}' \
@@ -2520,28 +2521,28 @@ JSON
       exit 1
     }
   command jq -e '.state == "needs-recut" and .size_admission.lines == 801 and .size_admission.limit == 800 and (.size_admission.head | length == 40)' \
-    "$AGENT_HOME/state/909.json" >/dev/null || { echo 'not ok - scheduler.test.sh: measured size evidence was not recorded' >&2; exit 1; }
+    "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/909.json" >/dev/null || { echo 'not ok - scheduler.test.sh: measured size evidence was not recorded' >&2; exit 1; }
   grep -Eq '^issue edit 909 .*--add-label needs-recut' "$TF/actions" || { echo 'not ok - scheduler.test.sh: no recut label action through gh-shim' >&2; exit 1; }
   ! grep -Fq 'gh pr create' "$TF/calls" || { echo 'not ok - scheduler.test.sh: an oversized implementation opened a PR' >&2; exit 1; }
-  command jq '. + {recut_children:[991]}' "$AGENT_HOME/state/909.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$AGENT_HOME/state/909.json"
+  command jq '. + {recut_children:[991]}' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/909.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/909.json"
   tick
   [[ "$(command jq -r '.units[] | select(.id=="issue-909") | .stage' "$TF/supervisor/autopi/units.json")" == blocked-external ]] \
     || { echo 'not ok - scheduler.test.sh: incomplete recut retired the unit early' >&2; exit 1; }
   # State can temporarily say tracker before the label write fails and rolls
   # back. A tick must defer while the transition's per-issue lock is held.
   local state_lock
-  exec {state_lock}>"$AGENT_HOME/state/909.json.lock"
+  exec {state_lock}>"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/909.json.lock"
   flock -x "$state_lock"
-  command jq '.state="tracker"' "$AGENT_HOME/state/909.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$AGENT_HOME/state/909.json"
+  command jq '.state="tracker"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/909.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/909.json"
   tick
   [[ "$(command jq -r '.units[] | select(.id=="issue-909") | .stage' "$TF/supervisor/autopi/units.json")" == blocked-external ]] \
     || { echo 'not ok - scheduler.test.sh: observed an uncommitted issue transition' >&2; exit 1; }
-  command jq '.state="needs-recut"' "$AGENT_HOME/state/909.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$AGENT_HOME/state/909.json"
+  command jq '.state="needs-recut"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/909.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/909.json"
   flock -u "$state_lock"; exec {state_lock}>&-
   tick
   [[ "$(command jq -r '.units[] | select(.id=="issue-909") | .stage' "$TF/supervisor/autopi/units.json")" == blocked-external ]] \
     || { echo 'not ok - scheduler.test.sh: rolled-back transition retired the unit' >&2; exit 1; }
-  command jq '.state="tracker"' "$AGENT_HOME/state/909.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$AGENT_HOME/state/909.json"
+  command jq '.state="tracker"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/909.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/909.json"
   tick
   [[ "$(command jq -r '.units[] | select(.id=="issue-909") | .stage' "$TF/supervisor/autopi/units.json")" == closed ]] \
     || { echo 'not ok - scheduler.test.sh: completed child issue recut did not retire the parent unit' >&2; exit 1; }
@@ -2550,17 +2551,17 @@ JSON
   command git clone -q "$remote" "$TF/clones/wt-issue-910"
   command jq --arg head "$prior_head" '.units += [{id:"issue-910",issue:910,lane:"pr",branch:"agent/issue-909",task:"implement",stage:"blocked-external",size_recut_pending:true,history:[{stage:"size-recut",result:("head="+$head)}]},{id:"issue-911",issue:911,stage:"blocked-external",size_recut_pending:true,history:[]},{id:"issue-913",issue:913,stage:"blocked-external",size_recut_pending:true,history:[]},{id:"issue-914",issue:914,stage:"blocked-external",size_recut_pending:true,history:[]},{id:"issue-915",issue:915,stage:"blocked-external",size_recut_pending:true,history:[]},{id:"issue-916",issue:916,stage:"blocked-external",size_recut_pending:true,history:[]},{id:"issue-917",issue:917,stage:"blocked-external",size_recut_pending:true,history:[]},{id:"issue-918",issue:918,stage:"blocked-external",size_recut_pending:true,history:[]},{id:"issue-920",issue:920,stage:"blocked-external",size_recut_pending:true,history:[]},{id:"issue-921",issue:921,stage:"blocked-external",size_recut_pending:true,history:[]},{id:"issue-922",issue:922,stage:"blocked-external",size_recut_pending:true,history:[]}]' \
     "$TF/supervisor/autopi/units.json" > "$TF/units.tmp"; mv "$TF/units.tmp" "$TF/supervisor/autopi/units.json"
-  printf '%s\n' '{"state":"needs-recut","recut_refused_at":"now"}' > "$AGENT_HOME/state/910.json"
-  printf '%s\n' '{"state":"on-hold","hold":{"kind":"production-access"},"recut_refused_at":"now"}' > "$AGENT_HOME/state/911.json"
-  printf '%s\n' '{"state":"needs-advisor"}' > "$AGENT_HOME/state/913.json"
-  printf '%s\n' '{"state":"needs-recut"}' > "$AGENT_HOME/state/914.json"
-  printf '%s\n' '{"state":"tracker","tracker_parent":true}' > "$AGENT_HOME/state/915.json"
-  printf '%s\n' '{"state":"released","recut_children":[996]}' > "$AGENT_HOME/state/916.json"
-  printf '%s\n' '{"state":"needs-recut","recut_children":[997]}' > "$AGENT_HOME/state/917.json"
-  printf '%s\n' '{"state":"needs-recut","recut_refused_at":"now","recut_refused_reason":"cannot split"}' > "$AGENT_HOME/state/918.json"
-  printf '%s\n' '{"state":"concluded","run":{"outcome":"duplicate"},"closed_by_pipeline":true}' > "$AGENT_HOME/state/920.json"
-  printf '%s\n' '{"state":"needs-info","recut_refused_at":"now"}' > "$AGENT_HOME/state/921.json"
-  printf '%s\n' '{"state":"on-hold","hold":{"kind":"production-access"},"recut_refused_at":"now"}' > "$AGENT_HOME/state/922.json"
+  printf '%s\n' '{"state":"needs-recut","recut_refused_at":"now"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910.json"
+  printf '%s\n' '{"state":"on-hold","hold":{"kind":"production-access"},"recut_refused_at":"now"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/911.json"
+  printf '%s\n' '{"state":"needs-advisor"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/913.json"
+  printf '%s\n' '{"state":"needs-recut"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/914.json"
+  printf '%s\n' '{"state":"tracker","tracker_parent":true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/915.json"
+  printf '%s\n' '{"state":"released","recut_children":[996]}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/916.json"
+  printf '%s\n' '{"state":"needs-recut","recut_children":[997]}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/917.json"
+  printf '%s\n' '{"state":"needs-recut","recut_refused_at":"now","recut_refused_reason":"cannot split"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/918.json"
+  printf '%s\n' '{"state":"concluded","run":{"outcome":"duplicate"},"closed_by_pipeline":true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/920.json"
+  printf '%s\n' '{"state":"needs-info","recut_refused_at":"now"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/921.json"
+  printf '%s\n' '{"state":"on-hold","hold":{"kind":"production-access"},"recut_refused_at":"now"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/922.json"
   touch "$TF/recut-inactive-917" "$TF/recut-inactive-918"
   tick
   command jq -e '([.units[] | select(.id=="issue-910")][0].stage == "blocked-external") and ([.units[] | select(.id=="issue-911")][0].stage == "parked") and ([.units[] | select(.id=="issue-914")][0].stage == "blocked-external")' \
@@ -2575,11 +2576,11 @@ JSON
     || { echo 'not ok - scheduler.test.sh: duplicate or needs-info advisor outcome was mishandled' >&2; exit 1; }
   command jq -e '[.units[] | select(.id=="issue-917" or .id=="issue-918")] | all(.stage == "parked" and .size_recut_pending == true and (.note | contains("reconciliation")))' "$TF/supervisor/autopi/units.json" >/dev/null \
     || { echo 'not ok - scheduler.test.sh: stranded recut markers were not safely parked' >&2; exit 1; }
-  command jq -e '.recut_children == [997] and .state == "needs-recut"' "$AGENT_HOME/state/917.json" >/dev/null \
+  command jq -e '.recut_children == [997] and .state == "needs-recut"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/917.json" >/dev/null \
     || { echo 'not ok - scheduler.test.sh: stranded child marker changed while parked' >&2; exit 1; }
   [[ "$(command jq -r '.units[] | select(.id=="issue-922") | .stage' "$TF/supervisor/autopi/units.json")" == parked ]] \
     || { echo 'not ok - scheduler.test.sh: refused recut did not remain on hold' >&2; exit 1; }
-  printf '%s\n' '{"state":"needs-recut","hold":null,"recut_refused_at":"now"}' > "$AGENT_HOME/state/922.json"
+  printf '%s\n' '{"state":"needs-recut","hold":null,"recut_refused_at":"now"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/922.json"
   touch "$TF/recut-inactive-922"
   tick
   command jq -e '[.units[] | select(.id=="issue-917" or .id=="issue-918")] | all(.stage == "parked" and .size_recut_pending == true)' "$TF/supervisor/autopi/units.json" >/dev/null \
@@ -2594,21 +2595,21 @@ JSON
   [[ "$(grep -c 'size-recut issue=#922 action=parked' "$TF/supervisor/autopi/alerts/events.md")" == 1 ]] \
     || { echo 'not ok - scheduler.test.sh: expired hold emitted duplicate reconciliation events' >&2; exit 1; }
   ! grep -Fq 'gh pr create' "$TF/calls" || { echo 'not ok - scheduler.test.sh: unreconciled parent opened a PR' >&2; exit 1; }
-  printf '%s\n' '{"state":"tracker","recut_children":[997]}' > "$AGENT_HOME/state/917.json"
-  printf '%s\n' '{"state":"ready-for-agent","guarded":true,"recut_refused_at":"now"}' > "$AGENT_HOME/state/918.json"
-  printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"now"}' > "$AGENT_HOME/state/921.json"
-  printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"now"}' > "$AGENT_HOME/state/922.json"
+  printf '%s\n' '{"state":"tracker","recut_children":[997]}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/917.json"
+  printf '%s\n' '{"state":"ready-for-agent","guarded":true,"recut_refused_at":"now"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/918.json"
+  printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"now"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/921.json"
+  printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"now"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/922.json"
   tick
   command jq -e '([.units[] | select(.id=="issue-917")][0].stage == "closed") and ([.units[] | select(.id=="issue-918")][0].stage == "implement-pending") and ([.units[] | select(.id=="issue-921")][0].stage == "implement-pending") and ([.units[] | select(.id=="issue-922")][0].stage == "implement-pending")' "$TF/supervisor/autopi/units.json" >/dev/null \
     || { echo 'not ok - scheduler.test.sh: reconciled recut did not resume safely' >&2; exit 1; }
-  printf '%s\n' '{"state":"ready-for-agent","hold":null,"hold_released_at":"now","recut_refused_at":"now"}' > "$AGENT_HOME/state/911.json"
-  printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/913.json"
+  printf '%s\n' '{"state":"ready-for-agent","hold":null,"hold_released_at":"now","recut_refused_at":"now"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/911.json"
+  printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/913.json"
   tick
   [[ "$(command jq -r '.units[] | select(.id=="issue-911") | .stage' "$TF/supervisor/autopi/units.json")" == implement-pending ]] \
     || { echo 'not ok - scheduler.test.sh: released hold did not resume the parked recut' >&2; exit 1; }
   command jq -e '[.units[] | select(.id=="issue-913")][0] | .stage == "closed" and .size_recut_pending == null and ([.history[] | select(.stage=="size-recut-advisor-handoff")] | length) == 1' \
     "$TF/supervisor/autopi/units.json" >/dev/null || { echo 'not ok - scheduler.test.sh: advisor requeue reopened the terminal size-recut unit' >&2; exit 1; }
-  printf '%s\n' '{"state":"ready-for-agent","guarded":true,"recut_refused_at":"now"}' > "$AGENT_HOME/state/910.json"
+  printf '%s\n' '{"state":"ready-for-agent","guarded":true,"recut_refused_at":"now"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910.json"
   tick
   [[ "$(command jq -r '.units[] | select(.id=="issue-910") | .stage' "$TF/supervisor/autopi/units.json")" == implement-pending ]] \
     || { echo 'not ok - scheduler.test.sh: guarded refusal did not restore the original unit' >&2; exit 1; }
@@ -2721,8 +2722,8 @@ sched_case_oversized_repair_pre_dispatch_recut() {
   command git -C "$source" push -q origin agent/issue-930
   command git clone -q "$remote" "$clone"
   touch "$TF/real-clone-git" "$TF/size-recut-mode" "$TF/allow-dispatch"
-  mkdir -p "$TF/agent-home/state"
-  printf '%s\n' '{"state":"ready-for-agent"}' > "$TF/agent-home/state/930.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/930.json"
   seed_roadmap_tree 930
   printf 'VERDICT: REQUEST-CHANGES\nexisting review failure\n' > "$TF/supervisor/review-930.md"
   command jq -n '{units:[{id:"issue-930",issue:930,pr:930,lane:"pr",branch:"agent/issue-930",title:"oversized repair",stage:"repair-pending",review_report:"review-930.md",repair_hint:"review failure",footprint:["packages/example"],history:[]}]}' \
@@ -2742,7 +2743,7 @@ sched_case_oversized_repair_pre_dispatch_recut() {
   grep -Eq 'repos/\{owner\}/\{repo\}/pulls/930/files' "$TF/calls" \
     || { echo 'not ok - scheduler.test.sh: footprint did not come from the PR file list' >&2; exit 1; }
   command jq -e '.state=="needs-recut" and .size_admission.lines==802 and .size_admission.limit==800' \
-    "$TF/agent-home/state/930.json" >/dev/null || { echo 'not ok - scheduler.test.sh: repair preflight size evidence was not recorded' >&2; exit 1; }
+    "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/930.json" >/dev/null || { echo 'not ok - scheduler.test.sh: repair preflight size evidence was not recorded' >&2; exit 1; }
   command jq -e '.workers | length==0' "$TF/supervisor/autopi/workers.json" >/dev/null \
     || { echo 'not ok - scheduler.test.sh: oversized repair occupied a worker' >&2; exit 1; }
   grep -Eq '^issue edit 930 .*--add-label needs-recut' "$TF/actions" \
@@ -3038,7 +3039,7 @@ command grep -Fq 'gh api repos/example-maintainer/example-repo/pulls/77' "$TF/ca
   || { cat "$TF/calls" >&2; echo 'scheduler.test.sh: merged PR release evidence did not use the REST endpoint' >&2; exit 1; }
 command jq -e '.state=="awaiting-release" and .run.outcome=="merged"
   and .run.evidence.pr_number=="77" and .deploy_state=="pending"' \
-  "$TF/agent-home/state/4470.json" >/dev/null
+  "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/4470.json" >/dev/null
 command grep -q 'issue edit 4470 .*--add-label awaiting-release' "$TF/actions"
 command grep -q 'issue comment 4470 ' "$TF/actions"
 command grep -q 'entered awaiting-release at merge of PR#77' "$TF/supervisor/autopi/scheduler.log"
@@ -3059,9 +3060,9 @@ tracker_child_sha="$(command git -C "$TF/repo" rev-parse HEAD)"
 command git -C "$TF/repo" push -q origin "$tracker_child_sha:refs/pull/79/head"
 printf '%s\n' "$tracker_child_sha" > "$TF/pr-head-79"
 command git -C "$TF/repo" checkout -q main
-mkdir -p "$TF/issues" "$TF/agent-home/state"
+mkdir -p "$TF/issues" "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
 command jq -n '{state:"tracker",tracker_parent:true,recut_children:[4472],run:{outcome:"not-completed",evidence:{}}}' \
-  > "$TF/agent-home/state/4471.json"
+  > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/4471.json"
 command jq -n '{number:4472,state:"OPEN",title:"tracker child",body:"",labels:[]}' > "$TF/issues/4472.json"
 command jq -n --arg sha "$tracker_child_sha" \
   '{units:[{id:"pr-79",pr:79,issue:4471,lane:"pr",branch:"agent/issue-4471",stage:"ready-to-merge",approved_sha:$sha,ready_since:1,history:[]}]}' \
@@ -3069,7 +3070,7 @@ command jq -n --arg sha "$tracker_child_sha" \
 tick
 command grep -q '^merge 79' "$TF/actions"
 command jq -e '.state=="tracker" and .tracker_parent==true
-  and .run.evidence.pr_number=="79" and .deploy_state==null' "$TF/agent-home/state/4471.json" >/dev/null
+  and .run.evidence.pr_number=="79" and .deploy_state==null' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/4471.json" >/dev/null
 if command grep -q 'entered awaiting-release at merge of PR#79' "$TF/supervisor/autopi/scheduler.log"; then
   echo 'scheduler.test.sh: open-child tracker was falsely logged as entering awaiting-release' >&2
   exit 1
@@ -3124,7 +3125,7 @@ if command grep -Eq '^issue (edit|comment) ' "$TF/actions"; then
   echo 'scheduler.test.sh: unlinked PR produced an issue write' >&2
   exit 1
 fi
-[[ ! -e "$TF/agent-home/state/78.json" ]]
+[[ ! -e "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/78.json" ]]
 if [[ -e "$TF/supervisor/autopi/alerts/merge.md" ]] \
   && command grep -q 'awaiting-release write failed' "$TF/supervisor/autopi/alerts/merge.md"; then
   echo 'unexpected merge alert for an unlinked unit' >&2
@@ -3185,7 +3186,7 @@ tick
 command grep -q '^merge 77' "$TF/actions"
 command jq -e '.state=="awaiting-release" and .run.outcome=="merged"
   and .run.evidence.pr_number=="77" and .deploy_state=="pending"' \
-  "$TF/agent-home/state/4470.json" >/dev/null
+  "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/4470.json" >/dev/null
 command grep -q 'entered awaiting-release at merge of PR#77' "$TF/supervisor/autopi/scheduler.log"
 }
 sched_run_case merge_release_missing_sha
@@ -3313,15 +3314,15 @@ touch "$TF/allow-dispatch"
 budget_sample_epoch="$(date +%s)"
 budget_sample_reset=$((budget_sample_epoch + 3600))
 budget_sampled_at="$(date -u +%FT%TZ)"
-mkdir -p "$TF/agent-home/state" "$TF/issues"
+mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")" "$TF/issues"
 command jq -n '{number:8801,state:"OPEN",labels:[]}' > "$TF/issues/8801.json"
 budget_sample_minute="$((budget_sample_epoch / 60))"
-mkdir -p "$TF/agent-home/state/gh-budget-minute-$budget_sample_minute" \
-  "$TF/agent-home/state/gh-budget-minute-$((budget_sample_minute + 1))"
+mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/gh-budget-minute-$budget_sample_minute" \
+  "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/gh-budget-minute-$((budget_sample_minute + 1))"
 command jq -cn --arg sampled_at "$budget_sampled_at" --argjson sampled_epoch "$budget_sample_epoch" \
   --argjson reset "$budget_sample_reset" \
   '{sampled_at:$sampled_at,sampled_epoch:$sampled_epoch,resources:{graphql:{used:100,remaining:4900,reset:$reset},core:{used:0,remaining:5000,reset:$reset}}}' \
-  > "$TF/agent-home/state/gh-budget.latest.json"
+  > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/gh-budget.latest.json"
 calls_before="$(wc -l < "$TF/calls")"
 SCHED_TEST_TRACE_REFILL=1 ZF_AGENT_TEST_MODE=0 TF_REAL_PS=1 tick --refill
 command jq -e '.units | length==5
@@ -4060,10 +4061,10 @@ JSON
   git -C "$selection_root" commit -q -m 'footprint selection fixture'
   git -C "$selection_root" update-ref refs/remotes/origin/main HEAD
   ROOT="$selection_root"
-  mkdir -p "$AGENT_HOME/state"
-  echo '{"expected_paths":["packages/example/hooks/__init__.py"],"expected_packages":["packages/example"]}' > "$AGENT_HOME/state/4190.json"
+  mkdir -p "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+  echo '{"expected_paths":["packages/example/hooks/__init__.py"],"expected_packages":["packages/example"]}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/4190.json"
   [[ "$(scheduler_footprint '{"issue":4190}')" == '["packages/example/hooks/__init__.py"]' ]]
-  echo '{"expected_packages":["packages/example/hooks/__init__.py"]}' > "$AGENT_HOME/state/4190.json"
+  echo '{"expected_packages":["packages/example/hooks/__init__.py"]}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/4190.json"
   [[ "$(scheduler_footprint '{"issue":4190}')" == '["packages/example"]' ]]
   rm -rf -- "$selection_root"
 )
@@ -4217,7 +4218,7 @@ sched_run_case footprint_hog_alert
 
 sched_case_intake_owned_pending() {
   new_tick_fixture intake-owned-pending
-  mkdir -p "$TF/agent-home/state"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
   command jq '.max_workers=1 | .implement_cap=0 | .supervisor_arbiter.enabled=false | .issue_intake={enabled:true,max_upstream:2,max_ready:30,labels:["pipeline-system"],product_labels:["ready-for-agent"]}' \
     "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
   mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
@@ -4232,7 +4233,7 @@ sched_run_case intake_owned_pending
 
 sched_case_intake_size_refused_pending() {
   new_tick_fixture intake-size-refused-pending
-  mkdir -p "$TF/agent-home/state"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
   command jq '.max_workers=1 | .implement_cap=0 | .supervisor_arbiter.enabled=false | .issue_intake={enabled:true,max_upstream:2,max_ready:30,labels:["pipeline-system"],product_labels:["ready-for-agent"]}' \
     "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
   mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
@@ -4250,7 +4251,7 @@ sched_case_intake_ready_buffer() {
 # A full worker pool still keeps one MAX-sized ready buffer. Without ready_buffer,
 # the old MAX-live-pending calculation holds intake at zero here.
   new_tick_fixture intake-ready-buffer
-  mkdir -p "$TF/agent-home/state"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
   command jq '.max_workers=2 | .implement_cap=0 | .hotfix_lane.supervisor_owned=false
     | .supervisor_arbiter.enabled=false
     | .issue_intake={enabled:true,max_upstream:8,max_ready:30,labels:[],product_labels:["ready-for-agent"]}' \
@@ -4283,7 +4284,7 @@ sched_run_case intake_ready_buffer
 sched_case_refill_intake_cap() {
 # A refill fills free slots from intake, but admits at most issue_intake.refill_max.
   new_tick_fixture refill-intake-cap
-  mkdir -p "$TF/agent-home/state"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
   command jq '.max_workers=3 | .implement_cap=0 | .hotfix_lane.supervisor_owned=false
     | .issue_intake={enabled:true,max_upstream:8,max_ready:30,labels:[],product_labels:["ready-for-agent"],refill_max:1}' \
     "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
@@ -4310,7 +4311,7 @@ sched_case_refill_handoff_lookup_dispatch() {
 # A refill intake handoff lookup may fail independently of dispatch. The candidate
 # has a recorded PR outside any refill census; dispatch must still start existing work.
   new_tick_fixture refill-handoff-lookup-dispatch
-  mkdir -p "$TF/agent-home/state"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
   command jq '.max_workers=2 | .implement_cap=2 | .hotfix_lane.supervisor_owned=false
     | .issue_intake={enabled:true,max_upstream:8,max_ready:30,labels:[],product_labels:["ready-for-agent"],refill_max:1}' \
     "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
@@ -4320,7 +4321,7 @@ sched_case_refill_handoff_lookup_dispatch() {
   command jq -n '{number:9301,title:"refill handoff candidate",body:"Resume held work.",state:"OPEN",labels:[{name:"ready-for-agent"}]}' \
     > "$TF/intake-issue.json"
   command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-9301",open_pr:9302,open_branch:"agent/issue-9301"}}' \
-    > "$TF/agent-home/state/9301.json"
+    > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/9301.json"
   command jq -n '[{number:9302,headRefName:"agent/issue-9301",title:"recovered candidate",body:"Refs #9301",state:"OPEN",labels:[]}]' \
     > "$TF/handoff-pr-view.json"
   cat > "$TF/bin/codex" <<'SH'
@@ -4404,7 +4405,7 @@ sched_run_case intake_cache_large_rows
 sched_case_refill_intake_footprint_wait() {
 # A waiter on a live footprint owner is not startable pending work, so it cannot suppress refill intake.
   new_tick_fixture refill-intake-footprint-wait
-  mkdir -p "$TF/agent-home/state"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
   command jq '.max_workers=1 | .implement_cap=0 | .hotfix_lane.supervisor_owned=false
     | .issue_intake={enabled:true,max_upstream:8,max_ready:30,labels:[],product_labels:["ready-for-agent"],ready_buffer:0,refill_max:2}' \
     "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
@@ -4417,7 +4418,7 @@ sched_case_refill_intake_footprint_wait() {
     > "$TF/supervisor/autopi/workers.json"
   command jq -n '{number:9301,title:"independent refill candidate",body:"Implement an independent fixture.",state:"OPEN",labels:[{name:"ready-for-agent"}]}' \
     > "$TF/intake-issue.json"
-  command jq -n '{expected_paths:[]}' > "$TF/agent-home/state/9301.json"
+  command jq -n '{expected_paths:[]}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/9301.json"
   printf '%s\n' '[]' > "$TF/sub-issues-9301.json"
   seed_roadmap_tree 9301
   tick --refill
@@ -4430,7 +4431,7 @@ sched_run_case refill_intake_footprint_wait
 
 sched_case_intake_footprint_selection() {
   new_tick_fixture intake-footprint-selection
-  mkdir -p "$TF/agent-home/state" "$TF/repo/packages/fixture"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")" "$TF/repo/packages/fixture"
   command jq '.max_workers=5 | .implement_cap=0 | .supervisor_arbiter.enabled=false
     | .issue_intake={enabled:true,max_upstream:10,max_ready:30,labels:[],product_labels:["ready-for-agent"]}' \
     "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
@@ -4457,9 +4458,9 @@ sched_case_intake_footprint_selection() {
   },{
     "number":777,"title":"independent candidate","body":"fix free surface","state":"OPEN","labels":[{"name":"ready-for-agent"}]
   }]' > "$TF/intake-issues.json"
-  command jq -n '{expected_paths:["packages/fixture/shared.ts"]}' > "$TF/agent-home/state/779.json"
-  command jq -n '{expected_paths:["packages/fixture/pending.ts"]}' > "$TF/agent-home/state/778.json"
-  command jq -n '{expected_paths:["packages/fixture/free.ts"]}' > "$TF/agent-home/state/777.json"
+  command jq -n '{expected_paths:["packages/fixture/shared.ts"]}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
+  command jq -n '{expected_paths:["packages/fixture/pending.ts"]}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/778.json"
+  command jq -n '{expected_paths:["packages/fixture/free.ts"]}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/777.json"
   printf '[]\n' > "$TF/sub-issues-779.json"
   printf '[]\n' > "$TF/sub-issues-778.json"
   printf '[]\n' > "$TF/sub-issues-777.json"
@@ -4563,7 +4564,7 @@ sched_case_intake_verdict_wait_admission() {
   # 端到端：等待裁决单元（supervisor-review，还有 open 分支）的足迹不再挡住重叠 issue 的收单；
   # 升级瞬间 worker 记录还没被收割时也一样（判定在 stage，不在台账）。
   new_tick_fixture intake-verdict-wait-admission
-  mkdir -p "$TF/agent-home/state" "$TF/repo/packages/fixture"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")" "$TF/repo/packages/fixture"
   command jq '.max_workers=5 | .implement_cap=0 | .supervisor_arbiter.enabled=false
     | .issue_intake={enabled:true,max_upstream:10,max_ready:30,labels:[],product_labels:["ready-for-agent"]}' \
     "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
@@ -4586,7 +4587,7 @@ sched_case_intake_verdict_wait_admission() {
   touch "$TF/worker-alive"
   command jq -n '[{number:777,title:"colliding candidate","body":"fix held surface",state:"OPEN",labels:[{name:"ready-for-agent"}]}]' \
     > "$TF/intake-issues.json"
-  command jq -n '{expected_paths:["packages/fixture/held.ts"]}' > "$TF/agent-home/state/777.json"
+  command jq -n '{expected_paths:["packages/fixture/held.ts"]}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/777.json"
   printf '[]\n' > "$TF/sub-issues-777.json"
   seed_roadmap_tree 777
   tick
@@ -4634,7 +4635,7 @@ sched_run_case footprint_resume_recheck
 sched_case_hold_handoff_resume() {
   new_tick_fixture hold-handoff-resume
   export AGENT_HOME="$TF/agent-home"
-  mkdir -p "$AGENT_HOME/state"
+  mkdir -p "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
   source_repo="$TF/resume-source"; remote="$TF/resume-origin.git"
   command git init -q --bare "$remote"
   command git init -q -b main "$source_repo"
@@ -4667,7 +4668,7 @@ sched_case_hold_handoff_resume() {
   printf 'untracked work\n' > "$old_worktree/untracked.txt"
   mkdir -p "$old_worktree/output"
   printf 'untracked report\n' > "$old_worktree/output/report.txt"
-  command jq -n --arg sha "$rescue_sha" '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-777",start_ref:"rescued/issue-777-new",start_sha:$sha}}' > "$AGENT_HOME/state/777.json"
+  command jq -n --arg sha "$rescue_sha" '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-777",start_ref:"rescued/issue-777-new",start_sha:$sha}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json"
   command jq -n '{number:777,title:"recovered work",body:"finish the prior change",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=1 | .implement_cap=0 | .issue_intake.enabled=true' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
   mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
@@ -4844,8 +4845,8 @@ sched_case_hold_handoff_resume() {
     fi
   )
   new_tick_fixture hold-handoff-direct
-  mkdir -p "$TF/agent-home/state"
-  command jq -n --arg sha "$rescue_sha" '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-777",start_ref:"rescued/issue-777-new",start_sha:$sha}}' > "$TF/agent-home/state/777.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n --arg sha "$rescue_sha" '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-777",start_ref:"rescued/issue-777-new",start_sha:$sha}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/777.json"
   command jq -n '{number:777,title:"direct recovered work",body:"finish",labels:[{name:"ready-for-agent"},{name:"pipeline-system"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=1 | .implement_cap=0 | .issue_intake.enabled=true | .issue_intake.labels=["pipeline-system"]' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   tick
@@ -4857,8 +4858,8 @@ sched_run_case hold_handoff_resume
 # A handoff to a retired unit keeps its lane: read before the unit is hot, it comes back empty and takes the PR lane.
 sched_case_hold_handoff_retired_unit() {
   new_tick_fixture hold-handoff-retired
-  mkdir -p "$TF/agent-home/state"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$TF/agent-home/state/779.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"resume retired work",body:"finish the work",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=2 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
   mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
@@ -4872,8 +4873,8 @@ sched_run_case hold_handoff_retired_unit
 
 sched_case_hold_handoff_recut_refused() {
   new_tick_fixture hold-handoff-recut-refused
-  mkdir -p "$TF/agent-home/state"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-780"}}' > "$TF/agent-home/state/780.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-780"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/780.json"
   command jq -n '{number:780,title:"recut refused work",body:"finish the work",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=2 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
   mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
@@ -4889,11 +4890,11 @@ sched_case_reopened_issue_episode() {
   local mode stage reopened
   for mode in reopened stayed-open delivered; do
     new_tick_fixture "reopened-issue-$mode"
-    mkdir -p "$TF/agent-home/state"
+    mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
     stage=closed reopened=2026-11-06T17:02:47Z
     [[ "$mode" != stayed-open ]] || reopened=2026-11-01T00:00:00Z
     [[ "$mode" != delivered ]] || stage=merged
-    command jq -n '{state:"ready-for-agent"}' > "$TF/agent-home/state/781.json"
+    command jq -n '{state:"ready-for-agent"}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/781.json"
     command jq -n '{number:781,title:"reopened work",body:"do the work again",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
     command jq -n --arg at "$reopened" '{data:{repository:{i781:{number:781,timelineItems:{nodes:[{createdAt:$at}]}}}}}' > "$TF/reopen-events.json"
     command jq '.max_workers=2 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
@@ -4903,16 +4904,16 @@ sched_case_reopened_issue_episode() {
     tick
     case "$mode" in
       reopened)
-        command jq -e '.scheduler_handoff.episode == "reopen-2026-11-06T17:02:47Z"' "$TF/agent-home/state/781.json" >/dev/null || { echo 'not ok - a reopen did not register an episode' >&2; exit 1; }
+        command jq -e '.scheduler_handoff.episode == "reopen-2026-11-06T17:02:47Z"' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/781.json" >/dev/null || { echo 'not ok - a reopen did not register an episode' >&2; exit 1; }
         grep -q 'intake reopened issue #781 at 2026-11-06T17:02:47Z: new episode' "$TF/supervisor/autopi/scheduler.log" || { echo 'not ok - the reopen must log a line' >&2; exit 1; }
         tick
         command jq -e 'any(.units[]; .id == "reopened" and .stage == "implement-pending" and .hold_handoff_episode == "reopen-2026-11-06T17:02:47Z")' "$TF/supervisor/autopi/units.json" >/dev/null || { echo 'not ok - the episode did not restore the closed unit' >&2; exit 1; } ;;
       stayed-open)
-        command jq -e 'has("scheduler_handoff") | not' "$TF/agent-home/state/781.json" >/dev/null || { echo 'not ok - an old reopen registered an episode for a later close' >&2; exit 1; }
+        command jq -e 'has("scheduler_handoff") | not' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/781.json" >/dev/null || { echo 'not ok - an old reopen registered an episode for a later close' >&2; exit 1; }
         ! grep -q 'intake reopened issue' "$TF/supervisor/autopi/scheduler.log" || { echo 'not ok - no reopen, no line' >&2; exit 1; }
         grep -q 'intake closed units under open issues count=1 ids=781' "$TF/supervisor/autopi/scheduler.log" || { echo 'not ok - the class must log one line' >&2; exit 1; } ;;
       delivered)
-        command jq -e 'has("scheduler_handoff") | not' "$TF/agent-home/state/781.json" >/dev/null || { echo 'not ok - a delivered unit took an episode' >&2; exit 1; }
+        command jq -e 'has("scheduler_handoff") | not' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/781.json" >/dev/null || { echo 'not ok - a delivered unit took an episode' >&2; exit 1; }
         grep -q 'intake reopened issue #781 at 2026-11-06T17:02:47Z: skipped, its units ended merged' "$TF/supervisor/autopi/scheduler.log" || { echo 'not ok - a skipped reopen must log a line' >&2; exit 1; } ;;
     esac
   done
@@ -4923,11 +4924,11 @@ sched_case_ruling_restore() {
   local mode log="supervisor/autopi/scheduler.log" ruled=2026-11-06T22:44:55Z closed_at=2026-11-03T14:39:00Z episode='' history
   for mode in ruled closed-again external sized; do
     new_tick_fixture "ruling-restore-$mode"
-    mkdir -p "$TF/agent-home/state"
+    mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
     [[ "$mode" != closed-again ]] || closed_at=2026-11-06T23:00:00Z
     [[ "$mode" == closed-again ]] || closed_at=2026-11-03T14:39:00Z
     command jq -n --arg at "$ruled" --argjson ext "$([[ "$mode" == external ]] && echo true || echo false)" \
-      '{state:"ready-for-agent",state_changed_from:"needs-advisor",state_changed_at:$at,external_deliverable:{required:$ext,location:"",reason:""}}' > "$TF/agent-home/state/782.json"
+      '{state:"ready-for-agent",state_changed_from:"needs-advisor",state_changed_at:$at,external_deliverable:{required:$ext,location:"",reason:""}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/782.json"
     command jq -n '{number:782,title:"ruled work",body:"do the work",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
     printf '%s\n' '{"data":{"repository":{}}}' > "$TF/reopen-events.json"
     command jq '.max_workers=2 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
@@ -4942,16 +4943,16 @@ sched_case_ruling_restore() {
     tick
     case "$mode" in
       ruled)
-        command jq -e '.scheduler_handoff.episode == "ruling-2026-11-06T22:44:55Z"' "$TF/agent-home/state/782.json" >/dev/null || { echo 'not ok - a ruling did not register an episode' >&2; exit 1; }
+        command jq -e '.scheduler_handoff.episode == "ruling-2026-11-06T22:44:55Z"' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/782.json" >/dev/null || { echo 'not ok - a ruling did not register an episode' >&2; exit 1; }
         tick
         command jq -e 'any(.units[]; .id == "ruled" and .stage == "implement-pending" and .branch == "agent/issue-782-ruling-2026-11-06T224455Z"
           and .hold_handoff_episode == "ruling-2026-11-06T22:44:55Z" and (.task | contains("只有能从当前 main 复现")))' "$TF/supervisor/autopi/units.json" >/dev/null || { echo 'not ok - a ruling must restore on a fresh branch with the brief' >&2; exit 1; } ;;
       closed-again)
-        command jq -e 'has("scheduler_handoff") | not' "$TF/agent-home/state/782.json" >/dev/null || { echo 'not ok - one ruling restored twice' >&2; exit 1; } ;;
+        command jq -e 'has("scheduler_handoff") | not' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/782.json" >/dev/null || { echo 'not ok - one ruling restored twice' >&2; exit 1; } ;;
       external)
-        command jq -e 'has("scheduler_handoff") | not' "$TF/agent-home/state/782.json" >/dev/null || { echo 'not ok - a worker was sent at an external deliverable' >&2; exit 1; } ;;
+        command jq -e 'has("scheduler_handoff") | not' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/782.json" >/dev/null || { echo 'not ok - a worker was sent at an external deliverable' >&2; exit 1; } ;;
       sized)
-        command jq -e 'has("scheduler_handoff") | not' "$TF/agent-home/state/782.json" >/dev/null || { echo 'not ok - size failure looped advisor to restore' >&2; exit 1; }
+        command jq -e 'has("scheduler_handoff") | not' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/782.json" >/dev/null || { echo 'not ok - size failure looped advisor to restore' >&2; exit 1; }
         grep -q 'intake ruling issue #782 at 2026-11-06T22:44:55Z: not restored, its last ruling restore failed size admission' "$TF/$log" || { echo 'not ok - the size refusal must log a line' >&2; exit 1; } ;;
     esac
   done
@@ -4973,9 +4974,9 @@ sched_case_hold_handoff_existing_unit() {
   local mode n
   for mode in implement repair active live; do
     new_tick_fixture "hold-handoff-existing-$mode"
-    mkdir -p "$TF/agent-home/state"
+    mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
     n=778
-    command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-778"}}' > "$TF/agent-home/state/$n.json"
+    command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-778"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/$n.json"
     command jq -n --argjson n "$n" '{number:$n,title:"resume held work",body:"finish the work",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
     command jq '.max_workers=2 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
     mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
@@ -5037,7 +5038,7 @@ sched_case_hold_handoff_new_pr_contract() {
   for mode in product nonproduct closed absent same same-changed; do
     new_tick_fixture "hold-handoff-new-pr-$mode"
     enable_rule_lane_fixture
-    mkdir -p "$TF/agent-home/state"
+    mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
     # The replacement PR needs a real head: the merge lane rule-checks the exact approved SHA.
     command git -C "$TF/repo" checkout -qb fix/replacement
     mkdir -p "$TF/repo/packages/fixture/src"
@@ -5054,7 +5055,7 @@ sched_case_hold_handoff_new_pr_contract() {
     [[ "$mode" != absent ]] || { previous_pr=null; previous_lane=pr; expected_lane=pr; }
     [[ "$mode" != same ]] || { previous_pr=779; previous_lane=pr; expected_lane=pr; }
     [[ "$mode" != same-changed ]] || { previous_pr=779; previous_lane=direct-main; expected_lane=pr; }
-    command jq -n --arg mode "$mode" '{state:"ready-for-agent",scheduler_handoff:({episode:"hold-779"} + (if $mode=="closed" or $mode=="absent" then {} else {open_pr:779,open_branch:"fix/replacement"} end))}' > "$TF/agent-home/state/779.json"
+    command jq -n --arg mode "$mode" '{state:"ready-for-agent",scheduler_handoff:({episode:"hold-779"} + (if $mode=="closed" or $mode=="absent" then {} else {open_pr:779,open_branch:"fix/replacement"} end))}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
     command jq -n '{number:779,title:"resume held work",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
     command jq -n --arg mode "$mode" 'if $mode=="closed" or $mode=="absent" then [] else [{number:779,headRefName:"fix/replacement",title:"replacement",body:"Refs #779",labels:[]}] end' > "$TF/handoff-lookup.json"
     command jq -n '[{number:778,headRefName:"fix/old",title:"old",body:"",state:"CLOSED",labels:[]}]' > "$TF/handoff-pr-view.json"
@@ -5092,7 +5093,7 @@ sched_case_hold_handoff_new_pr_contract() {
       tick
       ! grep -q '^merge 779$' "$TF/actions" || { echo 'not ok - replacement PR accepted old CI checks' >&2; exit 1; }
       printf 'fresh\n' > "$TF/pipeline-ci-adoption"
-      for cache_file in "$TF/agent-home/state/gh-key-cache/"*.json; do
+      for cache_file in "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/gh-key-cache/"*.json; do
         [[ -f "$cache_file" ]] || continue
         cache_json="$(tail -n +2 "$cache_file")"
         jq -e 'type == "object" and (.check_runs | type == "array")' <<<"$cache_json" >/dev/null 2>&1 || continue
@@ -5110,8 +5111,8 @@ sched_case_hold_handoff_auto_registered_pr() {
   local sha
   sha="$(printf '%040x' 779)"
   new_tick_fixture hold-handoff-auto-registered-pr
-  mkdir -p "$TF/agent-home/state"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"fix/replacement"}}' > "$TF/agent-home/state/779.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"fix/replacement"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"resume held work",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq -n '[{number:779,headRefName:"fix/replacement",title:"replacement",body:"Refs #779",labels:[]}]' > "$TF/handoff-lookup.json"
   command jq -n --arg sha "$sha" '[{number:779,headRefName:"fix/replacement",headRefOid:$sha,isDraft:false,title:"replacement",labels:[],statusCheckRollup:[]}]' > "$TF/pr-census.json"
@@ -5134,7 +5135,7 @@ sched_case_hold_handoff_rescued_clone() {
   local clone origin old_sha
   new_tick_fixture hold-handoff-rescued-clone
   clone="$TF/clones/wt-issue-780"; origin="$TF/origin-780.git"
-  mkdir -p "$TF/agent-home/state" "$TF/clones"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")" "$TF/clones"
   command git init -q --bare "$origin"
   command git init -q -b main "$clone"
   command git -C "$clone" config user.name test
@@ -5149,7 +5150,7 @@ sched_case_hold_handoff_rescued_clone() {
   touch "$TF/real-clone-git"
   mkdir -p "$TF/bin"; printf '#!/usr/bin/env bash\nexit 0\n' > "$TF/bin/gitleaks"; chmod +x "$TF/bin/gitleaks"
   mkdir -p "$TF/repo/scripts/hooks"; printf '#!/usr/bin/env bash\nexit 0\n' > "$TF/repo/scripts/hooks/pre-push"; chmod +x "$TF/repo/scripts/hooks/pre-push"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-780"}}' > "$TF/agent-home/state/780.json"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-780"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/780.json"
   command jq -n '{number:780,title:"resume held work",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=1 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   command jq -n '{units:[{id:"issue-780",issue:780,branch:"agent/issue-780",lane:"pr",stage:"closed",history:[]}]}' > "$TF/supervisor/autopi/units.json"
@@ -5158,7 +5159,7 @@ sched_case_hold_handoff_rescued_clone() {
     "$TF/supervisor/autopi/units.json" >/dev/null || { echo 'not ok - the handoff did not start from the rescue ref' >&2; exit 1; }
   [[ "$(command git --git-dir="$origin" rev-parse "refs/heads/rescued/agent-issue-780-$old_sha")" == "$old_sha" ]] \
     || { echo 'not ok - the rescue ref is not on the remote' >&2; exit 1; }
-  command jq -e --arg sha "$old_sha" '.scheduler_handoff.start_sha==$sha' "$TF/agent-home/state/780.json" >/dev/null \
+  command jq -e --arg sha "$old_sha" '.scheduler_handoff.start_sha==$sha' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/780.json" >/dev/null \
     || { echo 'not ok - the rescue ref was not recorded on the issue' >&2; exit 1; }
 }
 sched_run_case hold_handoff_rescued_clone
@@ -5168,7 +5169,7 @@ sched_case_hold_handoff_scan_refused_clone() {
   local clone origin aside
   new_tick_fixture hold-handoff-scan-refused-clone
   clone="$TF/clones/wt-issue-781"; origin="$TF/origin-781.git"
-  mkdir -p "$TF/agent-home/state" "$TF/clones"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")" "$TF/clones"
   command git init -q --bare "$origin"
   command git init -q -b main "$clone"
   command git -C "$clone" config user.name test
@@ -5182,7 +5183,7 @@ sched_case_hold_handoff_scan_refused_clone() {
   touch "$TF/real-clone-git"
   mkdir -p "$TF/bin"; printf '#!/usr/bin/env bash\n[[ "${1:-}" == stdin ]] || exit 2\ngrep -qF "AKIAFAKEFIXTURE" && exit 3\nexit 0\n' > "$TF/bin/gitleaks"; chmod +x "$TF/bin/gitleaks"
   mkdir -p "$TF/repo/scripts/hooks"; printf '#!/usr/bin/env bash\nexit 0\n' > "$TF/repo/scripts/hooks/pre-push"; chmod +x "$TF/repo/scripts/hooks/pre-push"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-781"}}' > "$TF/agent-home/state/781.json"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-781"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/781.json"
   command jq -n '{number:781,title:"resume held work",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=1 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   command jq -n '{units:[{id:"issue-781",issue:781,branch:"agent/issue-781",lane:"pr",stage:"closed",history:[]}]}' > "$TF/supervisor/autopi/units.json"
@@ -5204,7 +5205,7 @@ sched_case_hold_handoff_preserved_clone() {
   new_tick_fixture hold-handoff-preserved-clone
   clone="$TF/clones/wt-issue-779"
   owner="$TF/hand-779"
-  mkdir -p "$TF/agent-home/state" "$TF/clones"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")" "$TF/clones"
   command git init -q -b main "$clone"
   command git -C "$clone" config user.name test
   command git -C "$clone" config user.email test@example.invalid
@@ -5222,7 +5223,7 @@ sched_case_hold_handoff_preserved_clone() {
   command git -C "$owner" commit -q -m 'new handoff work'
   handoff_sha="$(command git -C "$owner" rev-parse HEAD)"
   touch "$TF/real-clone-git"
-  command jq -n --arg path "$owner" --arg sha "$handoff_sha" '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",worktree:$path,worktree_sha:$sha,worktree_dirty:false}}' > "$TF/agent-home/state/779.json"
+  command jq -n --arg path "$owner" --arg sha "$handoff_sha" '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",worktree:$path,worktree_sha:$sha,worktree_dirty:false}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"resume held work",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=1 | .implement_cap=1 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   command jq -n '{units:[{id:"issue-779",issue:779,branch:"agent/issue-779",lane:"pr",stage:"closed",history:[]}]}' > "$TF/supervisor/autopi/units.json"
@@ -5242,7 +5243,7 @@ sched_case_hold_handoff_preserved_clone() {
   tick
   [[ "$(grep -c 'handoff-preserved-clone issue=#779' "$TF/agent-home/supervisor-inbox")" == 1 ]] \
     || { echo 'not ok - preserved clone sent duplicate supervisor events' >&2; exit 1; }
-  command jq '.scheduler_handoff.episode="hold-779-second"' "$TF/agent-home/state/779.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$TF/agent-home/state/779.json"
+  command jq '.scheduler_handoff.episode="hold-779-second"' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   tick
   [[ "$(grep -c 'handoff-preserved-clone issue=#779' "$TF/agent-home/supervisor-inbox")" == 2 ]] \
     || { echo 'not ok - a new preserved-clone episode was hidden from the supervisor' >&2; exit 1; }
@@ -5257,7 +5258,7 @@ sched_run_case hold_handoff_preserved_clone
 sched_case_hold_handoff_multiple_clones() {
   local id clone base_sha old_sha pr_sha
   new_tick_fixture hold-handoff-multiple-clones
-  mkdir -p "$TF/agent-home/state" "$TF/clones"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")" "$TF/clones"
   for id in issue-779 pr-779; do
     clone="$TF/clones/wt-$id"
     command git init -q -b main "$clone"
@@ -5274,7 +5275,7 @@ sched_case_hold_handoff_multiple_clones() {
   old_sha="$(command git -C "$TF/clones/wt-issue-779" rev-parse HEAD)"
   pr_sha="$(command git -C "$TF/clones/wt-pr-779" rev-parse HEAD)"
   touch "$TF/real-clone-git"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"fix/replacement"}}' > "$TF/agent-home/state/779.json"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"fix/replacement"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"resume held work",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq -n '[{number:779,headRefName:"fix/replacement",title:"replacement",body:"Refs #779",labels:[]}]' > "$TF/handoff-lookup.json"
   command jq '.max_workers=0 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
@@ -5304,8 +5305,8 @@ sched_case_hold_handoff_open_pr() (
   local existing census
   for existing in no yes outside-census stale; do
     new_tick_fixture "hold-handoff-open-pr-$existing"
-    mkdir -p "$TF/agent-home/state"
-    command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$TF/agent-home/state/779.json"
+    mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+    command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
     command jq -n '{number:779,title:"handoff with open PR",body:"fix prior finding",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
     if [[ "$existing" == yes ]]; then
       command jq -n '{units:[{id:"pr-779",pr:779,branch:"agent/issue-779",lane:"pr",stage:"supervisor-review",history:[]}]}' > "$TF/supervisor/autopi/units.json"
@@ -5337,8 +5338,8 @@ sched_run_case hold_handoff_open_pr
 
 sched_case_hold_handoff_saturation_and_ownership() {
   new_tick_fixture hold-handoff-saturation
-  mkdir -p "$TF/agent-home/state"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$TF/agent-home/state/779.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"handoff with open PR",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=1 | .implement_cap=0 | .auto_merge=true | .issue_intake.enabled=true | .issue_intake.max_ready=1 | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   command jq -n '{units:[
@@ -5359,8 +5360,8 @@ sched_case_hold_handoff_saturation_and_ownership() {
   ! grep -q '^merge ' "$TF/actions" || { echo 'not ok - old approval merged at a full ready queue' >&2; exit 1; }
 
   new_tick_fixture hold-handoff-self-check
-  mkdir -p "$TF/agent-home/state"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$TF/agent-home/state/779.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"self check",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=2 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   command jq -n --argjson pid "$$" --arg out "$TF/self-check" '{units:[{id:"issue-779",issue:779,pr:779,branch:"agent/issue-779",lane:"pr",stage:"review-pending",history:[],self_check_pid:$pid,self_check_output:$out,self_fix_pending:true}]}' > "$TF/supervisor/autopi/units.json"
@@ -5373,8 +5374,8 @@ sched_case_hold_handoff_saturation_and_ownership() {
     || { echo 'not ok - finished self-check did not release the handoff to repair' >&2; exit 1; }
 
   new_tick_fixture hold-handoff-precheck-disabled
-  mkdir -p "$TF/agent-home/state"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$TF/agent-home/state/779.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"precheck",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=1 | .implement_cap=0 | .precheck=false | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   command jq -n '{units:[{id:"issue-779",issue:779,pr:779,branch:"agent/issue-779",lane:"pr",stage:"ready-to-merge",history:[],precheck_pid:99999998,precheck_head:"000000000000000000000000000000000000030b"}]}' > "$TF/supervisor/autopi/units.json"
@@ -5389,8 +5390,8 @@ sched_case_hold_handoff_github_changed() {
   local mode
   for mode in closed held; do
     new_tick_fixture "hold-handoff-github-$mode"
-    mkdir -p "$TF/agent-home/state"
-    command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$TF/agent-home/state/779.json"
+    mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+    command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
     command jq -n --arg mode "$mode" '{number:779,title:"changed after handoff",body:"finish",state:(if $mode=="closed" then "CLOSED" else "OPEN" end),labels:([{name:"ready-for-agent"}] + (if $mode=="held" then [{name:"on-hold"}] else [] end))}' > "$TF/intake-issue.json"
     command jq '.max_workers=2 | .auto_merge=true | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
     command jq -n '{units:[{id:"issue-779",issue:779,pr:779,branch:"agent/issue-779",lane:"pr",stage:"ready-to-merge",history:[]}]}' > "$TF/supervisor/autopi/units.json"
@@ -5406,8 +5407,8 @@ sched_case_hold_handoff_pr_lookup_failure() {
   local mode branch
   for mode in standard nonstandard partial unavailable; do
   new_tick_fixture "hold-handoff-pr-lookup-$mode"
-  mkdir -p "$TF/agent-home/state"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$TF/agent-home/state/779.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"handoff",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=1 | .implement_cap=0 | .auto_merge=true | .issue_intake.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   branch=agent/issue-779; [[ "$mode" == standard ]] || branch=fix/other
@@ -5451,8 +5452,8 @@ sched_case_hold_handoff_hotfix_pr() {
   sha="$(printf '%040x' 779)"
   for mode in census census-priority recorded recorded-priority recorded-census-large recorded-large unit review priority ready ready-priority unreadable unreadable-priority blocker-hotfix blocker-unreadable blocker-partial; do
     new_tick_fixture "hold-handoff-hotfix-$mode"
-    mkdir -p "$TF/agent-home/state"
-    command jq -n --arg mode "$mode" '{state:"ready-for-agent",scheduler_handoff:({episode:"hold-779"} + (if ($mode | startswith("recorded")) or ($mode | startswith("unreadable")) or $mode=="blocker-unreadable" then {open_pr:779,open_branch:"agent/issue-779"} else {} end))}' > "$TF/agent-home/state/779.json"
+    mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+    command jq -n --arg mode "$mode" '{state:"ready-for-agent",scheduler_handoff:({episode:"hold-779"} + (if ($mode | startswith("recorded")) or ($mode | startswith("unreadable")) or $mode=="blocker-unreadable" then {open_pr:779,open_branch:"agent/issue-779"} else {} end))}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
     command jq -n '{number:779,title:"handoff",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
     command jq '.max_workers=2 | .implement_cap=1 | .auto_merge=true | .auto_dispatch_new_prs=true | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
     command jq -n --arg sha "$sha" '[{number:779,headRefName:"agent/issue-779",headRefOid:$sha,isDraft:false,title:"hotfix",labels:[{name:"hotfix"},{name:"agent/ci-gated"}],statusCheckRollup:[]}]' > "$TF/pr-census.json"
@@ -5523,8 +5524,8 @@ sched_run_case hold_handoff_hotfix_pr
 
 sched_case_hold_handoff_orphan_pr_lookup_failure() {
   new_tick_fixture hold-handoff-orphan-pr-lookup
-  mkdir -p "$TF/agent-home/state"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$TF/agent-home/state/779.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"handoff",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=1 | .implement_cap=0 | .issue_intake.enabled=false | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   command jq -n '{units:[{id:"issue-779",issue:779,lane:"pr",stage:"parked",history:[]}]}' > "$TF/supervisor/autopi/units.json"
@@ -5542,8 +5543,8 @@ sched_run_case hold_handoff_orphan_pr_lookup_failure
 
 sched_case_hold_handoff_pr_appeared() {
   new_tick_fixture hold-handoff-pr-appeared
-  mkdir -p "$TF/agent-home/state"
-  command jq -n --arg sha "$(printf '%040x' 779)" '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",start_ref:"rescued/issue-779-work",start_sha:$sha}}' > "$TF/agent-home/state/779.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n --arg sha "$(printf '%040x' 779)" '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",start_ref:"rescued/issue-779-work",start_sha:$sha}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"PR appeared",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=2 | .implement_cap=0 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   command jq -n '{units:[{id:"issue-779",issue:779,pr:779,branch:"agent/issue-779",lane:"pr",stage:"ready-to-merge",history:[]}]}' > "$TF/supervisor/autopi/units.json"
@@ -5555,8 +5556,8 @@ sched_run_case hold_handoff_pr_appeared
 
 sched_case_hold_handoff_nonstandard_pr() {
   new_tick_fixture hold-handoff-nonstandard-pr
-  mkdir -p "$TF/agent-home/state"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$TF/agent-home/state/779.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"handoff",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq -n '[{number:779,headRefName:"fix/existing-work",title:"Existing work",body:"Refs #779"}]' > "$TF/handoff-lookup.json"
   command jq '.max_workers=1 | .implement_cap=0 | .auto_merge=true | .issue_intake.enabled=false | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
@@ -5570,8 +5571,8 @@ sched_run_case hold_handoff_nonstandard_pr
 
 sched_case_hold_handoff_after_consumption() {
   new_tick_fixture hold-handoff-after-consumption
-  mkdir -p "$TF/agent-home/state"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$TF/agent-home/state/779.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"handoff",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq -n '[{number:779,headRefName:"fix/late-pr",title:"Late PR",body:"Refs #779"}]' > "$TF/handoff-lookup.json"
   command jq -n --arg sha "$(printf '%040x' 779)" '[{number:779,headRefOid:$sha,headRefName:"fix/late-pr",title:"Late PR",isDraft:false,labels:[],statusCheckRollup:[]}]' > "$TF/pr-census.json"
@@ -5591,10 +5592,10 @@ sched_case_hold_handoff_pr_ambiguity() {
   local mode
   for mode in unrelated ambiguous explicit multiple-issues; do
     new_tick_fixture "hold-handoff-pr-$mode"
-    mkdir -p "$TF/agent-home/state"
-    command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$TF/agent-home/state/779.json"
+    mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+    command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
     if [[ "$mode" == explicit ]]; then
-      command jq '.scheduler_handoff += {open_pr:901,open_branch:"agent/issue-779"}' "$TF/agent-home/state/779.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$TF/agent-home/state/779.json"
+      command jq '.scheduler_handoff += {open_pr:901,open_branch:"agent/issue-779"}' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json" > "$TF/state.tmp"; mv "$TF/state.tmp" "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
     fi
     command jq -n '{number:779,title:"handoff",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
     command jq '.max_workers=2 | .implement_cap=0 | .auto_merge=true | .issue_intake.enabled=false | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
@@ -5644,8 +5645,8 @@ sched_case_hold_handoff_orphan_and_aged_pr() {
   local mode sha branch body
   for mode in ambiguous incomplete live-owner live-owner-refs; do
     new_tick_fixture "hold-handoff-pr-lifecycle-$mode"
-    mkdir -p "$TF/agent-home/state"
-    command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$TF/agent-home/state/779.json"
+    mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+    command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
     command jq -n '{number:779,title:"handoff",body:"finish",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
     command jq '.max_workers=1 | .implement_cap=0 | .auto_merge=true | .issue_intake.enabled=false | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
     command jq -n '{units:[{id:"pr-901",issue:779,pr:901,branch:"fix/one",lane:"pr",stage:"ready-to-merge",history:[]}]}' > "$TF/supervisor/autopi/units.json"
@@ -5687,8 +5688,8 @@ sched_run_case hold_handoff_orphan_and_aged_pr
 
 sched_case_hold_handoff_body_dependency() {
   new_tick_fixture hold-handoff-body-dependency
-  mkdir -p "$TF/agent-home/state"
-  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$TF/agent-home/state/779.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  command jq -n '{state:"ready-for-agent",scheduler_handoff:{episode:"hold-779",open_pr:779,open_branch:"agent/issue-779"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/779.json"
   command jq -n '{number:779,title:"handoff",body:"## Blocked by\n- #9901",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
   command jq '.max_workers=1 | .implement_cap=0 | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"; mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   command jq -n '{units:[{id:"issue-779",issue:779,pr:779,branch:"agent/issue-779",lane:"pr",stage:"parked",history:[]},{id:"issue-9901",issue:9901,stage:"implement",history:[]}]}' > "$TF/supervisor/autopi/units.json"
@@ -5776,8 +5777,8 @@ export ZF_EXECUTION_MODULE_DIR="$TF/repo/engine"
 # fixture must serve that issue view and carry the leaf issue state its
 # transition guards verify (recut_children marks a non-parent leaf).
 command jq -n '{number:501,title:"arbiter fixture",body:"finish the work",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
-mkdir -p "$TF/agent-home/state"
-command jq -n '{state:"needs-advisor",recut_children:[],recut_comment_scanned:true}' > "$TF/agent-home/state/501.json"
+mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+command jq -n '{state:"needs-advisor",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/501.json"
 printf 'VERDICT: REQUEST-CHANGES\nF1 缺回归测试\n' > "$TF/supervisor/review-501.md"
 command jq -n '{units:[
   {id:"pr-501",issue:501,pr:501,lane:"pr",branch:"agent/issue-501",stage:"supervisor-review",
@@ -5919,7 +5920,7 @@ sched_case_supervisor_cap_triage_verdicts() {
     || { echo 'not ok - scheduler.test.sh: CLOSE did not comment and close the issue and PR' >&2; exit 1; }
   grep -Fq 'pr close 761 --comment Cap triage is sending issue #761 to recut:' "$TF/actions" \
     || { echo 'not ok - scheduler.test.sh: RECUT did not close the PR with the recut issue named' >&2; exit 1; }
-  command jq -e '.state=="needs-recut"' "$TF/agent-home/state/761.json" >/dev/null \
+  command jq -e '.state=="needs-recut"' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/761.json" >/dev/null \
     || { echo 'not ok - scheduler.test.sh: RECUT did not route the issue through the recut state transition' >&2; exit 1; }
   grep -Fq 'question=Which product behavior should this unit follow?' "$TF/agent-home/supervisor-inbox" \
     || { echo 'not ok - scheduler.test.sh: FOUNDER did not post one question to the supervisor inbox' >&2; exit 1; }
@@ -6498,7 +6499,7 @@ command jq -cn '{roots:[{number:4279,title:"Runtime parent",state:"open",labels:
 tick
 command jq -e 'all(.units[]; .issue != 4279)' "$TF/supervisor/autopi/units.json" >/dev/null \
   || { echo 'scheduler.test.sh: roadmap container was registered as an implement unit' >&2; exit 1; }
-command jq -e '.state == "tracker" and .tracker_parent == true' "$TF/agent-home/state/4279.json" >/dev/null \
+command jq -e '.state == "tracker" and .tracker_parent == true' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/4279.json" >/dev/null \
   || { echo 'scheduler.test.sh: roadmap container did not enter tracker state' >&2; exit 1; }
 tracker_edit="$(grep -E '^issue edit 4279 --repo ' "$TF/actions" || true)"
 [[ "$(grep -Ec '^issue edit 4279 --repo ' "$TF/actions")" == 1 ]] \
@@ -7132,14 +7133,14 @@ sched_case_stop_loss_resume() {
   stop_loss_fixture() { # name unit-extra-json history-json episode → a parked unit with three rounds spent whose stop-loss hold has just expired into a handoff
     new_tick_fixture "$1"
     units="$TF/supervisor/autopi/units.json"
-    mkdir -p "$TF/agent-home/state"
+    mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
     command jq '.max_workers=2 | .implement_cap=1 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
     mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
     command jq -n --argjson n "$n" '{number:$n,title:"stopped work",body:"finish the work",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
     printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$TF/hold.calls"\n' > "$TF/repo/engine/hold.sh"; chmod +x "$TF/repo/engine/hold.sh"
     command jq -n --argjson n "$n" --argjson extra "$2" --argjson history "$3" '{units:[{id:"stopped",issue:$n,title:"stopped work",task:"prior work",lane:"pr",branch:"agent/issue-779",stage:"parked",
       parked_reason:"supervisor-cap-founder",unpark_condition:"the maintainer answers the question",history:$history} + $extra]}' > "$units"
-    command jq -n --arg episode "$4" '{state:"ready-for-agent",hold:null,scheduler_handoff:{episode:$episode,kind:"stop-loss"}}' > "$TF/agent-home/state/$n.json"
+    command jq -n --arg episode "$4" '{state:"ready-for-agent",hold:null,scheduler_handoff:{episode:$episode,kind:"stop-loss"}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/$n.json"
     touch "$TF/allow-dispatch" "$TF/worker-alive"
   }
   local rounds
@@ -7175,13 +7176,13 @@ sched_case_guarded_recut_roundtrip() {
   roundtrip_fixture() { # name unit-extra-json history-json episode → a budget-closed unit whose guarded recut refusal just handed the issue back
     new_tick_fixture "$1"
     units="$TF/supervisor/autopi/units.json"
-    mkdir -p "$TF/agent-home/state"
+    mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
     command jq '.max_workers=2 | .implement_cap=1 | .issue_intake.enabled=true | .supervisor_arbiter.enabled=false' "$TF/supervisor/autopi/config.json" > "$TF/config.tmp"
     mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
     command jq -n --argjson n "$n" '{number:$n,title:"guarded work",body:"finish the work",labels:[{name:"ready-for-agent"}]}' > "$TF/intake-issue.json"
     command jq -n --argjson n "$n" --argjson extra "$2" --argjson history "$3" '{units:[{id:"issue-1171",issue:$n,title:"guarded work",task:"prior work",lane:"pr",branch:"agent/issue-1171",stage:"closed",
       note:"stop-loss recut",history:$history} + $extra]}' > "$units"
-    command jq -n --arg episode "$4" --arg at "$at" '{state:"ready-for-agent",hold:null,guarded:true,recut_refused_at:$at,scheduler_handoff:{episode:$episode}}' > "$TF/agent-home/state/$n.json"
+    command jq -n --arg episode "$4" --arg at "$at" '{state:"ready-for-agent",hold:null,guarded:true,recut_refused_at:$at,scheduler_handoff:{episode:$episode}}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/$n.json"
     touch "$TF/allow-dispatch" "$TF/worker-alive"
   }
   roundtrip_fixture roundtrip-first '{}' "$(command jq -cn --argjson rounds "$rounds" --arg at "$at" '$rounds + [{stage:"supervisor-budget-recut",result:"ticket stop-loss budget: rounds 3 of 3",at:$at}]')" hold-1
@@ -7215,8 +7216,8 @@ sched_case_unstubbed_gh() (
   mv "$TF/config.tmp" "$TF/supervisor/autopi/config.json"
   command jq -n '{units:[{id:"issue-8803",issue:8803,lane:"direct-main",branch:"agent/issue-8803",task:"unstubbed gh fixture",stage:"implement-pending",history:[]}]}' \
     > "$TF/supervisor/autopi/units.json"
-  mkdir -p "$TF/agent-home/state"
-  printf '%s\n' '{"state":"ready-for-agent","hold":null}' > "$TF/agent-home/state/8803.json"
+  mkdir -p "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"
+  printf '%s\n' '{"state":"ready-for-agent","hold":null}' > "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/8803.json"
   export SCHED_TEST_UNSTUBBED_GH_CALL='api search/issues'
   local output rc
   if output="$(tick 2>&1)"; then rc=0; else rc=$?; fi

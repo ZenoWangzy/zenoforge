@@ -5,6 +5,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 import os
+import repo_state
 from pathlib import Path
 import re
 import subprocess
@@ -163,8 +164,8 @@ def pin_contains(repo_dir, merge_commit, pin_sha):
     raise EvidenceUnavailable("local Git could not resolve a merge or pin SHA")
 
 
-def close_refusal_reason(agent_home, number, merge_commit):
-    path = Path(agent_home) / "state" / f"{number}.json"
+def close_refusal_reason(agent_home, number, merge_commit, repo):
+    path = Path(repo_state.state_dir(agent_home, repo)) / f"{number}.json"
     try:
         state = read_json(path, {})
     except EvidenceUnavailable:
@@ -418,7 +419,7 @@ def scan(args):
         open_issues.append({"number": item["issue"], "pr": item["pr"], "merge_sha": item["merge_sha"],
                             "pin_at": iso_time(item["pin_at"]), "pin_sha": item["pin_sha"],
                             "age_s": now - item["pin_at"],
-                            "reason": close_refusal_reason(args.agent_home, item["issue"], item["merge_sha"])})
+                            "reason": close_refusal_reason(args.agent_home, item["issue"], item["merge_sha"], args.repo)})
 
     for key, item in list(tracked.items()):
         terminal_at = item.get("pin_at", item.get("merged_at", now))

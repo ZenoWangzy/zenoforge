@@ -18,7 +18,8 @@ export AGENT_HOME="$TEST_ROOT/agent"
 export ZF_REPO_DIR="$TEST_ROOT/repo"
 export REPO="test/repo"
 export ZF_REPO="$REPO"
-mkdir -p "$HOME/wt" "$AGENT_HOME/state" "$AGENT_HOME/night"
+TRIAGE_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+mkdir -p "$HOME/wt" "$TRIAGE_STATE_DIR" "$AGENT_HOME/night"
 jq -n '{founder_login:"maintainer"}' > "$AGENT_HOME/recipients.json"
 for n in 910301 910302 910303 910401 910504 910505 910506 910507 910508 910509 910703 910901 910903 910904 \
   911001 911002 911003 911004 911005 911101 911102 911103 911104 911111 911112 911113 911114 911121 911122 \
@@ -290,7 +291,7 @@ jq -n '[
   {number:910306,labels:[{name:"needs-triage"},{name:"pipeline-system"}]},
   {number:910307,labels:[{name:"needs-triage"}]}
 ]' > "$FAKE_TRIAGE_QUEUE_AFTER_FILE"
-jq -n --argjson retry "$(( $(date +%s) + 600 ))" '{triage_retry_after_epoch:$retry}' > "$AGENT_HOME/state/910307.json"
+jq -n --argjson retry "$(( $(date +%s) + 600 ))" '{triage_retry_after_epoch:$retry}' > "$TRIAGE_STATE_DIR/910307.json"
 printf '0\n' > "$FAKE_GH_LOG.triage-list-count"
 ZF_TRIAGE_TICK_ID=triage-batch-owner-multi-ticket-9103
 ZF_TRIAGE_BATCH_ID=owner-multi-ticket-9103
@@ -313,24 +314,24 @@ assert_contains "batch cap defers extra issue" "$RUN_OUTPUT" 'cap=3 deferred 1 i
 assert_contains "valid records apply through single triage path" "$(cat "$FAKE_GH_LOG")" 'issue edit 910301'
 assert_contains "later valid record applies after bad record" "$(cat "$FAKE_GH_LOG")" 'issue edit 910303'
 assert_eq "batch result missing external field defaults to implement" ready-for-agent \
-  "$(jq -r '.state' "$AGENT_HOME/state/910301.json")"
+  "$(jq -r '.state' "$TRIAGE_STATE_DIR/910301.json")"
 assert_not_contains "batch result missing external field avoids supervisor hold" \
-  "$(jq -r '.state' "$AGENT_HOME/state/910301.json")" 'on-hold'
+  "$(jq -r '.state' "$TRIAGE_STATE_DIR/910301.json")" 'on-hold'
 assert_eq "malformed batch external field defaults to implement" ready-for-agent \
-  "$(jq -r '.state' "$AGENT_HOME/state/910303.json")"
+  "$(jq -r '.state' "$TRIAGE_STATE_DIR/910303.json")"
 assert_not_contains "malformed batch external field avoids supervisor hold" \
-  "$(jq -r '.state' "$AGENT_HOME/state/910303.json")" 'on-hold'
+  "$(jq -r '.state' "$TRIAGE_STATE_DIR/910303.json")" 'on-hold'
 BAD_ISSUE_EDIT="$(sed -n '/^issue edit 910302 /p' "$FAKE_GH_LOG")"
 assert_not_contains "bad issue does not receive ready-for-agent verdict" "$BAD_ISSUE_EDIT" '--add-label ready-for-agent'
 assert_not_contains "cap leftover is not applied" "$(cat "$FAKE_GH_LOG")" 'issue edit 910304'
-assert_eq "invalid member waits for a scoped retry" true "$(jq -e --argjson now "$(date +%s)" '.model_failure_backoff.until_epoch > $now' "$AGENT_HOME/state/910302.json" >/dev/null && echo true || echo false)"
-assert_eq "scoped retry names the batch result failure" run-triage-batch:triage-result "$(jq -r '.model_failure_backoff.caller' "$AGENT_HOME/state/910302.json")"
-assert_eq "invalid member is marked for retry alone" true "$(jq -r '.triage_batch_retry_alone' "$AGENT_HOME/state/910302.json")"
-assert_eq "invalid member does not escalate before its solo retry" null "$(jq -r '.model_policy.failure.transition // null' "$AGENT_HOME/state/910302.json")"
+assert_eq "invalid member waits for a scoped retry" true "$(jq -e --argjson now "$(date +%s)" '.model_failure_backoff.until_epoch > $now' "$TRIAGE_STATE_DIR/910302.json" >/dev/null && echo true || echo false)"
+assert_eq "scoped retry names the batch result failure" run-triage-batch:triage-result "$(jq -r '.model_failure_backoff.caller' "$TRIAGE_STATE_DIR/910302.json")"
+assert_eq "invalid member is marked for retry alone" true "$(jq -r '.triage_batch_retry_alone' "$TRIAGE_STATE_DIR/910302.json")"
+assert_eq "invalid member does not escalate before its solo retry" null "$(jq -r '.model_policy.failure.transition // null' "$TRIAGE_STATE_DIR/910302.json")"
 assert_not_contains "invalid member does not enter advisor queue" "$BAD_ISSUE_EDIT" '--add-label needs-advisor'
-assert_eq "valid member receives no failure backoff" false "$(jq 'has("model_failure_backoff")' "$AGENT_HOME/state/910301.json")"
-assert_eq "valid result clears retry-alone marker" false "$(jq -r '.triage_batch_retry_alone // false' "$AGENT_HOME/state/910301.json")"
-assert_eq "leftover stays untouched" false "$(test -f "$AGENT_HOME/state/910304.json" && echo true || echo false)"
+assert_eq "valid member receives no failure backoff" false "$(jq 'has("model_failure_backoff")' "$TRIAGE_STATE_DIR/910301.json")"
+assert_eq "valid result clears retry-alone marker" false "$(jq -r '.triage_batch_retry_alone // false' "$TRIAGE_STATE_DIR/910301.json")"
+assert_eq "leftover stays untouched" false "$(test -f "$TRIAGE_STATE_DIR/910304.json" && echo true || echo false)"
 assert_eq "only one Codex invocation ran" 1 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
 assert_contains "Codex triage uses the scheduler override and configured effort" "$(cat "$FAKE_CODEX_ARGS")" \
   "-m gpt-6.1-terra -c model_reasoning_effort=$MODEL_POLICY_TEST_WORK_EFFORT"
@@ -372,8 +373,8 @@ cp "$SCRIPT_DIR/mac-autopilot/triage-fixture.json" "$FAKE_TRIAGE_QUEUE_AFTER_FIL
 fixture_until=$(( $(date +%s) + 3600 ))
 export MAC_AUTOPILOT_RUNTIME_DIR="$TEST_ROOT/triage-runtime"
 mkdir -p "$MAC_AUTOPILOT_RUNTIME_DIR"
-jq -n --argjson until "$fixture_until" '{model_failure_backoff:{until_epoch:$until}}' > "$AGENT_HOME/state/1004.json"
-jq -n --argjson until "$fixture_until" '{triage_retry_after_epoch:$until}' > "$AGENT_HOME/state/1005.json"
+jq -n --argjson until "$fixture_until" '{model_failure_backoff:{until_epoch:$until}}' > "$TRIAGE_STATE_DIR/1004.json"
+jq -n --argjson until "$fixture_until" '{triage_retry_after_epoch:$until}' > "$TRIAGE_STATE_DIR/1005.json"
 jq -n '{units:[{id:"issue-805",issue:805,stage:"implement-pending"}]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/units.json"
 printf '0\n' > "$FAKE_GH_LOG.triage-list-count"
 jq -nc --argjson issue 910310 --argjson result "$VALID" '{issue:$issue,result:$result}' > "$FAKE_CODEX_OUTPUT"
@@ -421,16 +422,16 @@ assert_contains "closed issue invalidates its batch verdict" "$STALE_OUTPUT" 'is
 assert_not_contains "closed issue receives no triage label write" "$STALE_GH_LOG" 'issue edit 910801'
 assert_not_contains "closed issue receives no triage comment" "$STALE_GH_LOG" 'issue comment 910801'
 assert_eq "apply path rereads issue after batch snapshot" 3 "$(cat "${FAKE_GH_LOG}.views.910801")"
-assert_eq "stale batch verdict does not persist classification" false "$(jq 'has("risk_class")' "$AGENT_HOME/state/910801.json")"
+assert_eq "stale batch verdict does not persist classification" false "$(jq 'has("risk_class")' "$TRIAGE_STATE_DIR/910801.json")"
 
 # A ticket can become held or receive a retry deadline after the scheduler's
 # snapshot. The batch wrapper must re-check both before adding it to the prompt.
 : > "$FAKE_CODEX_ARGS"
 : > "$FAKE_GH_LOG"
 jq -n --argjson retry "$(( $(date +%s) + 600 ))" '{triage_retry_after_epoch:$retry}' \
-  > "$AGENT_HOME/state/910502.json"
+  > "$TRIAGE_STATE_DIR/910502.json"
 jq -n --argjson until "$(( $(date +%s) + 600 ))" '{model_failure_backoff:{until_epoch:$until}}' \
-  > "$AGENT_HOME/state/910503.json"
+  > "$TRIAGE_STATE_DIR/910503.json"
 set +e
 GUARD_OUTPUT="$(FAKE_ON_HOLD_ISSUE=910501 bash "$BATCH_SRC" --scheduled 910501 910502 910503 2>&1)"
 GUARD_STATUS=$?
@@ -452,17 +453,17 @@ TEST_UPDATED_AT="2026-09-26T11:21:51Z"
 printf '%s\n' '{"lastCommit":"stale"}' > "$ZF_REPO_DIR/.gitnexus/meta.json"
 jq -n --arg updated_at "$TEST_UPDATED_AT" \
   '{triage_retry_after_epoch:1,triage_freshness_deferred_issue_updated_at:$updated_at}' \
-  > "$AGENT_HOME/state/910504.json"
+  > "$TRIAGE_STATE_DIR/910504.json"
 jq -nc --argjson issue 910504 --argjson result "$VALID" '{issue:$issue,result:$result}' \
   > "$FAKE_CODEX_OUTPUT"
 RUN_OUTPUT="$(FAKE_ISSUE_UPDATED_AT="$TEST_UPDATED_AT" bash "$BATCH_SRC" --scheduled 910504 2>&1)"
 assert_contains "unchanged issue remains freshness-deferred without model retry" "$RUN_OUTPUT" 'all candidates still require the same unconfirmed L2 freshness'
 assert_eq "unchanged issue freshness retry deadline advances" true \
-  "$(jq -e --argjson now "$(date +%s)" '.triage_retry_after_epoch > $now' "$AGENT_HOME/state/910504.json" >/dev/null && echo true || echo false)"
+  "$(jq -e --argjson now "$(date +%s)" '.triage_retry_after_epoch > $now' "$TRIAGE_STATE_DIR/910504.json" >/dev/null && echo true || echo false)"
 assert_eq "unchanged issue does not invoke Codex again" 0 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
 assert_eq "deferred issue receives no GitHub mutation" 0 "$(wc -l < "$FAKE_GH_LOG" | tr -d ' ')"
 assert_eq "legacy freshness deferral initializes bounded start time" true \
-  "$(jq -e '.triage_freshness_deferred_since_epoch > 0' "$AGENT_HOME/state/910504.json" >/dev/null && echo true || echo false)"
+  "$(jq -e '.triage_freshness_deferred_since_epoch > 0' "$TRIAGE_STATE_DIR/910504.json" >/dev/null && echo true || echo false)"
 
 # Queue row 897 (2026-11-21): the batch reads the index and leaves refreshing
 # to the per-tick refresh unit. gitnexus_refresh_index_once opens
@@ -493,7 +494,7 @@ rm -f "$AGENT_HOME/gitnexus-analyze.lock"
 printf '%s\n' '{"lastCommit":"stale"}' > "$ZF_REPO_DIR/.gitnexus/meta.json"
 jq -n --arg updated_at "$TEST_UPDATED_AT" \
   '{triage_retry_after_epoch:1,triage_freshness_deferred_issue_updated_at:$updated_at}' \
-  > "$AGENT_HOME/state/910511.json"
+  > "$TRIAGE_STATE_DIR/910511.json"
 STALE_NO_REFRESH_OUTPUT="$(FAKE_ISSUE_UPDATED_AT="$TEST_UPDATED_AT" bash "$BATCH_SRC" --scheduled 910511 2>&1)"
 assert_contains "stale index still takes the not-confirmed branch" "$STALE_NO_REFRESH_OUTPUT" \
   'all candidates still require the same unconfirmed L2 freshness'
@@ -501,7 +502,7 @@ assert_eq "stale index defers the issue without a model call" 0 "$(wc -l < "$FAK
 assert_eq "stale index opens no GitNexus refresh lock either" false \
   "$(test -e "$AGENT_HOME/gitnexus-analyze.lock" && echo true || echo false)"
 assert_eq "stale index still advances the freshness retry deadline" true \
-  "$(jq -e --argjson now "$(date +%s)" '.triage_retry_after_epoch > $now' "$AGENT_HOME/state/910511.json" >/dev/null && echo true || echo false)"
+  "$(jq -e --argjson now "$(date +%s)" '.triage_retry_after_epoch > $now' "$TRIAGE_STATE_DIR/910511.json" >/dev/null && echo true || echo false)"
 
 # Three failed analyze runs clear the dead wait. Batch re-admits the unchanged
 # issue, while the per-issue apply path keeps its L2 gate closed and records why.
@@ -512,23 +513,23 @@ printf 'run\tfailed-1\t1\tsha\t10000000\t10000000\t124\t0\nrun\tfailed-2\t2\tsha
 printf '%s\n' "$(date +%s)" > "$AGENT_HOME/gitnexus-analyze-last-start"
 jq -n --arg updated_at "$TEST_UPDATED_AT" \
   '{triage_retry_after_epoch:1,triage_freshness_deferred_issue_updated_at:$updated_at}' \
-  > "$AGENT_HOME/state/910504.json"
+  > "$TRIAGE_STATE_DIR/910504.json"
 jq -nc '{category:"enhancement",state:"ready-for-agent",risk_class:"P1",level:"L2",entry_surface:"Web /chat/",acceptor:"maintainer",advisor_reason:"none",brief_md:"Summary: freshness failure fixture.",notes_md:"No questions.",expected_packages:["packages/react-example"],expected_paths:[],related:[],suspected_shared_cause:null,estimated_changed_lines:0}' \
   | jq -c --argjson issue 910504 '{issue:$issue,result:.}' > "$FAKE_CODEX_OUTPUT"
 RUN_OUTPUT="$(FAKE_ISSUE_UPDATED_AT="$TEST_UPDATED_AT" bash "$BATCH_SRC" --scheduled 910504 2>&1)"
 assert_not_contains "failed analyze streak bypasses batch freshness wait" "$RUN_OUTPUT" 'all candidates still require the same unconfirmed L2 freshness'
 assert_contains "batch reports why it skipped the unchanged-issue deferral" "$RUN_OUTPUT" 'last 3 GitNexus analyze runs failed'
 assert_eq "failed analyze streak re-admits issue to Codex" 1 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
-assert_eq "unconfirmed L2 keeps the model's state under the default" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/910504.json")"
+assert_eq "unconfirmed L2 keeps the model's state under the default" ready-for-agent "$(jq -r '.state' "$TRIAGE_STATE_DIR/910504.json")"
 assert_eq "failed streak does not schedule a future freshness retry" true \
-  "$(jq -r --argjson now "$(date +%s)" '(.triage_retry_after_epoch // 0) <= $now' "$AGENT_HOME/state/910504.json")"
+  "$(jq -r --argjson now "$(date +%s)" '(.triage_retry_after_epoch // 0) <= $now' "$TRIAGE_STATE_DIR/910504.json")"
 assert_contains "batch decision comment explains the skipped deferral" "$(cat "$FAKE_GH_LOG")" 'last 3 GitNexus analyze runs failed'
 assert_contains "batch decision comment records the unconfirmed impact" "$(cat "$FAKE_GH_LOG")" 'L2 impact freshness was not confirmed'
 
 : > "$FAKE_CODEX_ARGS"
 jq -n --arg updated_at "$TEST_UPDATED_AT" \
   '{triage_retry_after_epoch:1,triage_freshness_deferred_issue_updated_at:$updated_at}' \
-  > "$AGENT_HOME/state/910505.json"
+  > "$TRIAGE_STATE_DIR/910505.json"
 jq -nc --argjson issue 910505 --argjson result "$VALID" '{issue:$issue,result:$result}' \
   > "$FAKE_CODEX_OUTPUT"
 RUN_OUTPUT="$(FAKE_ISSUE_UPDATED_AT=2026-09-27T00:00:00Z bash "$BATCH_SRC" --scheduled 910505 2>&1)"
@@ -537,20 +538,20 @@ assert_eq "changed issue version returns to Codex" 1 "$(wc -l < "$FAKE_CODEX_ARG
 : > "$FAKE_CODEX_ARGS"
 jq -n --arg updated_at "$TEST_UPDATED_AT" \
   '{triage_retry_after_epoch:1,triage_freshness_deferred_issue_updated_at:$updated_at}' \
-  > "$AGENT_HOME/state/910507.json"
+  > "$TRIAGE_STATE_DIR/910507.json"
 jq -nc '{category:"enhancement",state:"ready-for-human",risk_class:"P1",level:"L2",entry_surface:"Web /chat/",acceptor:"maintainer",advisor_reason:"none",brief_md:"Summary: freshness fixture.",notes_md:"No questions.",expected_packages:["packages/react-example"],expected_paths:[],related:[],suspected_shared_cause:null,estimated_changed_lines:0}' \
   | jq -c --argjson issue 910507 '{issue:$issue,result:.}' > "$FAKE_CODEX_OUTPUT"
 RUN_OUTPUT="$(FAKE_ISSUE_UPDATED_AT="$TEST_UPDATED_AT" FAKE_ISSUE_UPDATED_AT_AFTER_FIRST_VIEW=2026-09-27T00:00:00Z bash "$BATCH_SRC" --scheduled 910507 2>&1)"
 assert_eq "live issue update after batch snapshot prevents retry suppression" 1 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
 assert_eq "freshness result records the version used for its verdict" "$TEST_UPDATED_AT" \
-  "$(jq -r '.triage_freshness_deferred_issue_updated_at' "$AGENT_HOME/state/910507.json")"
+  "$(jq -r '.triage_freshness_deferred_issue_updated_at' "$TRIAGE_STATE_DIR/910507.json")"
 
 : > "$FAKE_CODEX_ARGS"
 printf '%s\n' "{\"lastCommit\":\"$(git -C "$ZF_REPO_DIR" rev-parse HEAD)\"}" \
   > "$ZF_REPO_DIR/.gitnexus/meta.json"
 jq -n --arg updated_at "$TEST_UPDATED_AT" \
   '{triage_retry_after_epoch:1,triage_freshness_deferred_issue_updated_at:$updated_at}' \
-  > "$AGENT_HOME/state/910506.json"
+  > "$TRIAGE_STATE_DIR/910506.json"
 jq -nc --argjson issue 910506 --argjson result "$VALID" '{issue:$issue,result:$result}' \
   > "$FAKE_CODEX_OUTPUT"
 RUN_OUTPUT="$(FAKE_ISSUE_UPDATED_AT="$TEST_UPDATED_AT" bash "$BATCH_SRC" --scheduled 910506 2>&1)"
@@ -564,13 +565,13 @@ assert_eq "fresh index returns unchanged issue to Codex" 1 "$(wc -l < "$FAKE_COD
 printf '%s\n' '{"lastCommit":"stale"}' > "$ZF_REPO_DIR/.gitnexus/meta.json"
 jq -n --arg updated_at "$TEST_UPDATED_AT" --argjson since "$(( $(date +%s) - 7201 ))" \
   '{triage_retry_after_epoch:1,triage_freshness_deferred_issue_updated_at:$updated_at,triage_freshness_deferred_since_epoch:$since}' \
-  > "$AGENT_HOME/state/910508.json"
+  > "$TRIAGE_STATE_DIR/910508.json"
 jq -nc '{category:"enhancement",state:"ready-for-agent",risk_class:"P1",level:"L2",entry_surface:"Web /chat/",acceptor:"maintainer",advisor_reason:"none",brief_md:"Summary: stale L2 fixture.",notes_md:"No questions.",expected_packages:["packages/react-example"],expected_paths:[],related:[],suspected_shared_cause:null,estimated_changed_lines:0}' \
   | jq -c --argjson issue 910508 '{issue:$issue,result:.}' > "$FAKE_CODEX_OUTPUT"
 RUN_OUTPUT="$(FAKE_ISSUE_UPDATED_AT="$TEST_UPDATED_AT" bash "$BATCH_SRC" --scheduled 910508 2>&1)"
 assert_not_contains "expired freshness deferral does not skip stale L2 triage" "$RUN_OUTPUT" 'all candidates still require the same unconfirmed L2 freshness'
 assert_eq "expired freshness deferral invokes Codex once" 1 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
-assert_eq "stale L2 result keeps the model's state under the default" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/910508.json")"
+assert_eq "stale L2 result keeps the model's state under the default" ready-for-agent "$(jq -r '.state' "$TRIAGE_STATE_DIR/910508.json")"
 assert_contains "stale L2 result enters the implement queue" "$(cat "$FAKE_GH_LOG")" '--add-label ready-for-agent'
 assert_not_contains "stale L2 result is not routed to the advisor by default" "$(cat "$FAKE_GH_LOG")" '--add-label needs-advisor'
 assert_contains "stale L2 comment records the unconfirmed impact" "$(cat "$FAKE_GH_LOG")" 'L2 impact freshness was not confirmed'
@@ -583,13 +584,13 @@ assert_contains "stale L2 comment records the unconfirmed impact" "$(cat "$FAKE_
 printf '%s\n' '{"lastCommit":"stale"}' > "$ZF_REPO_DIR/.gitnexus/meta.json"
 jq -n --arg updated_at "$TEST_UPDATED_AT" --argjson retry "$(( $(date +%s) + 600 ))" --argjson since "$(date +%s)" \
   '{triage_retry_after_epoch:$retry,triage_freshness_deferred_issue_updated_at:$updated_at,triage_freshness_deferred_since_epoch:$since}' \
-  > "$AGENT_HOME/state/910509.json"
+  > "$TRIAGE_STATE_DIR/910509.json"
 jq -nc '{category:"enhancement",state:"ready-for-agent",risk_class:"P1",level:"L2",entry_surface:"Web /chat/",acceptor:"maintainer",advisor_reason:"none",brief_md:"Summary: maintainer test.",notes_md:"Index freshness unconfirmed.",expected_packages:["packages/react-example"],expected_paths:[],related:[],suspected_shared_cause:null,estimated_changed_lines:0}' \
   | jq -c --argjson issue 910509 '{issue:$issue,result:.}' > "$FAKE_CODEX_OUTPUT"
 RUN_OUTPUT="$(FAKE_AUTHOR=maintainer FAKE_ISSUE_UPDATED_AT="$TEST_UPDATED_AT" bash "$BATCH_SRC" --scheduled 910509 2>&1)"
 assert_eq "founder-test freshness deadline does not suppress triage" 1 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
 assert_contains "founder-filed issue gets founder-test label at intake" "$(cat "$FAKE_GH_LOG")" 'issue edit 910509 --repo test/repo --add-label founder-test'
-assert_eq "founder-test stale L2 keeps the model's state under the default" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/910509.json")"
+assert_eq "founder-test stale L2 keeps the model's state under the default" ready-for-agent "$(jq -r '.state' "$TRIAGE_STATE_DIR/910509.json")"
 assert_contains "founder-test stale L2 enters the implement queue" "$(cat "$FAKE_GH_LOG")" '--add-label ready-for-agent'
 assert_not_contains "founder-test stale L2 is not routed to the advisor by default" "$(cat "$FAKE_GH_LOG")" '--add-label needs-advisor'
 
@@ -602,8 +603,8 @@ MISSING_STATUS=$?
 set -e
 assert_eq "missing result does not fail its batch" 0 "$MISSING_STATUS"
 assert_contains "missing result is isolated for scoped retry" "$MISSING_OUTPUT" 'failed_or_missing=1'
-assert_eq "missing member waits for a scoped retry" true "$(jq -e --argjson now "$(date +%s)" '.model_failure_backoff.until_epoch > $now' "$AGENT_HOME/state/910402.json" >/dev/null && echo true || echo false)"
-assert_eq "missing member is marked for retry alone" true "$(jq -r '.triage_batch_retry_alone' "$AGENT_HOME/state/910402.json")"
+assert_eq "missing member waits for a scoped retry" true "$(jq -e --argjson now "$(date +%s)" '.model_failure_backoff.until_epoch > $now' "$TRIAGE_STATE_DIR/910402.json" >/dev/null && echo true || echo false)"
+assert_eq "missing member is marked for retry alone" true "$(jq -r '.triage_batch_retry_alone' "$TRIAGE_STATE_DIR/910402.json")"
 MISSING_ISSUE_EDIT="$(sed -n '/^issue edit 910402 /p' "$FAKE_GH_LOG")"
 assert_not_contains "missing issue stays out of advisor until its solo retry" "$MISSING_ISSUE_EDIT" '--add-label needs-advisor'
 assert_not_contains "second cap leftover stays unapplied" "$(cat "$FAKE_GH_LOG")" 'issue edit 910403'
@@ -618,7 +619,7 @@ printf '%s\n' "{\"lastCommit\":\"$(git -C "$ZF_REPO_DIR" rev-parse HEAD)\"}" \
 jq -n '[910901] | map({number:.,labels:[{name:"needs-triage"}]})' > "$FAKE_TRIAGE_QUEUE_BEFORE_FILE"
 echo '[]' > "$FAKE_TRIAGE_QUEUE_AFTER_FILE"
 printf '0\n' > "$FAKE_GH_LOG.triage-list-count"
-jq -n '{triage_batch_retry_alone:true}' > "$AGENT_HOME/state/910901.json"
+jq -n '{triage_batch_retry_alone:true}' > "$TRIAGE_STATE_DIR/910901.json"
 jq -nc --argjson issue 910901 --argjson result "$INVALID" '{issue:$issue,result:$result}' > "$FAKE_CODEX_OUTPUT"
 set +e
 SOLO_INVALID_OUTPUT="$(ZF_TRIAGE_TICK_ID=solo-invalid-910901 bash "$BATCH_SRC" --scheduled 910901 2>&1)"
@@ -626,29 +627,29 @@ SOLO_INVALID_STATUS=$?
 set -e
 assert_eq "solo retry run with an invalid record exits cleanly" 0 "$SOLO_INVALID_STATUS"
 assert_contains "solo run reports its invalid record" "$SOLO_INVALID_OUTPUT" 'failed_or_missing=1'
-assert_eq "solo invalid record removes the retry-alone flag" false "$(jq -r '.triage_batch_retry_alone // false' "$AGENT_HOME/state/910901.json")"
-assert_eq "solo invalid record counts its first solo result failure" 1 "$(jq -r '.triage_solo_result_failures // 0' "$AGENT_HOME/state/910901.json")"
+assert_eq "solo invalid record removes the retry-alone flag" false "$(jq -r '.triage_batch_retry_alone // false' "$TRIAGE_STATE_DIR/910901.json")"
+assert_eq "solo invalid record counts its first solo result failure" 1 "$(jq -r '.triage_solo_result_failures // 0' "$TRIAGE_STATE_DIR/910901.json")"
 
-jq -n '{triage_batch_retry_alone:true,triage_solo_result_failures:1}' > "$AGENT_HOME/state/910903.json"
+jq -n '{triage_batch_retry_alone:true,triage_solo_result_failures:1}' > "$TRIAGE_STATE_DIR/910903.json"
 : > "$FAKE_CODEX_OUTPUT"
 set +e
 SOLO_NONZERO_OUTPUT="$(FAKE_CODEX_STATUS=1 ZF_TRIAGE_TICK_ID=solo-nonzero-910903 bash "$BATCH_SRC" --scheduled 910903 2>&1)"
 SOLO_NONZERO_STATUS=$?
 set -e
 assert_eq "solo retry run with a non-zero model exit exits cleanly" 0 "$SOLO_NONZERO_STATUS"
-assert_eq "non-zero model exit still removes the retry-alone flag" false "$(jq -r '.triage_batch_retry_alone // false' "$AGENT_HOME/state/910903.json")"
-assert_eq "non-zero model exit leaves the solo failure counter unchanged" 1 "$(jq -r '.triage_solo_result_failures // 0' "$AGENT_HOME/state/910903.json")"
+assert_eq "non-zero model exit still removes the retry-alone flag" false "$(jq -r '.triage_batch_retry_alone // false' "$TRIAGE_STATE_DIR/910903.json")"
+assert_eq "non-zero model exit leaves the solo failure counter unchanged" 1 "$(jq -r '.triage_solo_result_failures // 0' "$TRIAGE_STATE_DIR/910903.json")"
 
-jq -n '{triage_batch_retry_alone:true,triage_solo_result_failures:1}' > "$AGENT_HOME/state/910904.json"
+jq -n '{triage_batch_retry_alone:true,triage_solo_result_failures:1}' > "$TRIAGE_STATE_DIR/910904.json"
 jq -nc --argjson issue 910904 --argjson result "$VALID" '{issue:$issue,result:$result}' > "$FAKE_CODEX_OUTPUT"
 set +e
 SOLO_VALID_OUTPUT="$(ZF_TRIAGE_TICK_ID=solo-valid-910904 bash "$BATCH_SRC" --scheduled 910904 2>&1)"
 SOLO_VALID_STATUS=$?
 set -e
 assert_eq "solo retry run with a valid record exits cleanly" 0 "$SOLO_VALID_STATUS"
-assert_eq "solo valid record applies its verdict" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/910904.json")"
-assert_eq "solo valid record leaves no retry-alone flag" false "$(jq -r '.triage_batch_retry_alone // false' "$AGENT_HOME/state/910904.json")"
-assert_eq "solo valid record clears the solo failure counter" 0 "$(jq -r '.triage_solo_result_failures // 0' "$AGENT_HOME/state/910904.json")"
+assert_eq "solo valid record applies its verdict" ready-for-agent "$(jq -r '.state' "$TRIAGE_STATE_DIR/910904.json")"
+assert_eq "solo valid record leaves no retry-alone flag" false "$(jq -r '.triage_batch_retry_alone // false' "$TRIAGE_STATE_DIR/910904.json")"
+assert_eq "solo valid record clears the solo failure counter" 0 "$(jq -r '.triage_solo_result_failures // 0' "$TRIAGE_STATE_DIR/910904.json")"
 
 # The second solo result failure goes through the terminal path, not back to
 # a queue: conclude_run is stubbed so the call itself is the assertion. The
@@ -713,8 +714,8 @@ assert_eq "apply failure keeps one result file" 1 "$(find "$AGENT_HOME/triage-ke
 assert_eq "apply failure keeps the snapshot beside it" 1 "$(find "$AGENT_HOME/triage-kept" -name '911001-*.snapshot.json' 2>/dev/null | wc -l | tr -d ' ')"
 assert_eq "kept pair name carries the issue number and a UTC stamp" 1 \
   "$(ls "$AGENT_HOME/triage-kept" 2>/dev/null | grep -cE '^911001-[0-9]{8}T[0-9]{6}Z[.]result[.]json$')"
-assert_eq "apply failure sets no retry-alone flag" false "$(jq -r '.triage_batch_retry_alone // false' "$AGENT_HOME/state/911001.json")"
-assert_eq "apply failure adds no solo result counter" 0 "$(jq -r '.triage_solo_result_failures // 0' "$AGENT_HOME/state/911001.json")"
+assert_eq "apply failure sets no retry-alone flag" false "$(jq -r '.triage_batch_retry_alone // false' "$TRIAGE_STATE_DIR/911001.json")"
+assert_eq "apply failure adds no solo result counter" 0 "$(jq -r '.triage_solo_result_failures // 0' "$TRIAGE_STATE_DIR/911001.json")"
 
 rm -f "${FAKE_GH_LOG}.view-fail-from.911001"
 : > "$FAKE_CODEX_ARGS"
@@ -724,7 +725,7 @@ KEPT_APPLY_OUTPUT="$(CODEX_MODEL=gpt-6.1-terra ZF_TRIAGE_TICK_ID=kept-apply-9110
 assert_contains "unchanged issue applies its kept result" "$KEPT_APPLY_OUTPUT" 'applied its kept result without a model call'
 assert_contains "run with only kept results ends without a model call" "$KEPT_APPLY_OUTPUT" 'no model call'
 assert_eq "kept-result apply makes no model call" 0 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
-assert_eq "kept result applies the verdict" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/911001.json")"
+assert_eq "kept result applies the verdict" ready-for-agent "$(jq -r '.state' "$TRIAGE_STATE_DIR/911001.json")"
 assert_eq "successful kept apply deletes the pair" 0 "$(find "$AGENT_HOME/triage-kept" -name '911001-*' 2>/dev/null | wc -l | tr -d ' ')"
 
 jq -nc --argjson issue 911002 --argjson result "$VALID" '{issue:$issue,result:$result}' > "$FAKE_CODEX_OUTPUT"
@@ -756,7 +757,7 @@ jq -nc --argjson result "$VALID" '{issue:911004,result:$result},{issue:911005,re
 printf '2\n' > "${FAKE_GH_LOG}.view-fail-from.911004"
 ZF_TRIAGE_TICK_ID=kept-fail-911004 bash "$BATCH_SRC" --scheduled 911004 911005 >/dev/null 2>&1
 assert_eq "only the failing issue keeps a pair" 1 "$(find "$AGENT_HOME/triage-kept" -name '911004-*.result.json' | wc -l | tr -d ' ')"
-assert_eq "the other issue applied normally" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/911005.json")"
+assert_eq "the other issue applied normally" ready-for-agent "$(jq -r '.state' "$TRIAGE_STATE_DIR/911005.json")"
 rm -f "${FAKE_GH_LOG}.view-fail-from.911004"
 jq -nc --argjson issue 911005 --argjson result "$VALID" '{issue:$issue,result:$result}' > "$FAKE_CODEX_OUTPUT"
 : > "$FAKE_CODEX_ARGS"
@@ -820,8 +821,8 @@ assert_contains "resumed run applies every kept pair without a model call" "$KEP
 assert_eq "resumed run never invokes the model" 0 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
 assert_eq "resumed run consumes every kept pair" 0 \
   "$(find "$AGENT_HOME/triage-kept" \( -name '911501-*' -o -name '911502-*' -o -name '911503-*' \) 2>/dev/null | wc -l | tr -d ' ')"
-assert_eq "resumed run applies the interrupted issue's verdict" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/911501.json")"
-assert_eq "resumed run applies an unreached issue's verdict" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/911502.json")"
+assert_eq "resumed run applies the interrupted issue's verdict" ready-for-agent "$(jq -r '.state' "$TRIAGE_STATE_DIR/911501.json")"
+assert_eq "resumed run applies an unreached issue's verdict" ready-for-agent "$(jq -r '.state' "$TRIAGE_STATE_DIR/911502.json")"
 
 # Before the first apply finishes, every valid result of the batch is
 # already on disk; a run whose applies all succeed leaves no pair behind.
@@ -853,8 +854,8 @@ assert_eq "held batch finishes cleanly once the gate opens" 0 "$HELD_STATUS"
 assert_contains "held batch applied both records" "$(cat "$TEST_ROOT/held-run.out")" 'applied 2 valid result(s)'
 assert_eq "a run where every apply succeeds leaves no pair" 0 \
   "$(find "$AGENT_HOME/triage-kept" \( -name '911511-*' -o -name '911512-*' \) 2>/dev/null | wc -l | tr -d ' ')"
-assert_eq "held batch applied the hung issue's verdict" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/911511.json")"
-assert_eq "held batch applied the queued issue's verdict" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/911512.json")"
+assert_eq "held batch applied the hung issue's verdict" ready-for-agent "$(jq -r '.state' "$TRIAGE_STATE_DIR/911511.json")"
+assert_eq "held batch applied the queued issue's verdict" ready-for-agent "$(jq -r '.state' "$TRIAGE_STATE_DIR/911512.json")"
 
 # An invalid record never becomes a kept pair; it still goes to triage-invalid.
 jq -n '[911531] | map({number:.,labels:[{name:"needs-triage"}]})' > "$FAKE_TRIAGE_QUEUE_BEFORE_FILE"
@@ -976,25 +977,25 @@ assert_eq "mostly-failed batch exits cleanly" 0 "$BATCH_LEVEL_STATUS"
 assert_contains "mostly-failed batch logs the batch-level line with both numbers" "$BATCH_LEVEL_OUTPUT" \
   'batch-level failure: 3 of 4 included issues have no valid result'
 for n in 911102 911103 911104; do
-  assert_eq "batch-level failure flags #$n for no solo retry" false "$(jq -r '.triage_batch_retry_alone // false' "$AGENT_HOME/state/$n.json")"
-  assert_eq "batch-level failure still backs off #$n" true "$(jq -e --argjson now "$(date +%s)" '.model_failure_backoff.until_epoch > $now' "$AGENT_HOME/state/$n.json" >/dev/null && echo true || echo false)"
-  assert_eq "batch-level backoff names the batch result caller" run-triage-batch:triage-result "$(jq -r '.model_failure_backoff.caller' "$AGENT_HOME/state/$n.json")"
+  assert_eq "batch-level failure flags #$n for no solo retry" false "$(jq -r '.triage_batch_retry_alone // false' "$TRIAGE_STATE_DIR/$n.json")"
+  assert_eq "batch-level failure still backs off #$n" true "$(jq -e --argjson now "$(date +%s)" '.model_failure_backoff.until_epoch > $now' "$TRIAGE_STATE_DIR/$n.json" >/dev/null && echo true || echo false)"
+  assert_eq "batch-level backoff names the batch result caller" run-triage-batch:triage-result "$(jq -r '.model_failure_backoff.caller' "$TRIAGE_STATE_DIR/$n.json")"
 done
-assert_eq "the one valid result still applies" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/911101.json")"
+assert_eq "the one valid result still applies" ready-for-agent "$(jq -r '.state' "$TRIAGE_STATE_DIR/911101.json")"
 
 jq -n '[911111, 911112, 911113, 911114] | map({number:.,labels:[{name:"needs-triage"}]})' > "$FAKE_TRIAGE_QUEUE_BEFORE_FILE"
 printf '0\n' > "$FAKE_GH_LOG.triage-list-count"
 jq -nc --argjson result "$VALID" --argjson invalid "$INVALID" \
   '{issue:911111,result:$result},{issue:911112,result:$invalid},{issue:911113,result:$result},{issue:911114,result:$result}' > "$FAKE_CODEX_OUTPUT"
 ZF_TRIAGE_TICK_ID=batch-onebad-9111 AGENT_TRIAGE_CAP=4 bash "$BATCH_SRC" --scheduled 911111 911112 911113 911114 >/dev/null 2>&1
-assert_eq "one invalid of four still gets the solo flag" true "$(jq -r '.triage_batch_retry_alone // false' "$AGENT_HOME/state/911112.json")"
+assert_eq "one invalid of four still gets the solo flag" true "$(jq -r '.triage_batch_retry_alone // false' "$TRIAGE_STATE_DIR/911112.json")"
 
 jq -n '[911121, 911122] | map({number:.,labels:[{name:"needs-triage"}]})' > "$FAKE_TRIAGE_QUEUE_BEFORE_FILE"
 printf '0\n' > "$FAKE_GH_LOG.triage-list-count"
 jq -nc --argjson result "$VALID" --argjson invalid "$INVALID" \
   '{issue:911121,result:$result},{issue:911122,result:$invalid}' > "$FAKE_CODEX_OUTPUT"
 ZF_TRIAGE_TICK_ID=batch-half-9111 bash "$BATCH_SRC" --scheduled 911121 911122 >/dev/null 2>&1
-assert_eq "half failed is not more than half: the solo flag stays" true "$(jq -r '.triage_batch_retry_alone // false' "$AGENT_HOME/state/911122.json")"
+assert_eq "half failed is not more than half: the solo flag stays" true "$(jq -r '.triage_batch_retry_alone // false' "$TRIAGE_STATE_DIR/911122.json")"
 
 # Queue row 897, round 2: a schema failure names the first failing path and
 # why, and the invalid record is kept under $AGENT_HOME/triage-invalid
@@ -1044,16 +1045,16 @@ TIMEOUT_OUTPUT="$(FAKE_CODEX_STATUS=124 bash "$BATCH_SRC" --scheduled 910601 2>&
 TIMEOUT_STATUS=$?
 set -e
 assert_eq "timed-out batch exits cleanly for later retry" 0 "$TIMEOUT_STATUS"
-assert_eq "timed-out batch refunds the failure bookkeeping attempt" 0 "$(jq -r '.attempts // 0' "$AGENT_HOME/state/910601.json")"
-assert_eq "timed-out batch keeps transient retry note" 124 "$(jq -r '.model_policy.retry_note.status // 0' "$AGENT_HOME/state/910601.json")"
-assert_eq "timed-out batch does not advance policy" null "$(jq -r '.model_policy.failure.transition // null' "$AGENT_HOME/state/910601.json")"
+assert_eq "timed-out batch refunds the failure bookkeeping attempt" 0 "$(jq -r '.attempts // 0' "$TRIAGE_STATE_DIR/910601.json")"
+assert_eq "timed-out batch keeps transient retry note" 124 "$(jq -r '.model_policy.retry_note.status // 0' "$TRIAGE_STATE_DIR/910601.json")"
+assert_eq "timed-out batch does not advance policy" null "$(jq -r '.model_policy.failure.transition // null' "$TRIAGE_STATE_DIR/910601.json")"
 
 # A provider-capacity line in Codex's transcript is an environment outage,
 # not a failed triage attempt. Keep the same model rung and identity.
 : > "$FAKE_CODEX_ARGS"
 : > "$FAKE_CODEX_OUTPUT"
 jq -n '{attempts:2,model_policy:{unit:"triage",step:"work_retry"}}' \
-  > "$AGENT_HOME/state/910604.json"
+  > "$TRIAGE_STATE_DIR/910604.json"
 CAPACITY_TRANSCRIPT='Selected model is at capacity'
 set +e
 CAPACITY_BATCH_OUTPUT="$(FAKE_CODEX_STATUS=1 FAKE_CODEX_TRANSCRIPT="$CAPACITY_TRANSCRIPT" \
@@ -1063,7 +1064,7 @@ set -e
 assert_eq "capacity batch exits cleanly for same-identity retry" 0 "$CAPACITY_BATCH_STATUS"
 assert_contains "fake Codex nonzero result reaches batch failure handler" \
   "$CAPACITY_BATCH_OUTPUT" 'Codex returned exit 1'
-CAPACITY_STATE="$(cat "$AGENT_HOME/state/910604.json")"
+CAPACITY_STATE="$(cat "$TRIAGE_STATE_DIR/910604.json")"
 assert_eq "capacity batch refunds dispatch attempt" 2 "$(jq -r '.attempts' <<< "$CAPACITY_STATE")"
 assert_eq "capacity batch keeps policy rung" work_retry "$(jq -r '.model_policy.step' <<< "$CAPACITY_STATE")"
 assert_eq "capacity batch records refunded retry" true "$(jq -r '.model_policy.retry_note.attempt_refunded' <<< "$CAPACITY_STATE")"
@@ -1085,12 +1086,12 @@ rm -f "$AGENT_HOME/codex-exhausted-until.model-$CAPACITY_MODEL.capacity"
 : > "$FAKE_CODEX_OUTPUT"
 CONFIG_TRANSCRIPT="ERROR: unexpected status 404 Not Found: model ($MODEL_POLICY_TEST_WORK_MODEL) may not exist or you may not have access"
 MIXED_TIMEOUT_OUTPUT="$(FAKE_CODEX_STATUS=124 FAKE_CODEX_TRANSCRIPT="$CONFIG_TRANSCRIPT" bash "$BATCH_SRC" --scheduled 910603 2>&1)"
-assert_eq "timeout outranks earlier 404 transcript" 124 "$(jq -r '.model_policy.retry_note.status // 0' "$AGENT_HOME/state/910603.json")"
-assert_eq "timeout with 404 text refunds attempt" 0 "$(jq -r '.attempts // 0' "$AGENT_HOME/state/910603.json")"
+assert_eq "timeout outranks earlier 404 transcript" 124 "$(jq -r '.model_policy.retry_note.status // 0' "$TRIAGE_STATE_DIR/910603.json")"
+assert_eq "timeout with 404 text refunds attempt" 0 "$(jq -r '.attempts // 0' "$TRIAGE_STATE_DIR/910603.json")"
 assert_eq "timeout with 404 text leaves config open" false "$(test -e "$AGENT_HOME/model-config-work.json" && echo true || echo false)"
 CONFIG_BATCH_OUTPUT="$(FAKE_CODEX_STATUS=1 FAKE_CODEX_TRANSCRIPT="$CONFIG_TRANSCRIPT" bash "$BATCH_SRC" --scheduled 910602 2>&1)"
-assert_eq "configuration transcript keeps work rung" null "$(jq -r '.model_policy.failure.transition // null' "$AGENT_HOME/state/910602.json")"
-assert_eq "configuration transcript refunds failed attempt" 0 "$(jq -r '.attempts // 0' "$AGENT_HOME/state/910602.json")"
+assert_eq "configuration transcript keeps work rung" null "$(jq -r '.model_policy.failure.transition // null' "$TRIAGE_STATE_DIR/910602.json")"
+assert_eq "configuration transcript refunds failed attempt" 0 "$(jq -r '.attempts // 0' "$TRIAGE_STATE_DIR/910602.json")"
 assert_eq "configuration transcript records one env fault" 1 "$(wc -l < "$AGENT_HOME/env-faults/env:model-config:work:$MODEL_POLICY_TEST_WORK_IDENTITY.log")"
 assert_eq "configuration transcript leaves PAUSE absent" false "$(test -e "$AGENT_HOME/PAUSE" && echo true || echo false)"
 : > "$FAKE_CODEX_ARGS"
@@ -1119,17 +1120,17 @@ jq -n '{
   advisor_admission_measure_only:true,
   pending_advisor_verdict:{result:{verdict:"guarded"}},
   model_policy:{unit:"triage",step:"advisor",resume_stage:"triage"}
-}' > "$AGENT_HOME/state/910702.json"
+}' > "$TRIAGE_STATE_DIR/910702.json"
 jq -nc --argjson issue 910702 --argjson result "$VALID" \
   '{issue:$issue,result:$result}' > "$FAKE_CODEX_OUTPUT"
 PARTIAL_BATCH_OUTPUT="$(FAKE_ISSUE_READY_FOR_AGENT=910702 bash "$BATCH_SRC" --scheduled 910702 2>&1)"
 assert_eq "2025 partial apply clears stale advisor step after measurement" false \
-  "$(jq '.model_policy.step == "advisor"' "$AGENT_HOME/state/910702.json")"
+  "$(jq '.model_policy.step == "advisor"' "$TRIAGE_STATE_DIR/910702.json")"
 assert_eq "2025 partial apply sends ticket to triage model" 1 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
 assert_contains "2025 partial apply tells model to measure only" "$(cat "$FAKE_PROMPT_CAPTURE")" "advisor already admitted this episode"
 assert_not_contains "2025 partial apply never re-routes to advisor" "$(cat "$FAKE_GH_LOG")" "--add-label needs-advisor"
 assert_eq "2025 successful measurement consumes admission marker" false \
-  "$(jq 'has("advisor_admission_measure_only")' "$AGENT_HOME/state/910702.json")"
+  "$(jq 'has("advisor_admission_measure_only")' "$TRIAGE_STATE_DIR/910702.json")"
 unset FAKE_ISSUE_READY_FOR_AGENT
 
 # Issue #1145 (2026-11-06): a ticket whose advisor convergence pass is still
@@ -1155,7 +1156,7 @@ jq -n '{
   advisor_convergence_pass:true,
   advisor_convergence_pass_attempt:2,
   model_policy:{unit:"triage",step:"advisor"}
-}' > "$AGENT_HOME/state/910802.json"
+}' > "$TRIAGE_STATE_DIR/910802.json"
 jq -nc --argjson issue 910802 --argjson result "$VALID" \
   '{issue:$issue,result:$result}' > "$FAKE_CODEX_OUTPUT"
 LOOP_OUTPUT_1="$(FAKE_ISSUE_READY_FOR_AGENT=910802 bash "$BATCH_SRC" --scheduled 910802 2>&1)"
@@ -1166,7 +1167,7 @@ assert_eq "first tick logs exactly one policy_step line" 1 \
 assert_eq "policy_step line says kept, not routed" kept \
   "$(grep 'advisor-route issue=#910802 reason=policy_step' "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log" | tail -1 | sed -n 's/.*outcome=\([a-z-]*\).*/\1/p')"
 assert_eq "first tick advances the ladder off the advisor rung" false \
-  "$(jq '.model_policy.step == "advisor"' "$AGENT_HOME/state/910802.json")"
+  "$(jq '.model_policy.step == "advisor"' "$TRIAGE_STATE_DIR/910802.json")"
 assert_not_contains "the kept route never writes the needs-advisor label" "$(cat "$FAKE_GH_LOG")" '--add-label needs-advisor'
 LOOP_OUTPUT_2="$(FAKE_ISSUE_READY_FOR_AGENT=910802 bash "$BATCH_SRC" --scheduled 910802 2>&1)"
 assert_eq "second tick does not route the same episode again" 1 \
@@ -1186,7 +1187,7 @@ assert_eq "budget-refused batch exits cleanly" 0 "$BUDGET_BATCH_STATUS"
 assert_contains "budget-refused batch reports deferral" "$BUDGET_BATCH_OUTPUT" 'Codex budget/provider hold'
 assert_eq "budget-refused batch never invokes Codex" 0 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
 assert_eq "budget-refused batch does not spend issue attempt" 0 \
-  "$(jq -r '.attempts // 0' "$AGENT_HOME/state/910703.json")"
+  "$(jq -r '.attempts // 0' "$TRIAGE_STATE_DIR/910703.json")"
 
 # Stage prompt templates each carry a recorded byte budget (rounded up to 1 KB).
 # A template over its budget fails; shrink it before raising the number here.

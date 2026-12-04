@@ -248,25 +248,25 @@ CHECKS_BLOCKED_OLD=910602
 CHECKS_BLOCKED_REPEAT=910603
 CHECKS_BLOCKED_HELD=910604
 for checks_issue in "$CHECKS_BLOCKED_RECENT" "$CHECKS_BLOCKED_OLD" "$CHECKS_BLOCKED_REPEAT" "$CHECKS_BLOCKED_HELD"; do
-  mkdir -p "$AGENT_HOME/state"
+  mkdir -p "$STATE_DIR"
 done
 jq -cn --arg head "$CHECKS_BLOCKED_HEAD" --arg at "$CHECKS_BLOCKED_RECENT_AT" \
   --arg summary 'blocked by the sandbox policy' \
   '{attempts:1,state:"checks-blocked",run:{outcome:"checks-blocked",evidence:{mandatory_checks:{status:"blocked",head_sha:$head,summary:$summary,recorded_at:$at}}}}' \
-  > "$AGENT_HOME/state/$CHECKS_BLOCKED_RECENT.json"
+  > "$STATE_DIR/$CHECKS_BLOCKED_RECENT.json"
 jq -cn --arg head "$CHECKS_BLOCKED_HEAD" --arg at "$CHECKS_BLOCKED_OLD_AT" \
   --arg summary 'required suite could not reach loopback service' \
   '{attempts:1,state:"checks-blocked",run:{outcome:"checks-blocked",evidence:{mandatory_checks:{status:"blocked",head_sha:$head,summary:$summary,recorded_at:$at}}}}' \
-  > "$AGENT_HOME/state/$CHECKS_BLOCKED_OLD.json"
+  > "$STATE_DIR/$CHECKS_BLOCKED_OLD.json"
 jq -cn --arg head "$CHECKS_BLOCKED_HEAD" --arg at "$CHECKS_BLOCKED_OLD_AT" \
   --arg summary 'required suite could not reach loopback service' \
   --arg auto "$CHECKS_BLOCKED_HEAD" \
   '{attempts:1,state:"checks-blocked",checks_blocked:{auto_requeued_head_sha:$auto},run:{outcome:"checks-blocked",evidence:{mandatory_checks:{status:"blocked",head_sha:$head,summary:$summary,recorded_at:$at}}}}' \
-  > "$AGENT_HOME/state/$CHECKS_BLOCKED_REPEAT.json"
+  > "$STATE_DIR/$CHECKS_BLOCKED_REPEAT.json"
 jq -cn --arg head "$CHECKS_BLOCKED_HEAD" --arg at "$CHECKS_BLOCKED_RECENT_AT" \
   --arg summary 'blocked by the sandbox policy' \
   '{attempts:1,state:"checks-blocked",run:{outcome:"checks-blocked",evidence:{mandatory_checks:{status:"blocked",head_sha:$head,summary:$summary,recorded_at:$at}}}}' \
-  > "$AGENT_HOME/state/$CHECKS_BLOCKED_HELD.json"
+  > "$STATE_DIR/$CHECKS_BLOCKED_HELD.json"
 
 run_checks_blocked_sweep "$CHECKS_BLOCKED_RECENT" danger-full-access
 assert_eq 'sandbox-only receipt is auto-requeued once sandbox is removed' ready-for-agent \
@@ -403,7 +403,7 @@ if ! FASTLANE_OUTPUT="$(AGENT_HOME="$FASTLANE_HOME" FASTLANE_LOG="$FASTLANE_LOG"
     eval "$2"
     NIGHT="$AGENT_HOME/night"
     REPO_DIR="$FASTLANE_REPO"
-    mkdir -p "$NIGHT" "$AGENT_HOME/state"
+    mkdir -p "$NIGHT" "$STATE_DIR"
     node() {
       if [ "$1" = "$REPO_DIR/scripts/branch-delivery-policy.mjs" ]; then
         shift
@@ -1906,10 +1906,11 @@ assert_contains 'advisor snapshot avoids all per-issue gh issue view calls' \
   "$ADVISOR_HOLD_SELECTION" 'gh-issue-view-calls=0'
 
 ADVISOR_LEDGER_HOME="$(mktemp -d)"
+ADVISOR_LEDGER_STATE_DIR="$(test_state_dir_for "$ADVISOR_LEDGER_HOME" "$ZF_REPO")"
 run_advisor_selection() (
   local pending="$1" stale="$2" queue_count="$3" active="$4" queue_failed="${5:-0}"
   AGENT_HOME="$ADVISOR_LEDGER_HOME"
-  STATE_DIR="$AGENT_HOME/state"
+  STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
   mkdir -p "$STATE_DIR"
   IMPLEMENT_TICK_ID=20260923T000000Z
   ADVISOR_BATCH_MIN=1
@@ -1947,7 +1948,7 @@ SINGLE_QUEUE_SELECTION="$(run_advisor_selection '' '' 1 0 2>&1)"
 ADVISOR_QUARANTINE_BLOCKED="$(ADVISOR_CANARY_BLOCKED=1 run_advisor_selection '' '' 1 0 2>&1)"
 assert_eq 'blocked advisor scope is recorded from the parent-shell dispatch check' \
   'quarantine:skipped' \
-  "$(jq -r '[(.advisor_tick_decision.gate // "missing"),(.advisor_tick_decision.outcome // "missing")] | join(":")' "$ADVISOR_LEDGER_HOME/state/930102.json")"
+  "$(jq -r '[(.advisor_tick_decision.gate // "missing"),(.advisor_tick_decision.outcome // "missing")] | join(":")' "$ADVISOR_LEDGER_STATE_DIR/930102.json")"
 ADVISOR_CALL_FAILURE_STATUS=0
 ADVISOR_CALL_FAILURE_OUT="$(ADVISOR_BATCH_LAUNCH_STATUS=1 run_advisor_selection '' '' 1 0 2>&1)" || ADVISOR_CALL_FAILURE_STATUS=$?
 assert_eq 'advisor caller explicitly propagates real launch failure' 1 "$ADVISOR_CALL_FAILURE_STATUS"
@@ -1970,7 +1971,7 @@ else
   echo 'not ok - stale job marker suppresses batch or lacks bypass audit'
   FAILED=1
 fi
-STALE_PENDING_RECORD="$(jq -c '.advisor_tick_decision' "$ADVISOR_LEDGER_HOME/state/1391.json")"
+STALE_PENDING_RECORD="$(jq -c '.advisor_tick_decision' "$ADVISOR_LEDGER_STATE_DIR/1391.json")"
 assert_eq "stale bypass decision records its gate" \
   "pending-job-liveness" "$(jq -r '.gate' <<< "$STALE_PENDING_RECORD")"
 assert_eq "stale bypass decision names blocking issue" \
@@ -1985,7 +1986,7 @@ else
   echo 'not ok - pending single job is not polled ahead of batch'
   FAILED=1
 fi
-LIVE_PENDING_RECORD="$(jq -c '.advisor_tick_decision' "$ADVISOR_LEDGER_HOME/state/1539.json")"
+LIVE_PENDING_RECORD="$(jq -c '.advisor_tick_decision' "$ADVISOR_LEDGER_STATE_DIR/1539.json")"
 assert_eq "live pending decision records batch-pending gate" \
   "batch-pending" "$(jq -r '.gate' <<< "$LIVE_PENDING_RECORD")"
 assert_eq "live pending decision names blocking issue" \
@@ -2873,7 +2874,7 @@ BUDGET_DISPATCH_OUT="$(
   recut_categorically_oversized() { return 1; }
   BUDGET_HOME="$AGENT_HOME/budget-route"
   AGENT_HOME="$BUDGET_HOME"
-  STATE_DIR="$BUDGET_HOME/state"
+  STATE_DIR="$(test_state_dir_for "$BUDGET_HOME" "$ZF_REPO")"
   mkdir -p "$STATE_DIR"
   state_merge 991301 '.risk_class = "P2" | .level = "L2" | .state = "ready-for-agent"'
   state_merge 991303 'now as $now | .risk_class = "P2" | .level = "L2" | .state = "ready-for-agent" | .issue_spend_budget = {routed_at:($now - 3600 | todate),window_end:($now + 82800 | todate),calls:10,tokens:2200000,repeat_count:0}'
@@ -2951,11 +2952,12 @@ assert_contains "budget skip records spend-budget gate and its window end" \
 # real lib.sh gate over a fixture issue with the route functions faked, the
 # same shape the other lib gate fixtures use.
 TWO_STRIKE_FN_HOME="$(mktemp -d)"
-mkdir -p "$TWO_STRIKE_FN_HOME/state"
+TWO_STRIKE_FN_STATE_DIR="$(test_state_dir_for "$TWO_STRIKE_FN_HOME" "$ZF_REPO")"
+mkdir -p "$TWO_STRIKE_FN_STATE_DIR"
 jq -cn '{attempts: 3, model_policy: {failures: [
   {unit: "implement", step: "work", stage: "implement-gates", reason: "scope conflict outside the declared blast radius", normalized_reason: "scope conflict outside the declared blast radius", status: 1, recorded_at: "2026-10-08T00:00:00Z"},
   {unit: "implement", step: "work", stage: "implement-gates", reason: "scope conflict outside the declared blast radius", normalized_reason: "scope conflict outside the declared blast radius", status: 1, recorded_at: "2026-10-08T01:00:00Z"}
-]}}' > "$TWO_STRIKE_FN_HOME/state/910777.json"
+]}}' > "$TWO_STRIKE_FN_STATE_DIR/910777.json"
 TWO_STRIKE_FN_OUT="$(AGENT_HOME="$TWO_STRIKE_FN_HOME" bash -c '
   source "$1/lib.sh"
   gh() {

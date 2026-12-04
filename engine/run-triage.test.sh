@@ -317,7 +317,7 @@ run_once() {
   local -a analyze_statuses=()
   agent_home="$(mktemp -d)"
   TMP_DIRS+=("$agent_home")
-  mkdir -p "$agent_home/state" "$agent_home/night"
+  mkdir -p "$(test_state_dir_for "$agent_home" "$ZF_REPO")" "$agent_home/night"
   jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$agent_home/model-policy.json"
   jq -n --arg f "$MAINTAINER_LOGIN" '{founder_login: $f, recipients: {}}' > "$agent_home/recipients.json"
   if [ -n "$analyze_outcomes" ]; then
@@ -348,22 +348,22 @@ run_once() {
   if [ "$seed_advisor_job" = "1" ]; then
     jq -n --arg j "triage-job-$N" \
       '{web_advisor_provider_job_id:$j,web_advisor_provider_job_started_at:1,web_advisor_provider_job_episode_seq:2}' \
-      > "$agent_home/state/$N.json"
+      > "$(test_state_dir_for "$agent_home" "$ZF_REPO")/$N.json"
   fi
   if [ "$expired_freshness" = "1" ]; then
     jq -n --arg updated_at "2026-01-01T00:00:00Z" --argjson since "$(( $(date +%s) - 3 * 60 * 60 ))" \
       '{triage_freshness_deferred_issue_updated_at:$updated_at,triage_freshness_deferred_since_epoch:$since}' \
-      > "$agent_home/state/$N.json"
+      > "$(test_state_dir_for "$agent_home" "$ZF_REPO")/$N.json"
   fi
   if [ "$active_freshness" = "1" ]; then
     ACTIVE_FRESHNESS_RETRY_EPOCH="$(( $(date +%s) + 600 ))"
     jq -n --arg updated_at "2026-01-01T00:00:00Z" --argjson retry "$ACTIVE_FRESHNESS_RETRY_EPOCH" --argjson since "$(date +%s)" \
       '{triage_retry_after_epoch:$retry,triage_freshness_deferred_issue_updated_at:$updated_at,triage_freshness_deferred_since_epoch:$since}' \
-      > "$agent_home/state/$N.json"
+      > "$(test_state_dir_for "$agent_home" "$ZF_REPO")/$N.json"
   fi
-  [ -z "${SEED_STATE_JSON:-}" ] || printf '%s\n' "$SEED_STATE_JSON" > "$agent_home/state/$N.json"
+  [ -z "${SEED_STATE_JSON:-}" ] || printf '%s\n' "$SEED_STATE_JSON" > "$(test_state_dir_for "$agent_home" "$ZF_REPO")/$N.json"
   if [ "$advisor_admission" = "1" ]; then
-    local state_file="$agent_home/state/$N.json"
+    local state_file="$(test_state_dir_for "$agent_home" "$ZF_REPO")/$N.json"
     if [ -s "$state_file" ]; then
       jq '. + {advisor_admission_measure_only:true,guarded:true} | .model_policy = ((.model_policy // {}) + {unit:"triage",step:"work_retry"})' \
         "$state_file" > "$state_file.tmp"
@@ -388,7 +388,7 @@ run_once() {
   GH_LOG_CONTENT="$(cat "$FAKE_GH_LOG" 2>/dev/null || true)"
   BENNY_LOG_CONTENT="$(cat "$FAKE_BENNY_LOG" 2>/dev/null || true)"
   COMMENT_CONTENT="$(cat "$FAKE_GH_COMMENT_CAPTURE" 2>/dev/null || true)"
-  STATE_CONTENT="$(cat "$agent_home/state/$N.json" 2>/dev/null || true)"
+  STATE_CONTENT="$(cat "$(test_state_dir_for "$agent_home" "$ZF_REPO")/$N.json" 2>/dev/null || true)"
   PROMPT_CONTENT="$(cat "$agent_home/prompt.txt" 2>/dev/null || true)"
   SPEND_CONTENT="$(cat "$agent_home"/spend/*.log 2>/dev/null || true)"
   INBOX_CONTENT="$(cat "$agent_home/supervisor-inbox" 2>/dev/null || true)"

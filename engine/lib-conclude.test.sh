@@ -16,7 +16,8 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-lib-helpers.
 # scenarios already use.
 CONCLUDE_HOME="$(mktemp -d)"
 jq '.roles.advisor.disabled = false' "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$CONCLUDE_HOME/model-policy.json"
-mkdir -p "$CONCLUDE_HOME/state"
+CONCLUDE_STATE_DIR="$(test_state_dir_for "$CONCLUDE_HOME" "$ZF_REPO")"
+mkdir -p "$CONCLUDE_STATE_DIR"
 
 CONCLUDE_MERGED_REFUSE_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
@@ -32,7 +33,7 @@ assert_contains "...and returns 1, not a silent success" \
 assert_not_contains "...and never applies the concluded label when refusing" \
   "$CONCLUDE_MERGED_REFUSE_OUT" "--add-label concluded"
 
-echo '{"attempts":1,"run":{"evidence":{"pr_number":777,"pr_head_sha":"0123456789abcdef0123456789abcdef01234567","mandatory_checks":{"status":"passed","head_sha":"0123456789abcdef0123456789abcdef01234567"}}}}' > "$CONCLUDE_HOME/state/500002.json"
+echo '{"attempts":1,"run":{"evidence":{"pr_number":777,"pr_head_sha":"0123456789abcdef0123456789abcdef01234567","mandatory_checks":{"status":"passed","head_sha":"0123456789abcdef0123456789abcdef01234567"}}}}' > "$CONCLUDE_STATE_DIR/500002.json"
 CONCLUDE_MERGED_OK_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -54,7 +55,7 @@ assert_contains "...records deploy_state=pending before a deployment exists" \
 assert_not_contains "...never closes at merge" \
   "$CONCLUDE_MERGED_OK_OUT" "gh issue close 500002"
 
-echo '{"attempts":1,"run":{"evidence":{"pr_number":778,"review_verdict":"READY"}}}' > "$CONCLUDE_HOME/state/500003.json"
+echo '{"attempts":1,"run":{"evidence":{"pr_number":778,"review_verdict":"READY"}}}' > "$CONCLUDE_STATE_DIR/500003.json"
 CONCLUDE_PROPEN_REFUSE_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -65,7 +66,7 @@ CONCLUDE_PROPEN_REFUSE_OUT="$(
 assert_contains "conclude_run refuses pr-open when ci_outcome is still missing (two of three evidence fields is not enough)" \
   "$CONCLUDE_PROPEN_REFUSE_OUT" "exit=1"
 
-echo '{"attempts":1,"run":{"evidence":{"pr_number":779,"review_verdict":"READY","ci_outcome":"pass"}}}' > "$CONCLUDE_HOME/state/500004.json"
+echo '{"attempts":1,"run":{"evidence":{"pr_number":779,"review_verdict":"READY","ci_outcome":"pass"}}}' > "$CONCLUDE_STATE_DIR/500004.json"
 CONCLUDE_PROPEN_OK_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -81,7 +82,7 @@ assert_contains "pr-open conclusion uses the reporter-only report email" \
 assert_contains "...the needs_md reaches the record" \
   "$CONCLUDE_PROPEN_OK_OUT" "confirm the extra file"
 
-echo '{"attempts":2}' > "$CONCLUDE_HOME/state/500005.json"
+echo '{"attempts":2}' > "$CONCLUDE_STATE_DIR/500005.json"
 CONCLUDE_NC_REFUSE_ATTEMPTS_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -92,7 +93,7 @@ CONCLUDE_NC_REFUSE_ATTEMPTS_OUT="$(
 assert_contains "conclude_run refuses not-completed below the attempt cap, even with needs_md set" \
   "$CONCLUDE_NC_REFUSE_ATTEMPTS_OUT" "exit=1"
 
-echo '{"attempts":1,"run":{"concluded_at":"2026-09-24T00:00:00Z","implement_started_at":"2026-09-20T00:00:00Z"},"model_policy":{"unit":"implement","step":"conclude","failure":{"reason":"old run","recorded_at":"2026-09-20T00:00:00Z"}}}' > "$CONCLUDE_HOME/state/500011.json"
+echo '{"attempts":1,"run":{"concluded_at":"2026-09-24T00:00:00Z","implement_started_at":"2026-09-20T00:00:00Z"},"model_policy":{"unit":"implement","step":"conclude","failure":{"reason":"old run","recorded_at":"2026-09-20T00:00:00Z"}}}' > "$CONCLUDE_STATE_DIR/500011.json"
 CONCLUDE_NC_REFUSE_STALE_CONCLUSION_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -103,7 +104,7 @@ CONCLUDE_NC_REFUSE_STALE_CONCLUSION_OUT="$(
 assert_contains "conclude_run refuses stale conclude state after prior conclusion even without requeued_at" \
   "$CONCLUDE_NC_REFUSE_STALE_CONCLUSION_OUT" "exit=1"
 
-echo '{"attempts":1,"requeued_at":"2026-09-25T00:00:00Z","run":{"implement_started_at":"2026-09-20T00:00:00Z"},"model_policy":{"unit":"implement","step":"conclude","failure":{"reason":"old run","recorded_at":"2026-09-20T00:00:00Z"}}}' > "$CONCLUDE_HOME/state/500008.json"
+echo '{"attempts":1,"requeued_at":"2026-09-25T00:00:00Z","run":{"implement_started_at":"2026-09-20T00:00:00Z"},"model_policy":{"unit":"implement","step":"conclude","failure":{"reason":"old run","recorded_at":"2026-09-20T00:00:00Z"}}}' > "$CONCLUDE_STATE_DIR/500008.json"
 CONCLUDE_NC_REFUSE_STALE_POLICY_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -116,7 +117,7 @@ assert_contains "conclude_run refuses stale model-policy exhaustion after requeu
 assert_not_contains "...does not add concluded label for stale policy state" \
   "$CONCLUDE_NC_REFUSE_STALE_POLICY_OUT" "--add-label concluded"
 
-echo '{"attempts":0,"requeued_at":"2026-09-25T00:00:00Z","model_policy":{"unit":"implement","step":"conclude","failure":{"reason":"old run","recorded_at":"2026-09-20T00:00:00Z"}}}' > "$CONCLUDE_HOME/state/500010.json"
+echo '{"attempts":0,"requeued_at":"2026-09-25T00:00:00Z","model_policy":{"unit":"implement","step":"conclude","failure":{"reason":"old run","recorded_at":"2026-09-20T00:00:00Z"}}}' > "$CONCLUDE_STATE_DIR/500010.json"
 CONCLUDE_NC_REFUSE_ZERO_ATTEMPTS_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -127,7 +128,7 @@ CONCLUDE_NC_REFUSE_ZERO_ATTEMPTS_OUT="$(
 assert_contains "conclude_run refuses model-policy exhaustion with zero attempts" \
   "$CONCLUDE_NC_REFUSE_ZERO_ATTEMPTS_OUT" "exit=1"
 
-echo '{"attempts":1,"requeued_at":"2026-09-20T00:00:00Z","run":{"implement_started_at":"2026-09-25T00:01:00Z"},"model_policy":{"unit":"implement","step":"conclude","failure":{"reason":"fresh run","recorded_at":"2026-09-25T00:02:00Z"}}}' > "$CONCLUDE_HOME/state/500009.json"
+echo '{"attempts":1,"requeued_at":"2026-09-20T00:00:00Z","run":{"implement_started_at":"2026-09-25T00:01:00Z"},"model_policy":{"unit":"implement","step":"conclude","failure":{"reason":"fresh run","recorded_at":"2026-09-25T00:02:00Z"}}}' > "$CONCLUDE_STATE_DIR/500009.json"
 CONCLUDE_NC_ACCEPT_FRESH_POLICY_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -138,7 +139,7 @@ CONCLUDE_NC_ACCEPT_FRESH_POLICY_OUT="$(
 assert_contains "conclude_run admits a fresh policy failure after requeue" \
   "$CONCLUDE_NC_ACCEPT_FRESH_POLICY_OUT" "exit=0"
 
-echo '{"attempts":4}' > "$CONCLUDE_HOME/state/500006.json"
+echo '{"attempts":4}' > "$CONCLUDE_STATE_DIR/500006.json"
 CONCLUDE_NC_REFUSE_NEEDS_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -149,7 +150,7 @@ CONCLUDE_NC_REFUSE_NEEDS_OUT="$(
 assert_contains "conclude_run refuses not-completed at the cap but with an empty needs_md -- a bare attempt count is not an account" \
   "$CONCLUDE_NC_REFUSE_NEEDS_OUT" "exit=1"
 
-echo '{"attempts":4,"requeued_at":"2026-09-30T16:49:03Z","run":{"outcome":"not-completed","implement_started_at":"2026-10-04T09:41:21Z","concluded_at":"2026-10-04T09:41:22Z"},"model_policy":{"unit":"implement","step":"conclude","failure":{"reason":"delivery failed","recorded_at":"2026-10-04T09:41:21Z"}}}' > "$CONCLUDE_HOME/state/500013.json"
+echo '{"attempts":4,"requeued_at":"2026-09-30T16:49:03Z","run":{"outcome":"not-completed","implement_started_at":"2026-10-04T09:41:21Z","concluded_at":"2026-10-04T09:41:22Z"},"model_policy":{"unit":"implement","step":"conclude","failure":{"reason":"delivery failed","recorded_at":"2026-10-04T09:41:21Z"}}}' > "$CONCLUDE_STATE_DIR/500013.json"
 CONCLUDE_NC_CAP_AFTER_HOLD_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -162,7 +163,7 @@ assert_contains "conclude_run admits a capped issue resumed by hold expiry, whic
 
 # State files pass the 128 KiB per-argument limit; --argjson then failed "Argument list too long" (2026-10-10).
 jq -n '{attempts:4,model_policy:{unit:"implement",history:[range(0;1500) | {note:("history entry " + tostring + " padding padding padding padding padding padding")}]}}' \
-  > "$CONCLUDE_HOME/state/500014.json"
+  > "$CONCLUDE_STATE_DIR/500014.json"
 CONCLUDE_NC_LARGE_STATE_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -173,7 +174,7 @@ CONCLUDE_NC_LARGE_STATE_OUT="$(
 assert_contains "conclude_run concludes a capped issue whose state is over 128 KiB" \
   "$CONCLUDE_NC_LARGE_STATE_OUT" "exit=0"
 
-echo '{"attempts":4}' > "$CONCLUDE_HOME/state/500007.json"
+echo '{"attempts":4}' > "$CONCLUDE_STATE_DIR/500007.json"
 CONCLUDE_NC_OK_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -245,19 +246,19 @@ rm -rf "$ADVISOR_RETRY_REASON_HOME"
 
 # New not-completed conclusions must persist a class and an executable route
 # from their durable state evidence, before the next scheduler tick sees them.
-cat > "$CONCLUDE_HOME/state/500020.json" <<'EOF'
+cat > "$CONCLUDE_STATE_DIR/500020.json" <<'EOF'
 {"attempts":4,"run":{"implement_started_at":"2026-09-27T09:00:00Z"},"model_policy":{"unit":"implement","retry_note":{"stage":"implement","status":1,"attempt_refunded":true,"reason":"CI runner capacity precondition failed","recorded_at":"2026-09-27T09:01:00Z"}}}
 EOF
-cat > "$CONCLUDE_HOME/state/500021.json" <<'EOF'
+cat > "$CONCLUDE_STATE_DIR/500021.json" <<'EOF'
 {"attempts":4,"run":{"implement_started_at":"2026-09-27T09:00:00Z"},"model_policy":{"unit":"implement","failure":{"stage":"role-identity","status":64,"reason":"model identity does not match the work role","recorded_at":"2026-09-27T09:01:00Z"}}}
 EOF
-cat > "$CONCLUDE_HOME/state/500022.json" <<'EOF'
+cat > "$CONCLUDE_STATE_DIR/500022.json" <<'EOF'
 {"attempts":4,"risk_class":"P2","level":"L3","run":{"implement_started_at":"2026-09-27T09:00:00Z"},"model_policy":{"unit":"implement","failure":{"stage":"package-gate","status":1,"reason":"package test failed","recorded_at":"2026-09-27T09:01:00Z"}}}
 EOF
-cat > "$CONCLUDE_HOME/state/500024.json" <<'EOF'
+cat > "$CONCLUDE_STATE_DIR/500024.json" <<'EOF'
 {"attempts":4,"risk_class":"P1","level":"L1","run":{"implement_started_at":"2026-09-27T09:00:00Z"},"model_policy":{"unit":"implement","failure":{"stage":"package-gate","status":1,"reason":"package test failed","recorded_at":"2026-09-27T09:01:00Z"}}}
 EOF
-cat > "$CONCLUDE_HOME/state/500025.json" <<'EOF'
+cat > "$CONCLUDE_STATE_DIR/500025.json" <<'EOF'
 {"attempts":1,"pipeline_system":{"enabled":true},"run":{"implement_started_at":"2026-09-27T09:00:00Z"},"model_policy":{"unit":"implement","step":"conclude","failure":{"stage":"pipeline-system-delivery","status":1,"signature":"pipeline-system-delivery-failed","reason":"pipeline-system delivery returned an invalid commit SHA","evidence":"delivery output: {\"commitSha\":\"not-a-sha\"}","recorded_at":"2026-09-27T09:01:00Z"}}}
 EOF
 CONCLUDE_CLASSIFICATION_OUT="$(
@@ -287,7 +288,7 @@ assert_eq "conclude_run classifies infra, pipeline defect, and ticket from fake 
 CONCLUDE_ENV_FAULT_EPOCH="$(date +%s)"
 CONCLUDE_ENV_FAULT_STARTED="$(date -u -d "@$((CONCLUDE_ENV_FAULT_EPOCH - 30))" +%Y-%m-%dT%H:%M:%SZ)"
 mkdir -p "$CONCLUDE_HOME/env-faults"
-cat > "$CONCLUDE_HOME/state/500023.json" <<EOF
+cat > "$CONCLUDE_STATE_DIR/500023.json" <<EOF
 {"attempts":4,"run":{"implement_started_at":"$CONCLUDE_ENV_FAULT_STARTED"}}
 EOF
 printf '%s\timplement@packages/example\t500023\tenv:test-gate:docker\tDocker precondition is missing\n' \
@@ -302,9 +303,9 @@ AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=0 REPO="test/repo" bash -c '
   conclude_run 500023 not-completed "Docker precondition is missing" || exit 1
 ' "$SCRIPT_DIR" >/dev/null 2>&1
 assert_eq "env-fault ledger classifies its issue as infrastructure" infrastructure \
-  "$(jq -r '.run.conclusion.class' "$CONCLUDE_HOME/state/500023.json")"
+  "$(jq -r '.run.conclusion.class' "$CONCLUDE_STATE_DIR/500023.json")"
 assert_eq "env-fault ledger preserves the matching quarantine scope" implement@packages/example \
-  "$(jq -r '.run.conclusion.scope' "$CONCLUDE_HOME/state/500023.json")"
+  "$(jq -r '.run.conclusion.scope' "$CONCLUDE_STATE_DIR/500023.json")"
 
 MERGE_AGENT_PR_BODY="$(awk '
   /^merge_agent_pr\(\) \{/ { in_function=1 }
@@ -316,7 +317,7 @@ assert_not_contains "#1597: merge_agent_pr has no control-surface exception; gua
 
 # #1377: terminal guard lives before every conclusion, not after a caller
 # attempts a refund. Seed cap-before-refusal to cover the dangerous window.
-echo '{"attempts":4}' > "$CONCLUDE_HOME/state/500010.json"
+echo '{"attempts":4}' > "$CONCLUDE_STATE_DIR/500010.json"
 CONCLUDE_HOLD_REFUSE_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -386,7 +387,7 @@ assert_contains "conclude_run fails closed on an unrecognized outcome" \
 # ready-for-agent and records the pending deploy, so neither label selection
 # nor the independent merged-PR gate can re-implement it. The actual GitHub
 # close waits for URL, visible DOM, and same-run network evidence.
-echo '{"attempts":1,"acceptor":"none","run":{"evidence":{"pr_number":790,"pr_head_sha":"0123456789abcdef0123456789abcdef01234567","mandatory_checks":{"status":"passed","head_sha":"0123456789abcdef0123456789abcdef01234567"}}}}' > "$CONCLUDE_HOME/state/500009.json"
+echo '{"attempts":1,"acceptor":"none","run":{"evidence":{"pr_number":790,"pr_head_sha":"0123456789abcdef0123456789abcdef01234567","mandatory_checks":{"status":"passed","head_sha":"0123456789abcdef0123456789abcdef01234567"}}}}' > "$CONCLUDE_STATE_DIR/500009.json"
 CONCLUDE_NONE_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -402,7 +403,7 @@ assert_not_contains "...does not close before production proof" "$CONCLUDE_NONE_
 assert_not_contains "...does not announce a production result at merge" "$CONCLUDE_NONE_OUT" "send_email"
 assert_not_contains "...does not queue a production result at merge" "$CONCLUDE_NONE_OUT" "queued:"
 
-echo '{"attempts":1,"run":{"outcome":"merged","evidence":{"pr_number":791}}}' > "$CONCLUDE_HOME/state/500014.json"
+echo '{"attempts":1,"run":{"outcome":"merged","evidence":{"pr_number":791}}}' > "$CONCLUDE_STATE_DIR/500014.json"
 RECORD_DEPLOY_LEGACY_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -414,11 +415,11 @@ assert_contains "legacy merged record migrates to deploy_state through productio
   "$RECORD_DEPLOY_LEGACY_OUT" "exit=0"
 assert_contains "...records deployed state for the legacy merge too" \
   "$RECORD_DEPLOY_LEGACY_OUT" '"deploy_state": "deployed"'
-LIVE_SHA_RECORD="$(cat "$CONCLUDE_HOME/state/live-sha.json" 2>/dev/null || true)"
+LIVE_SHA_RECORD="$(cat "$CONCLUDE_STATE_DIR/live-sha.json" 2>/dev/null || true)"
 assert_contains "post-deploy success writes the live SHA record" "$LIVE_SHA_RECORD" '"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'
 assert_contains "live SHA record carries its write time and source" "$LIVE_SHA_RECORD" '"source":"post-deploy-success"'
 
-echo '{"attempts":1,"brief_md":"#1839: send a photo attachment through /chat/","run":{"outcome":"merged","evidence":{"pr_number":793}}}' > "$CONCLUDE_HOME/state/500020.json"
+echo '{"attempts":1,"brief_md":"#1839: send a photo attachment through /chat/","run":{"outcome":"merged","evidence":{"pr_number":793}}}' > "$CONCLUDE_STATE_DIR/500020.json"
 PHOTO_GENERIC_REPLAY_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -430,7 +431,7 @@ assert_contains "#1839 replay rejects login and page-load evidence without a pho
 assert_contains "#1839 replay cannot record a deployed state" "$PHOTO_GENERIC_REPLAY_OUT" "exit=1"
 assert_not_contains "#1839 replay does not migrate deploy state" "$PHOTO_GENERIC_REPLAY_OUT" '"deploy_state": "deployed"'
 
-echo '{"attempts":1,"brief_md":"#1839: photo attachment","acceptor":"reporter","deploy_state":"deployed","deployed_sha":"abc1234","run":{"outcome":"merged","evidence":{"pr_number":794,"real_user_path":"URL: https://example.example/chat/ -> /login -> /chat/\\nVisible DOM: the product; 登录工作空间; 安全登录.\\nSame-run network: GET /chat/api/v1/auths/ -> 200 (finished)."}}}' > "$CONCLUDE_HOME/state/500021.json"
+echo '{"attempts":1,"brief_md":"#1839: photo attachment","acceptor":"reporter","deploy_state":"deployed","deployed_sha":"abc1234","run":{"outcome":"merged","evidence":{"pr_number":794,"real_user_path":"URL: https://example.example/chat/ -> /login -> /chat/\\nVisible DOM: the product; 登录工作空间; 安全登录.\\nSame-run network: GET /chat/api/v1/auths/ -> 200 (finished)."}}}' > "$CONCLUDE_STATE_DIR/500021.json"
 PHOTO_GENERIC_CLOSE_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -441,7 +442,7 @@ PHOTO_GENERIC_CLOSE_OUT="$(
 assert_contains "#1839 replay also fails the independent deployed-close gate" "$PHOTO_GENERIC_CLOSE_OUT" "feature surface is unnamed"
 assert_not_contains "#1839 replay never closes the ticket" "$PHOTO_GENERIC_CLOSE_OUT" "gh issue close 500021"
 
-echo '{"title":"Admin notification settings","brief_md":"Add admin notification settings panel"}' > "$CONCLUDE_HOME/state/500022.json"
+echo '{"title":"Admin notification settings","brief_md":"Add admin notification settings panel"}' > "$CONCLUDE_STATE_DIR/500022.json"
 FEATURE_MATCH_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -450,7 +451,7 @@ FEATURE_MATCH_OUT="$(
   ' "$SCRIPT_DIR" 2>&1
 )"
 assert_contains "named non-photo feature surface matches the ticket brief" "$FEATURE_MATCH_OUT" "exit=0"
-echo '{"title":"管理员通知设置","brief_md":"修复管理员通知设置面板"}' > "$CONCLUDE_HOME/state/500023.json"
+echo '{"title":"管理员通知设置","brief_md":"修复管理员通知设置面板"}' > "$CONCLUDE_STATE_DIR/500023.json"
 FEATURE_MATCH_ZH_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -472,7 +473,7 @@ assert_contains "feature surface the acceptance does not exercise is named as un
   "$FEATURE_MISMATCH_OUT" "not exercised by the automated acceptance"
 assert_contains "uncovered non-photo surface closes at deploy instead of looping" "$FEATURE_MISMATCH_OUT" "exit=0"
 
-echo '{"attempts":1,"acceptor":"reporter","brief_md":"## Acceptance criteria\\n- [ ] 能查到结果","run":{"evidence":{"pr_number":792,"pr_head_sha":"0123456789abcdef0123456789abcdef01234567","mandatory_checks":{"status":"passed","head_sha":"0123456789abcdef0123456789abcdef01234567"}}}}' > "$CONCLUDE_HOME/state/500011.json"
+echo '{"attempts":1,"acceptor":"reporter","brief_md":"## Acceptance criteria\\n- [ ] 能查到结果","run":{"evidence":{"pr_number":792,"pr_head_sha":"0123456789abcdef0123456789abcdef01234567","mandatory_checks":{"status":"passed","head_sha":"0123456789abcdef0123456789abcdef01234567"}}}}' > "$CONCLUDE_STATE_DIR/500011.json"
 CONCLUDE_REPORTER_MERGED_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -484,7 +485,7 @@ CONCLUDE_REPORTER_MERGED_OUT="$(
 assert_not_contains "acceptor=reporter, merged: does not close" "$CONCLUDE_REPORTER_MERGED_OUT" "gh issue close"
 assert_not_contains "...does not send the old closing notification before deploy" "$CONCLUDE_REPORTER_MERGED_OUT" "已经改完关闭了"
 
-echo '{"attempts":1,"acceptor":"reporter","deploy_state":"deployed","deployed_sha":"abc1234","run":{"outcome":"merged","evidence":{"pr_number":792,"real_user_path":"URL: https://example.example/chat\\nVisible DOM: the product"}}}' > "$CONCLUDE_HOME/state/500012.json"
+echo '{"attempts":1,"acceptor":"reporter","deploy_state":"deployed","deployed_sha":"abc1234","run":{"outcome":"merged","evidence":{"pr_number":792,"real_user_path":"URL: https://example.example/chat\\nVisible DOM: the product"}}}' > "$CONCLUDE_STATE_DIR/500012.json"
 CONCLUDE_DEPLOY_REFUSE_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -495,7 +496,7 @@ CONCLUDE_DEPLOY_REFUSE_OUT="$(
 assert_contains "deployed refuses missing same-run network evidence" "$CONCLUDE_DEPLOY_REFUSE_OUT" "exit=1"
 assert_not_contains "...never closes on partial production evidence" "$CONCLUDE_DEPLOY_REFUSE_OUT" "gh issue close"
 
-echo '{"attempts":1,"acceptor":"reporter","deploy_state":"deployed","deployed_sha":"abc1234","run":{"outcome":"merged","evidence":{"pr_number":792,"pr_head_sha":"0123456789abcdef0123456789abcdef01234567","mandatory_checks":{"status":"passed","head_sha":"0123456789abcdef0123456789abcdef01234567"},"real_user_path":"Feature surface: authenticated /chat/ photo attachment send\\nURL: https://example.example/chat\\nVisible DOM: the product\\nSame-run network: GET /api/me -> 200"}}}' > "$CONCLUDE_HOME/state/500013.json"
+echo '{"attempts":1,"acceptor":"reporter","deploy_state":"deployed","deployed_sha":"abc1234","run":{"outcome":"merged","evidence":{"pr_number":792,"pr_head_sha":"0123456789abcdef0123456789abcdef01234567","mandatory_checks":{"status":"passed","head_sha":"0123456789abcdef0123456789abcdef01234567"},"real_user_path":"Feature surface: authenticated /chat/ photo attachment send\\nURL: https://example.example/chat\\nVisible DOM: the product\\nSame-run network: GET /api/me -> 200"}}}' > "$CONCLUDE_STATE_DIR/500013.json"
 CONCLUDE_DEPLOY_OK_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -564,7 +565,7 @@ assert_contains "retry queues the deployed issue and clears marker" "$OUTCOME_RE
 assert_eq "successful queue retry clears only the recovery marker" "false" \
   "$(jq -r 'has("maintainer_outcome_pending")' "$OUTCOME_RECOVERY_HOME/state/500099.json")"
 
-echo '{"attempts":1,"acceptor":"reporter","run":{"evidence":{"pr_number":794,"review_verdict":"READY","ci_outcome":"pass"}}}' > "$CONCLUDE_HOME/state/500013.json"
+echo '{"attempts":1,"acceptor":"reporter","run":{"evidence":{"pr_number":794,"review_verdict":"READY","ci_outcome":"pass"}}}' > "$CONCLUDE_STATE_DIR/500013.json"
 CONCLUDE_REPORTER_PROPEN_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -591,7 +592,7 @@ assert_not_contains "...the generic round-result mail is suppressed" \
 # validation a `merged` outcome's acceptor logic exists for happens on the
 # SURVIVING ticket, not this one; no acceptor field is set on 500014/500016
 # below at all, and it still closes.
-echo '{"attempts":0}' > "$CONCLUDE_HOME/state/500014.json"
+echo '{"attempts":0}' > "$CONCLUDE_STATE_DIR/500014.json"
 CONCLUDE_DUP_REFUSE_NO_SURVIVOR_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -603,7 +604,7 @@ assert_contains "conclude_run refuses duplicate with no .run.evidence.duplicate_
   "$CONCLUDE_DUP_REFUSE_NO_SURVIVOR_OUT" "refusing outcome=duplicate"
 assert_contains "...and returns 1" "$CONCLUDE_DUP_REFUSE_NO_SURVIVOR_OUT" "exit=1"
 
-echo '{"attempts":0,"run":{"evidence":{"duplicate_of":1200}}}' > "$CONCLUDE_HOME/state/500015.json"
+echo '{"attempts":0,"run":{"evidence":{"duplicate_of":1200}}}' > "$CONCLUDE_STATE_DIR/500015.json"
 CONCLUDE_DUP_REFUSE_NO_NEEDS_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -614,7 +615,7 @@ CONCLUDE_DUP_REFUSE_NO_NEEDS_OUT="$(
 assert_contains "conclude_run refuses duplicate with duplicate_of set but an empty needs_md" \
   "$CONCLUDE_DUP_REFUSE_NO_NEEDS_OUT" "exit=1"
 
-echo '{"attempts":0,"run":{"evidence":{"duplicate_of":1200}}}' > "$CONCLUDE_HOME/state/500016.json"
+echo '{"attempts":0,"run":{"evidence":{"duplicate_of":1200}}}' > "$CONCLUDE_STATE_DIR/500016.json"
 CONCLUDE_DUP_OK_OUT="$(
   AGENT_HOME="$CONCLUDE_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -643,11 +644,12 @@ assert_not_contains "...no email -- a duplicate closure is not a maintainer ques
 # those fields again.
 CLEAR_HOME="$(mktemp -d)"
 jq '.roles.advisor.disabled = false' "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$CLEAR_HOME/model-policy.json"
-mkdir -p "$CLEAR_HOME/state"
+CLEAR_STATE_DIR="$(test_state_dir_for "$CLEAR_HOME" "$ZF_REPO")"
+mkdir -p "$CLEAR_STATE_DIR"
 for n in 510001 510002 510003 510004 510005 510006 510007; do
   jq -n --arg j "job-$n" \
     '{attempts:1,web_advisor_provider_job_id:$j,web_advisor_provider_job_started_at:1,web_advisor_provider_job_episode_seq:2}' \
-    > "$CLEAR_HOME/state/$n.json"
+    > "$CLEAR_STATE_DIR/$n.json"
 done
 jq -n --arg j job-510001 \
   '{attempts:1,web_advisor_provider_job_id:$j,web_advisor_provider_job_started_at:1,web_advisor_provider_job_episode_seq:2,run:{evidence:{pr_number:"1",pr_head_sha:"0123456789abcdef0123456789abcdef01234567",mandatory_checks:{status:"passed",head_sha:"0123456789abcdef0123456789abcdef01234567"}}}}' \

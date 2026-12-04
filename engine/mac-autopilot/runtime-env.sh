@@ -67,6 +67,26 @@ UNIT_PREFIX="${ZF_UNIT_PREFIX:-zenoforge}"
 UNIT_PREFIX_TRANSIENT="${ZF_UNIT_PREFIX:-zf}"
 # 状态根（PAUSE、计量开关）：与 lib.sh/config.sh 同一优先级，部署环境（导出后 ZF_HOME）不改代码即可移走。
 AGENT_HOME="${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}"
+if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+  STATE_DIR="$ZF_FACTORY_HOST_STATE_ROOT/state"
+  unset ZF_STATE_REPO_SCOPE
+else
+  STATE_DIR="${STATE_DIR:-$AGENT_HOME/state}"
+fi
+REPO="${ZF_REPO:-$(git -C "${ZF_REPO_DIR:-$MAC_AUTOPILOT_ROOT}" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' || true)}"
+export ZF_REPO="$REPO"
+source "$_ap_here/../lib.d/repo-state-scope.sh"
+_ap_state_scope_repo="${REPO,,}"
+if [[ "${ZF_STATE_REPO_SCOPE:-}" != "$_ap_state_scope_repo" ]]; then
+  if [[ -n "${ZF_STATE_REPO_SCOPE:-}" && "$ZF_FACTORY_CONFIGURED" != 1 ]]; then
+    STATE_DIR="$AGENT_HOME/state"
+  fi
+  STATE_DIR="$(zf_repo_state_dir "$STATE_DIR" "$REPO")" || return 1
+fi
+ZF_STATE_REPO_SCOPE="$_ap_state_scope_repo"
+export ZF_STATE_REPO_SCOPE
+export REPO STATE_DIR
+unset _ap_state_scope_repo
 export PATH="$PATH:${HOME:-}/.local/bin:${HOME:-}/.npm-global/bin:/usr/local/bin"
 source "$_ap_here/../lib.d/scheduler-log.sh"
 # Use the engine's operator-pause validation without loading the full pipeline library.

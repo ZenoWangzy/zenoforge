@@ -472,10 +472,10 @@ if [[ -n "$issue_2741_gh_saved" ]]; then eval "$issue_2741_gh_saved"; else unset
   || fail "issue-2741 missing-verdict replay did not enter repair with F3 and no comment (stage=$(field issue-2741 .stage), hint=$(field issue-2741 .repair_hint), comments=${ISSUE_2741_COMMENTS[*]:-none})"
 
 # A real needs-info decision from finish-first writes both the comment and label; unreachable states are parked without a question.
-mkdir -p "$AGENT_HOME/state"
-printf '%s\n' '{"state":"finish-first"}' > "$AGENT_HOME/state/2742.json"
-printf '%s\n' '{"state":"awaiting-release"}' > "$AGENT_HOME/state/2743.json"
-printf '%s\n' '{"state":"finish-first","tracker_parent":true}' > "$AGENT_HOME/state/2744.json"
+mkdir -p "$STATE_DIR"
+printf '%s\n' '{"state":"finish-first"}' > "$STATE_DIR/2742.json"
+printf '%s\n' '{"state":"awaiting-release"}' > "$STATE_DIR/2743.json"
+printf '%s\n' '{"state":"finish-first","tracker_parent":true}' > "$STATE_DIR/2744.json"
 scheduler_issue_transition_saved="$(declare -f scheduler_issue_transition)"
 needs_info_gh_saved="$(declare -f gh 2>/dev/null || true)"
 NEEDS_INFO_ACTIONS=()
@@ -484,7 +484,7 @@ gh() {
   return 0
 }
 scheduler_issue_transition() {
-  local issue="$1" to="$2" reason="$3" state_file="$AGENT_HOME/state/$1.json"
+  local issue="$1" to="$2" reason="$3" state_file="$STATE_DIR/$1.json"
   scheduler_issue_transition_allowed "$issue" "$to" "$reason" || return 1
   jqf --arg state "$to" '.state=$state' "$state_file" > "$state_file.tmp" && mv "$state_file.tmp" "$state_file"
   NEEDS_INFO_ACTIONS+=("label:$issue:$to")
@@ -496,22 +496,22 @@ if scheduler_issue_transition_allowed 2742 needs-info unrelated; then
 fi
 units '{"units":[{"id":"issue-2742","issue":2742,"stage":"supervisor-review","history":[]}]}'
 supervisor_needs_info issue-2742 'Which contract version is required?' 'arbiter found a missing product requirement'
-[[ "$(jqf -r .state "$AGENT_HOME/state/2742.json")" == needs-info \
+[[ "$(jqf -r .state "$STATE_DIR/2742.json")" == needs-info \
   && "$(field issue-2742 .stage)" == needs-human \
   && "${NEEDS_INFO_ACTIONS[*]}" == 'comment:2742 label:2742:needs-info' ]] \
-  || fail "finish-first needs-info did not land the question and label together (state=$(jqf -r .state "$AGENT_HOME/state/2742.json"), unit=$(field issue-2742 .stage), actions=${NEEDS_INFO_ACTIONS[*]:-none})"
+  || fail "finish-first needs-info did not land the question and label together (state=$(jqf -r .state "$STATE_DIR/2742.json"), unit=$(field issue-2742 .stage), actions=${NEEDS_INFO_ACTIONS[*]:-none})"
 NEEDS_INFO_ACTIONS=()
 units '{"units":[{"id":"issue-2743","issue":2743,"stage":"supervisor-review","history":[]}]}'
 supervisor_needs_info issue-2743 'Which contract version is required?' 'arbiter asked for a requirement'
-[[ "$(jqf -r .state "$AGENT_HOME/state/2743.json")" == awaiting-release \
+[[ "$(jqf -r .state "$STATE_DIR/2743.json")" == awaiting-release \
   && "$(field issue-2743 .stage)" == parked \
   && "$(field issue-2743 '.history[-1].stage')" == supervisor-park \
   && ${#NEEDS_INFO_ACTIONS[@]} == 0 ]] \
-  || fail "unreachable needs-info transition posted a question or was not parked (state=$(jqf -r .state "$AGENT_HOME/state/2743.json"), unit=$(field issue-2743 .stage), actions=${NEEDS_INFO_ACTIONS[*]:-none})"
+  || fail "unreachable needs-info transition posted a question or was not parked (state=$(jqf -r .state "$STATE_DIR/2743.json"), unit=$(field issue-2743 .stage), actions=${NEEDS_INFO_ACTIONS[*]:-none})"
 NEEDS_INFO_ACTIONS=()
 units '{"units":[{"id":"issue-2744","issue":2744,"stage":"supervisor-review","history":[]}]}'
 supervisor_needs_info issue-2744 'Which contract version is required?' 'arbiter asked for a requirement'
-[[ "$(jqf -r .state "$AGENT_HOME/state/2744.json")" == finish-first \
+[[ "$(jqf -r .state "$STATE_DIR/2744.json")" == finish-first \
   && "$(field issue-2744 .stage)" == parked \
   && ${#NEEDS_INFO_ACTIONS[@]} == 0 ]] \
   || fail "tracker parent was asked despite refusing active state labels (unit=$(field issue-2744 .stage), actions=${NEEDS_INFO_ACTIONS[*]:-none})"
@@ -757,14 +757,14 @@ dispatch() { # 真实 dispatch 会登记 worker；footprint_room 读 workers 台
     '.workers += [{pid:$pid,unit:$unit,type:$type,harvested:false}]' \
     "$WORKERS" > "$WORKERS.lane-tmp" && mv "$WORKERS.lane-tmp" "$WORKERS"
 }
-mkdir -p "$AGENT_HOME/state"
+mkdir -p "$STATE_DIR"
 lane_dispatch_tick() { # path-a path-b：写入两张 lane 票的单元与 state，跑一拍派发
   jq -cn --arg pa "$1" --arg pb "$2" '{units:[
     {id:"issue-91",issue:91,lane:"direct-main",branch:"agent/auto-issue-91",stage:"implement-pending",task:"lane fix a",history:[]},
     {id:"issue-92",issue:92,lane:"direct-main",branch:"agent/auto-issue-92",stage:"implement-pending",task:"lane fix b",history:[]}]}' > "$UNITS"
   echo '{"workers":[]}' > "$WORKERS"
-  printf '{"expected_paths":["%s"]}' "$1" > "$AGENT_HOME/state/91.json"
-  printf '{"expected_paths":["%s"]}' "$2" > "$AGENT_HOME/state/92.json"
+  printf '{"expected_paths":["%s"]}' "$1" > "$STATE_DIR/91.json"
+  printf '{"expected_paths":["%s"]}' "$2" > "$STATE_DIR/92.json"
   DISPATCHED=()
   dispatch_pending || :
 }
@@ -776,7 +776,7 @@ lane_dispatch_tick "engine/lib.sh" "engine/lib.sh"
 [[ ${#DISPATCHED[@]} == 2 && "${DISPATCHED[0]}" == implement:issue-91 && "$(field issue-92 .stage)" == implement ]] \
   || fail "overlapping pipeline-system scope was refused or ran out of order (dispatched=${DISPATCHED[*]:-none}, 92=$(field issue-92 .stage))"
 grep -Fq 'footprint wait unit=issue-92 owner=issue-91' "$LOG" || fail 'the overlap was not logged as a deferral'
-rm -f "$AGENT_HOME/state/91.json" "$AGENT_HOME/state/92.json" "$WORKERS.lane-tmp"
+rm -f "$STATE_DIR/91.json" "$STATE_DIR/92.json" "$WORKERS.lane-tmp"
 eval "$lane_dispatch_real"
 DISPATCHED=()
 
@@ -941,28 +941,28 @@ chmod +x "$recut_gh_bin/gh"
 recut_gh_function_saved="$(declare -f gh)"; recut_path_saved="$PATH"
 unset -f gh
 PATH="$recut_gh_bin:$PATH"
-mkdir -p "$AGENT_HOME/state"
+mkdir -p "$STATE_DIR"
 stoploss_model_policy="$AGENT_HOME/model-policy.json"
 cp -- "$MODEL_POLICY_DEFAULT" "$fixture/stoploss-model-policy.saved"
 jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$MODEL_POLICY_DEFAULT" > "$stoploss_model_policy"
-printf '%s\n' '{"attempts":1,"state":"ready-for-agent","recut_refused_at":"2026-10-28T00:00:00Z"}' > "$AGENT_HOME/state/713.json"
+printf '%s\n' '{"attempts":1,"state":"ready-for-agent","recut_refused_at":"2026-10-28T00:00:00Z"}' > "$STATE_DIR/713.json"
 budget_recut_unit="issue-713-$$"
 units "$(jq -cn --arg id "$budget_recut_unit" --arg at "$sl_at" '{units:[{id:$id,issue:713,stage:"implement-pending",history:[{stage:"write-start",at:$at},{stage:"write-start",at:$at},{stage:"write-start",at:$at}]}]}')"
 dispatch_pending || :
 [[ "$(field "$budget_recut_unit" .stage)" == closed \
   && "$(field "$budget_recut_unit" '.history[-1].stage')" == supervisor-budget-recut \
-  && "$(jq -r '.state' "$AGENT_HOME/state/713.json")" == needs-recut \
-  && "$(jq -r 'has("recut_refused_at")' "$AGENT_HOME/state/713.json")" == false ]] \
-  || fail "an over-budget no-PR issue did not enter a fresh needs-recut episode (unit=$(field "$budget_recut_unit" .stage; field "$budget_recut_unit" .note), state=$(cat "$AGENT_HOME/state/713.json"))"
+  && "$(jq -r '.state' "$STATE_DIR/713.json")" == needs-recut \
+  && "$(jq -r 'has("recut_refused_at")' "$STATE_DIR/713.json")" == false ]] \
+  || fail "an over-budget no-PR issue did not enter a fresh needs-recut episode (unit=$(field "$budget_recut_unit" .stage; field "$budget_recut_unit" .note), state=$(cat "$STATE_DIR/713.json"))"
 grep -Fq 'issue edit 713 --repo' "$recut_gh_log" \
   && grep -Fq -- '--add-label needs-recut' "$recut_gh_log" \
   || fail "the no-PR budget route did not write the needs-recut label through lib.sh ($(cat "$recut_gh_log" 2>/dev/null))"
 
 recut_tracker_routes="$fixture/recut-tracker-routes"; : > "$recut_tracker_routes"
 recut_state_real="$(declare -f scheduler_issue_state)"; recut_transition_real="$(declare -f scheduler_issue_transition)"
-scheduler_issue_state() { cat "$AGENT_HOME/state/$1.json"; }
+scheduler_issue_state() { cat "$STATE_DIR/$1.json"; }
 scheduler_issue_transition() { printf '%s:%s:%s\n' "$1" "$2" "$3" >> "$recut_tracker_routes"; }
-printf '%s\n' '{"state":"tracker","recut_children":[7171]}' > "$AGENT_HOME/state/717.json"
+printf '%s\n' '{"state":"tracker","recut_children":[7171]}' > "$STATE_DIR/717.json"
 units '{"units":[{"id":"issue-717","issue":717,"lane":"pr","stage":"parked","recut_routed":true,"history":[]}]}'
 supervisor_budget_recut issue-717 'already split tracker parent' || fail 'a previously routed tracker parent should close cleanly'
 [[ "$(field issue-717 .stage)" == closed && "$(cat "$recut_tracker_routes")" == '717:tracker:recut-parent-retired' ]] \
@@ -996,12 +996,12 @@ supervisor_budget_recut "$budget_stash_unit" "ticket stop-loss budget: test"
 WT_ROOT="$WT_ROOT_SAVED"
 
 # A rejected real recut route must park the unit and keep the issue out of closed.
-printf '%s\n' '{"attempts":1,"state":"ready-for-agent","recut_children":[900,901]}' > "$AGENT_HOME/state/718.json"
+printf '%s\n' '{"attempts":1,"state":"ready-for-agent","recut_children":[900,901]}' > "$STATE_DIR/718.json"
 budget_refused_unit="issue-718-$$"
 units "$(jq -cn --arg id "$budget_refused_unit" '{units:[{id:$id,issue:718,stage:"implement-pending",history:[]}]}')"
 supervisor_budget_recut "$budget_refused_unit" "ticket stop-loss budget: test"
 [[ "$(field "$budget_refused_unit" .stage)" == parked \
-  && "$(jq -r '.state' "$AGENT_HOME/state/718.json")" == ready-for-agent ]] \
+  && "$(jq -r '.state' "$STATE_DIR/718.json")" == ready-for-agent ]] \
   && ! grep -Fq 'issue edit 718' "$recut_gh_log" \
   || fail "a refused recut route closed the unit or changed the issue state (718=$(field "$budget_refused_unit" .stage))"
 PATH="$recut_path_saved"; eval "$recut_gh_function_saved"
@@ -2013,7 +2013,7 @@ for cc_case in cleared still-conflicted lockfile update-fails; do
     lockfile) GH_PR_FILES=$'packages/x/a.ts\npnpm-lock.yaml' ;;
     update-fails) GH_API_FAIL=1 ;;
   esac
-  rm -rf -- "$AGENT_HOME/state/gh-key-cache"
+  rm -rf -- "$STATE_DIR/gh-key-cache"
   units "{\"units\":[{\"id\":\"pr-19\",\"pr\":19,\"stage\":\"ready-to-merge\",\"approved_sha\":\"$H1\",\"history\":[]}]}"
   run_merge_lane || :
   if [[ "$cc_case" == cleared ]]; then

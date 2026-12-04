@@ -1,6 +1,7 @@
 """待分诊共享筛选：dispatcher、batch log 与 dashboard 共用排除规则。"""
 import glob, json, os, subprocess, sys, time
 from config_paths import zf_config_file
+import repo_state
 
 ROADMAP_LABELS = ("roadmap", "roadmap-theme", "roadmap-epic")
 EXCLUSION_NAMES = {
@@ -169,7 +170,7 @@ def _active_batch_ids():
 
 def _state(issue_number):
     home = os.environ.get("AGENT_HOME") or os.environ.get("ZF_HOME") or os.path.expanduser("~/.zenoforge")
-    path = os.path.join(home, "state", f"{issue_number}.json")
+    path = os.path.join(repo_state.state_dir(home), f"{issue_number}.json")
     try:
         return _json_file(path, "issue state") if os.path.isfile(path) else {}
     except RuntimeError:

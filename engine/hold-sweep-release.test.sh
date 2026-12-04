@@ -33,8 +33,8 @@ gh() { case "$1 $2" in "issue list") echo '[]' ;; *) return 1 ;; esac; }
 status=0; hold_sweep 2>"$AGENT_HOME/sweep.err" || status=$?
 assert_eq "an unreadable state-only hold fails the sweep" 1 "$status"
 assert_contains "the unreadable hold is reported" "$(cat "$AGENT_HOME/sweep.err")" 'could not inspect state-only held #910803; leaving state untouched'
-assert_eq "an unreadable state-only hold stays on-hold" on-hold "$(jq -r .state "$AGENT_HOME/state/910803.json")"
-rm -f "$AGENT_HOME/state/910803.json"
+assert_eq "an unreadable state-only hold stays on-hold" on-hold "$(jq -r .state "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910803.json")"
+rm -f "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910803.json"
 
 # Past the slice deadline every read is refused: the sweep stops and says so, it does not report owners unreadable.
 supervisor_holds_snapshot() { jq -cn '[{issue:910802,kind:"external-deliverable",age_seconds:99,owner:"none",holder:"supervisor",hold:{}}]'; }
@@ -63,7 +63,7 @@ for run in 1 2 3 4 5 6 7 8; do
 done
 unset -f gh
 state_read() { orig_state_read "$@"; }
-for n in $(seq 910810 910840); do rm -f "$AGENT_HOME/state/$n.json"; done
+for n in $(seq 910810 910840); do rm -f "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$n.json"; done
 
 assert_true "the sweep shuffles so a deadline cannot starve one tail" grep -Eq 'sort -u \| shuf\)' "$SCRIPT_DIR/lib.d/holds.sh"
 assert_true "blocker roots run last in the suffix" grep -Eq 'suffix_steps=\(.*batch-state needs-info-blocker-roots\)' "$SCRIPT_DIR/issue-pipeline.sh"
@@ -94,7 +94,7 @@ gh() {
       [[ "$*" != *comments* ]] || fake_advance_ms 5000
       [[ "$*" == *comments* ]] || fake_advance_ms 1000
       for n in "${FAKE_GH_LIST_IDS[@]}"; do
-        [[ "$(jq -r '.state // empty' "$AGENT_HOME/state/$n.json" 2>/dev/null || true)" == on-hold ]] || continue
+        [[ "$(jq -r '.state // empty' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$n.json" 2>/dev/null || true)" == on-hold ]] || continue
         if [[ "$*" == *comments* ]]; then
           comments='[]'
           [[ ! -f "$FAKE_GH_MARKERS/$n" ]] || comments="$(jq -cn --rawfile body "$FAKE_GH_MARKERS/$n" '[{body:$body}]')"
@@ -186,9 +186,9 @@ run_short_hold_sweep() {
 }
 : > "$FAKE_GH_LOG"
 run_short_hold_sweep
-pending_issue="$(jq -r 'select(.hold_sweep_refusal.reason == "expiry-comment-pending") | input_filename | split("/")[-1] | rtrimstr(".json")' "$AGENT_HOME/state/910810.json" "$AGENT_HOME/state/910811.json" | head -n 1)"
+pending_issue="$(jq -r 'select(.hold_sweep_refusal.reason == "expiry-comment-pending") | input_filename | split("/")[-1] | rtrimstr(".json")' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910810.json" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910811.json" | head -n 1)"
 assert_eq "a refused expiry write is retained for the next tick" 910811 "$pending_issue"
-pending_body="$(jq -r '.hold_sweep_refusal.pending_comment' "$AGENT_HOME/state/$pending_issue.json")"
+pending_body="$(jq -r '.hold_sweep_refusal.pending_comment' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$pending_issue.json")"
 assert_contains "pending expiry uses the neutral marker" "$pending_body" '<!-- zf-hold-expired issue=910811 expires=2026-10-31T00:00:00Z -->'
 assert_not_contains "pending expiry drops the old target marker" "$pending_body" '<!-- vecta-hold-expired'
 : > "$FAKE_GH_LOG"
@@ -196,16 +196,16 @@ run_short_hold_sweep
 first_issue_action="$(grep -E '^gh (issue comment|api )' "$FAKE_GH_LOG" | head -n 1 | sed -E 's/^gh //')"
 assert_contains "the pending hold retries before another detail read" "$first_issue_action" 'issue comment 910811 '
 for run in 3 4; do run_short_hold_sweep; done
-assert_eq "repeated short sweeps release the first expired hold" finish-first "$(jq -r '.state' "$AGENT_HOME/state/910810.json")"
-assert_eq "repeated short sweeps release the pending expired hold" finish-first "$(jq -r '.state' "$AGENT_HOME/state/910811.json")"
+assert_eq "repeated short sweeps release the first expired hold" finish-first "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910810.json")"
+assert_eq "repeated short sweeps release the pending expired hold" finish-first "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910811.json")"
 assert_contains "retried expiry comment uses the neutral marker" "$(cat "$FAKE_GH_MARKERS/910811")" '<!-- zf-hold-expired issue=910811 expires=2026-10-31T00:00:00Z -->'
 
-for n in $(seq 910810 910840); do rm -f "$AGENT_HOME/state/$n.json" "$FAKE_GH_MARKERS/$n"; done
+for n in $(seq 910810 910840); do rm -f "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$n.json" "$FAKE_GH_MARKERS/$n"; done
 state_merge 910812 '.state = "on-hold" | .hold = {kind:"stop-loss",holder:"scheduler-stop-loss",release_condition:"stop-loss ended",expires_at:"2026-10-31T00:00:00Z",stage_before:"finish-first",durable_record:true}' >/dev/null
 printf '%s\n' '<!-- vecta-hold-expired issue=910812 expires=2026-10-31T00:00:00Z -->' > "$FAKE_GH_MARKERS/910812"
 ZF_GH_CALL_DEADLINE_EPOCH_MS=$(($(gh_call_now_ms) + 60000)); export ZF_GH_CALL_DEADLINE_EPOCH_MS
 hold_sweep 2> "$AGENT_HOME/legacy-expiry.err"
-assert_eq "legacy expiry marker releases without a duplicate comment" finish-first "$(jq -r '.state' "$AGENT_HOME/state/910812.json")"
+assert_eq "legacy expiry marker releases without a duplicate comment" finish-first "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910812.json")"
 assert_eq "legacy expiry marker is the only comment" '<!-- vecta-hold-expired issue=910812 expires=2026-10-31T00:00:00Z -->' "$(cat "$FAKE_GH_MARKERS/910812")"
 state_merge 910812 '.state = "on-hold" | .hold = {kind:"stop-loss",holder:"scheduler-stop-loss",release_condition:"stop-loss ended",expires_at:"2026-10-31T00:00:00Z",stage_before:"finish-first",durable_record:true}' >/dev/null
 rm -f "$FAKE_GH_MARKERS/910812"
@@ -214,7 +214,7 @@ ZF_GH_CALL_DEADLINE_EPOCH_MS=$(($(gh_call_now_ms) + 60000)); export ZF_GH_CALL_D
 : > "$FAKE_GH_LOG"
 status=0; hold_sweep 2>"$AGENT_HOME/comment-failure.err" || status=$?
 assert_eq "a real expiry comment failure is returned" 1 "$status"
-assert_eq "a real expiry comment failure leaves the hold" on-hold "$(jq -r '.state' "$AGENT_HOME/state/910812.json")"
+assert_eq "a real expiry comment failure leaves the hold" on-hold "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910812.json")"
 assert_contains "a real expiry comment failure is logged" "$(cat "$AGENT_HOME/comment-failure.err")" 'could not record expiry for #910812; leaving hold untouched'
 assert_contains "the fake API reports a real write failure" "$(cat "$AGENT_HOME/comment-failure.err")" 'simulated comment API failure'
 
@@ -243,11 +243,11 @@ run_short_hold_sweep_16s() {
 run_short_hold_sweep_16s
 first_hold_read="$(grep -E '^gh api ' "$FAKE_GH_LOG" | head -n 1)"
 assert_contains "the first per-hold read targets a live expired issue" "$first_hold_read" 'issues/910840'
-assert_eq "one live expired hold releases before state-only holds use the slice" finish-first "$(jq -r '.state' "$AGENT_HOME/state/910840.json")"
-assert_eq "the next live expiry persists its pending comment for the next tick" expiry-comment-pending "$(jq -r '.hold_sweep_refusal.reason // empty' "$AGENT_HOME/state/910841.json")"
+assert_eq "one live expired hold releases before state-only holds use the slice" finish-first "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910840.json")"
+assert_eq "the next live expiry persists its pending comment for the next tick" expiry-comment-pending "$(jq -r '.hold_sweep_refusal.reason // empty' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910841.json")"
 for run in 2 3 4; do run_short_hold_sweep_16s; done
-assert_eq "short repeated sweeps release the other live expired hold" finish-first "$(jq -r '.state' "$AGENT_HOME/state/910841.json")"
-assert_eq "state-only expired holds reconcile through their closed issue snapshot" concluded "$(jq -r '.state' "$AGENT_HOME/state/910700.json")"
-for n in "${FAKE_GH_LIST_IDS[@]}" 910700 910701 910702; do rm -f "$AGENT_HOME/state/$n.json" "$FAKE_GH_MARKERS/$n"; done
+assert_eq "short repeated sweeps release the other live expired hold" finish-first "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910841.json")"
+assert_eq "state-only expired holds reconcile through their closed issue snapshot" concluded "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910700.json")"
+for n in "${FAKE_GH_LIST_IDS[@]}" 910700 910701 910702; do rm -f "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$n.json" "$FAKE_GH_MARKERS/$n"; done
 
 lib_case_exit

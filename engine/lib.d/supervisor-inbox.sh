@@ -301,7 +301,7 @@ loop_break_check_locked() {
   latest="$(printf '%s\n' "$events" | tail -n1)"
   recency_cutoff="$(date -u -d "-${LOOP_BREAK_RECENCY_MINUTES} minutes" +%Y-%m-%dT%H:%M:%SZ)"
   [[ "$latest" < "$recency_cutoff" ]] && return 0
-  transition_file="$AGENT_HOME/state/ticket-transitions.jsonl"
+  transition_file="$STATE_DIR/ticket-transitions.jsonl"
   writers=""
   if [ -r "$transition_file" ]; then
     writers="$(jq -sr --argjson issue "$n" --arg label_a "$label_a" --arg label_b "$label_b" \

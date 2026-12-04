@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Source-only outcome evidence helpers used by hold and closed-state reconciliation.
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d" && pwd -P)/repo-state-scope.sh"
 
 outcomes_audit_error() {
   jq -cn --arg detail "$1" '{verdict:"UNKNOWN",detail:$detail}'
@@ -140,15 +141,16 @@ outcomes_timelines_json() {
 # not entered the pipeline; tracker/recut parents are unlabeled umbrellas.
 # Compare persisted state to live stage labels. Tracker parents intentionally carry no stage label.
 outcomes_state_label_drift() {
-  local home="$1" issues_json="$2" issue state_file ids_out_name="${3:-}" detail_out_name="${4:-}"
+  local home="$1" issues_json="$2" issue state_file state_dir ids_out_name="${3:-}" detail_out_name="${4:-}"
   local state_labels_json state_result detail
   local -a state_labels=("${ALL_STATE_LABELS[@]}" on-hold)
+  state_dir="$(zf_repo_state_dir "$home/state" "${REPO:-${ZF_REPO:-}}")" || return 1
   jq -e 'type == "array" and all(.[]; (.number|type)=="number" and (.labels|type)=="array")' \
     <<< "$issues_json" >/dev/null 2>&1 || return 1
   state_labels_json="$(printf '%s\n' "${state_labels[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')" || return 1
   local -a state_files=()
   while IFS= read -r issue; do
-    state_file="$home/state/$issue.json"
+    state_file="$state_dir/$issue.json"
     [ -f "$state_file" ] && state_files+=("$state_file")
   done < <(jq -r 'unique_by(.number)[] | .number' <<< "$issues_json")
   state_result="$(jq -cn --argjson stage_labels "$state_labels_json" '
@@ -477,7 +479,7 @@ outcomes_reconcile_merged_issues() {
   local owner name
   local issue_id issue_json issue_state reason prs candidate_pr candidate_count candidate_prs labels closed_at close_epoch comments_json evidence_status
   local marker_pr marker_prs state_reason
-  local state_file state_json run_pr_number run_outcome
+  local state_file state_json run_pr_number run_outcome state_dir
   local comment_cursor_file comment_cursor_tmp comment_cursor=0 comment_start=0 comment_batches=0 comment_timeout comment_remaining comments_deferred_summary=none
   local comment_reserve_seconds=20 group_index=0 items_deferred_summary=none
   local selected_issue="" selected_pr="" ambiguous_count=0 invalid_closure_count=0 roster_file invalid_closure_summary=none
@@ -485,6 +487,7 @@ outcomes_reconcile_merged_issues() {
   local -a unreadable_ids=() invalid_closure_ids=() issue_ids=() batch=() row_fields=() comment_ids=() rotated_comment_ids=() deferred_comment_ids=() deferred_read_ids=() group_issue_ids=() deferred_group_ids=() batch_files=() batch_pids=()
   local -A deferred_comment_lookup=()
   local offset=0 batch_json batch_dir batch_pid states_json='{"data":{"repository":{}}}'
+  state_dir="$(zf_repo_state_dir "$home/state" "$repo")" || return 1
   local state_cursor_file="$home/night/outcomes-merged-state-cursor" state_cursor=0 state_start=0
   local group_cursor_file="$home/night/outcomes-merged-group-cursor" group_cursor=0 last_group_issue=""
 
@@ -837,7 +840,7 @@ outcomes_reconcile_merged_issues() {
     fi
     # awaiting-release can outlive a failed state write; only recorded merge evidence makes it idempotent.
     if [ "${row_fields[16]}" = true ]; then
-      state_file="$home/state/$issue_id.json"
+      state_file="$state_dir/$issue_id.json"
       state_json='{}'
       if [ -f "$state_file" ]; then
         state_json="$(jq -ce 'select(type == "object")' "$state_file" 2>/dev/null)" || {
@@ -963,10 +966,11 @@ outcomes_reconcile_merged_issues() {
 
 # Read awaiting-release state files once for both timeline selection and audit.
 outcomes_awaiting_rows() {
-  local home="$1" issues_json="$2" issue
+  local home="$1" issues_json="$2" issue state_dir
   local -a files=()
+  state_dir="$(zf_repo_state_dir "$home/state" "${REPO:-${ZF_REPO:-}}")" || return 1
   while IFS= read -r issue; do
-    [ ! -f "$home/state/$issue.json" ] || files+=("$home/state/$issue.json")
+    [ ! -f "$state_dir/$issue.json" ] || files+=("$state_dir/$issue.json")
   done < <(jq -r '.[] | select((.state | ascii_upcase) == "OPEN") | .number' <<< "$issues_json")
   jq -jn '
     input as $issues |
@@ -986,6 +990,7 @@ outcomes_awaiting_rows() {
 
 outcomes_audit() {
   local repo="$1" home="$2" now="${3:-$(date +%s)}"
+  local REPO="$repo"
   local mode="${4:-reconcile}"
   # HEALTH consumes the existing evidence-complete merged preview contract;
   # this function-local setting never changes a dedicated lifecycle caller.

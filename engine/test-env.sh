@@ -81,6 +81,9 @@ fi
 
 MODEL_POLICY_TEST_ENGINE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 MODEL_POLICY_TEST_REPO="$(cd -- "$MODEL_POLICY_TEST_ENGINE/.." && pwd -P)"
+source "$MODEL_POLICY_TEST_ENGINE/lib.d/repo-state-scope.sh"
+test_state_dir_for() { zf_repo_state_dir "$1/state" "$2"; }
+test_state_backup_dir_for() { zf_repo_state_dir "$1/state-backfill-backups" "$2"; }
 export ZF_EXECUTION_MODULE_DIR="$MODEL_POLICY_TEST_ENGINE"
 # Fake-model fixtures exercise admission without ambient host load flakiness.
 export AGENT_EXECUTION_MIN_MEM_MB=1 AGENT_EXECUTION_MAX_LOAD=1000000 AGENT_EXECUTION_MEMORY_FULL_AVG60_LIMIT=1000

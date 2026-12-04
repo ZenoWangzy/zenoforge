@@ -10,7 +10,7 @@ source "$SCRIPT_DIR/coord.sh"
 eval "$(sed -n '/^ensure_issue_roadmap_parent_for_dispatch() {/,/^}/p' "$SCRIPT_DIR/issue-pipeline.sh")"
 eval "$(sed -n '/^route_pipeline_fastlane_issue() {/,/^}/p' "$SCRIPT_DIR/issue-pipeline.sh")"
 trap 'rm -rf -- "$test_env_root"' EXIT
-mkdir -p "$AGENT_HOME/night" "$AGENT_HOME/land-queue/requests" "$AGENT_HOME/state"
+mkdir -p "$AGENT_HOME/night" "$AGENT_HOME/land-queue/requests" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
 request="$AGENT_HOME/land-queue/requests/00000000000000000549.json"
 jq -n '{ticket:"00000000000000000549",owner:"hand-3449",owned_issues:"3449 3413",state:"queued"}' > "$request"
 cat > "$test_env_bin/gh" <<'EOF'
@@ -85,7 +85,7 @@ assert_owner 3413 none
 jq '.owned_issues="3449 3413"' "$request" > "$request.tmp"
 mv "$request.tmp" "$request"
 for issue in 3449 3413; do
-  jq -n '{state:"on-hold",hold:{holder:"supervisor",kind:"pipeline-system-fastlane",created_at:(now-3600|todate),expires_at:(now+3600|todate),stage_before:"ready-for-agent",release_condition:"landing complete",durable_record:true}}' > "$AGENT_HOME/state/$issue.json"
+  jq -n '{state:"on-hold",hold:{holder:"supervisor",kind:"pipeline-system-fastlane",created_at:(now-3600|todate),expires_at:(now+3600|todate),stage_before:"ready-for-agent",release_condition:"landing complete",durable_record:true}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$issue.json"
 done
 reader="$(declare -f supervisor_hold_landing_rows)"
 eval "${reader/supervisor_hold_landing_rows/saved_landing_rows}"

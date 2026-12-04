@@ -164,7 +164,7 @@ efficiency_metrics_record_implement_decision() {
 ticket_stage_record() {
   (($# >= 6)) || return 2
   local n="$1" from="$2" to="$3" writer="$4" kind="$5" progress="$6"
-  local event_id="${7:-}" ts="${8:-}" event_file="$AGENT_HOME/state/ticket-transitions.jsonl"
+  local event_id="${7:-}" ts="${8:-}" event_file="$STATE_DIR/ticket-transitions.jsonl"
   local row lock_fd seed status
   [[ "$n" =~ ^[0-9]+$ ]] || return 2
   [ -n "$ts" ] || ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
@@ -231,7 +231,7 @@ ticket_stage_record() {
 # whole file. Rows are whole-line appends, so dropping the NULs recovers every
 # row that reached the disk.
 ticket_transitions_repair() {
-  local event_file="$AGENT_HOME/state/ticket-transitions.jsonl" lock_fd
+  local event_file="$STATE_DIR/ticket-transitions.jsonl" lock_fd
   [ -f "$event_file" ] || return 0
   [ "$(tr -cd '\000' < "$event_file" | wc -c)" -gt 0 ] || return 0
   exec {lock_fd}>>"$event_file.lock" || return 1
@@ -246,7 +246,7 @@ ticket_transitions_repair() {
 
 
 ticket_stage_latest() {
-  local n="$1" event_file="$AGENT_HOME/state/ticket-transitions.jsonl"
+  local n="$1" event_file="$STATE_DIR/ticket-transitions.jsonl"
   [ -f "$event_file" ] || return 0
   jq -sr --argjson issue "$n" '[.[] | select(.issue == $issue)][-1].to_stage // empty' "$event_file" 2>/dev/null
 }

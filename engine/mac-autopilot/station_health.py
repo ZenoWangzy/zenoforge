@@ -6,6 +6,7 @@ bound; a paused pipeline reports PAUSED and raises nothing. Intake that took not
 `intake-held-since`) reports HELD, not STALLED, until the hold is 2 x its bound old. See "Stations" in NODE-HEALTH.md.
 """
 import argparse, glob, json, os, re, subprocess
+import repo_state
 from datetime import datetime, timedelta, timezone
 
 import health_history
@@ -97,7 +98,7 @@ def history(unit):
 
 
 def read_states(agent_home):
-    for path in glob.glob(os.path.join(agent_home, "state", "*.json")):
+    for path in glob.glob(os.path.join(repo_state.state_dir(agent_home), "*.json")):
         try:
             with open(path) as source:
                 state = json.load(source)

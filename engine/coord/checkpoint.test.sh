@@ -10,10 +10,11 @@ repo="$fixture/repo"
 supervisor="$fixture/supervisor"
 runtime="$supervisor/autopi"
 mkdir -p "$repo" "$runtime"
-mkdir -p "$AGENT_HOME/state"
+STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+mkdir -p "$STATE_DIR"
 cp "$engine/mac-autopilot/config.template.json" "$runtime/config.json"
 printf '%s\n' '{"units":[{"id":"unit-checkpoint","issue":1510,"stage":"repair-pending","pr":42,"branch":"agent/issue-1510","lane":"direct-main","footprint":["engine/coord"],"approved_sha":"approved-old","review_sha":"review-old","blocked_on":"checks","blocked_resume_stage":"repair-pending","repair_hint":"restore this row","loop_total_allowed":4,"local_marker":"preserve"}]}' > "$runtime/units.json"
-printf '%s\n' '{"attempts":3,"attempts_reset":1,"advisor_decision":{"verdict":"APPROVE"},"local_marker":"preserve"}' > "$AGENT_HOME/state/$issue.json"
+printf '%s\n' '{"attempts":3,"attempts_reset":1,"advisor_decision":{"verdict":"APPROVE"},"local_marker":"preserve"}' > "$STATE_DIR/$issue.json"
 export MAC_AUTOPILOT_ROOT="$repo"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$supervisor"
 export MAC_AUTOPILOT_RUNTIME_DIR="$runtime"
@@ -63,7 +64,7 @@ state_merge "$issue" '.attempts=9 | .attempts_reset=0 | .advisor_decision={verdi
 units_update --arg id "$unit" '.units |= map(if .id == $id then .stage="implement-pending" | .pr=99 | .branch="local-branch" | .local_marker="keep-unit" else . end)' \
   || fail 'could not prepare divergent unit fixture'
 coord_checkpoint_restore "$claim" || fail 'restore failed for real state and unit fixtures'
-jq -e '.attempts == 3 and .attempts_reset == 1 and .advisor_decision.verdict == "APPROVE" and .local_marker == "keep-state"' "$AGENT_HOME/state/$issue.json" >/dev/null \
+jq -e '.attempts == 3 and .attempts_reset == 1 and .advisor_decision.verdict == "APPROVE" and .local_marker == "keep-state"' "$STATE_DIR/$issue.json" >/dev/null \
   || fail 'state fixture did not round trip through state_merge'
 jq -e --arg id "$unit" '(.units[] | select(.id == $id)) as $u | $u.stage == "repair-pending" and $u.pr == 42 and $u.branch == "agent/issue-1510" and $u.repair_hint == "restore this row" and $u.local_marker == "keep-unit"' "$UNITS" >/dev/null \
   || fail 'unit fixture did not round trip through units_update'

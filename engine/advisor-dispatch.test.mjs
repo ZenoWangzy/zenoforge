@@ -67,7 +67,7 @@ function runDispatch(f, { issueJson = '{"title":"t","body":"b","comments":[]}', 
   // FILE, not this env var, so a scenario claiming an existing job (or a
   // pending verdict) must also be on disk or a post-run assertion would be
   // checking a field the real state never had.
-  writeFileSync(join(f.root, 'agent/state/90042.json'), priorState);
+  writeFileSync(join(f.root, 'agent/state/fixture__repo/90042.json'), priorState);
   return run(f, dispatchFixture + dispatchBlock + '\nprintf "RESULT=%s DEGRADED=%s\\n" "$RESULT" "$ADVISOR_DEGRADED"\n',
     { ISSUE_JSON: issueJson, PRIOR_STATE: priorState, ...envOverrides });
 }
@@ -84,7 +84,7 @@ test('CDP unreachable records an environment fault and charges no attempt', () =
     assert.equal(r.status, 0, r.stderr);
     assert.doesNotMatch(r.stdout, /RESULT=/, 'must exit before a verdict is ever computed');
     assert.match(envFaultText(f), /advisor/);
-    assert.equal(JSON.parse(text(f, 'agent/state/90042.json')).attempts, 2, 'an unreachable CDP session is never charged to the ticket');
+    assert.equal(JSON.parse(text(f, 'agent/state/fixture__repo/90042.json')).attempts, 2, 'an unreachable CDP session is never charged to the ticket');
     assert.equal(existsSync(join(f.root, 'PAUSE')), false);
   } finally { f.close(); }
 });
@@ -98,7 +98,7 @@ test('an in-flight job still polling exits cleanly without charging an attempt',
     assert.doesNotMatch(r.stdout, /RESULT=/);
     assert.match(text(f, 'calls'), /^poll:advisor-90042-1$/m);
     assert.equal(envFaultText(f), '', 'still-running is normal in-flight state, not a fault');
-    const state = JSON.parse(text(f, 'agent/state/90042.json'));
+    const state = JSON.parse(text(f, 'agent/state/fixture__repo/90042.json'));
     assert.equal(state.attempts, 2);
     assert.equal(state.web_advisor_provider_job_id, 'advisor-90042-1', 'a live poll never touches the job record');
   } finally { f.close(); }
@@ -111,7 +111,7 @@ test('a job past its own timeout ceiling is treated as a dead session, not a run
     const r = runDispatch(f, { priorState, POLL_STATUS: '2' });
     assert.equal(r.status, 0, r.stderr);
     assert.match(envFaultText(f), /web-advisor-provider/);
-    const state = JSON.parse(text(f, 'agent/state/90042.json'));
+    const state = JSON.parse(text(f, 'agent/state/fixture__repo/90042.json'));
     assert.equal(state.web_advisor_provider_job_id, undefined, 'a dead session is cleared so the next tick dispatches fresh');
     assert.equal(state.attempts, 2, 'an environment fault is never charged to the ticket');
   } finally { f.close(); }
@@ -124,7 +124,7 @@ test('a finished job whose call itself failed is an environment fault, not a cha
     const r = runDispatch(f, { priorState, POLL_STATUS: '0', POLL_OUTPUT: '{"subtype":"web_advisor_provider_call_failed","result":"CDP crashed mid-turn"}' });
     assert.equal(r.status, 0, r.stderr);
     assert.match(envFaultText(f), /CDP crashed mid-turn/);
-    const state = JSON.parse(text(f, 'agent/state/90042.json'));
+    const state = JSON.parse(text(f, 'agent/state/fixture__repo/90042.json'));
     assert.equal(state.web_advisor_provider_job_id, undefined);
     assert.equal(state.attempts, 2);
     assert.equal(existsSync(join(f.root, 'PAUSE')), false);
@@ -138,7 +138,7 @@ test('a finished job with a malformed answer charges an attempt via the shared a
     const r = runDispatch(f, { priorState, POLL_STATUS: '0', POLL_OUTPUT: '0' });
     assert.equal(r.status, 1, r.stderr);
     assert.doesNotMatch(r.stdout, /RESULT=/);
-    const state = JSON.parse(text(f, 'agent/state/90042.json'));
+    const state = JSON.parse(text(f, 'agent/state/fixture__repo/90042.json'));
     assert.equal(state.web_advisor_provider_job_id, undefined);
     assert.equal(state.attempts, 3, 'GPT-6 answered, just not usably -- a real failure, unlike an unreachable CDP session');
     assert.equal(existsSync(join(f.root, 'PAUSE')), false, 'the job itself completed; nothing here is a backoff-worthy exit status');
@@ -164,7 +164,7 @@ test('a finished job with a valid answer produces RESULT without charging an att
     const r = runDispatch(f, { priorState, POLL_STATUS: '0', POLL_OUTPUT: `{"is_error":false,"structured_output":${fixtureAdvisedResult}}` });
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stdout.includes(`RESULT=${fixtureAdvisedResult} DEGRADED=0`), r.stdout);
-    const state = JSON.parse(text(f, 'agent/state/90042.json'));
+    const state = JSON.parse(text(f, 'agent/state/fixture__repo/90042.json'));
     assert.equal(state.web_advisor_provider_job_id, undefined);
     assert.equal(state.attempts, 2);
   } finally { f.close(); }
@@ -188,7 +188,7 @@ test('resuming an existing pending verdict skips dispatch entirely and reuses th
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stdout.includes(`RESULT=${fixtureAdvisedResult} DEGRADED=0`), r.stdout);
     assert.equal(text(f, 'calls'), '', 'a resumed verdict must never touch usable()/poll()/dispatch_async()');
-    assert.equal(JSON.parse(text(f, 'agent/state/90042.json')).attempts, 2);
+    assert.equal(JSON.parse(text(f, 'agent/state/fixture__repo/90042.json')).attempts, 2);
   } finally { f.close(); }
 });
 
@@ -199,7 +199,7 @@ test('no existing job dispatches a fresh one and exits, leaving the ticket to po
     assert.equal(r.status, 0, r.stderr);
     assert.doesNotMatch(r.stdout, /RESULT=/, 'a fresh dispatch never resolves a verdict on the same tick');
     assert.match(text(f, 'calls'), /^dispatch:advisor-90042-\d+$/m);
-    const state = JSON.parse(text(f, 'agent/state/90042.json'));
+    const state = JSON.parse(text(f, 'agent/state/fixture__repo/90042.json'));
     assert.match(state.web_advisor_provider_job_id, /^advisor-90042-\d+$/);
     assert.equal(typeof state.web_advisor_provider_job_started_at, 'number');
     assert.equal(state.web_advisor_provider_job_episode_seq, 0);
@@ -210,7 +210,7 @@ test('no existing job dispatches a fresh one and exits, leaving the ticket to po
 test('the legacy triage/recut failure outlet cannot bypass shared admission', () => {
   const f = fixture();
   try {
-    writeFileSync(join(f.root, 'agent/state/90042.json'), '{"attempts":4,"advisor_ruled_at":"prior"}');
+    writeFileSync(join(f.root, 'agent/state/fixture__repo/90042.json'), '{"attempts":4,"advisor_ruled_at":"prior"}');
     const r = run(f, `
 guarded_write() { echo forbidden >> "$HOME/actions"; }
 record_run_decision() { :; }
@@ -220,6 +220,6 @@ give_up_on_issue 90042 "fixture failure"
     assert.equal(r.status, 0, r.stderr);
     assert.equal(text(f, 'conclusion-reached').trim(), 'reached');
     assert.equal(text(f, 'actions'), '');
-    assert.equal(JSON.parse(text(f, 'agent/state/90042.json')).advisor_ruled_at, 'prior');
+    assert.equal(JSON.parse(text(f, 'agent/state/fixture__repo/90042.json')).advisor_ruled_at, 'prior');
   } finally { f.close(); }
 });

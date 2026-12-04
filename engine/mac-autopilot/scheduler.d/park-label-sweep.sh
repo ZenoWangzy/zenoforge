@@ -43,7 +43,7 @@ park_sweep_class() { # unit-json → reason<TAB>unpark condition
 # A cap-triage founder park waits on a question, but the stop-loss hold that started it expires after 24h on its own
 # (the hold comment says undecided holds resume). Once that hold is gone the issue is ready-for-agent again, and the unit must not stay parked behind it.
 park_sweep_hold_lifted() { # issue unit-episode → 0 when the issue state shows no hold, and no handoff episode the intake path still owes the unit
-  jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$1.json" -e --arg unit_episode "$2" \
+  jqf_optional_file "$STATE_DIR/$1.json" -e --arg unit_episode "$2" \
     '.state == "ready-for-agent" and .hold == null and ((.scheduler_handoff.episode // "") | . == "" or . == $unit_episode)' >/dev/null 2>&1
 }
 
@@ -114,7 +114,7 @@ park_label_sweep() {
     and all((.history // [])[]; .stage != "park-sweep-children"))' "$UNITS" >/dev/null || return 0
   park_sweep_closed_delivered_snapshot
   while IFS=$'\t' read -r id issue; do
-    state="$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$issue.json" -c 'if type == "object" then . else {} end')" || continue
+    state="$(jqf_optional_file "$STATE_DIR/$issue.json" -c 'if type == "object" then . else {} end')" || continue
     children="$(jqf -c 'if (.recut_children | type) == "array" and (.recut_children | length) > 0
       and all(.recut_children[]; type == "number" and . > 0 and . == floor)
       then (.recut_children | unique) else empty end' <<<"$state")" || continue

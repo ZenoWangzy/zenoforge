@@ -20,17 +20,18 @@ lib_reads_caller_script_dir() { grep -nE '\$\{?SCRIPT_DIR' "$SCRIPT_DIR/lib.sh" 
 assert_false "lib.sh never reads the caller's SCRIPT_DIR" lib_reads_caller_script_dir
 
 test_direct_landing_product_and_revert() {
-  local home repo queue issues sha output
+  local home repo queue issues sha output state_dir
   home="$(mktemp -d)"; repo="$home/repo"; queue="$home/land-queue"; issues="$home/issues"
+  state_dir="$(test_state_dir_for "$home" test/repo)"
   sha=0123456789abcdef0123456789abcdef01234567
-  mkdir -p "$repo" "$queue/requests" "$issues" "$home/state"
+  mkdir -p "$repo" "$queue/requests" "$issues" "$state_dir"
   jq -n --arg sha "$sha" --arg ticket 00000000000000003203 '{ticket:$ticket,state:"landed",landed_sha:$sha,post_land_verdict:{outcome:"green"},owner:"hand-3203",owned_issues:""}' \
     > "$queue/requests/00000000000000003203.json"
   jq -n --arg sha "$sha" --arg ticket 00000000000000003204 '{ticket:$ticket,state:"landed",landed_sha:$sha,post_land_verdict:{outcome:"culprit-reverted"},owner:"hand-3204",owned_issues:""}' \
     > "$queue/requests/00000000000000003204.json"
   jq -n '{number:3203,state:"OPEN",labels:[{name:"needs-triage"}],title:"product fix",comments:[]}' > "$issues/3203.json"
   jq -n '{number:3204,state:"OPEN",labels:[{name:"pipeline-system"},{name:"on-hold"}],title:"reverted fix",comments:[]}' > "$issues/3204.json"
-  printf '%s\n' '{"state":"on-hold","hold":{}}' > "$home/state/3204.json"
+  printf '%s\n' '{"state":"on-hold","hold":{}}' > "$state_dir/3204.json"
   if ! output="$(AGENT_HOME="$home" ZF_REPO_DIR="$repo" ZF_LAND_QUEUE_DIR="$queue" \
       ZF_REPO=test/repo QUEUE_CLOSE_ISSUES="$issues" QUEUE_CLOSE_WRITES="$home/writes" \
       QUEUE_CLOSE_TRANSITIONS="$home/transitions" QUEUE_CLOSE_REQUEUES="$home/requeues" \
@@ -71,8 +72,9 @@ if [[ "${LIB_TEST_POST_LAND_ONLY:-0}" == 1 ]]; then
 fi
 
 test_stale_hold_requeue() {
-  local home="$INBOX_HELPER_HOME/stale-hold-requeue" output
-  mkdir -p "$home/state"
+  local home="$INBOX_HELPER_HOME/stale-hold-requeue" output state_dir
+  state_dir="$(test_state_dir_for "$home" "$ZF_REPO")"
+  mkdir -p "$state_dir"
   jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$home/model-policy.json"
   output="$(AGENT_HOME="$home" DRY_RUN=0 AGENT_DRY_RUN=0 REPO=test/repo bash -c '
     set -euo pipefail
@@ -109,13 +111,14 @@ test_stale_hold_requeue() {
 test_stale_hold_requeue
 
 test_hold_requeue_child_status_consistency() {
-  local home="$INBOX_HELPER_HOME/hold-requeue-child-status" output
-  mkdir -p "$home/state"
+  local home="$INBOX_HELPER_HOME/hold-requeue-child-status" output state_dir
+  state_dir="$(test_state_dir_for "$home" "$ZF_REPO")"
+  mkdir -p "$state_dir"
   jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$home/model-policy.json"
   for issue in 740041 740042 740043; do
     child=$((issue + 100))
     printf '{"state":"on-hold","attempts":2,"recut_children":[%s],"hold":{"holder":"supervisor","release_condition":"child status confirmed","expires_at":"2026-10-07T19:36:50Z","stage_before":"ready-for-agent","kind":"manual"}}\n' "$child" \
-      > "$home/state/$issue.json"
+      > "$state_dir/$issue.json"
   done
   output="$(AGENT_HOME="$home" REPO=test/repo SCRIPT_DIR="$SCRIPT_DIR" bash -c '
     set -euo pipefail
@@ -295,9 +298,10 @@ if [ "${LIB_TEST_RELEASE_CLOSE_ONLY:-0}" = 1 ]; then lib_case_exit; fi
 # Keep this regression near startup so its red line is visible before the
 # larger shell suite reaches its slow fixture runs.
 CONCLUDE_RED_HOME="$INBOX_HELPER_HOME/conclude-red"
-mkdir -p "$CONCLUDE_RED_HOME/state"
+CONCLUDE_RED_STATE_DIR="$(test_state_dir_for "$CONCLUDE_RED_HOME" "$ZF_REPO")"
+mkdir -p "$CONCLUDE_RED_STATE_DIR"
 echo '{"attempts":1,"run":{"evidence":{"pr_number":776,"pr_head_sha":"0123456789abcdef0123456789abcdef01234567","mandatory_checks":{"status":"blocked","head_sha":"0123456789abcdef0123456789abcdef01234567"}}}}' \
-  > "$CONCLUDE_RED_HOME/state/500026.json"
+  > "$CONCLUDE_RED_STATE_DIR/500026.json"
 CONCLUDE_RED_OUT="$(
   AGENT_HOME="$CONCLUDE_RED_HOME" AGENT_DRY_RUN=1 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -311,9 +315,10 @@ assert_not_contains "blocked mandatory checks never reach awaiting-release" \
   "$CONCLUDE_RED_OUT" "--add-label awaiting-release"
 
 BLOCKED_CHECKS_HOME="$INBOX_HELPER_HOME/blocked-checks"
+BLOCKED_CHECKS_STATE_DIR="$(test_state_dir_for "$BLOCKED_CHECKS_HOME" "$ZF_REPO")"
 BLOCKED_CHECKS_LOG="$INBOX_HELPER_HOME/blocked-checks.log"
 BLOCKED_CHECKS_GH_LOG="$INBOX_HELPER_HOME/blocked-checks-gh.log"
-mkdir -p "$BLOCKED_CHECKS_HOME/state"
+mkdir -p "$BLOCKED_CHECKS_STATE_DIR"
 jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$BLOCKED_CHECKS_HOME/model-policy.json"
 printf '%s\n' 'BLOCKED-CHECKS: uv run pytest packages/example-pack/runtime/agent — connect EPERM 127.0.0.1:5432' \
   > "$BLOCKED_CHECKS_LOG"
@@ -396,7 +401,7 @@ for sandbox_signature in \
     ' "$SCRIPT_DIR" "$SANDBOX_SIGNATURE_N" || SANDBOX_MISREPORT_STATUS=$?
   assert_eq "unsandboxed run ignores sandbox-only marker: $sandbox_signature" 1 "$SANDBOX_MISREPORT_STATUS"
   assert_false "unsandboxed sandbox marker does not create issue state: $SANDBOX_SIGNATURE_N" \
-    test -e "$BLOCKED_CHECKS_HOME/state/$SANDBOX_SIGNATURE_N.json"
+    test -e "$BLOCKED_CHECKS_STATE_DIR/$SANDBOX_SIGNATURE_N.json"
   SANDBOX_SIGNATURE_N=$((SANDBOX_SIGNATURE_N + 1))
 done
 
@@ -404,7 +409,7 @@ BLOCKED_REPEAT_N=500050
 BLOCKED_REPEAT_SHA="$(git -C "$SCRIPT_DIR" rev-parse HEAD)"
 jq -cn --arg head "$BLOCKED_REPEAT_SHA" \
   '{attempts:1,state:"ready-for-agent",checks_blocked:{auto_requeued_head_sha:$head}}' \
-  > "$BLOCKED_CHECKS_HOME/state/$BLOCKED_REPEAT_N.json"
+  > "$BLOCKED_CHECKS_STATE_DIR/$BLOCKED_REPEAT_N.json"
 printf '%s\n' 'BLOCKED-CHECKS: uv run pytest tests/required_check.py — connection refused at 127.0.0.1:5432' \
   > "$BLOCKED_CHECKS_LOG"
 AGENT_HOME="$BLOCKED_CHECKS_HOME" AGENT_DRY_RUN=0 DRY_RUN=0 REPO=test/repo \
@@ -432,7 +437,7 @@ assert_contains 'repeat escalation names blocked check and head' \
   "$(cat "$BLOCKED_CHECKS_HOME/supervisor-inbox")" \
   "checks-blocked-repeat issue=#500050 head=$BLOCKED_REPEAT_SHA action=review-required-checks checks=uv run pytest tests/required_check.py — connection refused at 127.0.0.1:5432"
 assert_eq 'repeat escalation is recorded in issue state' "$BLOCKED_REPEAT_SHA" \
-  "$(jq -r '.checks_blocked.escalated_head_sha' "$BLOCKED_CHECKS_HOME/state/$BLOCKED_REPEAT_N.json")"
+  "$(jq -r '.checks_blocked.escalated_head_sha' "$BLOCKED_CHECKS_STATE_DIR/$BLOCKED_REPEAT_N.json")"
 
 EMPTY_EPOCH_NOW="$(date +%s)"
 EMPTY_EPOCH_TZ_MIN=$(( (1440 - (EMPTY_EPOCH_NOW / 60) % 1440 + 1) % 1440 ))
@@ -510,8 +515,9 @@ MERGED_PR_BASE_OUT="$(ZF_REPO=test/repo bash -c '
 assert_eq 'merged PR resolver requires a merged PR targeting main' $'main=795\tmain-sha\nfeature=rejected\nunmerged=rejected' "$MERGED_PR_BASE_OUT"
 
 MERGED_PR_GUARD_HOME="$(mktemp -d)"
-mkdir -p "$MERGED_PR_GUARD_HOME/state"
-printf '%s\n' '{"state":"implement","attempts":1}' > "$MERGED_PR_GUARD_HOME/state/510008.json"
+MERGED_PR_GUARD_STATE_DIR="$(test_state_dir_for "$MERGED_PR_GUARD_HOME" test/repo)"
+mkdir -p "$MERGED_PR_GUARD_STATE_DIR"
+printf '%s\n' '{"state":"implement","attempts":1}' > "$MERGED_PR_GUARD_STATE_DIR/510008.json"
 MERGED_PR_GUARD_OUT="$(AGENT_HOME="$MERGED_PR_GUARD_HOME" ZF_REPO=test/repo bash -c '
   set -euo pipefail
   source "$1/lib.sh"
@@ -2765,7 +2771,7 @@ NEEDS_INFO_TIMEOUT_ORIGINAL_WRITE="$(declare -f guarded_write)"
 NEEDS_INFO_TIMEOUT_ORIGINAL_RECUT="$(declare -f route_to_recut)"
 NEEDS_INFO_TIMEOUT_ORIGINAL_TRANSITION="$(declare -f issue_transition)"
 AGENT_HOME="$NEEDS_INFO_TIMEOUT_TEST_HOME"
-STATE_DIR="$AGENT_HOME/state"
+STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
 NEEDS_INFO_QUESTION_TIMEOUT_SECONDS=259200
 NEEDS_INFO_ADVISOR_ASK_CAP=2
 NEEDS_INFO_TIMEOUT_TEST_NOW="$(date +%s)"
@@ -2944,7 +2950,7 @@ eval "$NEEDS_INFO_TIMEOUT_ORIGINAL_WRITE"
 eval "$NEEDS_INFO_TIMEOUT_ORIGINAL_RECUT"
 eval "$NEEDS_INFO_TIMEOUT_ORIGINAL_TRANSITION"
 AGENT_HOME="$LIB_TEST_AGENT_HOME"
-STATE_DIR="$AGENT_HOME/state"
+STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
 rm -rf -- "$NEEDS_INFO_TIMEOUT_TEST_HOME" "$NEEDS_INFO_TIMEOUT_TEST_WRITES"
 
 # send_email()'s X-Zenoforge-Agent-Issue marker -- the mechanism the read side
@@ -7250,7 +7256,7 @@ route_repo="$(mktemp -d)"
 git -C "$route_repo" init -q
 git -C "$route_repo" -c user.name=t -c user.email=t@example.invalid commit --allow-empty -qm base
 (
-  AGENT_HOME="$route_home"; STATE_DIR="$route_home/state"; REPO_DIR="$route_repo"
+  AGENT_HOME="$route_home"; STATE_DIR="$(test_state_dir_for "$route_home" "$ZF_REPO")"; REPO_DIR="$route_repo"
   mkdir -p "$STATE_DIR"
   printf '%s\n' '{"state":"on-hold","hold":null}' > "$STATE_DIR/7301.json"
   guarded_write() { :; }
@@ -7296,10 +7302,11 @@ two_strike_case() {
   # functions and the comment writer faked, then prints the routed/not-routed
   # line, the state marker, and whatever the faked route/comment calls
   # captured. The gh fake answers issue_own_open_agent_pr's pr-list probe.
-  local name="$1" state_json="$2" own_open_pr="${3:-0}" home log comment
+  local name="$1" state_json="$2" own_open_pr="${3:-0}" home log comment state_dir
   home="$(mktemp -d)"
-  mkdir -p "$home/state"
-  printf '%s\n' "$state_json" > "$home/state/4291.json"
+  state_dir="$(test_state_dir_for "$home" "$ZF_REPO")"
+  mkdir -p "$state_dir"
+  printf '%s\n' "$state_json" > "$state_dir/4291.json"
   log="$home/routed.log"
   comment="$home/comment.md"
   AGENT_HOME="$home" bash -c '

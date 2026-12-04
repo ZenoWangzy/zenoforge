@@ -191,7 +191,7 @@ unit_field() {
 handoff_wait_stale() { local id="$1" n state episode episodes="" issues="" issue_label reason
   [[ "$(unit_field "$id" '.hold_handoff_lookup_pending // false')" != true ]] || return 1
   while read -r n; do
-    state="$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json" -c '.' 2>/dev/null)" || return 1; jqf -e 'type == "object" and (.state | type) == "string"' <<<"$state" >/dev/null || return 1; jqf -e '.state == "ready-for-agent" and (.scheduler_handoff.episode // "") != ""' <<<"$state" >/dev/null && return 1
+    state="$(jqf_optional_file "$STATE_DIR/$n.json" -c '.' 2>/dev/null)" || return 1; jqf -e 'type == "object" and (.state | type) == "string"' <<<"$state" >/dev/null || return 1; jqf -e '.state == "ready-for-agent" and (.scheduler_handoff.episode // "") != ""' <<<"$state" >/dev/null && return 1
     episode="$(jqf -r '.scheduler_handoff.episode // empty' <<<"$state")"; [[ -n "$episode" ]] || episode="issue-$n"; issues="${issues:+$issues,}#$n"; episodes="${episodes:+$episodes,}$episode"
   done < <(jqf -r --arg id "$id" '.units[] | select(.id == $id) | (.hold_handoff_wait_issues // [])[]' "$UNITS")
   if [[ -z "$episodes" ]]; then units_update --arg id "$id" '.units |= map(if .id == $id then del(.hold_handoff_wait_issues, .hold_handoff_waiting) else . end)' || return 1; say "handoff wait cleared unit=$id: no issue it waited on has a live handoff episode"; return 0; fi; jqf -e --arg id "$id" --rawfile episode <(printf '%s' "$episodes") 'any(.units[]; .id==$id and ((.handoff_stale_retry.episode // "") == $episode))' "$UNITS" >/dev/null 2>&1 && return 1

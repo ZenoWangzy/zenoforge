@@ -104,7 +104,6 @@ scheduler_issue_state() (
   local f lock_fd
   source "${SCHEDULER_SCOPE_LIB_DIR%/lib.d}/write-guard.sh" && agent_pipeline_write_guard 'scheduler_issue_state' "$AGENT_HOME" || return 1
   scheduler_scope_lib issue-state || return 1
-  STATE_DIR="$AGENT_HOME/state"
   f="$(state_file "$1")" || return 1
   # issue_transition writes state before the label and rolls back on failure.
   # Defer reconciliation while that transaction is in progress.
@@ -120,7 +119,6 @@ scheduler_issue_state() (
 )
 scheduler_issue_state_readonly() (
   scheduler_scope_lib issue-state || return 1
-  STATE_DIR="$AGENT_HOME/state"
   state_read "$1"
 )
 scheduler_size_recut_active() (
@@ -192,7 +190,7 @@ scheduler_footprint() (
     else
       scheduler_scope_lib selection-scope || return 1
       issue="$(jq -r '.issue // empty' <<<"$u")"
-      state="$(cat "$AGENT_HOME/state/$issue.json" 2>/dev/null)"; [[ -n "$state" ]] || state='{}'
+      state="$(cat "$STATE_DIR/$issue.json" 2>/dev/null)"; [[ -n "$state" ]] || state='{}'
       if jq -e '(.footprint // []) | length > 0' <<<"$u" >/dev/null; then
         scope="$(jq -c '.footprint' <<<"$u")"
       elif jq -e '([.expected_paths[]?, .expected_packages[]?] | length) > 0' <<<"$state" >/dev/null; then
@@ -229,7 +227,7 @@ scheduler_footprint_batch_run() {
   (( n )) || return 0
   for ((k = 0; k < n; k++)); do
     if [[ "${flags[k]}" != 0 ]]; then states+=(''); texts+=(''); continue; fi
-    path="$AGENT_HOME/state/${issues[k]}.json"; state=''
+    path="$STATE_DIR/${issues[k]}.json"; state=''
     if [[ -f "$path" ]]; then { state="$(<"$path")"; } 2>/dev/null; fi
     [[ -n "$state" ]] || state='{}'
     if [[ "$state" == *$'\x1e'* ]]; then flags[k]=1; states+=(''); texts+=(''); continue; fi

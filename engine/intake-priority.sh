@@ -330,7 +330,7 @@ intake_priority_place_continuation_locked() (
   local cache_file="$1" issue_file="$2" issue_number="$3" temp_dir="$4" issue_parent="$5" theme="$6" root="$7"
   local siblings marked pending_dir pending pending_number pending_issue pending_id lock_fd
   local continuation number title sequence created created_id tree_file output
-  pending_dir="$AGENT_HOME/state/intake-continuations/$(printf '%s' "$REPO" | sha256sum | cut -d' ' -f1)"
+  pending_dir="$STATE_DIR/intake-continuations/$(printf '%s' "$REPO" | sha256sum | cut -d' ' -f1)"
   mkdir -p -- "$pending_dir" || return 1
   exec {lock_fd}>"$pending_dir/$root.lock" || return 1
   flock -x "$lock_fd" || return 1

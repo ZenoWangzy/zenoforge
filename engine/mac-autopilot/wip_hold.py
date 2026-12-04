@@ -3,6 +3,7 @@
 node_health.py sits at its size-ratchet baseline, so the state read lives here and is called from wip_stage_ages.
 """
 import json, os
+import repo_state
 
 
 def on_hold(agent_home, issue):
@@ -10,7 +11,7 @@ def on_hold(agent_home, issue):
     if issue is None:
         return False
     try:
-        with open(os.path.join(agent_home, "state", f"{issue}.json"), encoding="utf-8") as f:
+        with open(os.path.join(repo_state.state_dir(agent_home), f"{issue}.json"), encoding="utf-8") as f:
             state = json.load(f)
     except (OSError, ValueError):
         return False

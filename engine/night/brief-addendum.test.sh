@@ -4,7 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 export ZF_REPO=test/repo ZF_REPO_DIR="$root" AGENT_DRY_RUN=0
 export ZF_NIGHT_DIR="$AGENT_HOME/night" ADDENDUM_ISSUE="$test_env_root/issue.json"
-mkdir -p "$AGENT_HOME/state" "$ZF_NIGHT_DIR/briefs" "$ZF_NIGHT_DIR/hand-registry"
+mkdir -p "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")" "$ZF_NIGHT_DIR/briefs" "$ZF_NIGHT_DIR/hand-registry"
 jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$root/engine/model-policy.default.json" > "$AGENT_HOME/model-policy.json"
 {
   printf '#!%s\n' "$BASH"
@@ -67,12 +67,12 @@ printf '%s\n%s\n' "$heading" 'Investigate the supplied evidence.' > "$brief"
 printf '%s\n' "$heading" > "$pending"
 printf 'STATUS: DONE\n' > "$report"
 printf '%s\n' '{"number":777,"state":"OPEN","labels":[{"name":"on-hold"}],"comments":[]}' > "$ADDENDUM_ISSUE"
-printf '%s\n' '{"state":"on-hold","recut_children":[],"hold":{"holder":"supervisor","kind":"guarded-recut-repeat","created_at":"2026-10-29T00:00:00Z","release_condition":"finish follow-up"}}' > "$AGENT_HOME/state/777.json"
+printf '%s\n' '{"state":"on-hold","recut_children":[],"hold":{"holder":"supervisor","kind":"guarded-recut-repeat","created_at":"2026-10-29T00:00:00Z","release_condition":"finish follow-up"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json"
 export ADDENDUM_COMMENT_FAIL=1
 if bash "$helper" --agent-exited "$name" "$test_env_root/old-worktree" "$brief" "$report"; then
   echo 'FAIL failed issue comment must retain pending addendum' >&2; exit 1
 fi
-[[ -s "$pending" && "$(jq -r '.state' "$AGENT_HOME/state/777.json")" == on-hold ]]
+[[ -s "$pending" && "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json")" == on-hold ]]
 unset ADDENDUM_COMMENT_FAIL
 mkdir -p "$AGENT_HOME/land-queue/requests"
 printf '%s\n' '{"ticket":"00000000000000000001","owner":"hand-777","owned_issues":"777","state":"queued"}' > "$AGENT_HOME/land-queue/requests/00000000000000000001.json"
@@ -88,7 +88,7 @@ fi
 [[ -s "$pending" && "$(jq '.comments|length' "$ADDENDUM_ISSUE")" == 0 ]]
 jq '.state="OPEN"' "$ADDENDUM_ISSUE" > "$ADDENDUM_ISSUE.tmp"; mv "$ADDENDUM_ISSUE.tmp" "$ADDENDUM_ISSUE"
 bash "$helper" --agent-exited "$name" "$test_env_root/old-worktree" "$brief" "$report"
-[[ ! -e "$pending" && "$(jq -r '.state' "$AGENT_HOME/state/777.json")" == ready-for-agent ]]
+[[ ! -e "$pending" && "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json")" == ready-for-agent ]]
 jq -e '(.comments|length)==1 and (.comments[0].body|contains("Investigate the supplied evidence.")) and any(.labels[]; .name=="ready-for-agent")' "$ADDENDUM_ISSUE" >/dev/null
 bash "$helper" --agent-exited "$name" "$test_env_root/old-worktree" "$brief" "$report"
 [[ "$(jq '.comments|length' "$ADDENDUM_ISSUE")" == 1 ]]
@@ -101,7 +101,7 @@ bash "$helper" --agent-exited "$name" "$test_env_root/old-worktree" "$brief" "$r
 echo 'PASS acknowledged addendum does not trigger a second handoff'
 
 printf '%s\n' '{"number":777,"state":"OPEN","labels":[{"name":"on-hold"}],"comments":[]}' > "$ADDENDUM_ISSUE"
-printf '%s\n' '{"state":"on-hold","recut_children":[],"hold":{"holder":"supervisor","kind":"guarded-recut-repeat","created_at":"2026-10-29T00:00:00Z","release_condition":"finish follow-up"}}' > "$AGENT_HOME/state/777.json"
+printf '%s\n' '{"state":"on-hold","recut_children":[],"hold":{"holder":"supervisor","kind":"guarded-recut-repeat","created_at":"2026-10-29T00:00:00Z","release_condition":"finish follow-up"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json"
 printf '%s\n%s\n%s\n%s\n' "$heading" 'Original context.' '## Acceptance' 'Preserve this requirement.' > "$brief"
 printf '%s\n' "$heading" > "$pending"
 printf 'STATUS: DONE\n' > "$report"
@@ -116,7 +116,7 @@ printf '%s\n' "$next_heading" >> "$pending"
 unset ADDENDUM_EDIT_FAIL
 bash "$helper" --agent-exited "$name" "$test_env_root/old-worktree" "$brief" "$report"
 jq -e '(.comments|length)==2 and (.comments[-1].body|contains("## Acceptance\nPreserve this requirement.")) and (.comments[-1].body|contains("## New evidence\nPreserve the later requirement."))' "$ADDENDUM_ISSUE" >/dev/null
-[[ ! -e "$pending" && "$(jq -r '.state' "$AGENT_HOME/state/777.json")" == ready-for-agent ]]
+[[ ! -e "$pending" && "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json")" == ready-for-agent ]]
 echo 'PASS a later addendum and nested headings survive a failed label transition'
 
 # A pending addendum transfers the original worktree identity and dirty flag so
@@ -142,11 +142,11 @@ if "$real_git" -C "$fixture_repo" rev-parse --verify refs/remotes/origin/rescued
 fi
 printf 'dirty work\n' >> "$fixture_worktree/work.txt"
 printf '%s\n' '{"state":"OPEN","labels":[{"name":"on-hold"}],"comments":[]}' > "$ADDENDUM_ISSUE"
-printf '%s\n' '{"state":"on-hold","recut_children":[],"hold":{"holder":"supervisor","kind":"external-deliverable","created_at":"2026-10-29T00:00:00Z","release_condition":"finish follow-up"}}' > "$AGENT_HOME/state/777.json"
+printf '%s\n' '{"state":"on-hold","recut_children":[],"hold":{"holder":"supervisor","kind":"external-deliverable","created_at":"2026-10-29T00:00:00Z","release_condition":"finish follow-up"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json"
 printf '%s\n%s\n' "$heading" 'Continue the prior work.' > "$brief"
 printf '%s\n' "$heading" > "$pending"
 ADDENDUM_REAL_GIT="$real_git" ZF_REPO_DIR="$fixture_repo" bash "$helper" --agent-exited "$name" "$fixture_worktree" "$brief" "$report"
-jq -e --arg wt "$fixture_worktree" --arg sha "$prior_sha" '.scheduler_handoff | .worktree==$wt and .worktree_sha==$sha and .worktree_dirty==true and .start_ref=="rescued/agent-issue-777-recovery" and .start_sha==$sha' "$AGENT_HOME/state/777.json" >/dev/null
+jq -e --arg wt "$fixture_worktree" --arg sha "$prior_sha" '.scheduler_handoff | .worktree==$wt and .worktree_sha==$sha and .worktree_dirty==true and .start_ref=="rescued/agent-issue-777-recovery" and .start_sha==$sha' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json" >/dev/null
 [[ "$(cat "$fixture_worktree/work.txt")" == $'local commit\ndirty work' ]]
 echo 'PASS addendum handoff preserves the original local and dirty work'
 
@@ -154,10 +154,10 @@ echo 'PASS addendum handoff preserves the original local and dirty work'
 # the exited owner's registry entry and preserve the same committed/dirty work.
 jq -n --arg wt "$fixture_worktree" '{worktree:$wt}' > "$ZF_NIGHT_DIR/hand-registry/hand-777.json"
 printf '%s\n' '{"number":777,"state":"OPEN","labels":[{"name":"on-hold"}],"comments":[]}' > "$ADDENDUM_ISSUE"
-printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"external-deliverable","created_at":"2026-10-29T00:00:00Z","expires_at":"2099-01-01T00:00:00Z","stage_before":"ready-for-agent","durable_record":true,"release_condition":"finish follow-up"}}' > "$AGENT_HOME/state/777.json"
+printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"external-deliverable","created_at":"2026-10-29T00:00:00Z","expires_at":"2099-01-01T00:00:00Z","stage_before":"ready-for-agent","durable_record":true,"release_condition":"finish follow-up"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json"
 ADDENDUM_REAL_GIT="$real_git" ZF_REPO_DIR="$fixture_repo" ZF_WORKTREE_ROOT="$test_env_root" \
   bash -c 'source "$1/engine/lib.sh"; supervisor_hold_sweep 777' _ "$root"
-jq -e --arg wt "$fixture_worktree" --arg sha "$prior_sha" '.state=="ready-for-agent" and .scheduler_handoff.worktree==$wt and .scheduler_handoff.worktree_sha==$sha and .scheduler_handoff.worktree_dirty==true' "$AGENT_HOME/state/777.json" >/dev/null
+jq -e --arg wt "$fixture_worktree" --arg sha "$prior_sha" '.state=="ready-for-agent" and .scheduler_handoff.worktree==$wt and .scheduler_handoff.worktree_sha==$sha and .scheduler_handoff.worktree_dirty==true' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json" >/dev/null
 [[ "$(cat "$fixture_worktree/work.txt")" == $'local commit\ndirty work' ]]
 echo 'PASS hold sweep finds and preserves the exited owner worktree'
 
@@ -165,39 +165,39 @@ echo 'PASS hold sweep finds and preserves the exited owner worktree'
 rm "$ZF_NIGHT_DIR/hand-registry/hand-777.json"
 "$real_git" -C "$fixture_repo" branch hand-777 "$prior_sha"
 printf '%s\n' '{"number":777,"state":"OPEN","labels":[{"name":"on-hold"}],"comments":[]}' > "$ADDENDUM_ISSUE"
-printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"external-deliverable","created_at":"2026-10-29T00:00:00Z","expires_at":"2099-01-01T00:00:00Z","stage_before":"ready-for-agent","durable_record":true,"release_condition":"finish follow-up"}}' > "$AGENT_HOME/state/777.json"
+printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"external-deliverable","created_at":"2026-10-29T00:00:00Z","expires_at":"2099-01-01T00:00:00Z","stage_before":"ready-for-agent","durable_record":true,"release_condition":"finish follow-up"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json"
 ADDENDUM_REAL_GIT="$real_git" ZF_REPO_DIR="$fixture_repo" ZF_WORKTREE_ROOT="$test_env_root" \
   bash -c 'source "$1/engine/lib.sh"; supervisor_hold_sweep 777' _ "$root"
-jq -e --arg sha "$prior_sha" '.state=="ready-for-agent" and .scheduler_handoff.worktree_sha==$sha and .scheduler_handoff.worktree_dirty==false' "$AGENT_HOME/state/777.json" >/dev/null
+jq -e --arg sha "$prior_sha" '.state=="ready-for-agent" and .scheduler_handoff.worktree_sha==$sha and .scheduler_handoff.worktree_dirty==false' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json" >/dev/null
 echo 'PASS hold sweep preserves the surviving local hand branch'
 
 printf '%s\n' '{"number":777,"state":"OPEN","labels":[{"name":"on-hold"}],"comments":[]}' > "$ADDENDUM_ISSUE"
-printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"external-deliverable","created_at":"2026-10-29T00:00:00Z","expires_at":"2099-01-01T00:00:00Z","stage_before":"ready-for-agent","durable_record":true,"release_condition":"finish follow-up"}}' > "$AGENT_HOME/state/777.json"
+printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"external-deliverable","created_at":"2026-10-29T00:00:00Z","expires_at":"2099-01-01T00:00:00Z","stage_before":"ready-for-agent","durable_record":true,"release_condition":"finish follow-up"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json"
 "$real_git" -C "$fixture_repo" push -q origin "$prior_sha":refs/heads/agent/issue-777
 ADDENDUM_OPEN_PRS='[{"number":777,"headRefName":"agent/issue-777","url":"https://example.invalid/pr/777"}]' \
   ADDENDUM_REAL_GIT="$real_git" ZF_REPO_DIR="$fixture_repo" ZF_WORKTREE_ROOT="$test_env_root" \
   bash -c 'source "$1/engine/lib.sh"; supervisor_hold_sweep 777' _ "$root"
-jq -e --arg sha "$prior_sha" '.scheduler_handoff.open_pr==777 and .scheduler_handoff.start_ref=="rescued/agent-issue-777-recovery" and .scheduler_handoff.start_sha==$sha' "$AGENT_HOME/state/777.json" >/dev/null
+jq -e --arg sha "$prior_sha" '.scheduler_handoff.open_pr==777 and .scheduler_handoff.start_ref=="rescued/agent-issue-777-recovery" and .scheduler_handoff.start_sha==$sha' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json" >/dev/null
 echo 'PASS an existing PR does not hide the rescued commit'
 
 "$real_git" -C "$fixture_repo" push -q origin :refs/heads/rescued/agent-issue-777-recovery
 "$real_git" -C "$fixture_repo" update-ref -d refs/remotes/origin/rescued/agent-issue-777-recovery
 "$real_git" -C "$fixture_repo" push -q origin "$prior_sha":refs/heads/rescued/hand-777
 printf '%s\n' '{"number":777,"state":"OPEN","labels":[{"name":"on-hold"}],"comments":[]}' > "$ADDENDUM_ISSUE"
-printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"external-deliverable","created_at":"2026-10-29T00:00:00Z","expires_at":"2099-01-01T00:00:00Z","stage_before":"ready-for-agent","durable_record":true,"release_condition":"finish follow-up"}}' > "$AGENT_HOME/state/777.json"
+printf '%s\n' '{"state":"on-hold","hold":{"holder":"supervisor","kind":"external-deliverable","created_at":"2026-10-29T00:00:00Z","expires_at":"2099-01-01T00:00:00Z","stage_before":"ready-for-agent","durable_record":true,"release_condition":"finish follow-up"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json"
 ADDENDUM_REAL_GIT="$real_git" ZF_REPO_DIR="$fixture_repo" ZF_WORKTREE_ROOT="$test_env_root" \
   bash -c 'source "$1/engine/lib.sh"; supervisor_hold_sweep 777' _ "$root"
-jq -e --arg sha "$prior_sha" '.scheduler_handoff.start_ref=="rescued/hand-777" and .scheduler_handoff.start_sha==$sha' "$AGENT_HOME/state/777.json" >/dev/null
+jq -e --arg sha "$prior_sha" '.scheduler_handoff.start_ref=="rescued/hand-777" and .scheduler_handoff.start_sha==$sha' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json" >/dev/null
 echo 'PASS hand lifecycle rescue is found by the hold sweep'
 
 jq -n --arg wt "$fixture_worktree" '{worktree:$wt}' > "$ZF_NIGHT_DIR/hand-registry/hand-777.json"
 printf '#!%s\nexit 3\n' "$BASH" > "$test_env_bin/systemctl"
 for fixture_holder in hand-777 supervisor; do
   printf '%s\n' '{"number":777,"state":"OPEN","labels":[{"name":"on-hold"}],"comments":[]}' > "$ADDENDUM_ISSUE"
-  jq -n --arg holder "$fixture_holder" '{state:"on-hold",hold:{holder:$holder,kind:"manual",created_at:"2026-10-29T00:00:00Z",expires_at:"2026-10-29T01:00:00Z",stage_before:"ready-for-agent",durable_record:true,release_condition:"finish follow-up"}}' > "$AGENT_HOME/state/777.json"
+  jq -n --arg holder "$fixture_holder" '{state:"on-hold",hold:{holder:$holder,kind:"manual",created_at:"2026-10-29T00:00:00Z",expires_at:"2026-10-29T01:00:00Z",stage_before:"ready-for-agent",durable_record:true,release_condition:"finish follow-up"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json"
   ADDENDUM_REAL_GIT="$real_git" ZF_REPO_DIR="$fixture_repo" ZF_WORKTREE_ROOT="$test_env_root" \
     bash "$root/engine/hold.sh" --sweep
-  jq -e --arg wt "$fixture_worktree" --arg sha "$prior_sha" '.state=="ready-for-agent" and .scheduler_handoff.worktree==$wt and .scheduler_handoff.worktree_sha==$sha and .scheduler_handoff.worktree_dirty==true' "$AGENT_HOME/state/777.json" >/dev/null
+  jq -e --arg wt "$fixture_worktree" --arg sha "$prior_sha" '.state=="ready-for-agent" and .scheduler_handoff.worktree==$wt and .scheduler_handoff.worktree_sha==$sha and .scheduler_handoff.worktree_dirty==true' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/777.json" >/dev/null
 done
 echo 'PASS ordinary expired hand hold carries the previous worktree'
 

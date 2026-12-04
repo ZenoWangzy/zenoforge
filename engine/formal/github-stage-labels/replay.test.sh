@@ -64,7 +64,7 @@ guarded_write() {
 }
 seed_issue() {
   local n="$1" state="$2" label="$3"
-  printf '%s\n' "$state" > "$AGENT_HOME/state/$n.json"
+  printf '%s\n' "$state" > "$STATE_DIR/$n.json"
   printf '%s\n' "$label" > "$(label_file "$n")"
 }
 seed_issue 7301 '{"state":"awaiting-release"}' awaiting-release
@@ -72,13 +72,13 @@ issue_transition 7301 duplicate stale-issue-loop-write
 stale_rc=0
 issue_transition 7301 finish-first stale-unit-loop-write 2>"$AGENT_HOME/stale.err" || stale_rc=$?
 [[ "$stale_rc" != 0 ]]
-[[ "$(jq -r '.state' "$AGENT_HOME/state/7301.json")" == duplicate ]]
+[[ "$(jq -r '.state' "$STATE_DIR/7301.json")" == duplicate ]]
 [[ "$(cat "$(label_file 7301)")" == duplicate ]]
 [[ "$(grep -c 'gh issue edit 7301 ' "$GH_WRITES")" == 1 ]]
 seed_issue 7302 '{"state":"awaiting-release"}' awaiting-release
 issue_transition 7302 concluded conclude:deployed
 deployed_labels="$(LC_ALL=C sort "$(label_file 7302)" | paste -sd, -)"
-[[ "$(jq -r '.state' "$AGENT_HOME/state/7302.json")" == concluded ]]
+[[ "$(jq -r '.state' "$STATE_DIR/7302.json")" == concluded ]]
 [[ "$deployed_labels" == released ]]
 printf 'RESULT transition-table: MATCHED\n'
 printf 'RESULT unit-loop-writer: SHARED\n'

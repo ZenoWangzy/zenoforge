@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
+export ZF_REPO=test/repo
+STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 engine_dir="$(cd -- "$script_dir/../.." && pwd -P)"
 fixture="$test_env_root/recut-reopen"
-mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$AGENT_HOME/state"
+mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$STATE_DIR"
 export MAC_AUTOPILOT_ROOT="$fixture/repo"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
 export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
@@ -46,13 +48,13 @@ closed_unit() {
   jq -n --arg id "issue-$1" --argjson n "$1" --arg last "$2" --arg at "$3" --argjson starts "$(starts)" \
     '{id:$id,issue:$n,branch:("agent/issue-"+($n|tostring)),stage:"closed",history:($starts+[{stage:$last,at:$at}])}'
 }
-state_file() { jq -n --arg s "$2" --arg r "$3" '{state:$s} + (if $r == "" then {} else {recut_refused_at:$r} end)' > "$AGENT_HOME/state/$1.json"; }
+state_file() { jq -n --arg s "$2" --arg r "$3" '{state:$s} + (if $r == "" then {} else {recut_refused_at:$r} end)' > "$STATE_DIR/$1.json"; }
 CU_ROUTED=""
 CU_REFUSE=""
 scheduler_issue_transition() {
   CU_ROUTED+=" $1:$2:${3:-}"
   [[ "$1" != "$CU_REFUSE" ]] || return 1
-  local state_file="$AGENT_HOME/state/$1.json" tmp="$AGENT_HOME/state/$1.json.tmp"
+  local state_file="$STATE_DIR/$1.json" tmp="$STATE_DIR/$1.json.tmp"
   jq --arg state "$2" '.state = $state' "$state_file" > "$tmp" && mv -f -- "$tmp" "$state_file"
 }
 # A closed unit with no restore path and no merged unit is a stopped ticket: send it to triage.
@@ -61,7 +63,7 @@ state_file 32 ready-for-agent ""
 intake_closed_unit_rows 32
 [[ "$CU_ROUTED" == " 32:needs-triage:closed-units-no-path" ]] || fail "a supervisor-closed unit must route to needs-triage with closed-units-no-path, got:$CU_ROUTED"
 [[ "$(unit_json issue-32 | jq -r '.closed_units_restored_at // "none"')" == "$STAMP" ]] || fail "triage route must be marked on the unit"
-[[ "$(jq -r '.state' "$AGENT_HOME/state/32.json")" == needs-triage ]] || fail "a successful route must move the issue out of ready-for-agent"
+[[ "$(jq -r '.state' "$STATE_DIR/32.json")" == needs-triage ]] || fail "a successful route must move the issue out of ready-for-agent"
 # If the issue later returns to ready-for-agent with the same terminal unit set, the marker keeps it note-only.
 state_file 32 ready-for-agent ""
 intake_closed_unit_rows 32
@@ -83,25 +85,25 @@ state_file 15 ready-for-agent 2026-01-01T12:00:00Z   # stale refusal from before
 set_unit issue-11 '.note = "stale" | .recut_routed = true'
 INTAKE_ADDED=0
 [[ -n "$(ticket_budget_reason "$(unit_json issue-11)")" ]] || fail "fixture must start at the stop-loss budget"
-intake_reopen_refused_recut 11 "$AGENT_HOME/state/11.json" || fail "refused recut on a ready-for-agent issue must reopen"
+intake_reopen_refused_recut 11 "$STATE_DIR/11.json" || fail "refused recut on a ready-for-agent issue must reopen"
 u="$(unit_json issue-11)"
 [[ "$(jq -r '.stage' <<<"$u")" == implement-pending ]] || fail "unit not reopened: $u"
 [[ -z "$(ticket_budget_reason "$u")" ]] || fail "budget not refilled"
 [[ "$(jq -r '.history[-1].stage' <<<"$u")" == supervisor-requeue ]] || fail "refill must be a supervisor-requeue entry"
 [[ "$(jq -r '.note' <<<"$u")" == null ]] || fail "reopen must clear the stale note"
 [[ "$(jq -r '.recut_routed' <<<"$u")" == null ]] || fail "reopen must clear the route record, or a later stop-loss closes the PR with nothing routed"
-intake_reopen_refused_recut 13 "$AGENT_HOME/state/13.json" || fail "cap-triage recut must reopen"
+intake_reopen_refused_recut 13 "$STATE_DIR/13.json" || fail "cap-triage recut must reopen"
 [[ "$INTAKE_ADDED" == 2 ]] || fail "each reopen must count as an intake admission, got $INTAKE_ADDED"
 
 for n in 12 14 15; do
-  ! intake_reopen_refused_recut "$n" "$AGENT_HOME/state/$n.json" || fail "issue $n must stay closed"
+  ! intake_reopen_refused_recut "$n" "$STATE_DIR/$n.json" || fail "issue $n must stay closed"
   [[ "$(jq -r '.stage' <<<"$(unit_json "issue-$n")")" == closed ]] || fail "issue $n changed"
 done
 
 # Second stop-loss after the reopen, then a second refused recut: stays closed, one log line.
 set_unit issue-11 ".history += $(starts) | .history += [{stage:\"supervisor-budget-recut\",at:\"2026-01-03T01:00:00Z\"}] | .stage = \"closed\""
 state_file 11 ready-for-agent 2026-01-03T01:10:00Z
-for _ in 1 2; do ! intake_reopen_refused_recut 11 "$AGENT_HOME/state/11.json" || fail "second stop-loss must not reopen"; done
+for _ in 1 2; do ! intake_reopen_refused_recut 11 "$STATE_DIR/11.json" || fail "second stop-loss must not reopen"; done
 [[ "$(jq -r '.stage' <<<"$(unit_json issue-11)")" == closed ]] || fail "second stop-loss reopened the unit"
 [[ "$(grep -c 'issue-11 issue=#11: stop-loss budget already refilled once' "$LOG")" == 1 ]] || fail "expected exactly one log line"
 NOW_EPOCH="$(date -u -d '2026-01-03T02:10:00Z' +%s)"
@@ -120,14 +122,14 @@ grep -Fq 'intake skip issue #11: unit=issue-11 stays closed, recut refused and i
 closed_unit 16 supervisor-budget-recut 2026-01-02T00:00:00Z | jq -s '{units:.}' > "$UNITS_ARCHIVE"
 state_file 16 ready-for-agent 2026-01-02T00:10:00Z
 [[ -z "$(unit_json issue-16)" ]] || fail "fixture: issue-16 must start archived only"
-intake_reopen_refused_recut 16 "$AGENT_HOME/state/16.json" || fail "archived closed unit must reopen"
+intake_reopen_refused_recut 16 "$STATE_DIR/16.json" || fail "archived closed unit must reopen"
 [[ "$(jq -r '.stage' <<<"$(unit_json issue-16)")" == implement-pending ]] || fail "archived unit not reopened"
 [[ "$(jq '[.units[] | select(.id == "issue-16")] | length' "$UNITS")" == 1 ]] || fail "reopen duplicated issue-16 in the ledger"
 echo "$(jq -c . "$UNITS_ARCHIVE")" | jq -e 'any(.units[]; .id == "issue-16")' >/dev/null || fail "archive row must stay (append-only)"
 # The cap default records its decision after the recut event; a refused recut must still reopen that unit.
 jq --argjson u "$(closed_unit 17 supervisor-cap-triage-recut 2026-01-02T00:00:00Z | jq -c '.history += [{stage:"supervisor-cap-default",at:"2026-01-02T00:00:00Z"}]')" '.units += [$u]' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
 state_file 17 ready-for-agent 2026-01-02T00:10:00Z
-intake_reopen_refused_recut 17 "$AGENT_HOME/state/17.json" || fail "a cap-default recut must reopen when recut refuses"
+intake_reopen_refused_recut 17 "$STATE_DIR/17.json" || fail "a cap-default recut must reopen when recut refuses"
 # 7037 shape: the existing-only pass reaches intake_recut_refused before its no-episode skip. It must restore the
 # archived stop-loss unit there, then spend that one restore if a later stop-loss is refused again.
 ix_sig=''; ix_ok=0
@@ -161,8 +163,8 @@ cu_recut_requeue_pr_closed() {
   cu_unit "$1" closed supervisor-cap-triage-recut \
     | jq '.history += [{stage:"supervisor-requeue",at:"2026-01-02T00:01:00Z"},{stage:"pr-closed",at:"2026-01-02T00:02:00Z"}]'
 }
-cu_state() { jq -n --argjson extra "${3:-{\}}" --arg from "$2" '{state:"ready-for-agent",state_changed_from:$from,state_changed_at:"2026-01-01T00:00:00Z"} + $extra' > "$AGENT_HOME/state/$1.json"; }
-cu_episode() { jq -r '.scheduler_handoff.episode // "none"' "$AGENT_HOME/state/$1.json"; }
+cu_state() { jq -n --argjson extra "${3:-{\}}" --arg from "$2" '{state:"ready-for-agent",state_changed_from:$from,state_changed_at:"2026-01-01T00:00:00Z"} + $extra' > "$STATE_DIR/$1.json"; }
+cu_episode() { jq -r '.scheduler_handoff.episode // "none"' "$STATE_DIR/$1.json"; }
 # A new terminal event after an earlier route is a fresh unit set, not a spent one.
 cu_unit 41 closed pr-closed | jq '.closed_units_restored_at = "2026-01-03T00:00:00Z" | .history += [{stage:"pr-closed",at:"2026-01-04T00:00:00Z"}]' | jq -s '{units:.}' > "$UNITS"
 cu_state 41 needs-hold
@@ -197,7 +199,7 @@ for n in 21 23 25 26 27 28; do [[ "$(cu_episode $n)" == none ]] || fail "issue $
 # A merged or already-handled terminal row keeps the existing note; a fresh unmerged row has already gone to triage.
 intake_closed_unit_rows 21 22 23 24 25 26 27 28
 [[ "$(grep -c 'intake skip issue #21: all units terminal (merged) and no restore path' "$LOG")" == 1 ]] || fail "delivered row not named exactly once: $(grep 'intake skip' "$LOG")"
-[[ "$(jq -r '.state' "$AGENT_HOME/state/23.json")" == needs-triage ]] || fail "the obsolete unit set should return to automated triage"
+[[ "$(jq -r '.state' "$STATE_DIR/23.json")" == needs-triage ]] || fail "the obsolete unit set should return to automated triage"
 for n in 22 24 25 26 27 28; do ! grep -q "intake skip issue #$n:" "$LOG" || fail "issue $n must not get the no-restore line"; done
 # One restore per unit: the unit closes again, a later tick leaves it closed and says so once.
 set_unit issue-22 '.stage = "closed" | .history += [{stage:"supervisor-cap-triage-recut",at:"2026-01-04T00:00:00Z"}]'
@@ -270,7 +272,7 @@ intake_closed_unit_rows 34
 # Both a durable hold and the on-hold state keep the issue out of this route.
 { cu_unit 34 closed supervisor-close; cu_unit 35 closed supervisor-close; } | jq -s '{units:.}' > "$UNITS"
 cu_state 34 needs-hold '{"hold":{"holder":"head"}}'
-jq -n '{state:"on-hold"}' > "$AGENT_HOME/state/35.json"
+jq -n '{state:"on-hold"}' > "$STATE_DIR/35.json"
 CU_ROUTED=""
 intake_closed_unit_rows 34 35
 [[ -z "$CU_ROUTED" ]] || fail "held issues must not route to triage: $CU_ROUTED"
@@ -291,20 +293,20 @@ CU_REFUSE=""
 cu_issue_unit 50 issue-50 closed merged | jq -s '{units:.}' > "$UNITS"
 cu_state 50 needs-hold
 intake_closed_unit_rows 50
-[[ "$(jq -r '.closed_units_noted_at' "$AGENT_HOME/state/50.json")" == 2026-01-01T00:00:00Z ]] || fail "first merged note must write closed_units_noted_at"
+[[ "$(jq -r '.closed_units_noted_at' "$STATE_DIR/50.json")" == 2026-01-01T00:00:00Z ]] || fail "first merged note must write closed_units_noted_at"
 [[ "$(cat "$SUP_LOG")" == " closed-units" ]] || fail "first merged note must raise the supervisor once, got:$(cat "$SUP_LOG")"
 : > "$SUP_LOG"
 intake_closed_unit_rows 50
 [[ -z "$(cat "$SUP_LOG")" ]] || fail "a repeat pass in the same state episode must not raise the supervisor again: $(cat "$SUP_LOG")"
 # (b) A state change moves state_changed_at, so the same unit set is noted again for the new episode.
-jq '.state_changed_at = "2026-01-05T00:00:00Z"' "$AGENT_HOME/state/50.json" > "$AGENT_HOME/state/50.json.tmp" && mv -f -- "$AGENT_HOME/state/50.json.tmp" "$AGENT_HOME/state/50.json"
+jq '.state_changed_at = "2026-01-05T00:00:00Z"' "$STATE_DIR/50.json" > "$STATE_DIR/50.json.tmp" && mv -f -- "$STATE_DIR/50.json.tmp" "$STATE_DIR/50.json"
 : > "$SUP_LOG"
 intake_closed_unit_rows 50
 [[ "$(cat "$SUP_LOG")" == " closed-units" ]] || fail "a new state episode must be noted again, got:$(cat "$SUP_LOG")"
-[[ "$(jq -r '.closed_units_noted_at' "$AGENT_HOME/state/50.json")" == 2026-01-05T00:00:00Z ]] || fail "the new episode must move the marker"
+[[ "$(jq -r '.closed_units_noted_at' "$STATE_DIR/50.json")" == 2026-01-05T00:00:00Z ]] || fail "the new episode must move the marker"
 # (c) The intake collection leaves a noted row out of intake_terminal_rows; a moved state puts it back.
 intake_closed_unit_noted 50 || fail "a row noted for its current episode must be excluded from the collection"
-jq '.state_changed_at = "2026-01-06T00:00:00Z"' "$AGENT_HOME/state/50.json" > "$AGENT_HOME/state/50.json.tmp" && mv -f -- "$AGENT_HOME/state/50.json.tmp" "$AGENT_HOME/state/50.json"
+jq '.state_changed_at = "2026-01-06T00:00:00Z"' "$STATE_DIR/50.json" > "$STATE_DIR/50.json.tmp" && mv -f -- "$STATE_DIR/50.json.tmp" "$STATE_DIR/50.json"
 intake_closed_unit_noted 50 && fail "a row whose state moved must be live again for the collection"
 grep -qF 'intake_closed_unit_noted "$n" || intake_terminal_rows+=("$n")' "$engine_dir/mac-autopilot/scheduler.d/intake.sh" || fail "intake collection does not check the note"
 echo "recut-reopen.test.sh ok"

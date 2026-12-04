@@ -3,10 +3,11 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+export ZF_REPO=test/repo
 source "$SCRIPT_DIR/lib.sh"
 source "$SCRIPT_DIR/night/outcomes-audit.sh"
 
-REPO=test/repo
+REPO="$ZF_REPO"
 roadmap_ensure_issue_parent() { :; }
 ensure_state_labels() { :; }
 ISSUE_LABEL_SNAPSHOT_STATE[on-hold]=complete
@@ -48,8 +49,8 @@ fi
 echo 'ok - released close keeps the released stage label and concluded lifecycle state'
 
 state_merge 5310 '{"state":"ready-for-agent","state_changed_at":"2026-10-01T00:00:00Z"}'
-jq '.state_changed_at="2026-10-01T00:00:00Z"' "$(state_file 5310)" > "$AGENT_HOME/state/5310.json.tmp"
-mv "$AGENT_HOME/state/5310.json.tmp" "$(state_file 5310)"
+jq '.state_changed_at="2026-10-01T00:00:00Z"' "$(state_file 5310)" > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/5310.json.tmp"
+mv "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/5310.json.tmp" "$(state_file 5310)"
 gh_q() {
   [[ "$*" == "issue list --repo $REPO --state closed --label ready-for-agent --limit 1000 --json number,state,stateReason,closedAt,labels" ]] || return 1
   printf '%s\n' '[{"number":5310,"state":"CLOSED","stateReason":"COMPLETED","closedAt":"2026-10-12T12:00:00Z","labels":[{"name":"ready-for-agent"}]}]'

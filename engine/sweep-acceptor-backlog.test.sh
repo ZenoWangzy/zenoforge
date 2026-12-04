@@ -108,7 +108,7 @@ export PATH="$FAKE_BIN:$PATH"
 
 AGENT_HOME="$(mktemp -d)"
 TMP_DIRS+=("$AGENT_HOME")
-mkdir -p "$AGENT_HOME/state"
+mkdir -p "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
 
 FAKE_GH_LOG="$AGENT_HOME/gh.log"
 : > "$FAKE_GH_LOG"
@@ -161,13 +161,13 @@ assert_eq "under AGENT_DRY_RUN=1, no gh mutation of any kind actually ran (fake 
 # Live-path fixture: a historical acceptor close must clear an advisor job
 # marker before the close, not depend on the dry-run branch or a later sweep.
 jq -n '{web_advisor_provider_job_id:"acceptor-job",web_advisor_provider_job_started_at:1,web_advisor_provider_job_episode_seq:2}' \
-  > "$AGENT_HOME/state/1227.json"
+  > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/1227.json"
 : > "$FAKE_GH_LOG"
 export AGENT_DRY_RUN=0
 LIVE_OUTPUT="$(bash "$SWEEP_SRC" 2>&1)"
 assert_contains "live acceptor close still runs" "$(cat "$FAKE_GH_LOG")" "gh issue close 1227 --repo test/repo"
 assert_eq "live acceptor close clears web-advisor-provider job id" "null" \
-  "$(jq -r '.web_advisor_provider_job_id // null' "$AGENT_HOME/state/1227.json")"
+  "$(jq -r '.web_advisor_provider_job_id // null' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/1227.json")"
 
 if [ "$FAILED" -eq 1 ]; then
   echo "FAILED"

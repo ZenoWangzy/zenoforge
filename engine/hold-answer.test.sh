@@ -4,6 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 export ZF_REPO=test/repo ZF_REPO_DIR="$MODEL_POLICY_TEST_REPO" AGENT_DRY_RUN=0
 source "$SCRIPT_DIR/lib.sh"
+export STATE_DIR
 export ANSWER_FIXTURE="$test_env_root/answer"
 mkdir -p "$ANSWER_FIXTURE"
 jq '.switches["roadmap-order"] = true | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$AGENT_HOME/model-policy.json"
@@ -16,8 +17,8 @@ case "$1:$2" in
   api:graphql)
     [ "${ANSWER_TREE_FAILURE:-0}" != 1 ] || exit 1
     if [ "${ANSWER_NEW_REQUEST:-0}" = 1 ]; then
-      jq '.implement_decision.requested_at="2026-10-12T11:07:00Z"' "$AGENT_HOME/state/2867.json" > "$ANSWER_FIXTURE/new-request.json"
-      mv "$ANSWER_FIXTURE/new-request.json" "$AGENT_HOME/state/2867.json"
+      jq '.implement_decision.requested_at="2026-10-12T11:07:00Z"' "$STATE_DIR/2867.json" > "$ANSWER_FIXTURE/new-request.json"
+      mv "$ANSWER_FIXTURE/new-request.json" "$STATE_DIR/2867.json"
     fi
     cat "$ANSWER_FIXTURE/tree.json"
     ;;

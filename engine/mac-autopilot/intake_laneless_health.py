@@ -3,6 +3,7 @@ import json, os, sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import gh_key_cache
+import repo_state
 
 CRITERIA = {
     "intake.laneless_open_issues": (
@@ -77,7 +78,7 @@ def _native_sub_issue_open(gh_json, repo, issue_number, cached_sub_issues=None):
 
 
 def _tracker_has_open_children(agent_home, issue_number, open_issue_numbers, gh_json, repo, cached_sub_issues=None):
-    path = Path(agent_home) / "state" / f"{issue_number}.json"
+    path = Path(repo_state.state_dir(agent_home, repo)) / f"{issue_number}.json"
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:

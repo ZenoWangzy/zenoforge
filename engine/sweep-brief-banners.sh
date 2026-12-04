@@ -77,7 +77,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/lib.sh"
 
 STAGES=(triage implement advisor recut release)
-BACKUP_ROOT="${SWEEP_BRIEF_BANNERS_BACKUP_ROOT:-$AGENT_HOME/state-backfill-backups}"
+BACKUP_ROOT="${SWEEP_BRIEF_BANNERS_BACKUP_ROOT:-$(zf_repo_state_dir "$AGENT_HOME/state-backfill-backups" "$REPO")}" || exit 1
 RUN_TS="$(date -u +%Y%m%dT%H%M%SZ)"
 
 ticket_unit_active() {

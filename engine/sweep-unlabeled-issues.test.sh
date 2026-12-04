@@ -10,7 +10,7 @@ export FAIL_STATE_MERGE_FILE="$TEST_HOME/fail-state-merge"
 export FAIL_STATE_MERGE_NUMBER=""
 export FAIL_ISSUE_EDIT_NUMBER=""
 export REAL_FLOCK="$(command -v flock)"
-mkdir -p "$AGENT_HOME/state" "$TEST_HOME/bin"
+mkdir -p "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")" "$TEST_HOME/bin"
 # Stage-routing fixture; roadmap admission is covered by roadmap-order.test.sh.
 jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$AGENT_HOME/model-policy.json"
 : >"$AGENT_HOME/supervisor-inbox"
@@ -29,8 +29,8 @@ cat >"$FAKE_ISSUES_FILE" <<'JSON'
   {"number":7112,"state":"OPEN","labels":[{"name":"bug"}],"pull_request":{"url":"https://example.test/pull/7112"}}
 ]
 JSON
-printf '%s\n' '{"recut_children":[8001]}' >"$AGENT_HOME/state/7103.json"
-printf '%s\n' '{invalid state' >"$AGENT_HOME/state/7107.json"
+printf '%s\n' '{"recut_children":[8001]}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7103.json"
+printf '%s\n' '{invalid state' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7107.json"
 
 cat >"$TEST_HOME/bin/gh" <<'FAKE_GH'
 #!/usr/bin/env bash
@@ -107,7 +107,7 @@ if [[ "$1 $2" == 'issue view' ]]; then
   else
     issue_json="$(jq -c --argjson n "$number" '.[] | select(.number == $n) | {number,state,labels,title:(.title // ""),body:(.body // ""),author:(.author // {login:"other"}),comments:(.comments // [])}' "$FAKE_ISSUES_FILE")"
     if [[ "$number" == "${FAKE_INTAKE_TRACKER_RACE_NUMBER:-}" ]]; then
-      printf '%s\n' '{"state":"tracker","tracker_parent":true}' > "$AGENT_HOME/state/$number.json"
+      printf '%s\n' '{"state":"tracker","tracker_parent":true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$number.json"
       jq --argjson n "$number" 'map(if .number == $n then .labels += [{"name":"tracker"}] else . end)' \
         "$FAKE_ISSUES_FILE" >"$FAKE_ISSUES_FILE.tmp"
       mv "$FAKE_ISSUES_FILE.tmp" "$FAKE_ISSUES_FILE"
@@ -220,7 +220,7 @@ assert_eq "empty tick emits no notice" 0 "$(wc -l <"$AGENT_HOME/supervisor-inbox
 cat >"$FAKE_ISSUES_FILE" <<'JSON'
 [{"number":7119,"state":"OPEN","labels":[{"name":"bug"},{"name":"needs-triage"}],"title":"[hotfix] intake fixture"}]
 JSON
-printf '%s\n' '{}' >"$AGENT_HOME/state/7119.json"
+printf '%s\n' '{}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7119.json"
 : >"$FAKE_GH_LOG"
 run_sweep >/dev/null
 assert_eq "marked needs-triage issue keeps its pipeline stage" "bug,needs-triage" "$(jq -r '.[] | select(.number == 7119) | [.labels[].name] | sort | join(",")' "$FAKE_ISSUES_FILE")"
@@ -231,7 +231,7 @@ assert_eq "marked intake writes no hotfix inbox line" 0 "$(grep -c hotfix-intake
 cat >"$FAKE_ISSUES_FILE" <<'JSON'
 [{"number":7120,"state":"OPEN","labels":[{"name":"on-hold"},{"name":"needs-triage"}],"title":"[热修] already held"}]
 JSON
-printf '%s\n' '{"state":"on-hold","hold":{"holder":"another owner","release_condition":"review","expires_at":"2099-01-01T00:00:00Z"}}' >"$AGENT_HOME/state/7120.json"
+printf '%s\n' '{"state":"on-hold","hold":{"holder":"another owner","release_condition":"review","expires_at":"2099-01-01T00:00:00Z"}}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7120.json"
 : >"$FAKE_GH_LOG"
 run_sweep >/dev/null
 assert_eq "marked issue keeps existing holder" 'another owner' "$(state_read 7120 | jq -r '.hold.holder')"
@@ -255,7 +255,7 @@ cat >"$FAKE_ISSUES_FILE" <<'JSON'
 ]
 JSON
 
-printf '%s\n' '{"attempts":0}' >"$AGENT_HOME/state/7101.json"
+printf '%s\n' '{"attempts":0}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7101.json"
 run_sweep >/dev/null
 labels_7101="$(jq -r '.[] | select(.number == 7101) | [.labels[].name] | sort | join(",")' "$FAKE_ISSUES_FILE")"
 labels_7109="$(jq -r '.[] | select(.number == 7109) | [.labels[].name] | sort | join(",")' "$FAKE_ISSUES_FILE")"
@@ -289,7 +289,7 @@ assert_eq "seven rescues yield one appearance notice" 1 "$(grep -c 'unlabeled-is
 # A new issue during same episode is rescued, but does not repeat appearance.
 jq '. + [{"number":7108,"state":"OPEN","labels":[{"name":"bug"}]}]' "$FAKE_ISSUES_FILE" >"$FAKE_ISSUES_FILE.tmp"
 mv "$FAKE_ISSUES_FILE.tmp" "$FAKE_ISSUES_FILE"
-printf '%s\n' '{}' >"$AGENT_HOME/state/7108.json"
+printf '%s\n' '{}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7108.json"
 run_sweep >/dev/null
 assert_eq "persistent wave does not repeat appearance notice" 1 "$(grep -c 'unlabeled-issue-sweep appear' "$AGENT_HOME/supervisor-inbox")"
 
@@ -307,7 +307,7 @@ assert_eq "quiet ticks do not repeat clear notice" 1 "$(grep -c 'unlabeled-issue
 # the first thousand. Keep those first results on hold so the eligible
 # sentinel beyond the boundary is the only issue the sweep should write.
 jq -n '[range(7200; 8201) as $n | {number:$n,state:"OPEN",labels:(if $n < 8200 then [{name:"on-hold"}] else [{name:"bug"}] end)}]' >"$FAKE_ISSUES_FILE"
-printf '%s\n' '{}' >"$AGENT_HOME/state/8200.json"
+printf '%s\n' '{}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/8200.json"
 : >"$FAKE_GH_LOG"
 : >"$AGENT_HOME/supervisor-inbox"; rm -f "$AGENT_HOME"/logs/supervisor-alert-seen-*.tsv
 rm -f "$AGENT_HOME/unlabeled-issue-sweep-alerted"
@@ -320,8 +320,8 @@ cat >"$FAKE_ISSUES_FILE" <<'JSON'
 [{"number":7131,"state":"OPEN","labels":[{"name":"bug"}]},
  {"number":7132,"state":"OPEN","labels":[{"name":"pipeline-system"}]}]
 JSON
-printf '%s\n' '{"state":"tracker"}' >"$AGENT_HOME/state/7131.json"
-printf '%s\n' '{"state":"tracker"}' >"$AGENT_HOME/state/7132.json"
+printf '%s\n' '{"state":"tracker"}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7131.json"
+printf '%s\n' '{"state":"tracker"}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7132.json"
 : >"$FAKE_GH_LOG"
 run_sweep >/dev/null || true
 assert_eq "a tracker costs no GitHub read" 0 "$(grep -c '^issue view 7131 ' "$FAKE_GH_LOG" || true)"
@@ -329,7 +329,7 @@ assert_contains "a lane issue is still read" "$(cat "$FAKE_GH_LOG")" 'issue view
 cat >"$FAKE_ISSUES_FILE" <<'JSON'
 [{"number":7133,"state":"OPEN","labels":[{"name":"bug"}]},{"number":7134,"state":"OPEN","labels":[{"name":"bug"}]}]
 JSON
-printf '%s\n' '{}' >"$AGENT_HOME/state/7133.json"; printf '%s\n' '{}' >"$AGENT_HOME/state/7134.json"
+printf '%s\n' '{}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7133.json"; printf '%s\n' '{}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7134.json"
 gh_tick_attempt_timeout_sec() { [ "${FUNCNAME[1]}" != sweep_unlabeled_issues ] || return 1; echo 60; } # the list still runs
 deadline_out="$(run_sweep || true)"
 unset -f gh_tick_attempt_timeout_sec
@@ -342,7 +342,7 @@ assert_contains "a spent deadline names where it stopped" "$deadline_out" 'tick 
 cat >"$FAKE_ISSUES_FILE" <<'JSON'
 [{"number":7110,"state":"OPEN","labels":[{"name":"bug"}]}]
 JSON
-printf '%s\n' '{"attempts":0}' >"$AGENT_HOME/state/7110.json"
+printf '%s\n' '{"attempts":0}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7110.json"
 FAIL_STATE_MERGE_NUMBER=7110
 : >"$FAKE_GH_LOG"
 : >"$AGENT_HOME/supervisor-inbox"; rm -f "$AGENT_HOME"/logs/supervisor-alert-seen-*.tsv
@@ -364,8 +364,8 @@ cat >"$FAKE_ISSUES_FILE" <<'JSON'
   {"number":7111,"state":"OPEN","labels":[{"name":"bug"}]}
 ]
 JSON
-printf '%s\n' '{}' >"$AGENT_HOME/state/7110.json"
-printf '%s\n' '{}' >"$AGENT_HOME/state/7111.json"
+printf '%s\n' '{}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7110.json"
+printf '%s\n' '{}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7111.json"
 : >"$FAKE_GH_LOG"
 : >"$AGENT_HOME/supervisor-inbox"; rm -f "$AGENT_HOME"/logs/supervisor-alert-seen-*.tsv
 rm -f "$AGENT_HOME/unlabeled-issue-sweep-alerted"
@@ -423,7 +423,7 @@ echo "$*" >> "$BOT_COMMENT_GH_LOG"
 jq -nc --arg m "$BOT_COMMENT_MARKER" '{number:7301,state:"OPEN",labels:[{name:"ready-for-agent"}],author:{login:"maintainer"},title:"Pipeline-filed",body:"x",comments:[{body:($m + " pipeline note")}]}'
 GHEOF
 chmod +x "$TEST_HOME/bot-comment-gh/gh"
-printf '%s\n' '{}' >"$AGENT_HOME/state/7301.json"
+printf '%s\n' '{}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7301.json"
 export BOT_COMMENT_GH_LOG="$TEST_HOME/bot-comment-gh.log" BOT_COMMENT_MARKER
 : > "$BOT_COMMENT_GH_LOG"
 candidates='[{"number":7301,"state":"OPEN","labels":[{"name":"ready-for-agent"}],"author":{"login":"maintainer"},"title":"Pipeline-filed","body":"x"}]'
@@ -476,7 +476,7 @@ assert_eq "age bound is configurable and the fresh issue is then admitted" "need
 tracker_rows=""
 for n in $(seq 7160 7169); do
   tracker_rows+="{\"number\":$n,\"state\":\"OPEN\",\"createdAt\":\"$old_unlabeled_iso\",\"labels\":[]},"
-  printf '%s\n' '{"tracker_parent":true}' >"$AGENT_HOME/state/$n.json"
+  printf '%s\n' '{"tracker_parent":true}' >"$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$n.json"
 done
 cat >"$FAKE_ISSUES_FILE" <<JSON
 [
@@ -574,7 +574,7 @@ labelled="$(PATH="$TEST_HOME/label-fail-gh:$PATH" label_maintainer_test_candidat
 assert_eq "failed founder-test label write does not fail the candidate list" 0 "$label_rc"
 assert_eq "failed label write keeps every candidate" 2 "$(jq 'length' <<< "$labelled")"
 assert_eq "failed label write still ranks the issue as founder-test" true   "$(jq -r '[.[] | select(.number == 7401)][0] | any(.labels[]; .name == "founder-test")' <<< "$labelled")"
-assert_eq "failed label write is retried next tick (not marked checked)" null   "$(jq -r '.founder_test_checked' "$AGENT_HOME/state/7401.json" 2>/dev/null || echo null)"
+assert_eq "failed label write is retried next tick (not marked checked)" null   "$(jq -r '.founder_test_checked' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7401.json" 2>/dev/null || echo null)"
 # An exhausted labelling budget defers the remaining re-reads instead of spending the tick deadline.
 : > "$LABEL_FAIL_GH_LOG"
 labelled="$(PATH="$TEST_HOME/label-fail-gh:$PATH" ZF_GH_CALL_DEADLINE_EPOCH_MS=$(( $(gh_call_now_ms) + 30000 )) label_maintainer_test_candidates "$candidates" 2>/dev/null)" && label_rc=0 || label_rc=$?

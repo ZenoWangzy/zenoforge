@@ -64,8 +64,9 @@ cat > "$a/units.json" <<JSON
  {"id":"issue-807","issue":807,"title":"repair breaker","labels":["ready-for-agent"],"stage":"parked","parked_reason":"repair-breaker","history":[]},
  {"id":"issue-806","issue":806,"title":"missing blocker state","labels":["ready-for-agent"],"stage":"blocked-external","blocked_on":901,"history":[]}]}
 JSON
-mkdir -p "$AGENT_HOME/state"
-printf '{"state":"tracker"}\n' > "$AGENT_HOME/state/900.json"
+DASHBOARD_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+mkdir -p "$DASHBOARD_STATE_DIR"
+printf '{"state":"tracker"}\n' > "$DASHBOARD_STATE_DIR/900.json"
 printf '{"rulings":[{"references":["#555"],"verbatim":"config override wording"},{"id":"nonproduct-lane-routing","references":[],"verbatim":"system lane","membership":{"labels":["pipeline-system"]}}]}\n' \
   > "$root/.zenoforge/state/rulings.json"
 printf '{"rulings":[{"references":["#555"],"verbatim":"engine fallback wording"}]}\n' \
@@ -271,9 +272,9 @@ import triage_split as t
 row = t.stage("needs-triage", {"totalCount": 1, "nodes": [{"number": 10, "updatedAt": "2025-12-01T00:00:00Z", "labels": {"nodes": [{"name": "needs-triage"}, {"name": "roadmap"}]}}]})
 assert row["count"] == 0 and {item["key"]: item["count"] for item in row["excluded"]}["roadmap"] == 1, row
 ' || fail 'pipeline roadmap override did not take precedence over model-policy'
-mkdir -p "$AGENT_HOME/state"
-jq -n --argjson until "$(( $(date +%s) + 3600 ))" '{model_failure_backoff:{until_epoch:$until}}' > "$AGENT_HOME/state/1004.json"
-jq -n --argjson until "$(( $(date +%s) + 3600 ))" '{triage_retry_after_epoch:$until}' > "$AGENT_HOME/state/1005.json"
+mkdir -p "$DASHBOARD_STATE_DIR"
+jq -n --argjson until "$(( $(date +%s) + 3600 ))" '{model_failure_backoff:{until_epoch:$until}}' > "$DASHBOARD_STATE_DIR/1004.json"
+jq -n --argjson until "$(( $(date +%s) + 3600 ))" '{triage_retry_after_epoch:$until}' > "$DASHBOARD_STATE_DIR/1005.json"
 PYTHONPATH="$script_dir" python3 - "$script_dir/triage-fixture.json" <<'PY' || fail 'dashboard triage count did not use the shared eligibility filter'
 import json, sys, triage_split as t
 issues = json.load(open(sys.argv[1], encoding="utf-8"))

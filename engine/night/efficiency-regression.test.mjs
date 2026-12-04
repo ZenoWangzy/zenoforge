@@ -29,6 +29,9 @@ import {
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'efficiency-regression-'));
 const efficiencyScript = fileURLToPath(new URL('./efficiency-regression.mjs', import.meta.url));
+const testRepo = (process.env.ZF_REPO || process.env.REPO || '').toLowerCase();
+const testStateDir = (home) => path.join(home, 'state',
+  !testRepo || testRepo === 'zenowangzy/zenoforge' ? '' : testRepo.replace('/', '__'));
 try {
   const baseMetrics = {
     calls: 20,
@@ -329,7 +332,8 @@ try {
   mkdirSync(path.join(sourceHome, 'logs'), { recursive: true });
   const now = new Date('2026-10-08T12:00:00Z');
   const ago = (minutes) => new Date(now.getTime() - minutes * 60_000).toISOString();
-  writeFileSync(path.join(sourceHome, 'state/101.json'), JSON.stringify({
+  mkdirSync(testStateDir(sourceHome), {recursive:true});
+  writeFileSync(path.join(testStateDir(sourceHome), '101.json'), JSON.stringify({
     state: 'concluded',
     released: true,
     closed_by_pipeline: true,
@@ -347,7 +351,7 @@ try {
         real_user_path:'URL: https://example.test\nVisible DOM: ready\nSame-run network: 200' },
     },
   }));
-  writeFileSync(path.join(sourceHome, 'state/102.json'), JSON.stringify({ state: 'ready-for-agent', state_changed_at: ago(60) }));
+  writeFileSync(path.join(testStateDir(sourceHome), '102.json'), JSON.stringify({ state: 'ready-for-agent', state_changed_at: ago(60) }));
   appendMetricRecords(sourceHome, [
     { record_type: 'event', event_type: 'ticket-created', event_id: 'create-101', ts: ago(60), issue: '101' },
     { record_type: 'event', event_type: 'stage-entered', event_id: 'enter-ready-101', ts: ago(60), issue: '101', stage: 'ready-for-agent' },
@@ -418,7 +422,10 @@ try {
     5: { state: 'ready-for-agent', state_changed_at: ago(10), implement_tick_decision: {
       outcome: 'skipped', gate: 'capacity', recorded_at: ago(30),
     } },
-  })) writeFileSync(path.join(censusHome, `state/${issue}.json`), JSON.stringify(state));
+  })) {
+    mkdirSync(testStateDir(censusHome), {recursive:true});
+    writeFileSync(path.join(testStateDir(censusHome), `${issue}.json`), JSON.stringify(state));
+  }
   appendMetricRecords(censusHome, [
     { record_type: 'event', event_type: 'stage-entered', event_id: 'tracker-unrouted', issue: 3, ts: ago(120), stage: 'unrouted' },
     { record_type: 'event', event_type: 'stage-entered', event_id: 'closed-unrouted', issue: 6, ts: ago(120), stage: 'unrouted' },
@@ -446,7 +453,8 @@ try {
   assert.equal(census.row.stage_ticket_hours['awaiting-release'], 2);
   const closedReadyHome = path.join(root, 'closed-ready-wip');
   mkdirSync(path.join(closedReadyHome, 'state'), { recursive: true });
-  writeFileSync(path.join(closedReadyHome, 'state/8.json'), JSON.stringify({
+  mkdirSync(testStateDir(closedReadyHome), {recursive:true});
+  writeFileSync(path.join(testStateDir(closedReadyHome), '8.json'), JSON.stringify({
     state: 'ready-for-agent', state_changed_at: ago(48 * 60), implement_tick_decision: {
       outcome: 'skipped', gate: 'capacity', recorded_at: ago(30),
     },
@@ -474,7 +482,8 @@ try {
   console.log('ok - live labels, scheduler decisions, re-entry and tracker semantics drive attribution');
   const proofHome = path.join(root, 'merge-proof');
   mkdirSync(path.join(proofHome, 'state'), { recursive: true });
-  writeFileSync(path.join(proofHome, 'state/10.json'), JSON.stringify({ state: 'awaiting-release', run: {
+  mkdirSync(testStateDir(proofHome), {recursive:true});
+  writeFileSync(path.join(testStateDir(proofHome), '10.json'), JSON.stringify({ state: 'awaiting-release', run: {
     outcome: 'merged', implement_started_at: ago(3 * 24 * 60), merged_at: ago(10),
     evidence: { pr_number: '110', merged_pr: { number: 110, merged_at: ago(2 * 24 * 60) } },
   } }));
@@ -789,7 +798,8 @@ try {
 
   const reopenHome = path.join(root, 'reopen-transition');
   mkdirSync(path.join(reopenHome, 'state'), {recursive:true});
-  writeFileSync(path.join(reopenHome, 'state/ticket-transitions.jsonl'), JSON.stringify({
+  mkdirSync(testStateDir(reopenHome), {recursive:true});
+  writeFileSync(path.join(testStateDir(reopenHome), 'ticket-transitions.jsonl'), JSON.stringify({
     event_id:'close-reopen-1',issue:23,from_stage:'released',to_stage:'ready-for-agent',
     ts:'2026-10-14T12:00:00Z',writer:'fixture',
   }) + '\n');
@@ -903,7 +913,8 @@ try {
     'replayed CI jobs retain all runner time');
   const issueSyncHome = path.join(root, 'lifecycle-issue-sync');
   mkdirSync(path.join(issueSyncHome, 'state'), {recursive:true});
-  writeFileSync(path.join(issueSyncHome, 'state/102.json'), JSON.stringify({attempts:2,run:{
+  mkdirSync(testStateDir(issueSyncHome), {recursive:true});
+  writeFileSync(path.join(testStateDir(issueSyncHome), '102.json'), JSON.stringify({attempts:2,run:{
     implement_started_at:'2026-10-14T12:00:00Z',implement_started_sha:deliveryHeadSha,implement_started_attempt:2,
   }}));
   syncIssueLifecycleEvents(issueSyncHome, 102);

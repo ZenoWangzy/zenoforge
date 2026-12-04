@@ -16,7 +16,7 @@ export AGENT_HOME="$TEST_ROOT/agent"
 export ZF_REPO_DIR="$TEST_ROOT/repo"
 export REPO="test/repo" ZF_REPO="test/repo"
 unset CODEX_QUOTA_SNAPSHOT_FILE
-mkdir -p "$HOME/wt" "$AGENT_HOME/state" "$AGENT_HOME/night"
+mkdir -p "$HOME/wt" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")" "$AGENT_HOME/night"
 jq -n '{founder_login:"maintainer"}' > "$AGENT_HOME/recipients.json"
 for n in 920101 920102 920103 920104; do
   [ ! -e "$HOME/wt/triage-$n" ] || { echo "refusing to overwrite $HOME/wt/triage-$n" >&2; exit 2; }
@@ -127,7 +127,7 @@ OUT="$(CODEX_MODEL=gpt-6.1-terra bash "$SCRIPT_DIR/run-triage-batch.sh" --schedu
 assert_eq "batch over the stop makes no Codex call" 0 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
 assert_eq "batch over the stop makes one Claude call" 1 "$(wc -l < "$FAKE_CLAUDE_ARGS" | tr -d ' ')"
 assert_contains "batch Claude call uses haiku" "$(cat "$FAKE_CLAUDE_ARGS")" '--model claude-haiku-5-5'
-assert_eq "batch haiku result is applied" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/920101.json")"
+assert_eq "batch haiku result is applied" ready-for-agent "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/920101.json")"
 # Fresh tokens = input + output (1000 + 200); the cache counters stay out, as the Codex record keeps them.
 assert_contains "batch over the stop reports the Claude fresh token count" "$OUT" 'tokens=1200'
 
@@ -144,7 +144,7 @@ if grep -Fq 'candidate Claude instruction' "$FAKE_CLAUDE_PROMPT" || grep -Fq 'ca
   echo 'not ok - run-triage Claude loaded unaccepted target instructions' >&2
   FAILED=1
 fi
-assert_eq "run-triage haiku verdict is applied" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/920102.json")"
+assert_eq "run-triage haiku verdict is applied" ready-for-agent "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/920102.json")"
 assert_eq "run-triage records the Claude fresh token count on its spend row" 1200 "$(cat "$AGENT_HOME"/spend/*.log | awk -F'\t' '$2 == "triage" && $4 == 920102 { print $6 }')"
 
 # The Claude week stop (claude-quota.json at CLAUDE_WEEK_STOP_PCT) still stops haiku triage.

@@ -1598,7 +1598,7 @@ $WATCHER_PID $BASH $SCRIPT watch $REPO $LEGACY_LOCK 999999999 1"
     resume-checkpoint)
       pipeline_issue=4247
       repair_issue=4248
-      state_dir="$ROOT/home/.zenoforge/state"
+      state_dir="$(test_state_dir_for "$ROOT/home/.zenoforge" "$ZF_REPO")"
       mkdir -p "$state_dir"
       base_sha="$(git -C "$REPO" rev-parse main)"
       printf '{"attempts":2,"pipeline_system":{"enabled":true,"resume_artifact_sha":"%s","resume_artifact_attempt":1}}\n' "$base_sha" \

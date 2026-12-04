@@ -9,7 +9,7 @@ engine_dir="$(cd -- "$script_dir/.." && pwd -P)"
 fail() { printf 'footprint-source-count.test.sh: %s\n' "$*" >&2; exit 1; }
 
 fixture="$test_env_root/footprint-source-count"
-mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$AGENT_HOME/state"
+mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$STATE_DIR"
 export MAC_AUTOPILOT_ROOT="$fixture/repo"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
 export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
@@ -258,9 +258,9 @@ TICK_FOOTPRINT_COMPARED_ACTIVE=''; TICK_FOOTPRINT_PREFLIGHT_CONFLICT=()
 start s1 docs/other.md
 [[ "$(merge_map)" == d ]] || fail "the fallback must compare every owner: [$(merge_map)]"
 
-printf '%s\n' '{"expected_paths":["packages/cold/src/a.ts"]}' > "$AGENT_HOME/state/9101.json"
-printf '%s\n' '{"expected_packages":["packages/hot/src/"]}' > "$AGENT_HOME/state/9102.json"
-printf '%s\n' '{"expected_paths":[]}' > "$AGENT_HOME/state/9103.json"
+printf '%s\n' '{"expected_paths":["packages/cold/src/a.ts"]}' > "$STATE_DIR/9101.json"
+printf '%s\n' '{"expected_packages":["packages/hot/src/"]}' > "$STATE_DIR/9102.json"
+printf '%s\n' '{"expected_paths":[]}' > "$STATE_DIR/9103.json"
 body=$'## Key files and symbols\n- packages/hot/src/f4.ts\n- packages/gone/missing.ts\nAffected files: packages/cold/src/a.ts'
 for unit in \
   '{"id":"u1","issue":9100,"task":"no paths here"}' \
@@ -282,14 +282,14 @@ done
   || fail 'a non-empty pr-diff footprint no longer wins'
 
 # scheduler_issue_state: existing state, default for a missing one, and refusal while a transition holds the lock.
-printf '%s\n' '{"state":"on-hold","attempts":2}' > "$AGENT_HOME/state/9111.json"
+printf '%s\n' '{"state":"on-hold","attempts":2}' > "$STATE_DIR/9111.json"
 for issue in 9111 9112; do same_result "scheduler_issue_state $issue" legacy_scheduler_issue_state scheduler_issue_state "$issue"; done
-( exec 8>"$AGENT_HOME/state/9111.json.lock"; flock -x 8
+( exec 8>"$STATE_DIR/9111.json.lock"; flock -x 8
   same_result 'scheduler_issue_state while locked' legacy_scheduler_issue_state scheduler_issue_state 9111 )
 [[ "$(scheduler_issue_state 9111)" == '{"state":"on-hold","attempts":2}' ]] || fail 'scheduler_issue_state did not return the stored state'
 # A transition that releases its lock within the retry window is waited for, not refused.
 rm -f "$fixture/lock-held"
-( exec 8>"$AGENT_HOME/state/9111.json.lock"; flock -x 8; touch "$fixture/lock-held"; sleep 0.4 ) &
+( exec 8>"$STATE_DIR/9111.json.lock"; flock -x 8; touch "$fixture/lock-held"; sleep 0.4 ) &
 lock_holder=$!
 for _ in $(seq 50); do [[ -e "$fixture/lock-held" ]] && break; sleep 0.02; done
 [[ "$(scheduler_issue_state 9111)" == '{"state":"on-hold","attempts":2}' ]] || fail 'scheduler_issue_state refused a lock released within the retry window'

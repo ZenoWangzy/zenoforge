@@ -6,7 +6,8 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fail() { echo "not ok - station-health.test.sh: $*" >&2; jq -c .stations.review "$R/station-health.json" >&2 || true; exit 1; }
 NOW=2026-11-07T06:00:00Z
-R="$test_env_root/runtime"; mkdir -p "$R/alerts" "$AGENT_HOME/state" "$AGENT_HOME/logs"
+AGENT_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+R="$test_env_root/runtime"; mkdir -p "$R/alerts" "$AGENT_STATE_DIR" "$AGENT_HOME/logs"
 STATION_DEPLOYMENTS="$test_env_root/empty-deployments.json"
 STATION_DEPLOYMENT_STATUSES="$test_env_root/deployment-statuses.json"
 echo '[]' > "$STATION_DEPLOYMENTS"
@@ -23,9 +24,9 @@ GH
 chmod +x "$test_env_bin/gh"
 
 # Shapes follow the live ledger, state files, triage logs, advisor results and scheduler.log.
-python3 - "$R" "$AGENT_HOME" <<'PY'
+python3 - "$R" "$AGENT_HOME" "$AGENT_STATE_DIR" <<'PY'
 import json, os, sys
-R, H = sys.argv[1:]
+R, H, STATE = sys.argv[1:]
 def u(id, stage, hist, **extra):
     return {"id": id, "stage": stage, "history": [{"stage": s, "at": a, "result": ""} | ({"work_type": w} if w else {}) for s, a, w in hist], **extra}
 units = [
@@ -40,7 +41,7 @@ units = [
     u("issue-5", "ready-to-merge", [("review-approve", "2026-11-07T01:00:00Z", None), ("ci-ready", "2026-11-07T01:20:00Z", None), ("slot-sync", "2026-11-07T05:50:00Z", None)], ci_wip_wait="abc"),
 ]
 json.dump({"units": units}, open(f"{R}/units.json", "w"))
-def state(n, **kw): json.dump(kw, open(f"{H}/state/{n}.json", "w"))
+def state(n, **kw): json.dump(kw, open(f"{STATE}/{n}.json", "w"))
 state(10, state="needs-triage", state_changed_at="2026-11-07T04:00:00Z")
 state(11, state="needs-advisor", state_changed_at="2026-11-07T04:00:00Z")
 state(12, state="ready-for-agent", state_changed_at="2026-11-07T05:30:00Z")
@@ -87,9 +88,9 @@ run
 echo 'ok - pause reports PAUSED and raises no alert'
 
 # Intake held: a pass that took nothing on purpose is HELD, not STALLED, until the hold is 2 x the bound (90 -> 180 min) old.
-R="$test_env_root/runtime-held"; H="$test_env_root/home-held"; mkdir -p "$R/alerts" "$H/state" "$H/logs"
+R="$test_env_root/runtime-held"; H="$test_env_root/home-held"; H_STATE_DIR="$(test_state_dir_for "$H" "$ZF_REPO")"; mkdir -p "$R/alerts" "$H_STATE_DIR" "$H/logs"
 echo '{"units":[]}' > "$R/units.json"
-echo '{"state":"ready-for-agent","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H/state/20.json"
+echo '{"state":"ready-for-agent","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H_STATE_DIR/20.json"
 run() { python3 "$here/health-live-fixture.py" station_health --runtime "$R" --agent-home "$H" --pause-file "$H/PAUSE" --now "$NOW" --alert; }
 stalls() { grep -c 'STATION-STALLED station=intake ' "$R/alerts/node-health.md" || true; }
 run
@@ -112,7 +113,7 @@ run
 [[ "$(field intake out_1h)" == 1 && "$(field intake last_out)" == 2026-11-07T05:50:00Z && "$(field intake status)" == OK ]] || fail 'hold-handoff must count as an intake out'
 echo 'ok - hold-handoff counts as intake output'
 
-R="$test_env_root/runtime-held-by"; H="$test_env_root/home-held-by"; mkdir -p "$R/alerts" "$H/state" "$H/logs"
+R="$test_env_root/runtime-held-by"; H="$test_env_root/home-held-by"; H_STATE_DIR="$(test_state_dir_for "$H" "$ZF_REPO")"; mkdir -p "$R/alerts" "$H_STATE_DIR" "$H/logs"
 cat > "$R/units.json" <<'JSON'
 {"units":[
   {"id":"issue-31","stage":"ready-to-merge","history":[{"stage":"ci-ready","at":"2026-11-07T01:10:00Z"}]},
@@ -124,8 +125,8 @@ cat > "$R/units.json" <<'JSON'
   {"id":"issue-37","stage":"merged","history":[{"stage":"review-approve","at":"2026-11-07T03:00:00Z"}]}
 ]}
 JSON
-echo '{"state":"ready-for-agent","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H/state/40.json"
-for n in 41 42 43 44; do echo '{"state":"needs-triage","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H/state/$n.json"; done
+echo '{"state":"ready-for-agent","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H_STATE_DIR/40.json"
+for n in 41 42 43 44; do echo '{"state":"needs-triage","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H_STATE_DIR/$n.json"; done
 echo 2026-11-07T02:00:00Z > "$R/intake-held-since"
 cat > "$R/scheduler.log" <<'LOG'
 [2026-11-07T05:40:00Z] intake held: startable pending 8 meets target 8 (live 0 max 8)
@@ -175,9 +176,9 @@ jq -e '.stations.intake | has("held_by") | not' "$R/station-health.json" >/dev/n
 echo 'ok - WIP holds identify the largest downstream buffer and its last output'
 
 # A release batch that deployed but closed nothing (closed=[]) is one release out, same as release-retained.
-R="$test_env_root/runtime-closer-empty"; H="$test_env_root/home-closer-empty"; mkdir -p "$R/alerts" "$H/state" "$H/logs"
+R="$test_env_root/runtime-closer-empty"; H="$test_env_root/home-closer-empty"; H_STATE_DIR="$(test_state_dir_for "$H" "$ZF_REPO")"; mkdir -p "$R/alerts" "$H_STATE_DIR" "$H/logs"
 echo '{"units":[]}' > "$R/units.json"
-echo '{"state":"awaiting-release","deploy_state":"pending","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H/state/21.json"
+echo '{"state":"awaiting-release","deploy_state":"pending","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H_STATE_DIR/21.json"
 printf '[2026-11-07T05:00:00Z] release-closer: deployed=%s closed=[] awaiting-release=[]\n' "$(printf 'c%.0s' {1..40})" > "$R/alerts/events.md"
 run
 [[ "$(jq -r .stations.release.last_out "$R/station-health.json")" == 2026-11-07T05:00:00Z && "$(field release out_24h)" == 1 ]] || fail 'closer with closed=[] must count as one release out'
@@ -185,11 +186,11 @@ echo 'ok - empty release-closer is one release out'
 
 # Intake waiting is what its candidate walk kept: a closed or skip-labelled issue whose state file still says
 # ready-for-agent is not waiting. Without the cache, every ready-for-agent state counts (the old view).
-R="$test_env_root/runtime-candidates"; H="$test_env_root/home-candidates"; mkdir -p "$R/alerts" "$H/state" "$H/logs"
+R="$test_env_root/runtime-candidates"; H="$test_env_root/home-candidates"; H_STATE_DIR="$(test_state_dir_for "$H" "$ZF_REPO")"; mkdir -p "$R/alerts" "$H_STATE_DIR" "$H/logs"
 echo '{"units":[]}' > "$R/units.json"
-echo '{"state":"ready-for-agent","state_changed_at":"2026-11-06T01:00:00Z"}' > "$H/state/4409.json"
-echo '{"state":"ready-for-agent","state_changed_at":"2026-11-06T02:00:00Z"}' > "$H/state/4799.json"
-echo '{"state":"ready-for-agent","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H/state/5563.json"
+echo '{"state":"ready-for-agent","state_changed_at":"2026-11-06T01:00:00Z"}' > "$H_STATE_DIR/4409.json"
+echo '{"state":"ready-for-agent","state_changed_at":"2026-11-06T02:00:00Z"}' > "$H_STATE_DIR/4799.json"
+echo '{"state":"ready-for-agent","state_changed_at":"2026-11-07T01:00:00Z"}' > "$H_STATE_DIR/5563.json"
 run() { python3 "$here/health-live-fixture.py" station_health --runtime "$R" --agent-home "$H" --pause-file "$H/PAUSE" --now "$NOW"; }
 run
 [[ "$(field intake waiting)" == 3 ]] || fail 'without an intake candidate cache every ready-for-agent state must count'
@@ -211,8 +212,8 @@ run_release_fixture() {
 }
 SHA="$(printf 'd%.0s' {1..40})"
 SHA_PREFIX="$(printf 'd%.0s' {1..7})"
-R="$test_env_root/runtime-release-deployments"; H="$test_env_root/home-release-deployments"
-mkdir -p "$R/alerts" "$H/state" "$H/logs"
+R="$test_env_root/runtime-release-deployments"; H="$test_env_root/home-release-deployments"; H_STATE_DIR="$(test_state_dir_for "$H" "$ZF_REPO")"
+mkdir -p "$R/alerts" "$H_STATE_DIR" "$H/logs"
 echo '{"units":[]}' > "$R/units.json"
 echo '[]' > "$STATION_DEPLOYMENTS"
 run_release_fixture

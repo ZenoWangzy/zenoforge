@@ -329,8 +329,8 @@ run_once() {
   if [ $# -ge 2 ]; then prior_state="$2"; else prior_state='{"attempts":0}'; fi
   agent_home="$(mktemp -d)"
   TMP_DIRS+=("$agent_home")
-  mkdir -p "$agent_home/state"
-  echo "$prior_state" > "$agent_home/state/$hand_issue.json"
+  mkdir -p "$(test_state_dir_for "$agent_home" "$ZF_REPO")"
+  echo "$prior_state" > "$(test_state_dir_for "$agent_home" "$ZF_REPO")/$hand_issue.json"
   if [ -n "${RECUT_TEST_EXHAUST_CODEX:-}" ]; then
     printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$agent_home/codex-exhausted-until"
     jq '.roles["hand-zcode"].disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$agent_home/model-policy.json"
@@ -438,7 +438,7 @@ OWNER
   fi
   GH_LOG_CONTENT="$(cat "$FAKE_GH_LOG" 2>/dev/null || true)"
   GH_CREATE_CONTENT="$(cat "$FAKE_GH_CREATE_LOG" 2>/dev/null || true)"
-  STATE_CONTENT="$(cat "$agent_home/state/$hand_issue.json" 2>/dev/null || true)"
+  STATE_CONTENT="$(cat "$(test_state_dir_for "$agent_home" "$ZF_REPO")/$hand_issue.json" 2>/dev/null || true)"
   INBOX_CONTENT="$(cat "$agent_home/supervisor-inbox" 2>/dev/null || true)"
   SCHEMA_CONTENT="$(cat "$FAKE_RECUIT_SCHEMA_FILE" 2>/dev/null || true)"
   RECUIT_INPUT_CONTENT="$(cat "$FAKE_RECUIT_INPUT" 2>/dev/null || true)"
@@ -678,18 +678,18 @@ make_loop_timeline() {
     '[[$t1,"ready-for-agent"],[$t2,"needs-advisor"],[$t3,"ready-for-agent"],[$t4,"needs-advisor"],[$t5,"ready-for-agent"]] | map({event:"labeled",created_at:.[0],label:{name:.[1]}})'
 }
 LOOP_AGENT_HOME="$(mktemp -d)"; TMP_DIRS+=("$LOOP_AGENT_HOME")
-mkdir -p "$LOOP_AGENT_HOME/state" "$LOOP_AGENT_HOME/night"
+mkdir -p "$(test_state_dir_for "$LOOP_AGENT_HOME" "$ZF_REPO")" "$LOOP_AGENT_HOME/night"
 jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$LOOP_AGENT_HOME/model-policy.json"
 push_ref_at_date "agent/issue-90051" "2026-10-03T00:00:00Z"
 export AGENT_HOME="$LOOP_AGENT_HOME" ZF_REPO_DIR="$FIXTURE_REPO" FAKE_ISSUE_NUMBER=90051
 export FAKE_ISSUE_LABELS="ready-for-agent needs-advisor" FAKE_ISSUE_TIMELINE_JSON="$(make_loop_timeline 0)"
 export FAKE_GH_LOG="$LOOP_AGENT_HOME/gh.log" FAKE_ISSUE_HOLD_LIFT=''
 export FAKE_HAND_PR_HEAD='agent/issue-90051' FAKE_HAND_PR_JSON='[{"number":951,"url":"https://example.invalid/pull/951","headRefName":"agent/issue-90051"}]'
-printf '%s\n' '{"attempts":0,"brief_md":"loop-root-cause-marker","last_failure_tail":"loop-review-marker","advisor_last_verdict":{"material":"loop-advisor-marker"}}' > "$AGENT_HOME/state/90051.json"
+printf '%s\n' '{"attempts":0,"brief_md":"loop-root-cause-marker","last_failure_tail":"loop-review-marker","advisor_last_verdict":{"material":"loop-advisor-marker"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/90051.json"
 LOOP_RUN_STATUS=0
 LOOP_RUN_OUTPUT="$(bash -c 'source "$1/lib.sh"; loop_break_check "$2" ready-for-agent needs-advisor' _ "$SCRIPT_DIR" 90051 2>&1)" || LOOP_RUN_STATUS=$?
 assert_eq "loop escalation succeeds" 0 "$LOOP_RUN_STATUS"
-assert_eq "first loop escalation resumes via scheduler" ready-for-agent "$(jq -r '.state' "$AGENT_HOME/state/90051.json")"
+assert_eq "first loop escalation resumes via scheduler" ready-for-agent "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/90051.json")"
 assert_contains "loop escalation notifies supervisor" "$(cat "$AGENT_HOME/supervisor-inbox")" 'label-churn issue=#90051'
 assert_contains "loop handoff retains current review" "$(cat "$AGENT_HOME/gh.log")" 'loop-review-marker'
 assert_contains "loop handoff retains advisor finding" "$(cat "$AGENT_HOME/gh.log")" 'loop-advisor-marker'
@@ -698,7 +698,7 @@ export FAKE_ISSUE_TIMELINE_JSON="$(make_loop_timeline 10)"
 LOOP_RUN_STATUS=0
 LOOP_RUN_OUTPUT="$(bash -c 'source "$1/lib.sh"; loop_break_check "$2" ready-for-agent needs-advisor' _ "$SCRIPT_DIR" 90051 2>&1)" || LOOP_RUN_STATUS=$?
 assert_eq "repeat loop escalation succeeds" 0 "$LOOP_RUN_STATUS"
-assert_eq "repeat loop stays on hold within 24 hours" on-hold "$(jq -r '.state' "$AGENT_HOME/state/90051.json")"
+assert_eq "repeat loop stays on hold within 24 hours" on-hold "$(jq -r '.state' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/90051.json")"
 assert_eq "loop escalation creates no retired hand queue" false "$([ -s "$AGENT_HOME/night/supervisor-dispatch-queue.tsv" ] && echo true || echo false)"
 
 # Budget refusal leaves issue eligible and never launches Codex.

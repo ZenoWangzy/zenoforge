@@ -562,8 +562,8 @@ reconcile_maintainer_outcomes() {
   [ "${DRY_RUN:-0}" = "1" ] && return 0
   # One jq per state file cost 164 s per tick over 1829 files (2026-10-08);
   # only files that mention the marker can be pending.
-  pending_files="$(grep -lF maintainer_outcome_pending -- "$AGENT_HOME"/state/*.json 2>/dev/null)" || grep_status=$?
-  if [ "$grep_status" -gt 1 ] && [ -n "$(compgen -G "$AGENT_HOME/state/*.json")" ]; then
+  pending_files="$(grep -lF maintainer_outcome_pending -- "$STATE_DIR"/*.json 2>/dev/null)" || grep_status=$?
+  if [ "$grep_status" -gt 1 ] && [ -n "$(compgen -G "$STATE_DIR"/*.json)" ]; then
     echo "reconcile_maintainer_outcomes: cannot scan state files; digest send deferred" >&2
     return 1
   fi

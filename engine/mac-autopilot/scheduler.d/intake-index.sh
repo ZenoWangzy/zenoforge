@@ -215,7 +215,7 @@ intake_ops_flush() { # the queued wait-mark operations as one ledger update, app
   rm -f -- "$wait_ops"; wait_ops=''
 }
 existing_handoff_candidates() {
-  local state_dir="${AGENT_HOME:-${HOME:-}/.zenoforge}/state" file read_status
+  local state_dir="${STATE_DIR:-${AGENT_HOME:-${HOME:-}/.zenoforge}/state}" file read_status
   local files=( "$state_dir"/*.json )
   [[ -e "${files[0]}" || -L "${files[0]}" ]] || return 0
   # One process per state file cost 20.5 s per tick on 1,034 files (2026-11-07 replay) and only 69 name a handoff.

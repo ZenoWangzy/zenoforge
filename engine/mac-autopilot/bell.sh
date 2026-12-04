@@ -474,7 +474,7 @@ try:
    raise ValueError("release train status is missing or unknown")
   # build_run belongs to example-infra; it is not a the product source CI run identity.
  if agent_home:
-  state_dir=os.path.join(agent_home,"state")
+  state_dir=os.environ.get("STATE_DIR") or os.path.join(agent_home,"state")
   if not os.path.isdir(state_dir) or not os.access(state_dir,os.R_OK|os.X_OK):
    raise ValueError("configured run-release state directory is unavailable")
   for path in sorted(glob.glob(os.path.join(state_dir,"*.json"))):

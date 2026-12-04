@@ -507,7 +507,7 @@ git -C "$FIXTURE_REPO" worktree add -q -b node-auto-owner/fixture "$OWNER_WORKTR
 
 state_field() {
   # state_field <agent_home> <n> <jq filter>
-  jq -r "$3" "$1/state/$2.json" 2>/dev/null
+  jq -r "$3" "$(test_state_dir_for "$1" "$ZF_REPO")/$2.json" 2>/dev/null
 }
 
 # Real tick behavior: first run dispatches one detached web job, later run
@@ -558,13 +558,13 @@ seed_ticket() {
   # zero-length short-circuit by accident.
   jq -n --arg r "${3:-P1}" --arg l "${4:-L1}" --argjson exp "${5:-[\"packages/react-example\"]}" \
     '{attempts: 0, risk_class: $r, level: $l, state: "needs-advisor", expected_packages: $exp, category: "bug"}' \
-    > "$1/state/$2.json"
+    > "$(test_state_dir_for "$1" "$ZF_REPO")/$2.json"
 }
 run_truncated_record_regression() {
   local TRUNC_HOME TRUNC_OUTPUT TRUNC_STATUS TRUNC_GH_LOG TRUNC_RAW
   TRUNC_HOME="$(mktemp -d)"
   TMP_DIRS+=("$TRUNC_HOME")
-  mkdir -p "$TRUNC_HOME/state"
+  mkdir -p "$(test_state_dir_for "$TRUNC_HOME" "$ZF_REPO")"
   : > "$TRUNC_HOME/codex-probe-passed"
   seed_ticket "$TRUNC_HOME" 1158
   NDJSON_TRUNCATED="$(cat "$OPS_DIR/fixtures/advisor-batch-broken-from-journal.ndjson")"
@@ -599,7 +599,7 @@ run_oversize_regression() {
   local OVERSIZE_OUTPUT OVERSIZE_STATUS OVERSIZE_GH_LOG OVERSIZE_PROMPT
   OVERSIZE_HOME="$(mktemp -d)"
   TMP_DIRS+=("$OVERSIZE_HOME")
-  mkdir -p "$OVERSIZE_HOME/state" "$OVERSIZE_HOME/locks"
+  mkdir -p "$(test_state_dir_for "$OVERSIZE_HOME" "$ZF_REPO")" "$OVERSIZE_HOME/locks"
   : > "$OVERSIZE_HOME/codex-probe-passed"
   for n in 2601 2602 2603; do seed_ticket "$OVERSIZE_HOME" "$n"; done
   LONG_EVIDENCE_MIDDLE="$(head -c 6000 /dev/zero | tr '\0' e)"
@@ -610,8 +610,8 @@ run_oversize_regression() {
       failures:[{unit:"implement",step:"implement",transition:"failed",role:"implement",
         identity:"test-role",stage:"test",status:1,reason:"fixture failure",
         evidence:$evidence,recorded_at:"2026-01-01T00:00:00Z"}]}' \
-    "$OVERSIZE_HOME/state/2601.json" > "$OVERSIZE_HOME/state/2601.json.tmp" \
-    && mv "$OVERSIZE_HOME/state/2601.json.tmp" "$OVERSIZE_HOME/state/2601.json"
+    "$(test_state_dir_for "$OVERSIZE_HOME" "$ZF_REPO")/2601.json" > "$(test_state_dir_for "$OVERSIZE_HOME" "$ZF_REPO")/2601.json.tmp" \
+    && mv "$(test_state_dir_for "$OVERSIZE_HOME" "$ZF_REPO")/2601.json.tmp" "$(test_state_dir_for "$OVERSIZE_HOME" "$ZF_REPO")/2601.json"
   OVERSIZE_BODY_FILE="$OVERSIZE_HOME/oversized-body.txt"
   { printf 'Body head. Acceptance criteria: preserve the requested behavior. Question: which route is right?\n'; head -c 70000 /dev/zero | tr '\0' b; } > "$OVERSIZE_BODY_FILE"
   LONG_COMMENT_MIDDLE="$(head -c 6000 /dev/zero | tr '\0' c)"
@@ -663,7 +663,7 @@ run_manifest_mismatch_regression() {
   local manifest_home output status gh_log
   manifest_home="$(mktemp -d)"
   TMP_DIRS+=("$manifest_home")
-  mkdir -p "$manifest_home/state"
+  mkdir -p "$(test_state_dir_for "$manifest_home" "$ZF_REPO")"
   seed_ticket "$manifest_home" 2604
   export AGENT_HOME="$manifest_home"
   export FAKE_GH_LOG="$manifest_home/gh.log"; : > "$FAKE_GH_LOG"
@@ -686,7 +686,7 @@ run_manifest_superset_regression() {
   local superset_home output status gh_log
   superset_home="$(mktemp -d)"
   TMP_DIRS+=("$superset_home")
-  mkdir -p "$superset_home/state"
+  mkdir -p "$(test_state_dir_for "$superset_home" "$ZF_REPO")"
   seed_ticket "$superset_home" 2606 P1 L1
   export AGENT_HOME="$superset_home"
   export FAKE_GH_LOG="$superset_home/gh.log"; : > "$FAKE_GH_LOG"
@@ -709,7 +709,7 @@ run_ordering_shape_regression() {
   local ordering_home output status gh_log
   ordering_home="$(mktemp -d)"
   TMP_DIRS+=("$ordering_home")
-  mkdir -p "$ordering_home/state"
+  mkdir -p "$(test_state_dir_for "$ordering_home" "$ZF_REPO")"
   seed_ticket "$ordering_home" 2607 P1 L1
   export AGENT_HOME="$ordering_home"
   export FAKE_GH_LOG="$ordering_home/gh.log"; : > "$FAKE_GH_LOG"
@@ -731,7 +731,7 @@ run_json_normalization_regression() {
   local normalize_home output status gh_log
   normalize_home="$(mktemp -d)"
   TMP_DIRS+=("$normalize_home")
-  mkdir -p "$normalize_home/state"
+  mkdir -p "$(test_state_dir_for "$normalize_home" "$ZF_REPO")"
   seed_ticket "$normalize_home" 2605 P1 L1
   export AGENT_HOME="$normalize_home"
   export FAKE_GH_LOG="$normalize_home/gh.log"; : > "$FAKE_GH_LOG"
@@ -760,7 +760,7 @@ run_json_normalization_regression() {
 # An unmodified VectA-shaped non-close reply must trigger a plan re-ask.
 NO_PLAN_HOME="$(mktemp -d)"
 TMP_DIRS+=("$NO_PLAN_HOME")
-mkdir -p "$NO_PLAN_HOME/state"
+mkdir -p "$(test_state_dir_for "$NO_PLAN_HOME" "$ZF_REPO")"
 seed_ticket "$NO_PLAN_HOME" 2002
 export AGENT_HOME="$NO_PLAN_HOME"
 export FAKE_GH_LOG="$NO_PLAN_HOME/gh.log"; : > "$FAKE_GH_LOG"
@@ -774,7 +774,7 @@ assert_not_contains "no-plan reply makes no issue writes" "$(cat "$FAKE_GH_LOG")
 
 happy_home="$(mktemp -d)"
 TMP_DIRS+=("$happy_home")
-mkdir -p "$happy_home/state"
+mkdir -p "$(test_state_dir_for "$happy_home" "$ZF_REPO")"
 printf '{"max_safe_input_bytes":9000000}\n' > "$happy_home/advisor-batch.json"
 cat > "$happy_home/recipients.json" <<'JSON'
 {"founder_login":"founder","recipients":{"founder":"founder@fixture.invalid","testuser":"reporter@fixture.invalid"}}
@@ -869,7 +869,7 @@ assert_not_contains "...2007 gets no comment either" "$GH_LOG_CONTENT" "issue co
 # state and thread metadata instead of leaving an invisible ticket.
 FOUNDER_FAIL_HOME="$(mktemp -d)"
 TMP_DIRS+=("$FOUNDER_FAIL_HOME")
-mkdir -p "$FOUNDER_FAIL_HOME/state" "$FOUNDER_FAIL_HOME/locks"
+mkdir -p "$(test_state_dir_for "$FOUNDER_FAIL_HOME" "$ZF_REPO")" "$FOUNDER_FAIL_HOME/locks"
 cat > "$FOUNDER_FAIL_HOME/recipients.json" <<'JSON'
 {"founder_login":"founder","recipients":{"founder":"founder@fixture.invalid","testuser":"reporter@fixture.invalid"}}
 JSON
@@ -887,7 +887,7 @@ FOUNDER_FAIL_OUTPUT="$(run_batch_complete 2008 2>&1)"
 FOUNDER_FAIL_STATUS=$?
 set -e
 unset FAKE_GH_APPLY_FAIL_ISSUE FAKE_GH_APPLY_FAIL_SUBCOMMAND FAKE_GH_APPLY_FAIL_MATCH FAKE_GH_APPLY_FAIL_TEXT
-FOUNDER_FAIL_STATE="$(cat "$FOUNDER_FAIL_HOME/state/2008.json")"
+FOUNDER_FAIL_STATE="$(cat "$(test_state_dir_for "$FOUNDER_FAIL_HOME" "$ZF_REPO")/2008.json")"
 assert_eq "batch founder label failure is isolated to its ticket" "0" "$FOUNDER_FAIL_STATUS"
 assert_contains "batch records the failed founder transition" "$FOUNDER_FAIL_OUTPUT" "issue_transition: label write failed for #2008"
 assert_not_contains "failed batch transition never records a needs-info label edit" \
@@ -900,7 +900,7 @@ assert_eq "failed batch transition does not retain the email thread" "" \
 # known pasted-attachment chip is stripped from an intervening physical line.
 WRAPPED_HOME="$(mktemp -d)"
 TMP_DIRS+=("$WRAPPED_HOME")
-mkdir -p "$WRAPPED_HOME/state"
+mkdir -p "$(test_state_dir_for "$WRAPPED_HOME" "$ZF_REPO")"
 seed_ticket "$WRAPPED_HOME" 3101
 NDJSON_WRAPPED='{"kind":"cross_ticket_findings","ordering":[]}
 {
@@ -936,7 +936,7 @@ assert_eq "...no failed attempt is charged" "0" "$(state_field "$WRAPPED_HOME" 3
 # breaks, so complete objects arrived back to back on one physical line.
 CONCAT_HOME="$(mktemp -d)"
 TMP_DIRS+=("$CONCAT_HOME")
-mkdir -p "$CONCAT_HOME/state"
+mkdir -p "$(test_state_dir_for "$CONCAT_HOME" "$ZF_REPO")"
 seed_ticket "$CONCAT_HOME" 3201
 seed_ticket "$CONCAT_HOME" 3202
 export AGENT_HOME="$CONCAT_HOME"
@@ -950,7 +950,7 @@ assert_contains "...the second joined ruling applies" "$(grep -F 'gh issue edit 
 # Batch admission failure must keep that ticket's original stage and verdict.
 ADMISSION_FAIL_HOME="$(mktemp -d)"
 TMP_DIRS+=("$ADMISSION_FAIL_HOME")
-mkdir -p "$ADMISSION_FAIL_HOME/state"
+mkdir -p "$(test_state_dir_for "$ADMISSION_FAIL_HOME" "$ZF_REPO")"
 seed_ticket "$ADMISSION_FAIL_HOME" 8202
 export AGENT_HOME="$ADMISSION_FAIL_HOME"
 export FAKE_GH_LOG="$ADMISSION_FAIL_HOME/gh.log"; : > "$FAKE_GH_LOG"
@@ -968,7 +968,7 @@ assert_eq "failed batch admission keeps pending verdict" true "$(state_field "$A
 # --- J5: a human edit after dispatch must not receive stale batch output ----
 STALE_HOME="$(mktemp -d)"
 TMP_DIRS+=("$STALE_HOME")
-mkdir -p "$STALE_HOME/state"
+mkdir -p "$(test_state_dir_for "$STALE_HOME" "$ZF_REPO")"
 seed_ticket "$STALE_HOME" 11801
 NDJSON_STALE='{"kind":"cross_ticket_findings","ordering":[]}
 {"kind":"ruling","issue":11801,"plan":{"changes":[{"file":"engine/example.sh","symbol":"fixture","change":"Apply the ruling."}],"tests_fail_first":["bash engine/example.test.sh"],"non_goals":["Other behavior"]},"verdict":"misclassified","risk_class":"P1","level":"L0","reasoning_md":"must not apply after a human edit.","decision_md":"","recut_md":"","founder_question_md":"","merge_conditions_md":"","required_test_paths":[],"expected_packages_addendum":[],"duplicate_of":null}'
@@ -1008,7 +1008,7 @@ unset FAKE_BODY_ISSUE FAKE_BODY_CONTENT
 # every other ruling for 90+ min. Defer only that member.
 EPISODE_HOME="$(mktemp -d)"
 TMP_DIRS+=("$EPISODE_HOME")
-mkdir -p "$EPISODE_HOME/state"
+mkdir -p "$(test_state_dir_for "$EPISODE_HOME" "$ZF_REPO")"
 seed_ticket "$EPISODE_HOME" 11803
 export AGENT_HOME="$EPISODE_HOME"
 export FAKE_GH_LOG="$EPISODE_HOME/gh.log"; : > "$FAKE_GH_LOG"
@@ -1018,8 +1018,8 @@ export FAKE_REAL_ISSUES=""
 set +e
 bash "$BATCH_SRC" 11803 >/dev/null 2>&1
 set -e
-jq '.advisor_episode_seq = ((.advisor_episode_seq // 0) + 5)' "$EPISODE_HOME/state/11803.json" > "$EPISODE_HOME/s.tmp"
-mv "$EPISODE_HOME/s.tmp" "$EPISODE_HOME/state/11803.json"
+jq '.advisor_episode_seq = ((.advisor_episode_seq // 0) + 5)' "$(test_state_dir_for "$EPISODE_HOME" "$ZF_REPO")/11803.json" > "$EPISODE_HOME/s.tmp"
+mv "$EPISODE_HOME/s.tmp" "$(test_state_dir_for "$EPISODE_HOME" "$ZF_REPO")/11803.json"
 set +e
 EPISODE_OUTPUT="$(bash "$BATCH_SRC" 11803 2>&1)"
 EPISODE_STATUS=$?
@@ -1034,7 +1034,7 @@ assert_eq "...defers only that member" "11803" "$(jq -r '.deferred_issue_ids[]' 
 # leave that newer terminal state alone.
 RACE_SUCCESS_HOME="$(mktemp -d)"
 TMP_DIRS+=("$RACE_SUCCESS_HOME")
-mkdir -p "$RACE_SUCCESS_HOME/state"
+mkdir -p "$(test_state_dir_for "$RACE_SUCCESS_HOME" "$ZF_REPO")"
 seed_ticket "$RACE_SUCCESS_HOME" 11804
 export AGENT_HOME="$RACE_SUCCESS_HOME"
 export FAKE_GH_LOG="$RACE_SUCCESS_HOME/gh.log"; : > "$FAKE_GH_LOG"
@@ -1049,8 +1049,8 @@ set -e
 assert_eq "state-race success setup: batch records assembled member state" "needs-advisor" \
   "$(jq -r '.job.members[] | select(.issue == 11804) | .state' "$RACE_SUCCESS_HOME/advisor-batch.json")"
 jq '.state = "awaiting-release" | .run = {outcome:"merged", evidence:{pr_number:"1801"}}' \
-  "$RACE_SUCCESS_HOME/state/11804.json" > "$RACE_SUCCESS_HOME/state/11804.json.tmp" \
-  && mv "$RACE_SUCCESS_HOME/state/11804.json.tmp" "$RACE_SUCCESS_HOME/state/11804.json"
+  "$(test_state_dir_for "$RACE_SUCCESS_HOME" "$ZF_REPO")/11804.json" > "$(test_state_dir_for "$RACE_SUCCESS_HOME" "$ZF_REPO")/11804.json.tmp" \
+  && mv "$(test_state_dir_for "$RACE_SUCCESS_HOME" "$ZF_REPO")/11804.json.tmp" "$(test_state_dir_for "$RACE_SUCCESS_HOME" "$ZF_REPO")/11804.json"
 set +e
 RACE_SUCCESS_OUTPUT="$(bash "$BATCH_SRC" 11804 2>&1)"
 RACE_SUCCESS_STATUS=$?
@@ -1064,7 +1064,7 @@ assert_not_contains "...does not apply stale issue writes" "$(cat "$RACE_SUCCESS
 
 RACE_DEFER_HOME="$(mktemp -d)"
 TMP_DIRS+=("$RACE_DEFER_HOME")
-mkdir -p "$RACE_DEFER_HOME/state"
+mkdir -p "$(test_state_dir_for "$RACE_DEFER_HOME" "$ZF_REPO")"
 seed_ticket "$RACE_DEFER_HOME" 11805
 export AGENT_HOME="$RACE_DEFER_HOME"
 export FAKE_GH_LOG="$RACE_DEFER_HOME/gh.log"; : > "$FAKE_GH_LOG"
@@ -1075,8 +1075,8 @@ bash "$BATCH_SRC" 11805 >/dev/null 2>&1
 RACE_DEFER_DISPATCH_STATUS=$?
 set -e
 jq '.state = "awaiting-release" | .run = {outcome:"merged", evidence:{pr_number:"1802"}}' \
-  "$RACE_DEFER_HOME/state/11805.json" > "$RACE_DEFER_HOME/state/11805.json.tmp" \
-  && mv "$RACE_DEFER_HOME/state/11805.json.tmp" "$RACE_DEFER_HOME/state/11805.json"
+  "$(test_state_dir_for "$RACE_DEFER_HOME" "$ZF_REPO")/11805.json" > "$(test_state_dir_for "$RACE_DEFER_HOME" "$ZF_REPO")/11805.json.tmp" \
+  && mv "$(test_state_dir_for "$RACE_DEFER_HOME" "$ZF_REPO")/11805.json.tmp" "$(test_state_dir_for "$RACE_DEFER_HOME" "$ZF_REPO")/11805.json"
 set +e
 RACE_DEFER_OUTPUT="$(bash "$BATCH_SRC" 11805 2>&1)"
 RACE_DEFER_STATUS=$?
@@ -1090,7 +1090,7 @@ assert_eq "...keeps merged outcome through missing-ruling recovery" "merged" \
 
 RACE_CLOSED_HOME="$(mktemp -d)"
 TMP_DIRS+=("$RACE_CLOSED_HOME")
-mkdir -p "$RACE_CLOSED_HOME/state"
+mkdir -p "$(test_state_dir_for "$RACE_CLOSED_HOME" "$ZF_REPO")"
 seed_ticket "$RACE_CLOSED_HOME" 11807
 export AGENT_HOME="$RACE_CLOSED_HOME"
 export FAKE_GH_LOG="$RACE_CLOSED_HOME/gh.log"; : > "$FAKE_GH_LOG"
@@ -1114,7 +1114,7 @@ unset FAKE_CLOSED_ISSUES
 
 RACE_JOB_FAILURE_HOME="$(mktemp -d)"
 TMP_DIRS+=("$RACE_JOB_FAILURE_HOME")
-mkdir -p "$RACE_JOB_FAILURE_HOME/state"
+mkdir -p "$(test_state_dir_for "$RACE_JOB_FAILURE_HOME" "$ZF_REPO")"
 seed_ticket "$RACE_JOB_FAILURE_HOME" 11808
 export AGENT_HOME="$RACE_JOB_FAILURE_HOME"
 export FAKE_GH_LOG="$RACE_JOB_FAILURE_HOME/gh.log"; : > "$FAKE_GH_LOG"
@@ -1125,8 +1125,8 @@ bash "$BATCH_SRC" 11808 >/dev/null 2>&1
 RACE_JOB_FAILURE_DISPATCH_STATUS=$?
 set -e
 jq '.state = "awaiting-release" | .run = {outcome:"merged", evidence:{pr_number:"1804"}}' \
-  "$RACE_JOB_FAILURE_HOME/state/11808.json" > "$RACE_JOB_FAILURE_HOME/state/11808.json.tmp" \
-  && mv "$RACE_JOB_FAILURE_HOME/state/11808.json.tmp" "$RACE_JOB_FAILURE_HOME/state/11808.json"
+  "$(test_state_dir_for "$RACE_JOB_FAILURE_HOME" "$ZF_REPO")/11808.json" > "$(test_state_dir_for "$RACE_JOB_FAILURE_HOME" "$ZF_REPO")/11808.json.tmp" \
+  && mv "$(test_state_dir_for "$RACE_JOB_FAILURE_HOME" "$ZF_REPO")/11808.json.tmp" "$(test_state_dir_for "$RACE_JOB_FAILURE_HOME" "$ZF_REPO")/11808.json"
 export FAKE_BATCH_POLL_STATUS=1
 set +e
 RACE_JOB_FAILURE_OUTPUT="$(bash "$BATCH_SRC" 11808 2>&1)"
@@ -1148,7 +1148,7 @@ assert_eq "...keeps merged outcome after failed job recovery" "merged" \
 
 RACE_FAILURE_HOME="$(mktemp -d)"
 TMP_DIRS+=("$RACE_FAILURE_HOME")
-mkdir -p "$RACE_FAILURE_HOME/state"
+mkdir -p "$(test_state_dir_for "$RACE_FAILURE_HOME" "$ZF_REPO")"
 seed_ticket "$RACE_FAILURE_HOME" 11806
 export AGENT_HOME="$RACE_FAILURE_HOME"
 export FAKE_GH_LOG="$RACE_FAILURE_HOME/gh.log"; : > "$FAKE_GH_LOG"
@@ -1159,8 +1159,8 @@ bash "$BATCH_SRC" 11806 >/dev/null 2>&1
 RACE_FAILURE_DISPATCH_STATUS=$?
 set -e
 jq '.attempts = 3 | .state = "awaiting-release" | .run = {outcome:"merged", evidence:{pr_number:"1803"}}' \
-  "$RACE_FAILURE_HOME/state/11806.json" > "$RACE_FAILURE_HOME/state/11806.json.tmp" \
-  && mv "$RACE_FAILURE_HOME/state/11806.json.tmp" "$RACE_FAILURE_HOME/state/11806.json"
+  "$(test_state_dir_for "$RACE_FAILURE_HOME" "$ZF_REPO")/11806.json" > "$(test_state_dir_for "$RACE_FAILURE_HOME" "$ZF_REPO")/11806.json.tmp" \
+  && mv "$(test_state_dir_for "$RACE_FAILURE_HOME" "$ZF_REPO")/11806.json.tmp" "$(test_state_dir_for "$RACE_FAILURE_HOME" "$ZF_REPO")/11806.json"
 set +e
 RACE_FAILURE_OUTPUT="$(bash "$BATCH_SRC" 11806 2>&1)"
 RACE_FAILURE_STATUS=$?
@@ -1174,7 +1174,7 @@ assert_eq "...does not replace awaiting-release" "awaiting-release" "$(state_fie
 
 WEDGE_HOME="$(mktemp -d)"
 TMP_DIRS+=("$WEDGE_HOME")
-mkdir -p "$WEDGE_HOME/state" "$WEDGE_HOME/locks"
+mkdir -p "$(test_state_dir_for "$WEDGE_HOME" "$ZF_REPO")" "$WEDGE_HOME/locks"
 : > "$WEDGE_HOME/codex-probe-passed"
 seed_ticket "$WEDGE_HOME" 14001
 export AGENT_HOME="$WEDGE_HOME"
@@ -1234,7 +1234,7 @@ assert_eq "scheduler manifest artifact is retained" true "$(test -s "$(jq -r .jo
 # A stalled answer is a prompt wedge too: cool down this exact batch, then retry.
 ANSWER_TIMEOUT_HOME="$(mktemp -d)"
 TMP_DIRS+=("$ANSWER_TIMEOUT_HOME")
-mkdir -p "$ANSWER_TIMEOUT_HOME/state" "$ANSWER_TIMEOUT_HOME/locks"
+mkdir -p "$(test_state_dir_for "$ANSWER_TIMEOUT_HOME" "$ZF_REPO")" "$ANSWER_TIMEOUT_HOME/locks"
 : > "$ANSWER_TIMEOUT_HOME/codex-probe-passed"
 seed_ticket "$ANSWER_TIMEOUT_HOME" 14002
 export AGENT_HOME="$ANSWER_TIMEOUT_HOME"
@@ -1268,7 +1268,7 @@ assert_eq "same stalled batch is not redispatched during cooldown" "1" "$(grep -
 # not blame its first ticket or mutate the next batch's membership.
 SPLIT_HOME="$(mktemp -d)"
 TMP_DIRS+=("$SPLIT_HOME")
-mkdir -p "$SPLIT_HOME/state" "$SPLIT_HOME/locks"
+mkdir -p "$(test_state_dir_for "$SPLIT_HOME" "$ZF_REPO")" "$SPLIT_HOME/locks"
 : > "$SPLIT_HOME/codex-probe-passed"
 seed_ticket "$SPLIT_HOME" 14011
 seed_ticket "$SPLIT_HOME" 14012
@@ -1319,7 +1319,7 @@ batch_result_for() {
 # half records its actual request size as the safe bound for later groups.
 SIZE_HOME="$(mktemp -d)"
 TMP_DIRS+=("$SIZE_HOME")
-mkdir -p "$SIZE_HOME/state" "$SIZE_HOME/locks"
+mkdir -p "$(test_state_dir_for "$SIZE_HOME" "$ZF_REPO")" "$SIZE_HOME/locks"
 : > "$SIZE_HOME/codex-probe-passed"
 for n in 14111 14112 14113 14114; do seed_ticket "$SIZE_HOME" "$n"; done
 export AGENT_HOME="$SIZE_HOME"
@@ -1357,14 +1357,14 @@ SIZE_SECOND_PROMPT="$(cat "$SIZE_HOME/prompt.txt")"
 assert_contains "pending reduced batch keeps third member" "$SIZE_SECOND_PROMPT" "# ticket #14113"
 assert_contains "pending reduced batch keeps fourth member" "$SIZE_SECOND_PROMPT" "# ticket #14114"
 assert_eq "both reduced groups receive rulings" "true" \
-  "$(jq -se 'all(.[]; has("advisor_ruled_at"))' "$SIZE_HOME/state/14111.json" "$SIZE_HOME/state/14112.json" "$SIZE_HOME/state/14113.json" "$SIZE_HOME/state/14114.json" >/dev/null && echo true || echo false)"
+  "$(jq -se 'all(.[]; has("advisor_ruled_at"))' "$(test_state_dir_for "$SIZE_HOME" "$ZF_REPO")/14111.json" "$(test_state_dir_for "$SIZE_HOME" "$ZF_REPO")/14112.json" "$(test_state_dir_for "$SIZE_HOME" "$ZF_REPO")/14113.json" "$(test_state_dir_for "$SIZE_HOME" "$ZF_REPO")/14114.json" >/dev/null && echo true || echo false)"
 assert_eq "size split clears after cohort is answered" "false" \
   "$(jq 'has("size_split")' "$SIZE_HOME/advisor-batch.json")"
 
 # A timeout cools the prompt and keeps the cohort whole: it is no evidence of size.
 TIMEOUT_COHORT_HOME="$(mktemp -d)"
 TMP_DIRS+=("$TIMEOUT_COHORT_HOME")
-mkdir -p "$TIMEOUT_COHORT_HOME/state" "$TIMEOUT_COHORT_HOME/locks"
+mkdir -p "$(test_state_dir_for "$TIMEOUT_COHORT_HOME" "$ZF_REPO")" "$TIMEOUT_COHORT_HOME/locks"
 : > "$TIMEOUT_COHORT_HOME/codex-probe-passed"
 for n in 14121 14122; do seed_ticket "$TIMEOUT_COHORT_HOME" "$n"; done
 export AGENT_HOME="$TIMEOUT_COHORT_HOME"
@@ -1387,7 +1387,7 @@ unset FAKE_BATCH_POLL_STATUS
 # Two sends alike with nothing applied stop the stage; the canary is one ticket and a yield reopens it.
 YIELD_HOME="$(mktemp -d)"
 TMP_DIRS+=("$YIELD_HOME")
-mkdir -p "$YIELD_HOME/state" "$YIELD_HOME/locks"
+mkdir -p "$(test_state_dir_for "$YIELD_HOME" "$ZF_REPO")" "$YIELD_HOME/locks"
 : > "$YIELD_HOME/codex-probe-passed"
 for n in 14131 14132 14133; do seed_ticket "$YIELD_HOME" "$n"; done
 export AGENT_HOME="$YIELD_HOME"
@@ -1419,7 +1419,7 @@ assert_eq "an applied ruling clears the count" "false" "$(jq 'has("yield_breaker
 # its exact input and episode; siblings continue and receive rulings.
 POISON_HOME="$(mktemp -d)"
 TMP_DIRS+=("$POISON_HOME")
-mkdir -p "$POISON_HOME/state" "$POISON_HOME/locks"
+mkdir -p "$(test_state_dir_for "$POISON_HOME" "$ZF_REPO")" "$POISON_HOME/locks"
 : > "$POISON_HOME/codex-probe-passed"
 seed_ticket "$POISON_HOME" 14211
 seed_ticket "$POISON_HOME" 14212
@@ -1445,7 +1445,7 @@ POISON_REMAINDER_PROMPT="$(cat "$POISON_HOME/prompt.txt")"
 assert_not_contains "next batch excludes known size poison" "$POISON_REMAINDER_PROMPT" "# ticket #14211"
 assert_contains "next batch retains sibling" "$POISON_REMAINDER_PROMPT" "# ticket #14212"
 assert_eq "sibling receives advisor ruling" "true" \
-  "$(jq -e 'has("advisor_ruled_at")' "$POISON_HOME/state/14212.json" >/dev/null && echo true || echo false)"
+  "$(jq -e 'has("advisor_ruled_at")' "$(test_state_dir_for "$POISON_HOME" "$ZF_REPO")/14212.json" >/dev/null && echo true || echo false)"
 POISON_STILL_OUTPUT="$(bash "$BATCH_SRC" 14211 2>&1)"
 assert_contains "unchanged dead-letter stays excluded after split completes" "$POISON_STILL_OUTPUT" "size dead-letter remains active"
 assert_eq "unchanged dead-letter is not dispatched again" "3" "$(grep -c '^dispatch:' "$POISON_HOME/web-advisor-provider.log")"
@@ -1469,7 +1469,7 @@ run_json_normalization_regression
 CONVERGENCE_HOME="$(mktemp -d)"
 TMP_DIRS+=("$CONVERGENCE_HOME")
 CONVERGENCE_SECOND_STATUS=0
-mkdir -p "$CONVERGENCE_HOME/state"
+mkdir -p "$(test_state_dir_for "$CONVERGENCE_HOME" "$ZF_REPO")"
 seed_ticket "$CONVERGENCE_HOME" 2051
 export AGENT_HOME="$CONVERGENCE_HOME"
 export FAKE_GH_LOG="$CONVERGENCE_HOME/gh.log"; : > "$FAKE_GH_LOG"
@@ -1496,9 +1496,9 @@ assert_contains "convergence marker preserves implement route until an attempt r
   "$CONVERGENCE_PENDING_OUTPUT" "still awaits its one implement pass"
 assert_eq "convergence marker remains armed before implement attempt" "true" \
   "$(state_field "$CONVERGENCE_HOME" 2051 '.advisor_convergence_pass == true')"
-jq '.attempts += 1' "$CONVERGENCE_HOME/state/2051.json" \
-  > "$CONVERGENCE_HOME/state/2051.json.tmp" \
-  && mv "$CONVERGENCE_HOME/state/2051.json.tmp" "$CONVERGENCE_HOME/state/2051.json"
+jq '.attempts += 1' "$(test_state_dir_for "$CONVERGENCE_HOME" "$ZF_REPO")/2051.json" \
+  > "$(test_state_dir_for "$CONVERGENCE_HOME" "$ZF_REPO")/2051.json.tmp" \
+  && mv "$(test_state_dir_for "$CONVERGENCE_HOME" "$ZF_REPO")/2051.json.tmp" "$(test_state_dir_for "$CONVERGENCE_HOME" "$ZF_REPO")/2051.json"
 bash -c 'source "$1/lib.sh"; route_to_advisor 2051 ready-for-agent' _ "$FAKE_SCRIPT_DIR"
 assert_eq "failed convergence pass reaches terminal needs-recut" "needs-recut" \
   "$(state_field "$CONVERGENCE_HOME" 2051 '.state')"
@@ -1512,12 +1512,12 @@ unset ZF_ROADMAP_TREE_CACHE_FILE
 # matching legacy decision still gets one implement pass on its first rerun.
 CONVERGENCE_LEGACY_HOME="$(mktemp -d)"
 TMP_DIRS+=("$CONVERGENCE_LEGACY_HOME")
-mkdir -p "$CONVERGENCE_LEGACY_HOME/state"
+mkdir -p "$(test_state_dir_for "$CONVERGENCE_LEGACY_HOME" "$ZF_REPO")"
 seed_ticket "$CONVERGENCE_LEGACY_HOME" 2053 P2 L3
 jq --arg decision "Fix the stale retry route in the shared admission seam." \
   '.guarded = true | .advisor_decision = $decision | .advisor_ruled_at = "2026-10-01T00:00:00Z"' \
-  "$CONVERGENCE_LEGACY_HOME/state/2053.json" > "$CONVERGENCE_LEGACY_HOME/state/2053.json.tmp" \
-  && mv "$CONVERGENCE_LEGACY_HOME/state/2053.json.tmp" "$CONVERGENCE_LEGACY_HOME/state/2053.json"
+  "$(test_state_dir_for "$CONVERGENCE_LEGACY_HOME" "$ZF_REPO")/2053.json" > "$(test_state_dir_for "$CONVERGENCE_LEGACY_HOME" "$ZF_REPO")/2053.json.tmp" \
+  && mv "$(test_state_dir_for "$CONVERGENCE_LEGACY_HOME" "$ZF_REPO")/2053.json.tmp" "$(test_state_dir_for "$CONVERGENCE_LEGACY_HOME" "$ZF_REPO")/2053.json"
 export AGENT_HOME="$CONVERGENCE_LEGACY_HOME"
 export FAKE_GH_LOG="$CONVERGENCE_LEGACY_HOME/gh.log"; : > "$FAKE_GH_LOG"
 export FAKE_WEB_ADVISOR_PROVIDER_LOG="$CONVERGENCE_LEGACY_HOME/web-advisor-provider.log"; : > "$FAKE_WEB_ADVISOR_PROVIDER_LOG"
@@ -1560,7 +1560,7 @@ unset PLAN_BOUNDARY_PLAN PLAN_BOUNDARY_OTHER PLAN_BOUNDARY_RULING
 # A tracker ruling becomes terminal state and leaves child work in place.
 TRACKER_VERDICT_HOME="$(mktemp -d)"
 TMP_DIRS+=("$TRACKER_VERDICT_HOME")
-mkdir -p "$TRACKER_VERDICT_HOME/state"
+mkdir -p "$(test_state_dir_for "$TRACKER_VERDICT_HOME" "$ZF_REPO")"
 seed_ticket "$TRACKER_VERDICT_HOME" 2054
 export AGENT_HOME="$TRACKER_VERDICT_HOME"
 export FAKE_GH_LOG="$TRACKER_VERDICT_HOME/gh.log"; : > "$FAKE_GH_LOG"
@@ -1581,11 +1581,11 @@ assert_not_contains "tracker ruling does not dispatch implementation label" \
 # needs-advisor label still selects them.
 TRACKER_HOME="$(mktemp -d)"
 TMP_DIRS+=("$TRACKER_HOME")
-mkdir -p "$TRACKER_HOME/state"
+mkdir -p "$(test_state_dir_for "$TRACKER_HOME" "$ZF_REPO")"
 seed_ticket "$TRACKER_HOME" 2052
 jq '.state = "tracker" | .tracker_parent = true' \
-  "$TRACKER_HOME/state/2052.json" > "$TRACKER_HOME/state/2052.json.tmp" \
-  && mv "$TRACKER_HOME/state/2052.json.tmp" "$TRACKER_HOME/state/2052.json"
+  "$(test_state_dir_for "$TRACKER_HOME" "$ZF_REPO")/2052.json" > "$(test_state_dir_for "$TRACKER_HOME" "$ZF_REPO")/2052.json.tmp" \
+  && mv "$(test_state_dir_for "$TRACKER_HOME" "$ZF_REPO")/2052.json.tmp" "$(test_state_dir_for "$TRACKER_HOME" "$ZF_REPO")/2052.json"
 export AGENT_HOME="$TRACKER_HOME"
 export FAKE_GH_LOG="$TRACKER_HOME/gh.log"; : > "$FAKE_GH_LOG"
 export FAKE_WEB_ADVISOR_PROVIDER_LOG="$TRACKER_HOME/web-advisor-provider.log"; : > "$FAKE_WEB_ADVISOR_PROVIDER_LOG"
@@ -1598,11 +1598,11 @@ assert_eq "tracker parent receives no advisor apply writes" "" "$(cat "$TRACKER_
 # batch replay below models the later ready-for-agent label with stale step.
 PARTIAL_HOME="$(mktemp -d)"
 TMP_DIRS+=("$PARTIAL_HOME")
-mkdir -p "$PARTIAL_HOME/state"
+mkdir -p "$(test_state_dir_for "$PARTIAL_HOME" "$ZF_REPO")"
 seed_ticket "$PARTIAL_HOME" 20731 P1 L2
 jq '.model_policy={unit:"triage",step:"advisor",resume_stage:"triage"}' \
-  "$PARTIAL_HOME/state/20731.json" > "$PARTIAL_HOME/state/20731.json.tmp"
-mv "$PARTIAL_HOME/state/20731.json.tmp" "$PARTIAL_HOME/state/20731.json"
+  "$(test_state_dir_for "$PARTIAL_HOME" "$ZF_REPO")/20731.json" > "$(test_state_dir_for "$PARTIAL_HOME" "$ZF_REPO")/20731.json.tmp"
+mv "$(test_state_dir_for "$PARTIAL_HOME" "$ZF_REPO")/20731.json.tmp" "$(test_state_dir_for "$PARTIAL_HOME" "$ZF_REPO")/20731.json"
 export AGENT_HOME="$PARTIAL_HOME"
 export FAKE_GH_LOG="$PARTIAL_HOME/gh.log"
 export FAKE_REAL_ISSUES=20731
@@ -1638,7 +1638,7 @@ unset FAKE_GH_APPLY_FAIL_ISSUE FAKE_GH_APPLY_FAIL_SUBCOMMAND FAKE_GH_APPLY_FAIL_
 # advisor's normal needs-advisor -> ready-for-agent route is applied.
 NATIVE_PARENT_HOME="$(mktemp -d)"
 TMP_DIRS+=("$NATIVE_PARENT_HOME")
-mkdir -p "$NATIVE_PARENT_HOME/state"
+mkdir -p "$(test_state_dir_for "$NATIVE_PARENT_HOME" "$ZF_REPO")"
 seed_ticket "$NATIVE_PARENT_HOME" 20461
 export AGENT_HOME="$NATIVE_PARENT_HOME"
 export FAKE_GH_LOG="$NATIVE_PARENT_HOME/gh.log"; : > "$FAKE_GH_LOG"
@@ -1664,7 +1664,7 @@ unset FAKE_NATIVE_SUB_ISSUES_JSON
 # single-ticket resume path.
 ROADMAP_PARENT_HOME="$(mktemp -d)"
 TMP_DIRS+=("$ROADMAP_PARENT_HOME")
-mkdir -p "$ROADMAP_PARENT_HOME/state"
+mkdir -p "$(test_state_dir_for "$ROADMAP_PARENT_HOME" "$ZF_REPO")"
 seed_ticket "$ROADMAP_PARENT_HOME" 20471
 ROADMAP_PARENT_TREE="$ROADMAP_PARENT_HOME/roadmap.json"
 cat > "$ROADMAP_PARENT_TREE" <<'JSON'
@@ -1693,11 +1693,11 @@ assert_eq "roadmap parent blocker remains open" "open" \
 
 ROADMAP_PENDING_HOME="$(mktemp -d)"
 TMP_DIRS+=("$ROADMAP_PENDING_HOME")
-mkdir -p "$ROADMAP_PENDING_HOME/state"
+mkdir -p "$(test_state_dir_for "$ROADMAP_PENDING_HOME" "$ZF_REPO")"
 seed_ticket "$ROADMAP_PENDING_HOME" 20473
 jq '.pending_advisor_verdict = {episode_seq: 1, computed_at:"2026-10-12T00:00:00Z", input:{title:"batch test issue #20473",body:null,comments:[]},result:{verdict:"misclassified"}}' \
-  "$ROADMAP_PENDING_HOME/state/20473.json" > "$ROADMAP_PENDING_HOME/state/20473.json.tmp"
-mv "$ROADMAP_PENDING_HOME/state/20473.json.tmp" "$ROADMAP_PENDING_HOME/state/20473.json"
+  "$(test_state_dir_for "$ROADMAP_PENDING_HOME" "$ZF_REPO")/20473.json" > "$(test_state_dir_for "$ROADMAP_PENDING_HOME" "$ZF_REPO")/20473.json.tmp"
+mv "$(test_state_dir_for "$ROADMAP_PENDING_HOME" "$ZF_REPO")/20473.json.tmp" "$(test_state_dir_for "$ROADMAP_PENDING_HOME" "$ZF_REPO")/20473.json"
 jq 'del(.roles.advisor.disabled) | .switches["roadmap-order"] = true' "$MODEL_POLICY_DEFAULT_FILE" \
   > "$ROADMAP_PENDING_HOME/model-policy.json"
 sed 's/20471/20473/g' "$ROADMAP_PARENT_TREE" > "$ROADMAP_PENDING_HOME/roadmap.json"

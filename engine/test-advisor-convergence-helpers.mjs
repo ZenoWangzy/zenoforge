@@ -41,8 +41,8 @@ function fixture() {
   ].join('\n'));
   chmodSync(join(fakeBin, 'jq'), 0o755);
   const env = { ...process.env, LC_ALL: 'C', HOME: root, AGENT_HOME: join(root, 'agent'), AGENT_DRY_RUN: '0', ZF_REPO: 'fixture/repo', ZF_REPO_DIR: root, ZF_GCLOUD_BIN: '/nonexistent/gcloud', PATH: `${fakeBin}:${process.env.PATH}`, ADVISOR_CONVERGENCE_JQ_HOME: testJqHome, ADVISOR_CONVERGENCE_JQ_BIN: testJqBin, ADVISOR_CONVERGENCE_LIB: lib, ADVISOR_CONVERGENCE_ADVISOR_CORE: advisorCore, ADVISOR_CONVERGENCE_ADVISOR_CONFIG: join(here, 'advisor-config.sh') };
-  mkdirSync(join(root, 'agent/state'), { recursive: true });
-  writeFileSync(join(root, 'agent/state/90042.json'), '{"attempts":2,"advisor_ruled_at":"prior"}');
+  mkdirSync(join(root, 'agent/state/fixture__repo'), { recursive: true });
+  writeFileSync(join(root, 'agent/state/fixture__repo/90042.json'), '{"attempts":2,"advisor_ruled_at":"prior"}');
   const policy = JSON.parse(readFileSync(join(here, 'model-policy.default.json'), 'utf8'));
   policy.roles.advisor.disabled = false; // This fixture exercises the advisor path even with the generic engine policy.
   policy.switches['roadmap-order'] = false; // This fixture tests advisor transitions, not tree placement.

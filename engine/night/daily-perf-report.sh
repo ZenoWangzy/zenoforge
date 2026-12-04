@@ -84,12 +84,13 @@ daily_perf_report_rolling_baseline() {
 
 daily_perf_report_top_issues() {
   local agent_home="$1" day="$2" start_epoch="$3" end_epoch="$4" spend_file="$agent_home/spend/$day.log"
-  local issue tokens state_file outcome state
+  local issue tokens state_file outcome state state_dir
+  state_dir="$(zf_repo_state_dir "$agent_home/state" "${REPO:-${ZF_REPO:-}}")" || return 1
   [ -r "$spend_file" ] || return 0
   while IFS=$'\t' read -r issue tokens; do
     [[ "$issue" =~ ^[0-9]+$ && "$tokens" =~ ^[0-9]+$ ]] || continue
     (( tokens > 0 )) || continue
-    state_file="$agent_home/state/$issue.json"
+    state_file="$state_dir/$issue.json"
     outcome="进度待核实"
     if [ -r "$state_file" ]; then
       state="$(jq -r 'if .released == true then "已上线"
@@ -217,8 +218,9 @@ daily_perf_report_guard_section() {
 }
 
 daily_perf_report_verification_line() {
-  local agent_home="$1" repo_root="$2" report planned available unavailable unmapped feature_count
-  if ! report="$(node "$SCRIPT_DIR/../verification-map-audit.mjs" --root "$repo_root" --state-dir "$agent_home/state" 2>/dev/null)"; then
+  local agent_home="$1" repo_root="$2" report planned available unavailable unmapped feature_count state_dir
+  state_dir="$(zf_repo_state_dir "$agent_home/state" "${REPO:-${ZF_REPO:-}}")" || return 1
+  if ! report="$(node "$SCRIPT_DIR/../verification-map-audit.mjs" --root "$repo_root" --state-dir "$state_dir" 2>/dev/null)"; then
     printf '功能验证映射：待统计。\n'
     return 0
   fi

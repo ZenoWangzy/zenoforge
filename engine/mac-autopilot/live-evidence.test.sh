@@ -112,7 +112,8 @@ jq -e '.matched == 2 and .watching == 0 and .missing_count == 4 and (.missing | 
 export ZF_LIVE_EVIDENCE_ENGINE_LOGS="$retro/no-engine-log"
 
 pin_repo="$retro/pin-repo"
-mkdir -p "$pin_repo" "$retro/agent/state" "$retro/runtime"
+retro_state_dir="$(test_state_dir_for "$retro/agent" fixture/engine)"
+mkdir -p "$pin_repo" "$retro_state_dir" "$retro/runtime"
 git -C "$pin_repo" init -q
 git -C "$pin_repo" config user.name fixture
 git -C "$pin_repo" config user.email fixture@example.invalid
@@ -133,7 +134,7 @@ cat > "$retro/issues.json" <<'JSON'
 [{"number":302,"state":"OPEN"}]
 JSON
 jq -n --arg sha "$merge_sha" '{release_close_refusals:{($sha):"acceptance-evidence-rejected"}}' \
-  > "$retro/agent/state/302.json"
+  > "$retro_state_dir/302.json"
 export ZF_LIVE_EVIDENCE_PR_FIXTURE="$retro/issue-prs.json"
 export ZF_LIVE_EVIDENCE_PIN_FIXTURE="$retro/issue-pins.json"
 export ZF_LIVE_EVIDENCE_JOURNAL_FIXTURE="$retro/no-journal"

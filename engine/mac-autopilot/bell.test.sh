@@ -505,14 +505,15 @@ printf '%s\n' '{"units":[]}' > "$ci_autopi/units.json"
 
 # A configured run-release state ledger provides real candidate identity.
 export AGENT_HOME="$tmp/release-agent"
-mkdir -p "$AGENT_HOME/state"
+BELL_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+mkdir -p "$BELL_STATE_DIR"
 jq -n --arg sha "$old_sha" --arg head "$batch_sha" \
-  '{release_candidate:{status:"selected",sha:$sha,head_sha:$head}}' > "$AGENT_HOME/state/42.json"
+  '{release_candidate:{status:"selected",sha:$sha,head_sha:$head}}' > "$BELL_STATE_DIR/42.json"
 printf '%s\n' '{"steps":[{"step":"display-only release note","status":"pending"}]}' > "$ci_autopi/release.json"
 bash "$bell"
 [[ "$(cat "$BELL_TEST_CANCELED")" == '103' ]]
 rm "$BELL_TEST_CANCELED"
-printf '{bad\n' > "$AGENT_HOME/state/42.json"
+printf '{bad\n' > "$BELL_STATE_DIR/42.json"
 bash "$bell"
 assert_no_cancellations
 unset AGENT_HOME
@@ -539,8 +540,8 @@ done
 
 # Train and run-release ledgers combine their protections, while a started job
 # remains protected even when its SHA is not retained by either release owner.
-export AGENT_HOME="$tmp/release-agent"
-jq -n --arg sha "$batch_sha" '{release_candidate:{status:"selected",sha:$sha}}' > "$AGENT_HOME/state/42.json"
+  export AGENT_HOME="$tmp/release-agent"
+jq -n --arg sha "$batch_sha" '{release_candidate:{status:"selected",sha:$sha}}' > "$BELL_STATE_DIR/42.json"
 jq -n --arg sha "$base_sha" '{status:"deploying",candidate:$sha,build_run:101}' > "$ci_autopi/release-train.json"
 export BELL_TEST_JOBS_RUN=101 BELL_TEST_JOBS_JSON='[{"status":"completed"},{"status":"queued"}]'
 bash "$bell"

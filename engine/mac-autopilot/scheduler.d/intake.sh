@@ -359,7 +359,7 @@ register_new_issues_pass() {
     intake_candidate_json=''; intake_candidate_scope=''; intake_conflict=''
     issue_json=""
     [[ "$issue64" == - || -z "$issue64" ]] || issue_json="$(printf '%s' "$issue64" | base64 -d 2>/dev/null)" || true; [[ -n "$issue_updated_at" || -z "$issue_json" ]] || issue_updated_at="$(jqf -r '.updated_at // .updatedAt // empty' <<<"$issue_json" 2>/dev/null || true)"
-    state_file="${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json"
+    state_file="$STATE_DIR/$n.json"
     # Existing ordinary issues are already registered. Preserve the handoff path
     # whenever any state file exists, including unreadable or malformed files.
     if (( ! existing_only )) && [[ "${intake_known_issues[$n]:-}" == 1 && ! -e "$state_file" && ! -L "$state_file" ]]; then

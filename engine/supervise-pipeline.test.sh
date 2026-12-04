@@ -906,9 +906,9 @@ run_once() {
   agent_home="$(mktemp -d)"
   TMP_DIRS+=("$agent_home")
   export AGENT_HOME="$agent_home"
-  mkdir -p "$agent_home/state" "$agent_home/spend"
+  mkdir -p "$(test_state_dir_for "$agent_home" "$ZF_REPO")" "$agent_home/spend"
   if [ -n "${STATE_FIXTURE_N:-}" ]; then
-    echo "${STATE_FIXTURE_JSON:-{\}}" > "$agent_home/state/$STATE_FIXTURE_N.json"
+    echo "${STATE_FIXTURE_JSON:-{\}}" > "$(test_state_dir_for "$agent_home" "$ZF_REPO")/$STATE_FIXTURE_N.json"
   fi
   if [ -n "${SPEND_FIXTURE:-}" ]; then
     spend_file="$agent_home/spend/$(date -u +%Y-%m-%d).log"
@@ -969,7 +969,7 @@ export STATE_FIXTURE_JSON='{"attempts":1,"advisor_ruled_at":"2026-09-15T16:17:47
 run_once
 assert_contains "act: heals by posting a comment with the heal marker" \
   "$RUN_OUTPUT" "vecta-supervisor-heal-advisor-ruled-at"
-STATE_AFTER="$(cat "$AGENT_HOME/state/1245.json")"
+STATE_AFTER="$(cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/1245.json")"
 assert_not_contains "act: state_merge actually cleared advisor_ruled_at on disk" \
   "$STATE_AFTER" "advisor_ruled_at"
 assert_eq "act: THE FIX -- also clears a leftover pending_advisor_verdict (route_to_advisor()'s own filter does; this healer must match it byte for byte)" \
@@ -986,7 +986,7 @@ export STATE_FIXTURE_JSON='{"attempts":1,"advisor_ruled_at":"2026-09-15T16:17:47
 run_once
 assert_not_contains "act: never heals an issue with a live zf-*-N unit right now" \
   "$RUN_OUTPUT" "FAKE_GH_ISSUE_COMMENT #1245"
-STATE_AFTER="$(cat "$AGENT_HOME/state/1245.json")"
+STATE_AFTER="$(cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/1245.json")"
 assert_contains "act: state is untouched while a live unit owns the ticket" \
   "$STATE_AFTER" "advisor_ruled_at"
 unset FAKE_LIVE_UNIT_1245 STATE_FIXTURE_N STATE_FIXTURE_JSON FAKE_ISSUES_needs_advisor
@@ -1136,7 +1136,7 @@ export STATE_FIXTURE_JSON='{"attempts":1,"advisor_ruled_at":"2026-09-15T16:17:47
 run_once
 assert_not_contains "act: never heals an on-hold issue, even with a genuine regression" \
   "$RUN_OUTPUT" "FAKE_GH_ISSUE_COMMENT #1245"
-STATE_AFTER="$(cat "$AGENT_HOME/state/1245.json")"
+STATE_AFTER="$(cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/1245.json")"
 assert_contains "act: state is untouched while the issue is on-hold" \
   "$STATE_AFTER" "advisor_ruled_at"
 unset FAKE_ONHOLD_ISSUES STATE_FIXTURE_N STATE_FIXTURE_JSON
@@ -1155,7 +1155,7 @@ export STATE_FIXTURE_JSON='{"attempts":1,"advisor_ruled_at":"2026-09-15T16:17:47
 run_once
 assert_not_contains "act: never heals an issue when systemctl itself could not be queried" \
   "$RUN_OUTPUT" "FAKE_GH_ISSUE_COMMENT #1245"
-STATE_AFTER="$(cat "$AGENT_HOME/state/1245.json")"
+STATE_AFTER="$(cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/1245.json")"
 assert_contains "act: state is untouched when the live-unit query itself failed" \
   "$STATE_AFTER" "advisor_ruled_at"
 unset FAKE_SYSTEMCTL_FAIL_1245 STATE_FIXTURE_N STATE_FIXTURE_JSON
@@ -1303,7 +1303,7 @@ READER_ROWS="$({
   set +e
   bash -c '
     export AGENT_HOME="$2"
-    mkdir -p "$AGENT_HOME/spend" "$AGENT_HOME/state"
+    mkdir -p "$AGENT_HOME/spend" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
     source "$1/supervise-pipeline.sh"
     printf "%s\n" "$3" > "$(spend_file_for_day "$(date +%s)")"
     echo legacy:

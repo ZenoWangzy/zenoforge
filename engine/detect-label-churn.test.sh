@@ -277,8 +277,8 @@ run_once() {
   # Churn detection has no roadmap tree; roadmap admission has its own suite.
   jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$agent_home/model-policy.json"
   if [ -n "${FAKE_WRITER_RECEIPTS:-}" ]; then
-    mkdir -p "$agent_home/state"
-    printf '%s\n' "$FAKE_WRITER_RECEIPTS" > "$agent_home/state/ticket-transitions.jsonl"
+    mkdir -p "$(test_state_dir_for "$agent_home" "$ZF_REPO")"
+    printf '%s\n' "$FAKE_WRITER_RECEIPTS" > "$(test_state_dir_for "$agent_home" "$ZF_REPO")/ticket-transitions.jsonl"
   fi
   set +e
   RUN_OUTPUT="$(bash "$DETECTOR_SRC" 2>&1)"
@@ -408,7 +408,7 @@ assert_eq "churn escalation writes one supervisor line per episode" '1' \
 assert_contains "supervisor line names writers from observed transition receipts" \
   "$(cat "$LAST_AGENT_HOME/supervisor-inbox")" 'writers=run-advisor.sh,run-implement.sh'
 assert_eq "active churn returns to the scheduler" ready-for-agent \
-  "$(jq -r '.state' "$LAST_AGENT_HOME/state/105.json")"
+  "$(jq -r '.state' "$(test_state_dir_for "$LAST_AGENT_HOME" "$ZF_REPO")/105.json")"
 assert_eq "active churn records one scheduler handoff comment" '1' \
   "$(grep -F -c 'zf-hold-scheduler-handoff issue=105' "$FAKE_GH_WRITE_LOG" || true)"
 WRITE_COUNT_BEFORE="$(wc -l < "$FAKE_GH_WRITE_LOG" | tr -d '[:space:]')"

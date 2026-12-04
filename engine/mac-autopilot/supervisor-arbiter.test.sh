@@ -262,8 +262,8 @@ harvest_with_reply() { # unit report-body → 用一个已死 worker 回收
 
 units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"pr-611",issue:611,pr:611,lane:"pr",branch:"agent/issue-611",stage:"supervisor-review",
   history:[{stage:"review-request-changes",result:"F1",at:"2026-10-27T00:00:00Z"},{stage:"supervisor-escalated",result:"no VERDICT",at:"2026-10-27T00:01:00Z"}]}]}')"
-mkdir -p "$AGENT_HOME/state"
-jq -n '{state:"needs-advisor",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/611.json"
+mkdir -p "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+jq -n '{state:"needs-advisor",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/611.json"
 export OPEN_ISSUE_BLOCKER_GRAPH_JSON='[]'
 harvest_with_reply pr-611 'ACTION: requeue
 REASON: 评审报告缺结论行，可重跑
@@ -286,14 +286,14 @@ jq -e --arg id pr-611 'any(.units[] | select(.id==$id) | .history[]; .stage == "
 # hold-requeue transition before returning the unit to its pending work stage.
 units "$(jq -cn '{units:[{id:"pr-615",issue:615,pr:615,lane:"pr",branch:"agent/issue-615",stage:"supervisor-review",
   history:[{stage:"review-request-changes",result:"F1",at:"2026-10-27T00:00:00Z"},{stage:"supervisor-escalated",result:"stop-loss",at:"2026-10-27T00:01:00Z"}]}]}')"
-jq -n '{state:"on-hold",hold:{kind:"stop-loss",holder:"scheduler-stop-loss"},recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/615.json"
+jq -n '{state:"on-hold",hold:{kind:"stop-loss",holder:"scheduler-stop-loss"},recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/615.json"
 harvest_with_reply pr-615 'ACTION: requeue
 REASON: stop-loss hold reviewed, resume the approved repair
 EVIDENCE: supervisor-escalated stop-loss
 REJECTED: park（仍有可重试的修复）
 GUIDANCE: 恢复修复并提交'
 [[ "$(field pr-615 .stage)" == repair-pending ]] || fail "stop-loss requeue must return the unit to repair-pending"
-jq -e '.state == "ready-for-agent" and .hold == null' "$AGENT_HOME/state/615.json" >/dev/null \
+jq -e '.state == "ready-for-agent" and .hold == null' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/615.json" >/dev/null \
   || fail "stop-loss requeue must release the stop-loss hold and reset the issue stage"
 grep -Fq 'gh issue edit 615 ' "$GH_CALLS" \
   && grep -Fq -- '--remove-label needs-advisor' "$GH_CALLS" \
@@ -324,7 +324,7 @@ blocked_unit="$(jq -cn --argjson sha "$SHA1" '{id:"pr-617",pr:617,stage:"blocked
 [[ "$(supervisor_return_stage "$(jq -c '.history=[{stage:"review-request-changes"}]' <<<"$blocked_unit")")" == repair-pending ]] || fail "cap return after a real NOT_READY stays repair-pending"
 
 # row 440 (PR 6654, 2026-11-14): a review that never gave a VERDICT line is a review failure. The requeue goes back to review, never to a repair resumed in the implementer's session.
-mkdir -p "$AGENT_HOME/state"; jq -n '{state:"needs-advisor",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/654.json"
+mkdir -p "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"; jq -n '{state:"needs-advisor",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/654.json"
 units "$(jq -cn '{units:[{id:"pr-654",issue:654,pr:654,lane:"pr",branch:"agent/issue-654",stage:"supervisor-review",repair_hint:"stale repair hint",
   history:[{stage:"review-request-changes",result:"F1",at:"2026-11-14T08:00:00Z"},{stage:"verdict-missing",result:"review-654-r.md",at:"2026-11-14T08:50:00Z"},
            {stage:"supervisor-escalated",result:"review report review-654-r.md has no single VERDICT line (twice)",at:"2026-11-14T09:01:35Z"}]}]}')"
@@ -339,7 +339,7 @@ GUIDANCE: 对当前 head 重新执行完整评审'
 units "$(jq -cn '{units:[{id:"pr-655",issue:655,pr:655,lane:"pr",branch:"agent/issue-655",stage:"supervisor-review",
   review_findings:[{round:1,block:"ok",findings:[{id:"F1",status:"open",severity:"P1"}]}],
   history:[{stage:"review-request-changes",result:"F1",at:"2026-11-14T08:00:00Z"},{stage:"supervisor-escalated",result:"repair breaker: three repairs without a new head",at:"2026-11-14T09:01:00Z"}]}]}')"
-jq -n '{state:"needs-advisor",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/655.json"
+jq -n '{state:"needs-advisor",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/655.json"
 harvest_with_reply pr-655 'ACTION: requeue
 REASON: 真实评审发现待修
 GUIDANCE: 按 F1 修复后重推'
@@ -415,7 +415,7 @@ jq -e '.units[]|select(.id=="pr-616")|has("arbiter_left_mark")|not' "$UNITS" >/d
 
 # A tracker flag on a ticket that still has an open task-list child refuses the requeue, so the unit parks with that refusal recorded.
 units "$(jq -cn '{units:[{id:"pr-698",issue:698,pr:698,lane:"pr",branch:"agent/issue-698",stage:"supervisor-review",history:[{stage:"review-request-changes",result:"F1",at:"2026-10-27T00:00:00Z"},{stage:"supervisor-escalated",result:"stop-loss",at:"2026-10-27T00:01:00Z"}]}]}')"
-jq -n '{state:"on-hold",tracker_parent:true,hold:{kind:"stop-loss",holder:"scheduler-stop-loss"},recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/698.json"
+jq -n '{state:"on-hold",tracker_parent:true,hold:{kind:"stop-loss",holder:"scheduler-stop-loss"},recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/698.json"
 parent_reason="$(scheduler_issue_intake_parent_reason 698 '{"title":"fixture parent","body":"- [ ] #797","subIssuesSummary":{"total":0}}')" \
   || fail "the #698 fixture must be refused because open task-list child #797 is still open"
 [[ "$parent_reason" == 'task list references open child #797' ]] \
@@ -429,19 +429,19 @@ GUIDANCE: 恢复修复并提交' || :  # the scheduler runs without errexit
 [[ "$parent_reason" == 'task list references open child #797' \
    && "$(field pr-698 .note)" == *'issue_transition: refused tracker parent #698'* ]] \
   || fail "the durable park must preserve the refusal caused by open task-list child #797"
-jq -e '.tracker_parent == true and .state == "on-hold"' "$AGENT_HOME/state/698.json" >/dev/null || fail "a real parent must keep its flag"
+jq -e '.tracker_parent == true and .state == "on-hold"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/698.json" >/dev/null || fail "a real parent must keep its flag"
 
 # The #4879 and #5329 shape: on-hold, flag set, no child of any kind. The requeue clears the flag and goes through.
 units "$(jq -cn '{units:[{id:"pr-699",issue:699,pr:699,lane:"pr",branch:"agent/issue-699",stage:"supervisor-review",history:[{stage:"review-request-changes",result:"F1",at:"2026-10-27T00:00:00Z"},{stage:"supervisor-escalated",result:"stop-loss",at:"2026-10-27T00:00:00Z"}]}]}')"
-jq -n '{state:"on-hold",tracker_parent:true,hold:{kind:"stop-loss",holder:"scheduler-stop-loss"},recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/699.json"
+jq -n '{state:"on-hold",tracker_parent:true,hold:{kind:"stop-loss",holder:"scheduler-stop-loss"},recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/699.json"
 harvest_with_reply pr-699 'ACTION: requeue
 REASON: stop-loss hold reviewed, resume the approved repair
 EVIDENCE: supervisor-escalated stop-loss
 REJECTED: park（仍有可重试的修复）
 GUIDANCE: 恢复修复并提交' || :
 [[ "$(field pr-699 .stage)" != supervisor-review ]] || fail "a stale flag must not refuse the requeue"
-jq -e '.state == "ready-for-agent" and (has("tracker_parent") | not) and .hold == null' "$AGENT_HOME/state/699.json" >/dev/null \
-  || fail "the requeue must clear the stale flag: $(cat "$AGENT_HOME/state/699.json")"
+jq -e '.state == "ready-for-agent" and (has("tracker_parent") | not) and .hold == null' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/699.json" >/dev/null \
+  || fail "the requeue must clear the stale flag: $(cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/699.json")"
 
 units "$(jq -cn '{units:[{id:"pr-617",issue:617,pr:617,lane:"pr",stage:"supervisor-review",history:[{stage:"supervisor-escalated",result:"superseded",at:"2026-10-27T00:00:00Z"}]}]}')"
 harvest_with_reply pr-617 'no action line'
@@ -694,7 +694,7 @@ jq -e '.units[0] | (has("arbiter_no_answer") or has("arbiter_retry_after")) | no
 # A cap RULE refills the stop-loss budget once and releases the stop-loss hold: 2295 was sent straight back by a wall counted from before its ruling.
 old_write='{stage:"write-start",at:"2026-10-01T00:00:00Z",work_type:"repair"},{stage:"write-end",at:"2026-10-01T05:00:00Z"}'
 budget_of() { TICKET_WALL_BUDGET_SECONDS=14400 NOW_EPOCH="$(date +%s)" TICKET_ROUND_BUDGET=3 ticket_budget_reason "$(jq -c --arg id "$1" '.units[] | select(.id==$id)' "$UNITS")"; }
-stop_loss_hold() { jq -n '{state:"on-hold",hold:{kind:"stop-loss",holder:"scheduler-stop-loss"},recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/$1.json"; }
+stop_loss_hold() { jq -n '{state:"on-hold",hold:{kind:"stop-loss",holder:"scheduler-stop-loss"},recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json"; }
 refills() { field "$1" '[.history[] | select(.stage=="supervisor-cap-budget-refill")] | length'; }
 units "$(jq -cn "{units:[{id:\"pr-690\",issue:690,pr:690,lane:\"pr\",branch:\"agent/issue-690\",stage:\"supervisor-review\",supervisor_cap_return_stage:\"repair-pending\",history:[$old_write]}]}")"
 stop_loss_hold 690
@@ -702,7 +702,7 @@ stop_loss_hold 690
 printf 'REASON: r\nEVIDENCE: e\nVERDICT: RULE\n' > "$report"
 supervisor_apply_cap_verdict pr-690 "$report" RULE
 [[ "$(field pr-690 .stage)" == repair-pending && -z "$(budget_of pr-690)" && "$(refills pr-690)" == 1 ]] || fail "the first cap RULE must return the unit with a refilled budget: $(jq -c '.units[0]' "$UNITS")"
-jq -e '.state == "ready-for-agent" and .hold == null' "$AGENT_HOME/state/690.json" >/dev/null || fail "RULE must release the stop-loss hold: $(cat "$AGENT_HOME/state/690.json")"
+jq -e '.state == "ready-for-agent" and .hold == null' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/690.json" >/dev/null || fail "RULE must release the stop-loss hold: $(cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/690.json")"
 # A later cap RULE, retry or not, gets no second refill: RULE, fail, RULE cannot outrun the budget.
 set_unit pr-690 ".history += [$old_write] | .stage=\"supervisor-review\" | .supervisor_cap_retry=\"pending\""
 stop_loss_hold 690
@@ -726,14 +726,14 @@ supervisor_apply_cap_verdict pr-684 "$report" RULE
 [[ "$(field pr-684 .parked_reason)" == supervisor-cap-exhausted && "$(refills pr-684)" == 0 ]] || fail "a RULE that returned to rereview used its retry: $(jq -c '.units[0]' "$UNITS")"
 # Another holder's hold stays, and the unit stays at supervisor-review.
 unrun_unit pr-683 683
-jq -n '{state:"on-hold",hold:{kind:"manual",holder:"head-hold"},recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/683.json"
+jq -n '{state:"on-hold",hold:{kind:"manual",holder:"head-hold"},recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/683.json"
 printf 'REASON: r\nEVIDENCE: e\nVERDICT: RULE\n' > "$report"
 supervisor_apply_cap_verdict pr-683 "$report" RULE
 [[ "$(field pr-683 .stage)" == supervisor-review ]] || fail "a RULE must not send work past another holder's hold"
-jq -e '.hold.holder == "head-hold"' "$AGENT_HOME/state/683.json" >/dev/null || fail "another holder's hold must stay"
+jq -e '.hold.holder == "head-hold"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/683.json" >/dev/null || fail "another holder's hold must stay"
 # A held RULE is a recorded decision so the dispatch-only mark guard keeps it from spending another arbiter run.
 units "$(jq -cn '{units:[{id:"pr-682",issue:683,pr:682,lane:"pr",branch:"agent/issue-682",stage:"supervisor-review",supervisor_cap_return_stage:"repair-pending",history:[{stage:"supervisor-arbiter",result:"dispatched to profile terra"}]}]}')"
-printf '%s\n' '{"state":"on-hold","hold":{"kind":"manual","holder":"head-hold"}}' > "$AGENT_HOME/state/683.json"
+printf '%s\n' '{"state":"on-hold","hold":{"kind":"manual","holder":"head-hold"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/683.json"
 printf 'REASON: r\nEVIDENCE: e\nVERDICT: RULE\n' > "$sup/supervise-pr-682-held-rule.md"
 harvest_supervisor_arbiter "$(jq -cn '{pid:99999997,unit:"pr-682",type:"supervise",log:"none.log",report:"supervise-pr-682-held-rule.md",started:"2026-10-27T00:00:00Z",cap_triage:true}')"
 [[ "$(field pr-682 .stage)" == supervisor-review ]] || fail "a held RULE must leave the unit in supervisor-review"
@@ -747,11 +747,11 @@ SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 dispatch_supervisor_arbiters
 unrun_unit pr-688 688
 founder_report "Please decide this?"
 supervisor_apply_cap_verdict pr-688 "$report" FOUNDER
-jq -e '.state == "on-hold"' "$AGENT_HOME/state/688.json" >/dev/null || fail "FOUNDER must leave the stop-loss hold"
+jq -e '.state == "on-hold"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/688.json" >/dev/null || fail "FOUNDER must leave the stop-loss hold"
 printf 'REASON: r\nEVIDENCE: e\nVERDICT: CLOSE\n' > "$report"
 unrun_unit pr-687 687
 supervisor_apply_cap_verdict pr-687 "$report" CLOSE
-jq -e '.state == "on-hold"' "$AGENT_HOME/state/687.json" >/dev/null || fail "CLOSE must leave the stop-loss hold"
+jq -e '.state == "on-hold"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/687.json" >/dev/null || fail "CLOSE must leave the stop-loss hold"
 printf 'REASON: r\nEVIDENCE: e\nVERDICT: RULE\n' > "$report"
 # A failed release leaves the unit where it is.
 unrun_unit pr-686 686
@@ -761,7 +761,7 @@ unrun_unit pr-686 686
 unrun_unit pr-686 686
 (REPO=test/repo; gh() { return 1; }; if supervisor_apply_cap_verdict pr-686 "$report" RULE; then fail "a failed refresh read must report failure"; fi)
 [[ "$(field pr-686 .stage)" == supervisor-review && "$(refills pr-686)" == 0 ]] || fail "an unreadable issue must not apply the RULE"
-jq -e '.state == "on-hold"' "$AGENT_HOME/state/686.json" >/dev/null || fail "an unreadable issue must keep its stop-loss hold"
+jq -e '.state == "on-hold"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/686.json" >/dev/null || fail "an unreadable issue must keep its stop-loss hold"
 
 # A terminal park unparks only when its mark changes.
 units "$(jq -cn '{units:[{id:"pr-696",lane:"pr",stage:"parked",parked_reason:"supervisor-cap-exhausted",reviewed_pr_head:"aaa",supervisor_cap_retry:"spent",unpark_condition:"x",cap_exhausted_mark:"aaa||0",history:[]}]}')"
@@ -883,7 +883,7 @@ jq -e 'any(.workers[]; .type=="supervise" and .unit=="pr-634")' "$WORKERS" >/dev
 
 # 分支 a：issue 已结论/进发布，或工作已在别处合入 → 按既有 obsolete 词汇关单元，不动 issue 和 PR。
 default_unit pr-630 630 '{}' '[]' 4
-jq -n '{state:"concluded",run:{outcome:"merged"}}' > "$AGENT_HOME/state/630.json"
+jq -n '{state:"concluded",run:{outcome:"merged"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/630.json"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 ! jq -e 'any(.workers[]; .unit=="pr-630")' "$WORKERS" >/dev/null || fail "a unit at the lifetime cap must cost no model run"
 [[ "$(cap_default_stage pr-630)" == closed ]] || fail "branch a must close the unit: $(jq -c '.units[0]' "$UNITS")"
@@ -894,7 +894,7 @@ SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 
 
 # 分支 a 也包括 GitHub issue 已关闭；不能把它重新送进 recut。
 default_unit pr-636 636 '{}' '[]' 4
-jq -n '{state:"closed"}' > "$AGENT_HOME/state/636.json"
+jq -n '{state:"closed"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/636.json"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ "$(cap_default_history pr-636 supervisor-cap-default)" == 1 ]] || fail "a closed issue must take the obsolete default branch"
 [[ "$(field pr-636 '.history[-1].result')" == branch=obsolete:* ]] || fail "a closed issue must be recorded as obsolete"
@@ -902,7 +902,7 @@ SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 
 # 分支 b（从未走过 recut，单元没有 PR）：走既有 supervisor_budget_recut 一次，路由后单元关闭。
 default_unit pr-631 631 '{}' '[]' 4
 drop_unit_pr
-jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/631.json"
+jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/631.json"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ "$(cat "$route2")" == 'route ' ]] || fail "branch b must take the existing recut route once: calls=$(cat "$route2")"
 [[ "$(cap_default_stage pr-631)" == closed ]] || fail "a routed recut closes the unit: $(jq -c '.units[0]' "$UNITS")"
@@ -912,13 +912,13 @@ SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 
 # 分支 b（最近一次有效终局裁决是 RECUT）：即使更早走过一次预算 recut，仍按 RECUT 再走一次。
 default_unit pr-632 632 '{"supervisor_cap_verdict":"RECUT"}' '[{"stage":"supervisor-budget-recut","result":"r","at":"2026-10-25T00:00:00Z"}]' 4
 drop_unit_pr
-jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/632.json"
+jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/632.json"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ "$(cat "$route2")" == 'route route ' ]] || fail "a RECUT verdict must take the recut route: calls=$(cat "$route2")"
 
 # 单元有 PR：默认决定绝不关 PR，也不把 issue 送走，只停车。
 default_unit pr-640 640 '{}' '[]' 4
-jq -n '{state:"ready-for-agent",attempts:0,recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/640.json"
+jq -n '{state:"ready-for-agent",attempts:0,recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/640.json"
 : > "$close_calls"; : > "$route2"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ "$(cap_default_stage pr-640)" == parked && "$(field pr-640 '.history[-1].result')" == branch=park:* ]] \
@@ -927,12 +927,12 @@ SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 
 
 # 分支 c：已 recut 过、最后的裁决不是 RECUT → 只停车记录，issue 和 PR 都不动。
 default_unit pr-633 633 '{"supervisor_cap_verdict":"RULE"}' '[{"stage":"supervisor-cap-triage-recut","result":"r","at":"2026-10-26T01:00:00Z"}]' 4
-jq -n '{state:"ready-for-agent",attempts:0,recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/633.json"
+jq -n '{state:"ready-for-agent",attempts:0,recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/633.json"
 : > "$close_calls"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ "$(cap_default_stage pr-633)" == parked && "$(field pr-633 '.history[-1].result')" == branch=park:* ]] \
   || fail "branch c must park the unit: $(jq -c '.units[0]' "$UNITS")"
-[[ "$(jq -r '.run.outcome // empty' "$AGENT_HOME/state/633.json")" == '' ]] || fail "branch c must not conclude the issue: $(cat "$AGENT_HOME/state/633.json")"
+[[ "$(jq -r '.run.outcome // empty' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/633.json")" == '' ]] || fail "branch c must not conclude the issue: $(cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/633.json")"
 [[ ! -s "$close_calls" && ! -s "$route2" ]] || fail "branch c must touch neither PR nor issue: $(cat "$close_calls" "$route2")"
 ! grep -q 'cap-triage-founder unit=pr-63' "$AGENT_HOME/supervisor-inbox" || fail "the default decision must never reach the founder"
 
@@ -959,14 +959,14 @@ SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 
 
 # A held issue gets no default and no model run; the default applies on the first tick after the hold ends.
 default_unit pr-642 642 '{}' '[]' 4
-jq -n '{state:"on-hold",hold:{kind:"stop-loss",expires_at:"2099-01-01T00:00:00Z"}}' > "$AGENT_HOME/state/642.json"
+jq -n '{state:"on-hold",hold:{kind:"stop-loss",expires_at:"2099-01-01T00:00:00Z"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/642.json"
 : > "$close_calls"; : > "$route2"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ "$(cap_default_stage pr-642)" == supervisor-review && "$(cap_default_history pr-642 supervisor-cap-default)" == 0 ]] \
   || fail "a held unit must get no default decision: $(jq -c '.units[0]' "$UNITS")"
 ! jq -e 'any(.workers[]; .unit=="pr-642")' "$WORKERS" >/dev/null || fail "a held capped unit must cost no model run"
 [[ ! -s "$close_calls" && ! -s "$route2" ]] || fail "a held unit must touch neither PR nor issue: $(cat "$close_calls" "$route2")"
-jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/642.json"
+jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/642.json"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ "$(cap_default_history pr-642 supervisor-cap-default)" == 1 ]] || fail "the default must apply once the hold ends: $(jq -c '.units[0]' "$UNITS")"
 
@@ -982,7 +982,7 @@ eval "$saved_issue_state"
 # A refused recut route parks the unit in the same tick, with no founder handoff.
 default_unit pr-638 638 '{}' '[]' 4
 drop_unit_pr
-jq -n '{state:"ready-for-agent",attempts:0,recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/638.json"
+jq -n '{state:"ready-for-agent",attempts:0,recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/638.json"
 : > "$close_calls"; : > "$route2"
 ROUTE_RC=1 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 unset ROUTE_RC
@@ -996,7 +996,7 @@ unset ROUTE_RC
 # Unpushed work also blocks recut; cap default records the refusal without an inbox handoff.
 default_unit pr-639 639 '{}' '[]' 4
 drop_unit_pr
-jq -n '{state:"ready-for-agent",attempts:0,recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/639.json"
+jq -n '{state:"ready-for-agent",attempts:0,recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/639.json"
 rm -rf "$WT_ROOT/wt-pr-639"; mkdir -p "$WT_ROOT/wt-pr-639"
 git -C "$WT_ROOT/wt-pr-639" init -q
 git -C "$WT_ROOT/wt-pr-639" -c user.name=t -c user.email=t@t commit -q --allow-empty -m fixture
@@ -1011,7 +1011,7 @@ SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 
 default_unit pr-644 644 '{}' '[]' 4
 drop_unit_pr
 refused_at="$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)"
-jq -n --arg refused_at "$refused_at" '{state:"ready-for-agent",guarded:true,recut_refused_at:$refused_at}' > "$AGENT_HOME/state/644.json"
+jq -n --arg refused_at "$refused_at" '{state:"ready-for-agent",guarded:true,recut_refused_at:$refused_at}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/644.json"
 : > "$route2"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ ! -s "$route2" && "$(cap_default_stage pr-644)" == parked && "$(field pr-644 '.history[-1].result')" == branch=park:* ]] \
@@ -1023,13 +1023,13 @@ SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 
   || fail "an issue branch with a suffix must recover its issue number"
 default_unit pr-1641 641 '{}' '[]' 4
 jq '(.units[0] |= (del(.issue, .pr) | .branch="agent/issue-641-fix"))' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
-jq -n '{state:"on-hold",hold:{kind:"stop-loss"}}' > "$AGENT_HOME/state/641.json"
+jq -n '{state:"on-hold",hold:{kind:"stop-loss"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/641.json"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ "$(cap_default_history pr-1641 supervisor-cap-default)" == 0 ]] || fail "a hold found through the branch must also stop the default"
 
 # A full in-flight cap must not postpone default decisions for already-capped units.
 default_unit pr-637 637 '{}' '[]' 4
-jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/637.json"
+jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/637.json"
 echo '{"workers":[{"unit":"other","type":"supervise","harvested":false}]}' > "$WORKERS"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=1 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ "$(cap_default_history pr-637 supervisor-cap-default)" == 1 ]] \
@@ -1048,7 +1048,7 @@ repeat_unit() { # id issue extra-fields-json progress-stage-between(optional) se
 }
 repeat_dispatch() { SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters; }
 repeat_hist() { jq -r --arg stage "$1" '[.units[0].history[] | select(.stage==$stage)] | length' "$UNITS"; }
-jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/9002.json"
+jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/9002.json"
 : > "$close_calls"; : > "$route2"
 repeat_unit pr-9002 9002 '{"pr":9002}'
 supervisor_repeat_arbitration "$(jq -c '.units[0]' "$UNITS")" || fail "same reason, digits and SHAs apart, no progress: must be a repeat"
@@ -1059,7 +1059,7 @@ repeat_dispatch
   || fail "a repeat on a unit with a PR must park through the cap route and name itself: $(jq -c '.units[0].history[-1]' "$UNITS")"
 # No PR and never recut: the same route cap default takes, one recut.
 repeat_unit pr-9003 9003 '{}'; drop_unit_pr
-jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/9003.json"
+jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/9003.json"
 : > "$route2"; repeat_dispatch
 [[ "$(cat "$route2")" == 'route ' && "$(field pr-9003 .stage)" == closed && "$(field pr-9003 '.history[-1].stage')" == supervisor-cap-triage-recut && "$(field pr-9003 '.history[-1].result')" == 'supervisor repeat guard: '* ]] \
   || fail "a repeat on a unit with no PR must take the recut route once: $(jq -c '.units[0]' "$UNITS")"
@@ -1070,7 +1070,7 @@ for progress in repair-delivered review-approve merged pr-opened; do
 done
 repeat_unit pr-9004 9004 '{}' '' 'size admission: 912 changed lines write-start (diff) exceed the 800-line limit'
 ! supervisor_repeat_arbitration "$(jq -c '.units[0]' "$UNITS")" || fail "a different reason is not a repeat"
-jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/9004.json"
+jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/9004.json"
 repeat_dispatch
 jq -e 'any(.workers[]; .unit=="pr-9004")' "$WORKERS" >/dev/null || fail "a first-time reason must still dispatch: $(jq -c '.units[0]' "$UNITS")"
 jq -cn '{units:[{id:"pr-9005",stage:"supervisor-review",history:[{stage:"supervisor-escalated",result:"x 1",at:"2026-11-07T01:00:00Z"}]}]}' > "$UNITS"
@@ -1366,7 +1366,7 @@ n_cand=7 slots=2
 : > "$fixture/starve-picks"
 jq -cn --argjson n "$n_cand" '{units:[range($n; 0; -1) as $i | {id:("pr-91\($i)"),issue:(9100+$i),pr:(9100+$i),lane:"pr",stage:"supervisor-review",history:[{stage:"supervisor-escalated",result:("blocked by reason " + ("x" * $i)),at:("2026-11-08T01:0\($i):00Z")}]}]}' > "$UNITS"
 echo '{"workers":[]}' > "$WORKERS"
-for i in $(seq 1 "$n_cand"); do jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/910$i.json"; done
+for i in $(seq 1 "$n_cand"); do jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/910$i.json"; done
 for tick in $(seq 1 "$(( (n_cand + slots - 1) / slots ))"); do
   SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX="$slots" SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
   picked="$(jq -r '[.workers[] | select(.type=="supervise") | .unit] | join(" ")' "$WORKERS")"
@@ -1581,7 +1581,7 @@ supervisor_cap_exhausted_sweep
 grep -q 'supervisor cap-exhausted unit=issue-671 reason=supervisor-cap-exhausted: released by a head ruling' "$LOG" || fail "the ruling release must log its unit and reason"
 
 # no ruling, six hours: recut default once (the existing recut route; the unit closes on the route)
-echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$AGENT_HOME/state/672.json"
+echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/672.json"
 : > "$route2"; units "$(cx_unit issue-672 672 "$(cx_hist 2026-10-26T00:00:00Z)")"
 supervisor_cap_exhausted_sweep
 [[ "$(cat "$route2")" == 'route ' && "$(cx_stage issue-672)" == closed ]] \
@@ -1589,7 +1589,7 @@ supervisor_cap_exhausted_sweep
 grep -q 'supervisor cap-exhausted unit=issue-672 reason=supervisor-cap-exhausted: six hours without a ruling, recut default once' "$LOG" || fail "the recut exit must log its unit and reason"
 
 # no ruling, six hours, the cap came back after its recut default: durable close with the issue hold
-echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$AGENT_HOME/state/673.json"
+echo '{"state":"ready-for-agent","recut_children":[],"recut_comment_scanned":true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/673.json"
 : > "$hold_calls"
 units "$(cx_unit issue-673 673 "$(cx_hist 2026-10-26T00:00:00Z '[{"stage":"supervisor-cap-default","result":"branch=recut: arbitration cap (4 lifetime dispatches) reached; recut the unit once","at":"2026-10-26T00:01:00Z"}]')")"
 supervisor_cap_exhausted_sweep

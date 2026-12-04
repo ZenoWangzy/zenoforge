@@ -51,7 +51,8 @@ assert_not_contains() {
 TEST_HOME="$(mktemp -d)"
 FAKE_BIN="$(mktemp -d)"
 TMP_DIRS+=("$TEST_HOME" "$FAKE_BIN")
-mkdir -p "$TEST_HOME/state"
+TEST_STATE_DIR="$(test_state_dir_for "$TEST_HOME" test/repo)"
+mkdir -p "$TEST_STATE_DIR"
 # Stage-routing fixture; roadmap admission is covered by roadmap-order.test.sh.
 jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$TEST_HOME/model-policy.json"
 GH_LOG="$TEST_HOME/gh.log"
@@ -88,9 +89,9 @@ assert_not_contains "run-recut no longer writes recut_children without retiring 
   "$RUN_RECUT_COMPLETION" 'state_merge "$N"'
 
 # A successfully cut parent is now an umbrella only, not active recut work.
-printf '{"attempts":0}' > "$TEST_HOME/state/7001.json"
+printf '{"attempts":0}' > "$TEST_STATE_DIR/7001.json"
 run_lib 'complete_recut_parent 7001 "[701,702]"' env
-STATE_7001="$(cat "$TEST_HOME/state/7001.json")"
+STATE_7001="$(cat "$TEST_STATE_DIR/7001.json")"
 GH_AFTER_7001="$(cat "$GH_LOG")"
 assert_eq "completed recut parent exits successfully" "0" "$RUN_STATUS"
 assert_eq "completed recut parent records its children" "true" \
@@ -105,10 +106,10 @@ assert_contains "completed recut parent removes needs-recut" \
 # recut_children is permanent: an attempted new recut route must fail before
 # adding its active label, rather than deleting the child record and risking a
 # second set of children.
-printf '{"attempts":0,"recut_children":[703]}' > "$TEST_HOME/state/7002.json"
+printf '{"attempts":0,"recut_children":[703]}' > "$TEST_STATE_DIR/7002.json"
 : > "$GH_LOG"
 run_lib 'route_to_recut 7002' env
-STATE_7002="$(cat "$TEST_HOME/state/7002.json")"
+STATE_7002="$(cat "$TEST_STATE_DIR/7002.json")"
 GH_AFTER_7002="$(cat "$GH_LOG")"
 assert_eq "child-completed parent rejects a new recut route" "1" "$RUN_STATUS"
 assert_eq "child-completed parent keeps its permanent child marker" "true" \
@@ -118,10 +119,10 @@ assert_not_contains "child-completed parent receives no needs-recut label write"
 
 # A refusal marker is different: it belongs to an earlier episode and is
 # cleared as the new needs-recut route is applied.
-printf '{"attempts":0,"recut_refused_at":"2026-01-01T00:00:00Z"}' > "$TEST_HOME/state/7003.json"
+printf '{"attempts":0,"recut_refused_at":"2026-01-01T00:00:00Z"}' > "$TEST_STATE_DIR/7003.json"
 : > "$GH_LOG"
 run_lib 'route_to_recut 7003' env
-STATE_7003="$(cat "$TEST_HOME/state/7003.json")"
+STATE_7003="$(cat "$TEST_STATE_DIR/7003.json")"
 GH_AFTER_7003="$(cat "$GH_LOG")"
 assert_eq "refused parent can enter a new recut route" "0" "$RUN_STATUS"
 assert_eq "new recut route clears the earlier refusal marker" "false" \
@@ -133,30 +134,30 @@ assert_contains "new recut route adds needs-recut" \
 
 # Measured size evidence is committed with the same label transition; the
 # existing second argument remains an issue snapshot, not size evidence.
-printf '{"state":"ready-for-agent"}' > "$TEST_HOME/state/7005.json"
+printf '{"state":"ready-for-agent"}' > "$TEST_STATE_DIR/7005.json"
 : > "$GH_LOG"
 run_lib "route_to_recut 7005 '' '{\"kind\":\"size-admission\",\"lines\":801,\"limit\":800}'" env
 assert_eq "measured size route succeeds" "0" "$RUN_STATUS"
 assert_eq "size evidence and recut state are persisted together" "true" \
-  "$(jq '.state == "needs-recut" and .size_admission.lines == 801 and .size_admission.limit == 800' "$TEST_HOME/state/7005.json")"
+  "$(jq '.state == "needs-recut" and .size_admission.lines == 801 and .size_admission.limit == 800' "$TEST_STATE_DIR/7005.json")"
 assert_contains "size route changes the issue label" "$(cat "$GH_LOG")" "--add-label needs-recut"
-printf '{"state":"ready-for-agent"}' > "$TEST_HOME/state/7006.json"
+printf '{"state":"ready-for-agent"}' > "$TEST_STATE_DIR/7006.json"
 run_lib "route_to_recut 7006 '{\"number\":7006,\"labels\":[]}'" env
-assert_eq "issue snapshot does not become size evidence" "false" "$(jq 'has("size_admission")' "$TEST_HOME/state/7006.json")"
-printf '%s\n' '{"state":"needs-advisor","model_policy":{"failure":{"unit":"recut"}},"size_admission":{"kind":"size-admission","lines":801,"limit":800}}' > "$TEST_HOME/state/7007.json"
+assert_eq "issue snapshot does not become size evidence" "false" "$(jq 'has("size_admission")' "$TEST_STATE_DIR/7006.json")"
+printf '%s\n' '{"state":"needs-advisor","model_policy":{"failure":{"unit":"recut"}},"size_admission":{"kind":"size-admission","lines":801,"limit":800}}' > "$TEST_STATE_DIR/7007.json"
 run_lib 'route_to_recut 7007' env
-assert_eq "advisor retry preserves the failed recut size evidence" "801" "$(jq '.size_admission.lines' "$TEST_HOME/state/7007.json")"
-printf '%s\n' '{"state":"ready-for-agent","size_admission":{"lines":801}}' > "$TEST_HOME/state/7008.json"
+assert_eq "advisor retry preserves the failed recut size evidence" "801" "$(jq '.size_admission.lines' "$TEST_STATE_DIR/7007.json")"
+printf '%s\n' '{"state":"ready-for-agent","size_admission":{"lines":801}}' > "$TEST_STATE_DIR/7008.json"
 run_lib 'route_to_recut 7008' env
-assert_eq "unrelated later recut clears stale size evidence" "false" "$(jq 'has("size_admission")' "$TEST_HOME/state/7008.json")"
+assert_eq "unrelated later recut clears stale size evidence" "false" "$(jq 'has("size_admission")' "$TEST_STATE_DIR/7008.json")"
 
 # AGENT_DRY_RUN remains authoritative for both the local marker write and
 # the external label removal.
-printf '{"attempts":0}' > "$TEST_HOME/state/7004.json"
-BEFORE_7004="$(cat "$TEST_HOME/state/7004.json")"
+printf '{"attempts":0}' > "$TEST_STATE_DIR/7004.json"
+BEFORE_7004="$(cat "$TEST_STATE_DIR/7004.json")"
 : > "$GH_LOG"
 run_lib 'complete_recut_parent 7004 "[704]"' env AGENT_DRY_RUN=1
-AFTER_7004="$(cat "$TEST_HOME/state/7004.json")"
+AFTER_7004="$(cat "$TEST_STATE_DIR/7004.json")"
 GH_AFTER_7004="$(cat "$GH_LOG")"
 assert_eq "dry-run completed parent exits successfully" "0" "$RUN_STATUS"
 assert_contains "dry-run prints the planned state write" "$RUN_OUTPUT" "[dry-run] state_merge 7004"
@@ -167,10 +168,10 @@ assert_eq "dry-run does not execute gh" "" "$GH_AFTER_7004"
 
 # Recut loop: the third recut route for one issue is held for a size ruling, whichever unit asks for it.
 # State already holds two recut rounds (7010), so this route would be the third: it holds, keeps its size numbers and stops.
-printf '%s\n' '{"attempts":0,"state":"ready-for-agent","recut_rounds":2}' > "$TEST_HOME/state/7010.json"
+printf '%s\n' '{"attempts":0,"state":"ready-for-agent","recut_rounds":2}' > "$TEST_STATE_DIR/7010.json"
 : > "$GH_LOG"
 run_lib "route_to_recut 7010 '' '{\"kind\":\"size-admission\",\"lines\":650,\"limit\":640}'" env
-STATE_7010="$(cat "$TEST_HOME/state/7010.json")"
+STATE_7010="$(cat "$TEST_STATE_DIR/7010.json")"
 assert_eq "third recut route is held, not routed" "0" "$RUN_STATUS"
 assert_eq "recut loop hold has kind recut-loop" "recut-loop" "$(echo "$STATE_7010" | jq -r '.hold.kind // empty')"
 assert_eq "recut loop hold resumes at ready-for-agent, not needs-recut" "ready-for-agent" "$(echo "$STATE_7010" | jq -r '.hold.stage_before // empty')"
@@ -183,12 +184,12 @@ assert_contains "recut loop stop logs the issue, rounds, estimate and limit" "$R
   "recut loop stop issue=#7010 rounds=3 estimate=650 limit=640"
 
 # One earlier round still routes, and the route counts it.
-printf '%s\n' '{"attempts":0,"state":"ready-for-agent","recut_rounds":1}' > "$TEST_HOME/state/7011.json"
+printf '%s\n' '{"attempts":0,"state":"ready-for-agent","recut_rounds":1}' > "$TEST_STATE_DIR/7011.json"
 : > "$GH_LOG"
 run_lib 'route_to_recut 7011' env
 assert_eq "second recut route still goes to recut" "0" "$RUN_STATUS"
-assert_eq "second recut route applies needs-recut" "true" "$(jq '.state == "needs-recut"' "$TEST_HOME/state/7011.json")"
-assert_eq "second recut route counts its round" "2" "$(jq -r '.recut_rounds' "$TEST_HOME/state/7011.json")"
+assert_eq "second recut route applies needs-recut" "true" "$(jq '.state == "needs-recut"' "$TEST_STATE_DIR/7011.json")"
+assert_eq "second recut route counts its round" "2" "$(jq -r '.recut_rounds' "$TEST_STATE_DIR/7011.json")"
 
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED"

@@ -17,7 +17,7 @@ REMOTE="$ROOT/origin.git"
 NIGHT="$ROOT/night"
 BIN="$ROOT/bin"
 AGENT_HOME_DIR="$ROOT/home/.zenoforge"
-STATE_DIR="$AGENT_HOME_DIR/state"
+STATE_DIR="$(test_state_dir_for "$AGENT_HOME_DIR" "$ZF_REPO")"
 cleanup() { rm -rf -- "$ROOT"; }
 trap cleanup EXIT
 mkdir -p "$NIGHT" "$BIN" "$STATE_DIR" "$AGENT_HOME_DIR/logs" "$ROOT/wt-root" "$ROOT/node-owners"
@@ -250,6 +250,7 @@ reset_followup() {
 export AGENT_HOME="$AGENT_HOME_DIR" ZF_NIGHT_DIR="$NIGHT" ZF_GH_REPO=test/repo ZF_HAND_REPO_DIR="$REPO_PATH"
 export ZF_REPO_DIR="$REPO_PATH" ZF_WORKTREE_ROOT="$ROOT/wt-root" RESUME_LOG
 source "$SCRIPT_DIR/lib.sh"
+export STATE_DIR
 source "$SCRIPT_DIR/night/hand-agent-watchdog.sh"
 source "$SCRIPT_DIR/night/hand-exit-handoff.sh"
 source "$SCRIPT_DIR/supervisor-holds.sh"

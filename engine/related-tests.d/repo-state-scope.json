@@ -1,0 +1,15 @@
+{
+  "engine/lib.d/repo-state-scope.sh": [
+    "engine/bin/zf-issue-transition.test.sh",
+    "engine/lib.test.sh",
+    "engine/mac-autopilot/scheduler.d/recut-reopen.test.sh"
+  ],
+  "engine/mac-autopilot/repo_state.py": [
+    "engine/mac-autopilot/dashboard-front.test.sh",
+    "engine/mac-autopilot/live-evidence.test.sh",
+    "engine/mac-autopilot/node_health.test.sh",
+    "engine/mac-autopilot/station-health.test.sh"
+  ],
+  "engine/mac-autopilot/wip_hold.py": ["engine/mac-autopilot/node_health.test.sh"],
+  "engine/related-tests.d/repo-state-scope.json": ["engine/focused-test-paths.test.mjs"]
+}
