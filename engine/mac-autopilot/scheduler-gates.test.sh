@@ -3398,7 +3398,7 @@ stack_parent_new="$(command git -C "$stack_root" rev-parse HEAD)"
 command git -C "$stack_root" push -q origin HEAD:refs/heads/agent/issue-1
 ROOT="$stack_root" WT_ROOT="$stack_wt" MAIN_HEAD="$stack_main_sha"
 stack_pr_view_real="$(declare -f pr_view)"; stack_dep_states_real="$(declare -f dep_states)"
-stack_initial_gh_real="$(declare -f gh)"; stack_initial_edit_log="$fixture/stack-initial-pr-edit.log"
+stack_initial_gh_real="$(declare -f gh)"; stack_initial_gate_real="$(declare -f pr_branch_writer_gate_for_branch)"; stack_initial_edit_log="$fixture/stack-initial-pr-edit.log"
 pr_view() { case "$2" in state) echo OPEN ;; headRefOid) echo "$stack_parent_new" ;; esac; }
 dep_states() { printf '1\tOPEN\t\n'; }
 gh() {
@@ -3416,13 +3416,14 @@ units "$(jq -cn --arg parent "$stack_parent_new" '{units:[
   {id:"issue-3",issue:3,lane:"pr",pr:103,branch:"agent/issue-3",labels:["stack-pilot"],stage:"blocked-external",blocked_on:1,history:[]}
 ]}')"
 printf '0\n' > "$A/dep-check.epoch"
+pr_branch_writer_gate_for_branch() { return 0; }
 release_dependency_blocks
 [[ "$(field issue-3 .stage)" == implement-pending \
   && "$(command git -C "$stack_wt/wt-issue-3" rev-parse HEAD)" == "$stack_parent_new" \
   && "$(field issue-3 .stacked_on_sha)" == "$stack_parent_new" \
   && "$(cat "$stack_initial_edit_log")" == 'pr edit 103 --base agent/issue-1' ]] \
   || fail 'an existing dependent branch did not move onto its approved predecessor before dispatch'
-eval "$stack_initial_gh_real"
+eval "$stack_initial_gate_real"; eval "$stack_initial_gh_real"
 # The census-first stack reconcile reads the predecessor head from the open-PR table, so give it one that follows stack_parent_new.
 GH_PR_TABLE="$fixture/stack-open-table"; echo '[]' > "$GH_PR_TABLE"; gh_pr_open 101 "$stack_parent_new" false MERGEABLE agent/issue-1
 units "$(jq -cn --arg parent "$stack_parent_new" '{units:[

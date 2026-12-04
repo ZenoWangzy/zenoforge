@@ -275,7 +275,7 @@ stuck_setup() {
   merge_candidates() { printf '%s\n' "$STUCK_READY"; }
   merge_gate_suites_active() { MERGE_GATE_SUITES_NOTE=""; return 1; }
   ci_classify_run() { :; }
-  tick_prs_prime() { :; }
+  tick_prs_prime() { :; }; pr_branch_writer_gate() { return 0; }
   merge_census_retry() { :; }
   tick_pr_mergeable() { printf 'MERGEABLE\n'; }
   unfinished_runs() { printf '%s' "$TICK_UNFINISHED"; }

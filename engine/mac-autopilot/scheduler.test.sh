@@ -3434,6 +3434,7 @@ git() {
 }
 dispatch() { dispatched+=("$1:$4"); }
 tick_prs_prime() { census_primes=$((census_primes + 1)); TICK_PRS='[]'; }; pr_branch_writer_gate() { return 0; }
+tick_pr_head() { printf '%s\n' 0123456789abcdef0123456789abcdef01234567; }
 pick() { PICK_MODEL=fixture-model; PICK_EFFORT=high; }
 # This suite checks scheduler behavior; family availability is covered by
 # review-family.test.sh.
@@ -7199,6 +7200,7 @@ sched_run_case unstubbed_gh
 sched_case_unstubbed_gh_redirected_stderr() (
   new_tick_fixture unstubbed-gh-redirected-stderr
   export SCHED_TEST_UNSTUBBED_GH_CALL='issue list'
+  pr_branch_writer_gate() { return 0; }
   local id=issue-8804 branch=agent/issue-8804 title='split followup fixture' sha dead_pid output rc
   mkdir -p "$TF/clones/wt-$id"
   true & dead_pid=$!; wait "$dead_pid"
@@ -7214,9 +7216,10 @@ sched_case_unstubbed_gh_redirected_stderr() (
   command jq -n --arg sha "$sha" --arg branch "$branch" --arg title "$title" \
     '[{number:8804,headRefOid:$sha,headRefName:$branch,baseRefName:"main",isDraft:false,title:$title,body:"Refs #8804",labels:[],mergeable:"MERGEABLE"}]' \
     > "$TF/pr-census.json"
+  : > "$TF/unstubbed-gh"
   if output="$(tick --refill 2>&1)"; then rc=0; else rc=$?; fi
-  [[ "$rc" != 0 && "$output" == *'fixture reached real gh: issue list --state open'* ]] || {
-    printf 'scheduler.test.sh: redirected unstubbed gh returned rc=%s output=%s\n' "$rc" "$output" >&2
+  [[ "$rc" == 0 && "$(cat "$TF/unstubbed-gh")" == *'issue list --state open'* ]] || {
+    printf 'scheduler.test.sh: redirected unstubbed gh was not recorded rc=%s calls=%s output=%s\n' "$rc" "$(cat "$TF/unstubbed-gh")" "$output" >&2
     exit 1
   }
 )

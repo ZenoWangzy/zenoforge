@@ -43,6 +43,7 @@ write_workers() { # n live implement workers
 GH_CALLS="$fixture/gh-calls"
 FIXTURE_PRS="$fixture/prs.json"
 sha=2222222222222222222222222222222222222222
+DISPATCH_FIXTURE_HEAD="$sha"
 jq -n --arg sha "$sha" '[{number:503,headRefOid:$sha,headRefName:"agent/issue-4903",baseRefName:"main",
   isDraft:false,title:"fixture",labels:[],body:"",statusCheckRollup:[],mergeable:"UNKNOWN",createdAt:"2026-11-03T00:00:00Z"}]' > "$FIXTURE_PRS"
 : > "$GH_CALLS"
@@ -59,7 +60,7 @@ gh() {
     'api --paginate')
       [[ "$3" == *"/commits?per_page=100" ]] || return 97
       printf '%s\n' '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]' ;;
-    'api repos/{owner}/{repo}/pulls/'*) jq -cn --arg login "${PR_AUTHOR:-factory-bot}" --arg sha "$sha" '{user:{login:$login},base:{repo:{owner:{login:"fixture-org"}}},head:{sha:$sha}}' ;;
+    'api repos/{owner}/{repo}/pulls/'*) jq -cn --arg login "${PR_AUTHOR:-factory-bot}" --arg sha "$DISPATCH_FIXTURE_HEAD" '{user:{login:$login},base:{repo:{owner:{login:"fixture-org"}}},head:{sha:$sha}}' ;;
     'api -i') pr_rest_response ;;
     'pr list') cat "$FIXTURE_PRS" ;;
     'pr view') printf 'CONFLICTING %s\n' "$sha" ;; # the one GitHub re-check merge_conflict_to_repair makes
@@ -227,7 +228,7 @@ done
   incident_worker_prompt() { printf '%s' "$3"; }
   size_admission_write_start() { return 0; }
   dispatch_attempt_fields() { printf '.history[-1].attempt="fixture"'; }
-  tick_pr_head() { printf '%s' "$DISPATCH_FIXTURE_SHA"; }
+  tick_pr_head() { printf '%s' "$DISPATCH_FIXTURE_HEAD"; }
   eval "$dispatch_if_room_definition"
   dispatch() { captured_model="$2"; captured_prompt="$7"; dispatch_calls=$((dispatch_calls + 1)); return 0; }
   matt_method_rule() { :; }
@@ -277,7 +278,7 @@ done
   incident_worker_prompt() { printf '%s' "$3"; }
   size_admission_write_start() { return 0; }
   dispatch_attempt_fields() { printf '.history[-1].attempt="fixture"'; }
-  tick_pr_head() { printf '%s' "$sha"; }
+  tick_pr_head() { printf '%s' "$DISPATCH_FIXTURE_HEAD"; }
   eval "$dispatch_if_room_definition"
   dispatch() { captured_model="$2"; dispatch_calls=$((dispatch_calls + 1)); return 0; }
   matt_method_rule() { :; }
@@ -285,6 +286,7 @@ done
   sweep_rule() { :; }
   supervisor_rule() { :; }
   repair_demote() { :; }
+  pr_branch_writer_gate() { return 0; }
   dispatch_calls=0; captured_model=''; SCHED_LOCK_HELD=true; TICK_ACTIVE_FOOTPRINTS_VALID=false
   write_workers 7; tick_prs_changed; : > "$LOG"
   dispatch_pending false
