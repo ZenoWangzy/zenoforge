@@ -211,8 +211,13 @@ artifact_build() {
     .agents/skills/implement/SKILL.md \
     .agents/skills/code-review/SKILL.md \
     .agents/skills/tdd/SKILL.md; do
-    git -C "$engine_repo" cat-file -e "$engine_sha:$source_path" 2>/dev/null \
-      || artifact_die "$engine_sha" "selected commit is missing required engine input '$source_path'"
+    if ! git -C "$engine_repo" cat-file -e "$engine_sha:$source_path" 2>/dev/null; then
+      if [[ "$source_path" == engine/pin-build.sh || "$source_path" == engine/publish-preflight/run.sh \
+        || "$source_path" == engine/publish-preflight/pin-gates.tsv ]]; then
+        artifact_die "$engine_sha" 'engine build or pin policy input is missing'
+      fi
+      artifact_die "$engine_sha" "selected commit is missing required engine input '$source_path'"
+    fi
   done
   artifact="$out_root/$engine_sha"
   if [[ -e "$artifact" || -L "$artifact" ]]; then
