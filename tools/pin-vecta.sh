@@ -573,6 +573,7 @@ if ((build_status != 0 || check_status != 0 || preflight_status != 0)); then
   exit 1
 fi
 
+printf 'pin-vecta: prepared pin sha=%s head=%s\n' "$engine_sha" "$head_sha"
 printf 'pin-vecta: prepared pin sha=%s selector=%s head=%s\n' "$engine_sha" "$requested_engine_selection" "$head_sha"
 if ((engine_pin)); then
   persist_engine_pin_state "$engine_sha" "$requested_engine_selection" "$worktree" || exit 1

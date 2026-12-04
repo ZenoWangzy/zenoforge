@@ -242,6 +242,10 @@ direct_out=$(sed -n 's/^pin-vecta: out=//p' "$tmp/direct.out" | tail -1)
 [[ -n "$direct_worktree" && ! -e "$direct_worktree" ]] || fail 'temporary target clone remained after pin preparation'
 [[ -n "$direct_out" && ! -e "$direct_out" ]] || fail 'temporary build output remained after pin preparation'
 grep -Fq 'pin-vecta: result=prepared landed=no' "$tmp/direct.out" || fail 'pin did not stop after preparation'
+grep -Eq "^pin-vecta: prepared pin sha=${new_engine} head=[0-9a-f]{40}$" "$tmp/direct.out" \
+  || fail 'pin omitted the legacy prepared-pin receipt'
+grep -Eq "^pin-vecta: prepared pin sha=${new_engine} selector=${new_engine} head=[0-9a-f]{40}$" "$tmp/direct.out" \
+  || fail 'pin omitted the selector-bearing prepared-pin receipt'
 build_line=$(grep -n '^dispatcher:--build ' "$direct_calls" | cut -d: -f1)
 check_line=$(grep -n '^dispatcher:--check ' "$direct_calls" | cut -d: -f1)
 preflight_line=$(grep -n '^candidate:--preflight ' "$direct_calls" | head -1 | cut -d: -f1)
