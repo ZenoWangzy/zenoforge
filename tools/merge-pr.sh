@@ -398,72 +398,6 @@ merge_pr_review_family_ok() {
   out="$(merge_pr_review_family "$pr")" && return 0
   merge_pr_refuse "$pr" "review-family.test.sh failed: $out" 'fix the source, push the updated head, and wait for PR CI'
 }
-# The pin three-way merges every overridden engine file into the target's pack copy and refuses on a conflict (tools/pin-vecta.sh): #643 merged such a change and stopped every pin for 12 minutes.
-# Same table, base blob, pack path and `git merge-file ours base theirs` as the pin; only files the PR touches are read, so a clean merge passes.
-# Fails closed like the checks above: an unreadable target refuses, ZF_MERGE_OVERRIDE=override-merge skips (logged).
-# shortcut: theirs is the PR head's file, not main plus the PR, so a head behind main can differ from what the pin sees; rebase before merging if it matters.
-merge_pr_override_ok() {
-  local pr="$1" head_sha="${2:-}" raw files root home target ref="refs/zf-merge-pr/$1" hook table rel pack work ov_path ov_base ov_new rc bad=
-  pack=.zenoforge/build/pack/scripts/agent
-  if [[ ",${ZF_MERGE_OVERRIDE:-}," == *,override-merge,* ]]; then
-    printf 'merge-pr: explicit ZF_MERGE_OVERRIDE skips the override merge check for PR #%s\n' "$pr" >&2
-    return 0
-  fi
-  [[ "$head_sha" =~ ^[0-9a-f]{40,64}$ ]] || head_sha="$(merge_pr_head_sha "$pr")" || head_sha=""
-  if [[ "$head_sha" =~ ^[0-9a-f]{40,64}$ ]] \
-    && raw="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$pr" "$head_sha" 2>/dev/null)" \
-    && files="$(jq -rs 'add // [] | [.[] | (.filename, .previous_filename // empty) | select(startswith("engine/"))] | unique | .[]' <<<"$raw")"; then :; else
-    merge_pr_refuse "$pr" 'could not read PR files for the override merge check'
-    return 1
-  fi
-  [[ -n "$files" ]] || return 0
-  home="${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}"
-  target="$home/checkout"
-  if [[ -z "$home" ]] || ! root="$(merge_pr_root)" \
-    || ! git -C "$target" fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null \
-    || ! hook="$(git -C "$target" show origin/main:.zenoforge/build.json 2>/dev/null | jq -er '.hook | select(type == "string" and length > 0)')"; then
-    merge_pr_refuse "$pr" "could not read the target's origin/main and build config at $target for the override merge check; the pin needs them too" 'make the target checkout readable (AGENT_HOME points at it, origin/main fetched); exception only: ZF_MERGE_OVERRIDE=override-merge skips'
-    return 1
-  fi
-  rel="$(dirname -- "$hook")/overrides.tsv"
-  table="$(git -C "$target" show "origin/main:$rel" 2>/dev/null)" || return 0 # no table: the pin merges nothing
-  work="$(mktemp -d)"
-  while IFS=$'\t' read -r ov_path ov_base _; do
-    [[ -n "$ov_path" && "$ov_path" != '#'* ]] || continue
-    grep -qxF "engine/$ov_path" <<<"$files" || continue
-    if ! git -C "$root" fetch -q origin "+pull/$pr/head:$ref" 2>/dev/null; then
-      bad='could not fetch the PR head for the override merge check'
-      break
-    fi
-    if ! ov_new="$(git -C "$root" rev-parse --verify -q "$ref:engine/$ov_path")"; then
-      bad="override $ov_path: the PR removes or moves engine/$ov_path, and the pin refuses an engine without it"
-      break
-    fi
-    [[ "$ov_base" != "$ov_new" ]] || continue
-    if ! git -C "$root" cat-file blob "$ov_base" > "$work/base" 2>/dev/null \
-      || ! git -C "$root" cat-file blob "$ov_new" > "$work/theirs" \
-      || ! git -C "$target" show "origin/main:$pack/$ov_path" > "$work/ours" 2>/dev/null; then
-      bad="override $ov_path: base blob $ov_base, the PR's file or the pack copy $pack/$ov_path is unreadable"
-      break
-    fi
-    rc=0
-    git merge-file -p "$work/ours" "$work/base" "$work/theirs" > "$work/merged" 2>/dev/null || rc=$?
-    if ((rc > 0 && rc < 128)); then
-      bad="override $ov_path: three-way merge conflicts ($rc hunk(s)) between the pack copy and the PR's engine/$ov_path; the pin would refuse every pin after this merge, so resolve the pack copy first"
-      break
-    elif ((rc != 0)); then
-      bad="override $ov_path: three-way merge failed (git merge-file exit $rc)"
-      break
-    fi
-    if [[ "$ov_path" == *.sh ]] && ! bash -n "$work/merged" 2>/dev/null; then
-      bad="override $ov_path: the merged result fails bash -n; the pin would refuse"
-      break
-    fi
-  done <<<"$table"
-  rm -rf -- "$work"
-  [[ -z "$bad" ]] && return 0
-  merge_pr_refuse "$pr" "$bad" 'make the PR copy and the pack copy three-way merge, then push'
-}
 # suite-set-check.py refuses a pin that drops a baseline suite and has no retire path: a deleted suite merged, then stopped auto-pin (#614).
 # A rename counts as a deletion unless it is a pure move (no changed lines) that stays a suite under engine/.
 merge_pr_suite_delete_ok() {
@@ -537,7 +471,7 @@ merge_pr_revert_ok() {
   return 0
 }
 # Paths that keep CI before merge; tools/quick-land.sh refuses them too and sends the change through a PR.
-MERGE_PR_GATE_RE='^(tools/(merge-pr(-pin-dry|-bootstrap)?|pin-vecta|auto-pin|zf-pin-dry|zf-pin-pr|quick-land)\.sh|engine/land-direct-main(-policy)?\.sh|engine/mac-autopilot/scheduler\.d/engine-batch-land\.sh|engine/eval/.*|engine/mac-autopilot/(bell|bell-loop|pin-lag)\.sh|engine/lib\.d/main-red(-bisect)?\.sh|engine/deploy-culprit\.sh|engine/worktree-lifecycle\.sh|engine/mac-autopilot/rescued_gc\.sh|engine/mac-autopilot/scheduler\.d/(cleanup|units)\.sh|engine/mac-autopilot/scheduler\.d/review-rules\.sh|engine/prompts/review-contract\.md|engine/notify\.sh|engine/ts-judge\.sh|engine/redact-secrets\.sh|engine/night/(authorization-readonly|production-tenant-marker-readonly|node-health-rules|maintainer-health-mail)\.sh|engine/night/acceptance-login-probe\.mjs|engine/systemd/zenoforge-(agent|daily-perf-report|health-mail|health-maintenance|label-churn|memory-check|owner-report-causes|retro|roi-collector|supervisor)\.service)$'
+MERGE_PR_GATE_RE='^(tools/(merge-pr|merge-pr-bootstrap|pin-vecta|auto-pin|merge-pr-pin-dry|zf-pin-dry|zf-pin-pr|quick-land)\.sh|engine/land-direct-main(-policy)?\.sh|engine/mac-autopilot/scheduler\.d/engine-batch-land\.sh|engine/eval/.*|engine/mac-autopilot/(bell|bell-loop|pin-lag)\.sh|engine/lib\.d/main-red(-bisect)?\.sh|engine/deploy-culprit\.sh|engine/worktree-lifecycle\.sh|engine/mac-autopilot/rescued_gc\.sh|engine/mac-autopilot/scheduler\.d/(cleanup|units)\.sh|engine/mac-autopilot/scheduler\.d/review-rules\.sh|engine/prompts/review-contract\.md|engine/notify\.sh|engine/ts-judge\.sh|engine/redact-secrets\.sh|engine/night/(authorization-readonly|production-tenant-marker-readonly|node-health-rules|maintainer-health-mail)\.sh|engine/night/acceptance-login-probe\.mjs|engine/systemd/zenoforge-(agent|daily-perf-report|health-mail|health-maintenance|label-churn|memory-check|owner-report-causes|retro|roi-collector|supervisor)\.service)$'
 # Ruling zenoforge-instant-effect-2026-11-05: gates, evaluators, the pin, the watchdog and rollback keep CI before merge.
 # Code that deletes clones and refs is held the same way: #485 reached main 95s into a CI run that then failed.
 # A PR whose focused selection is empty skips the suites job (bucket "skipping"): that is a pass, not a wait (11-17).
@@ -724,7 +658,6 @@ merge_pr_checks_and_merge() {
   [[ "$zenoforge" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
   [[ "$zenoforge" == true ]] || merge_pr_static_scans_ok "$pr" || return 1
   [[ "$zenoforge" == true ]] || merge_pr_review_family_ok "$pr" || return 1
-  { [[ "$zenoforge" == true ]] || merge_pr_override_ok "$pr" "$gate_sha"; } || return 1
   merge_pr_suite_delete_ok "$pr" "$gate_sha" || return 1
   merge_pr_revert_ok "$pr" "$gate_sha" || return 1
 

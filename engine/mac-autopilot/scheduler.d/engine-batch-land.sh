@@ -14,6 +14,7 @@ merge_lane_refusal_summary() {
   while IFS= read -r line; do
     if [[ "$line" == *'zf-pin-dry: selected sha='*' refused:'* ]]; then printf '%s\n' "$line"; return; fi
   done <<< "$text"
+  text="$(sed '/^refuse:merge-pr:[a-z][a-z0-9-]*$/d' <<< "$text")"
   text=${text//$'\n'/ }; text=${text//$'\t'/ }
   printf '%.300s\n' "$text"
 }

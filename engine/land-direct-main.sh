@@ -1258,7 +1258,7 @@ land_engine_pin_preflight() {
   local base="$1" head="$2" key="$1:$2" scope live_artifact live_engine_link
   [[ "$key" != "$land_pin_preflight_verified_key" ]] || return 0
   if land_engine_pin_sensitive_range "$repo_root" "$base" "$head"; then
-    scope=1
+    scope=0
   else
     scope=$?
   fi

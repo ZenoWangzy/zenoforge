@@ -3,8 +3,10 @@ merge_pr_pin_update_branch() {
   return 73
 }
 
+merge_pr_pin_dry_tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+
 merge_pr_pin_dry_ok() (
-  local pr="$1" head_sha="$2" raw paths path root ref fetched output tools_dir home live_engine_link live_artifact repo main_sha current_main
+  local pr="$1" head_sha="$2" raw paths path root ref fetched output home live_engine_link live_artifact repo main_sha current_main
   local -a files=()
   repo="$(gh_key_cache_repo)" && raw="$(gh_pr_files_cached "$repo" "$pr" "$head_sha")" \
     && paths="$(jq -rs 'add // [] | [.[] | (.filename, .previous_filename // empty)] | unique | join("\n")' <<<"$raw")" || {
@@ -12,7 +14,6 @@ merge_pr_pin_dry_ok() (
       return 1
     }
   root="$(merge_pr_root)" || { merge_pr_refuse "$pr" 'cannot find the engine repository for artifact preflight'; return 1; }
-  tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
   land_script_dir="$root/engine"
   if [[ ! -r "$land_script_dir/land-direct-main-policy.sh" ]] || ! source "$land_script_dir/land-direct-main-policy.sh"; then
     merge_pr_refuse "$pr" 'engine artifact admission policy is missing'
@@ -43,7 +44,7 @@ merge_pr_pin_dry_ok() (
     merge_pr_refuse "$pr" "selected sha=$head_sha: live engine artifact is unavailable"
     return 1
   fi
-  if ! output="$(bash "$tools_dir/zf-pin-dry.sh" "$root" "$head_sha" "$live_artifact" 2>&1)"; then
+  if ! output="$(bash "$merge_pr_pin_dry_tools_dir/zf-pin-dry.sh" "$root" "$head_sha" "$live_artifact" 2>&1)"; then
     merge_pr_refuse "$pr" "$output"
     return 1
   fi

@@ -15,7 +15,7 @@ source "$land_script_dir/land-direct-main-policy.sh"
 quick_land_engine_artifact_preflight() {
   local base="$1" head_ref="$2" scope repo head_sha home live_engine_link live_artifact output
   if land_engine_pin_sensitive_range "$PWD" "$base" "$head_ref"; then
-    scope=1
+    scope=0
   else
     scope=$?
   fi

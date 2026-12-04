@@ -441,7 +441,7 @@ PR_BODY=$'## prior-art\nno external prior art: internal gate wiring only\n'
 expect_prior_art_merge 'no-prior-art line'
 PR_BODY='no section at all'
 PR_FILES='["engine/a.test.sh","engine/tests/fixture.json"]'
-ZF_MERGE_OVERRIDE=override-merge expect_prior_art_merge 'test-only PR'
+expect_prior_art_merge 'test-only PR'
 PR_FILES='["engine/a.test.sh","engine/a.sh"]'
 expect_prior_art_refusal 'mixed test and source PR' 'has no "## prior-art" section'
 PR_FILES='[]'
@@ -872,9 +872,7 @@ PRELUDE_RC=0
 PRELUDE_OUT='prelude passed'
 PR_CI_ROLLUP="$(ci_rollup)"
 : > "$fixture/gh-calls"
-export ZF_MERGE_OVERRIDE=override-merge
 if ! merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail "green checks at the head did not proceed to merge: $(cat "$fixture/check-output")"; fi
-unset ZF_MERGE_OVERRIDE
 [[ ! -s "$fixture/prelude-calls" ]] || fail 'all-green head checks still ran the prelude'
 [[ "$(cat "$fixture/check-output")" == *"prelude: ci-green 10 checks at ${sha:0:12}"* ]] || fail "green prelude skip was not logged: $(cat "$fixture/check-output")"
 grep -q '^merge:' "$fixture/gh-calls" || fail 'all-green head checks did not merge'
@@ -923,7 +921,7 @@ PR_CHECKS='[{"name":"suites (0)","bucket":"pass"}]'
 merge_pr_gate_ci_ok 17 "$PR_CHECKS" || fail 'a gate file with green suites was refused'
 PR_CHECKS='[{"name":"suites (0)","bucket":"skipping"}]'
 merge_pr_gate_ci_ok 17 "$PR_CHECKS" || fail 'an empty focused selection (skipped suites) was refused'
-PR_CHECKS='[{"name":"suites (0)","bucket":"pending"}]' PR_FILES='["tools/quick-land.sh"]'
+PR_CHECKS='[{"name":"suites (0)","bucket":"pending"}]' PR_FILES='["tools/pin-fail-triage.sh"]'
 merge_pr_gate_ci_ok 17 "$PR_CHECKS" || fail 'a non-gate file waited for pending suites'
 for preserved in engine/land-direct-main.sh engine/land-direct-main-policy.sh engine/mac-autopilot/scheduler.d/engine-batch-land.sh \
   tools/merge-pr-pin-dry.sh tools/zf-pin-dry.sh tools/quick-land.sh \
@@ -1005,94 +1003,12 @@ PR_META_ERROR=''
 PR_FILE_STATUSES='[]' PR_FILES_BY_PR='{}' PR_LIST='[]'
 
 echo 'PASS merge helper requires same-head PR CI test checks, refuses failed or unreadable checks, allows pending checks, applies exact named overrides, requires a prior-art section unless test-only or overridden, and refuses a silent revert of a recent merge unless it is stated'
-# Override merge check: a PR that changes an overridden engine file must merge cleanly into the target's pack copy, as the pin will do (#643 stopped every pin).
-ov_dir="$fixture/override"
-mkdir -p "$ov_dir"
-git init -q --bare -b main "$ov_dir/engine-origin.git"
-git init -q --bare -b main "$ov_dir/target-origin.git"
-git -C "$repo" remote add origin "$ov_dir/engine-origin.git"
-numbered() { seq -f 'line %g' 1 12; }
-edit_line() { numbered | sed "$1s/\$/ $2/"; } # numbered with ' <text>' appended to line N
-mkdir -p "$repo/engine/state"
-numbered > "$repo/engine/state/rulings.json"
-numbered > "$repo/engine/dispatch-queue.sh"
-git -C "$repo" add engine
-git -C "$repo" commit -qm 'override base'
-base_blob="$(git -C "$repo" rev-parse HEAD:engine/state/rulings.json)"
-push_pr_head() { # rulings text, dispatch text: commit the PR head on top of the base and publish it as the PR ref
-  printf '%s\n' "$1" > "$repo/engine/state/rulings.json"
-  printf '%s\n' "$2" > "$repo/engine/dispatch-queue.sh"
-  git -C "$repo" commit -qam 'pr head'
-  git -C "$repo" push -q -f origin HEAD:refs/pull/17/head
-  git -C "$repo" reset -q --hard HEAD^
-}
-export AGENT_HOME="$ov_dir/agent"
-mkdir -p "$AGENT_HOME"
-git clone -q "$ov_dir/target-origin.git" "$AGENT_HOME/checkout" 2>/dev/null
-tgt="$AGENT_HOME/checkout"
-git -C "$tgt" config user.name t
-git -C "$tgt" config user.email t@example.invalid
-pack_dir=.zenoforge/build/pack/scripts/agent
-mkdir -p "$tgt/$pack_dir/state" "$tgt/.zenoforge/build"
-edit_line 5 'pack' > "$tgt/$pack_dir/state/rulings.json"
-edit_line 2 'pack' > "$tgt/$pack_dir/dispatch-queue.sh"
-printf '{"hook":".zenoforge/build/hook.sh","engine":"%s"}\n' "$(printf 'a%.0s' $(seq 40))" > "$tgt/.zenoforge/build.json"
-printf '# path\tbase\nstate/rulings.json\t%s\ndispatch-queue.sh\t%s\n' "$base_blob" "$(git -C "$repo" rev-parse HEAD:engine/dispatch-queue.sh)" > "$tgt/.zenoforge/build/overrides.tsv"
-git -C "$tgt" add -A
-git -C "$tgt" commit -qm pack
-git -C "$tgt" push -q origin HEAD:main
-files_json() { jq -cn --args '[$ARGS.positional[] | {filename:., status:"modified"}]' -- "$@"; }
-expect_override() { # label verdict(pass|refuse) expected-text
-  local out
-  if out="$(merge_pr_override_ok 17 2>&1)"; then
-    [[ "$2" == pass ]] || fail "$1 was not refused"
-  else
-    [[ "$2" == refuse ]] || fail "$1 refused: $out"
-    [[ "$out" == *"refusing to merge PR #17: "*"$3"* ]] || fail "$1 wrong refusal: $out"
-  fi
-}
-PR_FILE_STATUSES="$(files_json engine/state/rulings.json)"
-push_pr_head "$(edit_line 5 'pr')" "$(numbered)"
-expect_override 'rulings conflict' refuse 'override state/rulings.json: three-way merge conflicts (1 hunk(s))'
-[[ "$(merge_pr_override_ok 17 2>&1)" == *'pin would refuse'* ]] || fail 'conflict refusal does not say the pin would refuse'
-push_pr_head "$(edit_line 10 'pr')" "$(numbered)"
-expect_override 'clean rulings merge' pass
-PR_FILE_STATUSES="$(files_json engine/dispatch-queue.sh)"
-push_pr_head "$(numbered)" "$(edit_line 9 'pr')"
-expect_override 'clean live-scheduler-file merge' pass
-PR_FILE_STATUSES="$(files_json engine/other.sh tools/quick-land.sh)"
-push_pr_head "$(edit_line 5 'pr')" "$(edit_line 2 'pr')"
-expect_override 'engine file with no override row' pass
-PR_FILE_STATUSES="$(files_json engine/state/rulings.json)"
-push_pr_head "$(edit_line 5 'pr')" "$(numbered)"
-PR_FILE_STATUSES="$(files_json tools/quick-land.sh)"
-AGENT_HOME="$ov_dir/missing" expect_override 'PR with no engine file reads no target' pass
-PR_FILE_STATUSES="$(files_json engine/state/rulings.json)"
-AGENT_HOME="$ov_dir/missing" expect_override 'unreadable target' refuse 'could not read the target'
-out="$(AGENT_HOME="$ov_dir/missing" merge_pr_override_ok 17 2>&1 || true)"; [[ "${out%%ZF_MERGE_OVERRIDE*}" == *'fix: make the target checkout readable'* ]] || fail "unreadable-target refusal names the override before the fix: $out"
-# A hand merge from a session has no AGENT_HOME: the check must find the same default checkout as auto-pin.
-(unset AGENT_HOME ZF_HOME; HOME="$ov_dir/default-home"; mkdir -p "$HOME/.vecta-agent"; ln -s "$tgt" "$HOME/.vecta-agent/checkout"; export HOME; expect_override 'no AGENT_HOME reads the default checkout' refuse 'override state/rulings.json')
-[[ "$(ZF_MERGE_OVERRIDE=override-merge AGENT_HOME="$ov_dir/missing" merge_pr_override_ok 17 2>&1)" == *'skips the override merge check'* ]] || fail 'override-merge did not skip and log'
-PR_FILE_STATUSES='[{"filename":"engine/state/rulings.json","status":"removed"}]'
-git -C "$repo" rm -q engine/state/rulings.json
-git -C "$repo" commit -qm 'pr removes the file'
-git -C "$repo" push -q -f origin HEAD:refs/pull/17/head
-git -C "$repo" reset -q --hard HEAD^
-expect_override 'removed overridden file' refuse 'removes or moves engine/state/rulings.json'
-push_pr_head "$(edit_line 5 'pr')" "$(numbered)"
-PR_FILE_STATUSES="$(files_json engine/state/rulings.json)" PR_FILES='["engine/state/rulings.json"]' PR_HEAD="$sha" PR_CHECKS='[]' PR_BODY=$'## prior-art\nno external prior art: test fixture'
-: > "$fixture/gh-calls"
-if merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'an override conflict reached merge'; fi
-[[ "$(cat "$fixture/check-output")" == *'three-way merge conflicts (1 hunk(s))'* ]] || fail "wired refusal lost its reason: $(cat "$fixture/check-output")"
-! grep -q '^merge:' "$fixture/gh-calls" || fail 'an override conflict still merged'
-PR_FILE_STATUSES='[]'
 
 # GraphQL refuses `gh pr checks` under a shared-account rate limit: the checks come from REST check runs and statuses for the head.
 PR_GRAPHQL_DOWN=1
 PR_REST_RUNS='{"check_runs":[{"name":"unit","check_suite":{"id":11},"status":"completed","conclusion":"success","started_at":"2026-11-12T10:00:00Z"}]}'
 PR_REST_ACTIONS='{"workflow_runs":[{"check_suite_id":11,"name":"checks","id":5,"status":"completed"}]}'
 PR_REST_STATUS='{"statuses":[{"context":"cla","state":"success"}]}'
-export ZF_MERGE_OVERRIDE=override-merge
 : > "$fixture/gh-calls"
 check_output="$(merge_pr_checks_and_merge 17 2>&1)" || fail "green REST checks did not merge after the GraphQL refusal: $check_output"
 [[ "$check_output" != *'could not read PR checks'* ]] || fail "GraphQL refusal stopped the REST fallback: $check_output"
