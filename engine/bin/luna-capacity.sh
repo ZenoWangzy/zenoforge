@@ -126,6 +126,24 @@ slice_room_mb() { # prints MB left under the worker slice's memory.high, or noth
   echo $(( (high - cur) / 1048576 ))
 }
 worker_scope_runs() { local scope n=0; for scope in "$LUNA_WORKER_SLICE_DIR"/luna-*.scope "$LUNA_WORKER_SLICE_DIR"/zc-*.scope; do [[ -d "$scope" ]] || continue; n=$((n+1)); done; echo "$n"; }
+growth_gap_mb() {
+  local scope b cur mb peak gap=0
+  local -A peaks=()
+  for scope in "$LUNA_WORKER_SLICE_DIR"/luna-*.scope "$LUNA_WORKER_SLICE_DIR"/zc-*.scope; do
+    [[ -d "$scope" ]] || continue
+    b=luna; [[ "${scope##*/}" == zc-* ]] && b=zc
+    cur=$(cat "$scope/memory.current" 2>/dev/null) || continue
+    [[ "$cur" =~ ^[0-9]+$ ]] || continue
+    if [[ -z "${peaks[$b]:-}" ]]; then
+      peaks[$b]="$(luna_backend_peak_p90 "$b")"
+      [[ -n "${peaks[$b]}" ]] || { read -r peak _ <<< "$(worker_peak_mb "$b")"; peaks[$b]=$peak; }
+    fi
+    mb=$((cur / 1048576))
+    peak=${peaks[$b]}
+    if (( mb < peak )); then gap=$((gap + peak - mb)); fi
+  done
+  echo "$gap"
+}
 # 11-21 (queue row 881): the flat 1200 MB peak held implement stations out for hours at memory.high 3072 while real
 # workers peaked far lower. One ended luna/zc scope appends its cgroup memory.peak to a backend-keyed rolling tail,
 # and the gate uses that backend's p90 with execution-admission.py's 512 MB calibration floor. Sibling of the
@@ -286,7 +304,7 @@ slice_cpu_used() { # latest worker CPU average in cores (zf-workers.slice only; 
 }
 BOX_ROOM_WHY=""
 box_has_room() { # optional waiter age in seconds, then the asking backend (luna|zc); shared by bin/luna, bin/zc, and the priority hold
-  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" runs scope_runs avail reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display
+  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" runs scope_runs avail growth_gap reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display
   BOX_ROOM_WHY=""
   [[ "$age" =~ ^[0-9]+$ ]] || age=0
   runs=$(codex_runs)
@@ -305,7 +323,8 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
     BOX_ROOM_WHY="MemAvailable, worker peak, or MemoryHigh unavailable"
     return 1
   fi
-  reserved_avail=$((avail - reserve_peak))
+  growth_gap=$(growth_gap_mb)
+  reserved_avail=$((avail - reserve_peak - growth_gap))
   (( reserved_avail > 0 )) || reserved_avail=0
   if [[ -n "$slice" ]] && (( slice < peak )); then
     BOX_ROOM_WHY="worker slice ${slice}MB left under memory.high < ${peak}MB worker peak backend=${backend:--} source=${peak_source:-default}"
