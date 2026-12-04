@@ -1,3 +1,4 @@
+source "$(dirname -- "${BASH_SOURCE[0]}")/bot-comment-markers.sh"
 
 # Batch per-label reads and refresh within the existing GH call timeout. This
 # caps staleness at one live-read bound; our own issue edits invalidate cache.
@@ -257,12 +258,14 @@ sweep_reopened_issues() {
 }
 
 maintainer_test_issue_candidate() {
-  local issue_json="$1" roster="${ZF_AGENT_RECIPIENTS_FILE:-$AGENT_HOME/recipients.json}" founder_login
+  local issue_json="$1" roster="${ZF_AGENT_RECIPIENTS_FILE:-$AGENT_HOME/recipients.json}" founder_login filter
   [ -f "$roster" ] || return 1
   founder_login="$(jq -r '.founder_login // empty' "$roster" 2>/dev/null)" || return 1
   [ -n "$founder_login" ] || return 1
-  jq -e --arg maintainer "$founder_login" --arg bot_marker "$BOT_COMMENT_MARKER" \
-    --arg recut_marker "$RECUT_CHILD_MARKER" "$MAINTAINER_TEST_CANDIDATE_FILTER" \
+  filter="$(bot_comment_jq "$MAINTAINER_TEST_CANDIDATE_FILTER")" || return 1
+  jq -e --arg maintainer "$founder_login" --arg bot_marker_legacy "$BOT_COMMENT_MARKER_LEGACY" \
+    --arg bot_marker_neutral "$BOT_COMMENT_MARKER_NEUTRAL" \
+    --arg recut_marker "$RECUT_CHILD_MARKER" "$filter" \
     <<< "$issue_json" >/dev/null 2>&1
 }
 
@@ -302,17 +305,19 @@ label_maintainer_test_issue() {
 
 
 label_maintainer_test_candidates() {
-  local issues="$1" live_issue_json n candidates founder_login
+  local issues="$1" live_issue_json n candidates founder_login filter
   local budget_sec reserve_sec now_ms stop_ms read_sec
   local roster="${ZF_AGENT_RECIPIENTS_FILE:-$AGENT_HOME/recipients.json}"
   jq -e 'type == "array" and all(.[]; type == "object" and (.labels | type == "array"))' \
     <<< "$issues" >/dev/null || return 1
   [ -f "$roster" ] || { printf '%s\n' "$issues"; return 0; }
   founder_login="$(jq -r '.founder_login // empty' "$roster" 2>/dev/null)" || return 1
+  filter="$(bot_comment_jq "[.[] | select(any(.labels[]?; .name == \"founder-test\") | not) | select($MAINTAINER_TEST_CANDIDATE_FILTER)]")" || return 1
   # Same predicate as point classification; batch the unchanged local gates.
-  candidates="$(jq -c --arg maintainer "$founder_login" --arg bot_marker "$BOT_COMMENT_MARKER" \
+  candidates="$(jq -c --arg maintainer "$founder_login" --arg bot_marker_legacy "$BOT_COMMENT_MARKER_LEGACY" \
+    --arg bot_marker_neutral "$BOT_COMMENT_MARKER_NEUTRAL" \
     --arg recut_marker "$RECUT_CHILD_MARKER" \
-    "[.[] | select(any(.labels[]?; .name == \"founder-test\") | not) | select($MAINTAINER_TEST_CANDIDATE_FILTER)]" \
+    "$filter" \
     <<< "$issues" | python3 -c '
 import json, pathlib, sys
 states = pathlib.Path(sys.argv[1])
