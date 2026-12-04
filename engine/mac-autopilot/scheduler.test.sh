@@ -1210,7 +1210,7 @@ SH
   mkdir -p "$TF/repo/engine/bin"
   cp -a "$script_dir" "$TF/repo/engine/mac-autopilot"
   cp "$repo_root/engine/bin/luna-capacity.sh" "$TF/repo/engine/bin/luna-capacity.sh"
-  copy_agent_library "$TF/repo/engine" lib.d/codex-mcp.sh lib.d/model-not-found-cache.bash intake-priority-policy.jq
+  copy_agent_library "$TF/repo/engine" lib.d/codex-mcp.sh lib.d/model-not-found-cache.bash lib.d/teammate-claims.sh lib.d/teammate-claims.jq intake-priority-policy.jq
   cp "$TF/supervisor/autopi/config.json" "$TF/repo/engine/mac-autopilot/config.template.json"
   # merge_candidates 每拍经 $HERE/../../ci/ 调 pr-required-aggregate.mjs（16e097913 起按 run/时间
   # 取同 head 最新检查行）；夹具 repo 是 engine 子集，需一并带上。
