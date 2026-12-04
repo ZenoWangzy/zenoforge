@@ -11,6 +11,8 @@ AGENT_HOME=${AGENT_HOME:-$HOME/.vecta-agent}
 ZF_STATE_HOME=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
 export ZF_STATE_HOME
 C=${ZF_AUTO_PIN_CLONE:-$ZF_AUTO_PIN_HOME/clones/pz-zf-review-verdict-clobber}
+engine_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../engine" 2>/dev/null && pwd -P) || engine_dir=''
+[[ -f "$engine_dir/engine-pin.sh" && -f "$engine_dir/release/channel.sh" ]] || engine_dir="$C/engine"
 transport_path="$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/transport.sh"
 [[ -f "$transport_path" ]] || transport_path="$C/engine/lib.d/transport.sh"
 source "$transport_path"
@@ -68,16 +70,129 @@ sync_tool_clone() { # next -> 0 always
   return 0
 }
 
+auto_pin_channel_cache_file() {
+  local selection=$1 remote=${ZF_ENGINE_CHANNEL_REMOTE:-https://github.com/ZenoWangzy/zenoforge.git} cache_key
+  cache_key=$(printf '%s\n%s\n' "$remote" "$selection" | sha256sum) || return 1
+  cache_key=${cache_key%% *}
+  printf '%s/engine-channel-refreshes/%s\n' "$ZF_STATE_HOME" "$cache_key"
+}
+
+auto_pin_channel_refresh_due() {
+  local selection=$1 refresh_secs=${ZF_AUTO_PIN_CHANNEL_REFRESH_SECS:-300} cache_file now cached_at='' last current_pin active current_selection
+  if [[ "$selection" =~ ^[0-9a-f]{40}$ ]]; then
+    return 0
+  fi
+  [[ "$refresh_secs" =~ ^[0-9]{1,6}$ ]] || refresh_secs=300
+  refresh_secs=$((10#$refresh_secs))
+  ((refresh_secs > 0)) || return 0
+  cache_file=$(auto_pin_channel_cache_file "$selection") || return 0
+  [[ -r "$cache_file" ]] || return 0
+  read -r cached_at < "$cache_file" || true
+  [[ "$cached_at" =~ ^[0-9]{1,10}$ ]] || return 0
+  now=$(date +%s) || return 0
+  if ((now >= cached_at && now - cached_at < refresh_secs)); then
+    last=$(cat "$state" 2>/dev/null || true)
+    current_pin=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL= \
+      bash "$engine_dir/engine-pin.sh" desired 2>/dev/null || true)
+    active=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" \
+      bash "$engine_dir/engine-pin.sh" current 2>/dev/null || true)
+    current_selection=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL= \
+      bash "$engine_dir/engine-pin.sh" selection 2>/dev/null || true)
+    if [[ -n "$last" && "$last" == "$current_pin" && "$current_pin" == "$active" \
+      && "$current_selection" == "$selection" ]]; then
+      return 1
+    fi
+  fi
+  return 0
+}
+
+auto_pin_record_channel_refresh() {
+  local selection=$1 now cache_file cache_root tmp
+  [[ ! "$selection" =~ ^[0-9a-f]{40}$ ]] || return 0
+  now=$(date +%s) || return 1
+  cache_file=$(auto_pin_channel_cache_file "$selection") || return 1
+  cache_root="$ZF_STATE_HOME/engine-channel-refreshes"
+  (umask 077; mkdir -p -- "$cache_root") || return 1
+  chmod 700 -- "$cache_root" || return 1
+  tmp="$cache_file.tmp.$$"
+  (umask 077; printf '%s\n' "$now" > "$tmp") || return 1
+  mv -f -- "$tmp" "$cache_file" || return 1
+}
+
+auto_pin_resolve_selection() {
+  local selection=$1 remote=${ZF_ENGINE_CHANNEL_REMOTE:-https://github.com/ZenoWangzy/zenoforge.git}
+  local resolved
+  if [[ "$selection" =~ ^[0-9a-f]{40}$ ]]; then
+    printf '%s\n' "$selection"
+    return 0
+  fi
+  resolved=$(ZF_ENGINE_CHANNEL_REMOTE="$remote" bash "$engine_dir/engine-pin.sh" resolve "$selection") || return $?
+  [[ "$resolved" =~ ^[0-9a-f]{40}$ ]] || return 2
+  printf '%s\n' "$resolved"
+}
+
 # One pass: fetch, pin the oldest unpinned main commit. Returns 1 only when the checkout fails (the unit restarts the daemon).
 auto_pin_pass() {
-  local last next commit_time log rc pin_snapshot prev_live prev_pin
+  local last next commit_time log rc pin_snapshot requested_selector active_engine_sha current_pin current_selection prev_live prev_pin
+  local pin_source=''
   local psi_file psi_avg60 psi_max psi_wait_secs psi_waited psi_wait_for
+  requested_selector=${ZF_BUILD_ENGINE:-${ZF_ENGINE_CHANNEL:-}}
+  if [[ -n "$requested_selector" ]]; then
+    auto_pin_channel_refresh_due "$requested_selector" || return 0
+    git -C "$C" fetch -q origin main || { sleep "$idle"; return 0; }
+    git -C "$C" checkout -q --detach origin/main || return 1
+    if [[ ! "$requested_selector" =~ ^[0-9a-f]{40}$ ]] \
+      && ! bash "$engine_dir/release/channel.sh" validate "$requested_selector" >/dev/null 2>&1; then
+      echo "auto-pin: invalid engine selection '$requested_selector'" >&2
+      return 2
+    fi
+    next=$(auto_pin_resolve_selection "$requested_selector") || {
+      echo "auto-pin: could not resolve engine selection '$requested_selector'" >&2
+      return 2
+    }
+  fi
   mkdir -p "$logdir" || return 1
-  git -C "$C" fetch -q origin main || { sleep "$idle"; return 0; }
-  last=$(cat "$state")
-  next=$(git -C "$C" rev-list -1 --first-parent "$last..origin/main")
-  if [[ -z $next ]]; then sleep "$idle"; return 0; fi
-  git -C "$C" checkout -q --detach "$next" || return 1
+  if [[ -n "$requested_selector" ]]; then
+    last=$(cat "$state" 2>/dev/null || true)
+    if [[ "$next" == "$last" ]]; then
+      current_pin=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL= \
+        bash "$engine_dir/engine-pin.sh" desired 2>/dev/null || true)
+      active_engine_sha=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" \
+        bash "$engine_dir/engine-pin.sh" current 2>/dev/null || true)
+      if [[ "$current_pin" == "$next" && "$active_engine_sha" == "$next" ]]; then
+        current_selection=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL= \
+          bash "$engine_dir/engine-pin.sh" selection 2>/dev/null || true)
+        if [[ "$current_selection" != "$requested_selector" ]]; then
+          AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" \
+            bash "$engine_dir/engine-pin.sh" record-selection "$next" "$requested_selector" || return 1
+          echo "auto-pin: recorded selector=$requested_selector for active=$next"
+        fi
+        auto_pin_record_channel_refresh "$requested_selector" || :
+        sleep "$idle"
+        return 0
+      fi
+    fi
+    if ! git -C "$C" cat-file -e "$next^{commit}" 2>/dev/null; then
+      git -C "$C" fetch -q origin "$next" 2>/dev/null || git -C "$C" fetch -q origin main 2>/dev/null \
+        || { echo "auto-pin: published engine commit is unavailable: $next" >&2; sleep "$idle"; return 0; }
+    fi
+    git -C "$C" cat-file -e "$next^{commit}" 2>/dev/null \
+      || { echo "auto-pin: published engine commit is unavailable: $next" >&2; sleep "$idle"; return 0; }
+  else
+    git -C "$C" fetch -q origin main || { sleep "$idle"; return 0; }
+    last=$(cat "$state" 2>/dev/null || true)
+    if [[ ! "$last" =~ ^[0-9a-f]{40}$ ]]; then
+      last=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" bash "$engine_dir/engine-pin.sh" current 2>/dev/null || true)
+    fi
+    if [[ "$last" =~ ^[0-9a-f]{40}$ ]]; then
+      next=$(git -C "$C" rev-list -1 --first-parent "$last..origin/main")
+    else
+      next=$(git -C "$C" rev-list -1 --first-parent origin/main)
+    fi
+    if [[ -z $next ]]; then sleep "$idle"; return 0; fi
+    git -C "$C" checkout -q --detach "$next" || return 1
+    requested_selector=$next
+  fi
   commit_time=$(git -C "$C" log -1 --format=%cI "$next"); log="$logdir/${next:0:12}.log"
   psi_file=${ZF_AUTO_PIN_PSI_FILE:-/proc/pressure/cpu}
   psi_max=${ZF_AUTO_PIN_PSI_MAX:-60}
@@ -120,12 +235,22 @@ auto_pin_pass() {
   fi
   rc=0
   pin_snapshot="$ZF_STATE_HOME/engine-pin-configs/$next"
+  active_engine_sha=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" \
+    bash "$engine_dir/engine-pin.sh" current 2>/dev/null || true)
+  if [[ "$active_engine_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    pin_source=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" \
+      bash "$engine_dir/engine-pin.sh" config-dir "$active_engine_sha" 2>/dev/null || true)
+    [[ -f "$pin_source/build.json" ]] || pin_source=''
+  fi
   prev_live=$(readlink -- "$AGENT_HOME/engine-live" 2>/dev/null || true); prev_pin=$(cat -- "$ZF_STATE_HOME/engine-pin" 2>/dev/null || true)
-  (cd "$C" && timeout 500 bash tools/pin-vecta.sh "$next" "$pin_snapshot" --engine-pin) >>"$log" 2>&1 || rc=$?
+  (cd "$C" && ZF_LOCAL_CLONE="$C" ZF_ENGINE_SELECTION="$requested_selector" ZF_ENGINE_PIN_SOURCE_CONFIG="$pin_source" \
+    timeout 500 bash tools/pin-vecta.sh "$next" "$pin_snapshot" --engine-pin) \
+    >>"$log" 2>&1 || rc=$?
   if ((rc == 1)) && grep -Eq "already (pins|selects) ${next}([[:space:]]|$)" "$log"; then rc=0; fi
   if ((rc == 0)); then
     AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_REPO_DIR="$pin_snapshot" ZF_CONFIG_ROOT="$pin_snapshot" \
       ZF_PIN_PATH=1 ZF_PIN_BASE_ENGINE="$(cat "$ZF_STATE_HOME/engine-pin" 2>/dev/null || true)" ZF_LOCAL_CLONE="$C" \
+      ZF_ENGINE_SELECTION="$requested_selector" ZF_BUILD_ENGINE="$next" ZF_ENGINE_CHANNEL= \
       timeout 280 bash "$C/engine/engine-sync.sh" --converge "$pin_snapshot" "$AGENT_HOME" >>"$log" 2>&1 \
       || rc=$?
     if ((rc != 0)); then
@@ -146,7 +271,12 @@ auto_pin_pass() {
           pin_timer_finding "$next" "$log" || :
         }
     fi
-    echo "$next" > "$state"; echo "$(date -u +%H:%M:%S) PINNED ${next:0:12} at=$commit_time $(git -C "$C" log -1 --format=%s "$next" | cut -c1-70)"
+    active_engine_sha=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" \
+      bash "$engine_dir/engine-pin.sh" current 2>/dev/null || true)
+    if [[ "$active_engine_sha" == "$next" ]]; then
+      auto_pin_record_channel_refresh "$requested_selector" || :
+    fi
+    echo "$next" > "$state"; echo "$(date -u +%H:%M:%S) PINNED ${next:0:12} selector=$requested_selector active=${active_engine_sha:-unknown} at=$commit_time $(git -C "$C" log -1 --format=%s "$next" | cut -c1-70)"
     sync_tool_clone "$next" || :
   else
     echo "$(date -u +%H:%M:%S) PIN-FAILED ${next:0:12} log=$log"; grep -E 'pin-vecta:|refus|add this row' "$log" | tail -4 | cut -c1-200
@@ -189,7 +319,7 @@ auto_pin_model_guard() { # <next sha> <engine-live target before the pin> <engin
 auto_pin_converge_external_pin() {
   local pin_file=${ZF_ENGINE_PIN_FILE:-$ZF_STATE_HOME/engine-pin}
   local legacy_pin_file=${ZF_ENGINE_PIN_LEGACY_FILE:-$AGENT_HOME/engine-pin}
-  local helper="$C/engine/engine-pin.sh" snapshot desired current status=0
+  local helper="$engine_dir/engine-pin.sh" snapshot desired current status=0
   [[ ( -f "$pin_file" || -f "$legacy_pin_file" ) && -f "$helper" ]] || return 0
   if [[ -f "$pin_file" ]]; then
     desired=$(cat -- "$pin_file") || return 1
@@ -199,11 +329,13 @@ auto_pin_converge_external_pin() {
   [[ "$desired" =~ ^[0-9a-f]{40}$ ]] || return 1
   snapshot=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" bash "$helper" config-dir "$desired") || return 1
   [[ -f "$snapshot/build.json" ]] || return 1
-  desired=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= bash "$helper" desired < "$snapshot/build.json") || return 1
+  desired=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL= \
+    bash "$helper" desired < "$snapshot/build.json") || return 1
   current=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" bash "$helper" current 2>/dev/null || true)
   [[ "$desired" != "$current" ]] || return 0
   echo "$(date -u +%H:%M:%S) CONVERGE-EXTERNAL-PIN desired=${desired:0:12} active=${current:0:12}"
-  AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= ZF_REPO_DIR="$snapshot" ZF_CONFIG_ROOT="$snapshot" \
+  AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL= \
+    ZF_REPO_DIR="$snapshot" ZF_CONFIG_ROOT="$snapshot" \
     ZF_PIN_PATH=1 ZF_PIN_BASE_ENGINE="$current" ZF_LOCAL_CLONE="$C" \
     timeout 280 bash "$C/engine/engine-sync.sh" --converge "$snapshot" "$AGENT_HOME" || status=$?
   if ((status != 0)); then
