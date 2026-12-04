@@ -103,16 +103,9 @@ echo 'case3 ok'
 rm -rf -- "$FAKE_DEPS_DIR" && mkdir -p "$FAKE_DEPS_DIR"
 cat >"$FAKE_ISSUES_FILE" <<'JSON'
 [
-  {"number":200,"body":"## Same-file note
-Touches the files of #201. Open PR #1994.
-## prior-art
-","labels":[{"name":"ready-for-agent"}]},
-  {"number":201,"body":"## Same-file note
-Also touches #200.
-","labels":[{"name":"in-progress"}]},
-  {"number":202,"body":"## Same-file note
-Closed #99 and PR #1994 only.
-","labels":[{"name":"ready-for-agent"}]}
+  {"number":200,"body":"## Same-file note\nTouches the files of #201. Open PR #1994.\n## prior-art\n","labels":[{"name":"ready-for-agent"}]},
+  {"number":201,"body":"## Same-file note\nAlso touches #200.\n","labels":[{"name":"in-progress"}]},
+  {"number":202,"body":"## Same-file note\nClosed #99 and PR #1994 only.\n","labels":[{"name":"ready-for-agent"}]}
 ]
 JSON
 run_tick
