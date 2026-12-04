@@ -67,7 +67,7 @@ def parallel_gh_json(commands, timeout, fanout, batch_timeout, run_json, on_unav
     return results
 
 
-def git_revert_times(root, tip="HEAD", on_unavailable=None):
+def git_revert_times(root, tip="HEAD", on_unavailable=None, revert_shas=None):
     """Map reverted merge SHAs to their newest revert commit time on a Git tip."""
     timeout = 20
     def unavailable(reason):
@@ -76,7 +76,7 @@ def git_revert_times(root, tip="HEAD", on_unavailable=None):
 
     try:
         result = subprocess.run(
-            ["git", "-C", root, "log", "--format=%ct%x00%B%x1e", "--grep=This reverts commit", tip],
+            ["git", "-C", root, "log", "--format=%ct%x00%H%x00%B%x1e", "--grep=This reverts commit", tip],
             capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         unavailable(f"timeout {timeout}s")
@@ -89,8 +89,9 @@ def git_revert_times(root, tip="HEAD", on_unavailable=None):
         return None
     reverted = {}
     for record in result.stdout.split("\x1e"):
-        epoch, separator, message = record.partition("\x00")
-        if not separator:
+        epoch, separator, rest = record.partition("\x00")
+        commit, separator_sha, message = rest.partition("\x00")
+        if not separator or not separator_sha:
             continue
         try:
             at = datetime.fromtimestamp(int(epoch.strip()), timezone.utc)
@@ -99,6 +100,8 @@ def git_revert_times(root, tip="HEAD", on_unavailable=None):
         for merge_sha in re.findall(r"This reverts commit ([0-9a-f]{40})\.", message):
             if merge_sha not in reverted or at > reverted[merge_sha]:
                 reverted[merge_sha] = at
+                if revert_shas is not None:
+                    revert_shas[merge_sha] = commit
     return reverted
 
 

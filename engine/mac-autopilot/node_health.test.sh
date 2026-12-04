@@ -1425,6 +1425,13 @@ acceptance = n.delivery_metrics(
     [{"issue":101, "sha":"b"*40, "at":"2026-10-25T00:00:00Z"}], [], now)
 assert acceptance["values"]["delivery.issue_to_accept_p50_30d_hours"] == 120, acceptance
 assert acceptance["values"]["delivery.unverified_merge_30d_pct"] is None and acceptance["details"]["stamped_merged_units_30d"] == 0, acceptance
+# Merge-based rate: a merged unit reverted on main with no release acceptance counts; the acceptance rate stays NO-DATA.
+merge_units = [{"id":f"m-{i}", "merge_sha":f"{2000+i:040x}", "history":[{"stage":"merged", "at":"2026-10-24T20:00:00Z"}]} for i in range(3)]
+merge_revert = n.delivery_metrics(merge_units, [], [], [], [], now, repo="example-maintainer/example-repo",
+    reverted_merge_times={f"{2001:040x}": n.ts("2026-10-24T22:00:00Z")}, reverted_revert_shas={f"{2001:040x}": "e"*40})
+assert round(merge_revert["values"]["delivery.merge_revert_rate_30d_pct"], 1) == 33.3, merge_revert
+assert merge_revert["details"]["merge_reverted_units_30d"] == [{"unit":"m-1", "merge_sha":f"{2001:040x}", "revert_sha":"e"*40}], merge_revert
+assert merge_revert["values"]["delivery.revert_rate_30d_pct"] is None, merge_revert
 # An older unit with no issue field joins by its branch agent/issue-N.
 by_branch = n.delivery_metrics(
     [{"id":"pr-201", "pr":201, "branch":"agent/issue-101", "merge_sha":"a"*40,
