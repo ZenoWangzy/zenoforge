@@ -236,7 +236,8 @@ function gitPlanRepo() {
     version: 1,
     features: [feature('alpha', 'src/alpha'), feature('beta', 'src/beta')],
   }));
-  for (const file of ['src/alpha/a.ts', 'src/beta/b.ts']) {
+  // keep.ts stops git from removing a mapped directory once its last file moves or is deleted.
+  for (const file of ['src/alpha/a.ts', 'src/alpha/keep.ts', 'src/beta/b.ts', 'src/beta/keep.ts']) {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     writeFileSync(path.join(root, file), 'base\n');
   }
