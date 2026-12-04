@@ -474,7 +474,7 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   PR_AUTHOR=teammate-a; tick_pr_head() { printf '%s\n' "$sha"; }; dispatches=(); : > "$LOG"; rm -rf "$A/.teammate-owned-pr-heads"
   dispatch_pending true
   [[ "${dispatches[*]}" != issue-4903 ]] || fail 'local refill dispatched an implement worker to a teammate-owned PR'
-  grep -Fq "teammate-owned PR#503 head=$sha" "$LOG" || fail 'local refill did not record the teammate-owned PR head'
+  grep -Fq "teammate-owned PR#503 head=$sha" "$LOG" || fail "local refill did not record the teammate-owned PR head: why=$(tail -3 "$A/.dispatch-why" 2>/dev/null) log=$(tail -3 "$LOG")"
 )
 
 # A stale owner follows the ordinary footprint path and clears its wait markers after admission.
