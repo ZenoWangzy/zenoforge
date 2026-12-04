@@ -19,7 +19,8 @@ dispatch_issue_collect() {
     | if type != "object" then false
       else all($expected[]; . as $number
         | ($snapshot[($number | tostring)].state | IN("OPEN", "CLOSED"))
-          and ($snapshot[($number | tostring)].assignees | type == "array"))
+          and (($snapshot[($number | tostring)].assignees // null) == null
+            or ($snapshot[($number | tostring)].assignees | type == "array")))
       end
   ' <<<"$snapshot" >/dev/null || return 1
   DISPATCH_ISSUE_STATES="$snapshot"
@@ -34,18 +35,30 @@ dispatch_issue_claim_snapshot_collect() {
   dispatch_teammate_pr_collect || { DISPATCH_TEAMMATE_PR_CENSUS=''; return 0; }
 }
 dispatch_new_issue_start_candidate() {
+  [[ "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]] || return 1
   jqf -e '
     .stage == "implement-pending"
     and (.issue | type) == "number"
-    and ([((.history // [])[]?) | select(.stage == "write-start")] | length == 0)
+    and (.pr == null)
+    and (.legacy_direct_main // false) != true
+    and ((.history // []) | length == 0)
+    and ((.hold_handoff_episode // "") == "")
+    and ((.handoff_start_ref // "") == "")
+    and ((.handoff_worktree_sha // "") == "")
   ' <<<"$1" >/dev/null
 }
 dispatch_new_issue_claim_candidate_exists() {
+  [[ "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]] || return 1
   jqf -e '
     any(.units[]?;
       .stage == "implement-pending"
       and (.issue | type) == "number"
-      and ([((.history // [])[]?) | select(.stage == "write-start")] | length == 0)
+      and (.pr == null)
+      and (.legacy_direct_main // false) != true
+      and ((.history // []) | length == 0)
+      and ((.hold_handoff_episode // "") == "")
+      and ((.handoff_start_ref // "") == "")
+      and ((.handoff_worktree_sha // "") == "")
     )
   ' "$UNITS" >/dev/null
 }
@@ -65,6 +78,10 @@ dispatch_teammate_claim_allows_start() {
     return 1
   fi
   return 0
+}
+dispatch_new_issue_claim_gate() {
+  dispatch_new_issue_start_candidate "$2" || return 0
+  dispatch_teammate_claim_allows_start "$1" "$2"
 }
 
 capture_worker_stdout_report() { # report-path command...

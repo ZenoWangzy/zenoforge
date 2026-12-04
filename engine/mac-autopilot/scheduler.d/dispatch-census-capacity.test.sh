@@ -29,6 +29,7 @@ STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 NOW_EPOCH="$(date +%s)"
 SCHED_LOCK_HELD=true
 DRY_RUN=0
+REPO=test/repo
 
 fail() { echo "dispatch-census-capacity.test.sh: $*" >&2; exit 1; }
 write_workers() { # n live implement workers

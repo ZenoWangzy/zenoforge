@@ -48,6 +48,7 @@ copy_decision_stage_map() {
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fixture="$test_env_root/gates"
+REPO=test/repo
 sup="$fixture/supervisor"
 mkdir -p "$fixture/bin"
 ln -sf "$script_dir/test-gh-shim.sh" "$fixture/bin/gh"
