@@ -3433,7 +3433,7 @@ git() {
   command git "$@"
 }
 dispatch() { dispatched+=("$1:$4"); }
-tick_prs_prime() { census_primes=$((census_primes + 1)); TICK_PRS='[]'; }; pr_branch_writer_gate() { return 0; }
+tick_prs_prime() { census_primes=$((census_primes + 1)); TICK_PRS='[]'; }; pr_branch_writer_gate_for_branch() { return 0; }
 tick_pr_head() { printf '%s\n' 0123456789abcdef0123456789abcdef01234567; }
 pick() { PICK_MODEL=fixture-model; PICK_EFFORT=high; }
 # This suite checks scheduler behavior; family availability is covered by
@@ -7200,11 +7200,11 @@ sched_run_case unstubbed_gh
 sched_case_unstubbed_gh_redirected_stderr() (
   new_tick_fixture unstubbed-gh-redirected-stderr
   export SCHED_TEST_UNSTUBBED_GH_CALL='issue list'
-  pr_branch_writer_gate() { return 0; }
   local id=issue-8804 branch=agent/issue-8804 title='split followup fixture' sha dead_pid output rc
   mkdir -p "$TF/clones/wt-$id"
   true & dead_pid=$!; wait "$dead_pid"
   sha="$(command cat "$TF/main-sha")"
+  printf '%s\n' "$sha" > "$TF/pr-head-8804"
   command jq -n --arg id "$id" --arg branch "$branch" --arg title "$title" \
     '{units:[{id:$id,issue:8804,title:$title,lane:"pr",branch:$branch,stage:"implement",history:[]}]}' \
     > "$TF/supervisor/autopi/units.json"

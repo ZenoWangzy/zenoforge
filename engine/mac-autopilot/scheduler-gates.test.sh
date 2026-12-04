@@ -3411,6 +3411,7 @@ gh() {
 mkdir -p "$stack_wt"
 command git clone -q "$stack_remote" "$stack_wt/wt-issue-3"
 command git -C "$stack_wt/wt-issue-3" checkout -q -b agent/issue-3 refs/remotes/origin/main
+command git -C "$stack_wt/wt-issue-3" push -q origin HEAD:refs/heads/agent/issue-3
 units "$(jq -cn --arg parent "$stack_parent_new" '{units:[
   {id:"issue-1",issue:1,lane:"pr",pr:101,branch:"agent/issue-1",stage:"ready-to-merge",approved_sha:$parent,reviewed_pr_head:$parent,history:[]},
   {id:"issue-3",issue:3,lane:"pr",pr:103,branch:"agent/issue-3",labels:["stack-pilot"],stage:"blocked-external",blocked_on:1,history:[]}

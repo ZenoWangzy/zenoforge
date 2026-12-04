@@ -424,6 +424,7 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   matt_method_rule() { :; }; decision_scope() { :; }; feature_verification_prompt() { :; }
   verification_plan_for_state() { printf '{}'; }; verification_plan_brief() { :; }
   implement_report_sections() { printf 'fixture'; }; direct_main_worker_prompt() { printf '%s' "$1"; }
+  pr_branch_writer_gate_for_branch() { return 0; }
   footprint_checked=(); dispatches=()
   _footprint_room() { footprint_checked+=("$1:$TICK_FOOTPRINT_DEFER"); return 0; }
   dispatch_if_room() { dispatches+=("$1"); return 1; }
