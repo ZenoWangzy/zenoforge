@@ -2,7 +2,11 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-trap 'rm -rf -- "$test_env_root"' EXIT
+cleanup_engine_sync_test() {
+  chmod -R u+w -- "$test_env_root" 2>/dev/null || :
+  test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
+}
+trap cleanup_engine_sync_test EXIT
 rollback_agent="$test_env_root/rollback-host"
 rollback_versions="$rollback_agent/engine-versions"
 rollback_old_sha=$(printf 'a%.0s' {1..40})
