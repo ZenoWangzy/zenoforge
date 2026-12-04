@@ -14,6 +14,7 @@ cat > "$tmp/work/tools/pin-vecta.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "$1" >> "$PIN_CALLS"
 printf '%s\n' "$*" >> "$PIN_ARGS"
+printf '%s\n' "${ZF_ENGINE_SELECTION:-}" >> "$PIN_SELECTOR_CALLS"
 [[ ! -e "$PIN_RC.rate" ]] || echo 'pin-vecta: GraphQL: API rate limit already exceeded' >&2
 exit "$(cat "$PIN_RC" 2>/dev/null || echo 0)"
 STUB
@@ -41,6 +42,7 @@ export ZF_AUTO_PIN_PSI_FILE=$tmp/cpu-pressure ZF_AUTO_PIN_LOAD_WAIT_SECS=900
 printf 'some avg10=0 avg60=0 avg300=0 total=1\n' > "$ZF_AUTO_PIN_PSI_FILE"
 export PIN_CALLS=$tmp/calls PIN_RC=$tmp/rc TRIAGE_CALLS=$tmp/triage-calls
 export PIN_ARGS=$tmp/pin-args
+export PIN_SELECTOR_CALLS=$tmp/pin-selectors
 mkdir -p "$tmp/bin"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/bin/systemctl"; chmod +x "$tmp/bin/systemctl"
 PATH="$tmp/bin:$PATH"; export PATH
@@ -317,6 +319,7 @@ g -C "$tool" remote set-url origin "$tmp/origin.git"
 cat > "$tmp/clone/tools/pin-vecta.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "$1" >> "$PIN_CALLS"
+printf '%s\n' "${ZF_ENGINE_SELECTION:-}" >> "$PIN_SELECTOR_CALLS"
 case "${PIN_STUB_MODE:-}" in
   already)
     echo "pin-vecta: .zenoforge/build.json already pins $1" >&2
@@ -453,5 +456,13 @@ grep -Fq "CONVERGE-FAILED ${c_both_fail:0:12}" "$both_fail_log.1" || fail 'the c
 grep -Fq "TIMER-CONVERGE-FAILED sha=$c_both_fail" "$both_fail_log" || fail 'a timer reconciliation failure lost its distinct log marker'
 grep -Fq "TIMER-CONVERGE-FAILED sha=$c_both_fail" "$ZF_ALERTS_FILE" || fail 'the timer alert was not distinguishable from engine convergence failure'
 ! grep -Eq '(^|[[:space:]])CONVERGE-FAILED([[:space:]]|$)' "$ZF_ALERTS_FILE" || fail 'the timer alert was labeled as an engine convergence failure'
+
+: > "$PIN_CALLS"
+: > "$PIN_SELECTOR_CALLS"
+ZF_BUILD_ENGINE="$c1" auto_pin_pass > "$tmp/exact-selection.out"
+grep -q "PINNED ${c1:0:12}" "$tmp/exact-selection.out" || fail 'configured exact SHA was not installed'
+[[ $(last) == "$c1" ]] || fail 'configured exact SHA was not recorded'
+[[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c1 converge " ]] || fail 'configured exact SHA did not converge'
+[[ $(cat "$PIN_SELECTOR_CALLS") == "$c1" ]] || fail 'configured selector was not passed to pin-vecta'
 
 echo "auto-pin.test.sh: ok"
