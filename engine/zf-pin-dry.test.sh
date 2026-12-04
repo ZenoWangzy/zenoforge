@@ -64,6 +64,7 @@ git init -q -b main "$engine_repo"
 git -C "$engine_repo" add .
 git -C "$engine_repo" commit -qm 'fixture engine base'
 old_engine=$(git -C "$engine_repo" rev-parse HEAD)
+printf 'zenoforge_sha=%s\n' "$old_engine" > "$fixture/BUILD-INFO"
 git clone -q --bare "$engine_repo" "$fixture/engine-origin.git"
 git -C "$engine_repo" remote add origin "$fixture/engine-origin.git"
 git -C "$engine_repo" fetch -q origin main:refs/remotes/origin/main

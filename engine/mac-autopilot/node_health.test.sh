@@ -2166,3 +2166,34 @@ row = next(row for row in health.score({wall.METRIC_ID: p50}, health.CRITERIA) i
 assert p50 is None and p90 is None and row[7] == "NO-DATA", (p50, p90, row)
 print("node_health PR CI wall score and freshness: PASS")
 CHECK
+
+python3 - "$script_dir" "$test_env_root" <<'CHECK' || fail 'explore unconfirmed share wrong'
+import json, pathlib, sys
+from datetime import datetime, timedelta, timezone
+sys.path.insert(0, sys.argv[1])
+import explore_health as e
+root = pathlib.Path(sys.argv[2]) / "explore-health"
+now = datetime(2026, 10, 24, 12, tzinfo=timezone.utc)
+UN = ["driver-error", "unconfirmed-budget-time", "unconfirmed-budget-tokens", "invalid-evidence"]
+def run(home, sha, outcomes, age_days=1):
+    d = home / "state" / "explore" / sha
+    d.mkdir(parents=True)
+    (d / "state.json").write_text(json.dumps({"started_epoch": (now - timedelta(days=age_days)).timestamp()}))
+    (d / "progress.jsonl").write_text("".join(json.dumps({"feature": f"f{i}", "outcome": o}) + "\n" for i, o in enumerate(outcomes)))
+def collect(home):
+    counts = {}
+    return e.collect(str(home), now, counts)[e.ID], counts.get(e.ID)
+home = root / "twenty"
+run(home, "a" * 40, UN[:4] + ["checked"] * 16)
+assert collect(home) == (20.0, 20), collect(home)
+home = root / "nineteen"
+run(home, "b" * 40, ["checked"] * 15 + UN[:4])
+value, n = collect(home)
+assert n == 19 and round(value, 2) == 21.05, (value, n)
+home = root / "old"
+run(home, "c" * 40, UN, age_days=8)
+assert collect(home) == (None, 0), collect(home)
+assert collect(root / "absent") == (None, 0), collect(root / "absent")
+assert f"`{e.ID}`" in open(sys.argv[1] + "/NODE-HEALTH.md").read()
+print("explore unconfirmed share: PASS")
+CHECK

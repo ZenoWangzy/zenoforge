@@ -266,7 +266,7 @@ if [ -n "$schema" ] && [ -n "${FAKE_RECUIT_SCHEMA_FILE:-}" ]; then
   cp "$schema" "$FAKE_RECUIT_SCHEMA_FILE"
 fi
 if [ "${FAKE_RECUIT_ACCEPT_CHILDREN:-0}" = 1 ]; then
-  jq -cn '{domain_verified:true,refuse_reason:"",needs_production_access:false,how:"The recut runner verifies child files and symbols against the checkout.",why:"Commit 97ed8be added the decision gate for issue #880.",acceptance_criteria:["A child is filed with its initial workflow label."],children:[{title:"verified child",body_md:"## What to build\n\nImplement the verified slice.",files:["seed.txt"],symbols:["seed"],blocked_by_child_indices:[]}]}' > "$out"
+  jq -cn '{domain_verified:true,refuse_reason:"",needs_production_access:false,how:"The recut runner verifies child files and symbols against the checkout.",why:"Commit 97ed8be added the decision gate for issue #880.",acceptance_criteria:["A child is filed with its initial workflow label."],children:[{title:"verified child",body_md:"## What to build\n\nImplement the verified slice.\n\n## Acceptance criteria\n- [ ] The report file is non-empty.\n  Judge: test -s report.txt\n- [ ] The report reads clearly.",files:["seed.txt"],symbols:["seed"],blocked_by_child_indices:[]}]}' > "$out"
 elif [ -n "${FAKE_RECUIT_RESPONSE_JSON:-}" ]; then
   printf '%s\n' "$FAKE_RECUIT_RESPONSE_JSON" > "$out"
 elif [ -n "${FAKE_RECUIT_REASON_FILE:-}" ]; then
@@ -764,6 +764,12 @@ ROADMAP_ISSUE_CREATE_INNER=1 run_once "needs-recut enhancement" '{"attempts":0}'
 assert_eq "roadmap-mode recut creates its child successfully: $RUN_OUTPUT" 0 "$RUN_STATUS"
 assert_contains "roadmap-mode recut adds needs-triage in the child create request" \
   "$GH_CREATE_CONTENT" '--label needs-triage'
+assert_contains "recut child output carries Judge for a checkable criterion" \
+  "$GH_LOG_CONTENT" 'Judge: test -s report.txt'
+assert_contains "recut child output keeps a criterion with no command check" \
+  "$GH_LOG_CONTENT" 'The report reads clearly.'
+assert_eq "recut child output has no Judge for the uncheckable criterion" 1 \
+  "$(grep -Fc 'Judge:' <<< "$GH_LOG_CONTENT" || true)"
 
 HAND_TEST_COMMENTS='[]'
 export ROADMAP_ISSUE_CREATE_INNER=1
