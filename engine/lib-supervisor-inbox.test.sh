@@ -204,6 +204,21 @@ INBOX_PRUNE_HOME="$(mktemp -d)"
 LIB_TEST_TMP_DIRS+=("$INBOX_PRUNE_HOME")
 export AGENT_HOME="$INBOX_PRUNE_HOME"
 mkdir -p "$INBOX_PRUNE_HOME/logs"
+prune_test_now='2026-12-03T12:00:00Z'
+date() {
+  local input
+  if [[ "${1:-}" == -u ]]; then shift; fi
+  if [[ "${1:-}" == -d ]]; then
+    input="${2:-}"
+    shift 2
+    case "$input" in
+      '23 hours ago'|'24 hours ago') input="$prune_test_now $input" ;;
+    esac
+    command date -u -d "$input" "$@"
+  else
+    command date -u -d "$prune_test_now" "$@"
+  fi
+}
 prune_day="$(date -u +%Y-%m-%d)"
 prune_recent_at="$(date -u -d '23 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
 prune_report_day="$(date -u -d "$prune_day 6 days ago" +%Y-%m-%d)"
@@ -254,6 +269,7 @@ assert_true 'wake pruning preserves current-day seen keys' \
 supervisor_inbox_append wake-ledger-test 'current-day-key'
 assert_eq 'current-day deduplication remains active after pruning' 20 \
   "$(awk -F '\t' -v day="$prune_day" '$1 >= day "T00:00:00Z" && $1 < day "T24:00:00Z" && $2 == "wake-ledger-test" { count++ } END { print count + 0 }' "$prune_wake_file")"
+unset -f date
 
 INBOX_EVENT_PRUNE_HOME="$(mktemp -d)"
 LIB_TEST_TMP_DIRS+=("$INBOX_EVENT_PRUNE_HOME")
