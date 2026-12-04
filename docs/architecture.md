@@ -331,9 +331,24 @@ Workers run with broad permissions by default. Codex runs in `danger-full-access
   files resolve from that path under the target's config root.
 - The `mechanism-registry.json` and `rule-files.json` seeds.
 
-A target may configure `.zenoforge/build.json` with `hook` (a path relative to
-its checkout) and `engine` (`stable`, `candidate`, or a full engine SHA).
-`tools/pin-vecta.sh` resolves a channel through the shared release-channel
+## 13. Engine release artifacts
+
+An engine release artifact is keyed by its selected full SHA. `pin-build.sh --artifact-build <engine-repository> <full-engine-sha> --out <artifact-root>`
+archives only `engine/` and `.agents/skills/` from that commit and records the
+full SHA and both included tree hashes in `BUILD-INFO`, with commit and root
+tree objects that bind those hashes back to the selected SHA. The artifact is
+read-only. `--artifact-check` verifies the SHA, tree hashes, required inputs,
+and allowed paths. `--artifact-preflight` runs the artifact's own
+`publish-preflight/run.sh` and `pin-gates.tsv`; only supported engine-owned
+gates run, and unsupported target-specific gates refuse with the selected SHA
+and reason. These commands do not read target config, overrides, product build
+or pack content, or intended-change lists. Product factories own their target
+build hooks and integration checks; those checks do not decide whether an
+engine artifact exists or is live.
+
+Separately, a target may configure `.zenoforge/build.json` with `hook` (a path
+relative to its checkout) and `engine` (`stable`, `candidate`, or a full engine
+SHA). `tools/pin-vecta.sh` resolves a channel through the shared release-channel
 resolver, then stores the resolved SHA and requested selector in Zenoforge host
 state without writing a target-repository pin. Auto-pin throttles repeat
 channel polls on a healthy host to `ZF_AUTO_PIN_CHANNEL_REFRESH_SECS` (300
@@ -342,8 +357,8 @@ resolver result. Before persisting pin state, the installer confirms the
 selected commit can be fetched from the engine origin, or is reachable from a
 freshly fetched `origin/main`, even when it already exists in the local object
 database. A fresh host seeds its first snapshot from the engine checkout's
-`.zenoforge` config.
-`engine/engine-sync.sh` exports the resolved SHA as
+`.zenoforge` config. `engine/engine-sync.sh` executes the configured hook with
+its build, check, or converge arguments and exports the resolved SHA as
 `ZF_BUILD_ENGINE` and the request as `ZF_ENGINE_SELECTION`.
 `engine/engine-pin.sh report` reads the active SHA from `engine-live` and
 reports it alongside the stored selector.

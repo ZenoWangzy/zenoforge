@@ -1,0 +1,5 @@
+{
+  ".github/workflows/engine-tests.yml": ["engine/pr-engine-suites.test.mjs"],
+  "engine/pr-suite-selection.mjs": ["engine/pr-engine-suites.test.mjs"],
+  "engine/related-tests.d/pr-engine-suites.json": ["engine/focused-test-paths.test.mjs"]
+}

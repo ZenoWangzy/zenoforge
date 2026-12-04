@@ -149,7 +149,7 @@ Each row is a measured incident or optimisation. Numbers are the measured values
 | 2026-11-12 | The clone pool only grows: 1,133 entries, about 95 GB | 4, 9 | #1045: `ensure_clone_impl` in `scheduler.d/clones.sh` creates unit clones; `cleanup_stale_clones` reclaims safe, inactive clones after seven days. |
 | 2026-12-03 | Merge-station fixture tracks peak active merges: expected 2 for disjoint PRs at lane limit 2 and 1 for intersecting paths; PR CI measurement pending. | 16 | zenoforge#2353 adds the concurrency assertions and records the peak. |
 
-No deterministic check exists yet for the traffic cases. Once #1026 is live, plan to tighten the daily traffic budget for codex-class work so that a regression triggers an alert.
+The daily traffic case is measured by `host.network_gb_per_day` in the [node health scorecard](../../engine/mac-autopilot/NODE-HEALTH.md).
 
 ## How to add a case
 
