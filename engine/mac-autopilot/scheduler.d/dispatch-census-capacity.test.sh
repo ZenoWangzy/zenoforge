@@ -727,6 +727,7 @@ tick_prs_changed
   }
   room_for() { return 0; }
   footprint_room() { return 0; }
+  pr_branch_writer_gate_for_branch() { return 0; }
   token_spend_gate() { return 0; }
   ticket_budget_reason() { :; }
   loop_rounds() { printf 0; }
