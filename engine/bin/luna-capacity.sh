@@ -126,8 +126,7 @@ slice_room_mb() { # prints MB left under the worker slice's memory.high, or noth
   echo $(( (high - cur) / 1048576 ))
 }
 worker_scope_runs() { local scope n=0; for scope in "$LUNA_WORKER_SLICE_DIR"/luna-*.scope "$LUNA_WORKER_SLICE_DIR"/zc-*.scope; do [[ -d "$scope" ]] || continue; n=$((n+1)); done; echo "$n"; }
-# 12-04 (#2531): a worker admitted minutes ago still grows toward its p90 peak, so MemAvailable does not yet show its share; hold back the gap to peak.
-growth_gap_mb() { # prints the MB that live luna/zc scopes still have to grow to reach their backend p90 peak (default peak with no samples)
+growth_gap_mb() {
   local scope b cur mb peak gap=0
   local -A peaks=()
   for scope in "$LUNA_WORKER_SLICE_DIR"/luna-*.scope "$LUNA_WORKER_SLICE_DIR"/zc-*.scope; do

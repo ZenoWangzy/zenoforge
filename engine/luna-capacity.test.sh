@@ -488,7 +488,6 @@ fi
 kill "$sampler_pid" 2>/dev/null || :
 wait "$sampler_pid" 2>/dev/null || :
 
-# 12-04 (#2531): young workers still growing toward their p90 peak hold back room, so a lower floor admits one worker, not a burst.
 rm -f -- "$store"
 for n in 1 2 3 4 5 6 7 8 9 10; do record_peak luna "luna-p90-$n" 1000; done
 make_n_scopes 0
