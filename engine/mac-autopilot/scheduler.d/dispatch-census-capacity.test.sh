@@ -29,6 +29,7 @@ STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 NOW_EPOCH="$(date +%s)"
 SCHED_LOCK_HELD=true
 DRY_RUN=0
+REPO=test/repo
 
 fail() { echo "dispatch-census-capacity.test.sh: $*" >&2; exit 1; }
 write_workers() { # n live implement workers
@@ -60,6 +61,10 @@ gh() {
     *) printf 'unexpected gh query during dispatch: %s\n' "$*" >&2; return 97 ;;
   esac
 }
+dispatch_issue_collect() {
+  DISPATCH_ISSUE_STATES="$(printf '%s\n' "$@" | command jq -Rn '[inputs | tonumber as $number | {key:($number | tostring),value:{number:$number,state:"OPEN",assignees:[],labels:[]}}] | from_entries')"
+}
+dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
 alive() { return 0; }
 SCHEDULER_AGENT_LIB="$fixture/supervisor-inbox-test.sh"
 printf '%s\n' 'supervisor_inbox_append_once() { :; }' > "$SCHEDULER_AGENT_LIB"
@@ -121,12 +126,13 @@ done
 (
   jq -n '{units:[{id:"issue-4903",issue:4903,stage:"review-pending",pr:503,branch:"agent/issue-4903",lane:"pr",title:"fixture review",history:[]}]}' > "$UNITS"
   slow_call_yield() { shift; "$@"; [[ "$SCHED_LOCK_HELD" != true ]] || LIVE_WORKER_CACHE_UNTIL=0; }
-  dispatch_issue_collect() { local old_until="$LIVE_WORKER_CACHE_UNTIL"; write_workers 8; LIVE_WORKER_CACHE_UNTIL="$old_until"; DISPATCH_ISSUE_STATES='{}'; snapshot_calls=$((snapshot_calls + 1)); }
+  dispatch_issue_collect() { local old_until="$LIVE_WORKER_CACHE_UNTIL"; write_workers 8; LIVE_WORKER_CACHE_UNTIL="$old_until"; DISPATCH_ISSUE_STATES='{"4903":{"number":4903,"state":"OPEN","assignees":[],"labels":[]}}'; snapshot_calls=$((snapshot_calls + 1)); }
+  dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
   tick_prs_changed() { :; }
   ready_changes_requested_sweep() { :; }
   for snapshot_lock in true false; do
     write_workers 7
-    TICK_PRS='[]'; dispatch_calls=0; snapshot_calls=0; : > "$LOG"; SCHED_LOCK=''; SCHED_LOCK_HELD="$snapshot_lock"
+    TICK_PRS='[]'; dispatch_calls=0; snapshot_calls=0; : > "$LOG"; SCHED_LOCK="$fixture/snapshot-lock"; SCHED_LOCK_HELD="$snapshot_lock"
     dispatch_pending false
     [[ "$snapshot_calls" == 1 && "$dispatch_calls" == 0 ]] && grep -Fq 'capacity 8/8' "$LOG" || fail "a worker added during the issue snapshot was missed by the capacity check (lock=$snapshot_lock snapshots=$snapshot_calls calls=$dispatch_calls log=$(cat "$LOG"))"
   done

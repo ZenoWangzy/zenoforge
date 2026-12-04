@@ -26,8 +26,16 @@ CFG='{"advisor":false}'
 jq -nc --argjson u "$unit" '{units:[$u]}' > "$UNITS"
 
 source "$queue_source"
+refresh_live_worker_cache() { :; }
+dispatch_failure_unpark_sweep() { :; }
+paused_midrun() { return 1; }
 declare -F tick_step_lock_run >/dev/null 2>&1 \
   && { echo 'dispatch-queue-footprint-first: dispatch-queue.sh unexpectedly loaded tick-steps.sh' >&2; exit 1; }
+dispatch_issue_snapshot() {
+  DISPATCH_ISSUE_STATES='{"2095":{"number":2095,"state":"OPEN","assignees":[],"labels":[]}}'
+  DISPATCH_TEAMMATE_PR_CENSUS='[]'
+  DISPATCH_TEAMMATE_CLAIMS=''
+}
 
 jqf() { jq "$@"; }
 dispatch_order() { printf '%s\n' "$unit"; }
