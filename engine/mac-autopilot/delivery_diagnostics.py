@@ -105,6 +105,19 @@ def git_revert_times(root, tip="HEAD", on_unavailable=None, revert_shas=None):
     return reverted
 
 
+def merge_revert_rate(merged_units, reverted_merge_times, reverted_revert_shas, now):
+    """Percent of units merged in the window whose merge SHA main reverted (None when none merged), and the reverted units."""
+    if reverted_merge_times is None:
+        return None, None
+    reverted = []
+    for unit, merged_at in merged_units:
+        merge_sha = unit.get("merge_sha") or unit.get("land_sha")
+        reverted_at = reverted_merge_times.get(merge_sha)
+        if reverted_at and merged_at <= reverted_at <= now:
+            reverted.append({"unit": unit.get("id"), "merge_sha": merge_sha, "revert_sha": (reverted_revert_shas or {}).get(merge_sha)})
+    return (100 * len(reverted) / len(merged_units) if merged_units else None), reverted
+
+
 def _save_rows(path, now, rows):
     tmp = f"{path}.tmp"
     try:

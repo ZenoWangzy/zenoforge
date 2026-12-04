@@ -1190,17 +1190,7 @@ def delivery_metrics(units, issue_rows, pr_rows, release_events, incidents, now,
         merged_at = _merge_time(unit)
         if merged_at and since_30d <= merged_at <= now:
             merged_units.append((unit, merged_at))
-    details["merged_units_30d"] = len(merged_units); stamped_merged = [(u, _merge_time(u, True)) for u in units if "verified_by" in u]; stamped_merged = [(u, t) for u, t in stamped_merged if t and since_30d <= t <= now]; unverified_merged = sum(u.get("verified_by") == "none" for u, _ in stamped_merged); details["stamped_merged_units_30d"] = len(stamped_merged); details["unverified_merged_units_30d"] = unverified_merged; values["delivery.unverified_merge_30d_pct"] = 100 * unverified_merged / len(stamped_merged) if stamped_merged else None
-    # Merge-based rate: a merged unit whose merge SHA main later reverted counts, accepted or not.
-    if reverted_merge_times is not None:
-        merge_reverted = []
-        for unit, merged_at in merged_units:
-            merge_sha = unit.get("merge_sha") or unit.get("land_sha")
-            reverted_at = reverted_merge_times.get(merge_sha)
-            if reverted_at and merged_at <= reverted_at <= now:
-                merge_reverted.append({"unit": unit.get("id"), "merge_sha": merge_sha, "revert_sha": (reverted_revert_shas or {}).get(merge_sha)})
-        details["merge_reverted_units_30d"] = merge_reverted
-        values["delivery.merge_revert_rate_30d_pct"] = 100 * len(merge_reverted) / len(merged_units) if merged_units else None
+    details["merged_units_30d"] = len(merged_units); stamped_merged = [(u, _merge_time(u, True)) for u in units if "verified_by" in u]; stamped_merged = [(u, t) for u, t in stamped_merged if t and since_30d <= t <= now]; unverified_merged = sum(u.get("verified_by") == "none" for u, _ in stamped_merged); details["stamped_merged_units_30d"] = len(stamped_merged); details["unverified_merged_units_30d"] = unverified_merged; values["delivery.unverified_merge_30d_pct"] = 100 * unverified_merged / len(stamped_merged) if stamped_merged else None; values["delivery.merge_revert_rate_30d_pct"], details["merge_reverted_units_30d"] = delivery_diagnostics.merge_revert_rate(merged_units, reverted_merge_times, reverted_revert_shas, now)
     review_metrics = ledger_history.delivery_review_metrics(units, merged_units, now, ts, include_rolling=window_hours is None)
     values.update(review_metrics["values"]); details.update(review_metrics["details"])
 
@@ -1393,8 +1383,7 @@ def main():
                                            os.path.join(a, delivery_diagnostics.LAST_GOOD), delivery_served)
     incidents = load_prod_incidents(agent_home)
     repo_root = revert_root(a, here); coordination = coordination_observer.snapshot()
-    reverted_revert_shas = {}
-    reverted_merge_times = git_revert_times(repo_root, "refs/remotes/origin/main", delivery_unavailable, reverted_revert_shas)
+    reverted_revert_shas = {}; reverted_merge_times = git_revert_times(repo_root, "refs/remotes/origin/main", delivery_unavailable, reverted_revert_shas)
     delivery = delivery_metrics(units, issue_rows, pr_rows, release_events, incidents, now, repo, reverted_merge_times,
                                 delivery_unavailable=delivery_unavailable, rows_from=delivery_served.get("rows_from"), reverted_revert_shas=reverted_revert_shas); sample_counts.update({f"delivery.issue_to_accept_{p}_{target}_hours": delivery["details"].get(f"lead_time_samples_{target}") for target in ("7d", "30d") for p in ("p50", "p95")})
     sample_counts.update({"delivery.unverified_merge_30d_pct": delivery["details"].get("stamped_merged_units_30d"),
