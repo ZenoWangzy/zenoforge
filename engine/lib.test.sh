@@ -315,6 +315,8 @@ assert_not_contains "blocked mandatory checks never reach awaiting-release" \
   "$CONCLUDE_RED_OUT" "--add-label awaiting-release"
 
 BLOCKED_CHECKS_HOME="$INBOX_HELPER_HOME/blocked-checks"
+BLOCKED_CHECKS_PRIOR_ZF_REPO="$ZF_REPO"
+export ZF_REPO=test/repo
 BLOCKED_CHECKS_STATE_DIR="$(test_state_dir_for "$BLOCKED_CHECKS_HOME" "$ZF_REPO")"
 BLOCKED_CHECKS_LOG="$INBOX_HELPER_HOME/blocked-checks.log"
 BLOCKED_CHECKS_GH_LOG="$INBOX_HELPER_HOME/blocked-checks-gh.log"
@@ -438,6 +440,7 @@ assert_contains 'repeat escalation names blocked check and head' \
   "checks-blocked-repeat issue=#500050 head=$BLOCKED_REPEAT_SHA action=review-required-checks checks=uv run pytest tests/required_check.py — connection refused at 127.0.0.1:5432"
 assert_eq 'repeat escalation is recorded in issue state' "$BLOCKED_REPEAT_SHA" \
   "$(jq -r '.checks_blocked.escalated_head_sha' "$BLOCKED_CHECKS_STATE_DIR/$BLOCKED_REPEAT_N.json")"
+export ZF_REPO="$BLOCKED_CHECKS_PRIOR_ZF_REPO"
 
 EMPTY_EPOCH_NOW="$(date +%s)"
 EMPTY_EPOCH_TZ_MIN=$(( (1440 - (EMPTY_EPOCH_NOW / 60) % 1440 + 1) % 1440 ))

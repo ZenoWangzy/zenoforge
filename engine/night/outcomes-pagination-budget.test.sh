@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../test-env.sh"
+export ZF_REPO=test/repo REPO=test/repo
 source "$MODEL_POLICY_TEST_REPO/engine/night/outcomes-audit.sh"
 work="$(mktemp -d)"
-trap 'rm -rf -- "$work"' EXIT
+trap 'rm -rf -- "$test_env_root"' EXIT
 mkdir -p "$work/home/night"
+OUTCOMES_TEST_STATE_DIR="$(test_state_dir_for "$work/home" "$ZF_REPO")"
 connections=(recent boundary refs implements titles)
 searches=(recent boundary refs implements titles)
 now="$(date +%s)"
@@ -67,16 +69,16 @@ echo 'ok - repeated cursor stays unknown without advancing saved scan'
 
 # jq normalizes impossible calendar dates; only exact ISO round-trips may use
 # its fast path. Other formats keep the existing date parser and fail closed.
-mkdir -p "$work/home/state"
-printf '{"run":{"merged_at":"2026-02-30T00:00:00Z"}}\n' > "$work/home/state/1.json"
+mkdir -p "$OUTCOMES_TEST_STATE_DIR"
+printf '{"run":{"merged_at":"2026-02-30T00:00:00Z"}}\n' > "$OUTCOMES_TEST_STATE_DIR/1.json"
 rows='[{"number":1,"state":"OPEN","title":"","labels":[]}]'
 mapfile -d '' -t fields < <(outcomes_awaiting_rows "$work/home" "$rows")
 [[ "${#fields[@]}" == 8 && -z "${fields[7]}" ]]
 if outcomes_epoch "${fields[6]}" >/dev/null; then echo 'invalid date accepted' >&2; exit 1; fi
-printf '{"run":{"merged_at":"2026-10-12T15:33:53Z"}}\n' > "$work/home/state/1.json"
+printf '{"run":{"merged_at":"2026-10-12T15:33:53Z"}}\n' > "$OUTCOMES_TEST_STATE_DIR/1.json"
 mapfile -d '' -t fields < <(outcomes_awaiting_rows "$work/home" "$rows")
 [[ "${fields[7]}" == "$(outcomes_epoch "${fields[6]}")" ]]
-printf '[]\n' > "$work/home/state/1.json"
+printf '[]\n' > "$OUTCOMES_TEST_STATE_DIR/1.json"
 if outcomes_awaiting_rows "$work/home" "$rows" > "$work/rows" 2>/dev/null; then
   echo 'invalid persisted state accepted' >&2; exit 1
 fi

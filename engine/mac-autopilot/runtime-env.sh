@@ -72,6 +72,10 @@ if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
   unset ZF_STATE_REPO_SCOPE
 else
   STATE_DIR="${STATE_DIR:-$AGENT_HOME/state}"
+  if [[ -n "${ZF_STATE_REPO_SCOPE:-}" && "${ZF_STATE_REPO_HOME:-}" != "$AGENT_HOME" ]]; then
+    STATE_DIR="$AGENT_HOME/state"
+    unset ZF_STATE_REPO_SCOPE
+  fi
 fi
 REPO="${ZF_REPO:-$(git -C "${ZF_REPO_DIR:-$MAC_AUTOPILOT_ROOT}" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' || true)}"
 export ZF_REPO="$REPO"
@@ -84,7 +88,8 @@ if [[ "${ZF_STATE_REPO_SCOPE:-}" != "$_ap_state_scope_repo" ]]; then
   zf_repo_state_dir "$STATE_DIR" "$REPO" STATE_DIR || return 1
 fi
 ZF_STATE_REPO_SCOPE="$_ap_state_scope_repo"
-export ZF_STATE_REPO_SCOPE
+ZF_STATE_REPO_HOME="$AGENT_HOME"
+export ZF_STATE_REPO_SCOPE ZF_STATE_REPO_HOME
 export REPO STATE_DIR
 unset _ap_state_scope_repo
 export PATH="$PATH:${HOME:-}/.local/bin:${HOME:-}/.npm-global/bin:/usr/local/bin"

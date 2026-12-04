@@ -26,7 +26,8 @@ source "$_AGENT_LIB_DIR/lib.d/repo-state-scope.sh"
 zf_repo_state_dir "$STATE_DIR" "$REPO" STATE_DIR \
   || { echo "lib.sh: invalid repository identity for state isolation: $REPO" >&2; return 1; }
 ZF_STATE_REPO_SCOPE="${REPO,,}"
-export ZF_STATE_REPO_SCOPE STATE_DIR
+ZF_STATE_REPO_HOME="$AGENT_HOME"
+export ZF_STATE_REPO_SCOPE ZF_STATE_REPO_HOME STATE_DIR
 coord_source_if_enabled
 [[ "$ZF_FACTORY_CONFIGURED" != 1 ]] || COORD_DIR="$ZF_FACTORY_HOST_STATE_ROOT/coord/claims"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/write-guard.sh"

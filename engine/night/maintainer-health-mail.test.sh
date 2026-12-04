@@ -484,7 +484,7 @@ assert_eq 'send time recorded' '1790726400' "$(jq -r '.last_sent_at' "$quiet_led
 # --- Health measure (feeds the daily perf report file) ----------------------------
 
 metric_home="$tmp/metrics"
-metric_state_dir="$(test_state_dir_for "$metric_home" "$ZF_REPO")"
+metric_state_dir="$(test_state_dir_for "$metric_home" "$REPO")"
 mkdir -p "$metric_home/logs" "$metric_state_dir"
 metric_now="$(date -u -d '2026-09-29T12:00:00Z' +%s)"
 printf '{"incidents":[]}\n' > "$tmp/empty-incidents.json"

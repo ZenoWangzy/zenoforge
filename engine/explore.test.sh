@@ -37,9 +37,12 @@ chmod +x "$test_env_root/bin/systemd-run" "$test_env_root/bin/systemctl"
 fail() { printf 'not ok - %s\n' "$*" >&2; exit 1; }
 check() { [[ "$2" == "$3" ]] || fail "$1: got '$2', want '$3'"; printf 'ok - %s\n' "$1"; }
 contains() { grep -Fq -- "$2" "$1" || fail "$3"; }
+explore_state_root() { printf '%s/explore' "$(test_state_dir_for "$1" "$ZF_REPO")"; }
 write_live() {
-  mkdir -p "$AGENT_HOME/state"
-  jq -cn --arg sha "$1" --arg at "$(date -u +%FT%TZ)" '{sha:$sha,at:$at,source:"test"}' > "$AGENT_HOME/state/live-sha.json"
+  local state_dir
+  state_dir="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+  mkdir -p "$state_dir"
+  jq -cn --arg sha "$1" --arg at "$(date -u +%FT%TZ)" '{sha:$sha,at:$at,source:"test"}' > "$state_dir/live-sha.json"
 }
 write_exploration_config() {
   local wall="$1" tokens="$2" max_features="$3" features="$4" timeout="${5:-5}"
@@ -76,7 +79,7 @@ write_rotation_config() {
   write_exploration_config 20 100 "$max_features" "$features"
 }
 write_rotation_history() {
-  python3 - "$AGENT_HOME/state/explore" <<'PY'
+  python3 - "$(explore_state_root "$AGENT_HOME")" <<'PY'
 import json
 import os
 import sys
@@ -123,7 +126,7 @@ run_rotation_case() {
   write_live "$sha"
   bash "$SCRIPT_DIR/run-explore.sh" dispatch >/dev/null
   if [[ -n "${6:-}" ]]; then
-    printf '{}\n' > "$AGENT_HOME/state/explore/$sha/results/$6-attempt-1.json"
+    printf '{}\n' > "$(explore_state_root "$AGENT_HOME")/$sha/results/$6-attempt-1.json"
   fi
   before=0
   if [[ -f "$DRIVER_CALLS" ]]; then before="$(wc -l < "$DRIVER_CALLS" | tr -d ' ')"; fi
@@ -172,7 +175,7 @@ SH
     write_live "$sha"
     bash "$SCRIPT_DIR/run-explore.sh" dispatch >/dev/null
     bash "$SCRIPT_DIR/run-explore.sh" run "$sha" >/dev/null
-    state="$AGENT_HOME/state/explore/$sha/state.json"
+    state="$(explore_state_root "$AGENT_HOME")/$sha/state.json"
     check "$budget-limited release $release completes one feature" "$(jq -r .features_done "$state")" 1
     check "$budget-limited release $release stops at its budget" "$(jq -r .stop "$state")" "budget-$budget"
     check "$budget-limited release $release advances in map order" "$(tail -n 1 "$DRIVER_CALLS")" "$expected:1"
@@ -182,7 +185,7 @@ SH
 missing_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 write_live "$missing_sha"
 if ! output="$(bash "$SCRIPT_DIR/run-explore.sh" dispatch 2>&1)"; then fail "unconfigured dispatch failed: $output"; fi
-missing_state="$AGENT_HOME/state/explore/$missing_sha/state.json"
+missing_state="$(explore_state_root "$AGENT_HOME")/$missing_sha/state.json"
 check 'unconfigured release is recorded as skipped' "$(jq -r .state "$missing_state")" skipped
 contains "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log" 'explore: skipped release=aaaaaaaaaaaa reason=no-config' 'no-config skip was not logged'
 bash "$SCRIPT_DIR/run-explore.sh" dispatch >/dev/null
@@ -275,15 +278,15 @@ check 'a reproduced defect uses two fresh driver runs' "$(wc -l < "$DRIVER_CALLS
 check 'unset lease variable runs the driver directly' "$(wc -l < "$LEASE_CALLS" | tr -d ' ')" "$lease_calls_before"
 check 'same signature creates one pending intake finding' "$(wc -l < "$UPSERT_LOG" | tr -d ' ')" 1
 contains "$UPSERT_LOG" '--attach' 'issue upsert did not attach the reproduction evidence'
-check 'failed filing remains retryable' "$(jq -r .state "$AGENT_HOME/state/explore/$repro_sha/state.json")" needs-filing
-check 'failed finding metadata remains pending' "$(jq -r .state "$AGENT_HOME/state/explore/$repro_sha/pending/"*.json)" pending
+check 'failed filing remains retryable' "$(jq -r .state "$(explore_state_root "$AGENT_HOME")/$repro_sha/state.json")" needs-filing
+check 'failed finding metadata remains pending' "$(jq -r .state "$(explore_state_root "$AGENT_HOME")/$repro_sha/pending/"*.json)" pending
 export UPSERT_FAIL=0
 bash "$SCRIPT_DIR/run-explore.sh" file "$repro_sha" >/dev/null
 check 'pending finding retries with its attachments' "$(wc -l < "$UPSERT_LOG" | tr -d ' ')" 2
 contains "$UPSERT_BODY" 'submit query' 'issue body omitted reproduction steps'
 contains "$UPSERT_BODY" 'screen.png' 'issue body omitted evidence'
-check 'retried finding metadata is filed' "$(jq -r .state "$AGENT_HOME/state/explore/$repro_sha/pending/"*.json)" filed
-check 'completed release run is marked done' "$(jq -r .state "$AGENT_HOME/state/explore/$repro_sha/state.json")" done
+check 'retried finding metadata is filed' "$(jq -r .state "$(explore_state_root "$AGENT_HOME")/$repro_sha/pending/"*.json)" filed
+check 'completed release run is marked done' "$(jq -r .state "$(explore_state_root "$AGENT_HOME")/$repro_sha/state.json")" done
 bash "$SCRIPT_DIR/run-explore.sh" file "$repro_sha" >/dev/null
 check 'a filed finding is not submitted twice' "$(wc -l < "$UPSERT_LOG" | tr -d ' ')" 2
 
@@ -314,7 +317,7 @@ bash "$SCRIPT_DIR/run-explore.sh" dispatch >/dev/null
 export LEASE_DELAY=3
 bash "$SCRIPT_DIR/run-explore.sh" run "$call_timeout_sha" >/dev/null
 contains "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log" 'explore: driver error release=abababababab feature=search attempt=1' 'per-call lease timeout did not use the driver error path'
-check 'per-call lease timeout keeps the existing run status' "$(jq -r .stop "$AGENT_HOME/state/explore/$call_timeout_sha/state.json")" done
+check 'per-call lease timeout keeps the existing run status' "$(jq -r .stop "$(explore_state_root "$AGENT_HOME")/$call_timeout_sha/state.json")" done
 unset ZF_CDP_BROWSER_LEASE_SCRIPT LEASE_DELAY
 
 token_sha=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
@@ -345,13 +348,13 @@ upserts_before_four="$(wc -l < "$UPSERT_LOG" | tr -d ' ')"
 export DRIVER_MODE=repeat
 bash "$SCRIPT_DIR/run-explore.sh" run "$four_sha" >/dev/null
 check 'four findings are upserted with the legacy limit set to one' "$(( $(wc -l < "$UPSERT_LOG" | tr -d ' ') - upserts_before_four ))" 4
-filed_four="$(find "$AGENT_HOME/state/explore/$four_sha/pending" -maxdepth 1 -type f -name '*.json' -exec jq -r 'select(.state=="filed") | .state' {} \; | wc -l | tr -d ' ')"
-pending_four="$(find "$AGENT_HOME/state/explore/$four_sha/pending" -maxdepth 1 -type f -name '*.json' -exec jq -r 'select(.state=="pending") | .state' {} \; | wc -l | tr -d ' ')"
+filed_four="$(find "$(explore_state_root "$AGENT_HOME")/$four_sha/pending" -maxdepth 1 -type f -name '*.json' -exec jq -r 'select(.state=="filed") | .state' {} \; | wc -l | tr -d ' ')"
+pending_four="$(find "$(explore_state_root "$AGENT_HOME")/$four_sha/pending" -maxdepth 1 -type f -name '*.json' -exec jq -r 'select(.state=="pending") | .state' {} \; | wc -l | tr -d ' ')"
 check 'all four findings are marked filed' "$filed_four" 4
 check 'no findings remain pending after successful upserts' "$pending_four" 0
 
 write_run_state() {
-  local sha="$1" state="$2" age_days="$3" run_dir="$AGENT_HOME/state/explore/$1"
+  local sha="$1" state="$2" age_days="$3" run_dir="$(explore_state_root "$AGENT_HOME")/$1"
   mkdir -p "$run_dir"
   jq -cn --arg state "$state" '{state:$state}' > "$run_dir/state.json"
   python3 - "$run_dir/state.json" "$age_days" <<'PY'
@@ -385,21 +388,21 @@ mkdir -p "$REPO_DIR/run-evidence/explore-$done_old_sha" "$REPO_DIR/run-evidence/
   "$REPO_DIR/run-evidence/explore-$killed_old_sha" "$REPO_DIR/run-evidence/explore-$needs_filing_old_sha" \
   "$REPO_DIR/run-evidence/explore-$started_old_sha" "$REPO_DIR/run-evidence/explore-$done_young_sha" \
   "$REPO_DIR/run-evidence/explore-$invalid_sha"
-touch "$AGENT_HOME/state/explore/$done_old_sha.lock" "$AGENT_HOME/state/explore/$skipped_old_sha.lock" \
-  "$AGENT_HOME/state/explore/$killed_old_sha.lock"
+touch "$(explore_state_root "$AGENT_HOME")/$done_old_sha.lock" "$(explore_state_root "$AGENT_HOME")/$skipped_old_sha.lock" \
+  "$(explore_state_root "$AGENT_HOME")/$killed_old_sha.lock"
 if ! bash "$SCRIPT_DIR/run-explore.sh" dispatch >/dev/null; then fail 'dispatch failed while reclaiming an old run without evidence'; fi
-[[ ! -e "$AGENT_HOME/state/explore/$done_old_sha" ]] || fail 'old done run was not reclaimed'
-[[ ! -e "$AGENT_HOME/state/explore/$skipped_old_sha" ]] || fail 'old skipped run was not reclaimed'
-[[ ! -e "$AGENT_HOME/state/explore/$killed_old_sha" ]] || fail 'old killed run was not reclaimed'
-[[ ! -e "$AGENT_HOME/state/explore/$done_missing_evidence_sha" ]] || fail 'old done run without evidence was not reclaimed'
-[[ ! -e "$AGENT_HOME/state/explore/$done_old_sha.lock" ]] || fail 'reclaimed run lock was not removed'
+[[ ! -e "$(explore_state_root "$AGENT_HOME")/$done_old_sha" ]] || fail 'old done run was not reclaimed'
+[[ ! -e "$(explore_state_root "$AGENT_HOME")/$skipped_old_sha" ]] || fail 'old skipped run was not reclaimed'
+[[ ! -e "$(explore_state_root "$AGENT_HOME")/$killed_old_sha" ]] || fail 'old killed run was not reclaimed'
+[[ ! -e "$(explore_state_root "$AGENT_HOME")/$done_missing_evidence_sha" ]] || fail 'old done run without evidence was not reclaimed'
+[[ ! -e "$(explore_state_root "$AGENT_HOME")/$done_old_sha.lock" ]] || fail 'reclaimed run lock was not removed'
 [[ ! -e "$REPO_DIR/run-evidence/explore-$done_old_sha" ]] || fail 'old run evidence was not reclaimed'
 [[ ! -e "$REPO_DIR/run-evidence/explore-$skipped_old_sha" ]] || fail 'old skipped run evidence was not reclaimed'
 [[ ! -e "$REPO_DIR/run-evidence/explore-$killed_old_sha" ]] || fail 'old killed run evidence was not reclaimed'
-[[ -e "$AGENT_HOME/state/explore/$needs_filing_old_sha/state.json" ]] || fail 'old needs-filing run was reclaimed'
-[[ -e "$AGENT_HOME/state/explore/$started_old_sha/state.json" ]] || fail 'old started run was reclaimed'
-[[ -e "$AGENT_HOME/state/explore/$done_young_sha/state.json" ]] || fail 'young done run was reclaimed'
-[[ -e "$AGENT_HOME/state/explore/$invalid_sha/state.json" ]] || fail 'run with an invalid release SHA was reclaimed'
+[[ -e "$(explore_state_root "$AGENT_HOME")/$needs_filing_old_sha/state.json" ]] || fail 'old needs-filing run was reclaimed'
+[[ -e "$(explore_state_root "$AGENT_HOME")/$started_old_sha/state.json" ]] || fail 'old started run was reclaimed'
+[[ -e "$(explore_state_root "$AGENT_HOME")/$done_young_sha/state.json" ]] || fail 'young done run was reclaimed'
+[[ -e "$(explore_state_root "$AGENT_HOME")/$invalid_sha/state.json" ]] || fail 'run with an invalid release SHA was reclaimed'
 check 'one reclaim log reports the four removed terminal runs' "$(grep -Fc 'explore: reclaimed runs=4' "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log")" 1
 
 export ZF_EXPLORE_RETAIN_DAYS=invalid

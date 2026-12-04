@@ -2029,10 +2029,13 @@ jq -e '.metrics[] | select(.id == "implement.wall_p50") | .value == 90' "$w24/no
 python3 - "$script_dir" "$test_env_root" <<'CHECK' || fail 'held unit still sets the WIP age p90'
 import datetime as dt, json, os, sys
 sys.path.insert(0, sys.argv[1]); import node_health as n
-home = os.path.join(sys.argv[2], "wip-home"); os.makedirs(os.path.join(home, "state"), exist_ok=True)
+import repo_state
+home = os.path.join(sys.argv[2], "wip-home")
+state_dir = repo_state.state_dir(home)
+os.makedirs(state_dir, exist_ok=True)
 now = dt.datetime(2026, 11, 14, 13, 0, tzinfo=dt.timezone.utc)
 at = lambda hours: (now - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-state = os.path.join(home, "state", "4354.json")
+state = os.path.join(state_dir, "4354.json")
 units = [{"id": "held", "issue": 4354, "stage": "supervisor-review", "history": [{"at": at(88)}]},
          {"id": "fresh", "issue": 4400, "stage": "supervisor-review", "history": [{"at": at(0.3)}]}]
 json.dump({"hold": {"holder": "nexus"}}, open(state, "w"))

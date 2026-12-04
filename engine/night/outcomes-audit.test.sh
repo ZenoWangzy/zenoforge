@@ -3,6 +3,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+export ZF_REPO=test/repo
 source "$SCRIPT_DIR/../lib.sh"
 source "$SCRIPT_DIR/outcomes-audit.sh"
 tmp="$(mktemp -d)"

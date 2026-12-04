@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
-HOLD_RULE_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 # hold.sh --rule refuses a hold that is neither scheduler-stop-loss nor on the supervisor/head allowlist, and a non-owner comment.
 export ZF_REPO=test/repo ZF_REPO_DIR="$MODEL_POLICY_TEST_REPO" AGENT_DRY_RUN=0
+HOLD_RULE_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
 source "$SCRIPT_DIR/lib.sh"
 cat > "$test_env_bin/gh" <<'EOT'
 #!/usr/bin/env bash
