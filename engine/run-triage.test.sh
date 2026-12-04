@@ -928,6 +928,15 @@ assert_eq "failed triage stage edit exits nonzero" 1 "$RUN_STATUS"
 assert_eq "failed triage stage edit restores the prior state" needs-triage "$(jq -r '.state' <<< "$STATE_CONTENT")"
 assert_contains "failed triage stage edit logs rollback" "$RUN_OUTPUT" 'issue_transition: label write failed'
 
+TRIAGE_OUTPUT_BRIEF=$'## Acceptance criteria\n- [ ] The report file is non-empty.\n  Judge: test -s report.txt\n- [ ] The report reads clearly.'
+export FAKE_TRIAGE_STRUCTURED="$(verdict ready-for-agent P1 L1 | jq --arg brief "$TRIAGE_OUTPUT_BRIEF" '.brief_md = $brief')"
+run_once $'## Acceptance criteria\n- [ ] The report file is non-empty.\n- [ ] The report reads clearly.'
+assert_eq "triage output with a Judge and an uncheckable criterion stays ready" ready-for-agent "$(jq -r '.state' <<< "$STATE_CONTENT")"
+assert_contains "triage brief output carries Judge for a checkable criterion" "$COMMENT_CONTENT" 'Judge: test -s report.txt'
+assert_contains "triage brief output keeps a criterion with no command check" "$COMMENT_CONTENT" 'The report reads clearly.'
+assert_eq "triage brief output has no Judge for the uncheckable criterion" 1 \
+  "$(grep -Fc 'Judge:' <<< "$COMMENT_CONTENT" || true)"
+
 # Issue read failures: the stub fails the first FAKE_GH_VIEW_FAILS reads with FAKE_GH_VIEW_ERR;
 # a secondary rate limit is a wait (no fault, no retry: gh() sets the shared back-off on the first
 # refused read), any other text is recorded as GitHub said it.
