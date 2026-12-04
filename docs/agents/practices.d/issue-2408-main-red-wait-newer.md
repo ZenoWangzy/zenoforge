@@ -1,0 +1,1 @@
+| A main-red decision remains open while a newer main commit with a pending or cancelled run changes a failed test path or its mapped source. | test: `tools/main-red-revert.test.sh` | [issue #2408](https://github.com/ZenoWangzy/zenoforge/issues/2408#prior-art) |

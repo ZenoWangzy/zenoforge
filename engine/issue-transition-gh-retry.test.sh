@@ -19,7 +19,7 @@ set -euo pipefail
 printf '%s\n' "$*" >> "$GH_CALL_LOG"
 if [[ "$1 ${2:-}" == 'api rate_limit' ]]; then
   graphql_remaining=5000
-  graphql_reset="$(($(date +%s) + 3600))"
+  graphql_reset="${GH_RATE_LIMIT_RESET_EPOCH:-$(( $(date +%s) + 3600 ))}"
   core_remaining=5000
   core_reset="$graphql_reset"
   if [[ -n "${GH_QUOTA_LINE:-}" ]]; then read -r graphql_remaining graphql_reset <<< "$GH_QUOTA_LINE"; fi
@@ -30,6 +30,14 @@ if [[ "$1 ${2:-}" == 'api rate_limit' ]]; then
   exit 0
 fi
 if [[ "$GH_MODE" == gh-err ]]; then printf '%s\n' "$GH_STUB_ERR" >&2; exit 1; fi
+if [[ "$GH_MODE" == search-resource && "$1" == api && "$*" == *search/issues* ]]; then
+  printf 'HTTP/2 403 Forbidden\nX-RateLimit-Resource: search\nX-RateLimit-Remaining: 0\nX-RateLimit-Reset: %s\n\n{"message":"API rate limit exceeded"}\n' "$GH_SEARCH_RESET_EPOCH"
+  exit 1
+fi
+if [[ "$GH_MODE" == search-resource && "$1 ${2:-}" == 'pr list' ]]; then
+  echo tester
+  exit 0
+fi
 if [[ "$GH_MODE" == gql-quota ]]; then
   if [[ "$1 ${2:-}" == 'issue view' ]]; then
     echo 'GraphQL: API rate limit already exceeded for user ID 1.' >&2
@@ -337,7 +345,7 @@ echo 'ok - REST fallback can retain the destination hold'
 printf '%s\n' '[[{"name":"needs-triage"},{"name":"focus"},{"name":"evidence-gate"}]]' > "$GH_LABELS_IN"
 state_merge 5314 '{"state":"needs-triage"}'
 issue_transition 5314 concluded conclude:deployed 2> "$AGENT_HOME/conclude.err"
-jq -e '.labels | index("concluded") != null and index("released") != null and index("evidence-gate") == null and index("focus") != null' \
+jq -e '.labels | index("released") != null and index("concluded") == null and index("evidence-gate") == null and index("focus") != null' \
   "$GH_LABELS_OUT" >/dev/null
 echo 'ok - REST fallback honors explicit evidence removal'
 
@@ -380,8 +388,7 @@ echo 'ok - non-GraphQL write failure never touches the REST fallback'
 # Primary GraphQL exhaustion writes one host-visible reset marker. Calls from
 # both wrappers stop before reaching gh, and the marker expiry reopens them.
 export GH_MODE=gql-quota
-export GH_RATE_LIMIT_RESET_AT="$(date -u -d '+45 minutes' '+%Y-%m-%dT%H:%M:%SZ')"
-export GH_RATE_LIMIT_RESET_EPOCH="$(date -u -d '+45 minutes' +%s)"
+export GH_RATE_LIMIT_RESET_EPOCH="$(( $(date -u +%s) + 45 * 60 ))"
 export GH_QUOTA_LINE="0 $GH_RATE_LIMIT_RESET_EPOCH"
 gql_marker="$AGENT_HOME/gh-rate-limit-until.graphql"
 rest_marker="$AGENT_HOME/gh-rate-limit-until.rest"
@@ -396,7 +403,7 @@ else
   quota_rc=$?
 fi
 [[ "$quota_rc" == 75 ]] || { echo "not ok - GraphQL exhaustion returned rc=$quota_rc, expected 75" >&2; exit 1; }
-expected_reset="$(date -u -d "$GH_RATE_LIMIT_RESET_AT" +%s)"
+expected_reset="$GH_RATE_LIMIT_RESET_EPOCH"
 actual_reset="$(cat "$gql_marker")"
 [[ "$actual_reset" == "$expected_reset" ]] || {
   echo "not ok - GraphQL marker reset=$actual_reset expected=$expected_reset" >&2
@@ -498,7 +505,7 @@ echo 'ok - quota lookups reach gh during backoff while ordinary calls stay block
   gh search issues fixture --repo "$REPO" > /dev/null
   gh api repos/fixture/repo/issues/8124 > /dev/null
   gh run list --repo "$REPO" > /dev/null
-  [[ "$(tick_gh_calls_summary)" == 'gh_calls=6 gql=4 rest=2 gh_locked=0' ]] # row 898: the summary carries the tick's under-lock count
+  [[ "$(tick_gh_calls_summary)" == 'gh_calls=6 gql=3 rest=3 gh_locked=0' ]] # row 898: the summary carries the tick's under-lock count
 )
 echo 'ok - scheduler tick metrics split GraphQL and REST calls'
 
@@ -552,7 +559,7 @@ rm -f -- "$sec_marker"
 
 # Primary wording (GitHub also words a secondary limit this way): quota left gives the 60 s hold,
 # quota at 0 holds until the reset. A label call is a GraphQL call.
-export GH_STUB_ERR='GraphQL: API rate limit already exceeded for user ID 1.'
+export GH_STUB_ERR=$'GraphQL: API rate limit already exceeded for user ID 1.\nx-ratelimit-remaining: 3902\nretry-after: 60'
 : > "$GH_CALL_LOG"
 export GH_QUOTA_LINE="3902 $(( $(date +%s) + 1800 ))"
 rm -f -- "$AGENT_HOME/state/gh-budget.latest.json" "$AGENT_HOME/state/gh-budget.last-attempt"
@@ -569,6 +576,7 @@ echo 'ok - primary wording with quota left takes the 60 s secondary hold, not th
 rm -f -- "$sec_marker"
 reset_epoch="$(( $(date +%s) + 1800 ))"
 export GH_QUOTA_LINE="0 $reset_epoch"
+export GH_STUB_ERR='GraphQL: API rate limit already exceeded for user ID 1.'
 rm -f -- "$AGENT_HOME/state/gh-budget.latest.json" "$AGENT_HOME/state/gh-budget.last-attempt"
 rm -rf -- "$AGENT_HOME/state"/gh-budget-minute-*
 sec_call
@@ -578,3 +586,21 @@ echo 'ok - primary wording with quota 0 holds until the quota reset'
 [[ "$(gh_rate_limit_api_class label list)" == graphql ]] || { echo "not ok - gh label is not classed graphql" >&2; exit 1; }
 echo 'ok - gh label is classed graphql'
 rm -f -- "$sec_marker"
+
+export GH_MODE=search-resource
+search_marker="$AGENT_HOME/gh-rate-limit-until.search"
+rm -f -- "$search_marker" "$gql_marker" "$rest_marker"
+export GH_SEARCH_RESET_EPOCH="$(( $(date +%s) + 1800 ))"
+: > "$GH_CALL_LOG"
+if gh api -i search/issues --method GET > /dev/null 2> "$AGENT_HOME/search-resource.err"; then
+  echo 'not ok - search-resource 403 unexpectedly succeeded' >&2
+  exit 1
+else
+  quota_rc=$?
+fi
+[[ "$quota_rc" == 75 ]] || { echo "not ok - search-resource 403 returned rc=$quota_rc, expected 75" >&2; exit 1; }
+[[ "$(cat "$search_marker")" == "$GH_SEARCH_RESET_EPOCH" ]] || { echo 'not ok - search resource reset marker was not written' >&2; exit 1; }
+[[ ! -e "$gql_marker" ]] || { echo 'not ok - search exhaustion held GraphQL' >&2; exit 1; }
+gh pr list --repo "$REPO" > /dev/null
+[[ "$(wc -l < "$GH_CALL_LOG" | tr -d ' ')" == 2 ]] || { echo 'not ok - GraphQL caller did not reach GitHub after search exhaustion' >&2; exit 1; }
+echo 'ok - search-resource exhaustion holds search without holding GraphQL'

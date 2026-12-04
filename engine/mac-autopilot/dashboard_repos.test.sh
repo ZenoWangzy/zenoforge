@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 python3 -I - "$script_dir" <<'PY'
-import sys
+import json, os, sys, tempfile
 from datetime import datetime, timezone
 sys.path.insert(0, sys.argv[1])
 import dashboard_repos as D
@@ -36,6 +36,7 @@ assert sections[1]["fetched_at"] == "2026-11-27T17:59:00Z", sections
 assert sections[1]["stale"] is False, sections
 assert sections[1]["factory_live"] is None, sections
 assert sections[2]["factory_live"] == factory_live, sections
+assert all(section["dora"]["configured"] is False for section in sections), sections
 assert sections[0]["fetched_at"] == "2026-11-27T17:40:00Z", sections
 assert sections[0]["stale"] is True, sections
 assert sections[0]["factory_live"] is None, sections
@@ -43,6 +44,42 @@ assert [worker["key"] for worker in sections[1]["workers"]] == ["zen-worker"], s
 assert [worker["key"] for worker in sections[1]["waiters"]] == ["zen-waiter"], sections
 assert [worker["key"] for worker in sections[0]["workers"]] == ["other-worker"], sections
 assert loaded == [other, factory], loaded
+
+cache_now = 1_800_000_000
+fresh_repo = "example/fresh-repo"
+expired_repo = "example/expired-repo"
+updated_repo = "example/updated-repo"
+fresh_entry = {"fetched_epoch": cache_now - 60, "stages": ["fresh"]}
+expired_entry = {"fetched_epoch": cache_now - 86_401, "stages": ["expired"]}
+primary_entry = {"fetched_epoch": cache_now - 60, "stages": ["primary"]}
+updated_entry = {"fetched_epoch": cache_now, "stages": ["updated"], "search_counts": {"issues_open": 1}}
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as stream:
+            return json.load(stream)
+    except (OSError, ValueError):
+        return {}
+
+with tempfile.TemporaryDirectory() as directory:
+    cache_path = os.path.join(directory, "dashboard-cache.json")
+    with open(cache_path, "w", encoding="utf-8") as stream:
+        json.dump({"github": primary_entry}, stream)
+    with open(cache_path + ".repos", "w", encoding="utf-8") as stream:
+        json.dump({"github_by_repo": {fresh_repo: fresh_entry, expired_repo: expired_entry}}, stream)
+
+    D.cache_store(cache_path, updated_repo, primary, cache_now, updated_entry["stages"],
+                 updated_entry["search_counts"], read_json)
+
+    stored_repos = read_json(cache_path + ".repos")["github_by_repo"]
+    assert stored_repos[fresh_repo] == fresh_entry, stored_repos
+    assert expired_repo not in stored_repos, stored_repos
+    assert D.cache_get(cache_path, fresh_repo, primary, cache_now, 300, read_json) == (fresh_entry, 60), stored_repos
+    assert D.cache_get(cache_path, updated_repo, primary, cache_now, 300, read_json) == (updated_entry, 0), stored_repos
+    assert D.cache_get(cache_path, expired_repo, primary, cache_now, 2 * 86_400, read_json) == (None, None), stored_repos
+    assert read_json(cache_path) == {"github": primary_entry}
+    assert D.cache_get(cache_path, primary, primary, cache_now, 300, read_json) == (primary_entry, 60)
+
 print("dashboard_repos.test.sh: PASS")
 PY
 node --input-type=module - "$script_dir/../focused-test-paths.mjs" <<'JS'

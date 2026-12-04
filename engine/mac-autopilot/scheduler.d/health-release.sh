@@ -1,3 +1,4 @@
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
 declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"; declare -F cpu_snapshot >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/cpu-profile.sh"
 
 # 每拍按 NODE-HEALTH.md 的标准给各环节打分：快照写 node-health.txt，UNHEALTHY 写 alerts/node-health.md（每指标每小时一次）；
@@ -13,10 +14,14 @@ run_node_health() {
   fi
   # CI 花费采样要逐个取 job（首次几百次 API 调用）：每 30 分钟在后台跑一次，不占调度拍。
   # 没有 pid 文件时不能退成 kill -0 0：0 是本进程组，永远成功，采样就永远不启动（L71 体检时 CI 浪费一直 NO-DATA）。
-  local cs_pid; cs_pid="$(cat "$A/.ci-spend.pid" 2>/dev/null || true)"
+  local cs_pid cs_log="$A/ci-spend.log" cs_limit="${ZF_CI_SPEND_LOG_MAX_BYTES:-5242880}"
+  cs_pid="$(cat "$A/.ci-spend.pid" 2>/dev/null || true)"
   if [[ -f "$HERE/ci_spend.py" ]] && ! { [[ "$cs_pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$cs_pid" 2>/dev/null; } \
     && [[ -z "$(find "$A" -maxdepth 1 -name ci-spend.json -mmin -30 2>/dev/null)" ]]; then
-    (cd "$ROOT" && exec setsid python3 "$HERE/ci_spend.py" --runtime "$A" --hours 5 --engine-repo "${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}") >> "$A/ci-spend.log" 2>&1 < /dev/null &
+    if [[ -f "$cs_log" ]] && (( $(wc -c < "$cs_log") > cs_limit )); then
+      mv -f -- "$cs_log" "$cs_log.1" || { say "CI spend log rotation failed"; return 0; }
+    fi
+    (cd "$ROOT" && exec setsid python3 "$HERE/ci_spend.py" --runtime "$A" --hours 5 --engine-repo "${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}") >> "$cs_log" 2>&1 < /dev/null &
     echo $! > "$A/.ci-spend.pid"
   fi
 }
@@ -245,7 +250,7 @@ open_main_red_unit_owned() {
 ${failed:-（日志里没解析出 FAILED suite= 行，用 gh run view $2 --attempt $attempt --log-failed 自查）}
 用 gh run view $2 --attempt $attempt --log-failed 看完整失败。根据 CI 日志判断是测试/fixture 跟不上新改动、真实回归，还是 CI 负载下的超时（超时看 engine/run-ci-suites.sh 的 suite_weight_seconds：超时 = 3×权重，按实测刷新）。不在本机或测试 runner 运行测试；修根因、补回归测试，只做静态检查并推送，由 CI 验证。不弱化断言、不删测试。"
   units_update --arg id "$id" --arg sha "$1" --arg task "$task" --arg run "$2" --argjson attempt "$attempt" --arg wf "$(main_gate_workflow)" \
-    '.units += [{id:$id, main_red:true, critical:true, ci_sha:$sha, ci_run_id:$run, ci_run_attempt:$attempt, title:("fix red main "+$wf+" at "+$sha[0:9]), stage:"implement-pending", lane:"direct-main", branch:("agent/"+$id), task:$task, history:[]}]'
+    '.units += [{id:$id, main_red:true, critical:true, ci_sha:$sha, ci_run_id:$run, ci_run_attempt:$attempt, title:("fix red main "+$wf+" at "+$sha[0:9]), stage:"implement-pending", lane:"pr", branch:("agent/"+$id), task:$task, history:[]}]'
   say "main suites red at $1 (run $2) -> opened $id"
   echo "[$STAMP] MAIN-RED unit=$id main=$1 run=$2" >> "$A/alerts/gate.md"
 }
@@ -301,7 +306,7 @@ first_error：${first_error}
 用 gh run view ${run} --attempt ${attempt} --log-failed 看完整失败，并根据 CI 日志定位根因；不在本机或测试 runner 运行测试，只做静态检查、补回归测试并推送，由 CI 验证。不弱化断言、不删测试。若该 suite 覆盖线上运行面（advisor、调度器等），在报告写明 live 组件是否受影响。"
   units_update --arg id "$id" --arg owner "$owner" --arg suite "$suite" --arg sha "$head" --arg run "$run" \
     --argjson attempt "$attempt" --arg url "$url" --arg task "$task" \
-    '.units += [{id:$id, main_red:true, landed_red:true, critical:true, landed_sha:$owner, landed_suite:$suite, ci_sha:$sha, ci_run_id:$run, ci_run_attempt:$attempt, ci_run_url:$url, title:("fix post-land red "+($suite|split("/")|last)+" at "+$owner[0:9]), stage:"implement-pending", lane:"direct-main", branch:("agent/"+$id), task:$task, history:[]}]'
+    '.units += [{id:$id, main_red:true, landed_red:true, critical:true, landed_sha:$owner, landed_suite:$suite, ci_sha:$sha, ci_run_id:$run, ci_run_attempt:$attempt, ci_run_url:$url, title:("fix post-land red "+($suite|split("/")|last)+" at "+$owner[0:9]), stage:"implement-pending", lane:"pr", branch:("agent/"+$id), task:$task, history:[]}]'
   say "landed red at $head (run $run): suite $suite owned by landing $owner -> opened $id"
   echo "[$STAMP] LANDED-RED unit=$id landing=$owner suite=$suite run=$run" >> "$A/alerts/gate.md"
 }
@@ -478,10 +483,13 @@ label_hotfix_pr() { # PR number, currently known label names
 }
 register_new_prs() {
   [[ "$(jqf -r .auto_dispatch_new_prs <<<"$CFG")" == "true" ]] || return 0
-  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 pr sha pr_head target branch draft title labels pr_num critical u wt rep lane body body_file pr_json new_row
+  local CAP="${MAX_PENDING_REVIEWS:-12}" n_registered=0 n_hotfix_labels=0 pr sha pr_head target branch draft title labels author pr_num critical u wt rep lane body body_file pr_json new_row priority_enabled DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS=''
   local -a new_rows=()
   tick_prs_prime
-  while IFS=$'\t' read -r pr sha branch draft title labels; do
+  if jqf -e --slurpfile prs <(printf '%s' "${TICK_PRS:-[]}") 'any(.units[]; . as $unit | any($prs[0][]; .number == $unit.pr and (.author.login // "") != "" and (.author.login != $unit.author.login or .number != $unit.author.pr)))' "$UNITS" >/dev/null; then
+    jqf -c --slurpfile prs <(printf '%s' "$TICK_PRS") '($prs[0] | map(select((.author.login // "") != "") | {key:(.number | tostring),value:(.author + {pr:.number})}) | from_entries) as $authors | .units |= map(if $authors[(.pr | tostring)] != null then .author=$authors[(.pr | tostring)] else . end)' "$UNITS" | write_state "$UNITS"
+  fi
+  while IFS=$'\t' read -r pr sha branch draft title labels author; do
     scheduler_lock_yield_between_units || return 1
     tick_prs_prime
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]] \
@@ -495,6 +503,12 @@ register_new_prs() {
     (( pr_num > 0 )) || { say "skip non-positive PR number from gh pr list"; continue; }
     (( n_registered >= CAP )) && break
     [[ "$draft" == "true" ]] && continue
+    pr_json="$(jqf -cn --argjson number "$pr_num" --arg branch "$branch" --argjson labels "$labels" '{number:$number,headRefName:$branch,body:"",labels:[$labels[] | {name:.}]}')"
+    if is_hotfix_pr "$pr_json"; then
+      if (( n_hotfix_labels < 15 )) && ! jqf -e --arg label "$(hotfix_lane_label)" 'index($label) != null' <<<"$labels" >/dev/null; then label_hotfix_pr "$pr_num" "$labels" || true; n_hotfix_labels=$((n_hotfix_labels + 1)); fi
+      say "skip pr-$pr_num: configured hotfix lane"
+      continue
+    fi
     # 列表不再携带 body（轻量 census）：热修判定要读正文，按 PR 单取（进程内缓存），本拍读不到就留给下一拍
     tick_pr_body "$pr_num" >/dev/null 2>&1 || { say "skip pr-$pr_num: PR body unreadable for hotfix classification"; continue; }
     body="${TICK_PR_BODY[$pr_num]}" # 本 shell 直接调才写得进缓存
@@ -504,7 +518,7 @@ register_new_prs() {
     rm -f -- "$body_file"
     # CI 准入与新 PR 收单共用 is_hotfix_pr；热修 PR 由 supervisor 负责，scheduler 不登记。
     if is_hotfix_pr "$pr_json"; then
-      label_hotfix_pr "$pr_num" "$labels" || true
+      if (( n_hotfix_labels < 15 )) && ! jqf -e --arg label "$(hotfix_lane_label)" 'index($label) != null' <<<"$labels" >/dev/null; then label_hotfix_pr "$pr_num" "$labels" || true; n_hotfix_labels=$((n_hotfix_labels + 1)); fi
       say "skip pr-$pr_num: configured hotfix lane"
       continue
     fi
@@ -516,23 +530,29 @@ register_new_prs() {
       say "skip new PR unit=pr-$pr_num focus=release critical=false"
       continue
     fi
-    u="$(jqf -cn --argjson pr_num "$pr_num" --arg title "$title" --arg branch "$branch" --argjson critical "$critical" '{id:("pr-"+($pr_num|tostring)),title:$title,stage:"review-pending",pr:$pr_num,branch:$branch,critical:$critical,history:[]}')"
+    u="$(jqf -cn --argjson pr_num "$pr_num" --arg title "$title" --arg branch "$branch" --arg author "$author" --argjson labels "$labels" --argjson critical "$critical" '{id:("pr-"+($pr_num|tostring)),title:$title,stage:"review-pending",pr:$pr_num,branch:$branch,author:{login:$author,pr:$pr_num},labels:$labels,critical:$critical,history:[]}')"
     jqf -c --argjson u "$u" '.units += [$u]' "$UNITS" | write_state "$UNITS"
     n_registered=$((n_registered+1))
     if [[ -n "${HANDOFF_PR_CENSUS:-}" ]]; then
       if [[ "${HANDOFF_CENSUS_PARTIAL:-0}" == 1 ]]; then handoff_include_pr "$pr_num" || continue; fi
     fi
     new_rows+=("$pr_num"$'\t'"$branch"$'\t'"$title")
-  done < <(tick_prs | jqf -r 'sort_by(-.number) | .[0:15] | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)"' 2>/dev/null)
+  done < <(tick_prs | jqf -L "$ENGINE_ROOT/engine" --argjson hotfix_lane "$(jqf -c '.hotfix_lane // {}' <<<"$CFG")" --slurpfile priority "$(hand_priority_state_file)" --slurpfile history <(units_history_doc) -r 'import "intake-priority-policy" as intake_policy; ([$history[0].units[].pr | numbers] | unique) as $known | map(select(.isDraft != true) | select(.number as $n | ($known | index($n)) == null)) | sort_by([(. as $pr | if any($pr.labels[]?; .name == ($hotfix_lane.label // "hotfix")) or any($hotfix_lane.branch_prefixes[]?; . as $prefix | ($pr.headRefName // "") | startswith($prefix)) then 0 else intake_policy::intake_dispatch_tier($pr + {pr:$pr.number}; $priority[0]) end), -.number]) | .[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\(.isDraft)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | @json)\t\(.author.login // "")"' 2>/dev/null)
   scheduler_lock_yield_between_units || return 1
   # One intake pass sees every new unit. A pass takes minutes, and running one per PR took 531s of a tick with 3 new PRs.
   (( ${#new_rows[@]} == 0 )) || [[ -z "${HANDOFF_PR_CENSUS:-}" ]] || register_new_issues 1 reuse
+  if (( ${#new_rows[@]} > 0 )); then
+    dispatch_capacity_free || return 0
+    dispatch_issue_snapshot register_new_prs || return 1
+    priority_enabled="$(dispatch_priority_enabled)" || return 1
+  fi
+  DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"
   for new_row in ${new_rows[@]+"${new_rows[@]}"}; do
     IFS=$'\t' read -r pr_num branch title <<<"$new_row"
     scheduler_lock_yield_between_units || return 1
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then
       u="$(jqf -c --arg id "pr-$pr_num" '[.units[] | select(.id==$id and .stage=="review-pending"
-        and (.supervisor_owned // false)!=true and (.hotpatch // false)!=true)][0]' "$UNITS")"
+        and (.supervisor_owned // false)!=true and (.hotpatch // false)!=true)][0] // empty' "$UNITS")"
       [[ -n "$u" ]] || continue
       jqf -e --arg id "pr-$pr_num" 'any(.workers[]; .unit==$id and .harvested!=true)' "$WORKERS" >/dev/null && continue
     fi
@@ -540,9 +560,9 @@ register_new_prs() {
       jqf -e --arg id "pr-$pr_num" 'any(.units[]; .id == $id and .hold_handoff_waiting == true)' "$UNITS" >/dev/null && continue
       [[ "$(unit_field "pr-$pr_num" '.stage')" == review-pending ]] || continue
     fi
+    if [[ "$priority_enabled" == true ]]; then [[ "$(dispatch_first_runnable_id)" == "pr-$pr_num" ]] || continue; fi
     u="$(jqf -c --arg id "pr-$pr_num" '[.units[] | select(.id==$id)][0]' "$UNITS")"
     lane="$(ensure_lane "pr-$pr_num" "$pr_num")" || { say "new PR unit=pr-$pr_num: lane unavailable"; continue; }
-    if [[ "$lane" == direct-main ]]; then cancel_branch_runs "$branch" "direct-main lane; does not use PR CI" || :; fi
     room_for "pr-$pr_num" review || continue
     pick_review_for_unit "$u" || continue
     wt="$(ensure_clone "pr-$pr_num")" || { say "new PR unit=pr-$pr_num: clone unavailable; stays review-pending"; continue; }

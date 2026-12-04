@@ -2,7 +2,7 @@ final_message_of() { awk '/^tokens used$/{getline; buf=""; f=1; next} f{buf=buf 
 tokens_of() { awk '/tokens used/{getline; if (match($0, /[0-9][0-9,]*/)) { n=substr($0, RSTART, RLENGTH); gsub(/,/, "", n); print n }; exit}' "$1" 2>/dev/null; }
 
 write_state() { # 用法: jqf ... "$1" | write_state "$1"   stdin=新内容 $1=目标文件
-  local dst="$1" _t valid=false _units_shape transition_snapshots=""
+  local dst="$1" _t valid=false _units_shape transition_snapshots="" factory_stage_rows="" transition_payload transition_status
   _t="$(mktemp "${dst}.tmp.XXXXXX")" || return 1
   cat > "$_t"
   # Identical bytes are no write: validation reads two multi-MB files, the .bak copy and the mtime bump drop every cached ledger view.
@@ -36,21 +36,30 @@ write_state() { # 用法: jqf ... "$1" | write_state "$1"   stdin=新内容 $1=�
     jq -e -s 'length==1 and (.[0]|type=="object")' "$_t" >/dev/null 2>&1 && valid=true
   fi
   if [[ -s "$_t" && "$valid" == true ]]; then
-    if [[ "$dst" == "$UNITS" && "${UNIT_TRANSITION_STAGE_WRITE:-false}" == true ]] \
-      && declare -F unit_transition_observe_ledger >/dev/null; then
-      transition_snapshots="$(unit_transition_observe_ledger "$dst" "$_t" "${UNIT_TRANSITION_CALLER:-${FUNCNAME[1]:-top}}" \
-        "${UNIT_TRANSITION_UNIT_ID:-}" "${UNIT_TRANSITION_FROM:-}")" || {
+    if [[ "$dst" == "$UNITS" ]] && declare -F unit_transition_observe_ledger >/dev/null; then
+      transition_status=0
+      transition_payload="$(unit_transition_observe_ledger "$dst" "$_t" "${UNIT_TRANSITION_CALLER:-${FUNCNAME[1]:-top}}" \
+        "${UNIT_TRANSITION_UNIT_ID:-}" "${UNIT_TRANSITION_FROM:-}" "${UNIT_TRANSITION_STAGE_WRITE:-false}" "${UNIT_TRANSITION_ELIGIBLE_AT:-}")" || transition_status=$?
+      transition_snapshots="$(jq -r '.snapshots // ""' <<<"$transition_payload")" || transition_snapshots=""
+      factory_stage_rows="$(jq -r '.rows // ""' <<<"$transition_payload")" || factory_stage_rows=""
+      if (( transition_status != 0 )); then
         unit_task_state_rollback "$transition_snapshots" || say 'task-state rollback failed after a unit transition write error'
         rm -f "$_t"
         say 'unit ledger write refused: transition refused or task-state write failed'
         return 1
-      }
+      fi
     fi
     cp "$dst" "$dst.bak" 2>/dev/null || true
     if ! mv "$_t" "$dst"; then
       unit_task_state_rollback "$transition_snapshots" || say 'task-state rollback failed after a unit ledger commit error'
       rm -f "$_t"
       return 1
+    fi
+    if [[ -n "$factory_stage_rows" ]] && ! declare -F efficiency_metrics_append_rows >/dev/null; then
+      source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/efficiency-metrics-sink.sh" || say 'factory stage metrics sink unavailable'
+    fi
+    if [[ -n "$factory_stage_rows" ]] && ! efficiency_metrics_append_rows "$factory_stage_rows"; then
+      say 'factory stage transition metrics append failed after ledger commit'
     fi
     if [[ "$dst" == "$WORKERS" ]]; then LIVE_WORKER_CACHE_UNTIL=0; fi
     return 0
@@ -254,16 +263,46 @@ findings_block_of() { # report → stdout: {findings:[...],dispositions:[...]}
         else empty end
     else empty end' <<<"$raw" 2>/dev/null
 }
-review_decision_log_flags_append() { # review report unit → append marked entries as JSONL in the supervisor directory
-  local report="$1" unit="$2" parsed flags
+review_decision_log_flags_append() {
+  local report="$1" unit="$2" now="${3:-${STAMP:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}}" parsed flags ledger
   parsed="$(findings_block_of "$report")" || return 0
   flags="$(jq -c '.decision_log_flags[]?' <<<"$parsed")"
   [[ -n "$flags" ]] || return 0
   mkdir -p "$SUP"
-  while IFS= read -r flag; do
-    jq -cn --arg at "${STAMP:-}" --arg unit "$unit" --arg report "${report##*/}" --argjson flag "$flag" \
-      '{at:$at,unit:$unit,report:$report,entry:$flag.entry,reason:$flag.reason}' >> "$SUP/decision-log-flags.jsonl"
-  done <<<"$flags"
+  ledger="$SUP/decision-log-flags.jsonl"
+  (
+    local lock_fd tmp flag
+    exec {lock_fd}>>"$ledger.lock" || exit 1
+    flock -x "$lock_fd" || exit 1
+    tmp="$(mktemp "${ledger}.XXXXXX")" || exit 1
+    chain_exit_trap 'rm -- "$tmp" 2>/dev/null || true'
+    if [[ -f "$ledger" ]]; then
+      python3 - "$ledger" "$tmp" "$now" <<'PY' || exit 1
+import datetime, json, sys
+source_path, target_path, now_text=sys.argv[1:]
+utc=datetime.timezone.utc
+now=datetime.datetime.fromisoformat(now_text.replace("Z","+00:00"))
+if now.tzinfo is None: now=now.replace(tzinfo=utc)
+cutoff=now.astimezone(utc)-datetime.timedelta(days=365)
+with open(source_path, encoding="utf-8") as source, open(target_path,"w",encoding="utf-8") as target:
+    for line in source:
+        try:
+            record=json.loads(line)
+            at=record.get("at") if isinstance(record,dict) else None
+            if isinstance(at,str):
+                recorded_at=datetime.datetime.fromisoformat(at.replace("Z","+00:00"))
+                if recorded_at.tzinfo is None: recorded_at=recorded_at.replace(tzinfo=utc)
+                if recorded_at.astimezone(utc)<cutoff: continue
+        except (json.JSONDecodeError,ValueError,OverflowError): pass
+        target.write(line if line.endswith("\n") else line+"\n")
+PY
+    fi
+    while IFS= read -r flag; do
+      jq -cn --arg at "${STAMP:-}" --arg unit "$unit" --arg report "${report##*/}" --argjson flag "$flag" \
+        '{at:$at,unit:$unit,report:$report,entry:$flag.entry,reason:$flag.reason}' >>"$tmp" || exit 1
+    done <<<"$flags"
+    mv -- "$tmp" "$ledger"
+  )
 }
 review_escape_suite_append() { # review report unit → append the pre-review escape test results to the report
   local report="$1" unit="$2" log results line missing=0

@@ -13,7 +13,11 @@ lock_line="$(grep -nF 'state_lock_take "$n" transition_lock_fd' "$ENGINE_DIR/lib
 read_line="$(grep -nF 'before="$(state_read "$n")"' "$ENGINE_DIR/lib.d/issue-state.sh" | cut -d: -f1)"
 [[ "$lock_line" =~ ^[0-9]+$ && "$read_line" =~ ^[0-9]+$ && "$lock_line" -lt "$read_line" ]]
 grep -Fq 'for label in "${ALL_STATE_LABELS[@]}" on-hold tracker; do' "$ENGINE_DIR/lib.d/issue-state.sh"
-grep -Fq 'concluded:conclude:deployed) add_labels=(concluded released)' "$ENGINE_DIR/lib.d/issue-state.sh"
+grep -Fq 'concluded:conclude:deployed) add_labels=(released)' "$ENGINE_DIR/lib.d/issue-state.sh"
+grep -Fq 'concluded:close-reconcile:deployed) add_labels=(released)' "$ENGINE_DIR/lib.d/issue-state.sh"
+grep -Fq 'label.name=="on-hold" or .label.name=="concluded" or .label.name=="released"' "$ENGINE_DIR/issue-pipeline.sh"
+grep -Fq 'label.name=="on-hold" or .label.name=="concluded" or .label.name=="released"' "$ENGINE_DIR/lib.d/supervisor-inbox.sh"
+grep -Fq '.name == "concluded" or .name == "released"' "$ENGINE_DIR/lib.d/blockers.sh"
 bash "$ENGINE_DIR/stage-label-writers.test.sh" >/dev/null
 mkdir -p "$AGENT_HOME/live-labels"
 GH_WRITES="$AGENT_HOME/gh-writes"
@@ -74,7 +78,8 @@ issue_transition 7301 finish-first stale-unit-loop-write 2>"$AGENT_HOME/stale.er
 seed_issue 7302 '{"state":"awaiting-release"}' awaiting-release
 issue_transition 7302 concluded conclude:deployed
 deployed_labels="$(LC_ALL=C sort "$(label_file 7302)" | paste -sd, -)"
-[[ "$deployed_labels" == concluded,released ]]
+[[ "$(jq -r '.state' "$AGENT_HOME/state/7302.json")" == concluded ]]
+[[ "$deployed_labels" == released ]]
 printf 'RESULT transition-table: MATCHED\n'
 printf 'RESULT unit-loop-writer: SHARED\n'
 printf 'RESULT stale-unit-target: REFUSED\n'

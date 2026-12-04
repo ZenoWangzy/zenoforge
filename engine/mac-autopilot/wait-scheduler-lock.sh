@@ -35,7 +35,7 @@ live_tick() { # prints the pid of a running main tick, fails when none
   return 1
 }
 holder_or_tick() { holder || live_tick; }
-log() { printf '[%s] loop start: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log"; }
+log() { scheduler_log_append "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log" "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] loop start: $1"; }
 waited=0
 while pid="$(holder_or_tick)"; do
   (( waited > 0 )) || log "waiting up to ${limit}s for pid $pid to release .scheduler.lock"

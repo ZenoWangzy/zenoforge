@@ -652,4 +652,131 @@ test -e "$lesson_repo/lessons/full/tool-keep.md"
 grep -Fq 'V-NEXT-tool-keep' "$lesson_repo/lessons/RULES.md"
 grep -Fq 'V-NEXT-tool-keep' "$lesson_repo/lessons/CATALOG.md"
 echo "verification cross-version lesson-withdrawal rc=0"
+version_root="$test_env_root/version-scratch"
+version_out="$test_env_root/version-out"
+version_home="$test_env_root/version-home"
+merge_sha="$(git -C "$engine" rev-parse HEAD)"
+old_sha="$(git -C "$engine" rev-parse HEAD^ 2>/dev/null || git -C "$engine" rev-parse HEAD)"
+pin_epoch=$((merge_epoch + 3 * 3600))
+pin_at="$(date -u -d "@$pin_epoch" +%Y-%m-%dT%H:%M:%SZ)"
+mkdir -p "$version_root/luna" "$version_out" "$version_home/engine-versions/old" "$version_home/engine-versions/new"
+printf 'zenoforge_sha=%s\n' "$old_sha" > "$version_home/engine-versions/old/BUILD-INFO"
+printf 'zenoforge_sha=%s\n' "$merge_sha" > "$version_home/engine-versions/new/BUILD-INFO"
+printf '{"old_id":"old","new_id":"new","swapped_at":"%s","pin_live_at":"%s"}\n' \
+  "$pin_at" "$pin_at" > "$version_home/engine-versions/.swap-history.jsonl"
+for i in $(seq 0 9); do
+  id="b$(printf '%02d' "$i")"
+  d="$version_root/luna/$id"
+  mkdir -p "$d"
+  printf 'old\n' > "$d/engine-version"
+  printf '0\n' > "$d/rc"
+  printf '%s\n' '{"type":"item.completed"}' > "$d/events.jsonl"
+  touch -d "@$((merge_epoch - 10 + i))" "$d/rc"
+done
+for i in 1 2; do
+  id="gap$(printf '%02d' "$i")"
+  d="$version_root/luna/$id"
+  mkdir -p "$d"
+  printf '0\n' > "$d/rc"
+  printf '%s\n' '{"type":"item.completed"}' > "$d/events.jsonl"
+  touch -d "@$((merge_epoch + i * 3600))" "$d/rc"
+done
+for i in $(seq 0 9); do
+  id="a$(printf '%02d' "$i")"
+  d="$version_root/luna/$id"
+  mkdir -p "$d"
+  printf 'new\n' > "$d/engine-version"
+  printf '0\n' > "$d/rc"
+  printf '%s\n' '{"type":"item.completed"}' > "$d/events.jsonl"
+  touch -d "@$((pin_epoch + i))" "$d/rc"
+done
+for i in $(seq 0 9); do printf 'b%02d\n' "$i"; done > "$version_out/before.keys"
+for i in $(seq 0 9); do printf 'a%02d\n' "$i"; done > "$version_out/after.keys"
+printf '%s\n' '{"candidates":[{"category":"navigation","severity":"high","session_key":"b00","event_line":1,"proposal":"p"}]}' > "$version_out/before.candidates.json"
+printf '%s\n' '{"candidates":[]}' > "$version_out/after.candidates.json"
+touch -d "@$((merge_epoch - 20))" "$version_out/before.keys"
+touch -d "@$((merge_epoch + 20))" "$version_out/after.keys"
+cat > "$version_out/retro-verify.json" <<JSON
+{"changes":[{"issue":9200,"category":"navigation","class":"version-window-fixture","merged_at":"$merge_at","merge_commit":"$merge_sha"}]}
+JSON
+ZF_GH_REPO=test/repo ZF_REPO=example-maintainer/example-repo ZF_REPO_DIR="$publish_repo" ZF_ENGINE_DIR="$engine" \
+  ZF_ENGINE_VERSIONS_DIR="$version_home/engine-versions" ZF_ISSUE_LOCK_DIR="$test_env_root/locks" PATH="$fake_bin:$PATH" \
+  FAKE_ISSUES="$test_env_root/issues.json" FAKE_COMMENTS="$test_env_root/comments.jsonl" \
+  FAKE_LABELS="$test_env_root/labels" FAKE_NEXT_NUMBER="$test_env_root/next-number" \
+  FAKE_ISSUE_VIEW="$test_env_root/closed-issue.json" FAKE_MERGED_PRS="$test_env_root/merged-prs.json" \
+  python3 -B "$dir/retro-verify.py" "$version_root" "$version_out"
+jq -e '.changes[0] | .before_count == 1 and .after_count == 0 and .verdict == "IMPROVED"
+  and (.before_sessions | all(startswith("b"))) and (.after_sessions | all(startswith("a")))' \
+  "$version_out/retro-verify.json" >/dev/null \
+  || { echo 'retro.test.sh: engine-version windows included merge-to-pin sessions' >&2; cat "$version_out/retro-verify.json" >&2; exit 1; }
+
+short_version_root="$test_env_root/short-version-scratch"
+short_version_out="$test_env_root/short-version-out"
+mkdir -p "$short_version_root/luna" "$short_version_out"
+for id in b00 b01 a00; do
+  d="$short_version_root/luna/$id"
+  mkdir -p "$d"
+  printf '0\n' > "$d/rc"
+  printf '%s\n' '{"type":"item.completed"}' > "$d/events.jsonl"
+done
+touch -d "@$((merge_epoch - 2))" "$short_version_root/luna/b00/rc"
+touch -d "@$((merge_epoch - 1))" "$short_version_root/luna/b01/rc"
+touch -d "@$((merge_epoch + 1))" "$short_version_root/luna/a00/rc"
+printf '%s\n' b00 b01 > "$short_version_out/before.keys"
+printf '%s\n' a00 > "$short_version_out/after.keys"
+printf '%s\n' '{"candidates":[{"category":"navigation","severity":"high","session_key":"b00","event_line":1,"proposal":"p"}]}' > "$short_version_out/before.candidates.json"
+printf '%s\n' '{"candidates":[{"category":"navigation","severity":"high","session_key":"a00","event_line":1,"proposal":"p"}]}' > "$short_version_out/after.candidates.json"
+touch -d "@$((merge_epoch - 20))" "$short_version_out/before.keys"
+touch -d "@$((merge_epoch + 20))" "$short_version_out/after.keys"
+cat > "$short_version_out/retro-verify.json" <<JSON
+{"changes":[{"issue":9201,"category":"navigation","class":"short-window-fixture","merged_at":"$merge_at"}]}
+JSON
+ZF_GH_REPO=test/repo ZF_REPO=example-maintainer/example-repo ZF_REPO_DIR="$publish_repo" ZF_ENGINE_DIR="$engine" \
+  ZF_ISSUE_LOCK_DIR="$test_env_root/locks" PATH="$fake_bin:$PATH" \
+  FAKE_ISSUES="$test_env_root/issues.json" FAKE_COMMENTS="$test_env_root/comments.jsonl" \
+  FAKE_LABELS="$test_env_root/labels" FAKE_NEXT_NUMBER="$test_env_root/next-number" \
+  FAKE_ISSUE_VIEW="$test_env_root/closed-issue.json" FAKE_MERGED_PRS="$test_env_root/merged-prs.json" \
+  python3 -B "$dir/retro-verify.py" "$short_version_root" "$short_version_out"
+jq -e '.changes[0] | .verdict == "INCONCLUSIVE" and (has("retraction_filed_at") | not)' \
+  "$short_version_out/retro-verify.json" >/dev/null \
+  || { echo 'retro.test.sh: a short session window was reduced to a numeric verdict' >&2; cat "$short_version_out/retro-verify.json" >&2; exit 1; }
+
+guard_root="$test_env_root/guard-scratch"
+guard_out="$test_env_root/guard-out"
+mkdir -p "$guard_root/luna" "$guard_out"
+for side in before after; do
+  for i in 0 1 2 3 4 5 6 7 8 9; do
+    id="${side:0:1}$(printf '%02d' "$i")"
+    d="$guard_root/luna/$id"
+    mkdir -p "$d"
+    printf '0\n' > "$d/rc"
+    printf '%s\n' '{"type":"item.completed"}' > "$d/events.jsonl"
+    if [[ "$side" == before ]]; then
+      printf '{"efficiency.first_pass_yield_pct_7d":80,"efficiency.repair_phase_pct_7d":20,"efficiency.unmerged_waste_pct_7d":20}\n' > "$d/guard-metrics.json"
+      touch -d "@$((merge_epoch - 10 + i))" "$d/rc"
+    else
+      printf '{"efficiency.first_pass_yield_pct_7d":60,"efficiency.repair_phase_pct_7d":20,"efficiency.unmerged_waste_pct_7d":20}\n' > "$d/guard-metrics.json"
+      touch -d "@$((merge_epoch + 1 + i))" "$d/rc"
+    fi
+  done
+done
+for i in $(seq 0 9); do printf 'b%02d\n' "$i"; done > "$guard_out/before.keys"
+for i in $(seq 0 9); do printf 'a%02d\n' "$i"; done > "$guard_out/after.keys"
+printf '%s\n' '{"candidates":[{"category":"navigation","severity":"high","session_key":"b00","event_line":1,"proposal":"p"}]}' > "$guard_out/before.candidates.json"
+printf '%s\n' '{"candidates":[]}' > "$guard_out/after.candidates.json"
+touch -d "@$((merge_epoch - 20))" "$guard_out/before.keys"
+touch -d "@$((merge_epoch + 20))" "$guard_out/after.keys"
+cat > "$guard_out/retro-verify.json" <<JSON
+{"changes":[{"issue":9202,"category":"navigation","class":"guard-fixture","merged_at":"$merge_at"}]}
+JSON
+ZF_GH_REPO=test/repo ZF_REPO=example-maintainer/example-repo ZF_REPO_DIR="$publish_repo" ZF_ENGINE_DIR="$engine" \
+  ZF_ISSUE_LOCK_DIR="$test_env_root/locks" PATH="$fake_bin:$PATH" \
+  FAKE_ISSUES="$test_env_root/issues.json" FAKE_COMMENTS="$test_env_root/comments.jsonl" \
+  FAKE_LABELS="$test_env_root/labels" FAKE_NEXT_NUMBER="$test_env_root/next-number" \
+  FAKE_ISSUE_VIEW="$test_env_root/closed-issue.json" FAKE_MERGED_PRS="$test_env_root/merged-prs.json" \
+  python3 -B "$dir/retro-verify.py" "$guard_root" "$guard_out"
+jq -e '.changes[0] | .before_count == 1 and .after_count == 0 and .verdict == "INCONCLUSIVE"
+  and .guard_metrics.after["efficiency.first_pass_yield_pct_7d"] == 60' \
+  "$guard_out/retro-verify.json" >/dev/null \
+  || { echo 'retro.test.sh: a warning-band guard metric still reported IMPROVED' >&2; cat "$guard_out/retro-verify.json" >&2; exit 1; }
 echo 'retro.test.sh: all assertions passed'

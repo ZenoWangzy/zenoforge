@@ -79,7 +79,7 @@ class AdmissionMetrics(unittest.TestCase):
     def test_sink_does_not_initialize_full_engine_library(self):
         engine = self.home / "light-engine"
         (engine / "lib.d").mkdir(parents=True)
-        for name in ("execution-admission.py", "efficiency-metrics-sink.sh", "config.sh", "write-guard.sh", "lib.d/issue-state.sh"):
+        for name in ("execution-admission.py", "efficiency-metrics-sink.sh", "config.sh", "write-guard.sh", "lib.d/efficiency-metrics.sh"):
             (engine / name).write_bytes((ROOT / name).read_bytes())
         (engine / "lib.sh").write_text("exit 99\n")
         with patch.object(guard, "__file__", str(engine / "execution-admission.py")), patch.dict(os.environ, self.env):

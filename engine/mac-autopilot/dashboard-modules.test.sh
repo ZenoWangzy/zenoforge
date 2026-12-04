@@ -97,7 +97,7 @@ const truthView = load(truth);
 truthView.ctx.Date = class extends Date { static now() { return Date.parse("2026-11-27T19:22:01Z"); } };
 truthView.ctx.__dash.renderModule("overview");
 const truthHeader = truthView.els.fresh.innerHTML, truthPanel = truthView.els.view.innerHTML;
-for (const detail of ["6da8c7285e8b", "VectA 线路暂停", "Zenoforge 工厂运行中"])
+for (const detail of ["6da8c7285e8b", "Target line暂停", "Zenoforge 工厂运行中"])
   if (!truthHeader.includes(detail)) throw new Error(`dashboard header lacks ${detail}: ${truthHeader}`);
 if (truthHeader.includes("b31045988e8c")) throw new Error(`dashboard header shows the old scorecard pin: ${truthHeader}`);
 for (const detail of ["GitHub counts 读取于 11-27 19:17 UTC", "issue-2718-luna", "11-27T19:15:00Z", "dispatched", "#1649"])

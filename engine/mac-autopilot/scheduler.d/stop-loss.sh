@@ -1,3 +1,4 @@
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
 
 recover_orphan_landing() { # landing 无活 land worker（被杀/重启）→ 回 ready-to-merge 重试
   local id wp has_live
@@ -415,54 +416,145 @@ repair_cap_admission() { # unit-id unit-json → two failed repair rounds escala
   say "repair cap unit=$1 rounds=$rounds hard-tier repair failed -> supervisor-review"
   return 1
 }
+dispatch_priority_ids() {
+  local issue_states="${DISPATCH_ISSUE_STATES:-}"; [[ -n "$issue_states" ]] || issue_states='{}'
+  jqf -L "$ENGINE_ROOT/engine" --argjson intake "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile config "$(hand_priority_state_file)" --slurpfile prs <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issues <(printf '%s' "$issue_states") -sr 'import "intake-priority-policy" as p; ($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) as $cfg | ($prs[0] | p::intake_dispatch_prs) as $authors | .[] | select(p::intake_priority_enabled($cfg)) | select(p::intake_dispatch_tier(p::intake_dispatch_current(.; $authors; $issues[0]; $cfg); $cfg) < 3) | .id // empty' <<<"$1"
+}
+dispatch_priority_enabled() {
+  jqf -L "$ENGINE_ROOT/engine" -r --argjson intake "$(jqf -c '.intake_priority // {}' <<<"${CFG:-{}}")" \
+    --slurpfile config "$(hand_priority_state_file)" \
+    'import "intake-priority-policy" as p; p::intake_priority_enabled($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) | tostring' <<<"{}"
+}
+dispatch_issue_collect() {
+  local snapshot AUTOPI_GH_TIMEOUT_SECONDS=20 GH_TICK_CACHE_DIR=''
+  snapshot="$(orphan_issue_states "$@")" && jqf -e 'type == "object"' <<<"$snapshot" >/dev/null && DISPATCH_ISSUE_STATES="$snapshot" || DISPATCH_ISSUE_STATES='{}'
+}
+dispatch_inherited_scheduler_lock() {
+  local holder
+  [[ "${SCHED_LOCK_HELD:-false}" == true && -n "${SCHED_LOCK:-}" ]] || return 1
+  holder="$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)"
+  [[ "$holder" =~ ^[0-9]+$ && "$holder" != "$BASHPID" ]]
+}
+dispatch_issue_snapshot() {
+  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"; local -a issues=()
+  DISPATCH_ISSUE_STATES='{}'
+  declare -F orphan_issue_states >/dev/null || return 0
+  [[ -n "$(jqf -r '.reporter_label // empty' "$(hand_priority_state_file)")" ]] || return 0
+  mapfile -t issues < <(jqf -r '[.units[] | select(.stage | test("-pending$")) | .issue | numbers] | unique | .[]' "$UNITS")
+  (( ${#issues[@]} > 0 )) || return 0
+  dispatch_inherited_scheduler_lock && return 0
+  if declare -F slow_call_yield >/dev/null; then
+    slow_call_yield "$phase" dispatch_issue_collect "${issues[@]}" || return 1
+    [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
+  else dispatch_issue_collect "${issues[@]}"; fi
+  if [[ "$DISPATCH_ISSUE_STATES" != '{}' ]] && declare -F units_update >/dev/null; then
+    units_update -L "$ENGINE_ROOT/engine" --slurpfile priority "$(hand_priority_state_file)" --slurpfile issues <(printf '%s' "$DISPATCH_ISSUE_STATES") '
+      import "intake-priority-policy" as p;
+      .units |= map(if (.stage | test("-pending$")) and .issue != null and $issues[0][(.issue | tostring)] != null
+        then p::intake_dispatch_current(.; {}; $issues[0]; $priority[0]) else . end)' || return 1
+  fi
+  LIVE_WORKER_CACHE_UNTIL=0
+}
+dispatch_pr_collect() { local AUTOPI_GH_TIMEOUT_SECONDS=20; tick_prs_prime; }
+dispatch_pr_snapshot() {
+  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}" inherited=false
+  [[ -z "${TICK_PRS:-}" ]] || return 0
+  if [[ "${local_refill:-false}" == true ]]; then
+    jqf -e 'any(.units[]; .pr != null and (.supervisor_owned // false) != true and ((.stage // "") | IN("repair-pending", "review-pending", "rereview-pending")))' "$UNITS" >/dev/null || return 0
+  fi
+  dispatch_inherited_scheduler_lock && inherited=true
+  jqf -e 'any(.units[]; .pr != null and ((.stage // "") | test("-pending$")) and ((.author.login // "") == "" or (.author.pr // .pr) != .pr))' "$UNITS" >/dev/null || return 0
+  [[ "$inherited" != true ]] || return 0
+  if declare -F slow_call_yield >/dev/null; then
+    slow_call_yield "$phase" dispatch_pr_collect || return 1
+    [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
+  else dispatch_pr_collect; fi
+  [[ -z "${local_refill_prs_primed+x}" || -z "${TICK_PRS:-}" ]] || local_refill_prs_primed=true
+  LIVE_WORKER_CACHE_UNTIL=0
+}
 # ---------- 2. 派发（焦点与并发；预算只告警） ----------
 # New worker slots apply intake's founder, hotfix, bug, fruit and market tiers before the existing urgency, stage and lane keys.
 # 2026-10-20 三个热修回迁在 review-pending 等了 56 分钟，名额被新收的孤儿 PR 先拿走（L62）。
 # dispatch_pending can request the WIP total from this ledger read; other callers still receive candidate rows only.
 dispatch_order() {
-  local started=$SECONDS rc=0 elapsed include_wip="${1:-false}" candidate_limit="${2:-0}" cursor_id="${3:-}"
+  local started=$SECONDS rc=0 elapsed include_wip="${1:-false}" candidate_limit="${2:-0}" cursor_id="${3:-}" issue_states="${DISPATCH_ISSUE_STATES:-}"
+  [[ -n "$issue_states" ]] || issue_states='{}'
   [[ "$candidate_limit" =~ ^[1-9][0-9]*$ ]] || candidate_limit=0
   jqf -L "$ENGINE_ROOT/engine" -cr --argjson include_wip "$include_wip" --argjson candidate_limit "$candidate_limit" --arg cursor_id "$cursor_id" --argjson wip_stages "$STARTED_WIP_STAGES" --argjson priority_order "$DISPATCH_PRIORITY_ORDER" --argjson first_issues "${DISPATCH_FIRST_ISSUES:-[]}" \
-    --argjson intake_priority "$(jqf -c '.intake_priority // {}' <<<"$CFG")" '
+    --argjson intake_priority "$(jqf -c '.intake_priority // {}' <<<"$CFG")" --slurpfile dispatch_config "$(hand_priority_state_file)" --slurpfile pr_census <(printf '%s' "${DISPATCH_PR_CENSUS:-${TICK_PRS:-[]}}") --slurpfile issue_census <(printf '%s' "$issue_states") '
     import "intake-priority-policy" as intake_policy;
-    (.units | map({unit: ., started_wip: (.stage as $stage | ($wip_stages | index($stage)) != null), pending: (.stage | test("-pending$"))})) as $dispatch_units |
+    ($intake_priority + {teammate_pr_authors:$dispatch_config[0].teammate_pr_authors,reporter_label:$dispatch_config[0].reporter_label}) as $dispatch_priority |
+    ($pr_census[0] | intake_policy::intake_dispatch_prs) as $pr_authors |
+    (.units | map({unit: ., ranked: intake_policy::intake_dispatch_current(.; $pr_authors; $issue_census[0]; $dispatch_priority), started_wip: (.stage as $stage | ($wip_stages | index($stage)) != null), pending: (.stage | test("-pending$"))})) as $dispatch_units |
     (if $include_wip then
       ([$dispatch_units[] | select(.started_wip)] | length) as $started_wip
       | "WIP_COUNT=\($started_wip)"
     else empty end),
     ($dispatch_units
-    | map(select(.pending) | .unit)
+    | map(select(.pending))
     | sort_by([
-        intake_policy::intake_dispatch_tier(.; $intake_priority),
-        (.issue as $issue | if any($first_issues[] | numbers; . == $issue) then 0 else 1 end),
-        (if .main_red == true then 0 else 1 end),
-        (if .hotpatch == true then 0 else 1 end),
-        (if .critical == true then 0 else 1 end),
-        (. as $unit
+        intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority),
+        (.ranked.issue as $issue | if any($first_issues[] | numbers; . == $issue) then 0 else 1 end),
+        (if .ranked.main_red == true then 0 else 1 end),
+        (if .ranked.hotpatch == true then 0 else 1 end),
+        (if .ranked.critical == true then 0 else 1 end),
+        (.ranked as $unit
           | ([$unit.labels[]? | if type == "string" then . else .name // "" end]) as $labels
           | if ($labels | index($intake_priority.labels.top // "priority:top")) != null then 0
             elif ($labels | index($intake_priority.labels.high // "priority:high")) != null then 1
             elif ($labels | index($intake_priority.labels.normal // "priority:normal")) != null then 2
             elif ($labels | index($intake_priority.labels.low // "priority:low")) != null then 3 else 2 end),
-        (if .stage == "rereview-pending" then 0 elif .stage == "repair-pending" then 1 elif .stage == "review-pending" then 2 elif .stage == "implement-pending" then 3 else 4 end),
-        ((if .hotpatch == true then "hotfix" elif (.lane // "") == "direct-main" then "opt" else "normal" end) as $tier
+        (if .ranked.stage == "rereview-pending" then 0 elif .ranked.stage == "repair-pending" then 1 elif .ranked.stage == "review-pending" then 2 elif .ranked.stage == "implement-pending" then 3 else 4 end),
+        ((if .ranked.hotpatch == true then "hotfix" elif (.ranked.lane // "") == "direct-main" or (.ranked.legacy_direct_main == true and .ranked.pr == null) then "opt" else "normal" end) as $tier
           | ($priority_order | index($tier) // ($priority_order | length))),
-        (.id // "")
+        (.ranked.id // "")
       ])
     | if $candidate_limit > 0 then
-        if $cursor_id == "" then .[0:$candidate_limit]
+        if intake_policy::intake_priority_enabled($dispatch_priority) then
+          ([.[] | select(intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) < 3)]) as $priority
+          | ([.[] | select(intake_policy::intake_dispatch_tier(.ranked; $dispatch_priority) >= 3)]) as $normal
+          | ([$normal[].unit.id] | index($cursor_id)) as $cursor_index
+          | $priority + (if $cursor_index == null then $normal else $normal[$cursor_index:] + $normal[:$cursor_index] end)[0:$candidate_limit]
         else
-          ([.[].id] | index($cursor_id)) as $cursor_index
-          | if $cursor_index == null then .[0:$candidate_limit]
-            else (.[($cursor_index):] + .[0:$cursor_index])[0:$candidate_limit]
-            end
+          ([.[].unit.id] | index($cursor_id)) as $cursor_index
+          | (if $cursor_index == null then . else .[$cursor_index:] + .[:$cursor_index] end)[0:$candidate_limit]
         end
       else . end
-    | .[])
+    | .[].unit)
   ' "$UNITS" || rc=$?
   elapsed=$((SECONDS - started))
   [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" != true ]] || (( elapsed < 2 )) || say "dispatch detail candidate_order secs=${elapsed}s"
   return "$rc"
+}
+dispatch_prepare_order() {
+  local header priority_id
+  dispatch_candidate_limit="$dispatch_batch_limit"
+  ordered="$(dispatch_order true "$dispatch_selection_limit" "${DISPATCH_STATION_CURSOR:-}")" || return 1
+  header="${ordered%%$'\n'*}"
+  if [[ "$header" == WIP_COUNT=* ]]; then
+    TICK_STARTED_WIP_COUNT="${header#WIP_COUNT=}"
+    if [[ "$ordered" == *$'\n'* ]]; then ordered="${ordered#*$'\n'}"; else ordered=''; fi
+  fi
+  TICK_DISPATCH_URGENT=()
+  while IFS= read -r priority_id; do [[ -z "$priority_id" ]] || TICK_DISPATCH_URGENT["$priority_id"]=true; done < <(dispatch_priority_ids "$ordered")
+  if [[ "${DISPATCH_STATION_ACTIVE:-false}" == true && "$dispatch_candidate_limit" =~ ^[1-9][0-9]*$ ]]; then
+    dispatch_candidate_limit=$((dispatch_candidate_limit + ${#TICK_DISPATCH_URGENT[@]}))
+    dispatch_candidate_count="$(grep -c . <<<"$ordered" || :)"
+    if (( dispatch_candidate_count > dispatch_candidate_limit )); then
+      dispatch_next_cursor="$(sed -n "$((dispatch_candidate_limit + 1))p" <<<"$ordered" | jqf -r '.id // empty')"
+      ordered="$(head -n "$dispatch_candidate_limit" <<<"$ordered")"
+      dispatch_station_advance_cursor "$dispatch_next_cursor" || say 'dispatch station cursor update failed'
+    fi
+  fi
+  if [[ "${local_refill:-false}" == true ]]; then
+    dispatch_cap_tried_load
+    TICK_FOOTPRINT_CAP="$(jqf -r '.issue_intake.refill_max_footprint_candidates // 4' <<<"$CFG")"
+    [[ "$TICK_FOOTPRINT_CAP" =~ ^[1-9][0-9]*$ ]] || TICK_FOOTPRINT_CAP=4
+    TICK_FOOTPRINT_CAP=$((TICK_FOOTPRINT_CAP + ${#TICK_DISPATCH_URGENT[@]}))
+    TICK_FOOTPRINT_CAP_TRIED=()
+    ordered="$(dispatch_cap_tried_order "$ordered")"
+  fi
+  [[ -z "${DISPATCH_STATION_CANDIDATES+x}" ]] || DISPATCH_STATION_CANDIDATES="$(grep -c . <<<"$ordered" || :)"
 }
 # 合并后验证失败被 revert 的单元回到 repair，但原 PR 已是 MERGED：GitHub 不再把分支新提交挂到它上面，repair 推了也
 # 显示"head 未变"，单元在 repair-no-push / 仲裁评审里空转到升级（2026-10-21 issue-3451 / #4009 空转 4 小时）。

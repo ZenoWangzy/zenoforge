@@ -53,6 +53,26 @@
           "minItems": 1,
           "items": {"type": "string", "minLength": 1, "pattern": "\\S"},
           "description": "Specific adjacent work excluded from this change."
+        },
+        "candidate_problems": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+              "signal": {"type": "string", "minLength": 1, "pattern": "\\S"}
+            },
+            "required": ["name", "signal"],
+            "additionalProperties": false
+          },
+          "description": "Zero, two, or three candidate known problems. Each name is the expert term and signal distinguishes it from the other candidates. An empty list records a missing reframe signal without refusing the plan."
+        },
+        "selected_problem": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "The selected candidate's name; when candidate_problems is non-empty it must match one recorded name."
         }
       },
       "required": ["changes", "tests_fail_first", "non_goals"],

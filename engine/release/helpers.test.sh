@@ -19,7 +19,7 @@ printf 'synthetic rollback\n'
 SH
 chmod +x "$repo/hooks/rollback.sh"
 cat > "$config" <<'JSON'
-{"release":{"deployHost":"fixture","deploymentRepository":"fixture/repo","lossProbeImageName":"sample-image","lossProbeHookPath":"src/hook.py","lossProbeService":"sample-probe.service","lossProbeContainerFilter":"name=sample-container","lossProbeLabel":"sample image","rollbackLabel":"sample rollback","rollbackScriptPath":"hooks/rollback.sh","rollbackHookPath":"src/hook.py","rollbackSkillPath":"src/skill.md","rollbackKnownDirectory":"/fixture/known","rollbackRemoteRoot":"/fixture/rollback","rollbackMainReference":"HEAD","driftHookPath":"src/hook.py","driftSkillPath":"src/skill.md"},"postDeploy":{"marker":"-- sample:post","ledger":"audit.applied"}}
+{"release":{"deployHost":"fixture","infraWorkflowRepository":"example/build-tools","deploymentRepository":"fixture/repo","lossProbeImageName":"sample-image","lossProbeHookPath":"src/hook.py","lossProbeService":"sample-probe.service","lossProbeContainerFilter":"name=sample-container","lossProbeLabel":"sample image","rollbackLabel":"sample rollback","rollbackScriptPath":"hooks/rollback.sh","rollbackHookPath":"src/hook.py","rollbackSkillPath":"src/skill.md","rollbackKnownDirectory":"/fixture/known","rollbackRemoteRoot":"/fixture/rollback","rollbackMainReference":"HEAD","driftHookPath":"src/hook.py","driftSkillPath":"src/skill.md"},"postDeploy":{"marker":"-- sample:post","ledger":"audit.applied"}}
 JSON
 printf 'hook-v1\n' > "$repo/src/hook.py"
 printf 'skill-v1\n' > "$repo/src/skill.md"
@@ -71,12 +71,28 @@ SH
 chmod +x "$tmp/engine/production-deployment-read.sh" "$tmp/bin/systemctl" "$tmp/bin/timeout" "$tmp/bin/ssh"
 export ZF_ENGINE_DIR="$tmp/engine" REPO_DIR="$repo" FIXTURE_DEPLOY_SHA="$sha" SAMPLE_HOOK_HASH="$hook_hash" SAMPLE_SKILL_HASH="$skill_hash"
 export SSH_TRACE="$tmp/ssh.trace" PATH="$tmp/bin:$PATH"
+mkdir -p "$AGENT_HOME/state"
+HAND_PRIORITY_STATE="$AGENT_HOME/state/hand-priority.json"
+export HAND_PRIORITY_STATE
+printf '%s\n' '{"teammate_pr_authors":["alice"]}' > "$HAND_PRIORITY_STATE"
+unset GITHUB_RUN_ID GITHUB_REPOSITORY
+run_list='[]'
+gh() {
+  [[ "$1" == api ]] || return 64
+  printf '[{"workflow_runs":%s}]\n' "$run_list"
+}
 rollback_output="KNOWN hook $hook_hash
 KNOWN skill $skill_hash
 OK sample-container hook=$hook_hash skill=$skill_hash"
 assert_eq "$(release_run_loss_probe)" "OK sample-container hook=$hook_hash skill=$skill_hash" 'loss probe output'
 grep -q 'fixture' "$SSH_TRACE" || fail 'release helper did not use configured deploy host'
 assert_eq "$(release_run_rollback "$sha" check "$sha" "$sha")" "$rollback_output" 'rollback check output'
+run_list='[{"status":"in_progress","id":901,"created_at":"2026-12-03T00:00:00Z","triggering_actor":{"login":"alice"}}]'
+: > "$SSH_TRACE"
+if output="$(release_run_rollback "$sha" restore "$sha" "$sha" 2>&1)"; then fail 'a teammate release must stop the factory rollback before restore'; else rc=$?; fi
+assert_eq "$rc" 75 'teammate rollback status'
+[[ "$output" == *'run=901 teammate release'* ]] || fail "rollback skip line omitted the teammate run: $output"
+if grep -Fq 'CHECK=1' "$SSH_TRACE"; then fail 'the rollback restore script ran during a teammate release'; fi
 jq '.release.rollbackScriptPath = "../hooks/rollback.sh"' "$config" > "$config.next"
 mv "$config.next" "$config"
 if output="$(release_run_rollback "$sha" check "$sha" "$sha" 2>&1)"; then fail 'escaping rollback script path unexpectedly succeeded'; fi

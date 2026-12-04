@@ -295,24 +295,6 @@ main_red_step_session() { # sha run_json run_history ; advances one session by o
         return 0
       fi
       main_red_session_write "$red_sha" culprit-found '.revert_attempts = ((.revert_attempts // 0) + 1)'
-      if [[ -n "$direct_request" ]]; then
-        if ! revert_sha="$(main_red_open_direct_revert "$issue" "$culprit" "$red_sha" "$red_run_id")" \
-            || ! [[ "$revert_sha" =~ ^[0-9a-f]{40}$ ]]; then
-          echo "main-red-bisect: direct-main revert for ${culprit:0:12} could not be completed (attempt $((attempts + 1))/$MAIN_RED_REVERT_ATTEMPTS)" >&2
-          return 0
-        fi
-        main_red_session_write "$red_sha" revert-open \
-          ".issue = $issue | .revert_sha = \"$revert_sha\" | .culprit_subject = $subject_json" || return 0
-        if main_red_reopen_ticket "$issue" "$culprit" "$red_sha" "$red_run_id" "direct-main commit $revert_sha"; then
-          main_red_session_write "$red_sha" reverted '.ticket_reopened = true' || return 0
-          main_red_supervisor_event "$red_sha" \
-            "status=reverted workflow=$workflow culprit=${culprit:0:12} issue=$issue revert=${revert_sha:0:12} run=$red_run_id"
-          main_red_log "red ${red_sha:0:12}: direct-main revert ${revert_sha:0:12} landed for culprit ${culprit:0:12}; ticket #$issue reopened"
-        else
-          echo "main-red-bisect: direct revert landed as ${revert_sha:0:12}, but ticket #$issue handoff will retry next tick" >&2
-        fi
-        return 0
-      fi
       if ! issue_pr="$(main_red_open_revert_pr "$issue" "$culprit" "$red_sha" "$red_run_id")" \
         || ! [[ "$issue_pr" =~ ^[0-9]+$ ]]; then
         echo "main-red-bisect: revert PR for ${culprit:0:12} could not be opened (attempt $((attempts + 1))/$MAIN_RED_REVERT_ATTEMPTS)" >&2
@@ -594,10 +576,8 @@ main_red_revert_covers() { # red_sha
 # A landed revert with no completed suite run on it or a later main commit
 # within MAIN_RED_REVERT_VERIFY_SECONDS: one event; the lane stays held.
 main_red_revert_verify_sweep() { # completed_runs_json
-  local runs="$1" file session red_sha culprit revert_sha landed idle sha verified covered_since covered_epoch
+  local runs="$1" file session red_sha culprit revert_sha landed idle sha verified covered_since covered_epoch exact_runs
   [ -d "$MAIN_RED_DIR" ] || return 0
-  # The read is the newest 50 runs per workflow. A revert older than the oldest
-  # run of either page cannot be verified from it: skip it, never flag it.
   covered_since="$(jq -r '[.workflow_runs[]? | select(.created_at) | {w: .red_workflow, t: .created_at}] | group_by(.w) | map(map(.t) | min) | max // empty' <<< "$runs")"
   [ -n "$covered_since" ] || return 0
   covered_epoch="$(date -u -d "$covered_since" +%s 2>/dev/null)" || return 0
@@ -605,6 +585,7 @@ main_red_revert_verify_sweep() { # completed_runs_json
     session="$(main_red_session_read_for_file "$file" 2>/dev/null || true)"
     [ "$(jq -r '.status // empty' <<< "$session")" = reverted ] || continue
     [ "$(jq -r '.revert_unverified // false' <<< "$session")" = true ] && continue
+    [ "$(jq -r '.revert_verified // false' <<< "$session")" = true ] && continue
     red_sha="$(jq -r '.red_sha // empty' <<< "$session")"
     culprit="$(jq -r '.culprit // empty' <<< "$session")"
     [[ "$red_sha" =~ ^[0-9a-f]{40}$ && "$culprit" =~ ^[0-9a-f]{40}$ ]] || continue
@@ -613,7 +594,6 @@ main_red_revert_verify_sweep() { # completed_runs_json
     # Clock starts at the revert commit's time, not the session file's last write.
     landed="$(git -C "$REPO_DIR" log -1 --format=%ct "$revert_sha" 2>/dev/null)" || continue
     [[ "$landed" =~ ^[0-9]+$ ]] || continue
-    [ "$landed" -ge "$covered_epoch" ] || continue
     idle=$(( $(date +%s) - landed ))
     [ "$idle" -ge "$MAIN_RED_REVERT_VERIFY_SECONDS" ] || continue
     verified=0
@@ -623,8 +603,22 @@ main_red_revert_verify_sweep() { # completed_runs_json
         verified=1
         break
       fi
-    done < <(jq -r '.workflow_runs[]? | select(.conclusion == "success" or .conclusion == "failure") | .head_sha // empty' <<< "$runs" | sort -u)
-    [ "$verified" = 1 ] && continue
+    done < <(jq -r '.workflow_runs[]? | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure")) | .head_sha // empty' <<< "$runs" | sort -u)
+    if [ "$verified" = 0 ] && [ "$landed" -lt "$covered_epoch" ]; then
+      exact_runs="$(gh_actions_runs_for_sha_cached "$revert_sha")" || continue
+      if jq -se --arg sha "$revert_sha" 'any(.[].workflow_runs[]?;
+        .head_sha == $sha and .head_branch == "main"
+        and (.event == "push" or .event == "workflow_dispatch")
+        and (.path == ".github/workflows/ci.yml" or .path == ".github/workflows/pipeline-suites.yml")
+        and .status == "completed" and (.conclusion == "success" or .conclusion == "failure"))' \
+        <<< "$exact_runs" >/dev/null 2>&1; then
+        verified=1
+      fi
+    fi
+    if [ "$verified" = 1 ]; then
+      main_red_session_write "$red_sha" reverted '.revert_verified = true' || continue
+      continue
+    fi
     main_red_session_write "$red_sha" reverted '.revert_unverified = true' || continue
     main_red_supervisor_event "$red_sha" \
       "status=revert-unverified revert=${revert_sha:0:12} idle_seconds=$idle"

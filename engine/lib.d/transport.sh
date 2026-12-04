@@ -1,3 +1,11 @@
+_git_fetch_measure_source="$(dirname -- "${BASH_SOURCE[0]}")/../git-fetch-measure.sh"
+if [ ! -f "$_git_fetch_measure_source" ]; then
+  _git_fetch_measure_source="$(git rev-parse --show-toplevel 2>/dev/null)/engine/git-fetch-measure.sh"
+fi
+if [ -f "$_git_fetch_measure_source" ]; then
+  source "$_git_fetch_measure_source"
+fi
+unset _git_fetch_measure_source
 
 # _bounded_call_timed_out <detail> -- shared by gh()/git_fetch_bounded()
 # below. Always logs loudly to stderr, so a timeout lands in the
@@ -107,15 +115,17 @@ gh_tick_retry_fits() {
 }
 
 gh_rate_limit_api_class() {
-  local arg api_graphql=0 rate_limit_lookup=0
+  local arg api_graphql=0 api_search=0 rate_limit_lookup=0
   case "${1:-}" in
-    pr|issue|search|label) printf 'graphql\n' ;;
+    pr|issue|label) printf 'graphql\n' ;;
+    search) printf 'search\n' ;;
     api)
       shift
       for arg in "$@"; do
         case "$arg" in
           rate_limit|*/rate_limit|https://*/rate_limit) printf 'none\n'; return 0 ;;
           graphql|*/graphql|https://*/graphql) api_graphql=1 ;;
+          search/*|*/search/*|https://*/search/*) api_search=1 ;;
         esac
         [[ "$arg" == *rateLimit* ]] && rate_limit_lookup=1
       done
@@ -123,6 +133,7 @@ gh_rate_limit_api_class() {
         if (( rate_limit_lookup )); then printf 'none\n'; else printf 'graphql\n'; fi
         return 0
       fi
+      (( api_search )) && { printf 'search\n'; return 0; }
       printf 'rest\n'
       ;;
     --version|version|help|-h|--help) printf 'none\n' ;;
@@ -130,22 +141,41 @@ gh_rate_limit_api_class() {
   esac
 }
 
+gh_rate_limit_header() {
+  local response="$1" name="${2,,}" line value=''
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    case "${line,,}" in
+      "$name:"*)
+        value="${line#*:}"
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%"${value##*[![:space:]]}"}"
+        ;;
+    esac
+  done <<< "$response"
+  [[ -n "$value" ]] && printf '%s\n' "$value"
+}
+
 gh_rate_limit_marker() {
-  [[ -n "${AGENT_HOME:-}" && ( "$1" == graphql || "$1" == rest ) ]] || return 1
+  [[ -n "${AGENT_HOME:-}" && "$1" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || return 1
   printf '%s/gh-rate-limit-until.%s\n' "${AGENT_HOME%/}" "$1"
 }
 
 gh_rate_limit_active() {
-  local marker reset_epoch now
-  [[ "$1" == graphql || "$1" == rest ]] || return 1
-  marker="$(gh_rate_limit_marker "$1")" || return 1
-  [[ -r "$marker" ]] && IFS= read -r reset_epoch < "$marker" || return 1
-  [[ "$reset_epoch" =~ ^[0-9]+$ ]] || return 1
+  local marker reset_epoch now resource
+  local -a resources=("$1")
+  [[ "$1" == rest ]] && resources+=(core)
+  [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || return 1
   now="$(date +%s)" || return 1
-  if (( reset_epoch > now )); then
-    echo "gh: $1 rate-limit backoff active until epoch=$reset_epoch (rc 75)" >&2
-    return 0
-  fi
+  for resource in "${resources[@]}"; do
+    marker="$(gh_rate_limit_marker "$resource")" || continue
+    [[ -r "$marker" ]] && IFS= read -r reset_epoch < "$marker" || continue
+    [[ "$reset_epoch" =~ ^[0-9]+$ ]] || continue
+    if (( reset_epoch > now )); then
+      echo "gh: $resource rate-limit backoff active until epoch=$reset_epoch (rc 75)" >&2
+      return 0
+    fi
+  done
   return 1
 }
 
@@ -163,7 +193,7 @@ gh_rate_limit_write() {
 # A secondary limit holds the class 60 s, doubling to 600 s while holds repeat. The length is the
 # marker's second line; readers take line 1 (the epoch) only.
 gh_rate_limit_secondary_hold() {
-  local api="$1" remaining="${2:-}" now until_epoch hold=60 marker old_until old_hold
+  local api="$1" remaining="${2:-}" retry_after="${3:-}" now until_epoch hold=60 marker old_until old_hold
   now="$(date +%s)" || return 0
   marker="$(gh_rate_limit_marker "$api")" || marker=""
   old_until="$(sed -n 1p "$marker" 2>/dev/null)"
@@ -171,13 +201,16 @@ gh_rate_limit_secondary_hold() {
   [[ "$old_until" =~ ^[0-9]+$ ]] || old_until=0
   [[ "$old_hold" =~ ^[0-9]+$ ]] || old_hold=0
   (( old_until > now )) && return 0
-  if (( old_hold > 0 && now - old_until < 600 )); then
+  if [[ "$retry_after" =~ ^[1-9][0-9]*$ ]]; then
+    hold=$((10#$retry_after))
+    (( hold > 600 )) && hold=600
+  elif (( old_hold > 0 && now - old_until < 600 )); then
     hold=$((old_hold * 2))
     (( hold > 600 )) && hold=600
   fi
   until_epoch=$((now + hold))
   if gh_rate_limit_write "$api" "$until_epoch"$'\n'"$hold"; then
-    echo "gh: $api secondary rate limit${remaining:+; remaining=$remaining}; shared backoff ${hold}s until epoch=$until_epoch" >&2
+    echo "gh: $api secondary rate limit${remaining:+; remaining=$remaining}${retry_after:+; retry-after=$retry_after}; shared backoff ${hold}s until epoch=$until_epoch" >&2
   else
     echo "gh: could not write $api rate-limit backoff marker under AGENT_HOME" >&2
   fi
@@ -185,27 +218,37 @@ gh_rate_limit_secondary_hold() {
 }
 
 gh_rate_limit_handle_failure() {
-  local api="$1" error="$2" now reset_epoch quota remaining
-  [[ "$api" == graphql || "$api" == rest ]] || return 1
-  if grep -qi 'secondary rate limit' <<< "$error"; then
-    gh_rate_limit_secondary_hold "$api"
+  local api="$1" error="$2" response="${3:-}" headers now reset_epoch quota remaining resource retry_after
+  [[ "$api" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || return 1
+  headers="$response"$'\n'"$error"
+  resource="$(gh_rate_limit_header "$headers" x-ratelimit-resource)"
+  [[ "$resource" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || resource="$api"
+  remaining="$(gh_rate_limit_header "$headers" x-ratelimit-remaining)"
+  reset_epoch="$(gh_rate_limit_header "$headers" x-ratelimit-reset)"
+  retry_after="$(gh_rate_limit_header "$headers" retry-after)"
+  if grep -qi 'secondary rate limit' <<< "$headers" || [[ -n "$retry_after" ]]; then
+    gh_rate_limit_secondary_hold "$resource" "$remaining" "$retry_after"
     return 0
   fi
-  grep -qiE 'API rate limit (already )?exceeded|primary rate limit' <<< "$error" || return 1
+  if ! grep -qiE 'API rate limit (already )?exceeded|primary rate limit|rate limit' <<< "$headers" \
+    && [[ "$remaining" != 0 ]]; then
+    return 1
+  fi
+  [[ "$remaining" =~ ^[0-9]+$ && "$reset_epoch" =~ ^[0-9]+$ ]] || {
+    quota="$(gh_rate_limit_quota "$resource")" || return 1
+    read -r remaining reset_epoch <<< "$quota"
+  }
+  if [[ "$remaining" =~ ^[0-9]+$ ]] && (( remaining > 0 )); then
+    return 0
+  fi
+  [[ "$remaining" == 0 && "$reset_epoch" =~ ^[0-9]+$ ]] || return 1
   now="$(date +%s)" || return 1
-  # GitHub also words a secondary limit as primary: the quota decides, not the text.
-  quota="$(gh_rate_limit_quota "$api")" || { gh_rate_limit_secondary_hold "$api" unknown; return 0; }
-  read -r remaining reset_epoch <<< "$quota"
-  if (( remaining > 0 )); then
-    gh_rate_limit_secondary_hold "$api" "$remaining"
-    return 0
-  fi
-  (( reset_epoch > now )) || reset_epoch=$((now + 900))
-  gh_rate_limit_write "$api" "$reset_epoch" || {
-    echo "gh: could not write $api rate-limit backoff marker under AGENT_HOME" >&2
+  (( reset_epoch > now )) || return 1
+  gh_rate_limit_write "$resource" "$reset_epoch" || {
+    echo "gh: could not write $resource rate-limit backoff marker under AGENT_HOME" >&2
     return 0
   }
-  echo "gh: $api primary rate limit exhausted; shared backoff until epoch=$reset_epoch" >&2
+  echo "gh: $resource primary rate limit exhausted; shared backoff until epoch=$reset_epoch" >&2
   return 0
 }
 
@@ -223,6 +266,7 @@ _gh_api_conditional_call() {
   if command timeout --kill-after=5s "${attempt_timeout}s" gh "$@" "${cond[@]}" >"$response_file" 2>"$stderr_file"; then status=0; else status=$?; fi
   response="$(cat "$response_file"; rm -f -- "$response_file"; printf '\001')"
   response="${response%$'\001'}"; response="${response//$'\r'/}"
+  GH_RATE_LIMIT_RESPONSE="$response"
   code="${response%%$'\n'*}"; code="${code#* }"; code="${code%% *}"
   body="$(printf '%s' "$response" | sed -e '1,/^$/d'; printf '\001')"; body="${body%$'\001'}"
   if [[ "$code" == 304 && "$cached_key" == "$cache_key" && -n "$etag" ]]; then
@@ -248,7 +292,7 @@ _gh_api_conditional_call() {
 
 declare -F gh >/dev/null 2>&1 || gh() {
   local status attempt retry_read=0 api_get=0 api_paginate=0 api_include=0 api_conditional_header=0 api_conditional_get=0
-  local api_cache_dir="" api_cache_key="" api_cache_hash="" api_cache_file="" stderr_file stderr i api_method="" api_fields=0 arg attempt_timeout
+  local api_cache_dir="" api_cache_key="" api_cache_hash="" api_cache_file="" stderr_file stderr response_file="" response="" i api_method="" api_fields=0 arg attempt_timeout
   local max_attempts="${ZF_GH_RETRY_MAX_ATTEMPTS:-3}" base_backoff="${ZF_GH_RETRY_BACKOFF_SECONDS:-2}" retry_delay retry_sleep
   local profile_source="" profile_function="" profile_line=0 profile_started_us="" profile_ended_us
   local api_class args=("$@")
@@ -308,7 +352,7 @@ declare -F gh >/dev/null 2>&1 || gh() {
       retry_read=1
       ;;
     api:*)
-      for ((i = 2; i < ${#args[@]}; i++)); do
+      for ((i = 1; i < ${#args[@]}; i++)); do
         arg="${args[$i]}"
         case "$arg" in
           --method|-X)
@@ -376,35 +420,44 @@ declare -F gh >/dev/null 2>&1 || gh() {
     }
     stderr_file="$(mktemp)" || return 1
     [ -z "$profile_started_us" ] || profile_started_us="${EPOCHREALTIME/./}"
-    if command timeout --kill-after=5s "${attempt_timeout}s" gh "$@" 2>"$stderr_file"; then
+    if [ "$api_include" = 1 ]; then
+      response_file="$(mktemp)" || { rm -f -- "$stderr_file"; return 1; }
+      if command timeout --kill-after=5s "${attempt_timeout}s" gh "$@" >"$response_file" 2>"$stderr_file"; then status=0; else status=$?; fi
+      response="$(cat "$response_file")"
+    elif command timeout --kill-after=5s "${attempt_timeout}s" gh "$@" 2>"$stderr_file"; then
+      status=0
+    else
+      status=$?
+    fi
+    if [ "${status:-0}" -eq 0 ]; then
       if [ -n "$profile_started_us" ]; then
         profile_ended_us="${EPOCHREALTIME/./}"
         _call_profile_record gh "$profile_started_us" "$profile_ended_us" 0 \
           "$profile_source" "$profile_function" "$profile_line" "${args[@]}"
       fi
+      [ "$api_include" = 1 ] && cat "$response_file"
       cat "$stderr_file" >&2
-      rm -f -- "$stderr_file"
+      rm -f -- "$stderr_file" "$response_file"
       if declare -F ticket_stage_record_gh_write >/dev/null && ! ticket_stage_record_gh_write "$@"; then
         echo "gh: issue #${3:-?} changed stage but transition could not be recorded" >&2
         return 1
       fi
       return 0
-    else
-      status=$?
-      if [ -n "$profile_started_us" ]; then
-        profile_ended_us="${EPOCHREALTIME/./}"
-        _call_profile_record gh "$profile_started_us" "$profile_ended_us" "$status" \
-          "$profile_source" "$profile_function" "$profile_line" "${args[@]}"
-      fi
+    fi
+    if [ -n "$profile_started_us" ]; then
+      profile_ended_us="${EPOCHREALTIME/./}"
+      _call_profile_record gh "$profile_started_us" "$profile_ended_us" "$status" \
+        "$profile_source" "$profile_function" "$profile_line" "${args[@]}"
     fi
     stderr="$(cat "$stderr_file")"
-    if gh_rate_limit_handle_failure "$api_class" "$stderr"; then
+    [ "$api_include" = 1 ] && cat "$response_file"
+    if gh_rate_limit_handle_failure "$api_class" "$stderr" "$response"; then
       gh_failure_log "$stderr" >&2
-      rm -f -- "$stderr_file"
+      rm -f -- "$stderr_file" "$response_file"
       return 75
     fi
     gh_failure_log "$stderr" >&2
-    rm -f -- "$stderr_file"
+    rm -f -- "$stderr_file" "$response_file"
     [ "$status" -eq 124 ] && _bounded_call_timed_out \
       "gh: call timed out after ${attempt_timeout}s: gh $*"
     return "$status"
@@ -424,9 +477,17 @@ declare -F gh >/dev/null 2>&1 || gh() {
       return 124
     }
     : > "$stderr_file"
+    response_file=""
+    response=""
+    GH_RATE_LIMIT_RESPONSE=""
     [ -z "$profile_started_us" ] || profile_started_us="${EPOCHREALTIME/./}"
     if [ "$api_conditional_get" = 1 ]; then
       if _gh_api_conditional_call "$attempt_timeout" "$stderr_file" "$api_cache_file" "$api_cache_key" "${args[@]}"; then status=0; else status=$?; fi
+      response="${GH_RATE_LIMIT_RESPONSE:-}"
+    elif [ "$api_include" = 1 ]; then
+      response_file="$(mktemp)" || { rm -f -- "$stderr_file"; return 1; }
+      if command timeout --kill-after=5s "${attempt_timeout}s" gh "$@" >"$response_file" 2>"$stderr_file"; then status=0; else status=$?; fi
+      response="$(cat "$response_file")"
     elif command timeout --kill-after=5s "${attempt_timeout}s" gh "$@" 2>"$stderr_file"; then
       status=0
     else
@@ -438,8 +499,9 @@ declare -F gh >/dev/null 2>&1 || gh() {
         _call_profile_record gh "$profile_started_us" "$profile_ended_us" 0 \
           "$profile_source" "$profile_function" "$profile_line" "${args[@]}"
       fi
+      [ "$api_include" = 1 ] && cat "$response_file"
       cat "$stderr_file" >&2
-      rm -f "$stderr_file"
+      rm -f "$stderr_file" "$response_file"
       return 0
     fi
     if [ -n "$profile_started_us" ]; then
@@ -448,9 +510,10 @@ declare -F gh >/dev/null 2>&1 || gh() {
         "$profile_source" "$profile_function" "$profile_line" "${args[@]}"
     fi
     stderr="$(cat "$stderr_file")"
-    if gh_rate_limit_handle_failure "$api_class" "$stderr"; then
+    [ "$api_include" = 1 ] && cat "$response_file"
+    if gh_rate_limit_handle_failure "$api_class" "$stderr" "$response"; then
       gh_failure_log "$stderr" >&2
-      rm -f -- "$stderr_file"
+      rm -f -- "$stderr_file" "$response_file"
       return 75
     fi
     if [ "$attempt" -lt "$max_attempts" ] && { [ "$status" -eq 124 ] || gh_failure_is_transient "$stderr"; }; then
@@ -458,7 +521,7 @@ declare -F gh >/dev/null 2>&1 || gh() {
       (( retry_delay > 30 )) && retry_delay=30
       if ! gh_tick_retry_fits "$retry_delay"; then
         gh_failure_log "$stderr" >&2
-        rm -f -- "$stderr_file"
+        rm -f -- "$stderr_file" "$response_file"
         echo 'gh: skipping read retry because its backoff and bounded attempt would cross the owner-admission deadline' >&2
         echo "gh: transient read failed after $attempt bounded attempt(s): gh $*" >&2
         return "$status"
@@ -471,7 +534,7 @@ declare -F gh >/dev/null 2>&1 || gh() {
       echo "gh: transient read failed after $attempt bounded attempt(s): gh $*" >&2
     fi
     gh_failure_log "$stderr" >&2
-    rm -f "$stderr_file"
+    rm -f "$stderr_file" "$response_file"
     [ "$status" -eq 124 ] && _bounded_call_timed_out \
       "gh: read timed out after $attempt attempt(s) at ${attempt_timeout}s per attempt: gh $*"
     return "$status"
@@ -482,7 +545,7 @@ declare -F gh >/dev/null 2>&1 || gh() {
 # profiler observe the actual bounded GitHub invocation at its callsite.
 gh_timeout() {
   local timeout_value profile_source="" profile_function="" profile_line=0
-  local profile_started_us="" profile_ended_us status=0 api_class stderr_file stderr
+  local profile_started_us="" profile_ended_us status=0 api_class stderr_file stderr api_include=0 response_file="" response="" arg
   local -a timeout_options=()
   while [[ "${1:-}" == -k || "${1:-}" == --kill-after ]]; do
     [ "$#" -ge 2 ] || return 2
@@ -492,6 +555,9 @@ gh_timeout() {
   [ "$#" -ge 1 ] || return 2
   timeout_value="$1"
   shift
+  for arg in "$@"; do
+    case "$arg" in -i|--include|--verbose) api_include=1 ;; esac
+  done
   if [ "${ZF_PIPELINE_CALL_PROFILE_ENABLED:-0}" = 1 ]; then
     profile_source="${ZF_GH_PROFILE_SOURCE_OVERRIDE:-${BASH_SOURCE[1]:-}}"
     profile_function="${ZF_GH_PROFILE_FUNCTION_OVERRIDE:-${FUNCNAME[1]:-main}}"
@@ -514,20 +580,29 @@ gh_timeout() {
     status=75
   else
     stderr_file="$(mktemp)" || return 1
-    if command timeout "${timeout_options[@]}" "$timeout_value" gh "$@" 2>"$stderr_file"; then
+    if [ "$api_include" = 1 ]; then
+      response_file="$(mktemp)" || { rm -f -- "$stderr_file"; return 1; }
+      if command timeout "${timeout_options[@]}" "$timeout_value" gh "$@" >"$response_file" 2>"$stderr_file"; then status=0; else status=$?; fi
+      response="$(cat "$response_file")"
+    elif command timeout "${timeout_options[@]}" "$timeout_value" gh "$@" 2>"$stderr_file"; then
       status=0
       cat "$stderr_file" >&2
     else
       status=$?
       stderr="$(cat "$stderr_file")"
-      if gh_rate_limit_handle_failure "$api_class" "$stderr"; then
+      [ "$api_include" = 1 ] && cat "$response_file"
+      if gh_rate_limit_handle_failure "$api_class" "$stderr" "$response"; then
         gh_failure_log "$stderr" >&2
         status=75
       else
         cat "$stderr_file" >&2
       fi
     fi
-    rm -f -- "$stderr_file"
+    if [ "$status" -eq 0 ] && [ "$api_include" = 1 ]; then
+      cat "$response_file"
+      cat "$stderr_file" >&2
+    fi
+    rm -f -- "$stderr_file" "$response_file"
   fi
   if [ -n "$profile_started_us" ]; then
     profile_ended_us="${EPOCHREALTIME/./}"
@@ -636,9 +711,6 @@ git_fetch_bounded() {
   GIT_FETCH_LAST_TRANSIENT=0
   GIT_FETCH_LAST_STDERR=""
   stderr_file="$(mktemp)" || return 1
-  # Phase timings for a fetch that times out: the 20s low-speed abort never
-  # fired on the train's 2026-10-22 timeouts, so the stall is not an idle
-  # transfer, and the timeout line alone cannot say which phase held it.
   trace_file="$(mktemp)" || { rm -f -- "$stderr_file"; return 1; }
   while :; do
     [ "${ZF_PIPELINE_CALL_PROFILE_ENABLED:-0}" != 1 ] || profile_started_us="${EPOCHREALTIME/./}"
@@ -646,11 +718,9 @@ git_fetch_bounded() {
     # stalls failed the release train). Abort a stalled transfer after 20s so
     # the transient retry below gets a fresh tunnel inside the same budget.
     : > "$trace_file"
-    if GIT_TRACE2_PERF="$trace_file" command timeout -k 10 "${GIT_FETCH_TIMEOUT_SEC:-60}s" git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=20 -C "$dir" fetch --no-tags -q origin "$@" 2>"$stderr_file"; then
-      status=0
-    else
-      status=$?
-    fi
+    status=0
+    git_fetch_measure_attempt "$trace_file" "$stderr_file" "$dir" \
+      "${BASH_SOURCE[1]##*/}:${BASH_LINENO[0]:-0}" "$@" || status=$?
     if [ -n "$profile_started_us" ]; then
       profile_ended_us="${EPOCHREALTIME/./}"
       _call_profile_record git "$profile_started_us" "$profile_ended_us" "$status" \
@@ -661,9 +731,6 @@ git_fetch_bounded() {
       : > "$stderr_file"
       continue
     fi
-    # GNU timeout returns 137 when its kill-after SIGKILL ends a child that
-    # ignored SIGTERM; preserve callers' existing timeout handling as 124.
-    [ "$status" -eq 137 ] && status=124
     if [ "$status" -eq 124 ]; then
       echo "git fetch: last phases before the timeout (elapsed, region, child):" >&2
       awk -F'|' 'NF > 6 && $NF !~ /def_param|cmd_name|ancestry|version/ { print "  " $6 "|" $7 "|" $NF }' "$trace_file" \

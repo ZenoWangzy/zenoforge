@@ -50,3 +50,33 @@ PY
   printf '%s\n' "$latest_epoch"
 }
 
+rotate_scheduler_log_if_large() {
+  local f="$A/scheduler.log" max="${BELL_SCHEDULER_LOG_MAX_BYTES:-5242880}" snapshot current size old_lines kept_lines removed_lines old_cursor tmp
+  [[ -s "$f" && "$max" =~ ^[1-9][0-9]*$ ]] || return 0
+  scheduler_log_lock "$f" || return 0
+  snapshot="$(python3 -c 'import os,sys; s=os.stat(sys.argv[1]); print(f"{s.st_dev}:{s.st_ino}:{s.st_size}")' "$f" 2>/dev/null || true)"
+  size="${snapshot##*:}"
+  if [[ "$snapshot" == *:*:* && "$size" =~ ^[0-9]+$ ]] && (( size > max )); then
+    old_lines="$(wc -l < "$f" | awk '{print $1}')"
+    tmp="$f.rotating"
+    if tail -c "$max" "$f" 2>/dev/null | sed '1{/^\[/!d;}' > "$tmp"; then
+      current="$(python3 -c 'import os,sys; s=os.stat(sys.argv[1]); print(f"{s.st_dev}:{s.st_ino}:{s.st_size}")' "$f" 2>/dev/null || true)"
+      if [[ "$current" == "$snapshot" ]]; then
+        kept_lines="$(wc -l < "$tmp" | awk '{print $1}')"
+        removed_lines=$((old_lines - kept_lines))
+        if mv -f -- "$tmp" "$f"; then
+          old_cursor="$(jq -r '.scheduler_lines // 0' <<<"$STATE_JSON")"
+          [[ "$old_cursor" =~ ^[0-9]+$ ]] || old_cursor=0
+          (( old_cursor <= old_lines )) || old_cursor=0
+          old_cursor=$((old_cursor - removed_lines))
+          (( old_cursor > 0 )) || old_cursor=0
+          STATE_JSON="$(jq -c --argjson lines "$old_cursor" '.scheduler_lines=$lines' <<<"$STATE_JSON")"
+        fi
+      else
+        : > "$tmp"
+      fi
+    fi
+  fi
+  scheduler_log_unlock
+}
+

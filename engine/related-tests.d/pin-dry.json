@@ -1,5 +1,5 @@
 {
-  "tools/zf-pin-dry.sh": ["engine/zf-pin-dry.test.sh"],
+  "tools/zf-pin-dry.sh": ["engine/zf-pin-dry.test.sh", "tools/pin-vecta.test.sh"],
   "tools/zf-pin-pr.sh": ["engine/merge-pr-pin-dry.test.sh", "engine/mac-autopilot/scheduler.d/merge-result-check.test.sh"],
   "tools/zf-pin-scope.py": ["engine/merge-pr-pin-dry.test.sh"],
   "tools/merge-pr-pin-dry.sh": ["engine/merge-pr-pin-dry.test.sh"],

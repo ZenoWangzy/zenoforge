@@ -1,5 +1,8 @@
 {
   "engine/lib.d/release-station.sh": ["engine/release-station.test.sh"],
   "engine/issue-pipeline.sh": ["engine/release-station.test.sh"],
-  "engine/related-tests.d/release-station.json": ["engine/release-station.test.sh"]
+  "engine/release/runner.sh": ["engine/release/runner.test.sh", "engine/release/delivery.test.sh"],
+  "engine/release/delivery.sh": ["engine/release/delivery.test.sh"],
+  "engine/release/rollback.sh": ["engine/release/helpers.test.sh"],
+  "engine/related-tests.d/release-station.json": ["engine/release-station.test.sh", "engine/release/delivery.test.sh", "engine/release/helpers.test.sh"]
 }

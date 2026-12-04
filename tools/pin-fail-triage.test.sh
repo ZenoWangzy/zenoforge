@@ -8,9 +8,30 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
-[[ "$1 $2" == 'pr list' ]] || exit 1
-[[ ${PR_FAIL:-0} != 1 ]] || exit 1
-[[ ! -f $PR_FIXTURE ]] || cat "$PR_FIXTURE"
+if [[ "$1 $2" == 'pr list' ]]; then
+  [[ ${PR_FAIL:-0} != 1 ]] || exit 1
+  [[ ! -f $PR_FIXTURE ]] || cat "$PR_FIXTURE"
+  exit 0
+fi
+if [[ "$1 $2" == 'pr create' ]]; then
+  title='' base='' head='' body=''
+  while (($#)); do
+    case $1 in
+      --title) title=$2; shift 2 ;;
+      --base) base=$2; shift 2 ;;
+      --head) head=$2; shift 2 ;;
+      --body) body=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  number=77
+  jq -cn --arg number "$number" --arg title "$title" --arg base "$base" --arg head "$head" --arg body "$body" \
+    '{number:$number,title:$title,base:$base,head:$head,body:$body}' > "$PR_CREATED"
+  printf '%s\n' "$number" > "$PR_FIXTURE"
+  printf 'https://github.com/test/zenoforge/pull/%s\n' "$number"
+  exit 0
+fi
+exit 1
 GH
 cat > "$tmp/bin/systemd-run" <<'SCOPE'
 #!/usr/bin/env bash
@@ -31,6 +52,10 @@ SYNC
 chmod +x "$tmp/bin/gh" "$tmp/bin/systemd-run" "$tmp/bin/engine-sync"
 export PATH="$tmp/bin:$PATH" ZF_ENGINE_SYNC="$tmp/bin/engine-sync"
 fail() { echo "pin-fail-triage.test.sh: $*" >&2; exit 1; }
+git_manifest() {
+  find "$1/.git" -printf '%y %p %s %T@\n' | LC_ALL=C sort
+  find "$1/.git" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
+}
 case_dir() {
   local d=$tmp/$1
   mkdir -p "$d"
@@ -39,21 +64,28 @@ case_dir() {
   git -C "$d/engine" checkout -q -b main
   engine=$d/engine bare=$d/engine-origin.git
   export ZF_AUTO_PIN_HOME=$d/home ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts
-  export CONTROL_CALLS=$d/control-calls SCOPE_CALLS=$d/scope-calls CANDIDATE_CALLS=$d/candidate-calls PR_FIXTURE=$d/pr
+  export CONTROL_CALLS=$d/control-calls SCOPE_CALLS=$d/scope-calls CANDIDATE_CALLS=$d/candidate-calls PR_FIXTURE=$d/pr PR_CREATED=$d/pr-created.json
   export CONTROL_FAIL=0 FAIL_SHA='' FAIL_RC=1 CANDIDATE_MESSAGE='' PR_FAIL=0
   mkdir -p "$ZF_AUTO_PIN_HOME" "$engine/tools"
   : > "$CONTROL_CALLS"; : > "$SCOPE_CALLS"; : > "$CANDIDATE_CALLS"
   g=$(put base base baseline)
-  git init -q --bare "$d/product-origin.git"
-  git clone -q "$d/product-origin.git" "$d/product" 2>/dev/null
+  product_bare=$d/product-origin.git
+  git init -q --bare "$product_bare"
+  git clone -q "$product_bare" "$d/product" 2>/dev/null
   git -C "$d/product" checkout -q -b main
   product=$d/product
   mkdir -p "$product/.zenoforge"
   printf '{"engine":"%s","hook":"build.sh"}\n' "$g" > "$product/.zenoforge/build.json"
+  AGENT_HOME="$d/agent"
+  export AGENT_HOME
+  mkdir -p "$AGENT_HOME/engine-versions/$g/engine"
+  printf 'zenoforge_sha=%s\n' "$g" > "$AGENT_HOME/engine-versions/$g/BUILD-INFO"
+  ln -s "engine-versions/$g/engine" "$AGENT_HOME/engine-live"
   git -C "$product" add -A; git -C "$product" commit -qm product; git -C "$product" push -q -u origin main
   cp "$repo/tools/main-red-revert.sh" "$engine/tools/main-red-revert.sh"
   mkdir -p "$engine/engine"
   cp -R "$repo/engine/lib.d" "$engine/engine/lib.d"
+  cp "$repo/engine/engine-pin.sh" "$engine/engine/engine-pin.sh"
   {
     cat <<'PIN'
 #!/usr/bin/env bash
@@ -64,23 +96,35 @@ PIN
     cat "$repo/tools/pin-vecta.sh"
   } > "$engine/tools/pin-vecta.sh"
   log=$d/pin.log
-  printf 'pin-vecta: refusing publication build_status=1 check_status=1 preflight_status=1 vecta_gate_status=0\n' > "$log"
+  printf 'pin-vecta: refusing pin build_status=1 check_status=1 preflight_status=1 vecta_gate_status=0\n' > "$log"
 }
 put() {
   printf '%s\n' "$2" > "$engine/$1"
   git -C "$engine" add -- "$1"; git -C "$engine" commit -qm "$3"; git -C "$engine" push -q origin HEAD:main
   git -C "$engine" rev-parse HEAD
 }
-run_triage() { bash "$script" "$engine" "$product" "$h" "$log" "${1:-1}" > "$tmp/out" 2>&1 || :; }
+run_triage() { printf '%s\n' "$h" > "$AGENT_HOME/engine-pin"; bash "$script" "$engine" "$product" "$h" "$log" "${1:-1}" > "$tmp/out" 2>&1 || :; }
 alert_has() { [[ -f $ZF_ALERTS_FILE ]] && grep -q " $1 " "$ZF_ALERTS_FILE"; }
 head_is() { [[ $(git -C "$bare" rev-parse main) == "$1" ]]; }
+revert_ref() { git -C "$bare" for-each-ref --format='%(refname:short)' 'refs/heads/agent/main-red-revert-*' | head -1; }
+revert_pr_is_open() {
+  jq -e --arg head "$(revert_ref)" '.base == "main" and .head == $head and (.body | contains("## prior-art"))' "$PR_CREATED" >/dev/null 2>&1
+}
 
 case_dir product
 h=$(put base bad 'break pin')
 cp "$repo/tools/pin-vecta.sh" "$engine/tools/pin-vecta.sh"
 product_head=$(git -C "$product" rev-parse HEAD)
+product_git_before=$(git_manifest "$product")
+product_refs_before=$(git -C "$product" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
+product_remote_before=$(git --git-dir="$product_bare" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
 export CONTROL_FAIL=1
 run_triage
+[[ "$(git_manifest "$product")" == "$product_git_before" ]] || fail 'triage changed local VectA Git files'
+[[ "$(git -C "$product" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)" == "$product_refs_before" ]] \
+  || fail 'triage changed local VectA refs'
+[[ "$(git --git-dir="$product_bare" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)" == "$product_remote_before" ]] \
+  || fail 'triage changed remote VectA refs'
 alert_has PIN-FAIL-PRODUCT || fail 'control failure did not emit PIN-FAIL-PRODUCT'
 head_is "$h" || fail 'control failure pushed a revert'
 run_triage
@@ -97,9 +141,11 @@ case_dir single
 h=$(put base bad 'break pin')
 cp "$repo/tools/pin-vecta.sh" "$engine/tools/pin-vecta.sh"
 run_triage
-alert_has PIN-FAIL-AUTO-REVERT || { cat "$tmp/out" >&2; fail 'single candidate was not auto-reverted'; }
-[[ $(git -C "$bare" show main:base) == base ]] || fail 'single candidate remains on main'
-git -C "$bare" log -1 --format=%B main | grep -q "${g:0:7}" || fail 'revert message omitted pinned commit'
+alert_has PIN-FAIL-AUTO-REVERT || { cat "$tmp/out" >&2; fail 'single candidate did not open a revert PR'; }
+head_is "$h" || fail 'single candidate was reverted directly on main'
+[[ $(git -C "$bare" show "$(revert_ref):base") == base ]] || fail 'revert PR branch does not revert the candidate'
+git -C "$bare" log -1 --format=%B "$(revert_ref)" | grep -q "$g" || fail 'revert message omitted pinned commit'
+revert_pr_is_open || fail 'single candidate revert PR was not opened against main'
 [[ $(git -C "$product" worktree list --porcelain | grep -c '^worktree ') == 1 ]] || fail 'passing control left its worktree behind'
 grep -Fq "head=$h pinned=$g" "$ZF_ALERTS_FILE" || fail 'revert alert omitted failed and pinned heads'
 
@@ -108,22 +154,26 @@ h=$(put base bad 'break override')
 printf 'pin-vecta: refusing pin: override test.sh: three-way merge conflicts\n' > "$log"
 run_triage
 alert_has PIN-FAIL-AUTO-REVERT || fail 'single override conflict did not select its culprit'
-[[ $(git -C "$bare" show main:base) == base ]] || fail 'override conflict culprit remains on main'
+head_is "$h" || fail 'override conflict culprit was reverted directly on main'
+[[ $(git -C "$bare" show "$(revert_ref):base") == base ]] || fail 'override revert PR branch does not restore the base'
 
 case_dir gate
 h=$(put base bad 'break gate')
-printf 'pin-vecta: refusing publication build_status=0 check_status=0 preflight_status=0 vecta_gate_status=1\n' > "$log"
+printf 'pin-vecta: refusing pin build_status=0 check_status=0 preflight_status=0 vecta_gate_status=1\n' > "$log"
 run_triage
 alert_has PIN-FAIL-AUTO-REVERT || fail 'single gate failure did not select its culprit'
-[[ $(git -C "$bare" show main:base) == base ]] || fail 'gate failure culprit remains on main'
+head_is "$h" || fail 'gate failure culprit was reverted directly on main'
+[[ $(git -C "$bare" show "$(revert_ref):base") == base ]] || fail 'gate revert PR branch does not restore the base'
 
 case_dir multiple
 first=$(put first one 'first change'); second=$(put second two 'second change'); h=$(put third three 'third change')
 export FAIL_SHA=$second
 run_triage
-alert_has PIN-FAIL-AUTO-REVERT || fail 'multiple candidates did not revert the failed candidate'
-[[ $(git -C "$bare" show main:first) == one ]] || fail 'first candidate was reverted'
-! git -C "$bare" cat-file -e main:second 2>/dev/null || fail 'second candidate remains'
+alert_has PIN-FAIL-AUTO-REVERT || fail 'multiple candidates did not open a revert PR'
+head_is "$h" || fail 'multiple-candidate attribution changed main'
+[[ $(git -C "$bare" show "$(revert_ref):first") == one ]] || fail 'revert PR branch changed the earlier candidate'
+! git -C "$bare" cat-file -e "$(revert_ref):second" 2>/dev/null || fail 'the selected candidate remains on the revert PR branch'
+revert_pr_is_open || fail 'multiple-candidate revert PR was not opened against main'
 [[ $(cat "$CANDIDATE_CALLS") == "$first"$'\n'"$second" ]] || fail 'candidates were not tested oldest first'
 
 case_dir claim
@@ -137,7 +187,7 @@ head_is "$h" || fail 'claim still pushed a revert'
 
 case_dir excluded
 h=$(put base bad 'break pin')
-for reason in 'rate limit' 'add this row' 'source checkout has changes' 'could not read zenoforge main CI runs' 'result=land-failed'; do
+for reason in 'rate limit' 'add this row' 'pin-vecta: pin refused; proposed host config row' 'source checkout has changes' 'could not read zenoforge main CI runs' 'result=land-failed'; do
   printf '%s\n' "$reason" > "$log"
   run_triage
   [[ ! -s $CONTROL_CALLS && ! -e $ZF_ALERTS_FILE ]] || fail "$reason was triaged"
@@ -150,7 +200,7 @@ done
 
 case_dir preflight
 h=$(put base bad 'preflight only')
-printf 'pin-vecta: refusing publication build_status=0 check_status=0 preflight_status=1 vecta_gate_status=0\n' > "$log"
+printf 'pin-vecta: refusing pin build_status=0 check_status=0 preflight_status=1 vecta_gate_status=0\n' > "$log"
 run_triage
 alert_has PIN-FAIL-NO-CULPRIT || fail 'preflight-only failure selected a culprit'
 head_is "$h" || fail 'preflight-only failure pushed a revert'
@@ -211,7 +261,8 @@ h=$(put base bad 'break pin')
 git -C "$product" checkout -q --detach
 run_triage
 alert_has PIN-FAIL-AUTO-REVERT || fail 'detached product at origin main prevented attribution'
-[[ $(git -C "$bare" show main:base) == base ]] || fail 'detached product culprit remains on main'
+head_is "$h" || fail 'detached product culprit was reverted directly on main'
+[[ $(git -C "$bare" show "$(revert_ref):base") == base ]] || fail 'detached product revert PR branch does not restore the base'
 
 case_dir conflict
 first=$(put base first 'first change'); h=$(put base later 'later change')
@@ -269,7 +320,9 @@ git -C "$engine" push -q origin HEAD:main
 h=$(git -C "$engine" rev-parse HEAD)
 run_triage
 alert_has PIN-FAIL-AUTO-REVERT || fail 'merge culprit was not reverted'
-! git -C "$bare" cat-file -e main:feature 2>/dev/null || fail 'merge was not reverted against first parent'
+head_is "$h" || fail 'merge culprit was reverted directly on main'
+! git -C "$bare" cat-file -e "$(revert_ref):feature" 2>/dev/null || fail 'merge was not reverted against first parent'
+revert_pr_is_open || fail 'merge culprit revert PR was not opened against main'
 
 case_dir stop
 h=$(put base bad 'break pin')

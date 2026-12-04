@@ -19,8 +19,6 @@
 44	engine/advisor-stored-verdict.test.sh
 6	engine/agent-lib-call-ratchet.test.sh
 1	engine/agent-scale-principles-doc.test.sh
-2	engine/apply-model-policy-default-view.test.sh
-7	engine/apply-model-policy-default.sh
 37	engine/auto-pin.test.sh
 11	engine/batch-state.test.sh
 7	engine/batch-ticket-return-ratchet.test.sh
@@ -50,7 +48,7 @@
 8	engine/check-rulings.test.sh
 8	engine/ci-flake-classification.test.sh
 4	engine/ci-repair-receipt.mjs
-2	engine/ci-reserved-runners.mjs
+1	engine/ci-reserved-runners.mjs
 2	engine/ci-runner-disk-floor.sh
 1	engine/ci-runner-lanes.mjs
 3	engine/ci-toolchain-preflight.mjs
@@ -209,7 +207,7 @@
 13	engine/lib-gitnexus.test.sh
 11	engine/lib-migration-gate.sh
 1	engine/lib-migration-gate.test.sh
-11	engine/lib-model-policy.test.sh
+5	engine/lib-model-policy.test.sh
 14	engine/lib-supervisor-inbox.test.sh
 2	engine/lib-test-setup.sh
 196	engine/lib.d/advisor-batch.sh
@@ -231,7 +229,7 @@
 30	engine/lib.d/holds.sh
 66	engine/lib.d/implement-gates.sh
 14	engine/lib.d/issue-rest.sh
-216	engine/lib.d/issue-state.sh
+214	engine/lib.d/issue-state.sh
 97	engine/lib.d/locks.sh
 60	engine/lib.d/main-red-bisect.sh
 67	engine/lib.d/main-red.sh
@@ -239,8 +237,8 @@
 232	engine/lib.d/model-calls.sh
 1	engine/lib.d/model-calls.test.sh
 7	engine/lib.d/model-not-found-cache.bash
-40	engine/lib.d/model-policy-fallback.sh
-49	engine/lib.d/model-policy.sh
+27	engine/lib.d/model-policy-fallback.sh
+38	engine/lib.d/model-policy.sh
 7	engine/lib.d/model-routing.sh
 32	engine/lib.d/model-units.sh
 25	engine/lib.d/open-pr-collision.sh
@@ -254,15 +252,15 @@
 126	engine/lib.d/selection-scope.sh
 14	engine/lib.d/spend-budget.sh
 42	engine/lib.d/supervisor-inbox.sh
-97	engine/lib.d/sweeps.sh
-116	engine/lib.d/transport.sh
+75	engine/lib.d/sweeps.sh
+110	engine/lib.d/transport.sh
 14	engine/lib.d/triage-claude.sh
 27	engine/lib.d/triage-default.sh
 43	engine/lib.d/triage-solo.sh
 6	engine/lib.d/worker-output-cap.sh
 4	engine/lib.d/worker-remote-handoff.sh
 63	engine/lib.d/worktree.sh
-626	engine/lib.sh
+613	engine/lib.sh
 873	engine/lib.test.sh
 26	engine/luna-capacity.test.sh
 4	engine/luna-plugins-off.test.sh
@@ -438,7 +436,7 @@
 6	engine/mac-autopilot/scheduler.d/dispatch-install-guard.test.sh
 3	engine/mac-autopilot/scheduler.d/dispatch-ledger-wait.test.sh
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
-80	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
+78	engine/mac-autopilot/scheduler.d/dispatch-queue.sh
 29	engine/mac-autopilot/scheduler.d/dispatch.sh
 1	engine/mac-autopilot/scheduler.d/engine-batch-land.sh
 8	engine/mac-autopilot/scheduler.d/engine-batch-land.test.sh
@@ -478,7 +476,7 @@
 111	engine/mac-autopilot/scheduler.d/merge-lane.sh
 56	engine/mac-autopilot/scheduler.d/merge-prep.sh
 1	engine/mac-autopilot/scheduler.d/merge-result-check.test.sh
-15	engine/mac-autopilot/scheduler.d/merge-tree-sweep.sh
+9	engine/mac-autopilot/scheduler.d/merge-tree-sweep.sh
 19	engine/mac-autopilot/scheduler.d/merge-tree-sweep.test.sh
 64	engine/mac-autopilot/scheduler.d/models.sh
 36	engine/mac-autopilot/scheduler.d/no-human-wait.sh
@@ -502,12 +500,12 @@
 12	engine/mac-autopilot/scheduler.d/start-silent-breaker.test.sh
 104	engine/mac-autopilot/scheduler.d/stop-loss.sh
 13	engine/mac-autopilot/scheduler.d/stuck-workers.sh
-69	engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh
+68	engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh
 1	engine/mac-autopilot/scheduler.d/supervisor-owned.sh
 32	engine/mac-autopilot/scheduler.d/tick-census.sh
 10	engine/mac-autopilot/scheduler.d/tick-steps.sh
 1	engine/mac-autopilot/scheduler.d/unit-transition-log.sh
-127	engine/mac-autopilot/scheduler.d/units.sh
+123	engine/mac-autopilot/scheduler.d/units.sh
 6	engine/mac-autopilot/scheduler.d/usage-sessions.sh
 41	engine/mac-autopilot/scheduler.d/worker-command.sh
 3	engine/mac-autopilot/scheduler.d/worker-outcomes.sh
@@ -573,7 +571,7 @@
 34	engine/merge-pr-helper.test.sh
 6	engine/merge-result-check.sh
 1	engine/model-policy-fast-forward.sh
-18	engine/model-policy-generic.test.sh
+16	engine/model-policy-generic.test.sh
 1	engine/model-policy-live.test.sh
 5	engine/night/acceptance-login-probe.mjs
 3	engine/night/acceptance-login-probe.test.mjs
@@ -593,7 +591,7 @@
 46	engine/night/hand-exit-handoff.sh
 21	engine/night/hand-handoff-chain.test.sh
 1	engine/night/health-maintenance.sh
-7	engine/night/incident-guard-audit.mjs
+6	engine/night/incident-guard-audit.mjs
 4	engine/night/incident-guard-audit.test.mjs
 6	engine/night/log-shape-classes.sh
 8	engine/night/log-shape-classes.test.sh
@@ -683,7 +681,7 @@
 4	engine/roadmap-order.test.sh
 18	engine/roadmap-query-limit.test.sh
 2	engine/roadmap-snapshot.test.sh
-51	engine/roadmap.sh
+50	engine/roadmap.sh
 5	engine/rule-lane.sh
 7	engine/rule-lane.test.sh
 4	engine/run-advisor-batch-result.test.sh
@@ -698,7 +696,7 @@
 4	engine/run-release.sh
 2	engine/run-tick-slice-isolation.test.sh
 262	engine/run-tick.sh
-99	engine/run-tick.test.sh
+97	engine/run-tick.test.sh
 58	engine/run-triage-batch.sh
 94	engine/run-triage-batch.test.sh
 267	engine/run-triage.sh
@@ -780,7 +778,7 @@
 9	tools/main-red-revert.sh
 24	tools/main-red-revert.test.sh
 3	tools/merge-pr-bootstrap.sh
-39	tools/merge-pr.sh
+38	tools/merge-pr.sh
 2	tools/pin-fail-triage.sh
 28	tools/pin-vecta.sh
 35	tools/pin-vecta.test.sh

@@ -50,6 +50,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/write-guard.sh"
 # idempotent here.
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/comms-format.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/night/owner-report-render.sh"
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/lib.d/founder-outcomes-ledger.sh"
 
 # jq_arg_file() is lib.sh's helper for handing jq untrusted-size data via a
 # temp file instead of argv (see lib.sh for the full comment and incident
@@ -1356,11 +1357,8 @@ queue_maintainer_outcome() (
     return 1
   fi
 
-  # A reopened-and-reclosed ticket must not mail the roster twice for the same
-  # deploy (2026-09-25, #1702 was mailed at 23:05Z and again at 00:05Z).
-  if grep -Fxq "$issue_num $deployed_sha" "$AGENT_HOME/night/founder-outcomes-sent" 2>/dev/null; then
-    return 0
-  fi
+  founder_outcomes_ledger_contains_recent "$AGENT_HOME/night/founder-outcomes-sent" "$issue_num" "$deployed_sha" && return 0
+  [[ "$?" -eq 1 ]] || return 1
   if grep -Fxq "$issue_num $deployed_sha" "$AGENT_HOME/night/founder-outcomes-internal" 2>/dev/null; then
     return 0
   fi
@@ -1479,6 +1477,7 @@ flush_maintainer_outcome_digest() (
     echo "notify: refusing malformed production outcome queue: $queue_file" >&2
     return 1
   fi
+  founder_outcomes_ledger_prune "$AGENT_HOME/night/founder-outcomes-sent" || return 1
   pending_count="$(jq -r '.pending | length' "$queue_file")"
   [ "$pending_count" -gt 0 ] || return 0
   last_sent_at="$(jq -r '.last_sent_at' "$queue_file")"
@@ -1589,8 +1588,7 @@ flush_maintainer_outcome_digest() (
           '{sent_at:$at,issue:$issue,pr_number:$pr,outcome:$outcome,deployed_sha:$sha}' \
           >> "$activity_file" || echo "notify: could not retain health summary for deployed issue $issue_num" >&2
       done
-      printf '%s\n' "${ready_pending[@]}" | jq -r '"\(.issue) \(.deployed_sha)"' \
-        >> "$AGENT_HOME/night/founder-outcomes-sent" || true
+      founder_outcomes_ledger_record_items "$AGENT_HOME/night/founder-outcomes-sent" "${ready_pending[@]}" || true
     else
       deferred_pending+=("${ready_pending[@]}")
     fi

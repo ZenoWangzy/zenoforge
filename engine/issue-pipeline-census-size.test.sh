@@ -31,7 +31,7 @@ gh() {
   fi
 }
 roadmap_order_candidate_json() { jq -c 'sort_by(.number) | reverse' <<< "$2"; }
-issue_body_is_direct_main_lane() { return 0; }
+issue_body_is_pipeline_system_scope() { return 0; }
 issue_rest_view() {
   jq -sc --argjson number "$1" 'add | unique_by(.number)[] | select(.number == $number)
     | {number,title,body,state:(.state | ascii_upcase),labels,comments:[{body:"retained"}]}' \

@@ -19,7 +19,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from threading import Lock
 import arbiter_health, existing_walk_health, harvest_health, ledger_history, live_delivery, merge_wait, release_deps_health, metric_windows, fork_rate
-import line_holds, intake_laneless_health, wip_hold, flow_unstarted_health, gh_budget_health, ci_wall_health
+import health_history, line_holds, intake_laneless_health, wip_hold, flow_unstarted_health, gh_budget_health, ci_wall_health, dashboard_factory_live
 import release_age, ci_spend_health
 from cancel_audit import cancel_metrics, read_cancel_audit
 import release_batch
@@ -1324,7 +1324,7 @@ def main():
     ap.add_argument("--runtime", default=os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR") or (
         os.path.join(here.split("/autopi-versions/", 1)[0], "autopi") if "/autopi-versions/" in here else here))
     ap.add_argument("--audit", default=os.path.join(agent_home, "logs", "actions-run-cancellations.jsonl"))
-    ap.add_argument("--now")
+    ap.add_argument("--now"); ap.add_argument("--defer-history", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--alert", action="store_true")
     ap.add_argument("--file-issues", action="store_true")
     ap.add_argument("--inbox", action="store_true")
@@ -1335,8 +1335,8 @@ def main():
     a = args.runtime
     sup = os.path.dirname(os.path.abspath(a))
     now = ts(args.now) if args.now else datetime.now(timezone.utc)
+    if args.now: return health_history.replay_node(args, now, CRITERIA)
     since = now - timedelta(hours=args.hours)
-
     criteria, minimums, standard_bases, invalid_standards = resolve_health_standards(); sample_counts = {}
     daily_budget = zf_scheduler_config(a, agent_home).get("daily_token_budget")
     if type(daily_budget) is int and daily_budget >= 0 and "tokens.worker_per_day" not in standard_bases:
@@ -1376,7 +1376,7 @@ def main():
     metrics["loop.advisor_fail_pct"] = ledger_metrics(units, now - timedelta(hours=24), now)["loop.advisor_fail_pct"]
     repo = os.environ.get("ZF_REPO", "")
     log = os.path.join(a, "scheduler.log")
-    log_rows, future_stamped = ledger_history.scheduler_log_lines(log, now); scheduler_cpu = scheduler_cpu_health.collect(log_rows, a, now, sample=bool(args.json), current=args.now is None)
+    log_rows, future_stamped = ledger_history.scheduler_log_lines(log, now, strict=True); scheduler_cpu = scheduler_cpu_health.collect(log_rows, a, now, sample=bool(args.json), current=args.now is None)
     release_events = ledger_history.release_acceptances(a, now=now, scheduler_rows=log_rows)
     delivery_unavailable, delivery_served = {}, {}
     issue_rows, pr_rows = gh_delivery_rows(repo, now, units, release_events, delivery_unavailable,
@@ -1496,7 +1496,8 @@ def main():
     except OSError:
         metrics["pipeline.orphan_prs"] = None
 
-    short_windows = metric_windows.fill(metrics, short_windows, criteria, SOURCE, args.hours); rows = health_standards.pause_idle(score(metrics, criteria, sample_counts, minimums, invalid_standards), line_holds.pause_state(agent_home))
+    pause_states = dashboard_factory_live.read_pause_states(os.environ.get("AUTOPILOT_PAUSE_FILE") or os.path.join(agent_home, "PAUSE"), os.path.join(os.environ.get("ZF_FACTORY_HOME") or os.environ.get("ZF_HOME") or agent_home, "PAUSE"), now.timestamp())
+    short_windows = metric_windows.fill(metrics, short_windows, criteria, SOURCE, args.hours); rows = health_standards.pause_idle(score(metrics, criteria, sample_counts, minimums, invalid_standards), pause_states)
     future_note = f" future_stamped={future_stamped}" if future_stamped else ""
     print(f"node health {now:%Y-%m-%dT%H:%MZ} window={args.hours:g}h tokens={tokens} runs={len(runs)}{future_note}")
     print(f"  {'node':<12} {'metric':<48} {'value':>7}  healthy  unhealthy  status")
@@ -1521,31 +1522,31 @@ def main():
         line_holds.alert(a, agent_home, repo_root, now)
         release_age.alert(a, agent_home, repo_root, now, release_found)
 
+    sampled_at = f"{now:%Y-%m-%dT%H:%M:%SZ}"; scorecard_metrics = [{"id": mid, "node": node, "desc": desc, "meaning": MEANING.get(mid, ""), "value": v,
+        "healthy": healthy, "unhealthy": unhealthy, "higher_is_better": higher, "status": status, "source": SOURCE.get(mid, ""),
+        "sample_n": sample_counts.get(mid), "standard_basis": standard_bases.get(mid), **short_windows[mid], **({"detail": fork_detail} if mid == "host.fork_rate_root_max" else {"detail": delivery["details"]["first_round_rejections"]} if mid == ledger_history.REJECTION_ID else {"detail": ci_wall_health.detail_text(pr_wall_p90)} if mid == ci_wall_health.METRIC_ID else delivery_diagnostics.data_at(mid, delivery["details"]["rows_from"]))}
+        for node, mid, desc, v, healthy, unhealthy, higher, status in rows]
+    doc = {"generated": sampled_at, "generated_at": sampled_at,
+           "source_commit": source_commit(here), "paused": ({key: pause_states["zenoforge_factory"][key] for key in ("since", "reason")} if pause_states["zenoforge_factory"]["paused"] is True else None),
+           "window_hours": args.hours, "release_batch_info": {"failed_14d": metrics.get(release_batch.FAILED_14D)},
+           "future_stamped": future_stamped, "github_budget": gh_budget_health.hourly_rollup(agent_home),
+           "metrics": scorecard_metrics, "trend_metrics": [m for m in scorecard_metrics if "_30d" in m["id"]],
+           "time_sinks": sinks, "time_sink_hours": TIME_SINK_HOURS, "rework_by_size": by_size,
+           "rework_token_measured": [sum(r["tokens"] is not None for r in runs), len(runs)],
+           "delivery": delivery["details"], "red_after_approve": red_after_approve(units, since)[1], "merge_wait": merge_details, "flow": flow_details, "mechanisms": mechanism_rows, "coordination": coordination,
+           "ci_standards": {k: {"desc": d, "healthy": h, "unhealthy": u, "higher_is_better": hi, "meaning": m, "source": src}
+                            for k, (d, h, u, hi, m, src) in CI_STANDARDS.items()},
+           "unit_standards": {k: {"desc": d, "healthy": h, "bug": b} for k, (d, h, b) in UNIT_STANDARDS.items()},
+           "work_orders": orders, "ticket_spend": tickets[:60], "ticket_bounds": ticket_bounds,
+           "ci_spend": spend, "host_missing": host_missing, "scheduler_cpu": scheduler_cpu}
     if args.json:
-        sampled_at = f"{now:%Y-%m-%dT%H:%M:%SZ}"; scorecard_metrics = [{"id": mid, "node": node, "desc": desc, "meaning": MEANING.get(mid, ""), "value": v,
-            "healthy": healthy, "unhealthy": unhealthy, "higher_is_better": higher, "status": status, "source": SOURCE.get(mid, ""),
-            "sample_n": sample_counts.get(mid), "standard_basis": standard_bases.get(mid), **short_windows[mid], **({"detail": fork_detail} if mid == "host.fork_rate_root_max" else {"detail": delivery["details"]["first_round_rejections"]} if mid == ledger_history.REJECTION_ID else {"detail": ci_wall_health.detail_text(pr_wall_p90)} if mid == ci_wall_health.METRIC_ID else delivery_diagnostics.data_at(mid, delivery["details"]["rows_from"]))}
-            for node, mid, desc, v, healthy, unhealthy, higher, status in rows]
-        doc = {"generated": sampled_at, "generated_at": sampled_at,
-               "source_commit": source_commit(here), "paused": line_holds.pause_state(agent_home),
-               "window_hours": args.hours, "release_batch_info": {"failed_14d": metrics.get(release_batch.FAILED_14D)},
-               "future_stamped": future_stamped, "github_budget": gh_budget_health.hourly_rollup(agent_home),
-               "metrics": scorecard_metrics, "trend_metrics": [m for m in scorecard_metrics if "_30d" in m["id"]],
-               "time_sinks": sinks, "time_sink_hours": TIME_SINK_HOURS, "rework_by_size": by_size,
-               "rework_token_measured": [sum(r["tokens"] is not None for r in runs), len(runs)],
-               "delivery": delivery["details"], "red_after_approve": red_after_approve(units, since)[1], "merge_wait": merge_details, "flow": flow_details, "mechanisms": mechanism_rows, "coordination": coordination,
-               "ci_standards": {k: {"desc": d, "healthy": h, "unhealthy": u, "higher_is_better": hi, "meaning": m, "source": src}
-                                for k, (d, h, u, hi, m, src) in CI_STANDARDS.items()},
-               "unit_standards": {k: {"desc": d, "healthy": h, "bug": b} for k, (d, h, b) in UNIT_STANDARDS.items()},
-               "work_orders": orders, "ticket_spend": tickets[:60], "ticket_bounds": ticket_bounds,
-               "ci_spend": spend, "host_missing": host_missing, "scheduler_cpu": scheduler_cpu}
         tmp = args.json + ".tmp"
-        with open(tmp, "w") as out:
-            json.dump(doc, out, ensure_ascii=False)
+        with open(tmp, "w") as out: json.dump(doc, out, ensure_ascii=False)
         os.replace(tmp, args.json)
 
     if args.alert:
         health_standards.write_health_alerts(a, agent_home, rows, now, live_delivery.display_value, health_doc_reference)
+    if not args.defer_history: health_history.append(a, "node", now, doc)
 
 
 if __name__ == "__main__":

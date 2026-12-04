@@ -59,8 +59,8 @@ done
 
 engine_tests_self_trigger='.github/workflows/engine-tests.yml'
 engine_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/$engine_tests_self_trigger")"
-grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == '\''push'\'' && github.ref) || github.sha }}' <<< "$engine_concurrency" \
-  || fail "engine-tests must group pushes by ref, pull requests by number and dispatches by SHA"
+grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$engine_concurrency" \
+  || fail "engine-tests must group pushes and dispatches by SHA and pull requests by number"
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$engine_concurrency" \
   || fail "engine-tests must cancel in-progress runs only for pull requests"
 adr_check_step="$(sed -n '/^      - name: Check ADR number collisions$/,/^      - id: select$/p' "$root/.github/workflows/engine-tests.yml")"
@@ -70,6 +70,15 @@ adr_check_step="$(sed -n '/^      - name: Check ADR number collisions$/,/^      
   || fail "engine-tests.yml does not load the ADR checker from origin/main for stale PR heads"
 [[ "$adr_check_step" == *'node "$RUNNER_TEMP/check-pr-adr-numbers.mjs"'* ]] \
   || fail "engine-tests.yml does not run the origin/main ADR checker for stale PR heads"
+ratchet_job="$(sed -n '/^  tighten-ratchet-baselines:$/,$p' "$root/.github/workflows/engine-tests.yml")"
+grep -qxF '    needs: suites' <<< "$ratchet_job" || fail "ratchet baselines are not tightened after engine tests"
+grep -Fq "needs.suites.result == 'success'" <<< "$ratchet_job" || fail "ratchet baselines do not require successful suites"
+grep -Fq "github.ref == 'refs/heads/main'" <<< "$ratchet_job" || fail "ratchet baselines are not limited to main"
+grep -Fq '      contents: write' <<< "$ratchet_job" || fail "ratchet baseline bot cannot commit to main"
+grep -Fq 'node tools/comment-ratchet.mjs --tighten' <<< "$ratchet_job" || fail "ratchet baseline job does not lower the comment baseline"
+grep -Fq 'bash tools/size-ratchet.sh --tighten' <<< "$ratchet_job" || fail "ratchet baseline job does not lower the size baseline"
+grep -Fq 'git diff --cached --quiet' <<< "$ratchet_job" || fail "ratchet baseline job commits without a baseline change"
+grep -Fq 'git push origin HEAD:main' <<< "$ratchet_job" || fail "ratchet baseline job does not push its commit to main"
 for wf in engine-tests cli-tests; do
   file="$root/.github/workflows/$wf.yml"
   [[ -f "$file" ]] || fail "missing $file"
@@ -115,7 +124,7 @@ done
 portable_shim_job="$(grep -A12 -m1 '^  portable-shim-contract-macos:$' "$root/.github/workflows/engine-tests-macos.yml" || true)"
 [[ -n "$portable_shim_job" ]] || fail "engine-tests-macos.yml has no macOS portable-shim contract job"
 grep -qxF '    runs-on: ${{ matrix.os }}' <<< "$portable_shim_job" || fail "portable-shim contract job does not use its OS matrix"
-grep -qxF '        os: [macos-latest, macos-15-intel]' <<< "$portable_shim_job" || fail "portable-shim contract job does not cover both macOS runners"
+grep -qxF '        os: [macos-15-intel]' <<< "$portable_shim_job" || fail "portable-shim contract job does not use the available macOS runner"
 grep -qxF '          ZF_RUNNER: pidfile' <<< "$portable_shim_job" || fail "portable-shim contract job does not select pidfile mode"
 grep -qxF '        run: bash engine/portable-shim/zf_units.test.sh' <<< "$portable_shim_job" || fail "portable-shim contract job does not run the contract test"
 
