@@ -101,7 +101,7 @@ CRITERIA = {**ci_queue_wait.CRITERIA, **arbiter_health.CRITERIA, **harvest_healt
     "delivery.issue_to_accept_p95_7d_hours": ("delivery", "issue created -> release accepted p95, 7 d hours", 72, 168, False),
     "delivery.issue_to_accept_p50_30d_hours": ("delivery", "issue created -> release accepted p50, 30 d hours", 24, 72, False),
     "delivery.issue_to_accept_p95_30d_hours": ("delivery", "issue created -> release accepted p95, 30 d hours", 72, 168, False),
-    "delivery.revert_rate_30d_pct": ("delivery", "accepted units reverted within 30 d %", 5, 10, False), "delivery.unverified_merge_30d_pct": ("delivery", "merged units stamped none among stamped units, 30 d %", 5, 20, False),
+    "delivery.revert_rate_30d_pct": ("delivery", "accepted units reverted within 30 d %", 5, 10, False), "delivery.merge_revert_rate_30d_pct": ("delivery", "merged units reverted on main within 30 d %", 5, 10, False), "delivery.unverified_merge_30d_pct": ("delivery", "merged units stamped none among stamped units, 30 d %", 5, 20, False),
     "delivery.incident_rate_30d_pct": ("delivery", "accepted units named by a production incident within 30 d %", 5, 10, False),
     "delivery.cycles_to_pass_30d": ("delivery", "review rounds to pass per merged unit, 30 d", 1.32, 2.28, False),
     "delivery.approvals_per_merge_30d": ("delivery", "review approvals per merged unit, 30 d", 1, 2.28, False),
@@ -201,7 +201,7 @@ MEANING = {**ci_queue_wait.MEANING, **arbiter_health.MEANING, **harvest_health.M
     "delivery.issue_to_accept_p95_7d_hours": "过去 7 天发布关闭单元的 issue 创建到 release-closer 接受的 p95 小时数；只计有一条验收记录且 issue 创建时间可读的单元（不要求单元/PR 关联）；窗口内没有发布验收时显示 NO-DATA（发布停摆时如此，不是读数丢失）。",
     "delivery.issue_to_accept_p50_30d_hours": "过去 30 天发布关闭单元的 issue 创建到 release-closer 接受的中位小时数；只计有一条验收记录且 issue 创建时间可读的单元（不要求单元/PR 关联）。",
     "delivery.issue_to_accept_p95_30d_hours": "过去 30 天发布关闭单元的 issue 创建到 release-closer 接受的 p95 小时数；只计有一条验收记录且 issue 创建时间可读的单元（不要求单元/PR 关联）。",
-    "delivery.revert_rate_30d_pct": "过去 30 天接受单元中，release-closer 接受后 main 出现对应 Git revert marker 的比例。", "delivery.unverified_merge_30d_pct": "过去 30 天 merged / landed 单元中 verified_by=none 的比例；分母只含带 verified_by 字段的单元，旧单元不计。",
+    "delivery.revert_rate_30d_pct": "过去 30 天接受单元中，release-closer 接受后 main 出现对应 Git revert marker 的比例。", "delivery.merge_revert_rate_30d_pct": "过去 30 天 merged / landed 单元中，merge SHA 之后在 origin/main 出现 This reverts commit 标记的比例；不要求 release 接受。", "delivery.unverified_merge_30d_pct": "过去 30 天 merged / landed 单元中 verified_by=none 的比例；分母只含带 verified_by 字段的单元，旧单元不计。",
     "delivery.incident_rate_30d_pct": "过去 30 天被线上事故明确点名的接受单元数 ÷ 同期接受单元数（上限 100%）。只统计能关联到接受单元的事故；没有点名 issue 的线上告警不在这里，由 delivery.unlinked_incidents_30d 计分，所以 0 不代表线上没有问题。",
     "delivery.cycles_to_pass_30d": "过去 30 天合并单元从首次评审到第一次 review-approve 的评审轮数均值，含通过轮。",
     "delivery.approvals_per_merge_30d": "过去 30 天合并单元的 review-approve 台账事件均值。",
@@ -269,7 +269,7 @@ SOURCE = {**ci_queue_wait.SOURCE, **arbiter_health.SOURCE, **harvest_health.SOUR
     "delivery.issue_to_accept_p95_7d_hours": "alerts/events.md release-closer accepted-at → GitHub issue createdAt（每个有一条验收记录的 issue；unit 关联只用于 unlinked_units）",
     "delivery.issue_to_accept_p50_30d_hours": "alerts/events.md release-closer accepted-at → GitHub issue createdAt（每个有一条验收记录的 issue；unit 关联只用于 unlinked_units）",
     "delivery.issue_to_accept_p95_30d_hours": "alerts/events.md release-closer accepted-at → GitHub issue createdAt（每个有一条验收记录的 issue；unit 关联只用于 unlinked_units）",
-    "delivery.revert_rate_30d_pct": "units.json 接受单元的 merge SHA，与 origin/main Git revert commit 的 This reverts commit marker", "delivery.unverified_merge_30d_pct": "units.json / units-archive.json 的 merged / landed 历史时间及 verified_by 字段",
+    "delivery.revert_rate_30d_pct": "units.json 接受单元的 merge SHA，与 origin/main Git revert commit 的 This reverts commit marker", "delivery.merge_revert_rate_30d_pct": "units.json / units-archive.json 的 merged / landed 单元 merge_sha 或 land_sha，与 origin/main Git revert commit 的 This reverts commit marker", "delivery.unverified_merge_30d_pct": "units.json / units-archive.json 的 merged / landed 历史时间及 verified_by 字段",
     "delivery.incident_rate_30d_pct": "night/founder-health-mail.json production incidents (same ledger as the owner mail) naming an issue ID in release-closer acceptance events ÷ unique accepted issue IDs",
     "delivery.cycles_to_pass_30d": "units.json review-approve / review-request-changes / review-block events before merged / landed",
     "delivery.approvals_per_merge_30d": "units.json review-approve events on merged / landed units",
@@ -1064,14 +1064,14 @@ def revert_root(runtime, here):
     return os.path.abspath(os.path.join(here, "..", "..", ".."))
 
 
-def git_revert_times(root, tip="HEAD", delivery_unavailable=None):
+def git_revert_times(root, tip="HEAD", delivery_unavailable=None, revert_shas=None):
     delivery_unavailable = delivery_unavailable if delivery_unavailable is not None else {}
     return delivery_diagnostics.git_revert_times(
-        root, tip, lambda reason: _record_delivery_unavailable("reverts", reason, delivery_unavailable))
+        root, tip, lambda reason: _record_delivery_unavailable("reverts", reason, delivery_unavailable), revert_shas)
 
 
 def delivery_metrics(units, issue_rows, pr_rows, release_events, incidents, now, repo="",
-                     reverted_merge_times=None, window_hours=None, delivery_unavailable=None, rows_from=None):
+                     reverted_merge_times=None, window_hours=None, delivery_unavailable=None, rows_from=None, reverted_revert_shas=None):
     """Join recorded issue/unit/PR/merge/release IDs and summarize the last 7/30 days."""
     since_7d, since_30d = (now - timedelta(hours=window_hours),) * 2 if window_hours else (now - timedelta(days=7), now - timedelta(days=30))
     values = {key: None for key in CRITERIA if key.startswith("delivery.")}
@@ -1190,7 +1190,7 @@ def delivery_metrics(units, issue_rows, pr_rows, release_events, incidents, now,
         merged_at = _merge_time(unit)
         if merged_at and since_30d <= merged_at <= now:
             merged_units.append((unit, merged_at))
-    details["merged_units_30d"] = len(merged_units); stamped_merged = [(u, _merge_time(u, True)) for u in units if "verified_by" in u]; stamped_merged = [(u, t) for u, t in stamped_merged if t and since_30d <= t <= now]; unverified_merged = sum(u.get("verified_by") == "none" for u, _ in stamped_merged); details["stamped_merged_units_30d"] = len(stamped_merged); details["unverified_merged_units_30d"] = unverified_merged; values["delivery.unverified_merge_30d_pct"] = 100 * unverified_merged / len(stamped_merged) if stamped_merged else None
+    details["merged_units_30d"] = len(merged_units); stamped_merged = [(u, _merge_time(u, True)) for u in units if "verified_by" in u]; stamped_merged = [(u, t) for u, t in stamped_merged if t and since_30d <= t <= now]; unverified_merged = sum(u.get("verified_by") == "none" for u, _ in stamped_merged); details["stamped_merged_units_30d"] = len(stamped_merged); details["unverified_merged_units_30d"] = unverified_merged; values["delivery.unverified_merge_30d_pct"] = 100 * unverified_merged / len(stamped_merged) if stamped_merged else None; values["delivery.merge_revert_rate_30d_pct"], details["merge_reverted_units_30d"] = delivery_diagnostics.merge_revert_rate(merged_units, reverted_merge_times, reverted_revert_shas, now)
     review_metrics = ledger_history.delivery_review_metrics(units, merged_units, now, ts, include_rolling=window_hours is None)
     values.update(review_metrics["values"]); details.update(review_metrics["details"])
 
@@ -1383,9 +1383,9 @@ def main():
                                            os.path.join(a, delivery_diagnostics.LAST_GOOD), delivery_served)
     incidents = load_prod_incidents(agent_home)
     repo_root = revert_root(a, here); coordination = coordination_observer.snapshot()
-    reverted_merge_times = git_revert_times(repo_root, "refs/remotes/origin/main", delivery_unavailable)
+    reverted_revert_shas = {}; reverted_merge_times = git_revert_times(repo_root, "refs/remotes/origin/main", delivery_unavailable, reverted_revert_shas)
     delivery = delivery_metrics(units, issue_rows, pr_rows, release_events, incidents, now, repo, reverted_merge_times,
-                                delivery_unavailable=delivery_unavailable, rows_from=delivery_served.get("rows_from")); sample_counts.update({f"delivery.issue_to_accept_{p}_{target}_hours": delivery["details"].get(f"lead_time_samples_{target}") for target in ("7d", "30d") for p in ("p50", "p95")})
+                                delivery_unavailable=delivery_unavailable, rows_from=delivery_served.get("rows_from"), reverted_revert_shas=reverted_revert_shas); sample_counts.update({f"delivery.issue_to_accept_{p}_{target}_hours": delivery["details"].get(f"lead_time_samples_{target}") for target in ("7d", "30d") for p in ("p50", "p95")})
     sample_counts.update({"delivery.unverified_merge_30d_pct": delivery["details"].get("stamped_merged_units_30d"),
                           ledger_history.ROUND_ID: delivery["details"].get("merged_units_7d"),
                           ledger_history.REJECTION_ID: delivery["details"].get("first_round_review_units_7d")})
