@@ -1,0 +1,225 @@
+import gzip
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import health_history
+import ledger_history
+import station_health
+
+
+NOW = datetime(2026, 11, 24, tzinfo=timezone.utc)
+HERE = Path(__file__).resolve().parent
+
+
+def stamp(value):
+    return value.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def unit(number, end, admitted):
+    rows = [{'stage': 'pending', 'at': stamp(end - timedelta(minutes=2))}]
+    if admitted:
+        rows.append({'stage': 'write-start', 'work_type': 'implement', 'at': stamp(end - timedelta(minutes=1))})
+    else:
+        rows.insert(0, {'stage': 'write-start', 'work_type': 'implement', 'at': stamp(end - timedelta(days=2))})
+    rows.append({'stage': 'write-end', 'at': stamp(end)})
+    return {'id': f'issue-{number}', 'stage': 'merged', 'history': rows}
+
+
+class HealthHistoryTest(unittest.TestCase):
+    def test_station_replay_excludes_future_and_leaves_live_files_alone(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime, home = Path(root) / 'runtime', Path(root) / 'agent'
+            runtime.mkdir()
+            (home / 'logs').mkdir(parents=True)
+            (home / 'state').mkdir()
+            before = [unit(i, NOW - timedelta(minutes=2), i < 80) for i in range(165)]
+            after = [unit(i + 165, NOW + timedelta(minutes=10), True) for i in range(103)]
+            (runtime / 'units.json').write_text(json.dumps({'units': before + after}))
+            (runtime / 'scheduler.log').write_text(
+                f'[{stamp(NOW)}] dispatch type=review unit=issue-0\n'
+                f'[{stamp(NOW + timedelta(seconds=1))}] dispatch type=review unit=issue-1\n')
+            (runtime / 'station-health.json').write_text('live json')
+            (runtime / 'station-health.txt').write_text('live text')
+            result = subprocess.run([sys.executable, str(HERE / 'station_health.py'), '--runtime', str(runtime),
+                                     '--agent-home', str(home), '--now', stamp(NOW), '--alert'],
+                                    text=True, capture_output=True, check=True)
+            doc = json.loads(result.stdout)
+            self.assertEqual(doc['stations']['implement']['out_24h'], 165)
+            self.assertEqual(doc['admission_gaps']['implement']['n'], 80)
+            self.assertEqual(doc['stations']['implement']['last_out'], stamp(NOW - timedelta(minutes=2)))
+            self.assertEqual(doc['admission_gaps']['review']['n'], 1)
+            self.assertIsNone(doc['stations']['implement']['waiting'])
+            self.assertIsNone(doc['stations']['implement']['status'])
+            self.assertEqual((runtime / 'station-health.json').read_text(), 'live json')
+            self.assertEqual((runtime / 'station-health.txt').read_text(), 'live text')
+            self.assertFalse((runtime / 'alerts' / 'node-health.md').exists())
+            self.assertFalse(list(runtime.glob('health-history/*.jsonl')))
+
+    def test_missing_history_is_unknown_instead_of_zero(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime, home = Path(root) / 'runtime', Path(root) / 'agent'
+            runtime.mkdir()
+            (home / 'logs').mkdir(parents=True)
+            (home / 'state').mkdir()
+            (runtime / 'units.json').write_text('{"units":[]}')
+            result = subprocess.run([sys.executable, str(HERE / 'station_health.py'), '--runtime', str(runtime),
+                                     '--agent-home', str(home), '--now', stamp(NOW)],
+                                    text=True, capture_output=True, check=True)
+            doc = json.loads(result.stdout)
+            self.assertTrue(all(row['out_24h'] is None for row in doc['stations'].values()))
+            self.assertTrue(all(row['n'] is None for row in doc['admission_gaps'].values()))
+
+    def test_release_future_cannot_replace_earlier_output(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime, home = Path(root) / 'runtime', Path(root) / 'agent'
+            (runtime / 'alerts').mkdir(parents=True)
+            (home / 'logs').mkdir(parents=True)
+            (runtime / 'alerts' / 'events.md').write_text(
+                f'[{stamp(NOW - timedelta(minutes=1))}] release-retained: deployed=abcdef1 tracker=#none held=[]\n'
+                f'[{stamp(NOW + timedelta(seconds=1))}] release-closer: deployed=abcdef1 closed=[1, 2]\n')
+            detail = []
+            with patch.object(station_health, 'production_deployments', return_value=[]):
+                events = station_health.outs([], str(runtime), str(home), NOW, [], detail)
+            self.assertEqual(events['release'], [(NOW - timedelta(minutes=1), 1)])
+            self.assertEqual(detail[0]['source'], 'release-retained')
+
+    def test_archived_scheduler_lines_include_retained_logs_and_exclude_future(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'scheduler.log'
+            old = f'[{stamp(NOW - timedelta(days=29))}] old\n'
+            recent = f'[{stamp(NOW)}] recent\n'
+            future = f'[{stamp(NOW + timedelta(seconds=1))}] future\n'
+            with gzip.open(str(path) + '.20261101T000000000000000.gz', 'wt') as out:
+                out.write(old)
+            Path(str(path) + '.1').write_text(recent)
+            path.write_text(future)
+            rows, future_count = ledger_history.scheduler_log_lines(str(path), NOW, history=True, strict=True)
+            self.assertEqual(rows, [old, recent])
+            self.assertEqual(future_count, 1)
+
+    def test_monthly_samples_round_trip_without_backfilling_missing_samples(self):
+        with tempfile.TemporaryDirectory() as root:
+            node = {'generated_at': stamp(NOW), 'metrics': [{'id': 'host.cpu', 'value': 23}]}
+            station = {'at': stamp(NOW), 'stations': {'implement': {'waiting': 4}}}
+            health_history.append(root, 'node', NOW, node)
+            health_history.append(root, 'station', NOW, station)
+            health_history.append(root, 'station', NOW + timedelta(seconds=1), station | {'at': stamp(NOW + timedelta(seconds=1))})
+            self.assertEqual(health_history.at(root, 'node', NOW), node)
+            self.assertEqual(health_history.at(root, 'station', NOW), station)
+            self.assertIsNone(health_history.at(root, 'station', NOW - timedelta(seconds=1)))
+            rows = [json.loads(line) for line in (Path(root) / 'health-history' / 'station-2026-11.jsonl').read_text().splitlines()]
+            self.assertEqual([row['source'] for row in rows], ['station_health.py', 'station_health.py'])
+            self.assertEqual([row['sample'] for row in rows], [station, station | {'at': stamp(NOW + timedelta(seconds=1))}])
+
+    def test_history_keeps_current_and_two_prior_utc_months(self):
+        with tempfile.TemporaryDirectory() as root:
+            samples = {'node': {}, 'station': {}}
+            for month in (8, 9, 10):
+                when = datetime(2026, month, 15, tzinfo=timezone.utc)
+                samples['node'][month] = {'generated_at': stamp(when), 'metrics': [{'id': 'host.cpu', 'value': month}]}
+                samples['station'][month] = {'at': stamp(when), 'stations': {'implement': {'waiting': month}}}
+                health_history.append(root, 'node', when, samples['node'][month])
+                health_history.append(root, 'station', when, samples['station'][month])
+
+            current = datetime(2026, 12, 1, 12, tzinfo=timezone(timedelta(hours=13)))
+            current_utc = current.astimezone(timezone.utc)
+            samples['node'][11] = {'generated_at': stamp(current_utc), 'metrics': [{'id': 'host.cpu', 'value': 11}]}
+            samples['station'][11] = {'at': stamp(current_utc), 'stations': {'implement': {'waiting': 11}}}
+            health_history.append(root, 'node', current, samples['node'][11])
+            health_history.append(root, 'station', current, samples['station'][11])
+
+            history = Path(root) / 'health-history'
+            self.assertEqual(sorted(path.name for path in history.glob('*.jsonl')),
+                             ['node-2026-09.jsonl', 'node-2026-10.jsonl', 'node-2026-11.jsonl',
+                              'station-2026-09.jsonl', 'station-2026-10.jsonl', 'station-2026-11.jsonl'])
+            for kind in ('node', 'station'):
+                self.assertIsNone(health_history.at(root, kind, datetime(2026, 8, 15, tzinfo=timezone.utc)))
+                for month in (9, 10, 11):
+                    when = current_utc if month == 11 else datetime(2026, month, 15, tzinfo=timezone.utc)
+                    self.assertEqual(health_history.at(root, kind, when), samples[kind][month])
+
+    def test_live_station_sample_is_recorded_and_replayed(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime, home = Path(root) / 'runtime', Path(root) / 'agent'
+            runtime.mkdir()
+            (home / 'logs').mkdir(parents=True)
+            (home / 'state').mkdir()
+            (runtime / 'units.json').write_text('{"units":[]}')
+
+            class Clock(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return NOW.astimezone(tz) if tz else NOW.replace(tzinfo=None)
+
+            argv = ['station_health.py', '--runtime', str(runtime), '--agent-home', str(home)]
+            with patch.object(station_health, 'datetime', Clock), patch.object(sys, 'argv', argv), \
+                    patch.object(station_health, 'production_deployments', return_value=[]):
+                station_health.main()
+            sample = json.loads((runtime / 'station-health.json').read_text())
+            self.assertEqual(health_history.at(runtime, 'station', NOW), sample)
+            result = subprocess.run([sys.executable, str(HERE / 'station_health.py'), '--runtime', str(runtime),
+                                     '--agent-home', str(home), '--now', stamp(NOW)],
+                                    text=True, capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout), sample)
+            self.assertEqual(len((runtime / 'health-history' / 'station-2026-11.jsonl').read_text().splitlines()), 1)
+
+    def test_node_replay_returns_recorded_sample_or_unknown_values(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime = Path(root)
+            sample = {'generated_at': stamp(NOW), 'metrics': [{'id': 'host.cpu', 'value': 23}]}
+            health_history.append(root, 'node', NOW, sample)
+            output = runtime / 'replay.json'
+            cmd = [sys.executable, str(HERE / 'node_health.py'), '--runtime', root, '--json', str(output), '--now']
+            recorded = subprocess.run(cmd + [stamp(NOW)], text=True, capture_output=True, check=True)
+            self.assertIn("host.cpu", recorded.stdout)
+            self.assertIn("23", recorded.stdout)
+            self.assertEqual(json.loads(output.read_text()), sample)
+            subprocess.run(cmd + [stamp(NOW + timedelta(seconds=1))], text=True, capture_output=True, check=True)
+            missing = json.loads(output.read_text())
+            self.assertTrue(missing['metrics'])
+            self.assertTrue(all(row['value'] is None and row['status'] == 'NO-DATA' for row in missing['metrics']))
+            self.assertEqual(len((runtime / 'health-history' / 'node-2026-11.jsonl').read_text().splitlines()), 1)
+
+    def test_historical_node_does_not_overwrite_live_sample(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime = Path(root)
+            live = runtime / 'node-health.json'
+            live.write_text('live node')
+            result = subprocess.run([sys.executable, str(HERE / 'node_health.py'), '--runtime', root,
+                                     '--now', stamp(NOW), '--json', str(live)], text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(live.read_text(), 'live node')
+            self.assertFalse(list(runtime.glob('health-history/*.jsonl')))
+
+    def test_quota_wrapper_replays_saved_data_without_recalculating_or_overwriting_live(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime = Path(root)
+            live, output = runtime / 'node-health.json', runtime / 'replay.json'
+            live.write_text('live node')
+            sample = {'generated_at': stamp(NOW), 'window_hours': 5,
+                      'metrics': [{'id': 'host.cpu', 'value': 23}],
+                      'quota_spend': {'rows': [{'source': 'recorded', 'raw_tokens': 42}], 'unavailable': []}}
+            health_history.append(root, 'node', NOW, sample)
+            cmd = [sys.executable, str(HERE / 'quota_spend.py'), '--runtime', root, '--now', stamp(NOW), '--json']
+            subprocess.run(cmd + [str(output)], text=True, capture_output=True, check=True)
+            self.assertEqual(json.loads(output.read_text()), sample)
+            result = subprocess.run(cmd + [str(live)], text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(live.read_text(), 'live node')
+            missing = subprocess.run([sys.executable, str(HERE / 'quota_spend.py'), '--runtime', root,
+                                      '--now', stamp(NOW + timedelta(seconds=1)), '--json', str(output)],
+                                     text=True, capture_output=True, check=True)
+            self.assertIn('NO-DATA', missing.stdout)
+            self.assertNotIn('quota_spend', json.loads(output.read_text()))
+            self.assertEqual(len((runtime / 'health-history' / 'node-2026-11.jsonl').read_text().splitlines()), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

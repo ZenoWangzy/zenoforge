@@ -61,15 +61,15 @@ with tempfile.TemporaryDirectory() as agent_home:
     os.unlink(os.path.join(agent_home, "engine-live"))
     os.symlink(composite_engine, os.path.join(agent_home, "engine-live"))
     composite_engine_pin = live.engine_live_pin(agent_home)
-    line_pause = os.path.join(agent_home, "line-pause")
-    with open(line_pause, "w", encoding="utf-8") as target:
+    target_pause = os.path.join(agent_home, "target-pause")
+    with open(target_pause, "w", encoding="utf-8") as target:
         json.dump({"timestamp": "2026-11-27T17:00:00Z", "reason": "line maintenance"}, target)
-    pause_states = live.read_pause_states(line_pause, os.path.join(agent_home, "factory-home", "PAUSE"), now)
+    pause_states = live.read_pause_states(target_pause, os.path.join(agent_home, "factory-home", "PAUSE"), now)
     factory_pause = os.path.join(agent_home, "factory-home", "PAUSE")
     os.makedirs(os.path.dirname(factory_pause))
     with open(factory_pause, "w", encoding="utf-8") as target:
         json.dump({"timestamp": "2026-11-27T17:30:00Z", "reason": "factory maintenance"}, target)
-    reverse_pauses = live.read_pause_states(os.path.join(agent_home, "missing-line-pause"), factory_pause, now)
+    reverse_pauses = live.read_pause_states(os.path.join(agent_home, "missing-target-pause"), factory_pause, now)
 
 workers = {row["key"]: row for row in result["luna_workers"]}
 assert set(workers) == {"issue-2713-example", "issue-2714-example", "issue-2718-codex-only"}, workers
@@ -92,11 +92,17 @@ assert "capacity detail" not in json.dumps(result), result
 assert result["merge_lane_today"] == [400, 401, 402], result
 assert engine_pin == "6da8c7285e8b"
 assert composite_engine_pin == "93b119116077"
-assert pause_states["vecta_line"]["paused"] is True, pause_states
-assert pause_states["vecta_line"]["since"] == "2026-11-27T17:00:00Z", pause_states
+assert set(pause_states) == {"fetched_at", "target_line", "zenoforge_factory"}, pause_states
+assert pause_states["target_line"]["paused"] is True, pause_states
+assert pause_states["target_line"]["since"] == "2026-11-27T17:00:00Z", pause_states
+assert pause_states["target_line"]["reason"] == "line maintenance", pause_states
 assert pause_states["zenoforge_factory"]["paused"] is False, pause_states
-assert reverse_pauses["vecta_line"]["paused"] is False, reverse_pauses
+assert pause_states["zenoforge_factory"]["reason"] is None, pause_states
+assert set(reverse_pauses) == {"fetched_at", "target_line", "zenoforge_factory"}, reverse_pauses
+assert reverse_pauses["target_line"]["paused"] is False, reverse_pauses
 assert reverse_pauses["zenoforge_factory"]["paused"] is True, reverse_pauses
+assert reverse_pauses["zenoforge_factory"]["since"] == "2026-11-27T17:30:00Z", reverse_pauses
+assert reverse_pauses["zenoforge_factory"]["reason"] == "factory maintenance", reverse_pauses
 front = {"search_counts": {"issues_open": 1, "stages": {"ready-for-agent": 1}, "prs_open": 1, "prs_merged_24h": 1}, "github": {"fetched_at": "2026-11-27T17:59:00Z"}}
 sections = dashboard_repos.sections("public/example", "public/example", "public/example", [], front, lambda repo: ({}, {}, {}), result)
 assert sections[0]["factory_live"] == result, sections

@@ -3,10 +3,14 @@
 # scheduler_footprint is a pure function of the unit row, the issue state file and origin/main, and costs about 24 processes. One dispatch
 # pass asked for it 3 to 4 times per candidate and once per live owner at every fresh snapshot. TICK_FOOTPRINT_MAIN (set by dispatch_pending;
 # empty anywhere else, which bypasses the memo) keys the rows to the main they were filtered against.
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
 declare -gA TICK_FOOTPRINT_SCOPE_MEMO=()
 TICK_FOOTPRINT_MAIN=''
 TICK_FOOTPRINT_HOT_CONFLICT_PATHS='[]'
 TICK_FOOTPRINT_HOT_CONFLICT_PATHS_LOADED=false
+TICK_FOOTPRINT_TEAMMATE_PR_ROWS=''
+TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE=''
+TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=false
 footprint_wait_snapshot_load() {
   local started=$SECONDS rows id owner epoch stage
   rows="$(jqf -r --slurpfile workers "$WORKERS" '
@@ -23,6 +27,69 @@ footprint_wait_snapshot_load() {
     TICK_FOOTPRINT_WAIT_CACHE["$id"]="$owner"; TICK_FOOTPRINT_WAIT_EPOCH["$id"]="$epoch"; TICK_FOOTPRINT_WAIT_STAGE["$id"]="$stage"; TICK_FOOTPRINT_WAIT_IDS+=("$id")
   done <<<"$rows"
   TICK_FOOTPRINT_WAIT_CACHE_SECS=$((SECONDS - started)); TICK_FOOTPRINT_WAIT_CACHE_VALID=true
+}
+footprint_teammate_pr_rows() {
+  local priority_file="${1:-}" authors prs selected number head pages files
+  [[ -n "$priority_file" ]] || priority_file="$(hand_priority_state_file)" || return 1
+  if [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true && "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED" == true \
+    && "$priority_file" == "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE" ]]; then
+    printf '%s\n' "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS"
+    return 0
+  fi
+  authors="$(jqf -c '
+    (.teammate_pr_authors // []) as $authors
+    | if ($authors | type) == "array" and all($authors[]; type == "string")
+      then $authors else error("invalid teammate PR author list") end' "$priority_file")" || return 1
+  [[ "$authors" != '[]' ]] || { printf '[]\n'; return 0; }
+  prs="$(tick_prs_rest_snapshot)" || return 1
+  selected="$(jqf -r --slurpfile authors <(printf '%s' "$authors") '
+    [.[] | select((.isDraft // false) != true)
+      | select((.author.login // "") as $login | ($authors[0] | index($login)) != null)
+      | [.number, .headRefOid] | @tsv] | .[]' <<<"$prs")" || return 1
+  [[ -n "$selected" ]] || { printf '[]\n'; return 0; }
+  {
+    while IFS=$'\t' read -r number head; do
+      [[ "$number" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+      if ! declare -F gh_pr_files_cached >/dev/null 2>&1; then scheduler_scope_lib gh-key-cache || return 1; fi
+      pages="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$number" "$head" 2>/dev/null)" || return 1
+      files="$(jqf -sc 'add | [ .[] | (.filename, .previous_filename)
+        | select(type == "string")
+        | select((startswith("docs/") | not)
+          and ((split(".")[-1] | ascii_downcase) as $ext
+            | (["md", "markdown", "rst", "adoc", "asciidoc", "txt", "text", "log", "json", "jsonl", "ndjson", "yaml", "yml",
+                "toml", "ini", "cfg", "conf", "properties", "csv", "tsv", "lock", "out", "err", "exit", "list", "mmd", "dot",
+                "png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "pdf", "zip", "gz", "bz2", "xz", "sqlite", "db",
+                "service", "timer", "plist", "in"] | index($ext)) == null)
+          and ((split("/")[-1] | ascii_downcase) as $base
+            | (["readme", "license", "copying", "notice", "authors", "upstream"] | index($base)) == null)) ] | unique' <<<"$pages")" || return 1
+      jqf -e 'type == "array" and all(.[]; type == "string" and length > 0)' <<<"$files" >/dev/null || return 1
+      [[ "$files" != '[]' ]] || continue
+      jqf -cn --arg number "$number" --slurpfile footprint <(printf '%s' "$files") \
+        '{id:("teammate PR #" + $number),stage:"implement",pr:($number|tonumber),footprint:$footprint[0],remote_claim:true}'
+    done <<<"$selected"
+  } | jqf -cs '.'
+}
+footprint_teammate_pr_rows_cache_load() {
+  local priority_file
+  [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true ]] || return 0
+  priority_file="$(hand_priority_state_file)" || return 1
+  [[ "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED" != true || "$priority_file" != "$TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE" ]] || return 0
+  TICK_FOOTPRINT_TEAMMATE_PR_ROWS="$(footprint_teammate_pr_rows "$priority_file")" || return 1
+  TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE="$priority_file"
+  TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=true
+}
+footprint_teammate_pr_room() {
+  local active scope conflict
+  footprint_teammate_pr_rows_cache_load || return 1
+  active="$(footprint_teammate_pr_rows)" || return 1
+  [[ "$active" != '[]' ]] || return 0
+  footprint_scope_for "$2" scope || return 1
+  conflict="$(active_footprint_conflict "$scope" "$active" "$1" "$scope")" || return 1
+  [[ -n "$conflict" ]] || return 0
+  local TICK_ACTIVE_FOOTPRINTS="$active"
+  TICK_FOOTPRINT_CACHE["$1"]="$scope"
+  footprint_wait_mark "$1" "$conflict" "$2" || return 1
+  return 1
 }
 footprint_convoy_alert_cached() {
   local minimum="$1" minutes="$2" id owner since waited max_age line key
@@ -100,7 +167,11 @@ footprint_drop_check_scope_cache() {
   TICK_HOTSPOT_COUNTS=()
 }
 footprint_active_rows() { # ledger rows that hold a live implement/repair worker, with the worker's workdir
-  local local_rows remote_rows
+  local local_rows remote_rows teammate_rows
+  if [[ "${TICK_FOOTPRINT_ACTIVE_ROWS_LOADED:-false}" == true ]]; then
+    printf '%s\n' "$TICK_FOOTPRINT_ACTIVE_ROWS"
+    return 0
+  fi
   local_rows="$(jqf -c --slurpfile w "$WORKERS" --argjson live "$FOOTPRINT_LIVE_WRITER_STAGES" '
     [.units[] | . as $u
       | select(.stage as $s | $live | index($s) != null)
@@ -110,6 +181,8 @@ footprint_active_rows() { # ledger rows that hold a live implement/repair worker
     remote_rows="$(coord_remote_scheduler_footprints "$local_rows")" || return $?
     local_rows="$(jqf -cn --argjson local "$local_rows" --argjson remote "$remote_rows" '$local + $remote')" || return 1
   fi
+  teammate_rows="$(footprint_teammate_pr_rows)" || return 1
+  local_rows="$(jqf -cn --argjson local "$local_rows" --argjson teammates "$teammate_rows" '$local + $teammates')" || return 1
   printf '%s\n' "$local_rows"
 }
 # Every snapshot is taken in $( ), where the memo cannot be filled: compute the owners' scopes here, in the caller's shell, first. A repeat
@@ -136,31 +209,40 @@ footprint_cache_prune() { # main sha: keep only entries of the current main, the
 }
 
 footprint_filter_rows_main_fallback() { # preserve the old per-scope fallback if one batched Git read fails
-  local rows="$1" records='' i scope old preserve has_old filtered filtered_old
+  local rows="$1" records='' i scope old preserve has_old filtered filtered_old fd producer rc=0
+  exec {fd}< <(jqf -j 'to_entries[] as $r | ($r.key|tostring),"\u0000",($r.value.scope|tojson),"\u0000",($r.value.old_scope|tojson),"\u0000",(($r.value.preserve // false)|tostring),"\u0000",(($r.value|has("old_scope"))|tostring),"\u0000"' <<<"$rows") || return 1
+  producer=$!
   while IFS= read -r -d '' i && IFS= read -r -d '' scope && IFS= read -r -d '' old \
     && IFS= read -r -d '' preserve && IFS= read -r -d '' has_old; do
-    filtered="$(scheduler_footprint_filter_main "$scope" "$preserve")" || return 1
+    filtered="$(scheduler_footprint_filter_main "$scope" "$preserve")" || { rc=1; break; }
     filtered_old='null'
     if [[ "$has_old" == true ]]; then
-      filtered_old="$(scheduler_footprint_filter_main "$old" "$preserve")" || return 1
+      filtered_old="$(scheduler_footprint_filter_main "$old" "$preserve")" || { rc=1; break; }
     fi
     records+="$i"$'\t'"$filtered"$'\t'"$has_old"$'\t'"$filtered_old"$'\n'
-  done < <(jqf -j 'to_entries[] as $r | ($r.key|tostring),"\u0000",($r.value.scope|tojson),"\u0000",($r.value.old_scope|tojson),"\u0000",(($r.value.preserve // false)|tostring),"\u0000",(($r.value|has("old_scope"))|tostring),"\u0000"' <<<"$rows")
+  done <&"$fd"
+  exec {fd}<&-
+  wait "$producer" || rc=1
+  (( rc == 0 )) || return 1
   jqf -Rn --slurpfile rows <(printf '%s' "$rows") '[inputs | split("\t") | select(length >= 4) as $p | ($p[0]|tonumber) as $i
     | $rows[0][$i] + {scope:($p[1]|fromjson)}
     | if $p[2] == "true" then . + {old_scope:($p[3]|fromjson)} else . end]' <<<"$records"
 }
 
 footprint_filter_rows_main() { # filter scope and optional old_scope for every row with one main-tree Git read
-  local rows="$1" main_ref=refs/remotes/origin/main specs='' objects_output='' records='' i field path object kind row_index field_name
+  local rows="$1" main_ref=refs/remotes/origin/main specs='' objects_output='' records='' i field path object kind row_index field_name fd producer
   local -a path_specs=() path_rows=() path_values=() objects=()
   specs="$main_ref^{tree}"$'\n'
-  while IFS= read -r -d '' i && IFS= read -r -d '' field && IFS= read -r -d '' path; do
-    path_specs+=("$main_ref:$path"); path_rows+=("$i"$'\t'"$field"$'\t'"$path"); path_values+=("$path")
-  done < <(jqf -j 'to_entries[] as $r | ["scope","old_scope"][] as $field
+  exec {fd}< <(jqf -j 'to_entries[] as $r | ["scope","old_scope"][] as $field
     | ($r.value[$field] // null) as $scope
     | select(($r.value.preserve // false) != true and ($scope|type) == "array" and all($scope[]; type == "string"))
-    | $scope[] as $path | ($r.key|tostring),"\u0000",$field,"\u0000",$path,"\u0000"' <<<"$rows")
+    | $scope[] as $path | ($r.key|tostring),"\u0000",$field,"\u0000",$path,"\u0000"' <<<"$rows") || return 1
+  producer=$!
+  while IFS= read -r -d '' i && IFS= read -r -d '' field && IFS= read -r -d '' path; do
+    path_specs+=("$main_ref:$path"); path_rows+=("$i"$'\t'"$field"$'\t'"$path"); path_values+=("$path")
+  done <&"$fd"
+  exec {fd}<&-
+  wait "$producer" || { footprint_filter_rows_main_fallback "$rows"; return; }
   ((${#path_specs[@]})) || { printf '%s\n' "$rows"; return 0; }
   for path in "${path_specs[@]}"; do specs+="$path"$'\n'; done
   objects_output="$(printf '%s' "$specs" | git -C "$ROOT" cat-file --batch-check='%(objecttype)' 2>/dev/null)" \

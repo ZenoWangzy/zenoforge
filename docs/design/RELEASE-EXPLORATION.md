@@ -22,12 +22,13 @@ The target opts in with `.zenoforge/state/exploration.json`. Missing configurati
     "max_tokens": 1500000,
     "max_features": 70
   },
-  "max_filed_per_run": 3,
   "allowed_effects": ["read"]
 }
 ```
 
-`driver.argv` is executed as an argv array from the target checkout. The engine supplies `ZF_EXPLORATION_RELEASE_SHA`, `ZF_EXPLORATION_FEATURE_ID`, `ZF_EXPLORATION_FEATURE_TITLE`, `ZF_EXPLORATION_ATTEMPT`, `ZF_EXPLORATION_RUN_ID`, `ZF_EXPLORATION_FRESH_SESSION`, `ZF_EXPLORATION_EVIDENCE_DIR`, `ZF_EXPLORATION_RESULT_FILE`, `ZF_EXPLORATION_MAX_TOKENS`, and `ZF_EXPLORATION_ALLOWED_EFFECTS`. Each feature entry in the map has an `id` and `title`; entries run in map order up to `max_features`.
+`driver.argv` is executed as an argv array from the target checkout. The engine supplies `ZF_EXPLORATION_RELEASE_SHA`, `ZF_EXPLORATION_FEATURE_ID`, `ZF_EXPLORATION_FEATURE_TITLE`, `ZF_EXPLORATION_ATTEMPT`, `ZF_EXPLORATION_RUN_ID`, `ZF_EXPLORATION_FRESH_SESSION`, `ZF_EXPLORATION_EVIDENCE_DIR`, `ZF_EXPLORATION_RESULT_FILE`, `ZF_EXPLORATION_MAX_TOKENS`, and `ZF_EXPLORATION_ALLOWED_EFFECTS`. Each feature entry in the map has an `id` and `title`; the runner selects up to `max_features` entries.
+
+Selection uses local result history to place never-attempted features first, then features whose latest attempt is oldest. Result-file modification times determine recency; ties and a map with no history keep map order. This ordering applies even when the whole map fits `max_features`, so subsequent releases advance to unvisited features after a wall or token budget stops a walk early. Results from `started` runs are ignored, and the selected order stays fixed throughout an active walk. With sufficient budgets, the walk attempts every selected feature once.
 
 When the host provides an executable `ZF_CDP_BROWSER_LEASE_SCRIPT`, the driver runs under the shared-browser lease.
 
@@ -51,7 +52,7 @@ The driver writes one JSON object to `ZF_EXPLORATION_RESULT_FILE`:
 
 The wall budget bounds the detached unit and each driver call. The token and feature budgets are checked between features. The runner writes progress after each feature, logs a summary when it completes or stops, and the next tick records a killed summary if the unit disappeared before finalizing.
 
-Confirmed findings use `pipeline-issue-upsert.sh --lane product --label explore-found`. The upsert class hashes the stable signature, so another live SHA updates the same open issue instead of creating a duplicate. Issue bodies contain the live SHA, the steps and results from both runs, and relative evidence names with SHA-256 hashes. Each evidence image or video is attached to the issue or repeat-occurrence comment through GitHub CLI; a failed upload leaves the finding pending for retry. This needs GitHub CLI v2.99.0 or newer and repository write access ([official release note](https://github.blog/changelog/2026-09-01-github-cli-media-in-issues-pull-requests-and-comments/)). The local copies remain under exploration state and are not added to the checkout. Each run is limited to 25 evidence files and 10 MiB per file.
+Every confirmed finding uses `pipeline-issue-upsert.sh --lane product --label explore-found`. The upsert class hashes the stable signature, so another live SHA updates the same open issue instead of creating a duplicate. Issue bodies contain the live SHA, the steps and results from both runs, and relative evidence names with SHA-256 hashes. Each evidence image or video is attached to the issue or repeat-occurrence comment through GitHub CLI; a failed upsert leaves the finding pending for a later `file` invocation, and successful findings are marked filed so another invocation skips them. This needs GitHub CLI v2.99.0 or newer and repository write access ([official release note](https://github.blog/changelog/2026-09-01-github-cli-media-in-issues-pull-requests-and-comments/)). The local copies remain under exploration state and are not added to the checkout. Evidence collection is limited to 25 files per run and 10 MiB per file.
 
 The engine stage is deterministic. The target driver owns the actual user interaction and session isolation; enabling it requires a configured target driver and feature map.
 

@@ -3,6 +3,10 @@
     "engine/stage-label-writers.test.sh",
     "engine/codex-plugins-off-lint.test.sh"
   ],
+  "engine/*": [
+    "engine/lib-model-policy.test.sh",
+    "engine/apply-model-policy-default-view.test.sh"
+  ],
   "engine/lib.d/*.sh": [
     "engine/agent-lib-call-ratchet.test.sh",
     "engine/issue-loop-merge-boundary.test.sh"

@@ -280,7 +280,10 @@ daily_perf_report_build() {
   start_epoch="$(date -u -d "$day 00:00:00" +%s)" || return 1
   end_epoch="$(date -u -d "$day +1 day 00:00:00" +%s)" || return 1
   now="$(date +%s)" || return 1
-  label="$(maintainer_local_time "$(date -u -d "$day 00:00:00" +%s)" '%-m月%-d日')" || return 1
+  label="$(maintainer_local_time "$start_epoch" '%-m月%-d日')" || return 1
+  if [ "$label" = '1月1日' ]; then
+    label="$(maintainer_local_time "$start_epoch" '%Y年%m月%d日')" || return 1
+  fi
   releases="$(maintainer_health_mail_release_lines "$agent_home" "$start_epoch" "$end_epoch")" || return 1
   work_data="$(maintainer_health_mail_work_counts "$agent_home" "$now")" || work_data='{"active":null,"queued":null}'
   active="$(jq -r '.active // "null"' <<< "$work_data")" || return 1

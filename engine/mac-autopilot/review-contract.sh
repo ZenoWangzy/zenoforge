@@ -61,7 +61,8 @@ review_findings_record_classes() { # normalized findings JSON, state file, upser
   (
     flock -x 9
     declare -A seen=()
-    local rc=0 finding key count body first
+    local rc=0 finding key count body first first_file finding_file engine_finding
+    local -a upsert_args=()
     [[ -s "$state" ]] || printf '{}\n' > "$state"
     [[ -s "$evidence" ]] || printf '{}\n' > "$evidence"
     while IFS= read -r finding; do
@@ -71,12 +72,23 @@ review_findings_record_classes() { # normalized findings JSON, state file, upser
       jq -e --arg k "$key" --arg u "$unit" '(.[$k].units // []) | index($u) == null' "$evidence" >/dev/null || continue
       count="$(jq -r --arg k "$key" '(.[$k] // 0) + 1' "$state")" || { rc=1; continue; }
       first="$(jq -r --arg k "$key" '.[$k].first // empty | "unit `\(.unit)`, \(.file):\(.line): \(.summary)"' "$evidence")"
+      first_file="$(jq -r --arg k "$key" '.[$k].first.file // ""' "$evidence")"
+      finding_file="$(jq -r '.file // .path // ""' <<<"$finding")"
       if (( count >= 2 )); then
         body="$(mktemp)"
+        engine_finding=0
+        if [[ "$first_file" == engine/* || "$finding_file" == engine/* ]]; then
+          engine_finding=1
+          printf 'Roadmap: #1520\n\n' > "$body"
+        fi
         printf 'Blocking review finding class `%s` recurred in unit `%s`.\n\n- This finding: %s\n- Earlier finding: %s\n\nAdd a deterministic check that makes this finding impossible: a lint, a test, a type or a structure rule. A check, not another review comment.\n' \
-          "$key" "$unit" "$(jq -r '"\(.file):\(.line): \(.summary)"' <<<"$finding")" "${first:-not recorded}" > "$body"
-        if ! bash "$upsert" --lane pipeline-system --class "review-$key" --title "Repeated review finding: $key" \
-          --body-file "$body" --label principle-encode-lessons-in-structure >/dev/null; then
+          "$key" "$unit" "$(jq -r '"\(.file):\(.line): \(.summary)"' <<<"$finding")" "${first:-not recorded}" >> "$body"
+        upsert_args=(--lane pipeline-system --class "review-$key" --title "Repeated review finding: $key" \
+          --body-file "$body" --label principle-encode-lessons-in-structure)
+        if (( engine_finding )); then
+          upsert_args+=(--repo ZenoWangzy/zenoforge --label ready-for-agent)
+        fi
+        if ! bash "$upsert" "${upsert_args[@]}" >/dev/null; then
           rc=1
           rm -f -- "$body"
           continue
@@ -89,6 +101,35 @@ review_findings_record_classes() { # normalized findings JSON, state file, upser
     done < <(jq -c '.[] | select(.status=="open" and (.severity=="P0" or .severity=="P1"))' <<<"$findings" 2>/dev/null)
     exit "$rc"
   ) 9>"$state.lock"
+}
+review_verdict_record() {
+  jq -ce '
+    def severity_rank: {"P0":4,"P1":3,"P2":2,"P3":1}[.] // 0;
+    def finding_key: [.id, (.file // null), (.line // null)] | @json;
+    def observation_count:
+      if (.observation_count | type) == "number" and .observation_count >= 1 then .observation_count else 1 end;
+    def merge_findings:
+      reduce .[] as $finding ({};
+        ($finding | finding_key) as $key
+        | if has($key) then
+            .[$key] as $previous
+            | .[$key] = (($previous * $finding)
+              | .severity = (if ($previous.severity | severity_rank) >= ($finding.severity | severity_rank)
+                  then $previous.severity else $finding.severity end)
+              | .observation_count = (($previous | observation_count) + ($finding | observation_count)))
+          else
+            .[$key] = ($finding | .observation_count = (observation_count))
+          end)
+      | to_entries | map(.value);
+    def disposition_key: [.id, (.file // null), (.line // null)] | @json;
+    def merge_dispositions:
+      reduce .[] as $disposition ({};
+        ($disposition | disposition_key) as $key
+        | .[$key] = $disposition)
+      | to_entries | map(.value);
+    .findings = ((.findings // []) | merge_findings)
+    | .dispositions = ((.dispositions // []) | merge_dispositions)
+  ' <<<"$1" 2>/dev/null
 }
 # row 440 (PR 6654, 2026-11-14): a review that gave no VERDICT, no findings block or INPUT_INCOMPLETE judged nothing; its escalation names the report. Repairs must not resume the implementer's session for it.
 last_review_side_failed() { # unit-json → 0 when the latest review-side event is a review failure

@@ -9,6 +9,7 @@ if [[ -z "$LUNA_GATE_HOME" ]]; then
   unset LUNA_GATE_ENGINE_DIR
 fi
 LUNA_GATE_HOME="${LUNA_GATE_HOME:-${HOME:-}/.zenoforge}"
+LUNA_MEMORY_SHED_FILE="${LUNA_MEMORY_SHED_FILE:-$LUNA_GATE_HOME/state/memory-shed.timestamp}"
 LUNA_GATE_LAST_SOURCE="${LUNA_GATE_LAST_SOURCE:-$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || true)}"
 LUNA_CPU_BUSY_FILE="$LUNA_GATE_HOME/locks/luna-host-cpu.sample"
 LUNA_CPU_BUSY_LOCK="$LUNA_GATE_HOME/locks/luna-host-cpu.lock"
@@ -141,6 +142,7 @@ luna_backend_peak_count() { # <backend>: valid samples in that backend's rolling
   luna_backend_peak_values "$1" | wc -l
 }
 luna_backend_peak_p90() { # <backend>: that backend's p90 with the 512 MB floor, or nothing with no samples
+  [[ -s "$LUNA_GATE_HOME/locks/execution-memory-peaks-backend.jsonl" ]] || return 0
   luna_backend_peak_values "$1" | sort -n \
     | awk '{ v[NR] = $1 } END { if (NR) { r = int((9 * NR + 9) / 10); if (r < 1) r = 1; if (v[r] < 512) v[r] = 512; print v[r] } }' || :
 }
@@ -165,6 +167,49 @@ worker_peak_mb() { # <backend|->: prints "<mb> <set|measured|interim|default>"; 
     fi
     printf '%s interim\n' "$LUNA_NO_BACKEND_PEAK_MB"
   fi
+}
+luna_memory_cap_mb() {
+  local cap="$1" amount unit
+  [[ "$cap" =~ ^([1-9][0-9]*)([KMGT])$ ]] || return 1
+  amount="${BASH_REMATCH[1]}"
+  unit="${BASH_REMATCH[2]}"
+  case "$unit" in
+    K) LUNA_MEMORY_CAP_MB="$(((amount + 1023) / 1024))" ;;
+    M) LUNA_MEMORY_CAP_MB="$amount" ;;
+    G) LUNA_MEMORY_CAP_MB="$((amount * 1024))" ;;
+    T) LUNA_MEMORY_CAP_MB="$((amount * 1048576))" ;;
+  esac
+}
+luna_admission_peak_mb() {
+  local backend="$1" peak="$2" source="$3" high
+  LUNA_ADMISSION_PEAK_MB=""
+  [[ "$source" == set || "$source" == measured ]] && { LUNA_ADMISSION_PEAK_MB="$peak"; return 0; }
+  if [[ "$backend" == luna || "$backend" == zc ]]; then
+    high="${LUNA_MEM_HIGH:-1536M}"
+  else
+    high="${AGENT_WORKER_MEM_HIGH:-2G}"
+  fi
+  luna_memory_cap_mb "$high" || return 1
+  LUNA_ADMISSION_PEAK_MB="$LUNA_MEMORY_CAP_MB"
+}
+luna_memory_shed_cooldown_active() {
+  local at now cooldown="${LUNA_MEMORY_SHED_COOLDOWN_SECONDS:-600}"
+  [[ -e "$LUNA_MEMORY_SHED_FILE" ]] || return 1
+  if ! read -r at < "$LUNA_MEMORY_SHED_FILE" 2>/dev/null || [[ ! "$at" =~ ^[0-9]+$ ]]; then
+    BOX_ROOM_WHY="memory shed timestamp unreadable"
+    return 0
+  fi
+  [[ "$cooldown" =~ ^[0-9]+$ ]] || cooldown=600
+  printf -v now '%(%s)T' -1
+  if (( at > now )); then
+    BOX_ROOM_WHY="memory shed timestamp is in the future"
+    return 0
+  fi
+  if (( now - at < cooldown )); then
+    BOX_ROOM_WHY="memory shed cooldown $((cooldown - now + at))s remaining"
+    return 0
+  fi
+  return 1
 }
 # 11-21 (row 894 experiment): systemd reaps a scope's cgroup the moment its last process ends, so a read after
 # wait returns nothing. The wrapper samples memory.peak while the scoped pid lives (builtin read; the wrapper may
@@ -241,7 +286,7 @@ slice_cpu_used() { # latest worker CPU average in cores (zf-workers.slice only; 
 }
 BOX_ROOM_WHY=""
 box_has_room() { # optional waiter age in seconds, then the asking backend (luna|zc); shared by bin/luna, bin/zc, and the priority hold
-  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" runs scope_runs avail cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display
+  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" runs scope_runs avail reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display
   BOX_ROOM_WHY=""
   [[ "$age" =~ ^[0-9]+$ ]] || age=0
   runs=$(codex_runs)
@@ -253,17 +298,24 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
   avail="$(host_mem_avail_mb "${LUNA_PROC_MEMINFO:-}")"
   full="$(host_mem_pressure_pct "${LUNA_PROC_PSI_MEMORY:-}")"
   slice=$(slice_room_mb)
-  if [[ -n "$slice" ]]; then
-    read -r peak peak_source <<< "$(worker_peak_mb "$backend")"
-    if (( slice < peak )); then
-      BOX_ROOM_WHY="worker slice ${slice}MB left under memory.high < ${peak}MB worker peak backend=${backend:--} source=${peak_source:-default}"
-      return 1
-    fi
+  read -r peak peak_source <<< "$(worker_peak_mb "$backend")"
+  luna_admission_peak_mb "$backend" "$peak" "$peak_source" || LUNA_ADMISSION_PEAK_MB=""
+  reserve_peak="$LUNA_ADMISSION_PEAK_MB"
+  if [[ ! "$avail" =~ ^[0-9]+$ || ! "$peak" =~ ^[1-9][0-9]*$ || ! "$reserve_peak" =~ ^[1-9][0-9]*$ ]]; then
+    BOX_ROOM_WHY="MemAvailable, worker peak, or MemoryHigh unavailable"
+    return 1
+  fi
+  reserved_avail=$((avail - reserve_peak))
+  (( reserved_avail > 0 )) || reserved_avail=0
+  if [[ -n "$slice" ]] && (( slice < peak )); then
+    BOX_ROOM_WHY="worker slice ${slice}MB left under memory.high < ${peak}MB worker peak backend=${backend:--} source=${peak_source:-default}"
+    return 1
   fi
   # Hotfix crosses the run cap and the zf.slice CPU scope cap (ruling hand-resource-hotfix-optimization-general), but keeps
   # the memory floor: slice room above, MemAvailable >= 3072 MB and no full-memory pressure. 11-20: the scope cap came first
   # and held a production hotfix at "worker scopes 4/4" with 6.4 GB free.
-  [[ "${LUNA_PRIORITY:-}" == hotfix ]] && (( avail >= 3072 && full < 10 )) && return 0
+  [[ "${LUNA_PRIORITY:-}" == hotfix ]] && (( reserved_avail >= 3072 && full < 10 )) && return 0
+  if [[ "${LUNA_PRIORITY:-}" != hotfix ]] && luna_memory_shed_cooldown_active; then return 1; fi
   floor_cap=$(slice_cpu_floor_run_cap "$quota_line")
   if [[ -n "$cpu_cap" ]]; then
     fallback_cap=$cpu_cap
@@ -282,11 +334,11 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
       return 1
     fi
   fi
-  (( runs < ${LUNA_MIN:-2} && avail >= 2048 )) && return 0
+  (( runs < ${LUNA_MIN:-2} && reserved_avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )) && return 0
   # Aging skips only the CPU target; memory pressure, availability, and the run cap still apply.
-  (( age >= ${LUNA_AGE_ADMIT_SECONDS:-1200} && runs < cap && full < 10 && avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )) && return 0
-  if ! (( runs < cap && full < 10 && avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )); then
-    BOX_ROOM_WHY="runs $runs/$cap avail ${avail}MB full $full"
+  (( age >= ${LUNA_AGE_ADMIT_SECONDS:-1200} && runs < cap && full < 10 && reserved_avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )) && return 0
+  if ! (( runs < cap && full < 10 && reserved_avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )); then
+    BOX_ROOM_WHY="runs $runs/$cap avail ${avail}MB reserve ${reserve_peak}MB effective ${reserved_avail}MB full $full"
     return 1
   fi
   # The CPU sample takes 2 s: reuse one from the last LUNA_CPU_SAMPLE_TTL seconds. Assigned here, not inside $(...), so the cache outlives the call.
@@ -303,7 +355,7 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
     cpu=$LUNA_CPU_BUSY_VALUE
   fi
   if (( cpu < ${LUNA_CPU_TARGET:-85} )); then return 0; fi
-  BOX_ROOM_WHY="runs $runs/$cap avail ${avail}MB full $full cpu ${cpu}/${LUNA_CPU_TARGET:-85}%"
+  BOX_ROOM_WHY="runs $runs/$cap avail ${avail}MB reserve ${reserve_peak}MB effective ${reserved_avail}MB full $full cpu ${cpu}/${LUNA_CPU_TARGET:-85}%"
   return 1
 }
 

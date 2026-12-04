@@ -1,3 +1,4 @@
+[[ -r "$(dirname -- "${BASH_SOURCE[0]}")/scheduler-log.sh" ]] && source "$(dirname -- "${BASH_SOURCE[0]}")/scheduler-log.sh"
 issue_verdict_snapshot_guard() {
   local n="$1" snapshot_json="${2:-}" current_json current_state snapshot_state current_labels snapshot_labels
   ISSUE_VERDICT_GUARD_REASON=""
@@ -65,7 +66,7 @@ route_to_advisor() {
   case "$pipeline_system_status" in
     0)
       if [ "$pipeline_loop_breaker" = hand-loop-breaker ]; then
-        if ! jq -e --argjson limit "$(jq -er '.hand_loop_breaker.work_no_progress_limit' "$MODEL_POLICY_DEFAULT")" '
+        if ! jq -e --argjson limit "$(jq -er '.hand_loop_breaker.work_no_progress_limit' <<< "$(model_policy_default_json)")" '
           .model_policy.step == "advisor"
           and .model_policy.failure.unit == "implement"
           and (.model_policy.failure.step == "work" or .model_policy.failure.step == "work_retry")
@@ -400,6 +401,9 @@ advisor_retry_admission() {
 advisor_route_log() {
   local n="$1" reason="${2:-unknown}" outcome="$3" runtime_dir="${MAC_AUTOPILOT_RUNTIME_DIR:-$REPO_DIR/.scratch-supervisor/autopi}" line
   line="$(printf '[%s] advisor-route issue=#%s reason=%s outcome=%s' "$(date -u +%FT%TZ)" "$n" "$reason" "$outcome")"
-  if [ -d "$runtime_dir" ]; then printf '%s\n' "$line" >> "$runtime_dir/scheduler.log" || echo "$line" >&2; else echo "$line" >&2; fi
+  if [ -d "$runtime_dir" ]; then
+    if declare -F scheduler_log_append >/dev/null; then scheduler_log_append "$runtime_dir/scheduler.log" "$line" || echo "$line" >&2
+    else printf '%s\n' "$line" >> "$runtime_dir/scheduler.log" || echo "$line" >&2; fi
+  else echo "$line" >&2; fi
   return 0
 }

@@ -1,5 +1,6 @@
 sched_pack_file() { ( source "$HERE/../config.sh" && pack_file "$1" ); } # relative path -> the pack's copy; fails without a pack or file
 sched_config_file() { ( source "$HERE/../config.sh" && zf_config_file "$1" ); } # target config, then pack, then engine default
+sched_factory_config_file() { ( source "$HERE/../config.sh" && zf_factory_config_file "$1" ); }
 sched_mechanism_registry() { # stdout: path of the engine registry with the target overlay merged over it
   local overlay out="$A/mechanism-registry.merged.json" tmp
   overlay="$(sched_config_file state/mechanism-registry.json)" || return 1
@@ -10,7 +11,9 @@ sched_mechanism_registry() { # stdout: path of the engine registry with the targ
     rm -f "$tmp"; return 1
   fi
 }
-say() { echo "[$STAMP] $*" >> "$LOG"; }
+if ! declare -F scheduler_log_append >/dev/null; then scheduler_log_append() { printf '%s\n' "$2" >> "$1"; }; fi
+if ! declare -F scheduler_log_capture >/dev/null; then scheduler_log_capture() { local file="$1"; shift; "$@" >> "$file" 2>&1; }; fi
+say() { scheduler_log_append "$LOG" "[$STAMP] $*"; }
 # Add $1 to the EXIT trap in front of the trap already set (the engine canary, scheduler.sh:11), never replacing it; skipped when already there.
 # In a subshell `trap -p` still prints the parent's trap, which the subshell never runs: chaining it there made every
 # ( ... ) that took a lock run the parent's cleanup on exit (#753 red: test roots removed mid-test). A subshell's first call sets only its own.
@@ -406,10 +409,11 @@ gh_run_jobs_cache_key() { # attempt 1 keeps the original id key; reruns get dist
 gh_run_jobs_fetch() {
   local id="$1" attempt="${2:-1}" key pages
   key="$(gh_run_jobs_cache_key "$id" "$attempt")" || return 1
-  pages="$(gh_api_cached -p "runjobs-$key" "repos/{owner}/{repo}/actions/runs/$id/jobs?per_page=100" \
-    --jq '[.jobs[] | {status, runner_id, conclusion, steps}]')" || return 1
+  pages="$(gh_api_cached -p "runjobs-$key-labels" "repos/{owner}/{repo}/actions/runs/$id/jobs?per_page=100" \
+    --jq '[.jobs[] | {status, runner_id, conclusion, labels, steps}]')" || return 1
   jqf -s 'add' <<<"$pages"
 }
+gh_run_jobs_snapshot_has_labels() { jqf -e 'type == "array" and all(.[]; (.labels | type) == "array")' <<<"$1" >/dev/null 2>&1; }
 gh_job_log_cached() {
   local id="$1" metadata_output="${2:-}" status="" metadata="" dir="$A/.gh-job-logs" log info gone lock_fd err="" tmp="" rc=0
   [[ "$id" =~ ^[1-9][0-9]*$ ]] || return 1
@@ -472,7 +476,11 @@ gh_run_jobs_store_completed() { # run id attempt jobs-json → immutable complet
   key="$(gh_run_jobs_cache_key "$id" "$attempt")" || return 1
   mkdir -p -- "$A/.gh-run-jobs" 2>/dev/null || return 1
   file="$A/.gh-run-jobs/$key.json"
-  [[ -s "$file" ]] && return 0
+  if [[ -s "$file" ]]; then
+    local existing
+    existing="$(cat "$file")" || return 1
+    gh_run_jobs_snapshot_has_labels "$existing" && return 0
+  fi
   tmp="$(mktemp "$file.XXXXXX")" || return 1
   if printf '%s\n' "$jobs" >"$tmp" && mv -f -- "$tmp" "$file"; then return 0; fi
   rm -f -- "$tmp"
@@ -505,8 +513,11 @@ gh_run_jobs_cached() { # run id [completed] [attempt] → one shared tick snapsh
   [[ "$id" =~ ^[0-9]+$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || return 1
   key="$(gh_run_jobs_cache_key "$id" "$attempt")" || return 1
   file="$A/.gh-run-jobs/$key.json"
-  [[ ! -s "$file" ]] || { cat "$file"; return 0; }
-  jobs="$(gh_tick_cache_get "runjobs-$key.json" gh_run_jobs_fetch "$id" "$attempt")" || return 1
+  if [[ -s "$file" ]]; then
+    jobs="$(cat "$file")" || return 1
+    if gh_run_jobs_snapshot_has_labels "$jobs"; then printf '%s' "$jobs"; return 0; fi
+  fi
+  jobs="$(gh_tick_cache_get "runjobs-$key-labels.json" gh_run_jobs_fetch "$id" "$attempt")" || return 1
   [[ "$completed" != true ]] || gh_run_jobs_store_completed "$id" "$attempt" "$jobs" || :
   printf '%s' "$jobs"
 }

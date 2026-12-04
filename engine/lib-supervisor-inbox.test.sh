@@ -174,6 +174,7 @@ assert_eq 'node-stuck-30min has no daily wake budget' -1 "$(supervisor_alert_dai
 assert_eq 'landing-failed has no daily wake budget' -1 "$(supervisor_alert_daily_budget landing-failed)"
 assert_eq 'prod-anomaly has no daily wake budget' -1 "$(supervisor_alert_daily_budget prod-anomaly)"
 assert_eq 'founder-req has no daily wake budget' -1 "$(supervisor_alert_daily_budget founder-req)"
+assert_eq 'hold rechecks have no daily wake budget' -1 "$(supervisor_alert_daily_budget hold-recheck)"
 assert_eq 'efficiency-regression uses its per-metric six-hour cadence' -1 "$(supervisor_alert_daily_budget efficiency-regression)"
 assert_eq 'known node-stuck alert wakes every emitted sample' 12 \
   "$(grep -cF $'\tnode-stuck-30min\t' "$INBOX_NODE_HOME/logs/supervisor-wakes.log")"
@@ -198,6 +199,103 @@ assert_false 'one BROKEN health-check sample does not wake the supervisor' \
 assert_true 'the existing persistent node alert remains wake-eligible' \
   test "$(supervisor_alert_daily_budget node-stuck-30min)" = -1
 AGENT_HOME="$LIB_TEST_AGENT_HOME"
+
+INBOX_PRUNE_HOME="$(mktemp -d)"
+LIB_TEST_TMP_DIRS+=("$INBOX_PRUNE_HOME")
+export AGENT_HOME="$INBOX_PRUNE_HOME"
+mkdir -p "$INBOX_PRUNE_HOME/logs"
+prune_test_now='2026-12-03T12:00:00Z'
+date() {
+  local input
+  if [[ "${1:-}" == -u ]]; then shift; fi
+  if [[ "${1:-}" == -d ]]; then
+    input="${2:-}"
+    shift 2
+    case "$input" in
+      '23 hours ago'|'24 hours ago') input="$prune_test_now $input" ;;
+    esac
+    command date -u -d "$input" "$@"
+  else
+    command date -u -d "$prune_test_now" "$@"
+  fi
+}
+prune_day="$(date -u +%Y-%m-%d)"
+prune_recent_at="$(date -u -d '23 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+prune_report_day="$(date -u -d "$prune_day 6 days ago" +%Y-%m-%d)"
+prune_expired_day="$(date -u -d "$prune_day 8 days ago" +%Y-%m-%d)"
+prune_previous_day="$(date -u -d "$prune_day 1 day ago" +%Y-%m-%d)"
+{
+  for prune_seed in $(seq 1 21); do
+    printf '%sT12:00:00Z\twake-ledger-test\tstale=%s\n' \
+      "$prune_expired_day" "$prune_seed"
+  done
+  for prune_seed in $(seq 1 19); do
+    printf '%sT00:00:00Z\twake-ledger-test\ttoday=%s\n' \
+      "$prune_day" "$prune_seed"
+  done
+  printf '%s\twake-ledger-test\trecent\n' "$prune_recent_at"
+  printf '%sT12:00:00Z\twake-ledger-test\treport-window\n' "$prune_report_day"
+  printf '%sT12:00:00Z\twake-ledger-test\tstale=expired\n' "$prune_expired_day"
+} >> "$INBOX_PRUNE_HOME/logs/supervisor-wakes.log"
+printf 'wake-ledger-test\ttext:current-day-key\n' \
+  > "$INBOX_PRUNE_HOME/logs/supervisor-alert-seen-$prune_day.tsv"
+printf 'wake-ledger-test\ttext:recent-day-key\n' \
+  > "$INBOX_PRUNE_HOME/logs/supervisor-alert-seen-$prune_previous_day.tsv"
+printf 'wake-ledger-test\ttext:expired-day-key\n' \
+  > "$INBOX_PRUNE_HOME/logs/supervisor-alert-seen-$prune_expired_day.tsv"
+supervisor_inbox_append wake-ledger-test 'text:fresh'
+prune_wake_file="$INBOX_PRUNE_HOME/logs/supervisor-wakes.log"
+prune_seen_file="$INBOX_PRUNE_HOME/logs/supervisor-alert-seen-$prune_day.tsv"
+assert_false 'wake pruning removes rows outside the retained report window' \
+  grep -Fq $'\twake-ledger-test\tstale=' "$prune_wake_file"
+assert_true 'wake pruning preserves the rolling 24-hour row' \
+  grep -Fq "$prune_recent_at" "$prune_wake_file"
+assert_true 'wake pruning preserves rows used by the seven-day report' \
+  grep -Fq "$prune_report_day" "$prune_wake_file"
+assert_eq 'seven-day report retains the historical day wake count' 1 \
+  "$(awk -F '\t' -v day="$prune_report_day" '$1 >= day "T00:00:00Z" && $1 < day "T24:00:00Z" && $2 == "wake-ledger-test" { count++ } END { print count + 0 }' "$prune_wake_file")"
+assert_eq 'current-day budget still counts all same-day wakes' 20 \
+  "$(awk -F '\t' -v day="$prune_day" '$1 >= day "T00:00:00Z" && $1 < day "T24:00:00Z" && $2 == "wake-ledger-test" { count++ } END { print count + 0 }' "$prune_wake_file")"
+prune_now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+prune_since="$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+assert_eq 'rolling 24-hour wake count is unchanged by pruning' 21 \
+  "$(awk -F '\t' -v since="$prune_since" -v end="$prune_now" '$1 >= since && $1 <= end { count++ } END { print count + 0 }' "$prune_wake_file")"
+assert_false 'wake pruning removes previous-day seen files' \
+  test -e "$INBOX_PRUNE_HOME/logs/supervisor-alert-seen-$prune_previous_day.tsv"
+assert_false 'wake pruning removes expired seen files' \
+  test -e "$INBOX_PRUNE_HOME/logs/supervisor-alert-seen-$prune_expired_day.tsv"
+assert_true 'wake pruning preserves current-day seen keys' \
+  grep -Fqx $'wake-ledger-test\ttext:current-day-key' "$prune_seen_file"
+supervisor_inbox_append wake-ledger-test 'current-day-key'
+assert_eq 'current-day deduplication remains active after pruning' 20 \
+  "$(awk -F '\t' -v day="$prune_day" '$1 >= day "T00:00:00Z" && $1 < day "T24:00:00Z" && $2 == "wake-ledger-test" { count++ } END { print count + 0 }' "$prune_wake_file")"
+unset -f date
+
+INBOX_EVENT_PRUNE_HOME="$(mktemp -d)"
+LIB_TEST_TMP_DIRS+=("$INBOX_EVENT_PRUNE_HOME")
+export AGENT_HOME="$INBOX_EVENT_PRUNE_HOME"
+mkdir -p "$INBOX_EVENT_PRUNE_HOME/logs"
+event_today="$(date -u +%Y-%m-%d)"
+event_yesterday="$(date -u -d "$event_today 1 day ago" +%Y-%m-%d)"
+event_two_days_ago="$(date -u -d "$event_today 2 days ago" +%Y-%m-%d)"
+event_expired="$(date -u -d "$event_today 31 days ago" +%Y-%m-%d)"
+for event_seed_day in "$event_today" "$event_yesterday" "$event_two_days_ago"; do
+  printf '{"at":"%sT12:00:00Z","kind":"reader-seed","targets":[],"state":"","decision":"wake"}\n' \
+    "$event_seed_day" > "$INBOX_EVENT_PRUNE_HOME/logs/supervisor-alerts-$event_seed_day.jsonl"
+done
+printf '{"at":"%sT12:00:00Z","kind":"expired-seed","targets":[],"state":"","decision":"wake"}\n' \
+  "$event_expired" > "$INBOX_EVENT_PRUNE_HOME/logs/supervisor-alerts-$event_expired.jsonl"
+supervisor_inbox_append event-shard-retention-test 'fresh alert'
+assert_false 'alert event pruning removes shards older than 30 days' \
+  test -e "$INBOX_EVENT_PRUNE_HOME/logs/supervisor-alerts-$event_expired.jsonl"
+for event_reader_day in "$event_today" "$event_yesterday" "$event_two_days_ago"; do
+  assert_true 'the mail-reader alert shards remain readable' \
+    jq -e -s 'any(.[]; .kind == "reader-seed")' \
+      "$INBOX_EVENT_PRUNE_HOME/logs/supervisor-alerts-$event_reader_day.jsonl"
+done
+assert_true 'the new alert row remains readable in its event shard' \
+  jq -e -s 'any(.[]; .kind == "event-shard-retention-test" and .decision == "wake")' \
+    "$INBOX_EVENT_PRUNE_HOME/logs/supervisor-alerts-$event_today.jsonl"
 
 
 lib_case_exit

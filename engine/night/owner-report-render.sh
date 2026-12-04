@@ -37,7 +37,7 @@ maintainer_health_mail_build_body() {
     | ([ (periods($o.finished; "个"; "finished") | if . == "" then null else "- 做完（已合入主线）：" + . + "。" end),
          (periods($o.shipped; "个"; "shipped") | if . == "" then null else "- 正式上线：" + . + "。" + $since_deploy end) ]
        | map(select(. != null))) as $output_lines
-    | [ "一句话结论：\($f.conclusion.reason)。" ]
+    | [ "一句话结论：\($f.conclusion.reason)。" + (if $f.issue_flow.summary == null then "" else "工单流动：" + $f.issue_flow.summary + "。" end) ]
     + [ "需要你决定" ]
     + (if $f.decisions.total == null then ["- 决定记录读取失败，本期无法列出。"]
        elif $f.decisions.total == 0 then ["- 没有"]
@@ -71,14 +71,23 @@ maintainer_health_mail_build_body() {
 }
 
 maintainer_health_mail_build_html() {
-  local decision_flags_file="" owners_file="${ZF_ANOMALY_OWNERS_FILE:-$HOME/.zenoforge/state/work/anomaly-owners.json}" agent_home="${3:-${AGENT_HOME:-}}"
+  local decision_flags_file="" owners_file="${ZF_ANOMALY_OWNERS_FILE:-$HOME/.zenoforge/state/work/anomaly-owners.json}" agent_home="${3:-${AGENT_HOME:-}}" now="${4:-}" flow_module
+  flow_module="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../mac-autopilot" && pwd -P)/issue_flow.py"
   [[ -z "$agent_home" ]] || decision_flags_file="$agent_home/checkout/.scratch-supervisor/decision-log-flags.jsonl"
-  { printf '%s\n' "$1"; printf '%s' "$2"; } | ZF_DECISION_LOG_FLAGS_FILE="$decision_flags_file" ZF_ANOMALY_OWNERS_FILE="$owners_file" python3 -c '
+  { printf '%s\n' "$1"; printf '%s' "$2"; } | ZF_ISSUE_FLOW_MODULE="$flow_module" ZF_DECISION_LOG_FLAGS_FILE="$decision_flags_file" ZF_DECISION_LOG_NOW="$now" ZF_ANOMALY_OWNERS_FILE="$owners_file" python3 -c '
 import datetime, html, json, math, os, sys
 raw = sys.stdin.read()
 facts_text, body = raw.split("\n", 1)
 facts = json.loads(facts_text)
 decision_flags=[]
+decision_flags_now=os.environ.get("ZF_DECISION_LOG_NOW")
+if decision_flags_now:
+    parsed_now=datetime.datetime.fromisoformat(decision_flags_now.replace("Z","+00:00"))
+    if parsed_now.tzinfo is None: parsed_now=parsed_now.replace(tzinfo=datetime.timezone.utc)
+    decision_flags_now=parsed_now.astimezone(datetime.timezone.utc)
+else:
+    decision_flags_now=datetime.datetime.now(datetime.timezone.utc)
+decision_flags_cutoff=decision_flags_now-datetime.timedelta(days=365)
 flags_file=os.environ.get("ZF_DECISION_LOG_FLAGS_FILE")
 if flags_file:
     try:
@@ -86,7 +95,15 @@ if flags_file:
             for line in source:
                 try:
                     flag=json.loads(line)
-                    if isinstance(flag,dict) and isinstance(flag.get("entry"),str) and isinstance(flag.get("reason"),str): decision_flags.append(flag)
+                    if isinstance(flag,dict) and isinstance(flag.get("entry"),str) and isinstance(flag.get("reason"),str):
+                        flag_at=flag.get("at")
+                        if isinstance(flag_at,str):
+                            try:
+                                parsed_at=datetime.datetime.fromisoformat(flag_at.replace("Z","+00:00"))
+                                if parsed_at.tzinfo is None: parsed_at=parsed_at.replace(tzinfo=datetime.timezone.utc)
+                                if parsed_at.astimezone(datetime.timezone.utc)<decision_flags_cutoff: continue
+                            except ValueError: pass
+                        decision_flags.append(flag)
                 except json.JSONDecodeError: pass
     except FileNotFoundError: pass
 owners={}
@@ -202,6 +219,11 @@ if decision_flags:
 parts.append("<h2>决策日志复核（"+str(len(decision_flags))+" 条）</h2>")
 parts.append("<ol>"+"".join("<li><strong>记录：</strong>"+esc(item["entry"])+" <strong>原因：</strong>"+esc(item["reason"])+"</li>" for item in decision_flags[:10])+"</ol>" if decision_flags else "<p>没有需关注的条目。</p>")
 if len(decision_flags)>10: parts.append("<p>仅显示前10条，完整列表见文本附件。</p>")
+if isinstance((facts.get("issue_flow") or {}).get("report"),dict):
+    sys.path.insert(0,os.path.dirname(os.environ["ZF_ISSUE_FLOW_MODULE"]))
+    import issue_flow
+    flow_html=(facts["issue_flow"].get("html") if isinstance(facts["issue_flow"],dict) else None)
+    parts.append(flow_html if isinstance(flow_html,str) and flow_html else issue_flow.render_html(facts["issue_flow"]["report"]))
 parts.append("</body></html>")
 print(json.dumps({"html":"".join(parts),"images":images,"attachments":attachments},ensure_ascii=False,separators=(",",":")))
 '

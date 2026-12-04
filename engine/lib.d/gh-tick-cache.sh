@@ -1,3 +1,5 @@
+source "$(dirname -- "${BASH_SOURCE[0]}")/gh-graphql-fallback.sh"
+
 gh_tick_cache_get() {
   local key="$1" fetch="$2" cache lock_fd="" output="" tmp="" rc=0
   shift 2
@@ -43,7 +45,11 @@ gh_graphql_cached_with() {
   key="$(printf '%s\0' "$@" | sha256sum)" || return 1
   key="${key%% *}"
   [[ "$key" =~ ^[[:xdigit:]]{64}$ ]] || return 1
-  gh_tick_cache_get "graphql-$key.json" "$fetch" "$@"
+  if gh_fallback_graphql_read "$@"; then
+    ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_tick_cache_get "graphql-$key.json" gh_fallback_run gh_fallback_graphql_attempt gh_fallback_graphql_rest "$fetch" "$@"
+  else
+    gh_tick_cache_get "graphql-$key.json" "$fetch" "$@"
+  fi
 }
 
 gh_graphql_cached() {

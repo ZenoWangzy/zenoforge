@@ -118,6 +118,9 @@ case "$stage" in
         NODE_USE_ENV_PROXY=1 pipeline_execution_run timeout 45m "$agent_sandbox" zcode read "$wt" "" -- "${zcode_cmd[@]}" -p "$(cat "$prompt")" \
           --cwd "$wt" --mode yolo > "$artifact/report.md" 2> "$artifact/worker.log"
         ;;
+      claude)
+        run_claude_text "$wt" "$identity" 45 "$prompt" "$artifact/worker.log" "$settings" > "$artifact/report.md"
+        ;;
       *) echo "eval review: unsupported review provider: $provider" >&2; exit 64 ;;
     esac
     cat "$artifact/report.md"

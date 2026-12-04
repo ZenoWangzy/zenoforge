@@ -173,6 +173,70 @@ test('CLI compares baseline and candidate decisions over the same replay window'
   }
 });
 
+test('CLI records deterministic per-case admission and the first withdrawal', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'rule-replay-records-'));
+  try {
+    const ledgerPath = join(temp, 'ledger.json');
+    const candidatePath = join(temp, 'candidate.json');
+    const baselinePath = join(temp, 'baseline.json');
+    const passingPath = join(temp, 'passing-report.json');
+    const stablePath = join(temp, 'stable-report.json');
+    const withdrawalPath = join(temp, 'withdrawal-report.json');
+    const ledger = readJson('4053-ledger.json');
+    const candidate = readJson('4053-raw-token-rule.json');
+    const passingBaseline = { ...candidate, predicate: { ...candidate.predicate } };
+    const regressingBaseline = {
+      ...candidate,
+      id: 'baseline-higher-threshold',
+      predicate: { ...candidate.predicate, value: 100_000_000 },
+    };
+    writeFileSync(ledgerPath, JSON.stringify(ledger));
+    writeFileSync(candidatePath, JSON.stringify(candidate));
+    writeFileSync(baselinePath, JSON.stringify(passingBaseline));
+    const beforeLedger = readFileSync(ledgerPath, 'utf8');
+    const beforeCandidate = readFileSync(candidatePath, 'utf8');
+    const beforeBaseline = readFileSync(baselinePath, 'utf8');
+
+    const run = (outputPath) => spawnSync(process.execPath, [
+      resolve(here, 'rule-replay.mjs'), ledgerPath, candidatePath, outputPath,
+      '--baseline', baselinePath, '--as-of', asOf,
+    ], { encoding: 'utf8' });
+    const passing = run(passingPath);
+    assert.equal(passing.status, 0, passing.stderr);
+    const passingReport = JSON.parse(readFileSync(passingPath, 'utf8'));
+    assert.equal(passingReport.decision, 'admitted');
+    assert.equal(passingReport.withdrawalReason, null);
+    assert.equal(passingReport.replays.length, ledger.units.length);
+    assert.ok(passingReport.replays.every((row) => row.candidateId === candidate.id
+      && row.decision === 'admitted' && row.withdrawalReason === null));
+
+    const stable = run(stablePath);
+    assert.equal(stable.status, 0, stable.stderr);
+    assert.equal(readFileSync(passingPath, 'utf8'), readFileSync(stablePath, 'utf8'));
+
+    writeFileSync(baselinePath, JSON.stringify(regressingBaseline));
+    const beforeRegressingBaseline = readFileSync(baselinePath, 'utf8');
+    const withdrawal = run(withdrawalPath);
+    assert.equal(withdrawal.status, 0, withdrawal.stderr);
+    const withdrawalReport = JSON.parse(readFileSync(withdrawalPath, 'utf8'));
+    const firstFailure = withdrawalReport.replays.find((row) => row.decision === 'withdrawn');
+    assert.equal(withdrawalReport.decision, 'withdrawn');
+    assert.equal(firstFailure.caseId, 'issue-13159');
+    assert.equal(firstFailure.baselineResult, null);
+    assert.equal(firstFailure.candidateResult, 'falseStop');
+    assert.equal(typeof firstFailure.withdrawalReason, 'string');
+    assert.ok(firstFailure.withdrawalReason.length > 0);
+    assert.equal(typeof withdrawalReport.withdrawalReason, 'string');
+    assert.ok(withdrawalReport.withdrawalReason.length > 0);
+    assert.equal(readFileSync(ledgerPath, 'utf8'), beforeLedger);
+    assert.equal(readFileSync(candidatePath, 'utf8'), beforeCandidate);
+    assert.equal(readFileSync(baselinePath, 'utf8'), beforeRegressingBaseline);
+    assert.notEqual(beforeBaseline, beforeRegressingBaseline);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
 test('the replay counts worker time as the stop-loss wall does', () => {
   const ledger = { units: [{ id: 'worker-time', issue: 1, stage: 'repair-pending', history: [
     { stage: 'write-start', at: '2026-10-28T01:00:00Z' }, { stage: 'write-start', at: '2026-10-28T02:00:00Z' },

@@ -1,0 +1,5 @@
+{
+  "engine/mac-autopilot/skill_reads.py": ["engine/mac-autopilot/skill_reads.test.sh"],
+  "engine/mac-autopilot/skill_reads.test.sh": ["engine/mac-autopilot/skill_reads.test.sh"],
+  "engine/related-tests.d/skill-reads.json": ["engine/focused-test-paths.test.mjs"]
+}

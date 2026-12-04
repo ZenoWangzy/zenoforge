@@ -4,10 +4,12 @@ engine/mac-autopilot/scheduler.d/aged-pr-dependencies.sh 0
 engine/mac-autopilot/scheduler.d/aged-pr-reservations.sh 0
 engine/mac-autopilot/scheduler.d/checkpoint.sh 0
 engine/mac-autopilot/scheduler.d/ci-admission.sh 0
+engine/mac-autopilot/scheduler.d/ci-runner-priority.sh 1
 engine/mac-autopilot/scheduler.d/ci-status.sh 2
 engine/mac-autopilot/scheduler.d/ci-stuck-unqueued.sh 2
 engine/mac-autopilot/scheduler.d/cleanup.sh 0
 engine/mac-autopilot/scheduler.d/clones.sh 0
+engine/mac-autopilot/scheduler.d/config-snapshot.sh 0
 engine/mac-autopilot/scheduler.d/conflict-resolve.sh 0
 engine/mac-autopilot/scheduler.d/core.sh 5
 engine/mac-autopilot/scheduler.d/cpu-profile.sh 0
@@ -17,12 +19,14 @@ engine/mac-autopilot/scheduler.d/dependencies-fresh.sh 0
 engine/mac-autopilot/scheduler.d/dependencies-history.sh 0
 engine/mac-autopilot/scheduler.d/dependencies.sh 0
 engine/mac-autopilot/scheduler.d/dispatch-queue.sh 0
+engine/mac-autopilot/scheduler.d/dispatch-runnable.sh 0
 engine/mac-autopilot/scheduler.d/dispatch-station.sh 0
 engine/mac-autopilot/scheduler.d/dispatch-timing.sh 0
 engine/mac-autopilot/scheduler.d/dispatch.sh 1
 engine/mac-autopilot/scheduler.d/engine-batch-land.sh 0
 engine/mac-autopilot/scheduler.d/evals-arbiter.sh 0
 engine/mac-autopilot/scheduler.d/existing-walk-station.sh 0
+engine/mac-autopilot/scheduler.d/factory-events.sh 1
 engine/mac-autopilot/scheduler.d/feature-map-maintain.sh 0
 engine/mac-autopilot/scheduler.d/footprint-memo.sh 0
 engine/mac-autopilot/scheduler.d/footprint.sh 1
@@ -32,6 +36,7 @@ engine/mac-autopilot/scheduler.d/harvest-station.sh 0
 engine/mac-autopilot/scheduler.d/harvest-workers.sh 1
 engine/mac-autopilot/scheduler.d/health-release.sh 0
 engine/mac-autopilot/scheduler.d/intake-author.sh 0
+engine/mac-autopilot/scheduler.d/intake-footprint.sh 0
 engine/mac-autopilot/scheduler.d/intake-index.sh 0
 engine/mac-autopilot/scheduler.d/intake-judge-station.sh 1
 engine/mac-autopilot/scheduler.d/intake.sh 3
@@ -41,6 +46,7 @@ engine/mac-autopilot/scheduler.d/lib-bridge.sh 16
 engine/mac-autopilot/scheduler.d/lock-free-calls.sh 0
 engine/mac-autopilot/scheduler.d/locks-views.sh 0
 engine/mac-autopilot/scheduler.d/merge-lane.sh 1
+engine/mac-autopilot/scheduler.d/merge-live-luna-worker.sh 0
 engine/mac-autopilot/scheduler.d/merge-prep.sh 0
 engine/mac-autopilot/scheduler.d/merge-tree-sweep.sh 0
 engine/mac-autopilot/scheduler.d/models.sh 49
@@ -54,15 +60,18 @@ engine/mac-autopilot/scheduler.d/risk-tiered-review.sh 0
 engine/mac-autopilot/scheduler.d/reports.sh 0
 engine/mac-autopilot/scheduler.d/review-fixes.sh 0
 engine/mac-autopilot/scheduler.d/review-rules.sh 2
+engine/mac-autopilot/scheduler.d/self-check-judges.sh 0
 engine/mac-autopilot/scheduler.d/self-check.sh 0
 engine/mac-autopilot/scheduler.d/size-admission.sh 0
 engine/mac-autopilot/scheduler.d/size-recuts.sh 0
 engine/mac-autopilot/scheduler.d/stop-loss.sh 0
 engine/mac-autopilot/scheduler.d/supply-cut.sh 0
 engine/mac-autopilot/scheduler.d/stuck-workers.sh 0
+engine/mac-autopilot/scheduler.d/supervisor-arbiter-records.sh 0
 engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh 6
 engine/mac-autopilot/scheduler.d/supervisor-owned.sh 0
 engine/mac-autopilot/scheduler.d/tick-census.sh 0
+engine/mac-autopilot/scheduler.d/tick-guard.sh 0
 engine/mac-autopilot/scheduler.d/tick-steps.sh 0
 engine/mac-autopilot/scheduler.d/units.sh 1
 engine/mac-autopilot/scheduler.d/unit-transition-log.sh 0
@@ -70,3 +79,4 @@ engine/mac-autopilot/scheduler.d/usage-sessions.sh 0
 engine/mac-autopilot/scheduler.d/worker-command.sh 6
 engine/mac-autopilot/scheduler.d/worker-outcomes.sh 0
 engine/mac-autopilot/scheduler.d/worker-scope.sh 0
+engine/mac-autopilot/scheduler.d/merge-lane-external.sh 0

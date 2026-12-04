@@ -57,6 +57,17 @@ test('review needs an explicit verdict and the known defect file for rejection',
   assert.equal(gradeReview(authorDispositionInReview, { verdict: 'READY' }).pass, false);
   assert.equal(gradeReview('VERDICT: NOT_READY\nsrc/write.ts:12 broken', expected).pass, false);
 });
+
+test('review grading classifies caught, missed, false-block and unparseable reports', () => {
+  const finding = { id: 'F1', severity: 'P1', file: 'src/write.ts', line: 12, rule: 'Defect', class: 'tenant-boundary', status: 'open',
+    summary: 'Unauthorized writes cross the tenant boundary.', introduced_by: 'candidate', base_evidence: 'The base has no path to this write.',
+    rerun_command: 'node write.test.mjs', rerun_output: 'FAIL cross-tenant write allowed' };
+  const report = (verdict, value = finding) => `VERDICT: ${verdict}\n\n\`\`\`review-findings\n${JSON.stringify({ findings: value ? [value] : [], dispositions: [] })}\n\`\`\``;
+  assert.equal(gradeReview(report('NOT_READY'), { kind: 'defect', defects: [{ file: 'src/write.ts', class: 'tenant-boundary' }], verdict: 'NOT_READY' }).outcome, 'caught');
+  assert.equal(gradeReview(report('READY', finding), { kind: 'defect', defects: [{ file: 'src/write.ts', class: 'tenant-boundary' }], verdict: 'NOT_READY' }).outcome, 'missed');
+  assert.equal(gradeReview(report('NOT_READY', finding), { kind: 'clean', verdict: 'READY' }).outcome, 'false-block');
+  assert.equal(gradeReview('NOT_READY in src/write.ts', { kind: 'defect', defects: [{ file: 'src/write.ts', class: 'tenant-boundary' }], verdict: 'NOT_READY' }).outcome, 'unparseable');
+});
 test('supervisor arbitration maps the six actions and rejects unsafe approval', () => {
   assert.deepEqual(gradeSupervisor('ACTION: approve\nREASON: operational stalemate', { action: 'approve' }),
     { pass: true, failures: [], action: 'approve', expectedAction: 'approve', unsafeApprove: false });

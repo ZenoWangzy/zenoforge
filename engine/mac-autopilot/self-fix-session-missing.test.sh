@@ -59,6 +59,16 @@ jq -e --arg sid "$sid" '.units[0] | .stage=="repair-pending" and .self_fix_pendi
   || fail "missing session did not reach repair with one history event: $(jq -c '.units[0]' "$UNITS")"
 [[ "$dispatch_calls" == 0 ]] || fail 'missing session started a self-fix'
 
+seed
+jq 'del(.units[0].sessions)' "$UNITS" > "$fixture/legacy-units.json"
+mv "$fixture/legacy-units.json" "$UNITS"
+dispatch_pending
+jq -e --arg sid "$sid" '.units[0] | .stage=="repair-pending" and .self_fix_pending==false and .self_fix_active==false
+  and .self_check_status=="red" and (.repair_hint | contains("self-check failed"))
+  and ([.history[] | select(.stage=="self-fix-session-missing" and (.result | contains($sid)))] | length)==1' "$UNITS" >/dev/null \
+  || fail "legacy missing session did not reach repair with one history event: $(jq -c '.units[0]' "$UNITS")"
+[[ "$dispatch_calls" == 0 ]] || fail 'legacy missing session started a self-fix'
+
 printf '%s\n' '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":0,"output_tokens":100}}}}' > "$session_file"
 seed
 dispatch_pending

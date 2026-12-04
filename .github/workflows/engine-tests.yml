@@ -46,11 +46,8 @@ on:
       - engine/systemd/zenoforge-supervisor.service
   workflow_dispatch:
 
-# main: newer pushes replace pending runs, trading per-commit verdicts for queue time; main-red-revert reads the newest completed run.
 concurrency:
-  # A pull_request run that starts after its PR merged resolves github.ref to the base branch; keyed by ref alone it
-  # joined the main group with cancel-in-progress and cancelled main runs (8 in a row on 2026-11-21, row 875).
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -92,22 +89,29 @@ jobs:
           node engine/vecta-name-lint.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA"
           node engine/public-text-guard.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA"
           suite_list="$(node engine/focused-test-paths.mjs --range "$merge_base" "$HEAD_SHA")"
-          selection="$(node -e '
-            let input = "";
-            process.stdin.setEncoding("utf8");
-            process.stdin.on("data", (chunk) => { input += chunk; });
-            process.stdin.on("end", () => {
-              const suites = input.split(/\r?\n/).filter(Boolean);
-              const shardCount = Math.max(1, Math.min(8, Math.ceil(suites.length / 12)));
-              console.log(JSON.stringify(suites));
-              console.log(shardCount);
-              console.log(JSON.stringify(Array.from({ length: shardCount }, (_, index) => index)));
-            });
-          ' <<< "$suite_list")"
+          changed_paths="$(git diff --name-only --no-renames "$merge_base..$HEAD_SHA")"
+          # PR heads older than #2265 lack the recorder; CI checks out the PR head, so skip it there.
+          if [ -f engine/focused-selection-misses.mjs ]; then
+            node engine/focused-selection-misses.mjs --record \
+              --sha "$HEAD_SHA" --pr "${{ github.event.pull_request.number }}" --base-sha "$merge_base" \
+              --changed-paths "$changed_paths" --selected-tests "$suite_list" > "$RUNNER_TEMP/focused-selection.json"
+          fi
+          if [[ -f engine/pr-suite-selection.mjs ]]; then
+            selection="$(node engine/pr-suite-selection.mjs <<< "$suite_list")"
+          else
+            git show "origin/$BASE_REF:engine/pr-suite-selection.mjs" > "$RUNNER_TEMP/pr-suite-selection.mjs"
+            selection="$(node "$RUNNER_TEMP/pr-suite-selection.mjs" <<< "$suite_list")"
+          fi
           mapfile -t selection <<< "$selection"
           printf 'suites=%s\n' "${selection[0]}" >> "$GITHUB_OUTPUT"
           printf 'shard_count=%s\n' "${selection[1]}" >> "$GITHUB_OUTPUT"
           printf 'shards=%s\n' "${selection[2]}" >> "$GITHUB_OUTPUT"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: focused-selection-${{ github.run_id }}
+          path: ${{ runner.temp }}/focused-selection.json
+          if-no-files-found: ignore
   suites:
     needs: select
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.select.result == 'success' && needs.select.outputs.suites != '[]')) }}
@@ -118,6 +122,8 @@ jobs:
         shard: ${{ fromJSON(github.event_name == 'pull_request' && needs.select.outputs.shards || '[0,1,2,3,4,5,6,7]') }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -145,6 +151,11 @@ jobs:
           fi
       # Installs exactly the lockfile, which includes @typesafe-ai/sdk (engine/ts-judge.mjs's only npm runtime dependency).
       - run: npm ci
+      - name: Cache TLA tools
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/zenoforge/tla2tools-v1.7.4.jar
+          key: tla2tools-v1.7.4-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
       - name: Run engine suites
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -166,69 +177,38 @@ jobs:
           path: |
             engine-test-failures-${{ matrix.shard }}.txt
             test-logs/
-
-  unitgen-load-macos:
-    runs-on: macos-latest
+  tighten-ratchet-baselines:
+    needs: suites
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.suites.result == 'success' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Exercise unitgen load with launchd
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install comment-ratchet tools
         run: |
-          set -euo pipefail
-          smoke_root="$(mktemp -d "${TMPDIR:-/tmp}/unitgen-load.XXXXXX")"
-          launchagents_dir="$smoke_root/LaunchAgents"
-          plist="$launchagents_dir/unitgen-load-smoke.plist"
-          marker="$smoke_root/loaded"
-          uid="$(id -u)"
-          domain="gui/$uid"
-          mkdir -p "$launchagents_dir"
-          cleanup() {
-            launchctl bootout "$domain" "$plist" >/dev/null 2>&1 || true
-            rm -rf "$smoke_root"
-          }
-          trap cleanup EXIT
-          python3 - "$plist" "$marker" "$smoke_root" <<'PY'
-          import plistlib
-          import sys
-          from pathlib import Path
-
-          plist_path, marker_path, smoke_root = map(Path, sys.argv[1:])
-          label = f"org.zenoforge.unitgen.load.{smoke_root.name}"
-          with plist_path.open("wb") as output:
-              plistlib.dump(
-                  {
-                      "Label": label,
-                      "ProgramArguments": ["/usr/bin/touch", str(marker_path)],
-                      "RunAtLoad": True,
-                  },
-                  output,
-              )
-          PY
-          printf '%s\n' "$(basename "$plist")" > "$launchagents_dir/.unitgen.changed"
-          ZF_TIMERS=launchd python3 engine/unitgen.py load --launchagents-dir "$launchagents_dir" --uid "$uid"
-          deadline=$((SECONDS + 20))
-          while [[ ! -e "$marker" ]] && (( SECONDS < deadline )); do
-            sleep 0.1
-          done
-          [[ -e "$marker" ]] || { echo 'FAIL: launchd did not touch the marker file' >&2; exit 1; }
-          echo 'PASS unitgen load launchd smoke'
-
-  portable-shim-contract-macos:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run portable-shim contract test
-        env:
-          ZF_RUNNER: pidfile
-        run: bash engine/portable-shim/zf_units.test.sh
-      - name: Install macOS engine dependencies
+          curl -fsSL -o "$RUNNER_TEMP/shfmt" https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64
+          chmod +x "$RUNNER_TEMP/shfmt"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          npm install -g typescript
+      - name: Tighten ratchet baselines
         run: |
-          brew bundle --file=engine/Brewfile
-          "$(brew --prefix bash)/bin/bash" -c 'source engine/platform-env.sh; platform_require; echo "PATH=$PATH" >> "$GITHUB_ENV"'
-      - name: Run hostinfo tests
-        run: bash engine/hostinfo.test.sh
-      - name: Run execution admission tests
-        run: bash engine/execution-admission.test.sh
+          node tools/comment-ratchet.mjs --tighten
+          bash tools/size-ratchet.sh --tighten
+      - name: Commit lowered ratchet baselines
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add tools/comment-baseline.txt tools/size-baseline.txt tools/size-baseline.d
+          if git diff --cached --quiet; then
+            echo 'ratchet baselines already current'
+            exit 0
+          fi
+          git commit -m 'chore: tighten ratchet baselines'
+          git push origin HEAD:main

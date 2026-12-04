@@ -3,5 +3,5 @@
   "engine/mac-autopilot/dashboard_budget.py": ["engine/mac-autopilot/dashboard-views.test.sh"],
   "engine/mac-autopilot/dashboard_views.py": ["engine/mac-autopilot/dashboard-views.test.sh"],
   "engine/mac-autopilot/loop.sh": ["engine/mac-autopilot/dashboard-views.test.sh"],
-  "engine/mac-autopilot/scheduler.d/locks-views.sh": ["engine/mac-autopilot/dashboard-views.test.sh"]
+  "engine/mac-autopilot/scheduler.d/locks-views.sh": ["engine/mac-autopilot/dashboard-views.test.sh", "engine/mac-autopilot/scheduler.d/locks-views-isolation.test.sh"]
 }

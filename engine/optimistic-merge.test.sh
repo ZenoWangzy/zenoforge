@@ -114,6 +114,7 @@ case "${1:-} ${2:-}" in
 esac
 if [ "${1:-}" = api ]; then
   case "$api_path" in
+    repos/*/pulls/*/files?*) printf '[]\n' ;;
     repos/*/actions/workflows/ci.yml/runs?*) cat "$state/completed-runs.json" ;;
     repos/*/actions/runs/*/jobs*) printf '{"total_count":1,"jobs":[{"name":"Postsubmit validate","conclusion":"failure"}]}\n' ;;
     repos/*/commits?sha=main*) printf '[{"sha":"%s"}]\n' "${FAKE_MAIN_HEAD:?}" ;;

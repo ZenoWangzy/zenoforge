@@ -13,9 +13,13 @@ import {
   formatLintRefusal,
   lessonLints,
   lessonLintRegistry,
+  runLessonLintLifecycle,
+  reLandCheckFailure,
+  reLandPullRequest,
   runLessonLints,
   utcStampLint,
   utcStampFailures,
+  validateLessonLintRegistry,
 } from './lesson-lints.mjs';
 
 function lintRepoFixture({ headFiles = {}, rankingRows = [], touchRanking = false } = {}) {
@@ -73,6 +77,8 @@ function lintRepoFixture({ headFiles = {}, rankingRows = [], touchRanking = fals
   return { repo, base, head: 'HEAD', cleanup: () => rmSync(repo, { recursive: true, force: true }) };
 }
 
+const runnerOwnedConfig = 'install -d -o "$runner_user" -g "$runner_user" -m 0700 "$runner_home/.config"';
+
 const lessonLintFixtures = [
   {
     classTag: 'state-single-writer',
@@ -90,7 +96,7 @@ const lessonLintFixtures = [
   {
     classTag: 'ci-runner-label-pool',
     sources: {
-      'scripts/ops/provision-cihost-ci-runner.sh': 'runner_labels="cihost-ci,cihost-ci-testcontainers,cihost-ci-light,vecta-suites"\ninstall -d -o "$runner_user" -g "$runner_user" -m 0700 "$runner_home/.config"\n',
+      'scripts/ops/provision-cihost-ci-runner.sh': ['runner_labels="${1:?}"', runnerOwnedConfig, ''].join('\n'),
     },
   },
   {
@@ -262,6 +268,310 @@ test('each registered lesson lint refuses a bad fixture and passes a good fixtur
   }
 });
 
+test('V915 accepts a target-configured runner pool and rejects a missing pool source or unsafe config ownership', () => {
+  const lint = lessonLints.find(({ lesson }) => lesson === 'V915');
+  const script = 'scripts/ops/provision-cihost-ci-runner.sh';
+  const customPool = [
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n');
+  const assertRefused = (source) => assert.match(
+    runLintClassFixture(lint, { [script]: source }),
+    /verdict=fail\b/,
+  );
+
+  assert.equal(lint.mode, 'enforce');
+  assert.match(runLintClassFixture(lint, { [script]: customPool }), /verdict=pass\b/);
+  assertRefused(runnerOwnedConfig);
+  assert.match(runLintClassFixture(lint, {
+    [script]: [
+      "cat <<'TEXT'",
+      'provisioning notes',
+      'TEXT',
+      'runner_labels="${CI_RUNNER_LABELS:?}"',
+      runnerOwnedConfig,
+    ].join('\n'),
+  }), /verdict=pass\b/);
+  assertRefused([
+    "cat <<'TEXT'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'TEXT',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'cat <<FIRST <<SECOND',
+    'provisioning notes',
+    'FIRST',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'SECOND',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'cat <<123',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    '123',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "cat <<'END!'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'END!',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "printf '%s\\n' 'runner_labels=\"${CI_RUNNER_LABELS:?}\"'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "printf '%s\\n' 'install -d -o \"$runner_user\" -g \"$runner_user\" -m 0700 \"$runner_home/.config\"'",
+  ].join('\n'));
+  assertRefused(['runner_labels="fixture-ci,fixture-containers"', runnerOwnedConfig].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "declare runner_labels='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels+='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels=('fixture-ci,fixture-containers')",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "printf -v runner_labels '%s' 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -r runner_labels <<< 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -r 'runner_labels' <<< 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "IFS= read -r runner_labels <<< 'fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -N 10 runner_labels <<< 'fixture-ci'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "read -p 'Runner labels: ' runner_labels <<< 'fixture-ci'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'CI_RUNNER_LABELS="fixture-ci,fixture-containers"',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    ":; CI_RUNNER_LABELS='fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "if true; then CI_RUNNER_LABELS='fixture-ci,fixture-containers'; fi",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "set_pool() { CI_RUNNER_LABELS='fixture-ci,fixture-containers'; }",
+    'set_pool',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "case \"$target\" in ci) CI_RUNNER_LABELS='fixture-ci,fixture-containers';; esac",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "for CI_RUNNER_LABELS in 'fixture-ci,fixture-containers'; do :; done",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "CI_RUNNER_LABELS[0]='fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    "runner_labels[0]='fixture-ci,fixture-containers'",
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'configure() {',
+    '  local CI_RUNNER_LABELS="fixture-ci,fixture-containers"',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '}',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "declare CI_RUNNER_LABELS='fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "printf -v CI_RUNNER_LABELS '%s' 'fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "read -r CI_RUNNER_LABELS <<< 'fixture-ci,fixture-containers'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'install -d -o root -g "$runner_user" -m 0700 "$runner_home/.config"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'mkdir -p "$runner_home/.config"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+    'chown root "$runner_home/.config"',
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+    'chown root "$runner_home"/.config',
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'config_path="$runner_home/.config"',
+    'chown root "$config_path"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'home="$runner_home"',
+    'config="$home/.config"',
+    'chown root "$config"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if false; then',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if [ 1 -eq 0 ]; then',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if [ 1 -ne 1 ]; then',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'if [ 1 -lt 0 ]; then',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'unused() { runner_labels="${CI_RUNNER_LABELS:?}"; }',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    ':; unused() {',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '}',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    '(',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    ')',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'pool_check=$(',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    ')',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'pool_fd=<( ',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    ')',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    '{',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '} | cat',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    '{',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    '} &',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'shopt -u lastpipe',
+    ': |',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'while false; do',
+    '  runner_labels="${CI_RUNNER_LABELS:?}"',
+    'done',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    ':; if false; then',
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'fi',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    'case "$target" in',
+    '  ci)',
+    '    runner_labels="${CI_RUNNER_LABELS:?}"',
+    '    ;;',
+    'esac',
+    runnerOwnedConfig,
+  ].join('\n'));
+  assertRefused([
+    "printf '<<END'",
+    'runner_labels="${CI_RUNNER_LABELS:?}"',
+    'install -d -o root -g "$runner_user" -m 0700 "$runner_home/.config"',
+    'END',
+    runnerOwnedConfig,
+  ].join('\n'));
+});
+
 test('a Z stamp formatted in local time fails; a line with date -u, TZ=UTC0 or no Z passes', () => {
   const sources = {
     'engine/a.sh': [
@@ -314,6 +624,102 @@ test('every registered lesson lint names its alternative and documentation when 
       && line.includes('alternative=')
       && line.includes('documented_in=engine/lesson-lints.mjs')));
   } finally {
+    fixture.cleanup();
+  }
+});
+
+test('a re-land without a changed registered test is refused with the revert and replay command', () => {
+  const revertCommit = 'cb972d164ecee04ea5cbe940ec937857c25eb232';
+  const head = 'a'.repeat(40);
+  const pullRequest = { title: 'Reapply credentials policy', body: 'Reapplies #2056 after the revert.' };
+  const detected = reLandPullRequest(pullRequest);
+  assert.deepEqual(detected.sourcePrs, [2056]);
+  const failure = reLandCheckFailure({
+    ...pullRequest,
+    paths: ['engine/config.mjs'],
+    head,
+    revertCommit,
+    escapeTestRegistered: false,
+  });
+  assert.match(failure, new RegExp(revertCommit));
+  assert.match(failure, /escape-test/);
+  assert.match(failure, /mypc-exec <worktree> -- bash tools\/measure-revert-catchability\.sh/);
+});
+
+test('a re-land passes only when its changed registered escape test is reported caught', () => {
+  const escapeTest = 'engine/credentials-model-policy.test.mjs';
+  const replayResult = {
+    status: 0,
+    stdout: 'caught\n',
+    stderr: `tests went red: ${escapeTest} rc=1\n`,
+  };
+  assert.equal(reLandCheckFailure({
+    title: 'Reapply credentials policy',
+    body: `Reapplies #2056 after the revert.\nescape-test: ${escapeTest}\n`,
+    paths: [escapeTest],
+    head: 'b'.repeat(40),
+    revertCommit: 'cb972d164ecee04ea5cbe940ec937857c25eb232',
+    escapeTestRegistered: true,
+    replayResult,
+  }), null);
+  assert.match(reLandCheckFailure({
+    title: 'Reapply credentials policy',
+    body: `Reapplies #2056 after the revert.\nescape-test: ${escapeTest}\n`,
+    paths: ['engine/config.mjs'],
+    head: 'b'.repeat(40),
+    revertCommit: 'cb972d164ecee04ea5cbe940ec937857c25eb232',
+    escapeTestRegistered: true,
+    replayResult,
+  }), /escape test was not changed/);
+  assert.match(reLandCheckFailure({
+    title: 'Reapply credentials policy',
+    body: `Reapplies #2056 after the revert.\nescape-test: ${escapeTest}\n`,
+    paths: [escapeTest],
+    head: 'b'.repeat(40),
+    revertCommit: 'cb972d164ecee04ea5cbe940ec937857c25eb232',
+    escapeTestRegistered: true,
+    replayResult: { status: 0, stdout: 'not caught\n', stderr: '' },
+  }), /replay=not caught/);
+});
+
+test('ordinary PRs are outside the re-land check', () => {
+  assert.equal(reLandPullRequest({ title: 'Fix credentials policy', body: 'Refs #2056' }).candidate, false);
+  assert.equal(reLandPullRequest({
+    title: 'Fix credentials policy',
+    body: 'The #2056 revert had retired a test.\n',
+  }).candidate, false);
+  const reapply = reLandPullRequest({
+    title: 'Reapply credentials policy',
+    body: 'Refs #2048\nThe #2056 revert had retired the regression.\n',
+  });
+  assert.equal(reapply.candidate, true);
+  assert.deepEqual(reapply.sourcePrs, [2056]);
+  const reverted = reLandPullRequest({
+    title: 'Fix credentials policy',
+    body: 'The original PR #2056 was reverted.\n',
+  });
+  assert.equal(reverted.candidate, true);
+  assert.deepEqual(reverted.sourcePrs, [2056]);
+  assert.equal(reLandPullRequest({
+    title: 'Require replay proof for restored changes',
+    body: 'The lint covers re-landed changes.\nHistorical replay outcomes: #1708, #1646, #2090.\n',
+  }).candidate, false);
+});
+
+test('unavailable pull-request metadata defers instead of refusing the PR', () => {
+  const fixture = lintRepoFixture();
+  const fakeBin = path.join(fixture.repo, 'bin');
+  mkdirSync(fakeBin);
+  writeFileSync(path.join(fakeBin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const originalPath = process.env.PATH;
+  const lines = [];
+  process.env.PATH = `${fakeBin}:${originalPath}`;
+  try {
+    assert.equal(runLessonLints({ ...fixture, pr: '303', log: (line) => lines.push(line) }), 75);
+    assert.ok(lines.some((line) => line.includes('incident_class=relanded-change-has-catching-test verdict=defer')));
+    assert.ok(lines.every((line) => !line.includes('incident_class=relanded-change-has-catching-test verdict=fail')));
+  } finally {
+    process.env.PATH = originalPath;
     fixture.cleanup();
   }
 });
@@ -412,4 +818,70 @@ test('the lifecycle report lists old zero-trigger lints and excludes a young lin
   } finally {
     fixture.cleanup();
   }
+});
+
+test('duplicate lifecycle identities are rejected before the lifecycle report starts', () => {
+  const registry = [
+    { lesson: 'V2197', classTag: 'duplicate-identity', mode: 'observe' },
+    { lesson: 'V2197', classTag: 'duplicate-identity', mode: 'observe' },
+  ];
+  assert.throws(
+    () => runLessonLintLifecycle({
+      repo: process.cwd(),
+      ledger: path.join(os.tmpdir(), 'lesson-lints-duplicate-identity.jsonl'),
+      registry,
+      log: () => assert.fail('duplicate registry must fail before reporting'),
+    }),
+    (error) => {
+      assert.match(error.message, /duplicate lesson-lint lifecycle identity/);
+      assert.match(error.message, /lesson=V2197 classTag=duplicate-identity/);
+      return true;
+    },
+  );
+  assert.throws(
+    () => validateLessonLintRegistry(registry),
+    /lesson=V2197 classTag=duplicate-identity/,
+  );
+});
+
+test('lint execution rejects duplicate lifecycle identities before reading the diff', () => {
+  const duplicate = { lesson: 'V2197', classTag: 'duplicate-execution', mode: 'observe' };
+  lessonLintRegistry.push(duplicate, { ...duplicate });
+  try {
+    assert.throws(
+      () => runLessonLints({ repo: process.cwd(), base: 'HEAD', log: () => {} }),
+      /lesson=V2197 classTag=duplicate-execution/,
+    );
+  } finally {
+    lessonLintRegistry.splice(-2);
+  }
+});
+
+test('distinct lesson and standalone identities each appear once in lifecycle output', () => {
+  const registry = [
+    { lesson: 'V2197', classTag: 'first-class', mode: 'observe' },
+    { lesson: 'V2197', classTag: 'second-class', mode: 'observe' },
+    { classTag: 'standalone-first', mode: 'observe' },
+    { classTag: 'standalone-second', mode: 'observe' },
+  ];
+  const now = Date.parse('2026-01-01T00:00:00.000Z');
+  const ledger = path.join(mkdtempSync(path.join(os.tmpdir(), 'lesson-lints-lifecycle-')), 'ledger.jsonl');
+  writeFileSync(ledger, `${registry.map((lint) => JSON.stringify({
+    lesson: lint.lesson,
+    classTag: lint.classTag,
+    verdict: 'pass',
+    utc_time: new Date(now).toISOString(),
+  })).join('\n')}\n`);
+  const lines = [];
+  try {
+    runLessonLintLifecycle({ repo: process.cwd(), ledger, registry, now, log: (line) => lines.push(line) });
+  } finally {
+    rmSync(path.dirname(ledger), { recursive: true, force: true });
+  }
+  assert.deepEqual(lines.filter((line) => line.startsWith('lesson-lifecycle: lesson=')).map((line) => line.split(' mode=')[0]), [
+    'lesson-lifecycle: lesson=V2197 classTag=first-class',
+    'lesson-lifecycle: lesson=V2197 classTag=second-class',
+    'lesson-lifecycle: lesson=none classTag=standalone-first',
+    'lesson-lifecycle: lesson=none classTag=standalone-second',
+  ]);
 });

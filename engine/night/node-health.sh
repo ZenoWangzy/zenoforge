@@ -9,7 +9,11 @@ fi
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$script_dir/../config.sh"
 night_config="$(zf_config_file night.json || true)"
-if [[ -z "$night_config" ]] || ! jq -e '.jobs.production_errors.enabled == true' "$night_config" >/dev/null 2>&1; then
+night_data=''
+if [[ -n "$night_config" || -f "$AGENT_HOME/night.json" ]]; then
+  night_data="$(zf_config_choices night.json "$night_config" jobs.production_errors.enabled)" || exit 1
+fi
+if [[ -z "$night_data" ]] || ! jq -e '.jobs.production_errors.enabled == true' <<<"$night_data" >/dev/null 2>&1; then
   echo 'skip: production anomaly monitor is not configured'
   exit 0
 fi

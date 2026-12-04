@@ -42,11 +42,10 @@ def append_scheduler_event(home, message):
     path = Path(runtime) / "scheduler.log"
     path.parent.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
-        os.write(fd, f"[{stamp}] {message}\n".encode())
-    finally:
-        os.close(fd)
+    with os.fdopen(os.open(f"{path}.lock", os.O_WRONLY | os.O_CREAT, 0o600), "a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a", encoding="utf-8") as log:
+            log.write(f"[{stamp}] {message}\n")
 
 
 def record_test_violation(command_name, reason):
@@ -139,7 +138,7 @@ class AttemptMetrics:
     def append(self, event, outcome, status, reason):
         try:
             row = dict(self.fields, schema_version=1, record_type="event", event_type=event,
-                       ts=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                       ts=platform_module.utc_timestamp(),
                        event_id=f"{self.attempt_id}:{event}", attempt_id=self.attempt_id,
                        outcome=outcome, status=status, reason=reason,
                        status_scope=("guard-return" if event == "execution-release" else
@@ -240,24 +239,25 @@ def memory_admission_settings(home, default_per_worker):
         supervisor = Path(os.environ.get("MAC_AUTOPILOT_SUPERVISOR_DIR", str(root / ".scratch-supervisor")))
         runtime = str(supervisor / "autopi")
     config_path = Path(runtime) / "config.json"
-    settings = {"calibrate": False,
-                "estimates_mb": {name: default_per_worker for name in MEMORY_ADMISSION_CLASSES}}
+    settings = {"calibrate": False, "estimates_mb": {name: default_per_worker for name in MEMORY_ADMISSION_CLASSES}}
     try:
-        config = json.loads(config_path.read_text())
-    except FileNotFoundError:
+        if (home / "mac-autopilot/config.template.json").exists():
+            sys.path.insert(0, str(Path(__file__).resolve().parent / "mac-autopilot"))
+            from config_paths import zf_scheduler_config
+            config = zf_scheduler_config(runtime, home, strict=True)
+        else:
+            config = json.loads(config_path.read_text())
+    except FileNotFoundError as exc:
+        if (home / "mac-autopilot/config.template.json").exists(): raise Deferred("invalid memory admission configuration") from exc
         return settings
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ImportError, subprocess.SubprocessError) as exc:
         raise Deferred("invalid memory admission configuration") from exc
     if not isinstance(config, dict):
         raise Deferred("invalid memory admission configuration")
-    engine = config.get("engine", {})
-    if engine is None:
-        engine = {}
+    engine = {} if config.get("engine") is None else config["engine"]
     if not isinstance(engine, dict):
         raise Deferred("invalid memory admission configuration")
-    memory_config = engine.get("mem_admission", {})
-    if memory_config is None:
-        memory_config = {}
+    memory_config = {} if engine.get("mem_admission") is None else engine["mem_admission"]
     if not isinstance(memory_config, dict):
         raise Deferred("invalid memory admission configuration")
     calibrate = memory_config.get("calibrate", False)
@@ -265,8 +265,7 @@ def memory_admission_settings(home, default_per_worker):
     if not isinstance(calibrate, bool) or not isinstance(estimates, dict):
         raise Deferred("invalid memory admission configuration")
     for name in MEMORY_ADMISSION_CLASSES:
-        if name not in estimates:
-            continue
+        if name not in estimates: continue
         value = estimates[name]
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise Deferred("invalid memory admission configuration")
@@ -343,20 +342,20 @@ def record_scope_memory_peak(home, worker_class, cgroup):
                 existing = sample_path.read_text().splitlines()
             except OSError:
                 existing = []
-            rows = []
+            rows = {name: [] for name in MEMORY_ADMISSION_CLASSES}
             for line in existing:
                 try:
                     row = json.loads(line)
                     value = row.get("memory_peak_mb") if isinstance(row, dict) else None
                     if (row.get("class") in MEMORY_ADMISSION_CLASSES and isinstance(value, int)
                             and not isinstance(value, bool) and value > 0):
-                        rows.append(json.dumps(row, separators=(",", ":")))
+                        rows[row["class"]].append(json.dumps(row, separators=(",", ":")))
                 except (ValueError, TypeError, AttributeError):
                     continue
-            rows.append(json.dumps({"class": worker_class, "memory_peak_mb": peak_mb},
-                                   separators=(",", ":")))
+            rows[worker_class].append(json.dumps({"class": worker_class, "memory_peak_mb": peak_mb},
+                                                 separators=(",", ":")))
             temporary = sample_path.with_suffix(f".{os.getpid()}.tmp")
-            temporary.write_text("\n".join(rows[-MEMORY_ADMISSION_SAMPLE_LIMIT:]) + "\n")
+            temporary.write_text("\n".join(line for samples in rows.values() for line in samples[-MEMORY_ADMISSION_SAMPLE_LIMIT:]) + "\n")
             temporary.chmod(0o600)
             temporary.replace(sample_path)
         return True
@@ -703,7 +702,7 @@ def admission_inner(mode, command, attempt=None, platform=None):
         if attempt:
             attempt.fields["cap"] = decision_cap
             attempt.fields["occupied"] = total
-            attempt.fields["occupancy_sampled_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            attempt.fields["occupancy_sampled_at"] = platform_module.utc_timestamp()
         if mode == "check" and total < decision_cap:
             log_admission_decision(
                 home,

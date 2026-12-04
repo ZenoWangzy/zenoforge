@@ -1,6 +1,6 @@
 ---- MODULE WaitingStates ----
 EXTENDS UnitLifecycle
-CONSTANTS Scenario, MissingSessionFixed
+CONSTANTS Scenario, MissingSessionFixed, SizeRecutAdvisorHandoff
 VARIABLES waiting, environment
 
 DispatchHeld == {
@@ -28,10 +28,12 @@ DispatchHeld == {
   , "held/claim-unit-key-unavailable"
   , "held/claim-unknown"
   , "held/dispatch-start-refused"
+  , "held/legacy-lane-migration-failed"
   , "held/footprint-room"
   , "held/footprint-snapshot-unknown"
   , "held/invalid-claim-key"
   , "held/live-worker"
+  , "held/model-policy-refused"
   , "held/open-PR-census-unknown"
   , "held/open-PR-for-issue"
   , "held/placement-refused"
@@ -53,6 +55,9 @@ DispatchHeld == {
   , "held/unit-row-missing"
   , "held/unit-row-unreadable"
   , "held/worker-command-build-failed"
+  , "held/worker-command-build-failed-ledger-write-failed"
+  , "held/worker-command-build-state-clear-failed"
+  , "held/worker-command-build-state-failed"
   , "held/worker-pidfile-create-failed"
   , "held/worker-pidfile-empty"
   , "held/worker-pidfile-unavailable"
@@ -66,7 +71,6 @@ QueueWaits == {
   , "queue/capacity"
   , "queue/clone-unavailable"
   , "queue/dep-marker"
-  , "queue/direct-main-head-unavailable"
   , "queue/dispatch-claim-not-started"
   , "queue/focus-release"
   , "queue/footprint-cap"
@@ -119,7 +123,7 @@ WaitingFields == {
   "field/footprint-wait", "field/hold-handoff-lookup", "field/hold-handoff-waiting",
   "field/merge-rebase-pending", "field/pr-open-held", "field/precheck-running", "field/priority-hold",
   "field/reviewer-family-wait", "field/self-check-deferred-125", "field/self-check-deferred-75",
-  "field/self-check-running", "field/size-recut-pending", "field/stack-pr-closed", "field/stack-pr-unreleased",
+  "field/self-check-running", "field/size-recut-needs-advisor", "field/size-recut-pending", "field/stack-pr-closed", "field/stack-pr-unreleased",
   "field/stack-pr-unknown", "field/stack-pr-unapproved", "field/supervisor-hold", "field/supervisor-no-change"
 }
 Parked == {
@@ -151,6 +155,7 @@ Parked == {
   , "parked/token-hard-park"
   , "parked/unlabeled"
   , "parked/waiting-predecessor"
+  , "parked/worker-command-build-failed"
 }
 UnconfirmedParkExits == {
   "parked/cap-recut-failed"
@@ -196,10 +201,12 @@ KnownHeld == {
   , "held/claim-unit-key-unavailable"
   , "held/claim-unknown"
   , "held/dispatch-start-refused"
+  , "held/legacy-lane-migration-failed"
   , "held/footprint-room"
   , "held/footprint-snapshot-unknown"
   , "held/invalid-claim-key"
   , "held/live-worker"
+  , "held/model-policy-refused"
   , "held/open-PR-census-unknown"
   , "held/open-PR-for-issue"
   , "held/placement-refused"
@@ -221,6 +228,9 @@ KnownHeld == {
   , "held/unit-row-missing"
   , "held/unit-row-unreadable"
   , "held/worker-command-build-failed"
+  , "held/worker-command-build-failed-ledger-write-failed"
+  , "held/worker-command-build-state-clear-failed"
+  , "held/worker-command-build-state-failed"
   , "held/worker-pidfile-create-failed"
   , "held/worker-pidfile-empty"
   , "held/worker-pidfile-unavailable"
@@ -234,7 +244,6 @@ KnownQueue == {
   , "queue/capacity"
   , "queue/clone-unavailable"
   , "queue/dep-marker"
-  , "queue/direct-main-head-unavailable"
   , "queue/dispatch-claim-not-started"
   , "queue/focus-release"
   , "queue/footprint-cap"
@@ -287,7 +296,7 @@ KnownFields == {
   "field/footprint-wait", "field/hold-handoff-lookup", "field/hold-handoff-waiting",
   "field/merge-rebase-pending", "field/pr-open-held", "field/precheck-running", "field/priority-hold",
   "field/reviewer-family-wait", "field/self-check-deferred-125", "field/self-check-deferred-75",
-  "field/self-check-running", "field/size-recut-pending", "field/stack-pr-closed", "field/stack-pr-unreleased",
+  "field/self-check-running", "field/size-recut-needs-advisor", "field/size-recut-pending", "field/stack-pr-closed", "field/stack-pr-unreleased",
   "field/stack-pr-unknown", "field/stack-pr-unapproved", "field/supervisor-hold", "field/supervisor-no-change"
 }
 KnownParks == {
@@ -319,6 +328,7 @@ KnownParks == {
   , "parked/token-hard-park"
   , "parked/unlabeled"
   , "parked/waiting-predecessor"
+  , "parked/worker-command-build-failed"
 }
 KnownUnconfirmedParkExits == {
   "parked/cap-recut-failed"
@@ -343,7 +353,7 @@ StageOf(s) ==
     [] s \in {"field/ci-checks-pending", "field/ci-slot-wait", "field/precheck-running"} -> "ready-to-merge"
     [] s = "field/awaiting-release-pending" -> "merged"
     [] s \in {"field/supervisor-hold", "field/supervisor-no-change", "field/arbiter-no-change", "field/arbiter-daily-cap", "field/arbiter-retry-after"} -> "supervisor-review"
-    [] s \in {"field/dependency-delivery", "field/size-recut-pending", "field/stack-pr-closed", "field/stack-pr-unreleased", "field/stack-pr-unknown", "field/stack-pr-unapproved"} -> "blocked-external"
+    [] s \in {"field/dependency-delivery", "field/size-recut-needs-advisor", "field/size-recut-pending", "field/stack-pr-closed", "field/stack-pr-unreleased", "field/stack-pr-unknown", "field/stack-pr-unapproved"} -> "blocked-external"
     [] OTHER -> "implement-pending"
 RowsAt(stage) == {<<u, stage>> : u \in Units}
 Retire(s, e) == e.pr = "closed" /\ ~e.blocked /\ s \notin CannotRetire /\ LegalEdge(StageOf(s), "closed")
@@ -364,10 +374,11 @@ Outcomes(s, e) ==
   ELSE IF s = "field/pr-open-held" THEN
     IF ~e.blocked /\ e.expired THEN {s, "supervisor-review"}
     ELSE IF ~e.blocked /\ e.build = "accepted" THEN {s, "wait-resolved"} ELSE {s}
-  ELSE IF s = "self-fix-record-missing" THEN {s}
-  ELSE IF s = "self-fix-pending" THEN
+  ELSE IF s = "field/size-recut-needs-advisor" THEN
+    IF SizeRecutAdvisorHandoff /\ ~e.blocked THEN {s, "closed"} ELSE {s}
+  ELSE IF s \in {"self-fix-pending", "self-fix-record-missing"} THEN
     IF e.session = "missing" /\ MissingSessionFixed /\ ~e.blocked /\ LegalEdge(StageOf(s), "repair-pending") THEN {s, "repair-pending"}
-    ELSE IF e.session = "present" /\ e.build = "accepted" /\ ~e.blocked THEN {s, "worker-started"}
+    ELSE IF s = "self-fix-pending" /\ e.session = "present" /\ e.build = "accepted" /\ ~e.blocked THEN {s, "worker-started"}
     ELSE {s}
   ELSE IF s \in DispatchHeld \cup QueueWaits THEN
     IF e.session = "present" /\ e.build = "accepted" /\ ~e.blocked THEN {s, "worker-started"} ELSE {s}
@@ -385,11 +396,12 @@ BoundedExit == waiting \notin Waiting \/ ReachWaiting({waiting}, environment, Bo
 
 KnownGap(s, e) ==
   /\ ~Retire(s, e)
-  /\ \/ s = "self-fix-record-missing"
+  /\ \/ s = "self-fix-record-missing" /\ (e.session = "present" \/ ~MissingSessionFixed \/ e.blocked)
      \/ s = "self-fix-pending" /\
           (IF e.session = "missing" THEN ~MissingSessionFixed \/ e.blocked ELSE e.blocked \/ e.build = "refused")
      \/ s \in KnownHeld \cup KnownQueue /\ (e.blocked \/ e.build = "refused" \/ e.session = "missing")
      \/ s \in KnownFields \ {"field/supervisor-hold", "field/pr-open-held", "field/arbiter-retry-after", "field/arbiter-daily-cap"} /\ (e.blocked \/ (s \in DeferredChecks /\ e.build = "refused"))
+     \/ s = "field/size-recut-needs-advisor" /\ (~SizeRecutAdvisorHandoff \/ e.blocked)
      \/ s = "field/pr-open-held" /\ (e.blocked \/ (~e.expired /\ e.build = "refused"))
      \/ s \in {"field/arbiter-retry-after", "field/arbiter-daily-cap"} /\ (e.blocked \/ ~e.expired)
      \/ s \in KnownParks \ {"parked/supervisor-park-recorded"} /\ (e.blocked \/ s \in KnownUnconfirmedParkExits)
@@ -400,6 +412,7 @@ InitialPairs ==
   CASE Scenario = "missing" -> {<<"self-fix-pending", [session |-> "missing", build |-> "refused", pr |-> "open", blocked |-> FALSE, expired |-> FALSE]>>}
     [] Scenario = "missing-record" -> {<<"self-fix-record-missing", [session |-> "missing", build |-> "refused", pr |-> "open", blocked |-> FALSE, expired |-> FALSE]>>}
     [] Scenario = "present" -> {<<"self-fix-pending", [session |-> "present", build |-> "accepted", pr |-> "open", blocked |-> FALSE, expired |-> FALSE]>>}
+    [] Scenario = "size-recut-needs-advisor" -> {<<"field/size-recut-needs-advisor", [session |-> "present", build |-> "accepted", pr |-> "none", blocked |-> FALSE, expired |-> FALSE]>>}
     [] OTHER -> Waiting \X Environments
 InitWaiting == /\ waiting \in Waiting
                /\ environment \in Environments

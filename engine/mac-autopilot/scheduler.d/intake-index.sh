@@ -1,13 +1,24 @@
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
 # Sourced next to intake.sh (scheduler.sh, and the tests that source intake.sh). Lookup tables, the handoff lookups they replace, and the queued ledger
 # writes of register_new_issues: they use its locals through dynamic scope, so the table and queue functions only run inside it.
 # Per-walk lookup tables over the units view (register_new_issues' locals, dynamic scope): the terminal check and the unit lookup
 # ran one jq over the whole ledger per row (1.9 s per row on 2026-11-08). One jq pass fills these; they reload only when the view file changes.
 # Tables are used for plain numeric issue/PR keys only; anything else, or an episode the tables cannot hold, takes the per-row jq.
 intake_index_load() {
-  local view sig rows i=0 issue bkey id stage pr ep prnum iany refd
+  local view sig rows i=0 issue bkey id stage pr ep prnum iany refd marker='' marker_tmp
+  [[ -z "${ZF_PRODUCTION_DEPLOYMENT_CACHE_DIR:-}" ]] || marker="$ZF_PRODUCTION_DEPLOYMENT_CACHE_DIR/.intake-index.$BASHPID"
+  if [[ -n "$marker" && -n "$ix_sig" && "$UNITS.view" -nt "$UNITS" && "$UNITS.view" -ef "$marker" ]]; then (( ix_ok )); return; fi
   view="$(intake_units_view)"
-  sig="$(stat -c '%i %s %y' -- "$view" 2>/dev/null)" || sig=''
-  if [[ -n "$sig" && "$sig" == "$ix_sig" ]]; then (( ix_ok )); return; fi
+  if [[ -n "$marker" && "$view" == "$UNITS.view" ]]; then
+    marker_tmp="$marker.$RANDOM"
+    if [[ "$view" -ef "$marker" ]]; then view="$marker"; sig="$marker"
+    elif ln -- "$view" "$marker_tmp" 2>/dev/null && mv -f -- "$marker_tmp" "$marker"; then view="$marker"; sig="$marker"
+    else rm -f -- "$marker_tmp"; marker=''; fi
+  else marker=''; fi
+  if [[ -z "$marker" ]]; then
+    sig="$(stat -c '%i %s %y' -- "$view" 2>/dev/null)" || sig=''
+    if [[ -n "$sig" && "$sig" == "$ix_sig" ]]; then (( ix_ok )); return; fi
+  fi
   ix_sig="$sig"; ix_ok=0; ix_issue=(); ix_branch=(); ix_pr=(); ix_id=(); ix_stage=(); ix_prn=(); ix_ep=(); ix_prnum=(); ix_iany=(); ix_ref=()
   rows="$(jqf -r '.units | if any(.[]; ((.hold_handoff_episode | strings | test("[\n\u001f]")) or (.id | strings | test("[][\\\\\"$`[:space:]\u0001-\u001f]")))) then "UNSAFE" else
       (.[] | [(if (.issue | type) == "number" then (.issue | tostring) else "-" end),
@@ -256,4 +267,18 @@ handoff_include_pr() { # fallback after a failed census: inspect only a known PR
   if jqf -e '.state == "OPEN"' <<<"$row" >/dev/null; then
     HANDOFF_PR_CENSUS="$(jqf -c --slurpfile row <(printf '%s' "$row") '. + [$row[0]]' <<<"${HANDOFF_PR_CENSUS:-[]}")"
   fi
+}
+
+intake_priority_buffer_room() {
+  local counts ENGINE_ROOT="${ENGINE_ROOT:-$(cd -- "$HERE/../.." && pwd -P)}"
+  reporter_label="$(jqf -r '.reporter_label // ""' "$(hand_priority_state_file)")" || return 1
+  [[ -n "$reporter_label" ]] || return 1
+  counts="$(jqf -L "$ENGINE_ROOT/engine" --slurpfile config "$(hand_priority_state_file)" -r "import \"intake-priority-policy\" as p; [.units[] $(intake_eligible_filter)] as \$eligible | "'
+    [([$eligible[] | select(.stage | test("-pending$")) | select(p::intake_dispatch_tier(.; $config[0]) < 3)] | length),
+       ([$eligible[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))
+         | select(((.stage | endswith("-pending")) | not) or p::intake_dispatch_tier(.; $config[0]) < 3)] | length)] | @tsv' "$UNITS")" || return 1
+  read -r priority_pending priority_upstream <<<"$counts"
+  priority_only=1
+  want=$(( MAX - priority_pending ))
+  (( want > 0 ))
 }

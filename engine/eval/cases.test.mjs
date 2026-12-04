@@ -78,3 +78,30 @@ test('paired repair case set uses frozen, hidden-check task inputs', () => {
     assert.ok(item.hidden.commands.length > 0);
   }
 });
+
+test('review corpus has defect and clean holdout pairs', () => {
+  const set = loadEvalCaseSet('review');
+  assert.ok(set);
+  assert.equal(set.stage, 'review');
+  const defects = set.cases.filter((item) => item.kind === 'defect');
+  const clean = set.cases.filter((item) => item.kind === 'clean');
+  assert.ok(defects.length >= 10);
+  assert.ok(clean.length >= 10);
+  for (const item of set.cases) {
+    assert.match(item.baseSha, /^[a-f0-9]{40}$/);
+    assert.match(item.headSha, /^[a-f0-9]{40}$/);
+    assert.ok(['train', 'holdout'].includes(item.split));
+    assert.match(item.sourceUrl, /^https:\/\/github\.com\/ZenoWangzy\/zenoforge\/(?:issues\/\d+|pull\/\d+|commit\/[a-f0-9]{40})$/);
+    assert.equal(item.expected.kind, item.kind);
+    if (item.kind === 'defect') {
+      assert.equal(item.expected.verdict, 'NOT_READY');
+      assert.ok(item.expected.defects.length > 0);
+      for (const defect of item.expected.defects) {
+        assert.ok(defect.file);
+        assert.match(defect.class, /^[a-z0-9][a-z0-9-]{0,49}$/);
+      }
+    } else assert.equal(item.expected.verdict, 'READY');
+  }
+  assert.ok(defects.some((item) => item.split === 'holdout'));
+  assert.ok(clean.some((item) => item.split === 'holdout'));
+});

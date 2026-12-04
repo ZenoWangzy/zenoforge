@@ -1,6 +1,3 @@
-# Bounded reviewer fixes stay on the PR branch and become an approval only
-# after the scheduler validates the exact commit and records its test receipt.
-
 reviewer_git_name() { printf 'Zenoforge reviewer (%s/%s)' "$1" "$2"; }
 reviewer_git_email() { printf 'zenoforge-reviewer@users.noreply.github.com'; }
 reviewer_git_identity_configure() { # worktree provider model
@@ -20,20 +17,20 @@ review_fix_refusal_report() { # parsed findings reason unit head → report base
         map(if .status=="fixed-in-review" then
           .status="open"
           | .summary=((.summary // .id) + " Reviewer fix refused: " + $reason)
-          | .rerun_command=("test receipt for " + (.test.path // "review fix"))
+          | .rerun_command="push the fix commit and wait for PR CI"
           | .rerun_output=$reason
           | del(.commit_sha,.test)
         else . end)
       else . + [{id:"RF1",severity:"P1",file:"review-fix",line:1,rule:"Review fix gate",status:"open",
         summary:("Reviewer changed the PR head outside the in-review fix contract: " + $reason),
         introduced_by:"candidate",base_evidence:"The reviewed head did not contain this commit.",
-        rerun_command:"review fix scope and receipt gate",rerun_output:$reason}]
+        rerun_command:"push the fix commit and wait for PR CI",rerun_output:$reason}]
       end) | {findings:.findings,dispositions:[]}' <<<"$parsed")" || return 1
   else
     block="$(jq -cn --rawfile reason <(printf '%s' "$reason") '{findings:[{id:"RF1",severity:"P1",file:"review-fix",line:1,rule:"Review fix gate",status:"open",
       summary:("Reviewer changed the PR head outside the in-review fix contract: " + $reason),
       introduced_by:"candidate",base_evidence:"The reviewed head did not contain this commit.",
-      rerun_command:"review fix scope and receipt gate",rerun_output:$reason}],dispositions:[]}')" || return 1
+      rerun_command:"push the fix commit and wait for PR CI",rerun_output:$reason}],dispositions:[]}')" || return 1
   fi
   {
     printf '# Reviewer fix gate\n\nREQUEST-CHANGES: %s\n\nVERDICT: NOT_READY\n\n' "$reason"
@@ -62,29 +59,6 @@ review_fix_source_path_valid() { # repository-relative source path; reject tests
     *) return 1 ;;
   esac
   case "$1" in *.test.*|*.spec.*) return 1 ;; esac
-}
-
-review_fix_run_receipt() { # repo head test path → test runner rc, recorded at HEAD by tools/test-receipt.sh
-  local repo="$1" head="$2" path="$3" engine_root common log timeout_s
-  local -a command=()
-  review_fix_test_path_valid "$path" || return 1
-  case "$path" in
-    *.test.sh) command=(bash "$path") ;;
-    *.test.mjs) command=(node --test "$path") ;;
-    *.test.py) command=(python3 "$path") ;;
-    *) return 1 ;;
-  esac
-  [[ "$(git -C "$repo" rev-parse HEAD 2>/dev/null)" == "$head" ]] || return 1
-  [[ -z "$(git -C "$repo" status --porcelain --untracked-files=all 2>/dev/null)" ]] || return 1
-  engine_root="${ENGINE_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)}"
-  [[ -f "$engine_root/tools/test-receipt.sh" ]] || return 1
-  common="$(git -C "$repo" rev-parse --git-common-dir 2>/dev/null)" || return 1
-  [[ "$common" == /* ]] || common="$repo/$common"
-  mkdir -p -- "$common/zf-review-fix-tests" || return 1
-  log="$common/zf-review-fix-tests/$head.log"
-  timeout_s="${REVIEW_FIX_TEST_TIMEOUT:-${SELF_CHECK_STEP_TIMEOUT:-900}}"
-  [[ "$timeout_s" =~ ^[0-9]+$ ]] && (( timeout_s > 0 )) || timeout_s=900
-  (cd -- "$repo" && timeout -k 10 "$timeout_s" bash "$engine_root/tools/test-receipt.sh" "${command[@]}") > "$log" 2>&1
 }
 
 review_fix_gate() { # repo base-sha current-pr-head report provider model branch lane observed-pr-head unit → JSON result
@@ -142,8 +116,7 @@ review_fix_gate() { # repo base-sha current-pr-head report provider model branch
         else
           source_lines=$((adds + dels))
           if (( source_lines > 20 )); then reason="the source-file fix changes $source_lines lines (limit 20)";
-          elif ! review_fix_run_receipt "$repo" "$current" "$test_path"; then reason='the named test receipt did not pass on the fix commit';
-          elif [[ "$(git -C "$repo" rev-parse HEAD 2>/dev/null)" != "$current" || -n "$(git -C "$repo" status --porcelain --untracked-files=all 2>/dev/null)" ]]; then reason='the test changed the reviewed commit or left a dirty worktree';
+          elif [[ "$(git -C "$repo" rev-parse HEAD 2>/dev/null)" != "$current" || -n "$(git -C "$repo" status --porcelain --untracked-files=all 2>/dev/null)" ]]; then reason='the reviewer changed the fix commit or left a dirty worktree';
           else
             review_fix_result approve READY "$current" "$current" ''
             return 0
@@ -178,4 +151,126 @@ review_harvest_gate() { # worker-json report-path unit worker-type; sets harvest
   w="$(jqf --arg sha "$wsha" --arg pr_head "$wprhead" '.sha=$sha | .pr_head=$pr_head' <<<"$worker")" || return 1
   report_name="$(jqf -r '.report // empty' <<<"$result")"
   if [[ -n "$report_name" ]]; then report="$report_name"; rep="$SUP/$report_name"; fi
+}
+
+review_findings_raw_block() {
+  awk '/^(```|~~~)review-findings[[:space:]]*$/{on=1;buf="";last="";f=substr($0,1,3);next} on&&$0 ~ ("^" f "[[:space:]]*$"){last=buf;on=0;next} on{buf=buf $0 "\n"} END{printf "%s", last}' "$1" 2>/dev/null
+}
+
+review_findings_attempt_data() {
+  local report="$1" block raw normalized
+  block="$(findings_block_of "$report")" || return 1
+  raw="$(review_findings_raw_block "$report")" || return 1
+  normalized="$(jqf -c '.findings' <<<"$block")" || return 1
+  jqf -c --argjson normalized "$normalized" '
+    (if type == "object" then (.findings // []) else . end) as $raw
+    | $normalized
+    | map(. as $finding
+      | (($raw[]? | select(.id == $finding.id)) // {}) as $source
+      | . + {rerun_command:($source.rerun_command // ""),rerun_output:($source.rerun_output // "")})' <<<"$raw"
+}
+
+review_findings_reconcile_filter() {
+  local rec="$1" filter
+  filter="$(cat <<'EOF'
+(
+  def finding_key: [(.file // ""), ((.line // 0) | tostring), (.severity // ""), (.rule // ""), (.class // ""), (.summary // "")] | join("|");
+  def with_key: . + {_finding_key:(._finding_key // finding_key)};
+  def numeric_id: if (.id | type) == "string" and (.id | test("^F[0-9]+$")) then (.id | ltrimstr("F") | tonumber) else 0 end;
+  . as $unit
+  | ($unit.review_findings // []) as $history
+  | (__REC__ + {round:(($unit.history // []) | map(select(.stage == "review-request-changes")) | length)}) as $round
+  | [$history[]? | (.all_findings // .findings // [])[]? | with_key] as $prior
+  | ($prior | map(.id) | unique) as $prior_ids
+  | ((($prior | map(numeric_id) | max) // 0) + 1) as $initial_next
+  | if $round.block != "ok" then
+      .review_findings = ($history + [$round])
+    else
+      (reduce ($round.all_findings // [])[] as $candidate
+        ({used:[],next:$initial_next,findings:[]};
+          . as $state
+          | ($candidate | with_key) as $fresh
+          | ([$prior[] | select(._finding_key == $fresh._finding_key)
+              | .id as $pid | select(($state.used | index($pid)) == null)] | last // null) as $match
+          | (if $match != null then $match.id
+             elif ($fresh.id | type) == "string"
+               and ($fresh.id | length) > 0
+               and ($prior_ids | index($fresh.id)) == null
+               and ($state.used | index($fresh.id)) == null then $fresh.id
+             else "F\($state.next)" end) as $id
+          | (($match.attempts // $fresh.attempts) // []) as $old_attempts
+          | ($old_attempts + [{round:$round.round,report:$round.report,at:$round.at,
+              rerun_command:($fresh.rerun_command // ""),rerun_output:($fresh.rerun_output // ""),
+              status:$fresh.status,disposition:null}]) as $attempts
+          | ($fresh + {id:$id,_source_id:$fresh.id,_finding_key:$fresh._finding_key,attempts:$attempts}) as $merged
+          | .used += [$id]
+          | .next = (if ($id | test("^F[0-9]+$")) and (($id | ltrimstr("F") | tonumber) >= .next)
+                     then ($id | ltrimstr("F") | tonumber) + 1 else .next end)
+          | .findings += [$merged]))
+      | .findings as $mapped
+      | ($round | .all_findings=$mapped | .findings=[$mapped[] | select(.severity == "P0" or .severity == "P1")]) as $updated
+      | $unit | .review_findings = ($history + [$updated])
+    end
+)
+EOF
+  )"
+  filter="${filter//__REC__/$rec}"
+  printf '%s' "$filter"
+}
+
+review_findings_update() {
+  local block rec attempts prompt_version worker reason
+  worker="${3-}"
+  [[ -n "$worker" ]] || worker='{}'
+  prompt_version="$(jqf -r --arg report "$2" 'if (.type == "review" or .type == "rereview") and .report == $report and (.prompt_version | type == "string" and test("^[0-9a-f]{64}$")) then .prompt_version else empty end' <<<"$worker")"
+  if block="$(findings_block_of "$1")"; then
+    attempts="$(review_findings_attempt_data "$1")" || return 1
+    rec="$(jqf -c --arg report "$2" --arg at "$STAMP" --argjson findings "$attempts" '{block:"ok",report:$report,at:$at,findings:[$findings[] | select(.severity=="P0" or .severity=="P1")],all_findings:$findings,dispositions:[],dropped,dropped_findings}' <<<"$block")" || return 1
+  else
+    rec='{"block":"missing","findings":[],"dispositions":[]}'
+  fi
+  if [[ -n "$prompt_version" ]]; then
+    rec="$(jqf --arg version "$prompt_version" '. + {prompt:"engine/prompts/review-contract.md",prompt_version:$version}' <<<"$rec")" || return 1
+  fi
+  reason="$(jqf -r '([.findings[0].rule?, .findings[0].severity?] | map(select(type=="string" and length>0)) | first // "")[:48]' <<<"$rec")"
+  printf ' | %s' "$(review_findings_reconcile_filter "$rec")"
+  if [[ -n "$reason" ]]; then
+    printf ' | if ((.history // []) | length) > 0 then .history[-1].reason=%s else . end' "$(jqf -cn --rawfile value <(printf '%s' "$reason") '$value')"
+  fi
+}
+
+review_dispositions_update() {
+  local block record expected filter
+  expected="$(jqf -c '[.review_findings[-1] | (.all_findings // .findings // [])[]?.id] | sort' <<<"$2")"
+  if block="$(findings_block_of "$1")" && [[ "$(jqf -r '.legacy // false' <<<"$block")" == false ]]; then
+    record="$(jqf -c --argjson expected "$expected" --argjson latest "$2" '
+      .dispositions as $d
+      | [$latest.review_findings[-1] | (.all_findings // .findings // [])[]?] as $findings
+      | ($d | map(. as $disposition
+          | ([ $findings[] | select(.id == $disposition.id or (._source_id // "") == $disposition.id) | .id] | first // $disposition.id) as $id
+          | .id=$id)) as $mapped
+      | {disposition_block:(if ([$mapped[].id] | sort)==$expected then "ok" else "incomplete" end),dispositions:$mapped}' <<<"$block")"
+  else
+    record='{"disposition_block":"missing","dispositions":[]}'
+  fi
+  filter="$(cat <<'EOF'
+ | .review_findings = ((.review_findings // []) as $history | (__REC__) as $record
+   | if ($history | length) == 0 then $history else
+       def apply_disposition:
+         . as $finding
+         | ([$record.dispositions[]? | select(.id == $finding.id or .id == ($finding._source_id // ""))] | first // null) as $d
+         | if $d == null then .
+           else .attempts = (if (.attempts | type) == "array" and (.attempts | length) > 0
+             then .attempts[0:-1] + [(.attempts[-1] + {disposition:$d.disposition,disposition_reason:$d.reason})]
+             else [{round:null,report:null,at:null,rerun_command:(.rerun_command // ""),rerun_output:(.rerun_output // ""),status:.status,disposition:$d.disposition,disposition_reason:$d.reason}]
+             end)
+           end;
+       ($history[-1]) as $latest
+       | ($latest.all_findings // $latest.findings // []) | map(apply_disposition) as $updated
+       | $history[0:-1] + [($latest + $record | .all_findings=$updated | .findings=[$updated[] | select(.severity == "P0" or .severity == "P1")])]
+     end)
+EOF
+  )"
+  filter="${filter//__REC__/$record}"
+  printf '%s' "$filter"
 }

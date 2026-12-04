@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   appendMetricRecord,
   appendMetricRecords,
@@ -17,6 +18,7 @@ import {
   efficiencySummary,
   ghPages,
   readMetricRows,
+  rollingBaseline,
   weeklyTimeSinks,
   weeklyDeliveryMetrics,
   runLifecycleMetricRows,
@@ -26,6 +28,7 @@ import {
 } from './efficiency-regression.mjs';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'efficiency-regression-'));
+const efficiencyScript = fileURLToPath(new URL('./efficiency-regression.mjs', import.meta.url));
 try {
   const baseMetrics = {
     calls: 20,
@@ -79,7 +82,9 @@ try {
   appendMetricRecord(storeHome, firstMetric);
   appendMetricRecord(storeHome, firstMetric);
   appendMetricRecord(storeHome, { record_type: 'event', event_type: 'stage-exited', event_id: 'exit-1', ts: '2026-11-01T00:01:00Z', issue: '1' });
-  assert.equal(readMetricRows(storeHome).length, 2, 'event IDs deduplicate across retries and files rotate monthly');
+  appendMetricRecord(storeHome, { record_type: 'event', event_type: 'ticket-created', event_id: 'old-event', ts: '2020-01-01T00:00:00Z' });
+  assert.equal(readMetricRows(storeHome).length, 3, 'event IDs deduplicate across retries and full history remains available');
+  assert.ok(readMetricRows(storeHome).some((item) => item.event_id === 'old-event'));
   assert.equal(statSync(path.join(storeHome, 'metrics')).mode & 0o777, 0o700);
   assert.equal(statSync(path.join(storeHome, 'metrics/efficiency-2026-10.jsonl')).mode & 0o777, 0o600);
   console.log('ok - append-only metric store deduplicates and rotates monthly with private modes');
@@ -97,6 +102,65 @@ try {
   assert.equal(readMetricRows(legacyHome).filter((item) => item.record_type === 'hourly').length, 1);
   assert.ok(readFileSync(path.join(legacyHome, 'state/efficiency-hourly.jsonl.migrated'), 'utf8').includes('2026-10-12T10:05:00Z'));
   console.log('ok - legacy hourly history migrates once into monthly metrics store');
+
+  const runBaseline = (home, before) => {
+    const result = spawnSync(process.execPath, [efficiencyScript, 'baseline', '--home', home, '--before', before], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const writeBaselineFixture = (home, history) => {
+    const metricsDir = path.join(home, 'metrics');
+    mkdirSync(metricsDir, { recursive: true });
+    for (let month = 0; month < 48; month += 1) {
+      const label = new Date(Date.UTC(2021, month, 1)).toISOString().slice(0, 7);
+      mkdirSync(path.join(metricsDir, `efficiency-${label}.jsonl`));
+    }
+    const shards = new Map();
+    for (const historyRow of history) {
+      const month = historyRow.sampled_at.slice(0, 7);
+      const rows = shards.get(month) || [];
+      rows.push(historyRow);
+      shards.set(month, rows);
+    }
+    for (const [month, rows] of shards) {
+      writeFileSync(path.join(metricsDir, `efficiency-${month}.jsonl`), `${rows.map((value) => JSON.stringify({ record_type: 'hourly', ...value })).join('\n')}\n`);
+    }
+  };
+  const baselineBefore = '2026-11-05T00:00:00Z';
+  const baselineBeforeMs = Date.parse(baselineBefore);
+  const baselineAfterMs = baselineBeforeMs - 7 * 24 * 60 * 60 * 1000;
+  const fullWindowRows = Array.from({ length: 168 }, (_, index) => row(
+    new Date(baselineAfterMs + index * 60 * 60 * 1000).toISOString(),
+    { calls: index + 1 },
+  ));
+  const fullHistory = [
+    row(new Date(baselineAfterMs - 1).toISOString(), { calls: 900 }),
+    ...fullWindowRows,
+    row(baselineBefore, { calls: 901 }),
+  ];
+  const rollingHome = path.join(root, 'rolling-baseline');
+  writeBaselineFixture(rollingHome, fullHistory);
+  const rollingExpected = rollingBaseline(fullHistory, baselineBefore);
+  const rollingActual = runBaseline(rollingHome, baselineBefore);
+  assert.deepEqual(rollingActual, rollingExpected);
+  assert.equal(rollingActual.history_hours, 168);
+  assert.equal(rollingActual.baseline_ready, true);
+  const shortHistory = [
+    row(new Date(baselineAfterMs - 1).toISOString()),
+    ...Array.from({ length: 23 }, (_, index) => row(
+      new Date(baselineAfterMs + index * 60 * 60 * 1000).toISOString(),
+    )),
+    row(baselineBefore),
+  ];
+  const shortBaselineHome = path.join(root, 'short-baseline');
+  writeBaselineFixture(shortBaselineHome, shortHistory);
+  const shortBaselineExpected = rollingBaseline(shortHistory, baselineBefore);
+  const shortBaselineActual = runBaseline(shortBaselineHome, baselineBefore);
+  assert.deepEqual(shortBaselineActual, shortBaselineExpected);
+  assert.equal(shortBaselineActual.history_hours, 23);
+  assert.equal(shortBaselineActual.baseline_ready, false);
+  console.log('ok - rolling baseline reads intersecting monthly shards only and preserves exact cutoff and readiness');
+
   const weekRows = (lastMetrics = {}, lastExtra = {}) => {
     const rows = [];
     const start = Date.parse('2026-10-01T00:00:00Z');
@@ -767,7 +831,7 @@ try {
           {run_id:'89',run_attempt:1,job_id:'100',head_sha:deliveryHeadSha,testcontainers_job:false,
             started_at:'2026-10-09T03:30:00Z',completed_at:'2026-10-09T04:00:00Z',runner_seconds:1800},
         ],
-        merged_pr: {number:77,merge_sha:'e'.repeat(40),merged_at:'2026-10-09T05:00:00Z'},
+        merged_pr: {number:77,repo:'fixture/example',merge_sha:'e'.repeat(40),merged_at:'2026-10-09T05:00:00Z'},
         production_build: {attempt:2,sha:deliverySha,run_id:'22',started_at:'2026-10-09T06:00:00Z',completed_at:'2026-10-09T07:00:00Z'},
         production_roll: {attempt:2,deployed_sha:deliverySha,started_at:'2026-10-09T07:00:00Z',completed_at:'2026-10-09T08:00:00Z'},
         production_evidence_at:'2026-10-09T12:00:00Z',
@@ -775,7 +839,7 @@ try {
         real_user_path:'URL: https://example.test\nVisible DOM: ready\nSame-run network: 200',
       },
     },
-  });
+  }); assert.equal(deliveryRows.find((row) => row.event_type === 'merged').repo, 'fixture/example');
   const deliveryCensus = Array.from({length:168}, (_, hour) => ({
     record_type:'event',event_type:'lifecycle-census',
     ts:new Date(deliverySince + hour * 60 * 60 * 1000).toISOString(),
@@ -1009,6 +1073,7 @@ else cat "$EFFICIENCY_LARGE_PAGE"; fi
   const ciBaselines = [
     ['small', 'pr', 10, 1],
     ['Touched packages PR gate', 'pr', 200, 10],
+    ['Pinned engine pack PR gate', 'pr', 10, 1],
     ['Unknown Alpha gate', 'pr', 10, 1],
     ['Unknown Beta gate', 'pr', 10, 1],
     ['Tiny gate', 'pr', 10, 1],
@@ -1092,6 +1157,7 @@ else cat "$EFFICIENCY_LARGE_PAGE"; fi
   });
   const ciJobs = [
     ...Array.from({ length: 5 }, () => dailyJob('Touched packages PR gate', 'pr', 1000, 10)),
+    ...Array.from({ length: 5 }, () => dailyJob('Pinned engine pack PR gate', 'pr', 1000, 10)),
     dailyJob('Touched packages PR gate', 'pr', null, 12095, 'cancelled'),
     ...Array.from({ length: 5 }, () => dailyJob('Unknown Alpha gate', 'pr', 500, 1)),
     ...Array.from({ length: 5 }, () => dailyJob('Unknown Beta gate', 'pr', 500, 1)),
@@ -1118,6 +1184,7 @@ else cat "$EFFICIENCY_LARGE_PAGE"; fi
   const sharedInbox = path.join(dailyHome, 'supervisor-inbox');
   const inboxLines = readFileSync(efficiencyInbox, 'utf8').trim().split('\n');
   assert.ok(inboxLines.some((line) => /efficiency-anomaly day=2026-10-11 status=(?:SLOW|BROKEN) type=check label=合并请求改动范围检查/.test(line)));
+  assert.ok(inboxLines.some((line) => /label=合并请求其他检查：Pinned engine pack PR gate/.test(line)), 'inbox keeps the raw name for a mail-mapped check');
   assert.ok(inboxLines.some((line) => /label=合并请求其他检查：Unknown Alpha gate/.test(line)));
   assert.ok(inboxLines.some((line) => /label=合并请求其他检查：Unknown Beta gate/.test(line)));
   assert.ok(inboxLines.some((line) => /label=合并请求其他检查：Fail gate.*fail-cancel-rate/.test(line)),
@@ -1150,7 +1217,7 @@ else cat "$EFFICIENCY_LARGE_PAGE"; fi
   assert.equal(queueOnlyCheck.run.samples, 0);
   assert.equal(queueOnlyCheck.queue.mean_seconds, 12095);
   assert.match(JSON.parse(readFileSync(path.join(dailyHome, 'night/efficiency/daily-2026-10-11.json'), 'utf8')).mail_summary,
-    /Queue-only gate（排队较久）：运行均值 暂无数据.*排队均值 3.4小时/);
+    /其他检查（新检查）（排队较久）：运行均值 暂无数据.*排队均值 3.4小时/);
   assert.ok(inboxLines.some((line) => /runner_mean_seconds=1000 .*queue_mean_seconds=2024\.166/.test(line)),
     'alert shows runner and queue means separately');
   assert.equal(existsSync(sharedInbox), false, 'daily anomalies route only to efficiency inbox');

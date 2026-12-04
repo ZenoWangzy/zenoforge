@@ -8,6 +8,7 @@ export REPO_DIR="$test_env_root/repo"
 export MAC_AUTOPILOT_RUNTIME_DIR="$test_env_root/autopi"
 eval "$(sed -n '/^maintenance_record_deferred_step() {/,/^}/p; /^maintenance_scheduler_log() {/,/^}/p; /^maintenance_clear_deferred_step() {/,/^}/p; /^maintenance_now_epoch_ms() {/,/^}/p; /^maintenance_set_optional_deadline() {/,/^}/p; /^maintenance_restore_slice_deadline() {/,/^}/p; /^maintenance_defer_optional_step() {/,/^}/p; /^maintenance_run_optional_step() {/,/^}/p; /^run_post_dispatch_maintenance() {/,/^}/p' "$SCRIPT_DIR/issue-pipeline.sh")"
 source "$SCRIPT_DIR/issue-pipeline-slices.sh"
+source "$SCRIPT_DIR/lib.d/scheduler-log.sh"
 
 # Deadline math and assertions share a clock driven by the test's SECONDS.
 MAINTENANCE_TEST_EPOCH_MS=1700000000000
@@ -90,11 +91,19 @@ sweep_blocking_issue_roots() { CALLS+=(needs-info-blocker-roots); }
 sweep_unlabeled_issues() { CALLS+=(needs-info-unlabeled); }
 reconcile_needs_info_issues() { CALLS+=(needs-info-loop); }
 sweep_closed_ready_states() { CALLS+=(closed-state-sweep); }
+roadmap_completion_sweep() { [[ "${RECORD_COMPLETION_SWEEPS:-0}" != 1 ]] || CALLS+=(roadmap-completion-sweep); }
+hold_comment_review_sweep() { [[ "${RECORD_COMPLETION_SWEEPS:-0}" != 1 ]] || CALLS+=(hold-comment-review-sweep); }
 manual_pause_is_valid() { return 1; }
 main_red_bisect_sweep() { CALLS+=(main-red-bisect); }
 sweep_batch_state() { CALLS+=(batch-state); }
 
 DRY_RUN=0
+RECORD_COMPLETION_SWEEPS=1
+maintenance_run_optional_step roadmap-completion-sweep
+maintenance_run_optional_step hold-comment-review-sweep
+check 'maintenance runs both completion checks' "${CALLS[*]}" 'roadmap-completion-sweep hold-comment-review-sweep'
+RECORD_COMPLETION_SWEEPS=0
+CALLS=()
 TICK_UNIT_TIMEOUT_SECONDS=120
 MAINTENANCE_STEP_RESERVE_SECONDS=15
 MAINTENANCE_REQUIRED_SLOT_SECONDS=55
@@ -306,6 +315,7 @@ export -f maintenance_step_mark maintenance_resume_cursor
 export -f slice_call checks_blocked_sweep hold_sweep supervisor_hold_sweep hand_completion_events_run_once
 export -f reconcile_maintainer_outcomes flush_maintainer_outcome_digest read_needs_info_email_replies
 export -f sweep_reopened_issues sweep_unlabeled_issues reconcile_needs_info_issues main_red_bisect_sweep
+export -f roadmap_completion_sweep hold_comment_review_sweep
 export -f sweep_batch_state sweep_blocking_issue_roots profile_mark manual_pause_is_valid
 slice_scheduler="$test_env_root/maintenance-slice-scheduler.sh"
 cat > "$slice_scheduler" <<'SH'

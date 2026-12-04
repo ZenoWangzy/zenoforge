@@ -1,31 +1,65 @@
-# ---------- Zenoforge engine batch lander (ruling zenoforge-batch-land-2026-11-08), hosted by the merge station ----------
-# Each merge-station pass (merge_entry) lands every ready engine PR of the Zenoforge repo through tools/merge-pr.sh: open, not a draft, MERGEABLE,
-# and a test receipt for its head that is green (tools/test-receipt.sh records one per head in the clone where the author ran the tests). The prior-art
-# section, failed checks, the size ratchet and the other landing checks stay merge-pr.sh's own: a refusal is logged with its first line and the lander
-# goes on to the next PR. No human step and no per-PR rerun. Off unless engine_batch_land.enabled is true in the config; "merge_script" (the path of
-# tools/merge-pr.sh in a Zenoforge clone; tools/ is not part of the pinned engine) must be set too.
-# One lander at a time: the pass holds an exclusive flock (.engine-batch-land.lock) and a second pass skips. A PR merged by another session meanwhile is
-# safe: merge-pr.sh's merge call fails on a merged PR and the next listing no longer shows it.
-# shortcut: receipts are searched in the sibling clones under clones_dir (one git call per clone and PR), upgrade if the clone count makes a pass slow.
-engine_batch_receipt_clone() { # head clones_dir -> the clone whose receipt for that head is non-empty and whose last run of every command is rc 0
-  local clone receipt
-  for clone in "$2"/*/; do
-    receipt="$(land_receipt_file "$clone" "$1")" || continue
-    land_receipt_green "$receipt" 2>/dev/null && { printf '%s\n' "${clone%/}"; return 0; }
-  done
-  return 1
+merge_lane_engine_pin_dry() {
+  local repo="${REPO:-${ZF_REPO:-}}"
+  if [[ -z "$repo" ]]; then
+    scheduler_lib_context || { printf 'pin dry run: cannot determine merge repository\n' >&2; return 1; }
+    repo="$SCHEDULER_LIB_REPO"
+  fi
+  [[ "${repo,,}" == zenowangzy/zenoforge ]] || return 0
+  [[ -r "$ROOT/tools/zf-pin-pr.sh" ]] || { printf 'pin dry run: merge admission tool is missing\n' >&2; return 1; }
+  (cd "$ROOT" && bash "$ROOT/tools/zf-pin-pr.sh" "$@")
 }
+
+merge_lane_refusal_summary() {
+  local text="$1" line
+  while IFS= read -r line; do
+    if [[ "$line" == *'zf-pin-dry:'*'lander refused pin file set:'* ]]; then printf '%s\n' "$line"; return; fi
+  done <<< "$text"
+  text=${text//$'\n'/ }; text=${text//$'\t'/ }
+  printf '%.300s\n' "$text"
+}
+
+merge_lane_refusal_class() {
+  local text="$1" line
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^refuse:merge-pr:([a-z][a-z0-9-]*)$ ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+      return
+    fi
+    if [[ "$line" == refuse:merge:head-moved || "$line" == refuse:merge:head-moved:* ]]; then
+      printf 'transient\n'
+      return
+    fi
+  done <<< "$text"
+  printf 'other\n'
+}
+
+merge_lane_record_refusal() {
+  local id="$1" pr="$2" text="$3" class
+  class="$(merge_lane_refusal_class "$text")"
+  say "merge skipped PR#$pr (synchronous squash merge failed: $(merge_lane_refusal_summary "$text"); class=$class)"
+  set_unit "$id" "$(hist merge-refused "class=$class")"
+}
+
+merge_lane_pin_update() {
+  [[ "$3" == 73 ]] || return 0
+  ci_update_branch "$1" "$2" || :
+}
+
 engine_batch_land() {
-  local repo clones script limit max_prs mtimeout deadline fd list n head draft mergeable try clone out rc landed=0 skipped=0
+  local repo script merge_root limit max_prs mtimeout deadline fd list n head draft mergeable try out rc refusal_class landed=0 skipped=0
   [[ "$(jqf -r '.engine_batch_land.enabled // false' <<<"$CFG")" == true ]] || return 0
   repo="$(jqf -r '.engine_batch_land.repo // "ZenoWangzy/zenoforge"' <<<"$CFG")"
-  clones="$(jqf -r '.engine_batch_land.clones_dir // empty' <<<"$CFG")"; clones="${clones:-$HOME/.zenoforge/clones}"
   script="$(jqf -r '.engine_batch_land.merge_script // empty' <<<"$CFG")"
   limit="$(jqf -r '.engine_batch_land.limit_seconds // 240' <<<"$CFG")"; [[ "$limit" =~ ^[1-9][0-9]*$ ]] || limit=240
   max_prs="$(jqf -r '.engine_batch_land.max_per_pass // 5' <<<"$CFG")"; [[ "$max_prs" =~ ^[1-9][0-9]*$ ]] || max_prs=5
   mtimeout="$(jqf -r '.engine_batch_land.merge_timeout_seconds // 560' <<<"$CFG")"; [[ "$mtimeout" =~ ^[1-9][0-9]*$ ]] || mtimeout=560
-  if [[ ! -f "$script" || ! -d "$clones" ]]; then
-    say "engine batch land: merge_script ${script:-unset} or clones_dir $clones is missing; nothing landed"
+  if [[ ! -f "$script" ]]; then
+    say "engine batch land: merge_script ${script:-unset} is missing; nothing landed"
+    return 0
+  fi
+  merge_root="$(git -C "$(dirname -- "$script")" rev-parse --show-toplevel 2>/dev/null)" || merge_root=''
+  if [[ -z "$merge_root" ]]; then
+    say "engine batch land: merge_script $script is outside a Git checkout; nothing landed"
     return 0
   fi
   exec {fd}>"$A/.engine-batch-land.lock" || return 0
@@ -46,14 +80,13 @@ engine_batch_land() {
       mergeable="$(gh pr view "$n" -R "$repo" --json mergeable -q .mergeable 2>/dev/null)" || mergeable=UNKNOWN
     done
     if [[ "$mergeable" != MERGEABLE ]]; then say "engine batch land PR#$n skipped: mergeable=${mergeable:-unknown}"; skipped=$((skipped + 1)); continue; fi
-    if ! clone="$(engine_batch_receipt_clone "$head" "$clones")"; then
-      say "engine batch land PR#$n skipped: no green test receipt for head ${head:0:12}"; skipped=$((skipped + 1)); continue
-    fi
-    rc=0; out="$(cd "$clone" && timeout -k 10 "$mtimeout" bash "$script" "$n" 2>&1)" || rc=$?
+    rc=0; out="$(cd "$merge_root" && GH_REPO="$repo" timeout -k 10 "$mtimeout" bash "$script" "$n" "$head" 2>&1)" || rc=$?
     if (( rc == 0 )); then
-      landed=$((landed + 1)); say "engine batch land PR#$n merged (head ${head:0:12}, receipt in ${clone##*/})"
+      landed=$((landed + 1)); say "engine batch land PR#$n merged (head ${head:0:12})"
     else
-      skipped=$((skipped + 1)); say "engine batch land PR#$n skipped: merge-pr rc=$rc: $(grep -m1 -E 'refusing|error|failed' <<<"$out" | cut -c1-200)"
+      refusal_class="$(merge_lane_refusal_class "$out")"
+      skipped=$((skipped + 1)); say "engine batch land PR#$n skipped: merge-pr rc=$rc: $(merge_lane_refusal_summary "$(grep -m1 -E 'refusing|error|failed' <<<"$out")") class=$refusal_class"
+      (cd "$merge_root" && GH_REPO="$repo" merge_lane_pin_update "$n" "$head" "$rc")
     fi
   done < <(jqf -r 'sort_by(.number) | .[] | [.number, .headRefOid, (.isDraft | tostring), .mergeable] | @tsv' <<<"$list")
   exec {fd}>&-

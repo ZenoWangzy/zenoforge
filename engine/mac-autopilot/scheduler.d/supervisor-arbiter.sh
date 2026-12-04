@@ -1,34 +1,6 @@
 # ---------- f12（#4369）：supervisor-review 的自动裁决 ----------
 # 普通升级按冻结记录交给配置的 arbiter profile，最多两轮；触顶后再跑一轮 CLOSE/RECUT/RULE/FOUNDER cap triage。
-supervisor_arbiter_input() { # unit-json [cap-triage] → frozen record JSON
-  local u="$1" cap_triage="${2:-false}" report_name report_body report_at truncated=false
-  report_name="$(jqf -r '.review_report // empty' <<<"$u")"
-  report_body=""
-  if [[ -n "$report_name" && -s "$SUP/$report_name" ]]; then
-    report_body="$(head -c 8000 "$SUP/$report_name")"
-    (( $(wc -c < "$SUP/$report_name") > 8000 )) && truncated=true
-  fi
-  report_at="$(jqf -r '[(.history // [])[] | select(((.stage // .event // .ev // "") | test("^review"))) | .at] | last // empty' <<<"$u")"
-  jqf -c --arg asof "$STAMP" --arg report "$report_name" --arg report_at "$report_at" --arg body "$report_body" \
-    --argjson truncated "$truncated" --argjson cap_triage "$([[ "$cap_triage" == true ]] && echo true || echo false)" '
-    {
-      asOf: $asof,
-      unitId: .id,
-      capTriage: $cap_triage,
-      unitContext: {issue: .issue, pr: .pr, title: .title, task: .task, note: .note, rulings: '"$(cto_rulings_norm)"'},
-      escalationReason: (
-        ([(.history // [])[] | select(.stage == "supervisor-escalated" or .stage == "supervisor-review")] | last) as $e
-        | {at: ($e.at // $asof), stage: ($e.stage // "supervisor-escalated"),
-           reason: ($e.result // .note // "unknown escalation reason"), isExplicitEscalation: true}
-      ),
-      unitHistory: [(.history // [])[] | {stage: (.stage // .event // .ev // ""), at, result: (.result // .note // "")}],
-      reviewFindings: (if ($body | length) > 0
-        then {available: true, reportAt: $report_at, reportFile: $report, report: $body, truncated: $truncated}
-        else {available: false, reportFile: $report, report: "", truncated: false} end),
-      ciEvidence: [(.history // [])[] | select(((.stage // .event // .ev // "") | test("^ci-")) or (.stage // .event // .ev // "") == "merge-reverted") | {stage: (.stage // .event // .ev // ""), at, result: (.result // .note // "")}],
-      handoff: {worktree: .handoff_worktree, worktreeSha: .handoff_worktree_sha, rescuedRef: .handoff_start_ref, rescuedSha: .handoff_start_sha}
-    }' <<<"$u"
-}
+source "${BASH_SOURCE%/*}/supervisor-arbiter-records.sh"
 
 # Parks that wait for "a supervisor decision" but are not arbitration-cap parks: repair-breaker (stop-loss.sh) and a stop-loss same failure with no PR.
 # The arbiter takes them with its normal verdict. The arbiter's own verdict parks (supervisor-park, main-red-guard, requeue-target-missing) are not listed: re-arbitrating them repeats that verdict.
@@ -82,7 +54,7 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
   # 终局裁决的动词契约由引擎自带文件保证（不走 sched_config_file）：目标配置可以把六动作 prompt
   # 覆盖成没有 cap-triage 段的旧版，但盖不掉这里追加的四个动词，任何 arbiter profile 都拿到同一契约。
   cap_contract_file="${ZF_ENGINE_DIR:-$ROOT/engine}/prompts/supervisor-cap-triage.md"
-  local token_context mark u id report log q pid w pid_file converted=0 cap_triaged=0 arbi_runs entries in_flight arbiter_input judge_input judge_output judge_answer judge_confidence judge_ready judge_rollout_ready event_id judge_metadata cap_triage is_swept return_stage cap_reasks cap_reask_notice
+  local token_context mark u id report log q pid w pid_file converted=0 cap_triaged=0 arbi_runs entries in_flight arbiter_input input_ref run_fields judge_input judge_output judge_answer judge_confidence judge_ready judge_rollout_ready event_id judge_metadata cap_triage is_swept return_stage cap_reasks cap_reask_notice
   local -a launcher=() worker_command=()
   local WORKER_AGENT_PROVIDER=codex
   local over_stop=false arbiter_profile="$SUPERVISOR_ARBITER_PROFILE" arbiter_effort=""
@@ -90,6 +62,7 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
   # return from this tick. Active arbitration workers keep their own result; all other capped units stop now.
   while IFS= read -r u; do
     [[ -n "$u" ]] || continue
+    id="$(jqf -r .id <<<"$u")"; supervisor_requeue_recover "$id" "$u" && continue
     IFS=$'\t' read -r id u < <(supervisor_arbiter_live_candidate "$u") || continue
     jqf -e --arg id "$id" 'any(.workers[]; .type=="supervise" and .harvested != true and .unit==$id)' "$WORKERS" >/dev/null && continue
     if (( "$(supervisor_arbiter_lifetime_runs "$u")" >= SUPERVISOR_ARBITER_UNIT_CAP )) && ! supervisor_arbiter_owner_ruling_pending "$u"; then
@@ -104,6 +77,7 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
   [[ -r "$prompt_file" ]] || return 0
   while IFS= read -r u; do
     [[ -n "$u" ]] || continue
+    id="$(jqf -r .id <<<"$u")"; supervisor_requeue_recover "$id" "$u" && continue
     IFS=$'\t' read -r id u < <(supervisor_arbiter_live_candidate "$u") || continue
     jqf -e --arg id "$id" 'any(.workers[]; .type=="supervise" and .harvested != true and .unit==$id)' "$WORKERS" >/dev/null && continue
     # The prepass applies the default; retain a hard dispatch guard if a state write failed there.
@@ -202,6 +176,11 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
     fi
     event_id="f12:$id:entry-$entries"
     arbiter_input="$(supervisor_arbiter_input "$u" "$cap_triage")"
+    input_ref="$(jqf -c '.escalationReason.inputRef' <<<"$arbiter_input")"
+    if [[ "$(jqf -r '.escalationReason.reason' <<<"$arbiter_input")" == "MISSING: escalation reason" ]]; then
+      echo "[$STAMP] supervisor-arbiter unit=$id missing escalation reason input_at=$(jqf -r '.escalationReason.inputRef.at // "missing"' <<<"$arbiter_input")" >> "$A/alerts/events.md"
+      say "supervisor arbitration unit=$id: missing escalation reason"
+    fi
     judge_input="$(jqf -c --arg event_id "$event_id" '. + {event_id:$event_id,currentDecision:null}' <<<"$arbiter_input")"
     judge_output=""
     token_context="$(token_park_context "$u")"
@@ -267,7 +246,8 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
       --argjson jev "$judge_metadata" --arg provider "$([[ "$over_stop" == true ]] && echo claude || echo codex)" \
       '{pid:$pid,unit:$unit,type:"supervise",log:$log,report:$report,started:$at,model:("profile:"+$profile),cap_triage:$cap_triage,jev:$jev,provider:$provider}')"
     jqf --argjson w "$w" '.workers += [$w]' "$WORKERS" | write_state "$WORKERS"
-    set_unit "$id" "$(hist supervisor-arbiter "dispatched to profile $arbiter_profile") | .supervise_report=$(js "$report")"
+    run_fields="$(jqf -cn --argjson input_ref "$input_ref" --arg profile "$arbiter_profile" '{input_ref:$input_ref,profile:$profile,verdict:"pending"}')"
+    set_unit "$id" "$(hist supervisor-arbiter "dispatched to profile $arbiter_profile") | .history[-1] += $run_fields | .supervise_report=$(js "$report")"
     say "supervisor arbitration dispatched pid=$pid unit=$id profile=$arbiter_profile"
     [[ "$over_stop" == true ]] || codex_credits_log arbiter "$id"
     in_flight=$((in_flight + 1))
@@ -353,10 +333,16 @@ supervisor_requeue_followup_cites_pr() { # unit-json → 0 when its open split c
 
 supervisor_requeue_retry() { arbiter_retry=true; say "supervisor arbitration unit=$1: $2; leaving the unit at supervisor-review"; return 1; }
 supervisor_requeue_park_failure() { supervisor_budget_park "$1" "$2" "$3" "supervisor requeue failed" "supervisor-requeue-failed" || { arbiter_retry=true; say "supervisor arbitration unit=$1: requeue failed ($2) and durable park failed"; return 1; }; }
+supervisor_handoff_retry() {
+  local id="$1" episode="$2" reason="$3" event
+  jqf -e --arg id "$id" --arg episode "$episode" 'any(.units[] | select(.id==$id) | (.history // [])[]?; .stage=="handoff-stale-retry" and .handoff_episode==$episode)' "$UNITS" >/dev/null 2>&1 && return 1
+  event="$(hist handoff-stale-retry "$reason")" || return 1; set_unit "$id" "$event | .history[-1].handoff_episode=$(js "$episode") | .history[-1].retry_attempt=1 | .history[-1].retry_reason=$(js "$reason") | .history[-1].retry_outcome=\"requeued\" | .handoff_stale_retry={episode:$(js "$episode"),attempt:1,reason:$(js "$reason"),outcome:\"requeued\"} | del(.hold_handoff_wait_issues,.hold_handoff_waiting)"
+}
 
 supervisor_requeue_unit() { # id action guidance decision —— requeue/reroute 落地：选一个工作环节放回去
-  local id="$1" action="$2" guidance="$3" decision="$4" u target extra="" issue issue_json issue_state issue_stage issue_reason issue_repo="${REPO:-${ZF_REPO:-}}" transition_error failure
+  local id="$1" action="$2" guidance="$3" decision="$4" u target extra="" issue issue_json issue_state issue_stage issue_reason issue_repo="${REPO:-${ZF_REPO:-}}" transition_error failure history_patch
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
+  supervisor_requeue_revalidate "$id" || { supervisor_requeue_retry "$id" "unit changed before requeue"; return $?; }
   if jqf -e 'any((.history // [])[]?; (.stage | test("^review")) or .stage == "repair-delivered" or .stage == "delivered" or .stage == "verdict-missing" or .stage == "review-findings-missing")' <<<"$u" >/dev/null \
      && { [[ "$(jqf -r '.pr // empty' <<<"$u")" =~ ^[0-9]+$ ]] \
        || { [[ "$(jqf -r '.lane // empty' <<<"$u")" == direct-main ]] && [[ -n "$(jqf -r '.branch // empty' <<<"$u")" ]]; } }; then
@@ -394,6 +380,7 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
     issue_state="$(scheduler_issue_state "$issue")" || { supervisor_requeue_retry "$id" "issue #$issue state is unreadable for requeue"; return $?; }
     issue_stage="$(jqf -r 'if type == "object" and (has("state")|not) then "untracked" elif type == "object" and (.state|type) == "string" and (.state|length) > 0 then .state else error("invalid issue state") end' <<<"$issue_state")" || { supervisor_requeue_retry "$id" "issue #$issue state is malformed for requeue"; return $?; }
+    supervisor_requeue_revalidate "$id" || { supervisor_requeue_retry "$id" "unit changed during issue-state read"; return $?; }
     if [[ "$issue_stage" == tracker ]]; then
       local pr tracker_log followup cite_status
       pr="$(jqf -r '.pr // empty' <<<"$u")"
@@ -403,6 +390,7 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
       else
         cite_status=$?
         (( cite_status != 2 )) || { supervisor_requeue_retry "$id" "could not verify continuation issue #$followup for open PR #$pr"; return $?; }
+        supervisor_requeue_revalidate "$id" || { supervisor_requeue_retry "$id" "unit changed during continuation read"; return $?; }
         if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then tracker_log="supervisor arbitration unit=$id: issue #$issue became a tracker; closed the recut unit and left open PR #$pr for head to decide"; else tracker_log="supervisor arbitration unit=$id: issue #$issue became a tracker; closed the recut unit"; fi
         supervisor_close_recut_parent "$id" "issue #$issue became a tracker" "$tracker_log" \
           || { supervisor_requeue_retry "$id" "issue #$issue is a tracker but the unit could not be closed"; return $?; }
@@ -414,13 +402,18 @@ Supervisor ruling: dependency #$dropped is resolved for this unit (dropped_deps)
       [[ -n "$issue_repo" ]] || { supervisor_requeue_retry "$id" "repository is unavailable for issue #$issue requeue"; return $?; }
       if [[ "$issue_stage" == on-hold ]]; then [[ "$(jqf -r '.hold.holder // empty' <<<"$issue_state")" == scheduler-stop-loss ]] || { supervisor_requeue_park_failure "$id" "issue #$issue has a non-stop-loss hold" "$decision"; return $?; }; issue_reason=hold-requeue; else issue_reason=supervisor-requeue; fi
       issue_json="$(issue_rest_view "$issue" "$issue_repo")" || { supervisor_requeue_retry "$id" "issue #$issue could not be refreshed for requeue"; return $?; }
+      supervisor_requeue_revalidate "$id" || { supervisor_requeue_retry "$id" "unit changed during issue read"; return $?; }
       if ! transition_error="$(scheduler_issue_transition "$issue" ready-for-agent "$issue_reason" . 0 "$issue_json" 2>&1)"; then
         transition_error="${transition_error//$'\n'/ }"; if [[ "$transition_error" == *"issue_transition: refused "* ]]; then failure="issue #$issue could not be requeued to ready-for-agent"; [[ -z "$transition_error" ]] || failure="$failure: ${transition_error:0:400}"; supervisor_requeue_park_failure "$id" "$failure" "$decision"; return $?; fi
         supervisor_requeue_retry "$id" "issue #$issue requeue transition did not complete"; return $?
       fi
     fi
   fi
-  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$(hist "supervisor-$action" "$guidance" "$decision") | .stage=\"$target\"$extra" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
+  history_patch=.; [[ "${SUPERVISOR_REQUEUE_RECORDED:-false}" == true ]] || history_patch="$(hist "supervisor-$action" "$guidance" "$decision")"
+  if [[ "$action" == requeue && "$(jqf -r '.handoff_stale_retry.outcome // empty' <<<"$u")" == requeued ]]; then
+    history_patch+=" | .history[-1].handoff_episode=$(js "$(jqf -r '.handoff_stale_retry.episode' <<<"$u")") | .history[-1].retry_attempt=1 | .history[-1].retry_reason=$(js "$(jqf -r '.handoff_stale_retry.reason' <<<"$u")") | .history[-1].retry_outcome=requeued"
+  fi
+  set_unit "$id" "${SUPERVISOR_REQUEUE_PATCH:+$SUPERVISOR_REQUEUE_PATCH | }$history_patch | .stage=\"$target\"$extra" || { supervisor_requeue_retry "$id" "unit stage update failed after the requeue verdict"; return $?; }
   say "supervisor arbitration unit=$id: $action -> $target"
 }
 supervisor_apply_action() { # id action report-path —— 六动作落地，决定/理由/证据/否掉选项写进单元
@@ -741,12 +734,12 @@ supervisor_record_jev_comparison() { # worker-json terra-action → shadow compa
   printf '%s\n' "$input" | node "${ZF_ENGINE_DIR:-$ROOT/engine}/ts-judge.mjs" record f12 >/dev/null 2>&1 || true
 }
 harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or final cap-triage report
-  local w="$1" unit pid report log action stream tk session_id cap_triage decided=false arbiter_retry=false provider
-  unit="$(jqf -r .unit <<<"$w")"; pid="$(jqf -r .pid <<<"$w")"; report="$(jqf -r .report <<<"$w")"; log="$SUP/$(jqf -r .log <<<"$w")"; provider="$(jqf -r '.provider // empty' <<<"$w")"
+  local w="$1" unit pid report log action stream tk session_id cap_triage decided=false arbiter_retry=false provider started
+  unit="$(jqf -r .unit <<<"$w")"; pid="$(jqf -r .pid <<<"$w")"; report="$(jqf -r .report <<<"$w")"; log="$SUP/$(jqf -r .log <<<"$w")"; provider="$(jqf -r '.provider // empty' <<<"$w")"; started="$(jqf -r '.started // empty' <<<"$w")"
   model_not_found_cache_observe_worker "$w" "$log" || true
   cap_triage="$(jqf -r '.cap_triage // false' <<<"$w")"
   stream="$(python3 "$USAGE_READER" "$([[ "$provider" == claude ]] && echo claude-stream || echo codex-stream)" "$log" 2>/dev/null || true)"
-  tk="$(jqf -r '.fresh // empty' <<<"$stream")"; [[ "$tk" =~ ^[0-9]+$ ]] && set_unit "$unit" ".tokens = ((.tokens // 0) + $tk)"
+  tk="$(jqf -r '.fresh // empty' <<<"$stream")"; supervisor_arbiter_account_usage "$unit" "$tk" "$report" || return 1
   session_id="$(jqf -r '.session_id // empty' <<<"$stream")"
   [[ "$provider" == claude ]] || python3 "$USAGE_READER" codex-ingest "$log" "$session_id" "$(jqf -r .started <<<"$w")" "$BUDGET_EVENTS" >/dev/null 2>&1 || true
   # The Claude run streams to the log: its final answer becomes the report when the run completed.
@@ -754,38 +747,46 @@ harvest_supervisor_arbiter() { # worker JSON: harvest regular arbitration or fin
   [[ ! -s "$SUP/$report" ]] || touch "$SUP/arbiter-last-answer"
   if [[ "$cap_triage" == true ]]; then
     if [[ ! -s "$SUP/$report" ]]; then
+      supervisor_arbiter_record_verdict "$unit" "$started" missing || return 1
       supervisor_cap_triage_failed "$unit" "final cap triage worker produced no report $report"
       say "supervisor cap triage unit=$unit: worker produced no report"
       supervisor_arbiter_no_answer "$unit" "no report $report" true
     elif action="$(supervisor_cap_verdict_of "$SUP/$report")"; then
+      supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
       say "supervisor cap triage unit=$unit verdict=$action"
       set_unit "$unit" "del(.supervisor_cap_reask, .supervisor_cap_invalid_answers)"
       if supervisor_apply_cap_verdict "$unit" "$SUP/$report" "$action"; then decided=true; fi # not applied: the next tick may ask again
     else
+      supervisor_arbiter_record_verdict "$unit" "$started" invalid || return 1
       supervisor_cap_triage_reask_or_park "$unit" "$SUP/$report"
       say "supervisor cap triage unit=$unit: report did not end in one valid verdict"
     fi
   elif [[ ! -s "$SUP/$report" ]]; then
+    supervisor_arbiter_record_verdict "$unit" "$started" missing || return 1
     set_unit "$unit" "$(hist supervisor-arbiter-no-output "$(tail -c 200 "$log" 2>/dev/null | tr '\n' ' ')")"
     say "supervisor arbitration unit=$unit: worker produced no report"
     supervisor_arbiter_no_answer "$unit" "no report $report" true
   else
     if action="$(supervisor_action_of "$SUP/$report")"; then
+      supervisor_arbiter_record_verdict "$unit" "$started" "$action" || return 1
       say "supervisor arbitration unit=$unit action=$action"
       decided=true
       supervisor_record_jev_comparison "$w" "$action"
-      supervisor_apply_action "$unit" "$action" "$SUP/$report"
+      supervisor_apply_harvest_action "$unit" "$action" "$SUP/$report"
     else
+      supervisor_arbiter_record_verdict "$unit" "$started" invalid || return 1
       set_unit "$unit" "$(hist supervisor-arbiter-invalid "$(head -c 200 "$SUP/$report" | tr '\n' ' ')")"
       say "supervisor arbitration unit=$unit: no single ACTION line in $report"
       supervisor_arbiter_no_answer "$unit" "no ACTION line in $report" false
     fi
   fi
+  [[ "$arbiter_retry" != true ]] || return 1
   # A valid answer ends a no-answer streak; a retry must not hold the next tick at the same head/state mark.
   if [[ "$decided" == true ]]; then
     set_unit "$unit" 'del(.arbiter_no_answer, .arbiter_no_answer_since, .arbiter_retry_after)'
     [[ "$arbiter_retry" == true ]] || supervisor_arbiter_record_left "$unit"
   fi
-  jqf --argjson pid "$pid" --arg finished "$STAMP" \
-    '(.workers[] |= (if .pid==$pid and .type=="supervise" and .harvested!=true then .harvested=true | .finished_at=$finished else . end))' "$WORKERS" | write_state "$WORKERS"
+  if [[ "${action:-}" == requeue && "$cap_triage" != true ]]; then
+    workers_update --argjson pid "$pid" --arg unit "$unit" --arg finished "$STAMP" '(.workers[] |= (if .pid==$pid and .unit==$unit and .type=="supervise" and .harvested!=true then .harvested=true | .finished_at=$finished else . end))'
+  else jqf --argjson pid "$pid" --arg unit "$unit" --arg finished "$STAMP" '(.workers[] |= (if .pid==$pid and .unit==$unit and .type=="supervise" and .harvested!=true then .harvested=true | .finished_at=$finished else . end))' "$WORKERS" | write_state "$WORKERS"; fi
 }

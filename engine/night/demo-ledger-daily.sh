@@ -4,14 +4,18 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$script_dir/../config.sh"
 night_config="$(zf_config_file night.json || true)"
-if [[ -z "$night_config" ]] || ! jq -e '.jobs.daily_ledger.enabled == true' "$night_config" >/dev/null 2>&1; then
+night_data=''
+if [[ -n "$night_config" || -f "$AGENT_HOME/night.json" ]]; then
+  night_data="$(zf_config_choices night.json "$night_config" jobs.daily_ledger.enabled jobs.daily_ledger.ssh_host jobs.daily_ledger.log_name)" || exit 1
+fi
+if [[ -z "$night_data" ]] || ! jq -e '.jobs.daily_ledger.enabled == true' <<<"$night_data" >/dev/null 2>&1; then
   echo 'skip: daily ledger monitor is not configured'
   exit 0
 fi
 
-ssh_host="$(jq -r '.jobs.daily_ledger.ssh_host // empty' "$night_config")"
-script_path="$(jq -r '.jobs.daily_ledger.script_path // empty' "$night_config")"
-log_name="$(jq -r '.jobs.daily_ledger.log_name // empty' "$night_config")"
+ssh_host="$(jq -r '.jobs.daily_ledger.ssh_host // empty' <<<"$night_data")"
+script_path="$(jq -r '.jobs.daily_ledger.script_path // empty' <<<"$night_data")"
+log_name="$(jq -r '.jobs.daily_ledger.log_name // empty' <<<"$night_data")"
 if [[ ! "$ssh_host" =~ ^[A-Za-z0-9_.-]+$ || ! "$script_path" =~ ^[A-Za-z0-9._/-]+$ \
   || "$script_path" == /* || "$script_path" == */ || "$script_path" == .. || "$script_path" == */.. \
   || "$script_path" == . || "$script_path" == */. || ! "$log_name" =~ ^[A-Za-z0-9_.-]+$ ]]; then

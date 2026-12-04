@@ -11,6 +11,21 @@ const REVIEW_SKIP_ESCAPE_LOOKBACK_DAYS = 30;
 const REGISTRY_PATH = '.zenoforge/state/escape-suites.json';
 const RULES_PATH = 'engine/state/rule-files.json';
 const REVIEW_VERDICT_STAGES = new Set(['review-approve', 'review-request-changes', 'review-block']);
+const BLOCKING_RISK_TIERS = new Set(['P0', 'P1']);
+const JUDGMENT_CLASS_ALIASES = new Map([
+  ['adversary', 'adversary'],
+  ['adversary-check', 'adversary'],
+  ['interrogate', 'adversary'],
+  ['prose', 'prose'],
+  ['prose-check', 'prose'],
+  ['style', 'prose'],
+  ['unslop', 'prose'],
+  ['severity', 'severity'],
+  ['severity-rule', 'severity'],
+]);
+const DEFAULT_JUDGMENT_RULE_IDS = Object.freeze({ adversary: 'interrogate', prose: 'unslop', severity: 'severity' });
+
+export const JUDGMENT_CLASSES = Object.freeze(['adversary', 'prose', 'severity']);
 const CONTROL_PATHS = [
   REGISTRY_PATH,
   '.zenoforge/state/review-skip-invalidations.json',
@@ -22,6 +37,7 @@ const CONTROL_PATHS = [
   'engine/mac-autopilot/scheduler.d/dispatch-queue.sh',
   'engine/mac-autopilot/scheduler.d/self-check.sh',
   'engine/mac-autopilot/scheduler.d/merge-lane.sh',
+  'engine/mac-autopilot/scheduler.d/merge-lane-external.sh',
   'engine/mac-autopilot/scheduler.d/pr-body.sh',
   'engine/lesson-lints.mjs',
   'lessons/recurrence-ranking.json',
@@ -31,6 +47,65 @@ function packagesForPath(file, packages) {
   return Object.keys(packages)
     .filter((packagePath) => file === packagePath || file.startsWith(packagePath + '/'))
     .sort((left, right) => right.length - left.length);
+}
+
+function textValue(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : '';
+}
+
+function normalizedToken(value) {
+  return textValue(value).toLowerCase().replace(/\s+/g, '-');
+}
+
+function judgmentClassFor(finding) {
+  const explicit = JUDGMENT_CLASS_ALIASES.get(normalizedToken(finding.judgment_class));
+  if (explicit) return explicit;
+  if (finding.style_only === true || finding.advisory === true) return 'prose';
+  const signals = [finding.kind, finding.category, finding.source, finding.rule, finding.class]
+    .map(normalizedToken)
+    .filter(Boolean);
+  if (signals.some((signal) => JUDGMENT_CLASS_ALIASES.get(signal) === 'prose'
+    || /^(?:maintainability|standards|naming|structure)$/.test(signal))) return 'prose';
+  if (finding.adversary === true || signals.some((signal) => JUDGMENT_CLASS_ALIASES.get(signal) === 'adversary')) return 'adversary';
+  return 'severity';
+}
+
+function ruleIdFor(finding, judgmentClass) {
+  const explicit = textValue(finding.rule_id);
+  if (explicit) return explicit;
+  const rule = textValue(finding.rule);
+  if (rule && !JUDGMENT_CLASS_ALIASES.has(normalizedToken(rule))) {
+    return normalizedToken(rule);
+  }
+  if (judgmentClass === 'severity') {
+    const tier = normalizedToken(finding.risk_tier ?? finding.riskTier ?? finding.tier ?? finding.severity).toUpperCase();
+    if (BLOCKING_RISK_TIERS.has(tier)) return `severity-${tier.toLowerCase()}`;
+  }
+  return DEFAULT_JUDGMENT_RULE_IDS[judgmentClass];
+}
+
+function reviewRouteFor(finding, judgmentClass, riskTier) {
+  if (judgmentClass === 'prose') return 'advisory';
+  const tier = normalizedToken(finding.risk_tier ?? finding.riskTier ?? finding.tier ?? riskTier ?? finding.severity).toUpperCase();
+  return BLOCKING_RISK_TIERS.has(tier) ? 'blocking' : 'advisory';
+}
+
+export function recordJudgmentProvenance(result, riskTier = result?.risk_tier) {
+  if (result === null || typeof result !== 'object' || Array.isArray(result)) return result;
+  if (!Array.isArray(result.findings)) return result;
+  return {
+    ...result,
+    findings: result.findings.map((finding) => {
+      if (finding === null || typeof finding !== 'object' || Array.isArray(finding)) return finding;
+      const judgmentClass = judgmentClassFor(finding);
+      return {
+        ...finding,
+        judgment_class: judgmentClass,
+        rule_id: ruleIdFor(finding, judgmentClass),
+        review_route: reviewRouteFor(finding, judgmentClass, riskTier),
+      };
+    }),
+  };
 }
 
 export function assessReviewSkip({
@@ -45,34 +120,39 @@ export function assessReviewSkip({
   headSha,
   invalidations = [],
   protectedPaths = [],
+  findings,
+  riskTier,
 }) {
+  const emit = (decision) => Array.isArray(findings)
+    ? recordJudgmentProvenance({ ...decision, findings }, riskTier)
+    : decision;
   const changed = [...new Set(paths)].sort();
   if (!changed.length || !Number.isInteger(changedLines) || changedLines < 0 || changedLines > REVIEW_SKIP_MAX_CHANGED_LINES) {
-    return { eligible: false, reason: 'diff-size' };
+    return emit({ eligible: false, reason: 'diff-size' });
   }
   if (changed.some((file) => protectedPaths.some((protectedPath) => file === protectedPath
     || (protectedPath.endsWith('/') && file.startsWith(protectedPath))))) {
-    return { eligible: false, reason: 'protected-path' };
+    return emit({ eligible: false, reason: 'protected-path' });
   }
   if (selfCheckStatus !== 'pass' || !headSha || selfCheckSha !== headSha || lessonLintRc !== 0) {
-    return { eligible: false, reason: 'checks-not-green-on-head' };
+    return emit({ eligible: false, reason: 'checks-not-green-on-head' });
   }
 
   const checks = new Map();
   for (const file of changed) {
     const lints = (lintScopes[file] ?? []).filter((lint) => lint.mode === 'enforce');
     const packagePaths = packagesForPath(file, escapePackages);
-    if (!packagePaths.length || !lints.length) return { eligible: false, reason: 'uncovered:' + file };
+    if (!packagePaths.length || !lints.length) return emit({ eligible: false, reason: 'uncovered:' + file });
     for (const packagePath of packagePaths) {
       const tests = escapePackages[packagePath] ?? [];
-      if (!tests.length) return { eligible: false, reason: 'uncovered:' + file };
+      if (!tests.length) return emit({ eligible: false, reason: 'uncovered:' + file });
       const invalidation = invalidations.find((row) => row.path === file && row.packagePath === packagePath);
       if (invalidation && !tests.some((entry) => !invalidation.tests.includes(entry.test))) {
-        return { eligible: false, reason: 'escape-test-required:' + file };
+        return emit({ eligible: false, reason: 'escape-test-required:' + file });
       }
       for (const entry of tests) {
         const result = escapeResults.find((row) => row.packagePath === packagePath && row.test === entry.test);
-        if (!result || result.rc !== 0) return { eligible: false, reason: 'escape-suite-red:' + entry.test };
+        if (!result || result.rc !== 0) return emit({ eligible: false, reason: 'escape-suite-red:' + entry.test });
         checks.set('escape-suite:' + packagePath + ':' + entry.test, {
           kind: 'escape-suite',
           name: packagePath + ':' + entry.test,
@@ -84,7 +164,7 @@ export function assessReviewSkip({
       checks.set('lesson-lint:' + lint.name, { kind: 'lesson-lint', name: lint.name, rc: 0 });
     }
   }
-  return { eligible: true, changedLines, paths: changed, checks: [...checks.values()].sort((left, right) => left.name.localeCompare(right.name)) };
+  return emit({ eligible: true, changedLines, paths: changed, checks: [...checks.values()].sort((left, right) => left.name.localeCompare(right.name)) });
 }
 
 export function escapeBrake(decision, stats) {
@@ -298,11 +378,14 @@ function writeCachedArchiveSnapshot(file, key, snapshot) {
   }
 }
 
-export function evaluateReviewSkip({ repo, base, head, checkOutput, selfCheckStatus, selfCheckSha, invalidationsFile, unitsFile, archiveFile, archiveCacheFile, now = Date.now() }) {
+export function evaluateReviewSkip({ repo, base, head, checkOutput, selfCheckStatus, selfCheckSha, invalidationsFile, unitsFile, archiveFile, archiveCacheFile, findings, riskTier, now = Date.now() }) {
+  const emit = (decision) => Array.isArray(findings)
+    ? recordJudgmentProvenance({ ...decision, findings }, riskTier)
+    : decision;
   const paths = changedPaths(repo, base, head);
   const checks = checkLog(checkOutput);
   const protectedList = protectedPaths(repo, base, head);
-  if (!protectedList) return { eligible: false, reason: 'protected-path-registry-unavailable' };
+  if (!protectedList) return emit({ eligible: false, reason: 'protected-path-registry-unavailable' });
   const lintScopes = Object.fromEntries(paths.map((file) => [file, lintScopesForPath(file)]));
   const decision = assessReviewSkip({
     paths,
@@ -317,7 +400,7 @@ export function evaluateReviewSkip({ repo, base, head, checkOutput, selfCheckSta
     invalidations: readInvalidations(invalidationsFile),
     protectedPaths: protectedList,
   });
-  if (!decision.eligible) return decision;
+  if (!decision.eligible) return emit(decision);
   const snapshotFiles = [archiveFile, unitsFile];
   let stats = null;
   if (snapshotFiles.every((file) => file && existsSync(file))) {
@@ -330,7 +413,8 @@ export function evaluateReviewSkip({ repo, base, head, checkOutput, selfCheckSta
     const liveSnapshot = JSON.parse(readFileSync(unitsFile, 'utf8'));
     stats = riskTieredReviewStats(mergeUnitSnapshots(archiveSnapshot, liveSnapshot), now, { lookbackDays: REVIEW_SKIP_ESCAPE_LOOKBACK_DAYS });
   }
-  return escapeBrake(decision, stats);
+  const finalDecision = escapeBrake(decision, stats);
+  return emit(finalDecision);
 }
 
 export function recordEscapeInvalidationsAt(repo, base, head, invalidationsFile) {

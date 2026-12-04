@@ -57,8 +57,8 @@ gh_classify "$@"
 if [[ "$gh_kind" == write ]]; then
   rm -f -- "$cache_dir"/* 2>/dev/null
 elif [[ "$gh_kind" == cache && "${ZF_GH_NO_CACHE:-}" != 1 ]]; then
-  cache_ttl="${ZF_GH_CACHE_TTL:-30}"
-  [[ "$cache_ttl" =~ ^[0-9]+$ ]] || cache_ttl=30
+  cache_ttl="${ZF_GH_CACHE_TTL:-60}"
+  [[ "$cache_ttl" =~ ^[0-9]+$ ]] || cache_ttl=60
   ((cache_ttl <= 60)) || cache_ttl=60
   cache_key="$(printf '%s\0' "${gh_repo:-$PWD}" "$@" | { sha256sum 2>/dev/null || shasum -a 256; })"
   cache_key="${cache_key%% *}"
@@ -95,6 +95,8 @@ error_class=other
 first_line="$(sed -n '1p' "$stdout_file")"
 if [[ "$include_headers" == true && "$first_line" =~ ^HTTP/[0-9.]+[[:space:]]+304([[:space:]]|$) ]]; then
   error_class=304
+elif [[ "$include_headers" == true && "$first_line" =~ ^HTTP/[0-9.]+[[:space:]]+(403|429)([[:space:]]|$) ]]; then
+  error_class=rate
 elif grep -qi 'secondary rate limit' "$stderr_file"; then
   error_class=secondary
 elif grep -Eqi 'API rate limit exceeded|primary rate limit' "$stderr_file"; then
@@ -103,6 +105,27 @@ fi
 response_bytes="$(wc -c < "$stdout_file" | tr -d '[:space:]')"
 git_subcommand="${ZF_GIT_MEASURE_SUBCOMMAND:-}"
 [[ "$git_subcommand" =~ ^[[:alnum:]_.-]+$ ]] || git_subcommand=""
+header_value() {
+  local name="${1,,}" file line value=""
+  shift
+  for file in "$@"; do
+    while IFS= read -r line; do
+      line="${line%$'\r'}"
+      case "${line,,}" in
+        "$name:"*)
+          value="${line#*:}"
+          value="${value#"${value%%[![:space:]]*}"}"
+          value="${value%"${value##*[![:space:]]}"}"
+          ;;
+      esac
+    done < "$file"
+  done
+  [[ -n "$value" ]] && printf '%s\n' "$value"
+}
+rate_resource="$(header_value x-ratelimit-resource "$stdout_file" "$stderr_file")"
+rate_remaining="$(header_value x-ratelimit-remaining "$stdout_file" "$stderr_file")"
+rate_reset="$(header_value x-ratelimit-reset "$stdout_file" "$stderr_file")"
+retry_after="$(header_value retry-after "$stdout_file" "$stderr_file")"
 
 {
   sub="${1:-}"; endpoint=""
@@ -133,7 +156,8 @@ git_subcommand="${ZF_GIT_MEASURE_SUBCOMMAND:-}"
     done
     caller="${caller##*/}"
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "${unit:-?}" "$caller" "$sub" "$endpoint" "$rc" \
-    "$(( (${EPOCHREALTIME/./} - start) / 1000 ))" "$error_class" "$cache_state" "$response_bytes" "$git_subcommand" >> "$log"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "${unit:-?}" "$caller" "$sub" "$endpoint" "$rc" \
+    "$(( (${EPOCHREALTIME/./} - start) / 1000 ))" "$error_class" "$cache_state" "$response_bytes" "$git_subcommand" \
+    "$rate_resource" "$rate_remaining" "$rate_reset" "$retry_after" >> "${ZF_GH_MEASURE_DEFER_FILE:-$log}"
 } 2>/dev/null
 exit "$rc"

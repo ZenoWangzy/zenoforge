@@ -4,28 +4,26 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$here/../config.sh"
 [[ ${HF_SKIP_ACCEPT:-} == 1 ]] && { echo 'hf-accept: skipped (HF_SKIP_ACCEPT=1; the next install runs it)'; exit 0; }
 config=$(zf_config_file hotfix.json) || config=
-# The engine's shipped default hotfix.json carries other seams' keys: without an acceptance key the legacy
-# acceptance path stays reachable. A config-root or pack file still selects the seam as before.
-if [[ -n $config && $config == "${ZF_ENGINE_DIR%/}/hotfix.json" ]]; then
-  jq -e . "$config" >/dev/null 2>&1 || { echo 'hf-accept: invalid hotfix.json' >&2; exit 1; }
-  jq -e 'type == "object" and has("acceptance")' "$config" >/dev/null 2>&1 || config=
+if [[ -z $config ]]; then
+  echo 'hf-accept: configure acceptance in hotfix.json' >&2; exit 1
 fi
-if [[ -n $config ]]; then
-  # The command is an argument vector, never evaluated as shell code.
-  if ! jq -e '.acceptance | (.command | type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\n") | not))) and (.person | type == "string" and length > 0) and (.target | type == "string" and length > 0) and ((.target_env // "") | type == "string" and (length == 0 or test("^[A-Za-z_][A-Za-z0-9_]*$"))) and ((.repo_env // "") | type == "string" and (length == 0 or test("^[A-Za-z_][A-Za-z0-9_]*$")))' "$config" >/dev/null; then
-    echo 'hf-accept: configure acceptance command, person and target in hotfix.json' >&2; exit 1
-  fi
-  mapfile -t command < <(jq -r '.acceptance.command[]' "$config")
-  person=$(jq -r '.acceptance.person' "$config")
-  target=$(jq -r '.acceptance.target' "$config")
-  target_env=$(jq -r '.acceptance.target_env // ""' "$config")
-  repo_env=$(jq -r '.acceptance.repo_env // ""' "$config")
-  repo=$ZF_REPO_DIR
-  [[ -z $repo_env ]] || repo=${!repo_env:-$repo}
-  [[ -z $target_env ]] || target=${!target_env:-$target}
-else
-  # The legacy pack uses VECTA_REPO_DIR, defaulting to the live checkout.
-  repo=${VECTA_REPO_DIR:-$AGENT_HOME/checkout}
+data=$(zf_config_choices hotfix.json "$config" acceptance.person acceptance.target acceptance.target_env) || { echo 'hf-accept: invalid hotfix.json' >&2; exit 1; }
+jq -e 'type == "object"' <<<"$data" >/dev/null 2>&1 || { echo 'hf-accept: invalid hotfix.json' >&2; exit 1; }
+if ! jq -e 'has("acceptance")' <<<"$data" >/dev/null; then
+  echo 'hf-accept: configure acceptance in hotfix.json' >&2; exit 1
+fi
+if ! jq -e '.acceptance | (.command | type == "array" and length > 0 and all(.[]; type == "string" and length > 0 and (contains("\n") | not))) and (.person | type == "string" and length > 0) and (.target | type == "string" and length > 0) and ((.target_env // "") | type == "string" and (length == 0 or test("^[A-Za-z_][A-Za-z0-9_]*$"))) and ((.repo_env // "") | type == "string" and (length == 0 or test("^[A-Za-z_][A-Za-z0-9_]*$")))' <<<"$data" >/dev/null; then
+  echo 'hf-accept: configure acceptance command, person and target in hotfix.json' >&2; exit 1
+fi
+mapfile -t command < <(jq -r '.acceptance.command[]' <<<"$data")
+person=$(jq -r '.acceptance.person' <<<"$data")
+target=$(jq -r '.acceptance.target' <<<"$data")
+target_env=$(jq -r '.acceptance.target_env // ""' <<<"$data")
+repo_env=$(jq -r '.acceptance.repo_env // ""' <<<"$data")
+repo=$ZF_REPO_DIR
+[[ -z $repo_env ]] || repo=${!repo_env:-$repo}
+if [[ -n $target_env ]] && ! jq -e '.acceptance.target? != null' "$AGENT_HOME/hotfix.json" >/dev/null 2>&1; then
+  target=${!target_env:-$target}
 fi
 log=${HF_ACCEPT_LOG:-$AGENT_HOME/logs/hf-accept-$(date -u +%Y%m%dT%H%M%SZ).log}
 resolved_repo=$repo
@@ -58,14 +56,6 @@ if [[ ${HF_ACCEPT_SET:-full} == demo && -z ${HF_HARNESS_SHA:-} ]]; then
 fi
 if [[ -n ${HF_HARNESS_SHA+x} && ( -z $harness_head || $harness_head != "$HF_HARNESS_SHA" ) ]]; then
   refuse_acceptance "refusing harness SHA mismatch at $resolved_repo (expected '$HF_HARNESS_SHA', found '${harness_head:-unavailable}')"
-fi
-if [[ -z $config ]]; then
-  if legacy=$(pack_file hotfix/hf-accept.sh); then
-    # A pinned legacy run must use the same repository whose HEAD was checked.
-    if [[ -n ${HF_HARNESS_SHA+x} ]]; then export VECTA_REPO_DIR=$repo; fi
-    exec bash "$legacy" "$@"
-  fi
-  echo 'hf-accept: configure acceptance in hotfix.json' >&2; exit 1
 fi
 (cd "$repo" && "${command[@]}" --target "$target") >> "$log" 2>&1
 rc=$?

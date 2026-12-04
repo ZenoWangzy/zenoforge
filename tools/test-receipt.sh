@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Record one test command's exit code for the current HEAD under the Git common
-# dir (zf-test-receipts/<sha>), so tools/merge-pr.sh can refuse a merge whose
-# last test run at that SHA failed. Receipts stay local to this clone.
 set -uo pipefail
 
 test_receipt_main() {
-  local repo git_dir sha rc record_text
+  local repo git_dir sha rc record_text output_file grep_rc
+  local -a pipeline_status
   if [[ $# -eq 0 ]]; then
     printf 'usage: tools/test-receipt.sh <command...>\n' >&2
     return 2
@@ -26,15 +24,28 @@ test_receipt_main() {
     printf 'test-receipt: cannot read HEAD\n' >&2
     return 2
   }
-  # 11-13 #1113: a fix sat uncommitted (amend without -a); the tests passed on the working tree, the receipt was
-  # filed under HEAD, and main got the broken line. A receipt is for HEAD only, so tracked changes refuse it.
   if ! git -C "$repo" diff --quiet HEAD -- 2>/dev/null; then
     printf 'test-receipt: refused: tracked files differ from HEAD %.12s; commit them first (git status)\n' "$sha" >&2
     return 2
   fi
-  "$@"
-  rc=$?
-  # One record per line, exactly one TAB; the backslash is escaped first so different commands never share a text (#1339).
+  output_file="$(mktemp)" || {
+    printf 'test-receipt: cannot capture command output\n' >&2
+    return 2
+  }
+  TEST_RECEIPT=1 "$@" 2>&1 | tee "$output_file"
+  pipeline_status=("${PIPESTATUS[@]}")
+  rc="${pipeline_status[0]}"
+  if [[ "${pipeline_status[1]}" != 0 ]]; then
+    rc=2
+  elif [[ "$rc" == 0 ]]; then
+    if grep -Eq '(^|[^[:alnum:]_])(SKIP|BLOCKED)([^[:alnum:]_]|$)' "$output_file"; then
+      rc=2
+    else
+      grep_rc=$?
+      [[ "$grep_rc" == 1 ]] || rc=2
+    fi
+  fi
+  rm -- "$output_file" || rc=2
   record_text="${*//\\/\\\\}"
   record_text="${record_text//$'\n'/\\n}"
   record_text="${record_text//$'\r'/\\r}"

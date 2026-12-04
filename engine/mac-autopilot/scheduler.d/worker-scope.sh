@@ -169,6 +169,9 @@ worker_scope_launch() { # pid-file workdir output-file launcher... -- command...
   shift
   worker_command=("$@")
   ((${#worker_command[@]})) || return 2
+  if [[ "$output_file" == *.worker.log ]]; then
+    printf '%s\n' "${REPO:-${ZF_REPO:-}}" > "$output_file.pipeline-repo" || printf '%s\n' 'worker repository identity could not be recorded' >&2
+  fi
   worker_scope_prepare
   WORKER_SCOPE_PID_START=
   if [[ -n "${WORKER_AGENT_PROVIDER:-}" && ( "${ZF_AGENT_TEST_MODE:-0}" != 1 || -z "${ZF_AGENT_TEST_ROOT:-}" ) ]]; then
@@ -177,7 +180,7 @@ worker_scope_launch() { # pid-file workdir output-file launcher... -- command...
 
   if [[ "$WORKER_SCOPE_MODE" == scope ]]; then
     rm -f -- "$pid_file"
-    (worker_scope_close_tick_step_lock && { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; } && cd "$workdir" && worker_scope_exec "$pid_file" "$output_file" "${launcher[@]}" -- "${worker_command[@]}") \
+    ({ ! declare -F scheduler_fork_census_detach >/dev/null || scheduler_fork_census_detach; } && worker_scope_close_tick_step_lock && { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; } && cd "$workdir" && worker_scope_exec "$pid_file" "$output_file" "${launcher[@]}" -- "${worker_command[@]}") \
       >"$output_file" 2>&1 < /dev/null &
     scope_client=$!
     WORKER_SCOPE_LAUNCHER_PID="$scope_client"
@@ -221,7 +224,7 @@ worker_scope_launch() { # pid-file workdir output-file launcher... -- command...
     fi
   fi
 
-  (worker_scope_close_tick_step_lock && { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; } && cd "$workdir" && { [[ -z "${WORKER_PIDFILE:-}" ]] || printf '%s\n' "$BASHPID" > "$WORKER_PIDFILE"; } \
+  ({ ! declare -F scheduler_fork_census_detach >/dev/null || scheduler_fork_census_detach; } && worker_scope_close_tick_step_lock && { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; } && cd "$workdir" && { [[ -z "${WORKER_PIDFILE:-}" ]] || printf '%s\n' "$BASHPID" > "$WORKER_PIDFILE"; } \
     && exec "${launcher[@]}" "${worker_command[@]}") >"$output_file" 2>&1 < /dev/null &
   WORKER_SCOPE_PID=$!
   WORKER_SCOPE_LAUNCHER_PID="$WORKER_SCOPE_PID"

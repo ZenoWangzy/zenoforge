@@ -104,6 +104,17 @@ state_file 11 ready-for-agent 2026-01-03T01:10:00Z
 for _ in 1 2; do ! intake_reopen_refused_recut 11 "$AGENT_HOME/state/11.json" || fail "second stop-loss must not reopen"; done
 [[ "$(jq -r '.stage' <<<"$(unit_json issue-11)")" == closed ]] || fail "second stop-loss reopened the unit"
 [[ "$(grep -c 'issue-11 issue=#11: stop-loss budget already refilled once' "$LOG")" == 1 ]] || fail "expected exactly one log line"
+NOW_EPOCH="$(date -u -d '2026-01-03T02:10:00Z' +%s)"
+rm -f -- "$UNITS.view"
+intake_skip_refused_recut 11 issue-11
+[[ "$(jq -r '.stage' <<<"$(unit_json issue-11)")" == supervisor-review ]] || fail "spent refusal did not enter supervisor review"
+[[ "$(jq '[.units[] | select(.id == "issue-11") | .history[] | select(.stage == "supervisor-escalated")] | length' "$UNITS")" == 1 ]] || fail "spent refusal requested more than one decision"
+intake_skip_refused_recut 11 issue-11
+rm -f -- "$UNITS.view"
+intake_skip_refused_recut 11 issue-11
+[[ "$(jq '[.units[] | select(.id == "issue-11") | .history[] | select(.stage == "supervisor-escalated")] | length' "$UNITS")" == 1 ]] || fail "spent refusal requested a decision again"
+grep -Fq 'intake skip issue #11: unit=issue-11 stays closed, recut refused and its reopen is spent; refusal_age=3600s' "$LOG" \
+  || fail "spent refusal skip did not name its age"
 # A retired closed unit sits in units-archive.json: the reopen must still find it, restore it to the hot ledger, and not
 # leave a second issue-16 row behind.
 closed_unit 16 supervisor-budget-recut 2026-01-02T00:00:00Z | jq -s '{units:.}' > "$UNITS_ARCHIVE"

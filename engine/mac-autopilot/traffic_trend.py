@@ -13,6 +13,22 @@ def _partial(coverage):
         return bool(coverage.get("gaps") or coverage.get("partial") or coverage.get("complete") is False)
     return isinstance(coverage, str) and ("gap" in coverage.lower() or "partial" in coverage.lower())
 
+def _read_day(path, day):
+    try:
+        with open(path) as stream:
+            last = [line for line in stream.read().splitlines() if line.strip()][-1]
+        daily = json.loads(last)["daily"]
+        return {
+            "day": day.isoformat(),
+            "rx_gb": daily["rx_bytes"] / 1e9,
+            "tx_gb": daily["tx_bytes"] / 1e9,
+            "category_rx_gb": {k: v / 1e9 for k, v in (daily.get("category_rx_bytes") or {}).items()},
+            "coverage": daily.get("coverage"),
+            "partial": _partial(daily.get("coverage")),
+        }
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+
 def history(agent_home):
     """Today's hourly samples, last 180 rows: [{"t", "gbh"}]."""
     rows = []
@@ -26,23 +42,12 @@ def history(agent_home):
     return rows
 
 def days(agent_home, count=14):
-    """The last `count` UTC days, oldest first. A day with no readable totals is left out."""
+    """Readable daily totals from the last count UTC days, oldest first."""
     out = []
     today = datetime.now(timezone.utc).date()
     for back in range(count - 1, -1, -1):
         day = today - timedelta(days=back)
-        try:
-            with open(_day_path(agent_home, day)) as stream:
-                last = [line for line in stream.read().splitlines() if line.strip()][-1]
-            daily = json.loads(last)["daily"]
-            out.append({
-                "day": day.isoformat(),
-                "rx_gb": daily["rx_bytes"] / 1e9,
-                "tx_gb": daily["tx_bytes"] / 1e9,
-                "category_rx_gb": {k: v / 1e9 for k, v in (daily.get("category_rx_bytes") or {}).items()},
-                "coverage": daily.get("coverage"),
-                "partial": _partial(daily.get("coverage")),
-            })
-        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-            continue
+        row = _read_day(_day_path(agent_home, day), day)
+        if row is not None:
+            out.append(row)
     return out

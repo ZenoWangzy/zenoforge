@@ -1,4 +1,5 @@
 _AGENT_LIB_DIR="${_AGENT_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}" # a module sourced without lib.sh (land snapshot) still finds the lib dir
+source "$_AGENT_LIB_DIR/lib.d/efficiency-metrics.sh"
 
 # 2026-09-15 00:14:51 PDT, zf-triage-1203.service: the two labels above
 # were added to ALL_STATE_LABELS by the advisor-leg commit, so EVERY triage
@@ -116,28 +117,6 @@ ticket_stage_is_label() {
 }
 
 
-efficiency_metrics_append_rows() {
-  local rows="${1:-}" first month file lock_fd row status=0
-  [ -n "$rows" ] || return 0
-  first="${rows%%$'\n'*}"
-  month="$(jq -r '.ts[0:7] // empty' <<< "$first" 2>/dev/null)" || return 1
-  [[ "$month" =~ ^[0-9]{4}-[0-9]{2}$ ]] || return 1
-  mkdir -p -- "$AGENT_HOME/metrics" || return 1
-  chmod 700 -- "$AGENT_HOME/metrics" || return 1
-  file="$AGENT_HOME/metrics/efficiency-$month.jsonl"
-  exec {lock_fd}>>"$file.lock" || return 1
-  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
-  while IFS= read -r row; do
-    [ -n "$row" ] || continue
-    printf '%s\n' "$row" >> "$file" || { status=1; break; }
-  done <<< "$rows"
-  [ ! -f "$file" ] || chmod 600 -- "$file" || status=1
-  flock -u "$lock_fd" || true
-  exec {lock_fd}>&-
-  return "$status"
-}
-
-
 efficiency_metrics_sync_issue_lifecycle() {
   local issue="$1" script_dir
   script_dir="$(cd -- "$(dirname -- "$_AGENT_LIB_DIR/lib.sh")" && pwd -P)" || return 0
@@ -193,10 +172,10 @@ ticket_stage_record() {
     seed="$n|$from|$to|$ts|$(date +%s%N)|$RANDOM"
     event_id="$(printf '%s' "$seed" | sha256sum | awk '{print $1}')" || return 1
   fi
-  row="$(jq -cn --arg ts "$ts" --argjson issue "$n" --arg from "$from" --arg to "$to" \
+  row="$(jq -cn --arg ts "$ts" --argjson issue "$n" --arg repo "${REPO:-${ZF_REPO:-}}" --arg from "$from" --arg to "$to" \
     --arg writer "$writer" --arg kind "$kind" --arg event_id "$event_id" \
     --argjson progress "$progress" \
-    '{ts:$ts,issue:$issue,from_stage:$from,to_stage:$to,writer:$writer,kind:$kind,progress:$progress,event_id:$event_id}')" || return 1
+    '{ts:$ts,repo:$repo,issue:$issue,from_stage:$from,to_stage:$to,writer:$writer,kind:$kind,progress:$progress,event_id:$event_id}')" || return 1
   exec {lock_fd}>>"$event_file.lock" || return 1
   if ! flock -x "$lock_fd"; then
     exec {lock_fd}>&-
@@ -297,8 +276,6 @@ ticket_stage_record_labels() {
   state_to="$(jq -r '.state // empty' <<< "$state_json" 2>/dev/null)"
   state_from="$(jq -r '.state_changed_from // empty' <<< "$state_json" 2>/dev/null)"
   state_changed_at="$(jq -r '.state_changed_at // empty' <<< "$state_json" 2>/dev/null)"
-  # A deployment writes both released and concluded; released is the stage
-  # advancement and concluded is its terminal marker.
   for label in "${added[@]}"; do
     if [ "$label" = released ]; then to=released; break; fi
     [ -n "$to" ] || to="$label"
@@ -839,9 +816,9 @@ issue_transition() (
   fi
 
   case "$to:$reason" in
-    concluded:conclude:deployed) add_labels=(concluded released) ;;
+    concluded:conclude:deployed) add_labels=(released) ;;
     concluded:conclude:duplicate) add_labels=(concluded duplicate) ;;
-    concluded:close-reconcile:deployed) add_labels=(concluded released) ;;
+    concluded:close-reconcile:deployed) add_labels=(released) ;;
     concluded:*) add_labels=(concluded) ;;
     tracker:*) add_labels=(tracker) ;;
     *) add_labels=("$to") ;;

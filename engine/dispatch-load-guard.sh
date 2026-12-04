@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# dispatch_load_exceeded <1m-load> <nproc> [limit-multiple=$AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER|2] [reject-at-limit=0]:
-# 0 above (or at, when requested), 1 below (or at/below by default), 2 invalid.
 dispatch_load_exceeded() {
   local load_1m="${1:-}" processors="${2:-}" \
     limit_multiple="${3:-${AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER:-2}}" reject_at_limit="${4:-0}"
@@ -16,17 +14,42 @@ dispatch_load_exceeded() {
     }'
 }
 
-# One scheduling policy for enqueue, resume and both admission gates.
-# An explicit HAND_PRIORITY_STATE wins; otherwise the target config copy of state/hand-priority.json,
-# then the pack, then this engine's own default.
+if ! declare -F hand_priority_state_file >/dev/null 2>&1; then
+  hand_priority_state_file() {
+    local candidate relative_path=state/hand-priority.json config_file
+    [[ -n "${HAND_PRIORITY_STATE:-}" ]] && { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }
+    if declare -F zf_config_file >/dev/null 2>&1 && candidate="$(zf_config_file "$relative_path")"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+    config_file="$(dirname -- "${BASH_SOURCE[0]}")/config.sh"
+    if [[ -r "$config_file" ]]; then
+      ( source "$config_file" && hand_priority_state_file )
+      return
+    fi
+    printf '%s\n' "$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/$relative_path"
+  }
+fi
+
 hand_priority_state() {
-  local candidate
+  local candidate relative_path=state/hand-priority.json host_home="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
   [[ -n "${HAND_PRIORITY_STATE:-}" ]] && { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }
-  if declare -F zf_config_file >/dev/null 2>&1 && candidate="$(zf_config_file state/hand-priority.json)"; then
+  if declare -F zf_factory_config_file >/dev/null 2>&1 && candidate="$(zf_factory_config_file "$relative_path")"; then
     printf '%s\n' "$candidate"; return 0
   fi
-  printf '%s\n' "$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/state/hand-priority.json"
+  if declare -F hand_priority_state_file >/dev/null 2>&1; then
+    hand_priority_state_file
+    return
+  fi
+  if declare -F zf_config_file >/dev/null 2>&1 && candidate="$(zf_config_file "$relative_path")"; then
+    printf '%s\n' "$candidate"; return 0
+  fi
+  if [[ -f "$host_home/$relative_path" ]]; then
+    printf '%s\n' "$host_home/$relative_path"; return 0
+  fi
+  printf '%s\n' "$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/$relative_path"
 }
+
 
 hand_dispatch_tier() {
   local role="${1:-work}" name="${2:-}" priority="${3:-}" tier="${ENQUEUE_TIER:-}" session="${SUPERVISOR_SESSION:-}"

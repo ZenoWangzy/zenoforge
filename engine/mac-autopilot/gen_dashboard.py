@@ -3,11 +3,11 @@
 import json, os, glob, time, subprocess, calendar, re, sys
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live
+import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live, issue_flow
 import coordination_observer, dashboard_budget
 import ledger_history
 import repo_identity
-from config_paths import zf_config_file
+from config_paths import zf_config_file, zf_scheduler_config
 
 _HERE = os.path.dirname(os.path.realpath(__file__))
 _DEFAULT_ROOT = (_HERE.split("/.scratch-supervisor/autopi-versions/", 1)[0] if "/.scratch-supervisor/autopi-versions/" in _HERE else
@@ -19,7 +19,7 @@ A = os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR", os.path.join(SUP, "autopi"))
 dashboard_budget.install(globals())
 units = ledger_history.load_units(A)
 workers = json.load(open(f"{A}/workers.json"))["workers"]
-cfg = json.load(open(f"{A}/config.json"))
+cfg = zf_scheduler_config(A)
 release = json.load(open(f"{A}/release.json")) if os.path.exists(f"{A}/release.json") else {}
 SESSION_TZ = os.environ.get("SESSION_TZ", "America/Los_Angeles")
 SESSION_TIMEZONE = ZoneInfo(SESSION_TZ)
@@ -701,7 +701,7 @@ def journey(u, now):
     if stage == "landed":
         status = "live"          # 流水线脚本：main 就是它的发布
     elif stage == "merged":
-        status = "reverted" if last == "merge-reverted" else "released" if is_released(sha) else "awaiting-release"
+        status = "reverted" if last == "merge-reverted" else "release-unknown" if not deployment_records else "released" if is_released(sha) else "awaiting-release"
     elif stage in ("closed", "done"):
         status = "closed"
     elif stage == "blocked-external":
@@ -798,13 +798,15 @@ def front_hours_since(epoch, now):
 def front_run(argv, timeout, **kw):
     proc = gh_caller.run_gh(argv, caller_frame=sys._getframe(1), capture_output=True, text=True, timeout=timeout, **kw) if argv and argv[0] == "gh" else subprocess.run(argv, capture_output=True, text=True, timeout=timeout, **kw)
     if proc.returncode != 0:
-        raise RuntimeError(f"{argv[0]} exit {proc.returncode}: " + ((proc.stderr or "").strip().splitlines() or [""])[-1][:200])
+        error = RuntimeError(f"{argv[0]} exit {proc.returncode}: " + ((proc.stderr or "").strip().splitlines() or [""])[-1][:200])
+        error.stdout = proc.stdout
+        raise error
     return proc.stdout
 
 # 每个 worker 的累计字节：network-traffic.py monitor 每 60 秒写 state/traffic-workers.json（键 wt:<unit> / unit:<scope>）
 worker_traffic = read_json(os.path.join(AGENT_HOME, "state", "traffic-workers.json")) or {}; engine_repo = os.environ.get("ZF_ENGINE_REPO") or repo_identity.origin_repo(os.environ.get("ZF_ENGINE_REPO_DIR") or os.environ.get("ZF_ENGINE_DIR") or _HERE)
 try: live_workers_data = live_workers.collect(wl, units, UNIT_PREFIX_TRANSIENT, os.environ.get("ZF_LUNA_DIR", os.path.join(os.environ.get("WORKER_SCRATCH_ROOT", os.path.expanduser("~/.zenoforge/scratch")), "luna")), os.path.join(AGENT_HOME, "web-advisor-provider-jobs"), SUP, worker_traffic, SESSION_ROOT, engine_repo=engine_repo)
-except Exception as e: live_workers_data = {"error": str(e)[:200]}
+except Exception as e: live_workers_data = {"error": live_workers.error_with_traceback(e)}
 add_fetch_meta(live_workers_data, utc_at(live_workers_data.get("generated_epoch")), 300)
 
 try: factory_data = factory_trend.collect(AGENT_HOME, units, {w["unit"] for w in wl if w["alive"]}, os.path.join(AGENT_HOME, "engine-versions"), os.path.join(A, "factory-trend.cache.json"), traffic=worker_traffic, max_workers=cfg["max_workers"], runtime=A, worktree_root=wt_root, repo_root=ROOT)
@@ -820,11 +822,10 @@ add_fetch_meta(founder_data, file_fetched_at(os.path.join(A, "founder-reqs.cache
 
 ISSUE_TITLES_PATH = os.path.join(A, "issue-titles.json")
 try:
-    known = {u.get("issue"): u.get("title") for u in units if u.get("issue")}
-    for s in (read_json(FRONT_CACHE_PATH) or {}).get("github", {}).get("stages", []):
-        known.update({i.get("number"): i.get("title") for i in s.get("items") or [] if i.get("number")})
+    title_repo = os.environ.get("ZF_REPO", "")
+    known = dashboard_titles.known_titles(units, (read_json(FRONT_CACHE_PATH) or {}).get("github", {}).get("stages", []), title_repo)
     dashboard_titles.fill_titles((live_workers_data.get("items") or []) + (factory_data.get("archive") or []), known,
-                                 ISSUE_TITLES_PATH, front_run)
+                                 ISSUE_TITLES_PATH, front_run, title_repo)
 except Exception:
     pass
 
@@ -1105,7 +1106,7 @@ pause_states = dashboard_factory_live.read_pause_states(line_pause_file, os.path
 source_freshness = dashboard_source_freshness.read_sources(A, dashboard_now, cfg.get("tick_seconds"), (dashboard_pause or {}).get("since"), factory_pause_state["paused"] is True); advisor_loop = front.get("advisor_loop"); add_fetch_meta(advisor_loop, source_freshness["units"]["fetched_at"], source_freshness["units"]["window_s"]) if isinstance(advisor_loop, dict) else None
 factory_live = dashboard_factory_live.read_live(factory_home, dashboard_now, today_text, session_date_of); engine_live = {"pin": dashboard_factory_live.engine_live_pin(AGENT_HOME), "fetched_at": utc_at(dashboard_now)}; front.update(fetched_at=(front.get("github") or {}).get("fetched_at"), stale=bool((front.get("github") or {}).get("stale")), freshness_window_s=(front.get("github") or {}).get("freshness_window_s", FRONT_CACHE_SECONDS))
 ci_live.update(fetched_at=source_freshness["ci_live"]["fetched_at"], freshness_window_s=source_freshness["ci_live"]["window_s"], stale=source_freshness["ci_live"]["stale"]); station_data = read_json(f"{A}/station-health.json") or {}; station_data.update(fetched_at=source_freshness["stations"]["fetched_at"], freshness_window_s=source_freshness["stations"]["window_s"], stale=source_freshness["stations"]["stale"])
-factory_repo = os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or engine_repo; repo_sections = dashboard_repos.sections(os.environ.get("ZF_DASHBOARD_REPOS"), os.environ.get("ZF_REPO", ""), engine_repo, live_workers_data.get("items") or [], front, lambda repo: front_github_stages(front_now, repo), factory_live=factory_live, factory_repo=factory_repo)
+factory_repo = os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or engine_repo; repo_sections = dashboard_repos.sections(os.environ.get("ZF_DASHBOARD_REPOS"), os.environ.get("ZF_REPO", ""), engine_repo, live_workers_data.get("items") or [], front, lambda repo: front_github_stages(front_now, repo), factory_live=factory_live, factory_repo=factory_repo, now=dashboard_now, dora_config=cfg.get("dora_metrics"), dora_cache_path=os.path.join(A, "dora-metrics.json")); issue_flow_view = issue_flow.load_dashboard_view(AGENT_HOME, issue_flow.ZENOFORGE_REPO, dashboard_now, units) if factory_repo == issue_flow.ZENOFORGE_REPO else None; issue_flow_data = issue_flow_view["report"] if issue_flow_view else None; issue_flow_html = issue_flow_view["html"] if issue_flow_view else ""
 
 data = {
     "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -1117,7 +1118,7 @@ data = {
     "live_workers": live_workers_data,
     "factory": factory_data, "founder_reqs": founder_data,
     "units": units, "workers": wl, "release": release, "cost": cost_data, "cost_ledger": cost_ledger,
-    "traffic": traffic, "front": front, "stations": station_data,
+    "traffic": traffic, "front": front, "stations": station_data, "issue_flow": issue_flow_data, "issue_flow_html": issue_flow_html,
     "release_train": release_train_state,
     "config": {
         "models": cfg["models"], "max_workers": cfg["max_workers"],
