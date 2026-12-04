@@ -470,6 +470,7 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   [[ "${footprint_checked[*]}" == issue-4903 ]] || fail "active waiters reached _footprint_room: [${footprint_checked[*]}]"
   eval "$dispatch_gate_real"
   jq -n '{units:[{id:"issue-4903",issue:4903,pr:503,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4903",lane:"pr",history:[]}]}' > "$UNITS"
+  gh() { case "${1:-} ${2:-}" in 'api repos/{owner}/{repo}/pulls/'*) printf '{"user":{"login":"teammate-a"},"base":{"repo":{"owner":{"login":"fixture-org"}}},"head":{"sha":"%s"}}\n' "$sha" ;; *) return 0 ;; esac; }
   PR_AUTHOR=teammate-a; tick_pr_head() { printf '%s\n' "$sha"; }; dispatches=(); : > "$LOG"; rm -rf "$A/.teammate-owned-pr-heads"
   dispatch_pending true
   [[ "${dispatches[*]}" != issue-4903 ]] || fail 'local refill dispatched an implement worker to a teammate-owned PR'
