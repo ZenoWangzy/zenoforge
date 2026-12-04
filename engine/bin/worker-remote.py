@@ -126,6 +126,7 @@ print(json.dumps({"load5": load5, "cores": cores, "uid": uid, "memavailable_mb":
     return f"python3 -c {shlex.quote(code)} {shlex.quote(root)}"
 
 
+LUNA_PROBE_PROMPT = "Reply with exactly: ok"
 BACKEND_CHECKS = {
     # The cheap first step: luna's `codex login status` is the login check itself; zc's --version then probe_zc_login.
     "luna": ("codex", 'PATH="$PATH:$HOME/.local/bin" codex login status'),
@@ -164,6 +165,19 @@ def probe_zc_login(host):
                                      lambda target: worker_remote_login.run_probe(target, remote_call, connect_timeout_seconds))
 
 
+def probe_luna_exec(host):
+    # shortcut: one uncached codex exec per admission, so every placement spends one codex call; upgrade to the per-host cache in worker_remote_login if that quota cost shows up.
+    command = (f'd=$(mktemp -d) || exit 1; cd "$d" && PATH="$PATH:$HOME/.local/bin" timeout 60 codex exec {shlex.quote(LUNA_PROBE_PROMPT)}; '
+               f'rc=$?; rm -rf -- "$d"; exit $rc')
+    try:
+        result = remote_call(host, command, capture_output=True, text=True, timeout=60 + connect_timeout_seconds() + 15)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"luna backend unusable: codex exec probe unavailable ({type(error).__name__})"
+    if result.returncode == 0:
+        return None
+    return f"luna backend unusable: codex exec probe failed (rc={result.returncode}){remote_said(result.stderr)}"
+
+
 def probe_backend(host, backend):
     name, check = BACKEND_CHECKS[validate_backend(backend)]
     try:
@@ -171,8 +185,8 @@ def probe_backend(host, backend):
     except (OSError, subprocess.SubprocessError) as error:
         return f"{backend} backend check unavailable ({type(error).__name__})"
     if result.returncode == 0:
-        # The cheap check proves only the binary: a zcode host is usable when one real prompt proves its login.
-        return None if backend == "luna" else probe_zc_login(host)
+        # The cheap check proves only the binary: one real call proves login and reachability on both backends.
+        return probe_luna_exec(host) if backend == "luna" else probe_zc_login(host)
     if result.returncode == 127:
         return f"{backend} backend unusable: {name} not found on the remote host"
     return f"{backend} backend unusable: {check} returned rc={result.returncode}"
