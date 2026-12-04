@@ -60,6 +60,10 @@ gh() {
     *) printf 'unexpected gh query during dispatch: %s\n' "$*" >&2; return 97 ;;
   esac
 }
+dispatch_issue_collect() {
+  DISPATCH_ISSUE_STATES="$(printf '%s\n' "$@" | command jq -Rn '[inputs | tonumber as $number | {key:($number | tostring),value:{number:$number,state:"OPEN",assignees:[],labels:[]}}] | from_entries')"
+}
+dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
 alive() { return 0; }
 SCHEDULER_AGENT_LIB="$fixture/supervisor-inbox-test.sh"
 printf '%s\n' 'supervisor_inbox_append_once() { :; }' > "$SCHEDULER_AGENT_LIB"

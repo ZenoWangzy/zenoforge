@@ -440,9 +440,9 @@ dispatch_issue_snapshot() {
   (( ${#issues[@]} > 0 )) || return 0
   dispatch_inherited_scheduler_lock && return 0
   if declare -F slow_call_yield >/dev/null; then
-    slow_call_yield "$phase" dispatch_issue_collect "${issues[@]}" || return 1
+    slow_call_yield "$phase" dispatch_issue_claim_snapshot_collect "$phase" "${issues[@]}" || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
-  else dispatch_issue_collect "${issues[@]}"; fi
+  else dispatch_issue_claim_snapshot_collect "$phase" "${issues[@]}" || return 1; fi
   if [[ "$DISPATCH_ISSUE_STATES" != '{}' ]] && declare -F units_update >/dev/null; then
     units_update -L "$ENGINE_ROOT/engine" --slurpfile priority "$(hand_priority_state_file)" --slurpfile issues <(printf '%s' "$DISPATCH_ISSUE_STATES") '
       import "intake-priority-policy" as p;
@@ -450,7 +450,6 @@ dispatch_issue_snapshot() {
         then p::intake_dispatch_current(.; {}; $issues[0]; $priority[0]) else . end)' || return 1
   fi
   if [[ "$phase" == dispatch_pending && "$DISPATCH_ISSUE_STATES" != '{}' ]]; then
-    if declare -F slow_call_yield >/dev/null; then slow_call_yield "$phase" dispatch_teammate_pr_collect || return 1; [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true; else dispatch_teammate_pr_collect || return 1; fi
     if [[ -n "${DISPATCH_TEAMMATE_PR_CENSUS:-}" ]]; then
       DISPATCH_TEAMMATE_CLAIMS="$(
         scheduler_scope_lib teammate-claims || exit 1

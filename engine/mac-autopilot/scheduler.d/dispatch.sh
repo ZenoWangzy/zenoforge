@@ -24,6 +24,29 @@ dispatch_issue_collect() {
   ' <<<"$snapshot" >/dev/null || return 1
   DISPATCH_ISSUE_STATES="$snapshot"
 }
+dispatch_issue_claim_snapshot_collect() {
+  local phase="$1"
+  shift
+  dispatch_issue_collect "$@" || return 1
+  [[ "$phase" != dispatch_pending || "$DISPATCH_ISSUE_STATES" == '{}' ]] || dispatch_teammate_pr_collect
+}
+dispatch_teammate_claim_allows_start() { # unit-id unit-json → 0 when the current census permits a worker start
+  [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true ]] || return 0
+  local unit_id="$1" unit_json="$2" issue
+  issue="$(jqf -r '.issue // empty' <<<"$unit_json")" || return 1
+  [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 0
+  if [[ "${DISPATCH_TEAMMATE_CLAIMS:-unknown}" == unknown ]]; then
+    dispatch_skip teammate-claim-unavailable
+    dispatch_why_reason "$unit_id" "teammate claim state unavailable issue=#$issue"
+    return 1
+  fi
+  if [[ $'\n'${DISPATCH_TEAMMATE_CLAIMS}$'\n' == *$'\n'"$issue"$'\n'* ]]; then
+    dispatch_skip teammate-claim
+    dispatch_why_reason "$unit_id" "teammate claim issue=#$issue"
+    return 1
+  fi
+  return 0
+}
 
 capture_worker_stdout_report() { # report-path command...
   local report="$1" partial="${1}.partial" status=0

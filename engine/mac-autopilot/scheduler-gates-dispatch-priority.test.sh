@@ -4,10 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 HAND_PRIORITY_STATE="$(mktemp)"; jq '. + {"reporter_label":"reporter:example","teammate_pr_authors":["teammate-a","teammate-b"]}' "$(dirname -- "${BASH_SOURCE[0]}")/../state/hand-priority.json" > "$HAND_PRIORITY_STATE"; export HAND_PRIORITY_STATE
 
 ENGINE_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-SCHEDULER_SCOPE_LIB_DIR="$ENGINE_ROOT/engine/lib.d"
-source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/lib-bridge.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/stop-loss.sh"
-source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/core.sh"
 
 UNITS="$test_env_root/units.json"
@@ -226,6 +223,9 @@ tick_pr_body() { body_reads=$((body_reads + 1)); TICK_PR_BODY[$1]=''; }
 printf '%s\n' '{"units":[]}' > "$UNITS"
 MAX_PENDING_REVIEWS=1 register_new_prs
 [[ "$(jq -r '.units[0].id // ""' "$UNITS")" == pr-1 && "$body_reads" == 1 && "$label_calls" == 10 ]] || { echo "hotfix intake failed: unit=$(jq -r '.units[0].id // ""' "$UNITS") body_reads=$body_reads label_calls=$label_calls"; exit 1; }
+SCHEDULER_SCOPE_LIB_DIR="$ENGINE_ROOT/engine/lib.d"
+source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/lib-bridge.sh"
+source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/lock-free-calls.sh"
 release_scheduler_lock() { SCHED_LOCK_HELD=false; }
 reacquire_scheduler_lock_timed() { SCHED_LOCK_HELD=true; }
