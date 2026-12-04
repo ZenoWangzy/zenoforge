@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+readonly engine_artifact_dir=engine
 unset ZF_INTENDED_WARNINGS_SUPPRESSED
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
@@ -24,7 +25,7 @@ artifact_gate_status() {
 }
 
 validate_artifact_policy() {
-  local artifact="$1" sha="$2" policy="$1/engine/publish-preflight/pin-gates.tsv" gate status
+  local artifact="$1" sha="$2" policy="$1/$engine_artifact_dir/publish-preflight/pin-gates.tsv" gate status
   [[ -f "$policy" && ! -L "$policy" ]] || artifact_refuse "$sha" 'engine-owned pin policy is missing or linked'
   while IFS= read -r gate || [[ -n "$gate" ]]; do
     [[ -n "$gate" && "$gate" != \#* ]] || continue
@@ -107,11 +108,11 @@ preflight_artifact() {
 if [[ "${1:-}" == --artifact ]]; then
   [[ $# == 2 ]] || artifact_refuse unknown 'usage: run.sh --artifact <artifact-dir>'
   artifact="$2"
-  [[ -f "$artifact/engine/publish-preflight/run.sh" && ! -L "$artifact/engine/publish-preflight/run.sh" ]] \
+  [[ -f "$artifact/$engine_artifact_dir/publish-preflight/run.sh" && ! -L "$artifact/$engine_artifact_dir/publish-preflight/run.sh" ]] \
     || artifact_refuse "$(artifact_sha_hint "$artifact")" 'artifact preflight command is missing or linked'
   artifact=$(cd -- "$artifact" && pwd -P) || artifact_refuse "$(artifact_sha_hint "$2")" 'artifact directory cannot be resolved'
-  if [[ "$here" != "$artifact/engine/publish-preflight" ]]; then
-    exec bash "$artifact/engine/publish-preflight/run.sh" --artifact-internal "$artifact"
+  if [[ "$here" != "$artifact/$engine_artifact_dir/publish-preflight" ]]; then
+    exec bash "$artifact/$engine_artifact_dir/publish-preflight/run.sh" --artifact-internal "$artifact"
   fi
   preflight_artifact "$artifact"
   exit 0

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+readonly engine_artifact_dir=engine
 export LC_ALL=C
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
@@ -153,9 +154,9 @@ artifact_check() {
   [[ -d "$version/engine" && ! -L "$version/engine" ]] || artifact_die "$sha" 'engine input directory is missing or linked'
   [[ -d "$version/.agents/skills" && ! -L "$version/.agents" && ! -L "$version/.agents/skills" ]] \
     || artifact_die "$sha" 'bundled engine skills directory is missing or linked'
-  [[ -f "$version/engine/pin-build.sh" && ! -L "$version/engine/pin-build.sh" \
-    && -f "$version/engine/publish-preflight/run.sh" && ! -L "$version/engine/publish-preflight/run.sh" \
-    && -f "$version/engine/publish-preflight/pin-gates.tsv" && ! -L "$version/engine/publish-preflight/pin-gates.tsv" ]] \
+  [[ -f "$version/$engine_artifact_dir/pin-build.sh" && ! -L "$version/$engine_artifact_dir/pin-build.sh" \
+    && -f "$version/$engine_artifact_dir/publish-preflight/run.sh" && ! -L "$version/$engine_artifact_dir/publish-preflight/run.sh" \
+    && -f "$version/$engine_artifact_dir/publish-preflight/pin-gates.tsv" && ! -L "$version/$engine_artifact_dir/publish-preflight/pin-gates.tsv" ]] \
     || artifact_die "$sha" 'engine build or pin policy input is missing or linked'
   [[ -f "$version/.agents/skills/implement/SKILL.md" \
     && -f "$version/.agents/skills/code-review/SKILL.md" \
@@ -180,7 +181,7 @@ for base,dirs,files in os.walk(root, followlinks=False):
   [[ -z "$(find "$version" ! -type l -perm /222 -print -quit)" ]] || artifact_die "$sha" 'artifact is writable'
   [[ "$(hash_tree "$version/engine" 40)" == "$engine_tree" ]] || artifact_die "$sha" 'engine tree does not match BUILD-INFO'
   [[ "$(hash_tree "$version/.agents/skills" 40)" == "$skills_tree" ]] || artifact_die "$sha" 'skills tree does not match BUILD-INFO'
-  if ! policy_output=$(bash "$version/engine/publish-preflight/run.sh" --validate-policy-internal "$version" 2>&1); then
+  if ! policy_output=$(bash "$version/$engine_artifact_dir/publish-preflight/run.sh" --validate-policy-internal "$version" 2>&1); then
     artifact_die "$sha" "engine-owned pin policy is invalid: $policy_output"
   fi
   printf 'pin-build: artifact check OK SHA=%s path=%s\n' "$sha" "$version"
@@ -240,9 +241,9 @@ artifact_build() {
     printf 'source_root_tree=%s\n' "$source_root_tree"
     printf 'source_agents_tree=%s\n' "$source_agents_tree"
   } > "$stage/BUILD-INFO"
-  [[ -f "$stage/engine/pin-build.sh" && ! -L "$stage/engine/pin-build.sh" \
-    && -f "$stage/engine/publish-preflight/run.sh" && ! -L "$stage/engine/publish-preflight/run.sh" \
-    && -f "$stage/engine/publish-preflight/pin-gates.tsv" && ! -L "$stage/engine/publish-preflight/pin-gates.tsv" ]] \
+  [[ -f "$stage/$engine_artifact_dir/pin-build.sh" && ! -L "$stage/$engine_artifact_dir/pin-build.sh" \
+    && -f "$stage/$engine_artifact_dir/publish-preflight/run.sh" && ! -L "$stage/$engine_artifact_dir/publish-preflight/run.sh" \
+    && -f "$stage/$engine_artifact_dir/publish-preflight/pin-gates.tsv" && ! -L "$stage/$engine_artifact_dir/publish-preflight/pin-gates.tsv" ]] \
     || artifact_die "$engine_sha" 'engine build or pin policy input is missing or linked'
   [[ -f "$stage/.agents/skills/implement/SKILL.md" \
     && -f "$stage/.agents/skills/code-review/SKILL.md" \
@@ -259,17 +260,17 @@ is_engine_artifact() {
 artifact_check_command() {
   local version="$1" sha
   sha=$(artifact_sha_hint "$version")
-  [[ -f "$version/engine/pin-build.sh" && ! -L "$version/engine/pin-build.sh" ]] \
+  [[ -f "$version/$engine_artifact_dir/pin-build.sh" && ! -L "$version/$engine_artifact_dir/pin-build.sh" ]] \
     || artifact_die "$sha" 'artifact pin-build command is missing or linked'
-  exec bash "$version/engine/pin-build.sh" --artifact-check-internal "$version"
+  exec bash "$version/$engine_artifact_dir/pin-build.sh" --artifact-check-internal "$version"
 }
 
 artifact_preflight_command() {
   local version="$1" sha
   sha=$(artifact_sha_hint "$version")
-  [[ -f "$version/engine/publish-preflight/run.sh" && ! -L "$version/engine/publish-preflight/run.sh" ]] \
+  [[ -f "$version/$engine_artifact_dir/publish-preflight/run.sh" && ! -L "$version/$engine_artifact_dir/publish-preflight/run.sh" ]] \
     || artifact_die "$sha" 'artifact preflight command is missing or linked'
-  exec bash "$version/engine/publish-preflight/run.sh" --artifact-internal "$version"
+  exec bash "$version/$engine_artifact_dir/publish-preflight/run.sh" --artifact-internal "$version"
 }
 
 copy_pack() {
