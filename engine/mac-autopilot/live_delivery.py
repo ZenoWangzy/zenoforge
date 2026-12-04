@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import proof_browser_health
+import repo_state
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 NONPRODUCT_PATHS_RE = re.compile(r"^(scripts|lessons|docs|ops|[.]agents|[.]trellis|[.]github)/|^[^/]+[.]md$")
@@ -24,8 +25,8 @@ MEANING = {
     "delivery.oldest_merged_not_live_hours": "origin/main 首父链上，最早尚未进入生产的产品提交年龄。",
 }
 SOURCE = {
-    "delivery.merged_not_live": "production deployment record (release_age.production_deploy), else $AGENT_HOME/state/live-sha.json, plus first-parent origin/main history classified by the merge-lane NONPRODUCT_PATHS_RE",
-    "delivery.oldest_merged_not_live_hours": "production deployment record (release_age.production_deploy), else $AGENT_HOME/state/live-sha.json, plus first-parent origin/main commit times classified by the merge-lane NONPRODUCT_PATHS_RE",
+    "delivery.merged_not_live": "production deployment record (release_age.production_deploy), else $STATE_DIR/live-sha.json, plus first-parent origin/main history classified by the merge-lane NONPRODUCT_PATHS_RE",
+    "delivery.oldest_merged_not_live_hours": "production deployment record (release_age.production_deploy), else $STATE_DIR/live-sha.json, plus first-parent origin/main commit times classified by the merge-lane NONPRODUCT_PATHS_RE",
 }
 _SOURCE_DEFAULT = SOURCE.copy()
 EVIDENCE_STATUS = "delivery.evidence_status"
@@ -46,10 +47,10 @@ def _valid_time(value):
         return False
 
 
-def read_live_sha(agent_home):
+def read_live_sha(agent_home, repo=None):
     """Read the deployed commit proof; absent or malformed state is unavailable."""
     try:
-        record = json.loads((Path(agent_home) / "state" / "live-sha.json").read_text(encoding="utf-8"))
+        record = json.loads((Path(repo_state.state_dir(agent_home, repo)) / "live-sha.json").read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return None
     if (not isinstance(record, dict) or not valid_sha(record.get("sha"))
@@ -59,14 +60,14 @@ def read_live_sha(agent_home):
     return {key: record[key] for key in ("sha", "at", "source")}
 
 
-def write_live_sha(agent_home, sha, source, at=None):
+def write_live_sha(agent_home, sha, source, at=None, repo=None):
     """Atomically publish the SHA proven by a successful post-deploy check."""
     record = {"sha": sha, "at": at or datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
               "source": source}
     if (not valid_sha(record["sha"]) or not _valid_time(record["at"])
             or not isinstance(record["source"], str) or not record["source"].strip()):
         raise ValueError("invalid live SHA record")
-    path = Path(agent_home) / "state" / "live-sha.json"
+    path = Path(repo_state.state_dir(agent_home, repo)) / "live-sha.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -130,7 +131,7 @@ def collect_health_metrics(agent_home, now, repo=None, reader=None, fallback_rea
     if is_fallback:
         for metric_id, source in _SOURCE_DEFAULT.items():
             SOURCE[metric_id] = f"FALLBACK: {fallback['fallback']} (oldest running service SHA); {source}"
-    metrics = health_metrics(repository_root(), record or read_live_sha(agent_home), now.timestamp())
+    metrics = health_metrics(repository_root(), record or read_live_sha(agent_home, repo), now.timestamp())
     metrics.update(proof_browser_health.collect(os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR"), agent_home,
                                                  now - timedelta(hours=24), now))
     return metrics

@@ -58,9 +58,9 @@ jq -n '{units:[
   {id:"issue-11",issue:11,stage:"done",pr:110},
   {id:"issue-12",issue:12,stage:"merged",pr:120,hold_handoff_episode:"old"},
   {id:"issue-13",issue:13,stage:"repair-pending",pr:130,hold_handoff_episode:"e3"}]}' > "$UNITS"
-mkdir -p "$AGENT_HOME/state"
-st() { printf '{"state":"ready-for-agent","scheduler_handoff":{"episode":"%s"}}\n' "$2" > "$AGENT_HOME/state/$1.json"; }
-st 10 e1; printf '{"state":"ready-for-agent"}\n' > "$AGENT_HOME/state/11.json"; st 12 new; st 13 e3
+mkdir -p "$STATE_DIR"
+st() { printf '{"state":"ready-for-agent","scheduler_handoff":{"episode":"%s"}}\n' "$2" > "$STATE_DIR/$1.json"; }
+st 10 e1; printf '{"state":"ready-for-agent"}\n' > "$STATE_DIR/11.json"; st 12 new; st 13 e3
 
 : > "$LOG"
 register_new_issues 0 true
@@ -111,7 +111,7 @@ existing_handoff_candidates() { printf '4932\tpr\tfixture\t[]\n'; }
 HANDOFF_PR_CENSUS='[]' HANDOFF_CENSUS_PARTIAL=0
 jq -n '{units:[{id:"issue-4932",issue:4932,stage:"closed",pr:null,recut_reopen_refused:true,hold_handoff_episode:"old"}]}' > "$UNITS"
 rm -f "$UNITS.view" "$A/intake-skip-noted.tsv"
-printf '%s\n' '{"state":"ready-for-agent","scheduler_handoff":{"episode":"new"}}' > "$AGENT_HOME/state/4932.json"
+printf '%s\n' '{"state":"ready-for-agent","scheduler_handoff":{"episode":"new"}}' > "$STATE_DIR/4932.json"
 : > "$LOG"
 register_new_issues 1
 first_notes="$(grep -Fc 'intake skip issue #4932: unit=issue-4932 stays closed, recut refused and its reopen is spent' "$LOG" || true)"
@@ -132,46 +132,46 @@ merged_conclusion_calls="$fixture/merged-conclusions"
 scheduler_conclude_merged_pr() {
   printf '%s %s\n' "$1" "$2" >> "$merged_conclusion_calls"
   jq --arg pr "$2" '.state = "awaiting-release" | .run = {outcome:"merged",evidence:{pr_number:($pr|tonumber)}}' \
-    "$AGENT_HOME/state/$1.json" > "$AGENT_HOME/state/$1.json.tmp" \
-    && mv -f -- "$AGENT_HOME/state/$1.json.tmp" "$AGENT_HOME/state/$1.json"
+    "$STATE_DIR/$1.json" > "$STATE_DIR/$1.json.tmp" \
+    && mv -f -- "$STATE_DIR/$1.json.tmp" "$STATE_DIR/$1.json"
 }
 jq -n '{units:[{id:"issue-9001779",issue:9001779,stage:"implement-pending",task:"retry",history:[]}]}' > "$UNITS"
-jq -n '{state:"ready-for-agent",state_changed_from:"needs-hold",state_changed_at:"2025-12-31T00:00:00Z"}' > "$AGENT_HOME/state/9001779.json"
+jq -n '{state:"ready-for-agent",state_changed_from:"needs-hold",state_changed_at:"2025-12-31T00:00:00Z"}' > "$STATE_DIR/9001779.json"
 : > "$merged_conclusion_calls"
 dispatch_close_merged_pending_unit issue-9001779 9001779 || fail "dispatch must hold a pending unit for a merged Refs PR"
-[[ "$(jq -r '.state' "$AGENT_HOME/state/9001779.json")" == awaiting-release ]] || fail "dispatch must move the merged Refs issue out of ready-for-agent"
+[[ "$(jq -r '.state' "$STATE_DIR/9001779.json")" == awaiting-release ]] || fail "dispatch must move the merged Refs issue out of ready-for-agent"
 [[ "$(cat "$merged_conclusion_calls")" == '9001779 19001' ]] || fail "dispatch must use the shared merged conclusion path"
 jq -e 'any(.units[]; .issue == 9001779 and .stage == "closed" and any(.history[]; .stage == "merged-refs-delivered"))' "$UNITS" >/dev/null \
   || fail "dispatch must retire the pending unit for the merged Refs PR"
 
 jq -n '{units:[{id:"issue-9001779",issue:9001779,stage:"closed",history:[{stage:"supervisor-close",at:"2026-01-01T00:00:00Z"}]}]}' > "$UNITS"
-jq -n '{state:"ready-for-agent",state_changed_from:"needs-hold",state_changed_at:"2025-12-31T00:00:00Z"}' > "$AGENT_HOME/state/9001779.json"
+jq -n '{state:"ready-for-agent",state_changed_from:"needs-hold",state_changed_at:"2025-12-31T00:00:00Z"}' > "$STATE_DIR/9001779.json"
 rm -f "$UNITS.view" "$A/intake-skip-noted.tsv"
 : > "$LOG"
 : > "$merged_conclusion_calls"
 SECONDS=0
 register_new_issues 0
-[[ "$(jq -r '.state' "$AGENT_HOME/state/9001779.json")" == awaiting-release ]] || fail "a merged Refs PR must move the terminal ready issue to awaiting-release"
+[[ "$(jq -r '.state' "$STATE_DIR/9001779.json")" == awaiting-release ]] || fail "a merged Refs PR must move the terminal ready issue to awaiting-release"
 [[ "$(cat "$merged_conclusion_calls")" == '9001779 19001' ]] || fail "the merged Refs PR must use the shared conclusion path"
 jq -e 'all(.units[] | select(.issue == 9001779); .stage != "implement-pending")' "$UNITS" >/dev/null \
   || fail "the merged Refs issue must not create another implement unit"
 
 jq -n '{units:[{id:"issue-9001779",issue:9001779,branch:"agent/issue-9001779",stage:"implement-pending",task:"retry",history:[{stage:"intake",at:"2026-01-03T00:00:00Z"}]}]}' > "$UNITS"
-jq -n '{state:"ready-for-agent",state_changed_from:"needs-hold",state_changed_at:"2025-12-31T00:00:00Z"}' > "$AGENT_HOME/state/9001779.json"
+jq -n '{state:"ready-for-agent",state_changed_from:"needs-hold",state_changed_at:"2025-12-31T00:00:00Z"}' > "$STATE_DIR/9001779.json"
 rm -f "$UNITS.view"
 : > "$merged_conclusion_calls"
 register_new_issues 0
-[[ "$(jq -r '.state' "$AGENT_HOME/state/9001779.json")" == awaiting-release ]] || fail "a pending implement unit must not prevent merged Refs conclusion"
+[[ "$(jq -r '.state' "$STATE_DIR/9001779.json")" == awaiting-release ]] || fail "a pending implement unit must not prevent merged Refs conclusion"
 [[ "$(cat "$merged_conclusion_calls")" == '9001779 19001' ]] || fail "the pending-unit path must use the shared conclusion path"
 jq -e 'any(.units[]; .issue == 9001779 and .stage == "closed" and any(.history[]; .stage == "merged-refs-delivered"))' "$UNITS" >/dev/null \
   || fail "a pending implement unit must be retired when its Refs PR is merged"
 
 jq -n '{units:[]}' > "$UNITS"
-jq -n '{state:"ready-for-agent",state_changed_from:"needs-hold",state_changed_at:"2025-12-31T00:00:00Z"}' > "$AGENT_HOME/state/9001779.json"
+jq -n '{state:"ready-for-agent",state_changed_from:"needs-hold",state_changed_at:"2025-12-31T00:00:00Z"}' > "$STATE_DIR/9001779.json"
 rm -f "$UNITS.view"
 : > "$merged_conclusion_calls"
 register_new_issues 0
-[[ "$(jq -r '.state' "$AGENT_HOME/state/9001779.json")" == awaiting-release ]] || fail "intake must skip dispatch when the merged Refs issue has no unit"
+[[ "$(jq -r '.state' "$STATE_DIR/9001779.json")" == awaiting-release ]] || fail "intake must skip dispatch when the merged Refs issue has no unit"
 [[ "$(cat "$merged_conclusion_calls")" == '9001779 19001' ]] || fail "the no-unit dispatcher gate must use the shared conclusion path"
 jq -e '.units | length == 0' "$UNITS" >/dev/null || fail "the no-unit dispatcher gate must not create an implement unit"
 

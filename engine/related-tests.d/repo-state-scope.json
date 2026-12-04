@@ -11,5 +11,6 @@
     "engine/mac-autopilot/station-health.test.sh"
   ],
   "engine/mac-autopilot/wip_hold.py": ["engine/mac-autopilot/node_health.test.sh"],
+  "engine/night/attempt-terminal.mjs": ["engine/night/attempt-terminal.test.mjs"],
   "engine/related-tests.d/repo-state-scope.json": ["engine/focused-test-paths.test.mjs"]
 }

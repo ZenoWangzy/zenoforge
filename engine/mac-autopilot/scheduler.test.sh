@@ -809,7 +809,7 @@ tick_gh() {
             return 1
           else
             fixture_branch="$(command jq -r --argjson n "$3" '[.units[] | select(.pr==$n) | .branch // empty][0] // empty' "$TF/supervisor/autopi/units.json")"
-            [[ -n "$fixture_branch" || ! -f "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/$3.json" ]] || fixture_branch="$(command jq -r '.scheduler_handoff.open_branch // empty' "$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")/$3.json")"
+            [[ -n "$fixture_branch" || ! -f "$TF_STATE_DIR/$3.json" ]] || fixture_branch="$(command jq -r '.scheduler_handoff.open_branch // empty' "$TF_STATE_DIR/$3.json")"
             command jq -cn --argjson n "$3" --arg branch "${fixture_branch:-agent/issue-$3}" '{number:$n,headRefName:$branch,title:"fixture",body:"",state:"OPEN",labels:[]}'
           fi ;;
         *files*) printf 'packages/fixture/src/index.ts\n' ;;
@@ -1117,6 +1117,7 @@ seed_roadmap_tree() {
 
 new_tick_fixture() {
   TF="$test_env_root/tick-$1"; export TF
+  TF_STATE_DIR="$(test_state_dir_for "$TF/agent-home" "$ZF_REPO")"; export TF_STATE_DIR
   mkdir -p "$TF/repo" "$TF/supervisor/autopi/alerts" "$TF/sessions" "$TF/bin" "$TF/agent-home"
   export CODEX_PROBE_MARKER="$TF/agent-home/codex-probe-passed"
   export CODEX_EXHAUSTED_MARKER_FILE="$TF/agent-home/codex-exhausted-until"

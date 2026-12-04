@@ -7,15 +7,17 @@ import json, os, pathlib, re, subprocess, sys, tempfile, time
 from datetime import datetime, timedelta, timezone
 sys.path.insert(0, sys.argv[1])
 import live_delivery as live
+import repo_state
 
 root = pathlib.Path(sys.argv[2])
 agent_home = root / "agent"
+state_dir = pathlib.Path(repo_state.state_dir(agent_home))
 assert live.read_live_sha(agent_home) is None
 sha = "a" * 40
 record = live.write_live_sha(agent_home, sha, "post-deploy-success", at="2026-11-01T00:00:00Z")
 assert record == {"sha": sha, "at": "2026-11-01T00:00:00Z", "source": "post-deploy-success"}, record
 assert live.read_live_sha(agent_home) == record
-(agent_home / "state" / "live-sha.json").write_text('{"sha":"bad","at":"now","source":"test"}')
+(state_dir / "live-sha.json").write_text('{"sha":"bad","at":"now","source":"test"}')
 assert live.read_live_sha(agent_home) is None
 
 # Production's deployment record decides the live sha; live-sha.json only covers an unreadable one.
@@ -32,13 +34,13 @@ live.health_metrics = lambda repo_root, record, now=None: calls.append(record) o
 now_dt = datetime.now(timezone.utc)
 live.collect_health_metrics(agent_home, now_dt, "o/r", production)
 assert seen == ["o/r"] and calls[-1] == {"sha": "b" * 40, "at": "2026-10-31T03:57:58Z", "source": "production-deployments"}, calls
-live.write_live_sha(agent_home, sha, "post-deploy-success", at="2026-11-01T00:00:00Z")
+live.write_live_sha(agent_home, sha, "post-deploy-success", at="2026-11-01T00:00:00Z", repo="o/r")
 live.collect_health_metrics(agent_home, now_dt, "o/r", lambda repo: None)
 assert calls[-1]["sha"] == sha, calls
 live.collect_health_metrics(agent_home, now_dt, "o/r", lambda repo: {"sha": "bad", "at": now_dt})
 assert calls[-1]["sha"] == sha, calls
 live.health_metrics = real
-(agent_home / "state" / "live-sha.json").write_text('{"sha":"bad","at":"now","source":"test"}')
+(state_dir / "live-sha.json").write_text('{"sha":"bad","at":"now","source":"test"}')
 
 repo = root / "repo"
 repo.mkdir()

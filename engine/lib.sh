@@ -23,7 +23,7 @@ zf_factory_apply_runtime_scope || return $?
 REPO="${ZF_REPO:-$(git -C "$ZF_REPO_DIR" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' || true)}"
 export ZF_REPO="$REPO"
 source "$_AGENT_LIB_DIR/lib.d/repo-state-scope.sh"
-STATE_DIR="$(zf_repo_state_dir "$STATE_DIR" "$REPO")" \
+zf_repo_state_dir "$STATE_DIR" "$REPO" STATE_DIR \
   || { echo "lib.sh: invalid repository identity for state isolation: $REPO" >&2; return 1; }
 ZF_STATE_REPO_SCOPE="${REPO,,}"
 export ZF_STATE_REPO_SCOPE STATE_DIR

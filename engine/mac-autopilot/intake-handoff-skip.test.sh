@@ -48,9 +48,9 @@ count_writes() { [[ -s "$writes" ]] && wc -c < "$writes" || echo 0; }
 setup() { # N M
   N=$1 M=$2
   jq -n --argjson N "$N" '{units: [range(1; $N + 1) | {id: "issue-\(.)", issue: ., branch: "agent/issue-\(.)", stage: "implement-pending", pr: (1000 + .), hold_handoff_episode: "e\(.)"}]}' > "$UNITS"
-  rm -rf "$AGENT_HOME/state"; mkdir -p "$AGENT_HOME/state"
+  rm -rf "$STATE_DIR"; mkdir -p "$STATE_DIR"
   local i; for ((i = 1; i <= N + M; i++)); do
-    printf '{"state":"ready-for-agent","scheduler_handoff":{"episode":"e%s","open_pr":%s}}\n' "$i" "$((1000 + i))" > "$AGENT_HOME/state/$i.json"
+    printf '{"state":"ready-for-agent","scheduler_handoff":{"episode":"e%s","open_pr":%s}}\n' "$i" "$((1000 + i))" > "$STATE_DIR/$i.json"
   done
   rm -f "$UNITS.view" "$writes"; : > "$gh_log"; : > "$LOG"
 }

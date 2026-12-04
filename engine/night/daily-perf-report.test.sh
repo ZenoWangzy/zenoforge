@@ -11,8 +11,9 @@ TMP_DIR="$TMPDIR/daily-report"
 AGENT_HOME="$TMP_DIR/agent"
 MOCK_BIN="$TMP_DIR/bin"
 REPO_DIR="$TMP_DIR/repo"
+REPORT_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
 REPORT_DAY=2026-09-26
-mkdir -p "$AGENT_HOME/night/logs" "$AGENT_HOME/logs" "$AGENT_HOME/state" \
+mkdir -p "$AGENT_HOME/night/logs" "$AGENT_HOME/logs" "$REPORT_STATE_DIR" \
   "$MOCK_BIN" "$REPO_DIR/engine/state"
 printf '{"incidents":[]}\n' > "$REPO_DIR/engine/state/incident-guards.json"
 
@@ -30,13 +31,13 @@ printf '%s\n' '{"issue":3001,"deployed_sha":"4b7c032e0","outcome":"现在可以�
   '{"issue":3003,"deployed_sha":"123456789abcdef","outcome":"现在可以筛选日报","sent_at":"2026-09-25T16:00:00Z"}' \
   '{"issue":3005,"deployed_sha":"abcdef0123456789","outcome":"现在可以维护客户资料","sent_at":"2026-09-19T11:30:00Z"}' \
   > "$AGENT_HOME/night/founder-health-outcomes.jsonl"
-cat > "$AGENT_HOME/state/3001.json" <<'JSON'
+cat > "$REPORT_STATE_DIR/3001.json" <<'JSON'
 {"deploy_state":"deployed","deployed_sha":"4b7c032e0","deployed_at":"2026-09-26T11:30:00Z"}
 JSON
-cat > "$AGENT_HOME/state/3003.json" <<'JSON'
+cat > "$REPORT_STATE_DIR/3003.json" <<'JSON'
 {"deploy_state":"deployed","deployed_sha":"123456789abcdef","deployed_at":"2026-09-25T16:00:00Z"}
 JSON
-cat > "$AGENT_HOME/state/3005.json" <<'JSON'
+cat > "$REPORT_STATE_DIR/3005.json" <<'JSON'
 {"deploy_state":"deployed","deployed_sha":"abcdef0123456789","deployed_at":"2026-09-19T11:30:00Z"}
 JSON
 mkdir -p "$AGENT_HOME/metrics"
@@ -169,7 +170,7 @@ if grep -Eq '#[0-9]+|[[:xdigit:]]{7,}|implement|canary|quarantine|rulings|owner|
 fi
 echo 'ok - daily summary hides IDs, hashes, and internal metrics'
 
-cat > "$AGENT_HOME/state/3007.json" <<'JSON'
+cat > "$REPORT_STATE_DIR/3007.json" <<'JSON'
 {"deploy_state":"deployed","deployed_sha":"fedcba9876543210"}
 JSON
 INCOMPLETE_EFFICIENCY="$(maintainer_health_mail_efficiency_block "$AGENT_HOME" daily "$REPORT_DAY" "$NOW")"

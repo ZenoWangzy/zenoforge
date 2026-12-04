@@ -29,7 +29,7 @@ fail() { echo "handoff-wait-stale.test.sh: $*" >&2; exit 1; }
 
 # A unit flagged hold_handoff_waiting is skipped by dispatch_pending. The flag is stale once no issue in its wait list
 # has a ready-for-agent state with a handoff episode (the shape of a unit whose issue became a tracker after the handoff).
-state_dir="$AGENT_HOME/state"; mkdir -p "$state_dir"
+state_dir="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"; mkdir -p "$state_dir"
 printf '%s\n' '{"state":"tracker","scheduler_handoff":{"episode":"2026-11-05T05:28:28Z"}}' > "$state_dir/5298.json"
 printf '%s\n' '{"state":"ready-for-agent","scheduler_handoff":{"episode":"hold-2026-11-03T03:02:27Z"}}' > "$state_dir/2095.json"
 printf '%s\n' '{"state":"tracker"}' > "$state_dir/4001.json"

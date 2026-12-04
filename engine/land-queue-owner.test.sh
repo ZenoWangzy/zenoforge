@@ -7,7 +7,8 @@ unset ENQUEUE_TIER ENQUEUE_ROLE ENQUEUE_PRIORITY ENQUEUE_FRONT ENQUEUE_REPLACE
 export AGENT_HOME="$test_env_root/agent" ZF_LAND_QUEUE_DIR="$test_env_root/queue"
 export ZF_NIGHT_DIR="$AGENT_HOME/night" OWNER_TEST_ISSUES="$test_env_root/issues" ZF_REPO=test/repo AGENT_DRY_RUN=0
 export FAKE_PS_OUTPUT="$test_env_root/ps-output"
-mkdir -p "$ZF_LAND_QUEUE_DIR/requests" "$ZF_NIGHT_DIR/hand-registry" "$AGENT_HOME/state" "$OWNER_TEST_ISSUES" "$test_env_root/wt"
+OWNER_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+mkdir -p "$ZF_LAND_QUEUE_DIR/requests" "$ZF_NIGHT_DIR/hand-registry" "$OWNER_STATE_DIR" "$OWNER_TEST_ISSUES" "$test_env_root/wt"
 jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$root/engine/model-policy.default.json" > "$AGENT_HOME/model-policy.json"
 export OWNER_TEST_GIT="$(command -v git)" ZF_HAND_REPO_DIR="$test_env_root/repo" ZF_REPO_DIR="$test_env_root/repo"
 "$OWNER_TEST_GIT" init -q -b fixture "$ZF_HAND_REPO_DIR"
@@ -68,7 +69,7 @@ fixture() {
   "$OWNER_TEST_GIT" -C "$ZF_HAND_REPO_DIR" worktree add --detach -q "$worktree" HEAD
   printf 'Owned issues: %s\nbrief\n' "$issue" > "$brief"
   printf '%s\n' '{"state":"OPEN","labels":[{"name":"on-hold"}],"comments":[]}' > "$OWNER_TEST_ISSUES/$issue.json"
-  printf '%s\n' '{"state":"on-hold","recut_children":[],"hold":{"holder":"supervisor","kind":"guarded-recut-repeat","created_at":"2026-10-29T00:00:00Z","release_condition":"finish continuation"}}' > "$AGENT_HOME/state/$issue.json"
+  printf '%s\n' '{"state":"on-hold","recut_children":[],"hold":{"holder":"supervisor","kind":"guarded-recut-repeat","created_at":"2026-10-29T00:00:00Z","release_condition":"finish continuation"}}' > "$OWNER_STATE_DIR/$issue.json"
   # Incident 15:15Z: LANDED was appended, but both STATUS lines stayed LANDING-QUEUED.
   printf 'STATUS: LANDING-QUEUED\nLANDED %s %040d\nSTATUS: LANDING-QUEUED\n' "$ticket" 1 > "$report"
   jq -n --arg ticket "$ticket" --arg name "$name" --arg wt "$worktree" --arg brief "$brief" --arg report "$report" \
@@ -81,7 +82,7 @@ fixture() {
 fixture hand-main-suites-red-1012 00000000000000000507
 printf 'Incremental continuation required after this independent budget candidate lands\n' >> "$report"
 recover
-[[ $(jq -r '.state' "$AGENT_HOME/state/$issue.json") == ready-for-agent ]] || fail 'landing continuation was not made schedulable'
+[[ $(jq -r '.state' "$OWNER_STATE_DIR/$issue.json") == ready-for-agent ]] || fail 'landing continuation was not made schedulable'
 jq -e --arg name "$name" '(.comments|length)==1 and (.comments[0].body|contains($name)) and (.comments[0].body|contains("Incremental continuation required"))' "$OWNER_TEST_ISSUES/$issue.json" >/dev/null || fail 'landing continuation lost owner or report context'
 [[ $(head -n 1 "$report") != 'STATUS: LANDING-QUEUED'* ]] || fail 'continuation left report queued on landed ticket'
 [[ $(jq -r .hand_owner_handoff "$ZF_LAND_QUEUE_DIR/requests/$ticket.json") == queued ]] || fail 'landing continuation not recorded'
@@ -107,13 +108,13 @@ echo 'PASS acknowledged addenda leave report and registry DONE'
 for prior_stage in awaiting-release concluded; do
   if [[ "$prior_stage" == awaiting-release ]]; then next_ticket=00000000000000000584; else next_ticket=00000000000000000585; fi
   fixture "hand-continuation-$prior_stage" "$next_ticket"
-  jq --arg state "$prior_stage" '.state=$state | del(.hold)' "$AGENT_HOME/state/$issue.json" > "$test_env_root/state.tmp"
-  mv "$test_env_root/state.tmp" "$AGENT_HOME/state/$issue.json"
+  jq --arg state "$prior_stage" '.state=$state | del(.hold)' "$OWNER_STATE_DIR/$issue.json" > "$test_env_root/state.tmp"
+  mv "$test_env_root/state.tmp" "$OWNER_STATE_DIR/$issue.json"
   jq --arg label "$prior_stage" '.labels=[{name:$label}]' "$OWNER_TEST_ISSUES/$issue.json" > "$test_env_root/issue.tmp"
   mv "$test_env_root/issue.tmp" "$OWNER_TEST_ISSUES/$issue.json"
   printf 'CONTINUATION: required after landing\n' >> "$report"
   recover
-  [[ $(jq -r '.state' "$AGENT_HOME/state/$issue.json") == ready-for-agent ]] || fail "$prior_stage continuation was not requeued"
+  [[ $(jq -r '.state' "$OWNER_STATE_DIR/$issue.json") == ready-for-agent ]] || fail "$prior_stage continuation was not requeued"
   jq -e '(.comments|length)==1 and (.comments[0].body|contains("CONTINUATION: required after landing"))' "$OWNER_TEST_ISSUES/$issue.json" >/dev/null || fail "$prior_stage continuation lost its report"
 done
 echo 'PASS continuation after an awaiting-release or concluded state returns to scheduler'
@@ -149,7 +150,7 @@ recover
 [[ $(jq '.comments|length' "$OWNER_TEST_ISSUES/$issue.json") == 0 ]] || fail 'live owner was dispatched twice'
 : > "$FAKE_PS_OUTPUT"
 recover
-[[ $(jq '.comments|length' "$OWNER_TEST_ISSUES/$issue.json") == 1 && $(jq -r '.state' "$AGENT_HOME/state/$issue.json") == ready-for-agent ]] || fail 'exited continuation owner not queued'
+[[ $(jq '.comments|length' "$OWNER_TEST_ISSUES/$issue.json") == 1 && $(jq -r '.state' "$OWNER_STATE_DIR/$issue.json") == ready-for-agent ]] || fail 'exited continuation owner not queued'
 recover
 [[ $(jq '.comments|length' "$OWNER_TEST_ISSUES/$issue.json") == 1 ]] || fail 'live-to-exited continuation duplicated'
 echo 'PASS running owner defers to exit; recovery handles exit race without duplicate'

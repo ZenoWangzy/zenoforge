@@ -542,8 +542,9 @@ assert_contains "...keeps legacy release selector from dispatching it again" \
 # A failed outbox write leaves deployed proof marked for the scheduler's next
 # tick; a successful retry queues it and clears only that marker.
 OUTCOME_RECOVERY_HOME="$CONCLUDE_HOME/outcome-recovery"
-mkdir -p "$OUTCOME_RECOVERY_HOME/state"
-echo '{"deployed_sha":"abc1234","maintainer_outcome_pending":true}' > "$OUTCOME_RECOVERY_HOME/state/500099.json"
+OUTCOME_RECOVERY_STATE_DIR="$(test_state_dir_for "$OUTCOME_RECOVERY_HOME" "$ZF_REPO")"
+mkdir -p "$OUTCOME_RECOVERY_STATE_DIR"
+echo '{"deployed_sha":"abc1234","maintainer_outcome_pending":true}' > "$OUTCOME_RECOVERY_STATE_DIR/500099.json"
 OUTCOME_RECOVERY_FAIL_OUT="$(
   AGENT_HOME="$OUTCOME_RECOVERY_HOME" DRY_RUN=0 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -553,7 +554,7 @@ OUTCOME_RECOVERY_FAIL_OUT="$(
 )"
 assert_contains "failed outcome queue write stays retryable" "$OUTCOME_RECOVERY_FAIL_OUT" "exit=1"
 assert_eq "failed queue write preserves the recovery marker" "true" \
-  "$(jq -r '.maintainer_outcome_pending' "$OUTCOME_RECOVERY_HOME/state/500099.json")"
+  "$(jq -r '.maintainer_outcome_pending' "$OUTCOME_RECOVERY_STATE_DIR/500099.json")"
 OUTCOME_RECOVERY_OK_OUT="$(
   AGENT_HOME="$OUTCOME_RECOVERY_HOME" DRY_RUN=0 REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -563,7 +564,7 @@ OUTCOME_RECOVERY_OK_OUT="$(
 )"
 assert_contains "retry queues the deployed issue and clears marker" "$OUTCOME_RECOVERY_OK_OUT" "queued:500099:abc1234"
 assert_eq "successful queue retry clears only the recovery marker" "false" \
-  "$(jq -r 'has("maintainer_outcome_pending")' "$OUTCOME_RECOVERY_HOME/state/500099.json")"
+  "$(jq -r 'has("maintainer_outcome_pending")' "$OUTCOME_RECOVERY_STATE_DIR/500099.json")"
 
 echo '{"attempts":1,"acceptor":"reporter","run":{"evidence":{"pr_number":794,"review_verdict":"READY","ci_outcome":"pass"}}}' > "$CONCLUDE_STATE_DIR/500013.json"
 CONCLUDE_REPORTER_PROPEN_OUT="$(
@@ -653,19 +654,19 @@ for n in 510001 510002 510003 510004 510005 510006 510007; do
 done
 jq -n --arg j job-510001 \
   '{attempts:1,web_advisor_provider_job_id:$j,web_advisor_provider_job_started_at:1,web_advisor_provider_job_episode_seq:2,run:{evidence:{pr_number:"1",pr_head_sha:"0123456789abcdef0123456789abcdef01234567",mandatory_checks:{status:"passed",head_sha:"0123456789abcdef0123456789abcdef01234567"}}}}' \
-  > "$CLEAR_HOME/state/510001.json"
+  > "$CLEAR_STATE_DIR/510001.json"
 jq -n --arg j job-510002 \
   '{attempts:1,acceptor:"none",deploy_state:"deployed",deployed_sha:"sha",web_advisor_provider_job_id:$j,web_advisor_provider_job_started_at:1,web_advisor_provider_job_episode_seq:2,run:{outcome:"merged",evidence:{pr_number:"2",pr_head_sha:"0123456789abcdef0123456789abcdef01234567",mandatory_checks:{status:"passed",head_sha:"0123456789abcdef0123456789abcdef01234567"},real_user_path:"Feature surface: authenticated /chat/ photo attachment send URL: x Visible DOM: y Same-run network: z"}}}' \
-  > "$CLEAR_HOME/state/510002.json"
+  > "$CLEAR_STATE_DIR/510002.json"
 jq -n --arg j job-510003 \
   '{attempts:1,web_advisor_provider_job_id:$j,web_advisor_provider_job_started_at:1,web_advisor_provider_job_episode_seq:2,run:{evidence:{pr_number:"3",review_verdict:"READY",ci_outcome:"pass"}}}' \
-  > "$CLEAR_HOME/state/510003.json"
+  > "$CLEAR_STATE_DIR/510003.json"
 jq -n --arg j job-510004 \
   '{attempts:1,web_advisor_provider_job_id:$j,web_advisor_provider_job_started_at:1,web_advisor_provider_job_episode_seq:2,run:{evidence:{duplicate_of:1}}}' \
-  > "$CLEAR_HOME/state/510004.json"
+  > "$CLEAR_STATE_DIR/510004.json"
 jq -n \
   '{attempts:1,run:{evidence:{pr_head_sha:"0123456789abcdef0123456789abcdef01234567",mandatory_checks:{status:"passed",head_sha:"0123456789abcdef0123456789abcdef01234567"}}}}' \
-  > "$CLEAR_HOME/state/510005.json"
+  > "$CLEAR_STATE_DIR/510005.json"
 CLEAR_OUT="$(
   AGENT_HOME="$CLEAR_HOME" AGENT_DRY_RUN=0 REPO="test/repo" ZF_REPO="test/repo" bash -c '
     source "$0/lib.sh"

@@ -185,7 +185,7 @@ write_workers '{workers:[]}'
 dispatch_selected_review "$unit_json" || fail 'Haiku fallback did not dispatch during a GLM hold'
 [[ "$DISPATCH_MODEL:$DISPATCH_EFFORT" == 'claude-haiku-5-5:high' ]] || fail "GLM hold selected $DISPATCH_MODEL:$DISPATCH_EFFORT instead of Haiku"
 grep -Fq 'review-family fallback unit=glm-held-haiku author=codex reviewer=claude-haiku-5-5 reason=glm hold' "$LOG" || fail 'Haiku fallback line did not record the GLM hold'
-fallback_state="$AGENT_HOME/state/91117.json"
+fallback_state="$STATE_DIR/91117.json"
 jq -e '.review_provider_fallback_history[-1].used == "claude:claude-haiku-5-5:high"
   and .review_provider_fallback_history[-1].reason == "glm hold"' "$fallback_state" >/dev/null \
   || fail 'Haiku fallback was missing from the issue fallback history'

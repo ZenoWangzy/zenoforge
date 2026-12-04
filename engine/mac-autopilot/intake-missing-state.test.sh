@@ -16,7 +16,8 @@ MAX=1
 CFG='{"issue_intake":{"enabled":true,"max_upstream":8,"max_ready":30,"ready_buffer":0,"labels":[],"product_labels":["ready-for-agent"]}}'
 HANDOFF_PR_CENSUS='[]'
 HANDOFF_CENSUS_PARTIAL=0
-mkdir -p "$AGENT_HOME/state" "$A/alerts"
+STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+mkdir -p "$STATE_DIR" "$A/alerts"
 : > "$LOG"
 printf '%s\n' '{"units":[{"id":"issue-2826","issue":2826,"branch":"agent/issue-2826","stage":"blocked-external","pr":null}]}' > "$UNITS"
 
@@ -38,7 +39,7 @@ candidate_json="$(jq -cn '{number:2826,title:"fixture",body:"",state:"OPEN",labe
 candidate64="$(printf '%s' "$candidate_json" | base64 | tr -d '\n')"
 intake_candidates() { printf '2826\tpr\tfixture\t[]\t%s\n' "$candidate64"; }
 
-state_file="$AGENT_HOME/state/2826.json"
+state_file="$STATE_DIR/2826.json"
 [[ ! -e "$state_file" ]] || { echo 'not ok - fixture state file must be missing' >&2; exit 1; }
 register_new_issues || { echo 'not ok - intake failed for a candidate without optional state' >&2; exit 1; }
 if grep -Fq 'jqf error' "$LOG"; then

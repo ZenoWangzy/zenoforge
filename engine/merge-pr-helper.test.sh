@@ -807,8 +807,9 @@ PR_BODY=gh-error
 if merge_pr_static_scans_ok 17 >"$fixture/check-output" 2>&1; then fail 'an unreadable PR skipped the static scans'; fi
 PR_BODY=$'## prior-art\nno external prior art: test fixture'
 scan_tree="$fixture/static-scans"
-mkdir -p "$scan_tree/engine"
+mkdir -p "$scan_tree/engine/lib.d"
 cp "$MODEL_POLICY_TEST_REPO/engine/"{test-env.sh,model-policy.default.json,source-extract-ratchet.test.sh,codex-plugins-off-lint.test.sh} "$scan_tree/engine/"
+cp "$MODEL_POLICY_TEST_REPO/engine/lib.d/repo-state-scope.sh" "$scan_tree/engine/lib.d/"
 printf '0\tengine/source-extract-ratchet.test.sh\n0\tengine/codex-plugins-off-lint.test.sh\n' > "$scan_tree/engine/source-extract-baseline.txt"
 for scan in jq-arg-safety jq-regex-safety scheduler-gh-timeout-safety zcode-launch-set; do printf '#!/usr/bin/env bash\nexit 0\n' > "$scan_tree/engine/$scan.test.sh"; done
 printf '%s%s%s%s\n' 'sed -n ' "'" '/^hidden() {/,/^}/p' "' engine/suite.sh" > "$scan_tree/engine/new.test.sh"

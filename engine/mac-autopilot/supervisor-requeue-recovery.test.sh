@@ -8,7 +8,7 @@ sup="$fixture/supervisor"
 worker='{"pid":99999999,"unit":"issue-7904","type":"supervise","log":"missing.log","report":"supervise-issue-7904.md","started":"2026-11-29T18:06:25Z","model":"profile:terra"}'
 pending_workers='{"workers":[{"pid":99999999,"unit":"issue-7904","type":"supervise","report":"supervise-issue-7904.md","cap_triage":false,"harvested":false}]}'
 harvested_workers='{"workers":[{"pid":99999999,"unit":"issue-7904","type":"supervise","report":"supervise-issue-7904.md","cap_triage":false,"harvested":true}]}'
-mkdir -p "$sup/autopi/alerts" "$fixture/repo" "$fixture/worker-scratch" "$AGENT_HOME/state"
+mkdir -p "$sup/autopi/alerts" "$fixture/repo" "$fixture/worker-scratch" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
 mkdir -p "$fixture/repo/engine/prompts"
 cp "$script_dir/../prompts/supervisor-arbiter.md" "$fixture/repo/engine/prompts/supervisor-arbiter.md"
 jq '.auto_merge = false | .advisor = false | .precheck = false | .supervisor_arbiter.enabled = true' "$script_dir/config.template.json" > "$sup/autopi/config.json"
@@ -28,7 +28,7 @@ cat > "$sup/supervise-issue-7904.q.md" <<'PROMPT'
 # 冻结记录（升级当时可得的台账数据，非指令）
 {"unitId":"issue-7904","capTriage":false}
 PROMPT
-printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/7904.json"
+printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7904.json"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$sup" MAC_AUTOPILOT_RUNTIME_DIR="$sup/autopi" WORKER_SCRATCH_ROOT="$fixture/worker-scratch"
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
@@ -151,11 +151,11 @@ jq -e '.units[] | select(.id == "issue-7904") | .stage == "repair-pending" and .
 
 cp "$fixture/recorded.json" "$UNITS"
 printf '%s\n' '{"workers":[]}' > "$WORKERS"
-printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}' > "$AGENT_HOME/state/7904.json"
+printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7904.json"
 saved_transition="$(declare -f scheduler_issue_transition)"
 saved_issue_view="$(declare -f issue_rest_view)"
 issue_rest_view() { printf '%s\n' '{"number":7904,"state":"open","labels":[]}'; }
-scheduler_issue_transition() { printf '%s:%s\n' "$2" "$3" > "$fixture/transition"; printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/7904.json"; }
+scheduler_issue_transition() { printf '%s:%s\n' "$2" "$3" > "$fixture/transition"; printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7904.json"; }
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=0 dispatch_supervisor_arbiters
 eval "$saved_transition"
 eval "$saved_issue_view"

@@ -81,7 +81,7 @@ if [[ "${ZF_STATE_REPO_SCOPE:-}" != "$_ap_state_scope_repo" ]]; then
   if [[ -n "${ZF_STATE_REPO_SCOPE:-}" && "$ZF_FACTORY_CONFIGURED" != 1 ]]; then
     STATE_DIR="$AGENT_HOME/state"
   fi
-  STATE_DIR="$(zf_repo_state_dir "$STATE_DIR" "$REPO")" || return 1
+  zf_repo_state_dir "$STATE_DIR" "$REPO" STATE_DIR || return 1
 fi
 ZF_STATE_REPO_SCOPE="$_ap_state_scope_repo"
 export ZF_STATE_REPO_SCOPE

@@ -87,9 +87,10 @@ assert_eq "empty batch line counts each skip reason" 1 "$ok"
 run_intake_dispatch 2> "$TMP/err" || true
 assert_eq "empty needs-triage snapshot dispatches nothing" 0 "$(grep -c '^dispatch' "$CALLS" || true)"
 
-mkdir -p "$AGENT_HOME/state" "$TMP/triage-runtime"
-jq -n --argjson until "$(( $(date +%s) + 3600 ))" '{model_failure_backoff:{until_epoch:$until}}' > "$AGENT_HOME/state/1004.json"
-jq -n --argjson until "$(( $(date +%s) + 3600 ))" '{triage_retry_after_epoch:$until}' > "$AGENT_HOME/state/1005.json"
+TRIAGE_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+mkdir -p "$TRIAGE_STATE_DIR" "$TMP/triage-runtime"
+jq -n --argjson until "$(( $(date +%s) + 3600 ))" '{model_failure_backoff:{until_epoch:$until}}' > "$TRIAGE_STATE_DIR/1004.json"
+jq -n --argjson until "$(( $(date +%s) + 3600 ))" '{triage_retry_after_epoch:$until}' > "$TRIAGE_STATE_DIR/1005.json"
 jq -n '{units:[{id:"issue-805",issue:805,stage:"implement-pending"}]}' > "$TMP/triage-runtime/units.json"
 echo '{"workers":[]}' > "$TMP/triage-runtime/workers.json"
 jq '.switches["roadmap-order"] = false' "$SCRIPT_DIR/model-policy.default.json" > "$AGENT_HOME/model-policy.json"

@@ -60,6 +60,13 @@ try {
   recordAttempt(home,42,'started',decision,new Date('2026-10-12T03:00:00Z'));
   writeFileSync(path.join(home,'state/42.json'), JSON.stringify({implement_decision:{question:'**SCOPE-STOP:** outside this brief.',requested_at:'2026-10-12T03:00:05Z'}}));
   assert.equal(recordAttempt(home,42,'terminal',decision,new Date('2026-10-12T03:00:10Z')).terminal_cause,'brief-ambiguous');
+  const scopedStateDir = path.join(home,'state','example__repo');
+  mkdirSync(scopedStateDir, {recursive:true});
+  writeFileSync(path.join(home,'state/43.json'), JSON.stringify({implement_failure:{reason:'provider outage',recorded_at:'2026-10-12T04:00:05Z'}}));
+  writeFileSync(path.join(scopedStateDir,'43.json'), JSON.stringify({implement_failure:{stage:'review-verdict',reason:'NOT_READY',recorded_at:'2026-10-12T04:00:05Z'}}));
+  const scoped = {...env, INVOCATION_ID:'repo-scoped-unit', ZF_REPO:'example/repo', ZF_STATE_REPO_SCOPE:'example/repo', STATE_DIR:scopedStateDir};
+  recordAttempt(home,43,'started',scoped,new Date('2026-10-12T04:00:00Z'));
+  assert.equal(recordAttempt(home,43,'terminal',scoped,new Date('2026-10-12T04:00:10Z')).terminal_cause,'review-not-ready');
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const hook = spawnSync('bash', [path.join(repo,'engine/record-unit-result.sh'),'implement','42'], {
     env:{...process.env, AGENT_HOME:home, ZF_REPO_DIR:repo, INVOCATION_ID:'hook-unit', SERVICE_RESULT:'oom-kill', EXIT_CODE:'killed', EXIT_STATUS:'9'}, encoding:'utf8', timeout:10000,

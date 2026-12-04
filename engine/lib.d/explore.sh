@@ -277,7 +277,7 @@ explore_start_unit() {
 }
 
 explore_dispatch_live_release() (
-  local live_file="$AGENT_HOME/state/live-sha.json" sha at age run_dir state unit now started_epoch started_age lockfd status reason mode wall
+  local live_file="$STATE_DIR/live-sha.json" sha at age run_dir state unit now started_epoch started_age lockfd status reason mode wall
   [[ -r "$live_file" ]] || return 0
   sha="$(jq -r '.sha // empty' "$live_file" 2>/dev/null || true)"
   at="$(jq -r '.at // empty' "$live_file" 2>/dev/null || true)"

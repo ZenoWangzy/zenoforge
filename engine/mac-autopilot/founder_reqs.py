@@ -219,7 +219,7 @@ def collect(units, repo, rulings_path, runtime, agent_home, lib):
     import ledger_history, live_delivery, release_retained
     try: rulings = json.load(open(rulings_path)).get("rulings") or []
     except (OSError, ValueError): rulings = []
-    live = live_delivery.read_live_sha(agent_home)
+    live = live_delivery.read_live_sha(agent_home, repo)
     live_merge_shas = live_delivery.ancestor_shas(live_delivery.repository_root(), live["sha"]) if live else set()
     held = release_retained.held_at(runtime)
     needed = set(held) | {int(u["issue"]) for u in units if set(u.get("labels") or []) & set(LABELS) and u.get("stage") != "closed"

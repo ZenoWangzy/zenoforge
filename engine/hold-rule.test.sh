@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
+HOLD_RULE_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 # hold.sh --rule refuses a hold that is neither scheduler-stop-loss nor on the supervisor/head allowlist, and a non-owner comment.
 export ZF_REPO=test/repo ZF_REPO_DIR="$MODEL_POLICY_TEST_REPO" AGENT_DRY_RUN=0
@@ -12,9 +13,9 @@ body='{"issue_url":"https://api.github.com/repos/test/repo/issues/5","author_ass
 if [[ " $* " == *" --include "* ]]; then printf 'HTTP/1.1 200 OK\n\n%s\n' "$body"; else printf '%s\n' "$body"; fi
 EOT
 chmod +x "$test_env_bin/gh"
-mkdir -p "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
-echo '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/5.json"
-echo '{"state":"on-hold","hold":{"holder":"other"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/6.json"
+mkdir -p "$HOLD_RULE_STATE_DIR"
+echo '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}' > "$HOLD_RULE_STATE_DIR/5.json"
+echo '{"state":"on-hold","hold":{"holder":"other"}}' > "$HOLD_RULE_STATE_DIR/6.json"
 assert_rule_refusal() { # name expected-rc command... — every refusal has an explanation on stderr
   local name="$1" expected="$2" rc=0; shift 2
   "$@" > "$test_env_root/$name.out" 2> "$test_env_root/$name.err" || rc=$?
@@ -38,7 +39,9 @@ eval "$original_state_read"
   fixture_engine="$test_env_root/hold-rule-engine"
   fixture_runtime="$test_env_root/hold-rule-autopi"
   fixture_bin="$test_env_root/hold-rule-bin"
-  mkdir -p "$fixture_engine/mac-autopilot" "$fixture_runtime" "$fixture_bin" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+  HOLD_RULE_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+  export HOLD_RULE_STATE_DIR
+  mkdir -p "$fixture_engine/mac-autopilot" "$fixture_runtime" "$fixture_bin" "$HOLD_RULE_STATE_DIR"
   cp "$SCRIPT_DIR/task-state.mjs" "$fixture_engine/task-state.mjs"
   cat > "$fixture_engine/mac-autopilot/scheduler.sh" <<'EOT'
 #!/usr/bin/env bash
@@ -46,8 +49,8 @@ set -euo pipefail
 if [[ "${1:-}" == --rule-check && "${3:-}" == requeue ]]; then printf '%s\n' 'would-apply scheduler.sh --rule issue-7 --requeue'; exit 0; fi
 [[ "${1:-}" == --rule && "${3:-}" == requeue ]] || exit 64
 if [[ "${HOLD_RULE_FAKE_FAIL:-0}" == 1 ]]; then exit 1; fi
-jq '.state = "ready-for-agent" | .hold = null' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json" > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json.tmp"
-mv "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json.tmp" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json"
+jq '.state = "ready-for-agent" | .hold = null' "$HOLD_RULE_STATE_DIR/7.json" > "$HOLD_RULE_STATE_DIR/7.json.tmp"
+mv "$HOLD_RULE_STATE_DIR/7.json.tmp" "$HOLD_RULE_STATE_DIR/7.json"
 jq --arg id "$2" '(.units[] | select(.id == $id) | .stage) = "rereview-pending" | (.units[] | select(.id == $id) | .history) += [{"stage":"supervisor-requeue"}]' "$MAC_AUTOPILOT_RUNTIME_DIR/units.json" > "$MAC_AUTOPILOT_RUNTIME_DIR/units.json.tmp"
 mv "$MAC_AUTOPILOT_RUNTIME_DIR/units.json.tmp" "$MAC_AUTOPILOT_RUNTIME_DIR/units.json"
 EOT
@@ -61,22 +64,22 @@ EOT
   PATH="$fixture_bin:$PATH"
   _AGENT_LIB_DIR="$fixture_engine"
   export MAC_AUTOPILOT_RUNTIME_DIR="$fixture_runtime" OPEN_ISSUE_BLOCKER_GRAPH_JSON='[]'
-  printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss","kind":"conclusion","created_at":"before"},"recut_children":[]}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json"
+  printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss","kind":"conclusion","created_at":"before"},"recut_children":[]}' > "$HOLD_RULE_STATE_DIR/7.json"
   printf '%s\n' '{"units":[{"id":"issue-7","issue":7,"stage":"supervisor-review","pr":12,"lane":"pr","branch":"agent/issue-7","history":[{"stage":"review-request-changes"}]}]}' > "$fixture_runtime/units.json"
   rc=0
   hold_rule 7 requeue 9 > "$test_env_root/hold-rule-requeue.out" 2>&1 || rc=$?
-  [ "$rc" = 0 ] && jq -e '.state == "ready-for-agent" and .hold == null' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json" >/dev/null && jq -e '.units[0].stage == "rereview-pending" and .units[0].history[-1].stage == "supervisor-requeue"' "$fixture_runtime/units.json" >/dev/null || {
+  [ "$rc" = 0 ] && jq -e '.state == "ready-for-agent" and .hold == null' "$HOLD_RULE_STATE_DIR/7.json" >/dev/null && jq -e '.units[0].stage == "rereview-pending" and .units[0].history[-1].stage == "supervisor-requeue"' "$fixture_runtime/units.json" >/dev/null || {
     echo "FAIL: successful requeue did not return success with the unit requeued" >&2
     cat "$test_env_root/hold-rule-requeue.out" >&2
     exit 1
   }
   printf 'ok - hold --rule returns success when requeue already released the hold\n'
-  printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss","kind":"conclusion","created_at":"before"},"recut_children":[]}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json"
+  printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss","kind":"conclusion","created_at":"before"},"recut_children":[]}' > "$HOLD_RULE_STATE_DIR/7.json"
   printf '%s\n' '{"units":[{"id":"issue-7","issue":7,"stage":"supervisor-review","pr":12,"lane":"pr","branch":"agent/issue-7","history":[{"stage":"review-request-changes"}]}]}' > "$fixture_runtime/units.json"
   export HOLD_RULE_FAKE_FAIL=1
   rc=0
   hold_rule 7 requeue 9 > "$test_env_root/hold-rule-failed-requeue.out" 2> "$test_env_root/hold-rule-failed-requeue.err" || rc=$?
-  [ "$rc" -ne 0 ] && [ -s "$test_env_root/hold-rule-failed-requeue.err" ] && jq -e '.state == "on-hold" and .hold.holder == "scheduler-stop-loss"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json" >/dev/null && jq -e '.units[0].stage == "supervisor-review"' "$fixture_runtime/units.json" >/dev/null || {
+  [ "$rc" -ne 0 ] && [ -s "$test_env_root/hold-rule-failed-requeue.err" ] && jq -e '.state == "on-hold" and .hold.holder == "scheduler-stop-loss"' "$HOLD_RULE_STATE_DIR/7.json" >/dev/null && jq -e '.units[0].stage == "supervisor-review"' "$fixture_runtime/units.json" >/dev/null || {
     echo "FAIL: failed requeue did not remain non-zero with the unit unchanged" >&2
     exit 1
   }
@@ -94,19 +97,19 @@ if [[ " $* " == *" --include "* ]]; then printf 'HTTP/1.1 200 OK\n\n%s\n' "$body
 EOT
   unset HOLD_RULE_FAKE_FAIL
   release_calls="$test_env_root/hold-rule-release.calls"
-  state_requeue() { printf '%s\n' "$1 $2" >> "$release_calls"; jq "$4 | .state = \"ready-for-agent\" | .hold = null" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json" > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json.tmp"; mv "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json.tmp" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json"; }
+  state_requeue() { printf '%s\n' "$1 $2" >> "$release_calls"; jq "$4 | .state = \"ready-for-agent\" | .hold = null" "$HOLD_RULE_STATE_DIR/$1.json" > "$HOLD_RULE_STATE_DIR/$1.json.tmp"; mv "$HOLD_RULE_STATE_DIR/$1.json.tmp" "$HOLD_RULE_STATE_DIR/$1.json"; }
   allow_case() { # holder kind comment expect(released|refused|foreign)
     : > "$release_calls"
-    jq -cn --arg h "$1" --arg k "$2" '{state:"on-hold",hold:{holder:$h,kind:$k,release_condition:"why held",created_at:"before"},recut_children:[]}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json"
+    jq -cn --arg h "$1" --arg k "$2" '{state:"on-hold",hold:{holder:$h,kind:$k,release_condition:"why held",created_at:"before"},recut_children:[]}' > "$HOLD_RULE_STATE_DIR/7.json"
     printf '%s\n' '{"units":[{"id":"issue-7","issue":7,"stage":"supervisor-review","pr":12,"lane":"pr","branch":"agent/issue-7","history":[{"stage":"review-request-changes"}]}]}' > "$fixture_runtime/units.json"
     rc=0; hold_rule 7 requeue "$3" > "$test_env_root/hold-rule-allow.out" 2>&1 || rc=$?
     case "$4" in
       released)
         [ "$rc" = 0 ] && [ "$(cat "$release_calls")" = "7 release-hold" ] \
-          && jq -e --arg h "$1" --arg k "$2" '.state == "ready-for-agent" and .hold == null and .hold_release_rulings[0].holder == $h and .hold_release_rulings[0].kind == $k and .hold_release_rulings[0].reason == "why held" and .hold_release_rulings[0].comment_id == 9' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json" >/dev/null \
+          && jq -e --arg h "$1" --arg k "$2" '.state == "ready-for-agent" and .hold == null and .hold_release_rulings[0].holder == $h and .hold_release_rulings[0].kind == $k and .hold_release_rulings[0].reason == "why held" and .hold_release_rulings[0].comment_id == 9' "$HOLD_RULE_STATE_DIR/7.json" >/dev/null \
           && jq -e '.units[0].stage == "rereview-pending" and .units[0].history[-1].stage == "supervisor-requeue"' "$fixture_runtime/units.json" >/dev/null || { echo "FAIL: $1/$2 hold not released, recorded and ruled" >&2; cat "$test_env_root/hold-rule-allow.out" >&2; exit 1; } ;;
       *)
-        [ "$rc" -ne 0 ] && [ ! -s "$release_calls" ] && jq -e --arg h "$1" '.state == "on-hold" and .hold.holder == $h and (has("hold_release_rulings") | not)' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json" >/dev/null \
+        [ "$rc" -ne 0 ] && [ ! -s "$release_calls" ] && jq -e --arg h "$1" '.state == "on-hold" and .hold.holder == $h and (has("hold_release_rulings") | not)' "$HOLD_RULE_STATE_DIR/7.json" >/dev/null \
           && jq -e '.units[0].stage == "supervisor-review"' "$fixture_runtime/units.json" >/dev/null || { echo "FAIL: $1/$2 with comment $3 was not refused untouched" >&2; cat "$test_env_root/hold-rule-allow.out" >&2; exit 1; }
         [ "$4" != foreign ] || grep -Fq 'is held by someone other than scheduler-stop-loss' "$test_env_root/hold-rule-allow.out" || { echo "FAIL: $1/$2 refusal message changed" >&2; exit 1; } ;;
     esac
@@ -116,9 +119,9 @@ EOT
   for pair in founder:manual unknown:production-access supervisor:external-deliverable head:production-access vecta-aa:manual supervisor-inbox:supervisor-inbox; do allow_case "${pair%%:*}" "${pair#*:}" 9 foreign; done
   # scheduler-stop-loss: today's path, the fixture scheduler releases the hold and no ruling record or state_requeue is written.
   : > "$release_calls"
-  printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss","kind":"conclusion","created_at":"before"},"recut_children":[]}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json"
+  printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss","kind":"conclusion","created_at":"before"},"recut_children":[]}' > "$HOLD_RULE_STATE_DIR/7.json"
   printf '%s\n' '{"units":[{"id":"issue-7","issue":7,"stage":"supervisor-review","pr":12,"lane":"pr","branch":"agent/issue-7","history":[{"stage":"review-request-changes"}]}]}' > "$fixture_runtime/units.json"
-  hold_rule 7 requeue 9 >/dev/null 2>&1 && [ ! -s "$release_calls" ] && jq -e '.hold == null and (has("hold_release_rulings") | not)' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json" >/dev/null || { echo "FAIL: stop-loss release changed" >&2; exit 1; }
+  hold_rule 7 requeue 9 >/dev/null 2>&1 && [ ! -s "$release_calls" ] && jq -e '.hold == null and (has("hold_release_rulings") | not)' "$HOLD_RULE_STATE_DIR/7.json" >/dev/null || { echo "FAIL: stop-loss release changed" >&2; exit 1; }
   printf 'ok - hold --rule releases allowlisted supervisor/head holds on an owner comment and refuses every other holder\n'
 )
 printf 'ok - hold --rule refuses foreign holds and non-owner comments\n'
@@ -161,7 +164,7 @@ printf 'ok - rule_entry reroute releases a blocker; requeue moves supervisor-rev
   echo '{"workers":[]}' > "$test_env_root/sup/autopi/workers.json"
   echo '{"units":[{"id":"issue-20","issue":20,"stage":"closed","task":"t","branch":"b","history":[]},{"id":"issue-21","issue":21,"stage":"closed","task":"t","branch":"b","history":[]},{"id":"issue-22","issue":22,"stage":"closed","task":"t","branch":"b","history":[]},{"id":"issue-23","issue":23,"stage":"closed","task":"t","branch":"b","history":[]},{"id":"issue-24","issue":24,"stage":"closed","task":"t","branch":"b","history":[]},{"id":"issue-25","issue":25,"stage":"closed","task":"t","branch":"b","history":[]}]}' > "$test_env_root/sup/autopi/units.json"
   source "$SCRIPT_DIR/mac-autopilot/scheduler.sh"
-  scheduler_issue_state() { cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json"; }
+  scheduler_issue_state() { cat "$HOLD_RULE_STATE_DIR/$1.json"; }
   gh() { # the state check is REST only (the GraphQL issue view read is what the rate limit emptied); FAIL makes it unreadable
     if [[ "$1" == api && "$2" == repos/test/repo/issues/* && $# == 2 ]]; then # the requeue refresh (issue_rest_view); scheduler_issue_transition is stubbed and ignores it
       [[ "${FAKE_REFRESH_READ:-}" != FAIL ]] || return 1
@@ -169,13 +172,13 @@ printf 'ok - rule_entry reroute releases a blocker; requeue moves supervisor-rev
     fi
     [[ "$1" == api && "$2" == repos/test/repo/issues/* && "$4" == .state && "$FAKE_ISSUE_STATE" != FAIL ]] || return 1
     printf '%s\n' "$FAKE_ISSUE_STATE"; }
-  scheduler_issue_transition() { jq '.state = "ready-for-agent" | .hold = null' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json" > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json.tmp" && mv "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json.tmp" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json"; }
-  stop_loss_state() { printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json"; }
+  scheduler_issue_transition() { jq '.state = "ready-for-agent" | .hold = null' "$HOLD_RULE_STATE_DIR/$1.json" > "$HOLD_RULE_STATE_DIR/$1.json.tmp" && mv "$HOLD_RULE_STATE_DIR/$1.json.tmp" "$HOLD_RULE_STATE_DIR/$1.json"; }
+  stop_loss_state() { printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}' > "$HOLD_RULE_STATE_DIR/$1.json"; }
   stop_loss_state 20; stop_loss_state 21; stop_loss_state 23; stop_loss_state 25
-  printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/22.json"
-  printf '%s\n' '{"state":"on-hold","hold":{"holder":"other"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/24.json"
+  printf '%s\n' '{"state":"ready-for-agent"}' > "$HOLD_RULE_STATE_DIR/22.json"
+  printf '%s\n' '{"state":"on-hold","hold":{"holder":"other"}}' > "$HOLD_RULE_STATE_DIR/24.json"
   FAKE_ISSUE_STATE=open; rule_entry issue-20 requeue u "" ""
-  [ "$(jq -r '.units[]|select(.id=="issue-20")|.stage' "$UNITS")" = implement-pending ] && jq -e '.state == "ready-for-agent" and .hold == null' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/20.json" >/dev/null || { echo "FAIL: closed stop-loss unit did not requeue with its hold released" >&2; exit 1; }
+  [ "$(jq -r '.units[]|select(.id=="issue-20")|.stage' "$UNITS")" = implement-pending ] && jq -e '.state == "ready-for-agent" and .hold == null' "$HOLD_RULE_STATE_DIR/20.json" >/dev/null || { echo "FAIL: closed stop-loss unit did not requeue with its hold released" >&2; exit 1; }
   FAKE_ISSUE_STATE=closed; rc=0; rule_entry issue-21 requeue u "" "" > "$test_env_root/closed-21.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -q -- '--recut' "$test_env_root/closed-21.out" && ! grep -q -- '--reroute' "$test_env_root/closed-21.out" || { echo "FAIL: closed issue requeue hint" >&2; cat "$test_env_root/closed-21.out" >&2; exit 1; }
   [ "$(jq -r '.units[]|select(.id=="issue-21")|.stage' "$UNITS")" = closed ] || { echo "FAIL: refused closed issue requeue changed the unit" >&2; exit 1; }
@@ -187,13 +190,13 @@ printf 'ok - rule_entry reroute releases a blocker; requeue moves supervisor-rev
   for act in requeue reroute; do
     FAKE_ISSUE_STATE=FAIL; rc=0; rule_entry issue-25 "$act" u "dead" "" > "$test_env_root/closed-25-$act.out" 2>&1 || rc=$?
     [ "$rc" = 75 ] && grep -q -- 'could not be read' "$test_env_root/closed-25-$act.out" && ! grep -q -- '--recut' "$test_env_root/closed-25-$act.out" && ! grep -q -- '--requeue' "$test_env_root/closed-25-$act.out" || { echo "FAIL: unreadable closed state ($act) gave the wrong refusal" >&2; cat "$test_env_root/closed-25-$act.out" >&2; exit 1; }
-    [ "$(jq -r '.units[]|select(.id=="issue-25")|.stage' "$UNITS")" = closed ] && jq -e '.state == "on-hold" and .hold.holder == "scheduler-stop-loss"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/25.json" >/dev/null || { echo "FAIL: unreadable closed state ($act) changed the unit or released its hold" >&2; exit 1; }
+    [ "$(jq -r '.units[]|select(.id=="issue-25")|.stage' "$UNITS")" = closed ] && jq -e '.state == "on-hold" and .hold.holder == "scheduler-stop-loss"' "$HOLD_RULE_STATE_DIR/25.json" >/dev/null || { echo "FAIL: unreadable closed state ($act) changed the unit or released its hold" >&2; exit 1; }
   done
   # The state read works but the refresh read behind the requeue fails: refuse, keep the hold and the unit.
   jq '.units += [{"id":"issue-26","issue":26,"stage":"closed","task":"t","branch":"b","history":[]}]' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"; stop_loss_state 26
   FAKE_ISSUE_STATE=open FAKE_REFRESH_READ=FAIL; rc=0; rule_entry issue-26 requeue u "" "" > "$test_env_root/refresh-26.out" 2>&1 || rc=$?
   FAKE_REFRESH_READ=
-  [ "$rc" != 0 ] && [ "$(jq -r '.units[]|select(.id=="issue-26")|.stage' "$UNITS")" = closed ] && jq -e '.state == "on-hold" and .hold.holder == "scheduler-stop-loss"' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/26.json" >/dev/null || { echo "FAIL: a failed refresh read changed the unit, released the hold or reported success" >&2; cat "$test_env_root/refresh-26.out" >&2; exit 1; }
+  [ "$rc" != 0 ] && [ "$(jq -r '.units[]|select(.id=="issue-26")|.stage' "$UNITS")" = closed ] && jq -e '.state == "on-hold" and .hold.holder == "scheduler-stop-loss"' "$HOLD_RULE_STATE_DIR/26.json" >/dev/null || { echo "FAIL: a failed refresh read changed the unit, released the hold or reported success" >&2; cat "$test_env_root/refresh-26.out" >&2; exit 1; }
   FAKE_ISSUE_STATE=closed; rc=0; rule_entry issue-21 reroute u "dead" "" > "$test_env_root/closed-reroute.out" 2>&1 || rc=$?
   [ "$rc" = 1 ] && grep -q -- '--recut' "$test_env_root/closed-reroute.out" && ! grep -q -- '--reroute' "$test_env_root/closed-reroute.out" || { echo "FAIL: reroute hint on a closed unit names --reroute" >&2; cat "$test_env_root/closed-reroute.out" >&2; exit 1; }
   FAKE_ISSUE_STATE=open; rc=0; rule_entry issue-23 reroute u "dead" ""> "$test_env_root/closed-reroute-hold.out" 2>&1 || rc=$?
@@ -241,15 +244,15 @@ printf 'ok - rule_entry returns non-zero when the unit is archived before the re
     "$(cu 36 "$(hs write-end)")" \
     "$(cu 37 "$(hs supervisor-cap-triage-recut)")" > "$test_env_root/sup2/autopi/units.json" # live-only
   source "$SCRIPT_DIR/mac-autopilot/scheduler.sh"
-  scheduler_issue_state() { cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json"; }
+  scheduler_issue_state() { cat "$HOLD_RULE_STATE_DIR/$1.json"; }
   gh() { [[ "$1" == issue ]] && { printf '{}\n'; return; }
     [[ "$1" == api && "$2" == repos/test/repo/issues/* && "$4" == .state && "$FAKE_ISSUE_STATE" != FAIL ]] || return 1
     printf '%s\n' "$FAKE_ISSUE_STATE"; }
   scheduler_issue_transition() { echo "FAIL: a ready issue must not be transitioned" >&2; return 1; }
-  for n in 30 31 32 34 36; do printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$n.json"; done
-  printf '%s\n' '{"state":"on-hold","hold":{"holder":"other"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/33.json"
-  printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-13T00:00:01Z"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/35.json"
-  printf '%s\n' '{"state":"ready-for-agent","recut_children":[1]}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/37.json"
+  for n in 30 31 32 34 36; do printf '%s\n' '{"state":"ready-for-agent"}' > "$HOLD_RULE_STATE_DIR/$n.json"; done
+  printf '%s\n' '{"state":"on-hold","hold":{"holder":"other"}}' > "$HOLD_RULE_STATE_DIR/33.json"
+  printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-13T00:00:01Z"}' > "$HOLD_RULE_STATE_DIR/35.json"
+  printf '%s\n' '{"state":"ready-for-agent","recut_children":[1]}' > "$HOLD_RULE_STATE_DIR/37.json"
   stage() { jq -r --arg id "$1" '.units[]|select(.id==$id)|.stage' "$UNITS"; } # live-only
   refused() { # unit issue-state text: rc 1, the message has text, the unit stays closed
     FAKE_ISSUE_STATE="$2"; rc=0; rule_entry "$1" requeue u "" "" > "$test_env_root/recut-$1.out" 2>&1 || rc=$?
@@ -269,13 +272,13 @@ printf 'ok - rule_entry returns non-zero when the unit is archived before the re
   refused issue-34 FAIL 'could not be read' # unreadable GitHub state: retry the ruling
   # the arbitration cap closed it (supervisor-close) and a ruling released the hold, but the reopen was lost (#6530): the same requeue reopens it
   jq --argjson add "[$(cu 38 "$(hs supervisor-cap-default supervisor-close)"),$(cu 39 "$(hs supervisor-close)")]" '.units += $add' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS" # live-only
-  printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/38.json"
-  printf '%s\n' '{"state":"on-hold","hold":{"holder":"other"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/39.json"
+  printf '%s\n' '{"state":"ready-for-agent"}' > "$HOLD_RULE_STATE_DIR/38.json"
+  printf '%s\n' '{"state":"on-hold","hold":{"holder":"other"}}' > "$HOLD_RULE_STATE_DIR/39.json"
   FAKE_ISSUE_STATE=open; rule_entry issue-38 requeue u "" ""
   [ "$(stage issue-38)" = implement-pending ] && [ "$(jq -r '.units[]|select(.id=="issue-38")|.history[-1].stage' "$UNITS")" = supervisor-requeue ] || { echo "FAIL: cap-closed unit with a released hold did not requeue" >&2; exit 1; } # live-only
   refused issue-39 open -- '--recut'        # cap-closed, but its issue is on another hold
   jq --argjson add "[$(cu 40 "$(hs hold-handoff obsolete hold-handoff obsolete)"),$(cu 41 "$(hs supervisor-requeue write-start delivered pr-closed)")]" '.units += $add' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
-  for n in 40 41; do printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$n.json"
+  for n in 40 41; do printf '%s\n' '{"state":"ready-for-agent"}' > "$HOLD_RULE_STATE_DIR/$n.json"
     FAKE_ISSUE_STATE=open; rule_entry "issue-$n" requeue u "" ""
     [ "$(stage "issue-$n")" = implement-pending ] || { echo "FAIL: issue-$n (obsolete or pr-closed, issue ready) did not requeue" >&2; exit 1; }
   done
@@ -294,10 +297,10 @@ printf 'ok - rule_entry requeues a recut-closed unit whose issue is open, ready 
   w() { printf '{"id":"issue-%s","issue":%s,"stage":"%s","task":"t","branch":"b","history":[{"stage":"supervisor-cap-triage-recut","at":"2026-11-13T00:00:00Z"}]}' "$1" "$1" "$2"; }
   printf '{"units":[%s,%s,%s,%s]}\n' "$(w 40 closed)" "$(w 41 closed)" "$(w 42 closed)" "$(w 43 parked)" > "$test_env_root/sup3/autopi/units.json" # live-only
   source "$SCRIPT_DIR/mac-autopilot/scheduler.sh"
-  scheduler_issue_state() { cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$1.json"; }
+  scheduler_issue_state() { cat "$HOLD_RULE_STATE_DIR/$1.json"; }
   gh() { [[ "$1" == issue ]] && { printf '{}\n'; return; }; [[ "$1" == api ]] && [[ "$4" == .state ]] && { echo open; return; }; return 1; }
   scheduler_issue_transition() { echo "FAIL: a ready issue must not be transitioned" >&2; return 1; }
-  for n in 40 41 42 43; do printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-13T02:46:11Z"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$n.json"; done
+  for n in 40 41 42 43; do printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-13T02:46:11Z"}' > "$HOLD_RULE_STATE_DIR/$n.json"; done
   unit() { jq -c --arg id "$1" '.units[]|select(.id==$id)' "$UNITS"; } # live-only
   # the #6273 shape: closed, recut refused with 0 children; whole ticket at 740 lines against the 640 estimate line
   rule_entry issue-40 requeue u $'  Take it whole, 740 lines.  \nsecond line is not kept' "" 800 head-owner
@@ -346,7 +349,7 @@ body='{"issue_url":"https://api.github.com/repos/test/repo/issues/8","author_ass
 if [[ " $* " == *" --include "* ]]; then printf 'HTTP/1.1 200 OK\n\n%s\n' "$body"; else printf '%s\n' "$body"; fi
 EOT
   chmod +x "$fe/mac-autopilot/scheduler.sh" "$fb/gh"; PATH="$fb:$PATH"; _AGENT_LIB_DIR="$fe"
-  printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/8.json"
+  printf '%s\n' '{"state":"ready-for-agent"}' > "$HOLD_RULE_STATE_DIR/8.json"
   hold_rule 8 requeue 9 "" 800
   [ "$(cat "$AGENT_HOME/waiver.args")" = '--rule|issue-8|requeue|https://github.com/test/repo/issues/8#issuecomment-9|whole ticket||800|head-owner|' ] || { echo "FAIL: hold_rule did not pass the waiver and author: $(cat "$AGENT_HOME/waiver.args")" >&2; exit 1; }
   rm -f "$AGENT_HOME/waiver.args"; rc=0; hold_rule 8 requeue 9 "" 1281 >"$test_env_root/bad-waiver.out" 2>"$test_env_root/bad-waiver.err" || rc=$?
@@ -422,10 +425,10 @@ printf 'ok - a worker report on a dropped dependency does not park; the reroute 
   remote_head=1111111111111111111111111111111111111111
   rescue_sha=2222222222222222222222222222222222222222
   rescue_ref=refs/heads/rescued/agent-issue-7-fixture
-  mkdir -p "$fixture_engine/mac-autopilot" "$fixture_repo" "$fixture_runtime/alerts" "$fixture_sup" "$fixture_bin" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+  mkdir -p "$fixture_engine/mac-autopilot" "$fixture_repo" "$fixture_runtime/alerts" "$fixture_sup" "$fixture_bin" "$HOLD_RULE_STATE_DIR"
   cp "$SCRIPT_DIR/task-state.mjs" "$fixture_engine/task-state.mjs"
   cp "$SCRIPT_DIR/mac-autopilot/config.template.json" "$fixture_runtime/config.json"
-  printf '%s\n' '{"state":"ready-for-agent"}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/7.json"
+  printf '%s\n' '{"state":"ready-for-agent"}' > "$HOLD_RULE_STATE_DIR/7.json"
   jq -cn --arg head "$remote_head" --arg sha "$rescue_sha" --arg ref "$rescue_ref" '{units:[{
     id:"issue-7",issue:7,pr:12,branch:"agent/issue-7",stage:"supervisor-review",reviewed_sha:$head,reviewed_pr_head:$head,history:[],
     handoff_worktree:"/preserved/owner",handoff_worktree_sha:$sha,handoff_worktree_dirty:true,handoff_worktree_applied:false,
@@ -519,7 +522,7 @@ printf 'ok - supersede-handoff clears the snapshot, records the ruling and curre
   fixture_engine="$test_env_root/ready-engine"
   fixture_runtime="$test_env_root/ready-autopi"
   ready_calls="$test_env_root/ready-calls.log"
-  mkdir -p "$fixture_engine/mac-autopilot" "$fixture_runtime/alerts" "$test_env_root/ready-repo" "$test_env_root/ready-sup" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+  mkdir -p "$fixture_engine/mac-autopilot" "$fixture_runtime/alerts" "$test_env_root/ready-repo" "$test_env_root/ready-sup" "$HOLD_RULE_STATE_DIR"
   cp "$SCRIPT_DIR/task-state.mjs" "$fixture_engine/task-state.mjs"
   cp "$SCRIPT_DIR/mac-autopilot/config.template.json" "$fixture_runtime/config.json"
   printf '%s\n' '{"workers":[]}' > "$fixture_runtime/workers.json"
@@ -548,7 +551,7 @@ EOT2
   roadmap_ensure_issue_parent() { :; }
   tracker_parent_transition_is_blocked() { return 1; }
   reset() { # state-json issue-state
-    printf '%s\n' "$1" > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/6299.json"
+    printf '%s\n' "$1" > "$HOLD_RULE_STATE_DIR/6299.json"
     jq -cn '{units:[{id:"issue-6299",issue:6299,stage:"closed",branch:"agent/issue-6299",history:[{stage:"supervisor-budget-recut",at:"2026-11-10T00:00:00Z"},{stage:"size-recut-completed",at:"2026-11-11T00:00:00Z"}]}]}' > "$fixture_runtime/units.json"
     : > "$READY_CALLS"
     READY_ISSUE_STATE="$2"
@@ -556,20 +559,20 @@ EOT2
   reset '{"state":"tracker"}' OPEN
   rc=0; hold_cli_main --rule 6299 --ready --comment 9 > "$test_env_root/ready.out" 2>&1 || rc=$?
   [ "$rc" = 0 ] || { echo "FAIL: --ready refused a tracker ruling" >&2; cat "$test_env_root/ready.out" >&2; exit 1; }
-  jq -e '.state == "ready-for-agent" and .state_changed_from == "tracker" and (.state_changed_at // "") != ""' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/6299.json" >/dev/null || { echo "FAIL: --ready did not record the tracker from-state" >&2; exit 1; }
+  jq -e '.state == "ready-for-agent" and .state_changed_from == "tracker" and (.state_changed_at // "") != ""' "$HOLD_RULE_STATE_DIR/6299.json" >/dev/null || { echo "FAIL: --ready did not record the tracker from-state" >&2; exit 1; }
   jq -e '.units[0].history[-1].stage == "supervisor-ready" and .units[0].stage == "closed"' "$fixture_runtime/units.json" >/dev/null || { echo "FAIL: --ready did not record the ruling in unit history" >&2; exit 1; }
   grep -Fq -- 'ready-for-agent' "$READY_CALLS" || { echo "FAIL: --ready did not write the ready-for-agent label" >&2; exit 1; }
   printf 'ok - hold --rule --ready moves a tracker parent to ready-for-agent with its from-state recorded\n'
   for from in needs-advisor needs-triage; do
     reset "{\"state\":\"$from\"}" OPEN
     hold_rule 6299 ready 9 >/dev/null 2>&1 || { echo "FAIL: --ready refused $from" >&2; exit 1; }
-    jq -e --arg from "$from" '.state == "ready-for-agent" and .state_changed_from == $from' "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/6299.json" >/dev/null || { echo "FAIL: --ready did not record $from" >&2; exit 1; }
+    jq -e --arg from "$from" '.state == "ready-for-agent" and .state_changed_from == $from' "$HOLD_RULE_STATE_DIR/6299.json" >/dev/null || { echo "FAIL: --ready did not record $from" >&2; exit 1; }
   done
   for case in '{"state":"ready-for-agent"}|OPEN' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss"}}|OPEN' '{"state":"tracker"}|CLOSED' '{"state":"needs-info"}|OPEN' '{"state":"tracker"}|FAIL'; do
     reset "${case%|*}" "${case##*|}"
-    state_before="$(cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/6299.json")"; units_before="$(cat "$fixture_runtime/units.json")"
+    state_before="$(cat "$HOLD_RULE_STATE_DIR/6299.json")"; units_before="$(cat "$fixture_runtime/units.json")"
     rc=0; hold_rule 6299 ready 9 >/dev/null 2> "$test_env_root/ready-refused.err" || rc=$?
-    [ "$rc" != 0 ] && [ -s "$test_env_root/ready-refused.err" ] && [ "$(cat "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/6299.json")" = "$state_before" ] && [ "$(cat "$fixture_runtime/units.json")" = "$units_before" ] \
+    [ "$rc" != 0 ] && [ -s "$test_env_root/ready-refused.err" ] && [ "$(cat "$HOLD_RULE_STATE_DIR/6299.json")" = "$state_before" ] && [ "$(cat "$fixture_runtime/units.json")" = "$units_before" ] \
       || { echo "FAIL: --ready accepted or wrote for ${case%|*} issue ${case##*|}" >&2; exit 1; }
   done
   printf 'ok - hold --rule --ready refuses ready-for-agent, on-hold, other states, closed and unreadable issues without writing\n'
@@ -647,7 +650,7 @@ printf 'ok - rule_entry close sets a unit closed with a supervisor-close event a
 (
   check_runtime="$test_env_root/rule-check-runtime"
   check_bin="$test_env_root/rule-check-bin"
-  mkdir -p "$check_runtime" "$check_bin" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")" "$test_env_root/repo"
+  mkdir -p "$check_runtime" "$check_bin" "$HOLD_RULE_STATE_DIR" "$test_env_root/repo"
   cat > "$check_bin/gh" <<'EOT'
 #!/usr/bin/env bash
 if [[ "${1:-}" == api && " $* " == *'/pulls/'* ]]; then
@@ -671,31 +674,31 @@ EOT
   : > "$RULE_CHECK_GH_CALLS"
   export MAC_AUTOPILOT_ROOT="$test_env_root/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$test_env_root/rule-check-sup" MAC_AUTOPILOT_RUNTIME_DIR="$check_runtime" ZF_ENGINE_DIR="$SCRIPT_DIR" ZF_REPO_DIR="$test_env_root/repo" OPEN_ISSUE_BLOCKER_GRAPH_JSON='[]'
   mkdir -p "$MAC_AUTOPILOT_SUPERVISOR_DIR"
-  printf '%s\n' '{"state":"ready-for-agent","hold":null}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/80.json"
+  printf '%s\n' '{"state":"ready-for-agent","hold":null}' > "$HOLD_RULE_STATE_DIR/80.json"
   printf '%s\n' '{"units":[{"id":"issue-80","issue":80,"stage":"supervisor-review","history":[]}]}' > "$check_runtime/units.json"
   printf '%s\n' '{"units":[]}' > "$check_runtime/units-archive.json"
   printf '%s\n' '{"workers":[]}' > "$check_runtime/workers.json"
   cp "$SCRIPT_DIR/mac-autopilot/config.template.json" "$check_runtime/config.json"
   mkdir -p "$check_runtime/alerts"
   before_files="$(find "$AGENT_HOME" "$check_runtime" -type f -print | sort)"
-  before_state="$(sha256sum "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/80.json")"
+  before_state="$(sha256sum "$HOLD_RULE_STATE_DIR/80.json")"
   before_units="$(sha256sum "$check_runtime/units.json")"
   rc=0; bash "$SCRIPT_DIR/hold.sh" --rule issue-80 --requeue --check --author head-owner --size-waiver 800 > "$test_env_root/rule-check.out" 2> "$test_env_root/rule-check.err" || rc=$?
   [ "$rc" = 0 ] && [ "$(cat "$test_env_root/rule-check.out")" = 'would-apply hold.sh --rule issue-80 --requeue' ] \
     && [ ! -s "$test_env_root/rule-check.err" ] \
     && [ "$(wc -l < "$RULE_CHECK_GH_CALLS")" = 2 ] \
     && [ "$(find "$AGENT_HOME" "$check_runtime" -type f -print | sort)" = "$before_files" ] \
-    && [ "$(sha256sum "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/80.json")" = "$before_state" ] \
+    && [ "$(sha256sum "$HOLD_RULE_STATE_DIR/80.json")" = "$before_state" ] \
     && [ "$(sha256sum "$check_runtime/units.json")" = "$before_units" ] || {
       echo "FAIL: hold.sh --rule --check must decide through GET-only reads without writing" >&2
       cat "$test_env_root/rule-check.out" "$test_env_root/rule-check.err" >&2
       printf 'GitHub calls:\n' >&2; cat "$RULE_CHECK_GH_CALLS" >&2
       printf 'Added files:\n' >&2; comm -13 <(printf '%s\n' "$before_files") <(find "$AGENT_HOME" "$check_runtime" -type f -print | sort) >&2
       printf 'Removed files:\n' >&2; comm -23 <(printf '%s\n' "$before_files") <(find "$AGENT_HOME" "$check_runtime" -type f -print | sort) >&2
-      printf 'State hashes: %s -> %s\nUnit hashes: %s -> %s\n' "$before_state" "$(sha256sum "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/80.json")" "$before_units" "$(sha256sum "$check_runtime/units.json")" >&2
+      printf 'State hashes: %s -> %s\nUnit hashes: %s -> %s\n' "$before_state" "$(sha256sum "$HOLD_RULE_STATE_DIR/80.json")" "$before_units" "$(sha256sum "$check_runtime/units.json")" >&2
       exit 1
     }
-  printf '%s\n' '{"state":"on-hold","hold":{"holder":"other"}}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/82.json"
+  printf '%s\n' '{"state":"on-hold","hold":{"holder":"other"}}' > "$HOLD_RULE_STATE_DIR/82.json"
   rc=0; bash "$SCRIPT_DIR/hold.sh" --rule issue-82 --requeue --comment 9 > "$test_env_root/rule-refusal.out" 2>&1 || rc=$?
   hold_refusal="$(cat "$test_env_root/rule-refusal.out")"
   rc_check=0; bash "$SCRIPT_DIR/hold.sh" --rule issue-82 --requeue --check --author head-owner > "$test_env_root/rule-refusal-check.out" 2>&1 || rc_check=$?

@@ -67,7 +67,17 @@ export function recordAttempt(home, issue, kind, env = process.env, now = new Da
     event.boot_id = hostBootId();
   } else if (kind === 'terminal') {
     const start = readMetricRows(home).find((row) => row.event_type === 'attempt-started' && row.attempt_id === invocation);
-    const state = JSON.parse(readFileSync(path.join(home, 'state', `${issue}.json`), 'utf8'));
+    const repo = String(env.ZF_REPO || env.REPO || '').toLowerCase();
+    const scope = String(env.ZF_STATE_REPO_SCOPE || '').toLowerCase();
+    const configured = env.STATE_DIR || '';
+    let stateDir = configured && scope === repo ? configured
+      : configured && !scope ? configured
+        : path.join(home, 'state');
+    if (repo && repo !== 'zenowangzy/zenoforge' && !(configured && scope === repo)) {
+      if (!/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(repo)) throw new Error('invalid repository identity');
+      stateDir = path.join(stateDir, repo.replace('/', '__'));
+    }
+    const state = JSON.parse(readFileSync(path.join(stateDir, `${issue}.json`), 'utf8'));
     const failures = [state.implement_failure, state.model_policy?.failure, state.model_policy?.retry_note,
       state.implement_decision && {stage:'no-reviewable-diff', evidence:state.implement_decision.question, recorded_at:state.implement_decision.requested_at},
       ...(state.model_policy?.failures || [])].filter((failure) => start && failure?.recorded_at

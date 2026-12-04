@@ -53,8 +53,8 @@ register_new_issues 0 true
 jq -e '[.units[] | select(.stage=="implement-pending")] | length == 32' "$UNITS" >/dev/null || fail 'ceiling did not limit predecessor batch'
 # Resuming an existing handoff from outside upstream cannot bypass the ceiling.
 CFG='{"issue_intake":{"enabled":true,"max_upstream":16,"max_ready":30}}'
-mkdir -p "$AGENT_HOME/state"
-printf '%s\n' '{"state":"ready-for-agent","scheduler_handoff":{"episode":"new"}}' > "$AGENT_HOME/state/902.json"
+mkdir -p "$STATE_DIR"
+printf '%s\n' '{"state":"ready-for-agent","scheduler_handoff":{"episode":"new"}}' > "$STATE_DIR/902.json"
 existing_handoff_candidates() { printf '902\tpr\thandoff\t[]\n'; }
 worktree_cleanup_block_reason() { return 1; }
 waiters 32
@@ -82,7 +82,7 @@ printf '%s\n' 2026-11-07T00:00:00Z > "$marker"
 register_new_issues 0
 [[ "$(cat "$marker")" == 2026-11-07T00:00:00Z ]] || fail 'a second held pass moved the hold start'
 # Handoffs resume known units while held: they are not new intake, and the ceiling still bounds them.
-printf '%s\n' '{"state":"ready-for-agent","scheduler_handoff":{"episode":"held"}}' > "$AGENT_HOME/state/903.json"
+printf '%s\n' '{"state":"ready-for-agent","scheduler_handoff":{"episode":"held"}}' > "$STATE_DIR/903.json"
 existing_handoff_candidates() { printf '903\tpr\thandoff\t[]\n'; }
 jq '.units += [{id:"issue-903",issue:903,stage:"parked",lane:"pr",history:[]}]' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
 register_new_issues 1 reuse
@@ -94,8 +94,8 @@ register_new_issues 0
 jq -e 'any(.units[]; .id=="issue-900")' "$UNITS" >/dev/null || fail 'intake did not add once the target had room'
 [[ ! -e "$marker" ]] || fail 'adding a unit left the hold marker'
 # Two ticks with a consumed handoff row: the existing pass must not clear or restart the hold, so the station can see it age past 2 x bound.
-printf '%s\n' '{"state":"ready-for-agent","scheduler_handoff":{"episode":"done"}}' > "$AGENT_HOME/state/905.json"
-printf '%s\n' '{"state":"ready-for-agent","state_changed_at":"2026-11-06T00:00:00Z"}' > "$AGENT_HOME/state/906.json"
+printf '%s\n' '{"state":"ready-for-agent","scheduler_handoff":{"episode":"done"}}' > "$STATE_DIR/905.json"
+printf '%s\n' '{"state":"ready-for-agent","state_changed_at":"2026-11-06T00:00:00Z"}' > "$STATE_DIR/906.json"
 existing_handoff_candidates() { printf '905\tpr\thandoff\t[]\n'; }
 jq -n '{units: ([range(0;8) | {id:("p-"+tostring),stage:"implement-pending"}] + [{id:"issue-905",issue:905,stage:"review",lane:"pr",hold_handoff_episode:"done",history:[]}])}' > "$UNITS"
 printf '%s\n' 2026-11-07T00:00:00Z > "$marker"

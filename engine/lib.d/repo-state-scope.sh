@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 
 zf_repo_state_dir() {
-  [[ $# -eq 2 && -n "$1" ]] || return 2
-  local root="$1" repo="${2,,}"
+  [[ ( $# -eq 2 || $# -eq 3 ) && -n "$1" ]] || return 2
+  local root="$1" repo="${2,,}" path
   if [[ -z "$repo" || "$repo" == "zenowangzy/zenoforge" ]]; then
-    printf '%s' "$root"
-    return 0
+    path="$root"
+  else
+    [[ "$repo" =~ ^[a-z0-9_.-]+/[a-z0-9_.-]+$ ]] || return 1
+    path="$root/${repo/\//__}"
   fi
-  [[ "$repo" =~ ^[a-z0-9_.-]+/[a-z0-9_.-]+$ ]] || return 1
-  printf '%s/%s' "$root" "${repo/\//__}"
+  if [[ -n "${3:-}" ]]; then printf -v "$3" '%s' "$path"; else printf '%s' "$path"; fi
 }
 
 zf_current_repo_state_dir() {

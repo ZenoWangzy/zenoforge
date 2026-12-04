@@ -9,6 +9,9 @@ engine_dir="$(cd -- "$script_dir/.." && pwd -P)"
 fail() { printf 'footprint-source-count.test.sh: %s\n' "$*" >&2; exit 1; }
 
 fixture="$test_env_root/footprint-source-count"
+STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+ZF_STATE_REPO_SCOPE="${ZF_REPO,,}"
+export ZF_STATE_REPO_SCOPE STATE_DIR
 mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$STATE_DIR"
 export MAC_AUTOPILOT_ROOT="$fixture/repo"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"

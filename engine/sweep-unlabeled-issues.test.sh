@@ -10,7 +10,9 @@ export FAIL_STATE_MERGE_FILE="$TEST_HOME/fail-state-merge"
 export FAIL_STATE_MERGE_NUMBER=""
 export FAIL_ISSUE_EDIT_NUMBER=""
 export REAL_FLOCK="$(command -v flock)"
-mkdir -p "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")" "$TEST_HOME/bin"
+FAKE_STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+export FAKE_STATE_DIR
+mkdir -p "$FAKE_STATE_DIR" "$TEST_HOME/bin"
 # Stage-routing fixture; roadmap admission is covered by roadmap-order.test.sh.
 jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$AGENT_HOME/model-policy.json"
 : >"$AGENT_HOME/supervisor-inbox"
@@ -107,7 +109,7 @@ if [[ "$1 $2" == 'issue view' ]]; then
   else
     issue_json="$(jq -c --argjson n "$number" '.[] | select(.number == $n) | {number,state,labels,title:(.title // ""),body:(.body // ""),author:(.author // {login:"other"}),comments:(.comments // [])}' "$FAKE_ISSUES_FILE")"
     if [[ "$number" == "${FAKE_INTAKE_TRACKER_RACE_NUMBER:-}" ]]; then
-      printf '%s\n' '{"state":"tracker","tracker_parent":true}' > "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")/$number.json"
+      printf '%s\n' '{"state":"tracker","tracker_parent":true}' > "$FAKE_STATE_DIR/$number.json"
       jq --argjson n "$number" 'map(if .number == $n then .labels += [{"name":"tracker"}] else . end)' \
         "$FAKE_ISSUES_FILE" >"$FAKE_ISSUES_FILE.tmp"
       mv "$FAKE_ISSUES_FILE.tmp" "$FAKE_ISSUES_FILE"

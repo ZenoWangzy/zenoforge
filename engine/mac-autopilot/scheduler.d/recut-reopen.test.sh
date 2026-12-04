@@ -3,6 +3,8 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 export ZF_REPO=test/repo
 STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+ZF_STATE_REPO_SCOPE="${ZF_REPO,,}"
+export ZF_STATE_REPO_SCOPE STATE_DIR
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 engine_dir="$(cd -- "$script_dir/../.." && pwd -P)"

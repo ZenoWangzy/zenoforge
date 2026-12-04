@@ -5,13 +5,14 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/test-env.sh
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 repo="$(cd -- "$here/../.." && pwd -P)"
 fixture="$test_env_root/intake-footprint"
-mkdir -p "$fixture/supervisor/autopi/alerts" "$fixture/agent/state"
+STATE_DIR="$(test_state_dir_for "$fixture/agent" "$ZF_REPO")"
+mkdir -p "$fixture/supervisor/autopi/alerts" "$STATE_DIR"
 export MAC_AUTOPILOT_ROOT="$repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
-export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi" AGENT_HOME="$fixture/agent"
+export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi" AGENT_HOME="$fixture/agent" ZF_STATE_REPO_SCOPE="${ZF_REPO,,}" STATE_DIR
 export AUTOPI_TEST_LIBRARY_ONLY=true
 cp "$here/config.template.json" "$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
 printf '%s\n' '{"workers":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/workers.json"
-python3 - "$MAC_AUTOPILOT_RUNTIME_DIR/units.json" "$AGENT_HOME/state" <<'PY'
+python3 - "$MAC_AUTOPILOT_RUNTIME_DIR/units.json" "$STATE_DIR" <<'PY'
 import json
 from pathlib import Path
 import sys

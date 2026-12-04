@@ -344,6 +344,8 @@ test('night progress context survives the real bootstrap without leaking into ch
   for (const name of ['test-env.sh', 'model-policy.default.json']) {
     copyFileSync(join(HERE, '..', name), join(f.repo, 'engine', name));
   }
+  mkdirSync(join(f.repo, 'engine', 'lib.d'), { recursive: true });
+  copyFileSync(join(HERE, '..', 'lib.d', 'repo-state-scope.sh'), join(f.repo, 'engine', 'lib.d', 'repo-state-scope.sh'));
   const headerEnd = NIGHT_PREFIX.indexOf('# Resolve the runtime used by the progress helper.');
   assert.ok(headerEnd > 0, 'coordinator bootstrap header must precede its node setup');
   const header = NIGHT_PREFIX.slice(0, headerEnd);

@@ -1470,38 +1470,39 @@ assert_eq 'health-mail node goes SLOW at cadence plus five-minute grace' 'SLOW' 
 assert_eq 'health-mail node goes STUCK after cadence plus one hour' 'STUCK' \
   "$(maintainer_health_mail_node_status "$HEALTH_MAIL_LEDGER" 91000)"
 HEALTH_MAIL_FIXTURE="$TMP_DIR/health-mail-fixture"
+HEALTH_MAIL_STATE_DIR="$(test_state_dir_for "$HEALTH_MAIL_FIXTURE" "$ZF_REPO")"
 export HEALTH_MAIL_FIXTURE
-mkdir -p "$HEALTH_MAIL_FIXTURE/night" "$HEALTH_MAIL_FIXTURE/state" \
+mkdir -p "$HEALTH_MAIL_FIXTURE/night" "$HEALTH_MAIL_STATE_DIR" \
   "$HEALTH_MAIL_FIXTURE/logs" "$HEALTH_MAIL_FIXTURE/spend" "$HEALTH_MAIL_FIXTURE/repo/engine/state"
 HEALTH_MAIL_NOW="$(date -u -d '2026-09-26 05:03:00Z' +%s)"
 HEALTH_MAIL_AT='2026-09-26T04:00:00Z'
 jq -n --arg at "$HEALTH_MAIL_AT" \
   '{state:"concluded",closed_by_pipeline:true,released:true,deploy_state:"deployed",deployed_sha:"73ed7da83abcdef01234567890123456789012345",run:{outcome:"merged",concluded_at:$at,merged_at:$at,evidence:{pr_number:"78"}}}' \
-  > "$HEALTH_MAIL_FIXTURE/state/56.json"
+  > "$HEALTH_MAIL_STATE_DIR/56.json"
 jq -n --arg at '2026-09-26T05:04:00Z' \
   '{state:"awaiting-release",run:{outcome:"merged",merged_at:$at,evidence:{pr_number:"79"}}}' \
-  > "$HEALTH_MAIL_FIXTURE/state/54.json"
+  > "$HEALTH_MAIL_STATE_DIR/54.json"
 jq -n --arg at '2026-09-25T03:00:00Z' \
   '{state:"concluded",closed_by_pipeline:true,released:true,deploy_state:"deployed",deployed_sha:"c13d8c4a5a111111111111111111111111111111",deployed_at:$at,run:{outcome:"merged",concluded_at:$at,merged_at:"2026-09-26T04:30:00Z",evidence:{}}}' \
-  > "$HEALTH_MAIL_FIXTURE/state/55.json"
+  > "$HEALTH_MAIL_STATE_DIR/55.json"
 jq -n --arg at '2026-09-26T00:30:00Z' \
   '{state:"awaiting-release",run:{outcome:"merged",merged_at:$at,evidence:{pr_number:"80"}}}' \
-  > "$HEALTH_MAIL_FIXTURE/state/53.json"
+  > "$HEALTH_MAIL_STATE_DIR/53.json"
 jq -n --arg at '2026-09-26T04:15:00Z' \
   '{state:"awaiting-release",run:{outcome:"merged",merged_at:$at,evidence:{pr_number:"not-a-number"}}}' \
-  > "$HEALTH_MAIL_FIXTURE/state/52.json"
+  > "$HEALTH_MAIL_STATE_DIR/52.json"
 jq -n --arg at '2026-09-26T04:20:00Z' \
   '{state:"concluded",run:{outcome:"not-completed",concluded_at:$at}}' \
-  > "$HEALTH_MAIL_FIXTURE/state/57.json"
+  > "$HEALTH_MAIL_STATE_DIR/57.json"
 jq -n --arg at '2026-09-26T04:30:00Z' \
   '{state:"concluded",run:{outcome:"not-completed",concluded_at:$at}}' \
-  > "$HEALTH_MAIL_FIXTURE/state/58.json"
+  > "$HEALTH_MAIL_STATE_DIR/58.json"
 jq -n --arg at '2026-09-26T04:40:00Z' \
   '{state:"concluded",run:{outcome:"not-completed",concluded_at:$at}}' \
-  > "$HEALTH_MAIL_FIXTURE/state/60.json"
+  > "$HEALTH_MAIL_STATE_DIR/60.json"
 jq -n --arg at '2026-09-26T00:30:00Z' \
   '{state:"concluded",run:{outcome:"not-completed",concluded_at:$at}}' \
-  > "$HEALTH_MAIL_FIXTURE/state/59.json"
+  > "$HEALTH_MAIL_STATE_DIR/59.json"
 printf '%s\n' '73ed7da83abcdef01234567890123456789012345' > "$HEALTH_MAIL_FIXTURE/last-deployed-sha"
 jq -n '{founder_login:"maintainer",recipients:{maintainer:"maintainer@example.invalid",tester_a:"a@example.invalid",tester_b:"b@example.invalid",tester_c:"c@example.invalid"}}' \
   > "$HEALTH_MAIL_FIXTURE/recipients.json"
@@ -1616,6 +1617,9 @@ FAKE_CURL_BODY=''
 OUTCOME_HOME="$TMP_DIR/outcome"
 mkdir -p "$OUTCOME_HOME"
 AGENT_HOME="$OUTCOME_HOME"
+STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+ZF_STATE_REPO_SCOPE="${ZF_REPO,,}"
+export STATE_DIR ZF_STATE_REPO_SCOPE
 REPO='example-maintainer/example-repo'
 RECIPIENTS_FILE="$OUTCOME_HOME/recipients.json"
 OUTCOME_SEND_LOG="$OUTCOME_HOME/sends.log"
@@ -1799,8 +1803,8 @@ assert_contains 'generated outcome is persisted back to the issue' \
 assert_not_contains 'generated outcomes do not enter supervisor inbox' \
   "$(cat "$OUTCOME_HOME/supervisor-inbox" 2>/dev/null || true)" 'issue=#9006'
 
-mkdir -p "$OUTCOME_HOME/state"
-cat > "$OUTCOME_HOME/state/9011.json" <<'JSON'
+mkdir -p "$STATE_DIR"
+cat > "$STATE_DIR/9011.json" <<'JSON'
 {"released":true,"deployed_sha":"sha-9011","run":{"evidence":{"pr_number":"19011"}}}
 JSON
 FAKE_CLOSED_ISSUES_JSON='[{"number":9011,"closedAt":"1970-01-01T08:16:42Z","labels":[{"name":"priority:top"},{"name":"released"}]},{"number":9012,"closedAt":"1970-01-01T08:16:43Z","labels":[{"name":"priority:top"}]}]'
@@ -1838,6 +1842,9 @@ FILTER_HOME="$TMP_DIR/outcome-filter"
 mkdir -p "$FILTER_HOME"
 AGENT_HOME="$FILTER_HOME"
 OUTCOME_HOME="$FILTER_HOME"
+STATE_DIR="$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
+ZF_STATE_REPO_SCOPE="${ZF_REPO,,}"
+export STATE_DIR ZF_STATE_REPO_SCOPE
 RECIPIENTS_FILE="$FILTER_HOME/recipients.json"
 OUTCOME_SEND_LOG="$FILTER_HOME/sends.log"
 OUTCOME_COMMENT_DIR="$FILTER_HOME/generated-comments"
@@ -1898,8 +1905,8 @@ queue_maintainer_outcome 9028 sha-9028
 queue_maintainer_outcome 9026 sha-9026
 assert_eq 'internal and already-sent revisions do not re-enter queue' '1' \
   "$(jq -r '.pending | length' "$OUTCOME_HOME/night/founder-outcomes.json")"
-mkdir -p "$OUTCOME_HOME/state"
-printf '{"released":true,"deployed_sha":"sha-9028"}\n' > "$OUTCOME_HOME/state/9028.json"
+mkdir -p "$STATE_DIR"
+printf '{"released":true,"deployed_sha":"sha-9028"}\n' > "$STATE_DIR/9028.json"
 FAKE_CLOSED_ISSUES_JSON='[{"number":9028,"closedAt":"1970-01-01T00:17:30Z","labels":[{"name":"priority:top"},{"name":"released"}]}]'
 sweep_closed_maintainer_outcomes
 assert_eq 'close sweep does not requeue an internally classified revision' '1' \

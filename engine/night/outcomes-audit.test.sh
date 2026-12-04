@@ -7,7 +7,8 @@ source "$SCRIPT_DIR/../lib.sh"
 source "$SCRIPT_DIR/outcomes-audit.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
-mkdir -p "$tmp/home/state"
+AUDIT_STATE_DIR="$(test_state_dir_for "$tmp/home" "$ZF_REPO")"
+mkdir -p "$AUDIT_STATE_DIR"
 open_snapshot_requests="$tmp/open-snapshot-requests"
 slow_list_budgets="$tmp/slow-list-budgets"
 SLOW_LIST_QUERY=""
@@ -89,10 +90,10 @@ TIMELINE_105="$(jq -cn --arg at "$recent_label" '[ [{event:"labeled",label:{name
 TIMELINE_107="$(jq -cn --arg at "$recent_event" '[ [{event:"closed",commit_id:"abcdef0123456789",created_at:$at}] ]')"
 TIMELINE_108='[[{"event":"closed","commit_id":null,"created_at":"2026-09-25T00:00:00Z"}]]'
 
-jq -n --arg at "$young_merge" '{state:"awaiting-release",run:{merged_at:$at}}' >"$tmp/home/state/104.json"
-jq -n --arg at "$young_merge" '{state:"awaiting-release",run:{merged_at:$at}}' >"$tmp/home/state/106.json"
+jq -n --arg at "$young_merge" '{state:"awaiting-release",run:{merged_at:$at}}' >"$AUDIT_STATE_DIR/104.json"
+jq -n --arg at "$young_merge" '{state:"awaiting-release",run:{merged_at:$at}}' >"$AUDIT_STATE_DIR/106.json"
 jq -n --arg at "$recent_label" '{state:"awaiting-release",run:{outcome:"merged",merged_at:$at,evidence:{pr_number:"210"}}}' \
-  >"$tmp/home/state/110.json"
+  >"$AUDIT_STATE_DIR/110.json"
 
 GH_FAIL=""
 CLOSED_READY_JSON='[]'
@@ -309,50 +310,50 @@ gh_q() {
   fi
 }
 
-jq -n '{state:"needs-advisor"}' > "$tmp/home/state/42001.json"
-cp "$tmp/home/state/42001.json" "$tmp/state-before.json"
+jq -n '{state:"needs-advisor"}' > "$AUDIT_STATE_DIR/42001.json"
+cp "$AUDIT_STATE_DIR/42001.json" "$tmp/state-before.json"
 drift_snapshot='[{"number":42001,"labels":[{"name":"ready-for-agent"}]}]'
 drift_detail="$(outcomes_state_label_drift "$tmp/home" "$drift_snapshot")"
 assert_eq 'state-label-drift=1 (#42001(state=needs-advisor labels=ready-for-agent))' \
   "$drift_detail" 'state-label reconciler reports a mismatch'
-jq -n '{state:false}' > "$tmp/home/state/42001.json"
+jq -n '{state:false}' > "$AUDIT_STATE_DIR/42001.json"
 assert_eq 'state-label-drift=0' \
   "$(outcomes_state_label_drift "$tmp/home" "$drift_snapshot")" \
   'state-label reconciler keeps false state values skipped'
-jq -n '{state:""}' > "$tmp/home/state/42001.json"
+jq -n '{state:""}' > "$AUDIT_STATE_DIR/42001.json"
 assert_eq 'state-label-drift=0' \
   "$(outcomes_state_label_drift "$tmp/home" "$drift_snapshot")" \
   'state-label reconciler keeps empty state values skipped'
-jq -n '{state:null}' > "$tmp/home/state/42001.json"
+jq -n '{state:null}' > "$AUDIT_STATE_DIR/42001.json"
 assert_eq 'state-label-drift=0' \
   "$(outcomes_state_label_drift "$tmp/home" "$drift_snapshot")" \
   'state-label reconciler keeps null state values skipped'
-jq -n '{}' > "$tmp/home/state/42001.json"
+jq -n '{}' > "$AUDIT_STATE_DIR/42001.json"
 assert_eq 'state-label-drift=0' \
   "$(outcomes_state_label_drift "$tmp/home" "$drift_snapshot")" \
   'state-label reconciler keeps missing state values skipped'
-jq -n '{state:{lane:"needs-advisor"}}' > "$tmp/home/state/42001.json"
+jq -n '{state:{lane:"needs-advisor"}}' > "$AUDIT_STATE_DIR/42001.json"
 object_state_expected='state-label-drift=1 (#42001(state={"lane":"needs-advisor"} labels=<none>))'
 assert_eq "$object_state_expected" \
   "$(outcomes_state_label_drift "$tmp/home" '[{"number":42001,"labels":[]}]')" \
   'state-label reconciler keeps object state JSON'
-jq -n --arg state $'needs-advisor\n' '{state:$state}' > "$tmp/home/state/42001.json"
+jq -n --arg state $'needs-advisor\n' '{state:$state}' > "$AUDIT_STATE_DIR/42001.json"
 assert_eq 'state-label-drift=1 (#42001(state=needs-advisor labels=ready-for-agent))' \
   "$(outcomes_state_label_drift "$tmp/home" "$drift_snapshot")" \
   'state-label reconciler keeps command-substitution trailing newline trimming'
-jq -n '{state:0}' > "$tmp/home/state/42001.json"
+jq -n '{state:0}' > "$AUDIT_STATE_DIR/42001.json"
 assert_eq 'state-label-drift=1 (#42001(state=0 labels=<none>))' \
   "$(outcomes_state_label_drift "$tmp/home" '[{"number":42001,"labels":[]}]')" \
   'state-label reconciler keeps jq raw scalar state formatting'
-jq -n --arg state $'line-one\nline-two' '{state:$state}' > "$tmp/home/state/42001.json"
+jq -n --arg state $'line-one\nline-two' '{state:$state}' > "$AUDIT_STATE_DIR/42001.json"
 control_state_expected=$'state-label-drift=1 (#42001(state=line-one\nline-two labels=<none>))'
 assert_eq "$control_state_expected" \
   "$(outcomes_state_label_drift "$tmp/home" '[{"number":42001,"labels":[]}]')" \
   'state-label reconciler preserves embedded state newlines'
-printf '{malformed' > "$tmp/home/state/42001.json"
+printf '{malformed' > "$AUDIT_STATE_DIR/42001.json"
 if outcomes_state_label_drift "$tmp/home" "$drift_snapshot" >/dev/null; then malformed_state_status=0; else malformed_state_status=$?; fi
 assert_eq 1 "$malformed_state_status" 'state-label reconciler keeps malformed state fail-closed'
-jq -n '{state:"needs-advisor"}' > "$tmp/home/state/42001.json"
+jq -n '{state:"needs-advisor"}' > "$AUDIT_STATE_DIR/42001.json"
 jq -cn '{number:42001,labels:[{name:"needs-advisor"}],body:("中文\"引号\"\n" * 11000)}' \
   > "$tmp/long-state-label-snapshot.json"
 long_issue_snapshot="$(<"$tmp/long-state-label-snapshot.json")"
@@ -374,7 +375,7 @@ printf 'call\n' >> "$OUTCOMES_JQ_LOG"
 exec "$REAL_JQ" "$@"
 JQ_SHIM
 chmod +x "$scale_jq_bin/jq"
-scale_state_dir="$tmp/home/state"
+scale_state_dir="$AUDIT_STATE_DIR"
 for ((i=1; i<=300; i++)); do
   number=$((50000 + i))
   "$real_jq" -n '{state:"needs-advisor"}' > "$scale_state_dir/$number.json"
@@ -411,29 +412,29 @@ assert_drift_checker_preserves_caller_state() {
   assert_eq "$3" "$scoped_drift_detail" 'direct drift checker still returns detail with scoped state'
 }
 assert_drift_checker_preserves_caller_state "$tmp/home" "$drift_snapshot" "$drift_detail"
-cmp -s "$tmp/state-before.json" "$tmp/home/state/42001.json"
+cmp -s "$tmp/state-before.json" "$AUDIT_STATE_DIR/42001.json"
 assert_eq 0 "$?" 'state-label reconciler leaves local state unchanged'
 clean_snapshot='[{"number":42001,"labels":[{"name":"needs-advisor"}]}]'
 assert_eq 'state-label-drift=0' "$(outcomes_state_label_drift "$tmp/home" "$clean_snapshot")" \
   'state-label reconciler accepts matching state'
-jq -n '{state:"concluded",released:true,run:{outcome:"merged"}}' > "$tmp/home/state/42001.json"
+jq -n '{state:"concluded",released:true,run:{outcome:"merged"}}' > "$AUDIT_STATE_DIR/42001.json"
 released_snapshot='[{"number":42001,"labels":[{"name":"released"}]}]'
 assert_eq 'state-label-drift=0' "$(outcomes_state_label_drift "$tmp/home" "$released_snapshot")" \
   'state-label reconciler accepts released conclusion labels'
-jq -n '{state:"concluded",run:{outcome:"not-completed"}}' > "$tmp/home/state/42001.json"
+jq -n '{state:"concluded",run:{outcome:"not-completed"}}' > "$AUDIT_STATE_DIR/42001.json"
 conclusion_progress_snapshot='[{"number":42001,"labels":[{"name":"concluded"},{"name":"in-progress"}]}]'
 assert_eq 'state-label-drift=1 (#42001(state=concluded labels=concluded,in-progress))' \
   "$(outcomes_state_label_drift "$tmp/home" "$conclusion_progress_snapshot")" \
   'state-label reconciler catches in-progress after conclusion'
-jq -n '{state:"ready-for-agent"}' > "$tmp/home/state/42001.json"
+jq -n '{state:"ready-for-agent"}' > "$AUDIT_STATE_DIR/42001.json"
 active_progress_snapshot='[{"number":42001,"labels":[{"name":"ready-for-agent"},{"name":"in-progress"}]}]'
 assert_eq 'state-label-drift=0' "$(outcomes_state_label_drift "$tmp/home" "$active_progress_snapshot")" \
   'state-label reconciler accepts active implement marker'
-jq -n '{state:"tracker",tracker_parent:true}' > "$tmp/home/state/42001.json"
+jq -n '{state:"tracker",tracker_parent:true}' > "$AUDIT_STATE_DIR/42001.json"
 tracker_snapshot='[{"number":42001,"labels":[]}]'
 assert_eq 'state-label-drift=0' "$(outcomes_state_label_drift "$tmp/home" "$tracker_snapshot")" \
   'state-label reconciler accepts unlabeled tracker parent'
-jq -n '{state:"needs-recut",recut_children:[42002]}' > "$tmp/home/state/42001.json"
+jq -n '{state:"needs-recut",recut_children:[42002]}' > "$AUDIT_STATE_DIR/42001.json"
 recut_umbrella_snapshot='[{"number":42001,"labels":[]}]'
 assert_eq 'state-label-drift=1 (#42001(state=needs-recut labels=<none>))' \
   "$(outcomes_state_label_drift "$tmp/home" "$recut_umbrella_snapshot")" \
@@ -442,15 +443,15 @@ recut_umbrella_labeled_snapshot='[{"number":42001,"labels":[{"name":"needs-recut
 assert_eq 'state-label-drift=1 (#42001(state=needs-recut labels=needs-recut))' \
   "$(outcomes_state_label_drift "$tmp/home" "$recut_umbrella_labeled_snapshot")" \
   'state-label reconciler still catches an active label on recut umbrella'
-jq -n '{state:"ready-for-agent",recut_children:[42002]}' > "$tmp/home/state/42001.json"
+jq -n '{state:"ready-for-agent",recut_children:[42002]}' > "$AUDIT_STATE_DIR/42001.json"
 active_recut_parent_snapshot='[{"number":42001,"labels":[{"name":"ready-for-agent"}]}]'
 assert_eq 'state-label-drift=0' "$(outcomes_state_label_drift "$tmp/home" "$active_recut_parent_snapshot")" \
   'state-label reconciler accepts a recut parent routed back to an active lane'
-jq -n '{state:"on-hold",recut_children:[42002],hold:{holder:"operator"}}' > "$tmp/home/state/42001.json"
+jq -n '{state:"on-hold",recut_children:[42002],hold:{holder:"operator"}}' > "$AUDIT_STATE_DIR/42001.json"
 held_recut_parent_snapshot='[{"number":42001,"labels":[{"name":"on-hold"}]}]'
 assert_eq 'state-label-drift=0' "$(outcomes_state_label_drift "$tmp/home" "$held_recut_parent_snapshot")" \
   'state-label reconciler preserves a real hold on a recut parent'
-jq -n '{state:"needs-advisor",needs_info_origin:"advisor"}' > "$tmp/home/state/42001.json"
+jq -n '{state:"needs-advisor",needs_info_origin:"advisor"}' > "$AUDIT_STATE_DIR/42001.json"
 advisor_needs_info_snapshot='[{"number":42001,"labels":[{"name":"needs-info"}]}]'
 assert_eq 'state-label-drift=1 (#42001(state=needs-advisor labels=needs-info))' \
   "$(outcomes_state_label_drift "$tmp/home" "$advisor_needs_info_snapshot")" \
@@ -512,9 +513,9 @@ assert_eq OK "$(jq -r '.verdict' <<< "$audit_result")" 'clean transitions make t
 grep -Fq 'state-label-drift=0' <<<"$(jq -r '.detail' <<<"$audit_result")"
 echo 'ok - reachable pipeline-system commit gives clean outcomes audit'
 
-jq -n '{state:"needs-advisor"}' > "$tmp/home/state/42002.json"
-jq -n '{state:"needs-advisor"}' > "$tmp/home/state/42005.json"
-jq -n '{state:"ready-for-agent"}' > "$tmp/home/state/42006.json"
+jq -n '{state:"needs-advisor"}' > "$AUDIT_STATE_DIR/42002.json"
+jq -n '{state:"needs-advisor"}' > "$AUDIT_STATE_DIR/42005.json"
+jq -n '{state:"ready-for-agent"}' > "$AUDIT_STATE_DIR/42006.json"
 OPEN_ISSUES_JSON='[{"number":42005,"title":"First mismatch","state":"OPEN","labels":[{"name":"ready-for-agent"}]},{"number":42006,"title":"Matching row","state":"OPEN","labels":[{"name":"ready-for-agent"}]},{"number":42002,"title":"Second mismatch","state":"OPEN","labels":[{"name":"ready-for-agent"}]},{"number":42005,"title":"Duplicate first mismatch","state":"OPEN","labels":[{"name":"ready-for-agent"}]}]'
 STATE_LABEL_BATCH_JSON='{"data":{"repository":{"i42005":{"number":42005,"state":"OPEN","labels":{"nodes":[{"name":"ready-for-agent"}],"pageInfo":{"hasNextPage":false}}},"i42002":{"number":42002,"state":"OPEN","labels":{"nodes":[{"name":"ready-for-agent"}],"pageInfo":{"hasNextPage":false}}}}}}'
 : > "$state_label_batch_calls"
@@ -570,8 +571,8 @@ assert_eq "$empty_refresh_input" "$fallback_refresh_result" 'standalone refresh 
 CLOSED_JSON='[]'
 AWAITING_JSON='[]'
 OPEN_PRS_JSON='[]'
-jq -n '{state:"needs-advisor"}' > "$tmp/home/state/42131.json"
-printf '{' > "$tmp/home/state/42132.json"
+jq -n '{state:"needs-advisor"}' > "$AUDIT_STATE_DIR/42131.json"
+printf '{' > "$AUDIT_STATE_DIR/42132.json"
 OPEN_ISSUES_JSON='[{"number":42131,"title":"Readable mismatch","state":"OPEN","labels":[{"name":"ready-for-agent"}]},{"number":42132,"title":"Unreadable persisted state","state":"OPEN","labels":[{"name":"ready-for-agent"}]}]'
 : > "$state_label_batch_calls"
 if audit_result="$(audit_test test/repo "$tmp/home" "$NOW")"; then audit_status=0; else audit_status=$?; fi
@@ -580,7 +581,7 @@ assert_eq UNKNOWN "$(jq -r '.verdict' <<< "$audit_result")" 'partial initial dri
 assert_eq 0 "$(wc -l < "$state_label_batch_calls" | tr -d ' ')" 'a failed initial scan cannot refresh a partial candidate set'
 OPEN_ISSUES_JSON='[]'
 
-jq -n '{state:"concluded",released:true,run:{outcome:"deployed"}}' > "$tmp/home/state/42004.json"
+jq -n '{state:"concluded",released:true,run:{outcome:"deployed"}}' > "$AUDIT_STATE_DIR/42004.json"
 CLOSED_JSON='[]'
 AWAITING_JSON='[]'
 OPEN_PRS_JSON='[]'
@@ -613,7 +614,7 @@ ISSUE_VIEW_OVERRIDES='{}'
 drift_batch_ids="$(jq -cn '[range(42100;42116)]')"
 OPEN_ISSUES_JSON="$(jq -cn --argjson ids "$drift_batch_ids" '[ $ids[] | {number:.,title:("Drift " + tostring),state:"OPEN",labels:[{name:"ready-for-agent"}]} ]')"
 for issue in $(seq 42100 42115); do
-  jq -n '{state:"needs-advisor"}' > "$tmp/home/state/$issue.json"
+  jq -n '{state:"needs-advisor"}' > "$AUDIT_STATE_DIR/$issue.json"
 done
 STATE_LABEL_BATCH_JSON="$(jq -cn --argjson ids "$drift_batch_ids" '{data:{repository:(reduce $ids[] as $id ({}; .["i"+($id|tostring)]={number:$id,state:(if $id == 42115 then "CLOSED" else "OPEN" end),labels:{nodes:(if $id == 42115 then [] else [{name:"needs-advisor"}] end),pageInfo:{hasNextPage:false}}}))}}')"
 : > "$state_label_batch_calls"
@@ -629,7 +630,7 @@ OPEN_ISSUES_JSON='[]'
 
 # Incomplete or uncertain batch responses must keep the audit UNKNOWN and may
 # not fall back to the stale issue-list rows.
-jq -n '{state:"needs-advisor"}' > "$tmp/home/state/42130.json"
+jq -n '{state:"needs-advisor"}' > "$AUDIT_STATE_DIR/42130.json"
 OPEN_ISSUES_JSON='[{"number":42130,"title":"Missing batch row","state":"OPEN","labels":[{"name":"ready-for-agent"}]}]'
 : > "$state_label_batch_calls"
 : > "$state_label_batch_sizes"
@@ -650,13 +651,13 @@ assert_eq UNKNOWN "$(jq -r '.verdict' <<< "$audit_result")" 'incomplete label pa
 assert_eq 0 "$(cat "$issue_view_reads")" 'incomplete batch never falls back to stale list labels'
 OPEN_ISSUES_JSON='[]'
 
-jq -n '{state:"on-hold"}' > "$tmp/home/state/42003.json"
+jq -n '{state:"on-hold"}' > "$AUDIT_STATE_DIR/42003.json"
 CLOSED_JSON="$(jq -cn --arg closed "$recent_close" '[{number:42003,title:"Closed held issue",closedAt:$closed,labels:[]}]')"
 AWAITING_JSON='[]'
 (
-  jq '.hold={kind:"supervisor-inbox",reason:"protected decision"}' "$tmp/home/state/42003.json" > "$tmp/held-observation.json"
-  mv "$tmp/held-observation.json" "$tmp/home/state/42003.json"
-  cp -a "$tmp/home/state" "$tmp/before-outcomes-observation"
+  jq '.hold={kind:"supervisor-inbox",reason:"protected decision"}' "$AUDIT_STATE_DIR/42003.json" > "$tmp/held-observation.json"
+  mv "$tmp/held-observation.json" "$AUDIT_STATE_DIR/42003.json"
+  cp -a "$AUDIT_STATE_DIR" "$tmp/before-outcomes-observation"
   forbidden="$tmp/forbidden-observation-mutations"
   issue_reconcile_closed_state() { echo closed >> "$forbidden"; return 99; }
   conclude_merged_run() { echo merged >> "$forbidden"; return 99; }
@@ -666,13 +667,13 @@ AWAITING_JSON='[]'
   assert_eq 0 "$status" 'observational producer still executes the full outcomes audit'
   assert_eq BROKEN "$(jq -r .verdict <<< "$observation")" 'closed local drift is reported instead of silently repaired'
   grep -Fq 'pending=1 issues=#42003 held=1' <<< "$observation"
-  diff -r "$tmp/before-outcomes-observation" "$tmp/home/state"
+  diff -r "$tmp/before-outcomes-observation" "$AUDIT_STATE_DIR"
   test ! -e "$forbidden"
   if observation="$(GH_FAIL='--state closed' audit_test test/repo "$tmp/home" "$NOW" observe)"; then status=0; else status=$?; fi
   assert_eq 2 "$status" 'observational read failure keeps UNKNOWN status'
   assert_eq UNKNOWN "$(jq -r .verdict <<< "$observation")" 'observation never converts an unreadable closed snapshot to empty'
   test ! -e "$forbidden"
-  diff -r "$tmp/before-outcomes-observation" "$tmp/home/state"
+  diff -r "$tmp/before-outcomes-observation" "$AUDIT_STATE_DIR"
 )
 if audit_result="$(audit_test test/repo "$tmp/home" "$NOW")"; then audit_status=0; else audit_status=$?; fi
 assert_eq 0 "$audit_status" 'recent closed issue skips active state-label audit'
@@ -727,16 +728,16 @@ ISSUE_LOOKUP_JSON="$(jq -cn --argjson issues "$OPEN_ISSUES_JSON" '{
 }')"
 mkdir -p "$tmp/home/night"
 printf '1\thand-9002\t%s\t%s\t/tmp/hand-9002\tbrief\treport\tlog\t0\t1\twork\t1\t9002\n' "$MODEL_POLICY_TEST_WORK_MODEL" "$MODEL_POLICY_TEST_WORK_EFFORT" >"$tmp/home/night/agents.txt"
-jq -n '{state:"awaiting-release",run:{outcome:"merged",evidence:{pr_number:"1902"}}}' >"$tmp/home/state/9002.json"
+jq -n '{state:"awaiting-release",run:{outcome:"merged",evidence:{pr_number:"1902"}}}' >"$AUDIT_STATE_DIR/9002.json"
 COMMENTS_9004='[[{"user":{"login":"intruder"},"body":"<!-- vecta-merged-outcome issue=9004 pr=1904 -->"}]]'
 (
-  cp -a "$tmp/home/state" "$tmp/before-merged-observation"
+  cp -a "$AUDIT_STATE_DIR" "$tmp/before-merged-observation"
   observation="$(audit_test test/repo "$tmp/home" "$NOW" observe)"
   assert_eq BROKEN "$(jq -r .verdict <<< "$observation")" 'merged lifecycle candidates and ambiguities remain visible in observation'
   grep -Fq 'merged-PR lifecycle reconciliation pending' <<< "$observation"
   grep -Fq 'match issue=#9001 pr=#1901' <<< "$observation"
   test ! -s "$conclude_calls"
-  diff -r "$tmp/before-merged-observation" "$tmp/home/state"
+  diff -r "$tmp/before-merged-observation" "$AUDIT_STATE_DIR"
 )
 if audit_result="$(audit_test test/repo "$tmp/home" "$NOW")"; then audit_status=0; else audit_status=$?; fi
 assert_eq 0 "$audit_status" 'merged PR reconciliation completes'
@@ -845,10 +846,10 @@ ISSUE_LOOKUP_JSON="$(jq -cn --argjson issues "$OPEN_ISSUES_JSON" '{
 }')"
 for pair in '9006 1906' '9008 1910' '9009 1910'; do
   read -r recorded_issue recorded_pr <<< "$pair"
-  printf '{"state":"awaiting-release","run":{"outcome":"merged","evidence":{"pr_number":"%s"}}}\n' "$recorded_pr" > "$tmp/home/state/$recorded_issue.json"
+  printf '{"state":"awaiting-release","run":{"outcome":"merged","evidence":{"pr_number":"%s"}}}\n' "$recorded_pr" > "$AUDIT_STATE_DIR/$recorded_issue.json"
 done
-rm -f "$tmp/home/state/9002.json"
-jq -n '{state:"awaiting-release",run:{outcome:"merged",evidence:{pr_number:"1901"}}}' >"$tmp/home/state/9001.json"
+rm -f "$AUDIT_STATE_DIR/9002.json"
+jq -n '{state:"awaiting-release",run:{outcome:"merged",evidence:{pr_number:"1901"}}}' >"$AUDIT_STATE_DIR/9001.json"
 if dry_result="$(SECONDS=0 OUTCOMES_RECONCILE_DRY_RUN=1 outcomes_reconcile_merged_issues test/repo "$tmp/home" "$NOW")"; then
   dry_status=0
 else
@@ -860,7 +861,7 @@ assert_eq 1 "$(wc -l <"$conclude_calls" | tr -d ' ')" 'repair preview does not t
 if audit_result="$(audit_test test/repo "$tmp/home" "$NOW")"; then audit_status=0; else audit_status=$?; fi
 assert_eq 0 "$audit_status" 'reconciliation repairs only awaiting-release issues missing evidence'
 assert_eq $'9001\t1901\n9002\t1902' "$(cat "$conclude_calls")" 'missing evidence on an awaiting-release issue is repaired through its unique merged PR'
-jq -n '{state:"awaiting-release",run:{outcome:"merged",evidence:{pr_number:"1902"}}}' >"$tmp/home/state/9002.json"
+jq -n '{state:"awaiting-release",run:{outcome:"merged",evidence:{pr_number:"1902"}}}' >"$AUDIT_STATE_DIR/9002.json"
 if audit_result="$(audit_test test/repo "$tmp/home" "$NOW")"; then audit_status=0; else audit_status=$?; fi
 assert_eq 0 "$audit_status" 'reconciled awaiting-release state remains readable'
 assert_eq $'9001\t1901\n9002\t1902' "$(cat "$conclude_calls")" 'valid merged evidence makes awaiting-release reconciliation idempotent'

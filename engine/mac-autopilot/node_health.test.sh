@@ -514,7 +514,10 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[2])
 import intake_laneless_health as laneless
 import node_health
+import repo_state
 runtime = sys.argv[1]
+states = Path(repo_state.state_dir(runtime, "test/repo"))
+states.mkdir(parents=True, exist_ok=True)
 now = datetime(2026, 10, 19, 12, 0, tzinfo=timezone.utc)
 metric = "intake.laneless_open_issues"
 criteria = laneless.CRITERIA[metric]
@@ -530,9 +533,9 @@ tracker_closed = {"number": 16, "state": "open", "created_at": "2026-10-19T10:00
 unlabelled = {"number": 20, "state": "open", "created_at": "2026-10-19T10:00:00Z", "labels": []}
 theme = {"number": 19, "state": "open", "created_at": "2026-10-19T10:00:00Z", "labels": [{"name": "roadmap-theme"}]}
 epic_tracker = {"number": 21, "state": "open", "created_at": "2026-10-19T10:00:00Z", "labels": [{"name": "roadmap-epic"}, {"name": "tracker"}]}
-Path(runtime, "state", "14.json").write_text(json.dumps({"state": "tracker", "recut_children": [15]}))
-Path(runtime, "state", "16.json").write_text(json.dumps({"state": "tracker", "recut_children": [17, 18]}))
-Path(runtime, "state", "21.json").write_text(json.dumps({"state": "tracker"}))
+Path(states, "14.json").write_text(json.dumps({"state": "tracker", "recut_children": [15]}))
+Path(states, "16.json").write_text(json.dumps({"state": "tracker", "recut_children": [17, 18]}))
+Path(states, "21.json").write_text(json.dumps({"state": "tracker"}))
 responses = [
     [[ready, recent, pull, finish_first]],
     [[tracker_open, open_child]],
@@ -579,9 +582,10 @@ assert '"intake.laneless_open_issues":["超时未分流工单","个"]' in dashbo
 assert '"intake.priority_route_missing"' in dashboard and "Issues without priority" in dashboard
 # Real shape: a tracker with no recut_children key but GitHub native sub-issues is laneless only when none is open.
 native_runtime = Path(runtime, "native-runtime")
-Path(native_runtime, "state").mkdir(parents=True)
+native_states = Path(repo_state.state_dir(native_runtime, "test/repo"))
+native_states.mkdir(parents=True)
 for number in (40, 41, 43):
-    Path(native_runtime, "state", f"{number}.json").write_text(json.dumps({"state": "tracker", "tracker_parent": True, "native_subissue_parent": True}))
+    Path(native_states, f"{number}.json").write_text(json.dumps({"state": "tracker", "tracker_parent": True, "native_subissue_parent": True}))
 native_issues = [{"number": number, "state": "open", "created_at": "2026-10-19T10:00:00Z", "labels": [{"name": "tracker"}]} for number in (40, 41, 43)]
 native_subs = {40: [{"number": 4281, "state": "open", "closed_at": None, "labels": []}],
                41: [{"number": 4282, "state": "closed", "closed_at": "2026-10-20T10:00:00Z", "labels": []}]}

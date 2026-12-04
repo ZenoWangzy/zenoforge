@@ -46,7 +46,9 @@ for (const attempts of [0, 3, 4, 9]) {
   test(`shared admission enforces cap at ${attempts} attempts without caller guards`, () => {
     const f = fixture();
     try {
-      writeFileSync(join(f.root, 'agent/state/90042.json'), JSON.stringify({ attempts, advisor_ruled_at: 'prior' }));
+      const stateFile = join(f.root, 'agent/state/fixture__repo/90042.json');
+      mkdirSync(dirname(stateFile), { recursive: true });
+      writeFileSync(stateFile, JSON.stringify({ attempts, advisor_ruled_at: 'prior' }));
       const r = run(f, `
 loop_break_check() { LOOP_BREAK_ESCALATED=0; }
 guarded_write() { echo label >> "$HOME/actions"; }
@@ -55,7 +57,7 @@ conclude_run() { echo conclude >> "$HOME/actions"; }
 route_to_advisor 90042
 `);
       assert.equal(r.status, 0, r.stderr);
-      const state = JSON.parse(text(f, 'agent/state/90042.json'));
+      const state = JSON.parse(readFileSync(stateFile, 'utf8'));
       assert.equal(state.attempts, attempts, 'routing must not reset attempts');
       assert.equal(text(f, 'actions').includes('label'), attempts < 4);
       assert.equal(text(f, 'actions').includes('conclude'), attempts >= 4);
@@ -67,7 +69,9 @@ route_to_advisor 90042
 test('failed conclusion cannot move the issue or clear the previous ruling', () => {
   const f = fixture();
   try {
-    writeFileSync(join(f.root, 'agent/state/90042.json'), '{"attempts":4,"advisor_ruled_at":"prior"}');
+    const stateFile = join(f.root, 'agent/state/fixture__repo/90042.json');
+    mkdirSync(dirname(stateFile), { recursive: true });
+    writeFileSync(stateFile, '{"attempts":4,"advisor_ruled_at":"prior"}');
     const r = run(f, `
 loop_break_check() { echo forbidden >> "$HOME/actions"; }
 guarded_write() { echo forbidden >> "$HOME/actions"; }
@@ -78,8 +82,8 @@ route_to_advisor 90042
     assert.equal(r.status, 1);
     assert.equal(text(f, 'conclusion-reached').trim(), 'reached', 'a setup failure cannot satisfy this negative test');
     assert.equal(text(f, 'actions'), '');
-    assert.equal(JSON.parse(text(f, 'agent/state/90042.json')).attempts, 4);
-    assert.equal(JSON.parse(text(f, 'agent/state/90042.json')).advisor_ruled_at, 'prior');
+    assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).attempts, 4);
+    assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).advisor_ruled_at, 'prior');
   } finally { f.close(); }
 });
 
@@ -87,7 +91,9 @@ for (const failure of ['state', 'edit', 'comment']) {
   test(`real conclusion stops at ${failure} failure even inside a shell conditional`, () => {
     const f = fixture();
     try {
-      writeFileSync(join(f.root, 'agent/state/90042.json'), JSON.stringify({ attempts: 4, advisor_ruled_at: 'prior', acceptor: 'none', run: { evidence: { pr_number: 42 } } }));
+      const stateFile = join(f.root, 'agent/state/fixture__repo/90042.json');
+      mkdirSync(dirname(stateFile), { recursive: true });
+      writeFileSync(stateFile, JSON.stringify({ attempts: 4, advisor_ruled_at: 'prior', acceptor: 'none', run: { evidence: { pr_number: 42 } } }));
       const r = run(f, `
 ALL_STATE_LABELS=(needs-advisor concluded)
 BOT_DISCLAIMER=fixture
@@ -105,7 +111,7 @@ if conclude_run 90042 merged "fixture"; then echo success; else echo failed; fi
       assert.equal(r.stdout.trim(), 'failed');
       assert.equal(text(f, 'actions').trim(), { state: '', edit: 'edit', comment: 'edit\ncomment' }[failure]);
       if (failure === 'state') assert.equal(text(f, 'state-failure').trim(), 'reached');
-      const state = JSON.parse(text(f, 'agent/state/90042.json'));
+      const state = JSON.parse(readFileSync(stateFile, 'utf8'));
       assert.equal(state.attempts, 4, 'failed conclusion must preserve attempts');
       assert.equal(state.advisor_ruled_at, 'prior', 'failed conclusion must preserve prior advisor ruling');
       assert.equal(state.closed_by_pipeline, undefined);

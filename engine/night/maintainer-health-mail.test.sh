@@ -8,7 +8,7 @@ export ZF_COMMS_PROFILE
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/maintainer-health-mail.sh"
 tmp="$(mktemp -d)"
-trap 'rm -rf -- "$tmp"' EXIT
+trap 'rm -rf -- "$test_env_root"' EXIT
 mkdir -p "$tmp/logs" "$tmp/state"
 test_bin="$tmp/bin"
 mkdir -p "$test_bin"
@@ -484,19 +484,20 @@ assert_eq 'send time recorded' '1790726400' "$(jq -r '.last_sent_at' "$quiet_led
 # --- Health measure (feeds the daily perf report file) ----------------------------
 
 metric_home="$tmp/metrics"
-mkdir -p "$metric_home/logs" "$metric_home/state"
+metric_state_dir="$(test_state_dir_for "$metric_home" "$ZF_REPO")"
+mkdir -p "$metric_home/logs" "$metric_state_dir"
 metric_now="$(date -u -d '2026-09-29T12:00:00Z' +%s)"
 printf '{"incidents":[]}\n' > "$tmp/empty-incidents.json"
 printf '%s\n' '{"state":"ready-for-agent","unit_results":{"implement":{"result":"success","exit_status":"0","recorded_at":"2026-09-28T13:30:00Z"}},"model_policy":{"failures":[{"same_failure_streak":1,"recorded_at":"2026-09-28T14:00:00Z"}]}}' \
-  > "$metric_home/state/9201.json"
+  > "$metric_state_dir/9201.json"
 printf '%s\n' '{"state":"ready-for-agent","unit_results":{"implement":{"result":"exit-code","exit_status":"1","recorded_at":"2026-09-29T10:40:00Z"}}}' \
-  > "$metric_home/state/9202.json"
+  > "$metric_state_dir/9202.json"
 : > "$metric_home/logs/implement-9201-20260928T130000Z.log"
 : > "$metric_home/logs/implement-9202-20260929T103000Z.log"
-cat > "$metric_home/state/ticket-stage-status.json" <<'EOF'
+cat > "$metric_state_dir/ticket-stage-status.json" <<'EOF'
 {"sampled_at":"2026-09-29T11:30:00Z","tickets":{"9201":{"stage":"ready-for-agent","stage_age_minutes":75},"9202":{"stage":"ready-for-agent","stage_age_minutes":230},"9203":{"stage":"needs-triage","stage_age_minutes":500}}}
 EOF
-cat > "$metric_home/state/ticket-transitions.jsonl" <<'EOF'
+cat > "$metric_state_dir/ticket-transitions.jsonl" <<'EOF'
 {"ts":"2026-09-29T09:00:00Z","issue":9203,"from_stage":"ready-for-agent","to_stage":"on-hold","kind":"park"}
 {"ts":"2026-09-29T10:00:00Z","issue":9203,"from_stage":"on-hold","to_stage":"ready-for-agent","kind":"advance"}
 {"ts":"2026-09-28T00:16:00Z","issue":9301,"from_stage":"needs-triage","to_stage":"ready-for-agent","kind":"advance"}

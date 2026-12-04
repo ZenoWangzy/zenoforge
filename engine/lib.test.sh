@@ -756,7 +756,7 @@ LEDGER_OUTPUT="$(AGENT_HOME="$LEDGER_TEST_HOME" REPO="test/repo" DRY_RUN=0 bash 
   source "$1/lib.sh"
   record_implement_tick_decision 740010 20260921T000000Z skipped open-pr-file-collision \
     "打开的 PR 已改候选范围内文件" "PR #1406；packages/example/src/one.ts"
-  jq -c .implement_tick_decision "$AGENT_HOME/state/740010.json"
+  jq -c .implement_tick_decision "$STATE_DIR/740010.json"
 ' _ "$SCRIPT_DIR" 2>&1 || true)"
 assert_contains "each skipped implement candidate persists its gate and concrete object" \
   "$LEDGER_OUTPUT" '"gate":"open-pr-file-collision"'
@@ -783,8 +783,9 @@ rm -rf "$LEDGER_TEST_HOME"
 # discipline the fix itself uses, so the test rig cannot reproduce the exact
 # bug it's proving fixed.
 SM_HOME="$(mktemp -d)"
-mkdir -p "$SM_HOME/state"
-echo '{"attempts":0}' > "$SM_HOME/state/600001.json"
+SM_STATE_DIR="$(test_state_dir_for "$SM_HOME" "$ZF_REPO")"
+mkdir -p "$SM_STATE_DIR"
+echo '{"attempts":0}' > "$SM_STATE_DIR/600001.json"
 SM_RAW_FILE="$(mktemp)"
 { printf 'SM_BIG_PAYLOAD_MARKER-'; head -c 200000 /dev/zero | tr '\0' 'x'; } > "$SM_RAW_FILE"
 SM_FILTER_FILE="$(mktemp)"
@@ -799,7 +800,7 @@ SM_BIG_OUT="$(
 )"
 assert_contains "state_merge: a filter carrying a 200KB payload (past MAX_ARG_STRLEN) succeeds now" \
   "$SM_BIG_OUT" "exit=0"
-SM_WRITTEN="$(cat "$SM_HOME/state/600001.json")"
+SM_WRITTEN="$(cat "$SM_STATE_DIR/600001.json")"
 assert_contains "...and the payload actually landed in the state file" \
   "$SM_WRITTEN" "SM_BIG_PAYLOAD_MARKER"
 rm -f "$SM_RAW_FILE" "$SM_FILTER_FILE"
@@ -807,8 +808,9 @@ rm -f "$SM_RAW_FILE" "$SM_FILTER_FILE"
 # A failed merge must be loud (a diagnostic naming the issue, not a bare
 # exec error) and must never leave the state file half-written.
 SM_HOME2="$(mktemp -d)"
-mkdir -p "$SM_HOME2/state"
-echo '{"attempts":0,"marker":"untouched"}' > "$SM_HOME2/state/600002.json"
+SM_STATE_DIR2="$(test_state_dir_for "$SM_HOME2" "$ZF_REPO")"
+mkdir -p "$SM_STATE_DIR2"
+echo '{"attempts":0,"marker":"untouched"}' > "$SM_STATE_DIR2/600002.json"
 SM_BAD_OUT="$(
   AGENT_HOME="$SM_HOME2" REPO="test/repo" bash -c '
     source "$0/lib.sh"
@@ -820,7 +822,7 @@ assert_contains "state_merge: an invalid jq filter fails loudly, naming the issu
   "$SM_BAD_OUT" "state_merge: jq failed for issue #600002"
 assert_contains "...and returns non-zero, so the caller's own set -e still stops the run" \
   "$SM_BAD_OUT" "exit=1"
-SM_UNCHANGED="$(cat "$SM_HOME2/state/600002.json")"
+SM_UNCHANGED="$(cat "$SM_STATE_DIR2/600002.json")"
 assert_contains "...and the state file is left exactly as it was -- no half-written file" \
   "$SM_UNCHANGED" "untouched"
 
@@ -853,14 +855,15 @@ assert_eq "cap 1 (the intended first live configuration) behaves like today's se
 # A bookkeeping write (attempts, merge-sweep streak, etc.) must not make an
 # unchanged lifecycle state look fresh.
 STATE_TIME_HOME="$(mktemp -d)"
-mkdir -p "$STATE_TIME_HOME/state"
-printf '%s\n' '{"attempts":0,"state":"needs-triage"}' > "$STATE_TIME_HOME/state/740001.json"
+STATE_TIME_STATE_DIR="$(test_state_dir_for "$STATE_TIME_HOME" "$ZF_REPO")"
+mkdir -p "$STATE_TIME_STATE_DIR"
+printf '%s\n' '{"attempts":0,"state":"needs-triage"}' > "$STATE_TIME_STATE_DIR/740001.json"
 STATE_TIME_OUTPUT="$(AGENT_HOME="$STATE_TIME_HOME" REPO="test/repo" bash -c '
   source "$1/lib.sh"
   state_merge 740001 '\'' .state = "ready-for-agent" '\''
-  first="$(jq -r .state_changed_at "$AGENT_HOME/state/740001.json")"
+  first="$(jq -r .state_changed_at "$STATE_DIR/740001.json")"
   state_merge 740001 '\'' .attempts = 1 '\''
-  second="$(jq -r .state_changed_at "$AGENT_HOME/state/740001.json")"
+  second="$(jq -r .state_changed_at "$STATE_DIR/740001.json")"
   printf "first=%s\\nsecond=%s\\n" "$first" "$second"
 ' _ "$SCRIPT_DIR" 2>&1)"
 STATE_TIME_FIRST="$(grep '^first=' <<< "$STATE_TIME_OUTPUT" | cut -d= -f2-)"

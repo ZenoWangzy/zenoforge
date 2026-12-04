@@ -7,7 +7,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 engine_dir="$(cd -- "$script_dir/../.." && pwd -P)"
 fixture="$test_env_root/size-recut-cap"
-mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$AGENT_HOME/state"
+mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$(test_state_dir_for "$AGENT_HOME" "$ZF_REPO")"
 export MAC_AUTOPILOT_ROOT="$fixture/repo"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
 export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
@@ -26,11 +26,11 @@ SCHED_LOCK_HELD=true
 
 fail() { echo "size-recut-cap.test.sh: $*" >&2; exit 1; }
 field() { jq -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }
-scheduler_issue_state() { cat "$AGENT_HOME/state/$1.json"; }
+scheduler_issue_state() { cat "$STATE_DIR/$1.json"; }
 
 jq -n '{units:[{id:"issue-2075",issue:2075,branch:"agent/issue-2075",stage:"blocked-external",size_recut_pending:true,
   history:[{stage:"size-recut",result:"issue #2075: 900 lines exceed 800; head=abc123",at:"2026-11-30T00:00:00Z"}]}]}' > "$UNITS"
-printf '%s\n' '{"state":"needs-advisor"}' > "$AGENT_HOME/state/2075.json"
+printf '%s\n' '{"state":"needs-advisor"}' > "$STATE_DIR/2075.json"
 jq -n '{workers:[{pid:100001,unit:"issue-2075",issue:"2075",type:"implement"}]}' > "$WORKERS"
 reconcile_size_recuts
 [[ "$(field issue-2075 .stage)" == blocked-external ]] || fail "an unharvested worker must keep ownership of the size-recut unit: $(jq -c '.units[0]' "$UNITS")"
@@ -47,14 +47,14 @@ jq -n '{units:[{id:"issue-6292",issue:6292,branch:"agent/issue-6292",stage:"bloc
   history:[{stage:"size-recut",result:"issue #6292: 720 lines exceed 640; head=aaa111",at:"2026-11-10T00:00:00Z"}]}]}' > "$UNITS"
 
 # Round trip 1: recut refused, issue back to ready-for-agent. The unit resumes as before.
-printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-11T10:00:00Z"}' > "$AGENT_HOME/state/6292.json"
+printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-11T10:00:00Z"}' > "$STATE_DIR/6292.json"
 reconcile_size_recuts
 [[ "$(field issue-6292 .stage)" == implement-pending ]] || fail "first round trip must resume the unit: $(jq -c '.units' "$UNITS")"
 [[ "$(field issue-6292 .size_recut_roundtrips)" == 1 ]] || fail "first round trip must count 1: $(jq -c '.units' "$UNITS")"
 
 # Admission sends the same unit to recut again (the write-start path), then recut refuses it a second time.
 set_unit issue-6292 "$(hist size-recut "issue #6292: 720 lines exceed 640; head=bbb222") | .stage=\"blocked-external\" | .size_recut_pending=true"
-printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-12T10:00:00Z"}' > "$AGENT_HOME/state/6292.json"
+printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-12T10:00:00Z"}' > "$STATE_DIR/6292.json"
 reconcile_size_recuts
 
 # Round trip 2: the unit stops at supervisor-review with the size numbers and is not resumed.
@@ -70,7 +70,7 @@ SIZE_RECUT_RESUME_MAX=7
 jq -n '{units:[{id:"issue-6303",issue:6303,branch:"agent/issue-6303",stage:"blocked-external",size_recut_pending:true,
   size_recut_roundtrips:7,size_waiver:{max_lines:1100},
   history:[{stage:"size-recut",result:"issue #6303: 1100 lines exceed 640; head=ccc333",at:"2026-11-10T00:00:00Z"}]}]}' > "$UNITS"
-printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-12T10:00:00Z"}' > "$AGENT_HOME/state/6303.json"
+printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-12T10:00:00Z"}' > "$STATE_DIR/6303.json"
 reconcile_size_recuts
 [[ "$(field issue-6303 .stage)" == implement-pending && "$(field issue-6303 .size_recut_roundtrips)" == 0 ]] \
   || fail "a waiver covering the estimate must resume and reset the refusal count: $(jq -c '.units[0]' "$UNITS")"
@@ -79,7 +79,7 @@ reconcile_size_recuts
 jq -n '{units:[{id:"issue-6304",issue:6304,branch:"agent/issue-6304",stage:"blocked-external",size_recut_pending:true,
   size_recut_roundtrips:7,
   history:[{stage:"size-recut",result:"issue #6304: 1100 lines exceed 640; head=ddd444",at:"2026-11-10T00:00:00Z"}]}]}' > "$UNITS"
-printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-12T10:00:00Z"}' > "$AGENT_HOME/state/6304.json"
+printf '%s\n' '{"state":"ready-for-agent","recut_refused_at":"2026-11-12T10:00:00Z"}' > "$STATE_DIR/6304.json"
 reconcile_size_recuts
 [[ "$(field issue-6304 .stage)" == supervisor-review && "$(field issue-6304 .note)" == "recut refused 8 times; size estimate 1100 > limit 640" ]] \
   || fail "an unwaived 8th refusal must escalate with limit 640: $(jq -c '.units[0]' "$UNITS")"
@@ -87,7 +87,7 @@ reconcile_size_recuts
 # A waived unit at the supervisor cap is parked for the supervisor instead of taking the default recut.
 jq -n '{units:[{id:"issue-6305",issue:6305,branch:"agent/issue-6305",stage:"supervisor-review",size_waiver:{max_lines:1100},
   history:[{stage:"size-recut",result:"issue #6305: 1100 lines exceed 640; head=eee555",at:"2026-11-10T00:00:00Z"}]}]}' > "$UNITS"
-printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/6305.json"
+printf '%s\n' '{"state":"ready-for-agent"}' > "$STATE_DIR/6305.json"
 supervisor_cap_default issue-6305 "" lifetime
 cap_event="$(field issue-6305 '[.history[] | select(.stage == "supervisor-cap-default")] | last | .result')"
 [[ "$(field issue-6305 .stage)" == parked && "$cap_event" == branch=park:* \
@@ -97,26 +97,26 @@ cap_event="$(field issue-6305 '[.history[] | select(.stage == "supervisor-cap-de
 # Waiver alone (row 451, head 15:21Z): an implement unit that is past the limit gets .size_waiver without leaving its stage,
 # and the next size admission reads the raised limit. Only *-pending and implement units take it; parked ones need requeue.
 jq -n '{units:[{id:"issue-6300",issue:6300,branch:"agent/issue-6300",stage:"implement-pending",history:[]}]}' > "$UNITS"
-printf '%s\n' '{"state":"ready-for-agent","recut_rounds":2}' > "$AGENT_HOME/state/6300.json"
+printf '%s\n' '{"state":"ready-for-agent","recut_rounds":2}' > "$STATE_DIR/6300.json"
 rc=0; rule_entry issue-6300 waiver 6300 "owner: size limit for this round" "" 1000 owner || rc=$?
 [[ "$rc" == 0 ]] || fail "waiver alone must be accepted on an implement unit: rc=$rc"
 [[ "$(field issue-6300 .stage)" == implement-pending ]] || fail "waiver alone must not change the stage: $(field issue-6300 .stage)"
 [[ "$(field issue-6300 .size_waiver.max_lines)" == 1000 ]] || fail "waiver alone must write .size_waiver: $(field issue-6300 .size_waiver)"
 [[ "$(field issue-6300 '.history[-1].stage')" == size-waiver ]] || fail "waiver alone must log one size-waiver event: $(field issue-6300 '[.history[].stage]' | tr -d '\n')"
-[[ "$(jq -r '.recut_rounds' "$AGENT_HOME/state/6300.json")" == 0 ]] || fail "a waiver must clear the issue recut round count"
+[[ "$(jq -r '.recut_rounds' "$STATE_DIR/6300.json")" == 0 ]] || fail "a waiver must clear the issue recut round count"
 [[ "$(size_admission_limit_for "$(jq -c '.units[0]' "$UNITS")")" == 1000 ]] || fail "the next size admission must use the waived limit"
 set_unit issue-6300 '.stage="parked"'
 rc=0; rule_entry issue-6300 waiver 6300 "owner: size limit" "" 1000 owner >/dev/null 2>&1 || rc=$?
 [[ "$rc" != 0 && "$(field issue-6300 .stage)" == parked ]] || fail "waiver alone must refuse a parked unit and leave it parked"
 # An explicit supervisor recut ruling is the one ruling the recut-loop hold asks for: it clears the round count before the route (row 451 fix).
 ROUTED_WITH_ROUNDS=""
-scheduler_route_to_recut() { ROUTED_WITH_ROUNDS="$(jq -r '.recut_rounds // 0' "$AGENT_HOME/state/$1.json")"; }
+scheduler_route_to_recut() { ROUTED_WITH_ROUNDS="$(jq -r '.recut_rounds // 0' "$STATE_DIR/$1.json")"; }
 jq -n '{units:[{id:"issue-6301",issue:6301,branch:"agent/issue-6301",stage:"supervisor-review",history:[]}]}' > "$UNITS"
-printf '%s\n' '{"state":"needs-recut","recut_rounds":2}' > "$AGENT_HOME/state/6301.json"
+printf '%s\n' '{"state":"needs-recut","recut_rounds":2}' > "$STATE_DIR/6301.json"
 rc=0; rule_entry issue-6301 recut 6301 "head: split into four children" "" "" owner || rc=$?
 [[ "$rc" == 0 ]] || fail "explicit recut ruling must be accepted: rc=$rc"
 [[ "$ROUTED_WITH_ROUNDS" == 0 ]] || fail "explicit recut ruling must reach the route with the round count cleared, got $ROUTED_WITH_ROUNDS"
-[[ "$(jq -r '.recut_rounds' "$AGENT_HOME/state/6301.json")" == 0 ]] || fail "explicit recut ruling must leave the round count at zero"
+[[ "$(jq -r '.recut_rounds' "$STATE_DIR/6301.json")" == 0 ]] || fail "explicit recut ruling must leave the round count at zero"
 
 # Waiver action without --size-waiver is refused before any unit write (row 451 fix).
 jq -n '{units:[{id:"issue-6302",issue:6302,branch:"agent/issue-6302",stage:"implement-pending",history:[]}]}' > "$UNITS"
