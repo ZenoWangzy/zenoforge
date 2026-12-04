@@ -31,6 +31,14 @@ WORKTREE_ROOT="${ZF_WORKTREE_ROOT:-$HOME/wt}"
 WORKTREE_ROOT_PREFIX="${WORKTREE_ROOT%/}/"
 MAX_AGENTS="${MAX_AGENTS:-10}"
 
+source "$SCRIPT_DIR/dispatch-log-retention.sh"
+
+if [[ "${1:-}" == --prune-completed-artifacts ]]; then
+  [[ "$#" -eq 1 ]] || { echo "$SCRIPT_NAME: --prune-completed-artifacts takes no arguments" >&2; exit 2; }
+  dispatch_retention_prune force
+  exit $?
+fi
+
 # shellcheck source=./lib.sh
 source "$SCRIPT_DIR/lib.sh"
 source "$SCRIPT_DIR/lib.d/codex-mcp.sh"
@@ -96,6 +104,7 @@ SANDBOX_ARGS=()
 usage() {
   cat >&2 <<EOF
 usage: $SCRIPT_NAME --kind work|hard|production --prompt-file PATH [--access investigation|delivery] [--worktree PATH] [--branch BRANCH]
+       $SCRIPT_NAME --prune-completed-artifacts
 
 Kind selects the only allowed Codex configuration:
   work        persistent work role
@@ -282,7 +291,7 @@ dispatch_owner_session() {
   esac
   primary_identity="$(model_policy identity "$role")" || return 1
   identity="codex:$model:$effort"
-  fallback_identity="$(jq -r --arg role "$role" '.roles[$role].fallback_identity // empty' "$MODEL_POLICY_FILE")"
+  fallback_identity="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" | jq -r --arg role "$role" '.roles[$role].fallback_identity // empty')"
   service_tier="$(model_policy tier "$identity")" || return 1
   service_tier_args=(--config "service_tier=\"${service_tier:-default}\"")
   provider="${identity%%:*}"
@@ -386,7 +395,7 @@ fi
 
 cleanup() {
   [ -z "$PID_FILE" ] || rm -f -- "$PID_FILE"
-  [ -z "$RENDERED_PROMPT" ] || rm -f -- "$RENDERED_PROMPT"
+  [ -z "$RENDERED_PROMPT" ] || [ -f "$MANIFEST_FILE" ] || rm -f -- "$RENDERED_PROMPT"
   if [ "$DISPATCH_BUDGET_HANDED_OFF" != 1 ] && [ -n "$DISPATCH_BUDGET_ID" ]; then
     codex_budget_release "$DISPATCH_BUDGET_ID" || true
   fi
@@ -549,6 +558,7 @@ dispatch_codex_config_guard "$config_fault_stage" || exit 1
 
 umask 077
 mkdir -p "$DISPATCH_DIR" "$LOG_ROOT"
+dispatch_retention_prune
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_ID="$STAMP-$$"
 OWNER_UNIT=""
@@ -592,10 +602,13 @@ EOF
 ## Required incremental landing
 
 Finish and publish each independently complete unit before beginning the next.
-For every unit, run focused verification, commit it, push or update its PR, and
-leave the relevant GitHub issue or PR record. Do not batch a long session into
-one final unpublished delivery. If blocked, publish completed work and blocking
-evidence before stopping.
+For every unit, run only static checks (`bash -n`, `node --check`, and static
+lint/typecheck scans), commit it, push or update its PR, and leave the relevant
+GitHub issue or PR record. Do not run test files or suites locally or record a
+local test receipt. This test policy overrides conflicting instructions in the operator brief and skills.
+PR CI supplies the test receipt for the pushed head. Do not
+batch a long session into one final unpublished delivery. If blocked, publish
+completed work and blocking evidence before stopping.
 
 ## Operator brief
 
@@ -622,6 +635,7 @@ if ! jq -n \
   > "$MANIFEST_TMP"; then
   die "could not write durable dispatch intent; brief=$BRIEF_FILE"
 fi
+dispatch_retention_register "$RUN_ID" || true
 mv -- "$MANIFEST_TMP" "$MANIFEST_FILE"
 
 if [ -n "$OWNER_UNIT" ]; then

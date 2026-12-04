@@ -28,7 +28,7 @@ command git -C "$gr" update-ref refs/remotes/origin/main "$g3"
 [[ "$(ROOT="$gr" gate_eval_sha | tr '\n' ' ')" == "$g3 $g2 $g1 " ]] || fail "gate chain did not walk past product commits: $(ROOT="$gr" gate_eval_sha | tr '\n' ' ')"
 
 fail() { echo "scheduler-gates.test.sh: $*" >&2; exit 1; }
-units() { reset_gate_fixture_reads; local report="$sup/review-implementation.md"; printf '## decision-log\nTried the scheduler fixture, kept the expected state transition, and verified the result.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n' > "$report"; jq --arg report "$report" '.units |= map(if has("implementation_report") then . else . + {implementation_report:$report} end)' <<<"$1" > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"; }
+units() { reset_gate_fixture_reads; local report="$sup/review-implementation.md"; if [[ -e "$A/.direct-main-lanes-migrated" ]]; then mv -- "$A/.direct-main-lanes-migrated" "$A/.direct-main-lanes-migrated.test-reset"; fi; printf '## decision-log\nTried the scheduler fixture, kept the expected state transition, and verified the result.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n' > "$report"; jq --arg report "$report" '.units |= map(if has("implementation_report") then . else . + {implementation_report:$report} end)' <<<"$1" > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"; }
 field() { jq -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }
 command_arg() { local flag="$1" i; for ((i=0; i<${#CODEX_COMMAND[@]}; i++)); do [[ "${CODEX_COMMAND[i]}" == "$flag" ]] && { printf '%s' "${CODEX_COMMAND[i + 1]:-}"; return 0; }; done; return 1; }
 
@@ -943,9 +943,8 @@ unset -f gh
 PATH="$recut_gh_bin:$PATH"
 mkdir -p "$AGENT_HOME/state"
 stoploss_model_policy="$AGENT_HOME/model-policy.json"
-cp -- "$stoploss_model_policy" "$fixture/stoploss-model-policy.saved"
-jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$stoploss_model_policy" > "$fixture/stoploss-model-policy.tmp"
-mv -- "$fixture/stoploss-model-policy.tmp" "$stoploss_model_policy"
+cp -- "$MODEL_POLICY_DEFAULT" "$fixture/stoploss-model-policy.saved"
+jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$MODEL_POLICY_DEFAULT" > "$stoploss_model_policy"
 printf '%s\n' '{"attempts":1,"state":"ready-for-agent","recut_refused_at":"2026-10-28T00:00:00Z"}' > "$AGENT_HOME/state/713.json"
 budget_recut_unit="issue-713-$$"
 units "$(jq -cn --arg id "$budget_recut_unit" --arg at "$sl_at" '{units:[{id:$id,issue:713,stage:"implement-pending",history:[{stage:"write-start",at:$at},{stage:"write-start",at:$at},{stage:"write-start",at:$at}]}]}')"
@@ -1037,11 +1036,11 @@ harvest_workers || :
 to_supervisor pr-3w "x" >/dev/null
 [[ "$(reasons_of)" == "parked for the supervisor" ]] || fail 'supervisor escalation cancel did not carry its reason'
 register_saved="$(declare -f ensure_lane room_for)"; gh_reg_saved="$(declare -f gh)"; cfg_saved="$CFG"; gh_pr_table_saved="${GH_PR_TABLE:-}"
-CFG="$(jq '.auto_dispatch_new_prs = true' <<<"$CFG")"; ensure_lane() { echo direct-main; }; room_for() { return 1; }
+CFG="$(jq '.auto_dispatch_new_prs = true' <<<"$CFG")"; ensure_lane() { echo pr; }; room_for() { return 1; }
 GH_PR_TABLE="$fixture/direct-main-registration-prs.json"; printf '[{"number":9,"headRefOid":"%s","headRefName":"feat/doc","isDraft":false,"title":"title","labels":[]}]\n' "$H1" > "$GH_PR_TABLE"
 gh() { if [[ "$1 $2" == "pr list" ]]; then printf '[{"number":9,"headRefOid":"%s","headRefName":"feat/doc","isDraft":false,"title":"title","labels":[]}]\n' "$H1"; else eval "${gh_reg_saved/gh ()/gh_g ()}"; gh_g "$@"; fi; }
 units '{"units":[]}'; register_new_prs || :
-[[ "$(reasons_of)" == "direct-main lane" ]] || fail 'direct-main registration cancel did not carry its reason'
+[[ -z "$(reasons_of)" ]] || fail 'PR registration cancelled branch checks instead of retaining PR CI'
 # One intake pass covers all new PRs in a tick; each pass takes minutes on the live queue.
 intake_saved="$(declare -f register_new_issues)"; intake_passes=0; register_new_issues() { intake_passes=$((intake_passes + 1)); }
 GH_PR_TABLE="$fixture/batch-registration-prs.json"; printf '[{"number":21,"headRefOid":"%s","headRefName":"feat/a","isDraft":false,"title":"a","labels":[]},{"number":22,"headRefOid":"%s","headRefName":"feat/b","isDraft":false,"title":"b","labels":[]}]\n' "$H1" "$H1" > "$GH_PR_TABLE"
@@ -1260,7 +1259,7 @@ touch "$cs/release"
   [[ ! -s "$fixture/views-ran" ]] || fail 'a second dashboard views run did not yield to the lock holder'
   sleep() { kill "$holder"; wait "$holder" 2>/dev/null || :; }
   AUTOPI_VIEWS_WAIT_SECONDS=10 views_entry full
-  [[ "$(cat "$fixture/views-ran")" == full ]] ) || fail 'full views run was skipped while a dashboard views run held the lock'
+  [[ "$(cat "$fixture/views-ran")" == $'dashboard\nhealth' ]] ) || fail 'full views run was skipped while a dashboard views run held the lock'
 
 # 源 checkout 的 HEAD 变了，下一拍前把机制文件同步进运行目录；HEAD 没变不重复同步
 sr="$fixture/syncroot"; mkdir -p "$sr/engine/mac-autopilot" "$sr/rt"
@@ -1502,9 +1501,8 @@ set_unit pr-8c '.stage="repair-pending" | .note=""'
 dispatch_pending || :
 [[ "$(field pr-8c .stage)" != supervisor-review ]] || [[ "$(field pr-8c .note)" != non-converging:* ]] || fail 'a supervisor-requeued unit was escalated again before its 4 extra rounds'
 
-# 评审范围：CI/描述措辞不作结论依据；快车道评审本地提交、PR head/CI 不同步不阻断
 [[ "$(review_prompt 1 t "$H1" r.md)" == *".agents/skills/code-review/SKILL.md"* ]] || fail 'review prompt lacks the canonical contract reference'
-[[ "$(review_prompt 1 t "$H1" r.md direct-main)" == *"直落 main"*"$H1"* || "$(review_prompt 1 t "$H1" r.md direct-main)" == *"$H1"*"直落 main"* ]] || fail 'direct-main review prompt lacks the lane rule'
+[[ "$(review_prompt 1 t "$H1" r.md direct-main)" != *"直落 main"* ]] || fail 'review prompt still describes direct-main delivery'
 [[ "$(review_prompt 1 t "$H1" r.md pr)" != *"非产品快车道"* ]] || fail 'PR-lane review prompt got the fast-lane rule'
 # 红测试证据：只列本 head 或上一 head 的 ci-test-red 测试名；无红或只在更早 head 红则不加段
 declare -F ci_red_evidence_rule >/dev/null || fail 'no ci_red_evidence_rule for the review prompt'
@@ -1520,8 +1518,7 @@ DISPATCHED=(); DISPATCH_PROMPT=""
 units '{"units":[{"id":"pr-14","pr":14,"lane":"direct-main","stage":"repair-pending","review_report":"review-14.md","history":[]}]}'
 dispatch_pending || :
 [[ "${DISPATCHED[0]:-}" == repair:pr-14:* && "$DISPATCH_PROMPT" == *"git merge --no-edit origin/main"* && "$DISPATCH_PROMPT" != *"禁止：动主 checkout、merge"* ]] || fail 'repair prompt does not merge origin/main before pushing (or still forbids merge)'
-[[ "$DISPATCH_PROMPT" == *"Do not run *.test.* files; the lander runs the tests."* ]] || fail 'direct-main repair prompt does not leave test execution to the lander'
-[[ "$DISPATCH_PROMPT" == *"Do not run any test file or test command. The engine runs tests after delivery. A refused test command is not a failure; finish the change and deliver."* ]] || fail 'direct-main repair prompt omits the worker test-refusal rule'
+[[ "$DISPATCH_PROMPT" == *"不运行测试文件或套件"* && "$DISPATCH_PROMPT" == *"PR CI 是测试收据"* ]] || fail 'repair prompt does not leave tests to PR CI'
 # 兄弟出口：评审点名一个出口时，repair 必须枚举该函数全部出口并各补一条回归测试（issue-5928 四轮逐个补出口）
 [[ "$DISPATCH_PROMPT" == *"同一函数的兄弟出口也要枚举"*"各补一条回归测试"* ]] || fail 'repair prompt lacks the sibling-exit rule'
 
@@ -2032,75 +2029,36 @@ done
 GH_HEAD="$GH_HEAD_SAVED"; unset GH_CHECKS GH_MERGEABLE_STATE GH_FRESH GH_PR_FILES GH_API_FAIL; eval "$gh_merge_stub"
 GH_HEAD="$GH_HEAD_SAVED"; unset GH_CHECKS GH_PR_TABLE GH_FRESH GH_PR_FILES GH_API_FAIL; eval "$gh_merge_stub"
 
-# ---------- 非产品快车道：分类、批准后派 land worker、不进合并车道 ----------
 GH_FILES_RESPONSE='[{"filename":"engine/lib.sh"},{"filename":"docs/x.md"}]'
 gh_base_stub="$(declare -f gh)"
 tick_pr_head_saved="$(declare -f tick_pr_head)"
 tick_pr_head() { printf '%s\n' "$H1"; }
 gh() { if [[ "$1 $2" == "api --paginate" ]]; then printf '%s\n' "$GH_FILES_RESPONSE"; else eval "${gh_base_stub/gh ()/gh_base ()}"; gh_base "$@"; fi; }
-[[ "$(classify_lane 80)" == direct-main ]] || fail 'non-product PR not classified direct-main'
+[[ "$(classify_lane 80)" == pr ]] || fail 'non-product PR did not use the PR lane'
 GH_FILES_RESPONSE='[{"filename":"engine/lib.sh"},{"filename":"engine/new-name.ts","previous_filename":"packages/example/src/a.ts"}]'
 [[ "$(classify_lane 81)" == pr ]] || fail 'renamed product path was classified as direct-main'
 GH_FILES_RESPONSE='[{"filename":"packages/example/src/a.ts"},{"filename":"engine/lib.sh"}]'
 [[ "$(classify_lane 81)" == pr ]] || fail 'product PR classified as direct-main'
+GH_FILES_RESPONSE='not-json'
+if classify_lane 82 >/dev/null 2>&1; then fail 'unreadable PR files were accepted during classification'; fi
+GH_FILES_RESPONSE='[]'
+[[ "$(classify_lane 83)" == pr ]] || fail 'an empty readable PR file list did not use the PR lane'
 # 策略变了，之前记成 pr 的单元重分一次；同一策略下不重复查 GitHub
 GH_FILES_RESPONSE='[{"filename":"engine/lib.sh"}]'
 units '{"units":[{"id":"pr-84","pr":84,"stage":"ready-to-merge","lane":"pr","lane_policy":"old-policy","history":[]}]}'
-[[ "$(ensure_lane pr-84 84)" == direct-main && "$(field pr-84 .lane)" == direct-main ]] || fail "pr lane not reclassified after a policy change ($(field pr-84 .lane))"
+[[ "$(ensure_lane pr-84 84)" == pr && "$(field pr-84 .lane)" == pr ]] || fail "stale lane policy was not migrated to PR ($(field pr-84 .lane))"
 units '{"units":[{"id":"pr-85","pr":85,"stage":"ready-to-merge","lane":"pr","history":[]}]}'
 ensure_lane pr-85 85 >/dev/null; p85="$(field pr-85 .lane_policy)"
 GH_FILES_RESPONSE='[{"filename":"packages/example/src/a.ts"}]'
-[[ "$(ensure_lane pr-85 85)" == direct-main && "$(field pr-85 .lane_policy)" == "$p85" ]] || fail 'same policy reclassified again'
+[[ "$(ensure_lane pr-85 85)" == pr && "$(field pr-85 .lane_policy)" == "$p85" ]] || fail 'same policy did not remain on the PR lane'
 eval "$tick_pr_head_saved"
-LANDS=(); launch_land() { LANDS+=("$2:$3:$8"); }
-GH_HEAD="$H1"; GH_MERGES=()
-units "{\"units\":[{\"id\":\"pr-82\",\"pr\":82,\"stage\":\"ready-to-merge\",\"lane\":\"direct-main\",\"approved_sha\":\"$H1\",\"reviewed_pr_head\":\"$H1\",\"history\":[]},{\"id\":\"pr-83\",\"pr\":83,\"stage\":\"ready-to-merge\",\"lane\":\"direct-main\",\"approved_sha\":\"$H1\",\"reviewed_pr_head\":\"$H1\",\"history\":[]}]}"
-fast_land_lane || :
-[[ "${LANDS[*]}" == "82:$H1:$H1" && "$(field pr-82 .stage)" == landing && "$(field pr-83 .stage)" == ready-to-merge ]] || fail "fast lane must land one approval with both SHA bindings at a time (${LANDS[*]:-none})"
-
-# Row 898: fast-land 的克隆（git 拉取/建工作树）在台账锁外跑；landing 台账写在锁内；
-# 克隆窗口里批准被换掉就跳过派发并记一行。
-release_scheduler_lock
-acquire_scheduler_lock || fail 'row-898 fast-land probe could not take the scheduler lock'
-# ensure_clone runs inside a $( ) capture in fast_land_clone_collect, so its lock-state counter
-# must live in a file: a shell variable bumped inside the command substitution dies with the subshell.
-r898_counts="$fixture/r898-fastland-counts"
-r898_write_free=0
-eval "ensure_clone_r898() $(declare -f ensure_clone | sed '1d')"
-ensure_clone() {
-  if [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)" == "$$" ]]; then echo held >>"$r898_counts"; else echo free >>"$r898_counts"; fi
-  ensure_clone_r898 "$@"
-}
-eval "set_unit_r898() $(declare -f set_unit | sed '1d')"
-set_unit() {
-  [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)" == "$$" ]] || r898_write_free=$((r898_write_free + 1))
-  set_unit_r898 "$@"
-}
-LANDS=(); : > "$A/scheduler.log"; : >"$r898_counts"
-units "{\"units\":[{\"id\":\"pr-86\",\"pr\":86,\"stage\":\"ready-to-merge\",\"lane\":\"direct-main\",\"approved_sha\":\"$H1\",\"reviewed_pr_head\":\"$H1\",\"history\":[]}]}"
-GH_HEAD="$H1"; fast_land_lane || :
-r898_free="$(grep -c '^free$' "$r898_counts" || true)"; r898_held="$(grep -c '^held$' "$r898_counts" || true)"
-[[ "$r898_free" -ge 1 && "$r898_held" == 0 ]] || fail "fast-land clone ran under the ledger lock (free=$r898_free held=$r898_held)"
-[[ "$r898_write_free" == 0 ]] || fail "$r898_write_free fast-land ledger writes ran with the lock released"
-[[ "${LANDS[*]}" == "86:$H1:$H1" && "$(field pr-86 .stage)" == landing ]] || fail "probe run did not land the approved unit (${LANDS[*]:-none} $(field pr-86 .stage))"
-# 克隆窗口里批准被换：跳过派发并记一行，不写 landing
-LANDS=(); : > "$A/scheduler.log"
-ensure_clone() {
-  if [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null || true)" == "$$" ]]; then echo held >>"$r898_counts"; else echo free >>"$r898_counts"; fi
-  jq '(.units[] | select(.id=="pr-86") | .approved_sha) = "0000000000000000000000000000000000000000"' "$UNITS" > "$UNITS.p" && mv "$UNITS.p" "$UNITS"
-  ensure_clone_r898 "$@"
-}
-units "{\"units\":[{\"id\":\"pr-86\",\"pr\":86,\"stage\":\"ready-to-merge\",\"lane\":\"direct-main\",\"approved_sha\":\"$H1\",\"reviewed_pr_head\":\"$H1\",\"history\":[]}]}"
-GH_HEAD="$H1"; fast_land_lane || :
-[[ ${#LANDS[@]} == 0 && "$(field pr-86 .stage)" == ready-to-merge ]] || fail "a stale fast-land decision was dispatched (${LANDS[*]:-none} $(field pr-86 .stage))"
-grep -q 'fast-land skip unit=pr-86: the unit changed while the ledger lock was released' "$A/scheduler.log" \
-  || fail "the stale fast-land skip did not log its one line: $(cat "$A/scheduler.log")"
-release_scheduler_lock
-unset -f ensure_clone
-eval "ensure_clone() $(declare -f ensure_clone_r898 | sed '1d')"; unset -f ensure_clone_r898
-unset -f set_unit
-eval "set_unit() $(declare -f set_unit_r898 | sed '1d')"; unset -f set_unit_r898
-
+eval "$gh_base_stub"
+printf '%s\n' '{"workers":[]}' > "$WORKERS"
+units '{"units":[{"id":"legacy-pr-ready","pr":82,"stage":"ready-to-merge","lane":"direct-main","approved_sha":"1111111111111111111111111111111111111111","history":[]},{"id":"legacy-pr-landing","pr":83,"stage":"landing","lane":"direct-main","approved_sha":"2222222222222222222222222222222222222222","history":[]},{"id":"legacy-no-pr","issue":7,"stage":"repair-pending","lane":"direct-main","branch":"agent/auto-issue-7","approved_sha":"3333333333333333333333333333333333333333","reviewed_sha":"4444444444444444444444444444444444444444","history":[]}]}'
+migrate_legacy_delivery_lanes || fail 'legacy lane migration failed'
+[[ "$(field legacy-pr-ready .lane):$(field legacy-pr-ready .stage):$(field legacy-pr-ready .approved_sha)" == pr:ready-to-merge:1111111111111111111111111111111111111111 ]] || fail 'legacy PR did not keep its approval on the PR merge lane'
+[[ "$(field legacy-pr-landing .lane):$(field legacy-pr-landing .stage):$(field legacy-pr-landing .approved_sha)" == pr:ready-to-merge:2222222222222222222222222222222222222222 ]] || fail 'orphaned legacy land did not return to the PR merge lane'
+[[ "$(field legacy-no-pr .lane):$(field legacy-no-pr .stage):$(field legacy-no-pr '.approved_sha // "none"'):$(field legacy-no-pr '.reviewed_sha // "none"')" == pr:implement-pending:none:none ]] || fail 'PR-less legacy review did not restart implementation for a PR'
 # Row 898: supersede 的 gh run list 在台账锁外跑；supersede 台账写在锁内；
 # 窗口里有 refill 派出 worker，候选重算后该单元不再被 supersede，并记一行。
 R898_MAIN=1111111111111111111111111111111111111111
@@ -2160,12 +2118,11 @@ eval "git() $(declare -f git_r898 | sed '1d')"; unset -f git_r898
 unset -f set_unit
 eval "set_unit() $(declare -f set_unit_s898 | sed '1d')"; unset -f set_unit_s898
 release_scheduler_lock
-# If the PR head has rolled back since review, even an approved ancestor candidate is not landed.
 LANDS=(); GH_HEAD="$H1"
 units "{\"units\":[{\"id\":\"pr-84\",\"pr\":84,\"stage\":\"ready-to-merge\",\"lane\":\"direct-main\",\"approved_sha\":\"$H1\",\"reviewed_pr_head\":\"$H2\",\"history\":[]}]}"
-fast_land_lane || :
-[[ ${#LANDS[@]} == 0 && "$(field pr-84 .stage)" == rereview-pending \
-  && "$(field pr-84 '.approved_sha // "none"')" == none ]] || fail 'fast lane did not invalidate approval after PR-head rollback'
+migrate_legacy_delivery_lanes || :
+[[ ${#LANDS[@]} == 0 && "$(field pr-84 .stage)" == ready-to-merge && "$(field pr-84 .lane)" == pr && "$(field pr-84 '.approved_sha // "none"')" == none && "$(field pr-84 '.reviewed_pr_head // "none"')" == none ]] \
+  || fail 'legacy fast-land approval did not return to the PR lane'
 GH_RUNS="[{\"headSha\":\"$M1\",\"conclusion\":\"success\",\"status\":\"completed\",\"createdAt\":\"t\",\"databaseId\":7}]"
 MAIN_HEAD="$M1"; gate_eval_sha() { printf '%s' "$M1"; }
 git() {
@@ -2175,7 +2132,7 @@ git() {
   else command git "$@"; fi
 }
 run_merge_lane || :
-[[ ${#GH_MERGES[@]} == 0 ]] || fail 'merge lane merged a direct-main PR'
+[[ ${#GH_MERGES[@]} == 0 ]] || fail 'merge lane accepted a legacy PR with a stale review head'
 unset -f git
 units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-82",pr:82,stage:"landing",self_check_status:"pass",self_check_sha:$sha,verification:{exit_code:0,sha:$sha},history:[]}]}')"
 printf 'LANDED %s\n' "$M2" > "$sup/land-82.md"
@@ -2216,7 +2173,7 @@ land_case pr-90 "FAILED POST-LAND PR CLOSE $M2" '[]'
   && "$(field pr-90 '.approved_sha // "none"')" == none \
   && "$(field pr-90 .note)" == *'PR 后续处理失败'* ]] || fail 'failed PR close was not escalated with landed SHA'
 grep -Fq 'post-land follow-up failed unit=pr-90' "$A/alerts/events.md" || fail 'failed PR close was not written to scheduler alerts'
-eval "$gh_base_stub"; unset -f launch_land
+eval "$gh_base_stub"
 
 # unit_head：快车道单元以本地 clone 里基于 PR head 的修复提交为准，否则用 PR head
 uh="$WT_ROOT/wt-pr-86"; mkdir -p "$WT_ROOT"; rm -rf "$uh"
@@ -2227,18 +2184,16 @@ uh_local="$(command git -C "$uh" rev-parse HEAD)"
 uh_tick_pr_head_saved="$(declare -f tick_pr_head)"
 tick_pr_head() { printf '%s\n' "$GH_HEAD"; }
 GH_HEAD="$uh_pr"
-[[ "$(unit_head pr-86 86 direct-main fix/x)" == "$uh_local" ]] || fail 'fast-lane unit_head ignored the local repair commit'
+[[ "$(unit_head pr-86 86 direct-main fix/x)" == "$uh_pr" ]] || fail 'legacy lane unit_head did not use the PR head'
 [[ "$(unit_head pr-86 86 pr fix/x)" == "$uh_pr" ]] || fail 'PR-lane unit_head must use the PR head'
 eval "$uh_tick_pr_head_saved"
 GH_HEAD="$H1"
 
-# ---------- 非产品 issue 直落（无 PR）：实现→本地提交→评审本地提交→直落→关 issue ----------
-ih="$WT_ROOT/wt-issue-7"; rm -rf "$ih"
-command git init -q -b main "$ih"; command git -C "$ih" commit -q --allow-empty -m base
-ih_base="$(command git -C "$ih" rev-parse HEAD)"; command git -C "$ih" update-ref refs/remotes/origin/main "$ih_base"
-command git -C "$ih" checkout -q -b agent/auto-issue-7; command git -C "$ih" commit -q --allow-empty -m impl
-ih_local="$(command git -C "$ih" rev-parse HEAD)"
-[[ "$(unit_review_target issue-7 '' direct-main agent/auto-issue-7)" == "$ih_base $ih_local" ]] || fail 'PR-less review target is not <fork point> <local head>'
+units '{"units":[{"id":"legacy-no-pr","issue":7,"lane":"direct-main","branch":"agent/auto-issue-7","stage":"repair-pending","approved_sha":"1111111111111111111111111111111111111111","reviewed_sha":"2222222222222222222222222222222222222222","history":[]},{"id":"legacy-pr","pr":8,"lane":"direct-main","stage":"ready-to-merge","approved_sha":"3333333333333333333333333333333333333333","history":[]}]}'
+migrate_direct_main_units_to_pr || fail 'legacy lane migration failed'
+[[ "$(field legacy-no-pr .stage):$(field legacy-no-pr .lane):$(field legacy-no-pr '.approved_sha // "none"'):$(field legacy-no-pr '.reviewed_sha // "none"')" == implement-pending:pr:none:none ]] || fail 'PR-less legacy review did not restart implementation through a PR'
+[[ "$(field legacy-pr .stage):$(field legacy-pr .lane):$(field legacy-pr .approved_sha)" == ready-to-merge:pr:3333333333333333333333333333333333333333 ]] || fail 'legacy PR did not keep its approval while moving to the PR lane'
+
 GH_ISSUE_CALLS=(); GH_ISSUE_LIST='[]'; GH_PR_BRANCHES='[]'
 gh_issue_stub="$(declare -f gh)"
 gh() {
@@ -2269,88 +2224,13 @@ gh() {
       "issue close") GH_ISSUE_CALLS+=("$*") ;;
       "issue list") jq --arg l "$6" '[.[] | select(any(.labels[]; .name == $l)) | .number as $n
       | . + {state:(.state // "OPEN"), body:(if $n==7 then "issue body" else ("issue body\n\n```json\n"+({"acceptance":[{"id":"live-event","event":"factory-f3-release-train"}]}|tojson)+"\n```"+(if $n==20 then "\n\n## Blocked by\n- #9001" else "" end)) end)}]' <<<"$GH_ISSUE_LIST" ;;
-    # M5 (#4501)：pipeline-system 票带 live-event 验收块才能收单；#7 保持无块，覆盖落地即关的旧路径。
-    "issue view") jq -n --argjson n "$3" '{number:$n,title:("t"+($n|tostring)),body:(if $n==7 then "issue body" else ("issue body\n\n```json\n"+({"acceptance":[{"id":"live-event","event":"factory-f3-release-train"}]}|tojson)+"\n```"+(if $n==20 then "\n\n## Blocked by\n- #9001" else "" end)) end)}' ;;
+      "issue view") jq -n --argjson n "$3" '{number:$n,title:("t"+($n|tostring)),body:(if $n==7 then "issue body" else ("issue body\n\n```json\n"+({"acceptance":[{"id":"live-event","event":"factory-f3-release-train"}]}|tojson)+"\n```"+(if $n==20 then "\n\n## Blocked by\n- #9001" else "" end)) end)}' ;;
       "pr list") echo "$GH_PR_BRANCHES" ;;
       *) eval "${gh_issue_stub/gh ()/gh_i ()}"; gh_i "$@" ;;
     esac
   fi
 }
-units '{"units":[{"id":"issue-7","issue":7,"lane":"direct-main","branch":"agent/auto-issue-7","stage":"implement","history":[]},{"id":"issue-8","issue":8,"lane":"direct-main","branch":"agent/auto-issue-8","stage":"implement","history":[]}]}'
-printf 'fixed it\n' > "$sup/impl-issue-7-T.md"; printf 'OBSOLETE: already fixed, measured in https://github.com/o/r/actions/runs/123\n' > "$sup/impl-issue-8-T.md"
-jq -n '{workers:[{pid:9701,unit:"issue-7",type:"implement",log:"i7.log",report:"impl-issue-7-T.md"},{pid:9801,unit:"issue-8",type:"implement",log:"i8.log",report:"impl-issue-8-T.md"}]}' > "$WORKERS"
-harvest_workers || :
-[[ "$(field issue-7 .stage)" == review-pending ]] || fail "PR-less implement with a local commit did not go to review ($(field issue-7 .stage))"
-[[ "$(field issue-8 .stage)" == closed && "${GH_ISSUE_CALLS[*]:-}" == *"issue close 8"* ]] || fail 'OBSOLETE implement did not close the issue'
-DISPATCHED=(); DISPATCH_PROMPT=""
-units '{"units":[{"id":"issue-7","issue":7,"lane":"direct-main","branch":"agent/auto-issue-7","stage":"review-pending","history":[]}]}'
-dispatch_pending || :
-[[ "${DISPATCHED[0]:-}" == "review:issue-7:$ih_local" && "$DISPATCH_PR_HEAD" == "$ih_base" && "$DISPATCH_PROMPT" == *"issue #7"* ]] || fail "PR-less unit not reviewed on its local commit (${DISPATCHED[*]:-none})"
-DISPATCHED=(); DISPATCH_PROMPT=""
-# 编排简报的六个字段（pstack orchestrate）按序成段：GOAL/SCOPE/ACCEPTANCE/VERIFY/FORBIDDEN/REPORT
-impl_headings() { # prompt → 0 当六个标题各占一行开头且按序出现
-  local h pos last=0
-  for h in GOAL SCOPE ACCEPTANCE VERIFY FORBIDDEN REPORT; do
-    pos="$(awk -v h="${h}：" 'index($0, h) == 1 { print NR; exit }' <<<"$1")"
-    [[ "$pos" =~ ^[0-9]+$ && "$pos" -gt "$last" ]] || return 1
-    last="$pos"
-  done
-}
-units '{"units":[{"id":"issue-9","issue":9,"lane":"direct-main","branch":"agent/auto-issue-9","stage":"implement-pending","task":"do x","history":[]}]}'
-dispatch_pending || :
-[[ "${DISPATCHED[0]:-}" == implement:issue-9:* && "$DISPATCH_PROMPT" == *"不要 push、不开 PR"* && "$DISPATCH_PROMPT" == *"OBSOLETE:"* ]] || fail 'PR-less implement prompt does not commit locally without a PR'
-impl_headings "$DISPATCH_PROMPT" || fail 'implement brief lost the GOAL/SCOPE/ACCEPTANCE/VERIFY/FORBIDDEN/REPORT headings'
-DISPATCHED=(); DISPATCH_PROMPT=""
-units "$(jq -cn '{units:[{id:"issue-9",issue:9,lane:"direct-main",branch:"agent/auto-issue-9",stage:"implement-pending",task:"do x",history:[{stage:"supervisor-escalated",at:"2026-10-27T01:02:03Z",decision:{decision:"Request recut",why:"The prior implementation crossed the size threshold",evidence:"801 changed lines; limit 800",rejected:["Open the original implementation for review"],owner:"scheduler"}},{stage:"advisor-ruling",at:"2026-10-27T02:03:04Z",decision:{decision:"SPLIT",why:"Keep the ledger fix in this unit",evidence:"review-9-T3.md",rejected:["FIX","SCOPE"],owner:"advisor"}}]}]}')"
-dispatch_pending || :
-expected_decisions=$'Decided earlier (do not reopen without new evidence):\n- 2026-10-27T01:02:03Z [scheduler] Request recut\n  Why: The prior implementation crossed the size threshold\n  Evidence: 801 changed lines; limit 800\n  Rejected: Open the original implementation for review\n- 2026-10-27T02:03:04Z [advisor] SPLIT\n  Why: Keep the ledger fix in this unit\n  Evidence: review-9-T3.md\n  Rejected: FIX, SCOPE'
-actual_decisions="$(sed -n '/^Decided earlier (do not reopen without new evidence):$/,/^Feature verification plan /p' <<<"$DISPATCH_PROMPT" | sed '$d')"
-[[ "$actual_decisions" == "$expected_decisions" ]] || fail "re-dispatch brief did not carry prior decisions in SCOPE (got: $actual_decisions)"
-DISPATCHED=(); DISPATCH_PROMPT=""
-units '{"units":[{"id":"issue-23","issue":23,"lane":"pr","branch":"agent/issue-23","stage":"implement-pending","task":"fix it","history":[]}]}'
-dispatch_pending || :
-[[ "${DISPATCHED[0]:-}" == implement:issue-23:* ]] || fail "PR-lane implement unit was not dispatched (${DISPATCHED[*]:-none})"
-impl_headings "$DISPATCH_PROMPT" || fail 'PR-lane implement brief lost the six orchestration headings'
-[[ "$DISPATCH_PROMPT" == *"不 push main"* && "$DISPATCH_PROMPT" == *"流水线会开 PR 并派评审"* ]] || fail 'PR-lane implement brief lost its push boundary'
-# A run that ended blocked-on with no commit starts again only once its blocker clears, whatever freed the unit.
-blocked_run='{"stage":"write-start","result":"[]"},{"stage":"write-end","result":"[]"},{"stage":"blocked-on","result":"#150"}'
-printf '{"states":{"150":{"state":"OPEN","labels":""}}}\n' > "$A/dep-check.cache.json"; printf '%s\n' "$(date +%s)" > "$A/dep-check.epoch"
-units "{\"units\":[{\"id\":\"issue-80\",\"issue\":80,\"lane\":\"pr\",\"branch\":\"agent/issue-80\",\"stage\":\"implement-pending\",\"task\":\"fix it\",\"history\":[$blocked_run,{\"stage\":\"hold-handoff\"}]},{\"id\":\"issue-150\",\"issue\":150,\"stage\":\"implement\",\"history\":[]}]}"
-DEP_DELIVERED_CACHE=(); DISPATCHED=(); dispatch_pending || :
-[[ "$(field issue-80 .stage):$(field issue-80 .blocked_on)" == blocked-external:150 && -z "${DISPATCHED[*]:-}" ]] \
-  || fail "a blocked run was started again before its blocker cleared ($(field issue-80 .stage) ${DISPATCHED[*]:-})"
-# Delivery frees it on the next pass with no human step.
-set_unit issue-150 '.stage="merged"'
-release_dependency_blocks
-[[ "$(field issue-80 .stage)" == implement-pending ]] || fail "a delivered blocker did not free the unit ($(field issue-80 .stage))"
-DISPATCHED=(); DISPATCH_PROMPT=""; dispatch_pending || :
-[[ "${DISPATCHED[0]:-}" == implement:issue-80:* ]] || fail "a cleared blocker did not dispatch the unit (${DISPATCHED[*]:-none})"
-# The released worker is told the blocker is delivered, or it blocks on the still-open issue again (issue-3686 and #3683).
-[[ "$DISPATCH_PROMPT" == *"predecessor #150 is delivered"*"Do not report BLOCKED-ON #150"* ]] || fail 'the brief of a unit released on a delivered blocker lacks the delivered note'
-[[ "$(field issue-80 .task | grep -c 'predecessor #150 is delivered')" == 1 ]] || fail 'the delivered note was added twice'
-# A supervisor ruling is the way out of a dead blocker: it frees the unit even though the blocker never delivered.
-units "{\"units\":[{\"id\":\"issue-80\",\"issue\":80,\"lane\":\"pr\",\"branch\":\"agent/issue-80\",\"stage\":\"implement-pending\",\"task\":\"fix it\",\"history\":[$blocked_run,{\"stage\":\"supervisor-requeue\",\"decision\":{\"owner\":\"supervisor\"}}]},{\"id\":\"issue-150\",\"issue\":150,\"stage\":\"implement\",\"history\":[]}]}"
-DEP_DELIVERED_CACHE=(); DISPATCHED=(); dispatch_pending || :
-[[ "${DISPATCHED[0]:-}" == implement:issue-80:* ]] || fail "a ruled unit was held on its blocker (${DISPATCHED[*]:-none})"
-# A dead blocker (every ledger row closed, issue open, no recut child) does not hold the unit forever: it reaches the supervisor.
-scheduler_issue_state_saved="$(declare -f scheduler_issue_state)"
-scheduler_issue_state() { printf '{"state":"ready-for-agent"}'; }
-units "{\"units\":[{\"id\":\"issue-80\",\"issue\":80,\"lane\":\"pr\",\"branch\":\"agent/issue-80\",\"stage\":\"implement-pending\",\"task\":\"fix it\",\"history\":[$blocked_run,{\"stage\":\"hold-handoff\"}]},{\"id\":\"issue-150\",\"issue\":150,\"stage\":\"closed\",\"history\":[]}]}"
-DEP_DELIVERED_CACHE=(); DISPATCHED=(); dispatch_pending || :
-release_dependency_blocks
-[[ "$(field issue-80 .stage)" == supervisor-review && -z "${DISPATCHED[*]:-}" ]] || fail "a dead blocker held the unit instead of reaching the supervisor ($(field issue-80 .stage))"
-eval "$scheduler_issue_state_saved"; DISPATCHED=(); DISPATCH_PROMPT=""
-LANDS=(); launch_land() { LANDS+=("$2:$3:$8:$9"); }
-units "{\"units\":[{\"id\":\"issue-7\",\"issue\":7,\"lane\":\"direct-main\",\"branch\":\"agent/auto-issue-7\",\"stage\":\"ready-to-merge\",\"approved_sha\":\"$ih_local\",\"reviewed_pr_head\":\"$ih_base\",\"history\":[]}]}"
-fast_land_lane || :
-[[ "${LANDS[*]:-}" == ":$ih_local:$ih_base:7" && "$(field issue-7 .stage)" == landing ]] || fail "approved PR-less unit not landed (${LANDS[*]:-none})"
-unset -f launch_land
-units '{"units":[{"id":"issue-7","issue":7,"lane":"direct-main","stage":"landing","history":[]}]}'
-printf 'LANDED %s\n' "$M2" > "$sup/land-issue-7.md"
-jq -n '{workers:[{pid:9702,unit:"issue-7",type:"land",log:"l.log",report:"land-issue-7.md"}]}' > "$WORKERS"
-harvest_workers || :
-[[ "$(field issue-7 .stage)" == landed && "${GH_ISSUE_CALLS[*]}" == *"issue close 7"* ]] || fail 'landed PR-less unit did not close its issue'
-# intake：按空闲产能收单（max_workers - 在跑 - 待派）；非产品标签走直落、ready-for-agent 走 PR 车道；跳过搁置标签与已有 PR 的 issue，focus 优先
+
 MAX_SAVED="$MAX"; MAX=4
 INTAKE_CFG_SAVED="$CFG"; CFG="$(jq '.issue_intake.labels=["pipeline-system"] | .issue_intake.ready_buffer=0' <<<"$CFG")"
 GH_ISSUE_LIST='[{"number":23,"title":"p","labels":[{"name":"ready-for-agent"},{"name":"bug"},{"name":"stack-pilot"}]},{"number":24,"title":"t","labels":[{"name":"ready-for-agent"},{"name":"needs-triage"}]},{"number":20,"blockedBy":{"nodes":[{"number":9002,"state":"OPEN"}]},"title":"a","labels":[{"name":"pipeline-system"}]},{"number":21,"title":"b","labels":[{"name":"pipeline-system"},{"name":"on-hold"}]},{"number":22,"title":"c","labels":[{"name":"pipeline-system"}]},{"number":19,"title":"d","labels":[{"name":"pipeline-system"},{"name":"focus"}]},{"number":18,"title":"e","labels":[{"name":"pipeline-system"}]},{"number":17,"title":"f","labels":[{"name":"pipeline-system"}]},{"number":16,"title":"g","labels":[{"name":"pipeline-system"}]}]'
@@ -2363,7 +2243,7 @@ register_new_issues || :
 [[ "$(field issue-23 .lane):$(field issue-23 .branch)" == "pr:agent/issue-23" ]] || fail 'product issue did not enter the PR lane on agent/issue-N'
 [[ "$(field issue-23 '.labels | index("stack-pilot")')" == 2 ]] || fail 'intake did not persist the issue label used by the stacking pilot'
 [[ "$(field issue-20 '.body_blocked_by | join(",")')" == 9001,9002 ]] || fail 'intake did not persist body and native Blocked by IDs separately from the worker prompt'
-[[ "$(field issue-19 .stage):$(field issue-19 .lane):$(field issue-19 '.pr // "none"')" == "implement-pending:direct-main:none" && "$(field issue-19 .task)" == *"issue body"* ]] || fail 'intake unit is not a PR-less direct-main implement unit'
+[[ "$(field issue-19 .stage):$(field issue-19 .lane):$(field issue-19 '.pr // "none"')" == "implement-pending:pr:none" && "$(field issue-19 .branch)" == agent/issue-19 && "$(field issue-19 .task)" == *"issue body"* ]] || fail 'intake unit is not ready for PR delivery'
 register_new_issues || :
 [[ "$(jq '.units | length' "$UNITS")" == 4 ]] || fail 'issue intake admitted more than the idle capacity'
 if [[ -n "$intake_pr_table_saved" ]]; then GH_PR_TABLE="$intake_pr_table_saved"; else unset GH_PR_TABLE; fi
@@ -2472,7 +2352,7 @@ gate_task='你是 the product 流水线的实现 subagent，处理 issue #42：x
 gate_task_single="$gate_task"
 gate_units() { # extra-ledger-json → 覆盖 UNITS：issue-42（正文带 Blocked by #43）+ 传入的额外单元
   jq -cn --arg task "$gate_task" --argjson extra "${1:-[]}" \
-    '{units:([{id:"issue-42",issue:42,lane:"direct-main",branch:"agent/auto-issue-42",stage:"implement-pending",task:$task,history:[]}] + $extra)}'
+    '{units:([{id:"issue-42",issue:42,lane:"pr",branch:"agent/issue-42",stage:"implement-pending",task:$task,history:[]}] + $extra)}'
 }
 gate_gh() { # state —— graphql 桩：按查询里的 issue 号逐行回答 state，分别记录本单与前置
   local n labels="${BODY_GATE_LABELS:-bug}"
@@ -2692,7 +2572,7 @@ gh() { case "$1 $2" in
   "label create") : ;;
   *) eval "${gh_issue_stub/gh ()/gh_i ()}"; gh_i "$@" ;;
   esac; }
-rm -f "$A/orphan-check.epoch"; : >"$r898_orphan_counts"; reconcile_orphan_prs || :
+rm -f "$A/orphan-check.epoch"; : >"$r898_orphan_counts"; SCHEDULER_LOCK_YIELDED=true; reconcile_orphan_prs || :
 r898_free="$(grep -c '^free$' "$r898_orphan_counts" || true)"; r898_held="$(grep -c '^held$' "$r898_orphan_counts" || true)"
 [[ "$r898_free" -ge 3 && "$r898_held" == 0 ]] || fail "orphan census/close/edit ran under the ledger lock (free=$r898_free held=$r898_held)"
 [[ "$r898_write_free" == 0 ]] || fail "$r898_write_free orphan ledger writes ran with the lock released"
@@ -2819,11 +2699,11 @@ jq -n '{units:[{id:"a",issue:7,stage:"review-pending"},{id:"b",issue:8,stage:"re
 [[ "$(DISPATCH_FIRST_ISSUES='[]' dispatch_order | jq -r .id | tr '\n' ' ')" == "b c a " ]] || fail "no named issue must keep the stage order"
 [[ "$(DISPATCH_FIRST_ISSUES='[null]' dispatch_order | jq -r .id | tr '\n' ' ')" == "b c a " ]] || fail "a null must not lift units with no issue"
 printf '%s\n' "$first_units" > "$UNITS"
-[[ "$(dispatch_order | jq -r .id | tr '\n' ' ')" == "d c b a " ]] || fail "dispatch order ignores release priority: $(dispatch_order | jq -r .id | tr '\n' ' ')"
+legacy_root="$test_env_root/legacy-sort"; mkdir -p "$legacy_root/engine/state"; cp "$ENGINE_ROOT/engine/intake-priority-policy.jq" "$legacy_root/engine/"; printf '{}\n' > "$legacy_root/engine/state/hand-priority.json"; [[ "$(ENGINE_ROOT="$legacy_root" dispatch_order | jq -r .id | tr '\n' ' ')" == "d c b a " ]] || fail "unconfigured dispatch order ignores release priority"
 # Nearest the finish goes first: a fresh direct-main implement does not pass a normal repair.
 units '{"units":[{"id":"a","stage":"implement-pending","lane":"direct-main","history":[]},{"id":"b","stage":"review-pending","history":[]},{"id":"c","stage":"repair-pending","history":[]},{"id":"d","stage":"rereview-pending","history":[]}]}'
 [[ "$(dispatch_order | jq -r .id | tr '\n' ' ')" == "d c b a " ]] || fail "dispatch order is not nearest-the-finish first: $(dispatch_order | jq -r .id | tr '\n' ' ')"
-
+bash "$script_dir/scheduler-gates-dispatch-priority.test.sh"
 # supervisor 裁决进评审提示；没有前置号的 blocked-external 单元交 supervisor
 [[ "$(supervisor_rule '{"note":"CTO: #2535 is an epic"}')" == *"supervisor 裁决"*"#2535 is an epic"* && -z "$(supervisor_rule '{"note":"waiting"}')" ]] || fail 'supervisor ruling not passed to the worker prompt'
 r="$(supervisor_rule '{"note":"CTO: last scoped repair","cto_rulings":["#2535 is an epic, not a predecessor"]}')"
@@ -3030,12 +2910,6 @@ gate_eval_sha() { printf '%s' "$M1"; }
 main_suites_probe() {
   units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-main-suites",pr:86,stage:"ready-to-merge",lane:"pr",approved_sha:$sha,history:[]}]}')"
 }
-main_suites_probe_with_landed() {
-  units "$(jq -cn --arg land "$M2" --arg sha "$H1" '{units:[
-    {id:"landed-1",stage:"landed",lane:"direct-main",land_sha:$land,history:[]},
-    {id:"pr-main-suites",pr:86,stage:"ready-to-merge",lane:"pr",approved_sha:$sha,history:[]}
-  ]}')"
-}
 GH_CHECKS='[{"name":"Pipeline suites","bucket":"pass"}]'
 # main suites 首红先重跑；CLI 未确认先保留，服务端更高 attempt 能完成对账
 GH_RUNS="[{\"headSha\":\"$M1\",\"conclusion\":\"failure\",\"status\":\"completed\",\"createdAt\":\"t\",\"attempt\":1,\"databaseId\":31}]"
@@ -3050,43 +2924,7 @@ run_merge_lane || :; run_merge_lane || :
 GH_RERUN_FAIL=0
 grep -Fq 'run view 31 --attempt 2 --log-failed' "$fixture/run-view.calls" || fail 'code failure logs were not bound to the observed attempt'
 [[ "$(jq -r '[.units[] | select(.main_red == true) | .id] | join(",")' "$UNITS")" == "main-red-${M1:0:9}" ]] || fail "red main did not open exactly one fix unit: $(jq -c '[.units[].id]' "$UNITS")"
-[[ "$(field "main-red-${M1:0:9}" .task)" == *"x.test.sh"* && "$(field "main-red-${M1:0:9}" .lane)" == direct-main ]] || fail 'main-red unit lacks the failing suite or the direct lane'
-# 首红的并行复现：只有「父提交过、候选败」的报告才回退，其余、冲突、超时都走原路径（rerun 对账后开 main-red）。
-eval "$main_red_real"
-MR_REVERTS=(); MR_DISPATCHES=0
-revert_squash_merge() { MR_REVERTS+=("$1 $2"); return "${MR_REVERT_STATUS:-0}"; }
-main_red_launch() { printf '%s\n' "$MR_REPORT" > "$MAIN_RED_DIR/$1.report"; }
-for mr_case in culprit fallback revert-conflict still-running; do
-  rm -rf "$MAIN_RED_DIR"; rm -f "$A/gate-net-rerun.json"; GH_RERUNS=(); MR_REVERTS=(); MR_REVERT_STATUS=0
-  GH_RUNS="[{\"headSha\":\"$M1\",\"conclusion\":\"failure\",\"status\":\"completed\",\"createdAt\":\"t\",\"attempt\":1,\"databaseId\":31}]"
-  main_suites_probe_with_landed
-  MR_REPORT="culprit=$M2 suite=engine/x.test.sh first-red-run=31 green=$M3"
-  case "$mr_case" in
-    fallback) MR_REPORT='fallback=non-pipeline-commit-in-window' ;;
-    revert-conflict) MR_REVERT_STATUS=1 ;;
-    still-running) main_red_launch() { :; } ;;
-  esac
-  run_merge_lane || :; run_merge_lane || :
-  GH_RUNS="$(jq '.[0].attempt=2' <<<"$GH_RUNS")"
-  run_merge_lane || :; run_merge_lane || :
-  [[ ${#GH_RERUNS[@]} -le 1 ]] || fail "$mr_case spent more than one native rerun"
-  case "$mr_case" in
-    culprit)
-      [[ "${MR_REVERTS[*]}" == "main-red-${M1:0:9} $M2" ]] || fail "culprit was not reverted exactly once (${MR_REVERTS[*]:-none})"
-      [[ "$(field landed-1 .stage)" == repair-pending && "$(field landed-1 .repair_hint)" == *"engine/x.test.sh"* ]] || fail 'the original unit did not return to repair with the suite evidence'
-      [[ "$(jq '[.units[] | select(.main_red == true)] | length' "$UNITS")" == 0 ]] || fail 'a reverted culprit still opened a main-red unit' ;;
-    fallback)
-      [[ ${#MR_REVERTS[@]} == 0 && "$(field landed-1 .stage)" == landed && "$(field "main-red-${M1:0:9}" .stage)" == implement-pending ]] || fail 'a fallback report changed the current path' ;;
-    revert-conflict)
-      [[ ${#MR_REVERTS[@]} == 1 && "$(field "main-red-${M1:0:9}" .stage)" == implement-pending ]] || fail 'a failed revert was retried every tick or blocked main-red' ;;
-    still-running)
-      [[ ${#MR_REVERTS[@]} == 0 && "$(jq '[.units[] | select(.main_red == true)] | length' "$UNITS")" == 0 ]] || fail 'main-red opened while the reproduction was still running'
-      main_red_launch() { printf '%s\n' "$MR_REPORT" > "$MAIN_RED_DIR/$1.report"; } ;;
-  esac
-done
-unset -f revert_squash_merge main_red_launch
-main_red_attribution() { MAIN_RED_REVERTED=0; MAIN_RED_PENDING=0; }
-source <(sed -n '/^revert_squash_merge() {/,/^}/p' "$script_dir/scheduler.d/merge-prep.sh")
+[[ "$(field "main-red-${M1:0:9}" .task)" == *"x.test.sh"* && "$(field "main-red-${M1:0:9}" .lane)" == pr ]] || fail 'main-red unit lacks the failing suite or PR lane'
 # 未知 attempt / 旧预算没有执行身份 / 不同 run 都不证明同一执行已经重跑失败。
 for unavailable in missing-attempt legacy-reservation different-run; do
   main_suites_probe; GH_RERUNS=(); rm -f "$A/gate-net-rerun.json"
@@ -3462,16 +3300,16 @@ build_codex_command review gpt-6-luna max pr-60 'p'
 
 # ---------- 模型解析：配置点名 model policy 禁用族 → 确定性跳过 + 日志告警（11-03：models.review=claude-haiku-5-5） ----------
 MODEL_POLICY_FILE=""; MODEL_POLICY_FORBIDDEN_FILE=""; MODEL_POLICY_FORBIDDEN_WORDS=()   # 回到引擎默认 policy（禁用的模型族）
-CFG="$(jq '.models.review=["claude-haiku-5-5","high"] | .models.review_fallback=["gpt-6-luna","max","fast"] | .models.implement_hotfix=["gpt-6.1-terra","high"] | .models.implement=["gpt-6-luna","max","fast"]' <<<"$CFG")"
+CFG="$(jq '.models.review=["claude-opus-4-5","high"] | .models.review_fallback=["gpt-6-luna","max","fast"] | .models.implement_hotfix=["gpt-6.1-terra","high"] | .models.implement=["gpt-6-luna","max","fast"]' <<<"$CFG")"
 rm -f "$A/.models-policy-warned"
 pick review && [[ "$PICK_MODEL" == gpt-6-luna && "$PICK_EFFORT" == max ]] \
   || fail "forbidden review family was not skipped to the deterministic fallback ($PICK_MODEL)"
-grep -q 'models.review=claude-haiku-5-5 is a forbidden family per model policy; skipping to the next key' "$LOG" \
+grep -q 'models.review=claude-opus-4-5 is a forbidden family per model policy; skipping to the next key' "$LOG" \
   || fail 'skipping a forbidden family at pick() was not logged'
 pick review && [[ "$PICK_MODEL" == gpt-6-luna ]] || fail 'forbidden-family resolution is not deterministic across calls'
 # 配置加载检查：坏组合一次性点名；同一配置状态不重复告警
 warn_forbidden_model_config
-grep -Eq 'config models name forbidden model families.*models.review=claude-haiku-5-5.*models.implement_hotfix=gpt-6.1-terra' "$LOG" \
+grep -Eq 'config models name forbidden model families.*models.review=claude-opus-4-5.*models.implement_hotfix=gpt-6.1-terra' "$LOG" \
   || fail 'config-load warning did not name every forbidden models.* key'
 warns_before="$(grep -c 'config models name forbidden model families' "$LOG")"
 warn_forbidden_model_config
@@ -3511,14 +3349,14 @@ grep -q 'main-red-bisect' "$script_dir/../issue-pipeline.sh" \
   || fail 'issue-pipeline maintenance does not own main-red recovery'
 # L71：没有 pid 文件时 CI 花费采样必须启动（kill -0 0 恒成功曾让它永不启动）
 here_saved="$HERE"; HERE="$fixture/health-code"; mkdir -p "$HERE"
-printf 'import sys\n' > "$HERE/node_health.py"
+printf 'import sys\n' > "$HERE/node_health.py"; cp "$HERE/node_health.py" "$HERE/quota_spend.py"
 printf 'open("%s/ci-spend.started", "w").write("1")\n' "$A" > "$HERE/ci_spend.py"
 rm -f "$A/.ci-spend.pid" "$A/ci-spend.json" "$A/ci-spend.started"
 run_node_health
 wait "$(cat "$A/.ci-spend.pid")" 2>/dev/null || :
 [[ -e "$A/ci-spend.started" ]] || fail 'CI spend sampler never started without a pid file'
 # 2026-11-19: a paused tick skipped health scoring, node-health.json froze 22 h and head-watch alerted on stale rows.
-printf 'import sys\nopen("%s/nh-argv", "w").write(" ".join(sys.argv[1:]))\n' "$A" > "$HERE/node_health.py"
+printf 'import sys\nopen("%s/nh-argv", "w").write(" ".join(sys.argv[1:]))\n' "$A" > "$HERE/quota_spend.py"
 pause_saved="$PAUSE_FILE"; PAUSE_FILE="$fixture/PAUSE-health"; touch "$PAUSE_FILE"
 run_node_health; wait "$(cat "$A/.ci-spend.pid" 2>/dev/null)" 2>/dev/null || :
 [[ " $(cat "$A/nh-argv") " == *" --json "* && " $(cat "$A/nh-argv") " != *" --file-issues "* ]] || fail 'paused health scoring did not score without filing issues'
@@ -3707,7 +3545,7 @@ REPO="$retire_repo_saved"
 priority_admission_case
 priority_memory_case
 rm -f "$LUNA_SLOTS"/wait-*
-units '{"units":[{"id":"issue-9","stage":"review-pending","history":[]},{"id":"issue-opt","lane":"direct-main","stage":"review-pending","history":[]},{"id":"issue-hp","hotpatch":true,"stage":"review-pending","history":[]}]}'
+units '{"units":[{"id":"issue-9","lane":"pr","stage":"review-pending","history":[]},{"id":"issue-opt","lane":"pr","legacy_direct_main":true,"stage":"review-pending","history":[]},{"id":"issue-hp","hotpatch":true,"stage":"review-pending","history":[]}]}'
 priority_gate_cpu_busy_real="$(declare -f cpu_busy)"
 priority_gate_meminfo="$fixture/priority-gate-meminfo"; priority_gate_psi="$fixture/priority-gate-psi"
 printf 'MemAvailable: 6291456 kB\n' > "$priority_gate_meminfo"
@@ -3736,6 +3574,8 @@ room_for issue-opt implement "" true false && fail 'an opt dispatch was admitted
 room_for issue-hp review || fail 'a hotpatch dispatch was held behind another hotfix waiter'
 grep -q 'skip dispatch unit=issue-opt priority=opt (higher-priority run waiting at luna/zc gate: wait-hotfix-' "$A/scheduler.log" \
   || fail 'the hotfix hold of opt work left no record in scheduler.log'
+set_unit issue-opt '.pr=123'
+room_for issue-opt implement "" true false || fail 'a migrated unit kept opt priority after publishing its PR'
 rm -f "$LUNA_SLOTS/wait-hotfix-$$"
 room_for issue-9 review || fail 'dispatch did not resume after the wait file went away'
 : > "$LUNA_SLOTS/wait-normal-$$"

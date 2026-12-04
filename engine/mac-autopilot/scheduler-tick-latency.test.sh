@@ -60,13 +60,47 @@ active_footprint_conflict() { printf '\n'; }
 intake_merged_refs_pr_for_issue() { return 1; }
 intake_author_gate() { return 0; } # the author gate has its own test (intake-author.test.sh)
 
+failures=()
+
+aged_pr_reservation_batch_case() (
+  local batch="$fixture/aged-pr-reservation-batch" log
+  rm -rf -- "$batch"
+  mkdir -p "$batch/.aged-pr-reservations"
+  A="$batch"; log="$batch/recovered"
+  AGED_PR_RESERVATION_BATCH_SIZE=2
+  aged_pr_resume() { printf '%s\n' "${1##*/}" >> "$log"; command unlink "$1"; }
+
+  aged_pr_recover
+  [[ ! -e "$A/.aged-pr-reservations.cursor" ]] || return 1
+  grep -q '^processed=0 deferred=0$' "$A/aged-pr-reservations.count" || return 1
+
+  printf '%s\n' '{"pr":2}' > "$A/.aged-pr-reservations/pr-2.json"
+  printf '%s\n' '{"pr":10}' > "$A/.aged-pr-reservations/pr-10.json"
+  aged_pr_recover
+  [[ "$(cat "$log")" == $'pr-2.json\npr-10.json' ]] || return 1
+  [[ ! -e "$A/.aged-pr-reservations.cursor" ]] || return 1
+  grep -q '^processed=2 deferred=0$' "$A/aged-pr-reservations.count" || return 1
+
+  printf '%s\n' '{"pr":20}' > "$A/.aged-pr-reservations/pr-20.json"
+  printf '%s\n' '{"pr":30}' > "$A/.aged-pr-reservations/pr-30.json"
+  printf '%s\n' '{"pr":40}' > "$A/.aged-pr-reservations/pr-40.json"
+  aged_pr_recover
+  [[ "$(cat "$A/.aged-pr-reservations.cursor")" == 30 ]] || return 1
+  grep -q '^processed=2 deferred=1$' "$A/aged-pr-reservations.count" || return 1
+  aged_pr_recover
+  [[ "$(cat "$log")" == $'pr-2.json\npr-10.json\npr-20.json\npr-30.json\npr-40.json' ]] || return 1
+  [[ ! -e "$A/.aged-pr-reservations.cursor" ]] || return 1
+  grep -q '^processed=1 deferred=0$' "$A/aged-pr-reservations.count" || return 1
+  [[ "$(sort "$log" | uniq -d)" == '' ]]
+)
+if ! aged_pr_reservation_batch_case; then failures+=('aged PR reservation recovery must process a stable, bounded, resumable batch without duplicates'); fi
+
 # The real lock helper releases the ledger around registration's remote reads.
 acquire_scheduler_lock || fail 'could not acquire fixture ledger lock'
 phase_yield_lock register_new_issues || fail 'issue intake phase failed'
 [[ "$SCHED_LOCK_HELD" == true && -d "$SCHED_LOCK" ]] || fail 'yield helper did not reacquire the ledger lock'
 
 calls="$(wc -l < "$GH_TEST_CALLS" | tr -d ' ')"
-failures=()
 (( calls <= ISSUE_INTAKE_REMOTE_READ_CAP )) \
   || failures+=("remote reads exceeded cap $ISSUE_INTAKE_REMOTE_READ_CAP: $calls calls")
 [[ "$(jq -r '.units | length' "$UNITS")" == "$GH_TEST_COUNT" ]] \
@@ -95,6 +129,8 @@ grep -Fq 'phase dispatch_pending || rc=$?' "$script_dir/scheduler.d/tick-steps.s
   || failures+=('detached full-tick dispatch must not select refill mode')
 grep -Fq 'phase_yield_lock_batch run_refill_intake_dispatch_phases' "$script_dir/scheduler.sh" \
   || failures+=('refill issue registration and dispatch do not yield the ledger lock')
+grep -Fq -- '--refill) tick_step_run refill' "$script_dir/scheduler.sh" \
+  || failures+=('the scheduled refill does not use its own tick-step lock')
 
 # Exercise the full tick call site. The arbiter probe is another process: it must
 # be able to acquire the shared ledger lock while dispatch_supervisor_arbiters runs.
@@ -111,7 +147,11 @@ grep -Fq 'phase_yield_lock_batch run_refill_intake_dispatch_phases' "$script_dir
   tick_gh_calls_begin() { :; }; tick_gh_calls_count() { printf '0\n'; }
   tick_roadmap_cache_begin() { :; }; tick_roadmap_cache_end() { :; }
   harvest_station_fresh() { return 0; }; supervisor_marking_deferred() { return 1; }
-  start_detached_tick_step() { :; }
+  start_detached_tick_step() {
+    [[ "$1" == dispatch_supervisor_arbiters ]] || return 0
+    ( SCHED_LOCK_HELD=false; tick_step_execute "$1" ) &
+    arbiter_step_pid=$!
+  }
   paused_midrun() { return 1; }; phase_mark() { :; }; say() { :; }
   git() { return 1; }; update_budget() { return 0; }; record_run_spend() { return 0; }
   live_workers() { printf '0\n'; }; dispatch_skip_summary() { printf '\n'; }
@@ -124,9 +164,9 @@ grep -Fq 'phase_yield_lock_batch run_refill_intake_dispatch_phases' "$script_dir
     if [[ "$1" == dispatch_supervisor_arbiters ]]; then dispatch_supervisor_arbiters; fi
   }
   dispatch_supervisor_arbiters() {
-    [[ ! -e "$SCHED_LOCK" ]] || fail 'full-tick arbiter dispatch still holds the ledger lock'
+    [[ "$SCHED_LOCK_HELD" == false ]] || fail 'detached arbiter dispatch holds the ledger lock'
     (
-      acquire_scheduler_lock || exit 1
+      acquire_scheduler_lock_wait 5 || exit 1
       printf 'taken\n' > "$arbiter_lock_taken"
       release_scheduler_lock
     ) &
@@ -134,8 +174,32 @@ grep -Fq 'phase_yield_lock_batch run_refill_intake_dispatch_phases' "$script_dir
     wait "$arbiter_pid" || fail 'another process could not take the ledger lock during arbiter dispatch'
     [[ -s "$arbiter_lock_taken" ]] || fail 'arbiter lock probe did not run'
   }
+  arbiter_step_pid=''
   main
+  [[ -n "$arbiter_step_pid" ]] || fail 'the tick did not launch the detached arbiter'
+  wait "$arbiter_step_pid" || fail 'the detached arbiter phase failed'
+  [[ -s "$arbiter_lock_taken" ]] || fail 'the detached arbiter phase did not run'
   [[ ! -e "$SCHED_LOCK" ]] || fail 'full tick left its ledger lock held'
+)
+
+(
+  aged_tick="$fixture/aged-step-lock"
+  mkdir -p "$aged_tick/repo" "$aged_tick/supervisor/autopi/alerts"
+  ROOT="$aged_tick/repo"; A="$aged_tick/supervisor/autopi"; LOG="$A/scheduler.log"
+  SCHED_LOCK="$A/.scheduler.lock"; SCHED_LOCK_HELD=false; PAUSE_FILE="$A/PAUSE"
+  state_schema_ok() { return 0; }
+  tick_gh_calls_begin() { :; }; tick_roadmap_cache_begin() { :; }
+  git() { return 1; }; say() { :; }
+  intake_census_prime() { HANDOFF_CENSUS_PARTIAL=0; }
+  existing_walked_load() { HANDOFF_WAIT_PRS='[42]'; }
+  phase() {
+    [[ "$1" == aged_pr_lifecycle && "$SCHED_LOCK_HELD" == true ]] || fail 'aged PR decisions ran without the scheduler lock'
+    [[ "$HANDOFF_CENSUS_PARTIAL" == 0 && "$HANDOFF_WAIT_PRS" == '[42]' ]] || fail 'aged PR decisions lost the handoff census'
+    : > "$A/aged-phase-ran"
+  }
+  tick_step_execute aged_pr_lifecycle
+  [[ -e "$A/aged-phase-ran" ]] || fail 'the detached aged PR phase did not run'
+  [[ "$SCHED_LOCK_HELD" == false ]] || fail 'the detached aged PR phase left the scheduler lock held'
 )
 
 # Refill dispatches startable work first, then merges, then takes in issues, and dispatches again only when intake added some.
@@ -172,7 +236,9 @@ set -euo pipefail
 source "$TICK_STEP_LIBRARY"
 tick_step_execute() {
   printf 'start %s\n' "$1" >> "$TICK_STEP_CALLS"
-  [[ "$1" != dispatch_pending ]] || sleep 2
+  if [[ "$1" == aged_pr_lifecycle || "$1" == dispatch_pending ]]; then
+    until [[ -e "$TICK_STEP_RELEASE" ]]; do sleep 0.05; done
+  fi
   printf 'finish %s\n' "$1" >> "$TICK_STEP_CALLS"
 }
 say() { printf '%s\n' "$*" >> "$LOG"; }
@@ -182,6 +248,8 @@ SH
   HERE="$detached/worker"
   export TICK_STEP_LIBRARY="$script_dir/scheduler.d/tick-steps.sh"
   export TICK_STEP_CALLS="$detached/worker-calls" LOG
+  export TICK_STEP_RELEASE="$detached/release-aged"
+  trap ': > "$TICK_STEP_RELEASE"; : "$test_env_root"' EXIT
   : > "$TICK_STEP_CALLS"
 
   state_schema_ok() { return 0; }
@@ -198,7 +266,7 @@ SH
       reconcile_size_recuts self_check_harvest precheck_harvest recover_orphans recover_orphan_landing \
       live_event_watch retire_terminal_units stuck_worker_disposition retire_landed_pr_units \
       supersede_resolved_main_red_units mark_supervisor_owned_units release_session_pr_units \
-      dispatch_supervisor_arbiters dispatch_prompt_evals fast_land_lane register_new_prs \
+      dispatch_supervisor_arbiters dispatch_prompt_evals migrate_legacy_delivery_lanes register_new_prs \
       reconcile_orphan_prs aged_pr_lifecycle run_release_train stage_slo_watch footprint_hog_alert \
       flush_focus_alert publish_pr_run_snapshot launch_views cleanup_tick tick_prs_prime; do
     eval "$stub() { :; }"
@@ -206,9 +274,23 @@ SH
 
   SECONDS=0; main; first_elapsed=$SECONDS
   (( first_elapsed < 2 )) || fail "tick waited for its detached dispatch step (${first_elapsed}s)"
+  for step in aged_pr_lifecycle dispatch_supervisor_arbiters dispatch_pending; do
+    for _ in $(seq 100); do
+      grep -Fxq "start $step" "$TICK_STEP_CALLS" && break
+      sleep 0.05
+    done
+    grep -Fxq "start $step" "$TICK_STEP_CALLS" || fail "the tick did not start detached $step"
+  done
+  start_detached_tick_step refill
+  for _ in $(seq 100); do
+    grep -Fxq 'finish refill' "$TICK_STEP_CALLS" && break
+    sleep 0.05
+  done
+  grep -Fxq 'finish refill' "$TICK_STEP_CALLS" || fail 'refill did not finish while aged PR lifecycle was running'
+  ! grep -Fxq 'finish aged_pr_lifecycle' "$TICK_STEP_CALLS" || fail 'aged PR lifecycle finished before the refill probe'
   for _ in $(seq 100); do
     grep -Fxq 'start dispatch_pending' "$TICK_STEP_CALLS" && break
-    read -t 0.02 <> <(:) || :
+    sleep 0.05
   done
   grep -Fxq 'start dispatch_pending' "$TICK_STEP_CALLS" || fail 'the detached dispatch worker did not start'
 
@@ -218,12 +300,18 @@ SH
   (( second_elapsed < 2 )) || fail "second tick waited for its detached dispatch step (${second_elapsed}s)"
   for _ in $(seq 100); do
     grep -Fq 'tick-step skipped step=dispatch_pending' "$LOG" && break
-    read -t 0.02 <> <(:) || :
+    sleep 0.05
   done
   grep -Fq 'tick-step skipped step=dispatch_pending' "$LOG" || fail 'the second tick did not skip the locked dispatch step'
+  for _ in $(seq 100); do
+    grep -Fq 'tick-step skipped step=aged_pr_lifecycle' "$LOG" && break
+    sleep 0.05
+  done
+  grep -Fq 'tick-step skipped step=aged_pr_lifecycle' "$LOG" || fail 'the second tick did not skip the locked aged PR step'
+  : > "$TICK_STEP_RELEASE"
   for _ in $(seq 150); do
     grep -Fxq 'finish dispatch_pending' "$TICK_STEP_CALLS" && break
-    read -t 0.02 <> <(:) || :
+    sleep 0.05
   done
   grep -Fxq 'finish dispatch_pending' "$TICK_STEP_CALLS" || fail 'the slow detached dispatch worker did not finish'
 )

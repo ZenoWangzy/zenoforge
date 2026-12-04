@@ -42,7 +42,10 @@ case "${1:-}:${2:-}:${3:-}" in
       --arg labels "${FAKE_ISSUE_LABELS:-}" \
       '{number:$number,title:$title,body:$body,state:"OPEN",labels:[$labels|split(",")[]|select(length>0)|{name:.}]}'
     ;;
-  issue:edit:*) echo '{}' ;;
+  issue:edit:*)
+    [[ "${FAKE_MILESTONE_FAIL:-0}" != 1 ]] || exit 18
+    echo '{}'
+    ;;
   api:repos/*/issues/*/sub_issues:*)
     if [[ -n "${FAKE_FULL_EPIC:-}" && "${2:-}" == "repos/$REPO/issues/$FAKE_FULL_EPIC/sub_issues" ]]; then
       printf 'simulated 422 for full epic #%s\n' "$FAKE_FULL_EPIC" >> "$FAKE_GH_LOG"
@@ -74,6 +77,7 @@ export FAKE_GH_LOG="$test_tmp/gh.log" FAKE_NEXT_ISSUE=99000
 export FAKE_LABELS="$test_tmp/labels"
 export FAKE_ISSUE_TITLE='Unrelated follow-up'
 export FAKE_ISSUE_BODY='Observed evidence with no category keyword.'
+export FAKE_MILESTONE_FAIL=0
 : > "$FAKE_GH_LOG"
 printf '%s\n' needs-triage pipeline-system > "$FAKE_LABELS"
 
@@ -198,8 +202,55 @@ assert_eq 'fake sub-issues API returned a 422 after creating the issue' true \
 assert_eq 'placement failure leaves a created issue with needs-triage' true \
   "$(grep -Eq '^issue create .*--label needs-triage' "$FAKE_GH_LOG" && echo true || echo false)"
 
+FAKE_NEXT_ISSUE=99008 FAKE_ISSUE_TITLE='Domain pack parent retry' \
+  FAKE_ISSUE_BODY='Parent placement may fail once.' FAKE_ISSUE_LABELS=needs-triage \
+  FAKE_FULL_EPIC=902 FAKE_LINK_FAIL=1
+export FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS FAKE_FULL_EPIC FAKE_LINK_FAIL
+: > "$FAKE_GH_LOG"
+if guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" --body "$FAKE_ISSUE_BODY" \
+  2> "$test_tmp/parent-retry.log"; then
+  echo 'expected the parent retry fixture to fail after issue creation' >&2
+  exit 1
+fi
+assert_eq 'parent failure records the incomplete parent step' parent \
+  "$(jq -r '.next_step' "$AGENT_HOME/night/roadmap-placement-99008.json")"
+FAKE_LINK_FAIL=0 FAKE_FULL_EPIC=''
+export FAKE_LINK_FAIL FAKE_FULL_EPIC
+printf '%s\n' '{"switches":{"roadmap-order":true}}' > "$MODEL_POLICY_FILE"
+roadmap_ensure_issue_parent 99008 needs-triage \
+  '{"number":99008,"title":"Domain pack parent retry","body":"Parent placement may fail once.","labels":[{"name":"needs-triage"}]}'
+assert_eq 'parent retry records completion' complete \
+  "$(jq -r '.status' "$AGENT_HOME/night/roadmap-placement-99008.json")"
+
+FAKE_NEXT_ISSUE=99009 FAKE_ISSUE_TITLE='Automated dispatch rule validation retry' \
+  FAKE_ISSUE_BODY='Milestone placement may fail once.' FAKE_ISSUE_LABELS='pipeline-system,ready-for-agent' \
+  FAKE_FULL_EPIC='' FAKE_LINK_FAIL=0 FAKE_MILESTONE_FAIL=1
+export FAKE_NEXT_ISSUE FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS FAKE_FULL_EPIC FAKE_LINK_FAIL FAKE_MILESTONE_FAIL
+: > "$FAKE_GH_LOG"
+if guarded_write gh issue create --repo "$REPO" --title "$FAKE_ISSUE_TITLE" --label ready-for-agent --label pipeline-system --body "$FAKE_ISSUE_BODY" \
+  2> "$test_tmp/milestone-retry.log"; then
+  echo 'expected the milestone retry fixture to fail after parent placement' >&2
+  exit 1
+fi
+assert_eq 'milestone failure records the incomplete milestone step' milestone \
+  "$(jq -r '.next_step' "$AGENT_HOME/night/roadmap-placement-99009.json")"
+assert_eq 'milestone failure keeps the original ready label' true \
+  "$(grep -Eq '^issue create .*--label ready-for-agent' "$FAKE_GH_LOG" && echo true || echo false)"
+FAKE_MILESTONE_FAIL=0
+export FAKE_MILESTONE_FAIL
+roadmap_ensure_issue_parent 99009 needs-triage \
+  '{"number":99009,"title":"Automated dispatch rule validation retry","body":"Milestone placement may fail once.","labels":[{"name":"pipeline-system"},{"name":"needs-triage"}]}'
+assert_eq 'milestone retry records full placement' complete \
+  "$(jq -r '.status' "$AGENT_HOME/night/roadmap-placement-99009.json")"
+assert_eq 'milestone retry does not repost the native parent edge' 1 \
+  "$(grep -c 'sub_issues .*sub_issue_id=99001' "$FAKE_GH_LOG")"
+roadmap_ensure_issue_parent 99009 needs-triage \
+  '{"number":99009,"title":"Automated dispatch rule validation retry","body":"Milestone placement may fail once.","labels":[{"name":"pipeline-system"},{"name":"needs-triage"}]}'
+assert_eq 'completed placement retry is idempotent' 1 \
+  "$(grep -c 'sub_issues .*sub_issue_id=99001' "$FAKE_GH_LOG")"
+
 FAKE_FULL_EPIC=''
-export FAKE_FULL_EPIC
+export FAKE_FULL_EPIC FAKE_MILESTONE_FAIL
 FAKE_ISSUE_LABELS=''
 export FAKE_ISSUE_LABELS
 
@@ -253,10 +304,57 @@ exit 1
 SH
 chmod +x "$test_tmp/body-check.sh"
 printf '{"roadmap":{"body_check_command":"%s"}}\n' "$test_tmp/body-check.sh" > "$body_cfg/night.json"
-printf 'Feature body without the required section.\n' > "$test_tmp/feature-bad.md"
-printf 'Feature body.\n\ndelivery form: Agent tool and /chat/ UI block.\n' > "$test_tmp/feature-good.md"
+cat > "$test_tmp/baseline-bad.md" <<'BODY'
+Feature body without roadmap sections.
+BODY
+cat > "$test_tmp/feature-bad.md" <<'BODY'
+Feature body without the target-specific section.
+
+## What to build
+
+Implement the feature.
+
+## Paths
+
+- engine/roadmap-body-check.sh
+
+## Acceptance criteria
+
+- [ ] The feature body is checked.
+BODY
+cat > "$test_tmp/feature-good.md" <<'BODY'
+Feature body.
+
+## What to build
+
+Implement the feature.
+
+## Paths
+
+- engine/roadmap-body-check.sh
+
+## Acceptance criteria
+
+- [ ] The feature body is checked.
+
+delivery form: Agent tool and /chat/ UI block.
+BODY
 ZF_ROADMAP_TREE_CACHE_FILE="$test_tmp/tree.json"
 export ZF_ROADMAP_TREE_CACHE_FILE FAKE_LINK_FAIL=0
+
+: > "$FAKE_GH_LOG"
+if ZF_CONFIG_ROOT="$body_none" guarded_write gh issue create --repo "$REPO" --title 'Missing roadmap sections' \
+  --body-file "$test_tmp/baseline-bad.md" --label ready-for-agent,enhancement \
+  > "$test_tmp/baseline-refused.stdout" 2> "$test_tmp/baseline-refused.stderr"; then
+  baseline_refused_rc=0
+else
+  baseline_refused_rc=$?
+fi
+assert_eq 'ready-for-agent feature missing baseline sections is refused with rc 64' 64 "$baseline_refused_rc"
+assert_eq 'baseline refusal does not call gh issue create' false \
+  "$(grep -Eq '^issue create ' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_eq 'baseline refusal names the missing section' true \
+  "$(grep -Fq 'missing required section: ## What to build' "$test_tmp/baseline-refused.stderr" && echo true || echo false)"
 
 : > "$body_check_log"; : > "$FAKE_GH_LOG"
 if ZF_CONFIG_ROOT="$body_cfg" guarded_write gh issue create --repo "$REPO" --title 'Agent feature' \
@@ -305,5 +403,66 @@ assert_eq 'ci-checks incident shape (pipeline-system, inline body) is created un
   'https://github.com/example-maintainer/example-repo/issues/99023' "$incident_url"
 assert_eq 'pipeline-system ticket does not run the check' 0 "$(wc -l < "$body_check_log")"
 unset ZF_ROADMAP_TREE_CACHE_FILE
+
+path_repo="$test_tmp/path-repo"
+mkdir -p "$path_repo/engine"
+git init --quiet --initial-branch=main "$path_repo"
+printf 'tracked\n' > "$path_repo/engine/existing.sh"
+git -C "$path_repo" add engine/existing.sh
+git -C "$path_repo" -c user.name=Fixture -c user.email=fixture@example.invalid commit --quiet -m fixture
+git -C "$path_repo" update-ref refs/remotes/origin/main HEAD
+mv "$path_repo/engine/existing.sh" "$path_repo/engine/working-copy-only.sh"
+ZF_ROADMAP_TREE_CACHE_FILE="$test_tmp/tree.json"
+FAKE_ISSUE_TITLE='Unrelated follow-up' FAKE_ISSUE_BODY='Evidence' FAKE_ISSUE_LABELS=needs-triage
+FAKE_LINK_FAIL=0 FAKE_FULL_EPIC=''
+export ZF_ROADMAP_TREE_CACHE_FILE FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS FAKE_LINK_FAIL FAKE_FULL_EPIC
+
+assert_path_create() {
+  local name="$1" repo="$2" body="$3" expected="$4" rc body_option=--body-file body_value="$test_tmp/path-body.md"
+  shift 4
+  if [[ "${1:-}" == --inline-body ]]; then body_option=--body; body_value="$body"; shift; fi
+  : > "$FAKE_GH_LOG"
+  printf '%s\n' "$body" > "$test_tmp/path-body.md"
+  if ZF_REPO="$repo" ZF_REPO_DIR="$path_repo" bash "$SCRIPT_DIR/roadmap-issue-create.sh" \
+    gh issue create --repo "$repo" --title 'Unrelated follow-up' "$body_option" "$body_value" "$@" \
+    > "$test_tmp/path-create.stdout" 2> "$test_tmp/path-create.stderr"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  assert_eq "$name exit status" "$expected" "$rc"
+  if [[ "$expected" == 0 ]]; then
+    assert_eq "$name reaches issue creation" true "$(grep -Eq '^issue create ' "$FAKE_GH_LOG" && echo true || echo false)"
+  else
+    assert_eq "$name does not create an issue" false "$(grep -Eq '^issue create ' "$FAKE_GH_LOG" && echo true || echo false)"
+  fi
+}
+
+host_path='~/.sample/supervisor/runner.py'
+assert_path_create 'tracked path on origin/main' ZenoWangzy/zenoforge 'Update engine/existing.sh.' 0
+assert_path_create 'host path without an engine path' ZenoWangzy/zenoforge "Update \`$host_path\`." 64
+assert_eq 'refusal names the missing host path' true "$(grep -Fq "$host_path" "$test_tmp/path-create.stderr" && echo true || echo false)"
+assert_eq 'refusal explains where to send the host half' true "$(grep -Fq 'split the host half to its owner' "$test_tmp/path-create.stderr" && echo true || echo false)"
+assert_path_create 'inline body lists every missing path' ZenoWangzy/zenoforge "Update $host_path and missing/second.sh." 64 --inline-body
+assert_eq 'refusal names the second missing path' true "$(grep -Fq 'missing/second.sh' "$test_tmp/path-create.stderr" && echo true || echo false)"
+assert_path_create 'mixed paths' ZenoWangzy/zenoforge "Update $host_path and \`engine/existing.sh\`." 0
+assert_path_create 'working copy only is not on origin/main' ZenoWangzy/zenoforge 'Update engine/working-copy-only.sh.' 64
+assert_path_create 'a design with no path passes' ZenoWangzy/zenoforge 'Measure the design. See https://example.org/reference/file.md.' 0
+assert_path_create 'an empty host owner does not exempt the body' ZenoWangzy/zenoforge "Update $host_path
+Host-only: " 64
+assert_path_create 'host-only ticket passes' ZenoWangzy/zenoforge "Update $host_path
+Host-only: example-owner" 0 --label ready-for-agent
+assert_eq 'host-only ticket is assigned to its owner' true "$(grep -Eq '^issue create .*--assignee example-owner' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_eq 'host-only ticket is held out of factory dispatch' true "$(grep -Eq '^issue create .*--label on-hold' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_path_create 'other repositories retain existing behavior' example-maintainer/example-repo "Update $host_path." 0
+
+nomatch_issue='{"number":99300,"title":"Fresh cleanup request","body":"","labels":[{"name":"needs-info"}]}'
+: > "$FAKE_GH_LOG"
+nomatch_rc=0
+roadmap_place_issue "$test_tmp/topic-tree.json" 99300 "$nomatch_issue" "" "" needs-info >/dev/null 2>"$test_tmp/nomatch.stderr" || nomatch_rc=$?
+assert_eq 'no title-topic match outside needs-triage exits 0' 0 "$nomatch_rc"
+assert_eq 'no-match warning names the issue' true "$(grep -Fq 'no title-topic match for #99300' "$test_tmp/nomatch.stderr" && echo true || echo false)"
+assert_eq 'no-match outside needs-triage adds no sub-issue link' '' \
+  "$(sed -nE 's#^api repos/example-maintainer/example-repo/issues/([0-9]+)/sub_issues .*#\1#p' "$FAKE_GH_LOG")"
 
 echo 'roadmap-issue-create.test.sh: PASS'

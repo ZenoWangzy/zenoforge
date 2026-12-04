@@ -1,0 +1,34 @@
+{
+  "schema": "zf-control-rule-replay/v1",
+  "event": {
+    "type": "control-rule-replay.completed",
+    "at": "2026-11-29T07:27:54.866Z"
+  },
+  "rule": {
+    "id": "ci.pr_failed_cancelled_runner_pct",
+    "description": "Read-only scorecard metric; it does not stop units.",
+    "predicate": {
+      "path": "metrics.ci.pr_failed_cancelled_runner_pct",
+      "op": "gt",
+      "value": 20
+    }
+  },
+  "window": {
+    "from": "2026-11-22T00:00:00.000Z",
+    "until": "2026-11-29T00:00:00.000Z",
+    "days": 7
+  },
+  "coverage": {
+    "unitsInLedger": 1,
+    "unitsInWindow": 1,
+    "eventsInWindow": 1,
+    "historyEventsRead": 1
+  },
+  "falseStops": [],
+  "intercepted": [],
+  "unresolved": [],
+  "source": {
+    "ledger": "local-fixture",
+    "candidateRule": "read-only-metric"
+  }
+}

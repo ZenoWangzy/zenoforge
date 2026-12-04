@@ -27,6 +27,7 @@ repo="$fixture/body-lane-repo"; rm -rf "$repo"
 command git init -q -b main "$repo"
 command git -C "$repo" config user.email t@example.invalid; command git -C "$repo" config user.name t
 mkdir -p "$repo/engine" "$ROOT/engine"
+copy_decision_stage_map "$repo" "$ROOT/engine/eval/decision-stages.sh"
 printf '#!/usr/bin/env bash\nprintf "rule-lane: decision=pass actor=%%s touched=0\\n" "${ZF_AGENT_NAME:-unit}"\n' > "$ROOT/engine/rule-lane.sh"
 cp -- "$ROOT/engine/rule-lane.sh" "$repo/engine/rule-lane.sh"
 echo base > "$repo/base.txt"; command git -C "$repo" add -A; command git -C "$repo" commit -qm base

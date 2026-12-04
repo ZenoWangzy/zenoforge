@@ -1,0 +1,5 @@
+{
+  "engine/lib.d/blocker-recovery.sh": ["engine/concluded-root-unblock.test.sh"],
+  "engine/lib.d/blockers.sh": ["engine/concluded-root-unblock.test.sh"],
+  "engine/lib.d/route-advisor.sh": ["engine/concluded-root-unblock.test.sh", "engine/lib.test.sh"]
+}

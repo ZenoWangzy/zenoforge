@@ -57,9 +57,27 @@ def intake_priority_overlay($issue; $decision; $config):
      else "default-tier" end) as $overlay
   | $decision + {priority:$priority,overlay:$overlay};
 
+def intake_priority_enabled($config):
+  ((($config.teammate_pr_authors // []) | length) > 0 or ($config.reporter_label // "") != "");
+
 def intake_dispatch_tier($unit; $config):
-  if intake_hotfix_incident($unit) then 0
-  elif intake_off_market($unit; $config) and (intake_founder_ask($unit; $config) | not) then 3
-  elif intake_bug($unit) then 1
-  else 2
+  if intake_hotfix_incident($unit) or ($unit.hotpatch == true and intake_priority_enabled($config)) then 0
+  elif $unit.pr != null and ($unit.author.pr // $unit.pr) == $unit.pr and ((($config.teammate_pr_authors // []) | map(ascii_downcase) | index(($unit.author.login // "") | ascii_downcase)) != null) then 1
+  elif $unit.issue != null and ($config.reporter_label // "") != "" and ((($unit | intake_labels) | index($config.reporter_label)) != null) then 2
+  elif intake_off_market($unit; $config) and (intake_founder_ask($unit; $config) | not) then 5
+  elif intake_bug($unit) then 3
+  else 4
   end;
+
+def intake_dispatch_prs:
+  map(select(.number != null) | {key:(.number | tostring),value:{author:(.author + {pr:.number})}}) | from_entries;
+
+def intake_dispatch_current($unit; $prs; $issues; $config):
+  ($prs[($unit.pr | tostring)] // null) as $pr
+  | ($issues[($unit.issue | tostring)] // null) as $issue
+  | $unit
+  | if ($pr.author.login // "") != "" then .author=$pr.author else . end
+  | if $issue != null then
+      .labels=([(.labels // [])[] | select((if type == "string" then . else .name // "" end) != $config.reporter_label)]
+        + (if $issue.state == "OPEN" and (($issue.labels // []) | index($config.reporter_label)) != null then [$config.reporter_label] else [] end))
+    else . end;

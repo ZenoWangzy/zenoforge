@@ -53,6 +53,8 @@ case "$GH_FAKE_MODE" in
   paginate)
     if [[ -n "$conditional" ]]; then respond 304 '' ''; else respond 200 '"page"' '{"value":"pages"}'; fi
     ;;
+  sub-issues-initial) respond 200 '"sub-v1"' '[{"number":77,"state":"open"}]' ;;
+  sub-issues-not-modified) respond 304 '' '' ;;
   *) exit 97 ;;
 esac
 FAKE_GH
@@ -101,4 +103,15 @@ export GH_FAKE_MODE=paginate
 paginated="$(gh api "$endpoint" --paginate)"
 [[ "$paginated" == '{"value":"pages"}' ]] || { echo "gh-conditional-get.test.sh: paginate used a cached body: $paginated" >&2; exit 1; }
 grep -Fqx 'GET||1|paginate' "$GH_CALLS" || { echo 'gh-conditional-get.test.sh: --paginate sent If-None-Match' >&2; exit 1; }
+
+export GH_KEY_CACHE_DIR="$test_root/subissue-key-cache" GH_KEY_CACHE_REPO=example/repo GH_FAKE_MODE=sub-issues-initial
+first_children="$(gh_issue_subissues_cached example/repo 77)"
+[[ "$first_children" == '[{"number":77,"state":"open"}]' ]] || { echo "gh-conditional-get.test.sh: unexpected sub-issue body: $first_children" >&2; exit 1; }
+subissue_cache="$(gh_key_cache_file 'sub-issues:example/repo:77')"
+sed '1s/.*/0/' "$subissue_cache" > "$subissue_cache.tmp"
+mv "$subissue_cache.tmp" "$subissue_cache"
+export GH_FAKE_MODE=sub-issues-not-modified
+second_children="$(gh_issue_subissues_cached example/repo 77)" || { echo 'gh-conditional-get.test.sh: sub-issue refresh failed on 304' >&2; exit 1; }
+[[ "$second_children" == "$first_children" ]] || { echo "gh-conditional-get.test.sh: 304 changed the sub-issue body: $second_children" >&2; exit 1; }
+grep -Fqx 'GET| "sub-v1"|0|sub-issues-not-modified' "$GH_CALLS" || { echo 'gh-conditional-get.test.sh: sub-issue refresh did not send its cached ETag' >&2; exit 1; }
 echo 'gh-conditional-get.test.sh: PASS'

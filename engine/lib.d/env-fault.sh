@@ -47,14 +47,22 @@ gh_issue_view_or_wait() {
 # record_env_fault <signature> <stage> <issue> <detail> [package_dir] [now] [refund_attempt]
 record_env_fault() {
   agent_pipeline_write_guard record_env_fault "$AGENT_HOME" "$ENV_FAULT_DIR" || return 1
-  local signature="$1" stage="$2" n="$3" detail="$4" pkg="${5:-}" now="${6:-$(date +%s)}" refund_attempt="${7:-1}" f
+  local signature="$1" stage="$2" n="$3" detail="$4" pkg="${5:-}" now="${6:-$(date +%s)}" refund_attempt="${7:-1}" f lock_fd
   f="$ENV_FAULT_DIR/$(env_fault_key "$signature").log"
   if [ "$DRY_RUN" = "1" ]; then
     echo "[dry-run] record_env_fault $signature stage=$stage issue=$n scope=$(quarantine_scope "$stage" "$pkg") detail=$detail" >&2
     return 0
   fi
   mkdir -p "$ENV_FAULT_DIR"
-  printf '%s\t%s\t%s\t%s\t%s\n' "$now" "$(quarantine_scope "$stage" "$pkg")" "$n" "$signature" "${detail//[$'\t\n']/ }" >> "$f"
+  if [ "$signature" = env:main-ci-red ]; then
+    mkdir -p "$AGENT_HOME/locks" || return 1
+    exec {lock_fd}>"$AGENT_HOME/locks/main-ci-red.lock" || return 1
+    flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+    printf '%s\t%s\t%s\t%s\t%s\n' "$now" "$(quarantine_scope "$stage" "$pkg")" "$n" "$signature" "${detail//[$'\t\n']/ }" >> "$f" || { unlock_fd "$lock_fd"; return 1; }
+    unlock_fd "$lock_fd" || return 1
+  else
+    printf '%s\t%s\t%s\t%s\t%s\n' "$now" "$(quarantine_scope "$stage" "$pkg")" "$n" "$signature" "${detail//[$'\t\n']/ }" >> "$f"
+  fi
   if [ "$stage" = "implement" ] && [ "$refund_attempt" = "1" ]; then
     refund_implement_attempt "$n"
   fi
@@ -187,7 +195,7 @@ codex_runtime_self_repair() {
 
 # Config faults stay closed for the exact role configuration, with no timed
 # canary. The role marker shares one fault across tickets and stages using it.
-model_config_fault_file() { printf '%s/model-config-%s.json\n' "$AGENT_HOME" "$(env_fault_key "$1")"; }
+model_config_fault_file() { printf '%s/model-config-%s%s.json\n' "$AGENT_HOME" "$(env_fault_key "$1")" "${MODEL_CONFIG_FAULT_NAMESPACE:+-$(env_fault_key "$MODEL_CONFIG_FAULT_NAMESPACE")}"; }
 
 
 model_config_fault_blocked() {

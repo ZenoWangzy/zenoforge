@@ -16,6 +16,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { readHourlyHistoryWindow, readJsonlRecords } from './efficiency-window.mjs';
 
 const execFileAsync = promisify(execFile);
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -68,7 +69,7 @@ const stageLabel = {
   implement_to_merge_seconds: '实现到合并',
   merge_to_release_seconds: '合并到上线',
 };
-const DAILY_LABELS = {
+const DAILY_LABELS = Object.assign(Object.create(null), {
   'needs-triage': '待分诊',
   'ready-for-agent': '待开发',
   'needs-advisor': '顾问评估',
@@ -109,31 +110,20 @@ const DAILY_LABELS = {
   'check-rulings': '规则检查',
   'landing-queue': '主线落地排队',
   review: '代码复核',
-};
-
+});
+const DAILY_MAIL_ONLY_LABELS = Object.assign(Object.create(null), {
+  'Pinned engine pack PR gate': '固定引擎包检查',
+  'Pipeline suites focused (post-land)': '合并后重点自动化测试',
+});
 function parseTime(value) {
   const time = Date.parse(value || '');
   return Number.isFinite(time) ? time : null;
 }
-
 function median(values) {
   const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
   // Match throughput-metrics.mjs p50: nearest-rank, lower middle for even sets.
   return sorted.length ? sorted[Math.ceil(sorted.length / 2) - 1] : null;
 }
-
-function readJsonlRecords(file) {
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split(/\r?\n/).flatMap((line) => {
-    if (!line.trim()) return [];
-    try {
-      return [JSON.parse(line)];
-    } catch {
-      return [];
-    }
-  });
-}
-
 function readHistory(file) {
   return readJsonlRecords(file).filter((row) => parseTime(row.sampled_at) !== null);
 }
@@ -217,7 +207,7 @@ function transitionMetricRows(transition) {
   const id = String(transition.event_id || `${transition.issue}|${transition.ts}|${transition.from_stage}|${transition.to_stage}`);
   const common = {
     record_type: 'event',
-    ts: transition.ts,
+    ts: transition.ts, repo: transition.repo,
     issue: transition.issue,
     writer: transition.writer,
     kind: transition.kind,
@@ -523,7 +513,7 @@ export function runLifecycleMetricRows(issue, state) {
   add('ci-completed', evidence.ci_completed_at, evidence.ci_head_sha, { attempt: evidence.ci_attempt ?? null });
   const mergedPr = evidence.merged_pr;
   if (mergedPr && String(mergedPr.number) === pr && parseTime(mergedPr.merged_at) !== null) {
-    add('merged', mergedPr.merged_at, mergedPr.merge_sha || null);
+    add('merged', mergedPr.merged_at, mergedPr.merge_sha || null, { repo: mergedPr.repo });
   }
   const build = evidence.production_build || {};
   add('production-build-started', build.started_at, build.sha || null,
@@ -2032,9 +2022,10 @@ export function compareDailyMetrics(current, history) {
   return current;
 }
 
-function checkMailLabel(check) {
-  const label = DAILY_LABELS[check.name] || DAILY_LABELS[check.key.replace(/^local:/, '')]
-    || (check.name ? `其他检查：${check.name}` : '其他检查');
+function checkMailLabel(check, mail = false) {
+  const label = (mail && DAILY_MAIL_ONLY_LABELS[check.name])
+    || DAILY_LABELS[check.name] || DAILY_LABELS[check.key.replace(/^local:/, '')]
+    || (mail ? '其他检查（新检查）' : check.name ? `其他检查：${check.name}` : '其他检查');
   if (check.category !== 'ci') return label;
   return `${check.cohort === 'pr' ? '合并请求' : '主线'}${label}`;
 }
@@ -2080,8 +2071,9 @@ function formatChange(seconds, baseline) {
 
 function dailyMailSummary(row) {
   const lines = ['**流程环节与检查耗时**'];
+  const checkLabels = new Map([...row.checks.ci, ...row.checks.local].map((check) => [check.key, checkMailLabel(check, true)]));
   const changeLine = (label, stat) => `- ${label}：均值 ${formatDuration(stat.mean_seconds)}；较前日 ${formatChange(stat.mean_seconds, stat.comparison?.previous_mean_seconds)}，较七日均值 ${formatChange(stat.mean_seconds, stat.comparison?.seven_day_mean_seconds)}。`;
-  const checkLine = (check) => `- ${checkMailLabel(check)}（${check.slowest_metric === 'queue' ? '排队较久' : '运行较久'}）：运行均值 ${formatDuration(check.run.mean_seconds)}（较前日 ${formatChange(check.run.mean_seconds, check.run.comparison?.previous_mean_seconds)}，较七日均值 ${formatChange(check.run.mean_seconds, check.run.comparison?.seven_day_mean_seconds)}）；排队均值 ${formatDuration(check.queue.mean_seconds)}（较前日 ${formatChange(check.queue.mean_seconds, check.queue.comparison?.previous_mean_seconds)}，较七日均值 ${formatChange(check.queue.mean_seconds, check.queue.comparison?.seven_day_mean_seconds)}）。`;
+  const checkLine = (check) => `- ${checkLabels.get(check.key)}（${check.slowest_metric === 'queue' ? '排队较久' : '运行较久'}）：运行均值 ${formatDuration(check.run.mean_seconds)}（较前日 ${formatChange(check.run.mean_seconds, check.run.comparison?.previous_mean_seconds)}，较七日均值 ${formatChange(check.run.mean_seconds, check.run.comparison?.seven_day_mean_seconds)}）；排队均值 ${formatDuration(check.queue.mean_seconds)}（较前日 ${formatChange(check.queue.mean_seconds, check.queue.comparison?.previous_mean_seconds)}，较七日均值 ${formatChange(check.queue.mean_seconds, check.queue.comparison?.seven_day_mean_seconds)}）。`;
   if (row.slowest_nodes?.length) {
     lines.push('环节：', ...row.slowest_nodes.map((item) => changeLine(item.label, item)));
   } else lines.push('环节：暂无可比数据。');
@@ -2097,7 +2089,7 @@ function dailyMailSummary(row) {
           .map((entry) => `${entry.metric === 'run' ? '运行' : '排队'}比平时多耗 ${Number(entry.excess_hours.toFixed(1))}小时`).join('，')
         : item.excess_hours > 0 ? `比平时多耗 ${Number(item.excess_hours.toFixed(1))}小时` : '';
       const failures = item.reasons.includes('fail-cancel-rate') ? '，失败或取消比例升高' : '';
-      return `- ${status}：${item.label}${extra ? `，${extra}` : ''}${failures}。`;
+      return `- ${status}：${item.kind === 'check' ? checkLabels.get(item.key) : item.label}${extra ? `，${extra}` : ''}${failures}。`;
     }));
   } else lines.push('主要异常：无明显异常。');
   return lines.join('\n');
@@ -2340,9 +2332,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
       const before = parseTime(options.before);
       if (before === null) throw new Error('--before must be an ISO timestamp');
       if (options.home) migrateLegacyHistory(path.resolve(options.home));
-      const history = options.home
-        ? readHourlyHistory(path.resolve(options.home))
-        : readHistory(path.resolve(options.history));
+      const history = options.home ? readHourlyHistoryWindow(path.resolve(options.home), before, BASELINE_WINDOW_MS) : readHistory(path.resolve(options.history));
       const result = rollingBaseline(history, before);
       process.stdout.write(`${JSON.stringify(result)}\n`);
     } else if (command === 'daily') {

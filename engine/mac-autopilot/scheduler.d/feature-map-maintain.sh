@@ -1,24 +1,83 @@
 feature_map_maintenance_target() { # VectA repo root -> project verification skill, or empty
-  local root="${1:-${ROOT:-}}" skill
-  skill="$root/.agents/skills/verify-vecta/SKILL.md"
-  [[ -f "$skill" && -f "$root/.agents/skills/verify-vecta/features/README.md" \
+  local root="${1:-${ROOT:-}}" config_file skill_dir skill
+  config_file="$(sched_config_file night.json 2>/dev/null || true)"
+  [[ -n "$config_file" && -f "$config_file" ]] || return 1
+  skill_dir="$(jq -r '.feature_map.skill_dir // ""' "$config_file" 2>/dev/null)" || return 1
+  [[ -n "$skill_dir" ]] || return 1
+  skill="$root/$skill_dir/SKILL.md"
+  [[ -f "$skill" && -f "$root/$skill_dir/features/README.md" \
     && -f "$root/.zenoforge/state/feature-map.json" ]] || return 1
   printf '%s\n' "$skill"
 }
 
+feature_map_drift_report() {
+  local LC_ALL=C
+  local root="${1:-${ROOT:-}}" map="${1:-${ROOT:-}}/.zenoforge/state/feature-map.json"
+  local target features_dir readme item previous="" selector_outliers
+  local missing_json extra_json duplicate_json selector_json
+  local -a indexed=() feature_files=() missing=() extra=() duplicate=()
+  local -A indexed_set=()
+  [[ -f "$map" && -r "$map" ]] || return 1
+  target="$(feature_map_maintenance_target "$root")" || return 1
+  features_dir="${target%/SKILL.md}/features"
+  readme="$features_dir/README.md"
+  [[ -d "$features_dir" && -r "$readme" ]] || return 1
+  while IFS= read -r item; do
+    [[ -n "$item" ]] && indexed+=("$item")
+  done < <(grep -oE '\]\((\./)?[A-Za-z0-9._-]+\.md\)' "$readme" 2>/dev/null \
+    | sed -E 's/^\]\(\.\///; s/^\]\(//; s/\)$//' | LC_ALL=C sort)
+  while IFS= read -r item; do
+    [[ -n "$item" ]] && feature_files+=("$item")
+  done < <(
+    for item in "$features_dir"/*.md; do
+      [[ -f "$item" && "${item##*/}" != README.md ]] || continue
+      printf '%s\n' "${item##*/}"
+    done | LC_ALL=C sort
+  )
+  for item in "${indexed[@]}"; do
+    indexed_set["$item"]=1
+    if [[ "$item" == "$previous" ]]; then
+      duplicate+=("features/$item")
+      continue
+    fi
+    previous="$item"
+    [[ -f "$features_dir/$item" ]] || missing+=("features/$item")
+  done
+  for item in "${feature_files[@]}"; do
+    [[ -n "${indexed_set[$item]:-}" ]] || extra+=("features/$item")
+  done
+  selector_outliers="$(feature_map_selector_drift "$root")" || return 1
+  selector_json="$(printf '%s\n' "$selector_outliers" \
+    | jq -Rsc 'split("\n") | map(select(length > 0))')" || return 1
+  missing_json="$(printf '%s\n' "${missing[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')" || return 1
+  extra_json="$(printf '%s\n' "${extra[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')" || return 1
+  duplicate_json="$(printf '%s\n' "${duplicate[@]}" | jq -Rsc 'split("\n") | map(select(length > 0)) | unique')" || return 1
+  jq -cn --argjson missing "$missing_json" --argjson extra "$extra_json" \
+    --argjson duplicate "$duplicate_json" --argjson selector_outlier "$selector_json" \
+    '{missing: $missing, extra: $extra, duplicate: $duplicate, selector_outlier: $selector_outlier}'
+}
+
 feature_map_selector_drift() { # VectA repo root -> selector outliers among features sharing a route
-  local map="${1:-${ROOT:-}}/.zenoforge/state/feature-map.json"
+  local LC_ALL=C map="${1:-${ROOT:-}}/.zenoforge/state/feature-map.json"
   [[ -f "$map" ]] || return 0
   jq -r '
-    .features | to_entries | sort_by(.value.path // "") | group_by(.value.path // "")[]
-    | . as $group
-    | ($group | map(.value.selector // "<missing>") | group_by(.)
-       | map({selector: .[0], count: length}) | sort_by(-.count, .selector)) as $counts
-    | select(($counts | length) > 1)
-    | .[] as $entry
-    | select(($entry.value.selector // "<missing>") != $counts[0].selector)
-    | "feature-map selector drift path=\($entry.value.path // "") feature=\($entry.key) selector=\($entry.value.selector // "<missing>") expected=\($counts[0].selector)"
-  ' "$map"
+    if (.features | type) != "object" then error("invalid feature map")
+    else
+      [ .features | to_entries[]
+        | {feature: .key, path: (.value.path // ""), selector: (.value.selector // "<missing>")} ]
+      | sort_by([.path, .feature])
+      | group_by(.path)
+      | map(
+          . as $group
+          | ($group | group_by(.selector)
+             | map({selector: .[0].selector, count: length})
+             | sort_by([-.count, .selector]) | .[0].selector) as $expected
+          | $group[]
+          | select(.selector != $expected)
+          | "feature-map selector drift path=\(.path) feature=\(.feature) selector=\(.selector) expected=\($expected)"
+        )[]
+    end
+  ' "$map" 2>/dev/null
 }
 
 feature_map_maintenance_worker_active() {
@@ -28,9 +87,20 @@ feature_map_maintenance_worker_active() {
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null
 }
 
+feature_map_maintenance_rotate_log() {
+  local log="$1" max_bytes="${ZF_FEATURE_MAP_MAINTAIN_LOG_MAX_BYTES:-1048576}" size
+  [[ -f "$log" ]] || return 0
+  [[ "$max_bytes" =~ ^[1-9][0-9]*$ ]] || max_bytes=1048576
+  size="$(wc -c < "$log" 2>/dev/null)" || return 1
+  size="${size//[[:space:]]/}"
+  [[ "$size" =~ ^[0-9]+$ ]] || return 1
+  (( 10#$size > 10#$max_bytes )) || return 0
+  mv -f -- "$log" "$log.1"
+}
+
 feature_map_maintenance_schedule() {
   local root="${ROOT:-}" runtime="${A:-}" engine_root="${ENGINE_ROOT:-}" target prompt worker
-  local lock_fd now interval=604800 last drift prompt_run line
+  local lock_fd now interval=604800 last drift prompt_run
   [[ -n "$root" && -d "$runtime" && "${1:-full}" == full ]] || return 0
   [[ -z "${PAUSE_FILE:-}" || ! -e "$PAUSE_FILE" ]] || return 0
   target="$(feature_map_maintenance_target "$root")" || return 0
@@ -55,23 +125,29 @@ feature_map_maintenance_schedule() {
     exec {lock_fd}>&-
     return 0
   fi
-  drift="$(feature_map_selector_drift "$root")" || drift='feature-map selector scan failed: unreadable or invalid map'
-  if [[ -n "$drift" ]]; then
-    while IFS= read -r line; do [[ -z "$line" ]] || say "$line"; done <<< "$drift"
-  else
+  drift="$(feature_map_drift_report "$root")" || drift='feature-map selector scan failed: unreadable or invalid map'
+  if [[ "$drift" == '{"missing":[],"extra":[],"duplicate":[],"selector_outlier":[]}' ]]; then
     say 'feature-map selector check: clean'
+  else
+    say "feature-map drift report: $drift"
   fi
   prompt_run="$runtime/feature-map-maintain.prompt.md"
   {
     cat -- "$prompt"
     printf '\n## Selector preflight output\n'
-    if [[ -n "$drift" ]]; then printf '%s\n' "$drift"; else printf '%s\n' 'feature-map selector clean: none'; fi
+    printf 'feature-map drift report: %s\n' "$drift"
   } > "$prompt_run" || {
     say 'feature-map-maintain skipped: could not write the run prompt'
     flock -u "$lock_fd" || :
     exec {lock_fd}>&-
     return 0
   }
+  if ! feature_map_maintenance_rotate_log "$runtime/feature-map-maintain.log"; then
+    say 'feature-map-maintain skipped: could not rotate completed worker log'
+    flock -u "$lock_fd" || :
+    exec {lock_fd}>&-
+    return 0
+  fi
   printf '%s\n' "$now" > "$runtime/.feature-map-maintain.last.tmp" \
     && mv -f -- "$runtime/.feature-map-maintain.last.tmp" "$runtime/.feature-map-maintain.last" || {
       rm -f -- "$runtime/.feature-map-maintain.last.tmp"

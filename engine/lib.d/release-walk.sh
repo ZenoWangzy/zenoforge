@@ -6,7 +6,7 @@ release_walk_now() { date +%s; }
 
 release_hold_clear_ready_for_human() {
   local n="$1"
-  guarded_write gh issue edit "$n" --repo "$REPO" --remove-label ready-for-human \
+  issue_transition "$n" awaiting-release release-ready-for-human-clear \
     && guarded_issue_comment "$n" "$BOT_DISCLAIMER The legacy ready-for-human label was removed because this ticket is already awaiting release and the label no longer blocks release selection."
 }
 

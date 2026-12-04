@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync, existsSync } from 'node:fs';
+import { readFileSync, realpathSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { zfConfigJson } from './pack-dir.mjs';
@@ -8,7 +8,8 @@ import { zfConfigJson } from './pack-dir.mjs';
 const PACK_REL = process.env.ZF_PACK_REL || 'engine';
 const PACK_PREFIX = `${PACK_REL}/`;
 const packPath = (path) => path.startsWith('engine/') ? PACK_PREFIX + path.slice('engine/'.length) : path;
-
+export const AUDIT_TESTS = new Map(Object.entries(JSON.parse(readFileSync(new URL('./repo-wide-audit-tests.json', import.meta.url), 'utf8'))).map(([path, tests]) => [packPath(path), tests.map(packPath)]));
+const AUDIT_PATTERNS = [...AUDIT_TESTS].map(([path, tests]) => [new RegExp(`^${path.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.').replace(/\[!/g, '[^')}${path.endsWith('/') ? '.*' : ''}$`), tests]);
 const DEPENDENCY_FILE_TESTS = Object.freeze([
   // Suites that import an installed package (yaml) or spawn loaders, plus suites naming the files.
   'engine/ci-priority-lane.test.mjs', 'engine/ci-runner-lanes.test.mjs',
@@ -21,7 +22,6 @@ const DEPENDENCY_FILE_TESTS = Object.freeze([
   'scripts/ensure-ci-runner-disk.test.mjs',
   'scripts/deploy-regression-contract.test.mjs',
 ].map(packPath));
-
 const CI_TREE_TESTS = Object.freeze([
   'engine/ci-infrastructure-focused.test.sh', 'engine/ci-toolchain-preflight.test.mjs',
   'engine/ci-wiring-pr-skips-full-plane.test.mjs',
@@ -29,7 +29,6 @@ const CI_TREE_TESTS = Object.freeze([
   'scripts/ci/dagger-run.test.mjs',
   'scripts/ci/prepare-dagger-input.test.mjs',
 ].map(packPath));
-
 export const RELATED_TESTS = (await import('./related-tests-dir.mjs').catch(() => ({ addRelatedTestFragments: (map) => map }))).addRelatedTestFragments(new Map([ // new rows: related-tests.d/*.json; a lone copy of this file has none
 
   ['tools/main-red-revert.sh', ['tools/main-red-revert.test.sh', 'tools/pin-fail-triage.test.sh']], ['tools/pin-fail-triage.sh', ['tools/pin-fail-triage.test.sh']],
@@ -343,6 +342,7 @@ export const RELATED_TESTS = (await import('./related-tests-dir.mjs').catch(() =
   ['engine/worktree-lifecycle.sh', ['engine/worktree-lifecycle.test.sh', 'engine/worktree-lifecycle-transport.test.sh', 'engine/git-fetch-bounded.test.sh', 'engine/execution-admission.test.sh']],
   ['engine/worktree-backlog-sweep.sh', ['engine/worktree-lifecycle.test.sh']],
   ['engine/supervise-pipeline.sh', ['engine/supervise-pipeline.test.sh', 'engine/git-fetch-bounded.test.sh']],
+  ['engine/pipeline-timers.sh', ['engine/pipeline-timers.test.sh', 'engine/run-tick-timer-repair.test.sh']],
   ['engine/run-tick.sh', ['engine/run-tick.test.sh', 'engine/git-fetch-bounded.test.sh', 'engine/run-tick-timer-repair.test.sh']],
   ['engine/main-ci-red-replay.mjs', ['engine/main-ci-red-scope.test.sh']],
   ['engine/lib.sh', [
@@ -419,9 +419,9 @@ for (const [path, tests] of Object.entries(packTestMap.related_tests ?? {})) REL
 export const CROSS_SCRIPT_TESTS = Object.freeze([
   // Repo-wide scan: a direct (unaudited) run cancellation anywhere under engine turned main red (2026-10-20).
   'engine/closed-pr-ci.test.mjs',
-  'engine/jq-arg-safety.test.sh',
-  'engine/notify.test.sh',
+  'engine/jq-arg-safety.test.sh', 'engine/notify.test.sh',
   'engine/queue-order.test.sh',
+  'engine/target-main-write.test.mjs',
 ].map(packPath));
 
 function gitText(args, cwd) {
@@ -618,7 +618,7 @@ function sourcesHelper(source, helperPath) {
   return source.split('\n').some((line) => sourceLine.test(line.replace(/(^|\s)#.*$/, '$1')));
 }
 
-const REFERENCE_SOURCE_PATTERN = /\.(?:sh|[cm]?js|ts|py|json|ya?ml)$/;
+const REFERENCE_SOURCE_PATTERN = /(?:\.(?:sh|[cm]?js|ts|py|json|ya?ml)|(?:^|\/)[^/.]+)$/;
 
 function configuredSuiteRoots(repoRoot) {
   const roots = zfConfigJson('ci.json', repoRoot)?.pipeline_suite_roots;
@@ -695,7 +695,7 @@ function filenameReferencedTests(changedPaths, tracked, { headRef, mappingRef, c
     const tests = new Set(references.filter((path) => isSelectableTestPath(path, suiteRoots)));
     for (const reference of references) {
       if (isSelectableTestPath(reference, suiteRoots)) continue;
-      for (const owner of sameNameOwnerTests(reference, tracked)) tests.add(owner);
+      for (const owner of [...sameNameOwnerTests(reference, tracked), ...(RELATED_TESTS.get(reference) ?? [])]) tests.add(owner);
     }
 
     testsByScript.set(changedPath, resolveTrackedSuitePaths([...tests], tracked, cwd));
@@ -811,12 +811,13 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
   } catch { /* Unresolvable refs: every changed script still needs coverage. */ }
 
   for (const path of changedPaths) {
-    if (path.startsWith(`${PACK_PREFIX}vendor/`)) { if (/\.(?:bash|sh|mjs|py|js|ts|cjs)$/.test(path)) for (const candidate of resolveTrackedSuitePaths([packPath('engine/suppression-ratchet.test.sh')], tracked, refs.cwd ?? process.cwd())) tests.add(candidate); continue; } // vendored upstream text has no pipeline test of ours
+    for (const [pattern, suites] of AUDIT_PATTERNS) if (pattern.test(path)) for (const candidate of resolveTrackedSuitePaths(suites, tracked, refs.cwd ?? process.cwd())) tests.add(candidate);
+    if (path.startsWith(`${PACK_PREFIX}vendor/`)) { if (/\.(?:bash|sh|mjs|py|js|ts|cjs)$/.test(path)) for (const candidate of resolveTrackedSuitePaths([packPath('engine/suppression-ratchet.test.sh')], tracked, refs.cwd ?? process.cwd())) tests.add(candidate); if (/\.(?:bash|sh|mjs|cjs|js|ts|tsx|jsx|py)$/.test(path) || (existsSync(join(refs.cwd ?? process.cwd(), path)) && statSync(join(refs.cwd ?? process.cwd(), path)).isFile() && (statSync(join(refs.cwd ?? process.cwd(), path)).mode & 0o111) !== 0 && readFileSync(join(refs.cwd ?? process.cwd(), path), 'utf8').startsWith('#!'))) for (const candidate of resolveTrackedSuitePaths([packPath('engine/target-main-write.test.mjs')], tracked, refs.cwd ?? process.cwd())) tests.add(candidate); continue; }
     // Growth of any engine/tools source file (or an edit to the baseline) must fail before merge, not on main CI.
     if (path === 'tools/size-baseline.txt' || path === 'tools/shortcut-baseline.txt' || path === 'tools/comment-baseline.txt' || path === 'tools/suppression-baseline.txt' || path === 'tools/suppression-exceptions.json' || (/^(?:engine|tools|cli)\/.*\.(?:bash|sh|mjs|py|js|ts|cjs)$/.test(path) && !/\.test\.|(?:^|\/)test-[^/]*\.sh$|\/vendor\/|\/fixtures?\//.test(path))) for (const candidate of resolveTrackedSuitePaths(path === 'tools/suppression-baseline.txt' || path === 'tools/suppression-exceptions.json' ? [packPath('engine/suppression-ratchet.test.sh')] : path.startsWith('cli/') ? [packPath('engine/comment-ratchet.test.sh'), packPath('engine/suppression-ratchet.test.sh')] : [packPath('engine/size-ratchet.test.sh'), packPath('engine/shortcut-ratchet.test.sh'), packPath('engine/comment-ratchet.test.sh'), packPath('engine/suppression-ratchet.test.sh')], tracked, refs.cwd ?? process.cwd())) tests.add(candidate);
     if (path === 'engine/source-extract-baseline.txt' || /^engine\/.*\.test\.sh$/.test(path)) for (const candidate of resolveTrackedSuitePaths([packPath('engine/source-extract-ratchet.test.sh')], tracked, refs.cwd ?? process.cwd())) tests.add(candidate); // 11-18: #1244 grew scheduler-gates.test.sh past its source-extract baseline and turned main red; the ratchet was never selected.
     if (/^engine\/(?:lib\.sh$|lib\.d\/[^/]*\.sh$|mac-autopilot\/scheduler\.d\/[^/]*\.sh$)|^engine\/agent-lib-call-baseline\.txt$/.test(path)) for (const candidate of resolveTrackedSuitePaths([packPath('engine/agent-lib-call-ratchet.test.sh')], tracked, refs.cwd ?? process.cwd())) tests.add(candidate); // 11-18 row 563: a bare scheduler.d call to a lib-only function passed its focused test.
-    if (path.startsWith(PACK_PREFIX) && /\.(?:sh|[cm]?js|ts|py)$/.test(path)) for (const candidate of resolveTrackedSuitePaths(CROSS_SCRIPT_TESTS, tracked, refs.cwd ?? process.cwd())) tests.add(candidate);
+    if ((path.startsWith(PACK_PREFIX) || path.startsWith('tools/')) && (/\.(?:bash|sh|mjs|cjs|js|ts|tsx|jsx|py|md|json)$/.test(path) || !path.slice(path.lastIndexOf('/') + 1).includes('.') || (existsSync(join(refs.cwd ?? process.cwd(), path)) && (statSync(join(refs.cwd ?? process.cwd(), path)).mode & 0o111) !== 0 && readFileSync(join(refs.cwd ?? process.cwd(), path), 'utf8').startsWith('#!'))) && !/\/fixtures?\//.test(path)) for (const candidate of resolveTrackedSuitePaths(CROSS_SCRIPT_TESTS, tracked, refs.cwd ?? process.cwd())) tests.add(candidate);
 
     if (/\.test\.(?:sh|mjs)$/.test(path)) {
       if (tracked.has(path) && !isPackageVitestFile(path, refs.cwd ?? process.cwd())) tests.add(path);
@@ -826,7 +827,7 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
 
     // Release fixtures load mail indirectly, beyond the shell function caller scan. 11-17: so do the ci-admission.sh and harvest-station.sh suites (wrappers).
     // A guard fragment is the registry's data: it maps to the same tests as the registry file.
-    let candidates = RELATED_TESTS.get(path.replace(/\/incident-guards\.d\/[^/]+\.json$/, '/incident-guards.json'));
+    let candidates = RELATED_TESTS.get(path.replace(/\/incident-guards\.d\/[^/]+\.json$/, '/incident-guards.json').replace(/^docs\/adr\/[^/]+\.md$/, 'docs/adr/index.md').replace(/^docs\/agents\/practices\.d\/[^/]+\.md$/, 'docs/agents/practices.md').replace(/^tools\/size-baseline\.d\/.+\.txt$/, 'tools/size-baseline.txt'));
     if (!candidates && path.startsWith('lessons/')) candidates = [packPath('engine/land-direct-main.test.sh')];
     if (!candidates && path.startsWith(PACK_PREFIX) && /\.(?:sh|[cm]?js|ts|py)$/.test(path)) {
       candidates = [path.replace(/\.(?:sh|[cm]?js|ts|py)$/, path.endsWith('.sh') || path.endsWith('.py') ? '.test.sh' : '.test.mjs')];

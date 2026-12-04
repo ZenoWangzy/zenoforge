@@ -14,7 +14,7 @@ supervisor_alert_daily_budget() {
     # unit, landing batch, changed alert file. The 20/day default would hide worker
     # exits at the observed factory rate (84 finished rounds in 26h), which is the
     # silence the head supervisor polled manually to escape.
-    worker-exit|unit-harvest|landing|alert-file) printf '%s\n' -1 ;;
+    worker-exit|unit-harvest|landing|alert-file|hold-recheck) printf '%s\n' -1 ;;
     # Uncapped: one line per founder-requirement stage change (founder_reqs.py); the push to the founder must not hit the 20/day default.
     founder-req) printf '%s\n' -1 ;;
     # Uncapped: one line per exited hand owner and unresolved step (hand-exit-handoff.sh ledger), never a loop.
@@ -27,6 +27,44 @@ supervisor_alert_daily_budget() {
 }
 
 
+supervisor_wake_ledger_append() {
+  (($# == 3)) || return 2
+  local wake_file="$1" at="$2" row="$3" day="${2%%T*}" retain_day retain_since lock_fd status=0
+  retain_day="$(date -u -d "$day 7 days ago" +%Y-%m-%d)" || return 1
+  retain_since="${retain_day}T00:00:00Z"
+  exec {lock_fd}>>"$wake_file.lock" || return 1
+  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+  if [ -f "$wake_file" ]; then
+    if ! awk -F '\t' -v since="$retain_since" '$1 >= since { print }' "$wake_file" > "$wake_file.prune" \
+      || ! mv -f -- "$wake_file.prune" "$wake_file"; then
+      flock -u "$lock_fd"
+      exec {lock_fd}>&-
+      return 1
+    fi
+  fi
+  printf '%s\n' "$row" >> "$wake_file" || status=$?
+  flock -u "$lock_fd"
+  exec {lock_fd}>&-
+  return "$status"
+}
+
+
+supervisor_alert_event_prune() {
+  (($# == 1)) || return 2
+  local day="$1" retain_day event_file event_day
+  retain_day="$(date -u -d "$day 30 days ago" +%Y-%m-%d)" || return 1
+  for event_file in "$AGENT_HOME"/logs/supervisor-alerts-*.jsonl; do
+    [[ -f "$event_file" ]] || continue
+    [[ "$event_file" =~ /supervisor-alerts-([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl$ ]] || continue
+    event_day="${BASH_REMATCH[1]}"
+    [[ "$event_day" < "$retain_day" ]] || continue
+    if ! unlink "$event_file" 2>/dev/null; then
+      [[ ! -e "$event_file" && ! -L "$event_file" ]] || return 1
+    fi
+  done
+}
+
+
 supervisor_inbox_append() {
   (($# == 2 || $# == 3)) || return 2
   local kind="$1" text="$2" inbox_file="${3:-$AGENT_HOME/supervisor-inbox}"
@@ -36,9 +74,10 @@ supervisor_inbox_append() {
   esac
   agent_pipeline_write_guard supervisor_inbox_append "$inbox_file" || return 1
   local at day suffix="" wake_suffix="" budget wake_count inbox_lock
-  local issue_ids="" node="" targets='[]' alert_state="" alert_decision="wake" lock_fd duplicate=1 id
+  local issue_ids="" node="" targets='[]' alert_state="" alert_decision="wake" lock_fd duplicate=1 id event_identity event_status
   local collapse_key="" loop_signal=0
   local event_file seen_file wake_file row policy_file
+  local stale_seen_file
   [[ "$kind" =~ ^[[:alnum:]][[:alnum:]._:-]*$ ]] || return 2
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
   [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
@@ -48,6 +87,7 @@ supervisor_inbox_append() {
   mkdir -p "${inbox_file%/*}" || return 1
   event_file="$AGENT_HOME/logs/supervisor-alerts-$day.jsonl"
   if [ "$budget" -eq 0 ]; then
+    supervisor_alert_event_prune "$day" || return 1
     # ponytail: one append-only write per report-only candidate; add a lock if rows become multi-write.
     printf '{"at":"%s","kind":"%s","targets":[],"state":"","decision":"report-only"}\n' \
       "$at" "$kind" >> "$event_file"
@@ -84,6 +124,11 @@ supervisor_inbox_append() {
   [[ "$inbox_file" == "$AGENT_HOME/supervisor-inbox" ]] || inbox_lock="$inbox_file.lock"
   exec {lock_fd}>>"$inbox_lock" || return 1
   flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+  supervisor_alert_event_prune "$day" || { flock -u "$lock_fd"; exec {lock_fd}>&-; return 1; }
+  for stale_seen_file in "$AGENT_HOME"/logs/supervisor-alert-seen-*.tsv; do
+    [[ -f "$stale_seen_file" && "$stale_seen_file" != "$seen_file" ]] || continue
+    unlink "$stale_seen_file" || { flock -u "$lock_fd"; exec {lock_fd}>&-; return 1; }
+  done
 
   if [[ "$kind" == node-stuck-30min || "$kind" == efficiency-regression ]]; then
     duplicate=0
@@ -137,6 +182,26 @@ supervisor_inbox_append() {
     fi
     if (( budget >= 0 && wake_count >= budget )) && [ "$loop_signal" != 1 ]; then alert_decision=budget; fi
   fi
+  if [[ "$alert_decision" == wake || "$alert_decision" == informational ]] \
+    && declare -F coord_event_claim >/dev/null 2>&1; then
+    if [[ -n "$collapse_key" ]]; then
+      event_identity="$collapse_key"
+    elif [[ "$targets" != '[]' ]]; then
+      event_identity="$kind"$'\t'"targets:$targets"$'\t'"state:$alert_state"$'\t'"text:$text"
+    else
+      event_identity="$kind"$'\t'"text:$text"
+    fi
+    if coord_event_claim "$kind" "$day" "$event_identity"; then
+      :
+    else
+      event_status=$?
+      if (( event_status == 1 )); then
+        alert_decision=collapsed
+      else
+        echo "supervisor_inbox_append: cross-host alert dedupe unavailable kind=$kind" >&2
+      fi
+    fi
+  fi
   row="$(jq -cn --arg at "$at" --arg kind "$kind" --argjson targets "$targets" \
     --arg state "$alert_state" --arg decision "$alert_decision" \
     '{at:$at,kind:$kind,targets:$targets,state:$state,decision:$decision}')" || {
@@ -173,7 +238,8 @@ supervisor_inbox_append() {
     exec {lock_fd}>&-
     return 0
   fi
-  printf '%s\t%s%s\n' "$at" "$kind" "$wake_suffix" >> "$wake_file"
+  row="$(printf '%s\t%s%s' "$at" "$kind" "$wake_suffix")"
+  supervisor_wake_ledger_append "$wake_file" "$at" "$row"
   local status=$?
   flock -u "$lock_fd"
   exec {lock_fd}>&-
@@ -218,7 +284,7 @@ loop_break_check_locked() {
   # (issue 3050 was frozen after one advisor round trip post-reopen). Read only
   # past the threshold, so scans stay cheap.
   lifted_at="$(gh api "repos/$REPO/issues/$n/timeline" --paginate \
-    --jq '.[] | select(.event=="unlabeled" and (.label.name=="on-hold" or .label.name=="concluded")) | .created_at' 2>/dev/null | sort | tail -n1 || true)"
+    --jq '.[] | select(.event=="unlabeled" and (.label.name=="on-hold" or .label.name=="concluded" or .label.name=="released")) | .created_at' 2>/dev/null | sort | tail -n1 || true)"
   writer_since="$since"
   if [[ -n "$lifted_at" && "$lifted_at" > "$since" ]]; then
     # Rebuild alternations at the new episode boundary; the first post-lift

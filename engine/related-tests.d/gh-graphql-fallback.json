@@ -1,0 +1,17 @@
+{
+  "engine/related-tests.d/gh-graphql-fallback.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/gh-measure/bin/gh": ["engine/gh-graphql-fallback.test.sh", "engine/gh-measure/gh-measure.test.sh"],
+  "engine/lib.d/gh-tick-cache.sh": ["engine/gh-graphql-fallback.test.sh", "engine/issue-rest.test.sh"],
+  "engine/lib.d/gh-graphql-fallback.sh": ["engine/gh-graphql-fallback.test.sh", "engine/call-profile.test.sh", "engine/issue-transition-gh-retry.test.sh", "engine/mac-autopilot/rescued_gc.test.sh"],
+  "engine/lib.d/gh-graphql-rest.py": ["engine/gh-graphql-fallback.test.sh"],
+  "engine/lib.d/gh-rest-fallback.py": ["engine/gh-graphql-fallback.test.sh"],
+  "engine/lib.d/roadmap-rest-fallback.sh": ["engine/gh-graphql-fallback.test.sh", "engine/roadmap-query-limit.test.sh"],
+  "engine/lib.d/transport.sh": ["engine/gh-graphql-fallback.test.sh", "engine/call-profile.test.sh", "engine/issue-transition-gh-retry.test.sh", "engine/mac-autopilot/rescued_gc.test.sh"],
+  "engine/lib.d/triage-filter.sh": ["engine/gh-graphql-fallback.test.sh", "engine/triage-filter.test.sh"],
+  "engine/mac-autopilot/gh_caller.py": ["engine/gh-graphql-fallback.test.sh", "engine/gh-measure/gh-measure.test.sh"],
+  "engine/mac-autopilot/scheduler.d/exit-trap-baseline.txt": ["engine/mac-autopilot/scheduler.d/exit-trap-lint.test.sh"],
+  "engine/mac-autopilot/rescued_gc.sh": ["engine/gh-graphql-fallback.test.sh", "engine/mac-autopilot/rescued_gc.test.sh"],
+  "engine/night/maintainer-health-mail.sh": ["engine/gh-graphql-fallback.test.sh", "engine/night/maintainer-health-mail.test.sh"],
+  "engine/roadmap-tree-check.py": ["engine/gh-graphql-fallback.test.sh", "engine/roadmap-tree-check.test.sh"],
+  "engine/roadmap.sh": ["engine/gh-graphql-fallback.test.sh", "engine/roadmap-query-limit.test.sh"]
+}

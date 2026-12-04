@@ -62,6 +62,15 @@ case "${1:-} ${2:-}" in
       if [[ "$*" == *"--method POST"* ]]; then exit 0; fi
       number="$(sed -nE 's#.*issues/([0-9]+)/dependencies.*#\1#p' <<< "$*")"
       if [[ "$number" == 12 ]]; then printf '%s\n' '[{"id":10011,"number":11}]'; else printf '%s\n' '[]'; fi
+    elif [[ -n "${INTAKE_BACKLOG_PARENT_BACKOFF:-}" \
+      && "${2:-}" == "repos/fixture/repo/issues/$INTAKE_BACKLOG_PARENT_BACKOFF" \
+      && "${4:-}" == '{number,title,body,sub_issues_summary}' ]]; then
+      printf 'parent-backoff:%s\n' "$INTAKE_BACKLOG_PARENT_BACKOFF" >> "$INTAKE_BACKLOG_EVENTS"
+      printf '%s\n' 'gh: rest rate-limit backoff active until epoch=9999999999 (rc 75)' >&2
+      exit 75
+    elif [[ "${2:-}" =~ /issues/([0-9]+)$ && "${3:-}" == --jq \
+      && "${4:-}" == '{number,title,body,sub_issues_summary}' ]]; then
+      printf '{"number":%s,"title":"Epic","body":"","sub_issues_summary":{"total":1}}\n' "${BASH_REMATCH[1]}"
     elif [[ "$*" =~ ^api\ repos/[^[:space:]]+/issues/([0-9]+)$ ]]; then
       number="${BASH_REMATCH[1]}"
       state=open
@@ -69,6 +78,7 @@ case "${1:-} ${2:-}" in
       printf '{"id":%s,"number":%s,"state":"%s"}\n' "$((10000 + number))" "$number" "$state"
     elif [[ -n "${INTAKE_BACKLOG_ROUTE_RATE_LIMIT_PARENT:-}" \
       && "$*" == *"/issues/${INTAKE_BACKLOG_ROUTE_RATE_LIMIT_PARENT}/sub_issues"* ]]; then
+      printf 'route-rate-limit:%s\n' "$INTAKE_BACKLOG_ROUTE_RATE_LIMIT_PARENT" >> "$INTAKE_BACKLOG_EVENTS"
       printf '%s\n' 'gh: API rate limit already exceeded for user ID 1. (HTTP 403)' >&2
       exit 1
     elif [[ "$*" == *"/sub_issues"* ]]; then
@@ -175,6 +185,18 @@ skip_report="$(cat "$test_root/skip-labelled.json")"
 
 jq -n '{intake_priority:{enabled:true,fallback_model:null}}' > "$ZF_CONFIG_ROOT/night.json"
 export TYPESAFE_API_KEY=fixture-key
+export INTAKE_BACKLOG_PARENT_BACKOFF=102
+: > "$INTAKE_BACKLOG_JUDGE_LOG"
+: > "$INTAKE_BACKLOG_EVENTS"
+bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/parent-backoff.json" --limit 3 --concurrency 1 --apply
+parent_backoff_report="$(cat "$test_root/parent-backoff.json")"
+[[ "$(grep -Fc 'parent-backoff:102' "$INTAKE_BACKLOG_EVENTS" || true)" == 1 ]]
+[[ "$(jq -r '.partial' <<< "$parent_backoff_report")" == true ]]
+[[ "$(jq -r '.stop_reason' <<< "$parent_backoff_report")" == rate-limit ]]
+[[ "$(jq -r '[.issues[].number] | sort | join(",")' <<< "$parent_backoff_report")" == '11,12' ]]
+[[ "$(grep -F 'judge:13' "$INTAKE_BACKLOG_EVENTS" || true)" == '' ]]
+unset INTAKE_BACKLOG_PARENT_BACKOFF
+
 export INTAKE_BACKLOG_RATE_LIMIT_NUMBER=12
 : > "$INTAKE_BACKLOG_JUDGE_LOG"
 : > "$INTAKE_BACKLOG_EVENTS"
@@ -194,6 +216,7 @@ rm -f -- "$AGENT_HOME/gh-rate-limit-until.rest"
 : > "$INTAKE_BACKLOG_JUDGE_LOG"
 : > "$INTAKE_BACKLOG_EVENTS"
 bash "$SCRIPT_DIR/intake-backlog.sh" --repo fixture/repo --output "$test_root/rate-limit-route.json" --limit 3 --concurrency 1 --apply
+[[ "$(grep -Fc 'route-rate-limit:102' "$INTAKE_BACKLOG_EVENTS" || true)" == 1 ]]
 route_rate_report="$(cat "$test_root/rate-limit-route.json")"
 [[ "$(jq -r '.partial' <<< "$route_rate_report")" == true ]]
 [[ "$(jq -r '.stop_reason' <<< "$route_rate_report")" == rate-limit ]]

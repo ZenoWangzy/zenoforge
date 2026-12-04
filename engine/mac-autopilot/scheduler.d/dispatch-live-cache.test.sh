@@ -84,6 +84,21 @@ small="$(pass_refreshes 5)"; large="$(pass_refreshes 20)"
 [[ "$small" == "$large" ]] || fail "refreshes grew with the pending units: 5 units $small, 20 units $large"
 (( large == 1 )) || fail "expected a single refresh with the TTL pinned, got $large"
 
+(
+  refresh_live_worker_cache() { echo r >> "$REFRESHES"; real_refresh_live_worker_cache; }
+  eval "real_room_for() $(declare -f room_for | tail -n +2)"
+  room_for() { SECONDS=$((SECONDS + 11)); real_room_for "$@"; }
+  AUTOPI_TICK_DISPATCH_SECONDS=10000
+  expired_small="$(pass_refreshes 5)"
+  expired_large="$(pass_refreshes 20)"
+  [[ "$expired_small" == 1 && "$expired_large" == 1 ]] \
+    || fail "a long pass recomputed the live-worker census: 5 units $expired_small, 20 units $expired_large"
+)
+(
+  pass_refreshes 5 >/dev/null
+  [[ "$LIVE_WORKER_CACHE_UNTIL" == 0 ]] || fail 'a dispatch pass left the outside worker cache fresh'
+)
+
 # A failed worker launch must clear the issue reservation without charging it.
 issue=930101; ROOT="$fixture/repo" A="$fixture/agent" SUP="$fixture/supervisor" AGENT_HOME="$fixture/agent" CODEX_MODE=exec CODEX_PATH_REASON=fixture CODEX_SESSION_ID=fixture CODEX_USAGE_START=0
 QUARANTINE_DIR="$AGENT_HOME/quarantine" SCHEDULER_AGENT_LIB="$engine_dir/lib.sh"; export AGENT_HOME

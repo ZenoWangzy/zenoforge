@@ -134,5 +134,16 @@ PY
 static_status=$?
 (( static_status == 0 )) || FAILED=1
 
+work_config="$(model_policy_effective_live_json "$MODEL_POLICY_FILE" | jq -c '.roles.work')"
+jq -n --arg identity "$model_identity" --argjson config "$work_config" \
+  '{role:"work",identity:$identity,config:$config}' > "$AGENT_HOME/model-config-work.json"
+original_fault="$(cat "$AGENT_HOME/model-config-work.json")"
+override_identity="codex:gpt-6.1-terra:$effort"
+MODEL_CONFIG_FAULT_NAMESPACE=triage-gpt-6.1-terra record_model_config_fault "$TEST_ISSUE" triage work "$override_identity" 'unknown model' 0
+assert_eq 'triage override preserves the original work model fault' "$original_fault" "$(cat "$AGENT_HOME/model-config-work.json")"
+assert_eq 'original work model remains blocked' true "$(model_config_fault_blocked work "$model_identity" && echo true || echo false)"
+assert_eq 'triage override model has its own fault' true \
+  "$(MODEL_CONFIG_FAULT_NAMESPACE=triage-gpt-6.1-terra model_config_fault_blocked work "$override_identity" && echo true || echo false)"
+
 if (( FAILED )); then exit 1; fi
 printf 'codex-config.test.sh: PASS\n'

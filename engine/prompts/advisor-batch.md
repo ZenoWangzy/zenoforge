@@ -73,6 +73,12 @@ re-asks once, then records an advisor failure if the re-ask is still invalid.
 Do not omit the plan because `decision_md` or another narrative field sounds
 actionable. Terminal close verdicts have no downstream worker and omit `plan`.
 
+When the reframe was performed, preserve it in the plan with
+`candidate_problems`: an empty list when no candidates were recorded, or two
+or three candidate objects whose `name` is the expert term and whose `signal`
+distinguishes it from the other candidates. Set `selected_problem` to the
+selected candidate's `name`; omit it when the candidate list is empty.
+
 Keep the combined contents of `reasoning_md`, `decision_md`, `recut_md`,
 `founder_question_md`, `founder_subject`, and `merge_conditions_md` at or below
 1,200 characters per ticket. Use concise, issue-specific reasoning. State

@@ -5,7 +5,7 @@ CONSTANT Units
 Stages == {"awaiting-live-event", "blocked-external", "closed", "done", "duplicate", "eval-pending", "implement", "implement-pending", "landed", "landing", "merged", "needs-human", "parked", "ready-to-merge", "repair", "repair-pending", "rereview", "rereview-pending", "review", "review-pending", "supervisor-review", "wontfix"}
 Terminal == {"closed", "done", "duplicate", "landed", "merged", "wontfix"}
 Legacy == {"done", "duplicate", "wontfix"}
-Initial == {"implement-pending", "review-pending"}
+Initial == {"blocked-external", "implement-pending", "review-pending"}
 Escalation == {"blocked-external", "closed", "needs-human", "parked", "supervisor-review"}
 Edges == {
   <<"awaiting-live-event","closed">>,

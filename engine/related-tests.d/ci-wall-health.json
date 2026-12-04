@@ -1,0 +1,5 @@
+{
+  "engine/mac-autopilot/ci_wall_health.py": [
+    "engine/mac-autopilot/node_health.test.sh"
+  ]
+}

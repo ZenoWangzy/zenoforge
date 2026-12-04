@@ -1,0 +1,10 @@
+{
+  "engine/lib.d/scheduler-model-override.sh": ["engine/scheduler-model-override.test.sh", "engine/issue-pipeline.test.sh"],
+  "engine/mac-autopilot/loop.sh": ["engine/scheduler-model-override.test.sh", "engine/issue-pipeline.test.sh"],
+  "engine/mac-autopilot/scheduler.d/self-check.sh": ["engine/mac-autopilot/scheduler.d/codex-model-override.test.sh"],
+  "engine/mac-autopilot/scheduler.d/dispatch.sh": ["engine/mac-autopilot/scheduler.d/codex-model-override.test.sh"],
+  "engine/mac-autopilot/scheduler.d/models.sh": ["engine/mac-autopilot/scheduler.d/codex-model-override.test.sh"],
+  "engine/lib.d/env-fault.sh": ["engine/codex-config.test.sh"],
+  "engine/lib.d/model-calls.sh": ["engine/run-triage.test.sh", "engine/run-triage-batch.test.sh"],
+  "engine/test-env.sh": ["engine/scheduler-model-override.test.sh", "engine/mac-autopilot/scheduler.d/codex-model-override.test.sh", "engine/run-triage-batch.test.sh"]
+}

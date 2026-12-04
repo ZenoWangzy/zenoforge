@@ -354,4 +354,26 @@ run_batch_eval >/dev/null
 test "$(jq -r '.tickets["2220"].verdict' "$tmp/home/state/ticket-stage-status.json")" = STUCK
 test "$(jq -r '.tickets["2221"].verdict' "$tmp/home/state/ticket-stage-status.json")" = STUCK
 test "$(jq -r '.tickets["2222"].verdict' "$tmp/home/state/ticket-stage-status.json")" = STUCK
+coord_remote="$root_tmp/coord-remote.git"
+coord_repo="$root_tmp/coord-repo"
+coord_home="$root_tmp/coord-home"
+coord_claim_key=issue-22999
+coord_claim_number="$((now + 900))"
+coord_at="$(date -u -d "@$((now - 10 * 3600))" +%Y-%m-%dT%H:%M:%SZ)"
+git init --bare --quiet "$coord_remote"
+git init --quiet "$coord_repo"
+git -C "$coord_repo" remote add origin "$coord_remote"
+coord_claim="$(jq -cn --arg key "$coord_claim_key" --argjson expires "$coord_claim_number" \
+  '{proto:1,version:1,key:$key,owner:"owner-fixture",owner_kind:"scheduler-worker",subject:"22999",unit:"unit-fixture",stage:"implement",generation:1,expires_at:$expires}')"
+coord_blob="$(printf '%s\n' "$coord_claim" | git --git-dir="$coord_remote" hash-object -w --stdin)"
+coord_tree="$(printf '100644 blob %s\tclaim.json\n' "$coord_blob" | git --git-dir="$coord_remote" mktree)"
+coord_commit="$(GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=fixture \
+  GIT_COMMITTER_EMAIL=fixture@example.invalid git --git-dir="$coord_remote" commit-tree "$coord_tree" -m fixture)"
+git --git-dir="$coord_remote" update-ref "refs/claims/$coord_claim_key" "$coord_commit"
+jq -n --arg at "$coord_at" '[{number:22999,state:"OPEN",createdAt:$at,updatedAt:$at,labels:[{name:"ready-for-agent"}]}]' > "$root_tmp/coord-issues.json"
+ZF_COORD=on ZF_REPO_DIR="$coord_repo" ZF_ENGINE_DIR="$SCRIPT_DIR" AGENT_HOME="$coord_home" \
+  bash "$SCRIPT_DIR/ticket-progress.sh" "$root_tmp/coord-issues.json" "$health" "$now" >/dev/null
+test "$(jq -r '.tickets["22999"].verdict' "$coord_home/state/ticket-stage-status.json")" = WAITING
+test "$(jq -r '.tickets["22999"].active_remote_claim' "$coord_home/state/ticket-stage-status.json")" = true
+test "$(jq -r '.tickets["22999"].remote_claim_stage' "$coord_home/state/ticket-stage-status.json")" = implement
 echo 'ticket-progress.test.sh: PASS'

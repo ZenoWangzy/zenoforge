@@ -40,6 +40,11 @@ ci_defer_classified_test() {
   ci_tick_reset
   ci_defer_unapproved
 }
+copy_decision_stage_map() {
+  local repo="$1" source_map="$2"
+  mkdir -p "$repo/engine/eval"
+  cp -- "$source_map" "$repo/engine/eval/decision-stages.sh"
+}
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fixture="$test_env_root/gates"
@@ -52,8 +57,7 @@ if ! git -C "$fixture/repo" rev-parse --is-inside-work-tree >/dev/null 2>&1; the
   git -C "$fixture/repo" init -q -b main
   git -C "$fixture/repo" config user.name fixture
   git -C "$fixture/repo" config user.email fixture@example.invalid
-  mkdir -p "$fixture/repo/engine/eval"
-  cp "$script_dir/../eval/decision-stages.sh" "$fixture/repo/engine/eval/decision-stages.sh"
+  copy_decision_stage_map "$fixture/repo" "$script_dir/../eval/decision-stages.sh"
   git -C "$fixture/repo" add engine/eval/decision-stages.sh
   git -C "$fixture/repo" commit -qm fixture
 fi

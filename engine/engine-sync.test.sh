@@ -2,7 +2,84 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-trap 'rm -rf -- "$test_env_root"' EXIT
+cleanup_engine_sync_test() {
+  chmod -R u+w -- "$test_env_root" 2>/dev/null || :
+  test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
+}
+trap cleanup_engine_sync_test EXIT
+rollback_agent="$test_env_root/rollback-host"
+rollback_versions="$rollback_agent/engine-versions"
+rollback_old_sha=$(printf 'a%.0s' {1..40})
+rollback_selected_sha=$(printf 'b%.0s' {1..40})
+rollback_missing_sha=$(printf 'c%.0s' {1..40})
+rollback_invalid_sha=$(printf 'd%.0s' {1..40})
+rollback_old_id="${rollback_old_sha:0:12}-old"
+rollback_selected_id="${rollback_selected_sha:0:12}-selected"
+rollback_invalid_id="${rollback_invalid_sha:0:12}-invalid"
+rollback_make_artifact() {
+  local id="$1" sha="$2" valid="${3:-1}" version="$rollback_versions/$1"
+  mkdir -p "$version/engine" "$version/.agents/skills/test-code-review" \
+    "$version/.agents/skills/web-advisor-provider"
+  printf 'true\n' > "$version/engine/engine-sync.sh"
+  printf 'id=%s\nzenoforge_sha=%s\n' "$id" "$sha" > "$version/BUILD-INFO"
+  if [[ "$valid" == 1 ]]; then
+    : > "$version/PACK-FILES"
+    printf 'skill\n' > "$version/.agents/skills/test-code-review/SKILL.md"
+    printf 'skill\n' > "$version/.agents/skills/web-advisor-provider/SKILL.md"
+    printf 'process.exit(0)\n' > "$version/.agents/skills/web-advisor-provider/ask.cjs"
+  fi
+  chmod -R a-w "$version"
+}
+rollback_make_artifact "$rollback_old_id" "$rollback_old_sha"
+rollback_make_artifact "$rollback_selected_id" "$rollback_selected_sha"
+mkdir -p "$rollback_agent"
+ln -s "engine-versions/$rollback_old_id/engine" "$rollback_agent/engine-live"
+rollback_output=$(env -i PATH="$PATH" HOME="$test_env_root/rollback-home" AGENT_HOME="$rollback_agent" \
+  "$here/engine-sync.sh" --rollback "$rollback_selected_sha" 2>&1)
+[[ "$(readlink -e "$rollback_agent/engine-live")" == "$rollback_versions/$rollback_selected_id/engine" ]] \
+  || { echo 'FAIL: rollback did not switch engine-live to the selected artifact' >&2; exit 1; }
+[[ "$rollback_output" == *"old_sha=$rollback_old_sha"* && "$rollback_output" == *"selected_sha=$rollback_selected_sha"* ]] \
+  || { printf 'FAIL: rollback did not report both SHAs: %s\n' "$rollback_output" >&2; exit 1; }
+jq -e -s --arg old "$rollback_old_sha" --arg selected "$rollback_selected_sha" \
+  'any(.[]; .old_sha == $old and .selected_sha == $selected)' "$rollback_versions/.swap-history.jsonl" >/dev/null \
+  || { echo 'FAIL: rollback did not record both SHAs in swap history' >&2; exit 1; }
+rollback_factory_host="$test_env_root/rollback-factory-host"
+rollback_factory_state="$test_env_root/rollback-factory-state"
+mkdir -p "$rollback_factory_host" "$rollback_factory_state/engine-versions"
+cp -a "$rollback_versions/$rollback_old_id" "$rollback_versions/$rollback_selected_id" \
+  "$rollback_factory_state/engine-versions/"
+ln -s "engine-versions/$rollback_old_id/engine" "$rollback_factory_state/engine-live"
+jq -n --arg state "$rollback_factory_state" --arg control "$rollback_factory_state/PAUSE" \
+  '{schema_version:1,factories:[{name:"rollback",target_repository:"owner/unmounted-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$state,control_record:$control}]}' \
+  > "$rollback_factory_host/factories.json"
+rollback_factory_output=$(env -i PATH="$PATH" HOME="$test_env_root/rollback-factory-home" \
+  AGENT_HOME="$rollback_factory_host" ZF_FACTORY_CONFIG_FILE="$rollback_factory_host/factories.json" \
+  ZF_FACTORY_NAME=rollback ZF_HOST_ID=host-one \
+  "$here/engine-sync.sh" --rollback "$rollback_selected_sha" 2>&1)
+[[ "$(readlink -e "$rollback_factory_state/engine-live")" == \
+  "$rollback_factory_state/engine-versions/$rollback_selected_id/engine" ]] \
+  || { echo 'FAIL: rollback did not use the selected factory host state without a target checkout' >&2; exit 1; }
+[[ ! -e "$rollback_factory_host/engine-live" ]] \
+  || { echo 'FAIL: rollback changed host-level state instead of the selected factory state' >&2; exit 1; }
+if rollback_output=$(env -i PATH="$PATH" HOME="$test_env_root/rollback-home" AGENT_HOME="$rollback_agent" \
+  "$here/engine-sync.sh" --rollback "$rollback_missing_sha" 2>&1); then
+  echo 'FAIL: rollback accepted a missing release artifact' >&2
+  exit 1
+fi
+[[ "$rollback_output" == *'no immutable engine release artifact'* ]] \
+  || { printf 'FAIL: missing artifact refusal had no reason: %s\n' "$rollback_output" >&2; exit 1; }
+[[ "$(readlink -e "$rollback_agent/engine-live")" == "$rollback_versions/$rollback_selected_id/engine" ]] \
+  || { echo 'FAIL: missing artifact changed engine-live' >&2; exit 1; }
+rollback_make_artifact "$rollback_invalid_id" "$rollback_invalid_sha" 0
+if rollback_output=$(env -i PATH="$PATH" HOME="$test_env_root/rollback-home" AGENT_HOME="$rollback_agent" \
+  "$here/engine-sync.sh" --rollback "$rollback_invalid_sha" 2>&1); then
+  echo 'FAIL: rollback accepted an invalid release artifact' >&2
+  exit 1
+fi
+[[ "$rollback_output" == *'verification failed'* ]] \
+  || { printf 'FAIL: invalid artifact refusal had no reason: %s\n' "$rollback_output" >&2; exit 1; }
+[[ "$(readlink -e "$rollback_agent/engine-live")" == "$rollback_versions/$rollback_selected_id/engine" ]] \
+  || { echo 'FAIL: invalid artifact changed engine-live' >&2; exit 1; }
 grep -Fq 'diff --no-renames --name-only' "$here/engine-sync.sh" \
   || { echo 'FAIL: engine pin diff can omit a renamed source path' >&2; exit 1; }
 target=$test_env_root/target
@@ -17,6 +94,48 @@ for mode in --build --check --converge; do
   result=$(ZF_REPO_DIR="$target" "$here/engine-sync.sh" "$mode" 'argument with spaces')
   [[ $result == "$(printf 'abc123\n%s\nargument with spaces' "$mode")" ]]
 done
+channel_store="$test_env_root/channel-store.git"
+channel_sha=$(printf '5%.0s' {1..40})
+git init --bare -q "$channel_store"
+ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$here/release/channel.sh" init \
+  "$channel_sha" "$channel_sha" 'initialize engine sync fixture'
+result=$(AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
+  ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL=stable ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
+  "$here/engine-sync.sh" --build)
+[[ "$result" == "$(printf '%s\n--build' "$channel_sha")" ]]
+if AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
+  ZF_ENGINE_CHANNEL=preview ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
+  "$here/engine-sync.sh" --build >/dev/null 2>&1; then
+  echo 'FAIL: engine sync accepted an unknown channel' >&2
+  exit 1
+fi
+pin_agent="$test_env_root/pin-agent"
+pin_old=$(printf '1%.0s' {1..40})
+pin_next=$(printf '2%.0s' {1..40})
+pin_state="$pin_agent/state"
+pin_config="$pin_state/engine-pin-configs/$pin_next"
+mkdir -p "$pin_agent/engine-versions/$pin_old/engine" "$pin_agent/engine-versions/$pin_next/engine" "$pin_config/build"
+printf 'zenoforge_sha=%s\n' "$pin_old" > "$pin_agent/engine-versions/$pin_old/BUILD-INFO"
+printf 'zenoforge_sha=%s\n' "$pin_next" > "$pin_agent/engine-versions/$pin_next/BUILD-INFO"
+ln -s "engine-versions/$pin_old/engine" "$pin_agent/engine-live"
+printf '%s\n' "$pin_next" > "$pin_state/engine-pin"
+printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$pin_next" > "$pin_config/build.json"
+cat > "$pin_config/build/engine-sync.sh" <<'HOOK'
+#!/usr/bin/env bash
+printf '%s|%s\n' "$ZF_BUILD_ENGINE" "$ZF_CONFIG_ROOT"
+HOOK
+chmod +x "$pin_config/build/engine-sync.sh"
+mv -- "$target" "$test_env_root/target-hidden"
+result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_REPO_DIR="$pin_config" ZF_CONFIG_ROOT="$pin_config" \
+  ZF_PIN_PATH=1 "$here/engine-sync.sh" --converge 2>&1 || true)
+mv -- "$test_env_root/target-hidden" "$target"
+[[ "$result" != *"$pin_next|$pin_config"* ]]
+explicit_config="$test_env_root/explicit-pin-config"
+mkdir -p "$explicit_config"
+printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_old" > "$explicit_config/build.json"
+result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_CONFIG_ROOT="$explicit_config" ZF_REPO_DIR="$target" \
+  "$here/engine-sync.sh" --converge)
+[[ "$result" == "$(printf '%s\n--converge' "$pin_next")" ]]
 mkdir -p "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/new-version/engine"
 ln -s "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/agent/engine-live"
 echo '{"pipeline_suite_roots":[]}' > "$target/.zenoforge/ci.json"
@@ -43,15 +162,22 @@ make_swap_fixture() {
   CF_AGENT="$CF_ROOT/agent"
   CF_SUP="$CF_AGENT/supervisor"
   CF_RUNTIME="$CF_SUP/autopi"
+  CF_LOADAVG="$CF_ROOT/proc/loadavg"
+  CF_MEMORY_PRESSURE="$CF_ROOT/proc/pressure/memory"
   mkdir -p "$CF_TARGET/.zenoforge" "$CF_TARGET/bin" "$CF_RUNTIME" \
+    "$CF_ROOT/proc/pressure" \
     "$CF_AGENT/engine-versions/old/engine" "$CF_AGENT/engine-versions/candidate/engine" \
     "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot" \
     "$CF_SUP/autopi-versions/old/engine/mac-autopilot" \
     "$CF_SUP/autopi-versions/candidate/engine/mac-autopilot"
   cp "$here/mac-autopilot/engine-canary.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
+  cp "$here/mac-autopilot/config-reconcile.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
   cp "$here/mac-autopilot/runtime-env.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
+  mkdir -p "$CF_AGENT/engine-versions/candidate/engine/lib.d"
+  cp "$here/lib.d/scheduler-log.sh" "$CF_AGENT/engine-versions/candidate/engine/lib.d/"
   cp "$here/platform-env.sh" "$CF_AGENT/engine-versions/candidate/engine/"
   cp "$here/proc.sh" "$CF_AGENT/engine-versions/candidate/engine/"
+  cp "$here/config.sh" "$CF_AGENT/engine-versions/candidate/engine/"
   printf '{"hook":"bin/build", "engine":"candidate"}\n' > "$CF_TARGET/.zenoforge/build.json"
   printf '{"engine":{"canary_ticks":2}}\n' > "$CF_RUNTIME/config.json"
   cat > "$CF_TARGET/bin/build" <<'HOOK'
@@ -82,11 +208,14 @@ LIB
   ln -s "$CF_SUP/autopi-versions/old/engine/mac-autopilot" "$CF_SUP/autopi-live"
   : > "$CF_RUNTIME/scheduler.log"
   : > "$CF_RUNTIME/loop.out"
+  printf '0.1 0.1 0.1 1/1 1\n' > "$CF_LOADAVG"
+  printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' > "$CF_MEMORY_PRESSURE"
 }
 
 canary() {
   AGENT_HOME="$CF_AGENT" ZF_REPO_DIR="$CF_TARGET" MAC_AUTOPILOT_ROOT="$CF_TARGET" \
     MAC_AUTOPILOT_SUPERVISOR_DIR="$CF_SUP" MAC_AUTOPILOT_RUNTIME_DIR="$CF_RUNTIME" \
+    ZF_CANARY_PROC_LOADAVG="$CF_LOADAVG" ZF_CANARY_PROC_MEMORY_PRESSURE="$CF_MEMORY_PRESSURE" \
     bash "$here/mac-autopilot/engine-canary.sh" "$@"
 }
 
@@ -327,12 +456,15 @@ make_gate_fixture() { # name, then the paths the pin's commit touches
   GF_NEW_REF="$(git -C "$GF_TARGET" rev-parse HEAD)"
   for version in old candidate; do
     dir="$GF_AGENT/engine-versions/$version"
-    mkdir -p "$dir/engine/eval"
+    mkdir -p "$dir/engine/eval" "$dir/engine/lib.d"
     cp "$here/mac-autopilot/engine-canary.sh" "$dir/engine/mac-autopilot/"
+    cp "$here/mac-autopilot/config-reconcile.sh" "$dir/engine/mac-autopilot/"
     cp "$here/mac-autopilot/runtime-env.sh" "$dir/engine/mac-autopilot/"
+    cp "$here/lib.d/scheduler-log.sh" "$dir/engine/lib.d/"
     cp "$here/eval/decision-stages.sh" "$dir/engine/eval/"
     cp "$here/platform-env.sh" "$dir/engine/"
     cp "$here/proc.sh" "$dir/engine/"
+    cp "$here/config.sh" "$dir/engine/"
     printf 'value="$(zf_config_file mac-autopilot/config.template.json)"\n' > "$dir/engine/config-reader.sh"
     cat > "$dir/engine/lib.sh" <<'LIB'
 supervisor_inbox_append_once() {
@@ -409,14 +541,14 @@ gate_wait_for_report() {
     [[ -s "$GF_AGENT/engine-versions/.eval-on-pin-candidate.report.json" ]] && return 0
     sleep 0.1
   done
-  echo 'FAIL: the eval gate stub never wrote its report' >&2
+  echo "FAIL: the eval gate stub never wrote its report: $(cat "$GF_ROOT/converge.out" 2>/dev/null || true)" >&2
   return 1
 }
 
 # A gate that reports a regression holds the flip, marks the engine failed and does not retry it.
 make_gate_fixture gate-reject 'engine/prompts/triage.md'
 printf 'fail:triage/zf-4186/run-1\n' > "$GF_ROOT/verdict"
-gate_converge >/dev/null 2>&1 || true
+gate_converge >"$GF_ROOT/converge.out" 2>&1 || true
 [[ "$(readlink -e "$GF_AGENT/engine-live")" == "$GF_OLD/engine" ]] \
   || { echo 'FAIL: pending eval gate did not hold the flip on its first tick' >&2; exit 1; }
 gate_wait_for_report
@@ -477,4 +609,147 @@ grep -Fq 'EVAL-SKIP engine candidate: returning to a previously live engine' "$G
 [[ ! -e "$GF_AGENT/engine-versions/.eval-on-pin-candidate.json" ]] \
   || { echo 'FAIL: previously-live return left eval gate state behind' >&2; exit 1; }
 
-echo 'engine-sync.test.sh: canary, rollback and eval-on-pin PASS'
+factory_host="$test_env_root/factory-host"
+alpha_state="$test_env_root/factory-alpha"
+beta_state="$test_env_root/factory-beta"
+alpha_target="$alpha_state/checkout"
+beta_target="$beta_state/checkout"
+alpha_old=$(printf 'a%.0s' {1..40})
+alpha_new=$(printf 'b%.0s' {1..40})
+beta_old=$(printf 'c%.0s' {1..40})
+factory_registry="$factory_host/factories.json"
+factory_supervisor="$alpha_state/.scratch-supervisor"
+factory_host_state="$alpha_state/hosts/host-one"
+factory_runtime="$factory_host_state/.scratch-supervisor/autopi"
+factory_loadavg="$test_env_root/factory-proc/loadavg"
+factory_memory_pressure="$test_env_root/factory-proc/pressure/memory"
+mkdir -p "$factory_host" "$alpha_target/.zenoforge" "$alpha_target/bin" "$beta_target" "$factory_runtime" \
+  "$test_env_root/factory-proc/pressure" "$alpha_state/engine-versions/$alpha_old/engine" \
+  "$alpha_state/engine-versions/$alpha_new/engine/mac-autopilot" \
+  "$factory_supervisor/autopi-versions/$alpha_old/engine/mac-autopilot" \
+  "$factory_supervisor/autopi-versions/$alpha_new/engine/mac-autopilot" \
+  "$beta_state/engine-versions/$beta_old/engine"
+git init -q "$alpha_target"
+git -C "$alpha_target" remote add origin git@github.com:owner/alpha-target.git
+git init -q "$beta_target"
+git -C "$beta_target" remote add origin git@github.com:owner/beta-target.git
+printf '{"hook":"bin/build","engine":"%s"}\n' "$alpha_new" > "$alpha_target/.zenoforge/build.json"
+jq -n --arg alpha "$alpha_state" --arg beta "$beta_state" --arg alpha_engine "$alpha_new" \
+  '{schema_version:1,factories:[
+    {name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:$alpha_engine,state_root:$alpha,control_record:($alpha+"/PAUSE")},
+    {name:"beta",target_repository:"owner/beta-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$beta,control_record:($beta+"/PAUSE")}]}' \
+  > "$factory_registry"
+cp "$here/mac-autopilot/engine-canary.sh" "$alpha_state/engine-versions/$alpha_new/engine/mac-autopilot/"
+cp "$here/mac-autopilot/config-reconcile.sh" "$alpha_state/engine-versions/$alpha_new/engine/mac-autopilot/"
+cp "$here/mac-autopilot/runtime-env.sh" "$alpha_state/engine-versions/$alpha_new/engine/mac-autopilot/"
+mkdir -p "$alpha_state/engine-versions/$alpha_new/engine/lib.d"
+cp "$here/lib.d/scheduler-log.sh" "$alpha_state/engine-versions/$alpha_new/engine/lib.d/"
+cp "$here/platform-env.sh" "$alpha_state/engine-versions/$alpha_new/engine/"
+cp "$here/proc.sh" "$alpha_state/engine-versions/$alpha_new/engine/"
+cp "$here/config.sh" "$alpha_state/engine-versions/$alpha_new/engine/"
+cat > "$alpha_state/engine-versions/$alpha_old/engine/lib.sh" <<'LIB'
+supervisor_inbox_append_once() {
+  local key="$1"
+  grep -Fq -- "$key" "$AGENT_HOME/supervisor-inbox" 2>/dev/null && return 0
+  printf '%s\n' "$2" >> "$AGENT_HOME/supervisor-inbox"
+}
+LIB
+printf '{"engine":{"canary_ticks":2}}\n' > "$factory_runtime/config.json"
+cat > "$alpha_target/bin/build" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  --converge)
+    printf 'converge\n' >> "$AGENT_HOME/hook.calls"
+    ln -sfn "engine-versions/$ZF_BUILD_ENGINE/engine" "$AGENT_HOME/.engine-live.$$"
+    mv -Tf "$AGENT_HOME/.engine-live.$$" "$ZF_ENGINE_LIVE"
+    ln -sfn "$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-versions/$ZF_BUILD_ENGINE/engine/mac-autopilot" \
+      "$MAC_AUTOPILOT_SUPERVISOR_DIR/.autopi-live.$$"
+    mv -Tf "$MAC_AUTOPILOT_SUPERVISOR_DIR/.autopi-live.$$" "$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-live"
+    ;;
+  --check) printf 'check\n' >> "$AGENT_HOME/hook.calls" ;;
+esac
+HOOK
+chmod +x "$alpha_target/bin/build"
+ln -s "engine-versions/$alpha_old/engine" "$alpha_state/engine-live"
+ln -s "autopi-versions/$alpha_old/engine/mac-autopilot" "$factory_supervisor/autopi-live"
+ln -s "engine-versions/$beta_old/engine" "$beta_state/engine-live"
+printf '0.1 0.1 0.1 1/1 1\n' > "$factory_loadavg"
+printf 'some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n' \
+  > "$factory_memory_pressure"
+factory_runtime_env() {
+  local name="$1" state="$2"
+  env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
+    ZF_HOST_ID=host-one ZF_FACTORY_NAME="$name" ZF_ENGINE_DIR="$here" bash -c \
+    'source "$1/mac-autopilot/runtime-env.sh"; printf "%s|%s|%s|%s|%s|%s|%s" \
+      "$ZF_ENGINE_CHANNEL" "$ZF_STATE_HOME" "$ZF_ENGINE_DIR" "$ZF_REPO_DIR" "$MAC_AUTOPILOT_SUPERVISOR_DIR" \
+      "$MAC_AUTOPILOT_RUNTIME_DIR" "$AUTOPILOT_PAUSE_FILE"' _ "$here"
+}
+alpha_runtime="$(factory_runtime_env alpha "$alpha_state")"
+beta_runtime="$(factory_runtime_env beta "$beta_state")"
+[[ "$alpha_runtime" == "$alpha_new|$alpha_state|$alpha_state/engine-live|$alpha_target|$alpha_state/.scratch-supervisor|$factory_runtime|$alpha_state/PAUSE" ]] \
+  || { printf 'FAIL: alpha runtime did not resolve through alpha identity: %s\n' "$alpha_runtime" >&2; exit 1; }
+[[ "$beta_runtime" == "stable|$beta_state|$beta_state/engine-live|$beta_state/checkout|$beta_state/.scratch-supervisor|$beta_state/hosts/host-one/.scratch-supervisor/autopi|$beta_state/PAUSE" ]] \
+  || { printf 'FAIL: beta runtime did not resolve through beta identity: %s\n' "$beta_runtime" >&2; exit 1; }
+if factory_output="$(env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha \
+  ZF_FACTORY_CONFIG_FILE="$factory_registry" ZF_CONFIG_ROOT="$beta_target/.zenoforge" \
+  bash -c 'source "$1/mac-autopilot/runtime-env.sh"' _ "$here" 2>&1)"; then
+  printf 'FAIL: runtime accepted a config root from another factory\n' >&2
+  exit 1
+fi
+[[ "$factory_output" == *'runtime config root does not match selected factory checkout'* ]] \
+  || { printf 'FAIL: mismatched runtime config root refusal was unclear: %s\n' "$factory_output" >&2; exit 1; }
+if factory_output="$(env -u ZF_FACTORY_NAME HOME="$factory_host/home" AGENT_HOME="$factory_host" \
+  ZF_FACTORY_CONFIG_FILE="$factory_registry" "$here/engine-sync.sh" --converge 2>&1)"; then
+  printf 'FAIL: engine sync accepted a missing factory identity\n' >&2
+  exit 1
+fi
+[[ "$factory_output" == *'factory <unset>: identity is required'* ]] \
+  || { printf 'FAIL: missing factory identity refusal was unclear: %s\n' "$factory_output" >&2; exit 1; }
+git -C "$alpha_target" remote set-url origin git@github.com:owner/beta-target.git
+if factory_output="$(env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha \
+  ZF_FACTORY_CONFIG_FILE="$factory_registry" "$here/engine-sync.sh" --converge 2>&1)"; then
+  printf 'FAIL: engine sync accepted a checkout for another factory target\n' >&2
+  exit 1
+fi
+[[ "$factory_output" == *'factory alpha: target checkout does not match configured repository owner/alpha-target'* ]] \
+  || { printf 'FAIL: mismatched target refusal was unclear: %s\n' "$factory_output" >&2; exit 1; }
+[[ "$(readlink "$alpha_state/engine-live")" == engine-versions/$alpha_old/engine && ! -e "$alpha_state/hook.calls" ]] \
+  || { echo 'FAIL: mismatched target reached the build hook or changed alpha live state' >&2; exit 1; }
+git -C "$alpha_target" remote set-url origin git@github.com:owner/alpha-target.git
+if factory_output="$(env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha \
+  ZF_FACTORY_CONFIG_FILE="$factory_registry" ZF_BUILD_ENGINE="$beta_old" "$here/engine-sync.sh" --converge 2>&1)"; then
+  printf 'FAIL: engine sync accepted an engine selection outside alpha identity\n' >&2
+  exit 1
+fi
+[[ "$factory_output" == *'factory alpha: requested engine does not match selector'* ]] \
+  || { printf 'FAIL: mismatched engine refusal was unclear: %s\n' "$factory_output" >&2; exit 1; }
+[[ "$(readlink "$alpha_state/engine-live")" == engine-versions/$alpha_old/engine && ! -e "$alpha_state/hook.calls" ]] \
+  || { echo 'FAIL: mismatched engine selector reached the build hook or changed alpha live state' >&2; exit 1; }
+multi_canary() {
+  env HOME="$factory_host/home" AGENT_HOME="$alpha_state" ZF_FACTORY_NAME=alpha \
+    ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$factory_registry" ZF_CANARY_PROC_LOADAVG="$factory_loadavg" \
+    ZF_CANARY_PROC_MEMORY_PRESSURE="$factory_memory_pressure" \
+    bash "$here/mac-autopilot/engine-canary.sh" "$@"
+}
+multi_slow_tick() {
+  multi_canary tick-begin
+  if [[ -n "${1:-}" ]]; then
+    printf '[2026-12-03T00:00:00Z] %s\n' "$1" >> "$factory_runtime/scheduler.log"
+    printf '%s\n' "$1" >> "$factory_runtime/loop.out"
+  fi
+  printf '[2026-12-03T00:00:01Z] tick done units=0\n' >> "$factory_runtime/scheduler.log"
+  multi_canary tick-complete
+}
+multi_slow_tick
+multi_slow_tick
+env HOME="$factory_host/home" AGENT_HOME="$factory_host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha \
+  ZF_FACTORY_CONFIG_FILE="$factory_registry" "$here/engine-sync.sh" --converge >/dev/null
+multi_slow_tick 'jqf error (rc=5) in f: invalid regular expression'
+[[ "$(readlink -e "$alpha_state/engine-live")" == "$alpha_state/engine-versions/$alpha_old/engine" ]] \
+  || { echo 'FAIL: alpha rollback did not restore alpha engine-live' >&2; exit 1; }
+[[ "$(readlink -e "$beta_state/engine-live")" == "$beta_state/engine-versions/$beta_old/engine" ]] \
+  || { echo 'FAIL: alpha rollback changed beta engine-live' >&2; exit 1; }
+[[ -e "$alpha_state/engine-versions/.failed-$alpha_new" && ! -e "$beta_state/engine-versions/.failed-$alpha_new" ]] \
+  || { echo 'FAIL: alpha rollback state was not isolated from beta' >&2; exit 1; }
+echo 'engine-sync.test.sh: canary, rollback, factory isolation and eval-on-pin PASS'

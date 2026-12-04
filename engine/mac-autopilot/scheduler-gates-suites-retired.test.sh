@@ -41,6 +41,7 @@ retired_repo="$fixture/retired-suites-repo"; rm -rf "$retired_repo"
 command git init -q -b main "$retired_repo"
 command git -C "$retired_repo" config user.email t@example.invalid; command git -C "$retired_repo" config user.name t
 mkdir -p "$retired_repo/engine"
+copy_decision_stage_map "$retired_repo" "$ROOT/engine/eval/decision-stages.sh"
 cp -- "$ROOT/engine/rule-lane.sh" "$retired_repo/engine/rule-lane.sh"
 echo base > "$retired_repo/base.txt"
 command git -C "$retired_repo" add -A; command git -C "$retired_repo" commit -qm base
@@ -73,20 +74,16 @@ GH_MERGES=(); run_merge_lane || :
 [[ "$(gate_alerts_since "$gate_mark" | grep -c 'GATE ')" -eq 1 ]] \
   || fail "retired gate kept alerting on later ticks: $(gate_alerts_since "$gate_mark" | grep 'GATE ')"
 
-# 退役仓库的 main-red 回退不再派发 pipeline-suites.yml（工作流已不存在，派发只会失败）
 retired_sha="$(command git -C "$retired_repo" rev-parse HEAD)"
 mr_dir_saved="$MAIN_RED_DIR"; MAIN_RED_DIR="$fixture/mr-retired-dir"; rm -rf "$MAIN_RED_DIR"; mkdir -p "$MAIN_RED_DIR"
-revert_squash_merge() { return 0; }
 printf 'culprit=%s suite=engine/x.test.sh first-red-run=9 green=%s\n' "$M2" "$M3" > "$MAIN_RED_DIR/$retired_sha.report"
 : > "$MAIN_RED_DIR/$retired_sha.started"
 : > "$LOG"
 eval "$main_red_real"
 MAIN_RED_REVERTED=0; main_red_attribution "$retired_sha" 9 1 || :
-[[ -e "$MAIN_RED_DIR/$retired_sha.reverted" && "$MAIN_RED_REVERTED" == 1 ]] || fail 'the revert itself did not complete before the dispatch decision'
+[[ -e "$MAIN_RED_DIR/$retired_sha.attributed" && ! -e "$MAIN_RED_DIR/$retired_sha.reverted" && "$MAIN_RED_REVERTED" == 0 ]] || fail 'main-red attribution attempted a direct revert'
 [[ "$SUITES_DISPATCHES" -eq 0 ]] || fail 'a retired repo still dispatched Pipeline suites after a revert'
-grep -q 'Pipeline suites dispatch skipped (gate retired' "$LOG" || fail 'the skipped dispatch was not logged for the operator'
 main_red_attribution() { MAIN_RED_REVERTED=0; MAIN_RED_PENDING=0; }
-unset -f revert_squash_merge
 MAIN_RED_DIR="$mr_dir_saved"
 eval "$retired_gh_saved"
 

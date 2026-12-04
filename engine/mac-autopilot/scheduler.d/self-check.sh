@@ -1,3 +1,4 @@
+source "${BASH_SOURCE[0]%/*}/self-check-judges.sh"
 self_check_main_fresh() { # clone head [main-sha] → whether the head contains the fetched main
   local main="${3:-}"
   [[ -n "$main" ]] || main="$(git -C "$1" rev-parse --verify refs/remotes/origin/main^{commit} 2>/dev/null)" || return 1
@@ -14,8 +15,7 @@ self_check_run() (
   local delegate_tests=0
   local run_main_pr_tests="${SELF_CHECK_RUN_TESTS_ON_MAIN_PR:-0}"
   local -a builds=()
-  runner_path="$(dirname -- "${BASH_SOURCE[0]}")/escape-suite-runner.mjs"
-  runner_source="$(<"$runner_path")" || return 1
+  runner_path="$(dirname -- "${BASH_SOURCE[0]}")/escape-suite-runner.mjs"; runner_source="$(<"$runner_path")" && self_check_judges_prepare "$unit_json" "$unit_id" || return 1
   cd "$dir" || return 1
   main_head="$(git rev-parse --verify refs/remotes/origin/main^{commit})" || return 1
   if self_check_main_fresh "$dir" "$sha" "$main_head"; then
@@ -38,7 +38,7 @@ self_check_run() (
         if [[ -n "$unit_id" && "$pr" =~ ^[1-9][0-9]*$ ]] && declare -F merge_conflict_to_repair >/dev/null; then
           echo "self-check main sync: conflict routed unit=$unit_id pr=$pr head=$sha main=$main_head"
           merge_conflict_to_repair "$unit_id" "$pr" "self-check: conflicts with main before builds" \
-            "PR 与最新 main 冲突，自检开始前发现。git merge --no-edit origin/main，按两边意图解决冲突，跑受影响测试，推送。" "$sha" || return 1
+            "PR 与最新 main 冲突，自检开始前发现。git merge --no-edit origin/main，按两边意图解决冲突，只运行静态检查并 push，由 PR CI 验证。" "$sha" || return 1
           return 76
         fi
         echo "self-check main sync: conflict cannot route unit=$unit_id pr=$pr"
@@ -124,8 +124,8 @@ self_check_run() (
       set -o pipefail
       export VITEST_MAX_WORKERS=2 VITEST_MAX_FORKS=2 VITEST_MAX_THREADS=2 VITEST_MIN_FORKS=1
       export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 BASE_SHA="$1"
-      step_s="$6" tree="$7" delegate_tests="$8"
-      rc=0
+      step_s="$6" tree="$7" delegate_tests="$8" judges="${13}" judge_ticket="${14}"; eval "${12}" || exit 1
+      rc=0; self_check_judges_run "$judges" "$judge_ticket" "$step_s" || rc=1
       if [[ -n "$2" ]]; then
         # shellcheck disable=SC2086
         timeout -k 10 "$step_s" pnpm $2 --workspace-concurrency=2 --if-present run build || { srg=$?; rc=1; (( srg != 124 )) || echo "self-check: build timed out after ${step_s}s"; }
@@ -153,9 +153,9 @@ self_check_run() (
         done <<<"$3"
         if [[ "$paths" == test ]]; then echo "self-check: test duration=$((SECONDS-test_started))s"; fi
       done
-      if ZF_ESCAPE_SUITE_RUNNER=1 ZF_ESCAPE_SUITE_BASE="$1" ZF_ESCAPE_SUITE_HEAD="$9" ZF_ESCAPE_SUITE_TIMEOUT_S="$step_s" node --input-type=module -e "${10}"; then :; else srg=$?; rc=1; fi; if [[ -f "${ZF_PACK_REL:-engine}/lesson-lints.mjs" ]]; then if node "${ZF_PACK_REL:-engine}/lesson-lints.mjs" --repo "$PWD" --base "$1" --head "$9"; then echo "risk-review-check: lesson-lints rc=0"; else srg=$?; echo "risk-review-check: lesson-lints rc=$srg"; rc=1; fi; else echo "risk-review-check: lesson-lints unavailable"; fi
+      if ZF_ESCAPE_SUITE_RUNNER=1 ZF_ESCAPE_SUITE_BASE="$1" ZF_ESCAPE_SUITE_HEAD="$9" ZF_ESCAPE_SUITE_TIMEOUT_S="$step_s" node --input-type=module -e "${10}"; then :; else srg=$?; rc=1; fi; if [[ -f "${ZF_PACK_REL:-engine}/lesson-lints.mjs" ]]; then lint_args=(--repo "$PWD" --base "$1" --head "$9"); [[ "${11:-}" =~ ^[1-9][0-9]*$ ]] && lint_args+=(--pr "${11}"); if node "${ZF_PACK_REL:-engine}/lesson-lints.mjs" "${lint_args[@]}"; then echo "risk-review-check: lesson-lints rc=0"; else srg=$?; echo "risk-review-check: lesson-lints rc=$srg"; if [[ "$srg" == 75 && "$rc" == 0 ]]; then rc=75; else rc=1; fi; fi; else echo "risk-review-check: lesson-lints unavailable"; fi
       exit "$rc"' self-check "$base" "$builds_arg" "$targets" "$test_targets" "$cached_tests" "$step_s" "$tree" "$delegate_tests" \
-      "$sha" "$runner_source" \
+      "$sha" "$runner_source" "$pr" "$SELF_CHECK_JUDGE_RUNNER_SOURCE" "$SELF_CHECK_JUDGE_COMMANDS" "$SELF_CHECK_JUDGE_TICKET" \
       | tee "$remote_output"; then
       rc=0
     else
@@ -170,7 +170,7 @@ self_check_run() (
     rm -f "$remote_output"
     return "$rc"
   fi
-  if [[ -n "$targets" ]]; then
+  self_check_judges_run "$SELF_CHECK_JUDGE_COMMANDS" "$SELF_CHECK_JUDGE_TICKET" "$step_s" || rc=1; if [[ -n "$targets" ]]; then
     export VITEST_MAX_WORKERS=2 VITEST_MAX_FORKS=2 VITEST_MAX_THREADS=2 VITEST_MIN_FORKS=1
     export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 BASE_SHA="$base"
     timeout 900 pnpm install --frozen-lockfile --offline || timeout 900 pnpm install --frozen-lockfile || return 1
@@ -275,7 +275,7 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
   if [[ "$(jqf -r '.self_check_sha // empty' <<<"$u")" == "$sha" && -n "$(jqf -r '.self_check_status // empty' <<<"$u")" \
       && "$(jqf -r '.self_check_lane // empty' <<<"$u")" == "$lane" \
       && "$(jqf -r '.self_check_base // empty' <<<"$u")" == "$pr_base" && "$(jqf -r '.self_check_report_hash // empty' <<<"$u")" == "$report_hash" ]]; then
-    if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == red ]]; then self_check_red_to_repair "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")"; return 1; fi
+    if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == red ]]; then self_check_red_to_repair "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")"; return 1; fi; if [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" == conflict ]]; then return 1; fi
     # No fetched main ref can establish staleness; self_check_run requires one before it runs.
     if self_check_main_fresh "$dir" "$sha" || ! git -C "$dir" rev-parse --verify refs/remotes/origin/main^{commit} >/dev/null 2>&1; then return 0; fi
   fi
@@ -302,7 +302,7 @@ self_check_before_review() { # unit sha clone; false means wait for the gate/sel
     fi
   fi
   rm -f "$out.verification.json" "$out.verification-output"
-  (
+  ( { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }
     # Run report gates before checks so the original session can repair the report via self-fix.
     reason="$(decision_log_gate_reason "$u")"
     if [[ -n "$reason" ]]; then gate=decision-log; else
@@ -347,7 +347,7 @@ self_check_failure_class() { # log → short class of the first failure line
   esac
 }
 self_check_red_to_repair() { local hint="The deterministic self-check failed. Full output from $2:"$'\n'"$(cat "$2" 2>/dev/null || true)"
-  set_unit "$1" ".self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .stage=\"repair-pending\""; }
+  set_unit "$1" "${3:+$(hist self-fix-session-missing "$3") | }.self_fix_pending=false | .self_fix_active=false | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .repair_hint=$(js "$hint") | .stage=\"repair-pending\""; }
 self_check_harvest() {
   local id pid out start status fixes sid model verification_json verification_update reason_update checked_head sha defer_rc defer_rc_update
   while IFS=$'\t' read -r id pid out start; do
@@ -368,7 +368,7 @@ self_check_harvest() {
     fi
     if [[ "$status" == conflict ]]; then
       set_unit "$id" 'del(.self_check_pid, .self_check_start) | .self_check_status="conflict"'
-      continue
+      [[ "$(unit_field "$id" '.lane // empty')" == pr && "$(unit_field "$id" '.pr // empty')" =~ ^[1-9][0-9]*$ ]] && declare -F merge_conflict_to_repair >/dev/null && merge_conflict_to_repair "$id" "$(unit_field "$id" '.pr // empty')" "self-check: conflicts with main" "Rebase this PR branch onto origin/main, resolve conflicts preserving both sides, run only static checks, and publish with git push --force-with-lease origin HEAD:<branch>; PR CI runs the tests and provides the receipt." "$(unit_field "$id" '.self_check_sha // empty')"; continue
     fi
     verification_update=""
     if [[ "$status" == pass && -s "$out.verification.json" ]] && verification_json="$(jq -c . "$out.verification.json" 2>/dev/null)"; then
@@ -377,7 +377,7 @@ self_check_harvest() {
     [[ "$status" != red || -n "$reason_update" ]] || reason_update=" | .history[-1].reason=$(js "$(self_check_failure_class "$out")")"
     checked_head="$(cat "$out.head" 2>/dev/null || true)"
     [[ "$checked_head" =~ $SHA_RE ]] || checked_head="$(unit_field "$id" '.self_check_sha // empty')"
-    set_unit "$id" "$(hist "self-check-$status" "$out") | del(.self_check_pid, .self_check_start) | .self_check_sha=$(js "$checked_head") | .self_check_status=$(js "$status")$verification_update$reason_update"
+    set_unit "$id" "$(hist "self-check-$status" "$out") | del(.self_check_pid, .self_check_start) | .self_check_sha=$(js "$checked_head") | .self_check_status=$(js "$status")$verification_update$reason_update"; [[ "$status" != red ]] || self_check_log_judge_failures "$out"
     [[ "$status" == red ]] || continue
     fixes="$(unit_field "$id" '.self_check_fixes // 0')"
     sid="$(unit_field "$id" '.session_ids.repair')"; model="$(unit_field "$id" .implement_model)"
@@ -387,22 +387,25 @@ self_check_harvest() {
   scheduler_lock_yield_between_units || return 1
 }
 self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quota or hard-tier routing changes it
-  local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure
+  local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure sid session_file
   id="$(jqf -r .id <<<"$u")"
-  room_for "$id" repair "$u" false || return 1
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
+  sid="$(jqf -r 'if .sessions.repair == null then .session_ids.repair // empty elif .sessions.repair.provider == "codex" then .sessions.repair.id // empty else empty end' <<<"$u")"; if [[ "$sid" =~ $SESSION_RE ]]; then
+    session_file="$(session_file_for_id "$sid")" || return 1
+    if [[ -z "$session_file" ]]; then
+      self_check_red_to_repair "$id" "$(jqf -r '.self_check_output // empty' <<<"$u")" "session-files-missing session=$sid" || return 1
+      say "self-check red unit=$id: routed to repair (session-files-missing session=$sid)"; return 0
+    fi
+  fi
+  room_for "$id" repair "$u" false || return 1
   pick implement "$u" || return 1
-  model="$PICK_MODEL"; effort="$PICK_EFFORT"; provider="$PICK_PROVIDER"
+  model="$PICK_MODEL"; effort="$PICK_EFFORT"; provider="$PICK_PROVIDER"; effective_dispatch_model "$model" repair "$provider" "$PICK_HARD" "$u" || { say "dispatch held unit=$id reason=model-policy-refused"; return 1; }; model="$DISPATCH_MODEL"
   hard_escalation="$PICK_HARD"; route_reason="$PICK_REASON"; route_provider="$PICK_ROUTE_PROVIDER"
   dir="$(jqf -r .self_check_workdir <<<"$u")"; branch="$(jqf -r .branch <<<"$u")"
   git -C "$dir" checkout -q "$branch" || return 1
   out="$(jqf -r .self_check_output <<<"$u")"; key="$(jqf -r '.pr // .id' <<<"$u")"
   rep="impl-${key}-selfcheck$(( $(jqf -r '.self_check_fixes // 0' <<<"$u") + 1 ))-fix-${TAG}.md"
-  if [[ "$(jqf -r .lane <<<"$u")" == direct-main ]]; then
-    deliver="node scripts/branch-delivery-preflight.mjs --mode commit 通过后在原分支提交，不 push。"
-  else
-    deliver="node scripts/branch-delivery-preflight.mjs --mode push --publish-topic，通过后交付原分支。"
-  fi
+  deliver="只运行静态检查，然后 git push -u origin ${branch}；PR CI 验证新 head。"
   failure="实现后的确定性自检失败。完整输出：$out
 $(cat "$out")"
   prompt="实现后的确定性自检失败，尚未派出评审。这是原实现会话的自修复，保持原任务范围，修复下列失败，不弱化断言。$failure
@@ -430,16 +433,16 @@ $(matt_method_rule "$dir")"
   else
     set_unit "$id" '.self_fix_active=false'
   fi
-  if dispatch_if_room "$id" repair repair "${rep%.md}.worker.log" "$rep" "$model" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" true "$provider" "$hard_escalation" "$route_reason" "$route_provider"; then
+  if dispatch_if_room "$id" repair repair "${rep%.md}.worker.log" "$rep" "$PICK_MODEL" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" true "$provider" "$hard_escalation" "$route_reason" "$route_provider"; then
     set_unit "$id" "$(hist self-fix-dispatched) | .self_fix_pending=false | .self_check_fixes=((.self_check_fixes // 0)+1)"
   else
     set_unit "$id" '.self_fix_active=false'
     return 1
   fi
 }
-unit_dispatch_priority() { # unit-json → hotfix|opt|normal
+unit_dispatch_priority() {
   if [[ "$(jqf -r '.hotpatch // false' <<<"$1")" == true ]]; then printf 'hotfix\n'
-  elif [[ "$(jqf -r '.lane // empty' <<<"$1")" == direct-main ]]; then printf 'opt\n'
+  elif [[ "$(jqf -r '.lane == "direct-main" or (.legacy_direct_main == true and .pr == null)' <<<"$1")" == true ]]; then printf 'opt\n'
   else printf 'normal\n'; fi
 }
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../bin" && pwd -P)/luna-capacity.sh"
@@ -485,7 +488,6 @@ higher_priority_waiting() { # priority → sets waiter and age; always drops sta
   esac
   return 1
 }
-
 declare -gA TICK_PRIORITY_ADMISSION_CACHE=()
 priority_admission_has_room() { # priority age [backend]; dispatch_pending caches one resource sample per priority, waiter age and backend between starts
   local priority="$1" age="$2" backend="${3:-}" result cache_key
@@ -508,7 +510,6 @@ priority_admission_has_room() { # priority age [backend]; dispatch_pending cache
   BOX_ROOM_WHY="${result#hold|}"
   return 1
 }
-
 priority_wait_should_hold() { # normal dispatch yields only while the selected waiter is also blocked
   local priority="$1" waiter="$2" waiter_priority age="${PRIORITY_WAITING_AGE_SECONDS:-0}"
   [[ "$priority" == normal ]] || return 0 # preserve strict hotfix-over-opt ordering
@@ -517,7 +518,6 @@ priority_wait_should_hold() { # normal dispatch yields only while the selected w
   priority_admission_has_room normal "$age" || return 0
   return 1
 }
-
 dispatch_capacity_free() { # worker slot available; the same predicate room_for enforces per unit
   local cur; cur="$(live_workers)"
   (( cur < MAX ))
@@ -619,7 +619,6 @@ room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=
     if (( n_repair >= REPAIR_DISPATCH_CAP )); then say "skip dispatch unit=$1 (repair at cap $n_repair/$REPAIR_DISPATCH_CAP)"; dispatch_why "$1" repair-cap; return 1; fi
   fi
 }
-
 footprint_recurrence_brief() { # unit JSON → up to 3 ranked CATALOG rules, bounded to 1 KB
   local footprint count brief
   footprint_scope_for "$1" footprint || return 0
@@ -630,7 +629,6 @@ footprint_recurrence_brief() { # unit JSON → up to 3 ranked CATALOG rules, bou
   fi
   return 0
 }
-
 # Each write-start entry names its attempt (the worker log, the key spend_runs and the run's tokens share), the model and the
 # dispatch size estimate size_admission_write_start gated on (unit field, else issue state). Recorded for measurement only.
 attempt_estimate() { # unit-json → estimated changed lines, empty when unknown
@@ -660,7 +658,6 @@ dispatch_attempt_fields() { # log model unit-json → jq fields for the write-st
   printf '.history[-1].attempt=%s | .history[-1].model=%s | .history[-1].estimate_lines=%s | .history[-1].estimate_band=%s' \
     "$(js "$(basename "$1")")" "$(js "$2")" "$est" "$(js "$band")"
 }
-
 # 开工前复查（write-start）：PR-less 单元的 issue 已关、或它的修复已合并，就退役而不派 worker（row 161：这类单元烧掉 2100 万 raw token）。
 # 只读派发门禁的依赖缓存（dep_cache_info，DEP_CHECK_SECONDS 批量刷新），不逐单元调 GitHub。
 # shortcut: 未覆盖 c 姊妹 PR、d 事件签名、e 事件源/严重度（缓存与单元里没有这些数据）; upgrade when a per-issue timeline or signature field exists.
@@ -680,17 +677,16 @@ pre_dispatch_skip() { # unit-json → 0 when retired (one log line), 1 to dispat
   else set_unit "$id" "$(hist obsolete "pre-dispatch $reason $evidence") | .stage=\"closed\""; fi
   say "pre-dispatch skip unit=$id reason=$reason evidence=$evidence"
 }
-
 dispatch_if_room() { # unit stage type log report model effort prompt [sha] [workdir] [pr-head] [new-failure] [unit-json] [check-footprint] [provider] [hard] [route-reason] [route-provider] [worker-context-json]
   local ledger_filter="" unit_json="${13:-}" prompt="$8" check_output check_status footprint footprint_summary lesson_brief write_start_filter repair_head trigger merge_rebase_head="" \
-    check_footprint="${14:-true}" provider hard_escalation="${16:-false}" route_reason="${17:-configured}" route_provider \
+    check_footprint="${14:-true}" provider hard_escalation="${16:-false}" route_reason="${17:-configured}" route_provider model_source=configured model_tier="" \
     worker_context="${19:-}" report_only=false failure_prompt="${12-$8}"
   provider="${15:-$(provider_of "$6")}"; route_provider="${18:-$provider}"
   refill_stopped && { say "dispatch held unit=$1 reason=refill-ledger-stopped"; return 1; } # never start a worker once a ledger write was refused: its stage write would be refused too
-  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }
+  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }; effective_dispatch_model "$6" "$3" "$provider" "$hard_escalation" "$unit_json" || { say "dispatch held unit=$1 reason=model-policy-refused"; return 1; }; set -- "$1" "$2" "$3" "$4" "$5" "$DISPATCH_MODEL" "${@:7}"; model_source="$DISPATCH_MODEL_SOURCE"; model_tier="$DISPATCH_MODEL_TIER"
   if [[ "$3" == repair && "$(jqf -r '.merge_rebase_pending // false' <<<"$unit_json")" == true ]]; then merge_rebase_head="$(jqf -r '.merge_rebase_head // empty' <<<"$unit_json")"; [[ "$merge_rebase_head" =~ $SHA_RE ]] || { say "merge rebase start refused unit=$1: invalid PR head"; return 1; }; fi
   if [[ -n "$worker_context" ]]; then
-    report_only="$(jqf -r '.incident_report_resume // false' <<<"$worker_context")"
+    report_only="$(jqf -r '.incident_report_resume // false' <<<"$worker_context")"; if [[ "$report_only" == true ]]; then model_tier="$(jqf -r '.incident_report_service_tier // empty' <<<"$worker_context")"; model_tier="${model_tier:-$DISPATCH_MODEL_TIER}"; fi
   fi
   prompt="$(incident_worker_prompt "$3" "$unit_json" "$prompt")"
   [[ "$report_only" != true ]] || failure_prompt="$prompt"
@@ -722,7 +718,9 @@ $(tail -80 "$check_output" 2>/dev/null)"
     && git -C "${10}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     reviewer_git_identity_configure "${10}" "$provider" "$6" || { dispatch_claim_release; say "dispatch held unit=$1 reason=reviewer-git-identity-failed"; return 1; }
   fi
-  dispatch "$3" "$6" "$7" "$1" "$4" "$5" "$prompt" "${9:-}" "${10:-}" "${11:-}" "$failure_prompt" "$provider" "$hard_escalation" "$route_reason" "$worker_context" || { dispatch_claim_release; dmark dispatch_call; say "dispatch held unit=$1 reason=dispatch-start-refused"; return 1; }
+  CODEX_PATH_REASON=""
+  dispatch "$3" "$6" "$7" "$1" "$4" "$5" "$prompt" "${9:-}" "${10:-}" "${11:-}" "$failure_prompt" "$provider" "$hard_escalation" "$route_reason" "$worker_context" "$model_source" "$model_tier" || { dispatch_claim_release; dmark dispatch_call; say "dispatch held unit=$1 reason=dispatch-start-refused"; return 1; }
+  if [[ "$CODEX_PATH_REASON" == resume-prior-model ]]; then set -- "$1" "$2" "$3" "$4" "$5" "$CODEX_RESUME_MODEL" "${@:7}"; fi
   dmark dispatch_call
   if [[ "$3" == implement && "$report_only" != true && "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true && "${TICK_STARTED_WIP_COUNT:-}" =~ ^[0-9]+$ ]]; then
     TICK_STARTED_WIP_COUNT=$((TICK_STARTED_WIP_COUNT + 1))
@@ -769,7 +767,7 @@ $(tail -80 "$check_output" 2>/dev/null)"
       write_start_filter+=" | .history[-1].trigger=$(js "$trigger")$([[ -z "$merge_rebase_head" ]] || printf ' | .history[-1].merge_rebase_head=%s' "$(js "$merge_rebase_head")")"
     fi
     # The PR head a repair starts from, so harvest can tell a run that pushed nothing (repair_head_class); unreadable = unclassified.
-    if [[ "$3" == repair && "$report_only" != true && "$(unit_field "$1" '.lane // "pr"')" != direct-main && "$(unit_field "$1" '.pr // empty')" =~ ^[0-9]+$ ]] \
+    if [[ "$3" == repair && "$report_only" != true && "$(unit_field "$1" '.pr // empty')" =~ ^[0-9]+$ ]] \
       && repair_head="$(tick_pr_head "$(unit_field "$1" .pr)" 2>/dev/null)"; then write_start_filter+=" | .history[-1].pr_head=$(js "$repair_head")"; fi
     ledger_filter+=" | $write_start_filter | .implement_route_provider=(.implement_route_provider // $(js "$route_provider")) | .implement_provider=$(js "$provider") | .implement_backend=$(js "$provider") | .implement_model=$(js "$6") | .implement_effort=$(js "$7") | .implement_identity=$(js "$provider:$6:$7")"
     [[ "$hard_escalation" != true ]] || ledger_filter+=' | .hard_escalated=true'

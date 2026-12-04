@@ -13,6 +13,11 @@ import { realpathSync, existsSync, appendFileSync, mkdirSync, readFileSync } fro
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { capturedErrorFailures, shellPath } from './captured-error-lint.mjs';
+import { reLandLint, runReLandLint } from './reland-lint.mjs';
+
+export { capturedErrorFailures } from './captured-error-lint.mjs';
+export { reLandCheckFailure, reLandPullRequest } from './reland-lint.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const defaultRepo = path.resolve(scriptDir, '..');
@@ -71,12 +76,25 @@ export const lessonLints = [
     files: {
       'scripts/ops/provision-cihost-ci-runner.sh': {
         require: [
-          /runner_labels="cihost-ci,cihost-ci-testcontainers,cihost-ci-light,vecta-suites"/,
-          /install -d -o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config"/,
+          /^[\t ]*(?:export[\t ]+)?runner_labels="\$(?:\{(?:CI_RUNNER_LABELS|[1-9])(?::\?[^}]*)?\}|CI_RUNNER_LABELS|[1-9])"[\t ]*$/m,
+          /^[\t ]*(?:sudo[\t ]+)?install -d -o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config"/m,
+        ],
+        ignoreHeredocBodies: true,
+        rejectRunnerConfigMutations: true,
+        forbid: [
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:(?:(?:export|local|readonly|declare|typeset)(?:[\t ]+-[A-Za-z]+)*[\t ]+)?CI_RUNNER_LABELS(?:\[[^\]]+\])?(?:\+)?=|(?:for|select)[\t ]+CI_RUNNER_LABELS[\t ]+in\b)/m,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:(?:(?:export|local|readonly|declare|typeset)(?:[\t ]+-[A-Za-z]+)*[\t ]+)?runner_labels(?:\[[^\]]+\])?(?!="\$(?:\{(?:CI_RUNNER_LABELS|[1-9])(?::\?[^}]*)?\}|CI_RUNNER_LABELS|[1-9])"[\t ]*(?:;|$))\+?=[^;\n]*|(?:for|select)[\t ]+runner_labels[\t ]+in\b)/m,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*printf[\t ]+-v[\t ]+["']?(?:runner_labels|CI_RUNNER_LABELS)(?:\[[^\]]+\])?["']?[\t ][^;\n]*/m,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:[A-Za-z_][A-Za-z0-9_]*=[^\t ;]*[\t ]+)*read(?:[\t ]+-[A-Za-z]+(?:[\t ]+(?:'[^']*'|"[^"]*"|[^\t ;]+))?)*[\t ]+(?:[A-Za-z_][A-Za-z0-9_]*[\t ]+)*(?:(?:runner_labels|CI_RUNNER_LABELS)(?:\[[^\]]+\])?|["'](?:runner_labels|CI_RUNNER_LABELS)(?:\[[^\]]+\])?["'])(?=[\t ]|$|<)[^;\n]*/m,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:if|while|until|for|select|case)\b(?:(?!^[\t ]*(?:fi|done|esac)\b)[\s\S])*^[\t ]*(?:export[\t ]+)?runner_labels=/ms,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:function[\t ]+[A-Za-z_][A-Za-z0-9_]*(?:[\t ]*\(\))?|[A-Za-z_][A-Za-z0-9_]*[\t ]*\(\))[\t ]*\{(?:(?!\}).)*runner_labels=/ms,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:\(|[^;\n]*\$\(|[^;\n]*[<>]\()(?:(?!^[\t ]*(?:\}|[)]))[\s\S])*^[\t ]*(?:export[\t ]+)?runner_labels=/ms,
+          /(?:^[^\n]*\|[\t ]*\r?\n^[\t ]*(?:export[\t ]+)?runner_labels=|(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*\{(?:(?!^[\t ]*\})[\s\S])*^[\t ]*(?:export[\t ]+)?runner_labels=(?:(?!^[\t ]*\})[\s\S])*^[\t ]*\}[\t ]*(?:\||&))/ms,
+          /(?:^|[;&|{}()\n]|(?:then|else|do)[\t ]+)[\t ]*(?:sudo[\t ]+)?install -d (?!-o "\$runner_user" -g "\$runner_user" -m 0700 "\$runner_home\/\.config")[^\n]*\.config/,
         ],
       },
     },
-    alternative: 'Keep the corrected PR-runner label pool (cihost-ci,cihost-ci-testcontainers,cihost-ci-light,vecta-suites) in scripts/ops/provision-cihost-ci-runner.sh and keep ~/.config owned by the runner user at creation time; a root-owned ~/.config breaks rootless setup.',
+    alternative: 'Set runner_labels directly at top level from supplied CI_RUNNER_LABELS configuration or positional input, and keep ~/.config owned by the runner user at creation time; a root-owned ~/.config breaks rootless setup.',
   },
   {
     lesson: 'V975',
@@ -422,6 +440,12 @@ export const utcStampLint = {
   alternative: 'Put TZ=UTC0 on the stamp\'s own line (TZ=UTC0 printf -v now \'%(%Y-%m-%dT%H:%M:%SZ)T\' -1 in a builtin-only watcher) or use date -u +%Y-%m-%dT%H:%M:%SZ. The lint reads one line at a time, so a TZ set on an earlier line does not count.',
 };
 
+export const capturedErrorLint = {
+  classTag: 'captured-command-error',
+  mode: 'observe',
+  alternative: 'Log the captured error on the failure path with say, log, or printf, or add # error-dropped: <why> on that path.',
+};
+
 export function utcStampFailures(files, readSource) {
   const failures = [];
   for (const file of files.filter((p) => p.endsWith('.sh'))) {
@@ -446,7 +470,41 @@ export function lintAppliesTo(lint, paths) {
   const exact = new Set(lintPaths(lint));
   return paths.some((file) => exact.has(file));
 }
-
+function stripShellHeredocBodies(source) {
+  const pending = [];
+  return source.split(/\r?\n/).map((line) => {
+    if (pending.length) {
+      const { delimiter, stripTabs } = pending[0];
+      if ((stripTabs ? line.replace(/^\t+/, '') : line) === delimiter) pending.shift();
+      return '';
+    }
+    if (/^[\t ]*#/.test(line)) return line;
+    for (const match of line.matchAll(/<<(?!<)(-?)[\t ]*(?:'([^']*)'|"([^"]*)"|([^\t ;&|()<>]+))/g)) {
+      if ((match.index > 0 && line[match.index - 1] === '<') || [...line.matchAll(/'[^']*'|"(?:\\.|[^"\\])*"/g)].some((quoted) => quoted.index < match.index && match.index < quoted.index + quoted[0].length)) continue;
+      pending.push({ delimiter: match[2] ?? match[3] ?? match[4], stripTabs: match[1] === '-' });
+    }
+    return line;
+  }).join('\n');
+}
+const referencesShellVariable = (source, name) => new RegExp(`\\$\\{?${name}\\}?`).test(source);
+function hasRunnerConfigMutation(source) {
+  const homeVariables = new Set(), configVariables = new Set();
+  for (const statement of source.split(/[\r\n;&|{}()]|\b(?:then|else|do)\b/)) {
+    if (/^[\t ]*#/.test(statement)) continue;
+    const assignment = /^\s*(?:local\s+|export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(statement);
+    if (assignment) {
+      const [, name, value] = assignment;
+      const homePath = value.includes('runner_home') || [...homeVariables].some((alias) => referencesShellVariable(value, alias));
+      const configPath = (value.includes('.config') && homePath) || [...configVariables].some((alias) => referencesShellVariable(value, alias));
+      if (homePath) homeVariables.add(name); else homeVariables.delete(name);
+      if (configPath) configVariables.add(name); else configVariables.delete(name);
+    }
+    const aliasPath = [...configVariables].some((alias) => referencesShellVariable(statement, alias));
+    const mutates = /\b(?:mkdir|chown|chgrp)\b/.test(statement) || (/\binstall[\t ]+-d\b/.test(statement) && aliasPath);
+    if (mutates && ((statement.includes('runner_home') && statement.includes('.config')) || aliasPath)) return true;
+  }
+  return false;
+}
 export function inspectLintSources(lint, readSource) {
   const missing = [];
   for (const [file, rules] of Object.entries(lint.files)) {
@@ -456,6 +514,10 @@ export function inspectLintSources(lint, readSource) {
     } catch (error) {
       missing.push(`${file} is unreadable at head (${error.message})`);
       continue;
+    }
+    if (rules.ignoreHeredocBodies) source = stripShellHeredocBodies(source);
+    if (rules.rejectRunnerConfigMutations && hasRunnerConfigMutation(source)) {
+      missing.push(`${file} changes runner config ownership or creation outside the safe install`);
     }
     for (const pattern of rules.require ?? []) {
       if (!pattern.test(source)) missing.push(`${file} no longer matches ${pattern}`);
@@ -484,12 +546,12 @@ export function buildLessonLintVerdict({ lint, paths, readSource, ranking }) {
 }
 
 function parseArgs(args) {
-  const options = { repo: defaultRepo, base: '', head: 'HEAD', ledger: '', lifecycle: false, days: 30 };
+  const options = { repo: defaultRepo, base: '', head: 'HEAD', ledger: '', lifecycle: false, days: 30, pr: '' };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--lifecycle') {
       options.lifecycle = true;
-    } else if (arg === '--repo' || arg === '--base' || arg === '--head' || arg === '--ledger' || arg === '--days') {
+    } else if (arg === '--repo' || arg === '--base' || arg === '--head' || arg === '--ledger' || arg === '--days' || arg === '--pr') {
       const value = args[index + 1];
       if (!value) throw new Error(`${arg} requires a value`);
       const key = arg.slice(2);
@@ -530,19 +592,33 @@ function effectiveMode(lint) {
   return mode;
 }
 
-export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint];
+export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint, capturedErrorLint, reLandLint];
 
 function lifecycleKey(lint) {
   return `${lint.lesson ?? 'none'}\u0000${lint.classTag}`;
 }
 
-export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', log = (line) => console.log(line) }) {
+export function validateLessonLintRegistry(registry = lessonLintRegistry) {
+  const identities = new Set();
+  for (const lint of registry) {
+    const key = lifecycleKey(lint);
+    if (identities.has(key)) {
+      throw new Error(`duplicate lesson-lint lifecycle identity: lesson=${lint.lesson ?? 'none'} classTag=${lint.classTag}`);
+    }
+    identities.add(key);
+  }
+  return registry;
+}
+
+export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = '', pullRequest = null, log = (line) => console.log(line) }) {
+  validateLessonLintRegistry();
   const paths = git(repo, ['diff', '--name-only', `${base}...${head}`, '--']).split(/\r?\n/).filter(Boolean);
   const ranking = JSON.parse(git(repo, ['show', `${head}:${rankingPath}`]));
   const readSource = (file) => git(repo, ['show', `${head}:${file}`]);
   const headSha = ledger ? git(repo, ['rev-parse', '--verify', `${head}^{commit}`]).trim() : '';
   let ledgerWritable = true;
   let failed = 0;
+  let metadataUnavailable = false;
   for (const lint of lessonLints) {
     const result = buildLessonLintVerdict({ lint, paths, readSource, ranking });
     if (result.verdict === 'skip') continue;
@@ -582,7 +658,48 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', log = (
       utc_time: new Date().toISOString(),
     }, log);
   }
-  return failed;
+  if (paths.some(shellPath)) {
+    let hits = [];
+    let baseline = new Map();
+    try {
+      baseline = new Map(readSource('engine/captured-error-baseline.txt').split(/\r?\n/).filter(Boolean).map((row) => {
+        const [count, file] = row.split('\t');
+        return [file, Number(count)];
+      }));
+    } catch {}
+    try {
+      const counts = new Map();
+      hits = capturedErrorFailures(paths, readSource).filter((hit) => {
+        const file = hit.replace(/:\d+$/, '');
+        const count = (counts.get(file) ?? 0) + 1;
+        counts.set(file, count);
+        return count > (baseline.get(file) ?? 0);
+      });
+    } catch (error) {
+      hits = [`shell scan failed: ${error.message}`];
+    }
+    const mode = effectiveMode(capturedErrorLint);
+    const verdict = hits.length ? (mode === 'observe' ? 'would-fail' : 'fail') : 'pass';
+    for (const hit of hits) log(`lesson-lint: lesson=none incident_class=${capturedErrorLint.classTag} verdict=${verdict} ${formatLintRefusal(capturedErrorLint.alternative, hit)}`);
+    if (mode === 'enforce') failed += hits.length;
+    if (ledgerWritable) ledgerWritable = appendLifecycleRow(ledger, {
+      lesson: 'none', classTag: capturedErrorLint.classTag, mode, verdict, head_sha: headSha, utc_time: new Date().toISOString(),
+    }, log);
+  }
+  if (pr) {
+    const result = runReLandLint({ repo, pr, pullRequest, paths, head, formatRefusal: formatLintRefusal, log });
+    if (result.deferred) metadataUnavailable = true;
+    if (result.failed) failed += 1;
+    if (result.verdict && ledgerWritable) ledgerWritable = appendLifecycleRow(ledger, {
+      lesson: 'none',
+      classTag: reLandLint.classTag,
+      mode: reLandLint.mode,
+      verdict: result.verdict,
+      head_sha: headSha,
+      utc_time: new Date().toISOString(),
+    }, log);
+  }
+  return metadataUnavailable ? 75 : failed;
 }
 
 function lintAddedAt(repo, lint) {
@@ -595,7 +712,8 @@ function lintAddedAt(repo, lint) {
   }
 }
 
-export function runLessonLintLifecycle({ repo, ledger, days = 30, now = Date.now(), log = (line) => console.log(line) }) {
+export function runLessonLintLifecycle({ repo, ledger, days = 30, now = Date.now(), log = (line) => console.log(line), registry = lessonLintRegistry }) {
+  validateLessonLintRegistry(registry);
   const rows = [];
   try {
     for (const line of readFileSync(ledger, 'utf8').split(/\r?\n/).filter(Boolean)) {
@@ -609,7 +727,7 @@ export function runLessonLintLifecycle({ repo, ledger, days = 30, now = Date.now
     if (error.code !== 'ENOENT') throw error;
   }
 
-  const current = new Map(lessonLintRegistry.map((lint) => [lifecycleKey(lint), lint]));
+  const current = new Map(registry.map((lint) => [lifecycleKey(lint), lint]));
   const events = new Map();
   for (const row of rows) {
     if (typeof row?.classTag !== 'string' || typeof row?.utc_time !== 'string') continue;
@@ -623,7 +741,7 @@ export function runLessonLintLifecycle({ repo, ledger, days = 30, now = Date.now
   }
 
   const cutoff = now - days * 24 * 60 * 60 * 1000;
-  const summaries = lessonLintRegistry.map((lint) => {
+  const summaries = registry.map((lint) => {
     const lintEvents = events.get(lifecycleKey(lint)) ?? [];
     const window = lintEvents.filter((event) => event.at.getTime() >= cutoff && event.at.getTime() <= now);
     const first = lintEvents[0];
@@ -670,8 +788,10 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
         base: options.base,
         head: options.head,
         ledger: options.ledger && path.resolve(options.ledger),
+        pr: options.pr,
       });
-      if (failed > 0) process.exitCode = 1;
+      if (failed === 75) process.exitCode = 75;
+      else if (failed > 0) process.exitCode = 1;
     }
   } catch (error) {
     console.error(`lesson-lint: ${formatLintRefusal('correct the command or make the requested Git revision readable', error instanceof Error ? error.message : String(error))}`);

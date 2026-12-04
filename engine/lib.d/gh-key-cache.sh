@@ -66,7 +66,10 @@ gh_pr_commits_cached() {
 
 gh_issue_subissues_fetch() {
   local repo="$1" issue="$2" pages
-  pages="$(gh api "repos/$repo/issues/$issue/sub_issues?per_page=100" --paginate)" || return 1
+  pages="$(gh api "repos/$repo/issues/$issue/sub_issues?per_page=100")" || return 1
+  if jq -e 'type == "array" and length == 100' <<<"$pages" >/dev/null 2>&1; then
+    pages="$(gh api "repos/$repo/issues/$issue/sub_issues?per_page=100" --paginate)" || return 1
+  fi
   jq -cs 'add // []' <<<"$pages"
 }
 
@@ -89,6 +92,25 @@ gh_issue_blocked_by_fetch() {
 gh_issue_blocked_by_cached() {
   local repo="$1" issue="$2"
   gh_key_cache_get "blocked-by:$repo:$issue" 600 gh_key_cache_array_valid gh_issue_blocked_by_fetch "$repo" "$issue"
+}
+
+gh_issue_state_fetch() {
+  gh api "repos/$1/issues/$2" --jq .state
+}
+
+gh_issue_state_valid() {
+  local state
+  state="$(cat)"
+  [[ "$state" == open || "$state" == closed ]]
+}
+
+gh_issue_state_cached() {
+  local repo="$1" issue="$2"
+  gh_key_cache_get "issue-state:$repo:$issue" 300 gh_issue_state_valid gh_issue_state_fetch "$repo" "$issue"
+}
+
+gh_issue_state_invalidate() {
+  gh_key_cache_invalidate "issue-state:$1:$2"
 }
 
 gh_runner_pages_fetch() {
@@ -232,15 +254,12 @@ gh_key_cache_invalidate() {
   file="$(gh_key_cache_file "$cache")" || return 0
   mkdir -p -- "${file%/*}" 2>/dev/null || return 0
   lock_file="$file.lock"
-  exec {lock_fd}>>"$lock_file" || return 0
-  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 0; }
-  generation="$(cat "$file.generation" 2>/dev/null || true)"
-  [[ "$generation" =~ ^[0-9]+$ ]] || generation=0
-  generation=$((generation + 1))
-  printf '%s\n' "$generation" >"$file.generation" || :
+  gh_key_cache_lock_acquire "$lock_file" || return 0
+  lock_fd="$GH_KEY_CACHE_LOCK_FD"
+  generation="$(gh_key_cache_generation_token "$file.generation")" || generation=""
+  [[ -z "$generation" ]] || printf '%s\n' "$generation" >"$file.generation" || :
   rm -f -- "$file"
-  flock -u "$lock_fd" || :
-  exec {lock_fd}>&-
+  gh_key_cache_lock_release "$lock_fd"
 }
 
 gh_issue_blocked_by_invalidate() {
@@ -258,56 +277,169 @@ gh_key_cache_epoch() {
   if [[ "${NOW_EPOCH:-}" =~ ^[0-9]+$ ]]; then printf '%s\n' "$NOW_EPOCH"; else date +%s; fi
 }
 
+gh_key_cache_lock_is_current() {
+  [[ -e "$1" && "$1" -ef "/dev/fd/$2" ]]
+}
+
+gh_key_cache_lock_acquire() {
+  local lock_file="$1" lock_fd
+  while :; do
+    exec {lock_fd}>>"$lock_file" || return 1
+    flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+    if gh_key_cache_lock_is_current "$lock_file" "$lock_fd"; then
+      GH_KEY_CACHE_LOCK_FD="$lock_fd"
+      return 0
+    fi
+    flock -u "$lock_fd" || :
+    exec {lock_fd}>&-
+  done
+}
+
+gh_key_cache_lock_try_acquire() {
+  local lock_file="$1" lock_fd
+  while :; do
+    exec {lock_fd}>>"$lock_file" || return 1
+    if ! flock -n -x "$lock_fd"; then exec {lock_fd}>&-; return 1; fi
+    if gh_key_cache_lock_is_current "$lock_file" "$lock_fd"; then
+      GH_KEY_CACHE_LOCK_FD="$lock_fd"
+      return 0
+    fi
+    flock -u "$lock_fd" || :
+    exec {lock_fd}>&-
+  done
+}
+
+gh_key_cache_lock_release() {
+  local lock_fd="$1"
+  flock -u "$lock_fd" || :
+  exec {lock_fd}>&-
+}
+
+gh_key_cache_entry_read_header() {
+  local header
+  header="$(head -n1 "$1" 2>/dev/null)" || return 1
+  [[ "$header" =~ ^([0-9]+)([[:space:]]+(forever|[0-9]+))?$ ]] || return 1
+  GH_KEY_CACHE_FETCHED="${BASH_REMATCH[1]}"
+  GH_KEY_CACHE_TTL="${BASH_REMATCH[3]:-}"
+}
+
+gh_key_cache_entry_write() {
+  local file="$1" fetched="$2" ttl="$3" data="$4" tmp
+  tmp="$(mktemp "$file.XXXXXX" 2>/dev/null)" || return 1
+  if { printf '%s %s\n' "$fetched" "$ttl" && printf '%s' "$data"; } >"$tmp" && mv -f -- "$tmp" "$file"; then return 0; fi
+  rm -f -- "$tmp"
+  return 1
+}
+
+gh_key_cache_generation_token() {
+  local temporary suffix
+  temporary="$(mktemp "$1.XXXXXX" 2>/dev/null)" || return 1
+  suffix="${temporary##*.}"
+  rm -f -- "$temporary" || return 1
+  printf '%s:%s\n' "$$" "$suffix"
+}
+
+gh_key_cache_generation_value() {
+  local generation_file="$1" mode="${2:-check}" generation
+  generation="$(cat "$generation_file" 2>/dev/null || true)"
+  if [[ ! "$generation" =~ ^[[:alnum:]_.:-]+$ ]]; then
+    generation="$(gh_key_cache_generation_token "$generation_file")" || return 1
+    if [[ "$mode" == create ]]; then printf '%s\n' "$generation" >"$generation_file" || return 1; fi
+  fi
+  printf '%s\n' "$generation"
+}
+
+gh_key_cache_entry_expired() {
+  local file="$1" now="$2" forever_max_age="$3" legacy_max_age=600 fetched ttl age
+  gh_key_cache_entry_read_header "$file" || return 0
+  fetched="$GH_KEY_CACHE_FETCHED"
+  ttl="$GH_KEY_CACHE_TTL"
+  [[ "$now" =~ ^[0-9]+$ && "$fetched" =~ ^[0-9]+$ && "$now" -ge "$fetched" ]] || return 1
+  age=$((now - fetched))
+  if [[ "$ttl" =~ ^[0-9]+$ ]]; then (( age >= ttl )); elif [[ "$ttl" == forever ]]; then (( age >= forever_max_age )); else (( age >= legacy_max_age )); fi
+}
+
+gh_key_cache_prune() {
+  local root="$1" now="$2" file forever_max_age=2592000 lock_fd
+  [[ -d "$root" ]] || return 0
+  while IFS= read -r -d '' file; do
+    if gh_key_cache_entry_expired "$file" "$now" "$forever_max_age" && gh_key_cache_lock_try_acquire "$file.lock"; then
+      lock_fd="$GH_KEY_CACHE_LOCK_FD"
+      if [[ -f "$file" ]] && gh_key_cache_entry_expired "$file" "$now" "$forever_max_age"; then
+        if rm -f -- "$file" "$file.generation"; then rm -f -- "$file.lock"; fi
+      fi
+      gh_key_cache_lock_release "$lock_fd"
+    fi
+  done < <(find "$root" -maxdepth 1 -type f -name '*.json' -print0 2>/dev/null)
+}
+
+gh_key_cache_maybe_prune() {
+  local root="$1" now="$2" last prune_fd
+  mkdir -p -- "$root" 2>/dev/null || return 0
+  last="$(cat "$root/.prune.at" 2>/dev/null || true)"
+  if [[ "$last" =~ ^[0-9]+$ ]] && (( now >= last && now - last < 86400 )); then return 0; fi
+  exec {prune_fd}>>"$root/.prune.lock" || return 0
+  if ! flock -n -x "$prune_fd"; then exec {prune_fd}>&-; return 0; fi
+  last="$(cat "$root/.prune.at" 2>/dev/null || true)"
+  if [[ "$last" =~ ^[0-9]+$ ]] && (( now >= last && now - last < 86400 )); then
+    flock -u "$prune_fd" || :
+    exec {prune_fd}>&-
+    return 0
+  fi
+  gh_key_cache_prune "$root" "$now" || :
+  printf '%s\n' "$now" >"$root/.prune.at.tmp.$$" && mv -f -- "$root/.prune.at.tmp.$$" "$root/.prune.at" || rm -f -- "$root/.prune.at.tmp.$$"
+  flock -u "$prune_fd" || :
+  exec {prune_fd}>&-
+}
+
 gh_key_cache_get() {
-  local key="$1" ttl="$2" predicate="$3" fetch="$4" file lock_file generation_file lock_fd now fetched generation current_generation data cached_data cached=0 rc=0 tmp
+  local key="$1" ttl="$2" predicate="$3" fetch="$4" file lock_file generation_file lock_fd now fetched generation current_generation data cached_data cached=0 rc=0 header_ttl
   shift 4
   [[ "$ttl" == forever || "$ttl" =~ ^[0-9]+$ ]] || return 64
   file="$(gh_key_cache_file "$key")" || { "$fetch" "$@"; return $?; }
+  now="$(gh_key_cache_epoch)"
+  gh_key_cache_maybe_prune "${file%/*}" "$now" || :
   mkdir -p -- "${file%/*}" 2>/dev/null || { "$fetch" "$@"; return $?; }
   lock_file="$file.lock"
   generation_file="$file.generation"
-  exec {lock_fd}>>"$lock_file" || { "$fetch" "$@"; return $?; }
-  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
+  gh_key_cache_lock_acquire "$lock_file" || { "$fetch" "$@"; return $?; }
+  lock_fd="$GH_KEY_CACHE_LOCK_FD"
+  now="$(gh_key_cache_epoch)"
   if [[ -s "$file" ]]; then
-    fetched="$(head -n1 "$file")"
-    now="$(gh_key_cache_epoch)"
+    if ! gh_key_cache_entry_read_header "$file"; then GH_KEY_CACHE_FETCHED="" GH_KEY_CACHE_TTL=""; fi
+    fetched="$GH_KEY_CACHE_FETCHED"
+    header_ttl="$GH_KEY_CACHE_TTL"
     if [[ "$fetched" =~ ^[0-9]+$ ]] && [[ "$ttl" == forever || ( "$now" =~ ^[0-9]+$ && "$now" -ge "$fetched" && $((now - fetched)) -lt "$ttl" ) ]]; then
       data="$(tail -n +2 "$file")"
       if printf '%s' "$data" | "$predicate"; then
-        flock -u "$lock_fd" || :
-        exec {lock_fd}>&-
+        if [[ -z "$header_ttl" ]]; then gh_key_cache_entry_write "$file" "$fetched" "$ttl" "$data" || :; fi
+        gh_key_cache_lock_release "$lock_fd"
         printf '%s' "$data"
         return 0
       fi
     fi
   fi
-  generation="$(cat "$generation_file" 2>/dev/null || true)"
-  [[ "$generation" =~ ^[0-9]+$ ]] || generation=0
-  flock -u "$lock_fd" || :
-  exec {lock_fd}>&-
+  generation="$(gh_key_cache_generation_value "$generation_file" create)" || generation=""
+  gh_key_cache_lock_release "$lock_fd"
   data="$("$fetch" "$@")" || rc=$?
   (( rc == 0 )) || return "$rc"
   if printf '%s' "$data" | "$predicate"; then
-    exec {lock_fd}>>"$lock_file" || { printf '%s' "$data"; return 0; }
-    flock -x "$lock_fd" || { exec {lock_fd}>&-; printf '%s' "$data"; return 0; }
-    current_generation="$(cat "$generation_file" 2>/dev/null || true)"
-    [[ "$current_generation" =~ ^[0-9]+$ ]] || current_generation=0
+    gh_key_cache_lock_acquire "$lock_file" || { printf '%s' "$data"; return 0; }
+    lock_fd="$GH_KEY_CACHE_LOCK_FD"
+    current_generation="$(gh_key_cache_generation_value "$generation_file")" || current_generation=""
     if [[ "$current_generation" == "$generation" && -s "$file" ]]; then
-      fetched="$(head -n1 "$file")"
+      gh_key_cache_entry_read_header "$file" || GH_KEY_CACHE_FETCHED=""
+      fetched="$GH_KEY_CACHE_FETCHED"
       now="$(gh_key_cache_epoch)"
       if [[ "$fetched" =~ ^[0-9]+$ ]] && [[ "$ttl" == forever || ( "$now" =~ ^[0-9]+$ && "$now" -ge "$fetched" && $((now - fetched)) -lt "$ttl" ) ]]; then
         cached_data="$(tail -n +2 "$file")"
         if printf '%s' "$cached_data" | "$predicate"; then data="$cached_data"; cached=1; fi
       fi
     fi
-    if [[ "$current_generation" == "$generation" ]] && (( cached == 0 )); then
-      tmp="$(mktemp "$file.XXXXXX" 2>/dev/null)" || tmp=""
-      if [[ -n "$tmp" ]]; then
-        if { gh_key_cache_epoch && printf '%s' "$data"; } >"$tmp" && mv -f -- "$tmp" "$file"; then :; else rm -f -- "$tmp"; fi
-      fi
+    if [[ -n "$generation" && "$current_generation" == "$generation" ]] && (( cached == 0 )); then
+      gh_key_cache_entry_write "$file" "$(gh_key_cache_epoch)" "$ttl" "$data" || :
     fi
-    flock -u "$lock_fd" || :
-    exec {lock_fd}>&-
+    gh_key_cache_lock_release "$lock_fd"
   fi
   printf '%s' "$data"
 }

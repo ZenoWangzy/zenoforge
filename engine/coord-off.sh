@@ -1,12 +1,28 @@
 #!/usr/bin/env bash
 
-COORD_DIR="$AGENT_HOME/coord/claims"
+COORD_DIR="${ZF_FACTORY_HOST_STATE_ROOT:-$AGENT_HOME}/coord/claims"
 COORD_LEASE_SECONDS="${ZF_COORD_LEASE_SECONDS:-900}"
 coord_remote_enabled() { return 1; }
 coord_init() { return 0; }
 coord_refresh() { return 0; }
-coord_issue_key() { [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || return 2; printf 'issue-%s\n' "$1"; }
-coord_unit_key() { [[ "${1:-}" =~ ^[A-Za-z0-9._-]+$ ]] || return 2; printf 'unit-%s\n' "$1"; }
+coord_issue_key() {
+  [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || return 2
+  if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
+    [[ "${ZF_FACTORY_NAME:-}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || return 2
+    printf 'f-%s-i-%s\n' "$ZF_FACTORY_NAME" "$1"
+  else
+    printf 'issue-%s\n' "$1"
+  fi
+}
+coord_unit_key() {
+  [[ "${1:-}" =~ ^[A-Za-z0-9._-]+$ ]] || return 2
+  if [[ "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]]; then
+    [[ "${ZF_FACTORY_NAME:-}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || return 2
+    printf 'f-%s-u-%s\n' "$ZF_FACTORY_NAME" "$1"
+  else
+    printf 'unit-%s\n' "$1"
+  fi
+}
 coord_new_owner() { printf 'owner-off-%s-%s\n' "$BASHPID" "$RANDOM"; }
 coord_read() { return 1; }
 coord_acquire() { return 0; }
@@ -21,6 +37,8 @@ coord_renew() { return 0; }
 coord_assert_owned() { return 0; }
 coord_assert_write_scope() { return 0; }
 coord_remote_active() { return 1; }
+coord_observer_snapshot_json() { printf '%s\n' '{"enabled":false,"status_readable":true,"claims_readable":true,"claims":[],"peers":[]}'; }
+coord_event_claim() { return 0; }
 coord_reap_expired() { return 0; }
 coord_reconcile_systemd_workers() { return 0; }
 coord_with_scheduler_lock() { "$@"; }

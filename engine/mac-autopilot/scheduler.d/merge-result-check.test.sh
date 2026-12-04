@@ -82,9 +82,22 @@ gate_note() { :; }
 retry_blocked_units() { :; }
 tick_prs() { TICK_PRS="$(cat "$fixture/prs.json")"; printf '%s' "$TICK_PRS"; }
 gh() {
+  if [[ "$1 $2" == 'api -i' ]]; then
+    local args=(api) skip_next=0 arg response
+    shift 2
+    for arg in "$@"; do
+      ((skip_next)) && { skip_next=0; continue; }
+      case "$arg" in -H) skip_next=1 ;; *) args+=("$arg") ;; esac
+    done
+    response="$(gh "${args[@]}")" || return $?
+    printf 'HTTP/2.0 200 OK\nEtag: "fixture"\n\n%s\n' "$response"
+    return 0
+  fi
   case "$1 $2" in
     'pr merge') printf '%s\n' "$*" >> "$GH_MERGES_FILE"; GH_PR_STATE=MERGED; return 0 ;;
     'api --paginate') printf '%s\n' '[{"filename":"scripts/branch-delivery-preflight.mjs","additions":1,"deletions":0,"status":"modified"}]' ;;
+    'api repos/{owner}/{repo}/pulls/'*)
+      jq -cn --arg head "$GH_HEAD" --arg state "$GH_PR_STATE" '{state:($state | ascii_downcase),merged_at:null,head:{sha:$head}}' ;;
     # checks come per head SHA now: serve the fixture row's rollup as REST check-runs
     'api repos/{owner}/{repo}/commits/'*'/check-runs'*)
       jq -c --arg h "$GH_HEAD" '[.[] | select(.headRefOid == $h)][0].statusCheckRollup // []
@@ -96,6 +109,10 @@ gh() {
         printf 'agent/issue-%s\t%s\tfalse\t%s\t%s\n' "${GH_PR_NUMBER:-0}" "$GH_HEAD" "$GH_PR_STATE" "$GH_MERGE_SHA"
       elif [[ "$*" == *'state,headRefOid,mergeCommit'* ]]; then
         printf '%s\t%s\t%s\n' "$GH_PR_STATE" "$GH_HEAD" "$GH_MERGE_SHA"
+      elif [[ "$*" == *'--json state'* ]]; then
+        printf '%s\n' "$GH_PR_STATE"
+      elif [[ "$*" == *'--json headRefOid'* ]]; then
+        printf '%s\n' "$GH_HEAD"
       elif [[ "$*" == *'--json mergeCommit'* ]]; then
         printf '%s\n' "$GH_MERGE_SHA"
       elif [[ "$*" == *'--json mergeable,headRefOid'* ]]; then
@@ -134,6 +151,36 @@ set_candidate 772 "$good_head" agent/issue-772 merge-result-valid
 run_merge_lane || :
 [[ "$(cat "$GH_MERGES_FILE")" == *'pr merge 772'* && "$(unit_field merge-result-valid .stage)" == merged ]] \
   || fail "a syntactically valid merge result was not allowed through the merge lane; calls=$(cat "$GH_MERGES_FILE"); log=$(tail -n 16 "$LOG")"
+
+original_repo="${REPO:-}"
+REPO=ZenoWangzy/zenoforge
+mkdir -p "$root/tools"
+export PIN_LANE_CALLS="$fixture/pin-lane.calls"
+printf -v PIN_LANE_EXTRA '%0400d' 0
+export PIN_LANE_EXTRA
+cat > "$root/tools/zf-pin-pr.sh" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$PIN_LANE_CALLS"
+if [[ "${PIN_LANE_STALE:-0}" == 1 ]]; then printf 'pin-dry-update-branch:%s\n' "$2" >&2; exit 73; fi
+if [[ "${PIN_LANE_STALE:-0}" == 2 ]]; then printf 'pin-dry-update-branch:%s\n' "$2" >&2; exit 1; fi
+printf 'zf-pin-dry: live lander refused pin file set: .zenoforge/build.json .zenoforge/build/intended-changes.tsv %s; land-direct-main: fixture refusal\n' "$PIN_LANE_EXTRA" >&2
+exit 1
+SH
+set_candidate 772 "$good_head" agent/issue-772 merge-result-pin-refused
+run_merge_lane || :
+[[ ! -s "$GH_MERGES_FILE" ]] || fail 'the merge lane ignored the live lander refusal'
+grep -Fq "772 $good_head" "$PIN_LANE_CALLS" || fail 'the merge lane did not check the approved PR head'
+grep -Fq "$PIN_LANE_EXTRA; land-direct-main: fixture refusal" "$LOG" \
+  || fail 'the merge lane lost the pin file set or live lander message'
+ci_update_branch() { printf '%s\n' "$*" >> "$fixture/update.calls"; }
+set_candidate 772 "$good_head" agent/issue-772 merge-result-pin-stale
+PIN_LANE_STALE=1 run_merge_lane || :
+[[ ! -s "$GH_MERGES_FILE" ]] || fail 'the merge lane merged a stale pin check'
+grep -Fxq "772 $good_head" "$fixture/update.calls" || fail 'stale pin check did not use branch-update admission'
+set_candidate 772 "$good_head" agent/issue-772 merge-result-pin-spoofed
+PIN_LANE_STALE=2 run_merge_lane || :
+[[ "$(wc -l < "$fixture/update.calls")" == 1 ]] || fail 'unrelated failure output triggered a branch update'
+REPO="$original_repo"
 
 export WORKER_SCRATCH_ROOT="$fixture/worker-scratch"
 WT_ROOT="$fixture/worktrees"

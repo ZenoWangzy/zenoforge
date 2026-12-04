@@ -4,6 +4,7 @@
 set -euo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$HERE/runtime-env.sh"
+source "$HERE/config-reconcile.sh"
 
 VERSIONS="$AGENT_HOME/engine-versions"
 STATE="$VERSIONS/.swap-record.json"
@@ -49,12 +50,17 @@ live_autopi_id() {
 }
 
 canary_ticks() {
-  local ticks=2
-  if [[ -r "$MAC_AUTOPILOT_RUNTIME_DIR/config.json" ]]; then
-    ticks="$(jq -r '.engine.canary_ticks // 2' "$MAC_AUTOPILOT_RUNTIME_DIR/config.json" 2>/dev/null || printf '2')"
-  fi
+  local ticks=2 config_file="$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
+  [[ -f "$config_file" ]] || config_file=/dev/stdin
+  ticks="$(scheduler_config_json "$HERE/.." "$config_file" <<< '{}' | jq -r '.engine.canary_ticks // 2' 2>/dev/null)" || ticks=2
   [[ "$ticks" =~ ^[0-9]+$ ]] || ticks=2
   printf '%s' "$ticks"
+}
+
+canary_chronic_cutoff() {
+  local hours="${ZF_CANARY_CHRONIC_HOURS:-6}"
+  [[ "$hours" =~ ^[0-9]+$ ]] || hours=6
+  date -u -d "@$(( $(date +%s) - hours * 3600 ))" +%Y-%m-%dT%H:%M:%SZ
 }
 
 was_live() {
@@ -194,11 +200,34 @@ append_history() { # engine id, signatures file, completed time
   printf '%s\n' "$row" >> "$HISTORY"
 }
 
+prune_history() {
+  [[ -s "$HISTORY" ]] || return 0
+  local ticks cutoff tmp
+  ticks="$(canary_ticks)"
+  cutoff="$(canary_chronic_cutoff)"
+  tmp="$(mktemp "$VERSIONS/.canary-ticks.XXXXXX")"
+  if ! jq -cs --argjson n "$ticks" --arg cutoff "$cutoff" '
+    to_entries as $rows
+    | ([$rows[] | select((.value.completed_at // "") >= $cutoff)]) as $recent
+    | (if $n > 0 then
+        [$rows[]] | group_by(.value.engine_id) | map(sort_by(.key) | .[-($n):][])
+      else [] end) as $baseline
+    | ($recent + $baseline) | unique_by(.key) | sort_by(.key) | .[].value
+  ' "$HISTORY" > "$tmp"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if ! mv -f -- "$tmp" "$HISTORY"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
 record_swap() {
   (($# == 6)) || { echo 'usage: engine-canary.sh record-swap OLD NEW OLD_ENGINE_LINK NEW_ENGINE_LINK OLD_AUTOPI_LINK NEW_AUTOPI_LINK' >&2; return 2; }
   local old_id="$1" new_id="$2" old_engine_target="$3" new_engine_target="$4"
   local old_autopi_target="$5" new_autopi_target="$6" ticks baseline count time generation tmp window cutoff window_sigs
-  local min_baseline_ticks chronic_hours chronic_cutoff chronic_log_sigs chronic_history_sigs pack_change
+  local min_baseline_ticks chronic_cutoff chronic_log_sigs chronic_history_sigs pack_change
   [[ "$old_id" != "$new_id" ]] || return 0
   ticks="$(canary_ticks)"
   window="${CANARY_BASELINE_WINDOW_SECS:-3600}"
@@ -207,9 +236,7 @@ record_swap() {
   cutoff="$(date -u -d "@$(( $(date +%s) - window ))" +%Y-%m-%dT%H:%M:%SZ)"
   min_baseline_ticks="${ZF_CANARY_MIN_BASELINE_TICKS:-2}"
   [[ "$min_baseline_ticks" =~ ^[0-9]+$ ]] || min_baseline_ticks=2
-  chronic_hours="${ZF_CANARY_CHRONIC_HOURS:-6}"
-  [[ "$chronic_hours" =~ ^[0-9]+$ ]] || chronic_hours=6
-  chronic_cutoff="$(date -u -d "@$(( $(date +%s) - chronic_hours * 3600 ))" +%Y-%m-%dT%H:%M:%SZ)"
+  chronic_cutoff="$(canary_chronic_cutoff)"
   baseline='[]'; count=0
   if [[ -r "$HISTORY" ]] && (( ticks > 0 )); then
     # Chronic signatures (e.g. REFILL-TIMEOUT) also come from rows of any engine completed within the window, so a pin
@@ -251,7 +278,7 @@ record_swap() {
     --argjson baseline_signatures "$baseline" --argjson baseline_ticks "$count" \
     --argjson pack_change "$pack_change" \
     --argjson scheduler_offset "$(file_bytes "$SCHED_LOG")" --argjson loop_offset "$(file_bytes "$LOOP_LOG")" \
-    '{old_id:$old_id,new_id:$new_id,swapped_at:$swapped_at,generation:$generation,
+    '{old_id:$old_id,new_id:$new_id,swapped_at:$swapped_at,pin_live_at:$swapped_at,generation:$generation,
       old_engine_target:$old_engine_target,new_engine_target:$new_engine_target,
       old_autopi_target:$old_autopi_target,new_autopi_target:$new_autopi_target,
       canary_ticks:$canary_ticks,remaining_ticks:$canary_ticks,baseline_ticks:$baseline_ticks,
@@ -260,7 +287,7 @@ record_swap() {
       rollback_evidence:null,host_load:null,
       status:(if $canary_ticks == 0 then "passed" else "pending" end)}' > "$tmp"
   mv -f -- "$tmp" "$STATE"
-  printf '%s\n' "$(jq -c '{old_id,new_id,swapped_at,old_engine_target,new_engine_target,old_autopi_target,new_autopi_target}' "$STATE")" >> "$SWAPS"
+  printf '%s\n' "$(jq -c '{old_id,new_id,swapped_at,pin_live_at,old_engine_target,new_engine_target,old_autopi_target,new_autopi_target}' "$STATE")" >> "$SWAPS"
 }
 
 hold_timeout() { # signature, host-condition JSON, host-load|data-only
@@ -275,7 +302,7 @@ hold_timeout() { # signature, host-condition JSON, host-load|data-only
   status=held-data-only
   [[ "$hold_kind" == host-load ]] && status=held-host-load
   if (( log_once )); then
-    printf '[%s] CANARY-HOLD host load %s/%s on %s\n' "$at" "$load_display" "$cpus" "$signature" >> "$SCHED_LOG"
+    scheduler_log_append "$SCHED_LOG" "[$at] CANARY-HOLD host load $load_display/$cpus on $signature"
   fi
   tmp="$(mktemp "$VERSIONS/.swap-record.XXXXXX")"
   jq --arg signature "$signature" --arg at "$at" --arg kind "$hold_kind" --arg status "$status" \
@@ -334,7 +361,7 @@ rollback() { # first new signature
   : > "$marker"
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   log_line="ROLLBACK engine $new_id -> $old_id: $signature"
-  printf '[%s] %s\n' "$at" "$log_line" >> "$SCHED_LOG"
+  scheduler_log_append "$SCHED_LOG" "[$at] $log_line"
   old_engine_dir="$(readlink -e -- "$engine_link" 2>/dev/null || true)"
   AGENT_HOME="$AGENT_HOME" ZF_ENGINE_DIR="$old_engine_dir" ZF_REPO_DIR="$MAC_AUTOPILOT_ROOT" \
     bash -c 'source "$ZF_ENGINE_DIR/lib.sh" && supervisor_inbox_append_once "$1" "$2"' \
@@ -464,6 +491,7 @@ tick_complete() {
     fi
   fi
   append_history "$start_engine_id" "$tmpdir/signatures" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  prune_history || printf '%s\n' 'engine-canary: could not prune canary tick history' >&2
   rm -f -- "$TICK_START"
   rm -rf -- "$tmpdir"
 }

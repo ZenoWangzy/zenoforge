@@ -40,6 +40,7 @@ out="$(python3 "$script_dir/ci_spend.py" --runtime "$a" --hours 5 --now 2026-10-
 got="$(jq -c '[.total_min, .waste_min, .by_reason.superseded_unapproved, .by_reason.cancelled, .by_reason.nonproduct_postsubmit]' "$a/ci-spend.json")"
 [[ "$got" == '[127,47,10,5,32]' ]] || fail "classification wrong: $got ($out)"
 [[ "$(jq -r .waste_pct "$a/ci-spend.json")" == 37.0 ]] || fail "waste share wrong: $(jq -r .waste_pct "$a/ci-spend.json")"
+jq -e '.pr_failed_cancelled_pct > 23.6 and .pr_failed_cancelled_pct < 23.7' "$a/ci-spend.json" >/dev/null || fail "failed and cancelled PR runner share wrong: $(jq -r .pr_failed_cancelled_pct "$a/ci-spend.json")"
 grep -Fxq '  success main CI 72min' <<<"$out" && grep -Fxq '  cancelled agent/a CI 5min' <<<"$out" || fail "breakdown rows wrong: $out"
 # 已完成 run 的 job 分钟进缓存，下一次采样不再取
 jq -e 'has("1") and has("6")' "$a/ci-spend-cache.json" >/dev/null || fail 'completed runs not cached'
@@ -193,4 +194,48 @@ JSON
 python3 "$script_dir/ci_spend.py" --runtime "$m" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$m/fixture.json" >/dev/null
 jq -e '.main_push == {replaced_while_queued:1,cancelled:1,covered_merges:4,merge_to_cover_median_min:40,merge_to_cover_max_min:45,red_episodes:1,red_longest_min:30,red_open_min:null}' "$m/ci-spend.json" >/dev/null \
   || fail "main push numbers wrong: $(jq -c .main_push "$m/ci-spend.json")"
+pr_share_case() {
+  local label="$1" failed_seconds="$2" success_seconds="$3" expected="$4"
+  local root="$test_env_root/ci-spend-$label" failed_end success_end jobs
+  mkdir -p "$root"; echo '{"units":[]}' > "$root/units.json"
+  printf -v failed_end '%02d' "$failed_seconds"
+  jobs="{\"conclusion\":\"failure\",\"started_at\":\"2026-10-21T10:00:00Z\",\"completed_at\":\"2026-10-21T10:00:${failed_end}Z\",\"runner_name\":\"r1\"}"
+  if (( success_seconds > 0 )); then
+    printf -v success_end '%02d' "$success_seconds"
+    jobs+=",{\"conclusion\":\"success\",\"started_at\":\"2026-10-21T10:00:00Z\",\"completed_at\":\"2026-10-21T10:00:${success_end}Z\",\"runner_name\":\"r1\"}"
+  fi
+  cat > "$root/fixture.json" <<JSON
+{"runs":[{"id":1,"name":"CI","event":"pull_request","head_branch":"agent/precision","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"completed","created_at":"2026-10-21T10:00:00Z","head_commit":{"message":"feat"}}],"jobs":{"1":[$jobs]}}
+JSON
+  python3 "$script_dir/ci_spend.py" --runtime "$root" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$root/fixture.json" >/dev/null
+  jq -e ".pr_failed_cancelled_pct == $expected" "$root/ci-spend.json" >/dev/null || fail "a $expected% PR runner share was not preserved"
+}
+pr_share_case 20 1 4 20
+pr_share_case 100 5 0 100
+wall_run() { printf '{"id":%s,"name":"CI","event":"%s","head_branch":"agent/wall","head_sha":"%s","status":"completed","created_at":"2026-10-21T09:00:00Z","run_started_at":"2026-10-21T10:00:00Z","updated_at":"2026-10-21T%s:00Z"}' "$1" "$2" "$3" "$4"; }
+w="$test_env_root/ci-spend-wall-three"; mkdir -p "$w"; echo '{"units":[]}' > "$w/units.json"
+cat > "$w/fixture.json" <<JSON
+{"runs":[
+ $(wall_run 701 pull_request "$A1" 10:10),
+ $(wall_run 702 pull_request "$A2" 10:20),
+ $(wall_run 703 pull_request_target "$B1" 10:40),
+ $(wall_run 704 push "$B2" 11:30)],"jobs":{}}
+JSON
+wall_out="$(python3 "$script_dir/ci_spend.py" --runtime "$w" --now 2026-10-21T12:00:00Z --fixture "$w/fixture.json")"
+grep -Fq 'pr_wall_p50_min=20.0' <<<"$wall_out" || fail "PR wall median did not exclude push run: $wall_out"
+jq -e '.pr_wall_p50_min == null and .pr_wall_p90_min == null' "$w/ci-spend.json" >/dev/null \
+  || fail "small PR wall sample should not be scored: $(jq -c '[.pr_wall_p50_min,.pr_wall_p90_min]' "$w/ci-spend.json")"
+w="$test_env_root/ci-spend-wall-five"; mkdir -p "$w"; echo '{"units":[]}' > "$w/units.json"
+cat > "$w/fixture.json" <<JSON
+{"runs":[
+ $(wall_run 711 pull_request "$A1" 10:10),
+ $(wall_run 712 pull_request "$A2" 10:20),
+ $(wall_run 713 pull_request_target "$B1" 10:40),
+ $(wall_run 714 pull_request_target "$B2" 10:20),
+ $(wall_run 715 pull_request "$A1" 10:20),
+ $(wall_run 716 push "$A2" 11:30)],"jobs":{}}
+JSON
+python3 "$script_dir/ci_spend.py" --runtime "$w" --now 2026-10-21T12:00:00Z --fixture "$w/fixture.json" >/dev/null
+jq -e '.pr_wall_p50_min == 20 and .pr_wall_p90_min == 40' "$w/ci-spend.json" >/dev/null \
+  || fail "PR wall percentiles or five-run threshold wrong: $(jq -c '[.pr_wall_p50_min,.pr_wall_p90_min]' "$w/ci-spend.json")"
 echo 'ci_spend.test.sh: PASS'

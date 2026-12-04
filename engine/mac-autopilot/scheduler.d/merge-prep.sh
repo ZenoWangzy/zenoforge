@@ -21,111 +21,53 @@ approval_carries() { # pr approved head
 }
 
 # ---------- 3. 串行 merge queue + 合并后 exact-SHA suites 验证 ----------
-revert_squash_merge() { # pr merge_sha [branch]; main 写入仅由 supervisor 执行时生效；给 branch 就把回退推到该分支（回退 PR），不碰 main
-  local pr="$1" merge_sha="$2" target="${3:-main}" origin_url revert_repo
-  origin_url="$(git -C "$ROOT" remote get-url origin 2>/dev/null)" || return 1
-  [[ -n "$origin_url" ]] || return 1
-  mkdir -p "$WT_ROOT" || return 1
-  revert_repo="$(mktemp -d "$WT_ROOT/merge-revert-${pr}.XXXXXX")" || return 1
-  # 从本地 checkout 克隆（硬链接对象）再取最新 main，避免每次全量下载。
-  if ! git clone -q --no-checkout "$ROOT" "$revert_repo/r" 2>/dev/null; then rm -rf -- "$revert_repo"; return 1; fi
-  revert_repo="$revert_repo/r"
-  git -C "$revert_repo" config user.name "the product Autopilot Supervisor"
-  git -C "$revert_repo" config user.email "zenoforge-autopilot@users.noreply.github.com"
-  if ! git -C "$revert_repo" remote set-url origin "$origin_url" \
-    || ! git -C "$revert_repo" fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main; then
-    say "merge revert fetch failed PR#$pr merge=$merge_sha"
-    rm -rf -- "${revert_repo%/r}"
-    return 1
-  fi
-  if ! git -C "$revert_repo" cat-file -e "${merge_sha}^{commit}" 2>/dev/null \
-    || ! git -C "$revert_repo" merge-base --is-ancestor "$merge_sha" refs/remotes/origin/main; then
-    say "merge revert refused: commit not on origin/main PR#$pr merge=$merge_sha"
-    rm -rf -- "${revert_repo%/r}"
-    return 1
-  fi
-  if git -C "$revert_repo" log refs/remotes/origin/main --format=%H \
-    --grep="This reverts commit ${merge_sha}\." | grep -q .; then
-    say "merge revert already present PR#$pr merge=$merge_sha"
-    rm -rf -- "${revert_repo%/r}"
-    [[ "$target" == main ]]
-    return
-  fi
-  if ! git -C "$revert_repo" checkout -q -B "autopi-revert-pr-${pr}" refs/remotes/origin/main; then
-    say "merge revert checkout failed PR#$pr merge=$merge_sha"
-    rm -rf -- "${revert_repo%/r}"
-    return 1
-  fi
-  # Squash merge commits have one parent; plain git revert is the correct inverse.
-  if ! git -C "$revert_repo" revert --no-edit "$merge_sha"; then
-    say "merge revert conflict PR#$pr merge=$merge_sha"
-    rm -rf -- "${revert_repo%/r}"
-    return 1
-  fi
-  # Push runs only when this function is executed by the live supervisor.
-  tick_prs_changed
-  if ! git -C "$revert_repo" push origin "HEAD:refs/heads/$target"; then
-    say "merge revert push failed PR#$pr merge=$merge_sha"
-    rm -rf -- "${revert_repo%/r}"
-    return 1
-  fi
-  rm -rf -- "${revert_repo%/r}"
-  return 0
-}
 main_red_launch() { # sha run-id attempt → 后台写 $MAIN_RED_DIR/<sha>.report，一行 culprit=… 或 fallback=…
   local sha="$1" run="$2" attempt="$3" report="$MAIN_RED_DIR/$1.report"
   [[ -f "${ZF_ENGINE_DIR:-$ROOT/engine}/night/main-ci-recovery.sh" ]] || { echo "fallback=worker-missing" > "$report"; return 0; }
-  (cd "$ROOT" && exec setsid timeout -k 5 330 bash -c '
+  ({ ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; } && cd "$ROOT" && exec setsid timeout -k 5 330 bash -c '
     out="$(ZF_REPO_DIR="$1" bash "$1/engine/night/main-ci-recovery.sh" attribute-red "$2" "$3" "$4" 2>/dev/null | tail -n 1)"
     printf "%s\n" "${out:-fallback=attribution-failed}" > "$5.tmp" && mv "$5.tmp" "$5"' _ "$ROOT" "$run" "$attempt" "$sha" "$report") > /dev/null 2>&1 < /dev/null &
+  printf '%s\n' "$!" > "$MAIN_RED_DIR/$sha.started"
 }
-main_red_attribution() { # sha run-id attempt；置 MAIN_RED_REVERTED（已回退）和 MAIN_RED_PENDING（复现还在跑）
-  local sha="$1" run="$2" attempt="$3" dir="$MAIN_RED_DIR" report line culprit suite uid
+main_red_start() { : > "$MAIN_RED_DIR/$1.started"; main_red_launch "$@"; }
+main_red_attribution() {
+  local sha="$1" run="$2" attempt="$3" dir="$MAIN_RED_DIR" report line culprit suite started pid started_epoch
   MAIN_RED_REVERTED=0; MAIN_RED_PENDING=0
   [[ "$sha" =~ $SHA_RE && "$run" =~ ^[0-9]+$ && "$attempt" =~ ^[1-9][0-9]*$ ]] || return 0
   report="$dir/$sha.report"
+  started="$dir/$sha.started"
   mkdir -p "$dir" || return 0
   if [[ -e "$dir/$sha.reverted" ]]; then MAIN_RED_REVERTED=1; return 0; fi
   [[ ! -e "$dir/$sha.revert-failed" ]] || return 0
-  if [[ ! -e "$dir/$sha.started" ]]; then
-    : > "$dir/$sha.started"
-    main_red_launch "$sha" "$run" "$attempt"
+  if [[ ! -e "$started" && ! -s "$report" ]]; then
+    main_red_start "$sha" "$run" "$attempt"
     say "main red $sha run=$run attempt=$attempt: reproduction started"
   fi
   if [[ ! -s "$report" ]]; then
-    # 超过 7 分钟还没有报告就按超时走原路径
-    (( NOW_EPOCH - $(stat -c %Y "$dir/$sha.started" 2>/dev/null || echo 0) < 420 )) && MAIN_RED_PENDING=1
-    return 0
+    pid="$(head -n 1 "$started" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
+      MAIN_RED_PENDING=1
+      return 0
+    fi
+    started_epoch="$(stat -c %Y "$started" 2>/dev/null || echo 0)"
+    if (( NOW_EPOCH - started_epoch >= 420 )) && [[ ! -s "$report" ]]; then
+      main_red_start "$sha" "$run" "$attempt"
+      say "main red $sha run=$run attempt=$attempt: stale attribution restarted"
+    fi
+    if [[ ! -s "$report" ]]; then
+      started_epoch="$(stat -c %Y "$started" 2>/dev/null || echo 0)"
+      (( NOW_EPOCH - started_epoch < 420 )) && MAIN_RED_PENDING=1
+      return 0
+    fi
   fi
+  [[ ! -e "$dir/$sha.attributed" ]] || return 0
   line="$(head -n 1 "$report")"
   [[ "$line" == culprit=* ]] || return 0
   culprit="${line#culprit=}"; culprit="${culprit%% *}"
   suite="${line#*suite=}"; suite="${suite%% *}"
   [[ "$culprit" =~ $SHA_RE ]] || return 0
-  if ! revert_squash_merge "main-red-${sha:0:9}" "$culprit"; then
-    : > "$dir/$sha.revert-failed"
-    say "main red $sha: revert of $culprit failed (conflict or push race); current rerun path continues"
-    return 0
-  fi
-  : > "$dir/$sha.reverted"; MAIN_RED_REVERTED=1
-  if ! merge_gate_suites_active; then
-    say "main red $sha: Pipeline suites dispatch skipped (gate retired for this repo); main CI verifies the revert"
-  elif [[ "$(main_gate_workflow)" == "Pipeline suites" ]]; then
-    gh workflow run pipeline-suites.yml --ref main >/dev/null 2>&1 || say "main red $sha: Pipeline suites dispatch on the revert failed"
-  else
-    # 替代门禁工作流不代派 pipeline-suites.yml（vecta 的 ci.yml 只吃带 source_sha 的 workflow_dispatch）：
-    # 回退本身推上 main 就触发它的 push run，验证由那次 run 完成。
-    say "main red $sha: $(main_gate_workflow) run on the revert push verifies it; no pipeline-suites dispatch"
-  fi
-  say "main red $sha: reverted $culprit (parent passes, candidate fails $suite)"
-  echo "[$STAMP] MAIN-RED-REVERTED main=$sha culprit=$culprit suite=$suite run=$run" >> "$A/alerts/gate.md"
-  uid="$(jqf -r --arg c "$culprit" 'first(.units[] | select((.land_sha // "") == $c) | .id) // empty' <(units_history_doc))"
-  [[ -n "$uid" ]] || return 0
-  restore_archived_unit "$uid" || {
-    echo "[$STAMP] MAIN-RED-REVERTED main=$sha culprit=$culprit: landed unit $uid could not leave the archive; no repair dispatched" >> "$A/alerts/gate.md"
-    return 0
-  }
-  set_unit "$uid" "$(hist main-red-reverted "$culprit reverted after $suite failed on main") | .main_red_reverted=$(js "$culprit") | .approved_sha=null | .repair_hint=$(js "你落地的提交 $culprit 让 main 的 Pipeline suites 失败（run $run attempt ${attempt}，suite ${suite}），已被自动回退：父提交通过、该提交失败。用 gh run view $run --attempt $attempt --log-failed 看失败，在你的分支上基于当前 origin/main 重新应用改动（回退的回退或 cherry-pick ${culprit}），先让 $suite 通过再落地。") | .stage=\"repair-pending\""
+  : > "$dir/$sha.attributed"
+  say "main red $sha: culprit $culprit failed $suite; repair continues through the PR lane"
 }
 
 ci_classify_run() { # exact run metadata + failed-step logs; retry budget is deliberately separate

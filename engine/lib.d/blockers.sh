@@ -12,8 +12,8 @@ blocker_root_fail() {
 reconcile_blocking_issue_root() {
   local issue_json="$1" open_issues_json="$2" n issue_state state owner_state dependents_json has_state_label
   local children_json child child_state dependent dependent_json existing_child_edges recut_status
-  local exit_count recut_parent=0 episode reason latest_reason reason_text action reason_class escalated_episode blockers pipeline_system_status=0 requeue_patch=.
-  local last_episode last_action delivery_failed_episode retry_failed_route=0 thread_id question thread_json inbox state_labels_json child_list pr_number
+  local exit_count recut_parent=0 episode reason latest_reason reason_text action reason_class pipeline_system_status=0 requeue_patch=.
+  local last_episode last_action delivery_failed_episode retry_failed_route=0 thread_id question thread_json state_labels_json child_list pr_number
   local terminal_candidate conclusion_owned_hold conclusion_json conclusion_class="" conclusion_route="" conclusion_owner="" conclusion_signature conclusion_reason expected_scope comment_marker matching_scope scope_decision risk_class_escalation
   local recut_reason recut_reason_text recut_reason_file recut_reason_json attempts_before_reset reset_record reset_reason reset_reason_file prerequisite_index prerequisite_number prerequisite_state prerequisite_record prerequisite_disqualified prerequisite_state_reason prerequisite_reason_file prerequisite_repeat_status canary_scope_list
   local prerequisite_marker prerequisite_title prerequisite_body prerequisite_body_file prerequisite_url prerequisite_json issue_title
@@ -35,7 +35,7 @@ reconcile_blocking_issue_root() {
   # Only these fields: the whole state can pass the 128 KiB per-argument limit.
   owner_state="$(jq -c '{run:{conclusion:{route:.run.conclusion.route,owner:.run.conclusion.owner}},hold:{kind:.hold.kind}}' <<< "$state")" \
     || { blocker_root_fail "state projection failed for #$n"; return 1; }
-  terminal_candidate="$(jq -r --argjson owner_state "$owner_state" 'any(.labels[]?; .name == "concluded") or (any(.labels[]?; .name == "on-hold") and (($owner_state.run.conclusion.route // "") == "requeue"))' <<< "$issue_json")"
+  terminal_candidate="$(jq -r --argjson owner_state "$owner_state" 'any(.labels[]?; .name == "concluded" or .name == "released") or (any(.labels[]?; .name == "on-hold") and (($owner_state.run.conclusion.route // "") == "requeue"))' <<< "$issue_json")"
   # A conclusion hold is this function's own (conclusion_hold, or a backfilled record of one).
   # Any other hold belongs to its holder and hold_sweep: requeueing it here was suppressed by
   # the hold guard and repeated every tick, ~4.5s and a history entry each (2026-09-30).
@@ -57,7 +57,7 @@ reconcile_blocking_issue_root() {
     recut_status=$?
     [ "$recut_status" -ne 2 ] || { blocker_root_fail "recut evidence read failed (status $recut_status) for #$n"; return 1; }
     if [ "$recut_status" -eq 1 ] && jq -e '.state == "tracker" or .tracker_parent == true' <<< "$state" >/dev/null 2>&1 \
-      && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
+      && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "released" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
       tracker_skip_active_delivery "$n" && return 0; [ "$?" -eq 1 ] || return 1; tracker_childless_to_triage "$n" "$state" || { [ "$?" -eq 3 ] && return 0; blocker_root_fail "childless tracker triage failed for #$n"; return 1; }
       echo "issue-pipeline: childless-tracker issue=#$n action=needs-triage" >&2
       return 0
@@ -147,14 +147,8 @@ reconcile_blocking_issue_root() {
     conclusion_signature="$(jq -r '.run.conclusion.signature // "unknown"' <<< "$state")"
     conclusion_reason="$(jq -r '.run.conclusion.reason // .run.needs_md // empty' <<< "$state")"
     if [ "$conclusion_route" = close-not-planned ]; then
-      guarded_issue_comment "$n" "$BOT_DISCLAIMER
-这项工作已按不计划实施处理。原因：$conclusion_reason" \
-        || { blocker_root_fail "close-not-planned comment failed for #$n"; return 1; }
-      issue_transition "$n" wontfix close-not-planned '.closed_by_pipeline = true | .run.conclusion.owner = "closed"' \
-        || { blocker_root_fail "close-not-planned transition failed for #$n"; return 1; }
-      guarded_write gh issue close "$n" --repo "$REPO" \
-        || { blocker_root_fail "close-not-planned issue close failed for #$n"; return 1; }
-      return 0
+      blocker_close_not_planned "$n" "$conclusion_reason"
+      return $?
     fi
     if [ "$conclusion_class" = pipeline-defect ]; then
       supervisor_inbox_append_once "conclusion-pipeline-defect signature=$conclusion_signature" \
@@ -225,24 +219,13 @@ reconcile_blocking_issue_root() {
     delivery_failed_episode="$(jq -r '.concluded_blocker_recovery.question_delivery_failed_episode // empty' <<< "$state")"
     # Count exits by conclusion timestamp, not across the issue's lifetime.
     if [ "$exit_count" -ge 1 ] && [ "$last_action" = needs-advisor ] \
+      && [ "$(jq -r '.concluded_blocker_recovery.escalated_episode // empty' <<< "$state")" != "$episode" ] \
       && ! jq -e '(.recut_children | type) == "array" and (.recut_children | length > 0)' <<< "$state" >/dev/null; then
       retry_failed_route=1
     elif jq -e '(.recut_children | type) == "array" and (.recut_children | length) > 0' <<< "$state" >/dev/null \
       || { [ "$exit_count" -ge 1 ] && [ "$last_episode" = "$episode" ]; }; then
-        inbox="$AGENT_HOME/supervisor-inbox"
-        escalated_episode="$(jq -r '.concluded_blocker_recovery.escalated_episode // empty' <<< "$state")"
-        if [ "$escalated_episode" != "$episode" ] && ! grep -Fq "concluded-blocker-recovery issue=#$n " "$inbox" 2>/dev/null; then
-          blockers="$(jq -r 'map(tostring) | join(",")' <<< "$dependents_json")" \
-            || { blocker_root_fail "dependents extraction failed for #$n escalation"; return 1; }
-          supervisor_inbox_append concluded-blocker-recovery \
-            "issue=#$n episode=$episode reason=repeat-after-recut blockers=$blockers" \
-            || { blocker_root_fail "repeat-conclusion escalation inbox append failed for #$n"; return 1; }
-          state_merge "$n" ".concluded_blocker_recovery.supervisor_escalated_at = (now | todate) | .concluded_blocker_recovery.escalated_episode = $(jq -cn --arg episode "$episode" '$episode')" \
-            || { blocker_root_fail "repeat-conclusion escalation write failed for #$n"; return 1; }
-          echo "issue-pipeline: blocker-root issue=#$n class=repeat action=supervisor-escalation blockers=$blockers" >&2
-          BLOCKING_ROOT_GRAPH_CHANGED=1
-        fi
-        return 0
+        blocker_repeat_escalation "$n" "$state" "$episode" "$dependents_json" "$CONCLUDED_ESCALATION_GRACE_SECONDS"
+        return $?
     fi
   elif [ "$(jq -r '.run.outcome // empty' <<< "$state")" = not-completed ] \
     && [ "$(jq -r '.concluded_blocker_recovery.auto_exits // 0' <<< "$state")" -ge 1 ] \
@@ -609,23 +592,26 @@ issue_blocker_root_summary() {
 }
 
 sweep_blocking_issue_roots() {
-  local pass graph_json issue_json n state_file_path has_open_dependents sweep_failed=0
-  local snapshot_only="${1:-}"
-  local cursor_file="$AGENT_HOME/blocker-root-sweep.cursor" cursor=0 last_done=""
+  local pass graph_json issue_json n state_file_path has_open_dependents sweep_failed=0 sweep_started_at
+  local snapshot_only="${1:-}" cursor_file="$AGENT_HOME/blocker-root-sweep.cursor" cache_file="$AGENT_HOME/blocker-root-sweep.cache.json" cursor=0 last_done=""
   local roots_done=0 roots_total=0
   local sweep_deadline=$((SECONDS + BLOCKER_ROOT_SWEEP_BUDGET_SECONDS))
   OPEN_ISSUE_BLOCKER_GRAPH_JSON='[]'
   OPEN_ISSUE_BLOCKER_GRAPH_STATUS=unknown
   cursor="$(cat "$cursor_file" 2>/dev/null || true)"
   [[ "$cursor" =~ ^[0-9]+$ ]] || cursor=0
+  blocker_root_sweep_graph_cache_load "$cursor_file" "$cache_file" "$REPO" && return 0
+  sweep_started_at="$(date +%s)"
+  if ! blocker_root_sweep_graph_cache_invalidate "$cache_file"; then
+    blocker_root_sweep_cache_invalidation_failed "$cursor_file" "$cursor" || return 1
+  fi
   for pass in 1 2; do
     if ! graph_json="$(gh issue list --repo "$REPO" --state open --limit 1000 \
       --json number,title,state,labels,author,blockedBy,blocking)"; then
       echo "sweep_blocking_issue_roots: open issue dependency graph unreadable" >&2
       return 1
     fi
-    if ! jq -e 'type == "array" and all(.[]; type == "object" and (.number | type) == "number")' \
-      <<< "$graph_json" >/dev/null; then
+    if ! blocker_root_graph_json_valid <<< "$graph_json"; then
       echo "sweep_blocking_issue_roots: open issue dependency graph malformed" >&2
       return 1
     fi
@@ -652,7 +638,7 @@ sweep_blocking_issue_roots() {
           or .native_subissue_parent == true
           or .state == "tracker" or .tracker_parent == true
         ' "$state_file_path" >/dev/null 2>&1; } \
-          && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
+          && ! jq -e 'any(.labels[]?; .name == "concluded" or .name == "released" or .name == "on-hold")' <<< "$issue_json" >/dev/null; then
           last_done="$n"
           roots_done=$((roots_done + 1))
           continue
@@ -673,10 +659,11 @@ sweep_blocking_issue_roots() {
       roots_done=$((roots_done + 1))
     done < <(jq -c --argjson cursor "$cursor" '[.[] | select((.state | ascii_downcase) == "open")] | sort_by(.number)
       | (map(select(.number > $cursor)) + map(select(.number <= $cursor)))[]' <<< "$graph_json")
-    rm -f "$cursor_file"
     cursor=0
     [ "$BLOCKING_ROOT_GRAPH_CHANGED" = 1 ] || break
   done
+  blocker_root_sweep_cache_finish "$cache_file" "$cursor_file" "$sweep_started_at" \
+    "$graph_json" "$sweep_failed"
   return "$sweep_failed"
 }
 

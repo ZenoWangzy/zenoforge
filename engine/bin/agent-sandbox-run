@@ -2,9 +2,53 @@
 # 2026-11-28 founder: 「不要沙盒，以后禁止」 and 「现在要的是效率和速度，不要搞无用的沙盒和测试」.
 # Workers run directly in their checkout on the host shell. The sandbox dropped GitHub credentials, so gh pr create and git fetch failed (#1722, #1723).
 set -euo pipefail
-repo="$3"
+provider="$1" repo="$3" capture="$4"
 shift 4
 [[ "${1:-}" == -- ]] || exit 64
 shift
 cd -- "$repo"
-exec "$@"
+if [[ -n "${ZF_SANDBOX_DIAGNOSTIC_LOG:-}" ]]; then
+  exec 3>> "$ZF_SANDBOX_DIAGNOSTIC_LOG"
+  ZF_SANDBOX_DIAGNOSTIC_FD=3
+fi
+
+report_refusal() {
+  local status="$1"
+  if [[ "$status" == 126 ]]; then
+    printf '%s\n' 'policy-denied' >&"${ZF_SANDBOX_DIAGNOSTIC_FD:-2}"
+  elif [[ "$status" == 127 ]]; then
+    printf '%s\n' 'command-missing' >&"${ZF_SANDBOX_DIAGNOSTIC_FD:-2}"
+  elif (( status >= 129 && status <= 192 )); then
+    printf 'child-signal %s\n' "$((status - 128))" >&"${ZF_SANDBOX_DIAGNOSTIC_FD:-2}"
+  fi
+}
+
+command_name="${1:-}"
+if [[ "$command_name" == */* ]]; then
+  if [[ ! -e "$command_name" ]]; then
+    printf '%s\n' 'command-missing' >&"${ZF_SANDBOX_DIAGNOSTIC_FD:-2}"
+    exit 127
+  fi
+  if [[ ! -x "$command_name" ]]; then
+    printf '%s\n' 'policy-denied' >&"${ZF_SANDBOX_DIAGNOSTIC_FD:-2}"
+    exit 126
+  fi
+elif [[ -n "$command_name" ]] && ! command -v -- "$command_name" >/dev/null 2>&1; then
+  printf '%s\n' 'command-missing' >&"${ZF_SANDBOX_DIAGNOSTIC_FD:-2}"
+  exit 127
+fi
+
+if [[ ${ZF_WORKER_BRIEF_READ_ONLY:-0} == 1 ]]; then
+  python3 "$(dirname -- "${BASH_SOURCE[0]}")/worker-read-only.py" "$provider" "$repo" "$capture" "$@" <&0 &
+else
+  "$@" <&0 &
+fi
+child_pid=$!
+trap 'kill -TERM "$child_pid" 2>/dev/null || true' TERM
+trap 'kill -INT "$child_pid" 2>/dev/null || true' INT
+trap 'kill -HUP "$child_pid" 2>/dev/null || true' HUP
+status=0
+wait "$child_pid" || status=$?
+trap - TERM INT HUP
+report_refusal "$status"
+exit "$status"

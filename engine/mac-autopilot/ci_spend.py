@@ -7,8 +7,8 @@ Waste is runner time on work whose result nobody can use:
   cancelled            a job that held a runner and was then cancelled (L64: mostly our own cancellations)
   superseded_unapproved a PR run on a head that was replaced before approval and not failed
   nonproduct_postsubmit the product Postsubmit on a [skip ci] main commit: no product code changed (L65)
-Completed runs never change, so their job minutes are cached (ci-spend-cache.json); each sample only
-fetches jobs of runs that completed since the last one. --fixture reads {"runs": [...], "jobs": {id: [...]}}
+Completed runs never change, so their job minutes are cached (ci-spend-cache.json). Queue wait samples
+reuse completed job data and refresh unfinished engine runs. --fixture reads {"runs": [...], "jobs": {id: [...]}}
 instead of calling gh (tests); its optional "prs" list stands in for the PR sizes (pr-sizes.json).
 """
 import argparse, importlib.util, json, os, re, subprocess
@@ -16,7 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 import ledger_history
 import gh_caller
-from node_health import LARGE_PR_WINDOW_DAYS, is_test_path, size_window_units
+import ci_queue_wait
+from node_health import LARGE_PR_WINDOW_DAYS, is_test_path, pct, size_window_units
 
 PR_EVENTS = ("pull_request", "pull_request_target")
 MAIN_WORKFLOW = "engine-tests"
@@ -60,11 +61,11 @@ def _nontest_added(total_additions, total_count, nodes):
 
 
 def fetch_job_minutes(runs, base):
-    """{run id: {created, jobs}} for completed runs; JOB_WORKERS calls at a time. A failed call aborts the sample, as before."""
+    """Fetch each run's job minutes and queue timestamps with bounded concurrency."""
     def one(r):
         key = str(r["id"])
         jobs = [j for page in gh_json(f"{base}/actions/runs/{key}/jobs?filter=all&per_page=100") for j in page.get("jobs", [])]
-        return key, {"created": r["created"], "jobs": job_minutes(jobs)}
+        return key, {"created": r["created"], "jobs": job_minutes(jobs), "queue_waits": ci_queue_wait.extract(jobs)}
     with ThreadPoolExecutor(max_workers=JOB_WORKERS) as pool:
         futures = [pool.submit(one, r) for r in runs]
         try:
@@ -143,6 +144,17 @@ def job_minutes(jobs):
     return out
 
 
+def pr_wall_stats(runs):
+    values = []
+    for run in runs:
+        if run["status"] != "completed" or run["event"] not in PR_EVENTS:
+            continue
+        start, end = ts(run.get("started")), ts(run.get("updated"))
+        if start and end:
+            values.append(max(0.0, (end - start).total_seconds() / 60))
+    return len(values), round(pct(values, .5), 1) if values else None, round(pct(values, .9), 1) if values else None
+
+
 def approved_heads(units):
     # why 2026-11-18: 36.6% waste was 682 of 719 min superseded_unapproved; those heads were approval-carried merge shas, never 40-char results.
     heads = set()
@@ -165,7 +177,9 @@ def classify(runs, minutes, approved):
     newest = {}
     for r in runs:
         newest.setdefault(r["branch"], r["head"])
-    total, by = 0.0, {"cancelled": 0.0, "superseded_unapproved": 0.0, "nonproduct_postsubmit": 0.0}
+    total = 0.0
+    pr_total_seconds, pr_failed_cancelled_seconds = 0, 0
+    by = {"cancelled": 0.0, "superseded_unapproved": 0.0, "nonproduct_postsubmit": 0.0}
     for r in runs:
         rows = minutes.get(str(r["id"]))
         if rows is None:
@@ -173,6 +187,12 @@ def classify(runs, minutes, approved):
         run_min = sum(m for _, m in rows)
         total += run_min
         cancelled = sum(m for c, m in rows if c == "cancelled")
+        if r["event"] in PR_EVENTS:
+            for conclusion, job_min in rows:
+                seconds = round(job_min * 60)
+                pr_total_seconds += seconds
+                if conclusion in ("failure", "cancelled"):
+                    pr_failed_cancelled_seconds += seconds
         if r["event"] == "workflow_dispatch" and r["branch"] == "main" and r["name"] == "CI" and r["skip_ci"]:
             by["nonproduct_postsubmit"] += run_min
         elif (r["event"] in PR_EVENTS and r["head"] != newest.get(r["branch"]) and r["head"] not in approved
@@ -183,6 +203,7 @@ def classify(runs, minutes, approved):
     waste = sum(by.values())
     return {"total_min": round(total), "waste_min": round(waste),
             "waste_pct": round(100 * waste / total, 1) if total else None,
+            "pr_failed_cancelled_pct": 100 * pr_failed_cancelled_seconds / pr_total_seconds if pr_total_seconds else None,
             "by_reason": {k: round(v) for k, v in by.items()}}
 
 
@@ -222,7 +243,7 @@ def main_verdicts(runs, minutes, now):
 def run_rows(raw):
     return sorted(({"id": r["id"], "name": r.get("name") or "", "event": r.get("event") or "",
                     "branch": r.get("head_branch") or "", "head": r.get("head_sha") or "",
-                    "created": r.get("created_at") or "", "updated": r.get("updated_at") or "",
+                    "created": r.get("created_at") or "", "started": r.get("run_started_at") or "", "updated": r.get("updated_at") or "",
                     "status": r.get("status"), "conclusion": r.get("conclusion"),
                     "skip_ci": ((r.get("head_commit") or {}).get("message") or "").startswith("[skip ci]")}
                    for r in raw), key=lambda r: r["created"], reverse=True)
@@ -262,28 +283,55 @@ def main():
         engine_raw = None
         if args.engine_repo:
             pages = gh_json(f"repos/{args.engine_repo}/actions/workflows/engine-tests.yml/runs"
-                            f"?branch=main&event=push&per_page=100&created=>={since:%Y-%m-%dT%H:%M:%SZ}")
+                            f"?per_page=100&created=>={since:%Y-%m-%dT%H:%M:%SZ}")
             engine_raw = [r for page in pages for r in page.get("workflow_runs", [])]
     runs = run_rows(raw)
     engine_runs = run_rows(engine_raw or [])
-    for repo_runs, repo_base in ((runs, base), (engine_runs, f"repos/{args.engine_repo}")):
-        todo = [r for r in repo_runs if r["status"] == "completed" and str(r["id"]) not in cache]
+    queue_path = os.path.join(a, "ci-queue-wait-cache.json")
+    try:
+        queue_cache = json.load(open(queue_path))
+    except (OSError, ValueError):
+        queue_cache = {}
+    observed = {}
+    for repo_runs, repo_base, engine in ((runs, base, False), (engine_runs, f"repos/{args.engine_repo}", True)):
+        todo = [r for r in repo_runs if (engine and r["status"] != "completed") or
+                (r["status"] == "completed" and (str(r["id"]) not in cache or
+                 (engine and str(r["id"]) not in queue_cache)))]
+        needed = [r for r in todo if str(r["id"]) not in observed]
         if fixture:
-            for r in todo:
+            fetched = {}
+            for r in needed:
                 key = str(r["id"])
-                cache[key] = {"created": r["created"], "jobs": job_minutes(fixture["jobs"].get(key, []))}
+                jobs = fixture["jobs"].get(key, [])
+                fetched[key] = {"created": r["created"], "jobs": job_minutes(jobs), "queue_waits": ci_queue_wait.extract(jobs)}
         else:
-            cache.update(fetch_job_minutes(todo, repo_base))
+            fetched = dict(fetch_job_minutes(needed, repo_base))
+        observed.update(fetched)
+        observed_at = now if args.now else datetime.now(timezone.utc)
+        for r in todo:
+            key, entry = str(r["id"]), observed[str(r["id"])]
+            if r["status"] == "completed":
+                cache[key] = {"created": entry["created"], "jobs": entry["jobs"]}
+            if engine:
+                queue_cache[key] = {"created": entry["created"], "queue_waits": entry["queue_waits"],
+                                    "observed_at": f"{observed_at:%Y-%m-%dT%H:%M:%SZ}",
+                                    "queue_engine": True, "queue_event": r["event"], "queue_branch": r["branch"]}
     keep = now - timedelta(hours=max(24, args.hours))
     cache = {k: v for k, v in cache.items() if (ts(v.get("created")) or now) >= keep}
+    queue_cache = {k: v for k, v in queue_cache.items() if (ts(v.get("created")) or now) >= keep or
+                   any((start := ts(j.get("started_at"))) and start >= keep for j in v.get("queue_waits", []))}
 
     units = ledger_history.load_units(a)
     minutes = {k: v["jobs"] for k, v in cache.items()}
     doc = classify(runs, minutes, approved_heads(units))
+    wall_count, wall_p50, wall_p90 = pr_wall_stats(runs)
+    doc.update({"pr_wall_p50_min": wall_p50 if wall_count >= 5 else None,
+                "pr_wall_p90_min": wall_p90 if wall_count >= 5 else None})
     if engine_raw is not None:
         doc["main_push"] = main_verdicts(engine_runs, minutes, now)
+        doc["queue_wait"] = ci_queue_wait.summarize(queue_cache, now)
     doc.update({"sampled_at": f"{now:%Y-%m-%dT%H:%M:%SZ}", "window_hours": args.hours, "runs": len(runs)})
-    outputs = [(cache_path, cache), (os.path.join(a, "ci-spend.json"), doc)]
+    outputs = [(cache_path, cache), (queue_path, queue_cache), (os.path.join(a, "ci-spend.json"), doc)]
     # PR sizes for node_health's rework-by-size table (bigger PRs need more repair rounds).
     size_path = os.path.join(a, "pr-sizes.json")
     if fixture:
@@ -316,6 +364,7 @@ def main():
         os.replace(path + ".tmp", path)
     print(f"ci spend {doc['sampled_at']} window={args.hours:g}h total={doc['total_min']}min "
           f"waste={doc['waste_min']}min ({doc['waste_pct']}%) {doc['by_reason']}")
+    print(f"  pr_wall_p50_min={wall_p50} pr_wall_p90_min={wall_p90} samples={wall_count}")
     if "main_push" in doc:
         print(f"  main push {doc['main_push']}")
     rows = breakdown(runs, minutes)

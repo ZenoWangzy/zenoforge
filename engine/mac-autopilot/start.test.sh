@@ -143,6 +143,9 @@ resolved="$(env -u MAC_AUTOPILOT_ROOT -u MAC_AUTOPILOT_SUPERVISOR_DIR -u MAC_AUT
 resolved="$(env -u MAC_AUTOPILOT_ROOT -u MAC_AUTOPILOT_SUPERVISOR_DIR -u MAC_AUTOPILOT_RUNTIME_DIR \
   bash -c 'source "$1/runtime-env.sh"; printf "%s" "$MAC_AUTOPILOT_ROOT"' _ "$script_dir")"
 [[ "$resolved" == "$repo_root" ]] || fail "repo copy resolved $resolved"
+factory_repo="$(env HOME="$fixture/temp-home" AGENT_HOME="$fixture/default-factory-home" ZF_REPO=fixture/target \
+  bash -c 'source "$1/runtime-env.sh"; source "$1/runtime-env.sh"; printf %s "$ZF_REPO"' _ "$script_dir")"
+[[ "$factory_repo" == fixture/target ]] || fail 'default factory identity overrode the issue repository on a repeated runtime env load'
 
 # L27：已知年龄的旧时间戳必须解析出正确 epoch（age>0），不能静默回退 now。
 source "$script_dir/runtime-env.sh"
@@ -150,6 +153,12 @@ source "$script_dir/runtime-env.sh"
 [[ -z "$(ap_iso_epoch not-a-time)" ]] || fail 'ap_iso_epoch must return empty on garbage'
 [[ "$(ap_oom_command 5)" == journalctl* ]] || fail 'Linux OOM probe not journalctl'
 declare -F platform_require pid_live pid_start_id >/dev/null || fail 'runtime-env.sh did not load the platform layer and the process helpers'
+
+temp_home="$fixture/temp-home"
+caller_tmp="$fixture/caller-tmp"
+default_tmp="$(env -u AP_TMPDIR HOME="$temp_home" TMPDIR=/tmp bash -c 'uname() { printf "Linux\n"; }; stat() { printf "tmpfs\n"; }; source "$1/runtime-env.sh"; printf %s "$AP_TMPDIR"' _ "$script_dir")"
+caller_tmp_actual="$(env HOME="$temp_home" TMPDIR=/tmp AP_TMPDIR="$caller_tmp" bash -c 'uname() { printf "Linux\n"; }; stat() { printf "tmpfs\n"; }; source "$1/runtime-env.sh"; printf %s "$AP_TMPDIR"' _ "$script_dir")"
+[[ -n "$default_tmp" && "$default_tmp" != *vecta* && "$caller_tmp_actual" == "$caller_tmp" ]] || fail 'runtime temp path did not use a target-neutral default and caller override'
 
 # worker 继承本机测试库地址；显式给出的 PGTEST_URL 优先。
 [[ "$(env -u PGTEST_URL bash -c 'source "$1/runtime-env.sh"; printf %s "$PGTEST_URL"' _ "$script_dir")" == postgresql://example@127.0.0.1:5432/postgres ]] || fail 'runtime env does not give workers the local test Postgres'

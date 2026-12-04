@@ -70,6 +70,12 @@ dispatch_unit_fixture() {
 graphql_query_fixture() {
   gh api graphql -f 'query=query { viewer { login } }'
 }
+graphql_issue_fixture() {
+  gh api graphql -f 'query=query { issue(number: 1) { state } }'
+}
+timeout_profile_fixture() {
+  gh_timeout -k 1 1s issue list --repo fixture --limit 1
+}
 dispatch_graphql_fixture() {
   gh api graphql -f 'query=mutation { closeIssue }'
 }
@@ -103,8 +109,9 @@ cmp "$AGENT_HOME/record.before" "$AGENT_HOME/record.after"
 
 DRY_RUN=0 dispatch_unit_fixture
 graphql_query_fixture > /dev/null
+graphql_issue_fixture > /dev/null
 dispatch_graphql_fixture > /dev/null
-gh_timeout -k 1 1s issue list --repo fixture --limit 1 > /dev/null
+timeout_profile_fixture > /dev/null
 ZF_CALL_PROFILE_TICK_ID=child-tick bash -c 'source "$1"; gh issue list --repo fixture --limit 1' _ "$SCRIPT_DIR/lib.sh" > /dev/null
 unset ZF_CALL_PROFILE_TICKET_CATEGORY
 dynamic_category_fixture > /dev/null
@@ -121,6 +128,8 @@ grep -Fq $'pipeline-system\tgh\trecord-write\tcall-profile.test.sh:record_fixtur
 grep -Fq $'pipeline-system\tgh\tapi-read\tcall-profile.test.sh:delayed_api_fixture:' <<< "$summary"
 grep -Fq $'pipeline-system\tsystemd-run\tdispatch-write\tcall-profile.test.sh:dispatch_unit_fixture:' <<< "$summary"
 grep -Fq $'pipeline-system\tgh\tapi-read\tcall-profile.test.sh:graphql_query_fixture:' <<< "$summary"
+grep -Fq $'pipeline-system\tgh\tapi-read\tcall-profile.test.sh:graphql_issue_fixture:' <<< "$summary"
+grep -Fq $'pipeline-system\tgh\tapi-read\tcall-profile.test.sh:timeout_profile_fixture:' <<< "$summary"
 grep -Fq $'pipeline-system\tgh\tdispatch-write\tcall-profile.test.sh:dispatch_graphql_fixture:' <<< "$summary"
 grep -Fq $'pipeline-system\tgit\texternal-read\tcall-profile.test.sh:run_same_input:' <<< "$summary"
 grep -Fq $'pipeline-system\tjq\tlocal\tcall-profile.test.sh:run_same_input:' <<< "$summary"

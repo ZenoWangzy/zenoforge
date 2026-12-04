@@ -314,11 +314,85 @@ intake_priority_judge() {
   printf '%s\n' "$result"
 }
 
+intake_priority_place_continuation() (
+  local cache_file="$1" issue_file="$2" issue_number="$3" route="$4" parent="$5" temp_dir="$6" issue_parent="$7"
+  local tree flat theme root marker
+  tree="$(cat -- "$cache_file")" || return 1
+  flat="$(roadmap_flatten "$tree")" || return 1
+  theme="$(jq -er --argjson route "$route" '.[] | select(.number == $route and .depth == 2) | .parent' <<< "$flat")" || return 1
+  marker="$(jq -r 'try ((.body // "") | capture("\\[zenoforge-continuation:(?<root>[1-9][0-9]*):(?<sequence>[1-9][0-9]*)\\]")) catch empty | .root' <<< "$parent")" || return 1
+  root="${marker:-$route}"
+  coord_with_ticket "issue-$root" -- intake_priority_place_continuation_locked \
+    "$cache_file" "$issue_file" "$issue_number" "$temp_dir" "$issue_parent" "$theme" "$root"
+)
+
+intake_priority_place_continuation_locked() (
+  local cache_file="$1" issue_file="$2" issue_number="$3" temp_dir="$4" issue_parent="$5" theme="$6" root="$7"
+  local siblings marked pending_dir pending pending_number pending_issue pending_id lock_fd
+  local continuation number title sequence created created_id tree_file output
+  pending_dir="$AGENT_HOME/state/intake-continuations/$(printf '%s' "$REPO" | sha256sum | cut -d' ' -f1)"
+  mkdir -p -- "$pending_dir" || return 1
+  exec {lock_fd}>"$pending_dir/$root.lock" || return 1
+  flock -x "$lock_fd" || return 1
+  pending="$pending_dir/$root.pending"
+  siblings="$(ZF_GH_NO_CACHE=1 gh_issue_subissues_fetch "$REPO" "$theme")" || return 1
+  if [[ -s "$pending" ]]; then
+    pending_number="$(cat -- "$pending")" || return 1
+    [[ "$pending_number" =~ ^[1-9][0-9]*$ ]] || return 1
+    pending_issue="$(ZF_GH_NO_CACHE=1 gh api "repos/$REPO/issues/$pending_number")" || return 1
+    jq -e --arg root "$root" '(.body // "") | contains("[zenoforge-continuation:" + $root + ":")' <<< "$pending_issue" >/dev/null || return 1
+    if ! jq -e --argjson number "$pending_number" 'any(.[]; .number == $number)' <<< "$siblings" >/dev/null; then
+      pending_id="$(jq -er '.id | select(type == "number" and . > 0)' <<< "$pending_issue")" || return 1
+      guarded_write gh api "repos/$REPO/issues/$theme/sub_issues" --method POST -F "sub_issue_id=$pending_id" >/dev/null || return 1
+      gh_issue_subissues_invalidate "$REPO" "$theme"
+      siblings="$(ZF_GH_NO_CACHE=1 gh_issue_subissues_fetch "$REPO" "$theme")" || return 1
+    fi
+    : > "$pending" || return 1
+  fi
+  marked="$(jq -c --arg root "$root" '
+    [ .[] as $issue
+      | (try (($issue.body // "") | capture("\\[zenoforge-continuation:(?<root>[1-9][0-9]*):(?<sequence>[1-9][0-9]*)\\]")) catch empty)
+      | select(.root == $root) | {issue:$issue,sequence:(.sequence | tonumber)} ]
+  ' <<< "$siblings")" || return 1
+  continuation="$(jq -c '[.[] | select(.issue.state == "open" and (.issue.sub_issues_summary.total // 100) < 100)] | sort_by(.sequence) | last | .issue // empty' <<< "$marked")" || return 1
+  if [[ -z "$continuation" ]]; then
+    title="$(jq -er --argjson root "$root" '.[] | select(.number == $root) | .title' <<< "$siblings")" || return 1
+    sequence="$(jq -r '([.[].sequence, 1] | max) + 1' <<< "$marked")" || return 1
+    ensure_auto_filed_label "$REPO" || return 1
+    created="$(guarded_write gh api -X POST "repos/$REPO/issues" -f "title=$title ($sequence)" \
+      -f "body=[zenoforge-continuation:$root:$sequence]" -f 'labels[]=roadmap-epic' -f 'labels[]=auto-filed')" || return 1
+    number="$(jq -er '.number | select(type == "number" and . > 0)' <<< "$created")" || return 1
+    created_id="$(jq -er '.id | select(type == "number" and . > 0)' <<< "$created")" || return 1
+    printf '%s\n' "$number" > "$pending" || return 1
+    guarded_write gh api "repos/$REPO/issues/$theme/sub_issues" --method POST -F "sub_issue_id=$created_id" >/dev/null || return 1
+    gh_issue_subissues_invalidate "$REPO" "$theme"
+    : > "$pending" || return 1
+    continuation="$created"
+  fi
+  number="$(jq -er '.number | select(type == "number" and . > 0)' <<< "$continuation")" || return 1
+  if [[ "$issue_parent" == */repos/"$REPO"/issues/"$number" ]]; then
+    printf '%s\n' "$number"
+    return 0
+  fi
+  title="$(jq -er '.title | select(type == "string")' <<< "$continuation")" || return 1
+  tree_file="$temp_dir/continuation-tree.json"
+  jq --argjson theme "$theme" --argjson number "$number" --arg title "$title" '
+    if any(.. | objects; .number? == $number) then .
+    else (.roots[] | .. | objects | select(.number? == $theme) | .children) +=
+      [{number:$number,title:$title,state:"OPEN",labels:["roadmap-epic"],children:[]}]
+    end
+  ' "$cache_file" > "$tree_file" || return 1
+  output="$(roadmap_place_issue "$tree_file" "$issue_number" "$(cat -- "$issue_file")" '' "$number" 2>&1)" \
+    || { printf '%s\n' "$output" >&2; return 1; }
+  printf '%s\n' "$number"
+)
+
 intake_priority_place_route() {
-  local REPO="$1" issue_file="$2" issue_number="$3" route="$4" cache_file="${ZF_ROADMAP_TREE_CACHE_FILE:-}" tree='' temp_dir='' rc
+  local REPO="$1" issue_file="$2" issue_number="$3" route="$4" cache_file="${ZF_ROADMAP_TREE_CACHE_FILE:-}" tree='' temp_dir='' parent total result rc issue_parent
   if [[ "$route" == none-fits ]]; then
     # Creation-time placement can fail under a REST backoff (row 580); a parented issue keeps the no-op.
     gh api "repos/$REPO/issues/$issue_number" --jq '.parent_issue_url // empty' >/dev/null || return 1
+    printf '%s\n' "$route"
     return 0
   fi
   if [[ -n "$cache_file" && -r "$cache_file" ]]; then
@@ -333,12 +407,33 @@ intake_priority_place_route() {
       return 1
     fi
   fi
-  if roadmap_place_issue "$cache_file" "$issue_number" "$(cat -- "$issue_file")" '' "$route"; then
-    rc=0
-  else
-    rc=$?
+  parent="$(ZF_GH_NO_CACHE=1 gh api "repos/$REPO/issues/$route" --jq '{number,title,body,sub_issues_summary}')" || return 1
+  total="$(jq -er '.sub_issues_summary.total | select(type == "number" and . >= 0)' <<< "$parent")" || return 1
+  result=''
+  rc=0
+  if (( total < 100 )); then
+    if result="$(roadmap_place_issue "$cache_file" "$issue_number" "$(cat -- "$issue_file")" '' "$route" 2>&1)"; then
+      result="$route"
+    else
+      rc=$?
+      if [[ "$result" == *'more than '*sub-issues* && "$result" == *'422'* ]]; then rc=0; else printf '%s\n' "$result" >&2; fi
+    fi
+  fi
+  if (( rc == 0 )) && [[ -z "$result" || "$result" != "$route" ]]; then
+    issue_parent="$(ZF_GH_NO_CACHE=1 gh api "repos/$REPO/issues/$issue_number" --jq '.parent_issue_url // empty')" || return 1
+    if [[ "$issue_parent" == */repos/"$REPO"/issues/"$route" ]]; then
+      result="$route"
+    else
+      [[ -n "$temp_dir" ]] || temp_dir="$(mktemp -d)" || return 1
+      if result="$(intake_priority_place_continuation "$cache_file" "$issue_file" "$issue_number" "$route" "$parent" "$temp_dir" "$issue_parent")"; then
+        rc=0
+      else
+        rc=$?
+      fi
+    fi
   fi
   [[ -n "$temp_dir" ]] && rm -rf -- "$temp_dir"
+  (( rc != 0 )) || printf '%s\n' "$result"
   return "$rc"
 }
 
@@ -435,11 +530,20 @@ intake_priority_apply_result() {
     encoded_label="$(jq -rn --arg label "$label" '$label | @uri')" || return 1
     guarded_write gh api -X DELETE "repos/$repo/issues/$issue_number/labels/$encoded_label" >/dev/null || return 1
   done
-  if ! route_error="$(intake_priority_place_route "$repo" "$issue_file" "$issue_number" "$route" 2>&1)"; then
+  if route_error="$(intake_priority_place_route "$repo" "$issue_file" "$issue_number" "$route" 2>&1)"; then
+    if [[ "$route_error" != "$route" ]]; then
+      [[ "$route_error" =~ ^[1-9][0-9]*$ ]] || return 1
+      intake_priority_ensure_labels "$repo" "$prefix$route_error" || return 1
+      guarded_write gh api -X POST "repos/$repo/issues/$issue_number/labels" -f "labels[]=$prefix$route_error" >/dev/null || return 1
+      encoded_label="$(jq -rn --arg label "$route_label" '$label | @uri')" || return 1
+      guarded_write gh api -X DELETE "repos/$repo/issues/$issue_number/labels/$encoded_label" >/dev/null || return 1
+    fi
+  else
     route_error="${route_error//$'\n'/; }"
     printf 'intake-priority: route placement failed for #%s: %s\n' \
       "$issue_number" "${route_error:-unknown error}" >&2
-    if [[ "$route_error" == *'API rate limit already exceeded'* && -n "${ZF_INTAKE_RATE_LIMIT_SIGNAL:-}" ]]; then
+    if [[ -n "${ZF_INTAKE_RATE_LIMIT_SIGNAL:-}" ]] \
+      && [[ "$route_error" == *'API rate limit already exceeded'* || "$route_error" == *'rate-limit backoff active'* ]]; then
       if ! (set -o noclobber; printf 'rate-limit\n' > "$ZF_INTAKE_RATE_LIMIT_SIGNAL") 2>/dev/null \
         && [[ ! -e "$ZF_INTAKE_RATE_LIMIT_SIGNAL" ]]; then
         echo 'intake-priority: could not set backlog rate-limit stop signal' >&2

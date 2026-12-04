@@ -79,10 +79,40 @@ git("update-ref", "refs/remotes/origin/main", merge_sha)
 metrics = live.health_metrics(repo, {"sha": base}, now=time.time())
 assert metrics["delivery.merged_not_live"] == 3, metrics
 assert metrics["delivery.oldest_merged_not_live_hours"] >= 79, metrics
+assert metrics["delivery.evidence_status"] == "available", metrics
 first_parent = git("rev-list", "--first-parent", "--reverse", f"{base}..origin/main").stdout.splitlines()
 assert feature_sha not in first_parent and merge_sha in first_parent, first_parent
+
+current = live.health_metrics(repo, {"sha": merge_sha}, now=0)
+assert current["delivery.merged_not_live"] == 0, current
+assert current["delivery.oldest_merged_not_live_hours"] == 0, current
+assert current["delivery.evidence_status"] == "available", current
+assert current["delivery.evidence_reason"] == "zero-backlog", current
+
+git("checkout", "-q", "-b", "unrelated", base)
+unrelated_sha = commit("packages/unrelated.txt", "unrelated\n")
+git("checkout", "-q", "main")
+nonancestor = live.health_metrics(repo, {"sha": unrelated_sha}, now=0)
+assert nonancestor["delivery.merged_not_live"] is None, nonancestor
+assert nonancestor["delivery.evidence_status"] == "unavailable", nonancestor
+assert nonancestor["delivery.evidence_reason"] == "non-ancestor-live-sha", nonancestor
+
+git("update-ref", "-d", "refs/remotes/origin/main")
+missing_origin = live.health_metrics(repo, {"sha": merge_sha}, now=0)
+assert missing_origin["delivery.merged_not_live"] is None, missing_origin
+assert missing_origin["delivery.evidence_status"] == "unavailable", missing_origin
+assert missing_origin["delivery.evidence_reason"] == "missing-origin-history", missing_origin
+git("update-ref", "refs/remotes/origin/main", merge_sha)
+
 missing = live.health_metrics(repo, None, now=0)
-assert missing == {"delivery.merged_not_live": None, "delivery.oldest_merged_not_live_hours": None}, missing
+assert missing["delivery.merged_not_live"] is None, missing
+assert missing["delivery.oldest_merged_not_live_hours"] is None, missing
+assert missing["delivery.evidence_status"] == "unavailable", missing
+assert missing["delivery.evidence_reason"] == "missing-live-evidence", missing
+invalid = live.health_metrics(repo, {"sha": "bad"}, now=0)
+assert invalid["delivery.merged_not_live"] is None, invalid
+assert invalid["delivery.evidence_status"] == "unavailable", invalid
+assert invalid["delivery.evidence_reason"] == "invalid-live-sha", invalid
 
 calls = []
 real_run = live.subprocess.run

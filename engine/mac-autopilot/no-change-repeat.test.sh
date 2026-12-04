@@ -30,6 +30,27 @@ unset AUTOPI_TEST_LIBRARY_ONLY
 decision_eval_stages() { printf '\n'; }
 
 fail() { echo "no-change-repeat.test.sh: $*" >&2; exit 1; }
+wait_for_arbiter_workers() {
+  local pid attempt
+  while IFS= read -r pid; do
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    for ((attempt = 0; attempt < 1500; attempt++)); do
+      if ! { kill -0 "$pid" 2>/dev/null || kill -0 -- "-$pid" 2>/dev/null; }; then break; fi
+      sleep 0.02
+    done
+  done < <(jq -r '.workers[]?.pid // empty' "$WORKERS" 2>/dev/null)
+}
+cleanup_no_change_repeat() {
+  local attempt
+  wait_for_arbiter_workers
+  test_env_chain_exit "$test_env_root" "$test_env_prior_exit" && return 0
+  for ((attempt = 0; attempt < 5; attempt++)); do
+    rm -rf -- "$test_env_root" 2>/dev/null && return 0
+    sleep 0.2
+  done
+  rm -rf -- "$test_env_root" 2>/dev/null || :
+}
+trap cleanup_no_change_repeat EXIT
 # The arbiter candidate gate that skips a repeated NO-CHANGE lives in no-human-wait.sh (both arbiter loops read it).
 grep -Fq supervisor_no_change_waiting "$script_dir/scheduler.d/no-human-wait.sh" || fail "no-human-wait.sh does not gate the arbiter on a repeated NO-CHANGE"
 GH_CALLS="$fixture/gh.calls"; : > "$GH_CALLS"

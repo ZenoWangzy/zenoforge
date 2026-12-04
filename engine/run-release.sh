@@ -24,7 +24,8 @@ done
 if ! dispatch_context="$(
   set -euo pipefail
   export ZF_ENGINE_DIR="$SCRIPT_DIR"
-  source "$SCRIPT_DIR/config.sh"
+  source "$SCRIPT_DIR/config.sh" || exit 1
+  source "$SCRIPT_DIR/lib.d/release-station.sh"
 
   release_config="$ZF_CONFIG_ROOT/release.json"
   [[ -f "$release_config" ]] || {
@@ -46,17 +47,27 @@ if ! dispatch_context="$(
       ;;
   esac
   runner="$ZF_REPO_DIR/$runner_rel"
-  printf '%s\n%s\n%s\n' "$ZF_REPO_DIR" "$ZF_CONFIG_ROOT" "$runner"
+  priority_file="$(release_station_priority_state_file)" || exit 1
+  printf '%s\n%s\n%s\n%s\n' "$ZF_REPO_DIR" "$ZF_CONFIG_ROOT" "$runner" "$priority_file"
 )"; then
   exit 1
 fi
 context_fields=()
 mapfile -t context_fields <<< "$dispatch_context"
-[[ ${#context_fields[@]} -eq 3 ]] || die 'could not resolve release runner configuration'
+[[ ${#context_fields[@]} -eq 4 ]] || die 'could not resolve release runner configuration'
 ZF_CONFIG_ROOT="${context_fields[1]}"
 runner="${context_fields[2]}"
+priority_file="${context_fields[3]}"
 export ZF_ENGINE_DIR ZF_CONFIG_ROOT
 
 [[ "$runner" -ef "$SCRIPT_DIR/run-release.sh" ]] && die 'release.json points back to the engine dispatcher'
 [[ -f "$runner" && -x "$runner" ]] || die "configured runner is not a regular executable file: $runner"
+
+source "$SCRIPT_DIR/lib.d/release-station.sh"
+if HAND_PRIORITY_STATE="$priority_file" release_station_teammate_gate run-release; then :; else
+  release_lock_status=$?
+  [[ "$release_lock_status" == 75 ]] && exit 75
+  die 'could not verify release workflow runs; refusing production release'
+fi
+
 exec "$runner" "$@"

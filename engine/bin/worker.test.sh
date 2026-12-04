@@ -47,8 +47,10 @@ mkdir -p "$test_root/home" "$test_root/agent-home"
 export HOME="$test_root/home" AGENT_HOME="$test_root/agent-home"
 export ZF_WORKER_HOST=local
 mkdir -p "$test_root/config-root" "$test_root/lib.d"
-cp "$script_dir/../config.sh" "$test_root/config.sh" && cp "$script_dir/../task-state.mjs" "$test_root/task-state.mjs"
+cp "$script_dir/../config.sh" "$test_root/config.sh" && cp "$script_dir/../task-state.mjs" "$test_root/task-state.mjs" && jq '.forbidden |= map(select(. != "terra")) | del(.allow_roles.terra)' "$script_dir/../model-policy.default.json" > "$test_root/config-root/model-policy.default.json"
 cp "$script_dir/../lib.d/worker-remote-handoff.sh" "$test_root/lib.d/worker-remote-handoff.sh"
+cp "$script_dir/../lib.d/model-policy.sh" "$script_dir/../lib.d/model-routing.sh" \
+  "$script_dir/../lib.d/model-policy-restrictions.sh" "$test_root/lib.d/"
 cat > "$test_root/thread-budget.sh" <<'EOF'
 agent_thread_budget() { :; }
 EOF
@@ -74,6 +76,7 @@ key=$1 cwd=$2 prompt=$3
 scratch=${WORKER_SCRATCH_ROOT:?}
 d="$scratch/luna/$key"
 mkdir -p "$d"
+[[ -z ${ZF_TEST_EVENT_LOG:-} ]] || printf '%s\n' backend >> "$ZF_TEST_EVENT_LOG"
 if [[ $backend == luna && ${FAKE_REMOTE_LUNA:-0} == 1 ]]; then exec "$REAL_LUNA_SCRIPT" "$@"; fi
 if [[ $backend == zc && ${FAKE_REMOTE_ZC:-0} == 1 ]]; then exec "$REAL_ZC_SCRIPT" "$@"; fi
 if [[ $backend == zc ]]; then mode=${FAKE_ZC_MODE:-success}; else mode=${FAKE_LUNA_MODE:-success}; fi
@@ -82,11 +85,15 @@ if [[ $backend == luna ]]; then
   printf '%s\n' "${CODEX_MODEL:-gpt-6-luna}" >> "$d/models"
   cat "$prompt" >> "$d/briefs"
   printf '%s\n' "${4:-}" >> "$d/schemas"
+  if [[ ${CODEX_MODEL:-} == gpt-6.1-terra && -f $d/slow-stop-started && ! -f $d/slow-stop-finished ]]; then touch "$d/overlap"; fi
 fi
 if [[ $mode == capacity && ${CODEX_MODEL:-gpt-6-luna} != "${FAKE_CAPACITY_MODEL:-gpt-6.1-terra}" ]]; then mode=success; fi
 if [[ $mode == capacity_fatal ]]; then
   if [[ ${CODEX_MODEL:-gpt-6-luna} == gpt-6.1-terra ]]; then mode=capacity_always; else mode=fatal; fi
 fi
+if [[ $mode == sequence ]]; then case ${CODEX_MODEL:-gpt-6-luna} in gpt-6-luna) mode=${FAKE_RESULT_LUNA:-success} ;;
+  gpt-6.1-terra) mode=${FAKE_RESULT_TERRA:-success} ;; gpt-6.1-sol) mode=${FAKE_RESULT_SOL:-success} ;; esac; fi
+if [[ $mode == capacity_once ]]; then if [[ -f $d/attempted-${CODEX_MODEL} ]]; then mode=success; else touch "$d/attempted-${CODEX_MODEL}"; mode=capacity_always; fi; fi
 if [[ $mode == builtin_info ]]; then
   printf 'ZCode Built-in missing\n' >> "$d/stderr.log"
   sleep 0.3
@@ -126,13 +133,37 @@ if [[ $mode == auth_turn_failed ]]; then
   printf '%s\n' '{"type":"turn.failed","error":{"code":"authentication_error","message":"Authentication failed: token expired (401)"}}' > "$d/events.jsonl"
   exit 1
 fi
-if [[ $mode == model_not_found ]]; then
-  printf '%s\n' '{"type":"turn.failed","error":{"code":"model_not_found","message":"The requested model is not supported"}}' > "$d/events.jsonl"
+if [[ $mode == model_not_found || $mode == model_404 || $mode == model_404_turn_failed ]]; then
+  if [[ $mode == model_404 ]]; then printf '%s\n' "{\"type\":\"error\",\"status\":404,\"message\":\"Model ${CODEX_MODEL:-gpt-6-luna} not found\"}" > "$d/events.jsonl"; elif [[ $mode == model_404_turn_failed ]]; then printf '%s\n' "{\"type\":\"turn.failed\",\"status\":404,\"message\":\"Model ${CODEX_MODEL:-gpt-6-luna} not supported\"}" > "$d/events.jsonl"; else printf '%s\n' '{"type":"turn.failed","error":{"code":"model_not_found","message":"The requested model is not supported"}}' > "$d/events.jsonl"; fi
   exit 1
 fi
 [[ $mode == gated ]] && { sleep 7; mode=success; }   # queued at the capacity gate past the stall threshold
 [[ $mode == hang || $mode == builtin_noise || $mode == queued ]] || echo $$ > "$d/codex.pid"   # real backends write it once past the capacity gate
+if [[ $mode == retry_progress ]]; then
+  for i in {1..30}; do
+    printf '%s\n' '{"type":"error","message":"Reconnecting... 1/5"}' >> "$d/events.jsonl"
+    (( i % 5 != 0 )) || printf '%s\n' '{"type":"item.completed","item":{"type":"reasoning"}}' >> "$d/events.jsonl"
+    sleep 0.1
+  done
+  mode=success
+fi
 case "$mode" in
+  retry_stall)
+    trap 'touch "$d/retry-terminated"; exit 143' TERM
+    while :; do
+      printf '%s\n' '{"type":"error","message":"Reconnecting... 1/5"}' >> "$d/events.jsonl"
+      printf '%s\n' 'Reconnecting... 1/5' 'network still waiting' >> "$d/stderr.log"; sleep 0.1
+    done
+    ;;
+  unsupported)
+    printf '%s\n' 'The selected model is not supported when using Codex with a ChatGPT account' >> "$d/stderr.log"; exit 1
+    ;;
+  unsupported_feature|command_output_error) event='{"type":"turn.failed","error":{"message":"feature not supported when using Codex with a ChatGPT account"}}'; [[ $mode != command_output_error ]] || event='{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"{\"type\":\"error\",\"message\":\"model gpt-6-luna not supported\"}"}}'; printf '%s\n' "$event" > "$d/events.jsonl"; exit 1 ;;
+  overload)
+    printf '%s\n' '{"type":"error","error":{"code":"overloaded_error","message":"server overloaded"}}' > "$d/events.jsonl"; exit 1
+    ;;
+  capacity_running) trap 'touch "$d/capacity-terminated"; exit 143' TERM; printf '%s\n' '{"type":"error","message":"Selected model is at capacity"}' > "$d/events.jsonl"; while :; do sleep 0.1; done ;;
+  capacity_slow_stop) trap 'sleep 2; touch "$d/slow-stop-finished"; exit 143' TERM; touch "$d/slow-stop-started"; printf '%s\n' '{"type":"error","message":"Selected model is at capacity"}' > "$d/events.jsonl"; while :; do sleep 0.1; done ;;
   hang|builtin_noise)
     : > "$d/events.jsonl"
     printf 'partial from %s\n' "$backend" > "$cwd/.partial-from-$backend"
@@ -162,7 +193,7 @@ case "$mode" in
     exit 1
     ;;
   capacity|capacity_always)
-    printf '{"error":"Selected model is at capacity"}\n' > "$d/events.jsonl"
+    printf '%s\n' '{"type":"error","message":"Selected model is at capacity"}' > "$d/events.jsonl"
     exit 1
     ;;
   capacity_success)
@@ -217,8 +248,9 @@ BACKEND
 }
 # The worker finds its backends beside itself; the scratch root has no bin/ (10-30 rc=127 on every dispatch).
 make_fake_backends "$test_root/bin"
-cp "$script_dir/worker-remote.py" "$test_root/bin/worker-remote.py"
-cp "$script_dir/agent-sandbox-run" "$test_root/bin/agent-sandbox-run"
+ln -s "$script_dir/../mac-autopilot" "$test_root/mac-autopilot"
+cp "$script_dir/worker-remote.py" "$script_dir/worker_remote_login.py" "$test_root/bin/"
+cp "$script_dir/agent-sandbox-run" "$script_dir/worker-brief.sh" "$test_root/bin/"
 chmod +x "$test_root/bin/worker-remote.py"
 cp "$worker_script" "$test_root/bin/worker"; worker_script="$test_root/bin/worker"
 cp "$script_dir/zc" "$test_root/bin/real-zc"
@@ -235,7 +267,13 @@ while (($#)) && [[ $1 != -- ]]; do shift; done
 [[ ${1:-} == -- ]] && shift
 exec "$@"
 EOF
+cat > "$test_root/bin/zf-issue-transition" <<'EOF'
+#!/usr/bin/env bash
+printf 'transition %s\n' "$*" >> "$ZF_TEST_EVENT_LOG"
+[[ ${ZF_TEST_TRANSITION_FAIL:-0} != 1 ]]
+EOF
 chmod +x "$test_root/bin/systemctl" "$test_root/bin/systemd-run"
+chmod +x "$test_root/bin/zf-issue-transition"
 cat > "$test_root/bin/zf-stop" <<'EOF'
 #!/usr/bin/env bash
 exec bash "$ZF_TEST_WORKER_STOP_SCRIPT" "$@"
@@ -244,6 +282,12 @@ chmod +x "$test_root/bin/zf-stop"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 assert_file_contains() { grep -Fq -- "$2" "$1" || fail "expected '$2' in $1"; }
+init_worker_repo() {
+  git -C "$1" init -q
+  git -C "$1" remote get-url origin >/dev/null 2>&1 ||
+    git -C "$1" remote add origin https://github.com/team/worker-tests.git
+  git -C "$1" config url."$1".insteadOf https://github.com/team/worker-tests.git
+}
 
 run_case() {
   local name=$1 expected_rc=$2 zc_mode=$3 luna_mode=$4 stall_seconds=$5 timeout_seconds=$6
@@ -270,7 +314,7 @@ run_case() {
     printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$agent_home/codex-exhausted-until"
   fi
   [[ -z $breaker ]] || touch "$root/tmp/${breaker}-breaker"
-  git -C "$wt" init -q
+  init_worker_repo "$wt"
   git -C "$wt" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
   printf 'same brief for both backends\n' > "$prompt"
   if [[ $name == capacity ]]; then
@@ -299,15 +343,19 @@ run_case() {
 }
 
 run_prompt_case() {
-  local name=$1 prompt=$2 home=$3 expected_rc=$4
+  local name=$1 prompt=$2 home=$3 expected_rc=$4 cwd=${5:-$test_root} gh_fail=${6:-0}
   local root="$test_root/$name/.scratch" agent_home="$test_root/$name/agent-home" rc=0
+  local event_log="$test_root/$name.events"
   mkdir -p "$root/tmp" "$home" "$agent_home"
+  init_worker_repo "$home"
+  init_worker_repo "$cwd"
   if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-10}" \
     env HOME="$home" AGENT_HOME="$agent_home" CODEX_MODEL=gpt-6-luna \
       WORKER_SCRATCH_ROOT="$root" WORKER_BACKEND=luna \
       WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
+      PATH="$test_root/bin:$PATH" ZF_TEST_EVENT_LOG="$event_log" ZF_TEST_TRANSITION_FAIL="$gh_fail" \
       FAKE_ZC_MODE=success FAKE_LUNA_MODE=success \
-      bash "$worker_script" "$name" "$test_root" "$prompt" \
+      bash "$worker_script" "$name" "$cwd" "$prompt" \
       > "$test_root/$name.stdout" 2> "$test_root/$name.stderr"; then
     rc=0
   else
@@ -344,7 +392,7 @@ auto_agent_home="$test_root/auto-missing-zc/agent-home"
 auto_worktree="$test_root/auto-missing-zc/worktree"
 auto_prompt="$test_root/auto-missing-zc/brief.md"
 mkdir -p "$auto_root/tmp" "$auto_root/luna" "$auto_home" "$auto_agent_home" "$auto_worktree"
-git -C "$auto_worktree" init -q
+init_worker_repo "$auto_worktree"
 git -C "$auto_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'same brief for both backends\n' > "$auto_prompt"
 [[ ! -e "$auto_root/zc-src" && ! -e "$auto_agent_home/zcode-exhausted-until" &&
@@ -411,7 +459,7 @@ stale_home="$stale_case/home"; stale_agent_home="$stale_case/agent-home"
 stale_zcode="$stale_root/zc-src/bin/zcode"; stale_probe_log="$test_root/zc-stale-cache.probe-log"
 stale_cache="$stale_root/tmp/zc-runnable"; stale_alerts="$stale_agent_home/logs/head-watch.alerts"
 mkdir -p "$stale_root/tmp" "$stale_root/luna" "$stale_root/zc-src/bin" "$stale_home" "$stale_agent_home" "$stale_wt"
-git -C "$stale_wt" init -q
+init_worker_repo "$stale_wt"
 git -C "$stale_wt" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'stale cache brief\n' > "$stale_prompt"
 write_stale_zcode() {  # $1 = the --version probe's exit code, $2 = stub path (default $stale_zcode); rewriting refreshes the mtime
@@ -564,6 +612,7 @@ env HOME="$test_root/missing-home" WORKER_SCRATCH_ROOT="$test_root/missing/.scra
   bash "$worker_script" test-missing "$test_root" 'brief text, not a path' > /dev/null 2> "$test_root/missing.stderr" || missing_rc=$?
 [[ $missing_rc == 2 ]] || fail "missing prompt file returned rc=$missing_rc, expected 2"
 assert_file_contains "$test_root/missing.stderr" 'worker: prompt file not found: brief text, not a path'
+assert_file_contains "$test_root/missing/.scratch/luna/test-missing/startup-error.log" 'worker: prompt file not found: brief text, not a path'
 printf 'PASS a prompt that is not a file fails with rc=2\n'
 
 brief_home="$test_root/session-home"
@@ -574,17 +623,25 @@ Issue: #6039
 STOP: use the existing main behavior for unknown products.
 BRIEF
 run_prompt_case brief-missing-existing-path "$brief_prompt" "$brief_home" 2
-assert_file_contains "$test_root/brief-missing-existing-path.stderr" 'worker: brief lacks "Existing path: <file:line of how main already handles the nearest sibling case>" (or "Existing path: none, <why>")'
+assert_file_contains "$test_root/brief-missing-existing-path.stderr" 'Existing path: none, no comparable path'
 printf 'PASS a session brief without Existing path fails with rc=2\n'
 
 brief_prompt="$brief_home/.zenoforge/briefs/allow.md"
-cat > "$brief_prompt" <<'BRIEF'
+printf '%s\n' 'Prior art: https://docs.github.com/en/rest/issues/timeline Theory: systems' 'History checked: none' 'Merge: lane' > "$brief_prompt"; cat >> "$brief_prompt" <<'BRIEF'
 Issue: #6039
 STOP: use the existing main behavior for unknown products.
 Existing path: receipt-document-entry.ts:3405 new-SKU on confirm
 BRIEF
-run_prompt_case brief-with-existing-path "$brief_prompt" "$brief_home" 0
+brief_wt="$test_root/brief-worktree"
+mkdir -p "$brief_wt"
+git -C "$brief_wt" init -q
+git -C "$brief_wt" remote add origin https://github.com/ZenoWangzy/zenoforge.git
+run_prompt_case brief-with-existing-path "$brief_prompt" "$brief_home" 0 "$brief_wt"
 [[ $(cat "$test_root/brief-with-existing-path/.scratch/luna/brief-with-existing-path/backend") == luna ]] || fail 'valid session brief did not reach the backend'
+[[ $(sed -n '1p' "$test_root/brief-with-existing-path.events") == 'transition 6039 ready-for-agent zf-launch' ]] || fail 'issue eligibility was not recorded before the worker backend started'
+[[ $(sed -n '2p' "$test_root/brief-with-existing-path.events") == backend ]] || fail 'worker backend did not follow eligibility recording'
+run_prompt_case brief-eligibility-write-failed "$brief_prompt" "$brief_home" 1 "$brief_wt" 1
+[[ $(wc -l < "$test_root/brief-eligibility-write-failed.events") == 1 ]] || fail 'worker backend started after eligibility recording failed'
 printf 'PASS a session brief with Existing path reaches the backend\n'
 
 outside_prompt="$test_root/outside-brief-path/prompt.md"
@@ -597,35 +654,7 @@ run_prompt_case outside-session-brief "$outside_prompt" "$brief_home" 0
 [[ $(cat "$test_root/outside-session-brief/.scratch/luna/outside-session-brief/backend") == luna ]] || fail 'prompt outside the session brief paths did not reach the backend'
 printf 'PASS a prompt outside the session brief paths needs no Existing path\n'
 
-run_case capacity 0 success capacity 8 4 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'terra capacity did not retry on default exactly once'
-assert_file_contains "$CASE_DIR/stderr.log" 'model-fallback gpt-6.1-terra -> default'
-[[ $(wc -l < "$CASE_DIR/briefs") == 2 ]] || fail 'fallback did not reuse the brief'
-[[ $(sort -u "$CASE_DIR/briefs") == 'same brief for both backends' ]] || fail 'fallback changed the brief'
-[[ $(wc -l < "$CASE_DIR/schemas") == 2 ]] || fail 'fallback did not preserve schema argument'
-[[ $(sort -u "$CASE_DIR/schemas") == "$test_root/capacity/schema.json" ]] || fail 'fallback changed the schema path'
-[[ ! -e $CASE_DIR/failover && $(cat "$CASE_DIR/backend") == luna ]] || fail 'capacity fallback switched backend'
-[[ $(wc -l < "${CASE_DIR%/*}/rounds.log") == 1 ]] || fail 'one worker invocation recorded more than one round'
-grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z test-capacity gpt-6-luna rc=0$' "${CASE_DIR%/*}/rounds.log" || fail 'round log has wrong timestamp, key, model or rc'
-printf 'PASS terra capacity -> default, same brief/unit, one round logged\n'
-
-FAKE_CAPACITY_MODEL=gpt-6.1-sol run_case sol-capacity 0 success capacity 8 4 luna gpt-6.1-sol
-[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-sol\ngpt-6-luna' ]] || fail 'sol capacity did not fall back to default'
-assert_file_contains "$CASE_DIR/stderr.log" 'model-fallback gpt-6.1-sol -> default'
-run_case capacity-limit 1 success capacity_always 8 4 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'capacity retry was not limited to one'
-assert_file_contains "${CASE_DIR%/*}/rounds.log" 'test-capacity-limit gpt-6-luna rc=1'
-run_case default-capacity 1 success capacity_always 8 4 luna
-[[ $(cat "$CASE_DIR/models") == gpt-6-luna ]] || fail 'default model retried without a next model'
-run_case capacity-success 0 success capacity_success 8 4 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == gpt-6.1-terra ]] || fail 'capacity text on rc=0 triggered fallback'
-run_case ordinary-failure 1 success fail 8 4 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == gpt-6.1-terra ]] || fail 'ordinary failure triggered model fallback'
-run_case capacity-health 0 success capacity_fatal 8 4 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'model fallback was skipped before health failover'
-[[ $(cat "$CASE_DIR/backend") == zc ]] || fail 'fatal model retry did not preserve health failover'
-assert_file_contains "$CASE_DIR/stderr.log" 'model-fallback gpt-6.1-terra -> default'
-printf 'PASS terra/sol -> default; retries bounded and limited to nonzero capacity failures\n'
+source "$script_dir/worker-model-fallback-cases.sh"
 
 history=$'2026-10-27T00:00:00Z go1-3861 gpt-6.1-terra rc=1\n2026-10-27T01:00:00Z go2-3861 gpt-6.1-terra rc=75'
 run_case escalated 0 success success 8 4 luna gpt-6.1-terra go3-3861 "$history"
@@ -771,8 +800,8 @@ assert_file_contains "$CASE_DIR/failover" 'evidence=stderr.log: HTTP 403 Forbidd
 printf 'PASS HTTP 403 remains fatal\n'
 
 history=$'2026-11-09T00:00:00Z go1-9169 gpt-6-luna rc=1\n2026-11-09T01:00:00Z go2-9169 gpt-6-luna rc=75'
-run_case terra-cache 1 success model_not_found 8 4 luna gpt-6-luna go3-9169 "$history"
-[[ $(cat "$CASE_DIR/models") == gpt-6.1-terra ]] || fail 'the first eligible escalation did not try terra'
+FAKE_RESULT_TERRA=model_not_found run_case terra-cache 0 success sequence 8 4 luna gpt-6-luna go3-9169 "$history"
+[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'unsupported terra did not fall back to an allowed model'
 model_cache="${CASE_DIR%/*}/model-not-found.cache"
 assert_file_contains "$model_cache" 'gpt-6.1-terra'
 cache_expiry=$(awk -F '\t' '$1 == "gpt-6.1-terra" { print $2 }' "$model_cache")
@@ -827,6 +856,7 @@ printf 'PASS open zc breaker routes to luna\n'
 # Simulate lw stop: the worker and backend have different sessions/process groups.
 root="$test_root/term/.scratch"; wt="$test_root/term/worktree"; prompt="$test_root/term/brief.md"; key=test-term
 mkdir -p "$root/tmp" "$root/luna/$key" "$wt"
+init_worker_repo "$wt"
 printf 'stop this backend\n' > "$prompt"
 d="$root/luna/$key"
 setsid env WORKER_SCRATCH_ROOT="$root" WORKER_BACKEND=luna CODEX_MODEL=gpt-6.1-terra \
@@ -858,7 +888,8 @@ make_fake_remote() {
   printf 'processor : 0\nprocessor : 1\nprocessor : 2\nprocessor : 3\n' > "$remote/proc/cpuinfo"
   printf 'MemAvailable: 16777216 kB\n' > "$remote/proc/meminfo"
   printf 'some avg10=10 avg60=20 avg300=20 total=1\n' > "$remote/proc/pressure/cpu"
-  cat > "$test_root/bin/ssh" <<'EOF'
+  if [[ ! -x "$test_root/bin/ssh" ]]; then
+    cat > "$test_root/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 connect_timeout=15
@@ -878,7 +909,8 @@ export FAKE_REMOTE_CODEX_MODE="${ZF_TEST_REMOTE_CODEX_MODE:-success}"
 unset ZCODE_BIN ZF_ZCODE_BIN   # a real ssh sends no caller env: the remote side resolves its own zcode
 exec bash -c "$*"
 EOF
-  chmod +x "$test_root/bin/ssh"
+    chmod +x "$test_root/bin/ssh"
+  fi
   cat > "$remote/bin/systemd-run" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -943,7 +975,8 @@ fi
 printf '%s\n' '{"type":"result","response":"remote zc stub ran"}'
 EOF
   chmod +x "$remote/bin/zcode"
-  cat > "$test_root/bin/codex" <<'EOF'
+  if [[ ! -x "$test_root/bin/codex" ]]; then
+    cat > "$test_root/bin/codex" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 output=
@@ -953,7 +986,8 @@ done
 printf '%s\n' '{"type":"local.event"}'
 printf 'local fallback\n' > "$output"
 EOF
-  chmod +x "$test_root/bin/codex"
+    chmod +x "$test_root/bin/codex"
+  fi
 }
 
 seed_origin="$test_root/seed-origin.git"
@@ -1001,7 +1035,7 @@ remote_scratch="$remote_case/.scratch"; remote_worktree="$remote_case/worktree";
 remote_home="$remote_case/home"; remote_agent_home="$remote_case/agent-home"
 mkdir -p "$remote_scratch/tmp" "$remote_scratch/luna" "$remote_worktree" "$remote_home" "$remote_agent_home"
 make_fake_remote "$remote_root"
-git -C "$remote_worktree" init -q
+init_worker_repo "$remote_worktree"
 git -C "$remote_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote sync brief\n' > "$remote_prompt"
 remote_timeout=0
@@ -1028,7 +1062,7 @@ mkdir -p "$userbin_scratch/tmp" "$userbin_scratch/luna" "$userbin_worktree" "$us
 make_fake_remote "$userbin_root"
 mkdir -p "$userbin_root/home/.local/bin"
 mv "$userbin_root/bin/codex" "$userbin_root/home/.local/bin/codex"
-git -C "$userbin_worktree" init -q
+init_worker_repo "$userbin_worktree"
 git -C "$userbin_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote user bin brief\n' > "$userbin_prompt"
 userbin_rc=0
@@ -1050,7 +1084,7 @@ prepare_scratch="$prepare_case/.scratch"; prepare_worktree="$prepare_case/worktr
 prepare_home="$prepare_case/home"; prepare_agent_home="$prepare_case/agent-home"
 mkdir -p "$prepare_scratch/tmp" "$prepare_scratch/luna" "$prepare_worktree" "$prepare_home" "$prepare_agent_home"
 make_fake_remote "$prepare_root"
-git -C "$prepare_worktree" init -q
+init_worker_repo "$prepare_worktree"
 git -C "$prepare_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote prepare timeout brief\n' > "$prepare_prompt"
 prepare_rc=0
@@ -1071,7 +1105,7 @@ transfer_scratch="$transfer_case/.scratch"; transfer_worktree="$transfer_case/wo
 transfer_home="$transfer_case/home"; transfer_agent_home="$transfer_case/agent-home"
 mkdir -p "$transfer_scratch/tmp" "$transfer_scratch/luna" "$transfer_worktree" "$transfer_home" "$transfer_agent_home"
 make_fake_remote "$transfer_root"
-git -C "$transfer_worktree" init -q
+init_worker_repo "$transfer_worktree"
 git -C "$transfer_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote transfer timeout brief\n' > "$transfer_prompt"
 transfer_rc=0
@@ -1093,7 +1127,7 @@ unreachable_prompt="$unreachable_case/brief.md"; unreachable_home="$unreachable_
 unreachable_agent_home="$unreachable_case/agent-home"
 mkdir -p "$unreachable_scratch/tmp" "$unreachable_scratch/luna" "$unreachable_worktree" "$unreachable_home" "$unreachable_agent_home"
 make_fake_remote "$unreachable_root"
-git -C "$unreachable_worktree" init -q
+init_worker_repo "$unreachable_worktree"
 git -C "$unreachable_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'unreachable host brief\n' > "$unreachable_prompt"
 printf 'MemAvailable: 6144000 kB\n' > "$unreachable_case/meminfo"
@@ -1118,7 +1152,7 @@ stop_scratch="$stop_case/.scratch"; stop_worktree="$stop_case/worktree"; stop_pr
 stop_home="$stop_case/home"; stop_agent_home="$stop_case/agent-home"
 mkdir -p "$stop_scratch/tmp" "$stop_scratch/luna" "$stop_worktree" "$stop_home" "$stop_agent_home"
 make_fake_remote "$stop_root"
-git -C "$stop_worktree" init -q
+init_worker_repo "$stop_worktree"
 git -C "$stop_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'stop remote brief\n' > "$stop_prompt"
 env HOME="$stop_home" AGENT_HOME="$stop_agent_home" ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
@@ -1198,7 +1232,7 @@ mkdir -p "$zc_scratch/tmp" "$zc_scratch/luna" "$zc_scratch/zc-src/bin" "$zc_work
 make_fake_remote "$zc_remote_root"
 printf '#!/bin/sh\nexit 0\n' > "$zc_scratch/zc-src/bin/zcode"
 chmod +x "$zc_scratch/zc-src/bin/zcode"
-git -C "$zc_worktree" init -q
+init_worker_repo "$zc_worktree"
 git -C "$zc_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote zc brief\n' > "$zc_prompt_file"
 zc_remote_rc=0
@@ -1239,7 +1273,7 @@ EOF
 chmod +x "$login_refused_root/bin/zcode"
 printf '#!/bin/sh\nexit 0\n' > "$login_refused_scratch/zc-src/bin/zcode"
 chmod +x "$login_refused_scratch/zc-src/bin/zcode"
-git -C "$login_refused_worktree" init -q
+init_worker_repo "$login_refused_worktree"
 git -C "$login_refused_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'refused login brief\n' > "$login_refused_prompt"
 login_refused_rc=0
@@ -1271,7 +1305,7 @@ mkdir -p "$login_ok_scratch/tmp" "$login_ok_scratch/luna" "$login_ok_scratch/zc-
 make_fake_remote "$login_ok_root"
 printf '#!/bin/sh\nexit 0\n' > "$login_ok_scratch/zc-src/bin/zcode"
 chmod +x "$login_ok_scratch/zc-src/bin/zcode"
-git -C "$login_ok_worktree" init -q
+init_worker_repo "$login_ok_worktree"
 git -C "$login_ok_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'cached login brief\n' > "$login_ok_prompt"
 for key in zc-login-cache-a zc-login-cache-b; do
@@ -1292,3 +1326,163 @@ done
 assert_file_contains "$login_ok_scratch/luna/zc-login-cache-b/last.md" 'remote zc stub ran'
 assert_file_contains "$login_ok_scratch/luna/zc-login-cache-b/placement.log" 'worker-host: selected'
 printf 'PASS a passed login probe is cached: two launches, choose plus run-side probes, one prompt\n'
+
+factory_remote_test="$test_root/factory-remote"
+mkdir -p "$factory_remote_test"
+factory_host="$factory_remote_test/host"
+alpha_state="$factory_remote_test/alpha-state"
+beta_state="$factory_remote_test/beta-state"
+alpha_repo="$alpha_state/checkout"
+beta_repo="$beta_state/checkout"
+alpha_host_state="$alpha_state/hosts/host-one"
+beta_host_state="$beta_state/hosts/host-one"
+factory_registry="$factory_host/factories.json"
+factory_prompt="$factory_remote_test/prompt.md"
+shared_scratch="$factory_remote_test/shared-scratch"
+mkdir -p "$factory_host" "$alpha_repo" "$beta_repo"
+for factory_repo in "$alpha_repo" "$beta_repo"; do
+  git -C "$factory_repo" init -q
+  git -C "$factory_repo" config user.name factory-test
+  git -C "$factory_repo" config user.email factory-test@example.invalid
+  git -C "$factory_repo" commit --allow-empty -qm initial
+done
+git -C "$alpha_repo" remote add origin git@github.com:owner/alpha-target.git
+git -C "$beta_repo" remote add origin git@github.com:owner/beta-target.git
+jq -n --arg alpha "$alpha_state" --arg beta "$beta_state" \
+  '{schema_version:1,factories:[
+    {name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$alpha,control_record:($alpha+"/PAUSE")},
+    {name:"beta",target_repository:"owner/beta-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$beta,control_record:($beta+"/PAUSE")}]}' \
+  > "$factory_registry"
+printf 'factory worker state\n' > "$factory_prompt"
+factory_worker_rc=0
+factory_worker_output="$(timeout 15 env -u ZF_FACTORY_NAME HOME="$test_root/home" AGENT_HOME="$factory_host" \
+  ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
+  bash "$worker_script" missing-identity "$alpha_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
+[[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'factory <unset>: identity is required'* ]] \
+  || fail "worker accepted a missing factory identity: $factory_worker_output"
+[[ ! -d "$shared_scratch" && ! -d "$alpha_host_state/scratch" ]] || fail 'a missing worker identity created scratch state'
+git -C "$alpha_repo" remote set-url origin git@github.com:owner/beta-target.git
+factory_worker_rc=0
+factory_worker_output="$(timeout 15 env HOME="$test_root/home" AGENT_HOME="$factory_host" ZF_FACTORY_NAME=alpha \
+  ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
+  bash "$worker_script" alpha-mismatch "$alpha_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
+[[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'factory alpha: target checkout does not match configured repository owner/alpha-target'* ]] \
+  || fail "worker did not reject an identity-mismatched target before starting: $factory_worker_output"
+[[ ! -d "$alpha_host_state/scratch" && ! -d "$shared_scratch" ]] || fail 'a mismatched worker target created scratch state'
+git -C "$alpha_repo" remote set-url origin git@github.com:owner/alpha-target.git
+for factory_name in alpha beta; do
+  factory_state="$alpha_state"
+  factory_repo="$alpha_repo"
+  [[ "$factory_name" != beta ]] || { factory_state="$beta_state"; factory_repo="$beta_repo"; }
+  if [[ "$factory_name" == beta ]]; then git -C "$factory_repo" remote set-url origin git@github.com:owner/beta-target.git; fi
+  factory_worker_rc=0
+  factory_worker_output="$(timeout 15 env HOME="$test_root/home" AGENT_HOME="$factory_host" \
+    ZF_HOST_ID=host-one ZF_FACTORY_NAME="$factory_name" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
+    WORKER_SCRATCH_ROOT="$shared_scratch" WORKER_HEALTH_INTERVAL_SECONDS=0 \
+    bash "$worker_script" "$factory_name-worker" "$factory_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
+  [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'invalid health timeout or interval'* ]] \
+    || fail "$factory_name worker fixture did not stop after preparing its isolated state: $factory_worker_output"
+  factory_host_state="$alpha_host_state"
+  [[ "$factory_name" != beta ]] || factory_host_state="$beta_host_state"
+  [[ -d "$factory_host_state/scratch/luna/$factory_name-worker" ]] || fail "$factory_name worker did not use its host identity scratch root"
+done
+[[ ! -d "$shared_scratch" ]] || fail 'configured factories reused caller scratch state'
+remote_inner_root="$factory_remote_test/remote-inner"
+remote_inner_rc=0
+remote_inner_output="$(env -u ZF_FACTORY_CONFIG_FILE HOME="$test_root/home" AGENT_HOME="$remote_inner_root" ZF_FACTORY_NAME=alpha \
+  ZF_WORKER_REMOTE_INNER=1 WORKER_SCRATCH_ROOT="$remote_inner_root/scratch" WORKER_HEALTH_INTERVAL_SECONDS=0 \
+  bash "$worker_script" remote-inner "$alpha_repo" "$factory_prompt" 2>&1)" || remote_inner_rc=$?
+[[ "$remote_inner_rc" != 0 && "$remote_inner_output" == *'invalid health timeout or interval'* ]] \
+  || fail "remote worker did not keep its factory identity without the host registry: $remote_inner_output"
+[[ "$(cat "$remote_inner_root/scratch/luna/remote-inner/placement.log")" == *'factory=alpha'* ]] \
+  || fail 'remote worker placement log lost the factory identity'
+default_remote_inner_root="$factory_remote_test/default-remote-inner"
+default_remote_inner_rc=0
+default_remote_inner_output="$(env HOME="$test_root/home" AGENT_HOME="$factory_host" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
+  ZF_FACTORY_NAME=default ZF_WORKER_REMOTE_INNER=1 WORKER_SCRATCH_ROOT="$default_remote_inner_root/scratch" \
+  WORKER_HEALTH_INTERVAL_SECONDS=0 bash "$worker_script" default-remote-inner "$alpha_repo" "$factory_prompt" 2>&1)" \
+  || default_remote_inner_rc=$?
+[[ "$default_remote_inner_rc" != 0 && "$default_remote_inner_output" == *'invalid health timeout or interval'* ]] \
+  || fail "default remote worker did not bypass the remote host registry: $default_remote_inner_output"
+[[ "$(cat "$default_remote_inner_root/scratch/luna/default-remote-inner/placement.log")" == *'factory=default'* ]] \
+  || fail 'default remote worker placement log changed its factory identity'
+[[ -d "$default_remote_inner_root/scratch/factory-state/metrics/pending-units" && ! -d "$factory_host/metrics" ]] \
+  || fail 'default remote worker ROI state was shared with the remote host'
+python3 - "$script_dir/worker-remote.py" "$factory_remote_test" <<'PY'
+import contextlib
+import importlib.util
+import io
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(sys.argv[1]).parent))
+import worker_remote_login
+spec = importlib.util.spec_from_file_location("worker_remote", sys.argv[1])
+remote = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(remote)
+root = Path(sys.argv[2])
+os.environ["AGENT_HOME"] = str(root / "agent-home")
+os.environ["ZF_FACTORY_CONFIG_FILE"] = str(root / "host/factories.json")
+os.environ["WORKER_SCRATCH_ROOT"] = str(root / "scratch")
+os.environ.pop("ZF_WORKER_REMOTE_INNER", None)
+probes = []
+worker_remote_login.run_probe = lambda host, remote_call, timeout: probes.append(host) or "ok"
+os.environ.pop("ZF_FACTORY_NAME", None)
+missing_scratch = root / "missing-identity-scratch"
+os.environ["WORKER_SCRATCH_ROOT"] = str(missing_scratch)
+try:
+    remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna")
+except ValueError as error:
+    assert "factory identity" in str(error)
+else:
+    raise AssertionError("remote run accepted a missing factory identity")
+assert not missing_scratch.exists()
+os.environ["WORKER_SCRATCH_ROOT"] = str(root / "scratch")
+for name in ("alpha", "beta"):
+    os.environ["ZF_FACTORY_NAME"] = name
+    assert remote.probe_zc_login("worker-a") is None
+assert probes == ["worker-a", "worker-a"]
+assert (root / "scratch/tmp/zc-login/alpha/worker-a").is_file()
+assert (root / "scratch/tmp/zc-login/beta/worker-a").is_file()
+assert remote.scope_name("same-ticket", "alpha") != remote.scope_name("same-ticket", "beta")
+os.environ["ZF_WORKER_REMOTE_INNER"] = "1"
+os.environ["ZF_FACTORY_NAME"] = "alpha"
+assert remote.factory_identity() == "alpha"
+os.environ["ZF_FACTORY_NAME"] = "default"
+assert remote.factory_identity() == "default"
+os.environ.pop("ZF_WORKER_REMOTE_INNER")
+remote.probe = lambda *args, **kwargs: (None, "load is above capacity")
+os.environ["ZF_FACTORY_NAME"] = "alpha"
+os.environ["ZF_WORKER_HOST"] = "worker-a"
+chosen, placement = io.StringIO(), io.StringIO()
+with contextlib.redirect_stdout(chosen), contextlib.redirect_stderr(placement):
+    assert remote.command_choose("luna") == 0
+assert chosen.getvalue().strip() == "local"
+assert "factory=alpha" in placement.getvalue()
+os.environ["ZF_FACTORY_NAME"] = "beta"
+run_output = root / "run-scratch"
+os.environ["WORKER_SCRATCH_ROOT"] = str(run_output)
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    assert remote.command_run("worker-a", "same-ticket", str(root), str(root / "prompt"), "", "luna") == 75
+assert "factory=beta" in (run_output / "luna/same-ticket/placement.log").read_text()
+PY
+
+fallback_root="$factory_remote_test/fallback-scratch"
+fallback_bin="$factory_remote_test/fallback-bin"
+mkdir -p "$fallback_bin" "$fallback_root/luna/fallback-ticket"
+cat > "$fallback_bin/python3" <<'PY'
+#!/usr/bin/env bash
+mkdir -p "$WORKER_SCRATCH_ROOT/luna/$4"
+printf '%s\n' 'remote host refused' > "$WORKER_SCRATCH_ROOT/luna/$4/remote-refused"
+exit 75
+PY
+chmod +x "$fallback_bin/python3"
+fallback_rc=0
+fallback_output="$(env PATH="$fallback_bin:/usr/bin:/bin" WORKER_SCRATCH_ROOT="$fallback_root" \
+  ZF_WORKER_HOST=worker-a ZF_FACTORY_NAME=alpha bash -c \
+  'set -uo pipefail; source "$1"; worker_remote_handoff luna "$WORKER_SCRATCH_ROOT/luna/fallback-ticket" fallback-ticket /tmp /dev/null ""' \
+  _ "$script_dir/../lib.d/worker-remote-handoff.sh" 2>&1)" || fallback_rc=$?
+[[ "$fallback_rc" == 1 && "$fallback_output" == *'factory=alpha'* ]] \
+  || fail "remote fallback did not retain the selected factory identity: $fallback_output"
+printf 'PASS remote placement caches, admission, refusal and fallback stay factory-scoped\n'

@@ -1,3 +1,4 @@
 * text=auto eol=lf
 *.sh text eol=lf
+tools/comment-baseline.txt linguist-generated
 docs/enforced-rules.md merge=union

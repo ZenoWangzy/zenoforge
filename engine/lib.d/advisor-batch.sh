@@ -19,11 +19,36 @@ advisor_held_codex_unavailable() {
 
 # Record the hold interval since the previous tick whenever either endpoint was held.
 advisor_hold_clock() {
-  local now prev_at prev_held=0 held=0
+  local now prev_at prev_held=0 held=0 last_start='' last_end='' ledger_tmp max_gap_seconds=420
   now="$(date +%s)"
   read -r prev_at prev_held < "$CODEX_UNAVAILABLE_TICK_FILE" 2>/dev/null || prev_at="$now"
+  if ! [[ "${prev_at:-}" =~ ^[0-9]+$ ]] || ! [[ "$prev_held" =~ ^[01]$ ]]; then
+    prev_at="$now"
+    prev_held=0
+  fi
+  if [ "$prev_held" = 1 ] && [ -s "$CODEX_UNAVAILABLE_HOLD_LEDGER" ]; then
+    read -r last_start last_end < <(tail -n 1 "$CODEX_UNAVAILABLE_HOLD_LEDGER")
+    if [[ "$last_start" =~ ^[0-9]+$ && "$last_end" =~ ^[0-9]+$ ]] && (( last_end > prev_at )); then
+      prev_at="$last_end"
+    fi
+  fi
+  if (( now < prev_at || now - prev_at > max_gap_seconds )); then
+    prev_at="$now"
+    prev_held=0
+    last_start=''
+    last_end=''
+  fi
   codex_unavailable && held=1
-  if [ "$held" = 1 ] || [ "$prev_held" = 1 ]; then printf '%s %s\n' "$prev_at" "$now" >> "$CODEX_UNAVAILABLE_HOLD_LEDGER"; fi
+  if [ "$held" = 1 ] || [ "$prev_held" = 1 ]; then
+    if [ "$prev_held" = 1 ] && [ "$last_end" = "$prev_at" ]; then
+      ledger_tmp="$(mktemp "${CODEX_UNAVAILABLE_HOLD_LEDGER}.XXXXXX")"
+      sed '$d' "$CODEX_UNAVAILABLE_HOLD_LEDGER" > "$ledger_tmp"
+      printf '%s %s\n' "$last_start" "$now" >> "$ledger_tmp"
+      mv "$ledger_tmp" "$CODEX_UNAVAILABLE_HOLD_LEDGER"
+    else
+      printf '%s %s\n' "$prev_at" "$now" >> "$CODEX_UNAVAILABLE_HOLD_LEDGER"
+    fi
+  fi
   printf '%s %s\n' "$now" "$held" > "$CODEX_UNAVAILABLE_TICK_FILE"
 }
 

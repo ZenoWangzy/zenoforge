@@ -8,10 +8,13 @@ bound; a paused pipeline reports PAUSED and raises nothing. Intake that took not
 import argparse, glob, json, os, re, subprocess
 from datetime import datetime, timedelta, timezone
 
+import health_history
 import ledger_history
 from node_health import pct, ts
+from config_paths import zf_scheduler_config
 
 STATIONS = ("intake", "triage", "advisor", "implement", "review", "repair", "merge", "ci", "release")
+LOG_EVENTS = (" dispatch ", " release-closer:", " release-retained:", " intake held:")
 # Minutes without an out event, while work waits, before a station is STALLED: 2 x the p90 gap between out events,
 # rounded up to 10 (NODE-HEALTH.md "Stations" has the measured gaps). Runtime config `station_health.stall_minutes` overrides.
 DEFAULT_STALL_MINUTES = {"intake": 90, "triage": 360, "advisor": 810, "implement": 60, "review": 60, "repair": 90,
@@ -33,6 +36,8 @@ RELEASE_OUT_PRIORITY = {"production-deployment": 0, "release-retained": 1,
 WORK_OUT = {"implement": "implement", "repair": "repair"}
 # The live line is `dispatch claim=owned issue=N mode=.. reason=.. pid=P type=T unit=U`; older logs had no claim/issue/reason.
 DISPATCH_RE = re.compile(r"^\[(\S+)\] dispatch .*?\btype=(review|rereview)\b.*?\bunit=(\S+)")
+INTAKE_HOLD_RE = re.compile(r"^\[(\S+)\] intake held: (?:startable pending \d+ meets target \d+ \(live \d+ max \d+\)|"
+                            r"\d+ total units upstream \(ceiling \d+\)|\d+ units upstream \(max_upstream \d+\))$")
 
 
 def production_deployments():
@@ -147,7 +152,7 @@ def outs(units, runtime, agent_home, now=None, scheduler_lines=None, release_det
     now = now or datetime.now(timezone.utc)
     ev = {s: [] for s in STATIONS}
     for u in units:
-        rows = history(u)
+        rows = [(t, h) for t, h in history(u) if t <= now]
         if rows:
             ev["intake"].append((rows[0][0], 1))
         started = None
@@ -164,7 +169,7 @@ def outs(units, runtime, agent_home, now=None, scheduler_lines=None, release_det
             when = datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
         except OSError:
             continue
-        if applied and int(applied.group(1)):
+        if when <= now and applied and int(applied.group(1)):
             ev["triage"].append((when, int(applied.group(1))))
     for path in glob.glob(os.path.join(agent_home, "logs", "advisor-batch-*.result.json")):
         try:
@@ -172,23 +177,23 @@ def outs(units, runtime, agent_home, now=None, scheduler_lines=None, release_det
                 r = json.load(source)
         except (OSError, ValueError):
             continue
-        if isinstance(r, dict) and r.get("outcome") == "completed" and (ts(r.get("recorded_at")) and r.get("applied_count")):
+        if isinstance(r, dict) and r.get("outcome") == "completed" and (ts(r.get("recorded_at")) and ts(r.get("recorded_at")) <= now and r.get("applied_count")):
             ev["advisor"].append((ts(r["recorded_at"]), int(r["applied_count"])))
     release_events = {}
     for name in ("alerts/events.md", "scheduler.log"):
         try:
             if name == "scheduler.log":
                 if scheduler_lines is None:
-                    scheduler_lines, _ = ledger_history.scheduler_log_lines(os.path.join(runtime, name), now)
+                    scheduler_lines, _ = ledger_history.scheduler_log_lines(os.path.join(runtime, name), now, history=True, strict=True, contains=LOG_EVENTS)
                 lines = scheduler_lines
             else:
                 lines = open(os.path.join(runtime, name), errors="ignore")
             for raw in lines or []:
                 m = RELEASE_RE.match(raw)
-                if m and ts(m.group(1)):
+                if m and ts(m.group(1)) and ts(m.group(1)) <= now:
                     add_release_event(release_events, ts(m.group(1)), m.group(2),
                                       len(re.findall(r"\d+", m.group(3))) or 1, "release-closer")
-                elif (m := RETAINED_RE.match(raw)) and ts(m.group(1)):
+                elif (m := RETAINED_RE.match(raw)) and ts(m.group(1)) and ts(m.group(1)) <= now:
                     add_release_event(release_events, ts(m.group(1)), m.group(2), 1, "release-retained")
         except OSError:
             continue
@@ -197,7 +202,7 @@ def outs(units, runtime, agent_home, now=None, scheduler_lines=None, release_det
             continue
         payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
         sha, at = record.get("sha"), ts(record.get("success_at") or record.get("created_at"))
-        if not at or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        if not at or at > now or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
             continue
         if release_readback(payload):
             source = "production-readback"
@@ -217,23 +222,23 @@ def outs(units, runtime, agent_home, now=None, scheduler_lines=None, release_det
 def admission_gaps(units, runtime, since, now=None, scheduler_lines=None):
     """Minutes an item sat before a worker took it: the history entry before write-start / ci-ready, and for review
     the latest entry before the dispatch line in scheduler.log. Review had no start event before this."""
+    now = now or datetime.now(timezone.utc)
     gaps = {"implement": [], "repair": [], "ci": [], "review": []}
     by_unit = {}
     for u in units:
         rows = history(u)
         by_unit[u.get("id")] = rows
         for i, (t, h) in enumerate(rows):
-            if i and t >= since and h["stage"] == "write-start" and h.get("work_type") in WORK_OUT:
+            if i and since <= t <= now and h["stage"] == "write-start" and h.get("work_type") in WORK_OUT:
                 gaps[WORK_OUT[h["work_type"]]].append(minutes(t, rows[i - 1][0]))
-            elif i and t >= since and h["stage"] == "ci-ready":
+            elif i and since <= t <= now and h["stage"] == "ci-ready":
                 gaps["ci"].append(minutes(t, rows[i - 1][0]))
-    now = now or datetime.now(timezone.utc)
     if scheduler_lines is None:
-        scheduler_lines, _ = ledger_history.scheduler_log_lines(os.path.join(runtime, "scheduler.log"), now)
+        scheduler_lines, _ = ledger_history.scheduler_log_lines(os.path.join(runtime, "scheduler.log"), now, history=True, strict=True, contains=LOG_EVENTS)
     for raw in scheduler_lines or []:
         m = DISPATCH_RE.match(raw)
         t = m and ts(m.group(1))
-        if not t or t < since:
+        if not t or not since <= t <= now:
             continue
         before = [x for x, _ in by_unit.get(m.group(3), []) if x <= t]
         if before:
@@ -247,7 +252,7 @@ def station_rows(wait, ev, now, bounds, paused, held_since=None):
         times = wait[s]
         known = [t for t in times if t]
         oldest = max((minutes(now, t) for t in known), default=None)
-        events = ev[s]
+        events = [(t, c) for t, c in ev[s] if t <= now]
         last = events[-1][0] if events else None
         count = lambda h: sum(c for t, c in events if t >= now - timedelta(hours=h))
         # Idle time before the oldest waiting item arrived is not a stall: cap by that item's wait.
@@ -266,6 +271,30 @@ def station_rows(wait, ev, now, bounds, paused, held_since=None):
     return rows
 
 
+def add_intake_hold(rows, held_since, scheduler_lines, now):
+    if not held_since:
+        return
+    candidates = (s for s in ("implement", "review", "repair", "merge", "ci", "release") if rows[s]["waiting"])
+    held_by = min(candidates, key=lambda s: (-rows[s]["waiting"], rows[s]["last_out"] or ""), default=None)
+    latest, reason = None, None
+    for raw in scheduler_lines or []:
+        line = raw.rstrip("\r\n")
+        match = INTAKE_HOLD_RE.match(line)
+        at = ts(match.group(1)) if match else None
+        if at and held_since <= at <= now and (latest is None or at >= latest):
+            latest, reason = at, line
+    rows["intake"].update(held_by=held_by, held_by_last_out=rows[held_by]["last_out"] if held_by else None,
+                          hold_reason=reason)
+
+
+def hold_detail(row):
+    if "held_by" not in row:
+        return ""
+    held_by = row["held_by"]
+    last_out = (row["held_by_last_out"] or "never") if held_by else "unknown"
+    return f" held-by={held_by or 'unknown'} held-by-last-out={last_out}"
+
+
 def render(doc):
     head = f"STATIONS {doc['at']} {'PAUSED' if doc['paused'] else ''}".rstrip()
     lines = [head, f"{'station':<10}{'status':<9}{'wait':>5}{'oldest':>8}{'out1h':>6}{'out24h':>7}{'stall':>8}{'bound':>7}  last-out"]
@@ -273,6 +302,8 @@ def render(doc):
         old = "-" if r["oldest_wait_min"] is None else f"{r['oldest_wait_min']:.0f}m"
         lines.append(f"{s:<10}{r['status']:<9}{r['waiting']:>5}{old:>8}{r['out_1h']:>6}{r['out_24h']:>7}"
                      f"{r['stall_min']:>7.0f}m{r['stall_bound_min']:>6}m  {r['last_out'] or '-'}")
+        if "held_by" in r:
+            lines[-1] += hold_detail(r) + f"  {r['hold_reason'] or 'hold reason unavailable'}"
     release_detail = doc["stations"]["release"].get("out_detail") or []
     if release_detail:
         lines.append("release out detail: " + "; ".join(
@@ -300,7 +331,7 @@ def alert(runtime, doc, now):
                 continue
             r = doc["stations"][s]
             out.write(f"[{now:%Y-%m-%dT%H:%M:%SZ}] STATION-STALLED station={s} waiting={r['waiting']} stall-min={r['stall_min']:.0f} "
-                      f"bound-min={r['stall_bound_min']} last-out={r['last_out'] or 'never'} (see NODE-HEALTH.md Stations)\n")
+                      f"bound-min={r['stall_bound_min']} last-out={r['last_out'] or 'never'}{hold_detail(r)} (see NODE-HEALTH.md Stations)\n")
 
 
 def main():
@@ -313,23 +344,32 @@ def main():
     ap.add_argument("--alert", action="store_true")
     args = ap.parse_args()
     now = ts(args.now) if args.now else datetime.now(timezone.utc)
+    if args.now and (sample := health_history.at(args.runtime, "station", now)) is not None:
+        print(json.dumps(sample, ensure_ascii=False))
+        return
     try:
-        cfg = json.load(open(os.path.join(args.runtime, "config.json"))).get("station_health") or {}
+        cfg = zf_scheduler_config(args.runtime, args.agent_home).get("station_health") or {}
     except (OSError, ValueError, AttributeError):
         cfg = {}
     bounds = dict(DEFAULT_STALL_MINUTES)
     bounds.update({k: v for k, v in (cfg.get("stall_minutes") or {}).items() if k in bounds and isinstance(v, (int, float))})
     units = ledger_history.load_units(args.runtime)
-    scheduler_lines, future_stamped = ledger_history.scheduler_log_lines(os.path.join(args.runtime, "scheduler.log"), now)
+    scheduler_lines, future_stamped = ledger_history.scheduler_log_lines(os.path.join(args.runtime, "scheduler.log"), now, history=True, strict=True, contains=LOG_EVENTS)
     try:
         held_since = ts(open(os.path.join(args.runtime, "intake-held-since")).read().strip())
     except OSError:
         held_since = None
-    paused = os.path.exists(args.pause_file)
+    paused = None if args.now else os.path.exists(args.pause_file)
     release_detail = []
-    stations = station_rows(waiting(units, list(read_states(args.agent_home)), intake_open(args.runtime, now, bounds["intake"])),
+    wait = {s: [] for s in STATIONS} if args.now else waiting(units, list(read_states(args.agent_home)), intake_open(args.runtime, now, bounds["intake"]))
+    stations = station_rows(wait,
                             outs(units, args.runtime, args.agent_home, now, scheduler_lines, release_detail),
                             now, bounds, paused, held_since)
+    if args.now:
+        for row in stations.values():
+            row.update(waiting=None, oldest_wait_min=None, stall_min=None, stall_bound_min=None, status=None)
+    else:
+        add_intake_hold(stations, held_since, scheduler_lines, now)
     release_detail.sort(key=lambda event: event["at"])
     if release_detail:
         stations["release"]["out_detail"] = release_detail
@@ -337,6 +377,16 @@ def main():
            "future_stamped": future_stamped,
            "stations": stations,
            "admission_gaps": admission_gaps(units, args.runtime, now - timedelta(hours=24), now, scheduler_lines)}
+    if args.now:
+        first = min((t for unit in units for t, _ in history(unit) if t <= now), default=None)
+        for hours in (1, 24):
+            if first is None or first > now - timedelta(hours=hours):
+                for row in stations.values():
+                    row[f"out_{hours}h"] = None
+        if first is None or first > now - timedelta(hours=24):
+            doc["admission_gaps"] = {key: {"n": None, "p50": None, "p90": None} for key in doc["admission_gaps"]}
+        print(json.dumps(doc, ensure_ascii=False))
+        return
     for name, body in (("station-health.json", json.dumps(doc, ensure_ascii=False)), ("station-health.txt", render(doc))):
         tmp = os.path.join(args.runtime, name + ".tmp")
         with open(tmp, "w") as out:
@@ -344,6 +394,7 @@ def main():
         os.replace(tmp, os.path.join(args.runtime, name))
     if args.alert and not paused:
         alert(args.runtime, doc, now)
+    health_history.append(args.runtime, "station", now, doc)
 
 
 if __name__ == "__main__":

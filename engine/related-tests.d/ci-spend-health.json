@@ -1,0 +1,4 @@
+{
+  "engine/related-tests.d/ci-spend-health.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/mac-autopilot/ci_spend_health.py": ["engine/mac-autopilot/node_health.test.sh"]
+}

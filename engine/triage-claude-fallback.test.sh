@@ -120,8 +120,10 @@ week() { jq -n --argjson p "$1" --argjson r "$(( $(date +%s) + 3600 ))" '{week_p
 # Over the stop: batch runner. Codex is never called; the haiku result applies through run-triage.sh --batch-result.
 # Row 984: the factory Claude pause marker is set here too; it holds implement and repair, not haiku triage.
 week 100; echo $(( $(date +%s) + 3600 )) > "$AGENT_HOME/claude-exhausted-until"
+jq -n --arg identity "codex:gpt-6.1-terra:$MODEL_POLICY_TEST_WORK_EFFORT" --slurpfile policy "$AGENT_HOME/model-policy.json" \
+  '{role:"work",identity:$identity,config:$policy[0].roles.work}' > "$AGENT_HOME/model-config-work-triage-gpt-6.1-terra.json"
 : > "$FAKE_CODEX_ARGS"; : > "$FAKE_CLAUDE_ARGS"; : > "$FAKE_GH_LOG"
-OUT="$(bash "$SCRIPT_DIR/run-triage-batch.sh" --scheduled 920101 2>&1)" || { echo "not ok - batch over the stop exits 0"; FAILED=1; }
+OUT="$(CODEX_MODEL=gpt-6.1-terra bash "$SCRIPT_DIR/run-triage-batch.sh" --scheduled 920101 2>&1)" || { echo "not ok - batch over the stop exits 0"; FAILED=1; }
 assert_eq "batch over the stop makes no Codex call" 0 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
 assert_eq "batch over the stop makes one Claude call" 1 "$(wc -l < "$FAKE_CLAUDE_ARGS" | tr -d ' ')"
 assert_contains "batch Claude call uses haiku" "$(cat "$FAKE_CLAUDE_ARGS")" '--model claude-haiku-5-5'
@@ -131,7 +133,7 @@ assert_contains "batch over the stop reports the Claude fresh token count" "$OUT
 
 # Over the stop: single-issue run-triage.sh parses the haiku structured output like Codex output.
 : > "$FAKE_CODEX_ARGS"; : > "$FAKE_CLAUDE_ARGS"; : > "$FAKE_GH_LOG"
-OUT="$(bash "$SCRIPT_DIR/run-triage.sh" 920102 2>&1)" || { echo "not ok - run-triage over the stop exits 0"; FAILED=1; }
+OUT="$(CODEX_MODEL=gpt-6.1-terra bash "$SCRIPT_DIR/run-triage.sh" 920102 2>&1)" || { echo "not ok - run-triage over the stop exits 0"; FAILED=1; }
 assert_eq "run-triage over the stop makes no Codex call" 0 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
 assert_contains "run-triage Claude call uses haiku and the triage schema" "$(cat "$FAKE_CLAUDE_ARGS")" '--model claude-haiku-5-5'
 assert_contains "run-triage Claude call is schema-constrained" "$(cat "$FAKE_CLAUDE_ARGS")" '--json-schema'

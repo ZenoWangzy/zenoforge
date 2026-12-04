@@ -183,7 +183,7 @@ The execution-admission module already isolates its `/proc` access behind a path
 | `journalctl` | 12 / 6 | 10 | `engine/supervise-pipeline.sh` (5), `engine/mac-autopilot/node_health.py`, `engine/bin/tput-watch:437`. Forms: `--user -u UNIT [-n N] [--since @EPOCH] [-o cat\|short-unix] [--grep=]`, and `-k --since` |
 | unit files | 6 services + 6 timers | 1 | `%h` appears 36 times. `ExecStart`, `Environment`, `WorkingDirectory`, `TimeoutStartSec`, `StandardOutput=journal`; timers use `OnActiveSec`, `OnUnitActiveSec`, `OnCalendar`, `Persistent`, `RandomizedDelaySec`, `AccuracySec` |
 | unit-loop service units | 0 shipped | | `engine/mac-autopilot/start.sh:81` names three (`zenoforge-autopilot-scheduler`, `-bell`, `-zombie`) and `zombie-loop.sh` is not in the tree. `docs/install.md` says to supply them yourself. A gap on every OS. |
-| `run-tick.sh` unit sync | 1 block | | copies every `engine/systemd/*.service` and `*.timer` into the user unit directory each tick, then `daemon-reload` (`engine/run-tick.sh:340-362`) |
+| `pipeline-timers.sh` unit sync | 1 helper | | resolves engine, target-config, and host unit sources, installs through `unitgen.py`, then reloads the user manager when definitions change |
 
 ### 4.4 Constructs the brief asked about that have no occurrence in `engine/`
 
@@ -277,15 +277,15 @@ Chosen: three scripts in `engine/portable-shim/` (`systemd-run`, `systemctl`, `j
 
 One definition of the schedule, three renderers.
 
-### 6.1 systemd (Linux, WSL2 with systemd): unchanged
+### 6.1 systemd (Linux, WSL2 with systemd)
 
-`engine/run-tick.sh` already copies `engine/systemd/*.service|*.timer` into `~/.config/systemd/user`, runs `daemon-reload`, then enables or starts every timer in `pipeline-timers.list`. Nothing changes.
+`engine/pipeline-timers.sh` installs unit definitions through `unitgen.py`, runs `daemon-reload` when definitions change, then enables or starts every listed timer whose switch is not `off`. It runs after engine convergence, from the issue tick, and from the independent supervisor cadence.
 
 ### 6.2 launchd (macOS): generated from the same unit files
 
-`engine/unitgen.py plist` reads the user unit directory (the one `run-tick.sh` just synced) and writes one LaunchAgent per service/timer pair into `~/Library/LaunchAgents/zenoforge.<name>.plist` using `plistlib` from the standard library. It is idempotent (write only when the content differs, like the `diff -q` in `run-tick.sh`). `engine/unitgen.py load` runs `launchctl bootout` then `launchctl bootstrap gui/$(id -u) <plist>` for changed files.
+`engine/pipeline-timers.sh` stages static service and timer definitions in the user unit directory through `unitgen.py install`. The `systemctl` shim's `daemon-reload` runs `unitgen.py plist && unitgen.py load`, which writes one LaunchAgent per service/timer pair into `~/Library/LaunchAgents/zenoforge.<name>.plist` using `plistlib` from the standard library. Both installation steps write only when content changes; `unitgen.py load` runs `launchctl bootout` then `launchctl bootstrap gui/$(id -u) <plist>` for changed files.
 
-Because `run-tick.sh` calls `systemctl --user daemon-reload` after a unit change, and `ZF_RUNNER=pidfile` puts the `systemctl` shim first, the shim's `daemon-reload` runs `unitgen.py plist && unitgen.py load`. The tick's existing timer-health block (`is-enabled`, `is-active`, `enable --now`, `start`, `engine/run-tick.sh:398-419`) is answered by the shim from `launchctl print`. `run-tick.sh` needs no edit.
+Because `pipeline-timers.sh` calls `systemctl --user daemon-reload` after a unit change, and `ZF_RUNNER=pidfile` puts the `systemctl` shim first, the shim's `daemon-reload` renders and loads the LaunchAgents. The helper's timer-health checks (`is-enabled`, `is-active`, `enable --now`, `start`) are answered by the shim from `launchctl print`.
 
 Mapping (every systemd key the shipped units use):
 

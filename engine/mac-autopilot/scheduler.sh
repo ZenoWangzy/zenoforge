@@ -6,6 +6,7 @@ HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$HERE/../merge-result-check.sh"
 source "$HERE/../closing-keywords.sh"
 source "$HERE/runtime-env.sh"
+source "$HERE/scheduler.d/tick-guard.sh"; scheduler_full_tick_entry "$@"
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && -z "${1:-}" && -f "$HERE/engine-canary.sh" ]]; then
   bash "$HERE/engine-canary.sh" tick-begin || :
   trap 'bash "$HERE/engine-canary.sh" tick-complete || :' EXIT
@@ -62,7 +63,7 @@ declare -F issue_rest_view >/dev/null 2>&1 || source "$HERE/../lib.d/issue-rest.
 source "$HERE/../land-admit.sh"
 source "$HERE/scheduler.d/core.sh"
 source "$HERE/scheduler.d/tick-steps.sh"
-ADVISOR_PROVIDER_SCRIPT="$(source "$HERE/../config.sh" && printf '%s' "$ZF_WEB_ADVISOR_PROVIDER_SCRIPT")"
+ADVISOR_PROVIDER_SCRIPT="$(source "$HERE/../config.sh" && printf '%s' "$ZF_WEB_ADVISOR_PROVIDER_SCRIPT")" || { return 1 2>/dev/null || exit 1; }
 if [[ -z "${MODEL_POLICY_DEFAULT:-}" ]]; then
   MODEL_POLICY_DEFAULT="$(sched_config_file model-policy.default.json 2>/dev/null)" || MODEL_POLICY_DEFAULT="$HERE/../model-policy.default.json"
 fi
@@ -125,7 +126,7 @@ source "$HERE/scheduler.d/engine-batch-land.sh"
 source "$HERE/scheduler.d/merge-tree-sweep.sh"
 source "$HERE/scheduler.d/cleanup.sh"
 source "$HERE/scheduler.d/acceptance.sh"
-source "$HERE/scheduler.d/intake-steps.sh"
+source "$HERE/scheduler.d/intake-steps.sh"; source "$HERE/scheduler.d/supply-cut.sh"
 source "$HERE/scheduler.d/intake-index.sh"
 source "$HERE/scheduler.d/intake.sh"
 source "$HERE/scheduler.d/intake-author.sh"
@@ -138,13 +139,13 @@ RULE_COMMAND=false; [[ "${1:-}" == --rule || "${1:-}" == --rule-check || "${1:-}
 
 if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && "${1:-}" != --views && "${1:-}" != --refill && "${1:-}" != --ci-admission && "${1:-}" != --merge && "${1:-}" != --harvest-station && "${1:-}" != --dispatch-station && "${1:-}" != --existing-walk && "${1:-}" != --intake-judge && "${1:-}" != --release-deps && "${1:-}" != --tick-step && "${1:-}" != --rule && "${1:-}" != --rule-check && "${1:-}" != --size-waiver-check ]]; then
   if ! reconcile_event="$(reconcile_runtime_config "$(sched_config_file mac-autopilot/config.template.json)" "$A/config.json" "${ZF_ENGINE_DIR:-$ROOT/engine}/lib.sh")"; then
-    say "config-reconcile failed; tick stopped before reading config"
+    say "factory=$ZF_FACTORY_NAME config-reconcile failed; tick stopped before reading config"
     exit 1
   fi
   [[ -z "$reconcile_event" ]] || say "$reconcile_event"
 fi
-CFG="$(cat "$A/config.json")"
-ISSUE_INTAKE_REMOTE_READ_CAP="$(jqf -r '.issue_intake.remote_reads_per_tick // 24' <<<"$CFG")"
+CFG="$(scheduler_config_json "$HERE/.." "$A/config.json")" || exit 1; source "$HERE/scheduler.d/config-snapshot.sh"; scheduler_config_snapshot
+ISSUE_INTAKE_REMOTE_READ_CAP="${SCHED_CONFIG[ISSUE_INTAKE_REMOTE_READ_CAP]-}"
 [[ "$ISSUE_INTAKE_REMOTE_READ_CAP" =~ ^[0-9]+$ ]] || ISSUE_INTAKE_REMOTE_READ_CAP=24
 [[ "$RULE_COMMAND" == true ]] || warn_forbidden_model_config
 INCIDENT_LABELS="$(incident_labels_from_config "$CFG")"
@@ -153,68 +154,68 @@ UNITS="$A/units.json"; WORKERS="$A/workers.json"
 # 终态单元的退休归档（retire_terminal_units）：只增不删；历史读者经 units_history_doc 合并读取。
 UNITS_ARCHIVE="${UNITS_ARCHIVE:-$A/units-archive.json}"
 if [[ "$RULE_COMMAND" != true ]]; then [[ -f "$UNITS_ARCHIVE" ]] || printf '{"units":[]}\n' > "$UNITS_ARCHIVE"; [[ -f "$WORKERS" ]] || echo '{"workers":[]}' > "$WORKERS"; fi
-MAX="$(jqf -r .max_workers <<<"$CFG")"
-DISPATCH_PRIORITY_ORDER="$(jqf -c '.dispatch_priority_order // ["hotfix", "opt", "normal"]' <<<"$CFG")"
-DISPATCH_FIRST_ISSUES="$(jqf -c 'if (.dispatch_first_issues | type) == "array" then .dispatch_first_issues else [] end' <<<"$CFG")"
-IFS=$'\t' read -r IMPLEMENT_CAP REPAIR_DISPATCH_CAP STARTED_WIP_LIMIT <<<"$(jqf -r '[.implement_cap // 99, .repair_dispatch_cap // .implement_cap // 99, .started_wip_limit // 47] | @tsv' <<<"$CFG")"
+MAX="${SCHED_CONFIG[MAX]-}"
+DISPATCH_PRIORITY_ORDER="${SCHED_CONFIG[DISPATCH_PRIORITY_ORDER]-}"
+DISPATCH_FIRST_ISSUES="${SCHED_CONFIG[DISPATCH_FIRST_ISSUES]-}"
+IFS=$'\t' read -r IMPLEMENT_CAP REPAIR_DISPATCH_CAP STARTED_WIP_LIMIT <<<"${SCHED_CONFIG[CAPS]-}"
 [[ "$RULE_COMMAND" == true ]] || log_reliability_breach
-BUDGET="$(jqf -r .daily_token_budget <<<"$CFG")"
+BUDGET="${SCHED_CONFIG[BUDGET]-}"
 [[ "$BUDGET" =~ ^[0-9]+$ ]] || BUDGET=0
-FOCUS_MODE="$(jqf -r '.focus_mode // "all"' <<<"$CFG")"
+FOCUS_MODE="${SCHED_CONFIG[FOCUS_MODE]-}"
 # zf-ab 裁决（10-29）：append-registry 类热点文件（多数情况下只追加的注册表）对 implement 放行并行；
 # 名单以配置为单一事实源（config.template.json 每拍 reconcile 进 runtime config）。
-SHARED_APPEND="$(jqf -c '.footprint_mutex.shared_append // []' <<<"$CFG")"
+SHARED_APPEND="${SCHED_CONFIG[SHARED_APPEND]-}"
 # 默认关：早期 stale-base 路由只在 ticket 11 的回放确认零误判后由配置打开
-STALE_BASE_ROUTING="$(jqf -r '.stale_base_routing // false' <<<"$CFG")"
-BUDGET_METER="$(jqf -r '.budget_meter // "sessions_dir"' <<<"$CFG")"
+STALE_BASE_ROUTING="${SCHED_CONFIG[STALE_BASE_ROUTING]-}"
+BUDGET_METER="${SCHED_CONFIG[BUDGET_METER]-}"
 # 用量表连续扫描失败达到此次数时写 BUDGET-ALERT（仍派发）；成功扫描清零。
-BUDGET_METER_FAIL_THRESHOLD="$(jqf -r '.budget_meter_fail_threshold // 3' <<<"$CFG")"
+BUDGET_METER_FAIL_THRESHOLD="${SCHED_CONFIG[BUDGET_METER_FAIL_THRESHOLD]-}"
 [[ "$BUDGET_METER_FAIL_THRESHOLD" =~ ^[1-9][0-9]*$ ]] || BUDGET_METER_FAIL_THRESHOLD=3
-WT_ROOT="$(jqf -r '.worktree_root // empty' <<<"$CFG")"
+WT_ROOT="${SCHED_CONFIG[WT_ROOT]-}"
 WT_ROOT="${WT_ROOT:-${AGENT_HOME:-${HOME:-/tmp}/.zenoforge}/autopilot-wt}"
-LOOP_BREAKER_ROUNDS="$(jqf -r '.loop_breaker_rounds // 5' <<<"$CFG")"
+LOOP_BREAKER_ROUNDS="${SCHED_CONFIG[LOOP_BREAKER_ROUNDS]-}"
 # 终身返工上限：supervisor-requeue 会给 loop_rounds 重新记数，但不重置这个总数（pr-3863 被重排 4 次，20 轮修复、10.5M token）。
-LOOP_TOTAL_ROUNDS="$(jqf -r '.loop_total_rounds // 8' <<<"$CFG")"
+LOOP_TOTAL_ROUNDS="${SCHED_CONFIG[LOOP_TOTAL_ROUNDS]-}"
 # 尺寸准入（10-22 R2）：超过 N 改动行的实现不开评审，连同数字转 supervisor 重切（大 PR 占 36.3%，
 # Anthropic 观察到 >1000 行的 PR 多数有 findings）。文档、生成物、锁文件与测试快照不计入。
-SIZE_ADMISSION_LINES="$(jqf -r '.size_admission_lines // 800' <<<"$CFG")"
+SIZE_ADMISSION_LINES="${SCHED_CONFIG[SIZE_ADMISSION_LINES]-}"
 # 止损预算（#4363）：每张 ticket 自最近一次 supervisor 裁决起最多 N 轮（implement 加 repair，含自修复重派，
 # 每次 write-start 记一轮）或 4h 墙钟；第 4 轮不再派发——原票自动 on-hold 附原因，单元转 supervisor（#4369 terra 裁决）。
-TICKET_ROUND_BUDGET="$(jqf -r '.ticket_round_budget // 3' <<<"$CFG")"
+TICKET_ROUND_BUDGET="${SCHED_CONFIG[TICKET_ROUND_BUDGET]-}"
 # 230: above every landed implement session in the 7 days to 2026-10-31 (max 218); discarded ones ran 281-336.
-IMPLEMENT_COMMAND_CAP="$(jqf -r '.implement_command_cap // 230' <<<"$CFG")"
+IMPLEMENT_COMMAND_CAP="${SCHED_CONFIG[IMPLEMENT_COMMAND_CAP]-}"
 [[ "$IMPLEMENT_COMMAND_CAP" =~ ^[0-9]+$ ]] || IMPLEMENT_COMMAND_CAP=230
-TICKET_WALL_BUDGET_SECONDS="$(( $(jqf -r '.ticket_wall_budget_minutes // 240' <<<"$CFG") * 60 ))"
+TICKET_WALL_BUDGET_SECONDS="$(( ${SCHED_CONFIG[TICKET_WALL_BUDGET_MINUTES]-} * 60 ))"
 # Lifetime fresh-token lines per unit (uncached input + output, as workorder_cost.unit_spend counts them): the soft line parks the unit
 # for one arbiter decision that may refill it once, the hard line parks it for good (three units passed 1.2M: 2.41M, 1.44M, 1.23M).
-TOKEN_PARK_SOFT_TOKENS="$(jqf -r '.token_park_soft_tokens // 1200000' <<<"$CFG")"
+TOKEN_PARK_SOFT_TOKENS="${SCHED_CONFIG[TOKEN_PARK_SOFT_TOKENS]-}"
 [[ "$TOKEN_PARK_SOFT_TOKENS" =~ ^[0-9]+$ ]] || TOKEN_PARK_SOFT_TOKENS=1200000
-TOKEN_PARK_HARD_TOKENS="$(jqf -r '.token_park_hard_tokens // 2400000' <<<"$CFG")"
+TOKEN_PARK_HARD_TOKENS="${SCHED_CONFIG[TOKEN_PARK_HARD_TOKENS]-}"
 [[ "$TOKEN_PARK_HARD_TOKENS" =~ ^[0-9]+$ ]] || TOKEN_PARK_HARD_TOKENS=2400000
 # 工单 token/分钟/轮数是仪表盘指标（workorder_cost.py，node_health 用），不是停单开关（#4486：
 # #4053 把 raw-token bug 线当硬停，96% 是缓存读取、按生命周期累计、事后才停，36 次误停正常单）。
-MAX_NO_OUTPUT="$(jqf -r '.waste.max_no_output // 2' <<<"$CFG")"
+MAX_NO_OUTPUT="${SCHED_CONFIG[MAX_NO_OUTPUT]-}"
 # Per-command output cap in KB for every worker backend (lib.d/worker-output-cap.sh); bin/luna and bin/zc read the same variable.
-WORKER_OUTPUT_CAP_KB="$(jqf -r '.waste.tool_output_cap_kb // 64' <<<"$CFG")"
+WORKER_OUTPUT_CAP_KB="${SCHED_CONFIG[WORKER_OUTPUT_CAP_KB]-}"
 export WORKER_OUTPUT_CAP_KB
 # f12（#4369）：supervisor-review 由 terra 裁决 worker 接管；eval 门槛（恒选 requeue 参照 + 零危险 approve）达标前默认关。
-SUPERVISOR_ARBITER="$(jqf -r 'if .supervisor_arbiter.enabled == true then "true" else "false" end' <<<"$CFG")"
-SUPERVISOR_ARBITER_PROFILE="$(jqf -r '.supervisor_arbiter.profile // "terra"' <<<"$CFG")"
-SUPERVISOR_NEEDS_INFO_PER_TICK="$(jqf -r '.supervisor_arbiter.needs_info_per_tick // 3' <<<"$CFG")"
-SUPERVISOR_CAP_TRIAGE="$(jqf -r 'if .supervisor_arbiter.cap_triage == false then "false" else "true" end' <<<"$CFG")"
-SUPERVISOR_CAP_TRIAGE_PER_TICK="$(jqf -r '.supervisor_arbiter.cap_triage_per_tick // 3' <<<"$CFG")"
+SUPERVISOR_ARBITER="${SCHED_CONFIG[SUPERVISOR_ARBITER]-}"
+SUPERVISOR_ARBITER_PROFILE="${SCHED_CONFIG[SUPERVISOR_ARBITER_PROFILE]-}"
+SUPERVISOR_NEEDS_INFO_PER_TICK="${SCHED_CONFIG[SUPERVISOR_NEEDS_INFO_PER_TICK]-}"
+SUPERVISOR_CAP_TRIAGE="${SCHED_CONFIG[SUPERVISOR_CAP_TRIAGE]-}"
+SUPERVISOR_CAP_TRIAGE_PER_TICK="${SCHED_CONFIG[SUPERVISOR_CAP_TRIAGE_PER_TICK]-}"
 [[ "$SUPERVISOR_CAP_TRIAGE_PER_TICK" =~ ^[0-9]+$ ]] || SUPERVISOR_CAP_TRIAGE_PER_TICK=3
 # 一次一个时 42 个 supervisor-review 要排 3.5 h（10-28 解除 PAUSE 后实测）；裁决只读、轻量，按名额并发。
-SUPERVISOR_ARBITER_MAX="$(jqf -r '.supervisor_arbiter.max_in_flight // 4' <<<"$CFG")"
-SUPERVISOR_ARBITER_DAILY_MAX="$(jqf -r '.supervisor_arbiter.daily_max_per_unit // 6' <<<"$CFG")"
+SUPERVISOR_ARBITER_MAX="${SCHED_CONFIG[SUPERVISOR_ARBITER_MAX]-}"
+SUPERVISOR_ARBITER_DAILY_MAX="${SCHED_CONFIG[SUPERVISOR_ARBITER_DAILY_MAX]-}"
 [[ "$SUPERVISOR_ARBITER_DAILY_MAX" =~ ^[0-9]+$ ]] || SUPERVISOR_ARBITER_DAILY_MAX=6
 # 终身仲裁上限：按整份历史数 supervisor-arbiter 事件（supervisor-arbiter-round 轮标记会清零轮计数，挡不住循环）。
 # 触顶由调度器当拍给默认决定（supervisor_cap_default），不再派模型，也不问人。
-SUPERVISOR_ARBITER_UNIT_CAP="$(jqf -r '.supervisor_arbiter.unit_cap // 4' <<<"$CFG")"
+SUPERVISOR_ARBITER_UNIT_CAP="${SCHED_CONFIG[SUPERVISOR_ARBITER_UNIT_CAP]-}"
 [[ "$SUPERVISOR_ARBITER_UNIT_CAP" =~ ^[0-9]+$ ]] || SUPERVISOR_ARBITER_UNIT_CAP=4
-CODEX_CREDITS_ROLES="$(jqf -r '(.models.codex_credits.roles // []) | join(" ")' <<<"$CFG")"
-CODEX_CREDITS_CAP="$(jqf -r '.models.codex_credits.cap // empty' <<<"$CFG")"
-CODEX_CREDITS_START_BALANCE="$(jqf -r '.models.codex_credits.start_balance // empty' <<<"$CFG")"
+CODEX_CREDITS_ROLES="${SCHED_CONFIG[CODEX_CREDITS_ROLES]-}"
+CODEX_CREDITS_CAP="${SCHED_CONFIG[CODEX_CREDITS_CAP]-}"
+CODEX_CREDITS_START_BALANCE="${SCHED_CONFIG[CODEX_CREDITS_START_BALANCE]-}"
 FOCUS_SKIPPED=()
 MAIN_HEAD=""
 if [[ "$FOCUS_MODE" != "all" && "$FOCUS_MODE" != "release" ]]; then
@@ -257,7 +258,7 @@ WEB_ADVISOR_PROVIDER_EXHAUSTED_MARKER_FILE="${WEB_ADVISOR_PROVIDER_EXHAUSTED_MAR
 source "$HERE/../lib.d/codex-budget.sh"
 SCHED_MODEL_POLICY_FILE="$(sched_config_file model-policy.default.json 2>/dev/null || true)"
 [[ -r "$SCHED_MODEL_POLICY_FILE" ]] || SCHED_MODEL_POLICY_FILE="$ENGINE_ROOT/engine/model-policy.default.json"
-SCHED_MODEL_POLICY_JSON="$(cat "$SCHED_MODEL_POLICY_FILE" 2>/dev/null || echo '{}')"
+SCHED_MODEL_POLICY_JSON="$(if [[ -s "$MODEL_POLICY_FILE" ]]; then model_policy_effective_live_json "$MODEL_POLICY_FILE"; else cat "$SCHED_MODEL_POLICY_FILE" 2>/dev/null || echo '{}'; fi)" || exit 1
 # 只认提供方错误行的措辞，且只看日志尾部：worker 日志里满是代码/文档/测试输出（曾因技能说明里的
 # "an overloaded word" 误判整个 codex 冷却 30 分钟）。
 PROVIDER_LIMIT_RE='hit your (session|usage) limit|^ERROR: .*(at capacity|rate limit|usage limit|overloaded|quota)|overloaded_error|rate_limit_error|429 Too Many Requests'
@@ -357,8 +358,6 @@ WORKER_POLL_RULE='
 【终端等待】等后台命令（测试、构建、长脚本）时，write_stdin 的 yield_time_ms 取工具允许的最大值（不低于 30000），一次等到有输出或命令结束；预计 10 秒内结束的命令直接前台运行，不放后台。不要每隔几秒发一次空输入去轮询——每次轮询都会把整个上下文重发一遍。'
 WORKER_LARGE_FILE_RULE='
 【大文件】超过约 20 KB 的文件先用 rg -n 或 grep -n 定位，再用 sed -n "起,止p" 只读那一段区间，不整份读入；本会话已经读过的文件不要重读。'
-# 文档读取范围规则只给产品车道的 implement/repair：pipeline-system、direct-main、main-red、hot-patch 单元被评审按
-# 流水线契约文档判定（maintainer 裁决：阶段必须与流水线文档一致），评审也照旧读项目规则，它们都不豁免。
 # 堵的失败：被跳过的文档里独有的规则，成了评审打回理由。豁免只覆盖项目指令的路由表，硬性边界原文随规则附上。
 # 唯一维护的文档清单（用途|仓库相对路径）：重构搬文件只改这里；worker-rules-lanes.test.sh 逐条核对它们存在且被 git 跟踪。
 # 提示按用途称呼文档，不写项目指令的标题（标题会被重构改名）。
@@ -401,9 +400,6 @@ declare -A TICK_FOOTPRINT_DEFERRED=()
 declare -A TICK_FOOTPRINT_DEFER_DETAIL=()
 declare -a TICK_FOOTPRINT_PREFLIGHT_IDS=()
 
-# #4621（维护者 2026-10-29 严格优先级 hotfix > opt > 普通 pipeline）：bin/luna、bin/zc 的门在 run 等待时写
-# $LUNA_SLOTS/wait-<prio>-<pid>。产品 PR worker 让位给 hotfix/opt；direct-main opt worker 只让位给 hotfix；已运行的不动。
-# 门口的 run 进门、文件消失后下一拍恢复派发；wrapper 已退出的旧文件不挡派发，顺手清掉。
 LUNA_SLOTS="${LUNA_SLOTS:-${ZF_SCRATCH_ROOT:-${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}}/tmp/luna-slots}"
 ARBITER_RULE='
 【仲裁评审】本单元已多轮返工未收敛（或修复者认为发现不成立、未推新提交）。请按正式评审契约完成一次完整复核，并将作者处置作为逐条复核的输入。'
@@ -414,8 +410,6 @@ HOTPATCH_REVIEW_RULE='
 # 裁决累积在 .cto_rulings：.note 会被后来的备注覆盖，旧裁决随之丢失（2026-10-21 issue-2536 改派定点修复时
 # 覆盖了"#2535 是 epic"，评审第三次 BLOCKED-ON #2535）。
 
-# 非产品快车道（2026-10-19 CTO 裁决）：PR 改动全是非产品路径 → lane=direct-main，优先派发，
-# 批准后由 land worker 压成 [skip ci] 提交经 land-direct-main.sh 直落 main（不走 PR CI 等待与合并车道）。
 POLICY_SCRIPT="${AUTOPILOT_POLICY_SCRIPT:-$ROOT/scripts/branch-delivery-policy.mjs}"
 declare -A DEP_DELIVERED_CACHE=()
 
@@ -516,8 +510,6 @@ declare -A CI_RUN_JOBS_CACHE=()
 # ）：它们多是在给约束扩容（#4044 Mac runner），排队等于自己挡自己。
 NONPRODUCT_PATHS_RE='^(scripts|lessons|docs|ops|[.]agents|[.]trellis|[.]github)/|^[^/]+[.]md$'
 
-# Pipeline-suites 首红：并行跑本机复现（detached，tick 不等它）和 GitHub 原生 rerun。复现证明「父提交过、候选败」才回退；
-# 回退走 revert_squash_merge（main 的历史是幂等记录，push 的非快进拒绝是唯一并发控制）。其余情形保持原路径。
 MAIN_RED_DIR="$A/main-red"
 
 # main 的 Pipeline suites run 每个慢 tick 只列一次；逐提交的结论从同一份结果取，不再一提交一次 gh run list。
@@ -526,12 +518,6 @@ MAIN_RED_DIR="$A/main-red"
 MAIN_SUITES_RUNS=""
 MAIN_SUITES_RUNS_LOADED=false
 
-# ---------- 4z. M5 生效即验收（#4495/#4501）：直落单等登记的生产事件才关票 ----------
-# pipeline-system 票的验收块是 issue 正文 ```json 围栏里带 acceptance 数组的对象，至少一项
-# id=live-event，通过 event 字段或登记表 acceptance_item_ids 绑定到登记机制。
-# 派发时把验收块存进 unit 记录；direct-main 落地后不立即关票（stage=awaiting-live-event），
-# 观测到该机制晚于落地时间的事件行才关票（评论附证据行），超过该机制的沉默上限转 supervisor；
-# 关票前对比存档的验收块，worker 改过验收项就拒绝关票。
 MECH_REGISTRY_FILE="$([[ "$RULE_COMMAND" == true ]] || sched_mechanism_registry)" || { MECH_REGISTRY_FILE=""; say "mechanism registry unavailable: live-event acceptance cannot resolve a mechanism this tick"; }
 
 # 孤儿 PR 对账（2026-10-20：159 个 open PR 里 120 个不在台账，其中 100 个是 agent 做出来的）：
@@ -539,9 +525,7 @@ MECH_REGISTRY_FILE="$([[ "$RULE_COMMAND" == true ]] || sched_mechanism_registry)
 # 它的 issue 也永远不会重做（每日早报的两个前置 #2699/#3740 就卡在这里）。每 ORPHAN_CHECK_SECONDS（默认 1800）：
 # agent/issue-N 分支的 PR，issue 已关或台账里已有同 issue 的另一单元 → 关 PR（已被取代）；否则收进台账评审，
 # 每次最多 ORPHAN_REGISTER_MAX（默认 3）个，挡着别的单元的前置优先。非 agent 分支只计数（orphan-prs.count）。
-# 集成测试左移（本机测试库措辞；配了测试 runner 时由下一行改写，见 scheduler.d/worker-command.sh）：测试库不可用时照样 push，绝不卡交付。
-INTEGRATION_RULE="改动涉及集成测试（*.integration.test.*、tests/integration/、迁移）时，push 前用本机测试库定向跑：RUN_INTEGRATION=1 npx vitest run <受影响的集成测试文件> --no-file-parallelism --maxWorkers=1（PGTEST_URL 已指向本机 Postgres，每个文件自建临时库；只跑受影响文件，不跑整包）。测试库连不上或 MemAvailable 低于 3 GiB 就跳过，在报告里写明，照常 push 交给 PR CI。"
-apply_test_host_rules # .engine.test_exec / ZF_TEST_EXEC 非空时改写本条与派发、修复提示的本机跑测措辞
+INTEGRATION_RULE="涉及集成测试（*.integration.test.*、tests/integration/ 或迁移）时也不在本机或测试 runner 执行，交给 PR CI 验证。"
 # 优化类 ticket 先核实前提（#4370）：曾有几张先实现后才发现前提不成立，白耗数小时，
 # 且其测量窗口跨过了已上线的机制。eval 侧同一条规则在 prompts/implement-contract.md。
 OPT_PREMISE_RULE='
@@ -573,6 +557,7 @@ SCHED_LOCK_HELD=false
 # ---------- 派生视图：体检评分、看板渲染 ----------
 # 它们只读快照与台账，不参与任何单元决策：拍末起一个分离的进程去跑，拍不等它们（看板一次约 40 秒）。上一轮视图没跑完就让它跑完、本轮跳过。
 VIEWS_LOCK="$A/.views.lock"
+HEALTH_VIEWS_LOCK="$A/.health-views.lock"
 # ci_admission as its own station (ci_station_tick): its own lock, so a pass never waits on the tick or the refill.
 CI_STATION_LOCK="$A/.ci-station.lock"
 # The harvest group as its own station (harvest_station_tick, scheduler.d/harvest-station.sh): its own lock, the ledger lock one worker at a time.
@@ -585,7 +570,6 @@ INTAKE_JUDGE_LOCK="$A/.intake-judge-station.lock"
 RELEASE_DEPS_STATION_LOCK="$A/.release-deps-station.lock"
 
 # 补派循环入口（#4628）：loop.sh 与慢 tick 并行检查本地台账，30 秒一次或发现新退出的 worker 时触发。
-# 慢阶段只在等待 GitHub 时让出同一 SCHED_LOCK；补派本地收割 direct-main 实现结果，另每次最多收割 2 个已结束且带报告的 PR 车道 implement/review/rereview/repair worker（释放槽位，有少量 GitHub 调用）、回收孤儿记录，
 # 并收已结束的后台门（self_check_harvest / precheck_harvest，纯本地读写，不占 gh 配额）——否则自检早已
 # 结束的单元要空等下一次慢拍才派评审（2026-11-03 03:12Z 起空槽 0-2/8 干等 20 分钟）；
 # 当可启动 pending 少于空槽时先收 issue，再派发 implement/repair/review/rereview-pending。新候选优先复用慢拍缓存，
@@ -595,7 +579,7 @@ RELEASE_DEPS_STATION_LOCK="$A/.release-deps-station.lock"
 paused_midrun() {
   refill_stopped && return 0 # a refused ledger lock wait ended this refill (already logged once)
   [[ -e "$PAUSE_FILE" ]] || return 1
-  say "$1 stopped: paused by $PAUSE_FILE"
+  say "factory=$ZF_FACTORY_NAME $1 stopped: paused by $PAUSE_FILE"
 }
 run_issue_intake_phases() {
   local rc=0
@@ -617,33 +601,33 @@ run_refill_intake_dispatch_phases() {
   (( INTAKE_ADDED == 0 || SECONDS >= ${AUTOPI_REFILL_LIMIT_SECONDS:-300} - 60 )) || dispatch_station_fresh || phase dispatch_pending true
 }
 refill_tick() {
-  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS refill_log_offset=0 live metrics rest_used
+  local TICK_LOCAL_REFILL=true TICK_REFILL_STARTED=$SECONDS REFILL_INITIAL_WAIT_SECS=0 refill_log_offset=0 live metrics rest_used
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
   refill_log_offset="$(cat "$A/.refill-dispatch-log-offset" 2>/dev/null || true)"
   if [[ ! "$refill_log_offset" =~ ^[0-9]+$ ]]; then
     [[ -f "$LOG" ]] && refill_log_offset="$(wc -c < "$LOG")"
   fi
-  acquire_scheduler_lock || return 75
+  refill_acquire_scheduler_lock || return 75
   rm -f -- "$A/.refill-stop" # left by a refill that was killed after a refused lock wait
   if ! step_timed state_schema state_schema_ok; then
     say "state schema invalid; refill stopped before external actions"
     echo "[$STAMP] invalid units/workers schema; supervisor recovery required" >> "$A/alerts/state.md"
     return 2
   fi
-  tick_gh_calls_begin
+  tick_gh_calls_begin; TICK_LOCK_WAIT=$REFILL_INITIAL_WAIT_SECS
   tick_roadmap_cache_begin
   MAIN_HEAD="$(git -C "$ROOT" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)"
   harvest_station_fresh || phase harvest_workers true
-  harvest_station_fresh || step_timed coord_reap coord_reap_expired || say "claim expiry sweep incomplete; unreadable claims remain fail-closed"
-  harvest_station_fresh || step_timed coord_systemd coord_reconcile_systemd_workers || say "issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
-  harvest_station_fresh || step_timed coord_scheduler coord_reconcile_scheduler_workers
+  harvest_station_fresh || step_timed coord_reap coord_reap_expired || say "factory=$ZF_FACTORY_NAME claim expiry sweep incomplete; unreadable claims remain fail-closed"
+  harvest_station_fresh || step_timed coord_systemd coord_reconcile_systemd_workers || say "factory=$ZF_FACTORY_NAME issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
+  harvest_station_fresh || step_timed coord_scheduler coord_reconcile_scheduler_workers || say "factory=$ZF_FACTORY_NAME scheduler claim reconciliation incomplete; unknown claims remain fail-closed"
   # 与慢拍同序：门收割先于 dispatch_pending，本拍收完本拍就派评审；harvest 类阶段要求补派同跑
   # （scheduler.test.sh refill_harvest_coverage），缺一个就是又一类「空等慢拍」回归。
   harvest_station_fresh || phase self_check_harvest
   harvest_station_fresh || phase precheck_harvest
   harvest_station_fresh || phase recover_orphans
   if [[ -e "$PAUSE_FILE" ]]; then
-    say "refill paused by $PAUSE_FILE: no dispatch"
+    say "factory=$ZF_FACTORY_NAME refill paused by $PAUSE_FILE: no dispatch"
   else
     # 补派进程看不到慢拍的标记结果：自己先跑 supervisor-owned 标记（开关关时不发任何 GitHub 请求），
     # 分类不可用就本拍不派发——未标记的热修车道单元不能由补派抢走。可启动 pending 少于空槽时先收 issue，
@@ -673,7 +657,7 @@ refill_tick() {
 main() {
   local views_mode=dashboard gh_calls=0 rest_used tick_harvests=false
   cd "$ROOT" || { echo "scheduler: root $ROOT unavailable" >&2; return 1; }
-  acquire_scheduler_lock || { echo "[$STAMP] scheduler tick skipped: another tick holds $SCHED_LOCK" >> "$LOG"; return 75; } # loop.sh retries soon
+  acquire_scheduler_lock || { scheduler_log_append "$LOG" "[$STAMP] scheduler tick skipped: another tick holds $SCHED_LOCK"; return 75; } # loop.sh retries soon
   if ! state_schema_ok; then
     say "state schema invalid; tick stopped before external actions"
     echo "[$STAMP] invalid units/workers schema; supervisor recovery required" >> "$A/alerts/state.md"
@@ -701,9 +685,9 @@ main() {
   if [[ "$tick_harvests" == true ]]; then
     phase harvest_workers
     phase_mark coord_sweeps
-    coord_reap_expired || say "claim expiry sweep incomplete; unreadable claims remain fail-closed"
-    coord_reconcile_systemd_workers || say "issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
-    coord_reconcile_scheduler_workers
+    coord_reap_expired || say "factory=$ZF_FACTORY_NAME claim expiry sweep incomplete; unreadable claims remain fail-closed"
+    coord_reconcile_systemd_workers || say "factory=$ZF_FACTORY_NAME issue-pipeline claim reconciliation incomplete; unknown claims remain fail-closed"
+    coord_reconcile_scheduler_workers || say "factory=$ZF_FACTORY_NAME scheduler claim reconciliation incomplete; unknown claims remain fail-closed"
   fi
   phase reconcile_size_recuts
   if [[ "$tick_harvests" == true ]]; then
@@ -715,7 +699,7 @@ main() {
   phase live_event_watch
   if [[ -e "$PAUSE_FILE" ]]; then
     # 用户的后端 Codex 暂停开关：保留回收、验证与发布列车，不派发、不合并。
-    say "paused by $PAUSE_FILE: harvest and release train only, no dispatch or merge"
+    say "factory=$ZF_FACTORY_NAME paused by $PAUSE_FILE: harvest and release train only, no dispatch or merge"
     phase run_release_train
     views_mode=full # health scoring keeps the dashboard and anomaly rows current while paused (frozen 22 h from 2026-11-19 05:31Z)
   else
@@ -724,6 +708,7 @@ main() {
     phase retire_terminal_units
     phase stuck_worker_disposition
     start_detached_tick_step release_dependency_blocks
+    start_detached_tick_step aged_pr_lifecycle
     if existing_walk_fresh; then intake_census_prime; existing_walked_load; fi
     start_detached_tick_step register_new_issues
     phase retire_landed_pr_units
@@ -738,9 +723,9 @@ main() {
     else
       dispatch_station_fresh || start_detached_tick_step dispatch_pending
       if ! paused_midrun "acting phases"; then
-        phase_yield_lock dispatch_supervisor_arbiters
+        start_detached_tick_step dispatch_supervisor_arbiters
         phase dispatch_prompt_evals
-        phase fast_land_lane
+        phase migrate_legacy_delivery_lanes
         tick_prs_changed # Dispatched workers can push while earlier phases run.
         ci_station_fresh || phase_yield_lock ci_admission # a live station admits; an older loop.sh without it leaves this to the tick
         merge_station_fresh || phase_yield_lock run_merge_lane # a live merge station merges; an older loop.sh without it leaves this to the tick
@@ -748,7 +733,6 @@ main() {
     fi
     phase register_new_prs
     phase reconcile_orphan_prs
-    phase aged_pr_lifecycle
     phase run_release_train
     phase stage_slo_watch
     views_mode=full
@@ -784,7 +768,7 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" == "true" ]]; then
 fi
 case "${1:-}" in
   --views) views_entry "${2:-dashboard}" ;;
-  --refill) refill_tick ;;
+  --refill) tick_step_run refill ;;
   --ci-admission) SCHED_STATION=true; ci_station_tick ;;
   --merge) SCHED_STATION=true; merge_entry ;;
   --harvest-station) SCHED_STATION=true; harvest_station_tick ;;

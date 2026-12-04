@@ -1,8 +1,8 @@
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
 
 # ---------- 4a. issue 收单：按可启动产能收并维持 ready buffer，不是固定 3 个 ----------
 # 2026-10-20 maintainer：8 个 worker 是雇来干活的。实测平均只 2/8 在干、近半数 tick 0 个在干，而 open issue 有 500+：
 # 根因是收单只收 pipeline-system 标签、在途上限 3。现在：慢拍补到 max_workers - 在跑 + ready_buffer；
-# 非产品标签走直落车道，产品标签（默认 ready-for-agent）走 PR 车道（实现 → 推分支 → 流水线开 PR → 评审 → 合并 → 发布列车）。
 # WIP 护栏（Little 定律）：开发/评审/返工环节在途 ≤ max_upstream（默认 2×max_workers）；待合并队列 ≥ max_ready（默认 30）时停止收单——瓶颈在合并车道，堆更多 WIP 只会拉长交付时间。
 # founder-test 是维护者提的 issue，队列里排第一（docs/agents/issue-pipeline.md），不是跳过标签（2026-10-20 曾误跳过 30 个）。
 declare -F tick_step_lock_run >/dev/null 2>&1 || source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/tick-steps.sh"
@@ -60,7 +60,7 @@ intake_units_view() {
   printf '%s' "$view"
 }
 intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序；refill 复用近 10 分钟的候选缓存，缓存失效时最多查一个标签
-  local refill_mode="${1:-false}" intake_judge_started="${2:-}" intake_judge_budget="${3:-}"
+  local refill_mode="${1:-false}" intake_judge_started="${2:-}" intake_judge_budget="${3:-}" ENGINE_ROOT="${ENGINE_ROOT:-$(cd -- "$HERE/../.." && pwd -P)}"
   local skip_labels candidate_labels query_dir lane label query_file pid index=0 expected_queries=0 cache_file="$A/intake-candidates.json" cached_at now cache_rows cache_read_status aging_hours repo="${REPO:-${ZF_REPO:-}}"
   local cache_token="$BASHPID.$RANDOM" cache_rows_tmp cache_valid_tmp cache_json_tmp
   local -a query_files=() query_lanes=() query_pids=()
@@ -73,6 +73,10 @@ intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序�
     if [[ "$cached_at" =~ ^[0-9]+$ ]] && (( now >= cached_at && now - cached_at <= 600 )) \
       && jqf_optional_file "$cache_file" -e '(.schema == 4 or .schema == 5) and (.rows | type == "string")' >/dev/null 2>&1; then
       if cache_rows="$(jqf_optional_file "$cache_file" -r '.rows')"; then
+        printf '%s\n' "$cache_rows" > "$cache_rows_tmp"
+        intake_skip_ledger_reorder_file "$cache_rows_tmp" || say 'intake skip ledger reorder failed'
+        cache_rows="$(cat "$cache_rows_tmp")"
+        rm -f -- "$cache_rows_tmp"
         printf '%s\n' "$cache_rows"
         return 0
       else
@@ -86,9 +90,9 @@ intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序�
   [[ -n "$repo" ]] || return 1
   aging_hours="$(jqf -r '.issue_intake.aging_hours // 75' <<<"$CFG")"
   if [[ "$refill_mode" == true ]]; then
-    candidate_labels="$(jqf -r '[((.issue_intake.product_labels // ["ready-for-agent"])[] | ["pr", .]), ((.issue_intake.labels // [])[] | ["direct-main", .])] | .[] | @tsv' <<<"$CFG")"
+    candidate_labels="$(jqf -r '[((.issue_intake.product_labels // ["ready-for-agent"])[] | ["pr", .]), ((.issue_intake.labels // [])[] | ["pr", .])] | .[] | @tsv' <<<"$CFG")"
   else
-    candidate_labels="$(jqf -r '[((.issue_intake.labels // [])[] | ["direct-main", .]), ((.issue_intake.product_labels // ["ready-for-agent"])[] | ["pr", .])] | .[] | @tsv' <<<"$CFG")"
+    candidate_labels="$(jqf -r '[((.issue_intake.labels // [])[] | ["pr", .]), ((.issue_intake.product_labels // ["ready-for-agent"])[] | ["pr", .])] | .[] | @tsv' <<<"$CFG")"
   fi
   expected_queries="$(awk 'NF {n++} END {print n+0}' <<<"$candidate_labels")"
   if [[ "$refill_mode" == true ]] && (( expected_queries > 1 )); then expected_queries=1; fi
@@ -102,7 +106,7 @@ intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序�
       [[ -n "$lane" && -n "$label" ]] || continue
       [[ "$refill_mode" != true || $index -lt 1 ]] || break
       query_file="$query_dir/$index.json"
-      issue_rest_list "$repo" open "$label" 200 intake_gh_read >"$query_file" 2>/dev/null &
+      ({ ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; } && issue_rest_list "$repo" open "$label" 200 intake_gh_read) >"$query_file" 2>/dev/null &
       query_pids+=("$!"); query_files+=("$query_file"); query_lanes+=("$lane")
       gh_par_throttle query_pids
       index=$((index + 1))
@@ -117,20 +121,25 @@ intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序�
         jqf -c --arg lane "${query_lanes[$index]}" '.[] | . + {lane:$lane}' "${query_files[$index]}" || true
       done
     } | jqf -cs '.' | (issue_rest_with_context intake_gh_read || { say 'intake dependency context unavailable'; printf '[]\n'; }) \
-      | INTAKE_AGING_HOURS="$aging_hours" PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 "$HERE/intake_rows.py" | tee "$query_dir/rows.json" | jqf -c 'group_by(.number)[] | sort_by(.lane) | .[0]' | intake_priority_open_unlabelled_candidates "$intake_judge_started" "$intake_judge_budget" | jqf -sr --argjson skip "$skip_labels" '
-      def rank: [.labels[].name] as $n
+      | INTAKE_AGING_HOURS="$aging_hours" PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" python3 "$HERE/intake_rows.py" | tee "$query_dir/rows.json" | jqf -c 'group_by(.number)[] | sort_by(.lane) | .[0]' | intake_priority_open_unlabelled_candidates "$intake_judge_started" "$intake_judge_budget" | jqf -L "$ENGINE_ROOT/engine" --slurpfile priority "$(hand_priority_state_file)" -sr --argjson skip "$skip_labels" '
+      import "intake-priority-policy" as p; def rank: [.labels[].name] as $n
         | if ($n | index("founder-test")) then 0 elif ($n | index("priority:top")) then 1
           elif ($n | index("critical-path")) then 2  # 批次 STATE 的关键路径（#4363）：排在普通功能前、遗留后
           elif ($n | index("focus")) then 3 elif ($n | index("finish-first")) then 4 elif ($n | index("bug")) then 5
           elif ($n | index("legacy")) then 7 else 6 end;
       def aged_rank: rank as $value | if $value > 0 and ._aged then $value - 1 else $value end;  # intake_rows.py sets _aged
       map(select(([.labels[].name] - $skip) == [.labels[].name]))
-      | sort_by([aged_rank, ._ready_since_epoch, (if ._auto_filed then 1 else 0 end), -.number])
-      | .[] | "\(.number)\t\(.lane)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\({number,title,body,state,labels,createdAt,subIssuesSummary,blockedBy} | @base64)\t\(.updatedAt // .updated_at // "")"'
+      | sort_by([(if p::intake_priority_enabled($priority[0]) then (p::intake_dispatch_tier(. + {issue:.number}; $priority[0]) | if . < 3 then . else 3 end) else 3 end), aged_rank, ._ready_since_epoch, (if ._auto_filed then 1 else 0 end), -.number])
+      | .[] | "\(.number)\t\(.lane)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\({number,title,body,state,labels,createdAt,subIssuesSummary,blockedBy} | @base64)\t\(.updatedAt // .updated_at // "")\t\(._ready_since_epoch)"'
     intake_skip_label_report "$query_dir/rows.json" "$skip_labels"
     if (( valid_queries == expected_queries && ${#query_files[@]} == expected_queries )); then : >"$cache_valid_tmp"; fi
   ) >"$cache_rows_tmp"
   if [[ -f "$cache_valid_tmp" ]]; then
+    if [[ "$refill_mode" == true ]]; then
+      intake_skip_ledger_reorder_file "$cache_rows_tmp" || say 'intake skip ledger reorder failed'
+    else
+      intake_skip_ledger_reconcile_file "$cache_rows_tmp" || say 'intake skip ledger reconcile failed'
+    fi
     rm -f -- "$cache_valid_tmp"
     now="$(date +%s)"
     if intake_candidates_cache_write "$cache_file" "$cache_rows_tmp" "$cache_json_tmp" "$now"; then
@@ -138,6 +147,8 @@ intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序�
     else
       rm -f -- "$cache_json_tmp"
     fi
+  else
+    intake_skip_ledger_reorder_file "$cache_rows_tmp" || say 'intake skip ledger reorder failed'
   fi
   cat "$cache_rows_tmp" 2>/dev/null || true
   [[ -s "$cache_rows_tmp" ]] || printf '\n'
@@ -167,48 +178,11 @@ predecessor_candidates() { # 停在前置上的单元：先把前置 issue 批�
         | {number,title,body:(.body // ""),state,labels:[.labels.nodes[]? | {name}],blockedBy}]
       | sort_by(.number)[] | select(.state=="OPEN")
       | select(([.labels[].name] - $skip) == [.labels[].name])
-      | "\(.number)\t\(if any(.labels[]; .name=="pipeline-system") then "direct-main" else "pr" end)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\(. | @base64)"' <<<"$response"
+      | "\(.number)\tpr\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\(. | @base64)"' <<<"$response"
   done
 }
-intake_footprint_snapshot() { # footprint holders under the shared stage rule: live writers plus queued writers
-  local tmpdir active active_file owners_file candidates_file owner_rows_file scope_file unit id stage encoded
-  tmpdir="$(mktemp -d)" || return 1
-  active_file="$tmpdir/active-owners.json"
-  owners_file="$tmpdir/owners.json"
-  candidates_file="$tmpdir/candidates.jsonl"
-  owner_rows_file="$tmpdir/owner-rows.jsonl"
-  scope_file="$tmpdir/scope.json"
-  active="$(active_footprint_snapshot)" || { rm -rf -- "$tmpdir"; return 1; }
-  jqf -c 'map({id,stage,footprint})' <<<"$active" > "$active_file" \
-    || { rm -rf -- "$tmpdir"; return 1; }
-  jqf -c '.[]' "$active_file" > "$owner_rows_file" \
-    || { rm -rf -- "$tmpdir"; return 1; }
-  # Read units.json once. The streamed full unit is used only to calculate its
-  # footprint; the persisted owner census contains id, stage, and footprint.
-  jqf -r --argjson queued "$FOOTPRINT_QUEUED_WRITER_STAGES" --slurpfile owners "$active_file" '.units[]
-    | select(.stage as $s | $queued | index($s) != null)
-    | select((.supervisor_owned // false) != true)
-    | select(.stage != "implement-pending" or (.task // "") != "")
-    | select(. as $u | (any($owners[0][]; .id==$u.id) | not))
-    | select(((.history // [] | last // {}) as $last
-        | $last.stage == "supervisor-escalated"
-          and (($last.result // "") | startswith("size admission:"))) | not)
-    | [.id,.stage,(. | @base64)] | @tsv' "$UNITS" > "$candidates_file" \
-    || { rm -rf -- "$tmpdir"; return 1; }
-  while IFS=$'\t' read -r id stage encoded; do
-    [[ -n "$id" && -n "$encoded" ]] || continue
-    unit="$(printf '%s' "$encoded" | base64 -d)" \
-      || { rm -rf -- "$tmpdir"; return 1; }
-    scheduler_footprint "$unit" > "$scope_file" \
-      || { rm -rf -- "$tmpdir"; return 1; }
-    jqf -cn --arg id "$id" --arg stage "$stage" --slurpfile scope "$scope_file" \
-      '{id:$id,stage:$stage,footprint:$scope[0]}' >> "$owner_rows_file" \
-      || { rm -rf -- "$tmpdir"; return 1; }
-  done < "$candidates_file"
-  jqf -cs '.' "$owner_rows_file" > "$owners_file" || { rm -rf -- "$tmpdir"; return 1; }
-  if ! cat "$owners_file"; then rm -rf -- "$tmpdir"; return 1; fi
-  rm -rf -- "$tmpdir"
-}
+source "${BASH_SOURCE[0]%/*}/intake-footprint.sh"
+
 intake_eligible_filter() { # Shared jq predicate for startable pending and eligible upstream units.
   cat <<'JQ'
     | select((.footprint_wait_owner // "") == "")
@@ -226,6 +200,10 @@ startable_pending_count() { # pending units eligible to start under intake's #15
 # time (a long hold is measured from its start) and goes when a pass gets past the held checks, which is when intake can add.
 intake_hold_mark() { [[ -e "$A/intake-held-since" ]] || date -u +%Y-%m-%dT%H:%M:%SZ > "$A/intake-held-since"; }
 intake_census_prime() { # the open-PR census the handoff block reads; register_new_issues calls it, and so does a tick that left the walk to the existing-walk station
+  if [[ -z "${AGED_PR_ADMISSION_FD:-}" && -n "${A:-}" && -d "$A" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then
+    aged_pr_admission_run intake_census_prime "$@" && return 0
+    HANDOFF_CENSUS_PARTIAL=1; HANDOFF_PR_CENSUS='[]'; HANDOFF_WAIT_PRS='[]'; HANDOFF_WAIT_BRANCHES='[]'; return 1
+  fi
   local light
   HANDOFF_CENSUS_PARTIAL=0; HANDOFF_WAIT_PRS='[]'; HANDOFF_WAIT_BRANCHES='[]'
   tick_prs_prime
@@ -233,9 +211,9 @@ intake_census_prime() { # the open-PR census the handoff block reads; register_n
   jqf -e 'type == "array" and all(.[]; (.number | type)=="number" and (.labels | type)=="array" and all(.labels[]; (.name | type)=="string"))' <<<"${HANDOFF_PR_CENSUS:-}" >/dev/null || HANDOFF_PR_CENSUS=""
   if [[ -z "$HANDOFF_PR_CENSUS" ]]; then
     HANDOFF_CENSUS_PARTIAL=1; HANDOFF_PR_CENSUS='[]'
-    while read -r pr_number; do handoff_include_pr "$pr_number" || true; done < <(jqf -r '[.units[] | select((.stage | IN("merged","landed","closed","done","wontfix","duplicate")) | not) | .pr | select(type=="number")] | unique | .[]' "$UNITS")
+    while read -r pr_number; do if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr_number" ""; then continue; fi; handoff_include_pr "$pr_number" || true; done < <(jqf -r '[.units[] | select((.stage | IN("merged","landed","closed","done","wontfix","duplicate")) | not) | .pr | select(type=="number")] | unique | .[]' "$UNITS")
   else
-    units_update '.units |= map(if .hold_handoff_lookup_pending == true then del(.hold_handoff_lookup_pending) | if ((.hold_handoff_wait_issues // []) | length) == 0 then del(.hold_handoff_waiting) else . end else . end)'
+    intake_census_clear_pending
   fi
 }
 register_new_issues_pass() {
@@ -244,8 +222,8 @@ register_new_issues_pass() {
   local cached_prs busy_prs issue64
   local existing_only="${1:-0}" only_pred=0 ids lookup handoff_rows matches ids_state pr_number known_prs known_failed hotfix_prs prior_worktree prior_reason episode_hash related_id related_hash unsafe_clones
   local issue_json parent_reason parent_status parent_step parent_transition_status intake_footprint_owners='[]' intake_candidate_json intake_candidate_scope intake_candidate_stage intake_conflict state_read_status state_read_value
-  local refill_mode="${2:-false}" free_slots ready_buffer target_pending max_refill upstream_room intake_walk_refill=false; [[ "$refill_mode" != true ]] || intake_walk_refill=true
-  local intake_budget intake_left intake_started=$SECONDS step_started=$SECONDS candidate_started full_at now fresh_seconds existing_issue issue_updated_at intake_walked=0 intake_cached=0 intake_walk_started=$SECONDS
+  local refill_mode="${2:-false}" free_slots ready_buffer target_pending max_refill upstream_room priority_only=0 priority_pending=0 priority_upstream=0 reporter_label='' intake_walk_refill=false; [[ "$refill_mode" != true ]] || intake_walk_refill=true
+  local intake_budget intake_left intake_started=$SECONDS step_started=$SECONDS candidate_started full_at now fresh_seconds existing_issue issue_updated_at candidate_ready_since intake_candidate_rows intake_walked=0 intake_cached=0 intake_walk_started=$SECONDS
   local l_ambiguous wait_ops='' wait_ops_on=1 ix_sig='' ix_ok=0 cx_src=$'\001' cx_ok=0 lookup_fast=0 known_prs known_list=() hotfix_prs l_amb l_hot l_count l_first_pr l_first_head l_ids l_hotpath row_consumed lookup_rc
   local -A ix_issue=() ix_branch=() ix_pr=() ix_ref=() cx_issue=() cx_has=() cx_hotnum=() cx_bynum=(); local -a ix_id=() ix_stage=() ix_prn=() ix_ep=() ix_prnum=() ix_iany=() cx_num=() cx_amb=() cx_hotf=() cx_head=() cx_ent=() cx_entf=()
   local walk_cursor="$A/intake-existing-cursor" walk_from walk_start='' walk_rows=0 walk_broke=''
@@ -305,15 +283,14 @@ register_new_issues_pass() {
     ready_buffer="$(jqf -r --argjson max "$MAX" '.issue_intake.ready_buffer // $max' <<<"$CFG")"; [[ "$ready_buffer" =~ ^[0-9]+$ ]] || ready_buffer="$MAX"
     target_pending=$(( MAX - live + ready_buffer ))
     want=$(( target_pending - pending ))
-    (( want > 0 )) || { intake_hold_mark; say "intake held: startable pending $pending meets target $target_pending (live $live max $MAX)"; return 0; }
+    (( want > 0 )) || { intake_hold_mark; say "intake held: startable pending $pending meets target $target_pending (live $live max $MAX)"; intake_priority_buffer_room || return 0; }
   fi
   upstream="$(jqf "[.units[] | select(.stage | test(\"^(implement|review|rereview|repair)(-pending)?$\")) $(intake_eligible_filter)] | length" "$UNITS")"
   total_upstream="$(jqf '[.units[] | select(.stage | test("^(implement|review|rereview|repair)(-pending)?$"))] | length' "$UNITS")"
   total_room=$(( 2 * max_up - total_upstream ))
   (( total_room > 0 )) || { intake_hold_mark; say "intake held: $total_upstream total units upstream (ceiling $((2 * max_up)))"; return 0; }
-  (( want <= total_room )) || want=$total_room
   ready_q="$(jqf '[.units[] | select(.stage=="ready-to-merge" or .stage=="landing")] | length' "$UNITS")"
-  upstream_room=$(( max_up - upstream ))
+  upstream_room=$(( max_up - upstream )); if (( upstream_room <= 0 && ! priority_only )); then intake_priority_buffer_room || :; fi; (( ! priority_only )) || upstream_room=$(( max_up - priority_upstream )); (( want <= total_room )) || want=$total_room
   # 合并车道约束时仍只收阻塞在前置上的 issue；与旧路径相同，这种解阻候选不受 max_upstream 限制。
   if (( ready_q >= max_ready )); then
     say "intake held: $ready_q units wait to merge (max_ready $max_ready); the merge lane is the constraint; predecessors still admitted"
@@ -322,7 +299,7 @@ register_new_issues_pass() {
     want=$upstream_room
   fi
   (( want > 0 )) || { intake_hold_mark; say "intake held: $upstream units upstream (max_upstream $max_up)"; return 0; }
-  rm -f -- "$A/intake-held-since"
+  (( priority_only )) || rm -f -- "$A/intake-held-since"
   # 只按可启动 pending 计目标；footprint 重叠只排序（dispatch 先派不重叠的），不再筛掉候选。
   # 已有 open PR 的 issue 不再收（#3957 已由 #3958 实现，分支名却不是 agent/issue-N）：看分支、标题和正文里是否提到它。
   # Now (intake_open_pr_holds): the branch is agent/issue-N, or a body line starts with Refs/Fixes/Closes/Resolves #N. A title or prose mention holds nothing.
@@ -355,14 +332,27 @@ register_new_issues_pass() {
     (( intake_budget <= intake_left )) || intake_budget=$(( intake_left > 0 ? intake_left : 0 ))
   fi
   (( existing_only )) || intake_skip_cache_load; intake_walk_started=$SECONDS # the existing walk never reads the skip cache
-  while IFS=$'\t' read -r n lane title labels issue64 issue_updated_at; do
-    intake_step_at=$SECONDS; [[ "$n" =~ ^[0-9]+$ ]] || { intake_skip badrow; continue; }
+  intake_candidate_rows="$(if (( existing_only )); then printf '%s\n' "$handoff_rows"; else predecessor_candidates; (( only_pred )) || intake_candidates "$refill_mode" "$intake_started" "$intake_budget"; fi)"
+  intake_skip_ledger_load
+  if [[ -n "$intake_candidate_rows" ]]; then
+  while IFS=$'\t' read -r n lane title labels issue64 issue_updated_at candidate_ready_since; do
+    intake_step_at=$SECONDS; [[ "$n" =~ ^[0-9]+$ ]] || { intake_skip badrow; continue; }; if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then walk_broke="$n"; break; fi
+    if (( priority_only )) && ! jqf -e --arg label "$reporter_label" 'index($label) != null' <<<"${labels:-[]}" >/dev/null; then continue; fi; if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "" "$n"; then intake_skip aged-pr-reserved; continue; fi
     [[ -z "${intake_seen_candidates[$n]:-}" ]] || continue
     intake_seen_candidates[$n]=1
-    (( added < want )) || break
     refill_stopped && break # a refused ledger lock wait ended the refill
+    if (( added >= want )); then
+      if [[ -z "${intake_known_issues[$n]:-}" ]]; then
+        intake_skip capacity
+        intake_skip_ledger_record "$n" intake-capacity ready-buffer-full slot-free "${candidate_ready_since:-}"
+      else
+        intake_skip_ledger_remove "$n"
+      fi
+      continue
+    fi
     # The existing walk always takes its first row, so a census longer than the budget still moves the cursor.
     (( SECONDS - intake_started < intake_budget || (existing_only && walk_rows == 0) )) || { say "intake budget spent after ${intake_budget}s: rows from #$n wait for the next tick"; walk_broke="$n"; intake_skip budget; break; }
+    intake_skip_ledger_remove "$n"
     walk_rows=$((walk_rows+1))
     intake_walked=$((intake_walked + 1))
     intake_candidate_json=''; intake_candidate_scope=''; intake_conflict=''
@@ -389,6 +379,7 @@ register_new_issues_pass() {
       (( state_read_status == 64 )) || { intake_ops_flush; return "$state_read_status"; }
     fi
     [[ -n "$handoff_all" ]] || handoff_all='{}'
+    if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$handoff_pr" "$n"; then intake_skip aged-pr-reserved; continue; fi
     intake_mark state_read
     (( existing_only )) || ! intake_reopen_refused_recut "$n" "$state_file" || { intake_skip recut_reopen; continue; }
     # A row whose units are all terminal and whose episode (if any) is consumed has nothing to hand off:
@@ -415,12 +406,6 @@ register_new_issues_pass() {
     if [[ -n "$episode" ]]; then
       lookup_fast=0
       if [[ "$n" =~ ^(0|[1-9][0-9]*)$ ]] && intake_index_load && intake_census_load; then lookup_fast=1; fi
-      if (( existing_only )); then
-        # An unavailable PR lookup must not release an already known unit's old approval.
-        if (( lookup_fast )) && ! intake_units_other_episode "$n" "$episode"; then :; else
-          intake_op "$(jqf -cn --argjson n "$n" --arg episode "$episode" '{k:"ep",n:$n,episode:$episode}')"
-        fi
-      fi
       # Recorded PRs can be outside the census or attached to an existing unit.
       # Read their current labels before reusing them, rather than inferring
       # ownership from an old hold snapshot.
@@ -430,6 +415,8 @@ register_new_issues_pass() {
             + (if ($pr | test("^[0-9]+$")) then [($pr | tonumber)] else [] end)) | unique' "$(intake_units_view)")"
         mapfile -t known_list < <(jqf -r '.[]' <<<"$known_prs")
       fi
+      for pr_number in "${known_list[@]}"; do if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr_number" "$n"; then intake_skip aged-pr-reserved; continue 2; fi; done
+      if (( existing_only )); then if (( lookup_fast )) && ! intake_units_other_episode "$n" "$episode"; then :; else intake_op "$(jqf -cn --argjson n "$n" --arg episode "$episode" '{k:"ep",n:$n,episode:$episode}')"; fi; fi
       known_failed=0
       for pr_number in "${known_list[@]}"; do
         if ! intake_pr_in_census "$pr_number"; then
@@ -479,6 +466,7 @@ register_new_issues_pass() {
       # Clear this issue's wait from a PR once its successfully read association
       # no longer points here; other handoffs may still be waiting on the PR.
       if (( lookup_fast )); then ids="$l_ids"; else ids="$(jqf -c '[.[].number] | unique' <<<"$lookup")"; fi
+      if declare -F aged_pr_list_reserved >/dev/null 2>&1 && aged_pr_list_reserved "$ids"; then intake_skip aged-pr-reserved; continue; fi
       if [[ "${HANDOFF_CENSUS_PARTIAL:-0}" == 1 ]]; then
         # Individually read ledger PRs can protect their old approvals, but do not
         # establish that an unregistered PR for this issue does not also exist.
@@ -580,7 +568,7 @@ register_new_issues_pass() {
         lane_policy="$(lane_policy_blob)"
         [[ "$existing_pr" == "$prior_pr" ]] || pr_changed=true
       else
-        [[ -n "$lane" ]] || lane=pr
+        lane=pr
         pr_changed=true
       fi
     else
@@ -640,7 +628,8 @@ register_new_issues_pass() {
         intake_parent_retry_clear "$n"
       fi
     fi; intake_mark parent_detect; if (( ! existing_only )) && [[ -z "$episode" && -z "${existing_id:-}" ]]; then intake_author_gate "$n" "$issue_json" || { intake_skip author_hold; continue; }; fi
-    if (( ! existing_only )) && [[ -z "$episode" && -z "${existing_id:-}" && "$lane" == direct-main ]]; then
+    if (( ! existing_only )) && [[ -z "$episode" && -z "${existing_id:-}" ]] \
+      && jqf -e 'index("pipeline-system") != null' <<<"$labels" >/dev/null 2>&1; then
       acceptance="$(jqf -r '.body // ""' <<<"$issue_json" | acceptance_block_from_body || true)"
       # M5（#4501）：pipeline-system 票的验收块必须绑定 live-event 到登记机制，否则退回补写。
       if ! acceptance_has_live_event "${acceptance:-}" || ! acceptance_live_event_registered "${acceptance:-}"; then
@@ -682,11 +671,10 @@ register_new_issues_pass() {
         say "intake order issue #$n: footprint overlaps unit=$intake_conflict candidate_unit=issue-$n owner=$intake_conflict ${intake_match:-candidate_path=unknown owner_path=unknown source=unknown cochange_count=unknown}; admitted, the dispatch walk runs it after units no live owner overlaps"
       fi
     fi
-    if [[ "$lane" == direct-main ]]; then branch="agent/auto-issue-$n"; else branch="agent/issue-$n"; fi
+    branch="agent/issue-$n"
     recovery_sha="$(jqf -r '.worktree_sha // .start_sha // empty' <<<"$handoff_all")"
     if [[ "$recovery_sha" =~ $SHA_RE ]]; then
-      if [[ "$lane" == pr ]]; then branch="agent/issue-$n-recovered-${recovery_sha:0:12}"
-      else branch="agent/auto-issue-$n-recovered-${recovery_sha:0:12}"; fi
+      branch="agent/issue-$n-recovered-${recovery_sha:0:12}"
     fi
     if [[ "$episode" == ruling-* ]]; then # the old branch is a closed PR's, up to thousands of commits behind main
       branch="agent/issue-$n-${episode//:/}"
@@ -762,7 +750,9 @@ register_new_issues_pass() {
     intake_known_issues["$n"]=1
     added=$((added+1)); INTAKE_ADDED=$((${INTAKE_ADDED:-0}+1)) # refill dispatches again only when intake added work
     say "intake issue #$n -> implement-pending ($lane)"
-  done < <(if (( existing_only )); then printf '%s\n' "$handoff_rows"; else predecessor_candidates; (( only_pred )) || intake_candidates "$refill_mode" "$intake_started" "$intake_budget"; fi)
+  done <<<"$intake_candidate_rows"
+  fi
+  intake_skip_ledger_save || { say 'intake skip ledger write failed'; return 1; }
   say "intake walk refill=$intake_walk_refill walked=$intake_walked cached=$intake_cached secs=$((SECONDS - intake_walk_started))"; intake_skip_cache_flush
   intake_ops_flush
   if (( existing_only )); then
@@ -787,7 +777,11 @@ register_new_issues_pass() {
   if [[ "$refill_mode" != true && "$existing_only" == 0 && -f "$INTAKE_FULL_SCAN_FLAG" ]]; then
     date +%s > "$INTAKE_FULL_SCAN_FLAG" && mv -f -- "$INTAKE_FULL_SCAN_FLAG" "$A/intake-full-tick-at"
   fi
-  if (( ! existing_only && added == 0 && ! only_pred )); then intake_idle_alert "$live" "$pending"; fi
+  if (( ! existing_only && added == 0 && ! only_pred )); then
+    intake_idle_alert "$live" "$pending"
+    supply_cut_schedule "$live" "$MAX"
+  fi
 }
 
-register_new_issues() { local step=register_new_issues TICK_STEP_LOCK_RESULT=""; [[ "${1:-}" != 1 ]] || step=existing_walk; tick_step_lock_run "$step" register_new_issues_pass "$@"; }
+register_new_issues() { local step=register_new_issues TICK_STEP_LOCK_RESULT=""; [[ "${1:-}" != 1 ]] || step=existing_walk
+  if declare -F aged_pr_admission_run >/dev/null 2>&1; then tick_step_lock_run "$step" aged_pr_admission_run register_new_issues_pass "$@"; else tick_step_lock_run "$step" register_new_issues_pass "$@"; fi; }

@@ -22,7 +22,7 @@ def call_site(unit, command, argument):
 def is_failure(row):
     # gh exits nonzero for conditional HTTP 304 responses; those are cache hits.
     site = call_site(row[2], row[3], row[4])
-    return str(row[5]) != "0" and (len(row) < 8 or row[7] != "304") and site[2].lower() != "if-none-match"
+    return str(row[5]) != "0" and (len(row) < 8 or row[7] not in ("304", "capacity")) and site[2].lower() != "if-none-match"
 
 
 def spikes(path, now=None):
@@ -79,6 +79,46 @@ def main(path, top=25):
     return 0
 
 
+def fetchers(path, day, top=5):
+    groups = defaultdict(lambda: {
+        "requests": 0,
+        "download_bytes": 0,
+        "paths": defaultdict(lambda: [0, 0]),
+        "repeated_requests": 0,
+        "repeated_bytes": 0,
+    })
+    for line in open(path, encoding="utf-8", errors="replace"):
+        f = line.rstrip("\n").split("\t")
+        if len(f) < 10 or f[0][:10] != day or not f[9].isdigit():
+            continue
+        scope, caller = f[1] or "?", f[2] or "?"
+        remote = f[11] if len(f) > 11 and f[10] == "fetch" and f[11] else "-"
+        endpoint = f[4] or f[3] or "?"
+        downloaded = 0 if f[8] == "hit" else int(f[9])
+        group = groups[(scope, caller, remote)]
+        group["requests"] += 1
+        group["download_bytes"] += downloaded
+        path_stats = group["paths"][endpoint]
+        if path_stats[0]:
+            group["repeated_requests"] += 1
+            group["repeated_bytes"] += downloaded
+        path_stats[0] += 1
+        path_stats[1] += downloaded
+    print("fetcher\tscope\tcaller\tremote\trequests\tdownload_bytes\tunique_paths\trepeated_paths\trepeated_requests\trepeated_bytes\ttop_repeated_path")
+    for (scope, caller, remote), group in sorted(
+        groups.items(), key=lambda item: (-item[1]["download_bytes"], item[0])
+    )[:top]:
+        repeated = [(path, stats) for path, stats in group["paths"].items() if stats[0] > 1]
+        repeated.sort(key=lambda item: (-item[1][1], -item[1][0], item[0]))
+        top_path = repeated[0][0] if repeated else "-"
+        print("\t".join([
+            f"{scope}/{caller}", scope, caller, remote, str(group["requests"]),
+            str(group["download_bytes"]), str(len(group["paths"])), str(len(repeated)),
+            str(group["repeated_requests"]), str(group["repeated_bytes"]), top_path,
+        ]))
+    return 0
+
+
 def bytes_by_endpoint(path, day):
     endpoints = defaultdict(lambda: [0, 0, 0])
     for line in open(path, encoding="utf-8", errors="replace"):
@@ -97,6 +137,10 @@ def bytes_by_endpoint(path, day):
 
 
 if __name__ == "__main__":
+    if "--fetchers" in sys.argv:
+        if len(sys.argv) != 5 or sys.argv[2:4] != ["--fetchers", "--day"]:
+            raise SystemExit("usage: summary.py <calls.tsv> --fetchers --day YYYY-MM-DD")
+        sys.exit(fetchers(sys.argv[1], sys.argv[4]))
     if "--bytes-by-endpoint" in sys.argv:
         if len(sys.argv) != 5 or sys.argv[2:4] != ["--bytes-by-endpoint", "--day"]:
             raise SystemExit("usage: summary.py <calls.tsv> --bytes-by-endpoint --day YYYY-MM-DD")

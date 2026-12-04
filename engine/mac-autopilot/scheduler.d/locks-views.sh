@@ -137,7 +137,7 @@ ledger_lock_holder_phase_into() { # sets LEDGER_HOLDER_PHASE to phase/pid, the h
 ledger_lock_holder_phase() { ledger_lock_holder_phase_into; printf '%s' "$LEDGER_HOLDER_PHASE"; }
 acquire_scheduler_lock_wait() { # $1: optional wait bound in seconds; past it the wait returns 1 and the caller decides
   local t0=$SECONDS rc=0 w_start holders="" nholders=0 h
-  refill_stopped && return 1
+  if [[ "${2:-}" != initial ]]; then refill_stopped && return 1; fi
   lock_us_now; local w0=$LOCK_US; w_start=$LOCK_US
   local me=$BASHPID ticket_start # $BASHPID inside $(...) would name the subshell, so the ticket records the waiter's own start
   local cls=1; if [[ "${TICK_LOCAL_REFILL:-false}" == true ]]; then cls=0; fi # same test as refill_lock_wait_spent: a refill goes first
@@ -169,6 +169,15 @@ acquire_scheduler_lock_wait() { # $1: optional wait bound in seconds; past it th
   fi
   return "$rc"
 }
+refill_acquire_scheduler_lock() {
+  local started rc=0 outcome=acquired
+  lock_us_now; started=$LOCK_US
+  acquire_scheduler_lock_wait "${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20}" initial || { rc=$?; outcome=busy; }
+  lock_us_now
+  REFILL_INITIAL_WAIT_SECS=$(( (LOCK_US - started) / 1000000 ))
+  say "refill scheduler lock wait ms=$(( (LOCK_US - started) / 1000 )) outcome=$outcome"
+  return "$rc"
+}
 reacquire_scheduler_lock_timed() { # the seconds waiting here go to tick-phases lock_wait=
   local t0=$SECONDS rc=0
   phase_mark lock_wait # a full tick has no deadline here: a kill in this wait must not be blamed on the phase before it
@@ -178,13 +187,23 @@ reacquire_scheduler_lock_timed() { # the seconds waiting here go to tick-phases 
 }
 # 2026-11-17: the 00:32:06Z tick held the lock 143s; its refill hit REFILL-TIMEOUT at 00:35:43Z.
 SCHEDULER_LOCK_UNIT_BATCH_SIZE=20
+self_check_retake_bounded() {
+  local n wait_s
+  for n in 1 2 3; do
+    wait_s=$(( HARVEST_STATION_DEADLINE - SECONDS )); (( wait_s > 0 )) || break
+    (( wait_s < ${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20} )) || wait_s=${AUTOPI_REFILL_INITIAL_LOCK_WAIT_SECONDS:-20}
+    acquire_scheduler_lock_wait "$wait_s" && return 0
+  done
+  say "self-check round abandoned: ledger lock not retaken within the station budget"
+  return 1
+}
 scheduler_lock_yield_between_units() { # let queued waiters run between units; a pass with no waiter keeps its existing lock
   local resume_phase="${SCHED_LOCK_HOLDER_PHASE:-unknown}"
   [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 0
   scheduler_queue_clear "" && return 0
   release_scheduler_lock
   SCHEDULER_LOCK_YIELDED=true
-  reacquire_scheduler_lock_timed || return 1
+  if [[ "${SELF_CHECK_BOUNDED_YIELD:-false}" == true ]]; then self_check_retake_bounded || return 1; else reacquire_scheduler_lock_timed || return 1; fi
   phase_mark "$resume_phase"
   tick_prs_changed
   LIVE_WORKER_CACHE_UNTIL=0
@@ -214,28 +233,61 @@ phase_yield_lock_batch() { # Callback that records its own phases while sharing 
   return "$rc"
 }
 run_views() { # full = 体检 + 看板；dashboard = 只渲染看板（暂停时）
-  if [[ "$1" == full ]]; then
-    run_node_health
-    feature_map_maintenance_schedule full || say 'feature-map-maintain scheduling failed'
+  local rc=0 health_rc=0
+  if [[ "$1" != health ]]; then
+    SESSION_TZ="$SESSION_TZ" python3 "$HERE/gen_dashboard.py" 2>>"$A/autopilot.err" || rc=$?
   fi
-  SESSION_TZ="$SESSION_TZ" python3 "$HERE/gen_dashboard.py" 2>>"$A/autopilot.err"
+  if [[ "$1" == full || "$1" == health ]]; then
+    if run_node_health; then
+      feature_map_maintenance_schedule full || say 'feature-map-maintain scheduling failed'
+    else
+      health_rc=$?
+      (( rc == 0 )) || return "$rc"
+      return "$health_rc"
+    fi
+  fi
+  return "$rc"
 }
-views_entry() { # scheduler.sh --views <mode>：分离进程入口，自己持有视图锁
-  local old waited=0
-  # A dashboard-only run (loop.sh cadence) can hold the lock when the tick ends; the full run waits so health scoring is not skipped.
-  while [[ "${1:-}" == full ]] && (( waited < ${AUTOPI_VIEWS_WAIT_SECONDS:-300} )) \
-    && old="$(cat "$VIEWS_LOCK/pid" 2>/dev/null)" && [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; do
+views_lock_release() {
+  local lock="$1" owner="$2"
+  if [[ "$(cat "$lock/pid" 2>/dev/null || true)" == "$owner" ]]; then rm -rf -- "$lock"; fi
+}
+views_lock_acquire() {
+  local lock="$1" mode="$2" owner="$BASHPID" old="" waited=0 cleanup
+  VIEWS_STEP_SKIPPED=false
+  while [[ "$mode" == full ]] && (( waited < ${AUTOPI_VIEWS_WAIT_SECONDS:-300} )) \
+    && old="$(cat "$lock/pid" 2>/dev/null)" && [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; do
     sleep 2; waited=$((waited + 2))
   done
-  if ! mkdir "$VIEWS_LOCK" 2>/dev/null; then
-    old="$(cat "$VIEWS_LOCK/pid" 2>/dev/null || true)"
-    if [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; then return 0; fi
-    rm -rf -- "$VIEWS_LOCK"
-    mkdir "$VIEWS_LOCK" 2>/dev/null || return 0
+  if ! mkdir "$lock" 2>/dev/null; then
+    old="$(cat "$lock/pid" 2>/dev/null || true)"
+    if [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null; then VIEWS_STEP_SKIPPED=true; return 0; fi
+    rm -rf -- "$lock"
+    mkdir "$lock" 2>/dev/null || { VIEWS_STEP_SKIPPED=true; return 0; }
   fi
-  echo "$$" > "$VIEWS_LOCK/pid"
-  chain_exit_trap 'if [[ "$(cat "$VIEWS_LOCK/pid" 2>/dev/null || true)" == "$$" ]]; then rm -rf -- "$VIEWS_LOCK"; fi'
-  run_views "${1:-dashboard}"
+  printf '%s\n' "$owner" > "$lock/pid" || { views_lock_release "$lock" "$owner"; return 1; }
+  printf -v cleanup 'views_lock_release %q %q' "$lock" "$owner"
+  chain_exit_trap "$cleanup"
+}
+views_step() {
+  local lock="$1" mode="$2" rc=0
+  shift 2
+  views_lock_acquire "$lock" "$mode" || return $?
+  [[ "$VIEWS_STEP_SKIPPED" == true ]] && return 0
+  "$@" || rc=$?
+  views_lock_release "$lock" "$BASHPID"
+  return "$rc"
+}
+views_entry() { # scheduler.sh --views <mode>：分离进程入口，自己持有视图锁
+  local mode="${1:-dashboard}" health_lock="${HEALTH_VIEWS_LOCK:-${VIEWS_LOCK}.health}" dashboard_rc=0 health_rc=0
+  if [[ "${AUTOPI_VIEWS_INLINE:-false}" == true ]]; then run_views "$mode"; return $?; fi
+  views_step "$VIEWS_LOCK" "$mode" run_views dashboard || dashboard_rc=$?
+  [[ "$VIEWS_STEP_SKIPPED" == true ]] && say 'views step skipped: dashboard lock is held'
+  [[ "$mode" == full ]] || return "$dashboard_rc"
+  views_step "$health_lock" health run_views health || health_rc=$?
+  [[ "$VIEWS_STEP_SKIPPED" == true ]] && { say 'views step skipped: health lock is held'; return "$dashboard_rc"; }
+  (( dashboard_rc == 0 )) || return "$dashboard_rc"
+  return "$health_rc"
 }
 launch_views() { # mode；AUTOPI_VIEWS_INLINE=true 时就地跑完（测试与排障）
   if [[ "${AUTOPI_VIEWS_INLINE:-false}" == true ]]; then run_views "$1"; return 0; fi
@@ -267,13 +319,21 @@ rule_supersede_handoff() { # unit ruling-comment-url：清掉已被当前 PR hea
 closed_unit_state_read() {
   if [[ "${2:-apply}" == check ]]; then scheduler_issue_state_readonly "$1"; else scheduler_issue_state "$1"; fi
 }
+closed_unit_rest_state_read() (
+  scheduler_scope_lib gh-key-cache || return 1
+  if [[ "${CLOSED_UNIT_RULE_READ:-false}" == true ]]; then
+    gh_issue_state_fetch "$@"
+  else
+    gh_issue_state_cached "$@"
+  fi
+)
 closed_unit_stop_loss_open() { # id：0 = 已关闭单元的 issue 仍开着且挂着 scheduler-stop-loss hold；1 = 不符合；2 = 读不到 GitHub 状态（GraphQL 读在 secondary rate limit 下返回空，故走 REST）
   local issue state repo rest_state mode="${2:-apply}"
   issue="$(unit_field "$1" '.issue // empty')"; [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 1
   state="$(closed_unit_state_read "$issue" "$mode")" || return 1
   jqf -e '.state == "on-hold" and .hold.holder == "scheduler-stop-loss"' <<<"$state" >/dev/null || return 1
   repo="${REPO:-${ZF_REPO:-}}"; [[ -n "$repo" ]] || return 1
-  rest_state="$(gh api "repos/$repo/issues/$issue" --jq .state 2>/dev/null)" || return 2
+  rest_state="$(closed_unit_rest_state_read "$repo" "$issue" 2>/dev/null)" || return 2
   case "$rest_state" in open) return 0 ;; closed) return 1 ;; *) return 2 ;; esac
 }
 closed_unit_recut_open() { # id：0 = recut 或 arbitration cap（supervisor-close）关掉的单元，issue 仍开着、ready-for-agent、无 hold、无 recut 子单；1 = 不符合；2 = 读不到状态（只有 issue 开着才有路：#3405/#1135/#6206）
@@ -290,7 +350,7 @@ closed_unit_recut_open() { # id：0 = recut 或 arbitration cap（supervisor-clo
     *) return 1 ;;
   esac
   repo="${REPO:-${ZF_REPO:-}}"; [[ -n "$repo" ]] || return 2
-  rest_state="$(gh api "repos/$repo/issues/$issue" --jq .state 2>/dev/null)" || return 2
+  rest_state="$(closed_unit_rest_state_read "$repo" "$issue" 2>/dev/null)" || return 2
   case "$rest_state" in open) return 0 ;; closed) return 1 ;; *) return 2 ;; esac
 }
 closed_unit_route() { # id：0 = stop-loss hold 路，3 = recut 路（都用 --requeue 重开）；1 = 无路；2 = 读不到 GitHub 状态
@@ -472,6 +532,7 @@ rule_entry_decide() {
 
 rule_entry() {
   local id="${1:-}" action="${2:-}" mode="${8:-apply}" rc
+  local CLOSED_UNIT_RULE_READ=true
   [[ "$mode" == apply || "$mode" == check ]] || { echo "usage: scheduler.sh --rule-check <unit> <action> <ref> [guidance]" >&2; return 64; }
   rc=0; rule_entry_decide "$@" || rc=$?
   if (( rc != 0 )); then

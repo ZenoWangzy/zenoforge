@@ -4,6 +4,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/transport.sh"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/config.sh"
+REPO_DIR="${REPO_DIR:-${ZF_REPO_DIR:-$SCRIPT_DIR/..}}"
 coord_source_if_enabled
 source "$SCRIPT_DIR/roadmap.sh" # gh_bound_query_run: the label reads are GraphQL and stay under the per-query limit
 repo="${ZF_GH_REPO:-${ZF_REPO:?ZF_REPO is not set}}"
@@ -65,8 +66,40 @@ fi
 lock_dir="${ZF_ISSUE_LOCK_DIR:-${HOME:?HOME is required}/.zenoforge/issue-create-locks}"
 mkdir -p -- "$lock_dir"
 exec 9>"$lock_dir/pipeline-system-$class.lock"
-# ponytail: a local per-class lock prevents same-host create races; multi-host writers need a shared claim.
 flock -x 9
+issue_claim_key="lock-issue-create-$class"
+issue_claim_owner=""
+issue_claim_owned=0
+repeated_body=""
+new_body=""
+release_issue_claim() {
+  [[ "$issue_claim_owned" == 1 ]] || return 0
+  issue_claim_owned=0
+  coord_release "$issue_claim_key" "$issue_claim_owner" >/dev/null 2>&1 || :
+}
+upsert_cleanup() {
+  [[ "$BASHPID" == "$$" ]] || return 0
+  release_issue_claim
+  rm -f -- "${repeated_body:-}" "${new_body:-}"
+}
+trap upsert_cleanup EXIT
+if coord_remote_enabled; then
+  issue_claim_owner="$(coord_new_owner)" || {
+    echo "pipeline-issue-upsert: could not create issue claim owner; no issue created" >&2
+    exit 1
+  }
+  if coord_acquire "$issue_claim_key" "$issue_claim_owner" issue-upsert "$class" "issue-create-$class" create; then
+    issue_claim_owned=1
+  else
+    claim_status=$?
+    if (( claim_status == 1 )); then
+      echo "pipeline-issue-upsert: another host owns the issue-create claim; retry later" >&2
+      exit 0
+    fi
+    echo "pipeline-issue-upsert: issue-create claim is unknown; no issue created" >&2
+    exit 1
+  fi
+fi
 
 issue_args=(--method GET --paginate --slurp "repos/$repo/issues" --raw-field state=open --field per_page=100)
 if [[ "$lane" == pipeline-system ]]; then issue_args+=(--raw-field labels=pipeline-system); fi
@@ -91,9 +124,9 @@ matches="$(jq -c --arg marker "$marker" \
   '[.[] | select((.body // "") | contains($marker))] | sort_by(.number)' <<< "$issues")"
 existing="$(jq -r '.[0].number // empty' <<< "$matches")"
 if [[ -n "$existing" ]]; then
+  release_issue_claim
   repeated_body="$(mktemp)"
   comment_key="comment:$existing:$class"
-  trap 'rm -f -- "${repeated_body:-}" "${new_body:-}"' EXIT
   {
     printf 'Repeated occurrence for %s class `%s`.\n\n' "$lane" "$class"
     cat -- "$body_file"
@@ -135,7 +168,6 @@ for label in "${labels[@]}"; do
 done
 
 new_body="$(mktemp)"
-trap 'rm -f -- "${new_body:-}"' EXIT
 {
   cat -- "$body_file"
   printf '\n\n%s\n' "$marker"
@@ -147,7 +179,7 @@ create_args=(gh issue create --repo "$repo")
 for label in "${labels[@]}"; do create_args+=(--label "$label"); done
 create_args+=(--title "$title" --body-file "$new_body")
 for attachment in "${attachments[@]}"; do create_args+=(--attach "$attachment"); done
-url="$(REPO="$repo" ZF_PIPELINE_ISSUE_UPSERT_HELPER=1 \
+url="$(REPO="$repo" ZF_PIPELINE_ISSUE_UPSERT_HELPER=1 ZF_COORD_SCOPE="issue-create:$issue_claim_key" ZF_COORD_OWNER="$issue_claim_owner" \
   bash "$SCRIPT_DIR/roadmap-issue-create.sh" "${create_args[@]}")" || exit 1
 [[ "$url" =~ /issues/([1-9][0-9]*)$ ]] || {
   echo "pipeline-issue-upsert: issue create returned no issue URL" >&2

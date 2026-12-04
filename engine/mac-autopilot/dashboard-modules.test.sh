@@ -21,9 +21,9 @@ fi
 snap="$test_env_root/live.data.js"
 if [[ -n "$live" && -s "$live" ]]; then cp "$live" "$snap"; else : > "$snap"; echo "dashboard-modules.test.sh: no live dashboard.data.js here; empty and synthetic data only" >&2; fi
 
-node - "$script_dir/dashboard.html" "$snap" "$script_dir/fixtures/dashboard-truth.data.js" <<'JS'
+node - "$script_dir/dashboard.html" "$snap" "$script_dir/fixtures/dashboard-truth.data.js" "$script_dir/fixtures/dashboard-peers.data.js" <<'JS'
 const fs = require("fs"), vm = require("vm");
-const [html, dataPath, truthFixturePath] = process.argv.slice(2);
+const [html, dataPath, truthFixturePath, peerFixturePath] = process.argv.slice(2);
 const src = fs.readFileSync(html, "utf8");
 const inline = [...src.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 if (inline.length !== 1) throw new Error("expected one inline script, got " + inline.length);
@@ -68,6 +68,14 @@ function renderAll(name, D) {
 // 1. 空数据：每个模块都给空态而不是抛错
 renderAll("empty", {});
 
+const unknownReleaseData = {units: [{id:"pr-unknown", journey:{status:"release-unknown", age_min:0, since_min:0, split_min:{}, rounds:0}}],
+  front:{release:{prod_sha:null}, errors:{}}, release_train:{}};
+const unknownReleaseView = load(unknownReleaseData);
+const ordersHtml = unknownReleaseView.ctx.__dash.MODULES.find(m=>m.id==="orders").render(unknownReleaseData);
+const releaseHtml = unknownReleaseView.ctx.__dash.MODULES.find(m=>m.id==="release").render(unknownReleaseData);
+if (!ordersHtml.includes("未测")) throw new Error("unknown unit release state is not shown as 未测");
+if (!releaseHtml.includes("未测")) throw new Error("unknown production SHA is not shown as 未测");
+
 // A paused pipeline must remain visible while its last scorecard sample ages past the stale bound.
 const sampledAt = new Date(Date.now() - 901000).toISOString();
 const pausedStale = {generated: new Date().toISOString(), config: {tick_seconds: 120}, standards: {
@@ -89,12 +97,19 @@ const truthView = load(truth);
 truthView.ctx.Date = class extends Date { static now() { return Date.parse("2026-11-27T19:22:01Z"); } };
 truthView.ctx.__dash.renderModule("overview");
 const truthHeader = truthView.els.fresh.innerHTML, truthPanel = truthView.els.view.innerHTML;
-for (const detail of ["6da8c7285e8b", "VectA 线路暂停", "Zenoforge 工厂运行中"])
+for (const detail of ["6da8c7285e8b", "Target line暂停", "Zenoforge 工厂运行中"])
   if (!truthHeader.includes(detail)) throw new Error(`dashboard header lacks ${detail}: ${truthHeader}`);
 if (truthHeader.includes("b31045988e8c")) throw new Error(`dashboard header shows the old scorecard pin: ${truthHeader}`);
 for (const detail of ["GitHub counts 读取于 11-27 19:17 UTC", "issue-2718-luna", "11-27T19:15:00Z", "dispatched", "#1649"])
   if (!truthPanel.includes(detail)) throw new Error(`repo panel lacks ${detail}: ${truthPanel}`);
 if (!truthPanel.includes("数据较旧")) throw new Error(`repo panel did not judge freshness from fetched_at: ${truthPanel}`);
+
+const peerContext = {window: {}};
+vm.runInNewContext(fs.readFileSync(peerFixturePath, "utf8"), peerContext, {filename: peerFixturePath});
+const peerView = load(peerContext.window.DASH);
+const peerHtml = peerView.ctx.__dash.MODULES.find(m => m.id === "host").render(peerContext.window.DASH);
+for (const detail of ["peer-live", "peer-stale", "peer-unreadable", "live", "stale", "unreadable", "issue #2718"])
+  if (!peerHtml.includes(detail)) throw new Error(`host module does not show remote peer detail ${detail}: ${peerHtml}`);
 
 const factoryPanelData = JSON.parse(JSON.stringify(truth));
 factoryPanelData.repo_sections[0].workers = [];
@@ -251,10 +266,11 @@ for (const text of ["近 24 小时用量", "pr-4365", "#4365", "评测用量", "
 if (ledgerOut.cost.includes("NaN")) throw new Error("cost module shows NaN");
 // 总览顶部：现在在干活的员工 = 一张卡一个员工（任务名 + 归属色 + 心跳 + 步骤 + 用时条），没有"N 个"句子；清单不可用时给空态
 const lw = renderAll("live-workers", {live_workers: {load5: 27.2, cpu_psi_avg60: 27, mem_avail_mb: 4096, items: [
-  {owner: "pipeline", task: "fixture title", issue: 4402, pr: 7, backend: "cx", steps: ["a","b"], step: 1, kind: "repair", started_epoch: Math.floor(Date.now()/1000) - 120, typical_s: 1500, health: "ok", tip: "u1"},
-  {owner: "hotfix", task: "ADR-109 cleanup", backend: "zc", steps: ["run","land"], step: 0, started_epoch: null, typical_s: 1800, health: "bad", tip: "k"}]}}).out.overview;
+  {owner: "pipeline", task: "fixture title", issue: 4402, pr: 7, backend: "cx", model: "gpt-6-luna", steps: ["a","b"], step: 1, kind: "repair", started_epoch: Math.floor(Date.now()/1000) - 120, typical_s: 1500, health: "ok", tip: "u1"},
+  {owner: "hotfix", task: "ADR-109 cleanup", backend: "zc", model: "GLM-5.3", steps: ["run","land"], step: 0, started_epoch: null, typical_s: 1800, health: "bad", tip: "k"}]}}).out.overview;
 if ((lw.match(/class="lwc /g)||[]).length !== 2 || !lw.includes("fixture title") || !lw.includes("ADR-109 cleanup") || !lw.includes("lwc s-bad") || !lw.includes("PR 7") || /现在在干活/.test(lw))
   throw new Error("overview lacks one worker card per live worker");
+if (!lw.includes("gpt-6-luna") || !lw.includes("GLM-5.3")) throw new Error("worker cards must show each model");
 if (!lw.includes('class="lwg s-ok" title="CPU"') || !lw.includes("load 27.2 · PSI 27.0"))
   throw new Error("CPU gauge must show load beside healthy PSI, without colouring high load red");
 const cpuOverview = psi => {

@@ -21,7 +21,8 @@ SHA=1111111111111111111111111111111111111111
 OTHER=2222222222222222222222222222222222222222
 REVIEWED=".reviewed_sha=\"$SHA\""
 WORKER='{"workdir":"/nonexistent-review-clone"}'
-PLAN='{"status":"available","phase":"exact-head","matched_features":["F1"]}'
+PRODUCER='custom/e2e/verify-feature.mjs'
+PLAN='{"status":"available","phase":"exact-head","matched_features":["F1"],"producer":"custom/e2e/verify-feature.mjs"}'
 build_verification_exact_plan_json() { printf '%s' "$PLAN"; }
 
 new_unit() {
@@ -50,12 +51,12 @@ rc=0; gate || rc=$?
 [[ "$rc" == 1 && "$(field .stage)" == review ]] || fail "an unavailable plan must not block (rc=$rc)"
 echo 'ok - no matched feature or no plan: behaves as before'
 
-PLAN='{"status":"available","phase":"exact-head","matched_features":["F1"]}'
+PLAN='{"status":"available","phase":"exact-head","matched_features":["F1"],"producer":"custom/e2e/verify-feature.mjs"}'
 new_unit; write_report "Proof: $sup/no-such-proof.json"
 rc=0; gate || rc=$?
 [[ "$rc" == 0 && "$(field .stage)" == repair-pending && "$(field .approved_sha)" == null ]] || fail "a missing proof file must route to repair (rc=$rc stage=$(field .stage))"
-jq -e --arg sha "$SHA" '.units[0] | .history[-1].stage == "proof-missing" and (.history[-1].result | startswith($sha + " missing") and contains("F1"))
-  and (.repair_hint | contains("verify-feature.mjs --feature F1") and contains("Proof: <path>")) and .reviewed_sha == $sha' "$UNITS" > /dev/null \
+jq -e --arg sha "$SHA" --arg producer "$PRODUCER" '.units[0] | .history[-1].stage == "proof-missing" and (.history[-1].result | startswith($sha + " missing") and contains("F1"))
+  and (.repair_hint | contains($producer + " --feature F1") and contains("Proof: <path>")) and .reviewed_sha == $sha' "$UNITS" > /dev/null \
   || fail "proof-missing event or repair hint is wrong: $(field '.history[-1]')"
 [[ ! -e "$gh_calls" ]] || fail "the proof gate consulted GitHub: $(cat "$gh_calls")"
 echo 'ok - missing proof: repair-pending with a proof-missing event and the verify command'
@@ -69,8 +70,13 @@ echo 'ok - second miss on the same head goes to the supervisor once'
 
 new_unit; write_report 'Proof: unavailable no candidate target serves this build'
 rc=0; gate || rc=$?
-[[ "$rc" == 0 && "$(field .stage)" == repair-pending && "$(field '.history[-1].result')" == "$SHA missing features=F1" ]] || fail "Proof: unavailable must count as missing (rc=$rc: $(field '.history[-1].result'))"
-echo 'ok - Proof: unavailable is missing, not a pass'
+[[ "$rc" == 0 && "$(field .stage)" == waiting-candidate && "$(field '.history[-1].stage')" == proof-waiting-candidate && "$(field '[.history[] | select(.stage == "proof-missing")] | length')" == 0 && "$(field .repair_hint)" == null ]] || fail "no candidate target must park without repair (rc=$rc stage=$(field .stage))"
+echo 'ok - no candidate target: parked as waiting-candidate, no repair dispatched'
+
+new_unit; write_report 'Proof: unavailable verification did not run'
+rc=0; gate || rc=$?
+[[ "$rc" == 0 && "$(field .stage)" == repair-pending && "$(field '.history[-1].result')" == "$SHA missing features=F1" ]] || fail "Proof: unavailable without a candidate reason must still count as missing (rc=$rc: $(field '.history[-1].result'))"
+echo 'ok - other Proof: unavailable reasons still route to repair'
 
 new_unit; write_proof "$OTHER" PASS; write_report "Proof: $sup/proof-9.json"
 rc=0; gate || rc=$?
@@ -90,6 +96,8 @@ echo 'ok - over-budget proof routes to repair'
 
 new_unit; write_report "Proof: $sup/proof-9.json"
 jq '.units[0].lane = "direct-main"' "$UNITS" > "$UNITS.next" && mv "$UNITS.next" "$UNITS"
+migrate_direct_main_units_to_pr
 rc=0; gate || rc=$?
-[[ "$rc" == 1 && "$(field .stage)" == review ]] || fail "direct-main has no worker proof and must not be gated (rc=$rc)"
-echo 'ok - direct-main is not gated'
+[[ "$rc" == 0 && "$(field .lane)" == pr && "$(field .stage)" == repair-pending \
+  && "$(field '.history[-1].stage')" == proof-missing ]] || fail "legacy direct-main review bypassed the PR proof gate (rc=$rc)"
+echo 'ok - migrated legacy direct-main requires PR proof'

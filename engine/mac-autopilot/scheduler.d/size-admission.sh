@@ -4,19 +4,48 @@
 changed_lines_count() {
   awk -F'\t' '$3 ~ /(^|\/)fixtures?\/.*\.json$/ { f += $1 + $2; next } $3 !~ /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock)$/ && $3 !~ /^(docs|lessons|\.trellis)\// && $3 !~ /(^|\/)[^/]+\.md$/ && $3 !~ /(^|\/)(__snapshots__|generated|dist|build|coverage)(\/|$)/ && $3 !~ /(^|\/)[^/]*\.generated\.[^/]+$/ && $3 !~ /\.snap$/ { n += $1 + $2 } END { if (f > 500) n += f; print n }'  # shortcut: fixture JSON counts only past 500 lines (then in full), hardcoded; move to config if it needs tuning
 }
+changed_line_summary() {
+  local repo="$1" attr_source="$2" numstat="$3" added deleted path attr_path attr_name attr_value lines generated_lines=0 counted_numstat=""
+  local -a paths=()
+  local -A generated=()
+  while IFS=$'\t' read -r added deleted path; do
+    [[ -n "$path" ]] && paths+=("$path")
+  done <<< "$numstat"
+  if ((${#paths[@]})); then
+    while IFS= read -r -d '' attr_path && IFS= read -r -d '' attr_name && IFS= read -r -d '' attr_value; do
+      if [[ "$attr_name" == linguist-generated && ( "$attr_value" == set || "$attr_value" == true ) ]]; then
+        generated["$attr_path"]=1
+      fi
+    done < <(printf '%s\0' "${paths[@]}" | git -C "$repo" check-attr --source "$attr_source" -z --stdin linguist-generated 2>/dev/null)
+  fi
+  while IFS=$'\t' read -r added deleted path; do
+    [[ -n "$path" ]] || continue
+    if [[ -n "${generated[$path]+set}" ]]; then
+      [[ "$added" =~ ^[0-9]+$ ]] || added=0
+      [[ "$deleted" =~ ^[0-9]+$ ]] || deleted=0
+      generated_lines=$((generated_lines + added + deleted))
+    else
+      counted_numstat+="$added"$'\t'"$deleted"$'\t'"$path"$'\n'
+    fi
+  done <<< "$numstat"
+  lines="$(printf '%s' "$counted_numstat" | changed_lines_count)"
+  printf '%s\t%s\n' "$lines" "$generated_lines"
+}
 changed_lines_of() { # dir branch base-branch [refs-current] → 行数或空
-  local base base_branch="${3:-main}" refs_current="${4:-false}"
+  local base base_branch="${3:-main}" refs_current="${4:-false}" numstat
   if [[ "$refs_current" != true || "$base_branch" != main ]]; then
     git -C "$1" fetch -q origin "+refs/heads/$base_branch:refs/remotes/origin/$base_branch" "+refs/heads/$2:refs/remotes/origin/$2" 2>/dev/null || return 0
   fi
   base="$(git -C "$1" merge-base "refs/remotes/origin/$base_branch" "refs/remotes/origin/$2" 2>/dev/null)" || return 0
-  git -C "$1" diff --numstat "$base" "refs/remotes/origin/$2" 2>/dev/null | changed_lines_count
+  numstat="$(git -C "$1" diff --numstat "$base" "refs/remotes/origin/$2" 2>/dev/null)" || return 0
+  changed_line_summary "$1" "refs/remotes/origin/$base_branch" "$numstat"
 }
 changed_lines_in_checkout() { # dir base-branch → checkout diff 行数或空
-  local base
+  local base numstat
   base="$(git -C "$1" merge-base "refs/remotes/origin/$2" HEAD 2>/dev/null)" || return 0
   [[ -n "$base" ]] || return 0
-  git -C "$1" diff --numstat "$base" 2>/dev/null | changed_lines_count
+  numstat="$(git -C "$1" diff --numstat "$base" 2>/dev/null)" || return 0
+  changed_line_summary "$1" "refs/remotes/origin/$2" "$numstat"
 }
 changed_files_of() { # dir branch base-branch → actual diff paths as JSON
   local base
@@ -64,6 +93,14 @@ size_recut_refused_on_head() { # unit head issue lines
   state="$(scheduler_issue_state "$3" 2>/dev/null)" || return 0
   jqf -e 'has("recut_refused_at") or has("recut_children")' <<<"$state" >/dev/null
 }
+size_recut_held_on_head() {
+  local issue state
+  issue="$(unit_field "$1" '.issue // empty')"
+  [[ "$issue" =~ ^[0-9]+$ ]] || return 1
+  jqf -e --arg id "$1" --arg head "$2" 'any(.units[] | select(.id==$id) | .history[]?; .stage=="size-recut" and ((.result // "") | contains("head="+$head)))' "$UNITS" >/dev/null || return 1
+  state="$(scheduler_issue_state "$issue" 2>/dev/null)" || return 1
+  jqf -e '.state == "on-hold"' <<<"$state" >/dev/null
+}
 unit_history_count() { # unit stage [result-regex] → history entries of that stage whose result matches
   jqf -r --arg id "$1" --arg st "$2" --arg re "${3:-}" '[.units[] | select(.id==$id) | (.history // [])[] | select(.stage==$st and ((.result // "") | test($re)))] | length' "$UNITS"
 }
@@ -86,7 +123,9 @@ size_split_admit() { # unit issue lines limit → 0 after recording the one admi
   set_unit "$1" "$(hist size-split-admitted "issue #$2: $3 lines exceed $4 and recut refused; one worker run on the SPLIT contract")"
 }
 size_admission_reject() { # unit lines branch context head estimate actual checkpoint [limit]
-  local issue limit="${9:-$SIZE_ADMISSION_LINES}" refused=false
+  local issue limit="${9:-$SIZE_ADMISSION_LINES}" generated_lines="${10:-0}" refused=false generated_note="" route_started=$SECONDS write_started=$SECONDS
+  [[ "$generated_lines" =~ ^[0-9]+$ ]] || generated_lines=0
+  if (( generated_lines > 0 )); then generated_note="; generated_lines=$generated_lines excluded"; fi
   issue="$(unit_field "$1" '.issue // empty')"
   if [[ "$5" =~ $SHA_RE && "$issue" =~ ^[0-9]+$ ]]; then
     ! size_recut_refused_on_head "$1" "$5" "$issue" "$2" || refused=true
@@ -100,8 +139,11 @@ size_admission_reject() { # unit lines branch context head estimate actual check
     return 0
   fi
   if [[ "$5" =~ $SHA_RE && "$issue" =~ ^[0-9]+$ && "$refused" == false ]] \
-    && scheduler_size_recut "$issue" "$2" "$limit" "$1" "$3" "$5"; then
+    && scheduler_size_recut "$issue" "$2" "$limit" "$1" "$3" "$5" "$generated_lines"; then
+    say "dispatch detail size_recut_route unit=$1 secs=$((SECONDS - route_started))s"
+    write_started=$SECONDS
     set_unit "$1" "$(hist_blocked size-recut '' size-admission "issue #$issue: $2 lines exceed $limit; head=$5") | .stage=\"blocked-external\" | .size_recut_pending=true"
+    say "dispatch detail size_recut_write unit=$1 secs=$((SECONDS - write_started))s"
     if [[ "$8" == write-start ]]; then
       say "size admission write-start unit=$1 issue=#$issue estimate=${6:-unknown} actual=${7:-unknown} limit=$limit -> needs-recut"
     else
@@ -109,9 +151,9 @@ size_admission_reject() { # unit lines branch context head estimate actual check
     fi
     return 1
   fi
-  to_supervisor "$1" "size admission: ${2} changed lines $4 exceed the ${limit}-line limit (documentation, generated files, lockfiles, and snapshots excluded): re-scope or split before review" \
+  to_supervisor "$1" "size admission: ${2} changed lines $4 exceed the ${limit}-line limit (documentation, generated files, lockfiles, and snapshots excluded)$generated_note: re-scope or split before review" \
     'Request recut or split before review' 'changed lines exceed the size admission limit' \
-    "${2} changed lines $4 exceed ${limit}-line limit" \
+    "${2} changed lines $4 exceed ${limit}-line limit$generated_note" \
     '["Open PR for review without recutting"]'
   if [[ "$8" == write-start ]]; then
     say "size admission write-start unit=$1 issue=${issue:-none} estimate=${6:-unknown} actual=${7:-unknown} limit=$limit -> supervisor-review"
@@ -119,20 +161,29 @@ size_admission_reject() { # unit lines branch context head estimate actual check
   return 1
 }
 size_admission_recheck_impl() { # unit dir branch context [initial-head] [refs-current]
-  local lines base_branch head="${5:-}" files pr raw unit_json limit memo
+  local lines generated_lines record base_branch head="${5:-}" files pr raw unit_json limit memo memo_value check_started
   scheduler_scope_lib gh-key-cache || return 1
   unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")"
   size_admission_exempt_unit "$unit_json" && return 0
   [[ -n "${head}" ]] || say "size recheck without head: $1 $4"
   [[ -n "$2" && -n "$3" ]] || return 0
+  if [[ "${5:-}" =~ $SHA_RE ]] && size_recut_held_on_head "$1" "$5"; then
+    say "dispatch detail size recut already routed on head $5 unit=$1"
+    return 1
+  fi
   base_branch="$(unit_field "$1" '.stacked_on_branch // "main"')"
   memo="$1|$head"
   # 同一 pass 内同一 unit、同一 head 已读过：复用行数与文件清单，不再 fetch 也不调 gh（TICK_SIZE_RECHECK_MEMO 与 TICK_SIZE_RECHECK_PASS 由 dispatch_pending_pass 声明，pass 外不生效；${x+set} 对关联数组只看 0 号键，故另设标记）。
   if [[ -n "$head" && "${TICK_SIZE_RECHECK_PASS:-false}" == true && -n "${TICK_SIZE_RECHECK_MEMO[$memo]+set}" ]]; then
-    lines="${TICK_SIZE_RECHECK_MEMO[$memo]%%$'\t'*}"; files="${TICK_SIZE_RECHECK_MEMO[$memo]#*$'\t'}"
+    memo_value="${TICK_SIZE_RECHECK_MEMO[$memo]}"
+    lines="${memo_value%%$'\t'*}"; memo_value="${memo_value#*$'\t'}"
+    generated_lines="${memo_value%%$'\t'*}"; files="${memo_value#*$'\t'}"
   else
-    lines="$(changed_lines_of "$2" "$3" "$base_branch" "${6:-false}")"
+    check_started=$SECONDS
+    record="$(changed_lines_of "$2" "$3" "$base_branch" "${6:-false}")"
+    IFS=$'\t' read -r lines generated_lines <<< "$record"
     [[ "$lines" =~ ^[0-9]+$ ]] || return 0
+    [[ "$generated_lines" =~ ^[0-9]+$ ]] || generated_lines=0
     # PR 自己的文件清单（GitHub 权威，不依赖本地 refs 的新旧）；本地 refs 过期时 merge-base 退回旧提交，
     # 把合入分支的 main 改动算进来（#4631 实 13 个文件却记成 362）。超过 100 个文件 gh 会截断，退回 git diff。
     pr="$(unit_field "$1" '.pr // empty')"
@@ -147,7 +198,8 @@ size_admission_recheck_impl() { # unit dir branch context [initial-head] [refs-c
       fi
     fi
     jqf -e 'type == "array" and length > 0 and length < 100' <<<"$files" >/dev/null 2>&1 || files="$(changed_files_of "$2" "$3" "$base_branch")"
-    if [[ -n "$head" && "${TICK_SIZE_RECHECK_PASS:-false}" == true ]]; then TICK_SIZE_RECHECK_MEMO[$memo]="$lines"$'\t'"$files"; fi
+    (( SECONDS - check_started < 2 )) || say "dispatch detail size_check unit=$1 secs=$((SECONDS - check_started))s"
+    if [[ -n "$head" && "${TICK_SIZE_RECHECK_PASS:-false}" == true ]]; then TICK_SIZE_RECHECK_MEMO[$memo]="$lines"$'\t'"$generated_lines"$'\t'"$files"; fi
   fi
   if jqf -e 'type == "array"' <<<"$files" >/dev/null 2>&1; then
     # set_unit 要抢调度锁：footprint 没变就不写（每个候选每 pass 都写一次，ledger_write 中位 16 s）。
@@ -157,7 +209,7 @@ size_admission_recheck_impl() { # unit dir branch context [initial-head] [refs-c
   fi
   limit="$(size_admission_limit_for "$unit_json")"
   (( lines > limit )) || return 0
-  size_admission_reject "$1" "$lines" "$3" "$4" "$head" "" "$lines" admission "$limit"
+  size_admission_reject "$1" "$lines" "$3" "$4" "$head" "" "$lines" admission "$limit" "$generated_lines"
 }
 size_admission_recheck() { # Keep the per-candidate diff+fetch visible inside dispatch_pending's phase total.
   local started=$SECONDS rc=0 elapsed
@@ -167,7 +219,7 @@ size_admission_recheck() { # Keep the per-candidate diff+fetch visible inside di
   return "$rc"
 }
 size_admission_write_start() { # unit workdir unit-json → block before worker launch when estimate or current diff is oversized
-  local issue estimate actual="" lines="" source="" branch base_branch head state limit est_limit reject_limit waived
+  local issue estimate actual="" actual_generated=0 actual_record lines="" source="" branch base_branch head state limit est_limit reject_limit waived
   size_admission_exempt_unit "$3" && return 0
   issue="$(jqf -r '.issue // empty' <<<"$3")"
   estimate="$(jqf -r '.estimated_changed_lines // empty' <<<"$3")"
@@ -178,7 +230,9 @@ size_admission_write_start() { # unit workdir unit-json → block before worker 
   branch="$(jqf -r '.branch // empty' <<<"$3")"
   base_branch="$(jqf -r 'if .stacked_on_released == true then "main" else .stacked_on_branch // "main" end' <<<"$3")"
   if [[ -n "$2" && -d "$2" ]]; then
-    actual="$(changed_lines_in_checkout "$2" "$base_branch")"
+    actual_record="$(changed_lines_in_checkout "$2" "$base_branch")"
+    IFS=$'\t' read -r actual actual_generated <<< "$actual_record"
+    [[ "$actual_generated" =~ ^[0-9]+$ ]] || actual_generated=0
   fi
   head="$(git -C "$2" rev-parse -q --verify HEAD 2>/dev/null || true)"
   limit="$(size_admission_limit_for "$3")"
@@ -199,7 +253,7 @@ size_admission_write_start() { # unit workdir unit-json → block before worker 
   # defers an oversized ticket for the slow tick, which owns the existing recut
   # issue transition and records the decision once.
   [[ "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]] || return 2 # 2 = deferred, not a rejection (dispatch_if_room logs it apart)
-  size_admission_reject "$1" "$lines" "$branch" "write-start ($source)" "$head" "${estimate:-unknown}" "${actual:-unknown}" write-start "$reject_limit"
+  size_admission_reject "$1" "$lines" "$branch" "write-start ($source)" "$head" "${estimate:-unknown}" "${actual:-unknown}" write-start "$reject_limit" "$actual_generated"
 }
 pre_dispatch_pr_admission() { # unit branch PR context → prepared clone; nonzero means defer or recut
   local id="$1" branch="$2" pr="$3" context="$4" head dir
@@ -258,7 +312,11 @@ pr_create_backoff_refused() { # gh output rc → true when the shared GitHub bac
   grep -Eiq 'rate-limit backoff active|secondary rate limit|API rate limit (already )?exceeded|pull request already exists' <<<"$output"
 }
 pr_open_held_expr() { # report-path → jq update that marks the PR open as owed; recover_orphans retries it without a worker; keeps the first since
-  printf '.pr_open_held={report:%s,since:%s}' "$(js "$1")" "$(js "${PR_OPEN_HELD_SINCE:-$STAMP}")"
+  if [[ -n "${PR_OPEN_RETRY_PID:-}" ]]; then
+    printf '.pr_open_held={report:%s,since:%s,retry_pid:%s,retry_start:%s}' "$(js "$1")" "$(js "${PR_OPEN_HELD_SINCE:-$STAMP}")" "$PR_OPEN_RETRY_PID" "$(js "$PR_OPEN_RETRY_START")"
+  else
+    printf '.pr_open_held={report:%s,since:%s}' "$(js "$1")" "$(js "${PR_OPEN_HELD_SINCE:-$STAMP}")"
+  fi
 }
 pr_create_held() { # unit branch output report → keep the unit at implement for the next tick; escalate after 3 h of holds
   local unit="$1" branch="$2" out="$3" expr latest
@@ -274,16 +332,39 @@ pr_create_held() { # unit branch output report → keep the unit at implement fo
   [[ "$latest" == pr-create-held ]] || expr="$(hist pr-create-held "${out:0:120}") | $expr"
   set_unit "$unit" "$expr"
 }
-pr_open_retry() { # unit → retry an owed PR open on the finished clone without a new worker (recover_orphans); the field is cleared first, a new hold writes it again
-  local unit="$1" report dir="$WT_ROOT/wt-$1" PR_OPEN_HELD_SINCE
-  report="$(unit_field "$unit" '.pr_open_held.report // empty')"
-  PR_OPEN_HELD_SINCE="$(unit_field "$unit" '.pr_open_held.since // empty')"
-  set_unit "$unit" 'del(.pr_open_held)'
-  if [[ ! -s "$report" || ! -d "$dir" ]]; then
-    to_supervisor "$unit" "PR open retry lost its report or clone on $(unit_field "$unit" .branch)"
+pr_open_retry_active() {
+  local pid start
+  pid="$(unit_field "$1" '.pr_open_held.retry_pid // empty')"
+  start="$(unit_field "$1" '.pr_open_held.retry_start // empty')"
+  scheduler_reservation_active "$pid" "$start"
+}
+pr_open_retry() {
+  local unit="$1" report dir="$WT_ROOT/wt-$1" PR_OPEN_HELD_SINCE PR_OPEN_RETRY_PID="$BASHPID" PR_OPEN_RETRY_START own_lock=false rc=0
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; own_lock=true; fi
+  if ! jqf -e --arg id "$unit" 'any(.units[]; .id==$id and .stage=="implement" and .pr_open_held.report != null)' "$UNITS" >/dev/null \
+    || jqf -e --arg id "$unit" 'any(.workers[]; .unit==$id and .harvested != true)' "$WORKERS" >/dev/null \
+    || pr_open_retry_active "$unit"; then
+    [[ "$own_lock" != true ]] || release_scheduler_lock
     return 0
   fi
-  harvest_pr_implement "$unit" "$report"
+  report="$(unit_field "$unit" '.pr_open_held.report // empty')"
+  PR_OPEN_HELD_SINCE="$(unit_field "$unit" '.pr_open_held.since // empty')"
+  PR_OPEN_RETRY_START="$(coord_process_start_ticks "$PR_OPEN_RETRY_PID" 2>/dev/null || :)"
+  set_unit "$unit" ".pr_open_held.retry_pid=$PR_OPEN_RETRY_PID | .pr_open_held.retry_start=$(js "$PR_OPEN_RETRY_START")" || { [[ "$own_lock" != true ]] || release_scheduler_lock; return 1; }
+  local HARVEST_CAS_ACTIVE=true HARVEST_CAS_NO_WORKER=true HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="$unit"
+  local HARVEST_CAS_EXPECTED HARVEST_CAS_UNIT_SNAPSHOT
+  HARVEST_CAS_UNIT_SNAPSHOT="$(jqf -cS --arg id "$unit" '[.units[] | select(.id==$id)][0] // null' "$UNITS")"
+  HARVEST_CAS_EXPECTED="$HARVEST_CAS_UNIT_SNAPSHOT"
+  if [[ ! -s "$report" || ! -d "$dir" ]]; then
+    slow_call_yield recover_orphans to_supervisor "$unit" "PR open retry lost its report or clone on $(unit_field "$unit" .branch)" || rc=$?
+  else
+    slow_call_yield recover_orphans harvest_pr_implement "$unit" "$report" || rc=$?
+  fi
+  [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1
+  HARVEST_CAS_ACTIVE=false
+  set_unit "$unit" "if .pr_open_held.retry_pid == $PR_OPEN_RETRY_PID and .pr_open_held.retry_start == $(js "$PR_OPEN_RETRY_START") then if .stage == \"implement\" or $HARVEST_CAS_STALE then del(.pr_open_held.retry_pid, .pr_open_held.retry_start) else del(.pr_open_held) end else . end" || rc=1
+  [[ "$own_lock" != true ]] || release_scheduler_lock
+  return "$rc"
 }
 pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (supervisor-review, parked, or implement with an owed PR open); the census only, no GitHub API call
   local id branch row pr draft sha labelled remote cands
@@ -291,10 +372,12 @@ pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (sup
   [[ -n "$cands" ]] || return 0
   # recover_orphans runs in harvest-station and refill ticks that do not load the census; the light census (#1357) is shared through a 60 s file,
   # so this prime is usually no GitHub call and happens only while a candidate exists. A failed read adopts nothing.
-  tick_prs_prime
+  tick_prs_prime || return 1
   [[ -n "${TICK_PRS:-}" ]] || return 0
   while IFS=$'\t' read -r id branch; do
     [[ -n "$id" ]] || continue
+    pr_open_retry_active "$id" && continue
+    jqf -e --arg id "$id" --arg branch "$branch" 'any(.units[]; .id==$id and .branch==$branch and .lane=="pr" and (.pr // null)==null and (.stage=="supervisor-review" or .stage=="parked" or (.stage=="implement" and .pr_open_held != null)))' "$UNITS" >/dev/null || continue
     [[ "$(jqf -r --arg u "$id" '[.workers[] | select(.unit==$u and .harvested != true)] | length' "$WORKERS")" == 0 ]] || continue
     row="$(jqf -r --arg b "$branch" --arg l "$GATED_LABEL" 'map(select(.headRefName == $b))[0] // empty | "\(.number) \(.isDraft) \(.headRefOid // "-") \(any(.labels[]?; .name == $l))"' <<<"$TICK_PRS" 2>/dev/null)" || continue
     [[ -n "$row" ]] || continue
@@ -303,7 +386,11 @@ pr_adopt_held_units() { # adopt the open PR of a PR-lane unit that has none (sup
       say "pr-adopt skipped unit=$id PR#$pr: condition 1 failed (a gated branch needs a draft PR labelled $GATED_LABEL)"; continue
     fi
     # git ls-remote against the scheduler's checkout: a git transport read of the branch head, not a GitHub API call.
-    remote="$(git -C "$ROOT" ls-remote origin "refs/heads/$branch" 2>/dev/null | awk 'NR==1 {print $1}')"
+    slow_call_yield recover_orphans pr_adopt_remote_read "$branch" || return 1
+    remote="$ADOPT_REMOTE"
+    pr_open_retry_active "$id" && continue
+    jqf -e --arg id "$id" --arg branch "$branch" 'any(.units[]; .id==$id and .branch==$branch and .lane=="pr" and (.pr // null)==null and (.stage=="supervisor-review" or .stage=="parked" or (.stage=="implement" and .pr_open_held != null)))' "$UNITS" >/dev/null || continue
+    [[ "$(jqf -r --arg u "$id" '[.workers[] | select(.unit==$u and .harvested != true)] | length' "$WORKERS")" == 0 ]] || continue
     if [[ ! "$sha" =~ $SHA_RE || "$sha" != "$remote" ]]; then
       say "pr-adopt skipped unit=$id PR#$pr: condition 2 failed (PR head ${sha:0:9} is not the branch head ${remote:0:9})"; continue
     fi
@@ -334,7 +421,7 @@ harvest_pr_implement() { # unit report-path
     obsolete_unit_close "$1" "$issue" "$first"; return 0
   fi
   if [[ "$first" == NEEDS-DIRECT:* ]]; then
-    needs_direct_route "$1" "$first"; return 0
+    needs_pr_route "$1" "$first"; return 0
   fi
   head="$(git -C "$dir" ls-remote origin "refs/heads/$branch" 2>/dev/null | awk 'NR==1 {print $1}')"
   if [[ "$head" =~ $SHA_RE ]]; then

@@ -1,0 +1,7 @@
+{
+  "engine/bin/worker-brief.sh": ["engine/bin/worker-brief.test.sh"],
+  "engine/bin/worker-read-only.py": ["engine/bin/worker-read-only.test.sh"],
+  "engine/bin/agent-sandbox-run": ["engine/bin/worker-read-only.test.sh"],
+  "engine/bin/luna": ["engine/bin/worker-read-only.test.sh"],
+  "engine/bin/worker": ["engine/bin/worker-brief.test.sh", "engine/bin/worker-read-only.test.sh"]
+}

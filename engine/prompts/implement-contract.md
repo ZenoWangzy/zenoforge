@@ -11,14 +11,32 @@ Do not spawn or message sub-agents: 72 sessions spawned 78 in three days.
 
 ## Method: Matt skills
 
-Implement the way Matt Pocock's `implement` skill does, driving `tdd` one
-red-green slice at a time at the seams the ticket names (the line "Matt skill
-files for this run" gives their paths). When the ticket is a defect or a red
-check, read `diagnosing-bugs` first: a command that already goes red on this
-exact failure comes before any fix, and the regression test sits at the seam
-that command reaches. Nobody answers questions or confirms seams here, so
-decide from the ticket and the code. Do not run `code-review` yourself: an
-independent reviewer does.
+Use the `implement` and `tdd` skills to design one vertical slice at a time
+and add regression tests at the seams the ticket names (the line "Matt skill
+files for this run" gives their paths). Do not run test files or suites locally
+or through a test runner, and do not record local test receipts. Local checks
+are limited to `bash -n`, `node --check`, and static lint or typecheck scans;
+push the change and let PR CI run the tests and provide the receipt. For a
+defect or red check, read `diagnosing-bugs` and use the CI failure logs to locate
+the cause instead of reproducing it locally. Nobody answers questions or
+confirms seams here, so decide from the ticket and the code. Do not run
+`code-review` yourself: an independent reviewer does.
+
+## Prose for the PR body and report
+
+In free prose, cut trailing -ing phrases that add no fact; name sources instead
+of vague attributions; avoid AI vocabulary (additionally, crucial, delve,
+enhance, foster, landscape, pivotal, showcase, testament, underscore, vibrant).
+Use "is" or "has" instead of inflated substitutes; avoid "not just X, but Y".
+Cut chatbot phrases, praise or agreement openers, filler and generic conclusions.
+Name the mechanism or number, cut adverbs, and use plain words such as "use".
+Keep every engine-parsed line byte-exact, including `##` headings such as
+`## prior-art` and `## blast-radius`, `Merge:`, `Refs`, `VERDICT`, and fenced
+blocks. Do not apply unslop rules 13, 14 or 17 to dashes, colons or headings.
+
+In `## prior-art`, before the links, write one line naming two or three
+candidate known problems, each with its expert term and distinguishing sign,
+then name the chosen problem. This adds no refusal for non-incident units.
 
 ## Check known failures first
 
@@ -51,11 +69,12 @@ crossing it measures the old mechanism. Record the numbers and calculation.
   unused work, then restructuring, then copying data; justify a copy if the
   first two cannot work.
 
-## Name the full verification command before coding
+## Name the PR CI verification and static checks before coding
 
-Before coding, name the command that fully verifies the change. If none
-exists, build one, see it fail, then implement. Record its command and exit
-code in `## decision-log`; add no report section or schema field.
+Before coding, name the PR CI checks that verify the change and the static
+checks that can run locally. Do not build or run a local test command. Record
+the check names and local static-check commands in `## decision-log`; add no
+report section or schema field.
 
 ## Blast-radius proof on risk-class paths
 
@@ -87,8 +106,8 @@ body. Use this exact JSON shape and the `contract` fence:
 ```
 
 Restate every issue criterion without weakening it. List intended files,
-behavior changes, and tests added by this implementation; see each test fail
-before its fix. Use empty arrays only for empty categories. Keep entries
+behavior changes, and tests added by this implementation; PR CI runs the tests
+after push. Use empty arrays only for empty categories. Keep entries
 specific enough to compare with the issue and diff; the contract does not
 authorize behavior that conflicts with the issue.
 
@@ -100,12 +119,16 @@ hex characters) and linked issues as `#N` where available.
 Every implement report must also include a non-empty `## decision-log` section:
 what was tried, what failed and why, the final choice, and how it was verified.
 
-For parseable `## Acceptance criteria`, add `## acceptance-criteria coverage`
-with exactly columns `Acceptance criterion` and `Production call site (file:line)`,
-one row per criterion. Copy each criterion verbatim; cite an existing production
-`file:line` in the candidate branch. Omit the table if none parse.
+End `## decision-log` with `Next lever: <next change for 10x less lead time or escapes> | evidence: <file:line or number> | proof: <outside check>`, or `Next lever: none`. Do not build it here.
+
+Parseable criteria need `## acceptance-criteria coverage` with columns
+`Acceptance criterion` and `Production call site (file:line)`. Verbatim row per
+criterion; cite production `file:line`. Omit if none parse.
+Indented `Judge: <command>` runs on candidate within self-check timeout; failure returns command/output to repair.
 
 Write no code comments: record a non-obvious decision in an ADR (docs/adr/) and file an issue for a shortcut.
+
+When adding a numbered ADR, run `node tools/next-adr-number.mjs` and use its four-digit output; it checks `origin/main` and every open PR.
 
 When the incident rule applies, include its exact `## root-cause`,
 `## recurrence-guard`, and `## prior-art` sections too. Under `## recurrence-guard`,

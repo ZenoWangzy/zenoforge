@@ -9,12 +9,17 @@ import contextlib, io, json, os
 from datetime import datetime, timezone
 import node_health as nh
 import health_standards as hs
+import dashboard_factory_live
 path = os.path.join(os.environ["ZF_CONFIG_ROOT"], "mac-autopilot", "health-standards.json")
 def write(doc): json.dump(doc, open(path, "w"))
 def standard(mid, value=2):
     criteria, minimums, bases, invalid = nh.resolve_health_standards()
     return criteria, minimums, bases, invalid, next(r for r in nh.score({mid: value}, criteria, {}, minimums, invalid) if r[1] == mid)
 assert nh.CRITERIA["delivery.merged_not_live"][2:4] == (6, 12)
+criteria, minimums, bases, invalid = nh.resolve_health_standards()
+assert criteria["ci.pr_wall_p50_min"][2:4] == (15, 30)
+assert minimums["ci.pr_wall_p50_min"] == 5 and "ci.pr_wall_p50_min" in bases
+assert "ci.pr_wall_p50_min" in open(os.path.join(os.path.dirname(nh.__file__), "NODE-HEALTH.md")).read()
 write({"flow.merge_rate_per_hour":{"healthy":1.5,"unhealthy":1,"basis":"measured fixture values over a seven day window"}})
 criteria, minimums, bases, invalid, row = standard("flow.merge_rate_per_hour")
 assert row[4:6] == (1.5, 1) and row[7] == "OK" and "seven day window" in bases[row[1]]
@@ -59,6 +64,14 @@ idle = [("CI", "ci.x", "", 9, 1, 5, False, "UNHEALTHY"), ("合并", "merge.y", "
         ("CI", "ci.bad", "", 0, 1, 5, False, "STANDARD-INVALID")]
 assert hs.pause_idle(idle, None) == idle, "no PAUSE leaves every status"
 assert [r[7] for r in hs.pause_idle(idle, {"since": "2026-11-19T05:24:26Z"})] == ["PAUSED", "PAUSED", "UNHEALTHY", "OK", "STANDARD-INVALID"]
+line_pause = os.path.join(os.environ["AGENT_HOME"], "PAUSE")
+factory_pause = os.path.join(os.environ["ZF_CONFIG_ROOT"], "factory-home", "PAUSE")
+os.makedirs(os.path.dirname(factory_pause), exist_ok=True)
+json.dump({"timestamp": "2026-11-19T05:24:26Z", "reason": "VectA hold"}, open(line_pause, "w"))
+pause_states = dashboard_factory_live.read_pause_states(line_pause, factory_pause, now.timestamp())
+flow = [("flow", "flow.merge_rate_per_hour", "", 1, 3, 1.5, True, "UNHEALTHY")]
+assert pause_states["target_line"]["paused"] is True and pause_states["zenoforge_factory"]["paused"] is False
+assert hs.pause_idle(flow, pause_states)[0][7] == "UNHEALTHY"
 html = open(os.path.join(os.environ["PYTHONPATH"], "dashboard.html")).read()
 assert '"STANDARD-INVALID":"bad"' in html and '"LOW-N":"warn"' in html and 'sample_n:m.sample_n' in html and 'n=${o.sample_n}' in html
 print("health-standards.test.sh: PASS")

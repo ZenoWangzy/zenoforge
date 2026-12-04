@@ -1,0 +1,5 @@
+# Quota spend attribution
+
+The scheduled `node-health.json` scorecard includes a `quota_spend` object with UTC hourly `rows` for the scorecard window, starting at the hour containing the window start. Each row names a quota `family`, `source_type` (`worker`, `session`, or `gateway`), `source`, `raw_tokens`, and `fresh_tokens`. Raw is input plus output; fresh excludes cache reads and is null when cache usage is unknown. These counts do not claim to be quota percentages. Timestamped Codex rollouts, Claude responses, and zcode turns take precedence over a worker's invocation total; a total spanning hours without timestamped records is unavailable. The `unavailable` array names sources and reasons, so measured rows can be partial.
+
+The gateway input is the JSONL file named by `ZF_GATEWAY_USAGE_LOG`. Each record supplies an ISO timestamp, `family` (`codex`, `claude`, or `zcode`), `route`, and a `usage` object with input and output token counters and, when available, cache counters. Both `input_tokens`/`output_tokens` and `prompt_tokens`/`completion_tokens` are accepted. An unset or unreadable gateway log is recorded as unavailable.

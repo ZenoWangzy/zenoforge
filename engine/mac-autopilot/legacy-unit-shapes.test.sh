@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # 旧单元形状回归（11-03 pr-3575 一类，种子数据复现，不碰任何真实台账）：
 # 1. 字符串 .cto_rulings 撞上 RULE 的数组追加不再丢整笔更新，旧裁决保留为首个元素；
-# 2. set_unit 失败的终局裁决记 NOT applied、裁决文本留在报告文件里、不再照旧记成功；
-# 3. 字符串 .ready_since 不再破坏排序读取（旧单元先于更新的数字单元）。
+# 2. set_unit 失败的终局裁决记 NOT applied、裁决文本留在报告文件里、不再照旧记成功。
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
@@ -68,12 +67,22 @@ fi
 grep -Fq 'Supervisor cap ruling: forced set_unit failure must not be logged as applied' "$rep2" \
   || fail "a failed RULE set_unit must keep the ruling text in the unit report file"
 
-# ---- 3. 字符串 .ready_since 不破坏 fast_land_candidates 的排序读取 ----
 seed_units '{"units":[
-  {"id":"legacy-ready","stage":"ready-to-merge","lane":"direct-main","ready_since":"2026-10-21T16:33:38Z"},
-  {"id":"modern-ready","stage":"ready-to-merge","lane":"direct-main","ready_since":1793000000}]}'
-first="$(fast_land_candidates 10 | head -1 | jq -r .id)"
-[[ "$first" == legacy-ready ]] \
-  || fail "a string ready_since (older, 2026-10-21) must sort before a newer numeric one, got $first first"
+  {"id":"legacy-ready","pr":80,"stage":"ready-to-merge","lane":"direct-main","ready_since":"2026-10-21T16:33:38Z"},
+  {"id":"modern-ready","pr":81,"stage":"ready-to-merge","lane":"direct-main","ready_since":1793000000}]}'
+jq -n '{workers:[{unit:"legacy-ready",harvested:false}]}' > "$WORKERS"
+migrate_direct_main_units_to_pr || fail 'legacy lane migration failed'
+jq -e '.units[0].lane == "direct-main" and .units[1].lane == "pr"
+  and .units[0].ready_since == "2026-10-21T16:33:38Z" and .units[1].ready_since == 1793000000' "$UNITS" >/dev/null \
+  || fail 'migration must leave a live worker row pending and migrate the other legacy row'
+[[ ! -e "$A/.direct-main-lanes-migrated" ]] || fail 'migration completed while a legacy unit still had a live worker'
+printf '%s\n' '{"workers":[]}' > "$WORKERS"
+migrate_direct_main_units_to_pr || fail 'legacy lane migration retry failed'
+jq -e '.units | all(.[]; .lane == "pr" and .stage == "ready-to-merge")
+  and .[0].ready_since == "2026-10-21T16:33:38Z" and .[1].ready_since == 1793000000' "$UNITS" >/dev/null \
+  || fail 'legacy ready rows did not preserve timestamp shapes on the PR lane'
+[[ -e "$A/.direct-main-lanes-migrated" ]] || fail 'completed migration was not recorded'
+UNITS="$fixture/missing-after-migration.json"
+migrate_direct_main_units_to_pr || fail 'completed migration scanned the unit ledger again'
 
 echo 'legacy-unit-shapes.test.sh: all assertions passed'

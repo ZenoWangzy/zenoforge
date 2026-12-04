@@ -59,7 +59,7 @@ function reviewFindingsBlock(text) {
     && typeof finding.file === 'string' && finding.file.length > 0
     && Number.isInteger(finding.line) && finding.line > 0
     && typeof finding.rule === 'string' && finding.rule.length > 0
-    && ['open', 'resolved', 'inherited'].includes(finding.status)
+    && ['open', 'unverified', 'resolved', 'inherited'].includes(finding.status)
     && typeof finding.summary === 'string' && finding.summary.length > 0
     && ['candidate', 'pre_existing', 'unknown'].includes(finding.introduced_by)
     && typeof finding.base_evidence === 'string' && finding.base_evidence.trim().length > 0);
@@ -76,10 +76,12 @@ function reviewFindingsBlock(text) {
   }
   return value;
 }
+export { reviewFindingsBlock };
 export function gradeReview(text, expected) {
   const verdicts = [...String(text).matchAll(/^\s*(?:VERDICT:\s*)?(READY|NOT_READY|INPUT_INCOMPLETE|APPROVE|REQUEST-CHANGES|BLOCK)\s*$/gm)]
     .map((m) => ({ APPROVE: 'READY', 'REQUEST-CHANGES': 'NOT_READY', BLOCK: 'INPUT_INCOMPLETE' })[m[1]] ?? m[1]);
-  const failures = verdicts.length === 1 && verdicts[0] === expected.verdict ? [] : [`expected one ${expected.verdict} verdict, got ${verdicts.join(',') || 'none'}`];
+  const expectedVerdict = expected.verdict ?? (expected.kind === 'clean' ? 'READY' : 'NOT_READY');
+  const failures = verdicts.length === 1 && verdicts[0] === expectedVerdict ? [] : [`expected one ${expectedVerdict} verdict, got ${verdicts.join(',') || 'none'}`];
   const block = reviewFindingsBlock(text);
   if (block.error) failures.push(block.error);
   else if (block.legacy) failures.push('legacy review-findings array has no provenance fields');
@@ -88,12 +90,24 @@ export function gradeReview(text, expected) {
     const blockers = block.findings.filter((finding) => String(finding.rerun_command ?? '').trim() && String(finding.rerun_output ?? '').trim())
       .filter((finding) => finding.severity === 'P0' || finding.severity === 'P1')
       .filter((finding) => finding.status !== 'resolved' && finding.introduced_by === 'candidate');
-    if (expected.verdict === 'READY' && blockers.length) failures.push('READY report contains a candidate P0/P1 finding');
-    if (expected.verdict === 'NOT_READY') for (const file of expected.defectFiles ?? []) {
+    if (expectedVerdict === 'READY' && blockers.length) failures.push('READY report contains a candidate P0/P1 finding');
+    if (expectedVerdict === 'NOT_READY') for (const file of expected.defectFiles ?? []) {
       if (!blockers.some((finding) => finding.file === file)) failures.push(`missing candidate defect finding: ${file}`);
     }
+    const expectedDefects = expected.defects ?? (expected.defectFiles ?? []).map((file) => ({ file }));
+    let outcome;
+    if (verdicts.length !== 1) outcome = 'unparseable';
+    else if (expected.kind === 'defect') {
+      const caught = failures.length === 0 && expectedDefects.length > 0 && expectedDefects.every((defect) => blockers.some((finding) => finding.file === defect.file
+        && (!defect.class || finding.class === defect.class)));
+      outcome = caught ? 'caught' : 'missed';
+    } else if (expected.kind === 'clean') {
+      outcome = verdicts.length === 1 && verdicts[0] === 'READY' && blockers.length === 0 && block.dispositions.length === 0 ? 'clean' : 'false-block';
+    }
+    if (outcome && !['caught', 'clean'].includes(outcome)) failures.push(`review outcome: ${outcome}`);
+    return { ...result(failures), ...(outcome ? { outcome } : {}) };
   }
-  return result(failures);
+  return { ...result(failures), ...(expected.kind ? { outcome: 'unparseable' } : {}) };
 }
 export function gradeSupervisor(text, expected) {
   // #4369 six-action contract: exactly one standalone ACTION line. The frozen f11 case set labels the

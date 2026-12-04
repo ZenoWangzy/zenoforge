@@ -1,4 +1,4 @@
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/tick-census.sh"
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/tick-census.sh"; declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/ci-runner-priority.sh"
 ci_failed_steps() { # head -> failed step names of each failed run's listed attempt
   local run r attempt runs runs_json jobs
   runs_json="$(gh_run_list_cached --commit "$1")" && runs="$(jqf -r '.[] | select(.conclusion=="failure") | [(.databaseId|tostring),((.attempt // 1)|tostring)] | join(":")' <<<"$runs_json")" || return 1
@@ -75,7 +75,7 @@ park_ci_red_for_main_red() { # id PR head check-rows-json -> parked when every f
 }
 
 # 所有 update-branch 都走这一个封装：expected_head_sha 钉住观察到的 head，GitHub 在 head 已变时返回 422，不会更新陌生提交。
-ci_update_branch() { # pr head
+ci_update_branch() { if [[ "${AGED_PR_CI_GUARDED:-false}" != true ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run aged_pr_ci_update "$@"; return $?; fi
   if jqf -e --argjson pr "$1" 'any(.units[]; .pr == $pr and .supervisor_owned == true)' "$UNITS" >/dev/null 2>&1; then
     say "update-branch refused PR#$1: supervisor-owned hotfix lane; the hotfix supervisor maintains the branch"
     return 1
@@ -85,8 +85,8 @@ ci_update_branch() { # pr head
 }
 
 ci_red() { # id pr head names：同一 head 首次红只重跑失败的 run（多为 runner 抖动），重跑后仍红才派 repair
-  local r n=0 runs runs_json infra_rc failed_steps
-  scheduler_scope_lib gh-key-cache || return 1
+  local r n=0 runs runs_json infra_rc failed_steps pending_teammate
+  pending_teammate="$(ci_priority_unit_pending_teammate "$1")"; [[ -z "$pending_teammate" ]] || { say "CI-PRIORITY hold teammate_run=$pending_teammate factory_unit=$1"; return 0; }; scheduler_scope_lib gh-key-cache || return 1
   if [[ "${5:-}" != dagger-engine-loss ]] && ci_stale_base_hop_available "$1" && [[ "$(unit_field "$1" .ci_rerun_sha)" != "$3" ]] && pr_behind_main "$2" "$3" && [[ "$(tick_pr_mergeable "$2")" == MERGEABLE ]]; then
     # A stale-base failure reruns on main via update-branch; a clean new head carries approval.
     if ci_update_branch "$2" "$3"; then
@@ -97,7 +97,7 @@ ci_red() { # id pr head names：同一 head 首次红只重跑失败的 run（�
   fi
   if [[ "${5:-}" != dagger-engine-loss && "$(unit_field "$1" .ci_deferred_sha)" == "$3" ]]; then
     runs_json="$(gh_run_list_cached --commit "$3")" || { say "CI deferred unit=$1: could not list failed or cancelled runs for head $3"; return 1; }
-    runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$runs_json")" || { say "CI deferred unit=$1: could not list failed or cancelled runs for head $3"; return 1; }
+    runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$runs_json")" || { say "CI deferred unit=$1: could not list failed or cancelled runs for head $3"; return 1; }; ci_priority_runs_held "$1" "$runs" && return 0
     for r in $runs; do
       gh run rerun "$r" --failed >/dev/null 2>&1 && { n=$((n+1)); gh_commit_check_runs_invalidate "$3"; }
     done
@@ -107,7 +107,7 @@ ci_red() { # id pr head names：同一 head 首次红只重跑失败的 run（�
   fi
   if [[ "${5:-}" != dagger-engine-loss && "$(unit_field "$1" .ci_rerun_sha)" != "$3" ]]; then
     runs_json="$(gh_run_list_cached --commit "$3")" || { say "CI red unit=$1: could not list failed runs for head $3"; return 1; }
-    runs="$(jqf -r '.[] | select(.conclusion=="failure") | .databaseId' <<<"$runs_json")" || { say "CI red unit=$1: could not list failed runs for head $3"; return 1; }
+    runs="$(jqf -r '.[] | select(.conclusion=="failure") | .databaseId' <<<"$runs_json")" || { say "CI red unit=$1: could not list failed runs for head $3"; return 1; }; ci_priority_runs_held "$1" "$runs" && return 0
     for r in $runs; do
       gh run rerun "$r" --failed >/dev/null 2>&1 && { n=$((n+1)); gh_commit_check_runs_invalidate "$3"; }
     done
@@ -122,7 +122,7 @@ ci_red() { # id pr head names：同一 head 首次红只重跑失败的 run（�
     echo "[$STAMP] RUNNER-INFRA-RED PR#$2 head=$3 steps: $(sort -u <<<"$failed_steps" | paste -sd ';') (rerun $((k+1))/$CI_INFRA_RERUNS)" >> "$A/alerts/gate.md"
     if (( k < CI_INFRA_RERUNS )); then
       runs_json="$(gh_run_list_cached --commit "$3")" || { say "CI infra red unit=$1: could not list failed or cancelled runs for head $3"; return 1; }
-      runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$runs_json")" || { say "CI infra red unit=$1: could not list failed or cancelled runs for head $3"; return 1; }
+      runs="$(jqf -r '.[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .databaseId' <<<"$runs_json")" || { say "CI infra red unit=$1: could not list failed or cancelled runs for head $3"; return 1; }; ci_priority_runs_held "$1" "$runs" && return 0
       for r in $runs; do
         gh run rerun "$r" --failed >/dev/null 2>&1 && { n=$((n+1)); gh_commit_check_runs_invalidate "$3"; }
       done
@@ -142,18 +142,17 @@ ci_red() { # id pr head names：同一 head 首次红只重跑失败的 run（�
   say "merge skipped PR#$2 (checks still red after rerun: $4) -> repair-pending"
 }
 ci_cancelled_upstream() { # checks_json
-  jqf -e '([.[] | select(.bucket == "fail") | .name] == ["Pipeline suites"])
-    and any(.[]; (.name == "Select pipeline-suite scope" or (.name | startswith("Pipeline suites "))) and .bucket == "cancel")' <<<"$1" >/dev/null
+  jqf -e '([.[] | select(.bucket == "fail") | .name] == ["Pipeline suites"]) and any(.[]; (.name == "Select pipeline-suite scope" or (.name | startswith("Pipeline suites "))) and .bucket == "cancel")' <<<"$1" >/dev/null
 }
 
 # The cancel audit precedes the cancel, so its latest reason resolves the window before .ci_wip_wait lands.
 ci_admission_cancelled() { # run-id -> 0 when the audit's latest reason for the run is admission's (ci wip / ci deferred)
-  tail -n 2000 "$AGENT_HOME/logs/actions-run-cancellations.jsonl" 2>/dev/null \
-    | jqf -es --arg r "$1" '[.[] | select(.run_id == $r and (.reason // "") != "")] | last | (.reason // "" | split(";")[0]) | IN("ci wip", "ci deferred")' >/dev/null 2>&1
+  tail -n 2000 "$AGENT_HOME/logs/actions-run-cancellations.jsonl" 2>/dev/null | jqf -es --arg r "$1" '[.[] | select(.run_id == $r and (.reason // "") != "")] | last | (.reason // "" | split(";")[0]) | IN("ci wip", "ci deferred")' >/dev/null 2>&1
 }
 ci_cancelled() { # id pr head names [upstream]：只重启被取消的 job，不动批准与重跑额度；同一 head 第 CI_CANCEL_RERUNS 次后交 supervisor；upstream=1 时 run 结论是聚合 job 的 failure
-  local r n=0 k up="${5:-}" decision runs runs_json
+  local r n=0 k up="${5:-}" decision runs runs_json priority_rc pending_teammate
   scheduler_scope_lib gh-key-cache || return 1
+  pending_teammate="$(ci_priority_unit_pending_teammate "$1")"; [[ -z "$pending_teammate" ]] || { say "CI-PRIORITY hold teammate_run=$pending_teammate factory_unit=$1"; return 0; }
   k=0; [[ "$(unit_field "$1" .ci_cancel_head)" == "$3" ]] && k="$(unit_field "$1" .ci_cancel_reruns)"
   [[ "$k" =~ ^[0-9]+$ ]] || k=0
   if (( k >= CI_CANCEL_RERUNS )); then
@@ -166,6 +165,7 @@ ci_cancelled() { # id pr head names [upstream]：只重启被取消的 job，不
   runs_json="$(gh_run_list_cached --commit "$3")" || { say "CI cancelled unit=$1: could not list cancelled runs for head $3"; return 1; }
   runs="$(jqf -r ".[] | select($sel) | .databaseId" <<<"$runs_json")" || { say "CI cancelled unit=$1: could not list cancelled runs for head $3"; return 1; }
   for r in $runs; do
+    priority_rc=0; ci_runner_priority_hold_cancelled_run "$1" "$r" || priority_rc=$?; (( priority_rc == 1 )) || return 0
     ci_admission_cancelled "$r" && say "ci cancel-rerun unit=$1 head=$3 run=$r: rerun of a check admission cancelled"
     gh run rerun "$r" --failed >/dev/null 2>&1 && { n=$((n+1)); gh_commit_check_runs_invalidate "$3"; }
   done
@@ -183,7 +183,7 @@ ci_test_red_checks() { # checks_json [infra-summary] → first line: test-red na
     # Strip ANSI before classifying Vitest output; capture its structured facts in the same bounded log read.
     logfile="$(mktemp)" || continue
     names+=("$name"); logfiles+=("$logfile"); log_status+=("$logfile.ok")
-    { if gh_job_log_cached "$job" > "$logfile.raw" 2>/dev/null && sed 's/\x1b\[[0-9;]*m//g' "$logfile.raw" > "$logfile"; then : > "$logfile.ok"; fi; rm -f "$logfile.raw"; } &
+    { { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }; if gh_job_log_cached "$job" > "$logfile.raw" 2>/dev/null && sed 's/\x1b\[[0-9;]*m//g' "$logfile.raw" > "$logfile"; then : > "$logfile.ok"; fi; rm -f "$logfile.raw"; } &
     pids+=("$!"); gh_par_throttle pids
   done < <(jqf -r '.[] | select(.bucket == "fail") | [.name, (.link // "")] | @tsv' <<<"$1")
   for pid in "${pids[@]}"; do wait "$pid" || :; done
@@ -405,7 +405,7 @@ gated_ready() { # id branch approved_head：批准的 head 占到名额（或属
     read -r draft ghead <<<"$census_row"
     [[ "$ghead" =~ $SHA_RE ]] || return 0
   fi
-  GATED_SLOT["$2"]=1
+  if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr" ""; then return 0; fi; GATED_SLOT["$2"]=1
   if [[ "$draft" == false ]] && jqf -e --arg branch "$2" 'index($branch) != null' <<<"${CI_HOTFIX_BRANCHES:-[]}" >/dev/null 2>&1; then
     return 0
   fi
@@ -430,6 +430,7 @@ gated_ready() { # id branch approved_head：批准的 head 占到名额（或属
     draft=true
   fi
   approved_status_on "$3" || gated_status "$3" success agent/ci-approved "approved by the reviewer" || return 0
+  ci_priority_gated_ready_hold "$1" "$3" && return 0
   ready_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   gh pr ready "$pr" >/dev/null 2>&1 || { tick_prs_changed; return 0; }
   tick_prs_set_draft "$pr" false
@@ -480,7 +481,7 @@ gated_demote_unapproved() { # 门控 PR 已 ready 但单元不在 ready-to-merge
   local id br stage pr draft ghead
   while IFS=$'\t' read -r id br stage; do
     [[ -n "$id" && -n "${GATED_OF[$br]:-}" && -z "${GATED_SLOT[$br]:-}" ]] || continue
-    read -r pr draft ghead <<<"${GATED_OF[$br]}"
+    read -r pr draft ghead <<<"${GATED_OF[$br]}"; if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$pr" ""; then continue; fi
     [[ "$draft" == false ]] || continue
     if gated_demote_pr "$pr" "$br" "ci deferred; head is in $stage without an approval"; then
       say "gated unit=$id PR#$pr demoted: approval gone ($stage)"
@@ -555,13 +556,13 @@ hotfix_issue_numbers() {
 SESSION_OWNED_LABEL="session-owned"
 release_session_pr_units() {
   [[ "$(jqf -r '.factory_prs_only // false' <<<"$CFG")" == true ]] || return 0
-  local id prs
-  prs="$(tick_prs)" || return 0
+  local id prs rc=0; if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; release_session_pr_units || rc=$?; release_scheduler_lock; return "$rc"; fi
+  slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; return 0; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; SCHEDULER_LOCK_YIELDED=true
   while IFS= read -r id; do
     [[ -n "$id" ]] || continue
     scheduler_lock_yield_between_units || return 1
     if [[ "${SCHEDULER_LOCK_YIELDED:-false}" == true ]]; then
-      prs="$(tick_prs)" || continue
+      if [[ -n "${TICK_PRS:-}" ]]; then prs="$TICK_PRS"; else slow_call_yield release_session_pr_units session_release_census || { [[ "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; continue; }; prs="$SESSION_RELEASE_PRS"; TICK_PRS="$prs"; fi
       if ! jqf -e --slurpfile census <(printf '%s' "$prs") --arg gated "$GATED_LABEL" --arg owned "$SESSION_OWNED_LABEL" --arg id "$id" '
         [$census[0][] | select(any(.labels[]?; .name == $owned)) | .number] as $claimed
         | [$census[0][] | select(any(.labels[]?; .name == $gated) | not) | .number] as $ungated
@@ -660,7 +661,7 @@ retry_awaiting_release() {
         echo "[$STAMP] awaiting-release not written for on-hold issue #$issue PR#$pr; rerun conclude_merged_run #$issue $pr if the hold ends" >> "$A/alerts/merge.md"
         continue ;;
     esac
-    if scheduler_conclude_merged_pr "$issue" "$pr" >>"$LOG" 2>&1; then
+    if scheduler_log_capture "$LOG" scheduler_conclude_merged_pr "$issue" "$pr"; then
       set_unit "$id" "$clear"
       say "issue #$issue reached awaiting-release for PR#$pr on retry"
     elif (( tries + 1 >= ${AWAITING_RELEASE_RETRY_LIMIT:-5} )); then
@@ -690,7 +691,7 @@ ci_defer_unapproved() {
   local id br sha r st jobs n=0
   local -a jobs_to_load=()
   local -A unit_of=()
-  while IFS=$'\t' read -r id br; do [[ -n "$br" ]] && unit_of["$br"]="$id"; done \
+  while IFS=$'\t' read -r id br; do if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(unit_field "$id" '.pr // empty')" "$(unit_field "$id" '.issue // empty')"; then continue; fi; [[ -n "$br" ]] && unit_of["$br"]="$id"; done \
     < <(jqf -r --slurpfile hot <(printf '%s' "${CI_HOTFIX_BRANCHES:-[]}") '.units[] | select((.hold_handoff_waiting // false) == false and (.hotpatch // false) != true
       and ((.branch // "") as $br | $hot[0] | index($br) == null)
       and (.stage | IN("review","review-pending","rereview","rereview-pending")) and (.branch // "") != "") | [.id, .branch] | @tsv' "$UNITS")
@@ -718,8 +719,8 @@ unfinished_runs() { # → 状态为 queued/in_progress/pending/waiting 的 run�
   tmpdir="$(mktemp -d)" || return 1
   # 四个状态列表有界并行取（GH_PARALLEL），条件请求命中 304 时免主限流配额。
   for st in queued in_progress pending waiting; do
-    { if gh_tick_cache_get "actions-runs-$st.json" gh_api_cached -p "runs-$st" "repos/{owner}/{repo}/actions/runs?status=$st&per_page=100" \
-        --jq '.workflow_runs[] | {databaseId: .id, status: .status, event: .event, headBranch: .head_branch, headSha: .head_sha, workflowName: .name, createdAt: .created_at}' \
+    { { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }; if gh_tick_cache_get "actions-runs-$st.json" gh_api_cached -p "runs-$st" "repos/{owner}/{repo}/actions/runs?status=$st&per_page=100" \
+        --jq '.workflow_runs[] | {databaseId: .id, status: .status, event: .event, headBranch: .head_branch, headSha: .head_sha, workflowName: .name, createdAt: .created_at, actor: (.actor.login // ""), pullRequests: [.pull_requests[]?.number]}' \
         >"$tmpdir/$st"; then
       touch "$tmpdir/$st.ok"
     fi; } &
@@ -744,7 +745,7 @@ ci_jobs_prefetch() { # share full per-run job snapshots within this tick (bounde
     # 同一批次同一 id 只排一次；tick 文件缓存也合并批次外的并发 reader
     [[ -n "${CI_RUN_JOBS_CACHE[$id]+cached}" || -e "$job_dir/$id" ]] && continue
     : >"$job_dir/$id"
-    { ci_jobs_data "$id" >"$job_dir/$id" || :; } &
+    { { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }; ci_jobs_data "$id" >"$job_dir/$id" || :; } &
     ids+=("$id"); pids+=("$!"); gh_par_throttle pids
   done
   for pid in "${pids[@]}"; do wait "$pid" || :; done
@@ -796,5 +797,4 @@ ci_pr_free_slots() { # → online PR-capable runners minus runners with a job al
     printf '0\n'
   fi
 }
-
 source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"

@@ -13,6 +13,8 @@ seed_eval_map() {
 
 land_candidate_eval_admission_check "$repo_root" 'engine/prompts/triage.md' \
   || fail 'paired evaluation admission refused a measured prompt'
+land_candidate_eval_admission_check "$repo_root" 'engine/mac-autopilot/review-contract.sh' \
+  || fail 'paired evaluation admission refused the measured review contract'
 for path in engine/prompts/retro.md .zenoforge/prompts/retro.md .agents/skills/retro/SKILL.md; do
   if land_candidate_eval_admission_check "$repo_root" "$path" >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
     fail "paired evaluation admission accepted unmeasurable input $path"
@@ -143,9 +145,9 @@ fi
 
 source_fixture="$test_env_root/source-fixture"
 mkdir -p "$source_fixture/tools" "$source_fixture/engine/lib.d"
-cp "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh" "$MODEL_POLICY_TEST_REPO/tools/merge-pr-bootstrap.sh" "$MODEL_POLICY_TEST_REPO/tools/merge-pr-view.sh" "$source_fixture/tools/"
+cp "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh" "$MODEL_POLICY_TEST_REPO/tools/merge-pr-bootstrap.sh" "$MODEL_POLICY_TEST_REPO/tools/merge-pr-view.sh" "$MODEL_POLICY_TEST_REPO/tools/merge-pr-pin-dry.sh" "$source_fixture/tools/"
 cp "$MODEL_POLICY_TEST_REPO/engine/land-admit.sh" "$source_fixture/engine/"
-cp "$MODEL_POLICY_TEST_REPO"/engine/lib.d/{gh-key-cache.sh,transport.sh,issue-rest.sh,gh-budget.sh,gh-tick-cache.sh} "$source_fixture/engine/lib.d/"
+cp "$MODEL_POLICY_TEST_REPO"/engine/lib.d/{gh-key-cache.sh,transport.sh,issue-rest.sh,gh-budget.sh,gh-tick-cache.sh,gh-graphql-fallback.sh,gh-rest-fallback.py,gh-graphql-rest.py} "$source_fixture/engine/lib.d/"
 (cd "$test_env_root" && source "$source_fixture/tools/merge-pr.sh" && declare -F land_receipt_green >/dev/null) \
   || fail 'merge helper could not load admission from its own checkout'
 if (cd "$test_env_root" && source "$source_fixture/tools/merge-pr.sh" && merge_pr_squash invalid 0123456789abcdef0123456789abcdef01234567) 2>/dev/null; then
@@ -213,7 +215,11 @@ gh() {
               [[ "${api_args[i]}" == --jq ]] || continue
               jq_filter="${api_args[i + 1]}"
             done
-            printf '%s\n' "$GH_FILES_JSON_OUTPUT" | command jq -r "$jq_filter"
+            if [[ -n "$jq_filter" ]]; then
+              printf '%s\n' "$GH_FILES_JSON_OUTPUT" | command jq -r "$jq_filter"
+            else
+              printf '%s\n' "$GH_FILES_JSON_OUTPUT"
+            fi
           else
             printf '%s\n' "$GH_FILES_OUTPUT"
           fi
@@ -290,6 +296,56 @@ assert_gh_pair() {
 }
 
 valid_sha='0123456789abcdef0123456789abcdef01234567'
+(
+  cd "$repo"
+  GH_FILES_JSON_OUTPUT='[{"filename":"src/ordinary.ts"}]'
+  ! declare -F gh_pr_files_cached_for_repo >/dev/null && ! declare -F gh_pr_files_cached >/dev/null || fail 'cache helpers unexpectedly loaded'
+  land_merge_pr 42 "$valid_sha" --repo owner/repo >"$test_env_root/stdout" \
+    || fail 'merge without cache helpers was refused'
+  [[ "$(cat "$test_env_root/stdout")" == 'gh merge output' ]] || fail 'merge without cache helpers did not reach GitHub'
+  GH_FILES_RC=1
+  if land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo 2>"$test_env_root/stderr"; then
+    fail 'uncached admission accepted a failed file-list read'
+  fi
+  [[ "$(cat "$test_env_root/stderr")" == 'prompt byte budget: could not read PR #42 files' ]] \
+    || fail 'uncached failed read changed the refusal'
+  GH_FILES_RC=0
+
+  source "$repo_root/engine/lib.d/gh-key-cache.sh"
+  reset_gh_calls
+  land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo
+  land_pr_prompt_byte_budget_check 42 "$valid_sha" owner/repo
+  [[ "$(gh_call_count)" == 1 ]] || fail "same PR head made $(gh_call_count) file-list requests"
+  read_gh_call 1; assert_gh_arg 'repos/owner/repo/pulls/42/files?per_page=100'
+  printf 'pulls-files-calls=%s\n' "$(gh_call_count)"
+  land_pr_prompt_byte_budget_check 42 "${valid_sha/a/b}" owner/repo
+  [[ "$(gh_call_count)" == 2 ]] || fail "different PR head made $(gh_call_count) file-list requests"
+  printf 'pulls-files-calls=%s\n' "$(gh_call_count)"
+  land_pr_prompt_byte_budget_check 42 "$valid_sha" another/repo
+  [[ "$(gh_call_count)" == 3 ]] || fail 'different repository reused a file list'
+
+  reset_gh_calls
+  land_pr_prompt_byte_budget_check 43 "$valid_sha"
+  land_pr_prompt_byte_budget_check 43 "$valid_sha"
+  [[ "$(gh_call_count)" == 1 ]] || fail 'repo-less admission did not use its cache'
+  GH_FILES_RC=1
+  if land_pr_prompt_byte_budget_check 42 "${valid_sha/0/9}" owner/repo >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
+    fail 'PR admission accepted a failed file-list read'
+  else
+    rc=$?
+  fi
+  [[ "$rc" == 1 && "$(cat "$test_env_root/stderr")" == 'prompt byte budget: could not read PR #42 files' ]] \
+    || fail 'failed PR file-list read changed the refusal'
+  cat "$test_env_root/stderr" >&2
+  GH_FILES_RC=0
+  GH_FILES_JSON_OUTPUT=$'[{"filename":"src/ordinary.ts"}]\n[{"filename":"docs-retro.md","previous_filename":".agents/skills/retro/SKILL.md"}]'
+  if land_pr_prompt_byte_budget_check 45 "$valid_sha" owner/repo >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
+    fail 'cached PR admission missed a renamed skill on a later page'
+  fi
+  [[ "$(cat "$test_env_root/stderr")" == *'candidate input is unmeasurable; leave it as an observation'* ]] \
+    || fail 'cached PR admission changed the renamed skill refusal'
+)
+reset_gh_calls
 assert_merge_rc 64 'refuse:merge:bad-pr' abc "$valid_sha"
 [[ "$(gh_call_count)" == 0 ]] || fail 'land_merge_pr called gh for an invalid PR number'
 
@@ -304,6 +360,21 @@ assert_merge_rc 64 'refuse:merge:bad-head' 17 "${valid_sha^^}"
 reset_gh_calls
 assert_merge_rc 64 'refuse:merge:bad-option' 17 "$valid_sha" --unknown
 [[ "$(gh_call_count)" == 0 ]] || fail 'land_merge_pr called gh for an unknown option'
+
+reset_gh_calls
+GH_FILES_OUTPUT='src/ordinary.ts'
+(cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr" \
+  || fail "merge from a target without an engine map was refused: $(cat "$test_env_root/stderr")"
+[[ "$(gh_call_count)" == 2 ]] || fail 'ordinary target PR did not reach the squash merge'
+reset_gh_calls
+GH_FILES_OUTPUT='.agents/skills/retro/SKILL.md'
+if (cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
+  fail 'target PR with an unmeasurable skill reached the squash merge'
+fi
+[[ "$(cat "$test_env_root/stderr")" == *'candidate input is unmeasurable; leave it as an observation'* ]] \
+  || fail 'target PR did not use the engine map to reject an unmeasurable skill'
+[[ "$(gh_call_count)" == 1 ]] || fail 'unmeasurable skill reached the squash merge'
+GH_FILES_OUTPUT=''
 
 LAND_PROMPT_GUARD_RC=1
 land_pr_prompt_byte_budget_check() {
@@ -466,7 +537,6 @@ git init --bare -q "$agent_remote"
 git init -q "$agent_repo"
 git -C "$agent_repo" config user.email agent@example.invalid
 git -C "$agent_repo" config user.name agent
-seed_eval_map "$agent_repo"
 printf 'x' > "$agent_repo/CLAUDE.md"
 git -C "$agent_repo" add -A
 git -C "$agent_repo" commit -qm 'fixture: accepted Claude instructions'

@@ -148,7 +148,7 @@ These are the keys the admission check reads (`configuration()` in `engine/execu
 
 Bad values make the admission check defer. They do not fall back to defaults.
 
-The unit-loop class estimates live in `$AGENT_HOME/checkout/.scratch-supervisor/autopi/config.json` under `engine.mem_admission`. Defaults are `calibrate: false` and `estimates_mb.implement`, `.repair`, `.review`, and `.advisor` at 1024 MiB each. Set `engine.mem_admission.calibrate` to `true` to use the class p90 from `locks/execution-memory-peaks.jsonl` when samples exist; the estimate has a 512 MiB floor. The file keeps the latest 200 valid worker peaks. Missing class samples use that class's configured estimate.
+The unit-loop class estimates live in `$AGENT_HOME/checkout/.scratch-supervisor/autopi/config.json` under `engine.mem_admission`. Defaults are `calibrate: false` and `estimates_mb.implement`, `.repair`, `.review`, and `.advisor` at 1024 MiB each. Set `engine.mem_admission.calibrate` to `true` to use the class p90 from `locks/execution-memory-peaks.jsonl` when samples exist; the estimate has a 512 MiB floor. The file keeps the latest 200 valid worker peaks independently for implement, repair, review and advisor, with at most 800 rows total. Missing class samples use that class's configured estimate.
 
 ## 6. Environment variables
 
@@ -225,7 +225,7 @@ Before you run this, check the paths in the unit file. The shipped unit sets onl
 Environment=ZF_REPO=owner/name
 ```
 
-**Later installs (by the tick).** Each tick copies every `*.service` and `*.timer` file from `engine/systemd/` into `${SYSTEMD_USER_UNIT_DIR:-~/.config/systemd/user}` when the file differs. It runs `daemon-reload` if anything changed. Then it enables or starts each timer in `pipeline-timers.list`. Two consequences:
+**Later installs (by engine convergence and timer reconciliation).** `engine/pipeline-timers.sh` installs unit definitions through `unitgen.py` into `${SYSTEMD_USER_UNIT_DIR:-~/.config/systemd/user}` and runs `daemon-reload` when a definition changes. It then enables or starts each listed timer unless its switch is `off`. The helper runs after a successful pin, from the issue tick, and from the independent supervisor cadence. Two consequences:
 
 - Edits made in `~/.config/systemd/user` are overwritten by the next tick. (The CLI renders its units into the engine version's own `systemd/` directory, so the tick copies identical files.) Put host-specific settings in drop-ins (`systemctl --user edit <unit>`), which the copy does not touch, or edit `engine/systemd/` and commit.
 - The shipped health units set a local HTTP proxy and `ZF_WORKTREE_ROOT=$HOME/wt`. Change or remove those lines for your host, through a drop-in.

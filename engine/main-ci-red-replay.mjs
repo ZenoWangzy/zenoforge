@@ -3,13 +3,25 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 const agentHome = process.env.AGENT_HOME || path.join(os.homedir(), '.zenoforge');
-const now = Math.floor(Date.now() / 1000);
+const requestedNow = process.env.ZF_TEST_MAIN_CI_RED_REPLAY_NOW;
+const now = requestedNow === undefined ? Math.floor(Date.now() / 1000) : Number(requestedNow);
+if (!Number.isSafeInteger(now) || now < 0 || now > 8_640_000_000_000) throw new Error('invalid replay time');
 const windowStart = now - 7 * 24 * 60 * 60;
 const episodeFile = path.join(agentHome, 'quarantine', 'main-ci-red-episodes.jsonl');
 const activeFile = path.join(agentHome, 'quarantine', 'implement.json');
 const faultFile = path.join(agentHome, 'env-faults', 'env:main-ci-red.log');
+const prune = process.argv[2] === '--prune' || process.argv[2] === '--prune-locked';
+
+if (process.argv[2] === '--prune') {
+  const lockFile = path.join(agentHome, 'locks', 'main-ci-red.lock');
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  const result = spawnSync('flock', ['-x', lockFile, process.execPath, process.argv[1], '--prune-locked'], { stdio: 'inherit' });
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}
 
 const readText = (file) => {
   try {
@@ -26,14 +38,18 @@ const overlap = (left, right) => left.some((a) => right.some((b) => a === b || a
 
 const events = [];
 const malformedEvents = [];
-for (const [index, line] of readText(episodeFile).split(/\r?\n/).entries()) {
+const episodeLines = [];
+const episodeText = readText(episodeFile);
+for (const [index, line] of episodeText.split(/\r?\n/).entries()) {
   if (!line.trim()) continue;
   try {
     const event = JSON.parse(line);
     if (typeof event.episode_id !== 'string' || !event.episode_id) throw new Error('missing episode_id');
     events.push(event);
+    episodeLines.push({ line, event });
   } catch {
     malformedEvents.push(index + 1);
+    episodeLines.push({ line, event: null });
   }
 }
 
@@ -48,14 +64,7 @@ try {
   // A malformed active record cannot establish that an episode is still open.
 }
 
-const groups = new Map();
-for (const event of events) {
-  if (!groups.has(event.episode_id)) groups.set(event.episode_id, []);
-  groups.get(event.episode_id).push(event);
-}
-
-const output = [];
-for (const [episodeId, rows] of groups) {
+const replayState = (episodeId, rows) => {
   const opened = rows.find((row) => row.event === 'open');
   const lifted = rows.find((row) => row.event === 'lift');
   const scope = [...rows].reverse().find((row) => row.event === 'extend' || row.event === 'fallback') || opened;
@@ -64,7 +73,63 @@ for (const [episodeId, rows] of groups) {
   const isActive = !lifted && activeEpisodeId === episodeId;
   const endAt = liftedAt !== null ? liftedAt : isActive ? now : null;
   const intersectsWindow = openedAt !== null && openedAt <= now && (endAt === null || endAt >= windowStart);
-  if (!intersectsWindow && openedAt !== null) continue;
+  return { opened, lifted, scope, openedAt, liftedAt, isActive, endAt, intersectsWindow, retain: openedAt === null || intersectsWindow };
+};
+
+const allGroups = new Map();
+for (const event of events) {
+  if (!allGroups.has(event.episode_id)) allGroups.set(event.episode_id, []);
+  allGroups.get(event.episode_id).push(event);
+}
+
+const retainedGroups = new Map();
+const replayStates = new Map();
+for (const [episodeId, rows] of allGroups) {
+  const state = replayState(episodeId, rows);
+  if (state.retain) {
+    retainedGroups.set(episodeId, rows);
+    replayStates.set(episodeId, state);
+  }
+}
+const retainedEpisodeIds = new Set(retainedGroups.keys());
+const retainedEvents = events.filter((event) => retainedEpisodeIds.has(event.episode_id));
+if (prune) {
+  if (fs.existsSync(episodeFile)) {
+    const retainedLines = episodeLines.filter(({ event }) => !event || retainedEpisodeIds.has(event.episode_id));
+    const retainedText = retainedLines.length ? `${retainedLines.map(({ line }) => line).join('\n')}\n` : '';
+    if (retainedText !== episodeText) {
+      const tempFile = `${episodeFile}.tmp-${process.pid}`;
+      const mode = fs.statSync(episodeFile).mode & 0o777;
+      fs.writeFileSync(tempFile, retainedText, { mode });
+      fs.renameSync(tempFile, episodeFile);
+    }
+  }
+  if (fs.existsSync(faultFile)) {
+    const faultText = readText(faultFile);
+    const chunks = faultText.match(/.*?(?:\r?\n|$)/gs)?.filter(Boolean) ?? [];
+    const retainedChunks = chunks.filter((chunk) => {
+      const line = chunk.replace(/\r?\n$/, '');
+      const fields = line.split('\t');
+      const [timestamp, scope, issue, signature] = fields;
+      if (fields.length !== 5 || !/^\d+$/.test(timestamp || '') || !scope
+        || !/^\d+$/.test(issue || '') || signature !== 'env:main-ci-red') return true;
+      const at = Number(timestamp);
+      return !Number.isSafeInteger(at) || at >= windowStart;
+    });
+    const retainedText = retainedChunks.join('');
+    if (retainedText !== faultText) {
+      const tempFile = `${faultFile}.tmp-${process.pid}`;
+      const mode = fs.statSync(faultFile).mode & 0o777;
+      fs.writeFileSync(tempFile, retainedText, { mode });
+      fs.renameSync(tempFile, faultFile);
+    }
+  }
+  process.exit(0);
+}
+
+const output = [];
+for (const [episodeId] of retainedGroups) {
+  const { opened, lifted, scope, openedAt, liftedAt, isActive, endAt } = replayStates.get(episodeId);
   const startAt = openedAt !== null ? Math.max(openedAt, windowStart) : null;
   const duration = startAt !== null && endAt !== null ? Math.max(0, endAt - startAt) : 'UNKNOWN';
   const snapshot = opened?.candidate_snapshot;
@@ -111,7 +176,7 @@ for (const [episodeId, rows] of groups) {
   });
 }
 
-const recordedRuns = new Set(events.flatMap((event) => event.failed_run_ids || []).map(String));
+const recordedRuns = new Set(retainedEvents.flatMap((event) => event.failed_run_ids || []).map(String));
 const legacyFaults = new Map();
 for (const line of readText(faultFile).split(/\r?\n/)) {
   const [timestamp, , issue, signature, detail = ''] = line.split('\t');

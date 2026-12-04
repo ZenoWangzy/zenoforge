@@ -1,0 +1,1 @@
+| Full ticks hold a nonblocking process-owned record lock across the whole tick and return 75 on contention; detached workers and independent stations do not inherit the lock. | test: `engine/mac-autopilot/scheduler-tick-overlap.test.sh` | [ADR](../../adr/issue-2078-scheduler-tick-guard.md); [register row](../../enforced-rules.md#rule-n2078-tick-overlap) |

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import { lessonLints } from './lesson-lints.mjs';
+import { renderAdrIndex, renderPractices } from '../tools/render-indexes.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const indexPath = path.join(repo, 'docs/agents/practices.md');
@@ -19,7 +20,7 @@ const practiceRuleKeys = (source) => [...source.matchAll(/\[(?:current )?registe
   .map((match) => match[1]);
 const normalizeRuleText = (value) => value.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const ruleMatchesWithoutTextualPrefix = [
-  ['A new ADR uses a number absent from origin/main', 'rule-51f21503efd5'],
+  ['A new numbered ADR uses a number absent from origin/main', 'rule-51f21503efd5'],
   ['Every agent stage names its default Matt skill', 'rule-1ea5793b1a3f'],
   ['Engine-owned resolved-config changes enter a pin', 'rule-56b1c88bacf5'],
   ['Public text excludes customer names', 'rule-43c12b1274c2'],
@@ -53,6 +54,7 @@ const ruleMatchesWithoutTextualPrefix = [
   ['A unit in needs-human returns to supervisor-review when its OPEN issue loses needs-info', 'rule-n1718-needs-human-reentry'],
   ['The unit stage table matches its model', 'rule-77f2389af5f2'],
 ];
+const exactPracticeRuleKeys = new Set(['rule-n2136-pin-state-no-vecta-writes']);
 const ruleDetails = (source) => ruleRows(source).map((line) => {
   const match = line.match(/<a name="(rule-[a-z0-9-]+)"><\/a>\s*([^|]+)/);
   assert.ok(match, line);
@@ -89,6 +91,9 @@ const assertPracticeRuleLinks = (source, rows) => {
     assert.ok(keys.length > 0, practice);
     const expected = expectedRuleKey(practice, rules, usedOverrides);
     for (const key of keys) assert.equal(key, expected, practice);
+    if (exactPracticeRuleKeys.has(expected)) {
+      assert.equal(practice, rules.find(({ key }) => key === expected)?.description, practice);
+    }
   }
   assert.equal(usedOverrides.size, ruleMatchesWithoutTextualPrefix.length);
 };
@@ -101,7 +106,11 @@ const insertBeforeRule = (source, key, row) => {
 };
 
 test('the practices index covers its source rules, lints, and links', () => {
-  const index = readFileSync(indexPath, 'utf8');
+  const index = renderPractices(repo);
+  const adrIndex = renderAdrIndex(repo);
+  const committedIndex = readFileSync(indexPath, 'utf8');
+  assert.match(committedIndex, /\[practice fragments\]\(practices\.d\/\)/);
+  assert.doesNotMatch(committedIndex, /^## Additional practices$/m);
   const indexDir = path.dirname(indexPath);
   const agentsPath = path.join(repo, 'AGENTS.md');
   const agents = readFileSync(agentsPath, 'utf8');
@@ -110,6 +119,8 @@ test('the practices index covers its source rules, lints, and links', () => {
   const rows = index.split(/\r?\n/)
     .filter((line) => line.startsWith('|') && !/^\|\s*(Practice|---)/.test(line))
     .map((line) => line.split('|').slice(1, -1).map((cell) => cell.trim()));
+  const fragmentsDir = path.join(repo, 'docs/agents/practices.d');
+  const fragmentFiles = readdirSync(fragmentsDir).filter((file) => file.endsWith('.md') && file !== 'README.md');
   const links = [...index.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map((match) => match[1]);
   const sourceAnchors = links
     .map((href) => {
@@ -129,6 +140,11 @@ test('the practices index covers its source rules, lints, and links', () => {
   assert.ok(rows.length > 0);
   assert.ok(rows.every((row) => row.length === 3 && row.every(Boolean)));
   assert.equal(new Set(rows.map(([practice]) => practice)).size, rows.length);
+  for (const file of fragmentFiles) {
+    const practice = readFileSync(path.join(fragmentsDir, file), 'utf8').match(/^\|\s*([^|]+?)\s*\|/m)?.[1]?.trim();
+    assert.ok(practice, file);
+    assert.equal(rows.filter(([name]) => name === practice).length, 1, file);
+  }
   assert.ok(rows.every(([, enforcement]) => /^(?:advisory|gap):/i.test(enforcement) || /\b(?:test|lint|ratchet|hook|skill|gate):/i.test(enforcement)));
   for (const [practice, enforcement] of rows) {
     const checkPaths = [...enforcement.matchAll(/\b(?:test|lint|ratchet):\s*`([^`]+)`/gi)];
@@ -144,8 +160,10 @@ test('the practices index covers its source rules, lints, and links', () => {
   assertRuleLinks(enforced, index);
   assertPracticeRuleLinks(enforced, rows);
 
-  for (const adr of readdirSync(path.join(repo, 'docs/adr')).filter((file) => /^\d{4}-.*\.md$/.test(file))) {
+  for (const adr of readdirSync(path.join(repo, 'docs/adr')).filter((file) => file.endsWith('.md') && file !== 'index.md')) {
+    assert.match(adr, /^(?:\d{4}-|issue-\d+-)[a-z0-9-]+\.md$/);
     assert.equal(links.filter((href) => path.resolve(indexDir, href.split('#')[0]) === path.join(repo, 'docs/adr', adr)).length, 1, adr);
+    assert.equal([...adrIndex.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)].filter(([, href]) => path.resolve(repo, 'docs/adr', href) === path.join(repo, 'docs/adr', adr)).length, 1, adr);
   }
 
   const lintSource = readFileSync(path.join(repo, 'engine/lesson-lints.mjs'), 'utf8');
@@ -179,7 +197,7 @@ test('the practices index covers its source rules, lints, and links', () => {
 });
 
 test('two independent rule row insertions keep every practices index link valid', () => {
-  const index = readFileSync(indexPath, 'utf8');
+  const index = renderPractices(repo);
   const enforcedPath = path.join(repo, 'docs/enforced-rules.md');
   const enforced = readFileSync(enforcedPath, 'utf8');
   const keys = ruleKeys(enforced);

@@ -1,0 +1,5 @@
+{
+  "engine/captured-error-lint.mjs": ["engine/error-capture-lesson.test.mjs"],
+  "engine/captured-error-baseline.txt": ["engine/error-capture-lesson.test.mjs"],
+  "engine/related-tests.d/captured-command-error.json": ["engine/focused-test-paths.test.mjs"]
+}

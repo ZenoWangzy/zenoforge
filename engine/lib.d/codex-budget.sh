@@ -444,8 +444,9 @@ codex_credits_review_open() { # author-family -> 0 when this review may run on C
 
 codex_credits_log() { # role unit -> one line per credit-funded dispatch
   [[ -n "${CODEX_CREDITS_START_BALANCE:-}" ]] && provider_quota_exhausted codex || return 0
-  printf '%s\t%s\t%s\tbalance=%s\tspent=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" \
-    "$(codex_credits_balance || echo unknown)" "$(codex_credits_spent || echo unknown)" >> "${AGENT_HOME:-$HOME/.zenoforge}/codex-credits.log"
+  python3 -B "$_AGENT_LIB_DIR/lib.d/codex-credit-log.py" \
+    "${AGENT_HOME:-$HOME/.zenoforge}/codex-credits.log" "$1" "$2" \
+    "$(codex_credits_balance || echo unknown)" "$(codex_credits_spent || echo unknown)"
 }
 
 snapshot_week_at() { # stop percent, quota snapshot

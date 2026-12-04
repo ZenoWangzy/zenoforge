@@ -1,7 +1,7 @@
 """Every agent process doing pipeline work right now, for the dashboard front page.
 Sources: scheduler workers (pid in /proc), ad-hoc luna/zc/worker scopes, advisor batch units, release batch.
 Reads /proc/<pid>/{comm,cwd}, file mtimes and systemctl properties only; never process args."""
-import calendar, glob, json, os, re, subprocess, time
+import calendar, glob, json, os, re, subprocess, time, traceback
 from repo_identity import origin_repo
 
 STEPS = {"pipeline": ["implement", "review", "repair", "rereview", "land"], "opt": ["run", "land"], "hotfix": ["run", "land"],
@@ -162,11 +162,11 @@ def _waiter_rows(luna_dir, slots, by_issue, now):
         started = _timestamp_file(marker) or ticket_time
         repo = _repo_for_run_dir(run_dir)
         title, issue = _brief(luna_dir, key)
-        ref = by_issue.get(issue) or {}
+        ref = by_issue.get(((repo or "").casefold(), issue)) or {}
         owner = priority if priority in ("hotfix", "opt") else "pipeline"
         rows.append({"key": key, "repo": repo, "waiting": True, "waiter_ahead": None, "owner": owner,
                      "task": (ref.get("title") or title or key)[:60], "issue": issue, "pr": ref.get("pr"),
-                     "backend": "zc" if key.startswith("zc-") else "cx", "started_epoch": started,
+                     "backend": "zc" if key.startswith("zc-") else "cx", "model": "", "started_epoch": started,
                      "tip": f"{key} · capacity gate", "tokens": None, "rx": None, "tx": None,
                      "kind": owner, "health": "warn", "gate_ticket": os.path.basename(ticket),
                      "steps": STEPS[owner], "step": 0, "typical_s": TYPICAL.get(owner, 1800),
@@ -200,8 +200,12 @@ def _tail_total(path, size=262144):
             f.seek(0, 2); f.seek(max(0, f.tell() - size))
             lines = [l for l in f.read().decode("utf-8", "replace").splitlines() if '"token_count"' in l]
         for l in reversed(lines):
-            try: u = (json.loads(l).get("payload") or {}).get("info", {}).get("total_token_usage") or {}
-            except ValueError: continue
+            event = _json_dict(l)
+            if event is None: continue
+            payload = event.get("payload")
+            info = payload.get("info") if isinstance(payload, dict) else None
+            u = info.get("total_token_usage") if isinstance(info, dict) else None
+            u = u if isinstance(u, dict) else {}
             if isinstance(u.get("input_tokens"), int) and isinstance(u.get("output_tokens"), int): return u["input_tokens"] + u["output_tokens"]
     except OSError: pass
     return None
@@ -228,10 +232,42 @@ def _rollout_for(root, session_id=None, cwd=None, now=None):
     now = now or time.time()
     for p in sorted(glob.glob(f"{root}/*/*/*/rollout-*.jsonl"), key=os.path.getmtime, reverse=True)[:60]:
         if now - os.path.getmtime(p) > 900: break
-        try: meta = json.loads(open(p, errors="replace").readline()).get("payload") or {}
-        except (OSError, ValueError): continue
+        try: event = _json_dict(open(p, errors="replace").readline())
+        except OSError: continue
+        if event is None: continue
+        meta = event.get("payload")
+        if not isinstance(meta, dict): continue
         if meta.get("cwd") == cwd: return p
     return None
+
+
+def _stream_identity(path):
+    try:
+        with open(path, errors="replace") as f:
+            for _, line in zip(range(20), f):
+                try: event = json.loads(line)
+                except ValueError: continue
+                if not isinstance(event, dict): continue
+                if event.get("type") == "thread.started": return event.get("thread_id") or "", ""
+                if event.get("type") == "system" and event.get("subtype") == "init" and isinstance(event.get("model"), str):
+                    return "", event["model"]
+    except OSError: pass
+    return "", ""
+
+
+def _rollout_model(path):
+    if not path: return ""
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                try: event = json.loads(line)
+                except ValueError: continue
+                if isinstance(event, dict) and event.get("type") == "turn_context":
+                    payload = event.get("payload")
+                    model = payload.get("model") if isinstance(payload, dict) else None
+                    if isinstance(model, str) and model: return model
+    except OSError: pass
+    return ""
 
 
 def _epoch(iso):
@@ -239,13 +275,32 @@ def _epoch(iso):
     except Exception: return None
 
 
-def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic=None, codex_root=""):
+def _json_dict(line):
+    try: value = json.loads(line)
+    except (TypeError, ValueError): return None
+    return value if isinstance(value, dict) else None
+
+
+def error_with_traceback(exc):
+    frames = traceback.extract_tb(exc.__traceback__)
+    location = f"{os.path.basename(frames[-1].filename)}:{frames[-1].lineno}" if frames else ""
+    message = (str(exc).strip().splitlines() or [type(exc).__name__])[-1][:200]
+    return (f"{type(exc).__name__}: {location}: {message}" if location else f"{type(exc).__name__}: {message}")[:240]
+
+
+def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic=None, codex_root="", engine_repo=None):
     """pipeline_workers: dashboard `wl` rows; units: ledger rows."""
     now = time.time()
+    pipeline_workers = [worker for worker in (pipeline_workers or []) if isinstance(worker, dict)]
+    units = [unit for unit in (units or []) if isinstance(unit, dict)]
     traffic = traffic or {}
+    if engine_repo is None:
+        engine_repo = os.environ.get("ZF_ENGINE_REPO") or origin_repo(os.environ.get("ZF_ENGINE_REPO_DIR") or os.environ.get("ZF_ENGINE_DIR") or os.path.dirname(os.path.realpath(__file__)))
+    launcher_luna_dir = os.path.expanduser("~/.zenoforge/scratch/luna")
     uptime = float(open("/proc/uptime").read().split()[0])
     by_unit = {u.get("id"): u for u in units}
-    by_issue = {u.get("issue"): u for u in units if u.get("issue")}
+    issue_repo = os.environ.get("ZF_REPO", "").casefold()
+    by_issue = {(issue_repo, u.get("issue")): u for u in units if issue_repo and u.get("issue")}
     items = []
     for w in pipeline_workers:
         if not w.get("alive"): continue
@@ -253,11 +308,17 @@ def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic
         typ = w.get("type") or "implement"
         log = os.path.join(sup, w.get("log") or "x")
         started = _epoch(w.get("started") or "")
+        model = w.get("model") or ""
+        if model == "-" or model.startswith("profile:"): model = ""
+        if not model:
+            session_id, model = _stream_identity(log)
+            session_id = w.get("session_id") or session_id
+            if not model and codex_root and session_id: model = _rollout_model(_rollout_for(codex_root, session_id=session_id))
         # real unit chain: implement -> review -> repair <-> rereview -> land; other kinds (triage, supervise) get a one-step track
         steps = STEPS["pipeline"] if typ in STEPS["pipeline"] else [typ]
         step = steps.index(typ) if typ in steps else 0
         items.append({"owner": "pipeline", "task": (u.get("title") or w.get("unit") or "")[:60], "issue": u.get("issue"), "pr": u.get("pr"),
-                      "backend": _backend(w.get("model")), "steps": steps, "step": step, "kind": typ,
+                      "backend": _backend(model), "model": model, "steps": steps, "step": step, "kind": typ,
                       "tokens": _worker_tokens(w, codex_root) or w.get("tokens") or None, **_bytes(traffic, "wt:" + (os.path.basename(w.get("workdir") or "")[3:] or w.get("unit") or "")),
                       "started_epoch": started, "age_s": max(0, int(now - started)) if started else None,
                       "typical_s": TYPICAL.get(typ, 1800),
@@ -274,7 +335,7 @@ def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic
         try: started = now - max(0, uptime - int(props[n]["ActiveEnterTimestampMonotonic"]) / 1e6)
         except Exception: started = None
         base = re.sub(r"\.(scope|service)$", "", n)
-        it = {"issue": None, "pr": None, "backend": "cx", "started_epoch": int(started) if started else None, "tip": n, "tokens": None, **_bytes(traffic, "unit:" + n)}
+        it = {"issue": None, "pr": None, "backend": "cx", "model": "", "started_epoch": int(started) if started else None, "tip": n, "tokens": None, **_bytes(traffic, "unit:" + n)}
         if "advisor" in base:
             job = re.sub(rf"^{re.escape(prefix)}-(web-advisor-provider-)?advisor-(batch-)?", "", base)
             d = os.path.join(jobs_dir, "advisor-batch-" + job)
@@ -284,21 +345,28 @@ def collect(pipeline_workers, units, prefix, luna_dir, jobs_dir, sup="", traffic
         else:
             key = _scope_key(n) if _is_worker_scope(n) else re.sub(r"-\d+$", "", re.sub(r"^opt-|^" + re.escape(prefix) + r"-w-", "", base))
             d = os.path.join(luna_dir, key)
+            if _is_worker_scope(n) and not os.path.isdir(d):
+                fallback = os.path.join(launcher_luna_dir, key)
+                if os.path.isdir(fallback): d = fallback
             owner = "hotfix" if re.search(r"hotfix|(^|-)hf(-|$)", key) or _under_hotfix(props.get(n, {}).get("ControlGroup", "")) \
                 or any(os.path.isdir(f"{os.path.dirname(luna_dir)}/hotfix/wt-{k}") for k in (key, re.sub(r"-r\d+$", "", key))) else "opt"
-            title, num = _brief(luna_dir, key)
-            ref = by_issue.get(num) or {}
+            title, num = _brief(os.path.dirname(d), key)
+            repo = _repo_for_run_dir(d)
+            if not repo and _is_worker_scope(n) and os.path.isdir(d) and os.path.realpath(os.path.dirname(d)) == os.path.realpath(launcher_luna_dir): repo = engine_repo
+            ref = by_issue.get(((repo or "").casefold(), num)) or {}
             bk = _first_line(os.path.join(d, "backend"), 20) or ("zc" if base.startswith("luna-zc-") else "luna")
             tk = _zc_total(d + "/events.jsonl") if bk.startswith("zc") else None
+            session_id, model = _stream_identity(d + "/events.jsonl")
+            rollout = _rollout_for(codex_root, session_id=session_id) if codex_root and session_id else None
             if tk is None and bk == "luna":
-                try: tk = _tail_total(_rollout_for(codex_root, cwd=os.readlink(f"/proc/{int(_first_line(d + '/codex.pid', 12))}/cwd"), now=now) or "")
+                try: tk = _tail_total(rollout or _rollout_for(codex_root, cwd=os.readlink(f"/proc/{int(_first_line(d + '/codex.pid', 12))}/cwd"), now=now) or "")
                 except (OSError, ValueError): pass
-            repo = _repo_for_run_dir(d)
             if started is None:
                 try: started = os.path.getmtime(os.path.join(d, "wrapper.pid"))
                 except OSError: pass
             it.update(owner=owner, task=(ref.get("title") or title or key)[:60], issue=num, pr=ref.get("pr"), kind=owner, tokens=tk,
                       backend="zc" if bk.startswith("zc") else "cx" if bk == "luna" else _backend(bk),
+                      model=model or _rollout_model(rollout),
                       health=_health(_fresh_age([d + "/events.jsonl", d + "/stderr.log", d + "/stdout.log"], now)),
                       key=key, repo=repo, waiting=False, waiter_ahead=None,
                       tip=f"{key} · {n}")

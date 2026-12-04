@@ -97,4 +97,25 @@ repair_failure_prompt "$repair_unit" '' >/dev/null
 [[ "$(wc -l < "$api_calls")" == "$api_count" && "$(job_log_call_count 201)" == 1 ]] \
   || fail 'stop-loss made another network call for cached completed logs'
 
+cache_event_count() { grep -Fxc "[$STAMP] gh_job_log_cached result=$2 job=$1 caller=$3" "$LOG" || :; }
+job_log_from_test() { gh_job_log_cached "$1"; }
+status_301=completed
+[[ "$(job_log_from_test 301)" == 'log for 301' ]] || fail 'completed job log was not returned'
+[[ "$(job_log_from_test 301)" == 'log for 301' ]] || fail 'cached job log was not returned'
+[[ "$(cache_event_count 301 miss job_log_from_test)" == 1 && "$(cache_event_count 301 hit job_log_from_test)" == 1 ]] \
+  || fail 'completed job did not record one cache miss and one cache hit'
+[[ "$(job_log_call_count 301)" == 1 ]] || fail 'completed job fetched logs more than once'
+status_302=in_progress
+for attempt in 1 2; do
+  if job_log_from_test 302 >/dev/null; then fail 'running job returned logs'; else rc=$?; fi
+  [[ "$rc" == 3 ]] || fail 'running job did not return the in-progress status'
+done
+[[ "$(cache_event_count 302 miss job_log_from_test)" == 2 && "$(cache_event_count 302 hit job_log_from_test)" == 0 ]] \
+  || fail 'running job lookups were not both cache misses'
+[[ "$(grep -c '/actions/jobs/302$' "$api_calls")" == 2 && "$(job_log_call_count 302)" == 0 ]] \
+  || fail 'running job metadata was cached or its logs were fetched'
+[[ ! -e "$A/.gh-job-logs/302.log" && ! -e "$A/.gh-job-logs/302.job.json" && ! -e "$A/.gh-job-logs/302.gone" ]] \
+  || fail 'running job left a cached result'
+[[ "$(cache_event_count 102 miss ci_test_red_checks)" == 1 && "$(cache_event_count 102 hit ci_test_red_checks)" == 1 \
+   && "$(cache_event_count 102 hit repair_failure_prompt)" == 1 ]] || fail 'cached gone result or its callers were not recorded'
 echo 'ci-job-logs.test.sh: PASS'

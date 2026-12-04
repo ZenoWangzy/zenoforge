@@ -1,4 +1,20 @@
 declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"
+stuck_recut_route() {
+  STUCK_RECUT_OK=0
+  if scheduler_recut_route "$1" "$2" && scheduler_issue_state "$1" | jq -e '.state == "needs-recut" or (.state == "on-hold" and (.size_admission | type == "object"))' >/dev/null; then STUCK_RECUT_OK=1; fi
+}
+stuck_supervisor() {
+  local unit="$1" own_lock=false rc=0; shift
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; own_lock=true; fi
+  local HARVEST_CAS_ACTIVE=true HARVEST_CAS_NO_WORKER=true HARVEST_CAS_STALE=false HARVEST_CAS_UNIT="$unit"
+  local HARVEST_CAS_EXPECTED HARVEST_CAS_UNIT_SNAPSHOT
+  HARVEST_CAS_UNIT_SNAPSHOT="$(jqf -cS --arg id "$unit" '[.units[] | select(.id==$id)][0] // null' "$UNITS")"
+  HARVEST_CAS_EXPECTED="$HARVEST_CAS_UNIT_SNAPSHOT"
+  slow_call_yield stuck_worker_disposition to_supervisor "$unit" "$@" || rc=$?
+  if [[ "${SCHED_LOCK_HELD:-false}" == true ]]; then harvest_unit_cas_check "$unit" || rc=1; else rc=1; fi
+  [[ "$own_lock" != true || "${SCHED_LOCK_HELD:-false}" != true ]] || release_scheduler_lock
+  return "$rc"
+}
 # Row 898：第二次卡住的止损路由（bash hold.sh 的 GitHub 搁置 + gh issue comment）在台账锁外跑；
 # 重取锁后重校验单元仍在决策时的状态（stuck_probe 还在），再写 supervisor/台账。
 STUCK_HOLD_OK=1
@@ -22,7 +38,8 @@ stuck_worker_disposition() {
   local scorecard="$A/node-health.json" bound offenders id w pid unit wtype probe fp held kills next issue hold_cli hold_ok cpu_now cpu_then
   local signal_active=0 named_count=0 live_count=0 killed_count=0
   local first_seen=0 progress=0 unchanged_window=0 unchanged_confirmed=0 no_live_worker=0 action
-  local cap_worker cap_pid cap_unit cap_log cap_count cap_commands cap_summary cap_workdir cap_issue cap_branch cap_evidence cap_recut_ok cap_stash
+  local cap_worker cap_pid cap_unit cap_log cap_count cap_commands cap_summary cap_workdir cap_issue cap_branch cap_evidence cap_recut_ok cap_stash cap_snapshot stuck_snapshot cap_owner cap_start
+  local phase_locked="${SCHED_LOCK_HELD:-false}"
   if [[ "$IMPLEMENT_COMMAND_CAP" =~ ^[0-9]+$ ]] && (( IMPLEMENT_COMMAND_CAP > 0 )); then
     while IFS= read -r cap_worker; do
       scheduler_lock_yield_between_units || return 1
@@ -57,28 +74,31 @@ stuck_worker_disposition() {
         '(.workers[] |= (if .pid==$pid and .unit==$unit and .harvested != true then (.harvested=true | .finished_at=$finished | .implement_command_capped={count:$count,cap:$cap}) else . end))'
       cap_issue="$(unit_field "$cap_unit" '.issue // empty')"
       cap_branch="$(unit_field "$cap_unit" '.branch // empty')"
+      cap_owner="$BASHPID"
+      cap_start="$(coord_process_start_ticks "$cap_owner" 2>/dev/null || :)"
+      set_unit "$cap_unit" ".stage=\"blocked-external\" | .size_recut_pending=true | .command_cap_route={pid:$cap_owner,start:$(js "$cap_start")}" || continue
       cap_recut_ok=0
       if [[ -n "$cap_issue" ]]; then
         cap_evidence="$(jq -cn --argjson commands "$cap_count" --argjson limit "$IMPLEMENT_COMMAND_CAP" \
           --arg unit "$cap_unit" --arg branch "$cap_branch" --arg stash "$cap_stash" --arg workdir "$cap_workdir" \
           '{kind:"implement-command-cap",commands:$commands,limit:$limit,unit:$unit,branch:$branch,stash:$stash,workdir:$workdir}')"
-        if scheduler_recut_route "$cap_issue" "$cap_evidence"; then
-          if scheduler_issue_state "$cap_issue" | jq -e '.state == "needs-recut" or (.state == "on-hold" and (.size_admission | type == "object"))' >/dev/null; then
-            cap_recut_ok=1
-          fi
-        fi
+        cap_snapshot="$(jqf -cS --arg id "$cap_unit" '[.units[] | select(.id==$id)][0] // null' "$UNITS")"
+        slow_call_yield stuck_worker_disposition stuck_recut_route "$cap_issue" "$cap_evidence" || return 1
+        [[ "$cap_snapshot" == "$(jqf -cS --arg id "$cap_unit" '[.units[] | select(.id==$id)][0] // null' "$UNITS")" ]] || continue
+        [[ "$(jqf -r --arg id "$cap_unit" '[.workers[] | select(.unit==$id and .harvested != true)] | length' "$WORKERS")" == 0 ]] || continue
+        cap_recut_ok="$STUCK_RECUT_OK"
       fi
       if (( cap_recut_ok )); then
-        set_unit "$cap_unit" "$(hist_blocked implement-command-cap '' implement-command-cap "$cap_count/$IMPLEMENT_COMMAND_CAP -> needs-recut") | .stage=\"blocked-external\" | .size_recut_pending=true | del(.stuck_probe)"
+        set_unit "$cap_unit" "$(hist_blocked implement-command-cap '' implement-command-cap "$cap_count/$IMPLEMENT_COMMAND_CAP -> needs-recut") | .stage=\"blocked-external\" | .size_recut_pending=true | del(.stuck_probe, .command_cap_route)"
       else
         cap_summary+=$'\nrecut route failed'
         cap_summary+=$'\nlast 20 commands:\n'"${cap_commands:-none}"
-        to_supervisor "$cap_unit" 'implement-command-cap: split' \
+        stuck_supervisor "$cap_unit" 'implement-command-cap: split' \
           'Split the implement unit before dispatching another worker' \
           "The implement worker ran $cap_count shell commands, above the $IMPLEMENT_COMMAND_CAP command cap." \
           "$cap_summary" \
-          '["Split the implement unit into smaller units before resuming"]'
-        set_unit "$cap_unit" "$(hist implement-command-cap "$cap_count/$IMPLEMENT_COMMAND_CAP") | del(.stuck_probe)"
+          '["Split the implement unit into smaller units before resuming"]' || { [[ "$phase_locked" != true || "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; continue; }
+        set_unit "$cap_unit" "$(hist implement-command-cap "$cap_count/$IMPLEMENT_COMMAND_CAP") | del(.stuck_probe, .size_recut_pending, .command_cap_route)"
       fi
       echo "[$STAMP] IMPLEMENT-COMMAND-CAP unit=$cap_unit pid=$cap_pid commands=$cap_count cap=$IMPLEMENT_COMMAND_CAP" >> "$A/alerts/events.md"
       say "IMPLEMENT-COMMAND-CAP unit=$cap_unit pid=$cap_pid commands=$cap_count cap=$IMPLEMENT_COMMAND_CAP"
@@ -158,8 +178,9 @@ stuck_worker_disposition() {
         hold_ok=1
         if [[ -n "$issue" ]]; then
           # Row 898：止损的 hold/评论让开台账锁；重取后单元不在决策状态（stuck_probe 没了）就跳过后续写并记一行。
+          stuck_snapshot="$(jqf -cS --arg id "$id" '[.units[] | select(.id==$id)][0] // null' "$UNITS")"
           slow_call_yield stuck_worker_disposition stuck_stoploss_comment "$issue" "$id" "$kills" || return 1
-          if ! jqf -e --arg id "$id" 'any(.units[]; .id==$id and .stuck_probe != null)' "$UNITS" >/dev/null; then
+          if [[ "$stuck_snapshot" != "$(jqf -cS --arg id "$id" '[.units[] | select(.id==$id)][0] // null' "$UNITS")" ]]; then
             say "stuck skip unit=$id: the unit changed while the ledger lock was released"
             continue
           fi
@@ -169,17 +190,17 @@ stuck_worker_disposition() {
           echo "[$STAMP] STUCK-HOLD-FAILED unit=$id issue=missing episode=$kills" >> "$A/alerts/events.md"
         fi
         if (( hold_ok )); then
-          to_supervisor "$id" "stuck stop-loss: episode $kills with no progress; the issue is held on-hold" \
+          stuck_supervisor "$id" "stuck stop-loss: episode $kills with no progress; the issue is held on-hold" \
             'Held after the second no-progress stuck episode; supervisor decides rescope, split, or requeue' \
             'the unit was stopped twice with an unchanged progress fingerprint (f8 wip-age signal)' \
             "stuck episodes: $kills, last one no-progress $((held/60))min" \
-            '["Requeue another worker round at the same scope"]'
+            '["Requeue another worker round at the same scope"]' || { [[ "$phase_locked" != true || "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; continue; }
         else
-          to_supervisor "$id" "stuck stop-loss: episode $kills with no progress; hold could not be applied" \
+          stuck_supervisor "$id" "stuck stop-loss: episode $kills with no progress; hold could not be applied" \
             'The unit is parked for supervisor arbitration; apply the issue hold before resuming it' \
             'the unit was stopped twice with an unchanged progress fingerprint (f8 wip-age signal)' \
             "stuck episodes: $kills, last one no-progress $((held/60))min" \
-            '["Requeue another worker round at the same scope"]'
+            '["Requeue another worker round at the same scope"]' || { [[ "$phase_locked" != true || "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; continue; }
         fi
         set_unit "$id" "$(hist stuck-killed "no progress $((held/60))min; episode $kills") | $(hist stuck-stoploss "episode $kills") | del(.stuck_probe)"
         echo "[$STAMP] STUCK-STOPLOSS unit=$id pid=$pid type=$wtype episode=$kills no-progress=$((held/60))min" >> "$A/alerts/events.md"

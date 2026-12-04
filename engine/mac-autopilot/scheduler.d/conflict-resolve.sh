@@ -6,14 +6,15 @@
 #            renumber script owns. Take main's journal, re-append this PR's own new entries, then the pack's renumber hook
 #            (pack_rebase_hook) assigns the next free number; without that hook nothing is resolved. Any other
 #            migrations/ journal is not resolved: a merged journal whose files nobody renumbered is the 2026-11 schema-parity shape.
-#   union    one-line-per-entry append-only lists (lessons/CATALOG.md, docs/adr/index.md): keep both sides' lines (git merge-file --union).
+#   union    one-line-per-entry append-only lists (lessons/CATALOG.md): keep both sides' lines (git merge-file --union).
 #            lessons/RULES.md stays out: its entries span lines and a union there could drop or split a lesson.
 # The result is a merge commit (no rebase, no force) pushed with a lease on the observed head; the approval is cleared.
 # shortcut: a text resolver proves nothing about semantics, so the new head is re-reviewed and CI runs again; upgrade when
 # one of these files gets a structural merge driver in the target repo.
-# Bounds: first conflict goes to repair as before (CONFLICT_AUTO_MIN_PRIOR=1), at most CONFLICT_AUTO_MAX resolutions per
+# Bounds: CONFLICT_AUTO_MIN_PRIOR=1, at most CONFLICT_AUTO_MAX resolutions per
 # unit, a failed attempt falls through to repair at once and leaves the clone at the observed head.
-CONFLICT_UNION_RE="${CONFLICT_UNION_RE:-(^|/)(lessons/CATALOG\.md|docs/adr/index\.md)$}"
+CONFLICT_RENDERED_INDEX_RE='^(docs/adr/index\.md|docs/agents/practices\.md)$'
+CONFLICT_UNION_RE="${CONFLICT_UNION_RE:-(^|/)lessons/CATALOG\.md$}"
 CONFLICT_AUTO_MIN_PRIOR="${CONFLICT_AUTO_MIN_PRIOR:-1}"
 CONFLICT_AUTO_MAX="${CONFLICT_AUTO_MAX:-3}"
 
@@ -24,8 +25,31 @@ conflict_migration_path() ( # → path, or nothing when the target configures no
 )
 conflict_hot_class() { # path → journal | union | (nothing); needs CONFLICT_JOURNAL_PATH from conflict_auto_resolve
   # shortcut: root migrations/ journal is not resolved because pack_rebase_hook does not renumber its files; extend once the hook renumbers root migrations/.
-  if [[ -n "${CONFLICT_JOURNAL_PATH:-}" && "$1" == "${CONFLICT_JOURNAL_PATH%/}/meta/_journal.json" ]]; then echo journal
+  if [[ "$1" =~ $CONFLICT_RENDERED_INDEX_RE ]]; then echo rendered-index
+  elif [[ -n "${CONFLICT_JOURNAL_PATH:-}" && "$1" == "${CONFLICT_JOURNAL_PATH%/}/meta/_journal.json" ]]; then echo journal
+  elif [[ "$1" =~ (^|/)(engine|\.zenoforge)/mac-autopilot/NODE-HEALTH\.md$ ]]; then echo health
   elif [[ "$1" =~ $CONFLICT_UNION_RE ]]; then echo union; fi
+}
+
+conflict_health_rows() {
+  local diff rc
+  if diff="$(git diff --no-index --no-ext-diff --no-color --unified=0 -- "$1" "$2")"; then :
+  else rc=$?; (( rc == 1 )) || return 1; fi
+  awk '/^@@ / { hunk=1; next } hunk && /^-/ { exit 1 } hunk && /^\+/ { if (substr($0, 2, 1) != "|") exit 1; print substr($0, 2) }' <<< "$diff"
+}
+
+conflict_health_keys() {
+  awk -F'|' '{ count=split($3, parts, "`"); if (count < 3 || parts[2] == "") exit 1; print parts[2] }'
+}
+
+conflict_health_additions() {
+  local ours theirs our_keys their_keys
+  ours="$(conflict_health_rows "$1" "$2")" || return 1
+  theirs="$(conflict_health_rows "$1" "$3")" || return 1
+  [[ -n "$ours" && -n "$theirs" ]] || return 1
+  our_keys="$(conflict_health_keys <<< "$ours")" || return 1
+  their_keys="$(conflict_health_keys <<< "$theirs")" || return 1
+  [[ -z "$(comm -12 <(sort -u <<< "$our_keys") <(sort -u <<< "$their_keys"))" ]]
 }
 
 # main's journal plus the entries this PR added to the merge base's journal (placeholder idx/when: the renumber hook fixes them).
@@ -47,39 +71,66 @@ conflict_pack_hook() ( # dir pr
   pack_rebase_hook "$1" "$2"
 )
 
+conflict_render_indexes() {
+  local dir="$1" adr practices
+  adr="$(node "$dir/tools/render-indexes.mjs" adr)" || return 1
+  practices="$(node "$dir/tools/render-indexes.mjs" practices)" || return 1
+  printf '%s\n' "$adr" > "$dir/docs/adr/index.md" || return 1
+  printf '%s\n' "$practices" > "$dir/docs/agents/practices.md" || return 1
+}
+
 conflict_resolve_files() { # dir paths(newline list) → 0 = every unmerged path resolved and staged
-  local dir="$1" p class b o t
+  local dir="$1" p class b o t rendered_indexes=false
   b="$(mktemp)" o="$(mktemp)" t="$(mktemp)" || return 1
   while IFS= read -r p; do
     class="$(conflict_hot_class "$p")"
     git -C "$dir" show ":2:$p" > "$o" 2>/dev/null && git -C "$dir" show ":3:$p" > "$t" 2>/dev/null || { rm -f -- "$b" "$o" "$t"; return 1; }
-    if [[ "$class" == union ]]; then
-      git -C "$dir" show ":1:$p" > "$b" 2>/dev/null || : > "$b" # add/add: empty base keeps both sides
+    if [[ "$class" == rendered-index ]]; then
+      git -C "$dir" checkout --ours -- "$p" || { rm -f -- "$b" "$o" "$t"; return 1; }
+      rendered_indexes=true
+    elif [[ "$class" == health ]]; then
+      git -C "$dir" show ":1:$p" > "$b" 2>/dev/null && conflict_health_additions "$b" "$o" "$t" || class=invalid
+    fi
+    if [[ "$class" == union || "$class" == health ]]; then
+      if [[ "$class" == union ]]; then
+        git -C "$dir" show ":1:$p" > "$b" 2>/dev/null || : > "$b" # add/add: empty base keeps both sides
+      fi
       git merge-file --union "$o" "$b" "$t" >/dev/null 2>&1 || { rm -f -- "$b" "$o" "$t"; return 1; }
       cp -- "$o" "$dir/$p"
     elif [[ "$class" == journal ]]; then
       git -C "$dir" show ":1:$p" > "$b" 2>/dev/null || { rm -f -- "$b" "$o" "$t"; return 1; }
       conflict_journal_merge "$b" "$o" "$t" > "$dir/$p" || { rm -f -- "$b" "$o" "$t"; return 1; }
-    else
+    elif [[ "$class" != rendered-index ]]; then
       rm -f -- "$b" "$o" "$t"; return 1
     fi
+  done <<<"$2"
+  if [[ "$rendered_indexes" == true ]] && ! conflict_render_indexes "$dir"; then
+    rm -f -- "$b" "$o" "$t"; return 1
+  fi
+  while IFS= read -r p; do
     git -C "$dir" add -- "$p" || { rm -f -- "$b" "$o" "$t"; return 1; }
   done <<<"$2"
+  if [[ "$rendered_indexes" == true ]]; then
+    git -C "$dir" add -- docs/adr/index.md docs/agents/practices.md || { rm -f -- "$b" "$o" "$t"; return 1; }
+  fi
   rm -f -- "$b" "$o" "$t"
 }
 
-conflict_auto_resolve() { # id pr head paths(newline list of every conflicting path) → 0 = resolved and pushed, 1 = fall through to repair
-  local id="$1" pr="$2" head="$3" paths="$4" p class classes="" branch dir new_head unmerged
+conflict_auto_resolve() {
+  if [[ "${AGED_PR_CONFLICT_GUARDED:-false}" != true ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run aged_pr_conflict_resolve "$@"; return $?; fi
+  local id="$1" pr="$2" head="$3" paths="$4" p class classes="" branch dir new_head unmerged health_only=true rendered_indexes=false rendered_index_only=true
   [[ "$head" =~ $SHA_RE && -n "$paths" ]] || return 1
-  (( $(unit_retries "$id" merge-conflict) >= CONFLICT_AUTO_MIN_PRIOR )) || return 1
   (( $(unit_retries "$id" conflict-auto-resolved) < CONFLICT_AUTO_MAX )) || return 1
   [[ "$(unit_field "$id" '.supervisor_owned // false')" != true ]] || return 1
   branch="$(unit_field "$id" '.branch // empty')"; [[ "$branch" =~ ^agent/[A-Za-z0-9._/-]+$ ]] || return 1
   [[ -n "${CONFLICT_JOURNAL_PATH+x}" ]] || CONFLICT_JOURNAL_PATH="$(conflict_migration_path)" || CONFLICT_JOURNAL_PATH=""
   while IFS= read -r p; do
     class="$(conflict_hot_class "$p")"; [[ -n "$class" ]] || return 1
+    [[ "$class" == health ]] || health_only=false
+    if [[ "$class" == rendered-index ]]; then rendered_indexes=true; else rendered_index_only=false; fi
     [[ "$classes" == *"$class"* ]] || classes+="${classes:+,}$class"
   done <<<"$paths"
+  if [[ "$health_only" != true && "$rendered_index_only" != true ]]; then (( $(unit_retries "$id" merge-conflict) >= CONFLICT_AUTO_MIN_PRIOR )) || return 1; fi
   dir="$(ensure_clone "$id" "$branch" 1 "$head")" || return 1
   [[ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" == "$head" ]] || return 1
   if git -C "$dir" merge --no-commit --no-ff -q refs/remotes/origin/main >/dev/null 2>&1; then

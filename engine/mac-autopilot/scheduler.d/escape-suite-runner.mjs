@@ -49,6 +49,7 @@ export function validateRegistry(registry, label) {
           || entry.command.some((arg) => typeof arg !== 'string' || arg.length === 0 || arg.includes('\0'))) {
         fail(`command for ${test} must be a non-empty string array`);
       }
+      if (tests.has(test)) fail(`duplicate escape test for ${packagePath}: ${test}`);
       tests.set(test, { test, command: entry.command });
     }
     packages.set(packagePath, tests);
@@ -56,14 +57,20 @@ export function validateRegistry(registry, label) {
   return packages;
 }
 
-export function escapeTestIsRegistered(cwd, commit, testPath) {
+export function escapeTestCommand(cwd, commit, testPath) {
   const registry = readRegistry(cwd, commit);
-  if (!registry) return false;
+  if (!registry) return null;
   const normalizedTestPath = relativeRepoPath(testPath, 'test path');
   for (const [packagePath, tests] of validateRegistry(registry, 'head registry')) {
-    if (normalizedTestPath.startsWith(packagePath + '/') && tests.has(normalizedTestPath)) return true;
+    if (normalizedTestPath.startsWith(packagePath + '/') && tests.has(normalizedTestPath)) {
+      return [...tests.get(normalizedTestPath).command];
+    }
   }
-  return false;
+  return null;
+}
+
+export function escapeTestIsRegistered(cwd, commit, testPath) {
+  return escapeTestCommand(cwd, commit, testPath) !== null;
 }
 
 function mergedRegistry(cwd, base, head) {

@@ -1,4 +1,5 @@
 _AGENT_LIB_DIR="${_AGENT_LIB_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}" # a module sourced without lib.sh (land snapshot) still finds the lib dir
+source "$_AGENT_LIB_DIR/lib.d/efficiency-metrics.sh"
 
 # 2026-09-15 00:14:51 PDT, zf-triage-1203.service: the two labels above
 # were added to ALL_STATE_LABELS by the advisor-leg commit, so EVERY triage
@@ -116,28 +117,6 @@ ticket_stage_is_label() {
 }
 
 
-efficiency_metrics_append_rows() {
-  local rows="${1:-}" first month file lock_fd row status=0
-  [ -n "$rows" ] || return 0
-  first="${rows%%$'\n'*}"
-  month="$(jq -r '.ts[0:7] // empty' <<< "$first" 2>/dev/null)" || return 1
-  [[ "$month" =~ ^[0-9]{4}-[0-9]{2}$ ]] || return 1
-  mkdir -p -- "$AGENT_HOME/metrics" || return 1
-  chmod 700 -- "$AGENT_HOME/metrics" || return 1
-  file="$AGENT_HOME/metrics/efficiency-$month.jsonl"
-  exec {lock_fd}>>"$file.lock" || return 1
-  flock -x "$lock_fd" || { exec {lock_fd}>&-; return 1; }
-  while IFS= read -r row; do
-    [ -n "$row" ] || continue
-    printf '%s\n' "$row" >> "$file" || { status=1; break; }
-  done <<< "$rows"
-  [ ! -f "$file" ] || chmod 600 -- "$file" || status=1
-  flock -u "$lock_fd" || true
-  exec {lock_fd}>&-
-  return "$status"
-}
-
-
 efficiency_metrics_sync_issue_lifecycle() {
   local issue="$1" script_dir
   script_dir="$(cd -- "$(dirname -- "$_AGENT_LIB_DIR/lib.sh")" && pwd -P)" || return 0
@@ -193,10 +172,10 @@ ticket_stage_record() {
     seed="$n|$from|$to|$ts|$(date +%s%N)|$RANDOM"
     event_id="$(printf '%s' "$seed" | sha256sum | awk '{print $1}')" || return 1
   fi
-  row="$(jq -cn --arg ts "$ts" --argjson issue "$n" --arg from "$from" --arg to "$to" \
+  row="$(jq -cn --arg ts "$ts" --argjson issue "$n" --arg repo "${REPO:-${ZF_REPO:-}}" --arg from "$from" --arg to "$to" \
     --arg writer "$writer" --arg kind "$kind" --arg event_id "$event_id" \
     --argjson progress "$progress" \
-    '{ts:$ts,issue:$issue,from_stage:$from,to_stage:$to,writer:$writer,kind:$kind,progress:$progress,event_id:$event_id}')" || return 1
+    '{ts:$ts,repo:$repo,issue:$issue,from_stage:$from,to_stage:$to,writer:$writer,kind:$kind,progress:$progress,event_id:$event_id}')" || return 1
   exec {lock_fd}>>"$event_file.lock" || return 1
   if ! flock -x "$lock_fd"; then
     exec {lock_fd}>&-
@@ -297,8 +276,6 @@ ticket_stage_record_labels() {
   state_to="$(jq -r '.state // empty' <<< "$state_json" 2>/dev/null)"
   state_from="$(jq -r '.state_changed_from // empty' <<< "$state_json" 2>/dev/null)"
   state_changed_at="$(jq -r '.state_changed_at // empty' <<< "$state_json" 2>/dev/null)"
-  # A deployment writes both released and concluded; released is the stage
-  # advancement and concluded is its terminal marker.
   for label in "${added[@]}"; do
     if [ "$label" = released ]; then to=released; break; fi
     [ -n "$to" ] || to="$label"
@@ -485,13 +462,11 @@ PY
   fi
 )
 
-
 issue_transition_state_is_valid() {
   local state="${1:-}"
   [ -n "$state" ] || return 1
   [ -n "${ISSUE_TRANSITION_TABLE[$state]+set}" ]
 }
-
 
 # The state file is a cache of the issue's live GitHub stage label. A writer
 # that edits labels out of band (2026-11-03: a founder-authorized head-proxy
@@ -518,7 +493,6 @@ issue_transition_live_label_state() {
   ((${#state_labels[@]} == 1)) || return 1
   printf '%s\n' "${state_labels[0]}"
 }
-
 
 issue_transition_allowed() {
   local from="$1" to="$2" reason="$3"
@@ -593,7 +567,6 @@ issue_transition_allowed() {
   esac
   return 0
 }
-
 
 issue_transition_rest_label_write() {
   local n="$1" remove_hold="$2" remove_evidence="$3" labels_raw current_labels desired_labels state_labels next_labels
@@ -692,6 +665,7 @@ issue_transition_rollback_snapshot() {
   [ -z "$task_snapshot" ] || node "$_AGENT_LIB_DIR/task-state.mjs" rollback-transition "$AGENT_HOME/task-state" <<< "$task_snapshot" || status=2
   return "$status"
 }
+issue_transition_clear_ready_for_human() { guarded_write gh issue edit "$1" --repo "$REPO" --remove-label ready-for-human; }
 issue_transition() (
   local n="${1:-}" to="${2:-}" reason="${3:-}" patch="${4:-.}" skip_label_write="${5:-0}" intake_json="${6:-}" source_issue="${7:-}" open_issue="${8:-0}" expected_hold="${9:-}" lock_mode="${10:-}" f before from live_from add_label label restore_status=0 transition_lock_fd release_hold_overlay=0
   local had_state=0 requeue_epoch started_epoch merged_epoch merged_at reason_file requeue_transition=0 hold_json write_kind="label write" task_state_snapshot=""
@@ -731,6 +705,9 @@ issue_transition() (
   if ! from="$(jq -r '.state // "untracked"' <<< "$before" 2>/dev/null)"; then
     echo "issue_transition: invalid state JSON for #$n" >&2
     return 1
+  fi
+  if [ "$from" = awaiting-release ] && [ "$to" = awaiting-release ] && [ "$reason" = release-ready-for-human-clear ]; then
+    issue_transition_clear_ready_for_human "$n"; return $?
   fi
   if [ "$from" = on-hold ] && [ "$to" = awaiting-release ] && [ "$reason" = ops-acceptance-passed ]; then
     jq -e '
@@ -839,9 +816,9 @@ issue_transition() (
   fi
 
   case "$to:$reason" in
-    concluded:conclude:deployed) add_labels=(concluded released) ;;
+    concluded:conclude:deployed) add_labels=(released) ;;
     concluded:conclude:duplicate) add_labels=(concluded duplicate) ;;
-    concluded:close-reconcile:deployed) add_labels=(concluded released) ;;
+    concluded:close-reconcile:deployed) add_labels=(released) ;;
     concluded:*) add_labels=(concluded) ;;
     tracker:*) add_labels=(tracker) ;;
     *) add_labels=("$to") ;;
@@ -922,7 +899,7 @@ issue_transition() (
     echo "issue_transition: $write_kind failed for #$n; state rollback status=$restore_status" >&2
     return 1
   fi
-  [ "$open_issue" != open ] || issue_label_cache_invalidate || true
+  [ "$open_issue" != open ] || { gh_issue_state_invalidate "$REPO" "$n" || true; issue_label_cache_invalidate || true; }
   return 0
 )
 

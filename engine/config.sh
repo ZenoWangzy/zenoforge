@@ -43,6 +43,15 @@
 
 [[ -f "$(dirname -- "${BASH_SOURCE[0]}")/deploy.env" ]] && source "$(dirname -- "${BASH_SOURCE[0]}")/deploy.env"
 AGENT_HOME="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
+[[ -n "${ZF_ENGINE_CHANNEL+x}" ]] || ZF_ENGINE_CHANNEL=
+export ZF_ENGINE_CHANNEL
+[[ -z "${ZF_ENGINE_CHANNEL_REMOTE+x}" ]] || export ZF_ENGINE_CHANNEL_REMOTE
+if [[ -f "$AGENT_HOME/env" ]] && LC_ALL=C grep -Eq \
+  "^(([^#\"']|\"[^\"]*\"|'[^']*')*(;|&&|\\|\\|))?[[:space:]]*((then|do|else)[[:space:]]+)?((export|declare|typeset|readonly)([[:space:]]+-[[:alnum:]]+)*[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*=([^[:space:]\"']|\"[^\"]*\"|'[^']*')*[[:space:]]+)*[\"']?AGENT_MODEL(_[[:alnum:]_]*)?=" \
+  "$AGENT_HOME/env"; then
+  printf 'config.sh: credentials env (%s/env) must not set AGENT_MODEL or AGENT_MODEL_*; use model-policy.json\n' "$AGENT_HOME" >&2
+  return 1 2>/dev/null || exit 1
+fi
 if [[ -r "$AGENT_HOME/host.env" ]]; then
   while IFS='=' read -r _zf_host_key _zf_host_value; do
     case "$_zf_host_key" in
@@ -73,6 +82,9 @@ _zf_repo_dir_default="${ZF_REPO_DIR:-$(cd -- "$_zf_engine_parent_dir" && pwd -P)
 if [[ -z "${ZF_CONFIG_ROOT+x}" || ( -n "${_AGENT_CONFIG_ROOT_DERIVED+x}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ) ]]; then
   ZF_CONFIG_ROOT="${ZF_REPO_DIR:-$_zf_repo_dir_default}/.zenoforge"
   _AGENT_CONFIG_ROOT_DERIVED="$ZF_CONFIG_ROOT"
+  export _AGENT_CONFIG_ROOT_DERIVED
+else
+  unset _AGENT_CONFIG_ROOT_DERIVED
 fi
 
 # zf_env_get <name> [default] -> the prefixed value, the public ZF_ value, or the supplied default.
@@ -116,6 +128,9 @@ fi
 if [[ -z "${ZF_CONFIG_ROOT+x}" || ( -n "${_AGENT_CONFIG_ROOT_DERIVED+x}" && "$ZF_CONFIG_ROOT" == "$_AGENT_CONFIG_ROOT_DERIVED" ) ]]; then
   ZF_CONFIG_ROOT="$ZF_REPO_DIR/.zenoforge"
   _AGENT_CONFIG_ROOT_DERIVED="$ZF_CONFIG_ROOT"
+  export _AGENT_CONFIG_ROOT_DERIVED
+else
+  unset _AGENT_CONFIG_ROOT_DERIVED
 fi
 export ZF_CONFIG_ROOT
 
@@ -317,10 +332,249 @@ zf_config_file() {
   return 1
 }
 
+hand_priority_state_file() {
+  [[ -z "${HAND_PRIORITY_STATE:-}" ]] || { printf '%s\n' "$HAND_PRIORITY_STATE"; return 0; }
+  if zf_config_file state/hand-priority.json; then return 0; fi
+  printf '%s\n' "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/state/hand-priority.json"
+}
+
+zf_config_choices() {
+  [[ $# -ge 3 ]] || return 2
+  local relative_path="$1" source_file="$2" host_file
+  shift 2
+  [[ "$relative_path" != /* ]] || return 2
+  case "/$relative_path/" in */../*) return 2 ;; esac
+  host_file="$AGENT_HOME/$relative_path"
+  if [[ -z "$source_file" ]]; then
+    source_file="$(zf_config_file "$relative_path" 2>/dev/null)" || source_file=""
+    if [[ -z "$source_file" ]]; then [[ -f "$host_file" ]] || return 1; source_file=/dev/stdin; fi
+  fi
+  [[ -e "$host_file" ]] || { cat -- "$source_file"; return; }
+  jq -s --arg choices "$*" '
+    def present($path):
+      reduce $path[] as $part ({ok:true,value:.};
+        if .ok and (.value | type) == "object" then
+          if (.value | has($part)) then .value = .value[$part] else .ok = false end
+        else .ok = false end) | .ok;
+    if length != 2 then error("config must contain one object per file") else . end
+    | .[0] as $target | .[1] as $host
+    | if ($target | type) != "object" or ($host | type) != "object" then error("config must be an object") else . end
+    | reduce ($choices | split(" ")[]) as $choice ($target;
+        ($choice | split(".")) as $path
+        | if ($host | present($path)) and ($host | getpath($path)) != null then
+            ($host | getpath($path) | walk(if type == "object" then with_entries(select(.value != null)) else . end)) as $override | getpath($path) as $original
+            | setpath($path; if ($original | type) == "object" and ($override | type) == "object" then $original * $override else $override end)
+          else . end)
+  ' "$source_file" "$host_file" <<< '{}'
+}
+
+zf_factory_config_file() {
+  [[ $# -eq 1 ]] || return 2
+  local relative_path="$1" candidate host_home="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}"
+  [[ "$relative_path" != /* ]] || return 2
+  case "/$relative_path/" in
+    */../*) return 2 ;;
+  esac
+
+  candidate="$host_home/$relative_path"
+  if [[ -f "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  candidate="$ZF_ENGINE_DIR/$relative_path"
+  if [[ -f "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  return 1
+}
+
+zf_factory_config_error() {
+  local name="${1:-<unset>}"
+  [[ "$name" == '<unset>' ]] || printf -v name '%q' "$name"
+  printf 'factory %s: %s\n' "$name" "$2" >&2
+}
+
+zf_factory_host_state_root() {
+  [[ $# -eq 0 && "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]] || return 2
+  [[ "${ZF_HOST_ID:-}" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || {
+    zf_factory_config_error "${ZF_FACTORY_NAME:-}" 'invalid host identity'
+    return 1
+  }
+  printf '%s/hosts/%s\n' "$ZF_FACTORY_STATE_ROOT" "$ZF_HOST_ID"
+}
+
+zf_factory_resolve() {
+  [[ $# -eq 0 ]] || return 2
+  local name="${ZF_FACTORY_NAME:-}" config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/factories.json}"
+  local configured_path="${ZF_FACTORY_CONFIG_FILE:-}" matches resolved target_repository issue_provider issue_repository engine_selector state_root control_record
+  if [[ -n "$name" && ! "$name" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
+    zf_factory_config_error "$name" 'invalid stable name'
+    return 1
+  fi
+  if [[ -e "$config_file" && ! -f "$config_file" ]]; then
+    zf_factory_config_error "$name" 'configuration path is not a file'
+    return 1
+  fi
+  if [[ -f "$config_file" ]]; then
+    [[ -n "$name" ]] || { zf_factory_config_error '' 'identity is required'; return 1; }
+    resolved="$(jq -er --arg name "$name" '
+      def valid_name: type == "string" and test("^[a-z0-9][a-z0-9-]{0,31}$");
+      def valid_repo: type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
+      def valid_path: type == "string" and test("^/[^[:cntrl:]]+$") and (endswith("/") | not)
+        and (contains("\\") | not) and (split("/") | .[0] == "" and all(.[1:][]; length > 0 and . != "." and . != ".."));
+      def valid_record($factory; $registry; $name):
+        ($factory | type) == "object"
+        and ($factory | keys) == ["control_record", "engine_selector", "issue_tracker", "name", "state_root", "target_repository"]
+        and ($factory.name | valid_name)
+        and ($factory.target_repository | valid_repo)
+        and ($factory.issue_tracker | type == "object" and keys == ["provider", "repository"])
+        and $factory.issue_tracker.provider == "github"
+        and ($factory.issue_tracker.repository | valid_repo)
+        and ($factory.issue_tracker.repository | ascii_downcase == "zenowangzy/zenoforge")
+        and ($factory.engine_selector | type == "string" and (. == "stable" or . == "candidate" or test("^[0-9a-f]{40}$")))
+        and ($factory.state_root | valid_path and . != "/")
+        and ($factory.control_record | valid_path and startswith($factory.state_root + "/"))
+        and all($registry.factories[]; .name == $name or
+          (.target_repository != $factory.target_repository and .state_root != $factory.state_root and .control_record != $factory.control_record));
+      if type != "object" or .schema_version != 1 or (.factories | type) != "array" then ["invalid-registry"]
+      else . as $registry
+        | [$registry.factories[] | select(type == "object" and .name == $name)] as $matches
+        | if ($matches | length) == 0 then ["missing"]
+          elif ($matches | length) > 1 then ["duplicate"]
+          else $matches[0] as $factory
+            | if valid_record($factory; $registry; $name)
+              then ["ok", $factory.target_repository, $factory.issue_tracker.provider, $factory.issue_tracker.repository,
+                $factory.engine_selector, $factory.state_root, $factory.control_record]
+              else ["invalid-record"] end
+          end
+      end | @tsv
+    ' "$config_file" 2>/dev/null)" || {
+      zf_factory_config_error "$name" 'invalid factory registry'
+      return 1
+    }
+    IFS=$'\t' read -r matches target_repository issue_provider issue_repository engine_selector state_root control_record <<<"$resolved"
+    case "$matches" in
+      missing) zf_factory_config_error "$name" 'configuration record is missing'; return 1 ;;
+      duplicate) zf_factory_config_error "$name" 'identity is duplicated'; return 1 ;;
+      invalid-registry) zf_factory_config_error "$name" 'invalid factory registry'; return 1 ;;
+      invalid-record) zf_factory_config_error "$name" 'invalid configuration record'; return 1 ;;
+      ok) ;;
+      *) zf_factory_config_error "$name" 'invalid factory registry'; return 1 ;;
+    esac
+    [[ -n "$target_repository" && -n "$issue_provider" && -n "$issue_repository" && -n "$engine_selector" && -n "$state_root" && -n "$control_record" ]] || {
+      zf_factory_config_error "$name" 'invalid configuration record'
+      return 1
+    }
+    ZF_FACTORY_NAME="$name"
+    ZF_FACTORY_TARGET_REPOSITORY="$target_repository"
+    ZF_FACTORY_ISSUE_TRACKER="$issue_provider"
+    ZF_FACTORY_ISSUE_REPOSITORY="$issue_repository"
+    ZF_FACTORY_STATE_ROOT="$state_root"
+    ZF_FACTORY_CONTROL_RECORD="$control_record"
+    ZF_FACTORY_CONFIG_FILE="$config_file"
+    ZF_FACTORY_CONFIGURED=1
+    ZF_FACTORY_HOST_STATE_ROOT="$(zf_factory_host_state_root)" || return $?
+    ZF_FACTORY_REPO="$target_repository"
+    ZF_FACTORY_HOME="$state_root"
+    ZF_ENGINE_CHANNEL="$engine_selector"
+    ZF_STATE_HOME="$state_root"
+    AUTOPILOT_PAUSE_FILE="$control_record"
+    ZF_REPO="$issue_repository"
+    ZF_GH_REPO="$issue_repository"
+    export ZF_FACTORY_NAME ZF_FACTORY_TARGET_REPOSITORY ZF_FACTORY_ISSUE_TRACKER ZF_FACTORY_ISSUE_REPOSITORY \
+      ZF_FACTORY_STATE_ROOT ZF_FACTORY_HOST_STATE_ROOT ZF_FACTORY_CONTROL_RECORD ZF_FACTORY_CONFIG_FILE ZF_FACTORY_CONFIGURED ZF_FACTORY_REPO \
+      ZF_FACTORY_HOME ZF_ENGINE_CHANNEL ZF_STATE_HOME AUTOPILOT_PAUSE_FILE ZF_REPO ZF_GH_REPO
+    return 0
+  fi
+  if [[ -n "$configured_path" ]]; then
+    zf_factory_config_error "$name" 'configuration file is missing'
+    return 1
+  fi
+  if [[ -n "$name" && "$name" != default ]]; then
+    zf_factory_config_error "$name" 'configuration file is missing'
+    return 1
+  fi
+  ZF_FACTORY_NAME=default
+  ZF_FACTORY_TARGET_REPOSITORY="${ZF_FACTORY_REPO:-${ZF_REPO:-}}"
+  ZF_FACTORY_ISSUE_TRACKER=github
+  ZF_FACTORY_ISSUE_REPOSITORY=ZenoWangzy/zenoforge
+  ZF_FACTORY_STATE_ROOT="${ZF_FACTORY_HOME:-$AGENT_HOME}"
+  ZF_FACTORY_CONTROL_RECORD="${AUTOPILOT_PAUSE_FILE:-${ZF_FACTORY_CONTROL_RECORD:-$AGENT_HOME/PAUSE}}"
+  ZF_FACTORY_CONFIGURED=0
+  unset ZF_FACTORY_HOST_STATE_ROOT
+  ZF_FACTORY_REPO="${ZF_FACTORY_REPO:-$ZF_FACTORY_TARGET_REPOSITORY}"
+  ZF_FACTORY_HOME="${ZF_FACTORY_HOME:-$AGENT_HOME}"
+  AUTOPILOT_PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-$ZF_FACTORY_CONTROL_RECORD}"
+  ZF_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
+  ZF_GH_REPO="$ZF_FACTORY_ISSUE_REPOSITORY"
+  unset ZF_FACTORY_CONFIG_FILE
+  export ZF_FACTORY_NAME ZF_FACTORY_TARGET_REPOSITORY ZF_FACTORY_ISSUE_TRACKER ZF_FACTORY_ISSUE_REPOSITORY \
+    ZF_FACTORY_STATE_ROOT ZF_FACTORY_CONTROL_RECORD ZF_FACTORY_CONFIGURED ZF_FACTORY_REPO \
+    ZF_FACTORY_HOME AUTOPILOT_PAUSE_FILE ZF_REPO ZF_GH_REPO
+}
+
+zf_factory_checkout() {
+  [[ $# -eq 0 && "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]] || return 2
+  printf '%s/checkout\n' "$ZF_FACTORY_STATE_ROOT"
+}
+
+zf_factory_validate_target_repository() {
+  [[ $# -eq 1 && "${ZF_FACTORY_CONFIGURED:-0}" == 1 ]] || return 2
+  local checkout="$1" origin repository
+  origin="$(git -C "$checkout" remote get-url origin 2>/dev/null)" || {
+    zf_factory_config_error "$ZF_FACTORY_NAME" "target checkout is unavailable for configured repository $ZF_FACTORY_TARGET_REPOSITORY"
+    return 1
+  }
+  case "$origin" in
+    https://github.com/*) repository="${origin#https://github.com/}" ;;
+    https://*@github.com/*) repository="${origin##*@github.com/}" ;;
+    ssh://git@github.com/*) repository="${origin#ssh://git@github.com/}" ;;
+    git@github.com:*) repository="${origin#git@github.com:}" ;;
+    *) repository= ;;
+  esac
+  repository="${repository%.git}"
+  [[ "${repository,,}" == "${ZF_FACTORY_TARGET_REPOSITORY,,}" ]] || {
+    zf_factory_config_error "$ZF_FACTORY_NAME" "target checkout does not match configured repository $ZF_FACTORY_TARGET_REPOSITORY"
+    return 1
+  }
+}
+
+zf_factory_apply_runtime_scope() {
+  local registry="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/factories.json}"
+  if [[ -f "$registry" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
+    zf_factory_resolve || return $?
+  else
+    ZF_FACTORY_NAME=default
+    ZF_FACTORY_CONFIGURED=0
+    export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
+  fi
+  if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+    ZF_REPO_DIR="$(zf_factory_checkout)" || return $?
+    zf_factory_validate_target_repository "$ZF_REPO_DIR" || return $?
+    ZF_CONFIG_ROOT="$ZF_REPO_DIR/.zenoforge"
+    export ZF_REPO_DIR ZF_CONFIG_ROOT
+    STATE_DIR="$ZF_FACTORY_HOST_STATE_ROOT/state"
+    LOG_DIR="$ZF_FACTORY_HOST_STATE_ROOT/logs"
+    LOCK_FILE="$ZF_FACTORY_STATE_ROOT/lock"
+    MERGE_LOCK_FILE="$ZF_FACTORY_STATE_ROOT/merge-lock"
+    PAUSE_FILE="$ZF_FACTORY_CONTROL_RECORD"
+  else
+    STATE_DIR="$AGENT_HOME/state"
+    LOG_DIR="$AGENT_HOME/logs"
+    LOCK_FILE="$AGENT_HOME/lock"
+    MERGE_LOCK_FILE="$AGENT_HOME/merge-lock"
+    PAUSE_FILE="$AGENT_HOME/PAUSE"
+  fi
+}
+
 zf_worker_mem_cap() {
   [[ $# -eq 1 && "$1" =~ ^mem_(high|max)$ ]] || return 2
-  [[ -f "${ZF_CONFIG_ROOT:-}/config.json" ]] || return 0
-  jq -r --arg key "$1" '(.worker // {})[$key]? // empty | select(type == "string" and test("^[1-9][0-9]*[KMGT]$"))' "$ZF_CONFIG_ROOT/config.json" 2>/dev/null || true
+  local config source_file=/dev/stdin
+  [[ -z "${ZF_CONFIG_ROOT:-}" || ! -f "$ZF_CONFIG_ROOT/config.json" ]] || source_file="$ZF_CONFIG_ROOT/config.json"
+  [[ "$source_file" != /dev/stdin || -f "$AGENT_HOME/config.json" ]] || return 0
+  config="$(zf_config_choices config.json "$source_file" "worker.$1" 2>/dev/null)" || return 0
+  jq -r --arg key "$1" '(.worker // {})[$key]? // empty | select(type == "string" and test("^[1-9][0-9]*[KMGT]$"))' <<<"$config" 2>/dev/null || true
 }
 
 # zf_incident_guards_read <registry file> -- print the registry merged with the fragments beside it (engine/incident-guards.mjs).
@@ -451,7 +705,7 @@ zf_migration_gate_file() {
 
 # Resolve host-owned files, preserving the caller's existing fallback path.
 zf_host_ops_file() {
-  local relative_path="$1" fallback="${2:-}" host_ops_dir host_ops_path="$1" compare_built=0
+  local relative_path="$1" fallback="${2:-}" kind="${3:-}" host_ops_dir host_ops_path="$1" compare_built=0
   if [[ -z "$fallback" ]]; then
     case "$relative_path" in
       engine/*) fallback="$ZF_ENGINE_DIR/${relative_path#engine/}" ;;
@@ -467,6 +721,18 @@ zf_host_ops_file() {
   fi
   host_ops_dir="$(zf_host_ops_dir)" || return
   local candidate="$host_ops_dir/$host_ops_path"
+  if [[ "$kind" == config ]]; then
+    case "$host_ops_path" in
+      scripts/agent/systemd/*.service|scripts/agent/systemd/*.timer|scripts/agent/systemd/pipeline-timers.list)
+        if [[ -f "$host_ops_dir/config-files.list" ]] && grep -Fxq -- "$host_ops_path" "$host_ops_dir/config-files.list"; then
+          compare_built=0
+        elif [[ -f "$fallback" ]]; then
+          printf '%s\n' "$fallback"
+          return
+        fi
+        ;;
+    esac
+  fi
   if [[ -f "$candidate" ]]; then
     # A copy that differs from the built file is stale: returning it would hide a landed fix.
     if (( ! compare_built )) || [[ ! -f "$fallback" ]] || cmp -s -- "$candidate" "$fallback"; then

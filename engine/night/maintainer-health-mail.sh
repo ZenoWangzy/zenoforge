@@ -23,7 +23,7 @@ fi
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/owner-report-render.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/owner-report-ladder.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/owner-report-compare.sh"
-
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/lib.d/gh-graphql-fallback.sh"
 # One report per Beijing day; 08:00 Beijing is 00:00 UTC, so the slot is the
 # UTC day and the report date is the Beijing date.
 maintainer_health_mail_slot_key() {
@@ -480,7 +480,7 @@ maintainer_health_mail_issue_catalog() {
     query+=" issue_${issue}: issue(number: ${issue}) { number title state createdAt closedAt labels(first: 100) { nodes { name } } }"
   done
   query+=' } }'
-  response="$(timeout 20 gh api graphql -F owner="$owner" -F name="$name" -f query="$query" 2>/dev/null)" || return 1
+  response="$(ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_external_attempt gh_fallback_external_graphql_rest 20 api graphql -F owner="$owner" -F name="$name" -f query="$query" 2>/dev/null)" || return 1
   jq -e --argjson ids "$issue_numbers" '
     .data.repository as $repository
     | ($ids | map(tostring) | unique) as $wanted
@@ -558,7 +558,7 @@ maintainer_health_mail_active_implements() {
 maintainer_health_mail_work_counts() {
   local home="$1" now="$2" units=null ready_json ready=''
   units="$(maintainer_health_mail_active_implements)" || units=null
-  if ready_json="$(timeout 30 gh issue list --repo "$REPO" --state open --label ready-for-agent --limit 1000 --json number,labels 2>/dev/null)" \
+  if ready_json="$(ZF_GH_RETRY_MAX_ATTEMPTS=1 gh_fallback_run gh_fallback_external_attempt gh_fallback_external_rest 30 issue list --repo "$REPO" --state open --label ready-for-agent --limit 1000 --json number,labels 2>/dev/null)" \
     && jq -e 'type == "array" and length < 1000 and all(.[]; (.number|type)=="number" and (.labels|type)=="array")' <<< "$ready_json" >/dev/null 2>&1; then
     ready="$(jq '[.[] | select(all(.labels[]?.name; . != "pipeline-system" and . != "on-hold" and . != "needs-owner" and . != "needs-advisor" and . != "needs-triage" and . != "concluded"))] | length' <<< "$ready_json")"
   fi
@@ -735,24 +735,24 @@ maintainer_health_mail_decision_facts() {
 # cannot read its source leaves null, and the renderer drops that figure.
 maintainer_health_mail_daily_facts() {
   local home="$1" ledger="$2" now="$3" repo_root="$4"
-  local start=$((now - 86400)) output deploy_at spend spend_prev merges quality decisions day reason stations facts compare
+  local start=$((now - 86400)) output deploy_at spend spend_prev merges quality decisions day reason stations facts compare flow flow_repo
   output="$(maintainer_health_mail_ladder_facts "$home" "$now")" || output=null
   deploy_at="$(maintainer_health_mail_last_deploy)" || deploy_at=null
   [[ "$deploy_at" =~ ^[0-9]+$ ]] || deploy_at=null
   spend="$(maintainer_health_mail_spend_facts "$home" "$start" "$now")" || spend=null
   spend_prev="$(maintainer_health_mail_spend_facts "$home" "$((start - 86400))" "$start")" || spend_prev=null
   merges="$(python3 "$OWNER_REPORT_COMPARE_PY" merges "$home" "$now")" || merges=null
-  quality="$(maintainer_health_mail_quality_facts "$ledger" "$home" "$start" "$now" "$repo_root")" || quality='{}'
+  quality="$(maintainer_health_mail_quality_facts "$ledger" "$home" "$start" "$now" "$repo_root")" || quality='{}'; flow=null; flow_repo="${ZF_FACTORY_REPO:-${ZF_REPO:-${REPO:-}}}"; if [[ "$flow_repo" == "ZenoWangzy/zenoforge" ]]; then flow="$(python3 "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../mac-autopilot" && pwd -P)/issue_flow.py" --home "$home" --repo "$flow_repo" --now "$now" 2>/dev/null)" || flow=null; fi
   decisions="$(maintainer_health_mail_decision_facts "$ledger")" || decisions='{"items":[],"total":null,"incomplete":0}'
   day="$(maintainer_health_mail_report_day "$now")" || return 1
   reason="$(maintainer_health_mail_conclusion_facts "$output" "$quality")"
   stations="$(owner_report_station_facts "$home" "$now")" || stations=null
   facts="$(jq -cn --arg day "$day" --rawfile reason <(printf '%s' "$reason") --argjson now "$now" \
     --argjson output "$output" --argjson deploy_at "$deploy_at" --argjson spend "$spend" --argjson spend_prev "$spend_prev" \
-    --argjson merges "$merges" --argjson quality "$quality" --argjson decisions "$decisions" --argjson stations "$stations" \
+    --argjson merges "$merges" --argjson quality "$quality" --argjson decisions "$decisions" --argjson stations "$stations" --argjson issue_flow "$flow" \
     '{report_day:$day,conclusion:{reason:$reason},window:{end:$now},
       output:$output,last_deploy_at:$deploy_at,
-      spend:{day:$spend,prev_day:$spend_prev},merges:$merges,quality:$quality,decisions:$decisions,stations:$stations}')" || return 1
+      spend:{day:$spend,prev_day:$spend_prev},merges:$merges,quality:$quality,decisions:$decisions,stations:$stations,issue_flow:$issue_flow}')" || return 1
   # A failed comparison leaves the report without those lines, never with a guessed one.
   compare="$(owner_report_compare "$facts" "$home" "$now" "$repo_root")" || compare=null
   jq -c --argjson compare "$compare" '.compare=$compare' <<< "$facts"
@@ -836,10 +836,10 @@ maintainer_health_mail_no_work_reason() {
     *) printf '当前无人处理：仍有待领取事项在队列中。' ;;
   esac
 }
-
 maintainer_health_mail_current_anomalies() {
   [[ "$2" =~ ^[0-9]+$ ]] || { printf '调度评分样本待补'; return 0; }
-  python3 "$OWNER_REPORT_COMPARE_PY" anomalies "$(maintainer_health_mail_runtime_dir "$1")" "$2" "$1"
+  local maintainer_tz; maintainer_tz="$(maintainer_timezone)" || return 1
+  ZF_MAINTAINER_TZ="$maintainer_tz" python3 "$OWNER_REPORT_COMPARE_PY" anomalies "$(maintainer_health_mail_runtime_dir "$1")" "$2" "$1"
 }
 
 maintainer_health_mail_contract_inbox() {
@@ -1329,7 +1329,7 @@ maintainer_health_mail_pipeline_efficiency_block() {
       + (if $check == null then "- 最慢检查：本期无检查样本。"
          else ($check.slowest_metric // "run") as $metric
            | $check[$metric] as $measure
-           | "- 最慢检查：\($check.label)\(if $metric == "queue" then "排队" else "运行" end)，均值 \(duration($measure.mean_seconds))；前一日 "
+           | "- 最慢检查：\(if ($check.label | startswith("其他检查：")) then "其他检查（新检查）" else $check.label end)\(if $metric == "queue" then "排队" else "运行" end)，均值 \(duration($measure.mean_seconds))；前一日 "
              + change($measure.mean_seconds;$measure.comparison.previous_mean_seconds)
              + "；上周 " + change($measure.mean_seconds;$measure.comparison.seven_day_mean_seconds) + "。" end)
   ' <<< "$report"

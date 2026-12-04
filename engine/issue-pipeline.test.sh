@@ -1016,7 +1016,7 @@ ROADMAP_FASTLANE_OUTPUT="$(AGENT_HOME="$ROADMAP_FASTLANE_HOME" FASTLANE_LOG="$RO
     NIGHT="$AGENT_HOME/night"
     pipeline_system_issue_matches() { return 1; }
     issue_is_parent_tracker() { return 1; }
-    issue_body_is_direct_main_lane() { return 0; }
+    issue_body_is_pipeline_system_scope() { return 0; }
     route_pipeline_fastlane_issue() { printf "%s\n" "$1" >> "$FASTLANE_LOG"; }
     gh() {
       if [ "$1" = api ]; then
@@ -1055,7 +1055,7 @@ FASTLANE_PARENT_OUTPUT="$(FASTLANE_PARENT_LOG="$FASTLANE_PARENT_LOG" bash -c '
   eval "$2"
   REPO=test/repo
   pipeline_system_issue_matches() { return 1; }
-  issue_body_is_direct_main_lane() { return 0; }
+  issue_body_is_pipeline_system_scope() { return 0; }
   route_pipeline_fastlane_issue() { printf "DISPATCH:%s\n" "$1" >> "$FASTLANE_PARENT_LOG"; }
   gh() {
     if [ "$*" = "issue view 991008 --json state --jq .state" ]; then echo OPEN; else return 97; fi
@@ -1347,7 +1347,7 @@ assert_eq "AGENT_TRIAGE_CAP overrides triage cap" '3' "$CONFIGURED_TRIAGE_CAP"
 assert_cond "fastlane stage no longer routes pipeline-system tickets to a hand" \
   "$(grep -qF 'route_pipeline_system_candidates' "$PIPELINE_SRC" && echo 0 || echo 1)"
 assert_cond "path-only ticket routing reuses shared delivery classifier" \
-  "$(route_body="$(sed -n '/^route_nonproduct_path_issue_rows() {/,/^}/p; /^route_nonproduct_path_candidates() {/,/^}/p' "$PIPELINE_SRC")"; grep -qF 'issue_body_is_direct_main_lane' <<< "$route_body" && grep -qF 'pipeline_system_issue_matches' <<< "$route_body" && echo 1 || echo 0)"
+  "$(route_body="$(sed -n '/^route_nonproduct_path_issue_rows() {/,/^}/p; /^route_nonproduct_path_candidates() {/,/^}/p' "$PIPELINE_SRC")"; grep -qF 'issue_body_is_pipeline_system_scope' <<< "$route_body" && grep -qF 'pipeline_system_issue_matches' <<< "$route_body" && echo 1 || echo 0)"
 assert_cond "configured non-product tickets are excluded from recut and release dispatch snapshots" \
   "$(grep -A2 -F 'for next_recut in $(coord_place_filter_issues_json' "$PIPELINE_SRC" | grep -qF '$lane_labels' && grep -A8 -F 'if ! release_list_json=' "$PIPELINE_SRC" | grep -qF '$lane_labels' && echo 1 || echo 0)"
 assert_cond "pipeline-system triage uses lightweight classification before model prompt" \
@@ -1638,11 +1638,20 @@ assert_contains "recut first attempt stays capped at 4G" "$RECUT_MEMORY_FIRST" '
 
 TRIAGE_BATCH_DISPATCH_FN="$(sed -n '/^dispatch_triage_batch() {/,/^}/p; /^pipeline_batch_launch() {/,/^}/p' "$PIPELINE_SRC")"
 run_fake_triage_batch_dispatch() (
-  local oom_count="$1" retry_cap="$2" batch_count="${3:-1}"
+  local oom_count="$1" retry_cap="$2" batch_count="${3:-1}" scheduler_model="${4:-}" mode="${5:-}" runtime supervisor='' explicit_runtime
   AGENT_HOME="$(mktemp -d "$test_env_root/triage-dispatch.XXXXXX")"
+  runtime="$AGENT_HOME/runtime"; explicit_runtime="$runtime"
+  if [[ "$mode" == supervisor ]]; then supervisor="$AGENT_HOME/supervisor"; runtime="$supervisor/autopi"; explicit_runtime=''; fi
+  mkdir -p "$runtime"
+  if [[ -n "$scheduler_model" ]]; then
+    source "$SCRIPT_DIR/lib.d/scheduler-model-override.sh"
+    [[ "$scheduler_model" != __empty__ ]] || scheduler_model=''
+    scheduler_model_publish "$runtime" "$scheduler_model"
+  fi
   ZF_ENGINE_DIR="$SCRIPT_DIR" UNIT_PREFIX_TRANSIENT=zf \
     AGENT_UNIT_MEMORY_RETRY_MAX="$retry_cap" TRIAGE_OOM_COUNT="$oom_count" \
     REPO_DIR="$(git rev-parse --show-toplevel)" AGENT_HOME="$AGENT_HOME" \
+    MAC_AUTOPILOT_RUNTIME_DIR="$explicit_runtime" MAC_AUTOPILOT_SUPERVISOR_DIR="$supervisor" \
     TRIAGE_BATCH_COUNT="$batch_count" \
     bash -c '
       set -euo pipefail
@@ -1676,6 +1685,13 @@ run_fake_triage_batch_dispatch() (
     ' _ "$TRIAGE_BATCH_DISPATCH_FN" "$SCRIPT_DIR"
 )
 FIRST_TRIAGE_BATCH="$(run_fake_triage_batch_dispatch 0 6G)"
+assert_contains "triage batch forwards the scheduler model override" \
+  "$(run_fake_triage_batch_dispatch 0 6G 1 gpt-6.1-terra)" '-E CODEX_MODEL=gpt-6.1-terra'
+assert_contains "triage finds a scheduler snapshot under the supervisor directory" \
+  "$(run_fake_triage_batch_dispatch 0 6G 1 gpt-6.1-terra supervisor)" '-E CODEX_MODEL=gpt-6.1-terra'
+EMPTY_SCHEDULER_BATCH="$(CODEX_MODEL=gpt-6.1-terra run_fake_triage_batch_dispatch 0 6G 1 __empty__)"
+assert_contains "an empty live scheduler snapshot clears the issue-loop override" "$EMPTY_SCHEDULER_BATCH" '-E CODEX_MODEL='
+assert_eq "an empty live scheduler snapshot does not retain the old override" false "$(grep -Fq -- '-E CODEX_MODEL=gpt-6.1-terra' <<< "$EMPTY_SCHEDULER_BATCH" && echo true || echo false)"
 assert_contains "first triage batch keeps default 4G MemoryMax" \
   "$FIRST_TRIAGE_BATCH" 'MemoryMax=4G'
 assert_contains "triage batch stop hook receives every issue id" \
@@ -2458,6 +2474,11 @@ run_release_selection() (
       *) record_selector_side_effect blocked-notification ;;
     esac
   }
+  issue_transition() {
+    [ "$2" = awaiting-release ] && [ "$3" = release-ready-for-human-clear ] || return 1
+    [ "${RELEASE_CLEAR_STATUS:-0}" -eq 0 ] || return "$RELEASE_CLEAR_STATUS"
+    record_selector_side_effect remove-ready-for-human
+  }
   guarded_issue_comment() {
     case "${2:-}" in
       *"no longer blocks release selection"*) record_selector_side_effect bot-comment-ready-for-human ;;
@@ -2609,7 +2630,7 @@ lifecycle_node_calls() {
   )
   if [ -f "$log" ]; then wc -l < "$log"; else echo 0; fi
 }
-LIFECYCLE_EVIDENCE='{"number":910401,"merge_sha":"3333333333333333333333333333333333333333","merged_at":"2026-11-13T00:00:00Z"}'
+LIFECYCLE_EVIDENCE='{"number":910401,"repo":"test/repo","merge_sha":"3333333333333333333333333333333333333333","merged_at":"2026-11-13T00:00:00Z"}'
 assert_eq 'lifecycle sync starts no node when the state already holds this PR evidence' \
   '0' "$(LIFECYCLE_STATE="{\"run\":{\"evidence\":{\"merged_pr\":$LIFECYCLE_EVIDENCE}}}" lifecycle_node_calls)"
 assert_eq 'lifecycle sync starts one node when the PR evidence is new' \
@@ -2638,6 +2659,12 @@ assert_eq 'on-hold does not block release dispatch for merged code' \
 assert_eq 'awaiting-release ticket with ready-for-human is cleared and walked' \
   $'release-decision issue=#910123 outcome=released-hold-cleared gate=ready-for-human object= reason=\ndispatch:release-batch:910123:candidate-sha\nrelease-decision issue=#910123 outcome=dispatched gate=release-batch object=zf-release-batch reason=sha=candidate-sha\nselector-side-effects:remove-ready-for-human,bot-comment-ready-for-human' \
   "$(run_release_selection '[{"number":910123,"labels":[{"name":"ready-for-human"}]}]' 910123)"
+assert_eq 'ready-for-human cleanup preserves release eligibility on a held ticket' \
+  $'release-decision issue=#910123 outcome=released-hold-cleared gate=ready-for-human object= reason=\ndispatch:release-batch:910123:candidate-sha\nrelease-decision issue=#910123 outcome=dispatched gate=release-batch object=zf-release-batch reason=sha=candidate-sha\nselector-side-effects:remove-ready-for-human,bot-comment-ready-for-human' \
+  "$(run_release_selection '[{"number":910123,"labels":[{"name":"ready-for-human"},{"name":"on-hold"}]}]' 910123 910123)"
+assert_eq 'a failed ready-for-human cleanup stops the release walk for that ticket' \
+  $'release-decision issue=#910123 outcome=skipped gate=ready-for-human-hold-clear object=ready-for-human reason=mutation-failed\nselector-side-effects:none' \
+  "$(RELEASE_CLEAR_STATUS=1 run_release_selection '[{"number":910123,"labels":[{"name":"ready-for-human"}]}]' 910123)"
 assert_eq 'released state remains a release-selection skip' \
   'release-decision issue=#910105 outcome=skipped gate=released object=state reason=already-released' \
   "$(run_release_selection '[{"number":910105}]' 910105 '' 1 910105)"
@@ -3296,15 +3323,15 @@ rm -f "$CODEX_UNAVAILABLE_HOLD_LEDGER"
 assert_eq 'the same stored verdict with no hold recorded is discarded (control)' discard-age \
   "$(advisor_stored_verdict_disposition 1 "$verdict_json")"
 rm -f "$CODEX_UNAVAILABLE_TICK_FILE" "$CODEX_UNAVAILABLE_HOLD_LEDGER"
-printf '%s 0\n' "$(( $(date +%s) - 600 ))" > "$CODEX_UNAVAILABLE_TICK_FILE"
+printf '%s 0\n' "$(( $(date +%s) - 300 ))" > "$CODEX_UNAVAILABLE_TICK_FILE"
 printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$CODEX_UNAVAILABLE_MARKER_FILE"
 clock_rc=0; advisor_hold_clock || clock_rc=$?
-assert_eq 'a tick that finds the hold charges the ten minutes since the last tick' 0 "$clock_rc"
+assert_eq 'a tick that finds the hold charges five minutes since the last tick' 0 "$clock_rc"
 hold_s="$(codex_hold_overlap 0 9999999999)"
-assert_eq 'the charged hold is about ten minutes' yes "$([ "$hold_s" -ge 600 ] && [ "$hold_s" -le 602 ] && echo yes || echo no)"
+assert_eq 'the charged hold is about five minutes' yes "$([ "$hold_s" -ge 300 ] && [ "$hold_s" -le 302 ] && echo yes || echo no)"
 rm -f "$CODEX_UNAVAILABLE_MARKER_FILE"
 clock_rc=0; advisor_hold_clock || clock_rc=$?
-assert_eq 'the first tick after the hold ends still charges its last interval' 2 "$(wc -l < "$CODEX_UNAVAILABLE_HOLD_LEDGER")"
+assert_eq 'the first tick after the hold ends closes the existing interval' 1 "$(wc -l < "$CODEX_UNAVAILABLE_HOLD_LEDGER")"
 rm -rf "$HOLD_HOME"
 needs_info_loop_case() (
   NEEDS_INFO_LOG="$(mktemp)"

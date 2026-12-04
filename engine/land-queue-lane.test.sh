@@ -49,3 +49,12 @@ expected=(
   26
 )
 [[ "${observed[*]}" == "${expected[*]}" ]]
+
+pr_body="$tmp/pr-body.md"
+queue_lane_refusal_pr_body package > "$pr_body"
+grep -Fxq '## Summary' "$pr_body"
+grep -Fxq '## prior-art' "$pr_body"
+grep -Fxq 'no external prior art: this PR carries a legacy factory delivery request through the supported PR lane.' "$pr_body"
+grep -Fxq 'Merge: lane' "$pr_body"
+grep -Fxq 'Plan-Package: package' "$pr_body"
+! grep -Fq "$tmp" "$pr_body"

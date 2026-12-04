@@ -14,7 +14,7 @@ tick_prs_rest_snapshot() {
   fi
   pages="$(gh_tick_cache_get "$cache_key.json" gh_api_cached -p "$cache_key" "$url")" || return 1
   jqf -sc 'add | map({number, headRefOid:.head.sha, headRefName:.head.ref, baseRefName:.base.ref,
-    isDraft:(.draft // false), title, body, labels:[.labels[]? | {name}],
+    isDraft:(.draft // false), title, body, author:{login:(.user.login // "")}, labels:[.labels[]? | {name}],
     mergeable:(if has("mergeable") then (if .mergeable == true then "MERGEABLE" elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end) else null end),
     createdAt:.created_at, updatedAt:.updated_at})' <<<"$pages"
 }
@@ -128,7 +128,7 @@ tick_prs_read() { # → open-PR census JSON；进程内未缓存时先看 60s �
     f="$A/.tick-prs-census.json"
     if out="$(cat "$f" 2>/dev/null)" && [[ "${out%%$'\n'*}" =~ ^[0-9]+$ ]] \
       && now="$(date +%s)" && (( now - ${out%%$'\n'*} < 60 )) \
-      && out="${out#*$'\n'}" && jqf -e 'type == "array"' <<<"$out" >/dev/null 2>&1; then
+      && out="${out#*$'\n'}" && jqf -e 'type == "array" and all(.[]; has("author"))' <<<"$out" >/dev/null 2>&1; then
       printf '%s' "$out"
       return 0
     fi
@@ -169,7 +169,17 @@ tick_prs() {
   jqf -e 'type == "array"' <<<"$TICK_PRS" >/dev/null || { TICK_PRS=""; return 1; }
   printf '%s' "$TICK_PRS"
 }
-tick_prs_prime() { [[ -n "$TICK_PRS" ]] || tick_prs >/dev/null 2>&1 || true; }
+tick_prs_prime_read() { tick_prs >/dev/null 2>&1 || :; }
+tick_prs_prime() {
+  [[ -z "$TICK_PRS" ]] || return 0
+  if [[ "${SCHED_LOCK_HELD:-false}" == true && -d "${SCHED_LOCK:-}" ]]; then
+    [[ "$(cat "$SCHED_LOCK/pid" 2>/dev/null)" == "$BASHPID" ]] || return 0
+    slow_call_yield "${SCHED_LOCK_HOLDER_PHASE:-tick_prs_prime}" tick_prs_prime_read || return 1
+    SCHEDULER_LOCK_YIELDED=true
+  else
+    tick_prs_prime_read
+  fi
+}
 tick_prs_changed() { # 本拍自己改了 PR（ready/draft/标签/创建/关闭/合并）：进程内缓存与共享文件一起作废
   TICK_PRS=""; TICK_PR_STATE=(); TICK_PR_CHECK_RUNS=(); TICK_PR_BODY=(); TICK_PR_BODY_LOADED=(); TICK_PR_REVIEWS=(); TICK_PR_REVIEWS_LOADED=()
   [[ -z "${GH_TICK_CACHE_DIR:-}" ]] || rm -f -- "$GH_TICK_CACHE_DIR"/open-prs*.json "$GH_TICK_CACHE_DIR"/pr-*.json 2>/dev/null || :
@@ -252,8 +262,11 @@ prs_attach_body() { # stdin: census rows, $1 PR 号, $2 正文 → 该 PR 的 .b
 tick_pr_check_runs() { # head SHA → 归一化检查行 [{name,link,started_at,bucket}]；一个进程一个 SHA 只取一次
   local sha="$1" raw
   [[ "$sha" =~ $SHA_RE ]] || return 1
-  if [[ -n "${TICK_PR_CHECK_RUNS[$sha]:-}" ]]; then printf '%s' "${TICK_PR_CHECK_RUNS[$sha]}"; return 0; fi
-  raw="$(gh_commit_check_runs_cached "$sha")" || return 1
+  if [[ "${2:-}" != fresh && -n "${TICK_PR_CHECK_RUNS[$sha]:-}" ]]; then printf '%s' "${TICK_PR_CHECK_RUNS[$sha]}"; return 0; fi
+  if [[ "${2:-}" == fresh ]]; then
+    if ! declare -F gh_commit_check_runs_fetch >/dev/null 2>&1; then scheduler_scope_lib gh-key-cache || return 1; fi
+    raw="$(gh_commit_check_runs_fetch "$sha")"
+  else raw="$(gh_commit_check_runs_cached "$sha")"; fi || return 1
   raw="$(jqf -c '.check_runs // []' <<<"$raw")" || return 1
   # REST 的 check-run：未完成时 conclusion 是 ""（或 null），不是绿；skipped 映射成 skipping，让同管线的
   # pr-required-aggregate.mjs --latest-checks 照旧在选行前丢弃 SKIPPED 副本（#4687，列表带 statusCheckRollup

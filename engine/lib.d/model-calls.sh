@@ -554,7 +554,7 @@ run_codex_json() {
   local -a service_tier_args=() codex_context_args=()
   local out_file transcript status=0 body result_text tokens_used timeout_seconds started_at elapsed timeout_detail model_output_present=false sandbox="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}/bin/agent-sandbox-run"
   model_policy_require_implementer_identity "codex:$model:$effort" || { jq -nc '{is_error: true, subtype: "unsupported_model_identity", result: "identity does not match the work role"}'; return 64; }
-  service_tier="$(model_policy tier "codex:$model:$effort")" || return $?
+  service_tier="$(model_policy tier "codex:$model:$effort")" || return $?; model="${6:-$model}"
   [ -z "$service_tier" ] || service_tier_args=(-c "service_tier=\"$service_tier\"")
   timeout_seconds="${CODEX_JSON_TIMEOUT_SECONDS:-2700}"
   out_file="$(mktemp)"; transcript="$(mktemp)"
@@ -798,7 +798,7 @@ run_codex_text() {
   local -a service_tier_args=() codex_context_args=()
   local out_file status=0 started_at elapsed timeout_detail sandbox="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}/bin/agent-sandbox-run"
   model_policy_require_implementer_identity "codex:$model:$effort" || return $?
-  service_tier="$(model_policy tier "codex:$model:$effort")" || return $?
+  service_tier="$(model_policy tier "codex:$model:$effort")" || return $?; model="${7:-$model}"
   [ -z "$service_tier" ] || service_tier_args=(-c "service_tier=\"$service_tier\"")
   out_file="$(mktemp)"
   # `|| status=$?`, not `set +e; ...; set -e` -- see run_codex_json()'s own
@@ -919,13 +919,13 @@ run_codex_implement() {
   # Admission diagnostics are not model output. Capture them separately until
   # transcript emptiness is determined, then retain them in the same log.
   codex_mcp_context_mode_sentinel_dir "${TMPDIR:-/tmp}" && pipeline_execution_run bash -c 'log=$1; shift; exec "$@" > "$log" 2>&1' _ "$log_file" \
-    timeout "${timeout_minutes}m" env -u GH_TOKEN -u GITHUB_TOKEN "$sandbox" codex write "$cwd" "$out_file" -- codex exec "${CODEX_PLUGINS_OFF_ARGS[@]}" \
+    timeout "${timeout_minutes}m" env -u GH_TOKEN -u GITHUB_TOKEN ZF_SANDBOX_DIAGNOSTIC_LOG="$guard_log" "$sandbox" codex write "$cwd" "$out_file" -- codex exec "${CODEX_PLUGINS_OFF_ARGS[@]}" \
     --sandbox "$CODEX_SANDBOX_MODE" "${codex_context_args[@]}" --ephemeral \
     -m "$model" -c model_reasoning_effort="$effort" "${service_tier_args[@]}" \
     -c sandbox_workspace_write.network_access=true \
     -c mcp_servers.gitnexus.enabled=false \
     --output-last-message "$out_file" \
-    - < <(matt_codex_prompt_input "$prompt_file" "$cwd" "$MATT_CODEX_CONTEXT_ROOT") 2> "$guard_log" || status=$?
+    - < <(matt_codex_prompt_input "$prompt_file" "$cwd" "$MATT_CODEX_CONTEXT_ROOT") 2>> "$guard_log" || status=$?
   elapsed=$(( $(date +%s) - started_at ))
   if [ -s "$log_file" ] || [ -s "$out_file" ]; then transcript_empty=false; fi
   cat "$guard_log" >> "$log_file"
@@ -994,7 +994,7 @@ run_model_json() {
         jq -nc --arg identity "$identity" '{is_error: true, subtype: "unsupported_model_identity", result: ("codex identity needs model:effort: " + $identity)}'
         return 64
       fi
-      ( CODEX_JSON_TIMEOUT_SECONDS=$((timeout_minutes * 60)) run_codex_json "$cwd" "${codex_id%:*}" "${codex_id#*:}" "$schema_file" "$prompt_file" )
+      ( CODEX_JSON_TIMEOUT_SECONDS=$((timeout_minutes * 60)) run_codex_json "$cwd" "${codex_id%:*}" "${codex_id#*:}" "$schema_file" "$prompt_file" "${8:-}" )
       ;;
     zcode:*)
       ( run_zcode_json "$cwd" "$identity" "$timeout_minutes" "$schema_file" "$prompt_file" "$role" )
@@ -1018,7 +1018,7 @@ run_model_text() {
     codex:*)
       codex_id="${identity#codex:}"
       [[ "$codex_id" == *:* ]] || { echo "run_model_text: codex identity needs model:effort: $identity" >&2; return 64; }
-      run_codex_text "$cwd" "${codex_id%:*}" "${codex_id#*:}" "$timeout_minutes" "$prompt_file" "$transcript_file"
+      run_codex_text "$cwd" "${codex_id%:*}" "${codex_id#*:}" "$timeout_minutes" "$prompt_file" "$transcript_file" "${7:-}"
       ;;
     web:*)
       echo "run_model_text: web provider does not support raw text calls" >&2

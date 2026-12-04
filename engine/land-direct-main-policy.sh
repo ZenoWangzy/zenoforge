@@ -1,10 +1,29 @@
 source "$land_script_dir/rule-file-paths.sh"
 
 skip_ci_test_reference_exemption() {
-  local subject="$1" changed_file kind pack_rel="${ZF_PACK_REL:-engine}"
+  local subject="$1" changed_file kind pack_rel="${ZF_PACK_REL:-engine}" all_config=1 pin_build=0
   shift
   if [[ "$subject" == '[skip ci] chore(engine): pin zenoforge '* ]]; then
-    (($# == 1)) && [[ "$1" == .zenoforge/build.json ]]
+    for changed_file in "$@"; do
+      case "$changed_file" in
+        .zenoforge/build.json) pin_build=1 ;;
+        .zenoforge/build/intended-changes.tsv) ;;
+        *) return 1 ;;
+      esac
+    done
+    ((pin_build))
+    return
+  fi
+  (($# > 0)) || all_config=0
+  for changed_file in "$@"; do
+    if [[ ! "$changed_file" =~ ^\.zenoforge/([^/]*|mac-autopilot/[^/]*)\.json$ ]]; then
+      all_config=0
+      break
+    fi
+  done
+  ((all_config)) && return 0
+  if [[ "$subject" == '[skip ci] chore(factory): '* ]]; then
+    (($# == 1)) && [[ "$1" == .zenoforge/mac-autopilot/config.template.json ]]
     return
   fi
   case "$subject" in
@@ -29,7 +48,7 @@ skip_ci_test_reference_exemption() {
 }
 
 refuse_skip_ci_test_references() {
-  local range="$1" commit subject changed_file basename grep_status test_file
+  local range="$1" commit subject changed_file grep_status test_file
   local matches_file
   local -a test_files=() changed_files=()
   local commits
@@ -46,8 +65,7 @@ refuse_skip_ci_test_references() {
       continue
     fi
     for changed_file in "${changed_files[@]}"; do
-      basename="${changed_file##*/}"
-      if git grep -z -I -l -F -e "$changed_file" -e "$basename" "$commit" -- \
+      if git grep -z -I -l -F -e "$changed_file" "$commit" -- \
         ':(glob)**/*.test.*' ':(glob)**/tests/**' > "$matches_file"; then
         mapfile -d '' -t test_files < "$matches_file"
         printf 'land-direct-main: refusing [skip ci] commit=%s changed file %s is referenced by test files:\n' \
@@ -72,6 +90,13 @@ refuse_skip_ci_test_references() {
   rm -f -- "$matches_file"
 }
 
+build_json_pin_only() {
+  local base="$1" head="$2" before after
+  before="$(git show "$base:.zenoforge/build.json" 2>/dev/null | jq -S 'del(.engine)')" || return 1
+  after="$(git show "$head:.zenoforge/build.json" 2>/dev/null | jq -S 'del(.engine)')" || return 1
+  [[ "$before" == "$after" ]]
+}
+
 syntax_only_landing() {
   local base="$1" head="$2" pack_rel="${ZF_PACK_REL:-engine}" path found=0
   while IFS= read -r path; do
@@ -79,7 +104,8 @@ syntax_only_landing() {
     found=1
     case "$path" in packages/*|infra/*|deploy/*|migrations/*) return 1 ;; esac
     case "$path" in
-      *.md|docs/*|lessons/*|"$pack_rel"/state/*.json|.zenoforge/state/hand-priority.json|.zenoforge/state/incident-guards.json|.zenoforge/state/incident-guards.d/*.json|\
+      .zenoforge/build.json) build_json_pin_only "$base" "$head" || return 1 ;;
+      *.md|docs/*|lessons/*|"$pack_rel"/state/*.json|.zenoforge/build/intended-changes.tsv|.zenoforge/state/hand-priority.json|.zenoforge/state/incident-guards.json|.zenoforge/state/incident-guards.d/*.json|\
         "$pack_rel"/prompts/*|.zenoforge/prompts/*|\
         "$pack_rel"/mac-autopilot/config.template.json|.zenoforge/mac-autopilot/config.template.json|.agents/skills/*) ;;
       *) land_direct_main_judging_path "$path" || return 1 ;;

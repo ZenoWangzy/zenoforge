@@ -1,0 +1,6 @@
+{
+  "engine/pin-build.sh": ["engine/engine-sync.test.sh"],
+  "engine/engine-sync.sh": ["engine/engine-sync.test.sh", "engine/eval/runner.test.mjs"],
+  "engine/eval/decision-gate.mjs": ["engine/eval/runner.test.mjs"],
+  "engine/related-tests.d/pin-eval.json": ["engine/focused-test-paths.test.mjs"]
+}

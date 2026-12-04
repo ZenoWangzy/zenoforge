@@ -3,11 +3,46 @@
 # repo、commit-pinned 版本与过渡期的旧 autopi 副本都可 source；
 # 环境变量显式给出的路径优先（测试与 systemd 单元用）。
 _ap_here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-# Only an immutable deployed engine has deploy.env. Ordinary and pinned the product checkouts must keep
-# ZF_ENGINE_DIR unset so the scheduler continues to resolve its helpers from the live checkout.
-if [[ -f "$_ap_here/../deploy.env" ]]; then
+_ap_factory_config_file="${ZF_FACTORY_CONFIG_FILE:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}/factories.json}"
+_ap_repo_dir_was_set="${ZF_REPO_DIR+x}"
+_ap_repo_dir_value="${ZF_REPO_DIR-}"
+_ap_config_root_was_set="${ZF_CONFIG_ROOT+x}"
+_ap_config_root_value="${ZF_CONFIG_ROOT-}"
+_ap_config_root_was_derived=0
+[[ -z "${_AGENT_CONFIG_ROOT_DERIVED:-}" || "${ZF_CONFIG_ROOT:-}" != "$_AGENT_CONFIG_ROOT_DERIVED" ]] || _ap_config_root_was_derived=1
+if [[ -f "$_ap_here/../deploy.env" || -n "${ZF_FACTORY_CONFIG_FILE:-}" || -e "$_ap_factory_config_file" \
+  || ( -n "${ZF_FACTORY_NAME:-}" && "$ZF_FACTORY_NAME" != default ) ]]; then
+  _ap_engine_dir_was_set="${ZF_ENGINE_DIR+x}"
+  _ap_engine_dir_value="${ZF_ENGINE_DIR-}"
   source "$_ap_here/../config.sh"
+  if [[ -z "$_ap_engine_dir_was_set" ]]; then unset ZF_ENGINE_DIR; else ZF_ENGINE_DIR="$_ap_engine_dir_value"; fi
+  zf_factory_resolve || return $?
+else
+  ZF_FACTORY_NAME=default
+  ZF_FACTORY_CONFIGURED=0
+  export ZF_FACTORY_NAME ZF_FACTORY_CONFIGURED
 fi
+if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+  _ap_factory_checkout="$(zf_factory_checkout)" || return $?
+  if [[ -n "$_ap_repo_dir_was_set" && "$_ap_repo_dir_value" != "$_ap_factory_checkout" ]]; then
+    zf_factory_config_error "$ZF_FACTORY_NAME" 'runtime target path does not match selected factory checkout'
+    return 1
+  fi
+  if [[ -n "$_ap_config_root_was_set" && "$_ap_config_root_was_derived" != 1 \
+    && "$_ap_config_root_value" != "$_ap_factory_checkout/.zenoforge" ]]; then
+    zf_factory_config_error "$ZF_FACTORY_NAME" 'runtime config root does not match selected factory checkout'
+    return 1
+  fi
+  zf_factory_validate_target_repository "$_ap_factory_checkout" || return $?
+  ZF_REPO_DIR="$_ap_factory_checkout"
+  ZF_CONFIG_ROOT="$ZF_REPO_DIR/.zenoforge"
+  ZF_ENGINE_LIVE="$ZF_FACTORY_STATE_ROOT/engine-live"
+  ZF_ENGINE_DIR="$ZF_ENGINE_LIVE"
+  MAC_AUTOPILOT_ROOT="$ZF_REPO_DIR"
+  export ZF_REPO_DIR ZF_CONFIG_ROOT ZF_ENGINE_LIVE ZF_ENGINE_DIR MAC_AUTOPILOT_ROOT
+fi
+unset _ap_factory_config_file _ap_engine_dir_was_set _ap_engine_dir_value _ap_repo_dir_was_set _ap_repo_dir_value \
+  _ap_config_root_was_set _ap_config_root_value _ap_config_root_was_derived _ap_factory_checkout
 if [[ -z "${MAC_AUTOPILOT_ROOT:-}" ]]; then
   case "$_ap_here" in
     */.scratch-supervisor/autopi-versions/*/engine/mac-autopilot) MAC_AUTOPILOT_ROOT="${_ap_here%/.scratch-supervisor/autopi-versions/*}" ;;
@@ -16,8 +51,13 @@ if [[ -z "${MAC_AUTOPILOT_ROOT:-}" ]]; then
     *) MAC_AUTOPILOT_ROOT="${ZF_REPO_DIR:-$_ap_here}" ;; # engine outside the target checkout: the target is ZF_REPO_DIR
   esac
 fi
-MAC_AUTOPILOT_SUPERVISOR_DIR="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$MAC_AUTOPILOT_ROOT/.scratch-supervisor}"
-MAC_AUTOPILOT_RUNTIME_DIR="${MAC_AUTOPILOT_RUNTIME_DIR:-$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi}"
+if [[ "$ZF_FACTORY_CONFIGURED" == 1 ]]; then
+  MAC_AUTOPILOT_SUPERVISOR_DIR="$ZF_FACTORY_STATE_ROOT/.scratch-supervisor"
+  MAC_AUTOPILOT_RUNTIME_DIR="$ZF_FACTORY_HOST_STATE_ROOT/.scratch-supervisor/autopi"
+else
+  MAC_AUTOPILOT_SUPERVISOR_DIR="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$MAC_AUTOPILOT_ROOT/.scratch-supervisor}"
+  MAC_AUTOPILOT_RUNTIME_DIR="${MAC_AUTOPILOT_RUNTIME_DIR:-$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi}"
+fi
 export MAC_AUTOPILOT_ROOT MAC_AUTOPILOT_SUPERVISOR_DIR MAC_AUTOPILOT_RUNTIME_DIR
 # Linux/systemd keeps its existing PATH; macOS resolves the GNU toolchain before the shared process helpers load.
 source "$_ap_here/../platform-env.sh"; platform_require
@@ -28,9 +68,10 @@ UNIT_PREFIX_TRANSIENT="${ZF_UNIT_PREFIX:-zf}"
 # 状态根（PAUSE、计量开关）：与 lib.sh/config.sh 同一优先级，部署环境（导出后 ZF_HOME）不改代码即可移走。
 AGENT_HOME="${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}"
 export PATH="$PATH:${HOME:-}/.local/bin:${HOME:-}/.npm-global/bin:/usr/local/bin"
+source "$_ap_here/../lib.d/scheduler-log.sh"
 # Use the engine's operator-pause validation without loading the full pipeline library.
 autopilot_manual_pause_is_valid() (
-  PAUSE_FILE="$AGENT_HOME/PAUSE"
+  PAUSE_FILE="${AUTOPILOT_PAUSE_FILE:-$AGENT_HOME/PAUSE}"
   source "$_ap_here/../lib.d/worktree.sh"
   source "$_ap_here/../lib.d/model-calls.sh"
   manual_pause_is_valid
@@ -38,16 +79,16 @@ autopilot_manual_pause_is_valid() (
 # gh 调用计量窗口：$AGENT_HOME/measure/gh.on 存在时，调度器与它派出的单元经计量 shim 调 gh（engine/gh-measure）。
 if [[ -f "$AGENT_HOME/measure/gh.on" && -x "${ZF_ENGINE_DIR:-$MAC_AUTOPILOT_ROOT/engine}/gh-measure/bin/gh" ]]; then
   export PATH="${ZF_ENGINE_DIR:-$MAC_AUTOPILOT_ROOT/engine}/gh-measure/bin:$PATH"
+  export ZF_GIT_MEASURE_FILE="${ZF_GIT_MEASURE_FILE:-${ZF_GH_MEASURE_FILE:-$AGENT_HOME/measure/gh-calls.tsv}}"
 fi
 # WSL 的 /tmp 是 3.9G tmpfs，worker 跑测试的临时目录无人回收会把它写满（2026-10-21 09:10 100%：land 与 #3596 修复
 # 都 ENOSPC，修复 worker 自行改用 /var/tmp 绕过）。/tmp 是 tmpfs 时 TMPDIR 改到同盘短路径（postgres socket 不超
 # 108 字节），cleanup_tick 回收一天未动的条目。
 if [[ "$(uname -s)" == Linux && "$(stat -f -c %T /tmp 2>/dev/null)" == tmpfs && "${TMPDIR:-/tmp}" == /tmp* ]]; then
-  AP_TMPDIR="${AP_TMPDIR:-${HOME:-}/.vecta-tmp}"
+  AP_TMPDIR="${AP_TMPDIR:-${HOME:-}/.zf-tmp}"
   mkdir -p "$AP_TMPDIR" 2>/dev/null && export AP_TMPDIR TMPDIR="$AP_TMPDIR"
 fi
 
-# worker push 前在本机跑集成测试：pg-container.ts 见到 PGTEST_URL 就在这台服务器上每个测试文件建临时库
 # （zenoforge-pgtest.service，127.0.0.1:5432，the test-database setup notes）。10-17 重装丢了它，
 # 集成测试首次运行推迟到批准后的 CI：10-22 一天 146 次返工由批准后 CI 红触发。体检 workers.local_test_db 盯可达性。
 export PGTEST_URL="${PGTEST_URL:-postgresql://example@127.0.0.1:5432/postgres}"

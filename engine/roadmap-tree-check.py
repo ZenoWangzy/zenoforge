@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "mac-autopilot"))
+import gh_caller
 from intake_laneless_health import ROADMAP_CONTAINER_LABELS
 
 
@@ -71,7 +72,7 @@ def read_json(path):
 
 def run_json(command, label, timeout=300):
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=timeout)
+        result = gh_caller.run_gh(command, capture_output=True, text=True, check=False, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ReadFailed(f"{label} timed out or could not start") from error
     if result.returncode != 0:
@@ -326,7 +327,7 @@ def has_why_in_ancestry(issue, issues_by_number):
     while current is not None:
         number = current["number"]
         if number in seen:
-            raise ReadFailed("issue parent tree contains a cycle")
+            return None
         seen.add(number)
         if has_why_heading(current["body"]):
             return True
@@ -337,6 +338,30 @@ def has_why_in_ancestry(issue, issues_by_number):
         if current is None:
             raise ReadFailed("issue parent is missing from the complete issue list")
     return False
+
+
+def parent_cycles(issues_by_number):
+    visited = set()
+    cycles = set()
+    for start in sorted(issues_by_number):
+        if start in visited:
+            continue
+        path = []
+        path_index = {}
+        current = start
+        while current is not None and current not in visited:
+            if current in path_index:
+                cycles.add(tuple(sorted(path[path_index[current]:])))
+                break
+            path_index[current] = len(path)
+            path.append(current)
+            current = issues_by_number[current]["parent"]
+        visited.update(path)
+    return sorted(cycles)
+
+
+def cycle_finding_line(cycle):
+    return f"PARENT-CYCLE {', '.join(f'#{number}' for number in cycle)}"
 
 
 def finding_line(code, issue, detail=None):
@@ -381,12 +406,16 @@ def analyze(issues, prs, git_dir, live_commit, repo, fixture_dir):
 
     ancestor_cache = {}
     findings = []
+    for cycle in parent_cycles(issues_by_number):
+        findings.append((cycle[0], "PARENT-CYCLE", cycle_finding_line(cycle)))
     for issue in issues:
         number = issue["number"]
         if issue["parent"] is None and "roadmap" not in issue["labels"]:
             findings.append((number, "NO-PARENT", finding_line("NO-PARENT", issue)))
-        if issue["state"] == "OPEN" and not has_why_in_ancestry(issue, issues_by_number):
-            findings.append((number, "NO-WHY", finding_line("NO-WHY", issue)))
+        if issue["state"] == "OPEN":
+            why_in_ancestry = has_why_in_ancestry(issue, issues_by_number)
+            if why_in_ancestry is False:
+                findings.append((number, "NO-WHY", finding_line("NO-WHY", issue)))
         if direct_children.get(number, 0) >= 97:
             findings.append((number, "NEAR-LIMIT", finding_line(
                 "NEAR-LIMIT", issue, f"{direct_children[number]} direct sub-issues")))

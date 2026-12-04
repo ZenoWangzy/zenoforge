@@ -1,3 +1,4 @@
+declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/ci-runner-priority.sh"
 mark_product_paths() { # 就绪单元第一次见到时查一次 PR 文件，记 .product_paths（true/false）
   local id pr i files product updates='{}' query_timeout limit remote repo_path owner repo_name owner_json repo_json query raw
   local -a ids=() prs=()
@@ -64,7 +65,7 @@ precheck_harvest() {
     case "$first" in
       "PRECHECK: FAIL"*)
         fails="$(sed -n '2,12p' "$out" 2>/dev/null)"
-        set_unit "$id" "$(hist precheck-red "${first#PRECHECK: }") | del(.precheck_pid) | del(.ci_wip_wait) | .approved_sha=null | .repair_hint=$(js "批准后本机预检（未占 CI 名额）：PR 自己改动的测试在本机失败。${fails} 完整输出 ${out}。本机用 PGTEST_URL 复现（RUN_INTEGRATION=1 npx vitest run <文件>），修根因并补回归测试后 push。") | .stage=\"repair-pending\""
+        set_unit "$id" "$(hist precheck-red "${first#PRECHECK: }") | del(.precheck_pid) | del(.ci_wip_wait) | .approved_sha=null | .repair_hint=$(js "批准后本机预检（未占 CI 名额）：PR 自己改动的测试失败。${fails} 完整输出 ${out}。根据预检输出定位根因；不在本机或测试 runner 运行测试，只做静态检查、补回归测试并 push，由 PR CI 验证。") | .stage=\"repair-pending\""
         say "precheck red unit=$id head=${head:0:9} -> repair-pending without spending a CI slot" ;;
       *)
         set_unit "$id" "$(hist precheck "${first:-PRECHECK: SKIP no output}") | del(.precheck_pid) | .precheck_sha=$(js "$head")"
@@ -144,14 +145,14 @@ slot_sync() { # id head gated next
       return 0 ;;
     CONFLICTING)
       set_unit "$1" ".slot_sync_sha=$(js "$2")" || :
-      merge_conflict_to_repair "$1" "$pr" "conflicts with main before its CI slot" "PR 与最新 main 冲突，占 CI 名额前发现。git merge --no-edit origin/main，按两边意图解决冲突，跑受影响测试，推送。" "$2"
+      merge_conflict_to_repair "$1" "$pr" "conflicts with main before its CI slot" "PR 与最新 main 冲突，占 CI 名额前发现。git merge --no-edit origin/main，按两边意图解决冲突，只运行静态检查并 push，由 PR CI 验证。" "$2"
       return 0 ;;
   esac
   return 1
 }
 
 ci_assign_wip() {
-  local wip k=0 id br head r st jobs n=0 started=0 gated_started=0 pre_id="" precheck_on gated gdraft ghead synced_pr cancelled_runs cancelled_runs_json sync_rc deferred=0 stopped=0
+  local wip k=0 id br head r st jobs n=0 started=0 gated_started=0 pre_id="" precheck_on gated gdraft ghead synced_pr cancelled_runs cancelled_runs_json sync_rc priority_rc pending_teammate deferred=0 stopped=0
   local detail_started detail_elapsed
   local -a jobs_to_load=()
   SLOT_SYNC_SPENT=0
@@ -180,6 +181,8 @@ ci_assign_wip() {
   fi
   while IFS=$'\t' read -r id br head; do
     [[ -n "$id" ]] || continue
+    pending_teammate="$(ci_priority_unit_pending_teammate "$id")"; [[ -z "$pending_teammate" ]] || { say "CI-PRIORITY hold teammate_run=$pending_teammate factory_unit=$id"; continue; }
+    if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(unit_field "$id" '.pr // empty')" "$(unit_field "$id" '.issue // empty')"; then continue; fi
     tick_prs_prime
     gated=0; gdraft=false
     if [[ -n "${GATED_OF[$br]:-}" ]]; then
@@ -223,6 +226,8 @@ ci_assign_wip() {
         && cancelled_runs="$(jqf -r '.[] | select(.conclusion=="cancelled") | .databaseId' <<<"$cancelled_runs_json")" \
         || { say "ci wip unit=$id: could not list cancelled runs for head $head; admission deferred"; k=$((k-1)); deferred=$((deferred + 1)); continue; }
       for r in $cancelled_runs; do
+        priority_rc=0; ci_runner_priority_hold_cancelled_run "$id" "$r" || priority_rc=$?
+        (( priority_rc == 1 )) || continue
         if gh run rerun "$r" --failed >/dev/null 2>&1; then gh_commit_check_runs_invalidate "$head"; fi
       done
       set_unit "$id" "$(hist ci-wip-start "slot $k/$wip") | del(.ci_wip_wait) | del(.ci_cancel_reruns)"
@@ -357,7 +362,7 @@ ci_cancel_stale_watch() {
 # Sole CI admission decision point for a scheduler tick. Gate-managed hotfixes are readied first; then
 # review deferral and WIP slots apply, both exempting hotfix branches. The shared cancel set makes the
 # first selected action authoritative for the rest of this pass.
-ci_admission() {
+ci_admission() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run ci_admission "$@"; return $?; fi
   local CI_HOTFIX_BRANCHES
   local detail_started detail_elapsed
   local -A CI_ADMISSION_CANCELLED=()
@@ -366,12 +371,18 @@ ci_admission() {
   CI_HOTFIX_BRANCHES="$(ci_hotfix_branches)" || { say "ci admission paused: open PR census unavailable for hotfix classification"; return 0; }
   detail_elapsed=$((SECONDS - detail_started))
   (( detail_elapsed < 2 )) || say "ci admission detail hotfix_classification=${detail_elapsed}s"
+  if ! ci_runner_priority_sync; then
+    say "CI-PRIORITY admission held: queued-run snapshot unavailable"
+    return 0
+  fi
   detail_started=$SECONDS
   ci_ready_hotfix_gated
+  if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then return 0; fi
   detail_elapsed=$((SECONDS - detail_started))
   (( detail_elapsed < 2 )) || say "ci admission detail gated_ready=${detail_elapsed}s"
   detail_started=$SECONDS
   ci_defer_unapproved
+  if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then return 0; fi
   detail_elapsed=$((SECONDS - detail_started))
   (( detail_elapsed < 2 )) || say "ci admission detail defer_unapproved=${detail_elapsed}s"
   detail_started=$SECONDS
@@ -389,6 +400,7 @@ ci_admission() {
 # the tick yields it. The tick keeps running ci_admission itself unless a station pass started recently.
 ci_in_station() { [[ -n "${CI_STATION_DEADLINE:-}" ]]; }
 ci_pass_stop() { # 0 = stop before the next unit: PAUSE appeared, or the station's own time bound is spent
+  if declare -F aged_pr_admission_yield_requested >/dev/null 2>&1 && aged_pr_admission_yield_requested; then return 0; fi
   ci_in_station || return 1
   if [[ -e "$PAUSE_FILE" ]]; then say "ci station stopped: paused by $PAUSE_FILE"; return 0; fi
   (( SECONDS >= CI_STATION_DEADLINE ))

@@ -18,16 +18,16 @@ source "$_AGENT_LIB_DIR/closing-keywords.sh"
 [[ -r "$_AGENT_LIB_DIR/matt-skills.sh" ]] && source "$_AGENT_LIB_DIR/matt-skills.sh"
 source "${ZF_EXECUTION_MODULE_DIR:-$_AGENT_LIB_DIR}/execution-admission.sh"
 
-source "$(dirname -- "${BASH_SOURCE[0]}")/config.sh" # AGENT_HOME, ZF_ENGINE_DIR, ZF_REPO_DIR
+source "$(dirname -- "${BASH_SOURCE[0]}")/config.sh" || { return 1 2>/dev/null || exit 1; } # AGENT_HOME, ZF_ENGINE_DIR, ZF_REPO_DIR
+zf_factory_apply_runtime_scope || return $?
 coord_source_if_enabled
+[[ "$ZF_FACTORY_CONFIGURED" != 1 ]] || COORD_DIR="$ZF_FACTORY_HOST_STATE_ROOT/coord/claims"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/write-guard.sh"
 agent_pipeline_write_guard 'lib.sh initialization' "$AGENT_HOME" || return 1
 # Host capacity tuning (non-secret) beats the credentials env file. On 2026-10-06 that file pinned
 # AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER=2 into every with-credentials child, so an implement unit held
 # the head of the FIFO preflight queue in a 45-minute load-admission wait and every landing waited behind it.
 if [ -r "$AGENT_HOME/capacity.env" ]; then set -a; . "$AGENT_HOME/capacity.env"; set +a; fi
-STATE_DIR="$AGENT_HOME/state"
-LOG_DIR="$AGENT_HOME/logs"
 # One systemd unit-name prefix for the whole engine, set by ZF_UNIT_PREFIX. Long-lived units are
 # "$UNIT_PREFIX-agent.service", "$UNIT_PREFIX-supervisor.timer", ...; transient worker units started with
 # systemd-run are "$UNIT_PREFIX_TRANSIENT-implement-<n>", "$UNIT_PREFIX_TRANSIENT-release-batch", ... .
@@ -40,21 +40,18 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/env-fault.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/worktree.sh"
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/supervisor-inbox.sh"
-
 ON_HOLD_QUERY_FAILURE_COUNT=0
 ON_HOLD_QUERY_FAILURE_ISSUES=""
-LOCK_FILE="$AGENT_HOME/lock"
-PAUSE_FILE="$AGENT_HOME/PAUSE"
 # Distinct from LOCK_FILE above. LOCK_FILE serializes one tick's dispatch
 # decisions; this lock serializes only the `gh pr merge` mutation across
 # implementers and the merge sweeper.
-MERGE_LOCK_FILE="$AGENT_HOME/merge-lock"
 # The implement unit's outer deadline is separate from merge handoff. The
 # sweeper checks unit liveness and can take over a green PR as soon as its
 # implement unit exits.
 IMPLEMENT_RUNTIME_MAX_SEC="${IMPLEMENT_RUNTIME_MAX_SEC:-$((9 * 60 * 60))}"
 POLL_INTERVAL_SECONDS="${POLL_INTERVAL_SECONDS:-$((3 * 60))}"
 NEEDS_INFO_QUESTION_TIMEOUT_SECONDS="${NEEDS_INFO_QUESTION_TIMEOUT_SECONDS:-$((72 * 60 * 60))}"; NEEDS_INFO_ADVISOR_ASK_CAP="${NEEDS_INFO_ADVISOR_ASK_CAP:-2}"
+CONCLUDED_ESCALATION_GRACE_SECONDS="${CONCLUDED_ESCALATION_GRACE_SECONDS:-86400}"
 # A merge sweep runs about once per tick (roughly every six minutes). Three
 # identical skips therefore surfaces a PR after about 18 minutes, while one
 # transient tick cannot page an issue. Transport failures are excluded below.
@@ -76,35 +73,15 @@ REPO_DIR="$ZF_REPO_DIR"
 REPO="${ZF_REPO:-$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null | sed -E 's#^(git@[^:]+:|[a-z+]+://([^/@]+@)?[^/]+/)##; s#\.git$##' || true)}"
 export ZF_REPO="$REPO"
 
-# Model choice has one persistent source: the operator file, seeded from this
-# versioned policy. Launchers pass role names; this helper owns validation,
-# identity formatting, and escalation transitions.
-# A target-repo policy override wins, followed by the migration pack and then the engine default.
 MODEL_POLICY_DEFAULT="$(zf_config_file model-policy.default.json)" || MODEL_POLICY_DEFAULT="$_AGENT_LIB_DIR/model-policy.default.json"
 MODEL_POLICY_FILE="$AGENT_HOME/model-policy.json"
-# Line B (2026-10-30 flip): the live policy names the advisor provider web-advisor-provider, the Zenoforge engine's id, and
-# this tree's validator only knows web-advisor-provider. Scripts still run from this tree read the policy through a view mapped back to
-# web-advisor-provider; a write lands in the view, never the live file (which the Zenoforge engine owns now). Remove at D2 with the old engine.
-if [ -f "$MODEL_POLICY_FILE" ] && grep -q '"web-advisor-provider"' "$MODEL_POLICY_FILE" 2>/dev/null; then
-  _model_policy_view="$AGENT_HOME/.model-policy.web-advisor-provider-view.json"
-  if jq '(.. | objects | select(.provider? == "web-advisor-provider") | .provider) = "web-advisor-provider"' "$MODEL_POLICY_FILE" > "$_model_policy_view.$$" \
-    && chmod 600 "$_model_policy_view.$$" && mv -f "$_model_policy_view.$$" "$_model_policy_view"; then
-    MODEL_POLICY_FILE="$_model_policy_view"
-  else
-    rm -f "$_model_policy_view.$$"
-  fi
-  unset _model_policy_view
-fi
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/model-policy.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/model-policy-fallback.sh"; model_policy_default_fallback "$_AGENT_LIB_DIR/model-policy.default.json"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/quota-scope.sh"
 # shellcheck source=./dispatch-load-guard.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-load-guard.sh"
-# Read-only policy probes set this before sourcing so library initialization
-# cannot seed or migrate the host file before model_policy source-check runs.
 if [[ "${MODEL_POLICY_SOURCE_CHECK_ONLY:-0}" != 1 ]]; then
-  model_policy identity work >/dev/null || { echo "lib.sh: model policy cannot resolve the work role" >&2; return 1 2>/dev/null || exit 1; }
   for _model_policy_override in AGENT_MODEL ${!AGENT_MODEL_@}; do
     [ -n "${!_model_policy_override:-}" ] || continue
     model_policy_require_role_identity work "${!_model_policy_override}" || {
@@ -113,7 +90,7 @@ if [[ "${MODEL_POLICY_SOURCE_CHECK_ONLY:-0}" != 1 ]]; then
     }
   done
   # Role aliases remain optional overrides, validated by the same policy helper.
-  AGENT_MODEL="$(model_policy resolve work AGENT_MODEL)"
+  AGENT_MODEL="$(model_policy resolve work AGENT_MODEL)" || { echo "lib.sh: model policy cannot resolve the work role" >&2; return 1 2>/dev/null || exit 1; }
   AGENT_MODEL_RETRY="$(model_policy resolve work AGENT_MODEL_RETRY)"
   AGENT_MODEL_REVIEW="$(model_policy resolve work AGENT_MODEL_REVIEW)"
   AGENT_MODEL_ADVISOR="$(model_policy resolve work AGENT_MODEL_ADVISOR)"
@@ -196,10 +173,6 @@ fi
 # splitting" and "a human must decide"; splitting the vocabulary means
 # ready-for-human now means only the latter, the one state this pipeline
 # never automates past.
-# `awaiting-release` is the open state after a successful merge; `released`
-# survives alongside `concluded` on a proven production close so GitHub shows
-# both terminal outcome and deploy position. Every transition out of either
-# still strips both, including reopen recovery.
 ALL_STATE_LABELS=(needs-triage needs-info ready-for-agent ready-for-human needs-owner checks-blocked duplicate finish-first wontfix needs-advisor needs-recut awaiting-release awaiting-pipeline-sync awaiting-pipeline-health released concluded)
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/issue-state.sh"
@@ -475,7 +448,7 @@ DELAY_COST_LABEL_READY=0
 # sweep never blames a phase for a failure one level deeper already explained.
 # Empty while a reconcile succeeds, so only the sweep's failure branch reads it.
 BLOCKER_ROOT_FAIL_REASON=""
-
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/blocker-recovery.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/blockers.sh"
 
 # Refresh only after a mutation: recut-parent edges may expose a concluded

@@ -296,11 +296,13 @@ ZF_TRIAGE_TICK_ID=triage-batch-owner-multi-ticket-9103
 ZF_TRIAGE_BATCH_ID=owner-multi-ticket-9103
 jq -n '{issues:[910399]}' > "$AGENT_HOME/triage-batch-active-owner-unrelated.json"
 export ZF_TRIAGE_TICK_ID ZF_TRIAGE_BATCH_ID
+printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$AGENT_HOME/codex-exhausted-until.model-$MODEL_POLICY_TEST_WORK_MODEL.capacity"
 
 set +e
-RUN_OUTPUT="$(bash "$BATCH_SRC" --scheduled 910301 910302 910303 910304 2>&1)"
+RUN_OUTPUT="$(CODEX_MODEL=gpt-6.1-terra bash "$BATCH_SRC" --scheduled 910301 910302 910303 910304 2>&1)"
 RUN_STATUS=$?
 set -e
+printf '0\n' > "$AGENT_HOME/codex-exhausted-until.model-$MODEL_POLICY_TEST_WORK_MODEL.capacity"
 
 assert_eq "one bad record does not fail the batch" 0 "$RUN_STATUS"
 assert_eq "one batch reads one open PR snapshot" 1 "$(grep -c '^open$' "$FAKE_GH_LOG.pr-census")"
@@ -330,8 +332,11 @@ assert_eq "valid member receives no failure backoff" false "$(jq 'has("model_fai
 assert_eq "valid result clears retry-alone marker" false "$(jq -r '.triage_batch_retry_alone // false' "$AGENT_HOME/state/910301.json")"
 assert_eq "leftover stays untouched" false "$(test -f "$AGENT_HOME/state/910304.json" && echo true || echo false)"
 assert_eq "only one Codex invocation ran" 1 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
-assert_contains "Codex uses policy work role and effort" "$(cat "$FAKE_CODEX_ARGS")" \
-  "-m $MODEL_POLICY_TEST_WORK_MODEL -c model_reasoning_effort=$MODEL_POLICY_TEST_WORK_EFFORT"
+assert_contains "Codex triage uses the scheduler override and configured effort" "$(cat "$FAKE_CODEX_ARGS")" \
+  "-m gpt-6.1-terra -c model_reasoning_effort=$MODEL_POLICY_TEST_WORK_EFFORT"
+assert_contains "triage dispatch logs the model source" "$RUN_OUTPUT" 'type=triage model=gpt-6.1-terra model_source=CODEX_MODEL'
+assert_eq "triage spend records the effective model" "codex:gpt-6.1-terra:$MODEL_POLICY_TEST_WORK_EFFORT" \
+  "$(awk -F '\t' '$2 == "triage" {print $3}' "$AGENT_HOME"/spend/*.log)"
 assert_not_contains "Codex omits service tier (identity resolves to none since #1599)" "$(cat "$FAKE_CODEX_ARGS")" "service_tier="
 assert_contains "one prompt includes every admitted issue" "$(cat "$FAKE_PROMPT_CAPTURE")" '## Issue #910303'
 assert_contains "batch triage prompt uses the target config override" "$(cat "$FAKE_PROMPT_CAPTURE")" 'CONFIG_TRIAGE_BATCH_PROMPT_OVERRIDE'
@@ -352,6 +357,12 @@ assert_eq "batch cleanup removes only its own active marker" false \
 assert_eq "batch cleanup preserves another active marker" true \
   "$(test -e "$AGENT_HOME/triage-batch-active-owner-unrelated.json" && echo true || echo false)"
 assert_eq "successful batch leaves no worktree behind" 0 "$(find "$HOME/wt" -maxdepth 1 -type d -name 'triage-batch-run-*' | wc -l | tr -d ' ')"
+printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$AGENT_HOME/codex-exhausted-until.model-gpt-6.1-terra.capacity"
+: > "$FAKE_CODEX_ARGS"
+OVERRIDE_HELD_OUTPUT="$(CODEX_MODEL=gpt-6.1-terra bash "$BATCH_SRC" --scheduled 910309 2>&1)"
+assert_eq "a capacity hold on the override blocks triage" 0 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
+assert_contains "the capacity hold names the effective model" "$OVERRIDE_HELD_OUTPUT" 'model capacity hold active for codex:gpt-6.1-terra:'
+printf '0\n' > "$AGENT_HOME/codex-exhausted-until.model-gpt-6.1-terra.capacity"
 
 # One issue per call provides directly comparable single-ticket token baseline.
 echo '[[]]' > "$FAKE_PR_CENSUS_OPEN_FILE"
@@ -369,6 +380,8 @@ jq -nc --argjson issue 910310 --argjson result "$VALID" '{issue:$issue,result:$r
 ZF_TRIAGE_TICK_ID=triage-batch-owner-single-ticket-910310 ZF_TRIAGE_BATCH_ID=owner-single-ticket-910310 \
   bash "$BATCH_SRC" --scheduled 910310 >/dev/null 2>&1
 SINGLE_BATCH_LOG="$(cat "$AGENT_HOME/logs/triage-triage-batch-owner-single-ticket-910310.log")"
+assert_contains "triage without an override retains the work model" "$(cat "$FAKE_CODEX_ARGS")" \
+  "-m $MODEL_POLICY_TEST_WORK_MODEL -c model_reasoning_effort=$MODEL_POLICY_TEST_WORK_EFFORT"
 assert_contains "single-ticket baseline log has sample size one" "$SINGLE_BATCH_LOG" 'issue_sample_size=1'
 assert_contains "single-ticket baseline records its token count" "$SINGLE_BATCH_LOG" 'tokens_used=12345'
 assert_contains "single-ticket baseline average equals call total" "$SINGLE_BATCH_LOG" 'average_tokens_per_issue=12345.00'
@@ -705,7 +718,9 @@ assert_eq "apply failure adds no solo result counter" 0 "$(jq -r '.triage_solo_r
 
 rm -f "${FAKE_GH_LOG}.view-fail-from.911001"
 : > "$FAKE_CODEX_ARGS"
-KEPT_APPLY_OUTPUT="$(ZF_TRIAGE_TICK_ID=kept-apply-911001 bash "$BATCH_SRC" --scheduled 911001 2>&1)"
+jq -n --arg identity "codex:gpt-6.1-terra:$MODEL_POLICY_TEST_WORK_EFFORT" --slurpfile policy "$AGENT_HOME/model-policy.json" \
+  '{role:"work",identity:$identity,config:$policy[0].roles.work}' > "$AGENT_HOME/model-config-work-triage-gpt-6.1-terra.json"
+KEPT_APPLY_OUTPUT="$(CODEX_MODEL=gpt-6.1-terra ZF_TRIAGE_TICK_ID=kept-apply-911001 bash "$BATCH_SRC" --scheduled 911001 2>&1)"
 assert_contains "unchanged issue applies its kept result" "$KEPT_APPLY_OUTPUT" 'applied its kept result without a model call'
 assert_contains "run with only kept results ends without a model call" "$KEPT_APPLY_OUTPUT" 'no model call'
 assert_eq "kept-result apply makes no model call" 0 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"

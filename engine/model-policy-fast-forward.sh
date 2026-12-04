@@ -43,7 +43,7 @@ sync_model_policy_default_after_fast_forward() {
 
   if apply_output="$(AGENT_HOME="$agent_home" ZF_REPO_DIR="$repo_dir" \
     bash "${ZF_ENGINE_LIVE:-$repo_dir/engine}/apply-model-policy-default.sh" 2>&1)"; then
-    echo 'model-policy-sync: synchronized live model policy from deployed default' >&2
+    echo 'model-policy-sync: validated deployed default and preserved host model policy' >&2
     return 0
   else
     apply_status=$?

@@ -9,6 +9,22 @@ metric IDs are logged and ignored. Only metric IDs with a sample count are gated
 IDs (`p50`, `p90`, `p95`) default to 10, unless a standard sets another minimum. Below that count,
 `LOW-N` may replace `OK` or `WARN`, but never `UNHEALTHY`; the row carries its sample count.
 
+## History and replay
+
+Each successful node and station sample is appended to `health-history/node-YYYY-MM.jsonl` or
+`health-history/station-YYYY-MM.jsonl` under the runtime directory. Each row records the sample time,
+source and full sample. Scheduler log rotations keep the latest uncompressed rotation and compressed
+older rotations for at least 30 days; station event readers include those rotations. The scheduled node
+sample includes its quota-spend attribution before it is recorded.
+
+`station_health.py --now <UTC time>` prints a JSON replay without changing live samples or alerts. At a
+recorded sample time it returns that sample; otherwise it derives event counts and admission gaps through
+the requested time and leaves unsampled queue and stall state unknown. A window the retained ledger does not
+cover is unknown, not zero. `node_health.py --now <UTC time>`
+returns the recorded node sample at that time, or NO-DATA for every metric when none exists. Use `--json`
+with a separate output path to save a node replay. Neither replay fills missing historical trend rows. The health report also leaves its live stage and worker
+state unknown during a `--now` replay.
+
 ## Node map
 
 ```
@@ -44,6 +60,7 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | review loop | fresh tokens of repair runs that left the PR head unchanged, % of classified repair runs, rolling 24 h by event time (`repair.unchanged_head_token_pct`; source: `head_class` and `fresh_tokens` on `repair-delivered` / `repair-no-push` ledger events, written at harvest from the PR head recorded at dispatch against the origin branch head at the end; a run whose head cannot be classified, and every event written before the detector, is left out, and a window with no classified run reads NO-DATA, never 0; a run that is expected to leave the head unchanged counts as classified, not as waste) | measured 2026-11-06 07:10Z to 2026-11-07 20:00Z from the unit ledger and scheduler log: 30 of 195 repair runs left the head unchanged, 16.1% of fresh tokens (11.0% on 11-06, 18.7% on 11-07), before the expected-unchanged rule; bounds are provisional until the head approves them | ≤ 5 | ≥ 15 | not live until the detector is pinned |
 | review loop | repairs followed by an incremental rereview % (`loop.incremental_rereview_pct`) | Fagan follow-up: the moderator verifies the rework, not a new inspection [6] | ≥ 60 | ≤ 30 | — |
 | workers | no-output events in window (`workers.deaths`) | — | ≤ 2 | ≥ 8 | — |
+| tokens | worker tokens per day, rolling 24 h by worker start (`tokens.worker_per_day`) | `daily_token_budget` (10M) | ≤ 10M | > 10M | — |
 | CI + merge | approve → merged/landed min p50, waiting units count their age (`ci.approve_to_ship_p50`) | ten-minute build [3]; elite lead time < 1 day [4] | ≤ 60 | ≥ 180 | — |
 | CI + merge | last required check completed → merged, max min over merged PRs in 24 h, both lanes; factory and session-owned split in details (`merge.green_to_merge_max_min`; GitHub check-runs read by `merge_wait.py`'s own 24 h query, `required-pr-checks.json` names, `mergedAt`; a failed or truncated read is NO-DATA; a PR without check data is counted in details, not as zero) | factory lane max 13.9 min since 2026-11-05 10:00Z (pr-wait report, 78 PRs); founder ruling 2026-11-07: a PR wait is held to minutes, and hours are a root-cause item (bounds from the pr-wait report, not a new estimate) | ≤ 15 | ≥ 60 | 31.1 min, WARN, session-owned PR (2026-11-07 15:50Z; `gh pr view` + REST check-runs agree); factory max 13.9 |
 | CI + merge | approved units that then saw CI red % (`ci.red_after_approve_pct`) | elite change failure ≈ 5 % [4] | ≤ 15 | ≥ 30 | — |
@@ -59,6 +76,7 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | supervisor | units parked by a repeated-failure stop-loss now (`supervisor.stop_loss_same_failure_parked`; counts units at `parked` whose `parked_reason` starts with `stop-loss same failure:`; a current count, measured, no bound) | a stop-loss whose front failure repeats an earlier round's is decided by the scheduler (recut once, else park) instead of an arbiter run; row 90 saw 4 of 37 stop-loss arbiter runs on a repeated failure, 0 delivered. A park with an open PR leaves on a PR head change or one timed retry after 24 h when main has advanced; a park without a PR waits for the supervisor | — | — | first scorecard sample |
 | supervisor | token gate input empty while workers ran (`supervisor.spend_ledger_blind`; 1 when a finished worker left a history event in the last 6 h and no unit holds a `spend_runs` record that started in that window) | the gate sums `spend_runs`, so an unwritten ledger reads as zero spend and returns ok. #700 was live on 2026-11-08 with no record on 182 + 889 units while issue-5730 had spent 1,410,761 fresh tokens against the 1,200,000 line: the writer ran only on full ticks, 25 records a tick in file-name order, and nothing said so | 0 | ≥ 1 | first scorecard sample |
 | scheduler | seconds between tick starts p50 (`scheduler.tick_gap_p50`) | — | ≤ 240 | ≥ 420 | — |
+| scheduler | control-plane CPU seconds per hour and the three highest-CPU measured phases, shown separately in the scorecard | the scheduler service's cgroup `cpu.stat` supplies total user and system CPU, including activity outside timed phases and any worker or verification process that runs in that cgroup. The rate uses two samples at least one hour apart and scales their elapsed interval to an hour. Phase totals use tick, dispatch station and harvest station records completed in the last hour; dispatch detail steps also carry their own CPU seconds. Bash `times` includes children once waited for, so background work may be omitted or charged later. No sample pair or an unavailable cgroup is NO-DATA. | — | — | one hour after the first sample |
 | scheduler | minutes since the last merge pass while ready-to-merge units wait (`scheduler.merge_pass_gap_min`; the pass is `run_merge_lane` holding the lane, run by the merge station, the refill or the tick; the time is `.merge-pass-epoch`; 0 when no unit the lane would take is ready, NO-DATA until the first pass is recorded). TENTATIVE bounds, 10/30 min from the merge station's 60 s cadence plus up to one 300 s refill that can delay a launch; no live samples yet, re-measure after 10 days of data | no merge pass ran 10:11Z-after on 2026-11-08 with two CLEAN PRs waiting | ≤ 10 | ≥ 30 | — |
 | scheduler | seconds between harvest station pass starts p50 (`scheduler.harvest_gap_p50`); the station's stall bound | — | ≤ 120 | ≥ 300 | — |
 | scheduler | seconds between existing-walk station pass starts p50 (`scheduler.existing_walk_gap_p50`); the station's stall bound | — | ≤ 120 | ≥ 300 | — |
@@ -74,7 +92,11 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | work orders | open work orders past a spend bug bound (`workorders.over_standard`) | — | 0 | ≥ 3 | — |
 | work orders | per-ticket worker fresh tokens p90, tickets closed in 7 d (`workorders.ticket_tokens_p90`) | fresh means uncached input + output, and a ticket counts only when every one of its worker runs (review and repair logs found through `unit.pr`) has a usage record, so the row is NO-DATA while GLM and Claude review runs print none; bounds derive only from preceding 30 d of closed tickets with cache splits — healthy p50 x 1.5, unhealthy p90 x 2 (`worker_cost.ticket_bound`); no usable history falls back to the static values here | ≤ 800 k | ≥ 4.8 M | first scorecard sample |
 | work orders | per-ticket worker wall minutes p90, tickets closed in 7 d (`workorders.ticket_wall_p90`) | same history-derived bounds (p50 x 1.5 healthy, p90 x 2 unhealthy) | ≤ 38 | ≥ 180 | first scorecard sample |
+| CI + merge | engine-tests job queue wait p50 / p90 minutes, last hour (`ci.queue_wait_p50_min`, `ci.queue_wait_p90_min`); hourly p50 / p90 and sample counts for all jobs, PR suites and main suites are retained for 24 h | GitHub Actions job `created_at` → `started_at`, grouped by the UTC start hour; jobs without a runner or valid times are excluded. The first 24 h of data accumulates as the existing 30-minute sampler runs. Both overall rows are observational; sentinel bounds leave them unscored. | — | — | ci-spend sampler |
+| CI + merge | PR engine suite queue wait p90 minutes, last hour (`ci.pr_suite_queue_wait_p90_min`) | issue #1987 target: p90 below 5 minutes; a stale or empty sample is NO-DATA | < 5 | ≥ 5 | ci-spend sampler |
 | CI + merge | CI runner minutes that could not change a verdict % (`ci.waste_runner_pct`, from `ci_spend.py`) | lean: work that cannot change the outcome is waste (muda) | ≤ 20 | ≥ 35 | — |
+| CI + merge | PR CI runner minutes on failed + cancelled jobs % (`ci.pr_failed_cancelled_runner_pct`, from `ci_spend.py`) | failed and cancelled PR job minutes ÷ all PR runner minutes; 20% retains the hand-measured healthy target, and 100% is the maximum share | ≤ 20 | ≥ 100 | — |
+| CI + merge | PR CI wall time p50 minutes (`ci.pr_wall_p50_min`) | completed `pull_request` and `pull_request_target` runs from `run_started_at` to `updated_at`; needs 5 samples; detail reports p90 | ≤ 15 | ≥ 30 | — |
 | CI + merge | ready-to-merge units whose CI is held for hot patches % (`ci.held_ready_pct`) | priority must not become starvation | ≤ 20 | ≥ 50 | — |
 | CI + merge | M1 audited cancelled runs/day: ci deferred (`ci.cancel_deferred_per_day`) | frozen M1: 1,029 / 3.94 days | 0 | ≥ 261 | rolling report |
 | CI + merge | M1 audited cancelled runs/day: ci wip (`ci.cancel_slot_wait_per_day`) | frozen M1: 838 / 3.94 days | 0 | ≥ 213 | rolling report |
@@ -91,9 +113,10 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | CI + merge | post-land Pipeline suites runs per direct-main landing, rolling 24 h (`landing.post_land_runs_ratio`) | founder ruling 2026-10-29: non-product code lands at once and the post-land suites plus fix-forward are the check; zero runs with landings means the check is off (the workflow was deleted 2026-10-31, #4860) | ≥ 0.5 | ≤ 0 | land-queue requests + pipeline-suites.yml run list |
 | CI + merge | merge conflicts that a repair run followed, rolling 24 h (`merge.conflict_repairs_per_day`); replaces `dispatch.collisions_per_day` (2026-11-07): the dispatcher no longer refuses a unit whose predicted files overlap a running one (footprint only orders, `engine/mac-autopilot/scheduler.d/footprint.sh`), so overlapping writers are expected and the cost is measured where it lands. Count of `merge-conflict` history events with a later `write-start` (repair run) in the same unit, from `units.json` plus `units-archive.json`. Baseline: ledger mean 15.6, sd 5.5 over 9 active UTC days (10-28 to 11-06, without the 11-01 pause). Unhealthy at 27 (baseline mean + 2 sd); healthy at 20 (mean + 2 standard errors of a 7-day mean). Revert rule for the footprint change: 7-day mean of the daily value at 20 or more, or two consecutive days at 27 or more.<br>2026-11-11: revert rule tripped (7-day mean 22.7); head ruled hot-file ordering plus the VectA registry split (vecta #5909-#5911) instead of a full revert; if the 7-day mean is still 20 or more 7 days after the split lands, the full revert is back on the table. | #4190/#4192/#4193 concurrently edited one hook; first-dispatch file prediction has recall 0.31 and precision 0.67, so a lock on predicted files cost more than the conflicts it avoided | ≤ 20 | ≥ 27 | — |
 | review loop | ledger PRs over 800 non-test added lines %, rolling 30 d by ledger activity (`review.large_pr_pct`, from `pr-sizes.json`; active PRs without history are included and missing non-test addition counts report no data; test paths are directories named `test`, `tests`, `__tests__`, `fixture`, `fixtures`, or `__snapshots__`, or directories starting with `eval` and continuing only with lowercase letters, hyphens, or underscores; files containing `.test.` / `.spec.` or ending in `.snap` also count as tests; the all-time share was a metric bug — one-off oversized PRs never aged out and recovery required dilution, #4482) | small batches: review effectiveness drops past 200–400 LOC [2] | ≤ 10 | ≥ 25 | — |
-| workers | local test Postgres reachable (`workers.local_test_db`, TCP probe of `PGTEST_URL`) | shift left: run integration tests before review, not after approval | 1 | 0 | — |
+| workers | local test Postgres reachable (`workers.local_test_db`, TCP probe of `PGTEST_URL`) | historical availability metric; implement/repair workers leave test execution to PR CI | 1 | 0 | — |
 | host | host services from `host-prereqs.json` that do not answer (`host.prereqs_missing`; names printed as `host missing:`) | every dependency of a machine is declared and probed (infrastructure as code) | 0 | ≥ 1 | — |
 | host | GitHub fetch/API network failures per hour from the user journal (`host.github_net_failures_per_hour`): final `origin fetch failed`, `git fetch: timed out after`, `api.github.com` TLS handshake timeout | every unit that talks to GitHub reaches it (on WSL only through the egress proxy) | ≤ 2 | ≥ 10 | — |
+| host | daily network wire traffic total, GB (`host.network_gb_per_day`; sum rx + tx for the newest complete UTC day in the latest 14 UTC days; partial days are skipped; no readable complete day is NO-DATA) | compares each day against its recent complete-day distribution | `ceil(median)` of the latest up to 14 complete UTC days within a 30-day lookback, once at least 7 exist | `ceil(p90)` of those days; the scorecard `standard_basis` records sample count, date range and rounded bounds | fewer than 7 complete days in the 30-day lookback stays measured-only with no alert; the lookback bounds file reads and prevents stale baselines |
 | GitHub | GraphQL points used in the current rate-limit hour (`gh_budget.graphql_used_per_hour`); `--alert` records an unhealthy metric once per hour | factory target is at most 600 points/h; alert at the 2,500-point threshold | ≤ 600 | ≥ 2,500 | latest `resources.graphql.used` from the once-a-minute `rate_limit` sample |
 | GitHub | counted REST requests used in the current rate-limit hour (`gh_budget.rest_used_per_hour`); `--alert` records an unhealthy metric once per hour | factory target is at most 2,000 requests/h; alert at the 3,500-request threshold | ≤ 2,000 | ≥ 3,500 | latest `resources.core.used` from the once-a-minute `rate_limit` sample |
 | intake | open `ready-for-agent` issues whose units all ended (`intake.closed_units_open_issues`; ids printed as `closed units under open issues:`) | intake's terminal skip starts no worker for these and logs them only as one aggregated line, so each is a stopped ticket nobody is told about (2026-11-06: 8 rows) | 0 | 10 | — |
@@ -243,8 +266,9 @@ The merge lane can rerun a check that admission cancelled before `ci_wip_wait` i
 `ci deferred`), so a day's count is one grep.
 
 The harvest group is a station process too (`scheduler.sh --harvest-station`, `scheduler.d/harvest-station.sh`): `loop.sh` starts a
-detached pass every 60 s (`AUTOPI_HARVEST_STATION_SECONDS`, kill at 600 s) that runs `harvest_workers`, the claim sweeps,
-`self_check_harvest`, `precheck_harvest` and `recover_orphans` with a 240 s bound (`AUTOPI_HARVEST_STATION_LIMIT_SECONDS`). It takes
+detached pass every 60 s (`AUTOPI_HARVEST_STATION_SECONDS`, kill at 600 s) that runs `precheck_harvest`, `recover_orphans` and `self_check_harvest` first under the snapshot lock (local ledger, so
+they run even when `harvest_workers` spends the whole bound), then `harvest_workers` and the claim sweeps with a 240 s bound
+(`AUTOPI_HARVEST_STATION_LIMIT_SECONDS`). It takes
 the ledger lock one worker at a time, so the tick, refill and merge lane run between workers, and it re-checks under the lock
 that a worker is still unharvested. It reads at most 16 rows from the named `workers.json` buffer per pass by default; set
 `AUTOPI_HARVEST_STATION_BATCH_SIZE` to change that bound. A worker exit wakes harvest directly. The full tick and refill run that
@@ -308,9 +332,12 @@ total ceiling is reached, or upstream has no room. The first such pass writes th
 later held passes keep it (a marker file, so the station reads one small file, not `scheduler.log`); a pass that gets past those
 checks removes it. While the marker is younger than 2 x the intake bound (180 min at the default 90) an intake that would be
 `STALLED` reports `HELD` and raises no alert; past that it is `STALLED` again, so a hold cannot hide a real stop. The hold is
-measured from the marker's content, not its file time. The held check runs before the candidate walk of the full pass; the
-`existing_only` pass (`run_issue_intake_phases` runs it first) resumes known units from their ownerless handoffs and is not
-bounded by the target (only by the total ceiling), so it still runs on a held tick. The `intake detail candidates secs=277s` of 2026-11-07 was that pass walking
+measured from the marker's content, not its file time. The intake row also names the downstream station with the most waiting
+units (`held_by`), breaking ties by the oldest last output, and includes that output and the latest WIP hold line from the
+current hold. With no downstream wait or retained hold line, the corresponding value is unknown. A stalled intake alert names
+the same station and its last output. The held check runs before the candidate walk of the full pass; the `existing_only` pass
+(`run_issue_intake_phases` runs it first) resumes known units from their ownerless handoffs and is not bounded by the target
+(only by the total ceiling), so it still runs on a held tick. The `intake detail candidates secs=277s` of 2026-11-07 was that pass walking
 its handoff rows, not the candidate walk (`consumed=24` only exists in that pass).
 
 Bounds are 2 x the p90 gap between consecutive out events, rounded up to 10 minutes, measured on the 7 days to
@@ -395,14 +422,11 @@ the WARN band holds it and the line does not flap; a missing, stale or unreadabl
 and its breach-start epoch (`since`) live in `reliability-breach.json`; each change logs once, and the line that clears the
 set carries `secs=` (recovery minus `since`), the breach-to-recovery time.
 
-Measured by hand on 2026-10-20 (not yet scored automatically, needs the GitHub API):
+The remaining measurements below were made by hand on 2026-10-20 and are not yet scored automatically:
 
 | Node | Metric | Healthy | Measured 24h |
 |---|---|---|---|
-| PR CI | `CI` pull_request wall p50 / p90 | ≤ 15 / 30 min [3] | — |
 | PR CI | delivery-policy check (`CI` pull_request_target, a 1–2 min job) wall p50 | ≤ 5 min | — |
-| PR CI | runner minutes on failed + cancelled jobs | ≤ 20 % | — |
-| tokens | worker tokens per day | `daily_token_budget` 10M | — |
 
 ## Why these bounds catch the real failures
 
@@ -494,7 +518,6 @@ Exceptions, with the reason each dimension cannot be measured (no row is faked):
 | ci | tokens | no model call in `scheduler.d/ci-admission.sh` (CI runner minutes are `ci.waste_runner_pct`) |
 | release | tokens | no model call in `run-release.sh` |
 | release | throughput | points at `release.hours_since_release` on the release-age branch (#635, not merged here): release cadence is scored there, so this file carries no separate bound |
-| PR CI | time | not measured by node_health: the CI run wall time needs the GitHub Actions run API, a gh call this tick does not make; the only figure is a hand measurement from 2026-10-20 |
 | PR CI | throughput | not measured: no local record counts completed CI runs; `ci.out_per_day` counts admissions, not runs |
 | PR CI | tokens | no model call in the PR CI workflow |
 | Postsubmit | throughput | not measured: no local record counts Postsubmit runs on main; main merges are counted by `flow.merge_rate_per_hour` |

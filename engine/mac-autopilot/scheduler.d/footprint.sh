@@ -13,7 +13,7 @@
 # 新 stage 必须先在下面三个集合里完成决策：footprint-holder-stages 测试会强制全表登记。
 FOOTPRINT_LIVE_WRITER_STAGES='["implement","repair"]'
 FOOTPRINT_QUEUED_WRITER_STAGES='["implement-pending","repair-pending","landing"]'
-FOOTPRINT_RELEASED_STAGES='["supervisor-review","parked","needs-human","blocked-external","review","rereview","review-pending","rereview-pending","ready-to-merge","merged","landed","closed","awaiting-live-event","done","wontfix","duplicate"]'
+FOOTPRINT_RELEASED_STAGES='["supervisor-review","parked","needs-human","blocked-external","review","rereview","review-pending","rereview-pending","ready-to-merge","merged","landed","closed","awaiting-live-event","done","wontfix","duplicate","waiting-candidate"]'
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/footprint-memo.sh"
 footprint_owner_stage_active() { # stage -> unit reserves write scope in the shared holder model
@@ -36,6 +36,10 @@ footprint_wait_owner_active() { # owner id -> 0 iff its ledger stage still holds
 }
 footprint_waiters_revalidate() { # clear missing/released owners before any gate counts the marker as a wait
   local rows row id owner since since_epoch owner_status
+  if [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true ]]; then
+    [[ "${TICK_FOOTPRINT_WAIT_CACHE_VALID:-false}" != true ]] || return 0
+    if footprint_wait_snapshot_load; then return 0; else owner_status=$?; (( owner_status == 2 )) || return "$owner_status"; fi
+  fi
   rows="$(jqf -c '[.units[] | select((.footprint_wait_owner // "") != "")
     | {id,owner:.footprint_wait_owner,since:(.footprint_wait_since // "")}]' "$UNITS")" || return 1
   while IFS= read -r row; do
@@ -58,6 +62,7 @@ footprint_waiters_revalidate() { # clear missing/released owners before any gate
 }
 footprint_owner_transition() { # id old_stage new_stage -> release its waiters when it leaves writer stages
   local owner="$1" old_stage="$2" new_stage="$3" current_stage waiters left_active=false
+  [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" != true ]] || TICK_FOOTPRINT_WAIT_CACHE_VALID=false
   current_stage="$(unit_field "$owner" '.stage')" || return 1
   [[ "$current_stage" == "$new_stage" ]] || return 0
   if footprint_owner_stage_live "$old_stage"; then
@@ -102,13 +107,14 @@ live_writes_union() { # workdir scope_json -> scope ∪ 实际已写路径；wor
     live="$(
       {
         {
+          { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }
           if [[ -n "$base" ]]; then
             timeout --kill-after=1s 3s git -C "$wd" diff --no-renames --name-only -z "$base" || true
           else
             timeout --kill-after=1s 3s git -C "$wd" diff --no-renames --name-only -z HEAD || true
           fi
         } &
-        { timeout --kill-after=1s 3s git -C "$wd" ls-files --others --exclude-standard -z || true; } &
+        { { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }; timeout --kill-after=1s 3s git -C "$wd" ls-files --others --exclude-standard -z || true; } &
         wait || true
       } | jq -Rsc '[splits("\u0000") | select(length>0)]'
     )"
@@ -125,6 +131,7 @@ resolve_active_footprints() { # active-unit JSON array → fresh live scopes; sc
     file="$scan_dir/$index.json"
     memo_keys+=("$TICK_FOOTPRINT_MAIN|$other")
     {
+      { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }
       local other_scope other_workdir other_metadata other_remote
       other_metadata="$(jq -j '(.remote_claim // false),"\n",(.live_workdir // ""),"\u0001"' <<<"$other")" || exit 1
       other_remote="${other_metadata%%$'\n'*}"
@@ -316,8 +323,11 @@ footprint_shadow_directory_rule() {
   [[ -z "$old_owner" ]] || say "footprint-shadow-old-rule-would-block unit=$id owner=$old_owner source=directory-prefix"
 }
 footprint_refresh_conflicts() {
-  local refresh="${1:-true}" started=$SECONDS active candidates conflicts id owner elapsed
+  local refresh="${1:-true}" started=$SECONDS active candidates conflicts id owner elapsed TICK_FOOTPRINT_ACTIVE_ROWS='' TICK_FOOTPRINT_ACTIVE_ROWS_LOADED=false
   if [[ "$refresh" == true ]]; then
+    footprint_teammate_pr_rows_cache_load || { footprint_drop_check_scope_cache; return 1; }
+    TICK_FOOTPRINT_ACTIVE_ROWS="$(footprint_active_rows)" || { footprint_drop_check_scope_cache; return 1; }
+    TICK_FOOTPRINT_ACTIVE_ROWS_LOADED=true
     footprint_prime_owner_scopes
     active="$(active_footprint_snapshot)" || { footprint_drop_check_scope_cache; return 1; }
     TICK_ACTIVE_FOOTPRINTS="$active"
@@ -410,7 +420,7 @@ footprint_preflight_snapshot() {
       '.units |= map(if $scopes[0][.id] != null then .footprint=$scopes[0][.id] else . end)' || return 1
   fi
   TICK_FOOTPRINT_PREFLIGHT_STATUS=ready
-  elapsed=$((SECONDS - started))
+  elapsed=$((SECONDS - started)); TICK_FOOTPRINT_PREFLIGHT_SECS=$elapsed
   (( elapsed < 2 )) || say "dispatch detail footprint_preflight candidates=$candidate_count secs=${elapsed}s cache=$FOOTPRINT_CACHE_PREFLIGHT"
   refill_cost_record preflight "$elapsed"
 }
@@ -525,10 +535,11 @@ footprint_wait_mark() { # unit owner unit_json：记等待方与起始时间，i
   marked_owner="$(jqf -r '.footprint_wait_owner // empty' <<<"$3")"
   marked_since="$(jqf -r '.footprint_wait_since // empty' <<<"$3")"
   if [[ "$marked_owner" == "$2" && "$(ap_iso_epoch "$marked_since")" =~ ^[0-9]+$ ]]; then return 0; fi
-  set_unit "$1" ".footprint_wait_owner=$(js "$2") | .footprint_wait_since=$(js "$STAMP")"
+  TICK_FOOTPRINT_WAIT_CACHE_VALID=false; set_unit "$1" ".footprint_wait_owner=$(js "$2") | .footprint_wait_since=$(js "$STAMP")"
 }
 footprint_admit_unordered() { # unit-id unit-json: keep the predicted scope for write-start; log what the old gate would have held
   local id="$1" u="$2" scope owner="${TICK_FOOTPRINT_DEFERRED[$1]:-}"
+  footprint_teammate_pr_room "$id" "$u" || return 1
   footprint_scope_for "$u" scope || return 1
   if [[ -n "${TICK_FOOTPRINT_CACHE[$id]+cached}" ]]; then
     [[ "${TICK_FOOTPRINT_CACHE[$id]}" == "$scope" ]] || set_unit "$id" ".footprint=$scope"
@@ -620,13 +631,28 @@ _footprint_room() {
   footprint_shadow_old_rule "$id" "$active"
 }
 footprint_room() { # unit type; report checks that materially delay dispatch
-  local started=$SECONDS rc=0 elapsed room_start="${EPOCHREALTIME:-0}" room_end wait_owner why_unit="$1"
-  FOOTPRINT_CACHE_STATE=''; wait_owner="$(jqf -r '.footprint_wait_owner // empty' <<<"${2:-null}")"
+  local started=$SECONDS rc=0 elapsed room_start="${EPOCHREALTIME:-0}" room_end wait_owner why_unit="$1" pass_secs="${TICK_FOOTPRINT_WAIT_CACHE_SECS:-0}"
+  if [[ "${TICK_FOOTPRINT_WAIT_CACHE_VALID:-false}" == true && "${TICK_FOOTPRINT_DEFER:-false}" == true && -n "${TICK_FOOTPRINT_WAIT_CACHE[$1]:-}" ]] \
+    && { [[ -n "${TICK_FOOTPRINT_CAP:-}" ]] || { [[ "${TICK_FOOTPRINT_MUTEX_ENABLED:-}" == true && "${3:-true}" != true && "${TICK_FOOTPRINT_PREFLIGHT_STATUS:-}" == ready && "${TICK_FOOTPRINT_CONFLICT_VALID:-false}" == true ]] && [[ "${TICK_FOOTPRINT_PREFLIGHT_CONFLICT[$1]:-}" == "${TICK_FOOTPRINT_WAIT_CACHE[$1]}" ]]; }; }; then
+    if [[ -z "${TICK_FOOTPRINT_CAP:-}" ]]; then
+      TICK_FOOTPRINT_DEFERRED["$1"]="${TICK_FOOTPRINT_WAIT_CACHE[$1]}"; TICK_FOOTPRINT_DEFER_DETAIL["$1"]='source=unknown'
+      say "footprint wait unit=$1 owner=${TICK_FOOTPRINT_WAIT_CACHE[$1]} source=unknown"
+      pass_secs="${TICK_FOOTPRINT_PREFLIGHT_SECS:-0}"
+      room_end="${EPOCHREALTIME:-0}"; TICK_FOOTPRINT_ROOM_USEC=$((${TICK_FOOTPRINT_ROOM_USEC:-0} + 10#${room_end/./} - 10#${room_start/./}))
+      TICK_FOOTPRINT_ROOM_CALLS=$((${TICK_FOOTPRINT_ROOM_CALLS:-0} + 1)); TICK_FOOTPRINT_ROOM_WAITS=$((${TICK_FOOTPRINT_ROOM_WAITS:-0} + 1))
+    fi
+    dispatch_why "$1" footprint-wait
+    say "dispatch detail footprint_check unit=$1 secs=${pass_secs}s cache=hit"
+    say "dispatch detail room_footprint unit=$1 secs=${pass_secs}s"
+    return 1
+  fi
+  FOOTPRINT_CACHE_STATE=''
+  if [[ "${TICK_FOOTPRINT_WAIT_CACHE_VALID:-false}" == true ]]; then wait_owner="${TICK_FOOTPRINT_WAIT_CACHE[$1]:-}"; else wait_owner="$(jqf -r '.footprint_wait_owner // empty' <<<"${2:-null}")"; fi
   if [[ -n "${TICK_FOOTPRINT_CAP:-}" && "${TICK_FOOTPRINT_DEFER:-false}" == true && -n "$wait_owner" ]] \
     && footprint_wait_owner_active "$wait_owner"; then
     dispatch_why "$1" footprint-wait; return 1; fi
   # Repair reaches this twice (room_for, then the handler); the walk is sequential, so one unit is one candidate.
-  if [[ -n "${TICK_FOOTPRINT_CAP:-}" && "${TICK_FOOTPRINT_DEFER:-false}" == true && "$1" != "$TICK_FOOTPRINT_CAP_LAST" ]]; then
+  if [[ -n "${TICK_FOOTPRINT_CAP:-}" && "${TICK_FOOTPRINT_FIRST_PASS:-${TICK_FOOTPRINT_DEFER:-false}}" == true && "$1" != "$TICK_FOOTPRINT_CAP_LAST" ]]; then
     TICK_FOOTPRINT_CAP_LAST="$1"
     if (( ++TICK_FOOTPRINT_CAP_SEEN > TICK_FOOTPRINT_CAP )); then
       say "dispatch walk stopped at cap $TICK_FOOTPRINT_CAP footprint candidates: units from $1 wait for the next refill"
@@ -634,6 +660,15 @@ footprint_room() { # unit type; report checks that materially delay dispatch
       return 1
     fi
     TICK_FOOTPRINT_CAP_TRIED["$1"]=true
+  fi
+  if [[ "${TICK_FOOTPRINT_WAIT_CACHE_VALID:-false}" == true && "${TICK_FOOTPRINT_DEFER:-false}" == true && "${3:-true}" != true \
+    && "${TICK_FOOTPRINT_PREFLIGHT_STATUS:-}" == ready && "${TICK_FOOTPRINT_CONFLICT_VALID:-false}" == true \
+    && -n "${TICK_FOOTPRINT_CACHE[$1]+cached}" && -z "${TICK_FOOTPRINT_PREFLIGHT_CONFLICT[$1]:-}" && -z "$wait_owner" ]]; then
+    room_end="${EPOCHREALTIME:-0}"; TICK_FOOTPRINT_ROOM_USEC=$((${TICK_FOOTPRINT_ROOM_USEC:-0} + 10#${room_end/./} - 10#${room_start/./}))
+    TICK_FOOTPRINT_ROOM_CALLS=$((${TICK_FOOTPRINT_ROOM_CALLS:-0} + 1))
+    say "dispatch detail footprint_check unit=$1 secs=${TICK_FOOTPRINT_PREFLIGHT_SECS:-0}s cache=hit"
+    say "dispatch detail room_footprint unit=$1 secs=${TICK_FOOTPRINT_PREFLIGHT_SECS:-0}s"
+    return 0
   fi
   _footprint_room "$@" || rc=$?
   # No room left in the refill: the unit keeps waiting untouched, and the walk ends here.
@@ -662,6 +697,7 @@ footprint_convoy_alert() {
   wait_minutes="$(jqf -r '.footprint_mutex.convoy_wait_minutes // 15' <<<"$CFG")"
   [[ "$wait_minutes" =~ ^[1-9][0-9]*$ ]] || wait_minutes=15
   footprint_waiters_revalidate || return 1
+  if [[ "${TICK_FOOTPRINT_WAIT_CACHE_VALID:-false}" == true ]]; then footprint_convoy_alert_cached "$min_waiters" "$wait_minutes"; return; fi
   owners="$(jqf -r '[.units[] | select((.stage // "") | test("-pending$"))
     | select((.footprint_wait_owner // "") != "") | .footprint_wait_owner] | unique | .[]' "$UNITS")" || return 1
   while IFS= read -r owner; do

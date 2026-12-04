@@ -4,8 +4,17 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 engine="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 root="$test_env_root/luna-plugins-off"
-fake_bin="$root/bin"; mkdir -p "$fake_bin" "$root/scratch" "$root/host-sentinels"
+fake_bin="$root/bin"; mkdir -p "$fake_bin" "$root/scratch" "$root/host-sentinels" "$root/codex-home"
 fail() { printf 'luna-plugins-off.test.sh: %s\n' "$*" >&2; exit 1; }
+
+export CODEX_HOME="$root/codex-home"
+cat > "$CODEX_HOME/config.toml" <<'TOML'
+[mcp_servers.chrome-devtools-shared]
+command = "fake"
+
+[mcp_servers.gbrain]
+command = "fake"
+TOML
 
 # Fake codex: records its argv and worker sentinel directory, then checks the directory is empty.
 cat > "$fake_bin/codex" <<'SH'
@@ -27,7 +36,7 @@ printf 'MemAvailable: 8000000 kB\n' > "$root/meminfo"
 printf '999999999\n' > "$root/host-sentinels/context-mode-mcp-ready-host"
 export CODEX_ARGV_FILE="$root/codex.argv" CODEX_CONTEXT_MODE_DIR_FILE="$root/codex.context-mode-dir"
 export CONTEXT_MODE_MCP_SENTINEL_DIR="$root/host-sentinels"
-export LUNA_PROC_MEMINFO="$root/meminfo" WORKER_SCRATCH_ROOT="$root/scratch" PATH="$fake_bin:$PATH"
+export LUNA_PROC_MEMINFO="$root/meminfo" LUNA_WORKER_SLICE_DIR="$root/no-slice" WORKER_SCRATCH_ROOT="$root/scratch" PATH="$fake_bin:$PATH"
 printf 'Reply with one word.\n' > "$root/prompt.md"
 
 rm -f "$CODEX_ARGV_FILE" "$CODEX_CONTEXT_MODE_DIR_FILE"
@@ -37,13 +46,17 @@ run_status=0
 [[ -s "$CODEX_ARGV_FILE" ]] || fail "fake codex was never started"
 grep -Fq ' -c features.plugins=false ' "$CODEX_ARGV_FILE" \
   || fail "luna codex argv lacks -c features.plugins=false: $(cat "$CODEX_ARGV_FILE")"
+grep -Fq ' -c mcp_servers.chrome-devtools-shared.enabled=false ' "$CODEX_ARGV_FILE" \
+  || fail "luna codex argv does not disable chrome-devtools-shared"
+grep -Fq ' -c mcp_servers.gbrain.enabled=false ' "$CODEX_ARGV_FILE" \
+  || fail "luna codex argv does not disable gbrain"
 [[ -s "$CODEX_CONTEXT_MODE_DIR_FILE" ]] || fail "fake codex did not receive CONTEXT_MODE_MCP_SENTINEL_DIR"
 worker_sentinel_dir="$(<"$CODEX_CONTEXT_MODE_DIR_FILE")"
 [[ "$worker_sentinel_dir" == "$root/scratch/tmp/k1/context-mode-mcp-ready."* ]] \
   || fail "luna sentinel directory is outside its worker tmp: $worker_sentinel_dir"
 [[ -d "$worker_sentinel_dir" && -z "$(ls -A "$worker_sentinel_dir")" ]] \
   || fail "luna sentinel directory is missing or not empty: $worker_sentinel_dir"
-echo 'PASS bin/luna passes plugin-off args and an empty per-run context-mode sentinel directory'
+echo 'PASS bin/luna disables host MCPs and plugins and uses an empty per-run context-mode sentinel directory'
 
 context_mode_module="$test_host_home/.npm-global/lib/node_modules/context-mode/hooks/core/mcp-ready.mjs"
 if command -v node >/dev/null 2>&1 && [[ -r "$context_mode_module" ]]; then

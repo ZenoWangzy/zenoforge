@@ -1,14 +1,41 @@
 
 # ---------- 3b. 完成清理：终态单元回收 clone，台账瘦身，日志轮转 ----------
+scheduler_log_has_unread_rows() {
+  local state="$A/bell-state.json" initialized cursor lines
+  [[ -d "$A/.bell.lock" ]] && return 0
+  [[ -r "$state" ]] || return 1
+  initialized="$(jq -r '.monitor_initialized // false' "$state" 2>/dev/null)" || return 0
+  [[ "$initialized" == true ]] || return 1
+  cursor="$(jq -r '.scheduler_lines // empty' "$state" 2>/dev/null)" || return 0
+  [[ "$cursor" =~ ^[0-9]+$ ]] || return 0
+  lines="$(wc -l < "$LOG" | awk '{print $1}')"
+  (( lines != cursor ))
+}
+rotate_scheduler_log() (
+  if declare -F scheduler_scope_lib >/dev/null 2>&1; then scheduler_scope_lib scheduler-log || return 1; fi
+  if [[ -f "$LOG" ]] && (( $(wc -c < "$LOG") > 5242880 )); then
+    if ! declare -F scheduler_log_lock >/dev/null 2>&1 || scheduler_log_lock "$LOG"; then
+      if [[ -f "$LOG" ]] && (( $(wc -c < "$LOG") > 5242880 )) \
+        && ! scheduler_log_has_unread_rows \
+        && { [[ ! -f "$LOG.1" ]] || { gzip -c -- "$LOG.1" > "$LOG.1.tmp" && mv -f -- "$LOG.1.tmp" "$LOG.$(date -u +%Y%m%dT%H%M%S%N).gz"; }; }; then
+        mv -f "$LOG" "$LOG.1"
+      fi
+      if declare -F scheduler_log_unlock >/dev/null 2>&1; then scheduler_log_unlock; fi
+    fi
+  fi
+)
 rotate_logs() {
   local f
-  for f in "$LOG" "$A"/alerts/*.md; do
+  rotate_scheduler_log || return $?
+  find "$(dirname -- "$LOG")" -maxdepth 1 -type f -name "$(basename -- "$LOG").*.gz" -mtime +30 -delete 2>/dev/null || :
+  for f in "$A"/alerts/*.md; do
     [[ -f "$f" ]] || continue
     (( $(wc -c < "$f") > 5242880 )) && mv -f "$f" "$f.1"
   done
   if [[ -d "$AGENT_HOME/logs" ]]; then
     find "$AGENT_HOME/logs" -maxdepth 1 -type f -name 'triage-triage-batch-*.log' -mtime +7 -delete 2>/dev/null || :
   fi
+  rotate_ci_flake_evidence
   rotate_loop_out
   rotate_gh_measure
   return 0
@@ -26,10 +53,45 @@ rotate_loop_out() {
 }
 
 rotate_gh_measure() {
-  local f="${ZF_GH_MEASURE_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/measure/gh-calls.tsv}"
+  local f default_file="${ZF_GH_MEASURE_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/measure/gh-calls.tsv}" git_file="${ZF_GIT_MEASURE_FILE:-}"
   local limit="${ZF_GH_MEASURE_MAX_BYTES:-67108864}"
-  [[ -f "$f" ]] && (( $(wc -c < "$f") > limit )) || return 0
-  mv -f -- "$f" "$f.1"
+  for f in "$default_file" "$git_file"; do
+    [[ -n "$f" && -f "$f" ]] && (( $(wc -c < "$f") > limit )) || continue
+    mv -f -- "$f" "$f.1"
+  done
+}
+
+ci_flake_retention_cutoff() {
+  date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-7d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null
+}
+
+ci_flake_retention_filter() {
+  local cutoff="$1" file="$2"
+  awk -F '\t' -v cutoff="$cutoff" \
+    '$1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ && $1 < cutoff {next} {print}' \
+    "$file"
+}
+
+rotate_ci_flake_evidence() {
+  local f="${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/logs/ci-flakes.log" cutoff snapshot="" latest_snapshot="" lock_fd status=0
+  [[ -f "$f" ]] || return 0
+  cutoff="$(ci_flake_retention_cutoff)" || return 0
+  exec {lock_fd}>>"$f.lock" || return 0
+  if ! flock -x "$lock_fd"; then exec {lock_fd}>&-; return 0; fi
+  snapshot="$(mktemp "$f.XXXXXX")" || status=$?
+  if (( status == 0 )); then latest_snapshot="$(mktemp "$f.XXXXXX")" || status=$?; fi
+  if (( status == 0 )) \
+    && ci_flake_retention_filter "$cutoff" "$f" > "$snapshot" \
+    && ! cmp -s "$snapshot" "$f" \
+    && ci_flake_retention_filter "$cutoff" "$f" > "$latest_snapshot" \
+    && ! cmp -s "$latest_snapshot" "$f"; then
+    mv -f -- "$latest_snapshot" "$f" || :
+  fi
+  [[ -z "$snapshot" ]] || rm -f -- "$snapshot" || :
+  [[ -z "$latest_snapshot" ]] || rm -f -- "$latest_snapshot" || :
+  flock -u "$lock_fd" || :
+  exec {lock_fd}>&-
+  return 0
 }
 
 rescue_unpushed_ref_commit() {
@@ -154,7 +216,7 @@ rescue_merge_head() { # clone -> 0 once no merge is in progress; else RESCUE_REF
     fi
     return 1
   fi
-  tick="$(jq -r '.tick_seconds // 120' "$A/config.json" 2>/dev/null)"; [[ "$tick" =~ ^[0-9]+$ ]] || tick=120
+  tick="$(jq -r '.tick_seconds // 120' <<<"$CFG" 2>/dev/null)"; [[ "$tick" =~ ^[0-9]+$ ]] || tick=120
   if (( owner != 1 )) || (( ${NOW_EPOCH:-$(date +%s)} - $(stat -c %Y "$mh") <= tick )); then
     RESCUE_REFUSED="MERGE_HEAD in progress"; return 1
   fi
