@@ -34,6 +34,11 @@ engine_repo=${ZF_LOCAL_CLONE:-$repo_root}
 engine_repo=$(git -C "$engine_repo" rev-parse --show-toplevel 2>/dev/null) \
   || { echo "pin-vecta: engine checkout is not a git repository: ${ZF_LOCAL_CLONE:-$repo_root}" >&2; exit 2; }
 
+agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
+state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
+pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
+active_engine_sha=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
+  bash "$repo_root/engine/engine-pin.sh" current 2>/dev/null) || active_engine_sha=''
 if [[ "$selection_input" =~ ^[0-9a-f]{7,39}$ && ! "$selection_input" =~ ^[0-9a-f]{40}$ ]]; then
   printf 'pin-vecta: refusing pin selected sha=%s reason=engine SHA must be a full commit SHA\n' "$selection_input" >&2
   exit 2
@@ -71,16 +76,11 @@ if ((engine_pin)); then
 elif ! git -C "$engine_repo" cat-file -e "$engine_sha^{commit}" 2>/dev/null; then
   git -C "$engine_repo" fetch -q origin "$engine_sha" 2>/dev/null \
     || git -C "$engine_repo" fetch -q origin main 2>/dev/null \
-    || { echo "pin-vecta: published engine commit is unavailable: $engine_sha" >&2; exit 2; }
+    || { printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine commit is unavailable in the checkout\n' "$engine_sha" "${active_engine_sha:-unavailable}" >&2; exit 2; }
 fi
 git -C "$engine_repo" cat-file -e "$engine_sha^{commit}" 2>/dev/null \
-  || { echo "pin-vecta: published engine commit is unavailable: $engine_sha" >&2; exit 2; }
+  || { printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine commit is unavailable in the checkout\n' "$engine_sha" "${active_engine_sha:-unavailable}" >&2; exit 2; }
 
-agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
-state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
-pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
-active_engine_sha=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
-  bash "$repo_root/engine/engine-pin.sh" current 2>/dev/null) || active_engine_sha=''
 if [[ ! "$engine_sha" =~ ^[0-9a-f]{40}$ ]]; then
   printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine SHA must be a full commit SHA\n' \
     "$engine_sha" "${active_engine_sha:-unavailable}" >&2
