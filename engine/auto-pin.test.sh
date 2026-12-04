@@ -133,7 +133,7 @@ printf '%s|%s|%s|%s\n' "$ZF_ENGINE_DIR" "$ZF_REPO_DIR" "$ZF_CONFIG_ROOT" "${ZF_P
 TIMERS
 chmod +x "$converge_engine/pipeline-timers.sh"
 mkdir -p "$AGENT_HOME"
-ln -s "$converge_engine" "$AGENT_HOME/engine-live"
+ln -sfn "$converge_engine" "$AGENT_HOME/engine-live"
 export ZF_AUTO_PIN_TOOL_CLONE=$converge_tool TIMER_CALLS=$tmp/timer-calls SYNC_RC=1
 : > "$PIN_CALLS"
 c_converge=$(commit converge-retry); before=$(last)

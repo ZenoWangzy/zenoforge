@@ -290,7 +290,7 @@ unmounted_head=$(git -C "$unmounted_target" rev-parse HEAD)
 unmounted_refs=$(git -C "$unmounted_target" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
 unmounted_remote=$(git --git-dir="$tmp/unmounted-origin.git" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
 unmounted_manifest=$(target_manifest "$unmounted_target")
-mv "$unmounted_target" "$tmp/unmounted-target"
+mv "$unmounted_target" "$tmp/unmounted-target-hidden"
 if ! PIN_SKIP_STATE_SEED=1 PIN_CONFIG_ARGUMENT="$tmp/no-target-checkout" \
   run_pin "$tmp/unmounted.calls" "$tmp/unmounted.scopes" "$unmounted_agent" "$tmp/no-target-checkout" --engine-pin \
   > "$tmp/unmounted.out" 2>&1; then
@@ -302,7 +302,7 @@ grep -Fq "pin-vecta: selected sha=$new_engine active sha=$old_engine desired sha
 grep -Fq 'MIGRATION_GATE_LOADED=active' "$unmounted_state/engine-pin-configs/$new_engine/scripts/release/lib-migration-gate.sh" \
   || fail 'pin preparation did not use the host active engine gate'
 [[ ! -e "$tmp/no-target-checkout" ]] || fail 'pin preparation created a target checkout'
-mv "$tmp/unmounted-target" "$unmounted_target"
+mv "$tmp/unmounted-target-hidden" "$unmounted_target"
 assert_target_unchanged "$unmounted_target" "$tmp/unmounted-origin.git" \
   "$unmounted_head" "$unmounted_refs" "$unmounted_remote" "$unmounted_manifest"
 ok 'pin preparation uses host state and the engine checkout with no target mounted'

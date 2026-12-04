@@ -29,6 +29,7 @@ case_dir() {
   mkdir -p "$ZF_AUTO_PIN_HOME" "$ZF_STATE_HOME" "$engine/tools" "$engine/engine"
   : > "$CANDIDATE_CALLS"
   cp "$repo/tools/main-red-revert.sh" "$engine/tools/main-red-revert.sh"
+  cp -R "$repo/engine/lib.d" "$engine/engine/lib.d"
   cp "$repo/engine/engine-pin.sh" "$engine/engine/engine-pin.sh"
   g=$(put base base baseline)
   mkdir -p "$AGENT_HOME/engine-versions/$g/engine"
