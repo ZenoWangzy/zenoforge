@@ -139,7 +139,7 @@ room_for() { return 1; }
 dispatch_capacity_free() { return 0; }
 say() { :; }
 orphan_issue_states() { if [[ -n "${ISSUE_LABEL_STATES:-}" ]]; then printf '%s\n' "$ISSUE_LABEL_STATES"; else printf '{}\n'; fi; }
-dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
+dispatch_issue_collect() { DISPATCH_ISSUE_STATES="$(orphan_issue_states "$@")"; }
 CFG='{"auto_dispatch_new_prs":true,"intake_priority":{"teammate_pr_authors":["other"],"reporter_label":"other"}}'
 FOCUS_MODE=all
 printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:example"]}]}' > "$UNITS"
@@ -226,6 +226,19 @@ MAX_PENDING_REVIEWS=1 register_new_prs
 SCHEDULER_SCOPE_LIB_DIR="$ENGINE_ROOT/engine/lib.d"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/lib-bridge.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch.sh"
+dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
+(
+  TICK_DISPATCH_PENDING_ACTIVE=true
+  dispatch_skip() { :; }
+  dispatch_why_reason() { :; }
+  unit='{"issue":2}'
+  DISPATCH_TEAMMATE_CLAIMS=''
+  dispatch_teammate_claim_allows_start issue-2 "$unit" || { echo 'empty claim snapshot held an unclaimed issue'; exit 1; }
+  DISPATCH_TEAMMATE_CLAIMS=unknown
+  if dispatch_teammate_claim_allows_start issue-2 "$unit"; then echo 'unavailable claim snapshot allowed a new issue'; exit 1; fi
+  DISPATCH_TEAMMATE_CLAIMS=2
+  if dispatch_teammate_claim_allows_start issue-2 "$unit"; then echo 'claimed issue was allowed to start'; exit 1; fi
+)
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/lock-free-calls.sh"
 release_scheduler_lock() { SCHED_LOCK_HELD=false; }
 reacquire_scheduler_lock_timed() { SCHED_LOCK_HELD=true; }

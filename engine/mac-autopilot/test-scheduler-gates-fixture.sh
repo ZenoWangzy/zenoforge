@@ -48,7 +48,6 @@ copy_decision_stage_map() {
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fixture="$test_env_root/gates"
-REPO=test/repo
 sup="$fixture/supervisor"
 mkdir -p "$fixture/bin"
 ln -sf "$script_dir/test-gh-shim.sh" "$fixture/bin/gh"
@@ -82,6 +81,7 @@ printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' >
 unset REQUIRED_PR_CHECKS_FILE
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
+REPO=test/repo
 [[ "$REQUIRED_PR_CHECKS_FILE" == "$fixture/repo/.zenoforge/mac-autopilot/required-pr-checks.json" ]] || {
   echo 'scheduler-gates.test.sh: target required checks override did not win' >&2
   exit 1

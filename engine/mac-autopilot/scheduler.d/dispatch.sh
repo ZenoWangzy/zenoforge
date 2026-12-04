@@ -67,7 +67,7 @@ dispatch_teammate_claim_allows_start() {
   local unit_id="$1" unit_json="$2" issue
   issue="$(jqf -r '.issue // empty' <<<"$unit_json")" || return 1
   [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 0
-  if [[ "${DISPATCH_TEAMMATE_CLAIMS:-unknown}" == unknown ]]; then
+  if [[ "${DISPATCH_TEAMMATE_CLAIMS-unknown}" == unknown ]]; then
     dispatch_skip teammate-claim-unavailable
     dispatch_why_reason "$unit_id" "teammate claim state unavailable issue=#$issue"
     return 1

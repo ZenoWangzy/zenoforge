@@ -132,7 +132,7 @@ done
   ready_changes_requested_sweep() { :; }
   for snapshot_lock in true false; do
     write_workers 7
-    TICK_PRS='[]'; dispatch_calls=0; snapshot_calls=0; : > "$LOG"; SCHED_LOCK=''; SCHED_LOCK_HELD="$snapshot_lock"
+    TICK_PRS='[]'; dispatch_calls=0; snapshot_calls=0; : > "$LOG"; SCHED_LOCK="$fixture/snapshot-lock"; SCHED_LOCK_HELD="$snapshot_lock"
     dispatch_pending false
     [[ "$snapshot_calls" == 1 && "$dispatch_calls" == 0 ]] && grep -Fq 'capacity 8/8' "$LOG" || fail "a worker added during the issue snapshot was missed by the capacity check (lock=$snapshot_lock snapshots=$snapshot_calls calls=$dispatch_calls log=$(cat "$LOG"))"
   done
