@@ -3505,7 +3505,7 @@ gh() {
   esac
 }
 NOW_EPOCH=$((NOW_EPOCH + 1))
-pr_branch_writer_gate_for_branch() { return 0; } # this fixture has no PR doc for the ownership stub; the restack is what is under test
+pr_branch_writer_gate_for_branch() { return 0; }
 set_unit issue-2 '.dep_wait_delivery = .blocked_on' # a marked child still frees on a real delivery
 release_dependency_blocks
 stack_child_released="$(command git --git-dir="$stack_remote" rev-parse refs/heads/agent/issue-2)"
