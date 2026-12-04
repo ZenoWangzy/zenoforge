@@ -7,6 +7,97 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd -- "$script_dir/../.." && pwd -P)"
 fail() { echo "node_health.test.sh: $*" >&2; exit 1; }
+python3 - "$script_dir" <<'TRAFFIC' || fail 'daily network traffic scoring or alert failed'
+import datetime as dt, json, os, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import health_standards, node_health, traffic_health
+metric = traffic_health.METRIC_ID
+assert metric in node_health.CRITERIA and metric in node_health.MEANING and metric in node_health.SOURCE
+assert f"`{metric}`" in Path(sys.argv[1], "NODE-HEALTH.md").read_text()
+def write_day(home, day, rx, tx, categories, partial=False):
+    path = Path(home, "metrics", f"traffic-{day:%Y-%m-%d}.jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    coverage = {"partial": True} if partial else {"complete": True}
+    path.write_text(json.dumps({"daily": {"rx_bytes": rx, "tx_bytes": tx,
+        "category_rx_bytes": categories, "coverage": coverage}}) + "\n")
+    return path
+def scored(value, bounds):
+    criteria = {metric: ("host", "daily wire traffic", *bounds)}
+    if len(bounds) == 2:
+        criteria[metric] += (False,)
+    return node_health.score({metric: value}, criteria)[0]
+def no_alert(home, runtime, value, detail, now):
+    row = scored(value, node_health.CRITERIA[metric][2:])
+    health_standards.write_health_alerts(runtime, home, [row], now, str, lambda: "NODE-HEALTH.md",
+        {metric: detail} if detail else {})
+    assert not Path(runtime, "alerts", "node-health.md").exists()
+with tempfile.TemporaryDirectory() as root:
+    home, runtime = Path(root, "home"), Path(root, "breach")
+    now = dt.datetime.now(dt.timezone.utc)
+    today = now.date()
+    complete = write_day(home, today - dt.timedelta(days=1), 24_000_000_000, 1_000_000_000,
+        {"github": 20_000_000_000, "other": 4_000_000_000})
+    partial = write_day(home, today, 90_000_000_000, 0, {"ignored": 90_000_000_000}, True)
+    value, detail = traffic_health.collect(home)
+    assert value == 25 and detail == "largest-category=github", (value, detail)
+    assert traffic_health.baseline(home) is None
+    assert scored(value, node_health.CRITERIA[metric][2:])[-1] == "OK"
+    no_alert(str(home), str(Path(root, "measured-only")), value, detail, now)
+    row = scored(value, (10, 20))
+    assert row[-1] == "UNHEALTHY", row
+    health_standards.write_health_alerts(str(runtime), str(home), [row], now, str,
+        lambda: "NODE-HEALTH.md", {metric: detail})
+    alert = Path(runtime, "alerts", "node-health.md").read_text()
+    assert f"metric={metric}" in alert and "largest-category=github" in alert, alert
+    write_day(home, today - dt.timedelta(days=1), 9_000_000_000, 1_000_000_000, {"github": 8_000_000_000})
+    value, detail = traffic_health.collect(home)
+    assert value == 10 and scored(value, (10, 20))[-1] == "OK", value
+    complete.unlink()
+    value, detail = traffic_health.collect(home)
+    assert value is None and detail is None
+    no_alert(str(home), str(Path(root, "partial-only")), value, detail, now)
+    partial.unlink()
+    value, detail = traffic_health.collect(home)
+    assert value is None and detail is None
+    no_alert(str(home), str(Path(root, "empty")), value, detail, now)
+with tempfile.TemporaryDirectory() as root:
+    home = Path(root, "home")
+    today = dt.datetime.now(dt.timezone.utc).date()
+    for days_ago, tenths in ((15, 10), (6, 20), (5, 30), (4, 41), (3, 50), (2, 62), (1, 122)):
+        write_day(home, today - dt.timedelta(days=days_ago), tenths * 80_000_000,
+            tenths * 20_000_000, {"largest": tenths * 70_000_000})
+    write_day(home, today, 99_000_000_000, 0, {"partial": 99_000_000_000}, True)
+    value, detail = traffic_health.collect(home)
+    baseline = traffic_health.baseline(home)
+    assert value == 12.2 and detail == "largest-category=largest", (value, detail)
+    assert baseline == {"healthy": 5, "unhealthy": 7, "samples": 7,
+        "start": (today - dt.timedelta(days=15)).isoformat(), "end": (today - dt.timedelta(days=1)).isoformat()}, baseline
+    criteria, bases, counts = {metric: node_health.CRITERIA[metric]}, {}, {}
+    traffic_health.collect(home, criteria, bases, counts)
+    assert criteria[metric][2:] == (5, 7, False) and counts[metric] == 7, (criteria, counts)
+    assert bases[metric] == f"7 complete UTC days {baseline['start']} through {baseline['end']}; median=5 GB, p90=7 GB, rounded up", bases
+    row = scored(value, (baseline["healthy"], baseline["unhealthy"], False))
+    assert row[-1] == "UNHEALTHY"
+    runtime = Path(root, "baseline-breach")
+    health_standards.write_health_alerts(str(runtime), str(home), [row], dt.datetime.now(dt.timezone.utc), str,
+        lambda: "NODE-HEALTH.md", {metric: detail})
+    alert = Path(runtime, "alerts", "node-health.md").read_text()
+    assert "unhealthy-bound=7" in alert and "largest-category=largest" in alert, alert
+    assert "median" in Path(sys.argv[1], "NODE-HEALTH.md").read_text()
+with tempfile.TemporaryDirectory() as root:
+    home = Path(root, "home")
+    today = dt.datetime.now(dt.timezone.utc).date()
+    for days_ago, tenths in ((31, 10), (6, 20), (5, 30), (4, 41), (3, 50), (2, 62), (1, 122)):
+        write_day(home, today - dt.timedelta(days=days_ago), tenths * 80_000_000,
+            tenths * 20_000_000, {"largest": tenths * 70_000_000})
+    write_day(home, today, 99_000_000_000, 0, {"partial": 99_000_000_000}, True)
+    assert traffic_health.baseline(home) is None
+    value, detail = traffic_health.collect(home)
+    assert value == 12.2 and detail == "largest-category=largest", (value, detail)
+    assert scored(value, node_health.CRITERIA[metric][2:])[-1] == "OK"
+    no_alert(str(home), str(Path(root, "stale-baseline")), value, detail, dt.datetime.now(dt.timezone.utc))
+TRAFFIC
 config_root="$test_env_root/config/.zenoforge"
 mkdir -p "$config_root/state" "$config_root/mac-autopilot"
 cp "$script_dir/NODE-HEALTH.md" "$config_root/mac-autopilot/NODE-HEALTH.md"

@@ -114,6 +114,7 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | workers | local test Postgres reachable (`workers.local_test_db`, TCP probe of `PGTEST_URL`) | historical availability metric; implement/repair workers leave test execution to PR CI | 1 | 0 | — |
 | host | host services from `host-prereqs.json` that do not answer (`host.prereqs_missing`; names printed as `host missing:`) | every dependency of a machine is declared and probed (infrastructure as code) | 0 | ≥ 1 | — |
 | host | GitHub fetch/API network failures per hour from the user journal (`host.github_net_failures_per_hour`): final `origin fetch failed`, `git fetch: timed out after`, `api.github.com` TLS handshake timeout | every unit that talks to GitHub reaches it (on WSL only through the egress proxy) | ≤ 2 | ≥ 10 | — |
+| host | daily network wire traffic total, GB (`host.network_gb_per_day`; sum rx + tx for the newest complete UTC day in the latest 14 UTC days; partial days are skipped; no readable complete day is NO-DATA) | compares each day against its recent complete-day distribution | `ceil(median)` of the latest up to 14 complete UTC days within a 30-day lookback, once at least 7 exist | `ceil(p90)` of those days; the scorecard `standard_basis` records sample count, date range and rounded bounds | fewer than 7 complete days in the 30-day lookback stays measured-only with no alert; the lookback bounds file reads and prevents stale baselines |
 | GitHub | GraphQL points used in the current rate-limit hour (`gh_budget.graphql_used_per_hour`); `--alert` records an unhealthy metric once per hour | factory target is at most 600 points/h; alert at the 2,500-point threshold | ≤ 600 | ≥ 2,500 | latest `resources.graphql.used` from the once-a-minute `rate_limit` sample |
 | GitHub | counted REST requests used in the current rate-limit hour (`gh_budget.rest_used_per_hour`); `--alert` records an unhealthy metric once per hour | factory target is at most 2,000 requests/h; alert at the 3,500-request threshold | ≤ 2,000 | ≥ 3,500 | latest `resources.core.used` from the once-a-minute `rate_limit` sample |
 | intake | open `ready-for-agent` issues whose units all ended (`intake.closed_units_open_issues`; ids printed as `closed units under open issues:`) | intake's terminal skip starts no worker for these and logs them only as one aggregated line, so each is a stopped ticket nobody is told about (2026-11-06: 8 rows) | 0 | 10 | — |
@@ -263,8 +264,9 @@ The merge lane can rerun a check that admission cancelled before `ci_wip_wait` i
 `ci deferred`), so a day's count is one grep.
 
 The harvest group is a station process too (`scheduler.sh --harvest-station`, `scheduler.d/harvest-station.sh`): `loop.sh` starts a
-detached pass every 60 s (`AUTOPI_HARVEST_STATION_SECONDS`, kill at 600 s) that runs `harvest_workers`, the claim sweeps,
-`self_check_harvest`, `precheck_harvest` and `recover_orphans` with a 240 s bound (`AUTOPI_HARVEST_STATION_LIMIT_SECONDS`). It takes
+detached pass every 60 s (`AUTOPI_HARVEST_STATION_SECONDS`, kill at 600 s) that runs `precheck_harvest`, `recover_orphans` and `self_check_harvest` first under the snapshot lock (local ledger, so
+they run even when `harvest_workers` spends the whole bound), then `harvest_workers` and the claim sweeps with a 240 s bound
+(`AUTOPI_HARVEST_STATION_LIMIT_SECONDS`). It takes
 the ledger lock one worker at a time, so the tick, refill and merge lane run between workers, and it re-checks under the lock
 that a worker is still unharvested. It reads at most 16 rows from the named `workers.json` buffer per pass by default; set
 `AUTOPI_HARVEST_STATION_BATCH_SIZE` to change that bound. A worker exit wakes harvest directly. The full tick and refill run that
