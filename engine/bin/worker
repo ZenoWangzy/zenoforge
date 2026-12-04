@@ -99,6 +99,26 @@ fi
 d="$S/luna/$key"
 mkdir -p "$S/tmp" "$d"
 printf '[%s] factory=%s worker=%s prepared\n' "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" >> "$d/placement.log"
+worker_model_policy_config() {
+  source "$B/../config.sh" >/dev/null 2>&1 || return 1
+  printf '%s\n%s\n%s\n' "$ZF_ENGINE_DIR" "$ZF_CONFIG_ROOT" "$(zf_config_file model-policy.default.json 2>/dev/null || true)"
+}
+worker_model_policy_loaded=0
+fallback_model_allowed() {
+  if (( ! worker_model_policy_loaded )); then
+    local -a worker_model_policy_paths=()
+    mapfile -t worker_model_policy_paths < <(worker_model_policy_config)
+    worker_model_policy_engine_dir=${worker_model_policy_paths[0]:-${ZF_ENGINE_DIR:-$B/..}}
+    worker_model_policy_config_root=${worker_model_policy_paths[1]:-${ZF_CONFIG_ROOT:-}}
+    MODEL_POLICY_DEFAULT=${MODEL_POLICY_DEFAULT:-${worker_model_policy_paths[2]:-$B/../model-policy.default.json}}
+    MODEL_POLICY_FILE=${MODEL_POLICY_FILE:-${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}/model-policy.json}
+    source "$B/../lib.d/model-policy.sh" || return 1
+    worker_model_policy_loaded=1
+  fi
+  ZF_ENGINE_DIR="$worker_model_policy_engine_dir" ZF_CONFIG_ROOT="$worker_model_policy_config_root" \
+    MODEL_POLICY_DEFAULT="$MODEL_POLICY_DEFAULT" MODEL_POLICY_FILE="$MODEL_POLICY_FILE" \
+    model_policy_model_allowed_for_role "$1" work
+}
 model=${CODEX_MODEL:-gpt-6-luna}
 round_model=$model
 model_fallbacks=''
@@ -173,7 +193,7 @@ if [[ -f $S/luna/rounds.log ]] && awk -v key="$key" '
   wanted != "" && ticket($2) == wanted && $4 ~ /^rc=[0-9]+$/ && $4 != "rc=0" && $4 != "rc=143" { failed++ }
   END { exit !(failed >= 2) }
 ' "$S/luna/rounds.log"; then
-  model_not_found_cached gpt-6.1-terra || model=gpt-6.1-terra
+  if ! model_not_found_cached gpt-6.1-terra && fallback_model_allowed gpt-6.1-terra; then model=gpt-6.1-terra; fi
 fi
 b=${WORKER_BACKEND:-}  # 10-28: zc's 84% failure was our wrapper (json output, Built-in fatal), fixed
 inflight() { local n=0 f; for f in "$S"/luna/*/backend; do [[ $(cat "$f" 2>/dev/null) == "$1" && ! -f ${f%/backend}/rc ]] && n=$((n+1)); done; echo "$n"; }
@@ -401,15 +421,38 @@ output_has_meaningful_delta() {
   done <<< "$delta"
   (( meaningful ))
 }
+provider_model_not_found_event() {
+  local events
+  [[ -r $d/events.jsonl ]] || return 1
+  events=$(grep -E '^\{"type"[[:space:]]*:[[:space:]]*"(error|turn[.]failed)"' "$d/events.jsonl" 2>/dev/null || true)
+  [[ -n $events ]] || return 1
+  jq -e -s --arg model "$model" '
+    any(.[]; . as $event
+      | ($event.type == "error" or $event.type == "turn.failed")
+      and (
+        (($event.error.code? // $event.code? // "") | tostring | ascii_downcase) == "model_not_found"
+        or (
+          $event.type == "error"
+          and (
+            ([$event.message?, $event.error.message?] | map(select(type == "string")) | join(" ") | ascii_downcase) as $message
+            | (([$event.status?, $event.status_code?, $event.error.status?, $event.error.status_code?, $event.code?, $event.error.code?]
+                | any(.[]; tostring | test("(^|[^0-9])404([^0-9]|$)"))) or ($message | test("(^|[^0-9])404([^0-9]|$)")))
+              and ($message | contains($model | ascii_downcase))
+          )
+        )
+      )
+    )
+  ' <<< "$events" >/dev/null 2>&1
+}
 model_failure_reason() {
   local evidence log
   evidence=$(
-    grep -Ei '"type"[[:space:]]*:[[:space:]]*"(error|turn[.]failed)"|^[[:space:]]*\{[[:space:]]*"error"[[:space:]]*:' "$d/events.jsonl" 2>/dev/null || true
+    grep -E '^\{"type"[[:space:]]*:[[:space:]]*"(error|turn[.]failed)"' "$d/events.jsonl" 2>/dev/null || true
     for log in "$d/stderr.log" "$d/backend-run.stderr.log"; do
       [[ -f $log ]] && fatal_stderr_without_model_refresh "$log"
     done
   )
-  if grep -Eiq 'model_not_found|model.{0,80}(not supported|unsupported)|not supported.{0,80}model' <<< "$evidence"; then
+  if provider_model_not_found_event || grep -Eiq 'model_not_found|model.{0,80}(not supported|unsupported)|not supported.{0,80}model' <<< "$evidence"; then
     echo unsupported
   elif grep -Eiq 'selected[[:space:]]+model.{0,80}capacity|(^|[^[:alnum:]_])at[[:space:]]+capacity([^[:alnum:]_]|$)' <<< "$evidence"; then
     echo capacity
@@ -546,7 +589,7 @@ run_backend() {
 }
 
 run_with_model_fallback() {
-  local backend=$1 reason from next delay=1 candidate i entry
+  local backend=$1 reason from next delay=1 candidate i entry untried_allowed=0
   local -A attempted=()
   if [[ $backend != luna ]]; then run_backend "$backend"; return; fi
   while :; do
@@ -567,12 +610,21 @@ run_with_model_fallback() {
       [[ -n $reason ]] || return
       if [[ $reason == unsupported ]]; then
         unsupported_models[$model]=1
-        cache_model_not_found "$model"
+        provider_model_not_found_event && cache_model_not_found "$model"
       fi
-      if [[ $model == gpt-6.1-sol && ( $reason == capacity || $reason == overload ) ]]; then
+      if [[ $reason != retry-stalled ]]; then
+        untried_allowed=0
+        for candidate in gpt-6-luna gpt-6.1-terra gpt-6.1-sol; do
+          if fallback_model_allowed "$candidate" && [[ -z ${unsupported_models[$candidate]+x} ]] &&
+            ! model_not_found_cached "$candidate" && [[ -z ${attempted[$candidate]+x} ]]; then
+            untried_allowed=1; break
+          fi
+        done
+      fi
+      if [[ $reason != retry-stalled ]] && (( ! untried_allowed )); then
         run_rc=1
         run_reason=''
-        printf '%s\n' 'model-fallback exhausted: gpt-6-luna gpt-6.1-terra gpt-6.1-sol all busy' >&2
+        printf '%s\n' 'model-fallback exhausted: no untried allowed model remains' >&2
         return
       fi
     fi
@@ -583,7 +635,7 @@ run_with_model_fallback() {
         gpt-6.1-terra) candidate=gpt-6.1-sol ;;
         *) candidate=gpt-6-luna ;;
       esac
-      if [[ -z ${unsupported_models[$candidate]+x} ]] && ! model_not_found_cached "$candidate"; then next=$candidate; break; fi
+      if fallback_model_allowed "$candidate" && [[ -z ${unsupported_models[$candidate]+x} ]] && ! model_not_found_cached "$candidate"; then next=$candidate; break; fi
     done
     [[ -n $next ]] || { run_rc=1; run_reason=''; return; }
     model=$next
