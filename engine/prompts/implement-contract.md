@@ -121,10 +121,10 @@ what was tried, what failed and why, the final choice, and how it was verified.
 
 End `## decision-log` with `Next lever: <next change for 10x less lead time or escapes> | evidence: <file:line or number> | proof: <outside check>`, or `Next lever: none`. Do not build it here.
 
-For parseable `## Acceptance criteria`, add `## acceptance-criteria coverage`
-with exactly columns `Acceptance criterion` and `Production call site (file:line)`,
-one row per criterion. Copy each criterion verbatim; cite an existing production
-`file:line` in the candidate branch. Omit the table if none parse.
+Parseable criteria need `## acceptance-criteria coverage` with columns
+`Acceptance criterion` and `Production call site (file:line)`. Verbatim row per
+criterion; cite production `file:line`. Omit if none parse.
+Indented `Judge: <command>` runs on candidate within self-check timeout; failure returns command/output to repair.
 
 Write no code comments: record a non-obvious decision in an ADR (docs/adr/) and file an issue for a shortcut.
 

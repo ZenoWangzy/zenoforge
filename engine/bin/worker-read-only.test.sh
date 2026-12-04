@@ -28,6 +28,14 @@ case ${0##*/} in
   codex) [[ " $* " == *' -s read-only '* ]] || exit 1 ;;
   zcode) [[ " $* " == *' --mode plan '* ]] || exit 1 ;;
 esac
+if [[ ${TEST_BWRAP_START_FAILURE:-0} == 1 && ${0##*/} == codex ]]; then
+  output_file=''
+  while (($#)); do
+    if [[ $1 == -o && $# -gt 1 ]]; then output_file=$2; shift 2; else shift; fi
+  done
+  printf '%s\n' 'bwrap: setting up uid map: Permission denied' > "$output_file"
+  exit 0
+fi
 set +e
 printf changed > "$TEST_WORKTREE/seed"
 first=$?
@@ -115,6 +123,31 @@ BRIEF
   [[ $(cat "$report") == 'agent ran' ]]
   grep -Fq 'ROI skipped; reason=read-only brief' "$root/scratch/luna/read-only-$backend/placement.log"
 done
+bwrap_report="$root/reports/bwrap.txt"
+bwrap_brief="$root/home/.zenoforge/briefs/bwrap.md"
+cat > "$bwrap_brief" <<BRIEF
+Kind: read-only
+Prior art: https://docs.github.com/en/rest/issues/timeline Theory: systems
+Existing path: engine/bin/worker:21
+Real shape: a single input record from a fixture
+Report: $bwrap_report
+BRIEF
+status=0
+timeout 10 env HOME="$root/home" AGENT_HOME="$root/agent-home" PATH="$root/bin:$PATH" \
+  WORKER_SCRATCH_ROOT="$root/bwrap-scratch" WORKER_BACKEND=luna ZF_WORKER_HOST=local \
+  ZF_WORKER_REMOTE_INNER=1 ZF_WORKER_REMOTE_SCOPE_NAME=zf-remote-test-12345678 \
+  WORKER_STALL_SECONDS=20 WORKER_HEALTH_INTERVAL_SECONDS=0.1 ZCODE_BIN="$root/bin/zcode" \
+  TEST_WORKTREE="$root/worktree" TEST_OTHER_WORKTREE="$root/other-worktree" \
+  TEST_REPORT="$bwrap_report" TEST_OUTSIDE="$root/outside" TEST_BWRAP_START_FAILURE=1 \
+  bash "$bin/worker" read-only-bwrap "$root/non-git-cwd" "$bwrap_brief" \
+  > "$root/bwrap.stdout" 2> "$root/bwrap.stderr" || status=$?
+[[ $status != 0 ]] || { printf 'worker with a failed bwrap sandbox returned rc=0\n' >&2; exit 1; }
+[[ $(cat "$root/bwrap-scratch/luna/read-only-bwrap/rc") != 0 ]] || {
+  printf 'worker recorded rc=0 after bwrap failed\n' >&2
+  exit 1
+}
+grep -Fq 'SANDBOX-START-FAILED: bwrap uid map Permission denied' \
+  "$root/bwrap-scratch/luna/read-only-bwrap/failover"
 startup_brief="$root/startup-failure.md"
 printf '%s\n' 'Issue: #42' > "$startup_brief"
 status=0

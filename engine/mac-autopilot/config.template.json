@@ -176,6 +176,9 @@
     "enabled": false,
     "hold": null
   },
+  "dora_metrics": {
+    "targets": {}
+  },
   "precheck": false,
   "implement_command_cap": 230
 }

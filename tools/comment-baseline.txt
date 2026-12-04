@@ -731,7 +731,6 @@
 17	engine/sweep-merges.test.sh
 38	engine/sweep-unlabeled-issues.test.sh
 3	engine/sync-matt-skills.test.sh
-3	engine/syntax-only-landing.test.sh
 2	engine/systemd/build-capacity-gate.sh
 3	engine/systemd/user-units-path.test.sh
 11	engine/task-state.mjs

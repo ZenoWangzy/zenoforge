@@ -8,9 +8,30 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
-[[ "$1 $2" == 'pr list' ]] || exit 1
-[[ ${PR_FAIL:-0} != 1 ]] || exit 1
-[[ ! -f $PR_FIXTURE ]] || cat "$PR_FIXTURE"
+if [[ "$1 $2" == 'pr list' ]]; then
+  [[ ${PR_FAIL:-0} != 1 ]] || exit 1
+  [[ ! -f $PR_FIXTURE ]] || cat "$PR_FIXTURE"
+  exit 0
+fi
+if [[ "$1 $2" == 'pr create' ]]; then
+  title='' base='' head='' body=''
+  while (($#)); do
+    case $1 in
+      --title) title=$2; shift 2 ;;
+      --base) base=$2; shift 2 ;;
+      --head) head=$2; shift 2 ;;
+      --body) body=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  number=77
+  jq -cn --arg number "$number" --arg title "$title" --arg base "$base" --arg head "$head" --arg body "$body" \
+    '{number:$number,title:$title,base:$base,head:$head,body:$body}' > "$PR_CREATED"
+  printf '%s\n' "$number" > "$PR_FIXTURE"
+  printf 'https://github.com/test/zenoforge/pull/%s\n' "$number"
+  exit 0
+fi
+exit 1
 GH
 chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"
@@ -24,7 +45,7 @@ case_dir() {
   engine=$d/engine bare=$d/engine-origin.git
   export ZF_AUTO_PIN_HOME=$d/home ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts
   export ZF_STATE_HOME=$d/state AGENT_HOME=$d/agent
-  export CANDIDATE_CALLS=$d/candidate-calls PR_FIXTURE=$d/pr PR_FAIL=0 FAIL_SHA='' FAIL_RC=1
+  export CANDIDATE_CALLS=$d/candidate-calls PR_FIXTURE=$d/pr PR_CREATED=$d/pr-created.json PR_FAIL=0 FAIL_SHA='' FAIL_RC=1
   mkdir -p "$ZF_AUTO_PIN_HOME" "$ZF_STATE_HOME" "$engine/tools" "$engine/engine"
   : > "$CANDIDATE_CALLS"
   cp "$repo/tools/main-red-revert.sh" "$engine/tools/main-red-revert.sh"
@@ -65,13 +86,19 @@ run_triage() {
 }
 alert_has() { [[ -f $ZF_ALERTS_FILE ]] && grep -q " $1 " "$ZF_ALERTS_FILE"; }
 head_is() { [[ $(git -C "$bare" rev-parse main) == "$1" ]]; }
+revert_ref() { git -C "$bare" for-each-ref --format='%(refname:short)' 'refs/heads/agent/main-red-revert-*' | head -1; }
+revert_pr_is_open() {
+  jq -e --arg head "$(revert_ref)" '.base == "main" and .head == $head and (.body | contains("## prior-art"))' "$PR_CREATED" >/dev/null 2>&1
+}
 
 case_dir single
 h=$(put base bad 'break pin')
 run_triage
 alert_has PIN-FAIL-AUTO-REVERT || { cat "$tmp/out" >&2; fail 'single engine failure was not reverted'; }
-[[ $(git -C "$bare" show main:base) == base ]] || fail 'single candidate remains on main'
-git -C "$bare" log -1 --format=%B main | grep -q "${g:0:7}" || fail 'revert message omitted pinned commit'
+head_is "$h" || fail 'single candidate was reverted directly on main'
+[[ $(git -C "$bare" show "$(revert_ref):base") == base ]] || fail 'revert PR branch does not revert the candidate'
+git -C "$bare" log -1 --format=%B "$(revert_ref)" | grep -q "$g" || fail 'revert message omitted pinned commit'
+revert_pr_is_open || fail 'single candidate revert PR was not opened against main'
 grep -Fq "head=$h pinned=$g" "$ZF_ALERTS_FILE" || fail 'revert alert omitted full failed and active SHAs'
 [[ ! -e $PRODUCT_CHECK_CALLS ]] || fail 'pin triage ran a product integration check'
 [[ ! -e "$AGENT_HOME/checkout" ]] || fail 'pin triage created a target checkout'
@@ -81,7 +108,8 @@ h=$(put base bad 'break override')
 printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=override three-way merge conflicts\n' "$h" "$g" > "$log"
 run_triage
 alert_has PIN-FAIL-AUTO-REVERT || fail 'engine override refusal did not select its culprit'
-[[ $(git -C "$bare" show main:base) == base ]] || fail 'override conflict culprit remains on main'
+head_is "$h" || fail 'override conflict culprit was reverted directly on main'
+[[ $(git -C "$bare" show "$(revert_ref):base") == base ]] || fail 'override revert PR branch does not restore the base'
 
 case_dir product_gate
 h=$(put base bad 'product integration failure')
@@ -98,8 +126,10 @@ h=$(put third three 'third change')
 export FAIL_SHA=$second
 run_triage
 alert_has PIN-FAIL-AUTO-REVERT || fail 'multiple candidates did not revert the failed engine commit'
-[[ $(git -C "$bare" show main:first) == one ]] || fail 'first candidate was reverted'
-! git -C "$bare" cat-file -e main:second 2>/dev/null || fail 'failed candidate remains on main'
+head_is "$h" || fail 'multiple-candidate attribution changed main'
+[[ $(git -C "$bare" show "$(revert_ref):first") == one ]] || fail 'revert PR branch changed the earlier candidate'
+! git -C "$bare" cat-file -e "$(revert_ref):second" 2>/dev/null || fail 'the selected candidate remains on the revert PR branch'
+revert_pr_is_open || fail 'multiple-candidate revert PR was not opened against main'
 [[ $(cat "$CANDIDATE_CALLS") == "$first"$'\n'"$second" ]] || fail 'candidates were not tested oldest first'
 
 case_dir cap
@@ -214,7 +244,8 @@ git -C "$engine" push -q origin HEAD:main
 h=$(git -C "$engine" rev-parse HEAD)
 run_triage
 alert_has PIN-FAIL-AUTO-REVERT || fail 'merge culprit was not reverted'
-! git -C "$bare" cat-file -e main:feature 2>/dev/null || fail 'merge was not reverted against first parent'
+head_is "$h" || fail 'merge revert changed engine main directly'
+! git -C "$bare" cat-file -e "$(revert_ref):feature" 2>/dev/null || fail 'merge revert PR branch retained the merge-only change'
 
 case_dir stop
 h=$(put base bad 'break pin')

@@ -256,7 +256,7 @@ With the shipped `model-policy.default.json`, `work` uses Codex (`gpt-6-luna`) a
 
 `engine/sweep-merges.sh` merges the revert PR once its checks are green, through the same head-pinned merge. A failed production release is attributed by `engine/deploy-culprit.sh` to the one merged change that touched the failed migration or image. Its revert branch is `agent/revert-deploy-<issue>-<sha12>`.
 
-**Direct-main lane.** Changes that do not need a PR review go through `engine/mac-autopilot/land-pr.sh`. It squashes the approved PR into one `[skip ci]` commit and lands it with `engine/land-direct-main.sh`. Before it lands, it asks the target repository's `scripts/branch-delivery-policy.mjs` to classify the change. That file is not part of this engine, and the bootstrap refuses to land without it. `engine/land-queue.sh` stores each landing request with its head SHA, and refuses to land if the branch no longer points at that SHA.
+**Target writes.** Every factory change uses a topic branch, PR CI, and the target merge queue. The scheduler migrates legacy direct-main units to PR delivery; `engine/mac-autopilot/land-pr.sh` refuses direct landing, and `engine/land-direct-main.sh` retains preflight reconciliation without writing to target main.
 
 ## 7. Hotfix lane
 
@@ -274,6 +274,8 @@ A change enters the hotfix lane when the issue has the `hotfix` label, or the br
 - **Acceptance record.** The PR body carries one JSON block between `zf-hotfix-acceptance` markers. `hf-merge.sh` requires `status` to be `passed`, and `accepted_head_sha` to equal the current PR head. The block also names the person who accepted it (`engine/hotfix/README.md`, and `validate-acceptance.mjs`).
 
 ## 8. Health, dashboard, and cost
+
+DORA metrics refresh hourly from the dashboard cadence and appear per configured repository for the last hour and 14 days. Scheduler config uses dora_metrics.targets, keyed by owner/repo; each entry has a release_workflow and standards. Standard keys are deployment_frequency, change_lead_time_p50_hours, change_lead_time_p90_hours, change_failure_rate_pct, recovery_time_p50_hours, and recovery_time_p90_hours. Each standard has healthy, unhealthy, and a measured basis of at least 20 characters. Deployment frequency is a minimum; the other standards are maximums. Missing or invalid standards do not alert. The collector caches run logs and comparisons between hourly refreshes, and writes over-standard events to head-watch.alerts.
 
 - **Node health.** `engine/mac-autopilot/node_health.py` scores each node of the flow (intake, implement, review, PR CI, merge, main Postsubmit, release, production, close, plus the scheduler tick, workers, and supervisor). Delivery health reads the live commit from production's deployment record (`release_age.production_deploy`; `$AGENT_HOME/state/live-sha.json` when that read fails) and counts first-parent `origin/main` commits after that SHA whose paths are product paths under the merge lane's `NONPRODUCT_PATHS_RE`; with no readable record the row is unhealthy NO-DATA. Each node is healthy, unhealthy, or WARN in between. Standards are in `engine/mac-autopilot/NODE-HEALTH.md` and measured overrides live in `health-standards.json`, resolved through `zf_config_file`. Every override includes its bounds and measured basis. `--alert` writes unhealthy nodes to the alerts file. `--file-issues` can open or comment on GitHub issues, and runs only when you pass the flag.
 - **Bell.** `bell.sh` runs every 120 seconds and includes a stale-dashboard check.
@@ -329,7 +331,22 @@ Workers run with broad permissions by default. Codex runs in `danger-full-access
   files resolve from that path under the target's config root.
 - The `mechanism-registry.json` and `rule-files.json` seeds.
 
-A target may configure `.zenoforge/build.json` with `hook` (a path relative to
-its checkout) and `engine` (the pinned engine revision). `engine/engine-sync.sh`
-executes that hook with its build, check, or converge arguments and exports the
-pin as `ZF_BUILD_ENGINE`.
+## 13. Engine release artifacts
+
+An engine release artifact is keyed by its selected full SHA. `pin-build.sh --artifact-build <engine-repository> <full-engine-sha> --out <artifact-root>`
+archives only `engine/` and `.agents/skills/` from that commit and records the
+full SHA and both included tree hashes in `BUILD-INFO`, with commit and root
+tree objects that bind those hashes back to the selected SHA. The artifact is
+read-only. `--artifact-check` verifies the SHA, tree hashes, required inputs,
+and allowed paths. `--artifact-preflight` runs the artifact's own
+`publish-preflight/run.sh` and `pin-gates.tsv`; only supported engine-owned
+gates run, and unsupported target-specific gates refuse with the selected SHA
+and reason. These commands do not read target config, overrides, product build
+or pack content, or intended-change lists. Product factories own their target
+build hooks and integration checks; those checks do not decide whether an
+engine artifact exists or is live.
+
+Separately, a target may configure `.zenoforge/build.json` with `hook` (a path
+relative to its checkout) and `engine` (the pinned engine revision).
+`engine/engine-sync.sh` executes that hook with its build, check, or converge
+arguments and exports the pin as `ZF_BUILD_ENGINE`.

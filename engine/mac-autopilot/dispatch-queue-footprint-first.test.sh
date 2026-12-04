@@ -11,6 +11,10 @@ command -v jq >/dev/null || { echo 'dispatch-queue-footprint-first: jq is requir
 
 events="$(mktemp)"
 UNITS="$(mktemp)"
+A="$test_env_root/autopi"
+WORKERS="$A/workers.json"
+mkdir -p "$A"
+printf '{"workers":[]}\n' > "$WORKERS"
 trap 'rm -rf -- "$events" "$UNITS" "$test_env_root"' EXIT
 export DISPATCH_QUEUE_FOOTPRINT_EVENTS="$events"
 
@@ -39,6 +43,8 @@ js() { printf '"%s"' "$1"; }
 set_unit() { :; }
 say() { :; }
 footprint_waiters_revalidate() { :; }
+lane_policy_blob() { printf 'pr\n'; }
+priority_admission_has_room() { return 0; }
 footprint_convoy_alert() { :; }
 dispatch_capacity_free() { return 1; }
 repair_cap_admission() { :; }

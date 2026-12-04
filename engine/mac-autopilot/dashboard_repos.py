@@ -1,6 +1,8 @@
 import json, os, re, time
 from datetime import datetime
 
+import dora_metrics
+
 REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 REPO_CACHE_RETENTION_SECONDS = 24 * 60 * 60
 
@@ -62,10 +64,13 @@ def configured_repos(raw, default_repo, engine_repo):
     return unique
 
 
-def sections(raw, default_repo, engine_repo, workers, front, load_counts, factory_live=None, now=None, factory_repo=None):
+def sections(raw, default_repo, engine_repo, workers, front, load_counts, factory_live=None, now=None, factory_repo=None,
+             dora_config=None, dora_cache_path=None):
     output = []
     try: repos = configured_repos(raw, default_repo, engine_repo)
     except ValueError as exc: return [{"repo": "ZF_DASHBOARD_REPOS", "counts": {"issues_open": None, "ready_for_agent": None, "prs_open": None, "prs_merged_24h": None}, "workers": [], "waiters": [], "error": str(exc), "stale": False, "fetched_at": None, "freshness_window_s": 300, "factory_live": None}]
+    dora_targets = dora_config.get("targets") if isinstance(dora_config, dict) else None
+    if not isinstance(dora_targets, dict): dora_targets = {}
     factory_repo = factory_repo or default_repo or engine_repo
     now = time.time() if now is None else float(now)
     for repo in repos:
@@ -90,9 +95,12 @@ def sections(raw, default_repo, engine_repo, workers, front, load_counts, factor
         if not isinstance(freshness_window_s, (int, float)) or freshness_window_s <= 0:
             freshness_window_s = 300
         stale = bool(stale or meta.get("stale") or fetched_stale(fetched_at, freshness_window_s, now))
+        dora_target = next((value for key, value in dora_targets.items() if isinstance(key, str) and key.casefold() == repo.casefold()), None)
+        dora = dora_metrics.load_target(repo, dora_target, dora_cache_path, now)
         output.append({"repo": repo, "counts": counts, "workers": [w for w in own if not w.get("waiting")],
                        "waiters": [w for w in own if w.get("waiting")], "error": error, "stale": stale,
                        "fetched_at": fetched_at,
                        "freshness_window_s": freshness_window_s,
-                       "factory_live": factory_live if repo.casefold() == str(factory_repo).casefold() else None})
+                       "factory_live": factory_live if repo.casefold() == str(factory_repo).casefold() else None,
+                       "dora": dora})
     return output

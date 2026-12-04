@@ -81,4 +81,93 @@ if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
 fi
 candidate_version=$(dirname -- "$(readlink -e "$agent/engine-live")")
 grep -Fqx "zenoforge_sha=$engine_sha" "$candidate_version/BUILD-INFO" || { echo 'FAIL: candidate deploy environment did not allow the engine flip' >&2; exit 1; }
-echo 'pin-build.test.sh: missing unit value holds converge; unit and candidate deploy values allow the flip PASS'
+
+release_repo="$tmp/release-repo"
+release_root="$tmp/engine-releases"
+release_artifact=''
+mkdir -p "$release_repo/engine/publish-preflight" \
+  "$release_repo/.agents/skills/implement" "$release_repo/.agents/skills/code-review" \
+  "$release_repo/.agents/skills/tdd" "$release_repo/build/pack/scripts/agent" "$release_repo/.zenoforge"
+cp "$here/pin-build.sh" "$release_repo/engine/pin-build.sh"
+cp "$here/publish-preflight/run.sh" "$release_repo/engine/publish-preflight/run.sh"
+cp "$here/publish-preflight/gates.tsv" "$release_repo/engine/publish-preflight/gates.tsv"
+cp "$here/publish-preflight/pin-gates.tsv" "$release_repo/engine/publish-preflight/pin-gates.tsv"
+printf 'true\n' > "$release_repo/engine/release-input.sh"
+printf 'skill\n' > "$release_repo/.agents/skills/implement/SKILL.md"
+printf 'skill\n' > "$release_repo/.agents/skills/code-review/SKILL.md"
+printf 'skill\n' > "$release_repo/.agents/skills/tdd/SKILL.md"
+printf '{"hook":"product-build"}\n' > "$release_repo/.zenoforge/build.json"
+printf 'product pack\n' > "$release_repo/build/pack/scripts/agent/product.sh"
+git -C "$release_repo" init -q --initial-branch=main
+git -C "$release_repo" config user.name 'release artifact fixture'
+git -C "$release_repo" config user.email 'release-artifact@example.invalid'
+git -C "$release_repo" add -A
+git -C "$release_repo" commit -qm 'engine release fixture'
+release_sha=$(git -C "$release_repo" rev-parse HEAD)
+release_artifact="$release_root/$release_sha"
+artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "$release_sha" --out "$release_root" 2>&1) \
+  || { printf 'FAIL: artifact build refused: %s\n' "$artifact_build_output" >&2; exit 1; }
+grep -Fq "SHA=$release_sha" <<<"$artifact_build_output" \
+  || { printf 'FAIL: artifact build did not report its full SHA: %s\n' "$artifact_build_output" >&2; exit 1; }
+grep -Fqx "engine_sha=$release_sha" "$release_artifact/BUILD-INFO" \
+  || { echo 'FAIL: release artifact omitted its full engine SHA' >&2; exit 1; }
+grep -Fqx "zenoforge_sha=$release_sha" "$release_artifact/BUILD-INFO" \
+  || { echo 'FAIL: release artifact omitted its Zenoforge SHA' >&2; exit 1; }
+[[ -f "$release_artifact/engine/release-input.sh" && -f "$release_artifact/.agents/skills/implement/SKILL.md" ]] \
+  || { echo 'FAIL: release artifact omitted engine code or bundled skills' >&2; exit 1; }
+[[ ! -e "$release_artifact/build" && ! -e "$release_artifact/.zenoforge" ]] \
+  || { echo 'FAIL: release artifact contains product build input' >&2; exit 1; }
+[[ ! -w "$release_artifact/engine/release-input.sh" ]] \
+  || { echo 'FAIL: release artifact is writable after build' >&2; exit 1; }
+check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check "$release_artifact" 2>&1) \
+  || { printf 'FAIL: targetless artifact check refused: %s\n' "$check_output" >&2; exit 1; }
+grep -Fq "SHA=$release_sha" <<<"$check_output" \
+  || { printf 'FAIL: artifact check omitted its full SHA: %s\n' "$check_output" >&2; exit 1; }
+preflight_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-preflight "$release_artifact" 2>&1) \
+  || { printf 'FAIL: targetless artifact preflight refused: %s\n' "$preflight_output" >&2; exit 1; }
+grep -Fq "OK SHA=$release_sha" <<<"$preflight_output" \
+  || { printf 'FAIL: artifact preflight omitted its full SHA: %s\n' "$preflight_output" >&2; exit 1; }
+chmod u+w "$release_artifact/engine/release-input.sh"
+printf 'changed\n' >> "$release_artifact/engine/release-input.sh"
+chmod a-w "$release_artifact/engine/release-input.sh"
+if check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check "$release_artifact" 2>&1); then
+  echo 'FAIL: artifact check accepted changed engine content' >&2
+  exit 1
+fi
+grep -Fq "SHA=$release_sha" <<<"$check_output" && grep -Fq 'engine tree does not match BUILD-INFO' <<<"$check_output" \
+  || { printf 'FAIL: tampered artifact refusal lacked its SHA or reason: %s\n' "$check_output" >&2; exit 1; }
+metadata_repo="$tmp/metadata-repo"
+mkdir -p "$metadata_repo"
+cp -a "$release_artifact/engine/." "$metadata_repo/"
+chmod u+w -- "$metadata_repo"
+git -C "$metadata_repo" init -q --initial-branch=main
+git -C "$metadata_repo" add -A -f
+metadata_engine_tree=$(git -C "$metadata_repo" write-tree)
+awk -F= -v tree="$metadata_engine_tree" '$1 == "engine_tree" { print "engine_tree=" tree; next } { print }' \
+  "$release_artifact/BUILD-INFO" > "$tmp/BUILD-INFO"
+chmod u+w "$release_artifact/BUILD-INFO"
+cat "$tmp/BUILD-INFO" > "$release_artifact/BUILD-INFO"
+chmod a-w "$release_artifact/BUILD-INFO"
+if check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check "$release_artifact" 2>&1); then
+  echo 'FAIL: artifact check accepted matching modified content and tree metadata under the old SHA' >&2
+  exit 1
+fi
+grep -Fq "SHA=$release_sha" <<<"$check_output" && grep -Fq 'source binding does not match the selected SHA' <<<"$check_output" \
+  || { printf 'FAIL: source-binding refusal lacked its SHA or reason: %s\n' "$check_output" >&2; exit 1; }
+if artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "${release_sha:0:12}" --out "$release_root" 2>&1); then
+  echo 'FAIL: artifact build accepted a short SHA' >&2
+  exit 1
+fi
+grep -Fq "SHA=${release_sha:0:12}" <<<"$artifact_build_output" && grep -Fq 'full engine SHA' <<<"$artifact_build_output" \
+  || { printf 'FAIL: short SHA refusal lacked its value or reason: %s\n' "$artifact_build_output" >&2; exit 1; }
+git -C "$release_repo" rm engine/publish-preflight/pin-gates.tsv
+git -C "$release_repo" commit -qm 'engine release fixture without pin policy'
+missing_policy_sha=$(git -C "$release_repo" rev-parse HEAD)
+if artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "$missing_policy_sha" --out "$release_root" 2>&1); then
+  echo 'FAIL: artifact build accepted a missing engine-owned pin policy' >&2
+  exit 1
+fi
+grep -Fq "SHA=$missing_policy_sha" <<<"$artifact_build_output" \
+  && grep -Fq 'engine build or pin policy input is missing' <<<"$artifact_build_output" \
+  || { printf 'FAIL: missing policy refusal lacked its SHA or reason: %s\n' "$artifact_build_output" >&2; exit 1; }
+echo 'pin-build.test.sh: targetless full-SHA engine artifact build, check and preflight; product inputs excluded; bad SHA, missing policy and tampering refused PASS'

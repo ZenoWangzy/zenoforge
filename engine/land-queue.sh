@@ -1613,8 +1613,7 @@ EOF
   fi
 
   body="$tmp/pr-body.md"
-  printf '%s\n\nlane refusal: opened as PR by land-queue\n\nPlan-Package: %s\n' "$report" "$package" \
-    | scrub_closing_keywords > "$body" \
+  queue_lane_refusal_pr_body "$package" | scrub_closing_keywords > "$body" \
     || { queue_pr_refusal_fail 'could not write PR body' "$tmp"; return 1; }
   if [[ -n "$existing_pr" ]]; then
     pr="$existing_pr"

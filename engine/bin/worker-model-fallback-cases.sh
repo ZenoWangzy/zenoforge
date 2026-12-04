@@ -13,32 +13,36 @@ FAKE_RESULT_LUNA=capacity_slow_stop run_case capacity-slow-stop 0 success sequen
 [[ -f $CASE_DIR/slow-stop-finished && ! -e $CASE_DIR/overlap ]] || fail 'next model started before the prior attempt stopped'
 
 run_case terra-capacity 0 success capacity 8 8 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6.1-sol' ]] || fail 'terra capacity did not switch to sol'
-[[ $(grep -Fxc 'model-fallback gpt-6.1-terra -> gpt-6.1-sol (capacity)' "$CASE_DIR/stderr.log") == 1 ]] || fail 'terra capacity switch was not logged once'
-FAKE_CAPACITY_MODEL=gpt-6.1-sol run_case sol-capacity 1 success capacity 8 8 luna gpt-6.1-sol
-[[ $(cat "$CASE_DIR/models") == gpt-6.1-sol ]] || fail 'sol capacity started another model in the same round'
-[[ $(grep -Fxc 'model-fallback exhausted: gpt-6-luna gpt-6.1-terra gpt-6.1-sol all busy' "$test_root/sol-capacity.stderr") == 1 ]] || fail 'sol capacity did not report exhaustion once'
+[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'terra capacity did not switch to an allowed model'
+[[ $(grep -Fxc 'model-fallback gpt-6.1-terra -> gpt-6-luna (capacity)' "$CASE_DIR/stderr.log") == 1 ]] || fail 'terra capacity switch was not logged once'
 
-FAKE_RESULT_LUNA=capacity_once FAKE_RESULT_TERRA=capacity_once FAKE_RESULT_SOL=capacity_once \
+FAKE_RESULT_LUNA=capacity_once FAKE_RESULT_TERRA=capacity_once \
   run_case capacity-wrap 1 success sequence 8 15 luna gpt-6-luna
-[[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra\ngpt-6.1-sol' ]] || fail 'all busy models did not stop after one pass'
-[[ $(grep -c '^model-fallback ' "$CASE_DIR/stderr.log") == 2 ]] || fail 'a model switch was lost or logged twice'
-[[ $(grep -Fxc 'model-fallback exhausted: gpt-6-luna gpt-6.1-terra gpt-6.1-sol all busy' "$test_root/capacity-wrap.stderr") == 1 ]] || fail 'capacity exhaustion was not reported once'
+[[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra' ]] || fail 'fallback selected a model forbidden by policy'
+[[ $(grep -c '^model-fallback ' "$CASE_DIR/stderr.log") == 1 ]] || fail 'a model switch was lost or logged twice'
 
-FAKE_RESULT_LUNA=capacity_once FAKE_RESULT_TERRA=unsupported FAKE_RESULT_SOL=capacity_always \
+FAKE_RESULT_LUNA=capacity_once FAKE_RESULT_TERRA=model_not_found \
   run_case unsupported-cache 1 success sequence 8 15 luna gpt-6-luna cache-first
-[[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra\ngpt-6.1-sol' ]] || fail 'unsupported model was not skipped before exhausted capacity'
+[[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra' ]] || fail 'unsupported model was not skipped before exhaustion'
 assert_file_contains "${CASE_DIR%/*}/model-not-found.cache" 'gpt-6.1-terra'
-[[ $(grep -Fxc 'model-fallback gpt-6.1-terra -> gpt-6.1-sol (unsupported)' "$CASE_DIR/stderr.log") == 1 ]] || fail 'unsupported switch was not logged once'
-[[ $(grep -Fxc 'model-fallback exhausted: gpt-6-luna gpt-6.1-terra gpt-6.1-sol all busy' "$test_root/unsupported-cache.stderr") == 1 ]] || fail 'unsupported-cache did not report exhausted capacity once'
-FAKE_RESULT_LUNA=capacity_always run_case unsupported-cache 0 success sequence 8 8 luna gpt-6-luna cache-second
-[[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-sol' ]] || fail 'cached unsupported model was retried'
+FAKE_RESULT_LUNA=capacity_always run_case unsupported-cache 1 success sequence 8 8 luna gpt-6-luna cache-second
+[[ $(cat "$CASE_DIR/models") == gpt-6-luna ]] || fail 'cached unsupported model was retried or a forbidden model was selected'
 FAKE_RESULT_TERRA=unsupported run_case unsupported-cache 0 success sequence 8 8 luna gpt-6.1-terra cache-initial
-[[ $(cat "$CASE_DIR/models") == gpt-6.1-sol ]] || fail 'cached unsupported starting model was retried'
+[[ $(cat "$CASE_DIR/models") == gpt-6-luna ]] || fail 'cached unsupported starting model was retried or a forbidden model was selected'
 
-FAKE_RESULT_LUNA=unsupported FAKE_RESULT_TERRA=unsupported FAKE_RESULT_SOL=unsupported \
+FAKE_RESULT_LUNA=unsupported run_case unsupported-text 0 success sequence 8 8 luna gpt-6-luna
+[[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra' ]] || fail 'stderr unsupported text did not fall back'
+[[ ! -e ${CASE_DIR%/*}/model-not-found.cache ]] || fail 'stderr unsupported text was cached as model-not-found'
+FAKE_RESULT_TERRA=model_404 run_case model-404-cache 0 success sequence 8 8 luna gpt-6.1-terra
+[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'a provider 404 for the model did not fall back'
+assert_file_contains "${CASE_DIR%/*}/model-not-found.cache" 'gpt-6.1-terra'
+FAKE_RESULT_TERRA=model_404_turn_failed run_case model-404-turn-failed 0 success sequence 8 8 luna gpt-6.1-terra
+[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'a turn.failed 404 did not fall back'
+[[ ! -e ${CASE_DIR%/*}/model-not-found.cache ]] || fail 'a turn.failed 404 populated the model cache'
+
+FAKE_RESULT_LUNA=unsupported FAKE_RESULT_TERRA=unsupported \
   run_case all-unsupported 1 success sequence 8 8 luna gpt-6-luna
-[[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra\ngpt-6.1-sol' ]] || fail 'all unsupported models did not stop after one pass'
+[[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra' ]] || fail 'all unsupported models did not stop after one pass'
 FAKE_RESULT_LUNA=overload run_case overload 0 success sequence 8 8 luna gpt-6-luna
 [[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra' ]] || fail 'overload did not switch models'
 assert_file_contains "$CASE_DIR/stderr.log" 'model-fallback gpt-6-luna -> gpt-6.1-terra (overload)'
@@ -49,10 +53,16 @@ run_case ordinary-failure 1 success fail 8 8 luna gpt-6.1-terra
 ! grep -q '^model-fallback ' "$CASE_DIR/stderr.log" || fail 'ordinary failure logged a model switch'
 FAKE_RESULT_LUNA=unsupported_feature run_case unsupported-feature 1 success sequence 8 8 luna gpt-6-luna
 [[ $(cat "$CASE_DIR/models") == gpt-6-luna && ! -e ${CASE_DIR%/*}/model-not-found.cache ]] || fail 'an unrelated unsupported feature was treated as an unsupported model'
+FAKE_RESULT_LUNA=command_output_error run_case command-output-error 1 success sequence 8 8 luna gpt-6-luna
+assert_file_contains "$CASE_DIR/events.jsonl" '"type":"item.completed"'
+assert_file_contains "$CASE_DIR/events.jsonl" 'model gpt-6-luna not supported'
+[[ $(cat "$CASE_DIR/models") == gpt-6-luna ]] || fail 'command output containing an error event triggered model fallback'
+[[ ! -e ${CASE_DIR%/*}/model-not-found.cache ]] || fail 'command output containing an error event populated the model cache'
+! grep -q '^model-fallback ' "$CASE_DIR/stderr.log" || fail 'command output containing an error event logged model fallback'
 run_case capacity-health 0 success capacity_fatal 8 8 luna gpt-6.1-terra
-[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6.1-sol' ]] || fail 'model fallback was skipped before health failover'
+[[ $(cat "$CASE_DIR/models") == $'gpt-6.1-terra\ngpt-6-luna' ]] || fail 'model fallback was skipped before health failover'
 [[ $(cat "$CASE_DIR/backend") == zc ]] || fail 'fatal model retry did not preserve health failover'
-assert_file_contains "$CASE_DIR/stderr.log" 'model-fallback gpt-6.1-terra -> gpt-6.1-sol (capacity)'
+assert_file_contains "$CASE_DIR/stderr.log" 'model-fallback gpt-6.1-terra -> gpt-6-luna (capacity)'
 
 FAKE_RESULT_LUNA=retry_stall run_case retry-stall 0 success sequence 2 12 luna gpt-6-luna
 [[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra' && -f $CASE_DIR/retry-terminated ]] || fail 'retry-only output did not stop and switch the model'

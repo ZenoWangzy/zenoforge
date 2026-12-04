@@ -45,6 +45,18 @@ actual="$(dispatch_order false 3 issue-1 | jq -sr '[.[].id] | join(",")')"
 [[ "$actual" == 'issue-5,issue-3,pr-1,issue-2,issue-1,issue-4' ]] || { echo "cursor bypassed priority or starved ordinary work: $actual"; exit 1; }
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch-queue.sh"
 (
+  UNITS="$test_env_root/migrated-priority-units.json"
+  printf '%s\n' '{"units":[{"id":"issue-8801","lane":"pr","stage":"implement-pending"},{"id":"issue-8802","lane":"pr","legacy_direct_main":true,"stage":"implement-pending"}]}' > "$UNITS"
+  actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
+  [[ "$actual" == 'issue-8802,issue-8801' ]] || { echo "migration dropped a legacy waiter's dispatch priority: $actual"; exit 1; }
+  DISPATCH_PRIORITY_ORDER='["normal","opt","hotfix"]'
+  [[ "$(dispatch_order | jq -sr '[.[].id] | join(",")')" == 'issue-8801,issue-8802' ]] || { echo 'migrated priority ignored the configured order'; exit 1; }
+  DISPATCH_PRIORITY_ORDER='["hotfix","opt","normal"]'
+  jq '.units[1].pr=8802' "$UNITS" > "$UNITS.next" && mv "$UNITS.next" "$UNITS"
+  actual="$(dispatch_order | jq -sr '[.[].id] | join(",")')"
+  [[ "$actual" == 'issue-8801,issue-8802' ]] || { echo "legacy priority persisted after PR publication: $actual"; exit 1; }
+)
+(
   ENGINE_ROOT="$test_env_root/legacy-policy" HAND_PRIORITY_STATE="$test_env_root/legacy-policy/engine/state/hand-priority.json"
   DISPATCH_CAP_TRIED=([a]=true)
   actual="$(dispatch_cap_tried_order $'{"id":"a","labels":["hotfix"]}\n{"id":"b"}' | jq -sr '[.[].id] | join(" ")')"
