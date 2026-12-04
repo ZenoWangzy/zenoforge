@@ -75,7 +75,7 @@ jq -e 'any(.[]; .number == 11)' "$FAKE_DEPS_DIR/12.json" >/dev/null
 [[ ! -f "$FAKE_DEPS_DIR/15.json" && ! -f "$FAKE_DEPS_DIR/16.json" ]]
 run_tick
 [[ "$(posts)" == 2 ]]
-grep -Fq -- '--state open --limit 1000 --json number,body' "$FAKE_GH_LOG"
+grep -Fq -- '--state open --limit 1000 --json number,body,labels' "$FAKE_GH_LOG"
 [[ ! -f "$TEST_HOME/judge.log" ]]
 echo 'case1 ok'
 
@@ -98,4 +98,26 @@ ZF_INTAKE_BLOCKED_BY_ENABLED=0 run_tick
 FAKE_ISSUES_FILE=/nonexistent/issues.json bash -e -u -o pipefail -c 'source "$1/lib.sh"; intake_tick_sync_blocked_by || echo caller-kept-going' _ "$SCRIPT_DIR" > "$TEST_HOME/fail.out" 2>&1
 grep -Fq 'caller-kept-going' "$TEST_HOME/fail.out"
 echo 'case3 ok'
+
+: > "$FAKE_GH_LOG"
+rm -rf -- "$FAKE_DEPS_DIR" && mkdir -p "$FAKE_DEPS_DIR"
+cat >"$FAKE_ISSUES_FILE" <<'JSON'
+[
+  {"number":200,"body":"## Same-file note
+Touches the files of #201. Open PR #1994.
+## prior-art
+","labels":[{"name":"ready-for-agent"}]},
+  {"number":201,"body":"## Same-file note
+Also touches #200.
+","labels":[{"name":"in-progress"}]},
+  {"number":202,"body":"## Same-file note
+Closed #99 and PR #1994 only.
+","labels":[{"name":"ready-for-agent"}]}
+]
+JSON
+run_tick
+[[ "$(posts)" == 1 ]]
+jq -e 'any(.[]; .number == 200)' "$FAKE_DEPS_DIR/201.json" >/dev/null
+[[ ! -f "$FAKE_DEPS_DIR/200.json" && ! -f "$FAKE_DEPS_DIR/202.json" ]]
+echo 'case4 ok'
 echo 'intake-blocked-by-tick: all cases passed'
