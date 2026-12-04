@@ -420,7 +420,8 @@ with open(sys.argv[1], "w", encoding="utf-8") as output:
 PY
 export MERGED_PR_FIXTURE="$merged_pr_fixture"
 tick_gh_pr_rest_payload() {
-  local pr_number="$1" pr_row='' fixture pr_sha pr_branch state=open merged_at='' merge_commit=''
+  local pr_number="$1" pr_row='' fixture pr_sha pr_branch state=open merged_at='' merge_commit='' repo_owner="${GH_REPO:-${ZF_REPO:-example-maintainer/example-repo}}"
+  repo_owner="${repo_owner%%/*}"
   for fixture in "$TF/handoff-pr-view.json" "$TF/handoff-lookup.json"; do
     [[ -f "$fixture" ]] || continue
     pr_row="$(command jq -c --argjson n "$pr_number" '[.[] | select(.number==$n)][0] // empty' "$fixture")" || return 1
@@ -434,18 +435,19 @@ tick_gh_pr_rest_payload() {
     if [[ -f "$TF/main-sha" && "$(cat "$TF/main-sha")" == "$pr_sha" ]]; then
       state=closed; merged_at='2026-10-29T00:00:00Z'; merge_commit="$pr_sha"
     fi
-    command jq -cn --argjson n "$pr_number" --arg oid "$pr_sha" --arg branch "$pr_branch" --arg state "$state" \
+    command jq -cn --argjson n "$pr_number" --arg oid "$pr_sha" --arg branch "$pr_branch" --arg state "$state" --arg owner "$repo_owner" \
       --arg merged_at "$merged_at" --arg merge_commit "$merge_commit" \
-      '{number:$n,state:$state,merged:($state == "closed" and $merged_at != ""),draft:false,head:{ref:$branch,sha:$oid},base:{ref:"main"},title:"fixture",body:"",labels:[],mergeable:null,
+      '{number:$n,state:$state,merged:($state == "closed" and $merged_at != ""),draft:false,head:{ref:$branch,sha:$oid},base:{ref:"main",repo:{owner:{login:$owner}}},user:{login:"factory-bot"},title:"fixture",body:"",labels:[],mergeable:null,
         merge_commit_sha:(if $merge_commit == "" then null else $merge_commit end),merged_at:(if $merged_at == "" then null else $merged_at end)}'
     return
   fi
   pr_sha="$(cat "$TF/pr-head-$pr_number" 2>/dev/null || printf '%040x' "$pr_number")"
-  command jq -cn --argjson p "$pr_row" --argjson n "$pr_number" --arg sha "$pr_sha" '
+  command jq -cn --argjson p "$pr_row" --argjson n "$pr_number" --arg sha "$pr_sha" --arg owner "$repo_owner" '
     $p as $p | {number:($p.number // $n),
       state:(if ($p.mergedAt // $p.merged_at // null) != null or $p.state == "MERGED" then "closed" else (($p.state // "OPEN") | ascii_downcase) end),
       draft:($p.draft // $p.isDraft // false), head:{ref:($p.head.ref // $p.headRefName // ""),sha:($p.head.sha // $p.headRefOid // $sha)},
-      base:{ref:($p.base.ref // $p.baseRefName // "main"),sha:($p.base.sha // $p.baseRefOid // null)}, title:($p.title // ""), body:($p.body // ""),
+      base:{ref:($p.base.ref // $p.baseRefName // "main"),sha:($p.base.sha // $p.baseRefOid // null),repo:{owner:{login:$owner}}},
+      user:{login:($p.user.login // $p.author.login // "factory-bot")}, title:($p.title // ""), body:($p.body // ""),
       labels:($p.labels // []), mergeable:(if $p.mergeable == true or $p.mergeable == "MERGEABLE" then true elif $p.mergeable == false or $p.mergeable == "CONFLICTING" then false else null end),
       merge_commit_sha:($p.merge_commit_sha // $p.mergeCommit.oid // null),
       merged_at:($p.mergedAt // $p.merged_at // (if $p.state == "MERGED" then "2026-10-29T00:00:00Z" else null end))}'
@@ -989,7 +991,7 @@ tick_gh() {
           files_json='[{"filename":"packages/fixture/src/index.ts","status":"modified","additions":1,"deletions":0}]'
         fi
         if [[ -n "$files_jq" ]]; then command jq -r "$files_jq" <<<"$files_json"; else printf '%s\n' "$files_json"; fi
-      elif [[ "$*" == *'/pulls/'*'/commits?per_page=100'* ]]; then echo '[]'
+      elif [[ "$*" == *'/pulls/'*'/commits?per_page=100'* ]]; then echo '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]'
       elif [[ "$*" == *'commits/'*'/status'* ]]; then echo 1
       elif [[ "$*" == *'/comments'* ]]; then echo '[]'
       elif [[ "$*" == *'/pulls/'*'/reviews?per_page=100'* || "$*" == *'/pulls/'*'/reviews' ]]; then echo '[]'
@@ -1116,6 +1118,7 @@ seed_roadmap_tree() {
 
 new_tick_fixture() {
   TF="$test_env_root/tick-$1"; export TF
+  export ZF_AGENT_GIT_USER_EMAIL=zenoforge-agent@users.noreply.github.com
   mkdir -p "$TF/repo" "$TF/supervisor/autopi/alerts" "$TF/sessions" "$TF/bin" "$TF/agent-home"
   export CODEX_PROBE_MARKER="$TF/agent-home/codex-probe-passed"
   export CODEX_EXHAUSTED_MARKER_FILE="$TF/agent-home/codex-exhausted-until"
@@ -1766,7 +1769,7 @@ printf '%s\n' '{"units":[
   {"id":"pr-9","pr":9,"branch":"fix/plain","stage":"ready-to-merge","history":[]}]}' > "$fixture/ub-units.test.json"
 UNITS="$fixture/ub-units.test.json"
 : > "$fixture/update-branch.calls"
-gh() { local owner="${GH_REPO:-example-maintainer}"; owner="${owner%%/*}"; case "$*" in *'/commits?per_page=100'*) echo '[]' ;; *'/pulls/4894') jq -cn --arg owner "$owner" --arg head 0000000000000000000000000000000000000001 '{user:{login:"factory-bot"},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}' ;; *'/pulls/9') jq -cn --arg owner "$owner" --arg head 0000000000000000000000000000000000000002 '{user:{login:"factory-bot"},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}' ;; *'/update-branch'*) printf '%s\n' "$*" >> "$fixture/update-branch.calls" ;; *) echo "unexpected gh call: $*" >&2; return 97 ;; esac; }
+gh() { local owner="${GH_REPO:-example-maintainer}"; owner="${owner%%/*}"; case "$*" in *'/commits?per_page=100'*) echo '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]' ;; *'/pulls/4894') jq -cn --arg owner "$owner" --arg head 0000000000000000000000000000000000000001 '{user:{login:"factory-bot"},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}' ;; *'/pulls/9') jq -cn --arg owner "$owner" --arg head 0000000000000000000000000000000000000002 '{user:{login:"factory-bot"},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}' ;; *'/update-branch'*) printf '%s\n' "$*" >> "$fixture/update-branch.calls" ;; *) echo "unexpected gh call: $*" >&2; return 97 ;; esac; }
 owned_rc=0; ci_update_branch 4894 0000000000000000000000000000000000000001 || owned_rc=$?
 plain_rc=0; ci_update_branch 9 0000000000000000000000000000000000000002 || plain_rc=$?
 unset -f gh

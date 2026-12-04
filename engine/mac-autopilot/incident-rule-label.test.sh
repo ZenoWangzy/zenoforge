@@ -109,7 +109,7 @@ footprint_waiters_revalidate() { :; }
 dispatch_live_prime() { :; }
 tick_prs_changed() { :; }
 dispatch_capacity_free() { return 0; }
-tick_prs_prime() { :; }
+tick_prs_prime() { TICK_PRS='[]'; }
 dispatch_why_load() { :; }
 advisor_harvest() { :; }
 dispatch_order() { jq -c '.units[]' "$UNITS"; }

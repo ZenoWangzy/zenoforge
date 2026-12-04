@@ -11,6 +11,7 @@ export MAC_AUTOPILOT_ROOT="$fixture/repo"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
 export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
 export GH_REPO=fixture-org/fixture-repo
+export ZF_AGENT_GIT_USER_EMAIL=zenoforge-agent@users.noreply.github.com
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
 jq '.max_workers=8 | .implement_cap=8 | .hotfix_lane.supervisor_owned=false' \
   "$engine_dir/mac-autopilot/config.template.json" > "$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
@@ -201,7 +202,8 @@ write_workers 7
 tick_prs_changed
 dispatch_pending true
 [[ "$dispatch_calls" == 0 ]] || fail "a CONFLICTING PR was dispatched to review (calls=$dispatch_calls)"
-[[ "$(sort "$GH_CALLS" | uniq -c | tr -s ' ' | tr '\n' ';')" == ' 1 api -i; 2 pr view;' ]] || fail "unexpected gh calls for two conflicts: $(tr '\n' ';' < "$GH_CALLS")"
+[[ "$(tr '\n' ';' < "$GH_CALLS")" == 'api -i;api repos/{owner}/{repo}/pulls/504;api --paginate;api repos/{owner}/{repo}/pulls/504;pr view;api repos/{owner}/{repo}/pulls/503;api --paginate;api repos/{owner}/{repo}/pulls/503;pr view;' ]] \
+  || fail "unexpected gh calls for two conflicts: $(tr '\n' ';' < "$GH_CALLS")"
 for u in issue-4903 issue-4904; do
   jq -e --arg id "$u" '.units[] | select(.id == $id) | .stage == "repair-pending" and .merge_rebase_pending == true and (.repair_hint | contains("Rebase this PR branch onto origin/main")) and ([.history[].stage] | index("merge-conflict") != null)' "$UNITS" >/dev/null \
     || fail "$u was not routed to conflict repair: $(jq -c --arg id "$u" '.units[] | select(.id == $id)' "$UNITS")"

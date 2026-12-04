@@ -31,6 +31,7 @@ fail() { echo "footprint-convoy.test.sh: $*" >&2; exit 1; }
 write_units() { jq -n "$@" > "$UNITS"; }
 pending_fixture_stubs() {
   dispatch_calls=0
+  tick_prs_prime() { TICK_PRS='[]'; }
   dispatch_order() { jqf -c '.units[] | select(.stage | test("-pending$"))' "$UNITS"; }
   ticket_budget_reason() { return 0; }
   loop_rounds() { echo 0; }

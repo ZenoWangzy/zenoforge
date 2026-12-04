@@ -124,7 +124,7 @@ pr_branch_writer_gate_for_branch() {
   [[ -n "${TICK_PRS:-}" ]] || { say "branch ownership unavailable unit=${id:-unknown} branch=$branch; branch write refused"; return 1; }
   row="$(jqf -r --arg branch "$branch" '
     [.[] | select(.headRefName == $branch)]
-    | if length == 0 then "" elif length == 1 then "\(.[0].number)\t\(.[0].headRefOid // \"\")" else error("ambiguous branch PR") end
+    | if length == 0 then "" elif length == 1 then [.[0].number, (.[0].headRefOid // "")] | @tsv else error("ambiguous branch PR") end
   ' <<<"$TICK_PRS")" || { say "branch ownership unavailable unit=${id:-unknown} branch=$branch; branch write refused"; return 1; }
   [[ -n "$row" ]] || return 0
   IFS=$'\t' read -r pr census_head <<<"$row"

@@ -87,7 +87,7 @@ engine_batch_land
 [[ ! -s "$CALLS" ]] || fail 'engine batch land merged a teammate-owned PR'
 grep -Fq "teammate-owned PR#7 head=$(hd 7)" "$LOG" || fail 'engine batch land did not log the teammate-owned head'
 : > "$LOG"; ( PR_BRANCH_WRITER_CACHE=(); engine_batch_land )
-[[ ! -s "$LOG" ]] || fail 'a later engine batch process logged the same teammate-owned head again'
+grep -Fq "teammate-owned PR#7 head=$(hd 7)" "$LOG" && fail 'a later engine batch process logged the same teammate-owned head again'
 unset BATCH_PR_AUTHOR
 
 # The per-pass cap: one PR, then the rest wait.

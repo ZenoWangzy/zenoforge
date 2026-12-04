@@ -9,7 +9,7 @@ supervisor="$fixture/supervisor"
 mkdir -p "$supervisor/autopi/alerts" "$fixture/repo" "$fixture/empty-root"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$supervisor" \
   MAC_AUTOPILOT_RUNTIME_DIR="$supervisor/autopi" REQUIRED_PR_CHECKS_FILE="$fixture/required-pr-checks.json" \
-  GH_REPO="fixture-org/fixture-repo"
+  GH_REPO="fixture-org/fixture-repo" ZF_AGENT_GIT_USER_EMAIL=zenoforge-agent@users.noreply.github.com
 printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' > "$REQUIRED_PR_CHECKS_FILE"
 jq '.precheck = false | .auto_merge = true | .batch_max = 1' \
   "$engine_dir/mac-autopilot/config.template.json" > "$supervisor/autopi/config.json"
