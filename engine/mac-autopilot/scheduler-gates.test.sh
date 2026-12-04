@@ -2005,7 +2005,7 @@ GH_MERGEABLE_STATE=CONFLICTING
 GH_PR_TABLE="$fixture/pr-19-conflict.json"; echo '[]' > "$GH_PR_TABLE"
 pending_pr19_checks="$(jq -cn '[{__typename:"CheckRun",name:"CI",status:"IN_PROGRESS",conclusion:null}]')"
 gh_pr_open 19 "$H1" false CONFLICTING agent/issue-19 "$pending_pr19_checks"
-for cc_case in cleared still-conflicted lockfile update-fails; do
+real_pr_branch_writer_gate="$(declare -f pr_branch_writer_gate)"; pr_branch_writer_gate() { return 0; }; for cc_case in cleared still-conflicted lockfile update-fails; do
   GH_API_CALLS=(); GH_FRESH=""; GH_PR_FILES=""; GH_API_FAIL=0
   case "$cc_case" in
     still-conflicted) GH_FRESH="CONFLICTING $H1" ;;
@@ -2025,7 +2025,7 @@ for cc_case in cleared still-conflicted lockfile update-fails; do
     [[ "$(field pr-19 .stage)" == repair-pending && "$(field pr-19 .repair_hint)" == *"Rebase this PR branch onto origin/main"* ]] || fail "$cc_case did not go to the existing repair"
     [[ "$cc_case" == update-fails && ${#GH_API_CALLS[@]} == 1 || "$cc_case" != update-fails && ${#GH_API_CALLS[@]} == 0 ]] || fail "$cc_case made the wrong number of update-branch calls (${#GH_API_CALLS[@]})"
   fi
-done
+done; eval "$real_pr_branch_writer_gate"
 GH_HEAD="$GH_HEAD_SAVED"; unset GH_CHECKS GH_MERGEABLE_STATE GH_FRESH GH_PR_FILES GH_API_FAIL; eval "$gh_merge_stub"
 GH_HEAD="$GH_HEAD_SAVED"; unset GH_CHECKS GH_PR_TABLE GH_FRESH GH_PR_FILES GH_API_FAIL; eval "$gh_merge_stub"
 

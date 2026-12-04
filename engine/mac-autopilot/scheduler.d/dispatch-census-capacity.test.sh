@@ -210,7 +210,7 @@ for u in issue-4903 issue-4904; do
 done
 
 (
-  jq -n --arg sha "$sha" '[{number:501,headRefOid:$sha,headRefName:"agent/issue-4901",baseRefName:"main",
+  DISPATCH_FIXTURE_SHA="$sha"; jq -n --arg sha "$sha" '[{number:501,headRefOid:$sha,headRefName:"agent/issue-4901",baseRefName:"main",
     isDraft:false,title:"fixture",labels:[],body:"",statusCheckRollup:[],mergeable:"CONFLICTING",createdAt:"2026-11-03T00:00:00Z"}]' > "$FIXTURE_PRS"
   jq -n --arg sha "$sha" '{units:[{id:"issue-4901",issue:4901,stage:"repair-pending",pr:501,branch:"agent/issue-4901",lane:"pr",
     title:"fixture rebase",repair_hint:"Rebase this PR onto origin/main and preserve both sides.",merge_rebase_pending:true,merge_rebase_head:$sha,history:[{stage:"merge-conflict"}]}]}' > "$UNITS"
@@ -227,7 +227,7 @@ done
   incident_worker_prompt() { printf '%s' "$3"; }
   size_admission_write_start() { return 0; }
   dispatch_attempt_fields() { printf '.history[-1].attempt="fixture"'; }
-  tick_pr_head() { printf '%s' "$sha"; }
+  tick_pr_head() { printf '%s' "$DISPATCH_FIXTURE_SHA"; }
   eval "$dispatch_if_room_definition"
   dispatch() { captured_model="$2"; captured_prompt="$7"; dispatch_calls=$((dispatch_calls + 1)); return 0; }
   matt_method_rule() { :; }

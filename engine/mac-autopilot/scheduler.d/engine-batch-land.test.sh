@@ -97,7 +97,7 @@ grep -Fq 'pass limit reached before PR#' "$LOG" || fail 'the cap was not logged'
 CFG="$CFG_ON"
 
 # No double merge: two passes started together race for the same ready PRs; the flock lets one run and the other skips.
-list_json; : > "$CALLS"; : > "$LOG"
+PR_BRANCH_WRITER_CACHE=(); list_json; : > "$CALLS"; : > "$LOG"
 ( MERGE_SLEEP=1 engine_batch_land ) & p1=$!
 ( MERGE_SLEEP=1 engine_batch_land ) & p2=$!
 wait "$p1" "$p2" || :

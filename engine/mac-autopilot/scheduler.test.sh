@@ -3316,7 +3316,7 @@ command jq -cn --arg sampled_at "$budget_sampled_at" --argjson sampled_epoch "$b
   --argjson reset "$budget_sample_reset" \
   '{sampled_at:$sampled_at,sampled_epoch:$sampled_epoch,resources:{graphql:{used:100,remaining:4900,reset:$reset},core:{used:0,remaining:5000,reset:$reset}}}' \
   > "$TF/agent-home/state/gh-budget.latest.json"
-calls_before="$(wc -l < "$TF/calls")"
+calls_before="$(wc -l < "$TF/calls")"; printf '%s\n%s' "$(date +%s)" '[]' > "$TF/supervisor/autopi/.tick-prs-census.json"
 SCHED_TEST_TRACE_REFILL=1 ZF_AGENT_TEST_MODE=0 TF_REAL_PS=1 tick --refill
 command jq -e '.units | length==5
   and any(.[]; .id=="issue-8802" and .stage=="implement")
@@ -3433,7 +3433,7 @@ git() {
   command git "$@"
 }
 dispatch() { dispatched+=("$1:$4"); }
-tick_prs_prime() { census_primes=$((census_primes + 1)); TICK_PRS='[]'; }
+tick_prs_prime() { census_primes=$((census_primes + 1)); TICK_PRS='[]'; }; pr_branch_writer_gate() { return 0; }
 pick() { PICK_MODEL=fixture-model; PICK_EFFORT=high; }
 # This suite checks scheduler behavior; family availability is covered by
 # review-family.test.sh.
@@ -7198,7 +7198,7 @@ sched_run_case unstubbed_gh
 
 sched_case_unstubbed_gh_redirected_stderr() (
   new_tick_fixture unstubbed-gh-redirected-stderr
-  unset SCHED_TEST_UNSTUBBED_GH_CALL
+  export SCHED_TEST_UNSTUBBED_GH_CALL='issue list'
   local id=issue-8804 branch=agent/issue-8804 title='split followup fixture' sha dead_pid output rc
   mkdir -p "$TF/clones/wt-$id"
   true & dead_pid=$!; wait "$dead_pid"

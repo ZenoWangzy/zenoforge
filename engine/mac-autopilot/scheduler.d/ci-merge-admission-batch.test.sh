@@ -150,7 +150,7 @@ run_ci_dagger_engine_loss_case() (
   merge_refill_budget_spent() { return 1; }
   merge_census_retry() { :; }
   merge_census_watch() { :; }
-  tick_prs_prime() { :; }
+  tick_prs_prime() { :; }; pr_branch_writer_gate() { return 0; }
   ci_stuck_unqueued_pending() { return 1; }
   ci_cancelled_upstream() { return 1; }
   pr_behind_main() { return 0; }
