@@ -824,6 +824,10 @@ tick_gh() {
         *baseRefName*) echo main ;;
       esac ;;
     'pr list')
+      if [[ "$*" == *'--json number,body,author'* ]]; then
+        if [[ -f "$TF/teammate-pr-census.json" ]]; then cat "$TF/teammate-pr-census.json"; else echo '[]'; fi
+        return 0
+      fi
       # The tick census is the open-PR census (948e839b2), so a failing handoff lookup fails that listing too.
       if [[ -f "$TF/handoff-lookup-fail" && "$*" == *'--json number,headRefOid,headRefName,baseRefName,isDraft'* ]]; then return 1; fi
       if [[ -f "$TF/handoff-lookup-fail" && "$*" == *'--json number,headRefName,title,body'* ]]; then return 1; fi

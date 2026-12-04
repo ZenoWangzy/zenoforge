@@ -672,6 +672,10 @@ $(review_fix_prompt_rule "$lane")$(review_dispositions_context "$u")$(review_inp
         if [[ "$local_refill" != true && "$pr_num" =~ ^[0-9]+$ ]]; then
           dcapture wt size_admission pre_dispatch_pr_admission "$id" "$branch" "$pr_num" "implement-pending before dispatch" || { dispatch_skip size-admission; dispatch_why_reason "$id" size-admission; continue; }
         fi
+        if declare -F dispatch_new_issue_start_candidate >/dev/null 2>&1 && dispatch_new_issue_start_candidate "$u" \
+          && declare -F dispatch_teammate_claim_allows_start >/dev/null 2>&1; then
+          dispatch_teammate_claim_allows_start "$id" "$u" || continue
+        fi
         stack_branch="$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_branch // empty end' <<<"$u")"; stack_sha="$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_sha // empty end' <<<"$u")"
         resume_branch="$(jqf -r '.handoff_start_ref // empty' <<<"$u")"; resume_sha="$(jqf -r '.handoff_start_sha // empty' <<<"$u")"
         dmark stack_fields

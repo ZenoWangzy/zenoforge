@@ -27,10 +27,29 @@ dispatch_issue_collect() {
 dispatch_issue_claim_snapshot_collect() {
   local phase="$1"
   shift
-  dispatch_issue_collect "$@" || return 1
-  [[ "$phase" != dispatch_pending || "$DISPATCH_ISSUE_STATES" == '{}' ]] || dispatch_teammate_pr_collect
+  DISPATCH_TEAMMATE_PR_CENSUS=''
+  DISPATCH_TEAMMATE_CLAIMS='unknown'
+  dispatch_issue_collect "$@" || { DISPATCH_ISSUE_STATES='{}'; return 0; }
+  [[ "$phase" == dispatch_pending && "$DISPATCH_ISSUE_STATES" != '{}' ]] || return 0
+  dispatch_teammate_pr_collect || { DISPATCH_TEAMMATE_PR_CENSUS=''; return 0; }
 }
-dispatch_teammate_claim_allows_start() { # unit-id unit-json → 0 when the current census permits a worker start
+dispatch_new_issue_start_candidate() {
+  jqf -e '
+    .stage == "implement-pending"
+    and (.issue | type) == "number"
+    and ([((.history // [])[]?) | select(.stage == "write-start")] | length == 0)
+  ' <<<"$1" >/dev/null
+}
+dispatch_new_issue_claim_candidate_exists() {
+  jqf -e '
+    any(.units[]?;
+      .stage == "implement-pending"
+      and (.issue | type) == "number"
+      and ([((.history // [])[]?) | select(.stage == "write-start")] | length == 0)
+    )
+  ' "$UNITS" >/dev/null
+}
+dispatch_teammate_claim_allows_start() {
   [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true ]] || return 0
   local unit_id="$1" unit_json="$2" issue
   issue="$(jqf -r '.issue // empty' <<<"$unit_json")" || return 1

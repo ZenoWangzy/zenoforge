@@ -432,30 +432,47 @@ dispatch_inherited_scheduler_lock() {
   [[ "$holder" =~ ^[0-9]+$ && "$holder" != "$BASHPID" ]]
 }
 dispatch_issue_snapshot() {
-  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"; local -a issues=()
+  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}" reporter_label='' claim_candidates=false collector= collect_phase args=(); local -a issues=()
   DISPATCH_ISSUE_STATES='{}'
   DISPATCH_TEAMMATE_CLAIMS='unknown'
-  declare -F orphan_issue_states >/dev/null || return 1
+  DISPATCH_TEAMMATE_PR_CENSUS=''
+  declare -F orphan_issue_states >/dev/null || return 0
+  if [[ "$phase" == dispatch_pending ]] && declare -F dispatch_new_issue_claim_candidate_exists >/dev/null 2>&1 \
+    && dispatch_new_issue_claim_candidate_exists; then claim_candidates=true; fi
+  if declare -F hand_priority_state_file >/dev/null 2>&1; then
+    reporter_label="$(jqf -r '.reporter_label // empty' "$(hand_priority_state_file)")" || reporter_label=''
+  fi
+  [[ -n "$reporter_label" || "$claim_candidates" == true ]] || return 0
   mapfile -t issues < <(jqf -r '[.units[] | select(.stage | test("-pending$")) | .issue | numbers] | unique | .[]' "$UNITS")
   (( ${#issues[@]} > 0 )) || return 0
   dispatch_inherited_scheduler_lock && return 0
+  if declare -F dispatch_issue_claim_snapshot_collect >/dev/null; then
+    collector=dispatch_issue_claim_snapshot_collect
+    collect_phase="$phase"
+    [[ "$phase" != dispatch_pending || "$claim_candidates" == true ]] || collect_phase=dispatch_priority
+    args=("$collect_phase" "${issues[@]}")
+  elif declare -F dispatch_issue_collect >/dev/null; then
+    collector=dispatch_issue_collect
+    args=("${issues[@]}")
+  else
+    return 0
+  fi
   if declare -F slow_call_yield >/dev/null; then
-    slow_call_yield "$phase" dispatch_issue_claim_snapshot_collect "$phase" "${issues[@]}" || return 1
+    slow_call_yield "$phase" "$collector" "${args[@]}" || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
-  else dispatch_issue_claim_snapshot_collect "$phase" "${issues[@]}" || return 1; fi
+  else "$collector" "${args[@]}" || :; fi
   if [[ "$DISPATCH_ISSUE_STATES" != '{}' ]] && declare -F units_update >/dev/null; then
     units_update -L "$ENGINE_ROOT/engine" --slurpfile priority "$(hand_priority_state_file)" --slurpfile issues <(printf '%s' "$DISPATCH_ISSUE_STATES") '
       import "intake-priority-policy" as p;
       .units |= map(if (.stage | test("-pending$")) and .issue != null and $issues[0][(.issue | tostring)] != null
         then p::intake_dispatch_current(.; {}; $issues[0]; $priority[0]) else . end)' || return 1
   fi
-  if [[ "$phase" == dispatch_pending && "$DISPATCH_ISSUE_STATES" != '{}' ]]; then
-    if [[ -n "${DISPATCH_TEAMMATE_PR_CENSUS:-}" ]]; then
-      DISPATCH_TEAMMATE_CLAIMS="$(
-        scheduler_scope_lib teammate-claims || exit 1
-        teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
-      )" || DISPATCH_TEAMMATE_CLAIMS='unknown'
-    fi
+  if [[ "$phase" == dispatch_pending && "$DISPATCH_ISSUE_STATES" != '{}' && -n "${DISPATCH_TEAMMATE_PR_CENSUS:-}" ]] \
+    && declare -F scheduler_scope_lib >/dev/null 2>&1; then
+    DISPATCH_TEAMMATE_CLAIMS="$(
+      scheduler_scope_lib teammate-claims || exit 1
+      teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+    )" || DISPATCH_TEAMMATE_CLAIMS='unknown'
   fi
   LIVE_WORKER_CACHE_UNTIL=0
 }
