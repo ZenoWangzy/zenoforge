@@ -29,7 +29,7 @@ import pr_census
 import delivery_diagnostics, gh_caller, coordination_observer, scheduler_cpu_health, ci_queue_wait
 import watch_alerts
 import health_standards
-import worker_cost
+import worker_cost, explore_health
 import workorder_cost
 import usage_reader
 from config_paths import zf_config_file, zf_host_ops_file, zf_incident_guards, zf_mechanism_registry, zf_scheduler_config, zcode_bin_missing
@@ -281,7 +281,7 @@ CRITERIA.update({**line_holds.CRITERIA, **intake_laneless_health.CRITERIA, **flo
 MEANING.update({**line_holds.MEANING, **intake_laneless_health.MEANING, **flow_unstarted_health.MEANING, **station_standards.MEANING, **worker_cost.TOKEN_EFFICIENCY_MEANING, **traffic_health.MEANING})
 SOURCE.update({**line_holds.SOURCE, **intake_laneless_health.SOURCE, **flow_unstarted_health.SOURCE, **station_standards.SOURCE, **worker_cost.TOKEN_EFFICIENCY_SOURCE, **traffic_health.SOURCE})
 # release.hours_since_release lives in release_age.py, for the same size-ratchet reason.
-for part in (release_age, release_retained, release_batch, ci_spend_health): CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
+for part in (release_age, release_retained, release_batch, ci_spend_health, explore_health): CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
 # Where the time of a work order goes: wait vs work per phase, over the last TIME_SINK_HOURS (enough samples).
 # (description, statistic, healthy minutes, unhealthy minutes, meaning)
 TIME_SINK_HOURS = 24
@@ -1390,7 +1390,7 @@ def main():
                           ledger_history.ROUND_ID: delivery["details"].get("merged_units_7d"),
                           ledger_history.REJECTION_ID: delivery["details"].get("first_round_review_units_7d")})
     delivery_windows = metric_windows.delivery(delivery_metrics, (units, issue_rows, pr_rows, release_events, incidents, now, repo, reverted_merge_times)); short_windows = {**station_windows, **ledger_windows, **delivery_windows}
-    metrics.update(gh_budget_health.collect(agent_home, now)); metrics.update(delivery["values"]); metrics.update(live_delivery.collect_health_metrics(agent_home, now)); SOURCE.update(live_delivery.SOURCE); merge_metrics, merge_details = merge_wait.collect(repo, now, here, merge_wait.gh_graphql, os.path.join(a, merge_wait.LAST_GOOD)); metrics.update(merge_metrics)
+    metrics.update(gh_budget_health.collect(agent_home, now)); metrics.update(explore_health.collect(agent_home, now, sample_counts)); metrics.update(delivery["values"]); metrics.update(live_delivery.collect_health_metrics(agent_home, now)); SOURCE.update(live_delivery.SOURCE); merge_metrics, merge_details = merge_wait.collect(repo, now, here, merge_wait.gh_graphql, os.path.join(a, merge_wait.LAST_GOOD)); metrics.update(merge_metrics)
     metrics["merge.conflict_repairs_per_day"] = ledger_history.conflict_repairs(units, now - timedelta(hours=24), now, ts)
     sa_attempts, sa_conflict = shared_append_rebase_metrics(
         os.path.join(agent_home, "logs", "shared-append-rebases.jsonl"), repo,
