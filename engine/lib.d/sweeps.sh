@@ -67,8 +67,9 @@ issue_label_read_live() {
 
 
 outcomes_closed_state_reconciliation_snapshot() { # home repo recent-closed-json cutoff → recent plus older local ready-for-agent closes
-  local home="$1" repo="$2" recent_json="$3" cutoff_iso="$4" ready_ids="" ready_ids_json ready_json row issue state_file local_state
+  local home="$1" repo="$2" recent_json="$3" cutoff_iso="$4" ready_ids="" ready_ids_json ready_json row issue state_file local_state state_dir
   local OUTCOMES_GH_TIMEOUT_SECONDS=10
+  state_dir="$(zf_issue_state_dir "$home/state" "$repo")" || return 1
   jq -e 'type == "array" and all(.[]; (.number | type) == "number" and (.labels | type) == "array")' \
     <<< "$recent_json" >/dev/null 2>&1 || return 1
   ready_json="$(main_gh issue list --repo "$repo" --state closed --label ready-for-agent --limit 1000 \
@@ -81,7 +82,7 @@ outcomes_closed_state_reconciliation_snapshot() { # home repo recent-closed-json
     <<< "$ready_json" >/dev/null 2>&1 || return 1
   while IFS= read -r row; do
     issue="$(jq -r '.number' <<< "$row")" || return 1
-    state_file="$home/state/$issue.json"
+    state_file="$state_dir/$issue.json"
     [[ -f "$state_file" ]] || continue
     local_state="$(jq -er --arg cutoff "$cutoff_iso" '
       if type != "object" then error("invalid issue state")
@@ -102,9 +103,10 @@ outcomes_closed_state_reconciliation_snapshot() { # home repo recent-closed-json
 # GitHub UI and PR auto-closes do not pass through conclude_run. Repair only
 # tracked tickets from the closed-issue snapshot, through the shared transition.
 outcomes_reconcile_closed_states() {
-  local home="$1" closed_json="$2" row issue issue_json state_file dry_run="${OUTCOMES_RECONCILE_DRY_RUN:-0}" failure=0
+  local home="$1" closed_json="$2" row issue issue_json state_file dry_run="${OUTCOMES_RECONCILE_DRY_RUN:-0}" failure=0 state_dir
   local mode="${3:-reconcile}" state metadata hold_present held=0
   local -a pending=()
+  state_dir="$(zf_issue_state_dir "$home/state")" || return 1
   [[ "$mode" == reconcile || "$mode" == observe ]] || return 1
   [[ "$dry_run" == 0 || "$dry_run" == 1 ]] || return 1
   jq -e 'type == "array" and all(.[];
@@ -116,7 +118,7 @@ outcomes_reconcile_closed_states() {
   while IFS= read -r row; do
     issue="$(jq -r '.number' <<< "$row")" || return 1
     [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 1
-    state_file="$home/state/$issue.json"
+    state_file="$state_dir/$issue.json"
     [ -f "$state_file" ] || continue
     if [[ "$mode" == observe ]]; then
       # Preserve the complete local lifecycle/hold record. Report drift rather
@@ -323,7 +325,7 @@ for issue in json.load(sys.stdin):
         checked = False
     if not checked:
         print(issue["number"])
-' "$STATE_DIR")" || return 1
+' "$(zf_issue_state_dir)")" || return 1
   # Labelling is cosmetic: its own time budget (bulkhead) keeps the re-reads
   # from spending the tick deadline dispatch still needs (2026-11-05: 52s of
   # re-reads left 3s, the label write timed out, triage never dispatched).

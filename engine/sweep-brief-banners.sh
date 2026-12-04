@@ -179,12 +179,13 @@ sweep_one() {
 }
 
 main() {
-  local f
-  [ -d "$STATE_DIR" ] || {
-    echo "sweep-brief-banners: no $STATE_DIR -- nothing to do" >&2
+  local f state_dir
+  state_dir="$(zf_issue_state_dir)" || return 1
+  [ -d "$state_dir" ] || {
+    echo "sweep-brief-banners: no $state_dir -- nothing to do" >&2
     return 0
   }
-  for f in "$STATE_DIR"/*.json; do
+  for f in "$state_dir"/*.json; do
     [ -f "$f" ] || continue
     sweep_one "$f"
   done

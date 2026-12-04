@@ -199,7 +199,8 @@ def closed_units_open_issues(runtime, agent_home, units):
         if not n.isdigit():
             continue
         own = [u for u in units if u.get("issue") == int(n) or u.get("branch") == f"agent/issue-{n}"]
-        state = _read_dict(os.path.join(agent_home, "state", f"{n}.json"))
+        state_dir = os.environ.get("ZF_ISSUE_STATE_DIR") or os.path.join(agent_home, "state")
+        state = _read_dict(os.path.join(state_dir, f"{n}.json"))
         if state.get("state", "ready-for-agent") != "ready-for-agent":  # the census is older than a merge: awaiting-release is not hidden
             continue
         episode = (state.get("scheduler_handoff") or {}).get("episode")

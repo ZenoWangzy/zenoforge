@@ -15,7 +15,7 @@ handoff_pr_waiting() { # PR issue: unresolved handoffs retain every associated P
   for n in "$n" $related_issues; do
     jqf -e --argjson pr "$pr_number" --argjson n "$n" 'any(.units[]; .hold_handoff_waiting == true and (.pr == $pr or .issue == $n or ((.hold_handoff_wait_issues // []) | index($n)) != null))' "$UNITS" >/dev/null && return 0
     (( n > 0 )) || continue
-    state_file="${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json"
+    state_file="$ZF_ISSUE_STATE_DIR/$n.json"
     if episode="$(jqf_optional_file "$state_file" -r 'select(.state == "ready-for-agent") | .scheduler_handoff.episode // empty' 2>/dev/null)"; then :
     else
       read_status=$?

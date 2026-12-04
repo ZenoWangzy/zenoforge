@@ -107,7 +107,8 @@ def _blocked_class(unit, ready_numbers, read_json, agent_home):
         return "no-blocker-recorded"
     if blocker in ready_numbers:
         return "chain-on-ready-issue"
-    state = read_json(os.path.join(agent_home, "state", f"{blocker}.json")) or {}
+    state_dir = os.environ.get("ZF_ISSUE_STATE_DIR") or os.path.join(agent_home, "state")
+    state = read_json(os.path.join(state_dir, f"{blocker}.json")) or {}
     if not state:
         return "blocker-state-unavailable"
     if state.get("state") == "tracker":

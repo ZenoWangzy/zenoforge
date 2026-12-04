@@ -74,16 +74,20 @@ jq_arg_file() {
 }
 
 
-state_file() { echo "$STATE_DIR/$1.json"; }
+source "$(dirname -- "${BASH_SOURCE[0]}")/repo-state-scope.sh"
+
+state_file() { printf '%s/%s.json\n' "$(zf_issue_state_dir)" "$1"; }
 
 # Take the per-issue state lock into fd_var. Re-entrant for nested callers in the
 # same process tree: flock(2) locks an open file description, so a second open of
 # <n>.json.lock waits on the lock its own ancestor holds. The holder exports its fd
 # as ZF_STATE_LOCK_FD_<n>; reuse it only when it still refers to this lock file.
 state_lock_take() {
-  local n="$1" fd_var="$2" f held fd status wait_seconds="${ZF_STATE_LOCK_WAIT_SECONDS:-60}"; [[ "$wait_seconds" =~ ^[0-9]+$ ]] || wait_seconds=60
+  local n="$1" fd_var="$2" f held fd status state_dir wait_seconds="${ZF_STATE_LOCK_WAIT_SECONDS:-60}"; [[ "$wait_seconds" =~ ^[0-9]+$ ]] || wait_seconds=60
   # Keys are not always numeric (gmail-credential); a name collision is safe because of the -ef check.
   held="ZF_STATE_LOCK_FD_${n//[^A-Za-z0-9]/_}"
+  state_dir="$(zf_issue_state_dir)" || return 1
+  mkdir -p -- "$state_dir" || return 1
   f="$(state_file "$n")" || return 1
   if [[ "${!held:-}" =~ ^[0-9]+$ ]] && [ "/dev/fd/${!held}" -ef "$f.lock" ] 2>/dev/null; then
     # Re-lock: a no-op while the holder still has it, a fresh wait if it was flock -u'd.
@@ -164,7 +168,7 @@ efficiency_metrics_record_implement_decision() {
 ticket_stage_record() {
   (($# >= 6)) || return 2
   local n="$1" from="$2" to="$3" writer="$4" kind="$5" progress="$6"
-  local event_id="${7:-}" ts="${8:-}" event_file="$AGENT_HOME/state/ticket-transitions.jsonl"
+  local event_id="${7:-}" ts="${8:-}" event_file="${STATE_DIR:-${ZF_STATE_DIR:-$AGENT_HOME/state}}/ticket-transitions.jsonl"
   local row lock_fd seed status
   [[ "$n" =~ ^[0-9]+$ ]] || return 2
   [ -n "$ts" ] || ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
@@ -231,7 +235,7 @@ ticket_stage_record() {
 # whole file. Rows are whole-line appends, so dropping the NULs recovers every
 # row that reached the disk.
 ticket_transitions_repair() {
-  local event_file="$AGENT_HOME/state/ticket-transitions.jsonl" lock_fd
+  local event_file="${STATE_DIR:-${ZF_STATE_DIR:-$AGENT_HOME/state}}/ticket-transitions.jsonl" lock_fd
   [ -f "$event_file" ] || return 0
   [ "$(tr -cd '\000' < "$event_file" | wc -c)" -gt 0 ] || return 0
   exec {lock_fd}>>"$event_file.lock" || return 1
@@ -246,7 +250,7 @@ ticket_transitions_repair() {
 
 
 ticket_stage_latest() {
-  local n="$1" event_file="$AGENT_HOME/state/ticket-transitions.jsonl"
+  local n="$1" event_file="${STATE_DIR:-${ZF_STATE_DIR:-$AGENT_HOME/state}}/ticket-transitions.jsonl"
   [ -f "$event_file" ] || return 0
   jq -sr --argjson issue "$n" '[.[] | select(.issue == $issue)][-1].to_stage // empty' "$event_file" 2>/dev/null
 }
@@ -387,7 +391,7 @@ state_merge() (
   local n="$1" filter="$2" lock_mode="${3:-}" patch_file="${4:-}" f new filter_file previous_state previous_json legacy_epoch lock_fd
   local old_pr new_pr progress_stage
   f="$(state_file "$n")"
-  mkdir -p -- "$STATE_DIR" || { echo "state_merge: could not create state directory for issue #$n -- state file $f NOT written" >&2; return 1; }
+  mkdir -p -- "$(zf_issue_state_dir)" || { echo "state_merge: could not create state directory for issue #$n -- state file $f NOT written" >&2; return 1; }
   if [ -n "$lock_mode" ] && [ "$lock_mode" != __issue_transition_lock_held ]; then
     echo "state_merge: invalid internal lock mode for issue #$n -- state file $f NOT written" >&2
     return 64
@@ -692,7 +696,7 @@ issue_transition() (
   fi
 
   f="$(state_file "$n")" || { echo "issue_transition: no state file path for #$n" >&2; return 1; }
-  mkdir -p -- "$STATE_DIR" || { echo "issue_transition: could not create state directory for #$n" >&2; return 1; }
+  mkdir -p -- "$(zf_issue_state_dir)" || { echo "issue_transition: could not create state directory for #$n" >&2; return 1; }
   if [ "$lock_mode" != __issue_transition_lock_held ]; then
     state_lock_take "$n" transition_lock_fd || { echo "issue_transition: could not lock state for #$n" >&2; return 1; }
   fi

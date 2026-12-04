@@ -97,7 +97,8 @@ def history(unit):
 
 
 def read_states(agent_home):
-    for path in glob.glob(os.path.join(agent_home, "state", "*.json")):
+    state_dir = os.environ.get("ZF_ISSUE_STATE_DIR") or os.path.join(agent_home, "state")
+    for path in glob.glob(os.path.join(state_dir, "*.json")):
         try:
             with open(path) as source:
                 state = json.load(source)
