@@ -488,4 +488,36 @@ fi
 kill "$sampler_pid" 2>/dev/null || :
 wait "$sampler_pid" 2>/dev/null || :
 
+rm -f -- "$store"
+for n in 1 2 3 4 5 6 7 8 9 10; do record_peak luna "luna-p90-$n" 1000; done
+make_n_scopes 0
+unset LUNA_PRIORITY
+LUNA_WORKER_PEAK_MB=1200 LUNA_ADMIT_AVAIL_MB=4000 LUNA_MIN=1 LUNA_MAX=10 LUNA_RUNS_HARD_CAP=10
+LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0
+printf 'max 100000\n' > "$root/cgroup/zf.slice/cpu.max"
+printf '10737418240\n' > "$worker_slice/memory.high"
+printf '0\n' > "$worker_slice/memory.current"
+printf 'MemAvailable: 5427200 kB\n' > "$root/proc/meminfo"
+for n in 1 2 3 4; do
+  mkdir -p "$worker_slice/luna-young-$n.scope"
+  printf '%s\n' "$(( 200 * 1048576 ))" > "$worker_slice/luna-young-$n.scope/memory.current"
+done
+if box_has_room 0 luna; then
+  printf 'FAIL four young luna workers at 200MB of a 1000MB p90 peak let a 4000MB floor admit\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *"effective 900MB"* ]]; then
+  printf 'PASS four young luna workers at 200MB of a 1000MB p90 peak hold a 4000MB floor\n'
+else
+  printf 'FAIL young worker hold refused for the wrong reason: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+for n in 1 2 3 4; do printf '%s\n' "$(( 1000 * 1048576 ))" > "$worker_slice/luna-young-$n.scope/memory.current"; done
+if box_has_room 0 luna; then
+  printf 'PASS the same four luna workers at their 1000MB p90 peak admit per today rule\n'
+else
+  printf 'FAIL four luna workers at peak: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+make_n_scopes 0
+
 (( failures == 0 )) || exit 1
