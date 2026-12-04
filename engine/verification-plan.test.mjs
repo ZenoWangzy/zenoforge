@@ -236,7 +236,6 @@ function gitPlanRepo() {
     version: 1,
     features: [feature('alpha', 'src/alpha'), feature('beta', 'src/beta')],
   }));
-  // keep.ts stops git from removing a mapped directory once its last file moves or is deleted.
   for (const file of ['src/alpha/a.ts', 'src/alpha/keep.ts', 'src/beta/b.ts', 'src/beta/keep.ts']) {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     writeFileSync(path.join(root, file), 'base\n');
@@ -273,7 +272,10 @@ test('a rename between mapped directories keeps both endpoints and both features
 test('committed names with spaces, tabs, newlines and non-ASCII reach the plan literally', () => {
   const { root, commit } = gitPlanRepo();
   const names = ['src/alpha/sp ace.ts', 'src/alpha/tab\tname.ts', 'src/alpha/new\nline.ts', 'src/alpha/café.ts', 'other/naïve\nx.ts'];
-  for (const name of names) writeFileSync(path.join(root, name), 'x\n', { flag: 'w' });
+  for (const name of names) {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    writeFileSync(path.join(root, name), 'x\n');
+  }
   commit('names');
   const plan = runPlanCli(root, ['--base', 'HEAD~1', '--head', 'HEAD']);
   const alpha = names.filter((name) => name.startsWith('src/alpha/'));
