@@ -11,7 +11,7 @@ now="$(date +%s)"
 printf 'false\n' > "$tmp/comments-previous.json"
 merged_at="$(date -u -d "@$((now - 345600))" +%Y-%m-%dT%H:%M:%SZ)"
 cat > "$tmp/prs.json" <<JSON
-{"data":{"recent":{"nodes":[],"pageInfo":{"hasNextPage":false}},"boundary":{"nodes":[],"pageInfo":{"hasNextPage":false}},"refs":{"nodes":[{"number":3019,"title":"fix: MCP reconnect","body":"Refs #3013","headRefName":"hand/mcp","baseRefName":"main","mergedAt":"$merged_at"}],"pageInfo":{"hasNextPage":false}},"implements":{"nodes":[],"pageInfo":{"hasNextPage":false}},"titles":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}
+{"data":{"recent":{"nodes":[],"pageInfo":{"hasNextPage":false}},"boundary":{"nodes":[],"pageInfo":{"hasNextPage":false}},"refs":{"nodes":[{"number":3019,"title":"fix: MCP reconnect","body":"Refs #3013","headRefName":"hand/mcp","baseRefName":"main","mergedAt":"$merged_at"},{"number":3020,"title":"fix: alternate MCP implementation","body":"Fixes #3013","headRefName":"hand/alternate","baseRefName":"main","mergedAt":"$merged_at"}],"pageInfo":{"hasNextPage":false}},"implements":{"nodes":[],"pageInfo":{"hasNextPage":false}},"titles":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}
 JSON
 cat > "$tmp/issues.json" <<'JSON'
 {"data":{"repository":{"i3013":{"__typename":"Issue","number":3013,"state":"OPEN","labels":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}
@@ -52,6 +52,7 @@ run_case() {
   printf 'ok - %s\n' "$1"
 }
 
+run_case 'two merged candidates without a marker stay ambiguous' '[[]]' ''
 run_case 'old vecta marker concludes once' \
   '[[{"user":{"login":"test"},"body":"<!-- vecta-merged-outcome issue=3013 pr=3019 -->"}]]' '3013 3019'
 run_case 'new zf marker concludes once' \
