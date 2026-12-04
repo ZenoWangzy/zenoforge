@@ -46,6 +46,10 @@ PR CI is the test receipt for the exact PR head SHA. The merge gate requires a c
 
 ## Agent skills
 
+### Ticket producers
+
+For every acceptance criterion a command can check, put an indented `Judge: <command>` on the line below it. If no command can check a criterion, keep it as a plain checklist row without `Judge` and continue producing the ticket.
+
 ### Issue tracker
 
 GitHub issues, through the `gh` CLI. See `docs/agents/issue-tracker.md`.
