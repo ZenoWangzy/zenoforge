@@ -13,6 +13,7 @@ jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRI
   > "$AGENT_HOME/model-policy.json"
 # shellcheck source=./lib.sh
 source "$SCRIPT_DIR/lib.sh"; source "$SCRIPT_DIR/lib.d/teammate-claims.sh"
+export TEAMMATE_PR_CENSUS='[]'
 source "$SCRIPT_DIR/issue-pipeline-slices.sh"
 eval "$(sed -n '/^fastlane_scan_order() {/,/^}/p' "$PIPELINE_SRC")"
 eval "$(sed -n '/^ensure_issue_roadmap_parent_for_dispatch() {/,/^}/p' "$PIPELINE_SRC")"

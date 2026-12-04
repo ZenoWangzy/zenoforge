@@ -918,6 +918,22 @@ tick_gh() {
               } else . end)' "$context_source")" || return 1
         done < <(grep -oE 'i[0-9]+: issue\(number: [0-9]+\)' <<<"$*" | sed -E 's/^i([0-9]+): issue\(number: ([0-9]+)\)$/\1 \2/')
         command jq -cn --argjson result "$context_result" '{data:{repository:$result}}'
+      elif [[ "$*" == *'assignees(first: 100)'* ]]; then
+        local claim_n claim_result='{}'
+        while IFS= read -r claim_n; do
+          [[ "$claim_n" =~ ^[1-9][0-9]*$ ]] || continue
+          if [[ -f "$TF/issues/$claim_n.json" ]]; then
+            claim_result="$(command jq -c --argjson result "$claim_result" --argjson n "$claim_n" '
+              . as $issue | $result + {("i" + ($n | tostring)):{number:$n,state:($issue.state // "OPEN"),
+                assignees:{nodes:($issue.assignees // [])},labels:{nodes:($issue.labels // [])}}}' "$TF/issues/$claim_n.json")" || return 1
+          else
+            claim_result="$(command jq -cn --argjson result "$claim_result" --argjson n "$claim_n" \
+              '$result + {("i" + ($n | tostring)):{number:$n,state:"OPEN",assignees:{nodes:[]},labels:{nodes:[]}}}')" || return 1
+          fi
+        done < <(grep -oE 'issue\(number: [0-9]+\)' <<<"$*" | grep -oE '[0-9]+')
+        command jq -cn --argjson result "$claim_result" \
+          '$result | to_entries | map({key:(.key[1:]),value:{number:.value.number,state:.value.state,
+            assignees:[.value.assignees.nodes[]?.login],labels:[.value.labels.nodes[]?.name]}}) | from_entries'
       elif [[ "$*" == *'labels(first: 100)'* ]]; then
         # predecessor_candidates batches the blocking issues into one GraphQL call; answer from the issue fixtures.
         local pred_n pred_resp='{}'

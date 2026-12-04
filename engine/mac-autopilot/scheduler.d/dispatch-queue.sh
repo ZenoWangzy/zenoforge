@@ -1,4 +1,4 @@
-declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"; source "$(dirname -- "${BASH_SOURCE[0]}")/../../lib.d/teammate-claims.sh"
+declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/../../dispatch-load-guard.sh"
 declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"
 # Per-row step timing for dispatch_pending: dmark charges the microseconds since the last mark to a named step, dispatch_steps_say logs
 # the pass's `dispatch detail steps` line (name=secs/count). All use dispatch_pending's locals (dynamic scope, like intake_mark).
@@ -226,7 +226,18 @@ dispatch_pending_pass() {
     if declare -F dispatch_issue_snapshot >/dev/null; then dispatch_issue_snapshot dispatch_pending || return 1; fi
     [[ "$LIVE_WORKER_CACHE_UNTIL" != 0 ]] || dispatch_live_prime
   fi
-  DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"; DISPATCH_TEAMMATE_CLAIMS='unknown'; if [[ "${DISPATCH_ISSUE_STATES:-}" != '{}' && -n "${DISPATCH_TEAMMATE_PR_CENSUS:-}" ]]; then DISPATCH_TEAMMATE_CLAIMS="$(teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}")" || DISPATCH_TEAMMATE_CLAIMS='unknown'; fi
+  DISPATCH_PR_CENSUS="$(jqf -c 'map({number,author,labels})' <<<"${TICK_PRS:-[]}")"
+  DISPATCH_TEAMMATE_CLAIMS='unknown'
+  if [[ "${DISPATCH_ISSUE_STATES:-}" != '{}' && -n "${DISPATCH_TEAMMATE_PR_CENSUS:-}" ]]; then
+    DISPATCH_TEAMMATE_CLAIMS="$(
+      if declare -F scheduler_scope_lib >/dev/null 2>&1; then
+        scheduler_scope_lib teammate-claims
+      else
+        source "$ENGINE_ROOT/engine/lib.d/teammate-claims.sh"
+      fi || exit 1
+      teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+    )" || DISPATCH_TEAMMATE_CLAIMS='unknown'
+  fi
   if declare -F dispatch_prepare_order >/dev/null; then
     dispatch_prepare_order || true
   else

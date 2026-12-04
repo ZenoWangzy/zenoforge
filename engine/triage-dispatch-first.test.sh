@@ -10,7 +10,9 @@ unset MAC_AUTOPILOT_RUNTIME_DIR
 source "$SCRIPT_DIR/lib.sh"
 source "$SCRIPT_DIR/coord.sh"
 source "$SCRIPT_DIR/lib.d/issue-rest.sh"
+source "$SCRIPT_DIR/lib.d/teammate-claims.sh"
 source "$SCRIPT_DIR/lib.d/triage-filter.sh"
+export TEAMMATE_PR_CENSUS='[]'
 FAILED=0
 if [ "${1:-}" != --event-runner-only ]; then
   TRIAGE_QUEUE='[{"number":11,"createdAt":"2026-01-01T00:00:00Z","labels":[{"name":"needs-triage"}]},{"number":12,"createdAt":"2026-01-02T00:00:00Z","labels":[{"name":"needs-triage"},{"name":"founder-test"}]}]'

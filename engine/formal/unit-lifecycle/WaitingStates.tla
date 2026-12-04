@@ -72,6 +72,8 @@ QueueWaits == {
   , "queue/dep-marker"
   , "queue/direct-main-head-unavailable"
   , "queue/dispatch-claim-not-started"
+  , "queue/teammate-claim"
+  , "queue/teammate-claim-unavailable"
   , "queue/focus-release"
   , "queue/footprint-cap"
   , "queue/footprint-error"
