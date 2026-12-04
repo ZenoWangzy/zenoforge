@@ -1,0 +1,5 @@
+{
+  "engine/mac-autopilot/ci_queue_wait.py": ["engine/mac-autopilot/ci-queue-wait.test.sh"],
+  "engine/mac-autopilot/ci_spend.py": ["engine/mac-autopilot/ci-queue-wait.test.sh", "engine/mac-autopilot/ci_spend.test.sh"],
+  "engine/related-tests.d/ci-queue-wait.json": ["engine/focused-test-paths.test.mjs"]
+}

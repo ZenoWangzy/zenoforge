@@ -24,9 +24,9 @@ import release_age, ci_spend_health
 from cancel_audit import cancel_metrics, read_cancel_audit
 import release_batch
 import release_retained
-import station_standards
+import station_standards, traffic_health
 import pr_census
-import delivery_diagnostics, gh_caller, coordination_observer, scheduler_cpu_health
+import delivery_diagnostics, gh_caller, coordination_observer, scheduler_cpu_health, ci_queue_wait
 import watch_alerts
 import health_standards
 import worker_cost
@@ -52,7 +52,7 @@ def health_doc_reference():
 
 
 # metric id: (node, description, healthy bound, unhealthy bound, higher_is_better)
-CRITERIA = {**arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_walk_health.CRITERIA, **release_deps_health.CRITERIA,**merge_wait.CRITERIA, **live_delivery.CRITERIA, **ledger_history.CRITERIA, **gh_budget_health.CRITERIA, **ci_wall_health.CRITERIA,
+CRITERIA = {**ci_queue_wait.CRITERIA, **arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_walk_health.CRITERIA, **release_deps_health.CRITERIA,**merge_wait.CRITERIA, **live_delivery.CRITERIA, **ledger_history.CRITERIA, **gh_budget_health.CRITERIA, **ci_wall_health.CRITERIA,
     "implement.wall_p50":      ("implement", "implement run minutes p50", 30, 60, False),
     "implement.no_output_pct": ("implement", "implement runs with no report %", 5, 15, False),
     "merge.conflict_repairs_per_day": ("ci+merge", "merge conflicts that a repair run followed, in 24 h", 20, 27, False),
@@ -140,7 +140,7 @@ def resolve_health_standards(criteria=None):
 
 
 # What each number means, in the dashboard's words. Every metric above needs one (node_health.test.sh).
-MEANING = {**arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_health.MEANING, **release_deps_health.MEANING,**merge_wait.MEANING, **live_delivery.MEANING, **ledger_history.MEANING, **gh_budget_health.MEANING, **ci_wall_health.MEANING,
+MEANING = {**ci_queue_wait.MEANING, **arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_health.MEANING, **release_deps_health.MEANING,**merge_wait.MEANING, **live_delivery.MEANING, **ledger_history.MEANING, **gh_budget_health.MEANING, **ci_wall_health.MEANING,
     "implement.wall_p50": "一次开发从派出到交付的中位时长。偏长多半是任务太大，或卡在环境上。",
     "implement.no_output_pct": "开发员跑完却没交报告的比例：这些 token 全白花，多是进程被杀或崩溃。",
     "merge.conflict_repairs_per_day": "过去 24 小时内发生了合并冲突（merge-conflict）、随后由修复运行接手的次数。多个任务可以同时改同一个文件，撞上了由原任务自己修；这个数偏高说明撞得太多，修复拖慢交付。24 小时值 20 以内健康，27 以上不健康；这两个界来自 9 个有效日的账本均值 15.6、标准差 5.5。",
@@ -209,7 +209,7 @@ MEANING = {**arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_h
     "delivery.unlinked_incidents_30d": "过去 30 天线上事故账本（与负责人邮件同源）里未关联接受单元的事故，加上 head-watch 的线上告警次数（PROD-DB-TIMEOUT，间隔 30 分钟内算一次，与负责人邮件线上告警同口径）；告警不带 issue，一律未关联。告警日志只从 2026-11-04 开始，所以这是下限而非完整 30 天；不会猜测归属。",
 }
 # Where each number comes from (dashboard "来源" column). node_health.test.sh requires one per metric.
-SOURCE = {**arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_health.SOURCE, **release_deps_health.SOURCE,**merge_wait.SOURCE, **live_delivery.SOURCE, **ledger_history.SOURCE, **gh_budget_health.SOURCE, **ci_wall_health.SOURCE,
+SOURCE = {**ci_queue_wait.SOURCE, **arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_health.SOURCE, **release_deps_health.SOURCE,**merge_wait.SOURCE, **live_delivery.SOURCE, **ledger_history.SOURCE, **gh_budget_health.SOURCE, **ci_wall_health.SOURCE,
     "implement.wall_p50": "worker 日志 *.worker.log：文件名里的开始时间 → 最后写入时间；只算交了报告的开发轮；24 h 窗口",
     "implement.no_output_pct": "同上；已结束（10 分钟没写日志）却没有报告 .md 的开发轮",
     "merge.conflict_repairs_per_day": "units.json（含 units-archive.json）单元历史：merge-conflict 事件之后出现 write-start（修复运行）的次数，固定滚动 24h。",
@@ -277,9 +277,9 @@ SOURCE = {**arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_heal
     "delivery.unlinked_incidents_30d": "night/founder-health-mail.json incidents (issue joined to accepted issue IDs) plus logs/head-watch.alerts PROD-DB-TIMEOUT episodes, which name no issue",
 }
 # Line-hold rows (holds.*) live in line_holds.py: node_health.py is at its size-ratchet baseline.
-CRITERIA.update({**line_holds.CRITERIA, **intake_laneless_health.CRITERIA, **flow_unstarted_health.CRITERIA, **station_standards.CRITERIA, **worker_cost.TOKEN_EFFICIENCY_CRITERIA})
-MEANING.update({**line_holds.MEANING, **intake_laneless_health.MEANING, **flow_unstarted_health.MEANING, **station_standards.MEANING, **worker_cost.TOKEN_EFFICIENCY_MEANING})
-SOURCE.update({**line_holds.SOURCE, **intake_laneless_health.SOURCE, **flow_unstarted_health.SOURCE, **station_standards.SOURCE, **worker_cost.TOKEN_EFFICIENCY_SOURCE})
+CRITERIA.update({**line_holds.CRITERIA, **intake_laneless_health.CRITERIA, **flow_unstarted_health.CRITERIA, **station_standards.CRITERIA, **worker_cost.TOKEN_EFFICIENCY_CRITERIA, **traffic_health.CRITERIA})
+MEANING.update({**line_holds.MEANING, **intake_laneless_health.MEANING, **flow_unstarted_health.MEANING, **station_standards.MEANING, **worker_cost.TOKEN_EFFICIENCY_MEANING, **traffic_health.MEANING})
+SOURCE.update({**line_holds.SOURCE, **intake_laneless_health.SOURCE, **flow_unstarted_health.SOURCE, **station_standards.SOURCE, **worker_cost.TOKEN_EFFICIENCY_SOURCE, **traffic_health.SOURCE})
 # release.hours_since_release lives in release_age.py, for the same size-ratchet reason.
 for part in (release_age, release_retained, release_batch, ci_spend_health): CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
 # Where the time of a work order goes: wait vs work per phase, over the last TIME_SINK_HOURS (enough samples).
@@ -1402,7 +1402,7 @@ def main():
     metrics["advisor.last_answer_age_hours"] = advisor_answer_age_hours(agent_home, repo, now)
     host_missing = host_prereqs_missing(); host_missing = None if host_missing is None else host_missing + zcode_bin_missing()
     metrics["host.prereqs_missing"] = None if host_missing is None else len(host_missing)
-    metrics["host.github_net_failures_per_hour"] = github_net_failures_per_hour(since, now)
+    metrics["host.github_net_failures_per_hour"] = github_net_failures_per_hour(since, now); metrics[traffic_health.METRIC_ID], network_alert_detail = traffic_health.collect(agent_home, criteria, standard_bases, sample_counts)
     metrics["host.stale_worktrees"] = stale_worktrees(now); _, fork_detail, metrics["host.fork_rate_root_max"] = fork_rate.sample(args.json or os.path.join(a, "node-health.json"))
     closed_open = ledger_history.closed_units_open_issues(a, agent_home, units)
     metrics["intake.closed_units_open_issues"] = None if closed_open is None else len(closed_open); metrics["intake.laneless_open_issues"] = intake_laneless_health.open_laneless_count(a, repo, now, _gh_json, agent_home, intake_laneless_health.read_native_sub_issues)
@@ -1456,7 +1456,7 @@ def main():
     flow_details = {"entered": entered, "merged": merged, "wip_age": wip_rows, "wait_by_cause": wait_by_cause}
     ledger_ok = ledger_history.live_ledger_readable(a); metrics["ci.held_ready_pct"] = held_ready_pct(units, ledger_ok); metrics.update(flow_unstarted_health.collect(a, units, now, ledger_ok))
     spend = read_json(os.path.join(a, "ci-spend.json"))
-    metrics["ci.waste_runner_pct"], metrics["ci.pr_failed_cancelled_runner_pct"] = ci_spend_health.collect(spend, ts(spend.get("sampled_at")), now)
+    metrics["ci.waste_runner_pct"], metrics["ci.pr_failed_cancelled_runner_pct"] = ci_spend_health.collect(spend, ts(spend.get("sampled_at")), now); metrics.update(ci_queue_wait.metrics(spend, now)); sample_counts.update(ci_queue_wait.sample_counts(spend, now)); short_windows.update(ci_queue_wait.windows(spend, now))
     metrics[ci_wall_health.METRIC_ID], pr_wall_p90 = ci_wall_health.score_values(spend, now, ts)
     audit = read_cancel_audit(args.audit, repo)
     metrics.update(cancel_metrics(audit, now - timedelta(hours=24), now)[0])  # a 5 h window scaled to a day read one event as 4.8
@@ -1508,7 +1508,7 @@ def main():
         if mid == ledger_history.REJECTION_ID:
             print("    causes: " + ", ".join(f"{cause}={count}" for cause, count in delivery["details"]["first_round_rejections"].items()))
     bad = [r for r in rows if r[7] == "UNHEALTHY"]
-    print("unhealthy nodes: " + (", ".join(sorted({r[0] for r in bad})) or "none")); coordination_observer.print_summary(coordination); scheduler_cpu_health.print_summary(scheduler_cpu)
+    print("unhealthy nodes: " + (", ".join(sorted({r[0] for r in bad})) or "none")); coordination_observer.print_summary(coordination); scheduler_cpu_health.print_summary(scheduler_cpu); ci_queue_wait.print_hourly(spend, now)
     if host_missing:
         print("host missing: " + "; ".join(host_missing))
     if closed_open:
@@ -1545,7 +1545,7 @@ def main():
         os.replace(tmp, args.json)
 
     if args.alert:
-        health_standards.write_health_alerts(a, agent_home, rows, now, live_delivery.display_value, health_doc_reference)
+        health_standards.write_health_alerts(a, agent_home, rows, now, live_delivery.display_value, health_doc_reference, {traffic_health.METRIC_ID: network_alert_detail} if network_alert_detail else {})
     if not args.defer_history: health_history.append(a, "node", now, doc)
 
 
