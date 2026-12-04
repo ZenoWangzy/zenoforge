@@ -35,13 +35,11 @@ engine_repo=$(git -C "$engine_repo" rev-parse --show-toplevel 2>/dev/null) \
   || { echo "pin-vecta: engine checkout is not a git repository: ${ZF_LOCAL_CLONE:-$repo_root}" >&2; exit 2; }
 
 if [[ "$selection_input" =~ ^[0-9a-f]{7,39}$ && ! "$selection_input" =~ ^[0-9a-f]{40}$ ]]; then
-  engine_sha=$(git -C "$engine_repo" rev-parse --verify -q "$selection_input^{commit}") \
-    || { echo "pin-vecta: short engine SHA is not available in $engine_repo; pass a full SHA" >&2; exit 2; }
-  [[ -n "${ZF_ENGINE_SELECTION:-}" ]] || requested_engine_selection=$engine_sha
-else
-  engine_sha=$(bash "$repo_root/engine/engine-pin.sh" resolve "$selection_input") \
-    || { echo "pin-vecta: unknown engine selection '$selection_input'" >&2; exit 2; }
+  printf 'pin-vecta: refusing pin selected sha=%s reason=engine SHA must be a full commit SHA\n' "$selection_input" >&2
+  exit 2
 fi
+engine_sha=$(bash "$repo_root/engine/engine-pin.sh" resolve "$selection_input") \
+  || { echo "pin-vecta: unknown engine selection '$selection_input'" >&2; exit 2; }
 if ((engine_pin)); then
   publication_ref="refs/zenoforge/engine-pin-verification/$$"
   published=0
