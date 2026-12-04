@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-labelledby="t d">
   <title id="t">Zenoforge pipeline</title>
-  <desc id="d">An issue enters as needs-triage, is triaged, optionally recut into child issues, then implemented, opened as a PR, reviewed, repaired and merged. The issue loop decides stage changes and never merges; the unit loop runs the workers and owns the serial merge queue. When main goes red, main-red-bisect reverts the culprit with a revert PR that goes back through the merge queue.</desc>
+  <desc id="d">An issue enters as needs-triage, is triaged, optionally recut into child issues, then implemented, opened as a PR, reviewed, repaired and merged. The issue loop decides stage changes and never merges; the unit loop runs the workers and owns the bounded merge queue. When main goes red, main-red-bisect reverts the culprit with a revert PR that goes back through the merge queue.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0d1218"/>
@@ -43,7 +43,7 @@
   <text class="sans" x="100" y="72" font-size="22" font-weight="800" letter-spacing="3" fill="#ff8a1f">ISSUE LOOP</text>
   <text class="sans l" x="296" y="72">decides stage changes, never merges · every 5 min</text>
   <text class="sans" x="100" y="388" font-size="22" font-weight="800" letter-spacing="3" fill="#ff8a1f">UNIT LOOP</text>
-  <text class="sans l" x="296" y="388">runs the workers, owns the serial merge queue</text>
+  <text class="sans l" x="296" y="388">runs the workers, owns bounded merge lanes</text>
 
   <!-- connectors: top row -->
   <path class="arrow" marker-end="url(#ah)" d="M310 160 H372"/>

@@ -147,6 +147,7 @@ Each row is a measured incident or optimisation. Numbers are the measured values
 | 2026-11-12 | GitHub API polling: 622,826 calls in 12 days, 15 GB, quota exhausted | 3, 4, 6 | #1038 and #1031 (REST fallback) |
 | 2026-11-12 | The same data pulled repeatedly from the origin VPS: about 4.3 GB per day | 2, 7 | #1044 |
 | 2026-11-12 | The clone pool only grows: 1,133 entries, about 95 GB | 4, 9 | #1045: `ensure_clone_impl` in `scheduler.d/clones.sh` creates unit clones; `cleanup_stale_clones` reclaims safe, inactive clones after seven days. |
+| 2026-12-03 | Merge-station fixture tracks peak active merges: expected 2 for disjoint PRs at lane limit 2 and 1 for intersecting paths; PR CI measurement pending. | 16 | zenoforge#2353 adds the concurrency assertions and records the peak. |
 
 The daily traffic case is measured by `host.network_gb_per_day` in the [node health scorecard](../../engine/mac-autopilot/NODE-HEALTH.md).
 
