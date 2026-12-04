@@ -91,6 +91,17 @@ grep -Eq 'lock_wait=[1-9]' "$LOG" || fail "the lock wait was not measured: $(cat
 rm -rf "$SCHED_LOCK"
 
 reset
+selfcheck_ledger="$td/selfcheck-ledger"; : > "$selfcheck_ledger"
+self_check_harvest_stub="$(declare -f self_check_harvest)"
+self_check_harvest() { echo "self-check ledger locked=$SCHED_LOCK_HELD" >> "$selfcheck_ledger"; }
+harvest_workers_stub="$(declare -f harvest_workers)"
+harvest_workers() { echo "harvest-started" >> "$selfcheck_ledger"; HARVEST_STATION_DEADLINE=$SECONDS; mkdir "$SCHED_LOCK"; printf '%s\n' "$$" > "$SCHED_LOCK/pid"; }
+harvest_station_tick
+eval "$harvest_workers_stub"; eval "$self_check_harvest_stub"
+[[ "$(head -n1 "$selfcheck_ledger")" == 'self-check ledger locked=true' ]] || fail "self_check_harvest did not run before harvest_workers: $(cat "$selfcheck_ledger")"
+grep -Fxq 'self-check ledger locked=true' "$selfcheck_ledger" || fail "a finished self-check did not reach the ledger when harvest_workers used the whole budget: $(cat "$selfcheck_ledger")"
+rm -rf "$SCHED_LOCK"
+
 harvest_workers_saved="$(declare -f harvest_workers)"
 harvest_workers() {
   printf '%s\n' 'harvest bound spent' >> "$calls"
@@ -290,5 +301,34 @@ coord_reconcile_systemd_workers || fail 'systemd claim reconciliation failed'
 grep -Fxq systemd-unlocked "$coord_calls" || fail 'systemd state was not read'
 grep -Fxq renew-ledger-locked "$coord_calls" || fail 'claim renewal was not serialized with the ledger'
 [[ ! -e "$SCHED_LOCK" ]] || fail 'coordinator reconciliation left the ledger lock held'
+
+reset
+selfcheck_calls="$td/selfcheck-calls"; : > "$selfcheck_calls"
+self_check_harvest_skip_saved="$(declare -f self_check_harvest)"
+self_check_harvest() { echo called >> "$selfcheck_calls"; }
+AUTOPI_HARVEST_STATION_LIMIT_SECONDS=10 harvest_station_tick
+eval "$self_check_harvest_skip_saved"
+[[ ! -s "$selfcheck_calls" ]] || fail "self-check ran with under a minute of station budget left: $(cat "$selfcheck_calls")"
+grep -Fq 'self-check skipped: station budget left' "$LOG" || fail "the skipped self-check left no reason in the pass log"
+rm -rf "$SCHED_LOCK"
+
+reset
+yield_log="$td/yield-log"; : > "$yield_log"
+yield_saved="$(declare -f scheduler_lock_yield_between_units self_check_retake_bounded reacquire_scheduler_lock_timed scheduler_queue_clear release_scheduler_lock acquire_scheduler_lock_wait)"
+scheduler_queue_clear() { echo queued >> "$yield_log"; return 1; }
+release_scheduler_lock() { echo released >> "$yield_log"; SCHED_LOCK_HELD=false; }
+acquire_scheduler_lock_wait() { echo "wait=$1" >> "$yield_log"; return 1; }
+reacquire_scheduler_lock_timed() { echo timed >> "$yield_log"; return 1; }
+HARVEST_STATION_ACTIVE=true; SCHED_LOCK_HELD=true; HARVEST_STATION_DEADLINE=$(( SECONDS + 100 ))
+rc=0; SELF_CHECK_BOUNDED_YIELD=true scheduler_lock_yield_between_units || rc=$?
+[[ "$rc" == 1 ]] || fail "a self-check whose lock re-take never succeeded did not give up: rc=$rc"
+[[ "$(grep -c '^wait=' "$yield_log")" == 3 ]] || fail "the lock re-take was not capped at 3 tries: $(cat "$yield_log")"
+[[ "$(grep -c '^timed$' "$yield_log")" == 0 ]] || fail "the bounded path fell back to the unbounded re-take"
+[[ "$(grep -c '^released$' "$yield_log")" == 1 ]] || fail "the yield released the lock more than once: $(cat "$yield_log")"
+: > "$yield_log"; HARVEST_STATION_DEADLINE=$SECONDS; SCHED_LOCK_HELD=true
+rc=0; SELF_CHECK_BOUNDED_YIELD=true scheduler_lock_yield_between_units || rc=$?
+[[ "$rc" == 1 && "$(grep -c '^wait=' "$yield_log")" == 0 ]] || fail "a spent station budget still tried to retake the lock: $(cat "$yield_log")"
+eval "$yield_saved"
+rm -rf "$SCHED_LOCK"
 
 echo 'harvest-station.test.sh: pass (unlocked harvest, short CAS ledger writes, no double harvest, bounded deferral, one pass at a time, tick gate, loop cadence, ordered coordinator locks)'
