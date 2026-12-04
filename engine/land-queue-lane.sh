@@ -1,3 +1,13 @@
+queue_lane_refusal_pr_body() {
+  local package="$1"
+  printf '%s\n\n' '## Summary' \
+    'This delivery request was redirected from the retired direct-main lane to the PR merge lane.' \
+    '## prior-art' \
+    'no external prior art: this PR carries a legacy factory delivery request through the supported PR lane.' \
+    'Merge: lane' \
+    "Plan-Package: $package"
+}
+
 queue_run_lander() {
   queue_source_lib || return 1
   coord_lane_run land "${ZF_COORD_LAND_LANE_WAIT_SECONDS:-${MERGE_LOCK_WAIT_SECONDS:-120}}" \

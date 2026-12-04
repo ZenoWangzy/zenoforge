@@ -45,7 +45,7 @@
     },
     {
       "id": "fast-land-lane",
-      "desc": "direct-main 快车道落地 worker 派发（落地链上的规则通道/预检在 worker 内）",
+      "desc": "legacy direct-main rows migrate to PR delivery; no landing worker is dispatched",
       "events": [
         {"base": "runtime", "file": "scheduler.log", "pattern": "dispatch land pid="}
       ],
@@ -365,7 +365,7 @@
     },
     {
       "id": "factory-m5-live-event-close",
-      "desc": "M5 生效即验收（#4495/#4501）：直落单观测到登记的生产事件才关票，落地即关不算验收",
+      "desc": "M5 生效即验收（#4495/#4501）：合并的流水线 PR 观测到登记的生产事件才关票，合并即关不算验收",
       "acceptance_item_ids": ["live-event"],
       "events": [
         {"base": "runtime", "file": "scheduler.log", "pattern": "live-event close issue="}

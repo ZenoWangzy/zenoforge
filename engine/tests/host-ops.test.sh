@@ -22,7 +22,7 @@ case "$1" in
     check_site pipeline-timers.sh 'zf_host_ops_file "scripts/agent/systemd/$unit_name"'
     check_site supervise-pipeline.sh 'zf_host_ops_file scripts/agent/supervise-browser-check.sh'
     check_site run-tick.sh 'zf_host_ops_file scripts/agent/check-host-daemons.py'
-    check_site land-direct-main.sh 'zf_host_ops_file scripts/agent/check-host-daemons.py'
+    check_site run-tick.sh '"$host_daemon_check" "$engine_repo_dir" --sync "$fast_forward_old_head" "$fast_forward_new_head"'
     check_site lib.d/codex-budget.sh 'zf_host_ops_file scripts/agent/network-traffic.py'
     check_site lib.d/gitnexus.sh 'zf_host_ops_file "scripts/agent/gitnexus-'
     check_site mac-autopilot/scheduler.d/self-check.sh 'zf_host_ops_file "scripts/agent/'
