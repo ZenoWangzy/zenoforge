@@ -139,6 +139,7 @@ grep -Fq "SHA=$release_sha" <<<"$check_output" && grep -Fq 'engine tree does not
 metadata_repo="$tmp/metadata-repo"
 mkdir -p "$metadata_repo"
 cp -a "$release_artifact/engine/." "$metadata_repo/"
+chmod u+w -- "$metadata_repo"
 git -C "$metadata_repo" init -q --initial-branch=main
 git -C "$metadata_repo" add -A -f
 metadata_engine_tree=$(git -C "$metadata_repo" write-tree)

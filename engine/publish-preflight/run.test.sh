@@ -2,8 +2,12 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-trap 'rm -rf -- "$test_env_root"' EXIT
 t="$test_env_root/publish-preflight"
+cleanup_publish_preflight_test() {
+  chmod -R u+w -- "$t" 2>/dev/null || :
+  test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
+}
+trap cleanup_publish_preflight_test EXIT
 mkdir -p "$t/live/engine/state" "$t/new/engine/state" "$t/repo/.zenoforge/state"
 engine_sha=0123456789abcdef0123456789abcdef01234567
 printf 'zenoforge_sha=%s\n' "$engine_sha" > "$t/new/BUILD-INFO"
