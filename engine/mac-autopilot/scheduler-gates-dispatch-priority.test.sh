@@ -4,10 +4,14 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 HAND_PRIORITY_STATE="$(mktemp)"; jq '. + {"reporter_label":"reporter:example","teammate_pr_authors":["teammate-a","teammate-b"]}' "$(dirname -- "${BASH_SOURCE[0]}")/../state/hand-priority.json" > "$HAND_PRIORITY_STATE"; export HAND_PRIORITY_STATE
 
 ENGINE_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+SCHEDULER_SCOPE_LIB_DIR="$ENGINE_ROOT/engine/lib.d"
+source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/lib-bridge.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/stop-loss.sh"
+source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/dispatch.sh"
 source "$ENGINE_ROOT/engine/mac-autopilot/scheduler.d/core.sh"
 
 UNITS="$test_env_root/units.json"
+REPO=test/repo
 CFG='{"intake_priority":{"teammate_pr_authors":["other"],"reporter_label":"other"}}'
 STARTED_WIP_STAGES='[]'
 DISPATCH_PRIORITY_ORDER='["hotfix","opt","normal"]'
@@ -126,6 +130,7 @@ room_for() { return 1; }
 dispatch_capacity_free() { return 0; }
 say() { :; }
 orphan_issue_states() { if [[ -n "${ISSUE_LABEL_STATES:-}" ]]; then printf '%s\n' "$ISSUE_LABEL_STATES"; else printf '{}\n'; fi; }
+dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
 CFG='{"auto_dispatch_new_prs":true,"intake_priority":{"teammate_pr_authors":["other"],"reporter_label":"other"}}'
 FOCUS_MODE=all
 printf '%s\n' '{"units":[{"id":"issue-1","issue":1,"stage":"implement-pending","labels":[]},{"id":"issue-2","issue":2,"stage":"implement-pending","labels":["reporter:example"]}]}' > "$UNITS"

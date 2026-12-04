@@ -647,12 +647,12 @@ ensure_issue_roadmap_parent_for_dispatch() {
 }
 
 dispatch() {
-  local stage="$1" n="$2" runtime_max script memory_max oom_count consume_status claim_status claim_unit claim_key dispatch_status
+  local stage="$1" n="$2" runtime_max script memory_max oom_count consume_status claim_unit claim_key dispatch_status
   shift 2
   # Belt and braces with legs_executable_check() (lib.sh) at the top of the
   # tick: never hand systemd a script it cannot spawn -- that ends as a
   # 203/EXEC unit failure indistinguishable from a leg that ran and refused.
-  script="$ZF_ENGINE_DIR/run-$stage.sh"; if ! teammate_claim_dispatch_allowed "$stage" "$n" "$REPO"; then pipeline_claim_drop; return 75; fi
+  script="$ZF_ENGINE_DIR/run-$stage.sh"
   if [ ! -x "$script" ]; then
     echo "issue-pipeline: leg $stage cannot execute ($script is not executable) -- not dispatching #$n; recorded as an environment fault, not a verdict" >&2
     record_env_fault "env:leg-not-executable:$stage" "$stage" "$n" "$script is not executable (git mode bit)"

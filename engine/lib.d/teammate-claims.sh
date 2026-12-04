@@ -36,22 +36,6 @@ teammate_claim_filter_live() {
   teammate_claim_filter_issues "$issues_json" "$TEAMMATE_PR_CENSUS" "$repo"
 }
 
-teammate_claim_dispatch_allowed() {
-  local stage="$1" issue="$2" repo="$3" issue_json prs_json status
-  [[ "$stage" == triage || "$stage" == implement || "$stage" == advisor || "$stage" == recut ]] || return 0
-  [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 1
-  issue_json="$(issue_rest_view "$issue" "$repo")" || { echo "issue-pipeline: teammate claim state unavailable issue=#$issue; dispatch held" >&2; return 1; }
-  [[ "$(teammate_claim_jq -r '.state // empty' <<<"$issue_json")" == OPEN ]] || { echo "issue-pipeline: teammate claim issue=#$issue is not open; dispatch held" >&2; return 1; }
-  prs_json="$(teammate_open_pr_census "$repo")" || { echo "issue-pipeline: teammate claim census unavailable issue=#$issue; dispatch held" >&2; return 1; }
-  if teammate_issue_claim_status "$issue_json" "$prs_json" "$repo"; then
-    echo "issue-pipeline: teammate claim issue=#$issue; skipping dispatch" >&2
-    return 1
-  else
-    status=$?
-    [[ "$status" == 1 ]] || { echo "issue-pipeline: teammate claim state unavailable issue=#$issue; dispatch held" >&2; return 1; }
-  fi
-}
-
 teammate_issue_claim_status() {
   local issue_json="$1" prs_json="$2" repo="$3" owner="${3%%/*}" state_file result module_dir
   [[ "$repo" == */* && -n "$owner" ]] || return 2

@@ -3376,7 +3376,7 @@ refill_calls="$(tail -n +$((calls_before + 1)) "$TF/calls")"
   || { echo 'scheduler.test.sh: refill tick did not reuse its fresh rate-limit sample' >&2; exit 1; }
 refill_gh_calls="$(grep '^gh ' <<<"$refill_calls" || true)"
 if [[ "$(grep -c '^gh api graphql ' <<<"$refill_gh_calls" || true)" != 1 || "$refill_gh_calls" == *$'\n'* \
-  || "$refill_gh_calls" != *'i8801: issue(number: 8801) { state labels(first: 100) { nodes { name } } }'* ]] \
+  || "$refill_gh_calls" != *'i8801: issue(number: 8801) { number state assignees(first: 100) { nodes { login } } labels(first: 100) { nodes { name } } }'* ]] \
   || grep -Eq '^git fetch .* origin([[:space:]]|$)' <<<"$refill_calls"; then
   printf '%s\n' "$refill_calls" >&2; echo 'scheduler.test.sh: refill made an unexpected GitHub read or remote fetch' >&2; exit 1
 fi

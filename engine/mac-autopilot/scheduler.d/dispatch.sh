@@ -5,6 +5,26 @@ WORKER_START_SILENT_MINUTES="${WORKER_START_SILENT_MINUTES:-5}"
 WORKER_START_SILENT_TRIP="${WORKER_START_SILENT_TRIP:-3}"
 WORKER_START_SILENT_PROBE_MINUTES="${WORKER_START_SILENT_PROBE_MINUTES:-15}"
 
+dispatch_teammate_pr_collect() {
+  local AUTOPI_GH_TIMEOUT_SECONDS=20 repo="${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+  scheduler_scope_lib teammate-claims || return 1
+  DISPATCH_TEAMMATE_PR_CENSUS="$(teammate_open_pr_census "$repo")"
+}
+dispatch_issue_collect() {
+  local snapshot expected AUTOPI_GH_TIMEOUT_SECONDS=20 GH_TICK_CACHE_DIR=''
+  expected="$(printf '%s\n' "$@" | jqf -Rn '[inputs | tonumber]')" || return 1
+  snapshot="$(orphan_issue_states "$@")" || return 1
+  jqf -e --argjson expected "$expected" '
+    . as $snapshot
+    | if type != "object" then false
+      else all($expected[]; . as $number
+        | ($snapshot[($number | tostring)].state | IN("OPEN", "CLOSED"))
+          and ($snapshot[($number | tostring)].assignees | type == "array"))
+      end
+  ' <<<"$snapshot" >/dev/null || return 1
+  DISPATCH_ISSUE_STATES="$snapshot"
+}
+
 capture_worker_stdout_report() { # report-path command...
   local report="$1" partial="${1}.partial" status=0
   shift

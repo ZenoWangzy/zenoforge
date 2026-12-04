@@ -278,6 +278,8 @@ KnownQueue == {
   , "queue/rescued-handoff-conflict"
   , "queue/review-target"
   , "queue/reviewer-wait"
+  , "queue/teammate-claim"
+  , "queue/teammate-claim-unavailable"
   , "queue/room-for"
   , "queue/self-check"
   , "queue/self-fix-refill"

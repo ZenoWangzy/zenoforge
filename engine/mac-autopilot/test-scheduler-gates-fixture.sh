@@ -103,11 +103,11 @@ main_red_attribution() { MAIN_RED_REVERTED=0; MAIN_RED_PENDING=0; }
 # This suite tests scheduler gates and state transitions; reviewer-family
 # availability is covered by review-family.test.sh.
 pick_review_for_unit() { PICK_MODEL="GLM-5.3"; PICK_EFFORT=max; return 0; }
-orphan_issue_states() {
+dispatch_issue_collect() {
   local numbers
   numbers="$(printf '%s\n' "$@" | jqf -Rn '[inputs | tonumber]')" || return 1
-  jqf -cn --argjson numbers "$numbers" 'reduce $numbers[] as $number ({};
-    . + {($number | tostring):{number:$number,state:"OPEN",assignees:[],labels:[]}})'
+  DISPATCH_ISSUE_STATES="$(jqf -cn --argjson numbers "$numbers" 'reduce $numbers[] as $number ({};
+    . + {($number | tostring):{number:$number,state:"OPEN",assignees:[],labels:[]}})')"
 }
 dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
 
