@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+fixture="$test_env_root/dashboard-views"
+mkdir -p "$fixture/live" "$fixture/state"
+cp "$script_dir/dashboard_views.py" "$script_dir/dashboard_budget.py" "$fixture/live/"
+cat > "$fixture/live/scheduler.sh" <<'SH'
+#!/usr/bin/env bash
+case "$DV_CASE" in
+  normal) printf 'scheduler %s\n' "$*" ;;
+  failed) echo 'scheduler failed'; exit 2 ;;
+  stalled) trap 'echo Terminated; exit 143' TERM; sleep 30 & wait ;;
+  delayed) sleep 5; exec python3 "$(dirname "$0")/generator.py" ;;
+esac
+SH
+cat > "$fixture/live/generator.py" <<'PY'
+import os
+import time
+import dashboard_budget
+
+state = {"A": os.environ["MAC_AUTOPILOT_RUNTIME_DIR"], "units": [{"id": "collected"}]}
+dashboard_budget.install(state)
+time.sleep(30)
+PY
+export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/state"
+export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture"
+export MAC_AUTOPILOT_DASHBOARD_OUTPUT="$fixture/state/dashboard.data.js"
+unset AUTOPI_DASHBOARD_BUDGET_SECONDS AUTOPI_VIEWS_INLINE
+export DV_CASE=normal AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=8
+export AUTOPI_LOOP_LIBRARY_ONLY=true
+source "$script_dir/loop.sh"
+A="$fixture/state"; LIVE="$fixture/live"; DASH_NEXT=0
+( unset AUTOPI_DASHBOARD_SECONDS DASH_NEXT; SECONDS=0; launch_dashboard_views
+  [[ "$DASH_NEXT" == 180 ]] ) || { echo 'dashboard cadence does not leave time for a fresh or partial view' >&2; exit 1; }
+launch_dashboard_views
+wait "$!"
+grep -Eq 'views-run .*event=start .*mode=dashboard .*scheduler_sha256=[a-f0-9]{64}' "$A/views.log" \
+  || { echo 'dashboard views did not record the pinned scheduler fingerprint' >&2; exit 1; }
+fingerprint="$(sha256sum "$fixture/live/scheduler.sh" | cut -d' ' -f1)"
+grep -Fq "scheduler_sha256=$fingerprint" "$A/views.log" \
+  || { echo 'the reported scheduler fingerprint does not match the pin' >&2; exit 1; }
+grep -q 'scheduler --views dashboard' "$A/views.log" \
+  || { echo 'the loop did not launch the pinned scheduler' >&2; exit 1; }
+grep -q 'event=end rc=0' "$A/views.log" \
+  || { echo 'a completed run was not logged' >&2; exit 1; }
+if grep -Ev '^\[[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\] views-run id=[0-9]+ elapsed=[0-9]+\.[0-9]+s ' "$A/views.log"; then
+  echo 'a views-run line lacks its timestamp or elapsed time' >&2; exit 1
+fi
+
+: > "$A/views.log"
+source "$script_dir/scheduler.d/locks-views.sh"
+HERE="$fixture/live"
+launch_views full
+wait "$!"
+grep -q 'scheduler --views full' "$A/views.log" \
+  || { echo 'the full views launch did not use the pinned scheduler' >&2; exit 1; }
+
+printf 'window.DASH={"units":[{"id":"previous"}]};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
+: > "$A/views.log"
+export DV_CASE=failed
+DASH_NEXT=0
+launch_dashboard_views
+rc=0; wait "$!" || rc=$?
+[[ "$rc" == 2 ]] || { echo "failed views returned $rc" >&2; exit 1; }
+sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
+  '.partial == true and .units[0].id == "previous"' >/dev/null \
+  || { echo 'a failed scheduler did not publish a partial snapshot' >&2; exit 1; }
+
+printf 'window.DASH={"units":[{"id":"previous"}],"partial":false};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
+: > "$A/views.log"
+export DV_CASE=stalled AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=4
+DASH_NEXT=0
+launch_dashboard_views
+rc=0; wait "$!" || rc=$?
+[[ "$rc" == 124 ]] || { echo "stalled views returned $rc" >&2; exit 1; }
+sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
+  '.partial == true and .units[0].id == "previous"' >/dev/null \
+  || { echo 'a stalled scheduler did not publish the previous snapshot as partial' >&2; exit 1; }
+partial_line="$(grep -n 'event=partial' "$A/views.log" | head -1 | cut -d: -f1)"
+term_line="$(grep -n 'Terminated' "$A/views.log" | head -1 | cut -d: -f1)"
+[[ -n "$partial_line" && -n "$term_line" && "$partial_line" -lt "$term_line" ]] \
+  || { echo 'termination preceded the partial write' >&2; exit 1; }
+grep -q 'event=killed' "$A/views.log" || { echo 'a killed run was not logged' >&2; exit 1; }
+if grep -Ev '^\[[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\] views-run id=[0-9]+ elapsed=[0-9]+\.[0-9]+s ' "$A/views.log"; then
+  echo 'a terminated views-run line lacks its timestamp or elapsed time' >&2; exit 1
+fi
+
+printf 'window.DASH={"units":[{"id":"previous"}]};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
+: > "$A/views.log"
+export DV_CASE=delayed AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=8
+DASH_NEXT=0
+launch_dashboard_views
+rc=0; wait "$!" || rc=$?
+[[ "$rc" == 124 ]] || { echo "delayed generator returned $rc" >&2; exit 1; }
+sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
+  '.partial == true and .units[0].id == "collected"' >/dev/null \
+  || { echo 'scheduler startup was excluded from the generator budget' >&2; exit 1; }
+if grep -q 'event=killed' "$A/views.log"; then
+  echo 'the generator did not publish its collected sections before the outer deadline' >&2; exit 1
+fi
