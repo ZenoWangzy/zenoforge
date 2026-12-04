@@ -81,6 +81,7 @@ printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' >
 unset REQUIRED_PR_CHECKS_FILE
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
+REPO=test/repo
 [[ "$REQUIRED_PR_CHECKS_FILE" == "$fixture/repo/.zenoforge/mac-autopilot/required-pr-checks.json" ]] || {
   echo 'scheduler-gates.test.sh: target required checks override did not win' >&2
   exit 1
@@ -103,6 +104,13 @@ main_red_attribution() { MAIN_RED_REVERTED=0; MAIN_RED_PENDING=0; }
 # This suite tests scheduler gates and state transitions; reviewer-family
 # availability is covered by review-family.test.sh.
 pick_review_for_unit() { PICK_MODEL="GLM-5.3"; PICK_EFFORT=max; return 0; }
+dispatch_issue_collect() {
+  local numbers
+  numbers="$(printf '%s\n' "$@" | jqf -Rn '[inputs | tonumber]')" || return 1
+  DISPATCH_ISSUE_STATES="$(jqf -cn --argjson numbers "$numbers" 'reduce $numbers[] as $number ({};
+    . + {($number | tostring):{number:$number,state:"OPEN",assignees:[],labels:[]}})')"
+}
+dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
 
 # Dispatch cases that do not test admission must not sample the host's load or processes.
 # The focused admission cases replace these probes and files with their own inputs.

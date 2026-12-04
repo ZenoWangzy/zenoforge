@@ -102,6 +102,35 @@ review_findings_record_classes() { # normalized findings JSON, state file, upser
     exit "$rc"
   ) 9>"$state.lock"
 }
+review_verdict_record() {
+  jq -ce '
+    def severity_rank: {"P0":4,"P1":3,"P2":2,"P3":1}[.] // 0;
+    def finding_key: [.id, (.file // null), (.line // null)] | @json;
+    def observation_count:
+      if (.observation_count | type) == "number" and .observation_count >= 1 then .observation_count else 1 end;
+    def merge_findings:
+      reduce .[] as $finding ({};
+        ($finding | finding_key) as $key
+        | if has($key) then
+            .[$key] as $previous
+            | .[$key] = (($previous * $finding)
+              | .severity = (if ($previous.severity | severity_rank) >= ($finding.severity | severity_rank)
+                  then $previous.severity else $finding.severity end)
+              | .observation_count = (($previous | observation_count) + ($finding | observation_count)))
+          else
+            .[$key] = ($finding | .observation_count = (observation_count))
+          end)
+      | to_entries | map(.value);
+    def disposition_key: [.id, (.file // null), (.line // null)] | @json;
+    def merge_dispositions:
+      reduce .[] as $disposition ({};
+        ($disposition | disposition_key) as $key
+        | .[$key] = $disposition)
+      | to_entries | map(.value);
+    .findings = ((.findings // []) | merge_findings)
+    | .dispositions = ((.dispositions // []) | merge_dispositions)
+  ' <<<"$1" 2>/dev/null
+}
 # row 440 (PR 6654, 2026-11-14): a review that gave no VERDICT, no findings block or INPUT_INCOMPLETE judged nothing; its escalation names the report. Repairs must not resume the implementer's session for it.
 last_review_side_failed() { # unit-json → 0 when the latest review-side event is a review failure
   jqf -e '[(.history // [])[] | select(.stage | IN("review-approve", "review-request-changes", "review-block", "verdict-missing", "review-findings-missing", "supervisor-escalated"))] | last

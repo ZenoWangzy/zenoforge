@@ -48,7 +48,7 @@ run_failed_auto_pin() {
   rm -f -- "$ZF_AUTO_PIN_HOME/auto-pin.stop" "$output"
   auto_pin_pass > "$output" 2>&1 &
   pass=$!
-  for _ in {1..200}; do
+  for _ in {1..600}; do
     grep -q 'PIN-FAILED' "$output" 2>/dev/null && break
     sleep 0.05
   done
@@ -103,16 +103,35 @@ engine_clone="$tmp/zenoforge-clone"
 git init -q --bare "$engine_origin"
 git init -q --initial-branch=main "$engine_source"
 g -C "$engine_source" remote add origin "$engine_origin"
-mkdir -p "$engine_source/tools" "$engine_source/engine/lib.d" "$engine_source/engine"
+mkdir -p "$engine_source/tools" "$engine_source/engine/lib.d" "$engine_source/engine/release" "$engine_source/engine" \
+  "$engine_source/.zenoforge/build/pack/scripts/agent" "$engine_source/.zenoforge/build/pack/scripts/zenoforge-pack"
 cp "$repo/tools/auto-pin.sh" "$repo/tools/pin-vecta.sh" "$repo/tools/pin-fail-triage.sh" "$engine_source/tools/"
+cat > "$engine_source/tools/pin-vecta.sh" <<'PIN'
+#!/usr/bin/env bash
+if [[ -n "${PIN_CHANNEL_PROMOTE_TO:-}" ]]; then
+  ZF_ENGINE_CHANNEL_REMOTE="$ZF_ENGINE_CHANNEL_REMOTE" bash "$AUTO_PIN_TEST_REPO/engine/release/channel.sh" \
+    promote stable "$PIN_CHANNEL_PROMOTE_TO" 'move channel after selection resolution'
+fi
+exec "${PIN_VECTA_REAL:?}" "$@"
+PIN
+chmod +x "$engine_source/tools/pin-vecta.sh"
 cp "$repo/engine/engine-pin.sh" "$engine_source/engine/engine-pin.sh"
 cp "$repo/engine/lib.d/transport.sh" "$engine_source/engine/lib.d/transport.sh"
 cp "$repo/engine/lib.d/gh-key-cache.sh" "$engine_source/engine/lib.d/gh-key-cache.sh"
+cp "$repo/engine/release/channel.sh" "$engine_source/engine/release/channel.sh"
+printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"fixture"}\n' > "$engine_source/.zenoforge/build.json"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$engine_source/.zenoforge/build/engine-sync.sh"
+chmod +x "$engine_source/.zenoforge/build/engine-sync.sh"
 printf '{"fixture":"old"}\n' > "$engine_source/engine/hotfix.json"
 cat > "$engine_source/engine/engine-sync.sh" <<'SYNC'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ ${1:-} == --converge ]] || exit 2
+engine_sha=$(cat "$ZF_STATE_HOME/engine-pin")
+mkdir -p "$AGENT_HOME/engine-versions/$engine_sha/engine"
+printf 'zenoforge_sha=%s\n' "$engine_sha" > "$AGENT_HOME/engine-versions/$engine_sha/BUILD-INFO"
+ln -sfn "engine-versions/$engine_sha/engine" "$AGENT_HOME/.engine-live.$$.tmp"
+mv -Tf "$AGENT_HOME/.engine-live.$$.tmp" "$AGENT_HOME/engine-live"
 printf 'converged %s\n' "$*" >> "${PIN_CONVERGE_CALLS:?}"
 SYNC
 chmod +x "$engine_source/engine/engine-sync.sh"
@@ -126,6 +145,10 @@ g -C "$engine_source" add -A
 g -C "$engine_source" commit -qm 'fixture: engine update'
 candidate_engine=$(git -C "$engine_source" rev-parse HEAD)
 g -C "$engine_source" push -q origin main
+channel_store="$tmp/release-channels.git"
+git init --bare -q "$channel_store"
+ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$repo/engine/release/channel.sh" init \
+  "$base_engine" "$candidate_engine" 'initialize auto-pin channel fixture'
 
 vecta_origin="$tmp/vecta-origin.git"
 vecta_checkout="$tmp/agent/checkout"
@@ -184,17 +207,22 @@ chmod +x "$tmp/bin/engine-sync"
 
 export AGENT_HOME="$tmp/agent" ZF_AUTO_PIN_HOME="$tmp/zenoforge-home" ZF_STATE_HOME="$tmp/zenoforge-state"
 export AUTO_PIN_TEST_REPO="$repo"
+export PIN_VECTA_REAL="$repo/tools/pin-vecta.sh"
 export ZF_AUTO_PIN_CLONE="$engine_clone" ZF_AUTO_PIN_TOOL_CLONE="$tmp/no-tool-clone"
 export ZF_AUTO_PIN_IDLE_SECS=0 ZF_AUTO_PIN_RETRY_SECS=0.1 ZF_AUTO_PIN_LOAD_WAIT_SECS=0
 export ZF_AUTO_PIN_PSI_FILE="$tmp/cpu-pressure" ZF_ENGINE_SYNC="$tmp/bin/engine-sync"
+export ZF_ENGINE_CHANNEL_REMOTE="$channel_store"
+export ZF_AUTO_PIN_CHANNEL_REFRESH_SECS=300
 export PIN_EXPECTED_ENGINE="$candidate_engine" PIN_CONVERGE_CALLS="$tmp/converge.calls" PIN_GATE_CALLS="$tmp/gate.calls"
+mkdir -p "$AGENT_HOME/engine-versions/$base_engine/engine"
+printf 'zenoforge_sha=%s\n' "$base_engine" > "$AGENT_HOME/engine-versions/$base_engine/BUILD-INFO"
+ln -s "engine-versions/$base_engine/engine" "$AGENT_HOME/engine-live"
 printf 'some avg10=0 avg60=0 avg300=0 total=0\n' > "$ZF_AUTO_PIN_PSI_FILE"
 : > "$PIN_CONVERGE_CALLS" "$PIN_GATE_CALLS"
 mkdir -p "$ZF_AUTO_PIN_HOME"
-mkdir -p "$ZF_STATE_HOME/engine-pin-configs/$base_engine"
-cp -a -- "$vecta_checkout/.zenoforge/." "$ZF_STATE_HOME/engine-pin-configs/$base_engine/"
-printf '%s\n' "$base_engine" > "$ZF_STATE_HOME/engine-pin"
-printf '%s\n' "$base_engine" > "$ZF_AUTO_PIN_HOME/auto-pin.last"
+mkdir -p "$AGENT_HOME/engine-versions/$base_engine/engine"
+printf 'zenoforge_sha=%s\n' "$base_engine" > "$AGENT_HOME/engine-versions/$base_engine/BUILD-INFO"
+ln -s "engine-versions/$base_engine/engine" "$AGENT_HOME/engine-live"
 source "$repo/tools/auto-pin.sh"
 
 capture_vecta_state
@@ -215,12 +243,81 @@ grep -Fq "PINNED ${candidate_engine:0:12}" "$tmp/auto-pin.out" || fail 'auto-pin
 [[ "$(cat "$ZF_STATE_HOME/engine-pin")" == "$candidate_engine" ]] || fail 'desired pin was not stored in Zenoforge host state'
 [[ "$(jq -r .engine "$ZF_STATE_HOME/engine-pin-configs/$candidate_engine/build.json")" == "$candidate_engine" ]] \
   || fail 'candidate config snapshot was not stored in Zenoforge host state'
+[[ "$(jq -r .engine_selection "$ZF_STATE_HOME/engine-pin-configs/$candidate_engine/build.json")" == "$candidate_engine" ]] \
+  || fail 'candidate selector was not stored in Zenoforge host state'
 [[ "$(cat "$ZF_AUTO_PIN_HOME/auto-pin.last")" == "$candidate_engine" ]] || fail 'auto-pin cursor did not advance'
 [[ $(grep -c '^converged ' "$PIN_CONVERGE_CALLS") == 1 ]] || fail 'auto-pin did not converge exactly once'
 [[ ! -s "$PIN_GATE_CALLS" ]] || fail 'target gate ran in the Zenoforge pin path'
+[[ "$(readlink -e "$AGENT_HOME/engine-live")" == "$AGENT_HOME/engine-versions/$candidate_engine/engine" ]] \
+  || fail 'the selected engine did not become active'
 [[ -s "$GH_CALLS" ]] || fail 'CI status read did not go through the fixture gh command'
 assert_zero_vecta_writes success
 [[ $(git --git-dir="$vecta_origin" for-each-ref --format='%(refname)' | wc -l | tr -d '[:space:]') == 1 ]] || fail 'a VectA remote PR branch was added'
+
+: > "$PIN_CONVERGE_CALLS" "$GH_WRITES"
+PIN_CHANNEL_PROMOTE_TO="$candidate_engine" ZF_ENGINE_CHANNEL=stable auto_pin_pass > "$tmp/channel-rollback.out" 2>&1 \
+  || { cat "$tmp/channel-rollback.out" >&2; fail 'channel rollback failed'; }
+grep -Fq "PINNED ${base_engine:0:12}" "$tmp/channel-rollback.out" || fail 'stable did not select its published SHA'
+[[ "$(cat "$ZF_STATE_HOME/engine-pin")" == "$base_engine" ]] || fail 'stable selector did not update host pin state'
+[[ "$(jq -r .engine_selection "$ZF_STATE_HOME/engine-pin-configs/$base_engine/build.json")" == stable ]] \
+  || fail 'stable selector was not recorded in its host snapshot'
+[[ "$(readlink -e "$AGENT_HOME/engine-live")" == "$AGENT_HOME/engine-versions/$base_engine/engine" ]] \
+  || fail 'stable selection did not become active'
+reported=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" bash "$repo/engine/engine-pin.sh" report)
+[[ "$(jq -r .requested_selector <<<"$reported")" == stable ]] || fail 'live report omitted the selected channel'
+[[ "$(jq -r .active_sha <<<"$reported")" == "$base_engine" ]] || fail 'live report omitted the active SHA'
+[[ "$(ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$repo/engine/release/channel.sh" resolve stable)" == "$candidate_engine" ]] \
+  || fail 'channel race fixture did not move stable after selection'
+: > "$PIN_CONVERGE_CALLS"
+ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL=stable auto_pin_pass > "$tmp/channel-cache.out" 2>&1 \
+  || { cat "$tmp/channel-cache.out" >&2; fail 'throttled channel poll failed'; }
+[[ "$(cat "$ZF_STATE_HOME/engine-pin")" == "$base_engine" ]] || fail 'auto-pin installed a release before polling the shared resolver again'
+[[ ! -s "$PIN_CONVERGE_CALLS" ]] || fail 'throttled channel poll needlessly converged the engine'
+ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$repo/engine/release/channel.sh" promote stable "$base_engine" 'restore channel race fixture'
+assert_zero_vecta_writes channel-rollback
+
+: > "$PIN_CONVERGE_CALLS" "$GH_WRITES"
+ZF_BUILD_ENGINE="$base_engine" auto_pin_pass > "$tmp/same-sha-selector.out" 2>&1 \
+  || { cat "$tmp/same-sha-selector.out" >&2; fail 'same-SHA selector update failed'; }
+grep -Fq "recorded selector=$base_engine for active=$base_engine" "$tmp/same-sha-selector.out" \
+  || fail 'auto-pin did not record a selector change when the active SHA stayed the same'
+reported=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" bash "$repo/engine/engine-pin.sh" report)
+[[ "$(jq -r .requested_selector <<<"$reported")" == "$base_engine" ]] || fail 'live report omitted the updated exact-SHA selector'
+[[ "$(jq -r .active_sha <<<"$reported")" == "$base_engine" ]] || fail 'live report changed the active SHA during selector update'
+[[ "$(jq -r .engine_selection "$ZF_STATE_HOME/engine-pin-configs/$base_engine/build.json")" == "$base_engine" ]] \
+  || fail 'same-SHA selector update did not refresh its host snapshot'
+[[ ! -s "$PIN_CONVERGE_CALLS" ]] || fail 'same-SHA selector update needlessly converged the engine'
+assert_zero_vecta_writes same-sha-selector
+
+channel_refresh=$(auto_pin_channel_cache_file stable)
+printf '0\n' > "$channel_refresh"
+ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$repo/engine/release/channel.sh" promote stable "$candidate_engine" 'expire auto-pin channel poll fixture'
+: > "$PIN_CONVERGE_CALLS" "$GH_WRITES"
+ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL=stable auto_pin_pass > "$tmp/channel-refresh.out" 2>&1 \
+  || { cat "$tmp/channel-refresh.out" >&2; fail 'expired channel poll failed'; }
+grep -Fq "PINNED ${candidate_engine:0:12}" "$tmp/channel-refresh.out" || fail 'expired channel poll did not read the shared resolver'
+[[ "$(cat "$ZF_STATE_HOME/engine-pin")" == "$candidate_engine" ]] || fail 'expired channel poll did not install the newly selected SHA'
+reported=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" bash "$repo/engine/engine-pin.sh" report)
+[[ "$(jq -r .requested_selector <<<"$reported")" == stable ]] || fail 'refreshed live report omitted the channel selector'
+[[ "$(jq -r .active_sha <<<"$reported")" == "$candidate_engine" ]] || fail 'refreshed live report omitted the selected SHA'
+ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$repo/engine/release/channel.sh" promote stable "$base_engine" 'restore auto-pin channel fixture'
+: > "$PIN_CONVERGE_CALLS" "$GH_WRITES"
+ZF_BUILD_ENGINE="$base_engine" auto_pin_pass > "$tmp/restore-base.out" 2>&1 \
+  || { cat "$tmp/restore-base.out" >&2; fail 'exact-SHA restore after channel refresh failed'; }
+[[ "$(cat "$ZF_STATE_HOME/engine-pin")" == "$base_engine" ]] || fail 'exact-SHA restore did not restore host pin state'
+assert_zero_vecta_writes channel-refresh
+
+ln -sfn "engine-versions/$candidate_engine/engine" "$AGENT_HOME/.engine-live-rollback.tmp"
+mv -Tf "$AGENT_HOME/.engine-live-rollback.tmp" "$AGENT_HOME/engine-live"
+reported=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" bash "$repo/engine/engine-pin.sh" report)
+[[ "$(jq -r .requested_selector <<<"$reported")" == stable ]] || fail 'rollback report lost the previous selector'
+[[ "$(jq -r .active_sha <<<"$reported")" == "$candidate_engine" ]] || fail 'rollback report did not follow engine-live'
+before_invalid_pin=$(cat "$ZF_STATE_HOME/engine-pin")
+before_invalid_clone=$(git -C "$engine_clone" rev-parse HEAD)
+if ZF_ENGINE_CHANNEL=preview auto_pin_pass > "$tmp/invalid-channel.out" 2>&1; then fail 'auto-pin accepted an unknown channel'; fi
+[[ "$(cat "$ZF_STATE_HOME/engine-pin")" == "$before_invalid_pin" ]] || fail 'invalid channel changed desired pin state'
+[[ "$(git -C "$engine_clone" rev-parse HEAD)" == "$before_invalid_clone" ]] || fail 'invalid channel changed the engine checkout'
+assert_zero_vecta_writes invalid-channel
 
 next_engine_commit() {
   local fixture=$1
