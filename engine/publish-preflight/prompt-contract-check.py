@@ -23,35 +23,62 @@ def has_token(text, token):
     return re.search(r'(?<![\w-])' + re.escape(token) + r'(?![\w-])', text) is not None
 
 
-def required_at(node, path=()):
-    """Every (location, name) a schema requires: a name required elsewhere does not stand in for this one."""
+def effective_required(node):
+    required = set(node.get('required', [])) if isinstance(node, dict) else set()
+    if isinstance(node, dict):
+        for rule in node.get('allOf', []):
+            if isinstance(rule, dict):
+                for branch in ('then', 'else'):
+                    required.update(rule.get(branch, {}).get('required', []))
+    return required
+
+
+def required_at(node, path=(), fork=None):
+    """Every (location, name) a schema requires in fields the fork supports."""
+    if fork is None:
+        fork = node
     found = set()
     if isinstance(node, dict):
-        if isinstance(node.get('required'), list):
-            found |= {(path, name) for name in node['required']}
+        found |= {(path, name) for name in node.get('required', [])}
         for key, value in node.items():
-            found |= required_at(value, path + (key,))
+            if key == 'properties' and isinstance(value, dict):
+                required = effective_required(node)
+                fork_props = fork.get('properties', {}) if isinstance(fork, dict) else {}
+                for name, prop in value.items():
+                    if name in required or name in fork_props:
+                        found |= required_at(prop, path + (key, name), fork_props.get(name, {}))
+                continue
+            found |= required_at(value, path + (key,), fork.get(key, {}) if isinstance(fork, dict) else {})
     elif isinstance(node, list):
         for index, value in enumerate(node):
-            found |= required_at(value, path + (index,))
+            found |= required_at(value, path + (index,), fork[index] if isinstance(fork, list) and index < len(fork) else {})
     return found
 
 
-def required_names(schema):
-    return {name for _, name in required_at(schema)}
+def required_names(schema, fork=None):
+    return {name for _, name in required_at(schema, fork=fork)}
 
 
-def enums_at(node, path=()):
+def enums_at(node, path=(), fork=None):
     """Map each location to the enum values offered there."""
+    if fork is None:
+        fork = node
     found = {}
     if isinstance(node, dict):
         if isinstance(node.get('enum'), list):
             found[path] = set(node['enum'])
         for key, value in node.items():
-            found.update(enums_at(value, path + (key,)))
+            if key == 'properties' and isinstance(value, dict):
+                required = effective_required(node)
+                fork_props = fork.get('properties', {}) if isinstance(fork, dict) else {}
+                for name, prop in value.items():
+                    if name in required or name in fork_props:
+                        found.update(enums_at(prop, path + (key, name), fork_props.get(name, {})))
+                continue
+            found.update(enums_at(value, path + (key,), fork.get(key, {}) if isinstance(fork, dict) else {}))
     elif isinstance(node, list):
         for index, value in enumerate(node):
-            found.update(enums_at(value, path + (index,)))
+            found.update(enums_at(value, path + (index,), fork[index] if isinstance(fork, list) and index < len(fork) else {}))
     return found
 
 
@@ -80,7 +107,8 @@ def main(version, repo, ref):
         text = fork + ''.join(show(repo, ref, path) or '' for path in LINK.findall(fork))
         names = set(want.get('tokens', []))
         if 'schema' in want:
-            names |= required_names(engine_schema(want['schema']))
+            raw_schema = show(repo, ref, f".zenoforge/prompts/{want['schema']}")
+            names |= required_names(engine_schema(want['schema']), json.loads(raw_schema) if raw_schema else None)
         failures += [f'{prompt} never names {name}' for name in sorted(names) if not has_token(text, name)]
 
     for name, rules in contract['schemas'].items():
@@ -88,9 +116,9 @@ def main(version, repo, ref):
         if raw is None:
             continue
         ours, fork = engine_schema(name), json.loads(raw)
-        failures += [f'{name} does not require {n} at {where(at)}' for at, n in sorted(required_at(ours) - required_at(fork), key=str)]
+        failures += [f'{name} does not require {n} at {where(at)}' for at, n in sorted(required_at(ours, fork=fork) - required_at(fork), key=str)]
         offered, aliases = enums_at(fork), rules.get('aliases', {})
-        for at, values in sorted(enums_at(ours).items(), key=str):
+        for at, values in sorted(enums_at(ours, fork=fork).items(), key=str):
             prop = at[-2] if at[-1] == 'items' else at[-1]
             if prop in rules.get('open_enums', []):
                 continue

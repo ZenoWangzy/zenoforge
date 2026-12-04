@@ -6,7 +6,7 @@
 > **Rejected:** local suite runs as the default worker feedback loop and local receipts as a PR merge requirement
 > **Terms:** test receipt, same-head PR CI, engine worker, `tools/test-receipt.sh`
 
-Issue #1775 documented a worker spending more than two hours recording local receipts after its commits were complete. PR CI already runs the required suites against the pushed head, so it is the shared source of test evidence. The manual receipt tool stays available for human-run checks; direct-main work continues to use the post-land Pipeline.
+Issue #1775 documented a worker spending more than two hours recording local receipts after its commits were complete. PR CI already runs the required suites against the pushed head, so it is the shared source of test evidence. The manual receipt tool stays available for human-run checks. At the time of this record, direct-main work used the post-land Pipeline; issue #2449 retired that lane and moved factory target writes to PR CI.
 
 The guarded-recut hand template stays at its accepted version because no paired evaluation consumes it. Its older test instructions are overridden by the CI-only policy prepended by both hand dispatchers; the dispatchers explicitly state that precedence.
 

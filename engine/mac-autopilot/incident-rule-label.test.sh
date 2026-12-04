@@ -86,20 +86,11 @@ for section in '## how' '## why' '## decision-log'; do
     || { echo "not ok - ordinary implement prompt lacks gate-required $section" >&2; exit 1; }
 done
 
-direct_rule='Do not run any test file or test command. The engine runs tests after delivery. A refused test command is not a failure; finish the change and deliver.'
-declare -F direct_main_worker_prompt >/dev/null \
-  || { echo 'not ok - direct-main worker prompt helper is missing' >&2; exit 1; }
-direct_implement_prompt="$(direct_main_worker_prompt 'GOAL: implement the direct-main change.' '{"lane":"direct-main"}')"
-direct_repair_prompt="$(direct_main_worker_prompt 'GOAL: repair the direct-main change.' '{"lane":"direct-main"}')"
-[[ "$direct_implement_prompt" == *"$direct_rule"* && "$direct_repair_prompt" == *"$direct_rule"* ]] \
-  || { echo 'not ok - direct-main implement or repair prompt lacks the no-test/refusal instruction' >&2; exit 1; }
-[[ "$(direct_main_worker_prompt 'GOAL: ordinary PR change.' '{"lane":"pr"}')" == 'GOAL: ordinary PR change.' ]] \
-  || { echo 'not ok - direct-main test instruction leaked into a PR prompt' >&2; exit 1; }
-[[ "$(grep -cF 'direct_main_worker_prompt "$prompt" "$u"' "$queue_source" || true)" == 2 ]] \
-  || { echo 'not ok - direct-main prompt rule is not applied to both implement and repair assembly' >&2; exit 1; }
-direct_feature_prompt="$(feature_verification_prompt direct-main 'pipeline scripts')"
-[[ "$direct_feature_prompt" == *'Feature verification plan (direct-main): no product feature verification commands; the lander runs the tests.'* && "$direct_feature_prompt" != *'Run node scripts/e2e/'* ]] \
-  || { echo 'not ok - direct-main implement prompt includes a product feature test command' >&2; exit 1; }
+[[ "$(declare -F direct_main_worker_prompt || true)" == '' && "$(declare -F direct_main_worker_head || true)" == '' ]] \
+  || { echo 'not ok - retired direct-main worker helpers remain available' >&2; exit 1; }
+pr_feature_prompt="$(feature_verification_prompt pr '{}')"
+[[ "$pr_feature_prompt" == *'Feature verification plan (from ticket-declared paths)'* && "$pr_feature_prompt" != *'Run node scripts/e2e/'* ]] \
+  || { echo 'not ok - PR feature verification prompt is malformed' >&2; exit 1; }
 
 git -C "$ROOT" init -q -b main
 git -C "$ROOT" -c user.name='Test' -c user.email='test@example.invalid' commit --allow-empty -qm 'prompt test base'
@@ -148,12 +139,15 @@ dispatch_if_room() {
 SCHED_LOCK_HELD=true
 jq -n '{units:[{id:"issue-prompt-implement",issue:901,task:"direct-main implementation",branch:"agent/issue-prompt-implement",stage:"implement-pending",lane:"direct-main",title:"prompt fixture",history:[]}]}' > "$UNITS"
 dispatch_pending false >/dev/null
-[[ "$captured_type" == implement && "$captured_prompt" == *"$direct_rule"* && "$captured_head" == "$(git -C "$ROOT" rev-parse --verify HEAD)" ]] \
-  || { echo 'not ok - actual direct-main implement dispatch lacks the no-tests line or source head' >&2; exit 1; }
-jq -n '{units:[{id:"issue-prompt-repair",issue:902,review_report:"review-902.md",branch:"agent/issue-prompt-repair",stage:"repair-pending",lane:"direct-main",title:"prompt fixture",history:[{stage:"review-request-changes"}]}]}' > "$UNITS"
+[[ "$captured_type" == implement && -z "$captured_head" && "$(jq -r '.units[0].lane' "$UNITS")" == pr \
+  && "$captured_prompt" == *'不 push main'* && "$captured_prompt" == *'PR CI'* ]] \
+  || { echo 'not ok - legacy direct-main implementation did not dispatch through the PR lane' >&2; exit 1; }
+jq -n '{units:[{id:"issue-prompt-repair",issue:902,pr:902,review_report:"review-902.md",branch:"agent/issue-prompt-repair",stage:"repair-pending",lane:"direct-main",title:"prompt fixture",history:[{stage:"review-request-changes"}]}]}' > "$UNITS"
+if [[ -e "$A/.direct-main-lanes-migrated" ]]; then mv -- "$A/.direct-main-lanes-migrated" "$A/.direct-main-lanes-migrated.previous"; fi
 dispatch_pending false >/dev/null
-[[ "$captured_type" == repair && "$captured_prompt" == *"$direct_rule"* && "$captured_head" == "$(git -C "$ROOT" rev-parse --verify HEAD)" ]] \
-  || { echo 'not ok - actual direct-main repair dispatch lacks the no-tests line or source head' >&2; exit 1; }
+[[ "$captured_type" == repair && -z "$captured_head" && "$(jq -r '.units[0].lane' "$UNITS")" == pr \
+  && "$captured_prompt" == *'git push -u origin agent/issue-prompt-repair'* && "$captured_prompt" == *'PR CI'* ]] \
+  || { echo 'not ok - legacy direct-main repair did not dispatch through the PR lane' >&2; exit 1; }
 
 feature_verification_prompt() { :; }
 priority_admission_has_room() { return 0; } # 本机负载不决定这个提示词测试的派发
@@ -243,7 +237,6 @@ for delivery_source in "$HERE/scheduler.d/dispatch-queue.sh" "$HERE/scheduler.d/
   fi
 done
 
-# A direct-main unit still dispatches if its mocked worktree has no readable HEAD.
 missing_head_root="$fixture/no-head-worktree"
 mkdir -p "$missing_head_root"
 missing_head_ensure_clone="$(declare -f ensure_clone)"
@@ -254,19 +247,17 @@ for missing_head_work in implement repair; do
       jq -n '{units:[{id:"issue-prompt-implement-no-head",issue:903,task:"direct-main implementation",branch:"agent/issue-prompt-implement",stage:"implement-pending",lane:"direct-main",title:"prompt fixture",history:[]}]}' > "$UNITS"
       ;;
     repair)
-      jq -n '{units:[{id:"issue-prompt-repair-no-head",issue:904,review_report:"review-904.md",branch:"agent/issue-prompt-repair",stage:"repair-pending",lane:"direct-main",title:"prompt fixture",history:[{stage:"review-request-changes"}]}]}' > "$UNITS"
+      jq -n '{units:[{id:"issue-prompt-repair-no-head",issue:904,pr:904,review_report:"review-904.md",branch:"agent/issue-prompt-repair",stage:"repair-pending",lane:"direct-main",title:"prompt fixture",history:[{stage:"review-request-changes"}]}]}' > "$UNITS"
       ;;
   esac
   captured_type=''; captured_head='missing-dispatch'
+  if [[ -e "$A/.direct-main-lanes-migrated" ]]; then mv -- "$A/.direct-main-lanes-migrated" "$A/.direct-main-lanes-migrated.previous"; fi
   dispatch_pending false >/dev/null
-  [[ "$captured_type" == "$missing_head_work" && -z "$captured_head" && "$(jq -r '.units[0].stage' "$UNITS")" == review-pending ]] \
-    || { echo "not ok - direct-main $missing_head_work dispatch stalled when the worktree HEAD was unavailable" >&2; exit 1; }
+  [[ "$captured_type" == "$missing_head_work" && -z "$captured_head" \
+    && "$(jq -r '.units[0].stage' "$UNITS")" == review-pending ]] \
+    || { echo "not ok - $missing_head_work dispatch stalled when the worktree HEAD was unavailable" >&2; exit 1; }
 done
 eval "$missing_head_ensure_clone"
-missing_head_sha="$(direct_main_worker_head "$missing_head_root")" \
-  || { echo 'not ok - missing direct-main worktree HEAD did not fall back successfully' >&2; exit 1; }
-[[ -z "$missing_head_sha" ]] \
-  || { echo "not ok - missing direct-main worktree HEAD was not empty: $missing_head_sha" >&2; exit 1; }
 
 two_labels="$(incident_match_line '{"labels":[{"name":"bug"},{"name":"incident"},{"name":"enhancement"}]}' '["bug","incident","production-anomaly"]')"
 [[ "$two_labels" == 'This unit IS an incident unit: its label bug, incident is in incident.labels, so every requirement below applies to your report.' ]] \

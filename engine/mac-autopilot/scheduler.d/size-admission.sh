@@ -422,7 +422,7 @@ harvest_pr_implement() { # unit report-path
     obsolete_unit_close "$1" "$issue" "$first"; return 0
   fi
   if [[ "$first" == NEEDS-DIRECT:* ]]; then
-    needs_direct_route "$1" "$first"; return 0
+    needs_pr_route "$1" "$first"; return 0
   fi
   base="$(unit_field "$1" '.stacked_on_branch // "main"')"; pr="$(unit_field "$1" '.pr // empty')"; if [[ ! "$pr" =~ ^[1-9][0-9]*$ ]]; then if scheduler_pr_adopt_open "$branch" "$base" true; then pr="$SCHED_PR_NUM"; else adopt_rc=$?; (( adopt_rc == 1 )) || { pr_create_held "$1" "$branch" "open PR ownership lookup unavailable" "$2"; return 0; }; fi; fi
   if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then pr_head="$(tick_pr_head "$pr")" || pr_head=""; if [[ ! "$pr_head" =~ $SHA_RE ]] || ! pr_branch_writer_gate "$1" "$pr" "$pr_head"; then set_unit "$1" "$(hist pr-ownership-held "existing PR#$pr head=${pr_head:-unknown} was not admitted for branch recovery") | .pr=$pr | .lane=\"pr\" | .stage=\"review-pending\""; return 0; fi; fi

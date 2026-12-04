@@ -96,6 +96,8 @@ echo 'ok - over-budget proof routes to repair'
 
 new_unit; write_report "Proof: $sup/proof-9.json"
 jq '.units[0].lane = "direct-main"' "$UNITS" > "$UNITS.next" && mv "$UNITS.next" "$UNITS"
+migrate_direct_main_units_to_pr
 rc=0; gate || rc=$?
-[[ "$rc" == 1 && "$(field .stage)" == review ]] || fail "direct-main has no worker proof and must not be gated (rc=$rc)"
-echo 'ok - direct-main is not gated'
+[[ "$rc" == 0 && "$(field .lane)" == pr && "$(field .stage)" == repair-pending \
+  && "$(field '.history[-1].stage')" == proof-missing ]] || fail "legacy direct-main review bypassed the PR proof gate (rc=$rc)"
+echo 'ok - migrated legacy direct-main requires PR proof'

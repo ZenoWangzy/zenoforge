@@ -39,12 +39,15 @@ long_body="$(python3 - <<'PY'
 print("x" * 5960)
 print("## Acceptance criteria")
 print("- [ ] Late criterion after cutoff")
+print("  Judge: false")
 PY
 )"
 long_json="$(jq -cn --arg body "$long_body" '{number:43,title:"long issue",body:$body,blockedBy:{nodes:[]}}')"
 long_task="$(issue_unit_task 43 "$long_json" | jq -r '.task')"
 [[ "$long_task" == *'Late criterion after cutoff'* ]] || fail 'acceptance criteria after the task excerpt were dropped'
 parsed_long_criteria="$(python3 "$script_dir/scheduler.d/acceptance-criteria-coverage.py" --criteria-markdown <<<"$long_task")"
-[[ "$parsed_long_criteria" == '- [ ] Late criterion after cutoff' ]] || fail 'the coverage parser kept a truncated criterion duplicate'
+[[ "$parsed_long_criteria" == $'- [ ] Late criterion after cutoff\n  Judge: false' ]] || fail 'the coverage parser dropped a Judge from the full-body appendix'
+parsed_long_judges="$(python3 "$script_dir/scheduler.d/acceptance-criteria-coverage.py" --judge-commands <<<"$long_task")"
+[[ "$parsed_long_judges" == '["false"]' ]] || fail 'the Judge parser dropped a command from the full-body appendix'
 
 echo 'intake-task-untrusted.test.sh: pass'
