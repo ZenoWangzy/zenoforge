@@ -8,8 +8,8 @@ Factory terms, definitions only. Why a term works the way it does lives in the A
 - **Flow efficiency (流动效率)**: the portion of an issue's creation-to-closure time covered by evidenced active Worker intervals, with overlapping intervals counted once. Used in: `engine/mac-autopilot/issue_flow.py`.
 - **Hotfix**: a unit carrying the `hotfix` label; the model picker tries the `<role>_hotfix` model first for it. Used in: `docs/architecture.md`.
 - **Issue loop**: the loop that decides stage changes and labels for issues on each tick of `engine/run-tick.sh`; it never merges. Used in: `docs/architecture.md`, `docs/adr/0001-orchestrator-is-deterministic-code.md`.
-- **Lane (direct-main lane)**: the path that squashes an approved PR into one `[skip ci]` commit and lands it on main without a merge button. Used in: `docs/architecture.md`.
-- **Land-direct-main**: the script `engine/land-direct-main.sh`, which performs a lane landing. Used in: `docs/architecture.md`.
+- **Lane (direct-main lane)**: the retired path that landed changes on main without a PR; legacy unit records migrate to the PR merge lane. Used in: `docs/architecture.md`.
+- **Land-direct-main**: the retired landing script `engine/land-direct-main.sh`, retained for preflight reconciliation and refusing target-main writes. Used in: `docs/architecture.md`.
 - **Pin**: the desired engine commit stored in Zenoforge host state at `$ZF_STATE_HOME/engine-pin` (default `$HOME/.zenoforge/state/engine-pin`); the active pin is the `engine-versions` entry selected by `engine-live`. Used in: `engine/engine-pin.sh`, `tools/pin-vecta.sh`.
 - **Power (功率)**: how much of the factory's capacity is in use right now: running workers out of the most workers it can run at this moment, named with the limit that caps it (memory, model quota or ready work). Used in: the dashboard overview (to come).
 - **Quick-land**: the one-command path that lands an ordinary change on main with no PR, `tools/quick-land.sh`; code changes need prior art and at least one test. Used in: `AGENTS.md`.
@@ -22,5 +22,5 @@ Factory terms, definitions only. Why a term works the way it does lives in the A
 - **Supply cut**: an intake-launched worker that turns recent evidence and unfinished roadmap-epic work into `ready-for-agent` sub-issues. Used in: `engine/mac-autopilot/scheduler.d/supply-cut.sh`, `engine/mac-autopilot/supply-cut.prompt.md`.
 - **Tick**: one run of a loop: it decides what happens next, starts detached workers and exits. Used in: `docs/adr/0001-orchestrator-is-deterministic-code.md`.
 - **Unit**: one work item the unit loop runs (implement, review, self-fix, land), recorded in the unit ledger. Used in: `docs/architecture.md`.
-- **Unit loop**: the loop that runs workers and owns the serial merge queue. Used in: `docs/architecture.md`.
+- **Unit loop**: the loop that runs workers and owns the merge queue. Used in: `docs/architecture.md`.
 - **Worker (AI 员工)**: a detached process that runs one agent CLI on one piece of work, started by a tick or by a supervisor, for any repo on any host; agent CLIs run only inside workers, never inside a tick. Avoid: 员工 alone, agent. Used in: `docs/adr/0001-orchestrator-is-deterministic-code.md`, `engine/mac-autopilot/dashboard.html`.

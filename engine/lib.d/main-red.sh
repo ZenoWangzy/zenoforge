@@ -763,16 +763,6 @@ main_red_open_revert_pr() {
 }
 
 
-main_red_open_direct_revert() {
-  local issue="$1" culprit="$2" red_sha="$3" run_id="$4" lib_dir revert_sha
-  [ "$DRY_RUN" != 1 ] || return 1
-  lib_dir="$(cd "$(dirname "$_AGENT_LIB_DIR/lib.sh")" && pwd)"
-  declare -F open_direct_main_revert >/dev/null 2>&1 || source "$lib_dir/deploy-culprit.sh"
-  revert_sha="$(open_direct_main_revert "$issue" "$culprit" "$red_sha" "$run_id")" || return 1
-  [[ "$revert_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
-  printf '%s\n' "$revert_sha"
-}
-
 main_red_revert_claim_holder() {
   local hold_file="${ZF_MAIN_RED_REVERT_HOME:-$HOME/.zenoforge}/main-red-revert.hold" hold_secs=${ZF_MAIN_RED_REVERT_HOLD_SECS:-7200}
   local csha cwho cepoch cextra sha

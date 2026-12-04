@@ -186,6 +186,12 @@ Issue #$issue is escalated to the supervisor with the eval evidence on its timel
 EOF
       ;;
   esac
+  cat >> "$body" <<'EOF'
+
+## prior-art
+
+no external prior art: this PR reverts a commit identified by the failing factory gate.
+EOF
   git -C "$REPO_DIR" worktree add -q --detach "$wt" origin/main || result=1
   if [ "$result" -eq 0 ]; then
     # Reuse a branch left by an interrupted PR-create call. The exact revert
@@ -223,91 +229,6 @@ EOF
   rm -f "$body"
   [ "$result" -eq 0 ] || return 1
   printf '%s\n' "$url"
-}
-
-# Direct-main pipeline landings use the same exact git-revert trailer as the PR
-# path, but publish with main's fast-forward compare-and-swap. A concurrent
-# landing is fetched and retried; a revert conflict stays manual.
-open_direct_main_revert() {
-  local issue="$1" culprit="$2" red_sha="$3" run_id="$4"
-  local attempt base wt revert_sha status message
-  local max_attempts="${ZF_MAIN_RED_DIRECT_REVERT_ATTEMPTS:-3}"
-  [ "$DRY_RUN" != 1 ] || return 1
-  [[ "$issue" =~ ^[1-9][0-9]*$ && "$culprit" =~ ^[0-9a-f]{40}$ \
-    && "$red_sha" =~ ^[0-9a-f]{40}$ && "$run_id" =~ ^[1-9][0-9]*$ \
-    && "$max_attempts" =~ ^[1-9][0-9]*$ ]] || return 2
-
-  for ((attempt = 1; attempt <= max_attempts; attempt++)); do
-    git_fetch_bounded "$REPO_DIR" main >/dev/null 2>&1 || return 1
-    base="$(git -C "$REPO_DIR" rev-parse --verify 'origin/main^{commit}')" || return 1
-    if ! git -C "$REPO_DIR" merge-base --is-ancestor "$culprit" "$base" 2>/dev/null; then
-      echo "main-red-bisect: direct revert refused; culprit $culprit is no longer on main" >&2
-      return 2
-    fi
-    revert_sha="$(git -C "$REPO_DIR" log origin/main --format='%H' --fixed-strings \
-      --grep="This reverts commit $culprit." | head -n 1)"
-    if [[ "$revert_sha" =~ ^[0-9a-f]{40}$ ]]; then
-      printf '%s\n' "$revert_sha"
-      return 0
-    fi
-
-    wt="$(mktemp -d "$AGENT_HOME/main-red-direct-revert.XXXXXX")" || return 1
-    rmdir "$wt" || return 1
-    if ! git -C "$REPO_DIR" worktree add -q --detach "$wt" "$base"; then
-      rm -rf -- "$wt"
-      return 1
-    fi
-    local -a parents=()
-    read -r -a parents <<< "$(git -C "$wt" rev-list --parents -n 1 "$culprit")"
-    if [ "${#parents[@]}" -eq 3 ]; then
-      if ! git -C "$wt" -c user.name='the product Agent' -c user.email='zenoforge-agent@users.noreply.github.com' \
-          revert --no-edit -m 1 "$culprit" >/dev/null 2>&1; then
-        git -C "$REPO_DIR" worktree remove --force "$wt" >/dev/null 2>&1 || true
-        echo "main-red-bisect: direct revert conflict for culprit=$culprit issue=#$issue; leaving it for arbitration" >&2
-        return 2
-      fi
-    elif [ "${#parents[@]}" -eq 2 ]; then
-      if ! git -C "$wt" -c user.name='the product Agent' -c user.email='zenoforge-agent@users.noreply.github.com' \
-          revert --no-edit "$culprit" >/dev/null 2>&1; then
-        git -C "$REPO_DIR" worktree remove --force "$wt" >/dev/null 2>&1 || true
-        echo "main-red-bisect: direct revert conflict for culprit=$culprit issue=#$issue; leaving it for arbitration" >&2
-        return 2
-      fi
-    else
-      git -C "$REPO_DIR" worktree remove --force "$wt" >/dev/null 2>&1 || true
-      echo "main-red-bisect: direct revert refused unsupported parent count for culprit=$culprit; leaving it for arbitration" >&2
-      return 2
-    fi
-    if ! git -C "$wt" -c user.name='the product Agent' -c user.email='zenoforge-agent@users.noreply.github.com' \
-        commit --amend --no-edit --trailer "Refs: #$issue" --trailer "Pipeline-Suite-Run: $run_id" >/dev/null; then
-      git -C "$REPO_DIR" worktree remove --force "$wt" >/dev/null 2>&1 || true
-      return 1
-    fi
-    message="$(git -C "$wt" show -s --format=%B HEAD)" || message=""
-    if ! grep -Fxq "This reverts commit $culprit." <<< "$message"; then
-      git -C "$REPO_DIR" worktree remove --force "$wt" >/dev/null 2>&1 || true
-      return 1
-    fi
-    revert_sha="$(git -C "$wt" rev-parse HEAD)" || revert_sha=""
-    if [[ ! "$revert_sha" =~ ^[0-9a-f]{40}$ ]]; then
-      git -C "$REPO_DIR" worktree remove --force "$wt" >/dev/null 2>&1 || true
-      return 1
-    fi
-    if guarded_write git -C "$wt" push origin HEAD:refs/heads/main >/dev/null 2>&1; then
-      git -C "$REPO_DIR" worktree remove --force "$wt" >/dev/null 2>&1 || true
-      echo "main-red-bisect: direct revert landed issue=#$issue culprit=$culprit revert=$revert_sha red=$red_sha run=$run_id" >&2
-      printf '%s\n' "$revert_sha"
-      return 0
-    else
-      status=$?
-    fi
-    git -C "$REPO_DIR" worktree remove --force "$wt" >/dev/null 2>&1 || true
-    if ((attempt < max_attempts)); then
-      echo "main-red-bisect: main advanced or push failed during direct revert attempt=$attempt/$max_attempts exit=$status; retrying from its current tip" >&2
-    fi
-  done
-  echo "main-red-bisect: direct revert did not land after $max_attempts compare-and-swap attempts for culprit=$culprit" >&2
-  return 1
 }
 
 open_main_red_test_file_incident() {

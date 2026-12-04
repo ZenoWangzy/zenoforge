@@ -9,6 +9,43 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/risk-tiered-review.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/dispatch-runnable.sh"; declare -F ci_priority_queue_refresh >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/ci-runner-priority.sh"
 declare -F cpu_snapshot >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/cpu-profile.sh"
 dispatch_live_prime() { local started=$SECONDS; refresh_live_worker_cache; TICK_LIVE_CENSUS_READY=true; TICK_LIVE_CENSUS_SECS=$((SECONDS - started)); say "dispatch detail pass_live_census_secs=${TICK_LIVE_CENSUS_SECS}s"; dmark live_workers; }
+migrate_direct_main_units_to_pr() {
+  local id pr stage active next policy approved reviewed pending=false marker tmp candidates active_workers='{}'
+  [[ -n "${A:-}" ]] || return 1
+  marker="$A/.direct-main-lanes-migrated"
+  [[ ! -e "$marker" ]] || return 0
+  policy="$(lane_policy_blob)"
+  if [[ -r "$WORKERS" ]]; then
+    active_workers="$(jqf -c 'reduce (.workers[]? | select(.harvested!=true)) as $worker ({}; .[$worker.unit]=true)' "$WORKERS")" || return 1
+  fi
+  candidates="$(jqf -r --argjson active "$active_workers" '.units[] | select((.lane=="direct-main" and .stage!="landed" and .stage!="closed")
+    or (.legacy_direct_main==true and (.pr // null)==null and (.stage|IN("review-pending","rereview-pending","repair-pending","ready-to-merge","landing"))))
+    | [.id, (.pr // "-"), .stage, ($active[.id] // false)] | @tsv' "$UNITS")" || return 1
+  while IFS=$'\t' read -r id pr stage active; do
+    [[ -n "$id" ]] || continue
+    if [[ "$active" == true ]]; then
+      pending=true
+      continue
+    fi
+    next="$stage"
+    if [[ "$pr" == - && "$stage" =~ ^(review-pending|rereview-pending|repair-pending|ready-to-merge|landing)$ ]]; then
+      next=implement-pending
+      set_unit "$id" "$(hist delivery-lane-migrated 'direct-main retired; implementation must publish a PR branch') | .lane=\"pr\" | .legacy_direct_main=true | .lane_policy=$(js "$policy") | .stage=\"$next\" | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null" || return 1
+    else
+      [[ "$pr" == - || "$stage" != landing ]] || next=ready-to-merge
+      approved="$(unit_field "$id" '.approved_sha // empty')"
+      reviewed="$(unit_field "$id" '.reviewed_pr_head // empty')"
+      if [[ "$pr" != - && "$next" == ready-to-merge && "$approved" =~ $SHA_RE && "$reviewed" =~ $SHA_RE && "$reviewed" != "$approved" ]]; then
+        set_unit "$id" "$(hist delivery-lane-migrated 'direct-main retired; stale approval must be reviewed on the PR head') | .lane=\"pr\" | .lane_policy=$(js "$policy") | .stage=$(js "$next") | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null" || return 1
+      else
+        set_unit "$id" "$(hist delivery-lane-migrated 'direct-main retired; routing through PR') | .lane=\"pr\" | .lane_policy=$(js "$policy") | .stage=$(js "$next")$( [[ "$pr" == - ]] && printf ' | .legacy_direct_main=true' )" || return 1
+      fi
+    fi
+  done <<< "$candidates"
+  [[ "$pending" != true ]] || return 0
+  tmp="$marker.tmp"
+  printf '%s\n' complete > "$tmp" && mv -- "$tmp" "$marker"
+}
 # checkout_pr_head 拒绝检出时（本地分支带未推送的修复提交）：分支严格领先 PR head 且含 origin/main 没有的提交就快进推送，
 # 下一拍评审新 head；只有分叉分支转 supervisor 并写明两个 head，瞬时失败静默返回、下一拍重试（row 553，issue-6965 循环 3 h）。
 recover_local_ahead_head() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run recover_local_ahead_head "$@"; return $?; fi
@@ -47,33 +84,18 @@ implement_report_sections() {
 非空，记录本次实现采取的决定。
 EOF
 }
-direct_main_worker_prompt() { # prompt unit-json → append the worker-side test policy only on the direct-main lane
-  local prompt="$1" unit="$2"
-  [[ "$(jqf -r '.lane // empty' <<<"$unit")" == direct-main ]] || { printf '%s' "$prompt"; return 0; }
-  printf '%s\n%s' "$prompt" 'Do not run any test file or test command. The engine runs tests after delivery. A refused test command is not a failure; finish the change and deliver.'
-}
-direct_main_worker_head() { # worktree → checked-out commit used to key direct-main worker outcomes
-  local head
-  head="$(git -C "$1" rev-parse --verify HEAD 2>/dev/null)" || head=''
-  [[ "$head" =~ $SHA_RE ]] || head=''
-  printf '%s' "$head"
-}
-feature_verification_prompt() { # lane brief → product feature evidence instructions; direct-main work has no worker-run test commands
-  if [[ "$1" == direct-main ]]; then
-    printf '%s' 'Feature verification plan (direct-main): no product feature verification commands; the lander runs the tests.'
-  else
-    local verify_command proof_command=''
-    verify_command="$(jqf -r '.verify_command // empty' <<<"$2")"
-    if [[ -n "$verify_command" ]]; then
-      proof_command="Run python3 engine/mac-autopilot/proof_browser_run.py --json <proof-path> -- $verify_command <proof-path> only when a candidate target already serves this build."
-    fi
-    cat <<EOF
+feature_verification_prompt() { # lane brief → product feature evidence instructions
+  local verify_command proof_command=''
+  verify_command="$(jqf -r '.verify_command // empty' <<<"$2")"
+  if [[ -n "$verify_command" ]]; then
+    proof_command="Run python3 engine/mac-autopilot/proof_browser_run.py --json <proof-path> -- $verify_command <proof-path> only when a candidate target already serves this build."
+  fi
+  cat <<EOF
 Feature verification plan (from ticket-declared paths): $2
 After implementation, refresh IDs from the actual changed paths with node engine/verification-plan.mjs --root . --base origin/main --head HEAD.
 $proof_command
 The wrapper records shared-browser lock wait and proof run time in the proof JSON and proof-browser-runs.jsonl. Record the absolute path on one report line, Proof: <path>. If no candidate target exists, record Proof: unavailable <reason> and do not build a local stack. Review requires a valid proof for head when the plan matches a feature: a missing, invalid, stale or failing proof, or Proof: unavailable, sends the unit back to repair once and then to the supervisor. Pending or red CI never blocks the merge lane through this path.
 EOF
-  fi
 }
 # Why a unit did not start: one `dispatch why` line when its gate differs from the last gate logged for it. dispatch_skip, room_for and
 # footprint_room pass the unit as why_unit (dynamic scope). The last gate per unit lives in $A/.dispatch-why (unit TAB gate); a start clears it.
@@ -174,7 +196,7 @@ dispatch_pending_pass() {
   TICK_PRIORITY_HOLD_EXPIRED=()
   TICK_PRIORITY_ADMISSION_CACHE=()
   TICK_CONTAINER_RUNTIME=""
-  local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject prless stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc ordered='' DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS='' DISPATCH_TEAMMATE_CLAIMS='unknown'
+  local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc ordered='' DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS='' DISPATCH_TEAMMATE_CLAIMS='unknown'
   local DISPATCH_TEAMMATE_PR_CENSUS="${DISPATCH_TEAMMATE_PR_CENSUS:-}"
   local TICK_DISPATCH_PENDING_ACTIVE=true TICK_LIVE_CENSUS_READY=false TICK_LIVE_CENSUS_SECS=0 LIVE_WORKER_CACHE_UNTIL=0 LIVE_WORKER_CACHE_TOTAL=0 TICK_FOOTPRINT_WAIT_CACHE_VALID=false TICK_FOOTPRINT_WAIT_CACHE_SECS=0 TICK_FOOTPRINT_PREFLIGHT_SECS=0 TICK_FOOTPRINT_MUTEX_ENABLED='' TICK_STARTED_WIP_COUNT="" TICK_REVIEW_WAITS="" TICK_FOOTPRINT_ROOM_USEC=0 TICK_FOOTPRINT_ROOM_CALLS=0 TICK_FOOTPRINT_ROOM_WAITS=0 TICK_DISPATCH_HOST_CAPACITY_BLOCKED=false TICK_DISPATCH_HOST_CAPACITY_WHY="" dispatch_host_capacity_skipped=0 pending_started=$SECONDS revalidate_secs loop_started TICK_FOOTPRINT_TEAMMATE_PR_ROWS='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=false
   # A refill tick carries its start; a standalone dispatch pass starts on entry.
@@ -197,6 +219,7 @@ dispatch_pending_pass() {
     [[ "$TICK_FOOTPRINT_CAP" =~ ^[1-9][0-9]*$ ]] || TICK_FOOTPRINT_CAP=4
   fi
   dstep revalidate footprint_waiters_revalidate || { say 'dispatch held: footprint wait owners could not be revalidated'; return 1; }
+  migrate_direct_main_units_to_pr || { say 'dispatch held unit=all reason=legacy-lane-migration-failed'; return 1; }
   revalidate_secs=$((SECONDS - pending_started))
   local TICK_FOOTPRINT_MAIN # rows are memoised against this main; leaving the pass drops the key, so a later phase never reuses them
   local -A TICK_SIZE_RECHECK_MEMO=() # size rechecks of one unit at one head share their read within this pass only
@@ -416,11 +439,10 @@ dispatch_pending_pass() {
     title="$(jqf -r '.title // ""' <<<"$u")"; pr_num="$(jqf -r '.pr // empty' <<<"$u")"
     issue="$(jqf -r '.issue // empty' <<<"$u")"; lane="$(jqf -r '.lane // empty' <<<"$u")"; if [[ "$stage" == implement-pending ]] && dispatch_close_merged_pending_unit "$id" "$issue"; then dispatch_skip merged-issue; continue; fi
     key="${pr_num:-$id}"; subject="$(subject_of "$pr_num" "$issue")"
-    prless=0; [[ -z "$pr_num" && "$lane" == direct-main ]] && prless=1
     dmark row_fields
     case "$stage" in
       repair-pending)
-        [[ -n "$pr_num" || "$prless" == 1 ]] || { to_supervisor "$id" "repair-pending without a PR"; continue; }
+        [[ -n "$pr_num" ]] || { to_supervisor "$id" "repair-pending without a PR"; continue; }
         if [[ -n "$(jqf -r '.hold_handoff_episode // empty' <<<"$u")" ]] && dstep body_block park_if_body_blocked "$u"; then
           [[ "$(unit_field "$id" .stage)" != blocked-external ]] || set_unit "$id" '.blocked_resume_stage="repair-pending"'
           dispatch_skip body-blocked; continue
@@ -449,7 +471,7 @@ dispatch_pending_pass() {
         dmark branch_lookup
         [[ -n "$branch" ]] || { say "repair-pending unit=$id: PR branch unavailable"; continue; }
         wt=""
-        if [[ "$pr_num" =~ ^[0-9]+$ && "$lane" != direct-main ]]; then
+        if [[ "$pr_num" =~ ^[0-9]+$ ]]; then
           dcapture wt size_admission pre_dispatch_pr_admission "$id" "$branch" "$pr_num" "repair-pending before dispatch" || { dispatch_skip size-admission; continue; }
         fi
         prev_report="$(jqf -r '.review_report // empty' <<<"$u")"
@@ -464,7 +486,7 @@ dispatch_pending_pass() {
         dmark handoff_head
         if [[ -n "$(jqf -r '.handoff_worktree_sha // empty' <<<"$u")" && "$(jqf -r '.handoff_worktree_applied // false' <<<"$u")" != true ]]; then
           handoff_status=0
-          wt="$(handoff_worktree_clone "$id" "$branch" "$(jqf -r '.handoff_worktree // empty' <<<"$u")" "$(jqf -r '.handoff_worktree_sha' <<<"$u")" "$(jqf -r '.handoff_worktree_dirty // false' <<<"$u")" "$((1 - prless))" "$(jqf -r '.handoff_start_ref // empty' <<<"$u")" "$(jqf -r '.handoff_start_sha // empty' <<<"$u")" "$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_branch // empty end' <<<"$u")" "$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_sha // empty end' <<<"$u")" "$(handoff_ruling_epoch "$u")")" || handoff_status=$?; dmark clone
+          wt="$(handoff_worktree_clone "$id" "$branch" "$(jqf -r '.handoff_worktree // empty' <<<"$u")" "$(jqf -r '.handoff_worktree_sha' <<<"$u")" "$(jqf -r '.handoff_worktree_dirty // false' <<<"$u")" 1 "$(jqf -r '.handoff_start_ref // empty' <<<"$u")" "$(jqf -r '.handoff_start_sha // empty' <<<"$u")" "$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_branch // empty end' <<<"$u")" "$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_sha // empty end' <<<"$u")" "$(handoff_ruling_epoch "$u")")" || handoff_status=$?; dmark clone
           if (( handoff_status != 0 )); then
             if (( handoff_status == 73 )); then to_supervisor "$id" "handoff conflicts with the existing branch; inspect the preserved owner worktree and PR"; else say "repair-pending unit=$id: previous worktree unavailable"; fi
             continue
@@ -472,7 +494,7 @@ dispatch_pending_pass() {
           dstep handoff_integration record_handoff_integration "$id" "$wt" "$handoff_original" || { dispatch_skip handoff-integration; continue; }
         elif [[ -n "$(jqf -r '.handoff_start_ref // empty' <<<"$u")" && "$(jqf -r '.handoff_start_applied // false' <<<"$u")" != true ]]; then
           handoff_status=0
-          wt="$(handoff_worktree_clone "$id" "$branch" "" "$(jqf -r '.handoff_start_sha' <<<"$u")" false "$((1 - prless))" "$(jqf -r '.handoff_start_ref' <<<"$u")" "$(jqf -r '.handoff_start_sha' <<<"$u")" "$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_branch // empty end' <<<"$u")" "$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_sha // empty end' <<<"$u")" "$(handoff_ruling_epoch "$u")")" || handoff_status=$?; dmark clone
+          wt="$(handoff_worktree_clone "$id" "$branch" "" "$(jqf -r '.handoff_start_sha' <<<"$u")" false 1 "$(jqf -r '.handoff_start_ref' <<<"$u")" "$(jqf -r '.handoff_start_sha' <<<"$u")" "$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_branch // empty end' <<<"$u")" "$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_sha // empty end' <<<"$u")" "$(handoff_ruling_epoch "$u")")" || handoff_status=$?; dmark clone
           if (( handoff_status != 0 )); then
             if (( handoff_status == 73 )); then to_supervisor "$id" "rescued handoff conflicts with the existing branch; inspect the preserved rescue and PR"; else say "repair-pending unit=$id: rescued ref unavailable"; fi
             continue
@@ -480,7 +502,7 @@ dispatch_pending_pass() {
           dstep handoff_integration record_handoff_integration "$id" "$wt" "$handoff_original" || { dispatch_skip handoff-integration; continue; }
         else
           if [[ -z "$wt" ]]; then
-            dcapture wt clone ensure_clone "$id" "$branch" "$((1 - prless))" "$([[ -n "$pr_num" ]] && tick_pr_head "$pr_num")" || { say "repair-pending unit=$id: clone/branch $branch unavailable"; continue; }
+            dcapture wt clone ensure_clone "$id" "$branch" 1 "$(tick_pr_head "$pr_num")" || { say "repair-pending unit=$id: clone/branch $branch unavailable"; continue; }
           fi
         fi
         dstep handoff_integration resume_handoff_integration "$id" "$wt" || { dispatch_skip handoff-integration; continue; }
@@ -492,13 +514,8 @@ dispatch_pending_pass() {
         hint+="$human_fb"
         [[ -n "$hint" ]] && hint="
 本轮额外阻断（优先处理；评审报告若已 READY，只需处理这一条）：$hint"
-        if [[ "$lane" == direct-main ]]; then
-          verify_rule='2. 补/改回归测试。'
-          deliver="只运行静态检查，然后在本地分支 ${branch} 提交即可，【不要 push】：这是非产品快车道，复审通过后流水线会把它压成一个提交经 land-direct-main.sh 直落 main。提交信息不要带 [skip ci]。"
-        else
-          verify_rule="2. 补/改回归测试${VERIFY_LEAD_RULE}${INTEGRATION_RULE}"
-          deliver="只运行静态检查，然后 $(if [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]]; then printf 'git push --force-with-lease origin HEAD:%s 发布重写后的 PR 分支。' "$branch"; else printf 'git push -u origin %s 发布 PR 分支（不推 main、不 force）。' "$branch"; fi)"
-        fi
+        verify_rule="2. 补/改回归测试${VERIFY_LEAD_RULE}${INTEGRATION_RULE}${OPT_PREMISE_RULE}${BLAST_RADIUS_RULE}"
+        deliver="只运行静态检查，然后 $(if [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]]; then printf 'git push --force-with-lease origin HEAD:%s 发布重写后的 PR 分支。' "$branch"; else printf 'git push -u origin %s 发布 PR 分支（不推 main、不 force）。' "$branch"; fi)"
         prompt="你是 the product 流水线的实现 subagent，修复 ${subject} 的评审阻断发现。当前目录是隔离 clone：${wt}（分支 ${branch}，已同步 origin）。
 $(matt_method_rule "$wt")
 0. 先看 git stash list：若有「autopilot: kept before redispatch」，那是上一轮未推送的修复，先 git stash pop 恢复并在其基础上继续。
@@ -509,20 +526,18 @@ ${verify_rule}
 3. ${deliver}
    若本地分支已有上一轮未推送的提交（git log origin/${branch}..HEAD 非空），在其基础上继续，不要重做。
 4. 禁止：动主 checkout、合并 PR（gh pr merge）、改 GitHub 状态、部署。0b 的 git merge origin/main 不在此列。
-5. 修复说明写到 $SUP/${rep}，包含改动、验证摘要、交付 SHA 和非空的 ## decision-log（试过什么、失败原因、最终选择、如何验证）；同时就地更新单元实现报告的该节，供复审读取，交付完即结束。
+5. REPORT:
+$(implement_report_sections)
+修复说明写到 $SUP/${rep}，包含改动、验证摘要和交付 SHA；同时就地更新单元实现报告的该节，供复审读取，交付完即结束。
 $(decision_scope "$u")"
         if [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]]; then prompt="你是 the product 流水线的 rebase worker。当前目录是隔离 clone：${wt}（分支 ${branch}）。只处理该 PR 与 origin/main 的冲突。$(matt_method_rule "$wt") 先看 git stash list；若有 autopilot: kept before redispatch，先 git stash pop 恢复。运行 git fetch origin main 和 git rebase origin/main，按两边意图解决冲突，不做无关改动或 merge commit；不能安全解决就记录原因并停止。不运行任何测试文件或套件；只运行静态检查，检查 git status 和 diff，然后 ${deliver}。PR CI runs the tests and provides the receipt. 不要改主 checkout、合并 PR、改 GitHub 状态或部署。将结果、验证命令与退出码、交付 SHA 写入 $SUP/${rep} 的 ## decision-log。"; failure="$prompt"; fi
-        prompt="$(direct_main_worker_prompt "$prompt" "$u")"
         sha=""
-        if [[ "$lane" == direct-main ]]; then
-          sha="$(direct_main_worker_head "$wt")" || { say "repair-pending unit=$id: direct-main worktree head unavailable"; continue; }
-        fi
         dmark prompt
         dispatch_if_room "$id" "repair" "repair" "${rep%.md}.worker.log" "$rep" \
           "$PICK_MODEL" "$PICK_EFFORT" "$prompt$(sweep_rule "$u")$(supervisor_rule "$u")" "$sha" "$wt" "" "$failure" "$u" false "$PICK_PROVIDER" "$PICK_HARD" "$PICK_REASON" "$PICK_ROUTE_PROVIDER" && [[ -n "$pr_num" ]] && repair_demote "$id" "$pr_num" "$branch"
         dmark dispatch; true ;;
       rereview-pending)
-        [[ -n "$pr_num" || "$prless" == 1 ]] || { to_supervisor "$id" "rereview-pending without a PR"; continue; }
+        [[ -n "$pr_num" ]] || { to_supervisor "$id" "rereview-pending without a PR"; continue; }
         if [[ "$(jqf -r '.reopen_pr // false' <<<"$u")" == true ]]; then reopen_reverted_pr "$id" "$pr_num"; continue; fi
         dstep room_for room_for "$id" rereview "$u" || continue
         [[ "$local_refill" != true || "$local_refill_prs_primed" == true ]] || { tick_prs_prime; local_refill_prs_primed=true; }; dmark census_prime
@@ -532,7 +547,7 @@ $(decision_scope "$u")"
         # Delivery verification outranks reviewer selection (#178): an undelivered
         # handoff must escalate even while the cross-family reviewer wait holds.
         dstep handoff_delivery verify_handoff_delivery "$id" "$pr_num" "$(jqf -r '.branch // empty' <<<"$u")" "$sha" || { dispatch_skip handoff-delivery; continue; }
-        [[ "$lane" == direct-main ]] || ! dstep pr_conflict review_conflict_to_repair "$id" "$pr_num" "$pr_head" || { dispatch_skip pr-conflict; continue; }
+        ! dstep pr_conflict review_conflict_to_repair "$id" "$pr_num" "$pr_head" || { dispatch_skip pr-conflict; continue; }
         dstep reviewer_pick pick_review_for_unit "$u" || { dispatch_skip reviewer-wait; continue; }
         prev_sha="$(jqf -r '.reviewed_sha // empty' <<<"$u")"
         prev_pr_head="$(jqf -r '.reviewed_pr_head // empty' <<<"$u")"
@@ -598,20 +613,20 @@ $(decision_scope "$u")"
         prompt="你是 the product 流水线的独立代码评审 subagent，进行增量复审。当前目录是隔离 clone，已检出 PR 当前 head，origin/main 为最新 main。
 复审 ${subject}（${title}）当前 head ${sha}，上轮 head ${prev_sha}。按正式契约中的 Targeted re-review 流程，仅检查 ${prev_sha}..${sha} 的 PR 增量及其直接依赖闭包；报告写到 $SUP/${rep}。
 读取上轮报告 $SUP/${prev_report} 和单元历史中的作者处置，再按处置逐条核验。$(review_contract_rule)
-$(review_fix_prompt_rule "$lane")$(review_dispositions_context "$u")$(review_inputs_rule "$u" "$wt" "$sha")$(risk_class_safety_rule "$wt")$(lane_rule "$lane" "$sha")$(sweep_rule "$u" "$sha")$(hotpatch_rule "$u")$(supervisor_rule "$u")"
+$(review_fix_prompt_rule "$lane")$(review_dispositions_context "$u")$(review_inputs_rule "$u" "$wt" "$sha")$(risk_class_safety_rule "$wt")$(sweep_rule "$u" "$sha")$(hotpatch_rule "$u")$(supervisor_rule "$u")"
         prompt+="$(ci_red_evidence_rule "$u" "$sha" "$prev_sha")"
         dmark prompt
         dispatch_if_room "$id" "rereview" "rereview" "${rep%.md}.worker.log" "$rep" \
           "$PICK_MODEL" "$PICK_EFFORT" "$prompt" "$sha" "$wt" "$pr_head" "$prompt" "$u" || true; dmark dispatch ;;
       review-pending)
-        [[ -n "$pr_num" || "$prless" == 1 ]] || { dispatch_skip no-pr; continue; }
+        [[ -n "$pr_num" ]] || { dispatch_skip no-pr; continue; }
         dstep room_for room_for "$id" review "$u" || continue
         [[ "$local_refill" != true || "$local_refill_prs_primed" == true ]] || { tick_prs_prime; local_refill_prs_primed=true; }; dmark census_prime
         dcapture target review_target unit_review_target "$id" "$pr_num" "$lane" "$(jqf -r '.branch // empty' <<<"$u")" || { dispatch_skip review-target; continue; }
         read -r pr_head sha <<<"$target"
         [[ "$sha" =~ $SHA_RE ]] || { dispatch_skip review-target; continue; }
         dstep handoff_delivery verify_handoff_delivery "$id" "$pr_num" "$(jqf -r '.branch // empty' <<<"$u")" "$sha" || { dispatch_skip handoff-delivery; continue; }
-        [[ "$lane" == direct-main ]] || ! dstep pr_conflict review_conflict_to_repair "$id" "$pr_num" "$pr_head" || { dispatch_skip pr-conflict; continue; }
+        ! dstep pr_conflict review_conflict_to_repair "$id" "$pr_num" "$pr_head" || { dispatch_skip pr-conflict; continue; }
         dcapture wt clone ensure_clone "$id" || { say "review-pending unit=$id: clone unavailable"; continue; }
         dstep checkout checkout_pr_head "$wt" "$pr_num" "$sha" "$pr_head" "$branch" || { recover_local_ahead_head "$id" "$wt" "$pr_head" "$branch" || say "review-pending unit=$id: PR head $sha unavailable"; continue; }
         if [[ "$pr_num" =~ ^[1-9][0-9]*$ ]] && risk_tiered_review_try_skip "$id" "$u" "$wt" "$sha" "$pr_head"; then continue; fi
@@ -654,7 +669,7 @@ $(review_fix_prompt_rule "$lane")$(review_dispositions_context "$u")$(review_inp
           [[ "${DISPATCH_WHY_LAST[$id]:-}" != footprint-wait ]] || footprint_reason=footprint-wait
           dispatch_why_reason "$id" "$footprint_reason"; continue
         }
-        if [[ "$local_refill" != true && "$pr_num" =~ ^[0-9]+$ && "$lane" != direct-main ]]; then
+        if [[ "$local_refill" != true && "$pr_num" =~ ^[0-9]+$ ]]; then
           dcapture wt size_admission pre_dispatch_pr_admission "$id" "$branch" "$pr_num" "implement-pending before dispatch" || { dispatch_skip size-admission; dispatch_why_reason "$id" size-admission; continue; }
         fi
         stack_branch="$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_branch // empty end' <<<"$u")"; stack_sha="$(jqf -r 'if .stacked_on_released == true then empty else .stacked_on_sha // empty end' <<<"$u")"
@@ -696,28 +711,16 @@ $(review_fix_prompt_rule "$lane")$(review_dispositions_context "$u")$(review_inp
         dstep handoff_integration resume_handoff_integration "$id" "$wt" || { dispatch_skip handoff-integration; dispatch_why_reason "$id" handoff-integration; continue; }
         rep="impl-${id}-${TAG}.md"
         set_unit "$id" ".report=$(js "$rep")"; dmark unit_write
-        if [[ "$lane" == direct-main ]]; then
-          deliver="ACCEPTANCE：
-先确认问题在当前 main 上仍存在：已被修复或不再适用就不改代码，报告第一行写 OBSOLETE: <证据：写明当前 main 上的 file:line、commit 或 run 链接；没有数据不算 OBSOLETE>。${OPT_PREMISE_RULE}${BLAST_RADIUS_RULE}
-VERIFY：
-只运行静态检查，然后在本地分支 ${branch} 提交（提交信息不带 [skip ci]）——这是非产品快车道，评审通过后流水线把它压成一个提交经 land-direct-main.sh 直落 main。
-FORBIDDEN：
-只改非产品路径（scripts/、lessons/、docs/、.agents/ 等）；修复必须改产品代码（packages/、apps/、services/）或 .github/workflows 时不要改，报告第一行写 NEEDS-PR: <原因>。不要 push、不开 PR；禁止 merge PR/部署/改 GitHub 状态。
-REPORT：
-$(implement_report_sections)
-产出说明写到 $SUP/${rep}（根因、改动、验证输出摘要、本地提交 SHA）。交付完即结束。"
-        else
-          deliver="ACCEPTANCE：
+        deliver="ACCEPTANCE：
 先确认问题在当前 main 上仍存在：已被修复或不再适用就不改代码，报告第一行写 OBSOLETE: <证据：写明当前 main 上的 file:line、commit 或 run 链接；没有数据不算 OBSOLETE>。否则修根因并补回归测试。${OPT_PREMISE_RULE}${BLAST_RADIUS_RULE}
 尺寸准入：${branch} 相对 main 的改动合计（Markdown/文档、生成物、目标 .gitattributes 标记 linguist-generated 的路径、锁文件、测试快照不计入；标记文件的行数单独记录）不超过 ${SIZE_ADMISSION_LINES} 行。push 前可用 git check-attr linguist-generated -- <path> 查看目标路径属性；raw git diff --numstat 不等于准入计数。整张票放不进限额时不要硬塞：只实现第一个可独立交付的完整切片（含必要测试），报告第一行改写 SPLIT: <剩余范围一句话>，剩余工作由流水线另开续作票承接；不要为压行数砍掉切片必需的测试。
 VERIFY：
 ${VERIFY_LEAD_RULE}${INTEGRATION_RULE}git push -u origin ${branch} 后由 PR CI 验证。
 FORBIDDEN：
-不 push main、不 force、不开 PR——流水线会开 PR 并派评审；禁止 merge PR/部署/改 GitHub 状态。push guard 判定这份改动只能走 direct-main 时不要自己落地，报告第一行写 NEEDS-DIRECT: <原因>。
+不 push main、不 force、不开 PR——流水线会开 PR 并派评审；禁止 merge PR/部署/改 GitHub 状态。
 REPORT：
 $(implement_report_sections)
 产出说明写到 $SUP/${rep}（根因、改动、验证输出摘要、push SHA；SPLIT 时写清已交付切片的边界和剩余范围）。交付完即结束。"
-        fi
         feature_issue="$(jqf -r '.issue // empty' <<<"$u")"
         feature_state='{}'
         if [[ -n "$feature_issue" && -n "${STATE_DIR:-}" ]]; then
@@ -743,11 +746,7 @@ $(feature_verification_prompt "$lane" "$feature_brief")
 优先用有界读取：用 rg -l 或 rg -m 20 缩小搜索结果，再用 sed -n '起,止p' 读取指定行区间；大文件不要整份 cat。
 
 $deliver"
-        prompt="$(direct_main_worker_prompt "$prompt" "$u")"
         sha=""
-        if [[ "$lane" == direct-main ]]; then
-          sha="$(direct_main_worker_head "$wt")" || { say "implement-pending unit=$id: direct-main worktree head unavailable"; dispatch_why_reason "$id" direct-main-head-unavailable; continue; }
-        fi
         dmark prompt
         dispatch_rc=0
         dispatch_if_room "$id" "implement" "implement" "${rep%.md}.worker.log" "$rep" \

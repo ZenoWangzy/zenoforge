@@ -11,7 +11,7 @@ Ticket state lives in GitHub labels and comments. The engine also keeps a per-is
 | Loop | Entry point | Cadence | Owns |
 |---|---|---|---|
 | Issue loop | `engine/run-tick.sh` runs `engine/issue-pipeline.sh` | every 5 min (`engine/systemd/zenoforge-agent.timer`) | issue labels and stage changes: triage, advisor, recut, holds, release batches, main-red recovery |
-| Unit loop | `engine/mac-autopilot/loop.sh` runs `scheduler.sh` | every 120 s, with a refill pass every 30 s | work units (implement, review, self-fix, land, and others), the serial merge queue, dashboard and health data |
+| Unit loop | `engine/mac-autopilot/loop.sh` runs `scheduler.sh` | every 120 s, with a refill pass every 30 s | work units (implement, review, self-fix, land, and others), the bounded merge queue, dashboard and health data |
 
 About 50 of the 230 non-test files under `engine/` and `tools/` contain Chinese text (comments, strings, prompts and state files), so expect to read some of it.
 
@@ -246,7 +246,7 @@ With the shipped `model-policy.default.json`, `work` uses Codex (`gpt-6-luna`) a
 
 ## 6. Merging
 
-**Product PRs.** The unit loop merges, in a serial queue (`scheduler.sh`, section 3). The command is `gh pr merge <pr> --squash --match-head-commit <approved-sha>` (`scheduler.sh`, merge queue section 3). GitHub refuses the merge if the head moved after the review that approved it. After the merge, the scheduler runs the suites against the exact merged SHA on main.
+**Product PRs.** The unit loop runs a bounded merge queue (`scheduler.sh`, section 3), defaulting to one worker. It can overlap ready PRs with disjoint changed paths up to the configured lane limit; unknown paths and intersecting paths are serialized. Each merge uses `gh pr merge <pr> --squash --match-head-commit <approved-sha>`, so GitHub refuses it if the head moved after the review that approved it. After the merge, the scheduler runs the suites against the exact merged SHA on main.
 
 **Required checks.** Each PR workflow should end with one always-concluding aggregate job. `engine/ci/pr-required-aggregate.mjs` computes the verdict. A conditional gate can be skipped only when the `--expected` ownership clause says it should not run. Any other skip, failure, or missing result is red. Exit codes: 0 green, 1 red, 2 bad arguments. The scheduler reads the names that must pass from `engine/mac-autopilot/required-pr-checks.json` and refuses any PR that lacks a real pass on each one (`required_checks_without_pass`).
 
@@ -256,7 +256,7 @@ With the shipped `model-policy.default.json`, `work` uses Codex (`gpt-6-luna`) a
 
 `engine/sweep-merges.sh` merges the revert PR once its checks are green, through the same head-pinned merge. A failed production release is attributed by `engine/deploy-culprit.sh` to the one merged change that touched the failed migration or image. Its revert branch is `agent/revert-deploy-<issue>-<sha12>`.
 
-**Direct-main lane.** Changes that do not need a PR review go through `engine/mac-autopilot/land-pr.sh`. It squashes the approved PR into one `[skip ci]` commit and lands it with `engine/land-direct-main.sh`. Before it lands, it asks the target repository's `scripts/branch-delivery-policy.mjs` to classify the change. That file is not part of this engine, and the bootstrap refuses to land without it. `engine/land-queue.sh` stores each landing request with its head SHA, and refuses to land if the branch no longer points at that SHA.
+**Target writes.** Every factory change uses a topic branch, PR CI, and the target merge queue. The scheduler migrates legacy direct-main units to PR delivery; `engine/mac-autopilot/land-pr.sh` refuses direct landing, and `engine/land-direct-main.sh` retains preflight reconciliation without writing to target main.
 
 ## 7. Hotfix lane
 
@@ -274,6 +274,8 @@ A change enters the hotfix lane when the issue has the `hotfix` label, or the br
 - **Acceptance record.** The PR body carries one JSON block between `zf-hotfix-acceptance` markers. `hf-merge.sh` requires `status` to be `passed`, and `accepted_head_sha` to equal the current PR head. The block also names the person who accepted it (`engine/hotfix/README.md`, and `validate-acceptance.mjs`).
 
 ## 8. Health, dashboard, and cost
+
+DORA metrics refresh hourly from the dashboard cadence and appear per configured repository for the last hour and 14 days. Scheduler config uses dora_metrics.targets, keyed by owner/repo; each entry has a release_workflow and standards. Standard keys are deployment_frequency, change_lead_time_p50_hours, change_lead_time_p90_hours, change_failure_rate_pct, recovery_time_p50_hours, and recovery_time_p90_hours. Each standard has healthy, unhealthy, and a measured basis of at least 20 characters. Deployment frequency is a minimum; the other standards are maximums. Missing or invalid standards do not alert. The collector caches run logs and comparisons between hourly refreshes, and writes over-standard events to head-watch.alerts.
 
 - **Node health.** `engine/mac-autopilot/node_health.py` scores each node of the flow (intake, implement, review, PR CI, merge, main Postsubmit, release, production, close, plus the scheduler tick, workers, and supervisor). Delivery health reads the live commit from production's deployment record (`release_age.production_deploy`; `$AGENT_HOME/state/live-sha.json` when that read fails) and counts first-parent `origin/main` commits after that SHA whose paths are product paths under the merge lane's `NONPRODUCT_PATHS_RE`; with no readable record the row is unhealthy NO-DATA. Each node is healthy, unhealthy, or WARN in between. Standards are in `engine/mac-autopilot/NODE-HEALTH.md` and measured overrides live in `health-standards.json`, resolved through `zf_config_file`. Every override includes its bounds and measured basis. `--alert` writes unhealthy nodes to the alerts file. `--file-issues` can open or comment on GitHub issues, and runs only when you pass the flag.
 - **Bell.** `bell.sh` runs every 120 seconds and includes a stale-dashboard check.

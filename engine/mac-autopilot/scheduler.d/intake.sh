@@ -3,7 +3,6 @@ declare -F hand_priority_state_file >/dev/null 2>&1 || source "$(dirname -- "${B
 # ---------- 4a. issue 收单：按可启动产能收并维持 ready buffer，不是固定 3 个 ----------
 # 2026-10-20 maintainer：8 个 worker 是雇来干活的。实测平均只 2/8 在干、近半数 tick 0 个在干，而 open issue 有 500+：
 # 根因是收单只收 pipeline-system 标签、在途上限 3。现在：慢拍补到 max_workers - 在跑 + ready_buffer；
-# 非产品标签走直落车道，产品标签（默认 ready-for-agent）走 PR 车道（实现 → 推分支 → 流水线开 PR → 评审 → 合并 → 发布列车）。
 # WIP 护栏（Little 定律）：开发/评审/返工环节在途 ≤ max_upstream（默认 2×max_workers）；待合并队列 ≥ max_ready（默认 30）时停止收单——瓶颈在合并车道，堆更多 WIP 只会拉长交付时间。
 # founder-test 是维护者提的 issue，队列里排第一（docs/agents/issue-pipeline.md），不是跳过标签（2026-10-20 曾误跳过 30 个）。
 declare -F tick_step_lock_run >/dev/null 2>&1 || source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/tick-steps.sh"
@@ -91,9 +90,9 @@ intake_candidates() { # 打印 "number<TAB>lane<TAB>title"，按优先级排序�
   [[ -n "$repo" ]] || return 1
   aging_hours="$(jqf -r '.issue_intake.aging_hours // 75' <<<"$CFG")"
   if [[ "$refill_mode" == true ]]; then
-    candidate_labels="$(jqf -r '[((.issue_intake.product_labels // ["ready-for-agent"])[] | ["pr", .]), ((.issue_intake.labels // [])[] | ["direct-main", .])] | .[] | @tsv' <<<"$CFG")"
+    candidate_labels="$(jqf -r '[((.issue_intake.product_labels // ["ready-for-agent"])[] | ["pr", .]), ((.issue_intake.labels // [])[] | ["pr", .])] | .[] | @tsv' <<<"$CFG")"
   else
-    candidate_labels="$(jqf -r '[((.issue_intake.labels // [])[] | ["direct-main", .]), ((.issue_intake.product_labels // ["ready-for-agent"])[] | ["pr", .])] | .[] | @tsv' <<<"$CFG")"
+    candidate_labels="$(jqf -r '[((.issue_intake.labels // [])[] | ["pr", .]), ((.issue_intake.product_labels // ["ready-for-agent"])[] | ["pr", .])] | .[] | @tsv' <<<"$CFG")"
   fi
   expected_queries="$(awk 'NF {n++} END {print n+0}' <<<"$candidate_labels")"
   if [[ "$refill_mode" == true ]] && (( expected_queries > 1 )); then expected_queries=1; fi
@@ -179,7 +178,7 @@ predecessor_candidates() { # 停在前置上的单元：先把前置 issue 批�
         | {number,title,body:(.body // ""),state,labels:[.labels.nodes[]? | {name}],blockedBy}]
       | sort_by(.number)[] | select(.state=="OPEN")
       | select(([.labels[].name] - $skip) == [.labels[].name])
-      | "\(.number)\t\(if any(.labels[]; .name=="pipeline-system") then "direct-main" else "pr" end)\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\(. | @base64)"' <<<"$response"
+      | "\(.number)\tpr\t\(.title | gsub("\t"; " "))\t\([.labels[].name] | tojson)\t\(. | @base64)"' <<<"$response"
   done
 }
 source "${BASH_SOURCE[0]%/*}/intake-footprint.sh"
@@ -569,7 +568,7 @@ register_new_issues_pass() {
         lane_policy="$(lane_policy_blob)"
         [[ "$existing_pr" == "$prior_pr" ]] || pr_changed=true
       else
-        [[ -n "$lane" ]] || lane=pr
+        lane=pr
         pr_changed=true
       fi
     else
@@ -629,7 +628,8 @@ register_new_issues_pass() {
         intake_parent_retry_clear "$n"
       fi
     fi; intake_mark parent_detect; if (( ! existing_only )) && [[ -z "$episode" && -z "${existing_id:-}" ]]; then intake_author_gate "$n" "$issue_json" || { intake_skip author_hold; continue; }; fi
-    if (( ! existing_only )) && [[ -z "$episode" && -z "${existing_id:-}" && "$lane" == direct-main ]]; then
+    if (( ! existing_only )) && [[ -z "$episode" && -z "${existing_id:-}" ]] \
+      && jqf -e 'index("pipeline-system") != null' <<<"$labels" >/dev/null 2>&1; then
       acceptance="$(jqf -r '.body // ""' <<<"$issue_json" | acceptance_block_from_body || true)"
       # M5（#4501）：pipeline-system 票的验收块必须绑定 live-event 到登记机制，否则退回补写。
       if ! acceptance_has_live_event "${acceptance:-}" || ! acceptance_live_event_registered "${acceptance:-}"; then
@@ -671,11 +671,10 @@ register_new_issues_pass() {
         say "intake order issue #$n: footprint overlaps unit=$intake_conflict candidate_unit=issue-$n owner=$intake_conflict ${intake_match:-candidate_path=unknown owner_path=unknown source=unknown cochange_count=unknown}; admitted, the dispatch walk runs it after units no live owner overlaps"
       fi
     fi
-    if [[ "$lane" == direct-main ]]; then branch="agent/auto-issue-$n"; else branch="agent/issue-$n"; fi
+    branch="agent/issue-$n"
     recovery_sha="$(jqf -r '.worktree_sha // .start_sha // empty' <<<"$handoff_all")"
     if [[ "$recovery_sha" =~ $SHA_RE ]]; then
-      if [[ "$lane" == pr ]]; then branch="agent/issue-$n-recovered-${recovery_sha:0:12}"
-      else branch="agent/auto-issue-$n-recovered-${recovery_sha:0:12}"; fi
+      branch="agent/issue-$n-recovered-${recovery_sha:0:12}"
     fi
     if [[ "$episode" == ruling-* ]]; then # the old branch is a closed PR's, up to thousands of commits behind main
       branch="agent/issue-$n-${episode//:/}"

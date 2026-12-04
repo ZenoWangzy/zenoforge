@@ -26,13 +26,15 @@ GH_RUNS="[{\"headSha\":\"$M1\",\"conclusion\":\"success\",\"status\":\"completed
 GH_MERGE_SHA="$M2"
 # The entry starts no work: any dispatch, intake or launch is a failure.
 STARTED=""
-for fn in dispatch_pending dispatch_supervisor_arbiters dispatch_prompt_evals register_new_issues launch_land launch_views fast_land_lane; do
+for fn in dispatch_pending dispatch_supervisor_arbiters dispatch_prompt_evals register_new_issues launch_land launch_views migrate_legacy_delivery_lanes; do
   eval "$fn() { STARTED+=\" $fn\"; return 0; }"
 done
 # Ledger-lock state seen by each write: the entry must not hold the lock across the pass.
-HELD_AT_MERGE=""
+HELD_AT_MERGE_FILE="$fixture/held-at-merge"
+export HELD_AT_MERGE_FILE
+: > "$HELD_AT_MERGE_FILE"
 gh_before_entry="$(declare -f gh)"; eval "${gh_before_entry/gh ()/gh_inner ()}"
-gh() { [[ "$1 $2" != "pr merge" ]] || HELD_AT_MERGE="${SCHED_LOCK_HELD:-false}"; gh_inner "$@"; }
+gh() { [[ "$1 $2" != "pr merge" ]] || printf '%s\n' "${SCHED_LOCK_HELD:-false}" > "$HELD_AT_MERGE_FILE"; gh_inner "$@"; }
 # A spent refill budget: merge_refill_budget_spent fires only when TICK_LOCAL_REFILL is set, which --merge never sets.
 SECONDS=290; AUTOPI_REFILL_LIMIT_SECONDS=300
 
@@ -55,7 +57,8 @@ GH_MERGES=(); : > "$LOG"
 merge_entry
 [[ "${GH_MERGES[0]:-}" == *"pr merge 21"*"--match-head-commit $H1"* && "$(field pr-clean .stage)" == merged ]] || fail "--merge did not merge the CLEAN PR (${GH_MERGES[*]:-none}; $(tail -n 5 "$LOG"))"
 [[ -z "$STARTED" ]] || fail "--merge started work:$STARTED"
-[[ "$HELD_AT_MERGE" == false ]] || fail "--merge held the ledger lock across the merge ($HELD_AT_MERGE)"
+held_at_merge="$(cat "$HELD_AT_MERGE_FILE")"
+[[ "$held_at_merge" == false ]] || fail "--merge held the ledger lock across the merge ($held_at_merge)"
 grep -Fq 'merge pass stopped' "$LOG" && fail 'the refill budget stopped the --merge pass'
 grep -Eq 'merge entry done secs=' "$LOG" || fail 'no closing line'
 

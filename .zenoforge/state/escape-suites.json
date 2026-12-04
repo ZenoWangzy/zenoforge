@@ -25,6 +25,13 @@
           "--test",
           "engine/mac-autopilot/scheduler.d/scheduler-scope-library-property.test.mjs"
         ]
+      },
+      {
+        "test": "engine/lib-supervisor-inbox.test.sh",
+        "command": [
+          "bash",
+          "engine/lib-supervisor-inbox.test.sh"
+        ]
       }
     ]
   }

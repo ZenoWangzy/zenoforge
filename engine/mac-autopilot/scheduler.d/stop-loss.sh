@@ -510,7 +510,7 @@ dispatch_order() {
             elif ($labels | index($intake_priority.labels.normal // "priority:normal")) != null then 2
             elif ($labels | index($intake_priority.labels.low // "priority:low")) != null then 3 else 2 end),
         (if .ranked.stage == "rereview-pending" then 0 elif .ranked.stage == "repair-pending" then 1 elif .ranked.stage == "review-pending" then 2 elif .ranked.stage == "implement-pending" then 3 else 4 end),
-        ((if .ranked.hotpatch == true then "hotfix" elif (.ranked.lane // "") == "direct-main" then "opt" else "normal" end) as $tier
+        ((if .ranked.hotpatch == true then "hotfix" elif (.ranked.lane // "") == "direct-main" or (.ranked.legacy_direct_main == true and .ranked.pr == null) then "opt" else "normal" end) as $tier
           | ($priority_order | index($tier) // ($priority_order | length))),
         (.ranked.id // "")
       ])
