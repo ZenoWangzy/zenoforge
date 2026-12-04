@@ -97,14 +97,13 @@ done
 sleep 0.05
 : > "$LUNA_HEAD_COUNT_FILE"
 : > "$LUNA_PROCESS_FORKS"
-sleep 1
-for _ in {1..100}; do
+for _ in {1..400}; do
   if read -r head_count < "$LUNA_HEAD_COUNT_FILE" \
     && [[ "$head_count" =~ ^[0-9]+$ ]] \
     && (( head_count % 2 == 0 )); then
     break
   fi
-  sleep 0.01
+  sleep 0.025
 done
 mapfile -t sampler_forks < "$LUNA_PROCESS_FORKS"
 if ! read -r head_count < "$LUNA_HEAD_COUNT_FILE" || [[ ! "${head_count:-}" =~ ^[0-9]+$ ]]; then
