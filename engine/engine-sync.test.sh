@@ -83,16 +83,21 @@ fi
 grep -Fq 'diff --no-renames --name-only' "$here/engine-sync.sh" \
   || { echo 'FAIL: engine pin diff can omit a renamed source path' >&2; exit 1; }
 target=$test_env_root/target
+engine_sha=$(printf 'a%.0s' {1..40})
+candidate_sha=$(printf 'c%.0s' {1..40})
 mkdir -p "$target/.zenoforge" "$target/bin"
-printf '{"hook":"bin/build", "engine":"abc123"}\n' > "$target/.zenoforge/build.json"
+printf '{"hook":"bin/build", "engine":"%s"}\n' "$engine_sha" > "$target/.zenoforge/build.json"
 cat > "$target/bin/build" <<'HOOK'
 #!/usr/bin/env bash
-printf '%s\n' "$ZF_BUILD_ENGINE" "$@"
+printf '%s\n' "$ZF_BUILD_ENGINE" "${ZF_ENGINE_SELECTION:-}" "$@" >> "${SYNC_CALLS:?}"
+printf '%s\n' "$ZF_BUILD_ENGINE" "${ZF_ENGINE_SELECTION:-}" "$@"
 HOOK
 chmod +x "$target/bin/build"
+export SYNC_CALLS="$test_env_root/sync.calls"
+: > "$SYNC_CALLS"
 for mode in --build --check --converge; do
   result=$(ZF_REPO_DIR="$target" "$here/engine-sync.sh" "$mode" 'argument with spaces')
-  [[ $result == "$(printf 'abc123\n%s\nargument with spaces' "$mode")" ]]
+  [[ $result == "$(printf '%s\n%s\n%s\nargument with spaces' "$engine_sha" "$engine_sha" "$mode")" ]]
 done
 channel_store="$test_env_root/channel-store.git"
 channel_sha=$(printf '5%.0s' {1..40})
@@ -102,7 +107,20 @@ ZF_ENGINE_CHANNEL_REMOTE="$channel_store" bash "$here/release/channel.sh" init \
 result=$(AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
   ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL=stable ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
   "$here/engine-sync.sh" --build)
-[[ "$result" == "$(printf '%s\n--build' "$channel_sha")" ]]
+[[ "$result" == "$(printf '%s\nstable\n--build' "$channel_sha")" ]]
+fixed_sha=$(printf '6%.0s' {1..40})
+result=$(AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
+  ZF_BUILD_ENGINE="$fixed_sha" ZF_ENGINE_CHANNEL=stable ZF_ENGINE_SELECTION=stable ZF_ENGINE_CHANNEL_REMOTE="$channel_store" \
+  ZF_REPO_DIR="$target" "$here/engine-sync.sh" --build)
+[[ "$result" == "$(printf '%s\nstable\n--build' "$fixed_sha")" ]]
+before_invalid_calls=$(cat "$SYNC_CALLS")
+if AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
+  ZF_BUILD_ENGINE=preview ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
+  "$here/engine-sync.sh" --build >/dev/null 2>&1; then
+  echo 'FAIL: engine sync accepted an unknown engine selector' >&2
+  exit 1
+fi
+[[ "$(cat "$SYNC_CALLS")" == "$before_invalid_calls" ]]
 if AGENT_HOME="$test_env_root/channel-agent" ZF_STATE_HOME="$test_env_root/channel-state" \
   ZF_ENGINE_CHANNEL=preview ZF_ENGINE_CHANNEL_REMOTE="$channel_store" ZF_REPO_DIR="$target" \
   "$here/engine-sync.sh" --build >/dev/null 2>&1; then
@@ -135,7 +153,7 @@ mkdir -p "$explicit_config"
 printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_old" > "$explicit_config/build.json"
 result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_CONFIG_ROOT="$explicit_config" ZF_REPO_DIR="$target" \
   "$here/engine-sync.sh" --converge)
-[[ "$result" == "$(printf '%s\n--converge' "$pin_next")" ]]
+[[ "$result" == "$(printf '%s\n%s\n--converge' "$pin_next" "$pin_next")" ]]
 mkdir -p "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/new-version/engine"
 ln -s "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/agent/engine-live"
 echo '{"pipeline_suite_roots":[]}' > "$target/.zenoforge/ci.json"
@@ -166,19 +184,19 @@ make_swap_fixture() {
   CF_MEMORY_PRESSURE="$CF_ROOT/proc/pressure/memory"
   mkdir -p "$CF_TARGET/.zenoforge" "$CF_TARGET/bin" "$CF_RUNTIME" \
     "$CF_ROOT/proc/pressure" \
-    "$CF_AGENT/engine-versions/old/engine" "$CF_AGENT/engine-versions/candidate/engine" \
-    "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot" \
+    "$CF_AGENT/engine-versions/old/engine" "$CF_AGENT/engine-versions/$candidate_sha/engine" \
+    "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot" \
     "$CF_SUP/autopi-versions/old/engine/mac-autopilot" \
-    "$CF_SUP/autopi-versions/candidate/engine/mac-autopilot"
-  cp "$here/mac-autopilot/engine-canary.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
-  cp "$here/mac-autopilot/config-reconcile.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
-  cp "$here/mac-autopilot/runtime-env.sh" "$CF_AGENT/engine-versions/candidate/engine/mac-autopilot/"
-  mkdir -p "$CF_AGENT/engine-versions/candidate/engine/lib.d"
-  cp "$here/lib.d/scheduler-log.sh" "$CF_AGENT/engine-versions/candidate/engine/lib.d/"
-  cp "$here/platform-env.sh" "$CF_AGENT/engine-versions/candidate/engine/"
-  cp "$here/proc.sh" "$CF_AGENT/engine-versions/candidate/engine/"
-  cp "$here/config.sh" "$CF_AGENT/engine-versions/candidate/engine/"
-  printf '{"hook":"bin/build", "engine":"candidate"}\n' > "$CF_TARGET/.zenoforge/build.json"
+    "$CF_SUP/autopi-versions/$candidate_sha/engine/mac-autopilot"
+  cp "$here/mac-autopilot/engine-canary.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/"
+  cp "$here/mac-autopilot/config-reconcile.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/"
+  cp "$here/mac-autopilot/runtime-env.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/"
+  mkdir -p "$CF_AGENT/engine-versions/$candidate_sha/engine/lib.d"
+  cp "$here/lib.d/scheduler-log.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/lib.d/"
+  cp "$here/platform-env.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/"
+  cp "$here/proc.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/"
+  cp "$here/config.sh" "$CF_AGENT/engine-versions/$candidate_sha/engine/"
+  printf '{"hook":"bin/build", "engine":"%s"}\n' "$candidate_sha" > "$CF_TARGET/.zenoforge/build.json"
   printf '{"engine":{"canary_ticks":2}}\n' > "$CF_RUNTIME/config.json"
   cat > "$CF_TARGET/bin/build" <<'HOOK'
 #!/usr/bin/env bash
@@ -186,9 +204,9 @@ set -euo pipefail
 case "${1:-}" in
   --converge)
     printf 'converge\n' >> "$AGENT_HOME/hook.calls"
-    ln -sfn "$AGENT_HOME/engine-versions/candidate/engine" "$AGENT_HOME/.engine-live.$$"
+    ln -sfn "$AGENT_HOME/engine-versions/$ZF_BUILD_ENGINE/engine" "$AGENT_HOME/.engine-live.$$"
     mv -Tf "$AGENT_HOME/.engine-live.$$" "$AGENT_HOME/engine-live"
-    ln -sfn "$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-versions/candidate/engine/mac-autopilot" \
+    ln -sfn "$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-versions/$ZF_BUILD_ENGINE/engine/mac-autopilot" \
       "$MAC_AUTOPILOT_SUPERVISOR_DIR/.autopi-live.$$"
     mv -Tf "$MAC_AUTOPILOT_SUPERVISOR_DIR/.autopi-live.$$" "$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-live"
     ;;
@@ -240,11 +258,11 @@ slow_tick 'jqf error (rc=5) in f: invalid regular expression'
   || { echo 'FAIL: new jqf signature did not roll engine-live back' >&2; exit 1; }
 [[ "$(readlink -e "$CF_SUP/autopi-live")" == "$CF_SUP/autopi-versions/old/engine/mac-autopilot" ]] \
   || { echo 'FAIL: canary rollback did not restore autopi-live' >&2; exit 1; }
-[[ -e "$CF_AGENT/engine-versions/.failed-candidate" ]] \
+[[ -e "$CF_AGENT/engine-versions/.failed-$candidate_sha" ]] \
   || { echo 'FAIL: canary rollback did not mark the failed engine' >&2; exit 1; }
-grep -Fq 'ROLLBACK engine candidate -> old: jqf error (rc=5) in f' "$CF_RUNTIME/scheduler.log" \
+grep -Fq "ROLLBACK engine $candidate_sha -> old: jqf error (rc=5) in f" "$CF_RUNTIME/scheduler.log" \
   || { echo 'FAIL: rollback event missing from scheduler.log' >&2; exit 1; }
-grep -Fq 'ROLLBACK engine candidate -> old: jqf error (rc=5) in f' "$CF_AGENT/supervisor-inbox" \
+grep -Fq "ROLLBACK engine $candidate_sha -> old: jqf error (rc=5) in f" "$CF_AGENT/supervisor-inbox" \
   || { echo 'FAIL: rollback event missing from supervisor inbox' >&2; exit 1; }
 ZF_REPO_DIR="$CF_TARGET" AGENT_HOME="$CF_AGENT" MAC_AUTOPILOT_SUPERVISOR_DIR="$CF_SUP" \
   "$here/engine-sync.sh" --converge >/dev/null
@@ -260,11 +278,11 @@ ZF_REPO_DIR="$CF_TARGET" AGENT_HOME="$CF_AGENT" MAC_AUTOPILOT_SUPERVISOR_DIR="$C
   "$here/engine-sync.sh" --converge >/dev/null
 slow_tick "$known"
 slow_tick "$known"
-[[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/candidate/engine" ]] \
+[[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/$candidate_sha/engine" ]] \
   || { echo 'FAIL: repeated pre-existing signature caused rollback' >&2; exit 1; }
 [[ "$(jq -r '.status' "$CF_AGENT/engine-versions/.swap-record.json")" == passed ]] \
   || { echo 'FAIL: repeated-signature canary did not complete its configured ticks' >&2; exit 1; }
-[[ ! -e "$CF_AGENT/engine-versions/.failed-candidate" ]] \
+[[ ! -e "$CF_AGENT/engine-versions/.failed-$candidate_sha" ]] \
   || { echo 'FAIL: repeated pre-existing signature marked the engine failed' >&2; exit 1; }
 
 # A tick skipped on .scheduler.lock never ran: not a failure, not a pass; a real tick that dies without
@@ -277,17 +295,17 @@ ZF_REPO_DIR="$CF_TARGET" AGENT_HOME="$CF_AGENT" MAC_AUTOPILOT_SUPERVISOR_DIR="$C
 canary tick-begin
 printf '[2026-11-05T08:01:07Z] scheduler tick skipped: another tick holds .scheduler.lock\n' >> "$CF_RUNTIME/scheduler.log"
 canary tick-complete
-[[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/candidate/engine" ]] \
+[[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/$candidate_sha/engine" ]] \
   || { echo 'FAIL: tick skipped on the lock rolled the engine back' >&2; exit 1; }
 [[ "$(jq -r '"\(.status) \(.remaining_ticks)"' "$CF_AGENT/engine-versions/.swap-record.json")" == 'pending 2' ]] \
   || { echo 'FAIL: tick skipped on the lock changed the canary state' >&2; exit 1; }
-[[ ! -e "$CF_AGENT/engine-versions/.failed-candidate" && ! -e "$CF_RUNTIME/.engine-canary-tick.json" ]] \
+[[ ! -e "$CF_AGENT/engine-versions/.failed-$candidate_sha" && ! -e "$CF_RUNTIME/.engine-canary-tick.json" ]] \
   || { echo 'FAIL: tick skipped on the lock left a failure marker or a tick record' >&2; exit 1; }
 canary tick-begin
 canary tick-complete
 [[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/old/engine" ]] \
   || { echo 'FAIL: a real tick without tick done did not roll back' >&2; exit 1; }
-grep -Fq 'ROLLBACK engine candidate -> old: no tick done within tick limit' "$CF_RUNTIME/scheduler.log" \
+grep -Fq "ROLLBACK engine $candidate_sha -> old: no tick done within tick limit" "$CF_RUNTIME/scheduler.log" \
   || { echo 'FAIL: no-tick-done rollback event missing' >&2; exit 1; }
 
 # A REFILL-TIMEOUT stamped before the swap came from a process started on the old engine: it must not roll the new one back.
@@ -300,7 +318,7 @@ canary tick-begin
 printf '[2000-01-01T00:00:00Z] REFILL-TIMEOUT stop: ledger lock wait stopped at 285s\n' >> "$CF_RUNTIME/scheduler.log"
 printf '[2000-01-01T00:00:01Z] tick done units=0\n' >> "$CF_RUNTIME/scheduler.log"
 canary tick-complete
-[[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/candidate/engine" ]] \
+[[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/$candidate_sha/engine" ]] \
   || { echo 'FAIL: line stamped before the swap rolled the new engine back' >&2; exit 1; }
 [[ "$(jq -r '"\(.status) \(.remaining_ticks)"' "$CF_AGENT/engine-versions/.swap-record.json")" == 'pending 1' ]] \
   || { echo 'FAIL: line stamped before the swap did not count the tick as a pass' >&2; exit 1; }
@@ -331,7 +349,7 @@ ZF_REPO_DIR="$CF_TARGET" AGENT_HOME="$CF_AGENT" MAC_AUTOPILOT_SUPERVISOR_DIR="$C
   "$here/engine-sync.sh" --converge >/dev/null
 slow_tick 'REFILL-TIMEOUT stop: ledger lock wait stopped at 285s'
 slow_tick 'REFILL-TIMEOUT stop: ledger lock wait stopped at 285s'
-[[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/candidate/engine" ]] \
+[[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/$candidate_sha/engine" ]] \
   || { echo 'FAIL: chronic REFILL-TIMEOUT from 20 min before the swap rolled the new pin back' >&2; exit 1; }
 [[ "$(jq -r '.status' "$CF_AGENT/engine-versions/.swap-record.json")" == passed ]] \
   || { echo 'FAIL: chronic-window canary did not complete its configured ticks' >&2; exit 1; }
@@ -363,7 +381,7 @@ chronic_baseline_fixture canary-log-window-baseline
 printf '[%s] REFILL-TIMEOUT stop: ledger lock wait stopped at 285s\n' "$(window_stamp 5)" >> "$CF_RUNTIME/scheduler.log"
 printf '[%s] tick done units=0\n' "$(window_stamp 6)" >> "$CF_RUNTIME/scheduler.log"
 canary tick-complete
-[[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/candidate/engine" ]] \
+[[ "$(readlink -e "$CF_AGENT/engine-live")" == "$CF_AGENT/engine-versions/$candidate_sha/engine" ]] \
   || { echo 'FAIL: post-swap REFILL-TIMEOUT rolled back though the same signature was logged 20 min before the swap' >&2; exit 1; }
 [[ "$(jq -r '"\(.status) \(.remaining_ticks)"' "$CF_AGENT/engine-versions/.swap-record.json")" == 'pending 1' ]] \
   || { echo 'FAIL: chronic REFILL-TIMEOUT tick did not count as a pass' >&2; exit 1; }
@@ -378,10 +396,11 @@ canary tick-complete
 return_root="$test_env_root/previously-live"
 return_target="$return_root/target"
 return_agent="$return_root/agent"
+return_version_sha=$(printf 'd%.0s' {1..40})
 mkdir -p "$return_target/.zenoforge" "$return_target/bin" \
   "$return_target/.zenoforge/mac-autopilot" \
-  "$return_agent/engine-versions/current/engine" "$return_agent/engine-versions/return-version/engine"
-printf '{"hook":"bin/build", "engine":"return-version"}\n' > "$return_target/.zenoforge/build.json"
+  "$return_agent/engine-versions/current/engine" "$return_agent/engine-versions/$return_version_sha/engine"
+printf '{"hook":"bin/build", "engine":"%s"}\n' "$return_version_sha" > "$return_target/.zenoforge/build.json"
 cat > "$return_target/bin/build" <<'HOOK'
 #!/usr/bin/env bash
 printf 'check %s\n' "$ZF_BUILD_ENGINE"
@@ -399,17 +418,17 @@ printf '{"config":"new"}\n' > "$return_target/.zenoforge/mac-autopilot/config.te
 git -C "$return_target" add -A
 git -C "$return_target" commit -qm new-config
 new_ref="$(git -C "$return_target" rev-parse HEAD)"
-for version in current return-version; do
+for version in current "$return_version_sha"; do
   printf 'value="$(zf_config_file mac-autopilot/config.template.json)"\n' \
     > "$return_agent/engine-versions/$version/engine/config-reader.sh"
 done
 printf 'product_sha=%s\n' "$new_ref" > "$return_agent/engine-versions/current/BUILD-INFO"
-printf 'product_sha=%s\n' "$old_ref" > "$return_agent/engine-versions/return-version/BUILD-INFO"
+printf 'product_sha=%s\n' "$old_ref" > "$return_agent/engine-versions/$return_version_sha/BUILD-INFO"
 ln -s "$return_agent/engine-versions/current/engine" "$return_agent/engine-live"
-printf '{"old_id":"return-version","new_id":"current","swapped_at":"2026-11-02T00:00:00Z"}\n' \
+printf '{"old_id":"%s","new_id":"current","swapped_at":"2026-11-02T00:00:00Z"}\n' "$return_version_sha" \
   > "$return_agent/engine-versions/.swap-history.jsonl"
 result="$(ZF_REPO_DIR="$return_target" AGENT_HOME="$return_agent" \
-  "$here/engine-sync.sh" --preflight "$return_agent/engine-versions/return-version" 2>&1)"
+  "$here/engine-sync.sh" --preflight "$return_agent/engine-versions/$return_version_sha" 2>&1)"
 grep -Fq 'skipping resolved-config and dropped-file-refs comparisons' <<<"$result" \
   || { echo 'FAIL: previously-live preflight exception was not selected' >&2; exit 1; }
 grep -Fq 'publish-preflight: skipping resolved-config comparison' <<<"$result" \
@@ -422,7 +441,7 @@ grep -Fq 'publish-preflight: checking unit paths' <<<"$result" \
 grep -Fq 'publish-preflight: OK' <<<"$result" \
   || { echo 'FAIL: previously-live preflight did not pass: '"$result" >&2; exit 1; }
 check_result="$(ZF_REPO_DIR="$return_target" AGENT_HOME="$return_agent" "$here/engine-sync.sh" --check)"
-[[ "$check_result" == 'check return-version' ]] \
+[[ "$check_result" == "check $return_version_sha" ]] \
   || { echo 'FAIL: previously-live rollback path stopped delegating --check' >&2; exit 1; }
 
 # ---- eval on pin: a new engine id is evaluated before engine-live flips ----
@@ -437,12 +456,12 @@ make_gate_fixture() { # name, then the paths the pin's commit touches
   GF_SUP="$GF_AGENT/supervisor"
   GF_RUNTIME="$GF_SUP/autopi"
   GF_OLD="$GF_AGENT/engine-versions/old"
-  GF_CAND="$GF_AGENT/engine-versions/candidate"
+  GF_CAND="$GF_AGENT/engine-versions/$candidate_sha"
   mkdir -p "$GF_TARGET/.zenoforge/mac-autopilot" "$GF_TARGET/bin" "$GF_RUNTIME" \
     "$GF_OLD/engine/mac-autopilot" "$GF_CAND/engine/mac-autopilot" \
     "$GF_SUP/autopi-versions/old/engine/mac-autopilot" "$GF_SUP/autopi-versions/candidate/engine/mac-autopilot" \
     "$GF_AGENT/eval/accepted-old"
-  printf '{"hook":"bin/build", "engine":"candidate"}\n' > "$GF_TARGET/.zenoforge/build.json"
+  printf '{"hook":"bin/build", "engine":"%s"}\n' "$candidate_sha" > "$GF_TARGET/.zenoforge/build.json"
   printf '{"pipeline_suite_roots":[]}' > "$GF_TARGET/.zenoforge/ci.json"
   printf '{"config":"stable"}\n' > "$GF_TARGET/.zenoforge/mac-autopilot/config.template.json"
   git -C "$GF_TARGET" init -q && git -C "$GF_TARGET" config user.email test && git -C "$GF_TARGET" config user.name test
@@ -454,7 +473,7 @@ make_gate_fixture() { # name, then the paths the pin's commit touches
   done
   git -C "$GF_TARGET" add -A && git -C "$GF_TARGET" commit -qm pin-change
   GF_NEW_REF="$(git -C "$GF_TARGET" rev-parse HEAD)"
-  for version in old candidate; do
+  for version in old "$candidate_sha"; do
     dir="$GF_AGENT/engine-versions/$version"
     mkdir -p "$dir/engine/eval" "$dir/engine/lib.d"
     cp "$here/mac-autopilot/engine-canary.sh" "$dir/engine/mac-autopilot/"
@@ -538,7 +557,7 @@ gate_converge() {
 gate_wait_for_report() {
   local i
   for i in $(seq 1 100); do
-    [[ -s "$GF_AGENT/engine-versions/.eval-on-pin-candidate.report.json" ]] && return 0
+    [[ -s "$GF_AGENT/engine-versions/.eval-on-pin-$candidate_sha.report.json" ]] && return 0
     sleep 0.1
   done
   echo "FAIL: the eval gate stub never wrote its report: $(cat "$GF_ROOT/converge.out" 2>/dev/null || true)" >&2
@@ -555,11 +574,11 @@ gate_wait_for_report
 gate_converge >/dev/null 2>&1 || true
 [[ "$(readlink -e "$GF_AGENT/engine-live")" == "$GF_OLD/engine" ]] \
   || { echo 'FAIL: eval-rejected engine was flipped live' >&2; exit 1; }
-[[ -e "$GF_AGENT/engine-versions/.failed-candidate" ]] \
+[[ -e "$GF_AGENT/engine-versions/.failed-$candidate_sha" ]] \
   || { echo 'FAIL: eval reject did not mark the failed engine' >&2; exit 1; }
-grep -Fq 'EVAL-REJECT engine candidate: triage/zf-4186/run-1' "$GF_RUNTIME/scheduler.log" \
+grep -Fq "EVAL-REJECT engine $candidate_sha: triage/zf-4186/run-1" "$GF_RUNTIME/scheduler.log" \
   || { echo 'FAIL: EVAL-REJECT missing from scheduler.log' >&2; exit 1; }
-grep -Fq 'EVAL-REJECT engine candidate: triage/zf-4186/run-1' "$GF_AGENT/supervisor-inbox" \
+grep -Fq "EVAL-REJECT engine $candidate_sha: triage/zf-4186/run-1" "$GF_AGENT/supervisor-inbox" \
   || { echo 'FAIL: EVAL-REJECT missing from the supervisor inbox' >&2; exit 1; }
 gate_converge >/dev/null 2>&1 || true
 [[ "$(wc -l < "$GF_AGENT/hook.calls" | tr -d '[:space:]')" == 2 ]] \
@@ -574,11 +593,11 @@ gate_wait_for_report
 gate_converge >/dev/null
 [[ "$(readlink -e "$GF_AGENT/engine-live")" == "$GF_CAND/engine" ]] \
   || { echo 'FAIL: gate-passing engine did not flip on the next tick' >&2; exit 1; }
-[[ "$(jq -r '.candidate' "$GF_AGENT/engine-versions/.eval-baselines.json")" == pin-candidate ]] \
+[[ "$(jq -r --arg id "$candidate_sha" '.[$id]' "$GF_AGENT/engine-versions/.eval-baselines.json")" == "pin-$candidate_sha" ]] \
   || { echo 'FAIL: passing gate label was not stored as the accepted baseline' >&2; exit 1; }
-[[ "$(head -n1 "$GF_ROOT/gate-calls")" == 'label=pin-candidate stages=triage,end-to-end baseline=accepted-old' ]] \
+[[ "$(head -n1 "$GF_ROOT/gate-calls")" == "label=pin-$candidate_sha stages=triage,end-to-end baseline=accepted-old" ]] \
   || { echo "FAIL: gate ran with unexpected inputs: $(head -n1 "$GF_ROOT/gate-calls")" >&2; exit 1; }
-[[ ! -e "$GF_AGENT/engine-versions/.failed-candidate" ]] \
+[[ ! -e "$GF_AGENT/engine-versions/.failed-$candidate_sha" ]] \
   || { echo 'FAIL: passing gate still wrote a failure marker' >&2; exit 1; }
 
 # A diff that touches only tests and docs skips the eval and flips in the same tick.
@@ -586,27 +605,27 @@ make_gate_fixture gate-docdiff 'engine/engine-sync.test.sh' 'docs/release-note.m
 gate_converge >/dev/null
 [[ "$(readlink -e "$GF_AGENT/engine-live")" == "$GF_CAND/engine" ]] \
   || { echo 'FAIL: doc-only pin did not flip' >&2; exit 1; }
-grep -Fq 'EVAL-SKIP engine candidate: diff touches no stage prompt or stage code' "$GF_RUNTIME/scheduler.log" \
+grep -Fq "EVAL-SKIP engine $candidate_sha: diff touches no stage prompt or stage code" "$GF_RUNTIME/scheduler.log" \
   || { echo 'FAIL: doc-only pin did not log EVAL-SKIP' >&2; exit 1; }
 [[ ! -s "$GF_ROOT/gate-calls" ]] \
   || { echo 'FAIL: eval ran on a doc-only diff' >&2; exit 1; }
-[[ ! -e "$GF_AGENT/engine-versions/.eval-on-pin-candidate.json" ]] \
+[[ ! -e "$GF_AGENT/engine-versions/.eval-on-pin-$candidate_sha.json" ]] \
   || { echo 'FAIL: doc-only pin left eval gate state behind' >&2; exit 1; }
-[[ "$(jq -r '.candidate' "$GF_AGENT/engine-versions/.eval-baselines.json")" == accepted-old ]] \
+[[ "$(jq -r --arg id "$candidate_sha" '.[$id]' "$GF_AGENT/engine-versions/.eval-baselines.json")" == accepted-old ]] \
   || { echo 'FAIL: doc-only pin did not carry the accepted baseline forward' >&2; exit 1; }
 
 # A return to a previously live id never runs the gate (#162 rollback path).
 make_gate_fixture gate-return 'engine/prompts/triage.md'
-printf '{"old_id":"candidate","new_id":"old","swapped_at":"2026-11-02T00:00:00Z"}\n' \
+printf '{"old_id":"%s","new_id":"old","swapped_at":"2026-11-02T00:00:00Z"}\n' "$candidate_sha" \
   > "$GF_AGENT/engine-versions/.swap-history.jsonl"
 gate_converge >/dev/null
 [[ "$(readlink -e "$GF_AGENT/engine-live")" == "$GF_CAND/engine" ]] \
   || { echo 'FAIL: return to a previously live engine did not flip' >&2; exit 1; }
-grep -Fq 'EVAL-SKIP engine candidate: returning to a previously live engine' "$GF_RUNTIME/scheduler.log" \
+grep -Fq "EVAL-SKIP engine $candidate_sha: returning to a previously live engine" "$GF_RUNTIME/scheduler.log" \
   || { echo 'FAIL: previously-live return did not log EVAL-SKIP' >&2; exit 1; }
 [[ ! -s "$GF_ROOT/gate-calls" ]] \
   || { echo 'FAIL: eval ran on a return to a previously live engine' >&2; exit 1; }
-[[ ! -e "$GF_AGENT/engine-versions/.eval-on-pin-candidate.json" ]] \
+[[ ! -e "$GF_AGENT/engine-versions/.eval-on-pin-$candidate_sha.json" ]] \
   || { echo 'FAIL: previously-live return left eval gate state behind' >&2; exit 1; }
 
 factory_host="$test_env_root/factory-host"

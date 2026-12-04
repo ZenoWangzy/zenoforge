@@ -30,7 +30,17 @@ DRY_RUN=0
 fail() { echo "footprint-convoy.test.sh: $*" >&2; exit 1; }
 write_units() { jq -n "$@" > "$UNITS"; }
 pending_fixture_stubs() {
+  REPO=test/repo
+  DISPATCH_TEAMMATE_PR_CENSUS='[]'
   dispatch_calls=0
+  dispatch_issue_collect() {
+    local number states='{}'
+    for number in "$@"; do
+      states="$(jqf -cn --argjson states "$states" --argjson number "$number" '$states + {($number | tostring):{number:$number,state:"OPEN",assignees:[],labels:[]}}')" || return 1
+    done
+    DISPATCH_ISSUE_STATES="$states"
+  }
+  dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
   dispatch_order() { jqf -c '.units[] | select(.stage | test("-pending$"))' "$UNITS"; }
   ticket_budget_reason() { return 0; }
   loop_rounds() { echo 0; }
