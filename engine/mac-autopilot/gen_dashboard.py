@@ -3,7 +3,7 @@
 import json, os, glob, time, subprocess, calendar, re, sys
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live, issue_flow
+import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live, dashboard_ci_runs, issue_flow
 import coordination_observer, dashboard_budget
 import ledger_history
 import repo_identity
@@ -439,10 +439,7 @@ for r in runners:
     pool["total"] += 1
     pool["online"] += r.get("status") == "online"
     pool["busy"] += bool(r.get("busy")) and r.get("status") == "online"
-def run_count(status):
-    unfinished = snapshot_section("unfinished_runs")
-    return None if unfinished is None else sum(1 for r in unfinished if r.get("status") == status)
-queued_runs, running_runs = run_count("queued"), run_count("in_progress")
+queued_runs, running_runs = dashboard_ci_runs.run_counts(snapshot_section("unfinished_runs"), cfg.get("tick_seconds"), gh, os.environ.get("ZF_REPO"))
 pr_pools = [pools["PR"]] if "PR" in pools else []
 pr_online = sum(p["online"] for p in pr_pools)
 ready_units = [u for u in units if u.get("stage") == "ready-to-merge"]
