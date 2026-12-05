@@ -22,7 +22,7 @@ cleanup() {
     [ -n "$d" ] && rm -rf "$d"
   done
 }
-trap cleanup EXIT
+trap 'cleanup; test_env_chain_exit "$test_env_root" "$test_env_prior_exit"' EXIT
 
 # The timer invariant below must never touch the real user manager. This fake
 # follows lib.test.sh's systemctl stub shape: enabled/active state is
