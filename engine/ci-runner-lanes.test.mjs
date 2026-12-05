@@ -41,13 +41,13 @@ test('parses scalar and block selectors and includes their jobs in lane counts',
   const workflow = workflowSelectors([
     'jobs:',
     '  scalar:',
-    '    runs-on: target-ci-main',
+    '    runs-on: target-ci-main # scalar selector',
     '  block:',
     '    runs-on:',
-    '      - self-hosted',
-    '      - target-ci-main',
+    '      - self-hosted # required host label',
+    '      - target-ci-main # configured runner lane',
     '  inline:',
-    '    runs-on: [self-hosted, target-ci-main]',
+    '    runs-on: [self-hosted, target-ci-main] # inline selector',
   ].join('\n'));
   const runners = [
     ...Array.from({ length: 5 }, () => runner('self-hosted', 'target-ci-main')),

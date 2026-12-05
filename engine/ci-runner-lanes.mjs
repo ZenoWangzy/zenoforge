@@ -9,6 +9,26 @@ function indentation(line) {
   return line.match(/^\s*/)[0].length;
 }
 
+function withoutYamlComment(value) {
+  let quote;
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    if (quote) {
+      if (quote === '"' && character === '\\') {
+        index += 1;
+      } else if (character === quote) {
+        if (quote === "'" && value[index + 1] === quote) index += 1;
+        else quote = undefined;
+      }
+    } else if (character === '"' || character === "'") {
+      quote = character;
+    } else if (character === '#' && (index === 0 || /\s/.test(value[index - 1]))) {
+      return value.slice(0, index).trimEnd();
+    }
+  }
+  return value.trimEnd();
+}
+
 export function workflowSelectors(source) {
   const jobs = {};
   const lines = source.split(/\r?\n/);
@@ -44,7 +64,7 @@ export function workflowSelectors(source) {
     const match = line.match(/^(\s*)runs-on:[ \t]*(.*)$/);
     if (!match) continue;
     assert.ok(indent === jobFieldsIndent && job, `line ${index + 1}: runs-on has no named job`);
-    const selector = match[2].trim();
+    const selector = withoutYamlComment(match[2]).trim();
     const labels = selector
       ? selector.startsWith('[') && selector.endsWith(']')
         ? inlineSelectorLabels(selector, job)
@@ -92,7 +112,7 @@ function blockSelectorLabels(lines, start, indent, job) {
     const item = line.match(/^\s*-\s*(.+?)\s*$/);
     if (lineIndent < indent || (lineIndent === indent && !item)) break;
     assert.ok(item, `${job}: unsupported runs-on selector`);
-    labels.push(scalarSelector(item[1], job));
+    labels.push(scalarSelector(withoutYamlComment(item[1]), job));
   }
   assert.ok(labels.length, `${job}: unsupported runs-on selector`);
   return labels;
