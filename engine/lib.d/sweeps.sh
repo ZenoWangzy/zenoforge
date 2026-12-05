@@ -262,6 +262,7 @@ maintainer_test_issue_candidate() {
   founder_login="$(jq -r '.founder_login // empty' "$roster" 2>/dev/null)" || return 1
   [ -n "$founder_login" ] || return 1
   jq -e --arg maintainer "$founder_login" --arg bot_marker "$BOT_COMMENT_MARKER" \
+    --arg legacy_bot_marker "$BOT_COMMENT_MARKER_LEGACY" \
     --arg recut_marker "$RECUT_CHILD_MARKER" "$MAINTAINER_TEST_CANDIDATE_FILTER" \
     <<< "$issue_json" >/dev/null 2>&1
 }
@@ -311,6 +312,7 @@ label_maintainer_test_candidates() {
   founder_login="$(jq -r '.founder_login // empty' "$roster" 2>/dev/null)" || return 1
   # Same predicate as point classification; batch the unchanged local gates.
   candidates="$(jq -c --arg maintainer "$founder_login" --arg bot_marker "$BOT_COMMENT_MARKER" \
+    --arg legacy_bot_marker "$BOT_COMMENT_MARKER_LEGACY" \
     --arg recut_marker "$RECUT_CHILD_MARKER" \
     "[.[] | select(any(.labels[]?; .name == \"founder-test\") | not) | select($MAINTAINER_TEST_CANDIDATE_FILTER)]" \
     <<< "$issues" | python3 -c '

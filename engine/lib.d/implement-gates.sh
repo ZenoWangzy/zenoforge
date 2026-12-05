@@ -193,7 +193,8 @@ implement_rerun_input_change() {
     return 0
   fi
   if [ "$(jq -r --arg since "$since" --arg marker "$BOT_COMMENT_MARKER" \
-    '[.[] | select((.created_at // "") > $since and ((.body // "") | contains($marker) | not))] | length' <<< "$comments")" -gt 0 ]; then
+    --arg legacy_marker "$BOT_COMMENT_MARKER_LEGACY" \
+    '[.[] | select((.created_at // "") > $since and (((.body // "") | (contains($marker) or contains($legacy_marker)) | not)))] | length' <<< "$comments")" -gt 0 ]; then
     echo "new issue comment after the failure"
     return 0
   fi
