@@ -16,6 +16,10 @@ resolve_for() {
     ZF_ENGINE_PIN_FILE="$test_env_root/$1/state/engine-pin" ZF_BUILD_ENGINE="$2" \
     bash "$pin_script" desired <<<'{"engine":"ignored"}'
 }
+selection_for() {
+  AGENT_HOME="$test_env_root/$1" ZF_STATE_HOME="$test_env_root/$1/state" \
+    ZF_BUILD_ENGINE="$2" bash "$pin_script" selection
+}
 for target in target-channel target-exact; do
   mkdir -p "$test_env_root/$target"
   git init -q "$test_env_root/$target"
@@ -58,6 +62,14 @@ for bad in preview ../stable; do
   fi
   [[ "$reason" == *"unknown channel '$bad'"* ]] || {
     printf 'channel-convergence.test.sh: rejection did not name selector %s: %s\n' "$bad" "$reason" >&2
+    exit 1
+  }
+  if reason=$(selection_for host-a "$bad" 2>&1 >/dev/null); then
+    printf 'channel-convergence.test.sh: selection accepted selector %s\n' "$bad" >&2
+    exit 1
+  fi
+  [[ "$reason" == *"unknown channel '$bad'"* ]] || {
+    printf 'channel-convergence.test.sh: selection rejection did not name selector %s: %s\n' "$bad" "$reason" >&2
     exit 1
   }
 done

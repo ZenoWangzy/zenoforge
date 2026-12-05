@@ -169,7 +169,9 @@ selection_from_live() {
 requested_engine_selection() {
   local selection pin
   if [[ -n "${ZF_BUILD_ENGINE:-}" ]]; then
-    engine_selection_valid "$ZF_BUILD_ENGINE" || return 2
+    if [[ ! "$ZF_BUILD_ENGINE" =~ ^[0-9a-f]{40}$ ]]; then
+      bash "$script_dir/release/channel.sh" validate "$ZF_BUILD_ENGINE" >/dev/null || return 2
+    fi
     printf '%s\n' "$ZF_BUILD_ENGINE"
     return 0
   fi
@@ -208,7 +210,9 @@ requested_engine_selection() {
   fi
   [[ -z "${ZF_PIN_PATH:-}" ]] || return 1
   selection=$(jq -er '.engine | select(type == "string" and length > 0)') || return 1
-  engine_selection_valid "$selection" || return 2
+  if [[ ! "$selection" =~ ^[0-9a-f]{40}$ ]]; then
+    bash "$script_dir/release/channel.sh" validate "$selection" >/dev/null || return 2
+  fi
   printf '%s\n' "$selection"
 }
 
