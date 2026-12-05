@@ -670,6 +670,7 @@ zf_advisor_comment_disclaimer() {
     return 0
   fi
   value="$(jq -er '.commentDisclaimer | select(type == "string" and length > 0)' "$config" 2>/dev/null)" || return 2
+  value="${value//<!-- vecta-agent-comment -->/<!-- zf-agent-comment -->}"
   printf '%s\n' "$value"
 }
 

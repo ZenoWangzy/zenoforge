@@ -58,6 +58,7 @@ for label in "${labels[@]}"; do
 done
 
 marker="<!-- vecta-incident-class:$class -->"
+legacy_bot_comment_marker='<!-- vecta-agent-comment -->'
 bot_comment_marker='<!-- zf-agent-comment -->'
 if grep -Eq '<!--[[:space:]]*vecta-incident-class:' "$body_file"; then
   echo "pipeline-issue-upsert: body must not supply its own class marker" >&2
@@ -170,9 +171,9 @@ done
 
 new_body="$(mktemp)"
 {
-  sed 's/<!-- vecta-agent-comment -->/<!-- zf-agent-comment -->/g' "$body_file"
+  sed "s|$legacy_bot_comment_marker|$bot_comment_marker|g" "$body_file"
   printf '\n\n%s\n' "$marker"
-  if ! grep -Fq "$bot_comment_marker" "$body_file" && ! grep -Fq '<!-- vecta-agent-comment -->' "$body_file"; then
+  if ! grep -Fq "$bot_comment_marker" "$body_file" && ! grep -Fq "$legacy_bot_comment_marker" "$body_file"; then
     printf '%s\n' "$bot_comment_marker"
   fi
 } > "$new_body"
