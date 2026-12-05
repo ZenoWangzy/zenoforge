@@ -149,6 +149,30 @@ preview
 check 'ambiguous issue=#3013'
 printf 'ok - existing marker supported; untrusted and unrelated decisions ignored\n'
 
+rewrite '.data.refs.nodes[0].body="Refs #3013" | .data.refs.nodes[1].body="Refs #3013"' "$tmp/prs.json"
+rewrite '.data.repository={i3013:.data.repository.i3013} | .data.repository.i3013.labels.nodes=[{name:"awaiting-release"}]' "$tmp/issues.json"
+cat > "$tmp/comments.json" <<'JSON'
+[[{"user":{"login":"test"},"body":"<!-- zf-merged-outcome issue=3013 pr=3019 -->"}]]
+JSON
+: > "$tmp/concluded"
+result="$(SECONDS=0 outcomes_reconcile_merged_issues test/repo "$tmp/home" "$now")"
+check 'reconciled issue=#3013 pr=#3019'
+assert_eq '3013 3019' "$(cat "$tmp/concluded")" 'neutral marker emits one outcome record'
+printf '{"state":"awaiting-release","run":{"outcome":"merged","evidence":{"pr_number":"3019"}}}\n' > "$tmp/home/state/3013.json"
+result="$(SECONDS=0 outcomes_reconcile_merged_issues test/repo "$tmp/home" "$now")"
+assert_eq '3013 3019' "$(cat "$tmp/concluded")" 'repeated neutral-marker pass keeps one outcome record'
+printf 'ok - neutral marker reconciles once across repeated passes\n'
+
+cat > "$tmp/comments.json" <<'JSON'
+[[{"user":{"login":"test"},"body":"<!-- vecta-merged-outcome issue=3013 pr=3019 -->"},{"user":{"login":"test"},"body":"<!-- zf-merged-outcome issue=3013 pr=3019 -->"}]]
+JSON
+printf '{"state":"awaiting-release","run":{"outcome":"unknown"}}\n' > "$tmp/home/state/3013.json"
+: > "$tmp/concluded"
+result="$(SECONDS=0 outcomes_reconcile_merged_issues test/repo "$tmp/home" "$now")"
+check 'reconciled issue=#3013 pr=#3019'
+assert_eq '3013 3019' "$(cat "$tmp/concluded")" 'mixed markers emit one outcome record'
+printf 'ok - legacy and neutral markers for one issue and PR emit one record\n'
+
 # One failed batched comment read or GraphQL alias cannot abort readable siblings.
 comment_batch_status=1
 preview
