@@ -319,6 +319,10 @@ case $tool:$verb in
 esac
 top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
 top=$(cd -- "$top" && pwd -P)
+if [[ $(stat -f -c %T -- "$top" 2>/dev/null) == tmpfs && -n ${TMPDIR:-} && $(stat -f -c %T -- "$TMPDIR" 2>/dev/null) != tmpfs ]]; then
+  echo "install-guard: refusing '$tool $verb': $top is on tmpfs (RAM), so node_modules and the pnpm store would stay in memory after the worker ends. Make the work tree under \$TMPDIR ($TMPDIR) instead." >&2
+  exit 1
+fi
 for nm in "$PWD"/node_modules "$top"/node_modules "$top"/*/node_modules "$top"/*/*/node_modules; do
   [[ -e $nm || -L $nm ]] || continue
   target=$(realpath -m -- "$nm")

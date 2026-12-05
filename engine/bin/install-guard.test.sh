@@ -70,6 +70,19 @@ whole_suite_refused() { # suite command: rc 64, ruling printed and one refusal l
 t=$(new_tree a); (cd "$t" && passed pnpm install --frozen-lockfile && passed npm ci && passed corepack pnpm install)
 echo "ok - real node_modules dirs install"
 
+if [[ -d /dev/shm && $(stat -f -c %T /dev/shm) == tmpfs && $(stat -f -c %T "$guard") != tmpfs ]]; then
+  t=$(mktemp -d /dev/shm/install-guard-XXXXXX); git -C "$t" init -q
+  : > "$FAKE_LOG"; rc=0
+  err=$(cd "$t" && TMPDIR="$guard" pnpm install 2>&1 >/dev/null) || rc=$?
+  rm -rf "$t"
+  [[ $rc == 1 ]] || fail "pnpm install in a tmpfs work tree rc=$rc, want 1"
+  grep -q 'is on tmpfs' <<<"$err" || fail "tmpfs work tree: no refusal message"
+  [[ ! -s $FAKE_LOG ]] || fail "tmpfs work tree: real tool ran"
+  echo "ok - install in a tmpfs work tree is refused when TMPDIR is on disk"
+else
+  echo "ok - skipped tmpfs work tree case: no tmpfs /dev/shm, or this checkout is on tmpfs"
+fi
+
 t=$(new_tree b); rm -rf "$t/node_modules"; ln -s "$root/shared/node_modules" "$t/node_modules"
 (cd "$t" && refused pnpm install --frozen-lockfile --prefer-offline && refused pnpm i && refused pnpm add left-pad \
   && refused npm install && refused npm ci && refused corepack pnpm install)
