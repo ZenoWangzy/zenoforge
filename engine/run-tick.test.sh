@@ -765,6 +765,11 @@ assert_contains "...and its last log line names the handoff" \
 # --- one timeout retries once; recovery still reaches the handoff -----------
 fixture="$(make_fixture)"
 repo="${fixture%%|*}"
+agent_home="$(fresh_agent_home)"
+roster="$(fresh_roster)"
+run_launcher "$repo" "$agent_home" "$roster"
+assert_contains "the policy pair is validated before measuring fetch retries" \
+  "$RUN_OUTPUT" "handing off to issue-pipeline.sh"
 TICK_GIT_SHIM_BIN="$(mktemp -d)"
 TMP_DIRS+=("$TICK_GIT_SHIM_BIN")
 REAL_GIT_BIN="$(command -v git)"
@@ -786,7 +791,7 @@ export TICK_GIT_SHIM_BIN REAL_GIT_BIN
 export FAKE_GIT_FETCH_COUNT_FILE="$fetch_count_file"
 export GIT_FETCH_TIMEOUT_SEC=1
 
-run_launcher "$repo"
+run_launcher "$repo" "$agent_home" "$roster"
 assert_eq "a stalled fetch retries once, then fixture fails only at missing scheduler" "1" "$RUN_STATUS"
 assert_eq "the bounded retry performs exactly two fetches" "2" "$(cat "$fetch_count_file")"
 assert_contains "the transient timeout is visible" "$RUN_OUTPUT" "retrying once"
