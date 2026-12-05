@@ -1,7 +1,7 @@
 # Merge-pr refusal classes
 <!-- adr-header v1 -->
 > **Status:** accepted
-> **Decision:** Engine merge refusals emit `refuse:merge-pr:<class>` after their human-readable reason. Classify `could not` and `cannot` reasons as `transient`, a receipt containing only `pending checks:` as `pending`, and every other refusal as `fix`. For a unit-owned PR, the merge lane records the class in its log and unit history; a `fix` refusal invalidates approval, stores the redacted reason as a repair hint, and moves the unit to `repair-pending`.
+> **Decision:** Engine merge refusals emit `refuse:merge-pr:<class>` after their human-readable reason. Classify `could not` and `cannot` reasons as `transient`, a receipt containing only `pending checks:` as `pending`, and every other refusal as `fix`. For a unit-owned PR, the merge lane records the class in its log and unit history; a `fix` refusal invalidates approval, stores the redacted reason as a repair hint, and keeps the unit in `repair-pending` through dispatch despite earlier same-head review approval.
 > **Do not:** infer a refusal class from human wording at consumers, treat missing or failed checks as pending, or send `pending`, `transient`, or unclassified refusals to repair.
 > **Rejected:** classify every incomplete CI receipt as pending, because missing and failed checks need a fix and the generic fallback does not distinguish missing from pending.
 > **Terms:** merge-pr refusal, refusal class, CI receipt, merge lane
