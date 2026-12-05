@@ -966,7 +966,7 @@ state_merge_attempt_transition() {
 
 state_attempts() { state_read "$1" | jq -r '.attempts // 0'; }
 
-state_attempt_budget_attempts() { state_read "$1" | jq -er '(.attempt_budget.attempts // .attempts // 0) | select(type == "number" and . >= 0 and . == floor)'; }
+state_attempt_budget_attempts() { state_read "$1" | jq -er 'if has("attempt_budget") then .attempt_budget.attempts elif (.model_policy.unit // "") != "" and .model_policy.step == "advisor" then 0 else (.attempts // 0) end | select(type == "number" and . >= 0 and . == floor)'; }
 # state_requeue <n> -- start a new implement episode for an issue.
 # Keep the state reset and queue-label transition together so a requeue cannot
 # leave the old conclude rung attached to fresh work.

@@ -13,7 +13,7 @@ reconcile_blocking_issue_root() {
   local issue_json="$1" open_issues_json="$2" n issue_state state owner_state dependents_json has_state_label
   local children_json child child_state dependent dependent_json existing_child_edges recut_status
   local exit_count recut_parent=0 episode reason latest_reason reason_text action reason_class pipeline_system_status=0 requeue_patch=.
-  local last_episode last_action delivery_failed_episode retry_failed_route=0 thread_id question thread_json state_labels_json child_list pr_number
+  local last_episode last_action delivery_failed_episode retry_failed_route=0 route_advisor_after_reset=0 thread_id question thread_json state_labels_json child_list pr_number
   local terminal_candidate conclusion_owned_hold conclusion_json conclusion_class="" conclusion_route="" conclusion_owner="" conclusion_signature conclusion_reason expected_scope comment_marker matching_scope scope_decision risk_class_escalation
   local recut_reason recut_reason_text recut_reason_file recut_reason_json attempts_before_reset budget_attempts_before_reset reset_record reset_reason reset_reason_file prerequisite_index prerequisite_number prerequisite_state prerequisite_record prerequisite_disqualified prerequisite_state_reason prerequisite_reason_file prerequisite_repeat_status canary_scope_list
   local prerequisite_marker prerequisite_title prerequisite_body prerequisite_body_file prerequisite_url prerequisite_json issue_title
@@ -509,13 +509,7 @@ $question" || { blocker_root_fail "needs-info comment failed for #$n"; return 1;
             issue_transition "$n" needs-advisor blocker-recovery-advisor \
               || { blocker_root_fail "advisor transition failed for #$n"; return 1; }
           else
-            # This is a new conclusion episode with its own budget; the
-            # advisor admission must not see the spent implement attempts and
-            # refuse (issue 1943 stopped every root sweep for 15h, 2026-10-03).
-            state_merge_attempt_transition "$n" '.attempt_budget = (.attempt_budget // {}) | .attempt_budget.attempts = (.attempt_budget.attempts // .attempts // 0) | .attempts = 0' \
-              || { blocker_root_fail "advisor admission reset failed for #$n"; return 1; }
-            route_to_advisor "$n" concluded true "$issue_json" \
-              || { blocker_root_fail "advisor route failed for #$n"; return 1; }
+            route_advisor_after_reset=1
           fi
           action=needs-advisor
         fi
@@ -554,6 +548,10 @@ $question" || { blocker_root_fail "needs-info comment failed for #$n"; return 1;
     else
       state_merge_attempt_transition "$n" ".attempt_budget = (.attempt_budget // {}) | .attempt_budget.attempts = 0 | .attempt_budget.resets = ((.attempt_budget.resets // []) + [$reset_record]) | .attempts = 0 | .concluded_blocker_recovery.attempts_reset = $reset_record | .concluded_blocker_recovery.auto_exits = (if (.concluded_blocker_recovery.last_episode // \"\") == $(jq -cn --arg episode "$episode" '$episode') then (.concluded_blocker_recovery.auto_exits // 0) else ((.concluded_blocker_recovery.auto_exits // 0) + 1) end) | .concluded_blocker_recovery.last_episode = $(jq -cn --arg episode "$episode" '$episode') | .concluded_blocker_recovery.last_action = $(jq -cn --arg action "$action" '$action')" \
         || { blocker_root_fail "attempt-reset write failed for #$n"; return 1; }
+    fi
+    if [ "$route_advisor_after_reset" = 1 ]; then
+      route_to_advisor "$n" concluded true "$issue_json" \
+        || { blocker_root_fail "advisor route failed for #$n"; return 1; }
     fi
     echo "issue-pipeline: blocker-root issue=#$n class=$reason_class action=$action blockers=$(jq -r 'map(tostring)|join(",")' <<< "$dependents_json")" >&2
     BLOCKING_ROOT_GRAPH_CHANGED=1

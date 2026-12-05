@@ -1235,6 +1235,9 @@ spent_rc=0
 reconcile_blocking_issue_root "$(cat "$TEST_HOME/spent-advisor-route.json")" '[]' 2>/dev/null || spent_rc=$?
 assert_eq "spent ticket with an undeliverable question reaches the advisor" 0 "$spent_rc"
 assert_eq "advisor admission sees the new episode budget" admitted "$ADMISSION_RESULT"
+assert_eq "advisor admission reset is recorded before routing" \
+  $'4:0:product-decision:needs-advisor' \
+  "$(jq -r '[.attempt_budget.resets[-1].budget_from,.attempt_budget.attempts,.attempt_budget.resets[-1].reason_class,.attempt_budget.resets[-1].action] | map(tostring) | join(":")' "$STATE_DIR/500060.json")"
 
 real_reconcile="$(declare -f reconcile_blocking_issue_root)"
 SWEPT=""
