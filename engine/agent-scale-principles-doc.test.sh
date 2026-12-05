@@ -18,8 +18,9 @@ clone_case="$(grep -F '| 2026-11-12 | The clone pool only grows:' "$doc")"
 pointers="$(grep -c 'docs/design/AGENT-SCALE-PRINCIPLES.md' "$repo/AGENTS.md" || true)"
 [[ "$pointers" == 1 ]] || fail "AGENTS.md must hold exactly one pointer line, found $pointers"
 
-private_path_pattern='(^|[^[:alnum:]_.-])(/home/[^[:space:]]+|~/[^[:space:]]+)'
-home_path_example="$(printf '/%s/%s/%s' home user repository)"
+home_path_prefix="$(printf '%s/%s/' '' home)"
+private_path_pattern="(^|[^[:alnum:]_.-])(${home_path_prefix}[^[:space:]]+|~/[^[:space:]]+)"
+home_path_example="$(printf '%s/%s/%s/%s' '' home user repository)"
 private_repo_path_example="$(printf '%s/%s' '~' private-repository)"
 [[ "$home_path_example" =~ $private_path_pattern ]] || fail 'path check misses a generic absolute-home example'
 [[ "$private_repo_path_example" =~ $private_path_pattern ]] || fail 'path check misses a generic private-repository example'
