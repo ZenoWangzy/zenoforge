@@ -52,7 +52,12 @@ eval_regression_open_revert() { printf '%s %s %s\n' "$1" "$2" "$3" >> "$OPENED";
 eval_map="$script_dir/../eval/decision-stages.sh"
 [[ "$(bash "$eval_map" --pin <<<'engine/mac-autopilot/review-contract.sh')" == 'review end-to-end ' ]] \
   || fail 'review contract runtime code was not assigned its paired review eval stages'
-for path in engine/vendor/pstack/skills/x/SKILL.md .agents/skills/new-stage/SKILL.md .zenoforge/skills/new-stage/SKILL.md engine/prompts/retro.md engine/prompts/supervisor-cap-triage.md engine/prompts/guarded-recut-hand.md; do
+for mode in --pin --engine-pin; do
+  skill_stages="$(bash "$eval_map" "$mode" <<<$'engine/vendor/pstack/skills/x/SKILL.md\n.agents/skills/new-stage/SKILL.md')" \
+    || fail "$mode gate refused an unlisted skill upgrade"
+  [[ -z "$skill_stages" ]] || fail "$mode gate assigned eval stages to an unlisted skill upgrade"
+done
+for path in .zenoforge/skills/new-stage/SKILL.md engine/prompts/retro.md engine/prompts/supervisor-cap-triage.md engine/prompts/guarded-recut-hand.md; do
   if bash "$eval_map" --pin <<<"$path" >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
     fail "pin gate accepted unmeasurable decision input $path"
   fi
