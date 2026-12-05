@@ -441,10 +441,12 @@ test('guard audit finds file and grep targets in every conditional branch withou
     '  grep -Fq inactiveMissingSymbol "${REPO_DIR}/engine/source.mjs"',
     'fi',
     '# test -f "${REPO_DIR}/engine/comment-missing.mjs"; grep -Fq commentOnlySymbol "${REPO_DIR}/engine/source.mjs"',
-    "cat <<'END_CHECK_SCRIPT'",
+    "cat <<'END_CHECK_SCRIPT'>\"${REPO_DIR}/engine/heredoc-output\"",
     'test -f "${REPO_DIR}/engine/heredoc-missing.mjs"',
     'grep -Fq heredocOnlySymbol "${REPO_DIR}/engine/source.mjs"',
     'END_CHECK_SCRIPT',
+    'test -f "${REPO_DIR}/engine/after-heredoc-missing.mjs"',
+    'grep -Fq afterHeredocSymbol "${REPO_DIR}/engine/source.mjs"',
   ].join('\n');
   writeFileSync(path.join(repo, 'engine/state/incident-guards.json'), JSON.stringify({ incidents: [{
     id: 'conditional-guard',
@@ -467,8 +469,10 @@ test('guard audit finds file and grep targets in every conditional branch withou
     id: 'conditional-guard',
     targets: [
       { kind: 'file', target: 'engine/active-missing.mjs' },
+      { kind: 'file', target: 'engine/after-heredoc-missing.mjs' },
       { kind: 'file', target: 'engine/inactive-missing.mjs' },
       { kind: 'symbol', target: 'engine/source.mjs#activeMissingSymbol' },
+      { kind: 'symbol', target: 'engine/source.mjs#afterHeredocSymbol' },
       { kind: 'symbol', target: 'engine/source.mjs#inactiveMissingSymbol' },
     ],
   }]);

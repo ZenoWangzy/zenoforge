@@ -179,7 +179,7 @@ function shellSourceWithoutCommentsAndHeredocs(source) {
           delimiterQuote = next;
           continue;
         }
-        if (/\s/.test(next) || ';|&'.includes(next)) break;
+        if (/\s/.test(next) || '<>();|&'.includes(next)) break;
         delimiter += next;
       }
       if (delimiter) heredocs.push({ delimiter, stripTabs });
@@ -315,6 +315,10 @@ function guardTargets(guard, repo) {
     const resolved = resolveRepoPath(raw, repo);
     if (resolved) targets.set(`file:${resolved.relative}`, { kind: 'file', target: resolved.relative, absolute: resolved.absolute });
   };
+  const addSymbol = ({ path: resolved, symbol }) => {
+    const key = `symbol:${resolved.relative}#${symbol}`;
+    targets.set(key, { kind: 'symbol', target: `${resolved.relative}#${symbol}`, absolute: resolved.absolute, symbol });
+  };
   for (const check of guard.machine_checks ?? []) {
     addFile(check.test_file);
     for (const command of [check.command, check.per_tick_command ?? []]) {
@@ -324,18 +328,12 @@ function guardTargets(guard, repo) {
       if (script !== null) {
         const source = shellSourceWithoutCommentsAndHeredocs(script);
         for (const target of explicitFileChecks(source)) addFile(target);
-        for (const { path: resolved, symbol } of fixedGrepTargets(source, repo)) {
-          const key = `symbol:${resolved.relative}#${symbol}`;
-          targets.set(key, { kind: 'symbol', target: `${resolved.relative}#${symbol}`, absolute: resolved.absolute, symbol });
-        }
+        for (const target of fixedGrepTargets(source, repo)) addSymbol(target);
       } else if (isDirectFileCheck) {
         for (const target of explicitFileChecks(command.join(' '))) addFile(target);
       }
       for (const target of executableFiles(command)) addFile(target);
-      for (const { path: resolved, symbol } of fixedGrepArgv(command, repo)) {
-        const key = `symbol:${resolved.relative}#${symbol}`;
-        targets.set(key, { kind: 'symbol', target: `${resolved.relative}#${symbol}`, absolute: resolved.absolute, symbol });
-      }
+      for (const target of fixedGrepArgv(command, repo)) addSymbol(target);
     }
   }
   return [...targets.values()];
