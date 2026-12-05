@@ -12,7 +12,6 @@ const runner = (...labels) => ({
 test('validates target runner and suites lanes and reports their config sources', () => {
   const targetConfig = ciTargetConfig({
     ZF_CI_RUNNER_PREFIX: 'target-ci',
-    ZF_CI_RUNNER_USER: 'target-runner',
     ZF_CI_SUITES_LANE: 'configured-suites',
   });
   const lane = targetConfig.suitesLane;
