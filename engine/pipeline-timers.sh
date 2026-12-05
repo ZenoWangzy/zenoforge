@@ -50,13 +50,17 @@ for unit_key in "${!unit_choices[@]}"; do
   unit_files+=("${unit_choices[$unit_key]}")
 done
 
-declare -A timer_initial_states=()
+declare -A timer_preexisting=()
 while read -r timer _; do
   case "$timer" in
     ''|\#*) continue ;;
   esac
   timer="$UNIT_PREFIX-${timer#*-}"
-  timer_initial_states["$timer"]="$(systemctl --user is-enabled "$timer" 2>/dev/null || true)"
+  if [[ -e "$unit_dest_dir/$timer" || -L "$unit_dest_dir/$timer" ]]; then
+    timer_preexisting["$timer"]=1
+  else
+    timer_preexisting["$timer"]=0
+  fi
 done < <(cat "$timer_list" "$local_timer_list" 2>/dev/null || true)
 
 unitgen_args=()
@@ -119,20 +123,33 @@ while read -r timer timer_off_variable timer_alert_marker; do
     fi
   fi
 
-  timer_initial_state="${timer_initial_states[$timer]-}"
-  if [[ -z "$timer_initial_state" ]]; then
-    echo "pipeline-timers: left $timer alone: could not read its pre-install enabled state" >&2
+  timer_preexisting_state="${timer_preexisting[$timer]-}"
+  if [[ -z "$timer_preexisting_state" ]]; then
+    echo "pipeline-timers: left $timer alone: its pre-install state was not captured" >&2
     rm -f "$timer_alerted_file"
     continue
   fi
-  if [[ "$timer_initial_state" != not-found ]] && ! systemctl --user is-enabled --quiet "$timer"; then
-    echo "pipeline-timers: left $timer disabled; it existed before installation" >&2
+  timer_enabled_state=''
+  timer_enabled=0
+  if timer_enabled_state="$(systemctl --user is-enabled "$timer" 2>/dev/null)"; then timer_enabled=1; fi
+  if [[ -z "$timer_enabled_state" ]]; then
+    echo "pipeline-timers: left $timer alone: could not read its enabled state after installation" >&2
+    rm -f "$timer_alerted_file"
+    continue
+  fi
+  if [[ "$timer_enabled_state" == masked || "$timer_enabled_state" == masked-runtime ]]; then
+    echo "pipeline-timers: left $timer masked" >&2
+    rm -f "$timer_alerted_file"
+    continue
+  fi
+  if [[ "$timer_preexisting_state" == 1 && "$timer_enabled" == 0 ]]; then
+    echo "pipeline-timers: left $timer unchanged; existing unit state is $timer_enabled_state" >&2
     rm -f "$timer_alerted_file"
     continue
   fi
 
   timer_repair_action=''
-  if [[ "$timer_initial_state" == not-found ]]; then
+  if [[ "$timer_enabled" == 0 ]]; then
     timer_repair_action='enable --now'
     if systemctl --user enable --now "$timer"; then
       echo "pipeline-timers: enabled and started new timer $timer" >&2

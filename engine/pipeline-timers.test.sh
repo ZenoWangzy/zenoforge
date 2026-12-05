@@ -16,14 +16,17 @@ unit="$(printf '%s\n' "$@" | tail -n1)"
 case "${2:-}" in
   daemon-reload) exit 0 ;;
   is-enabled)
-    if [[ ${3:-} != --quiet ]]; then
-      if [[ -f "$UNIT_DIR/$unit" ]]; then
-        if [[ -f "$TIMER_STATE_DIR/$unit.enabled" ]]; then printf 'enabled\n'; else printf 'disabled\n'; fi
+    if [[ -f "$UNIT_DIR/$unit" ]]; then
+      if [[ -f "$TIMER_STATE_DIR/$unit.enabled" ]]; then
+        [[ ${3:-} == --quiet ]] || printf 'enabled\n'
       else
-        printf 'not-found\n'
+        [[ ${3:-} == --quiet ]] || printf 'disabled\n'
+        exit 1
       fi
+    else
+      [[ ${3:-} == --quiet ]] || printf 'not-found\n'
+      exit 1
     fi
-    [[ -f "$UNIT_DIR/$unit" && -f "$TIMER_STATE_DIR/$unit.enabled" ]]
     ;;
   is-active) [[ -f "$UNIT_DIR/$unit" && -f "$TIMER_STATE_DIR/$unit.active" ]] ;;
   enable)
