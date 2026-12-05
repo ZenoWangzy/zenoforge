@@ -20,12 +20,27 @@ cat > "$root/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 exit 0
 STUB
+cat > "$root/bin/bwrap" <<'STUB'
+#!/usr/bin/env bash
+[[ " $* " == *' --unshare-user '* && " $* " == *' --ro-bind / / '* ]] || exit 2
+if ! printf '0 %s 1\n' "$(id -u)" > /proc/self/uid_map 2>/dev/null; then
+  printf '%s\n' 'bwrap: setting up uid map: Permission denied' >&2
+  exit 1
+fi
+exit 0
+STUB
 cat > "$root/bin/agent" <<'STUB'
 #!/usr/bin/env bash
 if [[ ${1:-} == --version ]]; then printf 'test\n'; exit 0; fi
 [[ ${ZF_AGENT_ACCESS:-} == read ]] || exit 1
 case ${0##*/} in
-  codex) [[ " $* " == *' -s read-only '* ]] || exit 1 ;;
+  codex)
+    if [[ $CODEX_HOME == "$TMPDIR"/* ]]; then
+      printf '%s\n' 'Refusing to create helper binaries under temporary dir' >&2
+      exit 1
+    fi
+    [[ " $* " == *' -s danger-full-access '* ]] || exit 1
+    [[ $CODEX_HOME != "$TMPDIR" && $CODEX_HOME != "$TMPDIR"/* ]] || exit 1 ;;
   zcode) [[ " $* " == *' --mode plan '* ]] || exit 1 ;;
 esac
 if [[ ${TEST_BWRAP_START_FAILURE:-0} == 1 && ${0##*/} == codex ]]; then
@@ -33,7 +48,12 @@ if [[ ${TEST_BWRAP_START_FAILURE:-0} == 1 && ${0##*/} == codex ]]; then
   while (($#)); do
     if [[ $1 == -o && $# -gt 1 ]]; then output_file=$2; shift 2; else shift; fi
   done
-  printf '%s\n' 'bwrap: setting up uid map: Permission denied' > "$output_file"
+  if [[ ${TEST_BWRAP_EVENT_ONLY:-0} == 1 ]]; then
+    printf '%s\n' 'The command ended before starting.' > "$output_file"
+    printf '%s\n' '{"type":"message","message":"The command environment returned bwrap: setting up uid map: Permission denied while starting."}'
+  else
+    printf '%s\n' 'The command environment returned bwrap: setting up uid map: Permission denied while starting.' > "$output_file"
+  fi
   exit 0
 fi
 set +e
@@ -53,11 +73,18 @@ printf '{"type":"turn.completed"}\n'
 (( first != 0 && second != 0 && metadata != 0 && git_write != 0 && outside != 0 && report == 0 ))
 STUB
 chmod +x "$root/bin/systemd-run" "$root/bin/systemctl" "$root/bin/agent"
+chmod +x "$root/bin/bwrap"
 ln -s agent "$root/bin/codex"
 ln -s agent "$root/bin/zcode"
 mkdir -p "$root/tmp" "$root/host"
 ln -s "$root/host" "$root/worktree/escape"
 capture="$root/reports/capture.md"
+status=0
+env HOME="$root/home" TMPDIR="$root/tmp/legacy" CODEX_HOME="$root/tmp/legacy/home/.codex" \
+  ZF_AGENT_ACCESS=read "$root/bin/codex" exec -s danger-full-access \
+  > "$root/codex-home-refusal.stdout" 2> "$root/codex-home-refusal.stderr" || status=$?
+[[ $status == 1 ]] || { printf 'Codex helper setup with CODEX_HOME under TMPDIR returned %s\n' "$status" >&2; exit 1; }
+grep -Fq 'Refusing to create helper binaries under temporary dir' "$root/codex-home-refusal.stderr"
 status=0
 env HOME="$root/home" TMPDIR="$root/tmp" ZF_WORKER_REPORT="$root/worktree/escape/report.md" \
   python3 "$bin/worker-read-only.py" codex "$root/worktree" "$capture" /bin/true > "$root/escape-refusal" 2>&1 || status=$?
@@ -77,6 +104,13 @@ env HOME="$root/home" TMPDIR="$root/worktree/tmp-escape" \
 [[ $status == 126 ]] || { printf 'temporary directory escape returned %s\n' "$status" >&2; exit 1; }
 grep -Fqx 'worker: read-only enforcement unavailable: temporary directory path escapes checkout at tmp-escape' "$root/tmp-refusal"
 grep -Fvq "$root" "$root/tmp-refusal"
+status=0
+env HOME="$root/home" TMPDIR="$root/tmp" PATH="$root/bin:$PATH" \
+  python3 "$bin/worker-read-only.py" codex "$root/worktree" "$capture" \
+  "$root/bin/bwrap" --unshare-user --ro-bind / / true \
+  > "$root/bwrap-repro.stdout" 2> "$root/bwrap-repro.stderr" || status=$?
+[[ $status == 1 ]] || { printf 'nested bwrap returned %s under the read-only wrapper\n' "$status" >&2; exit 1; }
+grep -Fq 'bwrap: setting up uid map: Permission denied' "$root/bwrap-repro.stderr"
 mkdir -p "$root/plain-checkout/inside"
 ln -s inside "$root/plain-checkout/inside-link"
 status=0
@@ -132,22 +166,26 @@ Existing path: engine/bin/worker:21
 Real shape: a single input record from a fixture
 Report: $bwrap_report
 BRIEF
-status=0
-timeout 10 env HOME="$root/home" AGENT_HOME="$root/agent-home" PATH="$root/bin:$PATH" \
-  WORKER_SCRATCH_ROOT="$root/bwrap-scratch" WORKER_BACKEND=luna ZF_WORKER_HOST=local \
-  ZF_WORKER_REMOTE_INNER=1 ZF_WORKER_REMOTE_SCOPE_NAME=zf-remote-test-12345678 \
-  WORKER_STALL_SECONDS=20 WORKER_HEALTH_INTERVAL_SECONDS=0.1 ZCODE_BIN="$root/bin/zcode" \
-  TEST_WORKTREE="$root/worktree" TEST_OTHER_WORKTREE="$root/other-worktree" \
-  TEST_REPORT="$bwrap_report" TEST_OUTSIDE="$root/outside" TEST_BWRAP_START_FAILURE=1 \
-  bash "$bin/worker" read-only-bwrap "$root/non-git-cwd" "$bwrap_brief" \
-  > "$root/bwrap.stdout" 2> "$root/bwrap.stderr" || status=$?
-[[ $status != 0 ]] || { printf 'worker with a failed bwrap sandbox returned rc=0\n' >&2; exit 1; }
-[[ $(cat "$root/bwrap-scratch/luna/read-only-bwrap/rc") != 0 ]] || {
-  printf 'worker recorded rc=0 after bwrap failed\n' >&2
-  exit 1
+run_bwrap_case() {
+  local key=$1 event_only=$2 scratch="$root/$1-scratch" status=0
+  timeout 10 env HOME="$root/home" AGENT_HOME="$root/agent-home" PATH="$root/bin:$PATH" \
+    WORKER_SCRATCH_ROOT="$scratch" WORKER_BACKEND=luna ZF_WORKER_HOST=local \
+    ZF_WORKER_REMOTE_INNER=1 ZF_WORKER_REMOTE_SCOPE_NAME=zf-remote-test-12345678 \
+    WORKER_STALL_SECONDS=20 WORKER_HEALTH_INTERVAL_SECONDS=0.1 ZCODE_BIN="$root/bin/zcode" \
+    TEST_WORKTREE="$root/worktree" TEST_OTHER_WORKTREE="$root/other-worktree" \
+    TEST_REPORT="$bwrap_report" TEST_OUTSIDE="$root/outside" TEST_BWRAP_START_FAILURE=1 \
+    TEST_BWRAP_EVENT_ONLY="$event_only" \
+    bash "$bin/worker" "$key" "$root/non-git-cwd" "$bwrap_brief" \
+    > "$root/$key.stdout" 2> "$root/$key.stderr" || status=$?
+  [[ $status != 0 ]] || { printf 'worker with bwrap failure in %s returned rc=0\n' "$key" >&2; exit 1; }
+  [[ $(cat "$scratch/luna/$key/rc") != 0 ]] || {
+    printf 'worker recorded rc=0 after bwrap failure in %s\n' "$key" >&2
+    exit 1
+  }
+  grep -Fq 'SANDBOX-START-FAILED: bwrap uid map Permission denied' "$scratch/luna/$key/failover"
 }
-grep -Fq 'SANDBOX-START-FAILED: bwrap uid map Permission denied' \
-  "$root/bwrap-scratch/luna/read-only-bwrap/failover"
+run_bwrap_case read-only-bwrap 0
+run_bwrap_case read-only-bwrap-events 1
 startup_brief="$root/startup-failure.md"
 printf '%s\n' 'Issue: #42' > "$startup_brief"
 status=0
