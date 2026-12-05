@@ -1,6 +1,6 @@
 # Architecture decision records
 
-ADRs record surprising, hard-to-reverse decisions; read the Do not lines before changing the area.
+ADRs record surprising, hard-to-reverse decisions that result from a real trade-off; read the Do not lines before changing the area.
 
 The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; when a decision is numbered under ADR 0015, prefix that stem as `NNNN-issue-<issue>-<slug>.md`. Workers adding a numbered ADR run `node tools/next-adr-number.mjs` and use its output. Run `node tools/render-indexes.mjs adr` for the complete table, including entries derived from their headers.
 

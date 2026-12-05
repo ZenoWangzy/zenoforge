@@ -68,10 +68,11 @@ intake_tick_sync_blocked_by() {
   jq -e 'type == "array"' <<< "$issues" >/dev/null || return 1
   issues="$(jq -c '
     def ready: (.labels // []) | map(.name) | any(. == "ready-for-agent" or . == "in-progress");
-    def note_nums: reduce (((.body // "") | split("\n"))[]) as $l ({on: false, out: []};
-      if ($l | test("^\\s*[#*]*\\s*Same-file note"; "i")) then (.on = true | .out += [$l])
+    def note_nums: reduce (((.body // "") | split("\n"))[]) as $l ({on: false, has_paragraph: false, out: []};
+      if ($l | test("^\\s*[#*]*\\s*Same-file note"; "i")) then (.on = true | .has_paragraph = false | .out += [$l])
       elif ($l | test("^#+ ")) then .on = false
-      elif .on then .out += [$l]
+      elif .on and ($l | test("^\\s*$")) then if .has_paragraph then .on = false else . end
+      elif .on then (.has_paragraph = true | .out += [$l])
       else . end) | [.out[] | scan("#[0-9]+") | ltrimstr("#") | tonumber];
     . as $all
     | ([$all[] | select(ready) | .number]) as $cand

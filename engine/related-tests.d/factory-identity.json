@@ -13,5 +13,6 @@
   "engine/factory/common.md": ["engine/config.test.sh", "engine/factory/launch.test.sh", "engine/factory/feeder.test.sh"],
   "engine/factory/feeder.sh": ["engine/factory/feeder.test.sh"],
   "engine/factory/launch.sh": ["engine/factory/launch.test.sh"],
+  "engine/factory/watch.sh": ["engine/factory/multi-factory.test.sh"],
   "engine/mac-autopilot/runtime-env.sh": ["engine/config.test.sh", "engine/factory/launch.test.sh", "engine/factory/feeder.test.sh", "engine/engine-sync.test.sh"]
 }
