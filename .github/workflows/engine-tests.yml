@@ -70,8 +70,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - if: github.event_name == 'pull_request'
-        name: Check ADR number collisions
+      - name: Check ADR number collisions
+        if: github.event_name == 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
