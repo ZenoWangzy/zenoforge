@@ -3,8 +3,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-tmp="$(mktemp -d)"
-trap 'rm -rf -- "$tmp"' EXIT
+tmp="$test_env_root"
 target_root="$tmp/target/.zenoforge"
 pack_dir="$tmp/pack"
 repo_dir="$tmp/repo"
