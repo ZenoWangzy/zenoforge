@@ -5,6 +5,85 @@ WORKER_START_SILENT_MINUTES="${WORKER_START_SILENT_MINUTES:-5}"
 WORKER_START_SILENT_TRIP="${WORKER_START_SILENT_TRIP:-3}"
 WORKER_START_SILENT_PROBE_MINUTES="${WORKER_START_SILENT_PROBE_MINUTES:-15}"
 
+dispatch_teammate_pr_collect() {
+  local AUTOPI_GH_TIMEOUT_SECONDS=20 repo="${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+  scheduler_scope_lib teammate-claims || return 1
+  DISPATCH_TEAMMATE_PR_CENSUS="$(teammate_open_pr_census "$repo")"
+}
+dispatch_issue_collect() {
+  local snapshot expected AUTOPI_GH_TIMEOUT_SECONDS=20 GH_TICK_CACHE_DIR=''
+  expected="$(printf '%s\n' "$@" | jqf -Rn '[inputs | tonumber]')" || return 1
+  snapshot="$(orphan_issue_states "$@")" || return 1
+  jqf -e --argjson expected "$expected" '
+    . as $snapshot
+    | if type != "object" then false
+      else all($expected[]; . as $number
+        | ($snapshot[($number | tostring)].state | IN("OPEN", "CLOSED"))
+          and (($snapshot[($number | tostring)].assignees // null) == null
+            or ($snapshot[($number | tostring)].assignees | type == "array")))
+      end
+  ' <<<"$snapshot" >/dev/null || return 1
+  DISPATCH_ISSUE_STATES="$snapshot"
+}
+dispatch_issue_claim_snapshot_collect() {
+  local phase="$1"
+  shift
+  DISPATCH_TEAMMATE_PR_CENSUS=''
+  DISPATCH_TEAMMATE_CLAIMS='unknown'
+  dispatch_issue_collect "$@" || { DISPATCH_ISSUE_STATES='{}'; return 0; }
+  [[ "$phase" == dispatch_pending && "$DISPATCH_ISSUE_STATES" != '{}' ]] || return 0
+  dispatch_teammate_pr_collect || { DISPATCH_TEAMMATE_PR_CENSUS=''; return 0; }
+}
+dispatch_new_issue_start_candidate() {
+  [[ "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]] || return 1
+  jqf -e '
+    .stage == "implement-pending"
+    and (.issue | type) == "number"
+    and (.pr == null)
+    and (.legacy_direct_main // false) != true
+    and ((.history // []) | length == 0)
+    and ((.hold_handoff_episode // "") == "")
+    and ((.handoff_start_ref // "") == "")
+    and ((.handoff_worktree_sha // "") == "")
+  ' <<<"$1" >/dev/null
+}
+dispatch_new_issue_claim_candidate_exists() {
+  [[ "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]] || return 1
+  jqf -e '
+    any(.units[]?;
+      .stage == "implement-pending"
+      and (.issue | type) == "number"
+      and (.pr == null)
+      and (.legacy_direct_main // false) != true
+      and ((.history // []) | length == 0)
+      and ((.hold_handoff_episode // "") == "")
+      and ((.handoff_start_ref // "") == "")
+      and ((.handoff_worktree_sha // "") == "")
+    )
+  ' "$UNITS" >/dev/null
+}
+dispatch_teammate_claim_allows_start() {
+  [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true ]] || return 0
+  local unit_id="$1" unit_json="$2" issue
+  issue="$(jqf -r '.issue // empty' <<<"$unit_json")" || return 1
+  [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 0
+  if [[ "${DISPATCH_TEAMMATE_CLAIMS-unknown}" == unknown ]]; then
+    dispatch_skip teammate-claim-unavailable
+    dispatch_why_reason "$unit_id" "teammate claim state unavailable issue=#$issue"
+    return 1
+  fi
+  if [[ $'\n'${DISPATCH_TEAMMATE_CLAIMS}$'\n' == *$'\n'"$issue"$'\n'* ]]; then
+    dispatch_skip teammate-claim
+    dispatch_why_reason "$unit_id" "teammate claim issue=#$issue"
+    return 1
+  fi
+  return 0
+}
+dispatch_new_issue_claim_gate() {
+  dispatch_new_issue_start_candidate "$2" || return 0
+  dispatch_teammate_claim_allows_start "$1" "$2"
+}
+
 capture_worker_stdout_report() { # report-path command...
   local report="$1" partial="${1}.partial" status=0
   shift

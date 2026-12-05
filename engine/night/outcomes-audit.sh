@@ -869,12 +869,12 @@ outcomes_reconcile_merged_issues() {
         [ -z "$candidate_pr" ] || unreadable_ids+=("$issue_id")
         continue
       fi
-      marker_prs="$(printf '%s\n%s\n%s\n' "$comments_json" "\"$issue_id\"" "\"$owner\"" | jq -cs '
+      marker_prs="$(printf '%s\n%s\n%s\n' "$comments_json" "\"$issue_id\"" "\"$owner\"" | jq -cs --arg marker_re "$(outcome_merged_marker_re)" '
         .[1] as $issue | .[2] as $owner |
         [.[0] | flatten[]?
           | select((.user.login // "" | ascii_downcase) == ($owner | ascii_downcase))
           | (.body // "") as $body |
-          (try {kind:"marker",pr:($body | capture("<!-- vecta-merged-outcome issue=" + $issue + " pr=(?<pr>[1-9][0-9]*) -->").pr)} catch empty),
+          (try {kind:"marker",pr:($body | capture($marker_re + $issue + " pr=(?<pr>[1-9][0-9]*) -->").pr)} catch empty),
           (try {kind:"decision",pr:($body | select(test("(?i)decision\\s*\\(supervisor")) |
             capture("(?i)PR\\s+#?(?<pr>[1-9][0-9]*)[^\\n]*is the accepted implementation").pr)} catch empty)
         ] as $signals |

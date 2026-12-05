@@ -120,13 +120,13 @@ function unique(values) {
 
 function gitChangedPaths(root, base, head) {
   if (!base || !head) throw new Error('--base and --head are required when --changed-path is not supplied');
-  const output = execFileSync('git', ['diff', '--name-only', `${base}...${head}`], {
+  const output = execFileSync('git', ['diff', '-z', '--name-only', '--no-renames', `${base}...${head}`], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 8 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  return output.split(/\r?\n/).filter(Boolean);
+  return output.split('\0').filter(Boolean);
 }
 
 export function buildVerificationPlan(map, {

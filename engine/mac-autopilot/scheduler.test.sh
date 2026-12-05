@@ -826,6 +826,10 @@ tick_gh() {
         *baseRefName*) echo main ;;
       esac ;;
     'pr list')
+      if [[ "$*" == *'--json number,body,author'* ]]; then
+        if [[ -f "$TF/teammate-pr-census.json" ]]; then cat "$TF/teammate-pr-census.json"; else echo '[]'; fi
+        return 0
+      fi
       # The tick census is the open-PR census (948e839b2), so a failing handoff lookup fails that listing too.
       if [[ -f "$TF/handoff-lookup-fail" && "$*" == *'--json number,headRefOid,headRefName,baseRefName,isDraft'* ]]; then return 1; fi
       if [[ -f "$TF/handoff-lookup-fail" && "$*" == *'--json number,headRefName,title,body'* ]]; then return 1; fi
@@ -919,6 +923,22 @@ tick_gh() {
               } else . end)' "$context_source")" || return 1
         done < <(grep -oE 'i[0-9]+: issue\(number: [0-9]+\)' <<<"$*" | sed -E 's/^i([0-9]+): issue\(number: ([0-9]+)\)$/\1 \2/')
         command jq -cn --argjson result "$context_result" '{data:{repository:$result}}'
+      elif [[ "$*" == *'assignees(first: 100)'* ]]; then
+        local claim_n claim_result='{}'
+        while IFS= read -r claim_n; do
+          [[ "$claim_n" =~ ^[1-9][0-9]*$ ]] || continue
+          if [[ -f "$TF/issues/$claim_n.json" ]]; then
+            claim_result="$(command jq -c --argjson result "$claim_result" --argjson n "$claim_n" '
+              . as $issue | $result + {("i" + ($n | tostring)):{number:$n,state:($issue.state // "OPEN"),
+                assignees:{nodes:($issue.assignees // [])},labels:{nodes:($issue.labels // [])}}}' "$TF/issues/$claim_n.json")" || return 1
+          else
+            claim_result="$(command jq -cn --argjson result "$claim_result" --argjson n "$claim_n" \
+              '$result + {("i" + ($n | tostring)):{number:$n,state:"OPEN",assignees:{nodes:[]},labels:{nodes:[]}}}')" || return 1
+          fi
+        done < <(grep -oE 'issue\(number: [0-9]+\)' <<<"$*" | grep -oE '[0-9]+')
+        command jq -cn --argjson result "$claim_result" \
+          '$result | to_entries | map({key:(.key[1:]),value:{number:.value.number,state:.value.state,
+            assignees:[.value.assignees.nodes[]?.login],labels:[.value.labels.nodes[]?.name]}}) | from_entries'
       elif [[ "$*" == *'labels(first: 100)'* ]]; then
         # predecessor_candidates batches the blocking issues into one GraphQL call; answer from the issue fixtures.
         local pred_n pred_resp='{}'
@@ -1197,7 +1217,7 @@ SH
   mkdir -p "$TF/repo/engine/bin"
   cp -a "$script_dir" "$TF/repo/engine/mac-autopilot"
   cp "$repo_root/engine/bin/luna-capacity.sh" "$TF/repo/engine/bin/luna-capacity.sh"
-  copy_agent_library "$TF/repo/engine" lib.d/codex-mcp.sh lib.d/model-not-found-cache.bash intake-priority-policy.jq
+  copy_agent_library "$TF/repo/engine" lib.d/codex-mcp.sh lib.d/model-not-found-cache.bash lib.d/teammate-claims.sh lib.d/teammate-claims.jq intake-priority-policy.jq
   cp "$TF/supervisor/autopi/config.json" "$TF/repo/engine/mac-autopilot/config.template.json"
   # merge_candidates 每拍经 $HERE/../../ci/ 调 pr-required-aggregate.mjs（16e097913 起按 run/时间
   # 取同 head 最新检查行）；夹具 repo 是 engine 子集，需一并带上。
@@ -3355,7 +3375,7 @@ refill_calls="$(tail -n +$((calls_before + 1)) "$TF/calls")"
   || { echo 'scheduler.test.sh: refill tick did not reuse its fresh rate-limit sample' >&2; exit 1; }
 refill_gh_calls="$(grep '^gh ' <<<"$refill_calls" || true)"
 if [[ "$(grep -c '^gh api graphql ' <<<"$refill_gh_calls" || true)" != 1 || "$refill_gh_calls" == *$'\n'* \
-  || "$refill_gh_calls" != *'i8801: issue(number: 8801) { state labels(first: 100) { nodes { name } } }'* ]] \
+  || "$refill_gh_calls" != *'i8801: issue(number: 8801) { number state assignees(first: 100) { nodes { login } } labels(first: 100) { nodes { name } } }'* ]] \
   || grep -Eq '^git fetch .* origin([[:space:]]|$)' <<<"$refill_calls"; then
   printf '%s\n' "$refill_calls" >&2; echo 'scheduler.test.sh: refill made an unexpected GitHub read or remote fetch' >&2; exit 1
 fi

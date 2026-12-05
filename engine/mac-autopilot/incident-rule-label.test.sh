@@ -138,6 +138,7 @@ dispatch_if_room() {
 }
 SCHED_LOCK_HELD=true
 jq -n '{units:[{id:"issue-prompt-implement",issue:901,task:"direct-main implementation",branch:"agent/issue-prompt-implement",stage:"implement-pending",lane:"direct-main",title:"prompt fixture",history:[]}]}' > "$UNITS"
+dispatch_issue_snapshot() { DISPATCH_ISSUE_STATES='{}'; DISPATCH_TEAMMATE_CLAIMS=''; }
 dispatch_pending false >/dev/null
 [[ "$captured_type" == implement && -z "$captured_head" && "$(jq -r '.units[0].lane' "$UNITS")" == pr \
   && "$captured_prompt" == *'不 push main'* && "$captured_prompt" == *'PR CI'* ]] \

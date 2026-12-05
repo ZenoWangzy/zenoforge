@@ -41,6 +41,24 @@ ambiguity_block='{"findings":[{"id":"F1","severity":"P1","file":"src/a.ts","line
 { printf '**结论：VERDICT: READY** (if blocked, change to NOT_READY)\n\n```review-findings\n%s\n```\n' "$ambiguity_block"; } > "$r"
 [[ -z "$(verdict_of "$r" || true)" ]] || fail 'two different values on the verdict line were not treated as ambiguous'
 
+dedup_block='{"findings":[
+{"id":"F-DUP","severity":"P2","file":"src/a.ts","line":42,"rule":"Defect","status":"open","summary":"The write path can lose the update.","introduced_by":"candidate","base_evidence":"The base path does not lose the update.","rerun_command":"git show HEAD:src/a.ts","rerun_output":"The write path is reachable."},
+{"id":"F-DUP","severity":"P0","file":"src/a.ts","line":42,"rule":"Defect","status":"resolved","summary":"The write path is now guarded.","introduced_by":"candidate","base_evidence":"The base path does not lose the update.","rerun_command":"git show HEAD:src/a.ts","rerun_output":"The guard is present."},
+{"id":"F-DUP","severity":"P1","file":"src/b.ts","line":42,"rule":"Defect","status":"open","summary":"The read path can lose the update.","introduced_by":"candidate","base_evidence":"The base path does not lose the update.","rerun_command":"git show HEAD:src/b.ts","rerun_output":"The read path is reachable."}
+],"dispositions":[
+{"id":"F-DUP","disposition":"intentional","reason":"The first observation was reviewed."},
+{"id":"F-DUP","disposition":"fixed","reason":"The latest observation was fixed."}
+]}'
+{ printf 'VERDICT: NOT_READY\n\n```review-findings\n%s\n```\n' "$dedup_block"; } > "$r"
+dedup_record="$(findings_block_of "$r")" || fail 'duplicate finding observations were rejected'
+jq -e '.findings | length == 2' <<<"$dedup_record" >/dev/null || fail 'duplicate call-site observations were not collapsed'
+jq -e 'any(.findings[]; .id == "F-DUP" and .file == "src/a.ts" and .line == 42 and .severity == "P0" and .status == "resolved" and .observation_count == 2)' <<<"$dedup_record" >/dev/null \
+  || fail 'the merged row did not keep the highest severity, latest status, and count'
+jq -e 'any(.findings[]; .id == "F-DUP" and .file == "src/b.ts" and .line == 42 and .observation_count == 1)' <<<"$dedup_record" >/dev/null \
+  || fail 'the same finding at a distinct call site was collapsed'
+jq -e '.dispositions | length == 1 and .[0].id == "F-DUP" and .[0].disposition == "fixed" and .[0].reason == "The latest observation was fixed."' <<<"$dedup_record" >/dev/null \
+  || fail 'the merged row did not keep the latest disposition'
+
 # A missing verdict receives one format-only retry that names the prior report; a repeat escalates.
 alive() { [[ " ${ALIVE_PIDS:-} " == *" $1 "* ]]; }
 tick_prs_changed() { :; }

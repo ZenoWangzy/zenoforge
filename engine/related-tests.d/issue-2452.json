@@ -1,0 +1,9 @@
+{
+  "engine/issue-pipeline.sh": ["engine/issue-pipeline.test.sh", "engine/teammate-claims.test.sh"],
+  "engine/lib.d/issue-rest.sh": ["engine/issue-rest.test.sh"],
+  "engine/lib.d/teammate-claims.jq": ["engine/teammate-claims.test.sh"],
+  "engine/lib.d/teammate-claims.sh": ["engine/teammate-claims.test.sh"],
+  "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": ["engine/mac-autopilot/scheduler-gates-dispatch-priority.test.sh", "engine/teammate-claims.test.sh"],
+  "engine/mac-autopilot/scheduler.d/orphan-prs.sh": ["engine/mac-autopilot/scheduler-gates-dispatch-priority.test.sh"],
+  "engine/mac-autopilot/scheduler.d/stop-loss.sh": ["engine/mac-autopilot/scheduler-gates-dispatch-priority.test.sh"]
+}

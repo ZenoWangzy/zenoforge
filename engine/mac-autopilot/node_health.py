@@ -26,10 +26,10 @@ import release_batch
 import release_retained
 import station_standards, traffic_health
 import pr_census
-import delivery_diagnostics, gh_caller, coordination_observer, scheduler_cpu_health
+import delivery_diagnostics, gh_caller, coordination_observer, scheduler_cpu_health, ci_queue_wait
 import watch_alerts
 import health_standards
-import worker_cost
+import worker_cost, explore_health
 import workorder_cost
 import usage_reader
 from config_paths import zf_config_file, zf_host_ops_file, zf_incident_guards, zf_mechanism_registry, zf_scheduler_config, zcode_bin_missing
@@ -52,7 +52,7 @@ def health_doc_reference():
 
 
 # metric id: (node, description, healthy bound, unhealthy bound, higher_is_better)
-CRITERIA = {**arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_walk_health.CRITERIA, **release_deps_health.CRITERIA,**merge_wait.CRITERIA, **live_delivery.CRITERIA, **ledger_history.CRITERIA, **gh_budget_health.CRITERIA, **ci_wall_health.CRITERIA,
+CRITERIA = {**ci_queue_wait.CRITERIA, **arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_walk_health.CRITERIA, **release_deps_health.CRITERIA,**merge_wait.CRITERIA, **live_delivery.CRITERIA, **ledger_history.CRITERIA, **gh_budget_health.CRITERIA, **ci_wall_health.CRITERIA,
     "implement.wall_p50":      ("implement", "implement run minutes p50", 30, 60, False),
     "implement.no_output_pct": ("implement", "implement runs with no report %", 5, 15, False),
     "merge.conflict_repairs_per_day": ("ci+merge", "merge conflicts that a repair run followed, in 24 h", 20, 27, False),
@@ -101,7 +101,7 @@ CRITERIA = {**arbiter_health.CRITERIA, **harvest_health.CRITERIA, **existing_wal
     "delivery.issue_to_accept_p95_7d_hours": ("delivery", "issue created -> release accepted p95, 7 d hours", 72, 168, False),
     "delivery.issue_to_accept_p50_30d_hours": ("delivery", "issue created -> release accepted p50, 30 d hours", 24, 72, False),
     "delivery.issue_to_accept_p95_30d_hours": ("delivery", "issue created -> release accepted p95, 30 d hours", 72, 168, False),
-    "delivery.revert_rate_30d_pct": ("delivery", "accepted units reverted within 30 d %", 5, 10, False), "delivery.unverified_merge_30d_pct": ("delivery", "merged units stamped none among stamped units, 30 d %", 5, 20, False),
+    "delivery.revert_rate_30d_pct": ("delivery", "accepted units reverted within 30 d %", 5, 10, False), "delivery.merge_revert_rate_30d_pct": ("delivery", "merged units reverted on main within 30 d %", 5, 10, False), "delivery.unverified_merge_30d_pct": ("delivery", "merged units stamped none among stamped units, 30 d %", 5, 20, False),
     "delivery.incident_rate_30d_pct": ("delivery", "accepted units named by a production incident within 30 d %", 5, 10, False),
     "delivery.cycles_to_pass_30d": ("delivery", "review rounds to pass per merged unit, 30 d", 1.32, 2.28, False),
     "delivery.approvals_per_merge_30d": ("delivery", "review approvals per merged unit, 30 d", 1, 2.28, False),
@@ -140,7 +140,7 @@ def resolve_health_standards(criteria=None):
 
 
 # What each number means, in the dashboard's words. Every metric above needs one (node_health.test.sh).
-MEANING = {**arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_health.MEANING, **release_deps_health.MEANING,**merge_wait.MEANING, **live_delivery.MEANING, **ledger_history.MEANING, **gh_budget_health.MEANING, **ci_wall_health.MEANING,
+MEANING = {**ci_queue_wait.MEANING, **arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_health.MEANING, **release_deps_health.MEANING,**merge_wait.MEANING, **live_delivery.MEANING, **ledger_history.MEANING, **gh_budget_health.MEANING, **ci_wall_health.MEANING,
     "implement.wall_p50": "一次开发从派出到交付的中位时长。偏长多半是任务太大，或卡在环境上。",
     "implement.no_output_pct": "开发员跑完却没交报告的比例：这些 token 全白花，多是进程被杀或崩溃。",
     "merge.conflict_repairs_per_day": "过去 24 小时内发生了合并冲突（merge-conflict）、随后由修复运行接手的次数。多个任务可以同时改同一个文件，撞上了由原任务自己修；这个数偏高说明撞得太多，修复拖慢交付。24 小时值 20 以内健康，27 以上不健康；这两个界来自 9 个有效日的账本均值 15.6、标准差 5.5。",
@@ -201,7 +201,7 @@ MEANING = {**arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_h
     "delivery.issue_to_accept_p95_7d_hours": "过去 7 天发布关闭单元的 issue 创建到 release-closer 接受的 p95 小时数；只计有一条验收记录且 issue 创建时间可读的单元（不要求单元/PR 关联）；窗口内没有发布验收时显示 NO-DATA（发布停摆时如此，不是读数丢失）。",
     "delivery.issue_to_accept_p50_30d_hours": "过去 30 天发布关闭单元的 issue 创建到 release-closer 接受的中位小时数；只计有一条验收记录且 issue 创建时间可读的单元（不要求单元/PR 关联）。",
     "delivery.issue_to_accept_p95_30d_hours": "过去 30 天发布关闭单元的 issue 创建到 release-closer 接受的 p95 小时数；只计有一条验收记录且 issue 创建时间可读的单元（不要求单元/PR 关联）。",
-    "delivery.revert_rate_30d_pct": "过去 30 天接受单元中，release-closer 接受后 main 出现对应 Git revert marker 的比例。", "delivery.unverified_merge_30d_pct": "过去 30 天 merged / landed 单元中 verified_by=none 的比例；分母只含带 verified_by 字段的单元，旧单元不计。",
+    "delivery.revert_rate_30d_pct": "过去 30 天接受单元中，release-closer 接受后 main 出现对应 Git revert marker 的比例。", "delivery.merge_revert_rate_30d_pct": "过去 30 天 merged / landed 单元中，merge SHA 之后在 origin/main 出现 This reverts commit 标记的比例；不要求 release 接受。", "delivery.unverified_merge_30d_pct": "过去 30 天 merged / landed 单元中 verified_by=none 的比例；分母只含带 verified_by 字段的单元，旧单元不计。",
     "delivery.incident_rate_30d_pct": "过去 30 天被线上事故明确点名的接受单元数 ÷ 同期接受单元数（上限 100%）。只统计能关联到接受单元的事故；没有点名 issue 的线上告警不在这里，由 delivery.unlinked_incidents_30d 计分，所以 0 不代表线上没有问题。",
     "delivery.cycles_to_pass_30d": "过去 30 天合并单元从首次评审到第一次 review-approve 的评审轮数均值，含通过轮。",
     "delivery.approvals_per_merge_30d": "过去 30 天合并单元的 review-approve 台账事件均值。",
@@ -209,7 +209,7 @@ MEANING = {**arbiter_health.MEANING, **harvest_health.MEANING, **existing_walk_h
     "delivery.unlinked_incidents_30d": "过去 30 天线上事故账本（与负责人邮件同源）里未关联接受单元的事故，加上 head-watch 的线上告警次数（PROD-DB-TIMEOUT，间隔 30 分钟内算一次，与负责人邮件线上告警同口径）；告警不带 issue，一律未关联。告警日志只从 2026-11-04 开始，所以这是下限而非完整 30 天；不会猜测归属。",
 }
 # Where each number comes from (dashboard "来源" column). node_health.test.sh requires one per metric.
-SOURCE = {**arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_health.SOURCE, **release_deps_health.SOURCE,**merge_wait.SOURCE, **live_delivery.SOURCE, **ledger_history.SOURCE, **gh_budget_health.SOURCE, **ci_wall_health.SOURCE,
+SOURCE = {**ci_queue_wait.SOURCE, **arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_health.SOURCE, **release_deps_health.SOURCE,**merge_wait.SOURCE, **live_delivery.SOURCE, **ledger_history.SOURCE, **gh_budget_health.SOURCE, **ci_wall_health.SOURCE,
     "implement.wall_p50": "worker 日志 *.worker.log：文件名里的开始时间 → 最后写入时间；只算交了报告的开发轮；24 h 窗口",
     "implement.no_output_pct": "同上；已结束（10 分钟没写日志）却没有报告 .md 的开发轮",
     "merge.conflict_repairs_per_day": "units.json（含 units-archive.json）单元历史：merge-conflict 事件之后出现 write-start（修复运行）的次数，固定滚动 24h。",
@@ -269,7 +269,7 @@ SOURCE = {**arbiter_health.SOURCE, **harvest_health.SOURCE, **existing_walk_heal
     "delivery.issue_to_accept_p95_7d_hours": "alerts/events.md release-closer accepted-at → GitHub issue createdAt（每个有一条验收记录的 issue；unit 关联只用于 unlinked_units）",
     "delivery.issue_to_accept_p50_30d_hours": "alerts/events.md release-closer accepted-at → GitHub issue createdAt（每个有一条验收记录的 issue；unit 关联只用于 unlinked_units）",
     "delivery.issue_to_accept_p95_30d_hours": "alerts/events.md release-closer accepted-at → GitHub issue createdAt（每个有一条验收记录的 issue；unit 关联只用于 unlinked_units）",
-    "delivery.revert_rate_30d_pct": "units.json 接受单元的 merge SHA，与 origin/main Git revert commit 的 This reverts commit marker", "delivery.unverified_merge_30d_pct": "units.json / units-archive.json 的 merged / landed 历史时间及 verified_by 字段",
+    "delivery.revert_rate_30d_pct": "units.json 接受单元的 merge SHA，与 origin/main Git revert commit 的 This reverts commit marker", "delivery.merge_revert_rate_30d_pct": "units.json / units-archive.json 的 merged / landed 单元 merge_sha 或 land_sha，与 origin/main Git revert commit 的 This reverts commit marker", "delivery.unverified_merge_30d_pct": "units.json / units-archive.json 的 merged / landed 历史时间及 verified_by 字段",
     "delivery.incident_rate_30d_pct": "night/founder-health-mail.json production incidents (same ledger as the owner mail) naming an issue ID in release-closer acceptance events ÷ unique accepted issue IDs",
     "delivery.cycles_to_pass_30d": "units.json review-approve / review-request-changes / review-block events before merged / landed",
     "delivery.approvals_per_merge_30d": "units.json review-approve events on merged / landed units",
@@ -281,7 +281,7 @@ CRITERIA.update({**line_holds.CRITERIA, **intake_laneless_health.CRITERIA, **flo
 MEANING.update({**line_holds.MEANING, **intake_laneless_health.MEANING, **flow_unstarted_health.MEANING, **station_standards.MEANING, **worker_cost.TOKEN_EFFICIENCY_MEANING, **traffic_health.MEANING})
 SOURCE.update({**line_holds.SOURCE, **intake_laneless_health.SOURCE, **flow_unstarted_health.SOURCE, **station_standards.SOURCE, **worker_cost.TOKEN_EFFICIENCY_SOURCE, **traffic_health.SOURCE})
 # release.hours_since_release lives in release_age.py, for the same size-ratchet reason.
-for part in (release_age, release_retained, release_batch, ci_spend_health): CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
+for part in (release_age, release_retained, release_batch, ci_spend_health, explore_health): CRITERIA.update(part.CRITERIA); MEANING.update(part.MEANING); SOURCE.update(part.SOURCE)
 # Where the time of a work order goes: wait vs work per phase, over the last TIME_SINK_HOURS (enough samples).
 # (description, statistic, healthy minutes, unhealthy minutes, meaning)
 TIME_SINK_HOURS = 24
@@ -1064,14 +1064,14 @@ def revert_root(runtime, here):
     return os.path.abspath(os.path.join(here, "..", "..", ".."))
 
 
-def git_revert_times(root, tip="HEAD", delivery_unavailable=None):
+def git_revert_times(root, tip="HEAD", delivery_unavailable=None, revert_shas=None):
     delivery_unavailable = delivery_unavailable if delivery_unavailable is not None else {}
     return delivery_diagnostics.git_revert_times(
-        root, tip, lambda reason: _record_delivery_unavailable("reverts", reason, delivery_unavailable))
+        root, tip, lambda reason: _record_delivery_unavailable("reverts", reason, delivery_unavailable), revert_shas)
 
 
 def delivery_metrics(units, issue_rows, pr_rows, release_events, incidents, now, repo="",
-                     reverted_merge_times=None, window_hours=None, delivery_unavailable=None, rows_from=None):
+                     reverted_merge_times=None, window_hours=None, delivery_unavailable=None, rows_from=None, reverted_revert_shas=None):
     """Join recorded issue/unit/PR/merge/release IDs and summarize the last 7/30 days."""
     since_7d, since_30d = (now - timedelta(hours=window_hours),) * 2 if window_hours else (now - timedelta(days=7), now - timedelta(days=30))
     values = {key: None for key in CRITERIA if key.startswith("delivery.")}
@@ -1190,7 +1190,7 @@ def delivery_metrics(units, issue_rows, pr_rows, release_events, incidents, now,
         merged_at = _merge_time(unit)
         if merged_at and since_30d <= merged_at <= now:
             merged_units.append((unit, merged_at))
-    details["merged_units_30d"] = len(merged_units); stamped_merged = [(u, _merge_time(u, True)) for u in units if "verified_by" in u]; stamped_merged = [(u, t) for u, t in stamped_merged if t and since_30d <= t <= now]; unverified_merged = sum(u.get("verified_by") == "none" for u, _ in stamped_merged); details["stamped_merged_units_30d"] = len(stamped_merged); details["unverified_merged_units_30d"] = unverified_merged; values["delivery.unverified_merge_30d_pct"] = 100 * unverified_merged / len(stamped_merged) if stamped_merged else None
+    details["merged_units_30d"] = len(merged_units); stamped_merged = [(u, _merge_time(u, True)) for u in units if "verified_by" in u]; stamped_merged = [(u, t) for u, t in stamped_merged if t and since_30d <= t <= now]; unverified_merged = sum(u.get("verified_by") == "none" for u, _ in stamped_merged); details["stamped_merged_units_30d"] = len(stamped_merged); details["unverified_merged_units_30d"] = unverified_merged; values["delivery.unverified_merge_30d_pct"] = 100 * unverified_merged / len(stamped_merged) if stamped_merged else None; values["delivery.merge_revert_rate_30d_pct"], details["merge_reverted_units_30d"] = delivery_diagnostics.merge_revert_rate(merged_units, reverted_merge_times, reverted_revert_shas, now)
     review_metrics = ledger_history.delivery_review_metrics(units, merged_units, now, ts, include_rolling=window_hours is None)
     values.update(review_metrics["values"]); details.update(review_metrics["details"])
 
@@ -1383,14 +1383,14 @@ def main():
                                            os.path.join(a, delivery_diagnostics.LAST_GOOD), delivery_served)
     incidents = load_prod_incidents(agent_home)
     repo_root = revert_root(a, here); coordination = coordination_observer.snapshot()
-    reverted_merge_times = git_revert_times(repo_root, "refs/remotes/origin/main", delivery_unavailable)
+    reverted_revert_shas = {}; reverted_merge_times = git_revert_times(repo_root, "refs/remotes/origin/main", delivery_unavailable, reverted_revert_shas)
     delivery = delivery_metrics(units, issue_rows, pr_rows, release_events, incidents, now, repo, reverted_merge_times,
-                                delivery_unavailable=delivery_unavailable, rows_from=delivery_served.get("rows_from")); sample_counts.update({f"delivery.issue_to_accept_{p}_{target}_hours": delivery["details"].get(f"lead_time_samples_{target}") for target in ("7d", "30d") for p in ("p50", "p95")})
+                                delivery_unavailable=delivery_unavailable, rows_from=delivery_served.get("rows_from"), reverted_revert_shas=reverted_revert_shas); sample_counts.update({f"delivery.issue_to_accept_{p}_{target}_hours": delivery["details"].get(f"lead_time_samples_{target}") for target in ("7d", "30d") for p in ("p50", "p95")})
     sample_counts.update({"delivery.unverified_merge_30d_pct": delivery["details"].get("stamped_merged_units_30d"),
                           ledger_history.ROUND_ID: delivery["details"].get("merged_units_7d"),
                           ledger_history.REJECTION_ID: delivery["details"].get("first_round_review_units_7d")})
     delivery_windows = metric_windows.delivery(delivery_metrics, (units, issue_rows, pr_rows, release_events, incidents, now, repo, reverted_merge_times)); short_windows = {**station_windows, **ledger_windows, **delivery_windows}
-    metrics.update(gh_budget_health.collect(agent_home, now)); metrics.update(delivery["values"]); metrics.update(live_delivery.collect_health_metrics(agent_home, now)); SOURCE.update(live_delivery.SOURCE); merge_metrics, merge_details = merge_wait.collect(repo, now, here, merge_wait.gh_graphql, os.path.join(a, merge_wait.LAST_GOOD)); metrics.update(merge_metrics)
+    metrics.update(gh_budget_health.collect(agent_home, now)); metrics.update(explore_health.collect(agent_home, now, sample_counts)); metrics.update(delivery["values"]); metrics.update(live_delivery.collect_health_metrics(agent_home, now)); SOURCE.update(live_delivery.SOURCE); merge_metrics, merge_details = merge_wait.collect(repo, now, here, merge_wait.gh_graphql, os.path.join(a, merge_wait.LAST_GOOD)); metrics.update(merge_metrics)
     metrics["merge.conflict_repairs_per_day"] = ledger_history.conflict_repairs(units, now - timedelta(hours=24), now, ts)
     sa_attempts, sa_conflict = shared_append_rebase_metrics(
         os.path.join(agent_home, "logs", "shared-append-rebases.jsonl"), repo,
@@ -1456,7 +1456,7 @@ def main():
     flow_details = {"entered": entered, "merged": merged, "wip_age": wip_rows, "wait_by_cause": wait_by_cause}
     ledger_ok = ledger_history.live_ledger_readable(a); metrics["ci.held_ready_pct"] = held_ready_pct(units, ledger_ok); metrics.update(flow_unstarted_health.collect(a, units, now, ledger_ok))
     spend = read_json(os.path.join(a, "ci-spend.json"))
-    metrics["ci.waste_runner_pct"], metrics["ci.pr_failed_cancelled_runner_pct"] = ci_spend_health.collect(spend, ts(spend.get("sampled_at")), now)
+    metrics["ci.waste_runner_pct"], metrics["ci.pr_failed_cancelled_runner_pct"] = ci_spend_health.collect(spend, ts(spend.get("sampled_at")), now); metrics.update(ci_queue_wait.metrics(spend, now)); sample_counts.update(ci_queue_wait.sample_counts(spend, now)); short_windows.update(ci_queue_wait.windows(spend, now))
     metrics[ci_wall_health.METRIC_ID], pr_wall_p90 = ci_wall_health.score_values(spend, now, ts)
     audit = read_cancel_audit(args.audit, repo)
     metrics.update(cancel_metrics(audit, now - timedelta(hours=24), now)[0])  # a 5 h window scaled to a day read one event as 4.8
@@ -1508,7 +1508,7 @@ def main():
         if mid == ledger_history.REJECTION_ID:
             print("    causes: " + ", ".join(f"{cause}={count}" for cause, count in delivery["details"]["first_round_rejections"].items()))
     bad = [r for r in rows if r[7] == "UNHEALTHY"]
-    print("unhealthy nodes: " + (", ".join(sorted({r[0] for r in bad})) or "none")); coordination_observer.print_summary(coordination); scheduler_cpu_health.print_summary(scheduler_cpu)
+    print("unhealthy nodes: " + (", ".join(sorted({r[0] for r in bad})) or "none")); coordination_observer.print_summary(coordination); scheduler_cpu_health.print_summary(scheduler_cpu); ci_queue_wait.print_hourly(spend, now)
     if host_missing:
         print("host missing: " + "; ".join(host_missing))
     if closed_open:
