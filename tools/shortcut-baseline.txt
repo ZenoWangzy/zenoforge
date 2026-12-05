@@ -15,7 +15,7 @@
 1	engine/mac-autopilot/scheduler.d/dependencies.sh
 1	engine/mac-autopilot/scheduler.d/footprint.sh
 1	engine/mac-autopilot/scheduler.d/merge-tree-sweep.sh
-2	engine/mac-autopilot/scheduler.d/self-check.sh
+1	engine/mac-autopilot/scheduler.d/self-check.sh
 1	engine/mac-autopilot/scheduler.d/size-admission.sh
 1	engine/mac-autopilot/scheduler.d/size-recuts.sh
 1	engine/mac-autopilot/scheduler.d/stop-loss.sh
