@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Incident intake routing and the slow-phase threshold (#5147): evidence that the
-# engine owns (scheduler.log lines) files its incident on the engine repo, product
-# evidence keeps filing on the product repo, and one slow-phase notice files
-# nothing until the same phase is slow in N of the last M tick summaries.
 set -euo pipefail
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"

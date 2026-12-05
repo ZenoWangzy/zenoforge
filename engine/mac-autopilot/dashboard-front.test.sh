@@ -153,6 +153,9 @@ elif [[ "$1 $2" == "api repos/"* ]]; then
 elif [[ "$1 $2" == "api --paginate" && " $* " == *"/actions/runners?per_page=100 "* ]]; then
   echo runner >> "$FAKE_GH_LOG"
   echo '{"runners":[{"name":"fixture","status":"online","busy":false,"labels":[{"name":"cihost-ci"}]},{"name":"fixture-suites","status":"online","busy":false,"labels":[{"name":"lane-x"}]}]}'
+elif [[ "$1 $2" == "run view" ]]; then
+  echo "run-view:$3" >> "$FAKE_GH_LOG"
+  if [[ "$3" == 101 ]]; then echo '{"status":"completed"}'; else echo '{"status":"queued"}'; fi
 elif [[ "$1 $2" == "api search/issues" ]]; then
   printf '%s\n' "$*" >> "$FAKE_PR_LOG"
   [[ " $* " != *" --slurp "* || " $* " != *" --jq "* ]] || { echo 'the --slurp option is not supported with --jq' >&2; exit 1; }
@@ -191,6 +194,13 @@ jq -n --arg timestamp "$pause_since" \
   '{reason:"refactor",caller:"operator",issue:"none",provider:"none",model:"none",timestamp:$timestamp}' > "$AGENT_HOME/PAUSE"
 printf '{"reason":"marker in ZF_HOME","timestamp":"%s"}\n' "$pause_since" > "$ZF_HOME/PAUSE"
 printf '{"reason":"marker in ZF_FACTORY_HOME","timestamp":"%s"}\n' "$pause_since" > "$ZF_FACTORY_HOME/PAUSE"
+jq -n --arg tick "$(iso now)" --arg stale_created "$(iso '-8 minutes')" --arg stale_updated "$(iso '-7 minutes')" \
+  --arg live_created "$(iso '-4 minutes')" --arg live_updated "$(iso '-3 minutes')" --arg expired_created "$(iso '-20 minutes')" \
+  '{schema:1,tick:$tick,prs:[],unfinished_runs:[
+    {databaseId:101,status:"queued",createdAt:$stale_created,updatedAt:$stale_updated},
+    {databaseId:102,status:"queued",createdAt:$live_created,updatedAt:$live_updated},
+    {databaseId:103,status:"queued",createdAt:$expired_created,updatedAt:$expired_created}
+  ],main_runs:{},infra_runs:[]}' > "$a/pr-run-snapshot.json"
 
 # 1. 全部可用：阶段计数 / 滞留 / 顾问 / triage / 发布；每个数字都有标准和状态
 mkfifo "$sup/unrelated.worker.log"
@@ -220,6 +230,12 @@ sed 's/^window.DASH=//; s/;$//' "$f/partial-first.js" | jq -e \
 [[ $(grep -c '^runner$' "$FAKE_GH_LOG") == 1 ]] || fail 'dashboard did not make one keyed runner read'
 run
 [[ $(grep -c '^runner$' "$FAKE_GH_LOG") == 1 ]] || fail 'dashboard refetched runners before the shared five-minute TTL'
+sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
+  jq -e '.ci_live.values.queued_runs == 1' >/dev/null \
+  || fail 'queued run count included an expired entry or a run whose authoritative state is completed'
+grep -Fxq 'run-view:101' "$FAKE_GH_LOG" || fail 'dashboard did not reconcile the stale queued entry with run detail'
+grep -Fxq 'run-view:102' "$FAKE_GH_LOG" || fail 'dashboard did not count a live queued run confirmed by run detail'
+! grep -Fxq 'run-view:103' "$FAKE_GH_LOG" || fail 'dashboard fetched an expired queued entry'
 out="$(front)"
 sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
   jq -e '.ci_live.pools.PR.total == 2 and .ci_live.pools.PR.online == 2' >/dev/null \

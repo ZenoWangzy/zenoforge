@@ -109,8 +109,8 @@ echo "ok - node_modules under a symlinked parent resolves outside and is refused
 
 t=$(new_tree f); mkdir -p "$t/packages/a"; : > "$t/packages/a/x.test.ts"; : > "$t/packages/a/x.test.sh"; : > "$t/packages/a/existing.js"
 (cd "$t" && whole_suite_refused pnpm test && whole_suite_refused pnpm run test && whole_suite_refused pnpm -r test \
-  && whole_suite_refused pnpm --filter fruit-industry-pack test \
-  && whole_suite_refused pnpm --filter fruit-industry-pack run test \
+  && whole_suite_refused pnpm --filter fixture-package test \
+  && whole_suite_refused pnpm --filter fixture-package run test \
   && whole_suite_refused pnpm exec vitest && whole_suite_refused pnpm exec vitest run \
   && whole_suite_refused pnpm vitest && whole_suite_refused pnpm vitest run \
   && whole_suite_refused npm test && whole_suite_refused npm run test \
@@ -121,7 +121,7 @@ t=$(new_tree f); mkdir -p "$t/packages/a"; : > "$t/packages/a/x.test.ts"; : > "$
   && whole_suite_refused bash -c 'for f in packages/a/*.test.sh; do bash "$f"; done')
 echo "ok - whole-suite test commands refused and counted"
 
-(cd "$t" && passed pnpm vitest run packages/a/x.test.ts && passed pnpm --filter fruit-industry-pack run test packages/a/x.test.ts \
+(cd "$t" && passed pnpm vitest run packages/a/x.test.ts && passed pnpm --filter fixture-package run test packages/a/x.test.ts \
   && passed pnpm exec vitest run packages/a/x.test.ts && passed pnpm vitest --related packages/a/x.test.ts \
   && passed pnpm vitest --changed && passed npm test packages/a/x.test.ts \
   && passed npm run test -- packages/a/x.test.ts && passed npx vitest run packages/a/x.test.ts \

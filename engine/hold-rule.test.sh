@@ -625,7 +625,6 @@ EOT
   grep -Fq 'ready-state transition failed' "$test_env_root/ready-transition.err" || { echo 'FAIL: ready transition refusal was silent or unexplained' >&2; exit 1; }
 )
 printf 'ok - hold --rule explains a post-ruling state read failure inside and outside the checkout\n'
-# 2026-11-17 (issue-4354): --close sets a unit closed with a supervisor-close event, touches no GitHub issue or label, and refuses a unit with an open PR by number.
 (
   export AUTOPI_TEST_LIBRARY_ONLY=true MAC_AUTOPILOT_ROOT="$test_env_root/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$test_env_root/sup" MAC_AUTOPILOT_RUNTIME_DIR="$test_env_root/sup/autopi"
   mkdir -p "$test_env_root/repo" "$test_env_root/sup/autopi/alerts"

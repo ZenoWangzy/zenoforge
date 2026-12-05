@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# cleanup_tick keeps a worktree with unrescued work. The same kept worktrees came back every tick and cost a git walk each
-# (24 s for 44 of them on 2026-11-07): a preserve verdict is reused until it is old, a delete verdict never is.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# The workers-ledger trim waits for the ledger lock only a few seconds. On 2026-11-08 a refill held the lock and the unbounded wait ran
-# a full tick into its 1800 s kill: a busy lock now skips the trim with one line, and the next tick does it.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"

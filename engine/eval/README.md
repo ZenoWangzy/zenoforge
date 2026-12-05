@@ -154,11 +154,13 @@ worktree from the local engine clone, so they keep the candidate SHA if the clon
 The eval runs in the background, so a converge tick never waits for it; a later converge
 flips on the verdict.
 The shared mapping selects stages for root `CLAUDE.md`, `AGENTS.md` and
-`AGENTS.override.md`, and for prompt and skill files named by the existing eval
-stages. A changed prompt or skill that no selected case consumes fails closed and
-stays an observation; no unrelated eval can admit it. Target prompt and skill
-overrides resolve to their accepted product copy until their product revision passes
-the pin evaluation. Missing `BUILD-INFO` also keeps target overrides inactive.
+`AGENTS.override.md`, and for prompt and worker-skill files named by the existing eval
+stages. A changed decision input that no selected case consumes fails closed and
+stays an observation; no unrelated eval can admit it. The source
+`.agents/skills/setup-home-repo/SKILL.md` is a setup reference no worker stage consumes,
+so it is excluded from the decision-input set. Target prompt and skill overrides
+resolve to their accepted product copy until their product revision passes the pin
+evaluation. Missing `BUILD-INFO` also keeps target overrides inactive.
 Codex and Claude workers use accepted root instructions while a target revision is
 unaccepted. The paired run receives the candidate instruction files; Claude starts
 bare so the worktree cannot preload candidate `CLAUDE.md` or `AGENTS.md`.
