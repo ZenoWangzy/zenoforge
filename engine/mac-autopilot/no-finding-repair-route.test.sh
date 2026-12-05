@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # A requeue to repair with no red check and no open P0/P1 finding routes to CI admission (approved head) or review, never to repair.
-# Refs queue row 120 (2026-11-08: issue-5306 went to repair three times with cancelled checks and no finding).
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
@@ -99,6 +98,10 @@ ROWS="$cancel_row"; supervisor_requeue_unit pr-unverified-p1 requeue 'run the te
 ROWS="$pass_row"; supervisor_requeue_unit pr-land-failed requeue 'fix the land failure' null
 [[ "$(field pr-land-failed .stage)" == repair-pending ]] \
   || fail "a land failure must stay in repair (got: $(field pr-land-failed .stage))"
+
+fix_refusal_unit="$(jq -cn --arg head "$head_now" '{id:"pr-merge-refused-fix",pr:22,lane:"pr",stage:"repair-pending",repair_hint:"fix the merge refusal",review_report:"review-22.md",review_findings:[{round:1,block:"ok",findings:[],all_findings:[]}],history:[{stage:"review-approve",result:$head},{stage:"merge-refused",result:"class=fix"}]}')"
+[[ -z "$(no_finding_repair_route "$fix_refusal_unit")" ]] \
+  || fail 'a fix-class merge refusal rerouted from repair using its earlier same-head approval'
 
 # 7. A handoff not yet integrated stays in repair: the repair worker integrates it first.
 jq --arg now "$head_now" '.units += [{id:"pr-handoff",pr:13,lane:"pr",branch:"agent/h",stage:"repair-pending",

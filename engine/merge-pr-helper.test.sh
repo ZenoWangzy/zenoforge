@@ -26,14 +26,17 @@ ci_rest_external_green() {
   PR_REST_ACTIONS='{"workflow_runs":[{"id":41,"check_suite_id":41,"name":"checks","status":"completed"}]}'
 }
 merge_pr_export_suites() { # the PR head's suites come from $fixture/head, not a fetch
-  local path
+  local path root="${TRAP_FIXTURE_REPO:-$repo}"
+  if [[ -n ${PR_FIXTURE_HEAD_SHA:-} ]]; then
+    git -C "$root" update-ref "refs/zf-merge-pr/$1" "$PR_FIXTURE_HEAD_SHA"
+  fi
   for path in "${@:3}"; do
     [[ -f "$fixture/head/$path" ]] || continue
     mkdir -p "$2/$(dirname "$path")"
     cp "$fixture/head/$path" "$2/$path"
   done
 }
-merge_pr_root() { printf '%s\n' "$repo"; }
+merge_pr_root() { printf '%s\n' "${TRAP_FIXTURE_REPO:-$repo}"; }
 
 fixture="$test_env_root/merge-pr"
 repo="$fixture/repo"
@@ -481,18 +484,59 @@ fi
 [[ "$(cat "$fixture/gh-calls")" != *merge:* ]] || fail 'suite without the bootstrap reached the merge call'
 PR_FILES='["engine/y.test.sh"]'
 merge_pr_bootstrap_ok 17 >"$fixture/check-output" 2>&1 || fail "suite with the bootstrap refused: $(cat "$fixture/check-output")"
-# Trap guard: a suite that sources test-env.sh but whose EXIT trap does not name $test_env_root is refused, and the refusal names it.
-cp "$MODEL_POLICY_TEST_REPO/engine/test-exit-trap-check.sh" "$repo/engine/"
-{ # the trap is printf-built: a literal bare trap line here would fail exit-trap-lint on this file
-  printf '#!/usr/bin/env bash\nset -euo pipefail\n'
+trap_repo="$fixture/trap-repo"
+mkdir -p "$trap_repo/engine" "$trap_repo/tools" "$trap_repo/engine/mac-autopilot/scheduler.d"
+git init -q -b main "$trap_repo"
+git -C "$trap_repo" config user.name 'Exit Trap Fixture'
+git -C "$trap_repo" config user.email exit-trap-fixture@example.invalid
+cp "$MODEL_POLICY_TEST_REPO/engine/test-exit-trap-check.sh" "$trap_repo/engine/"
+cp "$MODEL_POLICY_TEST_REPO/engine/test-bootstrap-check.sh" "$trap_repo/engine/"
+cp "$MODEL_POLICY_TEST_REPO/tools/comment-ratchet.mjs" "$trap_repo/tools/"
+cp "$MODEL_POLICY_TEST_REPO/tools/source-comments.mjs" "$trap_repo/tools/"
+{
+  printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail'
   printf '%s\n' 'source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"'
-  printf 'trap %s EXIT\necho ok\n' "'rm -f x'"
-} > "$fixture/head/engine/z.test.sh"
+  printf 'trap %s EXIT\n' "'rm -f x'"
+  printf '%s\n' 'echo stable'
+} > "$trap_repo/engine/z.test.sh"
+printf '%s\n' engine/z.test.sh > "$trap_repo/engine/mac-autopilot/scheduler.d/exit-trap-baseline.txt"
+git -C "$trap_repo" add engine/z.test.sh
+git -C "$trap_repo" commit -qm 'legacy EXIT trap fixture'
+trap_base_sha="$(git -C "$trap_repo" rev-parse HEAD)"
+git -C "$trap_repo" update-ref refs/remotes/origin/main "$trap_base_sha"
+printf '%s\n' '# comment-only fixture' >> "$trap_repo/engine/z.test.sh"
+git -C "$trap_repo" add engine/z.test.sh
+git -C "$trap_repo" commit -qm 'comment-only change'
+trap_comment_sha="$(git -C "$trap_repo" rev-parse HEAD)"
+PR_FIXTURE_HEAD_SHA="$trap_comment_sha"
+TRAP_FIXTURE_REPO="$trap_repo"
+mkdir -p "$fixture/head/engine"
+git -C "$trap_repo" show "$trap_comment_sha:engine/z.test.sh" > "$fixture/head/engine/z.test.sh"
 PR_FILES='["engine/z.test.sh"]'
+merge_pr_bootstrap_ok 17 >"$fixture/check-output" 2>&1 || fail "comment-only legacy trap was refused: $(cat "$fixture/check-output")"
+snapshot="$fixture/push-snapshot/$trap_comment_sha/engine/z.test.sh"
+mkdir -p "$(dirname -- "$snapshot")"
+cp "$fixture/head/engine/z.test.sh" "$snapshot"
+out="$(cd "$trap_repo" && bash engine/test-exit-trap-check.sh "$snapshot" 2>&1)"
+[[ -z "$out" ]] || fail "comment-only legacy trap failed the pre-push check: $out"
+out="$(cd "$trap_repo" && bash engine/test-exit-trap-check.sh "$snapshot" 2>&1)"
+[[ -n "$out" ]] || fail 'comment-only legacy trap was reported as a fixed baseline entry'
+sed -i 's/stable/changed/' "$trap_repo/engine/z.test.sh"
+git -C "$trap_repo" add engine/z.test.sh
+git -C "$trap_repo" commit -qm 'executable change'
+trap_exec_sha="$(git -C "$trap_repo" rev-parse HEAD)"
+PR_FIXTURE_HEAD_SHA="$trap_exec_sha"
+git -C "$trap_repo" show "$trap_exec_sha:engine/z.test.sh" > "$fixture/head/engine/z.test.sh"
 if merge_pr_bootstrap_ok 17 >"$fixture/check-output" 2>&1; then
-  fail 'bare EXIT trap passed the bootstrap check'
+  fail 'executable change with a legacy EXIT trap passed the bootstrap check'
 fi
 [[ "$(cat "$fixture/check-output")" == *'$test_env_root'*'engine/z.test.sh'* ]] || fail "trap refusal wrong: $(cat "$fixture/check-output")"
+snapshot="$fixture/push-snapshot/$trap_exec_sha/engine/z.test.sh"
+mkdir -p "$(dirname -- "$snapshot")"
+cp "$fixture/head/engine/z.test.sh" "$snapshot"
+out="$(cd "$trap_repo" && bash engine/test-exit-trap-check.sh "$snapshot" 2>&1)"
+[[ -n "$out" ]] || fail 'executable change with a legacy EXIT trap passed the pre-push check'
+unset PR_FIXTURE_HEAD_SHA TRAP_FIXTURE_REPO
 PR_FILES='["tools/quick-land.sh"]'
 receipt_dir="$repo/.git/zf-test-receipts"
 rsha=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef

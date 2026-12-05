@@ -18,7 +18,7 @@ L._active_units = lambda pats: ["luna-adr-x-r2-9.scope"]; L._unit_props = lambda
 assert L.collect([], [], "example", hd + "/.scratch/luna", "/nonexistent")["items"][0]["owner"] == "hotfix"
 slice_fixture = hd + "/slice-2"; os.makedirs(slice_fixture + "/luna-zc-opt-4779-9.scope"); os.makedirs(slice_fixture + "/luna-hotfix-x-3.scope")
 os.environ["LUNA_WORKER_SLICE_DIR"] = slice_fixture
-L._active_units = lambda pats: ["vecta-release-batch-1.service", "opt-feeder.service"]
+L._active_units = lambda pats: ["example-release-batch-1.service", "opt-feeder.service"]
 L._unit_props = lambda names: {}
 r = L.collect([{"alive": True, "unit": "u1", "type": "repair", "elapsed_min": 2}, {"alive": False, "unit": "u2"}],
               [{"id": "u1", "issue": 5, "title": "T", "pr": 9}], "example", "/nonexistent", "/nonexistent")

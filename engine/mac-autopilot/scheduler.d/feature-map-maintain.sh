@@ -1,4 +1,4 @@
-feature_map_maintenance_target() { # VectA repo root -> project verification skill, or empty
+feature_map_maintenance_target() {
   local root="${1:-${ROOT:-}}" config_file skill_dir skill
   config_file="$(sched_config_file night.json 2>/dev/null || true)"
   [[ -n "$config_file" && -f "$config_file" ]] || return 1
@@ -57,7 +57,7 @@ feature_map_drift_report() {
     '{missing: $missing, extra: $extra, duplicate: $duplicate, selector_outlier: $selector_outlier}'
 }
 
-feature_map_selector_drift() { # VectA repo root -> selector outliers among features sharing a route
+feature_map_selector_drift() {
   local LC_ALL=C map="${1:-${ROOT:-}}/.zenoforge/state/feature-map.json"
   [[ -f "$map" ]] || return 0
   jq -r '
@@ -99,11 +99,14 @@ feature_map_maintenance_rotate_log() {
 }
 
 feature_map_maintenance_schedule() {
-  local root="${ROOT:-}" runtime="${A:-}" engine_root="${ENGINE_ROOT:-}" target prompt worker
-  local lock_fd now interval=604800 last drift prompt_run
+  local root="${ROOT:-}" runtime="${A:-}" engine_root="${ENGINE_ROOT:-}" target skill_dir prompt worker
+  local lock_fd now interval=604800 last drift prompt_run prompt_template
   [[ -n "$root" && -d "$runtime" && "${1:-full}" == full ]] || return 0
   [[ -z "${PAUSE_FILE:-}" || ! -e "$PAUSE_FILE" ]] || return 0
   target="$(feature_map_maintenance_target "$root")" || return 0
+  skill_dir="${target#"$root"}"
+  skill_dir="${skill_dir#/}"
+  skill_dir="${skill_dir%/SKILL.md}"
   if [[ -z "$engine_root" ]]; then
     engine_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
   fi
@@ -132,8 +135,14 @@ feature_map_maintenance_schedule() {
     say "feature-map drift report: $drift"
   fi
   prompt_run="$runtime/feature-map-maintain.prompt.md"
+  prompt_template="$(cat -- "$prompt")" || {
+    say 'feature-map-maintain skipped: could not read the run prompt'
+    flock -u "$lock_fd" || :
+    exec {lock_fd}>&-
+    return 0
+  }
   {
-    cat -- "$prompt"
+    printf '%s\n' "${prompt_template//\{\{FEATURE_MAP_SKILL_DIR\}\}/$skill_dir}"
     printf '\n## Selector preflight output\n'
     printf 'feature-map drift report: %s\n' "$drift"
   } > "$prompt_run" || {

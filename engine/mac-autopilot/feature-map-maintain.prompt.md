@@ -12,11 +12,11 @@ Pick one, and say which:
 
 ## Edit scope
 
-Only edit the verification skill's own directory and verified selector fields in `.zenoforge/state/feature-map.json`. Never edit product code during a run: behavior the map describes that the app no longer does is either doc drift (fix the map) or a product regression (report it, don't paper over it in docs).
+Only edit `{{FEATURE_MAP_SKILL_DIR}}` and verified selector fields in `.zenoforge/state/feature-map.json`. Never edit product code during a run: behavior the map describes that the app no longer does is either doc drift (fix the map) or a product regression (report it, don't paper over it in docs).
 
 ## Pass
 
-0. **Locate the target.** Use `.agents/skills/verify-vecta/SKILL.md` as the project-local verification skill, `.agents/skills/verify-vecta/features/README.md` and its sibling files as the verification feature map, and `.zenoforge/state/feature-map.json` for the existing selector entries. The 23 user-facing entries already present are in scope; do not wait for the separate 70-feature mapping work. This fixed VectA path is authoritative for this run. If a required path is absent, report `blocked` with the missing relative path; no alternative target is needed.
+0. **Locate the target.** Use `{{FEATURE_MAP_SKILL_DIR}}/SKILL.md` as the project-local verification skill, `{{FEATURE_MAP_SKILL_DIR}}/features/README.md` and its sibling files as the verification feature map, and `.zenoforge/state/feature-map.json` for the existing selector entries. The 23 user-facing entries already present are in scope; do not wait for the separate 70-feature mapping work. The configured verification skill directory is authoritative for this run. If a required path is absent, report `blocked` with the missing relative path; no alternative target is needed.
 
 1. **Index hygiene.** Read the feature map README and glob its sibling files. Fix missing, extra, duplicate, or dead entries. Lightweight; no generated inventory.
 

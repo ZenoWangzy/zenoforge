@@ -77,6 +77,14 @@ git add -A && git commit -qm 'comment-only addition'
 rc=0; out=$(ratchet --changed HEAD~1) || rc=$?
 [[ $rc == 1 && $out == *'REFUSAL found="engine/c.sh has 1 comments'* && $out != *'engine/a.sh'* ]] || fail "--changed did not check only the changed file: rc=$rc $out"
 
+mkdir -p .agents/skills/wizard
+printf '%s\n' '# existing template comment' 'VALUE=original' > .agents/skills/wizard/template.sh
+git add -A && git commit -qm 'skill template with existing comments'
+printf '%s\n' '# existing template comment' 'VALUE=updated' > .agents/skills/wizard/template.sh
+git commit -qam 'skill template code change'
+rc=0; out=$(ratchet --changed HEAD~1) || rc=$?
+[[ $rc == 0 && $out == 'comment-ratchet ok' ]] || fail "a changed skill outside the documented comment-ratchet scope was refused: rc=$rc $out"
+
 node_bin=$(command -v node)
 rc=0; out=$(env PATH=/usr/bin:/bin "$node_bin" tools/comment-ratchet.mjs 2>&1) || rc=$?
 [[ $rc == 2 && $out == *'shfmt is not installed'* ]] || fail "a missing shfmt was not refused with rc 2 and a message: rc=$rc $out"

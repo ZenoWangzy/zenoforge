@@ -27,7 +27,8 @@
 # distinguish them here, so it would just be dead code.
 comment_is_bot() {
   local body="$1"
-  [ "${body:0:${#BOT_DISCLAIMER}}" = "$BOT_DISCLAIMER" ]
+  [ "${body:0:${#BOT_DISCLAIMER}}" = "$BOT_DISCLAIMER" ] \
+    || [ "${body:0:${#BOT_DISCLAIMER_LEGACY}}" = "$BOT_DISCLAIMER_LEGACY" ]
 }
 
 # Issue creation is machine filing; create the marker before GitHub validates it.

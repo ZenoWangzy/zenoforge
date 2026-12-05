@@ -12,9 +12,10 @@ const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer
 
 const argv = process.argv.slice(2);
 const proofAt = argv.indexOf('--proof');
+const proofFileAt = argv.indexOf('--proof-file');
 const changedAt = argv.indexOf('--changed');
-if (argv.length && !(argv.length === 1 && argv[0] === '--tighten') && !(proofAt === 0 && argv.length === 2) && !(changedAt === 0 && argv.length === 2)) {
-  console.error(`REFUSAL found=${JSON.stringify('unsupported arguments')} alternative=${JSON.stringify('run node tools/comment-ratchet.mjs with no arguments, --tighten, --proof <ref>, or --changed <ref>')} documented_in=docs/enforced-rules.md`);
+if (argv.length && !(argv.length === 1 && argv[0] === '--tighten') && !(proofAt === 0 && argv.length === 2) && !(proofFileAt === 0 && argv.length === 4) && !(changedAt === 0 && argv.length === 2)) {
+  console.error(`REFUSAL found=${JSON.stringify('unsupported arguments')} alternative=${JSON.stringify('run node tools/comment-ratchet.mjs with no arguments, --tighten, --proof <ref>, --proof-file <ref> <head> <path>, or --changed <ref>')} documented_in=docs/enforced-rules.md`);
   process.exit(2);
 }
 
@@ -47,18 +48,25 @@ function requireTools(kindSet) {
   }
 }
 
-if (proofAt === 0) {
+if (proofAt === 0 || proofFileAt === 0) {
+  const scoped = proofFileAt === 0;
   const ref = argv[1];
-  const base = git('merge-base', ref, 'HEAD').trim();
-  const changed = git('diff', '--name-status', base, 'HEAD').split('\n').filter(Boolean)
+  const head = scoped ? argv[2] : 'HEAD';
+  const onlyPath = scoped ? argv[3] : '';
+  const base = git('merge-base', ref, head).trim();
+  const changed = git('diff', '--name-status', base, head, ...(scoped ? ['--', onlyPath] : [])).split('\n').filter(Boolean)
     .map((line) => line.split('\t')).filter(([, ...paths]) => kindOf(paths.at(-1)));
+  if (scoped && (changed.length !== 1 || changed[0].at(-1) !== onlyPath)) {
+    console.log(`REFUSAL found=${JSON.stringify(`${onlyPath} is not one modified source file in the requested range`)} alternative=${JSON.stringify('prove a changed source file between the selected base and head')} documented_in=docs/enforced-rules.md`);
+    process.exit(1);
+  }
   requireTools(new Set(changed.map(([, ...paths]) => kindOf(paths.at(-1)))));
   const differs = [];
   for (const [status, ...paths] of changed) {
     const path = paths.at(-1);
     if (!status.startsWith('M')) { differs.push(path); continue; }
     const before = git('show', `${base}:${path}`);
-    const after = git('show', `HEAD:${path}`);
+    const after = git('show', `${head}:${path}`);
     if (stripped[kindOf(path)](before, path) !== stripped[kindOf(path)](after, path)) differs.push(path);
   }
   if (differs.length) {
@@ -71,7 +79,7 @@ if (proofAt === 0) {
 
 const scope = changedAt === 0 ? new Set(git('diff', '--name-only', git('merge-base', argv[1], 'HEAD').trim(), 'HEAD').split('\n').filter(Boolean)) : null;
 const listed = scope ? [...scope] : git('ls-files', '--cached', '--others', '--exclude-standard', 'engine', 'tools', 'cli').split('\n');
-const files = listed.filter((f) => kindOf(f) && !f.includes('/vendor/') && !f.includes('node_modules/') && existsSync(f));
+const files = listed.filter((f) => /^(?:engine|tools|cli)\//.test(f) && kindOf(f) && !f.includes('/vendor/') && !f.includes('node_modules/') && existsSync(f));
 requireTools(new Set(files.map(kindOf)));
 
 const base = new Map();

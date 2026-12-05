@@ -9,6 +9,8 @@ fixture="$test_env_root/engine-batch-land"
 mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$fixture/clones"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
+printf '%s\n' '{"teammate_pr_authors":["teammate-a"]}' > "$fixture/hand-priority.json"
+export HAND_PRIORITY_STATE="$fixture/hand-priority.json" ZF_AGENT_GIT_USER_EMAIL=zenoforge-agent@users.noreply.github.com
 cp "$engine_dir/mac-autopilot/config.template.json" "$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
 printf '%s\n' '{"workers":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/workers.json"
 printf '%s\n' '{"units":[]}' > "$MAC_AUTOPILOT_RUNTIME_DIR/units.json"
@@ -33,6 +35,8 @@ gh() { # pr list -> the open PRs; pr view N --json mergeable -q .mergeable -> wh
   case "$1 $2" in
     "pr list") cat "$PRS" ;;
     "pr view") echo MERGEABLE ;;
+    "api --paginate") printf '%s\n' '[{"author":{"login":"zenoforge-agent"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]' ;;
+    "api repos/{owner}/{repo}/pulls/"*) local n="${2##*/}" author="${BATCH_PR_AUTHOR:-fixture-factory}"; [[ "$n" != 7 || "${BATCH_PR_AUTHOR:-}" != teammate-a ]] || author=teammate-a; jq -cn --arg author "$author" --arg head "$(hd "$n")" '{user:{login:$author},base:{repo:{owner:{login:"ZenoWangzy"}}},head:{sha:$head}}' ;;
     *) fail "unexpected gh call: $*" ;;
   esac
 }
@@ -77,6 +81,15 @@ done
 
 : > "$CALLS"; engine_batch_land; [[ "$(tr '\n' ';' < "$CALLS")" == '3 auth1;4 auth1;5 auth1;' ]] || fail "a later pass did not retry only CI/prior-art refusals: $(tr '\n' ';' < "$CALLS")"
 
+list_json; jq '[.[] | select(.number == 7)]' "$PRS" > "$PRS.only" && mv "$PRS.only" "$PRS"
+BATCH_PR_AUTHOR=teammate-a; : > "$CALLS"; : > "$LOG"
+engine_batch_land
+[[ ! -s "$CALLS" ]] || fail 'engine batch land merged a teammate-owned PR'
+grep -Fq "teammate-owned PR#7 head=$(hd 7)" "$LOG" || fail 'engine batch land did not log the teammate-owned head'
+: > "$LOG"; ( PR_BRANCH_WRITER_CACHE=(); engine_batch_land )
+grep -Fq "teammate-owned PR#7 head=$(hd 7)" "$LOG" && fail 'a later engine batch process logged the same teammate-owned head again'
+unset BATCH_PR_AUTHOR
+
 # The per-pass cap: one PR, then the rest wait.
 list_json; : > "$CALLS"; : > "$LOG"; CFG="$(jq -c '.engine_batch_land.max_per_pass=1' <<<"$CFG_ON")"
 engine_batch_land; [[ "$(cat "$CALLS")" == '1 auth1' ]] || fail "max_per_pass=1 did not stop after the first merge: $(tr '\n' ';' < "$CALLS")"
@@ -84,7 +97,7 @@ grep -Fq 'pass limit reached before PR#' "$LOG" || fail 'the cap was not logged'
 CFG="$CFG_ON"
 
 # No double merge: two passes started together race for the same ready PRs; the flock lets one run and the other skips.
-list_json; : > "$CALLS"; : > "$LOG"
+PR_BRANCH_WRITER_CACHE=(); list_json; : > "$CALLS"; : > "$LOG"
 ( MERGE_SLEEP=1 engine_batch_land ) & p1=$!
 ( MERGE_SLEEP=1 engine_batch_land ) & p2=$!
 wait "$p1" "$p2" || :

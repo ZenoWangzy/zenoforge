@@ -65,6 +65,9 @@ TAG=20261129T000000Z
 MAX=4 IMPLEMENT_CAP=2 REPAIR_DISPATCH_CAP=2 FOCUS_MODE=all
 LOOP_TOTAL_ROUNDS=4 LOOP_BREAKER_ROUNDS=4 ADVISOR_ROUNDS=4 STARTED_WIP_LIMIT=100
 LUNA_PROC_MEMINFO="$fixture/no-meminfo"
+LUNA_WORKER_SLICE_DIR="$fixture/no-worker-slice"
+host_mem_avail_mb() { printf '32768\n'; }
+host_mem_pressure_pct() { printf '0\n'; }
 mkdir -p "$fixture/sessions"
 printf 'self-check failed\n' > "$out"
 git -C "$fixture/repo" branch "$branch"
@@ -86,6 +89,7 @@ pick() { PICK_MODEL=replay-model; PICK_EFFORT=max; PICK_PROVIDER=codex; PICK_HAR
 matt_method_rule() { :; }
 footprint_convoy_alert() { :; }
 tick_pr_head() { printf '%040d\n' 1; }
+pr_branch_writer_gate() { return 0; }
 start_silent_breaker() { return 0; }
 coord_remote_enabled() { return 1; }
 coord_new_owner() { printf 'fixture\n'; }

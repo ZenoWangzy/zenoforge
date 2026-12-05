@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# ensure_clone 对半合并残留脏树的恢复（issue-5064，2026-11-05）：repair worker 按提示
-# `git merge origin/main` 撞冲突后被 stuck-kill，index 留 unmerged 条目而 merge 状态文件
-# 已不在；`git stash push` 拒收这种 index，redispatch 从此每拍 "PR branch unavailable"。
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 

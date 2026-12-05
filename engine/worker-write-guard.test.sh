@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# The 2026-11-07 incident-guard write (unit issue-5573): a dispatched implement
-# worker appended its lesson row to the deployment checkout's
-# .zenoforge/state/incident-guards.json through a node helper script whose target
-# path appeared only inside the script body; the uncommitted row stalled every
-# engine pin until a person cleared it. Red before the fix: the write succeeded.
-# Green after: the node and python preloads refuse it, the
-# unit's own worktree and the supervisor scratch stay writable, and the incident
-# rule points the lesson entry at the unit's own checkout registry.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 

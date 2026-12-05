@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Sourced by bell.sh: file one incident per failing SHA when the newest finished engine-tests or cli-tests run on the engine repo's main is red.
 # main_ci_incident_scan reads the product repo's CI snapshot, so a red engine main never reached it. The incident carries test names only, no log text.
 
 # zf_main_ci_names <failed-log>: failing test files (tools/run-engine-tests.sh "FAIL <file> rc=N") and node:test names, one per line.
@@ -14,7 +13,7 @@ zf_main_ci_scan() {
   runs="$(gh_timeout -k 1 8 run list --repo "$ENGINE_INCIDENT_REPO" --branch main --limit 20 \
     --json databaseId,workflowName,conclusion,headSha 2>/dev/null \
     | jq -c '[.[] | select((.workflowName == "engine-tests" or .workflowName == "cli-tests") and (.conclusion == "success" or .conclusion == "failure"))]
-      | group_by(.workflowName) | .[] | .[0] | select(.conclusion == "failure")' 2>/dev/null)" || return 0
+      | .[] | select(.conclusion == "failure")' 2>/dev/null)" || return 0
   while IFS= read -r run; do
     [[ -n $run ]] || continue
     id="$(jq -r '.databaseId' <<<"$run")"; sha="$(jq -r '.headSha' <<<"$run")"; wf="$(jq -r '.workflowName' <<<"$run")"

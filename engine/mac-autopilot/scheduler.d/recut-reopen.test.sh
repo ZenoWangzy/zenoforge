@@ -307,4 +307,15 @@ intake_closed_unit_noted 50 || fail "a row noted for its current episode must be
 jq '.state_changed_at = "2026-01-06T00:00:00Z"' "$AGENT_HOME/state/50.json" > "$AGENT_HOME/state/50.json.tmp" && mv -f -- "$AGENT_HOME/state/50.json.tmp" "$AGENT_HOME/state/50.json"
 intake_closed_unit_noted 50 && fail "a row whose state moved must be live again for the collection"
 grep -qF 'intake_closed_unit_noted "$n" || intake_terminal_rows+=("$n")' "$engine_dir/mac-autopilot/scheduler.d/intake.sh" || fail "intake collection does not check the note"
+: > "$SUP_LOG"
+cu_issue_unit 51 issue-51 closed merged | jq -s '{units:.}' > "$UNITS"
+cu_state 51 needs-hold
+intake_skip_note() {
+  local path="$AGENT_HOME/state/$1.json" tmp="$AGENT_HOME/state/$1.json.tmp"
+  jq '.state = "needs-triage" | .state_changed_at = "2026-01-07T00:00:00Z"' "$path" > "$tmp" && mv -f -- "$tmp" "$path"
+}
+intake_closed_unit_rows 51
+[[ "$(jq -r '.state' "$AGENT_HOME/state/51.json")" == needs-triage ]] || fail "fixture did not change the issue after candidate selection"
+[[ "$(jq -r '.closed_units_noted_at // "none"' "$AGENT_HOME/state/51.json")" == none ]] || fail "a changed issue must not get the stale note marker"
+[[ -z "$(cat "$SUP_LOG")" ]] || fail "a changed issue must not get the stale supervisor note: $(cat "$SUP_LOG")"
 echo "recut-reopen.test.sh ok"

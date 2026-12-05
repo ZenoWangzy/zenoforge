@@ -20,7 +20,7 @@ assert_eq() {
   else echo "not ok - $desc (expected [$expected], got [$actual])"; FAILED=1; fi
 }
 infra_requeue_comment_count() {
-  grep -cF '<!-- vecta-conclusion-requeue issue=500050 episode=' "$ROOT_WRITE_LOG" || true
+  grep -cF '<!-- zf-conclusion-requeue issue=500050 episode=' "$ROOT_WRITE_LOG" || true
 }
 assert_not_contains() {
   local desc="$1" value="$2" unexpected="$3"
@@ -502,10 +502,19 @@ assert_contains "conclusion hold is released in the requeue write" \
   "$(grep -F -- '--add-label ready-for-agent' "$ROOT_WRITE_LOG")" "--remove-label on-hold"
 assert_eq "released conclusion hold clears its record" null "$(jq -c '.hold' "$STATE_DIR/500050.json")"
 INFRA_REQUEUE_EPISODE="$(jq -r '.run.concluded_at' "$STATE_DIR/500050.json")"
-INFRA_REQUEUE_MARKER="<!-- vecta-conclusion-requeue issue=500050 episode=$INFRA_REQUEUE_EPISODE -->"
+INFRA_REQUEUE_MARKER="<!-- zf-conclusion-requeue issue=500050 episode=$INFRA_REQUEUE_EPISODE -->"
+LEGACY_INFRA_REQUEUE_MARKER="<!-- vecta-conclusion-requeue issue=500050 episode=$INFRA_REQUEUE_EPISODE -->"
+assert_contains "new requeue comment uses the target-neutral marker" \
+  "$(cat "$ROOT_WRITE_LOG")" "$INFRA_REQUEUE_MARKER"
+assert_not_contains "new requeue comment omits the deployment-specific marker" \
+  "$(cat "$ROOT_WRITE_LOG")" '<!-- vecta-conclusion-requeue issue=500050 episode='
 ISSUE_COMMENTS_JSON="$(jq -cn --arg marker "$INFRA_REQUEUE_MARKER" '{comments:[{body:$marker}]}')"
 conclusion_requeue_comment_once 500050
 assert_eq "replayed requeue receipt does not duplicate the infrastructure comment" 1 \
+  "$(infra_requeue_comment_count)"
+ISSUE_COMMENTS_JSON="$(jq -cn --arg marker "$LEGACY_INFRA_REQUEUE_MARKER" '{comments:[{body:$marker}]}')"
+conclusion_requeue_comment_once 500050
+assert_eq "legacy requeue receipt does not duplicate the infrastructure comment" 1 \
   "$(infra_requeue_comment_count)"
 ISSUE_COMMENTS_JSON='{"comments":"malformed"}'
 if conclusion_requeue_comment_once 500050; then
@@ -658,11 +667,21 @@ assert_contains "not-planned prerequisite routes parent to needs-info" \
 assert_not_contains "not-planned prerequisite does not requeue parent" \
   "$(cat "$ROOT_WRITE_LOG")" "--add-label ready-for-agent"
 
+state_merge 500074 '{"attempts":0,"attempt_budget":{"attempts":4,"resets":[]}}'
+SHARED_CAP_GATE_OUTPUT="$(
+  record_run_decision() { :; }
+  recorded_failure_reason_from_state() { echo 'fixture failure'; }
+  conclude_run() { printf 'concluded:%s\n' "$2"; }
+  if issue_attempt_budget_admission 500074; then status=0; else status=$?; fi
+  printf 'status:%s\n' "$status"
+)"
+assert_eq "shared cap concludes instead of admitting a fresh attempt" $'concluded:not-completed\nstatus:10' "$SHARED_CAP_GATE_OUTPUT"
+
 cat > "$TEST_HOME/completed-prerequisite-root.json" <<'EOF'
 {"number":500071,"title":"Learning events root","state":"OPEN","labels":[{"name":"concluded"}],"blocking":{"nodes":[{"number":500081,"state":"OPEN"}]}}
 EOF
 cat > "$STATE_DIR/500071.json" <<'EOF'
-{"state":"concluded","attempts":4,"recut_refused_at":"2026-09-27T11:08:46Z","recut_refused_reason":"未找到学习事件与来源组的持久化实现","concluded_blocker_recovery":{"auto_exits":1,"last_episode":"2026-09-25T18:05:47Z","last_action":"needs-recut"},"run":{"outcome":"not-completed","concluded_at":"2026-09-27T11:12:03Z","needs_md":"Implement dispatch reached its 4-attempt cap"}}
+{"state":"concluded","attempts":4,"attempt_budget":{"attempts":4,"resets":[]},"recut_refused_at":"2026-09-27T11:08:46Z","recut_refused_reason":"未找到学习事件与来源组的持久化实现","concluded_blocker_recovery":{"auto_exits":1,"last_episode":"2026-09-25T18:05:47Z","last_action":"needs-recut"},"run":{"outcome":"not-completed","concluded_at":"2026-09-27T11:12:03Z","needs_md":"Implement dispatch reached its 4-attempt cap"}}
 EOF
 PREREQUISITE_ISSUES_JSON='[{"number":500032,"title":"前置能力 [concluded-root-prerequisite-500071]: Learning events root","state":"CLOSED","stateReason":"COMPLETED","labels":[]}]'
 : > "$ROOT_WRITE_LOG"
@@ -671,8 +690,8 @@ assert_contains "completed prerequisite without disqualifying labels requeues pa
   "$(cat "$ROOT_WRITE_LOG")" "--add-label ready-for-agent"
 assert_eq "completed prerequisite records requeue action" ready-for-agent \
   "$(jq -r '.concluded_blocker_recovery.last_action' "$STATE_DIR/500071.json")"
-assert_eq "completed prerequisite id is persisted for loop detection" 500032 \
-  "$(jq -r '.concluded_blocker_recovery.prerequisite_issue' "$STATE_DIR/500071.json")"
+assert_eq "completed prerequisite persists its id and resets the shared budget with an audit record" '500032:0:1' \
+  "$(jq -r '[.concluded_blocker_recovery.prerequisite_issue,.attempt_budget.attempts,(.attempt_budget.resets|length)] | map(tostring) | join(":")' "$STATE_DIR/500071.json")"
 
 cat > "$TEST_HOME/repeated-prerequisite-root.json" <<'EOF'
 {"number":500072,"title":"Learning events root","state":"OPEN","labels":[{"name":"concluded"}],"blocking":{"nodes":[{"number":500082,"state":"OPEN"}]}}
@@ -1216,6 +1235,9 @@ spent_rc=0
 reconcile_blocking_issue_root "$(cat "$TEST_HOME/spent-advisor-route.json")" '[]' 2>/dev/null || spent_rc=$?
 assert_eq "spent ticket with an undeliverable question reaches the advisor" 0 "$spent_rc"
 assert_eq "advisor admission sees the new episode budget" admitted "$ADMISSION_RESULT"
+assert_eq "advisor admission reset is recorded before routing" \
+  $'4:0:product-decision:needs-advisor' \
+  "$(jq -r '[.attempt_budget.resets[-1].budget_from,.attempt_budget.attempts,.attempt_budget.resets[-1].reason_class,.attempt_budget.resets[-1].action] | map(tostring) | join(":")' "$STATE_DIR/500060.json")"
 
 real_reconcile="$(declare -f reconcile_blocking_issue_root)"
 SWEPT=""

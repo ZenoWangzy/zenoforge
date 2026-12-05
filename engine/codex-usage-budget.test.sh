@@ -117,8 +117,6 @@ assert_reserve_status 'usage-limit hold blocks launches until reset time' 75 wor
 fault_file="$ENV_FAULT_DIR/$(env_fault_key env:codex-usage-limit).log"
 assert_true 'usage-limit message records reset in environment fault ledger' grep -q 'env:codex-usage-limit.*reset' "$fault_file"
 
-# 2026-10-11: shipped defaults (8M/day, one hand reserving the whole 6M work share) refused every hand
-# dispatch. The defaults must leave room for at least ten concurrent hand reservations.
 default_hand_slots="$(env -u CODEX_DAILY_TOKEN_BUDGET -u CODEX_PRODUCTION_TOKEN_RESERVE -u CODEX_HAND_DISPATCH_RESERVATION_TOKENS \
   AGENT_HOME="$TMP/defaults-agent" bash -c 'source "$1/engine/lib.sh" >/dev/null 2>&1
     echo $(( (CODEX_DAILY_TOKEN_BUDGET - CODEX_PRODUCTION_TOKEN_RESERVE) / CODEX_HAND_DISPATCH_RESERVATION_TOKENS ))' _ "$ROOT")"

@@ -67,7 +67,7 @@ def parallel_gh_json(commands, timeout, fanout, batch_timeout, run_json, on_unav
     return results
 
 
-def git_revert_times(root, tip="HEAD", on_unavailable=None):
+def git_revert_times(root, tip="HEAD", on_unavailable=None, revert_shas=None):
     """Map reverted merge SHAs to their newest revert commit time on a Git tip."""
     timeout = 20
     def unavailable(reason):
@@ -76,7 +76,7 @@ def git_revert_times(root, tip="HEAD", on_unavailable=None):
 
     try:
         result = subprocess.run(
-            ["git", "-C", root, "log", "--format=%ct%x00%B%x1e", "--grep=This reverts commit", tip],
+            ["git", "-C", root, "log", "--format=%ct%x00%H%x00%B%x1e", "--grep=This reverts commit", tip],
             capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         unavailable(f"timeout {timeout}s")
@@ -87,19 +87,67 @@ def git_revert_times(root, tip="HEAD", on_unavailable=None):
     if result.returncode != 0:
         unavailable(f"rc {result.returncode}: {_error_text(result.stderr)}")
         return None
-    reverted = {}
+    revert_records = []
+    abbreviated_shas = set()
     for record in result.stdout.split("\x1e"):
-        epoch, separator, message = record.partition("\x00")
-        if not separator:
+        epoch, separator, rest = record.partition("\x00")
+        commit, separator_sha, message = rest.partition("\x00")
+        if not separator or not separator_sha:
             continue
         try:
             at = datetime.fromtimestamp(int(epoch.strip()), timezone.utc)
         except (ValueError, OverflowError, OSError):
             continue
-        for merge_sha in re.findall(r"This reverts commit ([0-9a-f]{40})\.", message):
-            if merge_sha not in reverted or at > reverted[merge_sha]:
-                reverted[merge_sha] = at
+        for marker_sha in re.findall(r"This reverts commit ([0-9a-f]{4,40})\.", message):
+            revert_records.append((marker_sha, at, commit))
+            if len(marker_sha) < 40:
+                abbreviated_shas.add(marker_sha)
+    resolved_shas = {}
+    if abbreviated_shas:
+        markers = sorted(abbreviated_shas)
+        try:
+            resolved = subprocess.run(
+                ["git", "-C", root, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                input="".join(f"{marker}\n" for marker in markers), capture_output=True,
+                text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            unavailable(f"timeout {timeout}s")
+            return None
+        except OSError as exc:
+            unavailable(f"os error: {_error_text(exc)}")
+            return None
+        if resolved.returncode != 0:
+            unavailable(f"rc {resolved.returncode}: {_error_text(resolved.stderr)}")
+            return None
+        resolved_lines = resolved.stdout.splitlines()
+        if len(resolved_lines) != len(markers):
+            unavailable("invalid output")
+            return None
+        for marker, line in zip(markers, resolved_lines):
+            object_sha, separator, object_type = line.partition(" ")
+            if separator and object_type == "commit" and re.fullmatch(r"[0-9a-f]{40}", object_sha):
+                resolved_shas[marker] = object_sha
+    reverted = {}
+    for marker_sha, at, commit in revert_records:
+        merge_sha = marker_sha if len(marker_sha) == 40 else resolved_shas.get(marker_sha)
+        if merge_sha and (merge_sha not in reverted or at > reverted[merge_sha]):
+            reverted[merge_sha] = at
+            if revert_shas is not None:
+                revert_shas[merge_sha] = commit
     return reverted
+
+
+def merge_revert_rate(merged_units, reverted_merge_times, reverted_revert_shas, now):
+    """Percent of units merged in the window whose merge SHA main reverted (None when none merged), and the reverted units."""
+    if reverted_merge_times is None:
+        return None, None
+    reverted = []
+    for unit, merged_at in merged_units:
+        merge_sha = unit.get("merge_sha") or unit.get("land_sha")
+        reverted_at = reverted_merge_times.get(merge_sha)
+        if reverted_at and merged_at <= reverted_at <= now:
+            reverted.append({"unit": unit.get("id"), "merge_sha": merge_sha, "revert_sha": (reverted_revert_shas or {}).get(merge_sha)})
+    return (100 * len(reverted) / len(merged_units) if merged_units else None), reverted
 
 
 def _save_rows(path, now, rows):

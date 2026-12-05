@@ -1,3 +1,4 @@
+source "$(dirname -- "${BASH_SOURCE[0]}")/bot-comment-markers.sh"
 
 # same_failure_streak <old_reason> <old_tail> <new_reason> <new_tail>
 # <old_streak> -> repeat count beyond the first failure. A first failure
@@ -192,8 +193,8 @@ implement_rerun_input_change() {
     echo "supervisor released the hold after the failure"
     return 0
   fi
-  if [ "$(jq -r --arg since "$since" --arg marker "$BOT_COMMENT_MARKER" \
-    '[.[] | select((.created_at // "") > $since and ((.body // "") | contains($marker) | not))] | length' <<< "$comments")" -gt 0 ]; then
+  if [ "$(jq -r --arg since "$since" --arg bot_marker_legacy "$BOT_COMMENT_MARKER_LEGACY" --arg bot_marker_neutral "$BOT_COMMENT_MARKER_NEUTRAL" \
+    "$(bot_comment_jq '[.[] | select((.created_at // "") > $since and (is_bot_comment(.body // "") | not))] | length')" <<< "$comments")" -gt 0 ]; then
     echo "new issue comment after the failure"
     return 0
   fi
@@ -222,7 +223,7 @@ implement_rerun_input_change() {
 # tick decision record.
 implement_blind_rerun_gate() {
   local n="$1" state records count first second stage1 stage2 reason1 reason2 since key1 key2 change comments
-  local decisive marker inbox_key paths_note
+  local decisive marker legacy_marker inbox_key paths_note
   BLIND_RERUN_DECISION=""
   state="$(state_read "$n" 2>/dev/null)" || return 1
   # A landing retry replays the rescued commit without a model call.
@@ -258,8 +259,11 @@ implement_blind_rerun_gate() {
   supervisor_inbox_append_once "$inbox_key" \
     "blind-rerun issue=#$n stage=$stage2 failures=2 since=$since reason=$(tr '\n' ' ' <<< "$decisive" | cut -c1-500) unblock=land-a-fix-touching[$paths_note]|comment-on-issue|change-env" \
     || echo "blind-rerun-gate: supervisor inbox write failed for #$n" >&2
-  marker="<!-- vecta-blind-rerun issue=#$n failure=$since -->"
-  if ! jq -e --arg marker "$marker" 'any(.[]; (.body // "") | contains($marker))' <<< "$comments" >/dev/null 2>&1; then
+  marker="<!-- zf-blind-rerun issue=#$n failure=$since -->"
+  legacy_marker="<!-- v""ecta-blind-rerun issue=#$n failure=$since -->"
+  if ! jq -e --arg marker "$marker" --arg legacy_marker "$legacy_marker" \
+    'any(.[]; (.body // "") | (contains($marker) or contains($legacy_marker)))' \
+    <<< "$comments" >/dev/null 2>&1; then
     guarded_issue_comment "$n" "$BOT_DISCLAIMER
 Blind-rerun gate: the last two implement runs failed at \`$stage2\` for the same reason, and nothing changed since (no main commit touching the failing area or run environment, no new issue comment, no environment change). Another run would repeat the failure, so this ticket is parked instead of redispatched.
 

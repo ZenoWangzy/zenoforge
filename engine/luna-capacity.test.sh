@@ -437,12 +437,12 @@ else
   failures=$((failures + 1))
 fi
 
-# (f) row 894: systemd reaps the cgroup the moment the run ends, so the wrapper samples memory.peak while the scoped
-# pid lives; the last sample still records after the cgroup directory is gone. No readable memory.peak at any time
-# records nothing and changes no exit status.
+# (f) row 894: systemd reaps the cgroup the moment the run ends, so the wrapper samples anon+shmem while the scoped
+# pid lives (page cache and memory.peak are ignored); the sample still records after the cgroup directory is gone.
+# No readable memory.stat at any time records nothing and changes no exit status.
 rm -f -- "$store" "$root/peak-sample" "$root/peak-none"
 mkdir -p "$worker_slice/luna-live.scope"
-printf '734003200\n' > "$worker_slice/luna-live.scope/memory.peak" # 700 MB
+printf '2147483648\n' > "$worker_slice/luna-live.scope/memory.peak"; printf 'anon 524288000\nfile 1073741824\nshmem 209715200\n' > "$worker_slice/luna-live.scope/memory.stat" # 500+200 MB
 sleep 60 & live_pid=$!
 luna_watch_scope_peak luna-live "$live_pid" "$root/peak-sample" &
 sampler_pid=$!
@@ -452,7 +452,7 @@ for _ in {1..50}; do
   sleep 0.1
 done
 if [[ "$sampled" == 734003200 ]]; then
-  printf 'PASS the sampler reads memory.peak while the scope lives\n'
+  printf 'PASS the sampler keeps anon+shmem, not page cache or memory.peak, while the scope lives\n'
 else
   printf 'FAIL the sampler read no peak while the scope lived: %s\n' "${sampled:-none}"
   failures=$((failures + 1))
@@ -487,5 +487,86 @@ else
 fi
 kill "$sampler_pid" 2>/dev/null || :
 wait "$sampler_pid" 2>/dev/null || :
+
+rm -f -- "$store"
+for n in 1 2 3 4 5 6 7 8 9 10; do record_peak luna "luna-p90-$n" 1000; done
+make_n_scopes 0
+unset LUNA_PRIORITY
+LUNA_WORKER_PEAK_MB=1200 LUNA_ADMIT_AVAIL_MB=4000 LUNA_MIN=1 LUNA_MAX=10 LUNA_RUNS_HARD_CAP=10
+LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0
+printf 'max 100000\n' > "$root/cgroup/zf.slice/cpu.max"
+printf '10737418240\n' > "$worker_slice/memory.high"
+printf '0\n' > "$worker_slice/memory.current"
+printf 'MemAvailable: 5427200 kB\n' > "$root/proc/meminfo"
+for n in 1 2 3 4; do
+  mkdir -p "$worker_slice/luna-young-$n.scope"
+  printf '%s\n' "$(( 200 * 1048576 ))" > "$worker_slice/luna-young-$n.scope/memory.current"
+done
+if box_has_room 0 luna; then
+  printf 'FAIL four young luna workers at 200MB of a 1000MB p90 peak let a 4000MB floor admit\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *"effective 3300MB"* ]]; then
+  printf 'PASS four young luna workers at 200MB of a 1000MB p90 peak hold a 4000MB floor on the largest single gap (5300-1200-800)\n'
+else
+  printf 'FAIL young worker hold refused for the wrong reason: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+for n in 1 2 3 4; do printf '%s\n' "$(( 1000 * 1048576 ))" > "$worker_slice/luna-young-$n.scope/memory.current"; done
+if box_has_room 0 luna; then
+  printf 'PASS the same four luna workers at their 1000MB p90 peak admit per today rule\n'
+else
+  printf 'FAIL four luna workers at peak: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+make_n_scopes 0
+
+rm -f -- "$store"
+for mb in 300 400 500 500 500 600 700 900 1353 1400; do record_peak luna "luna-oc-$mb" "$mb"; done
+make_n_scopes 0
+printf 'MemAvailable: %s kB\n' "$(( 6139 * 1024 ))" > "$root/proc/meminfo"
+for n in 1 2 3; do
+  mkdir -p "$worker_slice/luna-oc-run-$n.scope"
+  printf '%s\n' "$(( 140 * 1048576 ))" > "$worker_slice/luna-oc-run-$n.scope/memory.current"
+done
+gap=$(growth_gap_mb)
+if [[ "$gap" == 1213 ]] && (( gap < 3 * (1353 - 140) )); then
+  printf 'PASS three workers at 140MB of a 1353MB p90 reserve the largest single gap 1213MB, not the sum 3639MB\n'
+else
+  printf 'FAIL overcommit gap: got %s, want 1213\n' "$gap"
+  failures=$((failures + 1))
+fi
+LUNA_PRIORITY=hotfix
+if box_has_room 0 luna; then
+  printf 'PASS with 6139MB available the same three workers admit a hotfix\n'
+else
+  printf 'FAIL hotfix refused with 6139MB available: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+unset LUNA_PRIORITY
+for mb in 500 510 520 530 540 550 560 570 760 900; do record_peak zc "zc-oc-$mb" "$mb"; done
+make_n_scopes 0
+mkdir -p "$worker_slice/luna-zc-demo-4242.scope"
+printf '%s\n' "$(( 100 * 1048576 ))" > "$worker_slice/luna-zc-demo-4242.scope/memory.current"
+gap=$(growth_gap_mb)
+if [[ "$gap" == 660 ]]; then
+  printf 'PASS a luna-zc-* scope at 100MB is charged at the zc p90 760, not the luna 1353\n'
+else
+  printf 'FAIL luna-zc scope gap: got %s, want 660\n' "$gap"
+  failures=$((failures + 1))
+fi
+make_n_scopes 0
+for mb in 600 700 800 900 1000 1100 1200 1300 1400 1500; do record_peak sched "sched-oc-$mb" "$mb"; done
+make_n_scopes 0
+rm -rf -- "$worker_slice"/sched-oc-*.scope
+mkdir -p "$worker_slice/run-p4242-i99.scope"
+printf '%s\n' "$(( 100 * 1048576 ))" > "$worker_slice/run-p4242-i99.scope/memory.current"
+gap=$(growth_gap_mb)
+if [[ "$gap" == 1300 ]]; then
+  printf 'PASS a scheduler run-p scope at 100MB counts against the sched p90 1400\n'
+else
+  printf 'FAIL run-p scope gap: got %s, want 1300\n' "$gap"
+  failures=$((failures + 1))
+fi
+rm -rf -- "$worker_slice"/run-p*.scope
 
 (( failures == 0 )) || exit 1

@@ -153,6 +153,9 @@ elif [[ "$1 $2" == "api repos/"* ]]; then
 elif [[ "$1 $2" == "api --paginate" && " $* " == *"/actions/runners?per_page=100 "* ]]; then
   echo runner >> "$FAKE_GH_LOG"
   echo '{"runners":[{"name":"fixture","status":"online","busy":false,"labels":[{"name":"cihost-ci"}]},{"name":"fixture-suites","status":"online","busy":false,"labels":[{"name":"lane-x"}]}]}'
+elif [[ "$1 $2" == "run view" ]]; then
+  echo "run-view:$3" >> "$FAKE_GH_LOG"
+  if [[ "$3" == 101 ]]; then echo '{"status":"completed"}'; else echo '{"status":"queued"}'; fi
 elif [[ "$1 $2" == "api search/issues" ]]; then
   printf '%s\n' "$*" >> "$FAKE_PR_LOG"
   [[ " $* " != *" --slurp "* || " $* " != *" --jq "* ]] || { echo 'the --slurp option is not supported with --jq' >&2; exit 1; }
@@ -191,6 +194,13 @@ jq -n --arg timestamp "$pause_since" \
   '{reason:"refactor",caller:"operator",issue:"none",provider:"none",model:"none",timestamp:$timestamp}' > "$AGENT_HOME/PAUSE"
 printf '{"reason":"marker in ZF_HOME","timestamp":"%s"}\n' "$pause_since" > "$ZF_HOME/PAUSE"
 printf '{"reason":"marker in ZF_FACTORY_HOME","timestamp":"%s"}\n' "$pause_since" > "$ZF_FACTORY_HOME/PAUSE"
+jq -n --arg tick "$(iso now)" --arg stale_created "$(iso '-8 minutes')" --arg stale_updated "$(iso '-7 minutes')" \
+  --arg live_created "$(iso '-4 minutes')" --arg live_updated "$(iso '-3 minutes')" --arg expired_created "$(iso '-20 minutes')" \
+  '{schema:1,tick:$tick,prs:[],unfinished_runs:[
+    {databaseId:101,status:"queued",createdAt:$stale_created,updatedAt:$stale_updated},
+    {databaseId:102,status:"queued",createdAt:$live_created,updatedAt:$live_updated},
+    {databaseId:103,status:"queued",createdAt:$expired_created,updatedAt:$expired_created}
+  ],main_runs:{},infra_runs:[]}' > "$a/pr-run-snapshot.json"
 
 # 1. 全部可用：阶段计数 / 滞留 / 顾问 / triage / 发布；每个数字都有标准和状态
 mkfifo "$sup/unrelated.worker.log"
@@ -220,6 +230,12 @@ sed 's/^window.DASH=//; s/;$//' "$f/partial-first.js" | jq -e \
 [[ $(grep -c '^runner$' "$FAKE_GH_LOG") == 1 ]] || fail 'dashboard did not make one keyed runner read'
 run
 [[ $(grep -c '^runner$' "$FAKE_GH_LOG") == 1 ]] || fail 'dashboard refetched runners before the shared five-minute TTL'
+sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
+  jq -e '.ci_live.values.queued_runs == 1' >/dev/null \
+  || fail 'queued run count included an expired entry or a run whose authoritative state is completed'
+grep -Fxq 'run-view:101' "$FAKE_GH_LOG" || fail 'dashboard did not reconcile the stale queued entry with run detail'
+grep -Fxq 'run-view:102' "$FAKE_GH_LOG" || fail 'dashboard did not count a live queued run confirmed by run detail'
+! grep -Fxq 'run-view:103' "$FAKE_GH_LOG" || fail 'dashboard fetched an expired queued entry'
 out="$(front)"
 sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
   jq -e '.ci_live.pools.PR.total == 2 and .ci_live.pools.PR.online == 2' >/dev/null \
@@ -539,32 +555,32 @@ import json, sys
 sys.path.insert(0, sys.argv[1]); import dashboard_titles
 cache_path = sys.argv[2]
 with open(cache_path, "w", encoding="utf-8") as cache:
-    json.dump({"zenowangzy/zenoforge": {"555": "Zenoforge title"}}, cache)
-rows = [{"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/zenoforge"},
-        {"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/vecta"}]
+    json.dump({"fixture-owner/title-fixture-one": {"555": "Fixture one title"}}, cache)
+rows = [{"issue": 555, "task": "opt-i555", "repo": "fixture-owner/title-fixture-one"},
+        {"issue": 555, "task": "opt-i555", "repo": "fixture-owner/title-fixture-two"}]
 calls = []
 def fetch(argv, timeout):
     calls.append(argv)
     fields = [argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-F"]
-    assert "owner=ZenoWangzy" in fields and "name=vecta" in fields, fields
-    return json.dumps({"data": {"repository": {"r555": {"title": "VectA title"}}}})
+    assert "owner=fixture-owner" in fields and "name=title-fixture-two" in fields, fields
+    return json.dumps({"data": {"repository": {"r555": {"title": "Fixture two title"}}}})
 
-dashboard_titles.fill_titles(rows, {}, cache_path, fetch, "ZenoWangzy/zenoforge")
-assert [row["task"] for row in rows] == ["Zenoforge title", "VectA title"], rows
+dashboard_titles.fill_titles(rows, {}, cache_path, fetch, "fixture-owner/title-fixture-one")
+assert [row["task"] for row in rows] == ["Fixture one title", "Fixture two title"], rows
 assert len(calls) == 1, calls
 with open(cache_path, encoding="utf-8") as cache_file:
     cache = json.load(cache_file)
-assert cache["zenowangzy/zenoforge#555"] == "Zenoforge title", cache
-assert cache["zenowangzy/vecta#555"] == "VectA title", cache
+assert cache["fixture-owner/title-fixture-one#555"] == "Fixture one title", cache
+assert cache["fixture-owner/title-fixture-two#555"] == "Fixture two title", cache
 
-cached_rows = [{"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/zenoforge"},
-               {"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/vecta"}]
+cached_rows = [{"issue": 555, "task": "opt-i555", "repo": "fixture-owner/title-fixture-one"},
+               {"issue": 555, "task": "opt-i555", "repo": "fixture-owner/title-fixture-two"}]
 dashboard_titles.fill_titles(cached_rows, {}, cache_path,
                              lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")), "")
-assert [row["task"] for row in cached_rows] == ["Zenoforge title", "VectA title"], cached_rows
+assert [row["task"] for row in cached_rows] == ["Fixture one title", "Fixture two title"], cached_rows
 
-batch_rows = [{"issue": number, "task": f"opt-i{number}", "repo": f"ZenoWangzy/{repo}"}
-              for repo in ("zenoforge", "vecta") for number in (555, 556)]
+batch_rows = [{"issue": number, "task": f"opt-i{number}", "repo": f"fixture-owner/{repo}"}
+              for repo in ("title-fixture-one", "title-fixture-two") for number in (555, 556)]
 batch_repos = []
 def fetch_batch(argv, timeout):
     fields = [argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-F"]
@@ -572,13 +588,13 @@ def fetch_batch(argv, timeout):
     query = next(argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-f")
     assert "r555:issueOrPullRequest" in query and "r556:issueOrPullRequest" in query, query
     batch_repos.append(repo)
-    title = "Zenoforge" if repo == "zenoforge" else "VectA"
+    title = "Fixture one" if repo == "title-fixture-one" else "Fixture two"
     return json.dumps({"data": {"repository": {
         "r555": {"title": f"{title} 555"}, "r556": {"title": f"{title} 556"}}}})
 
 dashboard_titles.fill_titles(batch_rows, {}, cache_path + ".batch", fetch_batch, "")
-assert batch_repos == ["vecta", "zenoforge"], batch_repos
-assert [row["task"] for row in batch_rows] == ["Zenoforge 555", "Zenoforge 556", "VectA 555", "VectA 556"], batch_rows
+assert batch_repos == ["title-fixture-one", "title-fixture-two"], batch_repos
+assert [row["task"] for row in batch_rows] == ["Fixture one 555", "Fixture one 556", "Fixture two 555", "Fixture two 556"], batch_rows
 print("dashboard fill_titles scopes titles and batches missing issues by repo: PASS")
 CHECK
 

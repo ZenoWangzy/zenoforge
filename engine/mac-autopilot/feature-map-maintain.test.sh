@@ -26,24 +26,16 @@ printf '# Ontology\n' > "$repo/.agents/skills/feature-map-check/features/ontolog
 
 node - "$repo/.zenoforge/state/feature-map.json" <<'NODE'
 const fs = require('node:fs');
-const ids = [
-  'dispatch-sheet', 'dispatch-sheet-stated-warehouse', 'received-order',
-  'pending-confirmation-reminder', 'settle-price', 'dispatch-freetext',
-  'dispatch-edit', 'cash-receipt', 'transfer', 'photo-entry', 'q-inventory',
-  'q-receivable', 'proactive-daily-skip', 'q-daily-sheet', 'q-loss-rate',
-  'q-sales', 'personal-wechat-web-fallback', 'personal-wechat-ambiguous-web-fallback',
-  'a2a-roundtrip', 'personal-daily-dashboard', 'page-chat', 'page-admin', 'page-ontology',
-];
-const features = Object.fromEntries(ids.map((id) => [id, {
-  path: id === 'page-admin' ? '/admin' : id === 'page-ontology' ? '/admin/ontology' : '/chat/',
-  selector: id === 'page-admin' ? 'body' : id === 'page-ontology' ? 'button,[role=tab],a' : '#chat-input',
-}]));
+const features = {
+  'synthetic-chat': { path: '/chat/', selector: '#chat-input' },
+  'synthetic-chat-secondary': { path: '/chat/', selector: '#chat-input' },
+  'synthetic-admin': { path: '/admin', selector: 'body' },
+  'synthetic-ontology': { path: '/admin/ontology', selector: 'button,[role=tab],a' },
+};
 fs.writeFileSync(process.argv[2], JSON.stringify({ version: 1, features }, null, 2));
 NODE
 cp "$repo/.zenoforge/state/feature-map.json" "$fixture/feature-map-valid.json"
 
-[[ "$(jq '.features | length' "$repo/.zenoforge/state/feature-map.json")" == 23 ]] \
-  || fail 'fixture must cover the 23 existing VectA feature-map entries'
 printf '{"feature_map":{}}\n' > "$repo/.zenoforge/night.json"
 if feature_map_maintenance_target "$repo" >/dev/null; then
   fail 'feature-map maintenance ran without a configured skill directory'
@@ -77,11 +69,11 @@ drift_report="$(feature_map_drift_report "$repo")" || fail 'feature map drift re
 [[ "$drift_report" != *"$repo"* && "$drift_report" != *'ZF_REPO_DIR'* ]] \
   || fail "feature map drift report exposed an environment path: $drift_report"
 
-jq '.features["dispatch-sheet"].selector = "#injected-drift"' \
+jq '.features["synthetic-chat"].selector = "#injected-drift"' \
   "$repo/.zenoforge/state/feature-map.json" > "$fixture/feature-map.json"
 mv "$fixture/feature-map.json" "$repo/.zenoforge/state/feature-map.json"
 drift="$(feature_map_selector_drift "$repo")" || fail 'drifted feature map could not be read'
-[[ "$drift" == *'path=/chat/'* && "$drift" == *'feature=dispatch-sheet'* \
+[[ "$drift" == *'path=/chat/'* && "$drift" == *'feature=synthetic-chat'* \
   && "$drift" == *'selector=#injected-drift'* && "$drift" == *'expected=#chat-input'* ]] \
   || fail "injected selector drift was not reported: $drift"
 printf '%s\n' "$drift"
@@ -89,7 +81,7 @@ printf '%s\n' "$drift"
 report="$(feature_map_drift_report "$repo")" || fail 'selector drift report could not be read'
 [[ "$(jq -r '.selector_outlier | length' <<<"$report")" == 1 ]] \
   || fail "selector outlier was not included in the structured report: $report"
-[[ "$report" == *'dispatch-sheet'* && "$report" == *'#injected-drift'* ]] \
+[[ "$report" == *'synthetic-chat'* && "$report" == *'#injected-drift'* ]] \
   || fail "structured selector outlier omitted feature evidence: $report"
 
 printf '{\n' > "$repo/.zenoforge/state/feature-map.json"
@@ -112,10 +104,10 @@ clean="$(feature_map_selector_drift "$repo")" || fail 'restored feature map coul
 [[ -z "$clean" ]] || fail 'restored clean feature map still reported drift'
 grep -Fq 'feature_map_maintenance_schedule' "$engine_dir/engine/mac-autopilot/scheduler.d/locks-views.sh" \
   || fail 'full scheduler views do not schedule the maintenance pass'
-grep -Fq '.agents/skills/verify-vecta/SKILL.md' "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md" \
-  || fail 'engine-side maintenance prompt does not use the VectA skill path'
-if grep -Fq '.cursor/skills/' "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md"; then
-  fail 'engine-side maintenance prompt still uses Cursor skill paths'
+grep -Fq '{{FEATURE_MAP_SKILL_DIR}}/SKILL.md' "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md" \
+  || fail 'engine-side maintenance prompt does not mark its configured skill path'
+if grep -Fq '.agents/skills/verify-vecta' "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md"; then
+  fail 'engine-side maintenance prompt still uses a built-in project skill path'
 fi
 echo 'feature-map-maintain scheduling: wired'
 
@@ -125,7 +117,8 @@ schedule_log="$schedule_runtime/feature-map-maintain.log"
 worker_done="$fixture/worker.done"
 worker_scratch="$fixture/worker-scratch"
 mkdir -p "$schedule_runtime" "$schedule_engine/engine/bin" "$schedule_engine/engine/mac-autopilot"
-printf 'fixture prompt\n' > "$schedule_engine/engine/mac-autopilot/feature-map-maintain.prompt.md"
+cp "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md" \
+  "$schedule_engine/engine/mac-autopilot/feature-map-maintain.prompt.md"
 cat > "$schedule_engine/engine/bin/worker" <<'EOF'
 printf 'fresh worker output\n'
 printf 'done\n' > "$WORKER_TEST_DONE"
@@ -141,6 +134,17 @@ printf 'older generation\n' > "$schedule_log.1"
 feature_map_maintenance_schedule full
 for _ in {1..50}; do [[ -e "$worker_done" ]] && break; sleep 0.1; done
 [[ -e "$worker_done" ]] || fail 'scheduled feature-map worker did not finish'
+generated_prompt="$schedule_runtime/feature-map-maintain.prompt.md"
+grep -Fq "Use \`.agents/skills/feature-map-check/SKILL.md\` as the project-local verification skill" "$generated_prompt" \
+  || fail 'generated prompt did not use the configured skill directory in its locate instructions'
+grep -Fq "Only edit \`.agents/skills/feature-map-check\` and verified selector fields" "$generated_prompt" \
+  || fail 'generated prompt did not use the configured skill directory in its edit-scope instructions'
+if grep -Fq '{{FEATURE_MAP_SKILL_DIR}}' "$generated_prompt"; then
+  fail 'generated prompt retained an unresolved skill-directory placeholder'
+fi
+if grep -Fq '.agents/skills/verify-vecta' "$generated_prompt"; then
+  fail 'generated prompt retained the built-in project-specific skill directory'
+fi
 [[ "$(cat "$schedule_log.1")" == 'completed worker output exceeds the configured limit' ]] \
   || fail 'completed oversized worker output was not rotated into the single .1 generation'
 [[ "$(cat "$schedule_log")" == 'fresh worker output' ]] \

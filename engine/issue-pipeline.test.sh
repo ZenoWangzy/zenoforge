@@ -2853,7 +2853,11 @@ BUDGET_DISPATCH_OUT="$(
   }
   issue_model_failure_backoff_remaining() { echo 0; }
   agent_implement_dispatch_resources_allow() { return 0; }
+  efficiency_metrics_sync_issue_lifecycle() { :; }
   recover_stale_policy_unit() { return 1; }
+  record_run_decision() { :; }
+  recorded_failure_reason_from_state() { echo 'shared budget fixture failure'; }
+  conclude_run() { :; }
   pipeline_claim_begin() { PIPELINE_CLAIM_KEY="issue:$1"; PIPELINE_CLAIM_STAGE="$2"; PIPELINE_CLAIM_UNIT="$3"; PIPELINE_CLAIM_OWNER=budget-fixture; }
   coord_assert_owned() { return 0; }
   pipeline_claim_drop() { :; }
@@ -2878,6 +2882,9 @@ BUDGET_DISPATCH_OUT="$(
   mkdir -p "$STATE_DIR"
   state_merge 991301 '.risk_class = "P2" | .level = "L2" | .state = "ready-for-agent"'
   state_merge 991303 'now as $now | .risk_class = "P2" | .level = "L2" | .state = "ready-for-agent" | .issue_spend_budget = {routed_at:($now - 3600 | todate),window_end:($now + 82800 | todate),calls:10,tokens:2200000,repeat_count:0}'
+  state_merge 991304 '.attempt_budget.attempts = 4 | .state = "ready-for-agent"'
+  state_merge 991305 '.attempt_budget.attempts = 4 | .state = "needs-recut"'
+  state_merge 991307 '.attempt_budget.attempts = 4 | .state = "advisor"'
   ROUTE_WRITES="$BUDGET_HOME/routes.log"
   BUDGET_COMMENT_PRESENT=0
   PRIOR_SPEND_COMMENT_COUNT=0
@@ -2930,10 +2937,28 @@ BUDGET_DISPATCH_OUT="$(
   normal_status=0; dispatch_policy_unit implement 991302 ready-for-agent 1 || normal_status=$?
   recut_status=0; dispatch_policy_unit recut 991301 needs-recut || recut_status=$?
   prior_status=0; dispatch_policy_unit implement 991303 ready-for-agent 1 || prior_status=$?
+  cap_implement_status=0; dispatch_policy_unit implement 991304 ready-for-agent 1 || cap_implement_status=$?
+  cap_recut_status=0; dispatch_policy_unit recut 991305 needs-recut || cap_recut_status=$?
+  cap_advisor_status=0; advisor_retry_admission 991307 || cap_advisor_status=$?
+  recut_parent_has_open_child() { return 1; }
+  issue_transition() { state_merge "$1" "$4"; }
+  state_merge 991306 '.attempts = 0 | .model_policy = {unit:"implement",step:"work",active:{unit:"implement",step:"work",model_started:false}}'
+  state_bump_attempts 991306
+  model_policy_mark_started 991306 implement
+  model_policy_mark_started 991306 implement
+  state_requeue 991306 "" first-requeue
+  state_merge 991306 '.model_policy = {unit:"recut",step:"work",active:{unit:"recut",step:"work",model_started:false}}'
+  model_policy_mark_started 991306 recut
+  state_requeue 991306 "" second-requeue
+  state_merge 991306 '.attempts = 0 | .model_policy = {unit:"implement",step:"work",active:{unit:"implement",step:"work",model_started:false}}'
+  state_bump_attempts 991306
+  model_policy_mark_started 991306 implement
+  cycle_budget="$(state_attempt_budget_attempts 991306)"
   prior_state="$(state_read 991303)"
   prior_comments="$(grep -c 'gh issue comment 991303' "$ROUTE_WRITES" || true)"
-  printf 'OVER=%s,%s ROUTES=%s,%s NORMAL=%s RECUT=%s DISPATCHES=%s PRIOR=%s PRIOR_HOLD=%s PRIOR_WINDOW_MATCH=%s PRIOR_COMMENTS=%s PRIOR_SPEND_COMMENTS=%s PRIOR_GATE=%s PRIOR_OBJECT_MATCH=%s\n' \
+  printf 'OVER=%s,%s ROUTES=%s,%s NORMAL=%s RECUT=%s DISPATCHES=%s CAP=%s,%s,%s CYCLE=%s PRIOR=%s PRIOR_HOLD=%s PRIOR_WINDOW_MATCH=%s PRIOR_COMMENTS=%s PRIOR_SPEND_COMMENTS=%s PRIOR_GATE=%s PRIOR_OBJECT_MATCH=%s\n' \
     "$first_status" "$second_status" "$label_writes" "$comment_writes" "$normal_status" "$recut_status" "$BUDGET_DISPATCH_COUNT" \
+    "$cap_implement_status" "$cap_recut_status" "$cap_advisor_status" "$cycle_budget" \
     "$prior_status" "$(jq -r '.hold.kind // empty' <<< "$prior_state")" \
     "$(jq -r '.issue_spend_budget.window_end == .hold.expires_at' <<< "$prior_state")" "$prior_comments" \
     "$PRIOR_SPEND_COMMENT_COUNT" "$(jq -r '.implement_tick_decision.gate // empty' <<< "$prior_state")" \
@@ -2942,7 +2967,7 @@ BUDGET_DISPATCH_OUT="$(
 # The budget route sends an oversized ticket to recut; the recut itself must
 # still dispatch (issues 1983 and 1703 sat in needs-recut until the window rolled).
 assert_contains "over-budget ticket does not dispatch and routes once; normal ticket and the over-budget recut still dispatch" \
-  "$BUDGET_DISPATCH_OUT" 'OVER=80,80 ROUTES=1,2 NORMAL=0 RECUT=0 DISPATCHES=2'
+  "$BUDGET_DISPATCH_OUT" 'OVER=80,80 ROUTES=1,2 NORMAL=0 RECUT=0 DISPATCHES=2 CAP=78,78,10 CYCLE=3'
 assert_contains "prior in-window budget route archives durable hold metadata without repeating budget comment" \
   "$BUDGET_DISPATCH_OUT" 'PRIOR=80 PRIOR_HOLD=spend-budget PRIOR_WINDOW_MATCH=true PRIOR_COMMENTS=1 PRIOR_SPEND_COMMENTS=0'
 assert_contains "budget skip records spend-budget gate and its window end" \
@@ -3060,8 +3085,6 @@ run_env_proxy_site() (
 )
 assert_eq "the three inline issue-pipeline systemd-run sites carry NO_PROXY and the Node env-proxy opt-in" 3 \
   "$(grep -c -- '-E PATH -E https_proxy -E HTTPS_PROXY -E http_proxy -E HTTP_PROXY -E no_proxy -E NO_PROXY -E NODE_USE_ENV_PROXY' "$PIPELINE_SRC")"
-# 2026-11-13: the triage units lacked TYPESAFE_ENV_FILE, so intake-priority logged "skipped (missing-typesafe-key)"
-# 89 times in 30 h and no vecta issue got a priority label. Stage and triage-batch units import it.
 assert_eq 'the stage and triage-batch systemd-run sites import TYPESAFE_ENV_FILE' 2 \
   "$(grep -c -- '-E ZF_ROADMAP_TREE_CACHE_FILE -E TYPESAFE_ENV_FILE' "$PIPELINE_SRC")"
 assert_eq 'the advisor batch site takes the shared unit environment' 1 "$(grep -Fc '"${ZF_ADVISOR_BATCH_UNIT_ENV[@]}"' "$PIPELINE_SRC")"
@@ -3270,8 +3293,6 @@ assert_contains "reconciliation recognizes the existing legacy comment and does 
 assert_contains "a different merged PR gets its own waiting-release comment" \
   "$MERGED_REOPEN_OUT" 'different-pr-comment-writes=1 comments=2'
 rm -rf "$MERGED_REOPEN_HOME"
-# head's codex-unavailable-until hold: the advisor leg is held with one log line, and it runs before any dispatch,
-# quarantine or canary. A temp marker only; the real ~/.vecta-agent file is never touched.
 HOLD_HOME="$(mktemp -d)"
 CODEX_UNAVAILABLE_MARKER_FILE="$HOLD_HOME/codex-unavailable-until"
 eval "$(sed -n '/^codex_unavailable_until() {/,/^}/p' "$SCRIPT_DIR/lib.d/codex-budget.sh")"

@@ -42,7 +42,6 @@ if sed -n '/^agent_implement_dispatch_resources_allow() {/,/^}/p' "$SCRIPT_DIR/l
   exit 1
 fi
 
-# Host capacity.env beats a multiplier inherited from the credentials env (2026-10-06 FIFO head-of-line wait).
 capacity_home="$(mktemp -d)"
 printf 'AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER=4\n' > "$capacity_home/capacity.env"
 [ "$(AGENT_HOME="$capacity_home" AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER=2 bash -c 'source "$1/lib.sh" >/dev/null 2>&1; echo "$AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER"' _ "$SCRIPT_DIR")" = 4 ] || {

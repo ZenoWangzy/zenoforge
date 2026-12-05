@@ -109,6 +109,7 @@ echo 9000 > "$NEXT"; : > "$ACTIONS"; : > "$DB/pr-body-unreadable"; printf '711\n
 
 source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+pr_branch_writer_gate() { return 0; }
 A="$MAC_AUTOPILOT_RUNTIME_DIR"
 # The stub must load after the scheduler: core.sh's own gh() wrapper (call counting
 # around `command gh`) would otherwise shadow it and every census would hit real gh.

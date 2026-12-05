@@ -5,25 +5,120 @@ import { fileURLToPath } from 'node:url';
 import { validateReservedRunners } from './ci-reserved-runners.mjs';
 import { ciTargetConfig } from './ci-target-config.mjs';
 
-// shortcut: inline runs-on selectors only; add YAML parsing when block selectors appear.
+function indentation(line) {
+  return line.match(/^\s*/)[0].length;
+}
+
+function withoutYamlComment(value) {
+  let quote;
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    if (quote) {
+      if (quote === '"' && character === '\\') {
+        index += 1;
+      } else if (character === quote) {
+        if (quote === "'" && value[index + 1] === quote) index += 1;
+        else quote = undefined;
+      }
+    } else if (character === '"' || character === "'") {
+      quote = character;
+    } else if (character === '#' && (index === 0 || /\s/.test(value[index - 1]))) {
+      return value.slice(0, index).trimEnd();
+    }
+  }
+  return value.trimEnd();
+}
+
 export function workflowSelectors(source) {
   const jobs = {};
-  for (const [index, line] of source.split('\n').entries()) {
-    const match = line.match(/^\s*runs-on:[ \t]*(.*)$/);
-    if (!match) continue;
-    const selector = match[1].trim();
-    const labels = [];
-    assert.ok(selector.startsWith('[') && selector.endsWith(']'), `line ${index + 1}: unsupported runs-on selector`);
-    const content = selector.slice(1, -1);
-    const token = /\s*(?:"([^"]*)"|'([^']*)'|([^,'"\s][^,]*?))\s*(?:,|$)/gy;
-    while (token.lastIndex < content.length) {
-      const value = token.exec(content);
-      assert.ok(value, `line ${index + 1}: unsupported runs-on labels`);
-      labels.push(value[1] ?? value[2] ?? value[3]);
+  const lines = source.split(/\r?\n/);
+  let jobsIndent;
+  let job;
+  let jobIndent;
+  let jobFieldsIndent;
+  for (const [index, line] of lines.entries()) {
+    const content = withoutYamlComment(line);
+    const indent = indentation(line);
+    if (/^\s*jobs:[ \t]*$/.test(content) && (jobsIndent === undefined || indent <= jobsIndent)) {
+      jobsIndent = indent;
+      job = undefined;
+      jobIndent = undefined;
+      jobFieldsIndent = undefined;
+      continue;
     }
-    jobs[`line-${index + 1}`] = { 'runs-on': labels };
+    if (jobsIndent === undefined) continue;
+    if (!content.trim()) continue;
+    if (indent <= jobsIndent) {
+      jobsIndent = undefined;
+      job = undefined;
+      jobIndent = undefined;
+      jobFieldsIndent = undefined;
+      continue;
+    }
+    const entry = content.match(/^\s*([A-Za-z_][A-Za-z0-9_-]*):[ \t]*$/);
+    if (entry && (jobIndent === undefined || indent <= jobIndent)) {
+      job = entry[1];
+      jobIndent = indent;
+      jobFieldsIndent = undefined;
+      continue;
+    }
+    if (job && indent > jobIndent && jobFieldsIndent === undefined) jobFieldsIndent = indent;
+    const match = content.match(/^(\s*)runs-on:[ \t]*(.*)$/);
+    if (!match) continue;
+    assert.ok(indent === jobFieldsIndent && job, `line ${index + 1}: runs-on has no named job`);
+    const selector = match[2].trim();
+    const labels = selector
+      ? selector.startsWith('[') && selector.endsWith(']')
+        ? inlineSelectorLabels(selector, job)
+        : [scalarSelector(selector, job)]
+      : blockSelectorLabels(lines, index + 1, indent, job);
+    jobs[job] = { 'runs-on': labels };
   }
   return { jobs };
+}
+
+function scalarSelector(value, job) {
+  const selector = value.trim();
+  assert.ok(selector, `${job}: unsupported runs-on selector`);
+  if (selector.startsWith('[') || selector.endsWith(']')) {
+    assert.fail(`${job}: unsupported runs-on selector`);
+  }
+  if (selector.startsWith('"') || selector.startsWith("'")) {
+    assert.ok(selector.endsWith(selector[0]), `${job}: unsupported runs-on selector`);
+    const label = selector.slice(1, -1);
+    assert.ok(label, `${job}: unsupported runs-on selector`);
+    return label;
+  }
+  assert.ok(!selector.endsWith('"') && !selector.endsWith("'"), `${job}: unsupported runs-on selector`);
+  return selector;
+}
+
+function inlineSelectorLabels(selector, job) {
+  const labels = [];
+  const content = selector.slice(1, -1);
+  const token = /\s*(?:"([^"]*)"|'([^']*)'|([^,'"\s][^,]*?))\s*(?:,|$)/gy;
+  while (token.lastIndex < content.length) {
+    const value = token.exec(content);
+    assert.ok(value, `${job}: unsupported runs-on labels`);
+    labels.push(value[1] ?? value[2] ?? value[3]);
+  }
+  assert.ok(labels.length, `${job}: unsupported runs-on labels`);
+  return labels;
+}
+
+function blockSelectorLabels(lines, start, indent, job) {
+  const labels = [];
+  for (const line of lines.slice(start)) {
+    const content = withoutYamlComment(line);
+    if (!content.trim()) continue;
+    const lineIndent = indentation(line);
+    const item = content.match(/^\s*-\s*(.+?)\s*$/);
+    if (lineIndent < indent || (lineIndent === indent && !item)) break;
+    assert.ok(item, `${job}: unsupported runs-on selector`);
+    labels.push(scalarSelector(item[1], job));
+  }
+  assert.ok(labels.length, `${job}: unsupported runs-on selector`);
+  return labels;
 }
 
 export function validateRunnerLanes(runners, workflows, priorityPr = '', targetConfig = ciTargetConfig()) {

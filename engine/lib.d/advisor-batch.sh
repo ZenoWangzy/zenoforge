@@ -54,6 +54,20 @@ advisor_hold_clock() {
 
 # --- advisor leg helpers shared between run-advisor.sh (one ticket) and ----
 # --- run-advisor-batch.sh (many tickets in one call) -----------------------
+advisor_batch_attempt_budget_admission() {
+  local n="$1"
+  issue_attempt_budget_admission "$n" || {
+    BATCH_SELECTION_GATES["$n"]=attempt-budget
+    release_ticket_lock "$n"
+    return 1
+  }
+}
+
+advisor_batch_log_trimmed_prompt() {
+  local n="$1"
+  echo "run-advisor-batch: #$n -- trimmed for batch prompt: issue ${RAW_ISSUE_LEN}->${#ISSUE_JSON} chars ($((ORIG_COMMENT_COUNT - KEPT_COMMENT_COUNT)) of $ORIG_COMMENT_COUNT comment(s) dropped as this pipeline's own), prior_state ${RAW_PRIOR_LEN}->${#PRIOR} chars" >&2
+}
+
 # Both moved here 2026-09-16 when the batch sweep was built: they were
 # originally local to run-advisor.sh, but the batch leg needs the identical
 # POLICY (what counts as a risky footprint, how a corrected classification
@@ -214,8 +228,8 @@ $old_brief"
 advisor_prune_own_comments() {
   local issue_json="$1"
   [ -n "$issue_json" ] || issue_json='{}'
-  jq -c --arg prefix "$BOT_DISCLAIMER" \
-    '.comments |= ((. // []) | map(select((.body // "") | startswith($prefix) | not)))' \
+  jq -c --arg prefix "$BOT_DISCLAIMER" --arg legacy_prefix "$BOT_DISCLAIMER_LEGACY" \
+    '.comments |= ((. // []) | map(select(((.body // "") | (startswith($prefix) or startswith($legacy_prefix))) | not)))' \
     <<< "$issue_json"
 }
 

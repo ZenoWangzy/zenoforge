@@ -296,7 +296,7 @@ $excerpt
 验收：定位并修复未处理错误根因；添加回归证据，区分真实测试失败与测试结束后的进程错误。
 
 $marker
-<!-- vecta-agent-comment -->"
+<!-- zf-agent-comment -->"
     if [ "$(roadmap_switch_value)" = true ]; then
       created_url="$(guarded_write gh issue create --repo "$REPO" --title "$title" --label pipeline-system --body "$body")" || return 2
     else

@@ -111,9 +111,8 @@ luna_cpu_sampler_start() {
   fi
   exec {fd}>&-
 }
-# 11-19 (head row, vecta-81 cgroup read): zf-workers.slice sat at its MemoryHigh while MemAvailable still passed, so admitted
-# workers were throttled in reclaim (load1 60 with idle CPU). A start needs one worker peak (measured 603-1165 MB) left under
-# the slice's memory.high; no slice dir or memory.high=max skips the check.
+# Leave room for one worker peak beneath memory.high: the worker slice can throttle admitted workers in reclaim even
+# when MemAvailable is still high. No slice directory or memory.high=max skips this check.
 LUNA_WORKER_SLICE_DIR="${LUNA_WORKER_SLICE_DIR:-/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/zf.slice/zf-workers.slice}"
 slice_room_mb() { # prints MB left under the worker slice's memory.high, or nothing when there is no bound to read
   local high cur
@@ -126,6 +125,31 @@ slice_room_mb() { # prints MB left under the worker slice's memory.high, or noth
   echo $(( (high - cur) / 1048576 ))
 }
 worker_scope_runs() { local scope n=0; for scope in "$LUNA_WORKER_SLICE_DIR"/luna-*.scope "$LUNA_WORKER_SLICE_DIR"/zc-*.scope; do [[ -d "$scope" ]] || continue; n=$((n+1)); done; echo "$n"; }
+scope_backend() {
+  case "${1##*/}" in luna-zc-*|zc-*) echo zc ;; run-p*) echo sched ;; *) echo luna ;; esac
+}
+growth_gap_mb() {
+  local scope b cur mb peak gap=0
+  local -A peaks=()
+  for scope in "$LUNA_WORKER_SLICE_DIR"/luna-*.scope "$LUNA_WORKER_SLICE_DIR"/zc-*.scope "$LUNA_WORKER_SLICE_DIR"/run-p*.scope; do
+    [[ -d "$scope" ]] || continue
+    b=$(scope_backend "$scope")
+    cur=$(cat "$scope/memory.current" 2>/dev/null) || continue
+    [[ "$cur" =~ ^[0-9]+$ ]] || continue
+    if [[ -z "${peaks[$b]:-}" ]]; then
+      if [[ $b == sched ]]; then
+        read -r peak _ <<< "$(LUNA_WORKER_PEAK_MB= worker_peak_mb "")"; peaks[$b]=$peak
+      else
+        peaks[$b]="$(luna_backend_peak_p90 "$b")"
+        [[ -n "${peaks[$b]}" ]] || { read -r peak _ <<< "$(worker_peak_mb "$b")"; peaks[$b]=$peak; }
+      fi
+    fi
+    mb=$((cur / 1048576))
+    peak=${peaks[$b]}
+    if (( peak - mb > gap )); then gap=$((peak - mb)); fi
+  done
+  echo "$gap"
+}
 # 11-21 (queue row 881): the flat 1200 MB peak held implement stations out for hours at memory.high 3072 while real
 # workers peaked far lower. One ended luna/zc scope appends its cgroup memory.peak to a backend-keyed rolling tail,
 # and the gate uses that backend's p90 with execution-admission.py's 512 MB calibration floor. Sibling of the
@@ -212,15 +236,17 @@ luna_memory_shed_cooldown_active() {
   return 1
 }
 # 11-21 (row 894 experiment): systemd reaps a scope's cgroup the moment its last process ends, so a read after
-# wait returns nothing. The wrapper samples memory.peak while the scoped pid lives (builtin read; the wrapper may
-# itself sit in a TasksMax-bound scope) and the last sample, at most 10 s stale, survives the cgroup.
-luna_watch_scope_peak() { # <scope> <pid> <sample-file>: keep the last memory.peak read while the scoped pid lives
-  local scope="$1" pid="$2" sample="$3" bytes fd
+# wait returns nothing. The wrapper samples anon+shmem from memory.stat while the scoped pid lives; page cache is left out
+# because MemAvailable already counts it and reclaim frees it (12-05: peaks 252-1537 MB, anon 60-69 MB). The high sample survives the cgroup.
+luna_watch_scope_peak() { # <scope> <pid> <sample-file>: keep the highest anon+shmem read while the scoped pid lives
+  local scope="$1" pid="$2" sample="$3" bytes high=0 key val fd
   exec {fd}<> <(:) || return 0
   while kill -0 "$pid" 2>/dev/null; do
-    bytes=''
-    read -r bytes < "$LUNA_WORKER_SLICE_DIR/$scope.scope/memory.peak" 2>/dev/null || :
-    if [[ "$bytes" =~ ^[1-9][0-9]*$ ]]; then printf '%s\n' "$bytes" > "$sample"; fi
+    bytes=0
+    while read -r key val; do
+      if [[ "$key" == anon || "$key" == shmem ]]; then bytes=$((bytes + val)); fi
+    done 2>/dev/null < "$LUNA_WORKER_SLICE_DIR/$scope.scope/memory.stat" || :
+    if (( bytes > high )); then high=$bytes; printf '%s\n' "$high" > "$sample"; fi
     read -r -t 10 -u "$fd" || :
   done
 }
@@ -286,7 +312,7 @@ slice_cpu_used() { # latest worker CPU average in cores (zf-workers.slice only; 
 }
 BOX_ROOM_WHY=""
 box_has_room() { # optional waiter age in seconds, then the asking backend (luna|zc); shared by bin/luna, bin/zc, and the priority hold
-  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" runs scope_runs avail reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display
+  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" runs scope_runs avail growth_gap reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display
   BOX_ROOM_WHY=""
   [[ "$age" =~ ^[0-9]+$ ]] || age=0
   runs=$(codex_runs)
@@ -305,7 +331,8 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
     BOX_ROOM_WHY="MemAvailable, worker peak, or MemoryHigh unavailable"
     return 1
   fi
-  reserved_avail=$((avail - reserve_peak))
+  growth_gap=$(growth_gap_mb)
+  reserved_avail=$((avail - reserve_peak - growth_gap))
   (( reserved_avail > 0 )) || reserved_avail=0
   if [[ -n "$slice" ]] && (( slice < peak )); then
     BOX_ROOM_WHY="worker slice ${slice}MB left under memory.high < ${peak}MB worker peak backend=${backend:--} source=${peak_source:-default}"

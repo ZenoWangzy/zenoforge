@@ -33,6 +33,7 @@ pending_fixture_stubs() {
   REPO=test/repo
   DISPATCH_TEAMMATE_PR_CENSUS='[]'
   dispatch_calls=0
+  tick_prs_prime() { TICK_PRS='[]'; }
   dispatch_issue_collect() {
     local number states='{}'
     for number in "$@"; do

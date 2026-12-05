@@ -228,6 +228,26 @@ gh_run_view_cached_for_repo() {
   GH_KEY_CACHE_REPO="$repo" gh_key_cache_get "workflow-run:$repo:$run_id:$attempt" "$ttl" "$predicate" gh_run_view_fetch_for_repo "$repo" "$run_id" "$attempt"
 }
 
+gh_dashboard_run_status_fetch_for_repo() {
+  if [[ -n "$1" ]]; then
+    gh run view "$2" --repo "$1" --json status
+  else
+    gh run view "$2" --json status
+  fi
+}
+
+gh_dashboard_run_status_valid() {
+  jq -e 'type == "object" and (.status | type == "string" and length > 0)' >/dev/null 2>&1
+}
+
+gh_dashboard_run_status_cached_for_repo() {
+  local repo="$1" run_id="$2" updated_at="$3" cache_repo
+  [[ "$run_id" =~ ^[1-9][0-9]*$ && -n "$updated_at" ]] || return 64
+  cache_repo="$repo"
+  [[ -n "$cache_repo" ]] || cache_repo="$(gh_key_cache_repo)" || return 1
+  GH_KEY_CACHE_REPO="$cache_repo" gh_key_cache_get "dashboard-run-status:$cache_repo:$run_id:$updated_at" 300 gh_dashboard_run_status_valid gh_dashboard_run_status_fetch_for_repo "$repo" "$run_id"
+}
+
 gh_commit_check_runs_persisted() {
   local sha="$1" repo="${2:-}"
   if [[ -n "$repo" ]]; then

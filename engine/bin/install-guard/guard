@@ -302,6 +302,13 @@ if [[ -n $test_mode ]]; then
   fi
 fi
 
+if [[ $tool == git && " ${args[*]} " == *' worktree add '* && -n ${TMPDIR:-} && $(stat -f -c %T -- "$TMPDIR" 2>/dev/null) != tmpfs ]]; then
+  for a in "${args[@]}"; do
+    [[ $a == /* && $a != -* && $(stat -f -c %T -- "$(dirname -- "$a")" 2>/dev/null) == tmpfs ]] || continue
+    echo "install-guard: refusing 'git worktree add $a': it is on tmpfs (RAM) and the tree would stay in memory after the worker ends. Add the work tree under \$TMPDIR ($TMPDIR) instead." >&2
+    exit 1
+  done
+fi
 verb=''
 skip=0
 for a in "${args[@]}"; do
@@ -319,6 +326,10 @@ case $tool:$verb in
 esac
 top=$(git rev-parse --show-toplevel 2>/dev/null) || top=$PWD
 top=$(cd -- "$top" && pwd -P)
+if [[ $(stat -f -c %T -- "$top" 2>/dev/null) == tmpfs && -n ${TMPDIR:-} && $(stat -f -c %T -- "$TMPDIR" 2>/dev/null) != tmpfs ]]; then
+  echo "install-guard: refusing '$tool $verb': $top is on tmpfs (RAM), so node_modules and the pnpm store would stay in memory after the worker ends. Make the work tree under \$TMPDIR ($TMPDIR) instead." >&2
+  exit 1
+fi
 for nm in "$PWD"/node_modules "$top"/node_modules "$top"/*/node_modules "$top"/*/*/node_modules; do
   [[ -e $nm || -L $nm ]] || continue
   target=$(realpath -m -- "$nm")

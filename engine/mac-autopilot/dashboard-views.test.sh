@@ -87,6 +87,20 @@ if grep -Ev '^\[[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\] views-r
   echo 'a terminated views-run line lacks its timestamp or elapsed time' >&2; exit 1
 fi
 
+node - "$script_dir/dashboard.html" <<'JS' || { echo 'deferred-busy release label lost its neutral warning chip' >&2; exit 1; }
+const fs = require("fs"), vm = require("vm"), html = fs.readFileSync(process.argv[2], "utf8");
+const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+const el = () => ({innerHTML:"",textContent:"",classList:{add(){},remove(){},contains(){return false}},style:{},addEventListener(){},setAttribute(){},removeAttribute(){},appendChild(){},remove(){},dataset:{}});
+const els = {}, storage = {getItem(){return null},setItem(){}}, document = {getElementById:id => els[id] ||= el(),addEventListener(){},createElement:el,head:el(),documentElement:el(),title:""};
+const ctx = {document,localStorage:storage,sessionStorage:storage,setInterval(){},setTimeout(){},innerWidth:1440,innerHeight:900,location:{reload(){}},console,Date,Math,JSON,Number,String,Object,Array,Set,encodeURIComponent};
+ctx.window = ctx; ctx.scrollTo = () => {}; ctx.DASH = {front:{release:{},errors:{}},release_train:{status:"deferred-busy"}};
+vm.createContext(ctx); vm.runInContext(inline[0], ctx, {filename:"dashboard.html"});
+const release = ctx.__dash.MODULES.find(m => m.id === "release").render(ctx.DASH);
+const warningChips = [...release.matchAll(/<span class="chip s-warn">([\s\S]*?)<\/span>/g)].map(([, chip]) => chip.replace(/<[^>]*>/g, ""));
+if (!warningChips.includes("目标繁忙，下一班"))
+  throw new Error(`deferred-busy chip is not target-neutral and warning styled: ${warningChips.join(", ")}`);
+JS
+
 printf 'window.DASH={"units":[{"id":"previous"}]};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
 : > "$A/views.log"
 export DV_CASE=delayed AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=8

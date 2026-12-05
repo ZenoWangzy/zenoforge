@@ -5,6 +5,7 @@ from pathlib import Path
 from config_paths import zf_config_file
 
 import proof_browser_health
+from factory_control_action import observe_alert
 
 
 def resolve(criteria, default_path=None):
@@ -79,6 +80,13 @@ def write_health_alerts(runtime, agent_home, rows, now, display_value, doc_refer
         detail += f" {alert_details[mid]}" if status == "UNHEALTHY" and alert_details and alert_details.get(mid) else ""
         line = f"[{now:%Y-%m-%dT%H:%M:%SZ}] {marker} metric={mid} node={node} value={display_value(v)} {detail} ({desc}; see {doc_reference()})\n"
         append_hourly_alert(path, hour, f"{marker} metric={mid} ", line)
+    flow_alert = "NODE-UNHEALTHY metric=flow.wip_age_stage_p90_hours"
+    flow_row = next((row for row in rows if row[1] == "flow.wip_age_stage_p90_hours"), None)
+    if flow_row and flow_row[7] in ("UNHEALTHY", "OK"):
+        observed_at = f"{now:%Y-%m-%dT%H:%M:%SZ}"
+        state = f"{flow_row[7]} value={flow_row[3]} healthy-bound={flow_row[4]}"
+        observe_alert(runtime, agent_home, os.environ.get("ZF_REPO") or os.environ.get("REPO", ""),
+                      flow_alert, state, observed_at, active=flow_row[7] == "UNHEALTHY")
     if invalid:
         line = f"[{now:%Y-%m-%dT%H:%M:%SZ}] NODE-STANDARD-INVALID metrics={len(invalid)} (see node-health scorecard)\n"
         append_hourly_alert(os.path.join(agent_home, "logs", "head-watch.alerts"), hour, "NODE-STANDARD-INVALID ", line)
