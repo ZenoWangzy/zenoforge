@@ -8,7 +8,6 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/engine"
 
-# The 2026-10-03 shape: an unknown flag inside $(...) with || return 0 after it.
 printf '%s\n' 'rows="$(gh issue list --repo r --state open --sort updated --json number)" || return 0' \
   > "$tmp/engine/bad.sh"
 set +e
