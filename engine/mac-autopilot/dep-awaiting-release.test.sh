@@ -45,7 +45,6 @@ reset; DEP_DELIVERED_CACHE[10]=1; units_with merged "$text_waiter"; blocker_cach
 dep="$(blocking_body_dependency "$(dependent)" || true)"
 [[ "$dep" == 10 ]] || fail "a dependent whose text needs #10 live must wait, got '${dep:-none}'"
 
-# VectA tickets are mostly Chinese (11-19 review): "需要 #10 上线" waits; a plain Chinese mention of #10 does not.
 reset; DEP_DELIVERED_CACHE[10]=1; units_with merged "$zh_waiter"; blocker_cache MERGED awaiting-release
 dep="$(blocking_body_dependency "$(dependent)" || true)"
 [[ "$dep" == 10 ]] || fail "a Chinese ticket that needs #10 上线 must wait, got '${dep:-none}'"
