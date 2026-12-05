@@ -704,7 +704,7 @@ container_runtime_missing() { # → 0 when the host probe says the runtime is mi
 repair_runtime_admission() { # id unit-json → logs once when a container repair runs on a host with no runtime; always admits
   local dagger_map
   dagger_map="$(repair_dagger_path_map)" || return 1
-  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" --argjson map "$dagger_map" 'any((.footprint // [])[]?; type == "string" and (if $map.configured then . as $path | any($map.prefixes[]; $path | startswith(.)) else test($re) end))' <<<"$2" >/dev/null || return 0
+  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" --argjson map "$dagger_map" 'any((.footprint // [])[]?; type == "string" and (if $map.configured then . as $path | any($map.prefixes[]; . as $prefix | $path | startswith($prefix)) else test($re) end))' <<<"$2" >/dev/null || return 0
   if ! container_runtime_missing; then
     [[ "$(jqf -r '.repair_runtime_refused // false' <<<"$2")" != true ]] || set_unit "$1" 'del(.repair_runtime_refused)'
     return 0
