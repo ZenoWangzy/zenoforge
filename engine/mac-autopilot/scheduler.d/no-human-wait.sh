@@ -17,9 +17,6 @@ cap_set_unit() { # id verb decision-text report-path jq_update_expression
   return 1
 }
 
-SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT="${SCHED_CONFIG[SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT]-}"
-[[ "$SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT" =~ ^[1-9][0-9]*$ ]] || SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT=3
-
 # hold.sh --rule requeue records the owner's comment id (issue 5742: "supervisor ruling 6736537359: ...", decision null); plain requeue has no id.
 # The next supervisor-arbiter row consumes that ruling, granting one run without resetting lifetime spend.
 supervisor_arbiter_owner_ruling_pending() { # unit-json → 0 when an owner ruling came after the unit's last supervisor-arbiter run
