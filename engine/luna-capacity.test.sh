@@ -437,12 +437,12 @@ else
   failures=$((failures + 1))
 fi
 
-# (f) row 894: systemd reaps the cgroup the moment the run ends, so the wrapper samples memory.peak while the scoped
-# pid lives; the last sample still records after the cgroup directory is gone. No readable memory.peak at any time
-# records nothing and changes no exit status.
+# (f) row 894: systemd reaps the cgroup the moment the run ends, so the wrapper samples anon+shmem while the scoped
+# pid lives (page cache and memory.peak are ignored); the sample still records after the cgroup directory is gone.
+# No readable memory.stat at any time records nothing and changes no exit status.
 rm -f -- "$store" "$root/peak-sample" "$root/peak-none"
 mkdir -p "$worker_slice/luna-live.scope"
-printf '734003200\n' > "$worker_slice/luna-live.scope/memory.peak" # 700 MB
+printf '2147483648\n' > "$worker_slice/luna-live.scope/memory.peak"; printf 'anon 524288000\nfile 1073741824\nshmem 209715200\n' > "$worker_slice/luna-live.scope/memory.stat" # 500+200 MB
 sleep 60 & live_pid=$!
 luna_watch_scope_peak luna-live "$live_pid" "$root/peak-sample" &
 sampler_pid=$!
@@ -452,7 +452,7 @@ for _ in {1..50}; do
   sleep 0.1
 done
 if [[ "$sampled" == 734003200 ]]; then
-  printf 'PASS the sampler reads memory.peak while the scope lives\n'
+  printf 'PASS the sampler keeps anon+shmem, not page cache or memory.peak, while the scope lives\n'
 else
   printf 'FAIL the sampler read no peak while the scope lived: %s\n' "${sampled:-none}"
   failures=$((failures + 1))
