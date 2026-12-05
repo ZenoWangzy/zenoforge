@@ -34,10 +34,16 @@ merge_lane_refusal_class() {
 }
 
 merge_lane_record_refusal() {
-  local id="$1" pr="$2" text="$3" class
+  local id="$1" pr="$2" text="$3" class summary update
   class="$(merge_lane_refusal_class "$text")"
-  say "merge skipped PR#$pr (synchronous squash merge failed: $(merge_lane_refusal_summary "$text"); class=$class)"
-  set_unit "$id" "$(hist merge-refused "class=$class")"
+  summary="$(merge_lane_refusal_summary "$text")"
+  update="$(hist merge-refused "class=$class")"
+  if [[ "$class" == fix ]]; then
+    update+=" | .approved_sha=null | .repair_hint=$(js "Merge lane refusal requires a fix: $summary. Repair the stated cause on this existing PR branch, push the fix, and let PR CI validate the new head.") | .stage=\"repair-pending\""
+  fi
+  say "merge skipped PR#$pr (synchronous squash merge failed: $summary; class=$class)"
+  set_unit "$id" "$update" || return $?
+  [[ "$class" != fix ]] || say "merge refusal PR#$pr class=fix -> repair-pending"
 }
 
 merge_lane_pin_update() {
