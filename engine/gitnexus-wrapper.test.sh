@@ -161,8 +161,6 @@ chmod 555 "$tmp/read-only-home"
   AGENT_HOME="$tmp/read-only-home" GITNEXUS_QUERY_LOCK_WAIT_SECONDS=60 "$npm_bin/gitnexus" impact sandboxed )
 grep -qx 'impact sandboxed' "$GITNEXUS_CALL_LOG"
 
-# The default lock is per uid: on a shared CI runner another user's
-# /tmp/zf-gitnexus-query.lock was not writable (2026-09-29).
 (
   unset GITNEXUS_QUERY_LOCK_FILE
   exec 8>"/tmp/zf-gitnexus-query-$(id -u).lock"
