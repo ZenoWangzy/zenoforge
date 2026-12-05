@@ -28,6 +28,8 @@ test('main pushes select from the first parent and run all shards when selection
   assert.match(selection, /github\.event_name == 'pull_request'.*github\.event_name == 'push'/);
   assert.match(selection, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
   assert.match(selection, /- if: github\.event_name == 'pull_request'\n        name: Check ADR number collisions/);
+  const relatedTests = JSON.parse(readFileSync(new URL('./related-tests.d/pr-engine-suites.json', import.meta.url), 'utf8'));
+  assert.ok(relatedTests['.github/workflows/engine-tests.yml'].includes('tools/main-red-revert.test.sh'));
   const script = selection.match(/      - id: select\n[\s\S]*?        run: \|\n([\s\S]*?)(?=\n      - if: always\(\))/)?.[1];
   assert.match(script, /git rev-parse "\$\{HEAD_SHA\}\^"/);
   const selectorGuard = script.indexOf('case "$path"');
@@ -43,6 +45,7 @@ test('main pushes select from the first parent and run all shards when selection
     'engine/repo-wide-audit-tests.json',
     'engine/related-tests.d/*.json',
     '.zenoforge/state/focused-test-map.json',
+    'tools/quarantine.txt',
     'tools/run-engine-tests.sh',
   ]) {
     assert.ok(script.includes(input), `main selection changes must force full shards for ${input}`);

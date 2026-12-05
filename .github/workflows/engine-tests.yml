@@ -100,7 +100,7 @@ jobs:
           if [[ "$EVENT_NAME" == push ]]; then
             while IFS= read -r path; do
               case "$path" in
-                .github/workflows/engine-tests.yml|engine/focused-test-paths.mjs|engine/pr-suite-selection.mjs|engine/pack-dir.mjs|engine/related-tests-dir.mjs|engine/repo-wide-audit-tests.json|engine/related-tests.d/*.json|.zenoforge/state/focused-test-map.json|tools/run-engine-tests.sh)
+                .github/workflows/engine-tests.yml|engine/focused-test-paths.mjs|engine/pr-suite-selection.mjs|engine/pack-dir.mjs|engine/related-tests-dir.mjs|engine/repo-wide-audit-tests.json|engine/related-tests.d/*.json|.zenoforge/state/focused-test-map.json|tools/quarantine.txt|tools/run-engine-tests.sh)
                   full_suite=true
                   break
                   ;;
