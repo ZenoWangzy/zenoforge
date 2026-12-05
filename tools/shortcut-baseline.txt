@@ -6,7 +6,6 @@
 2	engine/land-queue.sh
 1	engine/lib.d/release-walk.sh
 1	engine/mac-autopilot/cancel_audit.py
-1	engine/mac-autopilot/ci_spend.py
 2	engine/mac-autopilot/dashboard.html
 1	engine/mac-autopilot/live_workers.py
 1	engine/mac-autopilot/node_health.py
