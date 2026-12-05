@@ -79,6 +79,12 @@ if [[ -d /dev/shm && $(stat -f -c %T /dev/shm) == tmpfs && $(stat -f -c %T "$gua
   grep -q 'is on tmpfs' <<<"$err" || fail "tmpfs work tree: no refusal message"
   [[ ! -s $FAKE_LOG ]] || fail "tmpfs work tree: real tool ran"
   echo "ok - install in a tmpfs work tree is refused when TMPDIR is on disk"
+  t=$(new_tree wt); rc=0
+  err=$(cd "$t" && git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init && TMPDIR="$guard" git worktree add /dev/shm/install-guard-wt-$$ 2>&1 >/dev/null) || rc=$?
+  [[ $rc == 1 && ! -e /dev/shm/install-guard-wt-$$ ]] || { rm -rf /dev/shm/install-guard-wt-$$; fail "git worktree add on tmpfs rc=$rc, want 1 and no tree"; }
+  grep -q 'is on tmpfs' <<<"$err" || fail "git worktree add on tmpfs: no refusal message"
+  (cd "$t" && TMPDIR="$guard" git worktree add -q "$root/wt-disk" >/dev/null 2>&1) || fail "git worktree add off tmpfs was refused"
+  echo "ok - git worktree add onto tmpfs is refused, elsewhere passes"
 else
   echo "ok - skipped tmpfs work tree case: no tmpfs /dev/shm, or this checkout is on tmpfs"
 fi
