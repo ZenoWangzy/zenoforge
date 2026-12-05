@@ -185,8 +185,7 @@ def grep_roots(values):
 def normalized_root(value):
     if value == "-":
         return None
-    expanded = os.path.expandvars(os.path.expanduser(value))
-    return os.path.realpath(expanded if os.path.isabs(expanded) else os.path.join(os.getcwd(), expanded))
+    return os.path.realpath(value if os.path.isabs(value) else os.path.join(os.getcwd(), value))
 
 
 def roots_for_command():
