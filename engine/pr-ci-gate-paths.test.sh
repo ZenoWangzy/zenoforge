@@ -63,6 +63,14 @@ grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.e
   || fail "engine-tests must group pushes and dispatches by SHA and pull requests by number"
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$engine_concurrency" \
   || fail "engine-tests must cancel in-progress runs only for pull requests"
+
+clean_host_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/.github/workflows/clean-host-install.yml")"
+expected_clean_host_group="  group: \${{ github.workflow }}-\${{ github.event_name }}-\${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}-stable"
+grep -qxF "$expected_clean_host_group" <<< "$clean_host_concurrency" \
+  || fail "clean-host-install must share pending pull-request runs by PR number"
+grep -qxF '  cancel-in-progress: false' <<< "$clean_host_concurrency" \
+  || fail "clean-host-install must let a running check finish while newer pending PR heads replace each other"
+
 adr_check_step="$(awk '
   /^      - / {
     if (capturing) exit
