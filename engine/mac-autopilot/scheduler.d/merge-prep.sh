@@ -221,9 +221,7 @@ ci_classify_run() { # exact run metadata + failed-step logs; retry budget is del
   if [[ "$conclusion" == success ]]; then CI_CLASS=pass; return 0; fi
   # Cancelled, timed out, skipped and missing verdicts do not establish a regression.
   [[ "$conclusion" == failure && "$CI_RUN_ID" =~ ^[0-9]+$ ]] || return 0
-  # 红 main 的告警要能点名失败的 job（2026-11-04 vecta：384831fce1 的 "Postsubmit validate" 只在
-  # run 页面可见，alerts/gate.md 一条 SHA 之外什么都不说，工厂因此整下午没被叫醒）。check-runs 按
-  # SHA 汇总该提交最新的失败检查名；读不出来只少一段文本，不影响分类。
+  # check-runs 按 SHA 汇总该提交最新的失败检查名；读不出来只少一段文本，不影响分类。
   failed_checks="$(main_red_failed_checks "$expected_sha" 2>/dev/null | jqf -r '.[]?' 2>/dev/null | sort -u | paste -sd ';' - || true)"
   if [[ -n "$failed_checks" ]]; then CI_REASON="$CI_REASON; failing checks: $failed_checks"; fi
   if [[ ! "$CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
@@ -295,19 +293,15 @@ suites_timeout_only() { # log-failed text
   ! grep -qE 'not ok [0-9]+ -' <<<"$1" && ! grep -E 'FAILED suite=' <<<"$1" | grep -vq 'timed out after'
 }
 
-# main 门禁读 run 的工作流名（2026-11-04 vecta：产品仓库 #4860 删掉 pipeline-suites.yml 后，main 红
-# （384831fce1 TS2769）整个下午无人发现——门禁只读 "Pipeline suites" 的 run，工作流没了红就看不见）。
-# merge_gate.main_workflow 按仓库配置（目标仓库 .zenoforge/mac-autopilot/config.template.json，如 vecta
-# 配它必需的 "CI"，取自 ci.yml 的 name 与分支保护必需检查）；未配置保持 "Pipeline suites"。
+# main 门禁读 run 的工作流名由仓库配置 merge_gate.main_workflow 指定；未配置保持 "Pipeline suites"。
 main_gate_workflow() { # → 门禁取 main run 的工作流名（gh run list --workflow 的实参）
   local w
   w="$(jqf -r '.merge_gate.main_workflow // "" | select(type == "string") | gsub("^\\s+|\\s+$"; "") | select(length > 0)' <<<"${CFG:-}" 2>/dev/null)" || w=""
   printf '%s\n' "${w:-Pipeline suites}"
 }
 
-# main-suites 门禁的仓库适用性（2026-11-04：产品仓库 PR #4860 删掉 .github/workflows/pipeline-suites.yml 后，
-# verdict 永远不会到来，门禁每个 main 提交刷一条 GATE unknown 并把流水线 PR 永久挂起）。流水线套件已随
-# 仓库迁走（Zenoforge 的 merge-pr/engine shards），这里退不掉的等待没有对应信号。merge_gate.pipeline_suites=off
+# main-suites 门禁的仓库适用性：流水线套件已迁至 Zenoforge 的 merge-pr/engine shards；没有
+# pipeline-suites.yml 的仓库无法产生这项门禁的 verdict。merge_gate.pipeline_suites=off
 # 显式退役；auto（默认）以 origin/main 是否还有该工作流为准（与 land-direct-main 落地派发同一检查）——
 # 还有的仓库照旧门禁，没有的退役并只告警一次。origin/main 读不出来算没有退役证据，保持原门禁。
 # 配置了替代门禁工作流（merge_gate.main_workflow ≠ Pipeline suites）的仓库不随 pipeline-suites.yml 的消失
