@@ -2,20 +2,27 @@
 import { readFileSync } from 'node:fs';
 import { zfConfigFile } from '../pack-dir.mjs';
 
-const START = '<!-- vecta-hotfix-acceptance:start -->';
-const END = '<!-- vecta-hotfix-acceptance:end -->';
+const DELIMITER_PAIRS = [
+  ['<!-- vecta-hotfix-acceptance:start -->', '<!-- vecta-hotfix-acceptance:end -->'],
+  ['<!-- hotfix-acceptance:start -->', '<!-- hotfix-acceptance:end -->'],
+];
 const ACCEPTANCE_USER = process.env.ZF_ACCEPTANCE_USER ?? '验收用户'; // default mirrors config.sh
 const TEST_ONLY_PATH = /(^|\/)(tests?|__tests__|fixtures?)\/|\.test\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.py$/;
 
 function validateAcceptance(body, headSha, changedFiles = '') {
-  const startCount = body.split(START).length - 1;
-  const endCount = body.split(END).length - 1;
+  const pairs = DELIMITER_PAIRS.filter(([start, end]) => body.includes(start) || body.includes(end));
+  if (pairs.length !== 1) {
+    throw new Error('PR body must contain exactly one structured hotfix acceptance record');
+  }
+  const [startMarker, endMarker] = pairs[0];
+  const startCount = body.split(startMarker).length - 1;
+  const endCount = body.split(endMarker).length - 1;
   if (startCount !== 1 || endCount !== 1) {
     throw new Error('PR body must contain exactly one structured hotfix acceptance record');
   }
 
-  const start = body.indexOf(START) + START.length;
-  const end = body.indexOf(END);
+  const start = body.indexOf(startMarker) + startMarker.length;
+  const end = body.indexOf(endMarker);
   if (end <= start) throw new Error('structured hotfix acceptance record is malformed');
 
   let record;
