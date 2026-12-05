@@ -12,6 +12,7 @@ import health_history
 import ledger_history
 from node_health import pct, ts
 from config_paths import zf_scheduler_config
+from factory_control_action import observe_alerts
 
 STATIONS = ("intake", "triage", "advisor", "implement", "review", "repair", "merge", "ci", "release")
 LOG_EVENTS = (" dispatch ", " release-closer:", " release-retained:", " intake held:")
@@ -317,8 +318,22 @@ def render(doc):
     return "\n".join(lines) + "\n"
 
 
-def alert(runtime, doc, now):
+def alert(runtime, doc, now, agent_home=None):
     stalled = [s for s, r in doc["stations"].items() if r["status"] == "STALLED"]
+    repo = os.environ.get("ZF_REPO") or os.environ.get("REPO", "")
+    agent_home = agent_home or os.environ.get("AGENT_HOME") or os.path.expanduser("~/.zenoforge")
+    observed_at = f"{now:%Y-%m-%dT%H:%M:%SZ}"
+    observations = {}
+    for station, row in doc["stations"].items():
+        alert_id = f"STATION-STALLED station={station}"
+        if row["status"] == "STALLED":
+            observations[alert_id] = {"state": f"STALLED waiting={row['waiting']} stall-min={row['stall_min']}",
+                                      "active": True, "no_actuator": True}
+        elif row["status"] == "OK" and not doc["paused"]:
+            observations[alert_id] = {"state": f"OK waiting={row['waiting']} stall-min={row['stall_min']}",
+                                      "active": False}
+    if observations:
+        observe_alerts(runtime, agent_home, repo, observations, observed_at)
     path = os.path.join(runtime, "alerts", "node-health.md")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     hour = f"[{now:%Y-%m-%dT%H}"
@@ -394,7 +409,7 @@ def main():
             out.write(body)
         os.replace(tmp, os.path.join(args.runtime, name))
     if args.alert and not paused:
-        alert(args.runtime, doc, now)
+        alert(args.runtime, doc, now, args.agent_home)
     health_history.append(args.runtime, "station", now, doc)
 
 

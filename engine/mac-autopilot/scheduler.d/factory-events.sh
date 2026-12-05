@@ -1,5 +1,16 @@
 factory_events_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+factory_control_action_cli() {
+  local operation="$1" script
+  shift
+  script="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/factory_control_action.py"
+  python3 "$script" "$operation" --runtime "${A:-${MAC_AUTOPILOT_RUNTIME_DIR:-}}" \
+    --agent-home "$AGENT_HOME" --repo "${REPO:-${ZF_REPO:-}}" "$@"
+}
+
+factory_control_record_action() { factory_control_action_cli record "$@"; }
+factory_control_observe_alert() { factory_control_action_cli observe "$@"; }
+
 factory_dispatch_eligible_at() {
   local issue="$1" unit_json="$2" fallback="${3:-}" state_file="$ZF_ISSUE_STATE_DIR/$1.json" eligible=""
   eligible="$fallback"

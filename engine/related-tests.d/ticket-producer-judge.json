@@ -1,0 +1,7 @@
+{
+  "AGENTS.md": ["engine/matt-skills.test.sh"],
+  "engine/prompts/triage.md": ["engine/triage-prompt.test.sh"],
+  "engine/prompts/recut.md": ["engine/recut-prompt.test.sh"],
+  "engine/mac-autopilot/supply-cut.prompt.md": ["engine/mac-autopilot/supply-cut.test.sh", "engine/mac-autopilot/supply-cut-runner.test.sh"],
+  "engine/related-tests.d/ticket-producer-judge.json": ["engine/focused-test-paths.test.mjs"]
+}
