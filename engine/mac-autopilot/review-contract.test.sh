@@ -104,6 +104,18 @@ if findings_block_of "$tmp/inferred-owner-waiver-review.md" >/dev/null; then
   fail 'an inferred waiver was accepted without an owner/head decision source'
 fi
 
+cat >"$tmp/owner-waived-repair.md" <<'EOF'
+```review-findings
+{"findings":[],"dispositions":[{"id":"F1","disposition":"owner-waived","reason":"Owner/head decision: supervisor ruling says waive F1 for this PR."}]}
+```
+EOF
+owner_waiver_repair_unit='{"review_findings":[{"all_findings":[{"id":"F1"}]}]}'
+owner_waiver_repair_update="$(review_dispositions_update "$tmp/owner-waived-repair.md" "$owner_waiver_repair_unit")"
+owner_waiver_repair_unit="$(jq -c ". $owner_waiver_repair_update" <<<"$owner_waiver_repair_unit")"
+jq -e '.review_findings[-1].disposition_block == "incomplete" and .review_findings[-1].dispositions == []' \
+  <<<"$owner_waiver_repair_unit" >/dev/null \
+  || fail 'a repair author disposition was allowed to waive a finding'
+
 cat >"$tmp/unverified-review.md" <<'EOF'
 Review report without a verdict line.
 
