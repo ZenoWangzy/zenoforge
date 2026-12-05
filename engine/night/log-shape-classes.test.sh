@@ -8,6 +8,7 @@ trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
 export ZF_GH_REPO=test/repo
 export ZF_LOG_SHAPE_CONFIG="$tmp/log-shapes.json"
 export GH_FAKE_STATE="$tmp/gh"
+export ZF_TEST_SORT_INPUT="$tmp/sort-input"
 mkdir -p "$tmp/bin" "$tmp/logs" "$GH_FAKE_STATE"
 echo '[]' > "$GH_FAKE_STATE/issues.json"
 
@@ -40,11 +41,19 @@ chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"
 gh() { command gh "$@"; }
 export -f gh
+sort() {
+  if [[ "$#" -eq 0 ]]; then
+    tee "$ZF_TEST_SORT_INPUT" | command sort
+  else
+    command sort "$@"
+  fi
+}
+export -f sort
 class_of() { printf 'cls-%s' "$(printf '%s' "$1" | shasum -a 256 | cut -c1-12)"; }
 
 # Explicit config: the signature names what files; the allowlist names routine shapes.
 cat > "$ZF_LOG_SHAPE_CONFIG" <<'JSON'
-{"threshold":20,"signatures":["widget <n> failed"],"allowlist":["heartbeat ok"]}
+{"threshold":20,"signatures":["widget <n> failed|heartbeat ok seq <n>"],"allowlist":["heartbeat ok"]}
 JSON
 
 # Non-allowlisted failure shape above threshold, with varying ids and timestamps.
@@ -54,6 +63,12 @@ for i in $(seq 1 25); do
 done
 # Allowlisted routine shape at high volume.
 for i in $(seq 1 60); do printf 'heartbeat ok seq %d\n' "$i" >> "$tmp/logs/engine.log"; done
+letters=({a..z})
+for i in $(seq 0 999); do
+  printf 'TRACE unrelated shape %s%s%s\n' \
+    "${letters[$((i / 676))]}" "${letters[$(((i / 26) % 26))]}" "${letters[$((i % 26))]}" \
+    >> "$tmp/logs/engine.log"
+done
 # Below-threshold failure, same log: nothing files.
 printf 'ERROR gadget 1 failed\n' >> "$tmp/logs/engine.log"
 # scheduler.log is out of scope even when it matches.
@@ -69,6 +84,9 @@ title="$(jq -r '.[0].title' "$GH_FAKE_STATE/issues.json")"
 body="$(jq -r '.[0].body' "$GH_FAKE_STATE/issues.json")"
 [[ "$body" == *'Count: 25 occurrences'* ]] || { echo "FAIL: issue body lacks the count: $body" >&2; exit 1; }
 [[ "$body" != *'failed for ticket'* ]] || { echo 'FAIL: issue body carries a raw masked shape' >&2; exit 1; }
+[[ "$(wc -l < "$ZF_TEST_SORT_INPUT")" -eq 25 ]] || { echo 'FAIL: unrelated or allowlisted shapes reached count aggregation' >&2; exit 1; }
+[[ "$(grep -Fxc 'ERROR widget <n> failed for ticket <n> at' "$ZF_TEST_SORT_INPUT")" -eq 25 ]] \
+  || { echo 'FAIL: matching class did not keep all 25 occurrences before aggregation' >&2; exit 1; }
 grep -q "$(class_of 'heartbeat ok seq <n>')" "$GH_FAKE_STATE/issues.json" && { echo 'FAIL: allowlisted routine shape filed an issue' >&2; exit 1; }
 grep -q "$(class_of 'ERROR gadget <n> failed')" "$GH_FAKE_STATE/issues.json" && { echo 'FAIL: below-threshold shape filed an issue' >&2; exit 1; }
 grep -q "$(class_of 'ERROR widget <n> failed')" "$GH_FAKE_STATE/issues.json" && { echo 'FAIL: scheduler.log shape was filed' >&2; exit 1; }
