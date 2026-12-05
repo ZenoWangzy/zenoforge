@@ -1,5 +1,5 @@
 worker_write_guard_check_redirection() {
-  local command="$1" regex='(&>>|&>|>>|>\||<>|>)[[:space:]]*("[^"]*"|"\$\([^)]*\)"|'\''[^'\'']*'\''|[^[:space:]]+)' parameter_regex='\$\{([A-Za-z_][A-Za-z0-9_]*)(:-|-)([^}]*)\}' target matched name replacement root char operator fallback
+  local command="$1" regex='(&>>|&>|>>|>\||<>|>)[[:space:]]*("[^"]*"|"\$\([^)]*\)"|'\''[^'\'']*'\''|[^[:space:]]+)' parameter_regex='\$\{([A-Za-z_][A-Za-z0-9_]*)(:-|-|%%|%|##|#)([^}]*)\}' target matched name replacement root char operator fallback
   if [[ "$command" =~ ^[[:space:]]*(if[[:space:]]+)?\[\[ ]]; then command="${command#*]]}"; fi
   while [[ "$command" =~ $regex ]]; do
     target="${BASH_REMATCH[2]}"
@@ -18,7 +18,14 @@ worker_write_guard_check_redirection() {
       operator="${BASH_REMATCH[2]}"
       fallback="${BASH_REMATCH[3]:-}"
       replacement="${!name-}"
-      if [[ "$operator" == ':-' ]]; then [[ -n "$replacement" ]] || replacement="$fallback"; else [[ -v "$name" ]] || replacement="$fallback"; fi
+      case "$operator" in
+        ':-') [[ -n "$replacement" ]] || replacement="$fallback" ;;
+        '-') [[ -v "$name" ]] || replacement="$fallback" ;;
+        '%') replacement="${replacement%$fallback}" ;;
+        '%%') replacement="${replacement%%$fallback}" ;;
+        '#') replacement="${replacement#$fallback}" ;;
+        '##') replacement="${replacement##$fallback}" ;;
+      esac
       target="${target%%"$matched"*}${replacement}${target#*"$matched"}"
     done
     while [[ "$target" =~ (\$\{([0-9]+|[A-Za-z_][A-Za-z0-9_]*)\}|\$([0-9]|[A-Za-z_][A-Za-z0-9_]*)) ]]; do

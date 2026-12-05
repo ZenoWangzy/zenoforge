@@ -80,6 +80,8 @@ refused "bash redirection into the deployment checkout is refused" \
   bash -c 'printf changed > "$1"' _ "$REGISTRY"
 refused "bash defaulted-variable redirection into the deployment checkout is refused" \
   bash -c 'printf changed > "${ZF_WORKER_WRITE_GUARD_ROOT:-}/default.txt"'
+refused "bash trimmed-variable redirection into the deployment checkout is refused" \
+  bash -c 'printf changed > "${ZF_WORKER_WRITE_GUARD_ROOT%/}/trimmed.txt"'
 refused "bash command-substitution redirection into the deployment checkout is refused" \
   bash -c 'printf changed > "$(printf %s "$1")"' _ "$REGISTRY"
 refused "sh redirection into the deployment checkout is refused" \
@@ -90,7 +92,7 @@ refused "mv into the deployment checkout is refused" mv "$WORKTREE/mv-source" "$
 refused "install into the deployment checkout is refused" install "$WORKTREE/install-source" "$GUARD_ROOT/install.txt"
 [[ "$(cat "$REGISTRY")" == '{"incidents":[]}' && ! -e "$GUARD_ROOT/tee.txt" \
   && ! -e "$GUARD_ROOT/default.txt" && ! -e "$GUARD_ROOT/cp.txt" && ! -e "$GUARD_ROOT/mv.txt" \
-  && ! -e "$GUARD_ROOT/install.txt" \
+  && ! -e "$GUARD_ROOT/trimmed.txt" && ! -e "$GUARD_ROOT/install.txt" \
   && -e "$WORKTREE/mv-source" ]] \
   || { echo "not ok - refused shell or utility writes changed files" >&2; exit 1; }
 
