@@ -237,15 +237,17 @@ luna_memory_shed_cooldown_active() {
   return 1
 }
 # 11-21 (row 894 experiment): systemd reaps a scope's cgroup the moment its last process ends, so a read after
-# wait returns nothing. The wrapper samples memory.peak while the scoped pid lives (builtin read; the wrapper may
-# itself sit in a TasksMax-bound scope) and the last sample, at most 10 s stale, survives the cgroup.
-luna_watch_scope_peak() { # <scope> <pid> <sample-file>: keep the last memory.peak read while the scoped pid lives
-  local scope="$1" pid="$2" sample="$3" bytes fd
+# wait returns nothing. The wrapper samples anon+shmem from memory.stat while the scoped pid lives; page cache is left out
+# because MemAvailable already counts it and reclaim frees it (12-05: peaks 252-1537 MB, anon 60-69 MB). The high sample survives the cgroup.
+luna_watch_scope_peak() { # <scope> <pid> <sample-file>: keep the highest anon+shmem read while the scoped pid lives
+  local scope="$1" pid="$2" sample="$3" bytes high=0 key val fd
   exec {fd}<> <(:) || return 0
   while kill -0 "$pid" 2>/dev/null; do
-    bytes=''
-    read -r bytes < "$LUNA_WORKER_SLICE_DIR/$scope.scope/memory.peak" 2>/dev/null || :
-    if [[ "$bytes" =~ ^[1-9][0-9]*$ ]]; then printf '%s\n' "$bytes" > "$sample"; fi
+    bytes=0
+    while read -r key val; do
+      if [[ "$key" == anon || "$key" == shmem ]]; then bytes=$((bytes + val)); fi
+    done 2>/dev/null < "$LUNA_WORKER_SLICE_DIR/$scope.scope/memory.stat" || :
+    if (( bytes > high )); then high=$bytes; printf '%s\n' "$high" > "$sample"; fi
     read -r -t 10 -u "$fd" || :
   done
 }
