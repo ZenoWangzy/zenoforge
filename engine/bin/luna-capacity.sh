@@ -126,12 +126,9 @@ slice_room_mb() { # prints MB left under the worker slice's memory.high, or noth
   echo $(( (high - cur) / 1048576 ))
 }
 worker_scope_runs() { local scope n=0; for scope in "$LUNA_WORKER_SLICE_DIR"/luna-*.scope "$LUNA_WORKER_SLICE_DIR"/zc-*.scope; do [[ -d "$scope" ]] || continue; n=$((n+1)); done; echo "$n"; }
-scope_backend() { # <scope dir>: luna, zc (bin/zc names its scopes luna-zc-<key>-<pid>) or sched (the scheduler's run-p<pid>-i<id>)
+scope_backend() {
   case "${1##*/}" in luna-zc-*|zc-*) echo zc ;; run-p*) echo sched ;; *) echo luna ;; esac
 }
-# #2556: reserve the largest single gap (backend p90 - memory.current), not the sum. Concurrent workers rarely peak
-# together (overcommit: schedule on typical use, cap on peak); zf-workers.slice MemoryHigh, the per-scope cap and
-# mem-shed bound the case where they do. The sum held 2815 MB for 3 small workers and kept 7 release hotfixes out.
 growth_gap_mb() {
   local scope b cur mb peak gap=0
   local -A peaks=()

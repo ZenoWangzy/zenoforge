@@ -520,8 +520,6 @@ else
 fi
 make_n_scopes 0
 
-# #2556: the gap is the largest single worker's growth, not the sum; luna-zc-* scopes count as zc and run-p*-i*
-# scopes as sched. Fixtures from the issue: 3 workers at 140MB, luna p90 1353, 6139MB available.
 rm -f -- "$store"
 for mb in 300 400 500 500 500 600 700 900 1353 1400; do record_peak luna "luna-oc-$mb" "$mb"; done
 make_n_scopes 0
