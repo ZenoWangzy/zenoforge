@@ -85,6 +85,17 @@ error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$L
 [[ "$error_line" == *'; class=pending)'* ]] || fail "pending refusal class was absent from the lane log: $error_line"
 [[ "$(jq -r '[.units[] | select(.id=="pr-clean") | (.history // [])[] | select(.stage=="merge-refused" and .result=="class=pending")] | length' "$UNITS")" == 1 ]] \
   || fail "pending refusal did not write exactly one history event: $(field pr-clean .history)"
+[[ "$(field pr-clean .stage)" == ready-to-merge ]] || fail 'pending refusal incorrectly dispatched repair'
+
+units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
+: > "$LOG"
+land_merge_pr() { printf '%s\n' 'merge-pr: warning: PR #21 changes engine runtime code but has no Live evidence line' 'paired evaluation admission: candidate input is unmeasurable; leave it as an observation' 'refuse:merge-pr:fix' >&2; return 1; }
+merge_entry
+eval "$real_land_merge_pr"
+error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$LOG")"
+[[ "$error_line" == *'; class=fix)'* ]] || fail "fix refusal class was absent from the lane log: $error_line"
+jq -e '.units[0] | .stage == "repair-pending" and .approved_sha == null and (.repair_hint | contains("paired evaluation admission: candidate input is unmeasurable")) and .history[-1].stage == "merge-refused" and .history[-1].result == "class=fix"' "$UNITS" >/dev/null \
+  || fail "fix refusal was not handed to repair with its reason: $(cat "$UNITS")"
 [[ "$(merge_lane_refusal_class $'refuse:merge:head-moved:1111111111111111111111111111111111111111')" == transient ]] \
   || fail 'head-moved was not classified as transient'
 [[ "$(merge_lane_refusal_class 'refusal text without a token')" == other ]] \
