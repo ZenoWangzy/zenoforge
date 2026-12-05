@@ -311,6 +311,7 @@ KnownParks == {
   , "parked/dep-dead-repeat"
   , "parked/handoff-not-transferred"
   , "parked/head-hold"
+  , "parked/issue-held"
   , "parked/main-red"
   , "parked/main-red-guard"
   , "parked/needs-info-unavailable"

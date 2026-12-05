@@ -128,7 +128,7 @@ supervisor_issue_hold_park() {
   key="$(jqf -c '.hold | {holder:(.holder // "unknown"),kind:(.kind // "unknown"),release_condition:(.release_condition // ""),expires_at:(.expires_at // ""),created_at:(.created_at // "")}' <<<"$raw")" || return 1
   holder="$(jqf -r '.holder' <<<"$key")"; kind="$(jqf -r '.kind' <<<"$key")"
   release="$(jqf -r '.release_condition' <<<"$key")"; expires="$(jqf -r '.expires_at' <<<"$key")"
-  condition="issue #$issue is no longer held by another owner (previous holder=$holder kind=$kind; release condition: $release; expires=$expires)"
+  condition="issue #$issue is no longer held by another owner (holder=$holder kind=$kind expires=$expires; release condition: $release)"
   note="issue #$issue is held by $holder ($kind); waiting for its release condition: $release"
   issue_hold="$(jqf -cn --argjson issue "$issue" --argjson key "$key" '{issue:$issue,key:$key}')" || return 2
   current="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")" || return 2
