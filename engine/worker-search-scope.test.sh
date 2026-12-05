@@ -70,6 +70,10 @@ refused 'grep --color -R x ~/.zenoforge' grep --color -R x "$HOME/.zenoforge"
 (
   cd -- "$HOME/.zenoforge"
   refused 'grep -r x implicit cwd' grep -r x
+  refused 'rg -M 100 x implicit cwd' "$rg_cmd" -M 100 x
+  refused 'rg -M100 x implicit cwd' "$rg_cmd" -M100 x
+  refused 'rg --color always x implicit cwd' "$rg_cmd" --color always x
+  refused 'rg --color=always x implicit cwd' "$rg_cmd" --color=always x
 )
 allowed "$rg_cmd x in clone" "$rg_cmd" x "$repo"
 allowed "$rg_cmd x ~/.zenoforge/bin" "$rg_cmd" --fixed-strings x "$HOME/.zenoforge/bin"

@@ -66,11 +66,11 @@ def rg_roots(values):
     value_options = {
         "-e", "--regexp", "-f", "--file", "-r", "--replace", "-g", "--glob", "--iglob",
         "-t", "--type", "-T", "--type-not", "--type-add", "--type-clear", "-m", "--max-count",
-        "-d", "--max-depth", "--max-filesize", "--max-columns", "-A", "--after-context", "-B",
+        "-d", "--max-depth", "--max-filesize", "-M", "--max-columns", "-A", "--after-context", "-B",
         "--before-context", "-C", "--context", "--context-separator", "--field-context-separator",
         "--field-match-separator", "--sort", "--sortr", "--engine", "-E", "--encoding",
         "--pre", "--pre-glob", "--path-separator", "--hostname-bin", "--hyperlink-format",
-        "--ignore-file", "--colors", "--generate", "-j", "--threads", "--dfa-size-limit",
+        "--ignore-file", "--color", "--colors", "--generate", "-j", "--threads", "--dfa-size-limit",
         "--regex-size-limit",
     }
     pattern_options = {"-e", "--regexp", "-f", "--file"}
@@ -105,7 +105,7 @@ def rg_roots(values):
             cluster = value[1:]
             consumed_value = False
             for index, letter in enumerate(cluster):
-                if letter in "efgrjdtETmABC":
+                if letter in "efgrjdtETmMABC":
                     if letter in "ef" and (index < len(cluster) - 1 or i + 1 < len(values)):
                         pattern_seen = True
                     consumed_value = index == len(cluster) - 1
