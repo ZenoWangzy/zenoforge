@@ -79,6 +79,7 @@ scan_context_mode_root() {
 
 source "$engine/lib.d/codex-mcp.sh"
 printf '%s\n' "${CODEX_PLUGINS_OFF_ARGS[@]}" | grep -qx 'features.apps=false' || fail "CODEX_PLUGINS_OFF_ARGS lacks -c features.apps=false"
+grep -Fq -- 'args+=(--disable default_mode_request_user_input)' "$engine/bin/luna" || fail "factory Codex worker does not disable default-mode request_user_input"
 bad="$(scan_root "$root")"
 [[ -z "$bad" ]] || { printf 'codex-plugins-off-lint.test.sh: codex run without -c features.plugins=false (CODEX_PLUGINS_OFF_ARGS):\n%s\n' "$bad" >&2; exit 1; }
 context_mode_bad="$(scan_context_mode_root "$root")"
