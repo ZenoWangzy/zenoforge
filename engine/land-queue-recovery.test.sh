@@ -92,7 +92,6 @@ fi
 cmp "$test_env_root/expected" "$RECOVERY_START_LOG"
 echo 'PASS due retries start before timeout in later maintenance'
 
-# Corrupt/empty historical records report errors without hiding good due work.
 printf '{broken\n' > "$ZF_LAND_QUEUE_DIR/requests/00000000000000000001.json"
 : > "$ZF_LAND_QUEUE_DIR/requests/00000000000000000002.json"
 : > "$RECOVERY_START_LOG"
