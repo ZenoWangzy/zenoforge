@@ -273,7 +273,7 @@ loop_break_check() {
 
 
 loop_break_check_locked() {
-  local n="$1" label_a="$2" label_b="$3" since events count latest recency_cutoff trajectory comment_bodies previous_episode episode_marker lifted_at writer_since writers transition_file dispatched_at cutoff
+  local n="$1" label_a="$2" label_b="$3" since events count latest recency_cutoff trajectory comment_bodies previous_episode episode_marker legacy_episode_marker lifted_at writer_since writers transition_file dispatched_at cutoff
   since="$(date -u -d "-${LOOP_BREAK_WINDOW_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)"
   events="$(label_transition_events "$n" "$label_a" "$label_b" "$since")"
   count="$(printf '%s\n' "$events" | grep -c . || true)"
@@ -324,13 +324,15 @@ loop_break_check_locked() {
   fi
   comment_bodies="$(gh api "repos/$REPO/issues/$n/comments" --paginate \
       --jq '.[] | select(.created_at >= "'"$since"'") | .body' 2>/dev/null || true)"
-  episode_marker="<!-- vecta-loop-episode=$latest -->"
+  episode_marker="<!-- zf-loop-episode=$latest -->"
+  legacy_episode_marker="<!-- vecta-loop-episode=$latest -->"
   echo "loop_break_check: #$n crossed $LOOP_BREAK_THRESHOLD transitions between $label_a/$label_b in the last ${LOOP_BREAK_WINDOW_HOURS}h (latest $latest) -- freezing on-hold" >&2
   trajectory="$(printf '%s\n' "$events" | nl -ba -s'. ' -w1)"
   supervisor_inbox_append_once \
     "label-churn issue=#$n episode=$latest" \
     "label-churn issue=#$n episode=$latest action=on-hold writers=$writers" || return 1
-  if ! grep -qF "$episode_marker" <<< "$comment_bodies"; then
+  if ! grep -qF "$episode_marker" <<< "$comment_bodies" &&
+    ! grep -qF "$legacy_episode_marker" <<< "$comment_bodies"; then
       guarded_write gh issue comment "$n" --repo "$REPO" --body "$BOT_DISCLAIMER
 $LOOP_ESCALATION_MARKER
 这是循环保护：这张票在 \`$label_a\`/\`$label_b\` 之间切换 $count 次，最近一次是 ${latest}。已加上 \`on-hold\`，停止本轮自动派发。
