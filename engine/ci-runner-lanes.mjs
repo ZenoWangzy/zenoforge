@@ -7,22 +7,76 @@ import { ciTargetConfig } from './ci-target-config.mjs';
 
 export function workflowSelectors(source) {
   const jobs = {};
-  for (const [index, line] of source.split('\n').entries()) {
-    const match = line.match(/^\s*runs-on:[ \t]*(.*)$/);
-    if (!match) continue;
-    const selector = match[1].trim();
-    const labels = [];
-    assert.ok(selector.startsWith('[') && selector.endsWith(']'), `line ${index + 1}: unsupported runs-on selector`);
-    const content = selector.slice(1, -1);
-    const token = /\s*(?:"([^"]*)"|'([^']*)'|([^,'"\s][^,]*?))\s*(?:,|$)/gy;
-    while (token.lastIndex < content.length) {
-      const value = token.exec(content);
-      assert.ok(value, `line ${index + 1}: unsupported runs-on labels`);
-      labels.push(value[1] ?? value[2] ?? value[3]);
+  const lines = source.split(/\r?\n/);
+  let jobsIndent;
+  let job;
+  for (const [index, line] of lines.entries()) {
+    const indent = line.match(/^\s*/)[0].length;
+    if (/^\s*jobs:[ \t]*(?:#.*)?$/.test(line) && (jobsIndent === undefined || indent <= jobsIndent)) {
+      jobsIndent = indent;
+      job = undefined;
+      continue;
     }
-    jobs[`line-${index + 1}`] = { 'runs-on': labels };
+    if (jobsIndent === undefined) continue;
+    if (line.trim() && indent <= jobsIndent) {
+      jobsIndent = undefined;
+      job = undefined;
+      continue;
+    }
+    if (indent === jobsIndent + 2) {
+      job = line.match(/^\s*([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(?:#.*)?$/)?.[1];
+      continue;
+    }
+    const match = line.match(/^(\s*)runs-on:[ \t]*(.*)$/);
+    if (!match) continue;
+    assert.ok(indent === jobsIndent + 4 && job, `line ${index + 1}: runs-on has no named job`);
+    const selector = match[2].trim();
+    const labels = selector
+      ? selector.startsWith('[') && selector.endsWith(']')
+        ? inlineSelectorLabels(selector, job)
+        : [scalarSelector(selector, job)]
+      : blockSelectorLabels(lines, index + 1, indent, job);
+    jobs[job] = { 'runs-on': labels };
   }
   return { jobs };
+}
+
+function scalarSelector(value, job) {
+  const selector = value.trim();
+  assert.ok(selector, `${job}: unsupported runs-on selector`);
+  if (selector.startsWith('[') || selector.endsWith(']')) {
+    assert.fail(`${job}: unsupported runs-on selector`);
+  }
+  if ((selector.startsWith('"') && selector.endsWith('"')) ||
+      (selector.startsWith("'") && selector.endsWith("'"))) return selector.slice(1, -1);
+  return selector;
+}
+
+function inlineSelectorLabels(selector, job) {
+  const labels = [];
+  const content = selector.slice(1, -1);
+  const token = /\s*(?:"([^"]*)"|'([^']*)'|([^,'"\s][^,]*?))\s*(?:,|$)/gy;
+  while (token.lastIndex < content.length) {
+    const value = token.exec(content);
+    assert.ok(value, `${job}: unsupported runs-on labels`);
+    labels.push(value[1] ?? value[2] ?? value[3]);
+  }
+  assert.ok(labels.length, `${job}: unsupported runs-on labels`);
+  return labels;
+}
+
+function blockSelectorLabels(lines, start, indent, job) {
+  const labels = [];
+  for (const line of lines.slice(start)) {
+    if (!line.trim() || line.trimStart().startsWith('#')) continue;
+    const lineIndent = line.match(/^\s*/)[0].length;
+    if (lineIndent <= indent) break;
+    const item = line.match(/^\s*-\s*(.+?)\s*$/);
+    assert.ok(item, `${job}: unsupported runs-on selector`);
+    labels.push(scalarSelector(item[1], job));
+  }
+  assert.ok(labels.length, `${job}: unsupported runs-on selector`);
+  return labels;
 }
 
 export function validateRunnerLanes(runners, workflows, priorityPr = '', targetConfig = ciTargetConfig()) {
