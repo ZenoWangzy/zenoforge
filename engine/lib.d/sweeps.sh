@@ -774,14 +774,14 @@ conclusion_hold() {
   hold_issue "$n" "${hold_args[@]}"
 }
 
-
 conclusion_requeue_comment_once() {
   local n="$1" episode marker comments reason comment_status
   episode="$(state_read "$n" | jq -r '.run.concluded_at // "unknown"')"
-  marker="<!-- vecta-conclusion-requeue issue=$n episode=$episode -->"
+  marker="<!-- zf-conclusion-requeue issue=$n episode=$episode -->"
   comments="$(gh issue view "$n" --repo "$REPO" --json comments)" || return 1
   jq -e 'type == "object" and (.comments | type == "array")' <<< "$comments" >/dev/null || return 1
-  if jq -e --arg marker "$marker" 'any(.comments[]?; (.body // "") | contains($marker))' <<< "$comments" >/dev/null; then
+  if jq -e --arg marker "$marker" --arg legacy_marker "${marker/zf-/vecta-}" \
+    'any(.comments[]?; (.body // "") | (contains($marker) or contains($legacy_marker)))' <<< "$comments" >/dev/null; then
     return 0
   else
     comment_status=$?
