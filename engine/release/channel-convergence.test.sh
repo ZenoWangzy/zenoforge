@@ -3,71 +3,196 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 engine_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+repo_root=$(cd -- "$engine_dir/.." && pwd -P)
 channel_script="$engine_dir/release/channel.sh"
-pin_script="$engine_dir/engine-pin.sh"
+engine_sync_script="$engine_dir/engine-sync.sh"
+pin_build_script="$engine_dir/pin-build.sh"
 store="$test_env_root/channel-store.git"
-stable=$(printf '1%.0s' {1..40})
-candidate=$(printf '2%.0s' {1..40})
-promoted=$(printf '3%.0s' {1..40})
-exact=$(printf '4%.0s' {1..40})
+release_source="$test_env_root/release-source"
+artifact_root="$test_env_root/published-engine-artifacts"
 
-resolve_for() {
-  AGENT_HOME="$test_env_root/$1" ZF_STATE_HOME="$test_env_root/$1/state" \
-    ZF_ENGINE_PIN_FILE="$test_env_root/$1/state/engine-pin" ZF_BUILD_ENGINE="$2" \
-    bash "$pin_script" desired <<<'{"engine":"ignored"}'
+cleanup_channel_convergence_test() {
+  chmod -R u+w -- "$test_env_root" 2>/dev/null || :
+  test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
 }
-for target in target-channel target-exact; do
-  mkdir -p "$test_env_root/$target"
-  git init -q "$test_env_root/$target"
-  printf 'engine pin owned by target\n' > "$test_env_root/$target/engine-pin"
-  git -C "$test_env_root/$target" add engine-pin
-  git -C "$test_env_root/$target" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
+trap cleanup_channel_convergence_test EXIT
+
+mkdir -p "$release_source"
+git -C "$repo_root" archive HEAD engine .agents/skills | tar -x -C "$release_source"
+git -C "$release_source" init -q --initial-branch=main
+git -C "$release_source" config user.name 'release fixture'
+git -C "$release_source" config user.email 'release-fixture@example.invalid'
+git -C "$release_source" add -A
+git -C "$release_source" commit -qm 'stable engine fixture'
+stable=$(git -C "$release_source" rev-parse HEAD)
+printf 'promoted engine fixture\n' > "$release_source/engine/release-convergence-fixture"
+git -C "$release_source" add engine/release-convergence-fixture
+git -C "$release_source" commit -qm 'promoted engine fixture'
+promoted=$(git -C "$release_source" rev-parse HEAD)
+
+for sha in "$stable" "$promoted"; do
+  bash "$pin_build_script" --artifact-build "$release_source" "$sha" --out "$artifact_root" >/dev/null
 done
-targets_before=$(cat "$test_env_root"/target-*/engine-pin | cksum)
 
 git init --bare -q "$store"
 export ZF_ENGINE_CHANNEL_REMOTE="$store"
-bash "$channel_script" init "$stable" "$candidate" 'initial convergence channels'
-for host in host-a host-b; do
-  [[ "$(resolve_for "$host" stable)" == "$stable" ]]
-  [[ "$(resolve_for "$host" "$exact")" == "$exact" ]]
+ZF_STATE_HOME="$test_env_root/channel-admin-state" bash "$channel_script" init "$stable" "$promoted" 'initialize convergence fixture'
+
+hosts=(host-a host-b)
+factories=(channel-factory exact-factory)
+declare -A target_heads
+
+configure_factory() {
+  local host="$1" factory="$2" state="$3" repository="$4" selector="$5"
+  local target="$state/checkout"
+  mkdir -p "$target/.zenoforge/build" "$state/engine-versions"
+  git -C "$target" init -q --initial-branch=main
+  git -C "$target" remote add origin "git@github.com:$repository.git"
+  jq -n --arg engine "$selector" --arg hook '.zenoforge/build/install.sh' '{engine:$engine,hook:$hook}' \
+    > "$target/.zenoforge/build.json"
+  cat > "$target/.zenoforge/build/install.sh" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s %s\n' "$ZF_ENGINE_SELECTION" "$ZF_BUILD_ENGINE" >> "$AGENT_HOME/installer.calls"
+exec bash "$ZF_ENGINE_SYNC_SCRIPT" --rollback "$ZF_BUILD_ENGINE"
+HOOK
+  chmod +x "$target/.zenoforge/build/install.sh"
+  git -C "$target" add .zenoforge
+  git -C "$target" -c user.name=fixture -c user.email=fixture@example.invalid commit -qm 'factory target fixture'
+  target_heads["$host/$factory"]=$(git -C "$target" rev-parse HEAD)
+  printf 'control:%s:%s\n' "$host" "$factory" > "$state/PAUSE"
+  cp -a "$artifact_root/$stable" "$artifact_root/$promoted" "$state/engine-versions/"
+  ln -s "engine-versions/$stable/engine" "$state/engine-live"
+}
+
+for host in "${hosts[@]}"; do
+  host_root="$test_env_root/$host"
+  channel_state="$host_root/channel-state"
+  exact_state="$host_root/exact-state"
+  configure_factory "$host" channel-factory "$channel_state" example-maintainer/channel-target stable
+  configure_factory "$host" exact-factory "$exact_state" example-maintainer/exact-target "$stable"
+  mkdir -p "$host_root"
+  jq -n --arg channel_state "$channel_state" --arg exact_state "$exact_state" --arg stable "$stable" \
+    '{schema_version:1,factories:[
+      {name:"channel-factory",target_repository:"example-maintainer/channel-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$channel_state,control_record:($channel_state+"/PAUSE")},
+      {name:"exact-factory",target_repository:"example-maintainer/exact-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:$stable,state_root:$exact_state,control_record:($exact_state+"/PAUSE")}]}' \
+    > "$host_root/factories.json"
 done
 
-bash "$channel_script" promote stable "$promoted" 'promote convergence candidate'
-promotion_id=$(bash "$channel_script" show | jq -r '[.history[] | select(.operation == "promote" and .channel == "stable")][-1].id')
-for host in host-a host-b; do
-  [[ "$(resolve_for "$host" stable)" == "$promoted" ]]
-  [[ "$(resolve_for "$host" "$exact")" == "$exact" ]]
-done
+sync_factory() {
+  local host="$1" factory="$2" host_root="$test_env_root/$1"
+  env HOME="$test_env_root/home" AGENT_HOME="$host_root" ZF_FACTORY_CONFIG_FILE="$host_root/factories.json" \
+    ZF_FACTORY_NAME="$factory" ZF_HOST_ID="$host" ZF_ENGINE_SYNC_SCRIPT="$engine_sync_script" \
+    ZF_ENGINE_CHANNEL_REMOTE="$store" bash "$engine_sync_script" --converge >/dev/null
+}
 
-bash "$channel_script" rollback stable "$promotion_id" 'roll back convergence candidate'
-for host in host-a host-b; do
-  [[ "$(resolve_for "$host" stable)" == "$stable" ]]
-  [[ "$(resolve_for "$host" "$exact")" == "$exact" ]]
-done
-record=$(bash "$channel_script" show)
+active_sha() {
+  local state="$1"
+  AGENT_HOME="$state" ZF_STATE_HOME="$state" ZF_ENGINE_LIVE="$state/engine-live" \
+    bash "$engine_dir/engine-pin.sh" current
+}
+
+assert_active() {
+  local host="$1" factory="$2" expected="$3" state selection active
+  case "$factory" in
+    channel-factory) state="$test_env_root/$host/channel-state"; selection=stable ;;
+    exact-factory) state="$test_env_root/$host/exact-state"; selection="$stable" ;;
+  esac
+  active=$(active_sha "$state")
+  [[ "$active" == "$expected" ]] || {
+    printf 'channel-convergence.test.sh: %s on %s active %s, expected %s\n' "$factory" "$host" "$active" "$expected" >&2
+    exit 1
+  }
+  grep -Fqx "$selection $expected" "$state/installer.calls" || {
+    printf 'channel-convergence.test.sh: %s on %s did not pass selector %s and SHA %s to its installer\n' \
+      "$factory" "$host" "$selection" "$expected" >&2
+    exit 1
+  }
+  grep -Fqx "engine_sha=$stable" "$state/engine-versions/$stable/BUILD-INFO" || {
+    printf 'channel-convergence.test.sh: %s on %s lost the prior active artifact\n' "$factory" "$host" >&2
+    exit 1
+  }
+}
+
+converge_all() {
+  local channel_sha="$1" host factory state target
+  for host in "${hosts[@]}"; do
+    for factory in "${factories[@]}"; do
+      sync_factory "$host" "$factory"
+      if [[ "$factory" == channel-factory ]]; then
+        assert_active "$host" "$factory" "$channel_sha"
+      else
+        assert_active "$host" "$factory" "$stable"
+      fi
+      case "$factory" in
+        channel-factory) state="$test_env_root/$host/channel-state" ;;
+        exact-factory) state="$test_env_root/$host/exact-state" ;;
+      esac
+      target="$state/checkout"
+      [[ -z "$(git -C "$target" status --porcelain)" && "$(git -C "$target" rev-parse HEAD)" == "${target_heads[$host/$factory]}" \
+        && "$(git -C "$target" remote get-url origin)" != "$store" ]] || {
+        printf 'channel-convergence.test.sh: %s on %s changed its target repository\n' "$factory" "$host" >&2
+        exit 1
+      }
+      [[ "$(cat "$state/PAUSE")" == "control:$host:$factory" ]] || {
+        printf 'channel-convergence.test.sh: %s on %s changed its control state\n' "$factory" "$host" >&2
+        exit 1
+      }
+    done
+  done
+}
+
+converge_all "$stable"
+ZF_STATE_HOME="$test_env_root/channel-admin-state" bash "$channel_script" promote stable "$promoted" 'promote convergence fixture'
+promotion_id=$(ZF_STATE_HOME="$test_env_root/channel-admin-state" bash "$channel_script" show \
+  | jq -r '[.history[] | select(.operation == "promote" and .channel == "stable")][-1].id')
+converge_all "$promoted"
+ZF_STATE_HOME="$test_env_root/channel-admin-state" bash "$channel_script" rollback stable "$promotion_id" 'roll back convergence fixture'
+converge_all "$stable"
+
+record=$(ZF_STATE_HOME="$test_env_root/channel-admin-state" bash "$channel_script" show)
 jq -e --argjson id "$promotion_id" --arg from "$promoted" --arg to "$stable" \
-  'any(.history[]; .operation == "promote" and .to_sha == $from)
+  '.channels.stable == $to
+   and any(.history[]; .operation == "promote" and .to_sha == $from)
    and any(.history[]; .operation == "rollback" and .rollback_of == $id and .from_sha == $from and .to_sha == $to)' \
   <<<"$record" >/dev/null
 
-for bad in preview ../stable; do
-  if out=$(resolve_for host-a "$bad" 2>/dev/null); then
-    [[ ! "$out" =~ ^[0-9a-f]{40}$ ]]
-  fi
+remote_hash=$(printf '%s' "$store" | cksum)
+remote_key=${remote_hash%% *}
+[[ "$(git --git-dir="$store" rev-parse --is-bare-repository)" == true ]]
+for host in "${hosts[@]}"; do
+  channel_state="$test_env_root/$host/channel-state"
+  exact_state="$test_env_root/$host/exact-state"
+  channel_cache="$channel_state/release-channel/$remote_key/repo.git"
+  [[ "$(git -C "$channel_cache" remote get-url origin)" == "$store" && "$store" != "$channel_state/"* ]] || {
+    printf 'channel-convergence.test.sh: %s did not use the shared channel remote independently of factory state\n' "$host" >&2
+    exit 1
+  }
+  [[ ! -e "$channel_state/hosts/$host/release-channel" ]] || {
+    printf 'channel-convergence.test.sh: %s stored shared channel data in host-local state\n' "$host" >&2
+    exit 1
+  }
+  [[ ! -e "$exact_state/release-channel" ]] || {
+    printf 'channel-convergence.test.sh: exact-SHA factory on %s consulted channel state\n' "$host" >&2
+    exit 1
+  }
 done
-if resolve_for host-a ../stable >/dev/null 2>&1; then
-  echo 'channel-convergence.test.sh: malformed selector was accepted' >&2
-  exit 1
-fi
-if bash "$channel_script" promote preview "$promoted" 'unknown channel' >/dev/null 2>&1; then
-  echo 'channel-convergence.test.sh: promotion accepted an unknown channel' >&2
-  exit 1
-fi
 
-[[ ! -e "$test_env_root/host-a/state/engine-pin" && ! -e "$test_env_root/host-b/state/engine-pin" ]]
-[[ "$(cat "$test_env_root"/target-*/engine-pin | cksum)" == "$targets_before" ]]
-[[ -z "$(git -C "$test_env_root/target-channel" status --porcelain)" ]]
-[[ -z "$(git -C "$test_env_root/target-exact" status --porcelain)" ]]
+bad_home="$test_env_root/bad-channel-home"
+channel_target="$test_env_root/host-a/channel-state/checkout"
+for bad_selector in preview ../stable; do
+  if output=$(env HOME="$test_env_root/home" AGENT_HOME="$bad_home" ZF_STATE_HOME="$bad_home/state" \
+    ZF_REPO_DIR="$channel_target" ZF_CONFIG_ROOT="$channel_target/.zenoforge" ZF_ENGINE_LIVE="$bad_home/engine-live" \
+    ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL="$bad_selector" ZF_ENGINE_CHANNEL_REMOTE="$store" \
+    bash "$engine_sync_script" --converge 2>&1); then
+    printf 'channel-convergence.test.sh: invalid selector %s reached activation\n' "$bad_selector" >&2
+    exit 1
+  fi
+  [[ "$output" == *"engine-sync: unknown engine channel '$bad_selector'"* ]] || {
+    printf 'channel-convergence.test.sh: invalid selector %s had no named refusal: %s\n' "$bad_selector" "$output" >&2
+    exit 1
+  }
+done
+[[ ! -e "$bad_home/engine-live" && ! -e "$bad_home/installer.calls" ]]
 
 printf 'channel-convergence.test.sh: PASS\n'
