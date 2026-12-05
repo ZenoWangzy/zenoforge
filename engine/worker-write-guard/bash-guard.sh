@@ -1,5 +1,5 @@
 worker_write_guard_check_redirection() {
-  local command="$1" regex='(&>>|&>|>>|>\||<>|>)[[:space:]]*("[^"]*"|'\''[^'\'']*'\''|[^[:space:]]+)' target matched name replacement root
+  local command="$1" regex='(&>>|&>|>>|>\||<>|>)[[:space:]]*("[^"]*"|'\''[^'\'']*'\''|[^[:space:]]+)' target matched name replacement root char
   if [[ "$command" =~ ^[[:space:]]*(if[[:space:]]+)?\[\[ ]]; then command="${command#*]]}"; fi
   while [[ "$command" =~ $regex ]]; do
     target="${BASH_REMATCH[2]}"
@@ -12,28 +12,10 @@ worker_write_guard_check_redirection() {
       target="${target#\'}"
       target="${target%\'}"
     fi
-    while [[ "$target" =~ \$\{([0-9]+)\} ]]; do
+    while [[ "$target" =~ (\$\{([0-9]+|[A-Za-z_][A-Za-z0-9_]*)\}|\$([0-9]|[A-Za-z_][A-Za-z0-9_]*)) ]]; do
       matched="${BASH_REMATCH[0]}"
-      name="${BASH_REMATCH[1]}"
-      replacement="${@:name:1}"
-      target="${target%%"$matched"*}${replacement}${target#*"$matched"}"
-    done
-    while [[ "$target" =~ \$\{([A-Za-z_][A-Za-z0-9_]*)\} ]]; do
-      matched="${BASH_REMATCH[0]}"
-      name="${BASH_REMATCH[1]}"
-      replacement="${!name-}"
-      target="${target%%"$matched"*}${replacement}${target#*"$matched"}"
-    done
-    while [[ "$target" =~ \$([0-9]+) ]]; do
-      matched="${BASH_REMATCH[0]}"
-      name="${BASH_REMATCH[1]}"
-      replacement="${@:name:1}"
-      target="${target%%"$matched"*}${replacement}${target#*"$matched"}"
-    done
-    while [[ "$target" =~ \$([A-Za-z_][A-Za-z0-9_]*) ]]; do
-      matched="${BASH_REMATCH[0]}"
-      name="${BASH_REMATCH[1]}"
-      replacement="${!name-}"
+      name="${BASH_REMATCH[2]:-${BASH_REMATCH[3]:-}}"
+      if [[ "$name" =~ ^[0-9]+$ ]]; then replacement="${@:name:1}"; else replacement="${!name-}"; fi
       target="${target%%"$matched"*}${replacement}${target#*"$matched"}"
     done
     if [[ "$target" == *'$('* || "$target" == *'`'* ]]; then
@@ -42,9 +24,9 @@ worker_write_guard_check_redirection() {
         replacement="${target#*"$root"}"
         matched="$root"
         while [[ -n "$replacement" ]]; do
-          name="${replacement:0:1}"
-          case "$name" in '"'|"'"|')'|';'|','|' '|$'\t') break ;; esac
-          matched+="$name"
+          char="${replacement:0:1}"
+          case "$char" in '"'|"'"|')'|';'|','|' '|$'\t') break ;; esac
+          matched+="$char"
           replacement="${replacement:1}"
         done
         if ! python3 -c 'import sitecustomize,sys; sitecustomize._guard(sys.argv[1])' "$matched" 2>&1; then
