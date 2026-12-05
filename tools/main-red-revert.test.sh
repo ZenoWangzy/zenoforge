@@ -167,7 +167,7 @@ runs() { # <sha:status:conclusion:id:attempt>..., oldest first; written newest f
     i=$((i + 1))
     items=("$(jq -cn --arg sha "$sha" --arg status "$st" --arg conclusion "$cc" --argjson id "$id" --argjson attempt "$attempt" \
       --arg created_at "2026-11-19T00:00:$(printf %02d "$i")Z" \
-      '{headSha:$sha,status:$status,conclusion:$conclusion,databaseId:$id,attempt:$attempt,createdAt:$created_at}')")
+      '{headSha:$sha,status:$status,conclusion:$conclusion,databaseId:$id,attempt:$attempt,createdAt:$created_at}')" "${items[@]}")
   done
   printf '%s\n' "${items[@]}" | jq -s . >"$RUNS_JSON"
 }
