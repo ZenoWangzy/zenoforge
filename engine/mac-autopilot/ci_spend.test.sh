@@ -93,7 +93,7 @@ cat > "$a/units.json" <<'JSON'
  {"id":"pr-204","pr":204,"stage":"merged","history":[{"stage":"merged","at":"2026-08-01T12:00:00Z"}]}
 ]}
 JSON
-echo '{"lines":{"201":400},"states":{"201":"MERGED"}}' > "$a/pr-sizes.json"
+echo '{"lines":{"201":400,"203":500},"states":{"201":"MERGED","203":"MERGED"},"nontest_added":{"201":999,"203":999}}' > "$a/pr-sizes.json"
 python3 - "$a/pr-data.json" <<'DATA'
 import json, sys
 nodes = [{"path":f"src/product-{i}.py", "additions":6} for i in range(100)]
@@ -160,7 +160,7 @@ chmod +x "$a/gh-real"
 export SIZE_TEST_ROOT="$a" ZF_GH_REAL_CLI="$a/gh-real"
 export PATH="$script_dir/../gh-shim:$PATH"
 python3 "$script_dir/ci_spend.py" --runtime "$a" --hours 5 --now 2026-10-21T12:00:00Z >/dev/null
-jq -e '.lines == {"201":400,"202":900,"203":500} and .states == {"201":"MERGED","202":"OPEN","203":"MERGED"} and .nontest_added == {"201":400,"202":600,"203":200}' "$a/pr-sizes.json" >/dev/null \
+jq -e '.nontest_added_version == 2 and .lines == {"201":400,"202":900,"203":500} and .states == {"201":"MERGED","202":"OPEN","203":"MERGED"} and .nontest_added == {"201":400,"202":600,"203":200}' "$a/pr-sizes.json" >/dev/null \
   || fail 'ledger PR batch omitted sizes, non-test additions, or the undated active PR'
 [[ "$(head -1 "$a/queries.log")" == '201,202,203' && "$(tail -1 "$a/queries.log")" == '202' ]] || fail 'old cache migration, closed-PR reuse, or file pagination is wrong'
 grep -q 'files(first:100)' "$a/fields.log" || fail 'GitHub query omitted the first 100 changed files'

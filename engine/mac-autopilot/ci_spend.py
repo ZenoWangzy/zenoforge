@@ -153,8 +153,9 @@ def gh_pr_sizes(units, now, previous, repo):
     ids = {str(u["pr"]) for u in selected if str(u.get("pr", "")).isdigit()}
     lines = {k: v for k, v in (previous.get("lines") or {}).items() if k in ids}
     states = {k: v for k, v in (previous.get("states") or {}).items() if k in ids}
-    nontest_added = {k: v for k, v in (previous.get("nontest_added") or {}).items()
-                     if k in ids and type(v) is int}
+    nontest_added = ({k: v for k, v in (previous.get("nontest_added") or {}).items()
+                      if k in ids and type(v) is int}
+                     if previous.get("nontest_added_version") == 2 else {})
     # Open PRs can grow; unknown states include the old 500-entry cache. Closed
     # PRs are refreshed if active, and old cache entries need one non-test count.
     active = {str(u["pr"]) for u in selected if u.get("stage") not in ("closed", "merged", "landed", "done")}
@@ -195,7 +196,8 @@ def gh_pr_sizes(units, now, previous, repo):
                 nontest_added.pop(n, None)
             else:
                 nontest_added[n] = value
-    return {"lines": lines, "states": states, "nontest_added": nontest_added}
+    return {"lines": lines, "states": states, "nontest_added": nontest_added,
+            "nontest_added_version": 2}
 
 
 def job_minutes(jobs):
@@ -401,7 +403,7 @@ def main():
     if fixture:
         prs = fixture.get("prs")
         if prs is not None:
-            sizes = {"lines": {}, "nontest_added": {}}
+            sizes = {"lines": {}, "nontest_added": {}, "nontest_added_version": 2}
             for p in prs:
                 number = str(p["number"])
                 additions, deletions = p.get("additions"), p.get("deletions")
