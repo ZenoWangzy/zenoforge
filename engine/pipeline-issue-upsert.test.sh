@@ -106,8 +106,8 @@ printf '%s\n' pipeline-system ready-for-agent bug priority:top needs-triage > "$
 : > "$FAKE_GH_LOG"
 : > "$FAKE_COMMENTS"
 printf '5001\n' > "$FAKE_NEXT_NUMBER"
-printf 'first observation\n<!-- vecta-agent-comment -->\n' > "$tmp/first.md"
-printf 'same class, new run evidence\n' > "$tmp/repeat.md"
+printf 'first observation\n' > "$tmp/first.md"
+printf 'same class, new run evidence\n<!-- vecta-agent-comment -->\n' > "$tmp/repeat.md"
 printf 'distinct class\n' > "$tmp/distinct.md"
 printf 'first product red\n' > "$tmp/product.md"
 printf 'repeat product red\n' > "$tmp/product-repeat.md"
@@ -144,7 +144,7 @@ jq -e '[.[] | select(.number == 5001)][0].body | contains("<!-- vecta-incident-c
 run_upsert --class merge-health-probe --title 'Merge health probe fails again' --body-file "$tmp/repeat.md" --attach "$tmp/reproduction.png"
 [[ "$(jq 'length' "$FAKE_ISSUES")" == 2 ]]
 [[ "$(wc -l < "$FAKE_COMMENTS" | tr -d ' ')" == 1 ]]
-jq -se '.[0] as $comment | $comment.number == 5001 and ($comment.body | contains("same class, new run evidence"))' \
+jq -se '.[0] as $comment | $comment.number == 5001 and ($comment.body | contains("same class, new run evidence") and contains("<!-- zf-agent-comment -->") and (contains("<!-- vecta-agent-comment -->") | not))' \
   "$FAKE_COMMENTS" >/dev/null
 [[ "$(grep -c '^issue create ' "$FAKE_GH_LOG")" == 1 ]]
 grep -Fq "issue create --repo test/repo" "$FAKE_GH_LOG"
