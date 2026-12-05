@@ -125,22 +125,22 @@ merged_at = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
 merge_git_date = merged_at.strftime("%Y-%m-%dT%H:%M:%SZ")
 merge_env = dict(os.environ, GIT_AUTHOR_DATE=merge_git_date, GIT_COMMITTER_DATE=merge_git_date)
 abbreviated_git("commit", "-m", "merged change", env=merge_env)
-merge_sha = abbreviated_git("rev-parse", "HEAD").stdout.strip()
+abbreviated_merge_sha = abbreviated_git("rev-parse", "HEAD").stdout.strip()
 reverted_at = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
 revert_git_date = reverted_at.strftime("%Y-%m-%dT%H:%M:%SZ")
 revert_env = dict(os.environ, GIT_AUTHOR_DATE=revert_git_date, GIT_COMMITTER_DATE=revert_git_date)
-abbreviated_git("commit", "--allow-empty", "-m", f"This reverts commit {merge_sha[:12]}.", env=revert_env)
+abbreviated_git("commit", "--allow-empty", "-m", f"This reverts commit {abbreviated_merge_sha[:12]}.", env=revert_env)
 revert_sha = abbreviated_git("rev-parse", "HEAD").stdout.strip()
 abbreviated_git("update-ref", "refs/remotes/origin/main", "HEAD")
 revert_shas = {}
 reverted = health.git_revert_times(str(abbreviated_root), "refs/remotes/origin/main", revert_shas=revert_shas)
-assert reverted == {merge_sha: reverted_at}, reverted
-assert revert_shas == {merge_sha: revert_sha}, revert_shas
+assert reverted == {abbreviated_merge_sha: reverted_at}, reverted
+assert revert_shas == {abbreviated_merge_sha: revert_sha}, revert_shas
 rate, reverted_units = health.delivery_diagnostics.merge_revert_rate(
-    [({"id": "merged-1", "merge_sha": merge_sha}, merged_at)], reverted, revert_shas,
+    [({"id": "merged-1", "merge_sha": abbreviated_merge_sha}, merged_at)], reverted, revert_shas,
     datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc))
 assert rate == 100 and reverted_units == [
-    {"unit": "merged-1", "merge_sha": merge_sha, "revert_sha": revert_sha}
+    {"unit": "merged-1", "merge_sha": abbreviated_merge_sha, "revert_sha": revert_sha}
 ], (rate, reverted_units)
 
 # Last good census: a refused issue list uses the stored rows, labelled with their fetch time, for 24 h only.
