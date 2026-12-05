@@ -307,6 +307,7 @@ Lessons are stored in the target repository, under `lessons/`, and not in this e
 | `$AGENT_HOME` | `~/.zenoforge` (`AGENT_HOME`, else `ZF_HOME`) | Root for issue-loop state (`engine/lib.sh`, top of file) |
 | `$AGENT_HOME/state/<issue>.json` | | One JSON snapshot per issue: attempts, stage history, review fallback, label snapshot. `state_file`, `engine/lib.sh` |
 | `$AGENT_HOME/model-policy.json` | | Live model policy, copied from `engine/model-policy.default.json` (`MODEL_POLICY_DEFAULT` in `engine/lib.sh`) |
+| `$AGENT_HOME/model-policy-reconciled.<repo-key>`; `$AGENT_HOME/model-policy-apply-pending.<repo-key>` | | Last source-checked default/live policy pair and its unresolved apply alert (`engine/model-policy-fast-forward.sh`) |
 | `$AGENT_HOME/capacity.env` | | Host capacity settings (`AGENT_*` keys). Sourced by `lib.sh` |
 | `$AGENT_HOME/PAUSE` | | Manual stop. Any non-empty plain text, or a JSON object with `caller` set to `operator`, plus `reason`, `issue`, `provider`, `model`, and an ISO UTC `timestamp` (`manual_pause_is_valid`, `engine/lib.sh`) |
 | `$AGENT_HOME/quarantine/` | | Saved dirty-checkout changes from `run-tick.sh` |
