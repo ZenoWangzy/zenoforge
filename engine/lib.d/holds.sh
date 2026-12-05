@@ -435,7 +435,7 @@ hold_sweep() {
   local NIGHT="${ZF_NIGHT_DIR:-$AGENT_HOME/night}"
   local held_numbers live_hold_numbers numbers n issue_json state_json hold_json holder release_condition expires_at kind hand_owner owner_status dead_owner
   local held_issue_snapshot expired_numbers pending_numbers comments_json comment_status
-  local stage now_epoch expiry_epoch marker body record_json expiry_at renewal_expiry hold_created_at state_path state_label_json live_stage_labels durable_record routing_stage inbox_key github_state handoff_patch failure=0
+  local stage now_epoch expiry_epoch marker body record_json expiry_at renewal_expiry hold_created_at state_path state_label_json live_stage_labels durable_record routing_stage inbox_key github_state handoff_patch failure=0 state_dir
   if ! held_issue_snapshot="$(gh issue list --repo "$REPO" --state all --label on-hold --limit 1000 \
     --json number,state,stateReason,closedAt,labels,title,updatedAt)"; then
     echo "hold_sweep: could not list open on-hold issues" >&2
@@ -447,7 +447,8 @@ hold_sweep() {
   fi
   live_hold_numbers="$(jq -r '.[] | select(.state | ascii_downcase == "open") | .number' <<< "$held_issue_snapshot")" || return 1
   numbers="$live_hold_numbers"
-  for state_path in "$STATE_DIR"/*.json; do
+  state_dir="$(zf_issue_state_dir)" || return 1
+  for state_path in "$state_dir"/*.json; do
     [ -f "$state_path" ] || continue
     [ "$(jq -r '.state // empty' "$state_path" 2>/dev/null || true)" = on-hold ] || continue
     n="${state_path##*/}"
@@ -457,9 +458,9 @@ hold_sweep() {
   done
   numbers="$(printf '%s\n' "$numbers" | LC_ALL=C sort -u | shuf)" || return 1
   now_epoch="$(date -u +%s)" || return 1
-  pending_numbers="$(jq -r 'select(.state == "on-hold" and .hold_sweep_refusal.reason == "expiry-comment-pending") | input_filename | split("/")[-1] | rtrimstr(".json") | select(test("^[1-9][0-9]*$"))' "$STATE_DIR"/*.json 2>/dev/null | grep -Fxf <(printf '%s\n' "$live_hold_numbers"))" || true
+  pending_numbers="$(jq -r 'select(.state == "on-hold" and .hold_sweep_refusal.reason == "expiry-comment-pending") | input_filename | split("/")[-1] | rtrimstr(".json") | select(test("^[1-9][0-9]*$"))' "$state_dir"/*.json 2>/dev/null | grep -Fxf <(printf '%s\n' "$live_hold_numbers"))" || true
   expired_numbers="$(jq -r --argjson now "$now_epoch" 'select(.state == "on-hold") | ((.hold.expires_at // "") | try fromdateiso8601 catch null) as $e
-    | select($e != null and $e <= $now) | input_filename | split("/")[-1] | rtrimstr(".json") | select(test("^[1-9][0-9]*$"))' "$STATE_DIR"/*.json 2>/dev/null | grep -Fxf <(printf '%s\n' "$live_hold_numbers"))" || true # State-only rows reconcile after live expiry candidates.
+    | select($e != null and $e <= $now) | input_filename | split("/")[-1] | rtrimstr(".json") | select(test("^[1-9][0-9]*$"))' "$state_dir"/*.json 2>/dev/null | grep -Fxf <(printf '%s\n' "$live_hold_numbers"))" || true # State-only rows reconcile after live expiry candidates.
   numbers="$(printf '%s\n' "$pending_numbers" "$numbers" | awk 'NF && !seen[$0]++')" || return 1
   numbers="$(awk 'NR == FNR { first[$0]; next } $0 in first { print; next } { rest = rest $0 "\n" } END { printf "%s", rest }' <(printf '%s\n' "$expired_numbers") - <<< "$numbers")" || return 1
   state_label_json="$(printf '%s\n' "${ALL_STATE_LABELS[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')" || return 1

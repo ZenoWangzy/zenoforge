@@ -288,9 +288,10 @@ advisor_current_brief_md() {
 # One issue number per line, numerically sorted for a deterministic
 # dispatch order across ticks.
 advisor_pending_orphan_candidates() {
-  local f
-  [ -d "$STATE_DIR" ] || return 0
-  for f in "$STATE_DIR"/*.json; do
+  local f state_dir
+  state_dir="$(zf_issue_state_dir)" || return 1
+  [ -d "$state_dir" ] || return 0
+  for f in "$state_dir"/*.json; do
     [ -f "$f" ] || continue
     jq -e '.pending_advisor_verdict != null' "$f" >/dev/null 2>&1 || continue
     basename "$f" .json

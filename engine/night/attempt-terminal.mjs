@@ -67,7 +67,8 @@ export function recordAttempt(home, issue, kind, env = process.env, now = new Da
     event.boot_id = hostBootId();
   } else if (kind === 'terminal') {
     const start = readMetricRows(home).find((row) => row.event_type === 'attempt-started' && row.attempt_id === invocation);
-    const state = JSON.parse(readFileSync(path.join(home, 'state', `${issue}.json`), 'utf8'));
+    const stateDir = env.ZF_ISSUE_STATE_DIR || path.join(home, 'state');
+    const state = JSON.parse(readFileSync(path.join(stateDir, `${issue}.json`), 'utf8'));
     const failures = [state.implement_failure, state.model_policy?.failure, state.model_policy?.retry_note,
       state.implement_decision && {stage:'no-reviewable-diff', evidence:state.implement_decision.question, recorded_at:state.implement_decision.requested_at},
       ...(state.model_policy?.failures || [])].filter((failure) => start && failure?.recorded_at

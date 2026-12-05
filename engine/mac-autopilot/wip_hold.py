@@ -6,11 +6,12 @@ import json, os
 
 
 def on_hold(agent_home, issue):
-    """True when $AGENT_HOME/state/<issue>.json has a hold or state on-hold. An unreadable file means not on hold."""
+    """True when the scoped issue state has a hold or state on-hold. An unreadable file means not on hold."""
     if issue is None:
         return False
     try:
-        with open(os.path.join(agent_home, "state", f"{issue}.json"), encoding="utf-8") as f:
+        state_dir = os.environ.get("ZF_ISSUE_STATE_DIR") or os.path.join(agent_home, "state")
+        with open(os.path.join(state_dir, f"{issue}.json"), encoding="utf-8") as f:
             state = json.load(f)
     except (OSError, ValueError):
         return False

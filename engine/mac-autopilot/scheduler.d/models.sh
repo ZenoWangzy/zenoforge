@@ -706,7 +706,7 @@ review_wait_reason() { # author codex-identity glm-identity fallback-identity ->
 
 # The scheduler keeps issue-state lazy; fallback selection still needs #116's atomic record.
 scheduler_record_review_provider_fallback() (
-  STATE_DIR="${STATE_DIR:-$AGENT_HOME/state}"
+  STATE_DIR="${STATE_DIR:-${ZF_STATE_DIR:-$AGENT_HOME/state}}"
   DRY_RUN="${DRY_RUN:-0}"
   source "${SCHEDULER_AGENT_LIB%/lib.sh}/lib.d/issue-state.sh" || return 1
   record_review_provider_fallback "$@"

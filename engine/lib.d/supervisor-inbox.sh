@@ -301,7 +301,7 @@ loop_break_check_locked() {
   latest="$(printf '%s\n' "$events" | tail -n1)"
   recency_cutoff="$(date -u -d "-${LOOP_BREAK_RECENCY_MINUTES} minutes" +%Y-%m-%dT%H:%M:%SZ)"
   [[ "$latest" < "$recency_cutoff" ]] && return 0
-  transition_file="$AGENT_HOME/state/ticket-transitions.jsonl"
+  transition_file="${STATE_DIR:-${ZF_STATE_DIR:-$AGENT_HOME/state}}/ticket-transitions.jsonl"
   writers=""
   if [ -r "$transition_file" ]; then
     writers="$(jq -sr --argjson issue "$n" --arg label_a "$label_a" --arg label_b "$label_b" \
@@ -484,10 +484,11 @@ supervisor_ops_acceptance_handoff() (
 
 # Count issue-local loop escalations for supervisor HEALTH records.
 count_recent_loop_escalations() {
-  local cutoff f n=0
+  local cutoff f n=0 state_dir
   cutoff="$(date -u -d '-24 hours' +%Y-%m-%dT%H:%M:%SZ)"
-  [ -d "$STATE_DIR" ] || { echo 0; return; }
-  for f in "$STATE_DIR"/*.json; do
+  state_dir="$(zf_issue_state_dir)" || return 1
+  [ -d "$state_dir" ] || { echo 0; return; }
+  for f in "$state_dir"/*.json; do
     [ -f "$f" ] || continue
     if jq -e --arg c "$cutoff" '(.loop_escalated_at // "") >= $c' "$f" >/dev/null 2>&1; then
       n=$((n + 1))

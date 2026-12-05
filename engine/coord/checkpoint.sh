@@ -1,4 +1,5 @@
 COORD_CHECKPOINT_FILE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/checkpoint.json"
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d/repo-state-scope.sh"
 
 coord_checkpoint_spec_valid() {
   jq -e 'type == "object" and .version == 1
@@ -22,7 +23,7 @@ coord_checkpoint_valid() {
 coord_checkpoint_project() {
   local subject="${1:-}" unit="${2:-}" units_file="${3:-${ZF_COORD_UNITS_FILE:-${UNITS:-}}}"
   local runtime="${MAC_AUTOPILOT_RUNTIME_DIR:-${A:-${AGENT_HOME:-}/autopilot}}" host="${ZF_HOST_ID:-}" now
-  local state_file="${STATE_DIR:-${AGENT_HOME:-}/state}/${1:-}.json" state_data unit_data
+  local state_file="$(zf_issue_state_dir)/${1:-}.json" state_data unit_data
   coord_checkpoint_spec_valid || return 3
   state_data='{}'
   if [[ "$subject" =~ ^[1-9][0-9]*$ ]]; then

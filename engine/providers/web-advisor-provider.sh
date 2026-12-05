@@ -16,9 +16,10 @@
 # job marker. This is deliberately the raw scan; callers that dispatch or
 # reconcile jobs apply the liveness rules below.
 web_advisor_provider_job_ids() {
-  local f
-  [ -d "$STATE_DIR" ] || return 0
-  for f in "$STATE_DIR"/*.json; do
+  local f state_dir
+  state_dir="$(zf_issue_state_dir)" || return 1
+  [ -d "$state_dir" ] || return 0
+  for f in "$state_dir"/*.json; do
     [ -f "$f" ] || continue
     jq -e '(.web_advisor_provider_job_id? // "") | (type == "string" and length > 0)' "$f" >/dev/null 2>&1 || continue
     basename "$f" .json

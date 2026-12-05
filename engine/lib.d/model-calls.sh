@@ -28,9 +28,10 @@ issue_model_failure_backoff_remaining() {
 
 
 model_failure_backoff_summary() {
-  local now="${1:-$(date +%s)}" f n remaining detail summary="" preselection_output preselection_ready=0
+  local now="${1:-$(date +%s)}" f n remaining detail summary="" preselection_output preselection_ready=0 state_dir
   local -a files=() candidates=()
-  for f in "$STATE_DIR"/*.json; do
+  state_dir="$(zf_issue_state_dir)" || return 1
+  for f in "$state_dir"/*.json; do
     [ -f "$f" ] || continue
     n="${f##*/}"; n="${n%.json}"
     [[ "$n" =~ ^[1-9][0-9]*$ ]] || continue

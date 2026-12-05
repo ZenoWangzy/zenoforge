@@ -31,7 +31,7 @@ conclusion_classification_for_state() {
     fi
   fi
 
-  classification_status="$(triage_classification_status "$STATE_DIR/$n.json")"
+  classification_status="$(triage_classification_status "$(state_file "$n")")"
   if [ "$classification_status" = measured ]; then
     risk_class="$(jq -r '.risk_class // empty' <<< "$state")"
     level="$(jq -r '.level // empty' <<< "$state")"
@@ -559,12 +559,13 @@ ${outcome_note}$needs_md$close_note" || return 1
 # Rebuild the mail outbox from deployed issue state before each digest flush.
 # The marker is written before GitHub close; failed queue writes stay retryable.
 reconcile_maintainer_outcomes() {
-  local state_file issue_num deployed_sha pending_files grep_status=0
+  local state_file issue_num deployed_sha pending_files grep_status=0 state_dir
   [ "${DRY_RUN:-0}" = "1" ] && return 0
+  state_dir="$(zf_issue_state_dir)" || return 1
   # One jq per state file cost 164 s per tick over 1829 files (2026-10-08);
   # only files that mention the marker can be pending.
-  pending_files="$(grep -lF maintainer_outcome_pending -- "$AGENT_HOME"/state/*.json 2>/dev/null)" || grep_status=$?
-  if [ "$grep_status" -gt 1 ] && [ -n "$(compgen -G "$AGENT_HOME/state/*.json")" ]; then
+  pending_files="$(grep -lF maintainer_outcome_pending -- "$state_dir"/*.json 2>/dev/null)" || grep_status=$?
+  if [ "$grep_status" -gt 1 ] && [ -n "$(compgen -G "$state_dir/*.json")" ]; then
     echo "reconcile_maintainer_outcomes: cannot scan state files; digest send deferred" >&2
     return 1
   fi

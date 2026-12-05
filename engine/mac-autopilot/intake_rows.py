@@ -28,7 +28,8 @@ def ready_since(row, state_dir):
 def main():
     rows = json.load(sys.stdin)
     prefix = founder_reqs.configured_anomaly_prefix()
-    state_dir = os.path.join(os.environ.get("AGENT_HOME", os.path.expanduser("~/.zenoforge")), "state")
+    state_dir = os.environ.get("ZF_ISSUE_STATE_DIR") or os.path.join(
+        os.environ.get("AGENT_HOME", os.path.expanduser("~/.zenoforge")), "state")
     hours = os.environ.get("INTAKE_AGING_HOURS", "")
     hours = int(hours) if hours.isdigit() else 75
     now = int(time.time())
