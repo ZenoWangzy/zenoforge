@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${1:-}" == sync || "${1:-}" == check ]]; then
+  exec "$(dirname -- "${BASH_SOURCE[0]}")/sync-downstream-skills-files.sh" "$@"
+fi
+
 script_dir="$(cd -L "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -L)"
 release_dir="$(cd -L "$script_dir/.." && pwd -L)"
 overlay_dir="${ZF_SKILL_OVERLAY_DIR:-}"
