@@ -40,24 +40,85 @@ def gh_json(path):
 
 
 def _nontest_added(total_additions, total_count, nodes):
-    if (type(total_count) is not int or total_count < 0 or not isinstance(nodes, list)
-            or len(nodes) != min(total_count, 100)):
+    if (type(total_additions) is not int or total_additions < 0 or type(total_count) is not int
+            or total_count < 0 or not isinstance(nodes, list) or len(nodes) != total_count):
         return None
     test_additions, product_additions = 0, 0
+    paths = set()
     for file in nodes:
-        if (not isinstance(file, dict) or not isinstance(file.get("path"), str)
-                or type(file.get("additions")) is not int):
+        if (not isinstance(file, dict) or not isinstance(file.get("path"), str) or not file["path"]
+                or file["path"] in paths or type(file.get("additions")) is not int or file["additions"] < 0):
             return None
+        paths.add(file["path"])
         if is_test_path(file["path"]):
             test_additions += file["additions"]
         else:
             product_additions += file["additions"]
-    if total_count > 100:
-        if type(total_additions) is not int:
-            return None
-        # shortcut: test additions after the first 100 files are unknown, so this can only overcount.
-        return total_additions - test_additions
-    return product_additions
+    return product_additions if test_additions + product_additions == total_additions else None
+
+
+def _file_page(files, total_count=None):
+    if not isinstance(files, dict):
+        return None
+    count, nodes = files.get("totalCount"), files.get("nodes")
+    page = files.get("pageInfo")
+    if (type(count) is not int or count < 0 or (total_count is not None and count != total_count)
+            or not isinstance(nodes, list) or len(nodes) > 100 or not isinstance(page, dict)
+            or type(page.get("hasNextPage")) is not bool):
+        return None
+    has_next, cursor = page["hasNextPage"], page.get("endCursor")
+    if has_next and (not isinstance(cursor, str) or not cursor or not nodes):
+        return None
+    return count, nodes, has_next, cursor
+
+
+def _paged_pr_file_nodes(client, initial_pages):
+    states, pending = {}, {}
+    for number, files in initial_pages.items():
+        page = _file_page(files)
+        if page is None:
+            states[number] = None
+            continue
+        count, nodes, has_next, cursor = page
+        states[number] = {"count": count, "nodes": nodes, "cursors": set()}
+        if has_next:
+            states[number]["cursors"].add(cursor)
+            pending[number] = cursor
+        elif len(nodes) != count:
+            states[number] = None
+    while pending:
+        fields = " ".join(
+            f'p{number}:pullRequest(number:{number}) {{ files(first:100,after:{json.dumps(cursor)})'
+            "{ totalCount nodes { path additions } pageInfo { hasNextPage endCursor } } }"
+            for number, cursor in pending.items())
+        try:
+            response = client.github(fields)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            for number in pending:
+                states[number] = None
+            break
+        next_pending = {}
+        for number in pending:
+            state = states[number]
+            pr = response.get(f"p{number}")
+            page = _file_page(pr.get("files") if isinstance(pr, dict) else None, state["count"])
+            if page is None:
+                states[number] = None
+                continue
+            count, nodes, has_next, cursor = page
+            state["nodes"].extend(nodes)
+            if len(state["nodes"]) > count:
+                states[number] = None
+            elif has_next:
+                if cursor in state["cursors"]:
+                    states[number] = None
+                else:
+                    state["cursors"].add(cursor)
+                    next_pending[number] = cursor
+            elif len(state["nodes"]) != count:
+                states[number] = None
+        pending = next_pending
+    return {number: state["nodes"] if state is not None else None for number, state in states.items()}
 
 
 def fetch_job_minutes(runs, base):
@@ -107,30 +168,33 @@ def gh_pr_sizes(units, now, previous, repo):
         batch = needed[start:start + 25]
         fields = " ".join(
             f"p{n}:pullRequest(number:{n}) {{ additions deletions state files(first:100)"
-            "{ totalCount nodes { path additions } } }" for n in batch)
+            "{ totalCount nodes { path additions } pageInfo { hasNextPage endCursor } } }" for n in batch)
         try:
             response = client.github(fields)
         except (OSError, ValueError, subprocess.TimeoutExpired):
             response = {}
+        prs = {}
         for n in batch:
             pr = response.get(f"p{n}") or {}
             if type(pr.get("additions")) is int and type(pr.get("deletions")) is int and pr.get("state") in ("OPEN", "CLOSED", "MERGED"):
                 lines[n] = pr["additions"] + pr["deletions"]
                 states[n] = pr["state"]
-                files = pr.get("files")
-                count = files.get("totalCount") if isinstance(files, dict) else None
-                nodes = files.get("nodes") if isinstance(files, dict) else None
-                value = _nontest_added(pr["additions"], count, nodes)
-                if value is None:
-                    nontest_added.pop(n, None)
-                else:
-                    nontest_added[n] = value
+                prs[n] = pr
             else:
                 # Missing or failed data must not masquerade as a complete sample.
                 if n in active or states.get(n) not in ("MERGED", "CLOSED") or n not in lines:
                     lines.pop(n, None)
                     states.pop(n, None)
                     nontest_added.pop(n, None)
+        file_nodes = _paged_pr_file_nodes(client, {n: pr.get("files") for n, pr in prs.items()})
+        for n, pr in prs.items():
+            files = pr.get("files")
+            count = files.get("totalCount") if isinstance(files, dict) else None
+            value = _nontest_added(pr["additions"], count, file_nodes.get(n))
+            if value is None:
+                nontest_added.pop(n, None)
+            else:
+                nontest_added[n] = value
     return {"lines": lines, "states": states, "nontest_added": nontest_added}
 
 
@@ -345,7 +409,7 @@ def main():
                     sizes["lines"][number] = additions + deletions
                 files = p.get("files")
                 if isinstance(files, list):
-                    value = _nontest_added(additions, len(files), files[:100])
+                    value = _nontest_added(additions, len(files), files)
                     if value is not None:
                         sizes["nontest_added"][number] = value
         else:
