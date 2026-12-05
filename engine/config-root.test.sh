@@ -6,6 +6,7 @@ trap 'rm -rf -- "$test_env_root"' EXIT
 
 fail() { printf 'not ok - %s\n' "$*" >&2; exit 1; }
 check() { [[ "$2" == "$3" ]] || fail "$1: got '$2', want '$3'"; printf 'ok - %s\n' "$1"; }
+legacy_bot_comment_marker='<!-- v''ecta-agent-comment -->'
 
 target="$test_env_root/target"
 engine="$target/engine"
@@ -29,10 +30,14 @@ check 'advisor comment disclaimer uses the neutral default' \
 mkdir -p "$target/scripts/ops"
 printf '#!/usr/bin/env bash\n' > "$target/scripts/ops/advisor-batch.sh"
 chmod +x "$target/scripts/ops/advisor-batch.sh"
-printf '{"batchRunner":"scripts/ops/advisor-batch.sh","commentDisclaimer":"configured agent comment"}\n' > "$target/.zenoforge/advisor.json"
+printf '{"batchRunner":"scripts/ops/advisor-batch.sh","commentDisclaimer":"configured agent comment %s"}\n' \
+  "$legacy_bot_comment_marker" > "$target/.zenoforge/advisor.json"
 check 'advisor batch runner resolves from target config' "$(zf_advisor_batch_runner)" "$target/scripts/ops/advisor-batch.sh"
 check 'advisor comment disclaimer resolves from target config' \
-  "$(zf_advisor_comment_disclaimer 'generic agent comment')" 'configured agent comment'
+  "$(zf_advisor_comment_disclaimer 'generic agent comment')" "configured agent comment $legacy_bot_comment_marker"
+check 'legacy disclaimer marker normalizes for new comments' \
+  "$(printf '%s' "$(zf_advisor_comment_disclaimer 'generic agent comment')" | zf_normalize_bot_comment_markers)" \
+  'configured agent comment <!-- zf-agent-comment -->'
 printf '{"batchRunner":"../outside.sh"}\n' > "$target/.zenoforge/advisor.json"
 if zf_advisor_batch_runner >/dev/null 2>&1; then
   fail 'advisor batch runner rejects parent traversal'
