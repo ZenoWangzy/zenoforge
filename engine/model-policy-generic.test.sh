@@ -152,7 +152,9 @@ git -C "$reconcile_repo" add -A; git -C "$reconcile_repo" commit -qm policy
 git init -q --bare -b main "$reconcile_remote"
 git -C "$reconcile_repo" remote add origin "$reconcile_remote"
 git -C "$reconcile_repo" push -q origin main
-cp "$engine_default" "$reconcile_agent/model-policy.json"
+jq '.switches["roadmap-order"] = (.switches["roadmap-order"] | not)' "$engine_default" \
+  > "$reconcile_agent/model-policy.json"
+cp "$reconcile_agent/model-policy.json" "$t/reconcile-expected-live.json"
 cat > "$reconcile_bin/git" <<'FAKE_GIT'
 #!/usr/bin/env bash
 if [[ " $* " == *" fetch origin main "* ]]; then
@@ -184,16 +186,20 @@ chmod +x "$reconcile_bin/git"
     || fail 'a transient policy apply failure was not alerted'
   ! grep -qF 'node=model-policy status=OK' "$reconcile_agent/supervisor-inbox" \
     || fail 'a failed policy apply cleared its alert'
-  PATH="${PATH#"$reconcile_bin:"}"
-  export PATH
   if ! sync_model_policy_default_after_fast_forward "$reconcile_repo" "$reconcile_agent" \
     >"$t/reconcile-out" 2>"$t/reconcile-err"; then
     fail "a later reconciliation did not retry the unchanged default: $(cat "$t/reconcile-err")"
   fi
   grep -qF 'node=model-policy status=OK' "$reconcile_agent/supervisor-inbox" \
     || fail 'a successful policy reconciliation did not clear its alert'
-  cmp -s "$engine_default" "$reconcile_agent/model-policy.json" \
+  cmp -s "$t/reconcile-expected-live.json" "$reconcile_agent/model-policy.json" \
     || fail 'successful policy reconciliation changed the live policy'
+  fetches_after_retry="$(cat "$RECONCILE_FETCH_COUNT_FILE")"
+  sync_model_policy_default_after_fast_forward "$reconcile_repo" "$reconcile_agent" \
+    >"$t/reconcile-out" 2>"$t/reconcile-err" \
+    || fail "a validated policy pair was not skipped: $(cat "$t/reconcile-err")"
+  [[ "$(cat "$RECONCILE_FETCH_COUNT_FILE")" == "$fetches_after_retry" ]] \
+    || fail 'a previously validated policy pair fetched origin again'
   git -C "$reconcile_repo" diff --quiet HEAD -- .zenoforge/model-policy.default.json \
     || fail 'the default changed between the failed apply and retry'
 )

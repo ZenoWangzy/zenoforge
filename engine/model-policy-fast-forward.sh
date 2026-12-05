@@ -27,6 +27,14 @@ model_policy_fast_forward_failed() {
     || echo "model-policy-sync: supervisor inbox write failed" >&2
 }
 
+model_policy_fast_forward_recovered() {
+  local agent_home="$1" repo_key="$2" repo_dir="$3"
+  model_policy_fast_forward_alert "$agent_home" OK "repo=$repo_dir live/default policy passed source-check" \
+    || { echo "model-policy-sync: supervisor inbox write failed" >&2; return 1; }
+  unlink -- "$agent_home/model-policy-apply-pending.$repo_key" \
+    || { echo "model-policy-sync: could not clear pending alert state" >&2; return 1; }
+}
+
 sync_model_policy_default_after_fast_forward() {
   local repo_dir="$1" agent_home="$2" policy_file live_file
   local repo_key default_digest live_digest reconcile_key state_file pending_file applied_key
@@ -70,9 +78,7 @@ sync_model_policy_default_after_fast_forward() {
 
   if [[ -r "$state_file" ]] && IFS= read -r applied_key < "$state_file" && [[ "$applied_key" == "$reconcile_key" ]]; then
     if [[ -e "$pending_file" ]]; then
-      model_policy_fast_forward_alert "$agent_home" OK "repo=$repo_dir live/default policy passed source-check" \
-        || { echo "model-policy-sync: supervisor inbox write failed" >&2; return 1; }
-      unlink -- "$pending_file" || { echo "model-policy-sync: could not clear pending alert state" >&2; return 1; }
+      model_policy_fast_forward_recovered "$agent_home" "$repo_key" "$repo_dir" || return 1
     fi
     return 0
   fi
@@ -86,9 +92,7 @@ sync_model_policy_default_after_fast_forward() {
       return 1
     fi
     if [[ -e "$pending_file" ]]; then
-      model_policy_fast_forward_alert "$agent_home" OK "repo=$repo_dir live/default policy passed source-check" \
-        || { echo "model-policy-sync: supervisor inbox write failed" >&2; return 1; }
-      unlink -- "$pending_file" || { echo "model-policy-sync: could not clear pending alert state" >&2; return 1; }
+      model_policy_fast_forward_recovered "$agent_home" "$repo_key" "$repo_dir" || return 1
     fi
     echo 'model-policy-sync: validated deployed default and preserved host model policy' >&2
     return 0
