@@ -1,4 +1,4 @@
-feature_map_maintenance_target() { # VectA repo root -> project verification skill, or empty
+feature_map_maintenance_target() {
   local root="${1:-${ROOT:-}}" config_file skill_dir skill
   config_file="$(sched_config_file night.json 2>/dev/null || true)"
   [[ -n "$config_file" && -f "$config_file" ]] || return 1
@@ -57,7 +57,7 @@ feature_map_drift_report() {
     '{missing: $missing, extra: $extra, duplicate: $duplicate, selector_outlier: $selector_outlier}'
 }
 
-feature_map_selector_drift() { # VectA repo root -> selector outliers among features sharing a route
+feature_map_selector_drift() {
   local LC_ALL=C map="${1:-${ROOT:-}}/.zenoforge/state/feature-map.json"
   [[ -f "$map" ]] || return 0
   jq -r '

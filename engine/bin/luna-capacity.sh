@@ -111,9 +111,8 @@ luna_cpu_sampler_start() {
   fi
   exec {fd}>&-
 }
-# 11-19 (head row, vecta-81 cgroup read): zf-workers.slice sat at its MemoryHigh while MemAvailable still passed, so admitted
-# workers were throttled in reclaim (load1 60 with idle CPU). A start needs one worker peak (measured 603-1165 MB) left under
-# the slice's memory.high; no slice dir or memory.high=max skips the check.
+# Leave room for one worker peak beneath memory.high: the worker slice can throttle admitted workers in reclaim even
+# when MemAvailable is still high. No slice directory or memory.high=max skips this check.
 LUNA_WORKER_SLICE_DIR="${LUNA_WORKER_SLICE_DIR:-/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/zf.slice/zf-workers.slice}"
 slice_room_mb() { # prints MB left under the worker slice's memory.high, or nothing when there is no bound to read
   local high cur
