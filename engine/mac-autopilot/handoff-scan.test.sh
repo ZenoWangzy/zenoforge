@@ -7,10 +7,15 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 fixture="$test_env_root/handoff-scan"
 AGENT_HOME="$fixture/agent-home"
+STATE_DIR="$AGENT_HOME/state"
+ZF_STATE_DIR="$STATE_DIR"
+source "$script_dir/../lib.d/repo-state-scope.sh"
+zf_issue_state_dir "$ZF_STATE_DIR" "$ZF_REPO" ZF_ISSUE_STATE_DIR
+export STATE_DIR ZF_STATE_DIR ZF_ISSUE_STATE_DIR
 A="$fixture/autopi"
 LOG="$A/scheduler.log"
 STAMP=2026-11-07T00:00:00Z
-mkdir -p "$AGENT_HOME/state" "$A"
+mkdir -p "$ZF_ISSUE_STATE_DIR" "$A"
 : > "$LOG"
 
 source "$script_dir/scheduler.d/core.sh"
@@ -21,7 +26,7 @@ source "$script_dir/scheduler.d/intake.sh"
 
 fail() { printf 'not ok - %s\n' "$*" >&2; exit 1; }
 
-state="$AGENT_HOME/state"
+state="$ZF_ISSUE_STATE_DIR"
 for n in $(seq 100 139); do printf '{"state":"awaiting-release"}\n' > "$state/$n.json"; done
 printf '{"state":"ready-for-agent","scheduler_handoff":{"episode":"e1"}}\n' > "$state/141.json"
 printf '{"state":"ready-for-agent","scheduler_handoff":{"episode":""}}\n' > "$state/142.json"

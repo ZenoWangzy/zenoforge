@@ -9,5 +9,9 @@ zf_issue_state_dir() {
     root="$configured_root"
   fi
   [[ "${repo,,}" == zenowangzy/zenoforge ]] && root="$root/zenowangzy__zenoforge"
-  printf '%s\n' "$root"
+  if [[ -n "${3:-}" ]]; then
+    printf -v "$3" '%s' "$root"
+  else
+    printf '%s\n' "$root"
+  fi
 }

@@ -7,6 +7,11 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 fixture="$test_env_root/intake-refill-flush"
 AGENT_HOME="$fixture/agent-home"
+STATE_DIR="$AGENT_HOME/state"
+ZF_STATE_DIR="$STATE_DIR"
+source "$script_dir/../lib.d/repo-state-scope.sh"
+zf_issue_state_dir "$ZF_STATE_DIR" "$ZF_REPO" ZF_ISSUE_STATE_DIR
+export STATE_DIR ZF_STATE_DIR ZF_ISSUE_STATE_DIR
 A="$fixture/autopi"
 LOG="$A/scheduler.log"
 UNITS="$A/units.json"
@@ -15,7 +20,7 @@ STAMP=2026-11-12T00:00:00Z
 NOW_EPOCH=1794528000
 MAX=1
 CFG='{"issue_intake":{"enabled":true,"max_upstream":8,"max_ready":30,"ready_buffer":0,"labels":[],"product_labels":["ready-for-agent"]}}'
-mkdir -p "$AGENT_HOME/state" "$A/alerts"
+mkdir -p "$ZF_ISSUE_STATE_DIR" "$A/alerts"
 : > "$LOG"
 
 source "$script_dir/scheduler.d/core.sh"
@@ -48,7 +53,7 @@ intake_reopen_episodes() { :; }
 intake_ruling_episodes() { :; }
 intake_closed_unit_rows() { printf '%s\n' "$*" >> "$closed_unit_calls"; }
 # The census is partial: no PR list, so every row with an episode is a census_partial row.
-for n in 1 2 3 4; do printf '{"state":"ready-for-agent","scheduler_handoff":{"episode":"e%s"}}\n' "$n" > "$AGENT_HOME/state/$n.json"; done
+for n in 1 2 3 4; do printf '{"state":"ready-for-agent","scheduler_handoff":{"episode":"e%s"}}\n' "$n" > "$ZF_ISSUE_STATE_DIR/$n.json"; done
 updates="$fixture/updates"
 units_update() { printf '%s\n' "$*" >> "$updates"; local t="$UNITS.t"; jq "$@" "$UNITS" > "$t" && mv -f "$t" "$UNITS"; }
 real_intake_mark="$(declare -f intake_mark)"; eval "${real_intake_mark/intake_mark/real_intake_mark}"
@@ -195,7 +200,7 @@ HANDOFF_PR_CENSUS='[]' HANDOFF_CENSUS_PARTIAL=1
 REPO=test/repo
 rm -f "$A/intake-full-tick-at" "$A/intake-skip-ledger.jsonl"
 jq -n '{units:[]}' > "$UNITS"
-for n in 101 102 103 104; do printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/$n.json"; done
+for n in 101 102 103 104; do printf '%s\n' '{"state":"ready-for-agent"}' > "$ZF_ISSUE_STATE_DIR/$n.json"; done
 candidate_row() {
   local n="$1" ready_since="$2" issue
   issue="$(jq -cn --argjson n "$n" '{number:$n,title:("issue-" + ($n|tostring)),body:"",state:"OPEN",labels:[{name:"ready-for-agent"}],updatedAt:"2026-11-12T00:00:00Z"}')"

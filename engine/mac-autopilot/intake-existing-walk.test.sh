@@ -8,6 +8,11 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 fixture="$test_env_root/intake-existing-walk"
 AGENT_HOME="$fixture/agent-home"
+STATE_DIR="$AGENT_HOME/state"
+ZF_STATE_DIR="$STATE_DIR"
+source "$script_dir/../lib.d/repo-state-scope.sh"
+zf_issue_state_dir "$ZF_STATE_DIR" "$ZF_REPO" ZF_ISSUE_STATE_DIR
+export STATE_DIR ZF_STATE_DIR ZF_ISSUE_STATE_DIR
 A="$fixture/autopi"
 LOG="$A/scheduler.log"
 UNITS="$A/units.json"
@@ -16,7 +21,7 @@ STAMP=2026-11-08T00:00:00Z
 NOW_EPOCH=1793577600
 MAX=1
 CFG='{"issue_intake":{"enabled":true,"max_upstream":8,"max_ready":30,"ready_buffer":0,"labels":[],"product_labels":["ready-for-agent"]}}'
-mkdir -p "$AGENT_HOME/state" "$A/alerts"
+mkdir -p "$ZF_ISSUE_STATE_DIR" "$A/alerts"
 : > "$LOG"
 jq -cn '{units: [range(1;6) | {id:"issue-\(.)",issue:.,branch:"agent/issue-\(.)",stage:"blocked-external",pr:null}]}' > "$UNITS"
 
@@ -138,7 +143,7 @@ tick_prs() { return 1; }
 intake_gh_read() { return 1; } # the census read itself fails: the walk stays in census_partial mode
 jq -cn '{units: ([range(1;5) | {id:"issue-\(.)",issue:.,branch:"agent/issue-\(.)",stage:"blocked-external",pr:null}]
   + [{id:"issue-6",issue:6,branch:"agent/issue-6",stage:"blocked-external",pr:null,hold_handoff_wait_issues:[1],hold_handoff_waiting:true}])}' > "$UNITS"
-for n in 1 2 3 4; do printf '{"state":"ready-for-agent","scheduler_handoff":{"episode":"e%s"}}\n' "$n" > "$AGENT_HOME/state/$n.json"; done
+for n in 1 2 3 4; do printf '{"state":"ready-for-agent","scheduler_handoff":{"episode":"e%s"}}\n' "$n" > "$ZF_ISSUE_STATE_DIR/$n.json"; done
 existing_handoff_candidates() { local n; for n in 1 2 3 4; do printf '%s\tpr\thandoff\t[]\n' "$n"; done; }
 updates="$fixture/updates"; : > "$updates"
 units_update() { printf '%s\n' "$*" >> "$updates"; local t="$UNITS.t"; jq "$@" "$UNITS" > "$t" && mv -f "$t" "$UNITS"; }
@@ -158,7 +163,7 @@ handoff_fixture() {
   jq -n --argjson issue "$handoff_issue" --argjson pr "$handoff_pr" --arg episode "$handoff_episode" \
     '{units:[{id:("issue-"+($issue|tostring)),issue:$issue,branch:("agent/issue-"+($issue|tostring)),stage:"supervisor-review",pr:$pr,hold_handoff_episode:$episode,hold_handoff_wait_issues:[$issue],hold_handoff_waiting:true}]}' > "$UNITS"
   printf '{"state":"ready-for-agent","scheduler_handoff":{"episode":"%s","open_pr":%s,"open_branch":"agent/issue-%s"}}\n' \
-    "$state_episode" "$handoff_pr" "$handoff_issue" > "$AGENT_HOME/state/$handoff_issue.json"
+    "$state_episode" "$handoff_pr" "$handoff_issue" > "$ZF_ISSUE_STATE_DIR/$handoff_issue.json"
   printf '{"workers":[{"unit":"issue-%s","harvested":false}]}\n' "$handoff_issue" > "$WORKERS"
   rm -f "$UNITS.view"
   : > "$LOG"

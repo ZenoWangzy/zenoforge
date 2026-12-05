@@ -44,11 +44,11 @@ test('stage call seeds the isolated eval state fixture from its input', () => {
     writeFileSync(prompt, 'fixture');
     execFileSync('bash', [join(repo, 'engine/eval/stage-call.sh'), 'fixture', repo, repo, prompt, artifact, input], {
       env: { ...process.env, HOME: home, AGENT_HOME: join(dir, 'host-agent'), GH_TOKEN: '', GITHUB_TOKEN: '',
-        EVAL_POLICY_FILE: join(repo, 'engine/model-policy.default.json'), ZF_REPO_DIR: repo,
+        EVAL_POLICY_FILE: join(repo, 'engine/model-policy.default.json'), ZF_REPO: 'ZenoWangzy/zenoforge', ZF_REPO_DIR: repo,
         ZF_AGENT_TEST_MODE: '1', ZF_AGENT_TEST_ROOT: dir, AGENT_EXECUTION_MIN_MEM_MB: '1', AGENT_EXECUTION_MAX_LOAD: '1000000' },
       encoding: 'utf8',
     });
-    const stateDir = join(artifact, 'agent-home', 'state');
+    const stateDir = join(artifact, 'agent-home', 'state', 'zenowangzy__zenoforge');
     assert.deepEqual(JSON.parse(readFileSync(join(stateDir, '77.json'), 'utf8')),
       { ...fixture.priorState, last_failure_reason: fixture.failure, last_failure_tail: fixture.failure });
     assert.deepEqual(readdirSync(stateDir), ['77.json']);
