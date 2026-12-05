@@ -377,6 +377,7 @@ TICK_PRS="$(command jq -cn --arg h "$head" --arg b "$branch" --argjson pr "$pr" 
   '[{number:$pr,headRefName:$b,headRefOid:$h,isDraft:true,labels:[{name:"agent/ci-gated"}],body:"",baseRefName:"main",mergeable:"MERGEABLE"}]')"
 command jq --arg h "$head" \
   '.units[0] |= (.ci_draft_proof_wait_head=null | .ci_draft_proof_started_head=null
+    | .stage="repair-pending" | .reviewed_sha=$h | .reviewed_pr_head=$h | .approved_sha=null
     | .review_findings=[{block:"ok",findings:[{id:"F1",severity:"P1",file:"src/app.test.ts",line:1,rule:"Test proof",status:"unverified"}],
       all_findings:[{id:"F1",severity:"P1",file:"src/app.test.ts",line:1,rule:"Test proof",status:"unverified"}]}]
     | .history=[{stage:"review-request-changes",result:$h},{stage:"repair-delivered"},
