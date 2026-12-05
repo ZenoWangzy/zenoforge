@@ -682,16 +682,22 @@ repair_breaker() { # unit report-file → parks the unit when its last repair ru
 # repair-pending and each later tick only skips it (dispatch_skip), so nothing retries in a loop.
 REPAIR_DAGGER_PATH_RE="${REPAIR_DAGGER_PATH_RE:-^(packages|apps)/}"
 repair_dagger_path_map() {
-  local ci_config="${ZF_CONFIG_ROOT:-}/ci.json" default_map='{"configured":false,"prefixes":[]}'
+  local ci_config="${ZF_CONFIG_ROOT:-}/ci.json" default_map='{"configured":false,"prefixes":[]}' rc
   if [[ "${TICK_DAGGER_PATH_MAP_READY:-false}" != true ]]; then
     TICK_DAGGER_PATH_MAP="$default_map"
-    if [[ -n "${ZF_CONFIG_ROOT:-}" && -r "$ci_config" ]]; then
-      TICK_DAGGER_PATH_MAP="$(jqf -c 'if type == "object" and (.dagger_path_prefixes | type) == "array" then {configured:true,prefixes:[.dagger_path_prefixes[] | select(type == "string" and length > 0)]} else {configured:false,prefixes:[]} end' "$ci_config" 2>/dev/null)" \
-        || TICK_DAGGER_PATH_MAP="$default_map"
+    TICK_DAGGER_PATH_MAP_ERROR=0
+    if [[ -n "${ZF_CONFIG_ROOT:-}" ]]; then
+      if TICK_DAGGER_PATH_MAP="$(jqf_optional_file "$ci_config" -c 'if type == "object" and (.dagger_path_prefixes | type) == "array" then {configured:true,prefixes:[.dagger_path_prefixes[] | select(type == "string" and length > 0)]} else {configured:false,prefixes:[]} end' 2>/dev/null)"; then
+        :
+      else
+        rc=$?
+        TICK_DAGGER_PATH_MAP="$default_map"
+        (( rc == 64 )) || TICK_DAGGER_PATH_MAP_ERROR="$rc"
+      fi
     fi
     TICK_DAGGER_PATH_MAP_READY=true
   fi
-  printf '%s\n' "$TICK_DAGGER_PATH_MAP"
+  [[ "${TICK_DAGGER_PATH_MAP_ERROR:-0}" == 0 ]] || return "$TICK_DAGGER_PATH_MAP_ERROR"
 }
 container_runtime_missing() { # → 0 when the host probe says the runtime is missing; one probe per tick
   local rc=0
@@ -702,9 +708,8 @@ container_runtime_missing() { # → 0 when the host probe says the runtime is mi
   [[ "$TICK_CONTAINER_RUNTIME" == missing ]]
 }
 repair_runtime_admission() { # id unit-json → logs once when a container repair runs on a host with no runtime; always admits
-  local dagger_map
-  dagger_map="$(repair_dagger_path_map)" || return 1
-  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" --argjson map "$dagger_map" 'any((.footprint // [])[]?; type == "string" and (if $map.configured then . as $path | any($map.prefixes[]; . as $prefix | $path | startswith($prefix)) else test($re) end))' <<<"$2" >/dev/null || return 0
+  repair_dagger_path_map || return 1
+  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" --argjson map "$TICK_DAGGER_PATH_MAP" 'any((.footprint // [])[]?; type == "string" and (if $map.configured then . as $path | any($map.prefixes[]; . as $prefix | $path | startswith($prefix)) else test($re) end))' <<<"$2" >/dev/null || return 0
   if ! container_runtime_missing; then
     [[ "$(jqf -r '.repair_runtime_refused // false' <<<"$2")" != true ]] || set_unit "$1" 'del(.repair_runtime_refused)'
     return 0

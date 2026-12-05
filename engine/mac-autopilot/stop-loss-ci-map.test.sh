@@ -21,7 +21,7 @@ SCHED_LOCK_HELD=true
 fail() { printf 'stop-loss-ci-map.test.sh: %s\n' "$*" >&2; exit 1; }
 field() { jq -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }
 units_with() { jq -cn --argjson fp "$1" '{units:[{id:"issue-9",issue:9,pr:9,lane:"pr",stage:"repair-pending",footprint:$fp,history:[]}],admission_refusals:{}}' > "$UNITS"; }
-reset_tick() { TICK_CONTAINER_RUNTIME="" TICK_DAGGER_PATH_MAP="" TICK_DAGGER_PATH_MAP_READY=false; }
+reset_tick() { TICK_CONTAINER_RUNTIME="" TICK_DAGGER_PATH_MAP="" TICK_DAGGER_PATH_MAP_READY=false TICK_DAGGER_PATH_MAP_ERROR=0; }
 admit() { repair_runtime_admission issue-9 "$(jq -c '.units[0]' "$UNITS")"; }
 
 PROBE_LOG="$fixture/probes"
