@@ -49,6 +49,7 @@ while IFS= read -r path; do
       if (( pin )); then
         affected[review]=1; affected[end-to-end]=1
       fi ;;
+    .agents/skills/setup-home-repo/SKILL.md) ;;
     .agents/skills/*)
       if (( pin && !engine_pin )); then unmeasurable+=("$path"); fi ;;
     engine/prompts/advisor-batch.md|.zenoforge/prompts/advisor-batch.md|engine/prompts/*|.zenoforge/prompts/*|.zenoforge/skills/*|engine/vendor/*)
