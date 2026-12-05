@@ -82,7 +82,10 @@ review_contract_rule() { printf 'review contract'; }
 pr_review_prompt="$(review_prompt 7 title 1111111111111111111111111111111111111111 review-7.md pr)"
 [[ "$pr_review_prompt" == *'所有 lane 的评审均为只读'* \
   && "$pr_review_prompt" == *'不得编辑代码、创建提交、推送分支或运行测试'* \
-  && "$pr_review_prompt" == *'保持 status `open`'* \
+  && "$pr_review_prompt" == *'明确的 owner/head 决策'* \
+  && "$pr_review_prompt" == *'`owner-waived` disposition'* \
+  && "$pr_review_prompt" == *'`resolved` 状态'* \
+  && "$pr_review_prompt" == *'否则发现保持 status `open`'* \
   && "$pr_review_prompt" != *'就地修复'* \
   && "$pr_review_prompt" != *'提交一个直接基于当前 head 的 commit'* ]] \
   || fail 'PR-lane review prompt invited edits, commits, pushes, or test runs'
