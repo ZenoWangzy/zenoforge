@@ -1,0 +1,4 @@
+{
+  "engine/vecta-name-lint.mjs": ["engine/vecta-name-lint.test.mjs"],
+  "engine/related-tests.d/vecta-name-lint.json": ["engine/focused-test-paths.test.mjs"]
+}
