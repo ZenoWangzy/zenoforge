@@ -112,10 +112,10 @@ clean="$(feature_map_selector_drift "$repo")" || fail 'restored feature map coul
 [[ -z "$clean" ]] || fail 'restored clean feature map still reported drift'
 grep -Fq 'feature_map_maintenance_schedule' "$engine_dir/engine/mac-autopilot/scheduler.d/locks-views.sh" \
   || fail 'full scheduler views do not schedule the maintenance pass'
-grep -Fq '.agents/skills/verify-vecta/SKILL.md' "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md" \
-  || fail 'engine-side maintenance prompt does not use the VectA skill path'
-if grep -Fq '.cursor/skills/' "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md"; then
-  fail 'engine-side maintenance prompt still uses Cursor skill paths'
+grep -Fq '{{FEATURE_MAP_SKILL_DIR}}/SKILL.md' "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md" \
+  || fail 'engine-side maintenance prompt does not mark its configured skill path'
+if grep -Fq '.agents/skills/verify-vecta' "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md"; then
+  fail 'engine-side maintenance prompt still uses a built-in project skill path'
 fi
 echo 'feature-map-maintain scheduling: wired'
 
@@ -125,7 +125,8 @@ schedule_log="$schedule_runtime/feature-map-maintain.log"
 worker_done="$fixture/worker.done"
 worker_scratch="$fixture/worker-scratch"
 mkdir -p "$schedule_runtime" "$schedule_engine/engine/bin" "$schedule_engine/engine/mac-autopilot"
-printf 'fixture prompt\n' > "$schedule_engine/engine/mac-autopilot/feature-map-maintain.prompt.md"
+cp "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md" \
+  "$schedule_engine/engine/mac-autopilot/feature-map-maintain.prompt.md"
 cat > "$schedule_engine/engine/bin/worker" <<'EOF'
 printf 'fresh worker output\n'
 printf 'done\n' > "$WORKER_TEST_DONE"
@@ -141,6 +142,17 @@ printf 'older generation\n' > "$schedule_log.1"
 feature_map_maintenance_schedule full
 for _ in {1..50}; do [[ -e "$worker_done" ]] && break; sleep 0.1; done
 [[ -e "$worker_done" ]] || fail 'scheduled feature-map worker did not finish'
+generated_prompt="$schedule_runtime/feature-map-maintain.prompt.md"
+grep -Fq "Use \`.agents/skills/feature-map-check/SKILL.md\` as the project-local verification skill" "$generated_prompt" \
+  || fail 'generated prompt did not use the configured skill directory in its locate instructions'
+grep -Fq "Only edit \`.agents/skills/feature-map-check\` and verified selector fields" "$generated_prompt" \
+  || fail 'generated prompt did not use the configured skill directory in its edit-scope instructions'
+if grep -Fq '{{FEATURE_MAP_SKILL_DIR}}' "$generated_prompt"; then
+  fail 'generated prompt retained an unresolved skill-directory placeholder'
+fi
+if grep -Fq '.agents/skills/verify-vecta' "$generated_prompt"; then
+  fail 'generated prompt retained the built-in project-specific skill directory'
+fi
 [[ "$(cat "$schedule_log.1")" == 'completed worker output exceeds the configured limit' ]] \
   || fail 'completed oversized worker output was not rotated into the single .1 generation'
 [[ "$(cat "$schedule_log")" == 'fresh worker output' ]] \
