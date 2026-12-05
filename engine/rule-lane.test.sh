@@ -141,7 +141,7 @@ assert_override_rejects .zenoforge/eval/cases/triage.json '{"case":"unit"}'
 git -C "$repo" reset --hard -q "$base"
 git -C "$repo" clean -fdq
 git -C "$repo" remote add origin https://example.invalid/zenoforge.git
-git -C "$repo" remote add pin-source https://example.invalid/vecta.git
+git -C "$repo" remote add pin-source https://example.invalid/fixture-target.git
 mkdir -p "$repo/.zenoforge/state"
 cat > "$repo/.zenoforge/state/rule-files.json" <<'JSON'
 {
@@ -153,11 +153,11 @@ cat > "$repo/.zenoforge/state/rule-files.json" <<'JSON'
 JSON
 printf '{"rule":"base"}\n' > "$repo/.zenoforge/state/target-rule.json"
 git -C "$repo" add .zenoforge
-git -C "$repo" commit -q -m 'fixture: Vecta target rule manifest'
+git -C "$repo" commit -q -m 'fixture: fixture-target target rule manifest'
 vecta_base="$(git -C "$repo" rev-parse HEAD)"
 printf '{"rule":"edited"}\n' > "$repo/.zenoforge/state/target-rule.json"
 git -C "$repo" add .zenoforge/state/target-rule.json
-git -C "$repo" commit -q -m 'fixture: change a Vecta target rule'
+git -C "$repo" commit -q -m 'fixture: change a fixture-target target rule'
 vecta_head="$(git -C "$repo" rev-parse HEAD)"
 git -C "$repo" checkout --detach -q "$vecta_base"
 if (cd -- "$repo" && ZF_AGENT_NAME=unit:agent/issue-probe ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$script_dir" \
