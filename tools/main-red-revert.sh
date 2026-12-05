@@ -13,6 +13,7 @@ rerun_state=$home/main-red-revert.reruns
 newer_rerun_state=$home/main-red-revert.newer-reruns
 verdict_dispatch_state=$home/main-red-revert.verdict-dispatches
 run_log_state=$home/main-red-revert.run.last
+wait_newer_alert_state=$home/main-red-revert.wait-newer.last
 alerts=${ZF_ALERTS_FILE:-${AGENT_HOME:-$HOME/.vecta-agent}/logs/head-watch.alerts}
 dry=0 repo='' workflow=engine-tests branch=main pin_culprit='' reason='' pinned='' failed_head=''
 while (($#)); do
@@ -32,7 +33,7 @@ done
 repo=${repo:-$(git remote get-url origin | sed -E 's#^(https?://[^/]+/|[^@]+@[^:]+:)##; s#\.git$##')}
 
 alert() { # <NAME> <details>: echoed always, appended to the alerts file unless dry run
-  local name=$1 details=$2
+  local name=$1 details=$2 line
   if [[ -n $pin_culprit ]]; then
     case $name in
       MAIN-RED-NO-CULPRIT) name=PIN-FAIL-NO-CULPRIT ;;
@@ -42,10 +43,16 @@ alert() { # <NAME> <details>: echoed always, appended to the alerts file unless 
     esac
     details="head=$failed_head pinned=$pinned $details"
   fi
-  echo "$name $repo $branch $details"
+  line="$name $repo $branch $details"
+  echo "$line"
   ((dry)) && return 0
   mkdir -p "$(dirname -- "$alerts")"
-  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $name $repo $branch $details" >>"$alerts"
+  if [[ $name == MAIN-RED-WAIT-NEWER ]]; then
+    mkdir -p "$home"
+    [[ -f $wait_newer_alert_state && $(<"$wait_newer_alert_state") == "$line" ]] && return 0
+  fi
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $line" >>"$alerts"
+  if [[ $name == MAIN-RED-WAIT-NEWER ]]; then printf '%s\n' "$line" >"$wait_newer_alert_state"; fi
 }
 decided() {
   ((dry)) || {
