@@ -37,8 +37,9 @@ export function workflowSelectors(source) {
   let jobIndent;
   let jobFieldsIndent;
   for (const [index, line] of lines.entries()) {
+    const content = withoutYamlComment(line);
     const indent = indentation(line);
-    if (/^\s*jobs:[ \t]*(?:#.*)?$/.test(line) && (jobsIndent === undefined || indent <= jobsIndent)) {
+    if (/^\s*jobs:[ \t]*$/.test(content) && (jobsIndent === undefined || indent <= jobsIndent)) {
       jobsIndent = indent;
       job = undefined;
       jobIndent = undefined;
@@ -46,7 +47,7 @@ export function workflowSelectors(source) {
       continue;
     }
     if (jobsIndent === undefined) continue;
-    if (!line.trim() || line.trimStart().startsWith('#')) continue;
+    if (!content.trim()) continue;
     if (indent <= jobsIndent) {
       jobsIndent = undefined;
       job = undefined;
@@ -54,7 +55,7 @@ export function workflowSelectors(source) {
       jobFieldsIndent = undefined;
       continue;
     }
-    const entry = line.match(/^\s*([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(?:#.*)?$/);
+    const entry = content.match(/^\s*([A-Za-z_][A-Za-z0-9_-]*):[ \t]*$/);
     if (entry && (jobIndent === undefined || indent <= jobIndent)) {
       job = entry[1];
       jobIndent = indent;
@@ -62,10 +63,10 @@ export function workflowSelectors(source) {
       continue;
     }
     if (job && indent > jobIndent && jobFieldsIndent === undefined) jobFieldsIndent = indent;
-    const match = line.match(/^(\s*)runs-on:[ \t]*(.*)$/);
+    const match = content.match(/^(\s*)runs-on:[ \t]*(.*)$/);
     if (!match) continue;
     assert.ok(indent === jobFieldsIndent && job, `line ${index + 1}: runs-on has no named job`);
-    const selector = withoutYamlComment(match[2]).trim();
+    const selector = match[2].trim();
     const labels = selector
       ? selector.startsWith('[') && selector.endsWith(']')
         ? inlineSelectorLabels(selector, job)
@@ -108,12 +109,13 @@ function inlineSelectorLabels(selector, job) {
 function blockSelectorLabels(lines, start, indent, job) {
   const labels = [];
   for (const line of lines.slice(start)) {
-    if (!line.trim() || line.trimStart().startsWith('#')) continue;
+    const content = withoutYamlComment(line);
+    if (!content.trim()) continue;
     const lineIndent = indentation(line);
-    const item = line.match(/^\s*-\s*(.+?)\s*$/);
+    const item = content.match(/^\s*-\s*(.+?)\s*$/);
     if (lineIndent < indent || (lineIndent === indent && !item)) break;
     assert.ok(item, `${job}: unsupported runs-on selector`);
-    labels.push(scalarSelector(withoutYamlComment(item[1]), job));
+    labels.push(scalarSelector(item[1], job));
   }
   assert.ok(labels.length, `${job}: unsupported runs-on selector`);
   return labels;
