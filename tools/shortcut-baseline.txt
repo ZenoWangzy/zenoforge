@@ -32,5 +32,5 @@
 1	engine/run-triage-batch.sh
 1	engine/supervisor/hooks/policy-inject.mjs
 1	engine/ts-judge.sh
-3	tools/merge-pr.sh
+2	tools/merge-pr.sh
 2	tools/quick-land.sh

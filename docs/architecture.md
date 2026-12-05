@@ -339,12 +339,12 @@ full SHA and both included tree hashes in `BUILD-INFO`, with commit and root
 tree objects that bind those hashes back to the selected SHA. The artifact is
 read-only. `--artifact-check` verifies the SHA, tree hashes, required inputs,
 and allowed paths. `--artifact-preflight` runs the artifact's own
-`publish-preflight/run.sh` and `pin-gates.tsv`; only supported engine-owned
-gates run, and unsupported target-specific gates refuse with the selected SHA
-and reason. These commands do not read target config, overrides, product build
-or pack content, or intended-change lists. Product factories own their target
-build hooks and integration checks; those checks do not decide whether an
-engine artifact exists or is live.
+`publish-preflight/run.sh` and `pin-gates.tsv`; engine-change admission passes
+only the engine repository, candidate SHA, and live artifact to the preflight.
+These commands do not require a target checkout or read target config,
+overrides, product build or pack content, or intended-change lists. Product
+factories own their target build hooks and integration checks; those checks do
+not decide whether an engine artifact exists or is live.
 
 Separately, a target may configure `.zenoforge/build.json` with `hook` (a path
 relative to its checkout) and `engine` (`stable`, `candidate`, or a full engine
