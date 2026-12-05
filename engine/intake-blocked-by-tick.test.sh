@@ -113,4 +113,17 @@ run_tick
 jq -e 'any(.[]; .number == 200)' "$FAKE_DEPS_DIR/201.json" >/dev/null
 [[ ! -f "$FAKE_DEPS_DIR/200.json" && ! -f "$FAKE_DEPS_DIR/202.json" ]]
 echo 'case4 ok'
+
+: > "$FAKE_GH_LOG"
+rm -rf -- "$FAKE_DEPS_DIR" && mkdir -p "$FAKE_DEPS_DIR"
+cat >"$FAKE_ISSUES_FILE" <<'JSON'
+[
+  {"number":299,"body":"","labels":[{"name":"ready-for-agent"}]},
+  {"number":300,"body":"## Same-file note\nTouches src/file.js.\n\nDuplicates checked:\nClosest: #299 has similar behavior.\n","labels":[{"name":"ready-for-agent"}]}
+]
+JSON
+run_tick
+[[ "$(posts)" == 0 ]]
+[[ ! -f "$FAKE_DEPS_DIR/300.json" ]]
+echo 'case5 ok'
 echo 'intake-blocked-by-tick: all cases passed'
