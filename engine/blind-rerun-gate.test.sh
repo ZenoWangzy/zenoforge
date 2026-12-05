@@ -92,7 +92,29 @@ assert_contains "the ticket is put on hold by the gate" "$(cat "$HOLDS_LOG")" '-
 gate
 assert_eq "the parked ticket stays parked on the next tick" 0 "$GATE_STATUS"
 assert_eq "the inbox line is written once" 1 "$(grep -c 'blind-rerun issue=#1902695' "$AGENT_HOME/supervisor-inbox")"
-assert_eq "the comment is posted once" 1 "$(grep -c 'vecta-blind-rerun issue=#1902695' "$COMMENTS_LOG")"
+assert_contains "new blind-rerun comments use the neutral marker" "$(cat "$COMMENTS_LOG")" '<!-- zf-blind-rerun issue=#1902695 failure=2026-01-02T06:00:00Z -->'
+assert_eq "the neutral marker is posted once" 1 "$(grep -cF '<!-- zf-blind-rerun issue=#1902695 failure=2026-01-02T06:00:00Z -->' "$COMMENTS_LOG" || true)"
+assert_eq "the hold is renewed on each gate execution" 2 "$(grep -cF -- '--holder blind-rerun-gate' "$HOLDS_LOG")"
+
+GATE_ISSUE=1902697
+FAKE_COMMENTS_JSON="$(jq -cn --arg body "$BOT_DISCLAIMER
+<!-- vecta-blind-rerun issue=#1902697 failure=2026-01-02T06:00:00Z -->" '[{created_at:"2026-01-02T07:00:00Z",body:$body}]')"
+state_merge "$GATE_ISSUE" "$(jq -cn --arg r1 "$BLOCKED1" --arg r2 "$BLOCKED2" '{
+  model_policy:{history:[{unit:"implement",requeued:true,failure:{unit:"implement",stage:"checks-blocked",reason:$r1,recorded_at:"2026-01-02T00:00:00Z"}}],
+    failure:{unit:"implement",stage:"checks-blocked",reason:$r2,recorded_at:"2026-01-02T06:00:00Z"}}}')" >/dev/null
+gate
+assert_eq "an existing legacy marker keeps the same failure comment from repeating" 0 "$(grep -cF '<!-- zf-blind-rerun issue=#1902697 failure=2026-01-02T06:00:00Z -->' "$COMMENTS_LOG" || true)"
+
+GATE_ISSUE=1902698
+FAKE_COMMENTS_JSON="$(jq -cn --arg disclaimer "$BOT_DISCLAIMER" \
+  --arg same_issue "<!-- vecta-blind-rerun issue=#1902698 failure=2026-01-02T05:00:00Z -->" \
+  --arg other_issue "<!-- zf-blind-rerun issue=#999999 failure=2026-01-02T06:00:00Z -->" \
+  '[{created_at:"2026-01-02T07:00:00Z",body:($disclaimer+"\n"+$same_issue+"\n"+$other_issue)}]')"
+state_merge "$GATE_ISSUE" "$(jq -cn --arg r1 "$BLOCKED1" --arg r2 "$BLOCKED2" '{
+  model_policy:{history:[{unit:"implement",requeued:true,failure:{unit:"implement",stage:"checks-blocked",reason:$r1,recorded_at:"2026-01-02T00:00:00Z"}}],
+    failure:{unit:"implement",stage:"checks-blocked",reason:$r2,recorded_at:"2026-01-02T06:00:00Z"}}}')" >/dev/null
+gate
+assert_eq "markers for another issue or failure do not suppress the matching comment" 1 "$(grep -cF '<!-- zf-blind-rerun issue=#1902698 failure=2026-01-02T06:00:00Z -->' "$COMMENTS_LOG" || true)"
 
 # 2. A main commit touching only unrelated paths is no new input.
 main_commit docs/unrelated.md '2026-01-02T08:00:00Z'
