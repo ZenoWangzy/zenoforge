@@ -20,7 +20,7 @@ assert_eq() {
   else echo "not ok - $desc (expected [$expected], got [$actual])"; FAILED=1; fi
 }
 infra_requeue_comment_count() {
-  grep -cF '<!-- vecta-conclusion-requeue issue=500050 episode=' "$ROOT_WRITE_LOG" || true
+  grep -cF '<!-- zf-conclusion-requeue issue=500050 episode=' "$ROOT_WRITE_LOG" || true
 }
 assert_not_contains() {
   local desc="$1" value="$2" unexpected="$3"
@@ -502,10 +502,19 @@ assert_contains "conclusion hold is released in the requeue write" \
   "$(grep -F -- '--add-label ready-for-agent' "$ROOT_WRITE_LOG")" "--remove-label on-hold"
 assert_eq "released conclusion hold clears its record" null "$(jq -c '.hold' "$STATE_DIR/500050.json")"
 INFRA_REQUEUE_EPISODE="$(jq -r '.run.concluded_at' "$STATE_DIR/500050.json")"
-INFRA_REQUEUE_MARKER="<!-- vecta-conclusion-requeue issue=500050 episode=$INFRA_REQUEUE_EPISODE -->"
+INFRA_REQUEUE_MARKER="<!-- zf-conclusion-requeue issue=500050 episode=$INFRA_REQUEUE_EPISODE -->"
+LEGACY_INFRA_REQUEUE_MARKER="<!-- vecta-conclusion-requeue issue=500050 episode=$INFRA_REQUEUE_EPISODE -->"
+assert_contains "new requeue comment uses the target-neutral marker" \
+  "$(cat "$ROOT_WRITE_LOG")" "$INFRA_REQUEUE_MARKER"
+assert_not_contains "new requeue comment omits the deployment-specific marker" \
+  "$(cat "$ROOT_WRITE_LOG")" '<!-- vecta-conclusion-requeue issue=500050 episode='
 ISSUE_COMMENTS_JSON="$(jq -cn --arg marker "$INFRA_REQUEUE_MARKER" '{comments:[{body:$marker}]}')"
 conclusion_requeue_comment_once 500050
 assert_eq "replayed requeue receipt does not duplicate the infrastructure comment" 1 \
+  "$(infra_requeue_comment_count)"
+ISSUE_COMMENTS_JSON="$(jq -cn --arg marker "$LEGACY_INFRA_REQUEUE_MARKER" '{comments:[{body:$marker}]}')"
+conclusion_requeue_comment_once 500050
+assert_eq "legacy requeue receipt does not duplicate the infrastructure comment" 1 \
   "$(infra_requeue_comment_count)"
 ISSUE_COMMENTS_JSON='{"comments":"malformed"}'
 if conclusion_requeue_comment_once 500050; then
