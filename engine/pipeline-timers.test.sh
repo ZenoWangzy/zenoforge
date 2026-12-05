@@ -97,7 +97,11 @@ printf '%s\n' '{"reason":"operator stop","caller":"operator","issue":"none","pro
 run_pipeline_timers
 cmp -s "$root/repo/.zenoforge/systemd/acme-retro.service" "$UNIT_DIR/acme-retro.service"
 cmp -s "$root/repo/.zenoforge/systemd/acme-retro.timer" "$UNIT_DIR/acme-retro.timer"
-[[ -f "$TIMER_STATE_DIR/acme-retro.timer.active" ]]
+[[ ! -e "$TIMER_STATE_DIR/acme-retro.timer.enabled" && ! -e "$TIMER_STATE_DIR/acme-retro.timer.active" ]]
+if grep -Eq -- '--user (enable|start)( --now)? acme-retro.timer' "$CALL_LOG"; then
+  echo 'pipeline-timers: enabled a previously installed timer when it entered the list' >&2
+  exit 1
+fi
 reloads="$(grep -Fc -- '--user daemon-reload' "$CALL_LOG")"
 run_pipeline_timers
 [[ "$(grep -Fc -- '--user daemon-reload' "$CALL_LOG")" == "$reloads" ]]
