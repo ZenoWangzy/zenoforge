@@ -592,8 +592,7 @@ room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=
   # the CPU sample (AUTOPI_DISPATCH_CPU_TARGET, default 101 = never) while memory, PSI and the run cap stay hard.
   # The priority-wait check above keeps the CPU target, because a waiter at bin/luna is still held by it.
   # Review and report-only resumes are exempt: a refused report resume would fall through to review with the stale report.
-  # shortcut: no /proc/meminfo means no gate (box_has_room would refuse every start, issue #9), upgrade when the portable readers land
-  if [[ "$2" != review && "$2" != rereview && "${6:-false}" != true && -r "${LUNA_PROC_MEMINFO:-/proc/meminfo}" ]] && ! LUNA_CPU_TARGET="${AUTOPI_DISPATCH_CPU_TARGET:-101}" priority_admission_has_room "$priority" "${PRIORITY_WAITING_AGE_SECONDS:-0}" "$backend"; then
+  if [[ "$2" != review && "$2" != rereview && "${6:-false}" != true ]] && ! LUNA_CPU_TARGET="${AUTOPI_DISPATCH_CPU_TARGET:-101}" priority_admission_has_room "$priority" "${PRIORITY_WAITING_AGE_SECONDS:-0}" "$backend"; then
     say "skip dispatch unit=$1 priority=$priority (host capacity: ${BOX_ROOM_WHY:-unknown})"; dispatch_why "$1" host-capacity; return 1
   fi
   dmark room_host_capacity
