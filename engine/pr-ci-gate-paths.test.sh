@@ -63,6 +63,12 @@ grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.e
   || fail "engine-tests must group pushes and dispatches by SHA and pull requests by number"
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$engine_concurrency" \
   || fail "engine-tests must cancel in-progress runs only for pull requests"
+cli_tests_self_trigger='.github/workflows/cli-tests.yml'
+cli_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/$cli_tests_self_trigger")"
+grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$cli_concurrency" \
+  || fail "cli-tests must group pushes and dispatches by SHA and pull requests by number"
+grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$cli_concurrency" \
+  || fail "cli-tests must cancel in-progress runs only for pull requests"
 adr_check_step="$(awk '
   /^      - / {
     if (capturing) exit
