@@ -20,6 +20,26 @@ selection_for() {
   AGENT_HOME="$test_env_root/$1" ZF_STATE_HOME="$test_env_root/$1/state" \
     ZF_BUILD_ENGINE="$2" bash "$pin_script" selection
 }
+resolve_config_for() {
+  AGENT_HOME="$test_env_root/$1" ZF_STATE_HOME="$test_env_root/$1/state" \
+    ZF_ENGINE_PIN_FILE="$test_env_root/$1/state/engine-pin" bash "$pin_script" desired <<<"{\"engine\":\"$2\"}"
+}
+selection_config_for() {
+  AGENT_HOME="$test_env_root/$1" ZF_STATE_HOME="$test_env_root/$1/state" \
+    bash "$pin_script" selection <<<"{\"engine\":\"$2\"}"
+}
+assert_channel_rejected() {
+  local selector=$1 operation=$2 reason
+  shift 2
+  if reason=$("$@" 2>&1 >/dev/null); then
+    printf 'channel-convergence.test.sh: %s accepted selector %s\n' "$operation" "$selector" >&2
+    exit 1
+  fi
+  [[ "$reason" == *"unknown channel '$selector'"* ]] || {
+    printf 'channel-convergence.test.sh: %s rejection did not name selector %s: %s\n' "$operation" "$selector" "$reason" >&2
+    exit 1
+  }
+}
 for target in target-channel target-exact; do
   mkdir -p "$test_env_root/$target"
   git init -q "$test_env_root/$target"
@@ -56,31 +76,12 @@ jq -e --argjson id "$promotion_id" --arg from "$promoted" --arg to "$stable" \
   <<<"$record" >/dev/null
 
 for bad in preview ../stable; do
-  if reason=$(resolve_for host-a "$bad" 2>&1 >/dev/null); then
-    printf 'channel-convergence.test.sh: selector %s was accepted\n' "$bad" >&2
-    exit 1
-  fi
-  [[ "$reason" == *"unknown channel '$bad'"* ]] || {
-    printf 'channel-convergence.test.sh: rejection did not name selector %s: %s\n' "$bad" "$reason" >&2
-    exit 1
-  }
-  if reason=$(selection_for host-a "$bad" 2>&1 >/dev/null); then
-    printf 'channel-convergence.test.sh: selection accepted selector %s\n' "$bad" >&2
-    exit 1
-  fi
-  [[ "$reason" == *"unknown channel '$bad'"* ]] || {
-    printf 'channel-convergence.test.sh: selection rejection did not name selector %s: %s\n' "$bad" "$reason" >&2
-    exit 1
-  }
+  assert_channel_rejected "$bad" 'desired pin resolution' resolve_for host-a "$bad"
+  assert_channel_rejected "$bad" 'desired config resolution' resolve_config_for host-a "$bad"
+  assert_channel_rejected "$bad" 'environment selector validation' selection_for host-a "$bad"
+  assert_channel_rejected "$bad" 'config selector validation' selection_config_for host-a "$bad"
 done
-if reason=$(bash "$channel_script" promote preview "$promoted" 'unknown channel' 2>&1 >/dev/null); then
-  echo 'channel-convergence.test.sh: promotion accepted an unknown channel' >&2
-  exit 1
-fi
-[[ "$reason" == *"unknown channel 'preview'"* ]] || {
-  printf 'channel-convergence.test.sh: promotion rejection did not name channel: %s\n' "$reason" >&2
-  exit 1
-}
+assert_channel_rejected preview promotion bash "$channel_script" promote preview "$promoted" 'unknown channel'
 
 [[ ! -e "$test_env_root/host-a/state/engine-pin" && ! -e "$test_env_root/host-b/state/engine-pin" ]]
 [[ "$(cat "$test_env_root"/target-*/engine-pin | cksum)" == "$targets_before" ]]
