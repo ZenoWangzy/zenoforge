@@ -298,7 +298,6 @@ with open(stderr_path, "w") as stderr_file:
     proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=stderr_file, start_new_session=True)
 # The fake git ignores SIGTERM and sleeps 60s, so a missing -k escalation
 # takes ~60s. Escalation takes ~11.3s; 30s leaves room for a loaded host
-# (11.5 failed a 2026-09-29 landing preflight at load ~15).
 try:
     proc.wait(timeout=30)
 except subprocess.TimeoutExpired:
