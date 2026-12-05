@@ -55,6 +55,10 @@ refused "$rg_cmd x \$HOME" "$rg_cmd" x "$HOME"
 refused "$rg_cmd x ~/.vecta-agent" "$rg_cmd" x "$HOME/.vecta-agent"
 refused 'find ~ -name y' find ~ -name y
 refused 'grep -r x ~/.zenoforge' grep -r x "$HOME/.zenoforge"
+(
+  cd -- "$HOME/.zenoforge"
+  refused 'grep -r x implicit cwd' grep -r x
+)
 allowed "$rg_cmd x in clone" "$rg_cmd" x "$repo"
 allowed "$rg_cmd x ~/.zenoforge/bin" "$rg_cmd" --fixed-strings x "$HOME/.zenoforge/bin"
 (cd -- "$repo" && allowed 'find .' find .)

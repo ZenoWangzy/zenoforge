@@ -179,7 +179,7 @@ def grep_roots(values):
         i += 1
     if not recursive:
         return []
-    return positionals
+    return positionals if positionals else ([os.curdir] if pattern_seen else [])
 
 
 def normalized_root(value):
