@@ -118,16 +118,16 @@ Gate rule: follow the live policy file.
 
 **Why:** founder demo.
 N
-w chrome <<'N'
+w bridge <<'N'
 ---
-name: chrome
-description: founder chrome bridge
+name: bridge
+description: sample bridge service
 ---
 
 The bridge uses port 9224.
 
 **Why:** the bridge broke once.
-**How to apply:** restart vecta-founder-chrome.service when the bridge hangs.
+**How to apply:** restart sample-bridge.service when the bridge hangs.
 N
 w auth <<'N'
 ---
@@ -180,7 +180,7 @@ rm -f "$n/a2a-product.md" "$n/quoteonly.md" "$n/gone.md"                    # fi
 sed -i 's/^description: .*/description: A2A core stays/; s/^Never delete the A2A core\./Prefer keeping the A2A core./' "$n/a2a-design.md"
 sed -i 's/^Gate rule: follow the live policy file\./Gate rule: .zenoforge\/supervisor\/founder-policy.json says confirm each scene first, then record a receipt./' "$n/demo.md"
 echo 'See .zenoforge/supervisor/founder-policy.json in the repo.' >> "$n/demo.md"
-sed -i 's/^\*\*How to apply:\*\* restart vecta-founder-chrome.service/**How to apply:** run founder-chrome.sh/' "$n/chrome.md"
+sed -i 's/^\*\*How to apply:\*\* restart sample-bridge.service/**How to apply:** restart example-bridge.service/' "$n/bridge.md"
 sed -i 's#/path/\([a-z]*\)/\([a-z]*\)#/path/\1/\2x#' "$n/auth.md"             # 4 lines, each close: over the 3-line cap
 sed -i 's/^Gate rule: demo_loop decides\./Hold every scene until the founder types yes./' "$n/ratio.md"
 echo 'A pointer line.' >> "$n/added.md"
@@ -232,13 +232,13 @@ grep -q '](gone.md)' "$mem/MEMORY.md" && fail "gone.md line left in MEMORY.md"
 grep -q '](gonee.md)' "$mem/MEMORY.md" || fail "gonee.md line removed by non-exact match"
 # 2 rewrites: refused and proposed, note unchanged
 unchanged a2a-design "softened never-delete and description"; unchanged demo "stale gate rule plus pointer line"
-unchanged chrome "How to apply rewritten"; unchanged added "added line"; unchanged auth "4 changed lines"; unchanged ratio "dissimilar line"
+unchanged bridge "How to apply rewritten"; unchanged added "added line"; unchanged auth "4 changed lines"; unchanged ratio "dissimilar line"
 for want in '## p1/a2a-design.md' 'refused: description, Why or How to apply block changed' '+description: A2A core stays' \
-  '## p1/demo.md' '+See .zenoforge/supervisor/founder-policy.json in the repo.' '## p1/added.md' 'refused: lines added or removed' '## p1/chrome.md' '+**How to apply:** run founder-chrome.sh' \
+  '## p1/demo.md' '+See .zenoforge/supervisor/founder-policy.json in the repo.' '## p1/added.md' 'refused: lines added or removed' '## p1/bridge.md' '+**How to apply:** restart example-bridge.service' \
   '## p1/auth.md' 'refused: 4 lines changed, limit 3' '## p1/ratio.md' 'refused: changed line too different'; do
   grep -qF -- "$want" <<<"$prop" || fail "proposals missing: $want"
 done
-grep -qF 'skipped: `p1/chrome.md` — rewrite refused, proposed' <<<"$log" || fail "log: refused rewrite"
+grep -qF 'skipped: `p1/bridge.md` — rewrite refused, proposed' <<<"$log" || fail "log: refused rewrite"
 # peer write wins
 [[ "$(tail -n1 "$mem/peer.md")" == peer ]] && ! grep -q '/new/peer' "$mem/peer.md" || fail "peer write overwritten"
 grep -qF 'skipped: `p1/peer.md` — mtime changed' <<<"$log" || fail "log: mtime skip"
