@@ -7,36 +7,23 @@ size_recut_sizes() { # unit-json → "lines limit" from the latest size-recut en
     | (capture("(?<x>[0-9]+) lines exceed (?<y>[0-9]+)") // {x: "unknown", y: "unknown"}) | "\(.x) \(.y)"' <<<"$1"
 }
 reconcile_size_recuts() {
-  local u id issue state hold_note reconcile_note k i j n start=0 cursor cursor_id cursor_found cursor_next_id cursor_index deadline rt refused sizes estimate waived limit extra cap_pid cap_start
-  local -a pending=() pending_ids=() cursor_ids=()
+  local u id issue state hold_note reconcile_note k i j n start=0 cursor_index deadline rt refused sizes estimate waived limit extra cap_pid cap_start
+  local -a pending=() pending_ids=()
   # The budget is checked between units, so a unit already running may finish past it. A stopped walk resumes at its unit next tick, so no unit starves.
   deadline=$((SECONDS + ${SIZE_RECUT_RECONCILE_SECONDS:-300}))
   mapfile -t pending < <(jqf -c '.units[] | select((.stage=="blocked-external" or .stage=="parked" or .stage=="supervisor-review") and .size_recut_pending==true)' "$UNITS")
   n=${#pending[@]}
   mapfile -t pending_ids < <(printf '%s\n' "${pending[@]}" | jqf -r '.id')
-  cursor="$(cat "$A/.size-recut-cursor" 2>/dev/null || true)"
-  cursor_id="$(jqf -r 'if type == "object" then .unit_id // empty else empty end' <<<"$cursor" 2>/dev/null || true)"
-  if [[ -n "$cursor_id" ]]; then
-    cursor_found=false
-    for ((j = 0; j < n; j++)); do
-      if [[ "${pending_ids[j]}" == "$cursor_id" ]]; then
-        start=$j
-        cursor_found=true
-        break
-      fi
-    done
-    if [[ "$cursor_found" != true ]]; then
-      mapfile -t cursor_ids < <(jqf -r '.advance_ids[1:][]?' <<<"$cursor" 2>/dev/null || true)
-      for cursor_next_id in "${cursor_ids[@]}"; do
-        for ((j = 0; j < n; j++)); do
-          if [[ "${pending_ids[j]}" == "$cursor_next_id" ]]; then
-            start=$j
-            cursor_found=true
-            break 2
-          fi
-        done
-      done
-    fi
+  if [[ -s "$A/.size-recut-cursor" ]]; then
+    start="$(printf '%s\n' "${pending_ids[@]}" | jqf -Rsc --slurpfile saved "$A/.size-recut-cursor" '
+      split("\n")[:-1] as $ids
+      | ($ids | to_entries | map({(.value): .key}) | add // {}) as $index
+      | ($saved[0] | if type == "object" then . else {} end) as $cursor
+      | ($cursor.advance_ids // [])[1:] as $advance_ids
+      | ($cursor.unit_id // "") as $unit_id
+      | if $unit_id != "" and ($index | has($unit_id)) then $index[$unit_id]
+        else [$advance_ids[] as $id | select($index | has($id)) | $index[$id]][0] // 0
+        end')" || start=0
   fi
   for ((k = 0; k < n; k++)); do
     i=$(((start + k) % n))
@@ -47,12 +34,12 @@ reconcile_size_recuts() {
       [[ -n "$u" ]] || continue
     fi
     if (( SECONDS >= deadline )); then
-      cursor_ids=()
-      for ((j = 0; j < n; j++)); do
-        cursor_index=$(((i + j) % n))
-        cursor_ids+=("${pending_ids[cursor_index]}")
-      done
-      jqf -cn --arg unit_id "$id" --args '{unit_id:$unit_id,advance_ids:$ARGS.positional}' "${cursor_ids[@]}" > "$A/.size-recut-cursor"
+      {
+        for ((j = 0; j < n; j++)); do
+          cursor_index=$(((i + j) % n))
+          printf '%s\n' "${pending_ids[cursor_index]}"
+        done
+      } | jqf -Rsc --arg unit_id "$id" 'split("\n")[:-1] as $advance_ids | {unit_id:$unit_id,advance_ids:$advance_ids}' > "$A/.size-recut-cursor"
       say "size-recut reconcile stopped at ${SECONDS}s: $((n - k)) units left, resumes at unit $id next tick"
       scheduler_lock_yield_between_units || return 1
       return 0
