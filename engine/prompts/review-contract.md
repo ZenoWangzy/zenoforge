@@ -16,10 +16,9 @@ such as a repro or command output showing wrong behavior. For each finding,
 cite the exact command run against the real code, the output it printed, and the
 output the intent requires. Leave out style, naming, structure, and risks that need a future change to matter. No findings is valid.
 
-The scheduler parses this machine-readable contract's verdict line and
-`review-findings` block. Matt Pocock's `code-review` method runs here:
-Standards (repository rules, then smell baseline) and Spec (the issue), with no
-sub-agents. A finding's `rule` names its axis; this file wins over the skill.
+The scheduler parses the verdict and `review-findings` block. Use Matt Pocock's
+`code-review` axes: Standards (repository rules, then smell baseline) and Spec
+(issue), without sub-agents. `rule` names the axis; this contract overrides the skill.
 
 ## Scope
 
@@ -27,10 +26,10 @@ sub-agents. A finding's `rule` names its axis; this file wins over the skill.
   (branch/tag/SHA): `git diff <fixed-point>...HEAD` (three dots) and
   `git log <fixed-point>..HEAD --oneline`. If it does not resolve or the diff
   is empty, report `INPUT_INCOMPLETE`.
-- The issue body and acceptance criteria are scope. Check the PR `contract`
-  block (`acceptance_criteria`, `intended_files`, `behavior_changes`,
-  `tests_added`) against the issue and diff; it is not authority. Missing an
-  optional report or contract does not make input incomplete.
+- The issue body and acceptance criteria define scope. Compare the PR `contract`
+  block (`acceptance_criteria`, `intended_files`, `behavior_changes`, `tests_added`)
+  against them and the diff; it is not authority. A missing optional report or
+  contract does not make input incomplete.
 - Red or pending CI, report formatting, and production acceptance do not decide
   the verdict. If the issue names an undelivered prerequisite, write
   `BLOCKED-ON: #<number>` and report `INPUT_INCOMPLETE`.
@@ -60,13 +59,12 @@ sub-agents. A finding's `rule` names its axis; this file wins over the skill.
 4. **Maintainability**: blocking only with diff evidence, real impact, and a
    behavior-equivalent minimum fix that needs no unrelated refactor.
 
-Only a P0/P1 finding introduced by the candidate, with a concrete reachable failure path,
-can block. Before reporting a blocker, reopen the cited code and rule, confirm it belongs to this diff,
-and collapse duplicate root causes into one finding. For every finding
-compare the base and the candidate and record `introduced_by`: `candidate`
-(the changed path introduces it), `pre_existing` (cite the matching base path),
-or `unknown` (say what prevents attribution). `pre_existing` and `unknown`
-findings are reported with their severity but do not block.
+Only candidate P0/P1 findings with concrete reachable paths block. Before
+reporting one, verify its cited code and rule are in the diff and merge duplicate
+causes. Compare base and candidate for every finding: `introduced_by` is
+`candidate` (changed path introduces it), `pre_existing` (cite base), or
+`unknown` (explain why). Report all at their severity; pre-existing and unknown
+findings do not block.
 
 For a copied implementation report, read its `## decision-log` and flag weak or risky entries in `decision_log_flags`.
 
@@ -122,22 +120,15 @@ One JSON object with required `findings` and `dispositions` arrays and optional
 - `rerun_command`: a non-empty command that can verify the finding
 - `rerun_output`: non-empty evidence output, or for an `unverified` test-only finding, a note that the reviewer did not run it and it must be passed to repair or the engine's own test run
 
-Reviewers leave `"dispositions":[]` unless the supplied review context contains an
-explicit owner/head decision that identifies this finding by ID and waives it or
-accepts its risk without a code change. A scope preference, general instruction,
-or silence is not an owner decision. With an explicit owner/head decision,
-record one entry for that finding using `id`, `disposition: "owner-waived"`, and a one-line reason
-beginning `Owner/head decision: ` that quotes the decision and names its source. Keep the finding in `findings` with
-`status: "resolved"`; an owner-waived disposition is accepted only for that resolved
-finding. Without an explicit owner decision, keep the finding open; a candidate
-P0/P1 finding requires `NOT_READY`.
+Reviewers leave `"dispositions":[]` unless context has an explicit owner/head
+decision naming and waiving the finding by ID (general instructions, preferences,
+or silence do not count). Record `owner-waived` with a one-line reason beginning `Owner/head decision: `
+quoting the decision and source; set the finding
+`status: "resolved"`. Without an explicit owner decision, keep it open.
 
-The repair author adds exactly one entry per prior finding ID: `id`, `disposition`
-(`fixed`, `disproved`, `intentional`, or `out-of-scope`), and `reason` (one non-empty
-line). Example:
-`{"id":"F1","disposition":"fixed","reason":"The query now binds the authenticated tenant before returning records."}`.
-Reviewer owner-waived entries are separate from repair-author dispositions. IDs
-must be unique within each array.
+Repairs add one entry per prior finding ID: `id`, `disposition` (`fixed`,
+`disproved`, `intentional`, or `out-of-scope`), and one-line `reason`. IDs are
+unique per array; `owner-waived` is reviewer-only.
 
 `decision_log_flags` entries have exactly `entry` (the quoted decision-log line) and
 `reason`, both non-empty single-line strings. Omit or use `[]` when none needs attention.
