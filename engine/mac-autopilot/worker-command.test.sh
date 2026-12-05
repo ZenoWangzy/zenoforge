@@ -359,7 +359,6 @@ printf '%s\n' 'PASS scheduler Codex commands disable configured MCP servers and 
 printf '%s\n' 'PASS Sonnet fallback allows focused tests and confines review fixes to the PR branch'
 printf '%s\n' 'PASS Claude implement is stream-json, worktree-scoped, branch-only push, resumes its own session'
 
-# Claude implement workers may rename or delete tracked files (VectA 6942 could not renumber 0222); review stays read-only.
 implement_tools="$(claude_implement_tools "$test_env_root/wt" implement-1)"
 review_tools="$(claude_review_tools "$test_env_root/wt")"
 review_denied="$(claude_review_disallowed_tools)"
