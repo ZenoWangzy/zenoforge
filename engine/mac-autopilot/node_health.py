@@ -1220,7 +1220,7 @@ def file_issues(a, rows, now):
         title = f"pipeline health: {mid} unhealthy"
         # #4487: per-metric symptom fixes twice replaced the behaviour fix (bound/criteria edits in
         # eee674e0c, 6362c5486). The template routes the worker to the behavioural root cause first.
-        body = (f"<!-- vecta-agent-comment -->\nnode_health.py at {now:%Y-%m-%dT%H:%MZ}: **{desc}** = {live_delivery.display_value(v)} "
+        body = (f"<!-- zf-agent-comment -->\nnode_health.py at {now:%Y-%m-%dT%H:%MZ}: **{desc}** = {live_delivery.display_value(v)} "
                 f"(healthy {'>=' if higher else '<='} {healthy}, unhealthy {'<=' if higher else '>='} {unhealthy}), "
                 f"unhealthy since {entry['since']}.\n\nNode: {node}. Criteria and human baseline: "
                 f"{health_doc_reference()}. Fix the behaviour, not the metric (#4487): "

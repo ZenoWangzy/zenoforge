@@ -106,7 +106,7 @@ printf '%s\n' pipeline-system ready-for-agent bug priority:top needs-triage > "$
 : > "$FAKE_GH_LOG"
 : > "$FAKE_COMMENTS"
 printf '5001\n' > "$FAKE_NEXT_NUMBER"
-printf 'first observation\n' > "$tmp/first.md"
+printf 'first observation\n<!-- vecta-agent-comment -->\n' > "$tmp/first.md"
 printf 'same class, new run evidence\n' > "$tmp/repeat.md"
 printf 'distinct class\n' > "$tmp/distinct.md"
 printf 'first product red\n' > "$tmp/product.md"
@@ -138,7 +138,7 @@ grep -Fq 'issue comment 4999 --body-file' "$FAKE_GH_LOG"
 run_upsert --class merge-health-probe --title 'Merge health probe fails' --body-file "$tmp/first.md" --attach "$tmp/reproduction.png"
 jq -e 'length == 1 and any(.[0].labels[]; .name == "pipeline-system") and any(.[0].labels[]; .name == "ready-for-agent")' \
   <(jq '[.[] | select(.number == 5001)]' "$FAKE_ISSUES") >/dev/null
-jq -e '[.[] | select(.number == 5001)][0].body | contains("<!-- vecta-incident-class:merge-health-probe -->") and contains("<!-- vecta-agent-comment -->")' \
+jq -e '[.[] | select(.number == 5001)][0].body | contains("<!-- vecta-incident-class:merge-health-probe -->") and contains("<!-- zf-agent-comment -->") and (contains("<!-- vecta-agent-comment -->") | not)' \
   "$FAKE_ISSUES" >/dev/null
 
 run_upsert --class merge-health-probe --title 'Merge health probe fails again' --body-file "$tmp/repeat.md" --attach "$tmp/reproduction.png"

@@ -58,6 +58,7 @@ for label in "${labels[@]}"; do
 done
 
 marker="<!-- vecta-incident-class:$class -->"
+bot_comment_marker='<!-- zf-agent-comment -->'
 if grep -Eq '<!--[[:space:]]*vecta-incident-class:' "$body_file"; then
   echo "pipeline-issue-upsert: body must not supply its own class marker" >&2
   exit 64
@@ -169,10 +170,10 @@ done
 
 new_body="$(mktemp)"
 {
-  cat -- "$body_file"
+  sed 's/<!-- vecta-agent-comment -->/<!-- zf-agent-comment -->/g' "$body_file"
   printf '\n\n%s\n' "$marker"
-  if ! grep -Fq '<!-- vecta-agent-comment -->' "$body_file"; then
-    printf '%s\n' '<!-- vecta-agent-comment -->'
+  if ! grep -Fq "$bot_comment_marker" "$body_file" && ! grep -Fq '<!-- vecta-agent-comment -->' "$body_file"; then
+    printf '%s\n' "$bot_comment_marker"
   fi
 } > "$new_body"
 create_args=(gh issue create --repo "$repo")

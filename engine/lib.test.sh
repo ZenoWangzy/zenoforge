@@ -1897,6 +1897,8 @@ assert_false "a reporter's GitHub quote-reply embeds the marker but does not STA
 
 Yes, that's the department key I meant — please retry."
 
+assert_eq "bot comments use the neutral marker" '<!-- zf-agent-comment -->' "$BOT_COMMENT_MARKER"
+
 # --- expected_packages_collide: the derived package-exclusion predicate ----
 # (replaces the old finish-first collision branch — see issue-pipeline.sh)
 assert_true "the same package declared by both sides collides" \

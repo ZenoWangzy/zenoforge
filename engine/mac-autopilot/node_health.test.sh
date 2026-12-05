@@ -571,6 +571,8 @@ grep -q -- '--label pipeline-system --label priority:top' "$test_env_root/gh.cal
 grep -qF 'Fix the behaviour, not the metric (#4487)' "$ISSUE_CREATE_BODY" || fail "health issue body lacks the behaviour-first rule: $(cat "$ISSUE_CREATE_BODY")"
 grep -qF 'If a root-cause ticket already covers it, link this issue there and close it here' "$ISSUE_CREATE_BODY" || fail "health issue body lacks the root-cause ticket routing rule"
 grep -qF "metric's definition or bounds is a fix only when the metric itself is proven wrong, with that evidence in the PR" "$ISSUE_CREATE_BODY" || fail "health issue body lacks the metric-change evidence rule"
+grep -qF '<!-- zf-agent-comment -->' "$ISSUE_CREATE_BODY" || fail 'health issue lacks the neutral bot-comment marker'
+! grep -qF '<!-- vecta-agent-comment -->' "$ISSUE_CREATE_BODY" || fail 'health issue retains the legacy bot-comment marker'
 grep -qF 'api repos/example-maintainer/example-repo/issues/3309/sub_issues' "$test_env_root/gh.calls" || fail 'pipeline-health issue was not placed under the pipeline-system epic'
 nh 2026-10-19T17:00:00Z
 [[ "$(grep -c 'issue create.*release.hotpatch_blockers' "$test_env_root/gh.calls"):$(grep -c 'issue comment' "$test_env_root/gh.calls")" == 1:0 ]] || fail 'metric re-filed inside 6 hours'

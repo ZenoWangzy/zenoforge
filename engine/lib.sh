@@ -115,7 +115,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/implement-gates.sh"
 # — those logins are the same account, so a login comparison can never tell
 # the maintainer's own genuine reply-as-reporter apart from the bot's own
 # comment, and silently never fires on the maintainer's own issues.
-BOT_COMMENT_MARKER='<!-- vecta-agent-comment -->'
+BOT_COMMENT_MARKER='<!-- zf-agent-comment -->'
 # Sandbox mode for every pipeline codex call. Maintainer, 2026-10-06: [...]. The sandbox
 # also made every run depend on bubblewrap, which vanished with the 2026-10-05 codex reinstall and
 # blocked implement for an hour. The implement call still strips GH_TOKEN, and the wrapper pushes.
