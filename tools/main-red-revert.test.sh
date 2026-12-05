@@ -165,9 +165,11 @@ runs() { # <sha:status:conclusion:id:attempt>..., oldest first; written newest f
     IFS=: read -r sha st cc id attempt <<<"$a"
     attempt=${attempt:-1}
     i=$((i + 1))
-    items=("{\"headSha\":\"$sha\",\"status\":\"$st\",\"conclusion\":\"$cc\",\"databaseId\":$id,\"attempt\":$attempt,\"createdAt\":\"2026-11-19T00:00:$(printf %02d "$i")Z\"}" "${items[@]}")
+    items=("$(jq -cn --arg sha "$sha" --arg status "$st" --arg conclusion "$cc" --argjson id "$id" --argjson attempt "$attempt" \
+      --arg created_at "2026-11-19T00:00:$(printf %02d "$i")Z" \
+      '{headSha:$sha,status:$status,conclusion:$conclusion,databaseId:$id,attempt:$attempt,createdAt:$created_at}')")
   done
-  (IFS=,; printf '[%s]\n' "${items[*]}") >"$RUNS_JSON"
+  printf '%s\n' "${items[@]}" | jq -s . >"$RUNS_JSON"
 }
 failed_files() {
   local id=$1
