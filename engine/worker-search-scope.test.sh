@@ -18,7 +18,7 @@ SH
   ln -s "$repo/engine/worker-search-scope/guard.py" "$shim/$tool"
 done
 touch "$tmp/file"
-export HOME="$home" PATH="$shim:$real:/usr/bin:/bin" ZF_SEARCH_SCOPE_TEST_LOG="$log"
+export HOME="$home" ZF_WORKER_SEARCH_AGENT_ROOT="$home/.vecta-agent" PATH="$shim:$real:/usr/bin:/bin" ZF_SEARCH_SCOPE_TEST_LOG="$log"
 
 fail() { echo "worker-search-scope.test.sh: $*" >&2; exit 1; }
 

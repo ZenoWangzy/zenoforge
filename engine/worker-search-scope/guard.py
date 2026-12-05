@@ -10,12 +10,14 @@ args = sys.argv[1:]
 home = os.path.realpath(os.environ.get("HOME") or os.path.expanduser("~"))
 protected = {
     home,
-    os.path.realpath(os.path.join(home, ".vecta-agent")),
     os.path.realpath(os.path.join(home, ".zenoforge")),
     os.path.realpath(os.path.join(home, "project")),
     os.path.realpath(os.sep),
     os.path.realpath(os.path.join(os.sep, "home")),
 }
+agent_root = os.environ.get("ZF_WORKER_SEARCH_AGENT_ROOT")
+if agent_root:
+    protected.add(os.path.realpath(agent_root))
 
 
 def roots_from_file(path):
