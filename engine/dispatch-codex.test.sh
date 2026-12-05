@@ -566,10 +566,6 @@ wait_for_budget_release "$HAND_BUDGET_ID" "$AGENT_HOME/codex-budget/reservations
 unset FAKE_CODEX_STARTED_FILE FAKE_CODEX_RELEASE_FILE FAKE_CODEX_EMIT_TOKEN_SUMMARY
 AGENT_HOME="$TEST_ROOT/agent-home"
 
-# 2026-10-08 (hand-node-env-proxy, issue 2695 run 3): the session must
-# default the Node env-proxy opt-in even when the caller unset it, and keep
-# the caller's uppercase NO_PROXY, so node fetch inside the session uses the
-# egress proxy while loopback test servers stay direct.
 reset_fake_codex
 FAKE_CODEX_PROXY_ENV_FILE="$TEST_ROOT/codex-proxy-env"
 set +e
