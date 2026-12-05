@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+tmp="$test_env_root/worker-search-scope"
+home="$tmp/home"
+real="$tmp/real"
+shim="$tmp/shim"
+log="$tmp/argv"
+mkdir -p "$home/.vecta-agent" "$home/.zenoforge/bin" "$home/project" "$real" "$shim"
+for tool in rg find grep; do
+  cat > "$real/$tool" <<'SH'
+#!/bin/sh
+printf '%s\0' "$0" "$@" > "$ZF_SEARCH_SCOPE_TEST_LOG"
+SH
+  chmod +x "$real/$tool"
+  ln -s "$repo/engine/worker-search-scope/guard.py" "$shim/$tool"
+done
+touch "$tmp/file"
+export HOME="$home" PATH="$shim:$real:/usr/bin:/bin" ZF_SEARCH_SCOPE_TEST_LOG="$log"
+
+fail() { echo "worker-search-scope.test.sh: $*" >&2; exit 1; }
+
+refused() {
+  local label=$1 tool=$2 output rc=0 kind
+  shift 2
+  kind=$tool
+  [[ $tool != grep ]] || kind='recursive grep'
+  : > "$log"
+  output=$("$tool" "$@" 2>&1) || rc=$?
+  printf '%s rc=%s\n' "$label" "$rc"
+  [[ $rc == 2 ]] || fail "$label returned $rc"
+  [[ $output == "zf-search-scope: refused $kind at a protected tree root; scope it to a named subdirectory or use git -C <repo> grep" ]] || fail "$label printed an unexpected refusal"
+  [[ ! -s $log ]] || fail "$label invoked the real command"
+}
+
+allowed() {
+  local label=$1 tool=$2 rc=0 index=1 arg
+  shift 2
+  : > "$log"
+  "$tool" "$@" > "$tmp/out" 2> "$tmp/err" || rc=$?
+  printf '%s rc=%s\n' "$label" "$rc"
+  [[ $rc == 0 && ! -s $tmp/err ]] || fail "$label returned $rc"
+  mapfile -d '' -t received < "$log"
+  [[ ${received[0]:-} == "$real/$tool" ]] || fail "$label did not resolve the real binary"
+  [[ ${#received[@]} == $(($# + 1)) ]] || fail "$label changed the argument count"
+  for arg in "$@"; do
+    [[ ${received[$index]} == "$arg" ]] || fail "$label changed argument $index"
+    index=$((index + 1))
+  done
+}
+
+refused 'rg x $HOME' rg x "$HOME"
+refused 'rg x ~/.vecta-agent' rg x "$HOME/.vecta-agent"
+refused 'find ~ -name y' find ~ -name y
+refused 'grep -r x ~/.zenoforge' grep -r x "$HOME/.zenoforge"
+allowed 'rg x in clone' rg x "$repo"
+allowed 'rg x ~/.zenoforge/bin' rg x "$HOME/.zenoforge/bin"
+(cd -- "$repo" && allowed 'find .' find .)
+(cd -- "$tmp" && allowed 'grep x file' grep x file)
