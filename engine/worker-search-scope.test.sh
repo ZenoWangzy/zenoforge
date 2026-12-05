@@ -58,7 +58,10 @@ printf '%s\0' "$HOME/.zenoforge" > "$tmp/find-roots"
 refused 'find -files0-from protected root' find -files0-from "$tmp/find-roots" -name y
 refused 'grep -r x ~/.zenoforge' grep -r x "$HOME/.zenoforge"
 refused 'grep --dereference-recursive x ~/.zenoforge' grep --dereference-recursive x "$HOME/.zenoforge"
+refused 'grep --dereference x ~/.zenoforge' grep --dereference x "$HOME/.zenoforge"
 refused 'grep --recur x ~/.zenoforge' grep --recur x "$HOME/.zenoforge"
+refused 'grep --dir=recurse x ~/.zenoforge' grep --dir=recurse x "$HOME/.zenoforge"
+refused 'grep --dir recurse x ~/.zenoforge' grep --dir recurse x "$HOME/.zenoforge"
 (
   cd -- "$HOME/.zenoforge"
   refused 'grep -r x implicit cwd' grep -r x

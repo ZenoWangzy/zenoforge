@@ -191,6 +191,10 @@ def grep_roots(values):
             options_enabled = False
             i += 1
             continue
+        if options_enabled and value.startswith("--dir") and "--directories".startswith(value):
+            recursive = i + 1 < len(values) and values[i + 1] == "recurse"
+            i += 2
+            continue
         if options_enabled and value in value_options:
             pattern_seen = pattern_seen or (value in pattern_options and i + 1 < len(values))
             if value in {"-d", "--directories"} and i + 1 < len(values) and values[i + 1] == "recurse":
@@ -200,11 +204,11 @@ def grep_roots(values):
         if options_enabled and value.startswith("--") and "=" in value:
             option, setting = value.split("=", 1)
             pattern_seen = pattern_seen or option in pattern_options
-            if option == "--directories" and setting == "recurse":
+            if option.startswith("--dir") and "--directories".startswith(option) and setting == "recurse":
                 recursive = True
             i += 1
             continue
-        if options_enabled and value.startswith(("--rec", "--dereference-r")):
+        if options_enabled and value.startswith(("--rec", "--dereference")):
             recursive = True
             i += 1
             continue
