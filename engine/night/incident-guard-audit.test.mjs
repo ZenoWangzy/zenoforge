@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -161,6 +161,10 @@ test('guard audit reports historical drift, missing targets, and duplicate check
     'duplicate-a', 'duplicate-b', 'missing-file-guard', 'missing-hidden-root-guard', 'missing-symbol-guard', 'stable-guard',
   ]);
   assert.deepEqual(audit.missingTargets, [
+    { id: 'conditional-grep-guard', targets: [
+      { kind: 'symbol', target: 'engine/source.mjs#absentFromSource' },
+      { kind: 'symbol', target: 'engine/source.mjs#inactiveBranch' },
+    ] },
     { id: 'file-target-is-directory', targets: [{ kind: 'file', target: '.github/workflows' }] },
     { id: 'missing-file-guard', targets: [{ kind: 'file', target: 'engine/deleted.test.mjs' }] },
     { id: 'missing-hidden-root-guard', targets: [{ kind: 'file', target: '.github/workflows/deleted.yml' }] },
@@ -420,4 +424,60 @@ test('guard targets resolve through the configured host-ops manifest after the r
   assert.equal(noManifest.status, 0, noManifest.stderr);
   assert.deepEqual(JSON.parse(noManifest.stdout).missingTargets.map((m) => m.id),
     ['host-only-target', 'unlisted-host-target']);
+});
+
+test('guard audit finds file and grep targets in every conditional branch without reading comments or heredocs as commands', (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'incident-guard-conditional-shell-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = path.join(root, 'repo');
+  const history = path.join(root, 'history');
+  const shellExecutedMarker = path.join(repo, 'shell-was-executed');
+  mkdirSync(path.join(repo, 'engine/state'), { recursive: true });
+  mkdirSync(history, { recursive: true });
+  writeFileSync(path.join(repo, 'engine/source.mjs'), 'presentSymbol\n');
+  const script = [
+    `touch "${shellExecutedMarker}"`,
+    'if true; then',
+    '  test -f "${REPO_DIR}/engine/active-missing.mjs"',
+    '  grep -Fq activeMissingSymbol "${REPO_DIR}/engine/source.mjs"',
+    'else',
+    '  test -f "${REPO_DIR}/engine/inactive-missing.mjs"',
+    '  grep -Fq inactiveMissingSymbol "${REPO_DIR}/engine/source.mjs"',
+    'fi',
+    '# test -f "${REPO_DIR}/engine/comment-missing.mjs"; grep -Fq commentOnlySymbol "${REPO_DIR}/engine/source.mjs"',
+    "cat <<'END_CHECK_SCRIPT'>\"${REPO_DIR}/engine/heredoc-output\"",
+    'test -f "${REPO_DIR}/engine/heredoc-missing.mjs"',
+    'grep -Fq heredocOnlySymbol "${REPO_DIR}/engine/source.mjs"',
+    'END_CHECK_SCRIPT',
+    'test -f "${REPO_DIR}/engine/after-heredoc-missing.mjs"',
+    'grep -Fq afterHeredocSymbol "${REPO_DIR}/engine/source.mjs"',
+  ].join('\n');
+  writeFileSync(path.join(repo, 'engine/state/incident-guards.json'), JSON.stringify({ incidents: [{
+    id: 'conditional-guard',
+    machine_checks: [{ command: ['bash', '-c', script] }],
+  }] }));
+
+  const result = spawnSync(process.execPath, [auditScript, '--repo', repo, '--history-dir', history], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      ZF_REPO_DIR: repo,
+      ZF_ENGINE_DIR: path.join(repo, 'engine'),
+      ZF_CONFIG_ROOT: path.join(repo, '.zenoforge'),
+      ZF_PACK_DIR: '',
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(shellExecutedMarker), false);
+  assert.deepEqual(JSON.parse(result.stdout).missingTargets, [{
+    id: 'conditional-guard',
+    targets: [
+      { kind: 'file', target: 'engine/active-missing.mjs' },
+      { kind: 'file', target: 'engine/after-heredoc-missing.mjs' },
+      { kind: 'file', target: 'engine/inactive-missing.mjs' },
+      { kind: 'symbol', target: 'engine/source.mjs#activeMissingSymbol' },
+      { kind: 'symbol', target: 'engine/source.mjs#afterHeredocSymbol' },
+      { kind: 'symbol', target: 'engine/source.mjs#inactiveMissingSymbol' },
+    ],
+  }]);
 });
