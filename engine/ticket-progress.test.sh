@@ -294,8 +294,6 @@ grep -Fq 'progress STUCK' <<< "$(run_eval)"
 grep -Fq 'ticket-progress issue=#2210 ' "$tmp/home/supervisor-inbox"
 
 
-# An advisor "tracker" parent has no state label and no recut children: it waits on its child tickets and
-# is never a no-lane-consumer (issue 1138 alerted hourly, 2026-10-03).
 tmp="$root_tmp/tracker"
 mkdir -p "$tmp/home/state"
 transition_file="$tmp/home/state/ticket-transitions.jsonl"

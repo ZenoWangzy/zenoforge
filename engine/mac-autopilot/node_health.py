@@ -1376,7 +1376,7 @@ def main():
     metrics["loop.advisor_fail_pct"] = ledger_metrics(units, now - timedelta(hours=24), now)["loop.advisor_fail_pct"]
     repo = os.environ.get("ZF_REPO", "")
     log = os.path.join(a, "scheduler.log")
-    log_rows, future_stamped = ledger_history.scheduler_log_lines(log, now, strict=True); scheduler_cpu = scheduler_cpu_health.collect(log_rows, a, now, sample=bool(args.json), current=args.now is None)
+    log_rows, future_stamped = ledger_history.scheduler_health_log_lines(log, now); scheduler_cpu = scheduler_cpu_health.collect(log_rows, a, now, sample=bool(args.json), current=args.now is None)
     release_events = ledger_history.release_acceptances(a, now=now, scheduler_rows=log_rows)
     delivery_unavailable, delivery_served = {}, {}
     issue_rows, pr_rows = gh_delivery_rows(repo, now, units, release_events, delivery_unavailable,

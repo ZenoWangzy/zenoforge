@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# 复发守卫（2026-11-04 产品仓库 PR #4860）：目标仓库没有 .github/workflows/pipeline-suites.yml 时，
-# main-suites 门禁退役——一条清晰告警（不随 main 提交重复）、不再查询/派发 suites、流水线 PR 不再永久挂起；
-# 还保留该工作流的仓库照旧门禁；merge_gate.pipeline_suites=off 显式退役。
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/test-scheduler-gates-fixture.sh"

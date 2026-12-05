@@ -16,6 +16,11 @@ source "$HERE/config-reconcile.sh"
 source "$HERE/../matt-skills.sh"
 source "$HERE/../incident-rule.sh"
 ENGINE_ROOT="$(cd -- "$HERE/../.." && pwd -P)" # holds .agents/skills and engine/prompts, which read-only Claude reviewers get via --add-dir
+ENGINE_SCRIPTS_DIR="$ENGINE_ROOT/engine"
+engine_script_path() { printf -v "$1" '%q' "$ENGINE_SCRIPTS_DIR/$2"; }
+engine_script_path RISK_CLASS_SCRIPT_PATH risk-class.mjs
+engine_script_path VERIFICATION_PLAN_SCRIPT_PATH verification-plan.mjs
+engine_script_path PROOF_BROWSER_RUN_SCRIPT_PATH mac-autopilot/proof_browser_run.py
 # config.sh's pack_file, run in a subshell: config.sh also fills AGENT_HOME, ZF_ENGINE_DIR and ZF_REPO_DIR, and this script
 # resolves the engine and the target repo its own way (${ZF_ENGINE_DIR:-$ROOT/engine}), so those must stay unset here.
 ROOT="$MAC_AUTOPILOT_ROOT"
@@ -533,7 +538,7 @@ OPT_PREMISE_RULE='
 # 风险类路径的 blast-radius 证明（#4787，pstack blast-radius）：auth、RLS、账本、迁移的 implement 交付要说出安全所依赖的那一个事实，
 # 并用真实函数的运行输出证明它。非风险类不要求。评审侧同一条规则在 prompts/review-contract.md，契约在 prompts/implement-contract.md。
 BLAST_RADIUS_RULE="
-风险类路径：先跑 node engine/risk-class.mjs --json origin/main...HEAD，输出 [] 则本条不适用；有命中则报告必须含 ## blast-radius 一节，按 $(pstack_skill_md blast-radius) 写：安全所依赖的那一个事实；受影响的调用方/面（附列出它们的命令和真实输出）；第 4 级证明（写一个小脚本调用真实函数，失败即报错，附脚本路径、命令和真实输出，不接受只指行号或推演）；合并前最便宜的复现。做不到第 4 级就写 unproven 并说明原因。"
+风险类路径：先跑 node $RISK_CLASS_SCRIPT_PATH --json origin/main...HEAD，输出 [] 则本条不适用；有命中则报告必须含 ## blast-radius 一节，按 $(pstack_skill_md blast-radius) 写：安全所依赖的那一个事实；受影响的调用方/面（附列出它们的命令和真实输出）；第 4 级证明（写一个小脚本调用真实函数，失败即报错，附脚本路径、命令和真实输出，不接受只指行号或推演）；合并前最便宜的复现。做不到第 4 级就写 unproven 并说明原因。"
 HOTPATCH_HINT='发布阻断：这个 PR 的补丁已作为热修跑在生产上（cihost /srv/app/release-drift-carried.tsv），但没合进 main，所有 Example 发布都因此停住。先 git merge origin/main 解决冲突：冲突时以生产已验证的行为为准，同时保留 main 上的后续修复；保持改动最小，补/修回归测试，推送。'
 
 # ---------- 旧 PR 生命周期（#4360）：超龄/深度落后的 agent PR 自动三分类 ----------

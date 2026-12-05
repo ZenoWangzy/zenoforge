@@ -26,7 +26,6 @@ jq '.roles.work.model = "gpt-6-host" | .forbidden += ["host-only"]' \
   "$old_policy" > "$live"
 cp "$live" "$tmp/previous.json"
 
-old_head="$(git -C "$repo" rev-parse HEAD)"
 mkdir -p "$repo/.zenoforge/mac-autopilot"
 jq '.switches["roadmap-order"] = true' "$old_policy" \
   > "$repo/.zenoforge/model-policy.default.json"
@@ -39,7 +38,7 @@ git --git-dir="$remote" fetch -q "$repo" "$new_head"
 git --git-dir="$remote" update-ref refs/heads/main "$new_head"
 source "$engine/config.sh"
 source "$engine/model-policy-fast-forward.sh"
-ZF_ENGINE_LIVE="$engine" sync_model_policy_default_after_fast_forward "$repo" "$agent_home" "$old_head" "$new_head"
+ZF_ENGINE_LIVE="$engine" sync_model_policy_default_after_fast_forward "$repo" "$agent_home"
 if ! cmp -s "$tmp/previous.json" "$live"; then
   echo 'not ok - fast-forward replaced the host model policy' >&2
   exit 1

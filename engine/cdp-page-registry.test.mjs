@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// The web-advisor-provider skill (ZF_WEB_ADVISOR_PROVIDER_SCRIPT, engine/config.sh) requires the page registry at
-// startup via zfHostOpsFile('engine/cdp-page-registry.cjs'). With no host-ops copy the engine-dir fallback must
-// resolve to a shipped file exposing the exports that skill destructures (2026-11-03: the pack shrink dropped it and
-// a demo harness crashed on the require).
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
