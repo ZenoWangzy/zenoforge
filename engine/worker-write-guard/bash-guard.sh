@@ -59,12 +59,12 @@ worker_write_guard_check_redirection() {
 }
 
 worker_write_guard_check_redirection "$BASH_COMMAND"
-trap 'worker_write_guard_check_redirection "$BASH_COMMAND"' DEBUG
+trap '[[ "${FUNCNAME[0]:-}" == worker_write_guard_check_redirection ]] || worker_write_guard_check_redirection "$BASH_COMMAND"' DEBUG
 set -o functrace
 if [[ -n "${ZF_WORKER_WRITE_GUARD_PREVIOUS_BASH_ENV:-}" \
   && -r "$ZF_WORKER_WRITE_GUARD_PREVIOUS_BASH_ENV" \
   && "$ZF_WORKER_WRITE_GUARD_PREVIOUS_BASH_ENV" != "${BASH_ENV:-}" ]]; then
   source "$ZF_WORKER_WRITE_GUARD_PREVIOUS_BASH_ENV"
-  trap 'worker_write_guard_check_redirection "$BASH_COMMAND"' DEBUG
+  trap '[[ "${FUNCNAME[0]:-}" == worker_write_guard_check_redirection ]] || worker_write_guard_check_redirection "$BASH_COMMAND"' DEBUG
 fi
 [[ "${ZF_WORKER_WRITE_GUARD_POSIX_SH:-0}" != 1 ]] || set -o posix
