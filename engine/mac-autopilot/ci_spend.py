@@ -66,10 +66,9 @@ def _file_page(files, total_count=None):
             or not isinstance(nodes, list) or len(nodes) > 100 or not isinstance(page, dict)
             or type(page.get("hasNextPage")) is not bool):
         return None
-    has_next, cursor = page["hasNextPage"], page.get("endCursor")
-    if has_next and (not isinstance(cursor, str) or not cursor or not nodes):
+    if page["hasNextPage"] and (not isinstance(page.get("endCursor"), str) or not page["endCursor"] or not nodes):
         return None
-    return count, nodes, has_next, cursor
+    return count, nodes, page
 
 
 def _paged_pr_file_nodes(client, initial_pages):
@@ -79,9 +78,10 @@ def _paged_pr_file_nodes(client, initial_pages):
         if page is None:
             states[number] = None
             continue
-        count, nodes, has_next, cursor = page
+        count, nodes, page_info = page
         states[number] = {"count": count, "nodes": nodes, "cursors": set()}
-        if has_next:
+        if page_info["hasNextPage"]:
+            cursor = page_info["endCursor"]
             states[number]["cursors"].add(cursor)
             pending[number] = cursor
         elif len(nodes) != count:
@@ -105,11 +105,12 @@ def _paged_pr_file_nodes(client, initial_pages):
             if page is None:
                 states[number] = None
                 continue
-            count, nodes, has_next, cursor = page
+            count, nodes, page_info = page
             state["nodes"].extend(nodes)
             if len(state["nodes"]) > count:
                 states[number] = None
-            elif has_next:
+            elif page_info["hasNextPage"]:
+                cursor = page_info["endCursor"]
                 if cursor in state["cursors"]:
                     states[number] = None
                 else:
