@@ -118,6 +118,8 @@ Only the 11 requested files were run, one at a time. `hold.test.sh` was rerun af
 
 The additional `factory-events.test.sh` fixture alignment was found during the old-key audit; it was not run because it is outside the requested 11 files. The `wip_hold.py` change only updates its docstring.
 
+The repository pre-push lint also required `maintainer-health-mail.test.sh` to leave cleanup to `test-env.sh`; its scratch directory now lives under `$test_env_root` instead of installing a competing `EXIT` trap.
+
 | File | rc |
 | --- | ---: |
 | `engine/eval/cases.test.mjs` | 0 |
