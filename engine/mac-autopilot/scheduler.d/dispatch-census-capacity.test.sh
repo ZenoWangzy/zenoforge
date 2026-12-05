@@ -691,7 +691,7 @@ jq -n '[{state:"CHANGES_REQUESTED",submitted_at:"2026-11-11T01:00:00Z",user:{log
   {state:"CHANGES_REQUESTED",submitted_at:"2026-10-01T00:00:00Z",user:{login:"old-reviewer",type:"User"},body:"stale",html_url:"https://example.test/r0"}]' > "$fixture/human-reviews.json"
 jq -n '[{created_at:"2026-11-11T01:30:00Z",user:{login:"human-reviewer",type:"User"},body:"use B here",path:"engine/x.sh",html_url:"https://example.test/c1"},
   {created_at:"2026-11-11T01:45:00Z",user:{login:"ci-bot[bot]",type:"Bot"},body:"bot line",path:"engine/x.sh",html_url:"https://example.test/c2"},
-  {created_at:"2026-11-11T03:00:00Z",user:{login:"zeno",type:"User"},body:"<!-- vecta-agent-comment -->\nagent note",path:"engine/x.sh",html_url:"https://example.test/c3"}]' > "$fixture/human-comments.json"
+  {created_at:"2026-11-11T03:00:00Z",user:{login:"zeno",type:"User"},body:"<!-- zf-agent-comment -->\nagent note",path:"engine/x.sh",html_url:"https://example.test/c3"}]' > "$fixture/human-comments.json"
 gh() {
   printf '%s %s\n' "${1:-}" "${2:-}" >> "$GH_CALLS"
   case "$*" in

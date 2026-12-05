@@ -1,1 +1,0 @@
-802	engine/mac-autopilot/scheduler.d/self-check.sh

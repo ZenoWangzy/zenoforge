@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Repair stop-loss (issue-5573, 2026-11-08): a report-only round is unchanged-expected, two same-head no-push repairs trip the
-# breaker, and a repair that needs Dagger is refused on a host whose container runtime probe fails.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 

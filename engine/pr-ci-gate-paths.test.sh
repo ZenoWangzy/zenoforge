@@ -63,7 +63,17 @@ grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.e
   || fail "engine-tests must group pushes and dispatches by SHA and pull requests by number"
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$engine_concurrency" \
   || fail "engine-tests must cancel in-progress runs only for pull requests"
-adr_check_step="$(sed -n '/^      - name: Check ADR number collisions$/,/^      - id: select$/p' "$root/.github/workflows/engine-tests.yml")"
+adr_check_step="$(awk '
+  /^      - / {
+    if (capturing) exit
+    if ($0 == "      - name: Check ADR number collisions" || $0 ~ /^      - if: github[.]event_name == .pull_request.$/) capturing = 1
+  }
+  capturing { print }
+' "$root/.github/workflows/engine-tests.yml")"
+[[ "$adr_check_step" == *"if: github.event_name == 'pull_request'"* ]] \
+  || fail "engine-tests.yml ADR checker is not limited to pull requests"
+[[ "$adr_check_step" == *'name: Check ADR number collisions'* ]] \
+  || fail "engine-tests.yml ADR checker has no named step"
 [[ "$adr_check_step" == *'if [ -f tools/check-pr-adr-numbers.mjs ]; then'* ]] \
   || fail "engine-tests.yml does not run the PR-head ADR checker when present"
 [[ "$adr_check_step" == *'git show origin/main:tools/check-pr-adr-numbers.mjs > "$RUNNER_TEMP/check-pr-adr-numbers.mjs"'* ]] \
