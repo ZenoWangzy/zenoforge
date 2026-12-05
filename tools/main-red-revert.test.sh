@@ -825,7 +825,7 @@ run
 check "(ao) retries author lookup and reverts the factory culprit" origin_file_is a.txt good
 
 case_dir ap
-g=$(put a.txt good green); failed=$(put a.txt bad "break the build"); newer=$(put tools/main-red-revert.sh changed "newer fix queued")
+g=$(put a.txt good green); failed=$(put a.txt bad "break the build"); mkdir -p "$work/tools"; newer=$(put tools/main-red-revert.sh changed "newer fix queued")
 runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:queued::3"
 failed_files 2 tools/main-red-revert.test.sh
 run
