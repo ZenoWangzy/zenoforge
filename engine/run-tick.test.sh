@@ -70,6 +70,15 @@ case "$*" in
     fi
     exit 0
     ;;
+  *"--user is-enabled "*)
+    log_systemctl "$*"
+    if timer_in_list "$timer" "${FAKE_DISABLED_TIMERS:-}" && ! timer_recovered "$timer"; then
+      printf 'disabled\n'
+      exit 1
+    fi
+    printf 'enabled\n'
+    exit 0
+    ;;
   *"--user is-active --quiet "*)
     if timer_in_list "$timer" "${FAKE_INACTIVE_TIMERS:-}" && ! timer_recovered "$timer"; then
       exit 3

@@ -51,6 +51,13 @@ gh() { printf '%s' "$OFF_MODE"; }
 refuse() { exit 99; }
 supervisor_inbox_append() { printf 'alert\\n' >> "$CALLS"; }
 timer_list="$ROOT/timers"; AGENT_HOME="$ROOT"; local_timer_list="$AGENT_HOME/timers.local.list"; ZF_COORD="$COORDINATION"; UNIT_PREFIX=zenoforge; timer_gh_timeout_sec=1; timer_repo=test/repo
+if [[ "$ZF_COORD" != on ]]; then local_timer_list=/dev/null; fi
+declare -A timer_preexisting=()
+while read -r timer _; do
+  case "$timer" in ''|'#'*) continue ;; esac
+  timer="zenoforge-${timer#*-}"
+  timer_preexisting["$timer"]=0
+done < <(cat "$timer_list" "$local_timer_list" 2>/dev/null || true)
 run() {
 ''' + source[start:end] + '\n}\nrun\n'
             env = {
