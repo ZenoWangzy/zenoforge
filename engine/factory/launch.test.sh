@@ -54,7 +54,7 @@ output="$(env HOME="$root/home" AGENT_HOME="$host" ZF_HOST_ID=host-one ZF_FACTOR
   GIT_REMOTE_URL='git@github.com:owner/alpha-target.git' WORKER_SCRATCH_ROOT="$root/wrong-scratch" PATH="$PATH" \
   bash "$engine/factory/launch.sh" worker-2210 2210 "$root/note.md")"
 [[ "$output" == *'factory=alpha'* ]] || { printf 'launch did not log the selected identity: %s\n' "$output" >&2; exit 1; }
-brief="$alpha_state/scratch/factory/worker-2210.brief.md"
+brief="$alpha_host_state/scratch/factory/worker-2210.brief.md"
 question_rule='Nobody answers questions during a worker run. When blocked, apply a documented default; if none applies, write the question and what you tried to `last.md` and end the run.'
 [[ $(grep -Fxc -- "$question_rule" "$brief") == 1 ]] || { printf 'generated zf-launch brief does not contain the no-question rule exactly once\n' >&2; exit 1; }
 grep -Fq -- "-C $alpha_state/checkout fetch -q origin main" "$git_args"
