@@ -192,7 +192,7 @@ check_advisor_ruled_at_regression() {
 }
 
 heal_advisor_ruled_at_regression() {
-  local n="$1" marker="<!-- zf-supervisor-heal-advisor-ruled-at -->" legacy_marker="<!-- vecta-supervisor-heal-advisor-ruled-at -->"
+  local n="$1" marker="<!-- zf-supervisor-heal-advisor-ruled-at -->" legacy_marker="<!-- $SUPERVISOR_HEAL_ADVISOR_RULED_AT_LEGACY_MARKER_DEFAULT -->"
   [ "$MODE" = "act" ] || return 0
   # 2026-09-16 fix: this mutated (state_merge + a comment) an on-hold ticket
   # -- a human's explicit pause has to hold at every action boundary that
