@@ -161,6 +161,10 @@ test('guard audit reports historical drift, missing targets, and duplicate check
     'duplicate-a', 'duplicate-b', 'missing-file-guard', 'missing-hidden-root-guard', 'missing-symbol-guard', 'stable-guard',
   ]);
   assert.deepEqual(audit.missingTargets, [
+    { id: 'conditional-grep-guard', targets: [
+      { kind: 'symbol', target: 'engine/source.mjs#absentFromSource' },
+      { kind: 'symbol', target: 'engine/source.mjs#inactiveBranch' },
+    ] },
     { id: 'file-target-is-directory', targets: [{ kind: 'file', target: '.github/workflows' }] },
     { id: 'missing-file-guard', targets: [{ kind: 'file', target: 'engine/deleted.test.mjs' }] },
     { id: 'missing-hidden-root-guard', targets: [{ kind: 'file', target: '.github/workflows/deleted.yml' }] },

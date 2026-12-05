@@ -23,7 +23,6 @@
 1	engine/mac-autopilot/station_standards.py
 1	engine/mac-autopilot/traffic_trend.py
 1	engine/night/efficiency-regression.mjs
-1	engine/night/incident-guard-audit.mjs
 1	engine/night/log-shape-classes.sh
 2	engine/night/outcomes-audit.sh
 2	engine/proc.sh
