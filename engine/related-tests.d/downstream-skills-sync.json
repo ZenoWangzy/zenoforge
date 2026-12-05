@@ -1,0 +1,3 @@
+{
+  "tools/sync-downstream-skills.sh": ["engine/sync-downstream-skills.test.sh"]
+}
