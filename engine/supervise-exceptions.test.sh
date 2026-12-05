@@ -247,7 +247,7 @@ if [ "$RECOVERY_FUNCTIONS" -eq 1 ]; then
     "$(classify_build_failure failure 'Build and push production images' 'npm ERR! build failed' abc abc)"
 
   # One build's result fans out to every issue in its range; an environment fault counts once per
-  # build, and a superseded build is no fault at all (2026-10-05: 28 hits from one build).
+  # build, and a superseded build is no fault at all.
   BUILD_FAULT_LOG="$TEST_ROOT/build-env-faults.log"
   for build_kind in environment:superseded environment:proxy-timeout environment:nexus-auth; do
     : > "$BUILD_FAULT_LOG"
