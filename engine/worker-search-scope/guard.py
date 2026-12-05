@@ -2,6 +2,7 @@
 import os
 import shutil
 import sys
+import tempfile
 
 
 tool = os.path.basename(sys.argv[0])
@@ -15,6 +16,50 @@ protected = {
     os.path.realpath(os.sep),
     os.path.realpath(os.path.join(os.sep, "home")),
 }
+
+
+def roots_from_file(path):
+    replay = tempfile.TemporaryFile() if path == "-" else None
+    try:
+        source = sys.stdin.buffer if path == "-" else open(path, "rb")
+    except OSError:
+        return []
+    roots = []
+    pending = bytearray()
+    try:
+        try:
+            while True:
+                chunk = source.read(65536)
+                if not chunk:
+                    break
+                if replay is not None:
+                    replay.write(chunk)
+                pending.extend(chunk)
+                while True:
+                    separator = pending.find(0)
+                    if separator < 0:
+                        break
+                    root = os.fsdecode(bytes(pending[:separator]))
+                    del pending[: separator + 1]
+                    if root:
+                        roots.append(root)
+                        if normalized_root(root) in protected:
+                            return roots
+            if pending:
+                root = os.fsdecode(bytes(pending))
+                roots.append(root)
+                if normalized_root(root) in protected:
+                    return roots
+        except OSError:
+            pass
+    finally:
+        if path != "-":
+            source.close()
+    if replay is not None:
+        replay.flush()
+        replay.seek(0)
+        os.dup2(replay.fileno(), 0)
+    return roots
 
 
 def rg_roots(values):
@@ -85,6 +130,7 @@ def find_roots(values):
     roots = []
     i = 0
     literal_path = False
+    files0_from = None
     while i < len(values):
         value = values[i]
         if literal_path:
@@ -97,6 +143,14 @@ def find_roots(values):
             i += 1
             continue
         if value in {"-H", "-L", "-P"}:
+            i += 1
+            continue
+        if value in {"-files0-from", "--files0-from"}:
+            files0_from = values[i + 1] if i + 1 < len(values) else ""
+            i += 2
+            continue
+        if value.startswith(("-files0-from=", "--files0-from=")):
+            files0_from = value.split("=", 1)[1]
             i += 1
             continue
         if value in {"-D", "-O"}:
@@ -112,6 +166,8 @@ def find_roots(values):
             break
         roots.append(value)
         i += 1
+    if files0_from is not None:
+        return roots + roots_from_file(files0_from)
     return roots if roots else [os.curdir]
 
 
@@ -148,7 +204,7 @@ def grep_roots(values):
                 recursive = True
             i += 1
             continue
-        if options_enabled and value == "--recursive":
+        if options_enabled and value in {"--recursive", "--dereference-recursive"}:
             recursive = True
             i += 1
             continue

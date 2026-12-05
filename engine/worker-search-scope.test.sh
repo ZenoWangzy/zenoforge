@@ -54,7 +54,10 @@ allowed() {
 refused "$rg_cmd x \$HOME" "$rg_cmd" x "$HOME"
 refused "$rg_cmd x ~/.vecta-agent" "$rg_cmd" x "$HOME/.vecta-agent"
 refused 'find ~ -name y' find ~ -name y
+printf '%s\0' "$HOME/.zenoforge" > "$tmp/find-roots"
+refused 'find -files0-from protected root' find -files0-from "$tmp/find-roots" -name y
 refused 'grep -r x ~/.zenoforge' grep -r x "$HOME/.zenoforge"
+refused 'grep --dereference-recursive x ~/.zenoforge' grep --dereference-recursive x "$HOME/.zenoforge"
 (
   cd -- "$HOME/.zenoforge"
   refused 'grep -r x implicit cwd' grep -r x
