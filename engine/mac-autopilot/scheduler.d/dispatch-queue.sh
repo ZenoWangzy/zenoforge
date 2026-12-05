@@ -445,6 +445,7 @@ dispatch_pending_pass() {
           [[ "$(unit_field "$id" .stage)" != blocked-external ]] || set_unit "$id" '.blocked_resume_stage="repair-pending"'
           dispatch_skip body-blocked; continue
         fi
+        if draft_ci_proof_pending "$id" "$u"; then dispatch_skip draft-ci-proof; continue; fi
         dstep room_for room_for "$id" repair "$u" false || continue
         route=""; route_head=""; [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]] || read -r route route_head <<<"$(no_finding_repair_route "$u")" || true
         if [[ "$route" == ready-to-merge ]]; then
