@@ -14,7 +14,7 @@ issues = [{"number": 1, "title": "t1", "state": "OPEN", "labels": lab("focus")},
           {"number": 3, "title": "t3", "state": "CLOSED", "labels": lab("founder-test")},
           {"number": 4, "title": "t4", "state": "CLOSED", "labels": lab("focus")},
           {"number": 5, "title": "t5", "state": "CLOSED", "labels": lab("focus")}]
-units = [{"id": "issue-1", "issue": 1, "stage": "merged", "handed_off_to": "vecta-29", "history": [{"stage": "merged", "at": iso(100)}]},
+units = [{"id": "issue-1", "issue": 1, "stage": "merged", "handed_off_to": "synthetic-worker-29", "history": [{"stage": "merged", "at": iso(100)}]},
          {"id": "issue-2", "issue": 2, "stage": "merged", "merge_sha": "d" * 40, "history": []},
          {"id": "issue-7", "issue": "7", "title": "unit only", "stage": "blocked-external", "blocked_on": "9", "labels": ["focus"], "history": [{"stage": "write-end", "at": iso(5)}]},
          {"id": "issue-8", "issue": 8, "title": "closed unit", "stage": "closed", "labels": ["focus"]}]
@@ -22,7 +22,7 @@ rulings = [{"references": ["#1", "#4591–#4597", "memory:x.md"], "verbatim": "f
 acc = [{"issue": 3, "sha": "a" * 40, "at": iso(3600)}, {"issue": 5, "sha": "b" * 40, "at": iso(5 * 86400)}]
 r = F.build(units, issues, rulings, acc, now, live_merge_shas={"d" * 40})
 got = {i["issue"]: (i["stage"], i["text"], i["owner"], i["blocker"]) for i in r["items"]}
-assert got == {1: (2, "founder words", "vecta-29", ""), 2: (3, "t2", "热修值班", ""), 3: (4, "t3", "未接单", ""), 7: (0, "unit only", "pipeline", "等 #9")}, got
+assert got == {1: (2, "founder words", "synthetic-worker-29", ""), 2: (3, "t2", "热修值班", ""), 3: (4, "t3", "未接单", ""), 7: (0, "unit only", "pipeline", "等 #9")}, got
 assert [i["issue"] for i in r["items"]] == [7, 2, 1, 3] and not r["partial"]  # accepted last, newest issue first
 assert F.build(units, None, rulings, acc, now)["partial"]
 released_sha = "c" * 40

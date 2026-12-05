@@ -68,10 +68,8 @@ if ((execution)); then
   execution_env+=(-E "MAC_AUTOPILOT_RUNTIME_DIR=$autopi_runtime")
   [[ -n "$worker_class" ]] && execution_env+=(-E "ZF_EXECUTION_CLASS=$worker_class")
   if [[ "$unit" == ${UNIT_PREFIX_TRANSIENT}-release-* ]]; then
-    # A release must not queue behind pipeline load (2026-10-29: load 46.5 over a
-    # maximum of 12 deferred vecta-release-batch while opt workers filled the box).
-    # The unit name marks both admission stages: the check below and run-unit
-    # inside the unit.
+    # Give release work priority so it can proceed during a busy pipeline.
+    # Apply that priority at admission and inside the worker.
     export LUNA_PRIORITY=release
     execution_env+=(-E LUNA_PRIORITY=release)
   fi

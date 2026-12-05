@@ -27,7 +27,7 @@ cat > "$tmp/gh" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_LOG"
 case "$1 $2" in
-  "api --method") printf '[[{"number":7,"title":"Incident","body":"<!-- vecta-incident-class:%s -->"}]]\n' "$STUB_CLASS" ;;
+  "api --method") printf '[[{"number":7,"title":"Incident","body":"<!-- zf-incident-class:%s -->"}]]\n' "$STUB_CLASS" ;;
   "issue comment") exit 0 ;;
   *) exit 1 ;;
 esac

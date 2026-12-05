@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // codex-quota: read the ChatGPT Codex usage (its pacing window, and 5h when the account reports one) from the signed-in
 // ChatGPT tab in the shared Chrome (127.0.0.1:9222, https://chatgpt.com/settings/usage). Holds Codex when the 5h
-// window reaches CODEX_5H_CAP, the same way zc-quota paces ZCode. Run by vecta-codex-quota.timer.
+// window reaches CODEX_5H_CAP, the same way zc-quota paces ZCode. The quota reader runs from its configured timer.
 // The page's own /backend-api/wham/usage response is read through CDP Network events, so no token passes through this script.
 // Outputs under $AGENT_HOME: codex-quota.json (last reading), codex-exhausted-until (epoch seconds; lib.sh's
 // provider_quota_exhausted codex reads it), codex-quota-state.json (target id of the tab this script opened,

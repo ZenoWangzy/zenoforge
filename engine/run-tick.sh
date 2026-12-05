@@ -274,9 +274,9 @@ run_tick() {
     echo "run-tick: dirty checkout quarantined at $quarantine_entry; restored to HEAD and continuing" >&2
   fi
 
-  # The release preflight (check-no-pipeline-in-vecta.sh) fails on these directories whenever they exist. An ignored leftover
-  # (6 .pyc files, #612) never shows in status, so the restore above misses it and a release batch polled a failing preflight
-  # for 45 minutes. Move only a path with no tracked file: what is left there after the restore is ignored. Moved, not deleted.
+  # The preflight rejects these directories whenever they exist. An ignored leftover
+  # is absent from git status, so the restore above misses it. Move a path only if
+  # it has no tracked files; quarantine it instead of deleting it.
   for refused_path in scripts/agent scripts/zenoforge-pack; do
     [ -e "$engine_repo_dir/$refused_path" ] || [ -L "$engine_repo_dir/$refused_path" ] || continue
     [ -z "$(git -C "$engine_repo_dir" ls-files -- "$refused_path")" ] || continue

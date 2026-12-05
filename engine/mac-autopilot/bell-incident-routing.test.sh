@@ -166,7 +166,7 @@ if grep -q '^issue create --repo test/product ' "$INCIDENT_GH_CALLS"; then
   echo 'bell-incident-routing.test.sh: engine evidence filed on the product repo' >&2
   exit 1
 fi
-jq -e '.[0].body | contains("<!-- vecta-incident-class:scheduler-orphan-recover-reclaimed-unit-unit-route -->")
+jq -e '.[0].body | contains("<!-- zf-incident-class:scheduler-orphan-recover-reclaimed-unit-unit-route -->")
   and contains("Occurrence count: 1")' "$INCIDENT_ISSUES" >/dev/null
 jq -e '.[0].labels | any(.name == "auto-filed") and any(.name == "incident")' "$INCIDENT_ISSUES" >/dev/null
 grep -Fxq incident "$INCIDENT_LABELS"
@@ -191,7 +191,7 @@ if grep -q '^issue create --repo ZenoWangzy/zenoforge ' "$INCIDENT_GH_CALLS"; th
   echo 'bell-incident-routing.test.sh: product evidence was rerouted to the engine repo' >&2
   exit 1
 fi
-jq -e '.[0].body | contains("<!-- vecta-incident-class:verdicts-backlog-stale -->")' "$INCIDENT_ISSUES" >/dev/null
+jq -e '.[0].body | contains("<!-- zf-incident-class:verdicts-backlog-stale -->")' "$INCIDENT_ISSUES" >/dev/null
 echo 'ok - product-path evidence keeps filing on the product repo'
 
 # 3. A plain refill summary is routine scheduler output, not an incident.
@@ -252,7 +252,7 @@ run_bell "$repeat_autopi" "$tmp/repeat-slow-sup"
   echo 'bell-incident-routing.test.sh: the repeated slow phase must file on the engine repo' >&2
   exit 1
 }
-jq -e '.[0].body | contains("<!-- vecta-incident-class:slow-phase-dispatch-pending -->")
+jq -e '.[0].body | contains("<!-- zf-incident-class:slow-phase-dispatch-pending -->")
   and contains("Occurrence count: 1") and contains("dispatch_pending was slow in 5 of the last 10")' \
   "$INCIDENT_ISSUES" >/dev/null
 grep -Fq 'dispatch_pending was slow in 5 of the last 10' "$repeat_autopi/BELL-QUEUE.md"

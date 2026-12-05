@@ -317,8 +317,8 @@ run_once
 assert_contains "over-threshold, recent, never-alerted issue gets flagged" \
   "$RUN_OUTPUT" "#101 crossed"
 assert_eq "dry-run churn detection performs no GitHub writes" '' "$(cat "$FAKE_GH_WRITE_LOG")"
-assert_contains "flagging posts the loop-escalation marker (dry-run gh issue comment)" \
-  "$RUN_OUTPUT" "vecta-loop-escalation"
+assert_contains "flagging writes the neutral episode marker (dry-run gh issue comment)" \
+  "$RUN_OUTPUT" "zf-loop-episode="
 assert_not_contains "no maintainer email goes out for a churning ticket any more" \
   "$RUN_OUTPUT" "[dry-run] send_email"
 unset FAKE_TIMELINE_101 FAKE_COMMENTS_101
@@ -355,9 +355,30 @@ already flagged this once"
 run_once
 assert_contains "legacy alert still freezes an actively churning issue" \
   "$RUN_OUTPUT" "--add-label on-hold"
-assert_contains "legacy alert gets an episode-specific freeze comment" \
-  "$RUN_OUTPUT" "vecta-loop-episode="
+assert_contains "legacy alert gets a neutral episode comment" \
+  "$RUN_OUTPUT" "zf-loop-episode="
 unset FAKE_TIMELINE_103 FAKE_COMMENTS_103
+export FAKE_ISSUES_B=""
+export FAKE_ISSUES_A="110"
+LEGACY_EPISODE="$(ago 5)"
+export FAKE_TIMELINE_110="$(alternating_timeline ready-for-agent needs-advisor "$(ago 60)" "$(ago 50)" "$(ago 40)" "$(ago 30)" "$LEGACY_EPISODE")"
+export FAKE_COMMENTS_110="<!-- vecta-loop-episode=$LEGACY_EPISODE -->"
+run_once
+assert_contains "legacy episode marker keeps an actively churning issue frozen" \
+  "$RUN_OUTPUT" "--add-label on-hold"
+assert_not_contains "legacy episode marker suppresses a duplicate comment" \
+  "$RUN_OUTPUT" "gh issue comment 110"
+unset FAKE_TIMELINE_110 FAKE_COMMENTS_110
+export FAKE_ISSUES_A="111"
+NEUTRAL_EPISODE="$(ago 5)"
+export FAKE_TIMELINE_111="$(alternating_timeline ready-for-agent needs-advisor "$(ago 60)" "$(ago 50)" "$(ago 40)" "$(ago 30)" "$NEUTRAL_EPISODE")"
+export FAKE_COMMENTS_111="<!-- zf-loop-episode=$NEUTRAL_EPISODE -->"
+run_once
+assert_contains "neutral episode marker keeps an actively churning issue frozen" \
+  "$RUN_OUTPUT" "--add-label on-hold"
+assert_not_contains "neutral episode marker suppresses a duplicate comment" \
+  "$RUN_OUTPUT" "gh issue comment 111"
+unset FAKE_TIMELINE_111 FAKE_COMMENTS_111
 
 # --- scenario 5: churn past threshold, but the burst has SETTLED -> no flag
 # The exact failure mode a live run against the real repo produced the same
@@ -401,6 +422,10 @@ assert_contains "churn escalation freezes issue in on-hold" \
   "$(cat "$FAKE_GH_WRITE_LOG")" "--add-label on-hold"
 assert_contains "churn escalation posts issue comment" \
   "$(cat "$FAKE_GH_WRITE_LOG")" "gh issue comment 105"
+assert_eq "new churn comments use the neutral episode marker" '1' \
+  "$(grep -cF 'zf-loop-episode=' "$FAKE_GH_WRITE_LOG" || true)"
+assert_not_contains "new churn comments omit the legacy episode marker" \
+  "$(cat "$FAKE_GH_WRITE_LOG")" "vecta-loop-episode="
 assert_contains "churn issue comment names writers from observed transition receipts" \
   "$(cat "$FAKE_GH_WRITE_LOG")" 'writers=run-advisor.sh,run-implement.sh'
 assert_eq "churn escalation writes one supervisor line per episode" '1' \
@@ -436,7 +461,7 @@ CHURN_PID_B=$!
 wait "$CHURN_PID_A" || FAILED=1
 wait "$CHURN_PID_B" || FAILED=1
 assert_eq "overlapping churn checks post one episode comment" '1' \
-  "$(grep -cF 'vecta-loop-episode=' "$FAKE_GH_WRITE_LOG" || true)"
+  "$(grep -cF 'zf-loop-episode=' "$FAKE_GH_WRITE_LOG" || true)"
 assert_eq "overlapping churn checks apply one on-hold edit" '1' \
   "$(grep -F -c -- '--add-label on-hold' "$FAKE_GH_WRITE_LOG" || true)"
 assert_eq "overlapping churn checks write one supervisor line" '1' \
