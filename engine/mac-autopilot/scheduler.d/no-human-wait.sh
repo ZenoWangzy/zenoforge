@@ -96,24 +96,107 @@ supervisor_requeue_recover() {
   fi
   return 0
 }
+supervisor_arbiter_refresh_pr() {
+  local id="$1" u="$2" prs row branch pr issue lane number live_branch
+  branch="$(jqf -r '.branch // empty' <<<"$u")"
+  pr="$(jqf -r '.pr // empty' <<<"$u")"
+  issue="$(jqf -r '.issue // empty' <<<"$u")"
+  lane="$(jqf -r '.lane // empty' <<<"$u")"
+  [[ "$lane" == pr || "$pr" =~ ^[1-9][0-9]*$ ]] || return 0
+  [[ -n "${TICK_PRS:-}" || "${SCHED_LOCK_HELD:-false}" != true ]] || return 0
+  prs="$(tick_prs 2>/dev/null)" || return 0
+  row="$(jqf -c --arg branch "$branch" --arg pr "$pr" --arg issue "$issue" '
+    ([.[] | select($branch != "" and .headRefName == $branch)] as $branch_rows
+    | if ($branch_rows | length) == 1 then $branch_rows[0]
+      else ([.[] | select($pr != "" and (.number | tostring) == $pr)] as $pr_rows
+        | if ($pr_rows | length) == 1 then $pr_rows[0]
+          else ([.[] | select($issue != "" and (.headRefName // "") == ("agent/issue-" + $issue))] as $issue_rows
+            | if ($issue_rows | length) == 1 then $issue_rows[0] else null end)
+          end)
+      end) // empty
+  ' <<<"$prs")" || return 0
+  [[ -n "$row" && "$row" != null ]] || return 0
+  number="$(jqf -r '.number // empty' <<<"$row")"
+  live_branch="$(jqf -r '.headRefName // empty' <<<"$row")"
+  [[ "$number" =~ ^[1-9][0-9]*$ && -n "$live_branch" ]] || return 0
+  [[ "$pr" != "$number" || "$branch" != "$live_branch" ]] || return 0
+  set_unit "$id" ".pr=$number | .branch=$(js "$live_branch")"
+}
+supervisor_issue_hold_park() {
+  local id="$1" issue="$2" raw="$3" key holder kind release expires condition note current
+  jqf -e '.state == "on-hold" and (.hold | type) == "object" and (.hold.holder // "") != "scheduler-stop-loss"' <<<"$raw" >/dev/null || return 1
+  key="$(jqf -c '.hold | {holder:(.holder // "unknown"),kind:(.kind // "unknown"),release_condition:(.release_condition // ""),expires_at:(.expires_at // ""),created_at:(.created_at // "")}' <<<"$raw")" || return 1
+  holder="$(jqf -r '.holder' <<<"$key")"; kind="$(jqf -r '.kind' <<<"$key")"
+  release="$(jqf -r '.release_condition' <<<"$key")"; expires="$(jqf -r '.expires_at' <<<"$key")"
+  condition="issue #$issue is no longer held by another owner (previous holder=$holder kind=$kind; release condition: $release; expires=$expires)"
+  note="issue #$issue is held by $holder ($kind); waiting for its release condition: $release"
+  current="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")" || return 2
+  if jqf -e --argjson key "$key" '.stage == "parked" and .parked_reason == "issue-held" and .issue_hold.key == $key' <<<"$current" >/dev/null; then return 0; fi
+  set_unit "$id" "$(hist supervisor-issue-held "$note") | .stage=\"parked\" | .parked_reason=\"issue-held\" | .unpark_condition=$(js "$condition") | .issue_hold={issue:$issue,key:$key} | .note=$(js "$note") | del(.hold_wait)" \
+    && say "supervisor hold unit=$id issue=#$issue holder=$holder kind=$kind: parked until its release condition" || return 2
+}
+supervisor_issue_hold_unpark_one() {
+  local id="$1" issue="$2" state u hold_rc=0 note key current own_lock=false rc=0
+  u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id and .stage=="parked" and .parked_reason=="issue-held")][0] // empty' "$UNITS")"
+  [[ -n "$u" && "$u" != null ]] || return 0
+  key="$(jqf -c '.issue_hold.key // null' <<<"$u")"
+  state="$(scheduler_issue_state "$issue" 2>/dev/null)" || return 0
+  supervisor_issue_hold_park "$id" "$issue" "$state" || hold_rc=$?
+  (( hold_rc == 1 )) || return 0
+  jqf -e 'type == "object" and ((.state // "") | type == "string" and length > 0) and (.state != "on-hold" or .hold.holder == "scheduler-stop-loss")' <<<"$state" >/dev/null || return 0
+  supervisor_arbiter_refresh_pr "$id" "$u" || :
+  if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 0; own_lock=true; fi
+  current="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")"
+  note="issue #$issue hold released; returned to supervisor-review"
+  if jqf -e --argjson issue "$issue" --argjson key "$key" '.stage=="parked" and .parked_reason=="issue-held" and .issue==$issue and .issue_hold.key==$key' <<<"$current" >/dev/null; then
+    set_unit "$id" "$(hist supervisor-issue-unheld "$note") | .stage=\"supervisor-review\" | del(.parked_reason,.unpark_condition,.issue_hold,.note,.hold_wait)" \
+      && say "supervisor hold unit=$id issue=#$issue: hold released; returned to supervisor-review" || rc=$?
+  fi
+  [[ "$own_lock" != true ]] || release_scheduler_lock
+  return "$rc"
+}
+supervisor_issue_hold_unpark_sweep() {
+  local id issue
+  while IFS=$'\t' read -r id issue; do supervisor_issue_hold_unpark_one "$id" "$issue" || :; done \
+    < <(jqf -r '.units[] | select(.stage=="parked" and .parked_reason=="issue-held" and (.issue|type)=="number") | [.id,.issue] | @tsv' "$UNITS")
+  return 0
+}
+supervisor_release_stop_loss_hold() {
+  local id="$1" issue="$2" state issue_json repo="${REPO:-${ZF_REPO:-}}" u
+  state="$(scheduler_issue_state "$issue")" || { say "supervisor cap triage unit=$id: issue #$issue state is unreadable; leaving the unit at supervisor-review"; return 1; }
+  [[ "$(jqf -r '.state // empty' <<<"$state")" == on-hold ]] || return 0
+  if [[ "$(jqf -r '.hold.holder // empty' <<<"$state")" != scheduler-stop-loss ]]; then
+    u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")"
+    supervisor_arbiter_refresh_pr "$id" "$u" || :
+    supervisor_issue_hold_park "$id" "$issue" "$state" || { say "supervisor cap triage unit=$id: issue #$issue held by another holder; park not applied"; return 1; }
+    return 2
+  fi
+  [[ -n "$repo" ]] && issue_json="$(issue_rest_view "$issue" "$repo")" \
+    && scheduler_issue_transition "$issue" ready-for-agent hold-requeue . 0 "$issue_json" "" 0 "$(jqf -c '.hold' <<<"$state")" \
+    || { say "supervisor cap triage unit=$id: stop-loss hold on issue #$issue not released; leaving the unit at supervisor-review"; return 1; }
+}
 # Re-read an arbiter candidate after a phase boundary; output id<TAB>current JSON, or nothing if it is no longer eligible.
 supervisor_arbiter_live_candidate() { # stale unit-json → id<TAB>current candidate JSON
-  local candidate_id candidate_unit candidate_current candidate_issue candidate_state="" own_lock=false waiting=false HOLD_WAIT_NOTICE="" HOLD_WAIT_ISSUE=""
+  local candidate_id candidate_unit candidate_current candidate_issue candidate_state="" own_lock=false waiting=false hold_rc=0 HOLD_WAIT_NOTICE="" HOLD_WAIT_ISSUE=""
   candidate_id="$(jqf -r .id <<<"$1")"
   candidate_unit="$(jqf -c --arg id "$candidate_id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")"
   [[ -n "$candidate_unit" && "$candidate_unit" != null ]] || return 1
   jqf -e '(.stage == "supervisor-review" or .stage == "parked") and (.hold_handoff_waiting // false)==false and (.supervisor_owned // false)==false' <<<"$candidate_unit" >/dev/null || return 1
   supervisor_no_change_waiting "$candidate_unit" && return 1 # row 613: a repeated NO-CHANGE waits for a ruling; no arbiter run, no requeue
-  if ! supervisor_arbiter_owner_ruling_pending "$candidate_unit"; then
-    candidate_issue="$(jqf -r '.issue // empty' <<<"$candidate_unit")"
-    if [[ "$candidate_issue" =~ ^[1-9][0-9]*$ ]]; then
-      candidate_state="$(scheduler_issue_state "$candidate_issue" 2>/dev/null)" || candidate_state=""
-    fi
+  supervisor_arbiter_refresh_pr "$candidate_id" "$candidate_unit" || :
+  candidate_unit="$(jqf -c --arg id "$candidate_id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")"
+  [[ -n "$candidate_unit" && "$candidate_unit" != null ]] || return 1
+  jqf -e '(.stage == "supervisor-review" or .stage == "parked") and (.hold_handoff_waiting // false)==false and (.supervisor_owned // false)==false' <<<"$candidate_unit" >/dev/null || return 1
+  candidate_issue="$(jqf -r '.issue // empty' <<<"$candidate_unit")"
+  if [[ "$candidate_issue" =~ ^[1-9][0-9]*$ ]]; then
+    candidate_state="$(scheduler_issue_state "$candidate_issue" 2>/dev/null)" || candidate_state=""
   fi
   if [[ "${SCHED_LOCK_HELD:-false}" != true ]]; then acquire_scheduler_lock_wait || return 1; own_lock=true; fi
   candidate_current="$(jqf -c --arg id "$candidate_id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")"
   if [[ "$candidate_current" == "$candidate_unit" ]]; then
-    supervisor_issue_hold_wait "$candidate_id" "$candidate_unit" "$candidate_state" && waiting=true
+    supervisor_issue_hold_park "$candidate_id" "$(jqf -r '.issue // empty' <<<"$candidate_unit")" "$candidate_state" || hold_rc=$?
+    if (( hold_rc == 1 )); then supervisor_issue_hold_wait "$candidate_id" "$candidate_unit" "$candidate_state" && waiting=true
+    else waiting=true; fi
   fi
   [[ "$own_lock" != true ]] || release_scheduler_lock
   [[ -z "$HOLD_WAIT_NOTICE" ]] || supervisor_hold_wait_notice "$candidate_id" "$HOLD_WAIT_ISSUE" "$HOLD_WAIT_NOTICE"
@@ -121,11 +204,6 @@ supervisor_arbiter_live_candidate() { # stale unit-json → id<TAB>current candi
   [[ "$waiting" != true ]] || return 1
   printf '%s\t%s\n' "$candidate_id" "$candidate_unit"
 }
-# Row 978 (2026-11-22: 6977, 7278 and 7381 waited at the arbiter cap until head ruled, 6977 for 3.6 days): their issues sat on a
-# recut-loop hold, and supervisor_cap_default returns 0 on an on-hold issue with no log. An arbiter run there can only answer
-# RECUT, which the hold refuses (7278 got two runs after its hold). So a unit whose issue is on a recut-loop hold, or on any hold
-# once the unit is capped, gets no run: one alert (supervisor inbox and head-watch) names the hold, and SUPERVISOR_CAP_WAIT_S
-# later with no head ruling the unit closes; the hold stays and reopens the work when it expires or a ruling releases it.
 supervisor_issue_hold_wait() { # id unit-json → 0 while the unit waits on its issue's hold
   local id="$1" u="$2" issue raw="${3:-}" key since now="${NOW_EPOCH:-$(date +%s)}"
   supervisor_arbiter_owner_ruling_pending "$u" && return 1
