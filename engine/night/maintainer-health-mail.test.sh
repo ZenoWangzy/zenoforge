@@ -7,8 +7,8 @@ printf '%s\n' '{"maintainer":{"language":"zh-CN","timezone":"America/Los_Angeles
 export ZF_COMMS_PROFILE
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/maintainer-health-mail.sh"
-tmp="$(mktemp -d)"
-trap 'rm -rf -- "$tmp"' EXIT
+tmp="$test_env_root/maintainer-health-mail"
+mkdir -p "$tmp"
 mkdir -p "$tmp/logs" "$tmp/state"
 test_bin="$tmp/bin"
 mkdir -p "$test_bin"
