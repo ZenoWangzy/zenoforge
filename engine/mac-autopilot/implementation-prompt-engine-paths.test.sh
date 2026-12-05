@@ -29,9 +29,9 @@ git -C "$target" commit -qm 'target fixture'
 git -C "$target" update-ref refs/remotes/origin/main HEAD
 
 [[ ! -e "$target/engine" ]] || { printf 'target fixture unexpectedly has an engine directory\n' >&2; exit 1; }
-risk_script="$(printf '%q' "$repo_root/engine/risk-class.mjs")"
-verification_script="$(printf '%q' "$repo_root/engine/verification-plan.mjs")"
-proof_script="$(printf '%q' "$repo_root/engine/mac-autopilot/proof_browser_run.py")"
+printf -v risk_script '%q' "$repo_root/engine/risk-class.mjs"
+printf -v verification_script '%q' "$repo_root/engine/verification-plan.mjs"
+printf -v proof_script '%q' "$repo_root/engine/mac-autopilot/proof_browser_run.py"
 risk_command="node $risk_script --json origin/main...HEAD"
 verification_command="node $verification_script --root . --base origin/main --head HEAD"
 [[ "$BLAST_RADIUS_RULE" == *"$risk_command"* ]] \
