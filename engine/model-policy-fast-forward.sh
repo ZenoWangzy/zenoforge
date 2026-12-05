@@ -37,7 +37,7 @@ model_policy_fast_forward_recovered() {
 
 sync_model_policy_default_after_fast_forward() {
   local repo_dir="$1" agent_home="$2" old_head="${3:-}" new_head="${4:-}"
-  local policy_file policy_path live_file engine_dir
+  local policy_file policy_path live_file engine_dir policy_entry
   local repo_key default_digest live_digest reconcile_key state_file pending_file applied_key
   local apply_status apply_output diff_status default_changed=1 had_pending=0 reason
 
@@ -46,6 +46,11 @@ sync_model_policy_default_after_fast_forward() {
     policy_path="${policy_file#"$repo_dir"/}"
   else
     policy_path="${ZF_PACK_REL:-engine}/model-policy.default.json"
+  fi
+  if [[ "$policy_file" != "${ZF_CONFIG_ROOT%/}/model-policy.default.json" ]] \
+    && policy_entry="$(git -C "$repo_dir" ls-tree -r --name-only origin/main ":(literal)$policy_path" 2>/dev/null)" \
+    && [[ -z "$policy_entry" ]]; then
+    return 0
   fi
   repo_key="$(printf '%s\0' "$repo_dir" | sha256sum)" || return 1
   repo_key="${repo_key%% *}"

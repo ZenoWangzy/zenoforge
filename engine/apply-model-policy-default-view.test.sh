@@ -54,6 +54,35 @@ fi
 mkdir -p "$tmp/no-host"
 AGENT_HOME="$tmp/no-host" bash "$engine/apply-model-policy-default.sh" > "$tmp/apply.log"
 [[ ! -e "$tmp/no-host/model-policy.json" ]] || { echo 'not ok - applying the target policy created a host policy' >&2; exit 1; }
+
+no_default_repo="$tmp/no-default-repo"
+no_default_remote="$tmp/no-default-origin.git"
+no_default_agent="$tmp/no-default-agent"
+mkdir -p "$no_default_repo/.zenoforge" "$no_default_agent"
+git init -q --bare -b main "$no_default_remote"
+git -C "$no_default_repo" init -q -b main
+git -C "$no_default_repo" config user.name 'Policy Test'
+git -C "$no_default_repo" config user.email policy-test@example.invalid
+printf 'target repo without a policy default\n' > "$no_default_repo/README.md"
+git -C "$no_default_repo" add README.md
+git -C "$no_default_repo" commit -qm 'fixture target without policy default'
+git -C "$no_default_repo" remote add origin "$no_default_remote"
+git --git-dir="$no_default_remote" fetch -q "$no_default_repo" main:refs/heads/main
+git -C "$no_default_repo" fetch -q origin main
+cp "$engine/model-policy.default.json" "$no_default_agent/model-policy.json"
+if ! (
+  export ZF_REPO_DIR="$no_default_repo" ZF_ENGINE_DIR="$engine" ZF_PACK_DIR="$no_default_repo/engine"
+  export ZF_PACK_REL=engine ZF_CONFIG_ROOT="$no_default_repo/.zenoforge" ZF_ENGINE_LIVE="$engine" AGENT_HOME="$no_default_agent"
+  source "$engine/config.sh"
+  source "$engine/model-policy-fast-forward.sh"
+  sync_model_policy_default_after_fast_forward "$no_default_repo" "$no_default_agent"
+) > "$tmp/no-default-sync.log" 2>&1; then
+  echo "not ok - engine fallback was refused when origin/main has no target default: $(cat "$tmp/no-default-sync.log")" >&2
+  exit 1
+fi
+cmp -s "$engine/model-policy.default.json" "$no_default_agent/model-policy.json" \
+  || { echo 'not ok - syncing without a target default changed the live policy' >&2; exit 1; }
+
 printf ' ' >> "$repo/.zenoforge/model-policy.default.json"
 if bash "$engine/apply-model-policy-default.sh" > "$tmp/apply.log" 2>&1; then
   echo 'not ok - an unlanded target policy was accepted' >&2
