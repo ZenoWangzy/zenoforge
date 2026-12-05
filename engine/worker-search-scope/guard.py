@@ -176,7 +176,7 @@ def grep_roots(values):
         "-e", "--regexp", "-f", "--file", "-m", "--max-count", "-A",
         "--after-context", "-B", "--before-context", "-C", "--context", "-d",
         "--directories", "-D", "--devices", "--exclude", "--exclude-dir",
-        "--exclude-from", "--include", "--label", "--binary-files", "--color",
+        "--exclude-from", "--include", "--label", "--binary-files",
         "--group-separator",
     }
     pattern_options = {"-e", "--regexp", "-f", "--file"}
