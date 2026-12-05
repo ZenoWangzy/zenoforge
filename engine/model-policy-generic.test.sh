@@ -139,6 +139,65 @@ if AGENT_HOME="$t/agent" ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$engine" ZF_PACK_DIR
 [[ "$(cksum < "$live")" == "$live_sum" ]] || fail 'apply with a refused template changed the live policy'
 ! grep -q 'model-policy-template-refused' "$t/err" || fail 'apply used the fallback'
 
+reconcile_repo="$t/reconcile-repo"
+reconcile_remote="$t/reconcile-origin.git"
+reconcile_agent="$t/reconcile-agent"
+reconcile_bin="$t/reconcile-bin"
+mkdir -p "$reconcile_repo/engine" "$reconcile_repo/.zenoforge" "$reconcile_agent" "$reconcile_bin"
+cp "$engine_default" "$reconcile_repo/engine/model-policy.default.json"
+cp "$engine_default" "$reconcile_repo/.zenoforge/model-policy.default.json"
+git init -q -b main "$reconcile_repo"
+git -C "$reconcile_repo" config user.name t; git -C "$reconcile_repo" config user.email t@example.invalid
+git -C "$reconcile_repo" add -A; git -C "$reconcile_repo" commit -qm policy
+git init -q --bare -b main "$reconcile_remote"
+git -C "$reconcile_repo" remote add origin "$reconcile_remote"
+git -C "$reconcile_repo" push -q origin main
+cp "$engine_default" "$reconcile_agent/model-policy.json"
+cat > "$reconcile_bin/git" <<'FAKE_GIT'
+#!/usr/bin/env bash
+if [[ " $* " == *" fetch origin main "* ]]; then
+  count="$(cat "$RECONCILE_FETCH_COUNT_FILE" 2>/dev/null || echo 0)"
+  count=$((count + 1))
+  echo "$count" > "$RECONCILE_FETCH_COUNT_FILE"
+  if [[ "$count" == 1 ]]; then
+    echo 'simulated transient fetch failure' >&2
+    exit 73
+  fi
+fi
+exec "$REAL_GIT_BIN" "$@"
+FAKE_GIT
+chmod +x "$reconcile_bin/git"
+(
+  export ZF_REPO_DIR="$reconcile_repo" ZF_ENGINE_DIR="$engine" ZF_PACK_DIR="$reconcile_repo/engine"
+  export ZF_PACK_REL=engine ZF_CONFIG_ROOT="$reconcile_repo/.zenoforge" AGENT_HOME="$reconcile_agent"
+  source "$engine/config.sh"
+  source "$engine/model-policy-fast-forward.sh"
+  REAL_GIT_BIN="$(command -v git)"
+  RECONCILE_FETCH_COUNT_FILE="$t/reconcile-fetch-count"
+  PATH="$reconcile_bin:$PATH"
+  export REAL_GIT_BIN RECONCILE_FETCH_COUNT_FILE PATH ZF_ENGINE_LIVE="$engine"
+  if sync_model_policy_default_after_fast_forward "$reconcile_repo" "$reconcile_agent" \
+    >"$t/reconcile-out" 2>"$t/reconcile-err"; then
+    fail 'a transient policy apply failure was accepted'
+  fi
+  grep -qF 'simulated transient fetch failure' "$reconcile_agent/supervisor-inbox" \
+    || fail 'a transient policy apply failure was not alerted'
+  ! grep -qF 'node=model-policy status=OK' "$reconcile_agent/supervisor-inbox" \
+    || fail 'a failed policy apply cleared its alert'
+  PATH="${PATH#"$reconcile_bin:"}"
+  export PATH
+  if ! sync_model_policy_default_after_fast_forward "$reconcile_repo" "$reconcile_agent" \
+    >"$t/reconcile-out" 2>"$t/reconcile-err"; then
+    fail "a later reconciliation did not retry the unchanged default: $(cat "$t/reconcile-err")"
+  fi
+  grep -qF 'node=model-policy status=OK' "$reconcile_agent/supervisor-inbox" \
+    || fail 'a successful policy reconciliation did not clear its alert'
+  cmp -s "$engine_default" "$reconcile_agent/model-policy.json" \
+    || fail 'successful policy reconciliation changed the live policy'
+  git -C "$reconcile_repo" diff --quiet HEAD -- .zenoforge/model-policy.default.json \
+    || fail 'the default changed between the failed apply and retry'
+)
+
 # The scheduler sources only lib.d/model-policy.sh (no supervisor-inbox.sh): the same fallback and alert work there.
 rm -rf "$t/sched-agent"; mkdir -p "$t/sched-agent"
 sched_out="$(AGENT_HOME="$t/sched-agent" MODEL_POLICY_DEFAULT="$refused" bash -c 'source "$1/lib.d/model-policy.sh"; source "$1/lib.d/model-policy-fallback.sh"; model_policy_default_fallback "$1/model-policy.default.json"; printf "%s" "$MODEL_POLICY_DEFAULT"' _ "$engine" 2>"$t/err")" || fail "scheduler fallback: $(cat "$t/err")"
