@@ -11,16 +11,14 @@ Do not spawn or message sub-agents: 72 sessions spawned 78 in three days.
 
 ## Method: Matt skills
 
-Use the `implement` and `tdd` skills to design one vertical slice at a time
-and add regression tests at the seams the ticket names (the line "Matt skill
-files for this run" gives their paths). Do not run test files or suites locally
-or through a test runner, and do not record local test receipts. Local checks
-are limited to `bash -n`, `node --check`, and static lint or typecheck scans;
-push the change and let PR CI run the tests and provide the receipt. For a
-defect or red check, read `diagnosing-bugs` and use the CI failure logs to locate
-the cause instead of reproducing it locally. Nobody answers questions or
-confirms seams here, so decide from the ticket and the code. Do not run
-`code-review` yourself: an independent reviewer does.
+Use `implement` and `tdd` for one vertical slice at a time; add regression
+tests at ticket-named seams (paths are in "Matt skill files for this run").
+Never run tests locally or record local receipts. Local checks: `bash -n`,
+`node --check`, static lint or typecheck. Push; PR CI runs tests and supplies
+the receipt. For defects or red checks, read `diagnosing-bugs` and use CI logs
+to find the cause; do not reproduce locally. Nobody answers questions or
+confirms seams, so decide from the ticket and code. Do not run `code-review`;
+an independent reviewer does.
 
 ## Prose for the PR body and report
 
@@ -40,16 +38,14 @@ then name the chosen problem. This adds no refusal for non-incident units.
 
 ## Check known failures first
 
-If the repository has `lessons/CATALOG.md`, search it for the subsystem you are
-changing before you edit, then read only the rules and write-ups it points to.
-Do not read the whole lessons tree.
+Before editing, if `lessons/CATALOG.md` exists, search it for the subsystem and
+read only the rules and write-ups it points to.
 
 ## Handle flaky tests
 
-Do not skip a flaky test, add a sleep, retry it, or rerun it until it passes.
-Find and fix its root cause. If the cause is unknown, keep the test and file
-the evidence for diagnosis. Delete a test only if it is obsolete or invalid,
-or a named test covers it.
+Do not skip a flaky test, add a sleep or retry, or rerun it until it passes.
+Find and fix its root cause. If unknown, keep the test and file diagnostic
+evidence. Delete a test only if obsolete, invalid, or covered by a named test.
 
 ## Verify an optimization premise before implementing
 
@@ -126,7 +122,7 @@ Parseable criteria need `## acceptance-criteria coverage` with columns
 criterion; cite production `file:line`. Omit if none parse.
 Indented `Judge: <command>` runs on candidate within self-check timeout; failure returns command/output to repair.
 
-Write no code comments: record a non-obvious decision in an ADR (docs/adr/) and file an issue for a shortcut.
+Write no code comments: record a decision in an ADR only when all three hold: it is hard to reverse, surprising without context, and the result of a real trade-off (see `.agents/skills/domain-modeling/ADR-FORMAT.md`). Otherwise put the reason under `Why:` in the PR body. File an issue for a shortcut.
 
 When adding a numbered ADR, run `node tools/next-adr-number.mjs` and use its four-digit output; it checks `origin/main` and every open PR.
 
