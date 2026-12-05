@@ -294,6 +294,7 @@ rm -f "$PAUSE_FILE"
 [[ "$(wc -l < "$sweeps")" == 2 ]] || { echo 'ci-admission-draft-starve.test.sh: the station swept while paused, or skipped a live pass' >&2; exit 1; }
 ci_station_fresh || { echo 'ci-admission-draft-starve.test.sh: a paused station left no heartbeat' >&2; exit 1; }
 
+source "$engine_dir/mac-autopilot/scheduler.d/ci-admission.sh"
 unset -f git
 # --- case 9: the tick skips ci_admission only while a station pass is recent. ---
 rm -f "$A/.ci-station-epoch"

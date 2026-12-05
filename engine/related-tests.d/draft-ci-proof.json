@@ -1,4 +1,5 @@
 {
+  "engine/formal/unit-lifecycle/WaitingStates.tla": ["engine/formal/unit-lifecycle/verify-model.test.sh"],
   "engine/mac-autopilot/scheduler.d/ci-admission.sh": ["engine/mac-autopilot/scheduler.d/ci-admission-draft-starve.test.sh"],
   "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": ["engine/mac-autopilot/scheduler.d/ci-admission-draft-starve.test.sh"]
 }
