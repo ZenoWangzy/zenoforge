@@ -40,6 +40,7 @@ test('parses scalar and block selectors and includes their jobs in lane counts',
   });
   const workflow = workflowSelectors([
     'jobs:',
+    '# runner jobs',
     '  scalar:',
     '    runs-on: target-ci-main # scalar selector',
     '  block:',

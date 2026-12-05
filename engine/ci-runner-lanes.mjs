@@ -46,7 +46,8 @@ export function workflowSelectors(source) {
       continue;
     }
     if (jobsIndent === undefined) continue;
-    if (line.trim() && indent <= jobsIndent) {
+    if (!line.trim() || line.trimStart().startsWith('#')) continue;
+    if (indent <= jobsIndent) {
       jobsIndent = undefined;
       job = undefined;
       jobIndent = undefined;
