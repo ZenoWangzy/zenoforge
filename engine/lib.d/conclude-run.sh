@@ -273,7 +273,7 @@ split_followups_note() { # issue -> close-comment text, empty when none is open
 }
 
 conclude_run() {
-  local n="$1" outcome="$2" needs_md="${3:-}" quota_provider="${4:-}" expected_hold="${5:-}" state pr_number pr_head_sha review_verdict ci_outcome attempts acceptor duplicate_of deploy_state deployed_sha real_user_path surface_covered policy_exhausted implement_episode implement_after_requeue implementation_run pipeline_sha pipeline_close_comment health_target health_detail health_target_json health_detail_json issue_state mandatory_check_status="" check_report_json conclusion_json='null'
+  local n="$1" outcome="$2" needs_md="${3:-}" quota_provider="${4:-}" expected_hold="${5:-}" state pr_number pr_head_sha review_verdict ci_outcome attempts acceptor duplicate_of deploy_state deployed_sha real_user_path surface_covered policy_exhausted implement_episode implement_after_requeue implementation_run pipeline_sha pipeline_close_comment health_target health_detail health_target_json health_detail_json issue_state mandatory_check_status="" check_report_json conclusion_json='null' budget_exhausted
   if [ -n "$quota_provider" ] && provider_quota_exhausted "$quota_provider"; then
     echo "conclude_run: refusing outcome=$outcome for #$n -- $quota_provider provider quota hold is open" >&2
     return 1
@@ -325,12 +325,15 @@ conclude_run() {
       ;;
     not-completed)
       attempts="$(state_attempts "$n")"
+      budget_exhausted="$(echo "$state" | jq -r --argjson cap "$CONCLUDE_RUN_ATTEMPT_CAP" '(.attempt_budget.attempts // -1) as $n | ($n | type) == "number" and $n >= $cap')"
       implement_episode="$(echo "$state" | jq -r '((.model_policy.unit // (if .model_policy.step then "implement" else "" end)) == "implement") or ((.requeued_at // "") != "")')"
       policy_exhausted="$(echo "$state" | jq -r '(. as $s | (if ($s.model_policy.unit // (if $s.model_policy.step then "implement" else "" end)) == "implement" then [$s.requeued_at // "", $s.run.concluded_at // "", $s.run.previous_concluded_at // ""] else [$s.requeued_at // "", $s.run.previous_concluded_at // ""] end | max) as $boundary | $s.model_policy.step == "conclude" and (($s.model_policy.failure.reason // "") != "") and (($s.model_policy.failure.recorded_at // "") > $boundary))')"
       implement_after_requeue="$(echo "$state" | jq -r '(. as $s | ([$s.requeued_at // "", $s.run.concluded_at // "", $s.run.previous_concluded_at // ""] | max) as $boundary | ($s.run.implement_started_at // "") as $started | ($started != "" and ($boundary == "" or $started >= $boundary)))')"
       # At the cap no new implement can start (only a requeue resets attempts), so demanding one after the
       # last conclusion livelocked hold-expired issues: issues 1758/1820/1952/1970/2144 sat 5 days re-refused every tick.
-      if { [ "$implement_episode" = true ] && [ "$attempts" -lt "$CONCLUDE_RUN_ATTEMPT_CAP" ] \
+      if [ "$budget_exhausted" = true ] && [ -n "$needs_md" ]; then
+        :
+      elif { [ "$implement_episode" = true ] && [ "$attempts" -lt "$CONCLUDE_RUN_ATTEMPT_CAP" ] \
           && { [ "$attempts" -eq 0 ] || [ "$implement_after_requeue" != true ]; }; } \
         || { [ "$attempts" -lt "$CONCLUDE_RUN_ATTEMPT_CAP" ] && [ "$policy_exhausted" != true ]; } \
         || [ -z "$needs_md" ]; then

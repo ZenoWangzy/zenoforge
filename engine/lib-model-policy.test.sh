@@ -403,7 +403,7 @@ rm -rf "$STATE_REQUEUE_HOME"
 
 HOLD_EXPIRY_HOME="$(mktemp -d)"
 mkdir -p "$HOLD_EXPIRY_HOME/state"
-printf '%s\n' '{"attempts":4,"state":"on-hold","pipeline_system":{"enabled":true,"resume_artifact_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","resume_artifact_attempt":4},"hold":{"holder":"supervisor","release_condition":"review complete","expires_at":"2000-01-01T00:00:00Z","stage_before":"ready-for-agent","kind":"conclusion"}}' \
+printf '%s\n' '{"attempts":4,"attempt_budget":{"attempts":4,"resets":[]},"state":"on-hold","pipeline_system":{"enabled":true,"resume_artifact_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","resume_artifact_attempt":4},"hold":{"holder":"supervisor","release_condition":"review complete","expires_at":"2000-01-01T00:00:00Z","stage_before":"ready-for-agent","kind":"conclusion"}}' \
   > "$HOLD_EXPIRY_HOME/state/509988.json"
 HOLD_EXPIRY_STATE="$(AGENT_HOME="$HOLD_EXPIRY_HOME" REPO=test/repo bash -c '
   set -euo pipefail
@@ -429,12 +429,12 @@ HOLD_EXPIRY_STATE="$(AGENT_HOME="$HOLD_EXPIRY_HOME" REPO=test/repo bash -c '
   hold_sweep
   state_read 509988
 ' _ "$SCRIPT_DIR")"
-assert_eq "hold expiry at the four-attempt cap grants a fresh dispatch budget" \
-  0 "$(jq -r '.attempts' <<< "$HOLD_EXPIRY_STATE")"
+assert_eq "hold expiry resets local attempts but preserves the shared budget" \
+  '0:4:0' "$(jq -r '[.attempts,.attempt_budget.attempts,(.attempt_budget.resets|length)] | map(tostring) | join(":")' <<< "$HOLD_EXPIRY_STATE")"
 assert_eq "hold expiry re-aims retained checkpoint at the preceding dispatch" \
   0 "$(jq -r '.pipeline_system.resume_artifact_attempt' <<< "$HOLD_EXPIRY_STATE")"
 assert_true "hold expiry resumes the saved implementation artifact" \
-  jq -e '.state == "ready-for-agent" and .hold == null and .pipeline_system.resume_artifact_sha == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" and .attempts < 4' \
+  jq -e '.state == "ready-for-agent" and .hold == null and .pipeline_system.resume_artifact_sha == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" and .attempts == 0 and .attempt_budget.attempts == 4' \
     >/dev/null <<< "$HOLD_EXPIRY_STATE"
 rm -rf "$HOLD_EXPIRY_HOME"
 

@@ -17,7 +17,6 @@
 1	engine/mac-autopilot/scheduler.d/merge-tree-sweep.sh
 1	engine/mac-autopilot/scheduler.d/self-check.sh
 1	engine/mac-autopilot/scheduler.d/size-admission.sh
-1	engine/mac-autopilot/scheduler.d/size-recuts.sh
 1	engine/mac-autopilot/scheduler.d/stop-loss.sh
 1	engine/mac-autopilot/scheduler.d/worker-scope.sh
 1	engine/mac-autopilot/station_standards.py

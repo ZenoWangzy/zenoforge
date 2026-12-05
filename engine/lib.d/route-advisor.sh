@@ -369,29 +369,59 @@ issue_own_open_agent_pr() {
 # gate short-circuiting the route into a silent return that moved nothing
 # and explained nothing (PR #1355 CI, first run).
 advisor_retry_admission() {
-  local n="$1" attempts state policy_unit policy_step failure_reason
+  local n="$1" legacy_attempts state policy_unit policy_step failure_reason budget_status
   state="$(state_read "$n")"
+  if ! jq -e 'type == "object"' <<< "$state" >/dev/null 2>&1; then
+    echo "advisor admission: cannot read attempt state for #$n -- standing aside; the caller's state guards will fail loudly if state is broken" >&2
+    return 0
+  fi
   policy_unit="$(jq -r '.model_policy.unit // empty' <<< "$state")"
   policy_step="$(jq -r '.model_policy.step // empty' <<< "$state")"
+  [ -n "$(jq -r '.web_advisor_provider_job_id // empty' <<< "$state")" ] && return 0
+  issue_attempt_budget_admission "$n" || { budget_status=$?; [ "$budget_status" -eq 10 ] && return 10; return "$budget_status"; }
   # A model failure has already advanced its unit to the advisor step before
   # route_to_advisor() reaches this gate. The persistent ladder owns its
   # bound; legacy attempt counts must not conclude a policy-managed unit.
   if [ -n "$policy_unit" ] && [ "$policy_step" = advisor ]; then return 0; fi
-  attempts="$(state_attempts "$n")" || {
+  legacy_attempts="$(state_attempts "$n")" || {
     echo "advisor admission: cannot read attempt state for #$n -- standing aside; the caller's state guards will fail loudly if state is broken" >&2
     return 0
   }
-  case "$attempts" in
+  case "$legacy_attempts" in
     ''|*[!0-9]*)
       echo "advisor admission: invalid attempt state for #$n -- standing aside; the caller's state guards will fail loudly if state is broken" >&2
       return 0 ;;
   esac
-  [ "$attempts" -lt "$CONCLUDE_RUN_ATTEMPT_CAP" ] && return 0
-  record_run_decision "$n" wrapper "Advisor retry admission exhausted after $attempts attempts" 1 || return 1
+  [ "$legacy_attempts" -lt "$CONCLUDE_RUN_ATTEMPT_CAP" ] && return 0
+  record_run_decision "$n" wrapper "Advisor retry admission exhausted after $legacy_attempts attempts" 1 || return 1
   failure_reason="$(recorded_failure_reason_from_state "$state")"
-  [ -n "$failure_reason" ] || failure_reason="No further advisor episode was admitted after $attempts attempts. The preceding failure requires a changed input, capability or environment; routing cannot reset the retry budget."
+  [ -n "$failure_reason" ] || failure_reason="No further advisor episode was admitted after $legacy_attempts attempts. The preceding failure requires a changed input, capability or environment; routing cannot reset the retry budget."
   conclude_run "$n" not-completed "$failure_reason" || return 1
   return 10
+}
+
+issue_attempt_budget_admission() {
+  local n="$1" budget_attempts state failure_reason
+  budget_attempts="$(state_attempt_budget_attempts "$n")" || {
+    echo "attempt budget: cannot read count for #$n; refusing dispatch" >&2
+    return 1
+  }
+  [ "$budget_attempts" -lt "$CONCLUDE_RUN_ATTEMPT_CAP" ] && return 0
+  state="$(state_read "$n")"
+  record_run_decision "$n" wrapper "Shared attempt budget exhausted after $budget_attempts model attempts" 1 || return 1
+  failure_reason="$(recorded_failure_reason_from_state "$state")"
+  [ -n "$failure_reason" ] || failure_reason="The shared attempt budget is exhausted after $budget_attempts model attempts. A recorded new ruling or evidence-based reset is required before another dispatch."
+  conclude_run "$n" not-completed "$failure_reason" || return 1
+  return 10
+}
+
+issue_attempt_budget_dispatch_admission() {
+  local status
+  issue_attempt_budget_admission "$1" || {
+    status=$?
+    [ "$status" -eq 10 ] && return 78
+    return "$status"
+  }
 }
 
 # One scheduler.log line per advisor routing decision (count: grep -c ' advisor-route ' scheduler.log). Reason is a fixed
