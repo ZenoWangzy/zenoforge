@@ -6,6 +6,10 @@ case "${1:-}" in
     pages="$(gh_runners_cached "${2:-}")"
     jq -cs '[.[].runners[]?]' <<<"$pages"
     ;;
+  dashboard-run-status)
+    [[ $# == 4 ]] || exit 64
+    gh_dashboard_run_status_cached_for_repo "$2" "$3" "$4"
+    ;;
   sub-issues)
     [[ $# == 3 ]] || exit 64
     gh_issue_subissues_cached "$2" "$3"

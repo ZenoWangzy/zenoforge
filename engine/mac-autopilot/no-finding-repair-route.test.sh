@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # A requeue to repair with no red check and no open P0/P1 finding routes to CI admission (approved head) or review, never to repair.
-# Refs queue row 120 (2026-11-08: issue-5306 went to repair three times with cancelled checks and no finding).
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 

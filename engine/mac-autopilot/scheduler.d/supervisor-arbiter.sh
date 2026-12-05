@@ -45,6 +45,7 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
     return $?
   fi
   dead_park_exit || : # runs before the arbiter gate: these parks never reach the arbiter
+  supervisor_issue_hold_unpark_sweep
   [[ "$SUPERVISOR_ARBITER" == true ]] || return 0
   supervisor_parked_unpark_sweeps
   supervisor_needs_human_sweep
@@ -54,12 +55,14 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
   # 终局裁决的动词契约由引擎自带文件保证（不走 sched_config_file）：目标配置可以把六动作 prompt
   # 覆盖成没有 cap-triage 段的旧版，但盖不掉这里追加的四个动词，任何 arbiter profile 都拿到同一契约。
   cap_contract_file="${ZF_ENGINE_DIR:-$ROOT/engine}/prompts/supervisor-cap-triage.md"
-  local token_context mark u id report log q pid w pid_file converted=0 cap_triaged=0 arbi_runs entries in_flight arbiter_input input_ref run_fields judge_input judge_output judge_answer judge_confidence judge_ready judge_rollout_ready event_id judge_metadata cap_triage is_swept return_stage cap_reasks cap_reask_notice
+  local token_context mark u id report log q pid w pid_file converted=0 cap_triaged=0 arbi_runs entries in_flight arbiter_input input_ref run_fields judge_input judge_output judge_answer judge_confidence judge_ready judge_rollout_ready event_id judge_metadata cap_triage is_swept return_stage cap_reasks cap_reask_notice candidates
   local -a launcher=() worker_command=()
   local WORKER_AGENT_PROVIDER=codex
   local over_stop=false arbiter_profile="$SUPERVISOR_ARBITER_PROFILE" arbiter_effort=""
   # Apply terminal defaults before prompt availability, the in-flight ceiling, or dispatch budgets can
   # return from this tick. Active arbitration workers keep their own result; all other capped units stop now.
+  candidates="$(supervisor_arbiter_candidates)"
+  [[ -z "$candidates" ]] || tick_prs_prime || :
   while IFS= read -r u; do
     [[ -n "$u" ]] || continue
     id="$(jqf -r .id <<<"$u")"; supervisor_requeue_recover "$id" "$u" && continue
@@ -70,11 +73,13 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
     elif supervisor_arbiter_over_daily_max "$u"; then
       supervisor_cap_default "$id" "$u" daily || :
     fi
-  done < <(supervisor_arbiter_candidates)
+  done <<<"$candidates"
   if codex_week_stopped && ! codex_credits_open arbiter; then over_stop=true; fi
   in_flight="$(jqf -r '[.workers[] | select(.type=="supervise" and .harvested != true)] | length' "$WORKERS")"
   (( in_flight < SUPERVISOR_ARBITER_MAX )) || return 0
   [[ -r "$prompt_file" ]] || return 0
+  candidates="$(supervisor_arbiter_candidates)"
+  [[ -z "$candidates" ]] || tick_prs_prime || :
   while IFS= read -r u; do
     [[ -n "$u" ]] || continue
     id="$(jqf -r .id <<<"$u")"; supervisor_requeue_recover "$id" "$u" && continue
@@ -253,7 +258,7 @@ dispatch_supervisor_arbiters() { # supervisor-review 单元各派一个裁决 wo
     in_flight=$((in_flight + 1))
     [[ "$cap_triage" == true ]] && cap_triaged=$((cap_triaged + 1))
     (( in_flight < SUPERVISOR_ARBITER_MAX )) || return 0
-  done < <(supervisor_arbiter_candidates)
+  done <<<"$candidates"
 }
 
 supervisor_action_of() { # report-path → 唯一 ACTION 行的动作名；无法判定返回 1
@@ -479,16 +484,6 @@ supervisor_cap_verdict_of() { # report-path → exactly one final CLOSE/RECUT/RU
   last="$(awk 'NF { line = $0 } END { print line }' "$report")"
   [[ "$last" == "VERDICT: $verdict" ]] || return 1
   printf '%s\n' "$verdict"
-}
-
-supervisor_release_stop_loss_hold() { # id issue → a RULE puts the unit back to work, so the stop-loss hold on its issue goes too; 1 failed, 2 another holder's
-  local id="$1" issue="$2" state issue_json repo="${REPO:-${ZF_REPO:-}}"
-  state="$(scheduler_issue_state "$issue")" || { say "supervisor cap triage unit=$id: issue #$issue state is unreadable; leaving the unit at supervisor-review"; return 1; }
-  [[ "$(jqf -r '.state // empty' <<<"$state")" == on-hold ]] || return 0
-  [[ "$(jqf -r '.hold.holder // empty' <<<"$state")" == scheduler-stop-loss ]] || { say "supervisor cap triage unit=$id: issue #$issue is held by another holder; leaving the unit at supervisor-review"; return 2; }
-  [[ -n "$repo" ]] && issue_json="$(issue_rest_view "$issue" "$repo")" \
-    && scheduler_issue_transition "$issue" ready-for-agent hold-requeue . 0 "$issue_json" "" 0 "$(jqf -c '.hold' <<<"$state")" \
-    || { say "supervisor cap triage unit=$id: stop-loss hold on issue #$issue not released; leaving the unit at supervisor-review"; return 1; }
 }
 
 supervisor_cap_rule_unrun() { # unit-json → stop-loss undid the last cap RULE before anything ran, and no RULE has refilled the budget yet

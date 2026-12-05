@@ -88,11 +88,11 @@ feature_verification_prompt() { # lane brief → product feature evidence instru
   local verify_command proof_command=''
   verify_command="$(jqf -r '.verify_command // empty' <<<"$2")"
   if [[ -n "$verify_command" ]]; then
-    proof_command="Run python3 engine/mac-autopilot/proof_browser_run.py --json <proof-path> -- $verify_command <proof-path> only when a candidate target already serves this build."
+    proof_command="Run python3 $PROOF_BROWSER_RUN_SCRIPT_PATH --json <proof-path> -- $verify_command <proof-path> only when a candidate target already serves this build."
   fi
   cat <<EOF
 Feature verification plan (from ticket-declared paths): $2
-After implementation, refresh IDs from the actual changed paths with node engine/verification-plan.mjs --root . --base origin/main --head HEAD.
+After implementation, refresh IDs from the actual changed paths with node $VERIFICATION_PLAN_SCRIPT_PATH --root . --base origin/main --head HEAD.
 $proof_command
 The wrapper records shared-browser lock wait and proof run time in the proof JSON and proof-browser-runs.jsonl. Record the absolute path on one report line, Proof: <path>. If no candidate target exists, record Proof: unavailable <reason> and do not build a local stack. Review requires a valid proof for head when the plan matches a feature: a missing, invalid, stale or failing proof, or Proof: unavailable, sends the unit back to repair once and then to the supervisor. Pending or red CI never blocks the merge lane through this path.
 EOF
@@ -445,6 +445,7 @@ dispatch_pending_pass() {
           [[ "$(unit_field "$id" .stage)" != blocked-external ]] || set_unit "$id" '.blocked_resume_stage="repair-pending"'
           dispatch_skip body-blocked; continue
         fi
+        if draft_ci_proof_pending "$id" "$u"; then dispatch_skip draft-ci-proof; continue; fi
         dstep room_for room_for "$id" repair "$u" false || continue
         route=""; route_head=""; [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]] || read -r route route_head <<<"$(no_finding_repair_route "$u")" || true
         if [[ "$route" == ready-to-merge ]]; then

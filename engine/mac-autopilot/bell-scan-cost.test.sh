@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Recurrence guards for the 2026-11-04 bell CPU work: bounded pending state,
-# single-pass resolution marking, bell.log rotation, and the ci_protection
-# shape check that keeps a silently empty python heredoc (a full /tmp makes
-# bash fail the heredoc temp file while python still exits 0) away from
-# jq --argjson ("invalid JSON text passed to --argjson", bell-loop.out).
 set -euo pipefail
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"

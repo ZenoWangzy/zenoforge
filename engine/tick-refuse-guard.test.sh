@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# tick-refuse-guard.test.sh -- one busy issue or a claim miss must not refuse
-# the whole pipeline tick (2026-11-03 incident):
-#   1. triage never touches an issue whose scheduler unit is in flight
-#      (rereview / ready-to-merge): selection skips it and run-triage.sh
-#      leaves its labels unchanged;
-#   2. advisor batch selection/acquisition drops in-flight units and live
-#      workers, then claims the rest; an empty remainder is a no-op;
-#   3. one failed slice is logged and isolated while later slices still run;
-#      a member renewal miss drops that member without stopping the batch;
-#   4. the bell scanner keys incidents by slice+status, so #166 deduplication
-#      does not collapse different slice failures.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 

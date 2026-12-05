@@ -729,6 +729,8 @@ assert_contains "a failed policy apply preserves the failure reason in its alert
   "$(inbox_events "$agent_home")" "model-policy-apply-failed"
 assert_contains "a failed policy apply alert includes the underlying reason" \
   "$(inbox_events "$agent_home")" "simulated second fetch failure"
+assert_not_contains "a failed policy apply has no recovery alert" \
+  "$(inbox_events "$agent_home")" "node=model-policy status=OK"
 if cmp -s "$agent_home/expected-model-policy.json" "$agent_home/model-policy.json"; then
   policy_cmp_status=0
 else
@@ -736,6 +738,19 @@ else
 fi
 assert_eq "a failed policy apply leaves old live bytes untouched" "0" "$policy_cmp_status"
 unset TICK_GIT_SHIM_BIN REAL_GIT_BIN FAKE_GIT_FETCH_COUNT_FILE
+
+cat >"$repo/engine/issue-pipeline.sh" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$repo/engine/issue-pipeline.sh"
+git -C "$repo" add engine/issue-pipeline.sh
+git -C "$repo" commit -q -m "test scheduler success"
+git -C "$repo" push -q origin main
+run_launcher "$repo" "$agent_home" "$roster"
+assert_eq "a later tick retries a failed policy apply" "0" "$RUN_STATUS"
+assert_contains "a successful policy reconciliation clears its failure alert" \
+  "$(inbox_events "$agent_home")" "node=model-policy status=OK"
 
 # --- clean + up to date: guard passes, reaches the handoff -----------------
 fixture="$(make_fixture)"
@@ -750,6 +765,11 @@ assert_contains "...and its last log line names the handoff" \
 # --- one timeout retries once; recovery still reaches the handoff -----------
 fixture="$(make_fixture)"
 repo="${fixture%%|*}"
+agent_home="$(fresh_agent_home)"
+roster="$(fresh_roster)"
+run_launcher "$repo" "$agent_home" "$roster"
+assert_contains "the policy pair is validated before measuring fetch retries" \
+  "$RUN_OUTPUT" "handing off to issue-pipeline.sh"
 TICK_GIT_SHIM_BIN="$(mktemp -d)"
 TMP_DIRS+=("$TICK_GIT_SHIM_BIN")
 REAL_GIT_BIN="$(command -v git)"
@@ -771,7 +791,7 @@ export TICK_GIT_SHIM_BIN REAL_GIT_BIN
 export FAKE_GIT_FETCH_COUNT_FILE="$fetch_count_file"
 export GIT_FETCH_TIMEOUT_SEC=1
 
-run_launcher "$repo"
+run_launcher "$repo" "$agent_home" "$roster"
 assert_eq "a stalled fetch retries once, then fixture fails only at missing scheduler" "1" "$RUN_STATUS"
 assert_eq "the bounded retry performs exactly two fetches" "2" "$(cat "$fetch_count_file")"
 assert_contains "the transient timeout is visible" "$RUN_OUTPUT" "retrying once"
