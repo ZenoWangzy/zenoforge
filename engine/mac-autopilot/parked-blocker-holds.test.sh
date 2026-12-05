@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# A parked blocker never releases its dependents (2026-11-08: five units ran against prerequisites that never shipped and every review
-# returned INPUT_INCOMPLETE). It is escalated with the dependents it holds counted on it, and a unit the old rule already released
-# goes back to waiting while it has no PR. The sweep is idempotent: no marker, the ledger decides every tick.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
