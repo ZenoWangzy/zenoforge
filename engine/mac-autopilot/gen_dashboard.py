@@ -439,7 +439,7 @@ for r in runners:
     pool["total"] += 1
     pool["online"] += r.get("status") == "online"
     pool["busy"] += bool(r.get("busy")) and r.get("status") == "online"
-queued_runs, running_runs = dashboard_ci_runs.run_counts(snapshot_section("unfinished_runs"), cfg.get("tick_seconds"), gh, os.environ.get("ZF_REPO"))
+queued_runs, running_runs = dashboard_ci_runs.run_counts(snapshot_section("unfinished_runs"), cfg.get("tick_seconds"), os.environ.get("ZF_REPO"))
 pr_pools = [pools["PR"]] if "PR" in pools else []
 pr_online = sum(p["online"] for p in pr_pools)
 ready_units = [u for u in units if u.get("stage") == "ready-to-merge"]
