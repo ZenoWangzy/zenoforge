@@ -9,7 +9,8 @@ worker_write_guard_env() { # workdir -> env(1) assignment words, one per line
   local workdir="$1" root allow dir guard="${ZF_ENGINE_DIR:-${ROOT:-}/engine}/worker-write-guard" worker_path word
   [[ -n "${ROOT:-}" && -d "$ROOT" && -f "$guard/node-guard.cjs" && -f "$guard/sitecustomize.py" \
     && -f "$guard/bash-guard.sh" && -f "$guard/write-utility" \
-    && -x "$guard/bin/tee" && -x "$guard/bin/cp" && -x "$guard/bin/mv" && -x "$guard/bin/install" ]] || return 0
+    && -x "$guard/bin/tee" && -x "$guard/bin/cp" && -x "$guard/bin/mv" \
+    && -x "$guard/bin/install" && -x "$guard/bin/sh" ]] || return 0
   root="$(cd -- "$ROOT" && pwd -P)" || return 0
   if dir="$(cd -- "$workdir" 2>/dev/null && pwd -P)"; then
     # A worker running inside the checkout itself (none today) keeps direct access.

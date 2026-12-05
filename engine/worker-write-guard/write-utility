@@ -2,6 +2,7 @@
 import os
 import shutil
 import sys
+import sitecustomize
 
 
 name = os.path.basename(sys.argv[0])
@@ -14,13 +15,10 @@ value_options = {
 
 
 def refuse(path):
-    absolute = os.path.realpath(os.path.abspath(path))
-    allows = [os.path.realpath(os.path.abspath(path)) for path in os.environ.get("ZF_WORKER_WRITE_GUARD_ALLOW", "").split(os.pathsep) if path]
-    if any(absolute == allow or absolute.startswith(allow + os.sep) for allow in allows):
-        return
-    roots = [os.path.realpath(os.path.abspath(path)) for path in os.environ.get("ZF_WORKER_WRITE_GUARD_ROOT", "").split(os.pathsep) if path]
-    if any(absolute == root or absolute.startswith(root + os.sep) for root in roots):
-        print(f"worker write guard: refusing write into the deployment checkout: {path}", file=sys.stderr)
+    try:
+        sitecustomize._guard(path)
+    except PermissionError as error:
+        print(error, file=sys.stderr)
         raise SystemExit(1)
 
 
@@ -68,6 +66,8 @@ def parsed_operands():
         operands.append(arg)
     if name == "tee":
         return [path for path in operands if path != "-"]
+    if name == "sh":
+        return []
     if target_dir is not None:
         return [target_dir, *operands] if name == "mv" else [target_dir]
     if name == "install" and directory_mode:
@@ -88,4 +88,10 @@ if executable is None:
     raise SystemExit(127)
 environment = os.environ.copy()
 environment["PATH"] = real_path
-os.execvpe(executable, [name, *args], environment)
+command = [name, *args]
+if name == "sh":
+    executable = shutil.which("bash", path=real_path)
+    if executable is None:
+        raise SystemExit(127)
+    command = ["bash", "--posix", *args]
+os.execvpe(executable, command, environment)
