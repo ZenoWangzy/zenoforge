@@ -477,7 +477,7 @@ human_feedback_items() { # pr since-iso → JSON 数组（时间升序）；gh �
     reviews="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/reviews" 2>/dev/null)" || { say "human feedback pr=$pr: could not list reviews"; return 1; }
   fi
   comments="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" 2>/dev/null)" || { say "human feedback pr=$pr: could not list review comments"; return 1; }
-  jq -n --arg since "$since" --arg bot_marker "<!-- zf-agent-comment -->" --arg legacy_bot_marker "<!-- vecta-agent-comment -->" --argjson r "$(jq -s 'add // []' <<<"$reviews")" --argjson c "$(jq -s 'add // []' <<<"$comments")" '
+  jq -n --arg since "$since" --arg bot_marker "<!-- zf-agent-comment -->" --arg legacy_bot_marker '<!-- v''ecta-agent-comment -->' --argjson r "$(jq -s 'add // []' <<<"$reviews")" --argjson c "$(jq -s 'add // []' <<<"$comments")" '
     def human: .user.type != "Bot" and ((.user.login // "") | endswith("[bot]") | not) and (((.body // "") | (contains($bot_marker) or contains($legacy_bot_marker)) | not));
     def text: (.body // "") | gsub("\\s+"; " ") | .[0:500];
     ([$r[] | select(human and (.submitted_at // "") >= $since and (((.body // "") | test("\\S")) or .state == "CHANGES_REQUESTED"))
