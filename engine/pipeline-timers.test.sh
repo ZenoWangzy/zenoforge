@@ -15,7 +15,16 @@ printf '%s\n' "$*" >> "$CALL_LOG"
 unit="$(printf '%s\n' "$@" | tail -n1)"
 case "${2:-}" in
   daemon-reload) exit 0 ;;
-  is-enabled) [[ -f "$UNIT_DIR/$unit" && -f "$TIMER_STATE_DIR/$unit.enabled" ]] ;;
+  is-enabled)
+    if [[ ${3:-} != --quiet ]]; then
+      if [[ -f "$UNIT_DIR/$unit" ]]; then
+        if [[ -f "$TIMER_STATE_DIR/$unit.enabled" ]]; then printf 'enabled\n'; else printf 'disabled\n'; fi
+      else
+        printf 'not-found\n'
+      fi
+    fi
+    [[ -f "$UNIT_DIR/$unit" && -f "$TIMER_STATE_DIR/$unit.enabled" ]]
+    ;;
   is-active) [[ -f "$UNIT_DIR/$unit" && -f "$TIMER_STATE_DIR/$unit.active" ]] ;;
   enable)
     [[ -f "$UNIT_DIR/$unit" ]] || exit 1
@@ -44,6 +53,18 @@ grep -Fxq -- '--user enable --now acme-probe.timer' "$CALL_LOG"
 [[ -f "$TIMER_STATE_DIR/acme-probe.timer.enabled" ]]
 [[ -f "$TIMER_STATE_DIR/acme-probe.timer.active" ]]
 [[ ! -e "$AGENT_HOME/timer-alerted-acme-probe.timer" ]]
+
+rm "$TIMER_STATE_DIR/acme-probe.timer.enabled" "$TIMER_STATE_DIR/acme-probe.timer.active"
+: > "$CALL_LOG"
+run_pipeline_timers
+[[ ! -f "$TIMER_STATE_DIR/acme-probe.timer.enabled" ]] || {
+  echo 'pipeline-timers: re-enabled an existing disabled timer' >&2
+  exit 1
+}
+if grep -Eq -- '--user (enable|start)( --now)? acme-probe.timer' "$CALL_LOG"; then
+  echo 'pipeline-timers: changed the state of an existing disabled timer' >&2
+  exit 1
+fi
 
 second_root="$(mktemp -d)"
 mkdir -p "$second_root/bin" "$second_root/repo/.zenoforge/systemd" "$second_root/agent" "$second_root/units" "$second_root/state"

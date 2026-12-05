@@ -34,6 +34,21 @@ SSH
 chmod +x "$bin_dir/ssh"
 
 export TEST_SSH_CALLS="$tmp/ssh-calls" TEST_REMOTE_INPUT="$tmp/remote-input"
+
+paused_home="$tmp/paused-home"
+mkdir -p "$paused_home/.vecta-agent"
+touch "$paused_home/.vecta-agent/demo-ledger.paused"
+pause_output="$(HOME="$paused_home" ZF_CONFIG_ROOT="$target_root" ZF_PACK_DIR="$pack_dir" ZF_REPO_DIR="$repo_dir" \
+  AGENT_HOME="$tmp/agent-home" PATH="$bin_dir:$PATH" bash "$script_dir/demo-ledger-daily.sh" 2>&1)"
+grep -Fq 'skip: daily ledger generation is paused' <<< "$pause_output" || {
+  echo 'daily ledger dispatcher ignored pause marker' >&2
+  exit 1
+}
+[[ ! -e "$TEST_SSH_CALLS" ]] || {
+  echo 'daily ledger dispatcher sent a remote request while paused' >&2
+  exit 1
+}
+
 ZF_CONFIG_ROOT="$target_root" ZF_PACK_DIR="$pack_dir" ZF_REPO_DIR="$repo_dir" \
   AGENT_HOME="$tmp/agent-home" PATH="$bin_dir:$PATH" bash "$script_dir/demo-ledger-daily.sh" > "$tmp/output"
 grep -Fq 'target-host' "$TEST_SSH_CALLS"
