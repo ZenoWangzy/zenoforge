@@ -171,7 +171,7 @@ done
 
 new_body="$(mktemp)"
 {
-  sed "s|$legacy_bot_comment_marker|$bot_comment_marker|g" "$body_file"
+  zf_normalize_bot_comment_markers < "$body_file"
   printf '\n\n%s\n' "$marker"
   if ! grep -Fq "$bot_comment_marker" "$body_file" && ! grep -Fq "$legacy_bot_comment_marker" "$body_file"; then
     printf '%s\n' "$bot_comment_marker"
