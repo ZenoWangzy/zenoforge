@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { validateReservedRunners } from './ci-reserved-runners.mjs';
 import { ciTargetConfig } from './ci-target-config.mjs';
 
-// shortcut: inline runs-on selectors only; add YAML parsing when block selectors appear.
 export function workflowSelectors(source) {
   const jobs = {};
   for (const [index, line] of source.split('\n').entries()) {
