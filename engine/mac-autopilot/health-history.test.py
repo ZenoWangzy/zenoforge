@@ -14,6 +14,7 @@ import harvest_health
 import ledger_history
 import node_health
 import release_deps_health
+import scheduler_cpu_health
 import station_health
 
 
@@ -115,10 +116,12 @@ class HealthHistoryTest(unittest.TestCase):
             current = stamp(NOW - timedelta(minutes=1))
             future = stamp(NOW + timedelta(seconds=1))
             Path(str(path) + '.1').write_text(
-                f'[{before_window}] harvest-station done\n[{previous}] harvest-station done\n'
+                f'[{before_window}] harvest-station done\n'
+                f'[{previous}] harvest-station done secs=1 phases=rotated:1s/0gh/cpu=1.000s\n'
                 f'[{before_window}] release-deps done\n[{previous}] release-deps done\n')
             path.write_text(
-                f'[{current}] harvest-station done\n[{future}] harvest-station done\n'
+                f'[{current}] harvest-station done secs=1 phases=active:1s/0gh/cpu=2.000s\n'
+                f'[{future}] harvest-station done\n'
                 f'[{current}] release-deps done\n[{future}] release-deps done\n')
 
             lines, future_count = ledger_history.scheduler_health_log_lines(str(path), NOW)
@@ -130,6 +133,11 @@ class HealthHistoryTest(unittest.TestCase):
             self.assertEqual(harvest, {harvest_health.ID: 60.0})
             self.assertEqual(release_deps, {release_deps_health.ID: 60.0})
             self.assertEqual(samples, {harvest_health.ID: 1, release_deps_health.ID: 1})
+            cpu = scheduler_cpu_health.collect(lines, root, NOW, current=False)
+            self.assertEqual(cpu['top_phases'], [
+                {'name': 'active', 'cpu_seconds': 2.0},
+                {'name': 'rotated', 'cpu_seconds': 1.0},
+            ])
 
             missing, _ = ledger_history.scheduler_health_log_lines(str(Path(root) / 'missing.log'), NOW)
             self.assertIsNone(missing)
