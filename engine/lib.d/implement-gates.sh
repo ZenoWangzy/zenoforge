@@ -1,3 +1,4 @@
+source "$(dirname -- "${BASH_SOURCE[0]}")/bot-comment-markers.sh"
 
 # same_failure_streak <old_reason> <old_tail> <new_reason> <new_tail>
 # <old_streak> -> repeat count beyond the first failure. A first failure
@@ -192,8 +193,8 @@ implement_rerun_input_change() {
     echo "supervisor released the hold after the failure"
     return 0
   fi
-  if [ "$(jq -r --arg since "$since" --arg marker "$BOT_COMMENT_MARKER" \
-    '[.[] | select((.created_at // "") > $since and ((.body // "") | contains($marker) | not))] | length' <<< "$comments")" -gt 0 ]; then
+  if [ "$(jq -r --arg since "$since" --arg bot_marker_legacy "$BOT_COMMENT_MARKER_LEGACY" --arg bot_marker_neutral "$BOT_COMMENT_MARKER_NEUTRAL" \
+    "$(bot_comment_jq '[.[] | select((.created_at // "") > $since and (is_bot_comment(.body // "") | not))] | length')" <<< "$comments")" -gt 0 ]; then
     echo "new issue comment after the failure"
     return 0
   fi
