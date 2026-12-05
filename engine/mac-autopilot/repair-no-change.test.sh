@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
 # A repair run that leaves the PR head unchanged is written repair-no-push at harvest, never repair-delivered
-# (2026-11-07, PR 5690: a run that stopped before its push was billed as a delivered repair, and conflict triage
-# re-flagged the same head before the no-push check at review dispatch could run).
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 

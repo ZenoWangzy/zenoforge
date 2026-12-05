@@ -81,7 +81,7 @@ if ! HAND_PRIORITY_STATE=/live/hand-priority.json bash -c '
   exit 1
 fi
 
-# The host pause file must not reach tests (11-19: VectA pin preflight red while ~/.vecta-agent/PAUSE existed).
+# The test harness must clear inherited pause configuration.
 if ! AUTOPILOT_PAUSE_FILE=/live/PAUSE bash -c '
   source "$1"
   [[ ! -v AUTOPILOT_PAUSE_FILE ]]

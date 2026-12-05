@@ -15,9 +15,11 @@ land_candidate_eval_admission_check "$repo_root" 'engine/prompts/triage.md' \
   || fail 'paired evaluation admission refused a measured prompt'
 land_candidate_eval_admission_check "$repo_root" 'engine/mac-autopilot/review-contract.sh' \
   || fail 'paired evaluation admission refused the measured review contract'
+land_candidate_eval_admission_check "$repo_root" '.agents/skills/setup-home-repo/SKILL.md' \
+  || fail 'paired evaluation admission refused the non-worker setup skill'
 land_candidate_eval_admission_check "$repo_root" $'.agents/skills/retro/SKILL.md\nengine/vendor/pstack/skills/x/SKILL.md' \
   || fail 'paired evaluation admission refused an unlisted skill upgrade'
-for path in engine/prompts/retro.md .zenoforge/prompts/retro.md; do
+for path in engine/prompts/retro.md .zenoforge/prompts/retro.md .zenoforge/skills/setup-home-repo/SKILL.md; do
   if land_candidate_eval_admission_check "$repo_root" "$path" >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
     fail "paired evaluation admission accepted unmeasurable input $path"
   fi
@@ -368,6 +370,11 @@ GH_FILES_OUTPUT='src/ordinary.ts'
 (cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr" \
   || fail "merge from a target without an engine map was refused: $(cat "$test_env_root/stderr")"
 [[ "$(gh_call_count)" == 2 ]] || fail 'ordinary target PR did not reach the squash merge'
+reset_gh_calls
+GH_FILES_OUTPUT='.agents/skills/setup-home-repo/SKILL.md'
+(cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr" \
+  || fail "non-worker setup skill was refused during PR admission: $(cat "$test_env_root/stderr")"
+[[ "$(gh_call_count)" == 2 ]] || fail 'non-worker setup skill did not reach the squash merge'
 reset_gh_calls
 GH_FILES_OUTPUT='.zenoforge/prompts/retro.md'
 if (cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
