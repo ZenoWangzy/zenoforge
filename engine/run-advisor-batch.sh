@@ -956,8 +956,8 @@ if [ -z "$ACTIVE_BATCH_JOB" ]; then
     release_ticket_lock "$n"
     continue
   fi
-  issue_attempt_budget_admission "$n" || { BATCH_SELECTION_GATES["$n"]=attempt-budget; release_ticket_lock "$n"; continue; }
-  echo "run-advisor-batch: #$n -- trimmed for batch prompt: issue ${RAW_ISSUE_LEN}->${#ISSUE_JSON} chars ($((ORIG_COMMENT_COUNT - KEPT_COMMENT_COUNT)) of $ORIG_COMMENT_COUNT comment(s) dropped as this pipeline's own), prior_state ${RAW_PRIOR_LEN}->${#PRIOR} chars" >&2
+  advisor_batch_attempt_budget_admission "$n" || continue
+  advisor_batch_log_trimmed_prompt "$n"
 
   ISSUE_JSON_FILE="$(jq_arg_file "$ISSUE_JSON")"
   PRIOR_FILE="$(jq_arg_file "$PRIOR")"

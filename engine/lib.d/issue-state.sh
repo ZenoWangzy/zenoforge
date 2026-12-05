@@ -967,6 +967,26 @@ state_merge_attempt_transition() {
 state_attempts() { state_read "$1" | jq -r '.attempts // 0'; }
 
 state_attempt_budget_attempts() { state_read "$1" | jq -er 'if has("attempt_budget") then .attempt_budget.attempts elif (.model_policy.unit // "") != "" and .model_policy.step == "advisor" then 0 else (.attempts // 0) end | select(type == "number" and . >= 0 and . == floor)'; }
+
+state_attempt_budget_refund_filter() {
+  printf 'if .model_policy.active.unit == "%s" and .model_policy.active.attempt_budget_charged == true and (.attempt_budget.attempts | type) == "number" then .attempt_budget.attempts = (if .attempt_budget.attempts > 0 then .attempt_budget.attempts - 1 else 0 end) | .attempt_budget.last_attempt = ((.attempt_budget.last_attempt // {}) + {refunded_at:(now|todate)}) else . end' "$1"
+}
+
+state_consume_unit_memory_oom() {
+  local n="$1" stage="$2" filter
+  filter=".unit_memory_ooms.$stage = ((.unit_memory_ooms.$stage // 0) + 1) | $(state_attempt_budget_refund_filter "$stage") | del(.unit_results.$stage) | if .model_policy.active.unit == \"$stage\" then del(.model_policy.active) else . end"
+  if [ "$stage" = implement ]; then
+    filter+=' | .attempts = (if (.attempts // 0) > 0 then .attempts - 1 else 0 end)'
+    state_merge_attempt_transition "$n" "$filter" || return 2
+  else
+    state_merge "$n" "$filter" || return 2
+  fi
+}
+
+state_refund_implement_attempt_and_clear_active() {
+  state_merge_attempt_transition "$1" "$(state_attempt_budget_refund_filter implement) | del(.model_policy.active) | .attempts = (if (.attempts // 0) > 0 then .attempts - 1 else 0 end)"
+}
+
 # state_requeue <n> -- start a new implement episode for an issue.
 # Keep the state reset and queue-label transition together so a requeue cannot
 # leave the old conclude rung attached to fresh work.

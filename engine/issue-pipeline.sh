@@ -476,7 +476,7 @@ export NODE_USE_ENV_PROXY="${NODE_USE_ENV_PROXY:-1}"
 # Consume only systemd's explicit MemoryMax OOM result. Other unit failures
 # stay on their existing model-policy path and do not get a resource retry.
 consume_unit_memory_oom() {
-  local n="$1" stage="$2" state result prior_ooms current_cap retry_cap filter unit_name
+  local n="$1" stage="$2" state result prior_ooms current_cap retry_cap unit_name
   case "$stage" in implement|triage|recut) ;; *) return 2 ;; esac
   [ "${DRY_RUN:-0}" != 1 ] || return 1
   state="$(state_read "$n")" || return 2
@@ -495,13 +495,7 @@ consume_unit_memory_oom() {
     "$unit_name Result=oom-kill; killed by the per-unit memory cap ($current_cap). Capacity retry uses $retry_cap and does not consume a ticket attempt." 1 \
     || return 2
 
-  filter=".unit_memory_ooms.$stage = ((.unit_memory_ooms.$stage // 0) + 1) | if .model_policy.active.unit == \"$stage\" and .model_policy.active.attempt_budget_charged == true and (.attempt_budget.attempts | type) == \"number\" then .attempt_budget.attempts = (if .attempt_budget.attempts > 0 then .attempt_budget.attempts - 1 else 0 end) | .attempt_budget.last_attempt = ((.attempt_budget.last_attempt // {}) + {refunded_at:(now|todate)}) else . end | del(.unit_results.$stage) | if .model_policy.active.unit == \"$stage\" then del(.model_policy.active) else . end"
-  if [ "$stage" = implement ]; then
-    filter+=' | .attempts = (if (.attempts // 0) > 0 then .attempts - 1 else 0 end)'
-    state_merge_attempt_transition "$n" "$filter" || return 2
-  else
-    state_merge "$n" "$filter" || return 2
-  fi
+  state_consume_unit_memory_oom "$n" "$stage" || return 2
 }
 
 # Recover stale policy markers before dispatch admission or attempt-cap checks.
@@ -962,7 +956,7 @@ dispatch_policy_unit() {
   local prior step role identity glm_identity provider active_patch dispatch_status backoff_remaining recovery_status skipped_patch budget_result budget_state budget_calls budget_tokens
   shift 3
   [ "$#" -eq 0 ] || shift
-  issue_attempt_budget_admission "$n" || { dispatch_status=$?; [ "$dispatch_status" -eq 10 ] && return 78; return "$dispatch_status"; }
+  issue_attempt_budget_dispatch_admission "$n" || return $?
   budget_result="$(issue_spend_budget_status "$n")" || return 77
   IFS=$'\t' read -r budget_state budget_calls budget_tokens <<< "$budget_result"
   case "$budget_state" in
@@ -1083,7 +1077,7 @@ dispatch_policy_unit() {
   else
     dispatch_status=$?
     if [ "$dispatch_status" -eq 75 ] && [ "$bump" != 0 ]; then
-      state_merge_attempt_transition "$n" 'if .model_policy.active.unit == "implement" and .model_policy.active.attempt_budget_charged == true and (.attempt_budget.attempts | type) == "number" then .attempt_budget.attempts = (if .attempt_budget.attempts > 0 then .attempt_budget.attempts - 1 else 0 end) | .attempt_budget.last_attempt = ((.attempt_budget.last_attempt // {}) + {refunded_at:(now|todate)}) else . end | del(.model_policy.active) | .attempts = (if (.attempts // 0) > 0 then .attempts - 1 else 0 end)' || return 1
+      state_refund_implement_attempt_and_clear_active "$n" || return 1
     else
       state_merge "$n" 'del(.model_policy.active)' || true
     fi

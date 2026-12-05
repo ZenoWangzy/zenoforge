@@ -415,6 +415,15 @@ issue_attempt_budget_admission() {
   return 10
 }
 
+issue_attempt_budget_dispatch_admission() {
+  local status
+  issue_attempt_budget_admission "$1" || {
+    status=$?
+    [ "$status" -eq 10 ] && return 78
+    return "$status"
+  }
+}
+
 # One scheduler.log line per advisor routing decision (count: grep -c ' advisor-route ' scheduler.log). Reason is a fixed
 # code, never issue text: routed/kept outcomes for an advisor episode, or default_decided with the source route
 # (model_verdict_human, l2_freshness) as the outcome when triage's 2026-11-06 default kept a ticket out of the advisor
