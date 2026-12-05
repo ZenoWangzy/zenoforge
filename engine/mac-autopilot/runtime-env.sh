@@ -71,7 +71,7 @@ export PATH="$PATH:${HOME:-}/.local/bin:${HOME:-}/.npm-global/bin:/usr/local/bin
 source "$_ap_here/../lib.d/repo-state-scope.sh"
 ZF_STATE_DIR="${STATE_DIR:-${ZF_FACTORY_HOST_STATE_ROOT:-$AGENT_HOME}/state}"
 export ZF_STATE_DIR
-ZF_ISSUE_STATE_DIR="$(zf_issue_state_dir "$ZF_STATE_DIR")"
+zf_issue_state_dir "$ZF_STATE_DIR" '' ZF_ISSUE_STATE_DIR
 export ZF_ISSUE_STATE_DIR
 source "$_ap_here/../lib.d/scheduler-log.sh"
 # Use the engine's operator-pause validation without loading the full pipeline library.

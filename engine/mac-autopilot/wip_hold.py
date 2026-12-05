@@ -6,7 +6,7 @@ import json, os
 
 
 def on_hold(agent_home, issue):
-    """True when $AGENT_HOME/state/<issue>.json has a hold or state on-hold. An unreadable file means not on hold."""
+    """True when the scoped issue state has a hold or state on-hold. An unreadable file means not on hold."""
     if issue is None:
         return False
     try:

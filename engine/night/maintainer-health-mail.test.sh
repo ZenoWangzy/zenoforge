@@ -531,7 +531,8 @@ GIT_AUTHOR_DATE='2026-09-28T01:00:00Z' GIT_COMMITTER_DATE='2026-09-28T01:00:00Z'
   git -C "$action_repo" -c user.name='Agent Test' -c user.email='agent-test@example.invalid' \
   commit --allow-empty -qm 'close issue 9501'
 git -C "$action_repo" update-ref refs/remotes/origin/main "$(git -C "$action_repo" rev-parse HEAD)"
-metric_json="$(AGENT_INCIDENT_GUARDS_FILE="$tmp/empty-incidents.json" \
+metric_json="$(STATE_DIR="$metric_home/state" ZF_STATE_DIR="$metric_home/state" ZF_ISSUE_STATE_DIR="$metric_home/state" \
+  AGENT_INCIDENT_GUARDS_FILE="$tmp/empty-incidents.json" \
   maintainer_health_mail_measure "$metric_home" '2026-09-29' "$metric_now" \
   "$action_repo")"
 if jq -e '.implement_runs == 2 and .implement_result_count == 2 and .implement_success_rate == 0.5 and .oldest_queue_age_minutes == 260 and .repeat_failures == 1 and .false_freezes == 1 and ([.alert_classes[] | select(.kind == "acted-test")][0].action_rate == 1) and ([.alert_classes[] | select(.kind == "commit-test")][0].action_rate == 1) and ([.alert_classes[] | select(.kind == "quiet-test")][0].action_rate == 0) and ([.alert_classes[] | select(.kind == "node-stuck-30min")][0].action_rate == 0) and ([.alert_classes[] | select(.kind == "node-stuck-30min")][0].low_action == false)' <<< "$metric_json" >/dev/null; then
@@ -540,7 +541,8 @@ else
   echo "not ok - health measure omitted outcome metrics: $metric_json"
   exit 1
 fi
-metric_lines="$(AGENT_INCIDENT_GUARDS_FILE="$tmp/empty-incidents.json" \
+metric_lines="$(STATE_DIR="$metric_home/state" ZF_STATE_DIR="$metric_home/state" ZF_ISSUE_STATE_DIR="$metric_home/state" \
+  AGENT_INCIDENT_GUARDS_FILE="$tmp/empty-incidents.json" \
   maintainer_health_mail_metric_lines "$metric_home" "$metric_now")"
 # 2026-10-04: class ids such as ticket-progress and mail-credential-health tripped the founder-mail
 # internal-word filter, and the 00Z and 08Z digests were refused. Report a plain count instead.
