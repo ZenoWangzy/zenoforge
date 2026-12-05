@@ -23,7 +23,7 @@ Read only files needed to identify agent instructions and AI material. Never ope
 
 Use the user's Zenoforge checkout. If they have none, ask where to clone the public repository before cloning it. Inventory its skills under `.agents/skills/`, its practices index if present, and `GLOSSARY.md`. If the practices index is absent, record that and use `docs/enforced-rules.md` as the available practice reference.
 
-Check whether Zenoforge documents a sync tool intended for downstream home repos. Record the tool and its destination rules. `tools/sync-matt-skills.sh` updates Zenoforge's upstream vendored skills; it is not a downstream home repo sync tool.
+Check whether Zenoforge documents a sync tool intended for downstream home repos. `tools/sync-downstream-skills.sh sync <checkout>` copies the pin's listed files into `<checkout>/.agents/skills/`; `check` reports missing or modified pinned files. Sync leaves unlisted consumer files unchanged. `tools/sync-matt-skills.sh <commit>` re-vendors the upstream skills into Zenoforge and does not sync consumer checkouts.
 
 **Done when:** the shared items, available practices reference, and downstream sync tool (or none) are recorded.
 

@@ -156,7 +156,9 @@ Every state change goes through `issue_transition` (`engine/lib.sh`). It checks 
 
 ### 2.3 Method: Matt skills
 
-Every agent stage has a Matt skill as its default method unless the table names an explicit exception. New incoming issues enter through the `ask-matt` router, which routes to the stage skill. The skills are vendored byte-identical under `.agents/skills/` at the upstream commit pinned in `.agents/matt-skills.manifest.json`. `tools/sync-matt-skills.sh <commit>` re-vendors a pin and rewrites the manifest, and `.claude/skills/<name>` symlinks make them visible to Claude Code in a fresh clone. They stay under their MIT license, not the repository's (`THIRD_PARTY_NOTICES.md`).
+Every agent stage has a Matt skill as its default method unless the table names an explicit exception. New incoming issues enter through the `ask-matt` router, which routes to the stage skill. The skills are vendored byte-identical under `.agents/skills/` at the upstream commit pinned in `.agents/matt-skills.manifest.json`. The upstream refresh command, `tools/sync-matt-skills.sh <commit>`, re-vendors a pin and rewrites the manifest; `.claude/skills/<name>` symlinks make the skills visible to Claude Code in a fresh Zenoforge clone. They stay under their MIT license, not the repository's (`THIRD_PARTY_NOTICES.md`).
+
+For a downstream consumer checkout, `tools/sync-downstream-skills.sh sync <checkout>` copies only the files listed by the current pin into `<checkout>/.agents/skills/`. Use `tools/sync-downstream-skills.sh check <checkout>` to report missing or modified pinned files. The downstream command leaves unlisted consumer files unchanged.
 
 | Stage | Matt skill | Where the engine names it |
 |---|---|---|
