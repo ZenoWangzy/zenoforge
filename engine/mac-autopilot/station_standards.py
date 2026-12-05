@@ -10,6 +10,7 @@ import glob, os, re
 from datetime import datetime, timedelta, timezone
 
 import proof_browser_health
+from factory_control_action import observe_alerts
 
 STATIONS = ("intake", "triage", "advisor", "implement", "review", "repair", "merge", "ci", "release")
 WINDOW_HOURS = 24
@@ -246,13 +247,31 @@ def _window_values(until, hours, units, runs, runtime, agent_home, cost_rows, ou
     return values, samples, items
 
 
-def over_bound(runtime, now, values, items):
+def over_bound(runtime, now, values, items, agent_home=None):
     """One STATION-OVER line per metric past its unhealthy bound, once per metric per hour, naming its items.
 
     shortcut: triage, advisor and release throughput lines name no items (their batch logs, result JSON and release lines
     feed station_health.outs as counts only), add ids when those sources keep them.
     """
     path = os.path.join(runtime, "alerts", "node-health.md")
+    repo = os.environ.get("ZF_REPO") or os.environ.get("REPO", "")
+    observed_at = f"{now:%Y-%m-%dT%H:%M:%SZ}"
+    agent_home = agent_home or os.environ.get("AGENT_HOME") or os.path.expanduser("~/.zenoforge")
+    observations = {}
+    for mid, value in values.items():
+        if mid not in CRITERIA or value is None:
+            continue
+        _, _, healthy, bound, higher = CRITERIA[mid]
+        alert_id = f"STATION-OVER metric={mid}"
+        breached = value <= bound if higher else value >= bound
+        recovered = value >= healthy if higher else value <= healthy
+        if breached:
+            observations[alert_id] = {"state": f"UNHEALTHY value={value:g} bound={bound}",
+                                      "active": True, "no_actuator": True}
+        elif recovered:
+            observations[alert_id] = {"state": f"OK value={value:g} healthy-bound={healthy}", "active": False}
+    if observations:
+        observe_alerts(runtime, agent_home, repo, observations, observed_at)
     try:
         seen = [l for l in open(path, errors="ignore") if l.startswith(f"[{now:%Y-%m-%dT%H}")]
     except OSError:
@@ -282,7 +301,7 @@ def collect(now, units, runs, runtime, agent_home, cost_rows=(), alert=False):
                                       station_health.outs(units, runtime, agent_home, now))
     values.update(proof_browser_health.collect(runtime, agent_home, now - timedelta(hours=WINDOW_HOURS), now))
     if alert:
-        over_bound(runtime, now, values, items)
+        over_bound(runtime, now, values, items, agent_home)
     return values
 
 
