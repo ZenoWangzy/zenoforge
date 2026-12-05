@@ -250,7 +250,7 @@ jqf -cn --arg id "$retry_id" --arg sha "$retry_sha" --argjson history "$retry_hi
 defer_attempt() {
   local attempt="$1" rc="${2:-125}" out
   out="$SUP/self-check-$retry_id-$retry_sha-0-$STAMP-$attempt.log"
-  if [[ "$rc" == 125 ]]; then printf 'self-check main sync: refused candidate head mismatch\n' > "$out"; else printf 'mypc admission: memory below minimum\n' > "$out"; fi
+  if [[ "$rc" == 125 ]]; then printf 'self-check main sync: refused candidate head mismatch\n' > "$out"; else printf 'runner admission: capacity unavailable\n' > "$out"; fi
   printf 'defer\n' > "$out.result"
   printf '%s\n' "$rc" > "$out.result.rc"
   printf '%s\n' "$retry_sha" > "$out.head"

@@ -176,8 +176,6 @@ SH
   [[ "$(field pr-stale-wf2 .stage)" == repair-pending ]] || fail 'a conflicting stale branch was not routed to repair'
   eval "$pr_view_saved"; eval "$ci_update_branch_saved"; eval "$pr_behind_saved"
   unset GH_MERGEABLE_STATE GH_PR_TABLE
-  # 2026-11-08 PR#5707: a PR red on a check, behind main, has a base from before main's fix (the release gate runs on PRs only, so
-  # main has no check of that name). Its one stale-base hop is shared across check sets and renewed by a fresh review approval.
   UPDATE_BRANCH_CALLS="$fixture/behind-main-update.calls"; : > "$UPDATE_BRANCH_CALLS"
   ci_update_branch() { printf '%s %s\n' "$1" "$2" >> "$UPDATE_BRANCH_CALLS"; return 0; }
   pr_behind_main() { return 0; }

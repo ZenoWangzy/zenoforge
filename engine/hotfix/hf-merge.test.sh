@@ -3,6 +3,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../test-env.sh"
 p=$(cd "$(dirname "$0")" && pwd); t=$(mktemp -d); trap 'rm -rf -- "$t" "$test_env_root"' EXIT
 export HEAD_SHA=0123456789abcdef0123456789abcdef01234567
+export ZF_ACCEPTANCE_USER=synthetic-acceptance-actor
 # hf-merge reads the required names from required-pr-checks.json; the stub builds its
 # rollup from the same file so the canned answer cannot drift from the merge bar again.
 mkdir -p "$t/repo/.zenoforge/mac-autopilot"
@@ -19,12 +20,13 @@ case "$1 $2" in
      printf '%s\n' 'engine/hotfix/hf-merge.sh'
    else
      jq -cn --arg label "${LABEL:-hotfix}" --arg gate "${GATE:-SUCCESS}" \
+       --arg accepted_by "$ZF_ACCEPTANCE_USER" \
        --arg head "$HEAD_SHA" \
        --arg acc "${ACC_HEAD:-0123456789abcdef0123456789abcdef01234567}" \
        --argjson required "$(jq -c '.required' "$REQ")" '
        def row(name; concl): {name:name,status:"COMPLETED",conclusion:concl,startedAt:"2026-10-30T00:00:00Z",detailsUrl:"https://github.com/example-maintainer/example-repo/actions/runs/100/job/101"};
        {title:"Fix",state:"OPEN",labels:[{name:$label}],headRefOid:$head,
-        body:("<!-- vecta-hotfix-acceptance:start -->" + ({schema:"example.hotfix-acceptance/v1",status:"passed",accepted_by:"验收用户",accepted_head_sha:$acc,evidence:"验收用户 verified the fix in production"}|tojson) + "<!-- vecta-hotfix-acceptance:end -->"),
+        body:("<!-- vecta-hotfix-acceptance:start -->" + ({schema:"example.hotfix-acceptance/v1",status:"passed",accepted_by:$accepted_by,accepted_head_sha:$acc,evidence:"fixture verified the fix"}|tojson) + "<!-- vecta-hotfix-acceptance:end -->"),
         statusCheckRollup:($required|map(row(.;$gate)))}'
    fi ;;
  'pr merge') printf '%s\n' "$@" > "$LOG" ;;

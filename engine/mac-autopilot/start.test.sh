@@ -158,7 +158,7 @@ temp_home="$fixture/temp-home"
 caller_tmp="$fixture/caller-tmp"
 default_tmp="$(env -u AP_TMPDIR HOME="$temp_home" TMPDIR=/tmp bash -c 'uname() { printf "Linux\n"; }; stat() { printf "tmpfs\n"; }; source "$1/runtime-env.sh"; printf %s "$AP_TMPDIR"' _ "$script_dir")"
 caller_tmp_actual="$(env HOME="$temp_home" TMPDIR=/tmp AP_TMPDIR="$caller_tmp" bash -c 'uname() { printf "Linux\n"; }; stat() { printf "tmpfs\n"; }; source "$1/runtime-env.sh"; printf %s "$AP_TMPDIR"' _ "$script_dir")"
-[[ -n "$default_tmp" && "$default_tmp" != *vecta* && "$caller_tmp_actual" == "$caller_tmp" ]] || fail 'runtime temp path did not use a target-neutral default and caller override'
+[[ "$default_tmp" == "$temp_home/.zf-tmp" && "$caller_tmp_actual" == "$caller_tmp" ]] || fail 'runtime temp path did not use the configured default and caller override'
 
 # worker 继承本机测试库地址；显式给出的 PGTEST_URL 优先。
 [[ "$(env -u PGTEST_URL bash -c 'source "$1/runtime-env.sh"; printf %s "$PGTEST_URL"' _ "$script_dir")" == postgresql://example@127.0.0.1:5432/postgres ]] || fail 'runtime env does not give workers the local test Postgres'
