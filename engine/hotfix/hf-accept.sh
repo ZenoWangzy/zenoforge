@@ -20,7 +20,8 @@ person=$(jq -r '.acceptance.person' <<<"$data")
 target=$(jq -r '.acceptance.target' <<<"$data")
 target_env=$(jq -r '.acceptance.target_env // ""' <<<"$data")
 repo_env=$(jq -r '.acceptance.repo_env // ""' <<<"$data")
-repo=$ZF_REPO_DIR
+target_repo=$ZF_REPO_DIR
+repo=$target_repo
 [[ -z $repo_env ]] || repo=${!repo_env:-$repo}
 if [[ -n $target_env ]] && ! jq -e '.acceptance.target? != null' "$AGENT_HOME/hotfix.json" >/dev/null 2>&1; then
   target=${!target_env:-$target}
@@ -28,6 +29,8 @@ fi
 log=${HF_ACCEPT_LOG:-$AGENT_HOME/logs/hf-accept-$(date -u +%Y%m%dT%H%M%SZ).log}
 resolved_repo=$repo
 if physical_repo=$(cd -- "$repo" 2>/dev/null && pwd -P); then resolved_repo=$physical_repo; fi
+resolved_target_repo=$target_repo
+if physical_target_repo=$(cd -- "$target_repo" 2>/dev/null && pwd -P); then resolved_target_repo=$physical_target_repo; fi
 live_checkout=
 if physical_checkout=$(cd -- "$AGENT_HOME/checkout" 2>/dev/null && pwd -P); then live_checkout=$physical_checkout; fi
 if ! harness_head=$(git -C "$repo" rev-parse HEAD 2>/dev/null); then harness_head=; fi
@@ -46,9 +49,7 @@ refuse_acceptance() {
   record_attempt 3 "${HF_ACCEPT_SET:-full}-refused"
   exit 3
 }
-resolved_vecta_repo=
-if [[ -n ${VECTA_REPO_DIR:-} ]] && physical_vecta_repo=$(cd -- "$VECTA_REPO_DIR" 2>/dev/null && pwd -P); then resolved_vecta_repo=$physical_vecta_repo; fi
-if [[ ${HF_ACCEPT_SET:-full} == demo && -n $live_checkout && ( $resolved_repo == "$live_checkout" || $resolved_vecta_repo == "$live_checkout" ) ]]; then
+if [[ ${HF_ACCEPT_SET:-full} == demo && -n $live_checkout && ( $resolved_repo == "$live_checkout" || $resolved_target_repo == "$live_checkout" ) ]]; then
   refuse_acceptance "refusing demo acceptance from the live checkout: $live_checkout"
 fi
 if [[ ${HF_ACCEPT_SET:-full} == demo && -z ${HF_HARNESS_SHA:-} ]]; then
