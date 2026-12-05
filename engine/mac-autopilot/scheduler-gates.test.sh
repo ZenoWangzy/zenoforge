@@ -3626,7 +3626,9 @@ cpu_busy() { echo 100; }
 room_for issue-9 implement "" true false || fail 'a normal start was refused for CPU busy alone with ample memory'
 AUTOPI_DISPATCH_CPU_TARGET=85 room_for issue-9 implement "" true false && fail 'AUTOPI_DISPATCH_CPU_TARGET=85 did not defer a start at CPU 100'
 cpu_busy() { echo 0; }
-rm -f "$host_meminfo"; room_for issue-9 implement "" true false || fail 'a host without /proc/meminfo refused a normal start (the gate must stay off there)'
+rm -f "$host_meminfo"; : > "$A/scheduler.log"
+room_for issue-9 implement "" true false && fail 'a normal start was admitted without a readable host memory sample'
+grep -q 'host capacity:' "$A/scheduler.log" || fail 'missing host memory data left no host-capacity refusal'
 unset LUNA_PROC_MEMINFO LUNA_PROC_PSI_MEMORY LUNA_MIN LUNA_MAX LUNA_ADMIT_AVAIL_MB LUNA_CPU_TARGET
 eval "$host_runs_fn"; eval "$host_cpu_fn"
 
