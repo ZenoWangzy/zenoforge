@@ -370,7 +370,7 @@ model_policy_mark_started() {
         .ci_head_sha,.ci_jobs,.ci_attempt)
       end | .run.implement_started_attempt = (.attempts // 0)"
   fi
-  state_merge "$n" "if .model_policy.unit == \"$unit\" and .model_policy.active.unit == \"$unit\" then if .model_policy.active.model_started == true then . else .model_policy.active.model_started = true | .model_policy.active.model_started_at = (now | todate)$implement_marker$budget_patch end else . end" || return $?
+  state_merge "$n" "if .model_policy.unit == \"$unit\" and .model_policy.active.unit == \"$unit\" then if .model_policy.active.model_started == true then . else .model_policy.active.model_started = true | .model_policy.active.model_started_at = (now | todate)$budget_patch end$implement_marker else . end" || return $?
   [ "$unit" != implement ] || efficiency_metrics_sync_issue_lifecycle "$n"
 }
 

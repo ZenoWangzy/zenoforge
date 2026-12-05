@@ -512,6 +512,7 @@ $question" || { blocker_root_fail "needs-info comment failed for #$n"; return 1;
             route_advisor_after_reset=1
           fi
           action=needs-advisor
+          reason_class=product-decision
         fi
         ;;
     esac
