@@ -320,4 +320,73 @@ ci_cancelled rerun-1 2201 "$s1" "Pipeline suites"
 [[ "$(grep -c 'ci cancel-rerun unit=' "$LOG")" == 1 ]] && grep -Fq "ci cancel-rerun unit=rerun-1 head=$s1 run=11" "$LOG" \
   || { echo "ci-admission-draft-starve.test.sh: only the admission-cancelled rerun should be counted: $(grep 'cancel-rerun' "$LOG")" >&2; exit 1; }
 
-echo 'ci-admission-draft-starve.test.sh: pass (one-pass draft admission, 3-tick starvation alert, slot_sync budget, path lookup bounds, station lock, pause and bound verified)'
+starve_fixture draft-proof-gap
+head="$head1"
+pr=4921
+branch="agent/issue-$pr"
+report="$supervisor/review-$pr.md"
+printf '%s\n' 'VERDICT: NOT_READY' '' '```review-findings' '{"findings":[],"dispositions":[]}' '```' > "$report"
+printf '%s\n' '{"required":["Required CI gates"],"current_regression":"","legacy_regression":[]}' > "$REQUIRED_PR_CHECKS_FILE"
+TICK_PRS="$(command jq -cn --arg h "$head" --arg b "$branch" --argjson pr "$pr" \
+  '[{number:$pr,headRefName:$b,headRefOid:$h,isDraft:true,labels:[{name:"agent/ci-gated"}],body:"",baseRefName:"main",mergeable:"MERGEABLE"}]')"
+GATED_OF=(); GATED_CENSUS_LOADED=false; GATED_SLOT=(); READIED_PRS=()
+DRAFT_PROOF_ROWS='[{"name":"Required CI gates","bucket":"skipping"}]'
+repair_check_rows() { printf '%s' "$DRAFT_PROOF_ROWS"; }
+command jq -cn --arg h "$head" --arg b "$branch" --arg report "$report" --arg pr "$pr" \
+  '{units:[{id:"draft-proof",pr:($pr|tonumber),branch:$b,lane:"pr",stage:"repair-pending",review_report:$report,
+    reviewed_sha:$h,reviewed_pr_head:$h,review_findings:[{block:"ok",findings:[],all_findings:[]}],
+    history:[{stage:"review-request-changes",result:$h},{stage:"repair-delivered"},
+      {stage:"repair-no-push",result:("head " + $h + " unchanged after repair")}]}]}' > "$UNITS"
+draft_unit="$(command jq -c '.units[0]' "$UNITS")"
+draft_ci_proof_pending draft-proof "$draft_unit" \
+  || { echo 'ci-admission-draft-starve.test.sh: a draft with only skipped required gates was not held for CI' >&2; exit 1; }
+command jq -e --arg h "$head" '.units[0] | .stage == "repair-pending" and .ci_draft_proof_wait_head == $h' "$UNITS" >/dev/null \
+  || { echo 'ci-admission-draft-starve.test.sh: the CI proof wait was not recorded on the unchanged head' >&2; exit 1; }
+ci_admission
+[[ "$ready_calls" == 1 ]] || { echo "ci-admission-draft-starve.test.sh: CI-only proof gap did not ready exactly one draft (calls=$ready_calls)" >&2; exit 1; }
+command jq -e --arg h "$head" '.units[0] | .stage == "repair-pending" and .approved_sha == null
+  and .ci_draft_proof_started_head == $h and .ci_draft_proof_wait_head == $h' "$UNITS" >/dev/null \
+  || { echo 'ci-admission-draft-starve.test.sh: CI admission changed review or merge approval state' >&2; exit 1; }
+DRAFT_PROOF_ROWS='[{"name":"Required CI gates","bucket":"pass"}]'
+draft_unit="$(command jq -c '.units[0]' "$UNITS")"
+draft_ci_proof_pending draft-proof "$draft_unit" \
+  || { echo 'ci-admission-draft-starve.test.sh: completed CI proof was not handled before repair dispatch' >&2; exit 1; }
+command jq -e '.units[0] | .stage == "review-pending" and .ci_draft_proof_wait_head == null
+  and .reviewed_sha == null and .approved_sha == null' "$UNITS" >/dev/null \
+  || { echo 'ci-admission-draft-starve.test.sh: completed CI proof did not return the unit to review' >&2; exit 1; }
+
+command jq --arg h "$head" --arg next "$head2" \
+  '.units[0] |= (.stage="repair-pending" | .ci_draft_proof_wait_head=$h | .ci_draft_proof_started_head=$h
+    | .reviewed_sha=$h | .reviewed_pr_head=$h
+    | .history=[{stage:"review-request-changes",result:$h},{stage:"repair-delivered"},
+      {stage:"repair-no-push",result:("head " + $h + " unchanged after repair")}])' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
+TICK_PRS="$(command jq -cn --arg h "$head2" --arg b "$branch" --argjson pr "$pr" \
+  '[{number:$pr,headRefName:$b,headRefOid:$h,isDraft:true,labels:[{name:"agent/ci-gated"}],body:"",baseRefName:"main",mergeable:"MERGEABLE"}]')"
+draft_unit="$(command jq -c '.units[0]' "$UNITS")"
+draft_ci_proof_pending draft-proof "$draft_unit" \
+  || { echo 'ci-admission-draft-starve.test.sh: a moved proof head was not handled' >&2; exit 1; }
+command jq -e '.units[0] | .stage == "review-pending" and .ci_draft_proof_wait_head == null
+  and .reviewed_sha == null and .reviewed_pr_head == null' "$UNITS" >/dev/null \
+  || { echo 'ci-admission-draft-starve.test.sh: a moved head was admitted without a fresh review' >&2; exit 1; }
+
+printf '%s\n' 'VERDICT: NOT_READY' '' '```review-findings' \
+  '{"findings":[{"id":"F1","severity":"P1","file":"src/app.test.ts","line":1,"rule":"Test proof","status":"unverified","summary":"A test-only finding remains open.","introduced_by":"candidate","base_evidence":"The base lacks this proof.","rerun_command":"bash src/app.test.sh","rerun_output":"Not run"}],"dispositions":[]}' \
+  '```' > "$report"
+TICK_PRS="$(command jq -cn --arg h "$head" --arg b "$branch" --argjson pr "$pr" \
+  '[{number:$pr,headRefName:$b,headRefOid:$h,isDraft:true,labels:[{name:"agent/ci-gated"}],body:"",baseRefName:"main",mergeable:"MERGEABLE"}]')"
+command jq --arg h "$head" \
+  '.units[0] |= (.ci_draft_proof_wait_head=null | .ci_draft_proof_started_head=null
+    | .review_findings=[{block:"ok",findings:[{id:"F1",severity:"P1",file:"src/app.test.ts",line:1,rule:"Test proof",status:"unverified"}],
+      all_findings:[{id:"F1",severity:"P1",file:"src/app.test.ts",line:1,rule:"Test proof",status:"unverified"}]}]
+    | .history=[{stage:"review-request-changes",result:$h},{stage:"repair-delivered"},
+      {stage:"repair-no-push",result:("head " + $h + " unchanged after repair")}])' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
+TICK_PRS="$(command jq -cn --arg h "$head" --arg b "$branch" --argjson pr "$pr" \
+  '[{number:$pr,headRefName:$b,headRefOid:$h,isDraft:true,labels:[{name:"agent/ci-gated"}],body:"",baseRefName:"main",mergeable:"MERGEABLE"}]')"
+DRAFT_PROOF_ROWS='[{"name":"Required CI gates","bucket":"skipping"}]'
+draft_unit="$(command jq -c '.units[0]' "$UNITS")"
+draft_ci_proof_pending draft-proof "$draft_unit" \
+  && { echo 'ci-admission-draft-starve.test.sh: an unverified test finding was routed away from repair' >&2; exit 1; }
+command jq -e '.units[0] | .stage == "repair-pending" and .ci_draft_proof_wait_head == null' "$UNITS" >/dev/null \
+  || { echo 'ci-admission-draft-starve.test.sh: an unverified test finding was not left on the repair path' >&2; exit 1; }
+
+echo 'ci-admission-draft-starve.test.sh: pass (draft starvation, skipped-check CI admission, source/test finding repair, slot bounds and station guards verified)'
