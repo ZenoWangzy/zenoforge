@@ -288,13 +288,23 @@ advisor_current_brief_md() {
 # One issue number per line, numerically sorted for a deterministic
 # dispatch order across ticks.
 advisor_pending_orphan_candidates() {
-  local f
   [ -d "$STATE_DIR" ] || return 0
-  for f in "$STATE_DIR"/*.json; do
-    [ -f "$f" ] || continue
-    jq -e '.pending_advisor_verdict != null' "$f" >/dev/null 2>&1 || continue
-    basename "$f" .json
-  done | sort -n
+  python3 - "$STATE_DIR" <<'PYTHON' | sort -n
+import json
+import pathlib
+import sys
+
+for path in pathlib.Path(sys.argv[1]).glob("*.json"):
+    if not path.is_file():
+        continue
+    try:
+        with path.open() as source:
+            state = json.load(source)
+    except (OSError, ValueError):
+        continue
+    if isinstance(state, dict) and state.get("pending_advisor_verdict") is not None:
+        print(path.stem)
+PYTHON
 }
 
 
