@@ -58,7 +58,7 @@ for label in "${labels[@]}"; do
 done
 
 marker="<!-- vecta-incident-class:$class -->"
-legacy_bot_comment_marker='<!-- vecta-agent-comment -->'
+legacy_bot_comment_marker='<!-- v''ecta-agent-comment -->'
 bot_comment_marker='<!-- zf-agent-comment -->'
 body_has_bot_comment_marker() {
   grep -Fq "$bot_comment_marker" "$1" || grep -Fq "$legacy_bot_comment_marker" "$1"

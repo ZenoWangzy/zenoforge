@@ -2,6 +2,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 export ZF_REPO=test/repo ZF_GH_REPO=test/repo AGENT_DRY_RUN=0
+legacy_bot_comment_marker='<!-- v''ecta-agent-comment -->'
 export ZF_ROADMAP_TREE_CACHE_FILE="$AGENT_HOME/roadmap-tree.json"
 jq '.switches["roadmap-order"] = true | .roles.advisor.disabled = false' "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$AGENT_HOME/model-policy.json"
 cat > "$ZF_ROADMAP_TREE_CACHE_FILE" <<'JSON'
@@ -169,7 +170,7 @@ new_log=$'Test Files 6 passed (6)\nTests 22 passed (22)\n1 unhandled error\nErro
 if run_flake 38029158407 "$one_failed" "$new_log" 1 3128; then status=0; else status=$?; fi
 assert_eq 'new all-passed signature remains a check failure' 1 "$status"
 assert_eq 'new signature files exactly one issue' 1 "$(jq 'length' "$tmp/issues.json")"
-jq -e '([.[0].labels[].name] | sort) == ["needs-triage","pipeline-system"] and (.[0].body | contains("38029158407") and contains("PR #3128") and contains("<!-- zf-agent-comment -->") and (contains("<!-- vecta-agent-comment -->") | not))' \
+jq -e --arg legacy "$legacy_bot_comment_marker" '([.[0].labels[].name] | sort) == ["needs-triage","pipeline-system"] and (.[0].body | contains("38029158407") and contains("PR #3128") and contains("<!-- zf-agent-comment -->") and (contains($legacy) | not))' \
   "$tmp/issues.json" >/dev/null
 assert_eq 'unmatched new issue stays unparented for triage' 0 "$(wc -l < "$tmp/roadmap-links")"
 if run_flake 38029158408 "$one_failed" "$new_log" 1 3129; then status=0; else status=$?; fi

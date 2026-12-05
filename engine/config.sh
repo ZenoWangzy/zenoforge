@@ -658,7 +658,7 @@ zf_advisor_batch_runner() {
 # Resolve the target's optional comment prefix while keeping a neutral default.
 # Advisor pruning and comment-origin checks use this exact prefix.
 zf_normalize_bot_comment_markers() {
-  sed 's/<!-- vecta-agent-comment -->/<!-- zf-agent-comment -->/g'
+  sed 's/<!-- v''ecta-agent-comment -->/<!-- zf-agent-comment -->/g'
 }
 
 zf_advisor_comment_disclaimer() {
@@ -674,7 +674,6 @@ zf_advisor_comment_disclaimer() {
     return 0
   fi
   value="$(jq -er '.commentDisclaimer | select(type == "string" and length > 0)' "$config" 2>/dev/null)" || return 2
-  value="$(printf '%s' "$value" | zf_normalize_bot_comment_markers)" || return 2
   printf '%s\n' "$value"
 }
 

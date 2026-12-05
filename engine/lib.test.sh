@@ -1898,6 +1898,14 @@ assert_false "a reporter's GitHub quote-reply embeds the marker but does not STA
 Yes, that's the department key I meant — please retry."
 
 assert_eq "bot comments use the neutral marker" '<!-- zf-agent-comment -->' "$BOT_COMMENT_MARKER"
+assert_true "legacy bot comments remain recognizable" \
+  comment_is_bot "$BOT_DISCLAIMER_LEGACY
+Some brief triage note."
+assert_false "a quote reply to a legacy bot comment remains human" \
+  comment_is_bot "> $BOT_DISCLAIMER_LEGACY
+> Some brief triage note.
+
+Yes, that's the department key I meant — please retry."
 
 # --- expected_packages_collide: the derived package-exclusion predicate ----
 # (replaces the old finish-first collision branch — see issue-pipeline.sh)
@@ -6436,8 +6444,9 @@ assert_true "worktree lifecycle: an empty path is a no-op" \
 # incident this closes). run-advisor-batch.test.sh's scenario J covers the
 # SAME behavior end-to-end through the batch wrapper's real prompt; these
 # are the unit-level checks on the shared functions themselves.
-APOC_ISSUE="$(jq -nc --arg d "$BOT_DISCLAIMER" '{number: 1, comments: [
+APOC_ISSUE="$(jq -nc --arg d "$BOT_DISCLAIMER" --arg legacy "$BOT_DISCLAIMER_LEGACY" '{number: 1, comments: [
   {body: ($d + "\n\nguarded-brief banner")},
+  {body: ($legacy + "\n\nlegacy guarded-brief banner")},
   {body: "不对，这张票的范围理解错了。"},
   {body: ($d + "\n\nrelabel notice")}
 ]}')"
@@ -6448,6 +6457,8 @@ assert_contains "advisor_prune_own_comments: the genuine human comment survives"
   "$APOC_OUT" "范围理解错了"
 assert_not_contains "advisor_prune_own_comments: neither bot comment survives" \
   "$APOC_OUT" "guarded-brief banner"
+assert_not_contains "advisor_prune_own_comments: the legacy bot comment is also removed" \
+  "$APOC_OUT" "legacy guarded-brief banner"
 
 APOC_EMPTY_LIST="$(advisor_prune_own_comments '{"number":1,"comments":[]}')"
 assert_eq "advisor_prune_own_comments: an already-empty comment list stays empty, no crash" \
