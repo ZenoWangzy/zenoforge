@@ -157,14 +157,14 @@ issue_has_live_unit() {
 # dedup record, no local state needed, survives this script being
 # reinstalled or its cooldown dir being wiped.
 issue_comment_has_marker() {
-  local n="$1" marker="$2" bodies
+  local n="$1" marker="$2" legacy_marker="$3" bodies
   # Captured first, then grepped -- see check_dispatch_stall()'s own
   # comment on why a live `producer | grep -q` pipe under `set -o
   # pipefail` is unsafe (grep exiting early on its first match can SIGPIPE
   # the still-writing producer, and pipefail then reports the whole
   # pipeline as failed even though grep matched).
   bodies="$(gh api "repos/$REPO/issues/$n/comments" --paginate --jq '.[].body' 2>/dev/null || true)"
-  grep -qF "$marker" <<< "$bodies"
+  grep -qF -e "$marker" -e "$legacy_marker" <<< "$bodies"
 }
 
 # =============================================================================
@@ -192,7 +192,7 @@ check_advisor_ruled_at_regression() {
 }
 
 heal_advisor_ruled_at_regression() {
-  local n="$1" marker="<!-- vecta-supervisor-heal-advisor-ruled-at -->"
+  local n="$1" marker="<!-- zf-supervisor-heal-advisor-ruled-at -->" legacy_marker="<!-- vecta-supervisor-heal-advisor-ruled-at -->"
   [ "$MODE" = "act" ] || return 0
   # 2026-09-16 fix: this mutated (state_merge + a comment) an on-hold ticket
   # -- a human's explicit pause has to hold at every action boundary that
@@ -200,7 +200,7 @@ heal_advisor_ruled_at_regression() {
   # gate. Fails closed the same direction is_on_hold()'s own callers do.
   is_on_hold "$n" && { echo "supervise-pipeline: #$n is on-hold, leaving it for a human" >&2; return 0; }
   issue_has_live_unit "$n" && { echo "supervise-pipeline: #$n has a live unit right now, leaving it for that leg" >&2; return 0; }
-  issue_comment_has_marker "$n" "$marker" && return 0
+  issue_comment_has_marker "$n" "$marker" "$legacy_marker" && return 0
   # 2026-09-16 fix, same class as route_to_advisor()/route_to_recut()
   # (lib.sh): check the clear before posting the "already healed" comment.
   # Posting it unconditionally on a failed clear is worse than the plain
