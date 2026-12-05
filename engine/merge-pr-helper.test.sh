@@ -85,7 +85,7 @@ assert_refusal_class "PR CI has not completed all required test checks for $sha"
 PR_HEAD="$sha"
 PR_CHECKS='[]'
 PR_CI_ROLLUP='[]'
-PR_BODY=$'## prior-art\nFollows required status checks: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches\n'
+PR_BODY=$'## prior-art\nFollows required status checks: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches\nLive evidence: stacked-parent: applied\n'
 PR_FILES='["tools/quick-land.sh"]'
 PR_FILE_STATUSES='[]'
 PR_META='{"title":"fixture","body":""}'
@@ -341,6 +341,7 @@ PR_FILES_VIEW_DOWN=0
 PR_FILES='["tools/quick-land.sh"]'
 # Stacked child: deleting the parent's head branch closes open PRs based on it, so the child is retargeted before the merge.
 PR_CHILDREN='[{"number":21}]'
+PR_CHECKS='[{"name":"suites (0)","bucket":"pass"}]'
 : > "$fixture/gh-calls"
 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1 || fail "stacked parent did not merge: $(cat "$fixture/check-output")"
 [[ "$(cat "$fixture/gh-calls")" == *$'edit:pr edit 21 --base main\nmerge:pr merge 17 --squash --delete-branch --match-head-commit '"$PR_HEAD"$''* ]] \
@@ -355,6 +356,7 @@ if merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'a fail
 ! grep -q '^merge:' "$fixture/gh-calls" || fail 'a failed child retarget reached merge'
 PR_EDIT_ERROR=
 PR_CHILDREN='[]'
+PR_FILES='["tools/pin-fail-triage.sh"]'
 PR_CHECKS='[{"name":"cla","bucket":"fail"},{"name":"unit","bucket":"fail"},{"name":"CI","bucket":"pending"}]'
 : > "$fixture/gh-calls"
 if ZF_MERGE_OVERRIDE=cla merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then
@@ -447,6 +449,7 @@ expect_prior_art_refusal 'mixed test and source PR' 'has no "## prior-art" secti
 PR_FILES='[]'
 expect_prior_art_refusal 'empty file list' 'has no "## prior-art" section'
 PR_FILES='["tools/quick-land.sh"]'
+PR_CHECKS='[{"name":"suites (0)","bucket":"pass"}]'
 [[ "$(sort -u "$fixture/cancelled")" == 7 ]] || fail "merged PR's unfinished run was not the one cancelled"
 # A red ratchet refuses only the PR that grew the file (#214 reddened main this way).
 (
@@ -666,7 +669,7 @@ PR_CI_ROLLUP="$(ci_rollup | jq -c 'map(if .name == "cli" then del(.workflowName)
 expect_receipt_refusal 'required CheckRun without workflow' 'missing required checks: cli'
 PR_CI_ROLLUP="$(ci_rollup | jq -c 'map(select(.name != "cli"))')"
 expect_receipt_refusal 'missing cli' 'missing required checks: cli'
-PR_FILES='["tools/quick-land.sh"]'
+PR_FILES='["tools/pin-fail-triage.sh"]'
 PR_ENGINE_JOBS="$(jq -cn --arg sha "$PR_HEAD" '{total_count:4,jobs:([{id:999,run_id:1234,head_sha:$sha,run_attempt:1,name:"select",status:"completed",conclusion:"success"}] + [range(0;3) | {id:(1000 + .),run_id:1234,head_sha:$sha,run_attempt:1,name:"suites (\(.))",status:"completed",conclusion:"success"}])}')"
 PR_CI_ROLLUP="$(ci_rollup | jq -c '[.[] | select(.name == "cla" or .name == "suites (0)" or .name == "suites (1)" or .name == "suites (2)")]')"
 expect_receipt_merge 'selected suites 0-2 without a CLI gate file'
@@ -1006,7 +1009,7 @@ echo 'PASS merge helper requires same-head PR CI test checks, refuses failed or 
 
 # GraphQL refuses `gh pr checks` under a shared-account rate limit: the checks come from REST check runs and statuses for the head.
 PR_GRAPHQL_DOWN=1
-PR_REST_RUNS='{"check_runs":[{"name":"unit","check_suite":{"id":11},"status":"completed","conclusion":"success","started_at":"2026-11-12T10:00:00Z"}]}'
+PR_REST_RUNS='{"check_runs":[{"name":"unit","check_suite":{"id":11},"status":"completed","conclusion":"success","started_at":"2026-11-12T10:00:00Z"},{"name":"suites (0)","check_suite":{"id":11},"status":"completed","conclusion":"success","started_at":"2026-11-12T10:00:00Z"}]}'
 PR_REST_ACTIONS='{"workflow_runs":[{"check_suite_id":11,"name":"checks","id":5,"status":"completed"}]}'
 PR_REST_STATUS='{"statuses":[{"context":"cla","state":"success"}]}'
 : > "$fixture/gh-calls"

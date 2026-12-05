@@ -8,6 +8,7 @@ source "$script_dir/land-direct-main-policy.sh"
 fixture="$test_env_root/land-pin-preflight"
 engine_repo="$fixture/engine"
 live_artifact="$fixture/live"
+TIMEOUT_ARGS="$fixture/timeout.args"
 mkdir -p "$engine_repo/engine" "$engine_repo/.agents/skills/implement" "$engine_repo/tools" "$engine_repo/.zenoforge/build/pack" "$live_artifact/engine"
 
 fail() { printf 'land-pin-preflight.test.sh: %s\n' "$*" >&2; exit 1; }

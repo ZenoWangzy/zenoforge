@@ -505,6 +505,8 @@ assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
 ok 'configured product migration gate is staged from the target checkout'
 
 
+rm -rf -- "$product_gate_home/engine-pin-configs/$new_engine"
+printf '%s\n' "$old_engine" > "$product_gate_home/engine-pin"
 old_live_dry_agent="$tmp/old-live-dry-agent"
 old_live_dry_state="$old_live_dry_agent/state"
 old_live_dry_engine="$tmp/old-live-dry-engine"
