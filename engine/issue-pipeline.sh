@@ -495,7 +495,7 @@ consume_unit_memory_oom() {
     "$unit_name Result=oom-kill; killed by the per-unit memory cap ($current_cap). Capacity retry uses $retry_cap and does not consume a ticket attempt." 1 \
     || return 2
 
-  filter=".unit_memory_ooms.$stage = ((.unit_memory_ooms.$stage // 0) + 1) | del(.unit_results.$stage) | if .model_policy.active.unit == \"$stage\" then del(.model_policy.active) else . end"
+  filter=".unit_memory_ooms.$stage = ((.unit_memory_ooms.$stage // 0) + 1) | if .model_policy.active.unit == \"$stage\" and .model_policy.active.attempt_budget_charged == true and (.attempt_budget.attempts | type) == \"number\" then .attempt_budget.attempts = (if .attempt_budget.attempts > 0 then .attempt_budget.attempts - 1 else 0 end) | .attempt_budget.last_attempt = ((.attempt_budget.last_attempt // {}) + {refunded_at:(now|todate)}) else . end | del(.unit_results.$stage) | if .model_policy.active.unit == \"$stage\" then del(.model_policy.active) else . end"
   if [ "$stage" = implement ]; then
     filter+=' | .attempts = (if (.attempts // 0) > 0 then .attempts - 1 else 0 end)'
     state_merge_attempt_transition "$n" "$filter" || return 2
@@ -962,6 +962,7 @@ dispatch_policy_unit() {
   local prior step role identity glm_identity provider active_patch dispatch_status backoff_remaining recovery_status skipped_patch budget_result budget_state budget_calls budget_tokens
   shift 3
   [ "$#" -eq 0 ] || shift
+  issue_attempt_budget_admission "$n" || { dispatch_status=$?; [ "$dispatch_status" -eq 10 ] && return 78; return "$dispatch_status"; }
   budget_result="$(issue_spend_budget_status "$n")" || return 77
   IFS=$'\t' read -r budget_state budget_calls budget_tokens <<< "$budget_result"
   case "$budget_state" in
@@ -1082,14 +1083,13 @@ dispatch_policy_unit() {
   else
     dispatch_status=$?
     if [ "$dispatch_status" -eq 75 ] && [ "$bump" != 0 ]; then
-      state_merge_attempt_transition "$n" 'del(.model_policy.active) | .attempts = (if (.attempts // 0) > 0 then .attempts - 1 else 0 end)' || return 1
+      state_merge_attempt_transition "$n" 'if .model_policy.active.unit == "implement" and .model_policy.active.attempt_budget_charged == true and (.attempt_budget.attempts | type) == "number" then .attempt_budget.attempts = (if .attempt_budget.attempts > 0 then .attempt_budget.attempts - 1 else 0 end) | .attempt_budget.last_attempt = ((.attempt_budget.last_attempt // {}) + {refunded_at:(now|todate)}) else . end | del(.model_policy.active) | .attempts = (if (.attempts // 0) > 0 then .attempts - 1 else 0 end)' || return 1
     else
       state_merge "$n" 'del(.model_policy.active)' || true
     fi
     return "$dispatch_status"
   fi
 }
-
 
 # Hand agents query the GitNexus index; this per-tick dispatch keeps it fresh
 # even with triage paused (2026-10-09: 46 commits stale). It starts the unit on
@@ -1116,7 +1116,6 @@ dispatch_gitnexus_refresh() {
     return 1
   fi
 }
-
 # Defect 6, 2026-09-13 (#1094): the read side of the ask/read loop (see
 # notify.sh's Defect 6 comment for the ask side, run-triage.sh's needs-info
 # branch for where a thread id first gets recorded). Pull open needs-info
@@ -2701,6 +2700,7 @@ NEEDS_ADVISOR_IDS="$(while IFS= read -r advisor_id; do
     continue
   fi
   [ "$(issue_model_failure_backoff_remaining "$advisor_id")" -gt 0 ] && continue
+  advisor_retry_admission "$advisor_id" || continue
   printf '%s\n' "$advisor_id"
   (( ++advisor_selected < ADVISOR_SELECT_MAX )) || { echo "issue-pipeline: advisor selection stopped at $ADVISOR_SELECT_MAX tickets; the rest wait for the next batch" >&2; break; }
 done <<< "$NEEDS_ADVISOR_IDS")"

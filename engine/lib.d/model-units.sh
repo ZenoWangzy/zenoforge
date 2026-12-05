@@ -77,7 +77,7 @@ model_policy_record_failure() {
     reason_json="$(jq -n --rawfile value "$reason_file" '$value')"
     evidence_json="$(jq -n --rawfile value "$evidence_file" '$value')"
     rm -f -- "$reason_file" "$evidence_file"
-    state_merge_attempt_transition "$n" ".model_policy = (.model_policy // {}) | .model_policy.retry_note = $retry_patch | .model_policy.failure |= (if type == \"object\" then .same_failure_streak = 0 else . end) | .last_failure_reason = $reason_json | .last_failure_tail = $evidence_json | .same_failure_streak = 0 | .attempts = (if $refund_attempt == 1 and (.attempts // 0) > 0 then .attempts - 1 else (.attempts // 0) end) | del(.model_policy.active)" \
+    state_merge_attempt_transition "$n" ".model_policy = (.model_policy // {}) | .model_policy.retry_note = $retry_patch | .model_policy.failure |= (if type == \"object\" then .same_failure_streak = 0 else . end) | .last_failure_reason = $reason_json | .last_failure_tail = $evidence_json | .same_failure_streak = 0 | .attempts = (if $refund_attempt == 1 and (.attempts // 0) > 0 then .attempts - 1 else (.attempts // 0) end) | if $refund_attempt == 1 and (.model_policy.active.unit == \"implement\" or .model_policy.active.unit == \"recut\") and .model_policy.active.attempt_budget_charged == true and (.attempt_budget.attempts | type) == \"number\" then .attempt_budget.attempts = (if .attempt_budget.attempts > 0 then .attempt_budget.attempts - 1 else 0 end) | .attempt_budget.last_attempt = ((.attempt_budget.last_attempt // {}) + {refunded_at:(now|todate)}) else . end | del(.model_policy.active)" \
       || return 1
     if [ "$provider_kind" = codex-binary-missing ] || [ "$provider_kind" = agent-tool-exit-127 ]; then
       echo "model_policy: #$n $step hit $provider_kind at $stage; kept the rung and refunded attempt" >&2
@@ -346,7 +346,11 @@ model_policy_begin_unit() {
 
 
 model_policy_mark_started() {
-  local n="$1" unit="$2" implement_marker="" implement_sha="" implement_sha_json=null
+  local n="$1" unit="$2" implement_marker="" implement_sha="" implement_sha_json=null budget_patch="" unit_json
+  if [ "$unit" = recut ]; then
+    unit_json="$(jq -nc --arg unit "$unit" '$unit')" || return 1
+    budget_patch=" | .attempt_budget = (.attempt_budget // {}) | .attempt_budget.attempts = (if (.attempt_budget.attempts | type) == \"number\" then .attempt_budget.attempts + 1 else ((.attempts // 0) + 1) end) | .attempt_budget.last_attempt = {unit:$unit_json,step:(.model_policy.step // \"\"),at:(now|todate)} | .model_policy.active.attempt_budget_charged = true"
+  fi
   if [ "$unit" = implement ]; then
     if [ "$#" -ge 3 ]; then
       implement_sha="$3"
@@ -366,7 +370,7 @@ model_policy_mark_started() {
         .ci_head_sha,.ci_jobs,.ci_attempt)
       end | .run.implement_started_attempt = (.attempts // 0)"
   fi
-  state_merge "$n" "if .model_policy.unit == \"$unit\" and .model_policy.active.unit == \"$unit\" then .model_policy.active.model_started = true | .model_policy.active.model_started_at = (now | todate)$implement_marker else . end" || return $?
+  state_merge "$n" "if .model_policy.unit == \"$unit\" and .model_policy.active.unit == \"$unit\" then if .model_policy.active.model_started == true then . else .model_policy.active.model_started = true | .model_policy.active.model_started_at = (now | todate)$implement_marker$budget_patch end else . end" || return $?
   [ "$unit" != implement ] || efficiency_metrics_sync_issue_lifecycle "$n"
 }
 

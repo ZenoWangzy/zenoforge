@@ -966,7 +966,7 @@ state_merge_attempt_transition() {
 
 state_attempts() { state_read "$1" | jq -r '.attempts // 0'; }
 
-
+state_attempt_budget_attempts() { state_read "$1" | jq -er '(.attempt_budget.attempts // .attempts // 0) | select(type == "number" and . >= 0 and . == floor)'; }
 # state_requeue <n> -- start a new implement episode for an issue.
 # Keep the state reset and queue-label transition together so a requeue cannot
 # leave the old conclude rung attached to fresh work.
@@ -990,7 +990,7 @@ state_requeue() {
   esac
   initial="$(model_policy initial-step)" || return 1
   initial_json="$(jq -nc --arg step "$initial" '$step')" || return 1
-  filter="$patch | .model_policy as \$old | .attempts = 0 | .requeued_at = (now | todate) | .model_policy = {unit:\"implement\",step:$initial_json,history:((\$old.history // []) + (if ((\$old.unit // \"\") != \"\" or (\$old.step // \"\") != \"\") then [{unit:\$old.unit,step:\$old.step,failure:\$old.failure,advisor_decision:\$old.advisor_decision,completed_at:(now|todate),requeued:true}] else [] end))}"
+  filter="(.attempt_budget.attempts // .attempts // 0) as \$budget_attempts | $patch | .attempt_budget = ((.attempt_budget // {}) + {attempts:\$budget_attempts}) | .model_policy as \$old | .attempts = 0 | .requeued_at = (now | todate) | .model_policy = {unit:\"implement\",step:$initial_json,history:((\$old.history // []) + (if ((\$old.unit // \"\") != \"\" or (\$old.step // \"\") != \"\") then [{unit:\$old.unit,step:\$old.step,failure:\$old.failure,advisor_decision:\$old.advisor_decision,completed_at:(now|todate),requeued:true}] else [] end))}"
   [ "$release_hold" != release-hold ] || filter+=" | .hold = null | .hold_released_at = (now | todate)"
   issue_transition "$n" ready-for-agent "$reason" "$filter" 0 "" "" 0 "$expected_hold" || return $?
   if [ "$release_hold" = release-hold ] && [[ "${ZF_AGENT_NAME:-}" =~ ^(supervisor|hand-) ]]; then
@@ -1004,18 +1004,18 @@ state_requeue() {
 
 
 refund_implement_attempt() {
-  state_merge_attempt_transition "$1" '.attempts = (if (.attempts // 0) > 0 then (.attempts - 1) else 0 end)'
+  state_merge_attempt_transition "$1" '.attempts = (if (.attempts // 0) > 0 then (.attempts - 1) else 0 end) | if .model_policy.active.unit == "implement" and .model_policy.active.attempt_budget_charged == true and (.attempt_budget.attempts | type) == "number" then .attempt_budget.attempts = (if .attempt_budget.attempts > 0 then .attempt_budget.attempts - 1 else 0 end) | .attempt_budget.last_attempt = ((.attempt_budget.last_attempt // {}) + {refunded_at:(now|todate)}) | .model_policy.active.attempt_budget_charged = false else . end'
 }
 
 
-state_bump_attempts() { state_merge "$1" '.attempts = ((.attempts // 0) + 1)'; }
+state_bump_attempts() { state_merge "$1" '.attempts = ((.attempts // 0) + 1) | if .model_policy.active.unit == "implement" then .attempt_budget = (.attempt_budget // {}) | .attempt_budget.attempts = (if (.attempt_budget.attempts | type) == "number" then .attempt_budget.attempts + 1 else .attempts end) | .attempt_budget.last_attempt = {unit:"implement",step:(.model_policy.step // ""),at:(now|todate)} | .model_policy.active.attempt_budget_charged = true else . end'; }
 
 # state_unbump_attempts: give back one attempt, floored at zero. Only for a
 # failure the TICKET did not cause -- a provider-wide quota window is the
 # case this exists for (note_provider_quota_exhausted). Never use it to forgive
 # a run that actually tried and failed; the give-up budget is what stops a
 # ticket cycling forever, and quietly refunding real attempts would remove it.
-state_unbump_attempts() { state_merge_attempt_transition "$1" '.attempts = (if (.attempts // 0) > 0 then (.attempts - 1) else 0 end)'; }
+state_unbump_attempts() { state_merge_attempt_transition "$1" '.attempts = (if (.attempts // 0) > 0 then (.attempts - 1) else 0 end) | if .model_policy.active.unit == "implement" and .model_policy.active.attempt_budget_charged == true and (.attempt_budget.attempts | type) == "number" then .attempt_budget.attempts = (if .attempt_budget.attempts > 0 then .attempt_budget.attempts - 1 else 0 end) | .attempt_budget.last_attempt = ((.attempt_budget.last_attempt // {}) + {refunded_at:(now|todate)}) | .model_policy.active.attempt_budget_charged = false else . end'; }
 
 
 # --- concluding a run: an account of itself, never a park with a label ------
