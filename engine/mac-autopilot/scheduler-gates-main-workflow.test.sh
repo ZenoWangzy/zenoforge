@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# 复发守卫（2026-11-04 vecta main 384831fce1 红一下午无人发现）：merge_gate.main_workflow 配置了替代门禁
-# 工作流（产品仓库删掉 pipeline-suites.yml 后配它必需的 "CI"）时——门禁随配置激活（不因 pipeline-suites.yml
-# 缺席退役），run 只查配置的工作流；红 main 给一条点名 SHA + 失败 job 的 GATE 告警并走既有 main-red 路径
-# （首红重跑一次排 infra、重跑后仍红开 fix-forward 直落单元、回退后不代派 pipeline-suites.yml）；
-# 绿 main 不产生任何红告警/单元；缺 run 走既有 missing 处理（GATE unknown、流水线 PR 挂起）。
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/test-scheduler-gates-fixture.sh"

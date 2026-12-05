@@ -523,6 +523,7 @@ assert RB.CRITERIA[RB.FAILED][2:4] == (0, 1) and RB.FAILED_14D not in RB.CRITERI
 CHECK
 # 持续 3 小时 UNHEALTHY 才开 issue；同一指标 6 小时内不重复；恢复后清掉记录
 mkdir -p "$test_env_root/bin"; : > "$test_env_root/gh.calls"
+legacy_bot_comment_marker='<!-- v''ecta-agent-comment -->'
 cat > "$test_env_root/roadmap-tree.json" <<'JSON'
 {"roots":[{"number":900,"title":"the product Roadmap","state":"OPEN","labels":["roadmap"],"children":[{"number":3279,"title":"开发流水线与运行稳定","state":"OPEN","milestone":"开发流水线与运行稳定","labels":["roadmap-theme"],"children":[{"number":3309,"title":"自动派发与规则校验持续可靠","state":"OPEN","labels":["roadmap-epic"],"children":[]}]}]}]}
 JSON
@@ -571,6 +572,8 @@ grep -q -- '--label pipeline-system --label priority:top' "$test_env_root/gh.cal
 grep -qF 'Fix the behaviour, not the metric (#4487)' "$ISSUE_CREATE_BODY" || fail "health issue body lacks the behaviour-first rule: $(cat "$ISSUE_CREATE_BODY")"
 grep -qF 'If a root-cause ticket already covers it, link this issue there and close it here' "$ISSUE_CREATE_BODY" || fail "health issue body lacks the root-cause ticket routing rule"
 grep -qF "metric's definition or bounds is a fix only when the metric itself is proven wrong, with that evidence in the PR" "$ISSUE_CREATE_BODY" || fail "health issue body lacks the metric-change evidence rule"
+grep -qF '<!-- zf-agent-comment -->' "$ISSUE_CREATE_BODY" || fail 'health issue lacks the neutral bot-comment marker'
+! grep -qF "$legacy_bot_comment_marker" "$ISSUE_CREATE_BODY" || fail 'health issue retains the legacy bot-comment marker'
 grep -qF 'api repos/example-maintainer/example-repo/issues/3309/sub_issues' "$test_env_root/gh.calls" || fail 'pipeline-health issue was not placed under the pipeline-system epic'
 nh 2026-10-19T17:00:00Z
 [[ "$(grep -c 'issue create.*release.hotpatch_blockers' "$test_env_root/gh.calls"):$(grep -c 'issue comment' "$test_env_root/gh.calls")" == 1:0 ]] || fail 'metric re-filed inside 6 hours'

@@ -57,8 +57,14 @@ for label in "${labels[@]}"; do
   [[ "$label" =~ ^[[:alnum:]][[:alnum:]_:-]{0,49}$ ]] || { usage; exit 64; }
 done
 
-marker="<!-- vecta-incident-class:$class -->"
-if grep -Eq '<!--[[:space:]]*vecta-incident-class:' "$body_file"; then
+marker="<!-- zf-incident-class:$class -->"
+legacy_marker="<!-- v""ecta-incident-class:$class -->"
+legacy_bot_comment_marker='<!-- v''ecta-agent-comment -->'
+bot_comment_marker='<!-- zf-agent-comment -->'
+body_has_bot_comment_marker() {
+  grep -Fq "$bot_comment_marker" "$1" || grep -Fq "$legacy_bot_comment_marker" "$1"
+}
+if grep -Eq '<!--[[:space:]]*(vecta|zf)-incident-class:' "$body_file"; then
   echo "pipeline-issue-upsert: body must not supply its own class marker" >&2
   exit 64
 fi
@@ -120,8 +126,8 @@ jq -e 'type == "array" and all(.[]; (.number | type) == "number")' <<< "$issues"
   exit 1
 }
 
-matches="$(jq -c --arg marker "$marker" \
-  '[.[] | select((.body // "") | contains($marker))] | sort_by(.number)' <<< "$issues")"
+matches="$(jq -c --arg marker "$marker" --arg legacy_marker "$legacy_marker" \
+  '[.[] | select((.body // "") | (contains($marker) or contains($legacy_marker)))] | sort_by(.number)' <<< "$issues")"
 existing="$(jq -r '.[0].number // empty' <<< "$matches")"
 if [[ -n "$existing" ]]; then
   release_issue_claim
@@ -129,7 +135,10 @@ if [[ -n "$existing" ]]; then
   comment_key="comment:$existing:$class"
   {
     printf 'Repeated occurrence for %s class `%s`.\n\n' "$lane" "$class"
-    cat -- "$body_file"
+    zf_normalize_bot_comment_markers < "$body_file"
+    if ! body_has_bot_comment_marker "$body_file"; then
+      printf '\n%s\n' "$bot_comment_marker"
+    fi
   } > "$repeated_body"
   if [[ "${ZF_COORD:-off}" == on ]]; then
     printf '\n\n<!-- zf-intent:%s -->\n' "$comment_key" >> "$repeated_body"
@@ -169,10 +178,10 @@ done
 
 new_body="$(mktemp)"
 {
-  cat -- "$body_file"
+  zf_normalize_bot_comment_markers < "$body_file"
   printf '\n\n%s\n' "$marker"
-  if ! grep -Fq '<!-- vecta-agent-comment -->' "$body_file"; then
-    printf '%s\n' '<!-- vecta-agent-comment -->'
+  if ! body_has_bot_comment_marker "$body_file"; then
+    printf '%s\n' "$bot_comment_marker"
   fi
 } > "$new_body"
 create_args=(gh issue create --repo "$repo")

@@ -214,8 +214,8 @@ $old_brief"
 advisor_prune_own_comments() {
   local issue_json="$1"
   [ -n "$issue_json" ] || issue_json='{}'
-  jq -c --arg prefix "$BOT_DISCLAIMER" \
-    '.comments |= ((. // []) | map(select((.body // "") | startswith($prefix) | not)))' \
+  jq -c --arg prefix "$BOT_DISCLAIMER" --arg legacy_prefix "$BOT_DISCLAIMER_LEGACY" \
+    '.comments |= ((. // []) | map(select(((.body // "") | (startswith($prefix) or startswith($legacy_prefix))) | not)))' \
     <<< "$issue_json"
 }
 
