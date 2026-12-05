@@ -838,7 +838,7 @@ runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:in_progress:
 run
 check "(ap) echoes the changed wait state" grep -Fxq "MAIN-RED-WAIT-NEWER test/zenoforge main red run ${failed:0:7} may be fixed by newer commit ${newer:0:7} while its run is in_progress" <<<"$out"
 check "(ap) writes a second alert when the wait state changes" alert_count_is 2
-check "(ap) records the changed wait state" alert_has in_progress
+check "(ap) records the changed wait state" grep -q 'MAIN-RED-WAIT-NEWER .* while its run is in_progress$' "$ZF_ALERTS_FILE"
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
