@@ -142,23 +142,26 @@ intake_closed_unit_noted() { # issue → 0 while the note covers the issue's cur
   [[ "$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$1.json" -r 'if (.closed_units_noted_at != null and .closed_units_noted_at == (.state_changed_at // "")) then "yes" else "no" end' 2>/dev/null)" == yes ]]
 }
 intake_closed_units_note() { # issue state_changed_at stages: the marker first, so a failed write is retried and a written one never repeats the supervisor note
-  local n="$1" at="$2" stages="$3" cap="$4" issue_state
-  issue_state="$(scheduler_issue_state_readonly "$n" 2>/dev/null)" || {
-    say "intake closed-units issue #$n: issue state unavailable before note; retry next tick"
-    return 0
-  }
-  if ! jqf -e --arg at "$at" --argjson cap "$cap" '
-    .state == "ready-for-agent" and .hold == null and (.attempts // 0) < $cap
-    and .external_deliverable.required != true and (.state_changed_at // "") == $at
-  ' <<<"$issue_state" >/dev/null; then
-    say "intake closed-units issue #$n: issue state changed before note; note skipped"
-    return 0
-  fi
-  if (source "$SCHEDULER_AGENT_LIB"; state_merge "$n" ".closed_units_noted_at = $(js "$at")"); then
-    (source "$SCHEDULER_AGENT_LIB"; supervisor_inbox_append closed-units "intake closed-units issue=#$n needs a ruling: all units $stages") \
-      || say "intake closed-units issue=#$n: supervisor note not written; the marker is set, so it is not retried"
+  local n="$1" at="$2" stages="$3" cap="$4" issue_state lock_fd status=0
+  if (
+    source "$SCHEDULER_AGENT_LIB" || exit 1
+    state_lock_take "$n" lock_fd || exit 1
+    issue_state="$(state_read "$n")" || exit 1
+    jqf -e --arg at "$at" --argjson cap "$cap" '
+      .state == "ready-for-agent" and .hold == null and (.attempts // 0) < $cap
+      and .external_deliverable.required != true and (.state_changed_at // "") == $at
+    ' <<<"$issue_state" >/dev/null || exit 11
+    state_merge "$n" ".closed_units_noted_at = $(js "$at")" __issue_transition_lock_held || exit 1
+    supervisor_inbox_append closed-units "intake closed-units issue=#$n needs a ruling: all units $stages" || exit 12
+  ); then
+    :
   else
-    say "intake closed-units issue=#$n: could not record the note; retry next tick"
+    status=$?
+    case "$status" in
+      11) say "intake closed-units issue #$n: issue state changed before note; note skipped" ;;
+      12) say "intake closed-units issue=#$n: supervisor note not written; the marker is set, so it is not retried" ;;
+      *) say "intake closed-units issue #$n: could not record the note; retry next tick" ;;
+    esac
   fi
 }
 intake_merged_refs_pr_for_issue() {
