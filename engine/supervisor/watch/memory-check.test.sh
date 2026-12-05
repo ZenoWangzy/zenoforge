@@ -12,8 +12,8 @@ prompt_worker="$fx/prompt-worker"
 fixture_home="$fx/home"
 fixture_repo="$fx/repository"
 live_policy="$fx/policy.json"
-home_policy="$fixture_home/policy.json"
-repository_policy="$fixture_repo/policy.json"
+home_policy="$fixture_home/.vecta-agent/founder-policy.json"
+repository_policy="$fixture_repo/.zenoforge/supervisor/founder-policy.json"
 cat > "$prompt_worker" <<'W'
 #!/usr/bin/env bash
 cp "$3" "$MC_PROMPT_CAPTURE"
@@ -37,8 +37,8 @@ grep -qF 'Live policy source unavailable for this run.' "$fx/unconfigured.prompt
 grep -qF 'Leave policy-dependent claims unverified' "$fx/unconfigured.prompt" || fail "unset policy source must leave dependent claims unverified"
 grep -qF 'do not treat a repository copy as authoritative' "$fx/unconfigured.prompt" || fail "unset policy source must reject repository copies as authority"
 for prompt in "$fx/configured.prompt" "$fx/unconfigured.prompt"; do
-  ! grep -qF "$home_policy" "$prompt" || fail "prompt contains a home policy fallback"
-  ! grep -qF "$repository_policy" "$prompt" || fail "prompt contains a repository policy fallback"
+  ! grep -qF "${home_policy#"$fixture_home"/}" "$prompt" || fail "prompt contains a home policy fallback"
+  ! grep -qF "${repository_policy#"$fixture_repo"/}" "$prompt" || fail "prompt contains a repository policy fallback"
 done
 
 missing_rc=0
