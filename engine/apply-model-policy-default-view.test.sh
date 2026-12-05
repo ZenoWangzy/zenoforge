@@ -80,8 +80,32 @@ if ! (
   echo "not ok - engine fallback was refused when origin/main has no target default: $(cat "$tmp/no-default-sync.log")" >&2
   exit 1
 fi
+[[ ! -e "$no_default_agent/supervisor-inbox" ]] \
+  || { echo 'not ok - skipping without a pending marker wrote an alert' >&2; exit 1; }
 cmp -s "$engine/model-policy.default.json" "$no_default_agent/model-policy.json" \
   || { echo 'not ok - syncing without a target default changed the live policy' >&2; exit 1; }
+no_default_repo_key="$(printf '%s\0' "$no_default_repo" | sha256sum)"
+no_default_repo_key="${no_default_repo_key%% *}"
+pending_marker="$no_default_agent/model-policy-apply-pending.$no_default_repo_key"
+printf '2026-01-01T00:00:00Z model-policy-apply-failed node=model-policy status=FAILED repo=%s reason=prior apply failed\n' \
+  "$no_default_repo" > "$no_default_agent/supervisor-inbox"
+: > "$pending_marker"
+if ! (
+  export ZF_REPO_DIR="$no_default_repo" ZF_ENGINE_DIR="$engine" ZF_PACK_DIR="$no_default_repo/engine"
+  export ZF_PACK_REL=engine ZF_CONFIG_ROOT="$no_default_repo/.zenoforge" ZF_ENGINE_LIVE="$engine" AGENT_HOME="$no_default_agent"
+  source "$engine/config.sh"
+  source "$engine/model-policy-fast-forward.sh"
+  sync_model_policy_default_after_fast_forward "$no_default_repo" "$no_default_agent"
+) > "$tmp/no-default-sync.log" 2>&1; then
+  echo "not ok - pending marker blocked the skip path: $(cat "$tmp/no-default-sync.log")" >&2
+  exit 1
+fi
+[[ ! -e "$pending_marker" ]] \
+  || { echo 'not ok - skipping with a pending marker did not clear it' >&2; exit 1; }
+ok_alerts="$(awk '/model-policy-apply-failed node=model-policy status=OK .*fallback skipped because origin\/main has no target default/ { count++ } END { print count + 0 }' \
+  "$no_default_agent/supervisor-inbox")"
+[[ "$ok_alerts" == 1 ]] \
+  || { echo 'not ok - skipping with a pending marker did not write one fallback-skip recovery alert' >&2; exit 1; }
 
 printf ' ' >> "$repo/.zenoforge/model-policy.default.json"
 if bash "$engine/apply-model-policy-default.sh" > "$tmp/apply.log" 2>&1; then
