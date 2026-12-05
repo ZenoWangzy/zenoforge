@@ -1,3 +1,4 @@
 {
-  "tools/sync-downstream-skills.sh": ["engine/sync-downstream-skills.test.sh"]
+  "tools/sync-downstream-skills.sh": ["engine/sync-downstream-skills.test.sh"],
+  "engine/related-tests.d/downstream-skills-sync.json": ["engine/focused-test-paths.test.mjs"]
 }
