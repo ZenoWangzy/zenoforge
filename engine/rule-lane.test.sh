@@ -145,7 +145,7 @@ git -C "$repo" remote add pin-source https://example.invalid/fixture-target.git
 mkdir -p "$repo/.zenoforge/state"
 cat > "$repo/.zenoforge/state/rule-files.json" <<'JSON'
 {
-  "schema": "vecta-rule-files/v1",
+  "schema": "fixture-target-rule-files/v1",
   "files": {
     ".zenoforge/state/target-rule.json": "target rule"
   }
@@ -154,21 +154,21 @@ JSON
 printf '{"rule":"base"}\n' > "$repo/.zenoforge/state/target-rule.json"
 git -C "$repo" add .zenoforge
 git -C "$repo" commit -q -m 'fixture: fixture-target target rule manifest'
-vecta_base="$(git -C "$repo" rev-parse HEAD)"
+target_base="$(git -C "$repo" rev-parse HEAD)"
 printf '{"rule":"edited"}\n' > "$repo/.zenoforge/state/target-rule.json"
 git -C "$repo" add .zenoforge/state/target-rule.json
 git -C "$repo" commit -q -m 'fixture: change a fixture-target target rule'
-vecta_head="$(git -C "$repo" rev-parse HEAD)"
-git -C "$repo" checkout --detach -q "$vecta_base"
+target_head="$(git -C "$repo" rev-parse HEAD)"
+git -C "$repo" checkout --detach -q "$target_base"
 if (cd -- "$repo" && ZF_AGENT_NAME=unit:agent/issue-probe ZF_REPO_DIR="$repo" ZF_ENGINE_DIR="$script_dir" \
-  ZF_CONFIG_ROOT="$repo/.zenoforge" bash "$rule_lane" "$vecta_base" "$vecta_head") > "$log" 2>&1; then
-  fail 'unit change to a Vecta target-rule file was accepted'
+  ZF_CONFIG_ROOT="$repo/.zenoforge" bash "$rule_lane" "$target_base" "$target_head") > "$log" 2>&1; then
+  fail 'unit change to a target-rule file was accepted'
 else
   status=$?
 fi
-[[ "$status" == 1 ]] || fail "Vecta target-rule rejection exited $status instead of 1"
+[[ "$status" == 1 ]] || fail "target-rule rejection exited $status instead of 1"
 grep -Fq 'rule-lane: decision=unit-reject refused=rule-files actor=unit:agent/issue-probe touched=1 files=.zenoforge/state/target-rule.json' "$log" \
-  || fail 'Vecta target manifest did not protect its rule file'
+  || fail 'target manifest did not protect its rule file'
 
 git -C "$repo" reset --hard -q "$base"
 git -C "$repo" clean -fdq
