@@ -21,12 +21,30 @@ test('finds added Vecta names in production engine files outside config defaults
     '+++ b/engine/ci-target-config.mjs',
     '@@ -0,0 +1 @@',
     "const CI_RUNNER_USER_DEFAULT = 'vecta-ci';",
+    'diff --git a/engine/config.sh b/engine/config.sh',
+    '--- a/engine/config.sh',
+    '+++ b/engine/config.sh',
+    '@@ -0,0 +1 @@',
+    "+SUPERVISOR_HEAL_ADVISOR_RULED_AT_LEGACY_MARKER_DEFAULT='vecta-supervisor-heal-advisor-ruled-at'",
   ].join('\n');
 
   assert.deepEqual(findForbiddenVectaNames(diff), [
     'engine/new-runner.mjs: vecta-new-runner',
     'engine/new-runner.mjs: vecta-prefixed',
   ]);
+});
+
+test('accepts legacy marker config defaults but rejects other Vecta literals in config.sh', () => {
+  const diff = [
+    'diff --git a/engine/config.sh b/engine/config.sh',
+    '--- a/engine/config.sh',
+    '+++ b/engine/config.sh',
+    '@@ -0,0 +2 @@',
+    "+SUPERVISOR_HEAL_ADVISOR_RULED_AT_LEGACY_MARKER_DEFAULT='vecta-supervisor-heal-advisor-ruled-at'",
+    "+OTHER_MARKER='<!-- vecta-unconfigured-marker -->'",
+  ].join('\n');
+
+  assert.deepEqual(findForbiddenVectaNames(diff), ['engine/config.sh: vecta-unconfigured-marker']);
 });
 
 test('accepts the Python release-unit default but rejects other literals in tput-watch', () => {
