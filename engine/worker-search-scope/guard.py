@@ -204,7 +204,7 @@ def grep_roots(values):
                 recursive = True
             i += 1
             continue
-        if options_enabled and value in {"--recursive", "--dereference-recursive"}:
+        if options_enabled and value.startswith(("--rec", "--dereference-r")):
             recursive = True
             i += 1
             continue
