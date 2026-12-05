@@ -123,16 +123,17 @@ supervisor_arbiter_refresh_pr() {
   set_unit "$id" ".pr=$number | .branch=$(js "$live_branch")"
 }
 supervisor_issue_hold_park() {
-  local id="$1" issue="$2" raw="$3" key holder kind release expires condition note current
+  local id="$1" issue="$2" raw="$3" key holder kind release expires condition note current issue_hold
   jqf -e '.state == "on-hold" and (.hold | type) == "object" and (.hold.holder // "") != "scheduler-stop-loss"' <<<"$raw" >/dev/null || return 1
   key="$(jqf -c '.hold | {holder:(.holder // "unknown"),kind:(.kind // "unknown"),release_condition:(.release_condition // ""),expires_at:(.expires_at // ""),created_at:(.created_at // "")}' <<<"$raw")" || return 1
   holder="$(jqf -r '.holder' <<<"$key")"; kind="$(jqf -r '.kind' <<<"$key")"
   release="$(jqf -r '.release_condition' <<<"$key")"; expires="$(jqf -r '.expires_at' <<<"$key")"
   condition="issue #$issue is no longer held by another owner (previous holder=$holder kind=$kind; release condition: $release; expires=$expires)"
   note="issue #$issue is held by $holder ($kind); waiting for its release condition: $release"
+  issue_hold="$(jqf -cn --argjson issue "$issue" --argjson key "$key" '{issue:$issue,key:$key}')" || return 2
   current="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // empty' "$UNITS")" || return 2
   if jqf -e --argjson key "$key" '.stage == "parked" and .parked_reason == "issue-held" and .issue_hold.key == $key' <<<"$current" >/dev/null; then return 0; fi
-  set_unit "$id" "$(hist supervisor-issue-held "$note") | .stage=\"parked\" | .parked_reason=\"issue-held\" | .unpark_condition=$(js "$condition") | .issue_hold={issue:$issue,key:$key} | .note=$(js "$note") | del(.hold_wait)" \
+  set_unit "$id" "$(hist supervisor-issue-held "$note") | .stage=\"parked\" | .parked_reason=\"issue-held\" | .unpark_condition=$(js "$condition") | .issue_hold=$issue_hold | .note=$(js "$note") | del(.hold_wait)" \
     && say "supervisor hold unit=$id issue=#$issue holder=$holder kind=$kind: parked until its release condition" || return 2
 }
 supervisor_issue_hold_unpark_one() {
