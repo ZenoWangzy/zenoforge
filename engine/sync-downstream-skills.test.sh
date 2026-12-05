@@ -43,7 +43,7 @@ description: fixture skill
 ---
 $body
 EOF
-  printf '---\nname: ub-mode\n---\n' > "$release/engine/vendor/ub-mode/SKILL.md"
+  printf '%s\n' '---' 'name: ub-mode' '---' > "$release/engine/vendor/ub-mode/SKILL.md"
   cp "$tool_source" "$release/tools/sync-downstream-skills.sh"
   chmod +x "$release/tools/sync-downstream-skills.sh"
 }
