@@ -17,8 +17,12 @@ cleanup_channel_convergence_test() {
 }
 trap cleanup_channel_convergence_test EXIT
 
-mkdir -p "$release_source"
-git -C "$repo_root" archive HEAD engine .agents/skills | tar -x -C "$release_source"
+mkdir -p "$release_source/.agents/skills"
+git -C "$repo_root" archive HEAD engine | tar -x -C "$release_source"
+while IFS= read -r -d '' skill_dir; do
+  [[ -f "$skill_dir/SKILL.md" ]] || continue
+  cp -a -- "$skill_dir" "$release_source/.agents/skills/"
+done < <(find "$repo_root/.agents/skills" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
 git -C "$release_source" init -q --initial-branch=main
 git -C "$release_source" config user.name 'release fixture'
 git -C "$release_source" config user.email 'release-fixture@example.invalid'
