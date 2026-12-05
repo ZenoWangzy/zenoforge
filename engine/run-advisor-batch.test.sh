@@ -37,10 +37,6 @@ ZF_CONFIG_ROOT="$target" ZF_PACK_DIR="$pack" bash -c '
   ! grep -Fq "pack batch prompt" "$(advisor_prompt_file batch)"
 ' _ "$script_dir"
 
-# PR #189 made every poll persist provider incident diagnostics before the
-# status handling, so advisor_batch_poll_provider_job() now calls
-# advisor_batch_capture_provider_diagnostics(); extract both real functions
-# and give the capture step the tick globals production sets.
 eval "$(sed -n '/^advisor_batch_capture_provider_diagnostics() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 eval "$(sed -n '/^advisor_batch_poll_provider_job() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 source "$script_dir/lib.sh"
