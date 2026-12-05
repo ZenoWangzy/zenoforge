@@ -5,31 +5,45 @@ import { fileURLToPath } from 'node:url';
 import { validateReservedRunners } from './ci-reserved-runners.mjs';
 import { ciTargetConfig } from './ci-target-config.mjs';
 
+function indentation(line) {
+  return line.match(/^\s*/)[0].length;
+}
+
 export function workflowSelectors(source) {
   const jobs = {};
   const lines = source.split(/\r?\n/);
   let jobsIndent;
   let job;
+  let jobIndent;
+  let jobFieldsIndent;
   for (const [index, line] of lines.entries()) {
-    const indent = line.match(/^\s*/)[0].length;
+    const indent = indentation(line);
     if (/^\s*jobs:[ \t]*(?:#.*)?$/.test(line) && (jobsIndent === undefined || indent <= jobsIndent)) {
       jobsIndent = indent;
       job = undefined;
+      jobIndent = undefined;
+      jobFieldsIndent = undefined;
       continue;
     }
     if (jobsIndent === undefined) continue;
     if (line.trim() && indent <= jobsIndent) {
       jobsIndent = undefined;
       job = undefined;
+      jobIndent = undefined;
+      jobFieldsIndent = undefined;
       continue;
     }
-    if (indent === jobsIndent + 2) {
-      job = line.match(/^\s*([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(?:#.*)?$/)?.[1];
+    const entry = line.match(/^\s*([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(?:#.*)?$/);
+    if (entry && (jobIndent === undefined || indent <= jobIndent)) {
+      job = entry[1];
+      jobIndent = indent;
+      jobFieldsIndent = undefined;
       continue;
     }
+    if (job && indent > jobIndent && jobFieldsIndent === undefined) jobFieldsIndent = indent;
     const match = line.match(/^(\s*)runs-on:[ \t]*(.*)$/);
     if (!match) continue;
-    assert.ok(indent === jobsIndent + 4 && job, `line ${index + 1}: runs-on has no named job`);
+    assert.ok(indent === jobFieldsIndent && job, `line ${index + 1}: runs-on has no named job`);
     const selector = match[2].trim();
     const labels = selector
       ? selector.startsWith('[') && selector.endsWith(']')
@@ -47,8 +61,13 @@ function scalarSelector(value, job) {
   if (selector.startsWith('[') || selector.endsWith(']')) {
     assert.fail(`${job}: unsupported runs-on selector`);
   }
-  if ((selector.startsWith('"') && selector.endsWith('"')) ||
-      (selector.startsWith("'") && selector.endsWith("'"))) return selector.slice(1, -1);
+  if (selector.startsWith('"') || selector.startsWith("'")) {
+    assert.ok(selector.endsWith(selector[0]), `${job}: unsupported runs-on selector`);
+    const label = selector.slice(1, -1);
+    assert.ok(label, `${job}: unsupported runs-on selector`);
+    return label;
+  }
+  assert.ok(!selector.endsWith('"') && !selector.endsWith("'"), `${job}: unsupported runs-on selector`);
   return selector;
 }
 
@@ -69,9 +88,9 @@ function blockSelectorLabels(lines, start, indent, job) {
   const labels = [];
   for (const line of lines.slice(start)) {
     if (!line.trim() || line.trimStart().startsWith('#')) continue;
-    const lineIndent = line.match(/^\s*/)[0].length;
-    if (lineIndent <= indent) break;
+    const lineIndent = indentation(line);
     const item = line.match(/^\s*-\s*(.+?)\s*$/);
+    if (lineIndent < indent || (lineIndent === indent && !item)) break;
     assert.ok(item, `${job}: unsupported runs-on selector`);
     labels.push(scalarSelector(item[1], job));
   }
