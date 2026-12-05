@@ -124,4 +124,50 @@ before="$(jq -c '.units' "$UNITS")"
 rc=0; rule_entry issue-6302 waiver 6302 "owner: limit" "" "" owner >/dev/null 2>&1 || rc=$?
 [[ "$rc" == 64 ]] || fail "waiver without a size waiver must return 64, got $rc"
 [[ "$(jq -c '.units' "$UNITS")" == "$before" ]] || fail "waiver without a size waiver must leave the unit unchanged"
+
+eval "_real_$(declare -f set_unit)"
+set_unit() {
+  _real_set_unit "$@"
+  printf '%s\n' "$1" >> "$fixture/size-recut-order"
+  if [[ "${size_recut_jump:-0}" == 1 && "$1" == "${size_recut_jump_unit:-issue-9001}" ]]; then
+    size_recut_jump=0
+    SECONDS=$((SECONDS + 1000))
+  fi
+}
+jq -n '{units:[9001,9002,9003] | map({id:("issue-"+tostring),issue:.,branch:("agent/issue-"+tostring),stage:"blocked-external",size_recut_pending:true,history:[]})}' > "$UNITS"
+printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/9001.json"
+printf '%s\n' '{"state":"on-hold","hold":{"kind":"stop-loss"}}' > "$AGENT_HOME/state/9002.json"
+printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/9003.json"
+printf '%s\n' '{"workers":[]}' > "$WORKERS"
+: > "$fixture/size-recut-order"
+size_recut_jump=1 SIZE_RECUT_RECONCILE_SECONDS=10 reconcile_size_recuts
+[[ "$(cat "$fixture/size-recut-order")" == issue-9001 ]] || fail "the first timed walk must finish only its first unit"
+[[ "$(field issue-9001 .stage)" == implement-pending && "$(field issue-9001 '.size_recut_pending // false')" == false ]] \
+  || fail "the first unit must leave the pending list after the timeout"
+[[ "$(jq -r 'if type == "object" then .unit_id // empty else empty end' "$A/.size-recut-cursor")" == issue-9002 ]] \
+  || fail "the cursor must store the next unit identity"
+: > "$fixture/size-recut-order"
+reconcile_size_recuts
+[[ "$(cat "$fixture/size-recut-order")" == $'issue-9002\nissue-9003' ]] \
+  || fail "membership changes before the saved unit must resume by identity: $(cat "$fixture/size-recut-order")"
+[[ "$(field issue-9002 .stage)" == parked && "$(field issue-9003 .stage)" == implement-pending ]] \
+  || fail "the resumed walk must handle each remaining eligible unit"
+
+jq -n '{units:[9011,9012,9013] | map({id:("issue-"+tostring),issue:.,branch:("agent/issue-"+tostring),stage:"blocked-external",size_recut_pending:true,history:[]})}' > "$UNITS"
+printf '%s\n' '{"state":"on-hold","hold":{"kind":"stop-loss"}}' > "$AGENT_HOME/state/9011.json"
+printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/9012.json"
+printf '%s\n' '{"state":"ready-for-agent"}' > "$AGENT_HOME/state/9013.json"
+: > "$fixture/size-recut-order"
+size_recut_jump_unit=issue-9011
+size_recut_jump=1 SIZE_RECUT_RECONCILE_SECONDS=10 reconcile_size_recuts
+[[ "$(cat "$fixture/size-recut-order")" == issue-9011 ]] || fail "the second timed walk must finish only its first unit"
+set_unit issue-9012 '.stage="implement-pending" | del(.size_recut_pending)'
+: > "$fixture/size-recut-order"
+reconcile_size_recuts
+[[ "$(cat "$fixture/size-recut-order")" == issue-9013 && "$(field issue-9011 .stage)" == parked \
+    && "$(field issue-9013 .stage)" == implement-pending ]] \
+  || fail "a removed cursor unit must advance past an earlier pending unit: $(cat "$fixture/size-recut-order")"
+unset size_recut_jump_unit
+eval "$(declare -f _real_set_unit | sed '1s/^_real_//')"
+unset -f _real_set_unit
 echo "size-recut-cap.test.sh: ok"
