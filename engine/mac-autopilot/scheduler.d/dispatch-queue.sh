@@ -49,7 +49,7 @@ migrate_direct_main_units_to_pr() {
 # checkout_pr_head 拒绝检出时（本地分支带未推送的修复提交）：分支严格领先 PR head 且含 origin/main 没有的提交就快进推送，
 # 下一拍评审新 head；只有分叉分支转 supervisor 并写明两个 head，瞬时失败静默返回、下一拍重试（row 553，issue-6965 循环 3 h）。
 recover_local_ahead_head() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run recover_local_ahead_head "$@"; return $?; fi
-  local id=$1 wt=$2 pr_head=$3 branch=$4 local_head push_out; if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$(unit_field "$id" '.pr // empty')" "$(unit_field "$id" '.issue // empty')"; then return 1; fi
+  local id=$1 wt=$2 pr_head=$3 branch=$4 local_head push_out pr_num; if declare -F aged_pr_reserved >/dev/null 2>&1 && aged_pr_reserved "$(unit_field "$id" '.pr // empty')" "$(unit_field "$id" '.issue // empty')"; then return 1; fi
   local_head="$(git -C "$wt" rev-parse -q --verify "refs/heads/$branch^{commit}" 2>/dev/null || true)"
   # 下面四种情况 checkout_pr_head 没有拒绝分支，失败是瞬时的（拉取失败、PR head 刚被推动）：静默返回，下一拍重试。
   [[ "$local_head" =~ $SHA_RE && "$local_head" != "$pr_head" ]] || return 1
@@ -58,7 +58,7 @@ recover_local_ahead_head() { if [[ -z "${AGED_PR_ADMISSION_FD:-}" ]] && declare 
     || git -C "$wt" merge-base --is-ancestor "$local_head" refs/remotes/origin/main 2>/dev/null; then
     return 1
   fi
-  # 分支严格领先 PR head 且有 origin/main 没有的提交：快进推送。
+  if ! pr_branch_writer_gate "$id" "$(unit_field "$id" '.pr // empty')" "$pr_head"; then [[ -z "$(git -C "$wt" status --porcelain)" ]] || return 1; pr_num="$(unit_field "$id" '.pr // empty')"; git check-ref-format "refs/autopi/local-ahead/$id/$local_head" >/dev/null 2>&1 || return 1; checkout_pr_head "$wt" "$pr_num" "$pr_head" "$pr_head" || return 1; git -C "$wt" update-ref "refs/autopi/local-ahead/$id/$local_head" "$local_head" && git -C "$wt" update-ref "refs/heads/$branch" "$pr_head" "$local_head" && git -C "$wt" checkout -q "$branch" || return 1; say "review checkout restored teammate-owned PR head=$pr_head; preserved local head=$local_head unit=$id"; return 0; fi
   if ! git -C "$wt" merge-base --is-ancestor "$pr_head" "$local_head" 2>/dev/null; then
     # 分叉：既不在 PR head 之上，也不在 origin/main 之内，会每拍循环，只有这种情况转 supervisor。
     to_supervisor "$id" "PR head $pr_head unavailable: local $branch $local_head diverged from the PR head and from origin/main"
@@ -467,7 +467,7 @@ dispatch_pending_pass() {
           [[ -n "$branch" ]] && set_unit "$id" ".branch=$(js "$branch")"
         fi
         dmark branch_lookup
-        [[ -n "$branch" ]] || { say "repair-pending unit=$id: PR branch unavailable"; continue; }
+        [[ -n "$branch" ]] || { say "repair-pending unit=$id: PR branch unavailable"; continue; }; pr_head=""; if [[ "$pr_num" =~ ^[1-9][0-9]*$ ]]; then pr_head="$(tick_pr_head "$pr_num")"; [[ "$pr_head" =~ $SHA_RE ]] || { say "repair-pending unit=$id: PR head unavailable"; continue; }; fi; pr_branch_writer_gate_for_branch "$id" "$branch" "$pr_head" || continue
         wt=""
         if [[ "$pr_num" =~ ^[0-9]+$ ]]; then
           dcapture wt size_admission pre_dispatch_pr_admission "$id" "$branch" "$pr_num" "repair-pending before dispatch" || { dispatch_skip size-admission; continue; }
@@ -530,7 +530,7 @@ $(implement_report_sections)
 $(decision_scope "$u")"
         if [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]]; then prompt="你是 the product 流水线的 rebase worker。当前目录是隔离 clone：${wt}（分支 ${branch}）。只处理该 PR 与 origin/main 的冲突。$(matt_method_rule "$wt") 先看 git stash list；若有 autopilot: kept before redispatch，先 git stash pop 恢复。运行 git fetch origin main 和 git rebase origin/main，按两边意图解决冲突，不做无关改动或 merge commit；不能安全解决就记录原因并停止。不运行任何测试文件或套件；只运行静态检查，检查 git status 和 diff，然后 ${deliver}。PR CI runs the tests and provides the receipt. 不要改主 checkout、合并 PR、改 GitHub 状态或部署。将结果、验证命令与退出码、交付 SHA 写入 $SUP/${rep} 的 ## decision-log。"; failure="$prompt"; fi
         sha=""
-        dmark prompt
+        pr_head=""; if [[ "$pr_num" =~ ^[1-9][0-9]*$ ]]; then pr_head="$(tick_pr_head "$pr_num")"; [[ "$pr_head" =~ $SHA_RE ]] || { dispatch_skip branch-ownership; continue; }; fi; pr_branch_writer_gate_for_branch "$id" "$branch" "$pr_head" || { dispatch_skip branch-ownership; continue; }; dmark prompt
         dispatch_if_room "$id" "repair" "repair" "${rep%.md}.worker.log" "$rep" \
           "$PICK_MODEL" "$PICK_EFFORT" "$prompt$(sweep_rule "$u")$(supervisor_rule "$u")" "$sha" "$wt" "" "$failure" "$u" false "$PICK_PROVIDER" "$PICK_HARD" "$PICK_REASON" "$PICK_ROUTE_PROVIDER" && [[ -n "$pr_num" ]] && repair_demote "$id" "$pr_num" "$branch"
         dmark dispatch; true ;;
@@ -746,7 +746,7 @@ $(feature_verification_prompt "$lane" "$feature_brief")
 
 $deliver"
         sha=""
-        dmark prompt
+        pr_head=""; if [[ "$pr_num" =~ ^[1-9][0-9]*$ ]]; then pr_head="$(tick_pr_head "$pr_num")"; [[ "$pr_head" =~ $SHA_RE ]] || { dispatch_skip branch-ownership; continue; }; fi; pr_branch_writer_gate_for_branch "$id" "$branch" "$pr_head" || { dispatch_skip branch-ownership; continue; }; dmark prompt
         dispatch_rc=0
         dispatch_if_room "$id" "implement" "implement" "${rep%.md}.worker.log" "$rep" \
           "$PICK_MODEL" "$PICK_EFFORT" "$prompt" "$sha" "$wt" "" "$prompt" "$u" false "$PICK_PROVIDER" "$PICK_HARD" "$PICK_REASON" "$PICK_ROUTE_PROVIDER" || dispatch_rc=$?

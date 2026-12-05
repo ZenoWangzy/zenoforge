@@ -77,6 +77,7 @@ done
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+pr_branch_writer_gate() { return 0; }
 SCHED_LOCK_HELD=true
 fail() { printf 'tick-census.test.sh: %s\n' "$*" >&2; exit 1; }
 open_calls() { awk 'index($0, "pulls?state=open&per_page=100") {n++} END {print n+0}' "$TEST_GH_CALLS"; }

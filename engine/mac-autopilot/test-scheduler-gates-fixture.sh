@@ -74,6 +74,7 @@ export LUNA_SLOTS="$fixture/luna-slots"; mkdir -p "$LUNA_SLOTS"
 export CODEX_SESSIONS_DIR="$fixture/sessions"
 export GH_KEY_CACHE_DIR="$fixture/gh-key-cache"
 export ZF_TEST_EVIDENCE_LEDGER="$sup/test-evidence.jsonl"
+export ZF_AGENT_GIT_USER_EMAIL=zenoforge-agent@users.noreply.github.com
 # Existing state-machine fixtures intentionally use synthetic check names. The scheduler must select this target override.
 mkdir -p "$fixture/repo/.zenoforge/mac-autopilot"
 export REQUIRED_PR_CHECKS_FILE="$fixture/repo/.zenoforge/mac-autopilot/required-pr-checks.json"

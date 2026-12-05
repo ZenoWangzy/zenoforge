@@ -80,6 +80,7 @@ git() {
 mt_calls() { wc -l < "$fixture/mt-calls"; }
 mt_max_active() { cat "$fixture/mt-max-active"; }
 gh() { [[ "$1 $2" == 'pr view' ]] && { printf ' %s' "$3" >> "$fixture/gh-views"; printf 'UNKNOWN %s\n' "$(head_of "agent/issue-$3" 2>/dev/null || true)"; return 0; }; return 1; }
+pr_branch_writer_gate() { return 0; }
 tick_prs() { TICK_PRS="$(cat "$fixture/prs.json")"; printf '%s' "$TICK_PRS"; }
 
 # unit rows: id pr branch stage [extra jq object]

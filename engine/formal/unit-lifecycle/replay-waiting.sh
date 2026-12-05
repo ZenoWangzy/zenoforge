@@ -86,6 +86,7 @@ pick() { PICK_MODEL=replay-model; PICK_EFFORT=max; PICK_PROVIDER=codex; PICK_HAR
 matt_method_rule() { :; }
 footprint_convoy_alert() { :; }
 tick_pr_head() { printf '%040d\n' 1; }
+pr_branch_writer_gate() { return 0; }
 start_silent_breaker() { return 0; }
 coord_remote_enabled() { return 1; }
 coord_new_owner() { printf 'fixture\n'; }

@@ -118,6 +118,8 @@ CODEX_MODEL='' check_dispatch review gpt-6-luna codex gpt-6-luna configured
   git() { return 0; }
   matt_method_rule() { :; }
   set_unit() { printf '%s\n' "$2" >> "$fixture/self-fix-updates"; }
+  tick_pr_head() { printf '%040d\n' 123; }
+  pr_branch_writer_gate() { return 0; }
   dispatch_if_room() { [[ "$6" == gpt-6-luna ]] || fail "self-fix lost its selected model: $6"; }
   : > "$fixture/self-fix-updates"
   self_fix_dispatch "$unit" || fail 'self-fix dispatch failed'

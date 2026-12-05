@@ -23,6 +23,8 @@ dispatch_live_prime() { :; }
 tick_prs_changed() { :; }
 dispatch_capacity_free() { return 0; }
 tick_prs_prime() { :; }
+tick_pr_head() { printf '%040d\n' 2022; }
+pr_branch_writer_gate() { return 0; }
 ready_changes_requested_sweep() { :; }
 dispatch_why_load() { :; }
 advisor_harvest() { :; }
@@ -43,7 +45,7 @@ dispatch_if_room() {
 }
 seed() {
   jq -n --arg sid "$sid" --arg branch "$branch" --arg dir "$fixture/repo" --arg out "$out" \
-    '{units:[{id:"issue-2022",issue:2022,stage:"review-pending",lane:"pr",branch:$branch,
+    '{units:[{id:"issue-2022",issue:2022,pr:2022,stage:"review-pending",lane:"pr",branch:$branch,
       self_fix_pending:true,self_fix_active:false,self_check_status:"red",self_check_output:$out,
       self_check_workdir:$dir,self_check_return_stage:"review-pending",self_check_fixes:0,
       implement_model:"gpt-6-luna",implement_effort:"max",implement_provider:"codex",

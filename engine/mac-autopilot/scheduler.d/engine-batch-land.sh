@@ -46,9 +46,10 @@ merge_lane_pin_update() {
 }
 
 engine_batch_land() {
-  local repo script merge_root limit max_prs mtimeout deadline fd list n head draft mergeable try out rc refusal_class landed=0 skipped=0
+  local repo script merge_root limit max_prs mtimeout deadline fd list n head draft mergeable try out rc refusal_class landed=0 skipped=0 GH_REPO
   [[ "$(jqf -r '.engine_batch_land.enabled // false' <<<"$CFG")" == true ]] || return 0
   repo="$(jqf -r '.engine_batch_land.repo // "ZenoWangzy/zenoforge"' <<<"$CFG")"
+  GH_REPO="$repo"; export GH_REPO
   script="$(jqf -r '.engine_batch_land.merge_script // empty' <<<"$CFG")"
   limit="$(jqf -r '.engine_batch_land.limit_seconds // 240' <<<"$CFG")"; [[ "$limit" =~ ^[1-9][0-9]*$ ]] || limit=240
   max_prs="$(jqf -r '.engine_batch_land.max_per_pass // 5' <<<"$CFG")"; [[ "$max_prs" =~ ^[1-9][0-9]*$ ]] || max_prs=5
@@ -80,6 +81,7 @@ engine_batch_land() {
       mergeable="$(gh pr view "$n" -R "$repo" --json mergeable -q .mergeable 2>/dev/null)" || mergeable=UNKNOWN
     done
     if [[ "$mergeable" != MERGEABLE ]]; then say "engine batch land PR#$n skipped: mergeable=${mergeable:-unknown}"; skipped=$((skipped + 1)); continue; fi
+    if ! pr_branch_writer_gate "" "$n" "$head"; then say "engine batch land PR#$n skipped: branch ownership"; skipped=$((skipped + 1)); continue; fi
     rc=0; out="$(cd "$merge_root" && GH_REPO="$repo" timeout -k 10 "$mtimeout" bash "$script" "$n" "$head" 2>&1)" || rc=$?
     if (( rc == 0 )); then
       landed=$((landed + 1)); say "engine batch land PR#$n merged (head ${head:0:12})"

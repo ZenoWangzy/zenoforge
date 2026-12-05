@@ -220,7 +220,7 @@ ticket_budget_reason() { return 0; }; loop_rounds() { echo 0; }; blocking_body_d
 pick() { PICK_MODEL=fixture; PICK_EFFORT=high; return 0; }; footprint_room() { return 0; }
 ensure_clone() { printf '%s\n' "$ROOT"; }; resume_handoff_integration() { return 0; }; size_admission_write_start() { return 0; }
 verification_plan_for_state() { echo '{}'; }; verification_plan_brief() { echo focused; }; matt_method_rule() { :; }; decision_scope() { :; }
-live_workers() { echo 0; }; live_by_type() { echo 0; }; footprint_waiters_revalidate() { return 0; }; tick_prs_prime() { :; }
+live_workers() { echo 0; }; live_by_type() { echo 0; }; footprint_waiters_revalidate() { return 0; }; tick_prs_prime() { TICK_PRS='[]'; }
 dispatch() { started+=" $4"; mkdir "$SCHED_LOCK"; echo "$holder" > "$SCHED_LOCK/pid"; SECONDS=120; return 0; }
 dispatch_pending true >/dev/null 2>&1 || :
 [[ "$started" == " u0" ]] || fail "a worker started after the ledger wait was refused (started:$started)"
