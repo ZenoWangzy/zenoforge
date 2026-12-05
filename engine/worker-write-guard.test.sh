@@ -79,7 +79,7 @@ printf 'install source\n' > "$WORKTREE/install-source"
 refused "bash redirection into the deployment checkout is refused" \
   bash -c 'printf changed > "$1"' _ "$REGISTRY"
 refused "bash command-substitution redirection into the deployment checkout is refused" \
-  bash -c 'printf changed > "$(printf %s $1)"' _ "$REGISTRY"
+  bash -c 'printf changed > "$(printf %s "$1")"' _ "$REGISTRY"
 refused "sh redirection into the deployment checkout is refused" \
   sh -c 'printf changed > "$1"' _ "$REGISTRY"
 refused "tee into the deployment checkout is refused" tee "$GUARD_ROOT/tee.txt"

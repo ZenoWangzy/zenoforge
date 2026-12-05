@@ -93,5 +93,6 @@ if name == "sh":
     executable = shutil.which("bash", path=real_path)
     if executable is None:
         raise SystemExit(127)
-    command = ["bash", "--posix", *args]
+    environment["ZF_WORKER_WRITE_GUARD_POSIX_SH"] = "1"
+    command = ["bash", *args]
 os.execvpe(executable, command, environment)

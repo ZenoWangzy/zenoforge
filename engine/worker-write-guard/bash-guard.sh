@@ -1,5 +1,5 @@
 worker_write_guard_check_redirection() {
-  local command="$1" regex='(&>>|&>|>>|>\||<>|>)[[:space:]]*("[^"]*"|'\''[^'\'']*'\''|[^[:space:]]+)' target matched name replacement root char
+  local command="$1" regex='(&>>|&>|>>|>\||<>|>)[[:space:]]*("[^"]*"|"\$\([^)]*\)"|'\''[^'\'']*'\''|[^[:space:]]+)' target matched name replacement root char
   if [[ "$command" =~ ^[[:space:]]*(if[[:space:]]+)?\[\[ ]]; then command="${command#*]]}"; fi
   while [[ "$command" =~ $regex ]]; do
     target="${BASH_REMATCH[2]}"
@@ -51,3 +51,4 @@ if [[ -n "${ZF_WORKER_WRITE_GUARD_PREVIOUS_BASH_ENV:-}" \
   source "$ZF_WORKER_WRITE_GUARD_PREVIOUS_BASH_ENV"
   trap 'worker_write_guard_check_redirection "$BASH_COMMAND"' DEBUG
 fi
+[[ "${ZF_WORKER_WRITE_GUARD_POSIX_SH:-0}" != 1 ]] || set -o posix
