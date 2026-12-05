@@ -52,18 +52,23 @@ jq -e --argjson id "$promotion_id" --arg from "$promoted" --arg to "$stable" \
   <<<"$record" >/dev/null
 
 for bad in preview ../stable; do
-  if out=$(resolve_for host-a "$bad" 2>/dev/null); then
-    [[ ! "$out" =~ ^[0-9a-f]{40}$ ]]
+  if reason=$(resolve_for host-a "$bad" 2>&1 >/dev/null); then
+    printf 'channel-convergence.test.sh: selector %s was accepted\n' "$bad" >&2
+    exit 1
   fi
+  [[ "$reason" == *"unknown channel '$bad'"* ]] || {
+    printf 'channel-convergence.test.sh: rejection did not name selector %s: %s\n' "$bad" "$reason" >&2
+    exit 1
+  }
 done
-if resolve_for host-a ../stable >/dev/null 2>&1; then
-  echo 'channel-convergence.test.sh: malformed selector was accepted' >&2
-  exit 1
-fi
-if bash "$channel_script" promote preview "$promoted" 'unknown channel' >/dev/null 2>&1; then
+if reason=$(bash "$channel_script" promote preview "$promoted" 'unknown channel' 2>&1 >/dev/null); then
   echo 'channel-convergence.test.sh: promotion accepted an unknown channel' >&2
   exit 1
 fi
+[[ "$reason" == *"unknown channel 'preview'"* ]] || {
+  printf 'channel-convergence.test.sh: promotion rejection did not name channel: %s\n' "$reason" >&2
+  exit 1
+}
 
 [[ ! -e "$test_env_root/host-a/state/engine-pin" && ! -e "$test_env_root/host-b/state/engine-pin" ]]
 [[ "$(cat "$test_env_root"/target-*/engine-pin | cksum)" == "$targets_before" ]]

@@ -40,7 +40,6 @@ pin_from_live() {
 desired_pin() {
   local selection pin
   if [[ -n "${ZF_BUILD_ENGINE:-}" ]]; then
-    engine_selection_valid "$ZF_BUILD_ENGINE" || return 2
     resolve_engine_selection "$ZF_BUILD_ENGINE"
     return $?
   fi
