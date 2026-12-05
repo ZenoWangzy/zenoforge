@@ -75,7 +75,6 @@ BANNED_EXACT = {
     "stored_brief", "merge_conditions", "founder_question", "ruling",
     "encoded", "detail", "tail", "reason", "recut_reason", "reset_reason", "what", "body",
     "material", "convergence_material",
-    # 2026-10-11: the roadmap tree and open-issue list overflowed the per-argument limit.
     "flat", "tree", "open_issues", "candidates",
     # Closed-tracker dependency resolution also consumes unbounded GitHub payloads.
     "native_json", "open_issues_json", "closing_body",

@@ -4802,7 +4802,6 @@ sched_case_hold_handoff_resume() {
     command git -C "$source_repo" fetch -q origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/rescued/issue-790-old:refs/remotes/origin/rescued/issue-790-old'
     (
       MAIN_HEAD="$moved_main"; say() { printf '%s\n' "$*" >> "$TF/say-790.log"; }
-      # VectA #6396: a recut ruling by issue comment (no ruling branch), then a hold-handoff re-fed the rescued ref.
       unit_json='{"hold_handoff_episode":"2026-11-12T20:02:50Z","history":[{"stage":"hold-handoff","at":"2026-11-12T12:15:02Z"},{"stage":"supervisor-recut","result":"supervisor ruling: https://github.com/o/r/issues/6396#issuecomment-1","at":"2099-01-01T00:00:00Z"},{"stage":"hold-handoff","at":"2099-01-01T00:20:00Z"}]}'
       ruled="$(handoff_ruling_epoch "$unit_json")"
       [[ "$ruled" == 4070908800 ]] || { echo 'not ok - the comment ruling event was not read from the unit history' >&2; exit 1; }
@@ -4814,7 +4813,6 @@ sched_case_hold_handoff_resume() {
         || { echo 'not ok - the kept rescue was not logged once by name' >&2; exit 1; }
       [[ "$(command git --git-dir="$remote" rev-parse refs/heads/rescued/issue-790-old)" == "$clash_rescue" ]] \
         || { echo 'not ok - the rescued ref did not stay on the remote' >&2; exit 1; }
-      # VectA #5730: a ruling-* episode counts as a ruling too.
       ruled="$(handoff_ruling_epoch '{"hold_handoff_episode":"ruling-2099-01-01T00:00:00Z","history":[]}')"
       status=0
       handoff_worktree_clone issue-792 agent/issue-792-ruling-2099-01-01T000000Z "" "$clash_rescue" false 0 rescued/issue-790-old "$clash_rescue" "" "" "$ruled" >/dev/null 2>&1 || status=$?

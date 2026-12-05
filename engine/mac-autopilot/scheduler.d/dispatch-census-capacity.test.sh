@@ -683,15 +683,12 @@ stop_loss_case issue-4932 "[$rework]" 532 repair-pending
 fresh_rate null
 stop_loss_case issue-4933 "[$rework]" 533 repair-pending
 [[ "$stop_loss_calls" == 0 && "$(fresh_events issue-4933 | grep -c "$fresh_prefix")" == 1 ]] || fail "no rate (under 6 outcomes) did not requeue (calls=$stop_loss_calls)"
-# Human PR feedback (#119): a human changes-requested review on a ready PR moves the unit to repair (CHANGES_REQUESTED in the
-# census), and the repair hint carries the human reviews and line comments since the last write-start: no bot, no engine
-# comment (vecta-agent-comment marker), nothing from before the dispatch, capped with links.
 jq -n '[{state:"CHANGES_REQUESTED",submitted_at:"2026-11-11T01:00:00Z",user:{login:"human-reviewer",type:"User"},body:"take approach B instead",html_url:"https://example.test/r1"},
   {state:"COMMENTED",submitted_at:"2026-11-11T02:00:00Z",user:{login:"ci-bot[bot]",type:"Bot"},body:"bot noise",html_url:"https://example.test/r2"},
   {state:"CHANGES_REQUESTED",submitted_at:"2026-10-01T00:00:00Z",user:{login:"old-reviewer",type:"User"},body:"stale",html_url:"https://example.test/r0"}]' > "$fixture/human-reviews.json"
 jq -n '[{created_at:"2026-11-11T01:30:00Z",user:{login:"human-reviewer",type:"User"},body:"use B here",path:"engine/x.sh",html_url:"https://example.test/c1"},
   {created_at:"2026-11-11T01:45:00Z",user:{login:"ci-bot[bot]",type:"Bot"},body:"bot line",path:"engine/x.sh",html_url:"https://example.test/c2"},
-  {created_at:"2026-11-11T03:00:00Z",user:{login:"zeno",type:"User"},body:"<!-- vecta-agent-comment -->\nagent note",path:"engine/x.sh",html_url:"https://example.test/c3"}]' > "$fixture/human-comments.json"
+  {created_at:"2026-11-11T03:00:00Z",user:{login:"zeno",type:"User"},body:"<!-- zf-agent-comment -->\nagent note",path:"engine/x.sh",html_url:"https://example.test/c3"}]' > "$fixture/human-comments.json"
 gh() {
   printf '%s %s\n' "${1:-}" "${2:-}" >> "$GH_CALLS"
   case "$*" in

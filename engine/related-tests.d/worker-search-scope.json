@@ -1,0 +1,6 @@
+{
+  "engine/worker-search-scope/guard.py": ["engine/worker-search-scope.test.sh"],
+  "engine/worker-search-scope/rg": ["engine/worker-search-scope.test.sh"],
+  "engine/worker-search-scope/find": ["engine/worker-search-scope.test.sh"],
+  "engine/worker-search-scope/grep": ["engine/worker-search-scope.test.sh"]
+}

@@ -1589,7 +1589,6 @@ gate_note "GATE main=$M1 suites=success — merge lane open"
   [[ "$(field pr-draft-merge .approved_sha)" == "$H2" && ${#GH_MERGES[@]} == 0 ]] || fail 'a draft whose head moved by a clean update-branch did not carry its approval'
 )
 
-# ---------- 批准沿用要把 ready 证据换到同一 head（2026-11-03：沿用后每拍 ready_for_review evidence missing，PR 卡 40+ 分钟） ----------
 (
   GH_PR_TABLE="$fixture/carry-ready.json"; echo '[]' > "$GH_PR_TABLE"
   carry_green='[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-11-03T11:00:00Z"}]'
@@ -2505,7 +2504,6 @@ gh() { case "$1 $2" in "api graphql")
   *) eval "${gh_issue_stub/gh ()/gh_i ()}"; gh_i "$@" ;; esac; }
 rm -f "$A/dep-check.epoch"; release_dependency_blocks || :
 [[ "$(field issue-1915 .stage):$(field issue-1916 .stage)" == "implement-pending:blocked-external" ]] || fail "awaiting-release blocker did not release its dependent, or a plain open one did ($(field issue-1915 .stage) $(field issue-1916 .stage))"
-# a parked blocker, or one that waits on a parked unit, holds its waiters (2026-11-08: five released ones ran against prerequisites that never shipped); the blocker carries the count and the gate parks a body dependent on it
 units '{"units":[{"id":"issue-1915","issue":1915,"stage":"parked","history":[]},{"id":"issue-5440","issue":5440,"stage":"blocked-external","blocked_on":1915,"history":[]},{"id":"issue-5441","issue":5441,"stage":"blocked-external","blocked_on":5440,"history":[]},{"id":"issue-4879","issue":4879,"stage":"implement","history":[]},{"id":"issue-4880","issue":4880,"stage":"blocked-external","blocked_on":4879,"history":[]},{"id":"issue-2649","issue":2649,"stage":"blocked-external","blocked_on":4880,"history":[]},{"id":"issue-7001","issue":7001,"stage":"blocked-external","blocked_on":1915,"history":[{"stage":"unblocked","result":"stopped waiting on #1915: x"}]}]}'
 gh() { case "$1 $2" in "api graphql") gh_dep_answer $'OPEN\tbug' "$@" ;; *) eval "${gh_issue_stub/gh ()/gh_i ()}"; gh_i "$@" ;; esac; }
 : > "$fixture/dep-views"; rm -f "$A/dep-check.epoch"; release_dependency_blocks || :
@@ -3356,7 +3354,6 @@ rm -f "$A/.ci-spend.pid" "$A/ci-spend.json" "$A/ci-spend.started"
 run_node_health
 wait "$(cat "$A/.ci-spend.pid")" 2>/dev/null || :
 [[ -e "$A/ci-spend.started" ]] || fail 'CI spend sampler never started without a pid file'
-# 2026-11-19: a paused tick skipped health scoring, node-health.json froze 22 h and head-watch alerted on stale rows.
 printf 'import sys\nopen("%s/nh-argv", "w").write(" ".join(sys.argv[1:]))\n' "$A" > "$HERE/quota_spend.py"
 pause_saved="$PAUSE_FILE"; PAUSE_FILE="$fixture/PAUSE-health"; touch "$PAUSE_FILE"
 run_node_health; wait "$(cat "$A/.ci-spend.pid" 2>/dev/null)" 2>/dev/null || :
@@ -3629,7 +3626,9 @@ cpu_busy() { echo 100; }
 room_for issue-9 implement "" true false || fail 'a normal start was refused for CPU busy alone with ample memory'
 AUTOPI_DISPATCH_CPU_TARGET=85 room_for issue-9 implement "" true false && fail 'AUTOPI_DISPATCH_CPU_TARGET=85 did not defer a start at CPU 100'
 cpu_busy() { echo 0; }
-rm -f "$host_meminfo"; room_for issue-9 implement "" true false || fail 'a host without /proc/meminfo refused a normal start (the gate must stay off there)'
+rm -f "$host_meminfo"; : > "$A/scheduler.log"
+room_for issue-9 implement "" true false && fail 'a normal start was admitted without a readable host memory sample'
+grep -q 'host capacity:' "$A/scheduler.log" || fail 'missing host memory data left no host-capacity refusal'
 unset LUNA_PROC_MEMINFO LUNA_PROC_PSI_MEMORY LUNA_MIN LUNA_MAX LUNA_ADMIT_AVAIL_MB LUNA_CPU_TARGET
 eval "$host_runs_fn"; eval "$host_cpu_fn"
 

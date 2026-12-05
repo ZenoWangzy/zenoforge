@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Focused guard: a review dispatch copies the unit's implementation report and latest self-check log into the review clone,
-# names only those copies in the prompt, and leaves git status clean. Read-only Claude reviewers cannot read under $SUP,
-# so their inputs came back INPUT_INCOMPLETE (2026-11-08).
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 

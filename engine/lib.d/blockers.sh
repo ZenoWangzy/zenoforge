@@ -13,9 +13,9 @@ reconcile_blocking_issue_root() {
   local issue_json="$1" open_issues_json="$2" n issue_state state owner_state dependents_json has_state_label
   local children_json child child_state dependent dependent_json existing_child_edges recut_status
   local exit_count recut_parent=0 episode reason latest_reason reason_text action reason_class pipeline_system_status=0 requeue_patch=.
-  local last_episode last_action delivery_failed_episode retry_failed_route=0 thread_id question thread_json state_labels_json child_list pr_number
+  local last_episode last_action delivery_failed_episode retry_failed_route=0 route_advisor_after_reset=0 thread_id question thread_json state_labels_json child_list pr_number
   local terminal_candidate conclusion_owned_hold conclusion_json conclusion_class="" conclusion_route="" conclusion_owner="" conclusion_signature conclusion_reason expected_scope comment_marker matching_scope scope_decision risk_class_escalation
-  local recut_reason recut_reason_text recut_reason_file recut_reason_json attempts_before_reset reset_record reset_reason reset_reason_file prerequisite_index prerequisite_number prerequisite_state prerequisite_record prerequisite_disqualified prerequisite_state_reason prerequisite_reason_file prerequisite_repeat_status canary_scope_list
+  local recut_reason recut_reason_text recut_reason_file recut_reason_json attempts_before_reset budget_attempts_before_reset reset_record reset_reason reset_reason_file prerequisite_index prerequisite_number prerequisite_state prerequisite_record prerequisite_disqualified prerequisite_state_reason prerequisite_reason_file prerequisite_repeat_status canary_scope_list
   local prerequisite_marker prerequisite_title prerequisite_body prerequisite_body_file prerequisite_url prerequisite_json issue_title
   local -a edit_args=() live_children=()
 
@@ -105,7 +105,7 @@ reconcile_blocking_issue_root() {
       # The implement gate already recorded the refusal in the persistent
       # model-policy ladder. route_to_advisor holds it for the supervisor
       # instead of opening another implement run.
-      state_merge_attempt_transition "$n" '.attempts = 0 | .run.conclusion.signature = "risk-class-refusal"' \
+      state_merge_attempt_transition "$n" '.attempt_budget = (.attempt_budget // {}) | .attempt_budget.attempts = (.attempt_budget.attempts // .attempts // 0) | .attempts = 0 | .run.conclusion.signature = "risk-class-refusal"' \
         || { blocker_root_fail "risk-class admission reset failed for #$n"; return 1; }
       route_to_advisor "$n" concluded true "$issue_json" \
         || { blocker_root_fail "risk-class advisor route failed for #$n"; return 1; }
@@ -509,15 +509,10 @@ $question" || { blocker_root_fail "needs-info comment failed for #$n"; return 1;
             issue_transition "$n" needs-advisor blocker-recovery-advisor \
               || { blocker_root_fail "advisor transition failed for #$n"; return 1; }
           else
-            # This is a new conclusion episode with its own budget; the
-            # advisor admission must not see the spent implement attempts and
-            # refuse (issue 1943 stopped every root sweep for 15h, 2026-10-03).
-            state_merge_attempt_transition "$n" '.attempts = 0' \
-              || { blocker_root_fail "advisor admission reset failed for #$n"; return 1; }
-            route_to_advisor "$n" concluded true "$issue_json" \
-              || { blocker_root_fail "advisor route failed for #$n"; return 1; }
+            route_advisor_after_reset=1
           fi
           action=needs-advisor
+          reason_class=product-decision
         fi
         ;;
     esac
@@ -536,24 +531,28 @@ $question" || { blocker_root_fail "needs-info comment failed for #$n"; return 1;
       state_merge "$n" ".run.conclusion.route = $(jq -cn --arg route "$conclusion_route" '$route') | .run.conclusion.owner = $(jq -cn --arg owner "$conclusion_owner" '$owner')" \
         || { blocker_root_fail "conclusion route write failed for #$n"; return 1; }
     fi
-    attempts_before_reset="$(jq -r '.attempts // 0 | if type == "number" then . else 0 end' <<< "$state")"
+    attempts_before_reset="$(jq -r '.attempts // 0 | if type == "number" then . else 0 end' <<< "$state")"; budget_attempts_before_reset="$(jq -r '.attempt_budget.attempts // .attempts // 0 | if type == "number" then . else 0 end' <<< "$state")"
     reset_reason="${recut_reason:-$reason}"
     reset_reason_file="$(jq_arg_file "$reset_reason")" \
       || { blocker_root_fail "attempt-reset reason temp file failed for #$n"; return 1; }
-    if ! reset_record="$(jq -cn --argjson from "$attempts_before_reset" --arg reason_class "$reason_class" \
+    if ! reset_record="$(jq -cn --argjson from "$attempts_before_reset" --argjson budget_from "$budget_attempts_before_reset" --arg reason_class "$reason_class" \
       --arg action "$action" --rawfile reason "$reset_reason_file" --arg episode "$episode" \
-      '{from:$from,to:0,reason_class:$reason_class,action:$action,reason:$reason,episode:$episode,at:(now|todate)}')"; then
+      '{from:$from,budget_from:$budget_from,to:0,reason_class:$reason_class,action:$action,reason:$reason,episode:$episode,at:(now|todate)}')"; then
       rm -f -- "$reset_reason_file"
       blocker_root_fail "attempt-reset record build failed for #$n"
       return 1
     fi
     rm -f -- "$reset_reason_file"
     if [ "$retry_failed_route" = 1 ]; then
-      state_merge_attempt_transition "$n" ".attempts = 0 | .concluded_blocker_recovery.attempts_reset = $reset_record | .concluded_blocker_recovery.last_action = $(jq -cn --arg action "$action" '$action')" \
+      state_merge_attempt_transition "$n" ".attempt_budget = (.attempt_budget // {}) | .attempt_budget.attempts = 0 | .attempt_budget.resets = ((.attempt_budget.resets // []) + [$reset_record]) | .attempts = 0 | .concluded_blocker_recovery.attempts_reset = $reset_record | .concluded_blocker_recovery.last_action = $(jq -cn --arg action "$action" '$action')" \
         || { blocker_root_fail "attempt-reset write failed for #$n (retry route)"; return 1; }
     else
-      state_merge_attempt_transition "$n" ".attempts = 0 | .concluded_blocker_recovery.attempts_reset = $reset_record | .concluded_blocker_recovery.auto_exits = (if (.concluded_blocker_recovery.last_episode // \"\") == $(jq -cn --arg episode "$episode" '$episode') then (.concluded_blocker_recovery.auto_exits // 0) else ((.concluded_blocker_recovery.auto_exits // 0) + 1) end) | .concluded_blocker_recovery.last_episode = $(jq -cn --arg episode "$episode" '$episode') | .concluded_blocker_recovery.last_action = $(jq -cn --arg action "$action" '$action')" \
+      state_merge_attempt_transition "$n" ".attempt_budget = (.attempt_budget // {}) | .attempt_budget.attempts = 0 | .attempt_budget.resets = ((.attempt_budget.resets // []) + [$reset_record]) | .attempts = 0 | .concluded_blocker_recovery.attempts_reset = $reset_record | .concluded_blocker_recovery.auto_exits = (if (.concluded_blocker_recovery.last_episode // \"\") == $(jq -cn --arg episode "$episode" '$episode') then (.concluded_blocker_recovery.auto_exits // 0) else ((.concluded_blocker_recovery.auto_exits // 0) + 1) end) | .concluded_blocker_recovery.last_episode = $(jq -cn --arg episode "$episode" '$episode') | .concluded_blocker_recovery.last_action = $(jq -cn --arg action "$action" '$action')" \
         || { blocker_root_fail "attempt-reset write failed for #$n"; return 1; }
+    fi
+    if [ "$route_advisor_after_reset" = 1 ]; then
+      route_to_advisor "$n" concluded true "$issue_json" \
+        || { blocker_root_fail "advisor route failed for #$n"; return 1; }
     fi
     echo "issue-pipeline: blocker-root issue=#$n class=$reason_class action=$action blockers=$(jq -r 'map(tostring)|join(",")' <<< "$dependents_json")" >&2
     BLOCKING_ROOT_GRAPH_CHANGED=1

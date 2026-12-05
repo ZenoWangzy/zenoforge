@@ -156,7 +156,9 @@ Every state change goes through `issue_transition` (`engine/lib.sh`). It checks 
 
 ### 2.3 Method: Matt skills
 
-Every agent stage has a Matt skill as its default method unless the table names an explicit exception. New incoming issues enter through the `ask-matt` router, which routes to the stage skill. The skills are vendored byte-identical under `.agents/skills/` at the upstream commit pinned in `.agents/matt-skills.manifest.json`. `tools/sync-matt-skills.sh <commit>` re-vendors a pin and rewrites the manifest, and `.claude/skills/<name>` symlinks make them visible to Claude Code in a fresh clone. They stay under their MIT license, not the repository's (`THIRD_PARTY_NOTICES.md`).
+Every agent stage has a Matt skill as its default method unless the table names an explicit exception. New incoming issues enter through the `ask-matt` router, which routes to the stage skill. The skills are vendored byte-identical under `.agents/skills/` at the upstream commit pinned in `.agents/matt-skills.manifest.json`. The upstream refresh command, `tools/sync-matt-skills.sh <commit>`, re-vendors a pin and rewrites the manifest; `.claude/skills/<name>` symlinks make the skills visible to Claude Code in a fresh Zenoforge clone. They stay under their MIT license, not the repository's (`THIRD_PARTY_NOTICES.md`).
+
+For a downstream consumer checkout, `tools/sync-downstream-skills.sh sync <checkout>` copies only the files listed by the current pin into `<checkout>/.agents/skills/`. Use `tools/sync-downstream-skills.sh check <checkout>` to report missing or modified pinned files. The downstream command leaves unlisted consumer files unchanged.
 
 | Stage | Matt skill | Where the engine names it |
 |---|---|---|
@@ -185,7 +187,7 @@ There are two worker paths. The unit loop is the main one.
 - Fresh runs use `codex exec` with the model and reasoning effort from `config.json`, under the `models` key (`[model, effort]`).
 - Resumed runs use `codex exec resume <session>` when the unit already has a session.
 - A Claude model runs as `claude -p` with no write permission. The dispatcher saves its report from stdout. Review workers use this path, with the read-only tool allowlist `CLAUDE_REVIEW_TOOLS` and `--permission-mode dontAsk`.
-- **Host gate.** Before a start, `room_for` in `scheduler.d/self-check.sh` runs the same `box_has_room` check as `bin/luna`, from `engine/bin/luna-capacity.sh`, with the unit's priority. A refused start stays pending and logs `dispatch why ... gate=host-capacity`. It is not a failure. Review, rereview and report-only resumes are exempt. The gate is off when `/proc/meminfo` is unreadable (for example on macOS), so there it keeps the pre-gate behaviour until the portable host readers in issue #9 land.
+- **Host gate.** Before a start, `room_for` in `scheduler.d/self-check.sh` runs the same `box_has_room` check as `bin/luna`, from `engine/bin/luna-capacity.sh`, with the unit's priority. A refused start stays pending and logs `dispatch why ... gate=host-capacity`. It is not a failure. Review, rereview and report-only resumes are exempt. `host_mem_avail_mb` and `host_mem_pressure_pct` use portable host data on macOS, so the gate remains active without `/proc/meminfo`.
 - **Escape suites.** Before review, `self_check_run` runs the candidate head's entries from `.zenoforge/state/escape-suites.json` for each registered package path touched by the diff. The registry is `{ "version": 1, "packages": { "<package path>": [{ "test": "<tracked test path>", "command": ["runner", "arg"] }] }}`; commands are argv arrays, not shell strings. The runner combines base and head entries so a change cannot hide an existing test. Any nonzero result makes the self-check red, and the review prompt requires each package, test and rc under `## escape-suite`.
 
 `pick <role>` (`scheduler.sh`) chooses the model. It tries `<role>_hotfix` first for units with the `hotfix` label, then `<role>`, then `<role>_fallback`. It skips any model whose provider is cooling down.
@@ -305,6 +307,7 @@ Lessons are stored in the target repository, under `lessons/`, and not in this e
 | `$AGENT_HOME` | `~/.zenoforge` (`AGENT_HOME`, else `ZF_HOME`) | Root for issue-loop state (`engine/lib.sh`, top of file) |
 | `$AGENT_HOME/state/<issue>.json` | | One JSON snapshot per issue: attempts, stage history, review fallback, label snapshot. `state_file`, `engine/lib.sh` |
 | `$AGENT_HOME/model-policy.json` | | Live model policy, copied from `engine/model-policy.default.json` (`MODEL_POLICY_DEFAULT` in `engine/lib.sh`) |
+| `$AGENT_HOME/model-policy-reconciled.<repo-key>`; `$AGENT_HOME/model-policy-apply-pending.<repo-key>` | | Last source-checked default/live policy pair and its unresolved apply alert (`engine/model-policy-fast-forward.sh`) |
 | `$AGENT_HOME/capacity.env` | | Host capacity settings (`AGENT_*` keys). Sourced by `lib.sh` |
 | `$AGENT_HOME/PAUSE` | | Manual stop. Any non-empty plain text, or a JSON object with `caller` set to `operator`, plus `reason`, `issue`, `provider`, `model`, and an ISO UTC `timestamp` (`manual_pause_is_valid`, `engine/lib.sh`) |
 | `$AGENT_HOME/quarantine/` | | Saved dirty-checkout changes from `run-tick.sh` |

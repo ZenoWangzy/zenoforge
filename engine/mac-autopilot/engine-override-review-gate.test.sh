@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
 # Focused recurrence guard: a product PR cannot override an engine file through overrides.tsv or a pack copy.
-# 2026-11-03 incident: a product PR forked engine-owned mac-autopilot/scheduler.d/dispatch-queue.sh via a new
-# overrides.tsv row; nothing refused it at review and only the converge override guard fired, after merge.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
