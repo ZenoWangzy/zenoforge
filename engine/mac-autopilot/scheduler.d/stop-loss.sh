@@ -683,7 +683,7 @@ repair_breaker() { # unit report-file → parks the unit when its last repair ru
 REPAIR_DAGGER_PATH_RE="${REPAIR_DAGGER_PATH_RE:-^(packages|apps)/}"
 repair_dagger_path_map() {
   local ci_config="${ZF_CONFIG_ROOT:-}/ci.json" default_map='{"configured":false,"prefixes":[]}'
-  if [[ "${TICK_DAGGER_PATH_MAP_READY:-false}" != true ]]; then
+  if [[ -z "${TICK_DAGGER_PATH_MAP:-}" ]]; then
     TICK_DAGGER_PATH_MAP="$default_map"
     if [[ -n "${ZF_CONFIG_ROOT:-}" ]]; then
       if TICK_DAGGER_PATH_MAP="$(jqf_optional_file "$ci_config" -c 'if type == "object" and (.dagger_path_prefixes | type) == "array" then {configured:true,prefixes:[.dagger_path_prefixes[] | select(type == "string" and length > 0)]} else {configured:false,prefixes:[]} end' 2>/dev/null)"; then
@@ -692,7 +692,6 @@ repair_dagger_path_map() {
         TICK_DAGGER_PATH_MAP="$default_map"
       fi
     fi
-    TICK_DAGGER_PATH_MAP_READY=true
   fi
 }
 container_runtime_missing() { # → 0 when the host probe says the runtime is missing; one probe per tick
