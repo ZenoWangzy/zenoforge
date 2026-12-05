@@ -303,7 +303,7 @@ run_tick() {
   fi
   fast_forward_new_head="$(git -C "$engine_repo_dir" rev-parse HEAD)"
   if ! sync_model_policy_default_after_fast_forward \
-    "$engine_repo_dir" "$AGENT_HOME"; then
+    "$engine_repo_dir" "$AGENT_HOME" "$fast_forward_old_head" "$fast_forward_new_head"; then
     refuse "policy-sync-failed" "could not synchronize live model policy after fast-forward"
   fi
 

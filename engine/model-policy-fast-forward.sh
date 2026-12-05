@@ -36,11 +36,17 @@ model_policy_fast_forward_recovered() {
 }
 
 sync_model_policy_default_after_fast_forward() {
-  local repo_dir="$1" agent_home="$2" policy_file live_file
+  local repo_dir="$1" agent_home="$2" old_head="${3:-}" new_head="${4:-}"
+  local policy_file policy_path live_file engine_dir
   local repo_key default_digest live_digest reconcile_key state_file pending_file applied_key
-  local apply_status apply_output reason
+  local apply_status apply_output diff_status default_changed=1 had_pending=0 reason
 
   policy_file="$(zf_config_file model-policy.default.json)" || return 0
+  if [[ "$policy_file" == "$repo_dir/"* ]]; then
+    policy_path="${policy_file#"$repo_dir"/}"
+  else
+    policy_path="${ZF_PACK_REL:-engine}/model-policy.default.json"
+  fi
   repo_key="$(printf '%s\0' "$repo_dir" | sha256sum)" || return 1
   repo_key="${repo_key%% *}"
   state_file="$agent_home/model-policy-reconciled.$repo_key"
@@ -76,15 +82,28 @@ sync_model_policy_default_after_fast_forward() {
     return 1
   fi
 
-  if [[ -r "$state_file" ]] && IFS= read -r applied_key < "$state_file" && [[ "$applied_key" == "$reconcile_key" ]]; then
-    if [[ -e "$pending_file" ]]; then
-      model_policy_fast_forward_recovered "$agent_home" "$repo_key" "$repo_dir" || return 1
+  if [[ -n "$old_head" && -n "$new_head" ]]; then
+    if git -C "$repo_dir" diff --quiet "$old_head" "$new_head" -- "$policy_path"; then
+      default_changed=0
+    else
+      diff_status=$?
+      if [[ "$diff_status" != 1 ]]; then
+        reason="could not compare policy defaults across fast-forward (git status $diff_status)"
+        model_policy_fast_forward_failed "$agent_home" "$repo_key" "repo=$repo_dir reason=$reason"
+        echo "model-policy-sync: $reason" >&2
+        return 1
+      fi
     fi
+  fi
+  if [[ -e "$pending_file" || -L "$pending_file" ]]; then
+    had_pending=1
+  elif [[ -r "$state_file" ]] && IFS= read -r applied_key < "$state_file" && [[ "$applied_key" == "$reconcile_key" ]]; then
     return 0
   fi
 
+  engine_dir="${ZF_ENGINE_LIVE:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)}"
   if apply_output="$(AGENT_HOME="$agent_home" ZF_REPO_DIR="$repo_dir" \
-    bash "${ZF_ENGINE_LIVE:-$repo_dir/engine}/apply-model-policy-default.sh" 2>&1)"; then
+    bash "$engine_dir/apply-model-policy-default.sh" 2>&1)"; then
     if ! printf '%s\n' "$reconcile_key" > "$state_file"; then
       reason="could not record successful model policy reconciliation"
       model_policy_fast_forward_failed "$agent_home" "$repo_key" "repo=$repo_dir reason=$reason"
@@ -94,7 +113,9 @@ sync_model_policy_default_after_fast_forward() {
     if [[ -e "$pending_file" ]]; then
       model_policy_fast_forward_recovered "$agent_home" "$repo_key" "$repo_dir" || return 1
     fi
-    echo 'model-policy-sync: validated deployed default and preserved host model policy' >&2
+    if [[ "$default_changed" == 1 || "$had_pending" == 1 ]]; then
+      echo 'model-policy-sync: validated deployed default and preserved host model policy' >&2
+    fi
     return 0
   else
     apply_status=$?

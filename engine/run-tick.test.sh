@@ -739,6 +739,14 @@ fi
 assert_eq "a failed policy apply leaves old live bytes untouched" "0" "$policy_cmp_status"
 unset TICK_GIT_SHIM_BIN REAL_GIT_BIN FAKE_GIT_FETCH_COUNT_FILE
 
+cat >"$repo/engine/issue-pipeline.sh" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$repo/engine/issue-pipeline.sh"
+git -C "$repo" add engine/issue-pipeline.sh
+git -C "$repo" commit -q -m "test scheduler success"
+git -C "$repo" push -q origin main
 run_launcher "$repo" "$agent_home" "$roster"
 assert_eq "a later tick retries a failed policy apply" "0" "$RUN_STATUS"
 assert_contains "a successful policy reconciliation clears its failure alert" \
