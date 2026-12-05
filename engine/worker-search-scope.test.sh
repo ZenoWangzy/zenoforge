@@ -7,8 +7,9 @@ home="$tmp/home"
 real="$tmp/real"
 shim="$tmp/shim"
 log="$tmp/argv"
+rg_cmd=rg
 mkdir -p "$home/.vecta-agent" "$home/.zenoforge/bin" "$home/project" "$real" "$shim"
-for tool in rg find grep; do
+for tool in "$rg_cmd" find grep; do
   cat > "$real/$tool" <<'SH'
 #!/bin/sh
 printf '%s\0' "$0" "$@" > "$ZF_SEARCH_SCOPE_TEST_LOG"
@@ -18,7 +19,6 @@ SH
 done
 touch "$tmp/file"
 export HOME="$home" PATH="$shim:$real:/usr/bin:/bin" ZF_SEARCH_SCOPE_TEST_LOG="$log"
-rg_cmd=rg
 
 fail() { echo "worker-search-scope.test.sh: $*" >&2; exit 1; }
 
@@ -36,7 +36,7 @@ refused() {
 }
 
 allowed() {
-  local label=$1 tool=$2 rc=0 index=1 arg
+  local label=$1 tool=$2 rc=0 index=1 item
   shift 2
   : > "$log"
   "$tool" "$@" > "$tmp/out" 2> "$tmp/err" || rc=$?
@@ -45,8 +45,8 @@ allowed() {
   mapfile -d '' -t received < "$log"
   [[ ${received[0]:-} == "$real/$tool" ]] || fail "$label did not resolve the real binary"
   [[ ${#received[@]} == $(($# + 1)) ]] || fail "$label changed the argument count"
-  for arg in "$@"; do
-    [[ ${received[$index]} == "$arg" ]] || fail "$label changed argument $index"
+  for item in "$@"; do
+    [[ ${received[$index]} == "$item" ]] || fail "$label changed argument $index"
     index=$((index + 1))
   done
 }
@@ -70,10 +70,10 @@ refused 'grep --color -R x ~/.zenoforge' grep --color -R x "$HOME/.zenoforge"
 (
   cd -- "$HOME/.zenoforge"
   refused 'grep -r x implicit cwd' grep -r x
-  refused 'rg -M 100 x implicit cwd' "$rg_cmd" -M 100 x
-  refused 'rg -M100 x implicit cwd' "$rg_cmd" -M100 x
-  refused 'rg --color always x implicit cwd' "$rg_cmd" --color always x
-  refused 'rg --color=always x implicit cwd' "$rg_cmd" --color=always x
+  refused "$rg_cmd -M 100 x implicit cwd" "$rg_cmd" -M 100 x
+  refused "$rg_cmd -M100 x implicit cwd" "$rg_cmd" -M100 x
+  refused "$rg_cmd --color always x implicit cwd" "$rg_cmd" --color always x
+  refused "$rg_cmd --color=always x implicit cwd" "$rg_cmd" --color=always x
 )
 allowed "$rg_cmd x in clone" "$rg_cmd" x "$repo"
 allowed "$rg_cmd x ~/.zenoforge/bin" "$rg_cmd" --fixed-strings x "$HOME/.zenoforge/bin"
