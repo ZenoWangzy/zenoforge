@@ -720,7 +720,7 @@ unfinished_runs() { # → 状态为 queued/in_progress/pending/waiting 的 run�
   # 四个状态列表有界并行取（GH_PARALLEL），条件请求命中 304 时免主限流配额。
   for st in queued in_progress pending waiting; do
     { { ! declare -F aged_pr_admission_child_close >/dev/null || aged_pr_admission_child_close; }; if gh_tick_cache_get "actions-runs-$st.json" gh_api_cached -p "runs-$st" "repos/{owner}/{repo}/actions/runs?status=$st&per_page=100" \
-        --jq '.workflow_runs[] | {databaseId: .id, status: .status, event: .event, headBranch: .head_branch, headSha: .head_sha, workflowName: .name, createdAt: .created_at, actor: (.actor.login // ""), pullRequests: [.pull_requests[]?.number]}' \
+        --jq '.workflow_runs[] | {databaseId: .id, status: .status, event: .event, headBranch: .head_branch, headSha: .head_sha, workflowName: .name, createdAt: .created_at, updatedAt: .updated_at, actor: (.actor.login // ""), pullRequests: [.pull_requests[]?.number]}' \
         >"$tmpdir/$st"; then
       touch "$tmpdir/$st.ok"
     fi; } &
