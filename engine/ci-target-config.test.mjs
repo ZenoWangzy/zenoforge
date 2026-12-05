@@ -42,10 +42,12 @@ test('uses configured values for the default target', () => {
 test('requires target lane configuration instead of product lane defaults', () => {
   assert.throws(() => ciTargetConfig({
     ZF_CI_RUNNER_PREFIX: 'build-ci',
+    ZF_CI_RUNNER_USER: 'build-runner',
   }), error => error instanceof Error && /CI_SUITES_LANE/.test(error.message) && !/vecta-suites/.test(error.message));
 
   assert.throws(() => ciTargetConfig({
     ZF_CI_SUITES_LANE: 'build-suites',
+    ZF_CI_RUNNER_USER: 'build-runner',
   }), error => error instanceof Error && /CI_RUNNER_PREFIX/.test(error.message) && !/cihost-ci/.test(error.message));
 
   assert.throws(() => ciTargetConfig({
