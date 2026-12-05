@@ -63,8 +63,46 @@ grep -Fq -- 'style, naming, structure, and risks that need a future change to ma
 [[ "$(grep -Fc -- 'style, naming, structure, and risks that need a future change to matter' "$review_contract")" == 1 ]] \
   || fail 'review contract repeats the adversary leave-out list'
 grep -Fq -- 'No findings is valid.' "$review_contract" || fail 'review contract does not allow no findings'
+grep -Fq -- 'owner-waived' "$review_contract" || fail 'review contract does not define the owner waiver disposition'
+grep -Fq -- 'explicit owner/head decision' "$review_contract" || fail 'review contract does not require an explicit owner decision'
+grep -Fq -- 'Without an explicit owner decision' "$review_contract" || fail 'review contract does not keep findings open without an owner decision'
 override_review_contract="$script_dir/../../.zenoforge/prompts/review-contract.md"
 if [[ -f "$override_review_contract" ]]; then check_review_contract_example "$override_review_contract"; fi
+
+cat >"$tmp/owner-waived-review.md" <<'EOF'
+VERDICT: READY
+
+```review-findings
+{"findings":[{"id":"F1","severity":"P1","file":"src/a.ts","line":4,"rule":"Defect","status":"resolved","summary":"The change leaves the accepted risk in place.","introduced_by":"candidate","base_evidence":"The base does not include this behavior.","rerun_command":"git diff origin/main...HEAD -- src/a.ts","rerun_output":"The behavior remains in the candidate."}],"dispositions":[{"id":"F1","disposition":"owner-waived","reason":"Owner/head decision: supervisor ruling says waive F1 for this PR."}]}
+```
+EOF
+owner_waived="$(findings_block_of "$tmp/owner-waived-review.md")" || fail 'an explicit owner waiver was rejected'
+[[ "$(jq -r '.findings[0].status' <<<"$owner_waived")" == resolved \
+  && "$(jq -r '.dispositions[0].disposition' <<<"$owner_waived")" == owner-waived ]] \
+  || fail 'the owner waiver was not recorded as a resolved disposition'
+[[ "$(verdict_of "$tmp/owner-waived-review.md")" == READY ]] || fail 'an explicitly waived finding remained a blocker'
+
+cat >"$tmp/no-owner-decision-review.md" <<'EOF'
+VERDICT: NOT_READY
+
+```review-findings
+{"findings":[{"id":"F1","severity":"P1","file":"src/a.ts","line":4,"rule":"Defect","status":"open","summary":"The change leaves the risk in place.","introduced_by":"candidate","base_evidence":"The base does not include this behavior.","rerun_command":"git diff origin/main...HEAD -- src/a.ts","rerun_output":"The behavior remains in the candidate."}],"dispositions":[]}
+```
+EOF
+unwaived="$(findings_block_of "$tmp/no-owner-decision-review.md")" || fail 'a finding without an owner decision was rejected'
+[[ "$(jq -r '.findings[0].status' <<<"$unwaived")" == open \
+  && "$(jq -r '.dispositions|length' <<<"$unwaived")" == 0 \
+  && "$(verdict_of "$tmp/no-owner-decision-review.md")" == NOT_READY ]] \
+  || fail 'a finding without an owner decision did not remain unresolved'
+
+sed 's/"status":"resolved"/"status":"open"/' "$tmp/owner-waived-review.md" >"$tmp/open-owner-waiver-review.md"
+if findings_block_of "$tmp/open-owner-waiver-review.md" >/dev/null; then
+  fail 'an owner-waived disposition was accepted while its finding remained open'
+fi
+sed 's/Owner\/head decision:/Reviewer inference:/' "$tmp/owner-waived-review.md" >"$tmp/inferred-owner-waiver-review.md"
+if findings_block_of "$tmp/inferred-owner-waiver-review.md" >/dev/null; then
+  fail 'an inferred waiver was accepted without an owner/head decision source'
+fi
 
 cat >"$tmp/unverified-review.md" <<'EOF'
 Review report without a verdict line.

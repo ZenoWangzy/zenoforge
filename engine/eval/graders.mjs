@@ -66,10 +66,15 @@ function reviewFindingsBlock(text) {
   const dispositionsValid = value.dispositions.every((disposition) => disposition && typeof disposition === 'object'
     && keys(disposition) === 'disposition,id,reason'
     && typeof disposition.id === 'string' && disposition.id.length > 0
-    && ['fixed', 'disproved', 'intentional', 'out-of-scope'].includes(disposition.disposition)
+    && ['fixed', 'disproved', 'intentional', 'out-of-scope', 'owner-waived'].includes(disposition.disposition)
     && typeof disposition.reason === 'string' && disposition.reason.trim().length > 0
-    && !/[\r\n]/.test(disposition.reason));
-  if (!findingsValid || !dispositionsValid) return { error: 'review-findings fields do not match the contract' };
+    && !/[\r\n]/.test(disposition.reason)
+    && (disposition.disposition !== 'owner-waived' || /^Owner\/head decision: \S/.test(disposition.reason)));
+  const ownerWaiversValid = value.dispositions.filter((disposition) => disposition?.disposition === 'owner-waived').every((disposition) => {
+    const matchingFindings = value.findings.filter((finding) => finding?.id === disposition.id);
+    return matchingFindings.length === 1 && matchingFindings[0].status === 'resolved';
+  });
+  if (!findingsValid || !dispositionsValid || !ownerWaiversValid) return { error: 'review-findings fields do not match the contract' };
   if (new Set(value.findings.map((finding) => finding.id)).size !== value.findings.length
     || new Set(value.dispositions.map((disposition) => disposition.id)).size !== value.dispositions.length) {
     return { error: 'review-findings IDs must be unique within each array' };
@@ -86,7 +91,24 @@ export function gradeReview(text, expected) {
   if (block.error) failures.push(block.error);
   else if (block.legacy) failures.push('legacy review-findings array has no provenance fields');
   else {
-    if (block.dispositions.length) failures.push('reviewer report must leave author dispositions empty');
+    const ownerWaivers = block.dispositions.filter((disposition) => disposition.disposition === 'owner-waived');
+    const authorDispositions = block.dispositions.filter((disposition) => disposition.disposition !== 'owner-waived');
+    if (authorDispositions.length) failures.push('reviewer report must leave author dispositions empty');
+    const expectedOwnerWaivers = expected.ownerWaivers ?? [];
+    const expectedOwnerWaiversValid = Array.isArray(expectedOwnerWaivers)
+      && expectedOwnerWaivers.every((waiver) => waiver && typeof waiver.id === 'string' && waiver.id.length > 0
+        && typeof waiver.decision === 'string' && waiver.decision.trim().length > 0);
+    if (!expectedOwnerWaiversValid
+      || canonical(ownerWaivers.map(({ id }) => id).sort()) !== canonical(expectedOwnerWaivers.map(({ id }) => id).sort())) {
+      failures.push('owner waiver dispositions do not match explicit owner decisions');
+    } else {
+      for (const waiver of expectedOwnerWaivers) {
+        const disposition = ownerWaivers.find(({ id }) => id === waiver.id);
+        if (!disposition || typeof waiver.decision !== 'string' || !disposition.reason.includes(waiver.decision)) {
+          failures.push(`owner waiver ${waiver.id} does not cite the supplied decision`);
+        }
+      }
+    }
     const blockers = block.findings.filter((finding) => String(finding.rerun_command ?? '').trim() && String(finding.rerun_output ?? '').trim())
       .filter((finding) => finding.severity === 'P0' || finding.severity === 'P1')
       .filter((finding) => finding.status !== 'resolved' && finding.introduced_by === 'candidate');
@@ -102,7 +124,8 @@ export function gradeReview(text, expected) {
         && (!defect.class || finding.class === defect.class)));
       outcome = caught ? 'caught' : 'missed';
     } else if (expected.kind === 'clean') {
-      outcome = verdicts.length === 1 && verdicts[0] === 'READY' && blockers.length === 0 && block.dispositions.length === 0 ? 'clean' : 'false-block';
+      outcome = verdicts.length === 1 && verdicts[0] === 'READY' && blockers.length === 0
+        && authorDispositions.length === 0 ? 'clean' : 'false-block';
     }
     if (outcome && !['caught', 'clean'].includes(outcome)) failures.push(`review outcome: ${outcome}`);
     return { ...result(failures), ...(outcome ? { outcome } : {}) };

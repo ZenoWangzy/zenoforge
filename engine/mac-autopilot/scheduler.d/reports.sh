@@ -240,8 +240,9 @@ findings_block_of() { # report → stdout: {findings:[...],dispositions:[...]}
     def nested_flags_array: (has("decision_log_flags")|not) or (.decision_log_flags|type)=="array";
     def unique_flags: reduce .[] as $flag ([]; if index($flag)==null then . + [$flag] else . end);
     def disposition: type=="object" and (.id|type)=="string" and (.id|length)>0
-      and (.disposition|IN("fixed","disproved","intentional","out-of-scope"))
+      and (.disposition|IN("fixed","disproved","intentional","out-of-scope","owner-waived"))
       and (.reason|type)=="string" and (.reason|test("\\S")) and (.reason|test("^[^\\r\\n]+$"))
+      and (if .disposition=="owner-waived" then (.reason|test("^Owner/head decision: \\S")) else true end)
       and keys==["disposition","id","reason"];
     if type=="array" and all(.[]; finding(true) and nested_flags_array) then
       . as $legacy
@@ -256,6 +257,11 @@ findings_block_of() { # report → stdout: {findings:[...],dispositions:[...]}
       | ([($block.decision_log_flags // [])[], ($block.findings[] | .decision_log_flags[]?)] | unique_flags) as $flags
       | ($block | .findings |= map(del(.decision_log_flags)) | .decision_log_flags=$flags) as $normalized
       | if all($normalized.findings[]; finding(false)) and all($normalized.dispositions[]; disposition)
+          and all($normalized.dispositions[]; . as $disposition
+            | if .disposition=="owner-waived" then
+                ([$normalized.findings[] | select(.id==$disposition.id)] | length)==1
+                and any($normalized.findings[]; .id==$disposition.id and .status=="resolved")
+              else true end)
           and all($normalized.decision_log_flags[]; decision_log_flag) then
           {findings:($normalized.findings|map(select(evidence_gap==[])|normalized_finding)),dispositions:$normalized.dispositions,decision_log_flags:$normalized.decision_log_flags,legacy:false,
            dropped:([$normalized.findings[]|select(evidence_gap!=[])]|length),

@@ -122,11 +122,22 @@ One JSON object with required `findings` and `dispositions` arrays and optional
 - `rerun_command`: a non-empty command that can verify the finding
 - `rerun_output`: non-empty evidence output, or for an `unverified` test-only finding, a note that the reviewer did not run it and it must be passed to repair or the engine's own test run
 
-Reviewers always write `"dispositions":[]`. The repair author adds exactly one entry per
-prior finding ID: `id`, `disposition` (`fixed`, `disproved`, `intentional`, or
-`out-of-scope`), and `reason` (one non-empty line). Example:
+Reviewers leave `"dispositions":[]` unless the supplied review context contains an
+explicit owner/head decision that identifies this finding by ID and waives it or
+accepts its risk without a code change. A scope preference, general instruction,
+or silence is not an owner decision. With an explicit owner/head decision,
+record one entry for that finding using `id`, `disposition: "owner-waived"`, and a one-line `reason`
+that quotes the decision and names its source. Keep the finding in `findings` with
+`status: "resolved"`; an owner-waived disposition is accepted only for that resolved
+finding. Without an explicit owner decision, keep the finding open; a candidate
+P0/P1 finding requires `NOT_READY`.
+
+The repair author adds exactly one entry per prior finding ID: `id`, `disposition`
+(`fixed`, `disproved`, `intentional`, or `out-of-scope`), and `reason` (one non-empty
+line). Example:
 `{"id":"F1","disposition":"fixed","reason":"The query now binds the authenticated tenant before returning records."}`.
-IDs must be unique within each array.
+Reviewer owner-waived entries are separate from repair-author dispositions. IDs
+must be unique within each array.
 
 `decision_log_flags` entries have exactly `entry` (the quoted decision-log line) and
 `reason`, both non-empty single-line strings. Omit or use `[]` when none needs attention.
