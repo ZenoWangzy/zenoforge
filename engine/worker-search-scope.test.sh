@@ -4,11 +4,12 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 tmp="$test_env_root/worker-search-scope"
 home="$tmp/home"
+agent_root="$home/agent-root"
 real="$tmp/real"
 shim="$tmp/shim"
 log="$tmp/argv"
 rg_cmd=rg
-mkdir -p "$home/.vecta-agent" "$home/.zenoforge/bin" "$home/project" "$real" "$shim"
+mkdir -p "$agent_root" "$home/.zenoforge/bin" "$home/project" "$real" "$shim"
 for tool in "$rg_cmd" find grep; do
   cat > "$real/$tool" <<'SH'
 #!/bin/sh
@@ -18,7 +19,7 @@ SH
   ln -s "$repo/engine/worker-search-scope/guard.py" "$shim/$tool"
 done
 touch "$tmp/file"
-export HOME="$home" ZF_WORKER_SEARCH_AGENT_ROOT="$home/.vecta-agent" PATH="$shim:$real:/usr/bin:/bin" ZF_SEARCH_SCOPE_TEST_LOG="$log"
+export HOME="$home" ZF_WORKER_SEARCH_AGENT_ROOT="$agent_root" PATH="$shim:$real:/usr/bin:/bin" ZF_SEARCH_SCOPE_TEST_LOG="$log"
 
 fail() { echo "worker-search-scope.test.sh: $*" >&2; exit 1; }
 
@@ -52,7 +53,7 @@ allowed() {
 }
 
 refused "$rg_cmd x \$HOME" "$rg_cmd" x "$HOME"
-refused "$rg_cmd x ~/.vecta-agent" "$rg_cmd" x "$HOME/.vecta-agent"
+refused "$rg_cmd x configured agent root" "$rg_cmd" x "$agent_root"
 refused 'find ~ -name y' find ~ -name y
 printf '%s\0' "$HOME/.zenoforge" > "$tmp/find-roots"
 refused 'find -files0-from protected root' find -files0-from "$tmp/find-roots" -name y
