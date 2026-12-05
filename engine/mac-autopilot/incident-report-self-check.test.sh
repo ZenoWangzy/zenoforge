@@ -65,6 +65,8 @@ LUNA_PROC_MEMINFO="$fixture/no-meminfo"
 declare -A TICK_FOOTPRINT_CACHE=()
 DISPATCHED_TYPE=""; DISPATCHED_PROMPT=""
 self_check_fixture_sha="$sha"
+tick_pr_head() { printf '%s\n' "$self_check_fixture_sha"; }
+pr_branch_writer_gate() { return 0; }
 real_dispatch_if_room="$(declare -f dispatch_if_room)"
 dispatch_order() { printf 'WIP_COUNT=0\n%s\n' "$(jqf -c '.units[]' "$UNITS")"; }
 dispatch_live_prime() { :; }

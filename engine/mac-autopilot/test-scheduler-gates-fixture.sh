@@ -74,6 +74,7 @@ export LUNA_SLOTS="$fixture/luna-slots"; mkdir -p "$LUNA_SLOTS"
 export CODEX_SESSIONS_DIR="$fixture/sessions"
 export GH_KEY_CACHE_DIR="$fixture/gh-key-cache"
 export ZF_TEST_EVIDENCE_LEDGER="$sup/test-evidence.jsonl"
+export ZF_AGENT_GIT_USER_EMAIL=zenoforge-agent@users.noreply.github.com
 # Existing state-machine fixtures intentionally use synthetic check names. The scheduler must select this target override.
 mkdir -p "$fixture/repo/.zenoforge/mac-autopilot"
 export REQUIRED_PR_CHECKS_FILE="$fixture/repo/.zenoforge/mac-autopilot/required-pr-checks.json"
@@ -81,6 +82,7 @@ printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' >
 unset REQUIRED_PR_CHECKS_FILE
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
+REPO=test/repo
 [[ "$REQUIRED_PR_CHECKS_FILE" == "$fixture/repo/.zenoforge/mac-autopilot/required-pr-checks.json" ]] || {
   echo 'scheduler-gates.test.sh: target required checks override did not win' >&2
   exit 1
@@ -103,6 +105,13 @@ main_red_attribution() { MAIN_RED_REVERTED=0; MAIN_RED_PENDING=0; }
 # This suite tests scheduler gates and state transitions; reviewer-family
 # availability is covered by review-family.test.sh.
 pick_review_for_unit() { PICK_MODEL="GLM-5.3"; PICK_EFFORT=max; return 0; }
+dispatch_issue_collect() {
+  local numbers
+  numbers="$(printf '%s\n' "$@" | jqf -Rn '[inputs | tonumber]')" || return 1
+  DISPATCH_ISSUE_STATES="$(jqf -cn --argjson numbers "$numbers" 'reduce $numbers[] as $number ({};
+    . + {($number | tostring):{number:$number,state:"OPEN",assignees:[],labels:[]}})')"
+}
+dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
 
 # Dispatch cases that do not test admission must not sample the host's load or processes.
 # The focused admission cases replace these probes and files with their own inputs.

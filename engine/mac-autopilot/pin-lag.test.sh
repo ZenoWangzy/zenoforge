@@ -23,7 +23,9 @@ main=$(git -C "$tmp/root" rev-parse HEAD)
 pin_clone_repo="$tmp/home/clones/pz-zf-review-verdict-clobber"
 pin_clone="$pin_clone_repo/engine"
 pin_engine_dir="$tmp/agent/engine-live"
-mkdir -p "$pin_clone" "$pin_engine_dir" "$tmp/home"
+neutral_engine_dir="$tmp/default-home/.zenoforge/engine-live"
+test_home=$HOME
+mkdir -p "$pin_clone" "$pin_engine_dir" "$neutral_engine_dir" "$tmp/home"
 cat > "$pin_clone/engine-pin.sh" <<'PIN'
 #!/usr/bin/env bash
 exit 2
@@ -31,15 +33,21 @@ PIN
 cat > "$pin_engine_dir/engine-pin.sh" <<'PIN'
 #!/usr/bin/env bash
 case "${1:-}" in
-  report) printf '{"requested_selector":"%s","active_sha":"%s"}\n' "$PIN_REQUESTED" "$PIN_ACTIVE" ;;
+  report) printf '%s\n' "$AGENT_HOME" > "$PIN_HOME_CAPTURE"; printf '{"requested_selector":"%s","active_sha":"%s"}\n' "$PIN_REQUESTED" "$PIN_ACTIVE" ;;
   resolve) [[ "$2" != stable ]] || { printf '%s\n' "$PIN_DESIRED"; exit 0; }; printf '%s\n' "$2" ;;
   *) exit 2 ;;
 esac
 PIN
+cp "$pin_engine_dir/engine-pin.sh" "$neutral_engine_dir/engine-pin.sh"
 unset ZF_ENGINE_DIR
 ZF_AUTO_PIN_CLONE="$pin_clone_repo"; export ZF_AUTO_PIN_CLONE
 events=(); add_event() { events+=("$1 $2"); msg=$3; }
-ROOT=$tmp/nonexistent A=$tmp ZF_AUTO_PIN_HOME=$tmp/home AGENT_HOME=$tmp/agent CHECK_ONLY=0 now=100
+ROOT=$tmp/nonexistent A=$tmp ZF_AUTO_PIN_HOME=$tmp/home CHECK_ONLY=0 now=100
+HOME="$tmp/default-home"; export HOME
+mkdir -p "$HOME/.local"
+ln -s "$test_home/.local/lib" "$HOME/.local/lib"
+unset AGENT_HOME ZF_HOME ZF_ENGINE_PIN_LEGACY_NAMESPACE
+PIN_HOME_CAPTURE="$tmp/pin-home-capture"; export PIN_HOME_CAPTURE
 mkdir -p "$tmp/home"
 auto_pin_scan; ((${#events[@]} == 0)) && [[ ! -e $tmp/auto-pin-lag.stamp ]] || fail 'absent state must skip'
 pin_active=$(printf 'a%.0s' {1..40})
@@ -48,10 +56,23 @@ PIN_REQUESTED=stable PIN_ACTIVE="$pin_active" PIN_DESIRED="$pin_desired"; export
 echo '10:00:00 PINNED deadbeef0000 committed=x' > "$tmp/home/auto-pin.log"
 CHECK_ONLY=1 auto_pin_scan; [[ ! -e $tmp/auto-pin-lag.stamp ]] || fail '--check-only must not write'
 auto_pin_scan; ((${#events[@]} == 0)) || fail 'first sight raised'
+[[ "$(cat "$PIN_HOME_CAPTURE")" == "$tmp/default-home/.zenoforge" ]] || fail 'default agent home'
 now=2000 auto_pin_scan; [[ ${events[*]} == 'high auto-pin-stalled' && "$msg" == *"selected=stable active=${pin_active:0:12} desired=${pin_desired:0:12}"* ]] \
   || fail "events: ${events[*]:-none} | ${msg:-none}"
 events=(); PIN_ACTIVE="$pin_desired"; export PIN_ACTIVE; echo "10:00:00 PINNED ${main:0:12} committed=x" > "$tmp/home/auto-pin.log"; now=3000 auto_pin_scan
 ((${#events[@]} == 0)) && [[ ! -e $tmp/auto-pin-lag.stamp ]] || fail 'caught up must clear'
+zf_home="$tmp/explicit-zf-home"
+mkdir -p "$zf_home/engine-live"
+cp "$pin_engine_dir/engine-pin.sh" "$zf_home/engine-live/engine-pin.sh"
+ZF_HOME="$zf_home" ZF_ENGINE_PIN_LEGACY_NAMESPACE=explicit auto_pin_scan
+[[ "$(cat "$PIN_HOME_CAPTURE")" == "$zf_home" ]] || fail 'ZF_HOME precedence'
+namespace_home="$HOME/.explicit-agent"
+mkdir -p "$namespace_home/engine-live"
+cp "$pin_engine_dir/engine-pin.sh" "$namespace_home/engine-live/engine-pin.sh"
+ZF_ENGINE_PIN_LEGACY_NAMESPACE=explicit auto_pin_scan
+[[ "$(cat "$PIN_HOME_CAPTURE")" == "$namespace_home" ]] || fail 'legacy namespace override'
+AGENT_HOME="$tmp/agent" ZF_HOME="$zf_home" ZF_ENGINE_PIN_LEGACY_NAMESPACE=explicit auto_pin_scan
+[[ "$(cat "$PIN_HOME_CAPTURE")" == "$tmp/agent" ]] || fail 'AGENT_HOME precedence'
 
 # failed pins: PINNED then 3 PIN-FAILED alerts on the first scan, naming the count and first failed SHA; 1 does not
 mkdir -p "$tmp/fail/home"; A=$tmp/fail; ZF_AUTO_PIN_HOME=$tmp/fail/home; events=(); now=100

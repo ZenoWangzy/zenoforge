@@ -7,7 +7,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/gh-tick-cache.sh"
 # keeps its own comparisons.
 #
 # issue_rest_view <issue> [repo] [comments]
-#   stdout: one JSON object {number,title,body,state,stateReason,closedAt,labels[,comments]}.
+#   stdout: one JSON object {number,title,body,state,stateReason,closedAt,labels,assignees[,comments]}.
 #   `comments` is emitted only when asked for: an absent key can never read as "no comments".
 #   Nonzero with no stdout when the number is not a positive integer, the repo is unknown, either
 #   API call fails, the number is a pull request (gh issue view refused those too), or the answer is
@@ -27,7 +27,7 @@ issue_rest_view() {
       and (.state | IN("open", "closed")) and (.labels | type == "array") and all(.labels[]; type == "object" and (.name | type == "string"))
       and ($comments | type == "array") and all($comments[]; type == "array" or type == "object"))
     | {number, title, body: (.body // ""), state: (.state | ascii_upcase),
-       stateReason: (.state_reason | if type == "string" then ascii_upcase else null end),
+       stateReason: (.state_reason | if type == "string" then ascii_upcase else null end), assignees: [.assignees[]? | {login}],
        closedAt: .closed_at, labels: [.labels[] | {name}]}
       + (if $with_comments then {comments: [$comments | flatten[] | {id: .node_id, body: (.body // ""), createdAt: .created_at, url: .html_url, author: {login: .user.login}}]} else {} end)
   ' <<< "$issue"
@@ -58,7 +58,7 @@ issue_rest_list_fetch() (
   done
   jq -sce --arg limit "$limit" '
     [.[] | select(type == "object" and (.pull_request | not))] | if $limit == "all" then . else .[0:($limit | tonumber)] end
-    | map({number,title,body:(.body // ""),state:(.state | ascii_upcase),createdAt:.created_at,updatedAt:.updated_at,
+    | map({number,title,body:(.body // ""),state:(.state | ascii_upcase),assignees:[.assignees[]? | {login}],createdAt:.created_at,updatedAt:.updated_at,
         labels:[.labels[]? | {name}],author:{login:(.user.login // "")}})
   ' "$rows_file"
 )

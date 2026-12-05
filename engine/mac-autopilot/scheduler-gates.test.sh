@@ -1204,6 +1204,7 @@ grep -qx -- '--refill' "$rg/calls" && grep -qx 'during-slow-tick' "$rg/during" \
 # 看板数据独立于 tick：refill_window 的 5 秒轮询按 AUTOPI_DASHBOARD_SECONDS 起分离的 --views dashboard，
 # 不等它跑完（脚本卡住时窗口照常返回），cadence 之前不起。
 dv="$fixture/dash-views"; mkdir -p "$dv/live" "$dv/state"
+cp "$(dirname "$0")/dashboard_views.py" "$(dirname "$0")/dashboard_budget.py" "$dv/live/"
 cat > "$dv/live/scheduler.sh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$DV_CALLS"
@@ -2005,7 +2006,7 @@ GH_MERGEABLE_STATE=CONFLICTING
 GH_PR_TABLE="$fixture/pr-19-conflict.json"; echo '[]' > "$GH_PR_TABLE"
 pending_pr19_checks="$(jq -cn '[{__typename:"CheckRun",name:"CI",status:"IN_PROGRESS",conclusion:null}]')"
 gh_pr_open 19 "$H1" false CONFLICTING agent/issue-19 "$pending_pr19_checks"
-for cc_case in cleared still-conflicted lockfile update-fails; do
+real_pr_branch_writer_gate="$(declare -f pr_branch_writer_gate)"; pr_branch_writer_gate() { return 0; }; for cc_case in cleared still-conflicted lockfile update-fails; do
   GH_API_CALLS=(); GH_FRESH=""; GH_PR_FILES=""; GH_API_FAIL=0
   case "$cc_case" in
     still-conflicted) GH_FRESH="CONFLICTING $H1" ;;
@@ -2025,7 +2026,7 @@ for cc_case in cleared still-conflicted lockfile update-fails; do
     [[ "$(field pr-19 .stage)" == repair-pending && "$(field pr-19 .repair_hint)" == *"Rebase this PR branch onto origin/main"* ]] || fail "$cc_case did not go to the existing repair"
     [[ "$cc_case" == update-fails && ${#GH_API_CALLS[@]} == 1 || "$cc_case" != update-fails && ${#GH_API_CALLS[@]} == 0 ]] || fail "$cc_case made the wrong number of update-branch calls (${#GH_API_CALLS[@]})"
   fi
-done
+done; eval "$real_pr_branch_writer_gate"
 GH_HEAD="$GH_HEAD_SAVED"; unset GH_CHECKS GH_MERGEABLE_STATE GH_FRESH GH_PR_FILES GH_API_FAIL; eval "$gh_merge_stub"
 GH_HEAD="$GH_HEAD_SAVED"; unset GH_CHECKS GH_PR_TABLE GH_FRESH GH_PR_FILES GH_API_FAIL; eval "$gh_merge_stub"
 
@@ -3398,31 +3399,33 @@ stack_parent_new="$(command git -C "$stack_root" rev-parse HEAD)"
 command git -C "$stack_root" push -q origin HEAD:refs/heads/agent/issue-1
 ROOT="$stack_root" WT_ROOT="$stack_wt" MAIN_HEAD="$stack_main_sha"
 stack_pr_view_real="$(declare -f pr_view)"; stack_dep_states_real="$(declare -f dep_states)"
-stack_initial_gh_real="$(declare -f gh)"; stack_initial_edit_log="$fixture/stack-initial-pr-edit.log"
+stack_initial_gh_real="$(declare -f gh)"; stack_initial_gate_real="$(declare -f pr_branch_writer_gate_for_branch)"; stack_initial_edit_log="$fixture/stack-initial-pr-edit.log"
 pr_view() { case "$2" in state) echo OPEN ;; headRefOid) echo "$stack_parent_new" ;; esac; }
 dep_states() { printf '1\tOPEN\t\n'; }
 gh() {
   if [[ "$1 $2" == 'pr edit' ]]; then printf '%s\n' "$*" >> "$stack_initial_edit_log";
   elif [[ "$1 $2" == 'pr view' ]]; then printf '{"state":"OPEN","headRefOid":"%s"}\n' "$stack_parent_new";
-  elif [[ "$1 $2" == 'pr list' ]]; then printf '[{"number":101,"headRefOid":"%s","headRefName":"agent/issue-1","isDraft":false,"title":"p","labels":[],"body":"","statusCheckRollup":[]}]' "$stack_parent_new";
+  elif [[ "$1 $2" == 'pr list' ]]; then printf '[{"number":101,"headRefOid":"%s","headRefName":"agent/issue-1","isDraft":false,"title":"p","labels":[],"body":"","statusCheckRollup":[]}]' "$stack_parent_new"; elif [[ "$1 $2" == 'api --paginate' && "$3" == *'/pulls/102/commits?per_page=100' ]]; then printf '[{"author":{"login":"t"},"commit":{"author":{"email":"t@example.invalid"}}}]'; elif [[ "$1" == api && "$2" == *'/pulls/102' ]]; then jq -cn --arg head "$(git --git-dir="$stack_remote" rev-parse refs/heads/agent/issue-2)" '{user:{login:"fixture-factory"},base:{repo:{owner:{login:"fixture-org"}}},head:{sha:$head}}';
   fi
 }
 # A unit that already created its local branch before discovering the dependency must still move onto the approved head.
 mkdir -p "$stack_wt"
 command git clone -q "$stack_remote" "$stack_wt/wt-issue-3"
 command git -C "$stack_wt/wt-issue-3" checkout -q -b agent/issue-3 refs/remotes/origin/main
+command git -C "$stack_wt/wt-issue-3" push -q origin HEAD:refs/heads/agent/issue-3
 units "$(jq -cn --arg parent "$stack_parent_new" '{units:[
   {id:"issue-1",issue:1,lane:"pr",pr:101,branch:"agent/issue-1",stage:"ready-to-merge",approved_sha:$parent,reviewed_pr_head:$parent,history:[]},
   {id:"issue-3",issue:3,lane:"pr",pr:103,branch:"agent/issue-3",labels:["stack-pilot"],stage:"blocked-external",blocked_on:1,history:[]}
 ]}')"
 printf '0\n' > "$A/dep-check.epoch"
+pr_branch_writer_gate_for_branch() { return 0; }
 release_dependency_blocks
 [[ "$(field issue-3 .stage)" == implement-pending \
   && "$(command git -C "$stack_wt/wt-issue-3" rev-parse HEAD)" == "$stack_parent_new" \
   && "$(field issue-3 .stacked_on_sha)" == "$stack_parent_new" \
   && "$(cat "$stack_initial_edit_log")" == 'pr edit 103 --base agent/issue-1' ]] \
   || fail 'an existing dependent branch did not move onto its approved predecessor before dispatch'
-eval "$stack_initial_gh_real"
+eval "$stack_initial_gate_real"; eval "$stack_initial_gh_real"
 # The census-first stack reconcile reads the predecessor head from the open-PR table, so give it one that follows stack_parent_new.
 GH_PR_TABLE="$fixture/stack-open-table"; echo '[]' > "$GH_PR_TABLE"; gh_pr_open 101 "$stack_parent_new" false MERGEABLE agent/issue-1
 units "$(jq -cn --arg parent "$stack_parent_new" '{units:[
@@ -3461,7 +3464,9 @@ units "$(jq -cn --arg parent "$stack_parent_new" --arg old "$stack_parent_old" -
   {id:"issue-1",issue:1,pr:101,branch:"agent/issue-1",stage:"ready-to-merge",approved_sha:$parent,reviewed_pr_head:$parent,history:[]},
   {id:"issue-2",issue:2,pr:102,branch:"agent/issue-2",stage:"ready-to-merge",blocked_on:1,stacked_on:"issue-1@\($old)",stacked_on_unit:"issue-1",stacked_on_sha:$old,stacked_on_branch:"agent/issue-1",approved_sha:$child,reviewed_pr_head:$child,history:[]}
 ]}')"
+pr_branch_writer_gate_for_branch() { return 0; }
 reconcile_stacked_units
+eval "$stack_initial_gate_real"
 stack_verify="$fixture/stack-verify"
 command git clone -q "$stack_remote" "$stack_verify"
 stack_child_new="$(command git -C "$stack_verify" rev-parse refs/remotes/origin/agent/issue-2)"
@@ -3501,6 +3506,7 @@ gh() {
   esac
 }
 NOW_EPOCH=$((NOW_EPOCH + 1))
+pr_branch_writer_gate_for_branch() { return 0; }
 set_unit issue-2 '.dep_wait_delivery = .blocked_on' # a marked child still frees on a real delivery
 release_dependency_blocks
 stack_child_released="$(command git --git-dir="$stack_remote" rev-parse refs/heads/agent/issue-2)"
@@ -3513,6 +3519,7 @@ stack_child_released="$(command git --git-dir="$stack_remote" rev-parse refs/hea
   && "$(field issue-2 .stage)" == review-pending \
   && "$(cat "$stack_pr_edit_log")" == 'pr edit 102 --base main' ]] \
   || fail 'dependent unit did not restack onto main after its predecessor release'
+eval "$stack_initial_gate_real"
 eval "$stack_pr_view_real"
 eval "$stack_dep_states_real"
 ROOT="$stack_saved_root"; WT_ROOT="$stack_saved_wt_root"; MAIN_HEAD="$stack_saved_main_head"
@@ -3722,6 +3729,7 @@ command git -C "$ahead_fixture/clone" config user.email t@example.invalid
 command git -C "$ahead_fixture/clone" checkout -q -B agent/issue-41 origin/agent/issue-41
 command git -C "$ahead_fixture/clone" commit -q --allow-empty -m real-repair
 ahead_local="$(command git -C "$ahead_fixture/clone" rev-parse HEAD)"
+ahead_gate_real="$(declare -f pr_branch_writer_gate)"; pr_branch_writer_gate() { return 0; }
 recover_local_ahead_head pr-41 "$ahead_fixture/clone" "$ahead_pr_head" agent/issue-41 || fail 'local branch ahead of the PR head was not recovered'
 [[ "$(command git --git-dir="$ahead_fixture/remote.git" rev-parse refs/heads/agent/issue-41)" == "$ahead_local" ]] || fail 'recovery did not fast-forward the PR branch to the local head'
 [[ "$UNIT_EXPR" == *'"stage":"review-push-recovered"'* && ${#SUP_CALLS[@]} == 0 ]] || fail "recovery did not record review-push-recovered (expr=$UNIT_EXPR)"
@@ -3747,4 +3755,5 @@ command git -C "$ahead_fixture/clone-main" checkout -q -B agent/issue-41 origin/
 if recover_local_ahead_head pr-41 "$ahead_fixture/clone-main" "$ahead_local" agent/issue-41; then fail 'a branch at origin/main was treated as recovered'; fi
 [[ ${#SUP_CALLS[@]} == 0 && -z "$UNIT_EXPR" && "$(command git --git-dir="$ahead_fixture/remote.git" rev-parse refs/heads/agent/issue-41)" == "$ahead_local" ]] || fail 'a branch at origin/main reached the supervisor or moved the PR branch'
 
+eval "$ahead_gate_real"
 echo 'scheduler-gates.test.sh: PASS'

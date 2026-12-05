@@ -1,3 +1,5 @@
+source "${BASH_SOURCE[0]%/*}/../../lib.d/bot-comment-markers.sh"
+
 final_message_of() { awk '/^tokens used$/{getline; buf=""; f=1; next} f{buf=buf $0 "\n"} END{printf "%s", buf}' "$1" 2>/dev/null; }
 tokens_of() { awk '/tokens used/{getline; if (match($0, /[0-9][0-9,]*/)) { n=substr($0, RSTART, RLENGTH); gsub(/,/, "", n); print n }; exit}' "$1" 2>/dev/null; }
 
@@ -477,8 +479,9 @@ human_feedback_items() { # pr since-iso → JSON 数组（时间升序）；gh �
     reviews="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/reviews" 2>/dev/null)" || { say "human feedback pr=$pr: could not list reviews"; return 1; }
   fi
   comments="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" 2>/dev/null)" || { say "human feedback pr=$pr: could not list review comments"; return 1; }
-  jq -n --arg since "$since" --argjson r "$(jq -s 'add // []' <<<"$reviews")" --argjson c "$(jq -s 'add // []' <<<"$comments")" '
-    def human: .user.type != "Bot" and ((.user.login // "") | endswith("[bot]") | not) and ((.body // "") | contains("<!-- vecta-agent-comment -->") | not);
+  jq -n --arg since "$since" --arg bot_marker_legacy "$BOT_COMMENT_MARKER_LEGACY" --arg bot_marker_neutral "$BOT_COMMENT_MARKER_NEUTRAL" --argjson r "$(jq -s 'add // []' <<<"$reviews")" --argjson c "$(jq -s 'add // []' <<<"$comments")" '
+    def is_bot_comment($body): ($body | contains($bot_marker_legacy)) or ($body | contains($bot_marker_neutral));
+    def human: .user.type != "Bot" and ((.user.login // "") | endswith("[bot]") | not) and (is_bot_comment(.body // "") | not);
     def text: (.body // "") | gsub("\\s+"; " ") | .[0:500];
     ([$r[] | select(human and (.submitted_at // "") >= $since and (((.body // "") | test("\\S")) or .state == "CHANGES_REQUESTED"))
         | {at:.submitted_at, kind:("review " + .state), who:(.user.login // "?"), text:text, url:(.html_url // "")}]

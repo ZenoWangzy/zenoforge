@@ -100,6 +100,10 @@ ROWS="$pass_row"; supervisor_requeue_unit pr-land-failed requeue 'fix the land f
 [[ "$(field pr-land-failed .stage)" == repair-pending ]] \
   || fail "a land failure must stay in repair (got: $(field pr-land-failed .stage))"
 
+fix_refusal_unit="$(jq -cn --arg head "$head_now" '{id:"pr-merge-refused-fix",pr:22,lane:"pr",stage:"repair-pending",repair_hint:"fix the merge refusal",review_report:"review-22.md",review_findings:[{round:1,block:"ok",findings:[],all_findings:[]}],history:[{stage:"review-approve",result:$head},{stage:"merge-refused",result:"class=fix"}]}')"
+[[ -z "$(no_finding_repair_route "$fix_refusal_unit")" ]] \
+  || fail 'a fix-class merge refusal rerouted from repair using its earlier same-head approval'
+
 # 7. A handoff not yet integrated stays in repair: the repair worker integrates it first.
 jq --arg now "$head_now" '.units += [{id:"pr-handoff",pr:13,lane:"pr",branch:"agent/h",stage:"repair-pending",
   handoff_start_ref:"agent/h",handoff_start_applied:false,

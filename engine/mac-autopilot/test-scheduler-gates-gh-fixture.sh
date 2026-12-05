@@ -37,7 +37,17 @@ gh_pr_rest_census() {
   fi
 }
 gh_pr_rest_row() {
-  gh_pr_rest_census | jq -ce --argjson n "$1" '[.[] | select(.number == $n)][0]'
+  local owner author row
+  owner="${GH_REPO:-}"
+  owner="${owner%%/*}"
+  [[ "${GH_REPO:-}" == */* ]] || owner=fixture-org
+  author="${GH_PR_AUTHOR:-factory-bot}"
+  if [[ -z "${GH_PR_AUTHOR:-}" && -n "${GH_PR_TABLE:-}" && -f "$GH_PR_TABLE" ]]; then
+    author="$(jqf -r --argjson n "$1" '[.[] | select(.number == $n)][0].author.login // "factory-bot"' "$GH_PR_TABLE")" || return 1
+  fi
+  row="$(gh_pr_rest_census | jq -ce --argjson n "$1" '[.[] | select(.number == $n)][0]')" || return 1
+  jq -c --arg owner "$owner" --arg author "$author" \
+    '.user={login:$author} | .base=((.base // {}) + {repo:{owner:{login:$owner}}})' <<<"$row"
 }
 gh_pr_rest_files() {
   local number="$1" files
@@ -137,6 +147,17 @@ gh() {
     'api repos/example-maintainer/example-repo/issues/'*'/sub_issues?per_page=100') echo '[]' ;;
     "api --paginate")
       case "$3" in
+        "repos/{owner}/{repo}/pulls/"*"/commits?per_page=100")
+          local commits_pr="${3#*/pulls/}"; commits_pr="${commits_pr%%/*}"
+          if [[ -n "${GH_PR_TABLE:-}" && -f "$GH_PR_TABLE" ]]; then
+            local commits
+            commits="$(jq -c --argjson n "$commits_pr" '[.[] | select(.number == $n)][0].commits // []' "$GH_PR_TABLE")" || return 1
+            if [[ "$commits" != '[]' ]]; then printf '%s\n' "$commits"; else
+              printf '%s\n' '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]'
+            fi
+          else
+            printf '%s\n' '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]'
+          fi ;;
         "repos/{owner}/{repo}/pulls/"*"/files"*)
           local files_pr="${3#*/pulls/}"; files_pr="${files_pr%%/*}"
           gh_pr_rest_files "$files_pr" ;;

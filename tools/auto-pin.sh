@@ -39,6 +39,13 @@ pin_timer_finding() {
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$next" "$log" >> "$alerts" 2>/dev/null || return 0
   return 0
 }
+auto_pin_active_sha() {
+  local active
+  active=$(AGENT_HOME="$AGENT_HOME" ZF_STATE_HOME="$ZF_STATE_HOME" \
+    bash "$C/engine/engine-pin.sh" current 2>/dev/null) || return 1
+  [[ "$active" =~ ^[0-9a-f]{40}$ ]] || return 1
+  printf '%s\n' "$active"
+}
 
 # The pin is when main's tools become the live ones, so the same moment moves the shared tool clone that sessions run tools
 # from (quick-land, test-receipt: row 887). Bounded, and log-only on error: the sync never fails, delays or undoes the pin.
@@ -254,12 +261,14 @@ auto_pin_pass() {
       timeout 280 bash "$C/engine/engine-sync.sh" --converge "$pin_snapshot" "$AGENT_HOME" >>"$log" 2>&1 \
       || rc=$?
     if ((rc != 0)); then
-      echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12} rc=$rc" >>"$log"
-      echo "CONVERGE-FAILED ${next:0:12} rc=$rc"
+      active_sha=$(auto_pin_active_sha || true)
+      echo "$(date -u +%H:%M:%S) CONVERGE-FAILED ${next:0:12} selected=$next active=${active_sha:-unavailable} rc=$rc" >>"$log"
+      echo "CONVERGE-FAILED ${next:0:12} selected=$next active=${active_sha:-unavailable} rc=$rc"
       return 0
     fi
     if ! auto_pin_model_guard "$next" "$prev_live" "$prev_pin"; then
-      echo "$next" > "$state"; echo "$(date -u +%H:%M:%S) ENGINE-ROLLBACK ${next:0:12}: work model unresolved, engine-live back on ${prev_pin:0:12}" | tee -a "$log"
+      active_sha=$(auto_pin_active_sha || true)
+      echo "$next" > "$state"; echo "$(date -u +%H:%M:%S) ENGINE-ROLLBACK ${next:0:12} selected=$next active=${active_sha:-unavailable}: work model unresolved, engine-live back on ${prev_pin:0:12}" | tee -a "$log"
       return 0
     fi
     timer_engine_dir="$(readlink -e -- "$AGENT_HOME/engine-live" 2>/dev/null || true)"
@@ -276,10 +285,11 @@ auto_pin_pass() {
     if [[ "$active_engine_sha" == "$next" ]]; then
       auto_pin_record_channel_refresh "$requested_selector" || :
     fi
-    echo "$next" > "$state"; echo "$(date -u +%H:%M:%S) PINNED ${next:0:12} selector=$requested_selector active=${active_engine_sha:-unknown} at=$commit_time $(git -C "$C" log -1 --format=%s "$next" | cut -c1-70)"
+    echo "$next" > "$state"; echo "$(date -u +%H:%M:%S) PINNED ${next:0:12} selected=$next active=${active_engine_sha:-unknown} selector=$requested_selector at=$commit_time $(git -C "$C" log -1 --format=%s "$next" | cut -c1-70)"
     sync_tool_clone "$next" || :
   else
-    echo "$(date -u +%H:%M:%S) PIN-FAILED ${next:0:12} log=$log"; grep -E 'pin-vecta:|refus|add this row' "$log" | tail -4 | cut -c1-200
+    active_sha=$(auto_pin_active_sha || true)
+    echo "$(date -u +%H:%M:%S) PIN-FAILED ${next:0:12} selected=$next active=${active_sha:-unavailable} log=$log"; grep -E 'pin-vecta:|refus|add this row' "$log" | tail -4 | cut -c1-200
     pin_anchor_finding "$log" "$last" "$next" || :
     # A rate limit (GraphQL or REST, primary or secondary) clears with time, not with a new main commit: pin this commit again after a backoff, at most 3 times.
     if grep -qi 'rate limit' "$log"; then
@@ -290,7 +300,7 @@ auto_pin_pass() {
         sleep "${ZF_AUTO_PIN_RATE_SECS:-300}"; return 0
       fi
     fi
-    [[ -e $log.pin-fail-triaged ]] || AGENT_HOME=$AGENT_HOME bash "$C/tools/pin-fail-triage.sh" "$C" "$pin_snapshot" "$next" "$log" "$rc" || :
+    [[ -e $log.pin-fail-triaged ]] || AGENT_HOME=$AGENT_HOME bash "$C/tools/pin-fail-triage.sh" "$C" "$next" "$log" "$rc" || :
     # Fix forward: a failed pin must not stop the daemon, the next main commit carries the repair.
     while [[ ! -e $stop ]]; do
       sleep "$retry"; git -C "$C" fetch -q origin main || continue

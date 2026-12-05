@@ -75,7 +75,7 @@ park_ci_red_for_main_red() { # id PR head check-rows-json -> parked when every f
 }
 
 # 所有 update-branch 都走这一个封装：expected_head_sha 钉住观察到的 head，GitHub 在 head 已变时返回 422，不会更新陌生提交。
-ci_update_branch() { if [[ "${AGED_PR_CI_GUARDED:-false}" != true ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run aged_pr_ci_update "$@"; return $?; fi
+ci_update_branch() { pr_branch_writer_gate "" "$1" "$2" || return 1; if [[ "${AGED_PR_CI_GUARDED:-false}" != true ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run aged_pr_ci_update "$@"; return $?; fi
   if jqf -e --argjson pr "$1" 'any(.units[]; .pr == $pr and .supervisor_owned == true)' "$UNITS" >/dev/null 2>&1; then
     say "update-branch refused PR#$1: supervisor-owned hotfix lane; the hotfix supervisor maintains the branch"
     return 1

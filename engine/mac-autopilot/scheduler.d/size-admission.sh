@@ -258,6 +258,7 @@ size_admission_write_start() { # unit workdir unit-json → block before worker 
 pre_dispatch_pr_admission() { # unit branch PR context → prepared clone; nonzero means defer or recut
   local id="$1" branch="$2" pr="$3" context="$4" head dir
   head="$(tick_pr_head "$pr")" || return 1
+  pr_branch_writer_gate "$id" "$pr" "$head" || return 1
   dir="$(ensure_clone "$id" "$branch" 1 "$head")" || { say "$context unit=$id: PR branch unavailable"; return 1; }
   size_admission_recheck "$id" "$dir" "$branch" "$context" "$head" true || return 1
   printf '%s\n' "$dir"
@@ -411,7 +412,7 @@ pr_create_rest() { # branch base title body → SCHED_PR_NUM/OUT/RC; the GraphQL
   gh api "repos/{owner}/{repo}/issues/$SCHED_PR_NUM/labels" -X POST -f "labels[]=$GATED_LABEL" >/dev/null 2>&1 || say "PR#$SCHED_PR_NUM created through REST as a draft without the $GATED_LABEL label"
 }
 harvest_pr_implement() { # unit report-path
-  local first issue branch dir head title pr out base pr_title pr_body hold local_head ahead dirty push_out create_error create_rc retry_limit retry_count adopt_rc reason repeat
+  local first issue branch dir head pr_head title pr out base pr_title pr_body hold local_head ahead dirty push_out create_error create_rc retry_limit retry_count adopt_rc reason repeat
   local PR_OPEN_HELD_SINCE="${PR_OPEN_HELD_SINCE:-$(unit_field "$1" '.pr_open_held.since // empty')}" # the first hold's time: the 3 h bound counts from it, not from write-end
   first="$(grep -m1 -v '^[[:space:]]*$' "$2" 2>/dev/null)"
   issue="$(unit_field "$1" .issue)"; branch="$(unit_field "$1" .branch)"; dir="$WT_ROOT/wt-$1"
@@ -423,6 +424,8 @@ harvest_pr_implement() { # unit report-path
   if [[ "$first" == NEEDS-DIRECT:* ]]; then
     needs_pr_route "$1" "$first"; return 0
   fi
+  base="$(unit_field "$1" '.stacked_on_branch // "main"')"; pr="$(unit_field "$1" '.pr // empty')"; if [[ ! "$pr" =~ ^[1-9][0-9]*$ ]]; then if scheduler_pr_adopt_open "$branch" "$base" true; then pr="$SCHED_PR_NUM"; else adopt_rc=$?; (( adopt_rc == 1 )) || { pr_create_held "$1" "$branch" "open PR ownership lookup unavailable" "$2"; return 0; }; fi; fi
+  if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then pr_head="$(tick_pr_head "$pr")" || pr_head=""; if [[ ! "$pr_head" =~ $SHA_RE ]] || ! pr_branch_writer_gate "$1" "$pr" "$pr_head"; then set_unit "$1" "$(hist pr-ownership-held "existing PR#$pr head=${pr_head:-unknown} was not admitted for branch recovery") | .pr=$pr | .lane=\"pr\" | .stage=\"review-pending\""; return 0; fi; fi
   head="$(git -C "$dir" ls-remote origin "refs/heads/$branch" 2>/dev/null | awk 'NR==1 {print $1}')"
   if [[ "$head" =~ $SHA_RE ]]; then
     local_head="$(git -C "$dir" rev-parse -q --verify "refs/heads/$branch" 2>/dev/null || true)"
@@ -508,7 +511,6 @@ harvest_pr_implement() { # unit report-path
   fi
   size_admission_recheck "$1" "$dir" "$branch" "on $branch" "$head" || return 0
   title="$(unit_field "$1" .title)"
-  base="$(unit_field "$1" '.stacked_on_branch // "main"')"
   pr_title="${title:-$1}${issue:+ (#$issue)}"
   pr_body="${issue:+Refs #$issue
 

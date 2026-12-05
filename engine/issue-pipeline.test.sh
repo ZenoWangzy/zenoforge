@@ -12,7 +12,8 @@ trap 'rm -rf -- "$ISSUE_PIPELINE_TEST_AGENT_HOME" "$test_env_root"' EXIT
 jq '.switches["roadmap-order"] = false | .roles.advisor.disabled = false' "$SCRIPT_DIR/model-policy.default.json" \
   > "$AGENT_HOME/model-policy.json"
 # shellcheck source=./lib.sh
-source "$SCRIPT_DIR/lib.sh"
+source "$SCRIPT_DIR/lib.sh"; source "$SCRIPT_DIR/lib.d/teammate-claims.sh"
+export TEAMMATE_PR_CENSUS='[]'
 source "$SCRIPT_DIR/issue-pipeline-slices.sh"
 eval "$(sed -n '/^fastlane_scan_order() {/,/^}/p' "$PIPELINE_SRC")"
 eval "$(sed -n '/^ensure_issue_roadmap_parent_for_dispatch() {/,/^}/p' "$PIPELINE_SRC")"
@@ -397,7 +398,7 @@ if ! FASTLANE_OUTPUT="$(AGENT_HOME="$FASTLANE_HOME" FASTLANE_LOG="$FASTLANE_LOG"
   FASTLANE_HOME="$FASTLANE_HOME" FASTLANE_REPO="$FASTLANE_REPO" VALID_REPORT_SHA="$FASTLANE_VALID_REPORT_SHA" \
   REPO=test/repo ZF_REPO=test/repo ZF_WORKTREE_ROOT="$FASTLANE_HOME/wt" bash -c '
     set -euo pipefail
-    source "$1/lib.sh"
+    source "$1/lib.sh"; source "$1/lib.d/teammate-claims.sh"
     source "$1/night/hand-agent-watchdog.sh"
     eval "$(declare -f supervisor_hold_owner_state | sed '1s/supervisor_hold_owner_state/supervisor_hold_owner_state_real/')"
     eval "$2"
@@ -1007,7 +1008,7 @@ ROADMAP_FASTLANE_TREE='{"roots":[{"number":990000,"title":"Roadmap","state":"ope
 ROADMAP_FASTLANE_OUTPUT="$(AGENT_HOME="$ROADMAP_FASTLANE_HOME" FASTLANE_LOG="$ROADMAP_FASTLANE_LOG" \
   ROADMAP_FASTLANE_TREE="$ROADMAP_FASTLANE_TREE" bash -c '
     set -euo pipefail
-    source "$1/lib.sh"
+    source "$1/lib.sh"; source "$1/lib.d/teammate-claims.sh"
     eval "$2"
     REPO=test/repo
     ROADMAP_ORDER_ENABLED=true
@@ -1019,7 +1020,7 @@ ROADMAP_FASTLANE_OUTPUT="$(AGENT_HOME="$ROADMAP_FASTLANE_HOME" FASTLANE_LOG="$RO
     issue_body_is_pipeline_system_scope() { return 0; }
     route_pipeline_fastlane_issue() { printf "%s\n" "$1" >> "$FASTLANE_LOG"; }
     gh() {
-      if [ "$1" = api ]; then
+      if [ "$1 $2" = "pr list" ]; then echo '[]'; return; fi; if [ "$1" = api ]; then
         case "$2" in
           graphql)
             cat <<JSON
@@ -1058,7 +1059,7 @@ FASTLANE_PARENT_OUTPUT="$(FASTLANE_PARENT_LOG="$FASTLANE_PARENT_LOG" bash -c '
   issue_body_is_pipeline_system_scope() { return 0; }
   route_pipeline_fastlane_issue() { printf "DISPATCH:%s\n" "$1" >> "$FASTLANE_PARENT_LOG"; }
   gh() {
-    if [ "$*" = "issue view 991008 --json state --jq .state" ]; then echo OPEN; else return 97; fi
+  if [ "$1 $2" = "pr list" ]; then echo '[]'; return; fi; if [ "$*" = "issue view 991008 --json state --jq .state" ]; then echo OPEN; else return 97; fi
   }
   rows="$(jq -cn \
     --arg spec_body "Migration overview.
@@ -3059,8 +3060,6 @@ run_env_proxy_site() (
 )
 assert_eq "the three inline issue-pipeline systemd-run sites carry NO_PROXY and the Node env-proxy opt-in" 3 \
   "$(grep -c -- '-E PATH -E https_proxy -E HTTPS_PROXY -E http_proxy -E HTTP_PROXY -E no_proxy -E NO_PROXY -E NODE_USE_ENV_PROXY' "$PIPELINE_SRC")"
-# 2026-11-13: the triage units lacked TYPESAFE_ENV_FILE, so intake-priority logged "skipped (missing-typesafe-key)"
-# 89 times in 30 h and no vecta issue got a priority label. Stage and triage-batch units import it.
 assert_eq 'the stage and triage-batch systemd-run sites import TYPESAFE_ENV_FILE' 2 \
   "$(grep -c -- '-E ZF_ROADMAP_TREE_CACHE_FILE -E TYPESAFE_ENV_FILE' "$PIPELINE_SRC")"
 assert_eq 'the advisor batch site takes the shared unit environment' 1 "$(grep -Fc '"${ZF_ADVISOR_BATCH_UNIT_ENV[@]}"' "$PIPELINE_SRC")"
@@ -3269,8 +3268,6 @@ assert_contains "reconciliation recognizes the existing legacy comment and does 
 assert_contains "a different merged PR gets its own waiting-release comment" \
   "$MERGED_REOPEN_OUT" 'different-pr-comment-writes=1 comments=2'
 rm -rf "$MERGED_REOPEN_HOME"
-# head's codex-unavailable-until hold: the advisor leg is held with one log line, and it runs before any dispatch,
-# quarantine or canary. A temp marker only; the real ~/.vecta-agent file is never touched.
 HOLD_HOME="$(mktemp -d)"
 CODEX_UNAVAILABLE_MARKER_FILE="$HOLD_HOME/codex-unavailable-until"
 eval "$(sed -n '/^codex_unavailable_until() {/,/^}/p' "$SCRIPT_DIR/lib.d/codex-budget.sh")"

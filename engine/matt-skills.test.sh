@@ -25,6 +25,15 @@ mkdir -p "$target/.zenoforge/skills/code-review"; : > "$target/.zenoforge/skills
 for name in ask-matt triage to-spec to-tickets implement tdd diagnosing-bugs code-review setup-matt-pocock-skills; do
   [[ -f "$engine_skills/$name/SKILL.md" ]] || fail "the engine must vendor $name"
 done
+project_instructions="$SCRIPT_DIR/../AGENTS.md"
+grep -Fq 'For every acceptance criterion a command can check, put an indented `Judge: <command>` on the line below it.' "$project_instructions" \
+  || fail 'session ticket producers must write Judge lines below checkable criteria'
+grep -Fq 'If no command can check a criterion, keep it as a plain checklist row without `Judge` and continue producing the ticket.' "$project_instructions" \
+  || fail 'session ticket producers must keep criteria that have no command check'
+format_example="$(sed -n '/^Format example/,/^$/p' "$project_instructions")"
+[[ "$format_example" == *'- [ ] The report file is non-empty.'* && "$format_example" == *'  Judge: test -s report.txt'* \
+  && "$format_example" == *'- [ ] The report reads clearly.'* && "$(grep -Fc 'Judge:' <<< "$format_example" || true)" == 1 ]] \
+  || fail 'session ticket example must put one Judge under the checkable criterion and leave the uncheckable one plain'
 note="$(matt_skills_note "$target" tdd triage)"
 [[ "$note" == *"tdd=$engine_skills/tdd/SKILL.md; triage=$engine_skills/triage/SKILL.md" ]] || fail "unexpected note: $note"
 # Every stage prompt builder names its Matt skill. Exception: release (engine/run-release.sh has no agent prompt on origin/main).

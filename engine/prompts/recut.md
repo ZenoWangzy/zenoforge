@@ -129,6 +129,10 @@ wins.
      - `## Acceptance criteria` — a short checklist, concrete and testable,
        the same rigor `triage.md` requires of an agent brief: what should
        actually happen, not "works correctly".
+     - For every child criterion a command can check, put an indented
+       `Judge: <command>` line directly below it. Use a command that checks
+       that criterion. Keep a child criterion with no command check as a
+       checklist row without `Judge`; do not refuse the parent for it.
      - Do **not** add a `## Parent` or `## Blocked by` section — the wrapper
        adds both itself once real issue numbers exist, which they do not
        yet at the time you write this.

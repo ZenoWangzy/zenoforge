@@ -87,19 +87,6 @@ test('split moves every record into a fragment and the merged set equals the old
   assert.deepEqual(new Map(readIncidentGuards(file).incidents.map((row) => [row.id, row])), new Map(rows.map((row) => [row.id, row])));
 });
 
-// Run with ZF_VECTA_GUARDS_FILE=<path to the product's .zenoforge/state/incident-guards.json at origin/main>.
-test('split of the product registry keeps every record: same ids, same content', { skip: !process.env.ZF_VECTA_GUARDS_FILE }, (t) => {
-  const original = JSON.parse(readFileSync(process.env.ZF_VECTA_GUARDS_FILE, 'utf8')).incidents;
-  const { file } = fixture(t);
-  writeFileSync(file, readFileSync(process.env.ZF_VECTA_GUARDS_FILE));
-  assert.equal(splitIncidentGuards(file), original.length);
-  const merged = readIncidentGuards(file).incidents;
-  assert.equal(merged.length, original.length);
-  const byId = new Map(merged.map((row) => [row.id, JSON.stringify(row)]));
-  for (const row of original) assert.equal(byId.get(row.id), JSON.stringify(row), row.id);
-  console.log(`incident-guards: product registry split equal, ${original.length} records`);
-});
-
 // One test per reader: a guard that exists only in a fragment must be seen.
 test('zfIncidentGuards (pack-dir.mjs, reports and the audit) sees a fragment-only guard in the target and in the engine', (t) => {
   const { root, file } = fixture(t, { incidents: [rec('target-mono')] });

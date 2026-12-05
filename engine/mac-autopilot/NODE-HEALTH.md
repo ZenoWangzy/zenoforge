@@ -135,9 +135,11 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | delivery | completed proof shared-browser lock wait p50, rolling 24 h (`delivery.proof_browser_lock_wait_p50_ms`) | time from requesting the lease to starting the proof command | ≤ 100 ms | ≥ 1,000 ms | `proof-browser-runs.jsonl`; minimum 20 samples; under 20 reports LOW-N |
 | delivery | completed proof shared-browser lock wait p90, rolling 24 h (`delivery.proof_browser_lock_wait_p90_ms`) | long-tail time from requesting the lease to starting the proof command | ≤ 1,000 ms | ≥ 5,000 ms | `proof-browser-runs.jsonl`; minimum 20 samples; under 20 reports LOW-N |
 | delivery | proof runs with shared-browser lock wait over 1,000 ms, rolling 24 h (`delivery.proof_browser_wait_over_review_threshold_pct`) | share of proof runs whose wait crosses the review threshold | ≤ 5% | ≥ 20% | `proof-browser-runs.jsonl`; minimum 20 samples; under 20 reports LOW-N |
+| delivery | release-exploration features left unconfirmed, share of feature rows in runs started in 7 d (`delivery.explore_unconfirmed_pct_7d`; measured, no bound) | outcomes driver-error, unconfirmed-budget-time, unconfirmed-budget-tokens and invalid-evidence ÷ all feature rows; a sign the explorer only hits driver or budget limits | — | — | `state/explore/<sha>/progress.jsonl` feature rows; basis: none yet, the host had 0 explore runs at 2026-12-04 (fewer than 20 rows, so measured only) |
 | intake | oldest open ready-for-agent issue with no unit ever started, hours since issue creation (`intake.oldest_never_started_rfa_hours`; owner: intake) | a ready issue nobody has started is a dispatch miss; one day waiting is stalled; no eligible issue is 0 | ≤ 24 | > 24 | fresh `intake-candidates.json` (`createdAt`) plus `units.json` and `units-archive.json` start history; no new GitHub call; missing or stale input is NO-DATA |
 | supervisor | oldest unit currently in supervisor-review, stage age from its latest ledger event (`supervisor.oldest_review_hours`; owner: supervisor) | unit 5389 waited 14.5 h on 2026-11-08; a four-hour review wait is stalled; an empty queue is 0 | ≤ 4 | > 4 | `units.json` latest history event; same clock as `flow.wip_age_stage_p90_hours`; unreadable input is NO-DATA |
 | delivery | fully linked units accepted in the last 30 d that have since been reverted % (`delivery.revert_rate_30d_pct`) | elite change failure rate < 5 % [4]; 10 % is twice that bound | ≤ 5 | ≥ 10 | first scorecard sample |
+| delivery | merged / landed units whose merge SHA main later reverted, rolling 30 d % (`delivery.merge_revert_rate_30d_pct`); the acceptance-based rate above stays | DORA change failure rate counts reverts of all deployments [4]; 10 % is twice the 5 % bound | ≤ 5 | ≥ 10 | new; not live until the pin |
 | delivery | merged / landed units stamped `verified_by=none` among units with `verified_by`, rolling 30 d % (`delivery.unverified_merge_30d_pct`) | provisional initial bounds; no historical stamped baseline | ≤ 5 | ≥ 20 | tentative |
 | delivery | release-accepted issue IDs in the last 30 d named by a production incident, per 100 accepted IDs % (`delivery.incident_rate_30d_pct`) | change-failure proxy [4]; no frozen incident-per-unit baseline yet, so 5 / 10 % are the same initial bands as reverts | ≤ 5 | ≥ 10 | first scorecard sample; unlinked incident records remain separately visible |
 | delivery | review rounds through the first approval per merged unit (`delivery.cycles_to_pass_30d`) | Anthropic reported 1.32 reviews-to-pass after its change; the product's pre-pause 112 delivered units averaged 2.28 approvals [alignment §9] | ≤ 1.32 | ≥ 2.28 | first scorecard sample |
@@ -325,7 +327,8 @@ Status: `STALLED` when the buffer is not empty and the stall exceeds the bound, 
 file exists (no alert), else `OK`. Stall minutes are `min(now - last out, oldest wait)` while something waits and 0
 when nothing waits: a station that sat idle for days is not stalled by a ticket that arrived five minutes ago.
 A `STATION-STALLED station=... waiting=... stall-min=... bound-min=...` line is appended to `alerts/node-health.md`
-once per station per hour. No human step is involved.
+once per station per hour. Its active episode records a `factory.control.action` no-actuator event and stays active
+until a later station sample observes `OK`; that recovery is recorded before the active alert state is cleared.
 
 Intake can take nothing on purpose: `register_new_issues` prints `intake held: ...` when startable pending meets the target, the
 total ceiling is reached, or upstream has no room. The first such pass writes the time to the runtime file `intake-held-since` and
@@ -470,7 +473,9 @@ over the `--hours` window of worker runs.
 A value past its unhealthy bound appends a `STATION-OVER station=... metric=... side=... value=... bound=... items=...` line to
 `alerts/node-health.md` (once per metric per hour), only on the `--alert` run; a report or `--now` replay writes none.
 `side=over` is a time or token value at or above its bound; `side=under` is a throughput value at or below its bound (starved). Its `root-cause=required` marks the alert open: a root-cause record
-and a guard are needed before it is closed. Closing is manual; nothing in code tracks the record yet. Ledger throughput lines
+and a guard are needed for remediation. A `factory.control.action` no-actuator event records each open metric episode;
+the episode is cleared only after a later sample reaches its healthy bound, with the observed resulting state in the event.
+Ledger throughput lines
 (intake, implement, repair, review, merge, ci, approve, rereview runs) name the unit ids; triage, advisor and release
 throughput name `-` (their batch logs, result JSON and release lines keep counts only). Triage token lines name the batch log
 basenames, because batch logs record no issue ids.

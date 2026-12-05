@@ -163,7 +163,7 @@ def outcome(stage):
     return "ok" if stage in OK_STAGES else "bad" if stage in BAD_STAGES else "none" if stage == "closed" else "run"
 
 
-def archive(events, units, live_units, limit=12, traffic=None):
+def archive(events, units, live_units, limit=12, traffic=None, repo=None):
     """Newest finished worker runs: ticket, kind, backend, wall seconds, tokens, outcome of the work order they belong to."""
     by_id = {u.get("id"): u for u in units}
     rows = []
@@ -173,7 +173,7 @@ def archive(events, units, live_units, limit=12, traffic=None):
         u = by_id.get(key) or {}
         tk = [t for t in e.get("tickets") or [] if isinstance(t, int)]
         m = re.search(r"\d{3,5}", str(key))
-        rows.append({"repo": e.get("repo"), "task": (u.get("title") or key or "")[:60], "issue": u.get("issue") or (tk[0] if tk else int(m[0]) if m else None), "pr": u.get("pr"),
+        rows.append({"repo": e.get("repo") or repo, "task": (u.get("title") or key or "")[:60], "issue": u.get("issue") or (tk[0] if tk else int(m[0]) if m else None), "pr": u.get("pr"),
                      "kind": (e["unit"] or {}).get("stage"), "backend": (e["unit"] or {}).get("backend") or "",
                      "rx": ((traffic or {}).get("wt:" + str(key)) or {}).get("rx"), "tx": ((traffic or {}).get("wt:" + str(key)) or {}).get("tx"),
                      "wall_s": e.get("wall_s"), "tokens": _event_tokens(e), "end_epoch": _epoch(e["ts"]),
@@ -287,7 +287,7 @@ def collect(home, units, live_units, versions_dir, cache_path, now=None, traffic
     """Archive + trend; the per-ticket rollup shells out to GitHub once, so its result is cached for 15 minutes."""
     repo = os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO")
     events = roi_rollup.repo_events(home, repo)
-    out = {"archive": archive(events, units, live_units, limit=60, traffic=traffic)}
+    out = {"archive": archive(events, units, live_units, limit=60, traffic=traffic, repo=repo)}
     try:
         if time.time() - os.path.getmtime(cache_path) < 900:
             rep = json.load(open(cache_path))

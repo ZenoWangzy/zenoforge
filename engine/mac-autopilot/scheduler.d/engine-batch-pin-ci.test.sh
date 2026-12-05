@@ -16,6 +16,7 @@ source "$engine_dir/mac-autopilot/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
 A="$MAC_AUTOPILOT_RUNTIME_DIR"; LOG="$A/scheduler.log"; STAMP=T
 fail() { printf 'engine-batch-pin-ci.test.sh: %s\n' "$*" >&2; exit 1; }
+pr_branch_writer_gate() { return 0; }
 
 git init -q -b main "$repo"
 cat > "$repo/tools/merge-pr.sh" <<'SH'

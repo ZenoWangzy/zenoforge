@@ -7,7 +7,7 @@ pr_age_days="${BRANCH_GC_PR_AGE_DAYS:-7}"
 now="${NOW_EPOCH:-$(date +%s)}"
 stamp="$(date -u -d "@$now" +%Y%m%dT%H%M%SZ)"
 alert_file="$(dirname -- "$log")/alerts/branch-gc.md"
-archive_prefix=refs/vecta-rescue/archived
+archive_prefix=refs/zf-rescue/archived
 cd -- "$repo"
 
 alert() {

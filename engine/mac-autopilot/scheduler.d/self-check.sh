@@ -8,7 +8,7 @@ self_check_deferred_count() { jqf -r --arg id "$1" --arg sha "$2" 'def entry_sha
 self_check_run() (
   set -o pipefail
   local dir="$1" sha="$2" lane="${3:-}" pr_base="${4:-}" base paths pkg targets test_targets cached_tests tree selection selection_dir selection_log manifest part changed_helpers=0 rc=0 marker target runner_source runner_path
-  local unit_id="${5:-}" branch="${6:-}" pr="${7:-}" main_head merge_rc checked_head branch_head initial_sha="$2" unit_json="${8:-}"
+  local unit_id="${5:-}" branch="${6:-}" pr="${7:-}" main_head merge_rc checked_head branch_head initial_sha="$2" unit_json="${8:-}" main_sync_refused=false
   local entry_fallback="${ZF_ENGINE_DIR:-$ROOT/engine}/cihost-exec.py"
   local entry="${ZF_CIHOST_EXEC:-$(source "$HERE/../config.sh" && zf_host_ops_file "scripts/agent/${ZF_CIHOST_FILE_STEM:-cihost}-exec.py" "$entry_fallback")}"
   local step_s="${SELF_CHECK_STEP_TIMEOUT:-900}" srg test_started
@@ -25,12 +25,10 @@ self_check_run() (
     [[ "$checked_head" == "$sha" ]] || { echo "self-check main sync: refused candidate head mismatch expected=$sha actual=$checked_head"; return 125; }
     [[ -n "$branch" && "$branch" != main ]] && git check-ref-format --branch "$branch" >/dev/null 2>&1 || { echo "self-check main sync: refused invalid candidate branch branch=${branch:-missing}"; return 125; }
     if [[ "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)" != "$branch" ]]; then [[ -z "$branch_head" || "$branch_head" == "$sha" ]] || { echo "self-check main sync: refused branch mismatch branch=$branch expected=$sha actual=$branch_head"; return 125; }; git checkout -q -B "$branch" "$sha" || { echo "self-check main sync: branch attachment failed branch=$branch sha=$sha"; return 125; }; fi
-    if git merge --no-edit "$main_head"; then
+    if [[ "$lane" == pr ]] && ! pr_branch_writer_gate "$unit_id" "$pr" "$initial_sha"; then echo "self-check main sync: branch write refused for PR#$pr head=$initial_sha"; elif git merge --no-edit "$main_head"; then
       sha="$(git rev-parse HEAD)" || return 1
-      if [[ "$lane" == pr ]]; then
-        git push -q origin "HEAD:refs/heads/$branch" || { echo "self-check main sync: merged clean but push failed branch=$branch"; return 1; }
-      fi
-      echo "self-check main sync: merged clean head=$sha main=$main_head"
+      if [[ "$lane" == pr ]]; then if pr_branch_writer_gate "$unit_id" "$pr" "$initial_sha"; then git push -q origin "HEAD:refs/heads/$branch" || { echo "self-check main sync: merged clean but push failed branch=$branch"; return 1; }; else git reset --hard "$initial_sha" || return 1; sha="$initial_sha"; main_sync_refused=true; echo "self-check main sync: ownership changed before push; restored head=$sha"; fi; fi
+      [[ "$main_sync_refused" != true ]] && echo "self-check main sync: merged clean head=$sha main=$main_head"
     else
       merge_rc=$?
       if [[ -n "$(git ls-files -u)" ]]; then
@@ -387,7 +385,7 @@ self_check_harvest() {
   scheduler_lock_yield_between_units || return 1
 }
 self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quota or hard-tier routing changes it
-  local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure sid session_file
+  local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure sid session_file pr head
   id="$(jqf -r .id <<<"$u")"
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
   sid="$(jqf -r 'if .sessions.repair == null then .session_ids.repair // empty elif .sessions.repair.provider == "codex" then .sessions.repair.id // empty else empty end' <<<"$u")"; if [[ "$sid" =~ $SESSION_RE ]]; then
@@ -433,7 +431,7 @@ $(matt_method_rule "$dir")"
   else
     set_unit "$id" '.self_fix_active=false'
   fi
-  if dispatch_if_room "$id" repair repair "${rep%.md}.worker.log" "$rep" "$PICK_MODEL" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" true "$provider" "$hard_escalation" "$route_reason" "$route_provider"; then
+  if { [[ "$(jqf -r '.lane // empty' <<<"$u")" == direct-main ]] || { pr="$(jqf -r '.pr // empty' <<<"$u")"; [[ "$pr" =~ ^[1-9][0-9]*$ ]] && head="$(tick_pr_head "$pr")" && pr_branch_writer_gate "$id" "$pr" "$head"; }; } && dispatch_if_room "$id" repair repair "${rep%.md}.worker.log" "$rep" "$PICK_MODEL" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" true "$provider" "$hard_escalation" "$route_reason" "$route_provider"; then
     set_unit "$id" "$(hist self-fix-dispatched) | .self_fix_pending=false | .self_check_fixes=((.self_check_fixes // 0)+1)"
   else
     set_unit "$id" '.self_fix_active=false'
@@ -683,7 +681,8 @@ dispatch_if_room() { # unit stage type log report model effort prompt [sha] [wor
     worker_context="${19:-}" report_only=false failure_prompt="${12-$8}"
   provider="${15:-$(provider_of "$6")}"; route_provider="${18:-$provider}"
   refill_stopped && { say "dispatch held unit=$1 reason=refill-ledger-stopped"; return 1; } # never start a worker once a ledger write was refused: its stage write would be refused too
-  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }; effective_dispatch_model "$6" "$3" "$provider" "$hard_escalation" "$unit_json" || { say "dispatch held unit=$1 reason=model-policy-refused"; return 1; }; set -- "$1" "$2" "$3" "$4" "$5" "$DISPATCH_MODEL" "${@:7}"; model_source="$DISPATCH_MODEL_SOURCE"; model_tier="$DISPATCH_MODEL_TIER"
+  [[ -n "$unit_json" ]] || unit_json="$(jqf -c --arg id "$1" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" || { say "dispatch held unit=$1 reason=unit-row-unreadable"; return 1; }
+  effective_dispatch_model "$6" "$3" "$provider" "$hard_escalation" "$unit_json" || { say "dispatch held unit=$1 reason=model-policy-refused"; return 1; }; set -- "$1" "$2" "$3" "$4" "$5" "$DISPATCH_MODEL" "${@:7}"; model_source="$DISPATCH_MODEL_SOURCE"; model_tier="$DISPATCH_MODEL_TIER"
   if [[ "$3" == repair && "$(jqf -r '.merge_rebase_pending // false' <<<"$unit_json")" == true ]]; then merge_rebase_head="$(jqf -r '.merge_rebase_head // empty' <<<"$unit_json")"; [[ "$merge_rebase_head" =~ $SHA_RE ]] || { say "merge rebase start refused unit=$1: invalid PR head"; return 1; }; fi
   if [[ -n "$worker_context" ]]; then
     report_only="$(jqf -r '.incident_report_resume // false' <<<"$worker_context")"; if [[ "$report_only" == true ]]; then model_tier="$(jqf -r '.incident_report_service_tier // empty' <<<"$worker_context")"; model_tier="${model_tier:-$DISPATCH_MODEL_TIER}"; fi

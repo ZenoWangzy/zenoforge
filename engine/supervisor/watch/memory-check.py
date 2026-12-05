@@ -9,7 +9,7 @@ mtime is unchanged since the copy, so a peer session's newer write always wins.
 Env (defaults in parentheses, overridden by the test):
   MC_STATE (~/.zenoforge/state/memory-check)  MC_MEMORY_GLOB (~/.claude/projects/*/memory)
   MC_WORKER ($ZF_ENGINE_LIVE/bin/worker, else ~/.zenoforge/engine-live/bin/worker)  MC_NEW_DIR (required)
-  MC_REPOS (required)  MC_BATCH (10)  MC_TIMEOUT (7200, queue at the worker's capacity gate included)  MC_KEEP (14)  MC_SYSTEMCTL (systemctl)
+  MC_REPOS (required)  MC_POLICY_FILE (unset = unavailable)  MC_BATCH (10)  MC_TIMEOUT (7200, queue at the worker's capacity gate included)  MC_KEEP (14)  MC_SYSTEMCTL (systemctl)
 """
 import datetime, difflib, fcntl, glob, json, os, re, shlex, shutil, signal, subprocess, sys, tarfile, tempfile, time
 
@@ -20,6 +20,7 @@ MEM_GLOB = os.environ.get('MC_MEMORY_GLOB', f'{HOME}/.claude/projects/*/memory')
 WORKER = os.environ.get('MC_WORKER', os.environ.get('ZF_ENGINE_LIVE', f'{HOME}/.zenoforge/engine-live') + '/bin/worker')
 NEW_DIR = os.environ.get('MC_NEW_DIR', '')
 REPOS = shlex.split(os.environ.get('MC_REPOS', ''))
+POLICY_FILE = os.environ.get('MC_POLICY_FILE', '')
 BATCH = int(os.environ.get('MC_BATCH', '10'))
 TIMEOUT = int(os.environ.get('MC_TIMEOUT', '7200'))
 KEEP = int(os.environ.get('MC_KEEP', '14'))
@@ -255,7 +256,16 @@ def load_report(work):
 
 
 def run_worker(work, key):
+    policy_source = (
+        f'Live policy authority: {json.dumps(POLICY_FILE)}.'
+        if POLICY_FILE else
+        'Live policy source unavailable for this run. Leave policy-dependent claims unverified; do not treat a repository copy as authoritative.'
+    )
     prompt = read(f'{HERE}/memory-check.prompt.md') + f"""
+## Live policy source
+
+{policy_source}
+
 ## This run
 
 - Notes to check, one subdirectory per project: `{work}/notes/` (edit or delete these files only).

@@ -1,6 +1,6 @@
 # Architecture decision records
 
-ADRs record surprising, hard-to-reverse decisions; read the Do not lines before changing the area.
+ADRs record surprising, hard-to-reverse decisions that result from a real trade-off; read the Do not lines before changing the area.
 
 The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; when a decision is numbered under ADR 0015, prefix that stem as `NNNN-issue-<issue>-<slug>.md`. Workers adding a numbered ADR run `node tools/next-adr-number.mjs` and use its output. Run `node tools/render-indexes.mjs adr` for the complete table, including entries derived from their headers.
 
@@ -36,6 +36,7 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0038](0038-share-scheduler-model-with-triage.md) | The live unit loop shares its model override with triage through per-target runtime state. | accepted | unit loop, issue loop, model override, detached worker |
 | [0039](0039-focused-pr-ci-jobs.md) | Focused PR CI reserves full platform coverage for main. | accepted | focused selection, suite job, job queue wait, main verdict |
 | [0041](0041-retry-pr-opens-outside-ledger-lock.md) | PR-open retries reserve the unit before unlocked GitHub calls and revalidate ledger writes. | accepted | PR open, orphan recovery, scheduler ledger lock, reservation, compare-and-set |
+| [0045](0045-dashboard-view-deadline.md) | Dashboard views are bounded from launch and publish partial data before termination. | accepted | dashboard view, partial snapshot, views lock, scheduler startup |
 | [0043](0043-evidence-for-held-issue-rechecks.md) | Re-check free-text holds from observable condition changes and forward holds without a recent result to the supervisor after 24 hours. | accepted | issue loop, hold, condition, re-check, head-watch |
 | [0044](0044-graphql-rest-fallback-continuity.md) | REST fallback checks the completed GraphQL prefix before continuing a paginated read. | accepted | GraphQL gateway, REST fallback, pagination continuity, gh call-site measurement |
 | [0046](0046-check-the-prepared-pin-before-merge.md) | Prepare an immutable engine artifact from its selected full SHA and run its engine-owned build, check and preflight before merge. | accepted | engine pin, engine release artifact, engine-owned gate, full SHA |
@@ -47,7 +48,7 @@ The table records numbered ADRs. New decisions use `issue-<issue>-<slug>.md`; wh
 | [0054](0054-conflicting-revert-property-probes.md) | Conflicting targeted reverts are judged by their owning property test against the pre-revert source. | accepted | revert replay, property test, focused test |
 | [0058](0058-relanded-change-replay-proof.md) | A restored change must prove that a registered escape-test catches the original failure after replay. | accepted | re-land, main revert, escape-test, replay proof |
 | [0055](0055-intake-skip-waiters-use-ready-age.md) | Keep one active JSONL row per eligible intake issue skipped after the current capacity target; offer saved waiters before fresh candidates by ready age when intake runs again. | accepted | intake candidate, capacity waiter, ready age |
-| [0059](issue-2157-merge-pr-refusal-classes.md) | Engine merge refusals expose stable classes and the merge lane records them. | accepted | merge-pr refusal, refusal class, CI receipt, merge lane |
+| [0059](issue-2157-merge-pr-refusal-classes.md) | Engine merge refusals expose stable classes; unit-owned `fix` routes to repair. | accepted | merge-pr refusal, refusal class, CI receipt, merge lane |
 | [0060](0060-issue-2136-engine-pin-state.md) | The desired full engine SHA lives in Zenoforge host state and selects an immutable engine artifact; artifact build and preflight need no target checkout or product config, while `engine-live` remains the active and rollback pointer. | accepted | engine pin, desired pin, active pin, engine release artifact, `engine-live` |
 | [0056](0056-factory-operation-config-precedence.md) | Factory-operation settings resolve from host files before engine defaults. | accepted | factory-operation config, hand priority, scheduling policy, ROI prices |
 | [0057](0057-command-build-refusal-park.md) | Park units after three repeated command-build refusals and recheck automatically without dispatching a worker. | accepted | command-build refusal, normalized failure reason, unit head, parked unit, dispatch pass |
