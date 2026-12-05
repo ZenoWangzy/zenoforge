@@ -2,19 +2,21 @@
 import { readFileSync } from 'node:fs';
 import { zfConfigFile } from '../pack-dir.mjs';
 
-const DELIMITER_PAIRS = [
-  ['<!-- vecta-hotfix-acceptance:start -->', '<!-- vecta-hotfix-acceptance:end -->'],
-  ['<!-- hotfix-acceptance:start -->', '<!-- hotfix-acceptance:end -->'],
-];
+const START = '<!-- vecta-hotfix-acceptance:start -->';
+const END = '<!-- vecta-hotfix-acceptance:end -->';
+const NEUTRAL_START = '<!-- hotfix-acceptance:start -->';
+const NEUTRAL_END = '<!-- hotfix-acceptance:end -->';
 const ACCEPTANCE_USER = process.env.ZF_ACCEPTANCE_USER ?? '验收用户'; // default mirrors config.sh
 const TEST_ONLY_PATH = /(^|\/)(tests?|__tests__|fixtures?)\/|\.test\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.py$/;
 
 function validateAcceptance(body, headSha, changedFiles = '') {
-  const pairs = DELIMITER_PAIRS.filter(([start, end]) => body.includes(start) || body.includes(end));
-  if (pairs.length !== 1) {
+  const hasLegacyMarkers = body.includes(START) || body.includes(END);
+  const hasNeutralMarkers = body.includes(NEUTRAL_START) || body.includes(NEUTRAL_END);
+  if (hasLegacyMarkers === hasNeutralMarkers) {
     throw new Error('PR body must contain exactly one structured hotfix acceptance record');
   }
-  const [startMarker, endMarker] = pairs[0];
+  const startMarker = hasNeutralMarkers ? NEUTRAL_START : START;
+  const endMarker = hasNeutralMarkers ? NEUTRAL_END : END;
   const startCount = body.split(startMarker).length - 1;
   const endCount = body.split(endMarker).length - 1;
   if (startCount !== 1 || endCount !== 1) {
