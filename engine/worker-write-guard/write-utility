@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+import os
+import shutil
+import sys
+
+
+name = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+value_options = {
+    "cp": {"--context", "--reference", "--suffix", "-S"},
+    "mv": {"--context", "--suffix", "-S"},
+    "install": {"--context", "--group", "--mode", "--owner", "--suffix", "-g", "-m", "-o", "-S"},
+}
+
+
+def refuse(path):
+    absolute = os.path.realpath(os.path.abspath(path))
+    allows = [os.path.realpath(os.path.abspath(path)) for path in os.environ.get("ZF_WORKER_WRITE_GUARD_ALLOW", "").split(os.pathsep) if path]
+    if any(absolute == allow or absolute.startswith(allow + os.sep) for allow in allows):
+        return
+    roots = [os.path.realpath(os.path.abspath(path)) for path in os.environ.get("ZF_WORKER_WRITE_GUARD_ROOT", "").split(os.pathsep) if path]
+    if any(absolute == root or absolute.startswith(root + os.sep) for root in roots):
+        print(f"worker write guard: refusing write into the deployment checkout: {path}", file=sys.stderr)
+        raise SystemExit(1)
+
+
+def parsed_operands():
+    operands = []
+    target_dir = None
+    directory_mode = False
+    options = value_options.get(name, set())
+    index = 0
+    end_options = False
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if end_options:
+            operands.append(arg)
+            continue
+        if arg == "--":
+            end_options = True
+            continue
+        if name == "install" and arg in {"-d", "--directory"}:
+            directory_mode = True
+            continue
+        if name in {"cp", "mv", "install"}:
+            if arg in {"-t", "--target-directory"}:
+                if index < len(args):
+                    target_dir = args[index]
+                    index += 1
+                continue
+            if arg.startswith("--target-directory="):
+                target_dir = arg.split("=", 1)[1]
+                continue
+            if arg.startswith("-t") and arg != "-t":
+                target_dir = arg[2:]
+                continue
+        if arg in options:
+            if index < len(args):
+                index += 1
+            continue
+        if arg.startswith("--"):
+            continue
+        if arg.startswith("-") and arg != "-":
+            if any(arg.startswith(option) and arg != option for option in options if option.startswith("-")):
+                continue
+            continue
+        operands.append(arg)
+    if name == "tee":
+        return [path for path in operands if path != "-"]
+    if target_dir is not None:
+        return [target_dir, *operands] if name == "mv" else [target_dir]
+    if name == "install" and directory_mode:
+        return operands
+    if len(operands) < 2:
+        return []
+    return operands if name == "mv" else [operands[-1]]
+
+
+for path in parsed_operands():
+    refuse(path)
+
+guard_bin = os.path.dirname(os.path.abspath(sys.argv[0]))
+path_entries = [entry for entry in os.environ.get("PATH", "").split(os.pathsep) if os.path.abspath(entry or ".") != guard_bin]
+real_path = os.pathsep.join(path_entries)
+executable = shutil.which(name, path=real_path)
+if executable is None:
+    raise SystemExit(127)
+environment = os.environ.copy()
+environment["PATH"] = real_path
+os.execvpe(executable, [name, *args], environment)
