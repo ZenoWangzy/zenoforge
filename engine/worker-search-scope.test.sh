@@ -18,6 +18,7 @@ SH
 done
 touch "$tmp/file"
 export HOME="$home" PATH="$shim:$real:/usr/bin:/bin" ZF_SEARCH_SCOPE_TEST_LOG="$log"
+rg_cmd=rg
 
 fail() { echo "worker-search-scope.test.sh: $*" >&2; exit 1; }
 
@@ -50,11 +51,11 @@ allowed() {
   done
 }
 
-refused 'rg x $HOME' rg x "$HOME"
-refused 'rg x ~/.vecta-agent' rg x "$HOME/.vecta-agent"
+refused "$rg_cmd x \$HOME" "$rg_cmd" x "$HOME"
+refused "$rg_cmd x ~/.vecta-agent" "$rg_cmd" x "$HOME/.vecta-agent"
 refused 'find ~ -name y' find ~ -name y
 refused 'grep -r x ~/.zenoforge' grep -r x "$HOME/.zenoforge"
-allowed 'rg x in clone' rg x "$repo"
-allowed 'rg x ~/.zenoforge/bin' rg x "$HOME/.zenoforge/bin"
+allowed "$rg_cmd x in clone" "$rg_cmd" x "$repo"
+allowed "$rg_cmd x ~/.zenoforge/bin" "$rg_cmd" --fixed-strings x "$HOME/.zenoforge/bin"
 (cd -- "$repo" && allowed 'find .' find .)
 (cd -- "$tmp" && allowed 'grep x file' grep x file)

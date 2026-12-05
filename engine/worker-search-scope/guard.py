@@ -51,6 +51,9 @@ def rg_roots(values):
             pattern_seen = pattern_seen or option in pattern_options
             i += 1
             continue
+        if options_enabled and value.startswith("--"):
+            i += 1
+            continue
         if options_enabled and value.startswith("-") and value != "-":
             cluster = value[1:]
             consumed_value = False
@@ -75,6 +78,8 @@ def rg_roots(values):
 
 
 def find_roots(values):
+    if "--help" in values or "--version" in values:
+        return []
     roots = []
     i = 0
     literal_path = False
@@ -143,6 +148,9 @@ def grep_roots(values):
             continue
         if options_enabled and value == "--recursive":
             recursive = True
+            i += 1
+            continue
+        if options_enabled and value.startswith("--"):
             i += 1
             continue
         if options_enabled and value.startswith("-") and value != "-":
