@@ -144,7 +144,9 @@ intake_closed_unit_noted() { # issue → 0 while the note covers the issue's cur
 intake_closed_units_note() { # issue state_changed_at stages: the marker first, so a failed write is retried and a written one never repeats the supervisor note
   local n="$1" at="$2" stages="$3" cap="$4" issue_state lock_fd status=0
   if (
-    source "$SCHEDULER_AGENT_LIB" || exit 1
+    scheduler_scope_lib issue-state || exit 1
+    STATE_DIR="${AGENT_HOME:-${HOME:-}/.zenoforge}/state"
+    DRY_RUN="${DRY_RUN:-0}"
     state_lock_take "$n" lock_fd || exit 1
     issue_state="$(state_read "$n")" || exit 1
     jqf -e --arg at "$at" --argjson cap "$cap" '
@@ -152,7 +154,7 @@ intake_closed_units_note() { # issue state_changed_at stages: the marker first, 
       and .external_deliverable.required != true and (.state_changed_at // "") == $at
     ' <<<"$issue_state" >/dev/null || exit 11
     state_merge "$n" ".closed_units_noted_at = $(js "$at")" __issue_transition_lock_held || exit 1
-    supervisor_inbox_append closed-units "intake closed-units issue=#$n needs a ruling: all units $stages" || exit 12
+    source "$SCHEDULER_AGENT_LIB" && supervisor_inbox_append closed-units "intake closed-units issue=#$n needs a ruling: all units $stages" || exit 12
   ); then
     :
   else
