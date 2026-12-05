@@ -50,7 +50,6 @@
 4	engine/ci-repair-receipt.mjs
 1	engine/ci-reserved-runners.mjs
 2	engine/ci-runner-disk-floor.sh
-1	engine/ci-runner-lanes.mjs
 3	engine/ci-toolchain-preflight.mjs
 2	engine/ci-toolchain-preflight.test.mjs
 32	engine/ci/pr-required-aggregate.mjs
