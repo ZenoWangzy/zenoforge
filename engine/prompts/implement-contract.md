@@ -13,12 +13,13 @@ Do not spawn or message sub-agents: 72 sessions spawned 78 in three days.
 
 Use `implement` and `tdd` for one vertical slice at a time; add regression
 tests at ticket-named seams (paths are in "Matt skill files for this run").
-Never run tests locally or record local receipts. Local checks: `bash -n`,
-`node --check`, static lint or typecheck. Push; PR CI runs tests and supplies
-the receipt. For defects or red checks, read `diagnosing-bugs` and use CI logs
-to find the cause; do not reproduce locally. Nobody answers questions or
-confirms seams, so decide from the ticket and code. Do not run `code-review`;
-an independent reviewer does.
+Do not run test files or suites locally, including with a test runner, or
+record local receipts. Local checks: `bash -n`, `node --check`, static lint or
+typecheck; push the change and let PR CI run the tests and provide the receipt.
+For defects or red checks, read `diagnosing-bugs` and use CI logs to find the
+cause; do not reproduce locally. Nobody answers questions or confirms seams,
+so decide from the ticket and code. Do not run `code-review`; an independent
+reviewer does.
 
 ## Prose for the PR body and report
 
