@@ -125,6 +125,17 @@ run_zf_upsert() {
     bash "$SCRIPT_DIR/pipeline-issue-upsert.sh" "$@"
 }
 
+for supplied_marker in '<!-- vecta-incident-class:caller-marker -->' '<!-- zf-incident-class:caller-marker -->'; do
+  printf 'caller supplied marker: %s\n' "$supplied_marker" > "$tmp/caller-marker.md"
+  if run_upsert --class caller-marker --title 'Caller supplied marker' --body-file "$tmp/caller-marker.md" \
+    2>"$tmp/caller-marker.err"; then
+    echo 'not ok - caller-supplied class markers must be refused' >&2
+    exit 1
+  fi
+  grep -Fq 'body must not supply its own class marker' "$tmp/caller-marker.err"
+  [[ ! -s "$FAKE_GH_LOG" ]]
+done
+
 if gh issue create --label 'needs-triage, pipeline-system' --title 'bypass attempt' --body-file "$tmp/first.md" 2>"$tmp/refusal"; then
   echo 'not ok - hand gh shim must reject direct pipeline-system issue creation' >&2
   exit 1
@@ -139,7 +150,7 @@ grep -Fq 'issue comment 4999 --body-file' "$FAKE_GH_LOG"
 run_upsert --class merge-health-probe --title 'Merge health probe fails' --body-file "$tmp/first.md" --attach "$tmp/reproduction.png"
 jq -e 'length == 1 and any(.[0].labels[]; .name == "pipeline-system") and any(.[0].labels[]; .name == "ready-for-agent")' \
   <(jq '[.[] | select(.number == 5001)]' "$FAKE_ISSUES") >/dev/null
-jq -e --arg legacy "$legacy_bot_comment_marker" '[.[] | select(.number == 5001)][0].body | contains("<!-- vecta-incident-class:merge-health-probe -->") and contains("<!-- zf-agent-comment -->") and (contains($legacy) | not)' \
+jq -e --arg legacy "$legacy_bot_comment_marker" '[.[] | select(.number == 5001)][0].body | contains("<!-- zf-incident-class:merge-health-probe -->") and contains("<!-- zf-agent-comment -->") and (contains($legacy) | not)' \
   "$FAKE_ISSUES" >/dev/null
 
 run_upsert --class merge-health-probe --title 'Merge health probe fails again' --body-file "$tmp/repeat.md" --attach "$tmp/reproduction.png"
@@ -173,7 +184,7 @@ echo 'ok - the product pipeline-system issue is attached to the roadmap epic bef
 
 product_class=ci-example-pack-0123456789abcdef0123456789abcdef01234567
 run_zf_upsert --lane product --class "$product_class" --title '主线 CI Example 测试失败' --body-file "$tmp/product.md"
-product_issue="$(jq -r --arg marker "<!-- vecta-incident-class:$product_class -->" '.[] | select((.body // "") | contains($marker)) | .number' "$FAKE_ISSUES")"
+product_issue="$(jq -r --arg marker "<!-- zf-incident-class:$product_class -->" '.[] | select((.body // "") | contains($marker)) | .number' "$FAKE_ISSUES")"
 jq -e --argjson number "$product_issue" '.[] | select(.number==$number)
   | ([.labels[].name] | sort) == ["auto-filed","bug","needs-triage","priority:top"]' "$FAKE_ISSUES" >/dev/null
 ! grep -Fq 'api repos/example-maintainer/example-repo/issues/913/sub_issues --method POST' "$FAKE_GH_LOG"
@@ -192,7 +203,7 @@ echo 'ok - product lane upserts bug, priority:top, needs-triage without pipeline
 
 printf 'incident evidence\n' > "$tmp/incident.md"
 run_upsert --class incident-intake-fixture --title 'Bell incident intake fixture' --body-file "$tmp/incident.md" --label incident
-jq -e --arg marker '<!-- vecta-incident-class:incident-intake-fixture -->' \
+jq -e --arg marker '<!-- zf-incident-class:incident-intake-fixture -->' \
   '[.[] | select((.body // "") | contains($marker))][0]
    | ([.labels[].name] | sort) == ["auto-filed","incident","pipeline-system","ready-for-agent"]' "$FAKE_ISSUES" >/dev/null
 grep -Fxq incident "$FAKE_LABELS"
@@ -285,3 +296,14 @@ if ZF_COORD=on REPO_DIR="$coord_repo" ZF_REPO_DIR="$coord_repo" ZF_ENGINE_DIR="$
   exit 1
 fi
 echo 'ok - coordinated issue upsert holds a shared claim through list and create, then releases it'
+
+jq '. + [{number:4998,title:"Legacy incident",body:"<!-- vecta-incident-class:legacy-marker-fixture -->",state:"OPEN",labels:[{name:"pipeline-system"}]}]' \
+  "$FAKE_ISSUES" > "$tmp/issues-with-legacy.json"
+mv "$tmp/issues-with-legacy.json" "$FAKE_ISSUES"
+printf 'legacy class follow-up\n' > "$tmp/legacy-repeat.md"
+legacy_issue_count="$(jq 'length' "$FAKE_ISSUES")"
+run_upsert --class legacy-marker-fixture --title 'Legacy incident repeats' --body-file "$tmp/legacy-repeat.md" >/dev/null
+[[ "$(jq 'length' "$FAKE_ISSUES")" == "$legacy_issue_count" ]]
+grep -Fq 'issue comment 4998 --repo test/repo' "$FAKE_GH_LOG"
+jq -se 'any(.[]; .number == 4998 and (.body | contains("legacy class follow-up")))' "$FAKE_COMMENTS" >/dev/null
+echo 'ok - a legacy incident-class marker deduplicates into the existing issue'
