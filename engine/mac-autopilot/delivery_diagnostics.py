@@ -87,7 +87,8 @@ def git_revert_times(root, tip="HEAD", on_unavailable=None, revert_shas=None):
     if result.returncode != 0:
         unavailable(f"rc {result.returncode}: {_error_text(result.stderr)}")
         return None
-    reverted = {}
+    revert_records = []
+    abbreviated_shas = set()
     for record in result.stdout.split("\x1e"):
         epoch, separator, rest = record.partition("\x00")
         commit, separator_sha, message = rest.partition("\x00")
@@ -97,11 +98,42 @@ def git_revert_times(root, tip="HEAD", on_unavailable=None, revert_shas=None):
             at = datetime.fromtimestamp(int(epoch.strip()), timezone.utc)
         except (ValueError, OverflowError, OSError):
             continue
-        for merge_sha in re.findall(r"This reverts commit ([0-9a-f]{40})\.", message):
-            if merge_sha not in reverted or at > reverted[merge_sha]:
-                reverted[merge_sha] = at
-                if revert_shas is not None:
-                    revert_shas[merge_sha] = commit
+        for marker_sha in re.findall(r"This reverts commit ([0-9a-f]{4,40})\.", message):
+            revert_records.append((marker_sha, at, commit))
+            if len(marker_sha) < 40:
+                abbreviated_shas.add(marker_sha)
+    resolved_shas = {}
+    if abbreviated_shas:
+        markers = sorted(abbreviated_shas)
+        try:
+            resolved = subprocess.run(
+                ["git", "-C", root, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                input="".join(f"{marker}\n" for marker in markers), capture_output=True,
+                text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            unavailable(f"timeout {timeout}s")
+            return None
+        except OSError as exc:
+            unavailable(f"os error: {_error_text(exc)}")
+            return None
+        if resolved.returncode != 0:
+            unavailable(f"rc {resolved.returncode}: {_error_text(resolved.stderr)}")
+            return None
+        resolved_lines = resolved.stdout.splitlines()
+        if len(resolved_lines) != len(markers):
+            unavailable("invalid output")
+            return None
+        for marker, line in zip(markers, resolved_lines):
+            object_sha, separator, object_type = line.partition(" ")
+            if separator and object_type == "commit" and re.fullmatch(r"[0-9a-f]{40}", object_sha):
+                resolved_shas[marker] = object_sha
+    reverted = {}
+    for marker_sha, at, commit in revert_records:
+        merge_sha = marker_sha if len(marker_sha) == 40 else resolved_shas.get(marker_sha)
+        if merge_sha and (merge_sha not in reverted or at > reverted[merge_sha]):
+            reverted[merge_sha] = at
+            if revert_shas is not None:
+                revert_shas[merge_sha] = commit
     return reverted
 
 
