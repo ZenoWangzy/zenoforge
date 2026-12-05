@@ -3060,8 +3060,6 @@ run_env_proxy_site() (
 )
 assert_eq "the three inline issue-pipeline systemd-run sites carry NO_PROXY and the Node env-proxy opt-in" 3 \
   "$(grep -c -- '-E PATH -E https_proxy -E HTTPS_PROXY -E http_proxy -E HTTP_PROXY -E no_proxy -E NO_PROXY -E NODE_USE_ENV_PROXY' "$PIPELINE_SRC")"
-# 2026-11-13: the triage units lacked TYPESAFE_ENV_FILE, so intake-priority logged "skipped (missing-typesafe-key)"
-# 89 times in 30 h and no vecta issue got a priority label. Stage and triage-batch units import it.
 assert_eq 'the stage and triage-batch systemd-run sites import TYPESAFE_ENV_FILE' 2 \
   "$(grep -c -- '-E ZF_ROADMAP_TREE_CACHE_FILE -E TYPESAFE_ENV_FILE' "$PIPELINE_SRC")"
 assert_eq 'the advisor batch site takes the shared unit environment' 1 "$(grep -Fc '"${ZF_ADVISOR_BATCH_UNIT_ENV[@]}"' "$PIPELINE_SRC")"
@@ -3270,8 +3268,6 @@ assert_contains "reconciliation recognizes the existing legacy comment and does 
 assert_contains "a different merged PR gets its own waiting-release comment" \
   "$MERGED_REOPEN_OUT" 'different-pr-comment-writes=1 comments=2'
 rm -rf "$MERGED_REOPEN_HOME"
-# head's codex-unavailable-until hold: the advisor leg is held with one log line, and it runs before any dispatch,
-# quarantine or canary. A temp marker only; the real ~/.vecta-agent file is never touched.
 HOLD_HOME="$(mktemp -d)"
 CODEX_UNAVAILABLE_MARKER_FILE="$HOLD_HOME/codex-unavailable-until"
 eval "$(sed -n '/^codex_unavailable_until() {/,/^}/p' "$SCRIPT_DIR/lib.d/codex-budget.sh")"

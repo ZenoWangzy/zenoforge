@@ -7,6 +7,7 @@ repo_root=$(cd -- "$engine_dir/.." && pwd -P)
 channel_script="$engine_dir/release/channel.sh"
 engine_sync_script="$engine_dir/engine-sync.sh"
 pin_build_script="$engine_dir/pin-build.sh"
+pin_script="$engine_dir/engine-pin.sh"
 store="$test_env_root/channel-store.git"
 release_source="$test_env_root/release-source"
 artifact_root="$test_env_root/published-engine-artifacts"
@@ -16,6 +17,39 @@ cleanup_channel_convergence_test() {
   test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
 }
 trap cleanup_channel_convergence_test EXIT
+
+resolve_for() {
+  AGENT_HOME="$test_env_root/$1" ZF_STATE_HOME="$test_env_root/$1/state" \
+    ZF_BUILD_ENGINE="$2" bash "$pin_script" desired <<<'{"engine":"ignored"}'
+}
+
+selection_for() {
+  AGENT_HOME="$test_env_root/$1" ZF_STATE_HOME="$test_env_root/$1/state" \
+    ZF_BUILD_ENGINE="$2" bash "$pin_script" selection
+}
+
+resolve_config_for() {
+  AGENT_HOME="$test_env_root/$1" ZF_STATE_HOME="$test_env_root/$1/state" \
+    bash "$pin_script" desired <<<"{\"engine\":\"$2\"}"
+}
+
+selection_config_for() {
+  AGENT_HOME="$test_env_root/$1" ZF_STATE_HOME="$test_env_root/$1/state" \
+    bash "$pin_script" selection <<<"{\"engine\":\"$2\"}"
+}
+
+assert_channel_rejected() {
+  local selector=$1 operation=$2 reason
+  shift 2
+  if reason=$("$@" 2>&1 >/dev/null); then
+    printf 'channel-convergence.test.sh: %s accepted selector %s\n' "$operation" "$selector" >&2
+    exit 1
+  fi
+  [[ "$reason" == *"unknown channel '$selector'"* ]] || {
+    printf 'channel-convergence.test.sh: %s rejection did not name selector %s: %s\n' "$operation" "$selector" "$reason" >&2
+    exit 1
+  }
+}
 
 mkdir -p "$release_source/.agents/skills"
 git -C "$repo_root" archive HEAD engine | tar -x -C "$release_source"
@@ -185,6 +219,10 @@ done
 bad_home="$test_env_root/bad-channel-home"
 channel_target="$test_env_root/host-a/channel-state/checkout"
 for bad_selector in preview ../stable; do
+  assert_channel_rejected "$bad_selector" 'desired pin resolution' resolve_for host-a "$bad_selector"
+  assert_channel_rejected "$bad_selector" 'desired config resolution' resolve_config_for host-a "$bad_selector"
+  assert_channel_rejected "$bad_selector" 'environment selector validation' selection_for host-a "$bad_selector"
+  assert_channel_rejected "$bad_selector" 'config selector validation' selection_config_for host-a "$bad_selector"
   if output=$(env HOME="$test_env_root/home" AGENT_HOME="$bad_home" ZF_STATE_HOME="$bad_home/state" \
     ZF_REPO_DIR="$channel_target" ZF_CONFIG_ROOT="$channel_target/.zenoforge" ZF_ENGINE_LIVE="$bad_home/engine-live" \
     ZF_BUILD_ENGINE= ZF_ENGINE_CHANNEL="$bad_selector" ZF_ENGINE_CHANNEL_REMOTE="$store" \
@@ -197,6 +235,7 @@ for bad_selector in preview ../stable; do
     exit 1
   }
 done
+assert_channel_rejected preview promotion bash "$channel_script" promote preview "$promoted" 'unknown channel'
 [[ ! -e "$bad_home/engine-live" && ! -e "$bad_home/installer.calls" ]]
 
 printf 'channel-convergence.test.sh: PASS\n'

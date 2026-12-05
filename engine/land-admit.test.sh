@@ -15,7 +15,9 @@ land_candidate_eval_admission_check "$repo_root" 'engine/prompts/triage.md' \
   || fail 'paired evaluation admission refused a measured prompt'
 land_candidate_eval_admission_check "$repo_root" 'engine/mac-autopilot/review-contract.sh' \
   || fail 'paired evaluation admission refused the measured review contract'
-for path in engine/prompts/retro.md .zenoforge/prompts/retro.md .agents/skills/retro/SKILL.md; do
+land_candidate_eval_admission_check "$repo_root" $'.agents/skills/retro/SKILL.md\nengine/vendor/pstack/skills/x/SKILL.md' \
+  || fail 'paired evaluation admission refused an unlisted skill upgrade'
+for path in engine/prompts/retro.md .zenoforge/prompts/retro.md; do
   if land_candidate_eval_admission_check "$repo_root" "$path" >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
     fail "paired evaluation admission accepted unmeasurable input $path"
   fi
@@ -338,12 +340,12 @@ valid_sha='0123456789abcdef0123456789abcdef01234567'
     || fail 'failed PR file-list read changed the refusal'
   cat "$test_env_root/stderr" >&2
   GH_FILES_RC=0
-  GH_FILES_JSON_OUTPUT=$'[{"filename":"src/ordinary.ts"}]\n[{"filename":"docs-retro.md","previous_filename":".agents/skills/retro/SKILL.md"}]'
+  GH_FILES_JSON_OUTPUT=$'[{"filename":"src/ordinary.ts"}]\n[{"filename":"docs-retro.md","previous_filename":".zenoforge/prompts/retro.md"}]'
   if land_pr_prompt_byte_budget_check 45 "$valid_sha" owner/repo >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
-    fail 'cached PR admission missed a renamed skill on a later page'
+    fail 'cached PR admission missed a renamed prompt on a later page'
   fi
   [[ "$(cat "$test_env_root/stderr")" == *'candidate input is unmeasurable; leave it as an observation'* ]] \
-    || fail 'cached PR admission changed the renamed skill refusal'
+    || fail 'cached PR admission changed the renamed prompt refusal'
 )
 reset_gh_calls
 assert_merge_rc 64 'refuse:merge:bad-pr' abc "$valid_sha"
@@ -367,13 +369,13 @@ GH_FILES_OUTPUT='src/ordinary.ts'
   || fail "merge from a target without an engine map was refused: $(cat "$test_env_root/stderr")"
 [[ "$(gh_call_count)" == 2 ]] || fail 'ordinary target PR did not reach the squash merge'
 reset_gh_calls
-GH_FILES_OUTPUT='.agents/skills/retro/SKILL.md'
+GH_FILES_OUTPUT='.zenoforge/prompts/retro.md'
 if (cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
-  fail 'target PR with an unmeasurable skill reached the squash merge'
+  fail 'target PR with an unmeasurable prompt reached the squash merge'
 fi
 [[ "$(cat "$test_env_root/stderr")" == *'candidate input is unmeasurable; leave it as an observation'* ]] \
-  || fail 'target PR did not use the engine map to reject an unmeasurable skill'
-[[ "$(gh_call_count)" == 1 ]] || fail 'unmeasurable skill reached the squash merge'
+  || fail 'target PR did not use the engine map to reject an unmeasurable prompt'
+[[ "$(gh_call_count)" == 1 ]] || fail 'unmeasurable prompt reached the squash merge'
 GH_FILES_OUTPUT=''
 
 LAND_PROMPT_GUARD_RC=1
@@ -564,22 +566,22 @@ git init -q "$rename_repo"
 git -C "$rename_repo" config user.email agent@example.invalid
 git -C "$rename_repo" config user.name agent
 seed_eval_map "$rename_repo"
-mkdir -p "$rename_repo/.agents/skills/retro"
-printf 'unmeasured skill\n' > "$rename_repo/.agents/skills/retro/SKILL.md"
+mkdir -p "$rename_repo/.zenoforge/prompts"
+printf 'unmeasured prompt\n' > "$rename_repo/.zenoforge/prompts/retro.md"
 git -C "$rename_repo" add -A
-git -C "$rename_repo" commit -qm 'fixture: unmeasured skill'
+git -C "$rename_repo" commit -qm 'fixture: unmeasured prompt'
 git -C "$rename_repo" remote add origin "$rename_remote"
-git -C "$rename_repo" mv .agents/skills/retro/SKILL.md docs-retro.md
-git -C "$rename_repo" commit -qm 'fixture: rename unmeasured skill'
+git -C "$rename_repo" mv .zenoforge/prompts/retro.md docs-retro.md
+git -C "$rename_repo" commit -qm 'fixture: rename unmeasured prompt'
 rename_sha="$(git -C "$rename_repo" rev-parse HEAD)"
 git -C "$rename_repo" push -q origin HEAD:refs/pull/40/head
-GH_FILES_JSON_OUTPUT='[{"filename":"docs-retro.md","previous_filename":".agents/skills/retro/SKILL.md"}]'
+GH_FILES_JSON_OUTPUT='[{"filename":"docs-retro.md","previous_filename":".zenoforge/prompts/retro.md"}]'
 if (cd "$rename_repo" && land_pr_prompt_byte_budget_check 40 "$rename_sha" owner/project) \
   >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
-  fail 'renamed unmeasurable skill passed PR admission'
+  fail 'renamed unmeasurable prompt passed PR admission'
 fi
 [[ "$(cat "$test_env_root/stderr")" == *'candidate input is unmeasurable; leave it as an observation'* ]] \
-  || fail 'PR admission missed the previous filename of a renamed skill'
+  || fail 'PR admission missed the previous filename of a renamed prompt'
 GH_FILES_JSON_OUTPUT=''
 
 override_remote="$test_env_root/override-remote.git"

@@ -29,27 +29,31 @@ def load_watch(release_unit):
         spec.loader.exec_module(watch)
     return watch
 
-def capture_deployed_marker(watch):
-    calls = []
-
-    def command(args, **kwargs):
-        calls.append(args)
-        return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
-
-    watch.command = command
-    assert watch.deployed_marker() is None
-    return calls
-
 custom = load_watch('other-batch')
-custom_calls = capture_deployed_marker(custom)
+custom_calls = []
+deployed_sha = '0123456789abcdef0'
+
+def custom_command(args, **kwargs):
+    custom_calls.append(args)
+    return subprocess.CompletedProcess(args, 0, stdout=f'[1000.5] deployed={deployed_sha}\n', stderr='')
+
+custom.command = custom_command
+product_shas = []
+custom.product_commit_age = lambda sha: (product_shas.append(sha) or (2, 1))
+assert custom.release_lag_alert([], 3602) == (
+    f'release_lag:{deployed_sha}',
+    'ALERT release_lag value=oldest_product=60m:commits=2:deployed=012345678 bound=>60m hint=check_release_batch_and_dispatch_latest_product_main',
+)
+assert product_shas == [deployed_sha]
 assert custom_calls[0][custom_calls[0].index('-u') + 1] == 'other-batch'
 assert custom.release_is_running([{'ActiveState': 'active', 'Id': 'other-batch.service'}])
+assert custom.release_is_running([{'ActiveState': 'active', 'Id': 'release-loop-next.service'}])
 
-default = load_watch(None)
-default_calls = capture_deployed_marker(default)
-assert default_calls[0][default_calls[0].index('-u') + 1] == 'vecta-release-batch'
-assert default.release_is_running([{'ActiveState': 'active', 'Id': 'vecta-release-batch.service'}])
-assert default.release_is_running([{'ActiveState': 'active', 'Id': 'release-loop-next.service'}])
+missing = load_watch(None)
+missing_calls = []
+missing.command = lambda args, **kwargs: missing_calls.append(args)
+assert missing.release_lag_alert([], 0) is None
+assert missing_calls == []
 
 def full_history_train_oracle(scratch):
     events = []

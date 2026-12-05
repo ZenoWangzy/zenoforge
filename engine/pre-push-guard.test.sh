@@ -116,7 +116,7 @@ git -C "$repo" remote set-url origin https://github.com/ZenoWangzy/zenoforge.git
 if ! run_guard "$base_sha" agent/issue-123 "$local_sha" 0; then cat "$tmp/stderr" >&2; echo 'not ok - Zenoforge engine push exemption' >&2; exit 1; fi
 echo 'ok - Zenoforge engine push remains exempt'
 rm -f -- "$common/zf-test-receipts/$local_sha"
-git -C "$repo" remote set-url origin https://github.com/ZenoWangzy/zenoforge-vecta-pack.git
+git -C "$repo" remote set-url origin https://github.com/example-maintainer/example-repo.git
 if run_guard "$base_sha" agent/issue-123 "$local_sha" 0; then echo 'not ok - non-engine code push without a local receipt' >&2; exit 1; fi
 grep -Fq 'no test receipt' "$tmp/stderr"
 echo 'ok - non-engine code push requires a local receipt'

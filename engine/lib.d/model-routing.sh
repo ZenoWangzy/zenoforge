@@ -1,4 +1,4 @@
-# Quota routing from models.routing_file (a host file such as ~/.vecta-agent/model-routing.json).
+# Quota routing uses the configured models.routing_file as its source.
 # Same rule as ~/.vecta-agent/bin/model-primary.mjs: a family is out when it is reserved (reserve set and
 # until null or still ahead) or its quota file is stale or unreadable; the rest are ordered by week quota left.
 # Founder 2026-11-14: 「哪个额度多就用哪个当主力」. Unset routing_file keeps the configured shares.

@@ -1,6 +1,8 @@
 {
   "AGENTS.md": ["engine/practices-index.test.mjs"],
   "docs/agents/practices.d/issue-2414-luna-ticket-retention.md": ["engine/practices-index.test.mjs"],
+  "docs/agents/practices.d/issue-2157-merge-pr-refusal-classes.md": ["engine/practices-index.test.mjs"],
+  "docs/agents/practices.d/issue-2554-worker-question-channel.md": ["engine/practices-index.test.mjs"],
   "docs/agents/practices.md": ["engine/practices-index.test.mjs"],
   "docs/adr/index.md": ["engine/practices-index.test.mjs"],
   "docs/architecture.md": ["engine/practices-index.test.mjs"],

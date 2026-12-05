@@ -79,6 +79,7 @@ grep -q ledger "$work/out"
 run ledger-inject.cjs '{"session_id":"other","source":"resume"}' 0
 [ ! -s "$work/out" ]
 for hook in "$root"/hooks/*; do
+ [[ $hook != *.test.* ]] || continue
  printf "{invalid" > "$work/invalid"
 for kind in missing broken invalid; do
   config="$work/$kind"; [ "$kind" != broken ] || ln -s "$work/absent" "$config" 2>/dev/null || :

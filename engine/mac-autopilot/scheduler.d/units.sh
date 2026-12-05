@@ -231,12 +231,12 @@ verdict_missing_escalation() { # unit-json [unchanged-head] → 0 when the lates
 no_finding_repair_route() { # unit-json → "ready-to-merge <head>" (head approved), "review-pending" (no current approval), or nothing (a repair is right)
   # Other failures keep repair: a merge conflict, a land/precheck/CI red stage, or any lookup that fails.
   local u="$1" pr head rows approved=false
-  pr="$(jqf -r '.pr // empty' <<<"$u")"
-  [[ "$pr" =~ ^[0-9]+$ ]] || return 0
+  pr="$(jqf -r '.pr // empty' <<<"$u")"; [[ "$pr" =~ ^[0-9]+$ ]] || return 0
   [[ "$(jqf -r '.self_check_status // empty' <<<"$u")" != red ]] || return 0
   # A handoff (hold episode or handoff worktree/ref) must be integrated by the repair worker first.
   [[ "$(jqf -r '[.hold_handoff_episode, .handoff_start_ref, .handoff_worktree_sha] | map(select(. != null and . != "")) | length' <<<"$u")" == 0 ]] || return 0
   [[ ! "$(jqf -r '.history[-1].stage // ""' <<<"$u")" =~ ^(land-failed|merge-reverted|merge-conflict|precheck-red|ci-red|ci-test-red)$ ]] || return 0
+  jqf -e '(.history // []) | last | .stage == "merge-refused" and .result == "class=fix"' <<<"$u" >/dev/null && return 0
   [[ "$(tick_pr_mergeable "$pr")" != CONFLICTING ]] || return 0
   head="$(tick_pr_head "$pr")"; [[ "$head" =~ $SHA_RE ]] || return 0
   rows="$(repair_check_rows "$pr")" || return 0

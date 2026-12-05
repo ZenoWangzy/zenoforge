@@ -422,8 +422,8 @@ $needs_md
       merged_comments_json='[]'
     fi
     # The exact-PR text check recognizes handoff comments posted before the marker existed.
-    if ! jq -e --arg marker_re "$(outcome_merged_marker_re)" --arg issue "$n" --arg pr_num "$pr_number" --arg pr "PR #$pr_number" --arg disclaimer "$BOT_DISCLAIMER" '
-      any(flatten[]?.body; test($marker_re + $issue + " pr=" + $pr_num + " -->") or (startswith($disclaimer) and contains("这张票的实现已合并") and test("(^|[^0-9])" + $pr + "([^0-9]|$)")))
+    if ! jq -e --arg marker_re "$(outcome_merged_marker_re)" --arg issue "$n" --arg pr_num "$pr_number" --arg pr "PR #$pr_number" --arg disclaimer "$BOT_DISCLAIMER" --arg legacy_disclaimer "$BOT_DISCLAIMER_LEGACY" '
+      any(flatten[]?.body; test($marker_re + $issue + " pr=" + $pr_num + " -->") or ((startswith($disclaimer) or startswith($legacy_disclaimer)) and contains("这张票的实现已合并") and test("(^|[^0-9])" + $pr + "([^0-9]|$)")))
     ' <<< "$merged_comments_json" >/dev/null 2>&1; then
       needs_md+=$'\n\n'"$merged_comment_marker"
       guarded_issue_comment "$n" "$BOT_DISCLAIMER
