@@ -117,6 +117,7 @@ test('the mirrored runner creates a writable Git index before tests that inspect
   const script = remoteScript(
     ['engine/lib.sh'],
     ['engine/lib.test.sh'],
+    'build-runner',
   );
   const init = script.indexOf('git init -q');
   const add = script.indexOf('git add --all');

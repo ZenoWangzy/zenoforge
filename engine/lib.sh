@@ -115,8 +115,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.d/implement-gates.sh"
 # — those logins are the same account, so a login comparison can never tell
 # the maintainer's own genuine reply-as-reporter apart from the bot's own
 # comment, and silently never fires on the maintainer's own issues.
-BOT_COMMENT_MARKER='<!-- zf-agent-comment -->'
-BOT_COMMENT_MARKER_LEGACY='<!-- v''ecta-agent-comment -->'
+BOT_COMMENT_MARKER="$BOT_COMMENT_MARKER_LEGACY"
 # Sandbox mode for every pipeline codex call. Maintainer, 2026-10-06: [...]. The sandbox
 # also made every run depend on bubblewrap, which vanished with the 2026-10-05 codex reinstall and
 # blocked implement for an hour. The implement call still strips GH_TOKEN, and the wrapper pushes.
@@ -433,11 +432,11 @@ MAINTAINER_TEST_CANDIDATE_FILTER='
     and (([.labels[]?.name] | any(. == "pipeline-system" or . == "supervisor-created")) | not)
     and (((.title // "") | ascii_downcase | test("^(\\[recut\\]|\\[prerequisite\\]|\\[supervisor\\]|recut:|prerequisite:|pipeline brief:)")) | not)
     and ((.title // "") | contains("concluded-root-prerequisite-") | not)
-    and (((.body // "") | (contains($bot_marker) or contains($legacy_bot_marker)) | not))
+    and (is_bot_comment(.body // "") | not)
     and ((.body // "") | contains($recut_marker) | not)
     and ((.body // "") | contains("本票是流水线把 #") | not)
     and ((.body // "") | contains("这张票范围太大，流水线拆成了") | not)
-    and ([.comments[]?.body // ""] | all((contains($bot_marker) or contains($legacy_bot_marker)) | not))
+    and ([.comments[]?.body // ""] | all(is_bot_comment(.) | not))
 '
 
 MAINTAINER_TEST_LABEL_READY=0

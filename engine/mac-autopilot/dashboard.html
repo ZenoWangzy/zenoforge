@@ -964,7 +964,7 @@ function vCi(D) {
 
 // 6. 合并与发布
 const RT_NM = {released:["已发布","ok"], building:["构建中","none"], deploying:["部署中","none"], delegated:["已交主控发布","none"], held:["待主管发布（含迁移）","warn"],
-  "deferred-busy":["VectA 忙，下一班","warn"], "blocked-credentials":["凭据失效","bad"], failed:["失败已回滚","bad"], "no-image-change":["无镜像变化","ok"]};
+  "deferred-busy":["目标繁忙，下一班","warn"], "blocked-credentials":["凭据失效","bad"], failed:["失败已回滚","bad"], "no-image-change":["无镜像变化","ok"]};
 function sumRelease(D) {
   const F = FR(D);
   const st = [...frontStatus(D, k => k.startsWith("release.") || k.startsWith("stage.awaiting-release.") || k.startsWith("stage.awaiting-pipeline-sync.")), ...modMetrics(D,"release").map(m=>m.status)];

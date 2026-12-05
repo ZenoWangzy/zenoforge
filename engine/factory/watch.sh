@@ -14,9 +14,21 @@ fi
 L=$S/luna
 F=$S/factory
 seen=$F/.opt-seen
+question_seen=$F/.question-tool-seen
 watch_once() {
   local d k
+  local tool_line
   touch "$seen"
+  touch "$question_seen"
+  for d in "$L"/*; do
+    k=${d##*/}
+    [[ -f $d/stderr.log ]] || continue
+    tool_line=$(grep -aFm1 'failed to parse function arguments' "$d/stderr.log" 2>/dev/null || true)
+    [[ -n $tool_line ]] || continue
+    grep -Fxq -- "$k" "$question_seen" && continue
+    echo "$k" >> "$question_seen"
+    printf 'ALERT factory=%s worker=%s tool-line=%s\n' "$ZF_FACTORY_NAME" "$k" "$tool_line"
+  done
   for d in "$L"/opt-*; do k=${d##*/}; [[ -f $d/rc ]] || continue; kill -0 "$(cat "$d/wrapper.pid" 2>/dev/null)" 2>/dev/null && continue; grep -qx "$k" "$seen" && continue
     echo "$k" >> "$seen"; echo "EXIT factory=$ZF_FACTORY_NAME $k rc=$(cat "$d/rc") backend=$(head -c 10 "$d/backend" 2>/dev/null)"; done
 }
