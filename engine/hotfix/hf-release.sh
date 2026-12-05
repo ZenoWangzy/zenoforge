@@ -4,9 +4,9 @@
 # at the merged SHA now, not at the next batch tick. run-release builds only the images
 # changed-images.mjs maps from the diff against the deployed SHA, deploys them with the
 # SHA tag, and runs drift capture and acceptance, so nothing is patched inside a container.
-# Exclusive with every other release: it waits while a factory release unit is active
-# and dispatches under the same shared vecta-release-batch unit, so systemd-run also
-# refuses a concurrent batch. The head (sole release scheduler) gets one line on start
+# Release work stays serialized: it waits while any release work is active, then
+# dispatches through the configured release path, which refuses a concurrent batch.
+# The head (sole release scheduler) gets one line on start
 # and one on end through the supervisor inbox, the channel run-release already uses.
 # If post-deploy acceptance could not run for environment reasons, the hotfix stays
 # 未验收 and the hotfix owner (zf-57) is told on the first occurrence -- unlike the
