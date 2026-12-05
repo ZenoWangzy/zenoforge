@@ -13,7 +13,7 @@ supervisor_arbiter_input() {
       asOf: $asof,
       unitId: .id,
       capTriage: $cap_triage,
-      unitContext: {issue: .issue, pr: .pr, title: .title, task: .task, note: .note, rulings: '"$(cto_rulings_norm)"'},
+      unitContext: {issue: .issue, pr: .pr, branch: .branch, title: .title, task: .task, note: .note, rulings: '"$(cto_rulings_norm)"'},
       escalationReason: (
         ([(.history // [])[] | select(.stage == "supervisor-escalated" or .stage == "supervisor-review")] | last) as $e
         | {inputRef: {stage: ($e.stage // "supervisor-escalated"), id: ($e.id // null), at: ($e.at // null)},

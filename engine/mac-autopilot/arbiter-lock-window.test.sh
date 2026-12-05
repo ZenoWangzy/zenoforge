@@ -53,8 +53,6 @@ jq -cn '{units:[{id:"issue-42",issue:42,stage:"supervisor-review",history:[]}]}'
 acquire_scheduler_lock
 GH_MODE=hold dispatch_supervisor_arbiters
 release_scheduler_lock
-jq -e '.units[0].hold_wait.key == "holder=scheduler kind=recut-loop expires=later"' "$UNITS" >/dev/null \
-  || { echo 'arbiter did not record a stable hold' >&2; exit 1; }
-grep -q 'SUPERVISOR-HOLD-WAIT unit=issue-42' "$AGENT_HOME/logs/head-watch.alerts" \
-  || { echo 'arbiter did not publish the hold notice' >&2; exit 1; }
+jq -e '.units[0].stage == "parked" and .units[0].parked_reason == "issue-held" and (.units[0].unpark_condition | contains("holder=scheduler kind=recut-loop expires=later"))' "$UNITS" >/dev/null \
+  || { echo 'arbiter did not record a stable issue-hold park' >&2; exit 1; }
 echo 'arbiter-lock-window.test.sh: all assertions passed'

@@ -23,16 +23,10 @@ def scheduler_stat():
     return None
 
 
-def phase_totals(rows, runtime, now):
+def phase_totals(rows, now):
     totals = defaultdict(float)
     cutoff = now - timedelta(hours=1)
-    rotated = Path(runtime) / "scheduler.log.1"
-    try:
-        with rotated.open(encoding="utf-8", errors="replace") as source:
-            rows = list(rows or []) + list(source)
-    except OSError:
-        rows = rows or []
-    for line in rows:
+    for line in rows or []:
         if not any(marker in line for marker in ("tick-phases ", "dispatch-station done ", "harvest-station done ")):
             continue
         try:
@@ -57,7 +51,7 @@ def phase_totals(rows, runtime, now):
 
 def collect(rows, runtime, now, stat_path=None, sample=True, current=True):
     result = {"cpu_seconds_per_hour": None, "observation_seconds": None,
-              "top_phases": phase_totals(rows, runtime, now)}
+              "top_phases": phase_totals(rows, now)}
     if not current:
         return result
     state = Path(runtime) / ".scheduler-cpu-samples.json"
