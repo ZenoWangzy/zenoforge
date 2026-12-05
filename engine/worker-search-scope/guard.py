@@ -208,7 +208,7 @@ def grep_roots(values):
                 recursive = True
             i += 1
             continue
-        if options_enabled and value.startswith(("--rec", "--dereference")):
+        if options_enabled and value.startswith(("--rec", "--der")):
             recursive = True
             i += 1
             continue
