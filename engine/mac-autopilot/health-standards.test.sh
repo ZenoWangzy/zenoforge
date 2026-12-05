@@ -67,7 +67,7 @@ assert [r[7] for r in hs.pause_idle(idle, {"since": "2026-11-19T05:24:26Z"})] ==
 line_pause = os.path.join(os.environ["AGENT_HOME"], "PAUSE")
 factory_pause = os.path.join(os.environ["ZF_CONFIG_ROOT"], "factory-home", "PAUSE")
 os.makedirs(os.path.dirname(factory_pause), exist_ok=True)
-json.dump({"timestamp": "2026-11-19T05:24:26Z", "reason": "VectA hold"}, open(line_pause, "w"))
+json.dump({"timestamp": "2026-11-19T05:24:26Z", "reason": "fixture pause"}, open(line_pause, "w"))
 pause_states = dashboard_factory_live.read_pause_states(line_pause, factory_pause, now.timestamp())
 flow = [("flow", "flow.merge_rate_per_hour", "", 1, 3, 1.5, True, "UNHEALTHY")]
 assert pause_states["target_line"]["paused"] is True and pause_states["zenoforge_factory"]["paused"] is False

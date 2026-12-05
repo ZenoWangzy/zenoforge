@@ -25,17 +25,18 @@ chmod +x "$poll_harness/systemd-run-real"
 poll_shim="$poll_harness/execution-shim/systemd-run"
 guard_calls="$poll_harness/guard.calls"
 native_args="$poll_harness/native.args"
-if env ZF_UNIT_PREFIX=vecta ZF_SYSTEMD_RUN_REAL="$poll_harness/systemd-run-real" \
+unit_prefix=synthetic
+if env ZF_UNIT_PREFIX="$unit_prefix" ZF_SYSTEMD_RUN_REAL="$poll_harness/systemd-run-real" \
   SHIM_GUARD_CALLS="$guard_calls" SHIM_NATIVE_ARGS="$native_args" \
-  "$poll_shim" --user --unit=vecta-advisor-batch --collect -p RuntimeMaxSec=3600 \
+  "$poll_shim" --user "--unit=${unit_prefix}-advisor-batch" --collect -p RuntimeMaxSec=3600 \
   "$script_dir/run-advisor-batch.sh" --scheduled 123; then
   fresh_rc=0
 else
   fresh_rc=$?
 fi
-if env ZF_UNIT_PREFIX=vecta ZF_SYSTEMD_RUN_REAL="$poll_harness/systemd-run-real" \
+if env ZF_UNIT_PREFIX="$unit_prefix" ZF_SYSTEMD_RUN_REAL="$poll_harness/systemd-run-real" \
   SHIM_GUARD_CALLS="$guard_calls" SHIM_NATIVE_ARGS="$native_args" \
-  "$poll_shim" --user --unit=vecta-advisor-batch --collect -p RuntimeMaxSec=3600 \
+  "$poll_shim" --user "--unit=${unit_prefix}-advisor-batch" --collect -p RuntimeMaxSec=3600 \
   "$script_dir/run-advisor-batch.sh" --poll-only --scheduled; then
   poll_rc=0
 else
