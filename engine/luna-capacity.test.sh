@@ -505,8 +505,8 @@ done
 if box_has_room 0 luna; then
   printf 'FAIL four young luna workers at 200MB of a 1000MB p90 peak let a 4000MB floor admit\n'
   failures=$((failures + 1))
-elif [[ "$BOX_ROOM_WHY" == *"effective 900MB"* ]]; then
-  printf 'PASS four young luna workers at 200MB of a 1000MB p90 peak hold a 4000MB floor\n'
+elif [[ "$BOX_ROOM_WHY" == *"effective 3300MB"* ]]; then
+  printf 'PASS four young luna workers at 200MB of a 1000MB p90 peak hold a 4000MB floor on the largest single gap (5300-1200-800)\n'
 else
   printf 'FAIL young worker hold refused for the wrong reason: %s\n' "$BOX_ROOM_WHY"
   failures=$((failures + 1))
@@ -519,5 +519,54 @@ else
   failures=$((failures + 1))
 fi
 make_n_scopes 0
+
+rm -f -- "$store"
+for mb in 300 400 500 500 500 600 700 900 1353 1400; do record_peak luna "luna-oc-$mb" "$mb"; done
+make_n_scopes 0
+printf 'MemAvailable: %s kB\n' "$(( 6139 * 1024 ))" > "$root/proc/meminfo"
+for n in 1 2 3; do
+  mkdir -p "$worker_slice/luna-oc-run-$n.scope"
+  printf '%s\n' "$(( 140 * 1048576 ))" > "$worker_slice/luna-oc-run-$n.scope/memory.current"
+done
+gap=$(growth_gap_mb)
+if [[ "$gap" == 1213 ]] && (( gap < 3 * (1353 - 140) )); then
+  printf 'PASS three workers at 140MB of a 1353MB p90 reserve the largest single gap 1213MB, not the sum 3639MB\n'
+else
+  printf 'FAIL overcommit gap: got %s, want 1213\n' "$gap"
+  failures=$((failures + 1))
+fi
+LUNA_PRIORITY=hotfix
+if box_has_room 0 luna; then
+  printf 'PASS with 6139MB available the same three workers admit a hotfix\n'
+else
+  printf 'FAIL hotfix refused with 6139MB available: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+unset LUNA_PRIORITY
+for mb in 500 510 520 530 540 550 560 570 760 900; do record_peak zc "zc-oc-$mb" "$mb"; done
+make_n_scopes 0
+mkdir -p "$worker_slice/luna-zc-demo-4242.scope"
+printf '%s\n' "$(( 100 * 1048576 ))" > "$worker_slice/luna-zc-demo-4242.scope/memory.current"
+gap=$(growth_gap_mb)
+if [[ "$gap" == 660 ]]; then
+  printf 'PASS a luna-zc-* scope at 100MB is charged at the zc p90 760, not the luna 1353\n'
+else
+  printf 'FAIL luna-zc scope gap: got %s, want 660\n' "$gap"
+  failures=$((failures + 1))
+fi
+make_n_scopes 0
+for mb in 600 700 800 900 1000 1100 1200 1300 1400 1500; do record_peak sched "sched-oc-$mb" "$mb"; done
+make_n_scopes 0
+rm -rf -- "$worker_slice"/sched-oc-*.scope
+mkdir -p "$worker_slice/run-p4242-i99.scope"
+printf '%s\n' "$(( 100 * 1048576 ))" > "$worker_slice/run-p4242-i99.scope/memory.current"
+gap=$(growth_gap_mb)
+if [[ "$gap" == 1300 ]]; then
+  printf 'PASS a scheduler run-p scope at 100MB counts against the sched p90 1400\n'
+else
+  printf 'FAIL run-p scope gap: got %s, want 1300\n' "$gap"
+  failures=$((failures + 1))
+fi
+rm -rf -- "$worker_slice"/run-p*.scope
 
 (( failures == 0 )) || exit 1

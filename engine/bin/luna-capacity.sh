@@ -126,21 +126,28 @@ slice_room_mb() { # prints MB left under the worker slice's memory.high, or noth
   echo $(( (high - cur) / 1048576 ))
 }
 worker_scope_runs() { local scope n=0; for scope in "$LUNA_WORKER_SLICE_DIR"/luna-*.scope "$LUNA_WORKER_SLICE_DIR"/zc-*.scope; do [[ -d "$scope" ]] || continue; n=$((n+1)); done; echo "$n"; }
+scope_backend() {
+  case "${1##*/}" in luna-zc-*|zc-*) echo zc ;; run-p*) echo sched ;; *) echo luna ;; esac
+}
 growth_gap_mb() {
   local scope b cur mb peak gap=0
   local -A peaks=()
-  for scope in "$LUNA_WORKER_SLICE_DIR"/luna-*.scope "$LUNA_WORKER_SLICE_DIR"/zc-*.scope; do
+  for scope in "$LUNA_WORKER_SLICE_DIR"/luna-*.scope "$LUNA_WORKER_SLICE_DIR"/zc-*.scope "$LUNA_WORKER_SLICE_DIR"/run-p*.scope; do
     [[ -d "$scope" ]] || continue
-    b=luna; [[ "${scope##*/}" == zc-* ]] && b=zc
+    b=$(scope_backend "$scope")
     cur=$(cat "$scope/memory.current" 2>/dev/null) || continue
     [[ "$cur" =~ ^[0-9]+$ ]] || continue
     if [[ -z "${peaks[$b]:-}" ]]; then
-      peaks[$b]="$(luna_backend_peak_p90 "$b")"
-      [[ -n "${peaks[$b]}" ]] || { read -r peak _ <<< "$(worker_peak_mb "$b")"; peaks[$b]=$peak; }
+      if [[ $b == sched ]]; then
+        read -r peak _ <<< "$(LUNA_WORKER_PEAK_MB= worker_peak_mb "")"; peaks[$b]=$peak
+      else
+        peaks[$b]="$(luna_backend_peak_p90 "$b")"
+        [[ -n "${peaks[$b]}" ]] || { read -r peak _ <<< "$(worker_peak_mb "$b")"; peaks[$b]=$peak; }
+      fi
     fi
     mb=$((cur / 1048576))
     peak=${peaks[$b]}
-    if (( mb < peak )); then gap=$((gap + peak - mb)); fi
+    if (( peak - mb > gap )); then gap=$((peak - mb)); fi
   done
   echo "$gap"
 }
