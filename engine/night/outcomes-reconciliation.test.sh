@@ -4,7 +4,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../test-env.sh"
 source "$MODEL_POLICY_TEST_REPO/engine/lib.sh"
 source "$MODEL_POLICY_TEST_REPO/engine/night/outcomes-audit.sh"
 tmp="$(mktemp -d)"
-trap 'rm -rf -- "$tmp"' EXIT
+trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
 mkdir -p "$tmp/home/state"
 now="$(date +%s)"
 printf 'false\n' > "$tmp/comments-previous.json"
