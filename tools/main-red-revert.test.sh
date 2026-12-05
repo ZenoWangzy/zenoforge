@@ -165,9 +165,11 @@ runs() { # <sha:status:conclusion:id:attempt>..., oldest first; written newest f
     IFS=: read -r sha st cc id attempt <<<"$a"
     attempt=${attempt:-1}
     i=$((i + 1))
-    items=("{\"headSha\":\"$sha\",\"status\":\"$st\",\"conclusion\":\"$cc\",\"databaseId\":$id,\"attempt\":$attempt,\"createdAt\":\"2026-11-19T00:00:$(printf %02d "$i")Z\"}" "${items[@]}")
+    items=("$(jq -cn --arg sha "$sha" --arg status "$st" --arg conclusion "$cc" --argjson id "$id" --argjson attempt "$attempt" \
+      --arg created_at "2026-11-19T00:00:$(printf %02d "$i")Z" \
+      '{headSha:$sha,status:$status,conclusion:$conclusion,databaseId:$id,attempt:$attempt,createdAt:$created_at}')" "${items[@]}")
   done
-  (IFS=,; printf '[%s]\n' "${items[*]}") >"$RUNS_JSON"
+  printf '%s\n' "${items[@]}" | jq -s . >"$RUNS_JSON"
 }
 failed_files() {
   local id=$1
@@ -821,6 +823,22 @@ check "(ao) leaves the red commit undecided while author lookup is unavailable" 
 COMMIT_AUTHOR_API_FAIL=0
 run
 check "(ao) retries author lookup and reverts the factory culprit" origin_file_is a.txt good
+
+case_dir ap
+g=$(put a.txt good green); failed=$(put a.txt bad "break the build"); mkdir -p "$work/tools"; newer=$(put tools/main-red-revert.sh changed "newer fix queued")
+runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:queued::3"
+failed_files 2 tools/main-red-revert.test.sh
+run
+check "(ap) echoes the queued wait alert" grep -Fxq "MAIN-RED-WAIT-NEWER test/zenoforge main red run ${failed:0:7} may be fixed by newer commit ${newer:0:7} while its run is queued" <<<"$out"
+check "(ap) writes the first queued wait alert" alert_count_is 1
+run
+check "(ap) echoes the repeated queued wait alert" grep -Fxq "MAIN-RED-WAIT-NEWER test/zenoforge main red run ${failed:0:7} may be fixed by newer commit ${newer:0:7} while its run is queued" <<<"$out"
+check "(ap) writes one alert for two identical wait cycles" alert_count_is 1
+runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:in_progress::3"
+run
+check "(ap) echoes the changed wait state" grep -Fxq "MAIN-RED-WAIT-NEWER test/zenoforge main red run ${failed:0:7} may be fixed by newer commit ${newer:0:7} while its run is in_progress" <<<"$out"
+check "(ap) writes a second alert when the wait state changes" alert_count_is 2
+check "(ap) records the changed wait state" grep -q 'MAIN-RED-WAIT-NEWER .* while its run is in_progress$' "$ZF_ALERTS_FILE"
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
