@@ -394,9 +394,9 @@ fatal_reason() {
 read_only_sandbox_start_failure() {
   local log
   (( brief_read_only )) || return 1
-  for log in "$d/last.md" "$d/stderr.log" "$d/backend-run.stderr.log"; do
+  for log in "$d/last.md" "$d/events.jsonl" "$d/stderr.log" "$d/backend-run.stderr.log"; do
     [[ -f $log ]] || continue
-    if grep -Fqxi 'bwrap: setting up uid map: permission denied' "$log"; then
+    if grep -Fiq 'bwrap: setting up uid map: permission denied' "$log"; then
       printf '[%s] SANDBOX-START-FAILED: bwrap uid map Permission denied\n' \
         "$(date -u +%FT%TZ)" >> "$d/failover"
       printf '%s\n' 'worker: SANDBOX-START-FAILED: bwrap uid map Permission denied' >&2

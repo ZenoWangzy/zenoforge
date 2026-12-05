@@ -967,7 +967,9 @@ export FAKE_MODE="act"
 export STATE_FIXTURE_N="1245"
 export STATE_FIXTURE_JSON='{"attempts":1,"advisor_ruled_at":"2026-09-15T16:17:47Z","advisor_episode_seq":3,"pending_advisor_verdict":{"result":{},"input":{},"computed_at":"2026-09-01T00:00:00Z","episode_seq":3,"effects":{}}}'
 run_once
-assert_contains "act: heals by posting a comment with the heal marker" \
+assert_contains "act: heals by posting a comment with the neutral heal marker" \
+  "$RUN_OUTPUT" "<!-- zf-supervisor-heal-advisor-ruled-at -->"
+assert_not_contains "act: new heal comments omit the legacy marker" \
   "$RUN_OUTPUT" "vecta-supervisor-heal-advisor-ruled-at"
 STATE_AFTER="$(cat "$AGENT_HOME/state/1245.json")"
 assert_not_contains "act: state_merge actually cleared advisor_ruled_at on disk" \
@@ -977,6 +979,24 @@ assert_eq "act: THE FIX -- also clears a leftover pending_advisor_verdict (route
 assert_eq "act: THE FIX -- also bumps advisor_episode_seq (3 -> 4), so a stale in-flight reasoning pass from the healed-away episode can never be mistaken for belonging to the fresh one" \
   "4" "$(jq '.advisor_episode_seq' <<< "$STATE_AFTER")"
 unset STATE_FIXTURE_N STATE_FIXTURE_JSON
+
+for marker_variant in legacy neutral; do
+  if [ "$marker_variant" = "legacy" ]; then
+    comment_marker='<!-- vecta-supervisor-heal-advisor-ruled-at -->'
+  else
+    comment_marker='<!-- zf-supervisor-heal-advisor-ruled-at -->'
+  fi
+  export FAKE_COMMENTS_1245="$(jq -cn --arg marker "$comment_marker" '[[{body:$marker}]]')"
+  export STATE_FIXTURE_N="1245"
+  export STATE_FIXTURE_JSON='{"attempts":1,"advisor_ruled_at":"2026-09-15T16:17:47Z"}'
+  run_once
+  assert_not_contains "act: $marker_variant marker suppresses a duplicate heal comment" \
+    "$RUN_OUTPUT" "FAKE_GH_ISSUE_COMMENT #1245"
+  STATE_AFTER="$(cat "$AGENT_HOME/state/1245.json")"
+  assert_contains "act: $marker_variant marker suppresses a duplicate state repair" \
+    "$STATE_AFTER" "advisor_ruled_at"
+done
+unset FAKE_COMMENTS_1245 STATE_FIXTURE_N STATE_FIXTURE_JSON
 
 # --- scenario 4: act mode, but a live unit is running for that issue ------
 # right now -- must never fight another leg already working the ticket.

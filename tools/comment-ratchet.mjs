@@ -71,7 +71,7 @@ if (proofAt === 0) {
 
 const scope = changedAt === 0 ? new Set(git('diff', '--name-only', git('merge-base', argv[1], 'HEAD').trim(), 'HEAD').split('\n').filter(Boolean)) : null;
 const listed = scope ? [...scope] : git('ls-files', '--cached', '--others', '--exclude-standard', 'engine', 'tools', 'cli').split('\n');
-const files = listed.filter((f) => kindOf(f) && !f.includes('/vendor/') && !f.includes('node_modules/') && existsSync(f));
+const files = listed.filter((f) => /^(?:engine|tools|cli)\//.test(f) && kindOf(f) && !f.includes('/vendor/') && !f.includes('node_modules/') && existsSync(f));
 requireTools(new Set(files.map(kindOf)));
 
 const base = new Map();

@@ -96,6 +96,7 @@ error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$L
 [[ "$error_line" == *'; class=fix)'* ]] || fail "fix refusal class was absent from the lane log: $error_line"
 jq -e '.units[0] | .stage == "repair-pending" and .approved_sha == null and (.repair_hint | contains("paired evaluation admission: candidate input is unmeasurable")) and .history[-1].stage == "merge-refused" and .history[-1].result == "class=fix"' "$UNITS" >/dev/null \
   || fail "fix refusal was not handed to repair with its reason: $(cat "$UNITS")"
+
 [[ "$(merge_lane_refusal_class $'refuse:merge:head-moved:1111111111111111111111111111111111111111')" == transient ]] \
   || fail 'head-moved was not classified as transient'
 [[ "$(merge_lane_refusal_class 'refusal text without a token')" == other ]] \

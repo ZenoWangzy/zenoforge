@@ -8,6 +8,33 @@ mkdir -p "$mem" "$state"
 fail() { printf 'memory-check.test.sh: %s\n' "$*" >&2; exit 1; }
 note() { printf -- '---\nname: %s\ndescription: d %s\n---\n\nbody %s\n\n**Why:** because %s 「quote」\n' "$1" "$1" "$2" "$1" > "$mem/$1.md"; }
 
+prompt_worker="$fx/prompt-worker"
+cat > "$prompt_worker" <<'W'
+#!/usr/bin/env bash
+cp "$3" "$MC_PROMPT_CAPTURE"
+W
+chmod +x "$prompt_worker"
+prompt_work="$fx/prompt-work"
+mkdir -p "$prompt_work/notes" "$prompt_work/new"
+cat > "$fx/run-prompt.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('mc', sys.argv[1]); mc = importlib.util.module_from_spec(spec); spec.loader.exec_module(mc)
+rc, detail = mc.run_worker(sys.argv[2], 'prompt-test')
+assert rc == 0, detail
+PY
+run_prompt() {
+  MC_WORKER="$prompt_worker" MC_REPOS="$fx" MC_PROMPT_CAPTURE="$1" python3 "$fx/run-prompt.py" "$mc" "$prompt_work"
+}
+MC_POLICY_FILE=/run/factory/policy/founder-policy.json run_prompt "$fx/configured.prompt"
+grep -qF 'Live policy authority: "/run/factory/policy/founder-policy.json"' "$fx/configured.prompt" || fail "configured live policy source missing from prompt"
+! grep -qF '~/.vecta-agent/founder-policy.json' "$fx/configured.prompt" || fail "prompt contains a baked-in deployment policy path"
+! grep -qF '.zenoforge/supervisor/founder-policy.json' "$fx/configured.prompt" || fail "prompt names a repository policy copy"
+env -u MC_POLICY_FILE MC_WORKER="$prompt_worker" MC_REPOS="$fx" MC_PROMPT_CAPTURE="$fx/unconfigured.prompt" python3 "$fx/run-prompt.py" "$mc" "$prompt_work"
+grep -qF 'Live policy source unavailable for this run.' "$fx/unconfigured.prompt" || fail "unset live policy source not identified"
+grep -qF 'Leave policy-dependent claims unverified' "$fx/unconfigured.prompt" || fail "unset policy source must leave dependent claims unverified"
+grep -qF 'do not treat a repository copy as authoritative' "$fx/unconfigured.prompt" || fail "unset policy source must reject repository copies as authority"
+! grep -qF '~/.vecta-agent/founder-policy.json' "$fx/unconfigured.prompt" || fail "prompt contains a baked-in deployment policy path"
+
 missing_rc=0
 env -u MC_NEW_DIR -u MC_REPOS python3 "$mc" > "$fx/missing.out" 2> "$fx/missing.err" || missing_rc=$?
 missing_error="$(cat "$fx/missing.err")"

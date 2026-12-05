@@ -134,6 +134,8 @@ else
 fi
 export ZF_CONFIG_ROOT
 
+SUPERVISOR_HEAL_ADVISOR_RULED_AT_LEGACY_MARKER_DEFAULT='vecta-supervisor-heal-advisor-ruled-at'
+
 # Normalize deployment spellings for shell consumers that use the public variable names.
 for _zf_env_name in AGENT_GIT_USER_NAME AGENT_GIT_USER_EMAIL; do
   if _zf_env_value="$(zf_env_get "$_zf_env_name" 2>/dev/null)"; then
