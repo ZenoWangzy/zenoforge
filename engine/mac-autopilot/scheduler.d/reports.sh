@@ -441,21 +441,6 @@ review_class_recurrence_record() { # report-path unit: never blocks the harvest
   return 0
 }
 
-review_dispositions_update() { # repair-report → attach author dispositions to the latest finding record
-  local block record
-  if block="$(findings_block_of "$1")" && [[ "$(jqf -r '.legacy // false' <<<"$block")" == false ]]; then
-      record="$(jq -c --argjson expected "$(jqf -c '[.review_findings[-1] | (.all_findings // .findings // [])[]?.id] | sort' <<<"$2")" '
-      .dispositions as $d
-      | [$d[] | select(.disposition!="owner-waived")] as $author
-      | (($author|length)==($d|length) and ([$author[].id] | sort)==$expected) as $complete
-      | {disposition_block:(if $complete then "ok" else "incomplete" end),
-        dispositions:$author}' <<<"$block")"
-  else
-    record='{"disposition_block":"missing","dispositions":[]}'
-  fi
-  printf ' | .review_findings = ((.review_findings // []) as $r | if ($r|length)==0 then $r else $r[0:-1] + [($r[-1] + %s)] end)' "$record"
-}
-
 review_dispositions_context() { # unit-json → persisted author dispositions for targeted re-review
   jqf -r '(.review_findings // [] | last) as $latest
     | if $latest == null then empty

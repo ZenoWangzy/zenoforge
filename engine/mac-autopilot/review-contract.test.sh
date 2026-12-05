@@ -5,6 +5,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$script_dir/review-contract.sh"
 source "$script_dir/scheduler.d/reports.sh"
+source "$script_dir/scheduler.d/review-fixes.sh"
 source "$script_dir/../night/owner-report-render.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp" "$test_env_root"' EXIT
