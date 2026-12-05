@@ -36,13 +36,19 @@ mask_shape() {
     -e 's/^[[:space:]]+|[[:space:]]+$//g'
 }
 
-matches_any() {
-  local shape="$1" re
-  shift
-  for re in ${1+"$@"}; do
-    grep -E -q -- "$re" <<< "$shape" && return 0
-  done
-  return 1
+filter_configured_shapes() {
+  if ((${#signatures[@]} == 0)); then
+    cat >/dev/null
+    return 0
+  fi
+  grep -E -f <(printf '%s\n' "${signatures[@]}") |
+    {
+      if ((${#allowlist[@]} > 0)); then
+        grep -Ev -f <(printf '%s\n' "${allowlist[@]}")
+      else
+        cat
+      fi
+    }
 }
 
 # The public repo gets only the class id, count and log file names: raw shapes may carry paths, emails or tokens.
@@ -73,12 +79,16 @@ for f in "$@"; do
 done
 [[ ${#log_files[@]} -gt 0 ]] || exit 0
 
-shapes="$(cat -- "${log_files[@]}" | mask_shape | grep -v '^$' | sort | uniq -c | sort -rn || true)"
+shapes="$(
+  cat -- "${log_files[@]}" |
+    mask_shape |
+    grep -v '^$' |
+    filter_configured_shapes |
+    sort | uniq -c | sort -rn || true
+)"
 while IFS= read -r line; do
   [[ -n "$line" ]] || continue
   read -r count shape <<< "$line"
   (( count >= threshold )) || continue
-  matches_any "$shape" ${allowlist[@]+"${allowlist[@]}"} && continue
-  matches_any "$shape" ${signatures[@]+"${signatures[@]}"} || continue
   upsert_class "$shape" "$count" || exit 2
 done <<< "$shapes"
