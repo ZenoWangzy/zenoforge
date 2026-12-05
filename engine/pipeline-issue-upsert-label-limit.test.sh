@@ -100,7 +100,7 @@ ZF_ISSUE_LOCK_DIR="$tmp/locks" ZF_GH_REPO=test/repo \
   --class label-limit-refusal --title 'Label read above the query limit' \
   --body-file "$tmp/first.md" > "$tmp/upsert.out" 2> "$tmp/upsert.err"
 
-jq -e --arg marker '<!-- vecta-incident-class:label-limit-refusal -->' \
+jq -e --arg marker '<!-- zf-incident-class:label-limit-refusal -->' \
   '[.[] | select((.body // "") | contains($marker))][0]
    | ([.labels[].name] | sort) == ["auto-filed","pipeline-system","ready-for-agent"]' "$FAKE_ISSUES" >/dev/null
 grep -q '^created https://github.com/test/repo/issues/5001 for class label-limit-refusal$' "$tmp/upsert.out"
