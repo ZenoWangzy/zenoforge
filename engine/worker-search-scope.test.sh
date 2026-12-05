@@ -63,6 +63,8 @@ refused 'grep --der x ~/.zenoforge' grep --der x "$HOME/.zenoforge"
 refused 'grep --recur x ~/.zenoforge' grep --recur x "$HOME/.zenoforge"
 refused 'grep --dir=recurse x ~/.zenoforge' grep --dir=recurse x "$HOME/.zenoforge"
 refused 'grep --dir recurse x ~/.zenoforge' grep --dir recurse x "$HOME/.zenoforge"
+refused 'grep --di=recurse x ~/.zenoforge' grep --di=recurse x "$HOME/.zenoforge"
+refused 'grep --di recurse x ~/.zenoforge' grep --di recurse x "$HOME/.zenoforge"
 (
   cd -- "$HOME/.zenoforge"
   refused 'grep -r x implicit cwd' grep -r x
