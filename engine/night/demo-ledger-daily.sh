@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-pause_file="${HOME:?HOME is required}/.vecta-agent/demo-ledger.paused"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$script_dir/../config.sh"
+pause_file="${HOME:?HOME is required}/.$DEMO_LEDGER_PAUSE_MARKER_DIR_DEFAULT/demo-ledger.paused"
 if [[ -e "$pause_file" ]]; then
   echo 'skip: daily ledger generation is paused'
   exit 0
 fi
 
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-source "$script_dir/../config.sh"
 night_config="$(zf_config_file night.json || true)"
 night_data=''
 if [[ -n "$night_config" || -f "$AGENT_HOME/night.json" ]]; then
