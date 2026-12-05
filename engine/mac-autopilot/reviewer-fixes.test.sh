@@ -240,6 +240,18 @@ identity_unit_one="$(jq -c ". $identity_update" <<<'{"history":[],"review_findin
 [[ "$(jq -r '.review_findings[0].all_findings | map(.id) | join(",")' <<<"$identity_unit_one")" == F1,F2 ]] \
   || fail 'the first repair round did not retain the P2 finding in history'
 
+owner_waiver_repair="$SUP/repair-owner-waiver.md"
+cat >"$owner_waiver_repair" <<'REPORT'
+```review-findings
+{"findings":[{"id":"F1","severity":"P1","file":"src/service.sh","line":12,"rule":"Defect","class":"null-guard","status":"resolved","summary":"The accepted risk remains.","introduced_by":"candidate","base_evidence":"The base has no token guard.","rerun_command":"grep -n token src/service.sh","rerun_output":"12: token is used without a guard"}],"dispositions":[{"id":"F1","disposition":"owner-waived","reason":"Owner/head decision: supervisor ruling says waive F1 for this PR."}]}
+```
+REPORT
+owner_waiver_update="$(review_dispositions_update "$owner_waiver_repair" "$identity_unit_one")"
+owner_waiver_unit="$(jq -c ". $owner_waiver_update" <<<"$identity_unit_one")"
+jq -e '.review_findings[-1].disposition_block == "incomplete" and .review_findings[-1].dispositions == []' \
+  <<<"$owner_waiver_unit" >/dev/null \
+  || fail 'the production repair disposition path accepted a reviewer owner waiver'
+
 identity_repair="$SUP/repair-identity-one.md"
 cat >"$identity_repair" <<'REPORT'
 ```review-findings

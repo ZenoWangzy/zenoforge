@@ -65,6 +65,7 @@ grep -Fq -- 'style, naming, structure, and risks that need a future change to ma
 grep -Fq -- 'No findings is valid.' "$review_contract" || fail 'review contract does not allow no findings'
 grep -Fq -- 'owner-waived' "$review_contract" || fail 'review contract does not define the owner waiver disposition'
 grep -Fq -- 'explicit owner/head decision' "$review_contract" || fail 'review contract does not require an explicit owner decision'
+grep -Fq -- 'reason beginning `Owner/head decision: `' "$review_contract" || fail 'review contract does not specify the owner waiver reason prefix'
 grep -Fq -- 'Without an explicit owner decision' "$review_contract" || fail 'review contract does not keep findings open without an owner decision'
 override_review_contract="$script_dir/../../.zenoforge/prompts/review-contract.md"
 if [[ -f "$override_review_contract" ]]; then check_review_contract_example "$override_review_contract"; fi
@@ -106,7 +107,7 @@ fi
 
 cat >"$tmp/owner-waived-repair.md" <<'EOF'
 ```review-findings
-{"findings":[],"dispositions":[{"id":"F1","disposition":"owner-waived","reason":"Owner/head decision: supervisor ruling says waive F1 for this PR."}]}
+{"findings":[{"id":"F1","severity":"P1","file":"src/a.ts","line":4,"rule":"Defect","class":"null-guard","status":"resolved","summary":"The change leaves the accepted risk in place.","introduced_by":"candidate","base_evidence":"The base does not include this behavior.","rerun_command":"git diff origin/main...HEAD -- src/a.ts","rerun_output":"The behavior remains in the candidate."}],"dispositions":[{"id":"F1","disposition":"owner-waived","reason":"Owner/head decision: supervisor ruling says waive F1 for this PR."}]}
 ```
 EOF
 owner_waiver_repair_unit='{"review_findings":[{"all_findings":[{"id":"F1"}]}]}'

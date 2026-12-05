@@ -446,9 +446,10 @@ review_dispositions_update() { # repair-report → attach author dispositions to
   if block="$(findings_block_of "$1")" && [[ "$(jqf -r '.legacy // false' <<<"$block")" == false ]]; then
       record="$(jq -c --argjson expected "$(jqf -c '[.review_findings[-1] | (.all_findings // .findings // [])[]?.id] | sort' <<<"$2")" '
       .dispositions as $d
-      | (all($d[]; .disposition!="owner-waived") and ([$d[].id] | sort)==$expected) as $complete
+      | [$d[] | select(.disposition!="owner-waived")] as $author
+      | (($author|length)==($d|length) and ([$author[].id] | sort)==$expected) as $complete
       | {disposition_block:(if $complete then "ok" else "incomplete" end),
-        dispositions:(if $complete then $d else [] end)}' <<<"$block")"
+        dispositions:$author}' <<<"$block")"
   else
     record='{"disposition_block":"missing","dispositions":[]}'
   fi

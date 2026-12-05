@@ -126,8 +126,8 @@ Reviewers leave `"dispositions":[]` unless the supplied review context contains 
 explicit owner/head decision that identifies this finding by ID and waives it or
 accepts its risk without a code change. A scope preference, general instruction,
 or silence is not an owner decision. With an explicit owner/head decision,
-record one entry for that finding using `id`, `disposition: "owner-waived"`, and a one-line `reason`
-that quotes the decision and names its source. Keep the finding in `findings` with
+record one entry for that finding using `id`, `disposition: "owner-waived"`, and a one-line reason
+beginning `Owner/head decision: ` that quotes the decision and names its source. Keep the finding in `findings` with
 `status: "resolved"`; an owner-waived disposition is accepted only for that resolved
 finding. Without an explicit owner decision, keep the finding open; a candidate
 P0/P1 finding requires `NOT_READY`.
