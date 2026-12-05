@@ -8,13 +8,6 @@
 # and the ticket stays queued for the batch to re-ask. A verdict unresolved
 # past the stuck threshold (default 6h) emits one DEDUPLICATED signal line.
 #
-# 2026-11-04 recurrence guard (#5298/#5302): both tickets sat ~20h with
-# verdicts no dispatch path would apply -- the batch filter only exempted
-# roadmap containers, both resume pools dedup-skipped every candidate still
-# in the batch queue, and the batch itself was starved by in-flight
-# single-ticket jobs and provider failures. This file runs the production
-# filter + pool bodies (sed-extracted, same discipline as lib.test.sh's
-# STORED_VERDICT_LOOP_BODY block) against fixture state files only.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 SCRIPT_DIR="$(cd "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
