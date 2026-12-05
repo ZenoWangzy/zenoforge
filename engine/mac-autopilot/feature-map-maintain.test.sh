@@ -26,24 +26,16 @@ printf '# Ontology\n' > "$repo/.agents/skills/feature-map-check/features/ontolog
 
 node - "$repo/.zenoforge/state/feature-map.json" <<'NODE'
 const fs = require('node:fs');
-const ids = [
-  'dispatch-sheet', 'dispatch-sheet-stated-warehouse', 'received-order',
-  'pending-confirmation-reminder', 'settle-price', 'dispatch-freetext',
-  'dispatch-edit', 'cash-receipt', 'transfer', 'photo-entry', 'q-inventory',
-  'q-receivable', 'proactive-daily-skip', 'q-daily-sheet', 'q-loss-rate',
-  'q-sales', 'personal-wechat-web-fallback', 'personal-wechat-ambiguous-web-fallback',
-  'a2a-roundtrip', 'personal-daily-dashboard', 'page-chat', 'page-admin', 'page-ontology',
-];
-const features = Object.fromEntries(ids.map((id) => [id, {
-  path: id === 'page-admin' ? '/admin' : id === 'page-ontology' ? '/admin/ontology' : '/chat/',
-  selector: id === 'page-admin' ? 'body' : id === 'page-ontology' ? 'button,[role=tab],a' : '#chat-input',
-}]));
+const features = {
+  'synthetic-chat': { path: '/chat/', selector: '#chat-input' },
+  'synthetic-chat-secondary': { path: '/chat/', selector: '#chat-input' },
+  'synthetic-admin': { path: '/admin', selector: 'body' },
+  'synthetic-ontology': { path: '/admin/ontology', selector: 'button,[role=tab],a' },
+};
 fs.writeFileSync(process.argv[2], JSON.stringify({ version: 1, features }, null, 2));
 NODE
 cp "$repo/.zenoforge/state/feature-map.json" "$fixture/feature-map-valid.json"
 
-[[ "$(jq '.features | length' "$repo/.zenoforge/state/feature-map.json")" == 23 ]] \
-  || fail 'fixture must cover the 23 existing VectA feature-map entries'
 printf '{"feature_map":{}}\n' > "$repo/.zenoforge/night.json"
 if feature_map_maintenance_target "$repo" >/dev/null; then
   fail 'feature-map maintenance ran without a configured skill directory'
@@ -77,11 +69,11 @@ drift_report="$(feature_map_drift_report "$repo")" || fail 'feature map drift re
 [[ "$drift_report" != *"$repo"* && "$drift_report" != *'ZF_REPO_DIR'* ]] \
   || fail "feature map drift report exposed an environment path: $drift_report"
 
-jq '.features["dispatch-sheet"].selector = "#injected-drift"' \
+jq '.features["synthetic-chat"].selector = "#injected-drift"' \
   "$repo/.zenoforge/state/feature-map.json" > "$fixture/feature-map.json"
 mv "$fixture/feature-map.json" "$repo/.zenoforge/state/feature-map.json"
 drift="$(feature_map_selector_drift "$repo")" || fail 'drifted feature map could not be read'
-[[ "$drift" == *'path=/chat/'* && "$drift" == *'feature=dispatch-sheet'* \
+[[ "$drift" == *'path=/chat/'* && "$drift" == *'feature=synthetic-chat'* \
   && "$drift" == *'selector=#injected-drift'* && "$drift" == *'expected=#chat-input'* ]] \
   || fail "injected selector drift was not reported: $drift"
 printf '%s\n' "$drift"
@@ -89,7 +81,7 @@ printf '%s\n' "$drift"
 report="$(feature_map_drift_report "$repo")" || fail 'selector drift report could not be read'
 [[ "$(jq -r '.selector_outlier | length' <<<"$report")" == 1 ]] \
   || fail "selector outlier was not included in the structured report: $report"
-[[ "$report" == *'dispatch-sheet'* && "$report" == *'#injected-drift'* ]] \
+[[ "$report" == *'synthetic-chat'* && "$report" == *'#injected-drift'* ]] \
   || fail "structured selector outlier omitted feature evidence: $report"
 
 printf '{\n' > "$repo/.zenoforge/state/feature-map.json"
