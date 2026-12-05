@@ -1303,12 +1303,12 @@ SIZE_RECUT_RECONCILE_SECONDS=0 reconcile_size_recuts
 [[ "$(field issue-706 .stage)" == blocked-external && "$(field issue-707 .stage)" == blocked-external ]] \
   || fail "a spent size-recut budget must leave every unit for the next tick: $(jq -c '.units' "$UNITS")"
 [[ ! -s "$GH_CALLS" ]] || fail "a spent size-recut budget must make no gh call: $(cat "$GH_CALLS")"
-[[ "$(cat "$A/.size-recut-cursor")" == 0 ]] || fail "the stopped walk must keep its unit cursor"
+[[ "$(jq -r '.unit_id' "$A/.size-recut-cursor")" == issue-706 ]] || fail "the stopped walk must keep its unit cursor: $(cat "$A/.size-recut-cursor")"
 reconcile_size_recuts
 [[ "$(field issue-706 .stage)" == implement-pending && "$(field issue-707 .stage)" == implement-pending && ! -e "$A/.size-recut-cursor" ]] \
   || fail "a walk with budget must resume every unit and clear its cursor: $(jq -c '.units' "$UNITS")"
 
-# A walk that spends its budget after unit 1 stops at unit 2 with cursor 1, and the next tick resumes there. Unit 711 stays in
+# A walk that spends its budget after unit 1 stops at unit 2 with cursor issue-712, and the next tick resumes there. Unit 711 stays in
 # the pending list (on-hold parks it, it keeps size_recut_pending), so the cursor still names unit 712 next tick. The clock jumps
 # inside set_unit, so the stop is deterministic and no real sleep runs.
 eval "_real_$(declare -f set_unit)"
@@ -1325,7 +1325,7 @@ rm -f "$fixture/recut-order" "$A/.size-recut-cursor"
 size_recut_jump=1 SIZE_RECUT_RECONCILE_SECONDS=10 reconcile_size_recuts
 [[ "$(field issue-711 .stage)" == parked && "$(field issue-712 .stage)" == blocked-external && "$(field issue-713 .stage)" == blocked-external ]] \
   || fail "a walk that spends its budget after unit 1 must leave units 2 and 3 waiting: $(jq -c '.units' "$UNITS")"
-[[ "$(cat "$A/.size-recut-cursor")" == 1 ]] || fail "the walk must stop at unit 2 with cursor 1, got: $(cat "$A/.size-recut-cursor" 2>/dev/null)"
+[[ "$(jq -r '.unit_id' "$A/.size-recut-cursor")" == issue-712 ]] || fail "the walk must stop at unit 2 with its identity, got: $(cat "$A/.size-recut-cursor" 2>/dev/null)"
 [[ "$(cat "$fixture/recut-order")" == issue-711 ]] || fail "the first walk must touch only unit 1: $(cat "$fixture/recut-order")"
 rm -f "$fixture/recut-order"
 reconcile_size_recuts
