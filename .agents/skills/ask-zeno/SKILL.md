@@ -47,7 +47,7 @@ Skills in order. A skill in brackets is used only when its condition holds.
 - **Deliver:** `implement` per ticket, or `implement-spec` for a whole spec. Inside each change: `tdd`, in the order of `ub-mode` (make it work, make it right, practice), with `typescript-best-practices` for TypeScript. Then **Judge**, then `pr`, both always for a change that will land.
 - **Chart:** `wayfinder`, then **Build** at `to-spec`. [unattended, needs an audit trail: `figure-it-out` with `show-me-your-work`].
 - **Intake:** `triage`, then **Deliver**. Tickets from `to-tickets` skip triage.
-- **Reshape:** `improve-codebase-architecture`, `codebase-design`, `principle-subtract-before-you-add`, then `to-spec` or `implement`. [comments to remove: `delete-comment`].
+- **Reshape:** `improve-codebase-architecture`, `codebase-design`, `principle-subtract-before-you-add`, then `to-spec` or `implement`. [comments to remove: `delete-comment`] [agent-facing prose to audit: `no-prose`].
 - **Judge:** `code-review` against a fixed point. [it can break something far away: `blast-radius`] [contested or high stakes: `interrogate`] [it must work for a user: the project's own verification skill, or `create-verification-skill`] [a bug there costs most and tests reach least: `create-formal-verification-skill`].
 - **Understand:** code today: `how`. Why it is so: `why`. Both, explained to a person: pstack `teach`. A subject over several sessions: Matt `teach`. Outside sources: `research`. The words themselves: `domain-modeling`.
 - **Write:** for agents: `writing-for-agents`. Docs, PRs and commits: `technical-writing`. A PR body: `pr`. An article: `writing-fragments` to collect, then `writing-beats` or `writing-shape`. Any prose at the end: `unslop`.
