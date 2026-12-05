@@ -120,9 +120,9 @@ One JSON object with required `findings` and `dispositions` arrays and optional
 - `rerun_command`: a non-empty command that can verify the finding
 - `rerun_output`: non-empty evidence output, or for an `unverified` test-only finding, a note that the reviewer did not run it and it must be passed to repair or the engine's own test run
 
-Reviewers leave `"dispositions":[]` unless context has an explicit owner/head
-decision naming and waiving the finding by ID (general instructions, preferences,
-or silence do not count). Record `owner-waived` with a one-line reason beginning `Owner/head decision: `
+Reviewers leave `"dispositions":[]` unless context has an explicit owner/head decision
+naming and waiving the finding by ID (general instructions, preferences, or silence
+do not count). Record `owner-waived` with a one-line reason beginning `Owner/head decision: `
 quoting the decision and source; set the finding
 `status: "resolved"`. Without an explicit owner decision, keep it open.
 
