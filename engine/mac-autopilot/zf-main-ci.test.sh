@@ -72,7 +72,7 @@ zf_main_ci_scan
 jq -e --argjson now "$NOW" '.main_ci_runs_seen["zf:99"] == $now' <<<"$STATE_JSON" >/dev/null \
   || fail 'the late engine run must be recorded as seen'
 
-ENGINE_FAILURES="[$OLD_ENGINE_FAILURE]" STATE_JSON='{"main_ci_runs_seen":{}}' events=()
+RUNS="[$OLD_ENGINE_FAILURE]" STATE_JSON='{"main_ci_runs_seen":{}}' events=()
 zf_main_ci_scan
 ((${#events[@]} == 0)) || fail "an old unseen failure must not emit an incident: ${events[*]}"
 jq -e '(.main_ci_runs_seen | has("zf:9")) | not' <<<"$STATE_JSON" >/dev/null \
