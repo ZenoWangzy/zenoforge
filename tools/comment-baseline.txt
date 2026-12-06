@@ -292,7 +292,7 @@
 22	engine/mac-autopilot/dep-dead-sweep.test.sh
 3	engine/mac-autopilot/dep-release-review-prompt.test.sh
 67	engine/mac-autopilot/dependencies-onepass.test.sh
-2	engine/mac-autopilot/dispatch-dirty-gate.test.sh
+1	engine/mac-autopilot/dispatch-dirty-gate.test.sh
 3	engine/mac-autopilot/dispatch-queue-footprint-first.test.sh
 25	engine/mac-autopilot/engine-canary.sh
 9	engine/mac-autopilot/engine-canary.test.sh
