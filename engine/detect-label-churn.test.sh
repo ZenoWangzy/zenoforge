@@ -5,17 +5,6 @@
 # AGENT_DRY_RUN=1 so guarded_write's own dry-run branch (never a real `gh
 # issue comment`) is what proves whether the script decided to flag an
 # issue -- no gh write log needed for that half.
-#
-# This pins the INVARIANT (#1180's actual failure mode: an issue's watched
-# pair of labels flips past a threshold within a window with nobody told),
-# not the symptom (the exact sequence #1180 produced, or the exact label
-# pair watched at the time -- #1180 itself was ready-for-agent/
-# ready-for-human; WATCHED_B moved to needs-advisor on 2026-09-15 when the
-# ladder redesign abolished ready-for-human as a destination, see
-# detect-label-churn.sh's own WATCHED_B comment for the #1204/#1206 incident
-# that caught the drift) -- see this file's scenarios below, each
-# independent of any particular timeline shape.
-#
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 
