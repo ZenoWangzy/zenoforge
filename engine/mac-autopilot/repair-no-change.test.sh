@@ -27,6 +27,16 @@ tick_prs_changed() { :; }
 tick_prs_prime() { :; }
 size_admission_recheck() { :; }
 pr_view() { return 1; }
+PR_STATE=OPEN
+PR_HEAD=auto
+gh_pr_stub() {
+  local head="$PR_HEAD"
+  [[ "$1 $2" == "pr view" ]] || fail "unexpected gh call: $*"
+  [[ "$head" != auto ]] || head="$(git --git-dir="$fixture/origin.git" rev-parse --verify refs/heads/agent/issue-9)"
+  jq -cn --arg state "$PR_STATE" --arg head "$head" \
+    '{state:$state,headRefName:"agent/issue-9",headRefOid:$head}'
+}
+gh() { gh_pr_stub "$@"; }
 
 # A bare origin with an agent branch, and the worker's clone of it.
 git init -q --bare -b main "$fixture/origin.git"
@@ -74,6 +84,16 @@ git -C "$fixture/wt" reset -q --hard "$H2"; git -C "$fixture/wt" push -q origin 
 run_repair "$H1" '[{"stage":"review-request-changes","result":"'"$H1"'"}]'
 [[ "$(field issue-9 '.history[-1].stage')" == repair-delivered && "$(field issue-9 '.history[-1].head_class')" == changed && "$(field issue-9 .stage)" == rereview-pending ]] \
   || fail "a run that moved the head was not delivered ($(field issue-9 '.history[-1] | tojson'))"
+
+PR_STATE=MERGED
+run_repair "$H1" '[{"stage":"review-request-changes","result":"'"$H1"'"}]'
+[[ "$(field issue-9 '.history[-1].stage')" == repair-pr-delivery-rejected \
+  && "$(field issue-9 .stage)" == implement-pending \
+  && "$(field issue-9 .note)" == 'pushed to merged PR #9; open a new PR from origin/main' \
+  && "$(field issue-9 .pr)" == null \
+  && "$(field issue-9 .branch)" != agent/issue-9 ]] \
+  || fail "a push to a merged PR was treated as delivered ($(field issue-9 '.history[-1] | tojson'), stage=$(field issue-9 .stage), note=$(field issue-9 .note))"
+PR_STATE=OPEN
 
 # 4. Unchanged but expected: an approved head whose CI went red after the approval stays delivered (the scheduler reruns the CI).
 run_repair "$H2" '[{"stage":"review-approve","result":"'"$H2"'"},{"stage":"ci-red","result":"external CI failure"}]'
@@ -143,7 +163,7 @@ dispatch_if_room issue-22 implement implement r.log r.md gpt-6-luna high "prompt
 # 9. A repair that pushed an over-limit head is recut, not escalated to the supervisor (the harvest passes the repaired head to the recheck).
 source "$script_dir/scheduler.d/size-admission.sh"   # restore the real recheck over this file's no-op stub
 size_admission_exempt_unit() { return 1; }; changed_lines_of() { echo 900; }; changed_files_of() { echo '[]'; }
-size_admission_limit_for() { echo 800; }; gh() { return 1; }
+size_admission_limit_for() { echo 800; }; gh() { [[ "$*" == *'--json state,headRefName,headRefOid'* ]] && gh_pr_stub "$@" || return 1; }
 scheduler_size_recut() { echo "recut issue=$1 lines=$2 unit=$4" >> "$fixture/recut-calls"; return 0; }
 to_supervisor() { echo "supervisor $1" >> "$fixture/recut-calls"; }
 rm -f "$fixture/recut-calls"
