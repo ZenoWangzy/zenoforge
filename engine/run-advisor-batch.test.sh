@@ -66,7 +66,8 @@ advisor_batch_start_request "$raw_request" "$PHASE" "$REPO_DIR" "$REPO_DIR" \
   "$INDEX_FRESHNESS_NOTE" "$script_dir/prompts/advisor-batch.md" "$script_dir/prompts/advisor.md"
 advisor_batch_start_request "$trimmed_request" "$PHASE" "$REPO_DIR" "$REPO_DIR" \
   "$INDEX_FRESHNESS_NOTE" "$script_dir/prompts/advisor-batch.md" "$script_dir/prompts/advisor.md"
-for issue_number in 930101 930102 930103 930104 930105 930106 930107 930108 930109 930110 930111 930112; do
+payload_issue_ids=(930101 930102 930103 930104 930105 930106 930107 930108 930109 930110 930111 930112)
+for issue_number in "${payload_issue_ids[@]}"; do
   raw_issue_file="$tmp/raw-issue-$issue_number.json"
   raw_state_file="$tmp/raw-state-$issue_number.json"
   trimmed_issue_file="$tmp/trimmed-issue-$issue_number.json"
@@ -161,7 +162,7 @@ for issue_number in 930101 930102 930103 930104 930105 930106 930107 930108 9301
     printf '%s\n' "$block" > "$last_block"
   fi
 done
-requested_ids_json="$(printf '%s\n' 930101 930102 930103 930104 930105 930106 930107 930108 930109 930110 930111 930112 | sort -n | jq -R 'tonumber' | jq -s .)"
+requested_ids_json="$(printf '%s\n' "${payload_issue_ids[@]}" | sort -n | jq -R 'tonumber' | jq -s .)"
 advisor_batch_manifest_text "$requested_ids_json" >> "$raw_request"
 advisor_batch_manifest_text "$requested_ids_json" >> "$trimmed_request"
 raw_request_chars="$(jq -Rs 'length' "$raw_request")"
