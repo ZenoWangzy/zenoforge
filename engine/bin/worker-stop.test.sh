@@ -9,10 +9,13 @@ rc=0; "$here/worker-stop" >/dev/null || rc=$?; [[ $rc == 64 ]] || fail 'no key m
   export WORKER_SCRATCH_ROOT="$test_env_root/stop-markers" ZF_WORKER_STOP_QUIET=0
   marker="$WORKER_SCRATCH_ROOT/luna/marker/stopped-by"
   mkdir -p "${marker%/*}"
+  SCOPE_STOP_CALLS="$WORKER_SCRATCH_ROOT/scope-stop-calls"
+  export SCOPE_STOP_CALLS
   systemctl() {
     case "$*" in
       *--all*) printf 'luna-marker-123.scope loaded active running\n' ;;
-      *' stop '*) cp "$WORKER_SCRATCH_ROOT/luna/marker/stopped-by" "$WORKER_SCRATCH_ROOT/marker-at-stop" ;;
+      *' is-active '*) return 1 ;;
+      *' stop '*) printf '%s\n' "${3:-}" >> "$SCOPE_STOP_CALLS"; cp "$WORKER_SCRATCH_ROOT/luna/marker/stopped-by" "$WORKER_SCRATCH_ROOT/marker-at-stop" ;;
     esac
   }
   sleep() { :; }
@@ -40,6 +43,15 @@ rc=0; "$here/worker-stop" >/dev/null || rc=$?; [[ $rc == 64 ]] || fail 'no key m
   ZF_STOP_BY=supervisor-test ZF_STOP_REASON='another reason' "$here/worker-stop" marker >/dev/null || fail 'stop with a fresh marker failed'
   cmp -s "$marker" "$WORKER_SCRATCH_ROOT/expected-marker" || fail 'stop replaced a marker younger than 60 seconds'
   cmp -s "$marker" "$WORKER_SCRATCH_ROOT/marker-at-stop" || fail 'fresh stop marker changed after signalling the scope'
+  scope_override='zf-remote-marker-01234567.scope'
+  printf '%s\n' "${scope_override%.scope}" > "$WORKER_SCRATCH_ROOT/luna/marker/remote.scope"
+  : > "$SCOPE_STOP_CALLS"
+  ZF_STOP_BY=supervisor-test ZF_STOP_REASON='worker end cleanup' "$here/worker-stop" marker "$scope_override" >/dev/null || fail 'stop with an explicit remote scope failed'
+  grep -Fxq "$scope_override" "$SCOPE_STOP_CALLS" || fail 'explicit remote scope did not use the worker-stop path'
+  factory_scope_override='zf-remote-alpha-marker-89abcdef.scope'
+  printf '%s\n' "${factory_scope_override%.scope}" > "$WORKER_SCRATCH_ROOT/luna/marker/remote.scope"
+  ZF_STOP_BY=supervisor-test ZF_STOP_REASON='worker end cleanup' "$here/worker-stop" marker "$factory_scope_override" >/dev/null || fail 'stop with a factory remote scope failed'
+  grep -Fxq "$factory_scope_override" "$SCOPE_STOP_CALLS" || fail 'factory remote scope did not use the worker-stop path'
   echo 'PASS worker-stop: reason recorded before signals, old marker replaced, fresh marker preserved'
 )
 # The scope cases need a user systemd manager; a CI container has none.

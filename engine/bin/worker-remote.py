@@ -20,6 +20,8 @@ import uuid
 
 RUNTIME_FILES = (
     "bin/luna",
+    "bin/luna-worker-lifecycle.sh",
+    "bin/worker-stop",
     "bin/luna-capacity.sh",
     "bin/zc", "bin/agent-sandbox-run",
     "bin/worker_remote_login.py",

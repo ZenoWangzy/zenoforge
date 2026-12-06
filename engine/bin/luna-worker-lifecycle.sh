@@ -1,0 +1,77 @@
+luna_worker_tmpdir_create() {
+  local scratch_root="${1:-}" key="${2:-}" pid="${3:-}" out="${4:-}" safe_key
+  [[ "$scratch_root" == /* && "$scratch_root" != / && "$pid" =~ ^[1-9][0-9]*$ ]] || return 64
+  safe_key="${key//[^A-Za-z0-9_-]/-}"
+  [[ -n "$safe_key" ]] || return 64
+  LUNA_WORKER_TMP_ROOT="${scratch_root%/}/tmp"
+  mkdir -p -- "$LUNA_WORKER_TMP_ROOT" || return
+  LUNA_WORKER_TMPDIR="$(mktemp -d "$LUNA_WORKER_TMP_ROOT/luna-$safe_key-$pid.XXXXXX")" || return
+  export TMPDIR="$LUNA_WORKER_TMPDIR"
+  if [[ -n "$out" ]]; then
+    ZF_WORKER_KEEP_SCOPE_FILE="$out/keep-scope"
+    rm -f -- "$ZF_WORKER_KEEP_SCOPE_FILE" || return
+    export ZF_WORKER_KEEP_SCOPE_FILE
+  fi
+}
+
+luna_worker_tmpdir_remove() {
+  [[ -n "${LUNA_WORKER_TMPDIR:-}" && -n "${LUNA_WORKER_TMP_ROOT:-}" ]] || return 0
+  case "$LUNA_WORKER_TMPDIR" in
+    "$LUNA_WORKER_TMP_ROOT"/luna-*) rm -rf -- "$LUNA_WORKER_TMPDIR" ;;
+    *) return 64 ;;
+  esac
+}
+
+luna_worker_scope_process_count() {
+  local cgroup_dir="${1:-}" procs_file
+  procs_file="$cgroup_dir/cgroup.procs"
+  [[ -r "$procs_file" ]] || { printf '0\n'; return 0; }
+  awk 'NF { count++ } END { print count + 0 }' "$procs_file"
+}
+
+luna_worker_scope_memory_bytes() {
+  local cgroup_dir="${1:-}" bytes=0
+  if [[ -r "$cgroup_dir/memory.current" ]]; then
+    read -r bytes < "$cgroup_dir/memory.current" || bytes=0
+  fi
+  [[ "$bytes" =~ ^[0-9]+$ ]] || bytes=0
+  printf '%s\n' "$bytes"
+}
+
+luna_worker_scope_end_cleanup() {
+  local key="$1" unit="$2" out="$3" engine_dir="$4"
+  local grace="${ZF_WORKER_SCOPE_END_GRACE_SECONDS:-120}" control_group="" cgroup_dir=""
+  local process_count=0 elapsed=0 memory_before=0 memory_after=0 memory_freed=0 stop_rc=0 scope_kept=0
+  [[ "$grace" =~ ^[0-9]{1,6}$ ]] || grace=120
+  grace=$((10#$grace))
+  control_group="$(systemctl show -p ControlGroup --value "$unit" 2>/dev/null || true)"
+  if [[ "$control_group" == /* && "$control_group" != / && "$control_group" != *"/../"* && "$control_group" != */.. ]]; then
+    cgroup_dir="${ZF_CGROUP_ROOT:-/sys/fs/cgroup}$control_group"
+    process_count="$(luna_worker_scope_process_count "$cgroup_dir")"
+  fi
+  if [[ -e "$out/keep-scope" ]]; then
+    scope_kept=1
+  elif [[ -z "$cgroup_dir" ]]; then
+    printf 'WORKER-END key=%s processes=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s\n' \
+      "$key" "$process_count" "$memory_freed" "$stop_rc" "$scope_kept" >> "$out/stderr.log" || :
+    return 1
+  elif [[ -n "$cgroup_dir" ]]; then
+    while (( elapsed < grace && process_count > 0 )); do
+      sleep 1 || :
+      elapsed=$((elapsed + 1))
+      process_count="$(luna_worker_scope_process_count "$cgroup_dir")"
+    done
+    if (( process_count > 0 )); then
+      memory_before="$(luna_worker_scope_memory_bytes "$cgroup_dir")"
+      ZF_STOP_BY=luna ZF_STOP_REASON='worker ended with scoped processes' ZF_WORKER_STOP_QUIET=0 \
+        "$engine_dir/bin/worker-stop" "$key" "$unit" >/dev/null 2>&1 || stop_rc=$?
+      memory_after="$(luna_worker_scope_memory_bytes "$cgroup_dir")"
+      if (( memory_before > memory_after )); then
+        memory_freed=$((memory_before - memory_after))
+      fi
+    fi
+  fi
+  printf 'WORKER-END key=%s processes=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s\n' \
+    "$key" "$process_count" "$memory_freed" "$stop_rc" "$scope_kept" >> "$out/stderr.log" || :
+  (( stop_rc == 0 ))
+}
