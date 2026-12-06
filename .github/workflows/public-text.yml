@@ -41,8 +41,5 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           ZF_PUBLIC_TEXT_DENYLIST: ${{ secrets.ZF_PUBLIC_TEXT_DENYLIST }}
         run: |
-          require_denylist=()
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            require_denylist+=(--require-denylist)
-          fi
-          node engine/public-text-guard.mjs "${require_denylist[@]}" --base "$BASE_SHA" --head "$HEAD_SHA"
+          # shortcut: enable --require-denylist once the ZF_PUBLIC_TEXT_DENYLIST secret is set (zenoforge#3002)
+          node engine/public-text-guard.mjs --base "$BASE_SHA" --head "$HEAD_SHA"

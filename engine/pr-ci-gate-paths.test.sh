@@ -83,9 +83,12 @@ for wf in clean-host-install engine-tests-macos public-text; do
     grep -Fq 'ref: ${{ github.event.pull_request.base.sha || github.sha }}' "$file" \
       || fail 'public-text must load guard code from the base SHA'
     grep -q "if: github.event_name == 'pull_request'" "$file" || fail 'public-text must fetch pull request head as data'
-    grep -Fq 'if [[ "$GITHUB_EVENT_NAME" == push ]]; then' "$file" \
-      && grep -Fq 'require_denylist+=(--require-denylist)' "$file" \
-      || fail 'public-text must require the denylist on pushes only'
+    grep -Fq '# shortcut: enable --require-denylist once the ZF_PUBLIC_TEXT_DENYLIST secret is set (zenoforge#3002)' "$file" \
+      || fail 'public-text must record when denylist enforcement can be enabled'
+    if grep -q 'require_denylist' "$file"; then fail 'public-text must not conditionally require the denylist'; fi
+    if grep -E 'node engine/public-text-guard\.mjs .*--require-denylist' "$file"; then fail 'public-text must not require an unavailable private denylist'; fi
+    grep -Fq 'node engine/public-text-guard.mjs --base "$BASE_SHA" --head "$HEAD_SHA"' "$file" \
+      || fail 'public-text must run the guard without requiring the denylist'
   else
     grep -Fq "(github.event_name == 'push' && github.ref)" <<< "$concurrency" \
       || fail "$wf must group main pushes by ref"
