@@ -17,6 +17,11 @@ advisor_held_codex_unavailable() {
   echo "advisor held: codex-unavailable-until $(date -u -d "@$until" +%Y-%m-%dT%H:%M:%SZ)" >&2
 }
 
+advisor_batch_assemble_ticket_input() {
+  jq -cn --slurpfile issue "$1" --slurpfile prior "$2" \
+    '{issue: $issue[0], prior_state: $prior[0]}'
+}
+
 # Record the hold interval since the previous tick whenever either endpoint was held.
 advisor_hold_clock() {
   local now prev_at prev_held=0 held=0 last_start='' last_end='' ledger_tmp max_gap_seconds=420

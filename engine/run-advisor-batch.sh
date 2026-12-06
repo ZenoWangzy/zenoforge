@@ -961,8 +961,7 @@ if [ -z "$ACTIVE_BATCH_JOB" ]; then
 
   ISSUE_JSON_FILE="$(jq_arg_file "$ISSUE_JSON")"
   PRIOR_FILE="$(jq_arg_file "$PRIOR")"
-  if ! BLOCK="$(jq -cn --slurpfile issue "$ISSUE_JSON_FILE" --slurpfile prior "$PRIOR_FILE" \
-      '{issue: $issue[0], prior_state: $prior[0]}' 2>&1)"; then
+  if ! BLOCK="$(advisor_batch_assemble_ticket_input "$ISSUE_JSON_FILE" "$PRIOR_FILE" 2>&1)"; then
     BATCH_SELECTION_GATES["$n"]=prompt-assembly-failed
     echo "run-advisor-batch: #$n -- failed to assemble this ticket's JSON for the batch prompt, skipping it for this run: $BLOCK" >&2
     rm -f "$ISSUE_JSON_FILE" "$PRIOR_FILE"
