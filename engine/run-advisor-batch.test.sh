@@ -41,15 +41,13 @@ eval "$(sed -n '/^advisor_batch_capture_provider_diagnostics() {/,/^}/p' "$scrip
 eval "$(sed -n '/^advisor_batch_poll_provider_job() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 source "$script_dir/lib.sh"
 source "$script_dir/providers/web-advisor-provider.sh"
+source "$script_dir/lib.d/advisor-plan-contract.sh"
 LOG_DIR="$tmp/logs"
 ADVISOR_TICK_ID="fixture-tick"
 WEB_ADVISOR_PROVIDER_JOB_DIR="$tmp/jobs"
 BATCH_JOB_ID="fixture-job"
 mkdir -p "$LOG_DIR" "$WEB_ADVISOR_PROVIDER_JOB_DIR"
 ADVISOR_BATCH_QUOTED_TEXT_CHARS_MAX=512
-eval "$(sed -n '/^advisor_batch_trim_prompt_comments() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
-eval "$(sed -n '/^advisor_batch_trim_failure_evidence() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
-eval "$(sed -n '/^advisor_batch_trim_prompt_state() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 comment_fill="$(printf 'x%.0s' {1..3800})"
 human_fill="$(printf 'h%.0s' {1..2000})"
 first_banner_fill="$(printf 's%.0s' {1..2200})"
@@ -62,9 +60,10 @@ outlier_blocks="$tmp/outlier-blocks.txt"
 PHASE=advisor
 REPO_DIR="$script_dir"
 INDEX_FRESHNESS_NOTE="refreshed immediately before this prompt was built; treat it as up to date"
-advisor_batch_start_request "$raw_request" "$PHASE" "$REPO_DIR" "$REPO_DIR" \
+MATT_SKILLS_NOTE="$(matt_skills_note "$REPO_DIR" ask-matt)"
+advisor_batch_start_request "$raw_request" "$PHASE" "$MATT_SKILLS_NOTE" "$REPO_DIR" \
   "$INDEX_FRESHNESS_NOTE" "$script_dir/prompts/advisor-batch.md" "$script_dir/prompts/advisor.md"
-advisor_batch_start_request "$trimmed_request" "$PHASE" "$REPO_DIR" "$REPO_DIR" \
+advisor_batch_start_request "$trimmed_request" "$PHASE" "$MATT_SKILLS_NOTE" "$REPO_DIR" \
   "$INDEX_FRESHNESS_NOTE" "$script_dir/prompts/advisor-batch.md" "$script_dir/prompts/advisor.md"
 payload_issue_ids=(930101 930102 930103 930104 930105 930106 930107 930108 930109 930110 930111 930112)
 for issue_number in "${payload_issue_ids[@]}"; do

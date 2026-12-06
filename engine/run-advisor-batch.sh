@@ -163,69 +163,6 @@ advisor_batch_is_split_failure() {
   advisor_batch_is_size_failure "$1" || [[ "$1" == *ADVISOR_EMPTY_ANSWER* ]]
 }
 
-advisor_batch_trim_prompt_comments() {
-  jq -c --argjson limit "$ADVISOR_BATCH_QUOTED_TEXT_CHARS_MAX" '
-    def clip:
-      if type == "string" and length > $limit then
-        .[0:($limit / 2 | floor)] + "\n[truncated by advisor batch; head and tail retained]\n" + .[-($limit / 2 | floor):]
-      else . end;
-    if (.comments | type) == "array" then
-      .comments |= map(
-        if type == "object" then
-          {body: ((.body // "") | clip), author: {login: (.author.login // "")}, createdAt: (.createdAt // "")}
-        else . end
-      )
-    else . end
-  '
-}
-
-advisor_batch_trim_failure_evidence() {
-  jq -c --argjson limit "$ADVISOR_BATCH_QUOTED_TEXT_CHARS_MAX" --argjson tail_limit 256 '
-    def clip_text:
-      if type == "string" and length > $limit then
-        .[0:($limit / 2 | floor)] + "\n[truncated by advisor batch; head and tail retained]\n" + .[-($limit / 2 | floor):]
-      else . end;
-    def clip_log:
-      if type == "string" then clip_text
-      elif type == "array" then map(clip_log)
-      elif type == "object" then with_entries(.value |= clip_log)
-      else . end;
-    def clip_failure:
-      if type == "object" then
-        (if (.reason | type) == "string" then .reason |= clip_text else . end)
-        | (if has("evidence") then .evidence |= clip_log else . end)
-      else . end;
-    if (.model_policy | type) == "object" then
-      .model_policy |= (
-        del(.failures, .history, .retry_note, .advisor_decision)
-        | (if (.failure | type) == "object" then .failure |= clip_failure else . end)
-      )
-    else . end
-    | (if (.last_failure_tail | type) == "string" then .last_failure_tail |= (if length > $tail_limit then .[0:128] + "\n[truncated by advisor batch; head and tail retained]\n" + .[-128:] else . end) else . end)
-    | (if (.last_failure_reason | type) == "string" then .last_failure_reason |= clip_text else . end)
-  '
-}
-
-advisor_batch_trim_prompt_state() {
-  jq -c --argjson brief_limit 768 '
-    def clip_brief:
-      if type == "string" and length > $brief_limit then
-        .[0:($brief_limit / 2 | floor)] + "\n[truncated by advisor batch; head and tail retained]\n" + .[-($brief_limit / 2 | floor):]
-      else . end;
-    with_entries(select(.key | IN(
-      "state", "risk_class", "level", "category", "guarded", "loop_escalated_at",
-      "loop_trajectory_md", "blocked_by", "brief_md", "expected_packages",
-      "required_test_paths", "advisor_decision", "merge_conditions_md", "attempts",
-      "last_failure_attempt", "last_failure_kind", "last_failure_reason",
-      "last_failure_tail", "same_failure_streak", "model_policy"
-    )))
-    | if (.model_policy | type) == "object" then
-        .model_policy |= with_entries(select(.key | IN("unit", "step", "failure")))
-      else . end
-    | if (.brief_md | type) == "string" then .brief_md |= clip_brief else . end
-  '
-}
-
 advisor_batch_member_signature() {
   jq -cS '[.members[]? | {issue: .issue, episode_seq: (.episode_seq // 0), input: .input}] | sort_by(.issue)' \
     | sha256sum | awk '{print $1}'
@@ -1117,7 +1054,8 @@ else
   fi
 
   PROMPT_FILE="$(mktemp)"
-  advisor_batch_start_request "$PROMPT_FILE" "$PHASE" "${WT:-$REPO_DIR}" "$REPO_DIR" \
+  MATT_SKILLS_NOTE="$(matt_skills_note "${WT:-$REPO_DIR}" ask-matt)"
+  advisor_batch_start_request "$PROMPT_FILE" "$PHASE" "$MATT_SKILLS_NOTE" "$REPO_DIR" \
     "$INDEX_FRESHNESS_NOTE" "$(advisor_prompt_file batch)" "$(advisor_prompt_file single)"
 
   CAP_ACTIVE=0
