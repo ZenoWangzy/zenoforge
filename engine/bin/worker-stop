@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# worker-stop <key>: stop a bin/worker run for real, and say "stopped" only when it is.
+# worker-stop <key> [scope_override [run_pid]]: stop a bin/worker run for real, and say "stopped" only when it is.
 #
 # Why (2026-11-20): a worker was "stopped" by killing wrapper.pid and codex.pid. A descendant survived (the backend
 # starts commands in their own sessions, and killing a parent re-parents its children, so neither a pid kill, a
@@ -12,8 +12,8 @@
 # Proof of stop is the event log, not the pids: exit 0 only when events.jsonl did not change for QUIET seconds.
 # Exit: 0 stopped (or it was not running and the log is still); 1 still writing events; 64 usage.
 set -uo pipefail
-key="${1:-}"; scope_override="${2:-}"
-if [[ -z "$key" || "$key" == -* || $# -gt 2 ]]; then
+key="${1:-}"; scope_override="${2:-}"; run_pid="${3:-}"
+if [[ -z "$key" || "$key" == -* || $# -gt 3 || ( -n "$run_pid" && ! "$run_pid" =~ ^[1-9][0-9]*$ ) ]]; then
   sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
   exit 64
 fi
@@ -38,6 +38,7 @@ if [[ -n "$scope_override" ]]; then
   fi
 fi
 marker="$dir/stopped-by"
+[[ -z "$run_pid" ]] || marker="$dir/runs/$run_pid/stopped-by"
 marker_mtime="$(stat -c %Y "$marker" 2>/dev/null || echo 0)"
 if [[ ! -f "$marker" ]] || (( $(date +%s) - marker_mtime >= 60 )); then
   caller="${ZF_STOP_BY:-$(ps -o comm= -p "$PPID" 2>/dev/null || echo unknown) pid=$PPID}"

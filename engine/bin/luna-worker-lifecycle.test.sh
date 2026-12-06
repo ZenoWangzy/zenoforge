@@ -103,6 +103,77 @@ luna_worker_tmpdir_sweep "$state_root/tmp"
 [[ ! -e "$inactive_dir" ]] || fail 'stale sweep kept a temp directory after its scope ended'
 printf 'PASS stale sweep removes dead-owner temp directories and preserves an active kept scope\n'
 
+blocked_dir="$state_root/tmp/luna-blocked-$dead_pid.stale"
+mkdir -p "$blocked_dir"
+sweep_log="$fixture/stale-sweep.log"
+rm() {
+  local arg
+  for arg in "$@"; do [[ "$arg" != "$blocked_dir" ]] || return 1; done
+  command rm "$@"
+}
+luna_worker_tmpdir_sweep "$state_root/tmp" 2>"$sweep_log"
+grep -Fq "skipped stale worker TMPDIR that could not be removed: $blocked_dir" "$sweep_log" || fail 'stale sweep did not name an undeletable directory'
+(
+  out="$state_root/luna/create-through-stale"
+  mkdir -p "$out"
+  luna_worker_tmpdir_create "$state_root" create-through-stale "$BASHPID" "$out" 2>>"$sweep_log"
+  [[ -d "$TMPDIR" ]] || fail 'a stale directory removal failure blocked creation of this worker TMPDIR'
+  luna_worker_tmpdir_remove
+)
+[[ -d "$blocked_dir" ]] || fail 'stale sweep removed the undeletable directory'
+unset -f rm
+printf 'PASS stale sweep skips undeletable directories and allows a worker to start\n'
+
+capacity_term_case() (
+  local case_root="$fixture/capacity-term" key=term-worker state_root="$fixture/capacity-term/state"
+  local slots="$fixture/capacity-term/slots" stubs="$fixture/capacity-term/bin" pid rc=0
+  unset -f systemctl sleep rm 2>/dev/null || :
+  mkdir -p "$state_root" "$slots" "$stubs" "$case_root/agent"
+  printf 'Reply with one word.\n' > "$case_root/prompt"
+  printf 'MemAvailable: 6291456 kB\n' > "$case_root/meminfo"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$case_root/psi"
+  cat > "$stubs/systemctl" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat > "$stubs/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+printf 'systemd-run unexpectedly reached the held capacity gate\n' >> "$LUNA_STUB_CALLS"
+exit 97
+EOF
+  cat > "$stubs/codex" <<'EOF'
+#!/usr/bin/env bash
+printf 'codex unexpectedly reached the held capacity gate\n' >> "$LUNA_STUB_CALLS"
+exit 98
+EOF
+  chmod +x "$stubs/systemctl" "$stubs/systemd-run" "$stubs/codex"
+  env AGENT_HOME="$case_root/agent" WORKER_SCRATCH_ROOT="$state_root" LUNA_SLOTS="$slots" \
+    LUNA_PROC_MEMINFO="$case_root/meminfo" LUNA_PROC_PSI_MEMORY="$case_root/psi" \
+    LUNA_WORKER_SLICE_DIR="$case_root/no-slice" LUNA_MEMORY_SHED_FILE="$case_root/no-shed" \
+    LUNA_MIN=0 LUNA_MAX=0 LUNA_GATE_RELOAD_SECONDS=3600 LUNA_STUB_CALLS="$case_root/stub-calls" \
+    PATH="$stubs:$PATH" "$engine/bin/luna" "$key" "$case_root" "$case_root/prompt" \
+    > "$case_root/luna.log" 2>&1 &
+  pid=$!
+  trap 'kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; : "$test_env_root"' EXIT
+  for _ in {1..200}; do
+    [[ -e "$slots/wait-normal-$pid" ]] && break
+    kill -0 "$pid" 2>/dev/null || { wait "$pid" || :; fail 'luna exited before waiting at the capacity gate'; }
+    /bin/sleep 0.01
+  done
+  [[ -e "$slots/wait-normal-$pid" ]] || fail 'luna did not reach the held capacity gate'
+  local -a tmpdirs=( "$state_root"/tmp/luna-"$key"-"$pid".* )
+  [[ ${#tmpdirs[@]} == 1 && -d "${tmpdirs[0]}" ]] || fail 'luna did not create its TMPDIR before waiting at capacity'
+  kill -TERM "$pid"
+  wait "$pid" || rc=$?
+  pid=""
+  [[ "$rc" == 143 ]] || fail "luna exited with rc=$rc after TERM during the capacity wait"
+  [[ ! -e "${tmpdirs[0]}" ]] || fail 'TERM during the capacity wait left the worker TMPDIR behind'
+  [[ ! -s "$case_root/stub-calls" ]] || fail 'luna launched Codex while the capacity gate was held'
+  trap - EXIT
+  printf 'PASS luna TERM during capacity wait removes its TMPDIR\n'
+)
+capacity_term_case
+
 cgroup_root="$fixture/cgroups"
 sleep_log="$fixture/sleeps"
 stop_calls="$fixture/stop-calls"
@@ -117,14 +188,16 @@ key=rerun-key
 out="$state_root/luna/$key"
 unit="luna-$key-101.scope"
 other_unit="luna-$key-202.scope"
+run_dir="$out/runs/101"
 TEST_CONTROL_GROUP="/test.slice/$unit"
 SCOPE_CGROUP="$cgroup_root$TEST_CONTROL_GROUP"
 other_cgroup="$cgroup_root/test.slice/$other_unit"
 EXPECTED_SCOPE="$unit"
 ACTIVE_SWEEP_SCOPE="$other_unit"
 export TEST_CONTROL_GROUP SCOPE_CGROUP EXPECTED_SCOPE ACTIVE_SWEEP_SCOPE
-mkdir -p "$out" "$SCOPE_CGROUP" "$other_cgroup"
+mkdir -p "$out" "$run_dir" "$SCOPE_CGROUP" "$other_cgroup"
 : > "$out/events.jsonl"
+printf 'run B stderr\n' > "$out/stderr.log"
 sentinel="$fixture/run-b-wrapper.log"
 setsid bash -c 'while :; do printf x >> "$1"; /bin/sleep 0.05; done' _ "$sentinel" &
 run_b_pid=$!
@@ -134,7 +207,7 @@ printf '2048\n' > "$other_cgroup/memory.current"
 printf '%s\n' "$BASHPID" > "$SCOPE_CGROUP/cgroup.procs"
 printf '4096\n' > "$SCOPE_CGROUP/memory.current"
 unset ZF_WORKER_SCOPE_END_GRACE_SECONDS
-luna_worker_scope_end_cleanup "$key" "$unit" "$out" "$engine"
+luna_worker_scope_end_cleanup "$key" "$unit" "$out" "$engine" "$run_dir" 101
 [[ "$(wc -l < "$sleep_log")" == 120 ]] || fail 'default scope grace was not 120 seconds'
 [[ "$(cat "$stop_calls")" == "$unit" ]] || fail 'end reap did not stop only its own scope'
 [[ ! -s "$SCOPE_CGROUP/cgroup.procs" ]] || fail 'ended worker process survived scope stop'
@@ -145,7 +218,9 @@ after="$(wc -c < "$sentinel")"
 [[ "$after" -gt "$before" ]] || fail 'same-key relaunch wrapper group did not survive the old run reap'
 [[ "$(cat "$other_cgroup/cgroup.procs")" == "$run_b_pid" ]] || fail 'same-key relaunch scope was changed'
 systemctl --user is-active --quiet "$other_unit" || fail 'same-key relaunch scope was stopped'
-grep -Fxq "WORKER-END key=$key processes_stopped=1 memory_freed_bytes=4096 stop_rc=0 scope_kept=0" "$out/stderr.log" || fail 'worker end log omitted the key, stopped process count, or freed memory'
+grep -Fxq "WORKER-END key=$key processes_stopped=1 memory_freed_bytes=4096 stop_rc=0 scope_kept=0" "$run_dir/stderr.log" || fail 'worker end log omitted the key, stopped process count, or freed memory'
+[[ "$(cat "$out/stderr.log")" == 'run B stderr' ]] || fail 'old run wrote its late WORKER-END line into the same-key relaunch stderr log'
+[[ -s "$run_dir/stopped-by" && ! -e "$out/stopped-by" ]] || fail 'old run stop marker was not isolated under its run directory'
 kill -- "-$run_b_pid" 2>/dev/null || kill "$run_b_pid" 2>/dev/null || true
 wait "$run_b_pid" 2>/dev/null || true
 printf 'PASS old run reap stops only its own scope after 120 seconds and logs freed memory\n'
@@ -163,9 +238,13 @@ mkdir -p "$out" "$SCOPE_CGROUP"
 : > "$stop_calls"
 waiter_record="$fixture/waiter.path"
 waiter_pid_record="$fixture/waiter.pid"
+waiter_run_record="$fixture/waiter-run.path"
 (
   luna_worker_tmpdir_create "$state_root" "$key" "$BASHPID" "$out"
   trap luna_worker_tmpdir_remove EXIT
+  run_dir="$out/runs/$BASHPID"
+  mkdir -p "$run_dir"
+  printf '%s\n' "$run_dir" > "$waiter_run_record"
   printf '%s\n' "$unit" > "$TMPDIR/scope"
   touch "$ZF_WORKER_KEEP_SCOPE_FILE"
   setsid /bin/sleep 60 & waiter_pid=$!
@@ -173,7 +252,7 @@ waiter_pid_record="$fixture/waiter.pid"
   printf '%s\n' "$waiter_pid" > "$waiter_pid_record"
   printf '8192\n' > "$SCOPE_CGROUP/memory.current"
   printf '%s\n' "$TMPDIR" > "$waiter_record"
-  luna_worker_scope_end_cleanup "$key" "$unit" "$out" "$engine"
+  luna_worker_scope_end_cleanup "$key" "$unit" "$out" "$engine" "$run_dir" "$BASHPID"
   kill -0 "$waiter_pid" 2>/dev/null || fail 'opted-out waiter did not survive worker end'
 )
 waiter_tmpdir="$(cat "$waiter_record")"
@@ -182,7 +261,8 @@ waiter_pid="$(cat "$waiter_pid_record")"
 [[ -z "$(cat "$stop_calls")" ]] || fail 'opted-out worker scope was stopped'
 [[ "$(cat "$SCOPE_CGROUP/cgroup.procs")" == "$waiter_pid" ]] || fail 'opted-out waiter scope was changed'
 kill -0 "$waiter_pid" 2>/dev/null || fail 'opted-out waiter did not survive wrapper exit'
-grep -Fxq 'WORKER-END key=waiter-worker processes_stopped=0 memory_freed_bytes=0 stop_rc=0 scope_kept=1' "$out/stderr.log" || fail 'opted-out waiter was not reported'
+waiter_run_dir="$(cat "$waiter_run_record")"
+grep -Fxq 'WORKER-END key=waiter-worker processes_stopped=0 memory_freed_bytes=0 stop_rc=0 scope_kept=1' "$waiter_run_dir/stderr.log" || fail 'opted-out waiter was not reported in its run log'
 luna_worker_tmpdir_sweep "$state_root/tmp"
 [[ -d "$waiter_tmpdir" ]] || fail 'stale sweep removed the active kept waiter TMPDIR'
 ACTIVE_SWEEP_SCOPE=""

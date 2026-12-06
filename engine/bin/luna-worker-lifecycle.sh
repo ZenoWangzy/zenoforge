@@ -30,7 +30,9 @@ luna_worker_tmpdir_sweep() {
         continue
       fi
     fi
-    rm -rf -- "$dir" || return
+    if ! rm -rf -- "$dir"; then
+      printf 'luna: skipped stale worker TMPDIR that could not be removed: %s\n' "$dir" >&2
+    fi
   done
 }
 
@@ -66,8 +68,9 @@ luna_worker_scope_memory_bytes() {
 }
 
 luna_worker_scope_end_cleanup() {
-  local key="$1" unit="$2" out="$3" engine_dir="$4"
+  local key="$1" unit="$2" out="$3" engine_dir="$4" run_dir="$5" run_pid="$6"
   local keep_file="${ZF_WORKER_KEEP_SCOPE_FILE:-$out/keep-scope}"
+  local run_log="$run_dir/stderr.log"
   local grace="${ZF_WORKER_SCOPE_END_GRACE_SECONDS:-120}" control_group="" cgroup_dir=""
   local process_count=0 process_count_after=0 processes_stopped=0 elapsed=0 memory_before=0 memory_after=0 memory_freed=0 stop_rc=0 scope_kept=0
   [[ "$grace" =~ ^[0-9]{1,6}$ ]] || grace=120
@@ -81,7 +84,7 @@ luna_worker_scope_end_cleanup() {
     scope_kept=1
   elif [[ -z "$cgroup_dir" ]]; then
     printf 'WORKER-END key=%s processes_stopped=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s\n' \
-      "$key" "$processes_stopped" "$memory_freed" "$stop_rc" "$scope_kept" >> "$out/stderr.log" || :
+      "$key" "$processes_stopped" "$memory_freed" "$stop_rc" "$scope_kept" >> "$run_log" || :
     return 1
   elif [[ -n "$cgroup_dir" ]]; then
     while (( elapsed < grace && process_count > 0 )); do
@@ -92,7 +95,7 @@ luna_worker_scope_end_cleanup() {
     if (( process_count > 0 )); then
       memory_before="$(luna_worker_scope_memory_bytes "$cgroup_dir")"
       ZF_STOP_BY=luna ZF_STOP_REASON='worker ended with scoped processes' ZF_WORKER_STOP_QUIET=0 \
-        "$engine_dir/bin/worker-stop" "$key" "$unit" >/dev/null 2>&1 || stop_rc=$?
+        "$engine_dir/bin/worker-stop" "$key" "$unit" "$run_pid" >/dev/null 2>&1 || stop_rc=$?
       memory_after="$(luna_worker_scope_memory_bytes "$cgroup_dir")"
       process_count_after="$(luna_worker_scope_process_count "$cgroup_dir")"
       if (( process_count_after < process_count )); then
@@ -104,6 +107,6 @@ luna_worker_scope_end_cleanup() {
     fi
   fi
   printf 'WORKER-END key=%s processes_stopped=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s\n' \
-    "$key" "$processes_stopped" "$memory_freed" "$stop_rc" "$scope_kept" >> "$out/stderr.log" || :
+    "$key" "$processes_stopped" "$memory_freed" "$stop_rc" "$scope_kept" >> "$run_log" || :
   (( stop_rc == 0 ))
 }

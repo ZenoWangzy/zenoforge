@@ -30,10 +30,13 @@ The engine's own stages use the same skills (`docs/architecture.md`, "Method: Ma
 
 This repository is public. `engine/public-text-guard.mjs` checks tracked text, changed file paths, commit messages and PR bodies for home-directory paths and configured private terms. CI reads newline-separated terms from the `ZF_PUBLIC_TEXT_DENYLIST` secret; local land reads `zenoforge/public-text-denylist` under `XDG_CONFIG_HOME` or `ZF_PUBLIC_TEXT_DENYLIST_FILE`. Keep customer names, home-directory paths, hostnames, private repository names and credentials out of code, tests, docs, commit messages and PR text. Call the pipeline Zenoforge was extracted from "the origin deployment".
 
+## Worker lifecycle
+
+- A Luna worker that intentionally leaves a detached waiter runs `touch "$ZF_WORKER_KEEP_SCOPE_FILE"`; otherwise leftover scope processes are stopped after 120 seconds. The marker keeps that run's scope and `TMPDIR` until the scope ends, and a later worker start removes the stale temp directory.
+
 ## Tests
 
 - Engine-prompted PR-lane implement and repair workers add or update tests but do not run test files or suites locally, use a test runner, or record local test receipts. They may run `bash -n`, `node --check`, and static lint/typecheck scans, then push; PR CI runs the tests and provides the receipt. Direct-main workers follow their lane-specific no-test rule, and the post-land pipeline runs the tests.
-- A Luna worker that intentionally leaves a detached waiter runs `touch "$ZF_WORKER_KEEP_SCOPE_FILE"`; otherwise leftover scope processes are stopped after 120 seconds. The marker keeps that run's scope and `TMPDIR` until the scope ends, and a later worker start removes the stale temp directory.
 - For manual verification, all suites: `bash tools/run-engine-tests.sh`, or one shard: `bash tools/run-engine-tests.sh 0 8`.
 - For manual verification, one suite: `bash engine/<name>.test.sh` or `node --test engine/<name>.test.mjs`. Run `npm ci` first, as CI does.
 - A shell suite starts with `set -euo pipefail` and then sources `test-env.sh`, which isolates `HOME` and `AGENT_HOME`.
