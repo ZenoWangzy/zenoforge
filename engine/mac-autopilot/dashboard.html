@@ -610,16 +610,25 @@ const repoPanels = D => (D.repo_sections||[]).map(r => {
   const workerPanel = (r.factory_live ? "" : '<div class="sub" style="margin-top:10px">在岗 workers</div>'+(workers?'<div class="rows">'+workers+'</div>':emptyMsg("没有在岗 workers"))) + renderDora();
   return panel("git",r.repo||"仓库",`${fetchedChip("GitHub counts",r.fetched_at,r.freshness_window_s||300,r.stale)}<div class="ts-row">${cells}</div>${liveHtml}${r.error?`<div class="unavail">${esc(r.error)}</div>`:""}${workerPanel}<div class="sub" style="margin-top:10px">容量门等待</div>${waiters?`<div class="rows">${waiters}</div>`:emptyMsg("没有容量门等待者")}`,"","repo-section");
 }).join("");
-const targetRuntimePanels = D => (D.target_sections||[]).map(target => {
-  const health = target.health || {}, metrics = health.metrics || [], hasUnits = Array.isArray(target.units), hasWorkers = Array.isArray(target.workers), units = hasUnits ? target.units : [], workers = hasWorkers ? target.workers : [], pause = target.pause || {};
-  const pauseText = pause.paused === true ? `暂停自 ${esc(pause.since || "时间未知")}` : pause.paused === false ? "运行中" : "暂停状态 无";
-  const pauseChip = stChip(pause.paused === true ? "warn" : pause.paused === false ? "ok" : "none", pauseText);
-  const metricRows = !target.health ? emptyMsg("无") : metrics.length ? `<div class="buls">${metrics.map(bNode).join("")}</div>` : emptyMsg("尚无评分");
-  const unitRows = !hasUnits ? emptyMsg("无") : units.length ? `<div class="issue-chips">${units.map(unit => `<span class="tag">${esc(unit.title || unit.id || "unit")}</span>`).join("")}</div>` : emptyMsg("没有工作单");
-  const workerRows = !hasWorkers ? emptyMsg("无") : workers.length ? `<div class="issue-chips">${workers.map(worker => `<span class="tag">${esc(worker.key || worker.unit || worker.id || "worker")}</span>`).join("")}</div>` : emptyMsg("没有员工");
-  const freshness = sourceFreshnessPanel({source_freshness:target.source_freshness || {}}, ["units","workers","node_health"]);
-  return `<article class="target-runtime-section" data-repo="${esc(target.repo || "")}">${panel("git", target.repo || target.name || "目标仓库", `${pauseChip}${freshness}<div class="grid g2">${panel("health","健康评分",metricRows)}${panel("layers",`工作单元 ${hasUnits ? units.length : "无"}`,unitRows)}${panel("workers",`员工 ${hasWorkers ? workers.length : "无"}`,workerRows)}</div>`)}</article>`;
-}).join("");
+const targetRuntimePanels = D => {
+  const sections = (D.target_sections||[]).map(target => {
+    const health = target.health || {}, metrics = health.metrics || [], hasUnits = Array.isArray(target.units), hasWorkers = Array.isArray(target.workers), units = hasUnits ? target.units : [], workers = hasWorkers ? target.workers : [], pause = target.pause || {}, delivery = target.delivery || null, release = target.release || target.release_train || null, lanes = delivery && Array.isArray(delivery.merge_lanes) ? delivery.merge_lanes : [];
+    const pauseText = pause.paused === true ? `暂停自 ${esc(pause.since || "时间未知")}` : pause.paused === false ? "运行中" : "暂停状态 无";
+    const pauseChip = stChip(pause.paused === true ? "warn" : pause.paused === false ? "ok" : "none", pauseText);
+    const metricRows = !target.health ? emptyMsg("无") : metrics.length ? `<div class="buls">${metrics.map(bNode).join("")}</div>` : emptyMsg("尚无评分");
+    const unitRows = !hasUnits ? emptyMsg("无") : units.length ? `<div class="issue-chips">${units.map(unit => `<span class="tag">${esc(unit.title || unit.id || "unit")}</span>`).join("")}</div>` : emptyMsg("没有工作单");
+    const workerRows = !hasWorkers ? emptyMsg("无") : workers.length ? `<div class="issue-chips">${workers.map(worker => `<span class="tag" title="cwd repo: ${esc(worker.cwd_repo || worker.repo || "未知")}">${esc(worker.key || worker.unit || worker.id || "worker")}</span>`).join("")}</div>` : emptyMsg("没有员工");
+    const releaseRows = delivery
+      ? `<div class="issue-chips"><span class="tag">engine pin ${esc(delivery.engine_pin || "无")}</span><span class="tag">今日 MERGED ${delivery.merged_today == null ? "无" : num(delivery.merged_today)}</span></div>${lanes.length ? `<div class="rows">${lanes.map(lane => `<div class="srow"><div class="nm">lane ${esc(lane.lane)}${lane.total ? "/"+esc(lane.total) : ""}</div><b>${esc(lane.at || "无")}</b><div class="sub">${esc(lane.detail || "无")}</div></div>`).join("")}</div>` : emptyMsg("无 merge lane 记录")}`
+      : release && Object.keys(release).length
+        ? `<div class="issue-chips">${Object.entries(release).slice(0,8).map(([key,value]) => `<span class="tag">${esc(key)} ${esc(typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? value : JSON.stringify(value).slice(0,160))}</span>`).join("")}</div>`
+        : emptyMsg("无");
+    const freshness = sourceFreshnessPanel({source_freshness:target.source_freshness || {}}, ["units","workers","node_health"]);
+    return `<article class="target-runtime-section" data-repo="${esc(target.repo || "")}">${panel("git", target.repo || target.name || "目标仓库", `${pauseChip}${freshness}<div class="grid g2">${panel("health","健康评分",metricRows)}${panel("layers",`工作单元 ${hasUnits ? units.length : "无"}`,unitRows)}${panel("workers",`员工 ${hasWorkers ? workers.length : "无"}`,workerRows)}${panel("git","交付状态",releaseRows)}</div>`)}</article>`;
+  }).join("");
+  const unmatched = Number((D.target_worker_report || {}).unattributed_luna_workers || 0);
+  return (unmatched ? `<div class="sub">未归属 Luna workers：${num(unmatched)}（cwd repo 未注册）</div>` : "") + sections;
+};
 const unavailable = (what, err) => `<div class="unavail" data-tip="${esc(String(err||""))}">${ic("bad")}<div><b style="color:inherit">数据不可用</b>，${esc(what)}</div></div>`;
 const emptyMsg = t => `<div class="empty">${ic("none")}${esc(t)}</div>`;
 const kcard = (icon, label, v, vis="", st="", tip="") => `<div class="kc"${tip?` data-tip="${esc(tip)}"`:""}><div class="kc-h">${ic(icon)}${esc(label)}${st?`<i class="ad s-${sk(st)}"></i>`:""}</div><div class="kc-v">${v}</div>${vis}</div>`;
