@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# 2026-11-03 incident: four ready-to-merge hotpatch units (PR#4921/#4938/#4940/#4942 shaped) sat on
-# draft PRs with no agent/ci-gated label while 5 PR runners idled. gated_ready returned silently for
-# branches outside the gated-label census, and the hotpatch exclusion in the WIP loop meant no other
-# path could ever ready them. This suite replays that population end to end through ci_admission.
-#
 # --plant-old mode (arg 1 = --plant-old) restores the original gated_ready verbatim and expects the
 # replay to leave the drafts un-readied (exit 1 with evidence): the planted copy of the real past
 # bad code. Without the argument the fixed code must ready every draft in the same pass (exit 0).

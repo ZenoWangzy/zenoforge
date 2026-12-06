@@ -109,8 +109,8 @@ run_ci_facts_case() {
   for ((i = 1; i <= 13; i++)); do
     printf '2026-11-11T20:13:58.0919699Z 291 : ┆ [5m29s] |  FAIL  tests/a.test.ts > suite > test-%02d\n' "$i" >> "$GH_JOB_LOG"
   done
-  output="$(ci_test_red_checks '[{"bucket":"fail","name":"Touched packages PR gate","link":"https://example.invalid/job/123"}]')"
-  [[ "$(head -n 1 <<<"$output")" == 'Touched packages PR gate' ]] || fail "raw Dagger test failures were not recognized ($(head -n 1 <<<"$output"))"
+  output="$(ci_test_red_checks '[{"bucket":"fail","name":"Synthetic fixture PR gate","link":"https://example.invalid/job/123"}]')"
+  [[ "$(head -n 1 <<<"$output")" == 'Synthetic fixture PR gate' ]] || fail "raw Dagger test failures were not recognized ($(head -n 1 <<<"$output"))"
   facts="$(tail -n +2 <<<"$output")"
   jq -e '(.suites | length) == 1
     and .suites[0].file == "tests/a.test.ts"
@@ -124,7 +124,7 @@ run_ci_facts_case() {
 2026-11-11T20:13:58.0919699Z 291 : ┆ [5m29s] |  FAIL  tests/fallback.test.ts > suite > ignored fallback
 ZENOFORGE-FAIL-FACTS {"suites":[{"file":"tests/marked.test.ts","tests":[{"name":"marked test"}]}]}
 LOG
-  output="$(ci_test_red_checks '[{"bucket":"fail","name":"Fruit industry pack PR gate","link":"https://example.invalid/job/124"}]')"
+  output="$(ci_test_red_checks '[{"bucket":"fail","name":"Synthetic fixture PR gate","link":"https://example.invalid/job/124"}]')"
   facts="$(tail -n +2 <<<"$output")"
   [[ "$facts" == '{"suites":[{"file":"tests/marked.test.ts","tests":[{"name":"marked test"}]}]}' ]] \
     || fail "existing ZENOFORGE-FAIL-FACTS marker did not retain precedence ($facts)"

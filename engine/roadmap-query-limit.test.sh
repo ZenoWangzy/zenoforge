@@ -65,8 +65,8 @@ echo 'ok - oversized roadmap page retries once at half size and logs one line, n
 
 # The DEFAULT bound (no ZF_ROADMAP_QUERY_PAGE_SIZE) must already fit the limit:
 # a default above it pays a doomed first request on every tick and falls back to
-# the stale snapshot whenever the half-size retry is still over (2026-11-04:
-# 50 → 25 both refused; 20 served). 1 + 261 × 20 = 5,221 possible nodes per page.
+# the stale snapshot whenever the half-size retry is still over. 1 + 261 × 20
+# = 5,221 possible nodes per page.
 : > "$GH_LIMIT_LOG"
 rm -f -- "$cache"
 ZF_ROADMAP_SNAPSHOT_FILE="$snapshot" roadmap_fetch_tree "$cache" "$REPO" 2> "$AGENT_HOME/fetch-default.log"
@@ -76,7 +76,7 @@ jq -e '(.roots | length) == 1' "$cache" >/dev/null
 [[ "$(wc -l < "$AGENT_HOME/fetch-default.log" | tr -d ' ')" == 0 ]]
 echo 'ok - the default page size fetches in one attempt without a doomed request'
 
-# Both attempts refused (the whole accepted band moved, as on 2026-11-03):
+# Both attempts refused:
 # exactly ONE stderr line, the snapshot untouched, the failure code kept.
 cat > "$test_env_bin/gh" <<'GH'
 #!/usr/bin/env bash
