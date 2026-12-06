@@ -9,6 +9,7 @@ while IFS= read -r name; do
     AGENT_*|ZF_*) unset "$name" ;;
   esac
 done < <(compgen -e)
+unset GH_KEY_CACHE_DIR GH_KEY_CACHE_REPO
 # land-queue.sh runs the lander's preflight with these; land-direct-main.test.sh
 # then took the queued ticket's PLAN_PACKAGE instead of its fixture branch.
 unset PLAN_PACKAGE REPO_DIR HAND_PRIORITY_STATE CODEX_MODEL
