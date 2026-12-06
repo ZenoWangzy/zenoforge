@@ -62,7 +62,7 @@ jq -e 'has("1") and has("6")' "$a/ci-spend-cache.json" >/dev/null || fail 'compl
 jq '.jobs = {}' "$a/fixture.json" > "$a/fixture2.json"
 python3 "$script_dir/ci_spend.py" --runtime "$a" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$a/fixture2.json" >/dev/null
 [[ "$(jq -r .total_min "$a/ci-spend.json")" == 127 ]] || fail 'cached job minutes not reused'
-[[ "$(grep -c 'PR-WORKFLOW-STARTUP-FAILURE run=7 attempt=1' "$a/alerts/node-health.md")" == 1 ]] || fail 'startup_failure alert was duplicated for the same run attempt'
+[[ "$(grep -c 'PR-WORKFLOW-STARTUP-FAILURE reader=ci_spend.py run=7 attempt=1' "$a/alerts/node-health.md")" == 1 ]] || fail 'startup_failure alert was duplicated for the same run attempt'
 jq -e '.lines == {"2":1100,"3":900,"4":900} and .nontest_added == {"2":300,"3":900,"4":600}' "$a/pr-sizes.json" >/dev/null \
   || fail "fixture PR sizes or non-test additions wrong: $(cat "$a/pr-sizes.json" 2>/dev/null)"
 python3 - "$script_dir" <<'CHECK' || fail 'test-path classification changed'

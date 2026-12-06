@@ -332,7 +332,7 @@ def write_pr_startup_failure_alerts(runtime, runs, now):
     lines = []
     for run in failures:
         key = f"run={run['id']} attempt={run['attempt']}"
-        if f"PR-WORKFLOW-STARTUP-FAILURE {key}" in seen:
+        if f"PR-WORKFLOW-STARTUP-FAILURE reader=ci_spend.py {key} " in seen:
             continue
         prs = ",".join(str(number) for number in run["prs"]) or "unknown"
         workflow = run["name"].replace("\n", " ") or "unknown"
