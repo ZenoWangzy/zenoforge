@@ -107,7 +107,7 @@ assert [line.split("\t")[0] for line in open(partial_home + "/inbox")] == ["freq
 assert not os.path.exists(home + "/mail-attempts") and not os.path.exists(partial_home + "/mail-attempts")
 # Search window: a full result (ISSUE_LIMIT rows) is truncated; a held or open-unit ticket outside the rows is fetched by number.
 import subprocess
-fake = {"search": [], "by_number": {}, "graphql_fail": False, "graphql_response": None, "graphql_calls": 0}
+fake = {"search": [], "by_number": {}, "graphql_fail": False, "graphql_response": None, "graphql_calls": 0, "graphql_numbers": []}
 def fake_gh(argv, **kw):
     if argv[0] != "gh": return real_run(argv, **kw)
     if argv[:3] == ["gh", "api", "graphql"]:
@@ -118,6 +118,7 @@ def fake_gh(argv, **kw):
             return subprocess.CompletedProcess(argv, response["returncode"], response["stdout"], response["stderr"])
         import re as _re
         nums = [int(n) for n in _re.findall(r"i(\d+): issue", argv[-1])]
+        fake["graphql_numbers"].append(nums)
         return subprocess.CompletedProcess(argv, 0, json.dumps({"data": {"repository": {f"i{n}": fake["by_number"].get(n) for n in nums}}}), "")
     assert argv[:2] == ["gh", "issue"] and "--limit" in argv and argv[argv.index("--limit") + 1] == str(F.ISSUE_LIMIT), argv
     return subprocess.CompletedProcess(argv, 0, json.dumps(fake["search"]), "")
@@ -152,6 +153,50 @@ F.push_changes(bk_items, bk_st, lib, bk_home)
 assert not os.path.exists(bk_home + "/inbox") and json.load(open(bk_st)) == {"80": 3}, "a ticket missing from the rows keeps its recorded stage"
 fake["graphql_fail"] = False
 fake["graphql_calls"] = 0
+fake["search"] = [{"number": 1, "title": "last good row", "state": "OPEN", "labels": lab("focus")}]
+import ledger_history, live_delivery, release_retained
+real_release_acceptances = ledger_history.release_acceptances
+real_read_live_sha = live_delivery.read_live_sha
+real_held_at = release_retained.held_at
+ledger_history.release_acceptances = lambda runtime: []
+live_delivery.read_live_sha = lambda agent_home: None
+release_retained.held_at = lambda runtime: {}
+previous_read_only = os.environ.get("MAC_AUTOPILOT_READ_ONLY")
+os.environ["MAC_AUTOPILOT_READ_ONLY"] = "1"
+fake["by_number"] = {n: {"number": n, "title": f"row{n}", "state": "OPEN", "labels": {"nodes": [{"name": "focus"}]}}
+                     for n in (2678, 2932, 3002, 3003)}
+def collect_for(units):
+    fake["graphql_calls"] = 0
+    fake["graphql_numbers"] = []
+    fake["graphql_response"] = None
+    runtime = tempfile.mkdtemp()
+    result = F.collect(units, "ZenoWangzy/zenoforge", "/missing/rulings.json", runtime, tempfile.mkdtemp(), lib)
+    return list(fake["graphql_numbers"]), result
+
+bad_row_calls, bad_row_result = collect_for([{"id": "3250-head-founder-reqs-graphql", "issue": 3250,
+                                               "title": "queue row, not issue", "stage": "merged", "labels": ["focus"]}])
+assert bad_row_calls == [], bad_row_calls
+assert 3250 not in {item["issue"] for item in bad_row_result["items"]}, bad_row_result
+queue_key_calls, queue_key_result = collect_for([{"id": "2740-zf-2678", "issue": 2740,
+                                                  "title": "issue-bound queue key", "stage": "merged", "labels": ["focus"]}])
+assert queue_key_calls == [[2678]], queue_key_calls
+assert 2678 in {item["issue"] for item in queue_key_result["items"]} and 2740 not in {item["issue"] for item in queue_key_result["items"]}, queue_key_result
+worker_key_calls, _ = collect_for([{"id": "zf-issue-n2932", "title": "issue-bound worker key",
+                                    "stage": "implement-pending", "labels": ["focus"]}])
+assert worker_key_calls == [[2932]], worker_key_calls
+owner_repo_ref_calls, _ = collect_for([{"id": "queue-alpha", "title": "ZenoWangzy/zenoforge#3002",
+                                        "stage": "implement-pending", "labels": ["focus"]}])
+assert owner_repo_ref_calls == [[3002]], owner_repo_ref_calls
+short_repo_ref_calls, _ = collect_for([{"id": "queue-beta", "result": "Tracks zenoforge#3003",
+                                        "stage": "implement-pending", "labels": ["focus"]}])
+assert short_repo_ref_calls == [[3003]], short_repo_ref_calls
+ledger_history.release_acceptances = real_release_acceptances
+live_delivery.read_live_sha = real_read_live_sha
+release_retained.held_at = real_held_at
+if previous_read_only is None: os.environ.pop("MAC_AUTOPILOT_READ_ONLY", None)
+else: os.environ["MAC_AUTOPILOT_READ_ONLY"] = previous_read_only
+fake["graphql_calls"] = 0
+fake["graphql_numbers"] = []
 fake["search"] = [{"number": 1, "title": "last good row", "state": "OPEN", "labels": lab("focus")}]
 fake["graphql_response"] = {
     "returncode": 1,
