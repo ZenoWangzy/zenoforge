@@ -727,7 +727,7 @@ g=$(put a.txt good green); middle=$(put middle.txt broken "middle without a verd
 runs "$g:completed:success:1" "$latest:completed:failure:2"
 failed_files 2 engine/latest.test.sh
 run
-check "(ai) requests engine-tests for the missing middle candidate" dispatch_count_is "engine-tests zf-verdict/$middle" 1
+check "(ai) attributes a red coalesced range by dispatching the exact missing candidate SHA" dispatch_count_is "engine-tests zf-verdict/$middle" 1
 check "(ai) pushes the candidate SHA to its temporary ref" verdict_ref_exists "$middle"
 check "(ai) leaves main unchanged while the dispatched run is queued" head_is "$latest"
 check "(ai) leaves the red SHA undecided while waiting" not_decided "$latest"

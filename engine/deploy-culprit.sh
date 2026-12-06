@@ -272,6 +272,22 @@ main_red_test_files_from_log() {
   sed -nE 's/.*[[:space:]]FAIL (engine\/[A-Za-z0-9._/-]+\.test\.(sh|mjs|js|ts)) rc=[0-9]+.*/\1/p' <<< "$1" | sort -u
 }
 
+main_red_test_streak_runs() {
+  local runs="$1" head_sha candidates
+  head_sha="$(git -C "$REPO_DIR" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)" || return 1
+  [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+  candidates="$(git -C "$REPO_DIR" rev-list --first-parent -n 31 "$head_sha")" || return 1
+  candidates="$(printf '%s\n' "$candidates" | jq -Rsc 'split("\n") | map(select(length > 0))')" || return 1
+  jq -ce --argjson candidates "$candidates" '[.workflow_runs[]?
+    | select(.event == "push" and .head_branch == "main" and .status == "completed"
+      and (.conclusion == "success" or .conclusion == "failure")
+      and (.head_sha as $sha | ($candidates | index($sha)) != null))]
+    | group_by(.head_sha)
+    | map(max_by([.created_at // "", (.id | tonumber? // 0), (.run_attempt | tonumber? // 0)]))
+    | sort_by([.created_at // "", (.id | tonumber? // 0), (.run_attempt | tonumber? // 0)])
+    | reverse | .[:3]' <<<"$runs"
+}
+
 main_red_test_file_streak_state_write() {
   local path="$MAIN_RED_DIR/test-file-streaks.json" tmp
   mkdir -p -- "$MAIN_RED_DIR" || return 1
@@ -288,11 +304,7 @@ open_main_red_test_file_streak_sweep() {
     echo "main-red-bisect: could not read engine-tests runs for test-file streak" >&2
     return 0
   }
-  recent="$(jq -ce '
-    [.workflow_runs[]? | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure"))]
-    | sort_by([.created_at // "", (.id | tonumber? // 0), (.run_attempt | tonumber? // 0)])
-    | reverse | .[:3]
-  ' <<< "$runs" 2>/dev/null)" || return 0
+  recent="$(main_red_test_streak_runs "$runs" 2>/dev/null)" || return 0
   if jq -e 'any(.[]; .conclusion == "success")' <<< "$recent" >/dev/null 2>&1; then
     main_red_test_file_streak_state_write '{"version":1,"active":{},"runs":{}}' || \
       echo "main-red-bisect: could not clear test-file streak state" >&2
