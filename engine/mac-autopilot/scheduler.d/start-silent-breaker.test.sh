@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Start-silent breaker (queue row 935): the newest implement/repair/supervise workers that all wrote 0 bytes hold starts, except one
-# probe per probe window; a counted byte or a new engine build closes it. Stubs only: no process start, no sleep, no GitHub call.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 

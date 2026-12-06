@@ -18,7 +18,7 @@
 2	engine/advisor-plan.mjs
 37	engine/advisor-stored-verdict.test.sh
 6	engine/agent-lib-call-ratchet.test.sh
-17	engine/auto-pin.test.sh
+15	engine/auto-pin.test.sh
 11	engine/batch-state.test.sh
 7	engine/batch-ticket-return-ratchet.test.sh
 9	engine/batch-units-slice.test.sh
@@ -604,7 +604,6 @@
 17	engine/night/owner-report-ladder.sh
 9	engine/night/owner-report-output.test.sh
 14	engine/night/owner-report-render.sh
-1	engine/night/pipeline-codex-pid.test.sh
 40	engine/night/post-land-mttr.sh
 3	engine/night/prod-errors-readonly.sh
 2	engine/night/prod-errors-readonly.test.sh
