@@ -223,7 +223,7 @@ grep -Fqx "zenoforge_sha=$release_sha" "$release_artifact/BUILD-INFO" \
   && -f "$release_artifact/.agents/skills/LICENSE-mattpocock-skills" ]] \
   || { echo 'FAIL: release artifact omitted engine code or bundled skills' >&2; exit 1; }
 cmp -s "$release_repo/.agents/skills/LICENSE-mattpocock-skills" "$release_artifact/.agents/skills/LICENSE-mattpocock-skills" \
-  || { echo 'FAIL: release artifact changed the bundled skill license' >&2; exit 1; }
+  || { echo 'FAIL: release artifact omitted or changed the bundled skill license file' >&2; exit 1; }
 [[ ! -e "$release_artifact/build" && ! -e "$release_artifact/.zenoforge" ]] \
   || { echo 'FAIL: release artifact contains product build input' >&2; exit 1; }
 [[ ! -w "$release_artifact/engine/release-input.sh" ]] \
@@ -263,6 +263,34 @@ if check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check
 fi
 grep -Fq "SHA=$release_sha" <<<"$check_output" && grep -Fq 'source binding does not match the selected SHA' <<<"$check_output" \
   || { printf 'FAIL: source-binding refusal lacked its SHA or reason: %s\n' "$check_output" >&2; exit 1; }
+mkdir -p "$release_repo/.agents/skills/missing-skill"
+printf 'not a skill\n' > "$release_repo/.agents/skills/missing-skill/README.md"
+git -C "$release_repo" add -A
+git -C "$release_repo" commit -qm 'engine release fixture with a skill missing SKILL.md'
+missing_skill_sha=$(git -C "$release_repo" rev-parse HEAD)
+missing_skill_artifact="$release_root/$missing_skill_sha"
+artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "$missing_skill_sha" --out "$release_root" 2>&1) \
+  || { printf 'FAIL: artifact with a skill missing SKILL.md failed during build: %s\n' "$artifact_build_output" >&2; exit 1; }
+if check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check "$missing_skill_artifact" 2>&1); then
+  echo 'FAIL: artifact check accepted a skill directory without SKILL.md' >&2
+  exit 1
+fi
+grep -Fq "SHA=$missing_skill_sha" <<<"$check_output" && grep -Fq "invalid bundled engine skill 'missing-skill'" <<<"$check_output" \
+  || { printf 'FAIL: missing SKILL.md refusal lacked its SHA or reason: %s\n' "$check_output" >&2; exit 1; }
+git -C "$release_repo" rm -rq .agents/skills/missing-skill
+ln -s implement "$release_repo/.agents/skills/linked-skill"
+git -C "$release_repo" add -A
+git -C "$release_repo" commit -qm 'engine release fixture with a linked skill entry'
+linked_skill_sha=$(git -C "$release_repo" rev-parse HEAD)
+linked_skill_artifact="$release_root/$linked_skill_sha"
+artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "$linked_skill_sha" --out "$release_root" 2>&1) \
+  || { printf 'FAIL: artifact with a linked skill entry failed during build: %s\n' "$artifact_build_output" >&2; exit 1; }
+if check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check "$linked_skill_artifact" 2>&1); then
+  echo 'FAIL: artifact check accepted a linked skill entry' >&2
+  exit 1
+fi
+grep -Fq "SHA=$linked_skill_sha" <<<"$check_output" && grep -Fq "invalid bundled engine skill 'linked-skill'" <<<"$check_output" \
+  || { printf 'FAIL: linked skill refusal lacked its SHA or reason: %s\n' "$check_output" >&2; exit 1; }
 if artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "${release_sha:0:12}" --out "$release_root" 2>&1); then
   echo 'FAIL: artifact build accepted a short SHA' >&2
   exit 1
@@ -279,4 +307,4 @@ fi
 grep -Fq "SHA=$missing_policy_sha" <<<"$artifact_build_output" \
   && grep -Fq 'engine build or pin policy input is missing' <<<"$artifact_build_output" \
   || { printf 'FAIL: missing policy refusal lacked its SHA or reason: %s\n' "$artifact_build_output" >&2; exit 1; }
-echo 'pin-build.test.sh: targetless full-SHA engine artifact build, check and preflight; product inputs excluded; bad SHA, missing policy and tampering refused PASS'
+echo 'pin-build.test.sh: targetless full-SHA engine artifact build, check and preflight; license notice copied; invalid skill entries, product inputs, bad SHA, missing policy and tampering refused PASS'

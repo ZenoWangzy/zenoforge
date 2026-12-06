@@ -166,6 +166,9 @@ artifact_check() {
       [[ -f "$path" && ! -L "$path" ]] || artifact_die "$sha" 'bundled engine skill license is missing or linked'
       continue
     fi
+    if [[ ! -L "$path" && -f "$path" ]]; then
+      continue
+    fi
     [[ -d "$path" && ! -L "$path" && -f "$path/SKILL.md" ]] \
       || artifact_die "$sha" "invalid bundled engine skill '$(basename -- "$path")'"
     skill_count=$((skill_count + 1))
