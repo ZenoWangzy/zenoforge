@@ -64,6 +64,7 @@ grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.e
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$engine_concurrency" \
   || fail "engine-tests must cancel in-progress runs only for pull requests"
 cli_tests_self_trigger='.github/workflows/cli-tests.yml'
+comment_ratchet_self_trigger='.github/workflows/comment-ratchet.yml'
 cli_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/$cli_tests_self_trigger")"
 grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$cli_concurrency" \
   || fail "cli-tests must group pushes and dispatches by SHA and pull requests by number"
@@ -128,9 +129,11 @@ for wf in engine-tests cli-tests; do
     for p in 'engine/**' 'tools/**'; do printf '%s\n' "${globs[@]}" | grep -qxF "$p" || fail "engine-tests.yml pull_request paths lost $p"; done
     printf '%s\n' "${globs[@]}" | grep -qxF "$engine_tests_self_trigger" \
       || fail "engine-tests.yml pull_request paths lost its workflow self-trigger"
+    printf '%s\n' "${globs[@]}" | grep -qxF "$comment_ratchet_self_trigger" \
+      || fail "engine-tests.yml pull_request paths lost the comment-ratchet workflow trigger"
   fi
   for g in "${globs[@]}"; do
-    [[ $wf == engine-tests && ( $g == 'engine/**' || $g == 'tools/**' || $g == 'docs/adr/**' || $g == "$engine_tests_self_trigger" ) ]] && continue
+    [[ $wf == engine-tests && ( $g == 'engine/**' || $g == 'tools/**' || $g == 'docs/adr/**' || $g == "$engine_tests_self_trigger" || $g == "$comment_ratchet_self_trigger" ) ]] && continue
     sample="${g//\*\*/sample.sh}"
     [[ "$sample" =~ $regex ]] || fail "$wf.yml path $g is not a gate file in merge-pr.sh"
   done
@@ -151,6 +154,23 @@ for wf in engine-tests cli-tests; do
     [[ $covered == 1 ]] || fail "$wf.yml pull_request paths do not cover $f, which the merge-pr.sh gate regex matches"
   done
 done
+
+ratchet_workflow="$root/$comment_ratchet_self_trigger"
+[[ -f "$ratchet_workflow" ]] || fail "missing $comment_ratchet_self_trigger"
+grep -qxF '  pull_request:' "$ratchet_workflow" || fail "comment-ratchet.yml has no pull_request trigger"
+mapfile -t ratchet_globs < <(awk '/^  pull_request:/{f=1;next} /^  [a-z_]+:/{f=0} f && /^      - /{sub(/^      - /,""); print}' "$ratchet_workflow")
+printf '%s\n' "${ratchet_globs[@]}" | grep -qxF 'cli/**' || fail "comment-ratchet.yml pull_request paths lost cli/**"
+ratchet_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$ratchet_workflow")"
+grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$ratchet_concurrency" \
+  || fail "comment-ratchet must group pulls by number and pushes by SHA"
+grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$ratchet_concurrency" \
+  || fail "comment-ratchet must cancel only superseded pull request runs"
+ratchet_job="$(sed -n '/^  comment-ratchet:$/,$p' "$ratchet_workflow")"
+grep -Fq '      contents: read' <<< "$ratchet_job" || fail "comment-ratchet job must have read-only contents permission"
+grep -Fq 'ref: ${{ github.event.pull_request.head.sha }}' <<< "$ratchet_job" || fail "comment-ratchet does not check the pull request head commit"
+grep -Fq 'fetch-depth: 0' <<< "$ratchet_job" || fail "comment-ratchet does not fetch history for the origin/main comparison"
+grep -Fq -- '- run: npm ci' <<< "$ratchet_job" || fail "comment-ratchet does not install locked local dependencies"
+grep -Fq 'node tools/comment-ratchet.mjs --changed origin/main' <<< "$ratchet_job" || fail "comment-ratchet does not check changed files against origin/main"
 
 portable_shim_job="$(grep -A12 -m1 '^  portable-shim-contract-macos:$' "$root/.github/workflows/engine-tests-macos.yml" || true)"
 [[ -n "$portable_shim_job" ]] || fail "engine-tests-macos.yml has no macOS portable-shim contract job"
