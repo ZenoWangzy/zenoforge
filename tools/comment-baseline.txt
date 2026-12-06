@@ -23,7 +23,7 @@
 7	engine/batch-ticket-return-ratchet.test.sh
 9	engine/batch-units-slice.test.sh
 4	engine/bin/drive-train.sh
-7	engine/bin/install-guard.test.sh
+4	engine/bin/install-guard.test.sh
 39	engine/bin/luna-capacity.sh
 21	engine/bin/luna-gate.test.sh
 4	engine/bin/luna-wf.mjs
@@ -79,7 +79,7 @@
 24	engine/deploy-culprit.sh
 6	engine/deploy-culprit.test.sh
 15	engine/detect-label-churn.sh
-53	engine/detect-label-churn.test.sh
+42	engine/detect-label-churn.test.sh
 26	engine/dispatch-codex.sh
 43	engine/dispatch-codex.test.sh
 1	engine/dispatch-load-guard.test.sh
@@ -260,7 +260,7 @@
 4	engine/luna-plugins-off.test.sh
 6	engine/mac-autopilot/advisor-incident.test.sh
 2	engine/mac-autopilot/advisor-provider-missing.test.sh
-30	engine/mac-autopilot/aged-pr-lifecycle.test.sh
+28	engine/mac-autopilot/aged-pr-lifecycle.test.sh
 10	engine/mac-autopilot/arbiter_health.py
 13	engine/mac-autopilot/bell-drift-sigs.test.sh
 4	engine/mac-autopilot/bell-guards.sh
@@ -332,7 +332,7 @@
 3	engine/mac-autopilot/intake_laneless_health.py
 11	engine/mac-autopilot/jqf-epipe.test.sh
 1	engine/mac-autopilot/ledger_history.py
-3	engine/mac-autopilot/ledger_history.test.py
+2	engine/mac-autopilot/ledger_history.test.py
 8	engine/mac-autopilot/legacy-unit-shapes.test.sh
 1	engine/mac-autopilot/live-evidence.sh
 2	engine/mac-autopilot/live-evidence.test.sh
@@ -353,7 +353,7 @@
 7	engine/mac-autopilot/pin-lag.sh
 3	engine/mac-autopilot/pin-lag.test.sh
 3	engine/mac-autopilot/pr-body-merge-lane.test.sh
-12	engine/mac-autopilot/pr-body-rerender.test.sh
+10	engine/mac-autopilot/pr-body-rerender.test.sh
 32	engine/mac-autopilot/pr-create-retry.test.sh
 4	engine/mac-autopilot/pr_census.py
 6	engine/mac-autopilot/precheck.sh
@@ -368,7 +368,7 @@
 13	engine/mac-autopilot/repair-breaker.test.sh
 23	engine/mac-autopilot/repair-no-change.test.sh
 1	engine/mac-autopilot/repair-trigger.test.sh
-9	engine/mac-autopilot/report-gate-reask.test.sh
+6	engine/mac-autopilot/report-gate-reask.test.sh
 6	engine/mac-autopilot/report-gate-repeat.test.sh
 23	engine/mac-autopilot/review-contract.sh
 1	engine/mac-autopilot/review-contract.test.sh
@@ -650,7 +650,7 @@
 50	engine/queue-order.test.sh
 9	engine/quick-land.test.sh
 2	engine/record-unit-result.sh
-8	engine/recut-glm-route.test.sh
+6	engine/recut-glm-route.test.sh
 21	engine/recut-parent-state.test.sh
 1	engine/redact-secrets.sh
 3	engine/related-tests-dir.mjs
