@@ -52,15 +52,17 @@ assert_current_banner() {
 seed_brief="$(guarded_brief 'Original triage narrative.' P0 L1 seed-condition)"
 merge_state ready-for-agent "$seed_brief" P0 L1 seed-condition
 seed_state="$(state_read "$issue")"
-assert_single_banner "$(jq -r '.brief_md' <<< "$seed_state")"
-[[ "$(jq -r '.brief_md' <<< "$seed_state")" == *seed-condition* ]] || fail "seed banner condition was not persisted"
+seed_stored_brief="$(jq -r '.brief_md' <<< "$seed_state")"
+assert_single_banner "$seed_stored_brief"
+[[ "$seed_stored_brief" == *seed-condition* ]] || fail "seed banner condition was not persisted"
 
 superseded_conditions=(seed-condition)
 for classification in 'P1 L2 flip-one' 'P2 L3 flip-two' 'P3 L1 flip-three' 'P1 L4 flip-four'; do
   read -r risk level conditions <<< "$classification"
   state_merge "$issue" '.state = "needs-advisor"'
-  assert_single_banner "$(state_read "$issue" | jq -r '.brief_md')"
-  old_brief="$(state_read "$issue" | jq -r '.brief_md')"
+  pending_state="$(state_read "$issue")"
+  old_brief="$(jq -r '.brief_md' <<< "$pending_state")"
+  assert_single_banner "$old_brief"
   new_brief="$(advisor_superseded_brief "$old_brief" "$risk" "$level" "$conditions")"
   merge_state ready-for-agent "$new_brief" "$risk" "$level" "$conditions"
   assert_current_banner "$risk" "$level" "$conditions"
