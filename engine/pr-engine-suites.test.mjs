@@ -81,7 +81,7 @@ test('PR suites require a successful nonempty selection and macOS jobs run on ma
   assert.doesNotMatch(jobBody('portable-shim-contract-macos'), /^    if:/m);
 });
 
-test('workflow dispatch on a branch or main-red candidate ref runs the full suite matrix', () => {
+test('workflow dispatch uses the full suite matrix and empty main-push selections retain one suite job', () => {
   const selection = workflow.match(/\n  select:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   assert.match(selection, /if: github\.event_name == 'pull_request' \|\| \(github\.event_name == 'push'/);
@@ -112,6 +112,8 @@ test('workflow dispatch on a branch or main-red candidate ref runs the full suit
   assert.deepEqual(getShards(mainPush, selected, JSON.parse), [0]);
   selected.select.outputs.suites = '[]';
   assert.equal(runSuites(pullRequest, selected, () => false), false);
+  assert.equal(runSuites(mainPush, selected, () => false), true);
+  assert.deepEqual(getShards(mainPush, selected, JSON.parse), [0]);
   selected.select.result = 'failure';
   selected.select.outputs.suites = '["engine/suite.test.sh"]';
   assert.equal(runSuites(pullRequest, selected, () => false), false);
