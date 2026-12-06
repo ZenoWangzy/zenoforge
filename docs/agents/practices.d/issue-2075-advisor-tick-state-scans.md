@@ -1,0 +1,1 @@
+| Advisor tick state scans read state JSON files in one interpreter process, skip unreadable or malformed files, and keep each caller's match condition. | test: `engine/run-advisor-batch.test.sh` | [ADR-2075](../../adr/issue-2075-advisor-tick-state-scans.md) |

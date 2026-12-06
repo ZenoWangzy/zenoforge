@@ -89,6 +89,16 @@ error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$L
 
 units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
 : > "$LOG"
+land_merge_pr() { printf 'refusing to merge PR #21: PR head commit is over 24 hours old: check the branch is yours, then rebase it\nrefuse:merge-pr:fix\n' >&2; return 1; }
+merge_entry
+eval "$real_land_merge_pr"
+error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$LOG")"
+[[ "$error_line" == *'; class=fix)'* ]] || fail "fix refusal class was absent from the lane log: $error_line"
+jq -e '.units[0] | .stage == "repair-pending" and .approved_sha == null and (.repair_hint | contains("over 24 hours old")) and .history[-1].stage == "merge-refused" and .history[-1].result == "class=fix"' "$UNITS" >/dev/null \
+  || fail "fix refusal was not handed to repair with its reason: $(cat "$UNITS")"
+
+units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
+: > "$LOG"
 land_merge_pr() { printf '%s\n' 'merge-pr: warning: PR #21 changes engine runtime code but has no Live evidence line' 'paired evaluation admission: candidate input is unmeasurable; leave it as an observation' 'refuse:merge-pr:fix' >&2; return 1; }
 merge_entry
 eval "$real_land_merge_pr"
@@ -96,7 +106,6 @@ error_line="$(grep -F 'merge skipped PR#21 (synchronous squash merge failed' "$L
 [[ "$error_line" == *'; class=fix)'* ]] || fail "fix refusal class was absent from the lane log: $error_line"
 jq -e '.units[0] | .stage == "repair-pending" and .approved_sha == null and (.repair_hint | contains("paired evaluation admission: candidate input is unmeasurable")) and .history[-1].stage == "merge-refused" and .history[-1].result == "class=fix"' "$UNITS" >/dev/null \
   || fail "fix refusal was not handed to repair with its reason: $(cat "$UNITS")"
-
 [[ "$(merge_lane_refusal_class $'refuse:merge:head-moved:1111111111111111111111111111111111111111')" == transient ]] \
   || fail 'head-moved was not classified as transient'
 [[ "$(merge_lane_refusal_class 'refusal text without a token')" == other ]] \
