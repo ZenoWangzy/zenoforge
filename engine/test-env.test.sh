@@ -9,6 +9,10 @@ case "$TMPDIR" in
 esac
 [[ "$HOME" == "$TMPDIR/home" ]]
 [[ "$AGENT_HOME" == "$TMPDIR/agent" ]]
+[[ ! -v GH_KEY_CACHE_DIR && ! -v GH_KEY_CACHE_REPO ]] || {
+  echo 'test environment leaked GH key cache configuration' >&2
+  exit 1
+}
 [[ "$ZF_AGENT_TEST_MODE" == 1 ]]
 [[ "$ZF_AGENT_TEST_ROOT" == "$test_env_root" ]]
 [[ "$(uname -s)" != Linux || "$(ulimit -Su)" =~ ^[0-9]+$ ]]
@@ -78,6 +82,14 @@ if ! HAND_PRIORITY_STATE=/live/hand-priority.json bash -c '
   [[ ! -v HAND_PRIORITY_STATE ]]
 ' _ "$(dirname -- "${BASH_SOURCE[0]}")/test-env.sh"; then
   echo 'test environment leaked HAND_PRIORITY_STATE' >&2
+  exit 1
+fi
+
+if ! GH_KEY_CACHE_DIR=/live/gh-cache GH_KEY_CACHE_REPO=live/repo bash -c '
+  source "$1"
+  [[ ! -v GH_KEY_CACHE_DIR && ! -v GH_KEY_CACHE_REPO ]]
+' _ "$(dirname -- "${BASH_SOURCE[0]}")/test-env.sh"; then
+  echo 'test environment leaked GH key cache configuration' >&2
   exit 1
 fi
 
