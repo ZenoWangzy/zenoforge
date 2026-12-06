@@ -2,7 +2,7 @@
 with the founder's words (rulings.json references, else the issue title), a stage that only pipeline events and release
 acceptance advance (never an agent's note), owner, blocker and the time the stage was established.
 A stage change appends one supervisor-inbox line; engine/supervisor/watch/pipe-watch.sh forwards it to a supervisor session (founder-req is in watch.inbox_events). Nothing per-requirement reaches the founder."""
-import calendar, json, os, re, subprocess, time
+import calendar, json, os, re, subprocess, sys, time
 import gh_caller
 
 LABELS = ("founder-test", "hotfix", "focus")
@@ -155,6 +155,12 @@ def _write_cache(cache_path, cache):
     os.replace(cache_path + ".tmp", cache_path)
 
 
+def _log_graphql_failure(repo, out=None, errors=None, error=None):
+    messages = [str(item.get("message") or item) for item in errors if isinstance(item, dict)] if isinstance(errors, list) else []
+    detail = "; ".join(messages) or getattr(out, "stderr", "") or error or f"gh exit {getattr(out, 'returncode', 'unknown')}"
+    print(f"founder_reqs GraphQL lookup failed for {repo}: {' '.join(str(detail).split())[:240]}", file=sys.stderr)
+
+
 def _search_rows(repo, cache_path):
     """The label search (capped at ISSUE_LIMIT by gh); a stale cache beats nothing."""
     try:
@@ -164,7 +170,10 @@ def _search_rows(repo, cache_path):
         rows = json.loads(out.stdout)
     except Exception:
         return _load_cache(cache_path)
+    previous = _load_cache(cache_path)
+    not_found = previous.get("not_found") if isinstance(previous, dict) else None
     cache = {"rows": rows, "truncated": len(rows) >= ISSUE_LIMIT}
+    if isinstance(not_found, dict): cache["not_found"] = not_found
     _write_cache(cache_path, cache)
     return cache
 
@@ -172,30 +181,43 @@ def _search_rows(repo, cache_path):
 def _fetch_by_number(repo, numbers):
     """Rows for the numbers the search window missed: GraphQL aliases in batches of 100 when repo is owner/name,
     else one `gh issue view` each. Failures drop only the affected rows."""
-    rows = []
+    rows, not_found = [], set()
     if re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
         for start in range(0, len(numbers), 100):
             chunk = numbers[start:start + 100]
+            aliases = {f"i{number}": number for number in chunk}
             fields = " ".join(f"i{n}: issue(number: {n}) {{ number title state labels(first: 50) {{ nodes {{ name }} }} }}" for n in chunk)
             owner, name = repo.split("/", 1)
             query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {fields} }} }}'
+            out = None
             try:
                 out = gh_caller.run_gh(["gh", "api", "graphql", "-f", "query=" + query], capture_output=True, text=True, timeout=60)
-                data = json.loads(out.stdout).get("data", {}).get("repository") or {}
-            except Exception:
+                payload = json.loads(out.stdout)
+                errors = payload.get("errors")
+                if out.returncode or errors:
+                    _log_graphql_failure(repo, out=out, errors=errors)
+                for error in errors if isinstance(errors, list) else []:
+                    if not isinstance(error, dict) or error.get("type") != "NOT_FOUND": continue
+                    path = error.get("path")
+                    if isinstance(path, list): not_found.update(aliases[part] for part in path if part in aliases)
+                data = payload.get("data")
+                data = data.get("repository") if isinstance(data, dict) else None
+                data = data or {}
+            except Exception as error:
+                _log_graphql_failure(repo, out=out, error=error)
                 continue
             for n in chunk:
                 node = data.get(f"i{n}")
                 if node: rows.append({"number": node["number"], "title": node["title"], "state": node["state"],
                                       "labels": [{"name": x["name"]} for x in (node.get("labels") or {}).get("nodes") or []]})
-        return rows
+        return rows, not_found
     for n in numbers:
         try:
             out = gh_caller.run_gh(["gh", "issue", "view", str(n), "--json", "number,title,state,labels"], capture_output=True, text=True, timeout=60)
             if out.returncode == 0: rows.append(json.loads(out.stdout))
         except Exception:
             pass
-    return rows
+    return rows, not_found
 
 
 def _fetch_issues(repo, cache_path, needed=()):
@@ -210,9 +232,15 @@ def _fetch_issues(repo, cache_path, needed=()):
     if cache is None: return None, False
     # A number asked once stays asked for the cache's 15 minutes, found or not: re-asking every beat broke the dashboard cache (main red 6e00d18).
     asked = set(cache.get("asked") or [])
-    missing = sorted(set(needed) - {r.get("number") for r in cache["rows"]} - asked)
+    not_found = cache.get("not_found") if isinstance(cache.get("not_found"), dict) else {}
+    repo_not_found = set(not_found.get(repo) or [])
+    missing = sorted(set(needed) - {r.get("number") for r in cache["rows"]} - asked - repo_not_found)
     if missing:
-        cache = {"rows": cache["rows"] + _fetch_by_number(repo, missing), "truncated": cache["truncated"], "asked": sorted(asked | set(missing))}
+        fetched, newly_not_found = _fetch_by_number(repo, missing)
+        not_found = dict(not_found)
+        not_found[repo] = sorted(repo_not_found | newly_not_found)
+        cache = {**cache, "rows": cache["rows"] + fetched, "truncated": cache["truncated"],
+                 "asked": sorted(asked | set(missing)), "not_found": not_found}
         _write_cache(cache_path, cache)
     return cache["rows"], cache["truncated"]
 
