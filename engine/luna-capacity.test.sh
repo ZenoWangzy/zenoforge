@@ -19,7 +19,7 @@ export LUNA_PROC_MEMINFO="$root/proc/meminfo"
 export LUNA_PROC_PSI_MEMORY="$root/proc/pressure/memory"
 export LUNA_PROC_UPTIME="$root/proc/uptime"
 export LUNA_RUNS_HARD_CAP=10 LUNA_MIN=1 LUNA_MAX=10
-export LUNA_ADMIT_AVAIL_MB=3328 LUNA_WORKER_PEAK_MB=1200
+export LUNA_ADMIT_AVAIL_MB=3328 LUNA_WORKER_PEAK_MB=1200 LUNA_ADMIT_PACE_S=0
 export LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0
 unset LUNA_PRIORITY LUNA_MEM_HIGH AGENT_WORKER_MEM_HIGH WORKER_CPU_PER_RUN WORKER_CPU_PER_RUN_EST WORKER_CPU_FLOOR
 mkdir -p "$LUNA_SLOTS"
@@ -568,5 +568,96 @@ else
   failures=$((failures + 1))
 fi
 rm -rf -- "$worker_slice"/run-p*.scope
+
+printf 'max 100000\n' > "$root/cgroup/zf.slice/cpu.max"
+make_n_scopes 0
+export LUNA_GATE_HOME="$root/admission-gate"
+mkdir -p "$LUNA_GATE_HOME"
+LUNA_MIN=0 LUNA_MAX=10 LUNA_RUNS_HARD_CAP=10 LUNA_ADMIT_AVAIL_MB=3328 LUNA_WORKER_PEAK_MB=512
+LUNA_CPU_TARGET=101 LUNA_CPU_SAMPLE_TTL=999 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0
+LUNA_ADMIT_PACE_S=3
+printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
+printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"
+rm -f -- "$LUNA_GATE_HOME/state/luna-admission.timestamp"
+if box_has_room 0 luna "" probe && [[ ! -e "$LUNA_GATE_HOME/state/luna-admission.timestamp" ]]; then
+  printf 'PASS a scheduler capacity probe does not consume the admission window\n'
+else
+  printf 'FAIL a scheduler capacity probe consumed the admission window: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+mkdir -p "$root/admission-results"
+admission_pids=()
+for n in 1 2; do
+  (
+    : > "$root/admission-ready-$n"
+    while [[ ! -e "$root/admission-start" ]]; do sleep 0.01; done
+    if box_has_room 0 luna; then printf 'admitted\n' > "$root/admission-results/$n"; else printf 'refused|%s\n' "$BOX_ROOM_WHY" > "$root/admission-results/$n"; fi
+  ) &
+  admission_pids+=("$!")
+done
+for n in 1 2; do
+  for _ in {1..200}; do [[ -e "$root/admission-ready-$n" ]] && break; sleep 0.01; done
+  [[ -e "$root/admission-ready-$n" ]] || { printf 'FAIL concurrent admission worker %s did not reach the start barrier\n' "$n"; failures=$((failures + 1)); }
+done
+: > "$root/admission-start"
+for pid in "${admission_pids[@]}"; do wait "$pid"; done
+admitted_count=0
+for n in 1 2; do [[ "$(cat "$root/admission-results/$n")" == admitted ]] && admitted_count=$((admitted_count + 1)); done
+if (( admitted_count == 1 )); then
+  printf 'PASS two concurrent waiters admit one worker\n'
+else
+  printf 'FAIL two concurrent waiters admitted %s workers\n' "$admitted_count"
+  failures=$((failures + 1))
+fi
+if box_has_room 0 luna; then
+  printf 'FAIL the next worker was admitted inside the pace window\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'admission pace'* ]]; then
+  printf 'PASS the next worker waits for the admission pace window\n'
+else
+  printf 'FAIL the next worker was refused for the wrong reason: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+sleep "$LUNA_ADMIT_PACE_S"
+if box_has_room 0 luna; then
+  printf 'PASS a worker is admitted after the pace window\n'
+else
+  printf 'FAIL a worker remained blocked after the pace window: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+
+LUNA_ADMIT_PACE_S=0
+worker_peak_mb() {
+  printf '512 set\n'
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=12 avg60=0 avg300=0 total=0\n' > "$LUNA_PROC_PSI_MEMORY"
+}
+printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"
+if box_has_room 0 luna; then
+  printf 'FAIL fresh memory PSI full avg10 >= 10 was admitted with avg60 zero\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'memory PSI full avg10'* && "$BOX_ROOM_WHY" == *'>= 10'* ]]; then
+  printf 'PASS fresh memory PSI full avg10 >= 10 refuses with avg60 zero\n'
+else
+  printf 'FAIL high avg10 refusal did not name its rule: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+unset -f worker_peak_mb
+
+worker_peak_mb() {
+  printf '512 set\n'
+  printf 'MemAvailable: 3000000 kB\n' > "$LUNA_PROC_MEMINFO"
+}
+printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
+printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"
+if box_has_room 0 luna; then
+  printf 'FAIL fresh MemAvailable below the admission floor was admitted\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'admission floor'* ]]; then
+  printf 'PASS fresh MemAvailable is checked against the admission floor\n'
+else
+  printf 'FAIL fresh MemAvailable refusal did not name the floor: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+unset -f worker_peak_mb
 
 (( failures == 0 )) || exit 1
