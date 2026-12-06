@@ -75,8 +75,24 @@ for wf in clean-host-install engine-tests-macos public-text; do
   concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$file")"
   grep -Fq '  group: ${{ github.workflow }}-' <<< "$concurrency" \
     || fail "$wf must group runs by workflow"
-  grep -Fq "(github.event_name == 'push' && github.ref)" <<< "$concurrency" \
-    || fail "$wf must group main pushes by ref"
+  if [[ $wf == public-text ]]; then
+    grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$concurrency" \
+      || fail 'public-text must group each main push by SHA and pull requests by number'
+    grep -q '^  pull_request:$' "$file" || fail 'public-text must use the pull_request event'
+    if grep -q 'pull_request_target' "$file"; then fail 'public-text must not use pull_request_target'; fi
+    grep -Fq 'ref: ${{ github.event.pull_request.base.sha || github.sha }}' "$file" \
+      || fail 'public-text must load guard code from the base SHA'
+    grep -q "if: github.event_name == 'pull_request'" "$file" || fail 'public-text must fetch pull request head as data'
+    grep -Fq '# shortcut: enable --require-denylist once the ZF_PUBLIC_TEXT_DENYLIST secret is set (zenoforge#3002)' "$file" \
+      || fail 'public-text must record when denylist enforcement can be enabled'
+    if grep -q 'require_denylist' "$file"; then fail 'public-text must not conditionally require the denylist'; fi
+    if grep -E 'node engine/public-text-guard\.mjs .*--require-denylist' "$file"; then fail 'public-text must not require an unavailable private denylist'; fi
+    grep -Fq 'node engine/public-text-guard.mjs --base "$BASE_SHA" --head "$HEAD_SHA"' "$file" \
+      || fail 'public-text must run the guard without requiring the denylist'
+  else
+    grep -Fq "(github.event_name == 'push' && github.ref)" <<< "$concurrency" \
+      || fail "$wf must group main pushes by ref"
+  fi
   if [[ $wf == public-text ]]; then
     expected_cancel="startsWith(github.event_name, 'pull_request')"
   else
