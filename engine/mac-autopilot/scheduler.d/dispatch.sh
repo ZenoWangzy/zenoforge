@@ -368,7 +368,7 @@ dispatch_issue_path_comment() (
 
 dispatch_issue_path_admission() {
   local AUTOPI_GH_TIMEOUT_SECONDS=20 issue="$1" unit="$2" target_repo="${REPO:-}" snapshot issue_json path_result path_count named_paths rc repo_dir
-  [[ "${target_repo,,}" == zenowangzy/zenoforge ]] || return 0
+  [[ -n "$target_repo" ]] || return 0
   repo_dir="${ZF_REPO_DIR:-${REPO_DIR:-$ROOT}}"
   if [[ -n "${DISPATCH_ISSUE_STATES:-}" && "${DISPATCH_ISSUE_STATES:-}" != '{}' ]]; then
     snapshot="$(jqf -c --arg issue "$issue" '.[$issue] // empty' <<< "$DISPATCH_ISSUE_STATES")" || snapshot=""
