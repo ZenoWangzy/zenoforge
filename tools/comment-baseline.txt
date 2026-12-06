@@ -501,7 +501,7 @@
 1	engine/mac-autopilot/scheduler.d/worker-rc75.test.sh
 33	engine/mac-autopilot/scheduler.d/worker-scope.sh
 198	engine/mac-autopilot/scheduler.sh
-303	engine/mac-autopilot/scheduler.test.sh
+300	engine/mac-autopilot/scheduler.test.sh
 2	engine/mac-autopilot/self-check-main-sync.test.sh
 3	engine/mac-autopilot/set-unit-compact-ledger.test.sh
 5	engine/mac-autopilot/size-admission-estimate.test.sh
