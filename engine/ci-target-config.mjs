@@ -2,12 +2,13 @@ import { zfEnv } from './pack-dir.mjs';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+const CI_RUNNER_USER_DEFAULT = 'vecta-ci';
 const CI_CONFIG_KEYS = Object.freeze({
   runnerPrefix: 'CI_RUNNER_PREFIX',
   runnerUser: 'CI_RUNNER_USER',
   suitesLane: 'CI_SUITES_LANE',
 });
-const CI_REQUIRED_CONFIG_KEYS = Object.freeze(['runnerPrefix', 'runnerUser', 'suitesLane']);
+const CI_REQUIRED_CONFIG_KEYS = Object.freeze(['runnerPrefix', 'suitesLane']);
 
 function targetConfigValue(key, environment) {
   return zfEnv(key, undefined, environment);
@@ -55,7 +56,7 @@ function unitEnvironment(environmentFiles, environment) {
 }
 
 export function ciTargetRunnerUser(environment = process.env) {
-  return requiredTargetValue(CI_CONFIG_KEYS.runnerUser, environment);
+  return zfEnv(CI_CONFIG_KEYS.runnerUser, CI_RUNNER_USER_DEFAULT, environment);
 }
 
 export function ciTargetConfigValue(key, environment = process.env) {

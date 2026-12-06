@@ -30,11 +30,10 @@ test('resolves CI identity from target config environment aliases', (t) => {
 test('uses configured values for the default target', () => {
   assert.deepEqual(ciTargetConfig({
     ZF_CI_RUNNER_PREFIX: 'cihost-ci',
-    ZF_CI_RUNNER_USER: 'build-runner',
     ZF_CI_SUITES_LANE: 'vecta-suites',
   }), {
     runnerPrefix: 'cihost-ci',
-    runnerUser: 'build-runner',
+    runnerUser: 'vecta-ci',
     suitesLane: 'vecta-suites',
   });
 });
@@ -42,18 +41,11 @@ test('uses configured values for the default target', () => {
 test('requires target lane configuration instead of product lane defaults', () => {
   assert.throws(() => ciTargetConfig({
     ZF_CI_RUNNER_PREFIX: 'build-ci',
-    ZF_CI_RUNNER_USER: 'build-runner',
   }), error => error instanceof Error && /CI_SUITES_LANE/.test(error.message) && !/vecta-suites/.test(error.message));
 
   assert.throws(() => ciTargetConfig({
     ZF_CI_SUITES_LANE: 'build-suites',
-    ZF_CI_RUNNER_USER: 'build-runner',
   }), error => error instanceof Error && /CI_RUNNER_PREFIX/.test(error.message) && !/cihost-ci/.test(error.message));
-
-  assert.throws(() => ciTargetConfig({
-    ZF_CI_RUNNER_PREFIX: 'build-ci',
-    ZF_CI_SUITES_LANE: 'build-suites',
-  }), error => error instanceof Error && /Missing target configuration: CI_RUNNER_USER/.test(error.message));
 });
 
 test('CLI gets target values and rejects unknown keys', (t) => {
@@ -64,7 +56,6 @@ test('CLI gets target values and rejects unknown keys', (t) => {
     PATH: process.env.PATH,
     ZF_CONFIG_ROOT: configRoot,
     ZF_CI_RUNNER_PREFIX: 'cihost-ci',
-    ZF_CI_RUNNER_USER: 'build-runner',
     ZF_CI_SUITES_LANE: 'vecta-suites',
   };
   const run = (key, environment = env) => spawnSync(process.execPath, [configScript, '--get', key], {
@@ -75,10 +66,6 @@ test('CLI gets target values and rejects unknown keys', (t) => {
   const configured = run('suitesLane', { ...env, ZF_CI_SUITES_LANE: 'lane-x' });
   assert.equal(configured.status, 0);
   assert.equal(configured.stdout, 'lane-x\n');
-
-  const configuredRunnerUser = run('runnerUser', { ...env, ZF_CI_RUNNER_USER: 'configured-runner' });
-  assert.equal(configuredRunnerUser.status, 0);
-  assert.equal(configuredRunnerUser.stdout, 'configured-runner\n');
 
   const defaulted = run('suitesLane');
   assert.equal(defaulted.status, 0);
@@ -94,11 +81,6 @@ test('CLI gets target values and rejects unknown keys', (t) => {
   assert.ok(missingRunner.status > 0);
   assert.match(missingRunner.stderr, /CI_RUNNER_PREFIX/);
 
-  const { ZF_CI_RUNNER_USER, ...withoutRunnerUser } = env;
-  const missingRunnerUser = run('runnerUser', withoutRunnerUser);
-  assert.ok(missingRunnerUser.status > 0);
-  assert.match(missingRunnerUser.stderr, /Missing target configuration: CI_RUNNER_USER/);
-
   assert.ok(run('unknown').status > 0);
 });
 
@@ -110,7 +92,6 @@ test('CLI reports every missing required target value', (t) => {
     PATH: process.env.PATH,
     ZF_CONFIG_ROOT: configRoot,
     ZF_CI_RUNNER_PREFIX: 'cihost-ci',
-    ZF_CI_RUNNER_USER: 'build-runner',
     ZF_CI_SUITES_LANE: 'vecta-suites',
   };
   const run = environment => spawnSync(process.execPath, [configScript, '--check-required'], {
@@ -119,9 +100,9 @@ test('CLI reports every missing required target value', (t) => {
   });
 
   assert.equal(run(env).status, 0);
-  const missing = run({ ...env, ZF_CI_RUNNER_PREFIX: '', ZF_CI_RUNNER_USER: '', ZF_CI_SUITES_LANE: '' });
+  const missing = run({ ...env, ZF_CI_RUNNER_PREFIX: '', ZF_CI_SUITES_LANE: '' });
   assert.equal(missing.status, 1);
-  assert.equal(missing.stderr, 'Missing target configuration: CI_RUNNER_PREFIX, CI_RUNNER_USER, CI_SUITES_LANE\n');
+  assert.equal(missing.stderr, 'Missing target configuration: CI_RUNNER_PREFIX, CI_SUITES_LANE\n');
 });
 
 test('CLI resolves required target values from ordered files and the process environment', (t) => {
@@ -134,7 +115,6 @@ test('CLI resolves required target values from ordered files and the process env
     PATH: process.env.PATH,
     ZF_CONFIG_ROOT: configRoot,
     TARGET_CI_RUNNER_PREFIX: 'caller-ci',
-    TARGET_CI_RUNNER_USER: 'caller-runner',
     TARGET_CI_SUITES_LANE: 'caller-suites',
   };
   const run = (files, environment = env) => spawnSync(process.execPath, [configScript, '--check-required', ...files], {
@@ -142,15 +122,15 @@ test('CLI resolves required target values from ordered files and the process env
     env: environment,
   });
 
-  writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX="unit-ci"\nTARGET_CI_RUNNER_USER="unit-runner"\n');
+  writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX="unit-ci"\n');
   assert.equal(run([unitEnvironmentFile]).status, 0);
 
-  writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX="unit-ci"\nTARGET_CI_RUNNER_USER="unit-runner"\n');
+  writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX="unit-ci"\n');
   writeFileSync(deployEnvironmentFile, 'export TARGET_CI_SUITES_LANE="deploy-suites"\n');
   const withoutProcessValues = { PATH: process.env.PATH, ZF_CONFIG_ROOT: configRoot };
   assert.equal(run([unitEnvironmentFile, deployEnvironmentFile], withoutProcessValues).status, 0);
 
-  writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX=unit-ci\nTARGET_CI_RUNNER_USER=unit-runner\nTARGET_CI_SUITES_LANE=unit-suites\n');
+  writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX=unit-ci\nTARGET_CI_SUITES_LANE=unit-suites\n');
   writeFileSync(deployEnvironmentFile, 'export TARGET_CI_SUITES_LANE=""\n');
   const laterMissing = run([unitEnvironmentFile, deployEnvironmentFile], withoutProcessValues);
   assert.equal(laterMissing.status, 1);
