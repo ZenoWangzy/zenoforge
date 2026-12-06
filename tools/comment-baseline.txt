@@ -168,7 +168,7 @@
 13	engine/intake-priority-overlay.test.sh
 23	engine/intake-priority.sh
 2	engine/issue-pipeline-census-size.test.sh
-10	engine/issue-pipeline-maintenance-budget.test.sh
+9	engine/issue-pipeline-maintenance-budget.test.sh
 40	engine/issue-pipeline-slices.sh
 501	engine/issue-pipeline.sh
 90	engine/issue-pipeline.test.sh
