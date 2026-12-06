@@ -10,19 +10,24 @@ release_dir="$(cd -L "$script_dir/.." && pwd -L)"
 overlay_dir="${ZF_SKILL_OVERLAY_DIR:-}"
 while (( $# )); do
   case "$1" in
+    --release-dir)
+      (( $# >= 2 )) || { echo 'usage: sync-downstream-skills.sh [--release-dir DIR] [--overlay-dir DIR]' >&2; exit 2; }
+      release_dir="$2"
+      shift 2
+      ;;
     --overlay-dir)
-      (( $# >= 2 )) || { echo 'usage: sync-downstream-skills.sh [--overlay-dir DIR]' >&2; exit 2; }
+      (( $# >= 2 )) || { echo 'usage: sync-downstream-skills.sh [--release-dir DIR] [--overlay-dir DIR]' >&2; exit 2; }
       overlay_dir="$2"
       shift 2
       ;;
     *)
-      echo 'usage: sync-downstream-skills.sh [--overlay-dir DIR]' >&2
+      echo 'usage: sync-downstream-skills.sh [--release-dir DIR] [--overlay-dir DIR]' >&2
       exit 2
       ;;
   esac
 done
 
-release_dir="$(CDPATH= cd -L "$release_dir" 2>/dev/null && pwd -L)" || { echo 'sync-downstream-skills: release directory is unavailable' >&2; exit 1; }
+[[ -d "$release_dir" ]] || { echo 'sync-downstream-skills: release directory is unavailable' >&2; exit 1; }
 [[ -d "$release_dir/.agents/skills" && -f "$release_dir/.agents/matt-skills.manifest.json" ]] || { echo 'sync-downstream-skills: Matt skill source or pin manifest is missing' >&2; exit 1; }
 [[ -d "$release_dir/engine/vendor/pstack/skills" && -f "$release_dir/engine/vendor/pstack/UPSTREAM" && -f "$release_dir/engine/vendor/pstack/plugin.json" ]] || { echo 'sync-downstream-skills: pstack source or pin metadata is missing' >&2; exit 1; }
 [[ -f "$release_dir/engine/vendor/ub-mode/SKILL.md" ]] || { echo 'sync-downstream-skills: ub-mode source is missing' >&2; exit 1; }
