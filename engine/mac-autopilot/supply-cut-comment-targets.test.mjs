@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -11,12 +11,24 @@ test('supply cut skips only comment proposals whose named lines are excluded by 
   t.after(() => rmSync(root, {recursive: true, force: true}));
   mkdirSync(join(root, 'engine'), {recursive: true});
   const target = '# Incident 2026-11-09: fixture history';
+  const tsTarget = 'Incident 2026-11-09: fixture history';
   const heredocSource = `cat <<'NOTE'\n${target}\nNOTE\nprintf '%s\\n' done\n`;
   const commentSource = `${target}\nprintf '%s\\n' done\n`;
   const mixedSource = `cat <<'NOTE'\n${target}\nNOTE\n${target}\nprintf '%s\\n' done\n`;
+  const directiveSource = '# shellcheck disable=SC2086\nprintf "$value"\n';
+  const ambiguousSource = `const first = 'one target'; /* two target */\nconst second = 'two target'; /* one target */\n`;
+  const multilineCommentSource = `/*\n * ${tsTarget}\n */\nconst done = true;\n`;
+  const sharedScannerSource = '// scanner kind\n';
   writeFileSync(join(root, 'engine', 'heredoc.sh'), heredocSource);
   writeFileSync(join(root, 'engine', 'comment.sh'), commentSource);
   writeFileSync(join(root, 'engine', 'mixed.sh'), mixedSource);
+  writeFileSync(join(root, 'engine', 'directive.sh'), directiveSource);
+  writeFileSync(join(root, 'engine', 'ambiguous.mjs'), ambiguousSource);
+  writeFileSync(join(root, 'engine', 'multiline.mjs'), multilineCommentSource);
+  writeFileSync(join(root, 'engine', 'shared.mjs'), sharedScannerSource);
+  symlinkSync('shared.mjs', join(root, 'engine', 'shared.sh'));
+  writeFileSync(join(root, 'engine', 'unparseable.sh'), 'if then\n');
+  mkdirSync(join(root, 'engine', 'directory.sh'));
   const shellComment = ratchetComments('sh', mixedSource).find(({line}) => line === 4);
   assert.equal(shellComment.text.startsWith('#'), false);
   assert.equal(shellComment.text, target.slice(1));
@@ -49,6 +61,47 @@ test('supply cut skips only comment proposals whose named lines are excluded by 
     `## Comment targets\n- \`engine/heredoc.sh:2\`\n\n`,
     '',
   );
+  const multilineCommentProposal = proposal(
+    'Keep the real multiline TypeScript comment target',
+    'engine/multiline.mjs',
+    2,
+    `! rg -Fq '${tsTarget}' engine/multiline.mjs`,
+  );
+  const directiveProposal = proposal(
+    'Keep a source comment directive target',
+    'engine/directive.sh',
+    1,
+    `! rg -Fq 'shellcheck disable=SC2086' engine/directive.sh`,
+  );
+  const ambiguousProposal = proposal(
+    'Keep ambiguous same-file target Judges',
+    'engine/ambiguous.mjs',
+    1,
+    `! rg -Fq 'one target' engine/ambiguous.mjs && ! rg -Fq 'two target' engine/ambiguous.mjs`,
+  );
+  ambiguousProposal.body = ambiguousProposal.body.replace(
+    '- `engine/ambiguous.mjs:1`',
+    '- `engine/ambiguous.mjs:1`\n- `engine/ambiguous.mjs:2`',
+  );
+  const shellSymlinkProposal = proposal(
+    'Drop data through shell symlink',
+    'engine/shared.sh',
+    1,
+    `! rg -Fq '// scanner kind' engine/shared.sh`,
+  );
+  const typescriptSymlinkProposal = proposal(
+    'Keep a comment through the TypeScript symlink',
+    'engine/shared.mjs',
+    1,
+    `! rg -Fq '// scanner kind' engine/shared.mjs`,
+  );
+  const unreadableProposal = proposal('Keep an unreadable target', 'engine/directory.sh', 1);
+  const unparseableProposal = proposal(
+    'Keep an unparseable target',
+    'engine/unparseable.sh',
+    1,
+    `! rg -Fq 'if then' engine/unparseable.sh`,
+  );
   const tickets = filterCommentRemovalTickets(root, [
     proposal('Drop the heredoc-only target', 'engine/heredoc.sh', 2),
     proposal('Keep the real shell comment target', 'engine/comment.sh', 1),
@@ -66,6 +119,13 @@ test('supply cut skips only comment proposals whose named lines are excluded by 
     expandedPatternProposal,
     unspacedNegationProposal,
     missingTargetProposal,
+    multilineCommentProposal,
+    directiveProposal,
+    ambiguousProposal,
+    shellSymlinkProposal,
+    typescriptSymlinkProposal,
+    unreadableProposal,
+    unparseableProposal,
   ]);
   assert.deepEqual(tickets.map(({title}) => title), [
     'Keep the real shell comment target',
@@ -79,5 +139,11 @@ test('supply cut skips only comment proposals whose named lines are excluded by 
     'Keep a double-quoted Judge',
     'Keep an unspaced negation Judge',
     'Keep a proposal without line targets',
+    'Keep the real multiline TypeScript comment target',
+    'Keep a source comment directive target',
+    'Keep ambiguous same-file target Judges',
+    'Keep a comment through the TypeScript symlink',
+    'Keep an unreadable target',
+    'Keep an unparseable target',
   ]);
 });

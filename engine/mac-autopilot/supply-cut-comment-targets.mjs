@@ -1,7 +1,7 @@
 import {appendFileSync, readFileSync, realpathSync} from 'node:fs';
 import {isAbsolute, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {ratchetComments, sourceCommentKind} from '../../tools/source-comments.mjs';
+import {sourceCommentKind, sourceComments} from '../../tools/source-comments.mjs';
 
 const commentRemoval = /\bdelete-comment\b|\bcomment-removal\b|\bcomment-only\b|comment-ratchet\.mjs\s+--proof|\b(?:remove|delete|strip)\b[\s\S]{0,120}\bcomments?\b|\bcomments?\b[\s\S]{0,120}\b(?:remove|delete|strip)\b/i;
 
@@ -68,20 +68,19 @@ function lineMatcher({flags, pattern}) {
 function scanTargetFile(repository, path, scans) {
   const kind = sourceCommentKind(path);
   if (!kind || isAbsolute(path) || path.split(/[\\/]/).includes('..')) return null;
-  let file;
   try {
-    file = realpathSync(resolve(repository, path));
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw error;
+    const file = realpathSync(resolve(repository, path));
+    const filePath = relative(repository, file);
+    if (filePath === '..' || filePath.startsWith(`..${sep}`) || isAbsolute(filePath)) return null;
+    const cacheKey = `${kind}:${file}`;
+    if (!scans.has(cacheKey)) {
+      const source = readFileSync(file, 'utf8');
+      scans.set(cacheKey, {kind, lines: source.split(/\r?\n/), comments: sourceComments(kind, source)});
+    }
+    return scans.get(cacheKey);
+  } catch {
+    return null;
   }
-  const filePath = relative(repository, file);
-  if (filePath === '..' || filePath.startsWith(`..${sep}`) || isAbsolute(filePath)) return null;
-  if (!scans.has(file)) {
-    const source = readFileSync(file, 'utf8');
-    scans.set(file, {kind, lines: source.split(/\r?\n/), comments: ratchetComments(kind, source)});
-  }
-  return scans.get(file);
 }
 
 function targetLinesAreData(repository, targets, targetLines, scans) {
@@ -93,24 +92,28 @@ function targetLinesAreData(repository, targets, targetLines, scans) {
     if (!scanned) return null;
     files.set(target.path, scanned);
     const named = targetLines.filter(({path}) => path === target.path);
-    if (!named.some(({line}) => matcher(scanned.lines[line - 1] ?? ''))) return null;
+    if (named.filter(({line}) => matcher(scanned.lines[line - 1] ?? '')).length !== 1) return null;
   }
 
-  const commentLinesByPath = new Map();
   for (const {path, line} of targetLines) {
     const scanned = files.get(path) ?? scanTargetFile(repository, path, scans);
     if (!scanned) return null;
     files.set(path, scanned);
-    const matchers = targets.filter((target) => target.path === path).map(lineMatcher);
-    if (!matchers.length || !matchers.some((matcher) => matcher?.(scanned.lines[line - 1] ?? ''))) return null;
-    if (!commentLinesByPath.has(path)) {
-      commentLinesByPath.set(path, new Set(scanned.comments.filter(({text}) => {
-        const commentText = scanned.kind === 'sh' ? `#${text}` : text;
-        return matchers.some((matcher) => matcher?.(commentText));
-      }).map(({line: commentLine}) => commentLine)));
-    }
+    const lineText = scanned.lines[line - 1] ?? '';
+    const matchers = targets.filter((target) => target.path === path)
+      .map(lineMatcher)
+      .filter((matcher) => matcher?.(lineText));
+    if (matchers.length !== 1) return null;
+    const [matcher] = matchers;
+    const isComment = scanned.comments.some(({line: commentLine, text}) =>
+      text.split(/\r\n?|\n/).some((commentText, offset) => {
+        if (commentLine + offset !== line) return false;
+        const sourceText = scanned.kind === 'sh' ? `#${commentText}` : commentText;
+        return matcher(sourceText);
+      }));
+    if (isComment) return false;
   }
-  return targetLines.every(({path, line}) => !commentLinesByPath.get(path).has(line));
+  return true;
 }
 
 export function filterCommentRemovalTickets(root, tickets) {
