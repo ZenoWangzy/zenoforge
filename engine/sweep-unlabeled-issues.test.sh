@@ -387,8 +387,6 @@ unlabeled_line="$(grep -nF 'sweep_unlabeled_issues' <<< "$maintenance_fn" | head
 assert_eq "post-dispatch maintenance recovers reopened issues before unlabeled sweep" true \
   "$([[ -n "$reopen_line" && -n "$unlabeled_line" && "$reopen_line" -lt "$unlabeled_line" ]] && echo true || echo false)"
 
-# 2026-09-27: one failed founder-test re-read (gateway 504) aborted the whole
-# scheduler tick. A read failure must skip that issue, not fail the list.
 candidates='[{"number":7201,"state":"OPEN","labels":[{"name":"ready-for-agent"}],"author":{"login":"maintainer"},"title":"Maintainer repro","body":"repro"},{"number":7202,"state":"OPEN","labels":[{"name":"ready-for-agent"}],"author":{"login":"other"},"title":"Other","body":"x"}]'
 mkdir -p "$TEST_HOME/failing-gh"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "Gateway Timeout" >&2; exit 1' >"$TEST_HOME/failing-gh/gh"
