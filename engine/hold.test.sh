@@ -35,7 +35,7 @@ case "$command:$subcommand" in
         if [[ "$subcommand" =~ /issues/([0-9]+)/dependencies/blocked_by$ ]]; then
           number="${BASH_REMATCH[1]}"
           if [ -f "$FAKE_GH_ROOT/blocker-replacement-$number.json" ]; then
-            cp "$FAKE_GH_ROOT/blocker-replacement-$number.json" "$AGENT_HOME/state/$number.json"
+            cp "$FAKE_GH_ROOT/blocker-replacement-$number.json" "$ZF_ISSUE_STATE_DIR/$number.json"
             rm "$FAKE_GH_ROOT/blocker-replacement-$number.json"
           fi
         fi
@@ -58,7 +58,7 @@ case "$command:$subcommand" in
             exit 1
           fi
           if [ -f "$FAKE_GH_ROOT/replacement-$number.json" ]; then
-            cp "$FAKE_GH_ROOT/replacement-$number.json" "$AGENT_HOME/state/$number.json"
+            cp "$FAKE_GH_ROOT/replacement-$number.json" "$ZF_ISSUE_STATE_DIR/$number.json"
             rm "$FAKE_GH_ROOT/replacement-$number.json"
           fi
           jq -c '{number, title:(.title // "t"), body:(.body // ""), state:(.state | ascii_downcase), state_reason:(.stateReason | if type == "string" then ascii_downcase else null end), closed_at:.closedAt, labels:(.labels // []), user:{login:"x"}}' "$FAKE_GH_ROOT/issues/$number.json"
@@ -92,7 +92,7 @@ case "$command:$subcommand" in
       exit 1
     fi
     if [ -f "$FAKE_GH_ROOT/replacement-$number.json" ]; then
-      cp "$FAKE_GH_ROOT/replacement-$number.json" "$AGENT_HOME/state/$number.json"
+      cp "$FAKE_GH_ROOT/replacement-$number.json" "$ZF_ISSUE_STATE_DIR/$number.json"
       rm "$FAKE_GH_ROOT/replacement-$number.json"
     fi
     cat "$FAKE_GH_ROOT/issues/$number.json"
@@ -107,7 +107,7 @@ case "$command:$subcommand" in
       if [[ " $* " =~ \ --head\ agent/issue-([0-9]+)\  ]]; then
         number="${BASH_REMATCH[1]}"
         if [ -f "$FAKE_GH_ROOT/merged-replacement-$number.json" ]; then
-          cp "$FAKE_GH_ROOT/merged-replacement-$number.json" "$AGENT_HOME/state/$number.json"
+          cp "$FAKE_GH_ROOT/merged-replacement-$number.json" "$ZF_ISSUE_STATE_DIR/$number.json"
           rm "$FAKE_GH_ROOT/merged-replacement-$number.json"
         fi
       fi
@@ -184,7 +184,7 @@ LAST_STATUS=0
 reset_fixture() {
   rm -rf -- "$FAKE_GH_ROOT" "$AGENT_HOME/state" "$AGENT_HOME/locks" "$AGENT_HOME/night" "$AGENT_HOME/logs" "$AGENT_HOME/land-queue" "$ZF_WORKTREE_ROOT" "$A"
   rm -f -- "$AGENT_HOME/supervisor-inbox"
-  mkdir -p "$FAKE_GH_ROOT/issues" "$AGENT_HOME/state" "$AGENT_HOME/locks" "$AGENT_HOME/night" "$ZF_WORKTREE_ROOT" "$A"
+  mkdir -p "$FAKE_GH_ROOT/issues" "$ZF_ISSUE_STATE_DIR" "$AGENT_HOME/locks" "$AGENT_HOME/night" "$ZF_WORKTREE_ROOT" "$A"
   : > "$AGENT_HOME/supervisor-inbox"
   FAKE_PR_LIST_RESPONSE='[]'
   unset FAKE_HOLD_OPEN_PRS FAKE_HOLD_MERGED_PRS FAKE_HOLD_PR_CHECKS FAKE_HOLD_PR_CHECKS_STATUS FAKE_HOLD_ISSUE_LIST_FAILURE FAKE_HOLD_VIEW_FAILURES FAKE_GH_VIEW_FAILURES FAKE_HOLD_EDIT_FAILURE FAKE_HOLD_COMMENT_FAILURE FAKE_OPS_BLOCKER_IDS
@@ -207,10 +207,10 @@ write_state() {
       | .hold.created_at //= (now | todate)
       | .hold.durable_record = true
     else . end
-  ' <<< "$2" > "$AGENT_HOME/state/$1.json"
+  ' <<< "$2" > "$ZF_ISSUE_STATE_DIR/$1.json"
 }
 write_state_unmarked() {
-  printf '%s\n' "$2" > "$AGENT_HOME/state/$1.json"
+  printf '%s\n' "$2" > "$ZF_ISSUE_STATE_DIR/$1.json"
 }
 run_sweep() {
   if bash "$SCRIPT_DIR/hold.sh" --sweep > "$test_env_root/hold.out" 2>&1; then LAST_STATUS=0; else LAST_STATUS=$?; cat "$test_env_root/hold.out" >&2; fi
@@ -542,10 +542,10 @@ test_time_waiting_supervisor_hold_is_untouched() {
   write_issue 4122 '[{"name":"on-hold"}]' '[]' 'await recurrence'
   write_state 4122 "$(jq -cn --arg created "$now" '{state:"on-hold",hold:{holder:"supervisor",kind:"await-recurrence",created_at:$created,release_condition:"recurrence evidence",expires_at:(now+604800|todate)}}')"
   before_issue="$(jq -S '.' "$FAKE_GH_ROOT/issues/4122.json")"
-  before_state="$(jq -S '.' "$AGENT_HOME/state/4122.json")"
+  before_state="$(jq -S '.' "$ZF_ISSUE_STATE_DIR/4122.json")"
   supervisor_hold_sweep 4122
   assert_eq "time-waiting hold leaves issue untouched" "$before_issue" "$(jq -S '.' "$FAKE_GH_ROOT/issues/4122.json")"
-  assert_eq "time-waiting hold leaves state untouched" "$before_state" "$(jq -S '.' "$AGENT_HOME/state/4122.json")"
+  assert_eq "time-waiting hold leaves state untouched" "$before_state" "$(jq -S '.' "$ZF_ISSUE_STATE_DIR/4122.json")"
   assert_eq "time-waiting hold creates no inbox alert" '' "$(cat "$AGENT_HOME/supervisor-inbox" 2>/dev/null || true)"
 }
 
@@ -618,8 +618,8 @@ test_durable_waits_are_distinct_from_missing_and_expired_owners() {
   rows="$(supervisor_holds_snapshot 4163 "$now" "$prs")"
   assert_eq "failed PR does not get hidden as a wait" none "$(jq -r '.[0].owner' <<< "$rows")"
 
-  jq --arg past "$past" '.hold.expires_at=$past' "$AGENT_HOME/state/4161.json" > "$AGENT_HOME/state/4161.json.tmp"
-  mv "$AGENT_HOME/state/4161.json.tmp" "$AGENT_HOME/state/4161.json"
+  jq --arg past "$past" '.hold.expires_at=$past' "$ZF_ISSUE_STATE_DIR/4161.json" > "$ZF_ISSUE_STATE_DIR/4161.json.tmp"
+  mv "$ZF_ISSUE_STATE_DIR/4161.json.tmp" "$ZF_ISSUE_STATE_DIR/4161.json"
   rows="$(supervisor_holds_snapshot 4161 "$now")"
   assert_eq "expired dependency hold returns to missing-owner alert state" none "$(jq -r '.[0].owner' <<< "$rows")"
 }
@@ -665,7 +665,7 @@ test_expired_hold_restores_original_stage() {
   now="$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)"
   write_issue 4101 '[{"name":"on-hold"}]' '[]' 'plain title'
   write_state 4101 "$(jq -cn --arg expires "$now" '{state:"on-hold",state_changed_from:"ready-for-agent",hold:{holder:"agent-red",release_condition:"review window finishes",expires_at:$expires,stage_before:"ready-for-agent",kind:"hotfix-lane"}}')"
-  created="$(jq -r '.hold.created_at' "$AGENT_HOME/state/4101.json")"
+  created="$(jq -r '.hold.created_at' "$ZF_ISSUE_STATE_DIR/4101.json")"
   run_sweep
   assert_eq "expired hold sweep succeeds" 0 "$LAST_STATUS"
   labels="$(jq -r '[.labels[].name] | join(",")' "$FAKE_GH_ROOT/issues/4101.json")"
@@ -870,11 +870,11 @@ test_closed_hold_read_failure_preserves_evidence() {
   mv "$FAKE_GH_ROOT/issues/4197.tmp" "$FAKE_GH_ROOT/issues/4197.json"
   write_state 4197 '{"state":"on-hold","hold":{"holder":"manual","release_condition":"review","expires_at":"2026-10-12T00:00:00Z","stage_before":"ready-for-human"}}'
   before_issue="$(jq -S '.' "$FAKE_GH_ROOT/issues/4197.json")"
-  before_state="$(jq -S '.' "$AGENT_HOME/state/4197.json")"
+  before_state="$(jq -S '.' "$ZF_ISSUE_STATE_DIR/4197.json")"
   FAKE_GH_VIEW_FAILURES=4197 run_sweep
   assert_eq "failed GitHub read fails the sweep" 1 "$LAST_STATUS"
   assert_eq "failed GitHub read leaves closed issue untouched" "$before_issue" "$(jq -S '.' "$FAKE_GH_ROOT/issues/4197.json")"
-  assert_eq "failed GitHub read preserves local hold evidence" "$before_state" "$(jq -S '.' "$AGENT_HOME/state/4197.json")"
+  assert_eq "failed GitHub read preserves local hold evidence" "$before_state" "$(jq -S '.' "$ZF_ISSUE_STATE_DIR/4197.json")"
   assert_contains "failed read is reported without provider response data" "$(cat "$test_env_root/hold.out")" \
     'could not inspect state-only held #4197; leaving state untouched'
   assert_not_contains "failed read output omits credential sentinel" "$(cat "$test_env_root/hold.out")" 'token='
@@ -886,7 +886,7 @@ test_unreadable_issue_refuses_hold_restore_and_requeue() {
   write_issue 4180 '[{"name":"on-hold"}]' '[]' 'unreadable issue'
   write_state 4180 '{"state":"on-hold","hold":{"holder":"supervisor","kind":"external-deliverable"}}'
   before_issue="$(jq -S '.' "$FAKE_GH_ROOT/issues/4180.json")"
-  before_state="$(jq -S '.' "$AGENT_HOME/state/4180.json")"
+  before_state="$(jq -S '.' "$ZF_ISSUE_STATE_DIR/4180.json")"
   export FAKE_GH_VIEW_FAILURES=4180
   status=0; scheduler_requeue_issue 4180 'unreadable' 2>/dev/null || status=$?
   assert_eq "requeue refuses an issue it cannot read" 1 "$status"
@@ -897,7 +897,7 @@ test_unreadable_issue_refuses_hold_restore_and_requeue() {
   assert_eq "hold refuses an issue it cannot read" 1 "$LAST_STATUS"
   assert_contains "hold names the failed read" "$(cat "$test_env_root/hold.out")" 'could not inspect #4180 before applying hold'
   assert_eq "unreadable issue is not edited or commented" "$before_issue" "$(jq -S '.' "$FAKE_GH_ROOT/issues/4180.json")"
-  assert_eq "unreadable issue keeps its local state" "$before_state" "$(jq -S '.' "$AGENT_HOME/state/4180.json")"
+  assert_eq "unreadable issue keeps its local state" "$before_state" "$(jq -S '.' "$ZF_ISSUE_STATE_DIR/4180.json")"
   assert_not_contains "no write follows a failed read" "$(cat "$FAKE_GH_LOG")" 'edit 4180'
   unset FAKE_GH_VIEW_FAILURES
 }
@@ -909,11 +909,11 @@ test_unexpired_hold_is_untouched() {
   write_issue 4102 '[{"name":"on-hold"}]' '[]'
   write_state 4102 "$(jq -cn --arg expires "$expiry" '{state:"on-hold",hold:{holder:"agent-blue",release_condition:"approval arrives",expires_at:$expires,stage_before:"needs-advisor"}}')"
   before_issue="$(jq -S '.' "$FAKE_GH_ROOT/issues/4102.json")"
-  before_state="$(jq -S '.' "$AGENT_HOME/state/4102.json")"
+  before_state="$(jq -S '.' "$ZF_ISSUE_STATE_DIR/4102.json")"
   run_sweep
   assert_eq "unexpired hold sweep succeeds" 0 "$LAST_STATUS"
   assert_eq "unexpired issue is unchanged" "$before_issue" "$(jq -S '.' "$FAKE_GH_ROOT/issues/4102.json")"
-  assert_eq "unexpired hold state is unchanged" "$before_state" "$(jq -S '.' "$AGENT_HOME/state/4102.json")"
+  assert_eq "unexpired hold state is unchanged" "$before_state" "$(jq -S '.' "$ZF_ISSUE_STATE_DIR/4102.json")"
   assert_eq "unexpired hold causes no GitHub mutations" 0 "$(grep -Ec '^(edit|comment) ' "$FAKE_GH_LOG" || true)"
 }
 
@@ -1097,7 +1097,7 @@ test_replaced_hold_is_not_released_or_notified() {
   # sampled the hold -- between its read and the handoff's own re-validation.
   hold_sweep_age_notice() {
     if [ -f "$FAKE_GH_ROOT/replacement-$1.json" ]; then
-      cp "$FAKE_GH_ROOT/replacement-$1.json" "$AGENT_HOME/state/$1.json"
+      cp "$FAKE_GH_ROOT/replacement-$1.json" "$ZF_ISSUE_STATE_DIR/$1.json"
       rm "$FAKE_GH_ROOT/replacement-$1.json"
     fi
     return 0
@@ -1113,7 +1113,7 @@ test_replaced_hold_is_not_released_or_notified() {
       jq -n --arg wt "$ZF_WORKTREE_ROOT/hand-4117" '{ticket:"00000000000000004117",owner:"hand-4117",worktree:$wt,state:"queued"}' > "$AGENT_HOME/land-queue/requests/00000000000000004117.json"
     fi
     jq '.hold={holder:"supervisor",kind:"manual",release_condition:"new decision",created_at:(now|todate),expires_at:(now+86400|todate),stage_before:"ready-for-agent",durable_record:true}' \
-      "$AGENT_HOME/state/4117.json" > "$FAKE_GH_ROOT/replacement-4117.json"
+      "$ZF_ISSUE_STATE_DIR/4117.json" > "$FAKE_GH_ROOT/replacement-4117.json"
     # Drive the sweep in-process so the replacement lands inside the race window
     # the override above targets; `hold.sh --sweep` runs this same function.
     if hold_sweep > "$test_env_root/hold.out" 2>&1; then LAST_STATUS=0; else LAST_STATUS=$?; cat "$test_env_root/hold.out" >&2; fi
@@ -1136,7 +1136,7 @@ test_supervisor_snapshot_does_not_release_replacement() {
   write_issue 4118 '[{"name":"on-hold"}]' '[]' 'hold changed after snapshot'
   write_state 4118 "$(jq -cn --arg created "$created" '{state:"on-hold",hold:{holder:"supervisor",kind:"external-deliverable",release_condition:"old work",created_at:$created,expires_at:(now+3600|todate),stage_before:"ready-for-agent"}}')"
   jq '.hold.release_condition="new work" | .hold.created_at=(now|todate) | .hold.expires_at=(now+86400|todate)' \
-    "$AGENT_HOME/state/4118.json" > "$FAKE_GH_ROOT/blocker-replacement-4118.json"
+    "$ZF_ISSUE_STATE_DIR/4118.json" > "$FAKE_GH_ROOT/blocker-replacement-4118.json"
   supervisor_hold_sweep 4118
   state="$(state_read 4118)"
   assert_eq "supervisor snapshot preserves replacement" 'new work' "$(jq -r .hold.release_condition <<< "$state")"
@@ -1151,7 +1151,7 @@ test_merged_hold_does_not_release_replacement() {
   write_issue 4119 '[{"name":"on-hold"}]' '[]' 'merged while hold changes'
   write_state 4119 "$(jq -cn --arg created "$created" '{state:"on-hold",hold:{holder:"supervisor",kind:"guarded-recut-repeat",release_condition:"old work",created_at:$created,expires_at:(now+86400|todate),stage_before:"ready-for-agent"}}')"
   jq '.hold={holder:"supervisor",kind:"ops-acceptance-after-release",release_condition:"verify new deployment",created_at:(now|todate),expires_at:(now+86400|todate),stage_before:"awaiting-release",durable_record:true}' \
-    "$AGENT_HOME/state/4119.json" > "$FAKE_GH_ROOT/merged-replacement-4119.json"
+    "$ZF_ISSUE_STATE_DIR/4119.json" > "$FAKE_GH_ROOT/merged-replacement-4119.json"
   export FAKE_HOLD_MERGED_PRS='[{"number":44119,"headRefName":"agent/issue-4119","baseRefName":"main","state":"MERGED","mergedAt":"2026-10-28T00:00:00Z"}]'
   supervisor_hold_sweep 4119 || status=$?
   assert_eq "merged reconciliation rejects replacement hold" 1 "$status"
@@ -1165,13 +1165,13 @@ test_mark_awaiting_release_rejects_replacement_hold() {
   reset_fixture
   write_issue 4122 '[{"name":"on-hold"}]' '[]' 'release transition race'
   write_state 4122 '{"state":"on-hold","hold":{"holder":"supervisor","kind":"guarded-recut-repeat","release_condition":"old work"}}'
-  expected="$(jq -c .hold "$AGENT_HOME/state/4122.json")"
+  expected="$(jq -c .hold "$ZF_ISSUE_STATE_DIR/4122.json")"
   jq '.hold={holder:"supervisor",kind:"ops-acceptance-after-release",release_condition:"verify new deployment",created_at:(now|todate),expires_at:(now+86400|todate),stage_before:"awaiting-release",durable_record:true}' \
-    "$AGENT_HOME/state/4122.json" > "$AGENT_HOME/state/4122.tmp"
-  mv "$AGENT_HOME/state/4122.tmp" "$AGENT_HOME/state/4122.json"
+    "$ZF_ISSUE_STATE_DIR/4122.json" > "$ZF_ISSUE_STATE_DIR/4122.tmp"
+  mv "$ZF_ISSUE_STATE_DIR/4122.tmp" "$ZF_ISSUE_STATE_DIR/4122.json"
   mark_awaiting_release 4122 44122 "$expected" || status=$?
   assert_eq "merged transition rejects replacement hold" 1 "$status"
-  assert_eq "merged transition preserves ops hold" ops-acceptance-after-release "$(jq -r .hold.kind "$AGENT_HOME/state/4122.json")"
+  assert_eq "merged transition preserves ops hold" ops-acceptance-after-release "$(jq -r .hold.kind "$ZF_ISSUE_STATE_DIR/4122.json")"
   assert_eq "merged transition keeps on-hold label" true "$(jq -r 'any(.labels[]; .name=="on-hold")' "$FAKE_GH_ROOT/issues/4122.json")"
 }
 
@@ -1180,19 +1180,19 @@ test_pipeline_close_does_not_close_replacement_hold() (
   reset_fixture
   write_issue 4120 '[{"name":"on-hold"}]' '[]' 'pipeline close race'
   write_state 4120 "$(jq -cn --arg sha "$(printf '%040x' 20)" '{state:"on-hold",pipeline_system:{enabled:true,commit_sha:$sha},hold:{holder:"supervisor",kind:"guarded-recut-repeat",release_condition:"old work",expires_at:(now+86400|todate),stage_before:"ready-for-agent"}}')"
-  expected="$(jq -c .hold "$AGENT_HOME/state/4120.json")"
+  expected="$(jq -c .hold "$ZF_ISSUE_STATE_DIR/4120.json")"
   issue_closure_evidence_valid() { return 0; }
   web_advisor_provider_clear_job_state() { return 0; }
   gh() { if [[ "$1 $2" == 'issue view' ]]; then printf 'OPEN\n'; else return 1; fi; }
   guarded_issue_comment() {
     jq '.hold={holder:"supervisor",kind:"ops-acceptance-after-release",release_condition:"verify new deployment",created_at:(now|todate),expires_at:(now+86400|todate),stage_before:"awaiting-release",durable_record:true}' \
-      "$AGENT_HOME/state/4120.json" > "$AGENT_HOME/state/4120.tmp"
-    mv "$AGENT_HOME/state/4120.tmp" "$AGENT_HOME/state/4120.json"
+      "$ZF_ISSUE_STATE_DIR/4120.json" > "$ZF_ISSUE_STATE_DIR/4120.tmp"
+    mv "$ZF_ISSUE_STATE_DIR/4120.tmp" "$ZF_ISSUE_STATE_DIR/4120.json"
   }
   guarded_write() { printf 'close\n' >> "$close_log"; }
   conclude_run 4120 pipeline-system 'merged' "" "$expected" || status=$?
   [[ "$status" == 1 && ! -s "$close_log" ]] || { echo 'replacement ops hold did not prevent pipeline close' >&2; exit 1; }
-  [[ "$(jq -r .hold.kind "$AGENT_HOME/state/4120.json")" == ops-acceptance-after-release ]] \
+  [[ "$(jq -r .hold.kind "$ZF_ISSUE_STATE_DIR/4120.json")" == ops-acceptance-after-release ]] \
     || { echo 'pipeline close replaced the new ops hold' >&2; exit 1; }
 )
 
@@ -1201,7 +1201,7 @@ test_pipeline_close_accepts_unchanged_hold() (
   reset_fixture
   write_issue 4120 '[{"name":"on-hold"}]' '[]' 'pipeline close unchanged hold'
   write_state 4120 "$(jq -cn --arg sha "$(printf '%040x' 20)" '{state:"on-hold",pipeline_system:{enabled:true,commit_sha:$sha},hold:{holder:"supervisor",kind:"guarded-recut-repeat",release_condition:"old work",expires_at:(now+86400|todate),stage_before:"ready-for-agent"}}')"
-  expected="$(jq -c .hold "$AGENT_HOME/state/4120.json")"
+  expected="$(jq -c .hold "$ZF_ISSUE_STATE_DIR/4120.json")"
   issue_closure_evidence_valid() { return 0; }
   web_advisor_provider_clear_job_state() { return 0; }
   ensure_state_labels() { return 0; }
@@ -1209,7 +1209,7 @@ test_pipeline_close_accepts_unchanged_hold() (
   guarded_issue_comment() { return 0; }
   guarded_write() { if [[ "$1 $2 $3" == 'gh issue close' ]]; then printf 'close\n' >> "$close_log"; fi; return 0; }
   conclude_run 4120 pipeline-system 'merged' "" "$expected"
-  [[ "$(cat "$close_log")" == close && "$(jq -r .state "$AGENT_HOME/state/4120.json")" == concluded ]] \
+  [[ "$(cat "$close_log")" == close && "$(jq -r .state "$ZF_ISSUE_STATE_DIR/4120.json")" == concluded ]] \
     || { echo 'unchanged hold did not allow the verified pipeline close' >&2; exit 1; }
 )
 
@@ -1261,11 +1261,11 @@ test_spend_budget_window_leaves_existing_hold_unchanged() {
   write_state 4109 "$(jq -cn --arg routed "$routed_at" --arg window_end "$window_end" \
     '{state:"on-hold",hold:{holder:"operator",release_condition:"review",expires_at:$window_end,stage_before:"ready-for-agent",kind:"manual"},issue_spend_budget:{routed_at:$routed,window_end:$window_end,repeat_count:0}}')"
   before_issue="$(jq -S '.' "$FAKE_GH_ROOT/issues/4109.json")"
-  before_state="$(jq -S '.' "$AGENT_HOME/state/4109.json")"
+  before_state="$(jq -S '.' "$ZF_ISSUE_STATE_DIR/4109.json")"
   if route_issue_spend_budget 4109 11 1200; then status=0; else status=$?; fi
   assert_eq "in-window spend route keeps existing hold" 0 "$status"
   assert_eq "existing held issue is unchanged" "$before_issue" "$(jq -S '.' "$FAKE_GH_ROOT/issues/4109.json")"
-  assert_eq "existing hold and spend state are unchanged" "$before_state" "$(jq -S '.' "$AGENT_HOME/state/4109.json")"
+  assert_eq "existing hold and spend state are unchanged" "$before_state" "$(jq -S '.' "$ZF_ISSUE_STATE_DIR/4109.json")"
   assert_not_contains "existing hold is not rewritten" "$(cat "$FAKE_GH_LOG")" 'edit 4109'
   assert_not_contains "in-window route posts no comment" "$(cat "$FAKE_GH_LOG")" 'comment 4109'
 }
@@ -1470,7 +1470,7 @@ test_nested_state_lock_reuses_inherited_fd() {
   write_issue 4195 '[{"name":"on-hold"}]' '[]' 'nested state lock'
   write_state 4195 '{"state":"ready-for-agent","attempts":0}'
   export STATE_DIR
-  export -f state_file state_read state_merge
+  export -f zf_issue_state_dir state_file state_read state_merge
   export -f state_lock_take 2>/dev/null || true
   timeout 20 bash -c '
     f="$(state_file 4195)"
@@ -1489,7 +1489,7 @@ test_nested_state_lock_reuses_inherited_fd_in_child_process() {
   write_issue 4196 '[{"name":"on-hold"}]' '[]' 'nested child process lock'
   write_state 4196 '{"state":"ready-for-agent","attempts":0}'
   export STATE_DIR
-  export -f state_file state_read state_merge
+  export -f zf_issue_state_dir state_file state_read state_merge
   export -f state_lock_take 2>/dev/null || true
   timeout 20 bash -c '
     f="$(state_file 4196)"
@@ -1507,7 +1507,7 @@ state_lock_timeout_case() {
   write_issue "$n" '[{"name":"on-hold"}]' '[]' 'bounded state lock wait'
   write_state "$n" '{"state":"ready-for-agent","attempts":0}'
   export STATE_DIR ZF_STATE_LOCK_WAIT_SECONDS=2
-  export -f state_file state_read state_merge state_lock_take
+  export -f zf_issue_state_dir state_file state_read state_merge state_lock_take
   f="$(state_file "$n")"
   lock_file="$f.lock"
   ready="$test_env_root/state-lock-$n.ready"

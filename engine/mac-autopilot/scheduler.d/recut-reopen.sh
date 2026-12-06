@@ -37,7 +37,7 @@ intake_recut_refused() { # unit id → true only when this unit's refused recut 
   fi
   [[ "$id" =~ ^issue-([1-9][0-9]*)$ ]] || return 1
   issue="${BASH_REMATCH[1]}"
-  issue_state_path="${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$issue.json"
+  issue_state_path="$ZF_ISSUE_STATE_DIR/$issue.json"
   intake_reopen_refused_recut "$issue" "$issue_state_path" && return 1
   if intake_index_load; then [[ -n "${ix_ref[$id]:-}" ]]; return; fi
   jqf -e --arg id "$id" 'any(.units[]; .id == $id and .stage == "closed" and .recut_reopen_refused == true)' "$(intake_units_view)" >/dev/null
@@ -58,7 +58,7 @@ intake_recut_refused_decision() {
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id == $id)][0] // empty' <(units_history_doc))" || return 1
   [[ -n "$u" ]] || return 1
   jqf -e '.stage == "closed" and .recut_reopen_refused == true' <<<"$u" >/dev/null || return 1
-  state_path="${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json"
+  state_path="$ZF_ISSUE_STATE_DIR/$n.json"
   refused="$(jqf_optional_file "$state_path" -r '.recut_refused_at // empty' 2>/dev/null)" || return 1
   [[ -n "$refused" ]] || return 1
   jqf -e --arg refused "$refused" '.recut_refused_decision_at == $refused' <<<"$u" >/dev/null && return 0
@@ -75,7 +75,7 @@ intake_recut_refused_decision() {
 }
 intake_skip_refused_recut() {
   local n="$1" id="$2" state_path refused age note f now
-  state_path="${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json"
+  state_path="$ZF_ISSUE_STATE_DIR/$n.json"
   refused="$(jqf_optional_file "$state_path" -r '.recut_refused_at // empty' 2>/dev/null || true)"
   age="$(intake_recut_refusal_age "$refused")"
   note="unit=$id stays closed, recut refused and its reopen is spent"
@@ -94,7 +94,7 @@ intake_skip_refused_recut() {
 intake_reopen_episode() { # issue reopened-at [ruling]
   local n="$1" at="$2" kind="${3:-reopen}" word=reopened units
   [[ "$kind" == reopen ]] || word=ruling
-  [[ -n "$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json" -r 'select(.state == "ready-for-agent") | .state' 2>/dev/null)" ]] || return 0
+  [[ -n "$(jqf_optional_file "$ZF_ISSUE_STATE_DIR/$n.json" -r 'select(.state == "ready-for-agent") | .state' 2>/dev/null)" ]] || return 0
   # A ruling after the delivery says more remains, so merged/landed units do not block it; a reopen event alone still does.
 # A unit still carrying awaiting_release_pending blocks too: retry_awaiting_release would conclude the issue on the old PR.
   units="$(jqf -c --arg kind "$kind" --argjson n "$n" '[.units[] | select(.issue == $n or .branch == ("agent/issue-" + ($n | tostring)))]
@@ -128,7 +128,7 @@ intake_ruling_episodes() { # issue...
   cap="$(intake_attempt_cap)"; [[ "$cap" =~ ^[0-9]+$ ]] || return 0
   # A tracker-parent ruling from hold.sh --rule --ready is equivalent to needs-advisor or needs-triage.
   for n; do
-    at="$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json" -r --argjson cap "$cap" 'select(.state == "ready-for-agent" and (.state_changed_from | IN("needs-advisor", "needs-triage", "tracker"))
+    at="$(jqf_optional_file "$ZF_ISSUE_STATE_DIR/$n.json" -r --argjson cap "$cap" 'select(.state == "ready-for-agent" and (.state_changed_from | IN("needs-advisor", "needs-triage", "tracker"))
       and .hold == null and (.attempts // 0) < $cap and .external_deliverable.required != true) | .state_changed_at // empty' 2>/dev/null)" || continue
     [[ -z "$at" ]] || intake_reopen_episode "$n" "$at" ruling
   done
@@ -139,7 +139,7 @@ intake_ruling_episodes() { # issue...
 # The no-path note for a delivered or handled unit set is written once per state episode: closed_units_noted_at holds the
 # state_changed_at it was written under, so a state change makes the row live again and no reset code is needed.
 intake_closed_unit_noted() { # issue → 0 while the note covers the issue's current state episode
-  [[ "$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$1.json" -r 'if (.closed_units_noted_at != null and .closed_units_noted_at == (.state_changed_at // "")) then "yes" else "no" end' 2>/dev/null)" == yes ]]
+  [[ "$(jqf_optional_file "$ZF_ISSUE_STATE_DIR/$1.json" -r 'if (.closed_units_noted_at != null and .closed_units_noted_at == (.state_changed_at // "")) then "yes" else "no" end' 2>/dev/null)" == yes ]]
 }
 intake_closed_units_note() { # issue state_changed_at stages: the marker first, so a failed write is retried and a written one never repeats the supervisor note
   local n="$1" at="$2" stages="$3" cap="$4" issue_state lock_fd status=0
@@ -194,7 +194,7 @@ intake_merged_refs_pr_for_issue() {
   return 1
 }
 intake_issue_ruling_after_merge() {
-  local n="$1" merged_at="$2" state_file="${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$1.json" state
+  local n="$1" merged_at="$2" state_file="$ZF_ISSUE_STATE_DIR/$1.json" state
   state="$(jqf_optional_file "$state_file" -c 'select(type == "object")' 2>/dev/null)" || return 2
   [[ -n "$state" ]] || return 2
   jqf -e '.state == "ready-for-agent" and .hold == null' <<<"$state" >/dev/null 2>&1 || return 2
@@ -241,7 +241,7 @@ intake_closed_unit_rows() { # issue...
   local n row units cap id refs_pr refs_status pr_number merged_at ruling_status
   cap="$(intake_attempt_cap)"; [[ "$cap" =~ ^[0-9]+$ ]] || return 0
   for n; do
-    row="$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json" -c --argjson cap "$cap" 'select(.state == "ready-for-agent" and .hold == null
+    row="$(jqf_optional_file "$ZF_ISSUE_STATE_DIR/$n.json" -c --argjson cap "$cap" 'select(.state == "ready-for-agent" and .hold == null
       and (.attempts // 0) < $cap and .external_deliverable.required != true)
       | {at: (.state_changed_at // ""), from: (.state_changed_from // ""), episode: (.scheduler_handoff.episode // ""),
          noted: (.closed_units_noted_at != null and .closed_units_noted_at == (.state_changed_at // ""))}' 2>/dev/null)" || continue
@@ -290,7 +290,7 @@ intake_closed_unit_rows() { # issue...
         continue
       fi
       intake_reopen_episode "$n" "$STAMP" ruling
-      [[ "$(jqf_optional_file "${AGENT_HOME:-${HOME:-}/.zenoforge}/state/$n.json" -r '.scheduler_handoff.episode // empty')" == "ruling-$STAMP" ]] \
+      [[ "$(jqf_optional_file "$ZF_ISSUE_STATE_DIR/$n.json" -r '.scheduler_handoff.episode // empty')" == "ruling-$STAMP" ]] \
         && set_unit "$id" ".closed_units_restored_at = $(js "$STAMP")"
     else
       # A delivered unit is not routed (triage would conclude on a partial PR); a handled unit set also stays closed. Route

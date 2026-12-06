@@ -50,7 +50,7 @@ if jq -e --argjson now "$now" '
   jq -c '.state_index.implement_decisions' "$state_index_file" > "$decisions_file"
   jq -c '.state_index.umbrellas' "$state_index_file" > "$umbrellas_file"
 else
-  python3 - "$issues_file" "$STATE_DIR" "$state_labels" "$decisions_file" "$umbrellas_file" <<'PY'
+  python3 - "$issues_file" "$(zf_issue_state_dir)" "$state_labels" "$decisions_file" "$umbrellas_file" <<'PY'
 import json
 import sys
 from pathlib import Path
