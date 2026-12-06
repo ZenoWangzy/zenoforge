@@ -3,7 +3,7 @@
 import json, os, glob, time, subprocess, calendar, re, sys
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live, dashboard_ci_runs, issue_flow
+import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live, dashboard_ci_runs, issue_flow, dashboard_targets
 import coordination_observer, dashboard_budget
 import ledger_history
 import repo_identity
@@ -1102,6 +1102,12 @@ front["elapsed_s"] = round(time.time() - front_started, 2); dashboard_now = time
 pause_states = dashboard_factory_live.read_pause_states(line_pause_file, os.path.join(factory_home, "PAUSE"), dashboard_now); factory_pause_state = pause_states["zenoforge_factory"]; dashboard_pause = {"since": factory_pause_state["since"], "reason": factory_pause_state["reason"]} if factory_pause_state["paused"] is True else None
 source_freshness = dashboard_source_freshness.read_sources(A, dashboard_now, cfg.get("tick_seconds"), (dashboard_pause or {}).get("since"), factory_pause_state["paused"] is True); advisor_loop = front.get("advisor_loop"); add_fetch_meta(advisor_loop, source_freshness["units"]["fetched_at"], source_freshness["units"]["window_s"]) if isinstance(advisor_loop, dict) else None
 factory_live = dashboard_factory_live.read_live(factory_home, dashboard_now, today_text, session_date_of); engine_live = {"pin": dashboard_factory_live.engine_live_pin(AGENT_HOME), "fetched_at": utc_at(dashboard_now)}; front.update(fetched_at=(front.get("github") or {}).get("fetched_at"), stale=bool((front.get("github") or {}).get("stale")), freshness_window_s=(front.get("github") or {}).get("freshness_window_s", FRONT_CACHE_SECONDS))
+target_sections = dashboard_targets.load_target_sections(
+    os.environ.get("ZF_FACTORY_CONFIG_FILE") or os.path.join(AGENT_HOME, "factories.json"),
+    os.environ.get("ZF_HOST_ID"), engine_repo, os.environ.get("ZF_FACTORY_NAME") or "default",
+    os.environ.get("ZF_FACTORY_TARGET_REPOSITORY") or os.environ.get("ZF_FACTORY_REPO") or repo_identity.origin_repo(ROOT) or "",
+    A, os.environ.get("AUTOPILOT_PAUSE_FILE") or os.path.join(AGENT_HOME, "PAUSE"), dashboard_now,
+)
 ci_live.update(fetched_at=source_freshness["ci_live"]["fetched_at"], freshness_window_s=source_freshness["ci_live"]["window_s"], stale=source_freshness["ci_live"]["stale"]); station_data = read_json(f"{A}/station-health.json") or {}; station_data.update(fetched_at=source_freshness["stations"]["fetched_at"], freshness_window_s=source_freshness["stations"]["window_s"], stale=source_freshness["stations"]["stale"])
 factory_repo = os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or engine_repo; repo_sections = dashboard_repos.sections(os.environ.get("ZF_DASHBOARD_REPOS"), os.environ.get("ZF_REPO", ""), engine_repo, live_workers_data.get("items") or [], front, lambda repo: front_github_stages(front_now, repo), factory_live=factory_live, factory_repo=factory_repo, now=dashboard_now, dora_config=cfg.get("dora_metrics"), dora_cache_path=os.path.join(A, "dora-metrics.json")); issue_flow_view = issue_flow.load_dashboard_view(AGENT_HOME, issue_flow.ZENOFORGE_REPO, dashboard_now, units) if factory_repo == issue_flow.ZENOFORGE_REPO else None; issue_flow_data = issue_flow_view["report"] if issue_flow_view else None; issue_flow_html = issue_flow_view["html"] if issue_flow_view else ""
 
@@ -1110,6 +1116,7 @@ data = {
     "repo": os.environ.get("ZF_REPO", ""),
     "coordination": coordination_observer.snapshot(),
     "repo_sections": repo_sections,
+    "target_sections": target_sections,
     "engine_live": engine_live,
     "pipeline_pauses": pause_states,
     "live_workers": live_workers_data,
