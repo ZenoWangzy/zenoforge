@@ -12,7 +12,7 @@ prompt_worker="$fx/prompt-worker"
 fixture_home="$fx/home"
 fixture_repo="$fx/repository"
 live_policy="$fx/policy.json"
-home_policy="$fixture_home/.vecta-agent/founder-policy.json"
+home_policy="$fixture_home/.agent-state/founder-policy.json"
 repository_policy="$fixture_repo/.zenoforge/supervisor/founder-policy.json"
 cat > "$prompt_worker" <<'W'
 #!/usr/bin/env bash

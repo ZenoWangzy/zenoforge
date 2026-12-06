@@ -21,12 +21,14 @@ function git(args, options = {}) {
 function refsFromArgs(args) {
   let base;
   let head;
+  let requireDenylist = false;
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === '--base') base = args[++index];
     else if (args[index] === '--head') head = args[++index];
+    else if (args[index] === '--require-denylist') requireDenylist = true;
   }
   if (!base || !head) throw new Error('base and head refs are required');
-  return { base, head };
+  return { base, head, requireDenylist };
 }
 
 function sourceEntries(ref) {
@@ -262,8 +264,13 @@ function scanDiffAndMetadata(base, head, terms, failures) {
 }
 
 function main() {
-  const { base, head } = refsFromArgs(process.argv.slice(2));
+  const { base, head, requireDenylist } = refsFromArgs(process.argv.slice(2));
   const terms = readDenylist();
+  if (requireDenylist && terms.length === 0) {
+    console.error('public-text-guard: required private denylist is missing or empty');
+    process.exitCode = 1;
+    return;
+  }
   const failures = [];
   baselineCheck(base, head, terms, failures);
   scanDiffAndMetadata(base, head, terms, failures);
