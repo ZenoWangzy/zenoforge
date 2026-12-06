@@ -260,7 +260,7 @@
 4	engine/luna-plugins-off.test.sh
 6	engine/mac-autopilot/advisor-incident.test.sh
 2	engine/mac-autopilot/advisor-provider-missing.test.sh
-30	engine/mac-autopilot/aged-pr-lifecycle.test.sh
+28	engine/mac-autopilot/aged-pr-lifecycle.test.sh
 10	engine/mac-autopilot/arbiter_health.py
 13	engine/mac-autopilot/bell-drift-sigs.test.sh
 4	engine/mac-autopilot/bell-guards.sh
