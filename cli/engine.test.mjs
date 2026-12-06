@@ -139,5 +139,6 @@ test('every symlink in the packaged engine is one the installer restores (npm pa
   assert.deepEqual(found.sort(), [
     ...SHIM_NAMES.map((n) => path.join(SHIM_DIR, n)),
     ...['rg', 'find', 'grep'].map((n) => path.join('worker-search-scope', n)),
+    ...['cp', 'install', 'mv', 'sh', 'tee'].map((n) => path.join('worker-write-guard', 'bin', n)),
   ].sort());
 });

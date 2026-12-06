@@ -73,8 +73,44 @@ refused "node fs/promises writeFile into the deployment checkout is refused" \
 refused "python open() for append into the deployment checkout is refused" \
   python3 -c 'import sys; open(sys.argv[1], "a")' "$REGISTRY"
 
+printf 'copy source\n' > "$WORKTREE/cp-source"
+printf 'move source\n' > "$WORKTREE/mv-source"
+printf 'install source\n' > "$WORKTREE/install-source"
+refused "bash redirection into the deployment checkout is refused" \
+  bash -c 'printf changed > "$1"' _ "$REGISTRY"
+refused "bash defaulted-variable redirection into the deployment checkout is refused" \
+  bash -c 'printf changed > "${ZF_WORKER_WRITE_GUARD_ROOT:-}/default.txt"'
+refused "bash trimmed-variable redirection into the deployment checkout is refused" \
+  bash -c 'printf changed > "${ZF_WORKER_WRITE_GUARD_ROOT%/}/trimmed.txt"'
+refused "bash command-substitution redirection into the deployment checkout is refused" \
+  bash -c 'printf changed > "$(printf %s "$1")"' _ "$REGISTRY"
+refused "sh redirection into the deployment checkout is refused" \
+  sh -c 'printf changed > "$1"' _ "$REGISTRY"
+refused "tee into the deployment checkout is refused" tee "$GUARD_ROOT/tee.txt"
+refused "cp into the deployment checkout is refused" cp "$WORKTREE/cp-source" "$GUARD_ROOT/cp.txt"
+refused "mv into the deployment checkout is refused" mv "$WORKTREE/mv-source" "$GUARD_ROOT/mv.txt"
+refused "install into the deployment checkout is refused" install "$WORKTREE/install-source" "$GUARD_ROOT/install.txt"
+[[ "$(cat "$REGISTRY")" == '{"incidents":[]}' && ! -e "$GUARD_ROOT/tee.txt" \
+  && ! -e "$GUARD_ROOT/default.txt" && ! -e "$GUARD_ROOT/cp.txt" && ! -e "$GUARD_ROOT/mv.txt" \
+  && ! -e "$GUARD_ROOT/trimmed.txt" && ! -e "$GUARD_ROOT/install.txt" \
+  && -e "$WORKTREE/mv-source" ]] \
+  || { echo "not ok - refused shell or utility writes changed files" >&2; exit 1; }
+
 allowed "worker reads from the deployment checkout still work" \
   env "${guard_env[@]}" node -e 'process.stdout.write(require("fs").readFileSync(process.argv[1], "utf8"))' "$REGISTRY"
+allowed "bash path comparisons against the deployment checkout still work" \
+  env "${guard_env[@]}" bash -c '[[ "$1" > "$2" ]]' _ "$GUARD_ROOT/b" "$GUARD_ROOT/a"
+allowed "bash redirection inside the unit worktree still works" \
+  env "${guard_env[@]}" bash -c 'printf worktree > "$1"' _ "$WORKTREE/bash.txt"
+allowed "bash redirection into supervisor scratch still works" \
+  env "${guard_env[@]}" bash -c 'printf supervisor > "$1"' _ "$SUP/bash.txt"
+allowed "tee inside the unit worktree still works" \
+  env "${guard_env[@]}" tee "$WORKTREE/tee.txt" <<<"worktree"
+allowed "cp into supervisor scratch still works" \
+  env "${guard_env[@]}" cp "$WORKTREE/cp-source" "$SUP/copy.txt"
+[[ "$(cat "$WORKTREE/bash.txt")" == worktree && "$(cat "$WORKTREE/tee.txt")" == worktree \
+  && "$(cat "$SUP/bash.txt")" == supervisor && "$(cat "$SUP/copy.txt")" == 'copy source' ]] \
+  || { echo "not ok - allowed shell or utility writes did not persist" >&2; exit 1; }
 allowed "node writes inside the unit worktree still work" \
   env "${guard_env[@]}" node -e 'require("fs").writeFileSync(process.argv[1], "ok")' "$WORKTREE/row.json"
 allowed "python writes inside the unit worktree still work" \
