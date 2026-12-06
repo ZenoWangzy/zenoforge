@@ -210,7 +210,7 @@ jq '.switches["roadmap-order"] |= not' "$repo/.zenoforge/model-policy.default.js
 cp "$fixture/model-policy-updated.json" "$repo/.zenoforge/model-policy.default.json"
 command git -C "$repo" add .zenoforge/model-policy.default.json
 command git -C "$repo" commit -qm '[skip ci] model policy: update defaults'
-if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/model-policy.log" 2>&1; then
+if FIXTURE_PREFLIGHT_FLOW=product-pr FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/model-policy.log" 2>&1; then
   fail 'land-direct-main accepted a test-referenced model-policy-only commit'
 fi
 grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/model-policy.log" \
