@@ -862,7 +862,7 @@ check "(ar) keeps AGENT_HOME ahead of the configured state home" test ! -e "$ZF_
 case_dir as
 g=$(put a.txt good green); b=$(put a.txt bad "break the build")
 runs "$g:completed:success:1" "$b:completed:failure:2"
-AGENT_HOME=$tmp/agent-home
+AGENT_HOME=$tmp/as/agent-home
 ZF_ALERTS_FILE=$tmp/explicit-alerts.log
 export AGENT_HOME ZF_ALERTS_FILE
 run
