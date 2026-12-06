@@ -45,7 +45,6 @@
 9	engine/check-rulings-model-source.test.sh
 6	engine/check-rulings.sh
 8	engine/check-rulings.test.sh
-8	engine/ci-flake-classification.test.sh
 4	engine/ci-repair-receipt.mjs
 1	engine/ci-reserved-runners.mjs
 2	engine/ci-runner-disk-floor.sh
@@ -187,7 +186,7 @@
 22	engine/land-pin-preflight.test.sh
 1	engine/land-pipeline-suites-absent.test.sh
 3	engine/land-pipeline-suites-present.test.sh
-2	engine/land-queue-owner.test.sh
+1	engine/land-queue-owner.test.sh
 6	engine/land-queue-recovery.test.sh
 1	engine/land-queue-state.sh
 39	engine/land-queue.sh
@@ -292,7 +291,7 @@
 22	engine/mac-autopilot/dep-dead-sweep.test.sh
 3	engine/mac-autopilot/dep-release-review-prompt.test.sh
 67	engine/mac-autopilot/dependencies-onepass.test.sh
-2	engine/mac-autopilot/dispatch-dirty-gate.test.sh
+1	engine/mac-autopilot/dispatch-dirty-gate.test.sh
 3	engine/mac-autopilot/dispatch-queue-footprint-first.test.sh
 25	engine/mac-autopilot/engine-canary.sh
 9	engine/mac-autopilot/engine-canary.test.sh
@@ -486,7 +485,7 @@
 62	engine/mac-autopilot/scheduler.d/review-rules.sh
 65	engine/mac-autopilot/scheduler.d/self-check.sh
 93	engine/mac-autopilot/scheduler.d/size-admission.sh
-12	engine/mac-autopilot/scheduler.d/size-recut-cap.test.sh
+11	engine/mac-autopilot/scheduler.d/size-recut-cap.test.sh
 13	engine/mac-autopilot/scheduler.d/size-recuts.sh
 3	engine/mac-autopilot/scheduler.d/stale-local-branch.test.sh
 12	engine/mac-autopilot/scheduler.d/start-silent-breaker.test.sh

@@ -213,7 +213,6 @@ maintenance_record_deferred_step needs-info-recovery 20261103T000004Z
 check 'duplicate section deferral in one tick does not repeat the warning' \
   "$(grep -c 'maintenance deferred streak section=needs-info-recovery consecutive=3' "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log")" 1
 
-# Reached with 15s left, the roots read met the deadline every tick and left no cursor for 20 hours (2026-11-06).
 maintenance_clear_deferred_step
 rm -f "$AGENT_HOME/night/maintenance-resume"
 : > "$MAC_AUTOPILOT_RUNTIME_DIR/scheduler.log"

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# The full tick has one dispatch pass. The dirty-gated second pass duplicated refill and ran ticks into their limit (#604).
 # This file stays: suite-set-check refuses a pin that drops a baseline suite.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
