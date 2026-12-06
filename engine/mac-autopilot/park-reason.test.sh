@@ -113,7 +113,6 @@ unit 916 'x' | jq -c '.stage="implement" | .lane="pr" | .pr=77' | ledger
 needs_pr_route issue-916 'NEEDS-DIRECT: only docs changed'
 [[ "$(field issue-916 .stage):$(field issue-916 .lane)" == supervisor-review:pr ]] || fail 'a unit with a PR must not change lane on a report'
 
-# Rulings move one unit per sweep, each once.
 to_supervisor() { set_unit "$1" '.stage="supervisor-review"'; }
 { unit 3015 'supervisor budget exhausted: third entry into supervisor-review; arbitration cap is 2 (#4369)' | jq -c '.pr=4693 | .hold_handoff_waiting=true | .hold_handoff_wait_issues=[3015]'
   unit 4402 'supervisor budget exhausted: third entry into supervisor-review; arbitration cap is 2 (#4369)' | jq -c '.hold_handoff_waiting=true'

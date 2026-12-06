@@ -348,7 +348,7 @@
 75	engine/mac-autopilot/node_health.py
 116	engine/mac-autopilot/node_health.test.sh
 16	engine/mac-autopilot/noop-repair-rounds.test.sh
-13	engine/mac-autopilot/park-reason.test.sh
+12	engine/mac-autopilot/park-reason.test.sh
 3	engine/mac-autopilot/parked-blocker-holds.test.sh
 7	engine/mac-autopilot/pin-lag.sh
 3	engine/mac-autopilot/pin-lag.test.sh
