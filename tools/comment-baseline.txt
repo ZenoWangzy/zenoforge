@@ -402,7 +402,7 @@
 1	engine/mac-autopilot/scheduler-part-7.test.sh
 28	engine/mac-autopilot/scheduler-tick-latency.test.sh
 10	engine/mac-autopilot/scheduler.d/acceptance.sh
-31	engine/mac-autopilot/scheduler.d/ci-admission-draft-starve.test.sh
+30	engine/mac-autopilot/scheduler.d/ci-admission-draft-starve.test.sh
 7	engine/mac-autopilot/scheduler.d/ci-admission-slot-sync.test.sh
 59	engine/mac-autopilot/scheduler.d/ci-admission.sh
 4	engine/mac-autopilot/scheduler.d/ci-cancel-stale.test.sh
