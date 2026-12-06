@@ -56,7 +56,7 @@ priority_admission_has_room() { return 0; }
 footprint_convoy_alert() { :; }
 dispatch_capacity_free() { return 1; }
 repair_cap_admission() { :; }
-# Gates that skip the unit when unknown (rc 127 takes their `|| continue` branch) must pass here; zenoforge #700 added the token gate.
+# Gates that skip the unit when unknown (rc 127 takes their `|| continue` branch) must pass here.
 token_spend_gate() { :; }
 dispatch_skip() { :; }
 footprint_room() {
