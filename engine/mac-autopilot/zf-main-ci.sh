@@ -10,21 +10,22 @@ zf_main_ci_names() {
 zf_main_ci_scan() {
   local runs run id sha wf log names key sha_names
   local -A by_sha=()
-  runs="$(gh_timeout -k 1 8 run list --repo "$ENGINE_INCIDENT_REPO" --branch main --limit 20 \
-    --json databaseId,workflowName,conclusion,headSha 2>/dev/null \
-    | jq -c '[.[] | select((.workflowName == "engine-tests" or .workflowName == "cli-tests") and (.conclusion == "success" or .conclusion == "failure"))]
-      | .[] | select(.conclusion == "failure")' 2>/dev/null)" || return 0
-  while IFS= read -r run; do
-    [[ -n $run ]] || continue
-    id="$(jq -r '.databaseId' <<<"$run")"; sha="$(jq -r '.headSha' <<<"$run")"; wf="$(jq -r '.workflowName' <<<"$run")"
-    key="zf:$id"
-    [[ $id =~ ^[1-9][0-9]*$ && $sha =~ ^[0-9a-f]{40}$ ]] || continue
-    ! jq -e --arg k "$key" '.main_ci_runs_seen[$k]' <<<"$STATE_JSON" >/dev/null || continue
-    log="$(gh_timeout -k 1 8 run view "$id" --repo "$ENGINE_INCIDENT_REPO" --log-failed 2>/dev/null)" || continue
-    names="$(zf_main_ci_names "$log" | paste -sd, -)"
-    by_sha[$sha]+="$wf: ${names:-unreported-test-output}; "
-    STATE_JSON="$(jq -c --arg k "$key" --argjson now "$now" '.main_ci_runs_seen[$k]=$now' <<<"$STATE_JSON")"
-  done <<<"$runs"
+  for wf in engine-tests cli-tests; do
+    runs="$(gh_timeout -k 1 8 run list --repo "$ENGINE_INCIDENT_REPO" --branch main --workflow "$wf" --status failure --limit 20 \
+      --json databaseId,workflowName,conclusion,headSha 2>/dev/null \
+      | jq -c --arg wf "$wf" '.[] | select(.workflowName == $wf and .conclusion == "failure")' 2>/dev/null)" || continue
+    while IFS= read -r run; do
+      [[ -n $run ]] || continue
+      id="$(jq -r '.databaseId' <<<"$run")"; sha="$(jq -r '.headSha' <<<"$run")"
+      key="zf:$id"
+      [[ $id =~ ^[1-9][0-9]*$ && $sha =~ ^[0-9a-f]{40}$ ]] || continue
+      ! jq -e --arg k "$key" '.main_ci_runs_seen[$k]' <<<"$STATE_JSON" >/dev/null || continue
+      log="$(gh_timeout -k 1 8 run view "$id" --repo "$ENGINE_INCIDENT_REPO" --log-failed 2>/dev/null)" || continue
+      names="$(zf_main_ci_names "$log" | paste -sd, -)"
+      by_sha[$sha]+="$wf: ${names:-unreported-test-output}; "
+      STATE_JSON="$(jq -c --arg k "$key" --argjson now "$now" '.main_ci_runs_seen[$k]=$now' <<<"$STATE_JSON")"
+    done <<<"$runs"
+  done
   for sha in "${!by_sha[@]}"; do
     sha_names="${by_sha[$sha]}"
     add_event high "zf-main-red:${sha:0:12}" \
