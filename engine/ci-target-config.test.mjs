@@ -31,11 +31,11 @@ test('uses configured values for the default target', () => {
   assert.deepEqual(ciTargetConfig({
     ZF_CI_RUNNER_PREFIX: 'cihost-ci',
     ZF_CI_RUNNER_USER: 'build-runner',
-    ZF_CI_SUITES_LANE: 'vecta-suites',
+    ZF_CI_SUITES_LANE: 'synthetic-suites',
   }), {
     runnerPrefix: 'cihost-ci',
     runnerUser: 'build-runner',
-    suitesLane: 'vecta-suites',
+    suitesLane: 'synthetic-suites',
   });
 });
 
@@ -43,7 +43,7 @@ test('requires target lane configuration instead of product lane defaults', () =
   assert.throws(() => ciTargetConfig({
     ZF_CI_RUNNER_PREFIX: 'build-ci',
     ZF_CI_RUNNER_USER: 'build-runner',
-  }), error => error instanceof Error && /CI_SUITES_LANE/.test(error.message) && !/vecta-suites/.test(error.message));
+  }), error => error instanceof Error && /CI_SUITES_LANE/.test(error.message) && !/synthetic-suites/.test(error.message));
 
   assert.throws(() => ciTargetConfig({
     ZF_CI_SUITES_LANE: 'build-suites',
@@ -79,7 +79,7 @@ test('CLI gets target values and rejects unknown keys', (t) => {
     ZF_CONFIG_ROOT: configRoot,
     ZF_CI_RUNNER_PREFIX: 'cihost-ci',
     ZF_CI_RUNNER_USER: 'build-runner',
-    ZF_CI_SUITES_LANE: 'vecta-suites',
+    ZF_CI_SUITES_LANE: 'synthetic-suites',
   };
   const run = (key, environment = env) => spawnSync(process.execPath, [configScript, '--get', key], {
     encoding: 'utf8',
@@ -97,7 +97,7 @@ test('CLI gets target values and rejects unknown keys', (t) => {
 
   const defaulted = run('suitesLane');
   assert.equal(defaulted.status, 0);
-  assert.equal(defaulted.stdout, 'vecta-suites\n');
+  assert.equal(defaulted.stdout, 'synthetic-suites\n');
 
   const { ZF_CI_SUITES_LANE, ...withoutSuitesLane } = env;
   const missing = run('suitesLane', withoutSuitesLane);
@@ -130,7 +130,7 @@ test('CLI reports every missing required target value', (t) => {
     ZF_CONFIG_ROOT: configRoot,
     ZF_CI_RUNNER_PREFIX: 'cihost-ci',
     ZF_CI_RUNNER_USER: 'build-runner',
-    ZF_CI_SUITES_LANE: 'vecta-suites',
+    ZF_CI_SUITES_LANE: 'synthetic-suites',
   };
   const run = environment => spawnSync(process.execPath, [configScript, '--check-required'], {
     encoding: 'utf8',

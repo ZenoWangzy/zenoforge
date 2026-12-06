@@ -4,5 +4,5 @@
 116278	engine/night/efficiency-regression.mjs
 85837	engine/night/maintainer-health-mail.sh
 100997	engine/notify.sh
-94267	engine/run-advisor-batch.sh
+90798	engine/run-advisor-batch.sh
 141852	engine/worktree-lifecycle.sh

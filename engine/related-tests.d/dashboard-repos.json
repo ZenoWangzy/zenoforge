@@ -21,6 +21,7 @@
   ],
   "engine/mac-autopilot/dashboard.html": [
     "engine/mac-autopilot/dashboard-attention.test.sh",
+    "engine/mac-autopilot/dashboard-front.test.sh",
     "engine/mac-autopilot/dashboard-modules.test.sh",
     "engine/mac-autopilot/models-shape.test.sh"
   ],
@@ -31,5 +32,8 @@
     "engine/mac-autopilot/dashboard-front.test.sh",
     "engine/mac-autopilot/dashboard-modules.test.sh",
     "engine/mac-autopilot/models-shape.test.sh"
+  ],
+  "engine/mac-autopilot/dashboard_targets.py": [
+    "engine/mac-autopilot/dashboard-front.test.sh"
   ]
 }
