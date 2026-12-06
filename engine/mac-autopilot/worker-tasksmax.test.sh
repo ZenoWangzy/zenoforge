@@ -225,10 +225,6 @@ stop_worker "$TEST_WORKER_PID" "$TEST_LAUNCHER_PID" "$TEST_CHILD_PID"
 unset WORKER_SCOPE_EVENTS_FILE
 printf '%s\n' 'PASS a refused fork is reported once as a worker failure in the worker and scheduler logs'
 
-# Queue row 894: when the worker ends, worker-scope-watch (still inside the scope, so the cgroup lives) reads the
-# scope's memory.peak and appends one sched row to the backend peak store the dispatch hold sizes itself from; a
-# scope with no readable memory.peak records nothing. The stub events file makes the watcher treat the stub dir as
-# this worker's cgroup.
 export WORKER_SCOPE_EVENTS_FILE="$task_root/scopes/run-p894-i1.scope/pids.events"
 mkdir -p "${WORKER_SCOPE_EVENTS_FILE%/*}"
 printf 'max 0\n' > "$WORKER_SCOPE_EVENTS_FILE"
