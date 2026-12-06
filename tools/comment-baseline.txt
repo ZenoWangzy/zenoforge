@@ -686,7 +686,7 @@
 58	engine/run-triage-batch.sh
 90	engine/run-triage-batch.test.sh
 267	engine/run-triage.sh
-86	engine/run-triage.test.sh
+80	engine/run-triage.test.sh
 4	engine/runtime-code-health.py
 3	engine/runtime-reload.sh
 15	engine/scheduling-policy.mjs
