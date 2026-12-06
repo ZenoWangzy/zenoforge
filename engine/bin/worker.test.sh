@@ -1486,3 +1486,47 @@ fallback_output="$(env PATH="$fallback_bin:/usr/bin:/bin" WORKER_SCRATCH_ROOT="$
 [[ "$fallback_rc" == 1 && "$fallback_output" == *'factory=alpha'* ]] \
   || fail "remote fallback did not retain the selected factory identity: $fallback_output"
 printf 'PASS remote placement caches, admission, refusal and fallback stay factory-scoped\n'
+
+default_health_root="$test_root/default-health"
+default_health_bin="$default_health_root/bin"
+default_health_worktree="$default_health_root/worktree"
+default_health_scratch="$default_health_root/.scratch"
+default_health_prompt="$default_health_root/brief.md"
+default_health_sleep_log="$default_health_root/sleep.log"
+mkdir -p "$default_health_bin" "$default_health_worktree" "$default_health_scratch"
+init_worker_repo "$default_health_worktree"
+git -C "$default_health_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
+printf 'keep this worker running until the default health interval is observed\n' > "$default_health_prompt"
+cat > "$default_health_bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >> "$WORKER_HEALTH_SLEEP_LOG"
+exec /usr/bin/sleep "$@"
+EOF
+chmod +x "$default_health_bin/sleep"
+setsid --wait env -u WORKER_HEALTH_INTERVAL_SECONDS -u ZF_ZCODE_BIN -u ZCODE_BIN \
+  HOME="$test_root/home" AGENT_HOME="$test_root/agent-home" \
+  ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
+  PATH="$default_health_bin:$test_root/bin:/usr/bin:/bin" \
+  WORKER_HEALTH_SLEEP_LOG="$default_health_sleep_log" \
+  WORKER_SCRATCH_ROOT="$default_health_scratch" WORKER_BACKEND=luna WORKER_STALL_SECONDS=120 \
+  FAKE_LUNA_MODE=hang FAKE_ZC_MODE=success \
+  bash "$worker_script" default-health-interval "$default_health_worktree" "$default_health_prompt" \
+  > "$default_health_root.stdout" 2> "$default_health_root.stderr" &
+default_health_pid=$!
+for ((i=0; i<400; i++)); do
+  [[ -s $default_health_sleep_log ]] && break
+  kill -0 "$default_health_pid" 2>/dev/null || break
+  /usr/bin/sleep 0.05
+done
+if [[ ! -s $default_health_sleep_log ]]; then
+  kill -TERM -- "-$default_health_pid" 2>/dev/null || true
+  kill -TERM "$default_health_pid" 2>/dev/null || true
+  wait "$default_health_pid" 2>/dev/null || true
+  fail 'worker did not enter its default health wait'
+fi
+default_health_interval=$(head -n 1 "$default_health_sleep_log")
+kill -TERM -- "-$default_health_pid" 2>/dev/null || true
+kill -TERM "$default_health_pid" 2>/dev/null || true
+wait "$default_health_pid" 2>/dev/null || true
+[[ $default_health_interval == 75 ]] || fail "worker default health interval was $default_health_interval, expected 75 seconds"
+printf 'PASS worker uses the 75-second default health interval\n'
