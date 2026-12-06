@@ -62,7 +62,7 @@ jq -e '.focus_mode == "all" and .budget_meter == "sessions_dir"' "$template" >/d
 jq -e '.max_workers == 10 and .auto_merge == true and .implement_cap == 8
   and .release_train.enabled == false and .supervisor_arbiter.enabled == true
   and .models.review == ["gpt-6-luna", "max"]
-  and .models.review_cross == ["GLM-5.3", "max"]
+  and .models.review_cross == ["claude-haiku-5-5", "high"]
   and .models.implement == ["gpt-6-luna", "max"]
   and .models.implement_share == {"claude":50,"codex":50,"zcode":0}
   and .models.triage == ["gpt-6-luna", "max"]

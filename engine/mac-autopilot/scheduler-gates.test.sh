@@ -3271,8 +3271,6 @@ wait "$(jq -r '.workers[-1].pid' "$WORKERS")" || :
 [[ ! -e "$SUP/r51.md" ]] || fail 'failed claude run left a harvestable report'
 
 # ---------- 提供方上限：冷却+回退，不计无产出、不转人工 ----------
-# Use the allowed GLM review role here; the model policy intentionally keeps
-# forbidden families unavailable even when a provider cooldown is under test.
 MODEL_POLICY_FILE=""; MODEL_POLICY_FORBIDDEN_FILE=""; MODEL_POLICY_FORBIDDEN_WORDS=()
 printf 'tokens used\n617,176 20026092214463990\n' > "$fixture/tok.log"
 [[ "$(tokens_of "$fixture/tok.log")" == 617176 ]] || fail 'tokens_of must take only the first number'
@@ -3289,7 +3287,7 @@ cooling zcode || fail 'zcode not cooling after a session-limit death'
 NOW_EPOCH=$((NOW_EPOCH + 301)); cooling zcode || fail 'session limit released after 5 minutes'; NOW_EPOCH=$((NOW_EPOCH - 301))
 pick review && [[ "$PICK_MODEL" == gpt-6-luna && "$PICK_EFFORT" == max ]] || fail "review did not fall back while zcode cools ($PICK_MODEL)"
 NOW_EPOCH=$((NOW_EPOCH + 1801))
-pick review && [[ "$PICK_MODEL" == GLM-5.3 ]] || fail 'allowed GLM reviewer did not recover after its cooldown'
+pick review && [[ "$PICK_MODEL" == gpt-6-luna ]] || fail 'GLM review remained selectable after policy refusal'
 CFG="$(jq '.models.implement=["gpt-6-luna","max","fast"] | .models.implement_hotfix=["gpt-6-luna","high"]' <<<"$CFG")"
 pick implement '{"labels":["bug","hotfix"]}' && [[ "$PICK_MODEL" == gpt-6-luna && "$PICK_EFFORT" == high ]] || fail "hotfix unit did not pick implement_hotfix ($PICK_MODEL)"
 pick implement '{"labels":["bug"]}' && [[ "$PICK_MODEL" == gpt-6-luna ]] || fail "non-hotfix unit picked $PICK_MODEL"

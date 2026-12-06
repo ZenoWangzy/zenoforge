@@ -94,6 +94,7 @@ model_policy_validate_json() {
     and (.roles.work.provider == "codex")
     and (.roles.production.provider == "codex")
     and (.roles.advisor.provider == "web-advisor-provider")
+    and ([.roles | to_entries[] | select(.key != "production" and .value.provider == "zcode" and .value.disabled != true)] | length == 0)
     and (.roles.review.provider != .roles.work.provider or .roles.review.model != .roles.work.model)
     and ([.roles[] | .model] | all(type == "string" and test("^[A-Za-z0-9._-]+$")))
     and ([.roles | to_entries[] | if (.key == "work" or .key == "review" or .key == "production") then
@@ -119,7 +120,9 @@ model_policy_validate_json() {
               and . != "work" and . != "production" and . != "implement"))
           and (if $family == "sonnet"
             then all($roles[]; . == "review_fallback" or . == "hand-claude")
-            elif $family == "haiku" then all($roles[]; . == "review" or . == "triage-haiku" or . == "hand-claude" or . == "review_fallback" or . == "unit-review-fallback")
+            elif $family == "haiku" then all($roles[];
+              . == "review" or . == "triage-haiku" or . == "hand-claude"
+              or . == "review_fallback" or . == "unit-review-cross" or . == "unit-review-fallback")
             else true end)] | all)
     else true end)
     and ((.forbidden + $canonical.forbidden | unique) as $forbidden
@@ -735,8 +738,11 @@ review_model_for_implementer() {
   # configured independent family after the preferred family for resilience.
   if [[ "$author_family" == claude ]]; then
     local second=""
-    [[ "$(review_identity_family "$cross" 2>/dev/null || true)" == glm ]] && second="$codex_identity"
-    [[ "$(review_identity_family "$cross" 2>/dev/null || true)" == codex ]] && second="$glm_identity"
+    case "$(review_identity_family "$cross" 2>/dev/null || true)" in
+      glm) second="$codex_identity" ;;
+      codex) second="$glm_identity" ;;
+      *) second="$codex_identity" ;;
+    esac
     [[ -z "$second" || "$second" == "$cross" ]] || candidates+=("$second")
   fi
   [[ -z "$sonnet_identity" ]] || candidates+=("$sonnet_identity")

@@ -34,9 +34,9 @@
       "effort": "high"
     },
     "review": {
-      "provider": "zcode",
-      "model": "GLM-5.3",
-      "effort": "max"
+      "provider": "claude",
+      "model": "claude-haiku-5-5",
+      "effort": "high"
     },
     "unit-review": {
       "provider": "codex",
@@ -45,9 +45,9 @@
       "fallback_model": "gpt-6-luna"
     },
     "unit-review-cross": {
-      "provider": "zcode",
-      "model": "GLM-5.3",
-      "effort": "max"
+      "provider": "claude",
+      "model": "claude-haiku-5-5",
+      "effort": "high"
     },
     "unit-implement": {
       "provider": "codex",
@@ -75,7 +75,7 @@
   },
   "allow_roles": {
     "sonnet": ["hand-claude"],
-    "haiku": ["review", "triage-haiku", "hand-claude", "review_fallback", "unit-review-fallback"],
+    "haiku": ["review", "triage-haiku", "hand-claude", "review_fallback", "unit-review-cross", "unit-review-fallback"],
     "terra": ["unit-implement-hotfix"]
   },
   "escalation": {
