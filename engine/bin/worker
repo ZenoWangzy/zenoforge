@@ -324,7 +324,7 @@ if [[ -z $stall_after ]]; then
   fi
   stall_after=$((stall_minutes * 60))
 fi
-health_interval=${WORKER_HEALTH_INTERVAL_SECONDS:-2}
+health_interval=${WORKER_HEALTH_INTERVAL_SECONDS:-15}
 # The gate relaxes its CPU target after LUNA_AGE_ADMIT_SECONDS; still queued one stall bound later means memory or slots, not load.
 age_admit=${LUNA_AGE_ADMIT_SECONDS:-1200}
 if [[ ! $age_admit =~ ^[0-9]+$ || ! $stall_after =~ ^[0-9]+$ || ! $health_interval =~ ^[0-9]+([.][0-9]+)?$ || $health_interval == 0 || $health_interval == 0.0 ]]; then

@@ -699,7 +699,7 @@
 1	engine/state-merge-durability.test.sh
 10	engine/supervise-exceptions.test.sh
 364	engine/supervise-pipeline.sh
-148	engine/supervise-pipeline.test.sh
+134	engine/supervise-pipeline.test.sh
 13	engine/supervisor-holds.sh
 2	engine/supervisor/hooks/command-gate.cjs
 1	engine/supervisor/hooks/ledger-inject.cjs
@@ -718,7 +718,7 @@
 38	engine/sweep-brief-banners.test.sh
 19	engine/sweep-merges.sh
 17	engine/sweep-merges.test.sh
-36	engine/sweep-unlabeled-issues.test.sh
+33	engine/sweep-unlabeled-issues.test.sh
 3	engine/sync-matt-skills.test.sh
 2	engine/systemd/build-capacity-gate.sh
 3	engine/systemd/user-units-path.test.sh
