@@ -1,0 +1,4 @@
+{"__REALTIME_TIMESTAMP":"1790000100000000","_PID":"7314","_SYSTEMD_USER_UNIT":"zenoforge-agent.service","MESSAGE":"git fetch origin main failed"}
+{"__REALTIME_TIMESTAMP":"1790000101000000","_PID":"7314","MESSAGE":"final rejection: upstream unavailable"}
+{"__REALTIME_TIMESTAMP":"1790000101000001","_PID":"9001","MESSAGE":"final rejection: upstream unavailable"}
+{"__REALTIME_TIMESTAMP":"1790000200000000","_PID":"7314","MESSAGE":"outside requested time window"}
