@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Stage labels change only through lib.sh issue_transition: a raw gh label edit leaves state and label
-# apart (#2951, 2026-10-08). No pipeline script may write stage labels directly.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
