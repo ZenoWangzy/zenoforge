@@ -127,7 +127,7 @@ body_declares_incomplete_work() {
   incomplete_work_pattern+='|(work|implementation|fix|feature|support|solution|coverage)[[:space:]]+(is|remains)[[:space:]]+partial([^[:alnum:]]|$)'
   incomplete_work_pattern+='|does[[:space:]]+not[[:space:]]+(implement|address|complete|fix)[[:space:]]+(the[[:space:]]+)?(requested|issue|feature|requirement|scope)'
   incomplete_work_pattern+='|does[[:space:]]+not[[:space:]]+change[[:space:]]+(the[[:space:]]+)?(requested|target|expected|intended)[[:space:]]+(behavior|feature|scope)'
-  incomplete_work_pattern+='|follow(ing)?[[:space:]]+merged|一半'
+  incomplete_work_pattern+='|follow(ing|s)?[[:space:]]+(the[[:space:]]+)?merged|一半'
   incomplete_work_pattern+='|仅(完成|实现|修复|处理)(了)?(一部分|部分(工作|内容|需求|功能)?)'
   incomplete_work_pattern+='|只(完成|实现|修复|处理)(了)?(一部分|部分(工作|内容|需求|功能)?)'
   incomplete_work_pattern+='|(没有|尚未|未能|未)(完成|实现|修复|处理)(本次|该|此)?(需求|要求|问题|功能|工作|目标)'
