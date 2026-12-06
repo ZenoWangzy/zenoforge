@@ -79,7 +79,7 @@
 24	engine/deploy-culprit.sh
 6	engine/deploy-culprit.test.sh
 15	engine/detect-label-churn.sh
-53	engine/detect-label-churn.test.sh
+42	engine/detect-label-churn.test.sh
 26	engine/dispatch-codex.sh
 43	engine/dispatch-codex.test.sh
 1	engine/dispatch-load-guard.test.sh
