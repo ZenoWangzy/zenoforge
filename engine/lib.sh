@@ -98,8 +98,8 @@ if [[ "${MODEL_POLICY_SOURCE_CHECK_ONLY:-0}" != 1 ]]; then
 fi
 
 # Cross-family review (ruling reviewer-different-model-family-2026-11-03): a
-# codex author is checked by the policy's zcode review role, a GLM/zcode author
-# by the codex work role. A Sonnet fallback is role-gated; if all independent
+# codex author uses the policy review role, a GLM/zcode author uses the codex
+# work role. A Sonnet fallback is role-gated; if all independent
 # reviewers are unavailable, dispatch waits rather than reviewing the same
 # family. Every identity stays policy-resolved; these helpers name roles, not models.
 ZCODE_PROVIDER_CONFIG_FILE="$HOME/.zcode/v2/provider_config.json"

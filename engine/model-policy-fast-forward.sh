@@ -113,6 +113,21 @@ sync_model_policy_default_after_fast_forward() {
   engine_dir="${ZF_ENGINE_LIVE:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)}"
   if apply_output="$(AGENT_HOME="$agent_home" ZF_REPO_DIR="$repo_dir" \
     bash "$engine_dir/apply-model-policy-default.sh" 2>&1)"; then
+    if [[ ! -f "$live_file" ]] || ! live_digest="$(sha256sum -- "$live_file")"; then
+      reason="could not fingerprint synchronized live model policy"
+      model_policy_fast_forward_failed "$agent_home" "$repo_key" "repo=$repo_dir reason=$reason"
+      echo "model-policy-sync: $reason" >&2
+      return 1
+    fi
+    live_digest="${live_digest%% *}"
+    if reconcile_key="$(printf '%s\0' "$policy_file" "$default_digest" "$live_digest" | sha256sum)"; then
+      reconcile_key="${reconcile_key%% *}"
+    else
+      reason="could not fingerprint synchronized model policy state"
+      model_policy_fast_forward_failed "$agent_home" "$repo_key" "repo=$repo_dir reason=$reason"
+      echo "model-policy-sync: $reason" >&2
+      return 1
+    fi
     if ! printf '%s\n' "$reconcile_key" > "$state_file"; then
       reason="could not record successful model policy reconciliation"
       model_policy_fast_forward_failed "$agent_home" "$repo_key" "repo=$repo_dir reason=$reason"
@@ -121,10 +136,10 @@ sync_model_policy_default_after_fast_forward() {
     fi
     if [[ -e "$pending_file" ]]; then
       model_policy_fast_forward_recovered "$agent_home" "$repo_key" \
-        "repo=$repo_dir live/default policy passed source-check" || return 1
+        "repo=$repo_dir live policy synchronized to landed default" || return 1
     fi
     if [[ "$default_changed" == 1 || "$had_pending" == 1 ]]; then
-      echo 'model-policy-sync: validated deployed default and preserved host model policy' >&2
+      echo 'model-policy-sync: validated deployed default and synchronized live model policy' >&2
     fi
     return 0
   else

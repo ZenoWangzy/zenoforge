@@ -17,12 +17,6 @@
       "model": "gpt6",
       "disabled": true
     },
-    "hand-zcode": {
-      "provider": "zcode",
-      "model": "GLM-5.3",
-      "effort": "max",
-      "disabled": true
-    },
     "hand-claude": {
       "provider": "claude",
       "model": "claude-haiku-5-5",
@@ -34,20 +28,15 @@
       "effort": "high"
     },
     "review": {
-      "provider": "zcode",
-      "model": "GLM-5.3",
-      "effort": "max"
+      "provider": "claude",
+      "model": "claude-haiku-5-5",
+      "effort": "high"
     },
     "unit-review": {
       "provider": "codex",
       "model": "gpt-6-luna",
       "effort": "max",
       "fallback_model": "gpt-6-luna"
-    },
-    "unit-review-cross": {
-      "provider": "zcode",
-      "model": "GLM-5.3",
-      "effort": "max"
     },
     "unit-implement": {
       "provider": "codex",

@@ -8,7 +8,7 @@ assert_eq "work role identity resolves from policy model and effort" "$POLICY_WO
 assert_eq "production role identity resolves from policy model and effort" "$POLICY_PRODUCTION_IDENTITY" "$(model_policy identity production)"
 assert_true "default review role uses an independent family with no configured fallbacks" jq -e '
   .roles.work.provider == "codex" and .roles.work.model == "gpt-6-luna" and .roles.work.effort == "max"
-  and .roles.review.provider == "zcode" and .roles.review.model == "GLM-5.3" and .roles.review.effort == "max"
+  and .roles.review.provider == "claude" and .roles.review.model == "claude-haiku-5-5" and .roles.review.effort == "high"
   and .roles.production.provider == "codex" and .roles.production.model == "gpt-6-luna" and .roles.production.effort == "high"
   and ([.roles.work, .roles.review, .roles.production] | all((has("fallback_model") | not) and (has("fallback_identity") | not)))
   and (.forbidden | index("sol") != null)
@@ -32,11 +32,14 @@ POLICY_MISSING_FALLBACK="$(mktemp)"
 jq 'del(.roles.review.fallback_model)' "$MODEL_POLICY_DEFAULT" > "$POLICY_MISSING_FALLBACK"
 assert_true "model policy accepts an active Codex role with no fallback" model_policy_validate_file "$POLICY_MISSING_FALLBACK"
 rm -f "$POLICY_MISSING_FALLBACK"
-POLICY_ZCODE_REVIEW="$(mktemp)"
-jq '.roles.review = {provider:"zcode",model:"GLM-5.3",effort:"max"}' "$MODEL_POLICY_DEFAULT" > "$POLICY_ZCODE_REVIEW"
-assert_true "model policy permits a ZCode cross-provider review role without a fallback" \
-  model_policy_validate_file "$POLICY_ZCODE_REVIEW"
-rm -f "$POLICY_ZCODE_REVIEW"
+POLICY_ZCODE_NONPRODUCTION="$(mktemp)"
+jq '.roles["unit-review-cross"] = {provider:"zcode",model:"GLM-5.3",effort:"max"}' \
+  "$MODEL_POLICY_DEFAULT" > "$POLICY_ZCODE_NONPRODUCTION"
+assert_false "zcode_prod_only_2026_11_30 rejects ZCode in any non-production role" \
+  model_policy_validate_file "$POLICY_ZCODE_NONPRODUCTION"
+rm -f "$POLICY_ZCODE_NONPRODUCTION"
+assert_false "zcode_prod_only_2026_11_30 rejects a dynamic GLM identity outside production" \
+  model_policy_model_allowed_for_role GLM-5.3 review
 POLICY_HAIKU_REVIEW="$(mktemp)"
 jq '.roles.review = {provider:"claude",model:"claude-haiku-5-5",effort:"high"}' \
   "$MODEL_POLICY_DEFAULT" > "$POLICY_HAIKU_REVIEW"
@@ -91,7 +94,7 @@ assert_false "model policy rejects a cross-role fallback identity on an active C
   model_policy_validate_file "$POLICY_ACTIVE_FALLBACK_IDENTITY"
 rm -f "$POLICY_ACTIVE_FALLBACK_IDENTITY"
 assert_eq "advisor role identity resolves from policy" "$POLICY_ADVISOR_IDENTITY" "$(model_policy identity advisor)"
-assert_false "a disabled role (GLM, 2026-10-09) does not resolve" model_policy identity hand-zcode
+assert_false "the removed ZCode role does not resolve" model_policy identity hand-zcode
 assert_eq "all ordinary calls use work role" "$(model_policy identity work)" "$AGENT_MODEL"
 assert_eq "retry defaults to work role" "$(model_policy identity work)" "$AGENT_MODEL_RETRY"
 assert_eq "review defaults to work role" "$(model_policy identity work)" "$AGENT_MODEL_REVIEW"

@@ -10,8 +10,13 @@ model_policy_model_allowed_for_role() {
 }
 
 model_policy_sources_allow_role() {
-  local model="$1" role="$2" engine_default=false policy_dir engine_dir target_root default_json live_file
+  local model="$1" role="$2" engine_default=false policy_dir engine_dir target_root default_json live_file family_pattern
   default_json="$(model_policy_default_json)" || return 1
+  if [[ "$role" != production ]]; then
+    while IFS= read -r family_pattern; do
+      case "$model" in $family_pattern) return 1 ;; esac
+    done < <(jq -r '.model_families.glm[]?' <<< "$default_json")
+  fi
   policy_dir="${MODEL_POLICY_DEFAULT%/*}"
   engine_dir="${ZF_ENGINE_DIR:-${BASH_SOURCE[0]%/*}/..}"
   target_root="${ZF_CONFIG_ROOT:-${ZF_REPO_DIR:-${MAC_AUTOPILOT_ROOT:-}}/.zenoforge}"

@@ -640,17 +640,17 @@ cp "$agent_home/old-model-policy.json" "$agent_home/model-policy.json"
 run_launcher "$repo" "$agent_home" "$roster"
 assert_eq "a default-changing fast-forward reaches fixture handoff" "1" "$RUN_STATUS"
 assert_contains "a default-changing fast-forward logs policy validation" \
-  "$RUN_OUTPUT" "model-policy-sync: validated deployed default and preserved host model policy"
+  "$RUN_OUTPUT" "model-policy-sync: validated deployed default and synchronized live model policy"
 assert_eq "a changed default writes one validation record" \
-  "1" "$(grep -cF 'model-policy-sync: validated deployed default and preserved host model policy' <<<"$RUN_OUTPUT")"
-assert_eq "a default-changing fast-forward preserves the host policy" \
-  "0" "$(cmp -s "$agent_home/old-model-policy.json" "$agent_home/model-policy.json" && echo 0 || echo 1)"
+  "1" "$(grep -cF 'model-policy-sync: validated deployed default and synchronized live model policy' <<<"$RUN_OUTPUT")"
+assert_eq "a default-changing fast-forward installs the deployed policy" \
+  "0" "$(jq -S . "$repo/engine/model-policy.default.json" | cmp -s - "$agent_home/model-policy.json" && echo 0 || echo 1)"
 resolved_policy_tier="$(AGENT_HOME="$agent_home" ZF_REPO_DIR="$repo" bash -c '
   source "$ZF_REPO_DIR/engine/lib.sh"
   model_policy tier work
 ')"
-assert_eq "a default-changing fast-forward preserves the host work service tier" \
-  "operator-fast" "$resolved_policy_tier"
+assert_eq "a default-changing fast-forward installs the deployed work service tier" \
+  "ffsync" "$resolved_policy_tier"
 if AGENT_HOME="$agent_home" ZF_REPO_DIR="$repo" bash -c '
   MODEL_POLICY_SOURCE_CHECK_ONLY=1
   source "$ZF_REPO_DIR/engine/lib.sh"
@@ -660,9 +660,9 @@ if AGENT_HOME="$agent_home" ZF_REPO_DIR="$repo" bash -c '
 else
   policy_validation_status=$?
 fi
-assert_eq "the preserved host policy passes source-check" "0" "$policy_validation_status"
+assert_eq "the synchronized policy passes source-check" "0" "$policy_validation_status"
 
-# An unrelated fast-forward must preserve an existing operator policy byte-for-byte.
+# An already reconciled default/live pair skips policy work on an unrelated fast-forward.
 fixture="$(make_fixture)"
 repo="${fixture%%|*}"
 origin="${fixture#*|}"
@@ -677,7 +677,14 @@ git -C "$publisher" commit -q -m 'unrelated fast-forward'
 git -C "$publisher" push -q origin main
 agent_home="$(fresh_agent_home)"
 roster="$(fresh_roster)"
-jq '.fixture_live_marker = "preserve"' "$repo/engine/model-policy.default.json" >"$agent_home/model-policy.json"
+cp "$repo/engine/model-policy.default.json" "$agent_home/model-policy.json"
+chmod 600 "$agent_home/model-policy.json"
+repo_key="$(printf '%s\0' "$repo" | sha256sum)"; repo_key="${repo_key%% *}"
+default_digest="$(sha256sum "$repo/engine/model-policy.default.json")"; default_digest="${default_digest%% *}"
+live_digest="$(sha256sum "$agent_home/model-policy.json")"; live_digest="${live_digest%% *}"
+reconcile_key="$(printf '%s\0' "$repo/engine/model-policy.default.json" "$default_digest" "$live_digest" | sha256sum)"
+reconcile_key="${reconcile_key%% *}"
+printf '%s\n' "$reconcile_key" > "$agent_home/model-policy-reconciled.$repo_key"
 cp "$agent_home/model-policy.json" "$agent_home/expected-model-policy.json"
 
 run_launcher "$repo" "$agent_home" "$roster"
@@ -689,9 +696,9 @@ if cmp -s "$agent_home/expected-model-policy.json" "$agent_home/model-policy.jso
 else
   policy_cmp_status=$?
 fi
-assert_eq "an unchanged default leaves the live policy untouched" "0" "$policy_cmp_status"
+assert_eq "a validated default/live pair leaves the live policy untouched" "0" "$policy_cmp_status"
 assert_not_contains "an unchanged default writes no sync record" \
-  "$RUN_OUTPUT" "model-policy-sync: validated deployed default and preserved host model policy"
+  "$RUN_OUTPUT" "model-policy-sync: validated deployed default and synchronized live model policy"
 
 # If the shared apply cannot fetch its landed source, keep old live bytes and alert with the reason.
 fixture="$(make_fixture)"

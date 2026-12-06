@@ -39,21 +39,33 @@ git --git-dir="$remote" update-ref refs/heads/main "$new_head"
 source "$engine/config.sh"
 source "$engine/model-policy-fast-forward.sh"
 ZF_ENGINE_LIVE="$engine" sync_model_policy_default_after_fast_forward "$repo" "$agent_home"
-if ! cmp -s "$tmp/previous.json" "$live"; then
-  echo 'not ok - fast-forward replaced the host model policy' >&2
+expected_default="$(MODEL_POLICY_DEFAULT="$repo/.zenoforge/model-policy.default.json" \
+  MODEL_POLICY_ENGINE_DEFAULT="$engine/model-policy.default.json" \
+  bash -c 'source "$1/lib.d/model-policy.sh"; model_policy_default_json' _ "$engine")"
+if [[ "$(jq -S . "$live")" != "$(jq -S . <<< "$expected_default")" ]]; then
+  echo 'not ok - fast-forward did not install the merged default policy' >&2
   exit 1
 fi
 resolved_model="$(bash -c 'source "$1/lib.sh"; model_policy identity work' _ "$engine")"
-[[ "$resolved_model" == codex:gpt-6-host:* ]] || { echo "not ok - host model was not resolved: $resolved_model" >&2; exit 1; }
+[[ "$resolved_model" == "$MODEL_POLICY_TEST_WORK_IDENTITY" ]] || { echo "not ok - default work model was not resolved: $resolved_model" >&2; exit 1; }
+backups=("$live".bak.*)
+[[ ${#backups[@]} == 1 ]] && cmp -s "$tmp/previous.json" "${backups[0]}" \
+  || { echo 'not ok - replaced host policy has no byte-preserving backup' >&2; exit 1; }
+repeat_sync="$(ZF_ENGINE_LIVE="$engine" sync_model_policy_default_after_fast_forward "$repo" "$agent_home")"
+[[ -z "$repeat_sync" ]] || { echo "not ok - reconciled default/live hash did not skip: $repeat_sync" >&2; exit 1; }
 bash "$engine/apply-model-policy-default.sh" > "$tmp/apply.log"
-cmp -s "$tmp/previous.json" "$live" || { echo 'not ok - applying the target policy replaced the host policy' >&2; exit 1; }
+jq -e '.switches["roadmap-order"] == true' "$live" >/dev/null \
+  || { echo 'not ok - direct apply did not retain the merged target switch' >&2; exit 1; }
 if grep -Eq '^model-policy-(template|live)-refused ' "$tmp/apply.log"; then
   echo "not ok - source check refused the stale target template: $(cat "$tmp/apply.log")" >&2
   exit 1
 fi
 mkdir -p "$tmp/no-host"
 AGENT_HOME="$tmp/no-host" bash "$engine/apply-model-policy-default.sh" > "$tmp/apply.log"
-[[ ! -e "$tmp/no-host/model-policy.json" ]] || { echo 'not ok - applying the target policy created a host policy' >&2; exit 1; }
+[[ "$(jq -S . "$tmp/no-host/model-policy.json")" == "$(jq -S . "$engine/model-policy.default.json")" ]] \
+  || { echo 'not ok - apply did not seed a missing host policy from the default' >&2; exit 1; }
+[[ "$(stat -c '%a' "$tmp/no-host/model-policy.json")" == 600 ]] \
+  || { echo 'not ok - newly installed policy mode is not 0600' >&2; exit 1; }
 
 no_default_repo="$tmp/no-default-repo"
 no_default_remote="$tmp/no-default-origin.git"
@@ -108,15 +120,16 @@ ok_alerts="$(awk '/model-policy-apply-failed node=model-policy status=OK .*fallb
   || { echo 'not ok - skipping with a pending marker did not write one fallback-skip recovery alert' >&2; exit 1; }
 
 printf ' ' >> "$repo/.zenoforge/model-policy.default.json"
+cp "$live" "$tmp/before-rejection.json"
 if bash "$engine/apply-model-policy-default.sh" > "$tmp/apply.log" 2>&1; then
   echo 'not ok - an unlanded target policy was accepted' >&2
   exit 1
 fi
-cmp -s "$tmp/previous.json" "$live" || { echo 'not ok - refusing an unlanded policy changed the host policy' >&2; exit 1; }
+cmp -s "$tmp/before-rejection.json" "$live" || { echo 'not ok - refusing an unlanded policy changed the host policy' >&2; exit 1; }
 git -C "$repo" show HEAD:.zenoforge/model-policy.default.json > "$repo/.zenoforge/model-policy.default.json"
 resolved_checks="$(MODEL_POLICY_SOURCE_CHECK_ONLY=1 bash -c 'source "$1/lib.sh"; printf "%s" "${REQUIRED_PR_CHECKS[*]}"' _ "$engine")"
 [[ "$resolved_checks" == 'Config required check' ]] || {
   echo "not ok - required checks did not resolve target config: $resolved_checks" >&2
   exit 1
 }
-echo 'ok - fast-forward preserves host policy and validates the landed target policy'
+echo 'ok - fast-forward validates and installs the landed default with a recoverable backup'

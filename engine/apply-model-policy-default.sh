@@ -33,4 +33,29 @@ mkdir -p -- "$validation_home"
   source "$SCRIPT_DIR/lib.sh"
   MODEL_POLICY_FILE="$LIVE_FILE"
   model_policy source-check
+  model_policy_default_json | jq -S . > "$tmp_dir/deployed-policy.json"
 )
+
+mkdir -p -- "$AGENT_HOME"
+(
+  flock -x 9
+  if [[ -f "$LIVE_FILE" ]] && cmp -s "$tmp_dir/deployed-policy.json" "$LIVE_FILE" \
+    && [[ "$(stat -c '%a' -- "$LIVE_FILE")" == 600 ]]; then
+    echo 'apply-model-policy-default: live policy already matches landed default'
+    exit 0
+  fi
+  if [[ -f "$LIVE_FILE" ]]; then
+    backup_file="$(mktemp "$LIVE_FILE.bak.XXXXXX")"
+    if ! cp -p -- "$LIVE_FILE" "$backup_file"; then
+      rm -f -- "$backup_file"
+      exit 1
+    fi
+    chmod 600 -- "$backup_file"
+  fi
+  install_file="$(mktemp "$AGENT_HOME/.model-policy.json.XXXXXX")"
+  trap 'rm -f -- "$install_file"' EXIT
+  cat -- "$tmp_dir/deployed-policy.json" > "$install_file"
+  chmod 600 -- "$install_file"
+  mv -f -- "$install_file" "$LIVE_FILE"
+  echo 'apply-model-policy-default: installed landed default'
+) 9>"$LIVE_FILE.lock"

@@ -95,6 +95,7 @@ model_policy_validate_json() {
     and (.roles.production.provider == "codex")
     and (.roles.advisor.provider == "web-advisor-provider")
     and (.roles.review.provider != .roles.work.provider or .roles.review.model != .roles.work.model)
+    and ([.roles | to_entries[] | select(.key != "production" and .value.provider == "zcode")] | length == 0)
     and ([.roles[] | .model] | all(type == "string" and test("^[A-Za-z0-9._-]+$")))
     and ([.roles | to_entries[] | if (.key == "work" or .key == "review" or .key == "production") then
       (.value | (has("fallback_model") | not) and (has("fallback_identity") | not))
