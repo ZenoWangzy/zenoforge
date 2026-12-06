@@ -141,9 +141,9 @@ for issue_number in 930101 930102 930103 930104 930105 930106 930107 930108 9301
     jq -nc '{state:"needs-advisor",risk_class:"P1",level:"L1"}' > "$raw_state_file"
   fi
   raw_block="$(advisor_batch_assemble_ticket_input "$raw_issue_file" "$raw_state_file")"
-  advisor_batch_append_ticket "$raw_request" "$issue_number" "$raw_block"
+  advisor_batch_render_ticket_block "$issue_number" "$raw_block" >> "$raw_request"
   if [[ "$issue_number" == 930101 || "$issue_number" == 930102 ]]; then
-    advisor_batch_append_ticket "$outlier_blocks" "$issue_number" "$raw_block"
+    advisor_batch_render_ticket_block "$issue_number" "$raw_block" >> "$outlier_blocks"
   fi
   issue_json="$(< "$raw_issue_file")"
   issue_json="$(advisor_prune_own_comments "$issue_json")"
@@ -155,7 +155,7 @@ for issue_number in 930101 930102 930103 930104 930105 930106 930107 930108 9301
   printf '%s\n' "$issue_json" > "$trimmed_issue_file"
   printf '%s\n' "$prior_json" > "$trimmed_state_file"
   block="$(advisor_batch_assemble_ticket_input "$trimmed_issue_file" "$trimmed_state_file")"
-  advisor_batch_append_ticket "$trimmed_request" "$issue_number" "$block"
+  advisor_batch_render_ticket_block "$issue_number" "$block" >> "$trimmed_request"
   if [[ "$issue_number" == 930102 ]]; then
     last_block="$tmp/trimmed-block-$issue_number.json"
     printf '%s\n' "$block" > "$last_block"
