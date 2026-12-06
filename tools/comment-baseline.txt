@@ -616,7 +616,7 @@
 2	engine/night/prompt-observer-report.test.sh
 3	engine/no-pack-rulings-reader.test.sh
 431	engine/notify.sh
-186	engine/notify.test.sh
+184	engine/notify.test.sh
 2	engine/open-pr-snapshot.py
 22	engine/optimistic-merge.test.sh
 2	engine/owner-admission-lanes.test.sh
