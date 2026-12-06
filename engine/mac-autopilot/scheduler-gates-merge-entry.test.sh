@@ -8,6 +8,7 @@ fail() { echo "scheduler-gates-merge-entry.test.sh: $*" >&2; exit 1; }
 units() { reset_gate_fixture_reads; printf '%s\n' "$1" > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"; }
 field() { jq -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }
 H1=1111111111111111111111111111111111111111
+H2=2222222222222222222222222222222222222222
 M1=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 M2=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 source "$script_dir/test-scheduler-gates-gh-fixture.sh"
@@ -111,10 +112,105 @@ jq -e '.units[0] | .stage == "repair-pending" and .approved_sha == null and (.re
 [[ "$(merge_lane_refusal_class 'refusal text without a token')" == other ]] \
   || fail 'untagged refusal text was not classified as other'
 
+reset_merge_entry_pr() {
+  echo '[]' > "$GH_PR_TABLE"
+  GH_HEAD="$1"; GH_STATE=OPEN; GH_MERGE_SHA="$M2"
+  gh_pr_open 21 "$1" false "$2" agent/issue-21 '[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}]'
+  jq -c 'map(if .number == 21 then .files = [{path:"src/merge.ts"}] else . end)' "$GH_PR_TABLE" > "$GH_PR_TABLE.tmp" && mv "$GH_PR_TABLE.tmp" "$GH_PR_TABLE"
+  reset_gate_fixture_reads
+}
+
+units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
+: > "$LOG"
+merge_lane_record_refusal pr-clean 21 "refuse:merge:head-moved:$H1 is no longer the head, not merged" "$H1"
+jq -e --arg head "$H1" '.units[0] | .stage == "parked" and .parked_reason == "merge-head-moved" and .parked_from_stage == "rereview-pending" and .approved_sha == null and .stop_loss_park_head == $head and .history[-1].class == "transient" and .history[-1].cause == "head-moved"' "$UNITS" >/dev/null \
+  || fail "a head-moved refusal retried without a fresh review: $(cat "$UNITS")"
+stop_loss_unpark_sweep || :
+[[ "$(field pr-clean .stage)" == parked ]] || fail 'a head-moved refusal was released while its PR head was unchanged'
+reset_merge_entry_pr "$H2" MERGEABLE
+stop_loss_unpark_sweep || :
+[[ "$(field pr-clean .stage)" == rereview-pending ]] || fail 'a head-moved refusal did not wait for review on the new head'
+
+reset_merge_entry_pr "$H1" MERGEABLE
+units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
+: > "$LOG"
+TRANSIENT_RETRY_CALLS="$fixture/transient-retry.calls"; : > "$TRANSIENT_RETRY_CALLS"
+land_merge_pr() {
+  printf '%s\n' "$2" >> "$TRANSIENT_RETRY_CALLS"
+  if (( $(wc -l < "$TRANSIENT_RETRY_CALLS") == 1 )); then
+    printf 'refusing to merge PR #21: another lane is rebasing this branch\nrefuse:merge-pr:transient\n' >&2
+    return 1
+  fi
+  return 0
+}
+merge_entry
+jq -e --arg head "$H1" '.units[0] | .stage == "ready-to-merge" and .history[-1].stage == "merge-refused" and .history[-1].class == "transient" and .history[-1].head == $head and .history[-1].retry_attempt == 1' "$UNITS" >/dev/null \
+  || fail "a parallel-rebase refusal did not schedule a same-head retry: $(cat "$UNITS")"
+merge_entry
+[[ "$(wc -l < "$TRANSIENT_RETRY_CALLS")" == 2 && "$(cat "$TRANSIENT_RETRY_CALLS")" == "$H1
+$H1" && "$GH_HEAD" == "$H1" && "$(field pr-clean .stage)" == merged ]] \
+  || fail "a transient refusal did not merge on the next pass at the unchanged head: calls=$(cat "$TRANSIENT_RETRY_CALLS") head=$GH_HEAD stage=$(field pr-clean .stage) log=$(tail -n 12 "$LOG")"
+
+reset_merge_entry_pr "$H1" MERGEABLE
+units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
+: > "$LOG"
+TRANSIENT_BOUND_CALLS="$fixture/transient-bound.calls"; : > "$TRANSIENT_BOUND_CALLS"
+land_merge_pr() {
+  printf '%s\n' "$2" >> "$TRANSIENT_BOUND_CALLS"
+  printf 'refusing to merge PR #21: another lane is rebasing this branch\nrefuse:merge-pr:transient\n' >&2
+  return 1
+}
+merge_entry; merge_entry; merge_entry; merge_entry
+jq -e --arg head "$H1" '.units[0] | .stage == "parked" and .parked_reason == "merge-transient-exhausted" and .unpark_condition == "the PR head changes" and .parked_from_stage == "ready-to-merge" and .stop_loss_park_head == $head and (.note | contains("another lane is rebasing")) and .history[-1].retry_attempt == 3 and .history[-1].retry_limit == 3' "$UNITS" >/dev/null \
+  || fail "transient refusals did not stop at the bound with their reason: $(cat "$UNITS")"
+[[ "$(wc -l < "$TRANSIENT_BOUND_CALLS")" == 3 ]] || fail "a parked transient refusal kept retrying: $(wc -l < "$TRANSIENT_BOUND_CALLS") attempts"
+stop_loss_unpark_sweep || :
+[[ "$(field pr-clean .stage)" == parked ]] || fail 'a same-head transient park was released without a PR head change'
+reset_merge_entry_pr "$H2" MERGEABLE
+stop_loss_unpark_sweep || :
+[[ "$(field pr-clean .stage)" == ready-to-merge && "$(field pr-clean .stop_loss_park_head)" == null ]] \
+  || fail "a transient park did not resume after a new PR head: $(cat "$UNITS")"
+
+reset_merge_entry_pr "$H1" MERGEABLE
+units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
+: > "$LOG"
+real_pr_view="$(declare -f pr_view)"
+TEST_MERGEABLE=MERGEABLE; CONFLICT_CALLS="$fixture/conflict-merge.calls"; : > "$CONFLICT_CALLS"
+pr_view() {
+  case "$2" in
+    mergeable) printf '%s\n' "$TEST_MERGEABLE" ;;
+    headRefOid) printf '%s\n' "$GH_HEAD" ;;
+    state) printf '%s\n' "$GH_STATE" ;;
+    *) return 1 ;;
+  esac
+}
+land_merge_pr() {
+  printf '%s\n' "$2" >> "$CONFLICT_CALLS"
+  TEST_MERGEABLE=CONFLICTING
+  printf 'refusing to merge PR #21: branch has a real conflict\nrefuse:merge-pr:fix\n' >&2
+  return 1
+}
+merge_entry
+jq -e --arg head "$H1" '.units[0] | .stage == "repair-pending" and .merge_rebase_pending == true and .merge_rebase_head == $head and any(.history[]; .stage == "merge-conflict")' "$UNITS" >/dev/null \
+  || fail "a real conflict did not wait for its existing rebase path: $(cat "$UNITS")"
+merge_entry
+[[ "$(wc -l < "$CONFLICT_CALLS")" == 1 && "$(cat "$CONFLICT_CALLS")" == "$H1" && "$(field pr-clean .stage)" == repair-pending ]] \
+  || fail 'a real conflict was retried while the PR head was unchanged'
+reset_merge_entry_pr "$H2" MERGEABLE
+units "$(jq -cn --arg sha "$H2" --arg old "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[{stage:"merge-conflict",merge_rebase_head:$old}]}]}')"
+TEST_MERGEABLE=MERGEABLE
+land_merge_pr() { printf '%s\n' "$2" >> "$CONFLICT_CALLS"; return 0; }
+merge_entry
+eval "$real_pr_view"
+[[ "$(wc -l < "$CONFLICT_CALLS")" == 2 && "$(cat "$CONFLICT_CALLS")" == "$H1
+$H2" && "$(field pr-clean .stage)" == merged && "$GH_HEAD" == "$H2" ]] \
+  || fail "a real conflict did not resume after a new head: calls=$(cat "$CONFLICT_CALLS") head=$GH_HEAD stage=$(field pr-clean .stage)"
+
 partial_lane_dir="$fixture/partial-engine/mac-autopilot/scheduler.d"
 mkdir -p "$partial_lane_dir"
 cp "$script_dir/scheduler.d/"{merge-lane.sh,merge-lane-external.sh,ci-stuck-unqueued.sh,merge-live-luna-worker.sh,pr-body.sh,lock-free-calls.sh} "$partial_lane_dir/"
 mkdir -p "$fixture/partial-engine/lib.d" && cp "$script_dir/../lib.d/"*.sh "$fixture/partial-engine/lib.d/"
+reset_merge_entry_pr "$H1" MERGEABLE
 units "$(jq -cn --arg sha "$H1" '{units:[{id:"pr-clean",pr:21,stage:"ready-to-merge",approved_sha:$sha,history:[]}]}')"
 : > "$LOG"
 (
