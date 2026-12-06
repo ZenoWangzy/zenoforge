@@ -490,7 +490,7 @@ declare -gA TICK_PRIORITY_ADMISSION_CACHE=()
 priority_admission_has_room() {
   local priority="$1" age="$2" backend="${3:-}" mode="${4:-probe}" result cache_key
   if [[ "$mode" == reserve ]]; then
-    LUNA_PRIORITY="$priority" box_has_room "$age" "$backend" "" admit
+    LUNA_PRIORITY="$priority" box_has_room "$age" "$backend" "" probe
     return $?
   fi
   if [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" != true ]]; then

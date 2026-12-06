@@ -95,6 +95,28 @@ priority_admission_case() {
   eval "$runs_fn"; eval "$cpu_fn"
 }
 
+priority_admission_pacing_case() {
+  local gate="$fixture/priority-admission-gate" mem="$fixture/priority-admission-meminfo" psi="$fixture/priority-admission-psi"
+  local stamp="$gate/state/luna-admission.timestamp" runs_fn cpu_fn
+  local LUNA_GATE_HOME="$gate" LUNA_ADMIT_PACE_S=90 LUNA_ADMIT_AVAIL_MB=3328 LUNA_WORKER_PEAK_MB=512
+  local LUNA_MIN=0 LUNA_MAX=10 LUNA_CPU_TARGET=101 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0 LUNA_CPU_SAMPLE_TTL=999
+  local LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_WORKER_SLICE_DIR="$fixture/no-slice"
+  local PRIORITY_GATE_RUNS=0
+  runs_fn="$(declare -f codex_runs)"; cpu_fn="$(declare -f cpu_busy)"
+  codex_runs() { printf '%s\n' "$PRIORITY_GATE_RUNS"; }
+  cpu_busy() { printf '0\n'; }
+  mkdir -p "$gate" "$LUNA_WORKER_SLICE_DIR"
+  printf 'MemAvailable: 8192000 kB\n' > "$mem"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
+  rm -f -- "$stamp"
+  priority_admission_has_room normal 0 luna reserve || fail "scheduler room reservation failed: $BOX_ROOM_WHY"
+  [[ ! -e "$stamp" ]] || fail 'scheduler room reservation consumed the worker admission window'
+  LUNA_PRIORITY=normal box_has_room 0 luna || fail "worker admission failed after its reservation: $BOX_ROOM_WHY"
+  LUNA_PRIORITY=normal box_has_room 0 zc && fail 'a second, different worker was admitted in the first worker pace window'
+  [[ "$BOX_ROOM_WHY" == *'admission pace'* ]] || fail "second worker was refused for the wrong reason: $BOX_ROOM_WHY"
+  eval "$runs_fn"; eval "$cpu_fn"
+}
+
 priority_memory_case() {
   local mem="$fixture/priority-memory-meminfo" psi="$fixture/priority-memory-psi"
   local LUNA_MIN=0 LUNA_MAX=10 LUNA_AGE_ADMIT_SECONDS=1200 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=85
@@ -158,6 +180,7 @@ priority_memory_case() {
 if [[ -n "${SCHED_TEST_CASE:-}" ]]; then
   case "$SCHED_TEST_CASE" in
     priority_hold_admission) priority_admission_case; echo 'scheduler-gates.test.sh: priority_hold_admission PASS'; exit 0 ;;
+    priority_admission_pacing) priority_admission_pacing_case; echo 'scheduler-gates.test.sh: priority_admission_pacing PASS'; exit 0 ;;
     priority_hold_memory) priority_memory_case; echo 'scheduler-gates.test.sh: priority_hold_memory PASS'; exit 0 ;;
     claude_reviewer) claude_reviewer_case; echo 'scheduler-gates.test.sh: claude_reviewer PASS'; exit 0 ;;
     *) fail "unknown SCHED_TEST_CASE='$SCHED_TEST_CASE'" ;;
@@ -3546,6 +3569,7 @@ REPO="$retire_repo_saved"
 
 # ---------- #4621：按 hotfix > opt > 普通 pipeline 让位；旧 waiter 不挡派发 ----------
 priority_admission_case
+priority_admission_pacing_case
 priority_memory_case
 rm -f "$LUNA_SLOTS"/wait-*
 units '{"units":[{"id":"issue-9","lane":"pr","stage":"review-pending","history":[]},{"id":"issue-opt","lane":"pr","legacy_direct_main":true,"stage":"review-pending","history":[]},{"id":"issue-hp","hotpatch":true,"stage":"review-pending","history":[]}]}'

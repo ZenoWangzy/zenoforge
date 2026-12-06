@@ -587,6 +587,22 @@ else
   printf 'FAIL a scheduler capacity probe consumed the admission window: %s\n' "$BOX_ROOM_WHY"
   failures=$((failures + 1))
 fi
+if box_has_room 0 luna; then
+  printf 'PASS the worker admission succeeds after the scheduler reservation\n'
+else
+  printf 'FAIL the worker admission was blocked after the scheduler reservation: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+if box_has_room 0 zc; then
+  printf 'FAIL a different worker was admitted in the same pace window\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'admission pace'* ]]; then
+  printf 'PASS a different worker is paced after the first worker admission\n'
+else
+  printf 'FAIL a different worker was refused for the wrong reason: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+rm -f -- "$LUNA_GATE_HOME/state/luna-admission.timestamp"
 mkdir -p "$root/admission-results"
 admission_pids=()
 for n in 1 2; do
@@ -611,6 +627,13 @@ else
   printf 'FAIL two concurrent waiters admitted %s workers\n' "$admitted_count"
   failures=$((failures + 1))
 fi
+admission_stamp_before_hotfix="$(cat "$LUNA_GATE_HOME/state/luna-admission.timestamp")"
+if LUNA_PRIORITY=hotfix box_has_room 0 luna && [[ "$(cat "$LUNA_GATE_HOME/state/luna-admission.timestamp")" == "$admission_stamp_before_hotfix" ]]; then
+  printf 'PASS a hotfix after a normal admission skips pacing without changing the stamp\n'
+else
+  printf 'FAIL a hotfix after a normal admission was paced or changed the stamp: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
 if box_has_room 0 luna; then
   printf 'FAIL the next worker was admitted inside the pace window\n'
   failures=$((failures + 1))
@@ -630,7 +653,7 @@ fi
 
 LUNA_ADMIT_PACE_S=0
 future_until="$(date -u -d '1 hour' +%Y-%m-%dT%H:%M:%SZ)"
-printf 'LUNA_ADMIT_AVAIL_MB=4000\nLUNA_ADMIT_AVAIL_UNTIL=%s\n' "$future_until" > "$LUNA_GATE_HOME/engine.env"
+printf 'LUNA_ADMIT_AVAIL_MB=4000\nLUNA_ADMIT_AVAIL_UNTIL=%s\nLUNA_ADMIT_PACE_S=0\n' "$future_until" > "$LUNA_GATE_HOME/engine.env"
 unset LUNA_ADMIT_AVAIL_UNTIL
 printf 'MemAvailable: 4096000 kB\n' > "$root/proc/meminfo"
 if box_has_room 0 luna 2>"$root/future-floor.log"; then
@@ -681,37 +704,103 @@ else
 fi
 LUNA_ADMIT_AVAIL_MB=3328
 
-worker_peak_mb() {
-  printf '512 set\n'
-  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=12 avg60=0 avg300=0 total=0\n' > "$LUNA_PROC_PSI_MEMORY"
-}
-printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"
-if box_has_room 0 luna; then
-  printf 'FAIL fresh memory PSI full avg10 >= 10 was admitted with avg60 zero\n'
-  failures=$((failures + 1))
-elif [[ "$BOX_ROOM_WHY" == *'memory PSI full avg10'* && "$BOX_ROOM_WHY" == *'>= 10'* ]]; then
-  printf 'PASS fresh memory PSI full avg10 >= 10 refuses with avg60 zero\n'
+printf 'LUNA_ADMIT_AVAIL_MB=4000\nLUNA_ADMIT_AVAIL_UNTIL=%s\nLUNA_ADMIT_PACE_S=15\n' "$future_until" > "$LUNA_GATE_HOME/engine.env"
+sleep 0.01
+luna_reload_gate_env
+if [[ "${LUNA_ADMIT_AVAIL_MB:-}" == 4000 && "${LUNA_ADMIT_AVAIL_UNTIL:-}" == "$future_until" && "${LUNA_ADMIT_PACE_S:-}" == 15 ]]; then
+  printf 'PASS gate env reload applies configured floor and pace keys\n'
 else
-  printf 'FAIL high avg10 refusal did not name its rule: %s\n' "$BOX_ROOM_WHY"
+  printf 'FAIL gate env reload did not apply floor and pace keys\n'
   failures=$((failures + 1))
 fi
-unset -f worker_peak_mb
-
-worker_peak_mb() {
-  printf '512 set\n'
-  printf 'MemAvailable: 3000000 kB\n' > "$LUNA_PROC_MEMINFO"
-}
+printf '\n' > "$LUNA_GATE_HOME/engine.env"
+sleep 0.01
+luna_reload_gate_env
+luna_admission_floor_mb
+if [[ ! -v LUNA_ADMIT_AVAIL_MB && ! -v LUNA_ADMIT_AVAIL_UNTIL && ! -v LUNA_ADMIT_PACE_S && "$LUNA_ADMISSION_FLOOR_MB" == 3328 ]]; then
+  printf 'PASS removed floor and expiry keys restore the 3328MB default\n'
+else
+  printf 'FAIL removed gate env keys remained active: floor=%s pace=%s\n' "$LUNA_ADMISSION_FLOOR_MB" "${LUNA_ADMIT_PACE_S:-unset}"
+  failures=$((failures + 1))
+fi
 printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"
-if box_has_room 0 luna; then
-  printf 'FAIL fresh MemAvailable below the admission floor was admitted\n'
+if box_has_room 0 luna || [[ "$BOX_ROOM_WHY" != *'needs 90s'* ]]; then
+  printf 'FAIL removing the pace key did not restore the 90 second default: %s\n' "$BOX_ROOM_WHY"
   failures=$((failures + 1))
-elif [[ "$BOX_ROOM_WHY" == *'admission floor'* ]]; then
-  printf 'PASS fresh MemAvailable is checked against the admission floor\n'
 else
-  printf 'FAIL fresh MemAvailable refusal did not name the floor: %s\n' "$BOX_ROOM_WHY"
+  printf 'PASS removing the pace key restores its 90 second default\n'
+fi
+rm -f -- "$LUNA_GATE_HOME/engine.env"
+LUNA_ADMIT_AVAIL_MB=3328 LUNA_ADMIT_PACE_S=0
+
+LUNA_ADMIT_PACE_S=90
+admission_stamp="$LUNA_GATE_HOME/state/luna-admission.timestamp"
+printf 'not-an-epoch\n' > "$admission_stamp"
+if box_has_room 0 luna 2>"$root/unreadable-admission-stamp.log"; then
+  if [[ "$(wc -l < "$root/unreadable-admission-stamp.log")" == 1 && "$(cat "$root/unreadable-admission-stamp.log")" == *'timestamp unreadable'* && "$(cat "$admission_stamp")" =~ ^[0-9]+$ ]]; then
+    printf 'PASS an unreadable admission timestamp is replaced and logged once\n'
+  else
+    printf 'FAIL an unreadable admission timestamp did not produce one log line and a fresh stamp\n'
+    failures=$((failures + 1))
+  fi
+else
+  printf 'FAIL an unreadable admission timestamp blocked admission: %s\n' "$BOX_ROOM_WHY"
   failures=$((failures + 1))
 fi
-unset -f worker_peak_mb
+printf '%s\n' "$(( $(date +%s) + 1000 ))" > "$admission_stamp"
+if box_has_room 0 luna 2>"$root/future-admission-stamp.log"; then
+  if [[ "$(wc -l < "$root/future-admission-stamp.log")" == 1 && "$(cat "$root/future-admission-stamp.log")" == *'timestamp is in the future'* && "$(cat "$admission_stamp")" =~ ^[0-9]+$ && "$(cat "$admission_stamp")" -le "$(date +%s)" ]]; then
+    printf 'PASS a future admission timestamp is replaced and logged once\n'
+  else
+    printf 'FAIL a future admission timestamp did not produce one log line and a current stamp\n'
+    failures=$((failures + 1))
+  fi
+else
+  printf 'FAIL a future admission timestamp blocked admission: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+
+admission_finish_real="$(declare -f luna_admission_finish | sed '1s/^luna_admission_finish ()/luna_admission_finish_without_fixture ()/')"
+eval "$admission_finish_real"
+fixture_change_memory_before_locked_admission() {
+  case "${LUNA_TEST_LOCKED_MEMORY_STATE:-}" in
+    high-avg10) printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=12 avg60=0 avg300=0 total=0\n' > "$LUNA_PROC_PSI_MEMORY" ;;
+    low-memavailable) printf 'MemAvailable: 3000000 kB\n' > "$LUNA_PROC_MEMINFO" ;;
+  esac
+}
+luna_admission_finish() {
+  fixture_change_memory_before_locked_admission
+  luna_admission_finish_without_fixture "$@"
+}
+LUNA_ADMIT_PACE_S=0
+printf 'MemAvailable: 8192000 kB\n' > "$root/proc/meminfo"
+printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"
+LUNA_TEST_LOCKED_MEMORY_STATE=high-avg10
+if box_has_room 0 luna; then
+  printf 'FAIL in-lock memory PSI full avg10=12 with avg60=0 was admitted\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'memory PSI full avg10'* && "$BOX_ROOM_WHY" == *'>= 10'* ]]; then
+  printf 'PASS in-lock memory PSI full avg10=12 with avg60=0 refuses\n'
+else
+  printf 'FAIL in-lock avg10 refusal did not name its rule: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+unset LUNA_TEST_LOCKED_MEMORY_STATE
+
+printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/proc/pressure/memory"
+LUNA_TEST_LOCKED_MEMORY_STATE=low-memavailable
+if box_has_room 0 luna; then
+  printf 'FAIL in-lock MemAvailable=3000 MB below the admission floor was admitted\n'
+  failures=$((failures + 1))
+elif [[ "$BOX_ROOM_WHY" == *'admission floor'* ]]; then
+  printf 'PASS in-lock MemAvailable=3000 MB is checked against the admission floor\n'
+else
+  printf 'FAIL in-lock MemAvailable refusal did not name the floor: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+unset LUNA_TEST_LOCKED_MEMORY_STATE
+eval "$(declare -f luna_admission_finish_without_fixture | sed '1s/^luna_admission_finish_without_fixture ()/luna_admission_finish ()/')"
+unset -f luna_admission_finish_without_fixture fixture_change_memory_before_locked_admission
 
 (( failures == 0 )) || exit 1

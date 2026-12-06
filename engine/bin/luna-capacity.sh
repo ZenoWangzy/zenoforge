@@ -24,6 +24,7 @@ luna_reload_gate_env() {
   file_mtime=$(stat -c '%y' -- "$env_file" 2>/dev/null) || return 0
   [[ -n "$file_mtime" && "$file_mtime" != "$_luna_gate_env_mtime" ]] || return 0
   mapfile -t env_lines < "$env_file" 2>/dev/null || return 0
+  unset LUNA_ADMIT_AVAIL_MB LUNA_ADMIT_AVAIL_UNTIL LUNA_ADMIT_PACE_S
   for line in "${env_lines[@]}"; do
     [[ "$line" =~ ^(LUNA_[A-Z0-9_]+)=([A-Za-z0-9_.:%-]*)$ ]] || continue
     name="${BASH_REMATCH[1]}"
@@ -391,19 +392,17 @@ luna_admission_finish() {
       status=1
     fi
   fi
-  if (( status == 0 && pace > 0 )) && [[ -e "$stamp" ]]; then
-    if ! read -r last_at < "$stamp" || [[ ! "$last_at" =~ ^[0-9]+$ ]]; then
-      BOX_ROOM_WHY="host admission pace timestamp unreadable"
-      status=1
+  if (( status == 0 && pace > 0 )) && [[ "$admission_mode" != hotfix && -e "$stamp" ]]; then
+    if ! read -r last_at < "$stamp" 2>/dev/null || [[ ! "$last_at" =~ ^[0-9]+$ ]]; then
+      printf 'luna: stale host admission pace timestamp unreadable; replacing\n' >&2
     elif (( last_at > now )); then
-      BOX_ROOM_WHY="host admission pace timestamp is in the future"
-      status=1
+      printf 'luna: stale host admission pace timestamp is in the future; replacing\n' >&2
     elif (( now - last_at < pace )); then
       BOX_ROOM_WHY="host admission pace $((now - last_at))s elapsed, needs ${pace}s"
       status=1
     fi
   fi
-  if (( status == 0 )) && [[ "$admission_mode" != probe ]]; then
+  if (( status == 0 )) && [[ "$admission_mode" != probe && "$admission_mode" != hotfix ]]; then
     tmp="${stamp}.${BASHPID}.tmp"
     if ! printf '%s\n' "$now" > "$tmp" || ! mv -f -- "$tmp" "$stamp"; then
       rm -f -- "$tmp"
@@ -448,7 +447,7 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
   # the memory floor: slice room above, MemAvailable >= 3072 MB and no full-memory pressure. 11-20: the scope cap came first
   # and held a production hotfix at "worker scopes 4/4" with 6.4 GB free.
   if [[ "${LUNA_PRIORITY:-}" == hotfix ]] && (( reserved_avail >= 3072 && full < 10 )); then
-    luna_admission_finish 3072 "$reserve_peak" "$growth_gap" "$admission_mode" fixed
+    luna_admission_finish 3072 "$reserve_peak" "$growth_gap" hotfix fixed
     return $?
   fi
   if [[ "${LUNA_PRIORITY:-}" != hotfix ]] && luna_memory_shed_cooldown_active; then return 1; fi
