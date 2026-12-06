@@ -24,6 +24,12 @@ done < <(find "$root/engine" -type f -name '*.template.json' -print0)
 
 while IFS= read -r key; do
   role="unit-${key//_/-}"
+  if [[ "$key" == review_cross ]] \
+    && ! model_policy_model_allowed_for_role "$(jq -r '.models.review_cross[0]' "$config")" "$role"; then
+    jq -e --arg role "$role" '.roles | has($role) | not' "$MODEL_POLICY_DEFAULT" >/dev/null \
+      || fail "$key: forbidden cross-review identity has an active policy role"
+    continue
+  fi
   jq -e --arg role "$role" '.roles | has($role)' "$MODEL_POLICY_DEFAULT" >/dev/null || fail "$key: missing role $role"
   for field in model effort service_tier; do
     case "$field" in model) index=0 ;; effort) index=1 ;; service_tier) index=2 ;; esac

@@ -192,8 +192,9 @@ chmod +x "$reconcile_bin/git"
   fi
   grep -qF 'node=model-policy status=OK' "$reconcile_agent/supervisor-inbox" \
     || fail 'a successful policy reconciliation did not clear its alert'
-  cmp -s "$t/reconcile-expected-live.json" "$reconcile_agent/model-policy.json" \
-    || fail 'successful policy reconciliation changed the live policy'
+  [[ "$(jq -S . "$reconcile_repo/.zenoforge/model-policy.default.json")" == \
+    "$(jq -S . "$reconcile_agent/model-policy.json")" ]] \
+    || fail 'successful policy reconciliation did not install the merged default'
   fetches_after_retry="$(cat "$RECONCILE_FETCH_COUNT_FILE")"
   sync_model_policy_default_after_fast_forward "$reconcile_repo" "$reconcile_agent" \
     >"$t/reconcile-out" 2>"$t/reconcile-err" \

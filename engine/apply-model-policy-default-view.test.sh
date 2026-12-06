@@ -62,7 +62,7 @@ if grep -Eq '^model-policy-(template|live)-refused ' "$tmp/apply.log"; then
 fi
 mkdir -p "$tmp/no-host"
 AGENT_HOME="$tmp/no-host" bash "$engine/apply-model-policy-default.sh" > "$tmp/apply.log"
-[[ "$(jq -S . "$tmp/no-host/model-policy.json")" == "$(jq -S . "$engine/model-policy.default.json")" ]] \
+[[ "$(jq -S . "$tmp/no-host/model-policy.json")" == "$(jq -S . <<<"$expected_default")" ]] \
   || { echo 'not ok - apply did not seed a missing host policy from the default' >&2; exit 1; }
 [[ "$(stat -c '%a' "$tmp/no-host/model-policy.json")" == 600 ]] \
   || { echo 'not ok - newly installed policy mode is not 0600' >&2; exit 1; }
