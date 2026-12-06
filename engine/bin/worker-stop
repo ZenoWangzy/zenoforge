@@ -18,13 +18,21 @@ if [[ -z "$key" || "$key" == -* || $# -gt 2 ]]; then
   exit 64
 fi
 safe_key="${key//[^A-Za-z0-9_-]/-}"
-dir="${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}/luna/$key"
+scratch_root="${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}"
+dir="$scratch_root/luna/$key"
 [[ -d "$dir" ]] || { echo "worker-stop: no worker directory $dir"; exit 64; }
 if [[ -n "$scope_override" ]]; then
-  remote_scope="${scope_override%.scope}"
-  if [[ ! "$scope_override" =~ ^luna-${safe_key}-[0-9]+\.scope$ && \
-        ( ! "$scope_override" =~ ^zf-remote-[A-Za-z0-9_-]+-[0-9a-f]{8}\.scope$ || \
-          "$(cat "$dir/remote.scope" 2>/dev/null || true)" != "$remote_scope" ) ]]; then
+  scope_found=0
+  if [[ "$scope_override" =~ ^luna-${safe_key}-[0-9]+\.scope$ ]]; then
+    scope_found=1
+  elif [[ "$scope_override" =~ ^zf-remote-[A-Za-z0-9_-]+-[0-9a-f]{8}\.scope$ ]]; then
+    for scope_dir in "$scratch_root"/tmp/luna-"$safe_key"-*; do
+      [[ -r "$scope_dir/scope" ]] || continue
+      IFS= read -r scope_record < "$scope_dir/scope" || continue
+      [[ "$scope_record" == "$scope_override" ]] && { scope_found=1; break; }
+    done
+  fi
+  if (( ! scope_found )); then
     printf "Optional scope must belong to key %s and be its luna or zf-remote scope.\n" "$key" >&2
     exit 64
   fi
@@ -34,6 +42,19 @@ marker_mtime="$(stat -c %Y "$marker" 2>/dev/null || echo 0)"
 if [[ ! -f "$marker" ]] || (( $(date +%s) - marker_mtime >= 60 )); then
   caller="${ZF_STOP_BY:-$(ps -o comm= -p "$PPID" 2>/dev/null || echo unknown) pid=$PPID}"
   printf '%s by=%s reason=%s\n' "$(date -u +%FT%TZ)" "$caller" "${ZF_STOP_REASON:-no reason given}" > "$marker" || exit 1
+fi
+stop_scope() {
+  systemctl --user stop "$1" >/dev/null 2>&1 \
+    || systemctl --user kill --signal=KILL "$1" >/dev/null 2>&1 || true
+}
+if [[ -n "$scope_override" ]]; then
+  stop_scope "$scope_override"
+  if systemctl --user is-active --quiet "$scope_override" >/dev/null 2>&1; then
+    echo "worker-stop: $key scope $scope_override STILL RUNNING"
+    exit 1
+  fi
+  echo "worker-stop: $key scope $scope_override stopped"
+  exit 0
 fi
 quiet="${ZF_WORKER_STOP_QUIET:-20}"
 worker_bin=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -62,7 +83,7 @@ if [[ -n "$scope_override" ]]; then
   for s in "${scopes[@]}"; do [[ "$s" == "$scope_override" ]] && scope_seen=1; done
   [[ "$scope_seen" == 1 ]] || scopes+=("$scope_override")
 fi
-for s in "${scopes[@]}"; do systemctl --user stop "$s" >/dev/null 2>&1 || systemctl --user kill --signal=KILL "$s" >/dev/null 2>&1 || true; done
+for s in "${scopes[@]}"; do stop_scope "$s"; done
 sleep 2; signal_groups KILL >/dev/null
 before="$(stat -c '%Y %s' "$dir/events.jsonl" 2>/dev/null || echo none)"
 sleep "$quiet"

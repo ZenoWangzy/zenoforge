@@ -5,17 +5,44 @@ luna_worker_tmpdir_create() {
   [[ -n "$safe_key" ]] || return 64
   LUNA_WORKER_TMP_ROOT="${scratch_root%/}/tmp"
   mkdir -p -- "$LUNA_WORKER_TMP_ROOT" || return
+  luna_worker_tmpdir_sweep "$LUNA_WORKER_TMP_ROOT" || return
   LUNA_WORKER_TMPDIR="$(mktemp -d "$LUNA_WORKER_TMP_ROOT/luna-$safe_key-$pid.XXXXXX")" || return
   export TMPDIR="$LUNA_WORKER_TMPDIR"
   if [[ -n "$out" ]]; then
-    ZF_WORKER_KEEP_SCOPE_FILE="$out/keep-scope"
-    rm -f -- "$ZF_WORKER_KEEP_SCOPE_FILE" || return
+    ZF_WORKER_KEEP_SCOPE_FILE="$LUNA_WORKER_TMPDIR/keep-scope"
     export ZF_WORKER_KEEP_SCOPE_FILE
   fi
 }
 
+luna_worker_tmpdir_sweep() {
+  local tmp_root="${1:-}" dir name pid scope
+  [[ "$tmp_root" == /* && "$tmp_root" != / ]] || return 64
+  for dir in "$tmp_root"/luna-*; do
+    [[ -d "$dir" ]] || continue
+    name="${dir##*/}"
+    [[ "$name" =~ ^luna-[A-Za-z0-9_-]+-([1-9][0-9]*)\.[A-Za-z0-9]+$ ]] || continue
+    pid="${BASH_REMATCH[1]}"
+    kill -0 "$pid" 2>/dev/null && continue
+    if [[ -e "$dir/keep-scope" && -r "$dir/scope" ]]; then
+      IFS= read -r scope < "$dir/scope" || scope=""
+      if [[ "$scope" =~ ^(luna-[A-Za-z0-9_-]+-[0-9]+|zf-remote-[A-Za-z0-9_-]+-[0-9a-f]{8})\.scope$ ]] \
+        && systemctl --user is-active --quiet "$scope" >/dev/null 2>&1; then
+        continue
+      fi
+    fi
+    rm -rf -- "$dir" || return
+  done
+}
+
+luna_worker_install_signal_traps() {
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
+}
+
 luna_worker_tmpdir_remove() {
   [[ -n "${LUNA_WORKER_TMPDIR:-}" && -n "${LUNA_WORKER_TMP_ROOT:-}" ]] || return 0
+  [[ ! -e "$LUNA_WORKER_TMPDIR/keep-scope" ]] || return 0
   case "$LUNA_WORKER_TMPDIR" in
     "$LUNA_WORKER_TMP_ROOT"/luna-*) rm -rf -- "$LUNA_WORKER_TMPDIR" ;;
     *) return 64 ;;
@@ -40,20 +67,21 @@ luna_worker_scope_memory_bytes() {
 
 luna_worker_scope_end_cleanup() {
   local key="$1" unit="$2" out="$3" engine_dir="$4"
+  local keep_file="${ZF_WORKER_KEEP_SCOPE_FILE:-$out/keep-scope}"
   local grace="${ZF_WORKER_SCOPE_END_GRACE_SECONDS:-120}" control_group="" cgroup_dir=""
-  local process_count=0 elapsed=0 memory_before=0 memory_after=0 memory_freed=0 stop_rc=0 scope_kept=0
+  local process_count=0 process_count_after=0 processes_stopped=0 elapsed=0 memory_before=0 memory_after=0 memory_freed=0 stop_rc=0 scope_kept=0
   [[ "$grace" =~ ^[0-9]{1,6}$ ]] || grace=120
   grace=$((10#$grace))
-  control_group="$(systemctl show -p ControlGroup --value "$unit" 2>/dev/null || true)"
+  control_group="$(systemctl --user show -p ControlGroup --value "$unit" 2>/dev/null || true)"
   if [[ "$control_group" == /* && "$control_group" != / && "$control_group" != *"/../"* && "$control_group" != */.. ]]; then
     cgroup_dir="${ZF_CGROUP_ROOT:-/sys/fs/cgroup}$control_group"
     process_count="$(luna_worker_scope_process_count "$cgroup_dir")"
   fi
-  if [[ -e "$out/keep-scope" ]]; then
+  if [[ -e "$keep_file" ]]; then
     scope_kept=1
   elif [[ -z "$cgroup_dir" ]]; then
-    printf 'WORKER-END key=%s processes=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s\n' \
-      "$key" "$process_count" "$memory_freed" "$stop_rc" "$scope_kept" >> "$out/stderr.log" || :
+    printf 'WORKER-END key=%s processes_stopped=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s\n' \
+      "$key" "$processes_stopped" "$memory_freed" "$stop_rc" "$scope_kept" >> "$out/stderr.log" || :
     return 1
   elif [[ -n "$cgroup_dir" ]]; then
     while (( elapsed < grace && process_count > 0 )); do
@@ -66,12 +94,16 @@ luna_worker_scope_end_cleanup() {
       ZF_STOP_BY=luna ZF_STOP_REASON='worker ended with scoped processes' ZF_WORKER_STOP_QUIET=0 \
         "$engine_dir/bin/worker-stop" "$key" "$unit" >/dev/null 2>&1 || stop_rc=$?
       memory_after="$(luna_worker_scope_memory_bytes "$cgroup_dir")"
+      process_count_after="$(luna_worker_scope_process_count "$cgroup_dir")"
+      if (( process_count_after < process_count )); then
+        processes_stopped=$((process_count - process_count_after))
+      fi
       if (( memory_before > memory_after )); then
         memory_freed=$((memory_before - memory_after))
       fi
     fi
   fi
-  printf 'WORKER-END key=%s processes=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s\n' \
-    "$key" "$process_count" "$memory_freed" "$stop_rc" "$scope_kept" >> "$out/stderr.log" || :
+  printf 'WORKER-END key=%s processes_stopped=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s\n' \
+    "$key" "$processes_stopped" "$memory_freed" "$stop_rc" "$scope_kept" >> "$out/stderr.log" || :
   (( stop_rc == 0 ))
 }

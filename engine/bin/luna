@@ -17,7 +17,11 @@ source "$engine_bin_dir/luna-worker-lifecycle.sh"
 unset LUNA_WORKER_TMPDIR LUNA_WORKER_TMP_ROOT
 trap 'luna_worker_tmpdir_remove' EXIT
 mkdir -p "$out" "$root/tmp/$key"
-luna_worker_tmpdir_create "$root" "$key" "$$" "$out" || exit $?
+wrapper_pid="$$"
+luna_worker_tmpdir_create "$root" "$key" "$wrapper_pid" "$out" || exit $?
+luna_worker_install_signal_traps
+if [[ ${ZF_WORKER_REMOTE_INNER:-0} == 1 ]]; then scope="${ZF_WORKER_REMOTE_SCOPE_NAME:-}"
+else scope="luna-${key//[^A-Za-z0-9_-]/-}-$wrapper_pid"; fi
 rm -f "$out/rc" "$out/codex.pid" "$out/engine-version"; echo $$ >"$out/wrapper.pid"   # health-watch reads these
 run_cwd="$cwd"; [[ "$run_cwd" == /* ]] || run_cwd="$PWD/$run_cwd"; printf '%s\n' "$run_cwd" >"$out/cwd"
 engine_dir="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}"
@@ -82,13 +86,13 @@ if [[ ${ZF_WORKER_REMOTE_INNER:-0} != 1 ]]; then
     luna_waiter_sleep "$slots" "$LUNA_WAIT_DELAY" || { echo 'luna: could not wait on capacity gate' >&2; exit 74; }
   done
 else
-  scope="${ZF_WORKER_REMOTE_SCOPE_NAME:-}"
   [[ "$scope" =~ ^zf-remote-[A-Za-z0-9_-]+-[0-9a-f]{8}$ ]] || { echo 'luna: invalid remote scope name' >&2; exit 2; }
   # A user manager without a delegated cpu controller refuses CPUWeight: log one line and run without the weight.
   systemctl --user set-property --runtime zf-remote.slice "CPUWeight=${ZF_WORKER_REMOTE_CPU_WEIGHT:-20}" >/dev/null 2>&1 \
     || echo 'luna: could not set zf-remote.slice CPUWeight (running without it)' >&2
   printf '%s\n' "$scope" >"$out/remote.scope"
 fi
+printf '%s.scope\n' "$scope" > "$LUNA_WORKER_TMPDIR/scope"
 # On 2026-11-29, host MCP processes added about 315 MB per worker; disable them to free worker capacity.
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d" && pwd -P)/codex-mcp.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../lib.d" && pwd -P)/worker-output-cap.sh"
@@ -104,10 +108,6 @@ while IFS= read -r config_arg; do args+=("$config_arg"); done < <(codex_mcp_disa
 # took 8.7 GB and pushed memory pressure to 32%) is OOM-killed inside its job instead of freezing WSL.
 # One CPU budget across agent runs (maintainer 10-29 [...]); shared with dispatch-codex.sh.
 source "${ZF_ENGINE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}/thread-budget.sh" && agent_thread_budget
-[[ ${ZF_WORKER_REMOTE_INNER:-0} == 1 ]] || scope="luna-${key//[^A-Za-z0-9_-]/-}-$$"
-trap 'exit 143' TERM
-trap 'exit 130' INT
-trap 'exit 129' HUP
 mem_high="$LUNA_MEM_HIGH"
 mem_max="${LUNA_MEM_MAX:-$(source "$engine_dir/config.sh" >/dev/null 2>&1 && zf_worker_mem_cap mem_max)}"
 systemd_args=(--user --scope --quiet --slice="${ZF_WORKER_SLICE:-zf-workers.slice}" --unit="$scope")

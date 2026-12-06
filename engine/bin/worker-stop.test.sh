@@ -44,12 +44,16 @@ rc=0; "$here/worker-stop" >/dev/null || rc=$?; [[ $rc == 64 ]] || fail 'no key m
   cmp -s "$marker" "$WORKER_SCRATCH_ROOT/expected-marker" || fail 'stop replaced a marker younger than 60 seconds'
   cmp -s "$marker" "$WORKER_SCRATCH_ROOT/marker-at-stop" || fail 'fresh stop marker changed after signalling the scope'
   scope_override='zf-remote-marker-01234567.scope'
-  printf '%s\n' "${scope_override%.scope}" > "$WORKER_SCRATCH_ROOT/luna/marker/remote.scope"
+  printf '%s\n' 'zf-remote-marker-aaaaaaaa' > "$WORKER_SCRATCH_ROOT/luna/marker/remote.scope"
+  mkdir -p "$WORKER_SCRATCH_ROOT/tmp/luna-marker-11.test"
+  printf '%s\n' "$scope_override" > "$WORKER_SCRATCH_ROOT/tmp/luna-marker-11.test/scope"
   : > "$SCOPE_STOP_CALLS"
   ZF_STOP_BY=supervisor-test ZF_STOP_REASON='worker end cleanup' "$here/worker-stop" marker "$scope_override" >/dev/null || fail 'stop with an explicit remote scope failed'
   grep -Fxq "$scope_override" "$SCOPE_STOP_CALLS" || fail 'explicit remote scope did not use the worker-stop path'
   factory_scope_override='zf-remote-alpha-marker-89abcdef.scope'
-  printf '%s\n' "${factory_scope_override%.scope}" > "$WORKER_SCRATCH_ROOT/luna/marker/remote.scope"
+  printf '%s\n' 'zf-remote-alpha-marker-aaaaaaaa' > "$WORKER_SCRATCH_ROOT/luna/marker/remote.scope"
+  mkdir -p "$WORKER_SCRATCH_ROOT/tmp/luna-marker-12.test"
+  printf '%s\n' "$factory_scope_override" > "$WORKER_SCRATCH_ROOT/tmp/luna-marker-12.test/scope"
   ZF_STOP_BY=supervisor-test ZF_STOP_REASON='worker end cleanup' "$here/worker-stop" marker "$factory_scope_override" >/dev/null || fail 'stop with a factory remote scope failed'
   grep -Fxq "$factory_scope_override" "$SCOPE_STOP_CALLS" || fail 'factory remote scope did not use the worker-stop path'
   echo 'PASS worker-stop: reason recorded before signals, old marker replaced, fresh marker preserved'

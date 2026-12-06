@@ -33,6 +33,7 @@ This repository is public. `engine/public-text-guard.mjs` checks tracked text, c
 ## Tests
 
 - Engine-prompted PR-lane implement and repair workers add or update tests but do not run test files or suites locally, use a test runner, or record local test receipts. They may run `bash -n`, `node --check`, and static lint/typecheck scans, then push; PR CI runs the tests and provides the receipt. Direct-main workers follow their lane-specific no-test rule, and the post-land pipeline runs the tests.
+- A Luna worker that intentionally leaves a detached waiter runs `touch "$ZF_WORKER_KEEP_SCOPE_FILE"`; otherwise leftover scope processes are stopped after 120 seconds. The marker keeps that run's scope and `TMPDIR` until the scope ends, and a later worker start removes the stale temp directory.
 - For manual verification, all suites: `bash tools/run-engine-tests.sh`, or one shard: `bash tools/run-engine-tests.sh 0 8`.
 - For manual verification, one suite: `bash engine/<name>.test.sh` or `node --test engine/<name>.test.mjs`. Run `npm ci` first, as CI does.
 - A shell suite starts with `set -euo pipefail` and then sources `test-env.sh`, which isolates `HOME` and `AGENT_HOME`.
