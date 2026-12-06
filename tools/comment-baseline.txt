@@ -60,7 +60,7 @@
 2	engine/codex-usage-budget.test.sh
 41	engine/comms-format.sh
 15	engine/conclude-false-neg.test.sh
-46	engine/concluded-root-unblock.test.sh
+37	engine/concluded-root-unblock.test.sh
 10	engine/config-dump.sh
 2	engine/config-dump.test.sh
 1	engine/config-root.test.sh
@@ -672,7 +672,7 @@
 49	engine/roadmap.sh
 5	engine/rule-lane.sh
 7	engine/rule-lane.test.sh
-4	engine/run-advisor-batch-result.test.sh
+2	engine/run-advisor-batch-result.test.sh
 47	engine/run-advisor-batch.sh
 16	engine/run-advisor-batch.test.sh
 527	engine/run-advisor.sh
@@ -759,7 +759,7 @@
 57	engine/worktree-lifecycle.sh
 48	engine/worktree-lifecycle.test.sh
 6	engine/write-guard.sh
-18	engine/zcode-cli-resolver.test.sh
+16	engine/zcode-cli-resolver.test.sh
 1	engine/zcode-launch-set.test.sh
 15	tools/auto-pin.sh
 7	tools/main-red-revert.sh
