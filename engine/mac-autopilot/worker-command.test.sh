@@ -213,8 +213,12 @@ actual_gh_permissions="$(IFS=,; printf '%s' "${gh_permissions[*]}")"
 [[ "$actual_gh_permissions" == "$expected_gh_permissions" ]] \
   || fail "Sonnet fallback GitHub read permissions changed: $actual_gh_permissions"
 review_prompt="${CODEX_COMMAND[2]}"
-[[ "$review_prompt" == *'评审只读'* && "$review_prompt" == *'保持 finding 为 open'* ]] \
-  || fail 'Sonnet fallback prompt does not keep findings open in read-only review'
+[[ "$review_prompt" == *'评审只读'* \
+  && "$review_prompt" == *'明确的 owner/head 决策'* \
+  && "$review_prompt" == *'owner-waived'* \
+  && "$review_prompt" == *'resolved'* \
+  && "$review_prompt" == *'否则保持 finding 为 open'* ]] \
+  || fail 'Sonnet fallback prompt does not honor explicit owner waivers and keep other findings open'
 [[ "$review_prompt" == *'可用只读证据命令：git diff/show/log/rev-parse/status、rg、grep、cat、jq、gh pr view/diff/checks、gh issue view'* ]] \
   || fail 'review prompt does not name read-only evidence commands'
 [[ "$review_prompt" == *'status 为 unverified'* && "$review_prompt" == *'交给 repair 或引擎自测'* ]] \

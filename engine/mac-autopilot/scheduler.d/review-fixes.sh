@@ -245,11 +245,13 @@ review_dispositions_update() {
   if block="$(findings_block_of "$1")" && [[ "$(jqf -r '.legacy // false' <<<"$block")" == false ]]; then
     record="$(jqf -c --argjson expected "$expected" --argjson latest "$2" '
       .dispositions as $d
+      | [$d[] | select(.disposition!="owner-waived")] as $author
       | [$latest.review_findings[-1] | (.all_findings // .findings // [])[]?] as $findings
-      | ($d | map(. as $disposition
+      | ($author | map(. as $disposition
           | ([ $findings[] | select(.id == $disposition.id or (._source_id // "") == $disposition.id) | .id] | first // $disposition.id) as $id
           | .id=$id)) as $mapped
-      | {disposition_block:(if ([$mapped[].id] | sort)==$expected then "ok" else "incomplete" end),dispositions:$mapped}' <<<"$block")"
+      | (($author|length)==($d|length) and ([$mapped[].id] | sort)==$expected) as $complete
+      | {disposition_block:(if $complete then "ok" else "incomplete" end),dispositions:$mapped}' <<<"$block")"
   else
     record='{"disposition_block":"missing","dispositions":[]}'
   fi

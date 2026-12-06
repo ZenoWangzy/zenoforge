@@ -130,7 +130,7 @@ build_codex_command() { # type model effort unit cold-prompt [new-failure] [work
   if [[ "$type" == review || "$type" == rereview ]]; then
     sandbox_mode=read-only
     zcode_mode=plan
-    prompt+=$'\n\n本次评审工作目录只读。不要修改、提交或推送，也不要运行测试命令（测试可能在工作目录留下文件）。可用只读证据命令：git diff/show/log/rev-parse/status、rg、grep、cat、jq、gh pr view/diff/checks、gh issue view。已确认缺陷保持 open，在报告中给出修复建议，交由 repair 阶段处理。若问题只能由测试证明，保留 finding 并设 status 为 unverified，rerun_command 写待运行的测试命令，rerun_output 写明未运行，交给 repair 或引擎自测；P0/P1 unverified 用 NOT_READY。'
+    prompt+=$'\n\n本次评审工作目录只读。不要修改、提交或推送，也不要运行测试命令（测试可能在工作目录留下文件）。可用只读证据命令：git diff/show/log/rev-parse/status、rg、grep、cat、jq、gh pr view/diff/checks、gh issue view。只有评审上下文包含明确的 owner/head 决策，且该决策按契约点名并豁免具体 finding 时，才记录 owner-waived disposition 并将该 finding 设为 resolved；否则保持 finding 为 open，在报告中给出修复建议，交由 repair 阶段处理。若问题只能由测试证明，保留 finding 并设 status 为 unverified，rerun_command 写待运行的测试命令，rerun_output 写明未运行，交给 repair 或引擎自测；P0/P1 unverified 用 NOT_READY。'
   fi
   prompt+="$(worker_rules "$(jqf -c --arg id "$unit" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")" "$type" "$(provider_of "$model")")"
   prompt_arg="$prompt"
@@ -166,7 +166,7 @@ build_codex_command() { # type model effort unit cold-prompt [new-failure] [work
     review_allowed_tools="$(claude_review_tools "$workdir" "$unit")"
     claude_cli_tools="Read,Grep,Glob,Bash"
     CODEX_COMMAND=(claude -p "$prompt_arg
-（把完整报告正文作为最终回答输出，调度器会原样落盘到上述报告路径。本次评审只读：不要编辑、提交、推送或运行测试；发现问题时保持 finding 为 open 并写明修复建议，由 repair 阶段处理。
+（把完整报告正文作为最终回答输出，调度器会原样落盘到上述报告路径。本次评审只读：不要编辑、提交、推送或运行测试；只有评审上下文包含明确的 owner/head 决策并按契约记录为 owner-waived/resolved 时，才将对应 finding 视为已解决；否则保持 finding 为 open 并写明修复建议，由 repair 阶段处理。
 当前目录就是评审目录：git 命令直接写「git diff ...」，不要加「-C <dir>」「--no-pager」，也不要「cd ... &&」。可用命令：git diff/log/show/rev-parse/merge-base/ls-files/status、gh pr view/diff/checks、gh issue view、head/tail/wc/cat/ls/grep/rg/jq/sort/uniq。优先用 Read/Grep 工具读代码。）" \
       --settings '{"disableAllHooks":true,"env":{"CLAUDE_CODE_DISABLE_CLAUDE_MDS":"1"}}' --add-dir "$ENGINE_ROOT/.agents/skills" --add-dir "$ENGINE_ROOT/engine/vendor/pstack/skills" --add-dir "$ENGINE_ROOT/engine/prompts" \
       --model "$model" --effort "$effort" --permission-mode plan --strict-mcp-config \
