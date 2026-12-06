@@ -240,8 +240,9 @@ findings_block_of() { # report → stdout: {findings:[...],dispositions:[...]}
     def nested_flags_array: (has("decision_log_flags")|not) or (.decision_log_flags|type)=="array";
     def unique_flags: reduce .[] as $flag ([]; if index($flag)==null then . + [$flag] else . end);
     def disposition: type=="object" and (.id|type)=="string" and (.id|length)>0
-      and (.disposition|IN("fixed","disproved","intentional","out-of-scope"))
+      and (.disposition|IN("fixed","disproved","intentional","out-of-scope","owner-waived"))
       and (.reason|type)=="string" and (.reason|test("\\S")) and (.reason|test("^[^\\r\\n]+$"))
+      and (if .disposition=="owner-waived" then (.reason|test("^Owner/head decision: \\S")) else true end)
       and keys==["disposition","id","reason"];
     if type=="array" and all(.[]; finding(true) and nested_flags_array) then
       . as $legacy
@@ -256,6 +257,11 @@ findings_block_of() { # report → stdout: {findings:[...],dispositions:[...]}
       | ([($block.decision_log_flags // [])[], ($block.findings[] | .decision_log_flags[]?)] | unique_flags) as $flags
       | ($block | .findings |= map(del(.decision_log_flags)) | .decision_log_flags=$flags) as $normalized
       | if all($normalized.findings[]; finding(false)) and all($normalized.dispositions[]; disposition)
+          and all($normalized.dispositions[]; . as $disposition
+            | if .disposition=="owner-waived" then
+                ([$normalized.findings[] | select(.id==$disposition.id)] | length)==1
+                and any($normalized.findings[]; .id==$disposition.id and .status=="resolved")
+              else true end)
           and all($normalized.decision_log_flags[]; decision_log_flag) then
           {findings:($normalized.findings|map(select(evidence_gap==[])|normalized_finding)),dispositions:$normalized.dispositions,decision_log_flags:$normalized.decision_log_flags,legacy:false,
            dropped:([$normalized.findings[]|select(evidence_gap!=[])]|length),
@@ -433,17 +439,6 @@ review_class_recurrence_record() { # report-path unit: never blocks the harvest
       "${REVIEW_CLASS_UPSERT:-$HERE/../pipeline-issue-upsert.sh}" "$2" ) \
     || say "review class recurrence: rule ticket write failed unit=$2; retried on the next review"
   return 0
-}
-
-review_dispositions_update() { # repair-report → attach author dispositions to the latest finding record
-  local block record
-  if block="$(findings_block_of "$1")" && [[ "$(jqf -r '.legacy // false' <<<"$block")" == false ]]; then
-      record="$(jq -c --argjson expected "$(jqf -c '[.review_findings[-1] | (.all_findings // .findings // [])[]?.id] | sort' <<<"$2")" '
-      .dispositions as $d | {disposition_block:(if ([$d[].id] | sort)==$expected then "ok" else "incomplete" end),dispositions:$d}' <<<"$block")"
-  else
-    record='{"disposition_block":"missing","dispositions":[]}'
-  fi
-  printf ' | .review_findings = ((.review_findings // []) as $r | if ($r|length)==0 then $r else $r[0:-1] + [($r[-1] + %s)] end)' "$record"
 }
 
 review_dispositions_context() { # unit-json → persisted author dispositions for targeted re-review

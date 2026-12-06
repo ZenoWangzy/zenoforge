@@ -396,7 +396,7 @@ subject_of() { # pr issue → 评审/修复对象的称呼（无 PR 的直落单
   if [[ -n "$1" ]]; then printf 'PR #%s' "$1"; elif [[ -n "$2" ]]; then printf 'issue #%s 的本地实现（无 PR）' "$2"; else printf '本地实现（无 PR）'; fi
 }
 review_fix_prompt_rule() { # lane → read-only review instructions
-  printf '%s' '所有 lane 的评审均为只读：评审中不得编辑代码、创建提交、推送分支或运行测试；发现保持 status `open`，交给 repair 阶段处理。'
+  printf '%s' '所有 lane 的评审均为只读：评审中不得编辑代码、创建提交、推送分支或运行测试；除非评审上下文包含明确的 owner/head 决策并按契约记录该 finding 的 `owner-waived` disposition 与 `resolved` 状态，否则发现保持 status `open`，交给 repair 阶段处理。'
 }
 review_prompt() { # pr-or-subject title sha report [lane] [checkout]
   local subject="$1"
