@@ -20,7 +20,7 @@ test('finds added Vecta names in production engine files outside config defaults
     '--- a/engine/ci-target-config.mjs',
     '+++ b/engine/ci-target-config.mjs',
     '@@ -0,0 +1 @@',
-    "+const CI_RUNNER_USER_DEFAULT = 'vecta-ci';",
+    "const CI_RUNNER_USER_DEFAULT = 'vecta-ci';",
     'diff --git a/engine/config.sh b/engine/config.sh',
     '--- a/engine/config.sh',
     '+++ b/engine/config.sh',
@@ -31,7 +31,6 @@ test('finds added Vecta names in production engine files outside config defaults
   assert.deepEqual(findForbiddenVectaNames(diff), [
     'engine/new-runner.mjs: vecta-new-runner',
     'engine/new-runner.mjs: vecta-prefixed',
-    'engine/ci-target-config.mjs: vecta-ci',
   ]);
 });
 

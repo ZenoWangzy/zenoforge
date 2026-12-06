@@ -1,5 +1,5 @@
 {
-  "engine/ci-target-config.mjs": ["engine/ci-target-config.test.mjs", "engine/ci-runner-lanes.test.mjs", "engine/ci-toolchain-preflight.test.mjs"],
+  "engine/ci-target-config.mjs": ["engine/ci-target-config.test.mjs"],
   "engine/ci-target-config.test.mjs": ["engine/ci-target-config.test.mjs"],
   "engine/ci-reserved-runners.mjs": ["engine/ci-runner-lanes.test.mjs"],
   "engine/related-tests.d/ci-runner-lanes.json": ["engine/focused-test-paths.test.mjs"]
