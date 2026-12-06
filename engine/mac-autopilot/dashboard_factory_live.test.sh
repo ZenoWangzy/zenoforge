@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory() as agent_home:
         pid_file = os.path.join(path, "wrapper.pid")
         with open(pid_file, "w", encoding="utf-8") as target:
             target.write(str(pid) + "\n")
+        with open(os.path.join(path, "cwd"), "w", encoding="utf-8") as target:
+            target.write(os.path.join(agent_home, "worktrees", os.path.basename(path)) + "\n")
         stamp = now - age
         os.utime(pid_file, (stamp, stamp))
     open(os.path.join(waiting, "gate-wait"), "w", encoding="utf-8").close()
@@ -45,10 +47,16 @@ with tempfile.TemporaryDirectory() as agent_home:
     with open(log, "w", encoding="utf-8") as target:
         target.write("[2026-11-27T17:30:00Z] issue #2713 skipped: capacity detail\n")
         target.write("[2026-11-27T17:31:00Z] issue #2714 dispatched to worker\n")
-    with open(os.path.join(agent_home, "merge-lane.log"), "w", encoding="utf-8") as target:
+    merge_log = os.path.join(agent_home, "scratch", "rl-merge-lane.log")
+    os.makedirs(os.path.dirname(merge_log))
+    with open(merge_log, "w", encoding="utf-8") as target:
+        target.write("pass lane=1/3 2026-11-27T17:30:00Z: old lane one\n")
+        target.write("pass lane=0/3 2026-11-27T17:39:00Z: lane zero\n")
         target.write("[2026-11-26T23:50:00Z] 403 MERGED direct main " + "x" * 70000 + "\n")
         target.write("[2026-11-27T17:40:00Z] 400 MERGED direct main\n")
+        target.write("pass lane=1/3 2026-11-27T17:41:00Z: latest lane one\n")
         target.write("[2026-11-27T17:41:00Z] 401 MERGED direct main\n")
+        target.write("pass lane=2/3 2026-11-27T17:41:30Z: lane two\n")
         target.write("[2026-11-27T17:42:00Z] 402 MERGED direct main\n")
     result = live.read_live(agent_home, now, today, lambda value: value[:10], lambda pid: int(pid) in {1234, 5678, 1122})
     version_engine = os.path.join(agent_home, "engine-versions", "6da8c7285e8b", "engine")
@@ -77,6 +85,7 @@ assert workers["issue-2713-example"]["issue"] == 2713, workers
 assert workers["issue-2713-example"]["age_s"] == 600, workers
 assert workers["issue-2713-example"]["state"] == "gate-wait", workers
 assert workers["issue-2713-example"]["rc"] is None, workers
+assert workers["issue-2713-example"]["workdir"] == os.path.join(agent_home, "worktrees", "issue-2713-example"), workers
 assert workers["issue-2714-example"]["state"] == "running", workers
 assert workers["issue-2714-example"]["age_s"] == 90, workers
 assert workers["issue-2714-example"]["started_at"] == "2026-11-27T17:58:30Z", workers
@@ -90,6 +99,11 @@ assert result["dispatch_decisions"][0]["at"] == "2026-11-27T17:30:00Z", result
 assert result["dispatch_decisions"][0]["issue"] == 2713, result
 assert "capacity detail" not in json.dumps(result), result
 assert result["merge_lane_today"] == [400, 401, 402], result
+assert result["merge_lane_stations"] == [
+    {"lane": 0, "total": 3, "at": "2026-11-27T17:39:00Z", "detail": "lane zero"},
+    {"lane": 1, "total": 3, "at": "2026-11-27T17:41:00Z", "detail": "latest lane one"},
+    {"lane": 2, "total": 3, "at": "2026-11-27T17:41:30Z", "detail": "lane two"},
+], result
 assert engine_pin == "6da8c7285e8b"
 assert composite_engine_pin == "93b119116077"
 assert set(pause_states) == {"fetched_at", "target_line", "zenoforge_factory"}, pause_states
