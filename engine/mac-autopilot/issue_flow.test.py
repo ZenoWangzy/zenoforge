@@ -16,15 +16,15 @@ import issue_flow_sources
 
 class IssueFlowIntegration(unittest.TestCase):
     def test_closed_pull_reference_links_older_pull_data_to_issue(self):
-        repo = "ZenoWangzy/zenoforge"
+        repo = "fixture/issue-flow"
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
         issue = {"repo": repo, "number": 2054, "title": "delayed close",
-                 "url": "https://github.com/ZenoWangzy/zenoforge/issues/2054", "state": "CLOSED",
+                 "url": "https://github.com/fixture/issue-flow/issues/2054", "state": "CLOSED",
                  "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z",
                  "closedByPullRequestsReferences": [{"number": 7054,
-                     "url": "https://github.com/ZenoWangzy/zenoforge/pull/7054",
-                     "repository": {"name": "zenoforge", "owner": {"login": "ZenoWangzy"}}}]}
-        pull = {"repo": repo, "number": 7054, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7054",
+                     "url": "https://github.com/fixture/issue-flow/pull/7054",
+                     "repository": {"name": "issue-flow", "owner": {"login": "fixture"}}}]}
+        pull = {"repo": repo, "number": 7054, "url": "https://github.com/fixture/issue-flow/pull/7054",
                 "createdAt": "2026-11-29T04:00:00Z", "mergedAt": "2026-11-29T06:00:00Z"}
         worker = self.worker(repo, 2054, "delayed-worker", "2026-11-29T01:00:00Z", "2026-11-29T02:00:00Z")
         report = issue_flow.build_report(repo, [issue], [pull], [worker], [], now=now)
@@ -35,16 +35,16 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual(item["segments"]["merge_to_closed"]["seconds"], 3600)
 
     def test_closed_issue_uses_the_merged_pull_request(self):
-        repo = "ZenoWangzy/zenoforge"
-        repo_ref = {"name": "zenoforge", "owner": {"login": "ZenoWangzy"}}
+        repo = "fixture/issue-flow"
+        repo_ref = {"name": "issue-flow", "owner": {"login": "fixture"}}
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
-        issue = {"repo": repo, "number": 2051, "title": "retry pull request", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2051",
+        issue = {"repo": repo, "number": 2051, "title": "retry pull request", "url": "https://github.com/fixture/issue-flow/issues/2051",
                  "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z"}
         pulls = [
-            {"repo": repo, "number": 7041, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7041",
+            {"repo": repo, "number": 7041, "url": "https://github.com/fixture/issue-flow/pull/7041",
              "createdAt": "2026-11-29T03:00:00Z", "mergedAt": None,
              "closingIssuesReferences": [{"number": 2051, "repository": repo_ref}]},
-            {"repo": repo, "number": 7051, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7051",
+            {"repo": repo, "number": 7051, "url": "https://github.com/fixture/issue-flow/pull/7051",
              "createdAt": "2026-11-29T04:00:00Z", "mergedAt": "2026-11-29T06:00:00Z",
              "closingIssuesReferences": [{"number": 2051, "repository": repo_ref}]},
         ]
@@ -60,33 +60,33 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual(item["segments"]["merge_to_closed"]["seconds"], 3600)
 
     def test_daily_and_dashboard_share_repo_scoped_ticket_flow(self):
-        repo = "ZenoWangzy/zenoforge"
-        repo_ref = {"name": "zenoforge", "owner": {"login": "ZenoWangzy"}}
+        repo = "fixture/issue-flow"
+        repo_ref = {"name": "issue-flow", "owner": {"login": "fixture"}}
         other_repo_ref = {"name": "other", "owner": {"login": "team"}}
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
         issues = [
-            {"repo": repo, "number": 2047, "title": "current closed", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2047", "state": "CLOSED", "createdAt": "2026-11-30T00:00:00Z", "closedAt": "2026-11-30T08:00:00Z"},
+            {"repo": repo, "number": 2047, "title": "current closed", "url": "https://github.com/fixture/issue-flow/issues/2047", "state": "CLOSED", "createdAt": "2026-11-30T00:00:00Z", "closedAt": "2026-11-30T08:00:00Z"},
             {"repo": "team/other", "number": 2047, "title": "other repo", "url": "https://github.com/team/other/issues/2047", "state": "CLOSED", "createdAt": "2026-11-28T00:00:00Z", "closedAt": "2026-11-28T04:00:00Z"},
-            {"repo": repo, "number": 2020, "title": "previous closed", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2020", "state": "CLOSED", "createdAt": "2026-11-22T00:00:00Z", "closedAt": "2026-11-22T09:00:00Z"},
-            {"repo": repo, "number": 2048, "title": "missing creation", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2048", "state": "CLOSED", "createdAt": None, "closedAt": "2026-11-29T12:00:00Z"},
-            {"repo": repo, "number": 2046, "title": "missing close time", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2046", "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": None},
-            {"repo": repo, "number": 2050, "title": "missing worker start", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2050", "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T10:00:00Z"},
-            {"repo": repo, "number": 2049, "title": "still open", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2049", "state": "OPEN", "createdAt": "2026-12-01T00:00:00Z", "closedAt": None},
-            {"repo": repo, "number": 2010, "title": "older closed", "url": "https://github.com/ZenoWangzy/zenoforge/issues/2010", "state": "CLOSED", "createdAt": "2026-10-01T01:00:00Z", "closedAt": "2026-10-02T08:00:00Z",
+            {"repo": repo, "number": 2020, "title": "previous closed", "url": "https://github.com/fixture/issue-flow/issues/2020", "state": "CLOSED", "createdAt": "2026-11-22T00:00:00Z", "closedAt": "2026-11-22T09:00:00Z"},
+            {"repo": repo, "number": 2048, "title": "missing creation", "url": "https://github.com/fixture/issue-flow/issues/2048", "state": "CLOSED", "createdAt": None, "closedAt": "2026-11-29T12:00:00Z"},
+            {"repo": repo, "number": 2046, "title": "missing close time", "url": "https://github.com/fixture/issue-flow/issues/2046", "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": None},
+            {"repo": repo, "number": 2050, "title": "missing worker start", "url": "https://github.com/fixture/issue-flow/issues/2050", "state": "CLOSED", "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T10:00:00Z"},
+            {"repo": repo, "number": 2049, "title": "still open", "url": "https://github.com/fixture/issue-flow/issues/2049", "state": "OPEN", "createdAt": "2026-12-01T00:00:00Z", "closedAt": None},
+            {"repo": repo, "number": 2010, "title": "older closed", "url": "https://github.com/fixture/issue-flow/issues/2010", "state": "CLOSED", "createdAt": "2026-10-01T01:00:00Z", "closedAt": "2026-10-02T08:00:00Z",
              "closedByPullRequestsReferences": {"nodes": [{"number": 7010,
-                 "url": "https://github.com/ZenoWangzy/zenoforge/pull/7010", "repository": repo_ref}],
+                 "url": "https://github.com/fixture/issue-flow/pull/7010", "repository": repo_ref}],
                  "pageInfo": {"hasNextPage": False, "endCursor": None}}},
         ]
         pulls = [
-            {"repo": repo, "number": 7047, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7047", "createdAt": "2026-11-30T04:00:00Z", "mergedAt": "2026-11-30T07:00:00Z", "closingIssuesReferences": [{"number": 2047, "repository": repo_ref}]},
-            {"repo": repo, "number": 7060, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7060", "createdAt": "2026-11-30T04:30:00Z", "mergedAt": "2026-11-30T07:30:00Z", "closingIssuesReferences": [{"number": 2047, "repository": other_repo_ref}]},
+            {"repo": repo, "number": 7047, "url": "https://github.com/fixture/issue-flow/pull/7047", "createdAt": "2026-11-30T04:00:00Z", "mergedAt": "2026-11-30T07:00:00Z", "closingIssuesReferences": [{"number": 2047, "repository": repo_ref}]},
+            {"repo": repo, "number": 7060, "url": "https://github.com/fixture/issue-flow/pull/7060", "createdAt": "2026-11-30T04:30:00Z", "mergedAt": "2026-11-30T07:30:00Z", "closingIssuesReferences": [{"number": 2047, "repository": other_repo_ref}]},
             {"repo": "team/other", "number": 7047, "url": "https://github.com/team/other/pull/7047", "createdAt": "2026-11-28T02:00:00Z", "mergedAt": "2026-11-28T03:00:00Z", "closingIssuesReferences": [{"number": 2047}]},
-            {"repo": repo, "number": 7020, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7020", "createdAt": "2026-11-22T03:00:00Z", "mergedAt": "2026-11-22T07:00:00Z", "closingIssuesReferences": [{"number": 2020, "repository": repo_ref}]},
-            {"repo": repo, "number": 7048, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7048", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T06:00:00Z", "closingIssuesReferences": [{"number": 2048, "repository": repo_ref}]},
-            {"repo": repo, "number": 7050, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7050", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T07:00:00Z", "closingIssuesReferences": [{"number": 2050, "repository": repo_ref}]},
-            {"repo": repo, "number": 7049, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7049", "createdAt": "2026-12-01T03:00:00Z", "mergedAt": None, "closingIssuesReferences": [{"number": 2049, "repository": repo_ref}]},
-            {"repo": repo, "number": 7059, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7059", "createdAt": "2026-12-01T03:30:00Z", "mergedAt": "2026-12-01T04:00:00Z", "closingIssuesReferences": [{"number": 2049, "repository": repo_ref}]},
-            {"repo": repo, "number": 7010, "url": "https://github.com/ZenoWangzy/zenoforge/pull/7010", "createdAt": "2026-10-01T04:00:00Z", "mergedAt": "2026-10-02T06:00:00Z", "closingIssuesReferences": [{"number": 2010, "repository": repo_ref}]},
+            {"repo": repo, "number": 7020, "url": "https://github.com/fixture/issue-flow/pull/7020", "createdAt": "2026-11-22T03:00:00Z", "mergedAt": "2026-11-22T07:00:00Z", "closingIssuesReferences": [{"number": 2020, "repository": repo_ref}]},
+            {"repo": repo, "number": 7048, "url": "https://github.com/fixture/issue-flow/pull/7048", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T06:00:00Z", "closingIssuesReferences": [{"number": 2048, "repository": repo_ref}]},
+            {"repo": repo, "number": 7050, "url": "https://github.com/fixture/issue-flow/pull/7050", "createdAt": "2026-11-29T03:00:00Z", "mergedAt": "2026-11-29T07:00:00Z", "closingIssuesReferences": [{"number": 2050, "repository": repo_ref}]},
+            {"repo": repo, "number": 7049, "url": "https://github.com/fixture/issue-flow/pull/7049", "createdAt": "2026-12-01T03:00:00Z", "mergedAt": None, "closingIssuesReferences": [{"number": 2049, "repository": repo_ref}]},
+            {"repo": repo, "number": 7059, "url": "https://github.com/fixture/issue-flow/pull/7059", "createdAt": "2026-12-01T03:30:00Z", "mergedAt": "2026-12-01T04:00:00Z", "closingIssuesReferences": [{"number": 2049, "repository": repo_ref}]},
+            {"repo": repo, "number": 7010, "url": "https://github.com/fixture/issue-flow/pull/7010", "createdAt": "2026-10-01T04:00:00Z", "mergedAt": "2026-10-02T06:00:00Z", "closingIssuesReferences": [{"number": 2010, "repository": repo_ref}]},
         ]
         workers = [
             self.worker(repo, 2047, "run-a", "2026-11-30T00:30:00Z", "2026-11-30T02:00:00Z"),
@@ -213,7 +213,7 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertNotIn("/team/other/", daily["html"])
 
     def test_fetch_sources_includes_closed_issues_older_than_two_weeks(self):
-        repo = "ZenoWangzy/zenoforge"
+        repo = "fixture/issue-flow"
         no_closed_pulls = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
         issue = {"repo": repo, "number": 2010, "state": "CLOSED", "closedAt": "2026-10-02T08:00:00Z",
                  "closedByPullRequestsReferences": no_closed_pulls}
@@ -244,11 +244,11 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual(sources["issue_history_version"], 3)
 
     def test_fetch_sources_paginates_closed_pull_references(self):
-        repo = "ZenoWangzy/zenoforge"
-        repo_identity = {"name": "zenoforge", "owner": {"login": "ZenoWangzy"}}
-        first_references = [{"number": number, "url": f"https://github.com/ZenoWangzy/zenoforge/pull/{number}",
+        repo = "fixture/issue-flow"
+        repo_identity = {"name": "issue-flow", "owner": {"login": "fixture"}}
+        first_references = [{"number": number, "url": f"https://github.com/fixture/issue-flow/pull/{number}",
                              "repository": repo_identity} for number in range(1, 101)]
-        last_reference = {"number": 101, "url": "https://github.com/ZenoWangzy/zenoforge/pull/101",
+        last_reference = {"number": 101, "url": "https://github.com/fixture/issue-flow/pull/101",
                           "repository": repo_identity}
         commands = []
 
@@ -286,9 +286,9 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual(set(references), set(range(1, 102)))
 
     def test_fetch_sources_reuses_closed_history_and_refreshes_recent_closures(self):
-        repo = "ZenoWangzy/zenoforge"
-        old_reference = {"number": 6100, "url": "https://github.com/ZenoWangzy/zenoforge/pull/6100",
-                         "repository": {"name": "zenoforge", "owner": {"login": "ZenoWangzy"}}}
+        repo = "fixture/issue-flow"
+        old_reference = {"number": 6100, "url": "https://github.com/fixture/issue-flow/pull/6100",
+                         "repository": {"name": "issue-flow", "owner": {"login": "fixture"}}}
         old = {"repo": repo, "number": 2010, "state": "CLOSED", "closedAt": "2026-10-02T08:00:00Z",
                "closedByPullRequestsReferences": {"nodes": [old_reference],
                                                    "pageInfo": {"hasNextPage": False, "endCursor": None}}}
@@ -317,7 +317,7 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertEqual(set(references[2010]), {6100})
 
     def test_load_report_document_refreshes_old_reference_cache_schema(self):
-        repo = "ZenoWangzy/zenoforge"
+        repo = "fixture/issue-flow"
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
         previous = {"repo": repo, "fetched_epoch": now.timestamp(), "fetched_at": "2026-12-02T12:00:00Z",
                     "issues": [], "pulls": [], "limited": False, "issue_history_complete": True,
@@ -355,7 +355,7 @@ class IssueFlowIntegration(unittest.TestCase):
         return row
 
     def test_ledger_index_reads_appends_and_keeps_repository_scope(self):
-        repo = "ZenoWangzy/zenoforge"
+        repo = "fixture/issue-flow"
         with tempfile.TemporaryDirectory() as temporary:
             metrics = Path(temporary) / "metrics"
             metrics.mkdir()
@@ -388,7 +388,7 @@ class IssueFlowIntegration(unittest.TestCase):
             self.assertEqual(len(efficiency), 2)
 
     def test_missing_unit_ledger_marks_flow_coverage_unknown(self):
-        repo = "ZenoWangzy/zenoforge"
+        repo = "fixture/issue-flow"
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
         issue = {"repo": repo, "number": 2052, "state": "CLOSED",
                  "createdAt": "2026-11-29T00:00:00Z", "closedAt": "2026-11-29T07:00:00Z"}
@@ -404,7 +404,7 @@ class IssueFlowIntegration(unittest.TestCase):
         self.assertIsNone(metric["coverage_pct"])
 
     def test_legacy_worker_without_repo_is_not_attributed_to_factory(self):
-        repo = "ZenoWangzy/zenoforge"
+        repo = "fixture/issue-flow"
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
         with tempfile.TemporaryDirectory() as temporary:
             metrics = Path(temporary) / "metrics"
