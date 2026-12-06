@@ -79,7 +79,7 @@
 24	engine/deploy-culprit.sh
 6	engine/deploy-culprit.test.sh
 15	engine/detect-label-churn.sh
-64	engine/detect-label-churn.test.sh
+53	engine/detect-label-churn.test.sh
 26	engine/dispatch-codex.sh
 43	engine/dispatch-codex.test.sh
 1	engine/dispatch-load-guard.test.sh
@@ -168,7 +168,7 @@
 13	engine/intake-priority-overlay.test.sh
 23	engine/intake-priority.sh
 2	engine/issue-pipeline-census-size.test.sh
-10	engine/issue-pipeline-maintenance-budget.test.sh
+9	engine/issue-pipeline-maintenance-budget.test.sh
 40	engine/issue-pipeline-slices.sh
 501	engine/issue-pipeline.sh
 90	engine/issue-pipeline.test.sh
@@ -255,7 +255,7 @@
 4	engine/lib.d/worker-remote-handoff.sh
 63	engine/lib.d/worktree.sh
 613	engine/lib.sh
-873	engine/lib.test.sh
+867	engine/lib.test.sh
 26	engine/luna-capacity.test.sh
 4	engine/luna-plugins-off.test.sh
 6	engine/mac-autopilot/advisor-incident.test.sh
@@ -462,7 +462,7 @@
 6	engine/mac-autopilot/scheduler.d/locks-views-trap.test.sh
 79	engine/mac-autopilot/scheduler.d/locks-views.sh
 4	engine/mac-autopilot/scheduler.d/main-red-optional-file.test.sh
-17	engine/mac-autopilot/scheduler.d/merge-census-latest.test.sh
+15	engine/mac-autopilot/scheduler.d/merge-census-latest.test.sh
 106	engine/mac-autopilot/scheduler.d/merge-lane.sh
 42	engine/mac-autopilot/scheduler.d/merge-prep.sh
 1	engine/mac-autopilot/scheduler.d/merge-result-check.test.sh
@@ -588,7 +588,7 @@
 3	engine/night/maintainer-health-mail-incident.test.sh
 5	engine/night/maintainer-health-mail-output-contract.test.sh
 70	engine/night/maintainer-health-mail.sh
-34	engine/night/maintainer-health-mail.test.sh
+32	engine/night/maintainer-health-mail.test.sh
 9	engine/night/night-test-progress.mjs
 1	engine/night/night-test-progress.test.mjs
 3	engine/night/night.test.sh
@@ -616,7 +616,7 @@
 2	engine/night/prompt-observer-report.test.sh
 3	engine/no-pack-rulings-reader.test.sh
 431	engine/notify.sh
-186	engine/notify.test.sh
+184	engine/notify.test.sh
 2	engine/open-pr-snapshot.py
 22	engine/optimistic-merge.test.sh
 2	engine/owner-admission-lanes.test.sh
