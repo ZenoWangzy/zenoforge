@@ -40,7 +40,7 @@
 8	engine/check-commit-messages.sh
 6	engine/check-fruit-migration-order.mjs
 4	engine/check-gh-flags.sh
-3	engine/check-gh-flags.test.sh
+1	engine/check-gh-flags.test.sh
 1	engine/check-pipeline-lesson-window.sh
 9	engine/check-rulings-model-source.test.sh
 6	engine/check-rulings.sh
@@ -753,7 +753,7 @@
 4	engine/web-advisor-provider-job.sh
 2	engine/web-advisor-provider-job.test.sh
 26	engine/worker-cpu-cap.test.sh
-7	engine/worker-write-guard.test.sh
+5	engine/worker-write-guard.test.sh
 15	engine/worker-write-guard/node-guard.cjs
 11	engine/worktree-backlog-sweep.sh
 57	engine/worktree-lifecycle.sh
