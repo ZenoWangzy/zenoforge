@@ -132,8 +132,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (!root) throw new Error('repository root is required');
     const plan = JSON.parse(readFileSync(0, 'utf8'));
     const tickets = filterCommentRemovalTickets(root, plan.tickets);
-    const skipped = plan.tickets.length - tickets.length;
-    if (skipped) console.error(`supply-cut-runner: skipped ${skipped} comment proposal(s) with missing or uncounted target lines`);
     process.stdout.write(`${JSON.stringify({...plan, tickets})}\n`);
   } catch (error) {
     console.error(`supply-cut-runner: comment target scan failed: ${error.message}`);
