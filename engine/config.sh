@@ -135,6 +135,7 @@ fi
 export ZF_CONFIG_ROOT
 
 SUPERVISOR_HEAL_ADVISOR_RULED_AT_LEGACY_MARKER_DEFAULT='vecta-supervisor-heal-advisor-ruled-at'
+DEMO_LEDGER_PAUSE_MARKER_DIR_DEFAULT='vecta-agent'
 
 # Normalize deployment spellings for shell consumers that use the public variable names.
 for _zf_env_name in AGENT_GIT_USER_NAME AGENT_GIT_USER_EMAIL; do

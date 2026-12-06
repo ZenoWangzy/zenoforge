@@ -680,8 +680,20 @@ repair_breaker() { # unit report-file → parks the unit when its last repair ru
 # env-fault ledger's own (env:test-gate:docker); rc 1 or 127 means missing, anything else (unknown, timeout) admits. The
 # refusal is counted once per hold on the unit and in the ledger counter admission_refusals, and logged; the unit stays
 # repair-pending and each later tick only skips it (dispatch_skip), so nothing retries in a loop.
-# shortcut: a path regex stands in for "gate needs Dagger" and can drift from the target CI map; upgrade to reading .zenoforge/ci.json (or the focused-test map) and treating a path routed to a Dagger-run suite as needing Dagger, when a second target or a new Dagger suite appears.
 REPAIR_DAGGER_PATH_RE="${REPAIR_DAGGER_PATH_RE:-^(packages|apps)/}"
+repair_dagger_path_map() {
+  local ci_config="${ZF_CONFIG_ROOT:-}/ci.json" default_map='{"configured":false,"prefixes":[]}'
+  if [[ -z "${TICK_DAGGER_PATH_MAP:-}" ]]; then
+    TICK_DAGGER_PATH_MAP="$default_map"
+    if [[ -n "${ZF_CONFIG_ROOT:-}" ]]; then
+      if TICK_DAGGER_PATH_MAP="$(jqf_optional_file "$ci_config" -c 'if type == "object" and (.dagger_path_prefixes | type) == "array" then {configured:true,prefixes:[.dagger_path_prefixes[] | select(type == "string" and length > 0)]} else {configured:false,prefixes:[]} end' 2>/dev/null)"; then
+        :
+      else
+        TICK_DAGGER_PATH_MAP="$default_map"
+      fi
+    fi
+  fi
+}
 container_runtime_missing() { # → 0 when the host probe says the runtime is missing; one probe per tick
   local rc=0
   if [[ -z "${TICK_CONTAINER_RUNTIME:-}" ]]; then
@@ -691,7 +703,8 @@ container_runtime_missing() { # → 0 when the host probe says the runtime is mi
   [[ "$TICK_CONTAINER_RUNTIME" == missing ]]
 }
 repair_runtime_admission() { # id unit-json → logs once when a container repair runs on a host with no runtime; always admits
-  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" 'any((.footprint // [])[]?; type == "string" and test($re))' <<<"$2" >/dev/null || return 0
+  repair_dagger_path_map || return 1
+  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" --argjson map "$TICK_DAGGER_PATH_MAP" 'any((.footprint // [])[]?; type == "string" and (if $map.configured then . as $path | any($map.prefixes[]; . as $prefix | $path | startswith($prefix)) else test($re) end))' <<<"$2" >/dev/null || return 0
   if ! container_runtime_missing; then
     [[ "$(jqf -r '.repair_runtime_refused // false' <<<"$2")" != true ]] || set_unit "$1" 'del(.repair_runtime_refused)'
     return 0
