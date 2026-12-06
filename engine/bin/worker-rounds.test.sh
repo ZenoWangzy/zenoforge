@@ -26,7 +26,7 @@ printf '%s\n' '0' > "$out/rc"
 BACKEND
 chmod +x "$fixture/bin/luna"
 git -C "$fixture/worktree" init -q
-git -C "$fixture/worktree" remote add origin https://github.com/ZenoWangzy/zenoforge.git
+git -C "$fixture/worktree" remote add origin https://github.com/team/worker-tests.git
 git -C "$fixture/worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf '%s\n' 'Inspect the worktree.' > "$fixture/prompt.md"
 
