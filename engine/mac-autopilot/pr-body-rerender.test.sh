@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# The PR body is derived from the unit's report (PR 5650, 2026-11-08): a report that gains ## prior-art after the PR opened must reach the
-# body through one gh pr edit before the next review or merge, and an unchanged report must cost no edit.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/test-scheduler-gates-fixture.sh"

@@ -548,8 +548,6 @@ assert_eq "a failed transition remains an incomplete admission" 1 "$failure_stat
 assert_contains "a still-eligible issue is reported as a transition failure" \
   "$(cat "$TEST_HOME/intake-failure.log")" 'could not admit #8302 to needs-triage; retrying next tick'
 
-# 2026-11-05: one failed founder-test label write returned 1 from
-# label_maintainer_test_candidates, so triage skipped dispatch for every issue.
 # The label is cosmetic: keep the list, rank the issue as founder-test, retry next tick.
 mkdir -p "$TEST_HOME/label-fail-gh"
 cat > "$TEST_HOME/label-fail-gh/gh" <<'GHEOF'

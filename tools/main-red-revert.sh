@@ -14,7 +14,7 @@ newer_rerun_state=$home/main-red-revert.newer-reruns
 verdict_dispatch_state=$home/main-red-revert.verdict-dispatches
 run_log_state=$home/main-red-revert.run.last
 wait_newer_alert_state=$home/main-red-revert.wait-newer.last
-alerts=${ZF_ALERTS_FILE:-${AGENT_HOME:-$HOME/.vecta-agent}/logs/head-watch.alerts}
+alerts=${ZF_ALERTS_FILE:-${AGENT_HOME:-$home}/logs/head-watch.alerts}
 dry=0 repo='' workflow=engine-tests branch=main pin_culprit='' reason='' pinned='' failed_head=''
 while (($#)); do
   case $1 in

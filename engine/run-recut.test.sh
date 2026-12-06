@@ -547,7 +547,6 @@ assert_eq "guarded repeat releases hold ownership" "null" "$(echo "$STATE_CONTEN
 assert_contains "guarded repeat handoff preserves the refusal" "$GH_LOG_CONTENT" '没有找到对应的真实实现'
 
 # --- a production-access refusal is held for the supervisor, not implement ---
-# The hot-fix mechanism closed on 2026-10-04: no hotfix label, and the supervisor inbox is told.
 run_once "needs-recut" '{"attempts":0,"risk_class":"P2","level":"L4"}' "0" "0" "" "true"
 assert_eq "production-access refusal exits successfully" "0" "$RUN_STATUS"
 assert_not_contains "production-access refusal adds no hotfix label" "$GH_LOG_CONTENT" "--add-label hotfix"
