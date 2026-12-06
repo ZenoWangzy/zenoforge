@@ -5,7 +5,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 cd "$MODEL_POLICY_TEST_REPO" # ls-files must run in this repo, not the test cwd
 
-pack_read='hidden agent-home pack|AGENT_HOME}\?/pack/|\$AGENT_HOME/pack/|"pack", "scripts"'
+pack_read='\.[^/][^/]*/pack/|AGENT_HOME}\?/pack/|\$AGENT_HOME/pack/|"pack", "scripts"'
 scan_pack_rulings_readers() {
   local fail=0 f hits
   while IFS= read -r f; do
