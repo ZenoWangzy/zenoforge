@@ -155,13 +155,12 @@ jobs:
       - run: git config --global user.name ci && git config --global user.email ci@example.com
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # comment-ratchet parses shell with shfmt and TypeScript sources with typescript; the release binary goes on PATH without sudo.
+      # comment-ratchet uses shfmt from PATH and the TypeScript dependency restored by npm ci.
       - name: Install comment-ratchet tools
         run: |
           curl -fsSL -o "$RUNNER_TEMP/shfmt" https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64
           chmod +x "$RUNNER_TEMP/shfmt"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          npm install -g typescript
       - name: Check GitHub transport ratchet
         if: ${{ matrix.shard == 0 }}
         env:
@@ -203,6 +202,31 @@ jobs:
           path: |
             engine-test-failures-${{ matrix.shard }}.txt
             test-logs/
+  tighten-ratchet-baselines-pr:
+    name: tighten-ratchet-baselines
+    needs: suites
+    if: ${{ github.event_name == 'pull_request' && needs.suites.result == 'success' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Install comment-ratchet tools
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/shfmt" https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64
+          chmod +x "$RUNNER_TEMP/shfmt"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Tighten ratchet baselines
+        run: |
+          node tools/comment-ratchet.mjs --tighten
+          bash tools/size-ratchet.sh --tighten
   tighten-ratchet-baselines:
     needs: suites
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.suites.result == 'success' }}
@@ -217,12 +241,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci
       - name: Install comment-ratchet tools
         run: |
           curl -fsSL -o "$RUNNER_TEMP/shfmt" https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64
           chmod +x "$RUNNER_TEMP/shfmt"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          npm install -g typescript
       - name: Tighten ratchet baselines
         run: |
           node tools/comment-ratchet.mjs --tighten

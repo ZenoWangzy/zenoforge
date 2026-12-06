@@ -86,11 +86,26 @@ adr_check_step="$(awk '
   || fail "engine-tests.yml does not load the ADR checker from origin/main for stale PR heads"
 [[ "$adr_check_step" == *'node "$RUNNER_TEMP/check-pr-adr-numbers.mjs"'* ]] \
   || fail "engine-tests.yml does not run the origin/main ADR checker for stale PR heads"
+pr_ratchet_job="$(sed -n '/^  tighten-ratchet-baselines-pr:$/,/^  tighten-ratchet-baselines:$/p' "$root/.github/workflows/engine-tests.yml")"
+grep -qxF '    name: tighten-ratchet-baselines' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check has the wrong job name"
+grep -qxF '    needs: suites' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not wait for successful suites"
+grep -Fq "github.event_name == 'pull_request'" <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not run on pull requests"
+grep -Fq '      contents: read' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check has write permissions"
+grep -Fq -- '- run: npm ci' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not install locked local dependencies"
+grep -Fq 'node tools/comment-ratchet.mjs --tighten' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not tighten the comment baseline"
+grep -Fq 'bash tools/size-ratchet.sh --tighten' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not tighten the size baseline"
+if grep -Fq 'git push origin HEAD:main' <<< "$pr_ratchet_job"; then
+  fail "ratchet baseline PR check can push to main"
+fi
+if grep -Fq 'npm install -g typescript' "$root/.github/workflows/engine-tests.yml"; then
+  fail "engine-tests relies on a global TypeScript install"
+fi
 ratchet_job="$(sed -n '/^  tighten-ratchet-baselines:$/,$p' "$root/.github/workflows/engine-tests.yml")"
 grep -qxF '    needs: suites' <<< "$ratchet_job" || fail "ratchet baselines are not tightened after engine tests"
 grep -Fq "needs.suites.result == 'success'" <<< "$ratchet_job" || fail "ratchet baselines do not require successful suites"
 grep -Fq "github.ref == 'refs/heads/main'" <<< "$ratchet_job" || fail "ratchet baselines are not limited to main"
 grep -Fq '      contents: write' <<< "$ratchet_job" || fail "ratchet baseline bot cannot commit to main"
+grep -Fq -- '- run: npm ci' <<< "$ratchet_job" || fail "ratchet baseline job does not install locked local dependencies"
 grep -Fq 'node tools/comment-ratchet.mjs --tighten' <<< "$ratchet_job" || fail "ratchet baseline job does not lower the comment baseline"
 grep -Fq 'bash tools/size-ratchet.sh --tighten' <<< "$ratchet_job" || fail "ratchet baseline job does not lower the size baseline"
 grep -Fq 'git diff --cached --quiet' <<< "$ratchet_job" || fail "ratchet baseline job commits without a baseline change"
