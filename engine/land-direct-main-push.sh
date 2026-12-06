@@ -18,7 +18,7 @@ land_direct_main_push() {
       printf 'land-direct-main: verified-base fast path base=%s head=%s\n' "$tested_base" "$(git rev-parse HEAD)" >&2
     fi
 
-    if ! ci_running_test_referenced_change "$tested_base..HEAD"; then
+    if [[ -z "$land_preflight_flow" ]]; then
       echo 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' >&2
       exit 2
     fi

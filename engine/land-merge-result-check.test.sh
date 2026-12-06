@@ -42,7 +42,8 @@ export function before() { return 1; }
 // spacer five
 export function after() { return 2; }
 console.log(`Preflight stage started: ticket=${process.env.ZF_LAND_QUEUE_TICKET} stage=fixture`);
-console.log('Push preflight passed: fixture (development-system-direct-main).');
+const flow = process.env.FIXTURE_PREFLIGHT_FLOW ?? 'development-system-direct-main';
+console.log(`Push preflight passed: fixture (${flow}).`);
 JS
 command git -C "$repo" add scripts/branch-delivery-preflight.mjs engine/prompts
 command git -C "$repo" commit -qm 'fixture base'
@@ -209,7 +210,7 @@ jq '.switches["roadmap-order"] |= not' "$repo/.zenoforge/model-policy.default.js
 cp "$fixture/model-policy-updated.json" "$repo/.zenoforge/model-policy.default.json"
 command git -C "$repo" add .zenoforge/model-policy.default.json
 command git -C "$repo" commit -qm '[skip ci] model policy: update defaults'
-if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/model-policy.log" 2>&1; then
+if FIXTURE_PREFLIGHT_FLOW=product-pr FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/model-policy.log" 2>&1; then
   fail 'land-direct-main accepted a test-referenced model-policy-only commit'
 fi
 grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/model-policy.log" \
@@ -474,13 +475,32 @@ command git -C "$repo" commit -qm 'docs: refresh test-referenced recommendations
 printf 'An unreferenced guide without skipped CI\n' > "$repo/docs/unreferenced-guide.md"
 command git -C "$repo" add docs/unreferenced-guide.md
 command git -C "$repo" commit -qm 'docs: add unreferenced guide'
-if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/ci-unreferenced-doc.log" 2>&1; then
+if FIXTURE_PREFLIGHT_FLOW=product-pr FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/ci-unreferenced-doc.log" 2>&1; then
   cat "$fixture/ci-unreferenced-doc.log" >&2
   fail 'land-direct-main accepted an unreferenced doc without [skip ci]'
 fi
 grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/ci-unreferenced-doc.log" \
-  || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'unreferenced CI-running doc did not report the PR route'; }
+  || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'preflight PR route did not keep the unreferenced doc off main'; }
 [[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$ci_doc_main" ]] \
   || fail 'unreferenced CI-running doc changed the fixture main branch'
+
+command git -C "$repo" checkout -q -B agent/issue-3094-doc-skip-ci "$ci_doc_main"
+mkdir -p "$repo/docs/agents"
+printf '# Founder product principles\n' > "$repo/docs/agents/founder-product-principles.md"
+command git -C "$repo" add docs/agents/founder-product-principles.md
+command git -C "$repo" commit -qm '[skip ci] docs: update founder product principles'
+if ! FIXTURE_PREFLIGHT_FLOW=documentation-direct-main FIXTURE_RUN_FULL_LANDER=1 run_lander \
+  > "$fixture/documentation-direct-main-skip-ci.log" 2>&1; then
+  cat "$fixture/documentation-direct-main-skip-ci.log" >&2
+  fail 'land-direct-main refused a docs-only [skip ci] commit accepted by documentation preflight'
+fi
+grep -Fq 'Push preflight passed: fixture (documentation-direct-main).' \
+  "$fixture/documentation-direct-main-skip-ci.log" \
+  || { cat "$fixture/documentation-direct-main-skip-ci.log" >&2; fail 'preflight did not select documentation-direct-main'; }
+grep -Fq 'land-direct-main: pushed agent/issue-3094-doc-skip-ci to main' \
+  "$fixture/documentation-direct-main-skip-ci.log" \
+  || { cat "$fixture/documentation-direct-main-skip-ci.log" >&2; fail 'documentation-direct-main did not push to the bare remote'; }
+[[ "$(command git --git-dir="$remote" show main:docs/agents/founder-product-principles.md)" == '# Founder product principles' ]] \
+  || fail 'documentation-direct-main did not land the docs-only [skip ci] commit'
 
 printf 'land-merge-result-check.test.sh: PASS\n'
