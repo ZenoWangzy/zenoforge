@@ -13,9 +13,13 @@ function targetConfigValue(key, environment) {
   return zfEnv(key, undefined, environment);
 }
 
+function hasTargetValue(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
 function requiredTargetValue(key, environment) {
   const value = targetConfigValue(key, environment);
-  if (typeof value !== 'string' || value.trim().length === 0) {
+  if (!hasTargetValue(value)) {
     throw new Error(`Missing target configuration: ${key}`);
   }
   return value;
@@ -25,7 +29,7 @@ function missingRequiredTargetValues(environment) {
   return CI_REQUIRED_CONFIG_KEYS
     .filter(key => {
       const value = targetConfigValue(CI_CONFIG_KEYS[key], environment);
-      return typeof value !== 'string' || value.length === 0;
+      return !hasTargetValue(value);
     })
     .map(key => CI_CONFIG_KEYS[key]);
 }
