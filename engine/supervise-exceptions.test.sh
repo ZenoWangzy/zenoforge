@@ -75,7 +75,6 @@ elif [ "${1:-}" = api ] && [[ "${2:-}" == *"/actions/runs?head_sha="* ]]; then
   fi
 elif [ "${1:-}" = run ] && [ "${2:-}" = list ]; then
   if [[ " $* " == *" --workflow ci.yml "* && " $* " == *" --branch main "* ]]; then
-    # GitHub's branch-filtered listing was stale for this workflow (newest 2026-09-21).
     printf '[]\n'
   elif [[ " $* " == *" --workflow ci.yml "* ]]; then
     # The unfiltered history is stale too; it cannot prove the current source SHA.
