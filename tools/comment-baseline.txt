@@ -604,7 +604,6 @@
 17	engine/night/owner-report-ladder.sh
 9	engine/night/owner-report-output.test.sh
 14	engine/night/owner-report-render.sh
-1	engine/night/pipeline-codex-pid.test.sh
 40	engine/night/post-land-mttr.sh
 3	engine/night/prod-errors-readonly.sh
 2	engine/night/prod-errors-readonly.test.sh
