@@ -53,6 +53,12 @@ admit || fail 'a later tick must keep the repair admitted'
   || fail 'a missing runtime hold must log once'
 
 : > "$PROBE_LOG"
+units_with '["CLAUDE.md"]'
+reset_tick
+admit || fail 'a footprint mapped only to non-Dagger suites must remain admitted'
+[[ ! -s "$PROBE_LOG" ]] || fail 'a footprint mapped only to non-Dagger suites must not trigger the runtime probe'
+
+: > "$PROBE_LOG"
 units_with '["docs/overview.md"]'
 reset_tick
 admit || fail 'a footprint outside the focused suite map must remain admitted'
