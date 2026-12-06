@@ -60,8 +60,6 @@ assert_eq "the hold reaches the supervisor" 1 "$(inbox_lines)"
 dispatch_policy_unit recut 910703 needs-recut 2>/dev/null || :
 assert_eq "one alert a day" 1 "$(inbox_lines)"
 
-# Head 2026-11-22 (founder 11-21 balance ruling): with Codex and GLM closed, recut takes Claude haiku; sonnet after a failed
-# haiku recut of that issue; a Claude hold closes it too.
 mkdir -p "$AGENT_HOME/claude-bin"; printf '#!/bin/sh\n' > "$AGENT_HOME/claude-bin/claude"; chmod +x "$AGENT_HOME/claude-bin/claude"
 PATH="$AGENT_HOME/claude-bin:$PATH"
 rm -f "$CLAUDE_EXHAUSTED_MARKER_FILE"

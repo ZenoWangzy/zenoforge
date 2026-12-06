@@ -453,4 +453,34 @@ grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixtu
 [[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$main" ]] \
   || fail 'factory-config direct-main attempt changed the fixture main branch'
 
+command git -C "$repo" checkout -q -B agent/issue-8587-referenced-doc "$main"
+printf 'Updated recommendations for CI\n' > "$repo/docs/operating-recommendations.md"
+command git -C "$repo" add docs/operating-recommendations.md
+command git -C "$repo" commit -qm 'docs: update test-referenced recommendations'
+if ! FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/ci-referenced-doc.log" 2>&1; then
+  cat "$fixture/ci-referenced-doc.log" >&2
+  fail 'land-direct-main refused a CI-running doc change referenced by tests'
+fi
+grep -Fq 'land-direct-main: pushed agent/issue-8587-referenced-doc to main' "$fixture/ci-referenced-doc.log" \
+  || { cat "$fixture/ci-referenced-doc.log" >&2; fail 'test-referenced doc did not reach the main push'; }
+ci_doc_main="$(command git --git-dir="$remote" rev-parse refs/heads/main)"
+[[ "$(command git --git-dir="$remote" show main:docs/operating-recommendations.md)" == 'Updated recommendations for CI' ]] \
+  || fail 'test-referenced doc was not pushed to main'
+
+command git -C "$repo" checkout -q -B agent/issue-8587-unreferenced-doc "$ci_doc_main"
+printf 'A second verified recommendations update\n' > "$repo/docs/operating-recommendations.md"
+command git -C "$repo" add docs/operating-recommendations.md
+command git -C "$repo" commit -qm 'docs: refresh test-referenced recommendations'
+printf 'An unreferenced guide without skipped CI\n' > "$repo/docs/unreferenced-guide.md"
+command git -C "$repo" add docs/unreferenced-guide.md
+command git -C "$repo" commit -qm 'docs: add unreferenced guide'
+if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/ci-unreferenced-doc.log" 2>&1; then
+  cat "$fixture/ci-unreferenced-doc.log" >&2
+  fail 'land-direct-main accepted an unreferenced doc without [skip ci]'
+fi
+grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/ci-unreferenced-doc.log" \
+  || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'unreferenced CI-running doc did not report the PR route'; }
+[[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$ci_doc_main" ]] \
+  || fail 'unreferenced CI-running doc changed the fixture main branch'
+
 printf 'land-merge-result-check.test.sh: PASS\n'

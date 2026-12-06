@@ -524,6 +524,8 @@ def _load_report_cache(path, repo, now):
 
 
 def _write_cache(path, value):
+    if os.environ.get("MAC_AUTOPILOT_READ_ONLY") == "1":
+        return
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(path.parent, 0o700)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".issue-flow-", suffix=".tmp")

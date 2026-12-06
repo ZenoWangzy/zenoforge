@@ -350,7 +350,6 @@ fi
 }
 printf 'ok - rendered brief can raise token STOP budget\n'
 
-# 2026-10-08 ruling no-hand-agent-token-cap: STOP=0 never stops, whatever the tokens or brief budget.
 start_fake_codex "$tmp/budget-none-sleep.pid"
 budget_none_pid="$FAKE_CODEX_PID"
 budget_none_report="$tmp/budget-none-report.md"

@@ -141,6 +141,14 @@ export function sourceComments(kind, text) {
   throw new Error(`unsupported source comment kind: ${kind}`);
 }
 
+export function ratchetComments(kind, text) {
+  const comments = sourceComments(kind, text);
+  if (kind === 'sh') return comments.filter(({ text: comment, offset }) => !(comment.startsWith('!') && offset === 0) && !comment.trimStart().startsWith('shellcheck '));
+  if (kind === 'ts') return comments.filter(({ text: comment }) => !/^(eslint-|@ts-|\/ <reference|#!)/.test(comment.replace(/^\/\/|^\/\*|\*\/$/g, '').trimStart()));
+  if (kind === 'py') return comments.filter(({ line, text: comment }) => !(line === 1 && comment.startsWith('#!')) && !/^#\s*(type:|noqa|pragma)/.test(comment));
+  throw new Error(`unsupported source comment kind: ${kind}`);
+}
+
 export function stripSourceComments(kind, text, path) {
   if (kind === 'sh') return run('shfmt', ['-mn'], text);
   if (kind === 'ts') {

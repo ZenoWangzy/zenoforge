@@ -120,7 +120,6 @@ auto_pin_pass > /dev/null; [[ $(last) == "$c4" ]] || fail 'idle pass moved state
 grep -Fq "$c4 $ZF_STATE_HOME/engine-pin-configs/$c4 --engine-pin" "$PIN_ARGS" || fail 'auto-pin did not publish through external engine-pin state'
 ! grep -qx wrapper "$PIN_CALLS" || fail 'a successful pin called the current live engine wrapper'
 [[ $(tr '\n' ' ' < "$PIN_CALLS") == "$c2 $c4 converge " ]] || fail "calls: $(tr '\n' ' ' < "$PIN_CALLS")"
-# a batch of three merges since the last pin is pinned once, at the newest (ruling zenoforge-batch-land-2026-11-08)
 : > "$PIN_CALLS"; b1=$(commit batch1); b2=$(commit batch2); b3=$(commit batch3)
 auto_pin_pass > /dev/null; [[ $(last) == "$b3" ]] || fail "batch pass did not pin the newest: $(last)"
 [[ $(tr '\n' ' ' < "$PIN_CALLS") == "$b3 converge " ]] || fail "batch calls: $(tr '\n' ' ' < "$PIN_CALLS")"
@@ -259,7 +258,6 @@ printf 'some avg10=0 avg60=0 avg300=0 total=1\n' > "$ZF_AUTO_PIN_PSI_FILE"
 unset ZF_AUTO_PIN_LOAD_WAIT_SECS
 retry=0.2
 echo 0 > "$PIN_RC"
-# The pin also moves the shared tool clone (ZF_AUTO_PIN_TOOL_CLONE) to the pinned commit; the sync never fails or undoes the pin (row 887).
 printf 'some avg10=0 avg60=0 avg300=0 total=1\n' > "$ZF_AUTO_PIN_PSI_FILE"
 unset ZF_AUTO_PIN_LOAD_WAIT_SECS
 echo 0 > "$PIN_RC"
