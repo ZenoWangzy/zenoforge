@@ -131,7 +131,7 @@ harvest_pr_implement issue-904 "$sup/impl-904.md" || :
 [[ -z "$(np_origin rev-parse -q --verify refs/heads/agent/issue-904 2>/dev/null)" ]] \
   || fail 'uncommitted edits must not be pushed or published'
 
-# 5) The counter never resets, so after one ruling every empty delivery escalated again (9 lines over 2 units in 24 h):
+# 5) The counter never resets, so after one ruling every empty delivery escalated again:
 # the repeat takes the recut route once; a unit that already had a recut still goes to the supervisor.
 routed="$fixture/np-routed"; : > "$routed"
 scheduler_route_to_recut() { printf '%s ' "$1" >> "$routed"; }
