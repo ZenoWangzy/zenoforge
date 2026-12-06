@@ -206,6 +206,35 @@ assert_eq "package changes with the root glossary and an ADR pass gate 4" 0 "$st
 assert_eq "accompanying docs admit the guarded merge exactly once" 1 "$MERGE_CALLS"
 assert_eq "accompanying docs mark the PR ready exactly once" 1 "$READY_CALLS"
 
+CHECKS_SCENARIO=pass
+EXPECTED_PACKAGES_JSON='["packages/example-pack/src","packages/example-pack/tests"]'
+PR_FILES_JSON='[{"path":"packages/example-pack/runtime/hooks/hook.ts"}]'
+MERGE_CALLS=0
+READY_CALLS=0
+if merge_agent_pr 760001 760002 "$FIX_FORWARD_HEAD_SHA" 1 0 "$test_root/same-package.log"; then
+  status=0
+else
+  status=$?
+fi
+assert_eq "a sibling directory in the declared package passes gate 4" 0 "$status"
+assert_eq "same-package path reaches the guarded merge once" 1 "$MERGE_CALLS"
+
+PR_FILES_JSON='[{"path":"packages/example-pack-extra/runtime/hooks/hook.ts"}]'
+MERGE_CALLS=0
+READY_CALLS=0
+if merge_agent_pr 760001 760002 "$FIX_FORWARD_HEAD_SHA" 1 0 "$test_root/other-package.log"; then
+  status=0
+else
+  status=$?
+fi
+assert_eq "a similarly named package remains outside gate 4 scope" 1 "$status"
+assert_eq "a neighboring package is classified as blast-radius" blast-radius "$MERGE_GATE_FAILURE_KIND"
+assert_eq "a neighboring package never reaches the guarded merge" 0 "$MERGE_CALLS"
+assert_eq "a neighboring package never marks the PR ready" 0 "$READY_CALLS"
+
+EXPECTED_PACKAGES_JSON='["packages/a"]'
+PR_FILES_JSON='[]'
+
 for outside_path in packages/b/GLOSSARY.md docs/other.md; do
   PR_FILES_JSON="$(jq -cn --arg path "$outside_path" '[{path:$path}]')"
   MERGE_CALLS=0

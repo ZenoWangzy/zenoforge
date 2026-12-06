@@ -23,6 +23,15 @@ run linux-gnu "$p" 'platform_require' || fail 'platform_require is not a no-op o
 [[ "$(run linux-gnu "$p" 'printf %s "$ZF_OS"')" == linux ]] || fail 'ZF_OS not linux'
 [[ -z "$(run linux-gnu "$p" 'printf %s "${ZF_RUNNER:-}"')" ]] || fail 'Linux default runner set a ZF_RUNNER'
 [[ "$(ZF_RUNNER=systemd run linux-gnu "$p" 'printf %s "$PATH"')" == "$p" ]] || fail 'explicit ZF_RUNNER=systemd changed PATH'
+helper_log="$t/linux-source-helpers.log"
+: > "$helper_log"
+ZF_PLATFORM_HELPER_LOG="$helper_log" env "PATH=$p" "$BASH" -u -c '
+  child_started() { printf x >> "$ZF_PLATFORM_HELPER_LOG"; }
+  trap child_started CHLD
+  OSTYPE=linux-gnu
+  source "$1/platform-env.sh"
+' _ "$engine" || fail 'Linux default runner source failed'
+[[ ! -s "$helper_log" ]] || fail 'Linux default runner spawned a helper process'
 
 # Linux with ZF_RUNNER=pidfile: only the portable-shim directory goes first; no gnubin.
 [[ "$(ZF_RUNNER=pidfile run linux-gnu "$p" 'printf %s "$PATH"')" == "$engine/portable-shim:$p" ]] || fail 'ZF_RUNNER=pidfile PATH wrong on Linux'

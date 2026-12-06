@@ -9,6 +9,7 @@ on:
       - tools/**
       - docs/adr/**
       - .github/workflows/engine-tests.yml
+      - .github/workflows/comment-ratchet.yml
       - tools/merge-pr.sh
       - tools/merge-pr-bootstrap.sh
       - tools/pin-vecta.sh

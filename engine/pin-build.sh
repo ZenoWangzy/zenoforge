@@ -331,6 +331,7 @@ build() {
   mkdir -p "$stage/.agents/skills"
   cp -a "$skills_root/$review_skill" "$stage/.agents/skills/"
   cp -a "$skills_root/web-advisor-provider" "$stage/.agents/skills/"
+  git -C "$engine_repo" archive "$engine_sha" .agents/matt-skills.manifest.json 2>/dev/null | tar -x -C "$stage" || :
   {
     printf 'id=%s\n' "$id"
     printf 'zenoforge_sha=%s\n' "$engine_sha"
@@ -432,7 +433,7 @@ deploy_env() {
 }
 
 converge() {
-  local snapshot="$1" home="$2" engine=${ZF_BUILD_ENGINE:-} out version live
+  local snapshot="$1" home="$2" engine=${ZF_BUILD_ENGINE:-} engine_repo=${ZF_LOCAL_CLONE:-} out version live
   [[ "$engine" =~ ^[0-9a-f]{40}$ ]] || die 'converge needs the desired engine SHA in ZF_BUILD_ENGINE'
   out=$(ZF_PIN_SNAPSHOT="$snapshot" build "$engine" "$engine" "$home/engine-versions") || exit 1
   version=${out#pin-build: built }
@@ -452,6 +453,9 @@ converge() {
   mv -Tf -- "$home/.engine-live.$$" "$home/engine-live"
   rm -f -- "$home/engine-versions/.lag-since"
   printf 'engine-sync: converged engine-live %s -> %s\n' "$(basename -- "$(dirname -- "$live")")" "$(basename -- "$version")"
+  if ! bash "$engine_repo/tools/sync-downstream-skills.sh" --release-dir "$home/engine-live/.." >/dev/null 2>&1; then
+    printf 'engine-sync: warning: downstream skill sync failed after pin flip\n' >&2
+  fi
 }
 
 case "${1:-}" in
