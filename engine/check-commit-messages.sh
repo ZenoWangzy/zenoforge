@@ -19,11 +19,38 @@ refuse() {
   exit 1
 }
 
+commit_changed_paths() {
+  local commit="$1"
+  if git rev-parse --verify "$commit^1" >/dev/null 2>&1; then
+    git diff --no-renames --name-only -z "$commit^1" "$commit"
+  else
+    git diff-tree --root -r --no-commit-id --name-only --no-renames -z "$commit"
+  fi
+}
+
 closing_pattern='(^|[^a-z0-9_])(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)([[:space:]]+|:[[:space:]]*)([a-z0-9_.-]+/[a-z0-9_.-]+)?#[0-9]+([^0-9]|$)'
 
 commits="$(git rev-list --reverse "$range")" || exit 1
 [[ -n "$commits" ]] || exit 0
 while IFS= read -r commit; do
+  package_roots=()
+  while IFS= read -r -d '' changed_path; do
+    case "$changed_path" in
+      packages/*/*|apps/*/*)
+        package_area="${changed_path%%/*}"
+        package_name="${changed_path#*/}"
+        package_name="${package_name%%/*}"
+        package_roots+=("$package_area/$package_name")
+        ;;
+    esac
+  done < <(commit_changed_paths "$commit")
+  if ((${#package_roots[@]} > 1)); then
+    unique_package_roots="$(printf '%s\n' "${package_roots[@]}" | LC_ALL=C sort -u)"
+    package_root_count="$(awk 'END { print NR }' <<<"$unique_package_roots")"
+    if ((package_root_count > 1)); then
+      refuse "commit $commit touches multiple package roots: ${unique_package_roots//$'\n'/, }"
+    fi
+  fi
   message="$(git show -s --format=%B "$commit")"
   subject="${message%%$'\n'*}"
   body=""
