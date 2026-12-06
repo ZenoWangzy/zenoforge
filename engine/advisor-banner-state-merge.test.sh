@@ -51,18 +51,20 @@ assert_current_banner() {
 
 seed_brief="$(guarded_brief 'Original triage narrative.' P0 L1 seed-condition)"
 merge_state ready-for-agent "$seed_brief" P0 L1 seed-condition
-assert_single_banner "$(state_read "$issue" | jq -r '.brief_md')"
+seed_state="$(state_read "$issue")"
+assert_single_banner "$(jq -r '.brief_md' <<< "$seed_state")"
+[[ "$(jq -r '.brief_md' <<< "$seed_state")" == *seed-condition* ]] || fail "seed banner condition was not persisted"
 
-risks=(P1 P2 P3 P1)
-levels=(L2 L3 L1 L4)
-conditions=(flip-one flip-two flip-three flip-four)
-for index in "${!risks[@]}"; do
+superseded_conditions=(seed-condition)
+for classification in 'P1 L2 flip-one' 'P2 L3 flip-two' 'P3 L1 flip-three' 'P1 L4 flip-four'; do
+  read -r risk level conditions <<< "$classification"
   state_merge "$issue" '.state = "needs-advisor"'
+  assert_single_banner "$(state_read "$issue" | jq -r '.brief_md')"
   old_brief="$(state_read "$issue" | jq -r '.brief_md')"
-  new_brief="$(advisor_superseded_brief "$old_brief" "${risks[$index]}" "${levels[$index]}" "${conditions[$index]}")"
-  merge_state ready-for-agent "$new_brief" "${risks[$index]}" "${levels[$index]}" "${conditions[$index]}"
-  assert_current_banner "${risks[$index]}" "${levels[$index]}" "${conditions[$index]}"
-  superseded_conditions+=("${conditions[$index]}")
+  new_brief="$(advisor_superseded_brief "$old_brief" "$risk" "$level" "$conditions")"
+  merge_state ready-for-agent "$new_brief" "$risk" "$level" "$conditions"
+  assert_current_banner "$risk" "$level" "$conditions"
+  superseded_conditions+=("$conditions")
 done
 
 printf 'advisor-banner-state-merge.test.sh: repeated advisor label recuts keep one current banner\n'
