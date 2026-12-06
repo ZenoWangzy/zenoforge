@@ -1620,8 +1620,4 @@ if [[ "$preflight_only" == 1 ]]; then
   exit 0
 fi
 
-land_git_fetch_main || exit $?
-latest_main="$(git rev-parse origin/main)"
-[[ "$latest_main" == "$tested_base" ]] || land_main_rebase_after_advance "$latest_main" || exit $?
-echo 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' >&2
-exit 2
+source "$land_script_dir/land-direct-main-push.sh"

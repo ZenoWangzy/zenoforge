@@ -495,6 +495,7 @@ test('maps direct-main files to tracked local tests', () => {
     ?? 'engine/systemd/cihost-build-capacity-reclaim.sh';
   assert.deepEqual(new Set(focusedTestPaths([
     'engine/land-direct-main.sh',
+    'engine/land-direct-main-push.sh',
     'engine/night/health-maintenance.sh',
     'engine/night/node-health-rules.sh',
     'engine/check-rulings.sh',
@@ -512,6 +513,7 @@ test('maps direct-main files to tracked local tests', () => {
     'docs/agents/branch-delivery-preflight.md',
   ], new Set([
     'engine/land-direct-main.test.sh',
+    'engine/land-merge-result-check.test.sh',
     'engine/lib.test.sh',
     'engine/night/night.test.sh',
     'engine/night/node-health-rules.test.sh',
@@ -526,6 +528,7 @@ test('maps direct-main files to tracked local tests', () => {
   ]))), new Set([
     'engine/check-rulings.test.sh',
     'engine/issue-pipeline.test.sh',
+    'engine/land-merge-result-check.test.sh',
     'engine/land-direct-main.test.sh',
     'engine/lib.test.sh',
     'engine/night/night.test.sh',
