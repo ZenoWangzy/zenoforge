@@ -207,7 +207,7 @@ supply_cut_main() {
   (( worker_rc == 0 )) || return "$worker_rc"
   result="$worker_scratch/luna/supply-cut/last.md"
   [[ -r "$result" ]] || { echo 'supply-cut-runner: worker result is unavailable' >&2; return 1; }
-  supply_cut_apply_plan "$repo" "$result" "$root"
+  ZF_SUPPLY_CUT_LOG="$runtime/supply-cut.log" supply_cut_apply_plan "$repo" "$result" "$root"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

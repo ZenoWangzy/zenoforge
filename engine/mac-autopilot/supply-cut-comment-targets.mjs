@@ -1,4 +1,4 @@
-import {readFileSync, realpathSync} from 'node:fs';
+import {appendFileSync, readFileSync, realpathSync} from 'node:fs';
 import {isAbsolute, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ratchetComments, sourceCommentKind} from '../../tools/source-comments.mjs';
@@ -121,7 +121,10 @@ export function filterCommentRemovalTickets(root, tickets) {
     const targets = commentTargetCommands(body);
     const targetLines = commentTargetLines(body);
     if (!targets || !targetLines || targetLinesAreData(repository, targets, targetLines, scans) !== true) return true;
-    console.error(`supply-cut-runner: skipped comment proposal ${JSON.stringify(title)} because every named target line is excluded by the source-comment scanner`);
+    const message = `supply-cut-runner: skipped comment proposal ${JSON.stringify(title)} because every named target line is excluded by the source-comment scanner`;
+    const logPath = process.env.ZF_SUPPLY_CUT_LOG;
+    if (logPath) appendFileSync(logPath, `${message}\n`);
+    console.error(message);
     return false;
   });
 }
