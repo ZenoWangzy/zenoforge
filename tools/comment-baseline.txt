@@ -255,7 +255,7 @@
 4	engine/lib.d/worker-remote-handoff.sh
 63	engine/lib.d/worktree.sh
 613	engine/lib.sh
-873	engine/lib.test.sh
+867	engine/lib.test.sh
 26	engine/luna-capacity.test.sh
 4	engine/luna-plugins-off.test.sh
 6	engine/mac-autopilot/advisor-incident.test.sh
