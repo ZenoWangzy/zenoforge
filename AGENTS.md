@@ -32,7 +32,7 @@ This repository is public. `engine/public-text-guard.mjs` checks tracked text, c
 
 ## Worker lifecycle
 
-- A Luna worker that intentionally leaves a detached waiter runs `touch "$ZF_WORKER_KEEP_SCOPE_FILE"`; otherwise leftover scope processes are stopped after 120 seconds. The marker keeps that run's scope and `TMPDIR` until the scope ends, and a later worker start removes the stale temp directory.
+- A Luna worker that intentionally leaves a detached waiter runs `touch "$ZF_WORKER_KEEP_SCOPE_FILE"`; otherwise the wrapper stops leftover scope processes after 120 seconds. The marker keeps that run's scope and `TMPDIR` until the scope ends. A later worker start stops an active stale scope without the marker before removing its `TMPDIR`, or removes a kept temp directory after its scope ends.
 
 ## Tests
 

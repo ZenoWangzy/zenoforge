@@ -7,6 +7,7 @@ luna_worker_tmpdir_create() {
   mkdir -p -- "$LUNA_WORKER_TMP_ROOT" || return
   luna_worker_tmpdir_sweep "$LUNA_WORKER_TMP_ROOT" || return
   LUNA_WORKER_TMPDIR="$(mktemp -d "$LUNA_WORKER_TMP_ROOT/luna-$safe_key-$pid.XXXXXX")" || return
+  printf '%s\n' "$key" > "$LUNA_WORKER_TMPDIR/key" || { rm -rf -- "$LUNA_WORKER_TMPDIR"; return 1; }
   export TMPDIR="$LUNA_WORKER_TMPDIR"
   if [[ -n "$out" ]]; then
     ZF_WORKER_KEEP_SCOPE_FILE="$LUNA_WORKER_TMPDIR/keep-scope"
@@ -15,25 +16,61 @@ luna_worker_tmpdir_create() {
 }
 
 luna_worker_tmpdir_sweep() {
-  local tmp_root="${1:-}" dir name pid scope
+  local tmp_root="${1:-}" scratch_root dir name pid scope safe_key key worker_dir candidate worker_stop
   [[ "$tmp_root" == /* && "$tmp_root" != / ]] || return 64
+  scratch_root="${tmp_root%/tmp}"
+  worker_stop="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/worker-stop"
   for dir in "$tmp_root"/luna-*; do
     [[ -d "$dir" ]] || continue
     name="${dir##*/}"
-    [[ "$name" =~ ^luna-[A-Za-z0-9_-]+-([1-9][0-9]*)\.[A-Za-z0-9]+$ ]] || continue
-    pid="${BASH_REMATCH[1]}"
+    [[ "$name" =~ ^luna-([A-Za-z0-9_-]+)-([1-9][0-9]*)\.[A-Za-z0-9]+$ ]] || continue
+    safe_key="${BASH_REMATCH[1]}"
+    pid="${BASH_REMATCH[2]}"
     kill -0 "$pid" 2>/dev/null && continue
-    if [[ -e "$dir/keep-scope" && -r "$dir/scope" ]]; then
-      IFS= read -r scope < "$dir/scope" || scope=""
-      if [[ "$scope" =~ ^(luna-[A-Za-z0-9_-]+-[0-9]+|zf-remote-[A-Za-z0-9_-]+-[0-9a-f]{8})\.scope$ ]] \
-        && systemctl --user is-active --quiet "$scope" >/dev/null 2>&1; then
+    if [[ -e "$dir/scope" ]]; then
+      if [[ ! -r "$dir/scope" ]] || ! IFS= read -r scope < "$dir/scope" || [[ -z "$scope" ]]; then
+        printf 'luna: skipped stale worker TMPDIR with unreadable scope: %s\n' "$dir" >&2
         continue
+      fi
+      if [[ "$scope" =~ ^luna-([A-Za-z0-9_-]+)-[0-9]+\.scope$ ]]; then
+        [[ "${BASH_REMATCH[1]}" == "$safe_key" ]] || { printf 'luna: skipped stale worker TMPDIR with mismatched scope: %s\n' "$dir" >&2; continue; }
+      elif [[ ! "$scope" =~ ^zf-remote-[A-Za-z0-9_-]+-[0-9a-f]{8}\.scope$ ]]; then
+        printf 'luna: skipped stale worker TMPDIR with invalid scope: %s\n' "$dir" >&2
+        continue
+      fi
+      if systemctl --user is-active --quiet "$scope" >/dev/null 2>&1; then
+        [[ -e "$dir/keep-scope" ]] && continue
+        key=""
+        if [[ -r "$dir/key" ]]; then IFS= read -r key < "$dir/key" || key=""; fi
+        if [[ -z "$key" ]]; then
+          for worker_dir in "$scratch_root/luna/"*; do
+            [[ -d "$worker_dir" ]] || continue
+            candidate="${worker_dir##*/}"
+            [[ "${candidate//[^A-Za-z0-9_-]/-}" == "$safe_key" ]] || continue
+            [[ -z "$key" ]] || { key=""; break; }
+            key="$candidate"
+          done
+        fi
+        if [[ -z "$key" || "$key" == */* || "$key" == . || "$key" == .. || "$key" == -* || ! -d "$scratch_root/luna/$key" ]]; then
+          printf 'luna: skipped stale worker TMPDIR because its active scope key is unknown: %s\n' "$dir" >&2
+          continue
+        fi
+        if ! WORKER_SCRATCH_ROOT="$scratch_root" ZF_STOP_BY=luna ZF_STOP_REASON='stale worker TMPDIR has an active scope' ZF_WORKER_STOP_QUIET=0 \
+          "$worker_stop" "$key" "$scope" "$pid" >/dev/null 2>&1; then
+          printf 'luna: kept stale worker TMPDIR because its scope could not be stopped: %s (%s)\n' "$dir" "$scope" >&2
+          continue
+        fi
+        if systemctl --user is-active --quiet "$scope" >/dev/null 2>&1; then
+          printf 'luna: kept stale worker TMPDIR because its scope is still active: %s (%s)\n' "$dir" "$scope" >&2
+          continue
+        fi
       fi
     fi
     if ! rm -rf -- "$dir"; then
       printf 'luna: skipped stale worker TMPDIR that could not be removed: %s\n' "$dir" >&2
     fi
   done
+  return 0
 }
 
 luna_worker_install_signal_traps() {

@@ -28,15 +28,21 @@ EXPECTED_SCOPE=""
 TEST_CONTROL_GROUP=""
 SCOPE_CGROUP=""
 STOP_CALLS="$fixture/stop-calls"
+ACTIVE_SWEEP_SCOPES_FILE=""
 systemctl() {
   if [[ "$1" == --user && "$2" == show && "$3" == -p && "$4" == ControlGroup && "$5" == --value ]]; then
     [[ "$6" == "$EXPECTED_SCOPE" ]] || return 92
     printf '%s\n' "$TEST_CONTROL_GROUP"
   elif [[ "$1" == --user && "$2" == is-active && "$3" == --quiet ]]; then
-    [[ -n "$ACTIVE_SWEEP_SCOPE" && "$4" == "$ACTIVE_SWEEP_SCOPE" ]]
+    if [[ -n "$ACTIVE_SWEEP_SCOPE" && "$4" == "$ACTIVE_SWEEP_SCOPE" ]] \
+      || { [[ -n "${ACTIVE_SWEEP_SCOPES_FILE:-}" ]] && grep -Fxq "$4" "$ACTIVE_SWEEP_SCOPES_FILE"; }; then
+      if [[ -f "$STOP_CALLS" ]] && grep -Fxq "$4" "$STOP_CALLS"; then return 1; fi
+      return 0
+    fi
+    return 1
   elif [[ "$1" == --user && "$2" == stop ]]; then
     printf '%s\n' "$3" >> "$STOP_CALLS"
-    [[ "$3" == "$EXPECTED_SCOPE" ]] || return 93
+    [[ -z "$EXPECTED_SCOPE" || "$3" == "$EXPECTED_SCOPE" ]] || return 93
     : > "$SCOPE_CGROUP/cgroup.procs"
     printf '0\n' > "$SCOPE_CGROUP/memory.current"
   else
@@ -45,7 +51,7 @@ systemctl() {
   fi
 }
 export -f systemctl
-export ACTIVE_SWEEP_SCOPE EXPECTED_SCOPE TEST_CONTROL_GROUP SCOPE_CGROUP STOP_CALLS
+export ACTIVE_SWEEP_SCOPE EXPECTED_SCOPE TEST_CONTROL_GROUP SCOPE_CGROUP STOP_CALLS ACTIVE_SWEEP_SCOPES_FILE
 
 tmpdir_record="$fixture/tmpdir.path"
 (
@@ -90,18 +96,40 @@ wait "$dead_pid"
 orphan_dir="$state_root/tmp/luna-sweep-$dead_pid.orphan"
 active_dir="$state_root/tmp/luna-kept-$dead_pid.active"
 inactive_dir="$state_root/tmp/luna-ended-$dead_pid.inactive"
-mkdir -p "$orphan_dir" "$active_dir" "$inactive_dir"
+reap_dir="$state_root/tmp/luna-sweep-active-$dead_pid.stale"
+mkdir -p "$orphan_dir" "$active_dir" "$inactive_dir" "$reap_dir"
 : > "$active_dir/keep-scope"
-printf 'luna-race-key-202.scope\n' > "$active_dir/scope"
+printf 'luna-kept-202.scope\n' > "$active_dir/scope"
 : > "$inactive_dir/keep-scope"
-printf 'luna-ended-key-303.scope\n' > "$inactive_dir/scope"
-ACTIVE_SWEEP_SCOPE=luna-race-key-202.scope
+printf 'luna-ended-303.scope\n' > "$inactive_dir/scope"
+reap_key=sweep-active
+reap_scope="luna-$reap_key-$dead_pid.scope"
+reap_worker_dir="$state_root/luna/$reap_key"
+reap_cgroup="$fixture/sweep-cgroup"
+mkdir -p "$reap_worker_dir/runs/$dead_pid" "$reap_cgroup"
+printf '%s\n' "$reap_key" > "$reap_dir/key"
+printf '%s\n' "$reap_scope" > "$reap_dir/scope"
+printf '%s\n' "$dead_pid" > "$reap_cgroup/cgroup.procs"
+printf '16384\n' > "$reap_cgroup/memory.current"
+SCOPE_CGROUP="$reap_cgroup"
+EXPECTED_SCOPE="$reap_scope"
+STOP_CALLS="$fixture/sweep-stop-calls"
+ACTIVE_SWEEP_SCOPES_FILE="$fixture/active-sweep-scopes"
+printf '%s\n%s\n' 'luna-kept-202.scope' "$reap_scope" > "$ACTIVE_SWEEP_SCOPES_FILE"
+export SCOPE_CGROUP EXPECTED_SCOPE STOP_CALLS ACTIVE_SWEEP_SCOPES_FILE
+ACTIVE_SWEEP_SCOPE=luna-kept-202.scope
 export ACTIVE_SWEEP_SCOPE
 luna_worker_tmpdir_sweep "$state_root/tmp"
 [[ ! -e "$orphan_dir" ]] || fail 'stale sweep kept an unowned temp directory'
 [[ -d "$active_dir" ]] || fail 'stale sweep removed a live kept scope temp directory'
 [[ ! -e "$inactive_dir" ]] || fail 'stale sweep kept a temp directory after its scope ended'
-printf 'PASS stale sweep removes dead-owner temp directories and preserves an active kept scope\n'
+[[ ! -e "$reap_dir" ]] || fail 'stale sweep kept a dead-owner temp directory after stopping its active scope'
+[[ "$(cat "$fixture/sweep-stop-calls")" == "$reap_scope" ]] || fail 'stale sweep did not stop the active scope through worker-stop'
+[[ ! -s "$reap_cgroup/cgroup.procs" ]] || fail 'stale sweep removed TMPDIR before stopping its active scope'
+unset ACTIVE_SWEEP_SCOPES_FILE
+STOP_CALLS="$fixture/stop-calls"
+export STOP_CALLS
+printf 'PASS stale sweep stops an active dead-owner scope before removing TMPDIR and preserves an active kept scope\n'
 
 blocked_dir="$state_root/tmp/luna-blocked-$dead_pid.stale"
 mkdir -p "$blocked_dir"
@@ -111,12 +139,18 @@ rm() {
   for arg in "$@"; do [[ "$arg" != "$blocked_dir" ]] || return 1; done
   command rm "$@"
 }
-luna_worker_tmpdir_sweep "$state_root/tmp" 2>"$sweep_log"
+if ! luna_worker_tmpdir_sweep "$state_root/tmp" 2>"$sweep_log"; then
+  cat "$sweep_log" >&2
+  fail 'stale sweep failed when a directory could not be removed'
+fi
 grep -Fq "skipped stale worker TMPDIR that could not be removed: $blocked_dir" "$sweep_log" || fail 'stale sweep did not name an undeletable directory'
 (
   out="$state_root/luna/create-through-stale"
   mkdir -p "$out"
-  luna_worker_tmpdir_create "$state_root" create-through-stale "$BASHPID" "$out" 2>>"$sweep_log"
+  if ! luna_worker_tmpdir_create "$state_root" create-through-stale "$BASHPID" "$out" 2>>"$sweep_log"; then
+    cat "$sweep_log" >&2
+    fail 'a stale directory removal failure blocked creation of this worker TMPDIR'
+  fi
   [[ -d "$TMPDIR" ]] || fail 'a stale directory removal failure blocked creation of this worker TMPDIR'
   luna_worker_tmpdir_remove
 )

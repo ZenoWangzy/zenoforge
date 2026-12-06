@@ -1,0 +1,1 @@
+| Luna workers preserve intentional detached waiters with the keep-scope marker; stale sweeps stop active unmarked scopes before removing their `TMPDIR`. | test: `engine/bin/luna-worker-lifecycle.test.sh` | [AGENTS.md#L35](../../../AGENTS.md#L35) |
