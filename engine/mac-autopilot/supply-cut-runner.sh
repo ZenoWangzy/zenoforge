@@ -111,15 +111,18 @@ supply_cut_safe_public_text() {
 }
 
 supply_cut_apply_plan_inner() {
-  local repo="$1" plan_file="$2" ticket_count i epic title body term parent_json issue_hits pr_hits
+  local repo="$1" plan_file="$2" root="${3:-${ZF_REPO_DIR:-$PWD}}" ticket_count i epic title body term parent_json issue_hits pr_hits
   local issue_summary pr_summary duplicate duplicates_checked full_body created_url
   [[ "$repo" =~ ^[^[:space:]]+/[^[:space:]]+$ ]] || return 64
   supply_cut_plan_is_valid "$plan_file" || { echo 'supply-cut-runner: refused invalid proposal plan' >&2; return 2; }
-  ticket_count="$(jq '(.tickets | length)' "$plan_file")"
+  local runner_dir plan_json
+  runner_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+  plan_json="$(node "$runner_dir/supply-cut-comment-targets.mjs" "$root" < "$plan_file")" || return 2
+  ticket_count="$(jq '(.tickets | length)' <<< "$plan_json")"
   for ((i = 0; i < ticket_count; i += 1)); do
-    epic="$(jq -r ".tickets[$i].epic" "$plan_file")"
-    title="$(jq -r ".tickets[$i].title" "$plan_file")"
-    body="$(jq -r ".tickets[$i].body" "$plan_file")"
+    epic="$(jq -r ".tickets[$i].epic" <<< "$plan_json")"
+    title="$(jq -r ".tickets[$i].title" <<< "$plan_json")"
+    body="$(jq -r ".tickets[$i].body" <<< "$plan_json")"
     if ! supply_cut_safe_public_text "$title$body"; then
       echo "supply-cut-runner: skipped proposal for #$epic because its text contains a host path" >&2
       continue
@@ -142,7 +145,7 @@ supply_cut_apply_plan_inner() {
       duplicates_checked+="- issue search \"$term\": $issue_summary"$'\n'
       duplicates_checked+="- pull-request search \"$term\": $pr_summary"$'\n'
       if supply_cut_duplicate_hits "$issue_hits" "$pr_hits"; then duplicate=1; fi
-    done < <(jq -r ".tickets[$i].search_terms[]" "$plan_file")
+    done < <(jq -r ".tickets[$i].search_terms[]" <<< "$plan_json")
     if (( duplicate )); then
       echo "supply-cut-runner: skipped duplicate proposal for #$epic"
       continue
@@ -167,8 +170,8 @@ $duplicates_checked"
 }
 
 supply_cut_apply_plan() {
-  local repo="$1" plan_file="$2"
-  coord_lane_run supply-cut 0 supply_cut_apply_plan_inner "$repo" "$plan_file"
+  local repo="$1" plan_file="$2" root="${3:-${ZF_REPO_DIR:-$PWD}}"
+  coord_lane_run supply-cut 0 supply_cut_apply_plan_inner "$repo" "$plan_file" "$root"
 }
 
 supply_cut_main() {
@@ -204,7 +207,7 @@ supply_cut_main() {
   (( worker_rc == 0 )) || return "$worker_rc"
   result="$worker_scratch/luna/supply-cut/last.md"
   [[ -r "$result" ]] || { echo 'supply-cut-runner: worker result is unavailable' >&2; return 1; }
-  supply_cut_apply_plan "$repo" "$result"
+  supply_cut_apply_plan "$repo" "$result" "$root"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
