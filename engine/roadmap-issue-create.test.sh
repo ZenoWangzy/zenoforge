@@ -405,10 +405,11 @@ assert_eq 'pipeline-system ticket does not run the check' 0 "$(wc -l < "$body_ch
 unset ZF_ROADMAP_TREE_CACHE_FILE
 
 path_repo="$test_tmp/path-repo"
-mkdir -p "$path_repo/engine"
+mkdir -p "$path_repo/engine/bin"
 git init --quiet --initial-branch=main "$path_repo"
 printf 'tracked\n' > "$path_repo/engine/existing.sh"
-git -C "$path_repo" add engine/existing.sh
+printf 'worker\n' > "$path_repo/engine/bin/worker"
+git -C "$path_repo" add engine/existing.sh engine/bin/worker
 git -C "$path_repo" -c user.name=Fixture -c user.email=fixture@example.invalid commit --quiet -m fixture
 git -C "$path_repo" update-ref refs/remotes/origin/main HEAD
 mv "$path_repo/engine/existing.sh" "$path_repo/engine/working-copy-only.sh"
@@ -454,6 +455,12 @@ assert_path_create 'host-only ticket passes' ZenoWangzy/zenoforge "Update $host_
 Host-only: example-owner" 0 --label ready-for-agent
 assert_eq 'host-only ticket is assigned to its owner' true "$(grep -Eq '^issue create .*--assignee example-owner' "$FAKE_GH_LOG" && echo true || echo false)"
 assert_eq 'host-only ticket is held out of factory dispatch' true "$(grep -Eq '^issue create .*--label on-hold' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_path_create 'ready ticket with only an external path is refused' ZenoWangzy/zenoforge \
+  $'## Paths\n- .agents/skills/web-advisor-provider/ask.cjs' 64 --label ready-for-agent
+assert_eq 'ready ticket refusal names its external path' true \
+  "$(grep -Fq '.agents/skills/web-advisor-provider/ask.cjs' "$test_tmp/path-create.stderr" && echo true || echo false)"
+assert_path_create 'ready ticket with the extensionless engine worker path is accepted' ZenoWangzy/zenoforge \
+  $'## Paths\n- engine/bin/worker' 0 --label ready-for-agent
 assert_path_create 'other repositories retain existing behavior' example-maintainer/example-repo "Update $host_path." 0
 
 nomatch_issue='{"number":99300,"title":"Fresh cleanup request","body":"","labels":[{"name":"needs-info"}]}'

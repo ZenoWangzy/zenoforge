@@ -359,6 +359,63 @@ dispatch_factory_refusal() {
   fi
 }
 
+dispatch_issue_path_comment() (
+  local issue="$1" repo="$2" body="$3" preserved_gh=""
+  declare -F gh >/dev/null 2>&1 && preserved_gh="$(declare -f gh)"
+  REPO_DIR="$ROOT"
+  source "$SCHEDULER_AGENT_LIB" || return 1
+  [[ -z "$preserved_gh" ]] || eval "$preserved_gh"
+  guarded_write gh issue comment "$issue" --repo "$repo" --body "$body"
+)
+
+dispatch_issue_path_admission() {
+  local issue="$1" unit="$2" target_repo="${REPO:-}" snapshot issue_json path_result path_count named_paths rc repo_dir
+  [[ "${target_repo,,}" == zenowangzy/zenoforge ]] || return 0
+  repo_dir="${ZF_REPO_DIR:-${REPO_DIR:-$ROOT}}"
+  if [[ -n "${DISPATCH_ISSUE_STATES:-}" && "${DISPATCH_ISSUE_STATES:-}" != '{}' ]]; then
+    snapshot="$(jqf -c --arg issue "$issue" '.[$issue] // empty' <<< "$DISPATCH_ISSUE_STATES")" || snapshot=""
+    if [[ -n "$snapshot" ]] && ! jqf -e '.state == "OPEN" and ((.labels // []) | index("ready-for-agent") != null) and ((.labels // []) | index("on-hold") == null)' <<< "$snapshot" >/dev/null; then
+      dispatch_factory_refusal "$unit" issue-not-ready
+      say "dispatch held unit=$unit reason=issue-not-ready"
+      return 1
+    fi
+  fi
+  issue_json="$(gh issue view "$issue" --repo "$target_repo" --json number,body,state,labels)" || {
+    dispatch_factory_refusal "$unit" issue-path-check-unavailable
+    say "dispatch held unit=$unit reason=issue-path-check-unavailable"
+    return 1
+  }
+  if ! jqf -e '(.state | ascii_upcase) == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold")' <<< "$issue_json" >/dev/null; then
+    dispatch_factory_refusal "$unit" issue-not-ready
+    say "dispatch held unit=$unit reason=issue-not-ready"
+    return 1
+  fi
+  if path_result="$(jqf -r '.body // ""' <<< "$issue_json" | node "${ZF_ENGINE_DIR:-$ROOT/engine}/roadmap-path-check.mjs" --details - "$repo_dir")"; then
+    path_count="$(jqf -r '.existing | length' <<< "$path_result")" || path_count=0
+  else
+    rc=$?
+    dispatch_factory_refusal "$unit" issue-path-check-unavailable
+    say "dispatch held unit=$unit reason=issue-path-check-unavailable rc=$rc"
+    return 1
+  fi
+  (( path_count > 0 )) && return 0
+  named_paths="$(jqf -r '.paths | if length == 0 then "(none)" else join(", ") end' <<< "$path_result")" || named_paths='(unavailable)'
+  scheduler_issue_transition "$issue" needs-triage path-admission . 0 "$issue_json" || {
+    dispatch_factory_refusal "$unit" issue-path-label-failed
+    say "dispatch held unit=$unit reason=issue-path-label-failed"
+    return 1
+  }
+  dispatch_issue_path_comment "$issue" "$target_repo" \
+    "No named path exists on origin/main. Named paths: $named_paths. This ticket was returned to needs-triage." || {
+    dispatch_factory_refusal "$unit" issue-path-comment-failed
+    say "dispatch held unit=$unit reason=issue-path-comment-failed"
+    return 1
+  }
+  dispatch_factory_refusal "$unit" issue-paths-missing
+  say "dispatch held unit=$unit reason=issue-paths-missing paths=$named_paths"
+  return 1
+}
+
 dispatch_command_build_failure_record() {
   local id="$1" context="$2" raw_reason="${3:-}" type head provider failure_tag prior prior_head prior_reason prior_attempts attempts=1 pending_stage stopped_reason="" state update
   type="$(jqf -r '.type // empty' <<<"$context")"
@@ -539,6 +596,11 @@ dispatch_start() {
   if [[ "$CODEX_PATH_REASON" == resume-prior-model ]]; then model="$CODEX_RESUME_MODEL"; model_source=recorded-session; fi
   dispatch_model_allowed "$model" "$type" "$provider" "$hard_escalation" || { dispatch_claim_release; dispatch_factory_refusal "$unit" model-policy-refused; say "dispatch held unit=$unit reason=model-policy-refused"; return 1; }
   issue="$(unit_field "$unit" '.issue // empty')"
+  if [[ ( "$type" == implement || "$type" == repair ) && "$issue" =~ ^[1-9][0-9]*$ ]] \
+    && ! dispatch_issue_path_admission "$issue" "$unit"; then
+    dispatch_claim_release
+    return 1
+  fi
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
     claim_key="$(coord_issue_key "$issue")" || { dispatch_claim_release; dispatch_factory_refusal "$unit" claim-issue-key-unavailable; say "dispatch held unit=$unit reason=claim-issue-key-unavailable"; return 1; }
   else
