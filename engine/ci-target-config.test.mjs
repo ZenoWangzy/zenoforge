@@ -51,15 +51,23 @@ test('requires target lane configuration instead of product lane defaults', () =
   }), error => error instanceof Error && /CI_RUNNER_PREFIX/.test(error.message) && !/cihost-ci/.test(error.message));
 });
 
-test('uses the legacy runner user default when target configuration omits it', () => {
-  assert.deepEqual(ciTargetConfig({
+test('requires a nonblank runner user from target configuration', () => {
+  assert.throws(() => ciTargetConfig({
     ZF_CI_RUNNER_PREFIX: 'build-ci',
     ZF_CI_SUITES_LANE: 'build-suites',
-  }), {
-    runnerPrefix: 'build-ci',
-    runnerUser: 'vecta-ci',
-    suitesLane: 'build-suites',
-  });
+  }), error => error instanceof Error && error.message === 'Missing target configuration: CI_RUNNER_USER');
+
+  assert.throws(() => ciTargetConfig({
+    ZF_CI_RUNNER_PREFIX: 'build-ci',
+    ZF_CI_RUNNER_USER: '',
+    ZF_CI_SUITES_LANE: 'build-suites',
+  }), error => error instanceof Error && error.message === 'Missing target configuration: CI_RUNNER_USER');
+
+  assert.throws(() => ciTargetConfig({
+    ZF_CI_RUNNER_PREFIX: 'build-ci',
+    ZF_CI_RUNNER_USER: '   ',
+    ZF_CI_SUITES_LANE: 'build-suites',
+  }), error => error instanceof Error && error.message === 'Missing target configuration: CI_RUNNER_USER');
 });
 
 test('CLI gets target values and rejects unknown keys', (t) => {
@@ -103,9 +111,12 @@ test('CLI gets target values and rejects unknown keys', (t) => {
 
   const { ZF_CI_RUNNER_USER, ...withoutRunnerUser } = env;
   const missingRunnerUser = run('runnerUser', withoutRunnerUser);
-  assert.equal(missingRunnerUser.status, 0);
-  assert.equal(missingRunnerUser.stdout, 'vecta-ci\n');
-  assert.equal(missingRunnerUser.stderr, 'Warning: CI_RUNNER_USER is missing from target configuration; using the legacy default.\n');
+  assert.ok(missingRunnerUser.status > 0);
+  assert.match(missingRunnerUser.stderr, /Missing target configuration: CI_RUNNER_USER/);
+
+  const blankRunnerUser = run('runnerUser', { ...env, ZF_CI_RUNNER_USER: '' });
+  assert.ok(blankRunnerUser.status > 0);
+  assert.match(blankRunnerUser.stderr, /Missing target configuration: CI_RUNNER_USER/);
 
   assert.ok(run('unknown').status > 0);
 });
@@ -130,10 +141,18 @@ test('CLI reports every missing required target value', (t) => {
   assert.equal(configured.status, 0);
   assert.equal(configured.stderr, '');
   const { ZF_CI_RUNNER_USER, ...withoutRunnerUser } = env;
-  const fallback = run(withoutRunnerUser);
-  assert.equal(fallback.status, 0);
-  assert.equal(fallback.stdout, 'Required target configuration is present\n');
-  assert.equal(fallback.stderr, 'Warning: CI_RUNNER_USER is missing from target configuration; using the legacy default.\n');
+  const missingRunnerUser = run(withoutRunnerUser);
+  assert.equal(missingRunnerUser.status, 1);
+  assert.equal(missingRunnerUser.stdout, '');
+  assert.equal(missingRunnerUser.stderr, 'Missing target configuration: CI_RUNNER_USER\n');
+
+  const blankRunnerUser = run({ ...env, ZF_CI_RUNNER_USER: '' });
+  assert.equal(blankRunnerUser.status, 1);
+  assert.equal(blankRunnerUser.stderr, 'Missing target configuration: CI_RUNNER_USER\n');
+
+  const whitespaceRunnerUser = run({ ...env, ZF_CI_RUNNER_USER: '   ' });
+  assert.equal(whitespaceRunnerUser.status, 1);
+  assert.equal(whitespaceRunnerUser.stderr, 'Missing target configuration: CI_RUNNER_USER\n');
 
   const missing = run({ ...env, ZF_CI_RUNNER_PREFIX: '', ZF_CI_SUITES_LANE: '' });
   assert.equal(missing.status, 1);
@@ -160,6 +179,11 @@ test('CLI resolves required target values from ordered files and the process env
 
   writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX="unit-ci"\nTARGET_CI_RUNNER_USER="unit-runner"\n');
   assert.equal(run([unitEnvironmentFile]).status, 0);
+
+  writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX=unit-ci\nTARGET_CI_RUNNER_USER="   "\nTARGET_CI_SUITES_LANE=unit-suites\n');
+  const blankRunnerUser = run([unitEnvironmentFile], { PATH: process.env.PATH, ZF_CONFIG_ROOT: configRoot });
+  assert.equal(blankRunnerUser.status, 1);
+  assert.equal(blankRunnerUser.stderr, 'Missing target configuration: CI_RUNNER_USER\n');
 
   writeFileSync(unitEnvironmentFile, 'TARGET_CI_RUNNER_PREFIX="unit-ci"\nTARGET_CI_RUNNER_USER="unit-runner"\n');
   writeFileSync(deployEnvironmentFile, 'export TARGET_CI_SUITES_LANE="deploy-suites"\n');

@@ -49,23 +49,20 @@ fi
 grep -Fq 'CI_SUITES_LANE' <<<"$output" || { echo 'FAIL: missing target value was not logged' >&2; exit 1; }
 [[ "$(readlink -e "$agent/engine-live")" == "$old_engine" ]] || { echo 'FAIL: missing target value did not hold the engine flip' >&2; exit 1; }
 printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_SUITES_LANE=unit-suites\n' > "$agent/engine.env"
-if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_RUNNER_USER -u TARGET_CI_RUNNER_USER -u ZF_CI_SUITES_LANE \
+if output=$(env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_RUNNER_USER -u TARGET_CI_RUNNER_USER -u ZF_CI_SUITES_LANE \
   AGENT_HOME="$agent" \
   ZF_BUILD_ENGINE="$engine_sha" \
   ZF_CONFIG_ROOT="$snapshot" \
   ZF_LOCAL_CLONE="$engine_repo" \
   ZF_REVIEW_SKILL=code-review \
-  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/fallback-converge.out" 2>&1; then
-  echo 'FAIL: converge refused the legacy runner user fallback' >&2
-  cat "$tmp/fallback-converge.out" >&2
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" 2>&1); then
+  echo 'FAIL: converge accepted a target missing CI_RUNNER_USER' >&2
   exit 1
 fi
-grep -Fqx 'Warning: CI_RUNNER_USER is missing from target configuration; using the legacy default.' "$tmp/fallback-converge.out" \
-  || { printf 'FAIL: fallback warning was not emitted: %s\n' "$(cat "$tmp/fallback-converge.out")" >&2; exit 1; }
-[[ "$(grep -c '^Warning:' "$tmp/fallback-converge.out")" -eq 1 ]] \
-  || { echo 'FAIL: fallback warning was not emitted exactly once' >&2; exit 1; }
-[[ "$(readlink -e "$agent/engine-live")" != "$old_engine" ]] \
-  || { echo 'FAIL: missing runner user fallback did not allow the engine flip' >&2; exit 1; }
+grep -Fq 'Missing target configuration: CI_RUNNER_USER' <<<"$output" \
+  || { printf 'FAIL: missing runner user was not logged: %s\n' "$output" >&2; exit 1; }
+[[ "$(readlink -e "$agent/engine-live")" == "$old_engine" ]] \
+  || { echo 'FAIL: missing runner user did not hold the engine flip' >&2; exit 1; }
 printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_RUNNER_USER=unit-runner\nZF_CI_SUITES_LANE=unit-suites\n' > "$agent/engine.env"
 if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
   AGENT_HOME="$agent" \
