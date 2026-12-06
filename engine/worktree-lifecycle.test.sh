@@ -1784,7 +1784,6 @@ EOF
         || fail "refused dispatch changed worktree or lock state"
       ;;
     finish-offline)
-      # Run-end cleanup must not need the network (2026-10-21/22: a fetch-first gate kept 287 trees).
       fetch_log="$ROOT/finish-offline-fetches.log"
       : > "$fetch_log"
       export FAKE_GIT_FETCH_FAILURE_MODE=always FAKE_GIT_FETCH_LOG="$fetch_log"
