@@ -12,6 +12,7 @@ const runner = (...labels) => ({
 test('validates target runner and suites lanes and reports their config sources', () => {
   const targetConfig = ciTargetConfig({
     ZF_CI_RUNNER_PREFIX: 'target-ci',
+    ZF_CI_RUNNER_USER: 'build-runner',
     ZF_CI_SUITES_LANE: 'configured-suites',
   });
   const lane = targetConfig.suitesLane;
@@ -36,6 +37,7 @@ test('validates target runner and suites lanes and reports their config sources'
 test('parses scalar and block selectors and includes their jobs in lane counts', () => {
   const targetConfig = ciTargetConfig({
     ZF_CI_RUNNER_PREFIX: 'target-ci',
+    ZF_CI_RUNNER_USER: 'build-runner',
     ZF_CI_SUITES_LANE: 'configured-suites',
   });
   const workflow = workflowSelectors([
@@ -67,6 +69,7 @@ test('parses scalar and block selectors and includes their jobs in lane counts',
 test('fails closed with the job name for an unresolved dynamic selector', () => {
   const targetConfig = ciTargetConfig({
     ZF_CI_RUNNER_PREFIX: 'target-ci',
+    ZF_CI_RUNNER_USER: 'build-runner',
     ZF_CI_SUITES_LANE: 'configured-suites',
   });
   const workflow = workflowSelectors([

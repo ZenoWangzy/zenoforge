@@ -14,18 +14,25 @@ RUNS='[{"databaseId":11,"workflowName":"engine-tests","conclusion":"","headSha":
 LOG=$'suites (2)\tRun\t2026-11-05T13:40:00Z FAIL engine/x.test.sh rc=1\nsuites (2)\tRun\t2026-11-05T13:40:00Z     not ok - secret assertion text\n'
 ENGINE_FAILURES="$(jq -c '[.[] | select(.workflowName == "engine-tests" and .conclusion == "failure")]' <<<"$RUNS")"
 CLI_FAILURES="$(jq -c '[.[] | select(.workflowName == "cli-tests" and .conclusion == "failure")]' <<<"$RUNS")"
-LATE_ENGINE_FAILURE='{"databaseId":99,"workflowName":"engine-tests","conclusion":"failure","headSha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","createdAt":"2026-11-05T13:45:00Z"}'
+LATE_ENGINE_FAILURE='{"databaseId":99,"workflowName":"engine-tests","conclusion":"failure","headSha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","createdAt":"2026-11-05T12:00:00Z"}'
 OLD_ENGINE_FAILURE='{"databaseId":9,"workflowName":"engine-tests","conclusion":"failure","headSha":"ffffffffffffffffffffffffffffffffffffffff","createdAt":"2026-10-01T00:00:00Z"}'
-CROWDED_ALL_RUNS="$(jq -cn --argjson late "$LATE_ENGINE_FAILURE" '[range(0;20) as $i | {databaseId:(100+$i),workflowName:("other-"+($i|tostring)),conclusion:"success",headSha:"dddddddddddddddddddddddddddddddddddddddd"}] + [$late]')"
+CROWDED_ALL_RUNS="$(jq -cn --argjson late "$LATE_ENGINE_FAILURE" '[range(0;20) as $i | {databaseId:(100+$i),workflowName:("other-"+($i|tostring)),conclusion:"success",headSha:"dddddddddddddddddddddddddddddddddddddddd",createdAt:"2026-11-05T14:00:00Z"}] + [$late]')"
 CROWDED_RUNS="$(jq -c '.[0:20]' <<<"$CROWDED_ALL_RUNS")"
 gh_timeout() {
   if [[ $4 == run && $5 == list ]]; then
-    local args=" $* "
-    if [[ $args == *" --workflow engine-tests "* && $args == *" --status failure "* ]]; then
-      echo "$ENGINE_FAILURES"
-    elif [[ $args == *" --workflow cli-tests "* && $args == *" --status failure "* ]]; then
-      echo "$CLI_FAILURES"
-    elif [[ $args == *" --workflow engine-tests "* || $args == *" --workflow cli-tests "* ]]; then
+    local workflow='' status='' limit=20
+    while (($#)); do
+      case "$1" in
+        --workflow) workflow=$2; shift 2 ;;
+        --status) status=$2; shift 2 ;;
+        --limit) limit=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    if [[ ($workflow == engine-tests || $workflow == cli-tests) && $status == failure ]]; then
+      jq -c --arg wf "$workflow" --argjson limit "$limit" \
+        '[.[] | select(.workflowName == $wf and .conclusion == "failure")] | sort_by(.createdAt // "") | reverse | .[:$limit]' <<<"$RUNS"
+    elif [[ $workflow == engine-tests || $workflow == cli-tests ]]; then
       echo '[]'
     else
       echo "$RUNS"
@@ -58,7 +65,7 @@ jq -e --argjson now "$NOW" '.main_ci_runs_seen["zf:8"] == $now and .main_ci_runs
 events=(); zf_main_ci_scan; ((${#events[@]} == 0)) || fail 'a reported run must not re-file'
 [[ $(jq 'length' <<<"$CROWDED_RUNS") == 20 && $(jq -r '.[20].workflowName' <<<"$CROWDED_ALL_RUNS") == engine-tests ]] \
   || fail 'crowded fixture must put the late engine failure after 20 newer runs'
-RUNS="$CROWDED_RUNS" ENGINE_FAILURES="[$LATE_ENGINE_FAILURE]" CLI_FAILURES='[]' STATE_JSON='{"main_ci_runs_seen":{}}' events=()
+RUNS="$CROWDED_ALL_RUNS" STATE_JSON='{"main_ci_runs_seen":{}}' events=()
 zf_main_ci_scan
 ((${#events[@]} == 1)) || fail "want the late engine failure reported after 20 newer runs, got ${#events[@]}: ${events[*]:-none}"
 [[ ${events[0]} == 'high|zf-main-red:eeeeeeeeeeee|'* ]] || fail "wrong incident for the late engine failure: ${events[0]}"
