@@ -25,7 +25,7 @@ rm "$t/new/engine/mac-autopilot/zombie-watch.sh"
 sed -i '3d' "$t/new/engine/mac-autopilot/zombie-loop.sh"
 out=$(run 2>&1) && grep -q 'OK (1 dropped' <<<"$out" || { echo "FAIL: unreferenced drop: $out"; exit 1; }
 # A consumer the build ships beside the engine (an injected skill tree) references the dropped file: must fail too,
-# and an intended-change row must still approve it (2026-11-03: the advisor skill lost cdp-page-registry.cjs this way).
+# and an intended-change row must still approve it.
 mkdir -p "$t/new/.agents/skills/web-advisor-provider"
 printf '%s\n' '#!/usr/bin/env node' "require(zfHostOpsFile('engine/mac-autopilot/zombie-watch.sh'))" > "$t/new/.agents/skills/web-advisor-provider/ask.cjs"
 rc=0; out=$(run 2>&1) || rc=$?

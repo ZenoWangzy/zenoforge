@@ -141,7 +141,6 @@ good=impl-71002-good.md
 printf '## decision-log\nTried the fix, rejected the first approach because it failed, chose the second, and verified it.\n\n## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## root-cause\nx\n\n## recurrence-guard\nkind: script\n\n## prior-art\nThe sources agree, so no escalation was needed.\nSource: https://example.invalid/ref\n' > "$sup/$good"
 [[ "$(run_self_check "$good")" == pass && "$(self_check_runs)" == 1 ]] || fail 'compliant report did not reach the normal self-check'
 
-# A repair worker edits the original report in place and leaves only a fix note at its own path (issue 5527): the unit keeps pointing at the edited report.
 note=impl-71002-selfcheck1-fix-note.md
 printf 'Fixed the test. Report updated in place.\n' > "$sup/$note"
 room_for() { return 0; }; size_admission_write_start() { return 0; }; dispatch() { return 0; }; refill_stopped() { return 1; }
