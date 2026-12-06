@@ -67,8 +67,6 @@ gh() {
   fi
   # Native sub-issue reads (issue 2046): these fixtures have none.
   if [ "${1:-}" = api ] && [[ "${2:-}" == */sub_issues\?per_page=100 ]]; then
-    # The #2511/#2520 shape (2026-10-08 07:37-07:38Z): a transient gh api
-    # failure whose stderr the old call site discarded.
     if [ -n "${SUBISSUES_API_FAIL:-}" ]; then
       echo 'gh: HTTP 403: secondary rate limit exceeded (fake)' >&2
       return 1

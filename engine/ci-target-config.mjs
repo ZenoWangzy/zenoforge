@@ -9,6 +9,7 @@ const CI_CONFIG_KEYS = Object.freeze({
   suitesLane: 'CI_SUITES_LANE',
 });
 const CI_REQUIRED_CONFIG_KEYS = Object.freeze(['runnerPrefix', 'suitesLane']);
+let warnedMissingRunnerUser = false;
 
 function targetConfigValue(key, environment) {
   return zfEnv(key, undefined, environment);
@@ -56,7 +57,13 @@ function unitEnvironment(environmentFiles, environment) {
 }
 
 export function ciTargetRunnerUser(environment = process.env) {
-  return zfEnv(CI_CONFIG_KEYS.runnerUser, CI_RUNNER_USER_DEFAULT, environment);
+  const value = targetConfigValue(CI_CONFIG_KEYS.runnerUser, environment);
+  if (typeof value === 'string' && value.length > 0) return value;
+  if (!warnedMissingRunnerUser) {
+    console.error('Warning: CI_RUNNER_USER is missing from target configuration; using the legacy default.');
+    warnedMissingRunnerUser = true;
+  }
+  return CI_RUNNER_USER_DEFAULT;
 }
 
 export function ciTargetConfigValue(key, environment = process.env) {
@@ -78,6 +85,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   if (command === '--check-required') {
     const environmentFiles = [key, ...extra].filter(file => file !== undefined);
     const environment = environmentFiles.length ? unitEnvironment(environmentFiles, process.env) : process.env;
+    ciTargetRunnerUser(environment);
     const missing = missingRequiredTargetValues(environment);
     if (missing.length) {
       console.error(`Missing target configuration: ${missing.join(', ')}`);

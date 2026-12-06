@@ -491,8 +491,6 @@ for issue in 102 103 106 108 109 110 111 112 1548; do
 done
 echo 'ok - maintainer ruling, release, wontfix, duplicate, wait boundary, and non-commit close are exempt'
 
-# 2026-10-08: the open-issue snapshot passed 128 KiB and `jq --argjson` failed exec with E2BIG,
-# leaving the outcomes node unreadable for 7 hours. Snapshots must reach jq through stdin.
 OPEN_ISSUES_JSON="$(jq -cn '[range(900000; 900900) | {number:., title:("large open snapshot row " * 8), state:"OPEN", labels:[{name:"ready-for-agent"}]}]')"
 [ "${#OPEN_ISSUES_JSON}" -gt 131072 ] || { echo 'not ok - large snapshot fixture exceeds one argv string limit' >&2; exit 1; }
 if large_result="$(audit_test test/repo "$tmp/home" "$NOW")"; then large_status=0; else large_status=$?; fi
