@@ -137,6 +137,25 @@ test('uses the configured runner identity in the mirrored script', () => {
   assert.match(script, /runuser -u 'build-runner'/);
 });
 
+test('refuses to build the mirrored runner script without CI_RUNNER_USER', (t) => {
+  const configRoot = mkdtempSync(join(tmpdir(), 'zf-ci-runner-user-required-'));
+  writeFileSync(join(configRoot, 'config.json'), '{}');
+  const names = ['ZF_CONFIG_ROOT', 'ZF_CI_RUNNER_USER', 'TARGET_CI_RUNNER_USER'];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  t.after(() => {
+    rmSync(configRoot, { recursive: true, force: true });
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+  });
+  process.env.ZF_CONFIG_ROOT = configRoot;
+  delete process.env.ZF_CI_RUNNER_USER;
+  delete process.env.TARGET_CI_RUNNER_USER;
+
+  assert.throws(() => remoteScript([], []), /Missing target configuration: CI_RUNNER_USER/);
+});
+
 test('selects changed pipeline script tests, including non-sibling test owners', () => {
   const tracked = new Set([
     'engine/dispatch-load-guard.test.sh',
