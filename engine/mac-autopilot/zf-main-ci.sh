@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # main_ci_incident_scan reads the product repo's CI snapshot, so a red engine main never reached it. The incident carries test names only, no log text.
+ZF_MAIN_CI_SEEN_RETENTION_SECONDS=604800
 
 # zf_main_ci_names <failed-log>: failing test files (tools/run-engine-tests.sh "FAIL <file> rc=N") and node:test names, one per line.
 zf_main_ci_names() {
@@ -8,12 +9,13 @@ zf_main_ci_names() {
 
 # Needs bell.sh's add_event, STATE_JSON, ENGINE_INCIDENT_REPO, gh_timeout and now. A run is reported once: its id lands in main_ci_runs_seen.
 zf_main_ci_scan() {
-  local runs run id sha wf log names key sha_names
+  local runs run id sha wf log names key sha_names cutoff
   local -A by_sha=()
+  cutoff=$((now - ZF_MAIN_CI_SEEN_RETENTION_SECONDS))
   for wf in engine-tests cli-tests; do
     runs="$(gh_timeout -k 1 8 run list --repo "$ENGINE_INCIDENT_REPO" --branch main --workflow "$wf" --status failure --limit 20 \
-      --json databaseId,workflowName,conclusion,headSha 2>/dev/null \
-      | jq -c --arg wf "$wf" '.[] | select(.workflowName == $wf and .conclusion == "failure")' 2>/dev/null)" || continue
+      --json databaseId,workflowName,conclusion,headSha,createdAt 2>/dev/null \
+      | jq -c --arg wf "$wf" --argjson cutoff "$cutoff" '.[] | select(.workflowName == $wf and .conclusion == "failure" and (try (.createdAt | fromdateiso8601) catch 0) > $cutoff)' 2>/dev/null)" || continue
     while IFS= read -r run; do
       [[ -n $run ]] || continue
       id="$(jq -r '.databaseId' <<<"$run")"; sha="$(jq -r '.headSha' <<<"$run")"
