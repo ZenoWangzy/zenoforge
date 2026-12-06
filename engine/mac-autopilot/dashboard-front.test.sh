@@ -778,7 +778,7 @@ JS
   printf '%s\n' '{"generated_at":"2026-12-06T08:01:00Z","metrics":[{"id":"paused-health-only","node":"host","desc":"Paused fixture health","meaning":"Paused fixture health","value":24,"healthy":80,"unhealthy":50,"higher_is_better":true,"status":"UNHEALTHY"}]}' > "$paused_runtime/node-health.json"
   printf '%s\n' '{"timestamp":"2026-12-06T08:02:03Z","reason":"fixture pause"}' > "$paused_state/PAUSE"
   target_dashboard="$f/target-sections.js"
-  env AGENT_HOME="$target_host" ZF_FACTORY_CONFIG_FILE="$target_config" ZF_HOST_ID="$target_fixture_host" \
+  env AGENT_HOME="$target_host" ZF_FACTORY_CONFIG_FILE="$target_config" ZF_FACTORY_REPO=ZenoWangzy/zenoforge ZF_HOST_ID="$target_fixture_host" \
     ZF_ENGINE_REPO=ZenoWangzy/zenoforge ZF_FACTORY_TARGET_REPOSITORY=ZenoWangzy/zenoforge \
     ZF_DASHBOARD_REPOS=ZenoWangzy/zenoforge,example/paused-target \
     WORKER_SCRATCH_ROOT="$worker_scratch" LUNA_WORKER_SLICE_DIR="$worker_slice" LUNA_SLOTS="$worker_slots" \
@@ -842,6 +842,7 @@ JS
   vecta_runtime="$vecta_checkout/.scratch-supervisor/autopi"; zen_runtime="$zen_checkout/.scratch-supervisor/autopi"
   mkdir -p "$vecta_runtime" "$zen_runtime"
   cp -a "$a/." "$vecta_runtime/"
+  rm -f "$vecta_runtime/units-archive.json"
   for row in "$vecta_checkout:ZenoWangzy/vecta" "$zen_checkout:ZenoWangzy/zenoforge" "$other_checkout:example/other-target" "$vecta_shared_clone:ZenoWangzy/vecta"; do
     checkout="${row%%:*}"; repo="${row#*:}"
     git init -q -b main "$checkout"
@@ -850,8 +851,8 @@ JS
     git -C "$checkout" add fixture.txt
     git -C "$checkout" commit -qm fixture
   done
-  printf '%s\n' '{"units":[{"id":"vecta-live-unit"}]}' > "$vecta_runtime/units.json"
-  printf '%s\n' "{\"workers\":[{\"key\":\"vecta-live-worker\",\"repo\":\"ZenoWangzy/vecta\",\"workdir\":\"$vecta_checkout/wt/vecta-live-worker\"}]}" > "$vecta_runtime/workers.json"
+  printf '%s\n' '{"units":[{"id":"vecta-live-unit","stage":"implement-pending"}]}' > "$vecta_runtime/units.json"
+  printf '%s\n' "{\"workers\":[{\"pid\":$$,\"key\":\"vecta-live-worker\",\"repo\":\"ZenoWangzy/vecta\",\"workdir\":\"$vecta_checkout/wt/vecta-live-worker\"}]}" > "$vecta_runtime/workers.json"
   printf '%s\n' '{"generated_at":"2026-12-06T08:00:00Z","metrics":[{"id":"vecta-live-health","value":91,"status":"OK"}]}' > "$vecta_runtime/node-health.json"
   printf '%s\n' '{"status":"released","sha":"vecta-release-sha"}' > "$vecta_runtime/release-train.json"
   printf '%s\n' '{"timestamp":"2026-11-30T10:44:40Z","reason":"fixture pause"}' > "$vecta_home/PAUSE"
@@ -928,6 +929,8 @@ JS
   fi
   printf '%s\n' "{\"units\":[{\"id\":\"foreign-unit\",\"repo\":\"ZenoWangzy/vecta\",\"workdir\":\"$vecta_checkout/wt/foreign-unit\"}]}" > "$zen_runtime/units.json"
   printf '%s\n' "{\"workers\":[{\"key\":\"foreign-workdir\",\"repo\":\"ZenoWangzy/zenoforge\",\"workdir\":\"$vecta_checkout/wt/foreign-workdir\"},{\"key\":\"foreign-repo\",\"repo\":\"ZenoWangzy/vecta\",\"workdir\":\"$zen_checkout/wt/foreign-repo\"},{\"key\":\"foreign-cwd-origin\",\"repo\":\"ZenoWangzy/zenoforge\",\"cwd_repo\":\"ZenoWangzy/zenoforge\",\"workdir\":\"$vecta_checkout/wt/foreign-cwd-origin\"}]}" > "$zen_runtime/workers.json"
+  git init -q -b main "$vecta_checkout/wt/foreign-cwd-origin"
+  git -C "$vecta_checkout/wt/foreign-cwd-origin" remote add origin https://github.com/ZenoWangzy/vecta.git
   rejected_dashboard="$live_shape/rejected.js"; provenance_log="$live_shape/provenance.log"
   if run_live_shape MAC_AUTOPILOT_DASHBOARD_OUTPUT="$rejected_dashboard" MAC_AUTOPILOT_FRONT_CACHE="$live_shape/rejected-front-cache.json" >"$provenance_log" 2>&1; then
     echo 'not ok - target provenance mismatch did not fail dashboard generation' >&2
