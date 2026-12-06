@@ -72,6 +72,34 @@ git commit -qam 'code change'
 rc=0; out=$(ratchet --proof HEAD~2) || rc=$?
 [[ $rc == 1 && $out == *'engine/a.sh'* ]] || fail "a code change passed --proof: $out"
 
+cat > engine/python-heredoc.sh <<'SH'
+python3 - <<'PY'
+# Python comment in a shell heredoc
+print("unchanged")
+PY
+SH
+git add -A && git commit -qm 'python heredoc fixture'
+sed -i '/^# Python comment in a shell heredoc$/d' engine/python-heredoc.sh
+git add -A && git commit -qm 'remove Python heredoc comment'
+rc=0; out=$(ratchet --proof HEAD~1) || rc=$?
+[[ $rc == 1 && $out == *'engine/python-heredoc.sh'* ]] || fail "a Python comment removed from a shell heredoc passed --proof: $out"
+
+sed -i 's/print("unchanged")/print("changed")/' engine/python-heredoc.sh
+git commit -qam 'change Python heredoc code'
+rc=0; out=$(ratchet --proof HEAD~1) || rc=$?
+[[ $rc == 1 && $out == *'engine/python-heredoc.sh'* ]] || fail "a code change inside a Python shell heredoc passed --proof: $out"
+
+cat > engine/text-heredoc.sh <<'SH'
+cat <<'EOF'
+# Plain text in a shell heredoc
+EOF
+SH
+git add -A && git commit -qm 'text heredoc fixture'
+sed -i '/^# Plain text in a shell heredoc$/d' engine/text-heredoc.sh
+git add -A && git commit -qm 'remove text heredoc line'
+rc=0; out=$(ratchet --proof HEAD~1) || rc=$?
+[[ $rc == 1 && $out == *'engine/text-heredoc.sh'* ]] || fail "a # line removed from a non-Python shell heredoc passed --proof: $out"
+
 printf '# new\n' > engine/c.sh
 git add -A && git commit -qm 'comment-only addition'
 rc=0; out=$(ratchet --changed HEAD~1) || rc=$?
