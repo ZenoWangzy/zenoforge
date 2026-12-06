@@ -179,15 +179,16 @@ cat > "$root/tools/zf-pin-pr.sh" <<'SH'
 printf '%s\n' "$*" >> "$PIN_LANE_CALLS"
 if [[ "${PIN_LANE_STALE:-0}" == 1 ]]; then printf 'pin-dry-update-branch:%s\n' "$2" >&2; exit 73; fi
 if [[ "${PIN_LANE_STALE:-0}" == 2 ]]; then printf 'pin-dry-update-branch:%s\n' "$2" >&2; exit 1; fi
-printf 'zf-pin-dry: live lander refused pin file set: .zenoforge/build.json .zenoforge/build/intended-changes.tsv %s; land-direct-main: fixture refusal\n' "$PIN_LANE_EXTRA" >&2
+printf 'pin-build: candidate artifact built\n' >&2
+printf 'zf-pin-dry: selected sha=%s refused: fixture refusal %s\n' "$2" "$PIN_LANE_EXTRA" >&2
 exit 1
 SH
 set_candidate 772 "$good_head" agent/issue-772 merge-result-pin-refused
 run_merge_lane || :
 [[ ! -s "$GH_MERGES_FILE" ]] || fail 'the merge lane ignored the live lander refusal'
 grep -Fq "772 $good_head" "$PIN_LANE_CALLS" || fail 'the merge lane did not check the approved PR head'
-grep -Fq "$PIN_LANE_EXTRA; land-direct-main: fixture refusal" "$LOG" \
-  || fail 'the merge lane lost the pin file set or live lander message'
+grep -Fq "selected sha=$good_head refused: fixture refusal $PIN_LANE_EXTRA" "$LOG" \
+  || fail 'the merge lane lost the selected SHA or artifact refusal reason'
 ci_update_branch() { printf '%s\n' "$*" >> "$fixture/update.calls"; }
 set_candidate 772 "$good_head" agent/issue-772 merge-result-pin-stale
 PIN_LANE_STALE=1 run_merge_lane || :
