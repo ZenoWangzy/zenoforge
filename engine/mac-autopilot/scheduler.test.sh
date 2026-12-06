@@ -724,6 +724,11 @@ tick_gh() {
     'run rerun') echo "rerun $3" >> "$TF/actions"; [[ ! -f "$TF/rerun-unconfirmed" ]] ;;
     'issue list') [[ "$*" == *'--label on-hold'* ]] && echo '[]' || { tick_gh_unstubbed "$@"; return 127; } ;;
     'issue view')
+      if [[ "$*" == *'--json number,body,state,labels'* ]]; then
+        command jq -cn --argjson number "$3" \
+          '{number:$number,body:"Affected files: engine/eval/decision-stages.sh",state:"OPEN",labels:[{name:"ready-for-agent"}]}'
+        return 0
+      fi
       if [[ "$*" == *'--json state'* ]]; then
         [[ -f "$TF/issues/$3.json" ]] || { echo "missing issue fixture #$3" >&2; return 97; }
         command jq -r '.state // empty' "$TF/issues/$3.json"
@@ -1226,12 +1231,20 @@ SH
   echo '# fixture: dashboard has its own integration test' > "$TF/repo/engine/mac-autopilot/gen_dashboard.py"
   # These tick fixtures exercise the state machine; health/spend have their own suites.
   rm "$TF/repo/engine/mac-autopilot/node_health.py" "$TF/repo/engine/mac-autopilot/ci_spend.py"
+  mkdir -p "$TF/repo/engine/eval"
+  cp "$repo_root/engine/eval/decision-stages.sh" "$TF/repo/engine/eval/decision-stages.sh"
+  command git -C "$TF/repo" init -q -b main
+  command git -C "$TF/repo" config user.name fixture
+  command git -C "$TF/repo" config user.email fixture@example.invalid
+  command git -C "$TF/repo" add engine/eval/decision-stages.sh
+  command git -C "$TF/repo" commit -qm fixture
+  command git -C "$TF/repo" update-ref refs/remotes/origin/main HEAD
 }
 enable_rule_lane_fixture() {
   cp "$repo_root/engine/rule-lane.sh" "$TF/repo/engine/rule-lane.sh"
   mkdir -p "$TF/repo/engine/state"
   cp "$repo_root/engine/state/rule-files.json" "$TF/repo/engine/state/rule-files.json"
-  command git -C "$TF/repo" init -q -b main
+  [[ -d "$TF/repo/.git" ]] || command git -C "$TF/repo" init -q -b main
   command git -C "$TF/repo" config user.name fixture
   command git -C "$TF/repo" config user.email fixture@example.invalid
   command git -C "$TF/repo" add engine/state/rule-files.json engine/mac-autopilot/config.template.json
@@ -1251,7 +1264,7 @@ tick() (
   unset GH_KEY_CACHE_DIR GH_KEY_CACHE_REPO
   [[ "${TYPESAFE_TEST_MOCK:-0}" == 1 ]] || unset TYPESAFE_API_KEY
   prepare_tick_config
-  export MAC_AUTOPILOT_ROOT="$TF/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$TF/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$TF/supervisor/autopi" CODEX_SESSIONS_DIR="$TF/sessions"
+  export MAC_AUTOPILOT_ROOT="$TF/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$TF/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$TF/supervisor/autopi" CODEX_SESSIONS_DIR="$TF/sessions" ZF_REPO_DIR="$TF/repo"
   export AGENT_HOME="$TF/agent-home" AUTOPILOT_PAUSE_FILE="$TF/pause"
   export REPO=example-maintainer/example-repo ZF_REPO=example-maintainer/example-repo
   export UNIT_RETIRE_DISABLED="${UNIT_RETIRE_DISABLED:-true}"
