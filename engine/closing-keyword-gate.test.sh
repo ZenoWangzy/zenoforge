@@ -36,8 +36,7 @@ assert_not_contains() {
   fi
 }
 
-TEST_ROOT="$(mktemp -d)"
-trap 'rm -rf "$TEST_ROOT"' EXIT
+TEST_ROOT="$test_env_root/closing-keyword-gate"
 mkdir -p "$TEST_ROOT/bin" "$TEST_ROOT/issues"
 
 write_issue() {
