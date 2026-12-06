@@ -759,7 +759,7 @@
 57	engine/worktree-lifecycle.sh
 48	engine/worktree-lifecycle.test.sh
 6	engine/write-guard.sh
-18	engine/zcode-cli-resolver.test.sh
+16	engine/zcode-cli-resolver.test.sh
 1	engine/zcode-launch-set.test.sh
 15	tools/auto-pin.sh
 7	tools/main-red-revert.sh
