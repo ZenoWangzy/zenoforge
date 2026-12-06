@@ -34,6 +34,23 @@ function commentTargetCommands(body) {
   return targets.length ? targets : null;
 }
 
+function commentTargetLines(body) {
+  const lines = [];
+  let inSection = false;
+  for (const line of body.split(/\r?\n/)) {
+    if (/^## Comment targets\s*$/i.test(line)) {
+      inSection = true;
+      continue;
+    }
+    if (inSection && /^##\s/.test(line)) break;
+    if (!inSection || !line.trim()) continue;
+    const target = line.match(/^\s*-\s+`((?:engine|tools|cli)\/[A-Za-z0-9_./-]+\.(?:sh|bash|py|mjs|js|ts|cjs)):([1-9][0-9]*)`\s*$/);
+    if (!target) return null;
+    lines.push({path: target[1], line: Number(target[2])});
+  }
+  return lines.length ? lines : null;
+}
+
 function lineMatcher({flags, pattern}) {
   const options = flags.trim().split(/\s+/).filter(Boolean);
   const longFlags = new Set(['--fixed-strings', '--quiet', '--line-number']);
@@ -48,33 +65,52 @@ function lineMatcher({flags, pattern}) {
   return (line) => line.includes(pattern);
 }
 
-function targetIsCounted(repository, target, scans) {
-  const kind = sourceCommentKind(target.path);
-  if (!kind || isAbsolute(target.path) || target.path.split(/[\\/]/).includes('..')) return false;
-  const matcher = lineMatcher(target);
-  if (!matcher) return false;
+function scanTargetFile(repository, path, scans) {
+  const kind = sourceCommentKind(path);
+  if (!kind || isAbsolute(path) || path.split(/[\\/]/).includes('..')) return null;
   let file;
   try {
-    file = realpathSync(resolve(repository, target.path));
+    file = realpathSync(resolve(repository, path));
   } catch (error) {
-    if (error.code === 'ENOENT') return false;
+    if (error.code === 'ENOENT') return null;
     throw error;
   }
   const filePath = relative(repository, file);
-  if (filePath === '..' || filePath.startsWith(`..${sep}`) || isAbsolute(filePath)) return false;
+  if (filePath === '..' || filePath.startsWith(`..${sep}`) || isAbsolute(filePath)) return null;
   if (!scans.has(file)) {
     const source = readFileSync(file, 'utf8');
-    const lines = source.split(/\r?\n/);
-    const comments = ratchetComments(kind, source);
-    scans.set(file, {lines, comments});
+    scans.set(file, {kind, lines: source.split(/\r?\n/), comments: ratchetComments(kind, source)});
   }
-  const {lines, comments} = scans.get(file);
-  const commentLines = new Set(comments.filter((comment) => {
-    const text = kind === 'sh' ? `#${comment.text}` : comment.text;
-    return matcher(text);
-  }).map(({line}) => line));
-  const matchingLines = lines.flatMap((line, index) => matcher(line) ? [index + 1] : []);
-  return matchingLines.length > 0 && matchingLines.every((line) => commentLines.has(line));
+  return scans.get(file);
+}
+
+function targetLinesAreData(repository, targets, targetLines, scans) {
+  const files = new Map();
+  for (const target of targets) {
+    const matcher = lineMatcher(target);
+    if (!matcher) return null;
+    const scanned = files.get(target.path) ?? scanTargetFile(repository, target.path, scans);
+    if (!scanned) return null;
+    files.set(target.path, scanned);
+    const named = targetLines.filter(({path}) => path === target.path);
+    if (!named.some(({line}) => matcher(scanned.lines[line - 1] ?? ''))) return null;
+  }
+
+  const commentLinesByPath = new Map();
+  for (const {path, line} of targetLines) {
+    const scanned = files.get(path) ?? scanTargetFile(repository, path, scans);
+    if (!scanned) return null;
+    files.set(path, scanned);
+    const matchers = targets.filter((target) => target.path === path).map(lineMatcher);
+    if (!matchers.length || !matchers.some((matcher) => matcher?.(scanned.lines[line - 1] ?? ''))) return null;
+    if (!commentLinesByPath.has(path)) {
+      commentLinesByPath.set(path, new Set(scanned.comments.filter(({text}) => {
+        const commentText = scanned.kind === 'sh' ? `#${text}` : text;
+        return matchers.some((matcher) => matcher?.(commentText));
+      }).map(({line: commentLine}) => commentLine)));
+    }
+  }
+  return targetLines.every(({path, line}) => !commentLinesByPath.get(path).has(line));
 }
 
 export function filterCommentRemovalTickets(root, tickets) {
@@ -83,7 +119,10 @@ export function filterCommentRemovalTickets(root, tickets) {
   return tickets.filter(({title, body}) => {
     if (!commentRemoval.test(`${title}\n${body}`)) return true;
     const targets = commentTargetCommands(body);
-    return targets !== null && targets.every((target) => targetIsCounted(repository, target, scans));
+    const targetLines = commentTargetLines(body);
+    if (!targets || !targetLines || targetLinesAreData(repository, targets, targetLines, scans) !== true) return true;
+    console.error(`supply-cut-runner: skipped comment proposal ${JSON.stringify(title)} because every named target line is excluded by the source-comment scanner`);
+    return false;
   });
 }
 
