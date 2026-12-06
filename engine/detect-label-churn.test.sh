@@ -16,17 +16,6 @@
 # that caught the drift) -- see this file's scenarios below, each
 # independent of any particular timeline shape.
 #
-# 2026-09-16: this file's own detect_one() is now a thin wrapper around
-# loop_break_check() (lib.sh), the shared mechanism route_to_advisor() and
-# admit_guarded() also call in-line -- so these scenarios now exercise
-# loop_break_check() through detect-label-churn.sh's entry point rather than
-# logic local to this file. The marker/message text changed
-# (zenoforge-agent-churn-alert -> vecta-loop-escalation) but the invariant these
-# scenarios pin did not. Scenario 1 also asserts no maintainer email goes out
-# any more for this class (removed in favor of loop_break_check()'s own
-# issue-comment escalation plus a passive count folded into the daily
-# digest, send_heartbeat()) -- see detect-label-churn.sh's own header for
-# why no out-of-band channel is kept.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 
