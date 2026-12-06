@@ -105,13 +105,14 @@ luna_worker_scope_memory_bytes() {
 }
 
 luna_worker_scope_end_cleanup() {
-  local key="$1" unit="$2" out="$3" engine_dir="$4" run_dir="$5" run_pid="$6"
+  local key="$1" unit="$2" out="$3" engine_dir="$4" run_pid="$5" run_rc="$6"
   local keep_file="${ZF_WORKER_KEEP_SCOPE_FILE:-$out/keep-scope}"
-  local run_log="$run_dir/stderr.log"
+  local run_log="$out/worker-end.log"
   local grace="${ZF_WORKER_SCOPE_END_GRACE_SECONDS:-120}" control_group="" cgroup_dir=""
   local process_count=0 process_count_after=0 processes_stopped=0 elapsed=0 memory_before=0 memory_after=0 memory_freed=0 stop_rc=0 scope_kept=0
   [[ "$grace" =~ ^[0-9]{1,6}$ ]] || grace=120
   grace=$((10#$grace))
+  [[ "$run_rc" =~ ^[0-9]+$ ]] || run_rc=1
   control_group="$(systemctl --user show -p ControlGroup --value "$unit" 2>/dev/null || true)"
   if [[ "$control_group" == /* && "$control_group" != / && "$control_group" != *"/../"* && "$control_group" != */.. ]]; then
     cgroup_dir="${ZF_CGROUP_ROOT:-/sys/fs/cgroup}$control_group"
@@ -120,8 +121,8 @@ luna_worker_scope_end_cleanup() {
   if [[ -e "$keep_file" ]]; then
     scope_kept=1
   elif [[ -z "$cgroup_dir" ]]; then
-    printf 'WORKER-END key=%s processes_stopped=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s\n' \
-      "$key" "$processes_stopped" "$memory_freed" "$stop_rc" "$scope_kept" >> "$run_log" || :
+    printf 'WORKER-END key=%s rc=%s processes_stopped=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s run_pid=%s\n' \
+      "$key" "$run_rc" "$processes_stopped" "$memory_freed" "$stop_rc" "$scope_kept" "$run_pid" >> "$run_log" || :
     return 1
   elif [[ -n "$cgroup_dir" ]]; then
     while (( elapsed < grace && process_count > 0 )); do
@@ -143,7 +144,7 @@ luna_worker_scope_end_cleanup() {
       fi
     fi
   fi
-  printf 'WORKER-END key=%s processes_stopped=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s\n' \
-    "$key" "$processes_stopped" "$memory_freed" "$stop_rc" "$scope_kept" >> "$run_log" || :
+  printf 'WORKER-END key=%s rc=%s processes_stopped=%s memory_freed_bytes=%s stop_rc=%s scope_kept=%s run_pid=%s\n' \
+    "$key" "$run_rc" "$processes_stopped" "$memory_freed" "$stop_rc" "$scope_kept" "$run_pid" >> "$run_log" || :
   (( stop_rc == 0 ))
 }

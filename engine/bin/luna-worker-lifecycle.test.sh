@@ -241,7 +241,7 @@ printf '2048\n' > "$other_cgroup/memory.current"
 printf '%s\n' "$BASHPID" > "$SCOPE_CGROUP/cgroup.procs"
 printf '4096\n' > "$SCOPE_CGROUP/memory.current"
 unset ZF_WORKER_SCOPE_END_GRACE_SECONDS
-luna_worker_scope_end_cleanup "$key" "$unit" "$out" "$engine" "$run_dir" 101
+luna_worker_scope_end_cleanup "$key" "$unit" "$out" "$engine" 101 0
 [[ "$(wc -l < "$sleep_log")" == 120 ]] || fail 'default scope grace was not 120 seconds'
 [[ "$(cat "$stop_calls")" == "$unit" ]] || fail 'end reap did not stop only its own scope'
 [[ ! -s "$SCOPE_CGROUP/cgroup.procs" ]] || fail 'ended worker process survived scope stop'
@@ -252,7 +252,8 @@ after="$(wc -c < "$sentinel")"
 [[ "$after" -gt "$before" ]] || fail 'same-key relaunch wrapper group did not survive the old run reap'
 [[ "$(cat "$other_cgroup/cgroup.procs")" == "$run_b_pid" ]] || fail 'same-key relaunch scope was changed'
 systemctl --user is-active --quiet "$other_unit" || fail 'same-key relaunch scope was stopped'
-grep -Fxq "WORKER-END key=$key processes_stopped=1 memory_freed_bytes=4096 stop_rc=0 scope_kept=0" "$run_dir/stderr.log" || fail 'worker end log omitted the key, stopped process count, or freed memory'
+grep -Fxq "WORKER-END key=$key rc=0 processes_stopped=1 memory_freed_bytes=4096 stop_rc=0 scope_kept=0 run_pid=101" "$out/worker-end.log" || fail 'worker end record omitted the key, rc, stopped process count, or freed memory'
+[[ ! -e "$run_dir/stderr.log" ]] || fail 'worker end record was copied to an unread per-run stderr log'
 [[ "$(cat "$out/stderr.log")" == 'run B stderr' ]] || fail 'old run wrote its late WORKER-END line into the same-key relaunch stderr log'
 [[ -s "$run_dir/stopped-by" && ! -e "$out/stopped-by" ]] || fail 'old run stop marker was not isolated under its run directory'
 kill -- "-$run_b_pid" 2>/dev/null || kill "$run_b_pid" 2>/dev/null || true
@@ -273,12 +274,14 @@ mkdir -p "$out" "$SCOPE_CGROUP"
 waiter_record="$fixture/waiter.path"
 waiter_pid_record="$fixture/waiter.pid"
 waiter_run_record="$fixture/waiter-run.path"
+waiter_run_pid_record="$fixture/waiter-run.pid"
 (
   luna_worker_tmpdir_create "$state_root" "$key" "$BASHPID" "$out"
   trap luna_worker_tmpdir_remove EXIT
   run_dir="$out/runs/$BASHPID"
   mkdir -p "$run_dir"
   printf '%s\n' "$run_dir" > "$waiter_run_record"
+  printf '%s\n' "$BASHPID" > "$waiter_run_pid_record"
   printf '%s\n' "$unit" > "$TMPDIR/scope"
   touch "$ZF_WORKER_KEEP_SCOPE_FILE"
   setsid /bin/sleep 60 & waiter_pid=$!
@@ -286,7 +289,7 @@ waiter_run_record="$fixture/waiter-run.path"
   printf '%s\n' "$waiter_pid" > "$waiter_pid_record"
   printf '8192\n' > "$SCOPE_CGROUP/memory.current"
   printf '%s\n' "$TMPDIR" > "$waiter_record"
-  luna_worker_scope_end_cleanup "$key" "$unit" "$out" "$engine" "$run_dir" "$BASHPID"
+  luna_worker_scope_end_cleanup "$key" "$unit" "$out" "$engine" "$BASHPID" 0
   kill -0 "$waiter_pid" 2>/dev/null || fail 'opted-out waiter did not survive worker end'
 )
 waiter_tmpdir="$(cat "$waiter_record")"
@@ -296,7 +299,9 @@ waiter_pid="$(cat "$waiter_pid_record")"
 [[ "$(cat "$SCOPE_CGROUP/cgroup.procs")" == "$waiter_pid" ]] || fail 'opted-out waiter scope was changed'
 kill -0 "$waiter_pid" 2>/dev/null || fail 'opted-out waiter did not survive wrapper exit'
 waiter_run_dir="$(cat "$waiter_run_record")"
-grep -Fxq 'WORKER-END key=waiter-worker processes_stopped=0 memory_freed_bytes=0 stop_rc=0 scope_kept=1' "$waiter_run_dir/stderr.log" || fail 'opted-out waiter was not reported in its run log'
+waiter_run_pid="$(cat "$waiter_run_pid_record")"
+grep -Fxq "WORKER-END key=waiter-worker rc=0 processes_stopped=0 memory_freed_bytes=0 stop_rc=0 scope_kept=1 run_pid=$waiter_run_pid" "$out/worker-end.log" || fail 'opted-out waiter was not reported in the worker end stream'
+[[ ! -e "$waiter_run_dir/stderr.log" ]] || fail 'opted-out waiter record was copied to an unread per-run stderr log'
 luna_worker_tmpdir_sweep "$state_root/tmp"
 [[ -d "$waiter_tmpdir" ]] || fail 'stale sweep removed the active kept waiter TMPDIR'
 ACTIVE_SWEEP_SCOPE=""

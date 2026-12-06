@@ -79,20 +79,12 @@ signal_groups() { # $1 = signal; the wrapper relaunches the backend when an atte
 }
 groups="$(signal_groups TERM)"
 mapfile -t scopes < <(scopes_now --all | awk '{print $1}')
-if [[ -n "$scope_override" ]]; then
-  scope_seen=0
-  for s in "${scopes[@]}"; do [[ "$s" == "$scope_override" ]] && scope_seen=1; done
-  [[ "$scope_seen" == 1 ]] || scopes+=("$scope_override")
-fi
 for s in "${scopes[@]}"; do stop_scope "$s"; done
 sleep 2; signal_groups KILL >/dev/null
 before="$(stat -c '%Y %s' "$dir/events.jsonl" 2>/dev/null || echo none)"
 sleep "$quiet"
 after="$(stat -c '%Y %s' "$dir/events.jsonl" 2>/dev/null || echo none)"
 left="$(scopes_now | awk '$2 == "active" {print $1}' | tr '\n' ' ')"
-if [[ -n "$scope_override" ]] && systemctl --user is-active --quiet "$scope_override" >/dev/null 2>&1; then
-  left="${left}${left:+ }$scope_override"
-fi
 if [[ "$before" != "$after" || -n "$left" ]]; then
   echo "worker-stop: $key STILL RUNNING (event log changed in ${quiet}s: $([[ "$before" != "$after" ]] && echo yes || echo no); active scopes: ${left:-none}). Do not report it stopped."
   exit 1

@@ -130,7 +130,7 @@ read -r peak_bytes < "$peak_sample" 2>/dev/null || peak_bytes=''
 declare -F luna_record_scope_peak >/dev/null 2>&1 && luna_record_scope_peak luna "$scope" "$peak_bytes"
 rm -f -- "$peak_sample"
 echo "$rc" >"$out/rc"
-if luna_worker_scope_end_cleanup "$key" "$scope.scope" "$out" "$engine_dir" "$worker_run_dir" "$wrapper_pid"; then
+if luna_worker_scope_end_cleanup "$key" "$scope.scope" "$out" "$engine_dir" "$wrapper_pid" "$rc"; then
   worker_scope_end_handled=1
 fi
 # EXIT cleanup also stops the scope if the wrapper is interrupted after launch.

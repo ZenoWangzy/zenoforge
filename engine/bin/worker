@@ -498,6 +498,7 @@ run_backend() {
   local backend=$1 pid backend_pid last_activity now progress run_started current_worktree previous_worktree
   local events_state last_state previous_events previous_last stderr_offset=0 stdout_offset=0 wrapper_stderr_offset=0 events_offset=0
   local retry_seen=0 retry_delta=0 output_progress=0 model_error=''
+  local backend_rc='' backend_rc_ready=0
   local monitor_reason='' should_stop=0 group_pid zc_prompt="$S/tmp/$key.zc-prompt.md"
   local attempt_prev attempt_stamp sleep_pid finished_pid wait_status backend_waited=0
   local -a backend_cmd backend_access=(ZF_AGENT_ACCESS=write ZF_WORKER_BRIEF_READ_ONLY=0)
@@ -547,6 +548,11 @@ run_backend() {
   while kill -0 "$pid" 2>/dev/null; do
     # Builtin read, not $(cat): a TERM to the worker's group kills the substitution and would blank backend_pid, so the TERM trap would signal no group and orphan the backend.
     [[ ! -s $d/backend-run.pid ]] || { read -r group_pid < "$d/backend-run.pid" && [[ $group_pid =~ ^[0-9]+$ ]] && backend_pid=$group_pid; } || true
+    if [[ $backend == luna && -s $d/rc ]] && IFS= read -r backend_rc < "$d/rc" && [[ $backend_rc =~ ^[0-9]+$ ]]; then
+      run_rc=$backend_rc
+      backend_rc_ready=1
+      break
+    fi
     if [[ $backend == luna ]]; then
       model_error=$(model_failure_reason || true)
       if [[ -n $model_error ]]; then monitor_reason="model $model_error"; should_stop=1; break; fi
@@ -606,7 +612,9 @@ run_backend() {
     [[ $group_pid =~ ^[0-9]+$ ]] || group_pid=$backend_pid
     stop_backend_group "$group_pid" || run_stop_failed=1
   fi
-  if (( ! backend_waited )); then wait "$pid"; run_rc=$?; fi
+  if (( backend_rc_ready )); then disown "$pid" 2>/dev/null || :
+  elif (( ! backend_waited )); then wait "$pid"; run_rc=$?
+  fi
   trap - TERM INT HUP
   rm -f "$d/backend-run.pid"
   [[ ! -s $d/codex.pid ]] || model_started=1

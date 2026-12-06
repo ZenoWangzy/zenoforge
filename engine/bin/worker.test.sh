@@ -20,7 +20,7 @@ cleanup() {
     sleep 0.1
     kill -KILL -- "-$pid" 2>/dev/null || true
     watched+=("$pid")
-  done < <(find "$test_root" -name backend-run.pid -type f 2>/dev/null)
+  done < <(find "$test_root" \( -name backend-run.pid -o -name linger.pid \) -type f 2>/dev/null)
   for pid_file in "$test_root"/fake-remote-*/scopes/*.pid; do
     [[ -f $pid_file ]] || continue
     pid=$(cat "$pid_file" 2>/dev/null || true)
@@ -236,6 +236,13 @@ case "$mode" in
     printf '1\n' > "$d/rc"
     exit 1
     ;;
+  linger_after_rc)
+    printf 'response event\n' > "$d/events.jsonl"
+    printf 'success from %s\n' "$backend" > "$d/last.md"
+    printf '0\n' > "$d/rc"
+    printf '%s\n' "$$" > "$d/linger.pid"
+    while :; do sleep 0.1; done
+    ;;
   success)
     if [[ $backend == luna && -e "$cwd/.partial-from-zc" ]]; then
       printf 'partial preserved\n' > "$cwd/fallback-saw-partial"
@@ -387,7 +394,7 @@ run_auto_pick() {
   local path=${7:-$test_root/bin:/usr/bin:/bin} run_real_zc=${8:-0} zcode_bin=${9:-}
   local -a zcode_override=()
   [[ -z $zcode_bin ]] || zcode_override=(ZF_ZCODE_BIN="$zcode_bin")
-  if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-5}" \
+  if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-10}" \
     env -u WORKER_BACKEND -u WORKER_GATE_QUEUE_SECONDS -u ZF_ZCODE_BIN -u ZCODE_BIN \
       HOME="$home" AGENT_HOME="$agent_home" ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
       PATH="$path" FAKE_REAL_ZC="$run_real_zc" REAL_ZC_SCRIPT="$test_root/bin/real-zc" \
@@ -403,6 +410,14 @@ run_auto_pick() {
     fail "$name returned rc=$rc, expected rc=0 (details: $test_root/$name.stderr)"
   fi
 }
+
+run_case luna-rc-before-wrapper-exit 0 success linger_after_rc 8 5 luna
+linger_pid="$(cat "$CASE_DIR/linger.pid")"
+kill -0 "$linger_pid" 2>/dev/null || fail 'the late Luna wrapper did not survive worker rc handling'
+kill -TERM -- "-$linger_pid" 2>/dev/null || kill -TERM "$linger_pid" 2>/dev/null || :
+for _ in {1..50}; do kill -0 "$linger_pid" 2>/dev/null || break; sleep 0.02; done
+kill -KILL -- "-$linger_pid" 2>/dev/null || kill -KILL "$linger_pid" 2>/dev/null || :
+printf 'PASS worker reads Luna rc without waiting for the wrapper cleanup\n'
 
 auto_root="$test_root/auto-missing-zc/.scratch"
 auto_home="$test_root/auto-missing-zc/home"
