@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# The implement report headings apply to every unit; the incident rule stays label-scoped.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
