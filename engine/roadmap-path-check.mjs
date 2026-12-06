@@ -12,7 +12,7 @@ if (hostOwner && !details) {
   process.exit(0);
 }
 
-const pathPattern = /(?:^|[\s`"'([{<,;:])((?:~\/|\/|\.{1,2}\/)?[A-Za-z0-9_.+-]+(?:\/[A-Za-z0-9_.+-]+)+)(?=$|[\s`"')\]}>.,;:!? #])/gm;
+const pathPattern = /(?:^|[\s`"'([{<,;:])((?:~\/|\/|\.{1,2}\/)?\.?[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*(?:\/\.?[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*)+)(?=$|[\s`"')\]}>.,;:!? #])/gm;
 const paths = [...new Set([...body.matchAll(pathPattern)].map((match) => match[1]))];
 if (details && hostOwner) {
   console.log(JSON.stringify({ hostOwner, paths, existing: [] }));
