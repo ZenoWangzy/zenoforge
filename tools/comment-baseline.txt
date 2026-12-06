@@ -588,7 +588,7 @@
 3	engine/night/maintainer-health-mail-incident.test.sh
 5	engine/night/maintainer-health-mail-output-contract.test.sh
 70	engine/night/maintainer-health-mail.sh
-34	engine/night/maintainer-health-mail.test.sh
+32	engine/night/maintainer-health-mail.test.sh
 9	engine/night/night-test-progress.mjs
 1	engine/night/night-test-progress.test.mjs
 3	engine/night/night.test.sh
