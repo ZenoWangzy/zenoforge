@@ -205,10 +205,11 @@ gh_workflow_runs_slurped_cached_for_repo() {
 }
 
 gh_run_view_fetch_for_repo() {
+  local fields="${4:-headSha,attempt,status,conclusion,jobs}"
   if [[ "$3" == latest ]]; then
-    gh run view "$2" --repo "$1" --json headSha,attempt,status,conclusion,jobs
+    gh run view "$2" --repo "$1" --json "$fields"
   else
-    gh run view "$2" --repo "$1" --attempt "$3" --json headSha,attempt,status,conclusion,jobs
+    gh run view "$2" --repo "$1" --attempt "$3" --json "$fields"
   fi
 }
 
@@ -222,10 +223,39 @@ gh_run_view_complete() {
     and all(.jobs[]; ((.status // "") | ascii_downcase) == "completed")' >/dev/null 2>&1
 }
 
+gh_run_view_jobs_valid() {
+  jq -e 'type == "object" and (.jobs | type == "array")' >/dev/null 2>&1
+}
+
+gh_run_view_jobs_complete() {
+  jq -e 'type == "object" and (.jobs | type == "array")
+    and all(.jobs[]; ((.status // "") | ascii_downcase) == "completed")' >/dev/null 2>&1
+}
+
+gh_run_view_conclusion_valid() {
+  jq -e 'type == "object" and (.conclusion | type == "string")' >/dev/null 2>&1
+}
+
 gh_run_view_cached_for_repo() {
-  local repo="$1" run_id="$2" attempt="$3" completed="${4:-false}" ttl=15 predicate=gh_run_view_valid
-  if [[ "$completed" == true && "$attempt" != latest ]]; then ttl=forever; predicate=gh_run_view_complete; fi
-  GH_KEY_CACHE_REPO="$repo" gh_key_cache_get "workflow-run:$repo:$run_id:$attempt" "$ttl" "$predicate" gh_run_view_fetch_for_repo "$repo" "$run_id" "$attempt"
+  local repo="$1" run_id="$2" attempt="$3" completed="${4:-false}" fields="${5:-headSha,attempt,status,conclusion,jobs}"
+  local ttl=15 predicate=gh_run_view_valid key="workflow-run:$repo:$run_id:$attempt"
+  case "$fields" in
+    jobs)
+      key+=:jobs
+      predicate=gh_run_view_jobs_valid
+      if [[ "$completed" == true && "$attempt" != latest ]]; then ttl=forever; predicate=gh_run_view_jobs_complete; fi
+      ;;
+    conclusion)
+      key+=:conclusion
+      predicate=gh_run_view_conclusion_valid
+      if [[ "$completed" == true && "$attempt" != latest ]]; then ttl=forever; fi
+      ;;
+    headSha,attempt,status,conclusion,jobs)
+      if [[ "$completed" == true && "$attempt" != latest ]]; then ttl=forever; predicate=gh_run_view_complete; fi
+      ;;
+    *) return 64 ;;
+  esac
+  GH_KEY_CACHE_REPO="$repo" gh_key_cache_get "$key" "$ttl" "$predicate" gh_run_view_fetch_for_repo "$repo" "$run_id" "$attempt" "$fields"
 }
 
 gh_dashboard_run_status_fetch_for_repo() {
