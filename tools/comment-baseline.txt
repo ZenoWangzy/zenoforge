@@ -23,7 +23,7 @@
 7	engine/batch-ticket-return-ratchet.test.sh
 9	engine/batch-units-slice.test.sh
 4	engine/bin/drive-train.sh
-7	engine/bin/install-guard.test.sh
+4	engine/bin/install-guard.test.sh
 39	engine/bin/luna-capacity.sh
 21	engine/bin/luna-gate.test.sh
 4	engine/bin/luna-wf.mjs
