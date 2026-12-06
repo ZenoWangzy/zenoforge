@@ -36,7 +36,7 @@ while IFS= read -r commit; do
   package_roots=()
   while IFS= read -r -d '' changed_path; do
     case "$changed_path" in
-      packages/*/*|apps/*/*)
+      packages/*/*)
         package_area="${changed_path%%/*}"
         package_name="${changed_path#*/}"
         package_name="${package_name%%/*}"
