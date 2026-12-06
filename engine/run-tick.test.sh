@@ -22,7 +22,7 @@ cleanup() {
     [ -n "$d" ] && rm -rf "$d"
   done
 }
-trap cleanup EXIT
+trap 'cleanup; test_env_chain_exit "$test_env_root" "$test_env_prior_exit"' EXIT
 
 # The timer invariant below must never touch the real user manager. This fake
 # follows lib.test.sh's systemctl stub shape: enabled/active state is
@@ -68,6 +68,15 @@ case "$*" in
     if timer_in_list "$timer" "${FAKE_DISABLED_TIMERS:-}" && ! timer_recovered "$timer"; then
       exit 1
     fi
+    exit 0
+    ;;
+  *"--user is-enabled "*)
+    log_systemctl "$*"
+    if timer_in_list "$timer" "${FAKE_DISABLED_TIMERS:-}" && ! timer_recovered "$timer"; then
+      printf 'disabled\n'
+      exit 1
+    fi
+    printf 'enabled\n'
     exit 0
     ;;
   *"--user is-active --quiet "*)
