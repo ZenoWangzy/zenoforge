@@ -6,7 +6,7 @@ import { extname, join } from 'node:path';
 const kinds = { '.sh': 'sh', '.bash': 'sh', '.mjs': 'ts', '.cjs': 'ts', '.js': 'ts', '.ts': 'ts', '.py': 'py' };
 const missingHelp = {
   shfmt: 'shfmt is not installed (needed for .sh files): download the static release binary from https://github.com/mvdan/sh/releases to ~/.local/bin/shfmt and chmod +x it',
-  typescript: 'typescript is not installed (needed for .js/.ts/.mjs/.cjs files): run npm install -g typescript',
+  typescript: 'typescript is not installed (needed for .js/.ts/.mjs/.cjs files): run npm ci to install the repository TypeScript dependency',
   python3: 'python3 is not installed (needed for .py files)',
 };
 let shfmtBin = 'shfmt';
