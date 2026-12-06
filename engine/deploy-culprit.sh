@@ -273,15 +273,15 @@ main_red_test_files_from_log() {
 }
 
 main_red_test_streak_runs() {
-  local runs="$1" head_sha candidates
+  local runs="$1" head_sha main_history
   head_sha="$(git -C "$REPO_DIR" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)" || return 1
   [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
-  candidates="$(git -C "$REPO_DIR" rev-list --first-parent -n 31 "$head_sha")" || return 1
-  candidates="$(printf '%s\n' "$candidates" | jq -Rsc 'split("\n") | map(select(length > 0))')" || return 1
-  jq -ce --argjson candidates "$candidates" '[.workflow_runs[]?
+  main_history="$(git -C "$REPO_DIR" rev-list --first-parent -n 31 "$head_sha")" || return 1
+  main_history="$(printf '%s\n' "$main_history" | jq -Rsc 'split("\n") | map(select(length > 0))')" || return 1
+  jq -ce --argjson main_history "$main_history" '[.workflow_runs[]?
     | select(.event == "push" and .head_branch == "main" and .status == "completed"
       and (.conclusion == "success" or .conclusion == "failure")
-      and (.head_sha as $sha | ($candidates | index($sha)) != null))]
+      and (.head_sha as $sha | ($main_history | index($sha)) != null))]
     | group_by(.head_sha)
     | map(max_by([.created_at // "", (.id | tonumber? // 0), (.run_attempt | tonumber? // 0)]))
     | sort_by([.created_at // "", (.id | tonumber? // 0), (.run_attempt | tonumber? // 0)])

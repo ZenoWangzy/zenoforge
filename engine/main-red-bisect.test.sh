@@ -196,6 +196,7 @@ chmod +x "$FAKE_BIN/gh"
 : > "$FAKE_GH_STATE/actions.log"
 printf '{}' > "$FAKE_GH_STATE/per-sha-runs.json"
 printf '{"workflow_runs":[]}\n' > "$FAKE_GH_STATE/pipeline-suites-runs.json"
+printf '{"workflow_runs":[]}\n' > "$FAKE_GH_STATE/engine-test-runs.json"
 printf '[]\n' > "$FAKE_GH_STATE/open-prs.json"
 
 main_runs() { # <green-conclusion> <red-conclusion> [red run_attempt] -> completed-runs.json
@@ -770,6 +771,7 @@ PS_RED="$(git -C "$repo" rev-parse HEAD)"
 commit "fix(#4107): suites fix forward"
 PS_DESC="$(git -C "$repo" rev-parse HEAD)"
 git -C "$repo" push -q origin main
+git -C "$repo" fetch -q origin main
 printf '{"workflow_runs":[]}\n' > "$FAKE_GH_STATE/completed-runs.json"
 ps_runs() { # recovery probe, same-SHA rerun, and baseline probe conclusions
   jq -cn --arg red "$PS_RED" --arg base "$GREEN_SHA" --arg desc "$PS_DESC" \
@@ -849,9 +851,9 @@ mkdir -p "$AGENT_HOME/main-red"
 printf '%s\n' '{"roots":[{"number":900,"title":"Roadmap","state":"open","labels":["roadmap"],"milestone":null,"dependents_count":0,"dependents_truncated":false,"children_truncated":false,"blockers_truncated":false,"children_total":1,"children":[{"number":901,"title":"Main red and CI recovery","state":"open","labels":["roadmap-theme"],"milestone":"开发流水线与运行稳定","dependents_count":0,"dependents_truncated":false,"children_truncated":false,"blockers_truncated":false,"children_total":1,"children":[{"number":902,"title":"Main red streak incident","state":"open","labels":["roadmap-epic"],"milestone":null,"dependents_count":0,"dependents_truncated":false,"children_truncated":false,"blockers_truncated":false,"children_total":0,"children":[]}]}]}]}' \
   > "$test_root/roadmap-tree.json"
 export ZF_ROADMAP_TREE_CACHE_FILE="$test_root/roadmap-tree.json"
-first_streak_sha="$(printf 'c%.0s' {1..40})"
-second_streak_sha="$(printf 'd%.0s' {1..40})"
-third_streak_sha="$(printf 'e%.0s' {1..40})"
+first_streak_sha="$GREEN_SHA"
+second_streak_sha="$PS_RED"
+third_streak_sha="$PS_DESC"
 jq -cn --arg first "$first_streak_sha" --arg second "$second_streak_sha" --arg third "$third_streak_sha" \
   '{workflow_runs:[
     {id:620,head_sha:$first,head_branch:"main",event:"push",status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-11-28T10:00:00Z"},
