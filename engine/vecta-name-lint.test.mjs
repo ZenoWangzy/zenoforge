@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { findForbiddenVectaNames } from './vecta-name-lint.mjs';
 
-test('finds added Vecta names in production engine files outside config defaults', () => {
+test('finds added Vecta names in production engine files including target config defaults', () => {
   const diff = [
     'diff --git a/engine/new-runner.mjs b/engine/new-runner.mjs',
     '--- a/engine/new-runner.mjs',
@@ -31,6 +31,7 @@ test('finds added Vecta names in production engine files outside config defaults
   assert.deepEqual(findForbiddenVectaNames(diff), [
     'engine/new-runner.mjs: vecta-new-runner',
     'engine/new-runner.mjs: vecta-prefixed',
+    'engine/ci-target-config.mjs: vecta-ci',
   ]);
 });
 

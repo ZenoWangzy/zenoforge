@@ -2,14 +2,12 @@ import { zfEnv } from './pack-dir.mjs';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const CI_RUNNER_USER_DEFAULT = 'vecta-ci';
 const CI_CONFIG_KEYS = Object.freeze({
   runnerPrefix: 'CI_RUNNER_PREFIX',
   runnerUser: 'CI_RUNNER_USER',
   suitesLane: 'CI_SUITES_LANE',
 });
-const CI_REQUIRED_CONFIG_KEYS = Object.freeze(['runnerPrefix', 'suitesLane']);
-let warnedMissingRunnerUser = false;
+const CI_REQUIRED_CONFIG_KEYS = Object.freeze(['runnerPrefix', 'runnerUser', 'suitesLane']);
 
 function targetConfigValue(key, environment) {
   return zfEnv(key, undefined, environment);
@@ -56,26 +54,15 @@ function unitEnvironment(environmentFiles, environment) {
   return values;
 }
 
-export function ciTargetRunnerUser(environment = process.env) {
-  const value = targetConfigValue(CI_CONFIG_KEYS.runnerUser, environment);
-  if (typeof value === 'string' && value.length > 0) return value;
-  if (!warnedMissingRunnerUser) {
-    console.error('Warning: CI_RUNNER_USER is missing from target configuration; using the legacy default.');
-    warnedMissingRunnerUser = true;
-  }
-  return CI_RUNNER_USER_DEFAULT;
-}
-
 export function ciTargetConfigValue(key, environment = process.env) {
   if (!Object.hasOwn(CI_CONFIG_KEYS, key)) throw new Error(`Unknown target configuration: ${key}`);
-  if (key === 'runnerUser') return ciTargetRunnerUser(environment);
   return requiredTargetValue(CI_CONFIG_KEYS[key], environment);
 }
 
 export function ciTargetConfig(environment = process.env) {
   return {
     runnerPrefix: ciTargetConfigValue('runnerPrefix', environment),
-    runnerUser: ciTargetRunnerUser(environment),
+    runnerUser: ciTargetConfigValue('runnerUser', environment),
     suitesLane: ciTargetConfigValue('suitesLane', environment),
   };
 }
@@ -85,7 +72,6 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   if (command === '--check-required') {
     const environmentFiles = [key, ...extra].filter(file => file !== undefined);
     const environment = environmentFiles.length ? unitEnvironment(environmentFiles, process.env) : process.env;
-    ciTargetRunnerUser(environment);
     const missing = missingRequiredTargetValues(environment);
     if (missing.length) {
       console.error(`Missing target configuration: ${missing.join(', ')}`);
