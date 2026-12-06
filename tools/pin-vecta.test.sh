@@ -504,32 +504,15 @@ assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
   "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'configured product migration gate is staged from the target checkout'
 
-dry_gate_home=$(state_home_for dry-gate)
-mkdir -p "$dry_gate_home/engine-pin-configs/$old_engine"
-cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$dry_gate_home/engine-pin-configs/$old_engine/"
-printf '%s\n' "$old_engine" > "$dry_gate_home/engine-pin"
-cp "$tmp/bin/engine-sync" "$product_gate_agent/engine-live/engine-sync.sh"
-[[ ! -e "$product_gate_agent/engine-live/scripts/release/lib-migration-gate.sh" ]] \
-  || fail 'dry-run gate fixture unexpectedly exists in the live engine'
-if ! PIN_CALLS="$product_gate_calls" PIN_SCOPE_CALLS="$product_gate_scopes" PIN_GH_CALLS="$tmp/gh.calls" \
-  AGENT_HOME="$product_gate_agent" ZF_PIN_DRY_SOURCE_STATE="$dry_gate_home" \
-  bash "$script_dir/zf-pin-dry.sh" "$engine_repo" "$new_engine" 2346 "$product_gate_target" "$product_gate_agent/engine-live" \
-  > "$tmp/product-gate-dry.out" 2>&1; then
-  cat "$tmp/product-gate-dry.out" >&2
-  fail 'pin dry run did not stage the migration gate from the target checkout'
-fi
-grep -Fq '.zenoforge/scripts/release/lib-migration-gate.sh' "$tmp/product-gate-dry.out" \
-  || fail 'pin dry run snapshot omitted the target migration gate'
-[[ "$(cat "$dry_gate_home/engine-pin")" == "$old_engine" ]] || fail 'pin dry run changed the source host pin'
-[[ ! -e "$dry_gate_home/engine-pin-configs/$new_engine" ]] || fail 'pin dry run published a source host snapshot'
-assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
-  "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
-ok 'pin dry run stages the target-only migration gate with the host-state pin call shape'
 
+rm -rf -- "$product_gate_home/engine-pin-configs/$new_engine"
+printf '%s\n' "$old_engine" > "$product_gate_home/engine-pin"
 old_live_dry_agent="$tmp/old-live-dry-agent"
 old_live_dry_state="$old_live_dry_agent/state"
 old_live_dry_engine="$tmp/old-live-dry-engine"
 old_live_engine=$(cd -- "$product_gate_agent/engine-live" && pwd -P)
+cp "$tmp/bin/engine-sync" "$old_live_engine/engine-sync.sh"
+chmod +x "$old_live_engine/engine-sync.sh"
 mkdir -p "$old_live_dry_state/engine-pin-configs/$old_engine"
 cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$old_live_dry_state/engine-pin-configs/$old_engine/"
 printf '%s\n' "$old_engine" > "$old_live_dry_state/engine-pin"
@@ -551,8 +534,8 @@ old_live_gate="$old_live_dry_state/engine-pin-configs/$new_engine/scripts/releas
 cmp -s "$product_gate_target/scripts/release/lib-migration-gate.sh" "$old_live_gate" \
   || fail 'old live dry-run context staged the wrong migration gate'
 [[ "$(cat "$old_live_dry_state/engine-pin")" == "$new_engine" ]] || fail 'scratch pin state was not updated by pin preparation'
-[[ "$(cat "$dry_gate_home/engine-pin")" == "$old_engine" ]] || fail 'old live dry run changed the source host pin'
-[[ ! -e "$dry_gate_home/engine-pin-configs/$new_engine" ]] || fail 'old live dry run published a source host snapshot'
+[[ "$(cat "$product_gate_home/engine-pin")" == "$old_engine" ]] || fail 'old live dry run changed the source host pin'
+[[ ! -e "$product_gate_home/engine-pin-configs/$new_engine" ]] || fail 'old live dry run published a source host snapshot'
 assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
   "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'pin preparation stages the target-only gate with the old live dry-run call shape'

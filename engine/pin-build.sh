@@ -162,6 +162,9 @@ artifact_check() {
     && -f "$version/.agents/skills/code-review/SKILL.md" \
     && -f "$version/.agents/skills/tdd/SKILL.md" ]] || artifact_die "$sha" 'required bundled engine skill is missing'
   while IFS= read -r -d '' path; do
+    if [[ ! -L "$path" && -f "$path" ]]; then
+      continue
+    fi
     [[ -d "$path" && ! -L "$path" && -f "$path/SKILL.md" ]] \
       || artifact_die "$sha" "invalid bundled engine skill '$(basename -- "$path")'"
     skill_count=$((skill_count + 1))

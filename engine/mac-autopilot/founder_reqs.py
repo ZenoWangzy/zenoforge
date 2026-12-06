@@ -245,6 +245,35 @@ def _fetch_issues(repo, cache_path, needed=()):
     return cache["rows"], cache["truncated"]
 
 
+def _unit_issue_number(unit, repo):
+    keys = [value for value in (unit.get("id"), unit.get("key")) if isinstance(value, str)]
+    for key in keys:
+        match = re.fullmatch(r"zf-issue-n([1-9]\d*)(?:-[A-Za-z0-9_.-]+)?", key)
+        if match: return int(match.group(1))
+        match = re.fullmatch(r"[1-9]\d*-zf-([1-9]\d*)(?:-[A-Za-z0-9_.-]+)?", key)
+        if match: return int(match.group(1))
+        match = re.fullmatch(r"issue-([1-9]\d*)(?:-[A-Za-z0-9_.-]+)?", key)
+        if match: return int(match.group(1))
+    repo_name = (repo or "").split("/", 1)[-1].casefold()
+    repo_name_full = (repo or "").casefold()
+    row_text = json.dumps(unit, ensure_ascii=False)
+    references = set()
+    for match in re.finditer(r"(?<![\w/])ZenoWangzy/([A-Za-z0-9_.-]+)#([1-9]\d*)", row_text, re.IGNORECASE):
+        if f"zenowangzy/{match.group(1)}".casefold() == repo_name_full:
+            references.add(int(match.group(2)))
+    if repo_name == "zenoforge":
+        references.update(int(match.group(1)) for match in re.finditer(r"(?<![\w/])zenoforge#([1-9]\d*)", row_text, re.IGNORECASE))
+    issue = unit.get("issue")
+    if type(issue) is int and issue > 0: number = issue
+    elif isinstance(issue, str) and re.fullmatch(r"[1-9]\d*", issue): number = int(issue)
+    else: number = None
+    if any(re.match(r"^[1-9]\d*-", key) for key in keys):
+        return next(iter(references)) if len(references) == 1 else None
+    if number is not None: return number
+    if len(references) == 1: return next(iter(references))
+    return None
+
+
 def collect(units, repo, rulings_path, runtime, agent_home, lib):
     import ledger_history, live_delivery, release_retained
     try: rulings = json.load(open(rulings_path)).get("rulings") or []
@@ -252,10 +281,17 @@ def collect(units, repo, rulings_path, runtime, agent_home, lib):
     live = live_delivery.read_live_sha(agent_home)
     live_merge_shas = live_delivery.ancestor_shas(live_delivery.repository_root(), live["sha"]) if live else set()
     held = release_retained.held_at(runtime)
-    needed = set(held) | {int(u["issue"]) for u in units if set(u.get("labels") or []) & set(LABELS) and u.get("stage") != "closed"
-                          and str(u.get("issue", "")).isdigit()}
+    founder_units, needed = [], set(held)
+    for unit in units:
+        issue = _unit_issue_number(unit, repo)
+        founder_unit = dict(unit)
+        if issue is None: founder_unit.pop("issue", None)
+        else: founder_unit["issue"] = issue
+        founder_units.append(founder_unit)
+        if issue is not None and set(unit.get("labels") or []) & set(LABELS) and unit.get("stage") != "closed":
+            needed.add(issue)
     rows, truncated = _fetch_issues(repo, os.path.join(runtime, "founder-reqs.cache.json"), needed)
-    out = build(units, rows, rulings, ledger_history.release_acceptances(runtime), time.time(),
+    out = build(founder_units, rows, rulings, ledger_history.release_acceptances(runtime), time.time(),
                 _hotfix_live(os.path.join(agent_home, "hotfix-live.jsonl")), live_merge_shas, held, truncated=truncated)
     push_changes(out["items"], os.path.join(agent_home, "founder-req-stage.json"), lib, agent_home)
     return out

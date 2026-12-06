@@ -1,4 +1,4 @@
-import {appendFileSync, readFileSync, realpathSync} from 'node:fs';
+import {appendFileSync, existsSync, readFileSync, realpathSync} from 'node:fs';
 import {isAbsolute, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {sourceCommentKind, sourceComments} from '../../tools/source-comments.mjs';
@@ -132,7 +132,7 @@ export function filterCommentRemovalTickets(root, tickets) {
   });
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     const root = process.argv[2];
     if (!root) throw new Error('repository root is required');
