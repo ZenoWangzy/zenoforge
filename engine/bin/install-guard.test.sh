@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
-# 2026-11-05: workers symlinked a worktree's node_modules to the shared checkout and ran pnpm install there.
 guard=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/install-guard
 root="$test_env_root/install-guard"; mkdir -p "$root"
 mkdir -p "$root/real" "$root/shared/node_modules" "$root/shared/packages/p/node_modules"
@@ -181,8 +180,6 @@ echo "ok - configured and override test runners are honored without local fallba
 (cd "$t" && whole_suite_refused pnpm test && passed pnpm build)
 echo "ok - non-test commands remain available"
 
-# 2026-11-21: a scheduler worker had the shim dir on PATH through a symlink; the guard kept that
-# spelling, found its own shim again and looped for ever (queue row 934). Same dir, any name: drop it.
 linked="$root/guard-link"; ln -s "$guard" "$linked"
 sys_path=${PATH#"$guard":}; sys_path=${sys_path#"$root/real":}
 linked_out=$(PATH="$linked:$sys_path" timeout 5 bash -c 'echo ok' 2>"$root/stderr") || fail "shim dir through a symlink: bash rc=$?, want 0"
