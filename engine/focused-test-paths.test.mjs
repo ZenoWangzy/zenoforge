@@ -17,6 +17,7 @@ const {
   focusedTestPaths,
   intersectingFocusedTestPaths,
   orderFocusedTestPaths,
+  routesToDaggerSuite,
   RELATED_TESTS,
   AUDIT_TESTS,
 } = await import('./focused-test-paths.mjs');
@@ -464,6 +465,24 @@ test('routes CI infrastructure changes through focused contracts', () => {
     'scripts/production-image-contract.json',
   ]) {
     assert.ok(focusedTestPaths([path], tracked).includes(suite), path);
+  }
+});
+
+test('routes Dagger scope through the target pipeline suite roots', () => {
+  const root = mkdtempSync(join(tmpdir(), 'focused-dagger-scope-'));
+  const configRoot = join(root, '.zenoforge');
+  const priorConfigRoot = process.env.ZF_CONFIG_ROOT;
+  const suite = 'project-tests/ci-infrastructure-focused.test.sh';
+  mkdirSync(configRoot, { recursive: true });
+  writeFileSync(join(configRoot, 'ci.json'), JSON.stringify({ pipeline_suite_roots: ['project-tests'] }));
+  process.env.ZF_CONFIG_ROOT = configRoot;
+  try {
+    assert.equal(routesToDaggerSuite(['.dagger/src/index.ts'], new Set([suite]), { cwd: root }), true);
+    assert.equal(routesToDaggerSuite(['docs/overview.md'], new Set([suite]), { cwd: root }), false);
+  } finally {
+    if (priorConfigRoot === undefined) delete process.env.ZF_CONFIG_ROOT;
+    else process.env.ZF_CONFIG_ROOT = priorConfigRoot;
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
