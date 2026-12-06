@@ -3518,9 +3518,6 @@ command jq -e '
 sched_run_case refill_pending_stages
 
 sched_case_refill_self_check_harvest() (
-# 2026-11-03 03:12Z：5 个单元的自检先后结束，补派每分钟都在跑却派不出评审——refill_tick 不跑
-# self_check_harvest，self_check_pid 一直压着 room_for，空槽干等下一次慢拍（20 分钟）。补派必须
-# 在 dispatch_pending 之前收割已结束的自检，同一拍就派出评审；收割本身不占 gh 配额。
 new_tick_fixture refill-self-check
 ROOT="$TF/repo"; SUP="$TF/supervisor"; A="$SUP/autopi"
 UNITS="$A/units.json"; WORKERS="$A/workers.json"; LOG="$A/scheduler.log"
