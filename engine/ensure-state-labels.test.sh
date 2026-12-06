@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # ensure_state_labels creates only the state labels the label list says are missing,
-# and creates nothing when the list read itself failed (#1038: a failed list made
-# triage, the issue loop and the scheduler create all 16 labels blind, 16 failed
-# GraphQL calls each time, while GitHub's API was already rate-limited).
+# and creates nothing when the list read itself failed.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"

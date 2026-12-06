@@ -105,8 +105,6 @@ run_release() {
 rc=0; "$p/hf-release.sh" 1 || rc=$?
 [[ "$rc" == 2 ]] || fail "usage failure exit was $rc; expected 2"
 
-# The caller has no ZF_UNIT_PREFIX. The host's VectA batch appears in a padded
-# systemctl row for two polls; the detached hf-release gate is not a blocker.
 reset_case
 run_release 0 HF_RELEASE_BATCH_WAIT_SECONDS=2 HF_RELEASE_TEST_SLEEP=instant \
   HF_RELEASE_SYSTEMCTL_MODE=active-two HF_RELEASE_SYSTEMD_RUN_MODE=success
