@@ -97,6 +97,96 @@ fi
 candidate_version=$(dirname -- "$(readlink -e "$agent/engine-live")")
 grep -Fqx "zenoforge_sha=$engine_sha" "$candidate_version/BUILD-INFO" || { echo 'FAIL: candidate deploy environment did not allow the engine flip' >&2; exit 1; }
 
+sync_repo="$engine_repo"
+sync_home="$tmp/downstream-home"
+sync_log="$tmp/downstream-claude.calls"
+sync_matt_one=1111111111111111111111111111111111111111
+sync_pstack_one=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+sync_matt_two=2222222222222222222222222222222222222222
+sync_pstack_two=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+mkdir -p "$sync_repo/tools" "$sync_repo/.agents/skills/shared" \
+  "$sync_repo/engine/vendor/pstack/skills/pstack-shared" "$sync_repo/engine/vendor/ub-mode" \
+  "$tmp/bin" "$sync_home"
+cp "$here/../tools/sync-downstream-skills.sh" "$sync_repo/tools/"
+printf '{"commit":"%s","files":["shared/SKILL.md"]}\n' "$sync_matt_one" > "$sync_repo/.agents/matt-skills.manifest.json"
+printf '%s\n' "$sync_matt_one" > "$sync_repo/.agents/skills/shared/SKILL.md"
+printf 'sha: %s\n' "$sync_pstack_one" > "$sync_repo/engine/vendor/pstack/UPSTREAM"
+printf '{"name":"pstack","version":"0.1.0"}\n' > "$sync_repo/engine/vendor/pstack/plugin.json"
+printf '%s\n' "$sync_pstack_one" > "$sync_repo/engine/vendor/pstack/skills/pstack-shared/SKILL.md"
+printf '%s\n' '---' 'name: ub-mode' '---' > "$sync_repo/engine/vendor/ub-mode/SKILL.md"
+git -C "$sync_repo" add engine .agents tools
+git -C "$sync_repo" commit -qm 'fixture downstream skill release one'
+sync_engine_one=$(git -C "$sync_repo" rev-parse HEAD)
+cat > "$tmp/bin/claude" <<'CLAUDE'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$ZF_CLAUDE_LOG"
+[[ "${CLAUDE_FAIL:-0}" != 1 ]] || exit 1
+if [[ "$*" == 'plugin list --json' ]]; then
+  printf '[{"id":"matt-skills@zenoforge-shared"},{"id":"pstack@zenoforge-shared"}]\n'
+fi
+CLAUDE
+chmod +x "$tmp/bin/claude"
+export ZF_CLAUDE_LOG="$sync_log"
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_RUNNER_USER=unit-runner\nZF_CI_SUITES_LANE=unit-suites\n' > "$agent/engine.env"
+if ! env PATH="$tmp/bin:$PATH" HOME="$sync_home" AGENT_HOME="$agent" \
+  CLAUDE_CONFIG_DIR="$sync_home/.claude" CODEX_HOME="$sync_home/.codex" XDG_DATA_HOME="$sync_home/.local/share" \
+  ZF_BUILD_ENGINE="$sync_engine_one" ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$sync_repo" ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/downstream-one.out" 2>&1; then
+  cat "$tmp/downstream-one.out" >&2
+  echo 'FAIL: live pin did not complete with downstream skills synced' >&2
+  exit 1
+fi
+sync_release_one=$(readlink -e "$agent/engine-live")
+[[ "$(cat "$sync_home/.codex/skills/shared/SKILL.md")" == "$sync_matt_one" ]] \
+  || { echo 'FAIL: synced skill does not come from the selected pin' >&2; exit 1; }
+[[ "$(jq -r '.version' "$sync_home/.local/share/zenoforge/claude-marketplace/plugins/matt-skills/.claude-plugin/plugin.json")" == "$sync_matt_one" ]] \
+  || { echo 'FAIL: synced Matt plugin version does not match the selected pin' >&2; exit 1; }
+[[ "$(jq -r '.version' "$sync_home/.local/share/zenoforge/claude-marketplace/plugins/pstack/.claude-plugin/plugin.json")" == "$sync_pstack_one" ]] \
+  || { echo 'FAIL: synced pstack plugin version does not match the selected pin' >&2; exit 1; }
+[[ "$(grep -c '^plugin marketplace add ' "$sync_log")" == 1 ]] || { echo 'FAIL: downstream sync did not run exactly once after the flip' >&2; exit 1; }
+
+printf '{"commit":"%s","files":["shared/SKILL.md"]}\n' "$sync_matt_two" > "$sync_repo/.agents/matt-skills.manifest.json"
+printf '%s\n' "$sync_matt_two" > "$sync_repo/.agents/skills/shared/SKILL.md"
+printf 'sha: %s\n' "$sync_pstack_two" > "$sync_repo/engine/vendor/pstack/UPSTREAM"
+printf '%s\n' "$sync_pstack_two" > "$sync_repo/engine/vendor/pstack/skills/pstack-shared/SKILL.md"
+git -C "$sync_repo" add engine .agents
+git -C "$sync_repo" commit -qm 'fixture downstream skill release two'
+sync_engine_two=$(git -C "$sync_repo" rev-parse HEAD)
+if ! env PATH="$tmp/bin:$PATH" HOME="$sync_home" AGENT_HOME="$agent" \
+  CLAUDE_CONFIG_DIR="$sync_home/.claude" CODEX_HOME="$sync_home/.codex" XDG_DATA_HOME="$sync_home/.local/share" \
+  CLAUDE_FAIL=1 ZF_BUILD_ENGINE="$sync_engine_two" ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$sync_repo" ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/downstream-failure.out" 2>&1; then
+  cat "$tmp/downstream-failure.out" >&2
+  echo 'FAIL: downstream sync failure failed the live pin flip' >&2
+  exit 1
+fi
+[[ "$(readlink -e "$agent/engine-live")" != "$sync_release_one" ]] \
+  || { echo 'FAIL: downstream sync failure reverted the live pin' >&2; exit 1; }
+[[ "$(cat "$sync_home/.codex/skills/shared/SKILL.md")" == "$sync_matt_two" ]] \
+  || { echo 'FAIL: synced skill did not follow the second selected pin' >&2; exit 1; }
+[[ "$(jq -r '.version' "$sync_home/.local/share/zenoforge/claude-marketplace/plugins/matt-skills/.claude-plugin/plugin.json")" == "$sync_matt_two" ]] \
+  || { echo 'FAIL: second Matt plugin version does not match the selected pin' >&2; exit 1; }
+[[ "$(jq -r '.version' "$sync_home/.local/share/zenoforge/claude-marketplace/plugins/pstack/.claude-plugin/plugin.json")" == "$sync_pstack_two" ]] \
+  || { echo 'FAIL: second pstack plugin version does not match the selected pin' >&2; exit 1; }
+[[ "$(grep -c 'warning:' "$tmp/downstream-failure.out")" == 1 ]] \
+  || { echo 'FAIL: downstream sync failure did not print exactly one warning' >&2; exit 1; }
+grep -Fqx 'engine-sync: warning: downstream skill sync failed after pin flip' "$tmp/downstream-failure.out" \
+  || { echo 'FAIL: downstream sync failure warning was not clear' >&2; exit 1; }
+[[ "$(grep -c '^plugin marketplace add ' "$sync_log")" == 2 ]] || { echo 'FAIL: downstream sync did not run once per pin flip' >&2; exit 1; }
+if ! env PATH="$tmp/bin:$PATH" HOME="$sync_home" AGENT_HOME="$agent" \
+  CLAUDE_CONFIG_DIR="$sync_home/.claude" CODEX_HOME="$sync_home/.codex" XDG_DATA_HOME="$sync_home/.local/share" \
+  CLAUDE_FAIL=1 ZF_BUILD_ENGINE="$sync_engine_two" ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$sync_repo" ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/downstream-noop.out" 2>&1; then
+  cat "$tmp/downstream-noop.out" >&2
+  echo 'FAIL: converging the selected pin a second time failed' >&2
+  exit 1
+fi
+[[ "$(grep -c '^plugin marketplace add ' "$sync_log")" == 2 ]] || { echo 'FAIL: an unchanged pin triggered another downstream sync' >&2; exit 1; }
+
 release_repo="$tmp/release-repo"
 release_root="$tmp/engine-releases"
 release_artifact=''

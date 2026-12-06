@@ -8,6 +8,12 @@ source "$engine_dir/engine/mac-autopilot/scheduler.d/core.sh"
 source "$engine_dir/engine/mac-autopilot/scheduler.d/locks-views.sh"
 
 fail() { echo "feature-map-maintain.test.sh: $*" >&2; exit 1; }
+assert_no_builtin_verification_skill_dir() {
+  local prompt_file="$1"
+  if grep -Fq '.agents/skills/verify-' "$prompt_file"; then
+    fail "prompt retained a built-in verification-skill directory: $prompt_file"
+  fi
+}
 fixture="$test_env_root/feature-map-maintain"
 repo="$fixture/repo"
 export ZF_REPO_DIR="$repo" ZF_CONFIG_ROOT="$repo/.zenoforge" ZF_ENGINE_DIR="$engine_dir/engine"
@@ -106,9 +112,7 @@ grep -Fq 'feature_map_maintenance_schedule' "$engine_dir/engine/mac-autopilot/sc
   || fail 'full scheduler views do not schedule the maintenance pass'
 grep -Fq '{{FEATURE_MAP_SKILL_DIR}}/SKILL.md' "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md" \
   || fail 'engine-side maintenance prompt does not mark its configured skill path'
-if grep -Fq '.agents/skills/verify-vecta' "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md"; then
-  fail 'engine-side maintenance prompt still uses a built-in project skill path'
-fi
+assert_no_builtin_verification_skill_dir "$engine_dir/engine/mac-autopilot/feature-map-maintain.prompt.md"
 echo 'feature-map-maintain scheduling: wired'
 
 schedule_runtime="$fixture/runtime"
@@ -142,9 +146,7 @@ grep -Fq "Only edit \`.agents/skills/feature-map-check\` and verified selector f
 if grep -Fq '{{FEATURE_MAP_SKILL_DIR}}' "$generated_prompt"; then
   fail 'generated prompt retained an unresolved skill-directory placeholder'
 fi
-if grep -Fq '.agents/skills/verify-vecta' "$generated_prompt"; then
-  fail 'generated prompt retained the built-in project-specific skill directory'
-fi
+assert_no_builtin_verification_skill_dir "$generated_prompt"
 [[ "$(cat "$schedule_log.1")" == 'completed worker output exceeds the configured limit' ]] \
   || fail 'completed oversized worker output was not rotated into the single .1 generation'
 [[ "$(cat "$schedule_log")" == 'fresh worker output' ]] \
