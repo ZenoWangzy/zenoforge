@@ -3,6 +3,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$script_dir/../config.sh"
 tmp="$test_env_root"
 target_root="$tmp/target/.zenoforge"
 pack_dir="$tmp/pack"
@@ -35,8 +36,9 @@ chmod +x "$bin_dir/ssh"
 export TEST_SSH_CALLS="$tmp/ssh-calls" TEST_REMOTE_INPUT="$tmp/remote-input"
 
 paused_home="$tmp/paused-home"
-mkdir -p "$paused_home/.vecta-agent"
-touch "$paused_home/.vecta-agent/demo-ledger.paused"
+pause_marker_dir="$paused_home/.$DEMO_LEDGER_PAUSE_MARKER_DIR_DEFAULT"
+mkdir -p "$pause_marker_dir"
+touch "$pause_marker_dir/demo-ledger.paused"
 pause_output="$(HOME="$paused_home" ZF_CONFIG_ROOT="$target_root" ZF_PACK_DIR="$pack_dir" ZF_REPO_DIR="$repo_dir" \
   AGENT_HOME="$tmp/agent-home" PATH="$bin_dir:$PATH" bash "$script_dir/demo-ledger-daily.sh" 2>&1)"
 grep -Fq 'skip: daily ledger generation is paused' <<< "$pause_output" || {
