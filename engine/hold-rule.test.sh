@@ -113,7 +113,7 @@ EOT
   }
   for pair in supervisor:production-access supervisor:guarded-recut-repeat supervisor:manual head:manual; do allow_case "${pair%%:*}" "${pair#*:}" 9 released; done
   for pair in supervisor:production-access head:manual; do allow_case "${pair%%:*}" "${pair#*:}" 10 refused; done
-  for pair in founder:manual unknown:production-access supervisor:external-deliverable head:production-access vecta-aa:manual supervisor-inbox:supervisor-inbox; do allow_case "${pair%%:*}" "${pair#*:}" 9 foreign; done
+  for pair in founder:manual unknown:production-access supervisor:external-deliverable head:production-access fixture-aa:manual supervisor-inbox:supervisor-inbox; do allow_case "${pair%%:*}" "${pair#*:}" 9 foreign; done
   # scheduler-stop-loss: today's path, the fixture scheduler releases the hold and no ruling record or state_requeue is written.
   : > "$release_calls"
   printf '%s\n' '{"state":"on-hold","hold":{"holder":"scheduler-stop-loss","kind":"conclusion","created_at":"before"},"recut_children":[]}' > "$AGENT_HOME/state/7.json"
