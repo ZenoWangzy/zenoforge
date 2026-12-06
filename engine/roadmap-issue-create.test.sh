@@ -419,13 +419,15 @@ FAKE_LINK_FAIL=0 FAKE_FULL_EPIC=''
 export ZF_ROADMAP_TREE_CACHE_FILE FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS FAKE_LINK_FAIL FAKE_FULL_EPIC
 
 assert_path_create() {
-  local name="$1" repo="$2" body="$3" expected="$4" rc body_option=--body-file body_value="$test_tmp/path-body.md"
+  local name="$1" repo="$2" body="$3" expected="$4" rc
+  local title='Unrelated follow-up' body_option=--body-file body_value="$test_tmp/path-body.md"
   shift 4
   if [[ "${1:-}" == --inline-body ]]; then body_option=--body; body_value="$body"; shift; fi
+  if [[ "${1:-}" == --title ]]; then title="$2"; shift 2; fi
   : > "$FAKE_GH_LOG"
   printf '%s\n' "$body" > "$test_tmp/path-body.md"
-  if ZF_REPO="$repo" ZF_REPO_DIR="$path_repo" bash "$SCRIPT_DIR/roadmap-issue-create.sh" \
-    gh issue create --repo "$repo" --title 'Unrelated follow-up' "$body_option" "$body_value" "$@" \
+  if FAKE_ISSUE_TITLE="$title" ZF_REPO="$repo" ZF_REPO_DIR="$path_repo" bash "$SCRIPT_DIR/roadmap-issue-create.sh" \
+    gh issue create --repo "$repo" --title "$title" "$body_option" "$body_value" "$@" \
     > "$test_tmp/path-create.stdout" 2> "$test_tmp/path-create.stderr"; then
     rc=0
   else
@@ -460,7 +462,8 @@ assert_path_create 'ready ticket with only an external path is refused' ZenoWang
 assert_eq 'ready ticket refusal names its external path' true \
   "$(grep -Fq '.agents/skills/web-advisor-provider/ask.cjs' "$test_tmp/path-create.stderr" && echo true || echo false)"
 assert_path_create 'ready ticket with the extensionless engine worker path is accepted' ZenoWangzy/zenoforge \
-  $'## Paths\n- engine/bin/worker' 0 --label ready-for-agent
+  $'## What to build\nValidate the engine worker path.\n\n## Paths\n- engine/bin/worker\n\n## Acceptance criteria\n- [ ] The existing extensionless worker path is accepted.' \
+  0 --title 'Domain pack worker path' --label ready-for-agent
 assert_path_create 'other repositories retain existing behavior' example-maintainer/example-repo "Update $host_path." 0
 
 nomatch_issue='{"number":99300,"title":"Fresh cleanup request","body":"","labels":[{"name":"needs-info"}]}'
