@@ -20,7 +20,13 @@ _luna_gate_env_mtime="${_luna_gate_env_mtime:-}"
 luna_reload_gate_env() {
   local env_file="${LUNA_ENV_FILE:-$LUNA_GATE_HOME/engine.env}" file_mtime line name
   local -a env_lines=()
-  [[ -f "$env_file" && -r "$env_file" ]] || return 0
+  if [[ ! -f "$env_file" || ! -r "$env_file" ]]; then
+    if [[ -n "$_luna_gate_env_mtime" ]]; then
+      unset LUNA_ADMIT_AVAIL_MB LUNA_ADMIT_AVAIL_UNTIL LUNA_ADMIT_PACE_S
+    fi
+    _luna_gate_env_mtime=""
+    return 0
+  fi
   file_mtime=$(stat -c '%y' -- "$env_file" 2>/dev/null) || return 0
   [[ -n "$file_mtime" && "$file_mtime" != "$_luna_gate_env_mtime" ]] || return 0
   mapfile -t env_lines < "$env_file" 2>/dev/null || return 0

@@ -663,6 +663,8 @@ else
   printf 'PASS a raised admission floor with a future UNTIL is applied\n'
 fi
 rm -f -- "$LUNA_GATE_HOME/engine.env"
+luna_reload_gate_env
+LUNA_ADMIT_AVAIL_MB=4000 LUNA_ADMIT_PACE_S=0
 
 LUNA_ADMIT_AVAIL_UNTIL="$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)"
 if box_has_room 0 luna 2>"$root/expired-floor.log"; then
@@ -711,6 +713,15 @@ if [[ "${LUNA_ADMIT_AVAIL_MB:-}" == 4000 && "${LUNA_ADMIT_AVAIL_UNTIL:-}" == "$f
   printf 'PASS gate env reload applies configured floor and pace keys\n'
 else
   printf 'FAIL gate env reload did not apply floor and pace keys\n'
+  failures=$((failures + 1))
+fi
+rm -f -- "$LUNA_GATE_HOME/engine.env"
+luna_reload_gate_env
+luna_admission_floor_mb
+if [[ ! -v LUNA_ADMIT_AVAIL_MB && ! -v LUNA_ADMIT_AVAIL_UNTIL && ! -v LUNA_ADMIT_PACE_S && "$LUNA_ADMISSION_FLOOR_MB" == 3328 ]]; then
+  printf 'PASS deleting engine.env clears its floor, expiry and pace keys\n'
+else
+  printf 'FAIL deleting engine.env kept gate settings: floor=%s pace=%s\n' "$LUNA_ADMISSION_FLOOR_MB" "${LUNA_ADMIT_PACE_S:-unset}"
   failures=$((failures + 1))
 fi
 printf '\n' > "$LUNA_GATE_HOME/engine.env"

@@ -488,11 +488,7 @@ higher_priority_waiting() { # priority → sets waiter and age; always drops sta
 }
 declare -gA TICK_PRIORITY_ADMISSION_CACHE=()
 priority_admission_has_room() {
-  local priority="$1" age="$2" backend="${3:-}" mode="${4:-probe}" result cache_key
-  if [[ "$mode" == reserve ]]; then
-    LUNA_PRIORITY="$priority" box_has_room "$age" "$backend" "" probe
-    return $?
-  fi
+  local priority="$1" age="$2" backend="${3:-}" result cache_key
   if [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" != true ]]; then
     LUNA_PRIORITY="$priority" box_has_room "$age" "$backend" "" probe
     return $?
