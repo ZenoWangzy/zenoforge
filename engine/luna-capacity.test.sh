@@ -20,8 +20,8 @@ export LUNA_PROC_PSI_MEMORY="$root/proc/pressure/memory"
 export LUNA_PROC_UPTIME="$root/proc/uptime"
 export LUNA_RUNS_HARD_CAP=10 LUNA_MIN=1 LUNA_MAX=10
 export LUNA_ADMIT_AVAIL_MB=3328 LUNA_WORKER_PEAK_MB=1200 LUNA_ADMIT_PACE_S=0
-export LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0
-unset LUNA_PRIORITY LUNA_MEM_HIGH AGENT_WORKER_MEM_HIGH WORKER_CPU_PER_RUN WORKER_CPU_PER_RUN_EST WORKER_CPU_FLOOR
+export LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0 LUNA_CPU_SAMPLE_TTL=999
+unset LUNA_PRIORITY LUNA_MEM_HIGH LUNA_ADMIT_AVAIL_UNTIL AGENT_WORKER_MEM_HIGH WORKER_CPU_PER_RUN WORKER_CPU_PER_RUN_EST WORKER_CPU_FLOOR
 mkdir -p "$LUNA_SLOTS"
 source "$engine/bin/luna-capacity.sh"
 
@@ -493,6 +493,7 @@ for n in 1 2 3 4 5 6 7 8 9 10; do record_peak luna "luna-p90-$n" 1000; done
 make_n_scopes 0
 unset LUNA_PRIORITY
 LUNA_WORKER_PEAK_MB=1200 LUNA_ADMIT_AVAIL_MB=4000 LUNA_MIN=1 LUNA_MAX=10 LUNA_RUNS_HARD_CAP=10
+LUNA_ADMIT_AVAIL_UNTIL="$(date -u -d '1 hour' +%Y-%m-%dT%H:%M:%SZ)"
 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0
 printf 'max 100000\n' > "$root/cgroup/zf.slice/cpu.max"
 printf '10737418240\n' > "$worker_slice/memory.high"
@@ -519,6 +520,7 @@ else
   failures=$((failures + 1))
 fi
 make_n_scopes 0
+unset LUNA_ADMIT_AVAIL_UNTIL
 
 rm -f -- "$store"
 for mb in 300 400 500 500 500 600 700 900 1353 1400; do record_peak luna "luna-oc-$mb" "$mb"; done
@@ -627,6 +629,58 @@ else
 fi
 
 LUNA_ADMIT_PACE_S=0
+future_until="$(date -u -d '1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+printf 'LUNA_ADMIT_AVAIL_MB=4000\nLUNA_ADMIT_AVAIL_UNTIL=%s\n' "$future_until" > "$LUNA_GATE_HOME/engine.env"
+unset LUNA_ADMIT_AVAIL_UNTIL
+printf 'MemAvailable: 4096000 kB\n' > "$root/proc/meminfo"
+if box_has_room 0 luna 2>"$root/future-floor.log"; then
+  printf 'FAIL a raised admission floor with a future UNTIL was not applied\n'
+  failures=$((failures + 1))
+else
+  printf 'PASS a raised admission floor with a future UNTIL is applied\n'
+fi
+rm -f -- "$LUNA_GATE_HOME/engine.env"
+
+LUNA_ADMIT_AVAIL_UNTIL="$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)"
+if box_has_room 0 luna 2>"$root/expired-floor.log"; then
+  if [[ "$(wc -l < "$root/expired-floor.log")" == 1 && "$(cat "$root/expired-floor.log")" == *'4000MB'* ]]; then
+    printf 'PASS an expired raised admission floor falls back and logs its value\n'
+  else
+    printf 'FAIL an expired raised admission floor did not log one line naming its value\n'
+    failures=$((failures + 1))
+  fi
+else
+  printf 'FAIL an expired raised admission floor did not fall back to the default: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+
+unset LUNA_ADMIT_AVAIL_UNTIL
+if box_has_room 0 luna 2>"$root/missing-floor-until.log"; then
+  if [[ "$(wc -l < "$root/missing-floor-until.log")" == 1 && "$(cat "$root/missing-floor-until.log")" == *'4000MB'* ]]; then
+    printf 'PASS a raised admission floor without UNTIL falls back and logs its value\n'
+  else
+    printf 'FAIL a raised admission floor without UNTIL did not log one line naming its value\n'
+    failures=$((failures + 1))
+  fi
+else
+  printf 'FAIL a raised admission floor without UNTIL did not fall back to the default: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+
+LUNA_ADMIT_AVAIL_MB=3000
+if box_has_room 0 luna 2>"$root/default-floor.log"; then
+  if [[ ! -s "$root/default-floor.log" ]]; then
+    printf 'PASS an at-or-below-default admission floor needs no UNTIL\n'
+  else
+    printf 'FAIL an at-or-below-default admission floor logged an expiry\n'
+    failures=$((failures + 1))
+  fi
+else
+  printf 'FAIL an at-or-below-default admission floor without UNTIL was refused: %s\n' "$BOX_ROOM_WHY"
+  failures=$((failures + 1))
+fi
+LUNA_ADMIT_AVAIL_MB=3328
+
 worker_peak_mb() {
   printf '512 set\n'
   printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=12 avg60=0 avg300=0 total=0\n' > "$LUNA_PROC_PSI_MEMORY"
