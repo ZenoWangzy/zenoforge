@@ -1,5 +1,6 @@
 worker_write_guard_check_redirection() {
   local command="$1" regex='(&>>|&>|>>|>\||<>|>)[[:space:]]*("[^"]*"|"\$\([^)]*\)"|'\''[^'\'']*'\''|[^[:space:]]+)' parameter_regex='\$\{([A-Za-z_][A-Za-z0-9_]*)(:-|-|%%|%|##|#)([^}]*)\}' target matched name replacement root char operator fallback
+  shift
   if [[ "$command" =~ ^[[:space:]]*(if[[:space:]]+)?\[\[ ]]; then command="${command#*]]}"; fi
   while [[ "$command" =~ $regex ]]; do
     target="${BASH_REMATCH[2]}"
@@ -58,13 +59,13 @@ worker_write_guard_check_redirection() {
   done
 }
 
-worker_write_guard_check_redirection "$BASH_COMMAND"
-trap '[[ "${FUNCNAME[0]:-}" == worker_write_guard_check_redirection ]] || worker_write_guard_check_redirection "$BASH_COMMAND"' DEBUG
+worker_write_guard_check_redirection "$BASH_COMMAND" "$@"
+trap '[[ "${FUNCNAME[0]:-}" == worker_write_guard_check_redirection ]] || worker_write_guard_check_redirection "$BASH_COMMAND" "$@"' DEBUG
 set -o functrace
 if [[ -n "${ZF_WORKER_WRITE_GUARD_PREVIOUS_BASH_ENV:-}" \
   && -r "$ZF_WORKER_WRITE_GUARD_PREVIOUS_BASH_ENV" \
   && "$ZF_WORKER_WRITE_GUARD_PREVIOUS_BASH_ENV" != "${BASH_ENV:-}" ]]; then
   source "$ZF_WORKER_WRITE_GUARD_PREVIOUS_BASH_ENV"
-  trap '[[ "${FUNCNAME[0]:-}" == worker_write_guard_check_redirection ]] || worker_write_guard_check_redirection "$BASH_COMMAND"' DEBUG
+  trap '[[ "${FUNCNAME[0]:-}" == worker_write_guard_check_redirection ]] || worker_write_guard_check_redirection "$BASH_COMMAND" "$@"' DEBUG
 fi
 [[ "${ZF_WORKER_WRITE_GUARD_POSIX_SH:-0}" != 1 ]] || set -o posix
