@@ -103,7 +103,7 @@ merge_lane_worker_execute() {
   fi
   source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/redact-secrets.sh" 2>/dev/null \
     && merge_error="$(set -o pipefail; redact_secret_text "$merge_error" | tr '\t' ' ' | sed -E 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig; s/gh[pousr]_[[:alnum:]_]+|github_pat_[[:alnum:]_]+/[REDACTED]/g')" || merge_error='[redaction failed]'
-  merge_lane_record_refusal "$id" "$pr" "$merge_error"
+  merge_lane_record_refusal "$id" "$pr" "$merge_error" "$approved"
   merge_lane_pin_update "$pr" "$approved" "$pin_status"
   return 1
 }

@@ -33,17 +33,53 @@ merge_lane_refusal_class() {
   printf 'other\n'
 }
 
+merge_lane_refusal_moved_head() {
+  local text="$1" line
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^refuse:merge:head-moved:([0-9a-f]{40,64})([[:space:]]|$) ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+      return
+    fi
+  done <<< "$text"
+}
+
 merge_lane_record_refusal() {
-  local id="$1" pr="$2" text="$3" class summary update
+  local id="$1" pr="$2" text="$3" head="${4:-}" class summary update attempts=0 retry_attempt=0 retry_limit=3 note moved_head
   class="$(merge_lane_refusal_class "$text")"
   summary="$(merge_lane_refusal_summary "$text")"
-  update="$(hist merge-refused "class=$class")"
-  if [[ "$class" == fix ]]; then
+  moved_head="$(merge_lane_refusal_moved_head "$text")"
+  [[ "$head" =~ $SHA_RE ]] || head="$(unit_field "$id" '.approved_sha // empty')"
+  [[ "$head" =~ $SHA_RE ]] || head="$moved_head"
+  update="$(hist merge-refused "class=$class") | .history[-1].class=$(js "$class")"
+  [[ ! "$head" =~ $SHA_RE ]] || update+=" | .history[-1].head=$(js "$head")"
+  if [[ "$moved_head" =~ $SHA_RE && "$moved_head" == "$head" ]]; then
+    note="The approved PR head moved during merge admission; wait for a new head and review."
+    update+=" | .history[-1].cause=\"head-moved\" | if .stage == \"ready-to-merge\" and .approved_sha == $(js "$head") then .approved_sha=null | .stage=\"parked\" | .parked_reason=\"merge-head-moved\" | .unpark_condition=\"the PR head changes\" | .parked_from_stage=\"rereview-pending\" | .stop_loss_park_head=$(js "$head") | .note=$(js "$note") else . end"
+  elif [[ "$class" == fix ]]; then
     update+=" | .approved_sha=null | .repair_hint=$(js "Merge lane refusal requires a fix: $summary. Repair the stated cause on this existing PR branch, push the fix, and let PR CI validate the new head.") | .stage=\"repair-pending\""
+  elif [[ "$class" == transient && "$head" =~ $SHA_RE ]]; then
+    attempts="$(unit_field "$id" "[(.history // [])[] | select(.stage == \"merge-refused\" and .class == \"transient\" and .head == $(js "$head"))] | length")"
+    [[ "$attempts" =~ ^[0-9]+$ ]] || attempts=0
+    retry_attempt=$((attempts + 1))
+    note="Transient merge refusal after $retry_attempt attempts: $summary"
+    update+=" | .history[-1].retry_attempt=$retry_attempt | .history[-1].retry_limit=$retry_limit | .history[-1].retry_reason=$(js "$summary")"
+    if (( retry_attempt >= retry_limit )); then
+      update+=" | if .stage == \"ready-to-merge\" and .approved_sha == $(js "$head") then .stage=\"parked\" | .parked_reason=\"merge-transient-exhausted\" | .unpark_condition=\"the PR head changes\" | .parked_from_stage=\"ready-to-merge\" | .stop_loss_park_head=$(js "$head") | .note=$(js "$note") else . end"
+    fi
   fi
   say "merge skipped PR#$pr (synchronous squash merge failed: $summary; class=$class)"
   set_unit "$id" "$update" || return $?
-  [[ "$class" != fix ]] || say "merge refusal PR#$pr class=fix -> repair-pending"
+  if [[ "$class" == fix ]]; then
+    say "merge refusal PR#$pr class=fix -> repair-pending"
+  elif [[ "$moved_head" =~ $SHA_RE && "$moved_head" == "$head" ]]; then
+    say "merge refusal PR#$pr class=transient cause=head-moved -> parked until new head, then rereview"
+  elif [[ "$class" == transient && "$head" =~ $SHA_RE ]]; then
+    if (( retry_attempt >= retry_limit )); then
+      say "merge refusal PR#$pr class=transient attempts=$retry_attempt/$retry_limit -> parked until head changes"
+    else
+      say "merge refusal PR#$pr class=transient attempts=$retry_attempt/$retry_limit -> retry next pass"
+    fi
+  fi
 }
 
 merge_lane_pin_update() {
