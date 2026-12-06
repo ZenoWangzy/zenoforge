@@ -26,6 +26,10 @@ GH
 cat > "$FAKE_BIN/systemctl" <<'SYSTEMCTL'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$SYSTEMCTL_LOG"
+case "$*" in
+  *"--user is-enabled --quiet "*) ;;
+  *"--user is-enabled "*) printf 'enabled\n' ;;
+esac
 exit 0
 SYSTEMCTL
 chmod +x "$FAKE_BIN/gh" "$FAKE_BIN/systemctl"
