@@ -187,8 +187,6 @@ EOF
 : > "$ROOT_WRITE_LOG"
 ROUTE_TO_ADVISOR_CALLS=0
 ROUTE_TO_ADVISOR_FORCE=""
-# The pipeline-system risk-class case runs the real router: a stub here hid that the census
-# undid the advisor route every tick (1819, 2026-10-04).
 REAL_ROUTE_TO_ADVISOR="$(declare -f route_to_advisor)"
 route_to_advisor() {
   local n="$1" remove_label="${2:-ready-for-agent}"
@@ -1076,8 +1074,6 @@ assert_not_contains "an unreadable child does not label the umbrella released" \
 assert_eq "an unreadable child keeps the umbrella's recut children" true \
   "$(jq -r 'has("recut_children")' "$STATE_DIR/500062.json")"
 
-# A child closed as a duplicate delivered nothing; on 2026-10-04 child 2425 was closed as a duplicate
-# whose work "由 #1141 承担", and the auto-close then closed 1141 as completed with its work undone.
 cat > "$STATE_DIR/500048.json" <<'EOF'
 {"recut_children":[500049,500050]}
 EOF
@@ -1212,9 +1208,6 @@ assert_eq "60-ticket replay clears no-lane-consumer count" 0 \
 printf '60-ticket replay: no-lane-consumer 60 -> 0\n'
 
 
-# 2026-10-03, issue 1943: an undeliverable question routed a spent ticket to
-# the advisor before its attempts were reset. The admission gate saw 4/4,
-# conclude_run refused, and the failure aborted every later root for 15h.
 cat > "$TEST_HOME/spent-advisor-route.json" <<'EOF'
 {"number":500060,"state":"OPEN","labels":[{"name":"concluded"}],"author":{"login":"maintainer"},"blocking":{"nodes":[]}}
 EOF
@@ -1281,8 +1274,6 @@ assert_eq "root stays untouched for the next tick" ready-for-agent \
   "$(jq -r '.state' "$STATE_DIR/500090.json")"
 unset BLOCKER_ROOT_FAIL_REASON
 
-# 2026-10-04: the sweep took 300-530s per tick and starved implement for 8 hours. It stops at its budget
-# and resumes after the last root it reconciled, so the next ticks visit the rest.
 real_reconcile="$(declare -f reconcile_blocking_issue_root)"
 reconcile_blocking_issue_root() {
   SWEPT+="$(jq -r '.number' <<< "$1") "
