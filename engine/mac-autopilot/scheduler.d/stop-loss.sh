@@ -683,7 +683,7 @@ repair_path_routes_to_dagger_suite() {
   focused_map="$engine_dir/focused-test-paths.mjs"
   if [[ -f "$focused_map" ]] && command -v node >/dev/null 2>&1; then
     footprint="$(jqf -c '(.footprint // []) | map(select(type == "string"))' <<<"$unit")" || footprint='[]'
-    if routed="$(ZF_REPO_DIR="${ZF_REPO_DIR:-.}" node "$focused_map" --routes-to-dagger-suite "$footprint" 2>/dev/null)"; then
+    if routed="$(ZF_REPO_DIR="${ZF_REPO_DIR:-.}" node "$focused_map" --routes-to-dagger-suite 2>/dev/null <<<"$footprint")"; then
       [[ "$routed" == true ]]
       return
     fi

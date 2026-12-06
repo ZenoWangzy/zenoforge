@@ -913,11 +913,11 @@ export function intersectingFocusedTestPaths(branchChangedPaths, mainChangedPath
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [mode, oldBase, newMain] = process.argv.slice(2);
   if (mode === '--routes-to-dagger-suite') {
-    if (!oldBase || process.argv.length !== 4) {
-      console.error(`Usage: node ${process.argv[1]} --routes-to-dagger-suite FOOTPRINT_JSON`);
+    if (process.argv.length !== 3) {
+      console.error(`Usage: node ${process.argv[1]} --routes-to-dagger-suite < FOOTPRINT_JSON`);
       process.exit(2);
     }
-    const footprint = JSON.parse(oldBase);
+    const footprint = JSON.parse(readFileSync(0, 'utf8'));
     const repoRoot = process.env.ZF_REPO_DIR || process.cwd();
     const tracked = new Set(execFileSync('git', ['ls-files'], { encoding: 'utf8', cwd: repoRoot }).trim().split('\n').filter(Boolean));
     await new Promise((resolve) => process.stdout.write(`${routesToDaggerSuite(footprint, tracked, { cwd: repoRoot })}\n`, resolve));
