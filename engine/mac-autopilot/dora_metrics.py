@@ -184,7 +184,7 @@ def evaluate_standards(windows, standards):
 
 
 def _write_alerts(repo, standards, agent_home, now, stale):
-    if stale:
+    if stale or os.environ.get("MAC_AUTOPILOT_READ_ONLY") == "1":
         return
     path = os.path.join(agent_home, "logs", "head-watch.alerts")
     hour = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H")
