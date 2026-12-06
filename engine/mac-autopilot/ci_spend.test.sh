@@ -18,7 +18,10 @@ cat > "$a/fixture.json" <<JSON
  $(run 3 CI pull_request agent/b "$B1" 10:00 "feat: b"),
  $(run 4 CI pull_request agent/b "$B2" 11:00 "fix: b"),
  $(run 5 CI workflow_dispatch main "$A2" 11:30 "[skip ci] fix(agent): x"),
- $(run 6 CI push main "$B2" 11:40 "feat: merged")],
+ $(run 6 CI push main "$B2" 11:40 "feat: merged"),
+ {"id":7,"name":"public-text","event":"pull_request","head_branch":"agent/issue-3012",
+  "head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","status":"completed","conclusion":"startup_failure",
+  "run_attempt":1,"created_at":"2026-10-21T11:50:00Z","pull_requests":[{"number":3012}]}],
  "prs":[
   {"number":2,"additions":900,"deletions":200,"files":[
    {"path":"tests/parser.py","additions":300},
@@ -51,12 +54,15 @@ got="$(jq -c '[.total_min, .waste_min, .by_reason.superseded_unapproved, .by_rea
 [[ "$got" == '[127,47,10,5,32]' ]] || fail "classification wrong: $got ($out)"
 [[ "$(jq -r .waste_pct "$a/ci-spend.json")" == 37.0 ]] || fail "waste share wrong: $(jq -r .waste_pct "$a/ci-spend.json")"
 jq -e '.pr_failed_cancelled_pct > 23.6 and .pr_failed_cancelled_pct < 23.7' "$a/ci-spend.json" >/dev/null || fail "failed and cancelled PR runner share wrong: $(jq -r .pr_failed_cancelled_pct "$a/ci-spend.json")"
+grep -Fq 'PR-WORKFLOW-STARTUP-FAILURE reader=ci_spend.py run=7 attempt=1 event=pull_request workflow=public-text PRs=3012 head=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' "$a/alerts/node-health.md" \
+  || fail 'PR startup_failure alert did not name its reader and run'
 grep -Fxq '  success main CI 72min' <<<"$out" && grep -Fxq '  cancelled agent/a CI 5min' <<<"$out" || fail "breakdown rows wrong: $out"
 # 已完成 run 的 job 分钟进缓存，下一次采样不再取
 jq -e 'has("1") and has("6")' "$a/ci-spend-cache.json" >/dev/null || fail 'completed runs not cached'
 jq '.jobs = {}' "$a/fixture.json" > "$a/fixture2.json"
 python3 "$script_dir/ci_spend.py" --runtime "$a" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$a/fixture2.json" >/dev/null
 [[ "$(jq -r .total_min "$a/ci-spend.json")" == 127 ]] || fail 'cached job minutes not reused'
+[[ "$(grep -c 'PR-WORKFLOW-STARTUP-FAILURE run=7 attempt=1' "$a/alerts/node-health.md")" == 1 ]] || fail 'startup_failure alert was duplicated for the same run attempt'
 jq -e '.lines == {"2":1100,"3":900,"4":900} and .nontest_added == {"2":300,"3":900,"4":600}' "$a/pr-sizes.json" >/dev/null \
   || fail "fixture PR sizes or non-test additions wrong: $(cat "$a/pr-sizes.json" 2>/dev/null)"
 python3 - "$script_dir" <<'CHECK' || fail 'test-path classification changed'

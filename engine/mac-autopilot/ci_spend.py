@@ -312,8 +312,37 @@ def run_rows(raw):
                     "branch": r.get("head_branch") or "", "head": r.get("head_sha") or "",
                     "created": r.get("created_at") or "", "started": r.get("run_started_at") or "", "updated": r.get("updated_at") or "",
                     "status": r.get("status"), "conclusion": r.get("conclusion"),
+                    "attempt": r.get("run_attempt") if type(r.get("run_attempt")) is int and r["run_attempt"] > 0 else 1,
+                    "prs": sorted({p["number"] for p in r.get("pull_requests", [])
+                                   if isinstance(p, dict) and type(p.get("number")) is int and p["number"] > 0})
+                    if isinstance(r.get("pull_requests"), list) else [],
                     "skip_ci": ((r.get("head_commit") or {}).get("message") or "").startswith("[skip ci]")}
                    for r in raw), key=lambda r: r["created"], reverse=True)
+
+
+def write_pr_startup_failure_alerts(runtime, runs, now):
+    failures = [r for r in runs if r["event"] in PR_EVENTS and r["conclusion"] == "startup_failure"]
+    if not failures:
+        return
+    path = os.path.join(runtime, "alerts", "node-health.md")
+    try:
+        seen = open(path, errors="ignore").read()
+    except OSError:
+        seen = ""
+    lines = []
+    for run in failures:
+        key = f"run={run['id']} attempt={run['attempt']}"
+        if f"PR-WORKFLOW-STARTUP-FAILURE {key}" in seen:
+            continue
+        prs = ",".join(str(number) for number in run["prs"]) or "unknown"
+        workflow = run["name"].replace("\n", " ") or "unknown"
+        head = run["head"] if re.fullmatch(r"[0-9a-f]{40}", run["head"]) else "unknown"
+        lines.append(f"[{now:%Y-%m-%dT%H:%M:%SZ}] PR-WORKFLOW-STARTUP-FAILURE reader=ci_spend.py {key} "
+                     f"event={run['event']} workflow={workflow} PRs={prs} head={head}\n")
+    if lines:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as stream:
+            stream.writelines(lines)
 
 
 def main():
@@ -354,6 +383,7 @@ def main():
             engine_raw = [r for page in pages for r in page.get("workflow_runs", [])]
     runs = run_rows(raw)
     engine_runs = run_rows(engine_raw or [])
+    write_pr_startup_failure_alerts(a, runs, now)
     queue_path = os.path.join(a, "ci-queue-wait-cache.json")
     try:
         queue_cache = json.load(open(queue_path))

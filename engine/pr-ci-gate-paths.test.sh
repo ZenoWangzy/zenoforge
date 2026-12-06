@@ -75,8 +75,21 @@ for wf in clean-host-install engine-tests-macos public-text; do
   concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$file")"
   grep -Fq '  group: ${{ github.workflow }}-' <<< "$concurrency" \
     || fail "$wf must group runs by workflow"
-  grep -Fq "(github.event_name == 'push' && github.ref)" <<< "$concurrency" \
-    || fail "$wf must group main pushes by ref"
+  if [[ $wf == public-text ]]; then
+    grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$concurrency" \
+      || fail 'public-text must group each main push by SHA and pull requests by number'
+    grep -q '^  pull_request:$' "$file" || fail 'public-text must use the pull_request event'
+    if grep -q 'pull_request_target' "$file"; then fail 'public-text must not use pull_request_target'; fi
+    grep -Fq 'ref: ${{ github.event.pull_request.base.sha || github.sha }}' "$file" \
+      || fail 'public-text must load guard code from the base SHA'
+    grep -q "if: github.event_name == 'pull_request'" "$file" || fail 'public-text must fetch pull request head as data'
+    grep -Fq 'if [[ "$GITHUB_EVENT_NAME" == push ]]; then' "$file" \
+      && grep -Fq 'require_denylist+=(--require-denylist)' "$file" \
+      || fail 'public-text must require the denylist on pushes only'
+  else
+    grep -Fq "(github.event_name == 'push' && github.ref)" <<< "$concurrency" \
+      || fail "$wf must group main pushes by ref"
+  fi
   if [[ $wf == public-text ]]; then
     expected_cancel="startsWith(github.event_name, 'pull_request')"
   else
