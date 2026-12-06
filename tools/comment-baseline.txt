@@ -53,7 +53,6 @@
 32	engine/ci/pr-required-aggregate.mjs
 2	engine/closed-state-reconcile.test.sh
 8	engine/closing-keyword-gate.sh
-3	engine/closing-keyword-gate.test.sh
 5	engine/closing-keywords.sh
 5	engine/codex-missing-env.test.sh
 9	engine/codex-plugins-off-lint.test.sh
@@ -234,7 +233,7 @@
 6	engine/lib.d/model-not-found-cache.bash
 26	engine/lib.d/model-policy-fallback.sh
 38	engine/lib.d/model-policy.sh
-7	engine/lib.d/model-routing.sh
+5	engine/lib.d/model-routing.sh
 32	engine/lib.d/model-units.sh
 25	engine/lib.d/open-pr-collision.sh
 21	engine/lib.d/pipeline-system.sh
@@ -475,7 +474,7 @@
 15	engine/mac-autopilot/scheduler.d/park-label-sweep.sh
 12	engine/mac-autopilot/scheduler.d/pr-body.sh
 42	engine/mac-autopilot/scheduler.d/recut-reopen.sh
-43	engine/mac-autopilot/scheduler.d/recut-reopen.test.sh
+34	engine/mac-autopilot/scheduler.d/recut-reopen.test.sh
 22	engine/mac-autopilot/scheduler.d/refill-room.test.sh
 9	engine/mac-autopilot/scheduler.d/release-deps-station.sh
 12	engine/mac-autopilot/scheduler.d/release-deps-station.test.sh
@@ -500,7 +499,7 @@
 41	engine/mac-autopilot/scheduler.d/worker-command.sh
 3	engine/mac-autopilot/scheduler.d/worker-outcomes.sh
 1	engine/mac-autopilot/scheduler.d/worker-rc75.test.sh
-34	engine/mac-autopilot/scheduler.d/worker-scope.sh
+33	engine/mac-autopilot/scheduler.d/worker-scope.sh
 198	engine/mac-autopilot/scheduler.sh
 303	engine/mac-autopilot/scheduler.test.sh
 2	engine/mac-autopilot/self-check-main-sync.test.sh
@@ -627,7 +626,7 @@
 2	engine/pipeline-issue-upsert.test.sh
 1	engine/pipeline-suites-scope.mjs
 3	engine/pipeline-suites-scope.test.mjs
-12	engine/platform-env.sh
+11	engine/platform-env.sh
 17	engine/platform-env.test.sh
 9	engine/pr-ci-gate-paths.test.sh
 1	engine/pre-push-guard.sh
