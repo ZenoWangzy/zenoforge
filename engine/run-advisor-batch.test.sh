@@ -50,12 +50,15 @@ ADVISOR_BATCH_QUOTED_TEXT_CHARS_MAX=512
 eval "$(sed -n '/^advisor_batch_trim_prompt_comments() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 eval "$(sed -n '/^advisor_batch_trim_failure_evidence() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 eval "$(sed -n '/^advisor_batch_trim_prompt_state() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
-comment_fill="$(printf 'x%.0s' {1..5300})"
+comment_fill="$(printf 'x%.0s' {1..3800})"
 human_fill="$(printf 'h%.0s' {1..2000})"
 first_banner_fill="$(printf 's%.0s' {1..2200})"
 second_banner_fill="$(printf 's%.0s' {1..1600})"
+normal_fill="$(printf 'n%.0s' {1..22000})"
 raw_request="$tmp/raw-request.txt"
 trimmed_request="$tmp/trimmed-request.txt"
+outlier_blocks="$tmp/outlier-blocks.txt"
+: > "$outlier_blocks"
 PHASE=advisor
 REPO_DIR="$script_dir"
 INDEX_FRESHNESS_NOTE="refreshed immediately before this prompt was built; treat it as up to date"
@@ -63,67 +66,85 @@ advisor_batch_start_request "$raw_request" "$PHASE" "$REPO_DIR" "$REPO_DIR" \
   "$INDEX_FRESHNESS_NOTE" "$script_dir/prompts/advisor-batch.md" "$script_dir/prompts/advisor.md"
 advisor_batch_start_request "$trimmed_request" "$PHASE" "$REPO_DIR" "$REPO_DIR" \
   "$INDEX_FRESHNESS_NOTE" "$script_dir/prompts/advisor-batch.md" "$script_dir/prompts/advisor.md"
-for issue_number in 930101 930102; do
+for issue_number in 930101 930102 930103 930104 930105 930106 930107 930108 930109 930110 930111 930112; do
   raw_issue_file="$tmp/raw-issue-$issue_number.json"
   raw_state_file="$tmp/raw-state-$issue_number.json"
   trimmed_issue_file="$tmp/trimmed-issue-$issue_number.json"
   trimmed_state_file="$tmp/trimmed-state-$issue_number.json"
-  if [[ "$issue_number" == 930101 ]]; then
-    banner_count=30
-    banner_fill="$first_banner_fill"
+  if [[ "$issue_number" == 930101 || "$issue_number" == 930102 ]]; then
+    if [[ "$issue_number" == 930101 ]]; then
+      banner_count=30
+      banner_fill="$first_banner_fill"
+    else
+      banner_count=29
+      banner_fill="$second_banner_fill"
+    fi
+    brief="CURRENT_BRIEF_$issue_number"
+    for ((banner_index = 0; banner_index < banner_count; banner_index++)); do
+      brief+=$'\n---\n\nSUPERSEDED_BANNER_'
+      brief+="$issue_number"
+      brief+="$banner_fill"
+    done
+    jq -nc --argjson n "$issue_number" --arg bot "$BOT_DISCLAIMER" \
+      --arg fill "$comment_fill" --arg human "$human_fill" '
+      {
+        number: $n,
+        title: ("payload issue " + ($n | tostring)),
+        body: ("BODY_" + ($n | tostring)),
+        author: {login: "fixture-reporter"},
+        createdAt: "2026-11-30T00:00:00Z",
+        state: "OPEN",
+        labels: [{name: "needs-advisor"}, {name: "priority:p1"}],
+        comments: (
+          [range(0; 90) as $i | {
+            body: ($bot + "\n\n" + $fill + "BOT_TAIL_" + ($i | tostring)),
+            author: {login: "zenoforge[bot]"},
+          createdAt: "2026-11-29T00:00:00Z"
+          }]
+          + [{
+            body: ("HUMAN_HEAD_" + $human + "HUMAN_TAIL"),
+            author: {login: "fixture-reporter"},
+            createdAt: "2026-11-30T00:00:00Z",
+            url: "https://example.invalid/comment/human"
+          }]
+        )
+      }' > "$raw_issue_file"
+    jq -nc --argjson n "$issue_number" --arg brief "$brief" '
+      {
+        state: "needs-advisor",
+        risk_class: "P1",
+        level: "L1",
+        brief_md: $brief,
+        expected_packages: ["engine/example"],
+        required_test_paths: ["engine/example.test.sh"],
+        advisor_decision: "CURRENT_DECISION",
+        model_policy: {
+          unit: "run-implement",
+          step: "advisor",
+          failure: {reason: ("CURRENT_FAILURE_" + ($n | tostring))},
+          history: ["SUPERSEDED_FAILURE"]
+        },
+        private_metadata: "DROP_FROM_PROMPT"
+      }' > "$raw_state_file"
   else
-    banner_count=29
-    banner_fill="$second_banner_fill"
+    jq -nc --argjson n "$issue_number" --arg fill "$normal_fill" '
+      {
+        number: $n,
+        title: ("normal issue " + ($n | tostring)),
+        body: ("NORMAL_BODY_" + ($n | tostring) + $fill),
+        author: {login: "fixture-reporter"},
+        createdAt: "2026-11-30T00:00:00Z",
+        state: "OPEN",
+        labels: [{name: "needs-advisor"}],
+        comments: []
+      }' > "$raw_issue_file"
+    jq -nc '{state:"needs-advisor",risk_class:"P1",level:"L1"}' > "$raw_state_file"
   fi
-  brief="CURRENT_BRIEF_$issue_number"
-  for ((banner_index = 0; banner_index < banner_count; banner_index++)); do
-    brief+=$'\n---\n\nSUPERSEDED_BANNER_'
-    brief+="$issue_number"
-    brief+="$banner_fill"
-  done
-  jq -nc --argjson n "$issue_number" --arg bot "$BOT_DISCLAIMER" \
-    --arg fill "$comment_fill" --arg human "$human_fill" '
-    {
-      number: $n,
-      title: ("payload issue " + ($n | tostring)),
-      body: ("BODY_" + ($n | tostring)),
-      author: {login: "fixture-reporter"},
-      createdAt: "2026-11-30T00:00:00Z",
-      state: "OPEN",
-      labels: [{name: "needs-advisor"}, {name: "priority:p1"}],
-      comments: (
-        [range(0; 90) as $i | {
-          body: ($bot + "\n\n" + $fill + "BOT_TAIL_" + ($i | tostring)),
-          author: {login: "zenoforge[bot]"},
-          createdAt: ("2026-11-29T00:00:" + ($i | tostring) + "Z")
-        }]
-        + [{
-          body: ("HUMAN_HEAD_" + $human + "HUMAN_TAIL"),
-          author: {login: "fixture-reporter"},
-          createdAt: "2026-11-30T00:00:00Z",
-          url: "https://example.invalid/comment/human"
-        }]
-      )
-    }' > "$raw_issue_file"
-  jq -nc --argjson n "$issue_number" --arg brief "$brief" '
-    {
-      state: "needs-advisor",
-      risk_class: "P1",
-      level: "L1",
-      brief_md: $brief,
-      expected_packages: ["engine/example"],
-      required_test_paths: ["engine/example.test.sh"],
-      advisor_decision: "CURRENT_DECISION",
-      model_policy: {
-        unit: "run-implement",
-        step: "advisor",
-        failure: {reason: ("CURRENT_FAILURE_" + ($n | tostring))},
-        history: ["SUPERSEDED_FAILURE"]
-      },
-      private_metadata: "DROP_FROM_PROMPT"
-    }' > "$raw_state_file"
   raw_block="$(advisor_batch_assemble_ticket_input "$raw_issue_file" "$raw_state_file")"
   advisor_batch_append_ticket "$raw_request" "$issue_number" "$raw_block"
+  if [[ "$issue_number" == 930101 || "$issue_number" == 930102 ]]; then
+    advisor_batch_append_ticket "$outlier_blocks" "$issue_number" "$raw_block"
+  fi
   issue_json="$(< "$raw_issue_file")"
   issue_json="$(advisor_prune_own_comments "$issue_json")"
   issue_json="$(advisor_batch_trim_prompt_comments <<< "$issue_json")"
@@ -140,13 +161,17 @@ for issue_number in 930101 930102; do
     printf '%s\n' "$block" > "$last_block"
   fi
 done
-requested_ids_json="$(printf '%s\n' 930101 930102 | sort -n | jq -R 'tonumber' | jq -s .)"
-advisor_batch_append_manifest "$raw_request" "$requested_ids_json"
-advisor_batch_append_manifest "$trimmed_request" "$requested_ids_json"
+requested_ids_json="$(printf '%s\n' 930101 930102 930103 930104 930105 930106 930107 930108 930109 930110 930111 930112 | sort -n | jq -R 'tonumber' | jq -s .)"
+advisor_batch_manifest_text "$requested_ids_json" >> "$raw_request"
+advisor_batch_manifest_text "$requested_ids_json" >> "$trimmed_request"
 raw_request_chars="$(jq -Rs 'length' "$raw_request")"
 trimmed_request_chars="$(jq -Rs 'length' "$trimmed_request")"
+outlier_chars="$(jq -Rs 'length' "$outlier_blocks")"
+outlier_share=$((outlier_chars * 100 / raw_request_chars))
 [[ "$raw_request_chars" -gt 1048576 ]]
+[[ "$raw_request_chars" -le 1160000 ]]
 [[ "$trimmed_request_chars" -le 1048576 ]]
+[[ "$outlier_share" -ge 74 && "$outlier_share" -le 80 ]]
 jq -e --argjson n 930102 '
   .issue.comments[0].body as $comment
   | .issue.number == $n

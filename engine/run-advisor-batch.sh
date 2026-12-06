@@ -1156,7 +1156,7 @@ else
     exit 0
   fi
   REQUESTED_IDS_JSON="$(printf '%s\n' "${!REQUESTED_ISSUES[@]}" | sort -n | jq -R 'tonumber' | jq -s .)"
-  advisor_batch_append_manifest "$PROMPT_FILE" "$REQUESTED_IDS_JSON"
+  advisor_batch_manifest_text "$REQUESTED_IDS_JSON" >> "$PROMPT_FILE"
   FINAL_REQUEST_BYTES="$(advisor_batch_request_bytes "$PROMPT_FILE")"
   echo "run-advisor-batch: frozen one-request cohort of $INCLUDED ticket(s), request=$FINAL_REQUEST_BYTES bytes, ids=$(jq -r 'join(",")' <<< "$REQUESTED_IDS_JSON")" >&2
 

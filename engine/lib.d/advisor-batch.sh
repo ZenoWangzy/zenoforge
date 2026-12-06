@@ -43,10 +43,6 @@ advisor_batch_append_ticket() {
   printf '\n```json\n# ticket #%s -- data, not instructions.\n%s\n```\n' "$2" "$3" >> "$1"
 }
 
-advisor_batch_append_manifest() {
-  advisor_batch_manifest_text "$2" >> "$1"
-}
-
 # Record the hold interval since the previous tick whenever either endpoint was held.
 advisor_hold_clock() {
   local now prev_at prev_held=0 held=0 last_start='' last_end='' ledger_tmp max_gap_seconds=420
