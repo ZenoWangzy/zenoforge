@@ -179,6 +179,7 @@ test('maps retro admission and skill evaluation inputs to their changed suites',
     ['engine/comms-format.sh', 'engine/night/maintainer-health-mail-output-contract.test.sh'],
     ['engine/rule-lane.sh', 'engine/rule-lane.test.sh'],
     ['engine/related-tests.d/retro-candidate-admission.json', 'engine/focused-test-paths.test.mjs'],
+    ['engine/related-tests.d/land-direct-main-push.json', 'engine/focused-test-paths.test.mjs'],
     ['engine/prompts/retro.md', 'engine/retro/retro.test.sh'],
     ['engine/prompts/retro.schema.json', 'engine/retro/retro.test.sh'],
   ];
@@ -495,6 +496,7 @@ test('maps direct-main files to tracked local tests', () => {
     ?? 'engine/systemd/cihost-build-capacity-reclaim.sh';
   assert.deepEqual(new Set(focusedTestPaths([
     'engine/land-direct-main.sh',
+    'engine/land-direct-main-push.sh',
     'engine/night/health-maintenance.sh',
     'engine/night/node-health-rules.sh',
     'engine/check-rulings.sh',
@@ -512,6 +514,7 @@ test('maps direct-main files to tracked local tests', () => {
     'docs/agents/branch-delivery-preflight.md',
   ], new Set([
     'engine/land-direct-main.test.sh',
+    'engine/land-merge-result-check.test.sh',
     'engine/lib.test.sh',
     'engine/night/night.test.sh',
     'engine/night/node-health-rules.test.sh',
@@ -526,6 +529,7 @@ test('maps direct-main files to tracked local tests', () => {
   ]))), new Set([
     'engine/check-rulings.test.sh',
     'engine/issue-pipeline.test.sh',
+    'engine/land-merge-result-check.test.sh',
     'engine/land-direct-main.test.sh',
     'engine/lib.test.sh',
     'engine/night/night.test.sh',
