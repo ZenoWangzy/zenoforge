@@ -40,7 +40,7 @@
 8	engine/check-commit-messages.sh
 6	engine/check-fruit-migration-order.mjs
 4	engine/check-gh-flags.sh
-3	engine/check-gh-flags.test.sh
+1	engine/check-gh-flags.test.sh
 1	engine/check-pipeline-lesson-window.sh
 9	engine/check-rulings-model-source.test.sh
 6	engine/check-rulings.sh
@@ -120,7 +120,7 @@
 4	engine/git-fetch-bounded.test.sh
 1	engine/gitnexus-refresh-window.test.sh
 8	engine/gitnexus-wrapper.sh
-5	engine/gitnexus-wrapper.test.sh
+3	engine/gitnexus-wrapper.test.sh
 30	engine/hand-blocked-on-dependency.test.sh
 2	engine/hand-codex-liveness.sh
 9	engine/hand-completion-refill.sh
@@ -316,8 +316,8 @@
 2	engine/mac-autopilot/incident-fingerprint.sh
 1	engine/mac-autopilot/incident-fingerprint.test.sh
 7	engine/mac-autopilot/incident-prior-art-gate.test.sh
-28	engine/mac-autopilot/incident-report-resume.test.sh
-10	engine/mac-autopilot/incident-report-self-check.test.sh
+26	engine/mac-autopilot/incident-report-resume.test.sh
+9	engine/mac-autopilot/incident-report-self-check.test.sh
 2	engine/mac-autopilot/incident-rule-label.test.sh
 10	engine/mac-autopilot/intake-author.test.sh
 4	engine/mac-autopilot/intake-auto-filed.test.sh
@@ -392,7 +392,7 @@
 9	engine/mac-autopilot/scheduler-gates-priority.test.sh
 26	engine/mac-autopilot/scheduler-gates-required-checks.test.sh
 6	engine/mac-autopilot/scheduler-gates-suites-retired.test.sh
-312	engine/mac-autopilot/scheduler-gates.test.sh
+311	engine/mac-autopilot/scheduler-gates.test.sh
 1	engine/mac-autopilot/scheduler-part-1.test.sh
 1	engine/mac-autopilot/scheduler-part-2.test.sh
 1	engine/mac-autopilot/scheduler-part-3.test.sh
@@ -501,7 +501,7 @@
 1	engine/mac-autopilot/scheduler.d/worker-rc75.test.sh
 33	engine/mac-autopilot/scheduler.d/worker-scope.sh
 198	engine/mac-autopilot/scheduler.sh
-300	engine/mac-autopilot/scheduler.test.sh
+284	engine/mac-autopilot/scheduler.test.sh
 2	engine/mac-autopilot/self-check-main-sync.test.sh
 3	engine/mac-autopilot/set-unit-compact-ledger.test.sh
 5	engine/mac-autopilot/size-admission-estimate.test.sh
@@ -680,7 +680,7 @@
 4	engine/run-ci-suites.test.sh
 1	engine/run-engine-tests.test.sh
 130	engine/run-recut.sh
-57	engine/run-recut.test.sh
+56	engine/run-recut.test.sh
 4	engine/run-release.sh
 2	engine/run-tick-slice-isolation.test.sh
 262	engine/run-tick.sh
@@ -694,7 +694,7 @@
 15	engine/scheduling-policy.mjs
 4	engine/secret-dump-gate.py
 1	engine/size-ratchet.test.sh
-4	engine/stage-label-writers.test.sh
+2	engine/stage-label-writers.test.sh
 1	engine/state-merge-durability.test.sh
 10	engine/supervise-exceptions.test.sh
 364	engine/supervise-pipeline.sh
@@ -717,7 +717,7 @@
 38	engine/sweep-brief-banners.test.sh
 19	engine/sweep-merges.sh
 17	engine/sweep-merges.test.sh
-33	engine/sweep-unlabeled-issues.test.sh
+31	engine/sweep-unlabeled-issues.test.sh
 3	engine/sync-matt-skills.test.sh
 2	engine/systemd/build-capacity-gate.sh
 3	engine/systemd/user-units-path.test.sh
@@ -753,7 +753,7 @@
 4	engine/web-advisor-provider-job.sh
 2	engine/web-advisor-provider-job.test.sh
 26	engine/worker-cpu-cap.test.sh
-7	engine/worker-write-guard.test.sh
+5	engine/worker-write-guard.test.sh
 15	engine/worker-write-guard/node-guard.cjs
 11	engine/worktree-backlog-sweep.sh
 57	engine/worktree-lifecycle.sh
