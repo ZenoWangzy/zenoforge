@@ -6,7 +6,7 @@
 > **Rejected:** local suite runs as the default worker feedback loop and local receipts as a PR merge requirement
 > **Terms:** test receipt, same-head PR CI, engine worker, `tools/test-receipt.sh`
 
-Issue #1775 documented a worker spending more than two hours recording local receipts after its commits were complete. PR CI already runs the required suites against the pushed head, so it is the shared source of test evidence. The manual receipt tool stays available for human-run checks. At the time of this record, direct-main work used the post-land Pipeline; issue #2449 retired that lane and moved factory target writes to PR CI.
+Issue #1775 documented a worker spending more than two hours recording local receipts after its commits were complete. PR CI already runs the required suites against the pushed head, so it is the shared source of test evidence. The manual receipt tool stays available for human-run checks. At the time of this record, direct-main work used the post-land Pipeline; issue #2449 retired the general lane and moved factory target writes to PR CI. The narrow documentation and development-system exception is limited to ranges where every commit has no GitHub Actions skip instruction and a changed path read by a test; the push relies on normal main CI, while other target writes remain on the PR lane.
 
 The guarded-recut hand template stays at its accepted version because no paired evaluation consumes it. Its older test instructions are overridden by the CI-only policy prepended by both hand dispatchers; the dispatchers explicitly state that precedence.
 

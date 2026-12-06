@@ -62,7 +62,7 @@ def fill_titles(rows, known, cache_path, run, default_repo):
                 key = f"{repo_name.casefold()}#{n}"
                 titles[key] = cache[key] = title
                 changed = True
-    if changed:
+    if changed and os.environ.get("MAC_AUTOPILOT_READ_ONLY") != "1":
         try:
             with open(cache_path + ".tmp", "w", encoding="utf-8") as out: json.dump(cache, out, ensure_ascii=False)
             os.replace(cache_path + ".tmp", cache_path)

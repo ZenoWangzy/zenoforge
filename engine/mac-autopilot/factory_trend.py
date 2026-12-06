@@ -295,8 +295,9 @@ def collect(home, units, live_units, versions_dir, cache_path, now=None, traffic
         else: raise OSError
     except (OSError, ValueError):
         rep = json.loads(json.dumps(roi_rollup.tickets_report(home, days=14, repo=repo), default=str))
-        with open(cache_path + ".tmp", "w") as f: json.dump(rep, f)
-        os.replace(cache_path + ".tmp", cache_path)
+        if os.environ.get("MAC_AUTOPILOT_READ_ONLY") != "1":
+            with open(cache_path + ".tmp", "w") as f: json.dump(rep, f)
+            os.replace(cache_path + ".tmp", cache_path)
     prices = roi_ledger.load_prices(roi_rollup.PRICE_FILE, os.path.join(home, "roi-prices.local.json"))
     runtime = runtime or os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR") \
         or os.path.join(home, "checkout", ".scratch-supervisor", "autopi")

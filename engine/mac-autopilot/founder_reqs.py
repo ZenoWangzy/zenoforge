@@ -119,6 +119,7 @@ def build(units, issues, rulings, accepted, now, hotfix_live=None, live_merge_sh
 def push_changes(items, state_path, lib, agent_home):
     """First run records stages silently; later changes append an inbox line. The founder gets no per-change mail;
     stage changes reach them through the daily owner report. A failed append leaves the old stage recorded so the next beat retries it."""
+    if os.environ.get("MAC_AUTOPILOT_READ_ONLY") == "1": return
     try: old = json.load(open(state_path))
     except (OSError, ValueError): old = None
     new = dict(old or {})
@@ -149,6 +150,7 @@ def _load_cache(cache_path):
 
 
 def _write_cache(cache_path, cache):
+    if os.environ.get("MAC_AUTOPILOT_READ_ONLY") == "1": return
     with open(cache_path + ".tmp", "w") as f: json.dump(cache, f)
     os.replace(cache_path + ".tmp", cache_path)
 
