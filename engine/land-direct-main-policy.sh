@@ -26,7 +26,7 @@ land_engine_live_artifact() {
 land_engine_artifact_preflight() (
   set -uo pipefail
   local engine_repo_input="${1:-}" selected_sha="${2:-unknown}" live_artifact_input="${3:-}"
-  local engine_repo live_artifact runner out_root output status=0 reason runner_cmd
+  local engine_repo live_artifact engine_root runner out_root output status=0 reason runner_cmd
   if (($# != 3)); then
     printf 'zf-pin-dry: selected sha=%s refused: expected engine repository, full candidate SHA, and live engine artifact\n' "$selected_sha" >&2
     return 1
@@ -44,7 +44,8 @@ land_engine_artifact_preflight() (
     printf 'zf-pin-dry: selected sha=%s refused: live engine artifact is unavailable\n' "$selected_sha" >&2
     return 1
   }
-  runner="$live_artifact/engine/pin-build.sh"
+  engine_root="$live_artifact/engine"
+  runner="$engine_root/pin-build.sh"
   [[ -f "$runner" && ! -L "$runner" ]] || {
     printf 'zf-pin-dry: selected sha=%s refused: live artifact has no engine pin-build command\n' "$selected_sha" >&2
     return 1
@@ -64,7 +65,8 @@ engine_repo="$1"
 selected_sha="$2"
 live_artifact="$3"
 out_root="$4"
-runner="$live_artifact/engine/pin-build.sh"
+engine_root="$live_artifact/engine"
+runner="$engine_root/pin-build.sh"
 bash "$runner" --artifact-build "$engine_repo" "$selected_sha" --out "$out_root"
 artifact="$out_root/$selected_sha"
 [[ -d "$artifact" ]] || { echo "artifact build did not create selected SHA $selected_sha" >&2; exit 1; }

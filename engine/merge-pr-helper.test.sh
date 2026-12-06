@@ -1051,6 +1051,7 @@ PR_GRAPHQL_DOWN=1
 PR_REST_RUNS='{"check_runs":[{"name":"unit","check_suite":{"id":11},"status":"completed","conclusion":"success","started_at":"2026-11-12T10:00:00Z"}]}'
 PR_REST_ACTIONS='{"workflow_runs":[{"check_suite_id":11,"name":"checks","id":5,"status":"completed"}]}'
 PR_REST_STATUS='{"statuses":[{"context":"cla","state":"success"}]}'
+PR_FILES='["src/app.sh"]'
 : > "$fixture/gh-calls"
 check_output="$(merge_pr_checks_and_merge 17 2>&1)" || fail "green REST checks did not merge after the GraphQL refusal: $check_output"
 [[ "$check_output" != *'could not read PR checks'* ]] || fail "GraphQL refusal stopped the REST fallback: $check_output"
