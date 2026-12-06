@@ -672,7 +672,7 @@
 49	engine/roadmap.sh
 5	engine/rule-lane.sh
 7	engine/rule-lane.test.sh
-4	engine/run-advisor-batch-result.test.sh
+2	engine/run-advisor-batch-result.test.sh
 47	engine/run-advisor-batch.sh
 16	engine/run-advisor-batch.test.sh
 527	engine/run-advisor.sh
