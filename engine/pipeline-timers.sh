@@ -161,9 +161,9 @@ while read -r timer timer_off_variable timer_alert_marker; do
   if [[ "$timer_enabled" == 0 ]]; then
     timer_repair_action='enable --now'
     if systemctl --user enable --now "$timer"; then
-      echo "pipeline-timers: enabled and started new timer $timer" >&2
+      echo "pipeline-timers: enabled and started $timer" >&2
     else
-      echo "pipeline-timers: failed to enable and start new timer $timer" >&2
+      echo "pipeline-timers: failed to enable and start $timer" >&2
     fi
   elif systemctl --user is-active --quiet "$timer"; then
     rm -f "$timer_alerted_file" "$timer_setup_pending_file"
