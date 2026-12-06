@@ -40,4 +40,4 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           ZF_PUBLIC_TEXT_DENYLIST: ${{ secrets.ZF_PUBLIC_TEXT_DENYLIST }}
-        run: node engine/public-text-guard.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+        run: node engine/public-text-guard.mjs --require-denylist --base "$BASE_SHA" --head "$HEAD_SHA"
