@@ -1260,12 +1260,6 @@ else
 fi
 assert_eq "a failed blocker-root sweep leaves no reusable graph" false "$failed_sweep_cache_valid"
 
-# 2026-10-08 07:37:31Z/#2511 and 07:38:18Z/#2520: a ready-for-agent root with
-# open dependents and no recut_children aborted its reconcile on a transient
-# gh api sub_issues failure with no output anywhere -- gh's stderr was
-# discarded at the call site and the inbox line named no reason. The same
-# shape must still fail closed (the root waits for the next tick), but the
-# inbox line must now say why, including gh's own error.
 cat > "$STATE_DIR/500090.json" <<'EOF'
 {"state":"ready-for-agent","attempts":0,"recut_comment_scanned":true}
 EOF
