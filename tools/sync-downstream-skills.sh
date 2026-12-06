@@ -165,6 +165,7 @@ replace_plugin() {
     rm -r "$stage"
     return 0
   fi
+  [[ ! -d "$target" || -L "$target" ]] || chmod -R u+w "$target"
   if [[ -e "$target" || -L "$target" ]]; then rm -r "$target"; fi
   mv "$stage" "$target"
 }
