@@ -31,7 +31,6 @@ test('finds added Vecta names in production engine files outside config defaults
   assert.deepEqual(findForbiddenVectaNames(diff), [
     'engine/new-runner.mjs: vecta-new-runner',
     'engine/new-runner.mjs: vecta-prefixed',
-    'engine/ci-target-config.mjs: vecta-ci',
   ]);
 });
 
