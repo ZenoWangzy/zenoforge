@@ -129,8 +129,6 @@ grep -qx 'analyze --index-only' "$GITNEXUS_CALL_LOG"
 )
 [[ "$(wc -l < "$GITNEXUS_CALL_LOG" | tr -d ' ')" == 2 ]]
 
-# One-shot commands share one host-wide lock (2026-09-29: 24 parallel
-# `impact` calls froze WSL); a long-running server never takes it.
 export GITNEXUS_QUERY_LOCK_FILE="$tmp/agent/gitnexus-query.lock"
 : > "$GITNEXUS_CALL_LOG"
 (
