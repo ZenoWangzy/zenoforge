@@ -8,6 +8,13 @@ on:
     paths:
       - tools/merge-pr.sh
       - tools/merge-pr-bootstrap.sh
+      - tools/merge-pr-pin-dry.sh
+      - tools/zf-pin-dry.sh
+      - tools/zf-pin-pr.sh
+      - tools/quick-land.sh
+      - engine/land-direct-main.sh
+      - engine/land-direct-main-policy.sh
+      - engine/mac-autopilot/scheduler.d/engine-batch-land.sh
       - tools/pin-vecta.sh
       - tools/auto-pin.sh
       - engine/eval/**
