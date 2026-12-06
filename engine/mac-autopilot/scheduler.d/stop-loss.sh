@@ -676,23 +676,19 @@ repair_breaker() { # unit report-file → parks the unit when its last repair ru
   cap_set_unit "$1" park "$result" "" "$(hist repair-breaker "$result") | .stage=\"parked\" | .parked_reason=\"repair-breaker\" | .unpark_condition=\"a supervisor decision\" | .note=$(js "$result")" || return 1
   say "repair breaker unit=$1 head=${head:0:12} runs=$n -> parked"
 }
-# Admission: a repair on package code runs the Dagger gate, which needs the host's container runtime. The probe is the
-# env-fault ledger's own (env:test-gate:docker); rc 1 or 127 means missing, anything else (unknown, timeout) admits. The
-# refusal is counted once per hold on the unit and in the ledger counter admission_refusals, and logged; the unit stays
-# repair-pending and each later tick only skips it (dispatch_skip), so nothing retries in a loop.
 REPAIR_DAGGER_PATH_RE="${REPAIR_DAGGER_PATH_RE:-^(packages|apps)/}"
-repair_dagger_path_map() {
-  local ci_config="${ZF_CONFIG_ROOT:-}/ci.json" default_map='{"configured":false,"prefixes":[]}'
-  if [[ -z "${TICK_DAGGER_PATH_MAP:-}" ]]; then
-    TICK_DAGGER_PATH_MAP="$default_map"
-    if [[ -n "${ZF_CONFIG_ROOT:-}" ]]; then
-      if TICK_DAGGER_PATH_MAP="$(jqf_optional_file "$ci_config" -c 'if type == "object" and (.dagger_path_prefixes | type) == "array" then {configured:true,prefixes:[.dagger_path_prefixes[] | select(type == "string" and length > 0)]} else {configured:false,prefixes:[]} end' 2>/dev/null)"; then
-        :
-      else
-        TICK_DAGGER_PATH_MAP="$default_map"
-      fi
+repair_path_routes_to_dagger_suite() {
+  local unit="$1" engine_dir focused_map footprint routed
+  engine_dir="${ZF_ENGINE_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
+  focused_map="$engine_dir/focused-test-paths.mjs"
+  if [[ -f "$focused_map" ]] && command -v node >/dev/null 2>&1; then
+    footprint="$(jqf -c '(.footprint // []) | map(select(type == "string"))' <<<"$unit")" || footprint='[]'
+    if routed="$(ZF_REPO_DIR="${ZF_REPO_DIR:-.}" node "$focused_map" --routes-to-dagger-suite 2>/dev/null <<<"$footprint")"; then
+      [[ "$routed" == true ]]
+      return
     fi
   fi
+  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" 'any((.footprint // [])[]?; type == "string" and test($re))' <<<"$unit" >/dev/null
 }
 container_runtime_missing() { # → 0 when the host probe says the runtime is missing; one probe per tick
   local rc=0
@@ -703,8 +699,7 @@ container_runtime_missing() { # → 0 when the host probe says the runtime is mi
   [[ "$TICK_CONTAINER_RUNTIME" == missing ]]
 }
 repair_runtime_admission() { # id unit-json → logs once when a container repair runs on a host with no runtime; always admits
-  repair_dagger_path_map || return 1
-  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" --argjson map "$TICK_DAGGER_PATH_MAP" 'any((.footprint // [])[]?; type == "string" and (if $map.configured then . as $path | any($map.prefixes[]; . as $prefix | $path | startswith($prefix)) else test($re) end))' <<<"$2" >/dev/null || return 0
+  repair_path_routes_to_dagger_suite "$2" || return 0
   if ! container_runtime_missing; then
     [[ "$(jqf -r '.repair_runtime_refused // false' <<<"$2")" != true ]] || set_unit "$1" 'del(.repair_runtime_refused)'
     return 0

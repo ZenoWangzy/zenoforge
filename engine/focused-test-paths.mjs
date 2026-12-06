@@ -22,7 +22,7 @@ const DEPENDENCY_FILE_TESTS = Object.freeze([
   'scripts/ensure-ci-runner-disk.test.mjs',
   'scripts/deploy-regression-contract.test.mjs',
 ].map(packPath));
-const CI_TREE_TESTS = Object.freeze([
+export const CI_TREE_TESTS = Object.freeze([
   'engine/ci-infrastructure-focused.test.sh', 'engine/ci-toolchain-preflight.test.mjs',
   'engine/ci-wiring-pr-skips-full-plane.test.mjs',
   'scripts/ci/dagger-input.test.mjs',
@@ -880,6 +880,12 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
   return [...tests].sort();
 }
 
+export function routesToDaggerSuite(changedPaths, trackedPaths, refs = {}) {
+  const repoRoot = refs.cwd ?? process.cwd();
+  const daggerSuites = new Set(resolveTrackedSuitePaths(CI_TREE_TESTS, trackedPaths, repoRoot));
+  return focusedTestPaths(changedPaths, trackedPaths, refs).some((path) => daggerSuites.has(path));
+}
+
 // A suite that failed last time runs first; then fastest first. Unknown suites take the median slot.
 export function orderFocusedTestPaths(testPaths, records = {}) {
   const durationOf = (path) => {
@@ -906,6 +912,17 @@ export function intersectingFocusedTestPaths(branchChangedPaths, mainChangedPath
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [mode, oldBase, newMain] = process.argv.slice(2);
+  if (mode === '--routes-to-dagger-suite') {
+    if (process.argv.length !== 3) {
+      console.error(`Usage: node ${process.argv[1]} --routes-to-dagger-suite < FOOTPRINT_JSON`);
+      process.exit(2);
+    }
+    const footprint = JSON.parse(readFileSync(0, 'utf8'));
+    const repoRoot = process.env.ZF_REPO_DIR || process.cwd();
+    const tracked = new Set(execFileSync('git', ['ls-files'], { encoding: 'utf8', cwd: repoRoot }).trim().split('\n').filter(Boolean));
+    await new Promise((resolve) => process.stdout.write(`${routesToDaggerSuite(footprint, tracked, { cwd: repoRoot })}\n`, resolve));
+    process.exit(0);
+  }
   if (!['--intersection', '--range'].includes(mode) || !oldBase || !newMain || process.argv.length !== 5) {
     console.error(`Usage: node ${process.argv[1]} --intersection OLD_MAIN NEW_MAIN | --range FROM TO`);
     process.exit(2);
