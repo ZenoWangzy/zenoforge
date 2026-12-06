@@ -69,6 +69,21 @@ grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.e
   || fail "cli-tests must group pushes and dispatches by SHA and pull requests by number"
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$cli_concurrency" \
   || fail "cli-tests must cancel in-progress runs only for pull requests"
+for wf in clean-host-install engine-tests-macos public-text; do
+  file="$root/.github/workflows/$wf.yml"
+  concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$file")"
+  grep -Fq '  group: ${{ github.workflow }}-' <<< "$concurrency" \
+    || fail "$wf must group runs by workflow"
+  grep -Fq "(github.event_name == 'push' && github.ref)" <<< "$concurrency" \
+    || fail "$wf must group main pushes by ref"
+  if [[ $wf == public-text ]]; then
+    expected_cancel="startsWith(github.event_name, 'pull_request') || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
+  else
+    expected_cancel="github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
+  fi
+  grep -qxF "  cancel-in-progress: \${{ $expected_cancel }}" <<< "$concurrency" \
+    || fail "$wf must cancel superseded main runs and preserve its pull-request cancellation"
+done
 adr_check_step="$(awk '
   /^      - / {
     if (capturing) exit
