@@ -412,7 +412,7 @@ harvest_workers() { # [local-only] [pid:unit]: fast refill completes direct-main
             fi
             repair_result="${HARVEST_REPAIR_CLS[$hkey]}"
             IFS=$'\t' read -r head_class head_base delivered_head repair_pr repair_state repair_branch repair_pr_head <<<"$repair_result"
-            if [[ "$repair_pr" =~ ^[1-9][0-9]*$ ]] && [[ "$repair_state" != OPEN || "$repair_branch" != "$(unit_field "$unit" '.branch // empty')" || ( "$head_class" == changed && "$repair_pr_head" != "$delivered_head" ) ]]; then
+            if [[ "$head_class" == changed && "$repair_pr" =~ ^[1-9][0-9]*$ ]] && [[ "$repair_state" != OPEN || "$repair_branch" != "$(unit_field "$unit" '.branch // empty')" || "$repair_pr_head" != "$delivered_head" ]]; then
               set_unit "$unit" "$(repair_pr_delivery_rejected_filter "$unit" "$repair_pr" "$repair_state" "$(unit_field "$unit" '.branch // empty')" "$repair_pr_head" "$delivered_head") $disposition_update"
             else
               set_unit "$unit" "$(repair_run_filter "$unit" "$head_class" "$head_base" "$tk" "$lg" "$rep" "$delivered_head") $disposition_update | .author_dispositions_pending=false"

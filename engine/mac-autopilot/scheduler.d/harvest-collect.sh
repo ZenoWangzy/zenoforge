@@ -102,7 +102,7 @@ harvest_repair_run_collect() {
   unit_json="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")"
   pr="$(jqf -r '.pr // empty' <<<"$unit_json")"
   [[ -z "$workdir" ]] || delivered_head="$(git -C "$workdir" rev-parse --verify HEAD 2>/dev/null || true)"
-  if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then
+  if [[ "$head_class" == changed && "$pr" =~ ^[1-9][0-9]*$ ]]; then
     repo="${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
     gh_args=(pr view "$pr" --json state,headRefName,headRefOid)
     [[ -z "$repo" ]] || gh_args+=(--repo "$repo")
