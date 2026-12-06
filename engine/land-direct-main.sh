@@ -1253,136 +1253,7 @@ landed_range_changes_postsubmit_input() {
   return 1
 }
 
-# Run the target's build, override and publish-preflight gates before a pin change lands.
-# The hook and shared gate list come from the target's build.json and the built engine.
 land_pin_preflight_verified_key=""
-land_preflight_private_refs=()
-land_preflight_private_repo=""
-land_cleanup_preflight_private_refs() {
-  local ref
-  for ref in ${land_preflight_private_refs[@]+"${land_preflight_private_refs[@]}"}; do
-    git -C "$land_preflight_private_repo" update-ref -d "$ref" >/dev/null 2>&1 \
-      || echo "land-direct-main: could not remove private landing ref $ref" >&2
-  done
-  land_preflight_private_refs=()
-  land_preflight_private_repo=""
-}
-land_engine_pin_preflight() { # <base> <head>; no-op unless the range changes the pin file, override table or vendored pack
-  local base="$1" head="$2"
-  local key="$base:$head"
-  # Reuse an unchanged range after a lost push acknowledgment.
-  [[ "$key" != "$land_pin_preflight_verified_key" ]] || return 0
-  land_pin_preflight_verified_key="$key"
-  local config_root="${ZF_CONFIG_ROOT:-$repo_root/.zenoforge}"
-  [[ "$config_root" == "$repo_root/"* ]] || config_root="$repo_root/.zenoforge"
-  local pin_rel="${config_root#"$repo_root/"}/build.json"
-  local pin_json="" hook="" engine="" overrides_rel="" changed_path touched=0
-  if pin_json="$(git show "$head:$pin_rel" 2>/dev/null)"; then
-    hook="$(jq -r '.hook // empty | select(type == "string" and length > 0)' <<<"$pin_json" 2>/dev/null || true)"
-    engine="$(printf '%s' "$pin_json" | AGENT_HOME="$AGENT_HOME" bash "$land_script_dir/engine-pin.sh" candidate 2>/dev/null || true)"
-    [[ -z "$hook" ]] || overrides_rel="$(dirname -- "$hook")/overrides.tsv"
-  fi
-  while IFS= read -r changed_path; do
-    [[ -n "$changed_path" ]] || continue
-    if [[ "$changed_path" == "$pin_rel" || ( -n "$overrides_rel" && ( "$changed_path" == "$overrides_rel" || "$changed_path" == "${overrides_rel%overrides.tsv}pack/"* ) ) ]]; then
-      touched=1
-      break
-    fi
-  done < <(git diff --name-only --no-renames "$base...$head")
-  ((touched == 1)) || return 0
-  if [[ -z "$pin_json" ]]; then
-    echo "land-direct-main: refusing push: $pin_rel changed but is absent at $head; the target's engine-sync dispatch has no build hook to run after landing" >&2
-    echo "land-direct-main: next step: restore a valid build.json with hook and engine fields, or remove the engine-sync dispatch before rerunning the landing" >&2
-    return 1
-  fi
-  if [[ -z "$hook" || -z "$engine" ]]; then
-    echo "land-direct-main: refusing push: $pin_rel at $head has no readable hook/engine field; the target's engine-sync dispatch would fail the same way after landing. Fix the pin file." >&2
-    return 1
-  fi
-  if [[ ! -f "$repo_root/$hook" ]]; then
-    echo "land-direct-main: refusing push: engine build hook $hook (named by $pin_rel) is missing at $head" >&2
-    return 1
-  fi
-  local timeout_seconds="${ZF_LAND_PIN_PREFLIGHT_TIMEOUT_SECONDS:-600}" out_root started_ms elapsed_ms status runner_cmd publish_failed=0
-  local vecta_repo_dir="${VECTA_REPO_DIR:-$repo_root}" private_ref="refs/zf-land/${head:0:12}"
-  if [[ "$vecta_repo_dir" != "$repo_root" ]] && ! git -C "$vecta_repo_dir" cat-file -e "$head^{commit}" 2>/dev/null; then
-    if ! git -C "$vecta_repo_dir" fetch --no-tags --no-write-fetch-head "$repo_root" "+refs/heads/$branch:$private_ref" >/dev/null 2>&1 \
-        || [[ "$(git -C "$vecta_repo_dir" rev-parse --verify "$private_ref^{commit}" 2>/dev/null || true)" != "$head" ]]; then
-      git -C "$vecta_repo_dir" update-ref -d "$private_ref" >/dev/null 2>&1 || true
-      printf 'land-direct-main: landing head %s is not readable in VECTA_REPO_DIR=%s; refusing push\n' "${head:0:12}" "$vecta_repo_dir" >&2; return 1
-    fi
-    land_preflight_private_repo="$vecta_repo_dir"
-    land_preflight_private_refs+=("$private_ref")
-  fi
-  [[ "$timeout_seconds" =~ ^[1-9][0-9]*$ ]] || {
-    echo "land-direct-main: ZF_LAND_PIN_PREFLIGHT_TIMEOUT_SECONDS must be a positive integer" >&2
-    return 2
-  }
-  out_root="$(mktemp -d "${TMPDIR:-/tmp}/zf-land-pin.XXXXXX")" || return 1
-  started_ms="$(date +%s%3N)"
-  echo "land-direct-main: engine pin preflight start pin=$engine product=$head hook=$hook deadline_seconds=$timeout_seconds" >&2
-  # Keep build and checks under the shared slot's single deadline.
-  runner_cmd='
-set -euo pipefail
-repo_root="$1"
-hook="$2"
-engine="$3"
-head="$4"
-out_root="$5"
-agent_home="$6"
-vecta_repo_dir="$7"
-bash "$repo_root/$hook" --build "$engine" "$head" --out "$out_root" >&2
-listing="$(find "$out_root" -mindepth 1 -maxdepth 1 -type d ! -name ".*" | LC_ALL=C sort)"
-version_dirs=()
-if [[ -n "$listing" ]]; then mapfile -t version_dirs <<< "$listing"; fi
-if ((${#version_dirs[@]} != 1)); then
-  echo "land-direct-main: build hook $hook left ${#version_dirs[@]} version directories under the scratch root (expected exactly 1); cannot --check pin $engine" >&2
-  exit 1
-fi
-version_dir="${version_dirs[0]}"
-bash "$repo_root/$hook" --check "$version_dir" >&2
-intended="$repo_root/.zenoforge/build/intended-changes.tsv"
-preflight_args=("$version_dir/engine/engine-sync.sh" --preflight "$version_dir")
-[[ ! -f "$intended" ]] || preflight_args+=("$intended")
-publish_started_ms="$(date +%s%3N)"
-if AGENT_HOME="$agent_home" ZF_REPO_DIR="$vecta_repo_dir" VECTA_REPO_DIR="$vecta_repo_dir" \
-    ZF_PREFLIGHT_LIVE_REF="$head" bash "${preflight_args[@]}" >&2; then
-  publish_elapsed_ms="$(($(date +%s%3N) - publish_started_ms))"
-  echo "land-direct-main: publish preflight passed pin=$engine duration_ms=$publish_elapsed_ms" >&2
-else
-  status=$?
-  echo "land-direct-main: publish preflight command failed status=$status" >&2
-  : > "$out_root/.publish-preflight-failed"
-  exit "$status"
-fi
-'
-  status=0
-  if with_preflight_slot timeout --signal=TERM --kill-after=5s "${timeout_seconds}s" \
-      bash -c "$runner_cmd" pin-preflight "$repo_root" "$hook" "$engine" "$head" "$out_root" "$AGENT_HOME" "$vecta_repo_dir" 1>&2; then
-    status=0
-  else
-    status=$?
-  fi
-  elapsed_ms="$(($(date +%s%3N) - started_ms))"
-  [[ ! -e "$out_root/.publish-preflight-failed" ]] || publish_failed=1
-  # The hook marks built trees read-only; restore directory write permission before removal.
-  find "$out_root" -depth -type d -exec chmod u+w -- {} + 2>/dev/null || true
-  rm -rf -- "$out_root"
-  if ((status != 0)); then
-    if [[ "$status" == 124 || "$status" == 137 ]]; then
-      echo "land-direct-main: engine pin preflight timed out pin=$engine duration_ms=$elapsed_ms deadline_seconds=$timeout_seconds; refusing push" >&2
-    elif ((publish_failed == 1)); then
-      echo "land-direct-main: publish preflight failed pin=$engine product=$head duration_ms=$elapsed_ms; refusing push (publish-preflight lines above)" >&2
-      echo "land-direct-main: next step: declare each engine-owned change in .zenoforge/build/intended-changes.tsv with a reason and a sha256:<first 12 hex of the new file hash> (preferred, survives main moving) or the matching engine SHA, or fix the engine-side change, then rerun the landing" >&2
-    else
-      echo "land-direct-main: engine pin preflight failed pin=$engine product=$head status=$status duration_ms=$elapsed_ms; refusing push (guard lines above)" >&2
-      echo "land-direct-main: next step: adopt the engine version, re-override the changed file, or add a seam, then update the overrides.tsv row and rerun the landing" >&2
-    fi
-    return 1
-  fi
-  echo "land-direct-main: engine pin preflight passed pin=$engine product=$head duration_ms=$elapsed_ms" >&2
-}
-trap 'land_cleanup_preflight_private_refs' EXIT
 
 # Paths whose landing runs engine/systemd/sync-cihost-*.sh on cihost after the push.
 cihost_sync_path() {
@@ -1612,13 +1483,10 @@ if ! merge_result_node_check "$repo_root" "$tested_base" "$(git rev-parse HEAD)"
   echo 'land-direct-main: refusing push because merge result Node syntax check failed' >&2
   exit 1
 fi
-land_coord_lane_begin "${ZF_COORD_LAND_LANE_WAIT_SECONDS:-${MERGE_LOCK_WAIT_SECONDS:-4200}}" || exit $?; trap 'land_cleanup_preflight_private_refs; land_coord_lane_cleanup' EXIT
+land_coord_lane_begin "${ZF_COORD_LAND_LANE_WAIT_SECONDS:-${MERGE_LOCK_WAIT_SECONDS:-4200}}" || exit $?; trap 'land_coord_lane_cleanup' EXIT
 land_phase preflight-start
 preflight
 land_phase preflight-passed
-# The engine pin preflight refuses the push before it happens, so a pin that cannot build or
-# check at the target never reaches main (2026-11-03 incident; runs only when the range touches
-# the pin file or the override table).
 land_prompt_byte_budget_check "$repo_root" "$tested_base" "$(git rev-parse HEAD)" '' "${self%/*}" && land_engine_pin_preflight "$tested_base" "$(git rev-parse HEAD)" || exit $?
 if [[ "$preflight_only" == 1 ]]; then
   echo "land-direct-main: preflight-only passed for $tested_base; not pushing"
