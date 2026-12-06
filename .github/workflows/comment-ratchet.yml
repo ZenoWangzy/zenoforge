@@ -24,9 +24,6 @@ jobs:
           node-version: 22
       - run: npm ci
       - name: Install comment-ratchet tools
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/shfmt" https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64
-          chmod +x "$RUNNER_TEMP/shfmt"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+        run: bash tools/install-shfmt.sh "$RUNNER_TEMP"
       - name: Check changed comments against baseline
         run: node tools/comment-ratchet.mjs --changed origin/main
