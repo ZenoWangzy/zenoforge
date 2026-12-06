@@ -96,6 +96,8 @@ def load_cost_cache(path):
     return {}
 
 def write_cost_cache(path, cache):
+    if os.environ.get("MAC_AUTOPILOT_READ_ONLY") == "1":
+        return
     parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, exist_ok=True)
@@ -541,13 +543,14 @@ def deployment_images(records):
 
 recorded_digests, recorded_sources = deployment_images(deployment_records)
 observed_pairs = {}
+dashboard_read_only = os.environ.get("MAC_AUTOPILOT_READ_ONLY") == "1"
 RECONCILIATION_MARKER = os.path.join(A, "production-reconciliation-checked")
 RECONCILIATION_INTERVAL_SECONDS = 1800  # How often the host is compared with the newest production Deployment record.
 try:
     reconciliation_due = time.time() - os.path.getmtime(RECONCILIATION_MARKER) >= RECONCILIATION_INTERVAL_SECONDS
 except OSError:
     reconciliation_due = True
-if reconciliation_due and deployment_readable and deployment_records:
+if not dashboard_read_only and reconciliation_due and deployment_readable and deployment_records:
     # Source SHA = the running image's revision label, never an overlay dir name: rollback-6361-<sha> names what it rolled back (11-19).
     inspect_output = ssh_out("docker ps -q | xargs -r docker inspect --format '{{.Image}} "
                               "{{.Config.Image}} {{index .Config.Labels \"org.opencontainers.image.revision\"}}'")
@@ -602,7 +605,7 @@ def record_reconciliation():
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     return {"sha": sha, "success_at": now, "payload": body["payload"]}
 
-reconciled = record_reconciliation()
+reconciled = None if dashboard_read_only else record_reconciliation()
 if reconciled:
     deployment_records.insert(0, reconciled)
 _, image_deployed = deployment_images(deployment_records)
@@ -817,7 +820,7 @@ except Exception as e:
     founder_data = {"error": str(e)[:200]}
 add_fetch_meta(founder_data, file_fetched_at(os.path.join(A, "founder-reqs.cache.json")), 900)
 
-ISSUE_TITLES_PATH = os.path.join(A, "issue-titles.json")
+ISSUE_TITLES_PATH = os.environ.get("MAC_AUTOPILOT_ISSUE_TITLES_CACHE", os.path.join(A, "issue-titles.json"))
 try:
     title_repo = os.environ.get("ZF_REPO", "")
     known = dashboard_titles.known_titles(units, (read_json(FRONT_CACHE_PATH) or {}).get("github", {}).get("stages", []), title_repo)
@@ -1102,14 +1105,26 @@ front["elapsed_s"] = round(time.time() - front_started, 2); dashboard_now = time
 pause_states = dashboard_factory_live.read_pause_states(line_pause_file, os.path.join(factory_home, "PAUSE"), dashboard_now); factory_pause_state = pause_states["zenoforge_factory"]; dashboard_pause = {"since": factory_pause_state["since"], "reason": factory_pause_state["reason"]} if factory_pause_state["paused"] is True else None
 source_freshness = dashboard_source_freshness.read_sources(A, dashboard_now, cfg.get("tick_seconds"), (dashboard_pause or {}).get("since"), factory_pause_state["paused"] is True); advisor_loop = front.get("advisor_loop"); add_fetch_meta(advisor_loop, source_freshness["units"]["fetched_at"], source_freshness["units"]["window_s"]) if isinstance(advisor_loop, dict) else None
 factory_live = dashboard_factory_live.read_live(factory_home, dashboard_now, today_text, session_date_of); engine_live = {"pin": dashboard_factory_live.engine_live_pin(AGENT_HOME), "fetched_at": utc_at(dashboard_now)}; front.update(fetched_at=(front.get("github") or {}).get("fetched_at"), stale=bool((front.get("github") or {}).get("stale")), freshness_window_s=(front.get("github") or {}).get("freshness_window_s", FRONT_CACHE_SECONDS))
-target_sections = dashboard_targets.load_target_sections(
+target_factory_repo = repo_identity.origin_repo(os.path.join(factory_home, "checkout")) or os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or ""
+current_target_repo = repo_identity.origin_repo(ROOT) or os.environ.get("ZF_FACTORY_TARGET_REPOSITORY") or os.environ.get("ZF_FACTORY_REPO") or ""
+target_sections, target_sources, target_worker_report = dashboard_targets.load_target_sections(
     os.environ.get("ZF_FACTORY_CONFIG_FILE") or os.path.join(AGENT_HOME, "factories.json"),
     os.environ.get("ZF_HOST_ID"), engine_repo, os.environ.get("ZF_FACTORY_NAME") or "default",
-    os.environ.get("ZF_FACTORY_TARGET_REPOSITORY") or os.environ.get("ZF_FACTORY_REPO") or repo_identity.origin_repo(ROOT) or "",
-    A, os.environ.get("AUTOPILOT_PAUSE_FILE") or os.path.join(AGENT_HOME, "PAUSE"), dashboard_now,
+    current_target_repo, A, line_pause_file, dashboard_now, factory_home, target_factory_repo,
 )
+for section in target_sections:
+    if dashboard_targets._normal_repo(section.get("repo")) == dashboard_targets._normal_repo(target_factory_repo):
+        section["delivery"] = {
+            "engine_pin": engine_live.get("pin"),
+            "merge_lanes": factory_live.get("merge_lane_stations", []),
+            "merged_today": len(factory_live.get("merge_lane_today", [])),
+        }
+try:
+    dashboard_targets.assert_target_provenance(target_sections, target_sources)
+except ValueError as error:
+    raise SystemExit("dashboard target provenance mismatch: " + str(error))
 ci_live.update(fetched_at=source_freshness["ci_live"]["fetched_at"], freshness_window_s=source_freshness["ci_live"]["window_s"], stale=source_freshness["ci_live"]["stale"]); station_data = read_json(f"{A}/station-health.json") or {}; station_data.update(fetched_at=source_freshness["stations"]["fetched_at"], freshness_window_s=source_freshness["stations"]["window_s"], stale=source_freshness["stations"]["stale"])
-factory_repo = os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or engine_repo; repo_sections = dashboard_repos.sections(os.environ.get("ZF_DASHBOARD_REPOS"), os.environ.get("ZF_REPO", ""), engine_repo, live_workers_data.get("items") or [], front, lambda repo: front_github_stages(front_now, repo), factory_live=factory_live, factory_repo=factory_repo, now=dashboard_now, dora_config=cfg.get("dora_metrics"), dora_cache_path=os.path.join(A, "dora-metrics.json")); issue_flow_view = issue_flow.load_dashboard_view(AGENT_HOME, issue_flow.ZENOFORGE_REPO, dashboard_now, units) if factory_repo == issue_flow.ZENOFORGE_REPO else None; issue_flow_data = issue_flow_view["report"] if issue_flow_view else None; issue_flow_html = issue_flow_view["html"] if issue_flow_view else ""
+factory_repo = os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or engine_repo; repo_sections = dashboard_repos.sections(os.environ.get("ZF_DASHBOARD_REPOS"), os.environ.get("ZF_REPO", ""), engine_repo, live_workers_data.get("items") or [], front, lambda repo: front_github_stages(front_now, repo), factory_live=factory_live, factory_repo=factory_repo, now=dashboard_now, dora_config=cfg.get("dora_metrics"), dora_cache_path=os.environ.get("MAC_AUTOPILOT_DORA_CACHE", os.path.join(A, "dora-metrics.json"))); issue_flow_view = issue_flow.load_dashboard_view(AGENT_HOME, issue_flow.ZENOFORGE_REPO, dashboard_now, units) if factory_repo == issue_flow.ZENOFORGE_REPO else None; issue_flow_data = issue_flow_view["report"] if issue_flow_view else None; issue_flow_html = issue_flow_view["html"] if issue_flow_view else ""
 
 data = {
     "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -1117,6 +1132,7 @@ data = {
     "coordination": coordination_observer.snapshot(),
     "repo_sections": repo_sections,
     "target_sections": target_sections,
+    "target_worker_report": target_worker_report,
     "engine_live": engine_live,
     "pipeline_pauses": pause_states,
     "live_workers": live_workers_data,

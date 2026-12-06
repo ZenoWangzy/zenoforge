@@ -41,4 +41,35 @@ printf '%s\n' '{"model_markers":["CUSTOM: "],"citation_tokens":["custom.token"]}
 printf 'CUSTOM: configured\n' > "$test_env_root/log"
 [[ "$(web_advisor_provider_model_used "$test_env_root/log")" == configured ]]
 [[ "$(printf '%s' '{"text":"ok:custom.token{index="3"}"}' | web_advisor_provider_normalize_batch_json)" == '{"text":"ok"}' ]]
+state_scan_dir="$test_env_root/state-scan"
+state_scan_bin="$test_env_root/state-scan-bin"
+mkdir -p "$state_scan_dir" "$state_scan_bin"
+printf '%s\n' '{"web_advisor_provider_job_id":"job-9","pending_advisor_verdict":{}}' > "$state_scan_dir/9.json"
+printf '%s\n' '{"web_advisor_provider_job_id":"job-10","pending_advisor_verdict":{}}' > "$state_scan_dir/10.json"
+printf '%s\n' '{"web_advisor_provider_job_id":4,"pending_advisor_verdict":{}}' > "$state_scan_dir/20.json"
+printf '%s\n' '{"web_advisor_provider_job_id":"","pending_advisor_verdict":null}' > "$state_scan_dir/30.json"
+printf '%s\n' 'invalid json' > "$state_scan_dir/40.json"
+STATE_DIR="$state_scan_dir"
+REAL_JQ_BIN="$(command -v jq)"
+JQ_CALL_LOG="$test_env_root/jq-calls.log"
+saved_path="$PATH"
+: > "$JQ_CALL_LOG"
+export REAL_JQ_BIN JQ_CALL_LOG
+cat > "$state_scan_bin/jq" <<'SH'
+#!/usr/bin/env bash
+printf 'call\n' >> "$JQ_CALL_LOG"
+exec "$REAL_JQ_BIN" "$@"
+SH
+chmod +x "$state_scan_bin/jq"
+PATH="$state_scan_bin:$PATH"
+provider_job_ids="$(web_advisor_provider_job_ids)"
+provider_jq_calls="$(wc -l < "$JQ_CALL_LOG")"
+[[ "$provider_job_ids" == $'9\n10' ]] || { echo "not ok - provider job scan changed results: $provider_job_ids" >&2; exit 1; }
+[[ "$provider_jq_calls" == 0 ]] || { echo "not ok - provider job scan launched jq $provider_jq_calls times for state files" >&2; exit 1; }
+: > "$JQ_CALL_LOG"
+pending_verdict_ids="$(advisor_pending_orphan_candidates)"
+pending_jq_calls="$(wc -l < "$JQ_CALL_LOG")"
+[[ "$pending_verdict_ids" == $'9\n10\n20' ]] || { echo "not ok - pending verdict scan changed results: $pending_verdict_ids" >&2; exit 1; }
+[[ "$pending_jq_calls" == 0 ]] || { echo "not ok - pending verdict scan launched jq $pending_jq_calls times for state files" >&2; exit 1; }
+PATH="$saved_path"
 printf 'ok - provider compatibility and live layout\n'

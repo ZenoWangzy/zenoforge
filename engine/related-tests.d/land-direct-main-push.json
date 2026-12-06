@@ -1,0 +1,5 @@
+{
+  "engine/land-direct-main-push.sh": [
+    "engine/land-merge-result-check.test.sh"
+  ]
+}

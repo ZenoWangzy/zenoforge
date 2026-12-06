@@ -315,7 +315,7 @@
 16	engine/mac-autopilot/implement-no-push-recovery.test.sh
 2	engine/mac-autopilot/incident-fingerprint.sh
 1	engine/mac-autopilot/incident-fingerprint.test.sh
-7	engine/mac-autopilot/incident-prior-art-gate.test.sh
+6	engine/mac-autopilot/incident-prior-art-gate.test.sh
 26	engine/mac-autopilot/incident-report-resume.test.sh
 9	engine/mac-autopilot/incident-report-self-check.test.sh
 2	engine/mac-autopilot/incident-rule-label.test.sh
@@ -348,7 +348,7 @@
 75	engine/mac-autopilot/node_health.py
 116	engine/mac-autopilot/node_health.test.sh
 16	engine/mac-autopilot/noop-repair-rounds.test.sh
-13	engine/mac-autopilot/park-reason.test.sh
+12	engine/mac-autopilot/park-reason.test.sh
 3	engine/mac-autopilot/parked-blocker-holds.test.sh
 7	engine/mac-autopilot/pin-lag.sh
 3	engine/mac-autopilot/pin-lag.test.sh
@@ -719,7 +719,7 @@
 31	engine/sweep-unlabeled-issues.test.sh
 3	engine/sync-matt-skills.test.sh
 2	engine/systemd/build-capacity-gate.sh
-3	engine/systemd/user-units-path.test.sh
+2	engine/systemd/user-units-path.test.sh
 11	engine/task-state.mjs
 10	engine/test-advisor-convergence-helpers.mjs
 4	engine/test-bootstrap-check.sh
