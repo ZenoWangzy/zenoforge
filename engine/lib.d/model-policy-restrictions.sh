@@ -1,3 +1,8 @@
+model_policy_family_allowed_for_role() {
+  local family="$1" role="$2"
+  [[ "$family" != glm || "$role" == production ]]
+}
+
 model_policy_model_allowed_for_role() {
   local model="$1" role="$2" policy_json
   if [[ -s "${MODEL_POLICY_FILE:-}" ]]; then
@@ -12,7 +17,7 @@ model_policy_model_allowed_for_role() {
 model_policy_sources_allow_role() {
   local model="$1" role="$2" engine_default=false policy_dir engine_dir target_root default_json live_file family
   family="$(review_identity_family "$model" 2>/dev/null || true)"
-  [[ "$family" != glm || "$role" == production ]] || return 1
+  model_policy_family_allowed_for_role "$family" "$role" || return 1
   default_json="$(model_policy_default_json)" || return 1
   policy_dir="${MODEL_POLICY_DEFAULT%/*}"
   engine_dir="${ZF_ENGINE_DIR:-${BASH_SOURCE[0]%/*}/..}"

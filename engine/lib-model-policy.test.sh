@@ -42,6 +42,10 @@ assert_false "dynamic GLM routing is unavailable to non-production roles" \
   model_policy_model_allowed_for_role GLM-5.3 review
 assert_true "dynamic GLM routing remains available to production" \
   model_policy_model_allowed_for_role GLM-5.3 production
+assert_false "GLM family routing is unavailable to non-production roles" \
+  model_policy_family_allowed_for_role glm review
+assert_true "GLM family routing remains available to production" \
+  model_policy_family_allowed_for_role glm production
 POLICY_HAIKU_REVIEW="$(mktemp)"
 jq '.roles.review = {provider:"claude",model:"claude-haiku-5-5",effort:"high"}' \
   "$MODEL_POLICY_DEFAULT" > "$POLICY_HAIKU_REVIEW"
