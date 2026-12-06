@@ -201,6 +201,7 @@ printf 'true\n' > "$release_repo/engine/release-input.sh"
 printf 'skill\n' > "$release_repo/.agents/skills/implement/SKILL.md"
 printf 'skill\n' > "$release_repo/.agents/skills/code-review/SKILL.md"
 printf 'skill\n' > "$release_repo/.agents/skills/tdd/SKILL.md"
+printf 'MIT\n' > "$release_repo/.agents/skills/LICENSE-mattpocock-skills"
 printf '{"hook":"product-build"}\n' > "$release_repo/.zenoforge/build.json"
 printf 'product pack\n' > "$release_repo/build/pack/scripts/agent/product.sh"
 git -C "$release_repo" init -q --initial-branch=main
@@ -220,6 +221,8 @@ grep -Fqx "zenoforge_sha=$release_sha" "$release_artifact/BUILD-INFO" \
   || { echo 'FAIL: release artifact omitted its Zenoforge SHA' >&2; exit 1; }
 [[ -f "$release_artifact/engine/release-input.sh" && -f "$release_artifact/.agents/skills/implement/SKILL.md" ]] \
   || { echo 'FAIL: release artifact omitted engine code or bundled skills' >&2; exit 1; }
+[[ -f "$release_artifact/.agents/skills/LICENSE-mattpocock-skills" ]] \
+  || { echo 'FAIL: release artifact omitted the bundled skills license' >&2; exit 1; }
 [[ ! -e "$release_artifact/build" && ! -e "$release_artifact/.zenoforge" ]] \
   || { echo 'FAIL: release artifact contains product build input' >&2; exit 1; }
 [[ ! -w "$release_artifact/engine/release-input.sh" ]] \
