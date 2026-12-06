@@ -213,7 +213,6 @@ export const RELATED_TESTS = (await import('./related-tests-dir.mjs').catch(() =
   ['engine/land-shared-append.sh', ['engine/land-shared-append.test.sh', 'engine/land-agent-home.test.sh']],
   ['engine/land-direct-main.sh', ['engine/land-direct-main.test.sh', 'engine/syntax-only-landing.test.sh', 'engine/land-agent-home.test.sh', 'engine/pipeline-system-deliver.test.mjs']],
   ['engine/land-direct-main-policy.sh', ['engine/land-direct-main.test.sh', 'engine/syntax-only-landing.test.sh']],
-  ['engine/land-direct-main-push.sh', ['engine/land-merge-result-check.test.sh']],
   ['engine/rule-file-paths.sh', ['engine/land-direct-main.test.sh', 'engine/rule-lane.test.sh', 'engine/syntax-only-landing.test.sh']],
   ['engine/rule-lane.sh', ['engine/land-direct-main.test.sh', 'engine/rule-lane.test.sh']],
   ['engine/state/rule-files.json', ['engine/land-direct-main.test.sh', 'engine/rule-lane.test.sh', 'engine/landed-incident-guards.test.sh']],

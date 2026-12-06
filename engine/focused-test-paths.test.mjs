@@ -179,6 +179,7 @@ test('maps retro admission and skill evaluation inputs to their changed suites',
     ['engine/comms-format.sh', 'engine/night/maintainer-health-mail-output-contract.test.sh'],
     ['engine/rule-lane.sh', 'engine/rule-lane.test.sh'],
     ['engine/related-tests.d/retro-candidate-admission.json', 'engine/focused-test-paths.test.mjs'],
+    ['engine/related-tests.d/land-direct-main-push.json', 'engine/focused-test-paths.test.mjs'],
     ['engine/prompts/retro.md', 'engine/retro/retro.test.sh'],
     ['engine/prompts/retro.schema.json', 'engine/retro/retro.test.sh'],
   ];
