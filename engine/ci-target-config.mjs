@@ -15,7 +15,7 @@ function targetConfigValue(key, environment) {
 
 function requiredTargetValue(key, environment) {
   const value = targetConfigValue(key, environment);
-  if (typeof value !== 'string' || value.length === 0) {
+  if (typeof value !== 'string' || value.trim().length === 0) {
     throw new Error(`Missing target configuration: ${key}`);
   }
   return value;
