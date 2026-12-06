@@ -16,13 +16,24 @@
 # job marker. This is deliberately the raw scan; callers that dispatch or
 # reconcile jobs apply the liveness rules below.
 web_advisor_provider_job_ids() {
-  local f
   [ -d "$STATE_DIR" ] || return 0
-  for f in "$STATE_DIR"/*.json; do
-    [ -f "$f" ] || continue
-    jq -e '(.web_advisor_provider_job_id? // "") | (type == "string" and length > 0)' "$f" >/dev/null 2>&1 || continue
-    basename "$f" .json
-  done | sort -n
+  python3 - "$STATE_DIR" <<'PYTHON' | sort -n
+import json
+import pathlib
+import sys
+
+for path in pathlib.Path(sys.argv[1]).glob("*.json"):
+    if not path.is_file():
+        continue
+    try:
+        with path.open() as source:
+            state = json.load(source)
+    except (OSError, ValueError):
+        continue
+    job_id = state.get("web_advisor_provider_job_id") if isinstance(state, dict) else None
+    if isinstance(job_id, str) and job_id:
+        print(path.stem)
+PYTHON
 }
 
 # web_advisor_provider_job_candidates [needs-advisor-ids] -- issue ids with a
