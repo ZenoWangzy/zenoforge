@@ -261,7 +261,20 @@ jobs:
             echo 'ratchet baselines already current'
             exit 0
           fi
+          ratchet_main_notice() {
+            printf 'main moved past %s; the run at the new tip tightens the baselines\n' "$GITHUB_SHA"
+          }
+          if ! git fetch origin main:refs/remotes/origin/main; then
+            echo 'ratchet baseline push could not fetch origin/main before commit' >&2
+            exit 1
+          fi
+          origin_main_sha="$(git rev-parse refs/remotes/origin/main)"
+          if [[ "$origin_main_sha" != "$GITHUB_SHA" ]]; then
+            ratchet_main_notice
+            exit 0
+          fi
           git commit -m 'chore: tighten ratchet baselines'
+          ratchet_commit_sha="$(git rev-parse HEAD)"
           for attempt in 1 2 3; do
             if push_output="$(git push origin HEAD:main 2>&1)"; then
               printf '%s\n' "$push_output"
@@ -270,26 +283,26 @@ jobs:
               push_status=$?
               printf '%s\n' "$push_output" >&2
             fi
-            if [[ "$push_output" != *"non-fast-forward"* && "$push_output" != *"fetch first"* ]]; then
-              echo "ratchet baseline push failed for a reason other than a non-fast-forward (attempt $attempt/3)" >&2
-              exit "$push_status"
-            fi
-            if [[ "$attempt" == 3 ]]; then
-              echo 'ratchet baseline push stayed non-fast-forward after 3 attempts' >&2
+            if ! grep -Eiq 'non-fast-forward|fetch first|cannot lock ref' <<< "$push_output"; then
+              echo "ratchet baseline push failed for a non-race reason (attempt $attempt/3, rc $push_status)" >&2
               exit 1
             fi
-            git fetch origin main:refs/remotes/origin/main
-            if git rebase origin/main; then
-              continue
-            else
-              rebase_status=$?
-              if [[ -n "$(git diff --name-only --diff-filter=U)" ]]; then
-                git rebase --abort || true
-                echo 'Ratchet baseline rebase conflicted; the next main run will lower the baselines again.'
-                exit 0
-              fi
-              git rebase --abort || true
-              echo "Ratchet baseline rebase failed without a conflict (rc $rebase_status)." >&2
-              exit "$rebase_status"
+            if [[ "$attempt" == 3 ]]; then
+              ratchet_main_notice
+              exit 0
             fi
+            if ! git fetch origin main:refs/remotes/origin/main; then
+              echo 'ratchet baseline push could not fetch origin/main before retry' >&2
+              exit 1
+            fi
+            origin_main_sha="$(git rev-parse refs/remotes/origin/main)"
+            if [[ "$origin_main_sha" == "$GITHUB_SHA" ]]; then
+              continue
+            fi
+            if [[ "$origin_main_sha" == "$ratchet_commit_sha" ]]; then
+              echo 'ratchet baseline commit is already on origin/main'
+              exit 0
+            fi
+            ratchet_main_notice
+            exit 0
           done

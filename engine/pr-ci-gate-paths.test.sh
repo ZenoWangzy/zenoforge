@@ -126,6 +126,129 @@ grep -Fq 'node tools/comment-ratchet.mjs --tighten' <<< "$ratchet_job" || fail "
 grep -Fq 'bash tools/size-ratchet.sh --tighten' <<< "$ratchet_job" || fail "ratchet baseline job does not lower the size baseline"
 grep -Fq 'git diff --cached --quiet' <<< "$ratchet_job" || fail "ratchet baseline job commits without a baseline change"
 grep -Fq 'git push origin HEAD:main' <<< "$ratchet_job" || fail "ratchet baseline job does not push its commit to main"
+ratchet_push_step="$test_env_root/ratchet-push-step.sh"
+awk '
+  /^      - name: Commit lowered ratchet baselines$/ { step = 1; next }
+  step && /^        run: \|$/ { body = 1; next }
+  body && /^$/ { print ""; next }
+  body && /^          / { sub(/^          /, ""); print; next }
+  body { exit }
+' "$root/.github/workflows/engine-tests.yml" >"$ratchet_push_step"
+[[ -s "$ratchet_push_step" ]] || fail "ratchet baseline push step could not be extracted"
+create_ratchet_push_fixture() {
+  local name="$1"
+  ratchet_fixture="$test_env_root/$name"
+  ratchet_remote="$ratchet_fixture/origin.git"
+  ratchet_seed="$ratchet_fixture/seed"
+  ratchet_run="$ratchet_fixture/run"
+  mkdir -p "$ratchet_fixture"
+  git init --bare --initial-branch=main "$ratchet_remote" >/dev/null
+  git init --initial-branch=main "$ratchet_seed" >/dev/null
+  git -C "$ratchet_seed" config user.name Test
+  git -C "$ratchet_seed" config user.email test@example.com
+  mkdir -p "$ratchet_seed/tools/size-baseline.d"
+  printf '10\n' >"$ratchet_seed/tools/comment-baseline.txt"
+  printf '10\n' >"$ratchet_seed/tools/size-baseline.txt"
+  printf '10\n' >"$ratchet_seed/tools/size-baseline.d/example.txt"
+  git -C "$ratchet_seed" add tools/comment-baseline.txt tools/size-baseline.txt tools/size-baseline.d
+  git -C "$ratchet_seed" commit -qm initial
+  git -C "$ratchet_seed" remote add origin "$ratchet_remote"
+  git -C "$ratchet_seed" push -qu origin main
+  git clone -q "$ratchet_remote" "$ratchet_run"
+  ratchet_run_sha="$(git -C "$ratchet_run" rev-parse HEAD)"
+  printf '5\n' >"$ratchet_run/tools/comment-baseline.txt"
+}
+create_ratchet_git_wrapper() {
+  local bin_dir="$1"
+  mkdir -p "$bin_dir"
+  cat >"$bin_dir/git" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$RATCHET_GIT_LOG"
+if [[ "${1:-}" == push ]]; then
+  push_count=0
+  [[ ! -f "$RATCHET_PUSH_COUNT" ]] || push_count="$(<"$RATCHET_PUSH_COUNT")"
+  push_count=$((push_count + 1))
+  printf '%s\n' "$push_count" >"$RATCHET_PUSH_COUNT"
+  if [[ "$RATCHET_PUSH_MODE" == lock-after-push && "$push_count" == 1 ]]; then
+    "$RATCHET_REAL_GIT" "$@"
+    printf '%s\n' " ! [remote rejected] HEAD -> main (cannot lock ref 'refs/heads/main': is at new but expected old)" >&2
+    exit 1
+  fi
+  if [[ "$RATCHET_PUSH_MODE" == lock-always || ( "$RATCHET_PUSH_MODE" == lock-once && "$push_count" == 1 ) ]]; then
+    printf '%s\n' " ! [remote rejected] HEAD -> main (cannot lock ref 'refs/heads/main': is at new but expected old)" >&2
+    exit 1
+  fi
+  if [[ "$RATCHET_PUSH_MODE" == auth ]]; then
+    printf '%s\n' 'fatal: Authentication failed' >&2
+    exit 128
+  fi
+fi
+exec "$RATCHET_REAL_GIT" "$@"
+SH
+  chmod +x "$bin_dir/git"
+}
+run_ratchet_push_step() {
+  local mode="$1"
+  ratchet_output="$ratchet_fixture/output.log"
+  ratchet_git_log="$ratchet_fixture/git.log"
+  ratchet_push_count="$ratchet_fixture/push-count"
+  ratchet_real_git="$(command -v git)"
+  : >"$ratchet_git_log"
+  set +e
+  (
+    cd "$ratchet_run"
+    export PATH="$ratchet_wrapper:$PATH"
+    export RATCHET_REAL_GIT="$ratchet_real_git"
+    export RATCHET_GIT_LOG="$ratchet_git_log" RATCHET_PUSH_COUNT="$ratchet_push_count"
+    export RATCHET_PUSH_MODE="$mode" GITHUB_SHA="$ratchet_run_sha"
+    bash "$ratchet_push_step"
+  ) >"$ratchet_output" 2>&1
+  ratchet_rc=$?
+  set -e
+}
+create_ratchet_push_fixture main-moved-before-push
+git -C "$ratchet_seed" commit --allow-empty -qm advance-main
+git -C "$ratchet_seed" push -qu origin main
+ratchet_old_head="$ratchet_run_sha"
+ratchet_wrapper="$ratchet_fixture/bin"
+create_ratchet_git_wrapper "$ratchet_wrapper"
+run_ratchet_push_step normal
+ratchet_notice="main moved past $ratchet_run_sha; the run at the new tip tightens the baselines"
+[[ "$ratchet_rc" == 0 ]] || fail "stale ratchet baseline push failed with rc=$ratchet_rc: $(cat "$ratchet_output")"
+[[ "$(grep -Fxc "$ratchet_notice" "$ratchet_output")" == 1 ]] || fail "stale ratchet baseline push did not print one skip notice"
+[[ "$(git -C "$ratchet_run" rev-parse HEAD)" == "$ratchet_old_head" ]] || fail "stale ratchet run committed after main moved"
+[[ ! -e "$ratchet_push_count" ]] || fail "stale ratchet run attempted a push after main moved"
+create_ratchet_push_fixture cannot-lock-ref-retry
+ratchet_wrapper="$ratchet_fixture/bin"
+create_ratchet_git_wrapper "$ratchet_wrapper"
+run_ratchet_push_step lock-once
+[[ "$ratchet_rc" == 0 ]] || fail "cannot-lock-ref ratchet retry failed with rc=$ratchet_rc: $(cat "$ratchet_output")"
+[[ "$(cat "$ratchet_push_count")" == 2 ]] || fail "cannot-lock-ref ratchet push was not retried"
+[[ "$(grep -c '^fetch ' "$ratchet_git_log")" -ge 2 ]] || fail "cannot-lock-ref retry did not fetch main before retrying"
+[[ "$(git --git-dir="$ratchet_remote" rev-parse refs/heads/main)" == "$(git -C "$ratchet_run" rev-parse HEAD)" ]] || fail "cannot-lock-ref retry did not push the lowered baselines"
+create_ratchet_push_fixture cannot-lock-ref-after-push
+ratchet_wrapper="$ratchet_fixture/bin"
+create_ratchet_git_wrapper "$ratchet_wrapper"
+run_ratchet_push_step lock-after-push
+[[ "$ratchet_rc" == 0 ]] || fail "already-pushed cannot-lock-ref race failed with rc=$ratchet_rc: $(cat "$ratchet_output")"
+[[ "$(cat "$ratchet_push_count")" == 1 ]] || fail "already-pushed ratchet commit was pushed twice"
+grep -Fq 'ratchet baseline commit is already on origin/main' "$ratchet_output" || fail "already-pushed ratchet commit was not recognized"
+create_ratchet_push_fixture cannot-lock-ref-exhausted
+ratchet_notice="main moved past $ratchet_run_sha; the run at the new tip tightens the baselines"
+ratchet_wrapper="$ratchet_fixture/bin"
+create_ratchet_git_wrapper "$ratchet_wrapper"
+run_ratchet_push_step lock-always
+[[ "$ratchet_rc" == 0 ]] || fail "exhausted cannot-lock-ref retries failed with rc=$ratchet_rc: $(cat "$ratchet_output")"
+[[ "$(cat "$ratchet_push_count")" == 3 ]] || fail "cannot-lock-ref retries stopped before the retry limit"
+[[ "$(grep -Fxc "$ratchet_notice" "$ratchet_output")" == 1 ]] || fail "exhausted cannot-lock-ref retries did not print one skip notice"
+create_ratchet_push_fixture auth-failure
+ratchet_wrapper="$ratchet_fixture/bin"
+create_ratchet_git_wrapper "$ratchet_wrapper"
+run_ratchet_push_step auth
+[[ "$ratchet_rc" == 1 ]] || fail "auth failure did not keep ratchet baseline push red (rc=$ratchet_rc)"
+[[ "$(cat "$ratchet_push_count")" == 1 ]] || fail "auth failure was retried as a race"
+grep -Fq 'Authentication failed' "$ratchet_output" || fail "auth failure was not reported"
 for wf in engine-tests cli-tests; do
   file="$root/.github/workflows/$wf.yml"
   [[ -f "$file" ]] || fail "missing $file"
