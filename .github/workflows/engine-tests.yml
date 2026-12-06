@@ -152,7 +152,7 @@ jobs:
           if-no-files-found: ignore
   suites:
     needs: select
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.select.result == 'success') }}
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.select.result == 'success' && (github.event_name != 'pull_request' || needs.select.outputs.suites != '[]'))) }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false

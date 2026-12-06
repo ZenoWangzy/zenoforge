@@ -69,10 +69,10 @@ test('main push concurrency keeps one pending ref run while exact-SHA dispatches
   assert.match(workflow, /permissions:\n      actions: read/);
 });
 
-test('PR suites require a successful selection and macOS jobs run on main', () => {
+test('PR suites require a successful nonempty selection and macOS jobs run on main', () => {
   const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   assert.match(suites, /github\.event_name == 'workflow_dispatch'.*needs\.select\.result == 'success'/);
-  assert.doesNotMatch(suites, /needs\.select\.outputs\.suites != '\[\]'/);
+  assert.match(suites, /needs\.select\.outputs\.suites != '\[\]'/);
   const macos = readFileSync(new URL('../.github/workflows/engine-tests-macos.yml', import.meta.url), 'utf8');
   const jobBody = (job) => macos.match(new RegExp(`\\n  ${job}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|\\s*$)`))?.[1];
   assert.match(macos, /\n  push:\n    branches: \[main\]/);
@@ -81,7 +81,7 @@ test('PR suites require a successful selection and macOS jobs run on main', () =
   assert.doesNotMatch(jobBody('portable-shim-contract-macos'), /^    if:/m);
 });
 
-test('workflow dispatch uses the full suite matrix and empty PR selections retain one suite job', () => {
+test('workflow dispatch uses the full suite matrix and empty main-push selections retain one suite job', () => {
   const selection = workflow.match(/\n  select:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   assert.match(selection, /if: github\.event_name == 'pull_request' \|\| \(github\.event_name == 'push'/);
@@ -111,8 +111,9 @@ test('workflow dispatch uses the full suite matrix and empty PR selections retai
   assert.equal(runSuites(mainPush, selected, () => false), true);
   assert.deepEqual(getShards(mainPush, selected, JSON.parse), [0]);
   selected.select.outputs.suites = '[]';
-  assert.equal(runSuites(pullRequest, selected, () => false), true);
-  assert.deepEqual(getShards(pullRequest, selected, JSON.parse), [0]);
+  assert.equal(runSuites(pullRequest, selected, () => false), false);
+  assert.equal(runSuites(mainPush, selected, () => false), true);
+  assert.deepEqual(getShards(mainPush, selected, JSON.parse), [0]);
   selected.select.result = 'failure';
   selected.select.outputs.suites = '["engine/suite.test.sh"]';
   assert.equal(runSuites(pullRequest, selected, () => false), false);
