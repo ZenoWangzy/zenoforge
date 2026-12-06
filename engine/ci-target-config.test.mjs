@@ -49,11 +49,17 @@ test('requires target lane configuration instead of product lane defaults', () =
     ZF_CI_SUITES_LANE: 'build-suites',
     ZF_CI_RUNNER_USER: 'build-runner',
   }), error => error instanceof Error && /CI_RUNNER_PREFIX/.test(error.message) && !/cihost-ci/.test(error.message));
+});
 
-  assert.throws(() => ciTargetConfig({
+test('uses the legacy runner user default when target configuration omits it', () => {
+  assert.deepEqual(ciTargetConfig({
     ZF_CI_RUNNER_PREFIX: 'build-ci',
     ZF_CI_SUITES_LANE: 'build-suites',
-  }), error => error instanceof Error && /Missing target configuration: CI_RUNNER_USER/.test(error.message));
+  }), {
+    runnerPrefix: 'build-ci',
+    runnerUser: 'vecta-ci',
+    suitesLane: 'build-suites',
+  });
 });
 
 test('CLI gets target values and rejects unknown keys', (t) => {
@@ -79,6 +85,7 @@ test('CLI gets target values and rejects unknown keys', (t) => {
   const configuredRunnerUser = run('runnerUser', { ...env, ZF_CI_RUNNER_USER: 'configured-runner' });
   assert.equal(configuredRunnerUser.status, 0);
   assert.equal(configuredRunnerUser.stdout, 'configured-runner\n');
+  assert.equal(configuredRunnerUser.stderr, '');
 
   const defaulted = run('suitesLane');
   assert.equal(defaulted.status, 0);
@@ -96,8 +103,9 @@ test('CLI gets target values and rejects unknown keys', (t) => {
 
   const { ZF_CI_RUNNER_USER, ...withoutRunnerUser } = env;
   const missingRunnerUser = run('runnerUser', withoutRunnerUser);
-  assert.ok(missingRunnerUser.status > 0);
-  assert.match(missingRunnerUser.stderr, /Missing target configuration: CI_RUNNER_USER/);
+  assert.equal(missingRunnerUser.status, 0);
+  assert.equal(missingRunnerUser.stdout, 'vecta-ci\n');
+  assert.equal(missingRunnerUser.stderr, 'Warning: CI_RUNNER_USER is missing from target configuration; using the legacy default.\n');
 
   assert.ok(run('unknown').status > 0);
 });
@@ -118,10 +126,18 @@ test('CLI reports every missing required target value', (t) => {
     env: environment,
   });
 
-  assert.equal(run(env).status, 0);
-  const missing = run({ ...env, ZF_CI_RUNNER_PREFIX: '', ZF_CI_RUNNER_USER: '', ZF_CI_SUITES_LANE: '' });
+  const configured = run(env);
+  assert.equal(configured.status, 0);
+  assert.equal(configured.stderr, '');
+  const { ZF_CI_RUNNER_USER, ...withoutRunnerUser } = env;
+  const fallback = run(withoutRunnerUser);
+  assert.equal(fallback.status, 0);
+  assert.equal(fallback.stdout, 'Required target configuration is present\n');
+  assert.equal(fallback.stderr, 'Warning: CI_RUNNER_USER is missing from target configuration; using the legacy default.\n');
+
+  const missing = run({ ...env, ZF_CI_RUNNER_PREFIX: '', ZF_CI_SUITES_LANE: '' });
   assert.equal(missing.status, 1);
-  assert.equal(missing.stderr, 'Missing target configuration: CI_RUNNER_PREFIX, CI_RUNNER_USER, CI_SUITES_LANE\n');
+  assert.equal(missing.stderr, 'Missing target configuration: CI_RUNNER_PREFIX, CI_SUITES_LANE\n');
 });
 
 test('CLI resolves required target values from ordered files and the process environment', (t) => {

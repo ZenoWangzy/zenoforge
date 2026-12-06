@@ -114,13 +114,17 @@ luna_cpu_sampler_start() {
 # Leave room for one worker peak beneath memory.high: the worker slice can throttle admitted workers in reclaim even
 # when MemAvailable is still high. No slice directory or memory.high=max skips this check.
 LUNA_WORKER_SLICE_DIR="${LUNA_WORKER_SLICE_DIR:-/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/zf.slice/zf-workers.slice}"
+luna_scope_usage_bytes() {
+  local scope="$1" usage
+  usage=$(awk '$1 == "anon" || $1 == "shmem" { s += $2; a = 1 } END { if (a) print s }' "$scope/memory.stat" 2>/dev/null)
+  if [[ -n "$usage" ]]; then printf '%s\n' "$usage"; else cat "$scope/memory.current" 2>/dev/null; fi
+}
 slice_room_mb() { # prints MB left under the worker slice's memory.high, or nothing when there is no bound to read
   local high cur
   high=$(cat "$LUNA_WORKER_SLICE_DIR/memory.high" 2>/dev/null) || return 0
   # 11-22 (row 987): memory.current counts page cache the kernel reclaims at memory.high; an orphan find held 1274 MB of
   # file pages (anon 1.5 MB) and refused dispatch for 60 min. Count anon+shmem when memory.stat is there.
-  cur=$(awk '$1 == "anon" || $1 == "shmem" { s += $2; a = 1 } END { if (a) print s }' "$LUNA_WORKER_SLICE_DIR/memory.stat" 2>/dev/null)
-  [[ -n "$cur" ]] || cur=$(cat "$LUNA_WORKER_SLICE_DIR/memory.current" 2>/dev/null) || return 0
+  cur=$(luna_scope_usage_bytes "$LUNA_WORKER_SLICE_DIR") || return 0
   [[ "$high" =~ ^[0-9]+$ && "$cur" =~ ^[0-9]+$ ]] || return 0
   echo $(( (high - cur) / 1048576 ))
 }
@@ -134,7 +138,7 @@ growth_gap_mb() {
   for scope in "$LUNA_WORKER_SLICE_DIR"/luna-*.scope "$LUNA_WORKER_SLICE_DIR"/zc-*.scope "$LUNA_WORKER_SLICE_DIR"/run-p*.scope; do
     [[ -d "$scope" ]] || continue
     b=$(scope_backend "$scope")
-    cur=$(cat "$scope/memory.current" 2>/dev/null) || continue
+    cur=$(luna_scope_usage_bytes "$scope") || continue
     [[ "$cur" =~ ^[0-9]+$ ]] || continue
     if [[ -z "${peaks[$b]:-}" ]]; then
       if [[ $b == sched ]]; then
