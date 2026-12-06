@@ -194,6 +194,22 @@ test('required denylist mode rejects an unset or empty denylist', () => {
   assert.match(`${emptyResult.stdout}${emptyResult.stderr}`, /required private denylist is missing or empty/);
 });
 
+test('an empty secret skips private terms while home-path checks stay active', () => {
+  const repo = makeRepo();
+  const cleanResult = runGuard(repo, { ZF_PUBLIC_TEXT_DENYLIST: '' });
+  assert.equal(cleanResult.status, 0, `${cleanResult.stdout}${cleanResult.stderr}`);
+  assert.match(cleanResult.stdout, /private denylist skipped/);
+
+  const homePath = ['/home', 'someone', 'project', ''].join('/');
+  writeFileSync(join(repo, 'notes.md'), `${homePath}\n`);
+  execFileSync('git', ['add', '-A'], { cwd: repo });
+  execFileSync('git', ['commit', '-q', '-m', 'add path'], { cwd: repo });
+  const pathResult = runGuard(repo, { ZF_PUBLIC_TEXT_DENYLIST: '' });
+  assert.equal(pathResult.status, 1, `${pathResult.stdout}${pathResult.stderr}`);
+  assert.match(`${pathResult.stdout}${pathResult.stderr}`, /notes\.md:1/);
+  assert.match(pathResult.stdout, /private denylist skipped/);
+});
+
 test('the local config denylist is read from the XDG config root', () => {
   const repo = makeRepo();
   const deniedTerm = 'local-private-label-61';

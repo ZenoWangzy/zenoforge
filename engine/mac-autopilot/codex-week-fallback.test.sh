@@ -130,7 +130,7 @@ CFG="$(jq '.models.implement_share.claude=50' <<<"$CFG")"
 
 CFG="$(jq '.models.implement_share={claude:100,codex:0,zcode:0}' <<<"$CFG")"; IMPLEMENT_ROUTE_REVIEWABILITY_CACHE=()
 MAX=8; printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$CODEX_EXHAUSTED_MARKER_FILE"
-# A timed Codex hold defers the Claude route instead of refusing it (queue row 942): one deferred log line, no alert.
+# A timed Codex hold defers the Claude route instead of refusing it: one deferred log line, no alert.
 pick_implementer '{"id":"deferred-claude"}' || fail 'Claude implement refused while the Codex reviewer is on a timed hold'
 [[ "$PICK_PROVIDER" == claude ]] || fail "deferred Claude route went to $PICK_PROVIDER"
 [[ "$(grep -Fc 'implement-route deferred-review family=claude' "$LOG")" == 1 ]] || fail 'deferred route not logged once'

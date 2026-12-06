@@ -107,11 +107,15 @@ assert [line.split("\t")[0] for line in open(partial_home + "/inbox")] == ["freq
 assert not os.path.exists(home + "/mail-attempts") and not os.path.exists(partial_home + "/mail-attempts")
 # Search window: a full result (ISSUE_LIMIT rows) is truncated; a held or open-unit ticket outside the rows is fetched by number.
 import subprocess
-fake = {"search": [], "by_number": {}, "graphql_fail": False}
+fake = {"search": [], "by_number": {}, "graphql_fail": False, "graphql_response": None, "graphql_calls": 0}
 def fake_gh(argv, **kw):
     if argv[0] != "gh": return real_run(argv, **kw)
     if argv[:3] == ["gh", "api", "graphql"]:
+        fake["graphql_calls"] += 1
         if fake["graphql_fail"]: return subprocess.CompletedProcess(argv, 1, "", "boom")
+        if fake["graphql_response"] is not None:
+            response = fake["graphql_response"]
+            return subprocess.CompletedProcess(argv, response["returncode"], response["stdout"], response["stderr"])
         import re as _re
         nums = [int(n) for n in _re.findall(r"i(\d+): issue", argv[-1])]
         return subprocess.CompletedProcess(argv, 0, json.dumps({"data": {"repository": {f"i{n}": fake["by_number"].get(n) for n in nums}}}), "")
@@ -146,6 +150,30 @@ bk_items = [i for i in F.build(bk_units, fail_rows, [], [], now)["items"] if i["
 bk_home = tempfile.mkdtemp(); bk_st = bk_home + "/founder-req-stage.json"; json.dump({"80": 3}, open(bk_st, "w"))
 F.push_changes(bk_items, bk_st, lib, bk_home)
 assert not os.path.exists(bk_home + "/inbox") and json.load(open(bk_st)) == {"80": 3}, "a ticket missing from the rows keeps its recorded stage"
+fake["graphql_fail"] = False
+fake["graphql_calls"] = 0
+fake["search"] = [{"number": 1, "title": "last good row", "state": "OPEN", "labels": lab("focus")}]
+fake["graphql_response"] = {
+    "returncode": 1,
+    "stdout": '{"data":{"repository":{"i3250":null}},"errors":[{"type":"NOT_FOUND","path":["repository","i3250"],"locations":[{"line":1,"column":62}],"message":"Could not resolve to an Issue with the number of 3250."}]}',
+    "stderr": "gh: Could not resolve to an Issue with the number of 3250.\n",
+}
+error_cache = fresh_cache()
+import contextlib, io
+error_log = io.StringIO()
+with contextlib.redirect_stderr(error_log):
+    error_rows, error_truncated = F._fetch_issues("o/r", error_cache, needed={3250})
+assert [row["number"] for row in error_rows] == [1] and not error_truncated, error_rows
+assert len(error_log.getvalue().splitlines()) == 1 and "Could not resolve to an Issue with the number of 3250." in error_log.getvalue(), error_log.getvalue()
+assert json.load(open(error_cache))["not_found"] == {"o/r": [3250]}
+error_items = F.build([{"id": "issue-3250", "issue": 3250, "title": "missing issue unit", "stage": "merged", "labels": ["focus"]}], error_rows, [], [], now)["items"]
+assert {item["issue"] for item in error_items} == {1, 3250}, error_items
+os.utime(error_cache, (time.time() - 901, time.time() - 901))
+error_log = io.StringIO()
+with contextlib.redirect_stderr(error_log):
+    refreshed_rows, refreshed_truncated = F._fetch_issues("o/r", error_cache, needed={3250})
+assert [row["number"] for row in refreshed_rows] == [1] and not refreshed_truncated, refreshed_rows
+assert fake["graphql_calls"] == 1 and not error_log.getvalue(), (fake["graphql_calls"], error_log.getvalue())
 subprocess.run = real_run
 # Founder ruling 2026-11-07: this file must not grow a mail path back.
 source = open(os.path.join(sys.argv[1], "founder_reqs.py")).read()
