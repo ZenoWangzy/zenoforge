@@ -508,6 +508,7 @@ dry_gate_home=$(state_home_for dry-gate)
 mkdir -p "$dry_gate_home/engine-pin-configs/$old_engine"
 cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$dry_gate_home/engine-pin-configs/$old_engine/"
 printf '%s\n' "$old_engine" > "$dry_gate_home/engine-pin"
+cp "$tmp/bin/engine-sync" "$product_gate_agent/engine-live/engine-sync.sh"
 product_gate_artifact_calls="$tmp/product-gate-artifact.calls"
 : > "$product_gate_artifact_calls"
 cat > "$product_gate_agent/engine-live/pin-build.sh" <<PINBUILD
