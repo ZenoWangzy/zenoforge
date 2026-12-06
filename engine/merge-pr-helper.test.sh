@@ -77,6 +77,8 @@ assert_refusal_class 'could not read the PR head' transient \
   'refusing to merge PR #17: could not read the PR head; fix: retry; if it repeats check gh auth status, the network and the checkout path'
 assert_refusal_class 'parallel rebase is in progress' contention \
   'refusing to merge PR #17: parallel rebase is in progress'
+assert_refusal_class 'PR head changed before the pin dry run' contention \
+  'refusing to merge PR #17: PR head changed before the pin dry run'
 assert_refusal_class 'merge lock held by another lane' contention \
   'refusing to merge PR #17: merge lock held by another lane'
 assert_refusal_class 'another merge is in progress' contention \
