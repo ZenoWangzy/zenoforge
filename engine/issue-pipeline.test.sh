@@ -311,8 +311,6 @@ assert_eq "ordinary issue does not match pipeline-system label set" no \
 PIPELINE_SYSTEM_LABELS_JSON="$LANE_LABELS_JSON"
 unset PIPELINE_SYSTEM_LABELS_JSON
 
-# 2026-09-27: re-preparing every already-prepared lane issue each tick took 11+ min
-# and timed out the scheduler before release. An already-prepared issue is a no-op.
 IDEM_LOG="$(mktemp)"
 (
   state_read() { printf '%s\n' '{"pipeline_system":{"enabled":true},"state":"ready-for-agent"}'; }
