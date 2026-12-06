@@ -759,5 +759,93 @@ if (start < 0 || !section.includes("ZenoWangzy/zenoforge") || !section.includes(
   throw new Error("rendered Zenoforge section lacks its counts, workers or worker model: " + section);
 console.log("Zenoforge section: " + section.replace(/<[^>]+>/g," ").replace(/&amp;/g,"&").replace(/\s+/g," ").trim());
 JS
+  target_host="$f/target-host"; zen_state="$f/target-zenoforge"; paused_state="$f/target-paused"
+  target_config="$target_host/factories.json"; target_fixture_host=host-test
+  zen_runtime="$zen_state/hosts/$target_fixture_host/.scratch-supervisor/autopi"
+  paused_runtime="$paused_state/hosts/$target_fixture_host/.scratch-supervisor/autopi"
+  mkdir -p "$target_host" "$zen_runtime" "$paused_runtime"
+  printf '%s\n' '{"tick_seconds":120}' > "$zen_runtime/config.json"
+  printf '%s\n' '{"tick_seconds":120}' > "$paused_runtime/config.json"
+  jq -n --arg zen "$zen_state" --arg paused "$paused_state" '{schema_version:1,factories:[
+    {name:"paused",target_repository:"example/paused-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$paused,control_record:($paused+"/PAUSE")},
+    {name:"zenoforge",target_repository:"ZenoWangzy/zenoforge",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$zen,control_record:($zen+"/PAUSE")}
+  ]}' > "$target_config"
+  printf '%s\n' '{"units":[{"id":"zen-unit-only","stage":"implement","title":"Zenoforge fixture unit"}]}' > "$zen_runtime/units.json"
+  printf '%s\n' '{"workers":[{"pid":301,"unit":"zen-worker-only"}]}' > "$zen_runtime/workers.json"
+  printf '%s\n' '{"generated_at":"2026-12-06T08:00:00Z","metrics":[{"id":"zen-health-only","node":"host","desc":"Zenoforge fixture health","meaning":"Zenoforge fixture health","value":91,"healthy":80,"unhealthy":50,"higher_is_better":true,"status":"OK"}]}' > "$zen_runtime/node-health.json"
+  printf '%s\n' '{"units":[{"id":"paused-unit-only","stage":"implement","title":"Paused fixture unit"}]}' > "$paused_runtime/units.json"
+  printf '%s\n' '{"workers":[{"pid":302,"unit":"paused-worker-only"}]}' > "$paused_runtime/workers.json"
+  printf '%s\n' '{"generated_at":"2026-12-06T08:01:00Z","metrics":[{"id":"paused-health-only","node":"host","desc":"Paused fixture health","meaning":"Paused fixture health","value":24,"healthy":80,"unhealthy":50,"higher_is_better":true,"status":"UNHEALTHY"}]}' > "$paused_runtime/node-health.json"
+  printf '%s\n' '{"timestamp":"2026-12-06T08:02:03Z","reason":"fixture pause"}' > "$paused_state/PAUSE"
+  target_dashboard="$f/target-sections.js"
+  env AGENT_HOME="$target_host" ZF_FACTORY_CONFIG_FILE="$target_config" ZF_HOST_ID="$target_fixture_host" \
+    ZF_ENGINE_REPO=ZenoWangzy/zenoforge ZF_FACTORY_TARGET_REPOSITORY=ZenoWangzy/zenoforge \
+    ZF_DASHBOARD_REPOS=ZenoWangzy/zenoforge,example/paused-target \
+    WORKER_SCRATCH_ROOT="$worker_scratch" LUNA_WORKER_SLICE_DIR="$worker_slice" LUNA_SLOTS="$worker_slots" \
+    MAC_AUTOPILOT_DASHBOARD_OUTPUT="$target_dashboard" MAC_AUTOPILOT_FRONT_CACHE="$f/target-front-cache.json" \
+    python3 "$script_dir/gen_dashboard.py"
+  target_data="$f/target-sections.json"
+  sed 's/^window.DASH=//; s/;$//' "$target_dashboard" > "$target_data"
+  target_failures=0
+  if jq -e '
+    [.target_sections[].repo] == ["ZenoWangzy/zenoforge","example/paused-target"]
+    and ([.target_sections[0].units[].id] == ["zen-unit-only"])
+    and ([.target_sections[0].workers[].unit] == ["zen-worker-only"])
+    and ([.target_sections[0].health.metrics[].id] == ["zen-health-only"])
+    and ([.target_sections[1].units[].id] == ["paused-unit-only"])
+    and ([.target_sections[1].workers[].unit] == ["paused-worker-only"])
+    and ([.target_sections[1].health.metrics[].id] == ["paused-health-only"])
+    and (.target_sections[0].pause.paused == false)
+    and (.target_sections[1].pause.paused == true)' "$target_data" >/dev/null; then
+    echo 'ok - target sections isolate their units, workers and health, with Zenoforge first'
+  else
+    echo 'not ok - target sections isolate their units, workers and health, with Zenoforge first' >&2
+    target_failures=$((target_failures + 1))
+  fi
+  if jq -e '.target_sections[1].pause.since == "2026-12-06T08:02:03Z"' "$target_data" >/dev/null; then
+    echo 'ok - paused target section carries its pause time'
+  else
+    echo 'not ok - paused target section carries its pause time' >&2
+    target_failures=$((target_failures + 1))
+  fi
+  if node - "$script_dir/dashboard.html" "$target_dashboard" <<'JS'
+const fs = require("fs"), vm = require("vm"), [page, dataFile] = process.argv.slice(2), source = fs.readFileSync(page, "utf8");
+const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1], raw = fs.readFileSync(dataFile, "utf8");
+const D = JSON.parse(raw.replace(/^window\.DASH=/, "").replace(/;\s*$/, ""));
+const el = () => ({innerHTML:"",textContent:"",classList:{add(){},remove(){},contains(){return false}},style:{},addEventListener(){},setAttribute(){},removeAttribute(){},appendChild(){},remove(){},dataset:{}});
+const els = {}, storage = {getItem(){return null},setItem(){}}, document = {getElementById:id => els[id] ||= el(),addEventListener(){},createElement:el,head:el(),documentElement:el(),title:""};
+const context = {document,localStorage:storage,sessionStorage:storage,setInterval(){},setTimeout(){},innerWidth:1440,innerHeight:900,location:{reload(){}},console,Date,Math,JSON,Number,String,Object,Array,Set,encodeURIComponent};
+context.window=context; context.scrollTo=()=>{}; context.DASH=D; vm.createContext(context); vm.runInContext(script,context,{filename:"dashboard.html"});
+const rendered = context.__dash.MODULES.find(module => module.id === "overview").render(D);
+const target = repo => {
+  const match = rendered.match(new RegExp(`<article class="target-runtime-section" data-repo="${repo}">([\\s\\S]*?)<\\/article>`));
+  if (!match) throw new Error(`missing rendered target section ${repo}`);
+  return match[1];
+};
+const zen = target("ZenoWangzy/zenoforge"), paused = target("example/paused-target");
+for (const [html, own, other] of [[zen,["Zenoforge fixture unit","zen-worker-only","Zenoforge fixture health"],["Paused fixture unit","paused-worker-only","Paused fixture health"]],
+                                 [paused,["Paused fixture unit","paused-worker-only","Paused fixture health","2026-12-06T08:02:03Z"],["Zenoforge fixture unit","zen-worker-only","Zenoforge fixture health"]]]) {
+  if (!own.every(value => html.includes(value)) || other.some(value => html.includes(value)))
+    throw new Error(`target section mixed runtime data: ${html}`);
+}
+if (rendered.indexOf('data-repo="ZenoWangzy/zenoforge"') > rendered.indexOf('data-repo="example/paused-target"'))
+  throw new Error("Zenoforge target section is not first");
+JS
+  then
+    echo 'ok - dashboard renders each target section with only its own runtime data'
+  else
+    echo 'not ok - dashboard renders each target section with only its own runtime data' >&2
+    target_failures=$((target_failures + 1))
+  fi
+  forbidden_runtime="$(printf '%s%s%s' '.vecta' '-agent' '/.scratch-supervisor/autopi')"
+  dashboard_sources=("$script_dir/gen_dashboard.py" "$script_dir/dashboard_views.py" "$script_dir/dashboard_targets.py" "$script_dir/scheduler.sh" "$script_dir/scheduler.d/locks-views.sh" "$script_dir/dashboard.html")
+  while IFS= read -r template; do dashboard_sources+=("$template"); done < <(find "$script_dir/../systemd" -type f -iname '*dashboard*' -print 2>/dev/null)
+  if grep -Fq "$forbidden_runtime" "${dashboard_sources[@]}"; then
+    echo 'not ok - dashboard source names a literal target runtime path' >&2
+    target_failures=$((target_failures + 1))
+  else
+    echo 'ok - dashboard source has no literal target runtime path'
+  fi
+  (( target_failures == 0 )) || fail "$target_failures target runtime dashboard assertions failed"
 ) || fail 'rendered per-repository dashboard did not show each repo and its own workers'
 echo "dashboard-front.test.sh: PASS"

@@ -395,9 +395,6 @@ labelled="$(PATH="$TEST_HOME/failing-gh:$PATH" label_maintainer_test_candidates 
 assert_eq "founder-test re-read failure does not fail the candidate list" 0 "$read_rc"
 assert_eq "unreadable maintainer candidate is kept unlabelled for the next tick" 2 "$(jq 'length' <<< "$labelled")"
 
-# 2026-09-27: every founder-authored open issue was re-read with comments on every
-# tick (203 issues, 17+ min per tick). Only issues inside the intake window are
-# candidates, and an issue already judged is not re-read.
 now_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 jq --arg now "$now_iso" '. + [
   {"number":7120,"state":"OPEN","labels":[{"name":"ready-for-agent"}],"author":{"login":"maintainer"},"title":"Old pipeline ticket","body":"old","createdAt":"2026-01-01T00:00:00Z"},

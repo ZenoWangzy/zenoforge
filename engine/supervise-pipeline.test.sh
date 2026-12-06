@@ -949,20 +949,6 @@ unset STATE_FIXTURE_N STATE_FIXTURE_JSON
 # --- scenario 3: same regression, act mode -> heals (state cleared, ------
 # comment posted with the heal marker), and does not touch an issue with a
 # live unit right now.
-# 2026-09-19: STATE_FIXTURE_JSON now also seeds advisor_episode_seq (a
-# ticket that already went through one episode before this regression, the
-# realistic case, not a ticket that has never once been ruled on) and a
-# leftover pending_advisor_verdict (belt-and-braces: proves the clear
-# happens even though this specific trigger condition -- advisor_ruled_at
-# present -- should never co-occur with a live pending verdict by
-# construction elsewhere in this codebase; see this fix's own comment in
-# supervise-pipeline.sh). Regression coverage for the bug this fix closes:
-# this healer's own state_merge filter used to be a stale hand-copy of
-# route_to_advisor()'s (lib.sh) filter from BEFORE that filter grew the
-# episode-sequence guard (advisor-core.sh, 2026-09-19) -- a heal used to
-# silently leave advisor_episode_seq unbumped, making the "new" episode
-# indistinguishable from the one just healed away to advisor_persist_
-# pending()/advisor_resume_check()'s own episode-seq comparison.
 export FAKE_MODE="act"
 export STATE_FIXTURE_N="1245"
 export STATE_FIXTURE_JSON='{"attempts":1,"advisor_ruled_at":"2026-09-15T16:17:47Z","advisor_episode_seq":3,"pending_advisor_verdict":{"result":{},"input":{},"computed_at":"2026-09-01T00:00:00Z","episode_seq":3,"effects":{}}}'

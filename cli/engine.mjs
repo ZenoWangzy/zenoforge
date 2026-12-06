@@ -8,6 +8,7 @@ export const SHIM_NAMES = ['bash', 'node', 'pnpm', 'python', 'python3', 'sh'];
 const ENGINE_SYMLINKS = [
   ...SHIM_NAMES.map((name) => [path.join(SHIM_DIR, name), SHIM_TARGET]),
   ...['rg', 'find', 'grep'].map((name) => [path.join('worker-search-scope', name), 'guard.py']),
+  ...['cp', 'install', 'mv', 'sh', 'tee'].map((name) => [path.join('worker-write-guard', 'bin', name), '../write-utility']),
 ];
 
 const INSTALL_META = '.install.json';
