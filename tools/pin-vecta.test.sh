@@ -508,23 +508,52 @@ dry_gate_home=$(state_home_for dry-gate)
 mkdir -p "$dry_gate_home/engine-pin-configs/$old_engine"
 cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$dry_gate_home/engine-pin-configs/$old_engine/"
 printf '%s\n' "$old_engine" > "$dry_gate_home/engine-pin"
-cp "$tmp/bin/engine-sync" "$product_gate_agent/engine-live/engine-sync.sh"
+product_gate_artifact_calls="$tmp/product-gate-artifact.calls"
+: > "$product_gate_artifact_calls"
+cat > "$product_gate_agent/engine-live/pin-build.sh" <<PINBUILD
+set -euo pipefail
+case "\${1:-}" in
+  --artifact-build)
+    [[ \$# == 5 && \$2 == "$engine_repo" && \$3 == "$new_engine" && \$4 == --out ]] || exit 2
+    printf 'build %s %s\\n' "\$2" "\$3" >> "$product_gate_artifact_calls"
+    mkdir -p "\$5/\$3/engine"
+    printf 'engine_sha=%s\\n' "\$3" > "\$5/\$3/BUILD-INFO"
+    ;;
+  --artifact-check)
+    [[ \$# == 2 && -f "\$2/BUILD-INFO" && ! -e "\$2/.zenoforge" ]] || exit 3
+    printf 'check %s\\n' "\$2" >> "$product_gate_artifact_calls"
+    ;;
+  --artifact-preflight)
+    [[ \$# == 2 && -f "\$2/BUILD-INFO" && ! -e "\$2/.zenoforge/release.json" \\
+      && ! -e "\$2/engine/scripts/release/lib-migration-gate.sh" ]] || exit 4
+    printf 'preflight %s\\n' "\$2" >> "$product_gate_artifact_calls"
+    printf 'artifact preflight excludes product migration gate\\n'
+    ;;
+  *) exit 2 ;;
+esac
+PINBUILD
 [[ ! -e "$product_gate_agent/engine-live/scripts/release/lib-migration-gate.sh" ]] \
   || fail 'dry-run gate fixture unexpectedly exists in the live engine'
 if ! PIN_CALLS="$product_gate_calls" PIN_SCOPE_CALLS="$product_gate_scopes" PIN_GH_CALLS="$tmp/gh.calls" \
   AGENT_HOME="$product_gate_agent" ZF_PIN_DRY_SOURCE_STATE="$dry_gate_home" \
-  bash "$script_dir/zf-pin-dry.sh" "$engine_repo" "$new_engine" 2346 "$product_gate_target" "$product_gate_agent/engine-live" \
+  bash "$script_dir/zf-pin-dry.sh" "$engine_repo" "$new_engine" "$product_gate_agent/engine-versions/$old_engine" \
   > "$tmp/product-gate-dry.out" 2>&1; then
   cat "$tmp/product-gate-dry.out" >&2
-  fail 'pin dry run did not stage the migration gate from the target checkout'
+  fail 'pin dry run did not preflight the engine artifact'
 fi
-grep -Fq '.zenoforge/scripts/release/lib-migration-gate.sh' "$tmp/product-gate-dry.out" \
-  || fail 'pin dry run snapshot omitted the target migration gate'
+grep -Fq "zf-pin-dry: selected sha=$new_engine passed" "$tmp/product-gate-dry.out" \
+  || fail 'pin dry run omitted the artifact preflight receipt'
+grep -Fq 'artifact preflight excludes product migration gate' "$tmp/product-gate-dry.out" \
+  || fail 'pin dry run included the target migration gate in the artifact preflight'
+[[ $(wc -l < "$product_gate_artifact_calls" | tr -d '[:space:]') == 3 ]] \
+  || fail 'artifact build, check, and preflight did not each run once'
+[[ $(head -n 1 "$product_gate_artifact_calls") == "build $engine_repo $new_engine" ]] \
+  || fail 'artifact build received inputs other than the engine repository and candidate SHA'
 [[ "$(cat "$dry_gate_home/engine-pin")" == "$old_engine" ]] || fail 'pin dry run changed the source host pin'
 [[ ! -e "$dry_gate_home/engine-pin-configs/$new_engine" ]] || fail 'pin dry run published a source host snapshot'
 assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
   "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
-ok 'pin dry run stages the target-only migration gate with the host-state pin call shape'
+ok 'pin dry run preflights the engine artifact without reading the product migration gate'
 
 old_live_dry_agent="$tmp/old-live-dry-agent"
 old_live_dry_state="$old_live_dry_agent/state"
