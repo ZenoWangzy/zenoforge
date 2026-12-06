@@ -1491,7 +1491,6 @@ assert_contains "implement gate refuses below 3072MiB" "$LOW_IMPLEMENT_MEMORY_OU
 assert_contains "low implement memory refusal is nonzero" "$LOW_IMPLEMENT_MEMORY_OUT" "status=1"
 IMPLEMENT_BOUNDARY_OUT="$(run_implement_resource_gate 3145728 1.0 9 2>&1)"
 assert_contains "implement gate admits exact 3072MiB" "$IMPLEMENT_BOUNDARY_OUT" "status=0"
-# 2026-10-08: load 50-62 on 12 cores refused every implement tick with 5.7 GB free.
 HIGH_LOAD_OUT="$(run_implement_resource_gate 3145728 62.58 12 4 2>&1)"
 assert_contains "implement gate ignores CPU load when memory is above the floor" "$HIGH_LOAD_OUT" "status=0"
 INVALID_LOAD_OUT="$(run_implement_resource_gate 3145728 invalid 9 invalid 2>&1)"
