@@ -46,8 +46,6 @@ allowed() { # description, then command already carrying its own guard env...
   echo "ok - $desc"
 }
 
-# The exact incident shape: a heredoc script whose registry path never appears on
-# the command line, appending a lesson row to the deployment checkout registry.
 incident_node_write() {
   node --input-type=module <<'NODE'
 import fs from 'node:fs';

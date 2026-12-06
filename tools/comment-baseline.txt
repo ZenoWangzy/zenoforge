@@ -753,7 +753,7 @@
 4	engine/web-advisor-provider-job.sh
 2	engine/web-advisor-provider-job.test.sh
 26	engine/worker-cpu-cap.test.sh
-7	engine/worker-write-guard.test.sh
+5	engine/worker-write-guard.test.sh
 15	engine/worker-write-guard/node-guard.cjs
 11	engine/worktree-backlog-sweep.sh
 57	engine/worktree-lifecycle.sh
