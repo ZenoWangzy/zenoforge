@@ -187,7 +187,7 @@
 22	engine/land-pin-preflight.test.sh
 1	engine/land-pipeline-suites-absent.test.sh
 3	engine/land-pipeline-suites-present.test.sh
-2	engine/land-queue-owner.test.sh
+1	engine/land-queue-owner.test.sh
 6	engine/land-queue-recovery.test.sh
 1	engine/land-queue-state.sh
 39	engine/land-queue.sh

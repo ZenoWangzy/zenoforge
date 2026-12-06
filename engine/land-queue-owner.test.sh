@@ -69,7 +69,6 @@ fixture() {
   printf 'Owned issues: %s\nbrief\n' "$issue" > "$brief"
   printf '%s\n' '{"state":"OPEN","labels":[{"name":"on-hold"}],"comments":[]}' > "$OWNER_TEST_ISSUES/$issue.json"
   printf '%s\n' '{"state":"on-hold","recut_children":[],"hold":{"holder":"supervisor","kind":"guarded-recut-repeat","created_at":"2026-10-29T00:00:00Z","release_condition":"finish continuation"}}' > "$AGENT_HOME/state/$issue.json"
-  # Incident 15:15Z: LANDED was appended, but both STATUS lines stayed LANDING-QUEUED.
   printf 'STATUS: LANDING-QUEUED\nLANDED %s %040d\nSTATUS: LANDING-QUEUED\n' "$ticket" 1 > "$report"
   jq -n --arg ticket "$ticket" --arg name "$name" --arg wt "$worktree" --arg brief "$brief" --arg report "$report" \
     '{ticket:$ticket,owner:$name,owner_worktree:$wt,worktree:$wt,report:$report,state:"landed",landed_sha:("1"*40),hand_owner_resume:{pid:99999999,role:"work",brief:$brief,attempt:0,start_ticks:"1",log:"",owned_issues:"",owned_nodes:""}}' \
