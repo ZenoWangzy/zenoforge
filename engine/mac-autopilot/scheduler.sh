@@ -150,6 +150,8 @@ if [[ "${AUTOPI_TEST_LIBRARY_ONLY:-false}" != true && "${1:-}" != --views && "${
   [[ -z "$reconcile_event" ]] || say "$reconcile_event"
 fi
 CFG="$(scheduler_config_json "$HERE/.." "$A/config.json")" || exit 1; source "$HERE/scheduler.d/config-snapshot.sh"; scheduler_config_snapshot
+SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT="${SCHED_CONFIG[SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT]-}"
+[[ "$SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT" =~ ^[1-9][0-9]*$ ]] || SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT=3
 ISSUE_INTAKE_REMOTE_READ_CAP="${SCHED_CONFIG[ISSUE_INTAKE_REMOTE_READ_CAP]-}"
 [[ "$ISSUE_INTAKE_REMOTE_READ_CAP" =~ ^[0-9]+$ ]] || ISSUE_INTAKE_REMOTE_READ_CAP=24
 [[ "$RULE_COMMAND" == true ]] || warn_forbidden_model_config
