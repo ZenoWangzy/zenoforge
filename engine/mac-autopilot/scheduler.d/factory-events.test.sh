@@ -14,7 +14,7 @@ ZF_STATE_DIR="$STATE_DIR"
 source "$engine_dir/lib.d/repo-state-scope.sh"
 zf_issue_state_dir "$ZF_STATE_DIR" "$ZF_REPO" ZF_ISSUE_STATE_DIR
 export STATE_DIR ZF_STATE_DIR ZF_ISSUE_STATE_DIR
-mkdir -p "$repo" "$runtime/alerts" "$ZF_ISSUE_STATE_DIR" "$fixture/supervisor"
+mkdir -p "$repo/engine/bin" "$runtime/alerts" "$AGENT_HOME/state" "$ZF_ISSUE_STATE_DIR" "$fixture/supervisor"
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
 jq '.max_workers=8 | .implement_cap=8 | .hotfix_lane.supervisor_owned=false' \
   "$engine_dir/mac-autopilot/config.template.json" > "$runtime/config.json"
@@ -24,7 +24,8 @@ git init -q "$repo"
 git -C "$repo" config user.name Test
 git -C "$repo" config user.email test@example.invalid
 printf '%s\n' base > "$repo/source"
-git -C "$repo" add source
+printf '%s\n' worker > "$repo/engine/bin/worker"
+git -C "$repo" add source engine/bin/worker
 git -C "$repo" commit -qm base
 git -C "$repo" branch -M main
 git -C "$repo" update-ref refs/remotes/origin/main HEAD
@@ -37,6 +38,7 @@ LOG="$runtime/scheduler.log"
 UNITS="$runtime/units.json"
 WORKERS="$runtime/workers.json"
 ROOT="$repo"
+export ZF_REPO_DIR="$repo"
 A="$fixture/agent-runtime"
 SUP="$fixture/supervisor"
 SCHED_LOCK_HELD=true
@@ -80,6 +82,11 @@ worker_scope_launch() {
   WORKER_SCOPE_PID=$$
   WORKER_SCOPE_PID_START=1
   WORKER_SCOPE_MODE=process
+}
+gh() {
+  [[ "${1:-}:${2:-}" == issue:view ]] || return 1
+  jq -cn --argjson number "${3:?}" --arg body $'## Paths\n- engine/bin/worker' \
+    '{number:$number,state:"OPEN",body:$body,labels:[{name:"ready-for-agent"}]}'
 }
 
 issue=2083
