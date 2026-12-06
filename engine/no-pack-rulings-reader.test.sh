@@ -5,7 +5,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 cd "$MODEL_POLICY_TEST_REPO" # ls-files must run in this repo, not the test cwd
 
-pack_read='\.[^/][^/]*/pack/|AGENT_HOME}\?/pack/|\$AGENT_HOME/pack/|"pack", "scripts"'
+pack_read='[.][^/][^/]*/pack/|AGENT_HOME[}]?/pack/|\$AGENT_HOME/pack/|"pack", "scripts"'
 scan_pack_rulings_readers() {
   local fail=0 f hits
   while IFS= read -r f; do
@@ -15,7 +15,7 @@ scan_pack_rulings_readers() {
       *.sh|*.mjs|*.js|*.cjs|*.py|*.ts) ;;
       *) continue ;;
     esac
-    if hits=$(grep -n -e '\.[^/][^/]*/pack/' -e 'AGENT_HOME}\?/pack/' -e '\$AGENT_HOME/pack/' -e '"pack", "scripts"' -- "$f"); then
+    if hits=$(grep -nE -- "$pack_read" "$f"); then
       printf 'FAIL %s reads the pack rulings copy (pattern: %s)\n%s\n' "$f" "$pack_read" "$hits" >&2
       fail=1
     fi
