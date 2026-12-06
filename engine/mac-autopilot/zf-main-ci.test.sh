@@ -16,8 +16,9 @@ ENGINE_FAILURES="$(jq -c '[.[] | select(.workflowName == "engine-tests" and .con
 CLI_FAILURES="$(jq -c '[.[] | select(.workflowName == "cli-tests" and .conclusion == "failure")]' <<<"$RUNS")"
 LATE_ENGINE_FAILURE='{"databaseId":99,"workflowName":"engine-tests","conclusion":"failure","headSha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","createdAt":"2026-11-05T12:00:00Z"}'
 OLD_ENGINE_FAILURE='{"databaseId":9,"workflowName":"engine-tests","conclusion":"failure","headSha":"ffffffffffffffffffffffffffffffffffffffff","createdAt":"2026-10-01T00:00:00Z"}'
-CROWDED_ALL_RUNS="$(jq -cn --argjson late "$LATE_ENGINE_FAILURE" '[range(0;20) as $i | {databaseId:(100+$i),workflowName:("other-"+($i|tostring)),conclusion:"success",headSha:"dddddddddddddddddddddddddddddddddddddddd",createdAt:"2026-11-05T14:00:00Z"}] + [$late]')"
-CROWDED_RUNS="$(jq -c '.[0:20]' <<<"$CROWDED_ALL_RUNS")"
+CROWDED_ALL_RUNS="$(jq -cn --argjson late "$LATE_ENGINE_FAILURE" '[range(0;100) as $i | {databaseId:(100+$i),workflowName:"engine-tests",conclusion:"failure",headSha:"dddddddddddddddddddddddddddddddddddddddd",createdAt:(("2026-11-05T14:00:00Z" | fromdateiso8601) + ((99-$i)*60) | gmtime | strftime("%Y-%m-%dT%H:%M:%SZ")),updatedAt:"2026-11-05T16:00:00Z"}] + [$late | .updatedAt="2026-11-05T16:30:00Z"]')"
+CROWDED_RUNS="$(jq -c '.[0:100]' <<<"$CROWDED_ALL_RUNS")"
+API_CALLS="$TMPDIR/zf-main-ci-api-calls"
 gh_timeout() {
   if [[ $4 == run && $5 == list ]]; then
     local workflow='' status='' limit=20
@@ -29,20 +30,21 @@ gh_timeout() {
         *) shift ;;
       esac
     done
-    if [[ ($workflow == engine-tests || $workflow == cli-tests) && $status == failure ]]; then
-      jq -c --arg wf "$workflow" --argjson limit "$limit" \
-        '[.[] | select(.workflowName == $wf and .conclusion == "failure")] | sort_by(.createdAt // "") | reverse | .[:$limit]' <<<"$RUNS"
-    elif [[ $workflow == engine-tests || $workflow == cli-tests ]]; then
-      echo '[]'
-    else
-      echo "$RUNS"
-    fi
+    jq -c --arg wf "$workflow" --arg status "$status" --argjson limit "$limit" \
+      '[.[] | select(.workflowName == $wf and .conclusion == $status)] | sort_by(.createdAt // "") | reverse | .[:$limit]' <<<"$RUNS"
+  elif [[ $4 == api && $5 == */actions/workflows/*/runs\?* ]]; then
+    local workflow page
+    workflow="${5#*actions/workflows/}"; workflow="${workflow%%/runs*}"; workflow="${workflow%.yml}"
+    page="${5##*page=}"; page="${page%%&*}"
+    printf '%s\n' "$5" >>"$API_CALLS"
+    jq -c --arg wf "$workflow" --argjson page "$page" \
+      '[.[] | select(.workflowName == $wf and .conclusion == "failure")] | sort_by(.createdAt // "") | reverse as $runs | {workflow_runs:($runs[((($page-1)*100)):($page*100)] | map({id:.databaseId,name:.workflowName,conclusion,head_sha:.headSha,created_at:.createdAt,updated_at:.updatedAt}))}' <<<"$RUNS"
   else
     echo "$LOG"
   fi
 }
 events=(); add_event() { events+=("$1|$2|$3|$4"); }
-NOW=1793887200
+NOW=1793901600
 ENGINE_INCIDENT_REPO=o/r now=$NOW STATE_JSON='{"main_ci_runs_seen":{}}'
 
 zf_main_ci_scan
@@ -63,14 +65,22 @@ jq -e --argjson now "$NOW" '.main_ci_runs_seen["zf:8"] == $now and .main_ci_runs
   || fail 'both older red runs must be recorded as seen'
 
 events=(); zf_main_ci_scan; ((${#events[@]} == 0)) || fail 'a reported run must not re-file'
-[[ $(jq 'length' <<<"$CROWDED_RUNS") == 20 && $(jq -r '.[20].workflowName' <<<"$CROWDED_ALL_RUNS") == engine-tests ]] \
-  || fail 'crowded fixture must put the late engine failure after 20 newer runs'
-RUNS="$CROWDED_ALL_RUNS" STATE_JSON='{"main_ci_runs_seen":{}}' events=()
+[[ $(jq 'length' <<<"$CROWDED_RUNS") == 100 && $(jq -r '.[100].databaseId' <<<"$CROWDED_ALL_RUNS") == 99 ]] \
+  || fail 'crowded fixture must put the late engine failure after 100 newer failures'
+RUNS="$CROWDED_ALL_RUNS" STATE_JSON='{"main_ci_runs_seen":{}}' events=(); : >"$API_CALLS"
 zf_main_ci_scan
-((${#events[@]} == 1)) || fail "want the late engine failure reported after 20 newer runs, got ${#events[@]}: ${events[*]:-none}"
-[[ ${events[0]} == 'high|zf-main-red:eeeeeeeeeeee|'* ]] || fail "wrong incident for the late engine failure: ${events[0]}"
+((${#events[@]} == 2)) || fail "want the late engine failure reported after 100 newer failures, got ${#events[@]}: ${events[*]:-none}"
+late_events=0
+for event in "${events[@]}"; do
+  if [[ $event == 'high|zf-main-red:eeeeeeeeeeee|'* ]]; then ((late_events+=1)); fi
+done
+((late_events == 1)) || fail "want the late engine failure reported once: ${events[*]}"
+grep -Fq 'page=2' "$API_CALLS" || fail 'the scan must fetch the page after 100 newer failures'
 jq -e --argjson now "$NOW" '.main_ci_runs_seen["zf:99"] == $now' <<<"$STATE_JSON" >/dev/null \
   || fail 'the late engine run must be recorded as seen'
+events=(); : >"$API_CALLS"; zf_main_ci_scan
+((${#events[@]} == 0)) || fail 'a late run must not re-file after it is seen'
+if grep -Fq 'page=2' "$API_CALLS"; then fail 'the scan must stop when it reaches a seen run'; fi
 
 RUNS="[$OLD_ENGINE_FAILURE]" STATE_JSON='{"main_ci_runs_seen":{}}' events=()
 zf_main_ci_scan

@@ -35,7 +35,7 @@ function requireTools(kindSet) {
   const missing = missingSourceCommentTools(kindSet);
   const need = {
     shfmt: ['shfmt is not installed (needed for .sh files)', 'download the static release binary from https://github.com/mvdan/sh/releases and chmod +x it'],
-    typescript: ['typescript is not installed (needed for .js/.ts/.mjs/.cjs files)', 'run npm install -g typescript'],
+    typescript: ['typescript is not installed (needed for .js/.ts/.mjs/.cjs files)', 'run npm ci to install the repository TypeScript dependency'],
     python3: ['python3 is not installed (needed for .py files)', 'install Python 3 on PATH'],
   };
   const gone = [...new Set(missing)];
