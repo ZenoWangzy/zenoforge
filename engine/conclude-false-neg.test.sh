@@ -273,7 +273,6 @@ rm -f "$CODEX_EXHAUSTED_MARKER_FILE.alerted"
 unset FAKE_CODEX_PROBE_STATUS
 rm -f "$CODEX_EXHAUSTED_MARKER_FILE" "$CODEX_PROVIDER_PROBE_REQUIRED_FILE" "$CODEX_PROVIDER_PROBE_NOTICE_FILE"
 
-# The local model circuit already owns egress failure; many affected issues are one incident.
 : > "$CODEX_PROVIDER_FAILURE_EVENTS_FILE"
 for issue in 509920 509921 509922; do
   note_codex_provider_outage "$issue" network-egress test "$WORK_IDENTITY"
