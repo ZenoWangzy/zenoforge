@@ -48,7 +48,6 @@ with tempfile.TemporaryDirectory() as agent_home:
         target.write("[2026-11-27T17:30:00Z] issue #2713 skipped: capacity detail\n")
         target.write("[2026-11-27T17:31:00Z] issue #2714 dispatched to worker\n")
     merge_log = os.path.join(agent_home, "scratch", "rl-merge-lane.log")
-    os.makedirs(os.path.dirname(merge_log))
     with open(merge_log, "w", encoding="utf-8") as target:
         target.write("pass lane=1/3 2026-11-27T17:30:00Z: old lane one\n")
         target.write("pass lane=0/3 2026-11-27T17:39:00Z: lane zero\n")

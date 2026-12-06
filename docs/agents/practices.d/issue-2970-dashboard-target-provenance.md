@@ -1,1 +1,1 @@
-| Dashboard target sections read only their own runtime | test: `engine/mac-autopilot/dashboard-front.test.sh` | [issue #2970](https://github.com/ZenoWangzy/zenoforge/issues/2970); [register row](../enforced-rules.md#rule-n2981-dashboard-target-provenance) |
+| Dashboard target sections read only their own runtime | test: `engine/mac-autopilot/dashboard-front.test.sh` | [issue #2970](https://github.com/ZenoWangzy/zenoforge/issues/2970); [register row](../../enforced-rules.md#rule-n2981-dashboard-target-provenance) |
