@@ -8,12 +8,6 @@
 # pattern as run-advisor.test.sh. The L2 impact wording is pinned below; this
 # does not re-test the hash scrubber, PR-state block, or notes_md legibility.
 #
-# The live incident this pins: #1193-#1208, 18 tickets the maintainer cut with
-# /to-tickets on his Mac and moved to ready-for-agent with his own Agent
-# Brief comment; the pipeline bounced them to needs-triage for having no
-# state file, re-triaged them one by one, and the triage model wrote that it
-# had deliberately overridden his "Maintainer direction" and parked all of
-# them on ready-for-human.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 
