@@ -28,8 +28,8 @@ model_policy_fast_forward_failed() {
 }
 
 model_policy_fast_forward_recovered() {
-  local agent_home="$1" repo_key="$2" repo_dir="$3"
-  model_policy_fast_forward_alert "$agent_home" OK "repo=$repo_dir live/default policy passed source-check" \
+  local agent_home="$1" repo_key="$2" message="$3"
+  model_policy_fast_forward_alert "$agent_home" OK "$message" \
     || { echo "model-policy-sync: supervisor inbox write failed" >&2; return 1; }
   unlink -- "$agent_home/model-policy-apply-pending.$repo_key" \
     || { echo "model-policy-sync: could not clear pending alert state" >&2; return 1; }
@@ -37,7 +37,7 @@ model_policy_fast_forward_recovered() {
 
 sync_model_policy_default_after_fast_forward() {
   local repo_dir="$1" agent_home="$2" old_head="${3:-}" new_head="${4:-}"
-  local policy_file policy_path live_file engine_dir
+  local policy_file policy_path live_file engine_dir policy_entry
   local repo_key default_digest live_digest reconcile_key state_file pending_file applied_key
   local apply_status apply_output diff_status default_changed=1 had_pending=0 reason
 
@@ -49,8 +49,17 @@ sync_model_policy_default_after_fast_forward() {
   fi
   repo_key="$(printf '%s\0' "$repo_dir" | sha256sum)" || return 1
   repo_key="${repo_key%% *}"
-  state_file="$agent_home/model-policy-reconciled.$repo_key"
   pending_file="$agent_home/model-policy-apply-pending.$repo_key"
+  if [[ "$policy_file" != "${ZF_CONFIG_ROOT%/}/model-policy.default.json" ]] \
+    && policy_entry="$(git -C "$repo_dir" ls-tree -r --name-only origin/main ":(literal)$policy_path" 2>/dev/null)" \
+    && [[ -z "$policy_entry" ]]; then
+    if [[ -e "$pending_file" || -L "$pending_file" ]]; then
+      model_policy_fast_forward_recovered "$agent_home" "$repo_key" \
+        "repo=$repo_dir fallback skipped because origin/main has no target default" || return 1
+    fi
+    return 0
+  fi
+  state_file="$agent_home/model-policy-reconciled.$repo_key"
   live_file="$agent_home/model-policy.json"
 
   if default_digest="$(sha256sum -- "$policy_file")"; then
@@ -111,7 +120,8 @@ sync_model_policy_default_after_fast_forward() {
       return 1
     fi
     if [[ -e "$pending_file" ]]; then
-      model_policy_fast_forward_recovered "$agent_home" "$repo_key" "$repo_dir" || return 1
+      model_policy_fast_forward_recovered "$agent_home" "$repo_key" \
+        "repo=$repo_dir live/default policy passed source-check" || return 1
     fi
     if [[ "$default_changed" == 1 || "$had_pending" == 1 ]]; then
       echo 'model-policy-sync: validated deployed default and preserved host model policy' >&2

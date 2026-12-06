@@ -35,7 +35,7 @@ ln -s engine-versions/live/engine "$agent/engine-live"
 mkdir -p "$tmp/eval-runtime"
 printf '{"engine":{"eval_on_pin":{"enabled":false}}}\n' > "$tmp/eval-runtime/config.json"
 export MAC_AUTOPILOT_RUNTIME_DIR="$tmp/eval-runtime"
-printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_RUNNER_USER=unit-runner\n' > "$agent/engine.env"
 if output=$(env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
   AGENT_HOME="$agent" \
   ZF_BUILD_ENGINE="$engine_sha" \
@@ -49,6 +49,24 @@ fi
 grep -Fq 'CI_SUITES_LANE' <<<"$output" || { echo 'FAIL: missing target value was not logged' >&2; exit 1; }
 [[ "$(readlink -e "$agent/engine-live")" == "$old_engine" ]] || { echo 'FAIL: missing target value did not hold the engine flip' >&2; exit 1; }
 printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_SUITES_LANE=unit-suites\n' > "$agent/engine.env"
+if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_RUNNER_USER -u TARGET_CI_RUNNER_USER -u ZF_CI_SUITES_LANE \
+  AGENT_HOME="$agent" \
+  ZF_BUILD_ENGINE="$engine_sha" \
+  ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$engine_repo" \
+  ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/fallback-converge.out" 2>&1; then
+  echo 'FAIL: converge refused the legacy runner user fallback' >&2
+  cat "$tmp/fallback-converge.out" >&2
+  exit 1
+fi
+grep -Fqx 'Warning: CI_RUNNER_USER is missing from target configuration; using the legacy default.' "$tmp/fallback-converge.out" \
+  || { printf 'FAIL: fallback warning was not emitted: %s\n' "$(cat "$tmp/fallback-converge.out")" >&2; exit 1; }
+[[ "$(grep -c '^Warning:' "$tmp/fallback-converge.out")" -eq 1 ]] \
+  || { echo 'FAIL: fallback warning was not emitted exactly once' >&2; exit 1; }
+[[ "$(readlink -e "$agent/engine-live")" != "$old_engine" ]] \
+  || { echo 'FAIL: missing runner user fallback did not allow the engine flip' >&2; exit 1; }
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_RUNNER_USER=unit-runner\nZF_CI_SUITES_LANE=unit-suites\n' > "$agent/engine.env"
 if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
   AGENT_HOME="$agent" \
   ZF_BUILD_ENGINE="$engine_sha" \
@@ -62,7 +80,7 @@ if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
 fi
 [[ "$(readlink -e "$agent/engine-live")" != "$old_engine" ]] || { echo 'FAIL: unit values did not allow the engine flip' >&2; exit 1; }
 printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
-printf '# Layout\nZF_CI_RUNNER_PREFIX="deploy-ci"\nZF_CI_SUITES_LANE="deploy-suites"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
+printf '# Layout\nZF_CI_RUNNER_PREFIX="deploy-ci"\nZF_CI_RUNNER_USER="deploy-runner"\nZF_CI_SUITES_LANE="deploy-suites"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
 printf 'revision two\n' > "$engine_repo/engine/revision"
 git -C "$engine_repo" add engine/revision
 git -C "$engine_repo" commit -qm 'fixture revision two'

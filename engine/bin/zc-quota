@@ -287,7 +287,7 @@ try {
       : 0;
     const until = Math.max(capUntil || 0, q.five_h_pct >= CAP_5H ? q.five_h_reset : 0, paceUntil);
     if (until > marker) fs.writeFileSync(MARKER, `${until}\n`);
-    q.marker_written = Math.max(until, marker);
+    q.marker_written = until > marker ? until : prev.marker_written;
     const why = paceUntil ? `week pace line ${q.week_pace_line}% of ${pace}%${q.week_pace_yield ? ` (yield: ${q.week_pace_yield})` : ''}` : 'cap';
     log(`hold ZCode until ${new Date(until * 1000).toISOString()}: 5h ${q.five_h_pct}% weekly ${q.week_pct}% (${why})`);
     appendHeldUnderPaceAlert('ZCODE', true, q.week_pct, q.week_pace_line, why, q, now, ALERT_FILE);

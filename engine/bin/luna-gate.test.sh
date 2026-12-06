@@ -131,6 +131,24 @@ slice_budget_case() (
   box_has_room 0 || fail 'memory.high=max must not refuse'
 )
 slice_budget_case
+growth_gap_case() (
+  local gate_home="$root/growth-agent" scopes="$root/growth-scopes" scope
+  scope="$scopes/luna-growth.scope"
+  mkdir -p "$gate_home/locks" "$scope"
+  printf 'MemAvailable: %s kB\n' "$((5000 * 1024))" > "$root/growth-meminfo"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$root/growth-psi"
+  printf '%s\n' "$((1190 * 1048576))" > "$scope/memory.current"
+  printf 'anon %s\nfile %s\nshmem 0\n' "$((63 * 1048576))" "$((1127 * 1048576))" > "$scope/memory.stat"
+  printf '%s\n' '{"backend":"luna","memory_peak_mb":256}' > "$gate_home/locks/execution-memory-peaks-backend.jsonl"
+  export AGENT_HOME="$gate_home" LUNA_WORKER_SLICE_DIR="$scopes" LUNA_PROC_MEMINFO="$root/growth-meminfo"
+  export LUNA_PROC_PSI_MEMORY="$root/growth-psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=4200 LUNA_CPU_TARGET=101
+  source "$bin/luna-capacity.sh"
+  codex_runs() { echo 0; }
+  cpu_busy() { echo 0; }
+  if box_has_room 0 luna; then fail 'page cache reduced the growth gap and admitted a worker'; fi
+  [[ "$BOX_ROOM_WHY" == 'runs 0/10 avail 5000MB reserve 512MB effective 4039MB full 0' ]] || fail "growth gap admission reason: $BOX_ROOM_WHY"
+)
+growth_gap_case
 
 ticket_admission_cases() {
   local slots="$root/ticket-slots" hotfix normal now old_file new_file stale_file stale_pid log

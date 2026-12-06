@@ -5,7 +5,6 @@
 2	engine/land-queue.sh
 1	engine/lib.d/release-walk.sh
 1	engine/mac-autopilot/cancel_audit.py
-1	engine/mac-autopilot/ci_spend.py
 2	engine/mac-autopilot/dashboard.html
 1	engine/mac-autopilot/live_workers.py
 1	engine/mac-autopilot/node_health.py
@@ -15,14 +14,13 @@
 1	engine/mac-autopilot/scheduler.d/dependencies.sh
 1	engine/mac-autopilot/scheduler.d/footprint.sh
 1	engine/mac-autopilot/scheduler.d/merge-tree-sweep.sh
-2	engine/mac-autopilot/scheduler.d/self-check.sh
+1	engine/mac-autopilot/scheduler.d/self-check.sh
 1	engine/mac-autopilot/scheduler.d/size-admission.sh
 1	engine/mac-autopilot/scheduler.d/size-recuts.sh
 1	engine/mac-autopilot/scheduler.d/stop-loss.sh
 1	engine/mac-autopilot/station_standards.py
 1	engine/mac-autopilot/traffic_trend.py
 1	engine/night/efficiency-regression.mjs
-1	engine/night/incident-guard-audit.mjs
 1	engine/night/log-shape-classes.sh
 2	engine/night/outcomes-audit.sh
 2	engine/proc.sh

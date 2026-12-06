@@ -9,7 +9,7 @@ Comments rot. Agents read them as spec, copy the hacks they excuse, and trust st
 
 ## Scope
 
-The task names a directory or file list. Read every comment in it. A comment is what `tools/comment-ratchet.mjs` counts. Shebangs, tool directives (`shellcheck`, `eslint-disable`, `@ts-expect-error`, `/// <reference`), and text inside strings or heredocs are not comments: leave them alone.
+The task names a directory or file list. Read every comment in it. A comment is what `tools/comment-ratchet.mjs` counts. Shebangs, tool directives (`shellcheck`, `eslint-disable`, `@ts-expect-error`, `/// <reference`), text inside strings, and shell heredoc bodies are outside the shell comment ratchet; a heredoc body stays data even when it contains source code or comments for another interpreter: leave it alone.
 
 ## Classify each comment
 

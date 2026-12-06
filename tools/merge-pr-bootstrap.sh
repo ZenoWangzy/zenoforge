@@ -16,7 +16,7 @@ merge_pr_export_suites() { # pr dir paths...: copy the PR head's version of each
   done
 }
 merge_pr_bootstrap_ok() {
-  local pr="$1" root tree path out bare='' files_bad hint rc=0
+  local pr="$1" root tree path out bare='' files_bad hint head_ref rc=0
   local view files
   local -a suites=() present=()
   view="$(merge_pr_view "$pr" body,files,commits)" && files="$(jq -r '.files[].path' <<<"$view")" || {
@@ -31,6 +31,7 @@ merge_pr_bootstrap_ok() {
     merge_pr_refuse "$pr" 'no git checkout: cannot run the test bootstrap check'
     return 1
   }
+  head_ref="refs/zf-merge-pr/$pr"
   tree="$(mktemp -d)" || return 1
   if ! merge_pr_export_suites "$pr" "$tree" "${suites[@]}"; then
     rm -rf -- "$tree"
@@ -42,7 +43,8 @@ merge_pr_bootstrap_ok() {
   done
   if (( ${#present[@]} > 0 )); then
     out="$(cd "$tree" && bash "$root/engine/test-bootstrap-check.sh" "${present[@]}" 2>&1)" || rc=$?
-    bare="$(cd "$tree" && bash "$root/engine/test-exit-trap-check.sh" "${present[@]}")"
+    bare="$(cd "$tree" && EXIT_TRAP_BASE_REF=origin/main EXIT_TRAP_HEAD_REF="$head_ref" \
+      bash "$root/engine/test-exit-trap-check.sh" "${present[@]}")"
   fi
   rm -rf -- "$tree"
   if (( rc == 0 )) && [[ -n "$bare" ]]; then
