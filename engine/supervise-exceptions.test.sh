@@ -49,7 +49,7 @@ PID_FILE="$TEST_ROOT/live.pid"
 FAKE_DISPATCH_ARGS_FILE="$TEST_ROOT/dispatch-args"
 FAKE_POSTSUBMIT_LOG="$TEST_ROOT/postsubmit-queries.log"
 export FAKE_POSTSUBMIT_LOG
-trap 'if [ -s "$PID_FILE" ]; then kill "$(cat "$PID_FILE")" 2>/dev/null || true; fi; rm -rf "$TEST_ROOT"' EXIT
+trap 'if [ -s "$PID_FILE" ]; then kill "$(cat "$PID_FILE")" 2>/dev/null || true; fi; rm -rf -- "$test_env_root"' EXIT
 
 mkdir -p "$FAKE_BIN" "$LIBRARY_DIR"
 cat > "$FAKE_BIN/gh" <<'EOF'
@@ -75,7 +75,6 @@ elif [ "${1:-}" = api ] && [[ "${2:-}" == *"/actions/runs?head_sha="* ]]; then
   fi
 elif [ "${1:-}" = run ] && [ "${2:-}" = list ]; then
   if [[ " $* " == *" --workflow ci.yml "* && " $* " == *" --branch main "* ]]; then
-    # GitHub's branch-filtered listing was stale for this workflow (newest 2026-09-21).
     printf '[]\n'
   elif [[ " $* " == *" --workflow ci.yml "* ]]; then
     # The unfiltered history is stale too; it cannot prove the current source SHA.

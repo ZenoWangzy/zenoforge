@@ -59,7 +59,7 @@
 4	engine/codex-repair-run.sh
 2	engine/codex-usage-budget.test.sh
 41	engine/comms-format.sh
-15	engine/conclude-false-neg.test.sh
+14	engine/conclude-false-neg.test.sh
 37	engine/concluded-root-unblock.test.sh
 10	engine/config-dump.sh
 2	engine/config-dump.test.sh
@@ -165,7 +165,7 @@
 4	engine/intake-backlog.test.sh
 6	engine/intake-blocked-by-tick.test.sh
 18	engine/intake-priority-fallback.test.sh
-13	engine/intake-priority-overlay.test.sh
+12	engine/intake-priority-overlay.test.sh
 23	engine/intake-priority.sh
 2	engine/issue-pipeline-census-size.test.sh
 9	engine/issue-pipeline-maintenance-budget.test.sh
@@ -180,9 +180,8 @@
 2	engine/land-admit.sh
 2	engine/land-agent-home.test.sh
 22	engine/land-direct-main-bootstrap.sh
-88	engine/land-direct-main.sh
+79	engine/land-direct-main.sh
 3	engine/land-gate.test.sh
-22	engine/land-pin-preflight.test.sh
 1	engine/land-pipeline-suites-absent.test.sh
 3	engine/land-pipeline-suites-present.test.sh
 1	engine/land-queue-owner.test.sh
@@ -318,7 +317,7 @@
 6	engine/mac-autopilot/incident-prior-art-gate.test.sh
 26	engine/mac-autopilot/incident-report-resume.test.sh
 9	engine/mac-autopilot/incident-report-self-check.test.sh
-2	engine/mac-autopilot/incident-rule-label.test.sh
+1	engine/mac-autopilot/incident-rule-label.test.sh
 10	engine/mac-autopilot/intake-author.test.sh
 4	engine/mac-autopilot/intake-auto-filed.test.sh
 16	engine/mac-autopilot/intake-existing-walk.test.sh
@@ -479,7 +478,7 @@
 9	engine/mac-autopilot/scheduler.d/release-deps-station.sh
 12	engine/mac-autopilot/scheduler.d/release-deps-station.test.sh
 1	engine/mac-autopilot/scheduler.d/repair-check-rows.test.sh
-54	engine/mac-autopilot/scheduler.d/reports.sh
+53	engine/mac-autopilot/scheduler.d/reports.sh
 7	engine/mac-autopilot/scheduler.d/review-fixes.sh
 62	engine/mac-autopilot/scheduler.d/review-rules.sh
 65	engine/mac-autopilot/scheduler.d/self-check.sh
@@ -487,7 +486,7 @@
 11	engine/mac-autopilot/scheduler.d/size-recut-cap.test.sh
 13	engine/mac-autopilot/scheduler.d/size-recuts.sh
 3	engine/mac-autopilot/scheduler.d/stale-local-branch.test.sh
-12	engine/mac-autopilot/scheduler.d/start-silent-breaker.test.sh
+10	engine/mac-autopilot/scheduler.d/start-silent-breaker.test.sh
 103	engine/mac-autopilot/scheduler.d/stop-loss.sh
 13	engine/mac-autopilot/scheduler.d/stuck-workers.sh
 67	engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh
@@ -541,7 +540,7 @@
 10	engine/mac-autopilot/worker-command.test.sh
 20	engine/mac-autopilot/worker-death-diagnosis.test.sh
 6	engine/mac-autopilot/worker-scope-start-timeout.test.sh
-10	engine/mac-autopilot/worker-tasksmax.test.sh
+6	engine/mac-autopilot/worker-tasksmax.test.sh
 19	engine/mac-autopilot/worker_cost.py
 59	engine/mac-autopilot/worker_cost.test.py
 17	engine/mac-autopilot/worker_cost.test.sh
@@ -556,7 +555,7 @@
 13	engine/matt-skills.sh
 2	engine/matt-skills.test.sh
 2	engine/merge-gate-checks-fail-closed.test.sh
-32	engine/merge-pr-helper.test.sh
+27	engine/merge-pr-helper.test.sh
 6	engine/merge-result-check.sh
 1	engine/model-policy-fast-forward.sh
 15	engine/model-policy-generic.test.sh
@@ -647,7 +646,7 @@
 2	engine/publish-preflight/unit-paths-check.test.sh
 1	engine/quarantine-tickets.test.sh
 50	engine/queue-order.test.sh
-9	engine/quick-land.test.sh
+8	engine/quick-land.test.sh
 2	engine/record-unit-result.sh
 6	engine/recut-glm-route.test.sh
 21	engine/recut-parent-state.test.sh
@@ -664,7 +663,7 @@
 46	engine/risk-class.mjs
 1	engine/risk-class.test.mjs
 5	engine/roadmap-body-check.sh
-2	engine/roadmap-issue-create.test.sh
+1	engine/roadmap-issue-create.test.sh
 4	engine/roadmap-order.test.sh
 18	engine/roadmap-query-limit.test.sh
 2	engine/roadmap-snapshot.test.sh
@@ -764,9 +763,9 @@
 7	tools/main-red-revert.sh
 23	tools/main-red-revert.test.sh
 3	tools/merge-pr-bootstrap.sh
-38	tools/merge-pr.sh
+33	tools/merge-pr.sh
 9	tools/pin-vecta.sh
-38	tools/quick-land.sh
+28	tools/quick-land.sh
 9	tools/run-engine-tests.sh
 3	tools/shortcut-ratchet.sh
 1	tools/size-ratchet.sh
