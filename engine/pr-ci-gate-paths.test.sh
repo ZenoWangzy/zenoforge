@@ -78,12 +78,12 @@ for wf in clean-host-install engine-tests-macos public-text; do
   grep -Fq "(github.event_name == 'push' && github.ref)" <<< "$concurrency" \
     || fail "$wf must group main pushes by ref"
   if [[ $wf == public-text ]]; then
-    expected_cancel="startsWith(github.event_name, 'pull_request') || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
+    expected_cancel="startsWith(github.event_name, 'pull_request')"
   else
-    expected_cancel="github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
+    expected_cancel="github.event_name == 'pull_request'"
   fi
   grep -qxF "  cancel-in-progress: \${{ $expected_cancel }}" <<< "$concurrency" \
-    || fail "$wf must cancel superseded main runs and preserve its pull-request cancellation"
+    || fail "$wf must cancel in-progress runs only for pull requests"
 done
 adr_check_step="$(awk '
   /^      - / {
