@@ -48,13 +48,14 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.event_name == 'workflow_dispatch' && github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   select:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     runs-on: ubuntu-24.04
@@ -87,21 +88,32 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
           ZF_PUBLIC_TEXT_DENYLIST: ''
         run: |
+          full_suite=false
           if [[ "$EVENT_NAME" == pull_request ]]; then
             base_sha="$(git merge-base "origin/$BASE_REF" "$HEAD_SHA")"
             node engine/vecta-name-lint.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA"
             node engine/public-text-guard.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA"
           else
-            base_sha="$(git rev-parse "${HEAD_SHA}^")"
+            if verified_runs="$(gh api -H 'Cache-Control: no-cache' "repos/$GITHUB_REPOSITORY/actions/workflows/engine-tests.yml/runs?branch=main&event=push&status=completed&per_page=100&page=1" 2>/dev/null)"; then
+              base_sha="$(node engine/main-ci-selection-base.mjs "$HEAD_SHA" <<< "$verified_runs" 2>/dev/null || true)"
+            else
+              base_sha=full
+            fi
+            if [[ ! "$base_sha" =~ ^[0-9a-f]{40}$ ]]; then
+              full_suite=true
+            fi
           fi
-          changed_paths="$(git diff --name-only --no-renames "$base_sha..$HEAD_SHA")"
-          full_suite=false
-          if [[ "$EVENT_NAME" == push ]]; then
+          changed_paths=''
+          if [[ "$full_suite" != true ]]; then
+            changed_paths="$(git diff --name-only --no-renames "$base_sha..$HEAD_SHA")"
+          fi
+          if [[ "$EVENT_NAME" == push && "$full_suite" != true ]]; then
             while IFS= read -r path; do
               case "$path" in
-                .github/workflows/engine-tests.yml|engine/focused-test-paths.mjs|engine/pr-suite-selection.mjs|engine/pack-dir.mjs|engine/related-tests-dir.mjs|engine/repo-wide-audit-tests.json|engine/related-tests.d/*.json|.zenoforge/state/focused-test-map.json|tools/quarantine.txt|tools/run-engine-tests.sh)
+                .github/workflows/engine-tests.yml|engine/main-ci-selection-base.mjs|engine/focused-test-paths.mjs|engine/pr-suite-selection.mjs|engine/pack-dir.mjs|engine/related-tests-dir.mjs|engine/repo-wide-audit-tests.json|engine/related-tests.d/*.json|.zenoforge/state/focused-test-map.json|tools/quarantine.txt|tools/run-engine-tests.sh)
                   full_suite=true
                   break
                   ;;

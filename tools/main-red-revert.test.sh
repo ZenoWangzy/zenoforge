@@ -727,7 +727,7 @@ g=$(put a.txt good green); middle=$(put middle.txt broken "middle without a verd
 runs "$g:completed:success:1" "$latest:completed:failure:2"
 failed_files 2 engine/latest.test.sh
 run
-check "(ai) requests engine-tests for the missing middle candidate" dispatch_count_is "engine-tests zf-verdict/$middle" 1
+check "(ai) attributes a red coalesced range by dispatching the exact missing candidate SHA" dispatch_count_is "engine-tests zf-verdict/$middle" 1
 check "(ai) pushes the candidate SHA to its temporary ref" verdict_ref_exists "$middle"
 check "(ai) leaves main unchanged while the dispatched run is queued" head_is "$latest"
 check "(ai) leaves the red SHA undecided while waiting" not_decided "$latest"
@@ -839,6 +839,35 @@ run
 check "(ap) echoes the changed wait state" grep -Fxq "MAIN-RED-WAIT-NEWER test/zenoforge main red run ${failed:0:7} may be fixed by newer commit ${newer:0:7} while its run is in_progress" <<<"$out"
 check "(ap) writes a second alert when the wait state changes" alert_count_is 2
 check "(ap) records the changed wait state" grep -q 'MAIN-RED-WAIT-NEWER .* while its run is in_progress$' "$ZF_ALERTS_FILE"
+
+case_dir aq
+g=$(put a.txt good green); b=$(put a.txt bad "break the build")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+unset ZF_ALERTS_FILE AGENT_HOME
+run
+check "(aq) defaults alerts beneath the configured state home" test -f "$ZF_MAIN_RED_REVERT_HOME/logs/head-watch.alerts"
+check "(aq) records the alert beneath the configured state home" grep -q MAIN-CI-AUTO-REVERT "$ZF_MAIN_RED_REVERT_HOME/logs/head-watch.alerts"
+check "(aq) does not write alerts beneath the legacy agent home" test ! -e "$HOME/.vecta-agent/logs/head-watch.alerts"
+
+case_dir ar
+g=$(put a.txt good green); b=$(put a.txt bad "break the build")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+unset ZF_ALERTS_FILE
+AGENT_HOME=$tmp/agent-home
+export AGENT_HOME
+run
+check "(ar) uses AGENT_HOME when ZF_ALERTS_FILE is unset" test -f "$AGENT_HOME/logs/head-watch.alerts"
+check "(ar) keeps AGENT_HOME ahead of the configured state home" test ! -e "$ZF_MAIN_RED_REVERT_HOME/logs/head-watch.alerts"
+
+case_dir as
+g=$(put a.txt good green); b=$(put a.txt bad "break the build")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+AGENT_HOME=$tmp/as/agent-home
+ZF_ALERTS_FILE=$tmp/explicit-alerts.log
+export AGENT_HOME ZF_ALERTS_FILE
+run
+check "(as) gives explicit ZF_ALERTS_FILE precedence" test -f "$ZF_ALERTS_FILE"
+check "(as) does not write to AGENT_HOME when ZF_ALERTS_FILE is set" test ! -e "$AGENT_HOME/logs/head-watch.alerts"
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
