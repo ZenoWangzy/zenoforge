@@ -60,7 +60,7 @@
 2	engine/codex-usage-budget.test.sh
 41	engine/comms-format.sh
 15	engine/conclude-false-neg.test.sh
-46	engine/concluded-root-unblock.test.sh
+37	engine/concluded-root-unblock.test.sh
 10	engine/config-dump.sh
 2	engine/config-dump.test.sh
 1	engine/config-root.test.sh
