@@ -125,7 +125,6 @@ if [[ "${1:-}" == "--plant-old" ]]; then
   exit 1 # the planted bad code fails the replay by construction
 fi
 
-# --- case 1: the incident replay, fixed code. One admission pass, 5 free slots, no queued runs. ---
 starve_fixture incident-replay
 ci_admission
 [[ "$ready_calls" == 4 ]] || { echo "ci-admission-draft-starve.test.sh: expected 4 ready flips, got $ready_calls" >&2; exit 1; }
