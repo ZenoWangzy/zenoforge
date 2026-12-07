@@ -55,7 +55,8 @@ SH
 chmod +x "$helper/zf-pin-dry.sh"
 
 merge_pr_root() { printf '%s\n' "$repo"; }
-gh_key_cache_repo() { [[ "${PR_REPO_ERROR:-0}" != 1 ]] || return 1; printf 'ZenoWangzy/zenoforge\n'; }
+gh_key_cache_repo() { [[ "${PR_REPO_ERROR:-0}" != 1 ]] || return 1; printf 'example-owner/engine-fixture\n'; }
+[[ "$(gh_key_cache_repo)" == 'example-owner/engine-fixture' ]] || fail 'key-cache fixture returned the engine repository identity'
 gh_pr_files_cached() { jq -cn --argjson files "$PR_FILES" '$files | map(if type == "string" then {filename:.} else . end)'; }
 merge_pr_head_sha() { printf '%s\n' "$sha"; }
 merge_pr_refuse() { printf 'refusing to merge PR #%s: %s\n' "$1" "$2" >&2; return 1; }
