@@ -1100,40 +1100,81 @@ PR_REST_RUNS='{"check_runs":[]}'
 echo 'PASS merge helper requires same-head PR CI test checks, refuses failed or unreadable checks, allows pending checks, applies exact named overrides, requires a prior-art section unless test-only or overridden'
 
 repo_context_dir="$fixture/repo-context"
+repo_context_checkout="$fixture/repo-context-checkout"
 repo_context_bin="$fixture/repo-context-bin"
 repo_context_calls="$fixture/repo-context-calls"
 repo_context_output="$fixture/repo-context-output"
-mkdir -p "$repo_context_dir" "$repo_context_bin"
+repo_context_runner="$fixture/repo-context-runner.sh"
+repo_context_head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+mkdir -p "$repo_context_dir" "$repo_context_checkout" "$repo_context_bin"
+git -C "$repo_context_checkout" init -q
+git -C "$repo_context_checkout" remote add origin https://github.com/checkout-owner/checkout-repo.git
 cat > "$repo_context_bin/gh" <<'GH'
 #!/usr/bin/env bash
 printf 'GH_REPO=%s %s\n' "${GH_REPO:-<unset>}" "$*" >> "$PR_GH_CALLS"
 case "$*" in
-  *'repos/{owner}/{repo}'*)
-    if [[ -z ${GH_REPO:-} ]] && ! git rev-parse --show-toplevel >/dev/null 2>&1; then
-      printf 'unable to expand placeholder in path: not a git repository\n' >&2
-      exit 1
-    fi
-    case "${GH_REPO:-}" in
-      ZenoWangzy/zenoforge) printf '{"full_name":"ZenoWangzy/zenoforge"}\n' ;;
-      example-maintainer/example-repo) printf '{"full_name":"example-maintainer/example-repo"}\n' ;;
-      *) exit 2 ;;
-    esac
-    ;;
+  'api repos/{owner}/{repo}') printf '{"full_name":"%s"}\n' "$GH_REPO" ;;
+  'pr view 17 --json headRefOid') printf '{"headRefOid":"%s"}\n' "$PR_GH_HEAD" ;;
+  'pr checks 17 --json bucket,name') printf '[]\n' ;;
+  'api repos/{owner}/{repo}/pulls/17') printf '{"state":"open"}\n' ;;
+  'pr merge 17 --squash --delete-branch --match-head-commit '*) exit 0 ;;
   *) exit 64 ;;
 esac
 GH
 chmod +x "$repo_context_bin/gh"
-check_repo_context() {
-  local expected="$1" configured="${2:-}"
+cat > "$repo_context_runner" <<'RUNNER'
+#!/usr/bin/env bash
+set -euo pipefail
+source "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh"
+check_repo_context_scope() {
+  if [[ -n "${PR_EXPECTED_CALLER_REPO:-}" ]]; then
+    [[ "${GH_REPO:-}" == "$PR_EXPECTED_CALLER_REPO" ]] || exit 91
+  else
+    [[ ${GH_REPO+x} != x ]] || exit 92
+  fi
+}
+check_repo_context_scope
+merge_pr_prior_art_ok() { return 0; }
+merge_pr_bootstrap_ok() { return 0; }
+merge_pr_test_receipt_ok() { return 0; }
+merge_pr_size_ok() { return 0; }
+merge_pr_gate_ci_ok() { return 0; }
+merge_pr_scheduler_prelude_ok() { return 0; }
+merge_pr_static_scans_ok() { return 0; }
+merge_pr_review_family_ok() { return 0; }
+merge_pr_suite_delete_ok() { return 0; }
+merge_pr_revert_ok() { return 0; }
+merge_pr_retarget_children() { return 0; }
+merge_pr_pin_dry_ok() { return 0; }
+merge_pr_cancel_ci() { return 0; }
+land_pr_prompt_byte_budget_check() { return 0; }
+land_merge_lane_assert() { return 0; }
+merge_pr_checks_and_merge 17
+check_repo_context_scope
+RUNNER
+chmod +x "$repo_context_runner"
+run_repo_context() {
+  local expected="$1" cwd="$2" configured="${3:-}" expected_call
   : > "$repo_context_calls"
   if [[ -n "$configured" ]]; then
-    (cd "$repo_context_dir" && env -u GH_REPO GH_REPO="$configured" PR_GH_CALLS="$repo_context_calls" PATH="$repo_context_bin:$PATH" bash "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh" 17) > "$repo_context_output" 2>&1 || :
+    (cd "$cwd" && env -u GH_REPO GH_REPO="$configured" PR_EXPECTED_CALLER_REPO="$configured" PR_GH_CALLS="$repo_context_calls" PR_GH_HEAD="$repo_context_head" PATH="$repo_context_bin:$PATH" bash "$repo_context_runner") > "$repo_context_output" 2>&1 \
+      || fail "merge-pr failed with caller repo $configured: $(cat "$repo_context_output")"
   else
-    (cd "$repo_context_dir" && env -u GH_REPO PR_GH_CALLS="$repo_context_calls" PATH="$repo_context_bin:$PATH" bash "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh" 17) > "$repo_context_output" 2>&1 || :
+    (cd "$cwd" && env -u GH_REPO -u PR_EXPECTED_CALLER_REPO PR_GH_CALLS="$repo_context_calls" PR_GH_HEAD="$repo_context_head" PATH="$repo_context_bin:$PATH" bash "$repo_context_runner") > "$repo_context_output" 2>&1 \
+      || fail "merge-pr failed with repository $expected: $(cat "$repo_context_output")"
   fi
-  grep -Fxq "GH_REPO=$expected api repos/{owner}/{repo}" "$repo_context_calls" || fail "merge-pr did not resolve the repo as $expected outside a checkout: $(cat "$repo_context_calls")"
-  [[ "$(cat "$repo_context_output")" == *'could not read the PR head'* ]] || fail "merge-pr did not get past repo resolution outside a checkout: $(cat "$repo_context_output")"
+  for expected_call in \
+    "GH_REPO=$expected api repos/{owner}/{repo}" \
+    "GH_REPO=$expected pr view 17 --json headRefOid" \
+    "GH_REPO=$expected pr checks 17 --json bucket,name" \
+    "GH_REPO=$expected api repos/{owner}/{repo}/pulls/17" \
+    "GH_REPO=$expected pr merge 17 --squash --delete-branch --match-head-commit $repo_context_head"; do
+    grep -Fxq "$expected_call" "$repo_context_calls" || fail "merge-pr did not use repository $expected for '$expected_call': $(cat "$repo_context_calls")"
+  done
+  [[ "$(grep -Fxc "merge-pr: using repository $expected" "$repo_context_output")" == 1 ]] \
+    || fail "merge-pr did not log repository $expected exactly once: $(cat "$repo_context_output")"
 }
-check_repo_context ZenoWangzy/zenoforge
-check_repo_context example-maintainer/example-repo example-maintainer/example-repo
-echo 'PASS merge-pr resolves its repository outside a checkout and preserves GH_REPO'
+run_repo_context ZenoWangzy/zenoforge "$repo_context_dir"
+run_repo_context checkout-owner/checkout-repo "$repo_context_checkout"
+run_repo_context explicit-owner/explicit-repo "$repo_context_checkout" explicit-owner/explicit-repo
+echo 'PASS merge-pr scopes repository selection to the merge call and uses it for API, PR view, checks, and merge'
