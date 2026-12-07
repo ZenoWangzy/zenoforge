@@ -121,7 +121,9 @@ def codex_day_of(path, dir_text):
     started = datetime.strptime(stamp.group(1), "%Y-%m-%dT%H-%M-%S").astimezone()
     return started.astimezone(SESSION_TIMEZONE).date().isoformat()
 
-for dir_text in dashboard_rollouts.directory_days(today - timedelta(days=1), today, SESSION_TIMEZONE):
+rollout_days = set(dashboard_rollouts.directory_days(today - timedelta(days=1), today, SESSION_TIMEZONE))
+rollout_days.update((yesterday_text, today_text))
+for dir_text in sorted(rollout_days):
     day_dir = os.path.join(SESSION_ROOT, *dir_text.split("-"))
     for path in sorted(glob.glob(os.path.join(day_dir, "rollout-*.jsonl"))):
         day_text = codex_day_of(path, dir_text)

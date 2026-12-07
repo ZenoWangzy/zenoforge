@@ -197,7 +197,6 @@ def _iter_ledger_units(path, drop_fields=()):
         buffer = source.read(65536)
         match = re.match(r"\s*\{\s*\"units\"\s*:\s*\[", buffer)
         if not match:
-            # write_state stores jq output as-is, so keep this full-JSON fallback if units is not first.
             source.seek(0)
             value = json.load(source)
             for unit in value.get("units") or []:

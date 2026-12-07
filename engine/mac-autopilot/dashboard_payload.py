@@ -40,9 +40,10 @@ STANDARDS_FIELDS = frozenset((
 ))
 WORK_ORDER_FIELDS = frozenset(("id", "over", "stage"))
 EFFICIENCY_FIELDS = frozenset(("delivered_reports", "wasted_workers"))
-COST_FIELDS = frozenset(("dollars", "unestimated_sessions", "unit"))
+COST_FIELDS = frozenset(("dollars", "sessions", "unestimated_sessions", "unit"))
 COST_ROW_FIELDS = frozenset((
-    "failovers", "in", "out", "raw", "runs", "ticket", "uncached", "unit", "unknown_runs", "wall_min",
+    "cached", "cached_known", "failovers", "footer_tokens", "fresh", "in", "out", "phases", "raw", "runs",
+    "ticket", "tokens", "uncached", "unit", "unknown_runs", "wall_min",
 ))
 EVAL_FIELDS = frozenset(("labels", "last_24h"))
 EVAL_LABEL_FIELDS = frozenset(("label", "model_wall_seconds", "runs", "tokens"))
