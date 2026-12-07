@@ -112,8 +112,8 @@ for host in "${hosts[@]}"; do
   mkdir -p "$host_root"
   jq -n --arg channel_state "$channel_state" --arg exact_state "$exact_state" --arg stable "$stable" \
     '{schema_version:1,factories:[
-      {name:"channel-factory",target_repository:"example-maintainer/channel-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$channel_state,control_record:($channel_state+"/PAUSE")},
-      {name:"exact-factory",target_repository:"example-maintainer/exact-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:$stable,state_root:$exact_state,control_record:($exact_state+"/PAUSE")}]}' \
+      {name:"channel-factory",target_repository:"example-maintainer/channel-target",issue_tracker:{provider:"github",repository:"example-owner/engine-fixture"},engine_selector:"stable",state_root:$channel_state,control_record:($channel_state+"/PAUSE")},
+      {name:"exact-factory",target_repository:"example-maintainer/exact-target",issue_tracker:{provider:"github",repository:"example-owner/engine-fixture"},engine_selector:$stable,state_root:$exact_state,control_record:($exact_state+"/PAUSE")}]}' \
     > "$host_root/factories.json"
 done
 
