@@ -34,6 +34,10 @@ land_direct_main_push() {
         exit 2
         ;;
     esac
+    if ! ci_running_test_referenced_change "$tested_base..HEAD" "$preflight_lane"; then
+      echo 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' >&2
+      exit 2
+    fi
     base_before_push="$tested_base"
     candidate_head="$(git rev-parse HEAD)"
     land_prompt_byte_budget_check "$repo_root" "$tested_base" "$candidate_head" '' "${self%/*}" && land_engine_pin_preflight "$tested_base" "$candidate_head" || exit $?

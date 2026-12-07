@@ -472,7 +472,36 @@ ci_doc_main="$(command git --git-dir="$remote" rev-parse refs/heads/main)"
 [[ "$(command git --git-dir="$remote" show main:docs/operating-recommendations.md)" == 'Updated recommendations for CI' ]] \
   || fail 'test-referenced doc was not pushed to main'
 
+command git -C "$repo" checkout -q -B agent/issue-8587-skip-ci-doc "$ci_doc_main"
+printf 'Updated recommendations with a skipped CI marker\n' > "$repo/docs/operating-recommendations.md"
+command git -C "$repo" add docs/operating-recommendations.md
+command git -C "$repo" commit -qm '[ci skip] docs: update test-referenced recommendations'
+if FIXTURE_PREFLIGHT_LANE=documentation FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/ci-skip-referenced-doc.log" 2>&1; then
+  cat "$fixture/ci-skip-referenced-doc.log" >&2
+  fail 'land-direct-main accepted a [ci skip] documentation commit referenced by tests'
+fi
+grep -Fxq 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' "$fixture/ci-skip-referenced-doc.log" \
+  || { cat "$fixture/ci-skip-referenced-doc.log" >&2; fail '[ci skip] documentation refusal did not report the existing push refusal'; }
+[[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$ci_doc_main" ]] \
+  || fail '[ci skip] documentation refusal changed the fixture main branch'
+
 command git -C "$repo" checkout -q -B agent/issue-8587-unreferenced-doc "$ci_doc_main"
+printf 'A second verified recommendations update\n' > "$repo/docs/operating-recommendations.md"
+command git -C "$repo" add docs/operating-recommendations.md
+command git -C "$repo" commit -qm 'docs: refresh test-referenced recommendations'
+printf 'An unreferenced guide without skipped CI\n' > "$repo/docs/unreferenced-guide.md"
+command git -C "$repo" add docs/unreferenced-guide.md
+command git -C "$repo" commit -qm 'docs: add unreferenced guide'
+if FIXTURE_PREFLIGHT_LANE=development FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/ci-unreferenced-doc.log" 2>&1; then
+  cat "$fixture/ci-unreferenced-doc.log" >&2
+  fail 'land-direct-main accepted an unreferenced change on the non-documentation direct-main lane'
+fi
+grep -Fxq 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' "$fixture/ci-unreferenced-doc.log" \
+  || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'unreferenced non-documentation change did not report the existing push refusal'; }
+[[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$ci_doc_main" ]] \
+  || fail 'unreferenced non-documentation change altered the fixture main branch'
+
+command git -C "$repo" checkout -q -B agent/issue-8587-doc-fastpath "$ci_doc_main"
 printf '# Diff checker\nA fallback skill keeps the selected delivery lane.\nThe documentation path remains available on a verified base.\n' \
   > "$repo/.agents/agents/diff-checker.md"
 command git -C "$repo" add .agents/agents/diff-checker.md
@@ -497,7 +526,7 @@ grep -Fxq 'Push preflight passed: fixture (documentation-direct-main).' "$fixtur
   || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'documentation preflight lane was not retained in the landing log'; }
 grep -Fxq "land-direct-main: verified-base fast path base=$ci_doc_main head=$doc_fast_path_head" "$fixture/ci-unreferenced-doc.log" \
   || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'documentation landing did not use its verified-base fast path'; }
-grep -Fxq 'land-direct-main: pushed agent/issue-8587-unreferenced-doc to main' "$fixture/ci-unreferenced-doc.log" \
+grep -Fxq 'land-direct-main: pushed agent/issue-8587-doc-fastpath to main' "$fixture/ci-unreferenced-doc.log" \
   || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'documentation fast-path change did not reach the main push'; }
 [[ "$(command git --git-dir="$remote" show main:.agents/agents/diff-checker.md)" == $'# Diff checker\nA fallback skill keeps the selected delivery lane.\nThe documentation path remains available on a verified base.' ]] \
   || fail 'documentation fast-path change was not pushed to main'
