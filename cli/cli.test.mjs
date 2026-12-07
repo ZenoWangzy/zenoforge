@@ -111,6 +111,12 @@ test('init refuses to proceed without --yes when there is no terminal, and write
   assert.doesNotMatch(s.calls(), /label create|variable set|repo clone/);
 });
 
+test('init refuses ZCode as a factory implementer', async () => {
+  const s = sandbox();
+  await assert.rejects(cmd.init({ repo: REPO, yes: true, implement: 'zcode' }, s.io), /--implement must be one of: codex/);
+  assert.equal(fs.existsSync(s.agent), false);
+});
+
 test('init: files, modes, checkout, engine link, labels, variables and units', async () => {
   const s = sandbox();
   await cmd.init({ repo: REPO, yes: true }, s.io);
