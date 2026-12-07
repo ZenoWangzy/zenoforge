@@ -32,3 +32,14 @@ GitHub workflow concurrency 使用共享 `github.ref` 组，默认 pending 槽�
 | 实现提交上的 PR CI：`suites (0)`、`suites (1)`、`guard` | 11:54Z 仍 pending |
 
 PR 修改了 `.github/workflows/engine-tests.yml`。应以 PR 最终 head 的同 SHA `engine-tests` 检查作为测试收据。
+
+
+## Status carried from origin/main
+
+# 3459-zf-3211-fixfwd
+
+Fixed the four review findings from PR #3211: CLI workflow coverage, one alert per missing-marker state, lossless and idempotent updates to an existing revert PR, and comma-space suite formatting.
+
+The touched test files passed in WSL with an isolated scratch home. `bash -n`, `git diff --check`, and `bash tools/size-ratchet.sh` also passed.
+
+The branch is rebased onto current `main`. PR [#3258](https://github.com/ZenoWangzy/zenoforge/pull/3258) is open and references PR #3211; PR CI is running.
