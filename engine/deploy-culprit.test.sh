@@ -9,6 +9,37 @@ ENGINE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$ENGINE_DIR/config.sh"
 source "$ENGINE_DIR/deploy-culprit.sh"
 
+window_repo="$test_env_root/main-window"
+git init -q "$window_repo"
+git -C "$window_repo" config user.name test
+git -C "$window_repo" config user.email test@example.invalid
+git -C "$window_repo" config commit.gpgsign false
+for index in {1..33}; do
+  printf '%s\n' "$index" >"$window_repo/window.txt"
+  git -C "$window_repo" add window.txt
+  git -C "$window_repo" commit -q -m "head $index"
+  case $index in
+    1) outside_window_sha=$(git -C "$window_repo" rev-parse HEAD) ;;
+    30) fourth_head_sha=$(git -C "$window_repo" rev-parse HEAD) ;;
+    31) third_head_sha=$(git -C "$window_repo" rev-parse HEAD) ;;
+    32) second_head_sha=$(git -C "$window_repo" rev-parse HEAD) ;;
+    33) latest_head_sha=$(git -C "$window_repo" rev-parse HEAD) ;;
+  esac
+done
+git -C "$window_repo" update-ref refs/remotes/origin/main "$latest_head_sha"
+window_runs="$(jq -cn --arg second "$second_head_sha" --arg third "$third_head_sha" --arg fourth "$fourth_head_sha" --arg old "$outside_window_sha" '{workflow_runs:[
+  {id:20,event:"push",head_branch:"main",head_sha:$second,status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-12-06T13:00:00Z"},
+  {id:21,event:"push",head_branch:"main",head_sha:$second,status:"completed",conclusion:"failure",run_attempt:2,created_at:"2026-12-06T13:01:00Z"},
+  {id:19,event:"push",head_branch:"main",head_sha:$third,status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-12-06T12:00:00Z"},
+  {id:18,event:"push",head_branch:"main",head_sha:$fourth,status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-12-06T11:00:00Z"},
+  {id:30,event:"workflow_dispatch",head_branch:"main",head_sha:$second,status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-12-06T10:00:00Z"},
+  {id:17,event:"push",head_branch:"main",head_sha:$old,status:"completed",conclusion:"failure",run_attempt:1,created_at:"2026-12-06T09:00:00Z"}
+]}')"
+REPO_DIR="$window_repo"
+streak_runs="$(main_red_test_streak_runs "$window_runs")"
+[[ "$(jq -r 'map(.id | tostring) | join(",")' <<<"$streak_runs")" == 21,19,18 ]] \
+  || { echo "deploy-culprit.test.sh: streak scan must use three distinct recent main heads in the bounded candidate window: $streak_runs" >&2; exit 1; }
+
 config_root="$test_env_root/config/.zenoforge"
 pack_dir="$test_env_root/pack"
 empty_root="$test_env_root/empty/.zenoforge"

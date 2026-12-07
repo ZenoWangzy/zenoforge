@@ -446,7 +446,6 @@ harvest_rc() { # 单元 报告 [worker 类型] —— 以 history 里已有 1 �
   harvest_workers || :
 }
 
-# issue-2741, 2026-10-28 18:31Z: an absent VERDICT line must not hide the concrete F3 repair.
 issue_2741_report='review-4005-20261028T182435Z.md'
 cat > "$sup/$issue_2741_report" <<'EOF'
 Review of order-revision-3618. The deterministic self-check was red.

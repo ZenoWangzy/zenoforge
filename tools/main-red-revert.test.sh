@@ -68,30 +68,64 @@ if [[ "$1 $2" == "issue edit" ]]; then
   mv -- "$ISSUES_JSON.next" "$ISSUES_JSON"
   exit 0
 fi
-if [[ "$1 $2" == "pr list" ]]; then # the fixture holds the answer after --jq: a PR number, or nothing
-  if [[ -f $PR_FIXTURE ]]; then cat "$PR_FIXTURE"; fi
+if [[ "$1 $2" == "pr list" ]]; then # head lookups use a number fixture; culprit searches use PR JSON
+  is_head_lookup=0
+  for arg in "$@"; do [[ $arg != --head ]] || is_head_lookup=1; done
+  if ((is_head_lookup)); then
+    if [[ -f $PR_FIXTURE ]]; then cat "$PR_FIXTURE"; fi
+  elif [[ -f $PR_CLAIM_FIXTURE ]]; then
+    cat "$PR_CLAIM_FIXTURE"
+  fi
+  exit 0
+fi
+if [[ "$1 $2" == "pr edit" ]]; then
+  number=$3; shift 3
+  body_file=''
+  while (($#)); do
+    case $1 in
+      -R) shift 2 ;;
+      --body-file) body_file=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  body=$(<"$body_file")
+  jq --arg number "$number" --arg body "$body" 'if .number == $number then .body=$body else . end' \
+    "$PR_CREATED" >"$PR_CREATED.next"
+  mv -- "$PR_CREATED.next" "$PR_CREATED"
   exit 0
 fi
 if [[ "$1 $2" == "pr create" ]]; then
-  title='' base='' head='' body=''
+  title='' base='' head='' body_file=''
   while (($#)); do
     case $1 in
       --title) title=$2; shift 2 ;;
       --base) base=$2; shift 2 ;;
       --head) head=$2; shift 2 ;;
-      --body) body=$2; shift 2 ;;
+      --body-file) body_file=$2; shift 2 ;;
       *) shift ;;
     esac
   done
   number=${PR_NUMBER:-77}
+  body=$(<"$body_file")
   jq -cn --arg number "$number" --arg title "$title" --arg base "$base" --arg head "$head" --arg body "$body" \
     '{number:$number,title:$title,base:$base,head:$head,body:$body}' > "$PR_CREATED"
   printf '%s\n' "$number" > "$PR_FIXTURE"
+  jq -cn --argjson number "$number" --arg head "$head" '[{number:$number,headRefName:$head}]' > "$PR_CLAIM_FIXTURE"
   printf 'https://github.com/test/zenoforge/pull/%s\n' "$number"
   exit 0
 fi
 if [[ "$1 $2" == "run view" ]]; then
-  [[ -f $RUN_LOGS/$3 ]] && cat "$RUN_LOGS/$3"
+  run_id=$3 want_json=0
+  for arg in "$@"; do [[ $arg != --json ]] || want_json=1; done
+  if ((want_json)); then
+    jq --argjson id "$run_id" '[.[] | select(.databaseId == $id)][0] | {url,headSha,conclusion,name,jobs}' "$RUNS_JSON"
+    [[ ${LOG_FAILED_FAIL_AFTER_JSON:-0} != 1 ]] || : >"$RUN_FAIL_LOG_ONCE"
+  elif [[ -e $RUN_FAIL_LOG_ONCE ]]; then
+    rm -f "$RUN_FAIL_LOG_ONCE"
+    exit 1
+  elif [[ -f $RUN_LOGS/$run_id ]]; then
+    cat "$RUN_LOGS/$run_id"
+  fi
   exit 0
 fi
 if [[ "$1 $2" == "run rerun" ]]; then
@@ -144,7 +178,7 @@ case_dir() { # <name>: fresh bare origin and a clone to run the script in
   git -C "$d/work" checkout -q -B main
   mkdir -p "$d/logs"
   bare=$d/origin.git work=$d/work
-  export RUNS_JSON=$d/runs.json VERDICT_RUNS_JSON=$d/verdict-runs.json DISPATCH_LOG=$d/dispatch.log RUN_LOGS=$d/logs RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt PR_CREATED=$d/pr-created.json ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
+  export RUNS_JSON=$d/runs.json VERDICT_RUNS_JSON=$d/verdict-runs.json DISPATCH_LOG=$d/dispatch.log RUN_LOGS=$d/logs RUN_FAIL_LOG_ONCE=$d/fail-log-once RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt PR_CLAIM_FIXTURE=$d/pr-claim.txt PR_CREATED=$d/pr-created.json ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
   export HAND_PRIORITY_STATE=$d/hand-priority.json COMMIT_AUTHOR_LOGIN=factory-bot COMMIT_AUTHOR_API_FAIL=0
   jq '.teammate_pr_authors=["teammate-a"]' "$here/../engine/state/hand-priority.json" >"$HAND_PRIORITY_STATE"
   : >"$RERUN_LOG"
@@ -166,8 +200,10 @@ runs() { # <sha:status:conclusion:id:attempt>..., oldest first; written newest f
     attempt=${attempt:-1}
     i=$((i + 1))
     items=("$(jq -cn --arg sha "$sha" --arg status "$st" --arg conclusion "$cc" --argjson id "$id" --argjson attempt "$attempt" \
+      --arg url "https://github.com/test/zenoforge/actions/runs/$id" --arg name engine-tests \
       --arg created_at "2026-11-19T00:00:$(printf %02d "$i")Z" \
-      '{headSha:$sha,status:$status,conclusion:$conclusion,databaseId:$id,attempt:$attempt,createdAt:$created_at}')" "${items[@]}")
+      '{headSha:$sha,status:$status,conclusion:$conclusion,databaseId:$id,attempt:$attempt,createdAt:$created_at,url:$url,name:$name,jobs:(if $conclusion == "failure" then [{name:"engine-tests / fixture",conclusion:"failure"}] else [] end)}')" "${items[@]}")
+    if [[ $cc == failure ]]; then printf 'FAIL engine/mac-autopilot/main-red-bisect.test.sh rc=1\n' >"$RUN_LOGS/$id"; fi
   done
   printf '%s\n' "${items[@]}" | jq -s . >"$RUNS_JSON"
 }
@@ -297,6 +333,8 @@ run
 check "(cb) requests the cancelled candidate rerun" rerun_count_is 2 1
 check "(cb) does not decide the red head before the rerun" not_decided "$b"
 runs "$g:completed:success:1" "$candidate:completed:failure:2:2" "$b:completed:failure:3"
+failed_files 2 engine/candidate.test.sh
+failed_files 3 engine/candidate.test.sh engine/latest.test.sh
 run
 check "(cb) reverts the candidate when its parent is green" origin_file_is a.txt good
 check "(cb) keeps the later red commit" origin_file_is b.txt latest
@@ -369,6 +407,8 @@ check "(e) alert MAIN-RED-NO-CULPRIT written" alert_has MAIN-RED-NO-CULPRIT
 case_dir f
 g=$(put a.txt good green); b=$(put a.txt bad "break"); c=$(put a.txt later "touch again")
 runs "$g:completed:success:1" "$b:completed:failure:2" "$c:completed:failure:3"
+failed_files 2 engine/break.test.sh
+failed_files 3 engine/break.test.sh engine/later.test.sh
 run
 check "(f) nothing pushed" head_is "$c"
 check "(f) alert MAIN-RED-REVERT-CONFLICT written" alert_has MAIN-RED-REVERT-CONFLICT
@@ -381,6 +421,7 @@ check "(f) recovery issue names failed workflow" issue_body_contains "Failed wor
 check "(f) recovery issue names failed run" issue_body_contains "Failed run: 2"
 check "(f) recovery issue names current main SHA" issue_body_contains "Current main SHA: $c"
 check "(f) recovery issue names conflicting path" issue_body_contains '  - a.txt'
+check "(f) conflict alert records the validated failure context" grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actions/runs/2; failed job/suite engine/break.test.sh' "$ZF_ALERTS_FILE"
 run
 check "(f) second run does not create a duplicate" issue_count_is 1
 : >"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
@@ -451,7 +492,7 @@ check "(m) claim for another sha: culprit reverted" origin_file_is a.txt good
 case_dir n
 g=$(put a.txt good green); b=$(put a.txt bad "break")
 runs "$g:completed:success:1" "$b:completed:failure:2"
-echo 42 >"$PR_FIXTURE"
+jq -cn --argjson number 42 --arg head 'agent/fix-42' '[{number:$number,headRefName:$head}]' >"$PR_CLAIM_FIXTURE"
 run
 check "(n) exit 0" exit_is 0
 check "(n) nothing pushed" head_is "$b"
@@ -690,6 +731,7 @@ check "(ae) bounds cancelled newer rerun state" test "$(wc -l <"$ZF_MAIN_RED_REV
 check "(ae) keeps main unchanged while the newer run is cancelled" head_is "$newer"
 check "(ae) leaves the red SHA undecided while waiting" not_decided "$failed"
 runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:completed:cancelled:3:2"
+failed_files 2 tools/main-red-revert.test.sh
 run
 check "(ae) does not rerun a newer run cancelled after its one retry" rerun_count_is 3 1
 check "(ae) keeps the red SHA undecided after the newer retry is cancelled" not_decided "$failed"
@@ -727,7 +769,7 @@ g=$(put a.txt good green); middle=$(put middle.txt broken "middle without a verd
 runs "$g:completed:success:1" "$latest:completed:failure:2"
 failed_files 2 engine/latest.test.sh
 run
-check "(ai) requests engine-tests for the missing middle candidate" dispatch_count_is "engine-tests zf-verdict/$middle" 1
+check "(ai) attributes a red coalesced range by dispatching the exact missing candidate SHA" dispatch_count_is "engine-tests zf-verdict/$middle" 1
 check "(ai) pushes the candidate SHA to its temporary ref" verdict_ref_exists "$middle"
 check "(ai) leaves main unchanged while the dispatched run is queued" head_is "$latest"
 check "(ai) leaves the red SHA undecided while waiting" not_decided "$latest"
@@ -811,6 +853,9 @@ COMMIT_AUTHOR_LOGIN=factory-bot
 run
 check "(an) reverts a factory-authored culprit" origin_file_is a.txt good
 check "(an) reports the current automatic revert" alert_has MAIN-CI-AUTO-REVERT
+check "(an) new PR body records the failed check" jq -e --arg value 'Failed check: engine-tests' '.body | contains($value)' "$PR_CREATED"
+check "(an) new PR body records the run URL" jq -e --arg value 'Run URL: https://github.com/test/zenoforge/actions/runs/2' '.body | contains($value)' "$PR_CREATED"
+check "(an) new PR body records the failed suite" jq -e --arg value 'Failed job or suite: engine/mac-autopilot/main-red-bisect.test.sh' '.body | contains($value)' "$PR_CREATED"
 check "(an) does not file a teammate issue" issue_count_is 0
 
 case_dir ao
@@ -835,10 +880,80 @@ run
 check "(ap) echoes the repeated queued wait alert" grep -Fxq "MAIN-RED-WAIT-NEWER test/zenoforge main red run ${failed:0:7} may be fixed by newer commit ${newer:0:7} while its run is queued" <<<"$out"
 check "(ap) writes one alert for two identical wait cycles" alert_count_is 1
 runs "$g:completed:success:1" "$failed:completed:failure:2" "$newer:in_progress::3"
+failed_files 2 tools/main-red-revert.test.sh
 run
 check "(ap) echoes the changed wait state" grep -Fxq "MAIN-RED-WAIT-NEWER test/zenoforge main red run ${failed:0:7} may be fixed by newer commit ${newer:0:7} while its run is in_progress" <<<"$out"
 check "(ap) writes a second alert when the wait state changes" alert_count_is 2
 check "(ap) records the changed wait state" grep -q 'MAIN-RED-WAIT-NEWER .* while its run is in_progress$' "$ZF_ALERTS_FILE"
+
+case_dir aq
+g=$(put a.txt good green); b=$(put a.txt bad "break the build")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+unset ZF_ALERTS_FILE AGENT_HOME
+run
+check "(aq) defaults alerts beneath the configured state home" test -f "$ZF_MAIN_RED_REVERT_HOME/logs/head-watch.alerts"
+check "(aq) records the alert beneath the configured state home" grep -q MAIN-CI-AUTO-REVERT "$ZF_MAIN_RED_REVERT_HOME/logs/head-watch.alerts"
+check "(aq) does not write alerts beneath the legacy agent home" test ! -e "$HOME/.vecta-agent/logs/head-watch.alerts"
+
+case_dir ar
+g=$(put a.txt good green); b=$(put a.txt bad "break the build")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+unset ZF_ALERTS_FILE
+AGENT_HOME=$tmp/agent-home
+export AGENT_HOME
+run
+check "(ar) uses AGENT_HOME when ZF_ALERTS_FILE is unset" test -f "$AGENT_HOME/logs/head-watch.alerts"
+check "(ar) keeps AGENT_HOME ahead of the configured state home" test ! -e "$ZF_MAIN_RED_REVERT_HOME/logs/head-watch.alerts"
+
+case_dir as
+g=$(put a.txt good green); b=$(put a.txt bad "break the build")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+AGENT_HOME=$tmp/as/agent-home
+ZF_ALERTS_FILE=$tmp/explicit-alerts.log
+export AGENT_HOME ZF_ALERTS_FILE
+run
+check "(as) gives explicit ZF_ALERTS_FILE precedence" test -f "$ZF_ALERTS_FILE"
+check "(as) does not write to AGENT_HOME when ZF_ALERTS_FILE is set" test ! -e "$AGENT_HOME/logs/head-watch.alerts"
+
+case_dir at
+g=$(put a.txt good green); b=$(put a.txt bad "break the build")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+printf '77\n' >"$PR_FIXTURE"
+jq -cn --arg number 77 --arg title 'stale revert' --arg body 'stale failure details' --arg head "agent/main-red-revert-${b:0:12}" \
+  '{number:$number,title:$title,base:"main",head:$head,body:$body}' >"$PR_CREATED"
+jq -cn --argjson number 77 --arg head "agent/main-red-revert-${b:0:12}" \
+  '[{number:$number,headRefName:$head}]' >"$PR_CLAIM_FIXTURE"
+jq --argjson id 2 'map(if .databaseId == $id then .jobs=[] else . end)' "$RUNS_JSON" >"$RUNS_JSON.next"
+mv -- "$RUNS_JSON.next" "$RUNS_JSON"
+rm -f "$RUN_LOGS/2"
+run
+check "(at) missing failed suite or job defers the revert" head_is "$b"
+check "(at) unavailable failure context leaves the red SHA undecided" not_decided "$b"
+check "(at) unavailable failure context leaves the existing PR body untouched" jq -e '.body == "stale failure details"' "$PR_CREATED"
+check "(at) unavailable failure context reports the deferral" grep -Fq 'failed check details unavailable for engine-tests run 2; no revert' <<<"$out"
+runs "$g:completed:success:1" "$b:completed:failure:2"
+failed_files 2 engine/mac-autopilot/scheduler.test.sh
+run
+check "(at) stale open PR body is refreshed with the failed check" jq -e --arg value 'Failed check: engine-tests' '.body | contains($value)' "$PR_CREATED"
+check "(at) stale open PR body is refreshed with the exact run URL" jq -e --arg value 'Run URL: https://github.com/test/zenoforge/actions/runs/2' '.body | contains($value)' "$PR_CREATED"
+check "(at) stale open PR body is refreshed with the failed suite" jq -e --arg value 'Failed job or suite: engine/mac-autopilot/scheduler.test.sh' '.body | contains($value)' "$PR_CREATED"
+check "(at) alert records the same failure context" grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actions/runs/2; failed job/suite engine/mac-autopilot/scheduler.test.sh' "$ZF_ALERTS_FILE"
+: >"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+export LOG_FAILED_FAIL_AFTER_JSON=1
+run
+unset LOG_FAILED_FAIL_AFTER_JSON
+check "(at) falls back to the failed job when run-log fetch fails" jq -e --arg value 'Failed job or suite: engine-tests / fixture' '.body | contains($value)' "$PR_CREATED"
+check "(at) failed-job fallback alert records the validated context" grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actions/runs/2; failed job/suite engine-tests / fixture' "$ZF_ALERTS_FILE"
+pin_culprit=$(put b.txt bad "pin build break")
+runs "$g:completed:success:1" "$b:completed:failure:2" "$pin_culprit:completed:failure:3"
+failed_files 3 tools/main-red-revert.test.sh
+rm -f "$PR_FIXTURE" "$PR_CLAIM_FIXTURE"
+run --culprit "$pin_culprit" --reason 'engine pin preparation failed' --last-pinned "$b" --failed-head "$pin_culprit" \
+  --workflow engine-tests --run-id 3 --run-url https://github.com/test/zenoforge/actions/runs/3
+check "(at) pin PR body records the failed check" jq -e --arg value 'Failed check: engine-tests' '.body | contains($value)' "$PR_CREATED"
+check "(at) pin PR body records the actual run URL" jq -e --arg value 'Run URL: https://github.com/test/zenoforge/actions/runs/3' '.body | contains($value)' "$PR_CREATED"
+check "(at) pin PR body records the failed suite" jq -e --arg value 'Failed job or suite: tools/main-red-revert.test.sh' '.body | contains($value)' "$PR_CREATED"
+check "(at) pin alert records the failed suite and run" grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actions/runs/3; failed job/suite tools/main-red-revert.test.sh' "$ZF_ALERTS_FILE"
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"

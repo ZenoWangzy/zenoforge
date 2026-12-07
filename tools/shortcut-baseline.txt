@@ -16,7 +16,6 @@
 1	engine/mac-autopilot/scheduler.d/merge-tree-sweep.sh
 1	engine/mac-autopilot/scheduler.d/self-check.sh
 1	engine/mac-autopilot/scheduler.d/size-admission.sh
-1	engine/mac-autopilot/scheduler.d/worker-scope.sh
 1	engine/mac-autopilot/station_standards.py
 1	engine/mac-autopilot/traffic_trend.py
 1	engine/night/efficiency-regression.mjs
@@ -27,5 +26,5 @@
 1	engine/run-triage-batch.sh
 1	engine/supervisor/hooks/policy-inject.mjs
 1	engine/ts-judge.sh
-3	tools/merge-pr.sh
+2	tools/merge-pr.sh
 2	tools/quick-land.sh

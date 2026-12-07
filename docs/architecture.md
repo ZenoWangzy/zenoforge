@@ -258,7 +258,7 @@ With the shipped `model-policy.default.json`, `work` uses Codex (`gpt-6-luna`) a
 
 `engine/sweep-merges.sh` merges the revert PR once its checks are green, through the same head-pinned merge. A failed production release is attributed by `engine/deploy-culprit.sh` to the one merged change that touched the failed migration or image. Its revert branch is `agent/revert-deploy-<issue>-<sha12>`.
 
-**Target writes.** Every factory change uses a topic branch, PR CI, and the target merge queue. The scheduler migrates legacy direct-main units to PR delivery; `engine/mac-autopilot/land-pr.sh` refuses direct landing, and `engine/land-direct-main.sh` retains preflight reconciliation without writing to target main.
+**Target writes.** Product changes use a topic branch, PR CI, and the target merge queue. Documentation and development-system changes may use the direct-main path only when every commit has no GitHub Actions skip instruction and has a changed path read by a test; the push triggers main CI. The scheduler migrates other legacy direct-main units to PR delivery, and `engine/mac-autopilot/land-pr.sh` refuses direct landing.
 
 ## 7. Hotfix lane
 
@@ -284,7 +284,7 @@ DORA metrics refresh hourly from the dashboard cadence and appear per configured
 - **Dashboard.** `gen_dashboard.py` writes the dashboard data. `dashboard.html` is a static page in the runtime directory.
 - **Reports.** `health_report.py` and `waste_report.py` are read-only summaries of the pipeline's records, including token and CI-repair waste.
 - **Prompt observer.** `zenoforge-prompt-observer-report.timer` runs daily at 01:05 UTC. It reads the unit ledger and writes `$AGENT_HOME/night/prompt-observer-report.jsonl`, with per-stage and per-prompt rows containing sample size, unit IDs, and a score or `insufficient-data` status. Review rows also report the share of findings ending `disproved`, grouped by the review prompt content version.
-- **Branch collector.** `zenoforge-branch-gc.timer` runs `engine/mac-autopilot/rescued_gc.sh` every 6 hours, outside the scheduler tick, so it also runs while the factory is paused. It archives each stale `rescued/*`, `backup/*`, `salvage/*` or `train/*` head, and each head of a pull request closed more than 7 days ago, as `refs/vecta-rescue/archived/<branch>-<sha12>`, reads the ref back, then deletes the branch with `--force-with-lease`. It keeps heads with an open pull request, resume points of open issues and tips not authored by the automation account. A failed batch appends `BRANCH-GC-FAILED` to `alerts/branch-gc.md`, which the bell reports.
+- **Branch collector.** `zenoforge-branch-gc.timer` runs `engine/mac-autopilot/rescued_gc.sh` every 6 hours, outside the scheduler tick, so it also runs while the factory is paused. It archives each stale `rescued/*`, `backup/*`, `salvage/*` or `train/*` head, and each head of a pull request closed more than 7 days ago, as `refs/zf-rescue/archived/<branch>-<sha12>`, reads the ref back, then deletes the branch with `--force-with-lease`. Refs under the former `refs/vecta-rescue/archived/` namespace are historical. The collector does not write to that namespace. It keeps heads with an open pull request, resume points of open issues and tips not authored by the automation account. A failed batch appends `BRANCH-GC-FAILED` to `alerts/branch-gc.md`, which the bell reports.
 - **Cost.** `worker_cost.py` reports spend per unit, ticket, phase, and backend. `usage_reader.py` is the one reader for token use from session logs. The scorecard includes [hourly quota spend by source](../engine/mac-autopilot/quota-spend.md). `ci_spend.py` reports CI runner minutes and the share that could not change a verdict, and writes `ci-spend.json` for `node_health`. `config.template.json` holds a price table and a `daily_token_budget`. The file's own note says the prices are estimates based on public list prices, not a bill.
 
 ## 9. Lessons and rules
@@ -342,12 +342,12 @@ full SHA and both included tree hashes in `BUILD-INFO`, with commit and root
 tree objects that bind those hashes back to the selected SHA. The artifact is
 read-only. `--artifact-check` verifies the SHA, tree hashes, required inputs,
 and allowed paths. `--artifact-preflight` runs the artifact's own
-`publish-preflight/run.sh` and `pin-gates.tsv`; only supported engine-owned
-gates run, and unsupported target-specific gates refuse with the selected SHA
-and reason. These commands do not read target config, overrides, product build
-or pack content, or intended-change lists. Product factories own their target
-build hooks and integration checks; those checks do not decide whether an
-engine artifact exists or is live.
+`publish-preflight/run.sh` and `pin-gates.tsv`; engine-change admission passes
+only the engine repository, candidate SHA, and live artifact to the preflight.
+These commands do not require a target checkout or read target config,
+overrides, product build or pack content, or intended-change lists. Product
+factories own their target build hooks and integration checks; those checks do
+not decide whether an engine artifact exists or is live.
 
 Separately, a target may configure `.zenoforge/build.json` with `hook` (a path
 relative to its checkout) and `engine` (`stable`, `candidate`, or a full engine

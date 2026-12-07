@@ -1,0 +1,29 @@
+name: comment-ratchet
+
+on:
+  pull_request:
+    paths:
+      - cli/**
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  comment-ratchet:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Install comment-ratchet tools
+        run: bash tools/install-shfmt.sh "$RUNNER_TEMP"
+      - name: Check changed comments against baseline
+        run: node tools/comment-ratchet.mjs --changed origin/main

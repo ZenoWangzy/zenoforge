@@ -179,6 +179,55 @@ printf -v JSON_STAGE_DISPATCH_EXPECTED '60\t%s\t%s\t%s\tschema\tprompt' \
 assert_eq "work-stage JSON dispatcher accepts production escalation identity" \
   "$JSON_STAGE_DISPATCH_EXPECTED" "$JSON_STAGE_DISPATCH_OUTPUT"
 
+MODEL_POLICY_LAUNCH_CAPTURE="$test_env_root/model-policy-launch-capture"
+MODEL_POLICY_LAUNCH_CAPTURE="$MODEL_POLICY_LAUNCH_CAPTURE" bash -c '
+  set -euo pipefail
+  source "$1/lib.sh"
+  model_timeout_for_attempt() { printf "%s" "$1"; }
+  matt_codex_context_prepare() { MATT_CODEX_CONTEXT_ROOT="$1"; MATT_CODEX_CONTEXT_ARGS=(); }
+  matt_codex_prompt_input() { printf "prompt\n"; }
+  codex_mcp_context_mode_sentinel_dir() { return 0; }
+  CODEX_SANDBOX_MODE=read-only
+  CODEX_PLUGINS_OFF_ARGS=()
+  pipeline_execution_run() {
+    local model= effort= output_file= index
+    local -a argv=("$@")
+    for ((index = 0; index < ${#argv[@]}; index++)); do
+      case "${argv[index]}" in
+        -m) model="${argv[index + 1]}" ;;
+        model_reasoning_effort=*) effort="${argv[index]#*=}" ;;
+        --output-last-message) output_file="${argv[index + 1]}" ;;
+      esac
+    done
+    [[ -n "$model" && -n "$effort" ]] || return 91
+    printf "%s\tcodex:%s:%s\n" "${ZF_TEST_STAGE_HELPER:-missing}" "$model" "$effort" >> "$MODEL_POLICY_LAUNCH_CAPTURE"
+    [ -z "$output_file" ] || printf "{\"ok\":true}\n" > "$output_file"
+  }
+  for policy_role in work production; do
+    identity="$(model_policy identity "$policy_role")"
+    ZF_TEST_STAGE_HELPER=json run_model_json "$1" "$identity" 1 schema prompt settings work >/dev/null
+    ZF_TEST_STAGE_HELPER=text run_model_text "$1" "$identity" 1 prompt transcript settings >/dev/null
+    ZF_TEST_STAGE_HELPER=implement run_model_implement "$1" "$identity" 1 prompt "$MODEL_POLICY_LAUNCH_CAPTURE.log" settings stage-dispatch-test
+  done
+  advisor_identity="$(model_policy identity advisor)"
+  for helper in json text implement; do
+    status=0
+    case "$helper" in
+      json) ZF_TEST_STAGE_HELPER=json run_model_json "$1" "$advisor_identity" 1 schema prompt settings work >/dev/null 2>&1 || status=$? ;;
+      text) ZF_TEST_STAGE_HELPER=text run_model_text "$1" "$advisor_identity" 1 prompt transcript settings >/dev/null 2>&1 || status=$? ;;
+      implement) ZF_TEST_STAGE_HELPER=implement run_model_implement "$1" "$advisor_identity" 1 prompt "$MODEL_POLICY_LAUNCH_CAPTURE.log" settings stage-dispatch-test >/dev/null 2>&1 || status=$? ;;
+    esac
+    [[ "$status" == 64 ]] || { printf "%s\n" "$helper rejected advisor identity with $status"; exit 1; }
+  done
+' _ "$SCRIPT_DIR" >/dev/null
+for helper in json text implement; do
+  for policy_role in work production; do
+    expected="$helper"$'\t'"$(model_policy identity "$policy_role")"
+    assert_true "$helper launch boundary accepts $policy_role identity" grep -Fqx "$expected" "$MODEL_POLICY_LAUNCH_CAPTURE"
+  done
+done
+assert_eq "stage launch boundaries reject unsupported roles before launch" 6 "$(awk 'END { print NR }' "$MODEL_POLICY_LAUNCH_CAPTURE")"
+
 MODEL_POLICY_STATE_TEST_HOME="$(mktemp -d)"
 jq '.roles.advisor.disabled = false' "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$MODEL_POLICY_STATE_TEST_HOME/model-policy.json"
 MODEL_POLICY_STATE_TEST="$(AGENT_HOME="$MODEL_POLICY_STATE_TEST_HOME" SCRIPT_DIR="$SCRIPT_DIR" bash -c '

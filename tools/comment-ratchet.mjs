@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { missingSourceCommentTools, sourceCommentKind, sourceComments, stripSourceComments } from './source-comments.mjs';
+import { missingSourceCommentTools, ratchetComments, sourceCommentKind, stripSourceComments } from './source-comments.mjs';
 
 process.chdir(join(fileURLToPath(import.meta.url), '..', '..'));
 const baselinePath = 'tools/comment-baseline.txt';
@@ -19,11 +19,10 @@ if (argv.length && !(argv.length === 1 && argv[0] === '--tighten') && !(proofAt 
   process.exit(2);
 }
 
-const ignoredTs = (text) => /^(eslint-|@ts-|\/ <reference|#!)/.test(text.replace(/^\/\/|^\/\*|\*\/$/g, '').trimStart());
 const counters = {
-  sh: (text) => sourceComments('sh', text).filter(({ text: comment, offset }) => !(comment.startsWith('!') && offset === 0) && !comment.trimStart().startsWith('shellcheck ')).length,
-  ts: (text) => sourceComments('ts', text).filter(({ text: comment }) => !ignoredTs(comment)).length,
-  py: (text) => sourceComments('py', text).filter(({ line, text: comment }) => !(line === 1 && comment.startsWith('#!')) && !/^#\s*(type:|noqa|pragma)/.test(comment)).length,
+  sh: (text) => ratchetComments('sh', text).length,
+  ts: (text) => ratchetComments('ts', text).length,
+  py: (text) => ratchetComments('py', text).length,
 };
 const stripped = {
   sh: (text) => stripSourceComments('sh', text),
@@ -35,7 +34,7 @@ function requireTools(kindSet) {
   const missing = missingSourceCommentTools(kindSet);
   const need = {
     shfmt: ['shfmt is not installed (needed for .sh files)', 'download the static release binary from https://github.com/mvdan/sh/releases and chmod +x it'],
-    typescript: ['typescript is not installed (needed for .js/.ts/.mjs/.cjs files)', 'run npm install -g typescript'],
+    typescript: ['typescript is not installed (needed for .js/.ts/.mjs/.cjs files)', 'run npm ci to install the repository TypeScript dependency'],
     python3: ['python3 is not installed (needed for .py files)', 'install Python 3 on PATH'],
   };
   const gone = [...new Set(missing)];

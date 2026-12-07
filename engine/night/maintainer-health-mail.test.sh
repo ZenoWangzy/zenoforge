@@ -542,8 +542,6 @@ else
 fi
 metric_lines="$(AGENT_INCIDENT_GUARDS_FILE="$tmp/empty-incidents.json" \
   maintainer_health_mail_metric_lines "$metric_home" "$metric_now")"
-# 2026-10-04: class ids such as ticket-progress and mail-credential-health tripped the founder-mail
-# internal-word filter, and the 00Z and 08Z digests were refused. Report a plain count instead.
 if [[ "$metric_lines" == *'50%'* && "$metric_lines" == *'待修'* && "$metric_lines" != *'ticket-progress'* ]] \
   && ! (source "$SCRIPT_DIR/../notify.sh" >/dev/null 2>&1; grep -iEq "$MAINTAINER_BODY_INTERNAL_PATTERN" <<< "$metric_lines"); then
   echo 'ok - health report summarizes demoted alerts without internal class ids, and passes the internal-word filter'

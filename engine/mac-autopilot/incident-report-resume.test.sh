@@ -383,8 +383,6 @@ harvest_workers || :
 [[ "$RESUME_DISPATCHES" == $((before_resumes + 1)) && "$(jqf -r '.units[0].implementation_report' "$UNITS")" == "$missing_report_name" ]] \
   || fail "a repair that fixed nothing was not still gated on the unit report (resumes=$RESUME_DISPATCHES report=$(jqf -r '.units[0].implementation_report' "$UNITS"))"
 
-# 11-22 (issue-7606): a stale unit report with no sections and a fix note that adds all but prior-art: the gate judges the
-# delivery (missing prior-art), not the stale report alone (missing decision-log, 5 rounds in a row).
 stale_report_name=impl-71001-stale.md
 printf 'The background wait finished. It was only a timer.\n' > "$sup/$stale_report_name"
 partial_fix_name=impl-71001-fix-partial.md

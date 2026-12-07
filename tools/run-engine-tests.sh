@@ -17,7 +17,7 @@ mapfile -t suites < <(
     cat -- "$ZF_SUITES_FILE"
   else
     find engine \( -name '*.test.sh' -o -name '*.test.mjs' \) | sort
-  fi | portable_filter | awk -v s="$shard" -v n="$shards" 'NR % n == s'
+  fi | portable_filter | awk -v s="$shard" -v n="$shards" 'NF { if (++i % n == s) print }'
 )
 # CI runs this once per run (shard 0): check-rulings.sh static mode enforces the bootstrap but CI never ran it, so 13 suites drifted.
 if [[ $shard == 0 ]]; then

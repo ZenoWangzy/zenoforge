@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# #6292: a size recut that recut refuses comes back ready-for-agent, is resumed, is admitted to recut again, and repeats.
 # The first round trip resumes; the second goes to the supervisor with the size numbers and is not resumed.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"

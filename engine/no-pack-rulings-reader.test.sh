@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Guard (591): no engine or tools code reads the pack's rulings copy. The engine reads VectA's vendored
-# state/rulings.json through the pin; a reader of the pack copy (~/.vecta-agent/pack) drifts silently.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 cd "$MODEL_POLICY_TEST_REPO" # ls-files must run in this repo, not the test cwd
 
-pack_read='\.vecta-agent/pack|AGENT_HOME}\?/pack/|\$AGENT_HOME/pack/|"pack", "scripts"'
+pack_read='[.][^/[:space:]"]+/pack/|AGENT_HOME[}]?/pack/|\$AGENT_HOME/pack/|"pack", "scripts"'
 scan_pack_rulings_readers() {
   local fail=0 f hits
   while IFS= read -r f; do
@@ -15,7 +13,7 @@ scan_pack_rulings_readers() {
       *.sh|*.mjs|*.js|*.cjs|*.py|*.ts) ;;
       *) continue ;;
     esac
-    if hits=$(grep -n -e '\.vecta-agent/pack' -e 'AGENT_HOME}\?/pack/' -e '\$AGENT_HOME/pack/' -e '"pack", "scripts"' -- "$f"); then
+    if hits=$(grep -nE -- "$pack_read" "$f"); then
       printf 'FAIL %s reads the pack rulings copy (pattern: %s)\n%s\n' "$f" "$pack_read" "$hits" >&2
       fail=1
     fi
@@ -62,6 +60,12 @@ assert_fixture_guard() {
 }
 
 assert_fixture_guard 0 '' || exit 1
+cat > "$fixture_repo/engine/hidden-home-reader.sh" <<'EOF'
+rulings_file="~/.synthetic-agent-home/pack/scripts/agent/state/rulings.json"
+EOF
+git -C "$fixture_repo" add engine/hidden-home-reader.sh
+assert_fixture_guard 1 'FAIL engine/hidden-home-reader.sh reads the pack rulings copy' || exit 1
+git -C "$fixture_repo" update-index --force-remove -- engine/hidden-home-reader.sh
 cat > "$fixture_repo/engine/generic-reader.sh" <<'EOF'
 rulings_file="$AGENT_HOME/pack/scripts/agent/state/rulings.json"
 EOF

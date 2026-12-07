@@ -5888,12 +5888,6 @@ assert_eq "label_transition_events: #3685 repeated ready label plus one advisor 
 assert_eq "label_transition_events: two full ready/advisor round trips count four flips" "4" "$(lte_count "$LTE_PINGPONG")"
 
 # --- codex_quota_exhausted / state_unbump_attempts
-# 2026-09-17: the Codex subscription hit its account-wide usage limit and
-# every identity refused. The refusal was handled; the BOOKKEEPING was not --
-# attempts are bumped at dispatch, so each refusal spent one of the ticket's
-# four give-up attempts, and four of those conclude the ticket as
-# `not-completed` with a maintainer-visible issue comment. Over a multi-day
-# window and a 101-ticket queue that falsely concludes the whole queue. ------
 CQE_HOME="$(mktemp -d)"
 CQE_OUT="$(
   AGENT_HOME="$CQE_HOME" bash -c '
