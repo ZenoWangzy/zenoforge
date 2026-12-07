@@ -36,7 +36,7 @@ gh() { # pr list -> the open PRs; pr view N --json mergeable -q .mergeable -> wh
     "pr list") cat "$PRS" ;;
     "pr view") echo MERGEABLE ;;
     "api --paginate") printf '%s\n' '[{"author":{"login":"zenoforge-agent"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]' ;;
-    "api repos/{owner}/{repo}/pulls/"*) local n="${2##*/}" author="${BATCH_PR_AUTHOR:-fixture-factory}"; [[ "$n" != 7 || "${BATCH_PR_AUTHOR:-}" != teammate-a ]] || author=teammate-a; jq -cn --arg author "$author" --arg head "$(hd "$n")" '{user:{login:$author},base:{repo:{owner:{login:"ZenoWangzy"}}},head:{sha:$head}}' ;;
+    "api repos/{owner}/{repo}/pulls/"*) local n="${2##*/}" author="${BATCH_PR_AUTHOR:-fixture-factory}" owner="${GH_REPO%%/*}"; [[ "$n" != 7 || "${BATCH_PR_AUTHOR:-}" != teammate-a ]] || author=teammate-a; jq -cn --arg author "$author" --arg owner "$owner" --arg head "$(hd "$n")" '{user:{login:$author},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}' ;;
     *) fail "unexpected gh call: $*" ;;
   esac
 }
