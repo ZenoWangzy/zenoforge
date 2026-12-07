@@ -2415,9 +2415,15 @@ if [ "${1:-}" = pr ] && [ "${2:-}" = view ]; then
     fi
   elif [[ " $* " == *' --json headRefName,headRefOid,files,state,mergeCommit '* ]]; then
     if [ -f "$PR_MERGE_STATE_FILE" ]; then state=MERGED; merge="$PR_MERGE_COMMIT_SHA"; else state=OPEN; merge=""; fi
-    if [[ "$*" == *'.zenoforge/state/incident-guards.json'* ]]; then touches=true; else touches=false; fi
-    printf 'guard-path=%s\n' "$touches" >> "$PR_MERGE_BODY_LOG"
-    printf 'agent/issue-42\t%s\t%s\t%s\t%s\n' "$PR_MERGE_HEAD_SHA" "$touches" "$state" "$merge"
+    if [[ "$*" == *'.zenoforge/state/incident-guards.json'* ]]; then guard_filter=true; else guard_filter=false; fi
+    if [[ "$*" == *'.zenoforge/build/pack/scripts/agent/systemd/'* ]]; then host_filter=true; else host_filter=false; fi
+    touches_lessons="${PR_MERGE_TOUCHES_LESSONS:-true}"
+    touches_host="${PR_MERGE_TOUCHES_HOST_ARTIFACTS:-false}"
+    printf 'guard-path=%s\n' "$touches_lessons" >> "$PR_MERGE_BODY_LOG"
+    printf 'guard-filter=%s pack-systemd-filter=%s host-path=%s\n' \
+      "$guard_filter" "$host_filter" "$touches_host" >> "$PR_MERGE_BODY_LOG"
+    printf 'agent/issue-42\t%s\t%s\t%s\t%s\t%s\n' \
+      "$PR_MERGE_HEAD_SHA" "$touches_lessons" "$touches_host" "$state" "$merge"
   else
     echo "unexpected fake gh view: $*" >&2
     exit 2
@@ -2463,7 +2469,11 @@ PR_MERGE_RESULT="$(PATH="$PR_MERGE_BODY_BIN:$PATH" PR_MERGE_BODY_LOG="$PR_MERGE_
     land_candidate_eval_admission_check() { return 0; }
     if guarded_pr_merge 42 "safe title" "body from file" "$PR_MERGE_HEAD_SHA"; then first=0; else first=$?; fi
     if guarded_pr_merge 42 "safe title" "body from file" "$PR_MERGE_HEAD_SHA"; then second=0; else second=$?; fi
-    printf "statuses=%s,%s\n" "$first" "$second"
+    export PR_MERGE_TOUCHES_LESSONS=false PR_MERGE_TOUCHES_HOST_ARTIFACTS=true
+    rm -f "$PR_MERGE_STATE_FILE"
+    printf "0\n" > "$PR_MERGE_RECONCILE_COUNT"
+    if guarded_pr_merge 43 "safe title" "body from file" "$PR_MERGE_HEAD_SHA"; then host=0; else host=$?; fi
+    printf "statuses=%s,%s host_status=%s\n" "$first" "$second" "$host"
   ' bash "$SCRIPT_DIR" 2>&1)"
 PR_MERGE_BODY_CONTENT="$(cat "$PR_MERGE_BODY_LOG")"
 PR_MERGE_MANIFEST="$(cat "$PR_MERGE_BODY_HOME/night/worktree-cleanup-manifest.txt")"
@@ -2473,10 +2483,16 @@ assert_contains "guarded_pr_merge passes its body through land_merge_pr" "$PR_ME
 assert_contains "guarded_pr_merge preserves body text through land_merge_pr" "$PR_MERGE_BODY_CONTENT" "body=body from file"
 assert_eq "guarded_pr_merge detects the target config incident registry" 2 \
   "$(grep -c '^guard-path=true$' <<< "$PR_MERGE_BODY_CONTENT")"
-assert_contains "post-merge failure is retryable" "$PR_MERGE_RESULT" 'statuses=23,0'
+assert_eq "guarded_pr_merge recognizes vendored pack systemd paths" 3 \
+  "$(grep -c '^guard-filter=true pack-systemd-filter=true host-path=' <<< "$PR_MERGE_BODY_CONTENT")"
+assert_eq "a host-artifact-only PR is selected for reconciliation" 1 \
+  "$(grep -c '^guard-filter=true pack-systemd-filter=true host-path=true$' <<< "$PR_MERGE_BODY_CONTENT")"
+assert_contains "post-merge failure is retryable" "$PR_MERGE_RESULT" 'statuses=23,0 host_status=23'
 assert_contains "already-merged retry skips gh pr merge" "$PR_MERGE_RESULT" 'already merged as 1234567890abcdef1234567890abcdef12345678; merge skipped'
-assert_eq "the merged PR is never merged twice" 1 "$(grep -c '^gh-pr-merge$' <<< "$PR_MERGE_BODY_CONTENT")"
-assert_eq "only reconciliation is retried" 2 "$(grep -c '^reconcile pr=42$' <<< "$PR_MERGE_BODY_CONTENT")"
+assert_eq "each PR is merged once" 2 "$(grep -c '^gh-pr-merge$' <<< "$PR_MERGE_BODY_CONTENT")"
+assert_eq "lesson reconciliation is retried" 2 "$(grep -c '^reconcile pr=42$' <<< "$PR_MERGE_BODY_CONTENT")"
+assert_eq "host-artifact reconciliation runs after a normal PR merge" 1 \
+  "$(grep -c '^reconcile pr=43$' <<< "$PR_MERGE_BODY_CONTENT")"
 assert_contains "shared merge path records the PR head before deleting it" "$PR_MERGE_MANIFEST" $'merging-pr-head\tagent/issue-42\t'"$PR_MERGE_HEAD_SHA"
 assert_contains "shared merge path records completed PR head deletion" "$PR_MERGE_MANIFEST" $'merged-pr-head\tagent/issue-42\t'"$PR_MERGE_HEAD_SHA"
 assert_contains "failed reconciliation persists exact merge SHA" "$PR_MERGE_MANIFEST" $'pending-pr-reconciliation\tpr-42\t'"$PR_MERGE_COMMIT_SHA"
