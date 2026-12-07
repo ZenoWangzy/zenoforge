@@ -1051,7 +1051,7 @@ with_preflight_slot() {
   done
 }
 
-land_preflight_flow=""
+land_preflight_lane=""
 preflight() {
   # Only local safety checks block an infrastructure push; full verification owns post-land follow-up.
   local -a args=("$repo_root/scripts/branch-delivery-preflight.mjs" --mode push --target main --baseline-sha "$tested_base" --fast-path)
@@ -1105,8 +1105,10 @@ preflight() {
   # A topic-branch ("trunk") pass runs neither rulings nor focused tests. On
   # 2026-09-25 a3bb6292 touched one path outside the lane, passed as trunk, and
   # landed an incident registry that broke check-rulings.
-  land_preflight_flow="$(sed -nE 's/^Push preflight passed: .* \(((development-system|documentation)-direct-main)\)\.$/\1/p' "$out" | tail -n 1)"
-  if [[ -z "$land_preflight_flow" ]]; then
+  land_preflight_lane="$(sed -nE \
+    -e 's/^Push preflight passed: .*[[:space:]]lane=([^[:space:]]+).*/\1/p' \
+    -e 's/^lane=([^[:space:]]+)$/\1/p' "$out" | tail -n 1)"
+  if [[ "$land_preflight_lane" != direct-main ]]; then
     rm -f "$out"
     echo "land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR" >&2
     return 1
