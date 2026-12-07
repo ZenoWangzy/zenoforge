@@ -768,7 +768,7 @@ JS
   printf '%s\n' '{"tick_seconds":120}' > "$paused_runtime/config.json"
   jq -n --arg zen "$zen_state" --arg paused "$paused_state" '{schema_version:1,factories:[
     {name:"paused",target_repository:"example/paused-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$paused,control_record:($paused+"/PAUSE")},
-    {name:"zenoforge",target_repository:"ZenoWangzy/zenoforge",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$zen,control_record:($zen+"/PAUSE")}
+    {name:"zenoforge",target_repository:"example-owner/product-fixture",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$zen,control_record:($zen+"/PAUSE")}
   ]}' > "$target_config"
   printf '%s\n' '{"units":[{"id":"zen-unit-only","stage":"implement","title":"Zenoforge fixture unit"}]}' > "$zen_runtime/units.json"
   printf '%s\n' '{"workers":[{"pid":301,"unit":"zen-worker-only"}]}' > "$zen_runtime/workers.json"
@@ -779,8 +779,8 @@ JS
   printf '%s\n' '{"timestamp":"2026-12-06T08:02:03Z","reason":"fixture pause"}' > "$paused_state/PAUSE"
   target_dashboard="$f/target-sections.js"
   env AGENT_HOME="$target_host" ZF_FACTORY_CONFIG_FILE="$target_config" ZF_FACTORY_REPO=ZenoWangzy/zenoforge ZF_HOST_ID="$target_fixture_host" \
-    ZF_ENGINE_REPO=ZenoWangzy/zenoforge ZF_FACTORY_TARGET_REPOSITORY=ZenoWangzy/zenoforge \
-    ZF_DASHBOARD_REPOS=ZenoWangzy/zenoforge,example/paused-target \
+    ZF_ENGINE_REPO=ZenoWangzy/zenoforge ZF_FACTORY_TARGET_REPOSITORY=example-owner/product-fixture \
+    ZF_DASHBOARD_REPOS=example-owner/product-fixture,example/paused-target \
     WORKER_SCRATCH_ROOT="$worker_scratch" LUNA_WORKER_SLICE_DIR="$worker_slice" LUNA_SLOTS="$worker_slots" \
     MAC_AUTOPILOT_DASHBOARD_OUTPUT="$target_dashboard" MAC_AUTOPILOT_FRONT_CACHE="$f/target-front-cache.json" \
     python3 "$script_dir/gen_dashboard.py"
@@ -788,14 +788,14 @@ JS
   sed 's/^window.DASH=//; s/;$//' "$target_dashboard" > "$target_data"
   target_failures=0
   if jq -e '
-    [.target_sections[].repo] == ["ZenoWangzy/zenoforge","example/paused-target"]
-    and ([.target_sections[0].units[].id] == ["zen-unit-only"])
-    and ([.target_sections[0].workers[].unit] == ["zen-worker-only"])
-    and ([.target_sections[0].health.metrics[].id] == ["zen-health-only"])
+    [.target_sections[].repo] == ["ZenoWangzy/zenoforge","example/paused-target","example-owner/product-fixture"]
+    and ([.target_sections[2].units[].id] == ["zen-unit-only"])
+    and ([.target_sections[2].workers[].unit] == ["zen-worker-only"])
+    and ([.target_sections[2].health.metrics[].id] == ["zen-health-only"])
     and ([.target_sections[1].units[].id] == ["paused-unit-only"])
     and ([.target_sections[1].workers[].unit] == ["paused-worker-only"])
     and ([.target_sections[1].health.metrics[].id] == ["paused-health-only"])
-    and (.target_sections[0].pause.paused == null)
+    and (.target_sections[2].pause.paused == null)
     and (.target_sections[1].pause.paused == true)' "$target_data" >/dev/null; then
     echo 'ok - target sections isolate their units, workers and health, with Zenoforge first'
   else
@@ -822,7 +822,7 @@ const target = repo => {
   if (!match) throw new Error(`missing rendered target section ${repo}`);
   return match[1];
 };
-const zen = target("ZenoWangzy/zenoforge"), paused = target("example/paused-target");
+const zen = target("example-owner/product-fixture"), paused = target("example/paused-target");
 for (const [html, own, other] of [[zen,["Zenoforge fixture unit","zen-worker-only","Zenoforge fixture health"],["Paused fixture unit","paused-worker-only","Paused fixture health"]],
                                  [paused,["Paused fixture unit","paused-worker-only","Paused fixture health","2026-12-06T08:02:03Z"],["Zenoforge fixture unit","zen-worker-only","Zenoforge fixture health"]]]) {
   if (!own.every(value => html.includes(value)) || other.some(value => html.includes(value)))
