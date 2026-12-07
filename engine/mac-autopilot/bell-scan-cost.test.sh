@@ -171,8 +171,6 @@ jq -n '{schema:1,tick:"2026-11-04T00:00:00Z",main_head:"111111111111111111111111
   {databaseId:900003,headSha:"3333333333333333333333333333333333333333",status:"queued",createdAt:"2026-11-04T16:02:00Z"}
 ],"Pipeline suites":[]}}' > "$autopi_b/pr-run-snapshot.json"
 
-# A python whose program comes from a heredoc prints nothing and exits 0: the
-# exact shape of a failed heredoc temp file on a full /tmp (2026-11-04).
 cat > "$bin/python3" <<'SH'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "-" ]]; then exit 0; fi

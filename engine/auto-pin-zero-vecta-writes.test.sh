@@ -73,6 +73,8 @@ SYSTEMD
 chmod +x "$tmp/bin/systemd-run"
 
 export GH_CALLS="$tmp/gh.calls" GH_WRITES="$tmp/gh.writes"
+synthetic_engine_repository=example-owner/engine-fixture
+export GH_REPO="$synthetic_engine_repository" ZF_SYNTHETIC_ENGINE_REPOSITORY="$synthetic_engine_repository"
 : > "$GH_CALLS" "$GH_WRITES"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -84,8 +86,11 @@ reject_write() {
   exit 90
 }
 printf '%s\n' "$*" >> "$GH_CALLS"
+api_route=${4:-}
+api_route=${api_route//\{owner\}/${GH_REPO%%/*}}
+api_route=${api_route//\{repo\}/${GH_REPO#*/}}
 if [[ ${1:-} == api && $# == 4 && ${2:-} == --paginate && ${3:-} == --slurp \
-  && ${4:-} == 'repos/ZenoWangzy/zenoforge/actions/runs?head_sha='* ]]; then
+  && "$api_route" == "repos/$ZF_SYNTHETIC_ENGINE_REPOSITORY/actions/runs?head_sha="* ]]; then
   if [[ ${PIN_FAILURE_MODE:-} == anchor || ${PIN_FAILURE_MODE:-} == conflict ]]; then
     : > "$ZF_AUTO_PIN_HOME/auto-pin.stop"
   fi

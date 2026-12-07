@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# notify.test.sh — regression guard for the 2026-09-15 maintainer complaint
-# (verbatim: [...]
-# ). The live instance was run-implement.sh's old
-# fail_attempt() body: [...]
-#  — a founder-facing email handing back engineering
-# work (go look at a diff, decide whether to fix it or merge it by hand)
-# instead of the pipeline doing it or reaching a terminal on its own. See
-# lessons/RULES.md V111.
-#
 # Static scan, same shape as run-implement.test.sh's literal-email-address
 # guard: no gh/network/DRY_RUN plumbing, just grep every notify_email()/
 # notify_email_everyone()/notify_maintainer()/notify_email_verbatim() call
@@ -368,19 +359,6 @@ fi
 # directory's notify.sh) with the REAL producer text and inspects its
 # OUTPUT instead of the source.
 #
-# REAL_NEEDS_MD below is reconstructed verbatim from the two real
-# producers that built and sent this exact email on 2026-09-16 04:14 UTC
-# for issue #1256 (both out of scope for this change -- see this repo's
-# delivery rules for why -- so copied here as a frozen fixture rather than
-# sourced live; if either producer's wording ever changes, that is this
-# test doing its job, not drift to silently tolerate):
-#   run-implement.sh:1234 (NEEDS_MD="The implementation keeps touching a
-#     P2/L4 path even after $(state_attempts "$N") implement attempts
-#     (including at least one advisor round-trip). Missing capability: a
-#     recut or guarded admission that actually resolves this class of hit.
-#     Touched paths:\n$RISK_CLASS_SUMMARY")
-#   lib.sh:1336-1341 (conclude_run()'s generic not-completed/pr-open
-#     report -- the "不用现在就做什么；${needs_md:-...}。" wrapping)
 # notify.sh (RECIPIENTS_FILE, the credential-alert marker) reads AGENT_HOME
 # unconditionally at source time -- give it a scratch dir of its own,
 # same pattern as run-advisor-batch.test.sh/run-recut.test.sh.
