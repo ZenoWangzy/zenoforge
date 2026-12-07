@@ -76,8 +76,7 @@ aged_pr_find_or_create() {
     [[ "$reserved_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
     rows="$AGED_PR_ISSUE_SEARCH_ROWS"
   else
-    rows="$(gh api --paginate "repos/{owner}/{repo}/issues?state=all&sort=created&direction=desc&per_page=100&since=$reserved_at" 2>/dev/null)" || return 1
-    rows="$(jqf -s -c '[.[][]]' <<<"$rows")" || return 1
+    rows="$(aged_pr_issue_search_read "$reserved_at")" || return 1
   fi
   number="$(jqf -r --arg prefix "$prefix" --arg since "$reserved_at" \
     '[.[] | select((.updated_at // "") >= $since and .pull_request == null and (.state | ascii_upcase) == "OPEN" and (.title | startswith($prefix)))] | sort_by(.number) | .[0].number // empty' <<<"$rows")" || return 1
@@ -98,10 +97,14 @@ aged_pr_find_or_create() {
   AGED_PR_REPLACEMENT="$number"
 }
 
-aged_pr_issue_search_snapshot() {
+aged_pr_issue_search_read() {
   local rows
   rows="$(gh api --paginate "repos/{owner}/{repo}/issues?state=all&sort=created&direction=desc&per_page=100&since=$1" 2>/dev/null)" || return 1
-  AGED_PR_ISSUE_SEARCH_ROWS="$(jqf -s -c '[.[][]]' <<<"$rows")" || return 1
+  jqf -s -c '[.[][]]' <<<"$rows"
+}
+
+aged_pr_issue_search_snapshot() {
+  AGED_PR_ISSUE_SEARCH_ROWS="$(aged_pr_issue_search_read "$1")" || return 1
   AGED_PR_ISSUE_SEARCH_READY=true
 }
 
