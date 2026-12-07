@@ -1180,6 +1180,7 @@ data = {
     # One source of standards: node_health.py writes the scorecard, meanings and work-order bounds each tick.
     "standards": {**dashboard_source_freshness.annotate_standards(read_json(f"{A}/node-health.json") or {}, source_freshness), "paused": dashboard_pause, "fetched_at": source_freshness["node_health"]["fetched_at"], "freshness_window_s": source_freshness["node_health"]["window_s"], "stale": source_freshness["node_health"]["stale"]},
 }
+# Write then rename: the page re-reads this file every 30 s, and an in-place write let it catch a half-written file.
 data = dashboard_payload.compact_dashboard(data)
 with open(dashboard_output + ".tmp", "w") as out:
     out.write("window.DASH=" + json.dumps(data, ensure_ascii=False) + ";")

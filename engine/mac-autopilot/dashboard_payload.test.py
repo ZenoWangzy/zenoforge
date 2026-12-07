@@ -17,6 +17,9 @@ import traffic_trend
 
 def fixture_data():
     data = json.loads((Path(__file__).parent / "fixtures/dashboard-payload.json").read_text())
+    for worker in data["workers"]:
+        worker.update(started=1765040400, model="gpt-6-luna",
+                      activity={"say": "running", "cmd": "python test.py", "unused": "drop"})
     data["issue_flow"]["raw_events"] = "i" * 5_100_000
     data["issue_flow_html"] = "<div>visible issue flow</div>" + "p" * 1_200_000
     return data
@@ -137,9 +140,18 @@ class DashboardPayloadTest(unittest.TestCase):
         self.assertEqual(after["days"], before["days"])
 
     def test_worker_panel_numbers_are_unchanged(self):
-        fields = ("alive", "type", "unit")
-        self.assertEqual([{k: w[k] for k in fields} for w in self.compact["workers"]],
-                         [{k: w[k] for k in fields} for w in self.before["workers"]])
+        page = Path(__file__).with_name("dashboard.html").read_text()
+        start = page.index("const liveWorkers =")
+        end = page.index("// 4. 工作单", start)
+        fields = set(re.findall(r"\bw\.([A-Za-z_$][\w$]*)", page[start:end]))
+        self.assertTrue(fields)
+        self.assertTrue(all(fields <= worker.keys() for worker in self.compact["workers"]))
+        row_fields = fields - {"activity"}
+        self.assertEqual([{key: worker[key] for key in row_fields} for worker in self.compact["workers"]],
+                         [{key: worker[key] for key in row_fields} for worker in self.before["workers"]])
+        self.assertEqual([{key: worker["activity"][key] for key in ("say", "cmd")} for worker in self.compact["workers"]],
+                         [{key: worker["activity"][key] for key in ("say", "cmd")} for worker in self.before["workers"]])
+        self.assertEqual(self.compact["workers"][0]["activity"], {"say": "running", "cmd": "python test.py"})
 
 
 class NoRead:

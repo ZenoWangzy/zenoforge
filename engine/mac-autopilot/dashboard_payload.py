@@ -11,6 +11,8 @@ SPLIT_FIELDS = frozenset(("ready", "supervisor", "work"))
 TARGET_FIELDS = frozenset(("delivery", "health", "name", "pause", "release", "release_train", "repo", "source_freshness", "units", "workers"))
 TARGET_UNIT_FIELDS = frozenset(("id", "title"))
 TARGET_WORKER_FIELDS = frozenset(("cwd_repo", "id", "key", "repo", "unit"))
+WORKER_FIELDS = frozenset(("activity", "alive", "model", "started", "type", "unit"))
+WORKER_ACTIVITY_FIELDS = frozenset(("cmd", "say"))
 TARGET_FRESHNESS_FIELDS = frozenset(("at", "fetched_at", "freshness_window_s", "paused", "paused_since", "stale", "window_s"))
 DELIVERY_FIELDS = frozenset(("engine_pin", "merge_lanes", "merged_today"))
 LANE_FIELDS = frozenset(("at", "detail", "lane", "total"))
@@ -160,7 +162,12 @@ def compact_dashboard(data):
             _keep_fields(journey, JOURNEY_FIELDS)
             if isinstance(journey, dict):
                 _keep_fields(journey.get("split_min"), SPLIT_FIELDS)
-    _keep_row_fields(data.get("workers"), frozenset(("alive", "type", "unit")))
+    workers = data.get("workers")
+    _keep_row_fields(workers, WORKER_FIELDS)
+    if isinstance(workers, list):
+        for worker in workers:
+            if isinstance(worker, dict):
+                _keep_fields(worker.get("activity"), WORKER_ACTIVITY_FIELDS)
     sections = data.get("target_sections")
     if isinstance(sections, list):
         for section in sections:
