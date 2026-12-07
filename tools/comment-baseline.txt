@@ -738,7 +738,7 @@
 15	engine/tick-refuse-guard.test.sh
 4	engine/tick-speed.test.sh
 5	engine/ticket-progress.sh
-33	engine/ticket-progress.test.sh
+22	engine/ticket-progress.test.sh
 10	engine/triage-claude-fallback.test.sh
 6	engine/triage-dispatch-first.test.sh
 4	engine/ts-judge.mjs
