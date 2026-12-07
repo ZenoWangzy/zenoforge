@@ -6,6 +6,21 @@
 # product checkout and has no engine/lib.sh).
 
 OWNER_REPORT_COMPARE_PY="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/owner-report-compare.py"
+
+maintainer_health_mail_runtime_dir() {
+  local home="$1" user_home
+  user_home="${home%/.zenoforge}"
+  [ "$user_home" != "$home" ] || user_home="$home"
+  printf '%s\n' "${MAC_AUTOPILOT_RUNTIME_DIR:-${ZF_MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_ROOT:-$user_home/checkout}/.scratch-supervisor/autopi}}"
+}
+
+owner_report_runtime_dir() {
+  local home="$1" user_home
+  user_home="${home%/.zenoforge}"
+  [ "$user_home" != "$home" ] || user_home="$home"
+  printf '%s/.scratch-supervisor/autopi\n' "${ZF_FACTORY_HOST_STATE_ROOT:-$user_home/checkout}"
+}
+
 # The report goes out from 09:00 Beijing (01:00 UTC) and may still go out up to this many seconds later
 # (a timer that fired late or after a reboot); after that the day is skipped, never sent in the evening.
 OWNER_REPORT_SEND_FROM_UTC_SECONDS=3600
@@ -26,17 +41,25 @@ owner_report_anomaly_owners_file() {
 }
 
 owner_report_station_facts() {
-  python3 "$OWNER_REPORT_COMPARE_PY" station "$(maintainer_health_mail_runtime_dir "$1")" "$2" "$1"
+  python3 "$OWNER_REPORT_COMPARE_PY" station "$(owner_report_runtime_dir "$1")" "$2" "$1"
 }
 
 owner_report_node_health_notice() {
-  python3 "$OWNER_REPORT_COMPARE_PY" sample-notice "$(maintainer_health_mail_runtime_dir "$1")" "$2"
+  python3 "$OWNER_REPORT_COMPARE_PY" sample-notice "$(owner_report_runtime_dir "$1")" "$2"
 }
 
 owner_report_compare() { # <facts> <home> <now> <repo_root> -> {lines,station_lines,causes}
   local maintainer_tz
   maintainer_tz="$(maintainer_timezone)" || return 1
   ZF_MAINTAINER_TZ="$maintainer_tz" python3 "$OWNER_REPORT_COMPARE_PY" compare "$(owner_report_snapshot_dir "$2")" "$3" "$4" "$(owner_report_anomaly_owners_file)" <<< "$1"
+}
+
+owner_report_daily_facts() {
+  local notice compare
+  notice="$(owner_report_node_health_notice "$2" "$3")" || notice=""
+  compare="$(owner_report_compare "$1" "$2" "$3" "$4")" || compare=null
+  jq -c --arg notice "$notice" --argjson compare "$compare" \
+    '. + {node_health_notice:(if $notice == "" then null else $notice end),compare:$compare}' <<< "$1"
 }
 
 owner_report_snapshot_write() { # <facts> <home> <now>
@@ -52,7 +75,7 @@ owner_report_backfill() {
     at=$(( anchor - k * 86400 ))
     facts="$(maintainer_health_mail_daily_facts "$home" "$ledger" "$at" "$repo_root")" || { printf '%s not rebuilt\n' "$(TZ=Asia/Shanghai date -d "@$at" +%F)"; continue; }
     printf '%s %s\n' "$(TZ=Asia/Shanghai date -d "@$at" +%F)" \
-      "$(python3 "$OWNER_REPORT_COMPARE_PY" backfill "$(owner_report_snapshot_dir "$home")" "$at" "$home" "$(maintainer_health_mail_runtime_dir "$home")" <<< "$facts")"
+      "$(python3 "$OWNER_REPORT_COMPARE_PY" backfill "$(owner_report_snapshot_dir "$home")" "$at" "$home" "$(owner_report_runtime_dir "$home")" <<< "$facts")"
   done
 }
 

@@ -84,11 +84,11 @@ runtime="$tmp/.scratch-supervisor/autopi"
 mkdir -p "$runtime"
 export MAC_AUTOPILOT_RUNTIME_DIR="$runtime" ZF_FACTORY_HOST_STATE_ROOT="$tmp"
 fallback_runtime="$(MAC_AUTOPILOT_RUNTIME_DIR=/legacy/.scratch-supervisor/autopi ZF_FACTORY_HOST_STATE_ROOT= \
-  ZF_REPO_DIR=/legacy/checkout MAC_AUTOPILOT_ROOT=/legacy maintainer_health_mail_runtime_dir "$home")"
+  ZF_REPO_DIR=/legacy/checkout MAC_AUTOPILOT_ROOT=/legacy owner_report_runtime_dir "$home")"
 [[ "$fallback_runtime" == "$home/checkout/.scratch-supervisor/autopi" ]] || fail 'the owner mail runtime ignores inherited runtime paths and uses the Zenoforge checkout'
 factory_runtime="$(MAC_AUTOPILOT_RUNTIME_DIR=/legacy/.scratch-supervisor/autopi \
   ZF_FACTORY_HOST_STATE_ROOT="$tmp/factory-state" ZF_REPO_DIR=/legacy/checkout MAC_AUTOPILOT_ROOT=/legacy \
-  maintainer_health_mail_runtime_dir "$home")"
+  owner_report_runtime_dir "$home")"
 [[ "$factory_runtime" == "$tmp/factory-state/.scratch-supervisor/autopi" ]] || fail 'the owner mail runtime follows the configured Zenoforge state root over the inherited runtime path'
 jq -n --arg at "$(iso $((now - 3600)))" '{generated:$at, metrics:[
   {id:"implement.out_per_day",value:60,healthy:51,unhealthy:12,higher_is_better:true,status:"OK"},
