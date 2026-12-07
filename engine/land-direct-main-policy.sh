@@ -185,35 +185,6 @@ refuse_skip_ci_test_references() {
   rm -f -- "$matches_file"
 }
 
-ci_running_test_referenced_change() {
-  local range="$1" commit message changed_file grep_status commit_test_reference
-  local -a changed_files=()
-  local commits
-  commits="$(git rev-list --reverse "$range")" || return 1
-  [[ -n "$commits" ]] || return 1
-  while IFS= read -r commit; do
-    message="$(git show -s --format=%B "$commit")" || return 1
-    if grep -Eqi '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^[[:space:]]*skip-checks:[[:space:]]*true[[:space:]]*$' <<< "$message"; then
-      return 1
-    fi
-    commit_test_reference=0
-    changed_files=()
-    while IFS= read -r -d '' changed_file; do changed_files+=("$changed_file"); done \
-      < <(git diff-tree --root --no-commit-id --name-only --no-renames -r -z "$commit")
-    for changed_file in "${changed_files[@]}"; do
-      if test_file_references_path "$commit" "$changed_file" >/dev/null; then
-        commit_test_reference=1
-        break
-      else
-        grep_status=$?
-        ((grep_status == 1)) || return "$grep_status"
-      fi
-    done
-    ((commit_test_reference)) || return 1
-  done <<< "$commits"
-  return 0
-}
-
 build_json_pin_only() {
   local base="$1" head="$2" before after
   before="$(git show "$base:.zenoforge/build.json" 2>/dev/null | jq -S 'del(.engine)')" || return 1

@@ -196,6 +196,7 @@ if [[ -n "$reconcile_pr" && ( "$revalidate_only" == 1 || "$enqueue_only" == 1 ) 
   exit 2
 fi
 fast_safety_only_path=0
+preflight_lane=""
 if [[ "$revalidate_only" != 1 && -z "$reconcile_pr" && "$reconcile_only" != 1 ]]; then
   fast_safety_only_path=1
   echo "land-direct-main: direct-main safety path bypasses preflight slot; focused suites run post-land" >&2
@@ -1104,7 +1105,8 @@ preflight() {
   # A topic-branch ("trunk") pass runs neither rulings nor focused tests. On
   # 2026-09-25 a3bb6292 touched one path outside the lane, passed as trunk, and
   # landed an incident registry that broke check-rulings.
-  if ! grep -qE '^Push preflight passed: .* \((development-system|documentation)-direct-main\)\.$' "$out"; then
+  preflight_lane="$(sed -nE 's/^Push preflight passed: .* \(((development-system|documentation)-direct-main)\)\.$/\1/p' "$out" | tail -n 1)"
+  if [[ -z "$preflight_lane" ]]; then
     rm -f "$out"
     echo "land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR" >&2
     return 1

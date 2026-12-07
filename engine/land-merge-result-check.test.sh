@@ -42,12 +42,15 @@ export function before() { return 1; }
 // spacer five
 export function after() { return 2; }
 console.log(`Preflight stage started: ticket=${process.env.ZF_LAND_QUEUE_TICKET} stage=fixture`);
-console.log('Push preflight passed: fixture (development-system-direct-main).');
+const lane = process.env.FIXTURE_PREFLIGHT_LANE === 'documentation'
+  ? 'documentation-direct-main'
+  : process.env.FIXTURE_PREFLIGHT_LANE === 'outside' ? 'trunk' : 'development-system-direct-main';
+console.log(`Push preflight passed: fixture (${lane}).`);
 JS
 command git -C "$repo" add scripts/branch-delivery-preflight.mjs engine/prompts
 command git -C "$repo" commit -qm 'fixture base'
 mkdir -p "$repo/docs" "$repo/packages/example/tests" "$repo/.zenoforge/mac-autopilot" "$repo/.agents" \
-  "$repo/lessons/full" "$repo/lessons/pending"
+  "$repo/.agents/agents" "$repo/lessons/full" "$repo/lessons/pending"
 printf 'Original recommendations\n' > "$repo/docs/operating-recommendations.md"
 printf '{"value":"original"}\n' > "$repo/docs/config.template.json"
 printf "readFileSync('docs/operating-recommendations.md');\n" > "$repo/packages/example/recommendations.test.mjs"
@@ -63,6 +66,7 @@ printf "readFileSync('.zenoforge/other/config.json'); readFileSync('.zenoforge/m
 printf '{"max_workers":0,"implement_cap":0}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
 printf "readFileSync('.zenoforge/mac-autopilot/config.template.json');\n" > "$repo/packages/example/factory.test.mjs"
 printf 'base pin fixture\n' > "$repo/.agents/pin-fixture.md"
+printf '# Diff checker\n' > "$repo/.agents/agents/diff-checker.md"
 printf "readFileSync('.zenoforge/build.json'); readFileSync('.zenoforge/build/intended-changes.tsv'); readFileSync('.agents/pin-fixture.md');\n" \
   > "$repo/packages/example/pin.test.mjs"
 cat > "$repo/scripts/fixture-pin-hook.sh" <<'SH'
@@ -112,6 +116,7 @@ run_lander() {
     cd "$repo"
     env "${ticket_env[@]}" \
       PATH="$fixture/bin:$PATH" \
+      FIXTURE_PREFLIGHT_LANE="${FIXTURE_PREFLIGHT_LANE:-}" \
       FIXTURE_REPO="$repo" FIXTURE_REMOTE="$remote" FIXTURE_REAL_NODE="$real_node" \
       AGENT_HOME="$fixture/agent" ZF_AGENT_NAME=direct-main ZF_AGENT_ISSUES='' \
       ZF_ENGINE_DIR="$runtime/engine" ZF_EXECUTION_MODULE_DIR="$runtime/engine" \
@@ -209,10 +214,10 @@ jq '.switches["roadmap-order"] |= not' "$repo/.zenoforge/model-policy.default.js
 cp "$fixture/model-policy-updated.json" "$repo/.zenoforge/model-policy.default.json"
 command git -C "$repo" add .zenoforge/model-policy.default.json
 command git -C "$repo" commit -qm '[skip ci] model policy: update defaults'
-if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/model-policy.log" 2>&1; then
+if FIXTURE_PREFLIGHT_LANE=outside FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/model-policy.log" 2>&1; then
   fail 'land-direct-main accepted a test-referenced model-policy-only commit'
 fi
-grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/model-policy.log" \
+grep -Fxq 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' "$fixture/model-policy.log" \
   || { cat "$fixture/model-policy.log" >&2; fail 'model-policy-only direct-main attempt did not report the PR route'; }
 command git -C "$repo" show HEAD:.zenoforge/model-policy.default.json > "$fixture/model-policy-branch.json"
 cmp -s "$fixture/model-policy-updated.json" "$fixture/model-policy-branch.json" \
@@ -301,10 +306,10 @@ printf '{"engine":"pinned","hook":"scripts/fixture-pin-hook.sh"}\n' > "$repo/.ze
 printf 'engine/config\tverified engine change\n' > "$repo/.zenoforge/build/intended-changes.tsv"
 command git -C "$repo" add .zenoforge/build.json .zenoforge/build/intended-changes.tsv
 command git -C "$repo" commit -qm '[skip ci] chore(engine): pin zenoforge 0123456789abcdef0123456789abcdef01234567'
-if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/pin-intended.log" 2>&1; then
+if FIXTURE_PREFLIGHT_LANE=outside FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/pin-intended.log" 2>&1; then
   fail 'land-direct-main accepted a pin with intended changes'
 fi
-grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/pin-intended.log" \
+grep -Fxq 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' "$fixture/pin-intended.log" \
   || { cat "$fixture/pin-intended.log" >&2; fail 'pin-intended direct-main attempt did not report the PR route'; }
 command git -C "$repo" show HEAD:.zenoforge/build.json | grep -Fq '"engine":"pinned"' \
   || fail 'pin manifest was not retained on its topic branch'
@@ -443,10 +448,10 @@ command git -C "$repo" checkout -q -B agent/issue-1956-factory "$main"
 printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
 command git -C "$repo" add .zenoforge/mac-autopilot/config.template.json
 command git -C "$repo" commit -qm '[skip ci] chore(factory): resume workers'
-if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/factory-config.log" 2>&1; then
+if FIXTURE_PREFLIGHT_LANE=outside FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/factory-config.log" 2>&1; then
   fail 'land-direct-main accepted a factory-config-only commit'
 fi
-grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/factory-config.log" \
+grep -Fxq 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' "$fixture/factory-config.log" \
   || { cat "$fixture/factory-config.log" >&2; fail 'factory-config direct-main attempt did not report the PR route'; }
 [[ "$(command git -C "$repo" show HEAD:.zenoforge/mac-autopilot/config.template.json)" == '{"max_workers":99,"implement_cap":99}' ]] \
   || fail 'factory config was not retained on its topic branch'
@@ -457,7 +462,7 @@ command git -C "$repo" checkout -q -B agent/issue-8587-referenced-doc "$main"
 printf 'Updated recommendations for CI\n' > "$repo/docs/operating-recommendations.md"
 command git -C "$repo" add docs/operating-recommendations.md
 command git -C "$repo" commit -qm 'docs: update test-referenced recommendations'
-if ! FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/ci-referenced-doc.log" 2>&1; then
+if ! FIXTURE_PREFLIGHT_LANE=documentation FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/ci-referenced-doc.log" 2>&1; then
   cat "$fixture/ci-referenced-doc.log" >&2
   fail 'land-direct-main refused a CI-running doc change referenced by tests'
 fi
@@ -468,19 +473,33 @@ ci_doc_main="$(command git --git-dir="$remote" rev-parse refs/heads/main)"
   || fail 'test-referenced doc was not pushed to main'
 
 command git -C "$repo" checkout -q -B agent/issue-8587-unreferenced-doc "$ci_doc_main"
-printf 'A second verified recommendations update\n' > "$repo/docs/operating-recommendations.md"
-command git -C "$repo" add docs/operating-recommendations.md
-command git -C "$repo" commit -qm 'docs: refresh test-referenced recommendations'
-printf 'An unreferenced guide without skipped CI\n' > "$repo/docs/unreferenced-guide.md"
-command git -C "$repo" add docs/unreferenced-guide.md
-command git -C "$repo" commit -qm 'docs: add unreferenced guide'
-if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/ci-unreferenced-doc.log" 2>&1; then
-  cat "$fixture/ci-unreferenced-doc.log" >&2
-  fail 'land-direct-main accepted an unreferenced doc without [skip ci]'
+printf '# Diff checker\nA fallback skill keeps the selected delivery lane.\nThe documentation path remains available on a verified base.\n' \
+  > "$repo/.agents/agents/diff-checker.md"
+command git -C "$repo" add .agents/agents/diff-checker.md
+command git -C "$repo" commit -qm 'docs: clarify diff checker fallback routing'
+doc_fast_path_head="$(command git -C "$repo" rev-parse HEAD)"
+[[ "$(command git -C "$repo" diff --name-only "$ci_doc_main..$doc_fast_path_head")" == .agents/agents/diff-checker.md ]] \
+  || fail 'documentation fast-path change was not documentation-only'
+[[ "$(command git -C "$repo" diff --numstat "$ci_doc_main..$doc_fast_path_head")" == $'2\t0\t.agents/agents/diff-checker.md' ]] \
+  || fail 'documentation fast-path fixture must contain exactly two added lines'
+if command git -C "$repo" grep -F -e .agents/agents/diff-checker.md "$doc_fast_path_head" -- \
+    ':(glob)**/*.test.*' ':(glob)**/tests/**' >/dev/null; then
+  fail 'documentation fast-path fixture unexpectedly has a target test reference'
+else
+  grep_status=$?
+  [[ "$grep_status" == 1 ]] || fail 'could not inspect target tests for a documentation path reference'
 fi
-grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/ci-unreferenced-doc.log" \
-  || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'unreferenced CI-running doc did not report the PR route'; }
-[[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$ci_doc_main" ]] \
-  || fail 'unreferenced CI-running doc changed the fixture main branch'
+if ! FIXTURE_PREFLIGHT_LANE=documentation FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/ci-unreferenced-doc.log" 2>&1; then
+  cat "$fixture/ci-unreferenced-doc.log" >&2
+  fail 'land-direct-main refused a documentation-direct-main change on the verified-base fast path'
+fi
+grep -Fxq 'Push preflight passed: fixture (documentation-direct-main).' "$fixture/ci-unreferenced-doc.log" \
+  || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'documentation preflight lane was not retained in the landing log'; }
+grep -Fxq "land-direct-main: verified-base fast path base=$ci_doc_main head=$doc_fast_path_head" "$fixture/ci-unreferenced-doc.log" \
+  || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'documentation landing did not use its verified-base fast path'; }
+grep -Fxq 'land-direct-main: pushed agent/issue-8587-unreferenced-doc to main' "$fixture/ci-unreferenced-doc.log" \
+  || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'documentation fast-path change did not reach the main push'; }
+[[ "$(command git --git-dir="$remote" show main:.agents/agents/diff-checker.md)" == $'# Diff checker\nA fallback skill keeps the selected delivery lane.\nThe documentation path remains available on a verified base.' ]] \
+  || fail 'documentation fast-path change was not pushed to main'
 
 printf 'land-merge-result-check.test.sh: PASS\n'
