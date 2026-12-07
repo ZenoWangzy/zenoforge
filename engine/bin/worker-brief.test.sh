@@ -69,6 +69,8 @@ git -C "$test_env_root/repos/other" remote add origin 'https://github.com/exampl
 git -C "$test_env_root/repos/malformed" remote add origin 'not-a-github-remote'
 zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$accepted_repo" "$test_env_root/bin/zf-issue-transition" "$expected_repository"
 grep -Fqx '7413 ready-for-agent zf-launch' "$ZF_TEST_TRANSITION_LOG"
+zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$accepted_repo" "$test_env_root/bin/zf-issue-transition"
+[[ $(wc -l < "$ZF_TEST_TRANSITION_LOG") == 1 ]]
 zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$test_env_root/repos/other" "$test_env_root/bin/zf-issue-transition" "$expected_repository"
 [[ $(wc -l < "$ZF_TEST_TRANSITION_LOG") == 1 ]]
 for repo in missing malformed; do
@@ -80,7 +82,7 @@ for repo in missing malformed; do
 done
 [[ $(wc -l < "$ZF_TEST_TRANSITION_LOG") == 1 ]]
 export ZF_TEST_TRANSITION_FAIL=1
-if zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$test_env_root/repos/zenoforge" "$test_env_root/bin/zf-issue-transition"; then
+if zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$accepted_repo" "$test_env_root/bin/zf-issue-transition" "$expected_repository"; then
   exit 1
 fi
 mkdir -p "$HOME/.zenoforge/briefs" "$test_env_root/no-origin"
