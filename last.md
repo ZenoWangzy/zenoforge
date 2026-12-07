@@ -4,4 +4,4 @@
 - Runtime plan validation now requires every plan-object field. Explicit `plan: null` is accepted and leaves the worker brief unchanged; missing or malformed plans still receive one corrective re-ask.
 - Focused tests passed on WSL: `node --test engine/advisor-plan.test.mjs` (9/9) and `bash engine/publish-preflight/prompt-contract-check.test.sh`.
 - Detailed findings and before/after proof: `REPORT.md`.
-- PR: pending.
+- PR: https://github.com/ZenoWangzy/zenoforge/pull/3244.

@@ -64,6 +64,7 @@ The contract config exempted two engine-required nested fields from the fork sch
 - After on WSL: `bash engine/publish-preflight/prompt-contract-check.test.sh` printed `prompt-contract-check.test.sh: PASS`.
 - Static checks passed: `node --check engine/advisor-plan.mjs`, JSON parsing for both changed schemas/configs, `bash -n engine/publish-preflight/prompt-contract-check.test.sh`, and `git diff --check`.
 - Prompt sizes remain within their budgets: `advisor.md` is 23,896/23,918 bytes and `advisor-batch.md` is 7,946/8,192 bytes.
+- `bash tools/size-ratchet.sh` and `node tools/comment-ratchet.mjs --changed de302dd8` passed. `node engine/public-text-guard.mjs --base de302dd8 --head HEAD` passed; the local private denylist was not configured, so the guard reported that list as skipped.
 
 ## Guard
 
@@ -76,3 +77,4 @@ The contract config exempted two engine-required nested fields from the fork sch
 - Fixed point: `de302dd8`, the task-start `HEAD` with merged PR #3210 already present.
 - Standards review found no documented-rule violation. It flagged a repeated incomplete-plan test fixture; the test now uses one shared value for both re-ask assertions.
 - Spec review found no implementation mismatch or scope creep. It requested that `last.md` be updated and that WSL be recorded for the focused test runs; both are recorded above.
+- PR: [#3244](https://github.com/ZenoWangzy/zenoforge/pull/3244), opened in the lane merge flow.
