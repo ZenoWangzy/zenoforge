@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+
+export const retroCaseSha = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
 export const retroCase = {
   id: 'command-failure-matcher',
   sessions: [

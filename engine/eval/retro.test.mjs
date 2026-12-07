@@ -3,10 +3,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { execute, renderPrompt } from './run-eval.mjs';
+import { execute, gradeAdvisorPlan, loadAdvisorVerdictContract, renderPrompt } from './run-eval.mjs';
 import { gradeRetro } from './graders.mjs';
 import { retroBaselineNeeded } from './decision-gate.mjs';
-import { retroCase } from './retro-case.mjs';
+import { retroCase, retroCaseSha } from './retro-case.mjs';
 
 const c = retroCase;
 const expected = c.expected;
@@ -74,9 +74,22 @@ test('retro prompt accepts a paired baseline prompt directory', () => {
   }
 });
 
+test('end-to-end advisor grading consumes the resolved verdict policy', () => {
+  const contract = loadAdvisorVerdictContract();
+  assert.deepEqual(gradeAdvisorPlan({ verdict: 'tracker' }, contract), []);
+  assert.deepEqual(gradeAdvisorPlan({ verdict: 'advised' }, contract), ['advisor verdict plan contract: reask']);
+  const changed = {
+    schema: contract.schema,
+    verdicts: { terminal: ['tracker', 'duplicate', 'advised'], requires_plan: ['misclassified', 'recut', 'maintainer'] },
+  };
+  assert.deepEqual(gradeAdvisorPlan({ verdict: 'advised' }, changed), []);
+  assert.deepEqual(gradeAdvisorPlan({ verdict: 'misclassified' }, changed), ['advisor verdict plan contract: reask']);
+});
+
 test('an absent retro baseline is bootstrapped once; partial retro baselines fail closed', () => {
   assert.equal(retroBaselineNeeded({ results: [] }, c), true);
-  const complete = { results: [{ stage: 'retro', caseId: c.id, run: 1 }] };
+  const complete = { results: [{ stage: 'retro', caseId: c.id, run: 1, caseSha: retroCaseSha(c) }] };
   assert.equal(retroBaselineNeeded(complete, c), false);
   assert.throws(() => retroBaselineNeeded({ results: [{ stage: 'retro', caseId: 'other', run: 1 }] }, c), /incomplete retro coverage/);
+  assert.throws(() => retroBaselineNeeded({ results: [{ stage: 'retro', caseId: c.id, run: 1, caseSha: '0'.repeat(64) }] }, c), /stale retro case coverage/);
 });

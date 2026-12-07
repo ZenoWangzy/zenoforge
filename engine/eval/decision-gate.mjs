@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareResults, formatComparison, summarizeSupervisor } from './compare.mjs';
 import { zfConfigFile } from '../pack-dir.mjs';
-import { retroCase } from './retro-case.mjs';
+import { retroCase, retroCaseSha } from './retro-case.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The full-coverage universe for gate labels. 'supervisor' is a selectable extra stage (the
@@ -58,10 +58,13 @@ export function retroBaselineNeeded(baseline, cases) {
   const retroCases = Array.isArray(cases) ? cases : [cases];
   const rows = (baseline.results ?? []).filter((row) => row.stage === 'retro');
   if (!rows.length) return true;
-  const expected = new Set(retroCases.map((c) => `retro/${c.id}/1`));
+  const expected = new Map(retroCases.map((c) => [`retro/${c.id}/1`, retroCaseSha(c)]));
   const actual = new Set(rows.map((row) => `${row.stage}/${row.caseId}/${row.run}`));
-  if (rows.length !== expected.size || actual.size !== expected.size || [...expected].some((id) => !actual.has(id))) {
+  if (rows.length !== expected.size || actual.size !== expected.size || [...expected.keys()].some((id) => !actual.has(id))) {
     throw new Error(`accepted label ${baseline.label ?? '(unknown)'} has incomplete retro coverage`);
+  }
+  if (rows.some((row) => row.caseSha !== expected.get(`retro/${row.caseId}/${row.run}`))) {
+    throw new Error(`accepted label ${baseline.label ?? '(unknown)'} has stale retro case coverage`);
   }
   return false;
 }

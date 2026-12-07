@@ -12,7 +12,8 @@ import { gradeTriage, gradeAdvisor, gradeReview, gradeSupervisor, gradeRetro, gr
 import { buildFreshAgentGapIssues, classifyFailedRun, validateFreshCase } from './fresh-agent.mjs';
 import { compareResults, formatComparison, compareArms, formatArmComparison, summarizeSupervisor, summarizeReview, formatReviewSummary } from './compare.mjs';
 import { zfConfigFile } from '../pack-dir.mjs';
-import { retroCase } from './retro-case.mjs';
+import { advisorPlanAction, advisorVerdictContractFailures } from '../advisor-plan.mjs';
+import { retroCase, retroCaseSha } from './retro-case.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../..');
@@ -39,6 +40,19 @@ export function loadEvalCaseSet(stage) {
   const set = json(caseFile);
   if (set.stage !== stage) throw new Error(`case file stage ${set.stage} differs from ${stage}`);
   return set;
+}
+export function loadAdvisorVerdictContract() {
+  const schemaPath = zfConfigFile('prompts/advisor.schema.json');
+  const verdictsPath = zfConfigFile('prompts/advisor-verdicts.json');
+  if (!schemaPath || !verdictsPath) throw new Error('advisor verdict contract inputs are unavailable');
+  const contract = { schema: json(schemaPath), verdicts: json(verdictsPath) };
+  const failures = advisorVerdictContractFailures(contract);
+  if (failures.length) throw new Error(failures.join('; '));
+  return contract;
+}
+export function gradeAdvisorPlan(actual, contract) {
+  const action = advisorPlanAction(actual, false, contract);
+  return action === 'valid' ? [] : [`advisor verdict plan contract: ${action}`];
 }
 export function validateReviewCase(c) {
   const failures = [];
@@ -412,6 +426,7 @@ export function execute(c, stage, dir, policyFile, { repairArms, fromImplement, 
     return output;
   };
   try {
+    const advisorContract = stage === 'end-to-end' ? loadAdvisorVerdictContract() : null;
     if (stage === 'triage') {
       const output = call(stage);
       const size_estimate = triageSizeEstimate(c, output, sourceRepo);
@@ -430,6 +445,8 @@ export function execute(c, stage, dir, policyFile, { repairArms, fromImplement, 
       // the wrapper's unresolved-impact advisor route; L3/L4/P2 also go up.
       if (!fromImplement && (triage.state !== 'ready-for-agent' || triage.risk_class === 'P2' || !['L0', 'L1'].includes(triage.level))) {
         const advisor = call('advisor', { priorState: { ...c.priorState, ...triage } });
+        const advisorFailures = gradeAdvisorPlan(advisor, advisorContract);
+        if (advisorFailures.length) throw new Error(advisorFailures.join('; '));
         decision = [advisor.decision_md, advisor.merge_conditions_md].filter(Boolean).join('\n');
         if (advisor.verdict === 'misclassified') {
           triage.risk_class = advisor.risk_class; triage.level = advisor.level;
@@ -666,7 +683,7 @@ export function attempt({ stage, c, run }, plan) {
       repairArms: plan.repairArms, fromImplement: plan.fromImplement, lessonFragment: plan.lessonFragment,
     });
   } catch (e) { outcome = { pass: false, failures: [e.message], calls: [] }; }
-  const row = { stage, caseId: c.id, run, ...outcome, artifacts: dir,
+  const row = { stage, caseId: c.id, run, ...(stage === 'retro' ? { caseSha: retroCaseSha(c) } : {}), ...outcome, artifacts: dir,
     tokens: outcome.calls.every((x) => Number.isFinite(x.tokens)) ? outcome.calls.reduce((sum, x) => sum + x.tokens, 0) : null,
     wallSeconds: (performance.now() - attemptStarted) / 1000,
     modelWallSeconds: outcome.calls.reduce((sum, x) => sum + x.wallSeconds, 0),
