@@ -444,7 +444,7 @@ command git -C "$repo" checkout -q -B agent/issue-1956-factory "$main"
 printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
 command git -C "$repo" add .zenoforge/mac-autopilot/config.template.json
 command git -C "$repo" commit -qm '[skip ci] chore(factory): resume workers'
-if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/factory-config.log" 2>&1; then
+if FIXTURE_PREFLIGHT_FLOW=product-pr FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/factory-config.log" 2>&1; then
   fail 'land-direct-main accepted a factory-config-only commit'
 fi
 grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/factory-config.log" \
