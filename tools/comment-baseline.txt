@@ -266,7 +266,7 @@
 5	engine/mac-autopilot/bell-history.sh
 11	engine/mac-autopilot/bell-incident-routing.test.sh
 3	engine/mac-autopilot/bell-loop.sh
-8	engine/mac-autopilot/bell-scan-cost.test.sh
+6	engine/mac-autopilot/bell-scan-cost.test.sh
 75	engine/mac-autopilot/bell.sh
 42	engine/mac-autopilot/bell.test.sh
 2	engine/mac-autopilot/cancel_audit.py
