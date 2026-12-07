@@ -176,7 +176,7 @@
 33	engine/issue-transition-gh-retry.test.sh
 19	engine/issue-transition-state-drift.test.sh
 4	engine/join-plan-package-trailer.sh
-44	engine/jq-arg-safety.test.sh
+28	engine/jq-arg-safety.test.sh
 2	engine/land-admit.sh
 2	engine/land-agent-home.test.sh
 22	engine/land-direct-main-bootstrap.sh
@@ -266,7 +266,7 @@
 5	engine/mac-autopilot/bell-history.sh
 11	engine/mac-autopilot/bell-incident-routing.test.sh
 3	engine/mac-autopilot/bell-loop.sh
-8	engine/mac-autopilot/bell-scan-cost.test.sh
+6	engine/mac-autopilot/bell-scan-cost.test.sh
 75	engine/mac-autopilot/bell.sh
 42	engine/mac-autopilot/bell.test.sh
 2	engine/mac-autopilot/cancel_audit.py
@@ -406,7 +406,7 @@
 59	engine/mac-autopilot/scheduler.d/ci-admission.sh
 4	engine/mac-autopilot/scheduler.d/ci-cancel-stale.test.sh
 2	engine/mac-autopilot/scheduler.d/ci-merge-admission-batch.test.sh
-6	engine/mac-autopilot/scheduler.d/ci-status-relabel.test.sh
+4	engine/mac-autopilot/scheduler.d/ci-status-relabel.test.sh
 90	engine/mac-autopilot/scheduler.d/ci-status.sh
 3	engine/mac-autopilot/scheduler.d/ci-stuck-unqueued.sh
 69	engine/mac-autopilot/scheduler.d/cleanup.sh
@@ -537,7 +537,7 @@
 4	engine/mac-autopilot/waste_report.py
 11	engine/mac-autopilot/waste_report.test.sh
 1	engine/mac-autopilot/watch_alerts.py
-10	engine/mac-autopilot/worker-command.test.sh
+9	engine/mac-autopilot/worker-command.test.sh
 20	engine/mac-autopilot/worker-death-diagnosis.test.sh
 6	engine/mac-autopilot/worker-scope-start-timeout.test.sh
 6	engine/mac-autopilot/worker-tasksmax.test.sh
@@ -586,7 +586,7 @@
 4	engine/night/maintainer-health-mail-idempotency.test.sh
 3	engine/night/maintainer-health-mail-incident.test.sh
 5	engine/night/maintainer-health-mail-output-contract.test.sh
-70	engine/night/maintainer-health-mail.sh
+68	engine/night/maintainer-health-mail.sh
 32	engine/night/maintainer-health-mail.test.sh
 9	engine/night/night-test-progress.mjs
 1	engine/night/night-test-progress.test.mjs
@@ -614,7 +614,7 @@
 2	engine/night/prompt-observer-report.test.sh
 1	engine/no-pack-rulings-reader.test.sh
 431	engine/notify.sh
-184	engine/notify.test.sh
+162	engine/notify.test.sh
 2	engine/open-pr-snapshot.py
 22	engine/optimistic-merge.test.sh
 2	engine/owner-admission-lanes.test.sh
