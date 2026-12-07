@@ -20,6 +20,7 @@ land_direct_main_push() {
 
     if ! ci_running_test_referenced_change "$tested_base..HEAD"; then
       echo 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' >&2
+      warn_pr_ci_skipped_commits "$tested_base..HEAD"
       exit 2
     fi
     base_before_push="$tested_base"

@@ -446,6 +446,7 @@ command git -C "$repo" commit -qm '[skip ci] chore(factory): resume workers'
 if FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/factory-config.log" 2>&1; then
   fail 'land-direct-main accepted a factory-config-only commit'
 fi
+skip_ci_refusal_sha="$(command git -C "$repo" rev-parse --short HEAD)"
 grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/factory-config.log" \
   || { cat "$fixture/factory-config.log" >&2; fail 'factory-config direct-main attempt did not report the PR route'; }
 [[ "$(command git -C "$repo" show HEAD:.zenoforge/mac-autopilot/config.template.json)" == '{"max_workers":99,"implement_cap":99}' ]] \
@@ -482,5 +483,21 @@ grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixtu
   || { cat "$fixture/ci-unreferenced-doc.log" >&2; fail 'unreferenced CI-running doc did not report the PR route'; }
 [[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$ci_doc_main" ]] \
   || fail 'unreferenced CI-running doc changed the fixture main branch'
+
+test_pr_path_refusal_warns_for_skip_ci_subject() {
+  local refusal='land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR'
+  local hint="land-direct-main: commit $skip_ci_refusal_sha subject starts with [skip ci]; reword it before opening the PR, or PR CI will not run (GitHub skips workflows for these markers)"
+  grep -Fxq "$refusal" "$fixture/factory-config.log" \
+    || fail 'skip-ci PR-path refusal text changed'
+  grep -Fxq "$hint" "$fixture/factory-config.log" \
+    || fail 'skip-ci PR-path refusal omitted the CI-skip hint'
+  grep -Fxq "$refusal" "$fixture/ci-unreferenced-doc.log" \
+    || fail 'normal PR-path refusal text changed'
+  if grep -Fq 'subject starts with [skip ci]' "$fixture/ci-unreferenced-doc.log"; then
+    fail 'normal PR-path refusal emitted a CI-skip hint'
+  fi
+}
+
+test_pr_path_refusal_warns_for_skip_ci_subject
 
 printf 'land-merge-result-check.test.sh: PASS\n'
