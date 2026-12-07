@@ -23,7 +23,7 @@ jobs:
   unitgen-load-macos:
     if: github.event_name != 'pull_request'
     runs-on: macos-15-intel
-    # 44 successful runs: max 71s; 1.5x rounded up = 2m.
+    # 43 successful runs: max 71s; 1.5x rounded up = 2m.
     timeout-minutes: 2
     steps:
       - uses: actions/checkout@v4
