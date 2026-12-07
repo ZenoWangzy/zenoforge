@@ -422,7 +422,7 @@
 5	engine/mac-autopilot/scheduler.d/dependencies-fresh.sh
 3	engine/mac-autopilot/scheduler.d/dependencies-history.sh
 76	engine/mac-autopilot/scheduler.d/dependencies.sh
-51	engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh
+47	engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh
 6	engine/mac-autopilot/scheduler.d/dispatch-install-guard.test.sh
 3	engine/mac-autopilot/scheduler.d/dispatch-ledger-wait.test.sh
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
