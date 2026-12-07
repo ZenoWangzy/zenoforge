@@ -4,9 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { advisorVerdictContractSha, execute, gradeAdvisorPlan, loadAdvisorVerdictContract, renderPrompt } from './run-eval.mjs';
+import { advisorVerdictContractSha, execute, gradeAdvisorPlan, loadAdvisorVerdictContract, renderPrompt, retroEvaluationContractSha } from './run-eval.mjs';
 import { gradeRetro } from './graders.mjs';
-import { advisorBaselineNeeded, advisorVerdictsFromSchema, liveAdvisorInputs, liveRetroInput, mergeAcceptedSubset, retroBaselineNeeded } from './decision-gate.mjs';
+import { advisorBaselineNeeded, advisorVerdictsFromSchema, liveAdvisorInputs, liveRetroInput, liveRetroInputs, mergeAcceptedSubset, retroBaselineNeeded } from './decision-gate.mjs';
+import * as decisionGate from './decision-gate.mjs';
 import { retroCase, retroCaseSha } from './retro-case.mjs';
 
 const c = retroCase;
@@ -220,11 +221,63 @@ test('advisor contract fingerprint includes the resolved output schema', () => {
 
 test('an absent or stale retro baseline is rebuilt; partial retro baselines fail closed', () => {
   assert.equal(retroBaselineNeeded({ results: [] }, c), true);
-  const complete = { results: [{ stage: 'retro', caseId: c.id, run: 1, caseSha: retroCaseSha(c) }] };
-  assert.equal(retroBaselineNeeded(complete, c), false);
-  assert.throws(() => retroBaselineNeeded({ results: [...complete.results, ...complete.results] }, c), /incomplete retro coverage/);
+  const contractSha = 'c'.repeat(64);
+  const complete = { results: [{ stage: 'retro', caseId: c.id, run: 1, caseSha: retroCaseSha(c), retroContractSha: contractSha }] };
+  assert.equal(retroBaselineNeeded(complete, c, contractSha), false);
+  assert.equal(retroBaselineNeeded(complete, c), true);
+  assert.throws(() => retroBaselineNeeded({ results: [...complete.results, ...complete.results] }, c, contractSha), /incomplete retro coverage/);
   assert.throws(() => retroBaselineNeeded({ results: [{ stage: 'retro', caseId: c.id, run: 1, caseSha: '0'.repeat(64) }] }, c), /stale retro case coverage/);
-  assert.throws(() => retroBaselineNeeded(complete, { ...c, id: 'updated-case' }), /incomplete retro coverage/);
+  assert.throws(() => retroBaselineNeeded(complete, { ...c, id: 'updated-case' }, contractSha), /incomplete retro coverage/);
+});
+
+test('retro baseline is rebuilt when resolved config changes outside the repository', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'eval-retro-baseline-contract-test-'));
+  const previousConfigRoot = process.env.ZF_CONFIG_ROOT;
+  const previousRetroPromptDir = process.env.ZF_EVAL_RETRO_PROMPT_DIR;
+  const repo = join(scratch, 'repo');
+  const prompts = join(scratch, 'config/prompts');
+  const baselineEngineSha = 'b'.repeat(40);
+  try {
+    mkdirSync(repo, { recursive: true });
+    mkdirSync(prompts, { recursive: true });
+    writeFileSync(join(prompts, 'retro.md'), 'accepted retro prompt');
+    writeFileSync(join(prompts, 'retro.schema.json'), '{"type":"object"}\n');
+    process.env.ZF_CONFIG_ROOT = join(scratch, 'config');
+    delete process.env.ZF_EVAL_RETRO_PROMPT_DIR;
+    const contractSha = () => {
+      const runnerSha = retroEvaluationContractSha();
+      const inputs = liveRetroInputs(repo, baselineEngineSha);
+      assert.equal(runnerSha, inputs.sha);
+      assert.equal(inputs.prompt, liveRetroInput(repo, baselineEngineSha, 'retro.md'));
+      return runnerSha;
+    };
+    const acceptedContractSha = contractSha();
+    const baseline = { engineSha: baselineEngineSha, results: [{
+      stage: 'retro', caseId: c.id, run: 1, caseSha: retroCaseSha(c), retroContractSha: acceptedContractSha,
+    }] };
+
+    assert.equal(retroBaselineNeeded(baseline, c, acceptedContractSha), false);
+    writeFileSync(join(prompts, 'retro.md'), 'changed retro prompt');
+    const changedContractSha = contractSha();
+    assert.notEqual(changedContractSha, acceptedContractSha);
+    assert.equal(retroBaselineNeeded(baseline, c, changedContractSha), true);
+  } finally {
+    if (previousConfigRoot === undefined) delete process.env.ZF_CONFIG_ROOT;
+    else process.env.ZF_CONFIG_ROOT = previousConfigRoot;
+    if (previousRetroPromptDir === undefined) delete process.env.ZF_EVAL_RETRO_PROMPT_DIR;
+    else process.env.ZF_EVAL_RETRO_PROMPT_DIR = previousRetroPromptDir;
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('bootstrap identifies the evaluated candidate when installed engine metadata differs', () => {
+  const candidateSha = 'b'.repeat(40);
+  const liveEngineSha = 'a'.repeat(40);
+  const baseline = { engineSha: candidateSha };
+  const result = { engineSha: liveEngineSha, suiteSha: candidateSha };
+
+  assert.equal(decisionGate.bootstrapResultUsedCandidate(result, baseline.engineSha), true);
+  assert.equal(decisionGate.bootstrapResultUsedCandidate({ ...result, suiteSha: liveEngineSha }, baseline.engineSha), false);
 });
 
 test('advisor baseline coverage is rebuilt when a live contract has no evaluator fingerprint', () => {
