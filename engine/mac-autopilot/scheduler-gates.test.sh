@@ -880,6 +880,7 @@ DISPATCHED=()
 scheduler_gate_run_case dispatch_core
 
 scheduler_gate_case_dispatch_pr_and_arbiter() (
+scheduler_gate_dispatch_provider_fixture
 # A stacked product unit opens its PR against the predecessor branch.
 checkout_pr_head() { :; }
 stack_gh_real="$(declare -f gh)"; stack_pr_changed_real="$(declare -f tick_prs_changed)"
