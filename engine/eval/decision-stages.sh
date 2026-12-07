@@ -27,6 +27,7 @@ while IFS= read -r path; do
   case "$path" in
     engine/prompts/triage.md|engine/prompts/triage.schema.json|.zenoforge/prompts/triage.md|.zenoforge/prompts/triage.schema.json) affected[triage]=1; affected[end-to-end]=1 ;;
     engine/prompts/advisor.md|engine/prompts/advisor-batch.md|engine/prompts/advisor.schema.json|.zenoforge/prompts/advisor.md|.zenoforge/prompts/advisor-batch.md|.zenoforge/prompts/advisor.schema.json) affected[advisor]=1; affected[end-to-end]=1 ;;
+    engine/prompts/advisor-verdicts.json) affected[end-to-end]=1 ;;
     engine/prompts/agent-settings.json|.zenoforge/prompts/agent-settings.json)
       affected[triage]=1; affected[implement]=1; affected[end-to-end]=1 ;;
     engine/prompts/byte-budgets.tsv) ;;
@@ -51,6 +52,7 @@ while IFS= read -r path; do
     .agents/skills/setup-home-repo/SKILL.md) ;;
     .agents/skills/*|engine/vendor/*)
       ;;
+    engine/prompts/retro.md|engine/prompts/retro.schema.json) ;;
     engine/prompts/advisor-batch.md|.zenoforge/prompts/advisor-batch.md|engine/prompts/*|.zenoforge/prompts/*|.zenoforge/skills/*)
       (( pin )) && unmeasurable+=("$path") || true ;;
   esac
