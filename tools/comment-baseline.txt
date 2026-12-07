@@ -176,7 +176,7 @@
 33	engine/issue-transition-gh-retry.test.sh
 19	engine/issue-transition-state-drift.test.sh
 4	engine/join-plan-package-trailer.sh
-44	engine/jq-arg-safety.test.sh
+28	engine/jq-arg-safety.test.sh
 2	engine/land-admit.sh
 2	engine/land-agent-home.test.sh
 22	engine/land-direct-main-bootstrap.sh
