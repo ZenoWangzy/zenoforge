@@ -114,7 +114,7 @@ A="$MAC_AUTOPILOT_RUNTIME_DIR"
 # The stub must load after the scheduler: core.sh's own gh() wrapper (call counting
 # around `command gh`) would otherwise shadow it and every census would hit real gh.
 gh() {
-  local n c num t b url arg held_label
+  local n c num t b url arg held_label now
   if [[ "${SCHED_LOCK_HELD:-false}" == true ]]; then gh_under_lock_record "$@" || return $?; fi
   if [[ "${AGED_LOCK_PROBE:-0}" == 1 ]]; then aged_lock_probe "gh: $1 $2"; fi
   case "$1 $2" in
@@ -180,12 +180,13 @@ gh() {
       cat "$DB/issues.json" ;;
     'issue create')
       num="$(( $(cat "$NEXT") + 1 ))"; echo "$num" > "$NEXT"
+      now="$(date -u +%FT%TZ)"
       t=""; b=""; auto_label=""; held_label=false
       [[ "$3" == --title ]] && t="$4"; [[ "$5" == --body ]] && b="$6"
       for arg in "$@"; do [[ "$arg" != auto-filed ]] || auto_label=auto-filed; [[ "$arg" != on-hold ]] || held_label=true; done
       if [[ "$held_label" == true ]] && ! grep -qx on-hold "$DB/labels"; then return 1; fi
       printf 'issue-create\t%s\t%s\t%s\t%s\n' "$num" "$t" "${b//$'\n'/ }" "$auto_label" >> "$ACTIONS"
-      jq --argjson n "$num" --arg title "$t" --arg body "$b" --arg labels "$*" --argjson held "$held_label" '. + [{number:$n,title:$title,body:$body,state:"OPEN",url:("https://github.com/example-maintainer/example-repo/issues/" + ($n|tostring)),labels:((if ($labels | contains("ready-for-agent")) then [{name:"ready-for-agent"}] else [] end) + (if $held then [{name:"on-hold"}] else [] end) + (if ($labels | contains("priority:high")) then [{name:"priority:high"}] else [] end))}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+      jq --argjson n "$num" --arg title "$t" --arg body "$b" --arg labels "$*" --argjson held "$held_label" --arg now "$now" '. + [{number:$n,title:$title,body:$body,state:"OPEN",created_at:$now,updated_at:$now,url:("https://github.com/example-maintainer/example-repo/issues/" + ($n|tostring)),labels:((if ($labels | contains("ready-for-agent")) then [{name:"ready-for-agent"}] else [] end) + (if $held then [{name:"on-hold"}] else [] end) + (if ($labels | contains("priority:high")) then [{name:"priority:high"}] else [] end))}]' "$DB/issues.json" > "$DB/issues.json.tmp"
       mv "$DB/issues.json.tmp" "$DB/issues.json"
       if [[ -e "$DB/lose-issue-create-response" ]]; then
         command unlink "$DB/lose-issue-create-response"

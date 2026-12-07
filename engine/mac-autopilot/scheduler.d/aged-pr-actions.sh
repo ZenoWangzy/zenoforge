@@ -68,7 +68,7 @@ aged_pr_reserve() {
 }
 
 aged_pr_find_or_create() {
-  local rows prefix="重做（旧 PR #${prn}）：" url number labels prio=""
+  local rows prefix="重做（旧 PR #${prn}）：" url number labels prio="" created_at
   local -a prio_args=()
   AGED_PR_REPLACEMENT=""
   if [[ "${AGED_PR_ISSUE_SEARCH_BATCH:-false}" == true ]]; then
@@ -79,7 +79,8 @@ aged_pr_find_or_create() {
     rows="$(gh api --paginate "repos/{owner}/{repo}/issues?state=all&sort=created&direction=desc&per_page=100&since=$reserved_at" 2>/dev/null)" || return 1
     rows="$(jqf -s -c '[.[][]]' <<<"$rows")" || return 1
   fi
-  number="$(jqf -r --arg prefix "$prefix" '[.[] | select(.pull_request == null and (.state | ascii_upcase) == "OPEN" and (.title | startswith($prefix)))] | sort_by(.number) | .[0].number // empty' <<<"$rows")" || return 1
+  number="$(jqf -r --arg prefix "$prefix" --arg since "$reserved_at" \
+    '[.[] | select((.updated_at // "") >= $since and .pull_request == null and (.state | ascii_upcase) == "OPEN" and (.title | startswith($prefix)))] | sort_by(.number) | .[0].number // empty' <<<"$rows")" || return 1
   if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then AGED_PR_REPLACEMENT="$number"; return 0; fi
   labels="$(gh label list --limit 1000 --json name --jq '.[].name' 2>/dev/null)" || return 1
   if ! grep -Fxq on-hold <<<"$labels"; then gh label create on-hold --color ededed --description 'Issue work is paused' >/dev/null 2>&1 || return 1; fi
@@ -90,8 +91,9 @@ aged_pr_find_or_create() {
   number="${url##*/}"
   [[ "$number" =~ ^[1-9][0-9]*$ ]] || return 1
   if [[ "${AGED_PR_ISSUE_SEARCH_BATCH:-false}" == true ]]; then
-    AGED_PR_ISSUE_SEARCH_ROWS="$(jqf -c --argjson number "$number" --arg title "${prefix}${intent_title}" \
-      '. + [{number:$number,pull_request:null,state:"OPEN",title:$title}]' <<<"$AGED_PR_ISSUE_SEARCH_ROWS")" || return 1
+    created_at="$(date -u +%FT%TZ)" || return 1
+    AGED_PR_ISSUE_SEARCH_ROWS="$(jqf -c --argjson number "$number" --arg title "${prefix}${intent_title}" --arg updated_at "$created_at" \
+      '. + [{number:$number,pull_request:null,state:"OPEN",title:$title,updated_at:$updated_at}]' <<<"$AGED_PR_ISSUE_SEARCH_ROWS")" || return 1
   fi
   AGED_PR_REPLACEMENT="$number"
 }
