@@ -49,7 +49,7 @@ cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'repo=%s %s\n' "${GH_REPO:-<unset>}" "$*" >> "${PIN_GH_CALLS:?}"
-[[ ${1:-} == api && ${2:-} == --method && ${3:-} == GET ]] \
+[[ ${1:-} == api && ${2:-} == --method && ${3:-} == GET && " $* " != *' -X '* ]] \
   || { echo "unexpected gh write: $*" >&2; exit 90; }
 if [[ -z ${GH_REPO:-} ]] && ! git rev-parse --show-toplevel >/dev/null 2>&1; then
   echo 'unable to expand placeholder in path: failed to run git: fatal: not a git repository' >&2
@@ -60,6 +60,15 @@ printf '%s\n' '[{"workflow_runs":[]}]'
 GH
 chmod +x "$tmp/bin/gh"
 export GH="$tmp/bin/gh"
+: > "$tmp/gh.stub.calls"
+if PIN_GH_CALLS="$tmp/gh.stub.calls" "$tmp/bin/gh" api --method GET --paginate --slurp \
+  'repos/{owner}/{repo}/actions/runs?head_sha=sha&branch=main&per_page=100' -X POST \
+  >"$tmp/gh.stub.out" 2>&1; then
+  fail 'gh stub accepted a POST override appended to a GET call'
+fi
+grep -Fq 'unexpected gh write:' "$tmp/gh.stub.out" || fail 'gh stub did not identify an unexpected write'
+grep -Fq -- '-X POST' "$tmp/gh.stub.calls" || fail 'gh stub case did not make the POST override call'
+ok 'GitHub stub refuses a POST override appended to a GET call'
 
 engine_repo="$tmp/engine"
 git init -q --initial-branch=main "$engine_repo"

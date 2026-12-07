@@ -113,6 +113,7 @@ command -v systemd-run >/dev/null || { echo 'pin-vecta: systemd-run is required 
 command -v timeout >/dev/null || { echo 'pin-vecta: timeout is required for bounded engine commands' >&2; exit 2; }
 command -v mktemp >/dev/null || { echo 'pin-vecta: mktemp is required for a fresh output directory' >&2; exit 2; }
 
+# The main CI read is a hint; red CI never blocks a pin (zenoforge-pin-does-not-wait-ci-2026-11-05).
 if ((land || engine_pin)); then
   if ! command -v -- "$gh_bin" >/dev/null; then
     echo 'pin-vecta: main CI status unknown: gh is unavailable' >&2
@@ -405,8 +406,7 @@ while IFS=$'\t' read -r ov_path ov_new n ov_base; do
 done < "$merged_rows"
 head_sha=$engine_sha
 
-# Use a unique root per invocation: engine-sync output dirs are immutable and a
-# repeat build under the same id would otherwise silently reuse the prior tree.
+# A unique root avoids reusing immutable engine-sync outputs on repeat builds.
 out_root=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-vecta-out.XXXXXXXX")
 printf 'pin-vecta: worktree=%s\npin-vecta: out=%s\npin-vecta: head=%s\n' \
   "$worktree" "$out_root" "$head_sha"
