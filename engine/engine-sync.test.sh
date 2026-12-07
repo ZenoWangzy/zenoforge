@@ -367,7 +367,11 @@ slow_tick 'REFILL-TIMEOUT stop: ledger lock wait stopped at 285s'
 
 # Tick rows of the old engine carry no signatures, yet a chronic REFILL-TIMEOUT logged 20 min before the swap is baseline:
 # a post-swap REFILL-TIMEOUT must not roll back, while a signature first seen after the swap still does.
-window_stamp() { date -u -d "@$(( $(date +%s) + $1 ))" +%Y-%m-%dT%H:%M:%SZ; }
+window_stamp() {
+  local now
+  now=$(date +%s)
+  date -u -d "@$(( now + $1 ))" +%Y-%m-%dT%H:%M:%SZ
+}
 chronic_baseline_fixture() { # name
   make_swap_fixture "$1"
   printf '[%s] REFILL-TIMEOUT stop: ledger lock wait stopped at 285s\n' "$(window_stamp -1200)" >> "$CF_RUNTIME/scheduler.log"

@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync
 import { execFileSync, spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { zfConfigFile } from '../pack-dir.mjs';
-import { applyOverrides, attempt, execute, hiddenChecks, renderPrompt, worktree } from './run-eval.mjs';
+import { advisorVerdictContractSha, applyOverrides, attempt, execute, hiddenChecks, renderPrompt, worktree } from './run-eval.mjs';
 import { blindingLeaks } from './blinding.mjs';
 const scratch = resolve('.scratch'); mkdirSync(scratch, { recursive: true });
 test('hidden grader applies the patch to base and replaces worker-forged tests', () => {
@@ -468,19 +468,21 @@ test('the pin gate resumes all selected stages as one case set', () => {
     mkdirSync(casesDir, { recursive: true });
     const selected = [];
     const rows = [];
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const advisorContractSha = advisorVerdictContractSha();
     for (const stage of ['triage', 'advisor', 'implement', 'review', 'end-to-end']) {
       const cases = ['triage', 'end-to-end'].includes(stage) ? [{ id: `${stage}-case` }] : [];
       writeFileSync(join(casesDir, `${stage}.json`), JSON.stringify({ stage, cases }));
       for (const c of cases) {
         selected.push({ stage, c });
-        rows.push({ stage, caseId: c.id, run: 1, pass: true, failures: [] });
+        rows.push({ stage, caseId: c.id, run: 1, pass: true, failures: [],
+          ...(stage === 'end-to-end' ? { advisorCalls: 1, advisorContractSha } : {}) });
       }
     }
-    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     const tree = execFileSync('git', ['rev-parse', `${sha}^{tree}`], { encoding: 'utf8' }).trim();
     const evalHome = join(f.home, '.zenoforge/eval');
     for (const label of ['accepted', 'pin-fixture']) mkdirSync(join(evalHome, label), { recursive: true });
-    writeFileSync(join(evalHome, 'accepted/results.json'), JSON.stringify({ label: 'accepted', results: rows }));
+    writeFileSync(join(evalHome, 'accepted/results.json'), JSON.stringify({ label: 'accepted', engineSha: sha, results: rows }));
     writeFileSync(join(evalHome, 'pin-fixture/results.json'), JSON.stringify({
       label: 'pin-fixture', suiteSha: sha, caseSetSha: createHash('sha256').update(JSON.stringify(selected)).digest('hex'),
       lessonFragmentSha: null, policy: JSON.parse(readFileSync(resolve('engine/model-policy.default.json'), 'utf8')),

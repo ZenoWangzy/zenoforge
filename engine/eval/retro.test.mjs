@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -170,6 +170,7 @@ test('advisor baseline uses the accepted engine schema when runtime resolution f
   const acceptedSchema = '{"accepted":true}\n';
   try {
     mkdirSync(join(engineDir, 'prompts'), { recursive: true });
+    mkdirSync(join(scratch, '.zenoforge', 'prompts'), { recursive: true });
     writeFileSync(engineSchema, '{"candidate":true}\n');
     process.env.ZF_ENGINE_DIR = engineDir;
     assert.equal(advisorOutputSchema(acceptedSchema, engineSchema, scratch), acceptedSchema);
