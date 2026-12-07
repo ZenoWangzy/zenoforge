@@ -1,5 +1,8 @@
 {
-  "engine/eval/decision-stages.sh": ["engine/mac-autopilot/eval-regression-revert.test.sh"],
+  "engine/eval/decision-stages.sh": [
+    "engine/mac-autopilot/eval-regression-revert.test.sh",
+    "engine/land-admit.test.sh"
+  ],
   "engine/engine-sync.sh": ["engine/engine-sync.test.sh"],
   "engine/eval/run-eval.mjs": ["engine/eval/skill-prompt.test.mjs", "engine/eval/retro.test.mjs"],
   "engine/eval/decision-gate.mjs": ["engine/eval/retro.test.mjs"],

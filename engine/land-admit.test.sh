@@ -19,7 +19,15 @@ land_candidate_eval_admission_check "$repo_root" '.agents/skills/setup-home-repo
   || fail 'paired evaluation admission refused the non-worker setup skill'
 land_candidate_eval_admission_check "$repo_root" $'.agents/skills/retro/SKILL.md\nengine/vendor/pstack/skills/x/SKILL.md' \
   || fail 'paired evaluation admission refused an unlisted skill upgrade'
-for path in engine/prompts/retro.md .zenoforge/prompts/retro.md .zenoforge/skills/setup-home-repo/SKILL.md; do
+for path in engine/prompts/retro.md .zenoforge/prompts/retro.md; do
+  output="$(bash "$repo_root/engine/eval/decision-stages.sh" --pin <<<"$path")" \
+    || fail "paired evaluation mapping refused measured input $path"
+  [[ " $output " == *' retro '* ]] \
+    || fail "paired evaluation mapping did not select retro for $path"
+  land_candidate_eval_admission_check "$repo_root" "$path" \
+    || fail "paired evaluation admission refused measured retro input $path"
+done
+for path in .zenoforge/skills/setup-home-repo/SKILL.md; do
   if land_candidate_eval_admission_check "$repo_root" "$path" >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
     fail "paired evaluation admission accepted unmeasurable input $path"
   fi
