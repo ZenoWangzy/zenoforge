@@ -8,7 +8,7 @@ import { execute } from './run-eval.mjs';
 import { validateFreshCase, classifyFailedRun, buildFreshAgentGapIssue, buildFreshAgentGapIssues } from './fresh-agent.mjs';
 
 const SHA = 'a'.repeat(40);
-const validCase = { id: 'fresh-1', source_url: 'https://github.com/example-owner/engine-fixture/issues/984', base_sha: SHA, fix_sha: 'b'.repeat(40), prompt: 'Add a retry guard.', hidden_check: 'node check.mjs', expected_divergence: 'read-doc' };
+const validCase = { id: 'fresh-1', source_url: 'https://github.com/ZenoWangzy/zenoforge/issues/984', base_sha: SHA, fix_sha: 'b'.repeat(40), prompt: 'Add a retry guard.', hidden_check: 'node check.mjs', expected_divergence: 'read-doc' };
 const step = (id, ok, doc = true, guard = true) => ({ id, ok, doc_available: doc, guard_available: guard });
 
 test('case schema accepts a complete frozen case and rejects memory or bad SHA', () => {
