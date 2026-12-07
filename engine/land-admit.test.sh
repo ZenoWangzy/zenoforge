@@ -350,7 +350,7 @@ valid_sha='0123456789abcdef0123456789abcdef01234567'
     || fail 'failed PR file-list read changed the refusal'
   cat "$test_env_root/stderr" >&2
   GH_FILES_RC=0
-  GH_FILES_JSON_OUTPUT=$'[{"filename":"src/ordinary.ts"}]\n[{"filename":"docs-retro.md","previous_filename":".zenoforge/prompts/retro.md"}]'
+  GH_FILES_JSON_OUTPUT=$'[{"filename":"src/ordinary.ts"}]\n[{"filename":"docs-retro.md","previous_filename":".zenoforge/prompts/unmeasured.md"}]'
   if land_pr_prompt_byte_budget_check 45 "$valid_sha" owner/repo >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
     fail 'cached PR admission missed a renamed prompt on a later page'
   fi
@@ -385,6 +385,11 @@ GH_FILES_OUTPUT='.agents/skills/setup-home-repo/SKILL.md'
 [[ "$(gh_call_count)" == 2 ]] || fail 'non-worker setup skill did not reach the squash merge'
 reset_gh_calls
 GH_FILES_OUTPUT='.zenoforge/prompts/retro.md'
+(cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr" \
+  || fail "target PR with paired retro coverage was refused: $(cat "$test_env_root/stderr")"
+[[ "$(gh_call_count)" == 2 ]] || fail 'paired retro prompt did not reach the squash merge'
+reset_gh_calls
+GH_FILES_OUTPUT='.zenoforge/prompts/unmeasured.md'
 if (cd "$repo" && land_merge_pr 17 "$valid_sha") >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
   fail 'target PR with an unmeasurable prompt reached the squash merge'
 fi
@@ -582,15 +587,15 @@ git -C "$rename_repo" config user.email agent@example.invalid
 git -C "$rename_repo" config user.name agent
 seed_eval_map "$rename_repo"
 mkdir -p "$rename_repo/.zenoforge/prompts"
-printf 'unmeasured prompt\n' > "$rename_repo/.zenoforge/prompts/retro.md"
+printf 'unmeasured prompt\n' > "$rename_repo/.zenoforge/prompts/unmeasured.md"
 git -C "$rename_repo" add -A
 git -C "$rename_repo" commit -qm 'fixture: unmeasured prompt'
 git -C "$rename_repo" remote add origin "$rename_remote"
-git -C "$rename_repo" mv .zenoforge/prompts/retro.md docs-retro.md
+git -C "$rename_repo" mv .zenoforge/prompts/unmeasured.md docs-retro.md
 git -C "$rename_repo" commit -qm 'fixture: rename unmeasured prompt'
 rename_sha="$(git -C "$rename_repo" rev-parse HEAD)"
 git -C "$rename_repo" push -q origin HEAD:refs/pull/40/head
-GH_FILES_JSON_OUTPUT='[{"filename":"docs-retro.md","previous_filename":".zenoforge/prompts/retro.md"}]'
+GH_FILES_JSON_OUTPUT='[{"filename":"docs-retro.md","previous_filename":".zenoforge/prompts/unmeasured.md"}]'
 if (cd "$rename_repo" && land_pr_prompt_byte_budget_check 40 "$rename_sha" owner/project) \
   >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
   fail 'renamed unmeasurable prompt passed PR admission'
