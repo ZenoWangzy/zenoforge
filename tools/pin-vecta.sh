@@ -116,7 +116,7 @@ command -v mktemp >/dev/null || { echo 'pin-vecta: mktemp is required for a fres
 if ((land || engine_pin)); then
   if ! command -v -- "$gh_bin" >/dev/null; then
     echo 'pin-vecta: main CI status unknown: gh is unavailable' >&2
-  elif main_ci_runs=$(GH_REPO=ZenoWangzy/zenoforge "$gh_bin" api --paginate --slurp \
+  elif main_ci_runs=$(GH_REPO="${GH_REPO:-ZenoWangzy/zenoforge}" "$gh_bin" api --paginate --slurp \
       "repos/{owner}/{repo}/actions/runs?head_sha=$engine_sha&branch=main&per_page=100"); then
     if ! jq -e 'type == "array" and length > 0 and all(.[];
         type == "object" and (.workflow_runs | type == "array") and all(.workflow_runs[];
