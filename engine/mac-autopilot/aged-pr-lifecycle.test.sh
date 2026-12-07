@@ -400,15 +400,15 @@ dispatch_start() { printf 'started\n' >> "$fixture/dispatch-started"; }
 git -C "$root" checkout -q -b agent/issue-905 "$head_901"
 git -C "$root" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m ahead
 git -C "$root" checkout -q main
-jq --argjson add "[$(mk_pr 212 agent/issue-905 "$head_901" 10 main "reserved close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+jq --argjson add "[$(mk_pr 214 agent/issue-905 "$head_901" 10 main "reserved close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
 mv "$DB/prs.json.tmp" "$DB/prs.json"
-jq '.units += [{id:"pr-212",stage:"review-pending",pr:212,issue:905,branch:"agent/issue-905"}]' "$UNITS" > "$UNITS.tmp"
+jq '.units += [{id:"pr-214",stage:"review-pending",pr:214,issue:905,branch:"agent/issue-905"}]' "$UNITS" > "$UNITS.tmp"
 mv "$UNITS.tmp" "$UNITS"
 tick_prs_changed
 command unlink "$A/aged-pr-check.epoch"
-RACE_PR=212 run_aged
-grep -Fqx $'refill-held\t212' "$ACTIONS" || fail 'refill started a PR while its close was in flight'
-grep -Fqx $'ci-held\t212' "$ACTIONS" || fail 'CI updated a PR while its close was in flight'
+RACE_PR=214 run_aged
+grep -Fqx $'refill-held\t214' "$ACTIONS" || fail 'refill started a PR while its close was in flight'
+grep -Fqx $'ci-held\t214' "$ACTIONS" || fail 'CI updated a PR while its close was in flight'
 ! grep -q '^refill-pushed' "$ACTIONS" || fail 'refill pushed to a PR while its close was in flight'
 ! grep -q '^ci-update' "$ACTIONS" || fail 'CI sent an update for a reserved PR'
 [[ ! -e "$fixture/dispatch-started" ]] || fail 'reserved PR reached worker launch'
