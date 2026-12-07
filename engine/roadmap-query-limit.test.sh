@@ -156,11 +156,11 @@ cat > "$test_env_bin/gh" <<'GH'
 set -euo pipefail
 printf '%s\n' "${*//$'\n'/ }" >> "$GH_LIMIT_LOG"
 if [[ "$*" == *"api graphql"* ]]; then
-  echo 'GraphQL unavailable' >&2
+  echo 'HTTP 502 Bad Gateway' >&2
   exit 1
 fi
 if [[ "$*" == *"search/issues"* ]]; then exit 1; fi
-sleep 1.6
+sleep 1
 if [[ "$*" == *"repos/fixture/repo/issues?state=open&per_page=100"* ]]; then
   printf '%s\n' '[{"number":1,"state":"open","title":"Roadmap","labels":[{"name":"roadmap"}],"sub_issues_summary":{"total":1},"issue_dependencies_summary":{"total_blocked_by":1,"total_blocking":1}}]'
 elif [[ "$*" == *"/sub_issues?per_page=100"* ]]; then
@@ -180,6 +180,7 @@ snapshot_before="$(cat -- "$snapshot")"
 rm -f -- "$cache" "$AGENT_HOME/rest-completed"
 started="$SECONDS"
 ZF_ROADMAP_QUERY_TIMEOUT_SECONDS=2 ZF_ROADMAP_SNAPSHOT_TTL_SECONDS=7200 \
+  ZF_GH_RETRY_BACKOFF_SECONDS=0 \
   ZF_ROADMAP_SNAPSHOT_FILE="$snapshot" roadmap_fetch_for_admission "$cache" "$REPO" \
   2> "$AGENT_HOME/fetch-rest-timeout.log"
 elapsed=$((SECONDS - started))
