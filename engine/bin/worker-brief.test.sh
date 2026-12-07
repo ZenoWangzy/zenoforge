@@ -56,27 +56,33 @@ TRANSITION
 chmod +x "$test_env_root/bin/zf-issue-transition"
 export ZF_TEST_TRANSITION_LOG="$test_env_root/transition.log"
 printf '%s\n' 'Zenoforge ticket zenoforge#7413 "eligible ticket"' > "$test_env_root/eligible.md"
-for repo in zenoforge other missing malformed; do
+expected_repository=example-owner/engine-fixture
+accepted_repo="$test_env_root/repos/$expected_repository"
+mkdir -p "$accepted_repo"
+git -C "$accepted_repo" init -q
+for repo in other missing malformed; do
   mkdir -p "$test_env_root/repos/$repo"
   git -C "$test_env_root/repos/$repo" init -q
 done
-git -C "$test_env_root/repos/zenoforge" remote add origin 'https://github.com/ZenoWangzy/zenoforge.git'
-git -C "$test_env_root/repos/other" remote add origin 'https://github.com/example/zenoforge-copy.git'
+git -C "$accepted_repo" remote add origin 'https://github.com/example-owner/engine-fixture.git'
+git -C "$test_env_root/repos/other" remote add origin 'https://github.com/example-owner/engine-fixture-copy.git'
 git -C "$test_env_root/repos/malformed" remote add origin 'not-a-github-remote'
-zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$test_env_root/repos/zenoforge" "$test_env_root/bin/zf-issue-transition"
+zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$accepted_repo" "$test_env_root/bin/zf-issue-transition" "$expected_repository"
 grep -Fqx '7413 ready-for-agent zf-launch' "$ZF_TEST_TRANSITION_LOG"
-zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$test_env_root/repos/other" "$test_env_root/bin/zf-issue-transition"
+zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$accepted_repo" "$test_env_root/bin/zf-issue-transition"
+[[ $(wc -l < "$ZF_TEST_TRANSITION_LOG") == 1 ]]
+zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$test_env_root/repos/other" "$test_env_root/bin/zf-issue-transition" "$expected_repository"
 [[ $(wc -l < "$ZF_TEST_TRANSITION_LOG") == 1 ]]
 for repo in missing malformed; do
   status=0
-  zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$test_env_root/repos/$repo" "$test_env_root/bin/zf-issue-transition" \
+  zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$test_env_root/repos/$repo" "$test_env_root/bin/zf-issue-transition" "$expected_repository" \
     2> "$test_env_root/$repo.error" || status=$?
   [[ $status == 1 ]]
   grep -Fq 'target repository identity' "$test_env_root/$repo.error"
 done
 [[ $(wc -l < "$ZF_TEST_TRANSITION_LOG") == 1 ]]
 export ZF_TEST_TRANSITION_FAIL=1
-if zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$test_env_root/repos/zenoforge" "$test_env_root/bin/zf-issue-transition"; then
+if zf_worker_mark_issue_eligible "$test_env_root/eligible.md" "$accepted_repo" "$test_env_root/bin/zf-issue-transition" "$expected_repository"; then
   exit 1
 fi
 mkdir -p "$HOME/.zenoforge/briefs" "$test_env_root/no-origin"
