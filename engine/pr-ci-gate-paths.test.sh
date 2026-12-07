@@ -92,6 +92,10 @@ for wf in clean-host-install engine-tests-macos public-text; do
   else
     grep -Fq "(github.event_name == 'push' && github.ref)" <<< "$concurrency" \
       || fail "$wf must group main pushes by ref"
+    if [[ $wf == clean-host-install ]]; then
+      grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == '\''push'\'' && github.ref) || github.sha }}-${{ github.event_name == '\''pull_request'\'' && '\''pr'\'' || '\''stable'\'' }}' <<< "$concurrency" \
+        || fail 'clean-host-install must group PR heads by number while preserving non-PR group keys'
+    fi
   fi
   if [[ $wf == public-text ]]; then
     expected_cancel="startsWith(github.event_name, 'pull_request')"
