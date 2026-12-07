@@ -32,7 +32,7 @@
 5	engine/bin/worker-stop.test.sh
 32	engine/bin/worker.test.sh
 1	engine/bin/zc-quota.test.sh
-40	engine/bin/zf-issue-transition.test.sh
+34	engine/bin/zf-issue-transition.test.sh
 16	engine/blind-rerun-gate.test.sh
 2	engine/call-profile.sh
 16	engine/cdp-page-registry.cjs
@@ -108,7 +108,7 @@
 3	engine/failure-triage-replay.mjs
 7	engine/failure-triage.mjs
 37	engine/focused-test-paths.mjs
-10	engine/focused-test-paths.test.mjs
+9	engine/focused-test-paths.test.mjs
 16	engine/formal/dispatch-claim/replay.test.sh
 5	engine/formal/dispatch-claim/verify-model.sh
 1	engine/formal/dispatch-claim/verify.test.sh
@@ -176,7 +176,7 @@
 33	engine/issue-transition-gh-retry.test.sh
 19	engine/issue-transition-state-drift.test.sh
 4	engine/join-plan-package-trailer.sh
-44	engine/jq-arg-safety.test.sh
+28	engine/jq-arg-safety.test.sh
 2	engine/land-admit.sh
 2	engine/land-agent-home.test.sh
 22	engine/land-direct-main-bootstrap.sh
@@ -266,7 +266,7 @@
 5	engine/mac-autopilot/bell-history.sh
 11	engine/mac-autopilot/bell-incident-routing.test.sh
 3	engine/mac-autopilot/bell-loop.sh
-8	engine/mac-autopilot/bell-scan-cost.test.sh
+6	engine/mac-autopilot/bell-scan-cost.test.sh
 75	engine/mac-autopilot/bell.sh
 42	engine/mac-autopilot/bell.test.sh
 2	engine/mac-autopilot/cancel_audit.py
@@ -288,7 +288,7 @@
 8	engine/mac-autopilot/dep-awaiting-release.test.sh
 22	engine/mac-autopilot/dep-dead-sweep.test.sh
 3	engine/mac-autopilot/dep-release-review-prompt.test.sh
-67	engine/mac-autopilot/dependencies-onepass.test.sh
+66	engine/mac-autopilot/dependencies-onepass.test.sh
 1	engine/mac-autopilot/dispatch-dirty-gate.test.sh
 3	engine/mac-autopilot/dispatch-queue-footprint-first.test.sh
 25	engine/mac-autopilot/engine-canary.sh
@@ -399,14 +399,14 @@
 1	engine/mac-autopilot/scheduler-part-5.test.sh
 1	engine/mac-autopilot/scheduler-part-6.test.sh
 1	engine/mac-autopilot/scheduler-part-7.test.sh
-28	engine/mac-autopilot/scheduler-tick-latency.test.sh
+26	engine/mac-autopilot/scheduler-tick-latency.test.sh
 10	engine/mac-autopilot/scheduler.d/acceptance.sh
 30	engine/mac-autopilot/scheduler.d/ci-admission-draft-starve.test.sh
 7	engine/mac-autopilot/scheduler.d/ci-admission-slot-sync.test.sh
 59	engine/mac-autopilot/scheduler.d/ci-admission.sh
 4	engine/mac-autopilot/scheduler.d/ci-cancel-stale.test.sh
 2	engine/mac-autopilot/scheduler.d/ci-merge-admission-batch.test.sh
-6	engine/mac-autopilot/scheduler.d/ci-status-relabel.test.sh
+4	engine/mac-autopilot/scheduler.d/ci-status-relabel.test.sh
 90	engine/mac-autopilot/scheduler.d/ci-status.sh
 3	engine/mac-autopilot/scheduler.d/ci-stuck-unqueued.sh
 69	engine/mac-autopilot/scheduler.d/cleanup.sh
@@ -422,7 +422,7 @@
 5	engine/mac-autopilot/scheduler.d/dependencies-fresh.sh
 3	engine/mac-autopilot/scheduler.d/dependencies-history.sh
 76	engine/mac-autopilot/scheduler.d/dependencies.sh
-51	engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh
+47	engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh
 6	engine/mac-autopilot/scheduler.d/dispatch-install-guard.test.sh
 3	engine/mac-autopilot/scheduler.d/dispatch-ledger-wait.test.sh
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
@@ -537,7 +537,7 @@
 4	engine/mac-autopilot/waste_report.py
 11	engine/mac-autopilot/waste_report.test.sh
 1	engine/mac-autopilot/watch_alerts.py
-10	engine/mac-autopilot/worker-command.test.sh
+9	engine/mac-autopilot/worker-command.test.sh
 20	engine/mac-autopilot/worker-death-diagnosis.test.sh
 6	engine/mac-autopilot/worker-scope-start-timeout.test.sh
 6	engine/mac-autopilot/worker-tasksmax.test.sh
@@ -586,7 +586,7 @@
 4	engine/night/maintainer-health-mail-idempotency.test.sh
 3	engine/night/maintainer-health-mail-incident.test.sh
 5	engine/night/maintainer-health-mail-output-contract.test.sh
-70	engine/night/maintainer-health-mail.sh
+68	engine/night/maintainer-health-mail.sh
 32	engine/night/maintainer-health-mail.test.sh
 9	engine/night/night-test-progress.mjs
 1	engine/night/night-test-progress.test.mjs
@@ -594,7 +594,7 @@
 14	engine/night/node-health-rules.sh
 31	engine/night/node-health-rules.test.sh
 46	engine/night/outcomes-audit.sh
-20	engine/night/outcomes-audit.test.sh
+19	engine/night/outcomes-audit.test.sh
 3	engine/night/outcomes-pagination-budget.test.sh
 16	engine/night/outcomes-reconciliation.test.sh
 21	engine/night/owner-report-compare.py
@@ -614,16 +614,16 @@
 2	engine/night/prompt-observer-report.test.sh
 1	engine/no-pack-rulings-reader.test.sh
 431	engine/notify.sh
-184	engine/notify.test.sh
+162	engine/notify.test.sh
 2	engine/open-pr-snapshot.py
 22	engine/optimistic-merge.test.sh
 2	engine/owner-admission-lanes.test.sh
 23	engine/pack-dir.mjs
 7	engine/pipeline-issue-upsert-label-limit.test.sh
 3	engine/pipeline-issue-upsert.sh
-2	engine/pipeline-issue-upsert.test.sh
+1	engine/pipeline-issue-upsert.test.sh
 1	engine/pipeline-suites-scope.mjs
-3	engine/pipeline-suites-scope.test.mjs
+1	engine/pipeline-suites-scope.test.mjs
 11	engine/platform-env.sh
 17	engine/platform-env.test.sh
 9	engine/pr-ci-gate-paths.test.sh
@@ -738,7 +738,7 @@
 15	engine/tick-refuse-guard.test.sh
 4	engine/tick-speed.test.sh
 5	engine/ticket-progress.sh
-33	engine/ticket-progress.test.sh
+22	engine/ticket-progress.test.sh
 11	engine/triage-claude-fallback.test.sh
 6	engine/triage-dispatch-first.test.sh
 4	engine/ts-judge.mjs
@@ -764,7 +764,7 @@
 23	tools/main-red-revert.test.sh
 3	tools/merge-pr-bootstrap.sh
 33	tools/merge-pr.sh
-9	tools/pin-vecta.sh
+6	tools/pin-vecta.sh
 28	tools/quick-land.sh
 9	tools/run-engine-tests.sh
 3	tools/shortcut-ratchet.sh

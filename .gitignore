@@ -7,3 +7,5 @@ __pycache__/
 node_modules/
 test-logs/
 engine-test-failures-*.txt
+/last.md
+/REPORT.md

@@ -12,7 +12,8 @@ cleanup_pin_vecta_test() {
   test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
 }
 trap cleanup_pin_vecta_test EXIT
-mkdir -p "$tmp/bin" "$tmp/tmp"
+mkdir -p "$tmp/bin" "$tmp/tmp" "$tmp/non-repo"
+unset GH_REPO
 export TMPDIR="$tmp/tmp" PATH="$tmp/bin:$PATH"
 
 fail() { echo "pin-vecta.test.sh: $*" >&2; exit 1; }
@@ -47,12 +48,39 @@ chmod +x "$tmp/bin/systemd-run"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$*" >> "${PIN_GH_CALLS:?}"
-[[ ${1:-} == api && " $* " != *' -X '* ]] || { echo "unexpected gh write: $1 $2" >&2; exit 90; }
+printf 'repo=%s %s\n' "${GH_REPO:-<unset>}" "$*" >> "${PIN_GH_CALLS:?}"
+[[ ${1:-} == api && ${2:-} == --method && ${3:-} == GET && ${4:-} == --paginate \
+  && ${5:-} == --slurp && $# -eq 6 ]] \
+  || { echo "unexpected gh command: $*" >&2; exit 90; }
+if [[ -z ${GH_REPO:-} ]] && ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+  echo 'unable to expand placeholder in path: failed to run git: fatal: not a git repository' >&2
+  exit 1
+fi
+if [[ ${PIN_GH_FAIL:-0} == 1 ]]; then echo 'fixture GitHub API unavailable' >&2; exit 1; fi
 printf '%s\n' '[{"workflow_runs":[]}]'
 GH
 chmod +x "$tmp/bin/gh"
 export GH="$tmp/bin/gh"
+: > "$tmp/gh.stub.calls"
+assert_gh_stub_refuses_method_override() {
+  local override=$1
+  shift
+  if PIN_GH_CALLS="$tmp/gh.stub.calls" "$tmp/bin/gh" api --method GET --paginate --slurp \
+    'repos/{owner}/{repo}/actions/runs?head_sha=sha&branch=main&per_page=100' "$@" \
+    >"$tmp/gh.stub.out" 2>&1; then
+    fail "gh stub accepted method override '$override' appended to a GET call"
+  fi
+  grep -Fq 'unexpected gh command:' "$tmp/gh.stub.out" \
+    || fail "gh stub did not identify method override '$override' as an unexpected command"
+  grep -Fq -- "$override" "$tmp/gh.stub.calls" \
+    || fail "gh stub case did not make method override '$override' call"
+  ok "GitHub stub refuses method override '$override' after GET"
+}
+assert_gh_stub_refuses_method_override '-X POST' -X POST
+assert_gh_stub_refuses_method_override '-XPOST' -XPOST
+assert_gh_stub_refuses_method_override '-X=POST' -X=POST
+assert_gh_stub_refuses_method_override '--method POST' --method POST
+assert_gh_stub_refuses_method_override '--method=POST' --method=POST
 
 engine_repo="$tmp/engine"
 git init -q --initial-branch=main "$engine_repo"
@@ -226,6 +254,54 @@ grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine" "$tmp/gate-fail.o
 ! grep -q '^gate:' "$gate_fail_calls" || fail 'target gate ran during pin preparation'
 assert_target_unchanged "$gate_fail_target" "$tmp/gate-fail-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'pin preparation does not run a target gate'
+
+dry_target=$(setup_target synthetic-dry)
+dry_agent=$(setup_agent synthetic-dry)
+dry_calls="$tmp/synthetic-dry.calls"
+dry_scopes="$tmp/synthetic-dry.scopes"
+: > "$dry_calls"
+: > "$dry_scopes"
+: > "$tmp/gh.calls"
+if ! (cd "$tmp/non-repo" && run_pin "$dry_calls" "$dry_scopes" "$dry_agent" "$dry_target" > "$tmp/synthetic-dry.out" 2>&1); then
+  cat "$tmp/synthetic-dry.out" >&2
+  fail 'dry-run pin preparation failed outside a checkout'
+fi
+[[ ! -s "$tmp/gh.calls" ]] || fail 'dry-run queried main CI for its synthetic merge SHA'
+grep -Fq "pin-vecta: main CI status unknown: skipped for dry-run SHA $new_engine" "$tmp/synthetic-dry.out" \
+  || fail 'dry run did not report that main CI is unknown for its synthetic SHA'
+ok 'dry-run pin preparation skips main CI for a synthetic SHA'
+
+context_target=$(setup_target api-context)
+context_agent=$(setup_agent api-context)
+context_calls="$tmp/api-context.calls"
+context_scopes="$tmp/api-context.scopes"
+: > "$context_calls"
+: > "$context_scopes"
+: > "$tmp/gh.calls"
+if ! (cd "$tmp/non-repo" && run_pin "$context_calls" "$context_scopes" "$context_agent" "$context_target" --engine-pin > "$tmp/api-context.out" 2>&1); then
+  cat "$tmp/api-context.out" >&2
+  fail 'main CI lookup refused outside a checkout'
+fi
+grep -Fq 'repo=ZenoWangzy/zenoforge api --method GET --paginate --slurp repos/{owner}/{repo}/actions/runs?' "$tmp/gh.calls" \
+  || fail 'main CI lookup did not pass the Zenoforge repository explicitly'
+grep -Fq "pin-vecta: main CI status unknown: no main CI runs for $new_engine" "$tmp/api-context.out" \
+  || fail 'empty main CI results were not reported as unknown'
+ok 'main CI lookup uses an explicit repository outside a checkout'
+
+unavailable_target=$(setup_target api-unavailable)
+unavailable_agent=$(setup_agent api-unavailable)
+unavailable_calls="$tmp/api-unavailable.calls"
+unavailable_scopes="$tmp/api-unavailable.scopes"
+: > "$unavailable_calls"
+: > "$unavailable_scopes"
+: > "$tmp/gh.calls"
+if ! (cd "$tmp/non-repo" && PIN_GH_FAIL=1 run_pin "$unavailable_calls" "$unavailable_scopes" "$unavailable_agent" "$unavailable_target" --engine-pin > "$tmp/api-unavailable.out" 2>&1); then
+  cat "$tmp/api-unavailable.out" >&2
+  fail 'an unavailable main CI lookup blocked pin preparation'
+fi
+grep -Fq "pin-vecta: main CI status unknown: could not read runs for $new_engine" "$tmp/api-unavailable.out" \
+  || fail 'an unavailable main CI lookup did not report unknown'
+ok 'an unreadable main CI result does not refuse pin preparation'
 
 direct_target=$(setup_target direct)
 direct_agent=$(setup_agent direct)

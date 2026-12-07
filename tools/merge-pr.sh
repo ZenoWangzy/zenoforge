@@ -6,6 +6,23 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/merge-pr-bootstrap.sh"
 
 merge_pr_root() { git rev-parse --show-toplevel 2>/dev/null; }
 
+merge_pr_repo_from_origin() {
+  local origin="${1:-}" repo
+  case "$origin" in
+    *@*:*/*) repo="${origin#*:}" ;;
+    *://*/*) repo="${origin#*://}"; repo="${repo#*/}" ;;
+    *:*) repo="${origin#*:}" ;;
+    */*) repo="${origin#*/}" ;;
+    *) return 1 ;;
+  esac
+  repo="${repo%%\?*}"
+  repo="${repo%%\#*}"
+  repo="${repo%.git}"
+  repo="${repo%/}"
+  [[ "$repo" =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]] || return 1
+  printf '%s\n' "$repo"
+}
+
 if ! source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/engine/land-admit.sh" 2>/dev/null; then
   printf 'merge-pr: cannot load engine/land-admit.sh\n' >&2
   return 1 2>/dev/null || exit 1
@@ -571,8 +588,18 @@ merge_pr_checks_rest() {
 
 merge_pr_checks_and_merge() {
   local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched is_engine_repo=false repo_name
+  local origin='' remote_repo=''
+  local -x GH_REPO="${GH_REPO:-}"
   local -a override_names=() failed_names=() blocked_names=() overridden_names=()
   [[ $# -ge 1 && $# -le 2 && "$pr" =~ ^[0-9]+$ ]] || { printf 'usage: tools/merge-pr.sh <pr-number>\n' >&2; return 2; }
+  if [[ -z "$GH_REPO" ]]; then
+    if git rev-parse --show-toplevel >/dev/null 2>&1; then
+      origin="$(git remote get-url origin 2>/dev/null)" || origin=
+      remote_repo="$(merge_pr_repo_from_origin "$origin" 2>/dev/null)" || remote_repo=
+    fi
+    GH_REPO="${remote_repo:-ZenoWangzy/zenoforge}"
+  fi
+  printf 'merge-pr: using repository %s\n' "$GH_REPO" >&2
   repo_name="$(gh api "repos/{owner}/{repo}" 2>/dev/null | jq -er '.full_name | select(type == "string" and length > 0) | ascii_downcase' 2>/dev/null)" || { merge_pr_refuse "$pr" 'could not determine the merge repository'; return 1; }; merge_pr_is_engine_repo "$repo_name" && is_engine_repo=true || :
   # The merge pins the head the gate started with, not a re-read at merge time.
   if [[ -z "$gate_sha" ]] && ! gate_sha="$(merge_pr_head_sha "$pr")"; then
