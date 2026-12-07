@@ -3,6 +3,7 @@ set -euo pipefail
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+source "$script_dir/land-direct-main-host-sync.sh"
 source "$script_dir/land-direct-main-lane.sh"
 
 fail() {
@@ -73,7 +74,6 @@ selected_pack_sync="$(cd "$fixture" && land_direct_main_sync_script_paths mypc "
 [[ "$selected_pack_sync" == scripts/ops/systemd/sync-mypc-capacity-reclaim.sh ]] \
   || fail 'pack script change must select its installer after a merge'
 
-eval "$(sed -n '/^cihost_sync_archive() {/,/^}/p' "$script_dir/land-direct-main.sh")"
 ZF_CIHOST_SYNC_ROOTS='scripts/agent/systemd scripts/ops/systemd'
 ZF_ENGINE_DIR="$fixture/engine-source"
 ZF_HOST_OPS_DIR="$fixture/host-ops"

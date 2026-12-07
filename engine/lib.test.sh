@@ -2402,7 +2402,9 @@ PR_MERGE_COMMIT_SHA=1234567890abcdef1234567890abcdef12345678
 cat > "$PR_MERGE_BODY_BIN/gh" <<'FAKE_GH'
 #!/usr/bin/env bash
 set -eu
-if [ "${1:-}" = api ] && [[ "$*" == *"pulls/42/files?per_page=100"* ]]; then
+if [ "${1:-}" = api ] && {
+  [[ "$*" == *"pulls/42/files?per_page=100"* ]] || [[ "$*" == *"pulls/43/files?per_page=100"* ]]
+}; then
   printf '[]\n'
   exit 0
 fi
