@@ -621,7 +621,7 @@
 23	engine/pack-dir.mjs
 7	engine/pipeline-issue-upsert-label-limit.test.sh
 3	engine/pipeline-issue-upsert.sh
-2	engine/pipeline-issue-upsert.test.sh
+1	engine/pipeline-issue-upsert.test.sh
 1	engine/pipeline-suites-scope.mjs
 1	engine/pipeline-suites-scope.test.mjs
 11	engine/platform-env.sh
