@@ -8,7 +8,7 @@ import { execute } from './run-eval.mjs';
 import { validateFreshCase, classifyFailedRun, buildFreshAgentGapIssue, buildFreshAgentGapIssues } from './fresh-agent.mjs';
 
 const SHA = 'a'.repeat(40);
-const validCase = { id: 'fresh-1', source_url: 'https://github.com/ZenoWangzy/zenoforge/issues/984', base_sha: SHA, fix_sha: 'b'.repeat(40), prompt: 'Add a retry guard.', hidden_check: 'node check.mjs', expected_divergence: 'read-doc' };
+const validCase = { id: 'fresh-1', source_url: 'https://github.com/example-owner/engine-fixture/issues/984', base_sha: SHA, fix_sha: 'b'.repeat(40), prompt: 'Add a retry guard.', hidden_check: 'node check.mjs', expected_divergence: 'read-doc' };
 const step = (id, ok, doc = true, guard = true) => ({ id, ok, doc_available: doc, guard_available: guard });
 
 test('case schema accepts a complete frozen case and rejects memory or bad SHA', () => {
@@ -47,7 +47,7 @@ test('classifies missing-guard when a doc existed but no guard would have caught
 
 test('routes a missing-doc result to an actionable tracked issue body', () => {
   const id = 'zf-1049-lesson-enforcers';
-  const issue = buildFreshAgentGapIssue({ id, source_url: 'https://github.com/ZenoWangzy/zenoforge/issues/1049',
+  const issue = buildFreshAgentGapIssue({ id, source_url: 'https://github.com/example-owner/engine-fixture/issues/1049',
     prompt: 'Keep the lesson-enforcer index aligned.', remediation: {
       doc: { path: 'docs/enforced-rules.md', line: 'The index covers every registry incident.' },
       guard: 'Reject stale lesson-enforcer indexes.',
@@ -57,7 +57,7 @@ test('routes a missing-doc result to an actionable tracked issue body', () => {
   assert.match(issue.body, /First divergence:\n- Run 1: `read-doc`/);
   assert.match(issue.body, /Doc file: `docs\/enforced-rules\.md`/);
   assert.match(issue.body, /Line to add: `The index covers every registry incident\.`/);
-  assert.match(issue.body, /https:\/\/github\.com\/ZenoWangzy\/zenoforge\/issues\/1049/);
+  assert.match(issue.body, /https:\/\/github\.com\/example-owner\/engine-fixture\/issues\/1049/);
 });
 
 test('routes a missing-guard result with the rule to enforce', () => {
@@ -136,7 +136,7 @@ process.exitCode = ok ? 0 : 1;
 `);
     const run = (id, prompt) => {
       const attemptDir = join(dir, id); mkdirSync(attemptDir);
-      return execute({ id, base_sha, fix_sha, source_url: 'https://github.com/ZenoWangzy/zenoforge/issues/984', prompt, hidden_check: `node ${check}`, expected_divergence: 'read-doc' },
+      return execute({ id, base_sha, fix_sha, source_url: 'https://github.com/example-owner/engine-fixture/issues/984', prompt, hidden_check: `node ${check}`, expected_divergence: 'read-doc' },
         'fresh-agent', attemptDir, 'unused-policy', { sourceRepo, stageCall });
     };
     const passing = run('pass', 'TASK_ONLY_PASS');
