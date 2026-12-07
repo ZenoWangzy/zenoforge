@@ -102,19 +102,23 @@ test('retro baseline follows target config, pack, and accepted engine input reso
       properties: { verdict: { enum: ['tracker', 'advised'] } },
       allOf: [{ if: { properties: { verdict: { enum: ['tracker'] } } }, then: {} }],
     });
+    const acceptedVerdicts = '{"terminal":["tracker"],"requires_plan":["advised"]}\n';
+    const candidateAdvisorSchema = JSON.stringify({ properties: { verdict: { enum: ['tracker', 'candidate'] } } });
     for (const name of ['retro.md', 'retro.schema.json', 'advisor.md', 'advisor.schema.json']) {
       writeFileSync(join(targetPrompts, name), `accepted target ${name}`);
       writeFileSync(join(enginePrompts, name), name === 'advisor.schema.json' ? advisorSchema : `accepted engine ${name}`);
       writeFileSync(join(packPrompts, name), `deployed pack ${name}`);
       writeFileSync(join(configRoot, name), `external config ${name}`);
     }
-    writeFileSync(join(enginePrompts, 'advisor-verdicts.json'), '{"terminal":["tracker"],"requires_plan":["advised"]}\n');
+    writeFileSync(join(enginePrompts, 'advisor-verdicts.json'), acceptedVerdicts);
     execFileSync('git', ['-C', repo, 'add', '.']);
     execFileSync('git', ['-C', repo, 'commit', '-qm', 'accepted retro inputs']);
     sha = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     for (const name of ['retro.md', 'retro.schema.json', 'advisor.md', 'advisor.schema.json']) {
       writeFileSync(join(targetPrompts, name), `candidate target ${name}`);
+      writeFileSync(join(enginePrompts, name), name === 'advisor.schema.json' ? candidateAdvisorSchema : `candidate engine ${name}`);
     }
+    writeFileSync(join(enginePrompts, 'advisor-verdicts.json'), '{"terminal":["tracker","candidate"],"requires_plan":[]}\n');
     delete process.env.ZF_CONFIG_ROOT;
     process.env.ZF_ENGINE_DIR = join(repo, 'engine');
     process.env.ZF_PACK_DIR = join(scratch, 'pack');
@@ -145,8 +149,11 @@ test('retro baseline follows target config, pack, and accepted engine input reso
     for (const name of ['retro.md', 'retro.schema.json', 'advisor.md']) {
       assert.equal(liveRetroInput(repo, sha, name), `accepted engine ${name}`);
     }
-    assert.equal(liveAdvisorInputs(repo, sha).prompt, 'accepted engine advisor.md');
-    assert.equal(liveAdvisorInputs(repo, sha).outputSchema, advisorSchema);
+    const advisorInputs = liveAdvisorInputs(repo, sha);
+    assert.equal(advisorInputs.prompt, 'accepted engine advisor.md');
+    assert.equal(advisorInputs.schema, advisorSchema);
+    assert.equal(advisorInputs.verdicts, acceptedVerdicts);
+    assert.equal(advisorInputs.outputSchema, advisorSchema);
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key];
