@@ -6,9 +6,7 @@ import { dirname, join } from 'node:path';
 const schemaPath = join(dirname(fileURLToPath(import.meta.url)), 'prompts/advisor.schema.json');
 const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
 const verdicts = JSON.parse(readFileSync(join(dirname(schemaPath), 'advisor-verdicts.json'), 'utf8'));
-const planSchema = schema.properties?.plan;
-const verdictSchema = schema.properties?.verdict;
-const terminalVerdicts = new Set(verdicts.terminal);
+const defaultContract = { schema, verdicts };
 
 function matchesSchema(value, shape) {
   const types = Array.isArray(shape.type) ? shape.type : [shape.type];
@@ -54,10 +52,30 @@ function matchesReframe(plan) {
  * or must be recorded as an advisor failure. The JSON schema remains the
  * contract; this check enforces the same plan rule at the result boundary.
  */
-export function advisorPlanAction(ruling, reasked = false) {
+export function advisorVerdictContractFailures(contract = defaultContract) {
+  const enumValues = contract.schema?.properties?.verdict?.enum;
+  const terminal = contract.verdicts?.terminal;
+  const requiresPlan = contract.verdicts?.requires_plan;
+  if (!Array.isArray(enumValues) || !Array.isArray(terminal) || !Array.isArray(requiresPlan)) {
+    return ['advisor verdict contract must define the verdict enum, terminal and requires_plan arrays'];
+  }
+  const classified = [...terminal, ...requiresPlan];
+  if (classified.some((value) => typeof value !== 'string') || new Set(classified).size !== classified.length) {
+    return ['advisor verdict contract has duplicate or non-string classifications'];
+  }
+  return classified.length === enumValues.length && enumValues.every((value) => classified.includes(value))
+    ? []
+    : ['advisor verdict classifications must cover the schema enum exactly once'];
+}
+
+export function advisorPlanAction(ruling, reasked = false, contract = defaultContract) {
   if (ruling === null || typeof ruling !== 'object' || Array.isArray(ruling)) return 'not-applicable';
+  if (advisorVerdictContractFailures(contract).length) return 'failure';
+  const planSchema = contract.schema.properties?.plan;
+  const verdictSchema = contract.schema.properties?.verdict;
   if (!verdictSchema?.enum?.includes(ruling.verdict)) return 'not-applicable';
-  if (terminalVerdicts.has(ruling.verdict)) return 'valid';
+  if (contract.verdicts.terminal.includes(ruling.verdict)) return 'valid';
+  if (!contract.verdicts.requires_plan.includes(ruling.verdict)) return 'failure';
   if (ruling.plan === null) return 'valid';
   if (!planSchema || !matchesSchema(ruling.plan, planSchema) || !matchesReframe(ruling.plan)) return reasked ? 'failure' : 'reask';
   return 'valid';
