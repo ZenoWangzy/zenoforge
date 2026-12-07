@@ -128,40 +128,17 @@ export function advisorVerdictsFromSchema(schemaText) {
   return `${JSON.stringify({ terminal, requires_plan: enumValues.filter((value) => !terminal.includes(value)) })}\n`;
 }
 
-function liveAdvisorPrompt(repo, sha) {
-  const targetPrompt = gitFile(repo, sha, '.zenoforge/prompts/advisor.md');
-  if (targetPrompt !== null) return targetPrompt;
-  const enginePrompt = gitFile(repo, sha, 'engine/prompts/advisor.md');
-  const resolvedPrompt = zfConfigFile('prompts/advisor.md', repo);
-  const engineDir = process.env.ZF_ENGINE_DIR || resolve(here, '..');
-  const enginePath = resolve(engineDir, 'prompts/advisor.md');
-  const targetPath = resolve(repo, '.zenoforge/prompts/advisor.md');
-  return resolvedPrompt && resolve(resolvedPrompt) !== enginePath && resolve(resolvedPrompt) !== targetPath
-    ? readFileSync(resolvedPrompt, 'utf8')
-    : enginePrompt;
-}
-
-export function advisorOutputSchema(schema, resolvedSchema, repo = process.cwd()) {
-  const engineDir = process.env.ZF_ENGINE_DIR || resolve(here, '..');
-  const engineSchema = resolve(engineDir, 'prompts/advisor.schema.json');
-  const targetSchema = resolve(repo, '.zenoforge/prompts/advisor.schema.json');
-  return resolvedSchema && resolve(resolvedSchema) !== engineSchema && resolve(resolvedSchema) !== targetSchema
-    ? readFileSync(resolvedSchema, 'utf8')
-    : schema;
-}
-
-function liveAdvisorInputs(repo, sha) {
+export function liveAdvisorInputs(repo, sha) {
   const schema = gitFile(repo, sha, 'engine/prompts/advisor.schema.json');
   let verdicts = gitFile(repo, sha, 'engine/prompts/advisor-verdicts.json');
   if (schema === null) throw new Error(`live advisor schema is unavailable at ${sha}`);
   if (verdicts === null) {
     verdicts = advisorVerdictsFromSchema(schema);
   }
-  const prompt = liveAdvisorPrompt(repo, sha);
+  const prompt = liveRetroInput(repo, sha, 'advisor.md');
   if (prompt === null) throw new Error(`live advisor prompt is unavailable at ${sha}`);
-  const resolvedSchema = zfConfigFile('prompts/advisor.schema.json', repo);
-  const targetSchema = gitFile(repo, sha, '.zenoforge/prompts/advisor.schema.json');
-  const outputSchema = targetSchema ?? advisorOutputSchema(schema, resolvedSchema, repo);
+  const outputSchema = liveRetroInput(repo, sha, 'advisor.schema.json');
+  if (outputSchema === null) throw new Error(`live advisor output schema is unavailable at ${sha}`);
   return { prompt, schema, verdicts, outputSchema, sha: advisorContractSha(prompt, schema, verdicts, outputSchema) };
 }
 

@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { advisorVerdictContractSha, execute, gradeAdvisorPlan, loadAdvisorVerdictContract, renderPrompt } from './run-eval.mjs';
 import { gradeRetro } from './graders.mjs';
-import { advisorBaselineNeeded, advisorOutputSchema, advisorVerdictsFromSchema, liveRetroInput, mergeAcceptedSubset, retroBaselineNeeded } from './decision-gate.mjs';
+import { advisorBaselineNeeded, advisorVerdictsFromSchema, liveAdvisorInputs, liveRetroInput, mergeAcceptedSubset, retroBaselineNeeded } from './decision-gate.mjs';
 import { retroCase, retroCaseSha } from './retro-case.mjs';
 
 const c = retroCase;
@@ -98,26 +98,49 @@ test('retro baseline follows target config, pack, and accepted engine input reso
     execFileSync('git', ['init', '-q', repo]);
     execFileSync('git', ['-C', repo, 'config', 'user.email', 'eval@example.invalid']);
     execFileSync('git', ['-C', repo, 'config', 'user.name', 'Eval Test']);
-    for (const name of ['retro.md', 'retro.schema.json']) {
+    const advisorSchema = JSON.stringify({
+      properties: { verdict: { enum: ['tracker', 'advised'] } },
+      allOf: [{ if: { properties: { verdict: { enum: ['tracker'] } } }, then: {} }],
+    });
+    for (const name of ['retro.md', 'retro.schema.json', 'advisor.md', 'advisor.schema.json']) {
       writeFileSync(join(targetPrompts, name), `accepted target ${name}`);
-      writeFileSync(join(enginePrompts, name), `accepted engine ${name}`);
+      writeFileSync(join(enginePrompts, name), name === 'advisor.schema.json' ? advisorSchema : `accepted engine ${name}`);
       writeFileSync(join(packPrompts, name), `deployed pack ${name}`);
       writeFileSync(join(configRoot, name), `external config ${name}`);
     }
+    writeFileSync(join(enginePrompts, 'advisor-verdicts.json'), '{"terminal":["tracker"],"requires_plan":["advised"]}\n');
     execFileSync('git', ['-C', repo, 'add', '.']);
     execFileSync('git', ['-C', repo, 'commit', '-qm', 'accepted retro inputs']);
     sha = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    for (const name of ['retro.md', 'retro.schema.json']) writeFileSync(join(targetPrompts, name), `candidate target ${name}`);
+    for (const name of ['retro.md', 'retro.schema.json', 'advisor.md', 'advisor.schema.json']) {
+      writeFileSync(join(targetPrompts, name), `candidate target ${name}`);
+    }
     delete process.env.ZF_CONFIG_ROOT;
     process.env.ZF_ENGINE_DIR = join(repo, 'engine');
     process.env.ZF_PACK_DIR = join(scratch, 'pack');
-    for (const name of ['retro.md', 'retro.schema.json']) assert.equal(liveRetroInput(repo, sha, name), `accepted target ${name}`);
+    for (const name of ['retro.md', 'retro.schema.json', 'advisor.md', 'advisor.schema.json']) {
+      assert.equal(liveRetroInput(repo, sha, name), `accepted target ${name}`);
+    }
+    assert.equal(liveAdvisorInputs(repo, sha).prompt, 'accepted target advisor.md');
+    assert.equal(liveAdvisorInputs(repo, sha).outputSchema, 'accepted target advisor.schema.json');
     process.env.ZF_CONFIG_ROOT = join(scratch, 'external-config');
-    for (const name of ['retro.md', 'retro.schema.json']) assert.equal(liveRetroInput(repo, sha, name), `external config ${name}`);
+    for (const name of ['retro.md', 'retro.schema.json', 'advisor.md', 'advisor.schema.json']) {
+      assert.equal(liveRetroInput(repo, sha, name), `external config ${name}`);
+    }
+    assert.equal(liveAdvisorInputs(repo, sha).prompt, 'external config advisor.md');
+    assert.equal(liveAdvisorInputs(repo, sha).outputSchema, 'external config advisor.schema.json');
     process.env.ZF_CONFIG_ROOT = emptyConfigRoot;
-    for (const name of ['retro.md', 'retro.schema.json']) assert.equal(liveRetroInput(repo, sha, name), `deployed pack ${name}`);
+    for (const name of ['retro.md', 'retro.schema.json', 'advisor.md', 'advisor.schema.json']) {
+      assert.equal(liveRetroInput(repo, sha, name), `deployed pack ${name}`);
+    }
+    assert.equal(liveAdvisorInputs(repo, sha).prompt, 'deployed pack advisor.md');
+    assert.equal(liveAdvisorInputs(repo, sha).outputSchema, 'deployed pack advisor.schema.json');
     process.env.ZF_PACK_DIR = join(scratch, 'empty-pack');
-    for (const name of ['retro.md', 'retro.schema.json']) assert.equal(liveRetroInput(repo, sha, name), `accepted engine ${name}`);
+    for (const name of ['retro.md', 'retro.schema.json', 'advisor.md']) {
+      assert.equal(liveRetroInput(repo, sha, name), `accepted engine ${name}`);
+    }
+    assert.equal(liveAdvisorInputs(repo, sha).prompt, 'accepted engine advisor.md');
+    assert.equal(liveAdvisorInputs(repo, sha).outputSchema, advisorSchema);
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key];
@@ -212,31 +235,6 @@ test('legacy live advisor schemas supply the missing verdict classification', ()
     terminal: ['tracker', 'duplicate'],
     requires_plan: ['advised', 'misclassified'],
   });
-});
-
-test('advisor baseline uses the accepted engine schema when runtime resolution falls back to the candidate engine', () => {
-  const scratch = mkdtempSync(join(tmpdir(), 'eval-advisor-output-resolution-test-'));
-  const previous = process.env.ZF_ENGINE_DIR;
-  const engineDir = join(scratch, 'engine');
-  const engineSchema = join(engineDir, 'prompts', 'advisor.schema.json');
-  const targetSchema = join(scratch, '.zenoforge', 'prompts', 'advisor.schema.json');
-  const acceptedSchema = '{"accepted":true}\n';
-  try {
-    mkdirSync(join(engineDir, 'prompts'), { recursive: true });
-    mkdirSync(join(scratch, '.zenoforge', 'prompts'), { recursive: true });
-    writeFileSync(engineSchema, '{"candidate":true}\n');
-    process.env.ZF_ENGINE_DIR = engineDir;
-    assert.equal(advisorOutputSchema(acceptedSchema, engineSchema, scratch), acceptedSchema);
-    writeFileSync(targetSchema, '{"target":true}\n');
-    assert.equal(advisorOutputSchema(acceptedSchema, targetSchema, scratch), acceptedSchema);
-    const externalSchema = join(scratch, 'pack.schema.json');
-    writeFileSync(externalSchema, '{"pack":true}\n');
-    assert.equal(advisorOutputSchema(acceptedSchema, externalSchema, scratch), '{"pack":true}\n');
-  } finally {
-    if (previous === undefined) delete process.env.ZF_ENGINE_DIR;
-    else process.env.ZF_ENGINE_DIR = previous;
-    rmSync(scratch, { recursive: true, force: true });
-  }
 });
 
 test('an accepted subset records the engine SHA that its pin will make live', () => {

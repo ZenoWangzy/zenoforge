@@ -166,9 +166,9 @@ Repository target overrides and engine fallback come from the accepted label's l
 external config-root and pack inputs use their resolved deployment files. It then pairs
 the candidate result against that baseline. The case fingerprint is retained with the
 row; a stale accepted case identity or fingerprint refuses admission so the
-baseline cannot silently adopt a changed fixture. Older
-end-to-end rows are similarly replayed with the accepted advisor schema and verdict
-map before the candidate is graded. Passing rows are retained in the next accepted
+baseline cannot silently adopt a changed fixture. Older end-to-end rows are replayed
+with the accepted adapter schema and verdict map from their engine SHA, plus the
+accepted prompt and output schema through the same runtime resolution. Passing rows are retained in the next accepted
 label. The retro stage measures generator prompt/schema changes only; it does not
 replace automated-check candidate admission: each proposed lesson remains an
 observation until `retro.py` compares it with and without the candidate on the
