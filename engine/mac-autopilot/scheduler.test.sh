@@ -6706,13 +6706,15 @@ grep -Fq 'live-event close issue=97' "$TF/supervisor/autopi/scheduler.log" \
 sched_run_case m5_live_event_timeout
 
 glm_share_fixture() {
-  if ! declare -F model_policy_family_allowed_for_role_original >/dev/null 2>&1; then
-    local model_policy_family_allowed_definition
-    model_policy_family_allowed_definition="$(declare -f model_policy_family_allowed_for_role)"
-    eval "${model_policy_family_allowed_definition/model_policy_family_allowed_for_role ()/model_policy_family_allowed_for_role_original ()}"
-    model_policy_family_allowed_for_role() {
-      if [[ "${SCHED_ALLOW_GLM_HAND_ZCODE:-0}" == 1 && "$1" == glm && "$2" == hand-zcode ]]; then return 0; fi
-      model_policy_family_allowed_for_role_original "$@"
+  if ! declare -F model_policy_model_allowed_for_role_original >/dev/null 2>&1; then
+    local model_policy_model_allowed_definition
+    model_policy_model_allowed_definition="$(declare -f model_policy_model_allowed_for_role)"
+    eval "${model_policy_model_allowed_definition/model_policy_model_allowed_for_role ()/model_policy_model_allowed_for_role_original ()}"
+    model_policy_model_allowed_for_role() {
+      if [[ "${SCHED_ALLOW_GLM_HAND_ZCODE:-0}" == 1 && "$1" == GLM-5.3 && "$2" == hand-zcode ]]; then
+        set -- "$1" production
+      fi
+      model_policy_model_allowed_for_role_original "$@"
     }
   fi
   SCHED_ALLOW_GLM_HAND_ZCODE=1
