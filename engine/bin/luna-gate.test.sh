@@ -141,7 +141,7 @@ growth_gap_case() (
   printf 'anon %s\nfile %s\nshmem 0\n' "$((63 * 1048576))" "$((1127 * 1048576))" > "$scope/memory.stat"
   printf '%s\n' '{"backend":"luna","memory_peak_mb":256}' > "$gate_home/locks/execution-memory-peaks-backend.jsonl"
   export AGENT_HOME="$gate_home" LUNA_WORKER_SLICE_DIR="$scopes" LUNA_PROC_MEMINFO="$root/growth-meminfo"
-  export LUNA_PROC_PSI_MEMORY="$root/growth-psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=4200 LUNA_CPU_TARGET=101
+  export LUNA_PROC_PSI_MEMORY="$root/growth-psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=4200 LUNA_ADMIT_AVAIL_UNTIL=2099-01-01T00:00:00Z LUNA_CPU_TARGET=101
   source "$bin/luna-capacity.sh"
   codex_runs() { echo 0; }
   cpu_busy() { echo 0; }
@@ -300,7 +300,7 @@ EOF
 env_file_reload_case() {
   local case_root="$root/reload-env" waiter_pid recorded_pid
   mkdir -p "$case_root/agent/locks"
-  printf 'LUNA_ADMIT_AVAIL_MB=4096\nLUNA_CPU_TARGET=$(touch "$LUNA_RELOAD_EXECUTED")\nNOT_LUNA=from-file\n' > "$case_root/agent/engine.env"
+  printf 'LUNA_ADMIT_AVAIL_MB=4096\nLUNA_ADMIT_AVAIL_UNTIL=2099-01-01T00:00:00Z\nLUNA_CPU_TARGET=$(touch "$LUNA_RELOAD_EXECUTED")\nNOT_LUNA=from-file\n' > "$case_root/agent/engine.env"
   printf 'MemAvailable: 6144000 kB\n' > "$case_root/meminfo"
   printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$case_root/psi"
   printf '%s 0\n' "$(date +%s)" > "$case_root/agent/locks/luna-host-cpu.sample"
