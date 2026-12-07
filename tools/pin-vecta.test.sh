@@ -49,7 +49,8 @@ cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'repo=%s %s\n' "${GH_REPO:-<unset>}" "$*" >> "${PIN_GH_CALLS:?}"
-[[ ${1:-} == api && " $* " != *' -X '* ]] || { echo "unexpected gh write: $1 $2" >&2; exit 90; }
+[[ ${1:-} == api && ${2:-} == --method && ${3:-} == GET ]] \
+  || { echo "unexpected gh write: $*" >&2; exit 90; }
 if [[ -z ${GH_REPO:-} ]] && ! git rev-parse --show-toplevel >/dev/null 2>&1; then
   echo 'unable to expand placeholder in path: failed to run git: fatal: not a git repository' >&2
   exit 1
@@ -260,7 +261,7 @@ if ! (cd "$tmp/non-repo" && run_pin "$context_calls" "$context_scopes" "$context
   cat "$tmp/api-context.out" >&2
   fail 'main CI lookup refused outside a checkout'
 fi
-grep -Fq 'repo=ZenoWangzy/zenoforge api --paginate --slurp repos/{owner}/{repo}/actions/runs?' "$tmp/gh.calls" \
+grep -Fq 'repo=ZenoWangzy/zenoforge api --method GET --paginate --slurp repos/{owner}/{repo}/actions/runs?' "$tmp/gh.calls" \
   || fail 'main CI lookup did not pass the Zenoforge repository explicitly'
 grep -Fq "pin-vecta: main CI status unknown: no main CI runs for $new_engine" "$tmp/api-context.out" \
   || fail 'empty main CI results were not reported as unknown'
