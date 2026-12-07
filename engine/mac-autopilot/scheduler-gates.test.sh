@@ -8,6 +8,18 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/test-scheduler-gates-fixture.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../bin" && pwd -P)/luna-capacity.sh"; scheduler_gate_capacity_fixture
 intake_author_gate() { return 0; } # the author gate has its own test (intake-author.test.sh)
+scheduler_gate_dispatch_provider_fixture() {
+  local zcode_bin="$fixture/bin/zcode" zcode_model
+  zcode_model="$(jq -r '.models.review_cross[0] // empty' <<<"$CFG")"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$zcode_bin"
+  chmod +x "$zcode_bin"
+  export ZF_ZCODE_BIN="$zcode_bin"
+  ZCODE_QUOTA_SNAPSHOT_FILE="$fixture/zcode-quota.json"
+  ZCODE_PROVIDER_CONFIG_FILE="$fixture/zcode-provider.json"
+  jq -n --argjson now "$NOW_EPOCH" '{freshness:"fresh",read_at:$now,max_age_seconds:900,five_h_pct:1,week_pct:1,cap_5h:85,cap_week:100}' > "$ZCODE_QUOTA_SNAPSHOT_FILE"
+  jq -n --arg model "$zcode_model" '{config:{defaultModelSelection:{modelId:$model}}}' > "$ZCODE_PROVIDER_CONFIG_FILE"
+  CFG="$(jq 'del(.models.routing_file) | .models.implement_share={codex:100,claude:0,zcode:0}' <<<"$CFG")"
+}
 
 # 合并门评估链：越过 [skip ci] 与只改产品路径的提交，停在第一个改流水线路径的非 skip 提交（含）
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
@@ -943,6 +955,7 @@ DISPATCHED=()
 scheduler_gate_run_case dispatch_pr_and_arbiter
 
 scheduler_gate_case_stop_loss_budget() (
+scheduler_gate_dispatch_provider_fixture
 checkout_pr_head() { :; }
 # 止损预算（#4363）：第 4 轮（implement+repair，每个 write-start 一轮）或超 4h 墙钟不再派发——
 # 原票自动 on-hold 并评论附原因，单元转 supervisor；supervisor 裁决后预算重新给满；无 issue 的单元只转 supervisor。
@@ -1119,6 +1132,7 @@ cp -- "$fixture/stoploss-model-policy.saved" "$stoploss_model_policy"
 scheduler_gate_run_case stop_loss_recut
 
 scheduler_gate_case_cancel_registration() (
+scheduler_gate_dispatch_provider_fixture
 # Every cancel the scheduler sends names its cause for the audit log (ZF_CANCEL_REASON): one stable, distinct reason per site.
 cr="$fixture/cancel-reason-root"; mkdir -p "$cr/engine/night"
 printf '#!/usr/bin/env bash\necho "${ZF_CANCEL_REASON-unset}" >> "%s/reasons"\n' "$cr" > "$cr/engine/night/main-ci-recovery.sh"
@@ -1619,6 +1633,7 @@ dispatch_pending || :
 scheduler_gate_run_case refill_repair
 
 scheduler_gate_case_merge_approval() (
+scheduler_gate_dispatch_provider_fixture
 # 红测试证据：只列本 head 或上一 head 的 ci-test-red 测试名；无红或只在更早 head 红则不加段
 declare -F ci_red_evidence_rule >/dev/null || fail 'no ci_red_evidence_rule for the review prompt'
 OLD=2222222222222222222222222222222222222222
@@ -2510,6 +2525,7 @@ export DEP_CHECK_SECONDS=0
 scheduler_gate_run_case landing_dispatch
 
 scheduler_gate_case_landing_dependencies() (
+scheduler_gate_dispatch_provider_fixture
 gh_issue_stub="$(declare -f gh)"
 landing_dependencies_subcase="${SCHED_TEST_SUBCASE:-all}"
 checkout_pr_head() { :; }
@@ -3502,6 +3518,7 @@ fi
 scheduler_gate_run_case main_gate_cleanup
 
 scheduler_gate_case_provider_priority() (
+scheduler_gate_dispatch_provider_fixture
 # ---------- 模型提供方：claude-* 走 claude 评审；codex 带 service_tier ----------
 claude_reviewer_case
 [[ "${CODEX_COMMAND[0]}" == claude && "$WORKER_STDOUT_REPORT" == 1 ]] || fail 'claude model not routed to claude CLI'
