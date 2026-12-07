@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 const repoRoot = process.cwd();
 const baselinePath = 'tools/public-text-baseline.txt';
+const workerReportFiles = new Set(['last.md', 'REPORT.md']);
 const posixRoots = [['', 'home'].join('/'), ['', 'Users'].join('/')];
 const posixRootHomes = [['', 'root'].join('/'), ['', 'var', 'root'].join('/'), ['', 'private', 'var', 'root'].join('/')];
 const posixPath = new RegExp(`(^|[^A-Za-z0-9_.-])(?:(?:${posixRoots.join('|')})/[^/<>\\s]+(?=/|$|\\s|[),;.:])|(?:${posixRootHomes.join('|')})(?=/|$|\\s|[),;.:]))`, 'i');
@@ -191,6 +192,14 @@ function changedFiles(base, head) {
     .filter(Boolean);
 }
 
+function workerReportFailures(base, head) {
+  const files = git(['diff', '--no-ext-diff', '--no-renames', '--name-only', '--diff-filter=AMT', '-z', `${base}...${head}`, '--'], { encoding: 'utf8' })
+    .split('\0')
+    .filter(Boolean)
+    .filter((file) => workerReportFiles.has(file));
+  return files.map((file) => `${file}: worker report file is added or modified; fix with git rm --cached ${file}`);
+}
+
 function pullRequestBody() {
   const eventPath = process.env.GITHUB_EVENT_PATH;
   if (!eventPath) return '';
@@ -272,6 +281,7 @@ function main() {
     return;
   }
   const failures = [];
+  failures.push(...workerReportFailures(base, head));
   baselineCheck(base, head, terms, failures);
   scanDiffAndMetadata(base, head, terms, failures);
   if (terms.length === 0) console.log('public-text-guard: private denylist skipped (not configured)');

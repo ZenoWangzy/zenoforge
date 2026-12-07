@@ -764,7 +764,7 @@
 23	tools/main-red-revert.test.sh
 3	tools/merge-pr-bootstrap.sh
 33	tools/merge-pr.sh
-9	tools/pin-vecta.sh
+6	tools/pin-vecta.sh
 28	tools/quick-land.sh
 9	tools/run-engine-tests.sh
 3	tools/shortcut-ratchet.sh
