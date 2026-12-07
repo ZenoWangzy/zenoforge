@@ -364,7 +364,7 @@
 2	engine/mac-autopilot/release_batch.py
 1	engine/mac-autopilot/release_deps_health.py
 2	engine/mac-autopilot/reliability-cap.test.sh
-13	engine/mac-autopilot/repair-breaker.test.sh
+12	engine/mac-autopilot/repair-breaker.test.sh
 23	engine/mac-autopilot/repair-no-change.test.sh
 1	engine/mac-autopilot/repair-trigger.test.sh
 6	engine/mac-autopilot/report-gate-reask.test.sh
