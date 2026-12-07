@@ -537,7 +537,7 @@
 4	engine/mac-autopilot/waste_report.py
 11	engine/mac-autopilot/waste_report.test.sh
 1	engine/mac-autopilot/watch_alerts.py
-10	engine/mac-autopilot/worker-command.test.sh
+9	engine/mac-autopilot/worker-command.test.sh
 20	engine/mac-autopilot/worker-death-diagnosis.test.sh
 6	engine/mac-autopilot/worker-scope-start-timeout.test.sh
 6	engine/mac-autopilot/worker-tasksmax.test.sh
