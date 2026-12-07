@@ -52,7 +52,6 @@ while IFS= read -r path; do
     .agents/skills/setup-home-repo/SKILL.md) ;;
     .agents/skills/*|engine/vendor/*)
       ;;
-    engine/prompts/retro.md|engine/prompts/retro.schema.json) ;;
     engine/prompts/advisor-batch.md|.zenoforge/prompts/advisor-batch.md|engine/prompts/*|.zenoforge/prompts/*|.zenoforge/skills/*)
       (( pin )) && unmeasurable+=("$path") || true ;;
   esac
