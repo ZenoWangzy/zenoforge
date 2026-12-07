@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
+export GH_REPO="${GH_REPO:-ZenoWangzy/zenoforge}"
 export ZF_GH_NO_CACHE=1
 source "$(dirname -- "${BASH_SOURCE[0]}")/../engine/lib.d/transport.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/merge-pr-bootstrap.sh"

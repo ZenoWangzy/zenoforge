@@ -1098,3 +1098,42 @@ PR_GRAPHQL_DOWN=0
 PR_REST_RUNS='{"check_runs":[]}'
 
 echo 'PASS merge helper requires same-head PR CI test checks, refuses failed or unreadable checks, allows pending checks, applies exact named overrides, requires a prior-art section unless test-only or overridden'
+
+repo_context_dir="$fixture/repo-context"
+repo_context_bin="$fixture/repo-context-bin"
+repo_context_calls="$fixture/repo-context-calls"
+repo_context_output="$fixture/repo-context-output"
+mkdir -p "$repo_context_dir" "$repo_context_bin"
+cat > "$repo_context_bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf 'GH_REPO=%s %s\n' "${GH_REPO:-<unset>}" "$*" >> "$PR_GH_CALLS"
+case "$*" in
+  *'repos/{owner}/{repo}'*)
+    if [[ -z ${GH_REPO:-} ]] && ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+      printf 'unable to expand placeholder in path: not a git repository\n' >&2
+      exit 1
+    fi
+    case "${GH_REPO:-}" in
+      ZenoWangzy/zenoforge) printf '{"full_name":"ZenoWangzy/zenoforge"}\n' ;;
+      example-maintainer/example-repo) printf '{"full_name":"example-maintainer/example-repo"}\n' ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  *) exit 64 ;;
+esac
+GH
+chmod +x "$repo_context_bin/gh"
+check_repo_context() {
+  local expected="$1" configured="${2:-}"
+  : > "$repo_context_calls"
+  if [[ -n "$configured" ]]; then
+    (cd "$repo_context_dir" && env -u GH_REPO GH_REPO="$configured" PR_GH_CALLS="$repo_context_calls" PATH="$repo_context_bin:$PATH" bash "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh" 17) > "$repo_context_output" 2>&1 || :
+  else
+    (cd "$repo_context_dir" && env -u GH_REPO PR_GH_CALLS="$repo_context_calls" PATH="$repo_context_bin:$PATH" bash "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh" 17) > "$repo_context_output" 2>&1 || :
+  fi
+  grep -Fxq "GH_REPO=$expected api repos/{owner}/{repo}" "$repo_context_calls" || fail "merge-pr did not resolve the repo as $expected outside a checkout: $(cat "$repo_context_calls")"
+  [[ "$(cat "$repo_context_output")" == *'could not read the PR head'* ]] || fail "merge-pr did not get past repo resolution outside a checkout: $(cat "$repo_context_output")"
+}
+check_repo_context ZenoWangzy/zenoforge
+check_repo_context example-maintainer/example-repo example-maintainer/example-repo
+echo 'PASS merge-pr resolves its repository outside a checkout and preserves GH_REPO'
