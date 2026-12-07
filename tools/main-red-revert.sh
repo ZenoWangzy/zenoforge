@@ -15,7 +15,7 @@ verdict_dispatch_state=$home/main-red-revert.verdict-dispatches
 run_log_state=$home/main-red-revert.run.last
 wait_newer_alert_state=$home/main-red-revert.wait-newer.last
 alerts=${ZF_ALERTS_FILE:-${AGENT_HOME:-$home}/logs/head-watch.alerts}
-dry=0 repo='' workflow=engine-tests branch=main pin_culprit='' reason='' pinned='' failed_head=''
+dry=0 repo='' workflow=engine-tests branch=main pin_culprit='' reason='' pinned='' failed_head='' id='' pin_run_url='' run_url='' failure_job_or_suite='' failure_head_sha='' failure_context_loaded=0
 while (($#)); do
   case $1 in
     --dry-run) dry=1; shift ;;
@@ -26,6 +26,8 @@ while (($#)); do
     --reason) reason=$2; shift 2 ;;
     --last-pinned) pinned=$2; shift 2 ;;
     --failed-head) failed_head=$2; shift 2 ;;
+    --run-id) id=$2; shift 2 ;;
+    --run-url) pin_run_url=$2; shift 2 ;;
     *) echo "usage: main-red-revert.sh [--dry-run] [--repo <owner/name>] [--workflow engine-tests] [--branch main]" >&2; exit 2 ;;
   esac
 done
@@ -42,6 +44,9 @@ alert() { # <NAME> <details>: echoed always, appended to the alerts file unless 
       MAIN-CI-AUTO-REVERT) name=PIN-FAIL-AUTO-REVERT ;;
     esac
     details="head=$failed_head pinned=$pinned $details"
+  fi
+  if ((failure_context_loaded)); then
+    details+="; failed check $workflow; run $run_url; failed job/suite $failure_job_or_suite"
   fi
   line="$name $repo $branch $details"
   echo "$line"
@@ -105,6 +110,32 @@ open_teammate_issue() (
   [[ $issue_number =~ ^[1-9][0-9]*$ ]] || return 1
   printf '%s\n' "$issue_number"
 )
+failed_files() {
+  local log
+  log=$(gh run view "$1" --repo "$repo" --log-failed 2>/dev/null) || return 1
+  printf '%s\n' "$log" | sed -nE 's/.*FAIL ([^[:space:]]+) rc=[0-9]+.*/\1/p' | sort -u
+}
+load_failure_context() {
+  local run_id=$1 expected_sha=${failure_head_sha:-${decision_sha:-$failed_head}} run_json suites job_names
+  local -a suite_list=()
+  [[ $run_id =~ ^[1-9][0-9]*$ && $workflow =~ ^[A-Za-z0-9_.-]+$ && $expected_sha =~ ^[0-9a-f]{40}$ ]] || return 1
+  run_json=$(gh run view "$run_id" --repo "$repo" --json url,headSha,conclusion,name,jobs 2>/dev/null) || return 1
+  jq -e --arg sha "$expected_sha" --arg check "$workflow" \
+    '.headSha == $sha and .conclusion == "failure" and .name == $check and (.url | type == "string" and startswith("https://"))' \
+    <<<"$run_json" >/dev/null || return 1
+  run_url=$(jq -er '.url' <<<"$run_json") || return 1
+  [[ -z $pin_run_url || $run_url == "$pin_run_url" ]] || return 1
+  suites=$(failed_files "$run_id") || suites=
+  if [[ -n $suites ]]; then
+    mapfile -t suite_list <<<"$suites"
+    failure_job_or_suite=$(IFS=', '; printf '%s' "${suite_list[*]}")
+  else
+    job_names=$(jq -er '[.jobs[]? | select(.conclusion == "failure") | .name | select(type == "string" and length > 0)] | unique | join(", ") | select(length > 0)' <<<"$run_json") || return 1
+    failure_job_or_suite=$(tr '\r\n\t' '   ' <<<"$job_names")
+  fi
+  [[ -n $failure_job_or_suite ]] || return 1
+  failure_context_loaded=1
+}
 
 git fetch -q --no-tags origin "+refs/heads/$branch:refs/remotes/origin/$branch"
 head=$(git rev-parse "origin/$branch")
@@ -198,11 +229,6 @@ await_candidate_verdict() {
   if ((dry)); then echo "WOULD-DISPATCH $sha"; exit 0; fi
   dispatch_verdict "$sha" || exit 1
   exit 0
-}
-failed_files() {
-  local log
-  log=$(gh run view "$1" --repo "$repo" --log-failed 2>/dev/null) || return 1
-  printf '%s\n' "$log" | sed -nE 's/.*FAIL ([^[:space:]]+) rc=[0-9]+.*/\1/p' | sort -u
 }
 main_red_failure_message() {
   local log line
@@ -518,12 +544,16 @@ holder="$(main_red_revert_claim_holder "$culprit")" || {
   ((claim_status == 1)) || exit "$claim_status"
 }
 if [[ -z $holder ]]; then
-  if ! pr=$(gh pr list -R "$repo" --state open --search "${culprit:0:7}" --json number --jq '.[0].number // empty' 2>/dev/null); then
+  if ! open_prs=$(gh pr list -R "$repo" --state open --search "${culprit:0:7}" --json number,headRefName 2>/dev/null); then
     if [[ -n $pin_culprit ]]; then
       alert MAIN-RED-NO-CULPRIT "could not check open PRs for culprit ${culprit:0:7}"
       decided; exit 0
     fi
     pr=
+  else
+    generated_revert_head="agent/main-red-revert-${culprit:0:12}"
+    pr=$(jq -r --arg generated "$generated_revert_head" \
+      '[.[] | select(.headRefName != $generated)][0].number // empty' <<<"$open_prs" 2>/dev/null) || pr=
   fi
   if [[ -n $pr ]]; then holder="PR #$pr"; fi
 fi
@@ -537,6 +567,12 @@ if [[ -n $holder ]]; then
   decided; exit 0
 fi
 if ((dry)); then echo "WOULD-REVERT $culprit $subject"; exit 0; fi
+if [[ -n $pin_culprit ]]; then failure_head_sha=$failed_head; else failure_head_sha=$culprit; fi
+if ! load_failure_context "$id"; then
+  echo "main-red-revert: failed check details unavailable for $workflow run ${id:-unknown}; no revert"
+  exit 0
+fi
+printf 'MAIN-RED-FAILURE-CONTEXT\t%s\t%s\t%s\n' "$workflow" "$run_url" "$failure_job_or_suite"
 
 mapfile -t added_suites < <(
   git diff --no-renames --diff-filter=A --name-only "$culprit^1" "$culprit" -- engine/ |
@@ -634,10 +670,14 @@ else
   done
 fi
 pr_number=$(gh pr list -R "$repo" --head "$revert_branch" --state open --json number -q '.[0].number // empty' 2>/dev/null || true)
-if [[ ! $pr_number =~ ^[1-9][0-9]*$ ]]; then
-  pr_title="Revert ${subject} after ${workflow} failure"
-  pr_body=$(cat <<EOF
-Automated revert after $workflow failed at ${culprit:0:7} (run ${id:-unavailable}).
+pr_title="Revert ${subject} after ${workflow} failure"
+pr_body_file="$(dirname -- "$wt")/revert-pr-body.md"
+cat >"$pr_body_file" <<EOF
+Automated revert after $workflow failed at ${culprit:0:7}.
+
+Failed check: $workflow
+Run URL: $run_url
+Failed job or suite: $failure_job_or_suite
 
 This reverts commit $culprit.
 
@@ -645,15 +685,18 @@ This reverts commit $culprit.
 
 no external prior art: this PR reverts the commit identified by the failed workflow.
 EOF
-)
-  pr_url=$(gh pr create -R "$repo" --base "$branch" --head "$revert_branch" --title "$pr_title" --body "$pr_body") \
+if [[ ! $pr_number =~ ^[1-9][0-9]*$ ]]; then
+  pr_url=$(gh pr create -R "$repo" --base "$branch" --head "$revert_branch" --title "$pr_title" --body-file "$pr_body_file") \
     || { alert MAIN-RED-REVERT-CONFLICT "could not open revert PR for ${culprit:0:7}"; exit 1; }
   pr_number=${pr_url##*/}
+else
+  gh pr edit "$pr_number" -R "$repo" --body-file "$pr_body_file" \
+    || { alert MAIN-RED-REVERT-CONFLICT "could not refresh revert PR #$pr_number for ${culprit:0:7}"; exit 1; }
 fi
 [[ $pr_number =~ ^[1-9][0-9]*$ ]] || { alert MAIN-RED-REVERT-CONFLICT "revert PR number unavailable for ${culprit:0:7}"; exit 1; }
 if [[ -n $pin_culprit ]]; then
   alert MAIN-CI-AUTO-REVERT "culprit $culprit $subject; revert PR #$pr_number opened at ${revert_sha:0:7}"
 else
-  alert MAIN-CI-AUTO-REVERT "culprit ${culprit:0:7} $subject run $id; revert PR #$pr_number opened at ${revert_sha:0:7}$claimhint"
+  alert MAIN-CI-AUTO-REVERT "culprit ${culprit:0:7} $subject; revert PR #$pr_number opened at ${revert_sha:0:7}$claimhint"
 fi
 decided
