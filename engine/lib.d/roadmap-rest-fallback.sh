@@ -5,7 +5,15 @@ roadmap_rest_array() {
   jq -c -s '[.[] | if type == "array" and all(.[]; type == "array") then .[] else . end | .[]]' <<< "$raw"
 }
 
-roadmap_rest_pages() (
+roadmap_rest_pages() {
+  local script="${BASH_SOURCE[0]}"
+  [[ "$script" == /* ]] || script="$PWD/$script"
+  command timeout "${ZF_ROADMAP_QUERY_TIMEOUT_SECONDS:-300}s" \
+    bash -c 'source "$1"; roadmap_rest_pages_impl "$2"' \
+    roadmap-rest-pages "$script" "$1"
+}
+
+roadmap_rest_pages_impl() (
   local repo="$1" dir row number total
   dir="$(mktemp -d)" || return 1
   trap 'rm -rf -- "$dir"' EXIT
