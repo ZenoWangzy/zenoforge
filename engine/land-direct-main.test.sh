@@ -37,18 +37,24 @@ empty_result="$(cd "$fixture" && land_direct_main_sync_script_paths cihost HEAD 
   || fail 'empty selection must print one explicit no-sync result'
 
 mkdir -p "$fixture/scripts/ops/systemd" "$fixture/.zenoforge/build/pack/scripts/agent/systemd"
+mkdir -p "$fixture/engine-source/systemd" "$fixture/host-ops/scripts/agent/systemd"
 cat > "$fixture/scripts/ops/systemd/sync-mypc-capacity-reclaim.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+[[ -f "$script_dir/build-capacity-gate.sh" ]]
 install -D -m 0755 "$script_dir/mypc-build-capacity-reclaim.sh" \
   "$CIHOST_VERIFY_ROOT/usr/local/libexec/vecta/mypc-build-capacity-reclaim.sh"
 install -D -m 0644 "$script_dir/mypc-capacity-reclaim.service" \
   "$CIHOST_VERIFY_ROOT/etc/systemd/system/mypc-capacity-reclaim.service"
+install -D -m 0644 "$script_dir/mypc-capacity-reclaim.timer" \
+  "$CIHOST_VERIFY_ROOT/etc/systemd/system/mypc-capacity-reclaim.timer"
 EOF
 chmod +x "$fixture/scripts/ops/systemd/sync-mypc-capacity-reclaim.sh"
 printf 'old script\n' > "$fixture/.zenoforge/build/pack/scripts/agent/systemd/mypc-build-capacity-reclaim.sh"
 printf 'unit\n' > "$fixture/.zenoforge/build/pack/scripts/agent/systemd/mypc-capacity-reclaim.service"
+printf 'capacity gate\n' > "$fixture/engine-source/systemd/build-capacity-gate.sh"
+printf 'timer\n' > "$fixture/host-ops/scripts/agent/systemd/mypc-capacity-reclaim.timer"
 git -C "$fixture" add .
 git -C "$fixture" commit -qm 'seed vendored pack host sync fixture'
 git -C "$fixture" switch -qc agent/pack-sync-fixture
@@ -68,6 +74,8 @@ selected_pack_sync="$(cd "$fixture" && land_direct_main_sync_script_paths mypc "
 
 eval "$(sed -n '/^cihost_sync_archive() {/,/^}/p' "$script_dir/land-direct-main.sh")"
 ZF_CIHOST_SYNC_ROOTS='scripts/agent/systemd scripts/ops/systemd'
+ZF_ENGINE_DIR="$fixture/engine-source"
+ZF_HOST_OPS_DIR="$fixture/host-ops"
 archive_tree="$fixture/archive"
 install_tree="$fixture/installed"
 mkdir -p "$archive_tree" "$install_tree"
@@ -80,14 +88,18 @@ grep -Fq 'scripts/ops/systemd/mypc-build-capacity-reclaim.sh' \
   < <(find "$archive_tree" -type f -printf '%P\n') || fail 'installer archive must stage the pack script beside itself'
 grep -Fq 'scripts/ops/systemd/mypc-capacity-reclaim.service' \
   < <(find "$archive_tree" -type f -printf '%P\n') || fail 'installer archive must stage unit templates beside itself'
+grep -Fq 'scripts/ops/systemd/mypc-capacity-reclaim.timer' \
+  < <(find "$archive_tree" -type f -printf '%P\n') || fail 'installer archive must include host-ops unit templates'
+grep -Fq 'scripts/ops/systemd/build-capacity-gate.sh' \
+  < <(find "$archive_tree" -type f -printf '%P\n') || fail 'installer archive must include engine helper sources'
 
 CIHOST_VERIFY_ROOT="$install_tree" bash "$archive_tree/$selected_pack_sync"
-CIHOST_VERIFY_ROOT="$install_tree" bash "$archive_tree/scripts/ops/systemd/verify-host-artifacts.sh" "$archive_tree"
+CIHOST_VERIFY_ROOT="$install_tree" bash "$archive_tree/scripts/ops/systemd/.land-direct-main-verify-host-artifacts.sh" "$archive_tree"
 cmp -s "$archive_tree/.zenoforge/build/pack/scripts/agent/systemd/mypc-build-capacity-reclaim.sh" \
   "$install_tree/usr/local/libexec/vecta/mypc-build-capacity-reclaim.sh" \
   || fail 'fixture merge must install the changed script byte-for-byte'
 printf 'drift\n' > "$install_tree/usr/local/libexec/vecta/mypc-build-capacity-reclaim.sh"
-if CIHOST_VERIFY_ROOT="$install_tree" bash "$archive_tree/scripts/ops/systemd/verify-host-artifacts.sh" "$archive_tree"; then
+if CIHOST_VERIFY_ROOT="$install_tree" bash "$archive_tree/scripts/ops/systemd/.land-direct-main-verify-host-artifacts.sh" "$archive_tree"; then
   fail 'post-install cmp must fail when the installed script drifts'
 fi
 

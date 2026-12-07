@@ -1,13 +1,28 @@
 land_direct_main_sync_script_paths() {
-  local stem="$1" landed_tree="$2" source_tree="$3" path name
+  local stem="$1" landed_tree="$2" source_tree="$3" path name candidate
   shift 3
-  local -a paths=()
+  local -a paths=() candidates=()
+  local -A selected=()
+  mapfile -t candidates < <(git ls-tree -r --name-only "$source_tree" -- ":(glob)**/sync-$stem-*.sh")
   for path in "$@"; do
     name="${path##*/}"
-    [[ "$name" == sync-"$stem"-*.sh && "$name" != *.test.sh ]] || continue
-    git cat-file -e "$landed_tree:$path" 2>/dev/null || continue
-    git cat-file -e "$source_tree:$path" 2>/dev/null || continue
-    paths+=("$path")
+    if [[ "$name" == sync-"$stem"-*.sh && "$name" != *.test.sh ]]; then
+      git cat-file -e "$landed_tree:$path" 2>/dev/null || continue
+      git cat-file -e "$source_tree:$path" 2>/dev/null || continue
+      [[ -z "${selected[$path]+x}" ]] || continue
+      selected[$path]=1
+      paths+=("$path")
+      continue
+    fi
+    for candidate in "${candidates[@]}"; do
+      name="${candidate##*/}"
+      [[ "$name" == sync-"$stem"-*.sh && "$name" != *.test.sh ]] || continue
+      git cat-file -e "$landed_tree:$candidate" 2>/dev/null || continue
+      git grep -F -q -- "${path##*/}" "$source_tree" -- "$candidate" || continue
+      [[ -z "${selected[$candidate]+x}" ]] || continue
+      selected[$candidate]=1
+      paths+=("$candidate")
+    done
   done
   if ((${#paths[@]} == 0)); then
     printf 'land-direct-main: no %s sync scripts selected from changed sources\n' "$stem" >&2

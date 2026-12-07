@@ -21,7 +21,7 @@ main_pr_merge_failure_reason() {
 # guard value is deliberately omitted so dry-run only exercises decisions.
 guarded_pr_merge() {
   local pr="$1" subject="$2" body="$3" match_head_commit="$4" body_file rc status
-  local head_ref identity touches_lessons pr_state reconcile_script agent_home manifest_failed=0 incident_guards_file incident_guards_path
+  local head_ref identity touches_lessons touches_host_artifacts pr_state reconcile_script agent_home manifest_failed=0 incident_guards_file incident_guards_path
   PR_MERGE_LOCK_FAILED=0
   if [ "$DRY_RUN" = "1" ]; then
     echo "[dry-run] gh pr merge $pr --repo $REPO --squash --delete-branch --subject <scrubbed-title> --body-file <fixed-body> --match-head-commit <omitted>" >&2
@@ -39,11 +39,11 @@ guarded_pr_merge() {
     incident_guards_path="${ZF_PACK_REL:-engine}/state/incident-guards.json"
   fi
   if ! identity="$(gh pr view "$pr" --repo "$REPO" --json headRefName,headRefOid,files,state,mergeCommit \
-    -q '[.headRefName, .headRefOid, any(.files[]; (.path | startswith("lessons/")) or .path == "'"$incident_guards_path"'" or (.path | startswith("'"${incident_guards_path%.json}.d/"'"))), .state, (.mergeCommit.oid // "")] | @tsv')"; then
+    -q '[.headRefName, .headRefOid, any(.files[]; (.path | startswith("lessons/")) or .path == "'"$incident_guards_path"'" or (.path | startswith("'"${incident_guards_path%.json}.d/"'"))), any(.files[]; (.path | startswith(".zenoforge/build/pack/scripts/agent/systemd/"))), .state, (.mergeCommit.oid // "")] | @tsv')"; then
     rm -f "$body_file"
     return 1
   fi
-  IFS=$'\t' read -r head_ref observed_head touches_lessons pr_state _ <<< "$identity"
+  IFS=$'\t' read -r head_ref observed_head touches_lessons touches_host_artifacts pr_state _ <<< "$identity"
   if [ -z "$head_ref" ] || [ "$observed_head" != "$match_head_commit" ]; then
     rm -f "$body_file"
     return 1
@@ -64,7 +64,7 @@ guarded_pr_merge() {
     worktree_lifecycle_manifest merged-pr-head "$head_ref" "$observed_head" \
       "pr=$pr;merge_sha=${PR_MERGE_COMMIT:-unavailable}" \
       || echo "guarded_pr_merge: merge landed but branch manifest could not be completed for PR #$pr" >&2
-    if [[ "$touches_lessons" == true ]]; then
+    if [[ "$touches_lessons" == true || "$touches_host_artifacts" == true ]]; then
       if [[ ! "${PR_MERGE_COMMIT:-}" =~ ^[0-9a-f]{40,64}$ ]]; then
         echo "guarded_pr_merge: PR #$pr merged but merge SHA is unavailable; reconciliation remains pending" >&2
         rm -f "$body_file"
@@ -93,7 +93,7 @@ guarded_pr_merge() {
         rc=0
       else
         status=$?
-        echo "guarded_pr_merge: PR #$pr merged as $PR_MERGE_COMMIT; lesson ID reconciliation pending (status=$status)" >&2
+        echo "guarded_pr_merge: PR #$pr merged as $PR_MERGE_COMMIT; post-merge artifact reconciliation pending (status=$status)" >&2
         rm -f "$body_file"
         return "$status"
       fi
