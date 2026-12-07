@@ -55,7 +55,8 @@ SH
 mkdir -p "$fixture/clones/auth1/tools"
 mv "$fixture/merge-pr.sh" "$fixture/clones/auth1/tools/merge-pr.sh"
 script="$fixture/clones/auth1/tools/merge-pr.sh"
-CFG="$(jq -c --arg script "$script" '.engine_batch_land={enabled:true,merge_script:$script}' "$A/config.json")"
+configured_repo=example-owner/engine-fixture
+CFG="$(jq -c --arg script "$script" --arg repo "$configured_repo" '.engine_batch_land={enabled:true,repo:$repo,merge_script:$script}' "$A/config.json")"
 
 # Knob off (the template has no such key): nothing is listed or merged.
 CFG_ON="$CFG"; CFG="$(jq -c . "$A/config.json")"; list_json; : > "$CALLS"
@@ -106,11 +107,11 @@ dups="$(sort "$CALLS" | uniq -d | tr '\n' ';')"
 [[ "$(sort -u "$CALLS" | wc -l)" == 6 ]] || fail "the racing passes did not reach 1, 3, 4, 5, 6 and 7 once each: $(tr '\n' ';' < "$CALLS")"
 grep -Fq 'engine batch land busy: pass skipped' "$LOG" || fail 'the second pass did not skip on the lock'
 ci_update_branch() { printf '%s\n' "$*" >> "$fixture/update.calls"; printf '%s\n' "${GH_REPO:-}" >> "$fixture/update.repos"; }
-list_json; : > "$fixture/update.calls"
+list_json; : > "$fixture/update.calls"; : > "$fixture/update.repos"; : > "$fixture/merge.repos"; : > "$fixture/merge.heads"
 GH_REPO=other/repo MERGE_STALE=1 engine_batch_land
 grep -Fxq "5 $(hd 5)" "$fixture/update.calls" || fail 'stale pin check bypassed branch-update admission'
-grep -Fxq 'ZenoWangzy/zenoforge' "$fixture/update.repos" || fail 'branch update used the inherited repository override'
-grep -Fxq 'ZenoWangzy/zenoforge' "$fixture/merge.repos" || fail 'merge helper used the inherited repository override'
+[[ "$(sort -u "$fixture/update.repos")" == "$configured_repo" ]] || fail 'branch update did not use the configured repository'
+[[ -s "$fixture/merge.repos" && "$(sort -u "$fixture/merge.repos")" == "$configured_repo" ]] || fail 'merge helper did not use the configured repository'
 grep -Fxq "5 $(hd 5)" "$fixture/merge.heads" || fail 'merge helper did not receive the listed PR head'
 # Control: without the lock the same race calls merge-pr twice per PR, so the check above is the lock's doing.
 list_json; : > "$CALLS"
