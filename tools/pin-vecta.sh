@@ -406,7 +406,7 @@ while IFS=$'\t' read -r ov_path ov_new n ov_base; do
 done < "$merged_rows"
 head_sha=$engine_sha
 
-# A unique root avoids reusing immutable engine-sync outputs on repeat builds.
+# engine-sync outputs are immutable, so a repeat build under the same id would otherwise silently reuse the prior tree.
 out_root=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-vecta-out.XXXXXXXX")
 printf 'pin-vecta: worktree=%s\npin-vecta: out=%s\npin-vecta: head=%s\n' \
   "$worktree" "$out_root" "$head_sha"
