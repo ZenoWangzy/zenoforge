@@ -29,6 +29,10 @@ owner_report_station_facts() {
   python3 "$OWNER_REPORT_COMPARE_PY" station "$(maintainer_health_mail_runtime_dir "$1")" "$2" "$1"
 }
 
+owner_report_node_health_notice() {
+  python3 "$OWNER_REPORT_COMPARE_PY" sample-notice "$(maintainer_health_mail_runtime_dir "$1")" "$2"
+}
+
 owner_report_compare() { # <facts> <home> <now> <repo_root> -> {lines,station_lines,causes}
   local maintainer_tz
   maintainer_tz="$(maintainer_timezone)" || return 1

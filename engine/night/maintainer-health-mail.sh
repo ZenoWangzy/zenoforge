@@ -573,12 +573,11 @@ maintainer_health_mail_report_day() { # <epoch> -> MM-DD, Beijing time
   TZ=Asia/Shanghai date -d "@$1" +%m-%d
 }
 
-# Scheduler runtime files (node-health) live in the checkout.
 maintainer_health_mail_runtime_dir() {
   local home="$1" user_home
   user_home="${home%/.zenoforge}"
   [ "$user_home" != "$home" ] || user_home="$home"
-  printf '%s\n' "${MAC_AUTOPILOT_RUNTIME_DIR:-${ZF_MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_ROOT:-$user_home/checkout}/.scratch-supervisor/autopi}}"
+  printf '%s/.scratch-supervisor/autopi\n' "${ZF_FACTORY_HOST_STATE_ROOT:-$user_home/checkout}"
 }
 
 # maintainer_health_mail_last_deploy
@@ -735,7 +734,7 @@ maintainer_health_mail_decision_facts() {
 # cannot read its source leaves null, and the renderer drops that figure.
 maintainer_health_mail_daily_facts() {
   local home="$1" ledger="$2" now="$3" repo_root="$4"
-  local start=$((now - 86400)) output deploy_at spend spend_prev merges quality decisions day reason stations facts compare flow flow_repo
+  local start=$((now - 86400)) output deploy_at spend spend_prev merges quality decisions day reason stations facts compare flow flow_repo node_health_notice
   output="$(maintainer_health_mail_ladder_facts "$home" "$now")" || output=null
   deploy_at="$(maintainer_health_mail_last_deploy)" || deploy_at=null
   [[ "$deploy_at" =~ ^[0-9]+$ ]] || deploy_at=null
@@ -746,11 +745,13 @@ maintainer_health_mail_daily_facts() {
   decisions="$(maintainer_health_mail_decision_facts "$ledger")" || decisions='{"items":[],"total":null,"incomplete":0}'
   day="$(maintainer_health_mail_report_day "$now")" || return 1
   reason="$(maintainer_health_mail_conclusion_facts "$output" "$quality")"
+  node_health_notice="$(owner_report_node_health_notice "$home" "$now")" || node_health_notice=""
   stations="$(owner_report_station_facts "$home" "$now")" || stations=null
-  facts="$(jq -cn --arg day "$day" --rawfile reason <(printf '%s' "$reason") --argjson now "$now" \
+  facts="$(jq -cn --arg day "$day" --rawfile reason <(printf '%s' "$reason") --arg node_health_notice "$node_health_notice" --argjson now "$now" \
     --argjson output "$output" --argjson deploy_at "$deploy_at" --argjson spend "$spend" --argjson spend_prev "$spend_prev" \
     --argjson merges "$merges" --argjson quality "$quality" --argjson decisions "$decisions" --argjson stations "$stations" --argjson issue_flow "$flow" \
     '{report_day:$day,conclusion:{reason:$reason},window:{end:$now},
+      node_health_notice:(if $node_health_notice == "" then null else $node_health_notice end),
       output:$output,last_deploy_at:$deploy_at,
       spend:{day:$spend,prev_day:$spend_prev},merges:$merges,quality:$quality,decisions:$decisions,stations:$stations,issue_flow:$issue_flow}')" || return 1
   # A failed comparison leaves the report without those lines, never with a guessed one.

@@ -80,31 +80,66 @@ flags_html="$(jq -r '.html' <<< "$flags_html")"
 ok 'the daily report reads marked decision-log entries from the supervisor file'
 
 # --- Stations -----------------------------------------------------------------------
-runtime="$tmp/runtime"
+runtime="$tmp/.scratch-supervisor/autopi"
 mkdir -p "$runtime"
-export MAC_AUTOPILOT_RUNTIME_DIR="$runtime"
+export MAC_AUTOPILOT_RUNTIME_DIR="$runtime" ZF_FACTORY_HOST_STATE_ROOT="$tmp"
+fallback_runtime="$(MAC_AUTOPILOT_RUNTIME_DIR=/legacy/.scratch-supervisor/autopi ZF_FACTORY_HOST_STATE_ROOT= \
+  ZF_REPO_DIR=/legacy/checkout MAC_AUTOPILOT_ROOT=/legacy maintainer_health_mail_runtime_dir "$home")"
+[[ "$fallback_runtime" == "$home/checkout/.scratch-supervisor/autopi" ]] || fail 'the owner mail runtime ignores inherited runtime paths and uses the Zenoforge checkout'
+factory_runtime="$(MAC_AUTOPILOT_RUNTIME_DIR=/legacy/.scratch-supervisor/autopi \
+  ZF_FACTORY_HOST_STATE_ROOT="$tmp/factory-state" ZF_REPO_DIR=/legacy/checkout MAC_AUTOPILOT_ROOT=/legacy \
+  maintainer_health_mail_runtime_dir "$home")"
+[[ "$factory_runtime" == "$tmp/factory-state/.scratch-supervisor/autopi" ]] || fail 'the owner mail runtime follows the configured Zenoforge state root over the inherited runtime path'
 jq -n --arg at "$(iso $((now - 3600)))" '{generated:$at, metrics:[
   {id:"implement.out_per_day",value:60,healthy:51,unhealthy:12,higher_is_better:true,status:"OK"},
   {id:"flow.merge_rate_per_hour",value:null,healthy:6.5,unhealthy:3.5,higher_is_better:true,status:"NO-DATA"},
   {id:"release.hours_waiting",value:30.04,healthy:4,unhealthy:12,higher_is_better:false,status:"UNHEALTHY"}]}' > "$runtime/node-health.json"
+[[ -z "$(owner_report_node_health_notice "$home" "$now")" ]] || fail 'a fresh node-health sample has no stale notice'
 jq -n --arg at "$(iso $((now - 300)))" '{at:$at, stations:{release:{status:"STALLED",stall_min:600}}}' > "$runtime/station-health.json"
 rows="$(owner_report_station_facts "$home" "$now")"
 [[ "$(jq -r '[.[].key] | join(",")' <<< "$rows")" == 'implement,release' ]] || fail 'a station without a figure is dropped, not shown as zero'
 [[ "$(jq -r '.[] | select(.key == "release") | .stall_hours == 10' <<< "$rows")" == true ]] || fail 'a stalled station carries its stall hours'
+jq -n --arg at "$(iso $((now - 7200)))" '{generated_at:$at}' > "$runtime/node-health.json"
+[[ -z "$(owner_report_node_health_notice "$home" "$now")" ]] || fail 'a sample exactly two hours old is not stale'
+jq -n --arg at "$(iso $((now - 7201)))" '{generated_at:$at}' > "$runtime/node-health.json"
+[[ "$(owner_report_node_health_notice "$home" "$now")" == "node-health sample is 2 hours 1 minute old ($runtime/node-health.json)" ]] \
+  || fail 'a sample just over two hours reports its age and path'
+unavailable_notice="node-health sample age is unavailable ($runtime/node-health.json)"
+rm "$runtime/node-health.json"
+[[ "$(owner_report_node_health_notice "$home" "$now")" == "$unavailable_notice" ]] || fail 'a missing node-health file reports unavailable age'
+unavailable_mail_facts="$(jq -cn --arg notice "$unavailable_notice" \
+  '{node_health_notice:$notice,conclusion:{reason:"今日没有特别变化"},decisions:{total:0,items:[],incomplete:0},output:{},spend:{},quality:{},compare:{}}')"
+unavailable_mail="$(maintainer_health_mail_build_body "$unavailable_mail_facts")"
+[[ "$(sed -n '1p' <<< "$unavailable_mail")" == "$unavailable_notice" ]] || fail 'unavailable sample age is the mail first line'
+maintainer_health_mail_output_contract "$unavailable_mail" "$now" >/dev/null || fail 'the unavailable sample notice passes the owner mail output contract'
+jq -n '{}' > "$runtime/node-health.json"
+[[ "$(owner_report_node_health_notice "$home" "$now")" == "$unavailable_notice" ]] || fail 'a missing node-health timestamp reports unavailable age'
+jq -n '{generated_at:"invalid"}' > "$runtime/node-health.json"
+[[ "$(owner_report_node_health_notice "$home" "$now")" == "$unavailable_notice" ]] || fail 'an invalid node-health timestamp reports unavailable age'
+jq -n --arg at "$(iso $((now + 300)))" '{generated_at:$at}' > "$runtime/node-health.json"
+[[ "$(owner_report_node_health_notice "$home" "$now")" == "$unavailable_notice" ]] || fail 'a future node-health timestamp reports unavailable age'
 stale_at="$(iso $((now - 30 * 3600)))"
 stale_label='2026年11月06日 19:10'
 jq -n --arg at "$stale_at" '{generated:$at, metrics:[
   {id:"implement.out_per_day",value:60,healthy:51,status:"OK"},
   {id:"ci.red_after_approve_pct",value:33,healthy:0,unhealthy:10,desc:"CI red after approve",status:"UNHEALTHY"}]}' \
   > "$runtime/node-health.json"
+stale_notice="$(owner_report_node_health_notice "$home" "$now")"
+expected_notice="node-health sample is 1 day 6 hours old ($runtime/node-health.json)"
+[[ "$stale_notice" == "$expected_notice" ]] || fail "a stale sample notice names its age and path: $stale_notice"
 stale_stations="$(ZF_HOME="$home" ZF_FACTORY_HOME="$home" AUTOPILOT_PAUSE_FILE="$home/PAUSE" owner_report_station_facts "$home" "$now")"
 [[ "$(jq -r '.[0].stale' <<< "$stale_stations")" == true ]] || fail 'an uncomputed stale station is marked stale'
 stale_compare="$(owner_report_compare "$(jq -cn --argjson stations "$stale_stations" '{stations:$stations}')" "$home" "$now" "")"
 stale_mail_facts="$(jq -cn --argjson compare "$stale_compare" \
-  '{conclusion:{reason:""},decisions:{total:0,items:[],incomplete:0},output:{},spend:{},quality:{},compare:$compare}')"
+  --arg notice "$stale_notice" '{node_health_notice:$notice,conclusion:{reason:"今日没有特别变化"},decisions:{total:0,items:[],incomplete:0},output:{},spend:{},quality:{},compare:$compare}')"
 stale_mail="$(maintainer_health_mail_build_body "$stale_mail_facts")"
 [[ "$stale_mail" == *"写代码：样本已过期，采样于 $stale_label，未列为今日值。"* \
   && "$stale_mail" != *'过去一天完成 60 次'* ]] || fail 'the owner mail marks stale station data and omits its old value'
+[[ "$(sed -n '1p' <<< "$stale_mail")" == "$expected_notice" ]] || fail 'the stale sample notice is the mail first line'
+maintainer_health_mail_output_contract "$stale_mail" "$now" >/dev/null || fail 'the stale sample notice passes the owner mail output contract'
+stale_html="$(jq -r '.html' <<< "$(maintainer_health_mail_build_html "$stale_mail_facts" "$stale_mail" "$home" "$(iso "$now")")")"
+[[ "$stale_html" == *"<p><strong>$expected_notice</strong></p><h1>工厂日报</h1>"* && \
+  "$(grep -Fc "$expected_notice" <<< "$stale_html")" == 1 ]] || fail 'the HTML mail leads with one stale sample notice'
 stale_anomalies="$(ZF_HOME="$home" ZF_FACTORY_HOME="$home" AUTOPILOT_PAUSE_FILE="$home/PAUSE" \
   maintainer_health_mail_current_anomalies "$home" "$now")"
 [[ "$stale_anomalies" == *"批准后持续集成又失败的比例（已过期样本，采样于 $stale_label）"* ]] \
@@ -326,7 +361,9 @@ if maintainer_health_mail_output_contract "$bad" "$now" >/dev/null; then fail 'a
 ok 'the longer report meets the output contract'
 
 # --- Backfill: only what can be re-derived -------------------------------------------
-export MAC_AUTOPILOT_RUNTIME_DIR="$tmp/bf-runtime"
+export ZF_FACTORY_HOST_STATE_ROOT="$tmp/bf-state"
+MAC_AUTOPILOT_RUNTIME_DIR="$ZF_FACTORY_HOST_STATE_ROOT/.scratch-supervisor/autopi"
+export MAC_AUTOPILOT_RUNTIME_DIR
 mkdir -p "$MAC_AUTOPILOT_RUNTIME_DIR" "$tmp/bf-home/night"
 anchor="$(epoch 2026-11-08T01:00:00Z)"
 python3 - "$MAC_AUTOPILOT_RUNTIME_DIR" "$anchor" <<'PY'
