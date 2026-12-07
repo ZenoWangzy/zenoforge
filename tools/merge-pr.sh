@@ -7,20 +7,41 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/merge-pr-bootstrap.sh"
 merge_pr_root() { git rev-parse --show-toplevel 2>/dev/null; }
 
 merge_pr_repo_from_origin() {
-  local origin="${1:-}" repo
-  case "$origin" in
-    *@*:*/*) repo="${origin#*:}" ;;
-    *://*/*) repo="${origin#*://}"; repo="${repo#*/}" ;;
-    *:*) repo="${origin#*:}" ;;
-    */*) repo="${origin#*/}" ;;
-    *) return 1 ;;
-  esac
-  repo="${repo%%\?*}"
-  repo="${repo%%\#*}"
+  local origin="${1:-}" owner repo
+  if [[ "$origin" =~ ^https://github\.com/([^/[:space:]?#]+)/([^/[:space:]?#]+)/?$ ]]; then
+    owner="${BASH_REMATCH[1]}"
+    repo="${BASH_REMATCH[2]}"
+  elif [[ "$origin" =~ ^ssh://([^/@:]+@)?github\.com(:[0-9]+)?/([^/[:space:]?#]+)/([^/[:space:]?#]+)/?$ ]]; then
+    owner="${BASH_REMATCH[3]}"
+    repo="${BASH_REMATCH[4]}"
+  elif [[ "$origin" =~ ^([^/@:]+@)?github\.com:([^/[:space:]?#]+)/([^/[:space:]?#]+)/?$ ]]; then
+    owner="${BASH_REMATCH[2]}"
+    repo="${BASH_REMATCH[3]}"
+  else
+    return 1
+  fi
   repo="${repo%.git}"
-  repo="${repo%/}"
-  [[ "$repo" =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]] || return 1
-  printf '%s\n' "$repo"
+  [[ "$owner/$repo" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ ]] || return 1
+  printf '%s/%s\n' "$owner" "$repo"
+}
+
+merge_pr_repo_choice() {
+  local pr="${1:-}" root origin selected_repo
+  [[ -n "${GH_REPO:-}" ]] && { printf '%s\n' "$GH_REPO"; return 0; }
+  if root="$(merge_pr_root)"; then
+    if git -C "$root" remote 2>/dev/null | grep -Fxq origin; then
+      origin="$(git -C "$root" remote get-url origin 2>/dev/null)" \
+        || origin="$(git -C "$root" config --get remote.origin.url 2>/dev/null)" \
+        || origin='<unreadable>'
+      if selected_repo="$(merge_pr_repo_from_origin "$origin")"; then
+        printf '%s\n' "$selected_repo"
+        return 0
+      fi
+      merge_pr_refuse "$pr" "origin '$origin' is not a supported github.com origin" 'set GH_REPO=owner/repo'
+      return 1
+    fi
+  fi
+  printf 'ZenoWangzy/zenoforge\n'
 }
 
 if ! source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/engine/land-admit.sh" 2>/dev/null; then
@@ -554,6 +575,8 @@ merge_pr_checks_valid() {
 # Head SHA: GraphQL first, REST pulls/<n> when GraphQL refuses (shared-account rate limit).
 merge_pr_head_sha() {
   local pr="$1" sha
+  local -x GH_REPO="${GH_REPO:-}"
+  GH_REPO="$(merge_pr_repo_choice "$pr")" || return 1
   sha="$(gh pr view "$pr" --json headRefOid 2>/dev/null | jq -er '.headRefOid | select(type == "string")' 2>/dev/null)" && [[ -n "$sha" ]] && { printf '%s\n' "$sha"; return 0; }
   sha="$(gh api "repos/{owner}/{repo}/pulls/$pr" -q .head.sha 2>/dev/null)" && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && printf '%s\n' "$sha"
 }
@@ -583,17 +606,10 @@ merge_pr_checks_rest() {
 
 merge_pr_checks_and_merge() {
   local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched zenoforge=false repo_name
-  local origin='' remote_repo=''
   local -x GH_REPO="${GH_REPO:-}"
   local -a override_names=() failed_names=() blocked_names=() overridden_names=()
   [[ $# -ge 1 && $# -le 2 && "$pr" =~ ^[0-9]+$ ]] || { printf 'usage: tools/merge-pr.sh <pr-number>\n' >&2; return 2; }
-  if [[ -z "$GH_REPO" ]]; then
-    if git rev-parse --show-toplevel >/dev/null 2>&1; then
-      origin="$(git remote get-url origin 2>/dev/null)" || origin=
-      remote_repo="$(merge_pr_repo_from_origin "$origin" 2>/dev/null)" || remote_repo=
-    fi
-    GH_REPO="${remote_repo:-ZenoWangzy/zenoforge}"
-  fi
+  GH_REPO="$(merge_pr_repo_choice "$pr")" || return 1
   printf 'merge-pr: using repository %s\n' "$GH_REPO" >&2
   repo_name="$(gh api "repos/{owner}/{repo}" 2>/dev/null | jq -er '.full_name | select(type == "string" and length > 0) | ascii_downcase' 2>/dev/null)" || { merge_pr_refuse "$pr" 'could not determine the merge repository'; return 1; }; [[ "$repo_name" == zenowangzy/zenoforge ]] && zenoforge=true || :
   # The merge pins the head the gate started with, not a re-read at merge time.
@@ -696,6 +712,7 @@ merge_pr_checks_and_merge() {
 
 merge_pr_gate() {
   local pr="$1" sha="$2" head_sha
+  local -x GH_REPO="${GH_REPO:-}"
   if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
     merge_pr_refuse "$pr" 'PR number must be numeric' 'pass the PR number: tools/merge-pr.sh <pr-number>'
     return 1
@@ -704,6 +721,7 @@ merge_pr_gate() {
     merge_pr_refuse "$pr" 'tested SHA is not a full commit ID' 'pass the 40-character SHA from git rev-parse HEAD'
     return 1
   fi
+  GH_REPO="$(merge_pr_repo_choice "$pr")" || return 1
   head_sha="$(merge_pr_head_sha "$pr")" || {
     merge_pr_refuse "$pr" 'could not read the PR head'
     return 1
