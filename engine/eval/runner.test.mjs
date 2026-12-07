@@ -474,7 +474,7 @@ test('the pin gate resumes all selected stages as one case set', () => {
       const cases = ['triage', 'end-to-end'].includes(stage) ? [{ id: `${stage}-case` }] : [];
       writeFileSync(join(casesDir, `${stage}.json`), JSON.stringify({ stage, cases }));
       for (const c of cases) {
-        selected.push({ stage, c });
+        selected.push({ stage, c: stage === 'end-to-end' ? { ...c, advisorContractProbe: true } : c });
         rows.push({ stage, caseId: c.id, run: 1, pass: true, failures: [],
           ...(stage === 'end-to-end' ? { advisorCalls: 1, advisorContractSha } : {}) });
       }
