@@ -119,7 +119,8 @@ done
 
 sync_factory() {
   local host="$1" factory="$2" host_root="$test_env_root/$1"
-  env HOME="$test_env_root/home" AGENT_HOME="$host_root" ZF_FACTORY_CONFIG_FILE="$host_root/factories.json" \
+  env HOME="$test_env_root/home" AGENT_HOME="$host_root" ZF_REPO=example-owner/engine-fixture \
+    ZF_FACTORY_CONFIG_FILE="$host_root/factories.json" \
     ZF_FACTORY_NAME="$factory" ZF_HOST_ID="$host" ZF_ENGINE_SYNC_SCRIPT="$engine_sync_script" \
     ZF_ENGINE_CHANNEL_REMOTE="$store" bash "$engine_sync_script" --converge >/dev/null
 }
