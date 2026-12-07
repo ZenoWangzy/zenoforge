@@ -342,7 +342,7 @@
 7	engine/mac-autopilot/merge_wait.py
 8	engine/mac-autopilot/models-shape.test.sh
 3	engine/mac-autopilot/needs-pr-lane.test.sh
-9	engine/mac-autopilot/no-change-repeat.test.sh
+8	engine/mac-autopilot/no-change-repeat.test.sh
 18	engine/mac-autopilot/no-finding-repair-route.test.sh
 75	engine/mac-autopilot/node_health.py
 116	engine/mac-autopilot/node_health.test.sh
@@ -375,7 +375,7 @@
 2	engine/mac-autopilot/review-input-incomplete.test.sh
 4	engine/mac-autopilot/review-inputs-copy.test.sh
 5	engine/mac-autopilot/review-verdict.test.sh
-2	engine/mac-autopilot/reviewer-fixes.test.sh
+1	engine/mac-autopilot/reviewer-fixes.test.sh
 2	engine/mac-autopilot/roi_collect.py
 3	engine/mac-autopilot/roi_ledger.py
 1	engine/mac-autopilot/roi_rollup.py
@@ -646,7 +646,7 @@
 2	engine/publish-preflight/unit-paths-check.test.sh
 1	engine/quarantine-tickets.test.sh
 50	engine/queue-order.test.sh
-8	engine/quick-land.test.sh
+7	engine/quick-land.test.sh
 2	engine/record-unit-result.sh
 6	engine/recut-glm-route.test.sh
 21	engine/recut-parent-state.test.sh
