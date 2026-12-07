@@ -1,9 +1,20 @@
 land_direct_main_sync_script_paths() {
-  local stem="$1" landed_tree="$2" source_tree="$3" path name candidate
+  local stem="$1" landed_tree="$2" source_tree="$3" path name candidate root
   shift 3
-  local -a paths=() candidates=()
+  local -a paths=() candidates=() scan_roots=() configured_roots=()
   local -A selected=()
-  mapfile -t candidates < <(git ls-tree -r --name-only "$source_tree" -- ":(glob)**/sync-$stem-*.sh")
+  read -ra configured_roots <<< "${ZF_CIHOST_SYNC_ROOTS:-}"
+  for root in ${configured_roots[@]+"${configured_roots[@]}"}; do
+    if git cat-file -e "$source_tree:$root" 2>/dev/null; then scan_roots+=("$root"); fi
+    if git cat-file -e "$source_tree:.zenoforge/build/pack/$root" 2>/dev/null; then
+      scan_roots+=(".zenoforge/build/pack/$root")
+    fi
+  done
+  if ((${#scan_roots[@]})); then
+    mapfile -t candidates < <(git ls-tree -r --name-only "$source_tree" -- "${scan_roots[@]}")
+  else
+    mapfile -t candidates < <(git ls-tree -r --name-only "$source_tree")
+  fi
   for path in "$@"; do
     name="${path##*/}"
     if [[ "$name" == sync-"$stem"-*.sh && "$name" != *.test.sh ]]; then

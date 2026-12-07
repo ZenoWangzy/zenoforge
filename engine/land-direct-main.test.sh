@@ -22,6 +22,7 @@ printf 'unit\n' > "$fixture/engine/systemd/cihost-alpha.service"
 printf 'source\n' > "$fixture/ops/host/agent.py"
 git -C "$fixture" add .
 git -C "$fixture" commit -qm 'seed host sync fixture'
+ZF_CIHOST_SYNC_ROOTS='engine/systemd ops/host scripts/ops/systemd'
 
 selected="$(cd "$fixture" && land_direct_main_sync_script_paths cihost HEAD HEAD \
   engine/systemd/sync-cihost-alpha.sh \
