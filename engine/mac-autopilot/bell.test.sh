@@ -363,19 +363,22 @@ batch_sha=cccccccccccccccccccccccccccccccccccccccc
 base_sha=dddddddddddddddddddddddddddddddddddddddd
 release_sha=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 export BELL_TEST_CI_RUNS="$tmp/ci-runs.json"
+export BELL_TEST_ENGINE_TEST_RUNS="$tmp/engine-tests-runs.json"
 export BELL_TEST_CANCELED="$tmp/canceled.log"
+printf '[]\n' > "$BELL_TEST_ENGINE_TEST_RUNS"
 cat > "$bin/gh" <<'SH'
 #!/usr/bin/env bash
 if [[ "$1 $2" == "run view" ]]; then
   [[ "$3" != "${BELL_TEST_VIEW_FAIL_RUN:-none}" ]] || exit 1
-  jq -c --argjson id "$3" --arg started "${BELL_TEST_STARTED_RUN:-}" \
+  jq -s -c --argjson id "$3" --arg started "${BELL_TEST_STARTED_RUN:-}" \
     --arg jobs_run "${BELL_TEST_JOBS_RUN:-}" --arg omit_jobs "${BELL_TEST_OMIT_JOBS_RUN:-}" \
     --argjson jobs "${BELL_TEST_JOBS_JSON:-[]}" \
-    '.[] | select(.databaseId==$id)
+    'add | .[] | select(.databaseId==$id)
      | .jobs=[{status:"queued"}]
      | if (.databaseId|tostring)==$jobs_run then .jobs=$jobs else . end
      | if (.databaseId|tostring)==$omit_jobs then del(.jobs) else . end
-     | if (.databaseId|tostring)==$started then .status="in_progress" else . end' "$BELL_TEST_CI_RUNS"
+     | if (.databaseId|tostring)==$started then .status="in_progress" else . end' \
+    "$BELL_TEST_CI_RUNS" "$BELL_TEST_ENGINE_TEST_RUNS"
   exit
 fi
 exit 2
@@ -399,8 +402,8 @@ ci_runs() {
     ]' > "$BELL_TEST_CI_RUNS"
   publish_ci_snapshot
 }
-publish_ci_snapshot() { # what the scheduler writes each tick; bell reads run lists only from it
-  ( source "$(dirname "$bell")/runtime-env.sh"; pr_run_snapshot_publish "$ci_autopi" "[]" "[]" "$(cat "$BELL_TEST_CI_RUNS")" "[]" "[]" "" )
+publish_ci_snapshot() {
+  ( source "$(dirname "$bell")/runtime-env.sh"; pr_run_snapshot_publish "$ci_autopi" "[]" "[]" "$(cat "$BELL_TEST_CI_RUNS")" "[]" "$(cat "$BELL_TEST_ENGINE_TEST_RUNS")" "[]" "" )
 }
 assert_no_cancellations() {
   if [[ -s "$BELL_TEST_CANCELED" ]]; then
@@ -502,6 +505,50 @@ rm "$BELL_TEST_CANCELED"
 unset BELL_TEST_TRAIN_DURING_SCAN
 rm -f "$ci_autopi/release-train.json"
 printf '%s\n' '{"units":[]}' > "$ci_autopi/units.json"
+
+printf '[]\n' > "$BELL_TEST_CI_RUNS"
+fresh_verdict_at="$(python3 - <<'PY'
+from datetime import datetime, timedelta, timezone
+print((datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+PY
+)"
+blind_verdict_at="$(python3 - <<'PY'
+from datetime import datetime, timedelta, timezone
+print((datetime.now(timezone.utc) - timedelta(minutes=61)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+PY
+)"
+engine_run_created_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+jq -cn --arg old "$old_sha" --arg newer "$batch_sha" --arg active "$base_sha" \
+  --arg verdict_at "$fresh_verdict_at" --arg created_at "$engine_run_created_at" \
+  '[
+    {databaseId:211,headSha:$old,status:"queued",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at},
+    {databaseId:212,headSha:$newer,status:"pending",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at},
+    {databaseId:213,headSha:$active,status:"in_progress",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at},
+    {databaseId:214,headSha:$old,status:"completed",conclusion:"success",event:"push",createdAt:$verdict_at,updatedAt:$verdict_at}
+  ]' > "$BELL_TEST_ENGINE_TEST_RUNS"
+publish_ci_snapshot
+rm -f "$BELL_TEST_CANCELED"
+bash "$bell"
+[[ "$(cat "$BELL_TEST_CANCELED")" == 211 ]] || { echo 'bell.test.sh: a recent main verdict did not coalesce the replaced engine-tests queue item' >&2; exit 1; }
+jq -e 'any(.main_runs["engine-tests"][]; .databaseId==212 and .status=="pending")
+  and any(.main_runs["engine-tests"][]; .databaseId==213 and .status=="in_progress")' \
+  "$ci_autopi/pr-run-snapshot.json" >/dev/null
+jq -cn --arg old "$old_sha" --arg newer "$batch_sha" --arg active "$base_sha" \
+  --arg verdict_at "$blind_verdict_at" --arg created_at "$engine_run_created_at" \
+  '[
+    {databaseId:201,headSha:$old,status:"queued",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at},
+    {databaseId:202,headSha:$newer,status:"pending",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at},
+    {databaseId:203,headSha:$old,status:"completed",conclusion:"success",event:"push",createdAt:$verdict_at,updatedAt:$verdict_at},
+    {databaseId:204,headSha:$active,status:"in_progress",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at}
+  ]' > "$BELL_TEST_ENGINE_TEST_RUNS"
+publish_ci_snapshot
+rm -f "$BELL_TEST_CANCELED"
+bash "$bell"
+assert_no_cancellations
+jq -e 'any(.main_runs["engine-tests"][]; .databaseId==201 and .status=="queued")
+  and any(.main_runs["engine-tests"][]; .databaseId==202 and .status=="pending")
+  and any(.main_runs["engine-tests"][]; .databaseId==204 and .status=="in_progress")' \
+  "$ci_autopi/pr-run-snapshot.json" >/dev/null
 
 # A configured run-release state ledger provides real candidate identity.
 export AGENT_HOME="$tmp/release-agent"

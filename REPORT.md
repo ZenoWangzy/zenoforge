@@ -1,0 +1,82 @@
+# Main engine-tests 盲区复盘
+
+## 原始观测
+
+告警记录：2026-12-07 10:56:22Z，main 连续 140 分钟没有完成的 engine-tests verdict，期间两个较新的 run 被取消。手动派发的 run 是 [47805177767](https://github.com/ZenoWangzy/zenoforge/actions/runs/47805177767)，head 为 `7d0ddf9ea92006b38fc24116ea022593c6de4f31`。
+
+| Run | 事件 | 创建时间 UTC | head SHA | 最终状态 | 更新或取消时间 UTC | Jobs |
+| --- | --- | --- | --- | --- | --- | --- |
+| [47781790659](https://github.com/ZenoWangzy/zenoforge/actions/runs/47781790659) | push | 08:35:36 | `0d7aeefc158cba262acdc4d13f7fb84cfc3dbff6` | success | 11:12:40 | 已运行 suite shards，最后的 ratchet job 于 11:12 完成 |
+| [47789224642](https://github.com/ZenoWangzy/zenoforge/actions/runs/47789224642) | push | 09:22:05 | `a2c8544e54706aa10d183b684b6b1888cf57d9a2` | cancelled | 10:06:32 | 空 |
+| [47796761217](https://github.com/ZenoWangzy/zenoforge/actions/runs/47796761217) | push | 10:06:31 | `de302dd883f07afd7bf2d2fb21ccbb4cdd06038a` | cancelled | 10:52:25 | 空 |
+| [47804429691](https://github.com/ZenoWangzy/zenoforge/actions/runs/47804429691) | push | 10:52:24 | `7d0ddf9ea92006b38fc24116ea022593c6de4f31` | pending | 10:52:25 | 未开始 |
+| [47805177767](https://github.com/ZenoWangzy/zenoforge/actions/runs/47805177767) | workflow_dispatch | 10:57:00 | `7d0ddf9ea92006b38fc24116ea022593c6de4f31` | 11:24:38 仍 queued | — | 尚未开始 |
+
+两个取消时间分别紧跟下一个 main push run 的创建时间一秒。两个被取消的 run 都没有 jobs。它们在对应提交上的 workflow 定义均按 `github.ref` 共用 main push 并发组，且 push 的 `cancel-in-progress` 为 `false`。
+
+原先已经运行的 [47781790659](https://github.com/ZenoWangzy/zenoforge/actions/runs/47781790659) 最终于 11:12:40Z 成功，多个 suite shard 已执行；因此在告警后继续等待了约 16 分钟才有 main push verdict。手动派发的 [47805177767](https://github.com/ZenoWangzy/zenoforge/actions/runs/47805177767) 在 11:24:38Z 仍处于 queued，未提供新的 verdict。
+
+## 编辑前核对的取消路径
+
+以下调用在修改任何实现文件前完成核对。
+
+1. `.github/workflows/engine-tests.yml` 的 workflow 并发组把所有 main push 放在同一个 ref 组。GitHub 默认只保留一个 pending run；新 run 到来时会替换旧 pending run。这个路径与两个取消 run 的时间、事件、空 jobs 和对应 workflow 定义吻合。Push 不会取消正在运行的 run，因为 `cancel-in-progress` 只对 pull request 为真。
+2. `engine/mac-autopilot/bell.sh` 的 S12 superseder 通过 `engine/night/main-ci-recovery.sh cancel-run` 取消旧的 main 队列项。当前只读 `.main_runs["CI"]` 和 `.main_runs["Pipeline suites"]`，不处理 engine-tests，因此它不是本次两条 engine-tests run 的取消者。
+3. `engine/mac-autopilot/scheduler.d/ci-status.sh:cancel_branch_runs` 只选 `event == pull_request` 的 run。它由分支引用变更、分支单元清理和合并前红测路径调用。
+4. `engine/mac-autopilot/scheduler.d/ci-status.sh:ci_cancel_run_once` 由未批准 PR 延迟、PR runner 优先级和 PR WIP 准入调用。它处理 PR run。
+5. `engine/night/main-ci-recovery.sh:main_ci_cancel_closed_pr_runs` 只取消不再关联开放 PR 的 pull-request runs。其低层调用是 `main_ci_cancel_run`。`cancel-closed-pr-runs` 在源码中的 runtime 调用方未找到；只找到测试调用。
+6. `engine/night/main-ci-recovery.sh` 的 `main_ci_cancel_run` 通过 `guarded_write gh run cancel` 发起取消。该文件注释列出 scheduler、bell、zombie-watch 三类调用者；在 `origin/main` 的源码中，bell 和 `ci-status.sh` 有直接 `cancel-run` 调用，未找到 zombie-watch 的直接调用。
+7. `tools/merge-pr.sh:merge_pr_cancel_ci` 是另一个直接 `gh run cancel` 调用。它在合并后按 PR head SHA 取消未完成的 run，不选 main push run。
+8. `git grep -n 'cancel-in-progress\|run cancel\|supersede' origin/main` 中与取消相关的可执行入口为上述 workflow、bell S12、`ci-status.sh`、`main-ci-recovery.sh` 和 `tools/merge-pr.sh`。其余匹配为测试、文档或无关的 supersede 业务词。
+
+因此，取消这两条 run 的是 GitHub ref 并发组默认的 pending-run 替换行为。不是 `cancel-in-progress` 主动取消正在运行的 run，也不是 `gh run cancel` 调用。
+
+## prior-art
+
+### Classic variant
+
+这是带有持续新输入的 debounce starvation：共享 ref 组只有一个 pending 槽，新 push 反复替换尚未开始的 run。区分信号是取消没有 jobs，且取消时间紧随下一条 push。
+
+### Experts
+
+- [GitHub Actions concurrency 文档](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)：默认并发组只保留一个 pending run，新 run 会替换旧 pending run。
+- [Lodash debounce 文档](https://lodash.com/docs/4.17.15#debounce)：`maxWait` 给持续调用下的延迟设置上限。该地址目前重定向到新版文档，该文档仍保留此参数的定义。
+- [ADR 0070](docs/adr/0070-issue-2992-coalesce-main-engine-tests.md)：当前 main engine-tests ref 级 coalescing 决策及其不得取消正在运行 run 的约束。
+
+### Mental model
+
+main 的完成 verdict 是反馈传感器。只保留最新 pending run 会压缩正常的短期 push burst，但若传感器超过 60 分钟没有新 verdict，继续替换唯一等待项会让反馈一直缺席。60 分钟后至少保留一个可完成的 main run；HEAD-WATCH 告警继续提示异常。
+
+### Mature solutions
+
+- 采用 GitHub 提供的 per-SHA 并发组，避免平台在 pending 槽中无条件替换 main push run。
+- 采用 Lodash `maxWait` 的行为形状：有近期完成 verdict 时允许 superseder 合并旧 pending run；缺少 60 分钟内完成的 verdict 时保留 main engine-tests 队列。
+- 不采用 GitHub `queue: max` 作为单独保护。该队列最多保留 100 个 pending run，满队列仍会取消新 run。
+
+### Community practice
+
+使用 [GitHub per-SHA 并发组](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) 加仓库现有的 S12 superseder。Superseder 依据最近完成 verdict 和可验证的 run 状态决定是否合并等待项。
+
+### Decision
+
+把 main engine-tests push 改为 per-SHA workflow group。把 `engine-tests` 主线 run 列表加入 scheduler 快照。S12 在最近完成的成功或失败 verdict 已超过 60 分钟时，不取消任何 main engine-tests run；在 60 分钟内仍可取消被更新 pending push 取代的祖先 run。PR 与候选 dispatch 仍按各自身份分组。增加覆盖盲区超过 60 分钟且有新 push 的行为测试。
+
+## 根因与保护
+
+根因是 GitHub ref concurrency 默认只保留一个 pending run。它没有检查 main 最近是否有完成 verdict。把 `cancel-in-progress` 设为 false 只能保护已开始执行的 run，不能保护唯一 pending run。
+
+保护由 per-SHA workflow 组和 60 分钟 max-wait superseder 共同提供。自动 superseder 只在存在近期完成 verdict 时合并旧等待项；超过 60 分钟时保留队列。HEAD-WATCH 的 MAIN-CI-BLIND 告警作为后备信号保留。
+
+## 验证记录
+
+| 检查 | RC | 结果 |
+| --- | --- | --- |
+| `gh run view 47805177767 --json status,conclusion,createdAt,updatedAt,headSha,url` | 0 | 截至 11:24:38Z 仍 queued；每 5 分钟持续观察，最长 60 分钟 |
+| `bash -n engine/mac-autopilot/bell.sh engine/mac-autopilot/runtime-env.sh engine/mac-autopilot/scheduler.d/health-release.sh engine/mac-autopilot/bell.test.sh engine/mac-autopilot/bell-drift-sigs.test.sh engine/pr-ci-gate-paths.test.sh` | 0 | shell 语法检查通过 |
+| `node --check engine/pr-engine-suites.test.mjs` | 0 | JavaScript 语法检查通过 |
+| `node tools/comment-ratchet.mjs --proof origin/main` | 0 | `comment-only: ok` |
+| `git diff --check` | 0 | 通过 |
+| `bash tools/size-ratchet.sh` | 0 | `size-ratchet ok` |
+| 本地测试套件 | 未运行 | 按任务要求由 PR CI 执行测试 |
+
+待 run 47805177767 结束后，若结论为红，补上每个失败测试文件及日志中的首个 assertion。PR URL、最终 head SHA 和 PR CI 每项 test rc 在交付前补齐。
