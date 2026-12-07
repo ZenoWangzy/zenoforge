@@ -194,13 +194,27 @@ release_station_postsubmit_verdict() {
   fi
 }
 
+release_station_verdict_worker_count() {
+  local workers="${ZF_RELEASE_STATION_VERDICT_WORKERS:-1}"
+  if [[ "$workers" =~ ^0*([1-9][0-9]*)$ ]]; then
+    workers="${BASH_REMATCH[1]}"
+    if [[ "${#workers}" -gt 1 ]] || (( workers > 4 )); then workers=4; fi
+  else
+    workers=1
+  fi
+  printf '%s\n' "$workers"
+}
+
 release_station_candidate() {
   local repo_dir="$1" deployed="$2" commits sha status cache_file='' cache_json='{}' pruned_cache
-  local verdict verdict_file
+  local workers index i verdict verdict_file
   local -A cached_verdicts=()
+  local -a commit_list=() batch_shas=() batch_files=() batch_pids=() batch_statuses=() batch_verdicts=()
   [[ "$deployed" =~ ^[0-9a-f]{40}$ ]] || return 2
   git -C "$repo_dir" merge-base --is-ancestor "$deployed" refs/remotes/origin/main || return 2
   commits="$(git -C "$repo_dir" rev-list --first-parent "$deployed..refs/remotes/origin/main")" || return 2
+  workers="$(release_station_verdict_worker_count)" || return 2
+  if [[ -n "$commits" ]]; then mapfile -t commit_list <<< "$commits"; fi
   if cache_file="$(release_station_verdict_cache_file 2>/dev/null)"; then
     cache_json="$(release_station_verdict_cache_load "$cache_file")" || return 2
   fi
@@ -213,35 +227,72 @@ release_station_candidate() {
   done < <(jq -r 'to_entries[] | [.key,.value] | @tsv' <<< "$cache_json")
   cache_json="$pruned_cache"
   release_station_verdict_cache_write "$cache_file" "$cache_json" || return 2
-  while IFS= read -r sha; do
-    [[ -n "$sha" ]] || continue
-    if [[ -n "${cached_verdicts[$sha]+present}" ]]; then
-      [[ "${cached_verdicts[$sha]}" == green ]] || continue
-      printf '%s\n' "$sha"
-      return 0
-    fi
-    verdict_file="$(mktemp "${TMPDIR:-/tmp}/zenoforge-release-station.XXXXXX")" || return 2
-    if release_station_postsubmit_verdict "$sha" >"$verdict_file"; then
-      verdict="$(<"$verdict_file")"
-      rm -f -- "$verdict_file"
+  index=0
+  while (( index < ${#commit_list[@]} )); do
+    batch_shas=()
+    batch_files=()
+    batch_pids=()
+    batch_statuses=()
+    batch_verdicts=()
+    while (( index < ${#commit_list[@]} && ${#batch_shas[@]} < workers )); do
+      sha="${commit_list[$index]}"
+      if [[ -n "${cached_verdicts[$sha]+present}" ]]; then
+        if [[ "${cached_verdicts[$sha]}" == green ]]; then
+          if ((${#batch_shas[@]} == 0)); then
+            printf '%s\n' "$sha"
+            return 0
+          fi
+          break
+        fi
+        index=$((index + 1))
+        continue
+      fi
+      batch_shas+=("$sha")
+      index=$((index + 1))
+    done
+    ((${#batch_shas[@]} > 0)) || continue
+    for sha in "${batch_shas[@]}"; do
+      verdict_file="$(mktemp "${TMPDIR:-/tmp}/zenoforge-release-station.XXXXXX")" || {
+        for verdict_file in "${batch_files[@]}"; do rm -- "$verdict_file" 2>/dev/null || :; done
+        return 2
+      }
+      batch_files+=("$verdict_file")
+    done
+    for i in "${!batch_shas[@]}"; do
+      release_station_postsubmit_verdict "${batch_shas[$i]}" >"${batch_files[$i]}" &
+      batch_pids+=("$!")
+    done
+    for i in "${!batch_pids[@]}"; do
+      if wait "${batch_pids[$i]}"; then
+        batch_statuses+=(0)
+      else
+        status=$?
+        batch_statuses+=("$status")
+      fi
+      batch_verdicts+=("$(<"${batch_files[$i]}")")
+      rm -- "${batch_files[$i]}" 2>/dev/null || :
+    done
+    for i in "${!batch_shas[@]}"; do
+      [[ "${batch_statuses[$i]}" == 0 ]] || continue
+      verdict="${batch_verdicts[$i]}"
       case "$verdict" in
         green|red) ;;
-        *) return 2 ;;
+        *) batch_statuses[$i]=2; continue ;;
       esac
+      sha="${batch_shas[$i]}"
       cache_json="$(release_station_verdict_cache_add "$cache_json" "$sha" "$verdict")" || return 2
       cached_verdicts["$sha"]="$verdict"
-      release_station_verdict_cache_write "$cache_file" "$cache_json" || return 2
+    done
+    release_station_verdict_cache_write "$cache_file" "$cache_json" || return 2
+    for i in "${!batch_shas[@]}"; do
+      [[ "${batch_statuses[$i]}" == 0 ]] || return 2
+      verdict="${batch_verdicts[$i]}"
       if [[ "$verdict" == green ]]; then
-        printf '%s\n' "$sha"
+        printf '%s\n' "${batch_shas[$i]}"
         return 0
       fi
-    else
-      status=$?
-      rm -f -- "$verdict_file"
-      release_station_verdict_cache_write "$cache_file" "$cache_json" || return 2
-      return 2
-    fi
-  done <<< "$commits"
+    done
+  done
 }
 
 release_station_write_record() {

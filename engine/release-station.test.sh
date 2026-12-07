@@ -23,9 +23,12 @@ other="$(commit other-branch)"
 green_shas="$older_green $newer_green"
 unreadable_sha=""
 pending_sha=""
-postsubmit_calls=0
+postsubmit_call_log="$test_env_root/release-station/postsubmit-calls"
+postsubmit_reader_log="$test_env_root/release-station/postsubmit-readers"
+: > "$postsubmit_call_log"
+: > "$postsubmit_reader_log"
 ci_main_postsubmit_green_for_sha() {
-  postsubmit_calls=$((postsubmit_calls + 1))
+  printf '%s\n' "$1" >> "$postsubmit_call_log"
   [[ "$1" != "$unreadable_sha" ]] || return 2
   [[ "$1" != "$pending_sha" ]] || return 3
   [[ " $green_shas " == *" $1 "* ]]
@@ -34,16 +37,17 @@ fail() { printf 'not ok - %s\n' "$*" >&2; exit 1; }
 
 verdict_cache="$(release_station_verdict_cache_file)"
 printf '%s\n' '{}' > "$verdict_cache"
+ZF_RELEASE_STATION_VERDICT_WORKERS=2
 
 if release_station_candidate "$repo_dir" "$other" >/dev/null 2>&1; then
   fail 'a deployment outside main history must not produce a candidate'
 fi
 [[ "$(release_station_candidate "$repo_dir" "$deployed")" == "$newer_green" ]] \
   || fail 'selects the newest green main commit after the deployed commit'
-cached_calls="$postsubmit_calls"
+cached_calls="$(wc -l < "$postsubmit_call_log")"
 [[ "$(release_station_candidate "$repo_dir" "$deployed")" == "$newer_green" ]] \
   || fail 'reuses the newest cached green verdict'
-[[ "$postsubmit_calls" == "$cached_calls" ]] || fail 'does not reread cached verdicts'
+[[ "$(wc -l < "$postsubmit_call_log")" == "$cached_calls" ]] || fail 'does not reread cached verdicts'
 printf '%s\n' '{}' > "$verdict_cache"
 green_shas="$deployed"
 [[ -z "$(release_station_candidate "$repo_dir" "$deployed")" ]] \
@@ -66,13 +70,12 @@ pending_sha=""
 green_shas="$tip"
 [[ "$(release_station_candidate "$repo_dir" "$deployed")" == "$tip" ]] \
   || fail 'selects a pending commit once it becomes green'
+unset ZF_RELEASE_STATION_VERDICT_WORKERS
 
 postsubmit_detail_mode=red
-postsubmit_reader_calls=0
-postsubmit_job_calls=0
 ci_main_postsubmit_run_history_for_sha() {
   local sha="$1" run_status=completed run_conclusion=success
-  postsubmit_reader_calls=$((postsubmit_reader_calls + 1))
+  printf '%s\n' "$sha" >> "$postsubmit_reader_log"
   [[ "$postsubmit_detail_mode" == pending ]] && run_status=in_progress
   [[ "$postsubmit_detail_mode" == red ]] && run_conclusion=failure
   case "$postsubmit_detail_mode" in
@@ -83,7 +86,6 @@ ci_main_postsubmit_run_history_for_sha() {
   esac
 }
 ci_main_postsubmit_job_for_run() {
-  postsubmit_job_calls=$((postsubmit_job_calls + 1))
   case "$postsubmit_detail_mode" in
     red) printf '%s\n' '{"status":"completed","conclusion":"failure"}' ;;
     green) printf '%s\n' '{"status":"completed","conclusion":"success"}' ;;
@@ -92,17 +94,19 @@ ci_main_postsubmit_job_for_run() {
   esac
 }
 printf '%s\n' '{}' > "$verdict_cache"
+: > "$postsubmit_reader_log"
 green_shas=""
 if release_station_candidate "$repo_dir" "$deployed" >/dev/null; then :; else
   fail 'completed red verdicts do not produce a candidate'
 fi
-red_reader_calls="$postsubmit_reader_calls"
+red_reader_calls="$(wc -l < "$postsubmit_reader_log")"
 if release_station_candidate "$repo_dir" "$deployed" >/dev/null; then :; else
   fail 'cached red verdicts do not produce a candidate'
 fi
-[[ "$postsubmit_reader_calls" == "$red_reader_calls" ]] || fail 'does not reread cached red verdicts'
+[[ "$(wc -l < "$postsubmit_reader_log")" == "$red_reader_calls" ]] || fail 'does not reread cached red verdicts'
 [[ "$(jq 'length' "$verdict_cache")" == 3 ]] || fail 'caches completed red verdicts'
 printf '%s\n' '{}' > "$verdict_cache"
+: > "$postsubmit_reader_log"
 postsubmit_detail_mode=pending
 if release_station_candidate "$repo_dir" "$deployed" >/dev/null; then
   fail 'a detailed pending verdict must block older green commits'
@@ -116,13 +120,13 @@ git -C "$repo_dir" checkout -q --detach "$tip"
 advanced="$(commit advanced)"
 git -C "$repo_dir" update-ref refs/remotes/origin/main "$advanced"
 jq -n --arg stale "$other" --arg sha "$tip" '{($stale):"green",($sha):"green"}' > "$verdict_cache"
-postsubmit_reader_calls=0
+: > "$postsubmit_reader_log"
 candidate_output="$test_env_root/release-station/candidate"
 release_station_candidate "$repo_dir" "$deployed" >"$candidate_output" \
   || fail 'selects the new main tip'
 [[ "$(<"$candidate_output")" == "$advanced" ]] \
   || fail 'selects the new main tip'
-[[ "$postsubmit_reader_calls" == 1 ]] || fail 'scans only the new main SHA'
+[[ "$(wc -l < "$postsubmit_reader_log")" == 1 ]] || fail 'scans only the new main SHA'
 jq -e --arg sha "$other" 'has($sha) | not' "$verdict_cache" >/dev/null \
   || fail 'prunes verdicts outside the deployed-to-main range'
 unset -f ci_main_postsubmit_run_history_for_sha ci_main_postsubmit_job_for_run
@@ -263,5 +267,76 @@ printf '%s\n' '{"release":{"infraWorkflowRepository":"example-org/example-infra"
 config_status=0
 release_station_configure || config_status=$?
 [[ "$config_status" == 2 ]] || fail 'a partial release configuration must not fall back to the ticket selector'
+
+export AGENT_HOME="$test_env_root/release-station/batch-state"
+mkdir -p "$AGENT_HOME"
+verdict_cache="$(release_station_verdict_cache_file)"
+git -C "$repo_dir" checkout -q --detach "$advanced"
+batch_two="$(commit batch-two)"
+batch_three="$(commit batch-three)"
+batch_four="$(commit batch-four)"
+batch_five="$(commit batch-five)"
+git -C "$repo_dir" update-ref refs/remotes/origin/main "$batch_five"
+batch_fixture="$test_env_root/release-station/workers"
+mkdir -p "$batch_fixture"
+worker_lock="$batch_fixture/lock"
+worker_active_file="$batch_fixture/active"
+worker_max_file="$batch_fixture/max-active"
+batch_green_shas=""
+worker_tracker_enter() {
+  local active max
+  until mkdir "$worker_lock" 2>/dev/null; do sleep 0.001; done
+  active="$(<"$worker_active_file")"
+  active=$((active + 1))
+  printf '%s\n' "$active" > "$worker_active_file"
+  max="$(<"$worker_max_file")"
+  if (( active > max )); then printf '%s\n' "$active" > "$worker_max_file"; fi
+  rmdir "$worker_lock"
+}
+worker_tracker_leave() {
+  local active
+  until mkdir "$worker_lock" 2>/dev/null; do sleep 0.001; done
+  active="$(<"$worker_active_file")"
+  printf '%s\n' "$((active - 1))" > "$worker_active_file"
+  rmdir "$worker_lock"
+}
+ci_main_postsubmit_green_for_sha() {
+  worker_tracker_enter
+  sleep 0.05
+  worker_tracker_leave
+  [[ " $batch_green_shas " == *" $1 "* ]]
+}
+check_batch_workers() {
+  local setting="$1" expected="$2" output
+  printf '%s\n' '{}' > "$verdict_cache"
+  printf '0\n' > "$worker_active_file"
+  printf '0\n' > "$worker_max_file"
+  if [[ "$setting" == unset ]]; then
+    unset ZF_RELEASE_STATION_VERDICT_WORKERS
+  else
+    ZF_RELEASE_STATION_VERDICT_WORKERS="$setting"
+  fi
+  if output="$(release_station_candidate "$repo_dir" "$tip")"; then :; else
+    fail "worker count $setting could not read completed red verdicts"
+  fi
+  [[ -z "$output" ]] || fail "worker count $setting selected a red commit"
+  [[ "$(<"$worker_max_file")" == "$expected" ]] \
+    || fail "worker count $setting reached $(<"$worker_max_file") active reads, want $expected"
+  [[ "$(jq 'length' "$verdict_cache")" == 5 ]] \
+    || fail "worker count $setting did not cache each completed red verdict"
+}
+check_batch_workers unset 1
+check_batch_workers invalid 1
+check_batch_workers 2 2
+check_batch_workers 99 4
+cached_batch_calls="$(jq 'length' "$verdict_cache")"
+printf '0\n' > "$worker_max_file"
+if output="$(release_station_candidate "$repo_dir" "$tip")"; then :; else
+  fail 'cached completed red verdicts could not be read'
+fi
+[[ -z "$output" ]] || fail 'cached red verdicts selected a candidate'
+[[ "$(jq 'length' "$verdict_cache")" == "$cached_batch_calls" && "$(<"$worker_max_file")" == 0 ]] \
+  || fail 'cached worker verdicts caused another Postsubmit read'
+unset ZF_RELEASE_STATION_VERDICT_WORKERS
 
 echo 'ok - release station selects and dispatches one newer green main commit'

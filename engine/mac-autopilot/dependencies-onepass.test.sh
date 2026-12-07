@@ -213,7 +213,6 @@ expected="$script_dir/dependencies-onepass.expected"
 if [[ "${DEP_ONEPASS_WRITE_EXPECTED:-}" == 1 ]]; then printf '%s\n' "$out" > "$expected"; echo "wrote $expected"; exit 0; fi
 printf '%s\n' "$out" > "$fixture/actual"
 cmp -s "$fixture/actual" "$expected" || { diff "$expected" "$fixture/actual" | head -40 >&2; fail 'ledger, log or gh calls differ from the row-by-row version'; }
-# ---- tracker blockers (queue rows 151 + 152 family: a tracker is delivered when its children are; a child never waits on its own parent) ----
 # The asserts below read the ledger and the log only, so they sit after the snapshot comparison and leave the expected file alone.
 tracker_fixture() { # edits: 9511 waits on tracker 9510 (real_wait latched); 9514 on its own parent 9512; 9540 on tracker 9530 with a live child
   local -a rows=()
