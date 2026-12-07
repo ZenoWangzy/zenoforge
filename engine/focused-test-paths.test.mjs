@@ -109,6 +109,19 @@ test('changing an engine test selects the audit selection guard', () => {
   }
 });
 
+test('schema changes select the strict structured-output audit', () => {
+  const audit = 'engine/output-schemas-strict.test.mjs';
+  const tracked = new Set([audit]);
+  assert.ok(AUDIT_TESTS.get('engine/*.schema.json')?.includes(audit));
+  assert.ok(AUDIT_TESTS.get('engine/**/*.schema.json')?.includes(audit));
+  for (const path of [
+    'engine/root.schema.json',
+    'engine/prompts/advisor.schema.json',
+    'engine/mac-autopilot/supply-cut.schema.json',
+  ]) assert.ok(focusedTestPaths([path], tracked).includes(audit), `${path} did not select ${audit}`);
+  assert.ok(focusedTestPaths([audit], tracked).includes(audit), 'editing the audit did not select it');
+});
+
 test('tracked engine audit globs have focused selection rules', () => {
   const root = new URL('../', import.meta.url);
   const suites = execFileSync('git', ['ls-files', '-z', '--', 'engine/*.test.sh', 'engine/*.test.mjs', 'engine/*.test.py'], {
@@ -179,6 +192,11 @@ test('maps retro admission and skill evaluation inputs to their changed suites',
     ['engine/comms-format.sh', 'engine/night/maintainer-health-mail-output-contract.test.sh'],
     ['engine/rule-lane.sh', 'engine/rule-lane.test.sh'],
     ['engine/related-tests.d/retro-candidate-admission.json', 'engine/focused-test-paths.test.mjs'],
+    ['engine/related-tests.d/advisor-verdicts.json', 'engine/focused-test-paths.test.mjs'],
+    ['engine/prompts/advisor-verdicts.json', 'engine/advisor-plan.test.mjs'],
+    ['engine/prompts/advisor-verdicts.json', 'engine/advisor-plan-brief.test.sh'],
+    ['engine/advisor-core.sh', 'engine/advisor-plan-brief.test.sh'],
+    ['engine/advisor-plan.mjs', 'engine/advisor-plan.test.mjs'],
     ['engine/related-tests.d/land-direct-main-push.json', 'engine/focused-test-paths.test.mjs'],
     ['engine/prompts/retro.md', 'engine/retro/retro.test.sh'],
     ['engine/prompts/retro.schema.json', 'engine/retro/retro.test.sh'],

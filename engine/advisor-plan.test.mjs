@@ -7,6 +7,7 @@ import { advisorPlanAction, advisorPlanBrief } from './advisor-plan.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const schema = JSON.parse(readFileSync(join(here, 'prompts/advisor.schema.json'), 'utf8'));
+const verdicts = JSON.parse(readFileSync(join(here, 'prompts/advisor-verdicts.json'), 'utf8'));
 
 test('advisor schema defines the plan contract and exempts terminal close verdicts', () => {
   const plan = schema.properties?.plan;
@@ -47,6 +48,20 @@ test('advisor schema defines the plan contract and exempts terminal close verdic
       non_goals: ['Do not change provider selection.'],
     },
   }), 'valid');
+});
+
+test('advisor verdict classifications cover the schema enum and drive both plan gates', () => {
+  const enumValues = schema.properties.verdict.enum;
+  const classifiedValues = [...verdicts.terminal, ...verdicts.requires_plan];
+  assert.equal(new Set(classifiedValues).size, classifiedValues.length, 'a verdict has multiple classifications');
+  assert.deepEqual([...classifiedValues].sort(), [...enumValues].sort(), 'every schema verdict must have an explicit classification');
+
+  for (const verdict of verdicts.terminal) {
+    assert.equal(advisorPlanAction({ verdict }), 'valid', `${verdict} should not require a plan`);
+  }
+  for (const verdict of verdicts.requires_plan) {
+    assert.equal(advisorPlanAction({ verdict }), 'reask', `${verdict} should require a plan`);
+  }
 });
 
 test('an advisor plan records candidate problem names, signals, and the selected problem', () => {

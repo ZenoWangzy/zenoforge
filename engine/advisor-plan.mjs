@@ -5,9 +5,10 @@ import { dirname, join } from 'node:path';
 
 const schemaPath = join(dirname(fileURLToPath(import.meta.url)), 'prompts/advisor.schema.json');
 const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
+const verdicts = JSON.parse(readFileSync(join(dirname(schemaPath), 'advisor-verdicts.json'), 'utf8'));
 const planSchema = schema.properties?.plan;
 const verdictSchema = schema.properties?.verdict;
-const closeVerdicts = new Set(['tracker', 'duplicate']);
+const terminalVerdicts = new Set(verdicts.terminal);
 
 function matchesSchema(value, shape, optionalProperties = []) {
   const types = Array.isArray(shape.type) ? shape.type : [shape.type];
@@ -57,7 +58,7 @@ function matchesReframe(plan) {
 export function advisorPlanAction(ruling, reasked = false) {
   if (ruling === null || typeof ruling !== 'object' || Array.isArray(ruling)) return 'not-applicable';
   if (!verdictSchema?.enum?.includes(ruling.verdict)) return 'not-applicable';
-  if (closeVerdicts.has(ruling.verdict)) return 'valid';
+  if (terminalVerdicts.has(ruling.verdict)) return 'valid';
   if (ruling.plan === null || !planSchema || !matchesSchema(ruling.plan, planSchema, ['candidate_problems', 'selected_problem']) || !matchesReframe(ruling.plan)) return reasked ? 'failure' : 'reask';
   return 'valid';
 }
