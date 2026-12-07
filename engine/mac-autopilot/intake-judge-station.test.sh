@@ -125,6 +125,47 @@ reset() {
   JUDGE_MODE=apply; SCHEMA_OK=true; make_candidates
 }
 
+reset; touch "$PAUSE_FILE"
+AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true ZF_INTAKE_JUDGE_PER_PASS=1 ZF_INTAKE_JUDGE_PARALLEL=1 intake_judge_station_pass || fail 'the label-only pass under PAUSE failed'
+[[ "$(cat "$JUDGE_CALLS")" == 1 ]] || fail 'the label-only pass under PAUSE did not judge its oldest candidate'
+label_pass_summary="$(grep 'intake-judge done' "$LOG")"
+[[ "$label_pass_summary" == *'judged=1 applied=1'* && "$label_pass_summary" == *'rc=0'* ]] || fail "the label-only pass under PAUSE did not report its applied label: $label_pass_summary"
+timer_fixture="$fixture/pipeline-timer"
+mkdir -p "$timer_fixture/bin" "$timer_fixture/repo/.zenoforge/systemd" "$timer_fixture/agent" "$timer_fixture/units" "$timer_fixture/state"
+: > "$timer_fixture/repo/.zenoforge/systemd/pipeline-timers.list"
+cat > "$timer_fixture/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$SYSTEMCTL_LOG"
+for unit in "$@"; do :; done
+case "${1:-} ${2:-}" in
+  '--user daemon-reload') exit 0 ;;
+  '--user is-enabled')
+    if [[ -f "$UNIT_DIR/$unit" ]]; then
+      if [[ -f "$TIMER_STATE_DIR/$unit.enabled" ]]; then printf 'enabled\n'; else printf 'disabled\n'; exit 1; fi
+    else
+      printf 'not-found\n'; exit 1
+    fi
+    ;;
+  '--user is-active') [[ -f "$TIMER_STATE_DIR/$unit.active" ]] ;;
+  '--user enable') touch "$TIMER_STATE_DIR/$unit.enabled" "$TIMER_STATE_DIR/$unit.active" ;;
+  '--user start') touch "$TIMER_STATE_DIR/$unit.active" ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$timer_fixture/bin/systemctl"
+SYSTEMCTL_LOG="$timer_fixture/systemctl.log" TIMER_STATE_DIR="$timer_fixture/state" UNIT_DIR="$timer_fixture/units" \
+AGENT_HOME="$timer_fixture/agent" ZF_HOME="$timer_fixture/agent" ZF_REPO_DIR="$timer_fixture/repo" \
+ZF_CONFIG_ROOT="$timer_fixture/repo/.zenoforge" ZF_ENGINE_DIR="$engine_dir" ZF_REPO=example/repo \
+SYSTEMD_USER_UNIT_DIR="$timer_fixture/units" LAUNCH_AGENTS_DIR="$timer_fixture/agents" \
+MAC_AUTOPILOT_SUPERVISOR_DIR="$timer_fixture/supervisor" ZF_TIMERS=systemd ZF_UNIT_PREFIX=acme \
+PATH="$timer_fixture/bin:$PATH" bash "$engine_dir/pipeline-timers.sh" > "$timer_fixture/output" 2>&1 \
+  || fail 'the timer reconciler failed with a target timer-list override'
+[[ -f "$timer_fixture/units/acme-intake-judge.timer" ]] || fail 'the target timer-list override omitted the mandatory intake judge timer'
+grep -Fq -- '--user enable --now acme-intake-judge.timer' "$timer_fixture/systemctl.log" || fail 'the timer reconciler did not enable the mandatory intake judge timer'
+grep -Fq 'Environment=AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true' "$timer_fixture/units/acme-intake-judge.service" || fail 'the rendered judge service lost its PAUSE label-only setting'
+grep -Fq "ExecStart=$timer_fixture/supervisor/autopi-live/scheduler.sh --intake-judge" "$timer_fixture/units/acme-intake-judge.service" || fail 'the rendered judge service does not call the normal station entrypoint'
+
 # Six candidates, cap four, and two in flight: the four oldest are selected, the active count stays at two.
 reset
 ZF_INTAKE_JUDGE_PER_PASS=4 ZF_INTAKE_JUDGE_PARALLEL=2 intake_judge_station_pass || fail 'the bounded pass failed'
@@ -235,5 +276,10 @@ ZF_INTAKE_JUDGE_PER_PASS=6 ZF_INTAKE_JUDGE_PARALLEL=4 intake_judge_station_pass 
 grep -Fq -- '--intake-judge) SCHED_STATION=true; intake_judge_station_tick ;;' "$engine_dir/mac-autopilot/scheduler.sh" || fail 'scheduler.sh does not route --intake-judge'
 grep -Fq '"${1:-}" != --intake-judge' "$engine_dir/mac-autopilot/scheduler.sh" || fail 'the station would reconcile runtime config'
 grep -Fq '"${AUTOPI_INTAKE_JUDGE_KILL_SECONDS:-1200}" bash "$LIVE/scheduler.sh" --intake-judge' "$engine_dir/mac-autopilot/loop.sh" || fail 'loop.sh does not apply the station kill timeout'
+grep -Fq 'Environment=AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true' "$engine_dir/systemd/templates/zenoforge-intake-judge.service.in" || fail 'the dedicated judge service does not allow label-only passes under PAUSE'
+grep -Fq 'ExecStart=@LIVE@/scheduler.sh --intake-judge' "$engine_dir/systemd/templates/zenoforge-intake-judge.service.in" || fail 'the dedicated judge service does not run the normal station entrypoint'
+grep -Fq 'OnActiveSec=1min' "$engine_dir/systemd/zenoforge-intake-judge.timer" || fail 'the dedicated judge timer does not start after one minute'
+grep -Fq 'OnUnitActiveSec=1min' "$engine_dir/systemd/zenoforge-intake-judge.timer" || fail 'the dedicated judge timer does not repeat every minute'
+grep -Fq 'zenoforge-intake-judge.timer - timer-alerted-zenoforge-intake-judge.timer' "$engine_dir/systemd/pipeline-timers.list" || fail 'the dedicated judge timer is not managed by the pipeline timer reconciler'
 
 echo 'intake-judge-station.test.sh: pass (oldest-first cap, cached snapshot, tick overlap, refresh race, parallel bound, claims, freshness fallback, no-stamp skip and concurrent cooldown writes)'
