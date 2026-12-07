@@ -79,4 +79,4 @@ Both touched shell test files enforce these behaviors. The main-red failure-cont
 
 ### Delivery
 
-Push and PR details will be recorded here after opening the requested PR.
+Pushed branch `agent/zf-3211-fixfwd` and opened [PR #3258](https://github.com/ZenoWangzy/zenoforge/pull/3258), referencing source PR #3211. PR CI started; its three reported checks were pending when recorded.

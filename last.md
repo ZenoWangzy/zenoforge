@@ -4,4 +4,4 @@ Fixed the four review findings from PR #3211: CLI workflow coverage, one alert p
 
 The touched test files passed in WSL with an isolated scratch home. `bash -n`, `git diff --check`, and `bash tools/size-ratchet.sh` also passed.
 
-The branch is rebased onto current `main`. Push and PR #3211 reference are being completed.
+The branch is rebased onto current `main`. PR [#3258](https://github.com/ZenoWangzy/zenoforge/pull/3258) is open and references PR #3211; PR CI is running.
