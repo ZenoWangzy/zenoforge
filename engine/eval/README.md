@@ -161,15 +161,18 @@ calls the advisor even when triage would not route to it. Retro prompt,
 schema, and frozen-case changes select a dedicated retro case: one failed session and
 ten successful sessions. It reads the selected prompt and schema and grades the cited
 event and exact matcher. If the accepted label predates retro coverage, the pin gate
-runs that same case with the prompt and schema from the accepted label's live SHA,
-then pairs the candidate result against it. The case fingerprint is retained with the
+runs that same case through the runtime `ZF_CONFIG_ROOT` → pack → engine lookup.
+Repository target overrides and engine fallback come from the accepted label's live SHA;
+external config-root and pack inputs use their resolved deployment files. It then pairs
+the candidate result against that baseline. The case fingerprint is retained with the
 row; a stale accepted case identity or fingerprint refuses admission so the
 baseline cannot silently adopt a changed fixture. Older
 end-to-end rows are similarly replayed with the accepted advisor schema and verdict
 map before the candidate is graded. Passing rows are retained in the next accepted
-label. Each proposed lesson remains an observation until `retro.py` compares it with
-and without the candidate on the existing default paired case set, as recorded in
-[ADR 0012](../../docs/adr/0012-retro-admission-requires-paired-eval.md).
+label. The retro stage measures generator prompt/schema changes only; it does not
+replace automated-check candidate admission: each proposed lesson remains an
+observation until `retro.py` compares it with and without the candidate on the
+existing default paired case set in [ADR 0012](../../docs/adr/0012-retro-admission-requires-paired-eval.md).
 A changed decision input that no selected case consumes fails closed and stays an
 observation; no unrelated eval can admit it. The source
 `.agents/skills/setup-home-repo/SKILL.md` is a setup reference no worker stage consumes,

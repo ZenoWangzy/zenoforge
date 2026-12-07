@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareResults, formatComparison, summarizeSupervisor } from './compare.mjs';
-import { zfConfigFile } from '../pack-dir.mjs';
+import { PACK_DIR, zfConfigFile } from '../pack-dir.mjs';
 import { retroCase, retroCaseSha } from './retro-case.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -98,9 +98,26 @@ function gitFile(repo, sha, path) {
   return result.status === 0 ? result.stdout : null;
 }
 
-function liveRetroInput(repo, sha, name) {
-  return gitFile(repo, sha, `.zenoforge/prompts/${name}`)
-    ?? gitFile(repo, sha, `engine/prompts/${name}`);
+export function liveRetroInput(repo, sha, name) {
+  const resolvedInput = zfConfigFile(`prompts/${name}`, repo);
+  if (!resolvedInput) return null;
+  const engineDir = process.env.ZF_ENGINE_DIR || resolve(here, '..');
+  const enginePath = resolve(engineDir, 'prompts', name);
+  const repoTargetPath = resolve(repo, '.zenoforge', 'prompts', name);
+  const configRoot = process.env.ZF_CONFIG_ROOT ?? join(repo, '.zenoforge');
+  const configuredTargetPath = configRoot ? resolve(configRoot, 'prompts', name) : null;
+  if (configuredTargetPath && resolve(resolvedInput) === configuredTargetPath
+      && configuredTargetPath === repoTargetPath) {
+    const targetInput = gitFile(repo, sha, `.zenoforge/prompts/${name}`);
+    if (targetInput !== null) return targetInput;
+    const packDir = process.env.ZF_PACK_DIR ?? PACK_DIR;
+    const packInput = packDir ? resolve(packDir, 'prompts', name) : null;
+    if (packInput && existsSync(packInput) && statSync(packInput).isFile()) return readFileSync(packInput, 'utf8');
+    return gitFile(repo, sha, `engine/prompts/${name}`);
+  }
+  return resolve(resolvedInput) === enginePath
+    ? gitFile(repo, sha, `engine/prompts/${name}`)
+    : readFileSync(resolvedInput, 'utf8');
 }
 
 export function advisorVerdictsFromSchema(schemaText) {

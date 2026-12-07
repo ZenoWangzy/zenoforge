@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { advisorVerdictContractSha, execute, gradeAdvisorPlan, loadAdvisorVerdictContract, renderPrompt } from './run-eval.mjs';
 import { gradeRetro } from './graders.mjs';
-import { advisorBaselineNeeded, advisorOutputSchema, advisorVerdictsFromSchema, mergeAcceptedSubset, retroBaselineNeeded } from './decision-gate.mjs';
+import { advisorBaselineNeeded, advisorOutputSchema, advisorVerdictsFromSchema, liveRetroInput, mergeAcceptedSubset, retroBaselineNeeded } from './decision-gate.mjs';
 import { retroCase, retroCaseSha } from './retro-case.mjs';
 
 const c = retroCase;
@@ -70,6 +71,58 @@ test('retro prompt accepts a paired baseline prompt directory', () => {
     assert.match(rendered, /baseline retro prompt/);
     assert.match(rendered, /Known lesson lineage IDs: none/);
   } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('retro baseline follows target config, pack, and accepted engine input resolution', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'eval-retro-input-test-'));
+  const previous = {
+    ZF_CONFIG_ROOT: process.env.ZF_CONFIG_ROOT,
+    ZF_ENGINE_DIR: process.env.ZF_ENGINE_DIR,
+    ZF_PACK_DIR: process.env.ZF_PACK_DIR,
+  };
+  const repo = join(scratch, 'repo');
+  const targetPrompts = join(repo, '.zenoforge/prompts');
+  const enginePrompts = join(repo, 'engine/prompts');
+  const packPrompts = join(scratch, 'pack/prompts');
+  const configRoot = join(scratch, 'external-config/prompts');
+  const emptyConfigRoot = join(scratch, 'empty-config');
+  let sha;
+  try {
+    mkdirSync(targetPrompts, { recursive: true });
+    mkdirSync(enginePrompts, { recursive: true });
+    mkdirSync(packPrompts, { recursive: true });
+    mkdirSync(configRoot, { recursive: true });
+    mkdirSync(emptyConfigRoot, { recursive: true });
+    execFileSync('git', ['init', '-q', repo]);
+    execFileSync('git', ['-C', repo, 'config', 'user.email', 'eval@example.invalid']);
+    execFileSync('git', ['-C', repo, 'config', 'user.name', 'Eval Test']);
+    for (const name of ['retro.md', 'retro.schema.json']) {
+      writeFileSync(join(targetPrompts, name), `accepted target ${name}`);
+      writeFileSync(join(enginePrompts, name), `accepted engine ${name}`);
+      writeFileSync(join(packPrompts, name), `deployed pack ${name}`);
+      writeFileSync(join(configRoot, name), `external config ${name}`);
+    }
+    execFileSync('git', ['-C', repo, 'add', '.']);
+    execFileSync('git', ['-C', repo, 'commit', '-qm', 'accepted retro inputs']);
+    sha = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    for (const name of ['retro.md', 'retro.schema.json']) writeFileSync(join(targetPrompts, name), `candidate target ${name}`);
+    delete process.env.ZF_CONFIG_ROOT;
+    process.env.ZF_ENGINE_DIR = join(repo, 'engine');
+    process.env.ZF_PACK_DIR = join(scratch, 'pack');
+    for (const name of ['retro.md', 'retro.schema.json']) assert.equal(liveRetroInput(repo, sha, name), `accepted target ${name}`);
+    process.env.ZF_CONFIG_ROOT = join(scratch, 'external-config');
+    for (const name of ['retro.md', 'retro.schema.json']) assert.equal(liveRetroInput(repo, sha, name), `external config ${name}`);
+    process.env.ZF_CONFIG_ROOT = emptyConfigRoot;
+    for (const name of ['retro.md', 'retro.schema.json']) assert.equal(liveRetroInput(repo, sha, name), `deployed pack ${name}`);
+    process.env.ZF_PACK_DIR = join(scratch, 'empty-pack');
+    for (const name of ['retro.md', 'retro.schema.json']) assert.equal(liveRetroInput(repo, sha, name), `accepted engine ${name}`);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(scratch, { recursive: true, force: true });
   }
 });
