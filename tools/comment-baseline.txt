@@ -594,7 +594,7 @@
 14	engine/night/node-health-rules.sh
 31	engine/night/node-health-rules.test.sh
 46	engine/night/outcomes-audit.sh
-20	engine/night/outcomes-audit.test.sh
+19	engine/night/outcomes-audit.test.sh
 3	engine/night/outcomes-pagination-budget.test.sh
 16	engine/night/outcomes-reconciliation.test.sh
 21	engine/night/owner-report-compare.py
