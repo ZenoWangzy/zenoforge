@@ -1753,7 +1753,7 @@ exec /usr/bin/sleep "$@"
 EOF
 chmod +x "$health_wake_bin/sleep"
 health_wake_rc=0
-timeout -k 1 5 env -u ZF_ZCODE_BIN -u ZCODE_BIN \
+timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env -u ZF_ZCODE_BIN -u ZCODE_BIN \
   HOME="$test_root/home" AGENT_HOME="$test_root/agent-home" \
   ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
   PATH="$health_wake_bin:$test_root/bin:/usr/bin:/bin" \

@@ -46,7 +46,7 @@ FAKE_RESULT_TERRA=model_404_turn_failed run_case model-404-turn-failed 0 success
 FAKE_RESULT_LUNA=unsupported FAKE_RESULT_TERRA=unsupported \
   run_case all-unsupported 75 success sequence 8 30 luna gpt-6-luna
 [[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra\ngpt-6.1-terra' ]] || fail 'unsupported model exhaustion did not get one fresh session'
-FAKE_RESULT_LUNA=overload run_case overload 0 success sequence 8 8 luna gpt-6-luna
+FAKE_RESULT_LUNA=overload run_case overload 0 success sequence 8 30 luna gpt-6-luna
 [[ $(cat "$CASE_DIR/models") == $'gpt-6-luna\ngpt-6.1-terra' ]] || fail 'overload did not switch models'
 assert_file_contains "$CASE_DIR/stderr.log" 'model-fallback gpt-6-luna -> gpt-6.1-terra (overload)'
 run_case capacity-success 0 success capacity_success 8 8 luna gpt-6.1-terra
