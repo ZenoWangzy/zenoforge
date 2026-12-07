@@ -25,6 +25,8 @@ path = sys.argv[1]
 schema = json.load(open(path, encoding='utf-8'))
 schema['properties']['plan']['properties'].pop('candidate_problems')
 schema['properties']['plan']['properties'].pop('selected_problem')
+schema['properties']['plan']['required'].remove('candidate_problems')
+schema['properties']['plan']['required'].remove('selected_problem')
 json.dump(schema, open(path, 'w', encoding='utf-8'))
 E
 commit optional-reframe-fields

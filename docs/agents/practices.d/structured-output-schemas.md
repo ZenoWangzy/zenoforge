@@ -1,0 +1,1 @@
+| Every `*.schema.json` file under `engine/` lists every object property in `required` and sets `additionalProperties` to `false`. | test: `engine/output-schemas-strict.test.mjs` | [PR #3210](https://github.com/ZenoWangzy/zenoforge/pull/3210); [register row](../../enforced-rules.md#rule-codex-output-schema-object-closure) |
