@@ -678,7 +678,7 @@
 4	engine/run-release.sh
 2	engine/run-tick-slice-isolation.test.sh
 262	engine/run-tick.sh
-97	engine/run-tick.test.sh
+96	engine/run-tick.test.sh
 58	engine/run-triage-batch.sh
 90	engine/run-triage-batch.test.sh
 267	engine/run-triage.sh
