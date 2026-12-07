@@ -15,7 +15,7 @@ class TimerRepair(unittest.TestCase):
     def repair(self, agent, maintenance='disabled', off='observe', inactive=True, pause=None, local_timer=False, coordination='on'):
         source = SOURCE.read_text()
         start = source.index('timer_pause_resume=""')
-        end_marker = 'done < <(cat "$timer_list" "$local_timer_list" 2>/dev/null || true)'
+        end_marker = 'done < <(pipeline_timer_rows)'
         end = source.index(end_marker, start) + len(end_marker)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -50,6 +50,7 @@ gh_timeout() { local timeout_value="$1"; shift; timeout "$timeout_value" gh "$@"
 gh() { printf '%s' "$OFF_MODE"; }
 refuse() { exit 99; }
 supervisor_inbox_append() { printf 'alert\\n' >> "$CALLS"; }
+pipeline_timer_rows() { cat "$timer_list" "$local_timer_list" 2>/dev/null || true; }
 timer_list="$ROOT/timers"; AGENT_HOME="$ROOT"; local_timer_list="$AGENT_HOME/timers.local.list"; timer_setup_pending_dir="$AGENT_HOME/pipeline-timer-enable-pending"; ZF_COORD="$COORDINATION"; UNIT_PREFIX=zenoforge; timer_gh_timeout_sec=1; timer_repo=test/repo
 if [[ "$ZF_COORD" != on ]]; then local_timer_list=/dev/null; fi
 declare -A timer_preexisting=()
