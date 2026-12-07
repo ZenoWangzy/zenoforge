@@ -1487,7 +1487,6 @@ test('maps acceptance-criteria coverage and its worker contract to the self-chec
   );
 });
 
-// 2026-11-20: rows appended to the RELATED_TESTS literal and to docs/enforced-rules.md conflicted with every parallel land.
 test('the RELATED_TESTS literal does not grow: new rows go to engine/related-tests.d', () => {
   const source = readFileSync(new URL('./focused-test-paths.mjs', import.meta.url), 'utf8');
   const literal = source.slice(source.indexOf('export const RELATED_TESTS = '), source.indexOf('].map(([key, tests]) => [packPath(key), tests.map(packPath)])), packPath);'));
