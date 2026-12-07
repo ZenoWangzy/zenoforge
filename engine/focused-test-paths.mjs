@@ -870,8 +870,12 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
     }
   }
 
+  if (changedPaths.some((path) => path.startsWith('.dagger/'))) {
+    for (const candidate of resolveTrackedSuitePaths(CI_TREE_TESTS, tracked, refs.cwd ?? process.cwd())) tests.add(candidate);
+  }
+
   if (tracked.has(packPath('engine/ci-infrastructure-focused.test.sh')) && changedPaths.some((path) => (
-    path.startsWith('.dagger/') || path.startsWith('scripts/ci/') || path.startsWith('.github/workflows/')
+    path.startsWith('scripts/ci/') || path.startsWith('.github/workflows/')
     || path === 'scripts/check-production-image-contract.mjs' || path === 'scripts/production-image-contract.json'
   ))) tests.add(packPath('engine/ci-infrastructure-focused.test.sh'));
 
