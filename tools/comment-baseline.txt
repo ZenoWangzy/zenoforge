@@ -32,7 +32,7 @@
 5	engine/bin/worker-stop.test.sh
 32	engine/bin/worker.test.sh
 1	engine/bin/zc-quota.test.sh
-40	engine/bin/zf-issue-transition.test.sh
+34	engine/bin/zf-issue-transition.test.sh
 16	engine/blind-rerun-gate.test.sh
 2	engine/call-profile.sh
 16	engine/cdp-page-registry.cjs
