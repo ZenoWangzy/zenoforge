@@ -468,14 +468,14 @@ sweep_rule() { # unit-json [head-sha]
 # 人工 PR 评审反馈（#119）：上次派发（write-start）之后的人工评审与行内评论。机器人与引擎自己的评论（带 vecta-agent-comment）不算。
 human_feedback_items() { # pr since-iso → JSON 数组（时间升序）；gh 失败返回 1
   local pr="$1" since="$2" reviews comments
-  local -a comment_args=()
   if declare -F tick_pr_reviews >/dev/null 2>&1; then
     reviews="$(tick_pr_reviews "$pr")" || { say "human feedback pr=$pr: could not list reviews"; return 1; }
   else
     reviews="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/reviews" 2>/dev/null)" || { say "human feedback pr=$pr: could not list reviews"; return 1; }
   fi
-  [[ -z "$since" ]] || comment_args=(-f "since=$since")
-  comments="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" "${comment_args[@]}" 2>/dev/null)" || { say "human feedback pr=$pr: could not list review comments"; return 1; }
+  set -- api --paginate "repos/{owner}/{repo}/pulls/$pr/comments"
+  [[ -z "$since" ]] || set -- "$@" -f "since=$since"
+  comments="$(gh "$@" 2>/dev/null)" || { say "human feedback pr=$pr: could not list review comments"; return 1; }
   jq -n --arg since "$since" --arg bot_marker_legacy "$BOT_COMMENT_MARKER_LEGACY" --arg bot_marker_neutral "$BOT_COMMENT_MARKER_NEUTRAL" --argjson r "$(jq -s 'add // []' <<<"$reviews")" --argjson c "$(jq -s 'add // []' <<<"$comments")" '
     def is_bot_comment($body): ($body | contains($bot_marker_legacy)) or ($body | contains($bot_marker_neutral));
     def human: .user.type != "Bot" and ((.user.login // "") | endswith("[bot]") | not) and (is_bot_comment(.body // "") | not);
