@@ -33,17 +33,17 @@ GH_CALLS="$fixture/gh-calls"
 GH_FAIL_COMMENTS=false
 
 fail() { printf 'human-feedback-since.test.sh: %s\n' "$*" >&2; exit 1; }
-tick_pr_reviews() { cat "$fixture/reviews.json"; }
-tick_pr_has_changes_requested() { printf true; }
 aged_pr_admission_yield_requested() { return 1; }
 aged_pr_reserved() { return 1; }
 
 cat > "$fixture/reviews.json" <<'JSON'
 [
-  {"submitted_at":"2026-11-11T01:00:00Z","user":{"login":"human-reviewer","type":"User"},"body":"review feedback","state":"COMMENTED","html_url":"https://example.test/review"},
+  {"submitted_at":"2026-11-11T01:00:00Z","user":{"login":"human-reviewer","type":"User"},"body":"review feedback","state":"CHANGES_REQUESTED","html_url":"https://example.test/review"},
   {"submitted_at":"2026-11-11T01:05:00Z","user":{"login":"automation[bot]","type":"Bot"},"body":"bot review","state":"COMMENTED","html_url":"https://example.test/bot-review"}
 ]
 JSON
+TICK_PR_REVIEWS[505]="$(cat "$fixture/reviews.json")"
+TICK_PR_REVIEWS_LOADED[505]=1
 cat > "$fixture/comments-page-1.json" <<'JSON'
 [
   {"created_at":"2026-11-10T23:59:59Z","user":{"login":"old-reviewer","type":"User"},"body":"before cutoff","path":"engine/old.sh","html_url":"https://example.test/old"},
@@ -68,19 +68,17 @@ gh() {
   cat "$fixture/comments-page-1.json" "$fixture/comments-page-2.json"
 }
 
-feedback="$(human_feedback_items 505 "$since")" || fail 'readable inline feedback was rejected'
-jq -e '
-  length == 3
-  and ([.[].at] == ["2026-11-11T01:00:00Z", "2026-11-11T01:30:00Z", "2026-11-11T02:00:00Z"])
-  and ([.[].text] == ["review feedback", "first page feedback", "second page feedback"])
-' <<<"$feedback" >/dev/null || fail "feedback was not sorted, cutoff-filtered and bot-filtered: $feedback"
+feedback="$(human_feedback_block 505 "$since")" || fail 'readable inline feedback was rejected'
+[[ "$feedback" == *"共 3 条"* && "$feedback" == *"review feedback"*"first page feedback"*"second page feedback"* ]] \
+  || fail "feedback was not sorted, cutoff-filtered and bot-filtered: $feedback"
+[[ "$feedback" != *"before cutoff"* && "$feedback" != *"bot review"* && "$feedback" != *"bot by type"* \
+  && "$feedback" != *"bot by login"* && "$feedback" != *"zf-agent-comment"* ]] \
+  || fail "feedback retained stale, bot or engine comments: $feedback"
 
 since=""
-feedback="$(human_feedback_items 505 "$since")" || fail 'feedback without a dispatch cutoff was rejected'
-jq -e '
-  length == 4
-  and ([.[].at] == ["2026-11-10T23:59:59Z", "2026-11-11T01:00:00Z", "2026-11-11T01:30:00Z", "2026-11-11T02:00:00Z"])
-' <<<"$feedback" >/dev/null || fail "feedback without a cutoff did not retain existing behavior: $feedback"
+feedback="$(human_feedback_block 505 "$since")" || fail 'feedback without a dispatch cutoff was rejected'
+[[ "$feedback" == *"共 4 条"* && "$feedback" == *"before cutoff"*"review feedback"*"first page feedback"*"second page feedback"* ]] \
+  || fail "feedback without a cutoff did not retain existing behavior: $feedback"
 
 since=2026-11-11T00:00:00Z
 head=3333333333333333333333333333333333333333
