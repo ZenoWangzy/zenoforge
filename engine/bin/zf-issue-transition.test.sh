@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# These checks pin the supported path: one stage change through the command
+# updates the state file and performs the label write exactly once, a
+# disallowed transition exits non-zero and writes nothing, and --dry-run
+# writes nothing at all. gh is a PATH stub.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 ENGINE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -75,6 +79,8 @@ live_labels() { printf '%s\n' "$2" > "$LIVE_LABELS_DIR/$1.labels"; }
 seed_state() { printf '%s\n' "$2" > "$AGENT_HOME/state/$1.json"; }
 edit_count() { grep -c -- "issue edit $1 " "$GH_LOG" || true; }
 
+# A stage change through the command updates the state file and calls the
+# label write once.
 live_labels 5310 needs-advisor
 seed_state 5310 '{"state":"needs-advisor","attempts":0}'
 : > "$GH_LOG"
