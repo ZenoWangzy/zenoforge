@@ -367,7 +367,7 @@ dispatch_issue_path_comment() (
 )
 
 dispatch_issue_path_admission() {
-  local AUTOPI_GH_TIMEOUT_SECONDS=20 issue="$1" unit="$2" target_repo="${REPO:-}" snapshot issue_json path_result path_count named_paths rc repo_dir
+  local AUTOPI_GH_TIMEOUT_SECONDS=20 issue="$1" unit="$2" target_repo="${REPO:-}" snapshot issue_json path_result path_count named_paths rc repo_dir engine_dir
   [[ -n "$target_repo" ]] || return 0
   repo_dir="${ZF_REPO_DIR:-${REPO_DIR:-$ROOT}}"
   if [[ -n "${DISPATCH_ISSUE_STATES:-}" && "${DISPATCH_ISSUE_STATES:-}" != '{}' ]]; then
@@ -388,7 +388,8 @@ dispatch_issue_path_admission() {
     say "dispatch held unit=$unit reason=issue-not-ready"
     return 1
   fi
-  if path_result="$(jqf -r '.body // ""' <<< "$issue_json" | node "${ZF_ENGINE_DIR:-$ROOT/engine}/roadmap-path-check.mjs" --details - "$repo_dir")"; then
+  engine_dir="${ZF_ENGINE_DIR:-${ENGINE_SCRIPTS_DIR:-$ROOT/engine}}"
+  if path_result="$(jqf -r '.body // ""' <<< "$issue_json" | node "$engine_dir/roadmap-path-check.mjs" --details - "$repo_dir")"; then
     path_count="$(jqf -r '.existing | length' <<< "$path_result")" || path_count=0
   else
     rc=$?

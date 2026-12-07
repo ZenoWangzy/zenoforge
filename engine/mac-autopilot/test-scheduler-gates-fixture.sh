@@ -58,7 +58,19 @@ if ! git -C "$fixture/repo" rev-parse --is-inside-work-tree >/dev/null 2>&1; the
   git -C "$fixture/repo" config user.name fixture
   git -C "$fixture/repo" config user.email fixture@example.invalid
   copy_decision_stage_map "$fixture/repo" "$script_dir/../eval/decision-stages.sh"
-  git -C "$fixture/repo" add engine/eval/decision-stages.sh
+  mkdir -p "$fixture/repo/docs/agents"
+  mkdir -p "$fixture/repo/.github/workflows"
+  : > "$fixture/repo/engine/alpha.sh"
+  : > "$fixture/repo/engine/shared-helper.sh"
+  : > "$fixture/repo/docs/agents/beta.md"
+  cat > "$fixture/repo/.github/workflows/pipeline-suites.yml" <<'YAML'
+name: Pipeline suites
+on:
+  pull_request:
+    paths:
+      - 'engine/**'
+YAML
+  git -C "$fixture/repo" add engine/eval/decision-stages.sh engine/alpha.sh engine/shared-helper.sh docs/agents/beta.md .github/workflows/pipeline-suites.yml
   git -C "$fixture/repo" commit -qm fixture
   git -C "$fixture/repo" update-ref refs/remotes/origin/main HEAD
 fi
