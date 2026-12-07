@@ -140,14 +140,14 @@ advisor_append_plan_reask_prompt() {
 advisor_verdict_material() {
   local ruling="$1" effective="$2" ruling_file result
   ruling_file="$(jq_arg_file "$ruling")" || return 1
-  if ! result="$(jq -ncS --arg effective "$effective" --slurpfile ruling "$ruling_file" '
+  if ! result="$(jq -ncS --arg effective "$effective" --slurpfile ruling "$ruling_file" --slurpfile verdicts "$SCRIPT_DIR/prompts/advisor-verdicts.json" '
     def text($value): ($value // "" | gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; ""));
     {
       effective_verdict: $effective,
       risk_class: (if $effective == "misclassified" then ($ruling[0].risk_class // "") else "" end),
       level: (if $effective == "misclassified" then ($ruling[0].level // "") else "" end),
       decision_md: (if $effective == "advised" or $effective == "guarded" then text($ruling[0].decision_md) else "" end),
-      plan: (if $effective == "tracker" or $effective == "duplicate" then null else ($ruling[0].plan // null) end),
+      plan: (if ($verdicts[0].terminal | index($effective)) != null then null else ($ruling[0].plan // null) end),
       recut_md: (if $effective == "recut" then text($ruling[0].recut_md) else "" end),
       founder_question_md: (if $effective == "maintainer" then text($ruling[0].founder_question_md) else "" end),
       founder_subject: (if $effective == "maintainer" then text($ruling[0].founder_subject) else "" end),
