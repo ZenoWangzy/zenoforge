@@ -10,11 +10,11 @@
 | [47789224642](https://github.com/ZenoWangzy/zenoforge/actions/runs/47789224642) | push | 09:22:05 | `a2c8544e54706aa10d183b684b6b1888cf57d9a2` | cancelled | 10:06:32 | 空 |
 | [47796761217](https://github.com/ZenoWangzy/zenoforge/actions/runs/47796761217) | push | 10:06:31 | `de302dd883f07afd7bf2d2fb21ccbb4cdd06038a` | cancelled | 10:52:25 | 空 |
 | [47804429691](https://github.com/ZenoWangzy/zenoforge/actions/runs/47804429691) | push | 10:52:24 | `7d0ddf9ea92006b38fc24116ea022593c6de4f31` | pending | 10:52:25 | 未开始 |
-| [47805177767](https://github.com/ZenoWangzy/zenoforge/actions/runs/47805177767) | workflow_dispatch | 10:57:00 | `7d0ddf9ea92006b38fc24116ea022593c6de4f31` | 11:24:38 仍 queued | — | 尚未开始 |
+| [47805177767](https://github.com/ZenoWangzy/zenoforge/actions/runs/47805177767) | workflow_dispatch | 10:57:00 | `7d0ddf9ea92006b38fc24116ea022593c6de4f31` | 11:56:21 仍 queued；无 conclusion | — | 尚未开始 |
 
 两个取消时间分别紧跟下一个 main push run 的创建时间一秒。两个被取消的 run 都没有 jobs。它们在对应提交上的 workflow 定义均按 `github.ref` 共用 main push 并发组，且 push 的 `cancel-in-progress` 为 `false`。
 
-原先已经运行的 [47781790659](https://github.com/ZenoWangzy/zenoforge/actions/runs/47781790659) 最终于 11:12:40Z 成功，多个 suite shard 已执行；因此在告警后继续等待了约 16 分钟才有 main push verdict。手动派发的 [47805177767](https://github.com/ZenoWangzy/zenoforge/actions/runs/47805177767) 在 11:24:38Z 仍处于 queued，未提供新的 verdict。
+原先已经运行的 [47781790659](https://github.com/ZenoWangzy/zenoforge/actions/runs/47781790659) 最终于 11:12:40Z 成功，多个 suite shard 已执行；因此在告警后继续等待了约 16 分钟才有 main push verdict。手动派发的 [47805177767](https://github.com/ZenoWangzy/zenoforge/actions/runs/47805177767) 在 11:56:21Z 仍处于 queued，创建后 59 分 21 秒没有 terminal conclusion。观察按每 5 分钟进行，并在 60 分钟上限前结束。没有 test job 或失败日志可供列出。
 
 ## 编辑前核对的取消路径
 
@@ -41,7 +41,7 @@
 
 - [GitHub Actions concurrency 文档](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)：默认并发组只保留一个 pending run，新 run 会替换旧 pending run。
 - [Lodash debounce 文档](https://lodash.com/docs/4.17.15#debounce)：`maxWait` 给持续调用下的延迟设置上限。该地址目前重定向到新版文档，该文档仍保留此参数的定义。
-- [ADR 0070](docs/adr/0070-issue-2992-coalesce-main-engine-tests.md)：当前 main engine-tests ref 级 coalescing 决策及其不得取消正在运行 run 的约束。
+- [ADR 0070](docs/adr/0070-issue-2992-coalesce-main-engine-tests.md)：更新后的 per-SHA 与 max-wait 决策，以及不得取消正在运行 run 的约束。
 
 ### Mental model
 
@@ -67,16 +67,26 @@ main 的完成 verdict 是反馈传感器。只保留最新 pending run 会压�
 
 保护由 per-SHA workflow 组和 60 分钟 max-wait superseder 共同提供。自动 superseder 只在存在近期完成 verdict 时合并旧等待项；超过 60 分钟时保留队列。HEAD-WATCH 的 MAIN-CI-BLIND 告警作为后备信号保留。
 
+## 已有工作与裁定核对
+
+- History rows 3038 `zf-main-ci-supersede`、3105 `zf-mainci-pending` 和 3132 `head-ci-mainqueue` 均已关闭；#2962 已采用 per-SHA group；当前没有覆盖此问题的 open queue row。
+- 已核对 rulings `tool_does_it_not_refusal_2026_12_07`、`zenoforge_resumed_2026_12_07`、`factory_efficiency_2026_11_07`。
+
 ## 验证记录
 
 | 检查 | RC | 结果 |
 | --- | --- | --- |
-| `gh run view 47805177767 --json status,conclusion,createdAt,updatedAt,headSha,url` | 0 | 截至 11:24:38Z 仍 queued；每 5 分钟持续观察，最长 60 分钟 |
+| `gh run view 47805177767 --json status,conclusion,createdAt,updatedAt,headSha,url` | 0 | 截至 11:56:21Z 仍 queued，无 conclusion；59 分 21 秒观察后停止 |
 | `bash -n engine/mac-autopilot/bell.sh engine/mac-autopilot/runtime-env.sh engine/mac-autopilot/scheduler.d/health-release.sh engine/mac-autopilot/bell.test.sh engine/mac-autopilot/bell-drift-sigs.test.sh engine/pr-ci-gate-paths.test.sh` | 0 | shell 语法检查通过 |
 | `node --check engine/pr-engine-suites.test.mjs` | 0 | JavaScript 语法检查通过 |
-| `node tools/comment-ratchet.mjs --proof origin/main` | 0 | `comment-only: ok` |
+| `node tools/comment-ratchet.mjs --changed origin/main` | 0 | `comment-ratchet ok`；改动代码未增加注释 |
 | `git diff --check` | 0 | 通过 |
 | `bash tools/size-ratchet.sh` | 0 | `size-ratchet ok` |
+| `node engine/public-text-guard.mjs --base origin/main --head HEAD` | 0 | 文本规则通过；本机未配置 private denylist，完整 denylist 由 PR CI 检查 |
 | 本地测试套件 | 未运行 | 按任务要求由 PR CI 执行测试 |
 
-待 run 47805177767 结束后，若结论为红，补上每个失败测试文件及日志中的首个 assertion。PR URL、最终 head SHA 和 PR CI 每项 test rc 在交付前补齐。
+## PR 与 CI
+
+- PR：[https://github.com/ZenoWangzy/zenoforge/pull/3248](https://github.com/ZenoWangzy/zenoforge/pull/3248)。实现提交 head：`ecc83956140d07bc9964df627590786e4cfed395`。后续提交只记录观察与交付状态，不改实现。
+- 在实现提交 `ecc8395` 上，PR CI 的 `select`、`clean-host-install`、`cli` 均通过；engine suite jobs `suites (0)`、`suites (1)` 与 `guard` 当时仍 pending。没有本地运行测试套件。
+- 改动包括 `.github/workflows/engine-tests.yml`，因此需等待最终 PR head 的同 SHA `engine-tests` 检查结束后才具备合并收据。此 PR 未合并。
