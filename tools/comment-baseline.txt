@@ -612,7 +612,7 @@
 12	engine/night/prompt-observer-compare.test.sh
 5	engine/night/prompt-observer-low-score.test.sh
 2	engine/night/prompt-observer-report.test.sh
-3	engine/no-pack-rulings-reader.test.sh
+1	engine/no-pack-rulings-reader.test.sh
 431	engine/notify.sh
 184	engine/notify.test.sh
 2	engine/open-pr-snapshot.py

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Guard (591): no engine or tools code reads the pack's rulings copy. The engine reads VectA's vendored
-# state/rulings.json through the pin; a reader under any hidden agent home drifts silently.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 cd "$MODEL_POLICY_TEST_REPO" # ls-files must run in this repo, not the test cwd
