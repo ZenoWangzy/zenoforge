@@ -3,7 +3,7 @@
 import json, os, glob, time, subprocess, calendar, re, sys
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live, dashboard_ci_runs, issue_flow, dashboard_targets
+import worker_cost, live_workers, factory_trend, founder_reqs, dashboard_titles, dashboard_ready_queue, dashboard_repos, triage_split, intake_laneless_health, traffic_trend, dashboard_rollouts, gh_caller, gh_key_cache, dashboard_source_freshness, dashboard_factory_live, dashboard_ci_runs, issue_flow, dashboard_targets, dashboard_payload
 import coordination_observer, dashboard_budget
 import ledger_history
 import repo_identity
@@ -17,7 +17,10 @@ ROOT = os.environ.get("MAC_AUTOPILOT_ROOT", _DEFAULT_ROOT)
 SUP = os.environ.get("MAC_AUTOPILOT_SUPERVISOR_DIR", os.path.join(ROOT, ".scratch-supervisor"))
 A = os.environ.get("MAC_AUTOPILOT_RUNTIME_DIR", os.path.join(SUP, "autopi"))
 dashboard_budget.install(globals())
-units = ledger_history.load_units(A)
+units = ledger_history.load_units(A, drop_fields={
+    "ci_dagger_log_out", "footprint", "note", "repair_hint", "review_findings", "self_check_output",
+    "session_ids", "sessions", "spend_runs", "task", "token_park", "verification",
+})
 workers = json.load(open(f"{A}/workers.json"))["workers"]
 cfg = zf_scheduler_config(A)
 release = json.load(open(f"{A}/release.json")) if os.path.exists(f"{A}/release.json") else {}
@@ -117,8 +120,8 @@ def codex_day_of(path, dir_text):
     if not stamp: return dir_text
     started = datetime.strptime(stamp.group(1), "%Y-%m-%dT%H-%M-%S").astimezone()
     return started.astimezone(SESSION_TIMEZONE).date().isoformat()
-# host-local dirs (Asia/Shanghai when the host is there) run up to 16 h ahead of LA, so scan one day either side of the LA window
-for dir_text in [(today - timedelta(days=offset)).isoformat() for offset in (-1, 0, 1, 2)]:
+
+for dir_text in dashboard_rollouts.directory_days(today - timedelta(days=1), today, SESSION_TIMEZONE):
     day_dir = os.path.join(SESSION_ROOT, *dir_text.split("-"))
     for path in sorted(glob.glob(os.path.join(day_dir, "rollout-*.jsonl"))):
         day_text = codex_day_of(path, dir_text)
@@ -177,15 +180,7 @@ for log_path in glob.glob(os.path.join(SUP, "*.worker.log")):
         if suffix.isdigit(): candidates.append(f"pr-{suffix}")
         unit = next((candidate for candidate in candidates if candidate in unit_ids), None)
     if not unit: continue
-    try:
-        with open(log_path, encoding="utf-8", errors="ignore") as source:
-            log_text = source.read()
-    except OSError:
-        continue
-    # legacy worker 日志带 "session id:" 页脚；--json 日志的 session id 在 thread.started 事件里
-    session_ids = set(re.findall(r"session id: ([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})", log_text))
-    session_ids |= set(re.findall(r'"thread_id":"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})"', log_text))
-    for session_id in session_ids:
+    for session_id in worker_cost.session_ids_in_log(log_path):
         sid_units.setdefault(session_id, set()).add(unit)
 
 by_model = {}
@@ -383,8 +378,8 @@ traffic = {
 
 # ---- worker 成本账（worker_cost.py：单元 / ticket / 阶段 / 后端 + 最近 24h + eval 栏） ----
 # 无状态：每拍从 worker 事件流重读一遍，同一文件重读不重复计数；eval 用 runner 自己的 results.json。
-cost_rows = worker_cost.run_rows(SUP); cost_now = time.time(); worker_cost.attach_provider_usage(cost_rows, units)
-cost_ledger = worker_cost.aggregate(cost_rows, units, cost_now); token_efficiency = worker_cost.token_efficiency_kpis(cost_rows, units, cost_now)
+cost_rows = worker_cost.run_rows(SUP); cost_now = time.time(); worker_cost.attach_provider_usage(cost_rows, units); worker_cost.trim_rows_for_aggregation(cost_rows)
+cost_ledger = worker_cost.aggregate(cost_rows, units, cost_now); token_efficiency = worker_cost.token_efficiency_kpis(cost_rows, units, cost_now, cost_ledger); del cost_rows
 cost_ledger["eval"] = worker_cost.eval_costs(os.path.join(AGENT_HOME, "eval"), time.time()); add_fetch_meta(cost_data, utc_at(cost_now), 900); add_fetch_meta(cost_ledger, utc_at(cost_now), 900)
 
 # ---- GitHub 总量 ----
@@ -1185,7 +1180,7 @@ data = {
     # One source of standards: node_health.py writes the scorecard, meanings and work-order bounds each tick.
     "standards": {**dashboard_source_freshness.annotate_standards(read_json(f"{A}/node-health.json") or {}, source_freshness), "paused": dashboard_pause, "fetched_at": source_freshness["node_health"]["fetched_at"], "freshness_window_s": source_freshness["node_health"]["window_s"], "stale": source_freshness["node_health"]["stale"]},
 }
-# Write then rename: the page re-reads this file every 30 s, and an in-place write let it catch a half-written file.
+data = dashboard_payload.compact_dashboard(data)
 with open(dashboard_output + ".tmp", "w") as out:
     out.write("window.DASH=" + json.dumps(data, ensure_ascii=False) + ";")
 os.replace(dashboard_output + ".tmp", dashboard_output)

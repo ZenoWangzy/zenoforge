@@ -4,6 +4,7 @@ cost rows and totals out.
 
 Run through worker_cost.test.sh. Expected numbers are worked by hand from each fixture, never
 recomputed with the module's own formulas."""
+import builtins
 import contextlib
 import io
 import json
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import worker_cost as wc  # noqa: E402
@@ -78,6 +80,103 @@ class Ledger(unittest.TestCase):
                          (300_000, 200_000, 30_000))  # last snapshot: fresh session counters start at zero
         self.assertEqual((row["phase"], row["unit"], row["backend"]), ("implement", "issue-5", "codex"))
         self.assertEqual(row["minutes"], 30.0)
+
+    def test_large_worker_logs_are_processed_without_unbounded_reads(self):
+        name = "impl-issue-5-20261020T120000Z.worker.log"
+        marker = json.dumps({"type": "pipeline.execution", "mode": "fresh"})
+        session = "aaaaaaaa-0000-0000-0000-000000000001"
+        rows = [marker, json.dumps({"type": "thread.started", "thread_id": session})]
+        rows.extend(json.dumps({"type": "event_msg", "payload": {"type": "progress", "text": "x" * 256}})
+                    for _ in range(2000))
+        rows.append(json.dumps({"type": "turn.completed", "usage": {
+            "input_tokens": 120_000, "cached_input_tokens": 80_000, "output_tokens": 10_000}}))
+        path = self.log(name, rows)
+        real_open = builtins.open
+
+        class GuardedStream:
+            def __init__(self, stream, mode):
+                self.stream = stream
+                self.mode = mode
+
+            def __enter__(self):
+                self.stream.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.stream.__exit__(*args)
+
+            def __iter__(self):
+                return iter(self.stream)
+
+            def __getattr__(self, name):
+                return getattr(self.stream, name)
+
+            def read(self, size=-1):
+                file_size = os.fstat(self.stream.fileno()).st_size
+                if "b" in self.mode and self.stream.tell() >= max(0, file_size - 8192):
+                    return self.stream.read(size)
+                raise AssertionError("worker log attempted an unbounded read")
+
+        def guarded_open(file, mode="r", *args, **kwargs):
+            stream = real_open(file, mode, *args, **kwargs)
+            return GuardedStream(stream, mode) if os.fspath(file) == path else stream
+
+        with patch("builtins.open", side_effect=guarded_open):
+            row = wc.measure(path, {"type": "implement", "mode": "fresh"})
+        self.assertEqual((row["backend"], row["usage"].input, row["usage"].cached, row["usage"].output),
+                         ("codex", 120_000, 80_000, 10_000))
+
+    def test_session_ids_are_extracted_without_reading_the_worker_log_whole(self):
+        legacy = "aaaaaaaa-0000-0000-0000-000000000001"
+        json_session = "bbbbbbbb-0000-0000-0000-000000000002"
+        path = self.log("impl-issue-5-20261020T120000Z.worker.log", [
+            "session id: " + legacy,
+            *["worker output " + ("x" * 256) for _ in range(2000)],
+            json.dumps({"type": "thread.started", "thread_id": json_session}),
+        ])
+        real_open = builtins.open
+
+        class GuardedStream:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                self.stream.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.stream.__exit__(*args)
+
+            def __iter__(self):
+                return iter(self.stream)
+
+            def read(self, *args, **kwargs):
+                raise AssertionError("session ID scan attempted an unbounded read")
+
+        def guarded_open(file, *args, **kwargs):
+            stream = real_open(file, *args, **kwargs)
+            return GuardedStream(stream) if os.fspath(file) == path else stream
+
+        with patch("builtins.open", side_effect=guarded_open):
+            self.assertEqual(wc.session_ids_in_log(path), {legacy, json_session})
+
+    def test_trimmed_cost_rows_keep_aggregate_and_efficiency_values(self):
+        units = [{"id": "issue-5", "issue": 5, "pr": 15, "stage": "merged",
+                  "history": [{"stage": "merged", "at": "2026-10-20T12:00:00Z"}]}]
+        rows = [{"unit": "issue-5", "phase": "implement", "backend": "codex", "end": self.now,
+                 "minutes": 30.0, "failover": True, "usage": wc.Usage(1000, 500, 200), "footer_tokens": None,
+                 "path": "/unused/path", "last": wc.Usage(1000, 500, 200), "session": "unused-session",
+                 "model": "unused-model", "started_at": self.now}]
+        ledger = wc.aggregate(rows, units, self.now.timestamp())
+        before = wc.token_efficiency_kpis(rows, units, self.now, ledger)
+
+        wc.trim_rows_for_aggregation(rows)
+
+        self.assertEqual(wc.aggregate(rows, units, self.now.timestamp()), ledger)
+        self.assertEqual(wc.token_efficiency_kpis(rows, units, self.now, ledger), before)
+        self.assertEqual(set(rows[0]), {
+            "backend", "end", "failover", "footer_tokens", "minutes", "phase", "unit", "usage",
+        })
 
     def test_markerless_json_log_without_a_ledger_row_stays_unknown(self):
         # A trimmed ledger row cannot tell fresh from resume: the counters are not invented.
