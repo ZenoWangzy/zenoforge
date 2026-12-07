@@ -14,6 +14,7 @@ mkdir -p "$bin" "$tmp/agent-home/logs"
 export BELL_TEST_NETWORK=green BELL_STALE_CI_DISABLE=1
 export MAC_AUTOPILOT_ROOT="$MAC_AUTOPILOT_ENV_ROOT" ZF_ENGINE_DIR="$MAC_AUTOPILOT_ENV_ROOT/engine"
 export ZF_REPO_DIR="$MAC_AUTOPILOT_ENV_ROOT" ZF_REPO=test/product ZF_GH_REPO=test/product
+export ZF_ENGINE_REPO=example-owner/engine-fixture
 export ZF_ISSUE_LOCK_DIR="$tmp/issue-locks" AGENT_HOME="$tmp/agent-home"
 cat > "$tmp/roadmap-tree.json" <<'JSON'
 {"roots":[{"number":900,"title":"the product roadmap","state":"open","labels":["roadmap"],"children":[{"number":910,"title":"开发流水线与运行稳定","state":"open","milestone":"开发流水线与运行稳定","labels":["roadmap-theme"],"children":[{"number":912,"title":"Incident intake","state":"open","labels":["roadmap-epic"],"children":[]}]}]}]}
@@ -154,7 +155,7 @@ reset_gh_fixture engine-route
 printf '[%s] orphan-recover reclaimed unit=unit-route\n' "$(tick_stamps 1)" > "$engine_autopi/scheduler.log"
 run_bell "$engine_autopi" "$tmp/engine-route-sup"
 [[ "$(jq 'length' "$INCIDENT_ISSUES")" == 1 ]] || { echo 'bell-incident-routing.test.sh: scheduler.log incident did not create exactly one issue' >&2; exit 1; }
-[[ "$(grep -c '^issue create --repo ZenoWangzy/zenoforge ' "$INCIDENT_GH_CALLS")" == 1 ]] || {
+[[ "$(grep -c "^issue create --repo $ZF_ENGINE_REPO " "$INCIDENT_GH_CALLS")" == 1 ]] || {
   echo 'bell-incident-routing.test.sh: scheduler.log evidence must file on the engine repo' >&2
   exit 1
 }
@@ -183,7 +184,7 @@ run_bell "$product_autopi" "$product_sup"
   echo 'bell-incident-routing.test.sh: product evidence must keep filing on the product repo' >&2
   exit 1
 }
-if grep -q '^issue create --repo ZenoWangzy/zenoforge ' "$INCIDENT_GH_CALLS"; then
+if grep -q "^issue create --repo $ZF_ENGINE_REPO " "$INCIDENT_GH_CALLS"; then
   echo 'bell-incident-routing.test.sh: product evidence was rerouted to the engine repo' >&2
   exit 1
 fi
@@ -244,7 +245,7 @@ for i in "${!stamps[@]}"; do
 done
 run_bell "$repeat_autopi" "$tmp/repeat-slow-sup"
 [[ "$(jq 'length' "$INCIDENT_ISSUES")" == 1 ]] || { echo 'bell-incident-routing.test.sh: 5-of-10 slow ticks did not create exactly one issue' >&2; exit 1; }
-[[ "$(grep -c '^issue create --repo ZenoWangzy/zenoforge ' "$INCIDENT_GH_CALLS")" == 1 ]] || {
+[[ "$(grep -c "^issue create --repo $ZF_ENGINE_REPO " "$INCIDENT_GH_CALLS")" == 1 ]] || {
   echo 'bell-incident-routing.test.sh: the repeated slow phase must file on the engine repo' >&2
   exit 1
 }
