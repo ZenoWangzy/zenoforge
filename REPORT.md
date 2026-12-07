@@ -1,0 +1,78 @@
+# Fix-forward report: PR #3210
+
+## Source record
+
+- Queue row `3460-zf-3210-fixfwd` is the only open queue row naming this fix. Its note points to merged PR #3210, merge `0d7aeefc158cba262acdc4d13f7fb84cfc3dbff6`, and review `zenoforge-3210-544ca8a349e8a229ef7187eb700e3ccb58122eb2.md`.
+- The re-review records F4: `optional_required` excludes `candidate_problems` and `selected_problem` from the fork schema required-field comparison. It also carries F3 from the earlier review: a null plan for a non-terminal verdict takes the corrective re-ask path.
+- The earlier review records F3 as accepted because the runtime guard enforces the plan requirement on both advisor call paths. The task's ruling `fix_every_finding_every_station_2026_11_30` brings that inherited finding into this fix-forward scope.
+- Rulings named by the task: `fix_every_finding_every_station_2026_11_30`, `zenoforge_resumed_2026_12_07`, and `small_changes_land_direct_2026_12_07`.
+
+## prior-art
+
+### Classic variant
+
+F4 is a contract waiver: the checker derives required fields from the engine schema, then a second list opts selected required fields out of comparison. A fork can omit those fields and still pass. F3 is a schema/runtime mismatch: the flat structured-output schema allows `plan: null`, while the runtime asks again for a non-terminal verdict.
+
+### Experts
+
+- The source review for [PR #3210](https://github.com/ZenoWangzy/zenoforge/pull/3210) identifies both the intended plan rule and the inherited null-plan behavior.
+- [OpenAI Structured Outputs schema documentation](https://developers.openai.com/api/docs/guides/structured-outputs) defines the supported schema subset used by the advisor response.
+
+### Mental model
+
+Treat the engine schema as the source of required fields. An exception list weakens that source. Treat a nullable field according to the response contract exposed to the model; a value accepted by the schema must not trigger a second request solely because the consumer expected a narrower schema.
+
+### Mature solutions
+
+- Required fields: adopt `required_at`, which recursively compares the fork with the engine schema; remove the waiver for fields the engine requires.
+- Nullable plan: adapt the runtime boundary to accept explicit `null` as the schema permits, while continuing to re-ask for a missing or malformed plan object.
+
+### Community practice
+
+OpenAI documents that Structured Outputs uses a restricted JSON Schema subset. The advisor uses a flat root object with a nullable plan; the runtime should honor that declared null case.
+
+### Decision
+
+Remove the `optional_required` exemptions and make the prompt-contract regression reject a fork that drops either nested field from its required set. Accept explicit `plan: null` without another advisor request, while retaining one corrective re-ask for a missing or malformed plan object. Do not add a schema composition feature unsupported by the current response contract.
+
+## Callers checked before source or test edits
+
+Caller inventory from `git grep` in this clone:
+
+| Changed file or function | Callers and readers |
+| --- | --- |
+| `engine/advisor-plan.mjs` / `advisorPlanAction` | `engine/advisor-core.sh:79` invokes the `action` CLI; `engine/advisor-plan.test.mjs:6` imports and exercises the export. The module's CLI dispatch at lines 98–100 calls the exported function. |
+| `engine/advisor-plan.mjs` / `advisorPlanBrief` | `engine/advisor-core.sh:102` invokes the `brief` CLI; `engine/advisor-plan.test.mjs:6` imports and exercises the export. The module's CLI dispatch at lines 100–101 calls the exported function. |
+| `engine/advisor-plan.mjs` / `matchesSchema` and `matchesReframe` | `matchesSchema` is recursive and is called by `advisorPlanAction`; `matchesReframe` is called by `advisorPlanAction`. `git grep` found no callers outside this module. |
+| `engine/prompts/advisor.schema.json` | `engine/advisor-plan.mjs:6` reads it for runtime validation; `engine/advisor-config.sh:29` selects it for the single advisor; the run-advisor wrappers, prompt-contract checker, evaluation stage, and focused-test map consume it. |
+| `engine/prompts/advisor.md` | `engine/advisor-config.sh:18` selects it; `engine/advisor-batch-incident.test.sh` reads the real batch/single prompt path; `engine/notify.test.sh`, evaluation and focused-test routing also read or track it. |
+| `engine/prompts/advisor-batch.md` | `engine/advisor-config.sh:19` selects it; `engine/advisor-batch-incident.test.sh` reads it; the prompt-contract checker, evaluation and focused-test routing also read or track it. |
+| `engine/publish-preflight/prompt-contract.json` | `engine/publish-preflight/prompt-contract-check.py:91` loads the contract; `engine/publish-preflight/prompt-contract-check.test.sh:10,47,66` copies and inspects it. |
+| `engine/publish-preflight/prompt-contract-check.py` | `engine/publish-preflight/run.sh:197` invokes it; `engine/publish-preflight/prompt-contract-check.test.sh:15,159` invokes it. This file is not planned to change. |
+
+Additional tracked test routing: `engine/focused-test-paths.test.mjs` maps `engine/advisor-plan.mjs` to `engine/advisor-plan.test.mjs`; `engine/related-tests.d/advisor-verdicts.json` maps the same source to that test. `git grep` found no direct caller of `engine/publish-preflight/prompt-contract-check.test.sh`; it is picked up by the shell-suite discovery and appears in `engine/captured-error-baseline.txt`.
+
+## Root cause
+
+The contract config exempted two engine-required nested fields from the fork schema comparison. The advisor's runtime validator had the same exemption and also treated a plan object with both reframe fields absent as valid. The null-plan branch contradicted the declared nullable schema: a non-terminal `plan: null` was sent through the corrective re-ask even though the schema accepts it.
+
+## Proof
+
+- Before: `node --test engine/advisor-plan.test.mjs` failed because `{ verdict: 'advised', plan: null }` returned `reask`, and `advisorPlanBrief` appended a synthetic missing-reframe section for `null`.
+- Before: `bash engine/publish-preflight/prompt-contract-check.test.sh` failed the new regression with `a fork omitting engine-required plan fields passed: prompt-contract: OK`.
+- After on WSL: `node --test engine/advisor-plan.test.mjs` passed all 9 tests.
+- After on WSL: `bash engine/publish-preflight/prompt-contract-check.test.sh` printed `prompt-contract-check.test.sh: PASS`.
+- Static checks passed: `node --check engine/advisor-plan.mjs`, JSON parsing for both changed schemas/configs, `bash -n engine/publish-preflight/prompt-contract-check.test.sh`, and `git diff --check`.
+- Prompt sizes remain within their budgets: `advisor.md` is 23,896/23,918 bytes and `advisor-batch.md` is 7,946/8,192 bytes.
+
+## Guard
+
+- Fork schemas must keep both required reframe properties; the prompt-contract test removes them from a fork and requires the checker to reject it.
+- Runtime plan validation now enforces every required property for a plan object. Explicit `plan: null` is accepted without a second advisor request or a synthetic brief section; missing and malformed plan objects retain the one-reask failure path.
+- Both single and batch advisor prompts now describe the nullable-plan contract consistently with the schema and runtime.
+
+## Review
+
+- Fixed point: `de302dd8`, the task-start `HEAD` with merged PR #3210 already present.
+- Standards review found no documented-rule violation. It flagged a repeated incomplete-plan test fixture; the test now uses one shared value for both re-ask assertions.
+- Spec review found no implementation mismatch or scope creep. It requested that `last.md` be updated and that WSL be recorded for the focused test runs; both are recorded above.
