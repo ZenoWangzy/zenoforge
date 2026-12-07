@@ -911,7 +911,6 @@ grep -Fq 'invalid-closure-issues=#1755' <<<"$(jq -r '.detail' <<<"$audit_result"
 assert_eq 2 "$(wc -l <"$conclude_calls" | tr -d ' ')" 'invalid closed issue is never transitioned as a new merge'
 echo 'ok - merged-PR reconciliation rejects closed pipeline issues without shared evidence'
 
-# 2026-10-05: more than 100 merged PRs in 48 h; the first page must not fail closed.
 MERGED_PAGE2_JSON="$(jq -c '{data:{search:{nodes:.data.recent.nodes,pageInfo:{hasNextPage:false,endCursor:"c2"}}}}' <<<"$MERGED_PRS_JSON")"
 MERGED_PRS_JSON="$(jq -c '.data.recent = {nodes:[],pageInfo:{hasNextPage:true,endCursor:"c1"}}' <<<"$MERGED_PRS_JSON")"
 if audit_result="$(audit_test test/repo "$tmp/home" "$NOW")"; then audit_status=0; else audit_status=$?; fi
