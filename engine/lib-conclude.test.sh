@@ -4,8 +4,6 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-lib-helpers.sh"
 # --- conclude_run: refuses an outcome it cannot produce the artifact for --
-# docs/agents/issue-pipeline.md "Every run concludes with an account of
-# itself" -- maintainer ruling, 2026-09-15: nothing in flight waits for a human
 # A park must not be able to wear the costume of a
 # conclusion: conclude_run() refuses (prints why, returns 1, writes
 # nothing) unless the state already carries the artifact the outcome
