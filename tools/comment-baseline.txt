@@ -382,7 +382,7 @@
 3	engine/mac-autopilot/sched-pack-file.test.sh
 13	engine/mac-autopilot/scheduler-gates-ci-slots.test.sh
 5	engine/mac-autopilot/scheduler-gates-git.test.sh
-13	engine/mac-autopilot/scheduler-gates-main-workflow.test.sh
+12	engine/mac-autopilot/scheduler-gates-main-workflow.test.sh
 9	engine/mac-autopilot/scheduler-gates-merge-entry.test.sh
 12	engine/mac-autopilot/scheduler-gates-merge-station.test.sh
 9	engine/mac-autopilot/scheduler-gates-priority.test.sh
