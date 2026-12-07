@@ -256,7 +256,7 @@ context_scopes="$tmp/api-context.scopes"
 : > "$context_calls"
 : > "$context_scopes"
 : > "$tmp/gh.calls"
-if ! (cd "$tmp/non-repo" && run_pin "$context_calls" "$context_scopes" "$context_agent" "$context_target" --land > "$tmp/api-context.out" 2>&1); then
+if ! (cd "$tmp/non-repo" && run_pin "$context_calls" "$context_scopes" "$context_agent" "$context_target" --engine-pin > "$tmp/api-context.out" 2>&1); then
   cat "$tmp/api-context.out" >&2
   fail 'main CI lookup refused outside a checkout'
 fi
@@ -273,7 +273,7 @@ unavailable_scopes="$tmp/api-unavailable.scopes"
 : > "$unavailable_calls"
 : > "$unavailable_scopes"
 : > "$tmp/gh.calls"
-if ! (cd "$tmp/non-repo" && PIN_GH_FAIL=1 run_pin "$unavailable_calls" "$unavailable_scopes" "$unavailable_agent" "$unavailable_target" --land > "$tmp/api-unavailable.out" 2>&1); then
+if ! (cd "$tmp/non-repo" && PIN_GH_FAIL=1 run_pin "$unavailable_calls" "$unavailable_scopes" "$unavailable_agent" "$unavailable_target" --engine-pin > "$tmp/api-unavailable.out" 2>&1); then
   cat "$tmp/api-unavailable.out" >&2
   fail 'an unavailable main CI lookup blocked pin preparation'
 fi

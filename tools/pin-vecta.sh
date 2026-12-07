@@ -113,7 +113,7 @@ command -v systemd-run >/dev/null || { echo 'pin-vecta: systemd-run is required 
 command -v timeout >/dev/null || { echo 'pin-vecta: timeout is required for bounded engine commands' >&2; exit 2; }
 command -v mktemp >/dev/null || { echo 'pin-vecta: mktemp is required for a fresh output directory' >&2; exit 2; }
 
-if ((land)); then
+if ((land || engine_pin)); then
   if ! command -v -- "$gh_bin" >/dev/null; then
     echo 'pin-vecta: main CI status unknown: gh is unavailable' >&2
   elif main_ci_runs=$(GH_REPO=ZenoWangzy/zenoforge "$gh_bin" api --paginate --slurp \
