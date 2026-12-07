@@ -115,7 +115,7 @@ command -v timeout >/dev/null || { echo 'pin-vecta: timeout is required for boun
 command -v mktemp >/dev/null || { echo 'pin-vecta: mktemp is required for a fresh output directory' >&2; exit 2; }
 
 main_ci_runs=$("$gh_bin" api --paginate --slurp \
-  "repos/ZenoWangzy/zenoforge/actions/runs?head_sha=$engine_sha&branch=main&per_page=100") \
+  "repos/{owner}/{repo}/actions/runs?head_sha=$engine_sha&branch=main&per_page=100") \
   || { echo "pin-vecta: refusing pin: could not read zenoforge main CI runs for $engine_sha" >&2; exit 1; }
 if ! jq -e 'type == "array" and length > 0 and all(.[];
     type == "object" and (.workflow_runs | type == "array") and all(.workflow_runs[];
