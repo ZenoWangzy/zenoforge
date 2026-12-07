@@ -517,14 +517,20 @@ from datetime import datetime, timedelta, timezone
 print((datetime.now(timezone.utc) - timedelta(minutes=61)).strftime("%Y-%m-%dT%H:%M:%SZ"))
 PY
 )"
-engine_run_created_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+engine_run_created_at="$(python3 - <<'PY'
+from datetime import datetime, timedelta, timezone
+print((datetime.now(timezone.utc) - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+PY
+)"
+engine_replacement_created_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 jq -cn --arg old "$old_sha" --arg newer "$batch_sha" --arg active "$base_sha" \
-  --arg verdict_at "$fresh_verdict_at" --arg created_at "$engine_run_created_at" \
+  --arg verdict_at "$fresh_verdict_at" --arg old_created_at "$engine_run_created_at" \
+  --arg replacement_created_at "$engine_replacement_created_at" \
   '[
-    {databaseId:211,headSha:$old,status:"queued",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at},
-    {databaseId:212,headSha:$newer,status:"pending",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at},
-    {databaseId:213,headSha:$active,status:"in_progress",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at},
-    {databaseId:214,headSha:$old,status:"completed",conclusion:"success",event:"push",createdAt:$verdict_at,updatedAt:$verdict_at}
+    {databaseId:211,headSha:$old,headBranch:"main",status:"queued",conclusion:null,event:"push",createdAt:$old_created_at,updatedAt:$old_created_at},
+    {databaseId:212,headSha:$newer,headBranch:"main",status:"pending",conclusion:null,event:"push",createdAt:$replacement_created_at,updatedAt:$replacement_created_at},
+    {databaseId:213,headSha:$active,headBranch:"main",status:"in_progress",conclusion:null,event:"push",createdAt:$replacement_created_at,updatedAt:$replacement_created_at},
+    {databaseId:214,headSha:$old,headBranch:"main",status:"completed",conclusion:"success",event:"push",createdAt:$verdict_at,updatedAt:$verdict_at}
   ]' > "$BELL_TEST_ENGINE_TEST_RUNS"
 publish_ci_snapshot
 rm -f "$BELL_TEST_CANCELED"
@@ -534,12 +540,13 @@ jq -e 'any(.main_runs["engine-tests"][]; .databaseId==212 and .status=="pending"
   and any(.main_runs["engine-tests"][]; .databaseId==213 and .status=="in_progress")' \
   "$ci_autopi/pr-run-snapshot.json" >/dev/null
 jq -cn --arg old "$old_sha" --arg newer "$batch_sha" --arg active "$base_sha" \
-  --arg verdict_at "$blind_verdict_at" --arg created_at "$engine_run_created_at" \
+  --arg verdict_at "$blind_verdict_at" --arg old_created_at "$engine_run_created_at" \
+  --arg replacement_created_at "$engine_replacement_created_at" \
   '[
-    {databaseId:201,headSha:$old,status:"queued",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at},
-    {databaseId:202,headSha:$newer,status:"pending",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at},
-    {databaseId:203,headSha:$old,status:"completed",conclusion:"success",event:"push",createdAt:$verdict_at,updatedAt:$verdict_at},
-    {databaseId:204,headSha:$active,status:"in_progress",conclusion:null,event:"push",createdAt:$created_at,updatedAt:$created_at}
+    {databaseId:201,headSha:$old,headBranch:"main",status:"queued",conclusion:null,event:"push",createdAt:$old_created_at,updatedAt:$old_created_at},
+    {databaseId:202,headSha:$newer,headBranch:"main",status:"pending",conclusion:null,event:"push",createdAt:$replacement_created_at,updatedAt:$replacement_created_at},
+    {databaseId:203,headSha:$old,headBranch:"main",status:"completed",conclusion:"success",event:"push",createdAt:$verdict_at,updatedAt:$verdict_at},
+    {databaseId:204,headSha:$active,headBranch:"main",status:"in_progress",conclusion:null,event:"push",createdAt:$replacement_created_at,updatedAt:$replacement_created_at}
   ]' > "$BELL_TEST_ENGINE_TEST_RUNS"
 publish_ci_snapshot
 rm -f "$BELL_TEST_CANCELED"
@@ -549,6 +556,8 @@ jq -e 'any(.main_runs["engine-tests"][]; .databaseId==201 and .status=="queued")
   and any(.main_runs["engine-tests"][]; .databaseId==202 and .status=="pending")
   and any(.main_runs["engine-tests"][]; .databaseId==204 and .status=="in_progress")' \
   "$ci_autopi/pr-run-snapshot.json" >/dev/null
+printf '[]\n' > "$BELL_TEST_ENGINE_TEST_RUNS"
+ci_runs
 
 # A configured run-release state ledger provides real candidate identity.
 export AGENT_HOME="$tmp/release-agent"

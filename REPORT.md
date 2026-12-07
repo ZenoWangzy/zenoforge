@@ -83,10 +83,40 @@ main 的完成 verdict 是反馈传感器。只保留最新 pending run 会压�
 | `git diff --check` | 0 | 通过 |
 | `bash tools/size-ratchet.sh` | 0 | `size-ratchet ok` |
 | `node engine/public-text-guard.mjs --base origin/main --head HEAD` | 0 | 文本规则通过；本机未配置 private denylist，完整 denylist 由 PR CI 检查 |
-| 本地测试套件 | 未运行 | 按任务要求由 PR CI 执行测试 |
+| 本地测试套件（首次实现提交） | 未运行 | 那一轮的测试状态是历史记录；本轮红测修复的指定文件见下文 |
 
 ## PR 与 CI
 
 - PR：[https://github.com/ZenoWangzy/zenoforge/pull/3248](https://github.com/ZenoWangzy/zenoforge/pull/3248)。实现提交 head：`ecc83956140d07bc9964df627590786e4cfed395`。后续提交只记录观察与交付状态，不改实现。
-- 在实现提交 `ecc8395` 上，PR CI 的 `select`、`clean-host-install`、`cli` 均通过；engine suite jobs `suites (0)`、`suites (1)` 与 `guard` 当时仍 pending。没有本地运行测试套件。
-- 改动包括 `.github/workflows/engine-tests.yml`，因此需等待最终 PR head 的同 SHA `engine-tests` 检查结束后才具备合并收据。此 PR 未合并。
+- 在实现提交 `ecc8395` 上，PR CI 的 `select`、`clean-host-install`、`cli` 均通过；engine suite jobs `suites (0)`、`suites (1)` 与 `guard` 当时仍 pending。这是该时点的状态，本轮红测见下文。此 PR 未合并。
+
+## PR #3248 红测修复
+
+### CI 与 main 对照
+
+- PR head `368d19d00c9ba8a4aa924625f8911594dc55b32b` 的 engine-tests run `47815984107`、job `146620442212` 报告两个失败文件：`engine/mac-autopilot/bell.test.sh`、`engine/practices-index.test.mjs`。
+- main control run `47819455357` 在 SHA `789389df2743c29fdf0019d5cd7b9d7b419f182d` 成功。它选中了并通过 `engine/practices-index.test.mjs`；它没有选择 `engine/mac-autopilot/bell.test.sh`。因此 control 没有报告同一失败；bell 文件在该 control 中没有结果，也没有在 main 上本地运行测试。
+
+### 根因与修复
+
+- bell 的新 S12 fixture 给旧等待 run 与替代 run 设置了相同的 `createdAt`。superseder 只取消严格早于替代 run 的记录，所以 fixture 没有证明替代关系。fixture 现在给等待项提供不同时间、提供 main 分支身份，并在场景结束后恢复原 CI run snapshot；所有原有断言保留。
+- 两条 practices 描述与对应 enforced-rule 描述存在措辞差异（缺少 `concurrency`、`per-SHA` 与 `exact-SHA` 不一致）。现已对齐描述，规则和断言保持不变。
+
+### 本轮验证
+
+| 命令 | RC | 结果 |
+| --- | --- | --- |
+| `npm ci` | 0 | 安装测试依赖 |
+| `WSL_TEST_LOAD_OK=red-pr-fix bash engine/mac-autopilot/bell.test.sh`（最终运行） | 0 | `bell.test.sh: PASS` |
+| `WSL_TEST_LOAD_OK=red-pr-fix node --test engine/practices-index.test.mjs`（最终运行） | 0 | 两个子测试通过 |
+| `bash -n engine/mac-autopilot/bell.test.sh engine/mac-autopilot/bell.sh engine/mac-autopilot/runtime-env.sh engine/mac-autopilot/scheduler.d/health-release.sh engine/mac-autopilot/bell-drift-sigs.test.sh` | 0 | Shell 语法通过 |
+| `node --check engine/pr-engine-suites.test.mjs` | 0 | JavaScript 语法通过 |
+| `node tools/comment-ratchet.mjs --changed origin/main` | 0 | 改动没有增加代码注释 |
+| `bash tools/size-ratchet.sh` | 0 | `size-ratchet ok` |
+| `node engine/public-text-guard.mjs --base origin/main --head HEAD` | 0 | 本机未配置 private denylist；public-text 检查通过 |
+| `node engine/focused-test-paths.mjs --range origin/main HEAD` | 0 | 输出有覆盖的测试路径，没有缺少 focused test 的提示 |
+| `git diff --check` | 0 | 通过 |
+
+诊断阶段的同一整文件命令曾分别返回：`bell.test.sh` rc 1（先是相同 `createdAt`，再是 fixture 没有恢复）；`practices-index.test.mjs` rc 1（rule text 少了 `concurrency`）。修正后表中的最终整文件运行均为 rc 0。
+
+最终提交 SHA 与 push 后状态记录在 PR #3248 的 Evidence 中。未运行其他测试文件或 main 测试；PR CI 是精确 head 的收据。
