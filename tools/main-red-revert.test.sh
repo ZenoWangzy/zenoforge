@@ -94,6 +94,10 @@ if [[ "$1 $2" == "pr edit" ]]; then
   mv -- "$PR_CREATED.next" "$PR_CREATED"
   exit 0
 fi
+if [[ "$1 $2" == "pr view" ]]; then
+  jq -r '.body // ""' "$PR_CREATED"
+  exit 0
+fi
 if [[ "$1 $2" == "pr create" ]]; then
   title='' base='' head='' body_file=''
   while (($#)); do
@@ -146,21 +150,27 @@ if [[ "$1 $2" == "workflow run" ]]; then
   printf '%s %s\n' "$workflow" "$ref" >>"$DISPATCH_LOG"
   sha=${ref#zf-verdict/}
   run_id=$(jq 'length + 99' "$VERDICT_RUNS_JSON")
-  jq --arg sha "$sha" --arg ref "$ref" --argjson run_id "$run_id" \
-    '. + [{headSha:$sha,headBranch:$ref,status:"queued",conclusion:null,databaseId:$run_id,attempt:1,createdAt:("2026-12-03T00:00:" + (($run_id % 60) | tostring) + "Z")}]' \
+  jq --arg sha "$sha" --arg ref "$ref" --arg workflow "$workflow" --argjson run_id "$run_id" \
+    '. + [{headSha:$sha,headBranch:$ref,status:"queued",conclusion:null,name:$workflow,databaseId:$run_id,attempt:1,createdAt:("2026-12-03T00:00:" + (($run_id % 60) | tostring) + "Z")}]' \
     "$VERDICT_RUNS_JSON" >"$VERDICT_RUNS_JSON.next"
   mv -- "$VERDICT_RUNS_JSON.next" "$VERDICT_RUNS_JSON"
   exit 0
 fi
 if [[ "$1 $2" == "run list" ]]; then
-  ref=''
+  ref='' workflow=''
   while (($#)); do
     case $1 in
       --branch) ref=$2; shift 2 ;;
+      --workflow) workflow=$2; shift 2 ;;
       *) shift ;;
     esac
   done
-  if [[ $ref == zf-verdict/* ]]; then cat "$VERDICT_RUNS_JSON"; else cat "$RUNS_JSON"; fi
+  printf '%s %s\n' "$workflow" "$ref" >> "$RUN_LIST_LOG"
+  if [[ $ref == zf-verdict/* ]]; then
+    jq --arg workflow "$workflow" '[.[] | select(.name == $workflow)]' "$VERDICT_RUNS_JSON"
+  else
+    jq --arg workflow "$workflow" '[.[] | select(.name == $workflow)]' "$RUNS_JSON"
+  fi
   exit 0
 fi
 echo "fake gh: unexpected $*" >&2
@@ -178,11 +188,12 @@ case_dir() { # <name>: fresh bare origin and a clone to run the script in
   git -C "$d/work" checkout -q -B main
   mkdir -p "$d/logs"
   bare=$d/origin.git work=$d/work
-  export RUNS_JSON=$d/runs.json VERDICT_RUNS_JSON=$d/verdict-runs.json DISPATCH_LOG=$d/dispatch.log RUN_LOGS=$d/logs RUN_FAIL_LOG_ONCE=$d/fail-log-once RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt PR_CLAIM_FIXTURE=$d/pr-claim.txt PR_CREATED=$d/pr-created.json ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
+  export RUNS_JSON=$d/runs.json VERDICT_RUNS_JSON=$d/verdict-runs.json DISPATCH_LOG=$d/dispatch.log RUN_LIST_LOG=$d/run-list.log RUN_WORKFLOW=engine-tests RUN_LOGS=$d/logs RUN_FAIL_LOG_ONCE=$d/fail-log-once RERUN_LOG=$d/reruns.log PR_FIXTURE=$d/pr.txt PR_CLAIM_FIXTURE=$d/pr-claim.txt PR_CREATED=$d/pr-created.json ISSUES_JSON=$d/issues.json ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts.log
   export HAND_PRIORITY_STATE=$d/hand-priority.json COMMIT_AUTHOR_LOGIN=factory-bot COMMIT_AUTHOR_API_FAIL=0
   jq '.teammate_pr_authors=["teammate-a"]' "$here/../engine/state/hand-priority.json" >"$HAND_PRIORITY_STATE"
   : >"$RERUN_LOG"
   : >"$DISPATCH_LOG"
+  : >"$RUN_LIST_LOG"
   printf '[]\n' >"$VERDICT_RUNS_JSON"
   printf '[]\n' >"$ISSUES_JSON"
 }
@@ -200,9 +211,9 @@ runs() { # <sha:status:conclusion:id:attempt>..., oldest first; written newest f
     attempt=${attempt:-1}
     i=$((i + 1))
     items=("$(jq -cn --arg sha "$sha" --arg status "$st" --arg conclusion "$cc" --argjson id "$id" --argjson attempt "$attempt" \
-      --arg url "https://github.com/test/zenoforge/actions/runs/$id" --arg name engine-tests \
+      --arg url "https://github.com/test/zenoforge/actions/runs/$id" --arg name "$RUN_WORKFLOW" \
       --arg created_at "2026-11-19T00:00:$(printf %02d "$i")Z" \
-      '{headSha:$sha,status:$status,conclusion:$conclusion,databaseId:$id,attempt:$attempt,createdAt:$created_at,url:$url,name:$name,jobs:(if $conclusion == "failure" then [{name:"engine-tests / fixture",conclusion:"failure"}] else [] end)}')" "${items[@]}")
+      '{headSha:$sha,status:$status,conclusion:$conclusion,databaseId:$id,attempt:$attempt,createdAt:$created_at,url:$url,name:$name,jobs:(if $conclusion == "failure" then [{name:($name + " / fixture"),conclusion:"failure"}] else [] end)}')" "${items[@]}")
     if [[ $cc == failure ]]; then printf 'FAIL engine/mac-autopilot/main-red-bisect.test.sh rc=1\n' >"$RUN_LOGS/$id"; fi
   done
   printf '%s\n' "${items[@]}" | jq -s . >"$RUNS_JSON"
@@ -288,6 +299,17 @@ check "(a) revert commit has the Revert subject" subject_is 'Revert "break the b
 check "(a) alert MAIN-CI-AUTO-REVERT written" alert_has MAIN-CI-AUTO-REVERT
 check "(a) main remains red until the PR is merged" head_is "$b"
 check "(a) PR uses main and includes prior art" pr_created_for_main
+
+case_dir cli
+RUN_WORKFLOW=cli-tests
+g=$(put a.txt good green); candidate=$(put notes.txt docs "candidate with no run"); b=$(put a.txt bad "break the CLI tests")
+runs "$g:completed:success:1" "$b:completed:failure:3"
+failed_files 3 tools/cli.test.sh
+run --workflow cli-tests
+check "(cli) searches main history with cli-tests" grep -Fqx 'cli-tests main' "$RUN_LIST_LOG"
+check "(cli) searches candidate verdicts with cli-tests" grep -Fqx "cli-tests zf-verdict/$candidate" "$RUN_LIST_LOG"
+check "(cli) dispatches the candidate verdict with cli-tests" dispatch_count_is "cli-tests zf-verdict/$candidate" 1
+check "(cli) does not dispatch an engine-tests verdict" test "$(wc -l < "$DISPATCH_LOG")" -eq 1
 
 # (b) two red commits: the older failed run is the culprit, the newer commit stays
 case_dir b
@@ -932,11 +954,12 @@ check "(at) unavailable failure context leaves the red SHA undecided" not_decide
 check "(at) unavailable failure context leaves the existing PR body untouched" jq -e '.body == "stale failure details"' "$PR_CREATED"
 check "(at) unavailable failure context reports the deferral" grep -Fq 'failed check details unavailable for engine-tests run 2; no revert' <<<"$out"
 runs "$g:completed:success:1" "$b:completed:failure:2"
-failed_files 2 engine/mac-autopilot/scheduler.test.sh
+failed_files 2 engine/mac-autopilot/scheduler.test.sh tools/second.test.sh
 run
 check "(at) stale open PR body is refreshed with the failed check" jq -e --arg value 'Failed check: engine-tests' '.body | contains($value)' "$PR_CREATED"
 check "(at) stale open PR body is refreshed with the exact run URL" jq -e --arg value 'Run URL: https://github.com/test/zenoforge/actions/runs/2' '.body | contains($value)' "$PR_CREATED"
 check "(at) stale open PR body is refreshed with the failed suite" jq -e --arg value 'Failed job or suite: engine/mac-autopilot/scheduler.test.sh' '.body | contains($value)' "$PR_CREATED"
+check "(at) failed suites are separated by comma and space" jq -e --arg value 'Failed job or suite: engine/mac-autopilot/scheduler.test.sh, tools/second.test.sh' '.body | contains($value)' "$PR_CREATED"
 check "(at) alert records the same failure context" grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actions/runs/2; failed job/suite engine/mac-autopilot/scheduler.test.sh' "$ZF_ALERTS_FILE"
 : >"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
 export LOG_FAILED_FAIL_AFTER_JSON=1
@@ -954,6 +977,36 @@ check "(at) pin PR body records the failed check" jq -e --arg value 'Failed chec
 check "(at) pin PR body records the actual run URL" jq -e --arg value 'Run URL: https://github.com/test/zenoforge/actions/runs/3' '.body | contains($value)' "$PR_CREATED"
 check "(at) pin PR body records the failed suite" jq -e --arg value 'Failed job or suite: tools/main-red-revert.test.sh' '.body | contains($value)' "$PR_CREATED"
 check "(at) pin alert records the failed suite and run" grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actions/runs/3; failed job/suite tools/main-red-revert.test.sh' "$ZF_ALERTS_FILE"
+
+case_dir au
+g=$(put a.txt good green); b=$(put a.txt bad "break the build")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+failed_files 2 engine/failure.test.sh
+run
+check "(au) first automatic revert opens one PR" alert_count_is 1
+jq '.body += "\n\nRetain this existing PR note."' "$PR_CREATED" > "$PR_CREATED.next"
+mv -- "$PR_CREATED.next" "$PR_CREATED"
+: > "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+run
+check "(au) existing PR content is preserved" jq -e '.body | contains("Retain this existing PR note.")' "$PR_CREATED"
+check "(au) unchanged existing PR does not repeat the opened alert" alert_count_is 1
+check "(au) unchanged existing PR does not echo an opened alert" no_output MAIN-CI-AUTO-REVERT
+runs "$g:completed:success:1" "$b:completed:failure:3"
+failed_files 3 engine/new-failure.test.sh
+: > "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+run
+check "(au) new failure context is appended to the existing PR" jq -e --arg url 'https://github.com/test/zenoforge/actions/runs/3' --arg suite 'engine/new-failure.test.sh' \
+  '.body | contains($url) and contains($suite) and contains("Retain this existing PR note.")' "$PR_CREATED"
+check "(au) first failure context remains in the existing PR" jq -e --arg url 'https://github.com/test/zenoforge/actions/runs/2' --arg suite 'engine/failure.test.sh' \
+  '.body | contains($url) and contains($suite)' "$PR_CREATED"
+check "(au) changed failure context emits one update alert" alert_count_is 2
+check "(au) update alert describes the PR state change" grep -Fq 'revert PR #77 updated at' "$ZF_ALERTS_FILE"
+check "(au) update alert records its new run and suite" grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actions/runs/3; failed job/suite engine/new-failure.test.sh' "$ZF_ALERTS_FILE"
+: > "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+run
+jq -r '.body' "$PR_CREATED" > "$tmp/au-body.md"
+check "(au) repeated update does not duplicate the context" test "$(grep -Fxc 'Run URL: https://github.com/test/zenoforge/actions/runs/3' "$tmp/au-body.md")" -eq 1
+check "(au) repeated update does not alert again" alert_count_is 2
 
 if ((failures)); then echo "main-red-revert.test.sh: $failures failed"; exit 1; fi
 echo "main-red-revert.test.sh: all passed"
