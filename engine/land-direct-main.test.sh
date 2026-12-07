@@ -36,4 +36,59 @@ empty_result="$(cd "$fixture" && land_direct_main_sync_script_paths cihost HEAD 
 [[ "$empty_result" == 'land-direct-main: no cihost sync scripts selected from changed sources' ]] \
   || fail 'empty selection must print one explicit no-sync result'
 
+mkdir -p "$fixture/scripts/ops/systemd" "$fixture/.zenoforge/build/pack/scripts/agent/systemd"
+cat > "$fixture/scripts/ops/systemd/sync-mypc-capacity-reclaim.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+install -D -m 0755 "$script_dir/mypc-build-capacity-reclaim.sh" \
+  "$CIHOST_VERIFY_ROOT/usr/local/libexec/vecta/mypc-build-capacity-reclaim.sh"
+install -D -m 0644 "$script_dir/mypc-capacity-reclaim.service" \
+  "$CIHOST_VERIFY_ROOT/etc/systemd/system/mypc-capacity-reclaim.service"
+EOF
+chmod +x "$fixture/scripts/ops/systemd/sync-mypc-capacity-reclaim.sh"
+printf 'old script\n' > "$fixture/.zenoforge/build/pack/scripts/agent/systemd/mypc-build-capacity-reclaim.sh"
+printf 'unit\n' > "$fixture/.zenoforge/build/pack/scripts/agent/systemd/mypc-capacity-reclaim.service"
+git -C "$fixture" add .
+git -C "$fixture" commit -qm 'seed vendored pack host sync fixture'
+git -C "$fixture" switch -qc agent/pack-sync-fixture
+printf 'new merged script\n' > "$fixture/.zenoforge/build/pack/scripts/agent/systemd/mypc-build-capacity-reclaim.sh"
+git -C "$fixture" add .zenoforge/build/pack/scripts/agent/systemd/mypc-build-capacity-reclaim.sh
+git -C "$fixture" commit -qm 'change one pack host script'
+git -C "$fixture" switch -q main
+git -C "$fixture" merge --no-ff -qm 'merge pack host script fixture' agent/pack-sync-fixture
+
+merged_head="$(git -C "$fixture" rev-parse HEAD)"
+merged_parent="$(git -C "$fixture" rev-parse HEAD^1)"
+mapfile -t pack_changed_paths < <(git -C "$fixture" diff --name-only "$merged_parent...$merged_head")
+selected_pack_sync="$(cd "$fixture" && land_direct_main_sync_script_paths mypc "$merged_head" "$merged_head" \
+  "${pack_changed_paths[@]}")"
+[[ "$selected_pack_sync" == scripts/ops/systemd/sync-mypc-capacity-reclaim.sh ]] \
+  || fail 'pack script change must select its installer after a merge'
+
+eval "$(sed -n '/^cihost_sync_archive() {/,/^}/p' "$script_dir/land-direct-main.sh")"
+ZF_CIHOST_SYNC_ROOTS='scripts/agent/systemd scripts/ops/systemd'
+archive_tree="$fixture/archive"
+install_tree="$fixture/installed"
+mkdir -p "$archive_tree" "$install_tree"
+cd "$fixture"
+cihost_sync_archive "$merged_head" "$selected_pack_sync" "${pack_changed_paths[@]}" \
+  | tar -xf - -C "$archive_tree"
+grep -Fq '.zenoforge/build/pack/scripts/agent/systemd/mypc-build-capacity-reclaim.sh' \
+  < <(find "$archive_tree" -type f -printf '%P\n') || fail 'archive must retain vendored pack script source'
+grep -Fq 'scripts/ops/systemd/mypc-build-capacity-reclaim.sh' \
+  < <(find "$archive_tree" -type f -printf '%P\n') || fail 'installer archive must stage the pack script beside itself'
+grep -Fq 'scripts/ops/systemd/mypc-capacity-reclaim.service' \
+  < <(find "$archive_tree" -type f -printf '%P\n') || fail 'installer archive must stage unit templates beside itself'
+
+CIHOST_VERIFY_ROOT="$install_tree" bash "$archive_tree/$selected_pack_sync"
+CIHOST_VERIFY_ROOT="$install_tree" bash "$archive_tree/scripts/ops/systemd/verify-host-artifacts.sh" "$archive_tree"
+cmp -s "$archive_tree/.zenoforge/build/pack/scripts/agent/systemd/mypc-build-capacity-reclaim.sh" \
+  "$install_tree/usr/local/libexec/vecta/mypc-build-capacity-reclaim.sh" \
+  || fail 'fixture merge must install the changed script byte-for-byte'
+printf 'drift\n' > "$install_tree/usr/local/libexec/vecta/mypc-build-capacity-reclaim.sh"
+if CIHOST_VERIFY_ROOT="$install_tree" bash "$archive_tree/scripts/ops/systemd/verify-host-artifacts.sh" "$archive_tree"; then
+  fail 'post-install cmp must fail when the installed script drifts'
+fi
+
 printf 'land direct main sync: PASS\n'
