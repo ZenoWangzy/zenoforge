@@ -55,8 +55,9 @@ assert_eq "no hold alert while recut moves" 0 "$(inbox_lines)"
 
 rm -f "$AGENT_HOME/dispatched"
 glm_quota 90
-: > "$CLAUDE_EXHAUSTED_MARKER_FILE"
-assert_eq "no recut route remains with ZCode at the 5h cap" "" "$(recut_glm_identity || true)"
+assert_contains "recut uses Claude when ZCode reaches the 5h cap" "$(recut_glm_identity)" 'claude:claude-haiku-5-5'
+claude_exhausted
+assert_eq "no recut route remains when ZCode is capped and Claude is exhausted" "" "$(recut_glm_identity || true)"
 status=0; dispatch_policy_unit recut 910702 needs-recut 2>"$AGENT_HOME/err" || status=$?
 assert_eq "both routes closed hold the queue" 77 "$status"
 assert_contains "the hold is logged" "$(cat "$AGENT_HOME/err")" 'recut route held'
