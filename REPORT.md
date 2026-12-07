@@ -78,3 +78,30 @@ The contract config exempted two engine-required nested fields from the fork sch
 - Standards review found no documented-rule violation. It flagged a repeated incomplete-plan test fixture; the test now uses one shared value for both re-ask assertions.
 - Spec review found no implementation mismatch or scope creep. It requested that `last.md` be updated and that WSL be recorded for the focused test runs; both are recorded above.
 - PR: [#3244](https://github.com/ZenoWangzy/zenoforge/pull/3244), opened in the lane merge flow.
+
+## Repair #3259: keep fix-class merge refusals in repair
+
+### Root cause
+
+`no_finding_repair_route` held a unit in repair only when `merge-refused` was the latest history event. A no-push repair retry appends `repair-no-push`; on the next pass, the earlier same-head approval could then send the refused head to CI admission before the refusal was fixed.
+
+### Change
+
+- The latest `class=fix` refusal remains active until a later `repair-delivered` event records a new head.
+- Added a regression case for a same-head approval followed by a fix-class refusal and a no-push retry.
+- Updated `rule-n2105-merge-refusal-repair` to include the no-push retry contract.
+- Updated PR #3244's body to identify the intentional reversion of the `optional_required` exemptions from PR #3210, as required by the merge refusal.
+
+### History audit
+
+- `git log -S` on the old `units.sh` predicate (`history[-1]` merge-refusal check): `daff2a3d Re-vendor Matt skills to upstream 64dedfb8f (#2571)`.
+- `git log -S` on the new `units.sh` predicate (latest fix refusal until `repair-delivered`): no matching commit.
+- `git log -S` on the added no-push retry fixture, assertion and failure message in `no-finding-repair-route.test.sh`: no matching commit for each line.
+- `git log -S` on the old `rule-n2105-merge-refusal-repair` row: `e45d828a Retry transient merge refusals with a bound`; `daff2a3d Re-vendor Matt skills to upstream 64dedfb8f (#2571)`.
+- `git log -S` on the updated `rule-n2105-merge-refusal-repair` row: no matching commit.
+
+### Proof
+
+- The supplied lane log for PR #3244 ends with `refuse:merge-pr:fix`; its redacted reason is carried to the existing branch repair route.
+- Local test files and suites were not run, and no local test receipt was created, per the merge-without-tests ruling. PR CI is the test receipt for the pushed head.
+- Static checks are recorded in `last.md`; line-level `git log -S` results are recorded above.

@@ -1,7 +1,8 @@
-# 3460-zf-3210-fixfwd
+# 3526-zf-3259
 
-- Removed the required-field exemptions for `candidate_problems` and `selected_problem`; fork schemas that omit either field now fail preflight.
-- Runtime plan validation now requires every plan-object field. Explicit `plan: null` is accepted and leaves the worker brief unchanged; missing or malformed plans still receive one corrective re-ask.
-- Focused tests passed on WSL: `node --test engine/advisor-plan.test.mjs` (9/9) and `bash engine/publish-preflight/prompt-contract-check.test.sh`.
-- Detailed findings and before/after proof: `REPORT.md`.
-- PR: https://github.com/ZenoWangzy/zenoforge/pull/3244.
+- A fix-class merge refusal now stays in `repair-pending` across `repair-no-push` events and can leave repair only after a later `repair-delivered` event.
+- Added regression coverage for the refused head's earlier same-head approval surviving a no-push retry.
+- Updated `rule-n2105-merge-refusal-repair` and the existing PR #3244 body to identify the intentional reversion of PR #3210's `optional_required` exemptions.
+- Static checks passed: `bash -n` on both changed shell files, `git diff --check`, `bash tools/size-ratchet.sh`, and `node tools/comment-ratchet.mjs --changed HEAD`. No local test suites or receipts were run; PR CI supplies the receipt after push.
+- Detailed root cause, guard and history audit: `REPORT.md`.
+- Existing PR: https://github.com/ZenoWangzy/zenoforge/pull/3244.
