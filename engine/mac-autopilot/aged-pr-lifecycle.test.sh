@@ -175,6 +175,8 @@ gh() {
         jq -c --argjson n "$3" 'map(select(.number == $n)) | first' "$DB/issues.json"
       fi ;;
     'api --paginate')
+      if [[ "${AGED_PR_LIST_PROBE:-0}" == 1 ]]; then printf 'issue-list\t%s\n' "$*" >> "$ACTIONS"; fi
+      [[ ! -e "$DB/issue-list-unreadable" ]] || return 1
       cat "$DB/issues.json" ;;
     'issue create')
       num="$(( $(cat "$NEXT") + 1 ))"; echo "$num" > "$NEXT"
@@ -534,6 +536,46 @@ jq --argjson n "$released_closed" 'map(if .number == $n then .state="CLOSED" els
 mv "$DB/issues.json.tmp" "$DB/issues.json"
 run_aged
 [[ ! -e "$A/.aged-pr-reservations/pr-120.json" ]] || fail 'recovery retained a reservation after the replacement closed'
+
+aged_pr_batch_record() {
+  jq -cn --argjson pr "$1" --arg since "$2" --arg title "$3" --arg head "$head_903" \
+    '{pr:$pr,issue:0,branch:"agent/issue-903",head:$head,created:"2026-01-01T00:00:00Z",age:999,behind:999,action:"reopen",class:"仍需要",reason:"intent",title:$title,body:"batch intent",since:$since,replacement:null,pr_closed:false,issue_closed:false,unit_closed:false}'
+}
+jq --argjson add "[$(mk_pr 210 agent/issue-903 "$head_903" 10 main "batch retry" "") ]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+mv "$DB/prs.json.tmp" "$DB/prs.json"
+mkdir -p "$A/.aged-pr-reservations"
+aged_pr_batch_record 210 2026-01-01T00:00:00Z 'batch retry' > "$A/.aged-pr-reservations/pr-210.json"
+aged_pr_batch_record 210 2026-01-03T00:00:00Z 'batch retry' > "$A/.aged-pr-reservations/pr-211.json"
+batch_lists_before="$(grep -c '^issue-list' "$ACTIONS" || true)"
+batch_creates_before="$(grep -c $'^issue-create\t' "$ACTIONS" || true)"
+AGED_PR_LIST_PROBE=1 aged_pr_recover
+batch_lists_after="$(grep -c '^issue-list' "$ACTIONS" || true)"
+batch_creates_after="$(grep -c $'^issue-create\t' "$ACTIONS" || true)"
+[[ "$((batch_lists_after - batch_lists_before))" == 1 ]] || fail 'reopen recovery batch should share one issue-list read'
+[[ "$((batch_creates_after - batch_creates_before))" == 1 ]] || fail 'a repeated reservation should reuse the replacement created earlier in the batch'
+grep -q 'since=2026-01-01T00:00:00Z' <(grep '^issue-list' "$ACTIONS" | tail -n 1) || fail 'batch issue-list read should start at the oldest reservation'
+batch_replacement="$(jq -r '[.[] | select(.title == "重做（旧 PR #210）：batch retry" and .state == "OPEN")][0].number // empty' "$DB/issues.json")"
+[[ "$batch_replacement" =~ ^[0-9]+$ ]] || fail 'batch recovery did not retain its replacement issue'
+[[ ! -e "$A/.aged-pr-reservations/pr-210.json" && ! -e "$A/.aged-pr-reservations/pr-211.json" ]] || fail 'successful repeated reservations were not retired'
+
+jq --argjson add "[$(mk_pr 212 agent/issue-903 "$head_903" 10 main "unreadable issue list" "") ]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+mv "$DB/prs.json.tmp" "$DB/prs.json"
+unreadable_title='重做（旧 PR #212）：unreadable issue list'
+jq --arg title "$unreadable_title" '. + [{number:9876,state:"OPEN",title:$title,body:"prior replacement",labels:[]}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+mv "$DB/issues.json.tmp" "$DB/issues.json"
+aged_pr_batch_record 212 2026-01-05T00:00:00Z 'unreadable issue list' > "$A/.aged-pr-reservations/pr-212.json"
+batch_lists_before="$(grep -c '^issue-list' "$ACTIONS" || true)"
+batch_creates_before="$(grep -c $'^issue-create\t' "$ACTIONS" || true)"
+: > "$DB/issue-list-unreadable"
+AGED_PR_LIST_PROBE=1 aged_pr_recover
+command unlink "$DB/issue-list-unreadable"
+batch_lists_after="$(grep -c '^issue-list' "$ACTIONS" || true)"
+batch_creates_after="$(grep -c $'^issue-create\t' "$ACTIONS" || true)"
+[[ "$((batch_lists_after - batch_lists_before))" == 1 ]] || fail 'unreadable recovery batch should make only one issue-list read'
+[[ "$batch_creates_after" == "$batch_creates_before" ]] || fail 'unreadable issue list must not create a duplicate replacement'
+[[ -e "$A/.aged-pr-reservations/pr-212.json" ]] || fail 'unreadable issue list must leave its reservation for retry'
+[[ "$(jq -r '.[] | select(.number == 212) | .state' "$DB/prs.json")" == OPEN ]] || fail 'unreadable issue list must leave the original PR open'
+[[ "$(jq --arg title "$unreadable_title" '[.[] | select(.title == $title and .state == "OPEN")] | length' "$DB/issues.json")" == 1 ]] || fail 'unreadable issue list must not duplicate the prior replacement'
 
 (
   source "$repo_root/engine/coord.sh"

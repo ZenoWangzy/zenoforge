@@ -71,8 +71,15 @@ aged_pr_find_or_create() {
   local rows prefix="重做（旧 PR #${prn}）：" url number labels prio=""
   local -a prio_args=()
   AGED_PR_REPLACEMENT=""
-  rows="$(gh api --paginate "repos/{owner}/{repo}/issues?state=all&sort=created&direction=desc&per_page=100&since=$reserved_at" 2>/dev/null)" || return 1
-  number="$(jqf -sr --arg prefix "$prefix" '[.[][] | select(.pull_request == null and (.state | ascii_upcase) == "OPEN" and (.title | startswith($prefix)))] | sort_by(.number) | .[0].number // empty' <<<"$rows")" || return 1
+  if [[ "${AGED_PR_ISSUE_SEARCH_BATCH:-false}" == true ]]; then
+    [[ "${AGED_PR_ISSUE_SEARCH_READY:-false}" == true ]] || return 1
+    [[ "$reserved_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
+    rows="$AGED_PR_ISSUE_SEARCH_ROWS"
+  else
+    rows="$(gh api --paginate "repos/{owner}/{repo}/issues?state=all&sort=created&direction=desc&per_page=100&since=$reserved_at" 2>/dev/null)" || return 1
+    rows="$(jqf -s -c '[.[][]]' <<<"$rows")" || return 1
+  fi
+  number="$(jqf -r --arg prefix "$prefix" '[.[] | select(.pull_request == null and (.state | ascii_upcase) == "OPEN" and (.title | startswith($prefix)))] | sort_by(.number) | .[0].number // empty' <<<"$rows")" || return 1
   if [[ "$number" =~ ^[1-9][0-9]*$ ]]; then AGED_PR_REPLACEMENT="$number"; return 0; fi
   labels="$(gh label list --limit 1000 --json name --jq '.[].name' 2>/dev/null)" || return 1
   if ! grep -Fxq on-hold <<<"$labels"; then gh label create on-hold --color ededed --description 'Issue work is paused' >/dev/null 2>&1 || return 1; fi
@@ -82,7 +89,18 @@ aged_pr_find_or_create() {
     --body "$(aged_pr_ticket_body "$prn" "$branch" "$age" "$behind" "$n" "$intent_title" "$intent_body")" --label on-hold "${prio_args[@]}" 2>/dev/null)" || return 1
   number="${url##*/}"
   [[ "$number" =~ ^[1-9][0-9]*$ ]] || return 1
+  if [[ "${AGED_PR_ISSUE_SEARCH_BATCH:-false}" == true ]]; then
+    AGED_PR_ISSUE_SEARCH_ROWS="$(jqf -c --argjson number "$number" --arg title "${prefix}${intent_title}" \
+      '. + [{number:$number,pull_request:null,state:"OPEN",title:$title}]' <<<"$AGED_PR_ISSUE_SEARCH_ROWS")" || return 1
+  fi
   AGED_PR_REPLACEMENT="$number"
+}
+
+aged_pr_issue_search_snapshot() {
+  local rows
+  rows="$(gh api --paginate "repos/{owner}/{repo}/issues?state=all&sort=created&direction=desc&per_page=100&since=$1" 2>/dev/null)" || return 1
+  AGED_PR_ISSUE_SEARCH_ROWS="$(jqf -s -c '[.[][]]' <<<"$rows")" || return 1
+  AGED_PR_ISSUE_SEARCH_READY=true
 }
 
 aged_pr_read_remote() {
