@@ -258,11 +258,11 @@ def _unit_issue_number(unit, repo):
     repo_name_full = (repo or "").casefold()
     row_text = json.dumps(unit, ensure_ascii=False)
     references = set()
-    for match in re.finditer(r"(?<![\w/])ZenoWangzy/([A-Za-z0-9_.-]+)#([1-9]\d*)", row_text, re.IGNORECASE):
-        if f"zenowangzy/{match.group(1)}".casefold() == repo_name_full:
+    for match in re.finditer(r"(?<![\w/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9]\d*)", row_text, re.IGNORECASE):
+        if match.group(1).casefold() == repo_name_full:
             references.add(int(match.group(2)))
-    if repo_name == "zenoforge":
-        references.update(int(match.group(1)) for match in re.finditer(r"(?<![\w/])zenoforge#([1-9]\d*)", row_text, re.IGNORECASE))
+    if repo_name:
+        references.update(int(match.group(1)) for match in re.finditer(rf"(?<![\w/]){re.escape(repo_name)}#([1-9]\d*)", row_text, re.IGNORECASE))
     issue = unit.get("issue")
     if type(issue) is int and issue > 0: number = issue
     elif isinstance(issue, str) and re.fullmatch(r"[1-9]\d*", issue): number = int(issue)
