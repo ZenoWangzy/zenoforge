@@ -219,7 +219,6 @@ fi
 [[ "$(grep -c '^issue create ' "$FAKE_GH_LOG")" == 5 ]]
 echo 'ok - unreadable issue list fails closed without creating a duplicate'
 
-# 597: a target roadmap.body_check_command that refuses every body must never block an engine incident filing.
 mkdir -p "$tmp/refuse-cfg"
 printf '#!/usr/bin/env bash\necho "R1: refused"\nexit 1\n' > "$tmp/refuse-check.sh"
 chmod +x "$tmp/refuse-check.sh"

@@ -32,7 +32,7 @@
 5	engine/bin/worker-stop.test.sh
 32	engine/bin/worker.test.sh
 1	engine/bin/zc-quota.test.sh
-40	engine/bin/zf-issue-transition.test.sh
+34	engine/bin/zf-issue-transition.test.sh
 16	engine/blind-rerun-gate.test.sh
 2	engine/call-profile.sh
 16	engine/cdp-page-registry.cjs
@@ -108,7 +108,7 @@
 3	engine/failure-triage-replay.mjs
 7	engine/failure-triage.mjs
 37	engine/focused-test-paths.mjs
-10	engine/focused-test-paths.test.mjs
+9	engine/focused-test-paths.test.mjs
 16	engine/formal/dispatch-claim/replay.test.sh
 5	engine/formal/dispatch-claim/verify-model.sh
 1	engine/formal/dispatch-claim/verify.test.sh
@@ -288,7 +288,7 @@
 8	engine/mac-autopilot/dep-awaiting-release.test.sh
 22	engine/mac-autopilot/dep-dead-sweep.test.sh
 3	engine/mac-autopilot/dep-release-review-prompt.test.sh
-67	engine/mac-autopilot/dependencies-onepass.test.sh
+66	engine/mac-autopilot/dependencies-onepass.test.sh
 1	engine/mac-autopilot/dispatch-dirty-gate.test.sh
 3	engine/mac-autopilot/dispatch-queue-footprint-first.test.sh
 25	engine/mac-autopilot/engine-canary.sh
@@ -422,7 +422,7 @@
 5	engine/mac-autopilot/scheduler.d/dependencies-fresh.sh
 3	engine/mac-autopilot/scheduler.d/dependencies-history.sh
 76	engine/mac-autopilot/scheduler.d/dependencies.sh
-51	engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh
+47	engine/mac-autopilot/scheduler.d/dispatch-census-capacity.test.sh
 6	engine/mac-autopilot/scheduler.d/dispatch-install-guard.test.sh
 3	engine/mac-autopilot/scheduler.d/dispatch-ledger-wait.test.sh
 7	engine/mac-autopilot/scheduler.d/dispatch-live-cache.test.sh
@@ -621,7 +621,7 @@
 23	engine/pack-dir.mjs
 7	engine/pipeline-issue-upsert-label-limit.test.sh
 3	engine/pipeline-issue-upsert.sh
-2	engine/pipeline-issue-upsert.test.sh
+1	engine/pipeline-issue-upsert.test.sh
 1	engine/pipeline-suites-scope.mjs
 1	engine/pipeline-suites-scope.test.mjs
 11	engine/platform-env.sh
@@ -738,7 +738,7 @@
 15	engine/tick-refuse-guard.test.sh
 4	engine/tick-speed.test.sh
 5	engine/ticket-progress.sh
-33	engine/ticket-progress.test.sh
+22	engine/ticket-progress.test.sh
 11	engine/triage-claude-fallback.test.sh
 6	engine/triage-dispatch-first.test.sh
 4	engine/ts-judge.mjs
@@ -764,7 +764,7 @@
 23	tools/main-red-revert.test.sh
 3	tools/merge-pr-bootstrap.sh
 33	tools/merge-pr.sh
-9	tools/pin-vecta.sh
+6	tools/pin-vecta.sh
 28	tools/quick-land.sh
 9	tools/run-engine-tests.sh
 3	tools/shortcut-ratchet.sh
