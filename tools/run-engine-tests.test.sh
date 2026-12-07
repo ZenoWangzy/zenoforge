@@ -20,6 +20,16 @@ printf '%s\n' \
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/engine/test-bootstrap-check.sh"
 printf '#!/usr/bin/env bash\necho fixture passed\n' >"$tmp/engine/ok.test.sh"
 
+printf '\n' >"$tmp/empty-suites.txt"
+empty_output=$(cd "$tmp" && ZF_SUITES_FILE="$tmp/empty-suites.txt" bash tools/run-engine-tests.sh 0 1 2>&1) || {
+  printf 'empty selection failed:\n%s\n' "$empty_output" >&2
+  exit 1
+}
+grep -Fqx 'shard 0/1: 0 passed, 0 failed, 0 quarantined' <<<"$empty_output" || {
+  printf 'empty selection summary missing:\n%s\n' "$empty_output" >&2
+  exit 1
+}
+
 output=$(cd "$tmp" && ZF_SUITES_FILE="$tmp/suites.txt" ZF_QUARANTINE_SETS='darwin wsl empty' bash tools/run-engine-tests.sh 0 1 2>&1) || {
   printf '%s\n' "$output" >&2
   exit 1
