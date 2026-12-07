@@ -623,7 +623,7 @@ zcode_provider_config_model_matches() {
 REVIEW_IDENTITY_FAMILY_TABLE_SOURCE=""
 REVIEW_IDENTITY_FAMILY_TABLE=""
 review_identity_family() {
-  local identity="$1" family pattern policy source="${MODEL_POLICY_DEFAULT}:${MODEL_POLICY_FILE:-}"
+  local identity="$1" family pattern policy source="${MODEL_POLICY_DEFAULT}:${MODEL_POLICY_FILE:-}" result_var="${2:-}"
   if [[ "$REVIEW_IDENTITY_FAMILY_TABLE_SOURCE" != "$source" ]]; then
     if [[ -s "${MODEL_POLICY_FILE:-}" ]]; then policy="$(model_policy_effective_live_json "$MODEL_POLICY_FILE")" || return 1; else policy="$(model_policy_default_json)" || return 1; fi
     REVIEW_IDENTITY_FAMILY_TABLE="$(jq -r '.model_families | to_entries[] as $entry | $entry.value[] | "\($entry.key)\t\(.)"' <<<"$policy" 2>/dev/null)" || return 1; REVIEW_IDENTITY_FAMILY_TABLE_SOURCE="$source"
@@ -631,7 +631,15 @@ review_identity_family() {
   while IFS=$'\t' read -r family pattern; do
     [[ -n "$family" && -n "$pattern" ]] || continue
     case "$identity" in
-      $pattern) printf '%s\n' "$family"; return 0 ;;
+      $pattern)
+        if [[ -n "$result_var" ]]; then
+          [[ "$result_var" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || return 64
+          printf -v "$result_var" '%s' "$family"
+        else
+          printf '%s\n' "$family"
+        fi
+        return 0
+        ;;
     esac
   done <<< "$REVIEW_IDENTITY_FAMILY_TABLE"
   return 1
