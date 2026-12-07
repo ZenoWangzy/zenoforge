@@ -1051,18 +1051,17 @@ with_preflight_slot() {
   done
 }
 
-warn_pr_ci_skipped_commits() {
-  local commit_range="$1" sha subject marker short_sha
+warn_pr_ci_skipped_head_commit() {
+  local head="$1" message marker short_sha
   local -a skip_markers=('[skip ci]' '[ci skip]' '[no ci]' '[skip actions]' '[actions skip]')
-  while IFS=$'\t' read -r sha subject; do
-    for marker in "${skip_markers[@]}"; do
-      [[ "${subject,,}" == "${marker,,}"* ]] || continue
-      short_sha="$(git rev-parse --short "$sha")" || return 0
-      printf 'land-direct-main: commit %s subject starts with [skip ci]; reword it before opening the PR, or PR CI will not run (GitHub skips workflows for these markers)\n' \
-        "$short_sha" >&2
-      break
-    done
-  done < <(git log --format='%H%x09%s' "$commit_range")
+  message="$(git log -1 --format=%B "$head" 2>/dev/null)" || return 0
+  for marker in "${skip_markers[@]}"; do
+    [[ "${message,,}" == *"${marker,,}"* ]] || continue
+    short_sha="$(git rev-parse --short "$head" 2>/dev/null)" || return 0
+    printf 'land-direct-main: commit %s subject starts with [skip ci]; reword it before opening the PR, or PR CI will not run (GitHub skips workflows for these markers)\n' \
+      "$short_sha" >&2
+    return 0
+  done
 }
 
 preflight() {
@@ -1120,8 +1119,8 @@ preflight() {
   # landed an incident registry that broke check-rulings.
   if ! grep -qE '^Push preflight passed: .* \((development-system|documentation)-direct-main\)\.$' "$out"; then
     rm -f "$out"
+    warn_pr_ci_skipped_head_commit HEAD
     echo "land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR" >&2
-    warn_pr_ci_skipped_commits "$tested_base..HEAD"
     return 1
   fi
   rm -f "$out"
