@@ -59,15 +59,12 @@ for mode in --pin --engine-pin; do
 done
 [[ "$(bash "$eval_map" --pin <<<'engine/prompts/advisor-verdicts.json')" == 'end-to-end ' ]] \
   || fail 'advisor verdict routing was not assigned its existing end-to-end eval cases'
-for path in engine/prompts/retro.md engine/prompts/retro.schema.json; do
-  retro_stages="$(bash "$eval_map" <<<"$path")" || fail "stage selection refused retro candidate input $path"
-  [[ -z "$retro_stages" ]] || fail "retro candidate input selected unrelated eval stages: $path"
-  if bash "$eval_map" --pin <<<"$path" >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
-    fail "pin gate accepted unmeasurable retro candidate input $path"
-  fi
-  grep -Fq 'paired evaluation does not consume these decision inputs' "$test_env_root/stderr" \
-    || fail "pin gate did not explain why $path remains an observation"
-done
+[[ "$(bash "$eval_map" <<<'engine/prompts/retro.md')" == 'retro ' ]] \
+  || fail 'retro prompt did not select the retro eval stage'
+[[ "$(bash "$eval_map" --pin <<<'engine/prompts/retro.schema.json')" == 'retro ' ]] \
+  || fail 'retro schema did not select the retro eval stage'
+[[ "$(bash "$eval_map" --pin <<<$'.zenoforge/prompts/retro.md\n.zenoforge/prompts/retro.schema.json')" == 'retro ' ]] \
+  || fail 'target retro prompt and schema did not select one retro eval stage'
 for path in .zenoforge/skills/new-stage/SKILL.md engine/prompts/supervisor-cap-triage.md engine/prompts/guarded-recut-hand.md; do
   if bash "$eval_map" --pin <<<"$path" >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
     fail "pin gate accepted unmeasurable decision input $path"

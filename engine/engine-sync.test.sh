@@ -585,7 +585,7 @@ gate_converge >/dev/null 2>&1 || true
   || { echo 'FAIL: converge retried an eval-rejected engine' >&2; exit 1; }
 
 # A passing gate flips on the tick after the verdict and stores the pin label as the baseline.
-make_gate_fixture gate-pass 'engine/prompts/triage.md'
+make_gate_fixture gate-pass 'engine/prompts/triage.md' 'engine/prompts/retro.md'
 gate_converge >/dev/null 2>&1 || true
 [[ "$(readlink -e "$GF_AGENT/engine-live")" == "$GF_OLD/engine" ]] \
   || { echo 'FAIL: flip was not held until the gate verdict existed' >&2; exit 1; }
@@ -595,7 +595,7 @@ gate_converge >/dev/null
   || { echo 'FAIL: gate-passing engine did not flip on the next tick' >&2; exit 1; }
 [[ "$(jq -r --arg id "$candidate_sha" '.[$id]' "$GF_AGENT/engine-versions/.eval-baselines.json")" == "pin-$candidate_sha" ]] \
   || { echo 'FAIL: passing gate label was not stored as the accepted baseline' >&2; exit 1; }
-[[ "$(head -n1 "$GF_ROOT/gate-calls")" == "label=pin-$candidate_sha stages=triage,end-to-end baseline=accepted-old" ]] \
+[[ "$(head -n1 "$GF_ROOT/gate-calls")" == "label=pin-$candidate_sha stages=triage,end-to-end,retro baseline=accepted-old" ]] \
   || { echo "FAIL: gate ran with unexpected inputs: $(head -n1 "$GF_ROOT/gate-calls")" >&2; exit 1; }
 [[ ! -e "$GF_AGENT/engine-versions/.failed-$candidate_sha" ]] \
   || { echo 'FAIL: passing gate still wrote a failure marker' >&2; exit 1; }

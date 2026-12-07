@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareResults, summarizeSupervisor } from './compare.mjs';
+import { compareResults, formatComparison, summarizeSupervisor } from './compare.mjs';
 import { zfConfigFile } from '../pack-dir.mjs';
+import { retroCase } from './retro-case.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The full-coverage universe for gate labels. 'supervisor' is a selectable extra stage (the
@@ -14,10 +15,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 // --subset (the engine-pin gate, engine-sync.sh) keeps only the selected stages' cases at one
 // run: a pin must not pay the full twice-run suite to compare the stages its diff touches.
 const stages = ['triage', 'advisor', 'implement', 'review', 'end-to-end'];
-const selectableStages = [...stages, 'supervisor'];
+const selectableStages = [...stages, 'supervisor', 'retro'];
 const evalHome = join(process.env.AGENT_HOME || process.env.ZF_HOME || join(homedir(), '.zenoforge'), 'eval');
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
 function loadCases(repo, stage) {
+  if (stage === 'retro') return [retroCase];
   const path = zfConfigFile(`eval/cases/${stage}.json`, repo);
   if (!path) throw new Error(`eval cases are unavailable for stage ${stage}`);
   return json(path).cases;
@@ -38,18 +40,68 @@ function parseArgs(args) {
   return values;
 }
 
-function runEval(repo, args) {
+function runEval(repo, args, env = {}) {
   const runner = join(repo, 'engine/eval/run-eval.mjs');
   const result = spawnSync('node', [runner, ...args], {
     cwd: repo,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
-    env: { ...process.env, GH_TOKEN: '', GITHUB_TOKEN: '' },
+    env: { ...process.env, GH_TOKEN: '', GITHUB_TOKEN: '', ...env },
   });
   if (result.error || result.status !== 0) {
     throw new Error(`run-eval ${args.join(' ')} failed (${result.status ?? result.error?.code}): ${(result.stderr ?? '').slice(-1200)}`);
   }
   return result.stdout;
+}
+
+export function retroBaselineNeeded(baseline, cases) {
+  const retroCases = Array.isArray(cases) ? cases : [cases];
+  const rows = (baseline.results ?? []).filter((row) => row.stage === 'retro');
+  if (!rows.length) return true;
+  const expected = new Set(retroCases.map((c) => `retro/${c.id}/1`));
+  const actual = new Set(rows.map((row) => `${row.stage}/${row.caseId}/${row.run}`));
+  if (rows.length !== expected.size || actual.size !== expected.size || [...expected].some((id) => !actual.has(id))) {
+    throw new Error(`accepted label ${baseline.label ?? '(unknown)'} has incomplete retro coverage`);
+  }
+  return false;
+}
+
+function gitFile(repo, sha, path) {
+  const result = spawnSync('git', ['-C', repo, 'show', `${sha}:${path}`], {
+    encoding: 'utf8', maxBuffer: 1024 * 1024,
+  });
+  return result.status === 0 ? result.stdout : null;
+}
+
+function liveRetroInput(repo, sha, name) {
+  return gitFile(repo, sha, `.zenoforge/prompts/${name}`)
+    ?? gitFile(repo, sha, `engine/prompts/${name}`);
+}
+
+function bootstrapRetroBaseline(repo, baseline, cases, candidateSha, concurrency) {
+  const baseSha = baseline.engineSha;
+  if (!/^[a-f0-9]{40}$/.test(baseSha ?? '')) throw new Error('accepted baseline has no full live engine SHA for retro pairing');
+  const promptDir = mkdtempSync(join(evalHome, 'pin-retro-baseline-'));
+  try {
+    const prompt = liveRetroInput(repo, baseSha, 'retro.md');
+    const schema = liveRetroInput(repo, baseSha, 'retro.schema.json');
+    if (prompt === null || schema === null) throw new Error(`live retro inputs are unavailable at ${baseSha}`);
+    writeFileSync(join(promptDir, 'retro.md'), prompt);
+    writeFileSync(join(promptDir, 'retro.schema.json'), schema);
+    const label = `pin-retro-${baseSha.slice(0, 12)}-${candidateSha.slice(0, 12)}`;
+    const resultPath = join(evalHome, label, 'results.json');
+    const args = ['--stage', 'retro', '--case', cases.map((c) => c.id).join(','), '--runs', '1',
+      '--concurrency', String(concurrency), '--label', label];
+    if (existsSync(resultPath)) args.push('--resume');
+    runEval(repo, args, { ZF_EVAL_RETRO_PROMPT_DIR: promptDir });
+    const result = json(resultPath);
+    if (result.engineSha !== baseSha || retroBaselineNeeded({ results: result.results, label }, cases)) {
+      throw new Error(`live retro baseline did not produce complete results for ${baseSha}`);
+    }
+    return { label, sha: baseSha, results: result.results };
+  } finally {
+    rmSync(promptDir, { recursive: true, force: true });
+  }
 }
 
 function requireFullCandidate(candidate, repo) {
@@ -65,12 +117,17 @@ function requireFullCandidate(candidate, repo) {
 
 function requireComparableBaseline(baseline, repo) {
   const expected = new Set();
-  const baselineStages = baseline.results.some((row) => row.stage === 'supervisor')
-    ? [...stages, 'supervisor']
-    : stages;
+  const baselineStages = [
+    ...stages,
+    ...(baseline.results.some((row) => row.stage === 'supervisor') ? ['supervisor'] : []),
+    ...(baseline.results.some((row) => row.stage === 'retro') ? ['retro'] : []),
+  ];
   for (const stage of baselineStages) {
     const cases = loadCases(repo, stage);
-    for (const c of cases) for (let run = 1; run <= 2; run++) expected.add(`${stage}/${c.id}/${run}`);
+    for (const c of cases) {
+      const runs = stage === 'retro' ? 1 : 2;
+      for (let run = 1; run <= runs; run++) expected.add(`${stage}/${c.id}/${run}`);
+    }
   }
   const actual = new Set(baseline.results.map((row) => `${row.stage}/${row.caseId}/${row.run}`));
   // Cases added since the baseline was accepted stay unpaired: the candidate runs them
@@ -125,7 +182,16 @@ async function main() {
 
   const baselinePath = join(evalHome, values.baseline, 'results.json');
   if (!existsSync(baselinePath)) throw new Error(`accepted evaluation label is missing: ${values.baseline}`);
-  const baseline = json(baselinePath);
+  let baseline = json(baselinePath);
+  let retroBaseline = null;
+  if (selectedStages.includes('retro')) {
+    const retroCases = loadCases(repo, 'retro');
+    if (!retroCases.length) throw new Error('no evaluation cases for affected stage retro');
+    if (retroBaselineNeeded(baseline, retroCases)) {
+      retroBaseline = bootstrapRetroBaseline(repo, baseline, retroCases, values.sha, concurrency);
+      baseline = { ...baseline, results: [...baseline.results, ...retroBaseline.results] };
+    }
+  }
   requireComparableBaseline(baseline, repo);
   const candidatePath = join(evalHome, values.label, 'results.json');
   let resuming = existsSync(candidatePath);
@@ -156,8 +222,8 @@ async function main() {
   }
   const candidate = json(candidatePath);
   if (!values.subset) requireFullCandidate(candidate, repo);
-  const compareOutput = runEval(repo, ['--compare', values.baseline, values.label]).trim();
   const comparison = compareResults(baseline, candidate);
+  const compareOutput = formatComparison(comparison).trim();
   // Introduced-incident review cases gate only a label that ran review; a subset without it has no review rows to fail.
   const criticalIds = selectedStages.includes('review')
     ? new Set(loadCases(repo, 'review').filter((c) => c.kind === 'introduced-incident').map((c) => c.id))
@@ -186,6 +252,7 @@ async function main() {
     baseline: values.baseline,
     stages: selectedStages,
     ...(values.subset ? { subset: true } : {}),
+    ...(retroBaseline ? { retroBaseline: { label: retroBaseline.label, sha: retroBaseline.sha } } : {}),
     regressions,
     criticalFailures,
     ...(supervisor.total ? { supervisor: { overall: supervisor.byAction, alwaysRequeue: supervisor.alwaysRequeue, unsafeApproves: supervisor.unsafeApproves, failures: supervisorFailures } } : {}),
@@ -194,13 +261,15 @@ async function main() {
   if (!passed) console.error(`eval gate failed: regressions=${regressions.length} critical_failures=${criticalFailures.length} supervisor_failures=${supervisorFailures.length}`);
 }
 
-main().catch((error) => {
-  const values = (() => { try { return parseArgs(process.argv.slice(2)); } catch { return {}; } })();
-  if (values.output) {
-    const detail = { status: 'error', label: values.label ?? '', baseline: values.baseline ?? '', stages: (values.stages ?? '').split(',').filter(Boolean), error: error.message };
-    mkdirSync(dirname(resolve(values.output)), { recursive: true });
-    writeFileSync(resolve(values.output), `${JSON.stringify(detail, null, 2)}\n`);
-  }
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    const values = (() => { try { return parseArgs(process.argv.slice(2)); } catch { return {}; } })();
+    if (values.output) {
+      const detail = { status: 'error', label: values.label ?? '', baseline: values.baseline ?? '', stages: (values.stages ?? '').split(',').filter(Boolean), error: error.message };
+      mkdirSync(dirname(resolve(values.output)), { recursive: true });
+      writeFileSync(resolve(values.output), `${JSON.stringify(detail, null, 2)}\n`);
+    }
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

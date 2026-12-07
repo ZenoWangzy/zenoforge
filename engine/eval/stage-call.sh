@@ -125,6 +125,12 @@ case "$stage" in
     esac
     cat "$artifact/report.md"
     ;;
+  retro)
+    identity=$(model_policy identity work); record_identity "$identity"
+    schema_file=$(jq -er '.schemaFile | strings' "$input")
+    run_model_json "$wt" "$identity" 45 \
+      "$schema_file" "$prompt" "$settings" work
+    ;;
   supervisor)
     # Keep the configured profile, but honor the shared model-not-found cache just like the scheduler.
     profile="${ZF_SUPERVISOR_PROFILE:-terra}"

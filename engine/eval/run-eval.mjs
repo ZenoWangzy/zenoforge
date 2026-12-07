@@ -8,23 +8,28 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isMainThread, parentPort, workerData, Worker } from 'node:worker_threads';
-import { gradeTriage, gradeAdvisor, gradeReview, gradeSupervisor, gradeTests, gradeImplementDecision, validateStageOutput } from './graders.mjs';
+import { gradeTriage, gradeAdvisor, gradeReview, gradeSupervisor, gradeRetro, gradeTests, gradeImplementDecision, validateStageOutput } from './graders.mjs';
 import { buildFreshAgentGapIssues, classifyFailedRun, validateFreshCase } from './fresh-agent.mjs';
 import { compareResults, formatComparison, compareArms, formatArmComparison, summarizeSupervisor, summarizeReview, formatReviewSummary } from './compare.mjs';
 import { zfConfigFile } from '../pack-dir.mjs';
+import { retroCase } from './retro-case.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../..');
 const evalHome = join(process.env.AGENT_HOME || process.env.ZF_HOME || join(homedir(), '.zenoforge'), 'eval');
 const stages = ['triage', 'advisor', 'implement', 'review', 'supervisor', 'end-to-end', 'fresh-agent'];
+const selectableStages = [...stages, 'retro'];
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const prompt = (name) => {
-  const promptFile = zfConfigFile(`prompts/${name}.md`);
+  const promptFile = name === 'retro' && process.env.ZF_EVAL_RETRO_PROMPT_DIR
+    ? join(process.env.ZF_EVAL_RETRO_PROMPT_DIR, 'retro.md')
+    : zfConfigFile(`prompts/${name}.md`);
   if (!promptFile) throw new Error(`missing prompt ${name}`);
   return readFileSync(promptFile, 'utf8');
 };
 export function loadEvalCaseSet(stage) {
-  if (!stages.includes(stage)) throw new Error(`unknown eval stage: ${stage}`);
+  if (!selectableStages.includes(stage)) throw new Error(`unknown eval stage: ${stage}`);
+  if (stage === 'retro') return { stage, cases: [retroCase] };
   const configFile = zfConfigFile('eval/config.json');
   const config = configFile ? json(configFile) : {};
   const caseDir = config.case_dir ?? 'eval/cases';
@@ -174,6 +179,17 @@ function renderBasePrompt(stage, c, context = {}) {
       + prompt('supervisor-arbiter')
       + data(c.input, 'unit history, review findings, and CI evidence available at the escalation point');
   }
+  if (stage === 'retro') {
+    const promptFile = context.retroPromptFile ?? (process.env.ZF_EVAL_RETRO_PROMPT_DIR
+      ? join(process.env.ZF_EVAL_RETRO_PROMPT_DIR, 'retro.md')
+      : zfConfigFile('prompts/retro.md'));
+    const body = promptFile ? readFileSync(promptFile, 'utf8') : prompt('retro');
+    const sessions = (c.sessions ?? []).map((session) => {
+      const base = join(context.retroRoot ?? '.', 'luna', session.key);
+      return `- ${session.key}: ${join(base, 'events.jsonl')} and ${join(base, 'last.md')}`;
+    });
+    return `${body}\n\nSessions (events.jsonl has one JSON event per line; the line number is the event position):\n${sessions.join('\n')}\n\n${c.lineageContext ?? 'Known lesson lineage IDs: none.'}\n`;
+  }
   if (stage === 'recut') return `This run's child cap: 5 -- do not propose more children than this.\n${header}${mattNote(productRoot, 'to-tickets', 'to-spec')}` + prompt('recut') + issueData(c.issue);
   const boundary = scope + '\nWork only in this checkout. Do not call GitHub, push, deploy, access hosts, open credentials, or delegate. Leave all changes in this checkout; the diff is read from it. Output your report to stdout.\n';
   if (stage === 'implement') {
@@ -216,9 +232,15 @@ function callStage(stage, c, wt, dir, policyFile, context = {}, stageCall = join
   mkdirSync(dir, { recursive: true });
   const promptFile = join(dir, 'prompt.md');
   const caseFile = join(dir, 'input.json');
+  const retroSchemaFile = stage === 'retro'
+    ? (process.env.ZF_EVAL_RETRO_PROMPT_DIR
+      ? join(process.env.ZF_EVAL_RETRO_PROMPT_DIR, 'retro.schema.json')
+      : zfConfigFile('prompts/retro.schema.json'))
+    : null;
   writeFileSync(caseFile, JSON.stringify({ issue: c.issue ?? { number: 0 }, priorState: context.priorState ?? c.priorState,
     failure: context.failure ?? c.repair?.failureText ?? '', recordSession: context.recordSession ?? false,
-    sessionId: context.sessionId ?? null, repairIdentity: context.repairIdentity ?? null }));
+    sessionId: context.sessionId ?? null, repairIdentity: context.repairIdentity ?? null,
+    ...(retroSchemaFile ? { schemaFile: retroSchemaFile } : {}) }));
   writeFileSync(promptFile, renderPrompt(stage, c, { ...context, worktree: wt }));
   const identityFile = join(dir, 'identity.txt');
   const identity = () => existsSync(identityFile) ? readFileSync(identityFile, 'utf8').trim() : null;
@@ -238,7 +260,7 @@ function callStage(stage, c, wt, dir, policyFile, context = {}, stageCall = join
   }
   writeFileSync(join(dir, 'output.txt'), r.stdout ?? '');
   writeFileSync(join(dir, 'stderr.log'), r.stderr ?? '');
-  const envelope = ['triage', 'advisor', 'recut'].includes(stage) ? (() => { try { return JSON.parse(r.stdout); } catch { return null; } })() : null;
+  const envelope = ['triage', 'advisor', 'recut', 'retro'].includes(stage) ? (() => { try { return JSON.parse(r.stdout); } catch { return null; } })() : null;
   const log = existsSync(join(dir, 'worker.log')) ? readFileSync(join(dir, 'worker.log'), 'utf8') : '';
   const tokens = envelope?.tokens_used === '' || envelope?.tokens_used == null
     ? (existsSync(join(dir, 'usage.json')) ? json(join(dir, 'usage.json')).tokens : null) : Number(envelope.tokens_used);
@@ -246,13 +268,13 @@ function callStage(stage, c, wt, dir, policyFile, context = {}, stageCall = join
   const events = log.split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } });
   const session_id = actualIdentity?.startsWith('codex:') ? events.find((event) => event?.type === 'thread.started')?.thread_id ?? null : null;
   const measurement = { stage, identity: actualIdentity, session_id, tokens, wallSeconds: (performance.now() - started) / 1000, exitCode: r.status };
-  if (r.status !== 0 || envelope?.is_error || (['triage', 'advisor', 'recut'].includes(stage) && !envelope?.structured_output)) {
+  if (r.status !== 0 || envelope?.is_error || (['triage', 'advisor', 'recut', 'retro'].includes(stage) && !envelope?.structured_output)) {
     const error = new Error(`stage ${stage} failed (${r.status}): ${envelope?.subtype ?? r.stderr?.slice(-600) ?? 'missing output'}`);
     error.measurement = measurement;
     throw error;
   }
   if (envelope?.structured_output) {
-    const failures = validateStageOutput(stage, envelope.structured_output);
+    const failures = validateStageOutput(stage, envelope.structured_output, retroSchemaFile);
     if (failures.length) {
       const error = new Error(`invalid ${stage} schema: ${failures.join('; ')}`);
       error.measurement = measurement;
@@ -311,6 +333,29 @@ function freshAgentSteps(c, check) {
   return [{ id: c.expected_divergence, ok: check.status === 0, doc_available: true, guard_available: true }];
 }
 export function execute(c, stage, dir, policyFile, { repairArms, fromImplement, sourceRepo = repo, stageCall, lessonFragment = '' } = {}) {
+  if (stage === 'retro') {
+    const retroRoot = join(dir, 'retro-sessions');
+    const calls = [];
+    try {
+      if (!Array.isArray(c.sessions) || !c.sessions.length) throw new Error('retro case has no frozen sessions');
+      for (const session of c.sessions) {
+        if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(session.key ?? '') || !Array.isArray(session.events) || !session.events.length
+            || typeof session.last !== 'string' || typeof session.success !== 'boolean') throw new Error(`invalid retro session ${session.key ?? '(unknown)'}`);
+        const sessionDir = join(retroRoot, 'luna', session.key);
+        mkdirSync(sessionDir, { recursive: true });
+        writeFileSync(join(sessionDir, 'events.jsonl'), `${session.events.map((event) => JSON.stringify(event)).join('\n')}\n`);
+        writeFileSync(join(sessionDir, 'last.md'), `${session.last}\n`);
+        writeFileSync(join(sessionDir, 'rc'), `${session.success ? '0' : '1'}\n`);
+      }
+      const call = callStage(stage, c, sourceRepo, join(dir, '1-retro'), policyFile, { retroRoot }, stageCall, dir);
+      const { output, ...measurement } = call;
+      calls.push(measurement);
+      return { ...gradeRetro(output, c), calls };
+    } catch (error) {
+      if (error.measurement) calls.push(error.measurement);
+      return { ...gradeRetro({ candidates: [] }, c), failures: [error.message], calls };
+    }
+  }
   if (stage === 'fresh-agent') {
     let wt;
     const calls = [];
@@ -541,6 +586,9 @@ function selectedBackendProviders(selected, policy) {
       case 'supervisor':
         providers.add('codex');
         break;
+      case 'retro':
+        addRole('work');
+        break;
       case 'end-to-end':
         addProvider(dispatchProvider(policy, 'triage', c));
         addRole('advisor');
@@ -703,7 +751,7 @@ export async function main(args = process.argv.slice(2)) {
   if (values['lesson-fragment'] && !lessonFragment) throw new Error('--lesson-fragment must not be empty');
   const lessonFragmentSha = lessonFragment ? createHash('sha256').update(lessonFragment).digest('hex') : null;
   const requestedStages = values.stage ? values.stage.split(',') : stages;
-  if (requestedStages.some((stage) => !stages.includes(stage))) throw new Error(`unknown stage: ${values.stage}`);
+  if (requestedStages.some((stage) => !selectableStages.includes(stage))) throw new Error(`unknown stage: ${values.stage}`);
   const runs = Number(values.runs);
   if (!Number.isSafeInteger(runs) || runs < 1) throw new Error('--runs must be a positive integer');
   const concurrency = Number(values.concurrency);
