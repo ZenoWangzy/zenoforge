@@ -129,6 +129,7 @@ roi_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}
 [[ "${ZF_WORKER_REMOTE_INNER:-0}" != 1 ]] || roi_home="$S/factory-state"
 roi_attempts=0
 roi_run=''
+worker_owner_pid=$BASHPID
 if (( brief_read_only )); then
   printf '[%s] ROI skipped; reason=read-only brief\n' "$(date -u +%FT%TZ)" >> "$d/placement.log"
 else
@@ -136,12 +137,14 @@ else
   [[ -n $roi_run ]] || worker_startup_failure 1 'worker: cannot start without a pending ROI event'
 fi
 trap 'round_rc=$?
-  [[ -z $model_fallbacks ]] || printf "%s" "$model_fallbacks" >> "$d/stderr.log"
-  if (( model_started && round_rc != 143 )); then
-    printf "%s %s %s rc=%s\n" "$(date -u +%FT%TZ)" "$key" "$round_model" "$round_rc" >> "$S/luna/rounds.log"
-  fi
-  if [[ -n $roi_run ]]; then
-    python3 "$B/../mac-autopilot/roi_collect.py" --finish "$roi_run" --scratch "$d" --attempts "$roi_attempts" --backend "${b:-}" --model "$round_model" --exit-code "$round_rc" 2>>"$d/roi-error.log" || printf "%s\n" "worker: ROI collection failed; see roi-error.log" >&2
+  if [[ $BASHPID == "$worker_owner_pid" ]]; then
+    [[ -z $model_fallbacks ]] || printf "%s" "$model_fallbacks" >> "$d/stderr.log"
+    if (( model_started && round_rc != 143 )); then
+      printf "%s %s %s rc=%s\n" "$(date -u +%FT%TZ)" "$key" "$round_model" "$round_rc" >> "$S/luna/rounds.log"
+    fi
+    if [[ -n $roi_run ]]; then
+      python3 "$B/../mac-autopilot/roi_collect.py" --finish "$roi_run" --scratch "$d" --attempts "$roi_attempts" --backend "${b:-}" --model "$round_model" --exit-code "$round_rc" 2>>"$d/roi-error.log" || printf "%s\n" "worker: ROI collection failed; see roi-error.log" >&2
+    fi
   fi
   exit "$round_rc"
 ' EXIT
@@ -324,7 +327,7 @@ if [[ -z $stall_after ]]; then
   fi
   stall_after=$((stall_minutes * 60))
 fi
-health_interval=${WORKER_HEALTH_INTERVAL_SECONDS:-75}
+health_interval=${WORKER_HEALTH_INTERVAL_SECONDS:-15}
 # The gate relaxes its CPU target after LUNA_AGE_ADMIT_SECONDS; still queued one stall bound later means memory or slots, not load.
 age_admit=${LUNA_AGE_ADMIT_SECONDS:-1200}
 if [[ ! $age_admit =~ ^[0-9]+$ || ! $stall_after =~ ^[0-9]+$ || ! $health_interval =~ ^[0-9]+([.][0-9]+)?$ || $health_interval == 0 || $health_interval == 0.0 ]]; then

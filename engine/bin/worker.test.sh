@@ -4,6 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
 worker_source=$(realpath "${1:-$(dirname "$0")/worker}")
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+real_python3=$(type -P python3)
 test_root=$(mktemp -d)
 cleanup() {
   local pid_file pid waited
@@ -262,6 +263,15 @@ cp "$script_dir/agent-sandbox-run" "$script_dir/worker-brief.sh" "$test_root/bin
 chmod +x "$test_root/bin/worker-remote.py"
 cp "$worker_script" "$test_root/bin/worker"; worker_script="$test_root/bin/worker"
 cp "$script_dir/zc" "$test_root/bin/real-zc"
+mkdir -p "$test_root/roi-count-bin"
+cat > "$test_root/roi-count-bin/python3" <<EOF
+#!/usr/bin/env bash
+if [[ \${1:-} == */roi_collect.py && \${2:-} == --finish ]]; then
+  printf '%s\\n' "\${3##*/}" >> "$test_root/roi-finish.calls"
+fi
+exec "$real_python3" "\$@"
+EOF
+chmod +x "$test_root/roi-count-bin/python3"
 cat > "$test_root/bin/luna-capacity.sh" <<'EOF'
 box_has_room() { return 0; }
 EOF
@@ -408,11 +418,16 @@ printf 'same brief for both backends\n' > "$auto_prompt"
 missing_zc_picks=''
 for pick in 1 2 3 4; do
   name="auto-missing-zc-$pick"
-  run_auto_pick "$name" "$auto_root" "$auto_worktree" "$auto_prompt" "$auto_home" "$auto_agent_home"
+  run_auto_pick "$name" "$auto_root" "$auto_worktree" "$auto_prompt" "$auto_home" "$auto_agent_home" \
+    "$test_root/roi-count-bin:$test_root/bin:/usr/bin:/bin"
   picked=$(cat "$auto_root/luna/$name/backend")
   missing_zc_picks+="${missing_zc_picks:+,}$picked"
 done
 [[ $missing_zc_picks == luna,luna,luna,luna ]] || fail "automatic picks chose $missing_zc_picks with zcode missing; expected luna every time"
+roi_finish_calls=$(wc -l < "$test_root/roi-finish.calls")
+roi_finish_runs=$(sort "$test_root/roi-finish.calls" | uniq | wc -l)
+[[ $roi_finish_calls == 4 && $roi_finish_runs == 4 ]] \
+  || fail "automatic worker ROI finish calls were $roi_finish_calls total across $roi_finish_runs runs, expected one each for 4 runs"
 for pick in 1 2 3 4; do
   name="auto-missing-zc-$pick"
   [[ $(wc -l < "$test_root/$name.stderr") == 1 ]] || fail "$name did not print exactly one missing-zcode reroute line"
@@ -481,7 +496,7 @@ EOF
 }
 run_explicit_zc() {
   local name=$1 zcode_bin=${2:-$stale_zcode}
-  timeout --signal=TERM --kill-after=1 8 \
+  timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-8}" \
     env -u WORKER_GATE_QUEUE_SECONDS -u ZCODE_BIN HOME="$stale_home" AGENT_HOME="$stale_agent_home" \
       ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
       CODEX_MODEL=gpt-6-luna WORKER_SCRATCH_ROOT="$stale_root" WORKER_BACKEND=zc \
@@ -846,7 +861,7 @@ root="$test_root/luna-fatal/.scratch"
 wt="$test_root/luna-fatal/worktree"
 prompt="$test_root/luna-fatal/brief.md"
 key=test-after-luna-breaker
-timeout 4 env -u WORKER_BACKEND ZF_ZCODE_BIN="$root/zc-src/bin/zcode" WORKER_SCRATCH_ROOT="$root" \
+timeout "${WORKER_TEST_RUN_TIMEOUT:-4}" env -u WORKER_BACKEND ZF_ZCODE_BIN="$root/zc-src/bin/zcode" WORKER_SCRATCH_ROOT="$root" \
   WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
   FAKE_ZC_MODE=success FAKE_LUNA_MODE=success bash "$worker_script" "$key" "$wt" "$prompt" \
   > "$test_root/after-breaker.stdout" 2> "$test_root/after-breaker.stderr"
