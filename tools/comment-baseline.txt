@@ -406,7 +406,7 @@
 59	engine/mac-autopilot/scheduler.d/ci-admission.sh
 4	engine/mac-autopilot/scheduler.d/ci-cancel-stale.test.sh
 2	engine/mac-autopilot/scheduler.d/ci-merge-admission-batch.test.sh
-6	engine/mac-autopilot/scheduler.d/ci-status-relabel.test.sh
+4	engine/mac-autopilot/scheduler.d/ci-status-relabel.test.sh
 90	engine/mac-autopilot/scheduler.d/ci-status.sh
 3	engine/mac-autopilot/scheduler.d/ci-stuck-unqueued.sh
 69	engine/mac-autopilot/scheduler.d/cleanup.sh
