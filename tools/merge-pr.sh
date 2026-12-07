@@ -13,7 +13,7 @@ fi
 
 merge_pr_refuse() { local fix="${3:-}" refusal_class=fix reason="${2,,}"
   case "$reason" in
-    *'parallel rebase'*|*'lock held'*|*'lock is held'*|*'lock busy'*|*'merge in progress'*|*'merge is in progress'*|*'another merge'*|*'pr head changed before the pin dry run'*) refusal_class=contention ;;
+    'parallel rebase'*|'lock held'*|'lock is held'*|'lock busy'*|'merge lock held'*|'merge lock is held'*|'merge lock busy'*|'merge in progress'*|'merge is in progress'*|'another merge'*|'pr head changed before the pin dry run'*) refusal_class=contention ;;
     'could not'*|cannot*) refusal_class=transient; : "${fix:=retry; if it repeats check gh auth status, the network and the checkout path}" ;;
     *) if [[ "$reason" == *'pending checks:'* && "$reason" != *'missing required checks:'* && "$reason" != *'failed checks:'* ]]; then refusal_class=pending; fi ;;
   esac

@@ -87,6 +87,8 @@ assert_refusal_class 'pending checks: x' pending 'refusing to merge PR #17: pend
 assert_refusal_class 'missing required checks: x' fix 'refusing to merge PR #17: missing required checks: x'
 assert_refusal_class 'failed checks are blocked while another check is in progress' fix \
   'refusing to merge PR #17: failed checks are blocked while another check is in progress'
+assert_refusal_class 'failed checks mention another merge is in progress' fix \
+  'refusing to merge PR #17: failed checks mention another merge is in progress'
 assert_refusal_class 'failed checks: x' fix 'refusing to merge PR #17: failed checks: x'
 assert_refusal_class 'pending checks: x; missing required checks: y' fix \
   'refusing to merge PR #17: pending checks: x; missing required checks: y'
