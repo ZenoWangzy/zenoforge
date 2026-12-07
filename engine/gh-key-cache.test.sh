@@ -37,10 +37,11 @@ fourth="$(gh_key_cache_get items 600 valid_json fetch_json)"
 [[ "$fourth" == "$first" && "$(wc -l < "$calls")" == 3 ]] || fail 'invalidated cache entry was reused'
 
 GH_KEY_CACHE_DIR="$test_env_root/shared-read-cache"; export GH_KEY_CACHE_DIR
-runner_calls="$test_env_root/runner-calls"; subissue_calls="$test_env_root/subissue-calls"
-: > "$runner_calls"; : > "$subissue_calls"
+runner_calls="$test_env_root/runner-calls"; subissue_calls="$test_env_root/subissue-calls"; blocked_by_calls="$test_env_root/blocked-by-calls"
+: > "$runner_calls"; : > "$subissue_calls"; : > "$blocked_by_calls"
 full_subissue_page="$(jq -cn '[range(1; 101) | {number: .}]')"
-export full_subissue_page
+full_blocked_by_page="$(jq -cn '[range(1; 101) | {issue_number: .}]')"
+export full_subissue_page full_blocked_by_page blocked_by_calls
 gh() {
   case "$*" in
     'api --paginate repos/fixture/repo/actions/runners?per_page=100')
@@ -55,6 +56,15 @@ gh() {
     'api repos/fixture/repo/issues/10/sub_issues?per_page=100 --paginate')
       printf '%s\n' "$*" >> "$subissue_calls"
       printf '%s\n%s\n' "$full_subissue_page" '[{"number":101}]' ;;
+    'api repos/fixture/repo/issues/11/dependencies/blocked_by?per_page=100')
+      printf '%s\n' "$*" >> "$blocked_by_calls"
+      printf '%s\n' '[{"issue_number":42}]' ;;
+    'api repos/fixture/repo/issues/12/dependencies/blocked_by?per_page=100')
+      printf '%s\n' "$*" >> "$blocked_by_calls"
+      printf '%s\n' "$full_blocked_by_page" ;;
+    'api --paginate repos/fixture/repo/issues/12/dependencies/blocked_by?per_page=100')
+      printf '%s\n' "$*" >> "$blocked_by_calls"
+      printf '%s\n%s\n' "$full_blocked_by_page" '[{"issue_number":101}]' ;;
     *) return 97 ;;
   esac
 }
@@ -75,6 +85,20 @@ jq -e 'length == 101 and .[0].number == 1 and .[99].number == 100 and .[100].num
 [[ "$(wc -l < "$subissue_calls")" == 3 ]] || fail '100-row first page did not make exactly two calls'
 grep -Fqx 'api repos/fixture/repo/issues/10/sub_issues?per_page=100' "$subissue_calls" || fail '100-row first page was not fetched without --paginate'
 grep -Fqx 'api repos/fixture/repo/issues/10/sub_issues?per_page=100 --paginate' "$subissue_calls" || fail '100-row first page did not trigger the pagination fallback'
+blocked_by_short="$(gh_issue_blocked_by_cached fixture/repo 11)"
+blocked_by_short_cached="$(bash -c 'source "$1/engine/lib.d/gh-key-cache.sh"; gh_issue_blocked_by_cached fixture/repo 11' _ "$MODEL_POLICY_TEST_REPO")"
+[[ "$blocked_by_short" == '[{"issue_number":42}]' && "$blocked_by_short_cached" == "$blocked_by_short" ]] || fail 'blocked-by cache changed a short dependency list'
+[[ "$(wc -l < "$blocked_by_calls")" == 1 ]] || fail 'short blocked-by list did not reuse its cache entry'
+grep -Fqx 'api repos/fixture/repo/issues/11/dependencies/blocked_by?per_page=100' "$blocked_by_calls" || fail 'short blocked-by list used the wrong first-page request'
+all_blocked_by="$(gh_issue_blocked_by_cached fixture/repo 12)"
+all_blocked_by_cached="$(bash -c 'source "$1/engine/lib.d/gh-key-cache.sh"; gh_issue_blocked_by_cached fixture/repo 12' _ "$MODEL_POLICY_TEST_REPO")"
+jq -e 'length == 101 and .[0].issue_number == 1 and .[99].issue_number == 100 and .[100].issue_number == 101' <<<"$all_blocked_by" >/dev/null || fail 'blocked-by pagination lost dependency rows'
+[[ "$all_blocked_by" == "$all_blocked_by_cached" ]] || fail 'blocked-by cache did not reuse the complete dependency list'
+[[ "$(wc -l < "$blocked_by_calls")" == 3 ]] || fail 'full blocked-by page did not make exactly two requests or the cache repeated a read'
+grep -Fqx 'api repos/fixture/repo/issues/12/dependencies/blocked_by?per_page=100' "$blocked_by_calls" || fail 'full blocked-by first page was fetched with --paginate'
+grep -Fqx 'api --paginate repos/fixture/repo/issues/12/dependencies/blocked_by?per_page=100' "$blocked_by_calls" || fail 'full blocked-by first page did not trigger pagination'
+blocked_by_cache="$(gh_key_cache_file 'blocked-by:fixture/repo:12')"
+[[ "$(tail -n +2 "$blocked_by_cache")" == "$all_blocked_by" ]] || fail 'blocked-by cache did not store one normalized dependency array'
 
 cleanup_cache="$test_env_root/cleanup-cache"; export GH_KEY_CACHE_DIR="$cleanup_cache" NOW_EPOCH=100000
 cleanup_calls="$test_env_root/cleanup-calls"; : > "$cleanup_calls"
