@@ -258,7 +258,7 @@ With the shipped `model-policy.default.json`, `work` uses Codex (`gpt-6-luna`) a
 
 `engine/sweep-merges.sh` merges the revert PR once its checks are green, through the same head-pinned merge. A failed production release is attributed by `engine/deploy-culprit.sh` to the one merged change that touched the failed migration or image. Its revert branch is `agent/revert-deploy-<issue>-<sha12>`.
 
-**Target writes.** Product changes use a topic branch, PR CI, and the target merge queue. Documentation and development-system changes may use the direct-main path only when every commit has no GitHub Actions skip instruction and has a changed path read by a test; the push triggers main CI. The scheduler migrates other legacy direct-main units to PR delivery, and `engine/mac-autopilot/land-pr.sh` refuses direct landing.
+**Target writes.** Product changes use a topic branch, PR CI, and the target merge queue. Documentation and development-system changes use the direct-main path when the target's branch-delivery preflight selects `documentation-direct-main` or `development-system-direct-main`; the lander follows that result without reclassifying the paths. A PR result stays on the PR route. Direct-main admission still rejects `[skip ci]` commits that change files referenced by target tests, subject to its scoped config, pin and lesson exceptions. The scheduler migrates other legacy direct-main units to PR delivery, and `engine/mac-autopilot/land-pr.sh` refuses direct landing.
 
 ## 7. Hotfix lane
 
