@@ -284,7 +284,7 @@ model_policy() {
       ' <<< "$effective_policy")" || return 1
       selected_model="${identity#*:}"
       [[ "$identity" == web:* ]] || selected_model="${selected_model%:*}"
-      model_policy_sources_allow_role "$selected_model" "$arg" || return 1
+      model_policy_sources_allow_role "$selected_model" "$arg" "$effective_policy" || return 1
       printf '%s\n' "$identity"
       ;;
     fallback-identity)
@@ -295,7 +295,7 @@ model_policy() {
         else "codex:" + $model + ":" + $r.effort end
       ' <<< "$effective_policy")" || return 1
       selected_model="${identity#*:}"
-      model_policy_sources_allow_role "${selected_model%:*}" "$arg" || return 1
+      model_policy_sources_allow_role "${selected_model%:*}" "$arg" "$effective_policy" || return 1
       printf '%s\n' "$identity"
       ;;
     dispatch-identity)
@@ -318,7 +318,7 @@ model_policy() {
       fi
       if [[ "$identity" != "$primary_identity" ]]; then
         selected_model="${identity#*:}"
-        model_policy_sources_allow_role "${selected_model%:*}" "$arg" || return 1
+        model_policy_sources_allow_role "${selected_model%:*}" "$arg" "$effective_policy" || return 1
       fi
       printf '%s\n' "$identity"
       ;;

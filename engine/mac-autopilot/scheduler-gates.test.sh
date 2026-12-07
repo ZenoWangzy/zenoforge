@@ -134,7 +134,7 @@ priority_memory_case() {
   footprint_recurrence_brief() { :; }
   dispatch_attempt_fields() { :; }
   set_unit() { return 0; }
-  dispatch_if_room issue-9 implement implement priority.log priority.md GLM-5.3 max 'test prompt' '' "$fixture/repo" '' '' \
+  dispatch_if_room issue-9 implement implement priority.log priority.md gpt-6-luna max 'test prompt' '' "$fixture/repo" '' '' \
     '{"id":"issue-9","stage":"implement-pending","history":[]}' false codex || fail 'first normal unit did not dispatch'
   [[ "$dispatch_calls" == 1 && "$box_calls" == 1 ]] || fail "first normal dispatch did not use one admission sample (dispatches=$dispatch_calls calls=$box_calls)"
   printf 'MemAvailable: 3072000 kB\n' > "$mem"

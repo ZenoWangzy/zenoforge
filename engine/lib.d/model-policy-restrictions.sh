@@ -11,14 +11,11 @@ model_policy_model_allowed_for_role() {
     policy_json="$(model_policy_default_json 2>/dev/null)" || return 1
   fi
   model_policy_validate_json <<< "$policy_json" || return 1
-  model_policy_sources_allow_role "$model" "$role"
+  model_policy_sources_allow_role "$model" "$role" "$policy_json"
 }
 
 model_policy_sources_allow_role() {
-  local model="$1" role="$2" engine_default=false policy_dir engine_dir target_root default_json live_file family model_family
-  review_identity_family "$model" model_family 2>/dev/null || model_family=""
-  family="$model_family"
-  model_policy_family_allowed_for_role "$family" "$role" || return 1
+  local model="$1" role="$2" policy_json="$3" engine_default=false policy_dir engine_dir target_root default_json live_file
   default_json="$(model_policy_default_json)" || return 1
   policy_dir="${MODEL_POLICY_DEFAULT%/*}"
   engine_dir="${ZF_ENGINE_DIR:-${BASH_SOURCE[0]%/*}/..}"
@@ -30,7 +27,11 @@ model_policy_sources_allow_role() {
   fi
   live_file="${MODEL_POLICY_FILE:-/dev/null}"
   [[ -s "$live_file" ]] || live_file=/dev/null
-  jq -e -n --argjson default "$default_json" --slurpfile host "$live_file" --arg model "$model" --arg role "$role" --argjson engine_default "$engine_default" '
+  jq -e -n --argjson default "$default_json" --slurpfile host "$live_file" --argjson policy "$policy_json" --arg model "$model" --arg role "$role" --argjson engine_default "$engine_default" '
+    def glob_regex: gsub("\\."; "[.]") | gsub("\\*"; ".*") | "^" + . + "$";
+    def glob_matches($pattern; $value): ($pattern | glob_regex) as $regex | $value | test($regex);
+    ([$policy.model_families | to_entries[] | .key as $family | .value[] as $pattern | select(glob_matches($pattern; $model)) | $family][0] // "") as $selected_family
+    |
     ([$default] + $host)
     |
     (if $engine_default and length > 1 then
@@ -48,6 +49,7 @@ model_policy_sources_allow_role() {
         elif . == "claude" and (($model | ascii_downcase) | startswith("claude-haiku-"))
         then (($policy.allow_roles.haiku // []) | index($role)) != null
         else (($policy.allow_roles[.] // []) | index($role)) != null
-        end))
+        end)
+    and ($role == "production" or $selected_family != "glm"))
   ' >/dev/null 2>&1
 }
