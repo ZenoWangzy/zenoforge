@@ -129,6 +129,7 @@ roi_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.zenoforge}}
 [[ "${ZF_WORKER_REMOTE_INNER:-0}" != 1 ]] || roi_home="$S/factory-state"
 roi_attempts=0
 roi_run=''
+worker_owner_pid=$BASHPID
 if (( brief_read_only )); then
   printf '[%s] ROI skipped; reason=read-only brief\n' "$(date -u +%FT%TZ)" >> "$d/placement.log"
 else
@@ -136,12 +137,14 @@ else
   [[ -n $roi_run ]] || worker_startup_failure 1 'worker: cannot start without a pending ROI event'
 fi
 trap 'round_rc=$?
-  [[ -z $model_fallbacks ]] || printf "%s" "$model_fallbacks" >> "$d/stderr.log"
-  if (( model_started && round_rc != 143 )); then
-    printf "%s %s %s rc=%s\n" "$(date -u +%FT%TZ)" "$key" "$round_model" "$round_rc" >> "$S/luna/rounds.log"
-  fi
-  if [[ -n $roi_run ]]; then
-    python3 "$B/../mac-autopilot/roi_collect.py" --finish "$roi_run" --scratch "$d" --attempts "$roi_attempts" --backend "${b:-}" --model "$round_model" --exit-code "$round_rc" 2>>"$d/roi-error.log" || printf "%s\n" "worker: ROI collection failed; see roi-error.log" >&2
+  if [[ $BASHPID == "$worker_owner_pid" ]]; then
+    [[ -z $model_fallbacks ]] || printf "%s" "$model_fallbacks" >> "$d/stderr.log"
+    if (( model_started && round_rc != 143 )); then
+      printf "%s %s %s rc=%s\n" "$(date -u +%FT%TZ)" "$key" "$round_model" "$round_rc" >> "$S/luna/rounds.log"
+    fi
+    if [[ -n $roi_run ]]; then
+      python3 "$B/../mac-autopilot/roi_collect.py" --finish "$roi_run" --scratch "$d" --attempts "$roi_attempts" --backend "${b:-}" --model "$round_model" --exit-code "$round_rc" 2>>"$d/roi-error.log" || printf "%s\n" "worker: ROI collection failed; see roi-error.log" >&2
+    fi
   fi
   exit "$round_rc"
 ' EXIT
@@ -496,7 +499,7 @@ run_backend() {
   local events_state last_state previous_events previous_last stderr_offset=0 stdout_offset=0 wrapper_stderr_offset=0 events_offset=0
   local retry_seen=0 retry_delta=0 output_progress=0 model_error=''
   local monitor_reason='' should_stop=0 group_pid zc_prompt="$S/tmp/$key.zc-prompt.md"
-  local attempt_prev attempt_stamp
+  local attempt_prev attempt_stamp sleep_pid finished_pid wait_status backend_waited=0
   local -a backend_cmd backend_access=(ZF_AGENT_ACCESS=write ZF_WORKER_BRIEF_READ_ONLY=0)
   if (( brief_read_only )); then
     backend_access=(ZF_AGENT_ACCESS=read ZF_WORKER_BRIEF_READ_ONLY=1 "ZF_WORKER_REPORT=$brief_report" ZC_MODE=plan)
@@ -539,7 +542,7 @@ run_backend() {
     >"$d/backend-run.stdout.log" 2>"$d/backend-run.stderr.log" &
   pid=$!
   backend_pid=$pid
-  trap 'stop_backend_group "$backend_pid"; exit 143' TERM INT HUP
+  trap '[[ -z ${sleep_pid:-} ]] || kill "$sleep_pid" 2>/dev/null || true; stop_backend_group "$backend_pid"; exit 143' TERM INT HUP
 
   while kill -0 "$pid" 2>/dev/null; do
     # Builtin read, not $(cat): a TERM to the worker's group kills the substitution and would blank backend_pid, so the TERM trap would signal no group and orphan the backend.
@@ -584,14 +587,26 @@ run_backend() {
       else monitor_reason="no progress for ${stall_after}s: events/output unchanged and git status --porcelain plus HEAD unchanged"; fi
       should_stop=1; break
     fi
-    sleep "$health_interval"
+    ( trap - EXIT; exec sleep "$health_interval" ) &
+    sleep_pid=$!
+    if wait -n -p finished_pid "$pid" "$sleep_pid"; then wait_status=0; else wait_status=$?; fi
+    if [[ $finished_pid == "$pid" ]]; then
+      run_rc=$wait_status
+      backend_waited=1
+      kill "$sleep_pid" 2>/dev/null || true
+      wait "$sleep_pid" 2>/dev/null || true
+      sleep_pid=''
+      break
+    fi
+    wait "$sleep_pid" 2>/dev/null || true
+    sleep_pid=''
   done
   if (( should_stop )) && kill -0 "$pid" 2>/dev/null; then
     group_pid=$(cat "$d/backend-run.pid" 2>/dev/null || true)
     [[ $group_pid =~ ^[0-9]+$ ]] || group_pid=$backend_pid
     stop_backend_group "$group_pid" || run_stop_failed=1
   fi
-  wait "$pid"; run_rc=$?
+  if (( ! backend_waited )); then wait "$pid"; run_rc=$?; fi
   trap - TERM INT HUP
   rm -f "$d/backend-run.pid"
   [[ ! -s $d/codex.pid ]] || model_started=1

@@ -28,6 +28,8 @@ origin_repo="${origin_repo#ssh://git@github.com/}"
 origin_repo="${origin_repo#git@github.com:}"
 origin_repo="${origin_repo#git://github.com/}"
 origin_repo="${origin_repo%.git}"
+engine_origin_repo="${ZF_ENGINE_REPO:-zenowangzy/zenoforge}"
+engine_origin_repo="${engine_origin_repo,,}"
 
 common_dir="$(git rev-parse --git-common-dir 2>/dev/null || true)"
 if [[ -n "$common_dir" && "$common_dir" != /* ]]; then common_dir="$PWD/$common_dir"; fi
@@ -202,7 +204,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
   [[ "$branch" == agent/issue-* || "$branch" == hand/* || "$branch" == hand-* ]] || continue
   [[ "$local_sha" =~ ^0+$ ]] && continue
-  if [[ "${ZF_TESTS_CI_ONLY:-0}" != 1 && "$origin_repo" != zenowangzy/zenoforge ]] \
+  if [[ "${ZF_TESTS_CI_ONLY:-0}" != 1 && "$origin_repo" != "$engine_origin_repo" ]] \
     && ! pre_push_non_code_only "$local_sha"; then
     pre_push_receipt_check "$branch" "$local_sha" "$remote_sha"
   fi

@@ -162,6 +162,10 @@ artifact_check() {
     && -f "$version/.agents/skills/code-review/SKILL.md" \
     && -f "$version/.agents/skills/tdd/SKILL.md" ]] || artifact_die "$sha" 'required bundled engine skill is missing'
   while IFS= read -r -d '' path; do
+    if [[ "${path##*/}" == LICENSE-mattpocock-skills ]]; then
+      [[ -f "$path" && ! -L "$path" ]] || artifact_die "$sha" 'bundled engine skill license is missing or linked'
+      continue
+    fi
     if [[ ! -L "$path" && -f "$path" ]]; then
       continue
     fi
