@@ -169,8 +169,8 @@ jobs:
     needs: select
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.select.result == 'success' && (github.event_name != 'pull_request' || needs.select.outputs.suites != '[]'))) }}
     runs-on: ubuntu-24.04
-    # 50 successful runs: shard 0 max 51m27s, shard 1 max 41m27s; 1.5x rounded up = 78m.
-    timeout-minutes: 78
+    # Max healthy run: 47917226818 (shard 1, 74m); 1.5x rounded up = 111m.
+    timeout-minutes: 111
     strategy:
       fail-fast: false
       matrix:
