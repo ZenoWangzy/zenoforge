@@ -59,8 +59,6 @@ for mode in --pin --engine-pin; do
 done
 [[ "$(bash "$eval_map" --pin <<<'engine/prompts/advisor-verdicts.json')" == 'end-to-end ' ]] \
   || fail 'advisor verdict routing was not assigned its existing end-to-end eval cases'
-[[ "$(bash "$eval_map" --pin <<<'.zenoforge/prompts/advisor-verdicts.json')" == 'end-to-end ' ]] \
-  || fail 'target advisor verdict policy was not assigned its end-to-end eval cases'
 [[ "$(bash "$eval_map" <<<'engine/prompts/retro.md')" == 'retro ' ]] \
   || fail 'retro prompt did not select the retro eval stage'
 [[ "$(bash "$eval_map" --pin <<<'engine/prompts/retro.schema.json')" == 'retro ' ]] \

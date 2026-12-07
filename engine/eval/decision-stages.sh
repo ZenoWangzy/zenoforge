@@ -27,7 +27,7 @@ while IFS= read -r path; do
   case "$path" in
     engine/prompts/triage.md|engine/prompts/triage.schema.json|.zenoforge/prompts/triage.md|.zenoforge/prompts/triage.schema.json) affected[triage]=1; affected[end-to-end]=1 ;;
     engine/prompts/advisor.md|engine/prompts/advisor-batch.md|engine/prompts/advisor.schema.json|.zenoforge/prompts/advisor.md|.zenoforge/prompts/advisor-batch.md|.zenoforge/prompts/advisor.schema.json) affected[advisor]=1; affected[end-to-end]=1 ;;
-    engine/prompts/advisor-verdicts.json|.zenoforge/prompts/advisor-verdicts.json) affected[end-to-end]=1 ;;
+    engine/prompts/advisor-verdicts.json) affected[end-to-end]=1 ;;
     engine/prompts/retro.md|engine/prompts/retro.schema.json|.zenoforge/prompts/retro.md|.zenoforge/prompts/retro.schema.json)
       affected[retro]=1 ;;
     engine/eval/retro-case.mjs) affected[retro]=1 ;;

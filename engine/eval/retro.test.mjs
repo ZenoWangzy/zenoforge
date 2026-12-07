@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { execute, gradeAdvisorPlan, loadAdvisorVerdictContract, renderPrompt } from './run-eval.mjs';
+import { advisorVerdictContractSha, execute, gradeAdvisorPlan, loadAdvisorVerdictContract, renderPrompt } from './run-eval.mjs';
 import { gradeRetro } from './graders.mjs';
-import { retroBaselineNeeded } from './decision-gate.mjs';
+import { advisorBaselineNeeded, advisorOutputSchema, advisorVerdictsFromSchema, mergeAcceptedSubset, retroBaselineNeeded } from './decision-gate.mjs';
 import { retroCase, retroCaseSha } from './retro-case.mjs';
 
 const c = retroCase;
@@ -84,12 +84,113 @@ test('end-to-end advisor grading consumes the resolved verdict policy', () => {
   };
   assert.deepEqual(gradeAdvisorPlan({ verdict: 'advised' }, changed), []);
   assert.deepEqual(gradeAdvisorPlan({ verdict: 'misclassified' }, changed), ['advisor verdict plan contract: reask']);
+  assert.match(advisorVerdictContractSha(), /^[a-f0-9]{64}$/);
 });
 
-test('an absent retro baseline is bootstrapped once; partial retro baselines fail closed', () => {
+test('advisor contract loader reads the accepted files supplied by the paired gate', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'eval-advisor-contract-test-'));
+  const previous = process.env.ZF_EVAL_ADVISOR_PROMPT_DIR;
+  try {
+    const contract = loadAdvisorVerdictContract();
+    const currentSha = advisorVerdictContractSha();
+    const changed = {
+      terminal: ['tracker', 'duplicate', 'advised'],
+      requires_plan: ['misclassified', 'recut', 'maintainer'],
+    };
+    writeFileSync(join(scratch, 'advisor.md'), 'accepted advisor prompt');
+    writeFileSync(join(scratch, 'advisor.schema.json'), JSON.stringify(contract.schema));
+    writeFileSync(join(scratch, 'advisor-verdicts.json'), JSON.stringify(changed));
+    process.env.ZF_EVAL_ADVISOR_PROMPT_DIR = scratch;
+    const accepted = loadAdvisorVerdictContract();
+    assert.deepEqual(accepted.verdicts, changed);
+    assert.deepEqual(gradeAdvisorPlan({ verdict: 'advised' }, accepted), []);
+    assert.notEqual(advisorVerdictContractSha(), currentSha);
+  } finally {
+    if (previous === undefined) delete process.env.ZF_EVAL_ADVISOR_PROMPT_DIR;
+    else process.env.ZF_EVAL_ADVISOR_PROMPT_DIR = previous;
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('advisor contract fingerprint includes the resolved output schema', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'eval-advisor-output-schema-test-'));
+  const previous = process.env.ZF_EVAL_ADVISOR_STAGE_SCHEMA;
+  const schemaPath = join(scratch, 'advisor.schema.json');
+  try {
+    writeFileSync(schemaPath, '{"type":"object"}\n');
+    process.env.ZF_EVAL_ADVISOR_STAGE_SCHEMA = schemaPath;
+    const first = advisorVerdictContractSha();
+    writeFileSync(schemaPath, '{"type":"object","additionalProperties":false}\n');
+    assert.notEqual(advisorVerdictContractSha(), first);
+  } finally {
+    if (previous === undefined) delete process.env.ZF_EVAL_ADVISOR_STAGE_SCHEMA;
+    else process.env.ZF_EVAL_ADVISOR_STAGE_SCHEMA = previous;
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('an absent or stale retro baseline is rebuilt; partial retro baselines fail closed', () => {
   assert.equal(retroBaselineNeeded({ results: [] }, c), true);
   const complete = { results: [{ stage: 'retro', caseId: c.id, run: 1, caseSha: retroCaseSha(c) }] };
   assert.equal(retroBaselineNeeded(complete, c), false);
-  assert.throws(() => retroBaselineNeeded({ results: [{ stage: 'retro', caseId: 'other', run: 1 }] }, c), /incomplete retro coverage/);
+  assert.throws(() => retroBaselineNeeded({ results: [...complete.results, ...complete.results] }, c), /incomplete retro coverage/);
   assert.throws(() => retroBaselineNeeded({ results: [{ stage: 'retro', caseId: c.id, run: 1, caseSha: '0'.repeat(64) }] }, c), /stale retro case coverage/);
+  assert.throws(() => retroBaselineNeeded(complete, { ...c, id: 'updated-case' }), /incomplete retro coverage/);
+});
+
+test('advisor baseline coverage is rebuilt when a live contract has no evaluator fingerprint', () => {
+  const contractSha = advisorVerdictContractSha();
+  const baseline = { label: 'accepted', results: [1, 2].map((run) => ({ stage: 'end-to-end', caseId: 'case-1', run })) };
+  assert.equal(advisorBaselineNeeded(baseline, [{ id: 'case-1' }], contractSha, 1), true);
+  assert.equal(advisorBaselineNeeded({ ...baseline, results: [baseline.results[0]] }, [{ id: 'case-1' }], contractSha, 1), true);
+  const invoked = baseline.results.map((row, index) => index === 0
+    ? { ...row, advisorCalls: 1, advisorContractSha: contractSha }
+    : { ...row, advisorCalls: 0 });
+  assert.equal(advisorBaselineNeeded({ ...baseline, results: invoked }, [{ id: 'case-1' }], contractSha, 2), false);
+  assert.equal(advisorBaselineNeeded({ ...baseline, results: baseline.results.map((row) => ({ ...row, advisorCalls: 0 })) }, [{ id: 'case-1' }], contractSha, 2), true);
+});
+
+test('legacy live advisor schemas supply the missing verdict classification', () => {
+  const schema = {
+    properties: { verdict: { enum: ['tracker', 'duplicate', 'advised', 'misclassified'] } },
+    allOf: [{ if: { properties: { verdict: { enum: ['tracker', 'duplicate'] } } }, then: {} }],
+  };
+  assert.deepEqual(JSON.parse(advisorVerdictsFromSchema(JSON.stringify(schema))), {
+    terminal: ['tracker', 'duplicate'],
+    requires_plan: ['advised', 'misclassified'],
+  });
+});
+
+test('advisor baseline uses the accepted engine schema when runtime resolution falls back to the candidate engine', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'eval-advisor-output-resolution-test-'));
+  const previous = process.env.ZF_ENGINE_DIR;
+  const engineDir = join(scratch, 'engine');
+  const engineSchema = join(engineDir, 'prompts', 'advisor.schema.json');
+  const targetSchema = join(scratch, '.zenoforge', 'prompts', 'advisor.schema.json');
+  const acceptedSchema = '{"accepted":true}\n';
+  try {
+    mkdirSync(join(engineDir, 'prompts'), { recursive: true });
+    writeFileSync(engineSchema, '{"candidate":true}\n');
+    process.env.ZF_ENGINE_DIR = engineDir;
+    assert.equal(advisorOutputSchema(acceptedSchema, engineSchema, scratch), acceptedSchema);
+    writeFileSync(targetSchema, '{"target":true}\n');
+    assert.equal(advisorOutputSchema(acceptedSchema, targetSchema, scratch), acceptedSchema);
+    const externalSchema = join(scratch, 'pack.schema.json');
+    writeFileSync(externalSchema, '{"pack":true}\n');
+    assert.equal(advisorOutputSchema(acceptedSchema, externalSchema, scratch), '{"pack":true}\n');
+  } finally {
+    if (previous === undefined) delete process.env.ZF_ENGINE_DIR;
+    else process.env.ZF_ENGINE_DIR = previous;
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('an accepted subset records the engine SHA that its pin will make live', () => {
+  const accepted = mergeAcceptedSubset(
+    { engineSha: 'a'.repeat(40), results: [{ stage: 'triage', caseId: 'old', run: 1 }] },
+    { engineSha: 'b'.repeat(40), results: [{ stage: 'end-to-end', caseId: 'new', run: 1 }] },
+    'c'.repeat(40),
+  );
+  assert.equal(accepted.engineSha, 'c'.repeat(40));
+  assert.deepEqual(accepted.results.map(({ stage, caseId }) => `${stage}/${caseId}`), ['end-to-end/new', 'triage/old']);
 });

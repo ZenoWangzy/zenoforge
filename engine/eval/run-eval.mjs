@@ -24,7 +24,9 @@ const json = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const prompt = (name) => {
   const promptFile = name === 'retro' && process.env.ZF_EVAL_RETRO_PROMPT_DIR
     ? join(process.env.ZF_EVAL_RETRO_PROMPT_DIR, 'retro.md')
-    : zfConfigFile(`prompts/${name}.md`);
+    : name === 'advisor' && process.env.ZF_EVAL_ADVISOR_PROMPT_DIR
+      ? join(process.env.ZF_EVAL_ADVISOR_PROMPT_DIR, 'advisor.md')
+      : zfConfigFile(`prompts/${name}.md`);
   if (!promptFile) throw new Error(`missing prompt ${name}`);
   return readFileSync(promptFile, 'utf8');
 };
@@ -39,16 +41,37 @@ export function loadEvalCaseSet(stage) {
   if (!caseFile) return null;
   const set = json(caseFile);
   if (set.stage !== stage) throw new Error(`case file stage ${set.stage} differs from ${stage}`);
+  if (stage === 'end-to-end' && set.cases.length) {
+    set.cases[0] = { ...set.cases[0], advisorContractProbe: true };
+  }
   return set;
 }
 export function loadAdvisorVerdictContract() {
-  const schemaPath = zfConfigFile('prompts/advisor.schema.json');
-  const verdictsPath = zfConfigFile('prompts/advisor-verdicts.json');
-  if (!schemaPath || !verdictsPath) throw new Error('advisor verdict contract inputs are unavailable');
+  const contractDir = process.env.ZF_EVAL_ADVISOR_PROMPT_DIR || join(here, '../prompts');
+  const schemaPath = join(contractDir, 'advisor.schema.json');
+  const verdictsPath = join(contractDir, 'advisor-verdicts.json');
   const contract = { schema: json(schemaPath), verdicts: json(verdictsPath) };
   const failures = advisorVerdictContractFailures(contract);
   if (failures.length) throw new Error(failures.join('; '));
   return contract;
+}
+export function advisorVerdictContractSha() {
+  const contractDir = process.env.ZF_EVAL_ADVISOR_PROMPT_DIR || join(here, '../prompts');
+  const promptPath = process.env.ZF_EVAL_ADVISOR_PROMPT_DIR
+    ? join(contractDir, 'advisor.md')
+    : zfConfigFile('prompts/advisor.md') || join(here, '../prompts/advisor.md');
+  const outputSchemaPath = process.env.ZF_EVAL_ADVISOR_STAGE_SCHEMA
+    || zfConfigFile('prompts/advisor.schema.json')
+    || join(here, '../prompts/advisor.schema.json');
+  return createHash('sha256')
+    .update(readFileSync(promptPath))
+    .update('\0')
+    .update(readFileSync(join(contractDir, 'advisor.schema.json')))
+    .update('\0')
+    .update(readFileSync(join(contractDir, 'advisor-verdicts.json')))
+    .update('\0')
+    .update(readFileSync(outputSchemaPath))
+    .digest('hex');
 }
 export function gradeAdvisorPlan(actual, contract) {
   const action = advisorPlanAction(actual, false, contract);
@@ -251,6 +274,7 @@ function callStage(stage, c, wt, dir, policyFile, context = {}, stageCall = join
       ? join(process.env.ZF_EVAL_RETRO_PROMPT_DIR, 'retro.schema.json')
       : zfConfigFile('prompts/retro.schema.json'))
     : null;
+  const advisorSchemaFile = stage === 'advisor' ? process.env.ZF_EVAL_ADVISOR_STAGE_SCHEMA || null : null;
   writeFileSync(caseFile, JSON.stringify({ issue: c.issue ?? { number: 0 }, priorState: context.priorState ?? c.priorState,
     failure: context.failure ?? c.repair?.failureText ?? '', recordSession: context.recordSession ?? false,
     sessionId: context.sessionId ?? null, repairIdentity: context.repairIdentity ?? null,
@@ -288,7 +312,7 @@ function callStage(stage, c, wt, dir, policyFile, context = {}, stageCall = join
     throw error;
   }
   if (envelope?.structured_output) {
-    const failures = validateStageOutput(stage, envelope.structured_output, retroSchemaFile);
+    const failures = validateStageOutput(stage, envelope.structured_output, retroSchemaFile ?? advisorSchemaFile);
     if (failures.length) {
       const error = new Error(`invalid ${stage} schema: ${failures.join('; ')}`);
       error.measurement = measurement;
@@ -438,13 +462,19 @@ export function execute(c, stage, dir, policyFile, { repairArms, fromImplement, 
     else {
       // --from-implement starts the chain at a ready ticket, for decisions downstream of triage and advisor.
       const triage = fromImplement ? { ...c.priorState, state: 'ready-for-agent' } : call('triage');
+      let advisorProbe = null;
+      if (!fromImplement && process.env.ZF_EVAL_ADVISOR_CONTRACT_PROBE === '1' && c.advisorContractProbe === true) {
+        advisorProbe = call('advisor', { priorState: { ...c.priorState, ...triage } });
+        const advisorFailures = gradeAdvisorPlan(advisorProbe, advisorContract);
+        if (advisorFailures.length) throw new Error(advisorFailures.join('; '));
+      }
       if (['duplicate', 'wontfix', 'finish-first'].includes(triage.state)
         || (triage.state === 'needs-info' && !c.maintainerAuthored)) throw new Error(`triage stopped: ${triage.state}`);
       let decision = '', brief = triage.brief_md;
       // L2 cannot use a current graph to admit a historical checkout. This is
       // the wrapper's unresolved-impact advisor route; L3/L4/P2 also go up.
       if (!fromImplement && (triage.state !== 'ready-for-agent' || triage.risk_class === 'P2' || !['L0', 'L1'].includes(triage.level))) {
-        const advisor = call('advisor', { priorState: { ...c.priorState, ...triage } });
+        const advisor = advisorProbe ?? call('advisor', { priorState: { ...c.priorState, ...triage } });
         const advisorFailures = gradeAdvisorPlan(advisor, advisorContract);
         if (advisorFailures.length) throw new Error(advisorFailures.join('; '));
         decision = [advisor.decision_md, advisor.merge_conditions_md].filter(Boolean).join('\n');
@@ -683,7 +713,11 @@ export function attempt({ stage, c, run }, plan) {
       repairArms: plan.repairArms, fromImplement: plan.fromImplement, lessonFragment: plan.lessonFragment,
     });
   } catch (e) { outcome = { pass: false, failures: [e.message], calls: [] }; }
-  const row = { stage, caseId: c.id, run, ...(stage === 'retro' ? { caseSha: retroCaseSha(c) } : {}), ...outcome, artifacts: dir,
+  const advisorCalls = stage === 'end-to-end' ? outcome.calls.filter((call) => call.stage === 'advisor').length : 0;
+  const row = { stage, caseId: c.id, run,
+    ...(stage === 'retro' ? { caseSha: retroCaseSha(c) } : {}),
+    ...(stage === 'end-to-end' ? { advisorCalls, ...(advisorCalls ? { advisorContractSha: advisorVerdictContractSha() } : {}) } : {}),
+    ...outcome, artifacts: dir,
     tokens: outcome.calls.every((x) => Number.isFinite(x.tokens)) ? outcome.calls.reduce((sum, x) => sum + x.tokens, 0) : null,
     wallSeconds: (performance.now() - attemptStarted) / 1000,
     modelWallSeconds: outcome.calls.reduce((sum, x) => sum + x.wallSeconds, 0),

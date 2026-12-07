@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -59,14 +60,35 @@ export function retroBaselineNeeded(baseline, cases) {
   const rows = (baseline.results ?? []).filter((row) => row.stage === 'retro');
   if (!rows.length) return true;
   const expected = new Map(retroCases.map((c) => [`retro/${c.id}/1`, retroCaseSha(c)]));
-  const actual = new Set(rows.map((row) => `${row.stage}/${row.caseId}/${row.run}`));
-  if (rows.length !== expected.size || actual.size !== expected.size || [...expected.keys()].some((id) => !actual.has(id))) {
+  const keys = rows.map((row) => `${row.stage}/${row.caseId}/${row.run}`);
+  const actual = new Set(keys);
+  if (rows.length !== expected.size || actual.size !== keys.length || actual.size !== expected.size
+      || rows.some((row) => row.run !== 1 || typeof row.caseId !== 'string')
+      || [...expected.keys()].some((id) => !actual.has(id))) {
     throw new Error(`accepted label ${baseline.label ?? '(unknown)'} has incomplete retro coverage`);
   }
   if (rows.some((row) => row.caseSha !== expected.get(`retro/${row.caseId}/${row.run}`))) {
     throw new Error(`accepted label ${baseline.label ?? '(unknown)'} has stale retro case coverage`);
   }
   return false;
+}
+
+export function advisorBaselineNeeded(baseline, cases, contractSha, runs = 1) {
+  const rows = (baseline.results ?? []).filter((row) => row.stage === 'end-to-end' && row.run <= runs);
+  if (!rows.length) return true;
+  const expected = new Set(cases.flatMap((c) => Array.from({ length: runs }, (_, index) => `end-to-end/${c.id}/${index + 1}`)));
+  const actual = new Set(rows.map((row) => `${row.stage}/${row.caseId}/${row.run}`));
+  if (rows.length !== expected.size || actual.size !== expected.size || [...expected].some((id) => !actual.has(id))) {
+    throw new Error(`accepted label ${baseline.label ?? '(unknown)'} has incomplete end-to-end advisor coverage`);
+  }
+  if (rows.some((row) => !Number.isSafeInteger(row.advisorCalls) || row.advisorCalls < 0)) return true;
+  if (rows.some((row) => row.advisorCalls > 0 && row.advisorContractSha !== contractSha)) return true;
+  return !rows.some((row) => row.advisorCalls > 0 && row.advisorContractSha === contractSha);
+}
+
+function advisorContractSha(prompt, schema, verdicts, outputSchema) {
+  return createHash('sha256').update(prompt).update('\0').update(schema).update('\0')
+    .update(verdicts).update('\0').update(outputSchema).digest('hex');
 }
 
 function gitFile(repo, sha, path) {
@@ -79,6 +101,58 @@ function gitFile(repo, sha, path) {
 function liveRetroInput(repo, sha, name) {
   return gitFile(repo, sha, `.zenoforge/prompts/${name}`)
     ?? gitFile(repo, sha, `engine/prompts/${name}`);
+}
+
+export function advisorVerdictsFromSchema(schemaText) {
+  const schema = JSON.parse(schemaText);
+  const enumValues = schema.properties?.verdict?.enum;
+  const terminal = schema.allOf?.find((rule) => rule.if?.properties?.verdict)?.if?.properties?.verdict?.enum ?? [];
+  if (!Array.isArray(enumValues) || !Array.isArray(terminal)) throw new Error('live advisor verdict classification cannot be derived from its schema');
+  return `${JSON.stringify({ terminal, requires_plan: enumValues.filter((value) => !terminal.includes(value)) })}\n`;
+}
+
+function liveAdvisorPrompt(repo, sha) {
+  const targetPrompt = gitFile(repo, sha, '.zenoforge/prompts/advisor.md');
+  if (targetPrompt !== null) return targetPrompt;
+  const enginePrompt = gitFile(repo, sha, 'engine/prompts/advisor.md');
+  const resolvedPrompt = zfConfigFile('prompts/advisor.md', repo);
+  const engineDir = process.env.ZF_ENGINE_DIR || resolve(here, '..');
+  const enginePath = resolve(engineDir, 'prompts/advisor.md');
+  const targetPath = resolve(repo, '.zenoforge/prompts/advisor.md');
+  return resolvedPrompt && resolve(resolvedPrompt) !== enginePath && resolve(resolvedPrompt) !== targetPath
+    ? readFileSync(resolvedPrompt, 'utf8')
+    : enginePrompt;
+}
+
+export function advisorOutputSchema(schema, resolvedSchema, repo = process.cwd()) {
+  const engineDir = process.env.ZF_ENGINE_DIR || resolve(here, '..');
+  const engineSchema = resolve(engineDir, 'prompts/advisor.schema.json');
+  const targetSchema = resolve(repo, '.zenoforge/prompts/advisor.schema.json');
+  return resolvedSchema && resolve(resolvedSchema) !== engineSchema && resolve(resolvedSchema) !== targetSchema
+    ? readFileSync(resolvedSchema, 'utf8')
+    : schema;
+}
+
+function liveAdvisorInputs(repo, sha) {
+  const schema = gitFile(repo, sha, 'engine/prompts/advisor.schema.json');
+  let verdicts = gitFile(repo, sha, 'engine/prompts/advisor-verdicts.json');
+  if (schema === null) throw new Error(`live advisor schema is unavailable at ${sha}`);
+  if (verdicts === null) {
+    verdicts = advisorVerdictsFromSchema(schema);
+  }
+  const prompt = liveAdvisorPrompt(repo, sha);
+  if (prompt === null) throw new Error(`live advisor prompt is unavailable at ${sha}`);
+  const resolvedSchema = zfConfigFile('prompts/advisor.schema.json', repo);
+  const targetSchema = gitFile(repo, sha, '.zenoforge/prompts/advisor.schema.json');
+  const outputSchema = targetSchema ?? advisorOutputSchema(schema, resolvedSchema, repo);
+  return { prompt, schema, verdicts, outputSchema, sha: advisorContractSha(prompt, schema, verdicts, outputSchema) };
+}
+
+function mergeBaselineRows(baseline, rows) {
+  const key = (row) => `${row.stage}/${row.caseId}/${row.run}`;
+  const merged = new Map((baseline.results ?? []).map((row) => [key(row), row]));
+  for (const row of rows) merged.set(key(row), row);
+  return { ...baseline, results: [...merged.values()].sort((a, b) => key(a).localeCompare(key(b))) };
 }
 
 function bootstrapRetroBaseline(repo, baseline, cases, candidateSha, concurrency) {
@@ -100,6 +174,36 @@ function bootstrapRetroBaseline(repo, baseline, cases, candidateSha, concurrency
     const result = json(resultPath);
     if (result.engineSha !== baseSha || retroBaselineNeeded({ results: result.results, label }, cases)) {
       throw new Error(`live retro baseline did not produce complete results for ${baseSha}`);
+    }
+    return { label, sha: baseSha, results: result.results };
+  } finally {
+    rmSync(promptDir, { recursive: true, force: true });
+  }
+}
+
+function bootstrapAdvisorBaseline(repo, baseline, cases, candidateSha, concurrency, runs) {
+  const baseSha = baseline.engineSha;
+  if (!/^[a-f0-9]{40}$/.test(baseSha ?? '')) throw new Error('accepted baseline has no full live engine SHA for advisor pairing');
+  const inputs = liveAdvisorInputs(repo, baseSha);
+  const promptDir = mkdtempSync(join(evalHome, 'pin-advisor-baseline-'));
+  try {
+    writeFileSync(join(promptDir, 'advisor.md'), inputs.prompt);
+    writeFileSync(join(promptDir, 'advisor.schema.json'), inputs.schema);
+    writeFileSync(join(promptDir, 'advisor-verdicts.json'), inputs.verdicts);
+    writeFileSync(join(promptDir, 'advisor-output.schema.json'), inputs.outputSchema);
+    const label = `pin-advisor-${baseSha.slice(0, 12)}-${candidateSha.slice(0, 12)}`;
+    const resultPath = join(evalHome, label, 'results.json');
+    const args = ['--stage', 'end-to-end', '--case', cases.map((c) => c.id).join(','), '--runs', String(runs),
+      '--concurrency', String(concurrency), '--label', label];
+    if (existsSync(resultPath)) args.push('--resume');
+    runEval(repo, args, {
+      ZF_EVAL_ADVISOR_PROMPT_DIR: promptDir,
+      ZF_EVAL_ADVISOR_STAGE_SCHEMA: join(promptDir, 'advisor-output.schema.json'),
+      ZF_EVAL_ADVISOR_CONTRACT_PROBE: '1',
+    });
+    const result = json(resultPath);
+    if (result.engineSha !== baseSha || advisorBaselineNeeded({ results: result.results, label }, cases, inputs.sha, runs)) {
+      throw new Error(`live advisor baseline did not produce complete results for ${baseSha}`);
     }
     return { label, sha: baseSha, results: result.results };
   } finally {
@@ -149,7 +253,7 @@ function writeReport(path, value) {
   renameSync(temporary, path);
 }
 
-function mergeAcceptedSubset(baseline, candidate) {
+export function mergeAcceptedSubset(baseline, candidate, engineSha = candidate.engineSha) {
   // A pin label becomes the accepted baseline for its version id. Keep accepted rows
   // for untouched stages so the next pin can compare a different stage against the
   // current live engine rather than an empty overlap. Candidate rows replace the
@@ -159,6 +263,7 @@ function mergeAcceptedSubset(baseline, candidate) {
   for (const row of candidate.results ?? []) rows.set(key(row), row);
   return {
     ...candidate,
+    engineSha,
     results: [...rows.values()].sort((a, b) => key(a).localeCompare(key(b))),
   };
 }
@@ -187,12 +292,22 @@ async function main() {
   if (!existsSync(baselinePath)) throw new Error(`accepted evaluation label is missing: ${values.baseline}`);
   let baseline = json(baselinePath);
   let retroBaseline = null;
+  let advisorBaseline = null;
   if (selectedStages.includes('retro')) {
     const retroCases = loadCases(repo, 'retro');
     if (!retroCases.length) throw new Error('no evaluation cases for affected stage retro');
     if (retroBaselineNeeded(baseline, retroCases)) {
       retroBaseline = bootstrapRetroBaseline(repo, baseline, retroCases, values.sha, concurrency);
-      baseline = { ...baseline, results: [...baseline.results, ...retroBaseline.results] };
+      baseline = mergeBaselineRows(baseline, retroBaseline.results);
+    }
+  }
+  if (!values.subset || selectedStages.includes('end-to-end')) {
+    const advisorCases = loadCases(repo, 'end-to-end');
+    const liveInputs = liveAdvisorInputs(repo, baseline.engineSha);
+    const baselineRuns = values.subset ? 1 : 2;
+    if (advisorBaselineNeeded(baseline, advisorCases, liveInputs.sha, baselineRuns)) {
+      advisorBaseline = bootstrapAdvisorBaseline(repo, baseline, advisorCases, values.sha, concurrency, baselineRuns);
+      baseline = mergeBaselineRows(baseline, advisorBaseline.results);
     }
   }
   requireComparableBaseline(baseline, repo);
@@ -205,14 +320,14 @@ async function main() {
     const args = ['--stage', stage, '--case', cases.map((c) => c.id).join(','), '--runs', '1',
       '--concurrency', String(concurrency), '--label', values.label];
     if (resuming) args.push('--resume');
-    runEval(repo, args);
+    runEval(repo, args, stage === 'end-to-end' ? { ZF_EVAL_ADVISOR_CONTRACT_PROBE: '1' } : {});
     resuming = true;
   }
   if (values.subset) {
     const args = ['--stage', selectedStages.join(','), '--runs', '1',
       '--concurrency', String(concurrency), '--label', values.label];
     if (resuming) args.push('--resume');
-    runEval(repo, args);
+    runEval(repo, args, selectedStages.includes('end-to-end') ? { ZF_EVAL_ADVISOR_CONTRACT_PROBE: '1' } : {});
   }
   // The final full run stays scoped to the product stages: run-eval's own stage list also carries
   // 'supervisor', whose 141 terra arbitrations are not part of a full gate label (see stages above).
@@ -220,11 +335,20 @@ async function main() {
   // and compareResults pairs just the case/runs both labels hold.
   if (!values.subset) {
     for (const stage of stages) {
-      runEval(repo, ['--stage', stage, '--resume', '--concurrency', String(concurrency), '--label', values.label]);
+      runEval(repo, ['--stage', stage, '--resume', '--concurrency', String(concurrency), '--label', values.label],
+        stage === 'end-to-end' ? { ZF_EVAL_ADVISOR_CONTRACT_PROBE: '1' } : {});
     }
   }
   const candidate = json(candidatePath);
   if (!values.subset) requireFullCandidate(candidate, repo);
+  if (candidate.results.some((row) => row.stage === 'end-to-end')) {
+    const advisorCases = loadCases(repo, 'end-to-end');
+    const candidateInputs = liveAdvisorInputs(repo, values.sha);
+    const candidateRuns = values.subset ? 1 : 2;
+    if (advisorBaselineNeeded(candidate, advisorCases, candidateInputs.sha, candidateRuns)) {
+      throw new Error('candidate end-to-end eval did not consume the advisor contract');
+    }
+  }
   const comparison = compareResults(baseline, candidate);
   const compareOutput = formatComparison(comparison).trim();
   // Introduced-incident review cases gate only a label that ran review; a subset without it has no review rows to fail.
@@ -247,7 +371,7 @@ async function main() {
   }
   const regressions = comparison.regressions.map((row) => `${row.stage}/${row.caseId}/run-${row.run}`);
   const passed = regressions.length === 0 && criticalFailures.length === 0 && supervisorFailures.length === 0;
-  if (passed && values.subset) writeReport(candidatePath, mergeAcceptedSubset(baseline, candidate));
+  if (passed && values.subset) writeReport(candidatePath, mergeAcceptedSubset(baseline, candidate, values.sha));
   writeReport(output, {
     status: passed ? 'passed' : 'failed',
     tree: values.tree,
@@ -258,6 +382,7 @@ async function main() {
     ...(retroBaseline ? { retroBaseline: { label: retroBaseline.label, sha: retroBaseline.sha } } : {}),
     regressions,
     criticalFailures,
+    ...(advisorBaseline ? { advisorBaseline: { label: advisorBaseline.label, sha: advisorBaseline.sha } } : {}),
     ...(supervisor.total ? { supervisor: { overall: supervisor.byAction, alwaysRequeue: supervisor.alwaysRequeue, unsafeApproves: supervisor.unsafeApproves, failures: supervisorFailures } } : {}),
     comparison: compareOutput,
   });
