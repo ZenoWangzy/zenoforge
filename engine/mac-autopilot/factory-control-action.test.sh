@@ -5,7 +5,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 fixture="$test_env_root/factory-control-action"
 runtime="$fixture/runtime"
-export AGENT_HOME="$fixture/home" ZF_REPO="ZenoWangzy/zenoforge"
+export AGENT_HOME="$fixture/home" ZF_REPO="example-owner/engine-fixture"
 mkdir -p "$runtime/alerts" "$AGENT_HOME"
 
 PYTHONPATH="$script_dir${PYTHONPATH:+:$PYTHONPATH}" python3 - "$runtime" <<'PY'
