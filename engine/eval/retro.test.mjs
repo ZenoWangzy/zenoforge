@@ -123,6 +123,12 @@ test('retro baseline follows target config, pack, and accepted engine input reso
     }
     assert.equal(liveAdvisorInputs(repo, sha).prompt, 'accepted target advisor.md');
     assert.equal(liveAdvisorInputs(repo, sha).outputSchema, 'accepted target advisor.schema.json');
+    for (const name of ['retro.md', 'retro.schema.json', 'advisor.md', 'advisor.schema.json']) {
+      rmSync(join(targetPrompts, name));
+      assert.equal(liveRetroInput(repo, sha, name), `accepted target ${name}`);
+    }
+    assert.equal(liveAdvisorInputs(repo, sha).prompt, 'accepted target advisor.md');
+    assert.equal(liveAdvisorInputs(repo, sha).outputSchema, 'accepted target advisor.schema.json');
     process.env.ZF_CONFIG_ROOT = join(scratch, 'external-config');
     for (const name of ['retro.md', 'retro.schema.json', 'advisor.md', 'advisor.schema.json']) {
       assert.equal(liveRetroInput(repo, sha, name), `external config ${name}`);

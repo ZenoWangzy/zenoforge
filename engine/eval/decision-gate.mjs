@@ -99,17 +99,18 @@ function gitFile(repo, sha, path) {
 }
 
 export function liveRetroInput(repo, sha, name) {
+  const repoTargetPath = resolve(repo, '.zenoforge', 'prompts', name);
+  const configRoot = process.env.ZF_CONFIG_ROOT ?? join(repo, '.zenoforge');
+  const configuredTargetPath = configRoot ? resolve(configRoot, 'prompts', name) : null;
+  if (configuredTargetPath === repoTargetPath) {
+    const targetInput = gitFile(repo, sha, `.zenoforge/prompts/${name}`);
+    if (targetInput !== null) return targetInput;
+  }
   const resolvedInput = zfConfigFile(`prompts/${name}`, repo);
   if (!resolvedInput) return null;
   const engineDir = process.env.ZF_ENGINE_DIR || resolve(here, '..');
   const enginePath = resolve(engineDir, 'prompts', name);
-  const repoTargetPath = resolve(repo, '.zenoforge', 'prompts', name);
-  const configRoot = process.env.ZF_CONFIG_ROOT ?? join(repo, '.zenoforge');
-  const configuredTargetPath = configRoot ? resolve(configRoot, 'prompts', name) : null;
-  if (configuredTargetPath && resolve(resolvedInput) === configuredTargetPath
-      && configuredTargetPath === repoTargetPath) {
-    const targetInput = gitFile(repo, sha, `.zenoforge/prompts/${name}`);
-    if (targetInput !== null) return targetInput;
+  if (configuredTargetPath === repoTargetPath && resolve(resolvedInput) === configuredTargetPath) {
     const packDir = process.env.ZF_PACK_DIR ?? PACK_DIR;
     const packInput = packDir ? resolve(packDir, 'prompts', name) : null;
     if (packInput && existsSync(packInput) && statSync(packInput).isFile()) return readFileSync(packInput, 'utf8');
