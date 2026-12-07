@@ -15,7 +15,7 @@ cat > "$tmp/work/tools/pin-vecta.sh" <<'STUB'
 echo "$1" >> "$PIN_CALLS"
 printf '%s\n' "$*" >> "$PIN_ARGS"
 printf '%s\n' "${ZF_ENGINE_SELECTION:-}" >> "$PIN_SELECTOR_CALLS"
-[[ ! -e "$PIN_RC.rate" ]] || echo 'pin-vecta: GraphQL: API rate limit already exceeded' >&2
+[[ ! -e "$PIN_RC.rate" ]] || echo 'gh: rest rate-limit backoff active until 13:27:15Z (shared marker, rc 75)' >&2
 exit "$(cat "$PIN_RC" 2>/dev/null || echo 0)"
 STUB
 cat > "$tmp/work/tools/pin-fail-triage.sh" <<'STUB'

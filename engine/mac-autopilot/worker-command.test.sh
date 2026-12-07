@@ -301,7 +301,6 @@ unit_json="{\"merge_rebase_pending\":true,\"sessions\":{\"repair\":{\"id\":\"$cl
 build_codex_command repair claude-sonnet-5-5 high impl-1 'rebase brief' 'rebase brief' "$impl_repo" claude || fail 'Claude merge rebase was refused'
 [[ "$CODEX_MODE" == fresh && "$CODEX_PATH_REASON" == merge-rebase-fresh && " ${CODEX_COMMAND[*]} " != *' --resume '* ]] || fail 'Claude merge rebase reused a prior repair session'
 unit_json="{\"sessions\":{\"repair\":{\"id\":\"$claude_sid\",\"provider\":\"claude\",\"model\":\"claude-sonnet-5-5\"}}}"
-# row 440: a repair after a review-side failure never resumes the implementer's session.
 TEST_REVIEW_SIDE=true build_codex_command repair claude-sonnet-5-5 high impl-1 'cold' 'new failure' "$impl_repo" claude || fail 'Claude repair after a review-side failure was refused'
 [[ "$CODEX_MODE" == fresh && "$CODEX_PATH_REASON" == review-side-failure ]] || fail "Claude repair resumed after a review-side failure ($CODEX_MODE/$CODEX_PATH_REASON)"
 unset CODEX_FRESH_COMMAND
