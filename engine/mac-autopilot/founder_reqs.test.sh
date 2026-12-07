@@ -170,7 +170,7 @@ def collect_for(units):
     fake["graphql_numbers"] = []
     fake["graphql_response"] = None
     runtime = tempfile.mkdtemp()
-    result = F.collect(units, "ZenoWangzy/zenoforge", "/missing/rulings.json", runtime, tempfile.mkdtemp(), lib)
+    result = F.collect(units, "example-owner/engine-fixture", "/missing/rulings.json", runtime, tempfile.mkdtemp(), lib)
     return list(fake["graphql_numbers"]), result
 
 bad_row_calls, bad_row_result = collect_for([{"id": "3250-head-founder-reqs-graphql", "issue": 3250,
@@ -184,10 +184,10 @@ assert 2678 in {item["issue"] for item in queue_key_result["items"]} and 2740 no
 worker_key_calls, _ = collect_for([{"id": "zf-issue-n2932", "title": "issue-bound worker key",
                                     "stage": "implement-pending", "labels": ["focus"]}])
 assert worker_key_calls == [[2932]], worker_key_calls
-owner_repo_ref_calls, _ = collect_for([{"id": "queue-alpha", "title": "ZenoWangzy/zenoforge#3002",
+owner_repo_ref_calls, owner_repo_ref_result = collect_for([{"id": "queue-alpha", "title": "example-owner/engine-fixture#3002",
                                         "stage": "implement-pending", "labels": ["focus"]}])
-assert owner_repo_ref_calls == [[3002]], owner_repo_ref_calls
-short_repo_ref_calls, _ = collect_for([{"id": "queue-beta", "result": "Tracks zenoforge#3003",
+assert owner_repo_ref_calls == [[3002]] and 3002 in {item["issue"] for item in owner_repo_ref_result["items"]}, owner_repo_ref_result
+short_repo_ref_calls, _ = collect_for([{"id": "queue-beta", "result": "Tracks engine-fixture#3003",
                                         "stage": "implement-pending", "labels": ["focus"]}])
 assert short_repo_ref_calls == [[3003]], short_repo_ref_calls
 ledger_history.release_acceptances = real_release_acceptances
