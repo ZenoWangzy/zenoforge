@@ -138,7 +138,7 @@ def _compact_standards(standards):
     _keep_row_fields(standards.get("rework_by_size"), REWORK_FIELDS)
     _keep_mapping_value_fields(standards.get("ci_standards"), CI_STANDARD_FIELDS)
     _keep_mapping_value_fields(unit_standards, UNIT_STANDARD_FIELDS)
-    _keep_fields(standards.get("paused"), frozenset(("since",)))
+    _keep_fields(standards.get("paused"), frozenset(("reason", "since")))
     _keep_fields(standards, STANDARDS_FIELDS)
     return standards
 
