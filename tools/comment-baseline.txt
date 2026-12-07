@@ -623,7 +623,7 @@
 3	engine/pipeline-issue-upsert.sh
 2	engine/pipeline-issue-upsert.test.sh
 1	engine/pipeline-suites-scope.mjs
-3	engine/pipeline-suites-scope.test.mjs
+1	engine/pipeline-suites-scope.test.mjs
 11	engine/platform-env.sh
 17	engine/platform-env.test.sh
 9	engine/pr-ci-gate-paths.test.sh
