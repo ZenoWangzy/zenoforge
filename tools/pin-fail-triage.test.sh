@@ -103,17 +103,23 @@ put() {
   git -C "$engine" rev-parse HEAD
 }
 run_triage() {
+  local workflow=${2:-engine-tests}
   printf '%s\n' "$g" > "$ZF_STATE_HOME/engine-pin"
-  printf 'PIN-ON-RED sha=%s workflow=engine-tests run=https://github.com/test/zenoforge/actions/runs/701 incident=zf_main_ci_scan\n' "$h" >> "$log"
+  printf 'PIN-ON-RED sha=%s workflow=%s run=https://github.com/test/zenoforge/actions/runs/701 incident=zf_main_ci_scan\n' "$h" "$workflow" >> "$log"
   if [[ ${MISSING_FAILURE_DETAILS:-0} == 1 ]]; then
     rm -f "$RUN_LOGS/701"
   else
-    printf 'FAIL engine/mac-autopilot/main-red-bisect.test.sh rc=1\n' > "$RUN_LOGS/701"
+    if [[ $workflow == cli-tests ]]; then
+      printf 'FAIL tools/cli.test.sh rc=1\n' > "$RUN_LOGS/701"
+    else
+      printf 'FAIL engine/mac-autopilot/main-red-bisect.test.sh rc=1\n' > "$RUN_LOGS/701"
+    fi
   fi
-  export FAILURE_SHA=$h FAILURE_RUN_ID=701 FAILURE_WORKFLOW=engine-tests FAILURE_RUN_URL=https://github.com/test/zenoforge/actions/runs/701
+  export FAILURE_SHA=$h FAILURE_RUN_ID=701 FAILURE_WORKFLOW=$workflow FAILURE_RUN_URL=https://github.com/test/zenoforge/actions/runs/701
   bash "$script" "$engine" "$h" "$log" "${1:-1}" > "$tmp/out" 2>&1 || :
 }
 alert_has() { [[ -f $ZF_ALERTS_FILE ]] && grep -q " $1 " "$ZF_ALERTS_FILE"; }
+alert_count_is() { [[ $(wc -l < "$ZF_ALERTS_FILE") -eq $1 ]]; }
 head_is() { [[ $(git -C "$bare" rev-parse main) == "$1" ]]; }
 revert_ref() { git -C "$bare" for-each-ref --format='%(refname:short)' 'refs/heads/agent/main-red-revert-*' | head -1; }
 revert_pr_is_open() {
@@ -152,6 +158,29 @@ grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actio
   || fail 'revert alert omitted the verified failure context'
 [[ ! -e $PRODUCT_CHECK_CALLS ]] || fail 'pin triage ran a product integration check'
 [[ ! -e "$AGENT_HOME/checkout" ]] || fail 'pin triage created a target checkout'
+
+case_dir cli_workflow
+h=$(put base bad 'break CLI tests')
+run_triage 1 cli-tests
+alert_has PIN-FAIL-AUTO-REVERT || fail 'CLI workflow failure was not attributed'
+grep -Fq 'failed check cli-tests; run https://github.com/test/zenoforge/actions/runs/701; failed job/suite tools/cli.test.sh' "$ZF_ALERTS_FILE" \
+  || fail 'pin triage did not preserve CLI workflow context'
+jq -e --arg url 'https://github.com/test/zenoforge/actions/runs/701' --arg suite 'tools/cli.test.sh' \
+  '.body | contains($url) and contains($suite) and contains("Failed check: cli-tests")' "$PR_CREATED" >/dev/null \
+  || fail 'CLI failure context was not recorded in the revert PR body'
+
+case_dir no_marker
+h=$(put base bad 'break pin')
+for attempt in 1 2; do
+  bash "$script" "$engine" "$h" "$log" 1 > "$tmp/no-marker-$attempt" 2>&1 || fail 'missing marker was not deferred'
+  grep -Fq "PIN-FAIL-REVERT-DEFERRED sha=$h reason=no-matching-failed-check-run" "$tmp/no-marker-$attempt" \
+    || fail 'missing marker deferral was not reported to stdout'
+  if ((attempt == 1)); then
+    alert_has PIN-FAIL-REVERT-DEFERRED || fail 'missing marker deferral did not alert'
+  else
+    alert_count_is 1 || fail 'missing marker deferral alert repeated without a state change'
+  fi
+done
 
 case_dir override
 h=$(put base bad 'break override')

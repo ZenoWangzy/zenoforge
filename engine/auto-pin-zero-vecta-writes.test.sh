@@ -40,7 +40,7 @@ assert_synthetic_target_unchanged() {
 }
 assert_zero_synthetic_target_writes() {
   local label=$1
-  [[ ! -s "$GH_WRITES" ]] || fail "$label: auto-pin attempted a GitHub write"
+  [[ ! -s "$GH_WRITES" ]] || fail "$label: auto-pin attempted a GitHub write: $(cat -- "$GH_WRITES")"
   assert_synthetic_target_unchanged "$label"
 }
 run_failed_auto_pin() {
@@ -73,6 +73,8 @@ SYSTEMD
 chmod +x "$tmp/bin/systemd-run"
 
 export GH_CALLS="$tmp/gh.calls" GH_WRITES="$tmp/gh.writes"
+synthetic_engine_repository=example-owner/engine-fixture
+export GH_REPO="$synthetic_engine_repository" ZF_SYNTHETIC_ENGINE_REPOSITORY="$synthetic_engine_repository"
 : > "$GH_CALLS" "$GH_WRITES"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -84,8 +86,12 @@ reject_write() {
   exit 90
 }
 printf '%s\n' "$*" >> "$GH_CALLS"
-if [[ ${1:-} == api && $# == 4 && ${2:-} == --paginate && ${3:-} == --slurp \
-  && ${4:-} == 'repos/ZenoWangzy/zenoforge/actions/runs?head_sha='* ]]; then
+api_route=${6:-}
+api_route=${api_route//\{owner\}/${GH_REPO%%/*}}
+api_route=${api_route//\{repo\}/${GH_REPO#*/}}
+if [[ ${1:-} == api && $# == 6 && ${2:-} == --method && ${3:-} == GET \
+  && ${4:-} == --paginate && ${5:-} == --slurp \
+  && "$api_route" == "repos/$ZF_SYNTHETIC_ENGINE_REPOSITORY/actions/runs?head_sha="* ]]; then
   if [[ ${PIN_FAILURE_MODE:-} == anchor || ${PIN_FAILURE_MODE:-} == conflict ]]; then
     : > "$ZF_AUTO_PIN_HOME/auto-pin.stop"
   fi
@@ -250,7 +256,8 @@ grep -Fq "PINNED ${candidate_engine:0:12}" "$tmp/auto-pin.out" || fail 'auto-pin
 [[ ! -s "$SYNTHETIC_TARGET_GATE_CALLS" ]] || fail 'synthetic target gate ran in the Zenoforge pin path'
 [[ "$(readlink -e "$AGENT_HOME/engine-live")" == "$AGENT_HOME/engine-versions/$candidate_engine/engine" ]] \
   || fail 'the selected engine did not become active'
-[[ -s "$GH_CALLS" ]] || fail 'CI status read did not go through the fixture gh command'
+grep -Eq '^api --method GET --paginate --slurp repos/\{owner\}/\{repo\}/actions/runs\?head_sha=[0-9a-f]{40}&branch=main&per_page=100$' "$GH_CALLS" \
+  || fail 'main CI status read did not use the explicit GET fixture route'
 assert_zero_synthetic_target_writes success
 [[ $(git --git-dir="$synthetic_target_origin" for-each-ref --format='%(refname)' | wc -l | tr -d '[:space:]') == 1 ]] || fail 'a synthetic target remote PR branch was added'
 

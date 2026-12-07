@@ -128,7 +128,8 @@ load_failure_context() {
   suites=$(failed_files "$run_id") || suites=
   if [[ -n $suites ]]; then
     mapfile -t suite_list <<<"$suites"
-    failure_job_or_suite=$(IFS=', '; printf '%s' "${suite_list[*]}")
+    failure_job_or_suite=$(printf '%s, ' "${suite_list[@]}")
+    failure_job_or_suite=${failure_job_or_suite%, }
   else
     job_names=$(jq -er '[.jobs[]? | select(.conclusion == "failure") | .name | select(type == "string" and length > 0)] | unique | join(", ") | select(length > 0)' <<<"$run_json") || return 1
     failure_job_or_suite=$(tr '\r\n\t' '   ' <<<"$job_names")
@@ -672,6 +673,7 @@ fi
 pr_number=$(gh pr list -R "$repo" --head "$revert_branch" --state open --json number -q '.[0].number // empty' 2>/dev/null || true)
 pr_title="Revert ${subject} after ${workflow} failure"
 pr_body_file="$(dirname -- "$wt")/revert-pr-body.md"
+pr_opened=0 pr_body_changed=0 pr_action=''
 cat >"$pr_body_file" <<EOF
 Automated revert after $workflow failed at ${culprit:0:7}.
 
@@ -689,14 +691,41 @@ if [[ ! $pr_number =~ ^[1-9][0-9]*$ ]]; then
   pr_url=$(gh pr create -R "$repo" --base "$branch" --head "$revert_branch" --title "$pr_title" --body-file "$pr_body_file") \
     || { alert MAIN-RED-REVERT-CONFLICT "could not open revert PR for ${culprit:0:7}"; exit 1; }
   pr_number=${pr_url##*/}
+  pr_opened=1 pr_body_changed=1
 else
-  gh pr edit "$pr_number" -R "$repo" --body-file "$pr_body_file" \
-    || { alert MAIN-RED-REVERT-CONFLICT "could not refresh revert PR #$pr_number for ${culprit:0:7}"; exit 1; }
+  existing_pr_body=$(gh pr view "$pr_number" -R "$repo" --json body --jq .body 2>/dev/null) \
+    || { alert MAIN-RED-REVERT-CONFLICT "could not read revert PR #$pr_number for ${culprit:0:7}"; exit 1; }
+  if [[ -z $existing_pr_body ]]; then
+    existing_pr_body=$(<"$pr_body_file")
+    pr_body_changed=1
+  fi
+  if [[ $existing_pr_body != *'## prior-art'* ]]; then
+    existing_pr_body+=$'\n\n## prior-art\n\nno external prior art: this PR reverts the commit identified by the failed workflow.'
+    pr_body_changed=1
+  fi
+  if [[ $existing_pr_body != *"Failed check: $workflow"* || $existing_pr_body != *"Run URL: $run_url"* \
+    || $existing_pr_body != *"Failed job or suite: $failure_job_or_suite"* ]]; then
+    {
+      printf '%s\n\n' "$existing_pr_body"
+      printf '### Additional failure context\n\nFailed check: %s\nRun URL: %s\nFailed job or suite: %s\n' \
+        "$workflow" "$run_url" "$failure_job_or_suite"
+    } >"$pr_body_file"
+    pr_body_changed=1
+  else
+    printf '%s\n' "$existing_pr_body" >"$pr_body_file"
+  fi
+  if ((pr_body_changed)); then
+    gh pr edit "$pr_number" -R "$repo" --body-file "$pr_body_file" \
+      || { alert MAIN-RED-REVERT-CONFLICT "could not update revert PR #$pr_number for ${culprit:0:7}"; exit 1; }
+  fi
 fi
 [[ $pr_number =~ ^[1-9][0-9]*$ ]] || { alert MAIN-RED-REVERT-CONFLICT "revert PR number unavailable for ${culprit:0:7}"; exit 1; }
-if [[ -n $pin_culprit ]]; then
-  alert MAIN-CI-AUTO-REVERT "culprit $culprit $subject; revert PR #$pr_number opened at ${revert_sha:0:7}"
-else
-  alert MAIN-CI-AUTO-REVERT "culprit ${culprit:0:7} $subject; revert PR #$pr_number opened at ${revert_sha:0:7}$claimhint"
+if ((pr_opened || pr_body_changed)); then
+  if ((pr_opened)); then pr_action=opened; else pr_action=updated; fi
+  if [[ -n $pin_culprit ]]; then
+    alert MAIN-CI-AUTO-REVERT "culprit $culprit $subject; revert PR #$pr_number $pr_action at ${revert_sha:0:7}"
+  else
+    alert MAIN-CI-AUTO-REVERT "culprit ${culprit:0:7} $subject; revert PR #$pr_number $pr_action at ${revert_sha:0:7}$claimhint"
+  fi
 fi
 decided
