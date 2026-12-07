@@ -35,11 +35,11 @@ CI_STANDARD_FIELDS = frozenset(("desc", "healthy", "higher_is_better", "meaning"
 REWORK_FIELDS = frozenset(("band", "median_repairs", "share_4plus", "units"))
 STANDARDS_FIELDS = frozenset((
     "ci_standards", "fetched_at", "freshness_window_s", "generated", "generated_at", "host_missing",
-    "mechanisms", "metrics", "paused", "rework_by_size", "stale", "time_sink_hours", "time_sinks",
+    "mechanisms", "metrics", "paused", "rework_by_size", "source_commit", "stale", "time_sink_hours", "time_sinks",
     "trend_metrics", "unit_standards", "work_orders", "window_s",
 ))
 WORK_ORDER_FIELDS = frozenset(("id", "over", "stage"))
-EFFICIENCY_FIELDS = frozenset(("delivered_reports", "wasted_workers"))
+EFFICIENCY_FIELDS = frozenset(("delivered_reports", "review_first_pass", "wasted_workers"))
 COST_FIELDS = frozenset(("dollars", "sessions", "unestimated_sessions", "unit"))
 COST_ROW_FIELDS = frozenset((
     "cached", "cached_known", "failovers", "footer_tokens", "fresh", "in", "out", "phases", "raw", "runs",
