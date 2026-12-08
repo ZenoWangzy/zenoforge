@@ -32,6 +32,57 @@ engine_sha=$(git -C "$engine_repo" rev-parse HEAD)
 printf '{"hook":".zenoforge/build/engine-sync.sh","engine":"%s"}\n' "$engine_sha" > "$snapshot/build.json"
 printf 'zenoforge_sha=%s\n' "$engine_sha" > "$agent/engine-versions/live/BUILD-INFO"
 ln -s engine-versions/live/engine "$agent/engine-live"
+
+hash_snapshot="$tmp/hash-snapshot"
+hash_success_tmp="$tmp/hash-success-tmp"
+hash_failure_tmp="$tmp/hash-failure-tmp"
+hash_fail_bin="$tmp/hash-fail-bin"
+mkdir -p "$hash_snapshot/build/pack/scripts/agent/read-only-dir" \
+  "$hash_snapshot/skills/code-review" "$hash_snapshot/skills/web-advisor-provider" \
+  "$hash_success_tmp" "$hash_failure_tmp" "$hash_fail_bin"
+printf 'read-only file\n' > "$hash_snapshot/build/pack/scripts/agent/read-only-dir/read-only.txt"
+printf 'skill\n' > "$hash_snapshot/skills/code-review/SKILL.md"
+printf 'skill\n' > "$hash_snapshot/skills/web-advisor-provider/SKILL.md"
+printf 'export {}\n' > "$hash_snapshot/skills/web-advisor-provider/ask.cjs"
+chmod -R a-w "$hash_snapshot/build/pack/scripts/agent/read-only-dir"
+assert_no_hash_scratch() {
+  if compgen -G "$1/zf-pin-hash.*" >/dev/null; then
+    printf 'FAIL: hash_tree left a scratch copy under %s\n' "$1" >&2
+    return 1
+  fi
+}
+if ! env TMPDIR="$hash_success_tmp" ZF_LOCAL_CLONE="$engine_repo" \
+  ZF_PIN_SNAPSHOT="$hash_snapshot" ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --build "$engine_sha" "$engine_sha" --out "$hash_success_tmp" \
+  > "$tmp/hash-success.out" 2>&1; then
+  cat "$tmp/hash-success.out" >&2
+  echo 'FAIL: hash_tree did not hash a read-only snapshot tree' >&2
+  exit 1
+fi
+assert_no_hash_scratch "$hash_success_tmp"
+
+real_git=$(command -v git)
+cat > "$hash_fail_bin/git" <<WRAPPER
+#!/usr/bin/env bash
+for arg do last=\$arg; done
+if [[ \$last == write-tree ]]; then
+  echo 'forced git write-tree failure' >&2
+  exit 42
+fi
+exec "$real_git" "\$@"
+WRAPPER
+chmod +x "$hash_fail_bin/git"
+if env PATH="$hash_fail_bin:$PATH" TMPDIR="$hash_failure_tmp" \
+  ZF_LOCAL_CLONE="$engine_repo" ZF_PIN_SNAPSHOT="$hash_snapshot" ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --build "$engine_sha" "$engine_sha" --out "$hash_failure_tmp" \
+  > "$tmp/hash-failure.out" 2>&1; then
+  echo 'FAIL: pin build succeeded after git write-tree failed' >&2
+  exit 1
+fi
+grep -Fq 'forced git write-tree failure' "$tmp/hash-failure.out" \
+  || { cat "$tmp/hash-failure.out" >&2; echo 'FAIL: write-tree failure was not observed' >&2; exit 1; }
+assert_no_hash_scratch "$hash_failure_tmp"
+
 mkdir -p "$tmp/eval-runtime"
 printf '{"engine":{"eval_on_pin":{"enabled":false}}}\n' > "$tmp/eval-runtime/config.json"
 export MAC_AUTOPILOT_RUNTIME_DIR="$tmp/eval-runtime"
