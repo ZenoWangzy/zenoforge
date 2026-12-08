@@ -1015,11 +1015,15 @@ for path in .github/workflows/engine-tests.yml tools/run-engine-tests.sh .zenofo
 done
 (
   source "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh"
-  merge_pr_scheduler_prelude() { return 124; }
+  merge_pr_root() { printf '%s\n' "$repo"; }
+  timeout() { return 124; }
   PR_CI_ROLLUP='[]'
   PR_FILES='["engine/mac-autopilot/scheduler.d/models.sh"]'
+  git -C "$repo" remote add origin "$repo"
+  git -C "$repo" update-ref refs/pull/17/head "$sha"
   if merge_pr_scheduler_prelude_ok 17 >"$fixture/check-output" 2>&1; then fail 'a timed-out prelude did not refuse the merge'; fi
   [[ "$(cat "$fixture/check-output")" == *'scheduler.test.sh prelude failed rc=124 (timeout 900s):'* ]] || fail "prelude refusal lost its rc or timeout: $(cat "$fixture/check-output")"
+  git -C "$repo" remote remove origin
 )
 # A gate file waits for its suites; other files keep merging on pending checks.
 PR_CHECKS='[{"name":"cla","bucket":"pass"},{"name":"suites (0)","bucket":"pending"}]' PR_FILES='["tools/merge-pr.sh"]'
