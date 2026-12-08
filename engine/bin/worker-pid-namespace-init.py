@@ -5,6 +5,9 @@ import subprocess
 import sys
 import time
 
+os.dup2(3, 2)
+os.close(3)
+
 backend_pid = 0
 pending_signals = []
 

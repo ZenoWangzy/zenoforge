@@ -27,6 +27,40 @@ for launcher in "$bin/luna" "$bin/zc"; do
   grep -Fq '/worker-pid-namespace' "$launcher" || fail "$(basename "$launcher") does not use the PID namespace launcher"
 done
 
+if ! "$helper" /bin/bash -c 'printf "STDERR-MARK\\n" >&2' > "$test_root/backend.stdout" 2> "$test_root/backend.stderr"; then
+  fail 'backend stderr probe failed'
+fi
+grep -Fxq 'STDERR-MARK' "$test_root/backend.stderr" || fail 'backend stderr did not reach the caller'
+printf 'PASS namespace launcher preserves backend stderr\n'
+
+luna_test_root="$test_root/luna-stderr"
+mkdir -p "$luna_test_root/bin" "$luna_test_root/home" "$luna_test_root/agent" "$luna_test_root/cwd"
+cat > "$luna_test_root/bin/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+while (($#)) && [[ $1 != -- ]]; do shift; done
+[[ ${1:-} == -- ]] || exit 90
+shift
+exec "$@"
+EOF
+cat > "$luna_test_root/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "$luna_test_root/bin/codex" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' 'AI_APICallError: STDERR-MARK' >&2
+printf '%s\n' '{"type":"result","response":"stub"}'
+EOF
+chmod +x "$luna_test_root/bin/systemd-run" "$luna_test_root/bin/systemctl" "$luna_test_root/bin/codex"
+printf 'Prompt for the stderr capture test.\n' > "$luna_test_root/prompt"
+env HOME="$luna_test_root/home" AGENT_HOME="$luna_test_root/agent" WORKER_SCRATCH_ROOT="$luna_test_root/scratch" \
+  ZF_WORKER_REMOTE_INNER=1 ZF_WORKER_REMOTE_SCOPE_NAME=zf-remote-test-1234abcd LUNA_MEM_HIGH=1536M LUNA_MEM_MAX=2G \
+  PATH="$luna_test_root/bin:$PATH" "$bin/luna" stderr "$luna_test_root/cwd" "$luna_test_root/prompt" \
+  > "$luna_test_root/luna.stdout" 2> "$luna_test_root/luna.stderr"
+grep -Fxq 'AI_APICallError: STDERR-MARK' "$luna_test_root/scratch/luna/stderr/stderr.log" \
+  || fail 'luna did not retain the backend fatal line in stderr.log'
+printf 'PASS luna stderr.log retains backend fatal evidence\n'
+
 mkdir -p "$test_root/pids"
 sleep 900 &
 sibling_pid=$!
