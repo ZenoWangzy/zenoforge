@@ -385,9 +385,6 @@ guard_review_rule="$(review_fix_prompt_rule pr)"
   || { echo 'review instructions do not keep test execution out of review' >&2; exit 1; }
 echo 'ok - test-guard outcomes, repeated refusals, and PR review evidence'
 
-# Row 898: the frozen-log collect (usage reader, whole-log jq, session usage) runs with the ledger lock
-# released; the ledger writes (set_unit, workers_update) see it held; a worker row that changed while the
-# lock was released is not written and logs one skip line.
 release_scheduler_lock
 harvest_probe_case() (
   acquire_scheduler_lock || { echo 'probe could not take the scheduler lock' >&2; exit 1; }
