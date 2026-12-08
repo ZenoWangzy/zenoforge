@@ -473,8 +473,6 @@ assert_eq "already-refused parent: exits 0 (skip, not re-run)" "0" "$RUN_STATUS"
 assert_eq "...no gh mutation" "" "$GH_LOG_CONTENT"
 
 # --- a refusal from a prior needs-recut episode does not block a new one ----
-# Live shape (row 148, synthetic id): refused 11-04, label re-applied 11-05
-# by the arbiter without the marker cleared (#5139 stuck for days).
 run_once "needs-recut" '{"state":"needs-recut","attempts":0,"risk_class":"P1","level":"L2","recut_refused_at":"2026-11-04T18:10:45Z","state_changed_at":"2026-11-05T05:25:05Z","size_admission":{"kind":"size-admission","lines":801,"limit":800,"branch":"agent/issue-90044","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}'
 assert_eq "stale refusal from a prior episode: not skipped as a recorded verdict" "0" "$(grep -c 'already has a recut verdict' <<< "$RUN_OUTPUT" || true)"
 assert_contains "stale refusal from a prior episode: runs recut" "$SPEND_CONTENT" $'\trecut\t'
@@ -500,8 +498,6 @@ run_once "needs-recut" '{"attempts":0,"risk_class":"P1","level":"L2","size_admis
 assert_eq "exactly-at-limit P1/L2 keeps ordinary classification" "" "$SPEND_CONTENT"
 
 # --- labeled needs-recut, categorically oversized, model refuses: climbs ---
-# --- to the guarded rung (2026-09-15 ladder) -- a ticket that cannot be ---
-# --- split is exactly the case for policy-resolved implementation/review. --
 run_once "needs-recut" '{"attempts":0,"risk_class":"P2","level":"L4","brief_md":"旧简报：维持 ready-for-human。"}'
 assert_eq "needs-recut, model refuses: exits 0" "0" "$RUN_STATUS"
 assert_contains "...records the recut model call" "$SPEND_CONTENT" $'\trecut\t'
