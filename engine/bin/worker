@@ -9,6 +9,7 @@
 # A backend that never passes the capacity gate fails after LUNA_AGE_ADMIT_SECONDS + the stall bound (rc=75, no failover: both backends share the gate).
 # Both backends share luna's capacity gate (LUNA_MAX runs in total, started only while CPU < 85%).
 set -uo pipefail
+unset CLAUDECODE
 # Keep the complete body in one block so a live invocation has parsed it before this file is atomically replaced.
 {
 key="$1" cwd="$2" prompt="$3" schema="${4:-}"
