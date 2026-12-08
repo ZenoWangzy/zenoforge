@@ -913,6 +913,11 @@ printf 'PASS worker TERM stops backend session and does not count a round\n'
 make_fake_remote() {
   local remote=$1
   mkdir -p "$remote/proc/pressure" "$remote/bin" "$remote/home" "$remote/scopes" "$remote/roots"; ln -sfn "$(command -v node)" "$remote/bin/node"
+  cat > "$remote/bin/unshare" <<'EOF'
+#!/usr/bin/env bash
+exit 73
+EOF
+  chmod +x "$remote/bin/unshare"
   printf '0.1 0.1 0.1 1/1 1\n' > "$remote/proc/loadavg"
   printf 'processor : 0\nprocessor : 1\nprocessor : 2\nprocessor : 3\n' > "$remote/proc/cpuinfo"
   printf 'MemAvailable: 16777216 kB\n' > "$remote/proc/meminfo"
