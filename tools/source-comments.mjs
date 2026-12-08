@@ -56,20 +56,29 @@ export function missingSourceCommentTools(kindSet) {
   return missing;
 }
 
-function shellComments(text) {
+function shellSyntax(text) {
   const out = run('shfmt', ['--to-json'], text);
   if (out === null) throw new Error(missingHelp.shfmt);
-  const comments = [];
+  return JSON.parse(out);
+}
+
+function shellCommentScan(syntax) {
+  const comments = [], heredocLines = new Set();
   (function walk(node) {
     if (Array.isArray(node)) return node.forEach(walk);
     if (!node || typeof node !== 'object') return;
+    if (node.Hdoc) {
+      const start = node.Hdoc.Pos?.Line ?? 1;
+      const end = node.Hdoc.End?.Line ?? start;
+      for (let line = start; line < end; line++) heredocLines.add(line);
+    }
     if ('Hash' in node) {
       comments.push({ line: node.Pos?.Line ?? 1, offset: node.Pos?.Offset ?? 0, text: node.Text ?? '' });
       return;
     }
     Object.values(node).forEach(walk);
-  })(JSON.parse(out));
-  return comments;
+  })(syntax);
+  return { comments, heredocLines };
 }
 
 function lineStarts(text) {
@@ -134,11 +143,18 @@ function pyComments(text) {
   return JSON.parse(out);
 }
 
-export function sourceComments(kind, text) {
-  if (kind === 'sh') return shellComments(text);
-  if (kind === 'ts') return tsComments(text);
-  if (kind === 'py') return pyComments(text);
+export function sourceCommentScan(kind, text) {
+  if (kind === 'sh') {
+    const syntax = shellSyntax(text);
+    return shellCommentScan(syntax);
+  }
+  if (kind === 'ts') return { comments: tsComments(text), heredocLines: new Set() };
+  if (kind === 'py') return { comments: pyComments(text), heredocLines: new Set() };
   throw new Error(`unsupported source comment kind: ${kind}`);
+}
+
+export function sourceComments(kind, text) {
+  return sourceCommentScan(kind, text).comments;
 }
 
 export function ratchetComments(kind, text) {

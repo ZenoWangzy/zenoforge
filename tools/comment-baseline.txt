@@ -313,7 +313,7 @@
 2	engine/mac-autopilot/incident-fingerprint.sh
 1	engine/mac-autopilot/incident-fingerprint.test.sh
 6	engine/mac-autopilot/incident-prior-art-gate.test.sh
-26	engine/mac-autopilot/incident-report-resume.test.sh
+24	engine/mac-autopilot/incident-report-resume.test.sh
 8	engine/mac-autopilot/incident-report-self-check.test.sh
 1	engine/mac-autopilot/incident-rule-label.test.sh
 10	engine/mac-autopilot/intake-author.test.sh
@@ -364,7 +364,7 @@
 12	engine/mac-autopilot/repair-breaker.test.sh
 23	engine/mac-autopilot/repair-no-change.test.sh
 1	engine/mac-autopilot/repair-trigger.test.sh
-6	engine/mac-autopilot/report-gate-reask.test.sh
+5	engine/mac-autopilot/report-gate-reask.test.sh
 6	engine/mac-autopilot/report-gate-repeat.test.sh
 23	engine/mac-autopilot/review-contract.sh
 1	engine/mac-autopilot/review-contract.test.sh
