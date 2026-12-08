@@ -484,7 +484,7 @@
 13	engine/mac-autopilot/scheduler.d/size-recuts.sh
 3	engine/mac-autopilot/scheduler.d/stale-local-branch.test.sh
 10	engine/mac-autopilot/scheduler.d/start-silent-breaker.test.sh
-103	engine/mac-autopilot/scheduler.d/stop-loss.sh
+102	engine/mac-autopilot/scheduler.d/stop-loss.sh
 13	engine/mac-autopilot/scheduler.d/stuck-workers.sh
 67	engine/mac-autopilot/scheduler.d/supervisor-arbiter.sh
 1	engine/mac-autopilot/scheduler.d/supervisor-owned.sh
