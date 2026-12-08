@@ -364,7 +364,7 @@
 12	engine/mac-autopilot/repair-breaker.test.sh
 23	engine/mac-autopilot/repair-no-change.test.sh
 1	engine/mac-autopilot/repair-trigger.test.sh
-6	engine/mac-autopilot/report-gate-reask.test.sh
+5	engine/mac-autopilot/report-gate-reask.test.sh
 6	engine/mac-autopilot/report-gate-repeat.test.sh
 23	engine/mac-autopilot/review-contract.sh
 1	engine/mac-autopilot/review-contract.test.sh
