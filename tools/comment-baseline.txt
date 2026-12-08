@@ -19,7 +19,7 @@
 37	engine/advisor-stored-verdict.test.sh
 6	engine/agent-lib-call-ratchet.test.sh
 15	engine/auto-pin.test.sh
-11	engine/batch-state.test.sh
+8	engine/batch-state.test.sh
 7	engine/batch-ticket-return-ratchet.test.sh
 9	engine/batch-units-slice.test.sh
 4	engine/bin/drive-train.sh
