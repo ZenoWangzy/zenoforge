@@ -509,8 +509,6 @@ echo 'ok - quota lookups reach gh during backoff while ordinary calls stay block
 )
 echo 'ok - scheduler tick metrics split GraphQL and REST calls'
 
-# Secondary limit through gh_timeout (the incident path): the first 403 holds the class 60 s, a call
-# during the hold makes none, and a repeat hold doubles up to 600 s; a non-limit 403 writes no marker.
 export GH_MODE=gh-err
 sec_marker="$AGENT_HOME/gh-rate-limit-until.graphql"
 export GH_STUB_ERR='HTTP 403: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. For more on scraping GitHub and how it may affect your rights, please review our Terms of Service (https://docs.github.com/en/site-policy/github-terms/github-terms-of-service)'
