@@ -135,7 +135,6 @@ if [[ "$args" == *'-H Cache-Control: no-cache'* && "$args" == *'-H Pragma: no-ca
   esac
   api_response "$body"
 else
-  # A stable URL without a moving created bound can replay an old failure.
   api_response '{"workflow_runs":[{"event":"push","status":"completed","conclusion":"failure"}]}'
 fi
 EOF
