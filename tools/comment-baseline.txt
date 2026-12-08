@@ -199,7 +199,6 @@
 11	engine/lib-migration-gate.sh
 1	engine/lib-migration-gate.test.sh
 5	engine/lib-model-policy.test.sh
-14	engine/lib-supervisor-inbox.test.sh
 2	engine/lib-test-setup.sh
 196	engine/lib.d/advisor-batch.sh
 2	engine/lib.d/advisor-plan-contract.sh
