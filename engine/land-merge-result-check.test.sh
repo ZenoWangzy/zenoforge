@@ -21,6 +21,10 @@ set -euo pipefail
 if [[ -n "${FIXTURE_RACE_MAIN_SHA:-}" && "${1:-}" == "$FIXTURE_REPO/scripts/branch-delivery-preflight.mjs" ]]; then
   git --git-dir="$FIXTURE_REMOTE" update-ref refs/heads/main "$FIXTURE_RACE_MAIN_SHA"
 fi
+if [[ -n "${FIXTURE_PREFLIGHT_OUTPUT:-}" && "${1:-}" == "$FIXTURE_REPO/scripts/branch-delivery-preflight.mjs" ]]; then
+  printf '%s\n' "$FIXTURE_PREFLIGHT_OUTPUT"
+  exit 0
+fi
 exec "$FIXTURE_REAL_NODE" "$@"
 SH
 chmod +x "$fixture/bin/node"
@@ -447,12 +451,92 @@ command git -C "$repo" commit -qm '[skip ci] chore(factory): resume workers'
 if FIXTURE_PREFLIGHT_FLOW=product-pr FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/factory-config.log" 2>&1; then
   fail 'land-direct-main accepted a factory-config-only commit'
 fi
+skip_ci_refusal_sha="$(command git -C "$repo" rev-parse --short HEAD)"
 grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/factory-config.log" \
   || { cat "$fixture/factory-config.log" >&2; fail 'factory-config direct-main attempt did not report the PR route'; }
 [[ "$(command git -C "$repo" show HEAD:.zenoforge/mac-autopilot/config.template.json)" == '{"max_workers":99,"implement_cap":99}' ]] \
   || fail 'factory config was not retained on its topic branch'
 [[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$main" ]] \
   || fail 'factory-config direct-main attempt changed the fixture main branch'
+
+pr_path_refusal='land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR'
+pr_path_hint_for_sha() {
+  printf 'land-direct-main: commit %s subject starts with [skip ci]; reword it before opening the PR, or PR CI will not run (GitHub skips workflows for these markers)' "$1"
+}
+assert_pr_path_refusal_hint() {
+  local log="$1" sha="$2"
+  grep -Fxq "$pr_path_refusal" "$log" || { cat "$log" >&2; fail 'PR-path refusal text changed'; }
+  grep -Fxq "$(pr_path_hint_for_sha "$sha")" "$log" || { cat "$log" >&2; fail 'skip-ci PR-path refusal omitted the CI-skip hint'; }
+}
+assert_queue_reason_is_pr_path_refusal() {
+  local log="$1" reason
+  reason="$(bash -c 'source "$1/land-queue.sh"; queue_log_reason "$2"' _ "$runtime/engine" "$log")" \
+    || fail 'could not run queue_log_reason on the lander output'
+  [[ "$reason" == "$pr_path_refusal" ]] \
+    || fail "queue_log_reason returned '$reason' instead of the PR-path refusal"
+}
+run_factory_refusal_with_message() {
+  local name="$1" subject="$2" body="${3:-}" log="$fixture/$1.log" sha
+  command git -C "$repo" checkout -q -B "agent/$name" "$main"
+  printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
+  command git -C "$repo" add .zenoforge/mac-autopilot/config.template.json
+  if [[ -n "$body" ]]; then
+    command git -C "$repo" commit -q -m "$subject" -m "$body"
+  else
+    command git -C "$repo" commit -qm "$subject"
+  fi
+  sha="$(command git -C "$repo" rev-parse --short HEAD)"
+  if FIXTURE_PREFLIGHT_FLOW=product-pr FIXTURE_RUN_FULL_LANDER=1 run_lander > "$log" 2>&1; then
+    cat "$log" >&2
+    fail "$name change was not refused through the PR route"
+  fi
+  assert_pr_path_refusal_hint "$log" "$sha"
+}
+
+grep -Fq 'land-direct-main: preflight finished' "$fixture/factory-config.log" \
+  || { cat "$fixture/factory-config.log" >&2; fail 'factory-config refusal did not reach the push-site gate'; }
+assert_pr_path_refusal_hint "$fixture/factory-config.log" "$skip_ci_refusal_sha"
+assert_queue_reason_is_pr_path_refusal "$fixture/factory-config.log"
+
+skip_markers=('[ci skip]' '[no ci]' '[skip actions]' '[actions skip]')
+marker_index=1
+for skip_marker in "${skip_markers[@]}"; do
+  run_factory_refusal_with_message "skip-marker-$marker_index" "$skip_marker chore(factory): resume workers"
+  marker_index=$((marker_index + 1))
+done
+run_factory_refusal_with_message skip-marker-body 'chore(factory): resume workers' 'Body marker: [CI SKIP]'
+
+command git -C "$repo" checkout -q -B agent/non-head-skip-marker "$main"
+printf '{"max_workers":98,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
+command git -C "$repo" add .zenoforge/mac-autopilot/config.template.json
+command git -C "$repo" commit -qm '[skip ci] chore(factory): resume workers'
+printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
+command git -C "$repo" add .zenoforge/mac-autopilot/config.template.json
+command git -C "$repo" commit -qm 'chore(factory): resume workers'
+if FIXTURE_PREFLIGHT_FLOW=product-pr FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/non-head-skip-marker.log" 2>&1; then
+  cat "$fixture/non-head-skip-marker.log" >&2
+  fail 'factory config with a non-head skip marker was not refused through the PR route'
+fi
+grep -Fxq "$pr_path_refusal" "$fixture/non-head-skip-marker.log" \
+  || { cat "$fixture/non-head-skip-marker.log" >&2; fail 'non-head skip-marker refusal text changed'; }
+if grep -Fq 'subject starts with [skip ci]' "$fixture/non-head-skip-marker.log"; then
+  fail 'non-head skip marker emitted a CI-skip hint for a clean head commit'
+fi
+
+command git -C "$repo" checkout -q -B agent/main-preflight-refusal "$main"
+printf '{"max_workers":99,"implement_cap":99}\n' > "$repo/.zenoforge/mac-autopilot/config.template.json"
+command git -C "$repo" add .zenoforge/mac-autopilot/config.template.json
+command git -C "$repo" commit -qm '[skip ci] chore(factory): resume workers'
+main_preflight_sha="$(command git -C "$repo" rev-parse --short HEAD)"
+if FIXTURE_PREFLIGHT_OUTPUT='Push preflight passed: fixture (pull-request).' \
+  FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/main-preflight-refusal.log" 2>&1; then
+  cat "$fixture/main-preflight-refusal.log" >&2
+  fail 'main preflight accepted a pull-request-only result'
+fi
+grep -Fxq 'Push preflight passed: fixture (pull-request).' "$fixture/main-preflight-refusal.log" \
+  || { cat "$fixture/main-preflight-refusal.log" >&2; fail 'main preflight fixture did not report the PR-only result'; }
+assert_pr_path_refusal_hint "$fixture/main-preflight-refusal.log" "$main_preflight_sha"
+assert_queue_reason_is_pr_path_refusal "$fixture/main-preflight-refusal.log"
 
 command git -C "$repo" checkout -q -B agent/issue-8587-referenced-doc "$main"
 printf 'Updated recommendations for CI\n' > "$repo/docs/operating-recommendations.md"
@@ -484,6 +568,15 @@ grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixtu
 [[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$ci_doc_main" ]] \
   || fail 'unreferenced CI-running doc changed the fixture main branch'
 
+test_pr_path_refusal_warns_for_skip_ci_subject() {
+  grep -Fxq "$pr_path_refusal" "$fixture/ci-unreferenced-doc.log" \
+    || fail 'normal PR-path refusal text changed'
+  if grep -Fq 'subject starts with [skip ci]' "$fixture/ci-unreferenced-doc.log"; then
+    fail 'normal PR-path refusal emitted a CI-skip hint'
+  fi
+}
+
+test_pr_path_refusal_warns_for_skip_ci_subject
 command git -C "$repo" checkout -q -B agent/issue-3094-doc-skip-ci "$ci_doc_main"
 mkdir -p "$repo/docs/agents"
 printf '# Founder product principles\n' > "$repo/docs/agents/founder-product-principles.md"

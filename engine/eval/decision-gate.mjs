@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { compareResults, formatComparison, summarizeSupervisor } from './compare.mjs';
 import { PACK_DIR, zfConfigFile } from '../pack-dir.mjs';
 import { retroCase, retroCaseSha } from './retro-case.mjs';
+import { retroContractSha } from './retro-contract.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // The full-coverage universe for gate labels. 'supervisor' is a selectable extra stage (the
@@ -55,7 +56,7 @@ function runEval(repo, args, env = {}) {
   return result.stdout;
 }
 
-export function retroBaselineNeeded(baseline, cases) {
+export function retroBaselineNeeded(baseline, cases, contractSha) {
   const retroCases = Array.isArray(cases) ? cases : [cases];
   const rows = (baseline.results ?? []).filter((row) => row.stage === 'retro');
   if (!rows.length) return true;
@@ -70,7 +71,8 @@ export function retroBaselineNeeded(baseline, cases) {
   if (rows.some((row) => row.caseSha !== expected.get(`retro/${row.caseId}/${row.run}`))) {
     throw new Error(`accepted label ${baseline.label ?? '(unknown)'} has stale retro case coverage`);
   }
-  return false;
+  if (!/^[a-f0-9]{64}$/.test(contractSha ?? '')) return true;
+  return rows.some((row) => row.retroContractSha !== contractSha);
 }
 
 export function advisorBaselineNeeded(baseline, cases, contractSha, runs = 1) {
@@ -121,6 +123,18 @@ export function liveRetroInput(repo, sha, name) {
     : readFileSync(resolvedInput, 'utf8');
 }
 
+export function liveRetroInputs(repo, sha) {
+  const prompt = liveRetroInput(repo, sha, 'retro.md');
+  const schema = liveRetroInput(repo, sha, 'retro.schema.json');
+  if (prompt === null) throw new Error(`live retro prompt is unavailable at ${sha}`);
+  if (schema === null) throw new Error(`live retro schema is unavailable at ${sha}`);
+  return { prompt, schema, sha: retroContractSha(prompt, schema) };
+}
+
+export function bootstrapResultUsedCandidate(result, candidateSha) {
+  return result.suiteSha === candidateSha;
+}
+
 export function advisorVerdictsFromSchema(schemaText) {
   const schema = JSON.parse(schemaText);
   const enumValues = schema.properties?.verdict?.enum;
@@ -150,25 +164,23 @@ function mergeBaselineRows(baseline, rows) {
   return { ...baseline, results: [...merged.values()].sort((a, b) => key(a).localeCompare(key(b))) };
 }
 
-function bootstrapRetroBaseline(repo, baseline, cases, candidateSha, concurrency) {
+function bootstrapRetroBaseline(repo, baseline, cases, candidateSha, concurrency, inputs) {
   const baseSha = baseline.engineSha;
   if (!/^[a-f0-9]{40}$/.test(baseSha ?? '')) throw new Error('accepted baseline has no full live engine SHA for retro pairing');
   const promptDir = mkdtempSync(join(evalHome, 'pin-retro-baseline-'));
   try {
-    const prompt = liveRetroInput(repo, baseSha, 'retro.md');
-    const schema = liveRetroInput(repo, baseSha, 'retro.schema.json');
-    if (prompt === null || schema === null) throw new Error(`live retro inputs are unavailable at ${baseSha}`);
-    writeFileSync(join(promptDir, 'retro.md'), prompt);
-    writeFileSync(join(promptDir, 'retro.schema.json'), schema);
-    const label = `pin-retro-${baseSha.slice(0, 12)}-${candidateSha.slice(0, 12)}`;
+    writeFileSync(join(promptDir, 'retro.md'), inputs.prompt);
+    writeFileSync(join(promptDir, 'retro.schema.json'), inputs.schema);
+    const label = `pin-retro-${baseSha.slice(0, 12)}-${candidateSha.slice(0, 12)}-${inputs.sha}`;
     const resultPath = join(evalHome, label, 'results.json');
     const args = ['--stage', 'retro', '--case', cases.map((c) => c.id).join(','), '--runs', '1',
       '--concurrency', String(concurrency), '--label', label];
     if (existsSync(resultPath)) args.push('--resume');
     runEval(repo, args, { ZF_EVAL_RETRO_PROMPT_DIR: promptDir });
     const result = json(resultPath);
-    if (result.engineSha !== baseSha || retroBaselineNeeded({ results: result.results, label }, cases)) {
-      throw new Error(`live retro baseline did not produce complete results for ${baseSha}`);
+    if (!bootstrapResultUsedCandidate(result, candidateSha)
+        || retroBaselineNeeded({ results: result.results, label }, cases, inputs.sha)) {
+      throw new Error(`retro baseline bootstrap did not produce complete results for ${baseSha} under ${candidateSha}`);
     }
     return { label, sha: baseSha, results: result.results };
   } finally {
@@ -197,8 +209,9 @@ function bootstrapAdvisorBaseline(repo, baseline, cases, candidateSha, concurren
       ZF_EVAL_ADVISOR_CONTRACT_PROBE: '1',
     });
     const result = json(resultPath);
-    if (result.engineSha !== baseSha || advisorBaselineNeeded({ results: result.results, label }, cases, inputs.sha, runs)) {
-      throw new Error(`live advisor baseline did not produce complete results for ${baseSha}`);
+    if (!bootstrapResultUsedCandidate(result, candidateSha)
+        || advisorBaselineNeeded({ results: result.results, label }, cases, inputs.sha, runs)) {
+      throw new Error(`advisor baseline bootstrap did not produce complete results for ${baseSha} under ${candidateSha}`);
     }
     return { label, sha: baseSha, results: result.results };
   } finally {
@@ -291,8 +304,9 @@ async function main() {
   if (selectedStages.includes('retro')) {
     const retroCases = loadCases(repo, 'retro');
     if (!retroCases.length) throw new Error('no evaluation cases for affected stage retro');
-    if (retroBaselineNeeded(baseline, retroCases)) {
-      retroBaseline = bootstrapRetroBaseline(repo, baseline, retroCases, values.sha, concurrency);
+    const retroInputs = liveRetroInputs(repo, baseline.engineSha);
+    if (retroBaselineNeeded(baseline, retroCases, retroInputs.sha)) {
+      retroBaseline = bootstrapRetroBaseline(repo, baseline, retroCases, values.sha, concurrency, retroInputs);
       baseline = mergeBaselineRows(baseline, retroBaseline.results);
     }
   }
