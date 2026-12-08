@@ -13,19 +13,30 @@ review_name() {
   printf '%s' "$name"
 }
 
-hash_tree() {
-  local source="$1" hash_root repo tree length=${2:-12}
-  [[ -d "$source" ]] || die "snapshot tree is missing: $source"
-  hash_root=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-hash.XXXXXXXX")
-  repo="$hash_root/repo"
-  mkdir -p "$repo"
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q --initial-branch=main "$repo"
-  cp -a "$source/." "$repo/"
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$repo" add -A -f
-  tree=$(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$repo" write-tree)
-  rm -rf "$hash_root"
-  printf '%s' "${tree:0:length}"
+hash_tree_cleanup() {
+  local status=$? hash_root="$1"
+  trap - EXIT
+  chmod -R u+w -- "$hash_root" 2>/dev/null || :
+  rm -rf -- "$hash_root" || status=1
+  exit "$status"
 }
+
+hash_tree() (
+  local source="$1" length=${2:-12} scratch_parent=${3:-${TMPDIR:-/tmp}}
+  local hash_root repo tree cleanup_cmd
+  [[ -d "$source" ]] || die "snapshot tree is missing: $source"
+  [[ -d "$scratch_parent" && -w "$scratch_parent" ]] || scratch_parent=${TMPDIR:-/tmp}
+  hash_root=$(mktemp -d "$scratch_parent/zf-pin-hash.XXXXXXXX") || return 1
+  printf -v cleanup_cmd 'hash_tree_cleanup %q' "$hash_root"
+  trap "$cleanup_cmd" EXIT
+  repo="$hash_root/repo"
+  mkdir -p "$repo" || return 1
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q --initial-branch=main "$repo" || return 1
+  cp -a "$source/." "$repo/" || return 1
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$repo" add -A -f || return 1
+  tree=$(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$repo" write-tree) || return 1
+  printf '%s' "${tree:0:length}"
+)
 
 artifact_die() {
   local sha=${1:-unknown}
@@ -186,8 +197,8 @@ for base,dirs,files in os.walk(root, followlinks=False):
     artifact_die "$sha" 'artifact contains a broken or escaping symlink'
   fi
   [[ -z "$(find "$version" ! -type l -perm /222 -print -quit)" ]] || artifact_die "$sha" 'artifact is writable'
-  [[ "$(hash_tree "$version/engine" 40)" == "$engine_tree" ]] || artifact_die "$sha" 'engine tree does not match BUILD-INFO'
-  [[ "$(hash_tree "$version/.agents/skills" 40)" == "$skills_tree" ]] || artifact_die "$sha" 'skills tree does not match BUILD-INFO'
+  [[ "$(hash_tree "$version/engine" 40 "$(dirname -- "$version")")" == "$engine_tree" ]] || artifact_die "$sha" 'engine tree does not match BUILD-INFO'
+  [[ "$(hash_tree "$version/.agents/skills" 40 "$(dirname -- "$version")")" == "$skills_tree" ]] || artifact_die "$sha" 'skills tree does not match BUILD-INFO'
   if ! policy_output=$(bash "$version/$engine_artifact_dir/publish-preflight/run.sh" --validate-policy-internal "$version" 2>&1); then
     artifact_die "$sha" "engine-owned pin policy is invalid: $policy_output"
   fi
@@ -238,8 +249,8 @@ artifact_build() {
     artifact_die "$engine_sha" 'could not extract engine-owned release inputs'
   fi
   [[ -d "$stage/engine" && -d "$stage/.agents/skills" ]] || artifact_die "$engine_sha" 'selected commit is missing engine-owned release inputs'
-  payload_engine_tree=$(hash_tree "$stage/engine" 40) || artifact_die "$engine_sha" 'could not hash engine input tree'
-  payload_skills_tree=$(hash_tree "$stage/.agents/skills" 40) || artifact_die "$engine_sha" 'could not hash bundled skill tree'
+  payload_engine_tree=$(hash_tree "$stage/engine" 40 "$out_root") || artifact_die "$engine_sha" 'could not hash engine input tree'
+  payload_skills_tree=$(hash_tree "$stage/.agents/skills" 40 "$out_root") || artifact_die "$engine_sha" 'could not hash bundled skill tree'
   [[ "$payload_engine_tree" == "$engine_tree" ]] || artifact_die "$engine_sha" 'engine archive does not match the selected commit'
   [[ "$payload_skills_tree" == "$skills_tree" ]] || artifact_die "$engine_sha" 'skill archive does not match the selected commit'
   {
@@ -315,10 +326,11 @@ build() {
   skills_root="$snapshot/skills"
   [[ -d "$skills_root" ]] || skills_root="$snapshot/.agents/skills"
   [[ -d "$pack_root/scripts/agent" ]] || die 'pin snapshot pack is missing scripts/agent'
-  pack12=$(hash_tree "$pack_root")
+  mkdir -p -- "$out_root"
+  pack12=$(hash_tree "$pack_root" 12 "$out_root")
   review_skill=$(review_name "$skills_root") || exit 1
-  review12=$(hash_tree "$skills_root/$review_skill")
-  advisor12=$(hash_tree "$skills_root/web-advisor-provider")
+  review12=$(hash_tree "$skills_root/$review_skill" 12 "$out_root")
+  advisor12=$(hash_tree "$skills_root/web-advisor-provider" 12 "$out_root")
   id="${engine_sha:0:12}-${pack12:0:12}-${review12:0:12}-${advisor12:0:12}"
   version="$out_root/$id"
   engine_root="$version/engine"
@@ -328,7 +340,6 @@ build() {
     printf 'pin-build: %s exists\n' "$version"
     return 0
   fi
-  mkdir -p "$out_root"
   stage=$(mktemp -d "$out_root/.pin-build.XXXXXXXX")
   git -C "$engine_repo" archive "$engine_sha" engine/ | tar -x -C "$stage"
   [[ -d "$stage/engine" ]] || die "engine tree is missing at $engine_sha"
