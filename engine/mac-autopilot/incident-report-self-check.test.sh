@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# The incident report structure check runs in the pre-review self-check, so a failing report is repaired by self-fix before any review.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-scheduler-gates-fixture.sh"
