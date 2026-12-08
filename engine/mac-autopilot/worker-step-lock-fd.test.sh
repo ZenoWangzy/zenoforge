@@ -14,6 +14,13 @@ LOCK_TEST_LAUNCHER_PID=''
 
 fail() { printf 'worker-step-lock-fd.test.sh: %s\n' "$*" >&2; exit 1; }
 say() { :; }
+assert_host_pid() {
+  local pid="$1" nspid
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || fail "invalid host PID '$pid'"
+  kill -0 "$pid" 2>/dev/null || fail "host PID $pid is not live"
+  nspid=$(awk '$1 == "NSpid:" { $1 = ""; sub(/^[[:space:]]+/, ""); print; exit }' "/proc/$pid/status")
+  [[ "$nspid" == "$pid" ]] || fail "PID $pid is nested under another pid namespace: $nspid"
+}
 
 cat > "$fake_bin/systemd-run" <<'SH'
 #!/usr/bin/env bash
@@ -50,13 +57,14 @@ assert_no_lock_fd() {
 
 launch_long_worker() {
   local case_root="$1" marker="$1/worker.pid"
-  worker_scope_launch "$case_root/scope.pid" "$case_root" "$case_root/worker.log" setsid -- \
-    bash -c 'printf "%s\n" "$BASHPID" > "$1"; exec sleep 60' _ "$marker"
+  WORKER_PIDFILE="$marker" worker_scope_launch "$case_root/scope.pid" "$case_root" "$case_root/worker.log" setsid -- \
+    bash -c 'exec sleep 60'
   for _ in {1..200}; do [[ -s "$marker" ]] && break; sleep 0.02; done
   [[ -s "$marker" ]] || fail "${LOCK_TEST_MODE}: worker did not start"
   LOCK_TEST_WORKER_PID="$(<"$marker")"
   LOCK_TEST_LAUNCHER_PID="$WORKER_SCOPE_LAUNCHER_PID"
   [[ "$LOCK_TEST_WORKER_PID" =~ ^[1-9][0-9]*$ ]] || fail "${LOCK_TEST_MODE}: invalid worker pid '$LOCK_TEST_WORKER_PID'"
+  assert_host_pid "$LOCK_TEST_WORKER_PID"
   kill -0 "$LOCK_TEST_WORKER_PID" 2>/dev/null || fail "${LOCK_TEST_MODE}: worker $LOCK_TEST_WORKER_PID is not running"
   assert_no_lock_fd "$LOCK_TEST_WORKER_PID"
 }

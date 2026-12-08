@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -u
+ready_file="${TMPDIR:-/tmp}/worker-pid-namespace-${BASHPID}.ready"
+rm -f -- "$ready_file"
+trap 'rm -f -- "$ready_file"' EXIT
+unshare --user --map-current-user --pid --fork --mount-proc -- \
+  /bin/bash -c '
+    ready_file=$1
+    shift
+    : > "$ready_file" || exit 125
+    exec 2>&3
+    exec "$@"
+  ' worker-pid-namespace "$ready_file" "$@" 3>&2 2>/dev/null
+rc=$?
+[[ -e "$ready_file" ]] && exit "$rc"
+printf 'worker-pid-namespace: unshare failed (rc=%s); continuing without PID isolation\n' "$rc" >&2
+exec "$@"
