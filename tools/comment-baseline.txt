@@ -524,7 +524,6 @@
 29	engine/mac-autopilot/unit-retire.test.sh
 2	engine/mac-autopilot/unit-writer-scan.test.sh
 1	engine/mac-autopilot/unit_signals.py
-1	engine/mac-autopilot/unit_signals.test.sh
 23	engine/mac-autopilot/usage_reader.py
 32	engine/mac-autopilot/usage_reader.test.py
 25	engine/mac-autopilot/usage_reader.test.sh
