@@ -110,7 +110,6 @@
 9	engine/focused-test-paths.test.mjs
 15	engine/formal/dispatch-claim/replay.test.sh
 5	engine/formal/dispatch-claim/verify-model.sh
-1	engine/formal/dispatch-claim/verify.test.sh
 2	engine/fruit-migration-analyze.test.mjs
 1	engine/generate-lesson-enforcers.test.mjs
 4	engine/gh-auto-merge-guard.sh
