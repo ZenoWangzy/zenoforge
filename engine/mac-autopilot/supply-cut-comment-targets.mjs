@@ -61,12 +61,12 @@ function commentTargetEntries(body) {
     if (inSection && /^##\s/.test(line)) break;
     if (!inSection || !line.trim()) continue;
     const bullet = line.match(/^(\s*-\s+)(.*)$/);
-    if (!bullet) return null;
+    if (!bullet) continue;
     const descriptionAt = bullet[2].search(/\s+—\s+/);
     const targetText = (descriptionAt < 0 ? bullet[2] : bullet[2].slice(0, descriptionAt)).trim();
     const description = descriptionAt < 0 ? '' : bullet[2].slice(descriptionAt);
     const parsed = parseTargetRanges(targetText);
-    if (!parsed) return null;
+    if (!parsed) continue;
     entries.push({index, prefix: bullet[1], description, usesBackticks: targetText.startsWith('`'), ...parsed});
   }
   return entries.length ? entries : null;

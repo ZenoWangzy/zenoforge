@@ -76,7 +76,7 @@ test('supply cut excludes heredoc targets while preserving real comment proposal
   const mixedTargetsProposal = proposal('Keep the real target beside heredoc data', 'engine/mixed.sh', 2);
   mixedTargetsProposal.body = mixedTargetsProposal.body.replace(
     '- `engine/mixed.sh:2`',
-    '- `engine/mixed.sh:2`\n- `engine/mixed.sh:4`',
+    '- `engine/mixed.sh:2`\nThe fixture body is test data.\n- `engine/mixed.sh:4`',
   );
   const rangeTargetsProposal = proposal('Keep real targets from an unquoted range list', 'engine/ranges.sh', 2);
   rangeTargetsProposal.body = rangeTargetsProposal.body.replace(
