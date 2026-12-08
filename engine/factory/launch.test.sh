@@ -44,7 +44,7 @@ printf '%s\n' 'factory note' > "$root/note.md"
 cat "$engine/factory/common.md" > "$alpha_state/scratch/factory/common.md"
 : > "$alpha_state/scratch/luna/briefs/_rules.md"
 jq -n --arg state "$alpha_state" \
-  '{schema_version:1,factories:[{name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$state,control_record:($state+"/PAUSE")}]}' \
+  '{schema_version:1,factories:[{name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"owner/alpha-issues"},engine_selector:"candidate",state_root:$state,control_record:($state+"/PAUSE")}]}' \
   > "$host/factories.json"
 runtime="$(env HOME="$root/home" AGENT_HOME="$host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
   GIT_REMOTE_URL='git@github.com:owner/alpha-target.git' ZF_ENGINE_DIR="$engine" \
@@ -59,7 +59,7 @@ question_rule='Nobody answers questions during a worker run. When blocked, apply
 [[ $(grep -Fxc -- "$question_rule" "$brief") == 1 ]] || { printf 'generated zf-launch brief does not contain the no-question rule exactly once\n' >&2; exit 1; }
 grep -Fq -- "-C $alpha_state/checkout fetch -q origin main" "$git_args"
 grep -Fq -- "-C $alpha_state/checkout worktree add" "$git_args"
-grep -Fq -- 'issue edit 2210 --repo ZenoWangzy/zenoforge --add-label opt-lane' "$gh_args"
+grep -Fq -- 'issue edit 2210 --repo owner/alpha-issues --add-label opt-lane' "$gh_args"
 grep -Fq '<--unit><alpha-worker-2210>' "$systemd_args"
 grep -Fq '<-E><ZF_FACTORY_NAME>' "$systemd_args"
 grep -Fq '<-E><ZF_HOST_ID=host-one>' "$systemd_args"
@@ -67,7 +67,7 @@ grep -Fq '<-E><ZF_FACTORY_CONFIG_FILE>' "$systemd_args"
 grep -Fq '<-E><ZF_FACTORY_TARGET_REPOSITORY>' "$systemd_args"
 grep -Fq '<-E><ZF_FACTORY_ISSUE_REPOSITORY>' "$systemd_args"
 grep -Fq "WORKER_SCRATCH_ROOT=$alpha_host_state/scratch" "$systemd_args"
-grep -Fq 'ZF_FACTORY_ISSUE_REPOSITORY=ZenoWangzy/zenoforge' "$systemd_args"
+grep -Fq 'ZF_FACTORY_ISSUE_REPOSITORY=owner/alpha-issues' "$systemd_args"
 grep -Fq "<$alpha_state/scratch/bin/worker>" "$systemd_args"
 if output="$(env HOME="$root/home" AGENT_HOME="$host" ZF_HOST_ID=host-one ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$host/factories.json" \
   GIT_REMOTE_URL='git@github.com:owner/beta-target.git' PATH="$PATH" \
