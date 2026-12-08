@@ -669,7 +669,7 @@
 7	engine/rule-lane.test.sh
 2	engine/run-advisor-batch-result.test.sh
 47	engine/run-advisor-batch.sh
-16	engine/run-advisor-batch.test.sh
+10	engine/run-advisor-batch.test.sh
 527	engine/run-advisor.sh
 7	engine/run-ci-suites.sh
 4	engine/run-ci-suites.test.sh
