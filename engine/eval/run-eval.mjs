@@ -14,6 +14,7 @@ import { compareResults, formatComparison, compareArms, formatArmComparison, sum
 import { zfConfigFile } from '../pack-dir.mjs';
 import { advisorPlanAction, advisorVerdictContractFailures } from '../advisor-plan.mjs';
 import { retroCase, retroCaseSha } from './retro-case.mjs';
+import { retroContractSha } from './retro-contract.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../..');
@@ -72,6 +73,16 @@ export function advisorVerdictContractSha() {
     .update('\0')
     .update(readFileSync(outputSchemaPath))
     .digest('hex');
+}
+export function retroEvaluationContractSha() {
+  const promptPath = process.env.ZF_EVAL_RETRO_PROMPT_DIR
+    ? join(process.env.ZF_EVAL_RETRO_PROMPT_DIR, 'retro.md')
+    : zfConfigFile('prompts/retro.md');
+  const schemaPath = process.env.ZF_EVAL_RETRO_PROMPT_DIR
+    ? join(process.env.ZF_EVAL_RETRO_PROMPT_DIR, 'retro.schema.json')
+    : zfConfigFile('prompts/retro.schema.json');
+  if (!promptPath || !schemaPath) throw new Error('live retro prompt or schema is unavailable');
+  return retroContractSha(readFileSync(promptPath), readFileSync(schemaPath));
 }
 export function gradeAdvisorPlan(actual, contract) {
   const action = advisorPlanAction(actual, false, contract);
@@ -851,6 +862,7 @@ export async function main(args = process.argv.slice(2)) {
   const unknown = wanted ? [...wanted].filter((id) => !selected.some(({ c }) => c.id === id)) : [];
   if (unknown.length) throw new Error(`unknown case id: ${unknown.join(', ')}`);
   if (!selected.length) throw new Error('no cases selected');
+  const retroSha = selected.some(({ stage }) => stage === 'retro') ? retroEvaluationContractSha() : null;
   const caseSetSha = createHash('sha256').update(JSON.stringify(selected)).digest('hex');
   const suiteSha = git(['rev-parse', 'HEAD']).trim();
   if (prior) {
@@ -880,7 +892,10 @@ export async function main(args = process.argv.slice(2)) {
   if (prior) console.log(`resume: ${prior.results.length} existing results kept, ${pending.length} missing to run`);
   const plan = { out, verifyGold: values['verify-gold'], repairArms: values['repair-arms'], fromImplement: values['from-implement'],
     lessonFragment, policyFile };
-  const record = (row) => { result.results.push({ ...row, engineSha }); writeFileSync(resultsPath, JSON.stringify(result, null, 2) + '\n'); };
+  const record = (row) => {
+    result.results.push({ ...row, engineSha, ...(row.stage === 'retro' ? { retroContractSha: retroSha } : {}) });
+    writeFileSync(resultsPath, JSON.stringify(result, null, 2) + '\n');
+  };
   await runPool(pending, concurrency, async (job) => record(await attemptInWorker(job, plan)));
   const supervisor = summarizeSupervisor(result.results);
   if (supervisor.total) result.supervisor = supervisor;
