@@ -21,11 +21,20 @@ hash_tree_cleanup() {
   exit "$status"
 }
 
+hash_tree_prune() {
+  local scratch_parent="$1" stale
+  while IFS= read -r -d '' stale; do
+    chmod -R u+w -- "$stale" 2>/dev/null || :
+    rm -rf -- "$stale" || return 1
+  done < <(find "$scratch_parent" -mindepth 1 -maxdepth 1 -type d -name 'zf-pin-hash.*' -mmin +60 -print0)
+}
+
 hash_tree() (
   local source="$1" length=${2:-12} scratch_parent=${3:-${TMPDIR:-/tmp}}
   local hash_root repo tree cleanup_cmd
   [[ -d "$source" ]] || die "snapshot tree is missing: $source"
   [[ -d "$scratch_parent" && -w "$scratch_parent" ]] || scratch_parent=${TMPDIR:-/tmp}
+  hash_tree_prune "$scratch_parent" || return 1
   hash_root=$(mktemp -d "$scratch_parent/zf-pin-hash.XXXXXXXX") || return 1
   printf -v cleanup_cmd 'hash_tree_cleanup %q' "$hash_root"
   trap "$cleanup_cmd" EXIT

@@ -128,6 +128,7 @@ case "${1:-}" in
     out_root=$5
     version="$out_root/${engine_sha:0:12}-fixture"
     mkdir -p "$version/engine/hotfix"
+    mkdir -p "$out_root/zf-pin-hash.fixture"
     git -C "${ZF_LOCAL_CLONE:?}" show "$engine_sha:engine/hotfix.json" > "$version/engine/hotfix.json"
     git -C "${ZF_LOCAL_CLONE:?}" show "$engine_sha:engine/hotfix/one.sh" > "$version/engine/hotfix/one.sh"
     : > "$version/PACK-FILES"

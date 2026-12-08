@@ -36,15 +36,22 @@ ln -s engine-versions/live/engine "$agent/engine-live"
 hash_snapshot="$tmp/hash-snapshot"
 hash_success_tmp="$tmp/hash-success-tmp"
 hash_failure_tmp="$tmp/hash-failure-tmp"
+hash_interrupt_tmp="$tmp/hash-interrupt-tmp"
 hash_fail_bin="$tmp/hash-fail-bin"
+hash_interrupt_bin="$tmp/hash-interrupt-bin"
 mkdir -p "$hash_snapshot/build/pack/scripts/agent/read-only-dir" \
   "$hash_snapshot/skills/code-review" "$hash_snapshot/skills/web-advisor-provider" \
-  "$hash_success_tmp" "$hash_failure_tmp" "$hash_fail_bin"
+  "$hash_success_tmp/zf-pin-hash.stale/repo/read-only-dir" \
+  "$hash_success_tmp/zf-pin-hash.recent" "$hash_failure_tmp" "$hash_interrupt_tmp" \
+  "$hash_fail_bin" "$hash_interrupt_bin"
 printf 'read-only file\n' > "$hash_snapshot/build/pack/scripts/agent/read-only-dir/read-only.txt"
 printf 'skill\n' > "$hash_snapshot/skills/code-review/SKILL.md"
 printf 'skill\n' > "$hash_snapshot/skills/web-advisor-provider/SKILL.md"
 printf 'export {}\n' > "$hash_snapshot/skills/web-advisor-provider/ask.cjs"
+printf 'stale read-only file\n' > "$hash_success_tmp/zf-pin-hash.stale/repo/read-only-dir/read-only.txt"
 chmod -R a-w "$hash_snapshot/build/pack/scripts/agent/read-only-dir"
+chmod -R a-w "$hash_success_tmp/zf-pin-hash.stale"
+touch -d '2 hours ago' "$hash_success_tmp/zf-pin-hash.stale"
 assert_no_hash_scratch() {
   if compgen -G "$1/zf-pin-hash.*" >/dev/null; then
     printf 'FAIL: hash_tree left a scratch copy under %s\n' "$1" >&2
@@ -59,6 +66,11 @@ if ! env TMPDIR="$hash_success_tmp" ZF_LOCAL_CLONE="$engine_repo" \
   echo 'FAIL: hash_tree did not hash a read-only snapshot tree' >&2
   exit 1
 fi
+[[ ! -e "$hash_success_tmp/zf-pin-hash.stale" ]] \
+  || { echo 'FAIL: hash_tree did not remove stale scratch at startup' >&2; exit 1; }
+[[ -d "$hash_success_tmp/zf-pin-hash.recent" ]] \
+  || { echo 'FAIL: hash_tree removed recent scratch' >&2; exit 1; }
+rm -rf -- "$hash_success_tmp/zf-pin-hash.recent"
 assert_no_hash_scratch "$hash_success_tmp"
 
 real_git=$(command -v git)
@@ -82,6 +94,59 @@ fi
 grep -Fq 'forced git write-tree failure' "$tmp/hash-failure.out" \
   || { cat "$tmp/hash-failure.out" >&2; echo 'FAIL: write-tree failure was not observed' >&2; exit 1; }
 assert_no_hash_scratch "$hash_failure_tmp"
+
+real_cp=$(command -v cp)
+cat > "$hash_interrupt_bin/cp" <<WRAPPER
+#!/usr/bin/env bash
+if [[ \${1:-} == -a && \${2:-} == "\$ZF_PIN_SNAPSHOT/build/pack/." ]]; then
+  "$real_cp" -a "\$ZF_PIN_SNAPSHOT/build/pack/scripts" "\$3"
+  : > "\$TMPDIR/hash-tree-copy-half"
+  printf '%s\n' "\$PPID" > "\$TMPDIR/hash-tree.pid"
+  while [[ ! -e "\$TMPDIR/hash-tree-continue" ]]; do sleep 0.01; done
+  exit 0
+else
+  exec "$real_cp" "\$@"
+fi
+WRAPPER
+chmod +x "$hash_interrupt_bin/cp"
+env PATH="$hash_interrupt_bin:$PATH" TMPDIR="$hash_interrupt_tmp" \
+  ZF_LOCAL_CLONE="$engine_repo" ZF_PIN_SNAPSHOT="$hash_snapshot" ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --build "$engine_sha" "$engine_sha" --out "$hash_interrupt_tmp" \
+  > "$tmp/hash-interrupt.out" 2>&1 &
+hash_build_pid=$!
+for ((attempt = 0; attempt < 500; attempt++)); do
+  [[ -s "$hash_interrupt_tmp/hash-tree.pid" ]] && break
+  kill -0 "$hash_build_pid" 2>/dev/null || break
+  sleep 0.01
+done
+if [[ ! -s "$hash_interrupt_tmp/hash-tree.pid" ]]; then
+  wait "$hash_build_pid" || :
+  cat "$tmp/hash-interrupt.out" >&2
+  echo 'FAIL: hash_tree did not reach the controlled copy phase' >&2
+  exit 1
+fi
+hash_tree_pid=$(<"$hash_interrupt_tmp/hash-tree.pid")
+if [[ ! "$hash_tree_pid" =~ ^[0-9]+$ || ! -e "$hash_interrupt_tmp/hash-tree-copy-half" ]]; then
+  : > "$hash_interrupt_tmp/hash-tree-continue"
+  wait "$hash_build_pid" || :
+  cat "$tmp/hash-interrupt.out" >&2
+  echo 'FAIL: hash_tree copy phase marker is invalid' >&2
+  exit 1
+fi
+if ! kill -TERM "$hash_tree_pid"; then
+  : > "$hash_interrupt_tmp/hash-tree-continue"
+  wait "$hash_build_pid" || :
+  cat "$tmp/hash-interrupt.out" >&2
+  echo 'FAIL: could not signal hash_tree during the copy phase' >&2
+  exit 1
+fi
+: > "$hash_interrupt_tmp/hash-tree-continue"
+if wait "$hash_build_pid"; then
+  cat "$tmp/hash-interrupt.out" >&2
+  echo 'FAIL: pin build survived SIGTERM to hash_tree' >&2
+  exit 1
+fi
+assert_no_hash_scratch "$hash_interrupt_tmp"
 
 mkdir -p "$tmp/eval-runtime"
 printf '{"engine":{"eval_on_pin":{"enabled":false}}}\n' > "$tmp/eval-runtime/config.json"
