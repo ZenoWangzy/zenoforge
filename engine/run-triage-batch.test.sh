@@ -135,7 +135,7 @@ case "$1 ${2:-}" in
       cat "${FAKE_GH_LOG}.view-error.$n" >&2
       exit 1
     fi
-    # Hold one issue's apply-time reread (view >= 2)
+    # Queue row 919 fixture: hold one issue's apply-time reread (view >= 2)
     # while the gate file exists; the marker tells the test the batch is
     # inside that view, mid-apply. The cap keeps a lost test from hanging.
     if [ "$view_count" -ge 2 ] && [ "${FAKE_GH_VIEW_HANG_ISSUE:-}" = "$n" ] \
@@ -201,7 +201,7 @@ case "$1 ${2:-}" in
       printf '%s\n' closed >> "$FAKE_GH_LOG.pr-census"
       echo '[]'
     elif [[ "${2:-}" == repos/test/repo/issues/*/sub_issues?per_page=100 ]]; then echo '[]'
-    # Intake-priority label writes land in the log like issue edit.
+    # Row 920: intake-priority's label writes (row 920 tests) land in the log like issue edit.
     elif [[ "${2:-}" == "-X" ]]; then printf '%s\n' "$*" >> "$FAKE_GH_LOG"
     else exit 1; fi ;;
   "issue edit")
