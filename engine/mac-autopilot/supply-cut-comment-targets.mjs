@@ -53,6 +53,7 @@ function parseTargetRanges(value) {
 function commentTargetEntries(body) {
   const entries = [];
   let inSection = false;
+  let unresolved = false;
   for (const [index, line] of body.split(/\r?\n/).entries()) {
     if (/^## Comment targets?\s*$/i.test(line)) {
       inSection = true;
@@ -66,10 +67,13 @@ function commentTargetEntries(body) {
     const targetText = (descriptionAt < 0 ? bullet[2] : bullet[2].slice(0, descriptionAt)).trim();
     const description = descriptionAt < 0 ? '' : bullet[2].slice(descriptionAt);
     const parsed = parseTargetRanges(targetText);
-    if (!parsed) continue;
+    if (!parsed) {
+      unresolved = true;
+      continue;
+    }
     entries.push({index, prefix: bullet[1], description, usesBackticks: targetText.startsWith('`'), ...parsed});
   }
-  return entries.length ? entries : null;
+  return entries.length && !unresolved ? entries : null;
 }
 
 function targetLinesForEntry(entry, scanned) {
@@ -213,10 +217,6 @@ export function filterCommentRemovalTickets(root, tickets) {
       continue;
     }
     const retained = retainNonHeredocTargets(repository, entries, scans);
-    if (!retained) {
-      filtered.push(ticket);
-      continue;
-    }
     if (!retained.targetLines.length && !retained.unresolved) {
       skipCommentRemovalProposal(title, 'because every named target line is inside a heredoc body');
       continue;

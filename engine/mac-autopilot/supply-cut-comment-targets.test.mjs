@@ -78,6 +78,11 @@ test('supply cut excludes heredoc targets while preserving real comment proposal
     '- `engine/mixed.sh:2`',
     '- `engine/mixed.sh:2`\nThe fixture body is test data.\n- `engine/mixed.sh:4`',
   );
+  const unresolvedTargetsProposal = proposal('Keep unresolved targets beside heredoc data', 'engine/mixed.sh', 2);
+  unresolvedTargetsProposal.body = unresolvedTargetsProposal.body.replace(
+    '- `engine/mixed.sh:2`',
+    '- `engine/mixed.sh:2`\n- `a.sh:5` and `b.sh:4`',
+  );
   const rangeTargetsProposal = proposal('Keep real targets from an unquoted range list', 'engine/ranges.sh', 2);
   rangeTargetsProposal.body = rangeTargetsProposal.body.replace(
     '- `engine/ranges.sh:2`',
@@ -158,6 +163,7 @@ test('supply cut excludes heredoc targets while preserving real comment proposal
     heredocFixtureProposal,
     adjacentFixtureProposal,
     mixedTargetsProposal,
+    unresolvedTargetsProposal,
     rangeTargetsProposal,
     stubScriptHeredocProposal,
     proposal('Drop the heredoc-only target', 'engine/heredoc.sh', 2),
@@ -187,6 +193,7 @@ test('supply cut excludes heredoc targets while preserving real comment proposal
   assert.deepEqual(tickets.map(({title}) => title), [
     'Remove the adjacent fixture source comment',
     'Keep the real target beside heredoc data',
+    'Keep unresolved targets beside heredoc data',
     'Keep real targets from an unquoted range list',
     'Keep the real shell comment target',
     'Keep only the comment copy in a mixed file',
@@ -210,6 +217,8 @@ test('supply cut excludes heredoc targets while preserving real comment proposal
   const mixedTargets = tickets.find(({title}) => title === 'Keep the real target beside heredoc data');
   assert.match(mixedTargets.body, /- `engine\/mixed\.sh:4`/);
   assert.doesNotMatch(mixedTargets.body, /engine\/mixed\.sh:2/);
+  const unresolvedTargets = tickets.find(({title}) => title === unresolvedTargetsProposal.title);
+  assert.equal(unresolvedTargets.body, unresolvedTargetsProposal.body);
   const rangeTargets = tickets.find(({title}) => title === 'Keep real targets from an unquoted range list');
   assert.match(rangeTargets.body, /- engine\/ranges\.sh:5 — queue row fixture comments/);
   assert.doesNotMatch(rangeTargets.body, /engine\/ranges\.sh:2-3/);
