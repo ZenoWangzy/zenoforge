@@ -1051,6 +1051,19 @@ with_preflight_slot() {
   done
 }
 
+warn_pr_ci_skipped_head_commit() {
+  local head="$1" message marker short_sha
+  local -a skip_markers=('[skip ci]' '[ci skip]' '[no ci]' '[skip actions]' '[actions skip]')
+  message="$(git log -1 --format=%B "$head" 2>/dev/null)" || return 0
+  for marker in "${skip_markers[@]}"; do
+    [[ "${message,,}" == *"${marker,,}"* ]] || continue
+    short_sha="$(git rev-parse --short "$head" 2>/dev/null)" || return 0
+    printf 'land-direct-main: commit %s subject starts with [skip ci]; reword it before opening the PR, or PR CI will not run (GitHub skips workflows for these markers)\n' \
+      "$short_sha" >&2
+    return 0
+  done
+}
+
 land_preflight_flow=""
 preflight() {
   # Only local safety checks block an infrastructure push; full verification owns post-land follow-up.
@@ -1108,6 +1121,7 @@ preflight() {
   land_preflight_flow="$(sed -nE 's/^Push preflight passed: .* \(((development-system|documentation)-direct-main)\)\.$/\1/p' "$out" | tail -n 1)"
   if [[ -z "$land_preflight_flow" ]]; then
     rm -f "$out"
+    warn_pr_ci_skipped_head_commit HEAD
     echo "land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR" >&2
     return 1
   fi
