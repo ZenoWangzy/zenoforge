@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Replays the TLC counterexamples against the REAL dispatch() and claim code (issue #4785).
 # Prints one RESULT line per guard. FORMAL_AGENT_DIR points at the engine tree to replay (default: this checkout).
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/test-env.sh"
