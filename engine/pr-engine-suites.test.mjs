@@ -23,7 +23,7 @@ test('PR selections retain every suite and start at most two suite jobs', () => 
   }
 });
 
-test('main pushes select from the first parent and run all shards when selection inputs change', () => {
+test('main pushes select from the last verified head and run all shards when selection inputs change', () => {
   const selection = workflow.match(/\n  select:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   assert.match(selection, /github\.event_name == 'pull_request'.*github\.event_name == 'push'/);
   assert.match(selection, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
@@ -31,13 +31,19 @@ test('main pushes select from the first parent and run all shards when selection
   const relatedTests = JSON.parse(readFileSync(new URL('./related-tests.d/pr-engine-suites.json', import.meta.url), 'utf8'));
   assert.ok(relatedTests['.github/workflows/engine-tests.yml'].includes('tools/main-red-revert.test.sh'));
   const script = selection.match(/      - id: select\n[\s\S]*?        run: \|\n([\s\S]*?)(?=\n      - if: always\(\))/)?.[1];
-  assert.match(script, /git rev-parse "\$\{HEAD_SHA\}\^"/);
+  assert.match(script, /actions\/workflows\/engine-tests\.yml\/runs\?branch=main&event=push&status=completed/);
+  assert.match(script, /node engine\/main-ci-selection-base\.mjs "\$HEAD_SHA"/);
+  assert.match(script, /git diff --name-only --no-renames "\$base_sha\.\.\$HEAD_SHA"/);
   const selectorGuard = script.indexOf('case "$path"');
   const selectionRun = script.indexOf('node engine/focused-test-paths.mjs --range "$base_sha" "$HEAD_SHA"');
-  assert.ok(selectorGuard >= 0 && selectorGuard < selectionRun, 'selection input changes must bypass the focused selector before choosing all shards');
+  assert.ok(
+    script.indexOf('main-ci-selection-base.mjs') < selectorGuard && selectorGuard < selectionRun,
+    'selection base and input changes must resolve before choosing shards',
+  );
   assert.match(selection, /full_suite: \$\{\{ steps\.select\.outputs\.full_suite \}\}/);
   for (const input of [
     '.github/workflows/engine-tests.yml',
+    'engine/main-ci-selection-base.mjs',
     'engine/focused-test-paths.mjs',
     'engine/pr-suite-selection.mjs',
     'engine/pack-dir.mjs',
@@ -54,6 +60,15 @@ test('main pushes select from the first parent and run all shards when selection
   assert.match(script, /\[0,1,2,3,4,5,6,7\]/);
 });
 
+test('main push concurrency keeps one pending ref run while exact-SHA dispatches stay separate', () => {
+  const concurrency = workflow.match(/\nconcurrency:\n([\s\S]*?)(?=\njobs:)/)?.[1];
+  assert.match(concurrency, /github\.event_name == 'push' && github\.ref/);
+  assert.match(concurrency, /github\.event_name == 'workflow_dispatch' && github\.sha/);
+  assert.match(concurrency, /github\.event\.pull_request\.number/);
+  assert.match(concurrency, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
+  assert.match(workflow, /permissions:\n      actions: read/);
+});
+
 test('PR suites require a successful nonempty selection and macOS jobs run on main', () => {
   const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   assert.match(suites, /github\.event_name == 'workflow_dispatch'.*needs\.select\.result == 'success'/);
@@ -66,7 +81,7 @@ test('PR suites require a successful nonempty selection and macOS jobs run on ma
   assert.doesNotMatch(jobBody('portable-shim-contract-macos'), /^    if:/m);
 });
 
-test('workflow dispatch on a branch or main-red candidate ref runs the full suite matrix', () => {
+test('workflow dispatch uses the full suite matrix and empty main-push selections retain one suite job', () => {
   const selection = workflow.match(/\n  select:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   const suites = workflow.match(/\n  suites:\n([\s\S]*?)(?=\n  [\w-]+:\n|\s*$)/)?.[1];
   assert.match(selection, /if: github\.event_name == 'pull_request' \|\| \(github\.event_name == 'push'/);
@@ -97,6 +112,8 @@ test('workflow dispatch on a branch or main-red candidate ref runs the full suit
   assert.deepEqual(getShards(mainPush, selected, JSON.parse), [0]);
   selected.select.outputs.suites = '[]';
   assert.equal(runSuites(pullRequest, selected, () => false), false);
+  assert.equal(runSuites(mainPush, selected, () => false), true);
+  assert.deepEqual(getShards(mainPush, selected, JSON.parse), [0]);
   selected.select.result = 'failure';
   selected.select.outputs.suites = '["engine/suite.test.sh"]';
   assert.equal(runSuites(pullRequest, selected, () => false), false);

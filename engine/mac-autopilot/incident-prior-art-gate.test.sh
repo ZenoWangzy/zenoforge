@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Focused recurrence guard for prior-art requirements in incident review reports.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 

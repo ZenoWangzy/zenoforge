@@ -464,10 +464,6 @@ assert_eq "deferred issue receives no GitHub mutation" 0 "$(wc -l < "$FAKE_GH_LO
 assert_eq "legacy freshness deferral initializes bounded start time" true \
   "$(jq -e '.triage_freshness_deferred_since_epoch > 0' "$AGENT_HOME/state/910504.json" >/dev/null && echo true || echo false)"
 
-# Queue row 897 (2026-11-21): the batch reads the index and leaves refreshing
-# to the per-tick refresh unit. gitnexus_refresh_index_once opens
-# $AGENT_HOME/gitnexus-analyze.lock on every call, fresh index or not, so the
-# lock staying absent is the proof that the batch never called it.
 : > "$FAKE_CODEX_ARGS"
 rm -f "$AGENT_HOME/gitnexus-analyze.lock"
 jq -n --arg sha "$(git -C "$ZF_REPO_DIR" rev-parse origin/main)" \

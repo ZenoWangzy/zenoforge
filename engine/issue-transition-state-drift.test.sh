@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Cache/label drift reconcile in issue_transition: a writer that edits stage
-# labels out of band (2026-11-03 head-proxy arbiter ADMIT applies) moves the
-# live GitHub label without $STATE_DIR/<n>.json. needs-advisor ->
-# ready-for-human remains refused by ISSUE_TRANSITION_TABLE, while the live
-# ready-for-agent -> ready-for-human transition is allowed. On refusal the
-# live label is the authority: continue from it, log one drift line, and leave
-# cache and label equal through the ordinary state and label writes.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 

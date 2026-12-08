@@ -129,8 +129,6 @@ grep -qx 'analyze --index-only' "$GITNEXUS_CALL_LOG"
 )
 [[ "$(wc -l < "$GITNEXUS_CALL_LOG" | tr -d ' ')" == 2 ]]
 
-# One-shot commands share one host-wide lock (2026-09-29: 24 parallel
-# `impact` calls froze WSL); a long-running server never takes it.
 export GITNEXUS_QUERY_LOCK_FILE="$tmp/agent/gitnexus-query.lock"
 : > "$GITNEXUS_CALL_LOG"
 (
@@ -161,8 +159,6 @@ chmod 555 "$tmp/read-only-home"
   AGENT_HOME="$tmp/read-only-home" GITNEXUS_QUERY_LOCK_WAIT_SECONDS=60 "$npm_bin/gitnexus" impact sandboxed )
 grep -qx 'impact sandboxed' "$GITNEXUS_CALL_LOG"
 
-# The default lock is per uid: on a shared CI runner another user's
-# /tmp/zf-gitnexus-query.lock was not writable (2026-09-29).
 (
   unset GITNEXUS_QUERY_LOCK_FILE
   exec 8>"/tmp/zf-gitnexus-query-$(id -u).lock"

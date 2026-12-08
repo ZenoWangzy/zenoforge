@@ -145,11 +145,6 @@ test('a finished job with a malformed answer charges an attempt via the shared a
   } finally { f.close(); }
 });
 
-// PR #191 made a complete plan part of a valid non-close answer: the
-// dispatch block now runs advisor_plan_action() on every polled or resumed
-// RESULT, so fixtures standing in for "the advisor answered validly" carry
-// the minimal complete plan shape (prompts/advisor.schema.json) or they
-// take the reask path instead of resolving a verdict.
 const fixturePlan = {
   changes: [{ file: 'engine/lib.sh', symbol: 'route_to_advisor', change: 'fixture-only change' }],
   tests_fail_first: ['node --test engine/advisor-convergence.test.mjs'],

@@ -1,0 +1,7 @@
+{
+  ".github/workflows/comment-ratchet.yml": ["engine/shfmt-download-workflow.test.mjs"],
+  ".github/workflows/engine-tests.yml": ["engine/shfmt-download-workflow.test.mjs"],
+  "engine/related-tests.d/shfmt-download.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/shfmt-download-workflow.test.mjs": ["engine/shfmt-download-workflow.test.mjs"],
+  "tools/install-shfmt.sh": ["engine/shfmt-download-workflow.test.mjs"]
+}

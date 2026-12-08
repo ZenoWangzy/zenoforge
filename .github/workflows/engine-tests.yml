@@ -9,6 +9,7 @@ on:
       - tools/**
       - docs/adr/**
       - .github/workflows/engine-tests.yml
+      - .github/workflows/comment-ratchet.yml
       - tools/merge-pr.sh
       - tools/merge-pr-bootstrap.sh
       - tools/pin-vecta.sh
@@ -47,13 +48,14 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.event_name == 'workflow_dispatch' && github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   select:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     runs-on: ubuntu-24.04
@@ -86,21 +88,32 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
           ZF_PUBLIC_TEXT_DENYLIST: ''
         run: |
+          full_suite=false
           if [[ "$EVENT_NAME" == pull_request ]]; then
             base_sha="$(git merge-base "origin/$BASE_REF" "$HEAD_SHA")"
             node engine/vecta-name-lint.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA"
             node engine/public-text-guard.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA"
           else
-            base_sha="$(git rev-parse "${HEAD_SHA}^")"
+            if verified_runs="$(gh api -H 'Cache-Control: no-cache' "repos/$GITHUB_REPOSITORY/actions/workflows/engine-tests.yml/runs?branch=main&event=push&status=completed&per_page=100&page=1" 2>/dev/null)"; then
+              base_sha="$(node engine/main-ci-selection-base.mjs "$HEAD_SHA" <<< "$verified_runs" 2>/dev/null || true)"
+            else
+              base_sha=full
+            fi
+            if [[ ! "$base_sha" =~ ^[0-9a-f]{40}$ ]]; then
+              full_suite=true
+            fi
           fi
-          changed_paths="$(git diff --name-only --no-renames "$base_sha..$HEAD_SHA")"
-          full_suite=false
-          if [[ "$EVENT_NAME" == push ]]; then
+          changed_paths=''
+          if [[ "$full_suite" != true ]]; then
+            changed_paths="$(git diff --name-only --no-renames "$base_sha..$HEAD_SHA")"
+          fi
+          if [[ "$EVENT_NAME" == push && "$full_suite" != true ]]; then
             while IFS= read -r path; do
               case "$path" in
-                .github/workflows/engine-tests.yml|engine/focused-test-paths.mjs|engine/pr-suite-selection.mjs|engine/pack-dir.mjs|engine/related-tests-dir.mjs|engine/repo-wide-audit-tests.json|engine/related-tests.d/*.json|.zenoforge/state/focused-test-map.json|tools/quarantine.txt|tools/run-engine-tests.sh)
+                .github/workflows/engine-tests.yml|engine/main-ci-selection-base.mjs|engine/focused-test-paths.mjs|engine/pr-suite-selection.mjs|engine/pack-dir.mjs|engine/related-tests-dir.mjs|engine/repo-wide-audit-tests.json|engine/related-tests.d/*.json|.zenoforge/state/focused-test-map.json|tools/quarantine.txt|tools/run-engine-tests.sh)
                   full_suite=true
                   break
                   ;;
@@ -155,13 +168,9 @@ jobs:
       - run: git config --global user.name ci && git config --global user.email ci@example.com
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # comment-ratchet parses shell with shfmt and TypeScript sources with typescript; the release binary goes on PATH without sudo.
+      # comment-ratchet uses shfmt from PATH and the TypeScript dependency restored by npm ci.
       - name: Install comment-ratchet tools
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/shfmt" https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64
-          chmod +x "$RUNNER_TEMP/shfmt"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          npm install -g typescript
+        run: bash tools/install-shfmt.sh "$RUNNER_TEMP"
       - name: Check GitHub transport ratchet
         if: ${{ matrix.shard == 0 }}
         env:
@@ -203,6 +212,28 @@ jobs:
           path: |
             engine-test-failures-${{ matrix.shard }}.txt
             test-logs/
+  tighten-ratchet-baselines-pr:
+    name: tighten-ratchet-baselines
+    needs: suites
+    if: ${{ github.event_name == 'pull_request' && needs.suites.result == 'success' }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Install comment-ratchet tools
+        run: bash tools/install-shfmt.sh "$RUNNER_TEMP"
+      - name: Tighten ratchet baselines
+        run: |
+          node tools/comment-ratchet.mjs --tighten
+          bash tools/size-ratchet.sh --tighten
   tighten-ratchet-baselines:
     needs: suites
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.suites.result == 'success' }}
@@ -217,12 +248,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm ci
       - name: Install comment-ratchet tools
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/shfmt" https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64
-          chmod +x "$RUNNER_TEMP/shfmt"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-          npm install -g typescript
+        run: bash tools/install-shfmt.sh "$RUNNER_TEMP"
       - name: Tighten ratchet baselines
         run: |
           node tools/comment-ratchet.mjs --tighten
@@ -236,5 +264,48 @@ jobs:
             echo 'ratchet baselines already current'
             exit 0
           fi
+          ratchet_main_notice() {
+            printf 'main moved past %s; the run at the new tip tightens the baselines\n' "$GITHUB_SHA"
+          }
+          if ! git fetch origin main:refs/remotes/origin/main; then
+            echo 'ratchet baseline push could not fetch origin/main before commit' >&2
+            exit 1
+          fi
+          origin_main_sha="$(git rev-parse refs/remotes/origin/main)"
+          if [[ "$origin_main_sha" != "$GITHUB_SHA" ]]; then
+            ratchet_main_notice
+            exit 0
+          fi
           git commit -m 'chore: tighten ratchet baselines'
-          git push origin HEAD:main
+          ratchet_commit_sha="$(git rev-parse HEAD)"
+          for attempt in 1 2 3; do
+            if push_output="$(git push origin HEAD:main 2>&1)"; then
+              printf '%s\n' "$push_output"
+              exit 0
+            else
+              push_status=$?
+              printf '%s\n' "$push_output" >&2
+            fi
+            if ! grep -Eiq 'non-fast-forward|fetch first|cannot lock ref' <<< "$push_output"; then
+              echo "ratchet baseline push failed for a non-race reason (attempt $attempt/3, rc $push_status)" >&2
+              exit 1
+            fi
+            if [[ "$attempt" == 3 ]]; then
+              ratchet_main_notice
+              exit 0
+            fi
+            if ! git fetch origin main:refs/remotes/origin/main; then
+              echo 'ratchet baseline push could not fetch origin/main before retry' >&2
+              exit 1
+            fi
+            origin_main_sha="$(git rev-parse refs/remotes/origin/main)"
+            if [[ "$origin_main_sha" == "$GITHUB_SHA" ]]; then
+              continue
+            fi
+            if [[ "$origin_main_sha" == "$ratchet_commit_sha" ]]; then
+              echo 'ratchet baseline commit is already on origin/main'
+              exit 0
+            fi
+            ratchet_main_notice
+            exit 0
+          done

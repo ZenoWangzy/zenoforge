@@ -3518,9 +3518,6 @@ command jq -e '
 sched_run_case refill_pending_stages
 
 sched_case_refill_self_check_harvest() (
-# 2026-11-03 03:12Z：5 个单元的自检先后结束，补派每分钟都在跑却派不出评审——refill_tick 不跑
-# self_check_harvest，self_check_pid 一直压着 room_for，空槽干等下一次慢拍（20 分钟）。补派必须
-# 在 dispatch_pending 之前收割已结束的自检，同一拍就派出评审；收割本身不占 gh 配额。
 new_tick_fixture refill-self-check
 ROOT="$TF/repo"; SUP="$TF/supervisor"; A="$SUP/autopi"
 UNITS="$A/units.json"; WORKERS="$A/workers.json"; LOG="$A/scheduler.log"
@@ -3662,9 +3659,6 @@ command jq -e '([.units[] | select(.id=="pr-8831")][0] | .stage=="repair-pending
 sched_run_case refill_precheck_harvest
 
 sched_case_refill_harvest_coverage() (
-# 复发守卫：慢拍里每个收割后台进程结论的 phase（名字含 harvest：worker、self-check、precheck）
-# 都必须同样在补派里运行，否则进程结束到慢拍之间的整段空窗都是「空等慢拍」（2026-11-03 自检
-# 事故的类别）。确属慢拍专属的，须在下面逐名给出理由；无理由条目视为未裁决。
 slow_only_harvest=''
 coverage_failures() { # scheduler-file → 未覆盖且无理由的 harvest phase 列表
   local f="$1" p entry
@@ -4471,10 +4465,6 @@ sched_case_intake_footprint_selection() {
 sched_run_case intake_footprint_selection
 
 sched_case_footprint_holder_stages() (
-  # recurrence guard（incident 2026-11-03）：每个 unit stage 的足迹持有决策只有这一张表。
-  # scheduler.d 里新写一个 stage（.stage="X" 或 dispatch_if_room 的 stage 参数）而没在
-  # FOOTPRINT_LIVE_WRITER_STAGES / FOOTPRINT_QUEUED_WRITER_STAGES / FOOTPRINT_RELEASED_STAGES
-  # 三选一登记的，本用例直接失败——新状态不决策就不能上线。
   local -A expected_decision=(
     [implement]=live [repair]=live
     [implement-pending]=queued [repair-pending]=queued [landing]=queued
@@ -4516,11 +4506,6 @@ sched_case_footprint_holder_stages() (
 sched_run_case footprint_holder_stages
 
 sched_case_footprint_verdict_wait_release() (
-  # 2026-11-03 事故根因：足迹持有判定看 worker 台账不看 stage——supervisor-review/parked
-  # 单元凭未收割的 implement/repair 记录一直挡住 intake，没有 supervisor 可推进时无关工作
-  # 全部被跳过。判定必须是共享的 stage 规则：等裁决的单元不是足迹持有者。
-  # 该窗口只在并发 tick 之间出现（慢拍 intake 读到补派拍刚写入的 worker 记录），单拍
-  # 夹具里 harvest 先清台账造不出来，所以直接对 intake 的两个判定函数断言。
   UNITS="$fixture_supervisor/autopi/verdict-units.json"
   WORKERS="$fixture_supervisor/autopi/verdict-workers.json"
   cat > "$UNITS" <<'JSON'
@@ -6006,8 +5991,6 @@ sched_case_supervisor_cap_triage_disabled() {
 }
 sched_run_case supervisor_cap_triage_disabled
 
-# incident-pstack-root-cause-2026-11-03：普通仲裁动词（requeue 等）答进终局裁决，格式 miss 直接 park。
-# 契约改为：第一次无效答案 → 一次引用允许动词的复问；复问有效即落地；第二次无效才 park，原因点出两次答案。
 sched_case_supervisor_cap_triage_normal_verb_reask() {
   local ZF_EXECUTION_MODULE_DIR="${ZF_EXECUTION_MODULE_DIR:-}" ZF_ROADMAP_TREE_CACHE_FILE="${ZF_ROADMAP_TREE_CACHE_FILE:-}"
   new_tick_fixture supervisor-cap-triage-normal-verb-reask
@@ -7155,8 +7138,6 @@ sched_case_stop_loss_resume() {
 sched_run_case stop_loss_resume
 
 sched_case_guarded_recut_roundtrip() {
-  # issue-1171, 2026-11-07: a stop-loss recut closed the unit, recut refused the guarded issue and handed it back, intake resumed the
-  # closed unit with its three rounds still spent, and the same tick recut it again: 8 passes in 4 hours.
   local units n=1171 at rounds
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   rounds="$(command jq -cn --arg at "$at" '[range(3) | {stage:"write-start",work_type:"implement",at:$at}]')"

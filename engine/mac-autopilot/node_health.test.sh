@@ -351,7 +351,6 @@ assert metric(delivered + failed + noise) == 50.0
 # a second fresh requeue without a delivery ends the first as failed; the second then waits (not counted), or delivers
 twice = unit(rq("2026-11-08T01:00:00Z"), rq("2026-11-08T02:00:00Z", "merge-conflict"), ev("review-approve", "2026-11-08T03:00:00Z"))
 assert metric(delivered[:2] + failed[:2] + [twice]) == 50.0   # twice adds one failed (the first) and one delivered: 3 of 6
-# measured 2026-11-13: 6 decided in 72 h (a 24 h window held fewer than 6, the rate was null and the 50% gate never closed), 1 delivered
 live = [unit(rq(f"2026-11-0{d}T10:00:00Z", "merge-conflict"), ev(s, f"2026-11-0{d}T11:00:00Z")) for d, s in
         ((5, "supervisor-review"), (5, "merged"), (6, "supervisor-escalated"), (6, "closed"), (7, "size-recut"), (7, "supervisor-park"))]
 shown = n.ledger_metrics(live, now - dt.timedelta(hours=5), now)["supervisor.fresh_requeue_delivery_24h"]

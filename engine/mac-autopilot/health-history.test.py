@@ -10,7 +10,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import health_history
+import harvest_health
 import ledger_history
+import node_health
+import release_deps_health
+import scheduler_cpu_health
 import station_health
 
 
@@ -103,6 +107,47 @@ class HealthHistoryTest(unittest.TestCase):
             rows, future_count = ledger_history.scheduler_log_lines(str(path), NOW, history=True, strict=True)
             self.assertEqual(rows, [old, recent])
             self.assertEqual(future_count, 1)
+
+    def test_node_scheduler_metrics_use_rotation_and_keep_missing_data_unknown(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'scheduler.log'
+            before_window = stamp(NOW - timedelta(hours=6))
+            previous = stamp(NOW - timedelta(minutes=2))
+            current = stamp(NOW - timedelta(minutes=1))
+            future = stamp(NOW + timedelta(seconds=1))
+            Path(str(path) + '.1').write_text(
+                f'[{before_window}] harvest-station done\n'
+                f'[{previous}] harvest-station done secs=1 phases=rotated:1s/0gh/cpu=1.000s\n'
+                f'[{before_window}] release-deps done\n[{previous}] release-deps done\n')
+            path.write_text(
+                f'[{current}] harvest-station done secs=1 phases=active:1s/0gh/cpu=2.000s\n'
+                f'[{future}] harvest-station done\n'
+                f'[{current}] release-deps done\n[{future}] release-deps done\n')
+
+            lines, future_count = ledger_history.scheduler_health_log_lines(str(path), NOW)
+            self.assertEqual(future_count, 2)
+            samples = {}
+            since = NOW - timedelta(hours=5)
+            harvest = harvest_health.metrics(lines, since, NOW, node_health.ts, node_health.pct, samples)
+            release_deps = release_deps_health.metrics(lines, since, NOW, node_health.ts, node_health.pct, samples)
+            self.assertEqual(harvest, {harvest_health.ID: 60.0})
+            self.assertEqual(release_deps, {release_deps_health.ID: 60.0})
+            self.assertEqual(samples, {harvest_health.ID: 1, release_deps_health.ID: 1})
+            cpu = scheduler_cpu_health.collect(lines, root, NOW, current=False)
+            self.assertEqual(cpu['top_phases'], [
+                {'name': 'active', 'cpu_seconds': 2.0},
+                {'name': 'rotated', 'cpu_seconds': 1.0},
+            ])
+
+            missing, _ = ledger_history.scheduler_health_log_lines(str(Path(root) / 'missing.log'), NOW)
+            self.assertIsNone(missing)
+            no_data = {
+                **harvest_health.metrics(missing, since, NOW, node_health.ts, node_health.pct),
+                **release_deps_health.metrics(missing, since, NOW, node_health.ts, node_health.pct),
+            }
+            for metric_id, value in no_data.items():
+                self.assertIsNone(value)
+                self.assertEqual(node_health.score({metric_id: value}, {metric_id: node_health.CRITERIA[metric_id]})[0][-1], 'NO-DATA')
 
     def test_monthly_samples_round_trip_without_backfilling_missing_samples(self):
         with tempfile.TemporaryDirectory() as root:

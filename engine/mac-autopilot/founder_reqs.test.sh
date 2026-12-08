@@ -39,12 +39,10 @@ retained_issues = [{"number": 31, "title": "t31", "state": "OPEN", "labels": lab
 retained_units = [{"id": "issue-%d" % n, "issue": n, "stage": "merged", "history": []} for n in (31, 32, 33)]
 stages = lambda **kw: {i["issue"]: i["stage"] for i in F.build(retained_units, retained_issues, [], kw.pop("acc", []), now, **kw)["items"]}
 assert stages(retained={31: iso(60), 32: iso(60)}) == {31: 3, 32: 3}, "a retained hold reaches 上线 even when its labels lack awaiting-release"
-# Incident 2026-11-09: #4530 was outside the truncated GitHub rows, so its unit labels (no awaiting-release) decided the stage.
 stale_units = [{"id": "issue-34", "issue": 34, "title": "t34", "stage": "merged", "labels": ["focus"], "history": []}]
 assert [(i["issue"], i["stage"]) for i in F.build(stale_units, [], [], [], now, retained={34: iso(60)})["items"]] == [(34, 3)]
 assert stages(retained={31: iso(60)}, acc=[{"issue": 31, "sha": "a" * 40, "at": iso(30)}])[31] == 4, "release-closer reaches 验收"
 assert stages()[31] == 2, "no retained event leaves 进 main"
-# Incident 2026-11-09 (after #771): by-number rows brought ops tickets (bug,awaiting-release, filed by github-actions) onto the ladder.
 ops = [{"number": 35, "title": "post-land red", "state": "OPEN", "labels": lab("bug", "awaiting-release")}]
 held_ft = [{"number": 36, "title": "t36", "state": "OPEN", "labels": lab("founder-test", "awaiting-release")}]
 got = {i["issue"]: i["stage"] for i in F.build([], ops + held_ft, [], [], now, retained={35: iso(60), 36: iso(60)})["items"]}
@@ -107,13 +105,18 @@ assert [line.split("\t")[0] for line in open(partial_home + "/inbox")] == ["freq
 assert not os.path.exists(home + "/mail-attempts") and not os.path.exists(partial_home + "/mail-attempts")
 # Search window: a full result (ISSUE_LIMIT rows) is truncated; a held or open-unit ticket outside the rows is fetched by number.
 import subprocess
-fake = {"search": [], "by_number": {}, "graphql_fail": False}
+fake = {"search": [], "by_number": {}, "graphql_fail": False, "graphql_response": None, "graphql_calls": 0, "graphql_numbers": []}
 def fake_gh(argv, **kw):
     if argv[0] != "gh": return real_run(argv, **kw)
     if argv[:3] == ["gh", "api", "graphql"]:
+        fake["graphql_calls"] += 1
         if fake["graphql_fail"]: return subprocess.CompletedProcess(argv, 1, "", "boom")
+        if fake["graphql_response"] is not None:
+            response = fake["graphql_response"]
+            return subprocess.CompletedProcess(argv, response["returncode"], response["stdout"], response["stderr"])
         import re as _re
         nums = [int(n) for n in _re.findall(r"i(\d+): issue", argv[-1])]
+        fake["graphql_numbers"].append(nums)
         return subprocess.CompletedProcess(argv, 0, json.dumps({"data": {"repository": {f"i{n}": fake["by_number"].get(n) for n in nums}}}), "")
     assert argv[:2] == ["gh", "issue"] and "--limit" in argv and argv[argv.index("--limit") + 1] == str(F.ISSUE_LIMIT), argv
     return subprocess.CompletedProcess(argv, 0, json.dumps(fake["search"]), "")
@@ -146,6 +149,74 @@ bk_items = [i for i in F.build(bk_units, fail_rows, [], [], now)["items"] if i["
 bk_home = tempfile.mkdtemp(); bk_st = bk_home + "/founder-req-stage.json"; json.dump({"80": 3}, open(bk_st, "w"))
 F.push_changes(bk_items, bk_st, lib, bk_home)
 assert not os.path.exists(bk_home + "/inbox") and json.load(open(bk_st)) == {"80": 3}, "a ticket missing from the rows keeps its recorded stage"
+fake["graphql_fail"] = False
+fake["graphql_calls"] = 0
+fake["search"] = [{"number": 1, "title": "last good row", "state": "OPEN", "labels": lab("focus")}]
+import ledger_history, live_delivery, release_retained
+real_release_acceptances = ledger_history.release_acceptances
+real_read_live_sha = live_delivery.read_live_sha
+real_held_at = release_retained.held_at
+ledger_history.release_acceptances = lambda runtime: []
+live_delivery.read_live_sha = lambda agent_home: None
+release_retained.held_at = lambda runtime: {}
+previous_read_only = os.environ.get("MAC_AUTOPILOT_READ_ONLY")
+os.environ["MAC_AUTOPILOT_READ_ONLY"] = "1"
+fake["by_number"] = {n: {"number": n, "title": f"row{n}", "state": "OPEN", "labels": {"nodes": [{"name": "focus"}]}}
+                     for n in (2678, 2932, 3002, 3003)}
+def collect_for(units):
+    fake["graphql_calls"] = 0
+    fake["graphql_numbers"] = []
+    fake["graphql_response"] = None
+    runtime = tempfile.mkdtemp()
+    result = F.collect(units, "example-owner/engine-fixture", "/missing/rulings.json", runtime, tempfile.mkdtemp(), lib)
+    return list(fake["graphql_numbers"]), result
+
+bad_row_calls, bad_row_result = collect_for([{"id": "3250-head-founder-reqs-graphql", "issue": 3250,
+                                               "title": "queue row, not issue", "stage": "merged", "labels": ["focus"]}])
+assert bad_row_calls == [], bad_row_calls
+assert 3250 not in {item["issue"] for item in bad_row_result["items"]}, bad_row_result
+queue_key_calls, queue_key_result = collect_for([{"id": "2740-zf-2678", "issue": 2740,
+                                                  "title": "issue-bound queue key", "stage": "merged", "labels": ["focus"]}])
+assert queue_key_calls == [[2678]], queue_key_calls
+assert 2678 in {item["issue"] for item in queue_key_result["items"]} and 2740 not in {item["issue"] for item in queue_key_result["items"]}, queue_key_result
+worker_key_calls, _ = collect_for([{"id": "zf-issue-n2932", "title": "issue-bound worker key",
+                                    "stage": "implement-pending", "labels": ["focus"]}])
+assert worker_key_calls == [[2932]], worker_key_calls
+owner_repo_ref_calls, owner_repo_ref_result = collect_for([{"id": "queue-alpha", "title": "example-owner/engine-fixture#3002",
+                                        "stage": "implement-pending", "labels": ["focus"]}])
+assert owner_repo_ref_calls == [[3002]] and 3002 in {item["issue"] for item in owner_repo_ref_result["items"]}, owner_repo_ref_result
+short_repo_ref_calls, _ = collect_for([{"id": "queue-beta", "result": "Tracks engine-fixture#3003",
+                                        "stage": "implement-pending", "labels": ["focus"]}])
+assert short_repo_ref_calls == [[3003]], short_repo_ref_calls
+ledger_history.release_acceptances = real_release_acceptances
+live_delivery.read_live_sha = real_read_live_sha
+release_retained.held_at = real_held_at
+if previous_read_only is None: os.environ.pop("MAC_AUTOPILOT_READ_ONLY", None)
+else: os.environ["MAC_AUTOPILOT_READ_ONLY"] = previous_read_only
+fake["graphql_calls"] = 0
+fake["graphql_numbers"] = []
+fake["search"] = [{"number": 1, "title": "last good row", "state": "OPEN", "labels": lab("focus")}]
+fake["graphql_response"] = {
+    "returncode": 1,
+    "stdout": '{"data":{"repository":{"i3250":null}},"errors":[{"type":"NOT_FOUND","path":["repository","i3250"],"locations":[{"line":1,"column":62}],"message":"Could not resolve to an Issue with the number of 3250."}]}',
+    "stderr": "gh: Could not resolve to an Issue with the number of 3250.\n",
+}
+error_cache = fresh_cache()
+import contextlib, io
+error_log = io.StringIO()
+with contextlib.redirect_stderr(error_log):
+    error_rows, error_truncated = F._fetch_issues("o/r", error_cache, needed={3250})
+assert [row["number"] for row in error_rows] == [1] and not error_truncated, error_rows
+assert len(error_log.getvalue().splitlines()) == 1 and "Could not resolve to an Issue with the number of 3250." in error_log.getvalue(), error_log.getvalue()
+assert json.load(open(error_cache))["not_found"] == {"o/r": [3250]}
+error_items = F.build([{"id": "issue-3250", "issue": 3250, "title": "missing issue unit", "stage": "merged", "labels": ["focus"]}], error_rows, [], [], now)["items"]
+assert {item["issue"] for item in error_items} == {1, 3250}, error_items
+os.utime(error_cache, (time.time() - 901, time.time() - 901))
+error_log = io.StringIO()
+with contextlib.redirect_stderr(error_log):
+    refreshed_rows, refreshed_truncated = F._fetch_issues("o/r", error_cache, needed={3250})
+assert [row["number"] for row in refreshed_rows] == [1] and not refreshed_truncated, refreshed_rows
+assert fake["graphql_calls"] == 1 and not error_log.getvalue(), (fake["graphql_calls"], error_log.getvalue())
 subprocess.run = real_run
 # Founder ruling 2026-11-07: this file must not grow a mail path back.
 source = open(os.path.join(sys.argv[1], "founder_reqs.py")).read()

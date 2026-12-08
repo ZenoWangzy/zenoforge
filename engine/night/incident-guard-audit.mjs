@@ -103,6 +103,116 @@ function shellWords(source) {
   return words;
 }
 
+function shellSourceWithoutCommentsAndHeredocs(source) {
+  const clean = source.split('');
+  const heredocs = [];
+  let quote = '';
+  let escaped = false;
+  let wordStart = true;
+  const blank = (start, end) => {
+    for (let index = start; index < end; index += 1) {
+      if (clean[index] !== '\n' && clean[index] !== '\r') clean[index] = ' ';
+    }
+  };
+  for (let index = 0; index < source.length;) {
+    const char = source[index];
+    if (escaped) {
+      escaped = false;
+      if (char === '\n') {
+        clean[index - 1] = ' ';
+        clean[index] = ' ';
+        wordStart = true;
+      } else {
+        wordStart = false;
+      }
+      index += 1;
+      continue;
+    }
+    if (char === '\\' && quote !== "'") {
+      escaped = true;
+      index += 1;
+      continue;
+    }
+    if (quote) {
+      if (char === quote) quote = '';
+      index += 1;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      wordStart = false;
+      index += 1;
+      continue;
+    }
+    if (char === '#' && wordStart) {
+      const end = source.indexOf('\n', index);
+      const commentEnd = end < 0 ? source.length : end;
+      blank(index, commentEnd);
+      index = commentEnd;
+      continue;
+    }
+    if (char === '<' && source[index - 1] !== '<' && source[index + 1] === '<' && source[index + 2] !== '<') {
+      let cursor = index + 2;
+      const stripTabs = source[cursor] === '-';
+      if (stripTabs) cursor += 1;
+      while (source[cursor] === ' ' || source[cursor] === '\t') cursor += 1;
+      let delimiter = '';
+      let delimiterQuote = '';
+      let delimiterEscaped = false;
+      for (; cursor < source.length; cursor += 1) {
+        const next = source[cursor];
+        if (delimiterEscaped) {
+          delimiter += next;
+          delimiterEscaped = false;
+          continue;
+        }
+        if (next === '\\' && delimiterQuote !== "'") {
+          delimiterEscaped = true;
+          continue;
+        }
+        if (delimiterQuote) {
+          if (next === delimiterQuote) delimiterQuote = '';
+          else delimiter += next;
+          continue;
+        }
+        if (next === "'" || next === '"') {
+          delimiterQuote = next;
+          continue;
+        }
+        if (/\s/.test(next) || '<>();|&'.includes(next)) break;
+        delimiter += next;
+      }
+      if (delimiter) heredocs.push({ delimiter, stripTabs });
+      wordStart = false;
+      index = cursor;
+      continue;
+    }
+    if (char === '\n' && heredocs.length) {
+      let cursor = index + 1;
+      for (const { delimiter, stripTabs } of heredocs) {
+        while (cursor < source.length) {
+          const end = source.indexOf('\n', cursor);
+          const lineEnd = end < 0 ? source.length : end;
+          const line = source.slice(cursor, lineEnd);
+          const compared = stripTabs ? line.replace(/^\t+/, '') : line;
+          const terminator = compared.endsWith('\r') ? compared.slice(0, -1) : compared;
+          blank(cursor, lineEnd);
+          cursor = end < 0 ? source.length : end + 1;
+          if (terminator === delimiter) break;
+        }
+      }
+      heredocs.length = 0;
+      index = cursor;
+      wordStart = true;
+      continue;
+    }
+    if (/\s/.test(char) || ';|&()'.includes(char)) wordStart = true;
+    else wordStart = false;
+    index += 1;
+  }
+  return clean.join('');
+}
+
 function fixedGrepArgs(args, repo) {
   const targets = [];
   let fixed = false;
@@ -205,6 +315,10 @@ function guardTargets(guard, repo) {
     const resolved = resolveRepoPath(raw, repo);
     if (resolved) targets.set(`file:${resolved.relative}`, { kind: 'file', target: resolved.relative, absolute: resolved.absolute });
   };
+  const addSymbol = ({ path: resolved, symbol }) => {
+    const key = `symbol:${resolved.relative}#${symbol}`;
+    targets.set(key, { kind: 'symbol', target: `${resolved.relative}#${symbol}`, absolute: resolved.absolute, symbol });
+  };
   for (const check of guard.machine_checks ?? []) {
     addFile(check.test_file);
     for (const command of [check.command, check.per_tick_command ?? []]) {
@@ -212,22 +326,14 @@ function guardTargets(guard, repo) {
       const script = shellScript(command, repo);
       const isDirectFileCheck = command[0] === 'test' || command[0] === '[' || command[0] === '[[';
       if (script !== null) {
-        // shortcut: skip conditional shell branches; add branch parsing if a live stale target hides there.
-        if (!/^\s*(?:if|case)\b/m.test(script)) {
-          for (const target of explicitFileChecks(script)) addFile(target);
-          for (const { path: resolved, symbol } of fixedGrepTargets(script, repo)) {
-            const key = `symbol:${resolved.relative}#${symbol}`;
-            targets.set(key, { kind: 'symbol', target: `${resolved.relative}#${symbol}`, absolute: resolved.absolute, symbol });
-          }
-        }
+        const source = shellSourceWithoutCommentsAndHeredocs(script);
+        for (const target of explicitFileChecks(source)) addFile(target);
+        for (const target of fixedGrepTargets(source, repo)) addSymbol(target);
       } else if (isDirectFileCheck) {
         for (const target of explicitFileChecks(command.join(' '))) addFile(target);
       }
       for (const target of executableFiles(command)) addFile(target);
-      for (const { path: resolved, symbol } of fixedGrepArgv(command, repo)) {
-        const key = `symbol:${resolved.relative}#${symbol}`;
-        targets.set(key, { kind: 'symbol', target: `${resolved.relative}#${symbol}`, absolute: resolved.absolute, symbol });
-      }
+      for (const target of fixedGrepArgv(command, repo)) addSymbol(target);
     }
   }
   return [...targets.values()];

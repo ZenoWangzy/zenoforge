@@ -109,6 +109,19 @@ test('changing an engine test selects the audit selection guard', () => {
   }
 });
 
+test('schema changes select the strict structured-output audit', () => {
+  const audit = 'engine/output-schemas-strict.test.mjs';
+  const tracked = new Set([audit]);
+  assert.ok(AUDIT_TESTS.get('engine/*.schema.json')?.includes(audit));
+  assert.ok(AUDIT_TESTS.get('engine/**/*.schema.json')?.includes(audit));
+  for (const path of [
+    'engine/root.schema.json',
+    'engine/prompts/advisor.schema.json',
+    'engine/mac-autopilot/supply-cut.schema.json',
+  ]) assert.ok(focusedTestPaths([path], tracked).includes(audit), `${path} did not select ${audit}`);
+  assert.ok(focusedTestPaths([audit], tracked).includes(audit), 'editing the audit did not select it');
+});
+
 test('tracked engine audit globs have focused selection rules', () => {
   const root = new URL('../', import.meta.url);
   const suites = execFileSync('git', ['ls-files', '-z', '--', 'engine/*.test.sh', 'engine/*.test.mjs', 'engine/*.test.py'], {
@@ -179,6 +192,12 @@ test('maps retro admission and skill evaluation inputs to their changed suites',
     ['engine/comms-format.sh', 'engine/night/maintainer-health-mail-output-contract.test.sh'],
     ['engine/rule-lane.sh', 'engine/rule-lane.test.sh'],
     ['engine/related-tests.d/retro-candidate-admission.json', 'engine/focused-test-paths.test.mjs'],
+    ['engine/related-tests.d/advisor-verdicts.json', 'engine/focused-test-paths.test.mjs'],
+    ['engine/prompts/advisor-verdicts.json', 'engine/advisor-plan.test.mjs'],
+    ['engine/prompts/advisor-verdicts.json', 'engine/advisor-plan-brief.test.sh'],
+    ['engine/advisor-core.sh', 'engine/advisor-plan-brief.test.sh'],
+    ['engine/advisor-plan.mjs', 'engine/advisor-plan.test.mjs'],
+    ['engine/related-tests.d/land-direct-main-push.json', 'engine/focused-test-paths.test.mjs'],
     ['engine/prompts/retro.md', 'engine/retro/retro.test.sh'],
     ['engine/prompts/retro.schema.json', 'engine/retro/retro.test.sh'],
   ];
@@ -495,6 +514,7 @@ test('maps direct-main files to tracked local tests', () => {
     ?? 'engine/systemd/cihost-build-capacity-reclaim.sh';
   assert.deepEqual(new Set(focusedTestPaths([
     'engine/land-direct-main.sh',
+    'engine/land-direct-main-push.sh',
     'engine/night/health-maintenance.sh',
     'engine/night/node-health-rules.sh',
     'engine/check-rulings.sh',
@@ -512,6 +532,7 @@ test('maps direct-main files to tracked local tests', () => {
     'docs/agents/branch-delivery-preflight.md',
   ], new Set([
     'engine/land-direct-main.test.sh',
+    'engine/land-merge-result-check.test.sh',
     'engine/lib.test.sh',
     'engine/night/night.test.sh',
     'engine/night/node-health-rules.test.sh',
@@ -526,6 +547,7 @@ test('maps direct-main files to tracked local tests', () => {
   ]))), new Set([
     'engine/check-rulings.test.sh',
     'engine/issue-pipeline.test.sh',
+    'engine/land-merge-result-check.test.sh',
     'engine/land-direct-main.test.sh',
     'engine/lib.test.sh',
     'engine/night/night.test.sh',
@@ -1465,7 +1487,6 @@ test('maps acceptance-criteria coverage and its worker contract to the self-chec
   );
 });
 
-// 2026-11-20: rows appended to the RELATED_TESTS literal and to docs/enforced-rules.md conflicted with every parallel land.
 test('the RELATED_TESTS literal does not grow: new rows go to engine/related-tests.d', () => {
   const source = readFileSync(new URL('./focused-test-paths.mjs', import.meta.url), 'utf8');
   const literal = source.slice(source.indexOf('export const RELATED_TESTS = '), source.indexOf('].map(([key, tests]) => [packPath(key), tests.map(packPath)])), packPath);'));

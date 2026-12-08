@@ -5,27 +5,44 @@ source "$MODEL_POLICY_TEST_REPO/tools/quick-land.sh"
 
 fail() { printf 'quick-land.test.sh: %s\n' "$*" >&2; exit 1; }
 
-# The pin target: an override table naming engine/over.sh, read from its origin/main.
 export AGENT_HOME="$test_env_root/home"
-target="$AGENT_HOME/checkout"
-mkdir -p "$target/.zenoforge/build"
-git init -q -b main "$target"
-printf '{"hook":".zenoforge/build/hook.sh"}\n' > "$target/.zenoforge/build.json"
-printf '# path\tbase\nover.sh\tabc\n' > "$target/.zenoforge/build/overrides.tsv"
-mkdir -p "$target/.zenoforge/build/pack/scripts/zenoforge-pack"
-printf 'queue = engine_root / "mac-autopilot/patched.sh"\n' > "$target/.zenoforge/build/pack/scripts/zenoforge-pack/patch-x.py"
-git -C "$target" add -A
-git -C "$target" -c user.name=t -c user.email=t@example.invalid commit -qm table
-git -C "$target" update-ref refs/remotes/origin/main HEAD
+live_artifact="$AGENT_HOME/engine-artifact"
+mkdir -p "$live_artifact/engine"
+ln -s "$live_artifact/engine" "$AGENT_HOME/engine-live"
+export PIN_GATE_CALLS="$test_env_root/pin-gate.calls"
+cat > "$live_artifact/engine/pin-build.sh" <<RUNNER
+#!/usr/bin/env bash
+set -euo pipefail
+case "\${1:-}" in
+  --artifact-build)
+    [[ \$# == 5 && \$4 == --out ]] || exit 2
+    printf 'build %s %s\\n' "\$2" "\$3" >> "$PIN_GATE_CALLS"
+    mkdir -p "\$5/\$3/engine"
+    printf 'engine_sha=%s\\n' "\$3" > "\$5/\$3/BUILD-INFO"
+    ;;
+  --artifact-check)
+    [[ \$# == 2 && -f \$2/BUILD-INFO && ! -e \$2/PACK-FILES && ! -e \$2/.zenoforge ]] || exit 3
+    printf 'check %s\\n' "\$2" >> "$PIN_GATE_CALLS"
+    ;;
+  --artifact-preflight)
+    [[ \$# == 2 && -f \$2/BUILD-INFO ]] || exit 4
+    printf 'preflight %s\\n' "\$2" >> "$PIN_GATE_CALLS"
+    ;;
+  *) exit 2 ;;
+esac
+RUNNER
+chmod +x "$live_artifact/engine/pin-build.sh"
 
 repo="$test_env_root/quick-land"
 mkdir -p "$repo/engine/prompts" "$repo/engine/eval" "$repo/tools"
+mkdir -p "$repo/.zenoforge"
 git init -q -b main "$repo"
 git -C "$repo" config user.name 'Quick Land Test'
 git -C "$repo" config user.email quick-land-test@example.invalid
 cp "$MODEL_POLICY_TEST_REPO/engine/eval/decision-stages.sh" "$repo/engine/eval/"
 printf '' > "$repo/tools/public-text-baseline.txt"
 printf 'fixture\n' > "$repo/doc.md"
+printf '{"build":"product"}\n' > "$repo/.zenoforge/build.json"
 printf 'exit "${STUB_RULE_RC:-0}"\n' > "$repo/engine/rule-lane.sh"
 printf '[[ -z ${STUB_SIZE_FAIL:-} ]] || { echo '\''REFUSAL found="tools/big.sh grew" alternative="split the file" documented_in=docs/enforced-rules.md'\''; exit 1; }\necho size-ratchet ok\n' > "$repo/tools/size-ratchet.sh"
 printf 'if (process.env.STUB_SUPPRESSION_FAIL) { console.log("FAIL engine/a.sh:1 @ts-ignore: fix the finding"); process.exit(1); }\nconsole.log("suppression-ratchet ok")\n' > "$repo/tools/suppression-ratchet.mjs"
@@ -98,9 +115,27 @@ QUICK_LAND_FOCUSED='printf %s\n engine/a.test.sh engine/mac-autopilot/scheduler-
 QUICK_LAND_FOCUSED=false
 [[ "$(quick_land_commit_refusal 'bash engine/a.test.sh')" == 'focused-test-paths failed'* ]] || fail 'a failing focused selection was not a refusal'
 QUICK_LAND_FOCUSED=true # the fixture repos below have no focused-test-paths.mjs: select nothing
-[[ "$(quick_land_override_hit engine/over.sh)" == engine/over.sh ]] || fail 'the override table no longer names engine/over.sh, so no pin dry run would run'
-[[ "$(quick_land_override_hit engine/mac-autopilot/patched.sh)" == engine/mac-autopilot/patched.sh ]] || fail 'a file a VectA pack patch rewrites got no pin dry run (11-19 PIN-STALL)'
-[[ -z "$(quick_land_override_hit engine/mac-autopilot/other.sh)" ]] || fail 'a file no pack patch names was sent to the pin dry run'
+land_engine_pin_sensitive_path engine/over.sh || fail 'engine code did not select the artifact preflight'
+land_engine_pin_sensitive_path .agents/skills/implement/SKILL.md || fail 'bundled engine skills did not select the artifact preflight'
+land_engine_pin_sensitive_path tools/pin-vecta.sh || fail 'pin tool changes did not select the artifact preflight'
+land_engine_pin_sensitive_path tools/auto-pin.sh || fail 'auto-pin changes did not select the artifact preflight'
+if land_engine_pin_sensitive_path .zenoforge/build.json; then fail 'product config selected the engine artifact preflight'; fi
+git switch -q -c engine-artifact-preflight origin/main
+mkdir -p engine
+printf 'engine change\n' > engine/runtime.sh
+git add engine/runtime.sh
+git commit -qm 'fixture engine change'
+: > "$PIN_GATE_CALLS"
+output="$(quick_land_engine_artifact_preflight origin/main HEAD 2>&1)" || fail "engine artifact preflight refused: $output"
+[[ "$output" == *"selected sha=$(git rev-parse HEAD) passed"* ]] || fail 'quick-land artifact gate omitted the selected SHA'
+[[ "$(wc -l < "$PIN_GATE_CALLS")" == 3 ]] || fail 'quick-land did not run artifact build, check, and preflight'
+git switch -q -c product-config-preflight origin/main
+printf '{"build":"product-only"}\n' > .zenoforge/build.json
+git add .zenoforge/build.json
+git commit -qm 'fixture product config change'
+: > "$PIN_GATE_CALLS"
+output="$(quick_land_engine_artifact_preflight origin/main HEAD 2>&1)" || fail "product config selection failed: $output"
+[[ -z "$output" && ! -s "$PIN_GATE_CALLS" ]] || fail 'quick-land invoked the engine artifact gate for product config'
 reset_fixture
 
 printf 'x\n' > engine/other.sh
@@ -244,8 +279,7 @@ land 1 --test "bash $test_env_root/move-main.sh run.sh" --prior-art "$pa" 'same 
 [[ "$(git log -1 --format=%s origin/main)" == 'move run.sh' ]] || fail 'main moved on the same file: the change landed anyway'
 git branch --list 'quick/*' | grep -q . || fail 'the refused replay did not keep its branch'
 reset_fixture
-# A suite this land ran changed on main: that suite runs again on the replayed tree (2026-11-20: 985 and the paused-tick
-# fix each lost 20-40 min runs to suite-only overlap); red refuses, green lands.
+# A suite this land ran changed on main: that suite runs again on the replayed tree; red refuses, green lands.
 printf 'echo stale suite\n' > run.sh
 land 1 --test "bash $test_env_root/move-main.sh engine/old.test.sh" --test 'bash engine/old.test.sh' --prior-art "$pa" 'ran suite moved'
 [[ "$(git log -1 --format=%s origin/main)" == 'move engine/old.test.sh' ]] || fail 'main moved a suite red: the change landed without a green rerun'
@@ -256,6 +290,14 @@ land 0 --test "bash $test_env_root/comment-main.sh" --test 'bash engine/ok.test.
 [[ "$(git log -1 --format=%s origin/main)" == 'ran suite moved green' && "$(git log -1 --format=%s origin/main~1)" == 'comment engine/ok.test.sh' ]] \
   || fail 'main moved a suite this land ran and the rerun was green: the change did not land on top'
 [[ "$(cut -f2 "$(git rev-parse --git-common-dir)/zf-test-receipts/$(origin_main)" | tail -1)" == 'bash engine/ok.test.sh' ]] || fail 'the moved suite did not run again at the replayed head'
+reset_fixture
+
+: > "$PIN_GATE_CALLS"
+printf 'engine replay\n' > engine/runtime.sh
+land 0 --test "bash $test_env_root/move-main.sh unrelated.md" --prior-art "$pa" 'gates replayed engine head'
+[[ "$(awk '$1 == "build" { print $3 }' "$PIN_GATE_CALLS" | sort -u | wc -l)" == 2 ]] \
+  || fail 'quick-land did not rerun the engine artifact gate for the replayed head'
+[[ "$(wc -l < "$PIN_GATE_CALLS")" == 6 ]] || fail 'quick-land did not build, check, and preflight both engine candidate SHAs'
 reset_fixture
 
 echo 'quick-land.test.sh: PASS'

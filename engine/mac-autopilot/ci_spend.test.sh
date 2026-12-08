@@ -18,7 +18,10 @@ cat > "$a/fixture.json" <<JSON
  $(run 3 CI pull_request agent/b "$B1" 10:00 "feat: b"),
  $(run 4 CI pull_request agent/b "$B2" 11:00 "fix: b"),
  $(run 5 CI workflow_dispatch main "$A2" 11:30 "[skip ci] fix(agent): x"),
- $(run 6 CI push main "$B2" 11:40 "feat: merged")],
+ $(run 6 CI push main "$B2" 11:40 "feat: merged"),
+ {"id":7,"name":"public-text","event":"pull_request","head_branch":"agent/issue-3012",
+  "head_sha":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","status":"completed","conclusion":"startup_failure",
+  "run_attempt":1,"created_at":"2026-10-21T11:50:00Z","pull_requests":[{"number":3012}]}],
  "prs":[
   {"number":2,"additions":900,"deletions":200,"files":[
    {"path":"tests/parser.py","additions":300},
@@ -34,6 +37,16 @@ cat > "$a/fixture.json" <<JSON
   "5":[$(job success 32)],
   "6":[$(job success 40)]}}
 JSON
+python3 - "$a/fixture.json" <<'FILES'
+import json, sys
+path = sys.argv[1]
+fixture = json.load(open(path))
+files = [{"path":f"src/product-{i}.py", "additions":6} for i in range(100)]
+files.append({"path":"tests/test-late.py", "additions":300})
+fixture["prs"].append({"number":4, "additions":900, "deletions":0, "files":files})
+with open(path, "w") as stream:
+    json.dump(fixture, stream)
+FILES
 out="$(python3 "$script_dir/ci_spend.py" --runtime "$a" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$a/fixture.json")"
 # 总计 10+25+8+12+32+40=127（无 runner 的排队取消不计）；浪费：run1 被取代且未获批 10、run2 取消 5、run5 非产品 Postsubmit 32；
 # run3 被取代但获批过（B1），不算浪费。
@@ -41,13 +54,16 @@ got="$(jq -c '[.total_min, .waste_min, .by_reason.superseded_unapproved, .by_rea
 [[ "$got" == '[127,47,10,5,32]' ]] || fail "classification wrong: $got ($out)"
 [[ "$(jq -r .waste_pct "$a/ci-spend.json")" == 37.0 ]] || fail "waste share wrong: $(jq -r .waste_pct "$a/ci-spend.json")"
 jq -e '.pr_failed_cancelled_pct > 23.6 and .pr_failed_cancelled_pct < 23.7' "$a/ci-spend.json" >/dev/null || fail "failed and cancelled PR runner share wrong: $(jq -r .pr_failed_cancelled_pct "$a/ci-spend.json")"
+grep -Fq 'PR-WORKFLOW-STARTUP-FAILURE reader=ci_spend.py run=7 attempt=1 event=pull_request workflow=public-text PRs=3012 head=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' "$a/alerts/node-health.md" \
+  || fail 'PR startup_failure alert did not name its reader and run'
 grep -Fxq '  success main CI 72min' <<<"$out" && grep -Fxq '  cancelled agent/a CI 5min' <<<"$out" || fail "breakdown rows wrong: $out"
 # 已完成 run 的 job 分钟进缓存，下一次采样不再取
 jq -e 'has("1") and has("6")' "$a/ci-spend-cache.json" >/dev/null || fail 'completed runs not cached'
 jq '.jobs = {}' "$a/fixture.json" > "$a/fixture2.json"
 python3 "$script_dir/ci_spend.py" --runtime "$a" --hours 5 --now 2026-10-21T12:00:00Z --fixture "$a/fixture2.json" >/dev/null
 [[ "$(jq -r .total_min "$a/ci-spend.json")" == 127 ]] || fail 'cached job minutes not reused'
-jq -e '.lines == {"2":1100,"3":900} and .nontest_added == {"2":300,"3":900}' "$a/pr-sizes.json" >/dev/null \
+[[ "$(grep -c 'PR-WORKFLOW-STARTUP-FAILURE reader=ci_spend.py run=7 attempt=1' "$a/alerts/node-health.md")" == 1 ]] || fail 'startup_failure alert was duplicated for the same run attempt'
+jq -e '.lines == {"2":1100,"3":900,"4":900} and .nontest_added == {"2":300,"3":900,"4":600}' "$a/pr-sizes.json" >/dev/null \
   || fail "fixture PR sizes or non-test additions wrong: $(cat "$a/pr-sizes.json" 2>/dev/null)"
 python3 - "$script_dir" <<'CHECK' || fail 'test-path classification changed'
 import sys
@@ -83,18 +99,20 @@ cat > "$a/units.json" <<'JSON'
  {"id":"pr-204","pr":204,"stage":"merged","history":[{"stage":"merged","at":"2026-08-01T12:00:00Z"}]}
 ]}
 JSON
-echo '{"lines":{"201":400},"states":{"201":"MERGED"}}' > "$a/pr-sizes.json"
+echo '{"lines":{"201":400,"203":500},"states":{"201":"MERGED","203":"MERGED"},"nontest_added":{"201":999,"203":999}}' > "$a/pr-sizes.json"
 python3 - "$a/pr-data.json" <<'DATA'
 import json, sys
-nodes = [{"path":f"tests/test-{i}.py", "additions":6} for i in range(100)]
+nodes = [{"path":f"src/product-{i}.py", "additions":6} for i in range(100)]
 json.dump({
     "201":{"additions":400,"deletions":0,"state":"MERGED",
-          "files":{"totalCount":1,"nodes":[{"path":"src/old.py","additions":400}]}},
+          "files":{"totalCount":1,"nodes":[{"path":"src/old.py","additions":400}],"pageInfo":{"hasNextPage":False,"endCursor":None}}},
     "202":{"additions":900,"deletions":0,"state":"OPEN",
-          "files":{"totalCount":101,"nodes":nodes}},
+          "files":{"totalCount":101,"nodes":nodes,"pageInfo":{"hasNextPage":True,"endCursor":"files-page-1"}},
+          "nextPages":{"files-page-1":{"totalCount":101,"nodes":[{"path":"tests/test-late.py","additions":300}],
+                                         "pageInfo":{"hasNextPage":False,"endCursor":None}}}},
     "203":{"additions":200,"deletions":300,"state":"MERGED",
           "files":{"totalCount":2,"nodes":[{"path":"src/a.py","additions":120},
-                                                {"path":"src/b.py","additions":80}]}},
+                                                {"path":"src/b.py","additions":80}],"pageInfo":{"hasNextPage":False,"endCursor":None}}},
 }, open(sys.argv[1], "w"))
 DATA
 cat > "$a/gh-real" <<'PY'
@@ -115,7 +133,9 @@ if args[:3] == ["api", "--paginate", "--slurp"]:
     else:
         print(json.dumps([{"workflow_runs": []}]))
 elif args[:2] == ["api", "graphql"]:
-    numbers = re.findall(r"p(\d+):pullRequest\(number:\d+\)", " ".join(args))
+    query = " ".join(args)
+    numbers = re.findall(r"p(\d+):pullRequest\(number:\d+\)", query)
+    cursors = dict(re.findall(r'p(\d+):pullRequest\(number:\d+\)\s*\{[^{}]*?files\(first:100,after:"([^"]+)"\)', query))
     with (root / "queries.log").open("a") as out:
         out.write(",".join(numbers) + "\n")
     with (root / "fields.log").open("a") as out:
@@ -123,7 +143,22 @@ elif args[:2] == ["api", "graphql"]:
     if (root / "query-failed").exists():
         sys.exit(1)
     data = json.loads((root / "pr-data.json").read_text())
-    print(json.dumps({"data": {"repository": {"p" + n: data.get(n) for n in numbers}}}))
+    result = {}
+    for n in numbers:
+        pr = data.get(n)
+        if isinstance(pr, dict):
+            pr = dict(pr)
+            pages = pr.pop("nextPages", {})
+            if n in cursors:
+                page = pages.get(cursors[n])
+                if (root / "incomplete-page").exists() and n == "202":
+                    page = {"totalCount":101,"nodes":[],"pageInfo":{"hasNextPage":False,"endCursor":None}}
+                if page is not None:
+                    pr["files"] = page
+            result["p" + n] = pr
+        else:
+            result["p" + n] = pr
+    print(json.dumps({"data": {"repository": result}}))
 else:
     print("[]")
 PY
@@ -131,13 +166,17 @@ chmod +x "$a/gh-real"
 export SIZE_TEST_ROOT="$a" ZF_GH_REAL_CLI="$a/gh-real"
 export PATH="$script_dir/../gh-shim:$PATH"
 python3 "$script_dir/ci_spend.py" --runtime "$a" --hours 5 --now 2026-10-21T12:00:00Z >/dev/null
-jq -e '.lines == {"201":400,"202":900,"203":500} and .states == {"201":"MERGED","202":"OPEN","203":"MERGED"} and .nontest_added == {"201":400,"202":300,"203":200}' "$a/pr-sizes.json" >/dev/null \
+jq -e '.nontest_added_version == 2 and .lines == {"201":400,"202":900,"203":500} and .states == {"201":"MERGED","202":"OPEN","203":"MERGED"} and .nontest_added == {"201":400,"202":600,"203":200}' "$a/pr-sizes.json" >/dev/null \
   || fail 'ledger PR batch omitted sizes, non-test additions, or the undated active PR'
-[[ "$(cat "$a/queries.log")" == '201,202,203' ]] || fail 'old cache migration or closed-PR reuse is wrong'
+[[ "$(head -1 "$a/queries.log")" == '201,202,203' && "$(tail -1 "$a/queries.log")" == '202' ]] || fail 'old cache migration, closed-PR reuse, or file pagination is wrong'
 grep -q 'files(first:100)' "$a/fields.log" || fail 'GitHub query omitted the first 100 changed files'
+touch "$a/incomplete-page"
+python3 "$script_dir/ci_spend.py" --runtime "$a" --hours 5 --now 2026-10-21T12:15:00Z >/dev/null
+jq -e '.lines["202"] == 900 and (.nontest_added | has("202") | not)' "$a/pr-sizes.json" >/dev/null \
+  || fail 'an incomplete file page reported an exact partial count'
 cat > "$a/pr-data.json" <<'JSON'
-{"202":{"additions":50,"deletions":50,"state":"OPEN","files":{"totalCount":1,"nodes":[{"path":"src/new.py","additions":50}]}},
- "203":{"additions":999,"deletions":999,"state":"MERGED","files":{"totalCount":1,"nodes":[{"path":"src/old.py","additions":999}]}}}
+{"202":{"additions":50,"deletions":50,"state":"OPEN","files":{"totalCount":1,"nodes":[{"path":"src/new.py","additions":50}],"pageInfo":{"hasNextPage":false,"endCursor":null}}},
+ "203":{"additions":999,"deletions":999,"state":"MERGED","files":{"totalCount":1,"nodes":[{"path":"src/old.py","additions":999}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}
 JSON
 python3 "$script_dir/ci_spend.py" --runtime "$a" --hours 5 --now 2026-10-21T12:30:00Z >/dev/null
 jq -e '.lines == {"201":400,"202":100,"203":500} and .nontest_added == {"201":400,"202":50,"203":200}' "$a/pr-sizes.json" >/dev/null \

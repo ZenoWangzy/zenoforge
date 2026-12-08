@@ -10,25 +10,46 @@ cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 if [[ "$1 $2" == 'pr list' ]]; then
   [[ ${PR_FAIL:-0} != 1 ]] || exit 1
-  [[ ! -f $PR_FIXTURE ]] || cat "$PR_FIXTURE"
+  is_head_lookup=0
+  for arg in "$@"; do [[ $arg != --head ]] || is_head_lookup=1; done
+  if ((is_head_lookup)); then
+    [[ ! -f $PR_FIXTURE ]] || cat "$PR_FIXTURE"
+  elif [[ -f $PR_CLAIM_FIXTURE ]]; then
+    cat "$PR_CLAIM_FIXTURE"
+  fi
   exit 0
 fi
 if [[ "$1 $2" == 'pr create' ]]; then
-  title='' base='' head='' body=''
+  title='' base='' head='' body_file=''
   while (($#)); do
     case $1 in
       --title) title=$2; shift 2 ;;
       --base) base=$2; shift 2 ;;
       --head) head=$2; shift 2 ;;
-      --body) body=$2; shift 2 ;;
+      --body-file) body_file=$2; shift 2 ;;
       *) shift ;;
     esac
   done
   number=77
+  body=$(<"$body_file")
   jq -cn --arg number "$number" --arg title "$title" --arg base "$base" --arg head "$head" --arg body "$body" \
     '{number:$number,title:$title,base:$base,head:$head,body:$body}' > "$PR_CREATED"
   printf '%s\n' "$number" > "$PR_FIXTURE"
+  jq -cn --argjson number "$number" --arg head "$head" '[{number:$number,headRefName:$head}]' > "$PR_CLAIM_FIXTURE"
   printf 'https://github.com/test/zenoforge/pull/%s\n' "$number"
+  exit 0
+fi
+if [[ "$1 $2" == 'run view' ]]; then
+  run_id=$3 want_json=0
+  for arg in "$@"; do [[ $arg != --json ]] || want_json=1; done
+  if ((want_json)); then
+    jobs='[{"name":"engine-tests / fixture","conclusion":"failure"}]'
+    [[ ${MISSING_FAILURE_DETAILS:-0} != 1 ]] || jobs='[]'
+    jq -cn --arg url "$FAILURE_RUN_URL" --arg sha "$FAILURE_SHA" --arg check "$FAILURE_WORKFLOW" --argjson jobs "$jobs" \
+      '{url:$url,headSha:$sha,conclusion:"failure",name:$check,jobs:$jobs}'
+  elif [[ -f $RUN_LOGS/$run_id ]]; then
+    cat "$RUN_LOGS/$run_id"
+  fi
   exit 0
 fi
 exit 1
@@ -45,8 +66,9 @@ case_dir() {
   engine=$d/engine bare=$d/engine-origin.git
   export ZF_AUTO_PIN_HOME=$d/home ZF_MAIN_RED_REVERT_HOME=$d/home ZF_ALERTS_FILE=$d/alerts
   export ZF_STATE_HOME=$d/state AGENT_HOME=$d/agent
-  export CANDIDATE_CALLS=$d/candidate-calls PR_FIXTURE=$d/pr PR_CREATED=$d/pr-created.json PR_FAIL=0 FAIL_SHA='' FAIL_RC=1
-  mkdir -p "$ZF_AUTO_PIN_HOME" "$ZF_STATE_HOME" "$engine/tools" "$engine/engine"
+  export CANDIDATE_CALLS=$d/candidate-calls PR_FIXTURE=$d/pr PR_CLAIM_FIXTURE=$d/pr-claim.json PR_CREATED=$d/pr-created.json PR_FAIL=0 FAIL_SHA='' FAIL_RC=1
+  mkdir -p "$ZF_AUTO_PIN_HOME" "$ZF_STATE_HOME" "$engine/tools" "$engine/engine" "$d/run-logs"
+  export RUN_LOGS=$d/run-logs
   : > "$CANDIDATE_CALLS"
   cp "$repo/tools/main-red-revert.sh" "$engine/tools/main-red-revert.sh"
   cp -R "$repo/engine/lib.d" "$engine/engine/lib.d"
@@ -81,10 +103,23 @@ put() {
   git -C "$engine" rev-parse HEAD
 }
 run_triage() {
+  local workflow=${2:-engine-tests}
   printf '%s\n' "$g" > "$ZF_STATE_HOME/engine-pin"
+  printf 'PIN-ON-RED sha=%s workflow=%s run=https://github.com/test/zenoforge/actions/runs/701 incident=zf_main_ci_scan\n' "$h" "$workflow" >> "$log"
+  if [[ ${MISSING_FAILURE_DETAILS:-0} == 1 ]]; then
+    rm -f "$RUN_LOGS/701"
+  else
+    if [[ $workflow == cli-tests ]]; then
+      printf 'FAIL tools/cli.test.sh rc=1\n' > "$RUN_LOGS/701"
+    else
+      printf 'FAIL engine/mac-autopilot/main-red-bisect.test.sh rc=1\n' > "$RUN_LOGS/701"
+    fi
+  fi
+  export FAILURE_SHA=$h FAILURE_RUN_ID=701 FAILURE_WORKFLOW=$workflow FAILURE_RUN_URL=https://github.com/test/zenoforge/actions/runs/701
   bash "$script" "$engine" "$h" "$log" "${1:-1}" > "$tmp/out" 2>&1 || :
 }
 alert_has() { [[ -f $ZF_ALERTS_FILE ]] && grep -q " $1 " "$ZF_ALERTS_FILE"; }
+alert_count_is() { [[ $(wc -l < "$ZF_ALERTS_FILE") -eq $1 ]]; }
 head_is() { [[ $(git -C "$bare" rev-parse main) == "$1" ]]; }
 revert_ref() { git -C "$bare" for-each-ref --format='%(refname:short)' 'refs/heads/agent/main-red-revert-*' | head -1; }
 revert_pr_is_open() {
@@ -93,6 +128,25 @@ revert_pr_is_open() {
 
 case_dir single
 h=$(put base bad 'break pin')
+export MISSING_FAILURE_DETAILS=1
+run_triage
+head_is "$h" || fail 'candidate was reverted without a failed job or suite'
+[[ -z $(revert_ref) ]] || fail 'revert branch was pushed without a failed job or suite'
+[[ ! -e "$log.pin-fail-triaged" ]] || fail 'unavailable failure context left the triage marker set'
+grep -Fq 'failed check details unavailable for engine-tests run 701; no revert' "$tmp/out" \
+  || fail 'missing failure context was not reported'
+unset MISSING_FAILURE_DETAILS
+cat >"$engine/tools/main-red-revert.sh" <<'REVERT'
+#!/usr/bin/env bash
+printf 'MAIN-RED-FAILURE-CONTEXT\t%s\t%s\t%s\n' "$FAILURE_WORKFLOW" "$FAILURE_RUN_URL" 'engine-tests / fixture'
+exit 1
+REVERT
+run_triage
+grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actions/runs/701; failed job/suite engine-tests / fixture' "$ZF_ALERTS_FILE" \
+  || fail 'fallback alert omitted context verified by main-red'
+head_is "$h" || fail 'fallback after validation reverted the candidate'
+cp "$repo/tools/main-red-revert.sh" "$engine/tools/main-red-revert.sh"
+rm -f "$log.pin-fail-triaged"
 run_triage
 alert_has PIN-FAIL-AUTO-REVERT || { cat "$tmp/out" >&2; fail 'single engine failure was not reverted'; }
 head_is "$h" || fail 'single candidate was reverted directly on main'
@@ -100,8 +154,33 @@ head_is "$h" || fail 'single candidate was reverted directly on main'
 git -C "$bare" log -1 --format=%B "$(revert_ref)" | grep -q "$g" || fail 'revert message omitted pinned commit'
 revert_pr_is_open || fail 'single candidate revert PR was not opened against main'
 grep -Fq "head=$h pinned=$g" "$ZF_ALERTS_FILE" || fail 'revert alert omitted full failed and active SHAs'
+grep -Fq 'failed check engine-tests; run https://github.com/test/zenoforge/actions/runs/701; failed job/suite engine/mac-autopilot/main-red-bisect.test.sh' "$ZF_ALERTS_FILE" \
+  || fail 'revert alert omitted the verified failure context'
 [[ ! -e $PRODUCT_CHECK_CALLS ]] || fail 'pin triage ran a product integration check'
 [[ ! -e "$AGENT_HOME/checkout" ]] || fail 'pin triage created a target checkout'
+
+case_dir cli_workflow
+h=$(put base bad 'break CLI tests')
+run_triage 1 cli-tests
+alert_has PIN-FAIL-AUTO-REVERT || fail 'CLI workflow failure was not attributed'
+grep -Fq 'failed check cli-tests; run https://github.com/test/zenoforge/actions/runs/701; failed job/suite tools/cli.test.sh' "$ZF_ALERTS_FILE" \
+  || fail 'pin triage did not preserve CLI workflow context'
+jq -e --arg url 'https://github.com/test/zenoforge/actions/runs/701' --arg suite 'tools/cli.test.sh' \
+  '.body | contains($url) and contains($suite) and contains("Failed check: cli-tests")' "$PR_CREATED" >/dev/null \
+  || fail 'CLI failure context was not recorded in the revert PR body'
+
+case_dir no_marker
+h=$(put base bad 'break pin')
+for attempt in 1 2; do
+  bash "$script" "$engine" "$h" "$log" 1 > "$tmp/no-marker-$attempt" 2>&1 || fail 'missing marker was not deferred'
+  grep -Fq "PIN-FAIL-REVERT-DEFERRED sha=$h reason=no-matching-failed-check-run" "$tmp/no-marker-$attempt" \
+    || fail 'missing marker deferral was not reported to stdout'
+  if ((attempt == 1)); then
+    alert_has PIN-FAIL-REVERT-DEFERRED || fail 'missing marker deferral did not alert'
+  else
+    alert_count_is 1 || fail 'missing marker deferral alert repeated without a state change'
+  fi
+done
 
 case_dir override
 h=$(put base bad 'break override')
@@ -206,7 +285,7 @@ head_is "$h" || fail 'already reverted candidate was reverted again'
 
 case_dir pr
 h=$(put base bad 'break pin')
-echo 42 > "$PR_FIXTURE"
+jq -cn --argjson number 42 --arg head 'agent/fix-42' '[{number:$number,headRefName:$head}]' > "$PR_CLAIM_FIXTURE"
 run_triage
 alert_has PIN-FAIL-FIX-IN-PROGRESS || fail 'open PR did not hold revert'
 head_is "$h" || fail 'open PR still allowed a revert'

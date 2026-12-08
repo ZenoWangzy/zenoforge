@@ -2,29 +2,41 @@
 # Ruling zenoforge_direct_live_2026_11_12: an ordinary engine change goes from edit to main in one command, no PR.
 # Run it in a clone sitting on origin/main with the edit uncommitted:
 #   bash tools/quick-land.sh [--test '<cmd>']... [--prior-art '<URL or: no external prior art: reason>'] '<commit subject>' ['<commit trailer>']
-# Code needs --prior-art (written into the commit message as a `## prior-art` section; ruling
-# zenoforge-limited-allow-research-first-2026-11-05) and at least one --test; each runs through tools/test-receipt.sh at the committed HEAD, and one red stops the
-# landing with the branch kept. Founder 2026-11-19 ("改动都直接上线，立刻生效"): a gate file lands here with its own suite
-# (--test 'bash engine/merge-pr-helper.test.sh'); a VectA-overridden file lands after a pin-vecta dry run passes. Rule files still go through a PR.
 # shortcut: a --test is one plain command split on spaces (no shell operators); wrap pipes in a script.
 # shortcut: merge-pr.sh's static scans, scheduler prelude, review-family and revert checks do not run here; pass them as --test.
 # CI runs on the push to main (a red main opens an incident) and zf-auto-pin publishes the merged SHA.
 set -euo pipefail
 
 QUICK_LAND_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-source "$QUICK_LAND_DIR/merge-pr.sh" # MERGE_PR_GATE_RE
+source "$QUICK_LAND_DIR/merge-pr.sh"
+land_script_dir="$QUICK_LAND_DIR/../engine"
+source "$land_script_dir/land-direct-main-policy.sh"
 
-# The pin merges these engine files into the target's pack copy (tools/pin-vecta.sh); prints the first one the staged paths touch.
-quick_land_override_hit() { # <staged engine paths>
-  local home target hook table
+quick_land_engine_artifact_preflight() {
+  local base="$1" head_ref="$2" scope repo head_sha home live_engine_link live_artifact output
+  if land_engine_pin_sensitive_range "$PWD" "$base" "$head_ref"; then
+    scope=0
+  else
+    scope=$?
+  fi
+  case "$scope" in
+    0) ;;
+    1) return 0 ;;
+    *) printf 'quick-land: could not select engine artifact paths for %s\n' "$head_ref" >&2; return 1 ;;
+  esac
+  repo="$(git rev-parse --show-toplevel)" || { echo 'quick-land: cannot determine engine repository'; return 1; }
+  head_sha="$(git -C "$repo" rev-parse --verify "$head_ref^{commit}")" || { echo "quick-land: cannot resolve candidate SHA $head_ref"; return 1; }
   home="${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}"
-  target="$home/checkout"
-  git -C "$target" fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null || true
-  hook="$(git -C "$target" show origin/main:.zenoforge/build.json 2>/dev/null | jq -er '.hook | select(type == "string" and length > 0)')" \
-    || { echo "cannot read the override table from $target"; return 0; }
-  table="$(git -C "$target" show "origin/main:$(dirname -- "$hook")/overrides.tsv" 2>/dev/null)" || table="" # no table: nothing is overridden
-  # 11-19: 00fabfb changed a file a pack patch-*.py rewrites and stalled every pin for 25 min; those files get the dry run too.
-  grep -xFf <({ awk -F'\t' '$1 != "" && $1 !~ /^#/ { print "engine/" $1 }' <<<"$table"; git -C "$target" grep -hoE '"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+"' origin/main -- '.zenoforge/build/pack/scripts/zenoforge-pack/patch-*.py' 2>/dev/null | tr -d '"' | sed 's#^#engine/#'; }) <<<"$1" | head -1 || true
+  live_engine_link="${ZF_ENGINE_LIVE:-$home/engine-live}"
+  if ! live_artifact="$(land_engine_live_artifact "$live_engine_link")"; then
+    printf 'quick-land: selected sha=%s refused: live engine artifact is unavailable\n' "$head_sha" >&2
+    return 1
+  fi
+  if ! output="$(bash "$QUICK_LAND_DIR/zf-pin-dry.sh" "$repo" "$head_sha" "$live_artifact" 2>&1)"; then
+    printf '%s\n' "$output" >&2
+    return 1
+  fi
+  printf '%s\n' "$output" >&2
 }
 
 # Main moves while the suites run (2026-11-20: four runs of about 20 min each were lost to commits on other files).
@@ -44,6 +56,7 @@ quick_land_push() { # <the --test commands>; a rejected push replays onto the mo
     [[ -z "$(comm -12 <(git diff --name-only "$base" HEAD | sort -u) <(printf '%s\n' "$theirs"))" ]] || return 1
     git rebase -q origin/main 2>/dev/null || { git rebase --abort 2>/dev/null; return 1; }
     quick_land_public_text_check origin/main HEAD || return 1
+    quick_land_engine_artifact_preflight origin/main HEAD || return 1
     rerun=()
     for cmd in "$@"; do
       for word in $cmd; do [[ $word == *.test.* ]] && grep -qxF -- "$word" <<<"$theirs" && { rerun+=("$cmd"); break; }; done
@@ -99,12 +112,8 @@ quick_land_commit_refusal() { # [test commands]
   out="$(land_prompt_byte_budget_check "$PWD" origin/main HEAD 2>&1)" || { echo "$out"; return 0; }
   [[ -f engine/rule-lane.sh ]] || { echo 'engine/rule-lane.sh is missing'; return 0; }
   bash engine/rule-lane.sh origin/main HEAD >/dev/null 2>&1 || { echo 'rule-lane refused the change'; return 0; }
-  local hit log="${TMPDIR:-/tmp}/quick-land-pin-$(git rev-parse --short HEAD).log"
-  hit="$(quick_land_override_hit "$(git diff --name-only origin/main HEAD | grep '^engine/' || true)")"
-  if [[ -n "$hit" ]]; then # the pin merges this file into the VectA pack copy: prove the pin still builds and passes before main moves
-    ZF_LOCAL_CLONE="$PWD" bash tools/pin-vecta.sh "$(git rev-parse HEAD)" "${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}/checkout" >"$log" 2>&1 \
-      || { echo "pin dry run failed for VectA override file $hit (log $log)"; return 0; }
-  fi
+  out="$(quick_land_engine_artifact_preflight origin/main HEAD 2>&1)" || { echo "$out"; return 0; }
+  [[ -z "$out" ]] || printf '%s\n' "$out" >&2
   # Main CI checks every engine *.test.sh for the bootstrap before any suite runs; the focused suites do not
   # (2026-11-20: a new test file without it turned main red for 46 minutes).
   local -a suites; mapfile -t suites < <(git diff --name-only --diff-filter=AM origin/main HEAD -- ':(glob)engine/**/*.test.sh')

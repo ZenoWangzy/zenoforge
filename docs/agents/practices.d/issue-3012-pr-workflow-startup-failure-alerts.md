@@ -1,0 +1,1 @@
+| Each PR workflow run with conclusion `startup_failure` emits one alert per run attempt naming `ci_spend.py`, the event, workflow, associated PRs, and head SHA. | test: `engine/mac-autopilot/ci_spend.test.sh` | [issue #3012](https://github.com/ZenoWangzy/zenoforge/issues/3012); [register row](../../enforced-rules.md#rule-n3012-pr-workflow-startup-failure-alerts) |

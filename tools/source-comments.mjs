@@ -6,7 +6,7 @@ import { extname, join } from 'node:path';
 const kinds = { '.sh': 'sh', '.bash': 'sh', '.mjs': 'ts', '.cjs': 'ts', '.js': 'ts', '.ts': 'ts', '.py': 'py' };
 const missingHelp = {
   shfmt: 'shfmt is not installed (needed for .sh files): download the static release binary from https://github.com/mvdan/sh/releases to ~/.local/bin/shfmt and chmod +x it',
-  typescript: 'typescript is not installed (needed for .js/.ts/.mjs/.cjs files): run npm install -g typescript',
+  typescript: 'typescript is not installed (needed for .js/.ts/.mjs/.cjs files): run npm ci to install the repository TypeScript dependency',
   python3: 'python3 is not installed (needed for .py files)',
 };
 let shfmtBin = 'shfmt';
@@ -138,6 +138,14 @@ export function sourceComments(kind, text) {
   if (kind === 'sh') return shellComments(text);
   if (kind === 'ts') return tsComments(text);
   if (kind === 'py') return pyComments(text);
+  throw new Error(`unsupported source comment kind: ${kind}`);
+}
+
+export function ratchetComments(kind, text) {
+  const comments = sourceComments(kind, text);
+  if (kind === 'sh') return comments.filter(({ text: comment, offset }) => !(comment.startsWith('!') && offset === 0) && !comment.trimStart().startsWith('shellcheck '));
+  if (kind === 'ts') return comments.filter(({ text: comment }) => !/^(eslint-|@ts-|\/ <reference|#!)/.test(comment.replace(/^\/\/|^\/\*|\*\/$/g, '').trimStart()));
+  if (kind === 'py') return comments.filter(({ line, text: comment }) => !(line === 1 && comment.startsWith('#!')) && !/^#\s*(type:|noqa|pragma)/.test(comment));
   throw new Error(`unsupported source comment kind: ${kind}`);
 }
 

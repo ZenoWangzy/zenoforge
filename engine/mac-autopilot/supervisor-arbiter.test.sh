@@ -724,25 +724,36 @@ unrun_unit pr-684 684
 set_unit pr-684 '.history += [{stage:"rereview-pending"}]'
 supervisor_apply_cap_verdict pr-684 "$report" RULE
 [[ "$(field pr-684 .parked_reason)" == supervisor-cap-exhausted && "$(refills pr-684)" == 0 ]] || fail "a RULE that returned to rereview used its retry: $(jq -c '.units[0]' "$UNITS")"
-# Another holder's hold stays, and the unit stays at supervisor-review.
 unrun_unit pr-683 683
-jq -n '{state:"on-hold",hold:{kind:"manual",holder:"head-hold"},recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/683.json"
+jq -n '{state:"on-hold",hold:{kind:"manual",holder:"head-hold",release_condition:"the external review completes",expires_at:"2099-01-01T00:00:00Z"},recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/683.json"
 printf 'REASON: r\nEVIDENCE: e\nVERDICT: RULE\n' > "$report"
 supervisor_apply_cap_verdict pr-683 "$report" RULE
-[[ "$(field pr-683 .stage)" == supervisor-review ]] || fail "a RULE must not send work past another holder's hold"
+[[ "$(field pr-683 .stage)" == parked && "$(field pr-683 .parked_reason)" == issue-held ]] || fail "a RULE blocked by another holder must park the unit"
+jq -e '.units[] | select(.id=="pr-683") | .unpark_condition | contains("the external review completes")' "$UNITS" >/dev/null \
+  || fail "the hold park must record the owner's release condition"
 jq -e '.hold.holder == "head-hold"' "$AGENT_HOME/state/683.json" >/dev/null || fail "another holder's hold must stay"
-# A held RULE is a recorded decision so the dispatch-only mark guard keeps it from spending another arbiter run.
 units "$(jq -cn '{units:[{id:"pr-682",issue:683,pr:682,lane:"pr",branch:"agent/issue-682",stage:"supervisor-review",supervisor_cap_return_stage:"repair-pending",history:[{stage:"supervisor-arbiter",result:"dispatched to profile terra"}]}]}')"
-printf '%s\n' '{"state":"on-hold","hold":{"kind":"manual","holder":"head-hold"}}' > "$AGENT_HOME/state/683.json"
+printf '%s\n' '{"state":"on-hold","hold":{"kind":"manual","holder":"head-hold","release_condition":"the external review completes","expires_at":"2099-01-01T00:00:00Z"}}' > "$AGENT_HOME/state/683.json"
 printf 'REASON: r\nEVIDENCE: e\nVERDICT: RULE\n' > "$sup/supervise-pr-682-held-rule.md"
 harvest_supervisor_arbiter "$(jq -cn '{pid:99999997,unit:"pr-682",type:"supervise",log:"none.log",report:"supervise-pr-682-held-rule.md",started:"2026-10-27T00:00:00Z",cap_triage:true}')"
-[[ "$(field pr-682 .stage)" == supervisor-review ]] || fail "a held RULE must leave the unit in supervisor-review"
+[[ "$(field pr-682 .stage)" == parked && "$(field pr-682 .parked_reason)" == issue-held ]] || fail "a held RULE must park the unit"
 [[ "$(field pr-682 '.history[-1].stage')" == supervisor-cap-rule-held ]] || fail "a held RULE must write the decision history entry"
-held_mark="$(field pr-682 .arbiter_left_mark)"
-[[ -n "$held_mark" ]] || fail "a held RULE must record its left mark"
-SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 dispatch_supervisor_arbiters
-! jq -e 'any(.workers[]; .type=="supervise" and .unit=="pr-682")' "$WORKERS" >/dev/null || fail "a held RULE must not dispatch again while its mark is unchanged"
-[[ "$(field pr-682 .arbiter_left_mark)" == "$held_mark" ]] || fail "a held RULE must retain its mark"
+[[ "$(field pr-682 .unpark_condition)" == *"the external review completes"* ]] || fail "a held RULE must record the hold's release condition"
+printf '%s\n' '{"state":"ready-for-agent","hold":null}' > "$AGENT_HOME/state/683.json"
+supervisor_issue_hold_unpark_sweep
+[[ "$(field pr-682 .stage)" == supervisor-review && "$(field pr-682 .parked_reason)" == null ]] || fail "a released issue hold must return the unit to supervisor-review"
+
+units "$(jq -cn '{units:[{id:"issue-681",issue:681,pr:600,branch:"agent/issue-681-old",lane:"pr",stage:"supervisor-review",history:[]}]}')"
+printf '%s\n' '{"state":"on-hold","hold":{"kind":"manual","holder":"head-hold","release_condition":"the external review completes","expires_at":"2099-01-01T00:00:00Z"}}' > "$AGENT_HOME/state/681.json"
+tick_prs_changed
+TICK_PRS=""
+tick_prs_fetch() { printf '%s\n' '[{"number":601,"headRefName":"agent/issue-681"}]'; }
+candidate="$(supervisor_arbiter_live_candidate "$(jq -c '.units[0]' "$UNITS")" || true)"
+[[ -z "$candidate" && "$(field issue-681 .stage)" == parked ]] || fail "a held issue must leave arbitration candidates"
+[[ "$(field issue-681 .pr)" == 601 && "$(field issue-681 .branch)" == agent/issue-681 ]] || fail "the parked unit must refresh its PR and branch from the census"
+arbiter_context="$(supervisor_arbiter_input "$(jq -c '.units[0]' "$UNITS")")"
+jq -e '.unitContext.pr == 601 and .unitContext.branch == "agent/issue-681"' <<<"$arbiter_context" >/dev/null \
+  || fail "arbitration context must use the census PR and branch"
 # Only a RULE releases the hold.
 unrun_unit pr-688 688
 founder_report "Please decide this?"
@@ -957,13 +968,12 @@ grep -q '^hold --hold 633 ' "$cap_hold_calls" || fail "a repeated cap must hold 
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
 [[ "$(cap_default_history pr-633 supervisor-cap-default)" == 1 ]] || fail "the repeated cap must not add a second default decision"
 
-# A held issue gets no default and no model run; the default applies on the first tick after the hold ends.
 default_unit pr-642 642 '{}' '[]' 4
-jq -n '{state:"on-hold",hold:{kind:"stop-loss",expires_at:"2099-01-01T00:00:00Z"}}' > "$AGENT_HOME/state/642.json"
+jq -n '{state:"on-hold",hold:{holder:"external-owner",kind:"stop-loss",release_condition:"the external work completes",expires_at:"2099-01-01T00:00:00Z"}}' > "$AGENT_HOME/state/642.json"
 : > "$close_calls"; : > "$route2"
 SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters
-[[ "$(cap_default_stage pr-642)" == supervisor-review && "$(cap_default_history pr-642 supervisor-cap-default)" == 0 ]] \
-  || fail "a held unit must get no default decision: $(jq -c '.units[0]' "$UNITS")"
+[[ "$(cap_default_stage pr-642)" == parked && "$(field pr-642 .parked_reason)" == issue-held && "$(cap_default_history pr-642 supervisor-cap-default)" == 0 ]] \
+  || fail "a held unit must park without a default decision: $(jq -c '.units[0]' "$UNITS")"
 ! jq -e 'any(.workers[]; .unit=="pr-642")' "$WORKERS" >/dev/null || fail "a held capped unit must cost no model run"
 [[ ! -s "$close_calls" && ! -s "$route2" ]] || fail "a held unit must touch neither PR nor issue: $(cat "$close_calls" "$route2")"
 jq -n '{state:"ready-for-agent",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/642.json"
@@ -1303,12 +1313,12 @@ SIZE_RECUT_RECONCILE_SECONDS=0 reconcile_size_recuts
 [[ "$(field issue-706 .stage)" == blocked-external && "$(field issue-707 .stage)" == blocked-external ]] \
   || fail "a spent size-recut budget must leave every unit for the next tick: $(jq -c '.units' "$UNITS")"
 [[ ! -s "$GH_CALLS" ]] || fail "a spent size-recut budget must make no gh call: $(cat "$GH_CALLS")"
-[[ "$(cat "$A/.size-recut-cursor")" == 0 ]] || fail "the stopped walk must keep its unit cursor"
+[[ "$(jq -r '.unit_id' "$A/.size-recut-cursor")" == issue-706 ]] || fail "the stopped walk must keep its unit cursor: $(cat "$A/.size-recut-cursor")"
 reconcile_size_recuts
 [[ "$(field issue-706 .stage)" == implement-pending && "$(field issue-707 .stage)" == implement-pending && ! -e "$A/.size-recut-cursor" ]] \
   || fail "a walk with budget must resume every unit and clear its cursor: $(jq -c '.units' "$UNITS")"
 
-# A walk that spends its budget after unit 1 stops at unit 2 with cursor 1, and the next tick resumes there. Unit 711 stays in
+# A walk that spends its budget after unit 1 stops at unit 2 with cursor issue-712, and the next tick resumes there. Unit 711 stays in
 # the pending list (on-hold parks it, it keeps size_recut_pending), so the cursor still names unit 712 next tick. The clock jumps
 # inside set_unit, so the stop is deterministic and no real sleep runs.
 eval "_real_$(declare -f set_unit)"
@@ -1325,7 +1335,7 @@ rm -f "$fixture/recut-order" "$A/.size-recut-cursor"
 size_recut_jump=1 SIZE_RECUT_RECONCILE_SECONDS=10 reconcile_size_recuts
 [[ "$(field issue-711 .stage)" == parked && "$(field issue-712 .stage)" == blocked-external && "$(field issue-713 .stage)" == blocked-external ]] \
   || fail "a walk that spends its budget after unit 1 must leave units 2 and 3 waiting: $(jq -c '.units' "$UNITS")"
-[[ "$(cat "$A/.size-recut-cursor")" == 1 ]] || fail "the walk must stop at unit 2 with cursor 1, got: $(cat "$A/.size-recut-cursor" 2>/dev/null)"
+[[ "$(jq -r '.unit_id' "$A/.size-recut-cursor")" == issue-712 ]] || fail "the walk must stop at unit 2 with its identity, got: $(cat "$A/.size-recut-cursor" 2>/dev/null)"
 [[ "$(cat "$fixture/recut-order")" == issue-711 ]] || fail "the first walk must touch only unit 1: $(cat "$fixture/recut-order")"
 rm -f "$fixture/recut-order"
 reconcile_size_recuts
@@ -1617,26 +1627,23 @@ harvest_supervisor_arbiter "$(jq -cn '{pid:99999996,unit:"pr-640",type:"supervis
 [[ "$(field pr-640 .tokens)" == 143 ]] || fail "a Claude arbiter run must count its fresh tokens on the unit, got $(field pr-640 .tokens)"
 grep -q '^ACTION: requeue$' "$sup/supervise-pr-640-claude.md" || fail "a Claude arbiter answer must become the report: $(cat "$sup/supervise-pr-640-claude.md" 2>/dev/null)"
 
-# Row 978 (6977, 7278, 7381): an issue on a recut-loop hold gets no arbiter run; one alert names the hold; the unit closes
-# SUPERVISOR_CAP_WAIT_S later with no ruling. A capped unit on any other hold kind waits the same way instead of in silence.
-hold_alerts="$AGENT_HOME/logs/head-watch.alerts"; mkdir -p "${hold_alerts%/*}"; : > "$hold_alerts"; : > "$route2"
+: > "$route2"
 scheduler_issue_state() { printf '{"state":"on-hold","hold":{"holder":"supervisor","kind":"%s","expires_at":"2026-11-28T18:01:58Z"}}\n' "${HOLD_KIND:-recut-loop}"; }
 hold_tick() { SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 dispatch_supervisor_arbiters; }
 default_unit issue-7381 7381 '{}' '[]' 2
 hold_tick; hold_tick
 ! jq -e 'any(.workers[]; .unit=="issue-7381")' "$WORKERS" >/dev/null || fail "an issue on a recut-loop hold must cost no arbiter run"
-[[ "$(grep -c 'SUPERVISOR-HOLD-WAIT unit=issue-7381 issue=#7381 holder=supervisor kind=recut-loop expires=2026-11-28T18:01:58Z' "$hold_alerts")" == 1 ]] \
-  || fail "the hold wait must alert head-watch once: $(cat "$hold_alerts")"
-[[ "$(field issue-7381 .stage)" == supervisor-review ]] || fail "inside the wait the unit must stay: $(jq -c '.units[0]' "$UNITS")"
-jq '.units[0].hold_wait.since -= 21600' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
-hold_tick
-[[ "$(field issue-7381 .stage)" == closed && "$(field issue-7381 '.history[-1].stage')" == supervisor-close ]] \
-  || fail "the hold wait must close the unit after SUPERVISOR_CAP_WAIT_S: $(jq -c '.units[0]' "$UNITS")"
+[[ "$(field issue-7381 .stage)" == parked && "$(field issue-7381 .parked_reason)" == issue-held ]] || fail "a recut-loop hold must park its unit"
+[[ "$(field issue-7381 .unpark_condition)" == *"holder=supervisor kind=recut-loop"* ]] || fail "the park must record the issue hold it waits on"
+printf '%s\n' '{"state":"ready-for-agent","hold":null}' > "$AGENT_HOME/state/7381.json"
+scheduler_issue_state() { cat "$AGENT_HOME/state/$1.json"; }
+supervisor_issue_hold_unpark_sweep
+[[ "$(field issue-7381 .stage)" == supervisor-review && "$(field issue-7381 .parked_reason)" == null ]] || fail "releasing the hold must unpark the unit"
+scheduler_issue_state() { printf '{"state":"on-hold","hold":{"holder":"supervisor","kind":"%s","expires_at":"2026-11-28T18:01:58Z"}}\n' "${HOLD_KIND:-recut-loop}"; }
 HOLD_KIND=manual; default_unit issue-7382 7382 '{}' '[]' 4
 hold_tick
-grep -q 'SUPERVISOR-HOLD-WAIT unit=issue-7382 issue=#7382 holder=supervisor kind=manual' "$hold_alerts" \
-  && [[ "$(field issue-7382 .stage)" == supervisor-review && ! -s "$route2" ]] \
-  || fail "a capped unit on a hold must alert and wait, not take a default: $(jq -c '.units[0]' "$UNITS") route=$(cat "$route2")"
+[[ "$(field issue-7382 .stage)" == parked && "$(field issue-7382 .parked_reason)" == issue-held && ! -s "$route2" ]] \
+  || fail "a capped unit on a hold must park instead of taking a default: $(jq -c '.units[0]' "$UNITS") route=$(cat "$route2")"
 unset HOLD_KIND
 
 echo 'supervisor-arbiter.test.sh: all assertions passed'

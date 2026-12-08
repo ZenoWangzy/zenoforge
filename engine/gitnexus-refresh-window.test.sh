@@ -109,9 +109,6 @@ if gitnexus_product_lag "$RESUME_REPO" "$NOW"; then LAG_STATUS=0; else LAG_STATU
 assert_eq "product lag counts missed product commits" 0 "$LAG_STATUS"
 assert_eq "product lag counts every missed product commit" 2 "$GITNEXUS_PRODUCT_LAG_COMMITS"
 assert_eq "refresh age uses first missed product commit" 3 "$GITNEXUS_PRODUCT_LAG_HOURS"
-# 2026-10-08: the scheduler drain paused implement 30 minutes per stale cycle
-# while its in-tick refresh failed every time. GitNexus is optional context;
-# no dispatch path may wait on it.
 for gated in issue-pipeline.sh night/dispatch.sh lib.sh; do
   if grep -Eq 'gitnexus_refresh_window_admit|GITNEXUS_REFRESH_WINDOW_HOLD|gitnexus-refresh-window' "$SCRIPT_DIR/$gated"; then
     echo "not ok - $gated has no GitNexus refresh drain"; FAILED=1

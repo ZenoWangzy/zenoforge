@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# The GLM CLI resolver and its fallback bell (2026-11-03: 68 `review-family fallback
-# ... reviewer=sonnet reason=glm cli missing` lines over 8.5h while the host carried
-# the CLI only as the worker bundle; every engine site demanded a bare `zcode` on PATH).
+# The GLM CLI resolver and its fallback bell.
 # Covers: resolver order (env > config engine.zcode_bin > bundle > PATH), the review
 # availability check passing with only the bundle present, and the bell filing exactly
 # one incident after N consecutive glm-runtime fallbacks.
@@ -70,7 +68,7 @@ resolve "an empty config value falls back to the bundle" \
 
 # --- the review availability check passes with only the bundle present -------------
 # No zcode on PATH, no config: only the worker bundle exists, and the policy's zcode
-# review identity must be available (this is the exact 2026-11-03 incident shape).
+# review identity must be available.
 review_home="$fixture/review-home"
 review_agent="$fixture/review-agent"
 review_quota="$fixture/review-quota.json"

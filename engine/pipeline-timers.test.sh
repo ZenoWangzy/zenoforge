@@ -15,7 +15,19 @@ printf '%s\n' "$*" >> "$CALL_LOG"
 unit="$(printf '%s\n' "$@" | tail -n1)"
 case "${2:-}" in
   daemon-reload) exit 0 ;;
-  is-enabled) [[ -f "$UNIT_DIR/$unit" && -f "$TIMER_STATE_DIR/$unit.enabled" ]] ;;
+  is-enabled)
+    if [[ -f "$UNIT_DIR/$unit" ]]; then
+      if [[ -f "$TIMER_STATE_DIR/$unit.enabled" ]]; then
+        [[ ${3:-} == --quiet ]] || printf 'enabled\n'
+      else
+        [[ ${3:-} == --quiet ]] || printf 'disabled\n'
+        exit 1
+      fi
+    else
+      [[ ${3:-} == --quiet ]] || printf 'not-found\n'
+      exit 1
+    fi
+    ;;
   is-active) [[ -f "$UNIT_DIR/$unit" && -f "$TIMER_STATE_DIR/$unit.active" ]] ;;
   enable)
     [[ -f "$UNIT_DIR/$unit" ]] || exit 1
@@ -44,6 +56,18 @@ grep -Fxq -- '--user enable --now acme-probe.timer' "$CALL_LOG"
 [[ -f "$TIMER_STATE_DIR/acme-probe.timer.enabled" ]]
 [[ -f "$TIMER_STATE_DIR/acme-probe.timer.active" ]]
 [[ ! -e "$AGENT_HOME/timer-alerted-acme-probe.timer" ]]
+
+rm "$TIMER_STATE_DIR/acme-probe.timer.enabled" "$TIMER_STATE_DIR/acme-probe.timer.active"
+: > "$CALL_LOG"
+run_pipeline_timers
+[[ ! -f "$TIMER_STATE_DIR/acme-probe.timer.enabled" ]] || {
+  echo 'pipeline-timers: re-enabled an existing disabled timer' >&2
+  exit 1
+}
+if grep -Eq -- '--user (enable|start)( --now)? acme-probe.timer' "$CALL_LOG"; then
+  echo 'pipeline-timers: changed the state of an existing disabled timer' >&2
+  exit 1
+fi
 
 second_root="$(mktemp -d)"
 mkdir -p "$second_root/bin" "$second_root/repo/.zenoforge/systemd" "$second_root/agent" "$second_root/units" "$second_root/state"
@@ -76,7 +100,11 @@ printf '%s\n' '{"reason":"operator stop","caller":"operator","issue":"none","pro
 run_pipeline_timers
 cmp -s "$root/repo/.zenoforge/systemd/acme-retro.service" "$UNIT_DIR/acme-retro.service"
 cmp -s "$root/repo/.zenoforge/systemd/acme-retro.timer" "$UNIT_DIR/acme-retro.timer"
-[[ -f "$TIMER_STATE_DIR/acme-retro.timer.active" ]]
+[[ ! -e "$TIMER_STATE_DIR/acme-retro.timer.enabled" && ! -e "$TIMER_STATE_DIR/acme-retro.timer.active" ]]
+if grep -Eq -- '--user (enable|start)( --now)? acme-retro.timer' "$CALL_LOG"; then
+  echo 'pipeline-timers: enabled a previously installed timer when it entered the list' >&2
+  exit 1
+fi
 reloads="$(grep -Fc -- '--user daemon-reload' "$CALL_LOG")"
 run_pipeline_timers
 [[ "$(grep -Fc -- '--user daemon-reload' "$CALL_LOG")" == "$reloads" ]]

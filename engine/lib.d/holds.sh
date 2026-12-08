@@ -718,7 +718,7 @@ $marker"
     hold_sweep_expiry_marker "$n" "$issue_json" "$state_json" "$now_epoch" "$marker" "$body" || comment_status=$?
     case "$comment_status" in 0) ;; 2) failure=1; break ;; 3) failure=1; continue ;; *) failure=1; continue ;; esac
     # Reset the attempt budget in the same locked transition as the release.
-    handoff_patch='.attempts = 0 | if .pipeline_system.enabled == true then if ((.pipeline_system.resume_artifact_sha // "") | test("^[0-9a-f]{40,64}$")) then .pipeline_system.resume_artifact_attempt = .attempts else del(.pipeline_system.resume_artifact_sha, .pipeline_system.resume_artifact_attempt) end else . end'
+    handoff_patch='(.attempt_budget.attempts // .attempts // 0) as $budget_attempts | .attempt_budget = ((.attempt_budget // {}) + {attempts:$budget_attempts}) | .attempts = 0 | if .pipeline_system.enabled == true then if ((.pipeline_system.resume_artifact_sha // "") | test("^[0-9a-f]{40,64}$")) then .pipeline_system.resume_artifact_attempt = .attempts else del(.pipeline_system.resume_artifact_sha, .pipeline_system.resume_artifact_attempt) end else . end'
     if [ "$stage" = ready-for-agent ]; then
       hold_created_at="$(jq -r '.created_at // .expires_at' <<< "$hold_json")"
       scheduler_requeue_issue "$n" "hold expired; $release_condition" "$issue_json" "" "hold-$hold_created_at" "" "$handoff_patch" "" "$hold_json" || failure=1

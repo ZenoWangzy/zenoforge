@@ -1,20 +1,4 @@
 #!/usr/bin/env bash
-# jq-arg-safety.test.sh — static guard for the 2026-09-16 defect class: this
-# codebase's jq call sites routinely handed caller DATA (an issue body, a
-# model's brief_md/decision_md, a whole ISSUE_JSON/prior-state object, a
-# base64 MIME email) to jq via --arg/--argjson, i.e. through jq's own argv.
-# Once a single value crossed Linux's MAX_ARG_STRLEN (128KiB per argv
-# element -- separate from, and much smaller than, ARG_MAX), `execve`
-# refused to even start jq: exit 126, "Argument list too long". Found THREE
-# times in one day: state_merge()'s own $filter (fixed in 89e205846, jq -f
-# from a temp file), then run-advisor-batch.sh's per-ticket $ISSUE_JSON
-# (this same session, jq_arg_file()+--slurpfile), then a further ~10 sibling
-# call sites across lib.sh/run-advisor.sh/run-implement.sh/run-triage.sh/
-# notify.sh that never got the first fix because it only touched one
-# function. jq_arg_file() (lib.sh) is the shared seam every one of those
-# was converted to use; this is the guard that stops a FOURTH from
-# appearing unnoticed.
-#
 # Static scan, same shape as run-implement.test.sh's literal-email-address
 # guard (one grep, one file) and notify.test.sh's maintainer-engineering-work
 # scanner (a python3 scan over every engine/*.sh call site, plus a

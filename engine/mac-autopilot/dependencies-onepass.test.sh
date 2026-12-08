@@ -213,7 +213,6 @@ expected="$script_dir/dependencies-onepass.expected"
 if [[ "${DEP_ONEPASS_WRITE_EXPECTED:-}" == 1 ]]; then printf '%s\n' "$out" > "$expected"; echo "wrote $expected"; exit 0; fi
 printf '%s\n' "$out" > "$fixture/actual"
 cmp -s "$fixture/actual" "$expected" || { diff "$expected" "$fixture/actual" | head -40 >&2; fail 'ledger, log or gh calls differ from the row-by-row version'; }
-# ---- tracker blockers (queue rows 151 + 152 family: a tracker is delivered when its children are; a child never waits on its own parent) ----
 # The asserts below read the ledger and the log only, so they sit after the snapshot comparison and leave the expected file alone.
 tracker_fixture() { # edits: 9511 waits on tracker 9510 (real_wait latched); 9514 on its own parent 9512; 9540 on tracker 9530 with a live child
   local -a rows=()
@@ -263,7 +262,6 @@ CACHE_ROWS=([9600]=$'OPEN\t' [9601]=$'OPEN\t' [9690]=$'OPEN\t')
 run_counted
 jq -e '.units[] | select(.id=="issue-9690") | .stage=="blocked-external" and .blocked_on==9601 and .dep_wait_delivery==9601 and .history[-1].stage=="blocker-repointed"' "$UNITS" >/dev/null \
   || fail "a latched wait on a closed tracker must follow its open child: $(jq -c '.units[] | select(.id=="issue-9690")' "$UNITS")"
-# The body still names the recut root: after the repoint it must not re-block on it (11-17 loop on issue-2941/#2911).
 jq -e '.units[] | select(.id=="issue-9690") | .task | contains("Do not report BLOCKED-ON #9600")' "$UNITS" >/dev/null \
   || fail "a repointed unit's brief must tell the worker not to report BLOCKED-ON the recut root"
 if dep="$(blocking_body_dependency "$(jq -c '.units[] | select(.id=="issue-9690")' "$UNITS")")"; then fail "a repointed unit must not re-block on its recut root through the body: #$dep"; fi

@@ -28,7 +28,7 @@ case "$1 $2" in
   *) case "$1" in api) echo '{"contexts":["ci / test"],"checks":[]}' ;; esac ;;
 esac
 `;
-const FAKE_SYSTEMCTL = '#!/usr/bin/env bash\necho "systemctl $*" >> "$ZF_FAKE_LOG"\n';
+const FAKE_SYSTEMCTL = '#!/usr/bin/env bash\necho "systemctl $*" >> "$ZF_FAKE_LOG"\n[[ " $* " == *" is-enabled "* && " $* " != *" --quiet "* ]] && echo enabled\nexit 0\n';
 const FAKE_LAUNCHCTL = '#!/usr/bin/env bash\necho "launchctl $*" >> "$ZF_FAKE_LOG"\n';
 const FAKE_TAIL = '#!/usr/bin/env bash\necho "tail $*" >> "$ZF_FAKE_LOG"\nexec /usr/bin/tail "$@"\n';
 

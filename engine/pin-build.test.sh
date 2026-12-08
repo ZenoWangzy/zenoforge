@@ -35,7 +35,7 @@ ln -s engine-versions/live/engine "$agent/engine-live"
 mkdir -p "$tmp/eval-runtime"
 printf '{"engine":{"eval_on_pin":{"enabled":false}}}\n' > "$tmp/eval-runtime/config.json"
 export MAC_AUTOPILOT_RUNTIME_DIR="$tmp/eval-runtime"
-printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_RUNNER_USER=unit-runner\n' > "$agent/engine.env"
 if output=$(env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
   AGENT_HOME="$agent" \
   ZF_BUILD_ENGINE="$engine_sha" \
@@ -49,6 +49,21 @@ fi
 grep -Fq 'CI_SUITES_LANE' <<<"$output" || { echo 'FAIL: missing target value was not logged' >&2; exit 1; }
 [[ "$(readlink -e "$agent/engine-live")" == "$old_engine" ]] || { echo 'FAIL: missing target value did not hold the engine flip' >&2; exit 1; }
 printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_SUITES_LANE=unit-suites\n' > "$agent/engine.env"
+if output=$(env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_RUNNER_USER -u TARGET_CI_RUNNER_USER -u ZF_CI_SUITES_LANE \
+  AGENT_HOME="$agent" \
+  ZF_BUILD_ENGINE="$engine_sha" \
+  ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$engine_repo" \
+  ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" 2>&1); then
+  echo 'FAIL: converge accepted a target missing CI_RUNNER_USER' >&2
+  exit 1
+fi
+grep -Fq 'Missing target configuration: CI_RUNNER_USER' <<<"$output" \
+  || { printf 'FAIL: missing runner user was not logged: %s\n' "$output" >&2; exit 1; }
+[[ "$(readlink -e "$agent/engine-live")" == "$old_engine" ]] \
+  || { echo 'FAIL: missing runner user did not hold the engine flip' >&2; exit 1; }
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_RUNNER_USER=unit-runner\nZF_CI_SUITES_LANE=unit-suites\n' > "$agent/engine.env"
 if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
   AGENT_HOME="$agent" \
   ZF_BUILD_ENGINE="$engine_sha" \
@@ -62,7 +77,7 @@ if ! env -u ZF_CI_RUNNER_PREFIX -u ZF_CI_SUITES_LANE \
 fi
 [[ "$(readlink -e "$agent/engine-live")" != "$old_engine" ]] || { echo 'FAIL: unit values did not allow the engine flip' >&2; exit 1; }
 printf 'ZF_CI_RUNNER_PREFIX=unit-ci\n' > "$agent/engine.env"
-printf '# Layout\nZF_CI_RUNNER_PREFIX="deploy-ci"\nZF_CI_SUITES_LANE="deploy-suites"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
+printf '# Layout\nZF_CI_RUNNER_PREFIX="deploy-ci"\nZF_CI_RUNNER_USER="deploy-runner"\nZF_CI_SUITES_LANE="deploy-suites"\n# Identity and host literals\n' > "$snapshot/build/engine.env.flip"
 printf 'revision two\n' > "$engine_repo/engine/revision"
 git -C "$engine_repo" add engine/revision
 git -C "$engine_repo" commit -qm 'fixture revision two'
@@ -82,6 +97,96 @@ fi
 candidate_version=$(dirname -- "$(readlink -e "$agent/engine-live")")
 grep -Fqx "zenoforge_sha=$engine_sha" "$candidate_version/BUILD-INFO" || { echo 'FAIL: candidate deploy environment did not allow the engine flip' >&2; exit 1; }
 
+sync_repo="$engine_repo"
+sync_home="$tmp/downstream-home"
+sync_log="$tmp/downstream-claude.calls"
+sync_matt_one=1111111111111111111111111111111111111111
+sync_pstack_one=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+sync_matt_two=2222222222222222222222222222222222222222
+sync_pstack_two=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+mkdir -p "$sync_repo/tools" "$sync_repo/.agents/skills/shared" \
+  "$sync_repo/engine/vendor/pstack/skills/pstack-shared" "$sync_repo/engine/vendor/ub-mode" \
+  "$tmp/bin" "$sync_home"
+cp "$here/../tools/sync-downstream-skills.sh" "$sync_repo/tools/"
+printf '{"commit":"%s","files":["shared/SKILL.md"]}\n' "$sync_matt_one" > "$sync_repo/.agents/matt-skills.manifest.json"
+printf '%s\n' "$sync_matt_one" > "$sync_repo/.agents/skills/shared/SKILL.md"
+printf 'sha: %s\n' "$sync_pstack_one" > "$sync_repo/engine/vendor/pstack/UPSTREAM"
+printf '{"name":"pstack","version":"0.1.0"}\n' > "$sync_repo/engine/vendor/pstack/plugin.json"
+printf '%s\n' "$sync_pstack_one" > "$sync_repo/engine/vendor/pstack/skills/pstack-shared/SKILL.md"
+printf '%s\n' '---' 'name: ub-mode' '---' > "$sync_repo/engine/vendor/ub-mode/SKILL.md"
+git -C "$sync_repo" add engine .agents tools
+git -C "$sync_repo" commit -qm 'fixture downstream skill release one'
+sync_engine_one=$(git -C "$sync_repo" rev-parse HEAD)
+cat > "$tmp/bin/claude" <<'CLAUDE'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$ZF_CLAUDE_LOG"
+[[ "${CLAUDE_FAIL:-0}" != 1 ]] || exit 1
+if [[ "$*" == 'plugin list --json' ]]; then
+  printf '[{"id":"matt-skills@zenoforge-shared"},{"id":"pstack@zenoforge-shared"}]\n'
+fi
+CLAUDE
+chmod +x "$tmp/bin/claude"
+export ZF_CLAUDE_LOG="$sync_log"
+printf 'ZF_CI_RUNNER_PREFIX=unit-ci\nZF_CI_RUNNER_USER=unit-runner\nZF_CI_SUITES_LANE=unit-suites\n' > "$agent/engine.env"
+if ! env PATH="$tmp/bin:$PATH" HOME="$sync_home" AGENT_HOME="$agent" \
+  CLAUDE_CONFIG_DIR="$sync_home/.claude" CODEX_HOME="$sync_home/.codex" XDG_DATA_HOME="$sync_home/.local/share" \
+  ZF_BUILD_ENGINE="$sync_engine_one" ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$sync_repo" ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/downstream-one.out" 2>&1; then
+  cat "$tmp/downstream-one.out" >&2
+  echo 'FAIL: live pin did not complete with downstream skills synced' >&2
+  exit 1
+fi
+sync_release_one=$(readlink -e "$agent/engine-live")
+[[ "$(cat "$sync_home/.codex/skills/shared/SKILL.md")" == "$sync_matt_one" ]] \
+  || { echo 'FAIL: synced skill does not come from the selected pin' >&2; exit 1; }
+[[ "$(jq -r '.version' "$sync_home/.local/share/zenoforge/claude-marketplace/plugins/matt-skills/.claude-plugin/plugin.json")" == "$sync_matt_one" ]] \
+  || { echo 'FAIL: synced Matt plugin version does not match the selected pin' >&2; exit 1; }
+[[ "$(jq -r '.version' "$sync_home/.local/share/zenoforge/claude-marketplace/plugins/pstack/.claude-plugin/plugin.json")" == "$sync_pstack_one" ]] \
+  || { echo 'FAIL: synced pstack plugin version does not match the selected pin' >&2; exit 1; }
+[[ "$(grep -c '^plugin marketplace add ' "$sync_log")" == 1 ]] || { echo 'FAIL: downstream sync did not run exactly once after the flip' >&2; exit 1; }
+
+printf '{"commit":"%s","files":["shared/SKILL.md"]}\n' "$sync_matt_two" > "$sync_repo/.agents/matt-skills.manifest.json"
+printf '%s\n' "$sync_matt_two" > "$sync_repo/.agents/skills/shared/SKILL.md"
+printf 'sha: %s\n' "$sync_pstack_two" > "$sync_repo/engine/vendor/pstack/UPSTREAM"
+printf '%s\n' "$sync_pstack_two" > "$sync_repo/engine/vendor/pstack/skills/pstack-shared/SKILL.md"
+git -C "$sync_repo" add engine .agents
+git -C "$sync_repo" commit -qm 'fixture downstream skill release two'
+sync_engine_two=$(git -C "$sync_repo" rev-parse HEAD)
+if ! env PATH="$tmp/bin:$PATH" HOME="$sync_home" AGENT_HOME="$agent" \
+  CLAUDE_CONFIG_DIR="$sync_home/.claude" CODEX_HOME="$sync_home/.codex" XDG_DATA_HOME="$sync_home/.local/share" \
+  CLAUDE_FAIL=1 ZF_BUILD_ENGINE="$sync_engine_two" ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$sync_repo" ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/downstream-failure.out" 2>&1; then
+  cat "$tmp/downstream-failure.out" >&2
+  echo 'FAIL: downstream sync failure failed the live pin flip' >&2
+  exit 1
+fi
+[[ "$(readlink -e "$agent/engine-live")" != "$sync_release_one" ]] \
+  || { echo 'FAIL: downstream sync failure reverted the live pin' >&2; exit 1; }
+[[ "$(cat "$sync_home/.codex/skills/shared/SKILL.md")" == "$sync_matt_two" ]] \
+  || { echo 'FAIL: synced skill did not follow the second selected pin' >&2; exit 1; }
+[[ "$(jq -r '.version' "$sync_home/.local/share/zenoforge/claude-marketplace/plugins/matt-skills/.claude-plugin/plugin.json")" == "$sync_matt_two" ]] \
+  || { echo 'FAIL: second Matt plugin version does not match the selected pin' >&2; exit 1; }
+[[ "$(jq -r '.version' "$sync_home/.local/share/zenoforge/claude-marketplace/plugins/pstack/.claude-plugin/plugin.json")" == "$sync_pstack_two" ]] \
+  || { echo 'FAIL: second pstack plugin version does not match the selected pin' >&2; exit 1; }
+[[ "$(grep -c 'warning:' "$tmp/downstream-failure.out")" == 1 ]] \
+  || { echo 'FAIL: downstream sync failure did not print exactly one warning' >&2; exit 1; }
+grep -Fqx 'engine-sync: warning: downstream skill sync failed after pin flip' "$tmp/downstream-failure.out" \
+  || { echo 'FAIL: downstream sync failure warning was not clear' >&2; exit 1; }
+[[ "$(grep -c '^plugin marketplace add ' "$sync_log")" == 2 ]] || { echo 'FAIL: downstream sync did not run once per pin flip' >&2; exit 1; }
+if ! env PATH="$tmp/bin:$PATH" HOME="$sync_home" AGENT_HOME="$agent" \
+  CLAUDE_CONFIG_DIR="$sync_home/.claude" CODEX_HOME="$sync_home/.codex" XDG_DATA_HOME="$sync_home/.local/share" \
+  CLAUDE_FAIL=1 ZF_BUILD_ENGINE="$sync_engine_two" ZF_CONFIG_ROOT="$snapshot" \
+  ZF_LOCAL_CLONE="$sync_repo" ZF_REVIEW_SKILL=code-review \
+  bash "$here/pin-build.sh" --converge "$snapshot" "$agent" > "$tmp/downstream-noop.out" 2>&1; then
+  cat "$tmp/downstream-noop.out" >&2
+  echo 'FAIL: converging the selected pin a second time failed' >&2
+  exit 1
+fi
+[[ "$(grep -c '^plugin marketplace add ' "$sync_log")" == 2 ]] || { echo 'FAIL: an unchanged pin triggered another downstream sync' >&2; exit 1; }
+
 release_repo="$tmp/release-repo"
 release_root="$tmp/engine-releases"
 release_artifact=''
@@ -96,6 +201,7 @@ printf 'true\n' > "$release_repo/engine/release-input.sh"
 printf 'skill\n' > "$release_repo/.agents/skills/implement/SKILL.md"
 printf 'skill\n' > "$release_repo/.agents/skills/code-review/SKILL.md"
 printf 'skill\n' > "$release_repo/.agents/skills/tdd/SKILL.md"
+printf 'MIT\n' > "$release_repo/.agents/skills/LICENSE-mattpocock-skills"
 printf '{"hook":"product-build"}\n' > "$release_repo/.zenoforge/build.json"
 printf 'product pack\n' > "$release_repo/build/pack/scripts/agent/product.sh"
 git -C "$release_repo" init -q --initial-branch=main
@@ -113,8 +219,11 @@ grep -Fqx "engine_sha=$release_sha" "$release_artifact/BUILD-INFO" \
   || { echo 'FAIL: release artifact omitted its full engine SHA' >&2; exit 1; }
 grep -Fqx "zenoforge_sha=$release_sha" "$release_artifact/BUILD-INFO" \
   || { echo 'FAIL: release artifact omitted its Zenoforge SHA' >&2; exit 1; }
-[[ -f "$release_artifact/engine/release-input.sh" && -f "$release_artifact/.agents/skills/implement/SKILL.md" ]] \
+[[ -f "$release_artifact/engine/release-input.sh" && -f "$release_artifact/.agents/skills/implement/SKILL.md" \
+  && -f "$release_artifact/.agents/skills/LICENSE-mattpocock-skills" ]] \
   || { echo 'FAIL: release artifact omitted engine code or bundled skills' >&2; exit 1; }
+cmp -s "$release_repo/.agents/skills/LICENSE-mattpocock-skills" "$release_artifact/.agents/skills/LICENSE-mattpocock-skills" \
+  || { echo 'FAIL: release artifact omitted or changed the bundled skill license file' >&2; exit 1; }
 [[ ! -e "$release_artifact/build" && ! -e "$release_artifact/.zenoforge" ]] \
   || { echo 'FAIL: release artifact contains product build input' >&2; exit 1; }
 [[ ! -w "$release_artifact/engine/release-input.sh" ]] \
@@ -154,6 +263,34 @@ if check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check
 fi
 grep -Fq "SHA=$release_sha" <<<"$check_output" && grep -Fq 'source binding does not match the selected SHA' <<<"$check_output" \
   || { printf 'FAIL: source-binding refusal lacked its SHA or reason: %s\n' "$check_output" >&2; exit 1; }
+mkdir -p "$release_repo/.agents/skills/missing-skill"
+printf 'not a skill\n' > "$release_repo/.agents/skills/missing-skill/README.md"
+git -C "$release_repo" add -A
+git -C "$release_repo" commit -qm 'engine release fixture with a skill missing SKILL.md'
+missing_skill_sha=$(git -C "$release_repo" rev-parse HEAD)
+missing_skill_artifact="$release_root/$missing_skill_sha"
+artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "$missing_skill_sha" --out "$release_root" 2>&1) \
+  || { printf 'FAIL: artifact with a skill missing SKILL.md failed during build: %s\n' "$artifact_build_output" >&2; exit 1; }
+if check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check "$missing_skill_artifact" 2>&1); then
+  echo 'FAIL: artifact check accepted a skill directory without SKILL.md' >&2
+  exit 1
+fi
+grep -Fq "SHA=$missing_skill_sha" <<<"$check_output" && grep -Fq "invalid bundled engine skill 'missing-skill'" <<<"$check_output" \
+  || { printf 'FAIL: missing SKILL.md refusal lacked its SHA or reason: %s\n' "$check_output" >&2; exit 1; }
+git -C "$release_repo" rm -rq .agents/skills/missing-skill
+ln -s implement "$release_repo/.agents/skills/linked-skill"
+git -C "$release_repo" add -A
+git -C "$release_repo" commit -qm 'engine release fixture with a linked skill entry'
+linked_skill_sha=$(git -C "$release_repo" rev-parse HEAD)
+linked_skill_artifact="$release_root/$linked_skill_sha"
+artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "$linked_skill_sha" --out "$release_root" 2>&1) \
+  || { printf 'FAIL: artifact with a linked skill entry failed during build: %s\n' "$artifact_build_output" >&2; exit 1; }
+if check_output=$(env -i PATH="$PATH" bash "$here/pin-build.sh" --artifact-check "$linked_skill_artifact" 2>&1); then
+  echo 'FAIL: artifact check accepted a linked skill entry' >&2
+  exit 1
+fi
+grep -Fq "SHA=$linked_skill_sha" <<<"$check_output" && grep -Fq "invalid bundled engine skill 'linked-skill'" <<<"$check_output" \
+  || { printf 'FAIL: linked skill refusal lacked its SHA or reason: %s\n' "$check_output" >&2; exit 1; }
 if artifact_build_output=$(bash "$here/pin-build.sh" --artifact-build "$release_repo" "${release_sha:0:12}" --out "$release_root" 2>&1); then
   echo 'FAIL: artifact build accepted a short SHA' >&2
   exit 1
@@ -170,4 +307,4 @@ fi
 grep -Fq "SHA=$missing_policy_sha" <<<"$artifact_build_output" \
   && grep -Fq 'engine build or pin policy input is missing' <<<"$artifact_build_output" \
   || { printf 'FAIL: missing policy refusal lacked its SHA or reason: %s\n' "$artifact_build_output" >&2; exit 1; }
-echo 'pin-build.test.sh: targetless full-SHA engine artifact build, check and preflight; product inputs excluded; bad SHA, missing policy and tampering refused PASS'
+echo 'pin-build.test.sh: targetless full-SHA engine artifact build, check and preflight; license notice copied; invalid skill entries, product inputs, bad SHA, missing policy and tampering refused PASS'

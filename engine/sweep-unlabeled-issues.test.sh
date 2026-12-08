@@ -387,8 +387,6 @@ unlabeled_line="$(grep -nF 'sweep_unlabeled_issues' <<< "$maintenance_fn" | head
 assert_eq "post-dispatch maintenance recovers reopened issues before unlabeled sweep" true \
   "$([[ -n "$reopen_line" && -n "$unlabeled_line" && "$reopen_line" -lt "$unlabeled_line" ]] && echo true || echo false)"
 
-# 2026-09-27: one failed founder-test re-read (gateway 504) aborted the whole
-# scheduler tick. A read failure must skip that issue, not fail the list.
 candidates='[{"number":7201,"state":"OPEN","labels":[{"name":"ready-for-agent"}],"author":{"login":"maintainer"},"title":"Maintainer repro","body":"repro"},{"number":7202,"state":"OPEN","labels":[{"name":"ready-for-agent"}],"author":{"login":"other"},"title":"Other","body":"x"}]'
 mkdir -p "$TEST_HOME/failing-gh"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "Gateway Timeout" >&2; exit 1' >"$TEST_HOME/failing-gh/gh"
@@ -397,9 +395,6 @@ labelled="$(PATH="$TEST_HOME/failing-gh:$PATH" label_maintainer_test_candidates 
 assert_eq "founder-test re-read failure does not fail the candidate list" 0 "$read_rc"
 assert_eq "unreadable maintainer candidate is kept unlabelled for the next tick" 2 "$(jq 'length' <<< "$labelled")"
 
-# 2026-09-27: every founder-authored open issue was re-read with comments on every
-# tick (203 issues, 17+ min per tick). Only issues inside the intake window are
-# candidates, and an issue already judged is not re-read.
 now_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 jq --arg now "$now_iso" '. + [
   {"number":7120,"state":"OPEN","labels":[{"name":"ready-for-agent"}],"author":{"login":"maintainer"},"title":"Old pipeline ticket","body":"old","createdAt":"2026-01-01T00:00:00Z"},
@@ -553,8 +548,6 @@ assert_eq "a failed transition remains an incomplete admission" 1 "$failure_stat
 assert_contains "a still-eligible issue is reported as a transition failure" \
   "$(cat "$TEST_HOME/intake-failure.log")" 'could not admit #8302 to needs-triage; retrying next tick'
 
-# 2026-11-05: one failed founder-test label write returned 1 from
-# label_maintainer_test_candidates, so triage skipped dispatch for every issue.
 # The label is cosmetic: keep the list, rank the issue as founder-test, retry next tick.
 mkdir -p "$TEST_HOME/label-fail-gh"
 cat > "$TEST_HOME/label-fail-gh/gh" <<'GHEOF'

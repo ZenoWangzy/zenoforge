@@ -45,6 +45,10 @@ def scheduler_log_lines(path, now, history=False, strict=False, contains=None):
     return (rows, future_stamped) if found else (None, 0)
 
 
+def scheduler_health_log_lines(path, now):
+    return scheduler_log_lines(path, now, history=True, strict=True)
+
+
 def latest_scheduler_tick(path, now):
     """Return the newest retained scheduler timestamp, or an empty string."""
     rows, _ = scheduler_log_lines(path, now)

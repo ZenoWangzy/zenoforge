@@ -25,7 +25,7 @@
       "description": "Required for verdict=advised: the actual engineering ruling, stored in the issue's state file under advisor_decision so the implement leg can inject it into its own prompt. Empty string when not applicable."
     },
     "plan": {
-      "type": "object",
+      "type": ["object", "null"],
       "properties": {
         "changes": {
           "type": "array",
@@ -69,15 +69,15 @@
           "description": "Zero, two, or three candidate known problems. Each name is the expert term and signal distinguishes it from the other candidates. An empty list records a missing reframe signal without refusing the plan."
         },
         "selected_problem": {
-          "type": "string",
+          "type": ["string", "null"],
           "minLength": 1,
           "pattern": "\\S",
           "description": "The selected candidate's name; when candidate_problems is non-empty it must match one recorded name."
         }
       },
-      "required": ["changes", "tests_fail_first", "non_goals"],
+      "required": ["changes", "tests_fail_first", "non_goals", "candidate_problems", "selected_problem"],
       "additionalProperties": false,
-      "description": "Required for every verdict except terminal close verdicts tracker and duplicate."
+      "description": "Use null for terminal close verdicts tracker and duplicate. Every other verdict requires an object with every plan field. Set selected_problem to null when candidate_problems is empty."
     },
     "recut_md": {
       "type": "string",
@@ -106,16 +106,6 @@
       "description": "Path prefixes to ADD to the ticket's stored expected_packages (union -- never replaces the original declaration, which stays in force for everything else). Populate only for verdict=misclassified when the refusal you are correcting was the blast-radius gate (gate 4, the merge-time check that every changed file falls under the declared packages) finding a real, legitimate file outside the triage-declared scope -- read the issue's own prior comment for the exact path gate 4 named. Same prefix-match convention as expected_packages itself (exact path or a directory prefix): name the specific file if it is a one-off, or its containing package if more of that package is plausibly in scope too. Empty array for every other case, including every other misclassified correction and every advised verdict -- this field exists for exactly one gap (an advisor ruling that could not otherwise change the gate that provoked it) and nothing else."
     }
   },
-  "required": ["verdict", "risk_class", "level", "reasoning_md", "decision_md", "recut_md", "founder_question_md", "founder_subject", "merge_conditions_md", "required_test_paths", "expected_packages_addendum"],
-  "allOf": [
-    {
-      "if": {
-        "properties": {"verdict": {"enum": ["tracker", "duplicate"]}},
-        "required": ["verdict"]
-      },
-      "then": {},
-      "else": {"required": ["plan"]}
-    }
-  ],
+  "required": ["verdict", "risk_class", "level", "reasoning_md", "decision_md", "plan", "recut_md", "founder_question_md", "founder_subject", "merge_conditions_md", "required_test_paths", "expected_packages_addendum"],
   "additionalProperties": false
 }

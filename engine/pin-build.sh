@@ -162,6 +162,13 @@ artifact_check() {
     && -f "$version/.agents/skills/code-review/SKILL.md" \
     && -f "$version/.agents/skills/tdd/SKILL.md" ]] || artifact_die "$sha" 'required bundled engine skill is missing'
   while IFS= read -r -d '' path; do
+    if [[ "${path##*/}" == LICENSE-mattpocock-skills ]]; then
+      [[ -f "$path" && ! -L "$path" ]] || artifact_die "$sha" 'bundled engine skill license is missing or linked'
+      continue
+    fi
+    if [[ ! -L "$path" && -f "$path" ]]; then
+      continue
+    fi
     [[ -d "$path" && ! -L "$path" && -f "$path/SKILL.md" ]] \
       || artifact_die "$sha" "invalid bundled engine skill '$(basename -- "$path")'"
     skill_count=$((skill_count + 1))
@@ -331,6 +338,7 @@ build() {
   mkdir -p "$stage/.agents/skills"
   cp -a "$skills_root/$review_skill" "$stage/.agents/skills/"
   cp -a "$skills_root/web-advisor-provider" "$stage/.agents/skills/"
+  git -C "$engine_repo" archive "$engine_sha" .agents/matt-skills.manifest.json 2>/dev/null | tar -x -C "$stage" || :
   {
     printf 'id=%s\n' "$id"
     printf 'zenoforge_sha=%s\n' "$engine_sha"
@@ -376,7 +384,7 @@ check() {
 }
 
 preflight() {
-  local version="$1" agent_home live_engine live_version target_config_output unit_environment_file
+  local version="$1" agent_home live_engine live_version target_config_output target_config_warning unit_environment_file
   agent_home=${AGENT_HOME:-${ZF_HOME:-}}
   [[ -n "$agent_home" ]] || die 'AGENT_HOME is required for preflight'
   live_engine=$(readlink -e "$agent_home/engine-live" 2>/dev/null) || die "cannot resolve $agent_home/engine-live"
@@ -386,6 +394,10 @@ preflight() {
   if [[ -f "$version/engine/ci-target-config.mjs" ]]; then
     if ! target_config_output=$(node "$version/engine/ci-target-config.mjs" --check-required "$agent_home/engine.env" "$version/engine/deploy.env" 2>&1); then
       die "required target configuration preflight failed: $target_config_output"
+    fi
+    target_config_warning=$(grep '^Warning: ' <<<"$target_config_output" || true)
+    if [[ -n "$target_config_warning" ]]; then
+      printf '%s\n' "$target_config_warning" >&2
     fi
   fi
   printf 'publish-preflight: OK snapshot=%s live=%s\n' "$version" "$live_version"
@@ -428,7 +440,7 @@ deploy_env() {
 }
 
 converge() {
-  local snapshot="$1" home="$2" engine=${ZF_BUILD_ENGINE:-} out version live
+  local snapshot="$1" home="$2" engine=${ZF_BUILD_ENGINE:-} engine_repo=${ZF_LOCAL_CLONE:-} out version live
   [[ "$engine" =~ ^[0-9a-f]{40}$ ]] || die 'converge needs the desired engine SHA in ZF_BUILD_ENGINE'
   out=$(ZF_PIN_SNAPSHOT="$snapshot" build "$engine" "$engine" "$home/engine-versions") || exit 1
   version=${out#pin-build: built }
@@ -448,6 +460,9 @@ converge() {
   mv -Tf -- "$home/.engine-live.$$" "$home/engine-live"
   rm -f -- "$home/engine-versions/.lag-since"
   printf 'engine-sync: converged engine-live %s -> %s\n' "$(basename -- "$(dirname -- "$live")")" "$(basename -- "$version")"
+  if ! bash "$engine_repo/tools/sync-downstream-skills.sh" --release-dir "$home/engine-live/.." >/dev/null 2>&1; then
+    printf 'engine-sync: warning: downstream skill sync failed after pin flip\n' >&2
+  fi
 }
 
 case "${1:-}" in

@@ -340,7 +340,6 @@ lock_retry_case() { # subshell: the loop's own functions with the tick command a
 }
 if ! lock_retry_case; then failures+=('a full tick that finds the scheduler lock held must retry in the retry window, not wait a tick window (loop.sh loop_cycle)'); fi
 
-# loop.sh: a refill the scheduler lock refused (rc 75) logs one countable line, at most one per 60 s (zenoforge#541).
 rr="$test_env_root/loop-refill-refused"
 rm -rf "$rr"; mkdir -p "$rr/sup/autopi" "$rr/home"; echo '{"tick_seconds":120}' > "$rr/sup/autopi/config.json"
 refill_refused_case() { # subshell: run_refill with the refill command stubbed to the lock-refused exit
@@ -363,8 +362,6 @@ refill_refused_case() { # subshell: run_refill with the refill command stubbed t
 }
 if ! refill_refused_case; then failures+=('a refill refused by the scheduler lock must log one countable line per 60 s (loop.sh run_refill)'); fi
 
-# The gh() guard (row 898): a call made while this shell holds the ledger lock is counted and logged once per
-# caller per tick; ZF_GH_UNDER_LOCK=fail refuses it with rc 97 and the same line on stderr, without calling gh.
 gh_under_lock_case() (
   uld="$fixture/gh-under-lock"
   rm -rf -- "$uld"; mkdir -p "$uld"

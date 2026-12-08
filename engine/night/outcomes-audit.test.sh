@@ -491,8 +491,6 @@ for issue in 102 103 106 108 109 110 111 112 1548; do
 done
 echo 'ok - maintainer ruling, release, wontfix, duplicate, wait boundary, and non-commit close are exempt'
 
-# 2026-10-08: the open-issue snapshot passed 128 KiB and `jq --argjson` failed exec with E2BIG,
-# leaving the outcomes node unreadable for 7 hours. Snapshots must reach jq through stdin.
 OPEN_ISSUES_JSON="$(jq -cn '[range(900000; 900900) | {number:., title:("large open snapshot row " * 8), state:"OPEN", labels:[{name:"ready-for-agent"}]}]')"
 [ "${#OPEN_ISSUES_JSON}" -gt 131072 ] || { echo 'not ok - large snapshot fixture exceeds one argv string limit' >&2; exit 1; }
 if large_result="$(audit_test test/repo "$tmp/home" "$NOW")"; then large_status=0; else large_status=$?; fi
@@ -913,7 +911,6 @@ grep -Fq 'invalid-closure-issues=#1755' <<<"$(jq -r '.detail' <<<"$audit_result"
 assert_eq 2 "$(wc -l <"$conclude_calls" | tr -d ' ')" 'invalid closed issue is never transitioned as a new merge'
 echo 'ok - merged-PR reconciliation rejects closed pipeline issues without shared evidence'
 
-# 2026-10-05: more than 100 merged PRs in 48 h; the first page must not fail closed.
 MERGED_PAGE2_JSON="$(jq -c '{data:{search:{nodes:.data.recent.nodes,pageInfo:{hasNextPage:false,endCursor:"c2"}}}}' <<<"$MERGED_PRS_JSON")"
 MERGED_PRS_JSON="$(jq -c '.data.recent = {nodes:[],pageInfo:{hasNextPage:true,endCursor:"c1"}}' <<<"$MERGED_PRS_JSON")"
 if audit_result="$(audit_test test/repo "$tmp/home" "$NOW")"; then audit_status=0; else audit_status=$?; fi

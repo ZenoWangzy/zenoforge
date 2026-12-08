@@ -547,7 +547,6 @@ assert_eq "guarded repeat releases hold ownership" "null" "$(echo "$STATE_CONTEN
 assert_contains "guarded repeat handoff preserves the refusal" "$GH_LOG_CONTENT" '没有找到对应的真实实现'
 
 # --- a production-access refusal is held for the supervisor, not implement ---
-# The hot-fix mechanism closed on 2026-10-04: no hotfix label, and the supervisor inbox is told.
 run_once "needs-recut" '{"attempts":0,"risk_class":"P2","level":"L4"}' "0" "0" "" "true"
 assert_eq "production-access refusal exits successfully" "0" "$RUN_STATUS"
 assert_not_contains "production-access refusal adds no hotfix label" "$GH_LOG_CONTENT" "--add-label hotfix"
@@ -709,7 +708,7 @@ CODEX_HAND_DISPATCH_RESERVATION_TOKENS=90 run_once "needs-recut" '{"attempts":0}
 assert_eq "budget-refused recut exits cleanly" 0 "$RUN_STATUS"
 assert_contains "budget-refused recut reports deferral" "$RUN_OUTPUT" 'Codex budget/provider hold'
 assert_eq "budget-refused recut records no model spend" "" "$SPEND_CONTENT"
-assert_eq "budget-refused recut does not bump issue attempts" 0 "$(jq -r '.attempts' <<< "$STATE_CONTENT")"
+assert_eq "budget-refused recut leaves episode and shared attempts unspent" '0:0' "$(jq -r '[.attempts, (.attempt_budget.attempts // 0)] | join(":")' <<< "$STATE_CONTENT")"
 
 # --- Codex exhausted and GLM open: the same refusal contract runs on zcode, no Codex call, no Codex budget ---
 cat > "$FAKE_BIN/zcode" <<'EOF'
@@ -737,8 +736,8 @@ assert_eq "GLM recut reply lands through the refusal path" "glm refusal" "$(jq -
 assert_not_contains "GLM recut prompt is not the reviewer prompt" "$(cat "$AGENT_HOME/zcode-args.txt")" 'cross-provider reviewer'
 
 FAKE_ZCODE_EMPTY_HOW=1 RECUT_TEST_EXHAUST_CODEX=1 ZCODE_QUOTA_SNAPSHOT_FILE="$RECUT_GLM_QUOTA" \
-  run_once "needs-recut" '{"attempts":0,"risk_class":"P2","level":"L4"}'
-assert_eq "empty recut fields bump attempts once" 1 "$(jq -r '.attempts' <<< "$STATE_CONTENT")"
+  run_once "needs-recut" "{\"attempts\":0,\"risk_class\":\"P2\",\"level\":\"L4\",$ACTIVE_RECUT}"
+assert_eq "empty recut fields charge episode and shared budgets once" '1:1' "$(jq -r '[.attempts, .attempt_budget.attempts] | join(":")' <<< "$STATE_CONTENT")"
 assert_eq "empty recut fields record a recut model-policy failure" recut \
   "$(jq -r '.model_policy.failures[-1].unit // empty' <<< "$STATE_CONTENT")"
 assert_contains "empty recut failure names how" \
@@ -748,9 +747,9 @@ assert_contains "empty recut failure names acceptance_criteria" \
 assert_not_contains "empty recut fields create no child issue" "$GH_LOG_CONTENT" "issue create"
 
 FAKE_ZCODE_MISSING_WHY=1 RECUT_TEST_EXHAUST_CODEX=1 ZCODE_QUOTA_SNAPSHOT_FILE="$RECUT_GLM_QUOTA" \
-  run_once "needs-recut" '{"attempts":0,"risk_class":"P2","level":"L4"}'
+  run_once "needs-recut" "{\"attempts\":0,\"risk_class\":\"P2\",\"level\":\"L4\",$ACTIVE_RECUT}"
 assert_eq "schema-invalid recut output exits through model-policy failure handling" 0 "$RUN_STATUS"
-assert_eq "schema-invalid recut output bumps attempts once" 1 "$(jq -r '.attempts' <<< "$STATE_CONTENT")"
+assert_eq "schema-invalid recut output charges episode and shared budgets once" '1:1' "$(jq -r '[.attempts, .attempt_budget.attempts] | join(":")' <<< "$STATE_CONTENT")"
 assert_eq "schema-invalid recut output records a recut model-policy failure" recut \
   "$(jq -r '.model_policy.failures[-1].unit // empty' <<< "$STATE_CONTENT")"
 assert_eq "schema-invalid recut output records the failure stage" recut \

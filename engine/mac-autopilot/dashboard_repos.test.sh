@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, sys.argv[1])
 import dashboard_repos as D
 
-primary = "ZenoWangzy/zenoforge"
+primary = "synthetic-owner/primary-repo"
 other = "example-maintainer/other-repo"
 factory = "example/factory-repo"
 workers = [

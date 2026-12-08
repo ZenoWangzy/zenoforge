@@ -2,21 +2,24 @@ import { zfEnv } from './pack-dir.mjs';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const CI_RUNNER_USER_DEFAULT = 'vecta-ci';
 const CI_CONFIG_KEYS = Object.freeze({
   runnerPrefix: 'CI_RUNNER_PREFIX',
   runnerUser: 'CI_RUNNER_USER',
   suitesLane: 'CI_SUITES_LANE',
 });
-const CI_REQUIRED_CONFIG_KEYS = Object.freeze(['runnerPrefix', 'suitesLane']);
+const CI_REQUIRED_CONFIG_KEYS = Object.freeze(['runnerPrefix', 'runnerUser', 'suitesLane']);
 
 function targetConfigValue(key, environment) {
   return zfEnv(key, undefined, environment);
 }
 
+function hasTargetValue(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
 function requiredTargetValue(key, environment) {
   const value = targetConfigValue(key, environment);
-  if (typeof value !== 'string' || value.length === 0) {
+  if (!hasTargetValue(value)) {
     throw new Error(`Missing target configuration: ${key}`);
   }
   return value;
@@ -26,7 +29,7 @@ function missingRequiredTargetValues(environment) {
   return CI_REQUIRED_CONFIG_KEYS
     .filter(key => {
       const value = targetConfigValue(CI_CONFIG_KEYS[key], environment);
-      return typeof value !== 'string' || value.length === 0;
+      return !hasTargetValue(value);
     })
     .map(key => CI_CONFIG_KEYS[key]);
 }
@@ -55,20 +58,15 @@ function unitEnvironment(environmentFiles, environment) {
   return values;
 }
 
-export function ciTargetRunnerUser(environment = process.env) {
-  return zfEnv(CI_CONFIG_KEYS.runnerUser, CI_RUNNER_USER_DEFAULT, environment);
-}
-
 export function ciTargetConfigValue(key, environment = process.env) {
   if (!Object.hasOwn(CI_CONFIG_KEYS, key)) throw new Error(`Unknown target configuration: ${key}`);
-  if (key === 'runnerUser') return ciTargetRunnerUser(environment);
   return requiredTargetValue(CI_CONFIG_KEYS[key], environment);
 }
 
 export function ciTargetConfig(environment = process.env) {
   return {
     runnerPrefix: ciTargetConfigValue('runnerPrefix', environment),
-    runnerUser: ciTargetRunnerUser(environment),
+    runnerUser: ciTargetConfigValue('runnerUser', environment),
     suitesLane: ciTargetConfigValue('suitesLane', environment),
   };
 }
