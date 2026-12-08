@@ -197,6 +197,9 @@ export ZF_PIN_FAIL_TEST_DAY=2026-12-08
 bash "$script" "$engine" "$h2" "$log" 1 > "$tmp/no-marker-next-day" 2>&1 || fail 'missing marker was not deferred on the next day'
 alert_count_is 2 || fail 'missing marker did not alert again on the next day'
 printf '%s\n' "$h" > "$ZF_STATE_HOME/engine-pin"
+mkdir -p "$AGENT_HOME/engine-versions/$h/engine"
+printf 'zenoforge_sha=%s\n' "$h" > "$AGENT_HOME/engine-versions/$h/BUILD-INFO"
+ln -sfn "engine-versions/$h/engine" "$AGENT_HOME/engine-live"
 bash "$script" "$engine" "$h2" "$log" 1 > "$tmp/no-marker-next-pin" 2>&1 || fail 'missing marker was not deferred for a new pin'
 alert_count_is 3 || fail 'missing marker did not alert for a different pin on the same day'
 
