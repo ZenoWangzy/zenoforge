@@ -273,7 +273,7 @@ wait_for_lines() {
 }
 wait_for_file() {
   local file="$1"
-  for _ in {1..200}; do [[ -e "$file" ]] && return 0; sleep .01; done
+  for _ in {1..500}; do [[ -e "$file" ]] && return 0; sleep .01; done
   return 1
 }
 start_gate_waiter() {
@@ -548,3 +548,20 @@ env PATH="$local_root/probe-bin:$local_root/bin:/usr/bin:/bin" HOME="$local_root
   || fail "remote probe refused a writable run root: $(cat "$local_root/probe.err")"
 grep -Fq 'worker-host: admitted' "$local_root/probe.err" || fail 'remote probe did not admit a writable run root'
 echo 'ok - remote probe admits a writable run root'
+python3 - "$bin/worker-remote.py" "$local_root/worktree" "$local_root/prompt" "$local_root/worker-remote-runtime.tar" <<'PY'
+import pathlib
+import runpy
+import sys
+import tarfile
+
+script, repo, prompt, archive = sys.argv[1:]
+worker_remote = runpy.run_path(script)
+worker_remote['make_payload'](pathlib.Path(repo), pathlib.Path(repo), prompt, '', 'namespace', 'main', pathlib.Path(archive))
+with tarfile.open(archive) as payload:
+    for relative in ('bin/worker-pid-namespace', 'bin/worker-pid-namespace-init.py'):
+        member = 'runtime/engine/' + relative
+        info = payload.getmember(member)
+        if not info.mode & 0o111:
+            raise SystemExit(f'{member} is not executable in the remote runtime bundle')
+print('ok - remote runtime includes the PID namespace launcher and init')
+PY

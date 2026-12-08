@@ -2,5 +2,7 @@
   "engine/bin/luna": ["engine/bin/worker-pid-namespace.test.sh"],
   "engine/bin/zc": ["engine/bin/worker-pid-namespace.test.sh"],
   "engine/bin/worker-pid-namespace": ["engine/bin/worker-pid-namespace.test.sh"],
+  "engine/bin/worker-pid-namespace-init.py": ["engine/bin/worker-pid-namespace.test.sh"],
+  "engine/bin/worker-remote.py": ["engine/bin/luna-gate.test.sh"],
   "engine/related-tests.d/worker-pid-namespace.json": ["engine/focused-test-paths.test.mjs"]
 }

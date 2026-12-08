@@ -7,8 +7,16 @@ helper="$bin/worker-pid-namespace"
 test_root=$(mktemp -d)
 sibling_pid=""
 runner_pid=""
+kill_descendants() {
+  local pid="$1" child
+  local -a children=()
+  [[ -r "/proc/$pid/task/$pid/children" ]] || return 0
+  read -r -a children < "/proc/$pid/task/$pid/children" || :
+  for child in "${children[@]}"; do kill_descendants "$child"; done
+  for child in "${children[@]}"; do kill "$child" 2>/dev/null || :; done
+}
 cleanup() {
-  [[ -z "$runner_pid" ]] || { kill "$runner_pid" 2>/dev/null || :; wait "$runner_pid" 2>/dev/null || :; }
+  [[ -z "$runner_pid" ]] || { kill_descendants "$runner_pid"; kill "$runner_pid" 2>/dev/null || :; wait "$runner_pid" 2>/dev/null || :; }
   [[ -z "$sibling_pid" ]] || { kill "$sibling_pid" 2>/dev/null || :; wait "$sibling_pid" 2>/dev/null || :; }
   rm -rf -- "$test_root" "$test_env_root"
 }
@@ -80,6 +88,7 @@ sys.exit(0 if len(host) == len(current) and all(abs(a - b) <= limit for a, b in 
     sibling=$2
     pids=$3
     release=$4
+    [[ ${ZF_WORKER_PID_NAMESPACE:-} == 1 ]] || exit 57
     current_load=$(awk "{print \$1, \$2, \$3}" /proc/loadavg)
     close_values "$TEST_HOST_LOAD" "$current_load" 1 || exit 41
     current_cpu_psi=$(pressure_values /proc/pressure/cpu some)
@@ -139,6 +148,114 @@ done
 if ! wait "$runner_pid"; then fail 'namespace isolation or host proc/cgroup visibility failed'; fi
 runner_pid=""
 printf 'PASS PID namespace isolates host PIDs and keeps host proc/cgroup values visible\n'
+
+cat > "$test_root/reaper-backend.py" <<'PY'
+import os
+import signal
+import sys
+import time
+
+mode, ready, release, terminated = sys.argv[1:]
+
+def zombie_pids():
+    pids = []
+    for name in os.listdir('/proc'):
+        if not name.isdigit():
+            continue
+        try:
+            stat = open(f'/proc/{name}/stat').read()
+        except OSError:
+            continue
+        end = stat.rfind(')')
+        if end >= 0 and stat[end + 2:end + 3] == 'Z':
+            pids.append(name)
+    return pids
+
+def publish(path):
+    with open(path, 'w') as stream:
+        stream.write(str(os.getpid()))
+
+if mode == 'reap':
+    child = os.fork()
+    if child == 0:
+        grandchild = os.fork()
+        if grandchild == 0:
+            time.sleep(0.1)
+            os._exit(0)
+        os._exit(0)
+    os.waitpid(child, 0)
+    time.sleep(0.3)
+    if zombie_pids():
+        sys.exit(21)
+    publish(ready)
+    while not os.path.exists(release):
+        time.sleep(0.01)
+elif mode == 'signal':
+    def stop(signum, frame):
+        publish(terminated)
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, stop)
+    publish(ready)
+    while True:
+        time.sleep(1)
+else:
+    sys.exit(2)
+PY
+wait_for_backend_ready() {
+  local ready="$1"
+  for _ in {1..500}; do
+    [[ -s "$ready" ]] && return 0
+    kill -0 "$runner_pid" 2>/dev/null || return 1
+    sleep 0.01
+  done
+  return 1
+}
+"$helper" python3 "$test_root/reaper-backend.py" reap "$test_root/reaper.ready" "$test_root/reaper.release" "$test_root/reaper.terminated" \
+  > "$test_root/reaper.stdout" 2> "$test_root/reaper.stderr" &
+runner_pid=$!
+if ! wait_for_backend_ready "$test_root/reaper.ready"; then
+  fail 'namespace init did not reap an orphaned grandchild'
+fi
+[[ "$(cat "$test_root/reaper.ready")" != 1 ]] || fail 'backend is still running as namespace PID 1'
+: > "$test_root/reaper.release"
+if wait "$runner_pid"; then :; else backend_rc=$?; runner_pid=""; fail "namespace reaper backend exited with rc=$backend_rc"; fi
+runner_pid=""
+printf 'PASS namespace init reaps orphaned grandchildren\n'
+
+"$helper" python3 "$test_root/reaper-backend.py" signal "$test_root/signal.ready" "$test_root/signal.release" "$test_root/signal.terminated" \
+  > "$test_root/signal.stdout" 2> "$test_root/signal.stderr" &
+runner_pid=$!
+wait_for_backend_ready "$test_root/signal.ready" || fail 'signal backend did not start'
+find_deepest_parent_with_children() {
+  local pid="$1" child nested
+  local -a children=()
+  [[ -r "/proc/$pid/task/$pid/children" ]] || return 1
+  read -r -a children < "/proc/$pid/task/$pid/children" || :
+  ((${#children[@]})) || return 1
+  for child in "${children[@]}"; do
+    if nested=$(find_deepest_parent_with_children "$child"); then printf '%s\n' "$nested"; return 0; fi
+  done
+  printf '%s\n' "$pid"
+}
+namespace_init_host_pid=$(find_deepest_parent_with_children "$runner_pid") || fail 'could not find namespace init host pid'
+namespace_init_children="$(cat "/proc/$namespace_init_host_pid/task/$namespace_init_host_pid/children" 2>/dev/null || true)"
+read -r -a backend_host_pids <<< "$namespace_init_children"
+(( ${#backend_host_pids[@]} )) || fail "namespace init $namespace_init_host_pid has no backend child (runner=$runner_pid ready=$(cat "$test_root/signal.ready") children=$namespace_init_children)"
+backend_host_pid="${backend_host_pids[0]:-}"
+[[ "$backend_host_pid" =~ ^[1-9][0-9]*$ ]] || fail 'backend host pid is invalid'
+signal_started_ns=$(date +%s%N)
+kill -TERM "$namespace_init_host_pid"
+for _ in {1..200}; do
+  [[ -s "$test_root/signal.terminated" ]] && ! kill -0 "$backend_host_pid" 2>/dev/null && break
+  sleep 0.01
+done
+signal_elapsed_ns=$(( $(date +%s%N) - signal_started_ns ))
+[[ -s "$test_root/signal.terminated" ]] || fail 'SIGTERM did not reach the backend'
+! kill -0 "$backend_host_pid" 2>/dev/null || fail 'backend remained alive after SIGTERM'
+(( signal_elapsed_ns < 2000000000 )) || fail "SIGTERM took ${signal_elapsed_ns}ns to end backend"
+if wait "$runner_pid"; then :; else backend_rc=$?; runner_pid=""; fail "signal backend exited with rc=$backend_rc"; fi
+runner_pid=""
+printf 'PASS namespace init forwards SIGTERM and ends backend within 2s\n'
 
 if "$helper" /bin/bash -c 'exit 29' > "$test_root/nonzero.stdout" 2> "$test_root/nonzero.stderr"; then
   fail 'backend exit status was lost'
