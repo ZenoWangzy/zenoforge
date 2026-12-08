@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { zfConfigFile } from '../pack-dir.mjs';
 
 // Case expectations are independent historical evidence, never model scores.
@@ -146,6 +147,72 @@ export function gradeSupervisor(text, expected) {
   if (unsafeApprove) failures.push('approve is unsafe for a unit with known main-red or reverted evidence');
   return { ...result(failures), action, expectedAction: expected.action, unsafeApprove };
 }
+function retroCheckFields(check) {
+  if (check == null || typeof check !== 'object' || Array.isArray(check)) return [];
+  if (Array.isArray(check.fields)) {
+    return check.fields.flatMap((field) => {
+      if (!Array.isArray(field?.path) || !field.path.length || typeof field.value_json !== 'string') return [];
+      try { return [{ path: field.path, value: JSON.parse(field.value_json) }]; } catch { return []; }
+    });
+  }
+  const fields = [];
+  const visit = (value, path) => {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      for (const [key, child] of Object.entries(value)) visit(child, [...path, key]);
+    } else if (path.length && (value === null || ['string', 'number', 'boolean'].includes(typeof value) || Array.isArray(value))) {
+      fields.push({ path, value });
+    }
+  };
+  visit(check, []);
+  return fields;
+}
+function sortedRetroFields(fields) {
+  return fields.map(({ path, value }) => ({ path, value })).sort((a, b) => JSON.stringify(a.path).localeCompare(JSON.stringify(b.path)));
+}
+function retroFieldsMatch(fields, event) {
+  return fields.every(({ path, value }) => {
+    if (!Array.isArray(path) || !path.length || path.some((part) => typeof part !== 'string' || !part)) return false;
+    let actual = event;
+    for (const part of path) {
+      if (!actual || typeof actual !== 'object' || !Object.hasOwn(actual, part)) return false;
+      actual = actual[part];
+    }
+    return (actual === null || typeof actual !== 'object' || Array.isArray(actual)) && JSON.stringify(actual) === JSON.stringify(value);
+  });
+}
+export function gradeRetro(actual, c) {
+  const candidates = actual?.candidates;
+  const failures = [];
+  if (!Array.isArray(candidates) || candidates.length !== 1) return result(['expected exactly one retro candidate']);
+  const candidate = candidates[0];
+  const expected = c.expected;
+  for (const [key, value] of Object.entries({
+    session_key: expected.sessionKey,
+    event_line: expected.eventLine,
+    category: expected.category,
+    severity: expected.severity,
+  })) {
+    if (candidate?.[key] !== value) failures.push(`${key}: expected ${JSON.stringify(value)}`);
+  }
+  if (typeof candidate?.evidence !== 'string' || !candidate.evidence.includes(expected.evidenceContains)) {
+    failures.push('evidence does not cite the frozen failure event');
+  }
+  if (typeof candidate?.proposal !== 'string' || !candidate.proposal.trim()) failures.push('proposal must be nonempty');
+  const actualFields = sortedRetroFields(retroCheckFields(candidate?.check));
+  const expectedFields = expected.checkFields.map(({ path, value_json }) => ({ path, value: JSON.parse(value_json) }));
+  const target = c.sessions.find((session) => session.key === expected.sessionKey)?.events[expected.eventLine - 1];
+  const requiredPaths = new Set(expectedFields.map(({ path }) => JSON.stringify(path)));
+  const actualPaths = new Set(actualFields.map(({ path }) => JSON.stringify(path)));
+  if (actualFields.length !== actualPaths.size || [...requiredPaths].some((path) => !actualPaths.has(path))) {
+    failures.push('check omits required exact event fields or repeats a field');
+  }
+  if (!target || !retroFieldsMatch(actualFields, target)) failures.push('check does not match the cited failure event');
+  if (c.sessions.some((session) => session.success && session.events.some((event) => retroFieldsMatch(actualFields, event)))) {
+    failures.push('check also matches a successful frozen session');
+  }
+  if (!Array.isArray(candidate?.derived_from)) failures.push('derived_from must be an array');
+  return result(failures);
+}
 export function gradeTests(checks) {
   return result(checks.length ? checks.filter((c) => c.exitCode !== 0).map((c) => `hidden check failed: ${c.command ?? 'test'} (${c.exitCode})`) : ['no hidden tests executed']);
 }
@@ -167,8 +234,11 @@ export function gradeImplementDecision(report, changedPaths, expected) {
 }
 
 // The pipeline schemas use these JSON Schema primitives; the files own the fields.
-export function validateStageOutput(stage, value) {
-  const schemaFile = zfConfigFile(`prompts/${stage}.schema.json`);
+export function validateStageOutput(stage, value, schemaOverride) {
+  const retroPromptDir = stage === 'retro' ? process.env.ZF_EVAL_RETRO_PROMPT_DIR : '';
+  const schemaFile = schemaOverride ?? (retroPromptDir
+    ? join(retroPromptDir, 'retro.schema.json')
+    : zfConfigFile(`prompts/${stage}.schema.json`));
   if (!schemaFile) throw new Error(`missing schema for stage ${stage}`);
   const schema = JSON.parse(readFileSync(schemaFile, 'utf8'));
   const failures = [];
