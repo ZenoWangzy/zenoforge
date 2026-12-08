@@ -330,7 +330,11 @@ grep -Fq 'fetch-depth: 0' <<< "$ratchet_job" || fail "comment-ratchet does not f
 grep -Fq -- '- run: npm ci' <<< "$ratchet_job" || fail "comment-ratchet does not install locked local dependencies"
 grep -Fq 'node tools/comment-ratchet.mjs --changed origin/main' <<< "$ratchet_job" || fail "comment-ratchet does not check changed files against origin/main"
 
-portable_shim_job="$(grep -A12 -m1 '^  portable-shim-contract-macos:$' "$root/.github/workflows/engine-tests-macos.yml" || true)"
+portable_shim_job="$(awk '
+  $0 == "  portable-shim-contract-macos:" { capturing = 1 }
+  capturing && /^  [^ ]/ && $0 != "  portable-shim-contract-macos:" { exit }
+  capturing { print }
+' "$root/.github/workflows/engine-tests-macos.yml")"
 [[ -n "$portable_shim_job" ]] || fail "engine-tests-macos.yml has no macOS portable-shim contract job"
 grep -qxF '    runs-on: ${{ matrix.os }}' <<< "$portable_shim_job" || fail "portable-shim contract job does not use its OS matrix"
 grep -qxF '        os: [macos-15-intel]' <<< "$portable_shim_job" || fail "portable-shim contract job does not use the available macOS runner"
