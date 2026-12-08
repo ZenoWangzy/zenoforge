@@ -109,7 +109,7 @@
 7	engine/failure-triage.mjs
 37	engine/focused-test-paths.mjs
 9	engine/focused-test-paths.test.mjs
-16	engine/formal/dispatch-claim/replay.test.sh
+15	engine/formal/dispatch-claim/replay.test.sh
 5	engine/formal/dispatch-claim/verify-model.sh
 1	engine/formal/dispatch-claim/verify.test.sh
 2	engine/fruit-migration-analyze.test.mjs
@@ -173,7 +173,7 @@
 501	engine/issue-pipeline.sh
 90	engine/issue-pipeline.test.sh
 4	engine/issue-rest.test.sh
-33	engine/issue-transition-gh-retry.test.sh
+31	engine/issue-transition-gh-retry.test.sh
 19	engine/issue-transition-state-drift.test.sh
 4	engine/join-plan-package-trailer.sh
 28	engine/jq-arg-safety.test.sh
@@ -190,7 +190,6 @@
 39	engine/land-queue.sh
 8	engine/land-shared-append.sh
 7	engine/land-shared-append.test.sh
-3	engine/landed-incident-guards.test.sh
 6	engine/lesson-fragments.sh
 3	engine/lesson-fragments.test.sh
 11	engine/lesson-guard-schema.mjs
@@ -292,7 +291,7 @@
 1	engine/mac-autopilot/dispatch-dirty-gate.test.sh
 3	engine/mac-autopilot/dispatch-queue-footprint-first.test.sh
 25	engine/mac-autopilot/engine-canary.sh
-9	engine/mac-autopilot/engine-canary.test.sh
+8	engine/mac-autopilot/engine-canary.test.sh
 12	engine/mac-autopilot/engine-override-review-gate.test.sh
 5	engine/mac-autopilot/escape-suite-self-check.test.sh
 13	engine/mac-autopilot/eval-regression-revert.test.sh
@@ -305,7 +304,7 @@
 3	engine/mac-autopilot/founder_reqs.test.sh
 52	engine/mac-autopilot/gen_dashboard.py
 3	engine/mac-autopilot/handoff-scan.test.sh
-22	engine/mac-autopilot/harvest-late-report.test.sh
+19	engine/mac-autopilot/harvest-late-report.test.sh
 8	engine/mac-autopilot/harvest-scope-stop.test.sh
 1	engine/mac-autopilot/harvest_health.py
 8	engine/mac-autopilot/health_report.py
@@ -316,7 +315,7 @@
 1	engine/mac-autopilot/incident-fingerprint.test.sh
 6	engine/mac-autopilot/incident-prior-art-gate.test.sh
 26	engine/mac-autopilot/incident-report-resume.test.sh
-9	engine/mac-autopilot/incident-report-self-check.test.sh
+8	engine/mac-autopilot/incident-report-self-check.test.sh
 1	engine/mac-autopilot/incident-rule-label.test.sh
 10	engine/mac-autopilot/intake-author.test.sh
 4	engine/mac-autopilot/intake-auto-filed.test.sh
@@ -334,7 +333,6 @@
 2	engine/mac-autopilot/ledger_history.test.py
 8	engine/mac-autopilot/legacy-unit-shapes.test.sh
 1	engine/mac-autopilot/live-evidence.sh
-2	engine/mac-autopilot/live-evidence.test.sh
 1	engine/mac-autopilot/live_delivery.py
 3	engine/mac-autopilot/live_workers.py
 1	engine/mac-autopilot/live_workers.test.sh
@@ -634,7 +632,7 @@
 4	engine/prod-hotfix-gate.cjs
 182	engine/providers/web-advisor-provider.sh
 2	engine/publish-preflight/dropped-file-refs-check.py
-4	engine/publish-preflight/dropped-file-refs-check.test.sh
+2	engine/publish-preflight/dropped-file-refs-check.test.sh
 6	engine/publish-preflight/prompt-contract-check.test.sh
 6	engine/publish-preflight/resolved-config-check.py
 5	engine/publish-preflight/resolved-config-check.test.sh
@@ -739,7 +737,7 @@
 4	engine/tick-speed.test.sh
 5	engine/ticket-progress.sh
 22	engine/ticket-progress.test.sh
-11	engine/triage-claude-fallback.test.sh
+10	engine/triage-claude-fallback.test.sh
 6	engine/triage-dispatch-first.test.sh
 4	engine/ts-judge.mjs
 3	engine/ts-judge.sh
