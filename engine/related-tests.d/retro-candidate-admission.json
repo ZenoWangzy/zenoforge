@@ -1,7 +1,16 @@
 {
-  "engine/eval/decision-stages.sh": ["engine/mac-autopilot/eval-regression-revert.test.sh"],
+  "engine/eval/decision-stages.sh": [
+    "engine/mac-autopilot/eval-regression-revert.test.sh",
+    "engine/land-admit.test.sh"
+  ],
   "engine/engine-sync.sh": ["engine/engine-sync.test.sh"],
-  "engine/eval/run-eval.mjs": ["engine/eval/skill-prompt.test.mjs"],
+  "engine/eval/run-eval.mjs": ["engine/eval/skill-prompt.test.mjs", "engine/eval/retro.test.mjs"],
+  "engine/eval/decision-gate.mjs": ["engine/eval/retro.test.mjs"],
+  "engine/eval/retro-case.mjs": ["engine/eval/retro.test.mjs"],
+  "engine/eval/graders.mjs": ["engine/eval/retro.test.mjs"],
+  "engine/eval/stage-call.sh": ["engine/eval/retro.test.mjs"],
+  "engine/prompts/retro.md": ["engine/eval/retro.test.mjs"],
+  "engine/prompts/retro.schema.json": ["engine/eval/retro.test.mjs"],
   "engine/lib.d/triage-claude.sh": ["engine/triage-claude-fallback.test.sh"],
   "engine/land-admit.sh": [
     "engine/land-admit.test.sh",
