@@ -19,6 +19,7 @@ land_direct_main_push() {
     fi
 
     if [[ "$land_preflight_lane" != direct-main ]]; then
+      warn_pr_ci_skipped_head_commit HEAD
       echo 'land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR' >&2
       exit 2
     fi
