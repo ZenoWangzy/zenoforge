@@ -62,33 +62,23 @@ function shellSyntax(text) {
   return JSON.parse(out);
 }
 
-function shellComments(syntax) {
-  const comments = [];
-  (function walk(node) {
-    if (Array.isArray(node)) return node.forEach(walk);
-    if (!node || typeof node !== 'object') return;
-    if ('Hash' in node) {
-      comments.push({ line: node.Pos?.Line ?? 1, offset: node.Pos?.Offset ?? 0, text: node.Text ?? '' });
-      return;
-    }
-    Object.values(node).forEach(walk);
-  })(syntax);
-  return comments;
-}
-
-function shellHeredocLines(syntax) {
-  const lines = new Set();
+function shellCommentScan(syntax) {
+  const comments = [], heredocLines = new Set();
   (function walk(node) {
     if (Array.isArray(node)) return node.forEach(walk);
     if (!node || typeof node !== 'object') return;
     if (node.Hdoc) {
       const start = node.Hdoc.Pos?.Line ?? 1;
       const end = node.Hdoc.End?.Line ?? start;
-      for (let line = start; line < end; line++) lines.add(line);
+      for (let line = start; line < end; line++) heredocLines.add(line);
+    }
+    if ('Hash' in node) {
+      comments.push({ line: node.Pos?.Line ?? 1, offset: node.Pos?.Offset ?? 0, text: node.Text ?? '' });
+      return;
     }
     Object.values(node).forEach(walk);
   })(syntax);
-  return lines;
+  return { comments, heredocLines };
 }
 
 function lineStarts(text) {
@@ -156,7 +146,7 @@ function pyComments(text) {
 export function sourceCommentScan(kind, text) {
   if (kind === 'sh') {
     const syntax = shellSyntax(text);
-    return { comments: shellComments(syntax), heredocLines: shellHeredocLines(syntax) };
+    return shellCommentScan(syntax);
   }
   if (kind === 'ts') return { comments: tsComments(text), heredocLines: new Set() };
   if (kind === 'py') return { comments: pyComments(text), heredocLines: new Set() };

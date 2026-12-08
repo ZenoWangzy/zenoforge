@@ -44,7 +44,7 @@ function commentTargetLines(body) {
     }
     if (inSection && /^##\s/.test(line)) break;
     if (!inSection || !line.trim()) continue;
-    const target = line.match(/^\s*-\s+`((?:engine|tools|cli)\/[A-Za-z0-9_./-]+\.(?:sh|bash|py|mjs|js|ts|cjs)):([1-9][0-9]*)`(?:\s+.*)?\s*$/);
+    const target = line.match(/^\s*-\s+`((?:engine|tools|cli)\/[A-Za-z0-9_./-]+\.(?:sh|bash|py|mjs|js|ts|cjs)):([1-9][0-9]*)`(?:\s+—\s+.*)?\s*$/);
     if (!target) return null;
     lines.push({path: target[1], line: Number(target[2])});
   }
@@ -127,26 +127,24 @@ function targetLinesIncludeHeredoc(repository, targetLines, scans) {
   return false;
 }
 
+function skipCommentRemovalProposal(title, reason) {
+  const message = `supply-cut-runner: skipped comment proposal ${JSON.stringify(title)} ${reason}`;
+  const logPath = process.env.ZF_SUPPLY_CUT_LOG;
+  if (logPath) appendFileSync(logPath, `${message}\n`);
+  console.error(message);
+  return false;
+}
+
 export function filterCommentRemovalTickets(root, tickets) {
   const repository = realpathSync(root);
   const scans = new Map();
   return tickets.filter(({title, body}) => {
     if (!commentRemoval.test(`${title}\n${body}`)) return true;
     const targetLines = commentTargetLines(body);
-    if (targetLines && targetLinesIncludeHeredoc(repository, targetLines, scans)) {
-      const message = 'supply-cut-runner: skipped comment proposal ' + JSON.stringify(title) + ' because a named target line is inside a heredoc body';
-      const logPath = process.env.ZF_SUPPLY_CUT_LOG;
-      if (logPath) appendFileSync(logPath, message + '\n');
-      console.error(message);
-      return false;
-    }
+    if (targetLines && targetLinesIncludeHeredoc(repository, targetLines, scans)) return skipCommentRemovalProposal(title, 'because a named target line is inside a heredoc body');
     const targets = commentTargetCommands(body);
     if (!targets || !targetLines || targetLinesAreData(repository, targets, targetLines, scans) !== true) return true;
-    const message = `supply-cut-runner: skipped comment proposal ${JSON.stringify(title)} because every named target line is excluded by the source-comment scanner`;
-    const logPath = process.env.ZF_SUPPLY_CUT_LOG;
-    if (logPath) appendFileSync(logPath, `${message}\n`);
-    console.error(message);
-    return false;
+    return skipCommentRemovalProposal(title, 'because every named target line is excluded by the source-comment scanner');
   });
 }
 
