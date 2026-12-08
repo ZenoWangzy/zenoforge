@@ -275,9 +275,7 @@ token_spend_verdict() {
 token_spend_unknown() {
   local id="$1" u="$2"
   if jqf -e 'any((.history // [])[]; .stage == "supervisor-escalated" and ((.result // "") | startswith("unknown worker spend:")))' <<<"$u" >/dev/null 2>&1; then
-    set_unit "$id" ".stage=\"parked\" | .note=\"worker fresh-token spend remains unknown\" | $(park_fields token-spend-unknown 'the run ledger reports measurable fresh-token spend')" \
-      && say "token spend unit=$id remains unknown after arbitration: parked"
-    return
+    return 0
   fi
   to_supervisor "$id" "unknown worker spend: lifetime fresh-token spend cannot be measured; dispatch is held until the run ledger is corrected" \
     'Resolve unknown worker spend before dispatch' \

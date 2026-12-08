@@ -131,8 +131,10 @@ unknown_spend_case() {
     [[ "$(jq '[.workers[] | select(.type=="supervise" and .unit=="unknown-missing")] | length' "$WORKERS")" == 1 ]] || fail "$id: automatic arbitration did not start once"
     set_unit "$id" "$(hist supervisor-requeue 'arbiter requeue') | .stage=\"implement-pending\""
     token_spend_gate "$id" "$(jq -c '.units[0]' "$UNITS")" && fail "$id: requeue dispatched with unknown spend" || true
-    [[ "$(field "$id" .stage)" == parked && "$(field "$id" .parked_reason)" == token-spend-unknown ]] || fail "$id: unresolved spend did not park after arbitration"
+    [[ "$(field "$id" .stage)" == implement-pending ]] || fail "$id: unresolved spend did not remain pending after arbitration"
     [[ "$(field "$id" '[.history[] | select(.stage=="supervisor-escalated" and (.result | startswith("unknown worker spend:")))] | length')" == 1 ]] || fail "$id: requeue repeated the arbitration"
+    set_unit "$id" '.spend_runs[1].fresh_tokens=0'
+    token_spend_gate "$id" "$(jq -c '.units[0]' "$UNITS")" || fail "$id: corrected spend did not resume dispatch"
   fi
 }
 unknown_spend_case unknown-missing '{"log":"missing"}'
