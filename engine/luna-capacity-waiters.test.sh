@@ -241,3 +241,33 @@ luna_wait_backoff 1
 second_delay=$LUNA_WAIT_DELAY
 (( first_delay >= 15 && second_delay >= first_delay )) || fail "waiter delays did not back off from at least 15 seconds: $first_delay then $second_delay"
 printf 'PASS 30 waiters shared %s CPU samples and %s sampler utility forks in one simulated minute; blocked head checks used 9 measured gate processes once per 31 seconds, ticket scans stayed in-shell, and the head was admitted below target\n' "$samples" "${#sampler_forks[@]}"
+
+source "$LUNA_CAPACITY_FILE"
+mkdir -p "$root/origin-slots" "$root/factory-only-slots"
+sleep 60 & factory_pid=$!; waiter_pids+=("$factory_pid")
+sleep 60 & session_pid=$!; waiter_pids+=("$session_pid")
+factory_wait="$root/origin-slots/wait-normal-$factory_pid"
+session_wait="$root/origin-slots/wait-normal-$session_pid"
+unset ZF_LAUNCH_ORIGIN
+luna_wait_ticket_publish "$factory_wait"
+ZF_LAUNCH_ORIGIN=session luna_wait_ticket_publish "$session_wait"
+LUNA_MIN=1 LUNA_WAIT_ROOM_CHECK_AT=""
+box_slots=1 box_calls=0
+box_has_room() {
+  box_calls=$((box_calls + 1))
+  if (( box_slots > 0 )); then box_slots=$((box_slots - 1)); return 0; fi
+  return 1
+}
+if luna_waiter_has_room "$root/origin-slots" "$factory_wait" normal 0 luna; then
+  fail 'factory waiter was admitted while a session waiter was queued'
+fi
+(( box_calls == 0 )) || fail 'factory waiter reached capacity checks while a session waiter was queued'
+luna_waiter_has_room "$root/origin-slots" "$session_wait" normal 0 luna || fail 'session waiter did not take the free slot first'
+(( box_slots == 0 && box_calls == 1 )) || fail 'session waiter did not consume the single free slot'
+
+factory_only_wait="$root/factory-only-slots/wait-normal-$factory_pid"
+luna_wait_ticket_publish "$factory_only_wait"
+box_slots=1 box_calls=0 LUNA_WAIT_ROOM_CHECK_AT=""
+luna_waiter_has_room "$root/factory-only-slots" "$factory_only_wait" normal 0 luna || fail 'factory admission changed when no session waiter was queued'
+(( box_slots == 0 && box_calls == 1 )) || fail 'factory waiter did not consume the single free slot without a session waiter'
+printf 'PASS session waiter precedes factory waiter at the shared capacity gate; factory admission remains unchanged without a session waiter\n'
