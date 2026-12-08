@@ -43,6 +43,7 @@ repo="$fixture/repo"
 file_calls="$fixture/file-api-calls"
 check_calls="$fixture/check-runs-api-calls"
 workflow_run_calls="$fixture/workflow-run-api-calls"
+suite_calls="$fixture/check-suites-api-calls"
 mkdir -p "$repo" "$fixture"
 git init -q -b main "$repo"
 git -C "$repo" config user.name 'Merge Helper Test'
@@ -117,6 +118,8 @@ PR_GRAPHQL_DOWN=0
 PR_REST_RUNS='{"check_runs":[]}'
 PR_REST_STATUS='{"statuses":[]}'
 PR_REST_ACTIONS='{"workflow_runs":[{"id":7,"check_suite_id":11,"name":"cli-tests","status":"queued"}]}'
+PR_REST_SUITES='{"check_suites":[]}'
+PR_REPO_API_ERROR=0
 pr_view_head_sha() {
   local digest
   digest="$(printf '%s\0%s\0%s' "${PR_CI_HEAD:-$PR_HEAD}" "$PR_FILES" "${PR_HEAD_DATE:-}" | sha256sum)" || return 1
@@ -237,6 +240,7 @@ gh() {
           fi
           ;;
         'repos/{owner}/{repo}')
+          [[ "$PR_REPO_API_ERROR" != 1 ]] || { printf 'fixture repository lookup failed\n' >&2; return 1; }
           printf '{"full_name":"%s","default_branch":"main"}\n' "$PR_REPO_NAME"
           ;;
         'repos/{owner}/{repo}/pulls?state=open&base='*)
@@ -257,6 +261,10 @@ gh() {
         'repos/{owner}/{repo}/actions/runs?head_sha='*)
           printf '%s\n' "$*" >> "$workflow_run_calls"
           printf '%s\n' "$PR_REST_ACTIONS"
+          ;;
+        'repos/{owner}/{repo}/commits/'*'/check-suites?per_page=100')
+          printf '%s\n' "$*" >> "$suite_calls"
+          printf '%s\n' "$PR_REST_SUITES"
           ;;
         'repos/{owner}/{repo}/actions/workflows/engine-tests.yml/runs?head_sha='*)
           if [[ -n "${PR_ENGINE_RUNS:-}" ]]; then printf '%s\n' "$PR_ENGINE_RUNS"; else jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"completed",created_at:"2026-11-29T00:00:00Z"}]}'; fi
@@ -404,6 +412,57 @@ check_output="$(cat "$fixture/check-output")"
 [[ "$(cat "$fixture/gh-calls")" == $'view:pr view 17 --json headRefOid\nchecks:pr checks 17 --json bucket,name\nview:pr view 17 --json headRefOid' ]] \
   || fail "gh pr checks error made unexpected gh calls: $(cat "$fixture/gh-calls")"
 ! grep -q '^merge:' "$fixture/gh-calls" || fail 'gh pr checks error reached merge'
+PR_REST_RUNS='{"check_runs":[]}'
+PR_REST_STATUS='{"statuses":[]}'
+PR_REST_ACTIONS='{"workflow_runs":[]}'
+PR_REST_SUITES='{"check_suites":[]}'
+printf '1\n' > "$fixture/no-checks-left"
+: > "$check_calls"
+: > "$suite_calls"
+if ZF_CHECKS_WAIT_SECS=0 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'an empty check-run head with no Actions runs reached merge'; fi
+check_output="$(cat "$fixture/check-output")"
+[[ "$check_output" == *'could not read PR checks as JSON'* && "$check_output" == *'refuse:merge-pr:transient' ]] \
+  || fail "an empty check-run head without runs changed today's refusal: $check_output"
+! grep -q '^merge:' "$fixture/gh-calls" || fail 'an empty check-run head reached merge'
+PR_REST_ACTIONS="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:7,head_sha:$sha,status:"queued"}]}')"
+printf '1\n' > "$fixture/no-checks-left"
+: > "$check_calls"
+: > "$workflow_run_calls"
+: > "$suite_calls"
+if ZF_CHECKS_WAIT_SECS=0 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'a queued Actions run without check-runs reached merge'; fi
+check_output="$(cat "$fixture/check-output")"
+[[ "$check_output" == *"pending checks: Actions run for $PR_HEAD has not reported check-runs"* \
+  && "$check_output" == *'refuse:merge-pr:pending' \
+  && "$check_output" != *'could not read PR checks as JSON'* ]] \
+  || fail "a queued Actions run without check-runs did not return pending: $check_output"
+grep -Fq "actions/runs?head_sha=$PR_HEAD&per_page=100" "$workflow_run_calls" \
+  || fail "the queued check-run head did not read Actions runs for $PR_HEAD"
+[[ ! -s "$suite_calls" ]] || fail 'a queued Actions run did not short-circuit the check-suite fallback'
+! grep -q '^merge:' "$fixture/gh-calls" || fail 'a queued Actions run without check-runs reached merge'
+PR_REST_ACTIONS='{"workflow_runs":[]}'
+PR_REST_SUITES="$(jq -cn --arg sha "$PR_HEAD" '{check_suites:[{head_sha:$sha,status:"in_progress"}]}')"
+printf '1\n' > "$fixture/no-checks-left"
+: > "$check_calls"
+: > "$workflow_run_calls"
+: > "$suite_calls"
+if ZF_CHECKS_WAIT_SECS=0 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'an in-progress check suite without check-runs reached merge'; fi
+check_output="$(cat "$fixture/check-output")"
+[[ "$check_output" == *"pending checks: Actions run for $PR_HEAD has not reported check-runs"* \
+  && "$check_output" == *'refuse:merge-pr:pending' ]] \
+  || fail "an in-progress check suite without check-runs did not return pending: $check_output"
+grep -Fq "commits/$PR_HEAD/check-suites?per_page=100" "$suite_calls" \
+  || fail "the missing-run-list case did not read check suites for $PR_HEAD"
+! grep -q '^merge:' "$fixture/gh-calls" || fail 'an in-progress check suite without check-runs reached merge'
+PR_REPO_API_ERROR=1
+if merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1; then fail 'an unreadable merge repository reached check processing'; fi
+check_output="$(cat "$fixture/check-output")"
+[[ "$check_output" == *'command: gh api "repos/{owner}/{repo}"'* \
+  && "$check_output" == *'stderr: fixture repository lookup failed'* \
+  && "$check_output" == *'refuse:merge-pr:transient' ]] \
+  || fail "repository lookup refusal omitted its command or stderr: $check_output"
+PR_REPO_API_ERROR=0
+PR_REST_ACTIONS='{"workflow_runs":[]}'
+PR_REST_SUITES='{"check_suites":[]}'
 # Checks that register late: "no checks reported" twice, then JSON, must proceed to merge.
 sleep() { printf 'sleep:%s\n' "$1" >> "$fixture/sleep-calls"; }
 PR_CHECKS='[]'
@@ -954,18 +1013,13 @@ for path in .github/workflows/engine-tests.yml tools/run-engine-tests.sh .zenofo
   merge_pr_scheduler_prelude_ok 17 || fail "green CI did not skip the prelude for a PR touching $path"
   [[ ! -s "$fixture/prelude-calls" ]] || fail "CI suite-selection file $path ran the prelude despite green CI"
 done
-# A real prelude timeout reports its exit code and the 900-second bound.
 (
   source "$MODEL_POLICY_TEST_REPO/tools/merge-pr.sh"
-  merge_pr_root() { printf '%s\n' "$repo"; }
-  timeout() { return 124; }
+  merge_pr_scheduler_prelude() { return 124; }
   PR_CI_ROLLUP='[]'
   PR_FILES='["engine/mac-autopilot/scheduler.d/models.sh"]'
-  git -C "$repo" remote add origin "$repo"
-  git -C "$repo" update-ref refs/pull/17/head "$sha"
   if merge_pr_scheduler_prelude_ok 17 >"$fixture/check-output" 2>&1; then fail 'a timed-out prelude did not refuse the merge'; fi
   [[ "$(cat "$fixture/check-output")" == *'scheduler.test.sh prelude failed rc=124 (timeout 900s):'* ]] || fail "prelude refusal lost its rc or timeout: $(cat "$fixture/check-output")"
-  git -C "$repo" remote remove origin
 )
 # A gate file waits for its suites; other files keep merging on pending checks.
 PR_CHECKS='[{"name":"cla","bucket":"pass"},{"name":"suites (0)","bucket":"pending"}]' PR_FILES='["tools/merge-pr.sh"]'
