@@ -55,6 +55,17 @@ fi
 exit 1
 GH
 chmod +x "$tmp/bin/gh"
+real_date=$(command -v date)
+export ZF_PIN_FAIL_TEST_REAL_DATE=$real_date
+cat > "$tmp/bin/date" <<'DATE'
+#!/usr/bin/env bash
+if [[ ${1:-} == -u && ${2:-} == +%Y-%m-%d && -n ${ZF_PIN_FAIL_TEST_DAY:-} ]]; then
+  printf '%s\n' "$ZF_PIN_FAIL_TEST_DAY"
+  exit 0
+fi
+exec "$ZF_PIN_FAIL_TEST_REAL_DATE" "$@"
+DATE
+chmod +x "$tmp/bin/date"
 export PATH="$tmp/bin:$PATH"
 fail() { echo "pin-fail-triage.test.sh: $*" >&2; exit 1; }
 case_dir() {
@@ -171,16 +182,23 @@ jq -e --arg url 'https://github.com/test/zenoforge/actions/runs/701' --arg suite
 
 case_dir no_marker
 h=$(put base bad 'break pin')
-for attempt in 1 2; do
-  bash "$script" "$engine" "$h" "$log" 1 > "$tmp/no-marker-$attempt" 2>&1 || fail 'missing marker was not deferred'
-  grep -Fq "PIN-FAIL-REVERT-DEFERRED sha=$h reason=no-matching-failed-check-run" "$tmp/no-marker-$attempt" \
+h2=$(put second bad 'another failed head')
+export ZF_PIN_FAIL_TEST_DAY=2026-12-07
+printf '%s\n' "$g" > "$ZF_STATE_HOME/engine-pin"
+for missing_head in "$h" "$h2"; do
+  output=$tmp/no-marker-$missing_head
+  bash "$script" "$engine" "$missing_head" "$log" 1 > "$output" 2>&1 || fail 'missing marker was not deferred'
+  grep -Fq "PIN-FAIL-REVERT-DEFERRED sha=$missing_head reason=no-matching-failed-check-run" "$output" \
     || fail 'missing marker deferral was not reported to stdout'
-  if ((attempt == 1)); then
-    alert_has PIN-FAIL-REVERT-DEFERRED || fail 'missing marker deferral did not alert'
-  else
-    alert_count_is 1 || fail 'missing marker deferral alert repeated without a state change'
-  fi
 done
+alert_has PIN-FAIL-REVERT-DEFERRED || fail 'missing marker deferral did not alert'
+alert_count_is 1 || fail 'missing marker alert repeated for another head on the same pin and day'
+export ZF_PIN_FAIL_TEST_DAY=2026-12-08
+bash "$script" "$engine" "$h2" "$log" 1 > "$tmp/no-marker-next-day" 2>&1 || fail 'missing marker was not deferred on the next day'
+alert_count_is 2 || fail 'missing marker did not alert again on the next day'
+printf '%s\n' "$h" > "$ZF_STATE_HOME/engine-pin"
+bash "$script" "$engine" "$h2" "$log" 1 > "$tmp/no-marker-next-pin" 2>&1 || fail 'missing marker was not deferred for a new pin'
+alert_count_is 3 || fail 'missing marker did not alert for a different pin on the same day'
 
 case_dir override
 h=$(put base bad 'break override')
