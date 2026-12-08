@@ -821,6 +821,22 @@ expect_receipt_merge 'check-runs finds the completed engine-tests run'
 PR_REST_RUNS='{"check_runs":[]}'
 PR_ENGINE_RUN_DETAILS=''
 expect_receipt_refusal 'no engine-tests run at the head' 'pending checks: engine-tests run not started'
+PR_FILES='["engine/update-branch-reuse.mjs"]'
+PR_ENGINE_RUNS='{"workflow_runs":[]}'
+PR_CI_ROLLUP='[{"__typename":"CheckRun","name":"cla","workflowName":"CLA","status":"COMPLETED","conclusion":"SUCCESS"}]'
+merge_pr_update_branch_reuse() {
+  [[ ${PR_UPDATE_BRANCH_REUSE_RESULT:-} == success ]] || return 1
+  printf '%s\n' '{"previousHead":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mainSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","prRunId":101,"mainRunId":202}'
+}
+PR_UPDATE_BRANCH_REUSE_RESULT=success
+merge_pr_test_receipt_ok 17 true "$PR_HEAD" >"$fixture/check-output" 2>&1 \
+  || fail "pure update-branch head did not reuse prior green suites without a head run: $(cat "$fixture/check-output")"
+[[ "$(cat "$fixture/check-output")" == *'receipt: update-branch reused PR aaaaaaaaaaaa and main bbbbbbbbbbbb'* ]] \
+  || fail "update-branch reuse was not reported: $(cat "$fixture/check-output")"
+PR_FILES='["engine/update-branch-reuse.mjs","engine/extra.txt"]'
+PR_UPDATE_BRANCH_REUSE_RESULT=none
+expect_receipt_refusal 'extra file change without CI' 'pending checks: engine-tests run not started'
+PR_FILES='["tools/pin-fail-triage.sh"]'
 unset PR_ENGINE_RUNS
 pending_run="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"in_progress"}]}')"
 PR_ENGINE_RUNS="$pending_run" expect_receipt_refusal 'unfinished engine-tests run' 'pending checks: engine-tests run'
