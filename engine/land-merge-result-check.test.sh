@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-npm_global_root="$(npm root -g 2>/dev/null || true)"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -120,7 +119,7 @@ run_lander() {
     cd "$repo"
     env "${ticket_env[@]}" \
       PATH="$fixture/bin:$PATH" \
-      NODE_PATH="$repo_root/node_modules${npm_global_root:+:$npm_global_root}${NODE_PATH:+:$NODE_PATH}" \
+      NODE_PATH="$repo_root/node_modules${NODE_PATH:+:$NODE_PATH}" \
       FIXTURE_REPO="$repo" FIXTURE_REMOTE="$remote" FIXTURE_REAL_NODE="$real_node" \
       AGENT_HOME="$fixture/agent" ZF_AGENT_NAME=direct-main ZF_AGENT_ISSUES='' \
       ZF_ENGINE_DIR="$runtime/engine" ZF_EXECUTION_MODULE_DIR="$runtime/engine" \
@@ -135,7 +134,7 @@ run_skip_ci_policy() {
     cd "$repo"
     land_script_dir="$runtime/engine"
     export ZF_PACK_REL=engine
-    export NODE_PATH="$repo_root/node_modules${npm_global_root:+:$npm_global_root}${NODE_PATH:+:$NODE_PATH}"
+    export NODE_PATH="$repo_root/node_modules${NODE_PATH:+:$NODE_PATH}"
     source "$runtime/engine/land-direct-main-policy.sh"
     refuse_skip_ci_test_references "$main..HEAD"
   )
