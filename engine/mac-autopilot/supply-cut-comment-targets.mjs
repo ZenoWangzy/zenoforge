@@ -1,7 +1,7 @@
 import {appendFileSync, existsSync, readFileSync, realpathSync} from 'node:fs';
 import {isAbsolute, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {sourceCommentKind, sourceComments} from '../../tools/source-comments.mjs';
+import {sourceCommentKind, sourceCommentScan} from '../../tools/source-comments.mjs';
 
 const commentRemoval = /\bdelete-comment\b|\bcomment-removal\b|\bcomment-only\b|comment-ratchet\.mjs\s+--proof|\b(?:remove|delete|strip)\b[\s\S]{0,120}\bcomments?\b|\bcomments?\b[\s\S]{0,120}\b(?:remove|delete|strip)\b/i;
 
@@ -38,13 +38,13 @@ function commentTargetLines(body) {
   const lines = [];
   let inSection = false;
   for (const line of body.split(/\r?\n/)) {
-    if (/^## Comment targets\s*$/i.test(line)) {
+    if (/^## Comment targets?\s*$/i.test(line)) {
       inSection = true;
       continue;
     }
     if (inSection && /^##\s/.test(line)) break;
     if (!inSection || !line.trim()) continue;
-    const target = line.match(/^\s*-\s+`((?:engine|tools|cli)\/[A-Za-z0-9_./-]+\.(?:sh|bash|py|mjs|js|ts|cjs)):([1-9][0-9]*)`\s*$/);
+    const target = line.match(/^\s*-\s+`((?:engine|tools|cli)\/[A-Za-z0-9_./-]+\.(?:sh|bash|py|mjs|js|ts|cjs)):([1-9][0-9]*)`(?:\s+.*)?\s*$/);
     if (!target) return null;
     lines.push({path: target[1], line: Number(target[2])});
   }
@@ -75,7 +75,7 @@ function scanTargetFile(repository, path, scans) {
     const cacheKey = `${kind}:${file}`;
     if (!scans.has(cacheKey)) {
       const source = readFileSync(file, 'utf8');
-      scans.set(cacheKey, {kind, lines: source.split(/\r?\n/), comments: sourceComments(kind, source)});
+      scans.set(cacheKey, {kind, lines: source.split(/\r?\n/), ...sourceCommentScan(kind, source)});
     }
     return scans.get(cacheKey);
   } catch {
@@ -105,7 +105,7 @@ function targetLinesAreData(repository, targets, targetLines, scans) {
       .filter((matcher) => matcher?.(lineText));
     if (matchers.length !== 1) return null;
     const [matcher] = matchers;
-    const isComment = scanned.comments.some(({line: commentLine, text}) =>
+    const isComment = !scanned.heredocLines.has(line) && scanned.comments.some(({line: commentLine, text}) =>
       text.split(/\r\n?|\n/).some((commentText, offset) => {
         if (commentLine + offset !== line) return false;
         const sourceText = scanned.kind === 'sh' ? `#${commentText}` : commentText;
@@ -116,13 +116,31 @@ function targetLinesAreData(repository, targets, targetLines, scans) {
   return true;
 }
 
+function targetLinesIncludeHeredoc(repository, targetLines, scans) {
+  const files = new Map();
+  for (const {path, line} of targetLines) {
+    const scanned = files.get(path) ?? scanTargetFile(repository, path, scans);
+    if (!scanned) continue;
+    files.set(path, scanned);
+    if (scanned.heredocLines.has(line)) return true;
+  }
+  return false;
+}
+
 export function filterCommentRemovalTickets(root, tickets) {
   const repository = realpathSync(root);
   const scans = new Map();
   return tickets.filter(({title, body}) => {
     if (!commentRemoval.test(`${title}\n${body}`)) return true;
-    const targets = commentTargetCommands(body);
     const targetLines = commentTargetLines(body);
+    if (targetLines && targetLinesIncludeHeredoc(repository, targetLines, scans)) {
+      const message = 'supply-cut-runner: skipped comment proposal ' + JSON.stringify(title) + ' because a named target line is inside a heredoc body';
+      const logPath = process.env.ZF_SUPPLY_CUT_LOG;
+      if (logPath) appendFileSync(logPath, message + '\n');
+      console.error(message);
+      return false;
+    }
+    const targets = commentTargetCommands(body);
     if (!targets || !targetLines || targetLinesAreData(repository, targets, targetLines, scans) !== true) return true;
     const message = `supply-cut-runner: skipped comment proposal ${JSON.stringify(title)} because every named target line is excluded by the source-comment scanner`;
     const logPath = process.env.ZF_SUPPLY_CUT_LOG;
