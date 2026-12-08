@@ -273,8 +273,8 @@ token_spend_verdict() {
 }
 
 token_spend_unknown() {
-  local id="$1" u="$2"
-  if jqf -e 'any((.history // [])[]; .stage == "supervisor-escalated" and ((.result // "") | startswith("unknown worker spend:")))' <<<"$u" >/dev/null 2>&1; then
+  local id="$1" unit_json="$2"
+  if jqf -e 'any((.history // [])[]; .stage == "supervisor-escalated" and ((.result // "") | startswith("unknown worker spend:")))' <<<"$unit_json" >/dev/null 2>&1; then
     return 0
   fi
   to_supervisor "$id" "unknown worker spend: lifetime fresh-token spend cannot be measured; dispatch is held until the run ledger is corrected" \
