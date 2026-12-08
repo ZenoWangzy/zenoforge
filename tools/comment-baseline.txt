@@ -42,7 +42,7 @@
 4	engine/check-gh-flags.sh
 1	engine/check-gh-flags.test.sh
 1	engine/check-pipeline-lesson-window.sh
-9	engine/check-rulings-model-source.test.sh
+5	engine/check-rulings-model-source.test.sh
 6	engine/check-rulings.sh
 8	engine/check-rulings.test.sh
 4	engine/ci-repair-receipt.mjs
