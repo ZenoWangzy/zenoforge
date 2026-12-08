@@ -34,21 +34,94 @@ function commentTargetCommands(body) {
   return targets.length ? targets : null;
 }
 
-function commentTargetLines(body) {
-  const lines = [];
+function parseTargetRanges(value) {
+  let path = null;
+  const ranges = [];
+  for (const reference of value.replace(/\s+and\s+/gi, ',').split(',')) {
+    const match = reference.trim().replaceAll('`', '').match(/^((?:engine|tools|cli)\/[A-Za-z0-9_./-]+\.(?:sh|bash|py|mjs|js|ts|cjs))?:([1-9][0-9]*)(?:-([1-9][0-9]*))?$/);
+    if (!match) return null;
+    path ??= match[1];
+    if (!path || (match[1] && match[1] !== path)) return null;
+    const start = Number(match[2]);
+    const end = Number(match[3] ?? match[2]);
+    if (end < start) return null;
+    ranges.push({start, end});
+  }
+  return ranges.length ? {path, ranges} : null;
+}
+
+function commentTargetEntries(body) {
+  const entries = [];
   let inSection = false;
-  for (const line of body.split(/\r?\n/)) {
+  for (const [index, line] of body.split(/\r?\n/).entries()) {
     if (/^## Comment targets?\s*$/i.test(line)) {
       inSection = true;
       continue;
     }
     if (inSection && /^##\s/.test(line)) break;
     if (!inSection || !line.trim()) continue;
-    const target = line.match(/^\s*-\s+`((?:engine|tools|cli)\/[A-Za-z0-9_./-]+\.(?:sh|bash|py|mjs|js|ts|cjs)):([1-9][0-9]*)`(?:\s+—\s+.*)?\s*$/);
-    if (!target) return null;
-    lines.push({path: target[1], line: Number(target[2])});
+    const bullet = line.match(/^(\s*-\s+)(.*)$/);
+    if (!bullet) return null;
+    const descriptionAt = bullet[2].search(/\s+—\s+/);
+    const targetText = (descriptionAt < 0 ? bullet[2] : bullet[2].slice(0, descriptionAt)).trim();
+    const description = descriptionAt < 0 ? '' : bullet[2].slice(descriptionAt);
+    const parsed = parseTargetRanges(targetText);
+    if (!parsed) return null;
+    entries.push({index, prefix: bullet[1], description, usesBackticks: targetText.startsWith('`'), ...parsed});
   }
-  return lines.length ? lines : null;
+  return entries.length ? entries : null;
+}
+
+function targetLinesForEntry(entry, scanned) {
+  const lines = [];
+  for (const {start, end} of entry.ranges) {
+    if (end > scanned.lines.length) return null;
+    for (let line = start; line <= end; line++) lines.push(line);
+  }
+  return [...new Set(lines)];
+}
+
+function retainNonHeredocTargets(repository, entries, scans) {
+  const retainedEntries = [];
+  const targetLines = [];
+  let unresolved = false;
+  for (const entry of entries) {
+    const scanned = scanTargetFile(repository, entry.path, scans);
+    const lines = scanned && targetLinesForEntry(entry, scanned);
+    if (!scanned || !lines) {
+      unresolved = true;
+      retainedEntries.push({...entry, retainedLines: null});
+      continue;
+    }
+    const retainedLines = lines.filter((line) => !scanned.heredocLines.has(line));
+    retainedEntries.push({...entry, lines, retainedLines});
+    targetLines.push(...retainedLines.map((line) => ({path: entry.path, line})));
+  }
+  return {entries: retainedEntries, targetLines, unresolved};
+}
+
+function formatLineRanges(lines) {
+  const ranges = [];
+  for (const line of [...new Set(lines)].sort((a, b) => a - b)) {
+    const last = ranges.at(-1);
+    if (last && line === last[1] + 1) last[1] = line;
+    else ranges.push([line, line]);
+  }
+  return ranges.map(([start, end]) => start === end ? `${start}` : `${start}-${end}`);
+}
+
+function bodyWithoutHeredocTargets(body, entries) {
+  const byIndex = new Map(entries.map((entry) => [entry.index, entry]));
+  return body.split(/\r?\n/).flatMap((line, index) => {
+    const entry = byIndex.get(index);
+    if (!entry) return [line];
+    if (entry.retainedLines === null) return [line];
+    if (!entry.retainedLines.length) return [];
+    if (entry.retainedLines.length === entry.lines.length) return [line];
+    const [first, ...rest] = formatLineRanges(entry.retainedLines);
+    const target = `${entry.path}:${first}${rest.map((range) => `, :${range}`).join('')}`;
+    return [`${entry.prefix}${entry.usesBackticks ? `\`${target}\`` : target}${entry.description}`];
+  }).join('\n');
 }
 
 function lineMatcher({flags, pattern}) {
@@ -116,17 +189,6 @@ function targetLinesAreData(repository, targets, targetLines, scans) {
   return true;
 }
 
-function targetLinesIncludeHeredoc(repository, targetLines, scans) {
-  const files = new Map();
-  for (const {path, line} of targetLines) {
-    const scanned = files.get(path) ?? scanTargetFile(repository, path, scans);
-    if (!scanned) continue;
-    files.set(path, scanned);
-    if (scanned.heredocLines.has(line)) return true;
-  }
-  return false;
-}
-
 function skipCommentRemovalProposal(title, reason) {
   const message = `supply-cut-runner: skipped comment proposal ${JSON.stringify(title)} ${reason}`;
   const logPath = process.env.ZF_SUPPLY_CUT_LOG;
@@ -138,14 +200,37 @@ function skipCommentRemovalProposal(title, reason) {
 export function filterCommentRemovalTickets(root, tickets) {
   const repository = realpathSync(root);
   const scans = new Map();
-  return tickets.filter(({title, body}) => {
-    if (!commentRemoval.test(`${title}\n${body}`)) return true;
-    const targetLines = commentTargetLines(body);
-    if (targetLines && targetLinesIncludeHeredoc(repository, targetLines, scans)) return skipCommentRemovalProposal(title, 'because a named target line is inside a heredoc body');
-    const targets = commentTargetCommands(body);
-    if (!targets || !targetLines || targetLinesAreData(repository, targets, targetLines, scans) !== true) return true;
-    return skipCommentRemovalProposal(title, 'because every named target line is excluded by the source-comment scanner');
-  });
+  const filtered = [];
+  for (const ticket of tickets) {
+    const {title, body} = ticket;
+    if (!commentRemoval.test(`${title}\n${body}`)) {
+      filtered.push(ticket);
+      continue;
+    }
+    const entries = commentTargetEntries(body);
+    if (!entries) {
+      filtered.push(ticket);
+      continue;
+    }
+    const retained = retainNonHeredocTargets(repository, entries, scans);
+    if (!retained) {
+      filtered.push(ticket);
+      continue;
+    }
+    if (!retained.targetLines.length && !retained.unresolved) {
+      skipCommentRemovalProposal(title, 'because every named target line is inside a heredoc body');
+      continue;
+    }
+    const filteredBody = bodyWithoutHeredocTargets(body, retained.entries);
+    const filteredTicket = filteredBody === body ? ticket : {...ticket, body: filteredBody};
+    const targets = commentTargetCommands(filteredBody);
+    if (retained.unresolved || !targets || !retained.targetLines.length || targetLinesAreData(repository, targets, retained.targetLines, scans) !== true) {
+      filtered.push(filteredTicket);
+      continue;
+    }
+    skipCommentRemovalProposal(title, 'because every named target line is excluded by the source-comment scanner');
+  }
+  return filtered;
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
