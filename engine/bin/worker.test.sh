@@ -274,6 +274,15 @@ EOF
 chmod +x "$test_root/roi-count-bin/python3"
 cat > "$test_root/bin/luna-capacity.sh" <<'EOF'
 box_has_room() { return 0; }
+luna_wait_ticket_publish() {
+  local wait_f="$1" tmp="${1%/*}/.ticket-${1##*/}.$BASHPID"
+  if [[ "${ZF_LAUNCH_ORIGIN:-}" == session ]]; then
+    printf '%(%s)T\nsession\n' -1 > "$tmp" || return 1
+  else
+    printf '%(%s)T\n' -1 > "$tmp" || return 1
+  fi
+  mv -f -- "$tmp" "$wait_f" || { rm -f -- "$tmp"; return 1; }
+}
 EOF
 cat > "$test_root/bin/systemctl" <<'EOF'
 #!/usr/bin/env bash
