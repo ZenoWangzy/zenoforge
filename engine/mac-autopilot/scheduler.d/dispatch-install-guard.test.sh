@@ -198,9 +198,13 @@ mv "$UNITS.next" "$UNITS"
 path_transition=''
 path_comment=''
 path_body=''
+path_issue_reads=0
 gh() {
   if [[ "$1 ${2:-}" == 'issue view' ]]; then
+    path_issue_reads=$((path_issue_reads + 1))
     jq -n --arg body "$path_body" '{number:777001,state:"OPEN",body:$body,labels:[{name:"ready-for-agent"}]}'
+  elif [[ "$1 ${2:-}" == 'api repos/ZenoWangzy/zenoforge/issues/777002/sub_issues?per_page=100' ]]; then
+    printf '%s\n' '[{"number":777003,"state":"open","closed_at":null,"labels":[]}]'
   fi
 }
 scheduler_issue_transition() { path_transition="$1:$2:$3"; }
@@ -222,5 +226,18 @@ dispatch_start implement fixture-model high fixture-path valid-path.log report.m
   || fail 'dispatcher refused the existing engine/bin/worker path'
 [[ "$launch_count" == "$((launches_before + 1))" ]] || fail 'dispatcher did not start for the existing engine path'
 [[ -z "$path_transition" ]] || fail 'dispatcher moved a valid engine path back to needs-triage'
+
+jq '.units += [{id:"fixture-tracker",issue:777002,lane:"pr"}]' "$UNITS" > "$UNITS.next"
+mv "$UNITS.next" "$UNITS"
+scheduler_issue_state() { [[ "$1" == 777002 ]] || return 1; printf '%s\n' '{"state":"tracker","tracker_parent":true,"recut_children":[]}'; }
+launches_before="$launch_count"
+path_issue_reads=0
+rc=0
+dispatch_start implement fixture-model high fixture-tracker tracker.log report.md prompt "" "$ROOT" "" "" codex || rc=$?
+[[ "$rc" != 0 ]] || fail 'dispatcher accepted a tracker parent for implementation'
+[[ "$launch_count" == "$launches_before" ]] || fail 'dispatcher launched a worker for a real tracker parent'
+[[ "$path_issue_reads" == 0 ]] || fail 'dispatcher read issue path after identifying a tracker parent'
+[[ $(grep -Fc 'dispatch skipped unit=fixture-tracker reason=tracker-parent issue=#777002' "$LOG") == 1 ]] \
+  || fail 'dispatcher did not log exactly one tracker-parent skip'
 
 echo "dispatch-install-guard.test.sh: pass (worker PATH starts at $engine_dir/bin/install-guard)"

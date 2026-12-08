@@ -76,7 +76,11 @@ if [[ -n ${HOME:-} ]]; then
       (( brief_rc == 0 )) || worker_startup_failure "$brief_rc" 'worker: brief validation failed'
       zf_worker_mark_issue_eligible "$prompt" "$cwd" "$B/zf-issue-transition"
       eligibility_rc=$?
-      (( eligibility_rc == 0 )) || worker_startup_failure "$eligibility_rc" 'worker: could not mark the issue ready-for-agent'
+      if (( eligibility_rc != 0 )); then
+        eligibility_error='worker: could not mark the issue ready-for-agent'
+        [[ -z "${ZF_WORKER_ELIGIBILITY_ERROR:-}" ]] || eligibility_error+=": $ZF_WORKER_ELIGIBILITY_ERROR"
+        worker_startup_failure "$eligibility_rc" "$eligibility_error"
+      fi
       ;;
   esac
 fi

@@ -303,7 +303,9 @@ EOF
 cat > "$test_root/bin/zf-issue-transition" <<'EOF'
 #!/usr/bin/env bash
 printf 'transition %s\n' "$*" >> "$ZF_TEST_EVENT_LOG"
-[[ ${ZF_TEST_TRANSITION_FAIL:-0} != 1 ]]
+[[ ${ZF_TEST_TRANSITION_FAIL:-0} != 1 ]] && exit 0
+printf '%s\n' 'issue_transition: refused tracker parent #6039 -> active state ready-for-agent' >&2
+exit 1
 EOF
 chmod +x "$test_root/bin/systemctl" "$test_root/bin/systemd-run"
 chmod +x "$test_root/bin/zf-issue-transition"
@@ -370,7 +372,7 @@ run_case() {
     rc=$?
   fi
   if [[ $rc != "$expected_rc" ]]; then
-    fail "$name returned rc=$rc, expected rc=$expected_rc (details: $test_root/$name.stderr)"
+    fail "$name returned rc=$rc, expected rc=$expected_rc; stderr=$(head -c 1000 "$test_root/$name.stderr" | tr '\n' ' '); failover=$(cat "$d/failover" 2>/dev/null || true); backend=$(cat "$d/backend" 2>/dev/null || true); codex_pid=$(cat "$d/codex.pid" 2>/dev/null || true); backend_run_pid=$(cat "$d/backend-run.pid" 2>/dev/null || true); child_ready=$([[ -e $d/hang-child-ready ]] && echo yes || echo no); stderr_tail=$(tail -n 3 "$d/stderr.log" 2>/dev/null | tr '\n' ' '); wrapper_stderr=$(tail -n 3 "$d/backend-run.stderr.log" 2>/dev/null | tr '\n' ' ')"
   fi
   CASE_DIR=$d
 }
@@ -378,13 +380,14 @@ run_case() {
 run_prompt_case() {
   local name=$1 prompt=$2 home=$3 expected_rc=$4 cwd=${5:-$test_root} gh_fail=${6:-0}
   local root="$test_root/$name/.scratch" agent_home="$test_root/$name/agent-home" rc=0
+  local scratch_root=${7:-$root}
   local event_log="$test_root/$name.events"
-  mkdir -p "$root/tmp" "$home" "$agent_home"
+  mkdir -p "$scratch_root/tmp" "$home" "$agent_home"
   init_worker_repo "$home"
   init_worker_repo "$cwd"
   if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-10}" \
     env HOME="$home" AGENT_HOME="$agent_home" CODEX_MODEL=gpt-6-luna \
-      WORKER_SCRATCH_ROOT="$root" WORKER_BACKEND=luna \
+      WORKER_SCRATCH_ROOT="$scratch_root" WORKER_BACKEND=luna \
       WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
       PATH="$test_root/bin:$PATH" ZF_TEST_EVENT_LOG="$event_log" ZF_TEST_TRANSITION_FAIL="$gh_fail" \
       FAKE_ZC_MODE=success FAKE_LUNA_MODE=success \
@@ -402,7 +405,7 @@ run_auto_pick() {
   local path=${7:-$test_root/bin:/usr/bin:/bin} run_real_zc=${8:-0} zcode_bin=${9:-}
   local -a zcode_override=()
   [[ -z $zcode_bin ]] || zcode_override=(ZF_ZCODE_BIN="$zcode_bin")
-  if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-5}" \
+  if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" \
     env -u WORKER_BACKEND -u WORKER_GATE_QUEUE_SECONDS -u ZF_ZCODE_BIN -u ZCODE_BIN \
       HOME="$home" AGENT_HOME="$agent_home" ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
       PATH="$path" FAKE_REAL_ZC="$run_real_zc" REAL_ZC_SCRIPT="$test_root/bin/real-zc" \
@@ -678,8 +681,14 @@ run_prompt_case brief-with-existing-path "$brief_prompt" "$brief_home" 0 "$brief
 [[ $(cat "$test_root/brief-with-existing-path/.scratch/luna/brief-with-existing-path/backend") == luna ]] || fail 'valid session brief did not reach the backend'
 [[ $(sed -n '1p' "$test_root/brief-with-existing-path.events") == 'transition 6039 ready-for-agent zf-launch' ]] || fail 'issue eligibility was not recorded before the worker backend started'
 [[ $(sed -n '2p' "$test_root/brief-with-existing-path.events") == backend ]] || fail 'worker backend did not follow eligibility recording'
-run_prompt_case brief-eligibility-write-failed "$brief_prompt" "$brief_home" 1 "$brief_wt" 1
+eligibility_scratch="$test_env_root/brief-eligibility-scratch"
+run_prompt_case brief-eligibility-write-failed "$brief_prompt" "$brief_home" 1 "$brief_wt" 1 "$eligibility_scratch"
 [[ $(wc -l < "$test_root/brief-eligibility-write-failed.events") == 1 ]] || fail 'worker backend started after eligibility recording failed'
+eligibility_error="$eligibility_scratch/luna/brief-eligibility-write-failed/startup-error.log"
+[[ -f "$eligibility_error" ]] || fail "eligibility startup-error.log is missing: stderr=$(cat "$test_root/brief-eligibility-write-failed.stderr")"
+[[ $(wc -l < "$eligibility_error") == 1 ]] || fail 'eligibility refusal was not kept on one startup-error line'
+grep -Fxq 'worker: could not mark the issue ready-for-agent: issue_transition: refused tracker parent #6039 -> active state ready-for-agent' "$eligibility_error" \
+  || fail 'transition refusal was missing from startup-error.log'
 printf 'PASS a session brief with Existing path reaches the backend\n'
 
 outside_prompt="$test_root/outside-brief-path/prompt.md"
@@ -1203,7 +1212,7 @@ env HOME="$stop_home" AGENT_HOME="$stop_agent_home" ZF_ENGINE_DIR="$test_root" Z
   ZF_TEST_REMOTE_ROOT="$stop_root" ZF_TEST_REMOTE_CODEX_MODE=hang ZF_WORKER_SSH_CONNECT_TIMEOUT=1 \
   ZF_WORKER_SYNC_INTERVAL_SECONDS=0.05 WORKER_BACKEND=luna WORKER_SCRATCH_ROOT="$stop_scratch" \
   WORKER_STALL_SECONDS=60 WORKER_HEALTH_INTERVAL_SECONDS=0.05 FAKE_REMOTE_LUNA=1 \
-  REAL_LUNA_SCRIPT="$script_dir/luna" CODEX_MODEL=gpt-6-luna timeout --signal=TERM --kill-after=1 15 \
+  REAL_LUNA_SCRIPT="$script_dir/luna" CODEX_MODEL=gpt-6-luna timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-15}" \
   bash "$worker_script" remote-stop "$stop_worktree" "$stop_prompt" > "$stop_case.stdout" 2> "$stop_case.stderr" &
 stop_worker_pid=$!
 deadline=$((SECONDS + 12))
@@ -1279,7 +1288,7 @@ init_worker_repo "$zc_worktree"
 git -C "$zc_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote zc brief\n' > "$zc_prompt_file"
 zc_remote_rc=0
-timeout --signal=TERM --kill-after=1 15 env ZF_WORKER_HOST=remote-one HOME="$zc_home" AGENT_HOME="$zc_agent_home" \
+timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-15}" env ZF_WORKER_HOST=remote-one HOME="$zc_home" AGENT_HOME="$zc_agent_home" \
   ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
   ZF_ZCODE_BIN="$zc_scratch/zc-src/bin/zcode" \
   ZF_WORKER_REMOTE_ROOT="$zc_remote_root/roots" ZF_TEST_REMOTE_ROOT="$zc_remote_root" \
@@ -1320,7 +1329,7 @@ init_worker_repo "$login_refused_worktree"
 git -C "$login_refused_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'refused login brief\n' > "$login_refused_prompt"
 login_refused_rc=0
-timeout --signal=TERM --kill-after=1 15 env ZF_WORKER_HOST=zc-login-refused HOME="$login_refused_home" \
+timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-15}" env ZF_WORKER_HOST=zc-login-refused HOME="$login_refused_home" \
   AGENT_HOME="$login_refused_agent_home" ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
   PATH="$test_root/bin:/usr/bin:/bin" ZF_ZCODE_BIN="$login_refused_scratch/zc-src/bin/zcode" \
   ZF_WORKER_REMOTE_ROOT="$login_refused_root/roots" ZF_TEST_REMOTE_ROOT="$login_refused_root" \
@@ -1353,7 +1362,7 @@ git -C "$login_ok_worktree" -c user.name=test -c user.email=test@example.invalid
 printf 'cached login brief\n' > "$login_ok_prompt"
 for key in zc-login-cache-a zc-login-cache-b; do
   login_ok_rc=0
-  timeout --signal=TERM --kill-after=1 15 env ZF_WORKER_HOST=zc-login-ok HOME="$login_ok_home" \
+  timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-15}" env ZF_WORKER_HOST=zc-login-ok HOME="$login_ok_home" \
     AGENT_HOME="$login_ok_agent_home" ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
     PATH="$test_root/bin:/usr/bin:/bin" ZF_ZCODE_BIN="$login_ok_scratch/zc-src/bin/zcode" \
     ZF_WORKER_REMOTE_ROOT="$login_ok_root/roots" ZF_TEST_REMOTE_ROOT="$login_ok_root" \
