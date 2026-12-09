@@ -160,8 +160,32 @@ print("true" if any(matches(path) for path in files) else "false")
 ' "$2" <<<"$1" 2>/dev/null
 }
 
+merge_pr_update_branch_reuse() {
+  local pr="$1" head_sha="$2" root git_dir validator candidate
+  root="$(merge_pr_root)" || return 1
+  git -C "$root" cat-file -e "$head_sha^{commit}" 2>/dev/null || {
+    git -C "$root" fetch -q --no-tags origin "+refs/pull/$pr/head:refs/zf-merge-pr/$pr" || return 1
+  }
+  [[ $(git -C "$root" show -s --format=%P "$head_sha" 2>/dev/null | awk '{print NF}') == 2 ]] || return 1
+  git -C "$root" fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main "+refs/pull/$pr/head:refs/zf-merge-pr/$pr" || return 1
+  [[ "$(git -C "$root" rev-parse "refs/zf-merge-pr/$pr" 2>/dev/null)" == "$head_sha" ]] || return 1
+  git_dir="$(git -C "$root" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  mkdir -p "$git_dir/tmp" || return 1
+  validator="$(mktemp "$git_dir/tmp/update-branch-reuse.XXXXXX.mjs")" || return 1
+  if ! git -C "$root" show origin/main:engine/update-branch-reuse.mjs > "$validator" 2>/dev/null; then
+    rm -f -- "$validator"
+    return 1
+  fi
+  if ! candidate="$(cd -- "$root" && node "$validator" "$pr" "$head_sha" 2>/dev/null)"; then
+    rm -f -- "$validator"
+    return 1
+  fi
+  rm -f -- "$validator"
+  printf '%s\n' "$candidate"
+}
+
 merge_pr_ci_green_check_count() {
-  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id jobs files engine cli head_workflow head_cli result check_runs run_ids run_details details
+  local pr="$1" head_sha="$2" success_only="${3:-false}" with_url="${4:-false}" excluded="${5:-[]}" view runs run run_id jobs files engine cli head_workflow head_cli result check_runs run_ids run_details details candidate="${6:-}" reuse=false
   files="$(gh_pr_files_cached "$(gh_key_cache_repo)" "$pr" "$head_sha" 2>/dev/null | jq -sec '
     if length == 0 or any(.[]; type != "array") or any(.[][]; (.filename | type != "string" or length == 0) or (.previous_filename != null and (.previous_filename | type != "string" or length == 0))) then error("invalid files") else
       [ .[][] | .filename, (.previous_filename // empty) ] | if length == 0 then error("empty files") else . end end
@@ -199,20 +223,36 @@ merge_pr_ci_green_check_count() {
     [[ "$(jq -r '.status' <<<"$run")" == completed ]] || { printf 'pending checks: engine-tests run\n'; return 1; }
     run_id="$(jq -r '.id' <<<"$run")"
     jobs="$(gh api --paginate "repos/{owner}/{repo}/actions/runs/$run_id/jobs?per_page=100&filter=all" 2>/dev/null)" || { printf 'could not read engine-tests suite selection\n'; return 1; }
-    jobs="$(jq -sec --arg sha "$head_sha" --argjson run "$run_id" '
+    jobs="$(jq -sec --arg sha "$head_sha" --argjson run "$run_id" --arg run_conclusion "$(jq -r '.conclusion // empty' <<<"$run")" '
       if length == 0 or any(.[]; type != "object" or (.jobs | type != "array") or (.total_count | type != "number")) then error("invalid jobs") else
         (map(.jobs | length) | add) as $length
         | if any(.[]; .total_count > $length) then error("incomplete jobs") else [.[].jobs[]] end
-        | if any(.[]; (.name | type != "string") or (.run_attempt | type != "number") or .head_sha != $sha or .run_id != $run or (.id | type != "number")) then error("invalid job") else . end
+        | if any(.[]; (.name | type != "string") or (.run_attempt | type != "number") or .head_sha != $sha or .run_id != $run or (.id | type != "number") or (.status | type != "string")) then error("invalid job") else . end
         | . as $all
         | ([$all[] | select(.name == "select") | .run_attempt] | max) as $attempt
-        | ([$all[] | select(.run_attempt == $attempt and (.name | startswith("suites")))]) as $selection
-        | if $attempt == null or ($selection | length) == 0 or any($selection[]; .name | test("^suites \\([0-9]+\\)$") | not)
-          or (($selection | map(.name) | unique | length) != ($selection | length)) then error("invalid selection") else
-            ($selection | map(.name)) as $names
-            | [$all[] | select(.run_attempt >= $attempt and (.name as $name | $names | index($name) != null))]
-            | group_by(.name) | map(max_by([.run_attempt, .id])) end end
-    ' <<<"$jobs" 2>/dev/null)" || { printf 'could not read engine-tests suite selection\n'; return 1; }
+        | if $attempt == null then error("invalid selection") else
+          ([$all[] | select(.name == "select" and .run_attempt == $attempt)]) as $selectors
+          | if ($selectors | length) != 1 or $selectors[0].status != "completed" or $selectors[0].conclusion != "success" then error("invalid selection") else
+            ($selectors[0]) as $selector
+            | ([$selector.steps[]? | select(.name == "Confirm update-branch reuse marker")]) as $markers
+            | ([$all[] | select(.run_attempt == $attempt and .name == "suites")]) as $skipped_suites
+            | ([$all[] | select(.run_attempt == $attempt and (.name | startswith("suites")))]) as $selection
+            | if $run_conclusion == "success" and ($markers | length) == 1 and $markers[0].status == "completed" and $markers[0].conclusion == "success"
+              and ($skipped_suites | length) == 1 and $skipped_suites[0].status == "completed" and $skipped_suites[0].conclusion == "skipped"
+              and ($selection | length) == 1 then {reuse:true,selection:[]}
+              elif ($selection | length) == 0 or any($selection[]; .name | test("^suites \\([0-9]+\\)$") | not)
+                or (($selection | map(.name) | unique | length) != ($selection | length)) then error("invalid selection") else
+                ($selection | map(.name)) as $names
+                | [$all[] | select(.run_attempt >= $attempt and (.name as $name | $names | index($name) != null))]
+                | group_by(.name) | map(max_by([.run_attempt, .id])) as $selected
+                | {reuse:false,selection:$selected} end end end end
+      ' <<<"$jobs" 2>/dev/null)" || { printf 'could not read engine-tests suite selection\n'; return 1; }
+    reuse="$(jq -r '.reuse' <<<"$jobs")"
+    jobs="$(jq -c '.selection' <<<"$jobs")"
+    if [[ "$reuse" == true ]]; then
+      [[ -n "$candidate" ]] || candidate="$(merge_pr_update_branch_reuse "$pr" "$head_sha" 2>/dev/null)" || candidate=''
+      [[ -n "$candidate" ]] || { printf 'pending checks: engine-tests run not started\n'; return 1; }
+    fi
   fi
   cli="$(merge_pr_cli_required "$files" "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/.github/workflows/cli-tests.yml")" || { printf 'could not read cli-tests pull_request paths\n'; return 1; }
   head_workflow="$(gh api -H 'Accept: application/vnd.github.raw' "repos/{owner}/{repo}/contents/.github/workflows/cli-tests.yml?ref=$head_sha" 2>/dev/null)" || { printf 'could not read cli-tests pull_request paths at %.12s\n' "$head_sha"; return 1; }
@@ -220,13 +260,15 @@ merge_pr_ci_green_check_count() {
   [[ "$head_cli" != true ]] || cli=true
   view="$(if [[ "$with_url" == true ]]; then merge_pr_rollup_rest "$pr"; else gh pr view "$pr" --json headRefOid,statusCheckRollup 2>/dev/null || merge_pr_rollup_rest "$pr" 2>/dev/null; fi)" || { printf 'could not read PR CI checks for %s\n' "$head_sha"; return 1; }
   # headRefOid anchors the rollup to this commit; GitHub CheckRuns have no per-check SHA.
-  result="$(jq -erc --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --argjson jobs "$jobs" --argjson cli "$cli" --argjson excluded "$excluded" '
+  result="$(jq -erc --arg sha "$head_sha" --arg strict "$success_only" --arg details "$with_url" --arg reuse "$reuse" --argjson jobs "$jobs" --argjson cli "$cli" --argjson excluded "$excluded" '
     def check_run_time: .startedAt // .completedAt;
     def unlisted: . as $check | any($excluded[]; . == $check) | not;
     def completed_success:
       if .__typename == "CheckRun" then
         .status == "COMPLETED"
         and (if $strict == "true" then .conclusion == "SUCCESS"
+          or ($reuse == "true" and .workflowName == "engine-tests" and .name == "suites" and .conclusion == "SKIPPED")
+          or ($reuse == "true" and .workflowName == "engine-tests" and .name == "tighten-ratchet-baselines" and .conclusion == "SKIPPED")
           else (.conclusion == "SUCCESS" or .conclusion == "SKIPPED" or .conclusion == "NEUTRAL") end)
       elif .__typename == "StatusContext" then .state == "SUCCESS" and $strict == "false"
       else false end;
@@ -257,6 +299,10 @@ merge_pr_ci_green_check_count() {
       else {count: ($counted_checks | length | tostring)} end
   ' <<<"$view" 2>/dev/null)" || { printf 'could not read PR CI checks for %s\n' "$head_sha"; return 1; }
   if jq -e 'has("error")' <<<"$result" >/dev/null; then jq -r '.error' <<<"$result"; return 1; fi
+  if [[ "$reuse" == true ]]; then
+    printf 'merge-pr: receipt: update-branch reused PR %.12s and main %.12s at %.12s; current green checks %s\n' \
+      "$(jq -r '.previousHead' <<<"$candidate")" "$(jq -r '.mainSha' <<<"$candidate")" "$head_sha" "$(jq -r '.count' <<<"$result")" >&2
+  fi
   jq -r '.count' <<<"$result"
 }
 
