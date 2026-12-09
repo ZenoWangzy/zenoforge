@@ -22,6 +22,7 @@ RUNTIME_FILES = (
     "bin/luna",
     "bin/luna-capacity.sh",
     "bin/zc", "bin/agent-sandbox-run",
+    "bin/worker-pid-namespace", "bin/worker-pid-namespace-init.py",
     "bin/worker_remote_login.py",
     "config.sh",
     "lib.d/codex-mcp.sh",

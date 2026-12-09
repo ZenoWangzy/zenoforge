@@ -26,6 +26,10 @@ if [[ "${1:-}" == --print-minimum-available-mb ]]; then
   printf '%s\n' "$minimum_available_mb"
   exit 0
 fi
+if [[ "${1:-}" == analyze && "${ZF_WORKER_PID_NAMESPACE:-0}" == 1 ]]; then
+  echo 'gitnexus analyze unavailable inside worker PID namespace; query the existing index with --repo instead' >&2
+  exit 3
+fi
 # ponytail: one host-wide lock prevents overlap; per-repo locks only if measured wait cost outweighs memory safety.
 # Each one-shot command loads the whole graph. On 2026-09-29 a hand agent
 # started 24 `gitnexus impact` calls at once; they peaked at 7.6G and froze WSL.

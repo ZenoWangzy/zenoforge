@@ -259,6 +259,12 @@ BACKEND
 make_fake_backends "$test_root/bin"
 ln -s "$script_dir/../mac-autopilot" "$test_root/mac-autopilot"
 cp "$script_dir/worker-remote.py" "$script_dir/worker_remote_login.py" "$test_root/bin/"
+cp "$script_dir/worker-pid-namespace" "$script_dir/worker-pid-namespace-init.py" "$test_root/bin/"
+cat > "$test_root/bin/unshare" <<'EOF'
+#!/usr/bin/env bash
+exit 73
+EOF
+chmod +x "$test_root/bin/unshare"
 cp "$script_dir/agent-sandbox-run" "$script_dir/worker-brief.sh" "$test_root/bin/"
 chmod +x "$test_root/bin/worker-remote.py"
 cp "$worker_script" "$test_root/bin/worker"; worker_script="$test_root/bin/worker"
@@ -916,6 +922,11 @@ printf 'PASS worker TERM stops backend session and does not count a round\n'
 make_fake_remote() {
   local remote=$1
   mkdir -p "$remote/proc/pressure" "$remote/bin" "$remote/home" "$remote/scopes" "$remote/roots"; ln -sfn "$(command -v node)" "$remote/bin/node"
+  cat > "$remote/bin/unshare" <<'EOF'
+#!/usr/bin/env bash
+exit 73
+EOF
+  chmod +x "$remote/bin/unshare"
   printf '0.1 0.1 0.1 1/1 1\n' > "$remote/proc/loadavg"
   printf 'processor : 0\nprocessor : 1\nprocessor : 2\nprocessor : 3\n' > "$remote/proc/cpuinfo"
   printf 'MemAvailable: 16777216 kB\n' > "$remote/proc/meminfo"
