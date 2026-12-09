@@ -272,7 +272,6 @@ assert_eq 'unmatched intake issue receives the triage label' true \
 assert_eq 'a roadmap root cannot receive an active stage label' false \
   "$(roadmap_ensure_issue_parent 900 ready-for-agent '{}' && echo true || echo false)"
 
-# Per-tick cache: the first ensure_issue_parent fetches into the named file, later ones reuse it; a failed fetch leaves no file.
 tick_cache="$test_tmp/tick-tree.json"
 fetch_log="$test_tmp/fetch.log"
 : > "$fetch_log"
