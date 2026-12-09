@@ -4,6 +4,21 @@ set -euo pipefail
 # worker-run tests); without this the worker test shim refused them and no direct-main unit could land.
 unset ZF_NON_PRODUCT_UNIT
 
+land_preflight_requested=0
+for land_arg in "$@"; do
+  case "$land_arg" in --preflight-only) land_preflight_requested=1 ;; esac
+done
+land_preflight_exit() {
+  local status=$? verdict=refused
+  trap - EXIT
+  if [[ "$land_preflight_requested" == 1 ]]; then
+    ((status == 0)) && verdict=passed
+    printf 'land-direct-main: preflight verdict=%s status=%s\n' "$verdict" "$status" >&2
+  fi
+  exit "$status"
+}
+trap land_preflight_exit EXIT
+
 self="$(realpath -- "$0")"
 land_script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 if [[ -f "$land_script_dir/config.sh" ]]; then
