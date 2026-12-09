@@ -325,12 +325,6 @@ for reason in 'advisor CDP port unreachable: 9222' 'other failure'; do
   fi
 done
 
-# 2026-11-04: ADVISOR_MODEL_UNVERIFIED at selector stage open-picker is a
-# browser/page fault, not a payload fault. It must not quarantine the batch
-# prompt (record_web_advisor_provider_fault already cools the advisor stage
-# and canary-lifts on recovery), or the next canary tick reports
-# prompt-quarantined and sends nothing even after the browser recovers.
-# A real wedge failure still quarantines the exact prompt.
 eval "$(sed -n '/^advisor_batch_is_wedge_failure() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 eval "$(sed -n '/^advisor_batch_is_browser_fault() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"
 eval "$(sed -n '/^advisor_batch_is_size_failure() {/,/^}/p' "$script_dir/run-advisor-batch.sh")"

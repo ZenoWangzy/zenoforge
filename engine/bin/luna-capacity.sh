@@ -523,6 +523,20 @@ luna_wait_ticket_time() {
   read -r LUNA_WAIT_TICKET_TIME < "$1" 2>/dev/null || :
   [[ "$LUNA_WAIT_TICKET_TIME" =~ ^[0-9]+$ ]] || LUNA_WAIT_TICKET_TIME=0
 }
+luna_wait_ticket_publish() {
+  local wait_f="$1" tmp="${1%/*}/.ticket-${1##*/}.$BASHPID"
+  if [[ "${ZF_LAUNCH_ORIGIN:-}" == session ]]; then
+    printf '%(%s)T\nsession\n' -1 > "$tmp" || return 1
+  else
+    printf '%(%s)T\n' -1 > "$tmp" || return 1
+  fi
+  mv -f -- "$tmp" "$wait_f" || { rm -f -- "$tmp"; return 1; }
+}
+luna_wait_ticket_origin() {
+  local timestamp="" origin=""
+  { IFS= read -r timestamp || :; IFS= read -r origin || :; } < "$1"
+  [[ "$origin" == session ]] && LUNA_WAIT_TICKET_ORIGIN=session || LUNA_WAIT_TICKET_ORIGIN=factory
+}
 wait_stale_drop() {
   local slots="$1" f pid
   for f in "$slots"/wait-*; do
@@ -530,11 +544,18 @@ wait_stale_drop() {
     pid="${f##*-}"
     { [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; } || rm -f -- "$f"
   done
+  for f in "$slots"/.ticket-*; do
+    [[ -e "$f" ]] || continue
+    pid="${f##*.}"
+    { [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; } || rm -f -- "$f"
+  done
 }
 luna_wait_ticket_ahead() {
-  local slots="$1" wait_f="$2" priority="$3" own_pid="${2##*-}" own_rank own_time
-  local f key pid ticket_priority ticket_rank ticket_time
+  local slots="$1" wait_f="$2" priority="$3" own_pid="${2##*-}" own_rank own_time own_origin
+  local f key pid ticket_priority ticket_rank ticket_time ticket_origin
   [[ "$own_pid" =~ ^[0-9]+$ ]] || return 1
+  luna_wait_ticket_origin "$wait_f"
+  own_origin=$LUNA_WAIT_TICKET_ORIGIN
   luna_wait_priority_rank "$priority"
   own_rank=$LUNA_WAIT_PRIORITY_RANK
   luna_wait_ticket_time "$wait_f"
@@ -546,9 +567,13 @@ luna_wait_ticket_ahead() {
     ticket_priority="${key#wait-}"; ticket_priority="${ticket_priority%-*}"
     luna_wait_priority_rank "$ticket_priority"
     ticket_rank=$LUNA_WAIT_PRIORITY_RANK
+    luna_wait_ticket_origin "$f"
+    ticket_origin=$LUNA_WAIT_TICKET_ORIGIN
     luna_wait_ticket_time "$f"
     ticket_time=$LUNA_WAIT_TICKET_TIME
-    if (( ticket_rank < own_rank || (ticket_rank == own_rank && (ticket_time < own_time || (ticket_time == own_time && pid < own_pid))) )); then
+    if [[ "$ticket_origin" == session && "$own_origin" != session ]] \
+      || { [[ "$ticket_origin" == "$own_origin" ]] \
+        && (( ticket_rank < own_rank || (ticket_rank == own_rank && (ticket_time < own_time || (ticket_time == own_time && pid < own_pid))) )); }; then
       LUNA_WAIT_AHEAD="$key"
       return 0
     fi
@@ -559,7 +584,7 @@ LUNA_WAIT_AHEAD=""
 luna_waiter_has_room() { # publish once, clean stale tickets, respect priority/FIFO, then check capacity
   local slots="$1" wait_f="$2" priority="$3" age="${4:-$SECONDS}" backend="${5:-}" now last scope runs base="${LUNA_WAIT_SECONDS:-15}" maximum="${LUNA_WAIT_MAX_SECONDS:-30}" check_interval
   LUNA_WAIT_AHEAD=""
-  [[ -d "$slots" ]] && { [[ -e "$wait_f" ]] || printf '%(%s)T\n' -1 > "$wait_f"; } || return 1
+  [[ -d "$slots" ]] && { [[ -e "$wait_f" ]] || luna_wait_ticket_publish "$wait_f"; } || return 1
   [[ -e "$wait_f" ]] || return 1
   wait_stale_drop "$slots"
   if luna_wait_ticket_ahead "$slots" "$wait_f" "$priority"; then
