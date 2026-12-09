@@ -130,6 +130,7 @@ git init -q -b main "$no_engine_repo"
 git -C "$no_engine_repo" config user.name 'land-direct-main fixture'
 git -C "$no_engine_repo" config user.email 'land-direct-main@example.invalid'
 cat > "$no_engine_repo/scripts/branch-delivery-policy.mjs" <<'MJS'
+if (process.argv.includes('--classify-path-set')) process.stdout.write('eligible');
 process.exit(0);
 MJS
 cp "$MODEL_POLICY_TEST_REPO/lessons/recurrence-ranking.json" "$no_engine_repo/lessons/recurrence-ranking.json"
@@ -191,6 +192,30 @@ grep -Eq 'synchronized main .* lacks the lander entry' <<< "$no_engine_output" \
 [[ "$(tail -n 1 <<< "$no_engine_output")" == 'land-direct-main: preflight verdict=refused status=2' ]] \
   || fail "preflight verdict was not its final line: $no_engine_output"
 printf 'PASS: target without engine uses the code checkout lints and emits one preflight verdict\n'
+
+mkdir -p "$no_engine_repo/engine"
+printf 'console.log("candidate-supervisor-lint");\n' > "$no_engine_repo/engine/supervisor-hold-lesson-lint.mjs"
+printf 'console.log("candidate-lesson-lint");\n' > "$no_engine_repo/engine/lesson-lints.mjs"
+git -C "$no_engine_repo" add engine
+git -C "$no_engine_repo" commit -qm 'seed candidate lesson lints'
+set +e
+candidate_lint_output="$(
+  cd "$no_engine_repo"
+  env -u ZF_HOME -u AGENT_HOME HOME="$HOME" AGENT_HOME="$AGENT_HOME" \
+    ZF_ENGINE_DIR="$no_engine_code_repo/engine" ZF_REPO_DIR="$no_engine_repo" ZF_LAND_GIT_TIMEOUT_SECONDS=1 \
+    bash "$no_engine_code_repo/engine/land-direct-main-bootstrap.sh" \
+      "$no_engine_code_repo/engine/land-direct-main.sh" --preflight-only 2>&1
+)"
+candidate_lint_status=$?
+set -e
+[[ "$candidate_lint_status" -ne 0 ]] || fail 'bootstrap should stop when target main lacks the lander entry'
+grep -Fq 'candidate-supervisor-lint' <<< "$candidate_lint_output" \
+  || fail "target engine did not supply its supervisor lint: $candidate_lint_output"
+grep -Fq 'candidate-lesson-lint' <<< "$candidate_lint_output" \
+  || fail "target engine did not supply its lesson lint: $candidate_lint_output"
+[[ "$(tail -n 1 <<< "$candidate_lint_output")" == 'land-direct-main: preflight verdict=refused status=2' ]] \
+  || fail "candidate lint route did not end with one refusal verdict: $candidate_lint_output"
+printf 'PASS: a target engine keeps its candidate lesson lints\n'
 
 cp -a "$no_engine_code_repo/engine/." "$missing_lint_engine/"
 rm -f "$missing_lint_engine/supervisor-hold-lesson-lint.mjs" "$missing_lint_engine/lesson-lints.mjs"
