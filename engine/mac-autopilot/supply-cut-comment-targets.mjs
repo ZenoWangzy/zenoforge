@@ -1,7 +1,7 @@
 import {appendFileSync, existsSync, readFileSync, realpathSync} from 'node:fs';
 import {isAbsolute, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {sourceCommentKind, sourceCommentScan} from '../../tools/source-comments.mjs';
+import {sourceCommentKind, sourceCommentScan} from '../source-comments.mjs';
 
 const commentRemoval = /\bdelete-comment\b|\bcomment-removal\b|\bcomment-only\b|comment-ratchet\.mjs\s+--proof|\b(?:remove|delete|strip)\b[\s\S]{0,120}\bcomments?\b|\bcomments?\b[\s\S]{0,120}\b(?:remove|delete|strip)\b/i;
 
