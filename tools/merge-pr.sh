@@ -335,8 +335,13 @@ merge_pr_external_ci_green_check_count() {
   printf '%s\n' "$count"
 }
 
+merge_pr_is_engine_repo() {
+  local repo_name="${1,,}" configured_engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}"
+  [[ "$repo_name" == "${configured_engine_repo,,}" ]]
+}
+
 merge_pr_test_receipt_ok() {
-  local pr="$1" zenoforge="${2:-false}" head_sha="${3:-}" excluded="${4:-[]}" view count reason=''
+  local pr="$1" is_engine_repo="${2:-false}" head_sha="${3:-}" excluded="${4:-[]}" view count reason=''
   if ! view="$(merge_pr_view "$pr" body,files,commits 2>/dev/null)" \
     || ! jq -e '.files | type == "array" and length > 0' <<<"$view" >/dev/null 2>&1; then
     merge_pr_refuse "$pr" 'could not read the PR file list for the CI receipt'
@@ -351,7 +356,7 @@ merge_pr_test_receipt_ok() {
       return 1
     }
   fi
-  if [[ "$zenoforge" == true ]]; then
+  if [[ "$is_engine_repo" == true ]]; then
     count="$(merge_pr_ci_green_check_count "$pr" "$head_sha" false false "$excluded")" || { reason="$count"; count=''; }
   else
     count="$(merge_pr_external_ci_green_check_count "$pr" "$head_sha" "$excluded")" || count=''
@@ -649,7 +654,7 @@ merge_pr_unreported_checks_pending() {
 }
 
 merge_pr_checks_and_merge() {
-  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched zenoforge=false repo_name repo_json repo_lookup_error_file repo_lookup_error
+  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched is_engine_repo=false repo_name repo_json repo_lookup_error_file repo_lookup_error
   local repo_lookup_command='gh api "repos/{owner}/{repo}" | jq -er full_name'
   local origin='' remote_repo=''
   local -x GH_REPO="${GH_REPO:-}"
@@ -673,7 +678,7 @@ merge_pr_checks_and_merge() {
     return 1
   fi
   rm -f "$repo_lookup_error_file"
-  [[ "$repo_name" == zenowangzy/zenoforge ]] && zenoforge=true || :
+  merge_pr_is_engine_repo "$repo_name" && is_engine_repo=true || :
   # The merge pins the head the gate started with, not a re-read at merge time.
   if [[ -z "$gate_sha" ]] && ! gate_sha="$(merge_pr_head_sha "$pr")"; then
     merge_pr_refuse "$pr" 'could not read the PR head to pin the merge'
@@ -767,16 +772,16 @@ merge_pr_checks_and_merge() {
     printf 'merge-pr: explicit ZF_MERGE_OVERRIDE allows failed checks: %s; the PR CI receipt leaves them out\n' "$overridden_csv" >&2
     receipt_excluded="$(jq -cn '$ARGS.positional' --args "${overridden_names[@]}")"
   fi
-  merge_pr_test_receipt_ok "$pr" "$zenoforge" "$gate_sha" "$receipt_excluded" || return 1
+  merge_pr_test_receipt_ok "$pr" "$is_engine_repo" "$gate_sha" "$receipt_excluded" || return 1
   merge_pr_size_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_gate_ci_ok "$pr" "$checks_json" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_static_scans_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_review_family_ok "$pr" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_gate_ci_ok "$pr" "$checks_json" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_static_scans_ok "$pr" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_review_family_ok "$pr" || return 1
   merge_pr_suite_delete_ok "$pr" "$gate_sha" || return 1
   merge_pr_revert_ok "$pr" "$gate_sha" || return 1
 
-  { [[ "$zenoforge" != true ]] || merge_pr_pin_dry_ok "$pr" "$gate_sha"; } && merge_pr_retarget_children "$pr" || return $?
+  { [[ "$is_engine_repo" != true ]] || merge_pr_pin_dry_ok "$pr" "$gate_sha"; } && merge_pr_retarget_children "$pr" || return $?
   merge_pr_squash "$pr" "$gate_sha" || return
   merge_pr_cancel_ci "$pr" || true
 }

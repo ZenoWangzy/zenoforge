@@ -663,7 +663,9 @@ cat > "$brief_prompt" <<'BRIEF'
 Issue: #6039
 STOP: use the existing main behavior for unknown products.
 BRIEF
-run_prompt_case brief-missing-existing-path "$brief_prompt" "$brief_home" 2
+missing_existing_path_wt="$test_root/brief-missing-existing-path-worktree"
+mkdir -p "$missing_existing_path_wt"
+run_prompt_case brief-missing-existing-path "$brief_prompt" "$brief_home" 2 "$missing_existing_path_wt"
 assert_file_contains "$test_root/brief-missing-existing-path.stderr" 'Existing path: none, no comparable path'
 printf 'PASS a session brief without Existing path fails with rc=2\n'
 
