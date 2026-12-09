@@ -19,7 +19,7 @@
 37	engine/advisor-stored-verdict.test.sh
 6	engine/agent-lib-call-ratchet.test.sh
 15	engine/auto-pin.test.sh
-11	engine/batch-state.test.sh
+8	engine/batch-state.test.sh
 7	engine/batch-ticket-return-ratchet.test.sh
 9	engine/batch-units-slice.test.sh
 4	engine/bin/drive-train.sh
@@ -178,7 +178,7 @@
 28	engine/jq-arg-safety.test.sh
 2	engine/land-admit.sh
 2	engine/land-agent-home.test.sh
-22	engine/land-direct-main-bootstrap.sh
+20	engine/land-direct-main-bootstrap.sh
 79	engine/land-direct-main.sh
 3	engine/land-gate.test.sh
 1	engine/land-pipeline-suites-absent.test.sh
@@ -412,7 +412,7 @@
 26	engine/mac-autopilot/scheduler.d/conflict-resolve.sh
 21	engine/mac-autopilot/scheduler.d/conflict-resolve.test.sh
 57	engine/mac-autopilot/scheduler.d/core.sh
-17	engine/mac-autopilot/scheduler.d/dead-park-exit.test.sh
+16	engine/mac-autopilot/scheduler.d/dead-park-exit.test.sh
 4	engine/mac-autopilot/scheduler.d/dead-park-salvage.sh
 7	engine/mac-autopilot/scheduler.d/dep-fresh-tick.test.sh
 11	engine/mac-autopilot/scheduler.d/dependencies-dead-root.sh
@@ -512,7 +512,7 @@
 9	engine/mac-autopilot/station_standards.py
 37	engine/mac-autopilot/stuck-worker-disposition.test.sh
 11	engine/mac-autopilot/supervisor-arbiter-claude-route.test.sh
-144	engine/mac-autopilot/supervisor-arbiter.test.sh
+137	engine/mac-autopilot/supervisor-arbiter.test.sh
 2	engine/mac-autopilot/test-env.sh
 19	engine/mac-autopilot/test-scheduler-gates-fixture.sh
 23	engine/mac-autopilot/test-scheduler-gates-gh-fixture.sh
@@ -660,7 +660,7 @@
 1	engine/risk-class.test.mjs
 5	engine/roadmap-body-check.sh
 1	engine/roadmap-issue-create.test.sh
-4	engine/roadmap-order.test.sh
+3	engine/roadmap-order.test.sh
 18	engine/roadmap-query-limit.test.sh
 2	engine/roadmap-snapshot.test.sh
 49	engine/roadmap.sh
@@ -692,7 +692,7 @@
 1	engine/state-merge-durability.test.sh
 10	engine/supervise-exceptions.test.sh
 364	engine/supervise-pipeline.sh
-134	engine/supervise-pipeline.test.sh
+133	engine/supervise-pipeline.test.sh
 13	engine/supervisor-holds.sh
 2	engine/supervisor/hooks/command-gate.cjs
 1	engine/supervisor/hooks/ledger-inject.cjs
