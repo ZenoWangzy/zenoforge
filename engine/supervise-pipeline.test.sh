@@ -1082,9 +1082,8 @@ assert_eq "inv10b: a clear decision starts one new stall episode" \
   "1" "$(grep -cF "$NEXT_LEASE_STALL_MARKER" <<< "$RUN_OUTPUT" || true)"
 unset FAKE_JOURNAL_advisor FAKE_JOURNAL_supervisor
 
-# INV-7 has an evidence-based 10-call floor and stays report-only. The two
-# 2026-09-23 six-call windows (5/1 and 4/2) must not become maintainer mail;
-# meaningful concentration remains visible as a finding.
+# INV-7 has an evidence-based 10-call floor and stays report-only; meaningful
+# concentration remains visible as a finding.
 export FAKE_MODE=act
 unset VELOCITY_FLOOR_CALLS VELOCITY_CONCENTRATION_RATIO
 export AGENT_DRY_RUN=1
