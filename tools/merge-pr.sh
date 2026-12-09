@@ -161,7 +161,7 @@ print("true" if any(matches(path) for path in files) else "false")
 }
 
 merge_pr_update_branch_reuse() {
-  local pr="$1" head_sha="$2" root
+  local pr="$1" head_sha="$2" root git_dir validator candidate
   root="$(merge_pr_root)" || return 1
   git -C "$root" cat-file -e "$head_sha^{commit}" 2>/dev/null || {
     git -C "$root" fetch -q --no-tags origin "+refs/pull/$pr/head:refs/zf-merge-pr/$pr" || return 1
@@ -169,7 +169,19 @@ merge_pr_update_branch_reuse() {
   [[ $(git -C "$root" show -s --format=%P "$head_sha" 2>/dev/null | awk '{print NF}') == 2 ]] || return 1
   git -C "$root" fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main "+refs/pull/$pr/head:refs/zf-merge-pr/$pr" || return 1
   [[ "$(git -C "$root" rev-parse "refs/zf-merge-pr/$pr" 2>/dev/null)" == "$head_sha" ]] || return 1
-  (cd -- "$root" && node engine/update-branch-reuse.mjs "$pr" "$head_sha")
+  git_dir="$(git -C "$root" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  mkdir -p "$git_dir/tmp" || return 1
+  validator="$(mktemp "$git_dir/tmp/update-branch-reuse.XXXXXX.mjs")" || return 1
+  if ! git -C "$root" show origin/main:engine/update-branch-reuse.mjs > "$validator" 2>/dev/null; then
+    rm -f -- "$validator"
+    return 1
+  fi
+  if ! candidate="$(cd -- "$root" && node "$validator" "$pr" "$head_sha" 2>/dev/null)"; then
+    rm -f -- "$validator"
+    return 1
+  fi
+  rm -f -- "$validator"
+  printf '%s\n' "$candidate"
 }
 
 merge_pr_ci_green_check_count() {

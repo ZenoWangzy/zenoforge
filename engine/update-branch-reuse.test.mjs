@@ -138,6 +138,67 @@ test('head with one extra file change does not reuse the old runs', () => {
   }
 });
 
+test('merge head with an extra file in the merge tree does not reuse the old runs', () => {
+  const f = fixture();
+  try {
+    git(f.repo, 'reset', '--hard', f.previousHead);
+    const merge = spawnSync('git', ['merge', '--no-commit', '--no-ff', 'main'], {
+      cwd: f.repo,
+      encoding: 'utf8',
+    });
+    assert.equal(merge.status, 0, merge.stderr);
+    writeFileSync(join(f.repo, 'extra.txt'), 'extra in merge tree\n');
+    git(f.repo, 'add', 'extra.txt');
+    git(f.repo, 'commit', '-q', '-m', 'Merge main with an extra file change');
+    const head = git(f.repo, 'rev-parse', 'HEAD');
+    assert.equal(git(f.repo, 'show', '-s', '--format=%P', head).split(' ').length, 2);
+    const result = inspect(f, head);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test('a previous update-branch reuse run falls back to full CI as the next base', () => {
+  const f = fixture();
+  try {
+    writeFileSync(f.prJobs, JSON.stringify({
+      total_count: 2,
+      jobs: [
+        {
+          id: 1010,
+          run_id: 101,
+          run_attempt: 1,
+          head_sha: f.previousHead,
+          name: 'select',
+          status: 'completed',
+          conclusion: 'success',
+          steps: [{
+            name: 'Confirm update-branch reuse marker',
+            status: 'completed',
+            conclusion: 'success',
+          }],
+        },
+        {
+          id: 1011,
+          run_id: 101,
+          run_attempt: 1,
+          head_sha: f.previousHead,
+          name: 'suites',
+          status: 'completed',
+          conclusion: 'skipped',
+        },
+      ],
+    }));
+    const result = inspect(f);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test('missing green main run does not qualify for reuse', () => {
   const f = fixture();
   try {

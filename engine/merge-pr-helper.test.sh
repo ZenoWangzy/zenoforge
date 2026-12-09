@@ -54,6 +54,38 @@ git -C "$repo" commit -qm 'fixture head'
 sha="$(git -C "$repo" rev-parse HEAD)"
 
 fail() { printf 'merge-pr-helper.test.sh: %s\n' "$*" >&2; exit 1; }
+trusted_validator_fixture="$fixture/trusted-validator"
+trusted_validator_origin="$trusted_validator_fixture/origin.git"
+trusted_validator_seed="$trusted_validator_fixture/seed"
+trusted_validator_clone="$trusted_validator_fixture/clone"
+mkdir -p "$trusted_validator_fixture"
+git init --bare -q --initial-branch=main "$trusted_validator_origin"
+git init -q -b main "$trusted_validator_seed"
+git -C "$trusted_validator_seed" config user.name 'Merge Helper Test'
+git -C "$trusted_validator_seed" config user.email merge-helper-test@example.invalid
+mkdir -p "$trusted_validator_seed/engine"
+printf 'process.stdout.write("trusted-main-validator\\n");\n' > "$trusted_validator_seed/engine/update-branch-reuse.mjs"
+git -C "$trusted_validator_seed" add engine/update-branch-reuse.mjs
+git -C "$trusted_validator_seed" commit -qm 'trusted main validator'
+git -C "$trusted_validator_seed" remote add origin "$trusted_validator_origin"
+git -C "$trusted_validator_seed" push -q -u origin main
+git -C "$trusted_validator_seed" checkout -q -b agent/untrusted-validator
+printf 'process.stdout.write("pull-request-validator\\n");\n' > "$trusted_validator_seed/engine/update-branch-reuse.mjs"
+git -C "$trusted_validator_seed" commit -qam 'pull request validator'
+git -C "$trusted_validator_seed" checkout -q main
+printf 'main change\n' > "$trusted_validator_seed/main.txt"
+git -C "$trusted_validator_seed" add main.txt
+git -C "$trusted_validator_seed" commit -qm 'main change'
+git -C "$trusted_validator_seed" checkout -q agent/untrusted-validator
+git -C "$trusted_validator_seed" merge -q --no-ff main -m 'merge main into pull request'
+trusted_validator_head=$(git -C "$trusted_validator_seed" rev-parse HEAD)
+git -C "$trusted_validator_seed" push -q origin main
+git -C "$trusted_validator_seed" push -q origin HEAD:refs/pull/17/head
+git clone -q "$trusted_validator_origin" "$trusted_validator_clone"
+trusted_validator_result=$(TRAP_FIXTURE_REPO="$trusted_validator_clone" merge_pr_update_branch_reuse 17 "$trusted_validator_head") \
+  || fail 'update-branch receipt validator refused a valid trusted-main fixture'
+[[ $trusted_validator_result == trusted-main-validator ]] \
+  || fail "update-branch receipt used the PR validator instead of origin/main: $trusted_validator_result"
 assert_refuses() {
   local expected="$1" output
   if merge_pr_gate 17 "$sha" "$repo" > "$fixture/gate-output" 2>&1; then
