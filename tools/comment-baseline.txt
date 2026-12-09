@@ -660,7 +660,7 @@
 1	engine/risk-class.test.mjs
 5	engine/roadmap-body-check.sh
 1	engine/roadmap-issue-create.test.sh
-4	engine/roadmap-order.test.sh
+3	engine/roadmap-order.test.sh
 18	engine/roadmap-query-limit.test.sh
 2	engine/roadmap-snapshot.test.sh
 49	engine/roadmap.sh
@@ -692,7 +692,7 @@
 1	engine/state-merge-durability.test.sh
 10	engine/supervise-exceptions.test.sh
 364	engine/supervise-pipeline.sh
-134	engine/supervise-pipeline.test.sh
+133	engine/supervise-pipeline.test.sh
 13	engine/supervisor-holds.sh
 2	engine/supervisor/hooks/command-gate.cjs
 1	engine/supervisor/hooks/ledger-inject.cjs
