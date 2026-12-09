@@ -64,6 +64,7 @@ jobs:
       shard_count: ${{ steps.select.outputs.shard_count }}
       shards: ${{ steps.select.outputs.shards }}
       full_suite: ${{ steps.select.outputs.full_suite }}
+      update_branch_reuse: ${{ steps.select.outputs.update_branch_reuse }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,6 +88,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           GH_TOKEN: ${{ github.token }}
           ZF_PUBLIC_TEXT_DENYLIST: ''
@@ -96,6 +98,11 @@ jobs:
             base_sha="$(git merge-base "origin/$BASE_REF" "$HEAD_SHA")"
             node engine/vecta-name-lint.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA"
             node engine/public-text-guard.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA"
+            if update_reuse="$(node engine/update-branch-reuse.mjs "$PR_NUMBER" "$HEAD_SHA" 2>/dev/null)"; then
+              printf 'engine-tests reuse: %s\n' "$update_reuse"
+              printf 'suites=[]\nshard_count=0\nshards=[]\nfull_suite=false\nupdate_branch_reuse=true\n' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           else
             if verified_runs="$(gh api -H 'Cache-Control: no-cache' "repos/$GITHUB_REPOSITORY/actions/workflows/engine-tests.yml/runs?branch=main&event=push&status=completed&per_page=100&page=1" 2>/dev/null)"; then
               base_sha="$(node engine/main-ci-selection-base.mjs "$HEAD_SHA" <<< "$verified_runs" 2>/dev/null || true)"
@@ -144,6 +151,12 @@ jobs:
             printf 'shards=%s\n' "${selection[2]}" >> "$GITHUB_OUTPUT"
             printf 'full_suite=false\n' >> "$GITHUB_OUTPUT"
           fi
+          printf 'update_branch_reuse=false\n' >> "$GITHUB_OUTPUT"
+      - if: steps.select.outputs.update_branch_reuse == 'true'
+        name: Confirm update-branch reuse marker
+        env:
+          UPDATE_BRANCH_REUSE: ${{ steps.select.outputs.update_branch_reuse }}
+        run: test "$UPDATE_BRANCH_REUSE" = true
       - if: always()
         uses: actions/upload-artifact@v4
         with:
