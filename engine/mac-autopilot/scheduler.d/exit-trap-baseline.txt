@@ -5,7 +5,6 @@ engine/check-rulings.test.sh
 engine/entry-symlink.test.sh
 engine/gitnexus-refresh-target.test.sh
 engine/gitnexus-refresh-window.test.sh
-engine/gitnexus-wrapper.test.sh
 engine/hotfix/hf-brief-lint.test.sh
 engine/hotfix/hf-install-gate.test.sh
 engine/hotfix/hf-source-check.test.sh
