@@ -581,8 +581,30 @@ merge_pr_checks_rest() {
         else (.state | if . == "SUCCESS" then "pass" elif . == "PENDING" then "pending" else "fail" end) end)})'
 }
 
+merge_pr_unreported_checks_pending() {
+  local sha="$1" check_runs actions suites
+  check_runs="$(gh api --paginate "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" 2>/dev/null)" || return 1
+  jq -se 'length > 0 and all(.[]; type == "object" and (.check_runs | type == "array"))
+    and ([.[].check_runs[]] | length == 0)' <<<"$check_runs" >/dev/null 2>&1 || return 1
+  actions="$(gh api --paginate "repos/{owner}/{repo}/actions/runs?head_sha=$sha&per_page=100" 2>/dev/null)" || actions=''
+  if [[ -n "$actions" ]] && jq -se --arg sha "$sha" '
+    def active($status): ($status | type == "string") and (["queued", "waiting", "pending", "in_progress"] | index($status | ascii_downcase) != null);
+    length > 0 and all(.[]; type == "object" and (.workflow_runs | type == "array"))
+      and any(.[].workflow_runs[]; .head_sha == $sha and active(.status))
+  ' <<<"$actions" >/dev/null 2>&1; then
+    return 0
+  fi
+  suites="$(gh api --paginate "repos/{owner}/{repo}/commits/$sha/check-suites?per_page=100" 2>/dev/null)" || return 1
+  jq -se --arg sha "$sha" '
+    def active($status): ($status | type == "string") and (["queued", "waiting", "pending", "in_progress"] | index($status | ascii_downcase) != null);
+    length > 0 and all(.[]; type == "object" and (.check_suites | type == "array"))
+      and any(.[].check_suites[]; .head_sha == $sha and active(.status))
+  ' <<<"$suites" >/dev/null 2>&1
+}
+
 merge_pr_checks_and_merge() {
-  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched zenoforge=false repo_name
+  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched zenoforge=false repo_name repo_json repo_lookup_error_file repo_lookup_error
+  local repo_lookup_command='gh api "repos/{owner}/{repo}" | jq -er full_name'
   local origin='' remote_repo=''
   local -x GH_REPO="${GH_REPO:-}"
   local -a override_names=() failed_names=() blocked_names=() overridden_names=()
@@ -595,7 +617,17 @@ merge_pr_checks_and_merge() {
     GH_REPO="${remote_repo:-ZenoWangzy/zenoforge}"
   fi
   printf 'merge-pr: using repository %s\n' "$GH_REPO" >&2
-  repo_name="$(gh api "repos/{owner}/{repo}" 2>/dev/null | jq -er '.full_name | select(type == "string" and length > 0) | ascii_downcase' 2>/dev/null)" || { merge_pr_refuse "$pr" 'could not determine the merge repository'; return 1; }; [[ "$repo_name" == zenowangzy/zenoforge ]] && zenoforge=true || :
+  repo_lookup_error_file="$(mktemp)" || { merge_pr_refuse "$pr" "could not determine the merge repository (command: $repo_lookup_command; stderr: could not capture stderr)"; return 1; }
+  repo_json="$(gh api "repos/{owner}/{repo}" 2>"$repo_lookup_error_file")" || repo_json=''
+  repo_name="$(jq -er '.full_name | select(type == "string" and length > 0) | ascii_downcase' <<<"$repo_json" 2>>"$repo_lookup_error_file")" || repo_name=''
+  if [[ -z "$repo_name" ]]; then
+    repo_lookup_error="$(tr '\n' ' ' <"$repo_lookup_error_file")"
+    rm -f "$repo_lookup_error_file"
+    merge_pr_refuse "$pr" "could not determine the merge repository (command: $repo_lookup_command; stderr: ${repo_lookup_error:-<empty>})"
+    return 1
+  fi
+  rm -f "$repo_lookup_error_file"
+  [[ "$repo_name" == zenowangzy/zenoforge ]] && zenoforge=true || :
   # The merge pins the head the gate started with, not a re-read at merge time.
   if [[ -z "$gate_sha" ]] && ! gate_sha="$(merge_pr_head_sha "$pr")"; then
     merge_pr_refuse "$pr" 'could not read the PR head to pin the merge'
@@ -606,11 +638,16 @@ merge_pr_checks_and_merge() {
   # buckets distinguish those valid results from a command/API error.
   # A fresh push registers its checks seconds late: until then gh prints
   # "no checks reported" on stderr with empty stdout. Retry that case only.
-  local checks_err wait_max="${ZF_CHECKS_WAIT_SECS:-180}" waited=0
+  local checks_err wait_max="${ZF_CHECKS_WAIT_SECS:-180}" waited=0 checks_unreported=0
   checks_err="$(mktemp)"
   while :; do
     checks_json="$(gh pr checks "$pr" --json bucket,name 2>"$checks_err")" || :
-    [[ -z "$checks_json" ]] && grep -q 'no checks reported' "$checks_err" && (( waited < wait_max )) || break
+    if [[ -z "$checks_json" ]] && grep -q 'no checks reported' "$checks_err"; then
+      checks_unreported=1
+      (( waited < wait_max )) || break
+    else
+      break
+    fi
     sleep 10
     waited=$((waited + 10))
   done
@@ -618,6 +655,10 @@ merge_pr_checks_and_merge() {
   # GraphQL refuses `gh pr checks` under a shared-account rate limit: read the same buckets over REST.
   merge_pr_checks_valid "$checks_json" || checks_json="$(merge_pr_checks_rest "$pr" 2>/dev/null)" || checks_json=
   if ! merge_pr_checks_valid "$checks_json"; then
+    if (( checks_unreported )) && merge_pr_unreported_checks_pending "$gate_sha"; then
+      merge_pr_refuse "$pr" "pending checks: Actions run for $gate_sha has not reported check-runs" 'wait for PR CI to report checks on this head, then rerun tools/merge-pr.sh <pr>'
+      return 1
+    fi
     merge_pr_refuse "$pr" 'could not read PR checks as JSON'
     return 1
   fi
