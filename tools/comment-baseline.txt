@@ -412,7 +412,7 @@
 26	engine/mac-autopilot/scheduler.d/conflict-resolve.sh
 21	engine/mac-autopilot/scheduler.d/conflict-resolve.test.sh
 57	engine/mac-autopilot/scheduler.d/core.sh
-17	engine/mac-autopilot/scheduler.d/dead-park-exit.test.sh
+16	engine/mac-autopilot/scheduler.d/dead-park-exit.test.sh
 4	engine/mac-autopilot/scheduler.d/dead-park-salvage.sh
 7	engine/mac-autopilot/scheduler.d/dep-fresh-tick.test.sh
 11	engine/mac-autopilot/scheduler.d/dependencies-dead-root.sh
