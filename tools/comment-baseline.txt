@@ -551,7 +551,7 @@
 13	engine/matt-skills.sh
 2	engine/matt-skills.test.sh
 2	engine/merge-gate-checks-fail-closed.test.sh
-27	engine/merge-pr-helper.test.sh
+26	engine/merge-pr-helper.test.sh
 6	engine/merge-result-check.sh
 1	engine/model-policy-fast-forward.sh
 15	engine/model-policy-generic.test.sh
