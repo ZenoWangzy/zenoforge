@@ -1,6 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+land_preflight_only=0
+land_bootstrap_child_started=0
+land_snapshot=""
+for land_arg in "$@"; do
+  case "$land_arg" in --preflight-only) land_preflight_only=1 ;; esac
+done
+land_bootstrap_cleanup() {
+  local status=$? cleanup_status=0 verdict=refused
+  trap - EXIT
+  if [[ -n "$land_snapshot" ]]; then
+    rm -rf -- "$land_snapshot" || cleanup_status=$?
+  fi
+  if ((status == 0 && cleanup_status != 0)); then status=$cleanup_status; fi
+  if [[ "$land_preflight_only" == 1 && "$land_bootstrap_child_started" != 1 ]]; then
+    ((status == 0)) && verdict=passed
+    printf 'land-direct-main: preflight verdict=%s status=%s\n' "$verdict" "$status" >&2
+  fi
+  exit "$status"
+}
+trap land_bootstrap_cleanup EXIT
 land_entry="$(realpath -- "${1:-}")"
 shift
 land_args=("$@")
@@ -51,6 +71,7 @@ if [[ "$land_engine_entry" == 1 ]]; then
 else
   land_code_root="$(git -C "${land_entry%/*}" rev-parse --show-toplevel)"
   land_driver_dir="$land_code_root/engine" land_lint_dir="$repo_root/engine"
+  [[ -d "$land_lint_dir" ]] || land_lint_dir="$land_driver_dir"
   land_entry_rel="${land_entry#"$land_code_root"/}"
   [[ "$land_entry_rel" == engine/land-direct-main.sh ]] || {
     echo 'land-direct-main: startup entry is outside the canonical agent path' >&2
@@ -108,15 +129,6 @@ fi
 
 agent_home="${AGENT_HOME:-${ZF_HOME:-${HOME:?HOME is not set}/.zenoforge}}"
 export AGENT_HOME="$agent_home"
-
-land_snapshot=""
-land_bootstrap_cleanup() {
-  local status=$?
-  trap - EXIT
-  [[ -z "$land_snapshot" ]] || rm -rf -- "$land_snapshot"
-  exit "$status"
-}
-trap land_bootstrap_cleanup EXIT
 
 land_git_network() {
   local timeout_seconds="${ZF_LAND_GIT_TIMEOUT_SECONDS:-240}" status started_ms
@@ -230,8 +242,13 @@ elif ! (cd -- "$repo_root" && node scripts/branch-delivery-policy.mjs --check-di
   exit 2
 fi
 
-# Lesson recurrence lint runs against the rebased candidate before the canonical
-# main snapshot starts landing it, so its verdict is retained in this landing log.
+for land_lint_file in supervisor-hold-lesson-lint.mjs lesson-lints.mjs; do
+  if [[ ! -f "$land_lint_dir/$land_lint_file" ]]; then
+    printf 'land-direct-main: missing lesson lint file: %s\n' "$land_lint_dir/$land_lint_file" >&2
+    exit 1
+  fi
+done
+
 node "$land_lint_dir/supervisor-hold-lesson-lint.mjs" \
   --repo "$repo_root" --base "$land_main_base" --head HEAD
 
@@ -263,6 +280,7 @@ fi
 
 # The snapshot child is the lander; it fetches, rebases and pushes with the main ref as its only
 # serialisation point.
+land_bootstrap_child_started=1
 env \
   "_AGENT_WRITE_GUARD_SOURCE_ROOT=$land_guard_source_root" \
   "ZF_LAND_STATE_JSON_MERGE_DRIVER=$land_driver_dir/git-merge-state-json.sh" \

@@ -12,7 +12,6 @@ engine/hotfix/hf-start.test.sh
 engine/hotfix/hf-worker-stuck.test.sh
 engine/join-plan-package-trailer.test.sh
 engine/jq-regex-safety.test.sh
-engine/land-agent-home.test.sh
 engine/landed-incident-guards.test.sh
 engine/land-gate.test.sh
 engine/land-pipeline-suites-absent.test.sh
