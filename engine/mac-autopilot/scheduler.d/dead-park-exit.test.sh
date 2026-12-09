@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Row 131: dead parks recut once per 24h; compatibility budget parks with open PRs get one repair pass; other parks stay.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 
