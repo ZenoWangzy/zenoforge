@@ -51,7 +51,7 @@
 3	engine/ci-toolchain-preflight.mjs
 2	engine/ci-toolchain-preflight.test.mjs
 32	engine/ci/pr-required-aggregate.mjs
-2	engine/closed-state-reconcile.test.sh
+1	engine/closed-state-reconcile.test.sh
 8	engine/closing-keyword-gate.sh
 5	engine/closing-keywords.sh
 5	engine/codex-missing-env.test.sh
