@@ -178,7 +178,7 @@
 28	engine/jq-arg-safety.test.sh
 2	engine/land-admit.sh
 2	engine/land-agent-home.test.sh
-22	engine/land-direct-main-bootstrap.sh
+20	engine/land-direct-main-bootstrap.sh
 79	engine/land-direct-main.sh
 3	engine/land-gate.test.sh
 1	engine/land-pipeline-suites-absent.test.sh
