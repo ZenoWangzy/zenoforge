@@ -152,6 +152,11 @@ jobs:
             printf 'full_suite=false\n' >> "$GITHUB_OUTPUT"
           fi
           printf 'update_branch_reuse=false\n' >> "$GITHUB_OUTPUT"
+      - if: steps.select.outputs.update_branch_reuse == 'true'
+        name: Confirm update-branch reuse marker
+        env:
+          UPDATE_BRANCH_REUSE: ${{ steps.select.outputs.update_branch_reuse }}
+        run: test "$UPDATE_BRANCH_REUSE" = true
       - if: always()
         uses: actions/upload-artifact@v4
         with:

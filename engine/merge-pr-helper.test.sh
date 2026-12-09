@@ -346,7 +346,9 @@ PR_REST_RUNS='{"check_runs":[]}'
 PR_GRAPHQL_DOWN=1
 PR_REST_RUNS="$(jq -cn '{check_runs: ([range(0;8) | {name: "suites (\(.))", html_url:("https://example.invalid/actions/runs/1234/job/\(1000 + .)"), check_suite: {id: (100 + .)}, status: "completed", conclusion: "success", started_at: "2026-11-12T10:00:00Z"}] + [{name: "cli", check_suite: {id: 99}, status: "completed", conclusion: "success", started_at: "2026-11-12T10:00:00Z"}])}')"
 PR_REST_ACTIONS="$(jq -cn '{workflow_runs: ([range(0;8) | {check_suite_id: (100 + .), name: "engine-tests"}] + [{check_suite_id: 99, name: "cli-tests"}])}')"
-count="$(merge_pr_ci_green_check_count 17 "$sha" true 2>"$fixture/ci-count-error")" || fail "REST rollup did not count the engine gate: $(cat "$fixture/ci-count-error")"
+if ! count="$(merge_pr_ci_green_check_count 17 "$sha" true 2>"$fixture/ci-count-error")"; then
+  fail "REST rollup did not count the engine gate (output: $count; stderr: $(cat "$fixture/ci-count-error"))"
+fi
 [[ "$count" == 9 ]] || fail "REST engine gate counted $count checks, want 9"
 PR_REST_RUNS="$(jq -c '.check_runs[3].conclusion = "failure"' <<<"$PR_REST_RUNS")"
 if merge_pr_ci_green_check_count 17 "$sha" true >/dev/null 2>&1; then fail 'a failed shard passed the REST engine gate'; fi
@@ -822,20 +824,41 @@ PR_REST_RUNS='{"check_runs":[]}'
 PR_ENGINE_RUN_DETAILS=''
 expect_receipt_refusal 'no engine-tests run at the head' 'pending checks: engine-tests run not started'
 PR_FILES='["engine/update-branch-reuse.mjs"]'
-PR_ENGINE_RUNS='{"workflow_runs":[]}'
-PR_CI_ROLLUP='[{"__typename":"CheckRun","name":"cla","workflowName":"CLA","status":"COMPLETED","conclusion":"SUCCESS"}]'
+PR_ENGINE_RUNS="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"completed",conclusion:"success"}]}')"
+PR_ENGINE_JOBS="$(jq -cn --arg sha "$PR_HEAD" '{total_count:4,jobs:[{id:999,run_id:1234,head_sha:$sha,run_attempt:1,name:"select",status:"completed",conclusion:"success",steps:[{name:"Set up job",status:"completed",conclusion:"success"},{name:"Run actions/checkout@v4",status:"completed",conclusion:"success"},{name:"Run actions/setup-node@v4",status:"completed",conclusion:"success"},{name:"Check ADR number collisions",status:"completed",conclusion:"success"},{name:"Run full_suite=false",status:"completed",conclusion:"success"},{name:"Confirm update-branch reuse marker",status:"completed",conclusion:"success"},{name:"Run actions/upload-artifact@v4",status:"completed",conclusion:"success"},{name:"Post Run actions/setup-node@v4",status:"completed",conclusion:"success"},{name:"Post Run actions/checkout@v4",status:"completed",conclusion:"success"},{name:"Complete job",status:"completed",conclusion:"success"}]},{id:1000,run_id:1234,head_sha:$sha,run_attempt:1,name:"suites",status:"completed",conclusion:"skipped",steps:[]},{id:1001,run_id:1234,head_sha:$sha,run_attempt:1,name:"tighten-ratchet-baselines",status:"completed",conclusion:"skipped",steps:[]},{id:1002,run_id:1234,head_sha:$sha,run_attempt:1,name:"tighten-ratchet-baselines",status:"completed",conclusion:"skipped",steps:[]}]}')"
+PR_CI_ROLLUP='[{"__typename":"CheckRun","name":"cla","workflowName":"CLA","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"select","workflowName":"engine-tests","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"suites","workflowName":"engine-tests","status":"COMPLETED","conclusion":"SKIPPED"},{"__typename":"CheckRun","name":"tighten-ratchet-baselines","workflowName":"engine-tests","status":"COMPLETED","conclusion":"SKIPPED"},{"__typename":"CheckRun","name":"tighten-ratchet-baselines","workflowName":"engine-tests","status":"COMPLETED","conclusion":"SKIPPED"}]'
 merge_pr_update_branch_reuse() {
   [[ ${PR_UPDATE_BRANCH_REUSE_RESULT:-} == success ]] || return 1
   printf '%s\n' '{"previousHead":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mainSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","prRunId":101,"mainRunId":202}'
 }
 PR_UPDATE_BRANCH_REUSE_RESULT=success
 merge_pr_test_receipt_ok 17 true "$PR_HEAD" >"$fixture/check-output" 2>&1 \
-  || fail "pure update-branch head did not reuse prior green suites without a head run: $(cat "$fixture/check-output")"
+  || fail "pure update-branch head did not reuse prior green suites without a full suite: $(cat "$fixture/check-output")"
 [[ "$(cat "$fixture/check-output")" == *'receipt: update-branch reused PR aaaaaaaaaaaa and main bbbbbbbbbbbb'* ]] \
   || fail "update-branch reuse was not reported: $(cat "$fixture/check-output")"
+if ! count="$(merge_pr_ci_green_check_count 17 "$PR_HEAD" true 2>"$fixture/check-output")"; then
+  fail "strict receipt rejected the real-shape reuse run: $(cat "$fixture/check-output")"
+fi
+[[ "$count" == 5 ]] || fail "strict reuse receipt counted $count current checks, want 5"
+reuse_rollup=$PR_CI_ROLLUP
+PR_CI_ROLLUP="$(jq -c '. + [{__typename:"CheckRun",name:"suites (3)",workflowName:"engine-tests",status:"COMPLETED",conclusion:"SKIPPED"}]' <<<"$PR_CI_ROLLUP")"
+if merge_pr_ci_green_check_count 17 "$PR_HEAD" true >"$fixture/check-output" 2>&1; then
+  fail 'strict reuse receipt accepted an unrelated skipped suite'
+fi
+[[ "$(cat "$fixture/check-output")" == *'failed checks: suites (3)'* ]] \
+  || fail "strict reuse receipt did not reject an unrelated skipped suite: $(cat "$fixture/check-output")"
+PR_CI_ROLLUP=$reuse_rollup
+PR_ENGINE_JOBS="$(jq -c '(.jobs[0].steps | map(if .name == "Confirm update-branch reuse marker" then .conclusion="failure" | .status="completed" else . end)) as $steps | .jobs[0].steps=$steps' <<<"$PR_ENGINE_JOBS")"
+expect_receipt_refusal 'reuse run without a successful marker' 'could not read engine-tests suite selection'
+PR_ENGINE_JOBS="$(jq -c '(.jobs[0].steps | map(if .name == "Confirm update-branch reuse marker" then .conclusion="success" else . end)) as $steps | .jobs[0].steps=$steps' <<<"$PR_ENGINE_JOBS")"
 PR_FILES='["engine/update-branch-reuse.mjs","engine/extra.txt"]'
 PR_UPDATE_BRANCH_REUSE_RESULT=none
 expect_receipt_refusal 'extra file change without CI' 'pending checks: engine-tests run not started'
+if merge_pr_ci_green_check_count 17 "$PR_HEAD" true >"$fixture/check-output" 2>&1; then
+  fail 'strict receipt accepted an update-branch head with an extra file change'
+fi
+[[ "$(cat "$fixture/check-output")" == *'pending checks: engine-tests run not started'* ]] \
+  || fail "strict receipt did not require CI for the extra file change: $(cat "$fixture/check-output")"
 PR_FILES='["tools/pin-fail-triage.sh"]'
 unset PR_ENGINE_RUNS
 pending_run="$(jq -cn --arg sha "$PR_HEAD" '{workflow_runs:[{id:1234,head_sha:$sha,event:"pull_request",path:".github/workflows/engine-tests.yml",pull_requests:[{number:17}],status:"in_progress"}]}')"
