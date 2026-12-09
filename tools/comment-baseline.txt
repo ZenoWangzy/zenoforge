@@ -194,7 +194,7 @@
 11	engine/lesson-guard-schema.mjs
 17	engine/lesson-lints.mjs
 3	engine/lesson-recurrence-ranking.mjs
-42	engine/lib-conclude.test.sh
+41	engine/lib-conclude.test.sh
 10	engine/lib-gitnexus.test.sh
 11	engine/lib-migration-gate.sh
 1	engine/lib-migration-gate.test.sh
@@ -287,7 +287,6 @@
 22	engine/mac-autopilot/dep-dead-sweep.test.sh
 3	engine/mac-autopilot/dep-release-review-prompt.test.sh
 66	engine/mac-autopilot/dependencies-onepass.test.sh
-1	engine/mac-autopilot/dispatch-dirty-gate.test.sh
 3	engine/mac-autopilot/dispatch-queue-footprint-first.test.sh
 25	engine/mac-autopilot/engine-canary.sh
 8	engine/mac-autopilot/engine-canary.test.sh
