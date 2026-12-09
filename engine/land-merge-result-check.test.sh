@@ -34,7 +34,8 @@ export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EM
 command git init -q -b main "$repo"
 command git -C "$repo" config user.name "$GIT_AUTHOR_NAME"
 command git -C "$repo" config user.email "$GIT_AUTHOR_EMAIL"
-mkdir -p "$repo/scripts" "$repo/engine/prompts"
+mkdir -p "$repo/scripts" "$repo/engine/prompts" "$repo/tools"
+cp "$repo_root/tools/source-comments.mjs" "$repo/tools/"
 printf 'budget-fixture.md\t4\n' > "$repo/engine/prompts/byte-budgets.tsv"
 printf 'okay' > "$repo/engine/prompts/budget-fixture.md"
 cat > "$repo/scripts/branch-delivery-preflight.mjs" <<'JS'
@@ -49,13 +50,14 @@ console.log(`Preflight stage started: ticket=${process.env.ZF_LAND_QUEUE_TICKET}
 const flow = process.env.FIXTURE_PREFLIGHT_FLOW ?? 'development-system-direct-main';
 console.log(`Push preflight passed: fixture (${flow}).`);
 JS
-command git -C "$repo" add scripts/branch-delivery-preflight.mjs engine/prompts
+command git -C "$repo" add scripts/branch-delivery-preflight.mjs engine/prompts tools/source-comments.mjs
 command git -C "$repo" commit -qm 'fixture base'
 mkdir -p "$repo/docs" "$repo/packages/example/tests" "$repo/.zenoforge/mac-autopilot" "$repo/.agents" \
   "$repo/lessons/full" "$repo/lessons/pending"
 printf 'Original recommendations\n' > "$repo/docs/operating-recommendations.md"
 printf '{"value":"original"}\n' > "$repo/docs/config.template.json"
 printf "readFileSync('docs/operating-recommendations.md');\n" > "$repo/packages/example/recommendations.test.mjs"
+printf '// docs/operating-recommendations.md\n' > "$repo/packages/example/comment-only.test.mjs"
 printf "readFileSync('operating-recommendations.md');\n" > "$repo/packages/example/tests/contracts.mjs"
 printf "readFileSync('scripts/agent/mac-autopilot/config.template.json');\n" > "$repo/packages/example/tests/other-config.mjs"
 printf '{"engine":"base"}\n' > "$repo/.zenoforge/build.json"
@@ -117,6 +119,7 @@ run_lander() {
     cd "$repo"
     env "${ticket_env[@]}" \
       PATH="$fixture/bin:$PATH" \
+      NODE_PATH="$repo_root/node_modules${NODE_PATH:+:$NODE_PATH}" \
       FIXTURE_REPO="$repo" FIXTURE_REMOTE="$remote" FIXTURE_REAL_NODE="$real_node" \
       AGENT_HOME="$fixture/agent" ZF_AGENT_NAME=direct-main ZF_AGENT_ISSUES='' \
       ZF_ENGINE_DIR="$runtime/engine" ZF_EXECUTION_MODULE_DIR="$runtime/engine" \
@@ -131,6 +134,7 @@ run_skip_ci_policy() {
     cd "$repo"
     land_script_dir="$runtime/engine"
     export ZF_PACK_REL=engine
+    export NODE_PATH="$repo_root/node_modules${NODE_PATH:+:$NODE_PATH}"
     source "$runtime/engine/land-direct-main-policy.sh"
     refuse_skip_ci_test_references "$main..HEAD"
   )
@@ -208,6 +212,18 @@ if grep -Fq 'packages/example/tests/contracts.mjs' "$fixture/referenced-doc.log"
 fi
 grep -Fq 'land without [skip ci] (PR or CI-running commit) instead' "$fixture/referenced-doc.log" \
   || { cat "$fixture/referenced-doc.log" >&2; fail 'referenced-doc refusal omitted the corrective action'; }
+
+command git -C "$repo" checkout -q -B agent/issue-8812-comment-only "$main"
+command git -C "$repo" rm -q packages/example/recommendations.test.mjs
+printf 'Updated recommendations with an inline sample\n' > "$repo/docs/operating-recommendations.md"
+command git -C "$repo" add docs/operating-recommendations.md
+command git -C "$repo" commit -qm '[skip ci] docs: update comment-only recommendations'
+if ! run_lander > "$fixture/comment-only-doc.log" 2>&1; then
+  cat "$fixture/comment-only-doc.log" >&2
+  fail 'land-direct-main refused a [skip ci] doc change named only in a test comment'
+fi
+grep -Fq 'preflight-only passed' "$fixture/comment-only-doc.log" \
+  || { cat "$fixture/comment-only-doc.log" >&2; fail 'comment-only doc reference did not pass preflight'; }
 
 command git -C "$repo" checkout -q -B agent/issue-2017-model "$main"
 jq '.switches["roadmap-order"] |= not' "$repo/.zenoforge/model-policy.default.json" > "$fixture/model-policy-updated.json"

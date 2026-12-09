@@ -323,7 +323,6 @@ blocked_unit="$(jq -cn --argjson sha "$SHA1" '{id:"pr-617",pr:617,stage:"blocked
 [[ "$(supervisor_return_stage "$blocked_unit")" == review-pending ]] || fail "cap return after review-block must be review-pending"
 [[ "$(supervisor_return_stage "$(jq -c '.history=[{stage:"review-request-changes"}]' <<<"$blocked_unit")")" == repair-pending ]] || fail "cap return after a real NOT_READY stays repair-pending"
 
-# row 440 (PR 6654, 2026-11-14): a review that never gave a VERDICT line is a review failure. The requeue goes back to review, never to a repair resumed in the implementer's session.
 mkdir -p "$AGENT_HOME/state"; jq -n '{state:"needs-advisor",recut_children:[],recut_comment_scanned:true}' > "$AGENT_HOME/state/654.json"
 units "$(jq -cn '{units:[{id:"pr-654",issue:654,pr:654,lane:"pr",branch:"agent/issue-654",stage:"supervisor-review",repair_hint:"stale repair hint",
   history:[{stage:"review-request-changes",result:"F1",at:"2026-11-14T08:00:00Z"},{stage:"verdict-missing",result:"review-654-r.md",at:"2026-11-14T08:50:00Z"},
@@ -345,9 +344,6 @@ REASON: 真实评审发现待修
 GUIDANCE: 按 F1 修复后重推'
 [[ "$(field pr-655 .stage)" == repair-pending && "$(field pr-655 .repair_hint)" == *'按 F1 修复'* ]] || fail "real review findings must still go to repair, got $(field pr-655 .stage)"
 
-# Queue row 917: a report with no single VERDICT line is the reviewer's failure — the code was never judged, so the
-# return stage is another review: from supervisor-review, and again after an earlier ruling had moved the unit on
-# while the PR head stood still. The escalation spends the verdict-missing re-ask, so the ruling restarts that budget.
 vm_unit="$(jq -cn --argjson sha "$SHA1" '{id:"pr-7160",pr:7160,lane:"pr",branch:"agent/issue-7160",stage:"supervisor-review",reviewed_sha:$sha,reviewed_pr_head:$sha,
   history:[{stage:"pr-opened",result:"PR#7160",at:"2026-11-21T17:20:00Z"},{stage:"verdict-missing",result:"review-7160-1.md",at:"2026-11-21T17:26:00Z"},
            {stage:"supervisor-escalated",result:"review report review-7160-2.md has no single VERDICT line (twice)",at:"2026-11-21T18:22:00Z"}]}')"
@@ -952,7 +948,6 @@ SUPERVISOR_ARBITER=true SUPERVISOR_ARBITER_MAX=99 SUPERVISOR_ARBITER_UNIT_CAP=4 
 [[ "$(cap_default_history pr-633 supervisor-cap-default)" == 1 ]] || fail "the default decision must run once per unit"
 ! jq -e 'any(.workers[]; .unit=="pr-633")' "$WORKERS" >/dev/null || fail "a handled capped unit must never dispatch again"
 
-# Row 150 (issue-4879): after its default, a capped unit that re-enters supervisor-review closes with a durable hold.
 cap_hold_stub="$fixture/cap-hold-stub"; cap_hold_calls="$fixture/cap-hold-calls"; mkdir -p "$cap_hold_stub/prompts"; : > "$cap_hold_calls"
 printf '#!/usr/bin/env bash\nprintf "hold %%s\\n" "$*" >> %q\n' "$cap_hold_calls" > "$cap_hold_stub/hold.sh"
 cp "$script_dir/../task-state.mjs" "$cap_hold_stub/task-state.mjs"
@@ -1205,8 +1200,6 @@ eval "$saved_cite_gh"
 grep -Fxq 'gh api repos/ZenoWangzy/zenoforge/issues/9410' "$GH_CALLS" \
   || fail "the continuation case must exercise the REST issue read rc 1"
 
-# Queue row 917, round 2: the ruling entry itself, not only supervisor_return_stage, must send a no-verdict escalation
-# back to review. The arbiter's requeue at 18:43Z sent issue-7156/issue-7160 to implement-pending through this gate.
 printf '%s\n' '{"state":"ready-for-agent"}' > "$issue_states/9411.json"
 units "$(jq -cn --argjson sha "$SHA1" '{units:[{id:"arbiter-vm-reroute",issue:9411,pr:99411,lane:"pr",branch:"agent/issue-9411",stage:"implement-pending",task:"original task",reviewed_sha:$sha,reviewed_pr_head:$sha,
   history:[{stage:"pr-opened",result:"PR#99411",at:"2026-11-21T17:20:00Z"},{stage:"verdict-missing",result:"review-99411-1.md",at:"2026-11-21T17:26:00Z"},

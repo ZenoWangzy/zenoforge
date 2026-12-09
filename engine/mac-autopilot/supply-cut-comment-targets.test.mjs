@@ -6,15 +6,30 @@ import test from 'node:test';
 import {ratchetComments} from '../../tools/source-comments.mjs';
 import {filterCommentRemovalTickets} from './supply-cut-comment-targets.mjs';
 
-test('supply cut skips only comment proposals whose named lines are excluded by the scanner', (t) => {
+test('supply cut excludes heredoc targets while preserving real comment proposals', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'supply-cut-comments-'));
   t.after(() => rmSync(root, {recursive: true, force: true}));
   mkdirSync(join(root, 'engine'), {recursive: true});
   const target = '# Incident 2026-11-09: fixture history';
   const tsTarget = 'Incident 2026-11-09: fixture history';
+  const fixtureTarget = "# 2026-09-16: state_merge's own $filter had to stop going through argv";
+  const stubScriptTarget = '# A stable URL without a moving created bound can replay an old failure.';
+  const adjacentTarget = '# real source comment beside the fixture';
+  const cleanFixtureSource = [
+    ...Array.from({length: 257}, () => ''),
+    "cat > \"$CLEAN_FIXTURE\" <<'EOF'",
+    '',
+    fixtureTarget,
+    'EOF',
+    adjacentTarget,
+    "printf '%s\\n' done",
+    '',
+  ].join('\n');
   const heredocSource = `cat <<'NOTE'\n${target}\nNOTE\nprintf '%s\\n' done\n`;
   const commentSource = `${target}\nprintf '%s\\n' done\n`;
   const mixedSource = `cat <<'NOTE'\n${target}\nNOTE\n${target}\nprintf '%s\\n' done\n`;
+  const rangeSource = `cat <<'NOTE'\n${target}\n${target}\nNOTE\n${target}\nprintf '%s\\n' done\n`;
+  const stubScriptSource = `cat > "$TEST_DIR/bin/gh" <<'EOF'\n#!/usr/bin/env bash\n${stubScriptTarget}\nEOF\n`;
   const directiveSource = '# shellcheck disable=SC2086\nprintf "$value"\n';
   const ambiguousSource = `const first = 'one target'; /* two target */\nconst second = 'two target'; /* one target */\n`;
   const multilineCommentSource = `/*\n * ${tsTarget}\n */\nconst done = true;\n`;
@@ -22,6 +37,9 @@ test('supply cut skips only comment proposals whose named lines are excluded by 
   writeFileSync(join(root, 'engine', 'heredoc.sh'), heredocSource);
   writeFileSync(join(root, 'engine', 'comment.sh'), commentSource);
   writeFileSync(join(root, 'engine', 'mixed.sh'), mixedSource);
+  writeFileSync(join(root, 'engine', 'ranges.sh'), rangeSource);
+  writeFileSync(join(root, 'engine', 'main-release-ready-cache.test.sh'), stubScriptSource);
+  writeFileSync(join(root, 'engine', 'jq-arg-safety.test.sh'), cleanFixtureSource);
   writeFileSync(join(root, 'engine', 'directive.sh'), directiveSource);
   writeFileSync(join(root, 'engine', 'ambiguous.mjs'), ambiguousSource);
   writeFileSync(join(root, 'engine', 'multiline.mjs'), multilineCommentSource);
@@ -37,6 +55,45 @@ test('supply cut skips only comment proposals whose named lines are excluded by 
     title,
     body: `## Why\nRemove one source comment from the fixture.\n\n## Comment targets\n- \`${file}:${line}\`\n\n## Acceptance criteria\n- [ ] The named target line is absent.\n  Judge: ${judge}\n- [ ] The diff is comment-only.\n  Judge: node tools/comment-ratchet.mjs --proof origin/main`,
   });
+  const heredocFixtureProposal = proposal(
+    'Remove the quoted fixture note from the comment target list',
+    'engine/jq-arg-safety.test.sh',
+    260,
+    "! rg -Fq \"# 2026-09-16: state_merge's own $filter had to stop going through argv\" engine/jq-arg-safety.test.sh",
+  );
+  heredocFixtureProposal.body = heredocFixtureProposal.body.replace('## Comment targets', '## Comment target');
+  heredocFixtureProposal.body = heredocFixtureProposal.body.replace(
+    '- `engine/jq-arg-safety.test.sh:260`',
+    "- `engine/jq-arg-safety.test.sh:260` — `state_merge's own $filter had to stop going through argv`",
+  );
+  const adjacentFixtureProposal = proposal(
+    'Remove the adjacent fixture source comment',
+    'engine/jq-arg-safety.test.sh',
+    262,
+    "! rg -Fq '# real source comment beside the fixture' engine/jq-arg-safety.test.sh",
+  );
+  adjacentFixtureProposal.body = adjacentFixtureProposal.body.replace('## Comment targets', '## Comment target');
+  const mixedTargetsProposal = proposal('Keep the real target beside heredoc data', 'engine/mixed.sh', 2);
+  mixedTargetsProposal.body = mixedTargetsProposal.body.replace(
+    '- `engine/mixed.sh:2`',
+    '- `engine/mixed.sh:2`\nThe fixture body is test data.\n- `engine/mixed.sh:4`',
+  );
+  const unresolvedTargetsProposal = proposal('Keep unresolved targets beside heredoc data', 'engine/mixed.sh', 2);
+  unresolvedTargetsProposal.body = unresolvedTargetsProposal.body.replace(
+    '- `engine/mixed.sh:2`',
+    '- `engine/mixed.sh:2`\n- `a.sh:5` and `b.sh:4`',
+  );
+  const rangeTargetsProposal = proposal('Keep real targets from an unquoted range list', 'engine/ranges.sh', 2);
+  rangeTargetsProposal.body = rangeTargetsProposal.body.replace(
+    '- `engine/ranges.sh:2`',
+    '- engine/ranges.sh:2-3 and :5 — queue row fixture comments',
+  );
+  const stubScriptHeredocProposal = proposal(
+    'Filter the main release cache stub heredoc target',
+    'engine/main-release-ready-cache.test.sh',
+    3,
+    `! rg -Fq '${stubScriptTarget}' engine/main-release-ready-cache.test.sh`,
+  );
   const regexProposal = proposal('Keep an unparsed rg proposal', 'engine/comment.sh', 1);
   regexProposal.body = regexProposal.body.replace('rg -Fq', 'rg -q');
   const compoundProposal = proposal('Keep a compound Judge', 'engine/comment.sh', 1);
@@ -103,6 +160,12 @@ test('supply cut skips only comment proposals whose named lines are excluded by 
     `! rg -Fq 'if then' engine/unparseable.sh`,
   );
   const tickets = filterCommentRemovalTickets(root, [
+    heredocFixtureProposal,
+    adjacentFixtureProposal,
+    mixedTargetsProposal,
+    unresolvedTargetsProposal,
+    rangeTargetsProposal,
+    stubScriptHeredocProposal,
     proposal('Drop the heredoc-only target', 'engine/heredoc.sh', 2),
     proposal('Keep the real shell comment target', 'engine/comment.sh', 1),
     proposal('Drop only the heredoc copy in a mixed file', 'engine/mixed.sh', 2),
@@ -128,6 +191,10 @@ test('supply cut skips only comment proposals whose named lines are excluded by 
     unparseableProposal,
   ]);
   assert.deepEqual(tickets.map(({title}) => title), [
+    'Remove the adjacent fixture source comment',
+    'Keep the real target beside heredoc data',
+    'Keep unresolved targets beside heredoc data',
+    'Keep real targets from an unquoted range list',
     'Keep the real shell comment target',
     'Keep only the comment copy in a mixed file',
     'Keep an unreadable target',
@@ -146,4 +213,13 @@ test('supply cut skips only comment proposals whose named lines are excluded by 
     'Keep an unreadable target',
     'Keep an unparseable target',
   ]);
+
+  const mixedTargets = tickets.find(({title}) => title === 'Keep the real target beside heredoc data');
+  assert.match(mixedTargets.body, /- `engine\/mixed\.sh:4`/);
+  assert.doesNotMatch(mixedTargets.body, /engine\/mixed\.sh:2/);
+  const unresolvedTargets = tickets.find(({title}) => title === unresolvedTargetsProposal.title);
+  assert.equal(unresolvedTargets.body, unresolvedTargetsProposal.body);
+  const rangeTargets = tickets.find(({title}) => title === 'Keep real targets from an unquoted range list');
+  assert.match(rangeTargets.body, /- engine\/ranges\.sh:5 — queue row fixture comments/);
+  assert.doesNotMatch(rangeTargets.body, /engine\/ranges\.sh:2-3/);
 });

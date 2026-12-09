@@ -138,9 +138,46 @@ skip_ci_test_reference_exemption() {
 }
 
 test_file_references_path() {
-  local commit="$1" changed_file="$2"
-  git grep -z -I -l -F -e "$changed_file" "$commit" -- \
-    ':(glob)**/*.test.*' ':(glob)**/tests/**'
+  local commit="$1" changed_file="$2" grep_status test_entry test_file source stripped repo_root helper_path candidates_file
+  local -a candidates=()
+  repo_root="$(git rev-parse --show-toplevel)" || return 2
+  helper_path="$repo_root/tools/source-comments.mjs"
+  candidates_file="$(mktemp "${TMPDIR:-/tmp}/zf-land-skip-ci-candidates.XXXXXX")" || return 2
+  if git grep -z -I -l -F -e "$changed_file" "$commit" -- \
+    ':(glob)**/*.test.*' ':(glob)**/tests/**' > "$candidates_file"; then
+    mapfile -d '' -t candidates < "$candidates_file"
+  else
+    grep_status=$?
+    rm -f -- "$candidates_file"
+    return "$grep_status"
+  fi
+  rm -f -- "$candidates_file"
+  for test_entry in "${candidates[@]}"; do
+    test_file="${test_entry#${commit}:}"
+    source="$(git show "$commit:$test_file")" || return 2
+    if ! stripped="$(printf '%s' "$source" | \
+      ZF_SOURCE_COMMENT_HELPER="$helper_path" ZF_SOURCE_COMMENT_PATH="$test_file" \
+        node --input-type=module -e '
+          import { pathToFileURL } from "node:url";
+          let source = "";
+          for await (const chunk of process.stdin) source += chunk;
+          const helper = await import(pathToFileURL(process.env.ZF_SOURCE_COMMENT_HELPER));
+          const testPath = process.env.ZF_SOURCE_COMMENT_PATH;
+          const kind = helper.sourceCommentKind(testPath);
+          if (!kind) throw new Error(`unsupported test file source kind: ${testPath}`);
+          const stripped = helper.stripSourceComments(kind, source, testPath);
+          if (typeof stripped !== "string") throw new Error(`could not strip comments from ${testPath}`);
+          process.stdout.write(stripped);
+        ')"; then
+      printf 'land-direct-main: could not strip source comments from test file=%s\n' "$test_file" >&2
+      return 2
+    fi
+    if grep -F -q -e "$changed_file" <<< "$stripped"; then
+      printf '%s\0' "$test_entry"
+      return 0
+    fi
+  done
+  return 1
 }
 
 refuse_skip_ci_test_references() {
