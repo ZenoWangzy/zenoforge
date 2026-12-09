@@ -13,7 +13,6 @@ explicit_zf_home="$fixture_root/explicit-zf-home"
 fake_live="$fixture_root/fake-live"
 deploy_repo="$fixture_root/deploy-repo"
 deploy_engine="$fixture_root/deploy-engine"
-trap 'rm -rf -- "$fixture_root" "$test_env_root"' EXIT
 
 fail() {
   printf 'land-agent-home.test.sh: %s\n' "$*" >&2
