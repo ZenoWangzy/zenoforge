@@ -50,6 +50,7 @@ export HOME="$test_env_root/home"
 export AGENT_HOME="$test_env_root/agent"
 export ZF_AGENT_TEST_MODE=1 ZF_AGENT_TEST_ROOT="$test_env_root"
 export ZF_CI_RUNNER_PREFIX=cihost-ci ZF_CI_SUITES_LANE=fixture-suites
+export LUNA_ADMIT_PACE_S=0
 # Fixtures name this placeholder repository; the engine reads the target repository from ZF_REPO.
 export ZF_REPO="${ZF_REPO:-example-maintainer/example-repo}"
 test_env_bin="$test_env_root/bin"
