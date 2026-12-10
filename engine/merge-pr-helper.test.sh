@@ -599,6 +599,7 @@ cp "$MODEL_POLICY_TEST_REPO/engine/test-exit-trap-check.sh" "$trap_repo/engine/"
 cp "$MODEL_POLICY_TEST_REPO/engine/test-bootstrap-check.sh" "$trap_repo/engine/"
 cp "$MODEL_POLICY_TEST_REPO/tools/comment-ratchet.mjs" "$trap_repo/tools/"
 cp "$MODEL_POLICY_TEST_REPO/tools/source-comments.mjs" "$trap_repo/tools/"
+cp "$MODEL_POLICY_TEST_REPO/engine/source-comments.mjs" "$trap_repo/engine/"
 {
   printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail'
   printf '%s\n' 'source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"'

@@ -17,6 +17,7 @@ mkdir -p "$repo/tools" "$repo/engine"
 [[ ! -d "$MODEL_POLICY_TEST_REPO/node_modules" ]] || ln -s "$MODEL_POLICY_TEST_REPO/node_modules" "$repo/node_modules"
 cp "$MODEL_POLICY_TEST_REPO/tools/comment-ratchet.mjs" "$repo/tools/"
 cp "$MODEL_POLICY_TEST_REPO/tools/source-comments.mjs" "$repo/tools/"
+cp "$MODEL_POLICY_TEST_REPO/engine/source-comments.mjs" "$repo/engine/"
 git init -q -b main "$repo"
 git -C "$repo" config user.name test
 git -C "$repo" config user.email test@example.com

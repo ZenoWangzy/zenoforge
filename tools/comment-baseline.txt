@@ -51,7 +51,7 @@
 3	engine/ci-toolchain-preflight.mjs
 2	engine/ci-toolchain-preflight.test.mjs
 32	engine/ci/pr-required-aggregate.mjs
-2	engine/closed-state-reconcile.test.sh
+1	engine/closed-state-reconcile.test.sh
 8	engine/closing-keyword-gate.sh
 5	engine/closing-keywords.sh
 5	engine/codex-missing-env.test.sh
@@ -477,7 +477,7 @@
 53	engine/mac-autopilot/scheduler.d/reports.sh
 7	engine/mac-autopilot/scheduler.d/review-fixes.sh
 62	engine/mac-autopilot/scheduler.d/review-rules.sh
-65	engine/mac-autopilot/scheduler.d/self-check.sh
+64	engine/mac-autopilot/scheduler.d/self-check.sh
 93	engine/mac-autopilot/scheduler.d/size-admission.sh
 11	engine/mac-autopilot/scheduler.d/size-recut-cap.test.sh
 13	engine/mac-autopilot/scheduler.d/size-recuts.sh
