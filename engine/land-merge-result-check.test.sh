@@ -36,6 +36,7 @@ command git -C "$repo" config user.name "$GIT_AUTHOR_NAME"
 command git -C "$repo" config user.email "$GIT_AUTHOR_EMAIL"
 mkdir -p "$repo/scripts" "$repo/engine/prompts" "$repo/tools"
 cp "$repo_root/tools/source-comments.mjs" "$repo/tools/"
+cp "$repo_root/engine/source-comments.mjs" "$repo/engine/"
 printf 'budget-fixture.md\t4\n' > "$repo/engine/prompts/byte-budgets.tsv"
 printf 'okay' > "$repo/engine/prompts/budget-fixture.md"
 cat > "$repo/scripts/branch-delivery-preflight.mjs" <<'JS'
@@ -51,7 +52,7 @@ const flow = process.env.FIXTURE_PREFLIGHT_FLOW ?? 'development-system-direct-ma
 const lane = process.env.FIXTURE_PREFLIGHT_LANE ?? (flow.endsWith('-direct-main') ? 'direct-main' : 'pr');
 console.log(`Push preflight passed: fixture (${flow}). lane=${lane}`);
 JS
-command git -C "$repo" add scripts/branch-delivery-preflight.mjs engine/prompts tools/source-comments.mjs
+command git -C "$repo" add scripts/branch-delivery-preflight.mjs engine/prompts engine/source-comments.mjs tools/source-comments.mjs
 command git -C "$repo" commit -qm 'fixture base'
 mkdir -p "$repo/docs" "$repo/packages/example/tests" "$repo/.zenoforge/mac-autopilot" "$repo/.agents" \
   "$repo/lessons/full" "$repo/lessons/pending"

@@ -421,6 +421,7 @@ export const CROSS_SCRIPT_TESTS = Object.freeze([
   'engine/closed-pr-ci.test.mjs',
   'engine/jq-arg-safety.test.sh', 'engine/notify.test.sh',
   'engine/queue-order.test.sh',
+  'engine/self-contained-imports.test.mjs',
   'engine/target-main-write.test.mjs',
 ].map(packPath));
 

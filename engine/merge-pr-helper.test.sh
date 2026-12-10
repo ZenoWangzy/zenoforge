@@ -43,6 +43,7 @@ repo="$fixture/repo"
 file_calls="$fixture/file-api-calls"
 check_calls="$fixture/check-runs-api-calls"
 workflow_run_calls="$fixture/workflow-run-api-calls"
+engine_repo_identity=example-owner/engine-fixture
 suite_calls="$fixture/check-suites-api-calls"
 mkdir -p "$repo" "$fixture"
 git init -q -b main "$repo"
@@ -598,6 +599,7 @@ cp "$MODEL_POLICY_TEST_REPO/engine/test-exit-trap-check.sh" "$trap_repo/engine/"
 cp "$MODEL_POLICY_TEST_REPO/engine/test-bootstrap-check.sh" "$trap_repo/engine/"
 cp "$MODEL_POLICY_TEST_REPO/tools/comment-ratchet.mjs" "$trap_repo/tools/"
 cp "$MODEL_POLICY_TEST_REPO/tools/source-comments.mjs" "$trap_repo/tools/"
+cp "$MODEL_POLICY_TEST_REPO/engine/source-comments.mjs" "$trap_repo/engine/"
 {
   printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail'
   printf '%s\n' 'source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"'
@@ -667,7 +669,8 @@ PR_HEAD="$rsha"
 PR_CI_HEAD="$rsha"
 rm -rf "$receipt_dir"
 PR_CI_ROLLUP="$(ci_rollup)"
-PR_REPO_NAME=ZenoWangzy/zenoforge
+ZF_ENGINE_REPO="$engine_repo_identity"
+PR_REPO_NAME="$engine_repo_identity"
 PR_FILES='["tools/merge-pr.sh"]'
 PR_CHECKS='[{"name":"suites (0)","bucket":"pending"}]'
 merge_pr_checks_and_merge 17 >"$fixture/check-output" 2>&1 \
@@ -724,7 +727,8 @@ rm -f "$receipt_dir/$rsha"
 merge_pr_scheduler_prelude() { merge_pr_with_tree "$1" merge_pr_prelude_in; }
 merge_pr_static_scans() { return 0; }
 merge_pr_review_family() { return 0; }
-PR_REPO_NAME=ZenoWangzy/zenoforge
+ZF_ENGINE_REPO="$engine_repo_identity"
+PR_REPO_NAME="$engine_repo_identity"
 PR_BODY=$'## prior-art\nno external prior art: test fixture\n'
 PR_CHECKS='[]'
 PR_FILES='["tools/quick-land.sh"]'

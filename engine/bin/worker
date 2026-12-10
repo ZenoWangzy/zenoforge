@@ -36,8 +36,11 @@ else
   ZF_FACTORY_CONFIGURED=0
 fi
 worker_startup_failure() {
-  local status=$1 message=$2 scratch_root ancestor previous factory_name=${ZF_FACTORY_NAME:-default}
+  local status=$1 message=$2 detail=${3:-} first_lines='' scratch_root ancestor previous factory_name=${ZF_FACTORY_NAME:-default}
   local -a scratch_roots=("$S")
+  if [[ -n "$detail" ]]; then
+    first_lines=$(printf '%s\n' "$detail" | head -n 5)
+  fi
   if [[ "${ZF_FACTORY_CONFIGURED:-0}" != 1 && "$factory_name" == default ]]; then
     scratch_roots+=("${HOME:-/tmp}/.zenoforge/scratch")
   fi
@@ -51,9 +54,11 @@ worker_startup_failure() {
     git -C "$ancestor" rev-parse --git-dir >/dev/null 2>&1 && continue
     d="$scratch_root/luna/$key"
     if mkdir -p "$scratch_root/tmp" "$d" && printf '%s\n' "$message" > "$d/startup-error.log"; then
+      [[ -z "$first_lines" ]] || printf '%s\n' "$first_lines" >> "$d/startup-error.log"
       break
     fi
   done
+  [[ -z "$detail" ]] || printf '%s\n' "$detail" >&2
   printf '%s\n' "$message" >&2
   exit "$status"
 }
@@ -74,9 +79,9 @@ if [[ -n ${HOME:-} ]]; then
       zf_worker_brief_check "$prompt" "$brief_repo"
       brief_rc=$?
       (( brief_rc == 0 )) || worker_startup_failure "$brief_rc" 'worker: brief validation failed'
-      zf_worker_mark_issue_eligible "$prompt" "$cwd" "$B/zf-issue-transition"
+      eligibility_stderr=$(zf_worker_mark_issue_eligible "$prompt" "$cwd" "$B/zf-issue-transition" 2>&1)
       eligibility_rc=$?
-      (( eligibility_rc == 0 )) || worker_startup_failure "$eligibility_rc" 'worker: could not mark the issue ready-for-agent'
+      (( eligibility_rc == 0 )) || worker_startup_failure "$eligibility_rc" 'worker: could not mark the issue ready-for-agent' "$eligibility_stderr"
       ;;
   esac
 fi

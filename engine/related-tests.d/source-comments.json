@@ -1,0 +1,12 @@
+{
+  "engine/source-comments.mjs": [
+    "engine/comment-ratchet.test.sh",
+    "engine/focused-test-paths.test.mjs",
+    "engine/land-direct-main.test.sh",
+    "engine/land-merge-result-check.test.sh",
+    "engine/mac-autopilot/supply-cut-comment-targets.test.mjs",
+    "engine/merge-pr-helper.test.sh",
+    "engine/suppression-ratchet.test.sh"
+  ],
+  "engine/related-tests.d/source-comments.json": ["engine/focused-test-paths.test.mjs"]
+}

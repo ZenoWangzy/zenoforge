@@ -13,6 +13,7 @@ repo="$test_env_root/suppression-ratchet"
 mkdir -p "$repo/tools" "$repo/engine" "$repo/docs/adr"
 cp "$MODEL_POLICY_TEST_REPO/tools/suppression-ratchet.mjs" "$repo/tools/"
 cp "$MODEL_POLICY_TEST_REPO/tools/source-comments.mjs" "$repo/tools/"
+cp "$MODEL_POLICY_TEST_REPO/engine/source-comments.mjs" "$repo/engine/"
 if [[ -d "$MODEL_POLICY_TEST_REPO/node_modules/typescript" ]]; then
   mkdir -p "$repo/node_modules"
   ln -s "$MODEL_POLICY_TEST_REPO/node_modules/typescript" "$repo/node_modules/typescript"

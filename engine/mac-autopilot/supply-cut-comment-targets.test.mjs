@@ -3,7 +3,7 @@ import {mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync} from 'node:f
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {ratchetComments} from '../../tools/source-comments.mjs';
+import {ratchetComments} from '../source-comments.mjs';
 import {filterCommentRemovalTickets} from './supply-cut-comment-targets.mjs';
 
 test('supply cut excludes heredoc targets while preserving real comment proposals', (t) => {
