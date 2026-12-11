@@ -793,7 +793,7 @@ lane_dispatch_tick() { # path-a path-b：写入两张 lane 票的单元与 state
 lane_dispatch_tick "engine/alpha.sh" "docs/agents/beta.md"
 [[ ${#DISPATCHED[@]} == 2 && "$(field issue-91 .stage)" == implement && "$(field issue-92 .stage)" == implement ]] \
   || fail "disjoint pipeline-system scopes were not dispatched together (${DISPATCHED[*]:-none}, 91=$(field issue-91 .stage), 92=$(field issue-92 .stage))"
-lane_dispatch_tick "engine/lib.sh" "engine/lib.sh"
+lane_dispatch_tick "engine/shared-helper.sh" "engine/shared-helper.sh"
 # Footprint only orders: the overlapping ticket is deferred behind issue-91 and still starts in the second pass, so no slot idles.
 [[ ${#DISPATCHED[@]} == 2 && "${DISPATCHED[0]}" == implement:issue-91 && "$(field issue-92 .stage)" == implement ]] \
   || fail "overlapping pipeline-system scope was refused or ran out of order (dispatched=${DISPATCHED[*]:-none}, 92=$(field issue-92 .stage))"
