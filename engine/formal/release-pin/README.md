@@ -74,6 +74,8 @@ Distinct states are from TLC 1.8.0 with `-workers 1`; a FAIL stops at the first 
 
 Verified: one channel key, one promoter and one rollbacker, two candidates, at most three operations, record-level compare-and-swap, one pin file, one pin-vecta run at a time (`tools/auto-pin.sh:359` holds a flock across its install; hand runs are not serialized). A promote or rollback of the other channel conflicts the same way, because both share one record.
 
+Assumed (model strength): `CandidateExits` takes its exit for an unknown outcome from an enabled action (`ReadBackStep`); `new` and `checked` candidates are exits by definition (the dry run and `channel_promote` are always available), and a promoted candidate later dropped by a stale rollback still counts as ended. The replay stubs `systemd-run`, `gh` and the `engine-sync` hook, so it proves the gate at `pin-vecta.sh:611-615` and the persist step, not the build, check and preflight themselves.
+
 Assumed: the first pin passed its checks (`Init`), and so did a pin that already equals the selected SHA (`pin-vecta.sh:326-334` persists without a rebuild). An operator promotes only a new or checked candidate; `channel_promote` itself checks no build, check or preflight result, so a channel can point at a SHA that `pin-vecta.sh` then refuses. Red main CI never blocks a pin (`pin-vecta.sh:116`).
 
 Not verified: concurrent `pin-vecta.sh` runs and a pin that resolves a channel just before a rollback (auto-pin re-resolves on its next refresh, `tools/auto-pin.sh:87-114`; a liveness property, no TLC check), `engine/release/rollback.sh` (remote hook and skill restore), the initialization race of `channel_init`, the pin config snapshot copy, and the `engine-pin.sh` legacy-file fallbacks.
