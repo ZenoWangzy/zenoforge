@@ -34,7 +34,7 @@ Ties sort by harm, then by id. Rows U1 to U9 have no complete TLC model. Rows M1
 | 2 | U2 | Scheduler lock and unit ledger writes | none | 5 | 4 | 20 | none filed |
 | 3 | U3 | Release channel, pin, promote, rollback, engine swap | none | 5 | 4 | 20 | #3469 |
 | 4 | U4 | Main-red episodes, revert and deploy block | none | 5 | 4 | 20 | none filed |
-| 5 | U5 | Land queue requests | none | 4 | 4 | 16 | none filed |
+| 5 | U5 | Land queue requests | `land-direct-pending` and `land-queue` (engine/formal) | 4 | 4 | 16 | #3518, #3519 |
 | 6 | U6 | Queue, park, recut and self-fix chain | unit-lifecycle covers stage exits only | 4 | 4 | 16 | #3471 |
 | 7 | U7 | Stage-label external effects | github-stage-labels covers the graph only | 4 | 4 | 16 | #3472 |
 | 8 | U8 | Coordination effect intents | none | 3 | 5 | 15 | none filed |
@@ -45,9 +45,9 @@ Ties sort by harm, then by id. Rows U1 to U9 have no complete TLC model. Rows M1
 | - | M4 | Issue stage-label graph and stale write | github-stage-labels | 4 | 3 | 12 | covered |
 | - | M5 | Implement-unit claim, one ticket and two ticks | dispatch-claim | 5 | 3 | 15 | covered, finding F1 open |
 
-The five seed areas are U1 (#3468), U3 (#3469), U9 (#3470), U6 (#3471) and U7 (#3472). U2, U4, U5 and U8 are outside the seed areas; no modeling issue is filed for them. The three existing models are wired into CI unevenly; that is tracked in #3473 and summarized in the last section.
+The five seed areas are U1 (#3468), U3 (#3469), U9 (#3470), U6 (#3471) and U7 (#3472). U2, U4, U5 and U8 are outside the seed areas; U5 has #3518 and #3519, and no modeling issue is filed for the others. The three existing models are wired into CI unevenly; that is tracked in #3473 and summarized in the last section.
 
-U2 and U4 rank above some seed rows but are outside the five seed areas. No modeling issue is filed for them yet; that is a deliberate deferral until the five seed models (#3468 to #3472) are under way. U5 and U8 are the same.
+U2 and U4 rank above some seed rows but are outside the five seed areas. No modeling issue is filed for them yet; that is a deliberate deferral until the five seed models (#3468 to #3472) are under way. U8 is the same.
 
 ## Unmodeled machines
 
@@ -90,13 +90,13 @@ U2 and U4 rank above some seed rows but are outside the five seed areas. No mode
 - Model: none. `WaitingStates.tla` names the parked reasons `engine/formal/unit-lifecycle/WaitingStates.tla:144` (`"parked/main-red"`) but not the episode log, the revert or the deploy block. Test reach: changes to `engine/lib.d/main-red.sh` select no formal test.
 - Rank: harm 5 (a wrong revert lands on main), reach 4 (needs main CI timing, concurrent revert attempts and hold expiry).
 
-### U5. Land queue requests (no modeling issue filed)
+### U5. Land queue requests (#3518, #3519)
 
 - State: the request file's `state` under `engine/land-queue.sh:12` (`QUEUE_DIR="${ZF_LAND_QUEUE_DIR:-$AGENT_HOME/land-queue}"`); values `queued`, `running`, `direct-pending-push` (`engine/land-queue.sh:746` (`.state == "direct-pending-push"`)), `landed`, `failed`, `cancelled`, `pr-opened` (the terminal set is spelled out at `engine/land-queue.sh:67` (`elif ($state == "landed" or $state == "failed"`)), plus `retry_after_epoch` and `batch_owner`.
 - Writers: `engine/land-queue.sh:53` (`queue_update_request() {`) is the common state writer, called from `engine/land-queue.sh:1641` (`queue_run() {`), `engine/land-queue.sh:1825` (`queue_recover() {`) and `engine/land-queue.sh:742` (`queue_direct_cancel() {`). Three inline jq writes bypass it: `engine/land-queue.sh:726` (`'.state="landed" | .landed_sha=$head`) (landed), `engine/land-queue.sh:1393` (`'.state="queued" | .updated_epoch=$now | .reason=$reason`) and `engine/land-queue.sh:1473` (`| .state="queued" | .head_sha=$head`) (back to `queued`, the latter inside `engine/land-queue.sh:1483` (`queue_requeue_failed_transient() {`), which is reached only from the command line at `engine/land-queue.sh:2023` (`queue_requeue_failed_transient "$2" "${3:-600}"`)). Requests are created by `engine/land-queue.sh:552` (`queue_enqueue() {`) and `engine/land-queue.sh:628` (`queue_direct_reserve() {`).
 - Events: enqueue, run, land, fail, transient retry (`engine/land-queue.sh:1352` (`queue_retry_transient_lander_failure() {`)), cancel, open a PR after a lane refusal (`engine/land-queue.sh:1522` (`queue_open_pr_after_lane_refusal() {`)), recovery of a dead owner (`engine/land-queue.sh:1092` (`queue_register_dead_hand_owner() {`)), interrupted rebase recovery (`engine/land-queue.sh:788` (`queue_recover_interrupted_rebase() {`)).
 - Guards: a non-blocking flock per request (`engine/land-queue.sh:1421` (`flock -n "$request_fd"`)) plus a state precondition at run time (`engine/land-queue.sh:1649` (`== queued ]] || return 0`)); atomic tmp-and-rename in the writer (the writer itself takes no lock); lander process identity check (`engine/land-queue.sh:1016` (`queue_lander_process_matches() {`)); the land lane claim is asserted by the direct-main lander (`engine/land-direct-main-lane.sh:52` (`coord_assert_owned lane-land "$LAND_COORD_LANE_OWNER"`)).
-- Model: none; the unit-lifecycle merge-lane model covers the scheduler's merge lane, and its README puts `engine_batch_land` and the merge command's second lock out of scope. Test reach: a changed `engine/land-queue.sh` selects no formal test.
+- Model: `engine/formal/land-direct-pending/DirectPending.tla` (the direct-pending-push row against recovery: `CancelNeverPushed`, `LandedImpliesPushed`, `LanderAckAccepted`) and `engine/formal/land-queue/LandQueue.tla` (a queued request under `queue_run` and the recover tick: `NoFalseFailed`, `LandedImpliesPushed`, `AtMostOneLander`). Both pass on the fixed code and keep broken configs that fail; `engine/land-queue-direct-pending.test.sh` replays the real functions. The recover tick writing `queued` over a finished request (unfiled, self-heals) stays outside the real LandQueue config. The unit-lifecycle merge-lane model covers the scheduler's merge lane, and its README puts `engine_batch_land` and the merge command's second lock out of scope. Test reach: `engine/land-queue.sh`, `engine/land-queue-direct.sh` and `engine/land-direct-main.sh` select both TLC tests and the replay through `engine/related-tests.d/land-queue.json`.
 - Rank: harm 4 (direct-to-main landings), reach 4 (recovery of dead owners and lander crashes).
 
 ### U6. Queue, park, recut and self-fix chain (#3471)

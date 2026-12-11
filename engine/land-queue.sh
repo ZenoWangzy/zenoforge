@@ -933,6 +933,7 @@ queue_main_unavailable() {
 }
 
 source "$QUEUE_ENGINE_DIR/land-queue-lane.sh"
+source "$QUEUE_ENGINE_DIR/land-queue-direct.sh"
 
 queue_log_reason() {
   awk 'NF {
@@ -1011,60 +1012,6 @@ queue_conclude_landed() {
   jq -e '.post_land_verdict? == null' "$request" >/dev/null 2>&1 || return 0
   queue_post_land_record result "$ticket" inconclusive verification-retired \
     || echo "land-queue: landing conclusion pending ticket=$ticket" >&2
-}
-
-queue_lander_process_matches() {
-  local pid="$1" expected_ticks="$2" current_ticks
-  [[ "$pid" =~ ^[1-9][0-9]*$ && "$expected_ticks" =~ ^[0-9]+$ ]] || return 1
-  current_ticks="$(pid_start_id "$pid" 2>/dev/null)" || return 1
-  [[ "$current_ticks" == "$expected_ticks" ]]
-}
-
-queue_recover_direct_pending() {
-  local request pid ticks repo base head main ticket errors=0 recovery_fd scan_pid scan_ticks
-  local -a requests=("$@")
-  for request in "${requests[@]}"; do
-    jq -e '.direct_landing == true and .state == "direct-pending-push"' "$request" >/dev/null 2>&1 || continue
-    pid="$(jq -r '.lander_pid' "$request")"
-    ticks="$(jq -r '.lander_start_ticks' "$request")"
-    queue_lander_process_matches "$pid" "$ticks" && continue
-    scan_pid="$pid"
-    scan_ticks="$ticks"
-    repo="$(jq -r '.worktree' "$request")"
-    [[ -d "$repo" ]] || repo="$AGENT_HOME/checkout"
-    base="$(jq -r '.base_sha' "$request")"
-    head="$(jq -r '.head_sha' "$request")"
-    ticket="$(jq -r '.ticket' "$request")"
-    if [[ ! -d "$repo" ]] || ! queue_fetch_main "$repo"; then
-      errors=$((errors + 1))
-      continue
-    fi
-    main="$(git -C "$repo" rev-parse --verify origin/main^{commit} 2>/dev/null || true)"
-    exec {recovery_fd}>"$QUEUE_DIR/allocator.lock" || { errors=$((errors + 1)); continue; }
-    if ! flock -x "$recovery_fd"; then
-      exec {recovery_fd}>&-
-      errors=$((errors + 1))
-      continue
-    fi
-    pid="$(jq -r '.lander_pid // 0' "$request")"
-    ticks="$(jq -r '.lander_start_ticks // 0' "$request")"
-    if [[ "$pid" != "$scan_pid" || "$ticks" != "$scan_ticks" ]] || \
-        ! jq -e --arg pid "$scan_pid" --arg ticks "$scan_ticks" \
-        '.direct_landing == true and .state == "direct-pending-push" and (.lander_pid|tostring) == $pid and (.lander_start_ticks|tostring) == $ticks' \
-        "$request" >/dev/null 2>&1 || queue_lander_process_matches "$pid" "$ticks"; then
-      flock -u "$recovery_fd"
-      exec {recovery_fd}>&-
-      continue
-    fi
-    if [[ "$main" =~ ^[0-9a-f]{40}$ ]] && git -C "$repo" merge-base --is-ancestor "$head" "$main" 2>/dev/null; then
-      queue_direct_landed "$ticket" "$base" "$head" || errors=$((errors + 1))
-    else
-      queue_direct_cancel "$ticket" 'interrupted before push reached origin/main' || errors=$((errors + 1))
-    fi
-    flock -u "$recovery_fd"
-    exec {recovery_fd}>&-
-  done
-  printf '%s\n' "$errors"
 }
 
 queue_recover_landed_push() {
@@ -1374,7 +1321,7 @@ queue_retry_transient_lander_failure() {
   first="$(jq -r '.transient_failure_first_epoch // empty' "$request")"
   [[ "$first" =~ ^[0-9]+$ ]] || first="$now"
   queue_source_lib || return 2
-  if ((attempts >= 10#$QUEUE_TRANSIENT_MAX_ATTEMPTS)); then
+  if ((attempts >= 10#$QUEUE_TRANSIENT_MAX_ATTEMPTS)) && ! queue_push_possible "$request"; then
     tmp="$(mktemp "${request}.XXXXXX")" || return 2
     jq --argjson attempts "$attempts" --argjson first "$first" --argjson elapsed "$((now - first))" \
       '.transient_failure_attempts=$attempts | .transient_failure_first_epoch=$first
@@ -1655,6 +1602,7 @@ queue_run() {
     return 0
   fi
 
+  timeout 120 bash "$QUEUE_ENGINE_DIR/land-queue.sh" recover-direct >&2 || :
   # Legacy requests are migrated too; their producer may have moved on since enqueue.
   if ! queue_isolate_request "$request"; then
     queue_failure "$request" 'could not isolate landing snapshot'
@@ -1678,7 +1626,7 @@ queue_run() {
     return 1
   fi
   if ! queue_fetch_main_with_retry "$repo"; then
-    if [[ "$QUEUE_MAIN_FETCH_LAST_TRANSIENT" == 1 ]]; then
+    if [[ "$QUEUE_MAIN_FETCH_LAST_TRANSIENT" == 1 ]] || queue_push_possible "$request"; then
       queue_main_unavailable "$request" "$QUEUE_MAIN_FETCH_ATTEMPT_COUNT" || \
         echo 'land-queue: could not record origin/main outage recovery' >&2
     else
@@ -1741,7 +1689,7 @@ queue_run() {
       return 0
     fi
   else
-    if ((transient_failure)); then
+    if ((transient_failure)) || queue_push_possible "$request"; then
       queue_retry_transient_lander_failure "$request" "$reason" "$log"
       return $?
     fi
@@ -2025,6 +1973,12 @@ queue_main() {
     direct-reserve)
       (($# == 7)) || { echo "usage: $0 direct-reserve REPO OWNER BASE_SHA HEAD_SHA LANDER_PID LANDER_START_TICKS" >&2; exit 2; }
       queue_direct_reserve "$2" "$3" "$4" "$5" "$6" "$7"
+      ;;
+    recover-direct)
+      (($# == 1)) || { echo "usage: $0 recover-direct" >&2; exit 2; }
+      errors="$(queue_recover_direct_sweep)" || exit 1
+      echo "land-queue: recover-direct errors=$errors"
+      [[ "$errors" == 0 ]]
       ;;
     direct-landed)
       (($# == 4)) || { echo "usage: $0 direct-landed TICKET BASE_SHA HEAD_SHA" >&2; exit 2; }

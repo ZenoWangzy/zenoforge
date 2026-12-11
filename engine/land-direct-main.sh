@@ -240,7 +240,7 @@ land_phase() {
 }
 
 land_process_start_ticks() {
-  pid_start_id "$BASHPID"
+  pid_start_id "$$"
 }
 
 land_register_post_push_range() {
@@ -257,7 +257,7 @@ land_register_post_push_range() {
   start_ticks="$(land_process_start_ticks)" || return 1
   owner="${ZF_AGENT_NAME:-direct-main}"
   direct_landing_ticket="$(bash "$land_script_dir/land-queue.sh" direct-reserve \
-    "$repo_root" "$owner" "$base" "$head" "$BASHPID" "$start_ticks")" || return 1
+    "$repo_root" "$owner" "$base" "$head" "$$" "$start_ticks")" || return 1
   echo "land-direct-main: landed range registered ticket=$direct_landing_ticket ${base:0:12}..${head:0:12}"
 }
 
