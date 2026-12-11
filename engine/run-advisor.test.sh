@@ -67,3 +67,31 @@ jq -e '.state == "needs-info" and .needs_info_origin == "advisor" and .needs_inf
   "$STATE_DIR/930001.json" >/dev/null
 eval "$MAINTAINER_TEST_ORIGINAL_TRANSITION"
 echo 'ok - maintainer verdict increments needs_info_advisor_asks'
+
+posted="$tmp/default-posted"
+default_comment_run() {
+  rm -f "$posted"
+  (
+    NEEDS_INFO_QUESTION_TIMEOUT_SECONDS=10 NEEDS_INFO_ADVISOR_ASK_CAP=3 BOT_DISCLAIMER=bot REPO=owner/repo
+    DEFAULT_THREAD="$2" POSTED="$posted"
+    state_read() { printf '{"needs_info_thread_id":"%s","needs_info_default_option":"keep","needs_info_question_sent_at":0}\n' "$DEFAULT_THREAD"; }
+    state_merge() { :; }
+    needs_info_human_reply_after() { return 1; }
+    needs_info_resume_answered_issue() { :; }
+    guarded_write() { printf '%s\n' "${@: -1}" > "$POSTED"; }
+    issue="$(jq -cn --argjson c "$1" '{labels:[{name:"needs-info"}],comments:$c}')"
+    needs_info_timeout_step 7 "$issue" 100 >/dev/null
+    printf '%s\n' "$NEEDS_INFO_TIMEOUT_ACTION"
+  )
+}
+legacy_t1='[{"body":"<!-- vecta-needs-info-default issue=7 thread=t1 -->"}]'
+neutral_t1='[{"body":"<!-- zf-needs-info-default issue=7 thread=t1 -->"}]'
+[[ "$(default_comment_run "$legacy_t1" t1)" == default-applied && ! -e "$posted" ]] \
+  || { echo 'not ok - a legacy vecta marker for the thread did not suppress the default comment' >&2; exit 1; }
+[[ "$(default_comment_run "$neutral_t1" t1)" == default-applied && ! -e "$posted" ]] \
+  || { echo 'not ok - a neutral marker for the thread did not suppress the default comment' >&2; exit 1; }
+[[ "$(default_comment_run "$legacy_t1" t2)" == default-applied ]] && grep -Fq '<!-- zf-needs-info-default issue=7 thread=t2 -->' "$posted" && ! grep -Fq 'vecta-needs-info-default' "$posted" \
+  || { echo 'not ok - a marker for another thread suppressed the default comment, or the new comment used the old marker' >&2; exit 1; }
+[[ "$(default_comment_run '[]' t1)" == default-applied ]] && grep -Fq '<!-- zf-needs-info-default issue=7 thread=t1 -->' "$posted" \
+  || { echo 'not ok - a new default comment does not carry the neutral marker' >&2; exit 1; }
+echo 'ok - default-action comment reads both markers and posts the neutral one'
