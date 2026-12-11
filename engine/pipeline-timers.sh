@@ -11,6 +11,7 @@ timer_repo="${ZF_REPO:-$REPO}"
 timer_gh_timeout_sec="${GH_CALL_TIMEOUT_SEC:-60}"
 unit_dest_dir="${SYSTEMD_USER_UNIT_DIR:-$HOME/.config/systemd/user}"
 timer_setup_pending_dir="$AGENT_HOME/pipeline-timer-enable-pending"
+stop_file="${ZF_STATE_HOME:-$AGENT_HOME/state}/ZENOFORGE-STOP"
 if [[ "${ZF_COORD:-off}" != on ]]; then
   local_timer_list=/dev/null
 fi
@@ -133,6 +134,10 @@ while read -r timer timer_off_variable timer_alert_marker; do
   if [[ -n "$timer_pause_resume" ]] && grep -Fxq -- "$timer" <<< "$timer_pause_resume"; then
     echo "pipeline-timers: left $timer alone: the PAUSE file names it in resume" >&2
     rm -f "$timer_alerted_file"
+    continue
+  fi
+  if [[ -e "$stop_file" ]]; then
+    echo "pipeline-timers: left $timer alone: ZENOFORGE-STOP is set at $stop_file" >&2
     continue
   fi
   if [[ "$timer_off_variable" != - ]]; then
