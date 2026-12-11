@@ -55,6 +55,17 @@ test('only the open finding section counts: a later section, a fixed heading and
   assert(!formalDocPath('engine/formal/demo/notes.md'));
 }));
 
+test('headings inside code fences neither start nor end an open finding section', () => withDir((dir) => {
+  const read = (file) => readFileSync(path.join(dir, file), 'utf8');
+  const fenced = '```\n## Finding F1 (open)\n```\n';
+  writeIn(dir, readme, fenced);
+  assert.deepEqual(openFindingFailures([readme], read), []);
+  writeIn(dir, readme, openSection.replace('The lease', '```sh\n# run it\n```\nSee #3481. The lease'));
+  assert.deepEqual(openFindingFailures([readme], read), []);
+  writeIn(dir, readme, openSection.replace('The lease', '```sh\n# run it\n```\nThe lease'));
+  assert.equal(openFindingFailures([readme], read).length, 1);
+}));
+
 test('the registered lint fails a diff that adds an open finding without an issue number', () => withDir((dir) => {
   const git = (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'ignore' });
   writeIn(dir, 'lessons/recurrence-ranking.json', JSON.stringify({ ranking: [] }));

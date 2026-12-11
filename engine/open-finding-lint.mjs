@@ -7,6 +7,7 @@ export const openFindingLint = {
 export const formalDocPath = (file) => /^engine\/formal\/[^/]+\/(?:README|SKILL)\.md$/.test(file);
 
 const openHeading = /^(#{1,6})[ \t]+(.*\bfindings?\b.*\(open\b.*)$/i;
+const fence = /^ {0,3}(?:```|~~~)/;
 const anyHeading = /^(#{1,6})[ \t]+\S/;
 const issueNumber = /(?:^|[^#\w])#[1-9][0-9]*\b/;
 
@@ -20,12 +21,18 @@ export function openFindingFailures(files, readSource) {
       continue;
     }
     const lines = source.split(/\r?\n/);
+    // shortcut: a fence closes on any fence line, not a matching one; upgrade if docs nest fences
+    let inFence = false;
+    const heading = lines.map((line) => {
+      if (fence.test(line)) inFence = !inFence;
+      return inFence || fence.test(line) ? null : anyHeading.exec(line);
+    });
     lines.forEach((line, index) => {
-      const open = openHeading.exec(line);
+      const open = heading[index] && openHeading.exec(line);
       if (!open) return;
       let end = index + 1;
       while (end < lines.length) {
-        const next = anyHeading.exec(lines[end]);
+        const next = heading[end];
         if (next && next[1].length <= open[1].length) break;
         end += 1;
       }
