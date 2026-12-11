@@ -4,16 +4,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/engine-tests-macos.yml
-      - engine/portable-shim/**
-      - engine/platform-env.sh
-      - engine/test-env.sh
-      - engine/Brewfile
-      - engine/hostinfo*
-      - engine/execution-admission*
-      - engine/unitgen*.py
+  schedule:
+    - cron: "17 3 * * *"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.sha }}
@@ -23,6 +15,8 @@ jobs:
   unitgen-load-macos:
     if: github.event_name != 'pull_request'
     runs-on: macos-15-intel
+    # 43 successful runs: max 71s; 1.5x rounded up = 2m.
+    timeout-minutes: 2
     steps:
       - uses: actions/checkout@v4
       - name: Exercise unitgen load with launchd
@@ -72,6 +66,8 @@ jobs:
       matrix:
         os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
+    # 50 successful runs: max 256s; 1.5x rounded up = 7m.
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
       - name: Run portable-shim contract test

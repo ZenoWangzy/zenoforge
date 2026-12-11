@@ -105,14 +105,16 @@ def read_env_file(path):
     return env
 
 
-def timer_plist(timer, home, offset_minutes):
+def timer_plist(timer, home, offset_minutes, live=None):
     def expand(text):
-        return text.replace("%h", home)
+        return text.replace("%h", home).replace("@LIVE@", live_directory(live))
 
     def values(sections, key):
         return [expand(d["value"]) for ds in sections.values() for d in ds if d["key"] == key]
 
     service_path = timer.with_suffix(".service")
+    if not service_path.exists():
+        service_path = timer.parent / "templates" / f"{timer.stem}.service.in"
     service = parse(service_path)
     schedule = parse(timer)
     env = {}
@@ -161,10 +163,13 @@ def timer_plist(timer, home, offset_minutes):
     return plist
 
 
+def local_offset_minutes():
+    return int(datetime.now().astimezone().utcoffset().total_seconds() // 60)
+
+
 def render_plists(paths, out_dir):
     # launchd has no UTC: OnCalendar is shifted by the offset in force when this runs (PORTABILITY.md 6.2)
-    offset = datetime.now().astimezone().utcoffset()
-    offset_minutes = int(offset.total_seconds() // 60)
+    offset_minutes = local_offset_minutes()
     home = os.path.expanduser("~")
     out_dir.mkdir(parents=True, exist_ok=True)
     status = 0
@@ -367,7 +372,13 @@ def install_units(mode, templates, systemd_dir, launchagents_dir, live, units, u
                     changed.append(target_name)
             else:
                 target_name = f"zenoforge.{template.name.removesuffix('.service.in')}.plist"
-                data = plistlib.dumps(service_plist(template, live), sort_keys=True)
+                timer = templates.parent / f"{template.name.removesuffix('.service.in')}.timer"
+                plist = (
+                    timer_plist(timer, os.path.expanduser("~"), local_offset_minutes(), live)
+                    if timer.exists()
+                    else service_plist(template, live)
+                )
+                data = plistlib.dumps(plist, sort_keys=True)
                 if write_if_changed(launchagents_dir, target_name, data, loadable=True):
                     changed.append(target_name)
         selected_units = {}

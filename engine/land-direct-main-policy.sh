@@ -181,7 +181,7 @@ test_file_references_path() {
 }
 
 refuse_skip_ci_test_references() {
-  local range="$1" commit subject changed_file grep_status test_file
+  local range="$1" commit subject message changed_file grep_status test_file
   local matches_file
   local -a test_files=() changed_files=()
   local commits
@@ -190,7 +190,8 @@ refuse_skip_ci_test_references() {
   matches_file="$(mktemp "${TMPDIR:-/tmp}/zf-land-skip-ci-tests.XXXXXX")" || return 1
   while IFS= read -r commit; do
     subject="$(git show -s --format=%s "$commit")" || { rm -f -- "$matches_file"; return 1; }
-    [[ "${subject,,}" == '[skip ci]'* ]] || continue
+    message="$(git show -s --format=%B "$commit")" || { rm -f -- "$matches_file"; return 1; }
+    grep -Eqi '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^[[:space:]]*skip-checks:[[:space:]]*true[[:space:]]*$' <<< "$message" || continue
     changed_files=()
     while IFS= read -r -d '' changed_file; do changed_files+=("$changed_file"); done \
       < <(git diff-tree --root --no-commit-id --name-only --no-renames -r -z "$commit")

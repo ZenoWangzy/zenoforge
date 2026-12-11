@@ -260,15 +260,51 @@ supervisor_arbiter_capped_default() { # id unit-json → the lifetime cap's rout
 }
 # Close with hold.sh (the on-hold writer) so recurrence reopens work; if the hold fails, leave the unit open for the next tick.
 supervisor_close_with_hold() { # id token detail decision
-  local id="$1" token="$2" detail="$3" decision="$4" issue hold_cli
+  local id="$1" token="$2" detail="$3" decision="$4" issue hold_cli hold_output hold_status diagnostic failure_state previous_diagnostic previous_count failure_count limit stopped record history_result update
   issue="$(unit_field "$id" '.issue // empty')"
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
+    failure_state="$(unit_field "$id" '.durable_hold_failure // {}')"
+    [[ "$(jqf -r '.stopped // false' <<<"$failure_state")" == true ]] && return 1
     hold_cli="${ZF_ENGINE_DIR:-$ROOT/engine}/hold.sh"; [[ -r "$hold_cli" ]] || hold_cli="$HERE/../hold.sh"
-    bash "$hold_cli" --hold "$issue" --holder scheduler-stop-loss --release "a new failure or a supervisor ruling reopens this issue" \
-      --expires 24h --kind stop-loss >/dev/null 2>&1 \
-      || { say "supervisor close unit=$id reason=$token: durable hold on issue #$issue not applied; left open for the next tick"; return 1; }
+    if hold_output="$(bash "$hold_cli" --hold "$issue" --holder scheduler-stop-loss --release "a new failure or a supervisor ruling reopens this issue" \
+      --expires 24h --kind stop-loss 2>&1)"; then
+      :
+    else
+      hold_status=$?
+      diagnostic="$(awk 'NF { sub(/\r$/, ""); print; exit }' <<<"$hold_output")"
+      [[ -n "$diagnostic" ]] || diagnostic="hold command exited with status $hold_status"
+      previous_diagnostic="$(jqf -r '.diagnostic // empty' <<<"$failure_state")"
+      previous_count="$(jqf -r '.count // 0' <<<"$failure_state")"
+      if [[ "$previous_diagnostic" == "$diagnostic" && "$previous_count" =~ ^[0-9]+$ ]]; then
+        failure_count=$((previous_count + 1))
+      else
+        failure_count=1
+      fi
+      limit="$SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT"
+      stopped=false
+      if (( failure_count >= limit )); then stopped=true; fi
+      record="$(jqf -cn --arg diagnostic "$diagnostic" --argjson count "$failure_count" --argjson limit "$limit" \
+        --argjson stopped "$stopped" --argjson exit_code "$hold_status" \
+        '{diagnostic:$diagnostic,count:$count,limit:$limit,stopped:$stopped,exit_code:$exit_code}')"
+      if [[ "$stopped" == true ]]; then
+        history_result="durable hold retries stopped after $failure_count identical failures (limit=$limit, exit=$hold_status): $diagnostic"
+      else
+        history_result="durable hold failed ($failure_count/$limit, exit=$hold_status): $diagnostic"
+      fi
+      update=".durable_hold_failure=$record"
+      if (( failure_count == 1 )) || [[ "$stopped" == true ]]; then
+        update="$(hist supervisor-hold-failure "$history_result") | $update"
+      fi
+      set_unit "$id" "$update" || { say "supervisor close unit=$id reason=$token: hold failure state write failed; issue #$issue remains open: $diagnostic"; return 1; }
+      if [[ "$stopped" == true ]]; then
+        say "supervisor close unit=$id reason=$token: durable hold on issue #$issue failed after $failure_count identical attempts (limit=$limit, exit=$hold_status); retries stopped, unit left open: $diagnostic"
+      else
+        say "supervisor close unit=$id reason=$token: durable hold on issue #$issue failed ($failure_count/$limit, exit=$hold_status); left open for the next tick: $diagnostic"
+      fi
+      return 1
+    fi
   fi
-  cap_set_unit "$id" close "$detail" "" "$(hist supervisor-close "$detail" "$decision") | .stage=\"closed\" | .note=$(js "$detail") | del(.parked_reason, .unpark_condition)" \
+  cap_set_unit "$id" close "$detail" "" "$(hist supervisor-close "$detail" "$decision") | .stage=\"closed\" | .note=$(js "$detail") | del(.durable_hold_failure, .parked_reason, .unpark_condition)" \
     && say "supervisor close unit=$id reason=$token: closed with a durable hold"
 }
 # Second cap: the hold on the issue first, then the open PR under it (see supervisor_cap_close_pr).

@@ -377,7 +377,6 @@ for path in Path(os.environ["SESSION_FIXTURE_ROOT"]).glob("*/*/*/*.jsonl"):
     path.write_text("".join(json.dumps(event) + "\n" for event in events))
 PY
 SESSIONS_DIR="$fixture_sessions"
-TODAY="$(TZ="$SESSION_TZ" date +%Y-%m-%d)"
 budget_result="$(update_budget)"
 # codex input_tokens 已含 cached：total = in + out（cached 不重复计）
 jq -e --arg today "$TODAY" '
@@ -1100,6 +1099,8 @@ tick_git() {
     merge) [[ "$*" == *--abort* ]] || [[ ! -f "$TF/handoff-conflict" ]] ;;
     cat-file)
       if [[ -f "$TF/real-rule-git" ]]; then command git -C "$TF/repo" "$@"; else return 0; fi ;;
+    merge-tree)
+      if [[ -f "$TF/real-rule-git" ]]; then command git -C "$TF/repo" "$@"; else printf '%040x\n' 1; fi ;;
     show)
       if [[ -f "$TF/real-rule-git" ]]; then command git -C "$TF/repo" "$@"; else return 1; fi ;;
     diff|diff-tree)

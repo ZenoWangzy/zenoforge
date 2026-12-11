@@ -36,6 +36,7 @@ scheduler_config_snapshot() {
       ["SUPERVISOR_ARBITER_MAX", safe(.supervisor_arbiter.max_in_flight // 4)],
       ["SUPERVISOR_ARBITER_DAILY_MAX", safe(.supervisor_arbiter.daily_max_per_unit // 6)],
       ["SUPERVISOR_ARBITER_UNIT_CAP", safe(.supervisor_arbiter.unit_cap // 4)],
+      ["SUPERVISOR_ARBITER_DURABLE_HOLD_FAILURE_LIMIT", safe(.supervisor_arbiter.durable_hold_failure_limit // 3)],
       ["CODEX_CREDITS_ROLES", safe((.models.codex_credits.roles // []) | join(" "))],
       ["CODEX_CREDITS_CAP", safe(.models.codex_credits.cap // "")],
       ["CODEX_CREDITS_START_BALANCE", safe(.models.codex_credits.start_balance // "")]
