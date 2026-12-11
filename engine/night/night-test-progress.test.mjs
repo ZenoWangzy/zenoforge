@@ -43,7 +43,6 @@ function fixture(t) {
   copyFileSync(HELPER, join(dir, 'night-test-progress.mjs'));
   copyFileSync(PACK_DIR_MODULE, join(agentDir, 'pack-dir.mjs'));
   writeFileSync(join(repo, 'engine/test-env.sh'), [
-    // Match the real bootstrap purge; the owner context must survive without a whitelist.
     'printf "%s\\t%s\\t%s\\n" "${NIGHT_TEST_GROUP:-all}" "${NIGHT_TEST_PROGRESS_CONTEXT-absent}" "${ZF_NIGHT_TEST_PROGRESS_CONTEXT-absent}" >> "$TEST_BOOTSTRAP_LOG"',
     'while IFS= read -r name; do',
     '  case "$name" in AGENT_*|ZF_*) unset "$name" ;; esac',

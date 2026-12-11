@@ -582,7 +582,6 @@
 68	engine/night/maintainer-health-mail.sh
 32	engine/night/maintainer-health-mail.test.sh
 9	engine/night/night-test-progress.mjs
-1	engine/night/night-test-progress.test.mjs
 3	engine/night/night.test.sh
 14	engine/night/node-health-rules.sh
 31	engine/night/node-health-rules.test.sh
