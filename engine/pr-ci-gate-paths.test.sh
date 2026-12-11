@@ -127,16 +127,16 @@ adr_check_step="$(awk '
   || fail "engine-tests.yml does not load the ADR checker from origin/main for stale PR heads"
 [[ "$adr_check_step" == *'node "$RUNNER_TEMP/check-pr-adr-numbers.mjs"'* ]] \
   || fail "engine-tests.yml does not run the origin/main ADR checker for stale PR heads"
-pr_ratchet_job="$(sed -n '/^  tighten-ratchet-baselines-pr:$/,/^  tighten-ratchet-baselines:$/p' "$root/.github/workflows/engine-tests.yml")"
-grep -qxF '    name: tighten-ratchet-baselines' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check has the wrong job name"
-grep -qxF '    needs: suites' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not wait for successful suites"
-grep -Fq "github.event_name == 'pull_request'" <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not run on pull requests"
-grep -Fq '      contents: read' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check has write permissions"
-grep -Fq -- '- run: npm ci' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not install locked local dependencies"
-grep -Fq 'node tools/comment-ratchet.mjs --tighten' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not tighten the comment baseline"
-grep -Fq 'bash tools/size-ratchet.sh --tighten' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not tighten the size baseline"
-if grep -Fq 'git push origin HEAD:main' <<< "$pr_ratchet_job"; then
-  fail "ratchet baseline PR check can push to main"
+pr_suites_job="$(sed -n '/^  suites:$/,/^  tighten-ratchet-baselines:$/p' "$root/.github/workflows/engine-tests.yml")"
+grep -Fq "github.event_name == 'pull_request' && matrix.shard == 0" <<< "$pr_suites_job" || fail "PR ratchets are not limited to shard zero"
+grep -Fq 'name: Tighten ratchet baselines' <<< "$pr_suites_job" || fail "PR ratchet validation step is missing"
+grep -Fq 'PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}' <<< "$pr_suites_job" || fail "PR ratchet validation does not use the PR head"
+grep -Fq 'git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"' <<< "$pr_suites_job" || fail "PR ratchet validation cannot fetch the PR head"
+grep -Fq 'git checkout --detach "$PR_HEAD_SHA"' <<< "$pr_suites_job" || fail "PR ratchet validation does not check out the PR head"
+grep -Fq 'node tools/comment-ratchet.mjs --tighten' <<< "$pr_suites_job" || fail "PR suite shard does not tighten the comment baseline"
+grep -Fq 'bash tools/size-ratchet.sh --tighten' <<< "$pr_suites_job" || fail "PR suite shard does not tighten the size baseline"
+if grep -Fq '  tighten-ratchet-baselines-pr:' "$root/.github/workflows/engine-tests.yml"; then
+  fail "PR ratchet validation still has a standalone job"
 fi
 if grep -Fq 'npm install -g typescript' "$root/.github/workflows/engine-tests.yml"; then
   fail "engine-tests relies on a global TypeScript install"
