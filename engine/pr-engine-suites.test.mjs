@@ -77,7 +77,7 @@ test('PR suites require a successful nonempty selection and macOS jobs run on ma
   const macos = readFileSync(new URL('../.github/workflows/engine-tests-macos.yml', import.meta.url), 'utf8');
   const jobBody = (job) => macos.match(new RegExp(`\\n  ${job}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|\\s*$)`))?.[1];
   assert.match(macos, /\n  push:\n    branches: \[main\]/);
-  assert.match(macos, /\n  pull_request:\n    paths:\n(?:      - .*\n)*      - engine\/portable-shim\/\*\*\n/);
+  assert.doesNotMatch(macos, /\n  pull_request:/);
   assert.match(jobBody('unitgen-load-macos'), /^    if: github\.event_name != 'pull_request'$/m);
   assert.doesNotMatch(jobBody('portable-shim-contract-macos'), /^    if:/m);
 });
