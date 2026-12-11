@@ -33,7 +33,7 @@
 32	engine/bin/worker.test.sh
 1	engine/bin/zc-quota.test.sh
 34	engine/bin/zf-issue-transition.test.sh
-16	engine/blind-rerun-gate.test.sh
+14	engine/blind-rerun-gate.test.sh
 2	engine/call-profile.sh
 16	engine/cdp-page-registry.cjs
 1	engine/cdp-page-registry.test.mjs
