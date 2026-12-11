@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# worker-stop <key>: stop a bin/worker run for real, and say "stopped" only when it is.
+# worker-stop <key> [scope_override [run_pid]]: stop a bin/worker run for real, and say "stopped" only when it is.
 #
 # Why (2026-11-20): a worker was "stopped" by killing wrapper.pid and codex.pid. A descendant survived (the backend
 # starts commands in their own sessions, and killing a parent re-parents its children, so neither a pid kill, a
@@ -12,14 +12,50 @@
 # Proof of stop is the event log, not the pids: exit 0 only when events.jsonl did not change for QUIET seconds.
 # Exit: 0 stopped (or it was not running and the log is still); 1 still writing events; 64 usage.
 set -uo pipefail
-key="${1:-}"; [[ -n "$key" && "$key" != -* ]] || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
-dir="${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}/luna/$key"
+key="${1:-}"; scope_override="${2:-}"; run_pid="${3:-}"
+if [[ -z "$key" || "$key" == -* || $# -gt 3 || ( -n "$run_pid" && ! "$run_pid" =~ ^[1-9][0-9]*$ ) ]]; then
+  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+  exit 64
+fi
+safe_key="${key//[^A-Za-z0-9_-]/-}"
+scratch_root="${WORKER_SCRATCH_ROOT:-${HOME:-/tmp}/.zenoforge/scratch}"
+dir="$scratch_root/luna/$key"
 [[ -d "$dir" ]] || { echo "worker-stop: no worker directory $dir"; exit 64; }
+if [[ -n "$scope_override" ]]; then
+  scope_found=0
+  if [[ "$scope_override" =~ ^luna-${safe_key}-[0-9]+\.scope$ ]]; then
+    scope_found=1
+  elif [[ "$scope_override" =~ ^zf-remote-[A-Za-z0-9_-]+-[0-9a-f]{8}\.scope$ ]]; then
+    for scope_dir in "$scratch_root"/tmp/luna-"$safe_key"-*; do
+      [[ -r "$scope_dir/scope" ]] || continue
+      IFS= read -r scope_record < "$scope_dir/scope" || continue
+      [[ "$scope_record" == "$scope_override" ]] && { scope_found=1; break; }
+    done
+  fi
+  if (( ! scope_found )); then
+    printf "Optional scope must belong to key %s and be its luna or zf-remote scope.\n" "$key" >&2
+    exit 64
+  fi
+fi
 marker="$dir/stopped-by"
+[[ -z "$run_pid" ]] || marker="$dir/runs/$run_pid/stopped-by"
 marker_mtime="$(stat -c %Y "$marker" 2>/dev/null || echo 0)"
 if [[ ! -f "$marker" ]] || (( $(date +%s) - marker_mtime >= 60 )); then
   caller="${ZF_STOP_BY:-$(ps -o comm= -p "$PPID" 2>/dev/null || echo unknown) pid=$PPID}"
   printf '%s by=%s reason=%s\n' "$(date -u +%FT%TZ)" "$caller" "${ZF_STOP_REASON:-no reason given}" > "$marker" || exit 1
+fi
+stop_scope() {
+  systemctl --user stop "$1" >/dev/null 2>&1 \
+    || systemctl --user kill --signal=KILL "$1" >/dev/null 2>&1 || true
+}
+if [[ -n "$scope_override" ]]; then
+  stop_scope "$scope_override"
+  if systemctl --user is-active --quiet "$scope_override" >/dev/null 2>&1; then
+    echo "worker-stop: $key scope $scope_override STILL RUNNING"
+    exit 1
+  fi
+  echo "worker-stop: $key scope $scope_override stopped"
+  exit 0
 fi
 quiet="${ZF_WORKER_STOP_QUIET:-20}"
 worker_bin=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
@@ -30,7 +66,7 @@ if [[ -s "$dir/remote.host" && -s "$dir/remote.scope" ]]; then
   if ! python3 "$worker_bin/worker-remote.py" stop "$remote_host" "$remote_scope"; then remote_stop_failed=1; fi
 fi
 # Only this key's scopes: a bare glob would also match a longer key that starts with this one.
-scopes_now() { systemctl --user list-units --type=scope "$@" --no-legend --plain "luna-*.scope" 2>/dev/null | awk '{print $1, $3}' | grep -E "^luna-(zc-)?${key//[^A-Za-z0-9_-]/-}-[0-9]+\.scope "; }
+scopes_now() { systemctl --user list-units --type=scope "$@" --no-legend --plain "luna-*.scope" 2>/dev/null | awk '{print $1, $3}' | grep -E "^luna-(zc-)?${safe_key}-[0-9]+\.scope "; }
 own_group="$(ps -o pgid= -p $$ | tr -d ' ')"
 signal_groups() { # $1 = signal; the wrapper relaunches the backend when an attempt dies, so it goes too
   local f p g n=0
@@ -43,7 +79,7 @@ signal_groups() { # $1 = signal; the wrapper relaunches the backend when an atte
 }
 groups="$(signal_groups TERM)"
 mapfile -t scopes < <(scopes_now --all | awk '{print $1}')
-for s in "${scopes[@]}"; do systemctl --user stop "$s" >/dev/null 2>&1 || systemctl --user kill --signal=KILL "$s" >/dev/null 2>&1 || true; done
+for s in "${scopes[@]}"; do stop_scope "$s"; done
 sleep 2; signal_groups KILL >/dev/null
 before="$(stat -c '%Y %s' "$dir/events.jsonl" 2>/dev/null || echo none)"
 sleep "$quiet"

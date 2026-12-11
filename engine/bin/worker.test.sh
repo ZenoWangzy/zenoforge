@@ -20,7 +20,7 @@ cleanup() {
     sleep 0.1
     kill -KILL -- "-$pid" 2>/dev/null || true
     watched+=("$pid")
-  done < <(find "$test_root" -name backend-run.pid -type f 2>/dev/null)
+  done < <(find "$test_root" \( -name backend-run.pid -o -name linger.pid \) -type f 2>/dev/null)
   for pid_file in "$test_root"/fake-remote-*/scopes/*.pid; do
     [[ -f $pid_file ]] || continue
     pid=$(cat "$pid_file" 2>/dev/null || true)
@@ -277,6 +277,13 @@ case "$mode" in
     printf '1\n' > "$d/rc"
     exit 1
     ;;
+  linger_after_rc)
+    printf 'response event\n' > "$d/events.jsonl"
+    printf 'success from %s\n' "$backend" > "$d/last.md"
+    printf '0\n' > "$d/rc"
+    printf '%s\n' "$$" > "$d/linger.pid"
+    while :; do sleep 0.1; done
+    ;;
   exit) exit 37 ;;
   success)
     if [[ $backend == luna && -e "$cwd/.partial-from-zc" ]]; then
@@ -491,6 +498,14 @@ run_auto_pick() {
     fail "$name returned rc=$rc, expected rc=0: stderr=$(cat "$test_root/$name.stderr" 2>/dev/null || true) placement=$(cat "$root/luna/$name/placement.log" 2>/dev/null || true) backend=$(cat "$root/luna/$name/backend" 2>/dev/null || true) attempt=$(cat "$root/luna/$name/attempt-backend" 2>/dev/null || true) run_rc=$(cat "$root/luna/$name/rc" 2>/dev/null || true)"
   fi
 }
+
+run_case luna-rc-before-wrapper-exit 0 success linger_after_rc 8 5 luna
+linger_pid="$(cat "$CASE_DIR/linger.pid")"
+kill -0 "$linger_pid" 2>/dev/null || fail 'the late Luna wrapper did not survive worker rc handling'
+kill -TERM -- "-$linger_pid" 2>/dev/null || kill -TERM "$linger_pid" 2>/dev/null || :
+for _ in {1..50}; do kill -0 "$linger_pid" 2>/dev/null || break; sleep 0.02; done
+kill -KILL -- "-$linger_pid" 2>/dev/null || kill -KILL "$linger_pid" 2>/dev/null || :
+printf 'PASS worker reads Luna rc without waiting for the wrapper cleanup\n'
 
 auto_root="$test_root/auto-missing-zc/.scratch"
 auto_home="$test_root/auto-missing-zc/home"

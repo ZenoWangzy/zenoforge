@@ -58,7 +58,8 @@ jobs:
       actions: read
       contents: read
       pull-requests: read
-    runs-on: ubuntu-24.04
+    # Heavy Linux job: vars.ZF_LINUX_RUNNER picks a self-hosted runner; fork PRs always stay on the hosted runner (GitHub: Security hardening for self-hosted runners).
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.ZF_LINUX_RUNNER || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     # 50 successful runs: max 25s; 1.5x rounded up = 1m.
     timeout-minutes: 1
     outputs:
@@ -131,7 +132,10 @@ jobs:
           fi
           suite_list=''
           if [[ "$full_suite" != true ]]; then
-            suite_list="$(node engine/focused-test-paths.mjs --range "$base_sha" "$HEAD_SHA")"
+            # PRs run the direct selection; the main push run adds the tests that only mention a changed file name, batched over the PRs since the last green head.
+            focus_direct=0
+            if [[ "$EVENT_NAME" == pull_request ]]; then focus_direct=1; fi
+            suite_list="$(ZF_FOCUS_DIRECT="$focus_direct" node engine/focused-test-paths.mjs --range "$base_sha" "$HEAD_SHA")"
             if [[ "$EVENT_NAME" == pull_request && -f engine/focused-selection-misses.mjs ]]; then
               node engine/focused-selection-misses.mjs --record \
                 --sha "$HEAD_SHA" --pr "${{ github.event.pull_request.number }}" --base-sha "$base_sha" \
@@ -168,7 +172,8 @@ jobs:
   suites:
     needs: select
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.select.result == 'success' && (github.event_name != 'pull_request' || needs.select.outputs.suites != '[]'))) }}
-    runs-on: ubuntu-24.04
+    # Heavy Linux job: vars.ZF_LINUX_RUNNER picks a self-hosted runner; fork PRs always stay on the hosted runner (GitHub: Security hardening for self-hosted runners).
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.ZF_LINUX_RUNNER || '"ubuntu-24.04"') || 'ubuntu-24.04' }}
     # Max healthy run: 47917226818 (shard 1, 74m); 1.5x rounded up = 111m.
     timeout-minutes: 111
     strategy:

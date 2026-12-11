@@ -116,7 +116,7 @@ WATCH
 worker_scope_of_pid() { # pid -> scope unit name
   local line
   [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 0
-  read -r line < "/proc/$1/cgroup" 2>/dev/null || return 0
+  read -r line 2>/dev/null < "/proc/$1/cgroup" || return 0
   line="${line##*/}"
   [[ "$line" =~ ^run-p[1-9][0-9]*-i[^/]*\.scope$ ]] && printf '%s\n' "$line"
   return 0
