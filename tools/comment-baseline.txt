@@ -33,7 +33,7 @@
 32	engine/bin/worker.test.sh
 1	engine/bin/zc-quota.test.sh
 34	engine/bin/zf-issue-transition.test.sh
-16	engine/blind-rerun-gate.test.sh
+14	engine/blind-rerun-gate.test.sh
 2	engine/call-profile.sh
 16	engine/cdp-page-registry.cjs
 1	engine/cdp-page-registry.test.mjs
@@ -42,7 +42,7 @@
 4	engine/check-gh-flags.sh
 1	engine/check-gh-flags.test.sh
 1	engine/check-pipeline-lesson-window.sh
-9	engine/check-rulings-model-source.test.sh
+5	engine/check-rulings-model-source.test.sh
 6	engine/check-rulings.sh
 8	engine/check-rulings.test.sh
 4	engine/ci-repair-receipt.mjs
@@ -110,7 +110,6 @@
 9	engine/focused-test-paths.test.mjs
 15	engine/formal/dispatch-claim/replay.test.sh
 5	engine/formal/dispatch-claim/verify-model.sh
-1	engine/formal/dispatch-claim/verify.test.sh
 2	engine/fruit-migration-analyze.test.mjs
 1	engine/generate-lesson-enforcers.test.mjs
 4	engine/gh-auto-merge-guard.sh
@@ -199,7 +198,6 @@
 11	engine/lib-migration-gate.sh
 1	engine/lib-migration-gate.test.sh
 5	engine/lib-model-policy.test.sh
-14	engine/lib-supervisor-inbox.test.sh
 2	engine/lib-test-setup.sh
 196	engine/lib.d/advisor-batch.sh
 2	engine/lib.d/advisor-plan-contract.sh
@@ -381,7 +379,7 @@
 3	engine/mac-autopilot/sched-pack-file.test.sh
 13	engine/mac-autopilot/scheduler-gates-ci-slots.test.sh
 5	engine/mac-autopilot/scheduler-gates-git.test.sh
-13	engine/mac-autopilot/scheduler-gates-main-workflow.test.sh
+12	engine/mac-autopilot/scheduler-gates-main-workflow.test.sh
 9	engine/mac-autopilot/scheduler-gates-merge-entry.test.sh
 12	engine/mac-autopilot/scheduler-gates-merge-station.test.sh
 9	engine/mac-autopilot/scheduler-gates-priority.test.sh
@@ -457,7 +455,7 @@
 6	engine/mac-autopilot/scheduler.d/locks-views-trap.test.sh
 79	engine/mac-autopilot/scheduler.d/locks-views.sh
 4	engine/mac-autopilot/scheduler.d/main-red-optional-file.test.sh
-15	engine/mac-autopilot/scheduler.d/merge-census-latest.test.sh
+12	engine/mac-autopilot/scheduler.d/merge-census-latest.test.sh
 106	engine/mac-autopilot/scheduler.d/merge-lane.sh
 42	engine/mac-autopilot/scheduler.d/merge-prep.sh
 1	engine/mac-autopilot/scheduler.d/merge-result-check.test.sh
@@ -509,7 +507,7 @@
 2	engine/mac-autopilot/station-standards.test.sh
 10	engine/mac-autopilot/station_health.py
 9	engine/mac-autopilot/station_standards.py
-37	engine/mac-autopilot/stuck-worker-disposition.test.sh
+33	engine/mac-autopilot/stuck-worker-disposition.test.sh
 11	engine/mac-autopilot/supervisor-arbiter-claude-route.test.sh
 137	engine/mac-autopilot/supervisor-arbiter.test.sh
 2	engine/mac-autopilot/test-env.sh
@@ -584,7 +582,6 @@
 68	engine/night/maintainer-health-mail.sh
 32	engine/night/maintainer-health-mail.test.sh
 9	engine/night/night-test-progress.mjs
-1	engine/night/night-test-progress.test.mjs
 3	engine/night/night.test.sh
 14	engine/night/node-health-rules.sh
 31	engine/night/node-health-rules.test.sh
@@ -620,7 +617,7 @@
 1	engine/pipeline-suites-scope.mjs
 1	engine/pipeline-suites-scope.test.mjs
 11	engine/platform-env.sh
-17	engine/platform-env.test.sh
+16	engine/platform-env.test.sh
 9	engine/pr-ci-gate-paths.test.sh
 1	engine/pre-push-guard.sh
 27	engine/probe-codex-sandbox.sh

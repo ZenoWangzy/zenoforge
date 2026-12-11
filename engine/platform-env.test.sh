@@ -46,7 +46,6 @@ got="$(ZF_BREW_PREFIXES="$t/arm $t/intel" run darwin24.0 "$base" 'printf %s "$PA
 want="$engine/portable-shim:$t/intel/bin:$(gnubin "$t/intel")$base:$t/intel/opt/util-linux/bin"
 got="$(ZF_BREW_PREFIXES="$t/nothing $t/intel" run darwin24.0 "$base" 'printf %s "$PATH"')"
 [[ "$got" == "$want" ]] || fail $'Intel PATH wrong\n got:  '"$got"$'\n want: '"$want"
-# Sourcing again, in the same shell and in a child, does not grow PATH.
 once="$(ZF_BREW_PREFIXES="$t/arm" run darwin24.0 "$base" 'printf %s "$PATH"')"
 twice="$(ZF_BREW_PREFIXES="$t/arm" run darwin24.0 "$base" 'source "$2/platform-env.sh"; "$BASH" -c "OSTYPE=darwin24.0; source $2/platform-env.sh; printf %s \"\$PATH\""')"
 [[ "$twice" == "$once" ]] || fail 'sourcing platform-env.sh twice changed PATH'

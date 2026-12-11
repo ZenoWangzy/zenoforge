@@ -13,7 +13,7 @@ if [[ $# == 1 && $1 =~ ^[0-9]+$ ]]; then
 elif [[ $# == 3 && $1 == --image-lane && $2 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ ]]; then
   image_lane=1 pr=$2 anchor=$3
 else
-  echo 'usage: hf-merge.sh [--image-lane <anchor-issue>] <pr-number>' >&2
+  echo 'usage: hf-merge.sh <pr-number> | hf-merge.sh --image-lane <pr-number> <anchor-issue>' >&2
   exit 2
 fi
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)

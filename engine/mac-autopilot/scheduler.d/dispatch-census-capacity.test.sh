@@ -693,7 +693,7 @@ gh() {
     *'pulls/505/reviews?per_page=100'*)
       printf 'HTTP/2 200 OK\r\nETag: "reviews-505"\r\n\r\n'; cat "$fixture/human-reviews.json" ;;
     'api --paginate repos/{owner}/{repo}/pulls/505/reviews') cat "$fixture/human-reviews.json" ;;
-    'api --paginate repos/{owner}/{repo}/pulls/505/comments') cat "$fixture/human-comments.json" ;;
+    'api --paginate repos/{owner}/{repo}/pulls/505/comments'*) cat "$fixture/human-comments.json" ;;
     *) printf 'unexpected gh query during human feedback: %s\n' "$*" >&2; return 97 ;;
   esac
 }

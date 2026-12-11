@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run one coding agent on Codex luna by default, with ZCode (GLM-5.3, bin/zc) as failover.
 # Same interface as luna: worker <key> <cwd> <prompt-file> [output-schema.json]
 # Every backend reports in .scratch/luna/<key>/ (last.md = the final JSON, rc, backend). WORKER_BACKEND=luna|zc
 # selects the initial backend; a health failure can still fail over once. WORKER_STALL_MINUTES defaults to 10.
@@ -205,8 +204,12 @@ if [[ -f $S/luna/rounds.log ]] && awk -v key="$key" '
 ' "$S/luna/rounds.log"; then
   if ! model_not_found_cached gpt-6.1-terra && fallback_model_allowed gpt-6.1-terra; then model=gpt-6.1-terra; fi
 fi
-b=${WORKER_BACKEND:-}  # 10-28: zc's 84% failure was our wrapper (json output, Built-in fatal), fixed
-inflight() { local n=0 f; for f in "$S"/luna/*/backend; do [[ $(cat "$f" 2>/dev/null) == "$1" && ! -f ${f%/backend}/rc ]] && n=$((n+1)); done; echo "$n"; }
+b=${WORKER_BACKEND:-}
+if [[ ${ZF_FACTORY_WORKER:-0} == 1 && $b == zc ]]; then
+  b=luna
+  printf '[%s] backend=zc rerouted to luna; reason=factory workers use Codex\n' "$(date -u +%FT%TZ)" >> "$d/placement.log"
+  printf '%s\n' 'worker: factory workers use Codex; using luna instead of zc' >&2
+fi
 # config.sh exports ZF_CONFIG_ROOT and more; resolve in a subshell so none of it reaches the agents
 mapfile -t zc_argv < <(source "$B/../config.sh" >/dev/null 2>&1 && zf_zcode_bin_argv)
 zc_executable=${zc_argv[0]:-$S/zc-src/bin/zcode}
@@ -279,24 +282,7 @@ breaker_open_for() {
   (( now - touched < ${WORKER_BREAKER_SECONDS:-1800} ))
 }
 if [[ -z $b ]]; then
-  zc_open=0; luna_open=0
-  breaker_open_for zc && zc_open=1
-  breaker_open_for luna && luna_open=1
-  if (( zc_open && !luna_open )); then
-    b=luna
-    if ! zc_runnable; then
-      printf 'worker: %s; using luna instead of zc\n' "$(zc_unavailable_reason)" >&2
-    fi
-  elif (( luna_open && !zc_open )); then b=zc
-  else
-    # 10-28: both quotas reset; spread load so neither provider hits its weekly cap first (zc-only burned GLM's in ~1 h)
-    exec {lk}>"$S/tmp/${factory_cache_prefix}worker-pick.lock"; flock "$lk"
-    l=$(inflight luna) z=$(inflight zc)
-    if (( z < l )); then b=zc; elif (( l < z )); then b=luna
-    else [[ $(cat "$S/tmp/${factory_cache_prefix}worker-last" 2>/dev/null) == zc ]] && b=luna || b=zc; fi
-    echo "$b" > "$S/tmp/${factory_cache_prefix}worker-last"
-    flock -u "$lk"; exec {lk}>&-
-  fi
+  b=luna
 fi
 if [[ $b == zc ]] && breaker_open_for zc; then
   zc_hold=$(hold_reason zc || true)
@@ -502,7 +488,7 @@ run_rc=0
 run_queued=0
 run_stop_failed=0
 run_backend() {
-  local backend=$1 pid backend_pid last_activity now progress run_started current_worktree previous_worktree
+  local backend=$1 pid backend_pid last_activity now activity_now progress run_started current_worktree previous_worktree gate_heartbeat gate_heartbeat_fresh stall_after_ns
   local events_state last_state previous_events previous_last stderr_offset=0 stdout_offset=0 wrapper_stderr_offset=0 events_offset=0
   local retry_seen=0 retry_delta=0 output_progress=0 model_error=''
   local monitor_reason='' should_stop=0 group_pid zc_prompt="$S/tmp/$key.zc-prompt.md"
@@ -521,13 +507,14 @@ run_backend() {
   [[ -s $d/stderr.log ]] && mv "$d/stderr.log" "$d/stderr.$attempt_prev.$attempt_stamp.log"
   [[ -s $d/backend-run.stderr.log ]] && mv "$d/backend-run.stderr.log" "$d/backend-run.stderr.$attempt_prev.$attempt_stamp.log"
   echo "$backend" > "$d/attempt-backend"
-  rm -f "$d/rc" "$d/codex.pid" "$d/backend-run.pid" "$d/last.md" "$d/gate-wait" "$d/fatal-evidence" \
+  rm -f "$d/rc" "$d/codex.pid" "$d/backend-run.pid" "$d/last.md" "$d/gate-wait" "$d/test-gate-heartbeat" "$d/fatal-evidence" \
     "$d/stderr.log" "$d/backend-run.stdout.log" "$d/backend-run.stderr.log"
   previous_worktree=$(worktree_state)
   previous_events=$(file_state "$d/events.jsonl")
   previous_last=$(file_state "$d/last.md")
-  last_activity=$(date +%s)
-  # Both backends place remotely the same way: the probe checks backend login and reachability.
+  last_activity=$(date +%s%N)
+  stall_after_ns=$((stall_after * 1000000000))
+  # Both backends place remotely the same way: the probe checks the backend itself (zcode --version / codex login status).
   worker_host=local
   if (( ! brief_read_only )); then
     worker_host=$(python3 "$B/worker-remote.py" choose "$backend" "$key" 2>>"$d/placement.log") || worker_host=local
@@ -540,10 +527,10 @@ run_backend() {
       cat "$prompt"
       [[ -n $schema ]] && printf '\n\nYour final message must be exactly one JSON object that matches this JSON Schema, with no prose and no code fence:\n%s\n' "$(cat "$schema")"
     } > "$zc_prompt"
-    backend_cmd=(env "${backend_access[@]}" ZC_OUT_ROOT="$S/luna" ZF_WORKER_HOST="$worker_host" "$B/zc" "$key" "$cwd" "$zc_prompt")
+    backend_cmd=(env "${backend_access[@]}" ZC_OUT_ROOT="$S/luna" ZF_WORKER_GATE_HEARTBEAT_FILE="$d/test-gate-heartbeat" ZF_WORKER_HOST="$worker_host" "$B/zc" "$key" "$cwd" "$zc_prompt")
   else
     round_model=$model
-    backend_cmd=(env "${backend_access[@]}" CODEX_MODEL="$model" ZF_WORKER_HOST="$worker_host" "$B/luna" "$key" "$cwd" "$prompt" "$schema")
+    backend_cmd=(env "${backend_access[@]}" CODEX_MODEL="$model" ZF_WORKER_GATE_HEARTBEAT_FILE="$d/test-gate-heartbeat" ZF_WORKER_HOST="$worker_host" "$B/luna" "$key" "$cwd" "$prompt" "$schema")
   fi
   [[ ! -e "$d/stopped-by" ]] || exit 143
   setsid --wait bash -c 'pid_file=$1; shift; printf "%s\n" "$$" > "$pid_file"; exec "$@"' \
@@ -562,7 +549,7 @@ run_backend() {
     fi
     monitor_reason=$(fatal_reason || true)
     if [[ -n $monitor_reason ]]; then should_stop=1; break; fi
-    now=$(date +%s); progress=0; retry_delta=0; output_progress=0
+    progress=0; retry_delta=0; output_progress=0
     current_worktree=$(worktree_state)
     [[ $current_worktree == "$previous_worktree" ]] || progress=1
     previous_worktree=$current_worktree
@@ -581,17 +568,26 @@ run_backend() {
     stdout_offset=$(stat -c %s "$d/backend-run.stdout.log" 2>/dev/null || echo "$stdout_offset")
     wrapper_stderr_offset=$(stat -c %s "$d/backend-run.stderr.log" 2>/dev/null || echo "$wrapper_stderr_offset")
     if (( output_progress && !retry_seen && !retry_delta )); then progress=1; fi
-    if (( progress )); then last_activity=$now; retry_seen=$retry_delta
+    gate_heartbeat=''
+    gate_heartbeat_fresh=0
+    if [[ -f $d/test-gate-heartbeat ]]; then
+      gate_heartbeat=$(date -r "$d/test-gate-heartbeat" +%s%N 2>/dev/null || true)
+    fi
+    activity_now=$(date +%s%N); now=$((activity_now / 1000000000))
+    if (( progress )); then last_activity=$activity_now; retry_seen=$retry_delta
     elif (( retry_delta )); then retry_seen=1; fi
-    # Backends write codex.pid only once past the shared capacity gate; queueing there is not a stall (w3 was killed 2026-10-26).
+    if [[ $gate_heartbeat =~ ^[0-9]+$ ]] && (( activity_now >= gate_heartbeat && activity_now - gate_heartbeat <= stall_after_ns )); then
+      (( gate_heartbeat <= last_activity )) || last_activity=$gate_heartbeat
+      gate_heartbeat_fresh=1
+    fi
     if [[ ! -s $d/codex.pid ]]; then
-      last_activity=$now
+      if [[ ! -e $d/gate-wait && $gate_heartbeat_fresh == 0 ]]; then last_activity=$activity_now; fi
       if (( now - run_started >= queue_after )); then
         monitor_reason="queued at the capacity gate for ${queue_after}s: no backend process started (codex.pid absent; see gate-wait)"
         run_queued=1; should_stop=1; break
       fi
     fi
-    if (( now - last_activity >= stall_after )); then
+    if (( gate_heartbeat_fresh == 0 && activity_now - last_activity >= stall_after_ns )); then
       if [[ $backend == luna ]] && (( retry_seen )); then monitor_reason="model retry stalled for ${stall_after}s"
       else monitor_reason="no progress for ${stall_after}s: events/output unchanged and git status --porcelain plus HEAD unchanged"; fi
       should_stop=1; break
@@ -647,8 +643,8 @@ run_with_model_fallback() {
       run_backend luna
       (( run_stop_failed )) && return
       (( run_rc != 0 )) || return
-      if [[ $run_reason == 'model retry stalled for '* ]]; then reason=retry-stalled
-      else reason=$(model_failure_reason || true); fi
+      [[ $run_reason != 'model retry stalled for '* ]] || return
+      reason=$(model_failure_reason || true)
       [[ -n $reason ]] || return
       if [[ $reason == unsupported ]]; then
         unsupported_models[$model]=1
@@ -663,9 +659,9 @@ run_with_model_fallback() {
           fi
         done
       fi
-      if [[ $reason != retry-stalled ]] && (( ! untried_allowed )); then
+      if (( ! untried_allowed )); then
         run_rc=1
-        run_reason=''
+        run_reason="model fallback exhausted after $reason"
         printf '%s\n' 'model-fallback exhausted: no untried allowed model remains' >&2
         return
       fi
@@ -677,9 +673,10 @@ run_with_model_fallback() {
         gpt-6.1-terra) candidate=gpt-6.1-sol ;;
         *) candidate=gpt-6-luna ;;
       esac
-      if fallback_model_allowed "$candidate" && [[ -z ${unsupported_models[$candidate]+x} ]] && ! model_not_found_cached "$candidate"; then next=$candidate; break; fi
+      if fallback_model_allowed "$candidate" && [[ -z ${unsupported_models[$candidate]+x} ]] &&
+        ! model_not_found_cached "$candidate" && [[ -z ${attempted[$candidate]+x} ]]; then next=$candidate; break; fi
     done
-    [[ -n $next ]] || { run_rc=1; run_reason=''; return; }
+    [[ -n $next ]] || { run_rc=1; run_reason="model fallback exhausted after $reason"; return; }
     model=$next
     if [[ $from != "$model" ]]; then
       entry="model-fallback $from -> $model ($reason)"
@@ -705,9 +702,17 @@ queue_fail() {
 }
 run_with_model_fallback "$b"
 (( run_queued )) && queue_fail "$b"
+if (( run_stop_failed )); then
+  final_reason="$b backend session did not stop; refusing a retry"
+  printf '[%s] rc=75 reason=%s\n' "$(date -u +%FT%TZ)" "$final_reason" >> "$d/failover"
+  printf '%s\n' "$final_reason" >&2
+  echo 75 > "$d/rc"; exit 75
+fi
 final_backend=$b
 if [[ -n $run_reason ]]; then
   failed_backend=$b; first_reason=$run_reason
+  luna_retry=0
+  [[ $failed_backend != luna ]] || luna_retry=1
   if [[ $failed_backend == zc ]] && locked_db_failure; then
     # No breaker, no luna: wait out the lock (5 s for the lock holder, then 15 s more for the queue behind it) and
     # retry zc once in the same clone with the resume prompt; a second locked failure ends rc=75.
@@ -736,7 +741,7 @@ if [[ -n $run_reason ]]; then
   fi
   if [[ -n $run_reason ]]; then
     touch "$(breaker_path "$failed_backend")"
-    next_backend=luna; [[ $failed_backend == luna ]] && next_backend=zc
+    next_backend=luna
     printf '[%s] backend=%s failed; next=%s; reason=%s\n' "$(date -u +%FT%TZ)" "$failed_backend" "$next_backend" "$first_reason" >> "$d/failover"
     quote_fatal_evidence
     resume_prompt_for "$first_reason"
@@ -745,26 +750,39 @@ if [[ -n $run_reason ]]; then
     next_hold=$(hold_reason "$next_backend" || true)
     if [[ -n $next_hold ]]; then
       printf '[%s] backend=%s skipped; reason=%s\n' "$(date -u +%FT%TZ)" "$next_backend" "$next_hold" >> "$d/failover"
-      final_reason="both backends failed: $failed_backend: $first_reason; $next_backend: $next_hold"
+      if (( luna_retry )); then
+        final_reason="luna retry skipped: first attempt: $first_reason; codex hold: $next_hold"
+      else
+        final_reason="both backends failed: $failed_backend: $first_reason; $next_backend: $next_hold"
+      fi
       printf '[%s] rc=75 reason=%s\n' "$(date -u +%FT%TZ)" "$final_reason" >> "$d/failover"
       printf '%s\n' "$final_reason" >&2
       echo 75 > "$d/rc"; exit 75
     fi
-    run_with_model_fallback "$next_backend"
+    if (( luna_retry )); then run_backend luna; else run_with_model_fallback "$next_backend"; fi
     (( run_queued )) && queue_fail "$next_backend"
+    if (( run_stop_failed )); then run_reason='backend session did not stop; refusing another retry'; fi
     final_backend=$next_backend
     if [[ -n $run_reason ]]; then
       second_reason=$run_reason
       touch "$(breaker_path "$next_backend")"
       printf '[%s] backend=%s failed; reason=%s\n' "$(date -u +%FT%TZ)" "$next_backend" "$second_reason" >> "$d/failover"
       quote_fatal_evidence
-      final_reason="both backends failed: $failed_backend: $first_reason; $next_backend: $second_reason"
+      if (( luna_retry )); then
+        final_reason="luna failed twice: first attempt: $first_reason; fresh luna session: $second_reason"
+      else
+        final_reason="both backends failed: $failed_backend: $first_reason; $next_backend: $second_reason"
+      fi
       printf '[%s] rc=75 reason=%s\n' "$(date -u +%FT%TZ)" "$final_reason" >> "$d/failover"
       printf '%s\n' "$final_reason" >&2
       echo 75 > "$d/rc"; exit 75
     fi
     if (( run_rc != 0 )); then
-      final_reason="both backends failed: $failed_backend: $first_reason; $next_backend exited rc=$run_rc"
+      if (( luna_retry )); then
+        final_reason="luna failed twice: first attempt: $first_reason; fresh luna session exited rc=$run_rc"
+      else
+        final_reason="both backends failed: $failed_backend: $first_reason; $next_backend exited rc=$run_rc"
+      fi
       printf '[%s] backend=%s failed; rc=%s\n' "$(date -u +%FT%TZ)" "$next_backend" "$run_rc" >> "$d/failover"
       printf '[%s] rc=75 reason=%s\n' "$(date -u +%FT%TZ)" "$final_reason" >> "$d/failover"
       printf '%s\n' "$final_reason" >&2

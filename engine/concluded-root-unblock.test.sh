@@ -1012,7 +1012,6 @@ unset BLOCKER_GRAPH_JSON
 assert_contains "childless tracker with no PR and no unit still goes to triage" "$(cat "$ROOT_WRITE_LOG")" "needs-triage"
 
 # A parent requeued after its children closed has its own remaining work
-# (issue 1397 was reclosed five minutes after a supervisor requeue).
 cat > "$STATE_DIR/500040.json" <<'EOF'
 {"recut_children":[500041],"requeued_at":"2026-09-28T14:34:06Z"}
 EOF
