@@ -15,3 +15,4 @@ zenoforge-prod-anomaly.timer - timer-alerted-zenoforge-prod-anomaly.timer
 zenoforge-roi-collector.timer - timer-alerted-zenoforge-roi-collector.timer
 zenoforge-retro.timer - timer-alerted-zenoforge-retro.timer
 zenoforge-branch-gc.timer - timer-alerted-zenoforge-branch-gc.timer
+zenoforge-intake-judge.timer - timer-alerted-zenoforge-intake-judge.timer
