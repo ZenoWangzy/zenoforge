@@ -891,7 +891,7 @@ export function focusedTestPaths(changedPaths, trackedPaths, refs = {}) {
 
   for (const testPath of helperTests.tests) tests.add(testPath);
 
-  for (const [sourcePath, scriptTests] of filenameTests) {
+  for (const [sourcePath, scriptTests] of refs.direct ? [] : filenameTests) {
     for (const testPath of scriptTests) {
       // Shell caller coverage cannot see Node harnesses dynamically loading the helper.
       if (!helperTests.mappedPaths.has(sourcePath) || testPath.endsWith('.test.mjs')) tests.add(testPath);
@@ -969,7 +969,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
     const tracked = new Set(execFileSync('git', ['ls-tree', '-r', '--name-only', mappingRef], { encoding: 'utf8' })
       .trim().split('\n').filter(Boolean));
     const selected = focusedTestPaths(changedPaths(`${oldBase}..${newMain}`), tracked, {
-      baseRef: oldBase, headRef: newMain, mappingRef, cwd: process.cwd(),
+      baseRef: oldBase, headRef: newMain, mappingRef, cwd: process.cwd(), direct: process.env.ZF_FOCUS_DIRECT === '1',
     });
     // Wait for the write: process.exit() drops a piped stdout past 64 KiB (10-29 census incident).
     if (selected.length > 0) await new Promise((resolve) => process.stdout.write(`${selected.join('\n')}\n`, resolve));
