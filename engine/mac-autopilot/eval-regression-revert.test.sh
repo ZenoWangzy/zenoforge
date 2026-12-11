@@ -57,7 +57,17 @@ for mode in --pin --engine-pin; do
     || fail "$mode gate refused an unlisted skill upgrade"
   [[ -z "$skill_stages" ]] || fail "$mode gate assigned eval stages to an unlisted skill upgrade"
 done
-for path in .zenoforge/skills/new-stage/SKILL.md engine/prompts/retro.md engine/prompts/supervisor-cap-triage.md engine/prompts/guarded-recut-hand.md; do
+[[ "$(bash "$eval_map" --pin <<<'engine/prompts/advisor-verdicts.json')" == 'end-to-end ' ]] \
+  || fail 'advisor verdict routing was not assigned its existing end-to-end eval cases'
+[[ "$(bash "$eval_map" <<<'engine/prompts/retro.md')" == 'retro ' ]] \
+  || fail 'retro prompt did not select the retro eval stage'
+[[ "$(bash "$eval_map" --pin <<<'engine/prompts/retro.schema.json')" == 'retro ' ]] \
+  || fail 'retro schema did not select the retro eval stage'
+[[ "$(bash "$eval_map" --pin <<<'engine/eval/retro-case.mjs')" == 'retro ' ]] \
+  || fail 'retro case changes did not select the retro eval stage'
+[[ "$(bash "$eval_map" --pin <<<$'.zenoforge/prompts/retro.md\n.zenoforge/prompts/retro.schema.json')" == 'retro ' ]] \
+  || fail 'target retro prompt and schema did not select one retro eval stage'
+for path in .zenoforge/skills/new-stage/SKILL.md engine/prompts/supervisor-cap-triage.md engine/prompts/guarded-recut-hand.md; do
   if bash "$eval_map" --pin <<<"$path" >"$test_env_root/stdout" 2>"$test_env_root/stderr"; then
     fail "pin gate accepted unmeasurable decision input $path"
   fi

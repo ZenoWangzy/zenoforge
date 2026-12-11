@@ -193,11 +193,13 @@ test('maps retro admission and skill evaluation inputs to their changed suites',
     ['engine/rule-lane.sh', 'engine/rule-lane.test.sh'],
     ['engine/related-tests.d/retro-candidate-admission.json', 'engine/focused-test-paths.test.mjs'],
     ['engine/related-tests.d/advisor-verdicts.json', 'engine/focused-test-paths.test.mjs'],
+    ['engine/related-tests.d/source-comments.json', 'engine/focused-test-paths.test.mjs'],
     ['engine/prompts/advisor-verdicts.json', 'engine/advisor-plan.test.mjs'],
     ['engine/prompts/advisor-verdicts.json', 'engine/advisor-plan-brief.test.sh'],
     ['engine/advisor-core.sh', 'engine/advisor-plan-brief.test.sh'],
     ['engine/advisor-plan.mjs', 'engine/advisor-plan.test.mjs'],
     ['engine/related-tests.d/land-direct-main-push.json', 'engine/focused-test-paths.test.mjs'],
+    ['engine/source-comments.mjs', 'engine/mac-autopilot/supply-cut-comment-targets.test.mjs'],
     ['engine/prompts/retro.md', 'engine/retro/retro.test.sh'],
     ['engine/prompts/retro.schema.json', 'engine/retro/retro.test.sh'],
   ];
@@ -658,12 +660,16 @@ test('adds cross-script scanners for any pipeline shell or module change', () =>
     'engine/jq-arg-safety.test.sh',
     'engine/notify.test.sh',
     'engine/queue-order.test.sh',
+    'engine/self-contained-imports.test.mjs',
   ];
   const tracked = new Set([...scanners, 'engine/run-recut.test.sh']);
 
   assert.deepEqual(focusedTestPaths(['engine/run-recut.sh'], tracked), [
-    ...scanners,
+    'engine/jq-arg-safety.test.sh',
+    'engine/notify.test.sh',
+    'engine/queue-order.test.sh',
     'engine/run-recut.test.sh',
+    'engine/self-contained-imports.test.mjs',
   ]);
   assert.deepEqual(focusedTestPaths(['engine/focused-test-paths.mjs'], new Set([
     ...scanners,
@@ -679,6 +685,7 @@ test('adds cross-script scanners when a pipeline test file itself changes', () =
     'engine/jq-arg-safety.test.sh',
     'engine/notify.test.sh',
     'engine/queue-order.test.sh',
+    'engine/self-contained-imports.test.mjs',
   ];
   assert.deepEqual(focusedTestPaths(['engine/focused-test-paths.test.mjs'], new Set([
     ...scanners,
@@ -1369,7 +1376,7 @@ test('leaves changed package vitest files to their package gate', () => {
 test('source changes select ratchets and vendored source selects only the suppression ratchet', () => {
   const ratchet = 'engine/size-ratchet.test.sh', suppression = 'engine/suppression-ratchet.test.sh';
   const tracked = new Set([ratchet, suppression, 'engine/issue-pipeline.test.sh', 'engine/new-helper.test.mjs']);
-  for (const path of ['engine/issue-pipeline.sh', 'engine/new-helper.mjs', 'tools/size-ratchet.sh', 'tools/size-baseline.txt', 'tools/suppression-ratchet.mjs', 'tools/source-comments.mjs', 'tools/suppression-baseline.txt', 'tools/suppression-exceptions.json', 'cli/new-helper.py', 'engine/new-helper.bash']) {
+  for (const path of ['engine/issue-pipeline.sh', 'engine/new-helper.mjs', 'engine/source-comments.mjs', 'tools/size-ratchet.sh', 'tools/size-baseline.txt', 'tools/suppression-ratchet.mjs', 'tools/source-comments.mjs', 'tools/suppression-baseline.txt', 'tools/suppression-exceptions.json', 'cli/new-helper.py', 'engine/new-helper.bash']) {
     assert.ok(focusedTestPaths([path], tracked).includes(suppression) && ((path.startsWith('cli/') || path === 'tools/suppression-baseline.txt' || path === 'tools/suppression-exceptions.json') ? !focusedTestPaths([path], tracked).includes(ratchet) : focusedTestPaths([path], tracked).includes(ratchet)), path);
   }
   for (const path of ['engine/issue-pipeline.test.sh', 'engine/vendor/unlisted-vendored.sh', 'engine/vendor/unlisted-vendored.bash', 'engine/notes.md']) {

@@ -768,15 +768,9 @@ else
   fi
 fi
 
-# The run lists come from the scheduler's per-tick snapshot (pr-run-snapshot.json); a missing or malformed one keeps every queue.
-# S12 deduplicates CI and Pipeline suites waiting queues independently. Keep
-# in_progress runs, waiting runs with started jobs, and each workflow's newest
-# queued/pending/waiting run. GitHub can report queued while a shard is running.
-# The replacement run supplies the SHA proof, so a [skip ci] main HEAD is safe.
-# Check-only reports plans; candidate identity is re-read before cancellation.
 if [[ "${BELL_STALE_CI_DISABLE:-0}" != "1" ]]; then
   cancelled=""
-  for wf in CI "Pipeline suites"; do
+  for wf in CI "Pipeline suites" engine-tests; do
     if ! ci_runs="$(pr_run_snapshot_section "$A" ".main_runs[\"$wf\"]")" \
       || ! jq -e 'type=="array" and all(.[]; (.databaseId|type)=="number" and (.databaseId>0) and (.databaseId|floor)==.databaseId and (.headSha|type)=="string" and (.headSha|test("^[0-9a-f]{40}$")) and (.status|type)=="string" and (.createdAt|type)=="string" and (.createdAt|test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")))' <<<"$ci_runs" >/dev/null 2>&1; then
       add_event medium "stale-main-ci-verdict-unknown:$wf" "stale-main-ci-verdict-unknown: 无法读取 $wf 的完整 run 列表,保留该队列" "the scheduler snapshot is missing or its run list is invalid"
@@ -784,6 +778,18 @@ if [[ "${BELL_STALE_CI_DISABLE:-0}" != "1" ]]; then
     fi
     waiting_runs="$(jq -c '[.[] | select(.status=="queued" or .status=="pending" or .status=="waiting")] | sort_by(.createdAt,.databaseId)' <<<"$ci_runs")"
     [[ "$(jq 'length' <<<"$waiting_runs")" -gt 1 ]] || continue
+    if [[ "$wf" == engine-tests ]] \
+      && ! jq -e --argjson now "$now" '
+        [ .[]
+          | select(.event == "push" and .headBranch == "main" and .status == "completed"
+            and (.conclusion == "success" or .conclusion == "failure"))
+          | (.updatedAt | try fromdateiso8601 catch null)
+        ]
+        | map(select(type == "number" and . <= $now))
+        | if length == 0 then false else ($now - max) < 3600 end
+      ' <<<"$ci_runs" >/dev/null 2>&1; then
+      continue
+    fi
     if ! protection="$(ci_protection 2>&1)" || ! ci_protection_valid "$protection"; then
       add_event medium "stale-main-ci-protection-unknown" "stale-main-ci-protection-unknown: 保留所有 CI run; $protection" "candidate identity must be readable before cancellation"
       break
@@ -807,7 +813,6 @@ if [[ "${BELL_STALE_CI_DISABLE:-0}" != "1" ]]; then
     fi
     for sr in "${stale_runs[@]}"; do
       rid="${sr%%:*}"; rsha="${sr#*:}"
-      # The queued run may have started after the list response.
       if ! current_run="$(gh run view "$rid" -R "${ZF_REPO:?ZF_REPO is not set}" --json databaseId,headSha,status,jobs 2>/dev/null)" \
         || ! jq -e --argjson id "$rid" --arg sha "$rsha" 'type=="object" and .databaseId==$id and .headSha==$sha and (.status|type)=="string"' <<<"$current_run" >/dev/null 2>&1; then
         add_event medium "stale-main-ci-verdict-unknown:$wf" "stale-main-ci-verdict-unknown: 取消前无法确认 $wf run $rid 的状态,保留剩余队列" "run identity or status changed during scan"

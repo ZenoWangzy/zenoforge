@@ -9,7 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const schema = JSON.parse(readFileSync(join(here, 'prompts/advisor.schema.json'), 'utf8'));
 const verdicts = JSON.parse(readFileSync(join(here, 'prompts/advisor-verdicts.json'), 'utf8'));
 
-test('advisor schema defines the plan contract and exempts terminal close verdicts', () => {
+test('advisor schema defines a nullable plan and terminal close verdicts', () => {
   const plan = schema.properties?.plan;
   assert.ok(plan, 'advisor schema is missing the plan contract');
   assert.deepEqual(schema.required, Object.keys(schema.properties));
@@ -29,7 +29,8 @@ test('advisor schema defines the plan contract and exempts terminal close verdic
   assert.equal(advisorPlanAction({ verdict: 'tracker', plan: null }), 'valid');
   assert.equal(advisorPlanAction({ verdict: 'duplicate', plan: null }), 'valid');
   assert.equal(advisorPlanAction({ verdict: 'advised' }), 'reask');
-  assert.equal(advisorPlanAction({ verdict: 'advised', plan: null }), 'reask');
+  assert.equal(advisorPlanAction({ verdict: 'advised', plan: null }), 'valid');
+  assert.equal(advisorPlanAction({ verdict: 'advised', plan: null }, true), 'valid');
   assert.equal(advisorPlanAction({
     verdict: 'advised',
     plan: {
@@ -40,14 +41,16 @@ test('advisor schema defines the plan contract and exempts terminal close verdic
       selected_problem: null,
     },
   }), 'valid');
-  assert.equal(advisorPlanAction({
+  const incompletePlan = {
     verdict: 'advised',
     plan: {
       changes: [{ file: 'engine/advisor-core.sh', symbol: 'advisor_plan_action', change: 'Validate before apply.' }],
       tests_fail_first: ['node --test engine/advisor-plan.test.mjs'],
       non_goals: ['Do not change provider selection.'],
     },
-  }), 'valid');
+  };
+  assert.equal(advisorPlanAction(incompletePlan), 'reask');
+  assert.equal(advisorPlanAction(incompletePlan, true), 'failure');
 });
 
 test('advisor verdict classifications cover the schema enum and drive both plan gates', () => {
@@ -61,6 +64,7 @@ test('advisor verdict classifications cover the schema enum and drive both plan 
   }
   for (const verdict of verdicts.requires_plan) {
     assert.equal(advisorPlanAction({ verdict }), 'reask', `${verdict} should require a plan`);
+    assert.equal(advisorPlanAction({ verdict, plan: null }), 'valid', `${verdict} should accept the nullable plan field`);
   }
 });
 
@@ -84,6 +88,23 @@ test('an advisor plan records candidate problem names, signals, and the selected
   assert.match(brief, /many workers miss one key together/);
   assert.match(brief, /Selected problem: cache stampede/);
   assert.match(brief, /## prior-art\nhttps:\/\/example\.com\/prior-art/);
+});
+
+test('a null plan leaves the original worker brief unchanged', () => {
+  const brief = 'Issue brief.\n\n## prior-art\nhttps://example.com/prior-art';
+  assert.equal(advisorPlanBrief(brief, null), brief);
+});
+
+test('a null plan removes an older plan section from the worker brief', () => {
+  const plan = {
+    changes: [{ file: 'engine/worker.sh', symbol: 'dispatch_worker', change: 'Keep the routed plan intact.' }],
+    tests_fail_first: ['bash engine/worker.test.sh'],
+    non_goals: ['Do not change provider selection.'],
+    candidate_problems: [],
+    selected_problem: null,
+  };
+  const briefWithPlan = advisorPlanBrief('Issue brief.', plan);
+  assert.equal(advisorPlanBrief(briefWithPlan, null), 'Issue brief.');
 });
 
 test('a selected problem must be one of the recorded candidates', () => {

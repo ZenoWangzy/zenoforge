@@ -3,8 +3,13 @@
     "engine/config.test.sh",
     "engine/lib-model-policy.test.sh",
     "engine/model-policy-generic.test.sh",
-    "engine/model-policy-live.test.sh"
+    "engine/model-policy-live.test.sh",
+    "engine/mac-autopilot/review-family.test.sh",
+    "engine/mac-autopilot/scheduler-gates.test.sh",
+    "engine/mac-autopilot/scheduler.d/codex-model-override.test.sh"
   ],
-  "engine/lib.d/model-policy-restrictions.sh": ["engine/config.test.sh", "engine/lib-model-policy.test.sh"],
+  "engine/lib.d/model-policy-restrictions.sh": ["engine/config.test.sh", "engine/lib-model-policy.test.sh", "engine/mac-autopilot/review-family.test.sh", "engine/mac-autopilot/scheduler-gates.test.sh", "engine/mac-autopilot/scheduler.d/codex-model-override.test.sh"],
+  "engine/mac-autopilot/config.template.json": ["engine/mac-autopilot/scheduler.test.sh", "engine/model-policy-unit-roles.test.sh", "engine/mac-autopilot/review-family.test.sh", "engine/mac-autopilot/scheduler-gates.test.sh", "cli/render.test.mjs"],
+  "engine/model-policy.default.json": ["engine/lib-model-policy.test.sh", "engine/model-policy-unit-roles.test.sh", "engine/model-policy-generic.test.sh", "engine/model-policy-live.test.sh", "engine/mac-autopilot/review-family.test.sh", "engine/mac-autopilot/scheduler-gates.test.sh"],
   "engine/related-tests.d/model-policy-restrictions.json": ["engine/focused-test-paths.test.mjs"]
 }

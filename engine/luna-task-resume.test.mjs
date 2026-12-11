@@ -55,6 +55,7 @@ const env = {
   LUNA_MAX: '10',
   LUNA_AGE_ADMIT_SECONDS: '0',
   LUNA_ADMIT_AVAIL_MB: '1',
+  LUNA_ADMIT_PACE_S: '0',
   LUNA_CPU_TARGET: '101',
   CODEX_HOME: join(home, '.codex'),
   TASK_RESUME_CAPTURE_DIR: capture,

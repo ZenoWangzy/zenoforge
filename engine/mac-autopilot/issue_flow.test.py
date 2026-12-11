@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,45 @@ import issue_flow_sources
 
 
 class IssueFlowIntegration(unittest.TestCase):
+    def test_cli_defaults_to_configured_factory_repo(self):
+        repo = "fixture/factory"
+        now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+        source_data = {"repo": repo, "fetched_epoch": now.timestamp(),
+                       "fetched_at": issue_flow.iso_time(now), "issues": [], "pulls": [], "limited": False}
+        output = StringIO()
+        with tempfile.TemporaryDirectory() as home, \
+                patch.dict(os.environ, {"ZF_FACTORY_REPO": repo, "ZF_REPO": "fixture/fallback"}), \
+                patch.object(issue_flow_sources, "fetch_sources", return_value=source_data) as fetch_sources, \
+                patch.object(issue_flow_index, "read_events", return_value=([], [])), \
+                patch.object(sys, "argv", ["issue_flow.py", "--home", home, "--now", str(now.timestamp())]), \
+                redirect_stdout(output):
+            self.assertEqual(issue_flow.main(), 0)
+        self.assertEqual(json.loads(output.getvalue())["report"]["repo"], repo)
+        fetch_sources.assert_called_once_with(repo, now, None)
+
+    def test_default_report_loaders_follow_factory_repo_then_repo_then_compatibility_default(self):
+        now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+        compatibility_repo = "fixture/compatibility"
+        cases = (
+            ({"ZF_FACTORY_REPO": "fixture/factory", "ZF_REPO": "fixture/repo"}, "fixture/factory"),
+            ({"ZF_FACTORY_REPO": "", "ZF_REPO": "fixture/repo"}, "fixture/repo"),
+            ({"ZF_FACTORY_REPO": "", "ZF_REPO": ""}, compatibility_repo),
+        )
+        for environment, expected_repo in cases:
+            source_data = {"repo": expected_repo, "fetched_epoch": now.timestamp(),
+                           "fetched_at": issue_flow.iso_time(now), "issues": [], "pulls": [], "limited": False}
+            for loader in (issue_flow.load_report, issue_flow.load_dashboard_view):
+                with self.subTest(environment=environment, loader=loader.__name__), \
+                        tempfile.TemporaryDirectory() as home, \
+                        patch.dict(os.environ, environment), \
+                        patch.object(issue_flow, "ZENOFORGE_REPO", compatibility_repo), \
+                        patch.object(issue_flow_sources, "fetch_sources", return_value=source_data) as fetch_sources, \
+                        patch.object(issue_flow_index, "read_events", return_value=([], [])):
+                    result = loader(home, now=now, units=[])
+                report = result if loader is issue_flow.load_report else result["report"]
+                self.assertEqual(report["repo"], expected_repo)
+                fetch_sources.assert_called_once_with(expected_repo, now, None)
+
     def test_closed_pull_reference_links_older_pull_data_to_issue(self):
         repo = "fixture/issue-flow"
         now = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
@@ -119,6 +159,7 @@ class IssueFlowIntegration(unittest.TestCase):
                        "issues": issues, "pulls": pulls, "limited": False, "issue_history_version": 3}
         output = StringIO()
         with tempfile.TemporaryDirectory() as home, \
+                patch.dict(os.environ, {"ZF_FACTORY_REPO": "fixture/configured", "ZF_REPO": "fixture/fallback"}), \
                 patch.object(issue_flow_sources, "fetch_sources", return_value=source_data), \
                 patch.object(issue_flow_index, "read_events", return_value=(workers, merges)), \
                 patch.object(issue_flow.ledger_history, "load_units", return_value=units), \
@@ -127,6 +168,7 @@ class IssueFlowIntegration(unittest.TestCase):
             self.assertEqual(issue_flow.main(), 0)
             daily = json.loads(output.getvalue())
             dashboard = issue_flow.load_dashboard_view(home, repo, now, units=units)
+        self.assertEqual(daily["report"]["repo"], repo)
         report = daily["report"]
         items = {row["issue"]: row for row in report["items"]}
         current = report["weeks"]["current"]

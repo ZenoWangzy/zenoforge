@@ -105,7 +105,7 @@ exec "$@"
 SH
 chmod +x "$s12/bin/gh" "$s12/bin/timeout"
 # bell reads run lists only from the scheduler snapshot
-( source "$(dirname "$bell")/runtime-env.sh"; pr_run_snapshot_publish "$s12/autopi" "[]" "[]" "$(cat "$s12/ci.json")" "$(cat "$s12/suites.json")" "[]" "" )
+( source "$(dirname "$bell")/runtime-env.sh"; pr_run_snapshot_publish "$s12/autopi" "[]" "[]" "$(cat "$s12/ci.json")" "$(cat "$s12/suites.json")" "[]" "[]" "" )
 export S12_CI_RUNS="$s12/ci.json" S12_SUITES_RUNS="$s12/suites.json"
 S12_CANCELS="$s12/cancels" BELL_STALE_CI_DISABLE=0 MAC_AUTOPILOT_ROOT="$s12/root" BELL_AUTOPI_DIR="$s12/autopi" BELL_SUPERVISOR_DIR="$s12/supervisor" PATH="$s12/bin:$PATH" bash "$bell" --check-only >/dev/null
 [[ ! -e "$s12/cancels" ]] || { echo "S12 cancelled runs in --check-only: $(cat "$s12/cancels")" >&2; exit 1; }

@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
 # Regression: a day of merged work and a waiting stock that grew must not read as zero.
-# The old report counted `stage-entered awaiting-release` metric events for "done, waiting
-# for release", which the pipeline stopped writing, so it printed 0 beside a growing stock.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"

@@ -1,0 +1,7 @@
+{
+  "engine/lib.d/triage-pr-census.sh": ["engine/triage-pr-head-branch.test.sh"],
+  "engine/run-triage.sh": ["engine/triage-pr-head-branch.test.sh"],
+  "engine/run-triage-batch.sh": ["engine/triage-pr-head-branch.test.sh"],
+  "engine/triage-pr-head-branch.test.sh": ["engine/triage-pr-head-branch.test.sh"],
+  "engine/related-tests.d/triage-pr-head-branch.json": ["engine/focused-test-paths.test.mjs"]
+}

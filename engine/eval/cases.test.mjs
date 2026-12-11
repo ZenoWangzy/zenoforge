@@ -68,6 +68,8 @@ test('paired repair case set uses frozen, hidden-check task inputs', () => {
     'zf-1037-eval-plugins-off',
     'zf-1047-review-verification',
   ]);
+  assert.equal(set.cases[0].advisorContractProbe, true);
+  assert.equal(set.cases.slice(1).some((item) => item.advisorContractProbe), false);
   for (const item of set.cases) {
     assert.match(item.baseSha, /^[a-f0-9]{40}$/);
     assert.match(item.hidden.ref, /^[a-f0-9]{40}$/);

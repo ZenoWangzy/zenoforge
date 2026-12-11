@@ -6,6 +6,7 @@
 # ZC_MODE (default yolo) maps to `zcode --mode`; yolo is not a sandbox, same trust level as luna's danger-full-access.
 # The worker is the ZCode Node bundle run through a copy of node named `zcode`, so its comm is `zcode-cli` (ZCode renames its own process title).
 set -uo pipefail
+unset CLAUDECODE
 unset GH_TOKEN GITHUB_TOKEN
 # Whole body is one { ... } block (see luna): replace this file atomically with a temp file + mv, never edit in place.
 {
@@ -37,6 +38,9 @@ slots="${LUNA_SLOTS:-$root/tmp/luna-slots}"; mkdir -p "$slots"
 # hotfix > opt > 普通 pipeline). Removed on start and on exit; a wrapper killed while waiting leaves a stale file
 # that whoever sees next drops (the scheduler's higher_priority_waiting does the same check).
 prio="${LUNA_PRIORITY:-normal}"; wait_f="$slots/wait-$prio-$$"
+worker_gate_heartbeat=${ZF_WORKER_GATE_HEARTBEAT_FILE:-}
+touch_worker_gate_heartbeat() { [[ -z $worker_gate_heartbeat ]] || touch -- "$worker_gate_heartbeat" || { echo 'zc: could not write worker gate heartbeat' >&2; exit 74; }; }
+clear_worker_gate_heartbeat() { [[ -z $worker_gate_heartbeat ]] || rm -f -- "$worker_gate_heartbeat"; }
 chain_exit_trap() {
   local cur prior
   if [[ "$BASHPID" != "$$" && "${chain_exit_trap_pid:-}" != "$BASHPID" ]]; then
@@ -47,11 +51,11 @@ chain_exit_trap() {
   eval "prior=$(sed -n 's/^trap -- //; s/ EXIT$//p' <<<"$cur")"
   trap "$1${prior:+; $prior}" EXIT # lint-exempt: preserve any existing exit trap
 }
-chain_exit_trap 'rm -f -- "$wait_f" "$out/gate-wait"; [[ -z "${scope:-}" ]] || systemctl --user stop "$scope.scope" >/dev/null 2>&1 || true'
+chain_exit_trap 'rm -f -- "$wait_f" "$out/gate-wait"; clear_worker_gate_heartbeat; [[ -z "${scope:-}" ]] || systemctl --user stop "$scope.scope" >/dev/null 2>&1 || true'
 if [[ ${ZF_WORKER_REMOTE_INNER:-0} != 1 ]]; then
   wait_attempt=0 gate_reload_at=""
   while :; do
-    [[ -e "$wait_f" ]] || printf '%(%s)T\n' -1 >"$wait_f"
+    [[ -e "$wait_f" ]] || luna_wait_ticket_publish "$wait_f"
     [[ -e "$wait_f" ]] || { echo "zc: cannot publish capacity ticket $wait_f" >&2; exit 74; }
     if [[ ! "$gate_reload_at" =~ ^[0-9]+$ ]] || (( SECONDS - gate_reload_at >= ${LUNA_GATE_RELOAD_SECONDS:-60} )); then
       luna_reload_live_gate
@@ -59,10 +63,11 @@ if [[ ${ZF_WORKER_REMOTE_INNER:-0} != 1 ]]; then
     fi
     luna_reload_gate_env
     if declare -F luna_waiter_has_room >/dev/null; then
-      if luna_waiter_has_room "$slots" "$wait_f" "$prio" "$SECONDS" zc; then break; fi
+      if luna_waiter_has_room "$slots" "$wait_f" "$prio" "$SECONDS" zc; then clear_worker_gate_heartbeat; break; fi
     elif box_has_room "$SECONDS" zc; then
-      break
+      clear_worker_gate_heartbeat; break
     fi
+    touch_worker_gate_heartbeat
     [[ -e "$wait_f" ]] || { echo "zc: capacity ticket disappeared: $wait_f" >&2; exit 74; }
     [[ -f $out/gate-wait ]] || printf '%(%s)T\n' -1 >"$out/gate-wait"
     luna_wait_backoff "$wait_attempt"
@@ -96,6 +101,7 @@ trap 'exit 129' HUP
 mem_max="${LUNA_MEM_MAX:-$(source "$B/../config.sh" >/dev/null 2>&1 && zf_worker_mem_cap mem_max)}"
 cpu_weight="${AGENT_WORKER_CPU_WEIGHT:-10}"
 if [[ ${ZF_WORKER_REMOTE_INNER:-0} == 1 ]]; then cpu_weight="${ZF_WORKER_REMOTE_CPU_WEIGHT:-20}"
+elif [[ "${ZF_LAUNCH_ORIGIN:-}" == session ]]; then cpu_weight=2000
 elif [[ "${LUNA_PRIORITY:-}" == hotfix ]]; then cpu_weight=1000; fi
 # 11-22: one argv over 128 KB fails exec (E2BIG, exit 126); zcode reads a large prompt as an attached file.
 prompt_args=(--prompt "$(<"$prompt")")
@@ -103,7 +109,7 @@ prompt_args=(--prompt "$(<"$prompt")")
 systemd_args=(--user --scope --quiet --slice="${ZF_WORKER_SLICE:-zf-workers.slice}" --unit="$scope")
 TMPDIR="$root/tmp/$key" PATH="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/install-guard:$root/bin:$PATH" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NODE_USE_ENV_PROXY=1 BASH_MAX_OUTPUT_LENGTH="$(worker_output_cap_chars)" \
   systemd-run "${systemd_args[@]}" -p TimeoutStopSec="${ZF_WORKER_SCOPE_STOP_SEC:-15}" -p MemoryHigh="$LUNA_MEM_HIGH" -p MemoryMax="${mem_max:-2G}" -p CPUQuota="${LUNA_CPU_QUOTA:-${AGENT_WORKER_CPU_QUOTA:-200%}}" -p CPUWeight="$cpu_weight" -p TasksMax="${AGENT_WORKER_TASKS_MAX:-500}" -p MemorySwapMax=0 -p OOMPolicy=continue -- \
-  "$agent_sandbox" zcode "${ZF_AGENT_ACCESS:-read}" "$run_cwd" "" -- \
+  "$B/worker-pid-namespace" "$agent_sandbox" zcode "${ZF_AGENT_ACCESS:-read}" "$run_cwd" "" -- \
   "${zcode_cmd[@]}" \
   "${prompt_args[@]}" --cwd "$run_cwd" --mode "${ZC_MODE:-yolo}" --output-format stream-json --no-color \
   >"$out/events.jsonl" 2>"$out/stderr.log" &

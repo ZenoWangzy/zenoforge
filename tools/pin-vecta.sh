@@ -432,7 +432,7 @@ build_status=0
 run_bounded_step build "$pin_engine_sync" --build "$engine_sha" "$head_sha" --out "$out_root" || build_status=$?
 
 version_dirs=()
-mapfile -t version_dirs < <(find "$out_root" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | LC_ALL=C sort)
+mapfile -t version_dirs < <(find "$out_root" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -name 'zf-pin-hash.*' -print | LC_ALL=C sort)
 version_dir="$out_root"
 if ((${#version_dirs[@]} == 1)); then
   version_dir=${version_dirs[0]}

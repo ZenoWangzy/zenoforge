@@ -47,8 +47,13 @@ case "$stage" in
     ;;
   advisor)
     identity=$(model_policy identity advisor); record_identity "$identity"
+    if [[ -n "${ZF_EVAL_ADVISOR_STAGE_SCHEMA:-}" ]]; then
+      advisor_schema="$ZF_EVAL_ADVISOR_STAGE_SCHEMA"
+    else
+      advisor_schema="$(zf_config_file prompts/advisor.schema.json)"
+    fi
     run_model_json "$wt" "$identity" 45 \
-      "$(zf_config_file prompts/advisor.schema.json)" "$prompt" "$settings" advisor
+      "$advisor_schema" "$prompt" "$settings" advisor
     ;;
   advisor-batch)
     identity=$(model_policy identity advisor); record_identity "$identity"
@@ -125,6 +130,12 @@ case "$stage" in
       *) echo "eval review: unsupported review provider: $provider" >&2; exit 64 ;;
     esac
     cat "$artifact/report.md"
+    ;;
+  retro)
+    identity=$(model_policy identity work); record_identity "$identity"
+    schema_file=$(jq -er '.schemaFile | strings' "$input")
+    run_model_json "$wt" "$identity" 45 \
+      "$schema_file" "$prompt" "$settings" work
     ;;
   supervisor)
     # Keep the configured profile, but honor the shared model-not-found cache just like the scheduler.

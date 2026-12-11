@@ -31,15 +31,15 @@ case "$command:$subcommand" in
     ;;
   api:*)
     case "$subcommand" in
-      */sub_issues?per_page=100|*/dependencies/blocked_by)
-        if [[ "$subcommand" =~ /issues/([0-9]+)/dependencies/blocked_by$ ]]; then
+      */sub_issues?per_page=100|*/dependencies/blocked_by|*/dependencies/blocked_by\?per_page=100)
+        if [[ "$subcommand" =~ /issues/([0-9]+)/dependencies/blocked_by(\?per_page=100)?$ ]]; then
           number="${BASH_REMATCH[1]}"
           if [ -f "$FAKE_GH_ROOT/blocker-replacement-$number.json" ]; then
             cp "$FAKE_GH_ROOT/blocker-replacement-$number.json" "$ZF_ISSUE_STATE_DIR/$number.json"
             rm "$FAKE_GH_ROOT/blocker-replacement-$number.json"
           fi
         fi
-        if [[ "$subcommand" == */dependencies/blocked_by && -n "${FAKE_OPS_BLOCKER_IDS:-}" ]]; then
+        if [[ "$subcommand" == */dependencies/blocked_by* && -n "${FAKE_OPS_BLOCKER_IDS:-}" ]]; then
           jq -cn --arg ids "$FAKE_OPS_BLOCKER_IDS" '$ids | split(",") | map(select(length > 0) | tonumber) | map({number:.,state:"open",labels:[]})'
         else
           printf '[]\n'

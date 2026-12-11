@@ -142,6 +142,7 @@ worker_tree_busy_usec() { # pid -> busy usec of its run-p scope (the whole worke
 worker_scope_exec() { # pid-file output-file launcher... -- command...; executed inside the worker's output/session wrapper
   local pid_file="$1" label="${2##*/}" proc_sh; shift 2
   local -a launcher=() worker_command=()
+  unset CLAUDECODE
   while (($#)) && [[ "$1" != -- ]]; do launcher+=("$1"); shift; done
   [[ "${1:-}" == -- ]] || return 2
   shift

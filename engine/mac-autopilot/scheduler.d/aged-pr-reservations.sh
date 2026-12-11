@@ -98,7 +98,8 @@ aged_pr_reservation_files() {
 
 aged_pr_recover() {
   local cursor_file="${AGED_PR_RESERVATION_CURSOR_FILE:-${A:-}/.aged-pr-reservations.cursor}" count_file="${AGED_PR_RESERVATION_COUNT_FILE:-${A:-}/aged-pr-reservations.count}"
-  local cursor cap file key processed=0 deferred=0 last_key="" failed=false
+  local cursor cap file key processed=0 deferred=0 last_key="" failed=false selected=0 record action replacement since oldest_since="" search_needed=false snapshot_failed=false
+  local AGED_PR_ISSUE_SEARCH_BATCH=true AGED_PR_ISSUE_SEARCH_READY=false AGED_PR_ISSUE_SEARCH_ROWS=""
   local -a files=()
   [[ -n "${A:-}" ]] || return 0
   cap="${AGED_PR_RESERVATION_BATCH_SIZE:-${AGED_PR_RESERVATION_MAX:-${AGED_PR_MAX:-6}}}"
@@ -106,6 +107,28 @@ aged_pr_recover() {
   cursor="$(cat "$cursor_file" 2>/dev/null || true)"
   [[ "$cursor" =~ ^[1-9][0-9]*$ ]] || cursor=""
   while IFS= read -r file; do files+=("$file"); done < <(aged_pr_reservation_files)
+  for file in "${files[@]}"; do
+    key="${file##*/pr-}"; key="${key%.json}"
+    [[ "$key" =~ ^[1-9][0-9]*$ ]] || continue
+    [[ -z "$cursor" || "$key" -gt "$cursor" ]] || continue
+    (( selected < cap )) || break
+    selected=$((selected + 1))
+    record="$(jqf -c '{action:(.action // ""),replacement:(.replacement // ""),since:(.since // "")}' "$file" 2>/dev/null)" || break
+    action="$(jqf -r .action <<<"$record")"
+    replacement="$(jqf -r .replacement <<<"$record")"
+    [[ "$action" == reopen ]] || continue
+    since="$(jqf -r .since <<<"$record")"
+    if [[ ! "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+      if [[ -n "$replacement" ]]; then continue; fi
+      break
+    fi
+    if [[ -z "$oldest_since" || "$since" < "$oldest_since" ]]; then oldest_since="$since"; fi
+    if [[ -z "$replacement" ]]; then search_needed=true; fi
+  done
+  if [[ "$snapshot_failed" != true && "$search_needed" == true ]]; then
+    slow_call_yield aged_pr_lifecycle aged_pr_issue_search_snapshot "$oldest_since" || snapshot_failed=true
+  fi
+  [[ "$snapshot_failed" != true ]] || failed=true
   for file in "${files[@]}"; do
     key="${file##*/pr-}"; key="${key%.json}"
     [[ "$key" =~ ^[1-9][0-9]*$ ]] || continue

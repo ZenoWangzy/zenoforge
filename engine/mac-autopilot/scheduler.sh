@@ -2,6 +2,7 @@
 # the product autopilot scheduler（Mac/WSL 通用）：确定性 timer 驱动的 pipeline 全自动调度。
 # 每 tick：回收完成 worker → 状态机推进 → 派发下一环节 → 门禁内自动 merge → 生成 dashboard 数据。
 set -u
+unset CLAUDECODE
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$HERE/../merge-result-check.sh"
 source "$HERE/../closing-keywords.sh"

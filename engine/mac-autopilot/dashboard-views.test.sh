@@ -9,7 +9,7 @@ cp "$script_dir/dashboard_views.py" "$script_dir/dashboard_budget.py" "$fixture/
 cat > "$fixture/live/scheduler.sh" <<'SH'
 #!/usr/bin/env bash
 case "$DV_CASE" in
-  normal) printf 'scheduler %s\n' "$*" ;;
+  normal) printf 'scheduler %s\n' "$*"; printf 'window.DASH={};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" ;;
   failed) echo 'scheduler failed'; exit 2 ;;
   stalled) trap 'echo Terminated; exit 143' TERM; sleep 30 & wait ;;
   delayed) sleep 5; exec python3 "$(dirname "$0")/generator.py" ;;
@@ -27,6 +27,7 @@ PY
 export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/state"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture"
 export MAC_AUTOPILOT_DASHBOARD_OUTPUT="$fixture/state/dashboard.data.js"
+printf '{"units":[]}\n' > "$fixture/state/units.json"
 unset AUTOPI_DASHBOARD_BUDGET_SECONDS AUTOPI_VIEWS_INLINE
 export DV_CASE=normal AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=8
 export AUTOPI_LOOP_LIBRARY_ONLY=true
@@ -45,6 +46,20 @@ grep -q 'scheduler --views dashboard' "$A/views.log" \
   || { echo 'the loop did not launch the pinned scheduler' >&2; exit 1; }
 grep -q 'event=end rc=0' "$A/views.log" \
   || { echo 'a completed run was not logged' >&2; exit 1; }
+dashboard_runs="$(grep -c 'scheduler --views dashboard' "$A/views.log")"
+DASH_NEXT=0
+launch_dashboard_views
+wait "$!"
+[[ "$(grep -c 'scheduler --views dashboard' "$A/views.log")" == "$dashboard_runs" ]] \
+  || { echo 'unchanged dashboard inputs started another render' >&2; exit 1; }
+grep -q 'event=skip reason=inputs-unchanged' "$A/views.log" \
+  || { echo 'an unchanged dashboard input set was not logged as skipped' >&2; exit 1; }
+printf '{"units":[{"id":"changed"}]}\n' > "$A/units.json"
+DASH_NEXT=0
+launch_dashboard_views
+wait "$!"
+[[ "$(grep -c 'scheduler --views dashboard' "$A/views.log")" == "$((dashboard_runs + 1))" ]] \
+  || { echo 'a changed dashboard input did not start a render' >&2; exit 1; }
 if grep -Ev '^\[[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\] views-run id=[0-9]+ elapsed=[0-9]+\.[0-9]+s ' "$A/views.log"; then
   echo 'a views-run line lacks its timestamp or elapsed time' >&2; exit 1
 fi
@@ -60,6 +75,7 @@ grep -q 'scheduler --views full' "$A/views.log" \
 printf 'window.DASH={"units":[{"id":"previous"}]};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
 : > "$A/views.log"
 export DV_CASE=failed
+printf '{"units":[{"id":"failed"}]}\n' > "$A/units.json"
 DASH_NEXT=0
 launch_dashboard_views
 rc=0; wait "$!" || rc=$?
@@ -71,6 +87,7 @@ sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | jq -e \
 printf 'window.DASH={"units":[{"id":"previous"}],"partial":false};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
 : > "$A/views.log"
 export DV_CASE=stalled AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=4
+printf '{"units":[{"id":"stalled"}]}\n' > "$A/units.json"
 DASH_NEXT=0
 launch_dashboard_views
 rc=0; wait "$!" || rc=$?
@@ -104,6 +121,7 @@ JS
 printf 'window.DASH={"units":[{"id":"previous"}]};\n' > "$MAC_AUTOPILOT_DASHBOARD_OUTPUT"
 : > "$A/views.log"
 export DV_CASE=delayed AUTOPI_DASHBOARD_RUN_LIMIT_SECONDS=8
+printf '{"units":[{"id":"delayed"}]}\n' > "$A/units.json"
 DASH_NEXT=0
 launch_dashboard_views
 rc=0; wait "$!" || rc=$?

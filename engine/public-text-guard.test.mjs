@@ -145,6 +145,41 @@ test('private terms in commit messages and PR bodies fail without being printed'
   assert.doesNotMatch(bodyOutput, new RegExp(deniedTerm));
 });
 
+test('a home path in a PR title fails with its safe location only', () => {
+  const repo = makeRepo();
+  const homePath = ['/home', 'someone', 'project'].join('/');
+  const eventPath = join(tempRoot, 'event.json');
+  writeFileSync(eventPath, JSON.stringify({ pull_request: { title: homePath } }));
+
+  const result = runGuard(repo, { GITHUB_EVENT_PATH: eventPath });
+  const output = `${result.stdout}${result.stderr}`;
+  assert.equal(result.status, 1, output);
+  assert.match(output, /PR title:1/);
+  assert.doesNotMatch(output, /someone/);
+});
+
+test('a denylisted term in a PR title fails without being printed', () => {
+  const repo = makeRepo();
+  const deniedTerm = 'internal-title-label-82d4';
+  const eventPath = join(tempRoot, 'event.json');
+  writeFileSync(eventPath, JSON.stringify({ pull_request: { title: deniedTerm } }));
+
+  const result = runGuard(repo, { GITHUB_EVENT_PATH: eventPath, ZF_PUBLIC_TEXT_DENYLIST: deniedTerm });
+  const output = `${result.stdout}${result.stderr}`;
+  assert.equal(result.status, 1, output);
+  assert.match(output, /PR title:1/);
+  assert.doesNotMatch(output, new RegExp(deniedTerm));
+});
+
+test('a clean PR title passes', () => {
+  const repo = makeRepo();
+  const eventPath = join(tempRoot, 'event.json');
+  writeFileSync(eventPath, JSON.stringify({ pull_request: { title: 'Clean title' } }));
+
+  const result = runGuard(repo, { GITHUB_EVENT_PATH: eventPath });
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+});
+
 test('home paths in commit messages and PR bodies fail when the denylist is absent', () => {
   const repo = makeRepo();
   const homePath = ['/home', 'someone', 'x'].join('/');

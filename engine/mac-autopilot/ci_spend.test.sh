@@ -88,7 +88,6 @@ assert large == 50.0, large
 assert [row["units"] for row in rows] == [0, 0, 2, 0], rows
 CHECK
 
-# The previous 500-PR census omitted 41 active-window ledger PRs in #4482.
 # A real sampling run queries ledger PRs, refreshes open heads, and reuses
 # immutable merged sizes; a failed query leaves the missing size visible.
 cat > "$a/units.json" <<'JSON'

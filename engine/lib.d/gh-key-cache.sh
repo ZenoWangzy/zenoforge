@@ -86,7 +86,12 @@ gh_issue_subissues_invalidate() {
 }
 
 gh_issue_blocked_by_fetch() {
-  gh api "repos/$1/issues/$2/dependencies/blocked_by"
+  local repo="$1" issue="$2" dependencies
+  dependencies="$(gh api "repos/$repo/issues/$issue/dependencies/blocked_by?per_page=100")" || return 1
+  if jq -e 'type == "array" and length == 100' <<<"$dependencies" >/dev/null 2>&1; then
+    dependencies="$(gh api --paginate "repos/$repo/issues/$issue/dependencies/blocked_by?per_page=100")" || return 1
+  fi
+  jq -cs 'add // []' <<<"$dependencies"
 }
 
 gh_issue_blocked_by_cached() {

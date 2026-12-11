@@ -6,7 +6,7 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 wrapper="$script_dir/gitnexus-wrapper.sh"
 installer="$script_dir/install-gitnexus-wrapper.sh"
 tmp="$(mktemp -d)"
-trap 'rm -rf -- "$tmp"' EXIT
+trap 'rm -rf -- "$tmp"; test_env_chain_exit "$test_env_root" "$test_env_prior_exit"' EXIT
 
 npm_bin="$tmp/npm/bin"
 real_path="$tmp/npm/lib/node_modules/gitnexus/dist/cli/index.js"
@@ -81,6 +81,20 @@ export AGENT_HOME="$tmp/agent"
 [[ ! -s "$GITNEXUS_CALL_LOG" ]]
 
 unset GITNEXUS_ANALYZE_MEMORY_CAP_MB GITNEXUS_ANALYZE_MIN_AVAILABLE_MB
+export ZF_WORKER_PID_NAMESPACE=1
+: > "$GITNEXUS_SYSTEMD_ARGS"
+: > "$GITNEXUS_CALL_LOG"
+if "$npm_bin/gitnexus" analyze --index-only >"$tmp/pid-namespace.out" 2>&1; then
+  echo 'expected analyze refusal inside a worker PID namespace' >&2
+  exit 1
+else
+  status=$?
+fi
+[[ "$status" == 3 ]]
+grep -Fq 'gitnexus analyze unavailable inside worker PID namespace' "$tmp/pid-namespace.out"
+[[ ! -s "$GITNEXUS_SYSTEMD_ARGS" && ! -s "$GITNEXUS_CALL_LOG" ]]
+unset ZF_WORKER_PID_NAMESPACE
+
 printf 'MemAvailable: 7864320 kB\n' > "$GITNEXUS_MEMINFO_FILE"
 "$npm_bin/gitnexus" analyze --index-only
 grep -Fq 'MemoryMax=5120M' "$GITNEXUS_SYSTEMD_ARGS"
