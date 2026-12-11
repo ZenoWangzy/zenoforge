@@ -4,7 +4,7 @@ ENGINE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$ENGINE_DIR/test-env.sh"
 source "$ENGINE_DIR/lib.sh"
 stages=(needs-triage ready-for-agent needs-advisor awaiting-release concluded wontfix)
-reasons=(pipeline-advance merged-pr conclude:deployed close-not-planned main-red-revert reopened-by-human close-reconcile:completed)
+reasons=(pipeline-advance merged-pr conclude:deployed close-not-planned main-red-revert reopened-by-human close-reconcile:completed unlabeled-rescue)
 rows="$(for from in "${stages[@]}"; do
   for to in "${stages[@]}"; do
     for reason in "${reasons[@]}"; do

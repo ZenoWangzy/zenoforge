@@ -2,7 +2,7 @@
 EXTENDS Naturals, FiniteSets
 Stages == {"needs-triage","ready-for-agent","needs-advisor","awaiting-release","concluded","wontfix"}
 Terminal == {"concluded","wontfix"}
-Reasons == {"pipeline-advance","merged-pr","conclude:deployed","close-not-planned","main-red-revert"}
+Reasons == {"pipeline-advance","merged-pr","conclude:deployed","close-not-planned","main-red-revert","unlabeled-rescue"}
 CloseReasons == {"conclude:deployed","close-not-planned"}
 Allowed == {
   <<"awaiting-release", "awaiting-release", "merged-pr">>,
@@ -13,6 +13,7 @@ Allowed == {
   <<"awaiting-release", "concluded", "merged-pr">>,
   <<"awaiting-release", "concluded", "pipeline-advance">>,
   <<"awaiting-release", "concluded", "reopened-by-human">>,
+  <<"awaiting-release", "concluded", "unlabeled-rescue">>,
   <<"awaiting-release", "ready-for-agent", "main-red-revert">>,
   <<"awaiting-release", "ready-for-agent", "reopened-by-human">>,
   <<"awaiting-release", "wontfix", "close-not-planned">>,
@@ -22,6 +23,7 @@ Allowed == {
   <<"awaiting-release", "wontfix", "merged-pr">>,
   <<"awaiting-release", "wontfix", "pipeline-advance">>,
   <<"awaiting-release", "wontfix", "reopened-by-human">>,
+  <<"awaiting-release", "wontfix", "unlabeled-rescue">>,
   <<"concluded", "awaiting-release", "merged-pr">>,
   <<"concluded", "concluded", "close-not-planned">>,
   <<"concluded", "concluded", "conclude:deployed">>,
@@ -29,12 +31,14 @@ Allowed == {
   <<"concluded", "concluded", "merged-pr">>,
   <<"concluded", "concluded", "pipeline-advance">>,
   <<"concluded", "concluded", "reopened-by-human">>,
+  <<"concluded", "concluded", "unlabeled-rescue">>,
   <<"concluded", "needs-advisor", "close-not-planned">>,
   <<"concluded", "needs-advisor", "conclude:deployed">>,
   <<"concluded", "needs-advisor", "main-red-revert">>,
   <<"concluded", "needs-advisor", "merged-pr">>,
   <<"concluded", "needs-advisor", "pipeline-advance">>,
   <<"concluded", "needs-advisor", "reopened-by-human">>,
+  <<"concluded", "needs-advisor", "unlabeled-rescue">>,
   <<"concluded", "needs-triage", "reopened-by-human">>,
   <<"concluded", "ready-for-agent", "main-red-revert">>,
   <<"concluded", "ready-for-agent", "reopened-by-human">>,
@@ -44,6 +48,7 @@ Allowed == {
   <<"concluded", "wontfix", "merged-pr">>,
   <<"concluded", "wontfix", "pipeline-advance">>,
   <<"concluded", "wontfix", "reopened-by-human">>,
+  <<"concluded", "wontfix", "unlabeled-rescue">>,
   <<"needs-advisor", "awaiting-release", "merged-pr">>,
   <<"needs-advisor", "concluded", "close-not-planned">>,
   <<"needs-advisor", "concluded", "close-reconcile:completed">>,
@@ -52,24 +57,28 @@ Allowed == {
   <<"needs-advisor", "concluded", "merged-pr">>,
   <<"needs-advisor", "concluded", "pipeline-advance">>,
   <<"needs-advisor", "concluded", "reopened-by-human">>,
+  <<"needs-advisor", "concluded", "unlabeled-rescue">>,
   <<"needs-advisor", "needs-advisor", "close-not-planned">>,
   <<"needs-advisor", "needs-advisor", "conclude:deployed">>,
   <<"needs-advisor", "needs-advisor", "main-red-revert">>,
   <<"needs-advisor", "needs-advisor", "merged-pr">>,
   <<"needs-advisor", "needs-advisor", "pipeline-advance">>,
   <<"needs-advisor", "needs-advisor", "reopened-by-human">>,
+  <<"needs-advisor", "needs-advisor", "unlabeled-rescue">>,
   <<"needs-advisor", "needs-triage", "close-not-planned">>,
   <<"needs-advisor", "needs-triage", "conclude:deployed">>,
   <<"needs-advisor", "needs-triage", "main-red-revert">>,
   <<"needs-advisor", "needs-triage", "merged-pr">>,
   <<"needs-advisor", "needs-triage", "pipeline-advance">>,
   <<"needs-advisor", "needs-triage", "reopened-by-human">>,
+  <<"needs-advisor", "needs-triage", "unlabeled-rescue">>,
   <<"needs-advisor", "ready-for-agent", "close-not-planned">>,
   <<"needs-advisor", "ready-for-agent", "conclude:deployed">>,
   <<"needs-advisor", "ready-for-agent", "main-red-revert">>,
   <<"needs-advisor", "ready-for-agent", "merged-pr">>,
   <<"needs-advisor", "ready-for-agent", "pipeline-advance">>,
   <<"needs-advisor", "ready-for-agent", "reopened-by-human">>,
+  <<"needs-advisor", "ready-for-agent", "unlabeled-rescue">>,
   <<"needs-advisor", "wontfix", "close-reconcile:completed">>,
   <<"needs-triage", "awaiting-release", "merged-pr">>,
   <<"needs-triage", "concluded", "close-not-planned">>,
@@ -79,24 +88,28 @@ Allowed == {
   <<"needs-triage", "concluded", "merged-pr">>,
   <<"needs-triage", "concluded", "pipeline-advance">>,
   <<"needs-triage", "concluded", "reopened-by-human">>,
+  <<"needs-triage", "concluded", "unlabeled-rescue">>,
   <<"needs-triage", "needs-advisor", "close-not-planned">>,
   <<"needs-triage", "needs-advisor", "conclude:deployed">>,
   <<"needs-triage", "needs-advisor", "main-red-revert">>,
   <<"needs-triage", "needs-advisor", "merged-pr">>,
   <<"needs-triage", "needs-advisor", "pipeline-advance">>,
   <<"needs-triage", "needs-advisor", "reopened-by-human">>,
+  <<"needs-triage", "needs-advisor", "unlabeled-rescue">>,
   <<"needs-triage", "needs-triage", "close-not-planned">>,
   <<"needs-triage", "needs-triage", "conclude:deployed">>,
   <<"needs-triage", "needs-triage", "main-red-revert">>,
   <<"needs-triage", "needs-triage", "merged-pr">>,
   <<"needs-triage", "needs-triage", "pipeline-advance">>,
   <<"needs-triage", "needs-triage", "reopened-by-human">>,
+  <<"needs-triage", "needs-triage", "unlabeled-rescue">>,
   <<"needs-triage", "ready-for-agent", "close-not-planned">>,
   <<"needs-triage", "ready-for-agent", "conclude:deployed">>,
   <<"needs-triage", "ready-for-agent", "main-red-revert">>,
   <<"needs-triage", "ready-for-agent", "merged-pr">>,
   <<"needs-triage", "ready-for-agent", "pipeline-advance">>,
   <<"needs-triage", "ready-for-agent", "reopened-by-human">>,
+  <<"needs-triage", "ready-for-agent", "unlabeled-rescue">>,
   <<"needs-triage", "wontfix", "close-not-planned">>,
   <<"needs-triage", "wontfix", "close-reconcile:completed">>,
   <<"needs-triage", "wontfix", "conclude:deployed">>,
@@ -104,6 +117,7 @@ Allowed == {
   <<"needs-triage", "wontfix", "merged-pr">>,
   <<"needs-triage", "wontfix", "pipeline-advance">>,
   <<"needs-triage", "wontfix", "reopened-by-human">>,
+  <<"needs-triage", "wontfix", "unlabeled-rescue">>,
   <<"ready-for-agent", "awaiting-release", "merged-pr">>,
   <<"ready-for-agent", "concluded", "close-not-planned">>,
   <<"ready-for-agent", "concluded", "close-reconcile:completed">>,
@@ -112,24 +126,28 @@ Allowed == {
   <<"ready-for-agent", "concluded", "merged-pr">>,
   <<"ready-for-agent", "concluded", "pipeline-advance">>,
   <<"ready-for-agent", "concluded", "reopened-by-human">>,
+  <<"ready-for-agent", "concluded", "unlabeled-rescue">>,
   <<"ready-for-agent", "needs-advisor", "close-not-planned">>,
   <<"ready-for-agent", "needs-advisor", "conclude:deployed">>,
   <<"ready-for-agent", "needs-advisor", "main-red-revert">>,
   <<"ready-for-agent", "needs-advisor", "merged-pr">>,
   <<"ready-for-agent", "needs-advisor", "pipeline-advance">>,
   <<"ready-for-agent", "needs-advisor", "reopened-by-human">>,
+  <<"ready-for-agent", "needs-advisor", "unlabeled-rescue">>,
   <<"ready-for-agent", "needs-triage", "close-not-planned">>,
   <<"ready-for-agent", "needs-triage", "conclude:deployed">>,
   <<"ready-for-agent", "needs-triage", "main-red-revert">>,
   <<"ready-for-agent", "needs-triage", "merged-pr">>,
   <<"ready-for-agent", "needs-triage", "pipeline-advance">>,
   <<"ready-for-agent", "needs-triage", "reopened-by-human">>,
+  <<"ready-for-agent", "needs-triage", "unlabeled-rescue">>,
   <<"ready-for-agent", "ready-for-agent", "close-not-planned">>,
   <<"ready-for-agent", "ready-for-agent", "conclude:deployed">>,
   <<"ready-for-agent", "ready-for-agent", "main-red-revert">>,
   <<"ready-for-agent", "ready-for-agent", "merged-pr">>,
   <<"ready-for-agent", "ready-for-agent", "pipeline-advance">>,
   <<"ready-for-agent", "ready-for-agent", "reopened-by-human">>,
+  <<"ready-for-agent", "ready-for-agent", "unlabeled-rescue">>,
   <<"ready-for-agent", "wontfix", "close-not-planned">>,
   <<"ready-for-agent", "wontfix", "close-reconcile:completed">>,
   <<"ready-for-agent", "wontfix", "conclude:deployed">>,
@@ -137,12 +155,14 @@ Allowed == {
   <<"ready-for-agent", "wontfix", "merged-pr">>,
   <<"ready-for-agent", "wontfix", "pipeline-advance">>,
   <<"ready-for-agent", "wontfix", "reopened-by-human">>,
+  <<"ready-for-agent", "wontfix", "unlabeled-rescue">>,
   <<"wontfix", "concluded", "close-not-planned">>,
   <<"wontfix", "concluded", "conclude:deployed">>,
   <<"wontfix", "concluded", "main-red-revert">>,
   <<"wontfix", "concluded", "merged-pr">>,
   <<"wontfix", "concluded", "pipeline-advance">>,
   <<"wontfix", "concluded", "reopened-by-human">>,
+  <<"wontfix", "concluded", "unlabeled-rescue">>,
   <<"wontfix", "needs-triage", "reopened-by-human">>,
   <<"wontfix", "ready-for-agent", "close-not-planned">>,
   <<"wontfix", "ready-for-agent", "conclude:deployed">>,
@@ -150,14 +170,16 @@ Allowed == {
   <<"wontfix", "ready-for-agent", "merged-pr">>,
   <<"wontfix", "ready-for-agent", "pipeline-advance">>,
   <<"wontfix", "ready-for-agent", "reopened-by-human">>,
+  <<"wontfix", "ready-for-agent", "unlabeled-rescue">>,
   <<"wontfix", "wontfix", "close-not-planned">>,
   <<"wontfix", "wontfix", "conclude:deployed">>,
   <<"wontfix", "wontfix", "main-red-revert">>,
   <<"wontfix", "wontfix", "merged-pr">>,
   <<"wontfix", "wontfix", "pipeline-advance">>,
-  <<"wontfix", "wontfix", "reopened-by-human">>
+  <<"wontfix", "wontfix", "reopened-by-human">>,
+  <<"wontfix", "wontfix", "unlabeled-rescue">>
 }
-CONSTANTS WriteReplacesLabels, PartialFailure, AdoptLive, RepairDualOnRefusal, CloseFirst, CallerReopens, ClearFlagOnReopen
+CONSTANTS WriteReplacesLabels, PartialFailure, AdoptLive, RepairDualOnRefusal, CloseFirst, CallerReopens, ClearFlagOnReopen, SweepWaitsForCloser, RescueFromAnyStage
 VARIABLES remote, cache, open, flag, out, dirty, humanReopened, closer, unreconciled, falseRetriage
 vars == <<remote, cache, open, flag, out, dirty, humanReopened, closer, unreconciled, falseRetriage>>
 Modes == {"ok", "fail-none", "fail-applied"} \cup (IF PartialFailure THEN {"fail-add-only", "fail-remove-only"} ELSE {})
@@ -244,7 +266,7 @@ ReconcileClosed ==
 ReopenSweep ==
   /\ open
   /\ flag
-  /\ closer = "idle"
+  /\ (SweepWaitsForCloser => closer = "idle")
   /\ <<cache, "needs-triage", "reopened-by-human">> \in Allowed
   /\ cache' = "needs-triage"
   /\ remote' = {"needs-triage"}
@@ -280,4 +302,5 @@ HandEditAdopted == out # "refused-adoptable"
 NoDualAfterRefusal == out \in {"refused", "refused-adoptable"} => Cardinality(remote) <= 1
 ClosedKeepsTerminalRecord == ~open => (cache \in Terminal \/ unreconciled)
 NoFalseRetriage == ~falseRetriage
+ZeroLabelRescuable == (open /\ remote = {}) => (RescueFromAnyStage \/ <<cache, "needs-triage", "unlabeled-rescue">> \in Allowed)
 ====

@@ -60,5 +60,11 @@
   ],
   "engine/formal/stage-label-effects/finding-requeue-keeps-flag.cfg": [
     "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/finding-close-race.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/finding-unlabeled-rescue.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
   ]
 }

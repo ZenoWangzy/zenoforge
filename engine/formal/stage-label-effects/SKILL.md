@@ -27,7 +27,7 @@ Sync commit: 6fcac00edc632bb7decf87ce393f8b12a170d749 (`replay.test.sh` and `ver
 
 1. If the diff touches no covered file, stop: not affected.
 2. Run `bash engine/formal/stage-label-effects/replay.test.sh` (no TLC). Then run `bash engine/formal/stage-label-effects/verify-model.sh` (TLC plus replay, about 75 seconds); CI runs `verify.test.sh` on the pinned jar.
-3. Exit 0: results equal the recorded expectations, including the open findings F1 #3496, F2 #3497, F3 #3498. If the diff changed what the model describes (a new write step, a new close path, a new reopen path) but results still match, update `StageLabelEffects.tla` and `replay.test.sh` first, then re-run.
+3. Exit 0: results equal the recorded expectations, including the open findings F1 #3496, F2 #3497 (two configs), F3 #3498, F4 #3506. If the diff changed what the model describes (a new write step, a new close path, a new reopen path) but results still match, update `StageLabelEffects.tla` and `replay.test.sh` first, then re-run.
 4. Exit 1: read the printed line or diff.
    - `TLC ...: FAIL (expected PASS)` or a replay line where a guard that held now fails: the code now breaks a property. That is a bug: report it with the replay output as the reproduction. Do not edit the expectations to make it pass.
    - A finding config turned PASS, or a finding's replay line changed to the good value: the code was fixed. Confirm with `VERIFY_TRACE=1` and the replay, then update the expected block in `replay.test.sh`, the config tables in `verify-model.sh` and `verify.test.sh`, the README tables and the open-finding list in the same change.

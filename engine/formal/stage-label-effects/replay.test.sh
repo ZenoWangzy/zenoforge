@@ -112,6 +112,14 @@ echo ok > "$GH_DIR/mode"
 issue_transition 8106 ready-for-agent pipeline-advance >/dev/null 2>&1
 printf 'RESULT retry-after-remove-only: labels=%s cache=%s\n' "$(labels_of 8106)" "$(cache_of 8106)"
 
+# The unlabeled-issue rescue (sweeps.sh:624, :735) is the only caller that repairs a zero-label open issue; same call shape.
+for pair in 8107:ready-for-agent 8108:awaiting-release 8109:concluded; do
+  n="${pair%%:*}"; st="${pair#*:}"
+  setup_issue "$n" "{\"state\":\"$st\"}" OPEN
+  issue_transition "$n" needs-triage unlabeled-rescue . 0 "{\"number\":$n,\"state\":\"OPEN\",\"labels\":[]}" >/dev/null 2>&1; rc=$?
+  printf 'RESULT unlabeled-rescue-%s: rc=%s labels=%s cache=%s\n' "$st" "$([[ $rc != 0 ]] && echo nonzero || echo 0)" "$(labels_of "$n")" "$(cache_of "$n")"
+done
+
 setup_issue 8301 '{"state":"concluded","closed_by_pipeline":true}' CLOSED needs-advisor
 issue_transition 8301 needs-triage pipeline-advance >/dev/null 2>&1; rc=$?
 printf 'RESULT closed-terminal-adopt: rc=%s open=%s cache=%s labels=%s\n' "$([[ $rc != 0 ]] && echo nonzero || echo 0)" "$(cat "$GH_DIR/open/8301")" "$(cache_of 8301)" "$(labels_of 8301)"
@@ -151,6 +159,9 @@ RESULT hand-edit-single-label: labels=ready-for-agent cache=ready-for-agent
 RESULT hand-edit-two-labels: rc=nonzero labels=awaiting-release,needs-advisor cache=awaiting-release
 RESULT failed-write-remove-only: rc=nonzero labels= cache=needs-triage
 RESULT retry-after-remove-only: labels=ready-for-agent cache=ready-for-agent
+RESULT unlabeled-rescue-ready-for-agent: rc=0 labels=needs-triage cache=needs-triage
+RESULT unlabeled-rescue-awaiting-release: rc=nonzero labels= cache=awaiting-release
+RESULT unlabeled-rescue-concluded: rc=nonzero labels= cache=concluded
 RESULT closed-terminal-adopt: rc=0 open=CLOSED cache=needs-triage labels=needs-triage
 RESULT not-planned-close-failed: rc=nonzero open=OPEN cache=wontfix closed_by_pipeline=true
 RESULT sweep-after-failed-close: cache=needs-triage labels=needs-triage closed_by_pipeline=absent
