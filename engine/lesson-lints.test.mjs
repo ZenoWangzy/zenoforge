@@ -741,6 +741,22 @@ test('no engine script keeps a symlink-blind entry check', () => {
   assert.deepEqual(entryCheckFailures(files, (file) => readFileSync(file, 'utf8')), []);
 });
 
+test('the formal wiring lint runs on the head tree: refuses an unmapped model dir, passes once mapped', () => {
+  const model = { 'engine/formal/fixture-model/Fixture.tla': 'MODULE Fixture\n', 'engine/formal/fixture-model/verify-model.test.sh': 'tla2tools.jar\n' };
+  const refusals = (headFiles) => {
+    const fixture = lintRepoFixture({ headFiles });
+    const lines = [];
+    try {
+      runLessonLints({ ...fixture, log: (line) => lines.push(line) });
+      return lines.filter((line) => line.includes('formal-model-wired-to-ci') && line.includes('verdict=fail')).length;
+    } finally {
+      fixture.cleanup();
+    }
+  };
+  assert.equal(refusals(model), 1);
+  assert.equal(refusals({ ...model, 'engine/related-tests.d/fixture-model.json': '{"engine/lib.sh": ["engine/formal/fixture-model/verify-model.test.sh"]}' }), 0);
+});
+
 test('a lesson lint without a mode prints would-fail and does not fail the run', () => {
   const fixture = lintRepoFixture();
   const lint = lessonLints[0];

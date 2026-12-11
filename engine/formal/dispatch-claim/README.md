@@ -3,7 +3,7 @@
 Property: one ticket never has two implement units at once (a live worker, or an open PR from an earlier one).
 Harm: duplicate PRs and wasted workers. Real incident: 2026-10-24, ledger behind GitHub, one ticket dispatched three times (3 duplicate PRs).
 
-CI runs `bash engine/formal/dispatch-claim/verify.test.sh`, which checks the real-code replay and needs no TLC. For the full TLA+ model and replay check, run `bash engine/formal/dispatch-claim/verify-model.sh` (about 12 s); exit 0 means every result matches, 1 means a result changed, and 2 means TLC is not installed. `VERIFY_TRACE=1` prints each counterexample's action list. Read counterexamples with the vendored `statechart` skill (`pstack_skill_md statechart`). How to use the result: `SKILL.md`.
+CI runs `bash engine/formal/dispatch-claim/verify.test.sh` (the real-code replay, no TLC) and `bash engine/formal/dispatch-claim/verify-model.test.sh` (TLC 1.7.4, jar sha256 pinned and cached, every config checked against its expected PASS/FAIL, then the replay; #3473). For the same check by hand, run `bash engine/formal/dispatch-claim/verify-model.sh` (about 12 s); exit 0 means every result matches, 1 means a result changed, and 2 means TLC is not installed. `VERIFY_TRACE=1` prints each counterexample's action list. Read counterexamples with the vendored `statechart` skill (`pstack_skill_md statechart`). How to use the result: `SKILL.md`.
 
 ## TLC install (user-local, no sudo, no system packages)
 

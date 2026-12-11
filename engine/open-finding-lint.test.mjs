@@ -80,8 +80,10 @@ test('the registered lint fails a diff that adds an open finding without an issu
   git('commit', '-qm', 'head');
   const lines = [];
   assert(lessonLintRegistry.includes(openFindingLint));
-  assert.equal(runLessonLints({ repo: dir, base, head: 'HEAD', log: (line) => lines.push(line) }), 1);
-  assert(lines.some((line) => line.includes(`incident_class=${openFindingLint.classTag} verdict=fail`) && line.includes(readme)));
+  runLessonLints({ repo: dir, base, head: 'HEAD', log: (line) => lines.push(line) });
+  const hits = lines.filter((line) => line.includes(`incident_class=${openFindingLint.classTag} verdict=fail`));
+  assert.equal(hits.length, 1);
+  assert(hits[0].includes(readme));
 }));
 
 test('every open finding section in the engine formal docs cites an issue', () => {
