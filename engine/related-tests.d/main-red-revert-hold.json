@@ -1,0 +1,34 @@
+{
+  "tools/main-red-revert.sh": [
+    "engine/formal/main-red-revert-hold/verify-model.test.sh",
+    "tools/main-red-revert.test.sh"
+  ],
+  "engine/lib.d/main-red.sh": [
+    "engine/formal/main-red-revert-hold/verify-model.test.sh",
+    "tools/main-red-revert.test.sh"
+  ],
+  "engine/formal/main-red-revert-hold/verify-model.sh": [
+    "engine/formal/main-red-revert-hold/verify-model.test.sh"
+  ],
+  "engine/formal/main-red-revert-hold/verify-model.test.sh": [
+    "engine/formal/main-red-revert-hold/verify-model.test.sh"
+  ],
+  "engine/formal/main-red-revert-hold/RevertHold.tla": [
+    "engine/formal/main-red-revert-hold/verify-model.test.sh"
+  ],
+  "engine/formal/main-red-revert-hold/real.cfg": [
+    "engine/formal/main-red-revert-hold/verify-model.test.sh"
+  ],
+  "engine/formal/main-red-revert-hold/safety-real.cfg": [
+    "engine/formal/main-red-revert-hold/verify-model.test.sh"
+  ],
+  "engine/formal/main-red-revert-hold/before-fix.cfg": [
+    "engine/formal/main-red-revert-hold/verify-model.test.sh"
+  ],
+  "engine/formal/main-red-revert-hold/mut-ignore-hold.cfg": [
+    "engine/formal/main-red-revert-hold/verify-model.test.sh"
+  ],
+  "engine/formal/main-red-revert-hold/mut-ignore-stop.cfg": [
+    "engine/formal/main-red-revert-hold/verify-model.test.sh"
+  ]
+}
