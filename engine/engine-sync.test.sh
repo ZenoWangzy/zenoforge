@@ -154,6 +154,20 @@ printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_old" > "$explicit_config/bui
 result=$(AGENT_HOME="$pin_agent" ZF_STATE_HOME="$pin_state" ZF_CONFIG_ROOT="$explicit_config" ZF_REPO_DIR="$target" \
   "$here/engine-sync.sh" --converge)
 [[ "$result" == "$(printf '%s\n%s\n--converge' "$pin_next" "$pin_next")" ]]
+stage_root="$test_env_root/stage-leak"
+mkdir -p "$stage_root/target/.zenoforge" "$stage_root/target/bin" "$stage_root/agent/engine-versions/live/engine" \
+  "$stage_root/agent/engine-versions/.build.earlier"
+ln -s "engine-versions/live/engine" "$stage_root/agent/engine-live"
+printf '{"hook":"bin/build","engine":"%s"}\n' "$pin_next" > "$stage_root/target/.zenoforge/build.json"
+printf '#!/usr/bin/env bash\nmktemp -d "$AGENT_HOME/engine-versions/.build.XXXXXX" >/dev/null\nexit 1\n' > "$stage_root/target/bin/build"
+chmod +x "$stage_root/target/bin/build"
+if AGENT_HOME="$stage_root/agent" ZF_STATE_HOME="$stage_root/state" ZF_REPO_DIR="$stage_root/target" \
+  ZF_CONFIG_ROOT="$stage_root/target/.zenoforge" "$here/engine-sync.sh" --converge >/dev/null 2>&1; then
+  echo 'FAIL: converge hid the failed hook status' >&2; exit 1
+fi
+[[ "$(find "$stage_root/agent/engine-versions" -maxdepth 1 -name '.build.*' | wc -l | tr -d '[:space:]')" == 1 \
+  && -d "$stage_root/agent/engine-versions/.build.earlier" ]] \
+  || { echo 'FAIL: failed hook build left its .build.* staging dir' >&2; exit 1; }
 mkdir -p "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/new-version/engine"
 ln -s "$test_env_root/agent/engine-versions/live/engine" "$test_env_root/agent/engine-live"
 echo '{"pipeline_suite_roots":[]}' > "$target/.zenoforge/ci.json"
