@@ -6,11 +6,12 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/test-env.sh
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 TLA_HOME="${TLA_HOME:-${test_host_home:-$HOME}/.local/opt/tla}"  # test-env.sh moves HOME
 [[ -x "$TLA_HOME/jre/bin/java" && -r "$TLA_HOME/tla2tools.jar" ]] || { echo "BLOCKED: TLC not found in $TLA_HOME (install steps: $HERE/README.md)"; exit 2; }
-# config -> expected TLC outcome. refill-gap is the open finding F1; when it flips to PASS the code was fixed: change it here.
-EXPECTED_TLC="no-claim:FAIL ledger-lag-1024:FAIL refill-gap:FAIL fixed:PASS"
-EXPECTED_REPLAY="live-worker-guard: HELD
+# config -> expected TLC outcome. refill-gap is the pre-fix world of finding F1 (fixed by refill-hold, #3465): it must keep failing.
+EXPECTED_TLC="no-claim:FAIL ledger-lag-1024:FAIL refill-gap:FAIL refill-hold:PASS fixed:PASS"
+EXPECTED_REPLAY="refill-first-launch: LAUNCHED
+live-worker-guard: HELD
 slow-pr-guard: HELD
-refill-pr-guard: LAUNCHED
+refill-pr-guard: HELD
 claim-guard: HELD
 coord-live-worker-pretty: LIVE"
 rc=0
