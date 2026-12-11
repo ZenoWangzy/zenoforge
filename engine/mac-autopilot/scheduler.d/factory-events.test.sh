@@ -8,7 +8,7 @@ fixture="$test_env_root/factory-events"
 repo="$fixture/repo"
 runtime="$fixture/supervisor/autopi"
 export MAC_AUTOPILOT_ROOT="$repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$runtime"
-export AGENT_HOME="$fixture/agent" ZF_REPO="ZenoWangzy/zenoforge" REPO="ZenoWangzy/zenoforge"
+export AGENT_HOME="$fixture/agent" ZF_REPO="example/factory-events" REPO="example/factory-events"
 mkdir -p "$repo/engine/bin" "$runtime/alerts" "$AGENT_HOME/state" "$fixture/supervisor"
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
 jq '.max_workers=8 | .implement_cap=8 | .hotfix_lane.supervisor_owned=false' \

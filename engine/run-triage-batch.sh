@@ -396,11 +396,9 @@ for n in "${INCLUDED_IDS[@]}"; do
   if [ "$PR_QUERY_OK" = "1" ] && [ "$(jq 'length' <<< "$PRS_JSON")" -gt 0 ]; then
     ENRICHED="[]"
     while IFS= read -r pr; do
-      branch="$(jq -r '.headRefName' <<< "$pr")"
-      exists=false
-      gh api "repos/$REPO/branches/$branch" >/dev/null 2>&1 && exists=true
       PR_FILE="$SCRATCH_DIR/pr-$n.json"
       printf '%s\n' "$pr" > "$PR_FILE"
+      exists="$(triage_pr_head_branch_exists "$PR_FILE" "$REPO")"
       ENRICHED="$(jq -c --slurpfile pr "$PR_FILE" --argjson e "$exists" '. + [$pr[0] + {branch_exists: $e}]' <<< "$ENRICHED")"
     done < <(jq -c '.[]' <<< "$PRS_JSON")
     PRS_JSON="$ENRICHED"

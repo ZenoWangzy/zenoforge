@@ -70,7 +70,7 @@ test('workflow shfmt installs use the shared retry and checksum path', () => {
 
   assert.deepEqual(installs, [
     ['comment-ratchet.yml', 1],
-    ['engine-tests.yml', 3],
+    ['engine-tests.yml', 2],
   ]);
 
   for (const { file, source } of workflowFiles) {

@@ -7,7 +7,7 @@ source "$MAC_AUTOPILOT_ENV_ROOT/engine/mac-autopilot/supply-cut-runner.sh"
 fail() { echo "supply-cut-runner.test.sh: $*" >&2; exit 1; }
 fixture="$test_env_root/supply-cut-runner"
 mkdir -p "$fixture"
-repo='ZenoWangzy/zenoforge'
+repo='example-owner/engine-fixture'
 plan="$fixture/plan.json"
 gh_mode=empty
 gh_calls="$fixture/gh-calls"
@@ -26,13 +26,13 @@ gh() {
       ;;
     'issue list')
       case "$gh_mode" in
-        issue-duplicate) printf '%s\n' '[{"number":1777,"title":"Add intake acceptance coverage","state":"OPEN","url":"https://github.com/ZenoWangzy/zenoforge/issues/1777"}]' ;;
+        issue-duplicate) printf '%s\n' '[{"number":1777,"title":"Add intake acceptance coverage","state":"OPEN","url":"https://github.com/example-owner/engine-fixture/issues/1777"}]' ;;
         *) printf '%s\n' '[]' ;;
       esac
       ;;
     'pr list')
       case "$gh_mode" in
-        pr-duplicate) printf '%s\n' '[{"number":1778,"title":"Add intake acceptance coverage","state":"MERGED","url":"https://github.com/ZenoWangzy/zenoforge/pull/1778"}]' ;;
+        pr-duplicate) printf '%s\n' '[{"number":1778,"title":"Add intake acceptance coverage","state":"MERGED","url":"https://github.com/example-owner/engine-fixture/pull/1778"}]' ;;
         *) printf '%s\n' '[]' ;;
       esac
       ;;
@@ -47,7 +47,7 @@ guarded_write() {
   [[ "$1 $2 $3" == 'gh issue create' ]] || fail "write bypassed issue creation guard: $*"
   printf '%s\n' called >> "$write_calls"
   printf '%s\n' "$@" > "$write_args"
-  printf '%s\n' 'https://github.com/ZenoWangzy/zenoforge/issues/1779'
+  printf '%s\n' 'https://github.com/example-owner/engine-fixture/issues/1779'
 }
 
 coord_lane_run() {

@@ -108,8 +108,6 @@ pr_body_refresh "$(jq -c '.units[0]' "$UNITS")"
 [[ "$(edits)" == 3 && "$(field body-1 .pr_body_hash)" =~ ^[0-9a-f]{64}$ ]] || fail 'a complete legacy body was edited or left without a hash'
 echo 'pr-body-rerender.test.sh: ok'
 
-# Row 898: pr_body_refresh 的 gh pr edit 在台账锁外跑；hash 写回在锁内；
-# 编辑窗口里单元丢了 PR 就跳过 hash 写并记一行（未持锁的调用路径保持就地调用，不替调用方拿锁）。
 release_scheduler_lock
 acquire_scheduler_lock || fail 'row-898 probe could not take the scheduler lock'
 r898_free=0 r898_held=0 r898_write_free=0

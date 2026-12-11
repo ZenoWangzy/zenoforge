@@ -211,7 +211,7 @@ export const RELATED_TESTS = (await import('./related-tests-dir.mjs').catch(() =
   ['engine/git-merge-state-json.sh', ['engine/state-json-merge.test.sh', 'engine/land-direct-main.test.sh']],
   ['engine/land-direct-main-bootstrap.sh', ['engine/land-direct-main.test.sh', 'engine/pipeline-system-deliver.test.mjs', 'engine/land-shared-append.test.sh']],
   ['engine/land-shared-append.sh', ['engine/land-shared-append.test.sh', 'engine/land-agent-home.test.sh']],
-  ['engine/land-direct-main.sh', ['engine/land-direct-main.test.sh', 'engine/syntax-only-landing.test.sh', 'engine/land-agent-home.test.sh', 'engine/pipeline-system-deliver.test.mjs']],
+  ['engine/land-direct-main.sh', ['engine/land-direct-main.test.sh', 'engine/land-merge-result-check.test.sh', 'engine/syntax-only-landing.test.sh', 'engine/land-agent-home.test.sh', 'engine/pipeline-system-deliver.test.mjs']],
   ['engine/land-direct-main-policy.sh', ['engine/land-direct-main.test.sh', 'engine/syntax-only-landing.test.sh']],
   ['engine/rule-file-paths.sh', ['engine/land-direct-main.test.sh', 'engine/rule-lane.test.sh', 'engine/syntax-only-landing.test.sh']],
   ['engine/rule-lane.sh', ['engine/land-direct-main.test.sh', 'engine/rule-lane.test.sh']],
@@ -421,6 +421,7 @@ export const CROSS_SCRIPT_TESTS = Object.freeze([
   'engine/closed-pr-ci.test.mjs',
   'engine/jq-arg-safety.test.sh', 'engine/notify.test.sh',
   'engine/queue-order.test.sh',
+  'engine/self-contained-imports.test.mjs',
   'engine/target-main-write.test.mjs',
 ].map(packPath));
 

@@ -579,7 +579,7 @@ register_new_prs() {
 # 把本拍已经读到的 PR 与 run 事实发布成一份快照（pr-run-snapshot.json，见 runtime-env.sh）：bell、zombie-watch、dashboard 读它，
 # 不再各自列 run。每个分区读失败就写 null，读的人把它当"不可用"。快照是这台主机本拍的读缓存，不是权威，别的主机自己重建。
 publish_pr_run_snapshot() {
-  local prs unfinished ci suites infra query_started query_elapsed ci_file ci_pid
+  local prs unfinished ci suites engine_tests infra query_started query_elapsed ci_file ci_pid
   tick_prs_prime
   prs="$(tick_prs 2>/dev/null | jqf -c 'map({number, headRefOid, headRefName, isDraft, title, labels: [.labels[]?.name]})')" || prs=""
   unfinished="$(unfinished_runs)"
@@ -593,8 +593,9 @@ publish_pr_run_snapshot() {
   wait "$ci_pid" || :
   ci="$(cat "$ci_file" 2>/dev/null)"
   [[ "$ci_file" == /dev/null ]] || rm -f -- "$ci_file"
+  engine_tests="$(gh_run_list_cached --workflow engine-tests.yml --branch main --event push --limit 100)" || engine_tests=""
   query_elapsed=$((SECONDS - query_started))
   (( query_elapsed < 2 )) || say "snapshot run_queries=${query_elapsed}s"
-  pr_run_snapshot_publish "$A" "$prs" "$unfinished" "$ci" "$suites" "$infra" "$MAIN_HEAD" \
+  pr_run_snapshot_publish "$A" "$prs" "$unfinished" "$ci" "$suites" "$engine_tests" "$infra" "$MAIN_HEAD" \
     || say "pr-run snapshot not written; readers treat it as unavailable"
 }

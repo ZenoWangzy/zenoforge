@@ -1,10 +1,10 @@
 merge_lane_engine_pin_dry() {
-  local repo="${REPO:-${ZF_REPO:-}}"
+  local repo="${REPO:-${ZF_REPO:-}}" engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}"
   if [[ -z "$repo" ]]; then
     scheduler_lib_context || { printf 'pin dry run: cannot determine merge repository\n' >&2; return 1; }
     repo="$SCHEDULER_LIB_REPO"
   fi
-  [[ "${repo,,}" == zenowangzy/zenoforge ]] || return 0
+  [[ "${repo,,}" == "${engine_repo,,}" ]] || return 0
   [[ -r "$ROOT/tools/zf-pin-pr.sh" ]] || { printf 'pin dry run: merge admission tool is missing\n' >&2; return 1; }
   (cd "$ROOT" && bash "$ROOT/tools/zf-pin-pr.sh" "$@")
 }

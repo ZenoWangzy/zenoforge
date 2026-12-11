@@ -7,20 +7,41 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/merge-pr-bootstrap.sh"
 merge_pr_root() { git rev-parse --show-toplevel 2>/dev/null; }
 
 merge_pr_repo_from_origin() {
-  local origin="${1:-}" repo
-  case "$origin" in
-    *@*:*/*) repo="${origin#*:}" ;;
-    *://*/*) repo="${origin#*://}"; repo="${repo#*/}" ;;
-    *:*) repo="${origin#*:}" ;;
-    */*) repo="${origin#*/}" ;;
-    *) return 1 ;;
-  esac
-  repo="${repo%%\?*}"
-  repo="${repo%%\#*}"
+  local origin="${1:-}" owner repo
+  if [[ "$origin" =~ ^https://github\.com/([^/[:space:]?#]+)/([^/[:space:]?#]+)/?$ ]]; then
+    owner="${BASH_REMATCH[1]}"
+    repo="${BASH_REMATCH[2]}"
+  elif [[ "$origin" =~ ^ssh://([^/@:]+@)?github\.com(:[0-9]+)?/([^/[:space:]?#]+)/([^/[:space:]?#]+)/?$ ]]; then
+    owner="${BASH_REMATCH[3]}"
+    repo="${BASH_REMATCH[4]}"
+  elif [[ "$origin" =~ ^([^/@:]+@)?github\.com:([^/[:space:]?#]+)/([^/[:space:]?#]+)/?$ ]]; then
+    owner="${BASH_REMATCH[2]}"
+    repo="${BASH_REMATCH[3]}"
+  else
+    return 1
+  fi
   repo="${repo%.git}"
-  repo="${repo%/}"
-  [[ "$repo" =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]] || return 1
-  printf '%s\n' "$repo"
+  [[ "$owner/$repo" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ ]] || return 1
+  printf '%s/%s\n' "$owner" "$repo"
+}
+
+merge_pr_repo_choice() {
+  local pr="${1:-}" root origin selected_repo
+  [[ -n "${GH_REPO:-}" ]] && { printf '%s\n' "$GH_REPO"; return 0; }
+  if root="$(merge_pr_root)"; then
+    if git -C "$root" remote 2>/dev/null | grep -Fxq origin; then
+      origin="$(git -C "$root" remote get-url origin 2>/dev/null)" \
+        || origin="$(git -C "$root" config --get remote.origin.url 2>/dev/null)" \
+        || origin='<unreadable>'
+      if selected_repo="$(merge_pr_repo_from_origin "$origin")"; then
+        printf '%s\n' "$selected_repo"
+        return 0
+      fi
+      merge_pr_refuse "$pr" "origin '$origin' is not a supported github.com origin" 'set GH_REPO=owner/repo'
+      return 1
+    fi
+  fi
+  printf 'ZenoWangzy/zenoforge\n'
 }
 
 if ! source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/engine/land-admit.sh" 2>/dev/null; then
@@ -335,8 +356,13 @@ merge_pr_external_ci_green_check_count() {
   printf '%s\n' "$count"
 }
 
+merge_pr_is_engine_repo() {
+  local repo_name="${1,,}" configured_engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}"
+  [[ "$repo_name" == "${configured_engine_repo,,}" ]]
+}
+
 merge_pr_test_receipt_ok() {
-  local pr="$1" zenoforge="${2:-false}" head_sha="${3:-}" excluded="${4:-[]}" view count reason=''
+  local pr="$1" is_engine_repo="${2:-false}" head_sha="${3:-}" excluded="${4:-[]}" view count reason=''
   if ! view="$(merge_pr_view "$pr" body,files,commits 2>/dev/null)" \
     || ! jq -e '.files | type == "array" and length > 0' <<<"$view" >/dev/null 2>&1; then
     merge_pr_refuse "$pr" 'could not read the PR file list for the CI receipt'
@@ -351,7 +377,7 @@ merge_pr_test_receipt_ok() {
       return 1
     }
   fi
-  if [[ "$zenoforge" == true ]]; then
+  if [[ "$is_engine_repo" == true ]]; then
     count="$(merge_pr_ci_green_check_count "$pr" "$head_sha" false false "$excluded")" || { reason="$count"; count=''; }
   else
     count="$(merge_pr_external_ci_green_check_count "$pr" "$head_sha" "$excluded")" || count=''
@@ -600,6 +626,8 @@ merge_pr_checks_valid() {
 # Head SHA: GraphQL first, REST pulls/<n> when GraphQL refuses (shared-account rate limit).
 merge_pr_head_sha() {
   local pr="$1" sha
+  local -x GH_REPO="${GH_REPO:-}"
+  GH_REPO="$(merge_pr_repo_choice "$pr")" || return 1
   sha="$(gh pr view "$pr" --json headRefOid 2>/dev/null | jq -er '.headRefOid | select(type == "string")' 2>/dev/null)" && [[ -n "$sha" ]] && { printf '%s\n' "$sha"; return 0; }
   sha="$(gh api "repos/{owner}/{repo}/pulls/$pr" -q .head.sha 2>/dev/null)" && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && printf '%s\n' "$sha"
 }
@@ -649,19 +677,12 @@ merge_pr_unreported_checks_pending() {
 }
 
 merge_pr_checks_and_merge() {
-  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched zenoforge=false repo_name repo_json repo_lookup_error_file repo_lookup_error
+  local pr="${1:-}" gate_sha="${2:-}" checks_json check_name override_name matched is_engine_repo=false repo_name repo_json repo_lookup_error_file repo_lookup_error
   local repo_lookup_command='gh api "repos/{owner}/{repo}" | jq -er full_name'
-  local origin='' remote_repo=''
   local -x GH_REPO="${GH_REPO:-}"
   local -a override_names=() failed_names=() blocked_names=() overridden_names=()
   [[ $# -ge 1 && $# -le 2 && "$pr" =~ ^[0-9]+$ ]] || { printf 'usage: tools/merge-pr.sh <pr-number>\n' >&2; return 2; }
-  if [[ -z "$GH_REPO" ]]; then
-    if git rev-parse --show-toplevel >/dev/null 2>&1; then
-      origin="$(git remote get-url origin 2>/dev/null)" || origin=
-      remote_repo="$(merge_pr_repo_from_origin "$origin" 2>/dev/null)" || remote_repo=
-    fi
-    GH_REPO="${remote_repo:-ZenoWangzy/zenoforge}"
-  fi
+  GH_REPO="$(merge_pr_repo_choice "$pr")" || return 1
   printf 'merge-pr: using repository %s\n' "$GH_REPO" >&2
   repo_lookup_error_file="$(mktemp)" || { merge_pr_refuse "$pr" "could not determine the merge repository (command: $repo_lookup_command; stderr: could not capture stderr)"; return 1; }
   repo_json="$(gh api "repos/{owner}/{repo}" 2>"$repo_lookup_error_file")" || repo_json=''
@@ -673,7 +694,7 @@ merge_pr_checks_and_merge() {
     return 1
   fi
   rm -f "$repo_lookup_error_file"
-  [[ "$repo_name" == zenowangzy/zenoforge ]] && zenoforge=true || :
+  merge_pr_is_engine_repo "$repo_name" && is_engine_repo=true || :
   # The merge pins the head the gate started with, not a re-read at merge time.
   if [[ -z "$gate_sha" ]] && ! gate_sha="$(merge_pr_head_sha "$pr")"; then
     merge_pr_refuse "$pr" 'could not read the PR head to pin the merge'
@@ -767,22 +788,23 @@ merge_pr_checks_and_merge() {
     printf 'merge-pr: explicit ZF_MERGE_OVERRIDE allows failed checks: %s; the PR CI receipt leaves them out\n' "$overridden_csv" >&2
     receipt_excluded="$(jq -cn '$ARGS.positional' --args "${overridden_names[@]}")"
   fi
-  merge_pr_test_receipt_ok "$pr" "$zenoforge" "$gate_sha" "$receipt_excluded" || return 1
+  merge_pr_test_receipt_ok "$pr" "$is_engine_repo" "$gate_sha" "$receipt_excluded" || return 1
   merge_pr_size_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_gate_ci_ok "$pr" "$checks_json" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_static_scans_ok "$pr" || return 1
-  [[ "$zenoforge" == true ]] || merge_pr_review_family_ok "$pr" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_gate_ci_ok "$pr" "$checks_json" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_scheduler_prelude_ok "$pr" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_static_scans_ok "$pr" || return 1
+  [[ "$is_engine_repo" == true ]] || merge_pr_review_family_ok "$pr" || return 1
   merge_pr_suite_delete_ok "$pr" "$gate_sha" || return 1
   merge_pr_revert_ok "$pr" "$gate_sha" || return 1
 
-  { [[ "$zenoforge" != true ]] || merge_pr_pin_dry_ok "$pr" "$gate_sha"; } && merge_pr_retarget_children "$pr" || return $?
+  { [[ "$is_engine_repo" != true ]] || merge_pr_pin_dry_ok "$pr" "$gate_sha"; } && merge_pr_retarget_children "$pr" || return $?
   merge_pr_squash "$pr" "$gate_sha" || return
   merge_pr_cancel_ci "$pr" || true
 }
 
 merge_pr_gate() {
   local pr="$1" sha="$2" head_sha
+  local -x GH_REPO="${GH_REPO:-}"
   if [[ ! "$pr" =~ ^[0-9]+$ ]]; then
     merge_pr_refuse "$pr" 'PR number must be numeric' 'pass the PR number: tools/merge-pr.sh <pr-number>'
     return 1
@@ -791,6 +813,7 @@ merge_pr_gate() {
     merge_pr_refuse "$pr" 'tested SHA is not a full commit ID' 'pass the 40-character SHA from git rev-parse HEAD'
     return 1
   fi
+  GH_REPO="$(merge_pr_repo_choice "$pr")" || return 1
   head_sha="$(merge_pr_head_sha "$pr")" || {
     merge_pr_refuse "$pr" 'could not read the PR head'
     return 1

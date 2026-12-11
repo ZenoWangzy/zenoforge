@@ -94,6 +94,7 @@ model_policy_validate_json() {
     and (.roles.work.provider == "codex")
     and (.roles.production.provider == "codex")
     and (.roles.advisor.provider == "web-advisor-provider")
+    and ([.roles | to_entries[] | select(.key != "production" and .value.provider == "zcode" and .value.disabled != true)] | length == 0)
     and (.roles.review.provider != .roles.work.provider or .roles.review.model != .roles.work.model)
     and ([.roles[] | .model] | all(type == "string" and test("^[A-Za-z0-9._-]+$")))
     and ([.roles | to_entries[] | if (.key == "work" or .key == "review" or .key == "production") then
@@ -119,7 +120,9 @@ model_policy_validate_json() {
               and . != "work" and . != "production" and . != "implement"))
           and (if $family == "sonnet"
             then all($roles[]; . == "review_fallback" or . == "hand-claude")
-            elif $family == "haiku" then all($roles[]; . == "review" or . == "triage-haiku" or . == "hand-claude" or . == "review_fallback" or . == "unit-review-fallback")
+            elif $family == "haiku" then all($roles[];
+              . == "review" or . == "triage-haiku" or . == "hand-claude"
+              or . == "review_fallback" or . == "unit-review-cross" or . == "unit-review-fallback")
             else true end)] | all)
     else true end)
     and ((.forbidden + $canonical.forbidden | unique) as $forbidden
@@ -281,7 +284,7 @@ model_policy() {
       ' <<< "$effective_policy")" || return 1
       selected_model="${identity#*:}"
       [[ "$identity" == web:* ]] || selected_model="${selected_model%:*}"
-      model_policy_sources_allow_role "$selected_model" "$arg" || return 1
+      model_policy_sources_allow_role "$selected_model" "$arg" "$effective_policy" || return 1
       printf '%s\n' "$identity"
       ;;
     fallback-identity)
@@ -292,7 +295,7 @@ model_policy() {
         else "codex:" + $model + ":" + $r.effort end
       ' <<< "$effective_policy")" || return 1
       selected_model="${identity#*:}"
-      model_policy_sources_allow_role "${selected_model%:*}" "$arg" || return 1
+      model_policy_sources_allow_role "${selected_model%:*}" "$arg" "$effective_policy" || return 1
       printf '%s\n' "$identity"
       ;;
     dispatch-identity)
@@ -315,7 +318,7 @@ model_policy() {
       fi
       if [[ "$identity" != "$primary_identity" ]]; then
         selected_model="${identity#*:}"
-        model_policy_sources_allow_role "${selected_model%:*}" "$arg" || return 1
+        model_policy_sources_allow_role "${selected_model%:*}" "$arg" "$effective_policy" || return 1
       fi
       printf '%s\n' "$identity"
       ;;
@@ -620,7 +623,7 @@ zcode_provider_config_model_matches() {
 REVIEW_IDENTITY_FAMILY_TABLE_SOURCE=""
 REVIEW_IDENTITY_FAMILY_TABLE=""
 review_identity_family() {
-  local identity="$1" family pattern policy source="${MODEL_POLICY_DEFAULT}:${MODEL_POLICY_FILE:-}"
+  local identity="$1" family pattern policy source="${MODEL_POLICY_DEFAULT}:${MODEL_POLICY_FILE:-}" result_var="${2:-}"
   if [[ "$REVIEW_IDENTITY_FAMILY_TABLE_SOURCE" != "$source" ]]; then
     if [[ -s "${MODEL_POLICY_FILE:-}" ]]; then policy="$(model_policy_effective_live_json "$MODEL_POLICY_FILE")" || return 1; else policy="$(model_policy_default_json)" || return 1; fi
     REVIEW_IDENTITY_FAMILY_TABLE="$(jq -r '.model_families | to_entries[] as $entry | $entry.value[] | "\($entry.key)\t\(.)"' <<<"$policy" 2>/dev/null)" || return 1; REVIEW_IDENTITY_FAMILY_TABLE_SOURCE="$source"
@@ -628,7 +631,15 @@ review_identity_family() {
   while IFS=$'\t' read -r family pattern; do
     [[ -n "$family" && -n "$pattern" ]] || continue
     case "$identity" in
-      $pattern) printf '%s\n' "$family"; return 0 ;;
+      $pattern)
+        if [[ -n "$result_var" ]]; then
+          [[ "$result_var" =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || return 64
+          printf -v "$result_var" '%s' "$family"
+        else
+          printf '%s\n' "$family"
+        fi
+        return 0
+        ;;
     esac
   done <<< "$REVIEW_IDENTITY_FAMILY_TABLE"
   return 1
@@ -735,8 +746,11 @@ review_model_for_implementer() {
   # configured independent family after the preferred family for resilience.
   if [[ "$author_family" == claude ]]; then
     local second=""
-    [[ "$(review_identity_family "$cross" 2>/dev/null || true)" == glm ]] && second="$codex_identity"
-    [[ "$(review_identity_family "$cross" 2>/dev/null || true)" == codex ]] && second="$glm_identity"
+    case "$(review_identity_family "$cross" 2>/dev/null || true)" in
+      glm) second="$codex_identity" ;;
+      codex) second="$glm_identity" ;;
+      *) second="$codex_identity" ;;
+    esac
     [[ -z "$second" || "$second" == "$cross" ]] || candidates+=("$second")
   fi
   [[ -z "$sonnet_identity" ]] || candidates+=("$sonnet_identity")

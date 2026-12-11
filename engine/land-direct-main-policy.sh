@@ -141,7 +141,7 @@ test_file_references_path() {
   local commit="$1" changed_file="$2" grep_status test_entry test_file source stripped repo_root helper_path candidates_file
   local -a candidates=()
   repo_root="$(git rev-parse --show-toplevel)" || return 2
-  helper_path="$repo_root/tools/source-comments.mjs"
+  helper_path="$land_script_dir/source-comments.mjs"
   candidates_file="$(mktemp "${TMPDIR:-/tmp}/zf-land-skip-ci-candidates.XXXXXX")" || return 2
   if git grep -z -I -l -F -e "$changed_file" "$commit" -- \
     ':(glob)**/*.test.*' ':(glob)**/tests/**' > "$candidates_file"; then

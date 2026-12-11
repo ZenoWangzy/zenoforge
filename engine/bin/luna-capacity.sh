@@ -1,5 +1,6 @@
 # Shared worker-scope capacity used by both backend gates and the scheduler.
 LUNA_RUNS_HARD_CAP="${LUNA_RUNS_HARD_CAP:-99}"
+LUNA_ADMIT_PACE_S="${LUNA_ADMIT_PACE_S:-90}"
 LUNA_GATE_HOME="${AGENT_HOME:-${ZF_HOME:-}}"
 if [[ -z "$LUNA_GATE_HOME" ]]; then
   LUNA_GATE_ENGINE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -19,12 +20,19 @@ _luna_gate_env_mtime="${_luna_gate_env_mtime:-}"
 luna_reload_gate_env() {
   local env_file="${LUNA_ENV_FILE:-$LUNA_GATE_HOME/engine.env}" file_mtime line name
   local -a env_lines=()
-  [[ -f "$env_file" && -r "$env_file" ]] || return 0
+  if [[ ! -f "$env_file" || ! -r "$env_file" ]]; then
+    if [[ -n "$_luna_gate_env_mtime" ]]; then
+      unset LUNA_ADMIT_AVAIL_MB LUNA_ADMIT_AVAIL_UNTIL LUNA_ADMIT_PACE_S
+    fi
+    _luna_gate_env_mtime=""
+    return 0
+  fi
   file_mtime=$(stat -c '%y' -- "$env_file" 2>/dev/null) || return 0
   [[ -n "$file_mtime" && "$file_mtime" != "$_luna_gate_env_mtime" ]] || return 0
   mapfile -t env_lines < "$env_file" 2>/dev/null || return 0
+  unset LUNA_ADMIT_AVAIL_MB LUNA_ADMIT_AVAIL_UNTIL LUNA_ADMIT_PACE_S
   for line in "${env_lines[@]}"; do
-    [[ "$line" =~ ^(LUNA_[A-Z0-9_]+)=([A-Za-z0-9_.%-]*)$ ]] || continue
+    [[ "$line" =~ ^(LUNA_[A-Z0-9_]+)=([A-Za-z0-9_.:%-]*)$ ]] || continue
     name="${BASH_REMATCH[1]}"
     printf -v "$name" '%s' "${BASH_REMATCH[2]}"
     export "$name"
@@ -239,6 +247,38 @@ luna_memory_shed_cooldown_active() {
   fi
   return 1
 }
+luna_admission_floor_mb() {
+  local default=3328 configured until now expiry reason event
+  luna_reload_gate_env
+  configured="${LUNA_ADMIT_AVAIL_MB:-3328}"
+  until="${LUNA_ADMIT_AVAIL_UNTIL:-}"
+  [[ "$configured" =~ ^[0-9]+$ ]] || configured=$default
+  if (( configured <= default )); then
+    LUNA_ADMISSION_FLOOR_MB=$configured
+    return 0
+  fi
+  if [[ "$until" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+    expiry="$(date -u -d "$until" +%s 2>/dev/null)" || expiry=""
+    if [[ "$expiry" =~ ^-?[0-9]+$ ]]; then
+      printf -v now '%(%s)T' -1
+      if (( now < expiry )); then
+        LUNA_ADMISSION_FLOOR_MB=$configured
+        return 0
+      fi
+      reason="expired at $until"
+    else
+      reason="has invalid LUNA_ADMIT_AVAIL_UNTIL=$until"
+    fi
+  else
+    reason="has no valid LUNA_ADMIT_AVAIL_UNTIL"
+  fi
+  event="$configured:$until:$reason"
+  if [[ "${_luna_admit_floor_expiry_logged:-}" != "$event" ]]; then
+    printf 'luna: raised admission floor %sMB %s; using default %sMB\n' "$configured" "$reason" "$default" >&2
+    _luna_admit_floor_expiry_logged=$event
+  fi
+  LUNA_ADMISSION_FLOOR_MB=$default
+}
 # 11-21 (row 894 experiment): systemd reaps a scope's cgroup the moment its last process ends, so a read after
 # wait returns nothing. The wrapper samples anon+shmem from memory.stat while the scoped pid lives; page cache is left out
 # because MemAvailable already counts it and reclaim frees it (12-05: peaks 252-1537 MB, anon 60-69 MB). The high sample survives the cgroup.
@@ -314,9 +354,76 @@ slice_cpu_used() { # latest worker CPU average in cores (zf-workers.slice only; 
   slice_cpu_store_sample "$file" "$now" "$usage" - || return 1
   return 1
 }
+luna_admission_finish() {
+  local floor="$1" reserve_peak="$2" growth_gap="$3" admission_mode="${4:-admit}" floor_policy="${5:-configured}"
+  local pace="${LUNA_ADMIT_PACE_S:-90}" state_dir="${LUNA_GATE_HOME:-${AGENT_HOME:-${ZF_HOME:-${HOME:-}/.zenoforge}}}/state"
+  local stamp="$state_dir/luna-admission.timestamp" lock_file="$state_dir/luna-admission.lock"
+  local fd now last_at avg10 avail effective tmp status=0
+  [[ "$pace" =~ ^[0-9]+$ ]] || pace=90
+  [[ "$floor" =~ ^[0-9]+$ ]] || floor=3328
+  if ! mkdir -p -- "$state_dir"; then
+    BOX_ROOM_WHY="host admission pace state unavailable"
+    return 1
+  fi
+  if ! exec {fd}>"$lock_file"; then
+    BOX_ROOM_WHY="host admission pace lock unavailable"
+    return 1
+  fi
+  if ! flock "$fd"; then
+    BOX_ROOM_WHY="host admission pace lock unavailable"
+    exec {fd}>&-
+    return 1
+  fi
+  if [[ "$floor_policy" == configured ]]; then
+    luna_admission_floor_mb
+    floor=$LUNA_ADMISSION_FLOOR_MB
+  fi
+  avg10="$(host_mem_pressure_pct "${LUNA_PROC_PSI_MEMORY:-}")" || avg10=""
+  avail="$(host_mem_avail_mb "${LUNA_PROC_MEMINFO:-}")" || avail=""
+  printf -v now '%(%s)T' -1
+  if [[ ! "$avg10" =~ ^[0-9]+$ ]]; then
+    BOX_ROOM_WHY="memory PSI full avg10 unavailable at admission"
+    status=1
+  elif (( avg10 >= 10 )); then
+    BOX_ROOM_WHY="memory PSI full avg10=${avg10} >= 10 at admission"
+    status=1
+  elif [[ ! "$avail" =~ ^[0-9]+$ ]]; then
+    BOX_ROOM_WHY="MemAvailable unavailable at admission"
+    status=1
+  else
+    effective=$((avail - reserve_peak - growth_gap))
+    (( effective > 0 )) || effective=0
+    if (( effective < floor )); then
+      BOX_ROOM_WHY="MemAvailable at admission ${avail}MB reserve ${reserve_peak}MB effective ${effective}MB below admission floor ${floor}MB"
+      status=1
+    fi
+  fi
+  if (( status == 0 && pace > 0 )) && [[ "$admission_mode" != hotfix && -e "$stamp" ]]; then
+    if ! read -r last_at < "$stamp" 2>/dev/null || [[ ! "$last_at" =~ ^[0-9]+$ ]]; then
+      printf 'luna: stale host admission pace timestamp unreadable; replacing\n' >&2
+    elif (( last_at > now )); then
+      printf 'luna: stale host admission pace timestamp is in the future; replacing\n' >&2
+    elif (( now - last_at < pace )); then
+      BOX_ROOM_WHY="host admission pace $((now - last_at))s elapsed, needs ${pace}s"
+      status=1
+    fi
+  fi
+  if (( status == 0 )) && [[ "$admission_mode" != probe && "$admission_mode" != hotfix ]]; then
+    tmp="${stamp}.${BASHPID}.tmp"
+    if ! printf '%s\n' "$now" > "$tmp" || ! mv -f -- "$tmp" "$stamp"; then
+      rm -f -- "$tmp"
+      BOX_ROOM_WHY="host admission pace timestamp write failed"
+      status=1
+    fi
+  fi
+  flock -u "$fd" || :
+  exec {fd}>&-
+  return "$status"
+}
+
 BOX_ROOM_WHY=""
 box_has_room() { # optional waiter age in seconds, then the asking backend (luna|zc); shared by bin/luna, bin/zc, and the priority hold
-  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" runs scope_runs avail growth_gap reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display
+  local age="${1:-$SECONDS}" backend="${2:-}" shared_cpu="${3:-}" admission_mode="${4:-admit}" runs scope_runs avail growth_gap reserved_avail reserve_peak cpu full cap slice peak peak_source quota_line quota period cpu_cap floor_cap fallback_cap cpu_used cpu_est quota_cpus used_display admission_floor
   BOX_ROOM_WHY=""
   [[ "$age" =~ ^[0-9]+$ ]] || age=0
   runs=$(codex_runs)
@@ -345,8 +452,13 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
   # Hotfix crosses the run cap and the zf.slice CPU scope cap (ruling hand-resource-hotfix-optimization-general), but keeps
   # the memory floor: slice room above, MemAvailable >= 3072 MB and no full-memory pressure. 11-20: the scope cap came first
   # and held a production hotfix at "worker scopes 4/4" with 6.4 GB free.
-  [[ "${LUNA_PRIORITY:-}" == hotfix ]] && (( reserved_avail >= 3072 && full < 10 )) && return 0
+  if [[ "${LUNA_PRIORITY:-}" == hotfix ]] && (( reserved_avail >= 3072 && full < 10 )); then
+    luna_admission_finish 3072 "$reserve_peak" "$growth_gap" hotfix fixed
+    return $?
+  fi
   if [[ "${LUNA_PRIORITY:-}" != hotfix ]] && luna_memory_shed_cooldown_active; then return 1; fi
+  luna_admission_floor_mb
+  admission_floor=$LUNA_ADMISSION_FLOOR_MB
   floor_cap=$(slice_cpu_floor_run_cap "$quota_line")
   if [[ -n "$cpu_cap" ]]; then
     fallback_cap=$cpu_cap
@@ -365,11 +477,21 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
       return 1
     fi
   fi
-  (( runs < ${LUNA_MIN:-2} && reserved_avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )) && return 0
+  if (( runs < ${LUNA_MIN:-2} && reserved_avail >= admission_floor )); then
+    luna_admission_finish "$admission_floor" "$reserve_peak" "$growth_gap" "$admission_mode"
+    return $?
+  fi
   # Aging skips only the CPU target; memory pressure, availability, and the run cap still apply.
-  (( age >= ${LUNA_AGE_ADMIT_SECONDS:-1200} && runs < cap && full < 10 && reserved_avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )) && return 0
-  if ! (( runs < cap && full < 10 && reserved_avail >= ${LUNA_ADMIT_AVAIL_MB:-3328} )); then
-    BOX_ROOM_WHY="runs $runs/$cap avail ${avail}MB reserve ${reserve_peak}MB effective ${reserved_avail}MB full $full"
+  if (( age >= ${LUNA_AGE_ADMIT_SECONDS:-1200} && runs < cap && full < 10 && reserved_avail >= admission_floor )); then
+    luna_admission_finish "$admission_floor" "$reserve_peak" "$growth_gap" "$admission_mode"
+    return $?
+  fi
+  if ! (( runs < cap && full < 10 && reserved_avail >= admission_floor )); then
+    if (( full >= 10 )); then
+      BOX_ROOM_WHY="memory PSI full avg10=${full} >= 10"
+    else
+      BOX_ROOM_WHY="runs $runs/$cap avail ${avail}MB reserve ${reserve_peak}MB effective ${reserved_avail}MB full $full"
+    fi
     return 1
   fi
   # The CPU sample takes 2 s: reuse one from the last LUNA_CPU_SAMPLE_TTL seconds. Assigned here, not inside $(...), so the cache outlives the call.
@@ -385,7 +507,10 @@ box_has_room() { # optional waiter age in seconds, then the asking backend (luna
     fi
     cpu=$LUNA_CPU_BUSY_VALUE
   fi
-  if (( cpu < ${LUNA_CPU_TARGET:-85} )); then return 0; fi
+  if (( cpu < ${LUNA_CPU_TARGET:-85} )); then
+    luna_admission_finish "$admission_floor" "$reserve_peak" "$growth_gap" "$admission_mode"
+    return $?
+  fi
   BOX_ROOM_WHY="runs $runs/$cap avail ${avail}MB reserve ${reserve_peak}MB effective ${reserved_avail}MB full $full cpu ${cpu}/${LUNA_CPU_TARGET:-85}%"
   return 1
 }

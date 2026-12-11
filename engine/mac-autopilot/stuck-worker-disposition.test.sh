@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# 卡住任务处置（#4371）：消费 f8（#4366）的 WIP 年龄信号——
-#   超阈值单元的活 worker 指纹无进展（跨确认窗口不变）→ 停止（含后端进程组）并 requeue；
-#   同一单元第 2 次卡住 → #4363（f6）止损路由：hold.sh on-hold + supervisor 裁决；
-#   有进展（事件流/工作克隆变化）的长任务不停；窗口内、信号健康或无 scorecard 时不动作。
 # 复用 aged-pr-lifecycle.test.sh 的 fixture 模式：真进程（ps/kill 真跑），GitHub 调用经 gh-shim。
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"

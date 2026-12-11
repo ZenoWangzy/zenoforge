@@ -43,7 +43,6 @@ iso_at() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 NOW="$(date +%s)"
 # Put local midnight one minute ago: an empty timestamp parsed as `date -d ""`
 # would then look fresh and hide an awaiting-release issue past its 2h bound
-# (red only between 00:00 and 02:00 local before this pin, 2026-09-29).
 tz_offset_min=$(( (1440 - (NOW / 60) % 1440 + 1) % 1440 ))
 export TZ="PIN-$((tz_offset_min / 60)):$((tz_offset_min % 60))"
 recent_close="$(iso_at "$((NOW - 3600))")"
@@ -867,7 +866,7 @@ for issue in 9003 9999 9004; do
     "ambiguity for #$issue is reported once"
 done
 # The supervisor clears supervisor-inbox after handling it; the same ambiguity
-# must not be re-reported every tick (2026-09-25, #1702/#1814 vs PR #1835).
+# must not be re-reported every tick.
 : > "$tmp/home/supervisor-inbox"
 if audit_result="$(audit_test test/repo "$tmp/home" "$NOW")"; then audit_status=0; else audit_status=$?; fi
 assert_eq 0 "$(grep -c 'merged-pr-association-ambiguous' "$tmp/home/supervisor-inbox")" \
