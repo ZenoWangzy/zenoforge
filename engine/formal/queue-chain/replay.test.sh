@@ -150,7 +150,12 @@ park_case() {
   [[ "$pred_state" != delivered ]] || DEP_DELIVERED_CACHE[200]=1
   : > "$fixture/supervisor-calls"
   to_supervisor() { echo "$1" >> "$fixture/supervisor-calls"; return 0; }
-  dep_predecessor_dead() { dep_delivered_in_ledger "$2" && return 1; printf 'predecessor #200 can never deliver (unit closed undelivered)'; }
+  [[ -f "$A/workers.json" ]] || echo '{"workers":[]}' > "$A/workers.json"
+  scheduler_issue_state() { echo '{"state":"ready-for-agent"}'; }
+  tick_prs() { echo '[]'; }
+  gh_issue_subissues_cached() { echo '[]'; }
+  gh_key_cache_repo() { echo fixture/repo; }
+  gh() { return 1; }
   local pass
   for pass in 1 2 3; do
     DEP_ROWS_PASS=0
