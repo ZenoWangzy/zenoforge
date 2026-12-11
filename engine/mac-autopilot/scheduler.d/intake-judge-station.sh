@@ -178,7 +178,7 @@ intake_judge_station_pass() {
   printf '%s\n' "$$" >"$lock/pid"
   date +%s >"$A/.intake-judge-epoch"
   tick_gh_calls_begin
-  if [[ -e "$PAUSE_FILE" ]]; then
+  if [[ -e "$PAUSE_FILE" && "${AUTOPI_INTAKE_JUDGE_DURING_PAUSE:-false}" != true ]]; then
     say "intake-judge paused by $PAUSE_FILE: no pass"
   elif ! state_schema_ok; then
     say 'state schema invalid; intake-judge stopped before external actions'

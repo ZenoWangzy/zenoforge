@@ -3,6 +3,7 @@
 
 const SHA = /^[0-9a-f]{40}$/;
 const CASE_KEYS = ['id', 'source_url', 'base_sha', 'fix_sha', 'prompt', 'hidden_check', 'expected_divergence', 'remediation'];
+const GITHUB_ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/issues\/[1-9]\d*$/;
 const nonEmpty = (v) => typeof v === 'string' && v.trim().length > 0;
 
 // Returns the list of problems; an empty list means the case is valid.
@@ -11,8 +12,9 @@ export function validateFreshCase(c) {
   if (!c || typeof c !== 'object' || Array.isArray(c)) return ['case must be an object'];
   const failures = Object.keys(c).filter((k) => !CASE_KEYS.includes(k)).map((k) => `unknown key: ${k}`);
   if (!nonEmpty(c.id)) failures.push('id: required');
-  if (c.source_url !== undefined && !/^https:\/\/github\.com\/ZenoWangzy\/zenoforge\/issues\/\d+$/.test(c.source_url)) {
-    failures.push('source_url: expected a Zenoforge issue URL');
+  if (c.source_url !== undefined) {
+    const match = typeof c.source_url === 'string' && GITHUB_ISSUE_URL.exec(c.source_url);
+    if (!match || match[0] !== c.source_url) failures.push('source_url: expected a GitHub issue URL');
   }
   if (!SHA.test(c.base_sha ?? '')) failures.push('base_sha: expected a 40-char lowercase frozen commit SHA');
   if (c.fix_sha !== undefined) {

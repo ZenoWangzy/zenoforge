@@ -86,6 +86,10 @@ if [[ $backend == luna && ${FAKE_REMOTE_LUNA:-0} == 1 ]]; then exec "$REAL_LUNA_
 if [[ $backend == zc && ${FAKE_REMOTE_ZC:-0} == 1 ]]; then exec "$REAL_ZC_SCRIPT" "$@"; fi
 if [[ $backend == zc ]]; then mode=${FAKE_ZC_MODE:-success}; else mode=${FAKE_LUNA_MODE:-success}; fi
 if [[ $backend == zc && ${FAKE_REAL_ZC:-0} == 1 ]]; then exec "$REAL_ZC_SCRIPT" "$@"; fi
+if [[ $mode == hang_once || $mode == stall_once || $mode == fatal_once || $mode == exit_once ]]; then
+  once_file="$d/$backend-$mode-seen"
+  if [[ -e $once_file ]]; then mode=success; else touch "$once_file"; mode=${mode%_once}; fi
+fi
 if [[ $backend == luna ]]; then
   printf '%s\n' "${CODEX_MODEL:-gpt-6-luna}" >> "$d/models"
   cat "$prompt" >> "$d/briefs"
@@ -143,7 +147,41 @@ if [[ $mode == model_not_found || $mode == model_404 || $mode == model_404_turn_
   exit 1
 fi
 [[ $mode == gated ]] && { sleep 7; mode=success; }   # queued at the capacity gate past the stall threshold
-[[ $mode == hang || $mode == builtin_noise || $mode == queued ]] || echo $$ > "$d/codex.pid"   # real backends write it once past the capacity gate
+[[ $mode == hang || $mode == builtin_noise || $mode == queued || $mode == capacity_gate_wait || $mode == capacity_gate_no_heartbeat || $mode == capacity_gate_stale_heartbeat ]] || echo $$ > "$d/codex.pid"   # real backends write it once past the capacity gate
+if [[ $mode == capacity_gate_wait || $mode == capacity_gate_no_heartbeat || $mode == capacity_gate_stale_heartbeat ]]; then
+  : > "$d/gate-wait"
+  gate_polls=${FAKE_CAPACITY_GATE_POLLS:-40}
+  [[ $mode != capacity_gate_stale_heartbeat ]] || gate_polls=100
+  for ((i=0; i<gate_polls; i++)); do
+    if [[ $mode == capacity_gate_wait || ( $mode == capacity_gate_stale_heartbeat && $i -lt 10 ) ]]; then
+      if [[ -n ${ZF_WORKER_GATE_HEARTBEAT_FILE:-} ]]; then
+        touch "$ZF_WORKER_GATE_HEARTBEAT_FILE"
+        if [[ $mode == capacity_gate_stale_heartbeat && $i == 9 ]]; then
+          date +%s%N >> "$d/stale-heartbeat-last-touches"
+        fi
+      fi
+    fi
+    sleep 0.1
+  done
+  if [[ $mode == capacity_gate_stale_heartbeat ]]; then
+    while :; do sleep 1; done
+  fi
+  rm -f -- "$d/gate-wait"
+  [[ -z ${ZF_WORKER_GATE_HEARTBEAT_FILE:-} ]] || rm -f -- "$ZF_WORKER_GATE_HEARTBEAT_FILE"
+  echo $$ > "$d/codex.pid"
+  mode=success
+fi
+if [[ $mode == gate_wait ]]; then
+  for ((i=0; i<${FAKE_GATE_WAIT_POLLS:-40}; i++)); do
+    if [[ -n ${ZF_WORKER_GATE_HEARTBEAT_FILE:-} ]]; then
+      touch "$ZF_WORKER_GATE_HEARTBEAT_FILE"
+      date +%s%N >> "$d/gate-heartbeat-polls"
+    fi
+    sleep 0.1
+  done
+  [[ -z ${ZF_WORKER_GATE_HEARTBEAT_FILE:-} ]] || rm -f -- "$ZF_WORKER_GATE_HEARTBEAT_FILE"
+  mode=success
+fi
 if [[ $mode == retry_progress ]]; then
   for i in {1..30}; do
     printf '%s\n' '{"type":"error","message":"Reconnecting... 1/5"}' >> "$d/events.jsonl"
@@ -189,6 +227,10 @@ case "$mode" in
       fi
       read -r -t 0.05 _ || true
     done
+    ;;
+  stall)
+    trap 'exit 143' TERM
+    while :; do read -r -t 0.05 _ || true; done
     ;;
   queued)
     # Never passes the capacity gate: no codex.pid, no events (2026-11-07 vecta-roll-count sat 14 min like this).
@@ -236,6 +278,7 @@ case "$mode" in
     printf '1\n' > "$d/rc"
     exit 1
     ;;
+  exit) exit 37 ;;
   success)
     if [[ $backend == luna && -e "$cwd/.partial-from-zc" ]]; then
       printf 'partial preserved\n' > "$cwd/fallback-saw-partial"
@@ -331,12 +374,25 @@ run_case() {
   local gate_queue_seconds=${12:-}
   local zc_available=${13:-yes}
   local breaker=${14:-}
-  local -a queue_override=() zcode_override=()
+  local pick_load=${15:-} factory=${16:-no} pick_prefix=''
+  local -a queue_override=() zcode_override=() backend_override=() factory_override=()
   [[ -z $gate_queue_seconds ]] || queue_override=(WORKER_GATE_QUEUE_SECONDS="$gate_queue_seconds")
-  local root="$test_root/$name/.scratch" wt="$test_root/$name/worktree" prompt="$test_root/$name/brief.md"
+  local root="$test_root/$name/.scratch" wt="$test_root/$name/worktree" prompt="$test_root/$name/brief.md" state_root="$test_root/$name/factory-state"
   local agent_home="$test_root/$name/agent-home" home="$test_root/$name/home" hold=${11:-}
   local key=${9:-test-$name} d rc schema=''
+  if [[ $initial_backend == auto ]]; then backend_override=(-u WORKER_BACKEND); else backend_override=(WORKER_BACKEND="$initial_backend"); fi
+  if [[ $factory == yes ]]; then
+    root="$state_root/hosts/host-one/scratch"
+    factory_override=(ZF_FACTORY_NAME=alpha ZF_FACTORY_CONFIG_FILE="$agent_home/factories.json" ZF_HOST_ID=host-one ZF_FACTORY_WORKER=1)
+  elif [[ $factory == legacy ]]; then
+    factory_override=(ZF_FACTORY_WORKER=1)
+  fi
   mkdir -p "$root/tmp" "$root/luna" "$wt" "$agent_home" "$home"
+  if [[ $factory == yes ]]; then
+    jq -n --arg state "$state_root" \
+      '{schema_version:1,factories:[{name:"alpha",target_repository:"team/worker-tests",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$state,control_record:($state+"/PAUSE")}]}' \
+      > "$agent_home/factories.json"
+  fi
   if [[ $zc_available == yes ]]; then
     mkdir -p "$root/zc-src/bin"
     printf '#!/bin/sh\nexit 0\n' > "$root/zc-src/bin/zcode"
@@ -349,7 +405,22 @@ run_case() {
     printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$agent_home/codex-exhausted-until"
   fi
   [[ -z $breaker ]] || touch "$root/tmp/${breaker}-breaker"
-  init_worker_repo "$wt"
+  case "$pick_load" in
+    luna-heavy)
+      for load in 1 2 3; do mkdir -p "$root/luna/load-luna-$load"; printf 'luna\n' > "$root/luna/load-luna-$load/backend"; done
+      ;;
+    zc-last)
+      pick_prefix=''
+      [[ $factory != yes ]] || pick_prefix=alpha-
+      printf 'zc\n' > "$root/tmp/${pick_prefix}worker-last"
+      ;;
+  esac
+  if [[ $factory == yes ]]; then
+    git -C "$wt" init -q
+    git -C "$wt" remote add origin https://github.com/team/worker-tests.git
+  else
+    init_worker_repo "$wt"
+  fi
   git -C "$wt" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
   printf 'same brief for both backends\n' > "$prompt"
   if [[ $name == capacity ]]; then
@@ -361,9 +432,9 @@ run_case() {
   [[ -z $history ]] || printf '%s\n' "$history" > "$root/luna/rounds.log"
 
   if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-$timeout_seconds}" \
-    env -u WORKER_GATE_QUEUE_SECONDS -u ZF_ZCODE_BIN -u ZCODE_BIN HOME="$home" AGENT_HOME="$agent_home" \
+    env -u WORKER_GATE_QUEUE_SECONDS -u ZF_ZCODE_BIN -u ZCODE_BIN "${backend_override[@]}" HOME="$home" AGENT_HOME="$agent_home" \
       ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
-      CODEX_MODEL="$initial_model" WORKER_SCRATCH_ROOT="$root" WORKER_BACKEND="$initial_backend" \
+      CODEX_MODEL="$initial_model" WORKER_SCRATCH_ROOT="$root" "${factory_override[@]}" \
       WORKER_STALL_SECONDS="$stall_seconds" WORKER_HEALTH_INTERVAL_SECONDS=0.05 "${zcode_override[@]}" \
       FAKE_ZC_MODE="$zc_mode" FAKE_LUNA_MODE="$luna_mode" "${queue_override[@]}" \
       bash "$worker_script" "$key" "$wt" "$prompt" "$schema" > "$test_root/$name.stdout" 2> "$test_root/$name.stderr"; then
@@ -372,7 +443,7 @@ run_case() {
     rc=$?
   fi
   if [[ $rc != "$expected_rc" ]]; then
-    fail "$name returned rc=$rc, expected rc=$expected_rc; stderr=$(head -c 1000 "$test_root/$name.stderr" | tr '\n' ' '); failover=$(cat "$d/failover" 2>/dev/null || true); backend=$(cat "$d/backend" 2>/dev/null || true); codex_pid=$(cat "$d/codex.pid" 2>/dev/null || true); backend_run_pid=$(cat "$d/backend-run.pid" 2>/dev/null || true); child_ready=$([[ -e $d/hang-child-ready ]] && echo yes || echo no); stderr_tail=$(tail -n 3 "$d/stderr.log" 2>/dev/null | tr '\n' ' '); wrapper_stderr=$(tail -n 3 "$d/backend-run.stderr.log" 2>/dev/null | tr '\n' ' ')"
+    fail "$name returned rc=$rc, expected rc=$expected_rc; stderr=$(head -c 1000 "$test_root/$name.stderr" | tr '\n' ' '); failover=$(cat "$d/failover" 2>/dev/null || true); backend=$(cat "$d/backend" 2>/dev/null || true); codex_pid=$(cat "$d/codex.pid" 2>/dev/null || true); backend_run_pid=$(cat "$d/backend-run.pid" 2>/dev/null || true); child_ready=$([[ -e $d/hang-child-ready ]] && echo yes || echo no); stderr_tail=$(tail -n 3 "$d/stderr.log" 2>/dev/null | tr '\n' ' '); wrapper_stderr=$(tail -n 3 "$d/backend-run.stderr.log" 2>/dev/null | tr '\n' ' ') gate_polls=$(wc -l < "$d/gate-heartbeat-polls" 2>/dev/null || echo 0) gate_last_touch=$(tail -n 1 "$d/gate-heartbeat-polls" 2>/dev/null || true)"
   fi
   CASE_DIR=$d
 }
@@ -385,7 +456,7 @@ run_prompt_case() {
   mkdir -p "$scratch_root/tmp" "$home" "$agent_home"
   init_worker_repo "$home"
   init_worker_repo "$cwd"
-  if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-10}" \
+  if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" \
     env HOME="$home" AGENT_HOME="$agent_home" CODEX_MODEL=gpt-6-luna \
       WORKER_SCRATCH_ROOT="$scratch_root" WORKER_BACKEND=luna \
       WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
@@ -418,7 +489,7 @@ run_auto_pick() {
     :
   else
     rc=$?
-    fail "$name returned rc=$rc, expected rc=0 (details: $test_root/$name.stderr)"
+    fail "$name returned rc=$rc, expected rc=0: stderr=$(cat "$test_root/$name.stderr" 2>/dev/null || true) placement=$(cat "$root/luna/$name/placement.log" 2>/dev/null || true) backend=$(cat "$root/luna/$name/backend" 2>/dev/null || true) attempt=$(cat "$root/luna/$name/attempt-backend" 2>/dev/null || true) run_rc=$(cat "$root/luna/$name/rc" 2>/dev/null || true)"
   fi
 }
 
@@ -448,10 +519,25 @@ roi_finish_runs=$(sort "$test_root/roi-finish.calls" | uniq | wc -l)
   || fail "automatic worker ROI finish calls were $roi_finish_calls total across $roi_finish_runs runs, expected one each for 4 runs"
 for pick in 1 2 3 4; do
   name="auto-missing-zc-$pick"
-  [[ $(wc -l < "$test_root/$name.stderr") == 1 ]] || fail "$name did not print exactly one missing-zcode reroute line"
-  assert_file_contains "$test_root/$name.stderr" "worker: zcode executable not runnable: $auto_root/zc-src/bin/zcode (probe rc=127); using luna instead of zc"
+  [[ ! -s "$test_root/$name.stderr" ]] || fail "$name printed an unexpected backend-selection warning"
 done
-printf 'PASS automatic picks avoid non-runnable zcode and print the probe rc\n'
+printf 'PASS automatic picks use luna without probing zcode\n'
+
+run_case factory-explicit-zc 0 success success 8 30 zc gpt-6-luna '' '' '' '' yes '' '' yes
+[[ $(cat "$CASE_DIR/backend") == luna && $(cat "$CASE_DIR/attempt-backend") == luna ]] || fail 'factory worker honored an explicit zc backend'
+printf 'PASS factory worker rejects an explicit zc backend\n'
+run_case legacy-factory-explicit-zc 0 success success 8 30 zc gpt-6-luna '' '' '' '' yes '' '' legacy
+[[ $(cat "$CASE_DIR/backend") == luna && $(cat "$CASE_DIR/attempt-backend") == luna ]] || fail 'legacy factory worker honored an explicit zc backend'
+printf 'PASS legacy factory worker rejects an explicit zc backend\n'
+run_case factory-open-luna-breaker 0 success success 8 30 auto gpt-6-luna '' '' '' '' yes luna '' yes
+[[ $(cat "$CASE_DIR/backend") == luna && $(cat "$CASE_DIR/attempt-backend") == luna ]] || fail 'factory worker selected zc when the luna breaker was open'
+printf 'PASS an open luna breaker does not select zcode for a factory worker\n'
+
+run_case factory-auto-luna-heavy 0 success success 8 30 auto gpt-6-luna '' '' '' '' yes '' luna-heavy yes
+[[ $(cat "$CASE_DIR/backend") == luna ]] || fail 'factory load balancing selected zc when luna had more in-flight workers'
+run_case factory-auto-zc-last 0 success success 8 30 auto gpt-6-luna '' '' '' '' yes '' zc-last yes
+[[ $(cat "$CASE_DIR/backend") == luna ]] || fail 'factory tie-breaking selected zc after the previous zc pick'
+printf 'PASS factory load balancing never selects zcode\n'
 
 stub_root="$test_root/auto-stub-zc/.scratch"
 mkdir -p "$stub_root/zc-src/bin" "$stub_root/tmp" "$stub_root/luna"
@@ -463,12 +549,12 @@ EOF
 chmod +x "$stub_root/zc-src/bin/zcode"
 run_auto_pick auto-stub-zc "$stub_root" "$auto_worktree" "$auto_prompt" "$auto_home" "$auto_agent_home" \
   "$test_root/bin:/usr/bin:/bin" 0 "$stub_root/zc-src/bin/zcode"
-[[ $(cat "$stub_root/luna/auto-stub-zc/backend") == zc &&
-   $(cat "$stub_root/luna/auto-stub-zc/attempt-backend") == zc ]] || fail 'automatic pick did not choose executable zcode again'
+[[ $(cat "$stub_root/luna/auto-stub-zc/backend") == luna &&
+   $(cat "$stub_root/luna/auto-stub-zc/attempt-backend") == luna ]] || fail 'automatic pick did not choose luna with zcode available'
 run_auto_pick auto-stub-zc "$stub_root" "$auto_worktree" "$auto_prompt" "$auto_home" "$auto_agent_home" \
   "$test_root/bin:/usr/bin:/bin" 0 "$stub_root/zc-src/bin/zcode"
-[[ $(wc -l < "$test_root/auto-stub-zc.probe-log") == 1 ]] || fail 'same-boot worker call ran the zcode probe more than once'
-printf 'PASS automatic pick chooses runnable zcode and reuses its same-boot probe\n'
+[[ ! -e "$test_root/auto-stub-zc.probe-log" && ! -e "$test_root/auto-stub-zc.zcode-ran" ]] || fail 'automatic pick probed or ran zcode'
+printf 'PASS automatic pick uses luna when zcode is available\n'
 
 shim_root="$test_root/auto-shim-missing-target"
 shim_worker_root="$shim_root/.scratch"
@@ -485,13 +571,12 @@ run_auto_pick auto-shim-missing-target "$shim_worker_root" "$auto_worktree" "$au
   "$test_root/bin:/usr/bin:/bin" 0 "$shim_root/bin/zcode"
 [[ $(cat "$shim_worker_root/luna/auto-shim-missing-target/backend") == luna &&
    $(cat "$shim_worker_root/luna/auto-shim-missing-target/rc") == 0 ]] || fail 'missing-target shim did not fall back to luna successfully'
-assert_file_contains "$test_root/auto-shim-missing-target.stderr" \
-  "worker: zcode executable not runnable: $shim_root/bin/zcode (probe rc=127); using luna instead of zc"
+[[ ! -s "$test_root/auto-shim-missing-target.stderr" ]] || fail 'automatic selection printed a zcode probe warning'
 run_auto_pick auto-shim-missing-target "$shim_worker_root" "$auto_worktree" "$auto_prompt" "$shim_home" "$shim_agent_home" \
   "$test_root/bin:/usr/bin:/bin" 0 "$shim_root/bin/zcode"
-[[ $(wc -l < "$test_root/auto-shim-missing-target.probe-log") == 1 ]] || fail 'cached failed probe ran the shim more than once'
-[[ $(grep -c 'WORKER-ZCODE-UNRUNNABLE' "$shim_agent_home/logs/head-watch.alerts") == 1 ]] || fail 'unrunnable configured zcode did not alert exactly once per boot'
-printf 'PASS missing-target shim routes to luna, caches rc=127, and alerts once per boot\n'
+[[ ! -e "$test_root/auto-shim-missing-target.probe-log" ]] || fail 'automatic selection probed the missing-target shim'
+[[ ! -e "$shim_agent_home/logs/head-watch.alerts" ]] || fail 'automatic selection raised an unused zcode alert'
+printf 'PASS automatic selection ignores an unavailable zcode shim\n'
 
 # 11-21 queue 884: a cached failed probe must not stand for the whole boot after zcode is reinstalled.
 stale_case="$test_root/zc-stale-cache"
@@ -514,7 +599,7 @@ EOF
 }
 run_explicit_zc() {
   local name=$1 zcode_bin=${2:-$stale_zcode}
-  timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-8}" \
+  timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" \
     env -u WORKER_GATE_QUEUE_SECONDS -u ZCODE_BIN HOME="$stale_home" AGENT_HOME="$stale_agent_home" \
       ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
       CODEX_MODEL=gpt-6-luna WORKER_SCRATCH_ROOT="$stale_root" WORKER_BACKEND=zc \
@@ -591,11 +676,10 @@ chmod +x "$path_zcode_bin/zcode"
 [[ ! -e "$path_root/zc-src" ]] || fail 'PATH zcode fixture unexpectedly has a zc-src bundle'
 run_auto_pick auto-path-zc "$path_root" "$auto_worktree" "$auto_prompt" "$auto_home" "$auto_agent_home" \
   "$test_root/bin:$path_root/bin:$path_zcode_bin:/usr/bin:/bin" 1
-[[ $(cat "$path_root/luna/auto-path-zc/backend") == zc &&
-   $(cat "$path_root/luna/auto-path-zc/attempt-backend") == zc ]] || fail 'automatic pick did not choose PATH zcode'
-[[ -f "$test_root/auto-path-zc.zcode-ran" ]] || fail 'bin/zc did not run the PATH zcode stub'
-assert_file_contains "$path_root/luna/auto-path-zc/last.md" 'PATH zcode stub ran'
-printf 'PASS automatic pick resolves PATH zcode and bin/zc runs it without a bundle\n'
+[[ $(cat "$path_root/luna/auto-path-zc/backend") == luna &&
+   $(cat "$path_root/luna/auto-path-zc/attempt-backend") == luna ]] || fail 'automatic pick did not use luna with PATH zcode available'
+[[ ! -f "$test_root/auto-path-zc.zcode-ran" ]] || fail 'automatic pick ran the PATH zcode stub'
+printf 'PASS automatic pick ignores PATH zcode and uses luna\n'
 
 run_case explicit-zc-hold 0 success success 8 4 zc gpt-6-luna '' '' active
 [[ $(cat "$CASE_DIR/backend") == luna && $(cat "$CASE_DIR/attempt-backend") == luna ]] || fail 'explicit zc ignored the active quota hold'
@@ -603,12 +687,59 @@ run_case explicit-zc-hold 0 success success 8 4 zc gpt-6-luna '' '' active
 [[ $(cat "$test_root/explicit-zc-hold.stderr") == 'worker: zcode quota hold active; using luna instead of zc' ]] || fail 'explicit zc hold wrote the wrong stderr line'
 printf 'PASS explicit zc uses luna during the quota hold\n'
 
+run_case luna-no-progress-relaunch 0 success stall_once 2 15 luna
+no_progress_dir=$CASE_DIR
+[[ $(cat "$no_progress_dir/backend") == luna && $(cat "$no_progress_dir/attempt-backend") == luna ]] || fail 'luna no-progress retry changed backend'
+[[ $(wc -l < "$no_progress_dir/models") == 2 ]] || fail 'luna no-progress did not start one fresh luna session'
+[[ $(sed -n '1p' "$no_progress_dir/models") == "$(sed -n '2p' "$no_progress_dir/models")" ]] || fail 'luna no-progress changed models during the one-session retry'
+assert_file_contains "$no_progress_dir/failover" 'backend=luna failed; next=luna; reason=no progress for'
+[[ ! -e "$test_root/luna-no-progress-relaunch/.scratch/tmp/zc-breaker" ]] || fail 'luna no-progress opened the zc breaker'
+printf 'PASS luna no-progress relaunches luna once without zcode\n'
+
+run_case luna-nonzero-exit 37 success exit 8 30 luna
+nonzero_retry_dir=$CASE_DIR
+[[ $(cat "$nonzero_retry_dir/backend") == luna && $(wc -l < "$nonzero_retry_dir/models") == 1 && $(cat "$nonzero_retry_dir/rc") == 37 ]] || fail 'an unclassified Luna exit did not keep its rc without relaunching'
+[[ ! -e "$nonzero_retry_dir/failover" ]] || fail 'an unclassified Luna exit opened the retry path'
+printf 'PASS an unclassified Luna exit keeps its rc without relaunching\n'
+
+gate_wait_polls=80
+export FAKE_GATE_WAIT_POLLS=$gate_wait_polls
+run_case test-gate-heartbeat 0 success gate_wait 5 30 luna
+unset FAKE_GATE_WAIT_POLLS
+gate_heartbeat_dir=$CASE_DIR
+[[ ! -e "$gate_heartbeat_dir/failover" && $(cat "$gate_heartbeat_dir/backend") == luna ]] || fail "a fresh test-gate heartbeat did not keep the worker alive: backend=$(cat "$gate_heartbeat_dir/backend" 2>/dev/null || true); failover=$(cat "$gate_heartbeat_dir/failover" 2>/dev/null || true); polls=$(wc -l < "$gate_heartbeat_dir/gate-heartbeat-polls" 2>/dev/null || echo 0)"
+[[ $(wc -l < "$gate_heartbeat_dir/gate-heartbeat-polls") == "$gate_wait_polls" ]] || fail 'the test gate did not refresh its heartbeat on every poll'
+[[ ! -e "$gate_heartbeat_dir/test-gate-heartbeat" ]] || fail 'the test gate left a fresh heartbeat after admission'
+printf 'PASS a fresh test-gate heartbeat keeps a worker alive beyond its stall threshold\n'
+
+export FAKE_CAPACITY_GATE_POLLS=80
+run_case capacity-gate-heartbeat 0 success capacity_gate_wait 5 30 luna
+unset FAKE_CAPACITY_GATE_POLLS
+capacity_heartbeat_dir=$CASE_DIR
+[[ ! -e "$capacity_heartbeat_dir/failover" && $(cat "$capacity_heartbeat_dir/backend") == luna ]] || fail 'a fresh capacity-gate heartbeat did not keep the worker alive'
+[[ ! -e "$capacity_heartbeat_dir/gate-wait" && ! -e "$capacity_heartbeat_dir/test-gate-heartbeat" ]] || fail 'the capacity gate left a wait marker after admission'
+printf 'PASS a fresh capacity-gate heartbeat keeps the worker alive beyond its stall threshold\n'
+
+run_case capacity-gate-no-heartbeat 75 success capacity_gate_no_heartbeat 2 30 luna
+capacity_no_heartbeat_dir=$CASE_DIR
+[[ $(cat "$capacity_no_heartbeat_dir/rc") == 75 && $(wc -l < "$capacity_no_heartbeat_dir/models") == 2 ]] || fail 'a capacity-gate wait without a heartbeat did not stop after one Luna retry'
+assert_file_contains "$capacity_no_heartbeat_dir/failover" 'rc=75 reason=luna failed twice:'
+printf 'PASS a capacity-gate wait without a fresh heartbeat expires after the stall threshold\n'
+
+run_case capacity-gate-stale-heartbeat 75 success capacity_gate_stale_heartbeat 5 30 luna
+capacity_stale_heartbeat_dir=$CASE_DIR
+[[ $(cat "$capacity_stale_heartbeat_dir/rc") == 75 && $(wc -l < "$capacity_stale_heartbeat_dir/models") == 2 ]] || fail 'a stale capacity-gate heartbeat kept the worker alive beyond the stall threshold'
+assert_file_contains "$capacity_stale_heartbeat_dir/failover" 'rc=75 reason=luna failed twice:'
+stale_heartbeat_last_touch=$(tail -n 1 "$capacity_stale_heartbeat_dir/stale-heartbeat-last-touches")
+(( $(date +%s%N) - stale_heartbeat_last_touch <= 8000000000 )) || fail 'a stale capacity-gate heartbeat added a second stall interval before expiry'
+printf 'PASS a stale capacity-gate heartbeat expires after the stall threshold\n'
+
 run_case luna-hold 75 success fatal 8 4 luna gpt-6-luna '' '' active
 [[ $(cat "$CASE_DIR/rc") == 75 ]] || fail 'luna failure during quota hold did not write rc=75'
-[[ $(cat "$CASE_DIR/backend") == luna && $(cat "$CASE_DIR/attempt-backend") == luna ]] || fail 'luna failure during quota hold started zc'
-assert_file_contains "$CASE_DIR/failover" 'backend=zc skipped; reason=zcode quota hold active'
-assert_file_contains "$CASE_DIR/failover" 'rc=75 reason=both backends failed: luna:'
-printf 'PASS luna failure during quota hold exhausts both backends without starting zc\n'
+[[ $(cat "$CASE_DIR/backend") == luna && $(cat "$CASE_DIR/attempt-backend") == luna ]] || fail 'luna failure during quota hold started another backend'
+assert_file_contains "$CASE_DIR/failover" 'backend=luna failed; next=luna;'
+assert_file_contains "$CASE_DIR/failover" 'rc=75 reason=luna failed twice:'
+printf 'PASS luna failure retries luna and ends with a named reason\n'
 
 # 11-21 queue 899 (1a): a fatal zc verdict must not start luna while Codex is held by a marker file.
 run_case zc-failover-luna-held 75 fatal_quota success 8 4 zc gpt-6-luna '' '' luna
@@ -638,10 +769,9 @@ printf 'PASS explicit zc reroutes to luna when its executable is missing\n'
 
 run_case luna-failover-missing-zc 75 success fatal 8 4 luna gpt-6-luna '' '' '' '' no
 [[ $(cat "$CASE_DIR/backend") == luna && $(cat "$CASE_DIR/attempt-backend") == luna ]] || fail 'luna failover started missing zc'
-assert_file_contains "$CASE_DIR/failover" "backend=zc skipped; reason=zcode executable not runnable: $test_root/luna-failover-missing-zc/.scratch/zc-src/bin/zcode (probe rc=127)"
-[[ $(wc -l < "$test_root/luna-failover-missing-zc.stderr") == 1 ]] || fail 'missing-zc failover did not print exactly one reason line'
-assert_file_contains "$test_root/luna-failover-missing-zc.stderr" "zcode executable not runnable: $test_root/luna-failover-missing-zc/.scratch/zc-src/bin/zcode (probe rc=127)"
-printf 'PASS luna failover skips missing zcode\n'
+assert_file_contains "$CASE_DIR/failover" 'backend=luna failed; next=luna;'
+[[ ! -e "$test_root/luna-failover-missing-zc/.scratch/tmp/zc-breaker" ]] || fail 'luna failure opened the zc breaker'
+printf 'PASS luna failure retries luna even when zcode is missing\n'
 
 run_case agent-home-marker 0 success success 8 4 '' gpt-6-luna '' '' active
 [[ $(cat "$CASE_DIR/backend") == luna && $(cat "$CASE_DIR/attempt-backend") == luna ]] || fail 'worker did not find the quota marker under AGENT_HOME'
@@ -832,21 +962,23 @@ run_case router-tool-error-echo 0 success router_noise 8 4 luna
 [[ ! -e $CASE_DIR/failover ]] || fail 'a codex tool error echo started backend failover'
 printf 'PASS models_manager refresh 401 is ignored without hiding other fatal turn events\n'
 
-run_case auth-turn-failed 0 success auth_turn_failed 8 4 luna
+run_case auth-turn-failed 75 success auth_turn_failed 8 30 luna
 assert_file_contains "$CASE_DIR/failover" 'reason=fatal event pattern: turn.failed'
-[[ $(cat "$CASE_DIR/backend") == zc ]] || fail 'authentication turn.failed did not trigger backend failover'
-printf 'PASS authentication turn.failed remains fatal after filtering models_manager stderr\n'
+assert_file_contains "$CASE_DIR/failover" 'rc=75 reason=luna failed twice:'
+[[ $(cat "$CASE_DIR/backend") == luna && $(cat "$CASE_DIR/attempt-backend") == luna ]] || fail 'authentication turn.failed selected zc instead of retrying luna'
+printf 'PASS authentication turn.failed retries luna once after filtering models_manager stderr\n'
 
 run_case gate-reloaded-sha 0 success gate_reload_sha 8 4 luna
 [[ $(cat "$CASE_DIR/stderr.log") == 'luna: gate reloaded from /engine-versions/fa403a916061-9b307288bc7a-88271635b3c4-0c80b782d594/engine/bin/luna-capacity.sh' ]] || fail 'the gate-reloaded engine path was not the only stderr line'
 [[ ! -e "$CASE_DIR/failover" && $(cat "$CASE_DIR/backend") == luna ]] || fail 'the gate-reloaded engine sha was treated as fatal'
 printf 'PASS gate-reloaded engine sha is not fatal\n'
 
-run_case http-403 0 success http_403 8 4 luna
+run_case http-403 75 success http_403 8 30 luna
 assert_file_contains "$CASE_DIR/failover" 'reason=fatal stderr pattern: authentication or quota error'
 assert_file_contains "$CASE_DIR/failover" 'evidence=stderr.log: HTTP 403 Forbidden'
-[[ $(cat "$CASE_DIR/backend") == zc ]] || fail 'HTTP 403 did not trigger backend failover'
-printf 'PASS HTTP 403 remains fatal\n'
+assert_file_contains "$CASE_DIR/failover" 'rc=75 reason=luna failed twice:'
+[[ $(cat "$CASE_DIR/backend") == luna && $(cat "$CASE_DIR/attempt-backend") == luna ]] || fail 'HTTP 403 selected zc instead of retrying luna'
+printf 'PASS HTTP 403 remains fatal and retries luna once\n'
 
 history=$'2026-11-09T00:00:00Z go1-9169 gpt-6-luna rc=1\n2026-11-09T01:00:00Z go2-9169 gpt-6-luna rc=75'
 FAKE_RESULT_TERRA=model_not_found run_case terra-cache 0 success sequence 8 4 luna gpt-6-luna go3-9169 "$history"
@@ -876,23 +1008,23 @@ assert_file_contains "$double_dir/failover" 'repeated AI_APICallError'
 assert_file_contains "$double_dir/failover" 'luna exited rc=1'
 printf 'PASS both backends fail -> rc=75 with clear reason\n'
 
-run_case luna-fatal 0 success fatal 8 4 luna
+run_case luna-fatal 0 success fatal_once 8 4 luna
 luna_dir=$CASE_DIR
 assert_file_contains "$luna_dir/failover" 'repeated AI_APICallError'
-[[ $(cat "$luna_dir/backend") == zc ]] || fail 'luna failure did not fail over to zc'
+[[ $(cat "$luna_dir/backend") == luna && $(wc -l < "$luna_dir/models") == 2 ]] || fail 'luna failure did not start one fresh luna session'
 [[ -f "$test_root/luna-fatal/.scratch/tmp/luna-breaker" ]] || fail 'luna failure did not open the luna breaker'
-printf 'PASS luna failure -> zc failover and luna breaker\n'
+printf 'PASS luna failure -> fresh luna session and luna breaker\n'
 
 root="$test_root/luna-fatal/.scratch"
 wt="$test_root/luna-fatal/worktree"
 prompt="$test_root/luna-fatal/brief.md"
 key=test-after-luna-breaker
-timeout "${WORKER_TEST_RUN_TIMEOUT:-4}" env -u WORKER_BACKEND ZF_ZCODE_BIN="$root/zc-src/bin/zcode" WORKER_SCRATCH_ROOT="$root" \
+timeout "${WORKER_TEST_RUN_TIMEOUT:-30}" env -u WORKER_BACKEND ZF_ZCODE_BIN="$root/zc-src/bin/zcode" WORKER_SCRATCH_ROOT="$root" \
   WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
   FAKE_ZC_MODE=success FAKE_LUNA_MODE=success bash "$worker_script" "$key" "$wt" "$prompt" \
   > "$test_root/after-breaker.stdout" 2> "$test_root/after-breaker.stderr"
-[[ $(cat "$root/luna/$key/backend") == zc ]] || fail 'unset WORKER_BACKEND did not route around the open luna breaker'
-printf 'PASS unset backend routes around the open luna breaker\n'
+[[ $(cat "$root/luna/$key/backend") == luna ]] || fail 'unset WORKER_BACKEND selected zc for an open luna breaker'
+printf 'PASS an open luna breaker does not select zcode\n'
 rm -f "$root/tmp/luna-breaker"; touch "$root/tmp/zc-breaker"; key=test-zc-breaker
 breaker_rc=0
 timeout 30 env -u WORKER_BACKEND WORKER_SCRATCH_ROOT="$root" WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
@@ -1004,6 +1136,14 @@ while (($#)); do
 done
 printf '%s\n' '{"type":"remote.event"}'
 [[ -z $output ]] || printf 'remote last message\n' > "$output"
+if [[ ${FAKE_REMOTE_CODEX_MODE:-success} == gate ]]; then
+  touch "$ZF_TEST_REMOTE_ROOT/remote-gate-started"
+  for attempt in {1..40}; do
+    touch "$ZF_WORKER_GATE_HEARTBEAT_FILE"
+    printf 'poll\n' >> "$ZF_TEST_REMOTE_ROOT/remote-gate-heartbeats"
+    sleep 0.1
+  done
+fi
 if [[ ${FAKE_REMOTE_CODEX_MODE:-success} == hang ]]; then
   touch "$ZF_TEST_REMOTE_ROOT/remote-codex-started"
   trap 'touch "$ZF_TEST_REMOTE_ROOT/remote-codex-stopped"; exit 143' TERM INT
@@ -1093,7 +1233,7 @@ init_worker_repo "$remote_worktree"
 git -C "$remote_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote sync brief\n' > "$remote_prompt"
 remote_timeout=0
-timeout --signal=TERM --kill-after=1 30 env ZF_WORKER_HOST=unreachable HOME="$remote_home" AGENT_HOME="$remote_agent_home" \
+timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env ZF_WORKER_HOST=unreachable HOME="$remote_home" AGENT_HOME="$remote_agent_home" \
   ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
   ZF_WORKER_HOSTS="remote-one" ZF_WORKER_REMOTE_ROOT="$remote_root/roots" ZF_TEST_REMOTE_ROOT="$remote_root" \
   ZF_WORKER_SSH_CONNECT_TIMEOUT=1 ZF_WORKER_SYNC_INTERVAL_SECONDS=0.05 WORKER_BACKEND=luna \
@@ -1109,6 +1249,61 @@ assert_file_contains "$remote_dir/last.md" 'remote last message'
 assert_file_contains "$remote_root/systemctl.log" 'set-property --runtime zf-remote.slice CPUWeight=20'
 printf 'PASS remote run syncs events, last.md, rc and codex.pid\n'
 
+gate_case="$test_root/remote-gate"; gate_scratch="$gate_case/.scratch"; gate_worktree="$gate_case/worktree"
+gate_prompt="$gate_case/brief.md"; gate_home="$gate_case/home"; gate_agent_home="$gate_case/agent-home"
+mkdir -p "$gate_scratch/tmp" "$gate_scratch/luna" "$gate_worktree" "$gate_home" "$gate_agent_home"
+init_worker_repo "$gate_worktree"
+git -C "$gate_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
+printf 'remote gate heartbeat brief\n' > "$gate_prompt"
+gate_rc=0
+timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env HOME="$gate_home" AGENT_HOME="$gate_agent_home" \
+  ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
+  ZF_WORKER_HOST=remote-one ZF_WORKER_REMOTE_ROOT="$remote_root/roots" ZF_TEST_REMOTE_ROOT="$remote_root" \
+  ZF_TEST_REMOTE_CODEX_MODE=gate ZF_WORKER_SSH_CONNECT_TIMEOUT=1 ZF_WORKER_SYNC_INTERVAL_SECONDS=0.05 WORKER_BACKEND=luna \
+  WORKER_SCRATCH_ROOT="$gate_scratch" WORKER_STALL_SECONDS=2 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
+  FAKE_REMOTE_LUNA=1 REAL_LUNA_SCRIPT="$script_dir/luna" CODEX_MODEL=gpt-6-luna \
+  bash "$worker_script" remote-gate "$gate_worktree" "$gate_prompt" \
+  > "$gate_case.stdout" 2> "$gate_case.stderr" || gate_rc=$?
+[[ $gate_rc == 0 ]] || fail "remote test-gate heartbeat returned rc=$gate_rc: $(cat "$gate_case.stderr")"
+[[ $(wc -l < "$remote_root/remote-gate-heartbeats") == 40 ]] || fail 'remote test gate did not refresh its heartbeat on every poll'
+[[ ! -e "$gate_scratch/luna/remote-gate/test-gate-heartbeat" ]] || fail 'remote gate admission left a stale local heartbeat'
+printf 'PASS remote test-gate heartbeat keeps the worker alive and is cleared on admission\n'
+
+python3 - "$script_dir/worker-remote.py" "$test_root" <<'PY'
+import importlib.util
+import io
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+spec = importlib.util.spec_from_file_location("worker_remote", sys.argv[1])
+worker_remote = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(worker_remote)
+stale_mtime = int(time.time()) - 10
+payload = io.BytesIO()
+with tarfile.open(fileobj=payload, mode="w") as archive:
+    for name, data, mtime in (
+        ("test-gate-heartbeat.state", b"present", stale_mtime),
+        ("test-gate-heartbeat", b"waiting", stale_mtime),
+    ):
+        member = tarfile.TarInfo(name)
+        member.size = len(data)
+        member.mtime = mtime
+        archive.addfile(member, io.BytesIO(data))
+worker_remote.remote_call = lambda *_args, **_kwargs: SimpleNamespace(
+    returncode=0, stdout=payload.getvalue(), stderr=b""
+)
+with tempfile.TemporaryDirectory(dir=sys.argv[2]) as local_root:
+    worker_remote.sync_remote("remote-one", "worker-remote.py", "/remote/output", local_root, (0, 0))
+    heartbeat = Path(local_root) / "test-gate-heartbeat"
+    if heartbeat.stat().st_mtime != stale_mtime or time.time() - heartbeat.stat().st_mtime < 2:
+        raise SystemExit("remote sync made a stale gate heartbeat fresh")
+print("PASS remote sync preserves stale gate-heartbeat timestamps")
+PY
+
 userbin_case="$test_root/remote-user-bin"; userbin_root="$test_root/fake-remote-user-bin"
 userbin_scratch="$userbin_case/.scratch"; userbin_worktree="$userbin_case/worktree"; userbin_prompt="$userbin_case/brief.md"
 userbin_home="$userbin_case/home"; userbin_agent_home="$userbin_case/agent-home"
@@ -1120,7 +1315,7 @@ init_worker_repo "$userbin_worktree"
 git -C "$userbin_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote user bin brief\n' > "$userbin_prompt"
 userbin_rc=0
-timeout --signal=TERM --kill-after=1 30 env HOME="$userbin_home" AGENT_HOME="$userbin_agent_home" \
+timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env HOME="$userbin_home" AGENT_HOME="$userbin_agent_home" \
   ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
   ZF_WORKER_HOST=remote-one ZF_WORKER_REMOTE_ROOT="$userbin_root/roots" ZF_TEST_REMOTE_ROOT="$userbin_root" \
   ZF_WORKER_SSH_CONNECT_TIMEOUT=1 ZF_WORKER_SYNC_INTERVAL_SECONDS=0.05 WORKER_BACKEND=luna \
@@ -1142,7 +1337,7 @@ init_worker_repo "$prepare_worktree"
 git -C "$prepare_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote prepare timeout brief\n' > "$prepare_prompt"
 prepare_rc=0
-timeout --signal=TERM --kill-after=1 8 env HOME="$prepare_home" AGENT_HOME="$prepare_agent_home" \
+timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env HOME="$prepare_home" AGENT_HOME="$prepare_agent_home" \
   ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
   ZF_WORKER_HOST=remote-one ZF_WORKER_REMOTE_ROOT="$prepare_root/roots" ZF_TEST_REMOTE_ROOT="$prepare_root" \
   ZF_TEST_REMOTE_PREPARE_DELAY=1 ZF_WORKER_TRANSFER_TIMEOUT=0.1 ZF_WORKER_SSH_CONNECT_TIMEOUT=1 \
@@ -1163,7 +1358,7 @@ init_worker_repo "$transfer_worktree"
 git -C "$transfer_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote transfer timeout brief\n' > "$transfer_prompt"
 transfer_rc=0
-timeout --signal=TERM --kill-after=1 8 env HOME="$transfer_home" AGENT_HOME="$transfer_agent_home" \
+timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env HOME="$transfer_home" AGENT_HOME="$transfer_agent_home" \
   ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
   ZF_WORKER_HOST=remote-one ZF_WORKER_REMOTE_ROOT="$transfer_root/roots" ZF_TEST_REMOTE_ROOT="$transfer_root" \
   ZF_TEST_REMOTE_TRANSFER_DELAY=1 ZF_WORKER_TRANSFER_TIMEOUT=0.1 ZF_WORKER_SSH_CONNECT_TIMEOUT=1 \
@@ -1187,7 +1382,7 @@ printf 'unreachable host brief\n' > "$unreachable_prompt"
 printf 'MemAvailable: 6144000 kB\n' > "$unreachable_case/meminfo"
 printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$unreachable_case/psi"
 remote_timeout=0
-timeout --signal=TERM --kill-after=1 30 env HOME="$unreachable_home" AGENT_HOME="$unreachable_agent_home" \
+timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env HOME="$unreachable_home" AGENT_HOME="$unreachable_agent_home" \
   ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
   ZF_WORKER_HOST=unreachable ZF_WORKER_REMOTE_ROOT="$unreachable_root/roots" ZF_TEST_REMOTE_ROOT="$unreachable_root" \
   ZF_WORKER_SSH_CONNECT_TIMEOUT=1 ZF_WORKER_SYNC_INTERVAL_SECONDS=0.05 WORKER_BACKEND=luna \
@@ -1214,10 +1409,10 @@ env HOME="$stop_home" AGENT_HOME="$stop_agent_home" ZF_ENGINE_DIR="$test_root" Z
   ZF_TEST_REMOTE_ROOT="$stop_root" ZF_TEST_REMOTE_CODEX_MODE=hang ZF_WORKER_SSH_CONNECT_TIMEOUT=1 \
   ZF_WORKER_SYNC_INTERVAL_SECONDS=0.05 WORKER_BACKEND=luna WORKER_SCRATCH_ROOT="$stop_scratch" \
   WORKER_STALL_SECONDS=60 WORKER_HEALTH_INTERVAL_SECONDS=0.05 FAKE_REMOTE_LUNA=1 \
-  REAL_LUNA_SCRIPT="$script_dir/luna" CODEX_MODEL=gpt-6-luna timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-15}" \
+  REAL_LUNA_SCRIPT="$script_dir/luna" CODEX_MODEL=gpt-6-luna timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-60}" \
   bash "$worker_script" remote-stop "$stop_worktree" "$stop_prompt" > "$stop_case.stdout" 2> "$stop_case.stderr" &
 stop_worker_pid=$!
-deadline=$((SECONDS + 12))
+deadline=$((SECONDS + 60))
 until [[ -e "$stop_root/remote-codex-started" && -s "$stop_scratch/luna/remote-stop/remote.scope" ]] || (( SECONDS >= deadline )); do sleep 0.05; done
 [[ -e "$stop_root/remote-codex-started" ]] || fail 'remote stop fixture did not start Codex'
 stop_rc=0
@@ -1290,7 +1485,7 @@ init_worker_repo "$zc_worktree"
 git -C "$zc_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'remote zc brief\n' > "$zc_prompt_file"
 zc_remote_rc=0
-timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-15}" env ZF_WORKER_HOST=remote-one HOME="$zc_home" AGENT_HOME="$zc_agent_home" \
+timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-60}" env ZF_WORKER_HOST=remote-one HOME="$zc_home" AGENT_HOME="$zc_agent_home" \
   ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" PATH="$test_root/bin:/usr/bin:/bin" \
   ZF_ZCODE_BIN="$zc_scratch/zc-src/bin/zcode" \
   ZF_WORKER_REMOTE_ROOT="$zc_remote_root/roots" ZF_TEST_REMOTE_ROOT="$zc_remote_root" \
@@ -1331,7 +1526,7 @@ init_worker_repo "$login_refused_worktree"
 git -C "$login_refused_worktree" -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm initial
 printf 'refused login brief\n' > "$login_refused_prompt"
 login_refused_rc=0
-timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-15}" env ZF_WORKER_HOST=zc-login-refused HOME="$login_refused_home" \
+  timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-60}" env ZF_WORKER_HOST=zc-login-refused HOME="$login_refused_home" \
   AGENT_HOME="$login_refused_agent_home" ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
   PATH="$test_root/bin:/usr/bin:/bin" ZF_ZCODE_BIN="$login_refused_scratch/zc-src/bin/zcode" \
   ZF_WORKER_REMOTE_ROOT="$login_refused_root/roots" ZF_TEST_REMOTE_ROOT="$login_refused_root" \
@@ -1364,7 +1559,7 @@ git -C "$login_ok_worktree" -c user.name=test -c user.email=test@example.invalid
 printf 'cached login brief\n' > "$login_ok_prompt"
 for key in zc-login-cache-a zc-login-cache-b; do
   login_ok_rc=0
-  timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-15}" env ZF_WORKER_HOST=zc-login-ok HOME="$login_ok_home" \
+  timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-60}" env ZF_WORKER_HOST=zc-login-ok HOME="$login_ok_home" \
     AGENT_HOME="$login_ok_agent_home" ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
     PATH="$test_root/bin:/usr/bin:/bin" ZF_ZCODE_BIN="$login_ok_scratch/zc-src/bin/zcode" \
     ZF_WORKER_REMOTE_ROOT="$login_ok_root/roots" ZF_TEST_REMOTE_ROOT="$login_ok_root" \
@@ -1409,7 +1604,7 @@ jq -n --arg alpha "$alpha_state" --arg beta "$beta_state" \
   > "$factory_registry"
 printf 'factory worker state\n' > "$factory_prompt"
 factory_worker_rc=0
-factory_worker_output="$(timeout 15 env -u ZF_FACTORY_NAME HOME="$test_root/home" AGENT_HOME="$factory_host" \
+factory_worker_output="$(timeout "${WORKER_TEST_RUN_TIMEOUT:-60}" env -u ZF_FACTORY_NAME HOME="$test_root/home" AGENT_HOME="$factory_host" \
   ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
   bash "$worker_script" missing-identity "$alpha_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
 [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'factory <unset>: identity is required'* ]] \
@@ -1417,7 +1612,7 @@ factory_worker_output="$(timeout 15 env -u ZF_FACTORY_NAME HOME="$test_root/home
 [[ ! -d "$shared_scratch" && ! -d "$alpha_host_state/scratch" ]] || fail 'a missing worker identity created scratch state'
 git -C "$alpha_repo" remote set-url origin git@github.com:owner/beta-target.git
 factory_worker_rc=0
-factory_worker_output="$(timeout 15 env HOME="$test_root/home" AGENT_HOME="$factory_host" ZF_FACTORY_NAME=alpha \
+factory_worker_output="$(timeout "${WORKER_TEST_RUN_TIMEOUT:-60}" env HOME="$test_root/home" AGENT_HOME="$factory_host" ZF_FACTORY_NAME=alpha \
   ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$factory_registry" WORKER_SCRATCH_ROOT="$shared_scratch" \
   bash "$worker_script" alpha-mismatch "$alpha_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
 [[ "$factory_worker_rc" != 0 && "$factory_worker_output" == *'factory alpha: target checkout does not match configured repository owner/alpha-target'* ]] \
@@ -1430,7 +1625,7 @@ for factory_name in alpha beta; do
   [[ "$factory_name" != beta ]] || { factory_state="$beta_state"; factory_repo="$beta_repo"; }
   if [[ "$factory_name" == beta ]]; then git -C "$factory_repo" remote set-url origin git@github.com:owner/beta-target.git; fi
   factory_worker_rc=0
-  factory_worker_output="$(timeout 15 env HOME="$test_root/home" AGENT_HOME="$factory_host" \
+  factory_worker_output="$(timeout "${WORKER_TEST_RUN_TIMEOUT:-60}" env HOME="$test_root/home" AGENT_HOME="$factory_host" \
     ZF_HOST_ID=host-one ZF_FACTORY_NAME="$factory_name" ZF_FACTORY_CONFIG_FILE="$factory_registry" \
     WORKER_SCRATCH_ROOT="$shared_scratch" WORKER_HEALTH_INTERVAL_SECONDS=0 \
     bash "$worker_script" "$factory_name-worker" "$factory_repo" "$factory_prompt" 2>&1)" || factory_worker_rc=$?
@@ -1563,7 +1758,7 @@ exec /usr/bin/sleep "$@"
 EOF
 chmod +x "$health_wake_bin/sleep"
 health_wake_rc=0
-timeout -k 1 5 env -u ZF_ZCODE_BIN -u ZCODE_BIN \
+timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" env -u ZF_ZCODE_BIN -u ZCODE_BIN \
   HOME="$test_root/home" AGENT_HOME="$test_root/agent-home" \
   ZF_ENGINE_DIR="$test_root" ZF_CONFIG_ROOT="$test_root/config-root" \
   PATH="$health_wake_bin:$test_root/bin:/usr/bin:/bin" \

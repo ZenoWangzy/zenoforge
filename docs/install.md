@@ -40,7 +40,7 @@ The pidfile runner supplies the systemd command forms the issue loop uses for st
 
 | Role | Choices (first is the default) | What the choice changes |
 |---|---|---|
-| `implement` | `codex`, `zcode` | `codex`: the shipped unit-loop models. `zcode` with no `codex` installed: `WORKER_BACKEND=zc` in `capacity.env` (the `bin/worker` backend) |
+| `implement` | `codex` | Codex is required for factory work. ZCode is reserved for separately configured production callers. |
 | `review` | `claude`, `codex` | `models.review` in `config.template.json`: the shipped Claude entry, or a copy of the Codex implement entry |
 
 The unit loop implements through Codex. Claude reviews there with a read-only tool list and cannot implement. The issue-loop model policy only accepts Codex roles. That is why the table is short.
@@ -71,7 +71,7 @@ Systemd is optional. The CLI defaults to `ZF_TIMERS=systemd` and `ZF_RUNNER=syst
 | `python3` | Admission check, time parsing | `engine/execution-admission.py`, `engine/mac-autopilot/runtime-env.sh` |
 | `flock`, `setsid`, `timeout`, `tar`, `stat` | Locks, process groups, time limits, archives | `bin/worker`, `engine/mac-autopilot/*.sh` |
 | Optional: systemd user manager (`systemctl --user`, `systemd-run`) | Native systemd timers and runner; not needed with loop timers and the pidfile runner | `engine/run-tick.sh`, `engine/issue-pipeline.sh` |
-| At least one coding-agent CLI | The workers | `codex` is the default (`bin/luna`, `scheduler.sh`). `zcode` is the failover backend (`bin/zc`). `claude` (Claude Code) runs the unit loop's review: the shipped `config.template.json` sets `models.review` to a Claude model |
+| At least one coding-agent CLI | The workers | `codex` runs factory workers (`bin/luna`, `scheduler.sh`). `zcode` is reserved for separately configured production callers. `claude` (Claude Code) runs the unit loop's review: the shipped `config.template.json` sets `models.review` to a Claude model |
 | Optional: `notify-send`, `journalctl` | Desktop alerts; out-of-memory evidence | `engine/mac-autopilot/runtime-env.sh` |
 
 If the timers should keep running with no login session open, enable lingering for your user (`loginctl enable-linger`). The engine's own operator notes recommend it.
@@ -125,13 +125,13 @@ These are read with `gh variable get`. Set them with `gh variable set NAME --rep
 
 | File | What reads it | What to change |
 |---|---|---|
-| `engine/model-policy.default.json` | Copied to `$AGENT_HOME/model-policy.json` (`MODEL_POLICY_DEFAULT` in `engine/lib.sh`). The copy is refreshed only when the default changes in git (`engine/model-policy-fast-forward.sh`) | Roles (`work`, `production`, `advisor`, `review`, `hand-zcode`), the `escalation` steps, forbidden words, and the single model-family table. Work/production use Codex (`gpt-6-luna`); review uses zcode (`GLM-5.3` max). The advisor role is disabled by default, and no advisor provider ships. `hand-zcode` is disabled. A forbidden family can be enabled for a named role through `allow_roles`; Sonnet remains forbidden except for the explicit `review_fallback` role. |
+| `engine/model-policy.default.json` | Copied to `$AGENT_HOME/model-policy.json` (`MODEL_POLICY_DEFAULT` in `engine/lib.sh`). The copy is refreshed only when the default changes in git (`engine/model-policy-fast-forward.sh`) | Roles (`work`, `production`, `advisor`, `review`, `hand-zcode`), the `escalation` steps, forbidden words, and the single model-family table. Work/production use Codex (`gpt-6-luna`); review uses Claude Haiku (`claude-haiku-5-5`, high). The advisor role is disabled by default, and no advisor provider ships. `hand-zcode` is disabled. Active ZCode roles are rejected outside `production`; disabled ZCode roles cannot resolve. A forbidden family can be enabled for a named role through `allow_roles`; Sonnet remains forbidden except for the explicit `review_fallback` role. |
 | `engine/mac-autopilot/config.template.json` | Copied to `<checkout>/.scratch-supervisor/autopi/config.json`. The runtime copy is overwritten whenever it differs from the template (`engine/mac-autopilot/config-reconcile.sh`) | Edit the template and commit. Never edit the runtime copy, because the next sync overwrites it. With the CLI the template is the one in the installed engine version (`~/.zenoforge/engine/current/mac-autopilot/`), rendered by `init` and `upgrade` from their flags: change settings by re-running `init` with flags (`--max-workers`, `--required-check`, `--review`), because `upgrade` re-renders the file Keys: `tick_seconds`, `max_workers`, `implement_cap`, `implement_command_cap`, `dispatch_priority_order`, `auto_merge`, `hotfix_lane`, `models`, `release_train`, `supervisor_arbiter`, `daily_token_budget`, `pricing`, `node_health` |
 | `engine/mac-autopilot/required-pr-checks.json` | The scheduler's `required_checks_without_pass` and `engine/hotfix/hf-merge.sh` | The check names every PR must pass. The shipped names come from another project's workflows. Replace them with the names your workflows report. See [Not generic yet](#not-generic-yet) |
 | `$AGENT_HOME/capacity.env` | Sourced by `engine/lib.sh` with `set -a`, so any variable in it is exported | Capacity settings (below). It can also carry `ZF_*` variables |
 | `engine/state/*.json` | Shipped state seeds: scheduling policy, rulings, incident guards, hand priority, comms profile, health mail, mechanism registry, rule files | Not audited for this page. Read the ones you use before you rely on them |
 
-The `models` block in `config.template.json` holds `[model, effort]` pairs. `review` is the Codex reviewer for GLM-authored heads; `review_cross` is the GLM reviewer for Codex-authored heads; `review_fallback` is Claude Sonnet and is usable only when the live model policy allows `sonnet` for `review_fallback`. The remaining shipped keys include `implement`, `triage`, and `implement_hotfix`. The scheduler also looks up `<role>_hotfix` and `<role>_fallback` (`pick()` in `engine/mac-autopilot/scheduler.sh`).
+The `models` block in `config.template.json` holds `[model, effort]` pairs. `review` is the Codex reviewer for GLM-authored heads; `review_cross` is Claude Haiku for Codex-authored heads; `review_fallback` is Claude Haiku and is usable only when the live model policy allows `haiku` for `review_fallback`. The remaining shipped keys include `implement`, `triage`, and `implement_hotfix`. The scheduler also looks up `<role>_hotfix` and `<role>_fallback` (`pick()` in `engine/mac-autopilot/scheduler.sh`).
 
 ### Capacity settings (`$AGENT_HOME/capacity.env`)
 
@@ -171,7 +171,7 @@ Set these in the unit files (with a drop-in, see section 7), in `capacity.env`, 
 | `AUTOPI_TICK_LIMIT_SECONDS` | 1800 | Time limit for one scheduler tick |
 | `AUTOPI_TICK_DISPATCH_SECONDS` | 420 | Walk time of a full tick's dispatch pass; later units get parks and holds but no starts until the next refill |
 | `AUTOPI_REFILL_SECONDS` / `AUTOPI_REFILL_LIMIT_SECONDS` | 30 / 300 | Refill cadence and time limit |
-| `WORKER_BACKEND` | unset (balance) | `luna` (Codex) or `zc` (ZCode) for `bin/worker` |
+| `WORKER_BACKEND` | unset (`luna`) | `luna` (Codex) or `zc` (ZCode) for `bin/worker`; use `zc` only for explicitly configured production callers. Factory workers always use `luna` |
 | `WORKER_STALL_MINUTES` | 10 | No-progress limit for one worker |
 | `WORKER_IDLE_KILL_MINUTES` | 30 | Silent-log limit before a scheduler worker with under 1% CPU in the window is stopped and requeued |
 | `WORKER_BREAKER_SECONDS` | 1800 | How long a failed backend is skipped |

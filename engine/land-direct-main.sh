@@ -266,7 +266,9 @@ land_register_post_push_range() {
 # 2026-10-11 and refused every landing with "could not resolve owner issues".
 source "$land_script_dir/merge-result-check.sh"
 export ZF_REPO_DIR="${ZF_REPO_DIR:-$repo_root}"
-source "$land_script_dir/lib.sh"; source "$land_script_dir/land-direct-main-lane.sh"
+source "$land_script_dir/lib.sh"
+source "$land_script_dir/land-direct-main-host-sync.sh"
+source "$land_script_dir/land-direct-main-lane.sh"
 source "$land_script_dir/land-shared-append.sh"
 source "$land_script_dir/model-policy-fast-forward.sh"
 incident_guards_file="$(zf_config_file state/incident-guards.json 2>/dev/null || true)"
@@ -948,6 +950,10 @@ reconcile_merged_pr() {
     echo "land-direct-main: PR #$pr merge commit has no first parent" >&2
     return 1
   }
+  if ! install_landed_host_artifacts "$merge_parent" "$merge_commit"; then
+    echo "land-direct-main: PR #$pr host artifact sync failed" >&2
+    return 1
+  fi
   if git diff --quiet "$merge_parent" "$merge_commit" -- \
     lessons/RULES.md "$INCIDENT_GUARDS_REPO_PATH" "$INCIDENT_GUARDS_FRAGMENT_DIR"; then
     echo "land-direct-main: PR #$pr introduced no numbered lesson records; reconciliation is already complete"
@@ -1066,6 +1072,7 @@ with_preflight_slot() {
   done
 }
 
+land_preflight_lane=""
 warn_pr_ci_skipped_head_commit() {
   local head="$1" message marker short_sha
   local -a skip_markers=('[skip ci]' '[ci skip]' '[no ci]' '[skip actions]' '[actions skip]')
@@ -1078,8 +1085,6 @@ warn_pr_ci_skipped_head_commit() {
     return 0
   done
 }
-
-land_preflight_flow=""
 preflight() {
   # Only local safety checks block an infrastructure push; full verification owns post-land follow-up.
   local -a args=("$repo_root/scripts/branch-delivery-preflight.mjs" --mode push --target main --baseline-sha "$tested_base" --fast-path)
@@ -1133,8 +1138,10 @@ preflight() {
   # A topic-branch ("trunk") pass runs neither rulings nor focused tests. On
   # 2026-09-25 a3bb6292 touched one path outside the lane, passed as trunk, and
   # landed an incident registry that broke check-rulings.
-  land_preflight_flow="$(sed -nE 's/^Push preflight passed: .* \(((development-system|documentation)-direct-main)\)\.$/\1/p' "$out" | tail -n 1)"
-  if [[ -z "$land_preflight_flow" ]]; then
+  land_preflight_lane="$(sed -nE \
+    -e 's/^Push preflight passed: .*[[:space:]]lane=([^[:space:]]+).*/\1/p' \
+    -e 's/^lane=([^[:space:]]+)$/\1/p' "$out" | tail -n 1)"
+  if [[ "$land_preflight_lane" != direct-main ]]; then
     rm -f "$out"
     warn_pr_ci_skipped_head_commit HEAD
     echo "land-direct-main: preflight did not select a direct-main flow; paths outside the pipeline/docs lane go through a PR" >&2
@@ -1317,30 +1324,27 @@ land_engine_pin_preflight() {
 
 # Paths whose landing runs engine/systemd/sync-cihost-*.sh on cihost after the push.
 cihost_sync_path() {
-  local -a globs=() # ZF_CIHOST_SYNC_PATHS (config.sh); read -a splits without pathname expansion
-  local glob
+  local path="$1" glob
+  local -a globs=()
+  case "$path" in
+    .zenoforge/build/pack/scripts/agent/systemd/*) return 0 ;;
+    .zenoforge/build/pack/*) path="${path#.zenoforge/build/pack/}" ;;
+  esac
   read -ra globs <<< "$ZF_CIHOST_SYNC_PATHS"
   for glob in ${globs[@]+"${globs[@]}"}; do
-    [[ "$1" == $glob ]] && return 0
+    [[ "$path" == $glob ]] && return 0
   done
   return 1
 }
 
-# The tree every sync-cihost-* script runs from: its own directory plus the sources it installs.
-cihost_sync_archive() {
-  local -a roots sync_roots=()
-  read -ra sync_roots <<< "$ZF_CIHOST_SYNC_ROOTS"
-  mapfile -t roots < <(git ls-tree --name-only "$1" -- ${sync_roots[@]+"${sync_roots[@]}"})
-  git archive "$1" "${roots[@]}"
-}
-
 install_landed_host_artifacts() {
-  local base="$1" path name dest unit_dest_dir units_changed=0 temp_dir
-  local install_wrapper=0 install_units=0 sync_cihost=0 sync_path
+  local base="$1" head="${2:-HEAD}" path name dest unit_dest_dir units_changed=0 temp_dir sync_script_dir
+  local install_wrapper=0 install_units=0 sync_cihost=0 pack_host_artifacts=0 sync_path
   local -a landed_paths=()
 
-  mapfile -t landed_paths < <(git diff --name-only "$base...HEAD")
+  mapfile -t landed_paths < <(git diff --name-only "$base...$head")
   for path in "${landed_paths[@]}"; do
+    case "$path" in .zenoforge/build/pack/scripts/agent/systemd/*) pack_host_artifacts=1 ;; esac
     if cihost_sync_path "$path"; then sync_cihost=1; continue; fi
     case "$path" in
       "$ZF_PACK_REL"/install-gitnexus-wrapper.sh|"$ZF_PACK_REL"/gitnexus-wrapper.sh)
@@ -1357,8 +1361,8 @@ install_landed_host_artifacts() {
     echo "land-direct-main: could not fetch origin/main before installing host artifacts" >&2
     return 1
   fi
-  if ! git merge-base --is-ancestor HEAD origin/main; then
-    echo "land-direct-main: refusing host install because HEAD is not on origin/main" >&2
+  if ! git merge-base --is-ancestor "$head" origin/main; then
+    echo "land-direct-main: refusing host install because $head is not on origin/main" >&2
     return 1
   fi
 
@@ -1401,11 +1405,17 @@ install_landed_host_artifacts() {
     local -a failed_syncs=()
     local -a sync_script_paths=()
     mapfile -t sync_script_paths < <(
-      land_direct_main_sync_script_paths "$ZF_CIHOST_FILE_STEM" HEAD origin/main "${landed_paths[@]}"
+      land_direct_main_sync_script_paths "$ZF_CIHOST_FILE_STEM" "$head" origin/main "${landed_paths[@]}"
     )
-    for sync_path in "${sync_script_paths[@]}"; do
-      if ! cihost_sync_archive origin/main | ssh -o BatchMode=yes -o ConnectTimeout=15 "$ZF_CIHOST_HOST" \
-        "t=\$(mktemp -d) && tar -x -C \"\$t\" && bash \"\$t/$sync_path\"; s=\$?; rm -rf -- \"\$t\"; exit \$s"; then
+    if ((pack_host_artifacts)) && [[ -z "${sync_script_paths[*]-}" ]]; then
+      echo 'land-direct-main: no host sync installer references the changed pack systemd artifacts' >&2
+      return 1
+    fi
+    for sync_path in ${sync_script_paths[@]+"${sync_script_paths[@]}"}; do
+      sync_script_dir="${sync_path%/*}"
+      if ! cihost_sync_archive origin/main "$sync_path" "${landed_paths[@]}" \
+        | ssh -o BatchMode=yes -o ConnectTimeout=15 "$ZF_CIHOST_HOST" \
+          "t=\$(mktemp -d) || exit; trap 'rm -rf -- \"\$t\"' EXIT; tar -x -C \"\$t\" || exit; bash \"\$t/$sync_path\" || exit; verifier=\"\$t/$sync_script_dir/.land-direct-main-verify-host-artifacts.sh\"; if [ -f \"\$verifier\" ]; then bash \"\$verifier\" \"\$t\"; fi"; then
         echo "land-direct-main: failed to run origin/main $sync_path on cihost" >&2
         failed_syncs+=("$sync_path")
         continue

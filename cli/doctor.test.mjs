@@ -55,6 +55,13 @@ test('each missing tool is a hard failure with its own fix command', () => {
   assert.equal(byId(r, 'implementer').hard, false);
 });
 
+test('ZCode alone does not satisfy the factory implementer requirement', () => {
+  const r = runDoctor(probe({ missing: ['codex', 'claude'] }));
+  assert.ok(byId(r, 'agent').ok);
+  assert.equal(byId(r, 'implementer').ok, false);
+  assert.match(byId(r, 'implementer').fix, /npm i -g @openai\/codex/);
+});
+
 test('old bash, non-GNU date, unauthenticated gh and missing repo scope', () => {
   assert.ok(!byId(runDoctor(probe({ bashOut: 'GNU bash, version 3.2.57(1)-release' })), 'bash').ok);
   assert.ok(!byId(runDoctor(probe({ dateOut: 'usage: date' })), 'gnu-date').ok);

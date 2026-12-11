@@ -192,7 +192,7 @@ rc=0
 [[ ! -s "$FAKE_LOG" && ! -s "$RUNNER_LOG" ]] || fail 'test receipt command reached a local runner or test host'
 echo 'ok - test files, suites, and local receipt commands are refused for implement/repair workers'
 
-export REPO=ZenoWangzy/zenoforge ZF_REPO=ZenoWangzy/zenoforge ZF_REPO_DIR="$fixture/repo"
+export REPO=fixture-owner/fixture-repo ZF_REPO=fixture-owner/fixture-repo ZF_REPO_DIR="$fixture/repo"
 jq '.units += [{id:"fixture-path",issue:777001,lane:"pr"}]' "$UNITS" > "$UNITS.next"
 mv "$UNITS.next" "$UNITS"
 path_transition=''
@@ -203,7 +203,7 @@ gh() {
   if [[ "$1 ${2:-}" == 'issue view' ]]; then
     path_issue_reads=$((path_issue_reads + 1))
     jq -n --arg body "$path_body" '{number:777001,state:"OPEN",body:$body,labels:[{name:"ready-for-agent"}]}'
-  elif [[ "$1 ${2:-}" == 'api repos/ZenoWangzy/zenoforge/issues/777002/sub_issues?per_page=100' ]]; then
+  elif [[ "$1 ${2:-}" == "api repos/$REPO/issues/777002/sub_issues?per_page=100" ]]; then
     printf '%s\n' '[{"number":777003,"state":"open","closed_at":null,"labels":[]}]'
   fi
 }
