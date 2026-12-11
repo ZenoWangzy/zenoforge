@@ -1095,6 +1095,8 @@ tick_git() {
     merge) [[ "$*" == *--abort* ]] || [[ ! -f "$TF/handoff-conflict" ]] ;;
     cat-file)
       if [[ -f "$TF/real-rule-git" ]]; then command git -C "$TF/repo" "$@"; else return 0; fi ;;
+    merge-tree)
+      if [[ -f "$TF/real-rule-git" ]]; then command git -C "$TF/repo" "$@"; else printf '%040x\n' 1; fi ;;
     show)
       if [[ -f "$TF/real-rule-git" ]]; then command git -C "$TF/repo" "$@"; else return 1; fi ;;
     diff|diff-tree)
