@@ -683,4 +683,35 @@ grep -Fq 'echo local pack line' "$override_snapshot/build/pack/scripts/agent/hot
 assert_target_unchanged "$override_target" "$tmp/override-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'clean override merge is preflighted in scratch and leaves VectA unchanged'
 
+reseed_target=$(setup_target reseed)
+printf 'policy v1\n' > "$reseed_target/.zenoforge/policy.txt"
+git -C "$reseed_target" add -A
+git -C "$reseed_target" commit -qm 'fixture: policy v1'
+git -C "$reseed_target" push -q origin main
+reseed_agent=$(setup_agent reseed)
+reseed_state=$(state_home_for reseed)
+mkdir -p "$reseed_state/engine-pin-configs/$old_engine/.scratch-supervisor"
+cp -a -- "$reseed_target/.zenoforge/." "$reseed_state/engine-pin-configs/$old_engine/"
+printf 'engine-written\n' > "$reseed_state/engine-pin-configs/$old_engine/.scratch-supervisor/marker"
+printf '%s\n' "$old_engine" > "$reseed_state/engine-pin"
+printf 'policy v2\n' > "$reseed_target/.zenoforge/policy.txt"
+git -C "$reseed_target" commit -qam 'fixture: policy v2'
+git -C "$reseed_target" push -q origin main
+reseed_calls="$tmp/reseed.calls"
+reseed_scopes="$tmp/reseed.scopes"
+: > "$reseed_calls"
+: > "$reseed_scopes"
+: > "$tmp/gh.calls"
+baseline "$reseed_target" "$tmp/reseed-origin.git"
+if ! PIN_SKIP_STATE_SEED=1 run_pin "$reseed_calls" "$reseed_scopes" "$reseed_agent" "$reseed_target" --engine-pin > "$tmp/reseed.out" 2>&1; then
+  cat "$tmp/reseed.out" >&2
+  fail 'pin with a changed target .zenoforge failed'
+fi
+grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine" "$tmp/reseed.out" || fail 'changed target pin did not update pin state'
+reseed_snapshot="$reseed_state/engine-pin-configs/$new_engine"
+grep -Fxq 'policy v2' "$reseed_snapshot/policy.txt" || fail 'target .zenoforge change did not reach the next pin snapshot'
+grep -Fxq 'engine-written' "$reseed_snapshot/.scratch-supervisor/marker" || fail 'engine-written snapshot file was lost on re-seed'
+assert_target_unchanged "$reseed_target" "$tmp/reseed-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
+ok 'target .zenoforge change reaches the next pin snapshot and keeps engine-written files'
+
 printf 'pin-vecta.test.sh: PASS\n'
