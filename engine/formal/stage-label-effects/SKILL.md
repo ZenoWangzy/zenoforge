@@ -26,7 +26,7 @@ Sync commit: 6fcac00edc632bb7decf87ce393f8b12a170d749 (`replay.test.sh` and `ver
 ## Steps
 
 1. If the diff touches no covered file, stop: not affected.
-2. Run `bash engine/formal/stage-label-effects/replay.test.sh` (no TLC). Then run `bash engine/formal/stage-label-effects/verify-model.sh` (TLC plus replay, about 2 minutes); CI runs `verify.test.sh` on the pinned jar.
+2. Run `bash engine/formal/stage-label-effects/replay.test.sh` (no TLC). Then run `bash engine/formal/stage-label-effects/verify-model.sh` (TLC plus replay, about 75 seconds); CI runs `verify.test.sh` on the pinned jar.
 3. Exit 0: results equal the recorded expectations, including the open findings F1 #3496, F2 #3497, F3 #3498. If the diff changed what the model describes (a new write step, a new close path, a new reopen path) but results still match, update `StageLabelEffects.tla` and `replay.test.sh` first, then re-run.
 4. Exit 1: read the printed line or diff.
    - `TLC ...: FAIL (expected PASS)` or a replay line where a guard that held now fails: the code now breaks a property. That is a bug: report it with the replay output as the reproduction. Do not edit the expectations to make it pass.

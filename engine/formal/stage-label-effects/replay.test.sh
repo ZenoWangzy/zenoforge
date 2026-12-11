@@ -104,6 +104,18 @@ setup_issue 8105 '{"state":"awaiting-release"}' OPEN awaiting-release needs-advi
 issue_transition 8105 ready-for-agent pipeline-advance >/dev/null 2>&1; rc=$?
 printf 'RESULT hand-edit-two-labels: rc=%s labels=%s cache=%s\n' "$([[ $rc != 0 ]] && echo nonzero || echo 0)" "$(labels_of 8105)" "$(cache_of 8105)"
 
+setup_issue 8106 '{"state":"needs-triage"}' OPEN needs-triage
+echo fail-remove-only > "$GH_DIR/mode"
+issue_transition 8106 ready-for-agent pipeline-advance >/dev/null 2>&1; rc=$?
+printf 'RESULT failed-write-remove-only: rc=%s labels=%s cache=%s\n' "$([[ $rc != 0 ]] && echo nonzero || echo 0)" "$(labels_of 8106)" "$(cache_of 8106)"
+echo ok > "$GH_DIR/mode"
+issue_transition 8106 ready-for-agent pipeline-advance >/dev/null 2>&1
+printf 'RESULT retry-after-remove-only: labels=%s cache=%s\n' "$(labels_of 8106)" "$(cache_of 8106)"
+
+setup_issue 8301 '{"state":"concluded","closed_by_pipeline":true}' CLOSED needs-advisor
+issue_transition 8301 needs-triage pipeline-advance >/dev/null 2>&1; rc=$?
+printf 'RESULT closed-terminal-adopt: rc=%s open=%s cache=%s labels=%s\n' "$([[ $rc != 0 ]] && echo nonzero || echo 0)" "$(cat "$GH_DIR/open/8301")" "$(cache_of 8301)" "$(labels_of 8301)"
+
 setup_issue 8201 '{"state":"needs-triage"}' OPEN needs-triage
 echo close-fail > "$GH_DIR/mode"
 blocker_close_not_planned 8201 'fixture reason' >/dev/null 2>&1; rc=$?
@@ -137,6 +149,9 @@ RESULT failed-write-add-only: rc=nonzero labels=needs-triage,ready-for-agent cac
 RESULT retry-after-add-only: labels=ready-for-agent cache=ready-for-agent
 RESULT hand-edit-single-label: labels=ready-for-agent cache=ready-for-agent
 RESULT hand-edit-two-labels: rc=nonzero labels=awaiting-release,needs-advisor cache=awaiting-release
+RESULT failed-write-remove-only: rc=nonzero labels= cache=needs-triage
+RESULT retry-after-remove-only: labels=ready-for-agent cache=ready-for-agent
+RESULT closed-terminal-adopt: rc=0 open=CLOSED cache=needs-triage labels=needs-triage
 RESULT not-planned-close-failed: rc=nonzero open=OPEN cache=wontfix closed_by_pipeline=true
 RESULT sweep-after-failed-close: cache=needs-triage labels=needs-triage closed_by_pipeline=absent
 RESULT main-red-reopen: rc=0 open=OPEN cache=ready-for-agent labels=ready-for-agent closed_by_pipeline=true
