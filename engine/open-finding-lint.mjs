@@ -21,7 +21,6 @@ export function openFindingFailures(files, readSource) {
       continue;
     }
     const lines = source.split(/\r?\n/);
-    // shortcut: a fence closes on any fence line, not a matching one; upgrade if docs nest fences
     let inFence = false;
     const heading = lines.map((line) => {
       if (fence.test(line)) inFence = !inFence;
