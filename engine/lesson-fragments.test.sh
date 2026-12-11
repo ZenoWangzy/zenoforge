@@ -77,7 +77,6 @@ bash "$tmp/repo/engine/lesson-fragments.sh" --check "$tmp/repo" "$tmp/registry.j
 jq 'del(.guard, .enforcement)' "$tmp/valid-fragment.json" > "$tmp/expected-fragment.json"
 cmp "$tmp/expected-fragment.json" "$tmp/repo/lessons/pending/registry-parity.json"
 cmp "$tmp/registry-before.json" "$tmp/registry.json"
-# Manual folding preserves searchable docs without writing the incident registry.
 printf '# Rules\n' > "$tmp/repo/lessons/RULES.md"
 printf '# Catalog\n' > "$tmp/repo/lessons/CATALOG.md"
 git init -q "$tmp/repo"

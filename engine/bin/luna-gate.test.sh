@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
+while IFS= read -r setting; do case $setting in LUNA_*) unset "$setting";; esac; done < <(compgen -e)
 bin=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$bin/../mac-autopilot/scheduler.d/self-check.sh"
 root=$(mktemp -d); ticket_pid=""; reload_pid=""; pidfile_launcher_pid=""; pidfile_release_root=""; pidfile_luna_run_file=""; pidfile_zc_run_file=""
@@ -84,9 +85,24 @@ wait_file_case() {
   kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fail "$(basename "$f") did not publish wait file in LUNA_SLOTS"
 }
 
+capacity_heartbeat_case() (
+  local f=$1 scratch="$root/heartbeat-${1##*/}.scratch" slots="$root/heartbeat-${1##*/}.slots" heartbeat="$root/heartbeat-${1##*/}.scratch/luna/gate/test-gate-heartbeat" pid
+  mkdir -p "$scratch/luna/gate" "$slots"; printf 'MemAvailable: 1024 kB\n' >"$root/meminfo"; printf 'some avg10=32 avg60=35 avg300=36 total=1\nfull avg10=12 avg60=12 avg300=12 total=1\n' >"$root/psi"; : >"$root/prompt"
+  env WORKER_SCRATCH_ROOT="$scratch" LUNA_SLOTS="$slots" LUNA_PRIORITY=opt LUNA_MIN=0 LUNA_MAX=0 LUNA_PROC_MEMINFO="$root/meminfo" LUNA_PROC_PSI_MEMORY="$root/psi" ZF_WORKER_GATE_HEARTBEAT_FILE="$heartbeat" "$f" gate "$root" "$root/prompt" &
+  pid=$!
+  for _ in {1..100}; do
+    [[ -e "$heartbeat" ]] && break
+    kill -0 "$pid" 2>/dev/null || { wait "$pid" || :; fail 'Luna capacity queue exited before writing a heartbeat'; }
+    sleep .05
+  done
+  [[ -e "$heartbeat" ]] || { kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; fail 'Luna capacity queue did not write its heartbeat'; }
+  kill "$pid"; wait "$pid" 2>/dev/null || :
+  [[ ! -e "$heartbeat" ]] || fail 'Luna capacity queue left a stale heartbeat after exit'
+)
+
 for f in "$bin/luna" "$bin/zc"; do
-  d="$root/cleanup-$(basename "$f")"; mkdir -p "$d/out"; : >"$d/wait"; : >"$d/out/gate-wait"; ( wait_f="$d/wait"; out="$d/out"; eval "$(awk '/^chain_exit_trap\(\)/,/^}/; /^chain_exit_trap /' "$f")" )
-  [[ ! -e "$d/wait" && ! -e "$d/out/gate-wait" ]] || fail "$(basename "$f") did not clear gate markers on exit"
+  d="$root/cleanup-$(basename "$f")"; mkdir -p "$d/out"; : >"$d/wait"; : >"$d/out/gate-wait"; : >"$d/out/test-gate-heartbeat"; ( wait_f="$d/wait"; out="$d/out"; worker_gate_heartbeat="$d/out/test-gate-heartbeat"; clear_worker_gate_heartbeat() { [[ -z $worker_gate_heartbeat ]] || rm -f -- "$worker_gate_heartbeat"; }; eval "$(awk '/^chain_exit_trap\(\)/,/^}/; /^chain_exit_trap /' "$f")" )
+  [[ ! -e "$d/wait" && ! -e "$d/out/gate-wait" && ! -e "$d/out/test-gate-heartbeat" ]] || fail "$(basename "$f") did not clear gate markers on exit"
   #            file avail full prio   age  cpu want
   expect "$f"  4700   2   hotfix   999999 0   admitted # hotfix tier: 3 GB floor, full < 10
   expect "$f"  4700  12   hotfix   999999 0   refused  # full 12: refused for every tier
@@ -102,6 +118,8 @@ for f in "$bin/luna" "$bin/zc"; do
   expect "$f"  6000  12   normal        0 100  refused  # aging, full 12
   wait_file_case "$f"
 done
+capacity_heartbeat_case "$bin/luna"
+capacity_heartbeat_case "$bin/zc"
 cache_reason_case() (
   local mem="$root/cache-meminfo" psi="$root/cache-psi" expected="runs 0/10 avail 3000MB reserve 2048MB effective 952MB full 0"
   printf 'MemAvailable: 3072000 kB\n' > "$mem"
@@ -180,7 +198,7 @@ growth_gap_case() (
   printf 'anon %s\nfile %s\nshmem 0\n' "$((63 * 1048576))" "$((1127 * 1048576))" > "$scope/memory.stat"
   printf '%s\n' '{"backend":"luna","memory_peak_mb":256}' > "$gate_home/locks/execution-memory-peaks-backend.jsonl"
   export AGENT_HOME="$gate_home" LUNA_WORKER_SLICE_DIR="$scopes" LUNA_PROC_MEMINFO="$root/growth-meminfo"
-  export LUNA_PROC_PSI_MEMORY="$root/growth-psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=4200 LUNA_CPU_TARGET=101
+  export LUNA_PROC_PSI_MEMORY="$root/growth-psi" LUNA_MIN=0 LUNA_MAX=10 LUNA_ADMIT_AVAIL_MB=4200 LUNA_ADMIT_AVAIL_UNTIL=2099-01-01T00:00:00Z LUNA_CPU_TARGET=101
   source "$bin/luna-capacity.sh"
   codex_runs() { echo 0; }
   cpu_busy() { echo 0; }
@@ -339,7 +357,7 @@ EOF
 env_file_reload_case() {
   local case_root="$root/reload-env" waiter_pid recorded_pid
   mkdir -p "$case_root/agent/locks"
-  printf 'LUNA_ADMIT_AVAIL_MB=4096\nLUNA_CPU_TARGET=$(touch "$LUNA_RELOAD_EXECUTED")\nNOT_LUNA=from-file\n' > "$case_root/agent/engine.env"
+  printf 'LUNA_ADMIT_AVAIL_MB=4096\nLUNA_ADMIT_AVAIL_UNTIL=2099-01-01T00:00:00Z\nLUNA_CPU_TARGET=$(touch "$LUNA_RELOAD_EXECUTED")\nNOT_LUNA=from-file\n' > "$case_root/agent/engine.env"
   printf 'MemAvailable: 6144000 kB\n' > "$case_root/meminfo"
   printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$case_root/psi"
   printf '%s 0\n' "$(date +%s)" > "$case_root/agent/locks/luna-host-cpu.sample"

@@ -1,13 +1,39 @@
 land_direct_main_sync_script_paths() {
-  local stem="$1" landed_tree="$2" source_tree="$3" path name
+  local stem="$1" landed_tree="$2" source_tree="$3" path name candidate root
   shift 3
-  local -a paths=()
+  local -a paths=() candidates=() scan_roots=() configured_roots=()
+  local -A selected=()
+  read -ra configured_roots <<< "${ZF_CIHOST_SYNC_ROOTS:-}"
+  for root in ${configured_roots[@]+"${configured_roots[@]}"}; do
+    if git cat-file -e "$source_tree:$root" 2>/dev/null; then scan_roots+=("$root"); fi
+    if git cat-file -e "$source_tree:.zenoforge/build/pack/$root" 2>/dev/null; then
+      scan_roots+=(".zenoforge/build/pack/$root")
+    fi
+  done
+  if ((${#scan_roots[@]})); then
+    mapfile -t candidates < <(git ls-tree -r --name-only "$source_tree" -- "${scan_roots[@]}")
+  else
+    mapfile -t candidates < <(git ls-tree -r --name-only "$source_tree")
+  fi
   for path in "$@"; do
     name="${path##*/}"
-    [[ "$name" == sync-"$stem"-*.sh && "$name" != *.test.sh ]] || continue
-    git cat-file -e "$landed_tree:$path" 2>/dev/null || continue
-    git cat-file -e "$source_tree:$path" 2>/dev/null || continue
-    paths+=("$path")
+    if [[ "$name" == sync-"$stem"-*.sh && "$name" != *.test.sh ]]; then
+      git cat-file -e "$landed_tree:$path" 2>/dev/null || continue
+      git cat-file -e "$source_tree:$path" 2>/dev/null || continue
+      [[ -z "${selected[$path]+x}" ]] || continue
+      selected[$path]=1
+      paths+=("$path")
+      continue
+    fi
+    for candidate in "${candidates[@]}"; do
+      name="${candidate##*/}"
+      [[ "$name" == sync-"$stem"-*.sh && "$name" != *.test.sh ]] || continue
+      git cat-file -e "$landed_tree:$candidate" 2>/dev/null || continue
+      git grep -F -q -- "${path##*/}" "$source_tree" -- "$candidate" || continue
+      [[ -z "${selected[$candidate]+x}" ]] || continue
+      selected[$candidate]=1
+      paths+=("$candidate")
+    done
   done
   if ((${#paths[@]} == 0)); then
     printf 'land-direct-main: no %s sync scripts selected from changed sources\n' "$stem" >&2

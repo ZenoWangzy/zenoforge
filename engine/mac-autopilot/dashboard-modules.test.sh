@@ -93,6 +93,9 @@ vm.runInNewContext(fs.readFileSync(truthFixturePath, "utf8"), truthContext, {fil
 const truth = truthContext.window.DASH;
 if (!truth || !Array.isArray(truth.repo_sections) || !truth.repo_sections[0]?.counts || !truth.repo_sections[0]?.workers || !truth.repo_sections[0]?.waiters || !Object.prototype.hasOwnProperty.call(truth.repo_sections[0], "error") || !Object.prototype.hasOwnProperty.call(truth.repo_sections[0], "stale") || !truth.repo_sections[0]?.factory_live)
   throw new Error("truth fixture does not match the generated dashboard.data.js repo_sections shape");
+const syntheticRepo = "example-owner/engine-fixture";
+if (truth.repo !== syntheticRepo || truth.repo_sections[0].repo !== syntheticRepo)
+  throw new Error("truth fixture does not use the synthetic repository identity in both repo fields");
 const truthView = load(truth);
 truthView.ctx.Date = class extends Date { static now() { return Date.parse("2026-11-27T19:22:01Z"); } };
 truthView.ctx.__dash.renderModule("overview");

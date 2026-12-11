@@ -13,6 +13,8 @@ const step = (id, ok, doc = true, guard = true) => ({ id, ok, doc_available: doc
 
 test('case schema accepts a complete frozen case and rejects memory or bad SHA', () => {
   assert.deepEqual(validateFreshCase(validCase), []);
+  const syntheticSource = 'https://github.com/example-owner/engine_fixture.v2/issues/984';
+  assert.deepEqual(validateFreshCase({ ...validCase, source_url: syntheticSource }), []);
   const legacyCase = { ...validCase };
   delete legacyCase.fix_sha;
   delete legacyCase.source_url;
@@ -20,7 +22,17 @@ test('case schema accepts a complete frozen case and rejects memory or bad SHA',
   assert.ok(validateFreshCase({ ...validCase, base_sha: 'HEAD' }).some((f) => f.startsWith('base_sha')));
   assert.ok(validateFreshCase({ ...validCase, fix_sha: 'HEAD' }).some((f) => f.startsWith('fix_sha')));
   assert.ok(validateFreshCase({ ...validCase, fix_sha: SHA }).some((f) => f.startsWith('fix_sha')));
-  assert.ok(validateFreshCase({ ...validCase, source_url: 'fixture' }).some((f) => f.startsWith('source_url')));
+  for (const source_url of [
+    'fixture',
+    'https://github.com/example-owner/engine-fixture/pull/984',
+    'https://github.com/example-owner/engine-fixture/issues/0',
+    'https://github.com/example-owner/engine-fixture/issues/not-a-number',
+    'https://github.com/example-owner/engine-fixture/issues/984/extra',
+    'https://github.com//engine-fixture/issues/984',
+    'https://gitlab.com/example-owner/engine-fixture/issues/984',
+  ]) {
+    assert.ok(validateFreshCase({ ...validCase, source_url }).some((f) => f.startsWith('source_url')));
+  }
   assert.ok(validateFreshCase({ ...validCase, memory: 'earlier chat' }).includes('unknown key: memory'));
   assert.ok(validateFreshCase({ ...validCase, prompt: '' }).some((f) => f.startsWith('prompt')));
 });

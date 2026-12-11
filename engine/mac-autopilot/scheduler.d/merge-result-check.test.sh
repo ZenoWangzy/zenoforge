@@ -169,7 +169,9 @@ grep -Fq "teammate-owned PR#773 head=$good_head" "$LOG" || fail 'the merge lane 
 unset GH_PR_AUTHOR
 
 original_repo="${REPO:-}"
-REPO=ZenoWangzy/zenoforge
+original_engine_repo="${ZF_ENGINE_REPO:-}"
+REPO=example-owner/engine-fixture
+ZF_ENGINE_REPO=example-owner/engine-fixture
 mkdir -p "$root/tools"
 export PIN_LANE_CALLS="$fixture/pin-lane.calls"
 printf -v PIN_LANE_EXTRA '%0400d' 0
@@ -198,6 +200,7 @@ set_candidate 772 "$good_head" agent/issue-772 merge-result-pin-spoofed
 PIN_LANE_STALE=2 run_merge_lane || :
 [[ "$(wc -l < "$fixture/update.calls")" == 1 ]] || fail 'unrelated failure output triggered a branch update'
 REPO="$original_repo"
+ZF_ENGINE_REPO="$original_engine_repo"
 
 export WORKER_SCRATCH_ROOT="$fixture/worker-scratch"
 WT_ROOT="$fixture/worktrees"
