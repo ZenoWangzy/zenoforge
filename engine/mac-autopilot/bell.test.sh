@@ -527,8 +527,6 @@ for train_status in building deploying held blocked-credentials deferred-busy; d
   rm "$BELL_TEST_CANCELED"
 done
 
-# Ended train attempts retain historical candidate/build_run fields. They must
-# not keep unrelated main CI forever, even if the human checklist is stale.
 for train_status in released failed built no-image-change; do
   jq -n --arg status "$train_status" --arg sha "$old_sha" \
     '{status:$status,candidate:$sha,build_run:102,released_sha:$sha,failed_sha:$sha}' > "$ci_autopi/release-train.json"
