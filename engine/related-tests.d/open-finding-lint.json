@@ -1,0 +1,4 @@
+{
+  "engine/open-finding-lint.mjs": ["engine/open-finding-lint.test.mjs"],
+  "engine/related-tests.d/open-finding-lint.json": ["engine/focused-test-paths.test.mjs"]
+}

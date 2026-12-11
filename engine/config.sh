@@ -135,6 +135,7 @@ fi
 export ZF_CONFIG_ROOT
 
 SUPERVISOR_HEAL_ADVISOR_RULED_AT_LEGACY_MARKER_DEFAULT='vecta-supervisor-heal-advisor-ruled-at'
+NEEDS_INFO_LEGACY_MARKER_DEFAULT='vecta-needs-info-default'
 DEMO_LEDGER_PAUSE_MARKER_DIR_DEFAULT='vecta-agent'
 
 # Normalize deployment spellings for shell consumers that use the public variable names.

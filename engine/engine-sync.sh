@@ -589,8 +589,17 @@ if [[ "${1:-}" == --converge ]]; then
   old_engine_target="$(readlink -- "$live_link" 2>/dev/null || true)"
   old_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
   old_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"
+  declare -A staging_before=()
+  for staging in "$engine_versions"/.build.*; do [[ ! -e "$staging" ]] || staging_before[$staging]=1; done
   hook_status=0
   ZF_ENGINE_SYNC_CONVERGE=1 "$hook_file" "$@" || hook_status=$?
+  if [[ "$hook_status" != 0 ]]; then
+    for staging in "$engine_versions"/.build.*; do
+      [[ -d "$staging" && -z "${staging_before[$staging]:-}" ]] || continue
+      chmod -R u+w -- "$staging" 2>/dev/null || :
+      rm -rf -- "$staging"
+    done
+  fi
   new_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
   new_engine_target="$(readlink -- "$live_link" 2>/dev/null || true)"
   new_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"

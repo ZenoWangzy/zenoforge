@@ -22,7 +22,7 @@ Sync commit: c6a585513b317c5aa0b5902bc145703486923316 (verify.test.sh and replay
 ## Steps
 
 1. If the diff touches no covered file, stop: not affected.
-2. Run `engine/formal/dispatch-claim/verify.test.sh` for the CI-safe real-code replay, then `engine/formal/dispatch-claim/verify-model.sh` for TLC plus replay. CI does not install TLC; the model command is for a local environment with TLC installed as described in the README.
+2. Run `engine/formal/dispatch-claim/verify.test.sh` for the CI-safe real-code replay, then `engine/formal/dispatch-claim/verify-model.sh` for TLC plus replay. CI runs the same TLC check through `verify-model.test.sh` with the pinned 1.7.4 jar; locally, install TLC as described in the README.
 3. Exit 0: the result equals the recorded expectations (F1 is fixed: `refill-pr-guard: HELD`, `refill-hold:PASS`). If the diff changed what the model describes (new check, new claim step, new requeue path) but results still match, update `DispatchClaim.tla` and `replay.test.sh` first, then re-run.
 4. Exit 1: read the printed line.
    - `TLC ...: FAIL (expected PASS)` or a `REPLAY ... CHANGED` line where a guard went HELD to LAUNCHED: the code now breaks the property. That is a bug: report it with the replay output as the reproduction. Do not edit the expectations to make it pass.

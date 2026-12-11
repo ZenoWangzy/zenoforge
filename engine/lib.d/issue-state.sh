@@ -507,6 +507,9 @@ issue_transition_allowed() {
       case "$from" in concluded|duplicate|wontfix|released|closed) return 1 ;; esac
       return 0
       ;;
+    unlabeled-rescue|intake-unlabeled)
+      [ "$to" = needs-triage ] && [ "$from" != on-hold ] && return 0
+      ;;
   esac
   # Last-child release retires umbrella parents from their current lane; same-state label repairs leave the state untouched.
   if { [ "$to" = released ] && [ "$reason" = all-children-released ]; } || { [ "$from" = "$to" ] && [ "$reason" = pr-closed-label-reconcile ]; }; then return 0; fi
