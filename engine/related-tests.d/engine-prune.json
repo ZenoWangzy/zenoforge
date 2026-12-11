@@ -1,0 +1,8 @@
+{
+  "engine/engine-prune.sh": [
+    "engine/engine-prune.test.sh"
+  ],
+  "engine/related-tests.d/engine-prune.json": [
+    "engine/focused-test-paths.test.mjs"
+  ]
+}

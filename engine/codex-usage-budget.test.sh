@@ -122,5 +122,55 @@ default_hand_slots="$(env -u CODEX_DAILY_TOKEN_BUDGET -u CODEX_PRODUCTION_TOKEN_
     echo $(( (CODEX_DAILY_TOKEN_BUDGET - CODEX_PRODUCTION_TOKEN_RESERVE) / CODEX_HAND_DISPATCH_RESERVATION_TOKENS ))' _ "$ROOT")"
 assert_true 'default budget admits at least ten concurrent hand reservations' test "${default_hand_slots:-0}" -ge 10
 
+hold_probe() {
+  AGENT_HOME="$TMP/$1" bash -c 'source "$1/engine/lib.sh" >/dev/null 2>&1; set +e; mkdir -p "$AGENT_HOME"
+    '"$2"'' _ "$ROOT" 2>&1 | tr '\n' ' '
+}
+hand_out="$(hold_probe hand-hold 'codex_budget_reserve work hand-1 1 1 "" codex:m:high >/dev/null 2>&1; echo "reserve=$?"
+  note_provider_quota_exhausted codex "" >/dev/null 2>&1
+  codex_budget_adopt hand-1 $$ >/dev/null 2>&1; echo "adopt=$?"
+  codex_start_held >/dev/null 2>&1; echo "held=$?"')"
+assert_eq 'hand dispatch child re-reads the quota hold after adopting its lease' 'reserve=0 adopt=0 held=0 ' "$hand_out"
+hand_adopt_line="$(grep -n 'codex_budget_adopt "$budget_id"' "$ROOT/engine/night/dispatch.sh" | head -n 1 | cut -d: -f1)"
+hand_hold_line="$(grep -n 'codex_start_held' "$ROOT/engine/night/dispatch.sh" | head -n 1 | cut -d: -f1 || true)"
+hand_exec_line="$(grep -n 'codex exec' "$ROOT/engine/night/dispatch.sh" | head -n 1 | cut -d: -f1)"
+assert_true 'hand dispatch child reads the hold between adopt and codex exec' test "${hand_adopt_line:-0}" -gt 0 -a "${hand_hold_line:-0}" -gt "${hand_adopt_line:-0}" -a "${hand_exec_line:-0}" -gt "${hand_hold_line:-0}"
+
+latch_out="$(hold_probe latch-hold 'date -u +%FT%TZ > "$CODEX_PROBE_MARKER"
+  echo $(( $(date +%s) + 600 )) > "$CODEX_PROVIDER_PROBE_REQUIRED_FILE"
+  codex_budget_reserve work lease-1 1 1 "" codex:m:high >/dev/null 2>&1; echo "reserve=$?"
+  codex_start_held owner_session >/dev/null 2>&1; echo "held=$?"')"
+assert_eq 'owner session start read is held while the probe-required file exists' 'reserve=75 held=0 ' "$latch_out"
+assert_true 'owner session reads the hold through codex_start_held' grep -qF 'codex_start_held owner_session' "$ROOT/engine/dispatch-codex.sh"
+
+spend_w="$TMP/spend-window"
+mkdir -p "$spend_w/bin"
+printf '#!/bin/sh\nexit 0\n' > "$spend_w/bin/owner-stop-request.sh"; chmod +x "$spend_w/bin/owner-stop-request.sh"
+printf '%s\n' item 'tokens used' '4,321' > "$spend_w/log"
+printf '{"log_file":"%s","status":"exited"}\n' "$spend_w/log" > "$spend_w/manifest.json"
+{ echo 'codex_session_failure() { :; }'
+  echo 'harness_exit() { dispatch_owner_session_exit "$?"; }'
+  echo 'harness_term() { dispatch_owner_session_signal TERM 143; }'
+  awk '/^dispatch_owner_session_(exit|signal)\(\) \{/ {p=1} p {print} p && /^}/ {p=0}' "$ROOT/engine/dispatch-codex.sh"
+  echo 'main_spend_block() {'
+  awk '/^  tokens="\$\(codex_tokens_used "\$final_log"/ {p=1} p {print} p && /^  fi$/ {exit}' "$ROOT/engine/dispatch-codex.sh"
+  echo '}'
+} > "$spend_w/real.sh"
+spend_rows() {
+  rm -rf "$spend_w/agent"; mkdir -p "$spend_w/agent"
+  INJECT="$1" W="$spend_w" AGENT_HOME="$spend_w/agent" bash -c '
+    set +e; source "$2/engine/lib.sh"; source "$W/real.sh"; SCRIPT_DIR="$W/bin"
+    OWNER_SESSION_MANIFEST_FILE="$W/manifest.json"; OWNER_SESSION_PENDING_LOG=""; OWNER_SESSION_SIGNAL=""
+    OWNER_SESSION_BUDGET_ROLE=work; OWNER_SESSION_BUDGET_MODEL=m; OWNER_SESSION_BUDGET_EFFORT=high; OWNER_SESSION_BUDGET_SOURCE=repro
+    OWNER_SESSION_BUDGET_STARTED_AT="$(date +%s)"; OWNER_SESSION_BUDGET_RECORDED=0; OWNER_SESSION_FAILURE_RECORDED=0; OWNER_SESSION_BUDGET_ID=""
+    trap harness_exit EXIT; trap harness_term TERM
+    final_log="$W/log"; exit_code=0
+    [ "$INJECT" != 1 ] || spend_log_retention() { kill -TERM $$; }
+    main_spend_block' _ "$spend_w" "$ROOT" >/dev/null 2>&1 || true
+  cat "$spend_w"/agent/spend/*.log 2>/dev/null | wc -l
+}
+assert_eq 'owner session spend row is recorded once without a signal' 1 "$(spend_rows 0)"
+assert_eq 'a TERM during the owner session spend record does not append a second row' 1 "$(spend_rows 1)"
+
 printf 'RESULTS: %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

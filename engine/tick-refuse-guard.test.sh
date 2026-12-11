@@ -175,29 +175,29 @@ assert_eq 'triage claim keeps its owner when advisor batch skips the issue' 0 "$
 coord_release_many "$claim_owner" 201 202 >/dev/null 2>&1 || :
 coord_release_many "$other_owner" 206 >/dev/null 2>&1 || :
 
-# --- 3a. one member renewal miss cannot stop the batch -----------------------
+# --- 3a. a member renewal miss stops the batch unit and releases every member (#3481) --
 eval "$(sed -n '/^pipeline_batch_claim_drop() {/,/^}/p; /^pipeline_batch_claim_keep() {/,/^}/p' "$PIPELINE_SRC")"
 RENEW_LOG="$FIXTURES/renew-log"
 coord_issue_key() { printf 'issue:%s\n' "$1"; }
 coord_renew() {
   printf 'renew %s\n' "$1" >> "$RENEW_LOG"
-  [[ "$1" != issue:301 ]]
+  [[ "$1" != issue:302 ]]
 }
 coord_release_many() { printf 'release %s\n' "$*" >> "$RENEW_LOG"; }
 systemctl() { printf 'systemctl %s\n' "$*" >> "$RENEW_LOG"; }
 : > "$RENEW_LOG"
 renew_rc=0
 pipeline_batch_claim_keep owner zf-advisor-batch 301 302 303 2> "$FIXTURES/renew-error" || renew_rc=$?
-assert_eq 'one batch-member renewal failure remains non-fatal' 0 "$renew_rc"
-assert_eq 'renewal continues through every remaining batch member' 3 "$(grep -c '^renew ' "$RENEW_LOG")"
-grep -q '^release owner 301$' "$RENEW_LOG" \
-  && echo 'ok - renewal failure drops only the failed member claim' \
-  || { echo "not ok - failed member claim was not dropped: $(cat "$RENEW_LOG")" >&2; FAILED=1; }
-if grep -q '^systemctl stop ' "$RENEW_LOG"; then
-  echo 'not ok - one member renewal failure stopped the batch' >&2
-  FAILED=1
+assert_eq 'one batch-member renewal failure stays non-fatal for the tick' 0 "$renew_rc"
+assert_eq 'renewal stops at the failed member' 2 "$(grep -c '^renew ' "$RENEW_LOG")"
+grep -q '^release owner 301 302 303$' "$RENEW_LOG" \
+  && echo 'ok - renewal failure releases every member claim' \
+  || { echo "not ok - member claims were not all released: $(cat "$RENEW_LOG")" >&2; FAILED=1; }
+if grep -q '^systemctl --user stop zf-advisor-batch$' "$RENEW_LOG"; then
+  echo 'ok - renewal failure stops the batch unit'
 else
-  echo 'ok - one member renewal failure does not stop the batch unit'
+  echo "not ok - batch unit kept running on a lost member claim: $(cat "$RENEW_LOG")" >&2
+  FAILED=1
 fi
 
 # --- 3b. a stage failure is isolated, later slices run, tick stays successful

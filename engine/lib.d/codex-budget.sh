@@ -607,6 +607,12 @@ codex_quota_exhausted() {
   provider_quota_exhausted codex
 }
 
+codex_start_held() {
+  local station="${1:-}"
+  [ ! -e "$CODEX_PROVIDER_PROBE_REQUIRED_FILE" ] || return 0
+  if [ -n "$station" ]; then quota_marker_blocks codex "$station" >/dev/null; else provider_quota_exhausted codex; fi
+}
+
 # note_codex_provider_outage <issue|session:key> <kind> <caller> <model> [now] --
 # keep issue retries local; capacity holds its model, shared outages trip the
 # Codex-wide circuit after three distinct issues in the observed window.

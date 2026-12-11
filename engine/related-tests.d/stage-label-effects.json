@@ -1,0 +1,70 @@
+{
+  "engine/lib.d/issue-state.sh": [
+    "engine/formal/stage-label-effects/replay.test.sh",
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/lib.d/guarded-write.sh": [
+    "engine/formal/stage-label-effects/replay.test.sh"
+  ],
+  "engine/lib.d/transport.sh": [
+    "engine/formal/stage-label-effects/replay.test.sh"
+  ],
+  "engine/lib.d/sweeps.sh": [
+    "engine/formal/stage-label-effects/replay.test.sh",
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/lib.d/blocker-recovery.sh": [
+    "engine/formal/stage-label-effects/replay.test.sh"
+  ],
+  "engine/lib.d/conclude-run.sh": [
+    "engine/formal/stage-label-effects/replay.test.sh"
+  ],
+  "engine/lib.d/main-red.sh": [
+    "engine/formal/stage-label-effects/replay.test.sh"
+  ],
+  "engine/run-triage.sh": [
+    "engine/formal/stage-label-effects/replay.test.sh"
+  ],
+  "engine/lib.sh": [
+    "engine/formal/stage-label-effects/replay.test.sh"
+  ],
+  "engine/formal/stage-label-effects/StageLabelEffects.tla": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/gen-allowed.sh": [
+    "engine/formal/stage-label-effects/replay.test.sh"
+  ],
+  "engine/formal/stage-label-effects/verify-model.sh": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/effects.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/fixed.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/break-write-adds-only.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/break-no-adopt.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/break-terminal-exit-closed.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/finding-dual-label-refusal.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/finding-close-state-first.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/finding-requeue-keeps-flag.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/finding-close-race.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ],
+  "engine/formal/stage-label-effects/finding-unlabeled-rescue.cfg": [
+    "engine/formal/stage-label-effects/verify.test.sh"
+  ]
+}

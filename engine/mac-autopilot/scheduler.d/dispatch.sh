@@ -367,9 +367,16 @@ dispatch_issue_path_comment() (
 )
 
 dispatch_issue_path_admission() {
-  local AUTOPI_GH_TIMEOUT_SECONDS=20 issue="$1" unit="$2" target_repo="${REPO:-}" snapshot issue_json path_result path_count named_paths rc repo_dir engine_dir
+  local AUTOPI_GH_TIMEOUT_SECONDS=20 issue="$1" unit="$2" target_repo="${REPO:-}" snapshot issue_json path_result path_count named_paths rc repo_dir issue_state engine_dir
   [[ -n "$target_repo" ]] || return 0
   repo_dir="${ZF_REPO_DIR:-${REPO_DIR:-$ROOT}}"
+  if issue_state="$(scheduler_issue_state "$issue" 2>/dev/null)" \
+      && jqf -e '.tracker_parent == true or .state == "tracker"' <<<"$issue_state" >/dev/null 2>&1 \
+      && ! (REPO="$target_repo"; scheduler_scope_lib recut blockers && tracker_parent_flag_is_stale "$issue" "$issue_state"); then
+    dispatch_factory_refusal "$unit" tracker-parent
+    say "dispatch skipped unit=$unit reason=tracker-parent issue=#$issue"
+    return 1
+  fi
   if [[ -n "${DISPATCH_ISSUE_STATES:-}" && "${DISPATCH_ISSUE_STATES:-}" != '{}' ]]; then
     snapshot="$(jqf -c --arg issue "$issue" '.[$issue] // empty' <<< "$DISPATCH_ISSUE_STATES")" || snapshot=""
     if [[ -n "$snapshot" ]] && ! jqf -e '.state == "OPEN" and ((.labels // []) | index("ready-for-agent") != null) and ((.labels // []) | index("on-hold") == null)' <<< "$snapshot" >/dev/null; then
@@ -595,6 +602,15 @@ dispatch_start() {
   if [[ "$CODEX_PATH_REASON" == resume-prior-model ]]; then model="$CODEX_RESUME_MODEL"; model_source=recorded-session; fi
   dispatch_model_allowed "$model" "$type" "$provider" "$hard_escalation" || { dispatch_claim_release; dispatch_factory_refusal "$unit" model-policy-refused; say "dispatch held unit=$unit reason=model-policy-refused"; return 1; }
   issue="$(unit_field "$unit" '.issue // empty')"
+  if [[ "$type" == implement && "$issue" =~ ^[1-9][0-9]*$ \
+      && "$(unit_field "$unit" '.lane // empty')" == direct-main \
+      && "${TICK_DISPATCH_LOCAL_REFILL:-false}" == true \
+      && "$(unit_field "$unit" '(.history // []) | any(.[]; .stage == "write-start")')" == true ]]; then
+    dispatch_factory_refusal "$unit" open-PR-for-issue
+    say "dispatch held unit=$unit reason=open-PR-for-issue refill=launched-before"
+    dispatch_claim_release
+    return 1
+  fi
   if [[ ( "$type" == implement || "$type" == repair ) && "$issue" =~ ^[1-9][0-9]*$ ]] \
     && ! dispatch_issue_path_admission "$issue" "$unit"; then
     dispatch_claim_release

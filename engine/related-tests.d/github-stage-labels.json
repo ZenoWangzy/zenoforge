@@ -1,0 +1,50 @@
+{
+  "engine/lib.sh": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/bin/zf-issue-transition": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/lib-bridge.sh": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/lib.d/issue-state.sh": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/issue-pipeline.sh": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/lib.d/supervisor-inbox.sh": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/lib.d/blockers.sh": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/stage-label-writers.test.sh": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/formal/github-stage-labels/GitHubStageLabels.tla": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/formal/github-stage-labels/gen-edges.sh": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/formal/github-stage-labels/replay.test.sh": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/formal/github-stage-labels/verify-model.sh": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/formal/github-stage-labels/verify.test.sh": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/formal/github-stage-labels/serialized.cfg": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/formal/github-stage-labels/stale-read.cfg": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ],
+  "engine/formal/github-stage-labels/deployed-close.cfg": [
+    "engine/formal/github-stage-labels/verify.test.sh"
+  ]
+}

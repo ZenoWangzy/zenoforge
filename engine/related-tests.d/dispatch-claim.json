@@ -1,0 +1,89 @@
+{
+  "engine/coord.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/dispatch.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/harvest-workers.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/dispatch-queue.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/core.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/units.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/models.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/worker-scope.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/aged-pr-reservations.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/self-check.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/ci-status.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/lib.d/model-policy.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/model-policy.default.json": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/formal/dispatch-claim/replay.test.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh",
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ],
+  "engine/formal/dispatch-claim/DispatchClaim.tla": [
+    "engine/formal/dispatch-claim/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-claim/verify-model.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-claim/fixed.cfg": [
+    "engine/formal/dispatch-claim/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-claim/ledger-lag-1024.cfg": [
+    "engine/formal/dispatch-claim/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-claim/no-claim.cfg": [
+    "engine/formal/dispatch-claim/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-claim/refill-gap.cfg": [
+    "engine/formal/dispatch-claim/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-claim/refill-hold.cfg": [
+    "engine/formal/dispatch-claim/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-claim/verify-model.test.sh": [
+    "engine/formal/dispatch-claim/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-claim/verify.test.sh": [
+    "engine/formal/dispatch-claim/verify.test.sh"
+  ]
+}

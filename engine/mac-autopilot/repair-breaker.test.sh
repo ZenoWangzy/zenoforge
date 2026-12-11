@@ -106,7 +106,8 @@ breaker_case() { # history-json [extra unit fields json] -> stage after repair_b
 missing() { grep -c 'repair-runtime-missing unit=issue-9' "$LOG" || true; }
 units_with() { jq -cn --argjson fp "$1" '{units:[{id:"issue-9",issue:9,pr:9,lane:"pr",stage:"repair-pending",footprint:$fp,history:[]}]}' > "$UNITS"; }
 admit() { TICK_CONTAINER_RUNTIME=""; repair_runtime_admission issue-9 "$(jq -c '.units[0]' "$UNITS")"; }
-: > "$LOG"; echo 1 > "$fixture/probe-rc"; units_with '["packages/a/src/x.ts"]'
+ZF_REPO_DIR="$(cd -- "$script_dir/../.." && pwd -P)"; ZF_ENGINE_DIR="$(cd -- "$script_dir/.." && pwd -P)"; export ZF_REPO_DIR ZF_ENGINE_DIR
+: > "$LOG"; echo 1 > "$fixture/probe-rc"; units_with '[".dagger/src/index.ts"]'
 admit || fail 'a package repair must still be admitted when the runtime probe fails'
 admit || fail 'a second tick must still admit'
 [[ "$(missing)" == 1 && "$(jq -r '.admission_refusals["repair-no-container-runtime"]' "$UNITS")" == 1 && "$(field issue-9 .repair_runtime_refused)" == true ]] \
@@ -117,7 +118,7 @@ echo 0 > "$fixture/probe-rc"; admit || fail 'a ready runtime must admit'
 echo 2 > "$fixture/probe-rc"; admit || fail 'an unknown probe result must admit'
 echo 1 > "$fixture/probe-rc"; units_with '["docs/a.md"]'; admit || fail 'a docs-only repair needs no container runtime'
 # room_for: a no-runtime host still dispatches the repair (no repair-runtime skip).
-units_with '["packages/a/x.ts"]'; repair_cap_admission() { return 0; }; priority_admission_has_room() { return 0; }; TICK_CONTAINER_RUNTIME=""; echo 1 > "$fixture/probe-rc"
+units_with '[".dagger/src/index.ts"]'; repair_cap_admission() { return 0; }; priority_admission_has_room() { return 0; }; TICK_CONTAINER_RUNTIME=""; echo 1 > "$fixture/probe-rc"
 room_for issue-9 repair || fail 'room_for must admit the repair on a host with no container runtime'
 [[ "${TICK_DISPATCH_SKIPS[repair-runtime]:-0}" == 0 ]] || fail 'no repair-runtime skip may be counted'
 # room_for: a refused host gate holds a repair start but not a report-only resume, which would otherwise fall through to review with the stale report.

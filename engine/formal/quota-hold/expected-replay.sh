@@ -1,0 +1,11 @@
+EXPECTED_REPLAY="reserve-under-hold: HELD
+reserve-after-expiry: GRANTED
+refuse-writes-hold: FUTURE-MARKER-ALERTED
+recovered-clears-hold: CLEARED
+hand-adopt-under-hold: REFUSED
+owner-recheck-under-hold: HELD
+reserve-under-latch: HELD
+owner-recheck-under-latch: HELD
+circuit-latch-due: FINITE
+spend-without-signal: ROWS=1
+spend-signal-in-record: ROWS=1"

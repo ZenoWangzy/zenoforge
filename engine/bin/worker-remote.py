@@ -18,12 +18,19 @@ import tempfile
 import time
 import uuid
 
+# runpy.run_path (luna-gate.test.sh) does not put the script dir on sys.path.
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "runtime/engine/bin")]
+import worker_remote_admission
+
 RUNTIME_FILES = (
     "bin/luna",
+    "bin/luna-worker-lifecycle.sh",
+    "bin/worker-stop",
     "bin/luna-capacity.sh",
     "bin/zc", "bin/agent-sandbox-run",
     "bin/worker-pid-namespace", "bin/worker-pid-namespace-init.py",
     "bin/worker_remote_login.py",
+    "bin/worker_remote_admission.py",
     "config.sh",
     "lib.d/codex-mcp.sh",
     "lib.d/worker-remote-handoff.sh",
@@ -127,17 +134,8 @@ print(json.dumps({"load5": load5, "cores": cores, "uid": uid, "memavailable_mb":
     return f"python3 -c {shlex.quote(code)} {shlex.quote(root)}"
 
 
-BACKEND_CHECKS = {
-    # The cheap first step: luna's `codex login status` is the login check itself; zc's --version then probe_zc_login.
-    "luna": ("codex", 'PATH="$PATH:$HOME/.local/bin" codex login status'),
-    "zc": ("zcode", "timeout 10 zcode --version"),
-}
-
-
 def validate_backend(backend):
-    if backend not in BACKEND_CHECKS:
-        raise ValueError("backend must be luna or zc")
-    return backend
+    return worker_remote_admission.validate_backend(backend)
 
 
 def validate_factory_name(name):
@@ -158,28 +156,16 @@ def factory_identity():
     return validate_factory_name(name or "default")
 
 
+def probe_backend(host, backend, scope=None):
+    return worker_remote_admission.probe_backend(
+        host, backend, scope, remote_call, connect_timeout_seconds, factory_identity)
+
+
 def probe_zc_login(host):
-    sys.path.insert(0, str(Path(__file__).resolve().parent / "runtime/engine/bin")); import worker_remote_login
-    scratch = Path(os.environ.get("WORKER_SCRATCH_ROOT", str(Path.home() / ".zenoforge/scratch")))
-    return worker_remote_login.probe(host, factory_identity(), scratch,
-                                     lambda target: worker_remote_login.run_probe(target, remote_call, connect_timeout_seconds))
+    return worker_remote_admission.probe_zc_login(host, remote_call, connect_timeout_seconds, factory_identity)
 
 
-def probe_backend(host, backend):
-    name, check = BACKEND_CHECKS[validate_backend(backend)]
-    try:
-        result = remote_call(host, f"{check} >/dev/null 2>&1", timeout=connect_timeout_seconds() + 15)
-    except (OSError, subprocess.SubprocessError) as error:
-        return f"{backend} backend check unavailable ({type(error).__name__})"
-    if result.returncode == 0:
-        # The cheap check proves only the binary: a zcode host is usable when one real prompt proves its login.
-        return None if backend == "luna" else probe_zc_login(host)
-    if result.returncode == 127:
-        return f"{backend} backend unusable: {name} not found on the remote host"
-    return f"{backend} backend unusable: {check} returned rc={result.returncode}"
-
-
-def probe(host, root=None, backend="luna"):
+def probe(host, root=None, backend="luna", scope=None):
     root = root or os.environ.get("ZF_WORKER_REMOTE_ROOT", "/srv/zf-workers")
     validate_backend(backend)
     try:
@@ -211,7 +197,7 @@ def probe(host, root=None, backend="luna"):
     if metrics["cpu_psi_some_avg60"] > max_cpu_psi:
         reasons.append(f"CPU PSI some avg60 {metrics['cpu_psi_some_avg60']:g} is above {max_cpu_psi}")
     if not reasons:
-        backend_reason = probe_backend(host, backend)
+        backend_reason = probe_backend(host, backend, scope)
         if backend_reason:
             reasons.append(backend_reason)
     metrics["reason"] = "; ".join(reasons)
@@ -233,9 +219,14 @@ def command_probe(host, backend="luna"):
     return 0
 
 
-def command_choose(backend="luna"):
+def command_choose(backend="luna", key=None):
     factory = factory_identity()
     validate_backend(backend)
+    output = Path(os.environ.get("WORKER_SCRATCH_ROOT", str(Path.home() / ".zenoforge/scratch"))) / "luna" / key if key else None
+    scope = scope_name(key, factory) if key and backend == "luna" else None
+    if output:
+        validate_key(key)
+        worker_remote_admission.clear_stop_target(output)
     preferred = os.environ.get("ZF_WORKER_HOST", "").strip()
     if preferred == "local":
         print(f"worker-host: factory={factory} selected local", file=sys.stderr)
@@ -254,7 +245,9 @@ def command_choose(backend="luna"):
         if not valid_ssh_alias(host):
             print(f"worker-host: skipping invalid SSH alias {host!r} factory={factory}", file=sys.stderr)
             continue
-        metrics, reason = probe(host, backend=backend)
+        if scope:
+            worker_remote_admission.record_stop_target(output, host, scope)
+        metrics, reason = probe(host, backend=backend, scope=scope)
         if metrics is not None and not reason:
             print(f"worker-host: selected {format_metrics(host, metrics)} factory={factory}", file=sys.stderr)
             print(host)
@@ -262,6 +255,8 @@ def command_choose(backend="luna"):
         print(f"worker-host: skipping {host}: {reason} factory={factory}", file=sys.stderr)
     if preferred:
         print(f"worker-host: no remote candidate admitted; falling back to local factory={factory}", file=sys.stderr)
+    if output:
+        worker_remote_admission.clear_stop_target(output)
     print("local")
     return 0
 
@@ -596,7 +591,7 @@ def remote_sync(output, events_offset, stderr_offset):
                 with path.open("rb") as stream:
                     stream.seek(start)
                     add_bytes(archive, stem + ".delta", stream.read(size - start))
-        for name in ("last.md", "rc", "codex.pid", "remote.scope"):
+        for name in ("last.md", "rc", "codex.pid", "remote.scope", "worker-end.log"):
             path = output / name
             if path.is_file():
                 archive.add(path, arcname=name, recursive=False)
@@ -653,6 +648,14 @@ def sync_remote(host, sync_script, remote_out, local_out, offsets):
                 elif member.name == "stderr.delta":
                     with (local_out / "stderr.log").open("ab") as stream:
                         stream.write(data)
+                elif member.name == "worker-end.log":
+                    target = local_out / member.name
+                    known = set(target.read_text().splitlines()) if target.is_file() else set()
+                    with target.open("a") as stream:
+                        for line in data.decode().splitlines():
+                            if line and line not in known:
+                                stream.write(line + "\n")
+                                known.add(line)
                 elif member.name in {"last.md", "rc", "codex.pid", "remote.scope"}:
                     atomic_write(local_out / member.name, data)
                 elif member.name == "test-gate-heartbeat.state":
@@ -722,7 +725,12 @@ def command_run(host, key, cwd, prompt, schema, backend="luna"):
             (local_out / name).unlink()
         except FileNotFoundError:
             pass
-    metrics, reason = probe(host, root, backend)
+    scope = scope_name(key, factory) if backend == "luna" else None
+    if scope:
+        worker_remote_admission.record_stop_target(local_out, host, scope)
+    else:
+        worker_remote_admission.clear_stop_target(local_out)
+    metrics, reason = probe(host, root, backend, scope)
     if metrics is None or reason:
         detail = reason or "remote capacity probe failed"
         (local_out / "remote-refused").write_text(detail + "\n")
@@ -797,8 +805,8 @@ def request_stop(_signum, _frame):
 
 
 def main(argv):
-    if len(argv) in (2, 3) and argv[1] == "choose":
-        return command_choose(argv[2] if len(argv) == 3 else "luna")
+    if len(argv) in (2, 3, 4) and argv[1] == "choose":
+        return command_choose(argv[2] if len(argv) >= 3 else "luna", argv[3] if len(argv) == 4 else None)
     if len(argv) in (3, 4) and argv[1] == "probe":
         return command_probe(argv[2], argv[3] if len(argv) == 4 else "luna")
     if len(argv) == 4 and argv[1] == "stop":

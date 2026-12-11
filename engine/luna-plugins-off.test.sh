@@ -20,6 +20,7 @@ TOML
 cat > "$fake_bin/codex" <<'SH'
 #!/usr/bin/env bash
 printf ' %s' "$@" > "$CODEX_ARGV_FILE"; printf '\n' >> "$CODEX_ARGV_FILE"
+printf '%s\n' "$TMPDIR" > "$CODEX_TMPDIR_FILE"
 printf '%s\n' "${CONTEXT_MODE_MCP_SENTINEL_DIR:-}" > "$CODEX_CONTEXT_MODE_DIR_FILE"
 [[ -n "${CONTEXT_MODE_MCP_SENTINEL_DIR:-}" && -d "$CONTEXT_MODE_MCP_SENTINEL_DIR" ]] || exit 81
 [[ -z "$(ls -A "$CONTEXT_MODE_MCP_SENTINEL_DIR")" ]] || exit 82
@@ -34,7 +35,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$fake_bin/systemctl"
 chmod +x "$fake_bin/codex" "$fake_bin/systemd-run" "$fake_bin/systemctl"
 printf 'MemAvailable: 8000000 kB\n' > "$root/meminfo"
 printf '999999999\n' > "$root/host-sentinels/context-mode-mcp-ready-host"
-export CODEX_ARGV_FILE="$root/codex.argv" CODEX_CONTEXT_MODE_DIR_FILE="$root/codex.context-mode-dir"
+export CODEX_ARGV_FILE="$root/codex.argv" CODEX_TMPDIR_FILE="$root/codex.tmpdir" CODEX_CONTEXT_MODE_DIR_FILE="$root/codex.context-mode-dir"
 export CONTEXT_MODE_MCP_SENTINEL_DIR="$root/host-sentinels"
 export LUNA_PROC_MEMINFO="$root/meminfo" LUNA_WORKER_SLICE_DIR="$root/no-slice" WORKER_SCRATCH_ROOT="$root/scratch" PATH="$fake_bin:$PATH"
 printf 'Reply with one word.\n' > "$root/prompt.md"
@@ -52,10 +53,12 @@ grep -Fq ' -c mcp_servers.gbrain.enabled=false ' "$CODEX_ARGV_FILE" \
   || fail "luna codex argv does not disable gbrain"
 [[ -s "$CODEX_CONTEXT_MODE_DIR_FILE" ]] || fail "fake codex did not receive CONTEXT_MODE_MCP_SENTINEL_DIR"
 worker_sentinel_dir="$(<"$CODEX_CONTEXT_MODE_DIR_FILE")"
-[[ "$worker_sentinel_dir" == "$root/scratch/tmp/k1/context-mode-mcp-ready."* ]] \
-  || fail "luna sentinel directory is outside its worker tmp: $worker_sentinel_dir"
-[[ -d "$worker_sentinel_dir" && -z "$(ls -A "$worker_sentinel_dir")" ]] \
-  || fail "luna sentinel directory is missing or not empty: $worker_sentinel_dir"
+[[ -s "$CODEX_TMPDIR_FILE" ]] || fail "fake codex did not receive its per-run TMPDIR"
+worker_tmpdir="$(<"$CODEX_TMPDIR_FILE")"
+[[ "$worker_sentinel_dir" == "$worker_tmpdir/context-mode-mcp-ready."* ]] \
+  || fail "luna sentinel directory is outside the run TMPDIR $worker_tmpdir: $worker_sentinel_dir"
+[[ ! -e "$worker_tmpdir" && ! -e "$worker_sentinel_dir" ]] \
+  || fail "luna retained per-run TMPDIR or its sentinel directory: $worker_tmpdir"
 echo 'PASS bin/luna disables host MCPs and plugins and uses an empty per-run context-mode sentinel directory'
 
 context_mode_module="$test_host_home/.npm-global/lib/node_modules/context-mode/hooks/core/mcp-ready.mjs"

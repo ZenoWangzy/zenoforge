@@ -585,12 +585,25 @@ if [[ "${1:-}" == --converge ]] && engine_failed_marker; then
 fi
 
 if [[ "${1:-}" == --converge ]]; then
-  autopi_link="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$ZF_REPO_DIR/.scratch-supervisor}/autopi-live"
+  autopi_root="$ZF_REPO_DIR"
+  [[ "${ZF_PIN_PATH:-}" != 1 || -n "${MAC_AUTOPILOT_SUPERVISOR_DIR:-}" ]] || autopi_root="$AGENT_HOME/checkout"
+  autopi_supervisor="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$autopi_root/.scratch-supervisor}"
+  autopi_runtime="${MAC_AUTOPILOT_RUNTIME_DIR:-$autopi_supervisor/autopi}"
+  autopi_link="$autopi_supervisor/autopi-live"
   old_engine_target="$(readlink -- "$live_link" 2>/dev/null || true)"
   old_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
   old_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"
+  declare -A staging_before=()
+  for staging in "$engine_versions"/.build.*; do [[ ! -e "$staging" ]] || staging_before[$staging]=1; done
   hook_status=0
   ZF_ENGINE_SYNC_CONVERGE=1 "$hook_file" "$@" || hook_status=$?
+  if [[ "$hook_status" != 0 ]]; then
+    for staging in "$engine_versions"/.build.*; do
+      [[ -d "$staging" && -z "${staging_before[$staging]:-}" ]] || continue
+      chmod -R u+w -- "$staging" 2>/dev/null || :
+      rm -rf -- "$staging"
+    done
+  fi
   new_engine_dir="$(readlink -e -- "$live_link" 2>/dev/null || true)"
   new_engine_target="$(readlink -- "$live_link" 2>/dev/null || true)"
   new_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"
@@ -598,13 +611,23 @@ if [[ "${1:-}" == --converge ]]; then
     old_engine_id="$(engine_version_id "$old_engine_dir")"
     new_engine_id="$(engine_version_id "$new_engine_dir")"
     if [[ -n "$old_engine_dir" && "$old_engine_id" != "$new_engine_id" ]]; then
+      if [[ "$hook_status" == 0 && -n "$old_autopi_target" && "$old_autopi_target" == "$new_autopi_target" \
+        && -f "$new_engine_dir/mac-autopilot/start.sh" ]]; then
+        env -u ZF_PIN_PATH -u ZF_CONFIG_ROOT -u ZF_PIN_BASE_ENGINE -u ZF_BUILD_ENGINE -u ZF_ENGINE_SELECTION -u ZF_ENGINE_CHANNEL -u ZF_LOCAL_CLONE \
+          ZF_ENGINE_DIR="$new_engine_dir" ZF_REPO_DIR="$autopi_root" AGENT_HOME="$AGENT_HOME" \
+          MAC_AUTOPILOT_ROOT="$autopi_root" MAC_AUTOPILOT_SUPERVISOR_DIR="$autopi_supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$autopi_runtime" \
+          timeout 120 bash "$new_engine_dir/mac-autopilot/start.sh" --sync-only >&2 \
+          || echo "engine-sync: autopi-live sync failed; it stays at $old_autopi_target" >&2
+        new_autopi_target="$(readlink -- "$autopi_link" 2>/dev/null || true)"
+      fi
       ZF_ENGINE_DIR="$new_engine_dir" ZF_REPO_DIR="$ZF_REPO_DIR" AGENT_HOME="$AGENT_HOME" \
-        MAC_AUTOPILOT_ROOT="$ZF_REPO_DIR" \
-        MAC_AUTOPILOT_SUPERVISOR_DIR="${MAC_AUTOPILOT_SUPERVISOR_DIR:-$ZF_REPO_DIR/.scratch-supervisor}" \
-        MAC_AUTOPILOT_RUNTIME_DIR="${MAC_AUTOPILOT_RUNTIME_DIR:-${MAC_AUTOPILOT_SUPERVISOR_DIR:-$ZF_REPO_DIR/.scratch-supervisor}/autopi}" \
+        MAC_AUTOPILOT_ROOT="$autopi_root" MAC_AUTOPILOT_SUPERVISOR_DIR="$autopi_supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$autopi_runtime" \
         bash "$new_engine_dir/mac-autopilot/engine-canary.sh" record-swap \
           "$old_engine_id" "$new_engine_id" "$old_engine_target" "$new_engine_target" \
           "$old_autopi_target" "$new_autopi_target"
+      [[ "$hook_status" != 0 ]] || bash "$here/engine-prune.sh" --versions "$engine_versions" \
+        --configs "${ZF_ENGINE_PIN_CONFIG_ROOT:-$state_home/engine-pin-configs}" --link "$live_link" --link "$autopi_link" \
+        || echo 'engine-sync: engine-versions prune failed' >&2
     fi
   fi
   active_engine_sha=$(bash "$here/engine-pin.sh" current 2>/dev/null || true)

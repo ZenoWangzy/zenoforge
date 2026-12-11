@@ -1,0 +1,66 @@
+{
+  "engine/coord.sh": [
+    "engine/formal/dispatch-lease/verify-model.test.sh",
+    "engine/formal/dispatch-lease/verify.test.sh"
+  ],
+  "engine/issue-pipeline.sh": [
+    "engine/formal/dispatch-lease/verify-model.test.sh",
+    "engine/formal/dispatch-lease/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/dispatch.sh": [
+    "engine/formal/dispatch-lease/verify-model.test.sh",
+    "engine/formal/dispatch-lease/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/harvest-workers.sh": [
+    "engine/formal/dispatch-lease/verify-model.test.sh",
+    "engine/formal/dispatch-lease/verify.test.sh"
+  ],
+  "engine/mac-autopilot/scheduler.d/harvest-station.sh": [
+    "engine/formal/dispatch-lease/verify-model.test.sh",
+    "engine/formal/dispatch-lease/verify.test.sh"
+  ],
+  "engine/lib.d/dispatch-gates.sh": [
+    "engine/formal/dispatch-lease/verify-model.test.sh",
+    "engine/formal/dispatch-lease/verify.test.sh"
+  ],
+  "engine/formal/dispatch-lease/DispatchLease.tla": [
+    "engine/formal/dispatch-lease/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-lease/verify-model.sh": [
+    "engine/formal/dispatch-lease/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-lease/verify-model.test.sh": [
+    "engine/formal/dispatch-lease/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-lease/replay.sh": [
+    "engine/formal/dispatch-lease/verify-model.test.sh",
+    "engine/formal/dispatch-lease/verify.test.sh"
+  ],
+  "engine/formal/dispatch-lease/verify.test.sh": [
+    "engine/formal/dispatch-lease/verify.test.sh"
+  ],
+  "engine/formal/dispatch-lease/fixed.cfg": [
+    "engine/formal/dispatch-lease/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-lease/code-today.cfg": [
+    "engine/formal/dispatch-lease/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-lease/renew-revives.cfg": [
+    "engine/formal/dispatch-lease/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-lease/expiry-keeps-worker.cfg": [
+    "engine/formal/dispatch-lease/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-lease/no-rollback.cfg": [
+    "engine/formal/dispatch-lease/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-lease/no-release-on-exit.cfg": [
+    "engine/formal/dispatch-lease/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-lease/no-expiry.cfg": [
+    "engine/formal/dispatch-lease/verify-model.test.sh"
+  ],
+  "engine/formal/dispatch-lease/launch-crash.cfg": [
+    "engine/formal/dispatch-lease/verify-model.test.sh"
+  ]
+}

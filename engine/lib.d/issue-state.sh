@@ -503,6 +503,9 @@ issue_transition_allowed() {
       case "$from" in concluded|duplicate|wontfix|released|closed) return 1 ;; esac
       return 0
       ;;
+    unlabeled-rescue|intake-unlabeled)
+      [ "$to" = needs-triage ] && [ "$from" != on-hold ] && return 0
+      ;;
   esac
   # Last-child release retires umbrella parents from their current lane; same-state label repairs leave the state untouched.
   if { [ "$to" = released ] && [ "$reason" = all-children-released ]; } || { [ "$from" = "$to" ] && [ "$reason" = pr-closed-label-reconcile ]; }; then return 0; fi
@@ -1010,7 +1013,7 @@ state_requeue() {
   esac
   initial="$(model_policy initial-step)" || return 1
   initial_json="$(jq -nc --arg step "$initial" '$step')" || return 1
-  filter="(.attempt_budget.attempts // .attempts // 0) as \$budget_attempts | $patch | .attempt_budget = ((.attempt_budget // {}) + {attempts:\$budget_attempts}) | .model_policy as \$old | .attempts = 0 | .requeued_at = (now | todate) | .model_policy = {unit:\"implement\",step:$initial_json,history:((\$old.history // []) + (if ((\$old.unit // \"\") != \"\" or (\$old.step // \"\") != \"\") then [{unit:\$old.unit,step:\$old.step,failure:\$old.failure,advisor_decision:\$old.advisor_decision,completed_at:(now|todate),requeued:true}] else [] end))}"
+  filter="(.attempt_budget.attempts // .attempts // 0) as \$budget_attempts | $patch | del(.closed_by_pipeline) | .attempt_budget = ((.attempt_budget // {}) + {attempts:\$budget_attempts}) | .model_policy as \$old | .attempts = 0 | .requeued_at = (now | todate) | .model_policy = {unit:\"implement\",step:$initial_json,history:((\$old.history // []) + (if ((\$old.unit // \"\") != \"\" or (\$old.step // \"\") != \"\") then [{unit:\$old.unit,step:\$old.step,failure:\$old.failure,advisor_decision:\$old.advisor_decision,completed_at:(now|todate),requeued:true}] else [] end))}"
   [ "$release_hold" != release-hold ] || filter+=" | .hold = null | .hold_released_at = (now | todate)"
   issue_transition "$n" ready-for-agent "$reason" "$filter" 0 "" "" 0 "$expected_hold" || return $?
   if [ "$release_hold" = release-hold ] && [[ "${ZF_AGENT_NAME:-}" =~ ^(supervisor|hand-) ]]; then

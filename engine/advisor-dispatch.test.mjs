@@ -146,6 +146,8 @@ test('a finished job with a malformed answer charges an attempt via the shared a
 });
 
 const fixturePlan = {
+  candidate_problems: [],
+  selected_problem: null,
   changes: [{ file: 'engine/lib.sh', symbol: 'route_to_advisor', change: 'fixture-only change' }],
   tests_fail_first: ['node --test engine/advisor-convergence.test.mjs'],
   non_goals: ['fixture-only non-goal'],

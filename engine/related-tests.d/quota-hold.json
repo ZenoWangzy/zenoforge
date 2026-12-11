@@ -1,0 +1,36 @@
+{
+  "engine/lib.d/codex-budget.sh": ["engine/formal/quota-hold/verify.test.sh", "engine/formal/quota-hold/verify-model.test.sh"],
+  "engine/lib.d/spend-budget.sh": ["engine/formal/quota-hold/verify.test.sh", "engine/formal/quota-hold/verify-model.test.sh"],
+  "engine/lib.d/quota-scope.sh": ["engine/formal/quota-hold/verify.test.sh", "engine/formal/quota-hold/verify-model.test.sh"],
+  "engine/quota-marker-scope.json": ["engine/formal/quota-hold/verify.test.sh", "engine/formal/quota-hold/verify-model.test.sh"],
+  "engine/dispatch-codex.sh": ["engine/formal/quota-hold/verify.test.sh", "engine/formal/quota-hold/verify-model.test.sh"],
+  "engine/night/dispatch.sh": ["engine/formal/quota-hold/verify.test.sh", "engine/formal/quota-hold/verify-model.test.sh"],
+  "engine/formal/quota-hold/QuotaHold.tla": [
+    "engine/formal/quota-hold/verify-model.test.sh"
+  ],
+  "engine/formal/quota-hold/verify-model.sh": [
+    "engine/formal/quota-hold/verify-model.test.sh"
+  ],
+  "engine/formal/quota-hold/expected-replay.sh": ["engine/formal/quota-hold/verify.test.sh", "engine/formal/quota-hold/verify-model.test.sh"],
+  "engine/formal/quota-hold/fixed.cfg": [
+    "engine/formal/quota-hold/verify-model.test.sh"
+  ],
+  "engine/formal/quota-hold/adopt-gap.cfg": [
+    "engine/formal/quota-hold/verify-model.test.sh"
+  ],
+  "engine/formal/quota-hold/spend-window.cfg": [
+    "engine/formal/quota-hold/verify-model.test.sh"
+  ],
+  "engine/formal/quota-hold/no-reserve-check.cfg": [
+    "engine/formal/quota-hold/verify-model.test.sh"
+  ],
+  "engine/formal/quota-hold/no-trap-flag.cfg": [
+    "engine/formal/quota-hold/verify-model.test.sh"
+  ],
+  "engine/formal/quota-hold/latch-no-due.cfg": [
+    "engine/formal/quota-hold/verify-model.test.sh"
+  ],
+  "engine/formal/quota-hold/adopt-latch-gap.cfg": [
+    "engine/formal/quota-hold/verify-model.test.sh"
+  ]
+}

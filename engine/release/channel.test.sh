@@ -86,12 +86,22 @@ jq -e --argjson id "$promotion_id" --arg from "$promoted" --arg to "$candidate" 
   'any(.history[]; .operation == "rollback" and .rollback_of == $id and .from_sha == $from and .to_sha == $to)' \
   <<<"$record" >/dev/null
 bash "$channel_script" promote candidate "$later" 'promote another candidate'
-bash "$channel_script" rollback candidate "$promotion_id" 'repeat the earlier rollback'
-[[ "$(bash "$channel_script" resolve candidate)" == "$candidate" ]]
+later_id=$(jq -r '.history[-1].id' <<<"$(bash "$channel_script" show)")
+stale_err=$(bash "$channel_script" rollback candidate "$promotion_id" 'repeat the earlier rollback' 2>&1) && {
+  echo 'channel.test.sh: stale rollback was accepted' >&2
+  exit 1
+}
+[[ "$stale_err" == *"(promote $later_id)"* && "$stale_err" == *"$later"* ]] || {
+  printf 'channel.test.sh: stale rollback refusal does not name the live promotion: %s\n' "$stale_err" >&2
+  exit 1
+}
+[[ "$(bash "$channel_script" resolve candidate)" == "$later" ]]
 record=$(bash "$channel_script" show)
 rollback_count=$(jq -r --argjson id "$promotion_id" \
   '[.history[] | select(.operation == "rollback" and .rollback_of == $id)] | length' <<<"$record")
-[[ "$rollback_count" == 2 ]]
+[[ "$rollback_count" == 1 && "$(jq -r '.history[-1].id' <<<"$record")" == "$later_id" ]]
+bash "$channel_script" rollback candidate "$later_id" 'roll back the live promotion'
+[[ "$(bash "$channel_script" resolve candidate)" == "$candidate" ]]
 
 before=$(git --git-dir="$store" rev-parse refs/engine/release-channels)
 mkdir -p "$store/hooks"
