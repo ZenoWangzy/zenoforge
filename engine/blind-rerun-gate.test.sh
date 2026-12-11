@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # blind-rerun-gate.test.sh -- implement_blind_rerun_gate (lib.sh).
-# Issue 2695 ran implement four times to the same BLOCKED-CHECKS network
-# timeout and 2731 four times to the same lesson delivery refusal; a third run
-# of the same issue/stage/failure class must need a changed input, otherwise
-# the ticket is parked once with its decisive reason.
+# A third run of the same issue/stage/failure class must need a changed input,
+# otherwise the ticket is parked once with its decisive reason.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 

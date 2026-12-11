@@ -1,4 +1,8 @@
 {
   "engine/mac-autopilot/scheduler.d/intake-judge-station.sh": ["engine/mac-autopilot/intake-judge-station.test.sh"],
-  "engine/mac-autopilot/scheduler.d/intake-steps.sh": ["engine/mac-autopilot/intake-judge-station.test.sh"]
+  "engine/mac-autopilot/scheduler.d/intake-steps.sh": ["engine/mac-autopilot/intake-judge-station.test.sh"],
+  "engine/pipeline-timers.sh": ["engine/mac-autopilot/intake-judge-station.test.sh"],
+  "engine/systemd/templates/zenoforge-intake-judge.service.in": ["engine/mac-autopilot/intake-judge-station.test.sh"],
+  "engine/systemd/zenoforge-intake-judge.timer": ["engine/mac-autopilot/intake-judge-station.test.sh"],
+  "engine/systemd/pipeline-timers.list": ["engine/mac-autopilot/intake-judge-station.test.sh"]
 }

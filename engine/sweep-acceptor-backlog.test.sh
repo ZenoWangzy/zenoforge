@@ -158,8 +158,6 @@ assert_contains "final summary line reports all four counts" \
 assert_eq "under AGENT_DRY_RUN=1, no gh mutation of any kind actually ran (fake gh's catch-all log stays empty -- guarded_write only ever prints)" \
   "" "$(cat "$FAKE_GH_LOG")"
 
-# Live-path fixture: a historical acceptor close must clear an advisor job
-# marker before the close, not depend on the dry-run branch or a later sweep.
 jq -n '{web_advisor_provider_job_id:"acceptor-job",web_advisor_provider_job_started_at:1,web_advisor_provider_job_episode_seq:2}' \
   > "$AGENT_HOME/state/1227.json"
 : > "$FAKE_GH_LOG"

@@ -24,7 +24,7 @@ test('env file: repo, worktree root, token only when given', () => {
 
 test('capacity env and recipients stay safe by default', () => {
   assert.equal(renderCapacityEnv({ maxWorkers: 3 }), '# Written by `zenoforge init`. Capacity gate read by engine/lib.sh. Bad values make the gate defer.\nAGENT_GLOBAL_EXECUTION_CAP=3\n');
-  assert.match(renderCapacityEnv({ maxWorkers: 3, workerBackend: 'zc' }), /^WORKER_BACKEND=zc$/m);
+  assert.doesNotMatch(renderCapacityEnv({ maxWorkers: 3, workerBackend: 'zc' }), /^WORKER_BACKEND=zc$/m);
   assert.deepEqual(JSON.parse(renderRecipients()), { maintainer_login: '', recipients: {} });
 });
 

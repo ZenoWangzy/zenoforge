@@ -21,7 +21,7 @@ Commands
 Options for init
   --repo owner/name      target repository (asked for when omitted)
   --checkout-dir DIR     dedicated checkout (default ~/.zenoforge/checkout); it is reset every tick
-  --implement AGENT      codex | zcode        (default: first one installed)
+  --implement AGENT      codex                (required for factory work)
   --review AGENT         claude | codex       (default: first one installed)
   --max-workers N        1-16, default 2
   --required-check NAME  PR check that must pass before merge (repeatable; default: read from branch protection)

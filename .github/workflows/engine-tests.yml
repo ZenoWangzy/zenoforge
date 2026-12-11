@@ -48,7 +48,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.event_name == 'workflow_dispatch' && github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -218,6 +218,16 @@ jobs:
           else
             bash tools/run-engine-tests.sh "$SHARD" 8
           fi
+      - if: ${{ github.event_name == 'pull_request' && matrix.shard == 0 }}
+        name: Tighten ratchet baselines
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          git checkout --detach "$PR_HEAD_SHA"
+          node tools/comment-ratchet.mjs --tighten
+          bash tools/size-ratchet.sh --tighten
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -225,28 +235,6 @@ jobs:
           path: |
             engine-test-failures-${{ matrix.shard }}.txt
             test-logs/
-  tighten-ratchet-baselines-pr:
-    name: tighten-ratchet-baselines
-    needs: suites
-    if: ${{ github.event_name == 'pull_request' && needs.suites.result == 'success' }}
-    permissions:
-      contents: read
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - name: Install comment-ratchet tools
-        run: bash tools/install-shfmt.sh "$RUNNER_TEMP"
-      - name: Tighten ratchet baselines
-        run: |
-          node tools/comment-ratchet.mjs --tighten
-          bash tools/size-ratchet.sh --tighten
   tighten-ratchet-baselines:
     needs: suites
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.suites.result == 'success' }}

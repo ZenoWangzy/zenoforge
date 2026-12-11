@@ -1234,17 +1234,31 @@ echo 'PASS merge helper requires same-head PR CI test checks, refuses failed or 
 
 repo_context_dir="$fixture/repo-context"
 repo_context_checkout="$fixture/repo-context-checkout"
+repo_context_gitlab="$fixture/repo-context-gitlab"
 repo_context_bin="$fixture/repo-context-bin"
 repo_context_calls="$fixture/repo-context-calls"
 repo_context_output="$fixture/repo-context-output"
 repo_context_runner="$fixture/repo-context-runner.sh"
 repo_context_head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-mkdir -p "$repo_context_dir" "$repo_context_checkout" "$repo_context_bin"
+mkdir -p "$repo_context_dir" "$repo_context_checkout" "$repo_context_gitlab" "$repo_context_bin"
 git -C "$repo_context_checkout" init -q
-git -C "$repo_context_checkout" remote add origin https://github.com/checkout-owner/checkout-repo.git
+git -C "$repo_context_checkout" remote add origin ssh://git@github.com:22/a/b.git
+git -C "$repo_context_gitlab" init -q
+git -C "$repo_context_gitlab" remote add origin https://gitlab.com/g/r.git
+for origin in \
+  https://github.com/a/b.git \
+  https://github.com/a/b/ \
+  git@github.com:a/b.git \
+  github.com:a/b \
+  ssh://github.com/a/b \
+  ssh://git@github.com:22/a/b.git \
+  ssh://github.com:22/a/b/; do
+  [[ "$(merge_pr_repo_from_origin "$origin")" == a/b ]] || fail "GitHub origin did not parse: $origin"
+done
 cat > "$repo_context_bin/gh" <<'GH'
 #!/usr/bin/env bash
 printf 'GH_REPO=%s %s\n' "${GH_REPO:-<unset>}" "$*" >> "$PR_GH_CALLS"
+[[ "${GH_REPO:-}" == "$PR_EXPECTED_GH_REPO" ]] || exit 90
 case "$*" in
   'api repos/{owner}/{repo}') printf '{"full_name":"%s"}\n' "$GH_REPO" ;;
   'pr view 17 --json headRefOid') printf '{"headRefOid":"%s"}\n' "$PR_GH_HEAD" ;;
@@ -1282,32 +1296,59 @@ merge_pr_pin_dry_ok() { return 0; }
 merge_pr_cancel_ci() { return 0; }
 land_pr_prompt_byte_budget_check() { return 0; }
 land_merge_lane_assert() { return 0; }
-merge_pr_checks_and_merge 17
+case "${PR_CONTEXT_MODE:-merge}" in
+  merge)
+    merge_pr_checks_and_merge 17
+    ;;
+  helpers)
+    [[ "$(merge_pr_head_sha 17)" == "$PR_GH_HEAD" ]] || exit 93
+    merge_pr_gate 17 "$PR_GH_HEAD"
+    ;;
+  refuse)
+    if merge_pr_checks_and_merge 17; then exit 94; fi
+    [[ ! -s "$PR_GH_CALLS" ]] || exit 95
+    grep -Fq 'https://gitlab.com/g/r.git' "$PR_CONTEXT_OUTPUT" || exit 96
+    grep -Fq 'GH_REPO' "$PR_CONTEXT_OUTPUT" || exit 97
+    ;;
+esac
 check_repo_context_scope
 RUNNER
 chmod +x "$repo_context_runner"
 run_repo_context() {
-  local expected="$1" cwd="$2" configured="${3:-}" expected_call
+  local expected="$1" cwd="$2" configured="${3:-}" mode="${4:-merge}" expected_call
   : > "$repo_context_calls"
   if [[ -n "$configured" ]]; then
-    (cd "$cwd" && env -u GH_REPO GH_REPO="$configured" PR_EXPECTED_CALLER_REPO="$configured" PR_GH_CALLS="$repo_context_calls" PR_GH_HEAD="$repo_context_head" PATH="$repo_context_bin:$PATH" bash "$repo_context_runner") > "$repo_context_output" 2>&1 \
+    (cd "$cwd" && env -u GH_REPO GH_REPO="$configured" PR_EXPECTED_CALLER_REPO="$configured" PR_EXPECTED_GH_REPO="$expected" PR_CONTEXT_MODE="$mode" PR_CONTEXT_OUTPUT="$repo_context_output" PR_GH_CALLS="$repo_context_calls" PR_GH_HEAD="$repo_context_head" PATH="$repo_context_bin:$PATH" bash "$repo_context_runner") > "$repo_context_output" 2>&1 \
       || fail "merge-pr failed with caller repo $configured: $(cat "$repo_context_output")"
   else
-    (cd "$cwd" && env -u GH_REPO -u PR_EXPECTED_CALLER_REPO PR_GH_CALLS="$repo_context_calls" PR_GH_HEAD="$repo_context_head" PATH="$repo_context_bin:$PATH" bash "$repo_context_runner") > "$repo_context_output" 2>&1 \
+    (cd "$cwd" && env -u GH_REPO -u PR_EXPECTED_CALLER_REPO PR_EXPECTED_GH_REPO="$expected" PR_CONTEXT_MODE="$mode" PR_CONTEXT_OUTPUT="$repo_context_output" PR_GH_CALLS="$repo_context_calls" PR_GH_HEAD="$repo_context_head" PATH="$repo_context_bin:$PATH" bash "$repo_context_runner") > "$repo_context_output" 2>&1 \
       || fail "merge-pr failed with repository $expected: $(cat "$repo_context_output")"
+  fi
+  if [[ "$mode" == refuse ]]; then
+    [[ ! -s "$repo_context_calls" ]] || fail "merge-pr called gh for a non-GitHub origin: $(cat "$repo_context_calls")"
+    return
   fi
   for expected_call in \
     "GH_REPO=$expected api repos/{owner}/{repo}" \
-    "GH_REPO=$expected pr view 17 --json headRefOid" \
     "GH_REPO=$expected pr checks 17 --json bucket,name" \
     "GH_REPO=$expected api repos/{owner}/{repo}/pulls/17" \
     "GH_REPO=$expected pr merge 17 --squash --delete-branch --match-head-commit $repo_context_head"; do
     grep -Fxq "$expected_call" "$repo_context_calls" || fail "merge-pr did not use repository $expected for '$expected_call': $(cat "$repo_context_calls")"
   done
+  if [[ "$mode" == helpers ]]; then
+    [[ "$(grep -Fxc "GH_REPO=$expected pr view 17 --json headRefOid" "$repo_context_calls")" == 2 ]] \
+      || fail "head_sha and gate did not both use repository $expected: $(cat "$repo_context_calls")"
+  else
+    grep -Fxq "GH_REPO=$expected pr view 17 --json headRefOid" "$repo_context_calls" \
+      || fail "merge-pr did not use repository $expected for its head lookup: $(cat "$repo_context_calls")"
+  fi
   [[ "$(grep -Fxc "merge-pr: using repository $expected" "$repo_context_output")" == 1 ]] \
     || fail "merge-pr did not log repository $expected exactly once: $(cat "$repo_context_output")"
 }
 run_repo_context ZenoWangzy/zenoforge "$repo_context_dir"
-run_repo_context checkout-owner/checkout-repo "$repo_context_checkout"
+run_repo_context ZenoWangzy/zenoforge "$repo_context_dir" '' helpers
+run_repo_context a/b "$repo_context_checkout"
+run_repo_context a/b "$repo_context_checkout" '' helpers
+run_repo_context g/r "$repo_context_gitlab" '' refuse
 run_repo_context explicit-owner/explicit-repo "$repo_context_checkout" explicit-owner/explicit-repo
-echo 'PASS merge-pr scopes repository selection to the merge call and uses it for API, PR view, checks, and merge'
+echo 'PASS merge-pr selects only GitHub origins, scopes the chosen repository to merge helpers, and uses the default when no origin exists'

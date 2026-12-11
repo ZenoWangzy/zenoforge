@@ -10,13 +10,7 @@
     "implement-contract.md": {"tokens": ["OBSOLETE", "## decision-log", "## how", "## prior-art", "## recurrence-guard", "## root-cause", "## why"]}
   },
   "schemas": {
-    "advisor.schema.json": {
-      "aliases": {"maintainer": "founder"},
-      "optional_required": [
-        "properties/plan/properties/candidate_problems",
-        "properties/plan/properties/selected_problem"
-      ]
-    },
+    "advisor.schema.json": {"aliases": {"maintainer": "founder"}},
     "triage.schema.json": {"open_enums": ["acceptor", "entry_surface"]},
     "recut.schema.json": {},
     "founder-outcome.schema.json": {}

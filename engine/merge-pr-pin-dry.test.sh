@@ -59,8 +59,33 @@ gh_key_cache_repo() { [[ "${PR_REPO_ERROR:-0}" != 1 ]] || return 1; printf 'exam
 [[ "$(gh_key_cache_repo)" == 'example-owner/engine-fixture' ]] || fail 'key-cache fixture returned the engine repository identity'
 gh_pr_files_cached() { jq -cn --argjson files "$PR_FILES" '$files | map(if type == "string" then {filename:.} else . end)'; }
 merge_pr_head_sha() { printf '%s\n' "$sha"; }
-merge_pr_refuse() { printf 'refusing to merge PR #%s: %s\n' "$1" "$2" >&2; return 1; }
+merge_pr_refuse() {
+  local refusal_class=fix reason="${2,,}"
+  case "$reason" in
+    "could not"*|cannot*) refusal_class=transient ;;
+  esac
+  printf 'refusing to merge PR #%s: %s\n' "$1" "$2" >&2
+  printf 'refuse:merge-pr:%s\n' "$refusal_class" >&2
+  return 1
+}
 merge_pr_pin_update_branch() { printf '%s %s\n' "$1" "$2" >> "$PIN_UPDATE_CALLS"; merge_pr_refuse "$1" "$3" || :; return 73; }
+git() {
+  local arg
+  for arg in "$@"; do
+    [[ "$arg" == ls-remote ]] || continue
+    case "${PIN_LS_REMOTE_MODE:-}" in
+      transport)
+        printf '%s\n' "$PIN_LS_REMOTE_ERROR" >&2
+        return 128
+        ;;
+      sha)
+        printf '%s\trefs/heads/main\n' "$PIN_LS_REMOTE_SHA"
+        return 0
+        ;;
+    esac
+  done
+  command git "$@"
+}
 
 try_change() {
   local path="$1" output status=0
@@ -110,8 +135,33 @@ if merge_pr_pin_dry_ok 17 "$sha" >"$fixture/repo-error.log" 2>&1; then fail 'unr
 unset PR_REPO_ERROR
 
 export PIN_GATE_REFUSE=0
-if ! try_change engine/ordinary.sh; then fail "a passing artifact preflight blocked merge: $(cat "$fixture/result.log")"; fi
+main_sha="$(git --git-dir="$fixture/origin.git" rev-parse refs/heads/main)"
+export PIN_LS_REMOTE_MODE=sha PIN_LS_REMOTE_SHA="$main_sha"
+if ! try_change engine/ordinary.sh; then fail "a passing artifact preflight with the same main SHA blocked merge: $(cat "$fixture/result.log")"; fi
 [[ "$(cat "$fixture/result.log")" == *"selected sha=$sha passed"* ]] || fail 'accepted artifact preflight omitted the selected SHA'
+[[ ! -s "$PIN_UPDATE_CALLS" ]] || fail 'the same engine main SHA requested a branch update'
+unset PIN_LS_REMOTE_MODE PIN_LS_REMOTE_SHA
+
+ls_remote_error="fatal: unable to access 'https://github.com/example-owner/engine-fixture/': CONNECT tunnel failed, response 504"
+export PIN_LS_REMOTE_MODE=transport PIN_LS_REMOTE_ERROR="$ls_remote_error"
+: > "$PIN_UPDATE_CALLS"
+if try_change engine/ordinary.sh; then fail 'a failed ls-remote passed the artifact preflight'; else status=$?; fi
+[[ "$status" == 1 ]] || fail 'a failed ls-remote did not refuse transiently'
+grep -Fq "$ls_remote_error" "$fixture/result.log" || fail 'the ls-remote transport error was not preserved'
+grep -Fq 'could not verify engine main' "$fixture/result.log" || fail 'the ls-remote refusal did not explain that main could not be verified'
+grep -Fq 'refuse:merge-pr:transient' "$fixture/result.log" || fail 'the ls-remote refusal was not classified as transient'
+[[ ! -s "$PIN_UPDATE_CALLS" ]] || fail 'a failed ls-remote requested a branch update'
+unset PIN_LS_REMOTE_MODE PIN_LS_REMOTE_ERROR
+
+different_main_sha="$(printf '0%.0s' {1..40})"
+[[ "$different_main_sha" != "$main_sha" ]] || fail 'the different-SHA fixture matched engine main'
+export PIN_LS_REMOTE_MODE=sha PIN_LS_REMOTE_SHA="$different_main_sha"
+: > "$PIN_UPDATE_CALLS"
+if try_change engine/ordinary.sh; then fail 'a changed engine main passed artifact preflight'; else status=$?; fi
+[[ "$status" == 73 ]] || fail 'a changed engine main did not request branch update'
+grep -Fq 'engine main changed during the artifact preflight' "$fixture/result.log" || fail 'changed engine main refusal omitted its cause'
+grep -Fq "17 $sha" "$PIN_UPDATE_CALLS" || fail 'changed engine main did not route the checked head for update'
+unset PIN_LS_REMOTE_MODE PIN_LS_REMOTE_SHA
 
 git -C "$repo" checkout -q -B future origin/main
 printf 'future main\n' >> "$repo/engine/ordinary.sh"

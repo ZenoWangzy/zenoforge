@@ -75,8 +75,6 @@ dispatch_selected_review() {
   dispatch_if_room "$id" review review review.log review.md "$PICK_MODEL" "$PICK_EFFORT" prompt "" "$ROOT" "" "" "$unit_json"
 }
 if [[ "${1:-}" == --plant-old ]]; then
-  # The historical helper printed the implementer's identity when no
-  # different-provider reviewer was available (engine/lib.d/model-policy.sh:761).
   review_model_for_implementer() { printf '%s\n' "$2"; }
   set_config '.models.review=["gpt-6-luna","max","fast"] | .models.review_cross=["gpt-6-luna","max"] | .models.review_fallback=null'
   set_policy '.'

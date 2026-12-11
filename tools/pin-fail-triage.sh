@@ -10,7 +10,7 @@ home=${ZF_AUTO_PIN_HOME:-$HOME/.zenoforge}
 agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
 alerts=${ZF_ALERTS_FILE:-$agent_home/logs/head-watch.alerts}
-marker_state=$home/pin-fail-triage.marker-state
+marker_alert_dir=$home/pin-fail-triage.marker-alerts
 [[ ! -e $home/pin-fail-triage.stop ]] || exit 0
 case $pin_rc in 0|2|75|124|137) exit 0 ;; esac
 excluded() {
@@ -24,24 +24,22 @@ read -r pin_marker pin_sha_field pin_workflow_field pin_run_field _ <<<"$pin_run
 failure_workflow=${pin_workflow_field#workflow=}
 failure_run_url=${pin_run_field#run=}
 failure_run_id=${failure_run_url##*/}
-record_marker_state() {
-  local value=$1 state_tmp="$marker_state.$$"
-  [[ -f $marker_state && $(<"$marker_state") == "$value" ]] && return 0
-  mkdir -p "$home" || return 1
-  printf '%s\n' "$value" > "$state_tmp" || return 1
-  mv -f -- "$state_tmp" "$marker_state"
-}
 defer_missing_marker() {
-  local state_value="unmatched:$head" pinned=''
+  local pinned='' alert_day pin_key state_file lock_fd
   echo "PIN-FAIL-REVERT-DEFERRED sha=$head reason=no-matching-failed-check-run"
-  if [[ ! -f $marker_state || $(<"$marker_state") != "$state_value" ]]; then
-    pinned=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
-      bash "$engine/engine/engine-pin.sh" current 2>/dev/null) || pinned=''
-    mkdir -p "$(dirname -- "$alerts")" || return 1
-    printf '%s PIN-FAIL-REVERT-DEFERRED %s main head=%s pinned=%s reason=no-matching-failed-check-run\n' \
-      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$repo" "$head" "${pinned:-unavailable}" >> "$alerts" || return 1
-    record_marker_state "$state_value" || return 1
-  fi
+  pinned=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
+    bash "$engine/engine/engine-pin.sh" current 2>/dev/null) || pinned=''
+  alert_day=$(date -u +%Y-%m-%d) || return 1
+  if [[ $pinned =~ ^[0-9a-f]{40}$ ]]; then pin_key=$pinned; else pin_key=unavailable; fi
+  mkdir -p "$marker_alert_dir" "$(dirname -- "$alerts")" || return 1
+  find "$marker_alert_dir" -type f -mtime +7 -delete 2>/dev/null || :
+  state_file=$marker_alert_dir/$alert_day.$pin_key
+  exec {lock_fd}>"$state_file.lock" || return 1
+  flock -x "$lock_fd" || return 1
+  [[ -e $state_file ]] && return 0
+  printf '%s PIN-FAIL-REVERT-DEFERRED %s main head=%s pinned=%s reason=no-matching-failed-check-run\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$repo" "$head" "${pinned:-unavailable}" >> "$alerts" || return 1
+  : > "$state_file" || return 1
 }
 if [[ $pin_marker != PIN-ON-RED || $pin_sha_field != "sha=$head" \
   || ( $failure_workflow != engine-tests && $failure_workflow != cli-tests ) \
@@ -50,7 +48,6 @@ if [[ $pin_marker != PIN-ON-RED || $pin_sha_field != "sha=$head" \
   defer_missing_marker || :
   exit 0
 fi
-record_marker_state "matched:$head" || exit 1
 ( set -o noclobber; : > "$log.pin-fail-triaged" ) 2>/dev/null || exit 0
 pinned=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
   bash "$engine/engine/engine-pin.sh" current 2>/dev/null) || pinned=''

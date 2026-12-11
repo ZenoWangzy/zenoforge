@@ -446,9 +446,6 @@ assert_eq "overlapping churn checks write one supervisor line" '1' \
   "$(grep -cF 'label-churn issue=#106' "$LAST_AGENT_HOME/supervisor-inbox" 2>/dev/null || true)"
 
 # --- scenario 8: a supervisor lifted on-hold after the loop was fixed -------
-# Issue 1943 was re-frozen 27 minutes after the lift because the 6h window
-# still held the transitions from before it; only transitions after the lift
-# belong to a new episode.
 export FAKE_ISSUES_A="107"
 export FAKE_ISSUES_B=""
 export FAKE_TIMELINE_107="$(alternating_timeline ready-for-agent needs-advisor "$(ago 50)" "$(ago 40)" "$(ago 30)" "$(ago 20)" "$(ago 5)")"
@@ -464,8 +461,6 @@ assert_contains "a loop that resumes after the lift is still frozen" \
 unset FAKE_TIMELINE_107 FAKE_HOLD_LIFT_107 FAKE_COMMENTS_107
 
 # --- scenario 9: a concluded ticket was reopened ----------------------------
-# Issue 3050 was frozen after one ready -> advisor -> ready round trip because
-# the window still held the ready-for-agent label from its previous lifecycle.
 export FAKE_ISSUES_A="108"
 export FAKE_ISSUES_B=""
 export FAKE_TIMELINE_108="$(alternating_timeline ready-for-agent needs-advisor "$(ago 70)" "$(ago 60)" "$(ago 50)" "$(ago 45)" "$(ago 30)" "$(ago 20)" "$(ago 5)")"
