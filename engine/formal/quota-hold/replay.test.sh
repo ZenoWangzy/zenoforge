@@ -33,15 +33,15 @@ provider_quota_recovered codex >/dev/null 2>&1
 reset_hold
 [[ "$(reserve_status work hand-1 1 1 "" "$IDENT")" == 0 ]] || { echo "replay setup failed: provisional reserve refused" >&2; exit 2; }
 note_provider_quota_exhausted codex "" >/dev/null 2>&1
-codex_budget_adopt hand-1 "$$" >/dev/null 2>&1 && result hand-adopt-under-hold ADOPTED || result hand-adopt-under-hold REFUSED
-quota_marker_blocks codex owner_session >/dev/null 2>&1 && result owner-recheck-under-hold HELD || result owner-recheck-under-hold ALLOWED
+codex_budget_adopt hand-1 "$$" >/dev/null 2>&1 && ! codex_start_held >/dev/null 2>&1 && result hand-adopt-under-hold ADOPTED || result hand-adopt-under-hold REFUSED
+codex_start_held owner_session >/dev/null 2>&1 && result owner-recheck-under-hold HELD || result owner-recheck-under-hold ALLOWED
 codex_budget_release hand-1
 
 reset_hold
 date -u +%FT%TZ > "$CODEX_PROBE_MARKER"
 echo $(( $(date +%s) + 600 )) > "$CODEX_PROVIDER_PROBE_REQUIRED_FILE"
 [[ "$(reserve_status work lease-latch 1 1 "" "$IDENT")" == 75 ]] && result reserve-under-latch HELD || result reserve-under-latch GRANTED
-quota_marker_blocks codex owner_session >/dev/null 2>&1 && result owner-recheck-under-latch HELD || result owner-recheck-under-latch ALLOWED
+codex_start_held owner_session >/dev/null 2>&1 && result owner-recheck-under-latch HELD || result owner-recheck-under-latch ALLOWED
 rm -f "$CODEX_PROBE_MARKER"
 
 reset_hold

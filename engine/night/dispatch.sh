@@ -336,6 +336,7 @@ if [ "$PROVIDER" = codex ]; then
       source "$script_dir/lib.sh"
       agent_sandbox="$script_dir/bin/agent-sandbox-run"
       codex_budget_adopt "$budget_id" "$$" || { echo "hand dispatch: Codex budget reservation $budget_id could not be adopted; agent not started" >&2; exit 75; }
+      if codex_start_held; then echo "hand dispatch: Codex provider hold in force; agent not started" >&2; codex_budget_release "$budget_id" || true; exit 75; fi
       service_tier_args=()
       [ -z "$service_tier" ] || service_tier_args=(-c "service_tier=\"$service_tier\"")
       started="$(date +%s)"
