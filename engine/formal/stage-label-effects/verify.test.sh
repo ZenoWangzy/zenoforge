@@ -28,8 +28,8 @@ if [[ "$rc" == 0 ]]; then
   printf '%s\n' "$full"
   for line in 'TLC effects: PASS (expected PASS)' 'TLC break-write-adds-only: FAIL (expected FAIL)' 'TLC break-no-adopt: FAIL (expected FAIL)' \
     'TLC break-terminal-exit-closed: FAIL (expected FAIL)' 'TLC finding-dual-label-refusal: FAIL (expected FAIL; #3496)' \
-    'TLC finding-close-state-first: FAIL (expected FAIL; #3497)' 'TLC finding-close-race: FAIL (expected FAIL; #3497)' \
-    'TLC finding-requeue-keeps-flag: FAIL (expected FAIL; #3498)' 'TLC finding-unlabeled-rescue: FAIL (expected FAIL; #3506)' \
+    'TLC finding-close-state-first: PASS (expected PASS; #3497)' 'TLC finding-close-race: PASS (expected PASS; #3497)' \
+    'TLC finding-requeue-keeps-flag: PASS (expected PASS; #3498)' 'TLC finding-unlabeled-rescue: PASS (expected PASS; #3506)' \
     'TLC fixed: PASS (expected PASS)' 'REPLAY stage label effects: as expected'; do
     grep -Fqx "$line" <<< "$full" || { echo "missing result line: $line" >&2; exit 1; }
   done
