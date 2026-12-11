@@ -509,7 +509,7 @@
 2	engine/mac-autopilot/station-standards.test.sh
 10	engine/mac-autopilot/station_health.py
 9	engine/mac-autopilot/station_standards.py
-37	engine/mac-autopilot/stuck-worker-disposition.test.sh
+33	engine/mac-autopilot/stuck-worker-disposition.test.sh
 11	engine/mac-autopilot/supervisor-arbiter-claude-route.test.sh
 137	engine/mac-autopilot/supervisor-arbiter.test.sh
 2	engine/mac-autopilot/test-env.sh
