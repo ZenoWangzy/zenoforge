@@ -67,8 +67,8 @@ run_spend() {
     OWNER_SESSION_MANIFEST_FILE="$W/manifest.json"; OWNER_SESSION_PENDING_LOG=""; OWNER_SESSION_SIGNAL=""
     OWNER_SESSION_BUDGET_ROLE=work; OWNER_SESSION_BUDGET_MODEL=m; OWNER_SESSION_BUDGET_EFFORT=high; OWNER_SESSION_BUDGET_SOURCE=replay
     OWNER_SESSION_BUDGET_STARTED_AT="$(date +%s)"; OWNER_SESSION_BUDGET_RECORDED=0; OWNER_SESSION_FAILURE_RECORDED=0; OWNER_SESSION_BUDGET_ID=""
-    trap '"'"'dispatch_owner_session_exit "$?"'"'"' EXIT
-    trap '"'"'dispatch_owner_session_signal TERM 143'"'"' TERM
+    on_exit() { dispatch_owner_session_exit "$?"; }; on_term() { dispatch_owner_session_signal TERM 143; }
+    trap on_exit EXIT; trap on_term TERM
     final_log="$W/log"; exit_code=0
     [[ "$INJECT" != 1 ]] || spend_log_retention() { kill -TERM $$; }
     main_spend_block
