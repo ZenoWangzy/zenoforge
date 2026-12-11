@@ -321,7 +321,7 @@ needs_info_timeout_step() {
   fi
 
   marker="<!-- zf-needs-info-default issue=$n thread=$thread_id -->"
-  legacy_marker="<!-- vecta-needs-info-default issue=$n thread=$thread_id -->"
+  legacy_marker="<!-- ${NEEDS_INFO_LEGACY_MARKER_DEFAULT} issue=$n thread=$thread_id -->"
   if jq -e --arg marker "$marker" --arg legacy "$legacy_marker" 'any(.comments[]?; ((.body // "") | (contains($marker) or contains($legacy))))' \
     <<< "$issue_json" >/dev/null 2>&1; then
     marker_exists=1
