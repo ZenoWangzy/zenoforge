@@ -95,8 +95,21 @@ harvest_worker_collect() { # worker-json ended → HARVEST_WORKER_BLOB; runs wit
     '{mode:$mode,stream:$stream,tk_footer:$tk_footer,mnf:$mnf,execution:$execution,session_id:$session_id,final_msg:$final_msg,limit_hit:$limit_hit,usage_raw:$usage_raw}')"
 }
 
-harvest_repair_head_class_collect() { # unit workdir → HARVEST_SLOW_RESULT = "<class> <head before the run>"
-  HARVEST_SLOW_RESULT="$(repair_head_class "$1" "$2")"
+harvest_repair_run_collect() {
+  local id="$1" workdir="$2" unit_json pr repo state='' pr_branch='' pr_head='' pr_data='' delivered_head='' head_class head_base
+  local -a gh_args=()
+  read -r head_class head_base <<<"$(repair_head_class "$id" "$workdir")"
+  unit_json="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0] // {}' "$UNITS")"
+  pr="$(jqf -r '.pr // empty' <<<"$unit_json")"
+  [[ -z "$workdir" ]] || delivered_head="$(git -C "$workdir" rev-parse --verify HEAD 2>/dev/null || true)"
+  if [[ "$head_class" == changed && "$pr" =~ ^[1-9][0-9]*$ ]]; then
+    repo="${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+    gh_args=(pr view "$pr" --json state,headRefName,headRefOid)
+    [[ -z "$repo" ]] || gh_args+=(--repo "$repo")
+    pr_data="$(gh "${gh_args[@]}" 2>/dev/null | jqf -r '[.state // "",.headRefName // "",.headRefOid // ""] | @tsv' 2>/dev/null || true)"
+    IFS=$'\t' read -r state pr_branch pr_head <<<"$pr_data"
+  fi
+  HARVEST_SLOW_RESULT="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$head_class" "$head_base" "$delivered_head" "$pr" "$state" "$pr_branch" "$pr_head")"
 }
 
 harvest_land_acceptance_collect() { # issue → HARVEST_SLOW_RESULT = the acceptance block, "" when the body has none

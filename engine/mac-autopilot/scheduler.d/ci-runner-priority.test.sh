@@ -9,7 +9,7 @@ mkdir -p "$supervisor/autopi/alerts" "$fixture/repo"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$supervisor" \
   MAC_AUTOPILOT_RUNTIME_DIR="$supervisor/autopi" REQUIRED_PR_CHECKS_FILE="$fixture/required-pr-checks.json" \
   GH_REPO="fixture-org/fixture-repo" HAND_PRIORITY_STATE="$fixture/hand-priority.json"
-export ZF_CI_RUNNER_PREFIX=runner-ci ZF_CI_SUITES_LANE=vecta-suites
+export ZF_CI_RUNNER_PREFIX=runner-ci ZF_CI_SUITES_LANE=example-suites
 printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' > "$REQUIRED_PR_CHECKS_FILE"
 printf '%s\n' '{"teammate_pr_authors":["teammate-a"]}' > "$HAND_PRIORITY_STATE"
 jq '.precheck = false | .auto_merge = true' "$engine_dir/mac-autopilot/config.template.json" > "$supervisor/autopi/config.json"

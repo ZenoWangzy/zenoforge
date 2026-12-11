@@ -1,0 +1,8 @@
+{
+  "engine/related-tests.d/dashboard-data-size.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/mac-autopilot/dashboard_payload.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
+  "engine/mac-autopilot/dashboard_payload.test.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
+  "engine/mac-autopilot/dashboard_rollouts.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
+  "engine/mac-autopilot/traffic_trend.py": ["engine/mac-autopilot/dashboard_payload.test.sh"],
+  "engine/mac-autopilot/ledger_history.test.py": ["engine/mac-autopilot/ledger_history.test.sh"]
+}

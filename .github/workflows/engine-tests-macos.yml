@@ -23,6 +23,8 @@ jobs:
   unitgen-load-macos:
     if: github.event_name != 'pull_request'
     runs-on: macos-15-intel
+    # 43 successful runs: max 71s; 1.5x rounded up = 2m.
+    timeout-minutes: 2
     steps:
       - uses: actions/checkout@v4
       - name: Exercise unitgen load with launchd
@@ -72,6 +74,8 @@ jobs:
       matrix:
         os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
+    # 50 successful runs: max 256s; 1.5x rounded up = 7m.
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
       - name: Run portable-shim contract test

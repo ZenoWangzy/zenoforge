@@ -44,8 +44,23 @@ merge_lane_refusal_moved_head() {
   done <<< "$text"
 }
 
+merge_lane_refusal_repair_detail() {
+  local text="$1" line reason='' action='' separator='; fix: '
+  while IFS= read -r line; do
+    [[ "$line" == refusing\ to\ merge\ PR\ #* ]] || continue
+    reason="${line%%"$separator"*}"
+    [[ "$line" != *"$separator"* ]] || action="${line#*"$separator"}"
+    break
+  done <<< "$text"
+  if [[ -n "$reason" ]]; then
+    printf '%s%s\n' "$reason" "${action:+; fix: $action}"
+  else
+    merge_lane_refusal_summary "$text"
+  fi
+}
+
 merge_lane_record_refusal() {
-  local id="$1" pr="$2" text="$3" head="${4:-}" class summary update attempts=0 retry_attempt=0 retry_limit=3 note moved_head
+  local id="$1" pr="$2" text="$3" head="${4:-}" class summary repair_detail update attempts=0 retry_attempt=0 retry_limit=3 note moved_head
   class="$(merge_lane_refusal_class "$text")"
   summary="$(merge_lane_refusal_summary "$text")"
   moved_head="$(merge_lane_refusal_moved_head "$text")"
@@ -57,7 +72,8 @@ merge_lane_record_refusal() {
     note="The approved PR head moved during merge admission; wait for a new head and review."
     update+=" | .history[-1].cause=\"head-moved\" | if .stage == \"ready-to-merge\" and .approved_sha == $(js "$head") then .approved_sha=null | .stage=\"parked\" | .parked_reason=\"merge-head-moved\" | .unpark_condition=\"the PR head changes\" | .parked_from_stage=\"rereview-pending\" | .stop_loss_park_head=$(js "$head") | .note=$(js "$note") else . end"
   elif [[ "$class" == fix ]]; then
-    update+=" | .approved_sha=null | .repair_hint=$(js "Merge lane refusal requires a fix: $summary. Repair the stated cause on this existing PR branch, push the fix, and let PR CI validate the new head.") | .stage=\"repair-pending\""
+    repair_detail="$(merge_lane_refusal_repair_detail "$text")"
+    update+=" | .approved_sha=null | .repair_hint=$(js "Merge lane refusal requires a fix: $repair_detail. Repair the stated cause on this existing PR branch, push the fix, and let PR CI validate the new head.") | .stage=\"repair-pending\""
   elif [[ "$class" == transient && "$head" =~ $SHA_RE ]]; then
     attempts="$(unit_field "$id" "[(.history // [])[] | select(.stage == \"merge-refused\" and .class == \"transient\" and .head == $(js "$head"))] | length")"
     [[ "$attempts" =~ ^[0-9]+$ ]] || attempts=0

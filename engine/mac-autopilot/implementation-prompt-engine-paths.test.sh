@@ -9,7 +9,7 @@ fixture="$test_env_root/implementation-prompt-engine-paths"
 runtime="$fixture/runtime"
 supervisor="$fixture/supervisor"
 target="$fixture/target"
-mkdir -p "$runtime" "$supervisor/autopi/alerts" "$fixture/agent" "$fixture/config/.zenoforge" "$target/scripts/e2e/yangfeng-regression"
+mkdir -p "$runtime" "$supervisor/autopi/alerts" "$fixture/agent" "$fixture/config/.zenoforge" "$target/scripts/e2e/fixture-regression"
 cp "$script_dir/config.template.json" "$runtime/config.json"
 cp "$script_dir/config.template.json" "$supervisor/autopi/config.json"
 printf '%s\n' '{"units":[]}' > "$runtime/units.json"
@@ -20,11 +20,12 @@ export MAC_AUTOPILOT_ROOT="$target" MAC_AUTOPILOT_RUNTIME_DIR="$runtime" MAC_AUT
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$script_dir/scheduler.sh"
 
-printf '%s\n' '{"features":[]}' > "$target/scripts/e2e/yangfeng-regression/catalog.json"
+printf '%s\n' '{"features":[]}' > "$target/scripts/e2e/fixture-regression/catalog.json"
+printf '%s\n' '{"proof":{"catalog":"scripts/e2e/fixture-regression/catalog.json"}}' > "$fixture/config/.zenoforge/night.json"
 git -C "$target" init -q -b main
 git -C "$target" config user.name fixture
 git -C "$target" config user.email fixture@example.invalid
-git -C "$target" add scripts/e2e/yangfeng-regression/catalog.json
+git -C "$target" add scripts/e2e/fixture-regression/catalog.json
 git -C "$target" commit -qm 'target fixture'
 git -C "$target" update-ref refs/remotes/origin/main HEAD
 

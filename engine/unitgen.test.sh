@@ -24,7 +24,7 @@ grep -Fq "$tmp/unknown.service:3: unknown directive UnknownDirective" <<< "$outp
 python3 "$dir/unitgen.py" check "$dir/systemd/"
 
 # plist: goldens are rendered with a fixed HOME and a fixed UTC+8 zone (POSIX TZ, no tzdata needed).
-render_plists() { HOME=/zf-golden TZ=CST-8 python3 "$dir/unitgen.py" plist --dir "$1"; }
+render_plists() { HOME=/zf-golden MAC_AUTOPILOT_SUPERVISOR_DIR=/zf-golden/supervisor TZ=CST-8 python3 "$dir/unitgen.py" plist --dir "$1"; }
 golden="$dir/unitgen.golden"
 plist_out="$tmp/plist"
 render_plists "$plist_out"
@@ -238,6 +238,9 @@ for name, script in (
         plist = plistlib.load(source)
     assert plist["ProgramArguments"] == [f"{live}/{script}"]
     assert plist["KeepAlive"] is True
+judge = plistlib.loads((directory / "zenoforge.zenoforge-intake-judge.plist").read_bytes())
+assert judge["StartInterval"] == 60 and "KeepAlive" not in judge
+assert judge["ProgramArguments"] == [f"{live}/scheduler.sh", "--intake-judge"]
 PY
 PATH="$tmp/bin:$PATH" LAUNCHCTL_LOG="$tmp/launchctl.log" ZF_TIMERS=launchd \
   python3 "$dir/unitgen.py" install --live "$live" --launchagents-dir "$launchagents_out"
@@ -248,15 +251,16 @@ import sys
 from pathlib import Path
 
 calls = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
-assert len(calls) == 4
-assert all(calls[index].startswith("bootout gui/") for index in (0, 2))
-assert all(calls[index].startswith("bootstrap gui/") for index in (1, 3))
+assert len(calls) == 6
+assert all(calls[index].startswith("bootout gui/") for index in (0, 2, 4))
+assert all(calls[index].startswith("bootstrap gui/") for index in (1, 3, 5))
 assert calls[0].removeprefix("bootout ") == calls[1].removeprefix("bootstrap ")
 assert calls[2].removeprefix("bootout ") == calls[3].removeprefix("bootstrap ")
+assert calls[4].removeprefix("bootout ") == calls[5].removeprefix("bootstrap ")
 PY
 PATH="$tmp/bin:$PATH" LAUNCHCTL_LOG="$tmp/launchctl.log" ZF_TIMERS=launchd \
   python3 "$dir/unitgen.py" load --launchagents-dir "$launchagents_out"
-[[ "$(wc -l < "$tmp/launchctl.log" | tr -d '[:space:]')" == 4 ]] || { echo 'FAIL: unchanged units were loaded again' >&2; exit 1; }
+[[ "$(wc -l < "$tmp/launchctl.log" | tr -d '[:space:]')" == 6 ]] || { echo 'FAIL: unchanged units were loaded again' >&2; exit 1; }
 
 if [[ "$(uname -s)" == Darwin ]]; then
   smoke_dir="$tmp/launchd-smoke"

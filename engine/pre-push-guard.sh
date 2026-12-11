@@ -72,6 +72,22 @@ pre_push_non_code_only() {
   return 0
 }
 
+check_enforced_rule_anchors() {
+  local branch="$1" local_sha="$2" remote_sha="$3" anchor_keys duplicates duplicate
+  git cat-file -e "$local_sha:docs/enforced-rules.md" 2>/dev/null || return 0
+  anchor_keys="$(git show "$local_sha:docs/enforced-rules.md" \
+    | sed -nE 's/^\|.*<a name="(rule-[a-z0-9-]+)"><\/a>.*/\1/p' \
+    | LC_ALL=C sort)" || {
+    printf 'Push refused: could not inspect docs/enforced-rules.md in pushed commit %s.\n' "${local_sha:0:12}" >&2
+    refuse enforced-rule-anchor-scan-failed "$branch" "$local_sha" "$remote_sha" ""
+  }
+  duplicates="$(uniq -d <<<"$anchor_keys")"
+  [[ -n "$duplicates" ]] || return 0
+  duplicate="${duplicates%%$'\n'*}"
+  printf 'Push refused: docs/enforced-rules.md has duplicate rule anchor %s; fix: keep one row per anchor.\n' "$duplicate" >&2
+  refuse duplicate-enforced-rule-anchor "$branch" "$local_sha" "$remote_sha" "" "$duplicate"
+}
+
 pre_push_receipt_check() {
   local branch="$1" local_sha="$2" remote_sha="$3" head_sha receipt receipt_status=0 detail verifier
   head_sha="$(git rev-parse HEAD 2>/dev/null || true)"
@@ -204,6 +220,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
   [[ "$branch" == agent/issue-* || "$branch" == hand/* || "$branch" == hand-* ]] || continue
   [[ "$local_sha" =~ ^0+$ ]] && continue
+  check_enforced_rule_anchors "$branch" "$local_sha" "$remote_sha"
   if [[ "${ZF_TESTS_CI_ONLY:-0}" != 1 && "$origin_repo" != "$engine_origin_repo" ]] \
     && ! pre_push_non_code_only "$local_sha"; then
     pre_push_receipt_check "$branch" "$local_sha" "$remote_sha"
