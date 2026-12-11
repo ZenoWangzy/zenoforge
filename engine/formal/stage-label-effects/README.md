@@ -1,0 +1,72 @@
+# Stage label effects model (#3472)
+
+Property: a ticket's stage labels and local state stay consistent when GitHub writes fail or are retried, when a person edits labels by hand, and when an issue is closed or reopened.
+Harm: an issue with two stage labels or none drops out of its lane; a ticket the pipeline closed is sent back to triage by the reopen sweep.
+The sibling model `engine/formal/github-stage-labels/` checks the transition graph and stale reads; this one adds failed and partial writes, hand edits, closes and reopens. It uses 6 of the 18 stages and one issue, so the 190-edge table is not copied: `gen-allowed.sh` asks the real `issue_transition_allowed` for every (from, to, reason) triple of the model, and `replay.test.sh` fails when `StageLabelEffects.tla` and the real answer differ.
+
+CI runs `bash engine/formal/stage-label-effects/verify.test.sh` (TLC pinned to tla2tools v1.7.4 with a cached, checksummed download, as `unit-lifecycle/verify-model.test.sh` does; it fails in CI when TLC is missing). Locally: `bash engine/formal/stage-label-effects/verify-model.sh` (exit 0 as expected, 1 a result changed, 2 TLC missing; `VERIFY_TRACE=1` prints each counterexample). `replay.test.sh` alone needs no TLC. Read counterexamples with the vendored `statechart` skill. How to use the result: `SKILL.md`.
+
+## TLC install
+
+Same as `engine/formal/dispatch-claim/README.md`: user-local JRE and `tla2tools.jar` under `~/.local/opt/tla` (`TLA_HOME` overrides). Run on 2026-12-11 with TLC 2026.10.30 (v1.8.0 tools) and with the pinned v1.7.4 jar (sha256 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88): same results, same state counts. `verify.test.sh` takes about 2 minutes with `TLA_WORKERS=4` (default; 12 cores).
+
+## Model to code
+
+Line numbers are at the sync commit in `SKILL.md`.
+
+| Model | Real code |
+|---|---|
+| `Transition(to, reason, "ok")` | `issue_transition` (`engine/lib.d/issue-state.sh:669-904`): per-issue lock `:696-698` (`state_lock_take`, `:83-100`), state read `:700`, guard `:734` (`issue_transition_allowed`, `:497-569`), state write `:832-840`, label write `:892-896`. The label write removes every stage label not being added (`:859-868`), so `remote` becomes `{to}`. |
+| `Origin` (adopt the live label) | drift reconcile on refusal, `:741-749`; it needs exactly one live stage label (`issue_transition_live_label_state`, `:483-495`). `AdoptLive` switches it off. |
+| `Transition(..., "fail-none")` | `gh issue edit` fails with no effect; `issue_transition` restores the state snapshot and returns 1 (`:897-901`, `issue_transition_rollback_snapshot` `:660-667`). |
+| `"fail-applied"` | the edit lands but the call reports failure, for example the wrapper's "changed stage but transition could not be recorded" return (`engine/lib.d/transport.sh:441-444`), or a timeout after the request. Local state is rolled back, labels are not. |
+| `"fail-add-only"`, `"fail-remove-only"` (`PartialFailure`) | `gh issue edit` sends the add and the remove as separate mutations (gh v2.98.0 `pkg/cmd/pr/shared/editable_http.go:12-33`, an errgroup); one can fail while the other lands. REST fallback (`guarded-write.sh:226-250`, `issue-state.sh:571-653`) is one PUT: modeled as ok or fail-none. |
+| `Refuse` | `issue_transition: refused` (`issue-state.sh:747-748`): no write, no rollback needed. |
+| `HandEdit` | an actor outside `issue_transition` adds or removes one stage label (the 2026-11-03 arbiter case, comment at `issue-state.sh:471-482`). Bounded to two labels. |
+| `Transition` with a close reason and a terminal target | `issue_transition ... conclude:deployed` / `close-not-planned` with `closed_by_pipeline = true` in the patch (`conclude-run.sh:444-445`, `blocker-recovery.sh:63`). |
+| `CloseIssue`, `CloseFails` | `guarded_write gh issue close` (`conclude-run.sh:450`, `blocker-recovery.sh:65-66`, `run-triage.sh:872`); a failed close returns 1 and the function ends. A person can also close. |
+| `CloseFirst` (fix) | the order already used by `run-triage.sh:872-875` and `conclude-run.sh:529-530`: close, then write `closed_by_pipeline`. |
+| `ReopenSweep` | `sweep_reopened_issues` (`engine/lib.d/sweeps.sh:213-258`, decision `:244-255`): an open issue with `closed_by_pipeline` goes to needs-triage with reason `reopened-by-human` and the flag is deleted. |
+| `HumanReopen` | a person reopens a closed issue. |
+| terminal exit reopens first (`CallerReopens`) | `main_red_reopen_ticket` reopens, then requeues (`main-red.sh:727-740`); the sweep acts only on OPEN issues (`sweeps.sh:248-252`). |
+| `ReconcileClosed` | `issue_reconcile_closed_state` (`issue-state.sh:910-950`; callers `sweeps.sh:136`, `closed-ready-sweep.sh:19`, `holds.sh:493`). |
+| `ClearFlagOnReopen` (fix) | not implemented; `state_requeue` (`issue-state.sh:995-1015`) has no `del(.closed_by_pipeline)`. |
+
+## Invariants and configs
+
+| Invariant | Statement |
+|---|---|
+| `CleanMeansCacheEqualsLabel` | after a successful write, and until a failed write or a hand edit, the labels are exactly the cached stage |
+| `HandEditAdopted` | a refused transition is never refused while exactly one live label would allow it |
+| `ClosedKeepsTerminalRecord` | a closed issue holds a terminal stage, unless it was closed while live and not yet reconciled |
+| `NoDualAfterRefusal` | a refused pipeline attempt leaves at most one stage label |
+| `NoFalseRetriage` | the reopen sweep never fires on an issue no person reopened |
+
+| Config | World | TLC | Real code |
+|---|---|---|---|
+| `effects` | code today; checks the first three invariants | passes (34,764 distinct states) | all `replay.test.sh` lines |
+| `break-write-adds-only` | the label write only adds, never removes | `CleanMeansCacheEqualsLabel` violated (2 labels after an ok write) | `write-replaces-labels`: removes the old stage label and keeps `bug` |
+| `break-no-adopt` | drift reconcile removed | `HandEditAdopted` violated | `hand-edit-single-label`: adopted |
+| `break-terminal-exit-closed` | terminal exit without a reopen | `ClosedKeepsTerminalRecord` violated | `write-order: main-red=reopen-first` |
+| `finding-dual-label-refusal` | code today | `NoDualAfterRefusal` violated | F1 #3496: `hand-edit-two-labels` |
+| `finding-close-state-first` | code today, flag cleared on reopen | `NoFalseRetriage` violated | F2 #3497: `sweep-after-failed-close` |
+| `finding-requeue-keeps-flag` | code today, close first | `NoFalseRetriage` violated | F3 #3498: `sweep-after-main-red-reopen` |
+| `fixed` | refusal rewrites labels to the cached stage, close first, reopen clears the flag; all five invariants | passes (6,732 distinct states) | not implemented |
+
+Each invariant fails on a broken or finding config; the finding configs pair with `fixed`.
+
+## Findings (open, product code untouched)
+
+- F1 #3496: a refused transition leaves two stage labels. With two live labels the drift reconcile never fires (`issue-state.sh:493`), so `hand-edit-two-labels` stays refused with both labels. A failed edit can create the second label (`failed-write-add-only`: labels `needs-triage,ready-for-agent`, cache `needs-triage`); the next allowed transition heals it (`retry-after-add-only`).
+- F2 #3497: `blocker_close_not_planned` writes `wontfix` and `closed_by_pipeline` before `gh issue close`. A failed close leaves the issue OPEN and `sweep-after-failed-close` sends it to needs-triage. `conclude_run` (`conclude-run.sh:444-450`) has the same order; not replayed.
+- F3 #3498: `main_red_reopen_ticket` requeues without clearing `closed_by_pipeline`; `sweep-after-main-red-reopen` sends the ready-for-agent ticket to needs-triage.
+
+When product code changes, set the matching config to PASS in `verify-model.sh` and `verify.test.sh`, update the expected block in `replay.test.sh`, and update this table in the same change.
+
+## Scope
+
+Verified: one issue, six stages (needs-triage, ready-for-agent, needs-advisor, awaiting-release, concluded, wontfix), six reasons (`pipeline-advance`, `merged-pr`, `conclude:deployed`, `close-not-planned`, `main-red-revert`, plus the sweep's `reopened-by-human` and the reconcile's `close-reconcile:completed`), at most two stage labels from hand edits (partial failures can add a third), every interleaving of the actions above. A pass covers that bound.
+
+Assumptions: the per-issue lock serializes `issue_transition` calls (two concurrent writers are in `github-stage-labels`); gh's add and remove are separate mutations (read from the v2.98.0 source, not run against GitHub); terminal exits are preceded by a reopen (checked for `main-red.sh` only; `conclusion-requeue` in `blockers.sh` was not traced); the sweep cannot interleave inside the closing function, only after it returns (so F2 needs a failed close). The replay replaces only the `gh` binary (a stateful fake), `ensure_state_labels` and `roadmap_ensure_issue_parent`, which exist only to call GitHub.
+
+Not modeled: the `on-hold` overlay and hold guard, `in-progress` and `evidence-gate`, `tracker` parents, the `ready-for-human` clear path, non-stage labels, comments, dry-run mode, bounded `gh` retries (a retry is another `Transition`), the state file's content beyond `.state` and `.closed_by_pipeline`, other stages' reason guards.
