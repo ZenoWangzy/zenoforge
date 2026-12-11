@@ -65,6 +65,18 @@ acquire_scheduler_lock() { # no wait: a live queued waiter goes first, so this f
   scheduler_lock_try
 }
 scheduler_lock_try() {
+  local old="" g rc=0
+  if [[ -d "$SCHED_LOCK" ]]; then
+    { IFS= read -r old < "$SCHED_LOCK/pid"; } 2>/dev/null || :
+    if [[ "$old" =~ ^[0-9]+$ ]] && kill -0 "$old" 2>/dev/null && ! scheduler_lock_pid_reused "$old"; then return 1; fi
+  fi
+  { exec {g}>> "$SCHED_LOCK.guard"; } 2>/dev/null || return 1
+  flock -n "$g" || { exec {g}>&-; return 1; }
+  scheduler_lock_take || rc=$?
+  exec {g}>&-
+  return "$rc"
+}
+scheduler_lock_take() {
   local old="" start age owner="$BASHPID" holder_phase="${SCHED_LOCK_HOLDER_PHASE:-unknown}"
   if [[ -d "$SCHED_LOCK" ]] || ! mkdir "$SCHED_LOCK" 2>/dev/null; then # an existing dir is a busy lock: skip the mkdir fork
     { IFS= read -r old < "$SCHED_LOCK/pid"; } 2>/dev/null || :
