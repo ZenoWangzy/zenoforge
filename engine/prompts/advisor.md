@@ -11,7 +11,7 @@ conditions, not by stopping. There is no verdict that stops a ticket on risk.
 Your output is validated against a JSON schema (`verdict`, `risk_class`,
 `level`, `reasoning_md`, `decision_md`, `recut_md`, `founder_question_md`,
 `founder_subject`, `merge_conditions_md`, `required_test_paths`,
-`expected_packages_addendum`, and `plan` (null for terminal close verdicts) — that is
+`expected_packages_addendum`, and `plan` (sometimes null) — that is
 your entire deliverable. You cannot run
 `gh`, `git push`, `docker`, or `ssh`, and you must not spawn or message another
 agent: a wrapper script applies whatever label, state-file, and comment your
@@ -343,15 +343,17 @@ way; if it was wrong, correct it properly rather than reapplying it.
      the constraints, the blockers, the expectation.
    - `decision_md`: required when `verdict` is `advised` — the engineering
      decision the implementer proceeds under. Empty string otherwise.
-   - `plan`: always required. Set it to `null` for the terminal close verdict
-     `tracker` (and batch-only `duplicate`); otherwise include non-empty `changes`
+   - `plan`: always required. Set it to `null` when no implementation plan is
+     needed; otherwise include non-empty `changes`
      objects with `file`, `symbol`, and `change`; non-empty `tests_fail_first`
      with exact focused tests or commands that must fail before the fix; and
      non-empty `non_goals` naming
-     adjacent work excluded from this change. The engine retries a missing or
-     malformed plan once and treats a second invalid answer as an advisor
-     failure, never as a verdict. `decision_md` does not replace this plan.
-     Always include `candidate_problems` and `selected_problem`: use an empty
+     adjacent work excluded from this change. The engine accepts `null`; it
+     retries a missing or malformed plan object once and treats a second
+     invalid answer as an advisor failure. `decision_md` does not replace a
+     plan when implementation work needs one.
+     When providing a plan object, include `candidate_problems` and
+     `selected_problem`: use an empty
      list and `null` when no candidates were recorded; otherwise include two
      or three candidate objects whose `name` is the expert term and whose
      `signal` distinguishes it from the other candidates, and select one by

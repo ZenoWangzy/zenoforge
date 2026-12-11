@@ -60,11 +60,12 @@ test('main pushes select from the last verified head and run all shards when sel
   assert.match(script, /\[0,1,2,3,4,5,6,7\]/);
 });
 
-test('main push concurrency keeps one pending ref run while exact-SHA dispatches stay separate', () => {
+test('main push runs use exact-SHA groups so a newer push cannot replace a pending run', () => {
   const concurrency = workflow.match(/\nconcurrency:\n([\s\S]*?)(?=\njobs:)/)?.[1];
-  assert.match(concurrency, /github\.event_name == 'push' && github\.ref/);
-  assert.match(concurrency, /github\.event_name == 'workflow_dispatch' && github\.sha/);
+  assert.match(concurrency, /github\.event_name }}-\$\{\{ github\.event\.pull_request\.number \|\| github\.sha/);
+  assert.doesNotMatch(concurrency, /github\.ref/);
   assert.match(concurrency, /github\.event\.pull_request\.number/);
+  assert.match(concurrency, /github\.sha/);
   assert.match(concurrency, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
   assert.match(workflow, /permissions:\n      actions: read/);
 });

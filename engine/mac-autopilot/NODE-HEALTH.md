@@ -61,7 +61,7 @@ measured distribution on 2026-10-20 (`24h` = window ending 15:55Z).
 | review loop | repairs followed by an incremental rereview % (`loop.incremental_rereview_pct`) | Fagan follow-up: the moderator verifies the rework, not a new inspection [6] | ≥ 60 | ≤ 30 | — |
 | workers | no-output events in window (`workers.deaths`) | — | ≤ 2 | ≥ 8 | — |
 | tokens | worker tokens per day, rolling 24 h by worker start (`tokens.worker_per_day`) | `daily_token_budget` (10M) | ≤ 10M | > 10M | — |
-| CI + merge | approve → merged/landed min p50, waiting units count their age (`ci.approve_to_ship_p50`) | ten-minute build [3]; elite lead time < 1 day [4] | ≤ 60 | ≥ 180 | — |
+| CI + merge | approve → merged/landed min p50, waiting units count their age, including PRs whose queued or active Actions run has not reported check-runs (`ci.approve_to_ship_p50`); 180 min is the unhealthy limit for this wait | ten-minute build [3]; elite lead time < 1 day [4] | ≤ 60 | ≥ 180 | — |
 | CI + merge | last required check completed → merged, max min over merged PRs in 24 h, both lanes; factory and session-owned split in details (`merge.green_to_merge_max_min`; GitHub check-runs read by `merge_wait.py`'s own 24 h query, `required-pr-checks.json` names, `mergedAt`; a failed or truncated read is NO-DATA; a PR without check data is counted in details, not as zero) | factory lane max 13.9 min since 2026-11-05 10:00Z (pr-wait report, 78 PRs); founder ruling 2026-11-07: a PR wait is held to minutes, and hours are a root-cause item (bounds from the pr-wait report, not a new estimate) | ≤ 15 | ≥ 60 | 31.1 min, WARN, session-owned PR (2026-11-07 15:50Z; `gh pr view` + REST check-runs agree); factory max 13.9 |
 | CI + merge | approved units that then saw CI red % (`ci.red_after_approve_pct`) | elite change failure ≈ 5 % [4] | ≤ 15 | ≥ 30 | — |
 | CI + merge | local prechecks skipped because affected packages could not be selected (`ci.precheck_setup_failures`) | 0; this setup failure can make CI the first test run | 0 | ≥ 1 | — |
@@ -301,18 +301,21 @@ re-measure on the first 7 live days, and change them only with that measurement 
 first `register_new_issues` phase of the full tick: 43 s median, 104 s p90 over 95 ticks (38 rows, always a full lap), and a row waited
 a tick gap for its next walk (636 s median, 1151 s p90), measured 2026-11-08 07:34Z to 2026-11-09 07:34Z.
 
-The intake priority judge is a station too (`scheduler.sh --intake-judge`, `scheduler.d/intake-judge-station.sh`): `loop.sh` starts
+The intake priority judge is a station (`scheduler.sh --intake-judge`, `scheduler.d/intake-judge-station.sh`): `loop.sh` starts
 a detached pass every 60 s (`AUTOPI_INTAKE_JUDGE_SECONDS`, minimum 30; killed after `AUTOPI_INTAKE_JUDGE_KILL_SECONDS`, default
-1200 s). It queries the same configured intake labels as intake and keeps a station-local 10-minute snapshot in
+1200 s), while `zenoforge-intake-judge.timer` runs the same entrypoint independently every 60 s. Its service sets
+`AUTOPI_INTAKE_JUDGE_DURING_PAUSE=true`, so the label-only pass continues while PAUSE suppresses dispatch. It queries the same
+configured intake labels as intake and keeps a station-local 10-minute snapshot in
 `.intake-judge-candidates.json`; each issue is removed after its judge call, and a short-lived completion record keeps a concurrent
 refresh or tick judge from reintroducing it. The next pass advances without rescanning GitHub.
 It then filters OPEN issues without
 `needs-triage` or a `priority:*` label and the existing six-hour skip cooldown. It judges oldest issue numbers first, at most
 `ZF_INTAKE_JUDGE_PER_PASS` per pass (default 25) with `ZF_INTAKE_JUDGE_PARALLEL` workers (default 4). Each issue has an atomic claim;
 claims older than the station kill timeout are reclaimed. The tick skips its in-intake judge while `.intake-judge-epoch` is fresh
-(`AUTOPI_INTAKE_JUDGE_FRESH_SECONDS`, default 1800 s) and retains that path when the station is stale. The station observes PAUSE
-and the state schema gate. Parallel skip stamps take `intake-skip-noted.tsv.lock` while rewriting the six-hour cooldown file. Each
-acquired pass logs one `intake-judge done secs= judged= applied= fallback= deferred= rc=` line; the operating standard is a 60 s
+(`AUTOPI_INTAKE_JUDGE_FRESH_SECONDS`, default 1800 s) and retains that path when the station is stale. A normal pass observes PAUSE
+and the state schema gate; the dedicated service bypasses only PAUSE for this label-only entrypoint, while keeping the schema gate.
+Parallel skip stamps take `intake-skip-noted.tsv.lock` while rewriting the six-hour cooldown file. Each acquired pass logs one
+`intake-judge done secs= judged= applied= fallback= deferred= rc=` line; the operating standard is a 60 s
 start cadence, a 1800 s freshness window, and the 25-issue/four-worker pass bound.
 
 The dependency release is a station too (`scheduler.d/release-deps-station.sh`, `scheduler.sh --release-deps`): `loop.sh` starts a

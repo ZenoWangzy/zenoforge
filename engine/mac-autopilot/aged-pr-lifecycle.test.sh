@@ -114,7 +114,7 @@ A="$MAC_AUTOPILOT_RUNTIME_DIR"
 # The stub must load after the scheduler: core.sh's own gh() wrapper (call counting
 # around `command gh`) would otherwise shadow it and every census would hit real gh.
 gh() {
-  local n c num t b url arg held_label
+  local n c num t b url arg held_label now
   if [[ "${SCHED_LOCK_HELD:-false}" == true ]]; then gh_under_lock_record "$@" || return $?; fi
   if [[ "${AGED_LOCK_PROBE:-0}" == 1 ]]; then aged_lock_probe "gh: $1 $2"; fi
   case "$1 $2" in
@@ -175,15 +175,18 @@ gh() {
         jq -c --argjson n "$3" 'map(select(.number == $n)) | first' "$DB/issues.json"
       fi ;;
     'api --paginate')
+      if [[ "${AGED_PR_LIST_PROBE:-0}" == 1 ]]; then printf 'issue-list\t%s\n' "$*" >> "$ACTIONS"; fi
+      [[ ! -e "$DB/issue-list-unreadable" ]] || return 1
       cat "$DB/issues.json" ;;
     'issue create')
       num="$(( $(cat "$NEXT") + 1 ))"; echo "$num" > "$NEXT"
+      now="$(date -u +%FT%TZ)"
       t=""; b=""; auto_label=""; held_label=false
       [[ "$3" == --title ]] && t="$4"; [[ "$5" == --body ]] && b="$6"
       for arg in "$@"; do [[ "$arg" != auto-filed ]] || auto_label=auto-filed; [[ "$arg" != on-hold ]] || held_label=true; done
       if [[ "$held_label" == true ]] && ! grep -qx on-hold "$DB/labels"; then return 1; fi
       printf 'issue-create\t%s\t%s\t%s\t%s\n' "$num" "$t" "${b//$'\n'/ }" "$auto_label" >> "$ACTIONS"
-      jq --argjson n "$num" --arg title "$t" --arg body "$b" --arg labels "$*" --argjson held "$held_label" '. + [{number:$n,title:$title,body:$body,state:"OPEN",url:("https://github.com/example-maintainer/example-repo/issues/" + ($n|tostring)),labels:((if ($labels | contains("ready-for-agent")) then [{name:"ready-for-agent"}] else [] end) + (if $held then [{name:"on-hold"}] else [] end) + (if ($labels | contains("priority:high")) then [{name:"priority:high"}] else [] end))}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+      jq --argjson n "$num" --arg title "$t" --arg body "$b" --arg labels "$*" --argjson held "$held_label" --arg now "$now" '. + [{number:$n,title:$title,body:$body,state:"OPEN",created_at:$now,updated_at:$now,url:("https://github.com/example-maintainer/example-repo/issues/" + ($n|tostring)),labels:((if ($labels | contains("ready-for-agent")) then [{name:"ready-for-agent"}] else [] end) + (if $held then [{name:"on-hold"}] else [] end) + (if ($labels | contains("priority:high")) then [{name:"priority:high"}] else [] end))}]' "$DB/issues.json" > "$DB/issues.json.tmp"
       mv "$DB/issues.json.tmp" "$DB/issues.json"
       if [[ -e "$DB/lose-issue-create-response" ]]; then
         command unlink "$DB/lose-issue-create-response"
@@ -397,15 +400,15 @@ dispatch_start() { printf 'started\n' >> "$fixture/dispatch-started"; }
 git -C "$root" checkout -q -b agent/issue-905 "$head_901"
 git -C "$root" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m ahead
 git -C "$root" checkout -q main
-jq --argjson add "[$(mk_pr 212 agent/issue-905 "$head_901" 10 main "reserved close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+jq --argjson add "[$(mk_pr 214 agent/issue-905 "$head_901" 10 main "reserved close" "")]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
 mv "$DB/prs.json.tmp" "$DB/prs.json"
-jq '.units += [{id:"pr-212",stage:"review-pending",pr:212,issue:905,branch:"agent/issue-905"}]' "$UNITS" > "$UNITS.tmp"
+jq '.units += [{id:"pr-214",stage:"review-pending",pr:214,issue:905,branch:"agent/issue-905"}]' "$UNITS" > "$UNITS.tmp"
 mv "$UNITS.tmp" "$UNITS"
 tick_prs_changed
 command unlink "$A/aged-pr-check.epoch"
-RACE_PR=212 run_aged
-grep -Fqx $'refill-held\t212' "$ACTIONS" || fail 'refill started a PR while its close was in flight'
-grep -Fqx $'ci-held\t212' "$ACTIONS" || fail 'CI updated a PR while its close was in flight'
+RACE_PR=214 run_aged
+grep -Fqx $'refill-held\t214' "$ACTIONS" || fail 'refill started a PR while its close was in flight'
+grep -Fqx $'ci-held\t214' "$ACTIONS" || fail 'CI updated a PR while its close was in flight'
 ! grep -q '^refill-pushed' "$ACTIONS" || fail 'refill pushed to a PR while its close was in flight'
 ! grep -q '^ci-update' "$ACTIONS" || fail 'CI sent an update for a reserved PR'
 [[ ! -e "$fixture/dispatch-started" ]] || fail 'reserved PR reached worker launch'
@@ -534,6 +537,46 @@ jq --argjson n "$released_closed" 'map(if .number == $n then .state="CLOSED" els
 mv "$DB/issues.json.tmp" "$DB/issues.json"
 run_aged
 [[ ! -e "$A/.aged-pr-reservations/pr-120.json" ]] || fail 'recovery retained a reservation after the replacement closed'
+
+aged_pr_batch_record() {
+  jq -cn --argjson pr "$1" --arg since "$2" --arg title "$3" --arg head "$head_903" \
+    '{pr:$pr,issue:0,branch:"agent/issue-903",head:$head,created:"2026-01-01T00:00:00Z",age:999,behind:999,action:"reopen",class:"仍需要",reason:"intent",title:$title,body:"batch intent",since:$since,replacement:null,pr_closed:false,issue_closed:false,unit_closed:false}'
+}
+jq --argjson add "[$(mk_pr 210 agent/issue-903 "$head_903" 10 main "batch retry" "") ]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+mv "$DB/prs.json.tmp" "$DB/prs.json"
+mkdir -p "$A/.aged-pr-reservations"
+aged_pr_batch_record 210 2026-01-01T00:00:00Z 'batch retry' > "$A/.aged-pr-reservations/pr-210.json"
+aged_pr_batch_record 210 2026-01-03T00:00:00Z 'batch retry' > "$A/.aged-pr-reservations/pr-211.json"
+batch_lists_before="$(grep -c '^issue-list' "$ACTIONS" || true)"
+batch_creates_before="$(grep -c $'^issue-create\t' "$ACTIONS" || true)"
+AGED_PR_LIST_PROBE=1 aged_pr_recover
+batch_lists_after="$(grep -c '^issue-list' "$ACTIONS" || true)"
+batch_creates_after="$(grep -c $'^issue-create\t' "$ACTIONS" || true)"
+[[ "$((batch_lists_after - batch_lists_before))" == 1 ]] || fail 'reopen recovery batch should share one issue-list read'
+[[ "$((batch_creates_after - batch_creates_before))" == 1 ]] || fail 'a repeated reservation should reuse the replacement created earlier in the batch'
+grep -q 'since=2026-01-01T00:00:00Z' <(grep '^issue-list' "$ACTIONS" | tail -n 1) || fail 'batch issue-list read should start at the oldest reservation'
+batch_replacement="$(jq -r '[.[] | select(.title == "重做（旧 PR #210）：batch retry" and .state == "OPEN")][0].number // empty' "$DB/issues.json")"
+[[ "$batch_replacement" =~ ^[0-9]+$ ]] || fail 'batch recovery did not retain its replacement issue'
+[[ ! -e "$A/.aged-pr-reservations/pr-210.json" && ! -e "$A/.aged-pr-reservations/pr-211.json" ]] || fail 'successful repeated reservations were not retired'
+
+jq --argjson add "[$(mk_pr 212 agent/issue-903 "$head_903" 10 main "unreadable issue list" "") ]" '. + $add' "$DB/prs.json" > "$DB/prs.json.tmp"
+mv "$DB/prs.json.tmp" "$DB/prs.json"
+unreadable_title='重做（旧 PR #212）：unreadable issue list'
+jq --arg title "$unreadable_title" '. + [{number:9876,state:"OPEN",title:$title,body:"prior replacement",labels:[]}]' "$DB/issues.json" > "$DB/issues.json.tmp"
+mv "$DB/issues.json.tmp" "$DB/issues.json"
+aged_pr_batch_record 212 2026-01-05T00:00:00Z 'unreadable issue list' > "$A/.aged-pr-reservations/pr-212.json"
+batch_lists_before="$(grep -c '^issue-list' "$ACTIONS" || true)"
+batch_creates_before="$(grep -c $'^issue-create\t' "$ACTIONS" || true)"
+: > "$DB/issue-list-unreadable"
+AGED_PR_LIST_PROBE=1 aged_pr_recover
+command unlink "$DB/issue-list-unreadable"
+batch_lists_after="$(grep -c '^issue-list' "$ACTIONS" || true)"
+batch_creates_after="$(grep -c $'^issue-create\t' "$ACTIONS" || true)"
+[[ "$((batch_lists_after - batch_lists_before))" == 1 ]] || fail 'unreadable recovery batch should make only one issue-list read'
+[[ "$batch_creates_after" == "$batch_creates_before" ]] || fail 'unreadable issue list must not create a duplicate replacement'
+[[ -e "$A/.aged-pr-reservations/pr-212.json" ]] || fail 'unreadable issue list must leave its reservation for retry'
+[[ "$(jq -r '.[] | select(.number == 212) | .state' "$DB/prs.json")" == OPEN ]] || fail 'unreadable issue list must leave the original PR open'
+[[ "$(jq --arg title "$unreadable_title" '[.[] | select(.title == $title and .state == "OPEN")] | length' "$DB/issues.json")" == 1 ]] || fail 'unreadable issue list must not duplicate the prior replacement'
 
 (
   source "$repo_root/engine/coord.sh"

@@ -22,6 +22,7 @@ RUNTIME_FILES = (
     "bin/luna",
     "bin/luna-capacity.sh",
     "bin/zc", "bin/agent-sandbox-run",
+    "bin/worker-pid-namespace", "bin/worker-pid-namespace-init.py",
     "bin/worker_remote_login.py",
     "config.sh",
     "lib.d/codex-mcp.sh",
@@ -516,7 +517,7 @@ def remote_run(staging):
     scratch = Path(gitdir_text) / "zf-worker-scratch"
     out = scratch / "luna" / job["key"]
     out.mkdir(parents=True, exist_ok=True)
-    for name in ("events.jsonl", "last.md", "rc", "codex.pid", "stderr.log", "remote.scope"):
+    for name in ("events.jsonl", "last.md", "rc", "codex.pid", "stderr.log", "remote.scope", "gate-wait", "test-gate-heartbeat"):
         try:
             (out / name).unlink()
         except FileNotFoundError:
@@ -545,6 +546,7 @@ def remote_run(staging):
         "CODEX_MODEL": job["model"],
         "CODEX_EFFORT": job["effort"],
         "WORKER_OUTPUT_CAP_KB": job["output_cap_kb"],
+        "ZF_WORKER_GATE_HEARTBEAT_FILE": str(out / "test-gate-heartbeat"),
     })
     if job["search"]:
         env["CODEX_SEARCH"] = "1"
@@ -598,6 +600,14 @@ def remote_sync(output, events_offset, stderr_offset):
             path = output / name
             if path.is_file():
                 archive.add(path, arcname=name, recursive=False)
+        heartbeat = output / "test-gate-heartbeat"
+        add_bytes(archive, "test-gate-heartbeat.state", b"present" if heartbeat.is_file() else b"absent")
+        if heartbeat.is_file():
+            archive.add(heartbeat, arcname="test-gate-heartbeat", recursive=False)
+        gate_wait = output / "gate-wait"
+        add_bytes(archive, "gate-wait.state", b"present" if gate_wait.is_file() else b"absent")
+        if gate_wait.is_file():
+            archive.add(gate_wait, arcname="gate-wait", recursive=False)
     return 0
 
 
@@ -645,6 +655,24 @@ def sync_remote(host, sync_script, remote_out, local_out, offsets):
                         stream.write(data)
                 elif member.name in {"last.md", "rc", "codex.pid", "remote.scope"}:
                     atomic_write(local_out / member.name, data)
+                elif member.name == "test-gate-heartbeat.state":
+                    heartbeat = local_out / "test-gate-heartbeat"
+                    if data == b"absent":
+                        heartbeat.unlink(missing_ok=True)
+                    elif data != b"present":
+                        raise ValueError("test gate heartbeat state is invalid")
+                elif member.name == "test-gate-heartbeat":
+                    heartbeat = local_out / member.name
+                    atomic_write(heartbeat, data)
+                    os.utime(heartbeat, (member.mtime, member.mtime))
+                elif member.name == "gate-wait.state":
+                    gate_wait = local_out / "gate-wait"
+                    if data == b"absent":
+                        gate_wait.unlink(missing_ok=True)
+                    elif data != b"present":
+                        raise ValueError("capacity gate wait state is invalid")
+                elif member.name == "gate-wait":
+                    atomic_write(local_out / member.name, data)
     except (OSError, tarfile.TarError, ValueError) as error:
         print(f"worker-remote: sync data invalid on {host} ({type(error).__name__})", file=sys.stderr)
         return offsets
@@ -689,7 +717,7 @@ def command_run(host, key, cwd, prompt, schema, backend="luna"):
     local_out = Path(os.environ.get("ZC_OUT_ROOT") or scratch_root / "luna") / key
     local_out.mkdir(parents=True, exist_ok=True)
     for name in ("events.jsonl", "last.md", "rc", "codex.pid", "stderr.log",
-                 "remote-refused", "remote.host", "remote.scope"):
+                 "remote-refused", "remote.host", "remote.scope", "gate-wait", "test-gate-heartbeat"):
         try:
             (local_out / name).unlink()
         except FileNotFoundError:

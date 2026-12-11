@@ -216,7 +216,6 @@ printf '%s\n' '[]' >"$FAKE_ISSUES_FILE"
 run_sweep >/dev/null
 assert_eq "empty tick emits no notice" 0 "$(wc -l <"$AGENT_HOME/supervisor-inbox")"
 
-# The hot-fix mechanism closed on 2026-10-04: a marked needs-triage ticket stays in the pipeline.
 cat >"$FAKE_ISSUES_FILE" <<'JSON'
 [{"number":7119,"state":"OPEN","labels":[{"name":"bug"},{"name":"needs-triage"}],"title":"[hotfix] intake fixture"}]
 JSON
@@ -408,9 +407,6 @@ assert_eq "new founder-authored issue inside the window is judged once" 1 "$(gre
 run_sweep >/dev/null
 assert_eq "an already judged founder-authored issue is not re-read" 0 "$(grep -c 'issue view 7121 ' "$FAKE_GH_LOG" || true)"
 
-# 2026-09-28: the same re-read ran in triage, measure and implement through
-# label_maintainer_test_candidates, for every maintainer-account issue the pipeline
-# had already commented on. A negative judgment is recorded and not repeated.
 mkdir -p "$TEST_HOME/bot-comment-gh"
 cat > "$TEST_HOME/bot-comment-gh/gh" <<'GHEOF'
 #!/usr/bin/env bash

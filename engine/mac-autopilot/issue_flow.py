@@ -29,6 +29,12 @@ METRICS = (
 SEGMENTS = tuple((key, label) for key, label, _ in METRICS[:4])
 
 
+def _configured_repo(repo=None):
+    if repo is not None:
+        return repo
+    return os.environ.get("ZF_FACTORY_REPO") or os.environ.get("ZF_REPO") or ZENOFORGE_REPO
+
+
 def parse_time(value):
     if isinstance(value, datetime):
         parsed = value
@@ -607,12 +613,12 @@ def _load_report_document(home, repo, now=None, units=None):
     return document
 
 
-def load_report(home, repo=ZENOFORGE_REPO, now=None, units=None):
-    return _load_report_document(home, repo, now, units)["report"]
+def load_report(home, repo=None, now=None, units=None):
+    return _load_report_document(home, _configured_repo(repo), now, units)["report"]
 
 
-def load_dashboard_view(home, repo=ZENOFORGE_REPO, now=None, units=None):
-    document = _load_report_document(home, repo, now, units)
+def load_dashboard_view(home, repo=None, now=None, units=None):
+    document = _load_report_document(home, _configured_repo(repo), now, units)
     return dashboard_view(document["report"], document["html"])
 
 
@@ -777,11 +783,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", default=os.environ.get("AGENT_HOME") or os.environ.get("ZF_HOME")
                         or os.path.expanduser("~/.zenoforge"))
-    parser.add_argument("--repo", default=ZENOFORGE_REPO)
+    parser.add_argument("--repo")
     parser.add_argument("--now", type=float)
     args = parser.parse_args()
     now = datetime.fromtimestamp(args.now, timezone.utc) if args.now else datetime.now(timezone.utc)
-    document = _load_report_document(args.home, args.repo, now)
+    document = _load_report_document(args.home, _configured_repo(args.repo), now)
     view = daily_view(document["report"], document["html"])
     print(json.dumps({"report": view["report"], "summary": view["summary"], "html": view["html"]},
                      ensure_ascii=False, separators=(",", ":")))

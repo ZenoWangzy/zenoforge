@@ -34,7 +34,9 @@ export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EM
 command git init -q -b main "$repo"
 command git -C "$repo" config user.name "$GIT_AUTHOR_NAME"
 command git -C "$repo" config user.email "$GIT_AUTHOR_EMAIL"
-mkdir -p "$repo/scripts" "$repo/engine/prompts"
+mkdir -p "$repo/scripts" "$repo/engine/prompts" "$repo/tools"
+cp "$repo_root/tools/source-comments.mjs" "$repo/tools/"
+cp "$repo_root/engine/source-comments.mjs" "$repo/engine/"
 printf 'budget-fixture.md\t4\n' > "$repo/engine/prompts/byte-budgets.tsv"
 printf 'okay' > "$repo/engine/prompts/budget-fixture.md"
 cat > "$repo/scripts/branch-delivery-preflight.mjs" <<'JS'
@@ -47,15 +49,17 @@ export function before() { return 1; }
 export function after() { return 2; }
 console.log(`Preflight stage started: ticket=${process.env.ZF_LAND_QUEUE_TICKET} stage=fixture`);
 const flow = process.env.FIXTURE_PREFLIGHT_FLOW ?? 'development-system-direct-main';
-console.log(`Push preflight passed: fixture (${flow}).`);
+const lane = process.env.FIXTURE_PREFLIGHT_LANE ?? (flow.endsWith('-direct-main') ? 'direct-main' : 'pr');
+console.log(`Push preflight passed: fixture (${flow}). lane=${lane}`);
 JS
-command git -C "$repo" add scripts/branch-delivery-preflight.mjs engine/prompts
+command git -C "$repo" add scripts/branch-delivery-preflight.mjs engine/prompts engine/source-comments.mjs tools/source-comments.mjs
 command git -C "$repo" commit -qm 'fixture base'
 mkdir -p "$repo/docs" "$repo/packages/example/tests" "$repo/.zenoforge/mac-autopilot" "$repo/.agents" \
   "$repo/lessons/full" "$repo/lessons/pending"
 printf 'Original recommendations\n' > "$repo/docs/operating-recommendations.md"
 printf '{"value":"original"}\n' > "$repo/docs/config.template.json"
 printf "readFileSync('docs/operating-recommendations.md');\n" > "$repo/packages/example/recommendations.test.mjs"
+printf '// docs/operating-recommendations.md\n' > "$repo/packages/example/comment-only.test.mjs"
 printf "readFileSync('operating-recommendations.md');\n" > "$repo/packages/example/tests/contracts.mjs"
 printf "readFileSync('scripts/agent/mac-autopilot/config.template.json');\n" > "$repo/packages/example/tests/other-config.mjs"
 printf '{"engine":"base"}\n' > "$repo/.zenoforge/build.json"
@@ -117,6 +121,7 @@ run_lander() {
     cd "$repo"
     env "${ticket_env[@]}" \
       PATH="$fixture/bin:$PATH" \
+      NODE_PATH="$repo_root/node_modules${NODE_PATH:+:$NODE_PATH}" \
       FIXTURE_REPO="$repo" FIXTURE_REMOTE="$remote" FIXTURE_REAL_NODE="$real_node" \
       AGENT_HOME="$fixture/agent" ZF_AGENT_NAME=direct-main ZF_AGENT_ISSUES='' \
       ZF_ENGINE_DIR="$runtime/engine" ZF_EXECUTION_MODULE_DIR="$runtime/engine" \
@@ -131,6 +136,7 @@ run_skip_ci_policy() {
     cd "$repo"
     land_script_dir="$runtime/engine"
     export ZF_PACK_REL=engine
+    export NODE_PATH="$repo_root/node_modules${NODE_PATH:+:$NODE_PATH}"
     source "$runtime/engine/land-direct-main-policy.sh"
     refuse_skip_ci_test_references "$main..HEAD"
   )
@@ -208,6 +214,18 @@ if grep -Fq 'packages/example/tests/contracts.mjs' "$fixture/referenced-doc.log"
 fi
 grep -Fq 'land without [skip ci] (PR or CI-running commit) instead' "$fixture/referenced-doc.log" \
   || { cat "$fixture/referenced-doc.log" >&2; fail 'referenced-doc refusal omitted the corrective action'; }
+
+command git -C "$repo" checkout -q -B agent/issue-8812-comment-only "$main"
+command git -C "$repo" rm -q packages/example/recommendations.test.mjs
+printf 'Updated recommendations with an inline sample\n' > "$repo/docs/operating-recommendations.md"
+command git -C "$repo" add docs/operating-recommendations.md
+command git -C "$repo" commit -qm '[skip ci] docs: update comment-only recommendations'
+if ! run_lander > "$fixture/comment-only-doc.log" 2>&1; then
+  cat "$fixture/comment-only-doc.log" >&2
+  fail 'land-direct-main refused a [skip ci] doc change named only in a test comment'
+fi
+grep -Fq 'preflight-only passed' "$fixture/comment-only-doc.log" \
+  || { cat "$fixture/comment-only-doc.log" >&2; fail 'comment-only doc reference did not pass preflight'; }
 
 command git -C "$repo" checkout -q -B agent/issue-2017-model "$main"
 jq '.switches["roadmap-order"] |= not' "$repo/.zenoforge/model-policy.default.json" > "$fixture/model-policy-updated.json"
@@ -595,5 +613,60 @@ grep -Fq 'land-direct-main: pushed agent/issue-3094-doc-skip-ci to main' \
   || { cat "$fixture/documentation-direct-main-skip-ci.log" >&2; fail 'documentation-direct-main did not push to the bare remote'; }
 [[ "$(command git --git-dir="$remote" show main:docs/agents/founder-product-principles.md)" == '# Founder product principles' ]] \
   || fail 'documentation-direct-main did not land the docs-only [skip ci] commit'
+
+policy_base="$(command git --git-dir="$remote" rev-parse refs/heads/main)"
+command git -C "$repo" checkout -q -B agent/issue-9911-development-system-lane "$policy_base"
+printf 'Selected by the development-system lane\n' > "$repo/docs/development-system-lane.md"
+command git -C "$repo" add docs/development-system-lane.md
+command git -C "$repo" commit -qm 'docs: add development-system lane fixture'
+if ! FIXTURE_PREFLIGHT_FLOW=development-system-direct-main FIXTURE_PREFLIGHT_LANE=direct-main \
+  FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/development-system-lane.log" 2>&1; then
+  cat "$fixture/development-system-lane.log" >&2
+  fail 'land-direct-main refused development-system-direct-main with lane=direct-main'
+fi
+grep -Fq 'Push preflight passed: fixture (development-system-direct-main). lane=direct-main' \
+  "$fixture/development-system-lane.log" \
+  || { cat "$fixture/development-system-lane.log" >&2; fail 'preflight output did not include the direct-main lane'; }
+grep -Fq 'land-direct-main: pushed agent/issue-9911-development-system-lane to main' \
+  "$fixture/development-system-lane.log" \
+  || { cat "$fixture/development-system-lane.log" >&2; fail 'development-system-direct-main did not push to the bare remote'; }
+[[ "$(command git --git-dir="$remote" show main:docs/development-system-lane.md)" == \
+  'Selected by the development-system lane' ]] \
+  || fail 'development-system-direct-main did not land its change'
+
+policy_main="$(command git --git-dir="$remote" rev-parse refs/heads/main)"
+command git -C "$repo" checkout -q -B agent/issue-9912-target-selected-lane "$policy_main"
+printf 'Selected by a new target policy flow\n' > "$repo/docs/new-target-flow.md"
+command git -C "$repo" add docs/new-target-flow.md
+command git -C "$repo" commit -qm 'docs: add target-selected lane fixture'
+if ! FIXTURE_PREFLIGHT_FLOW=target-selected-direct-main FIXTURE_PREFLIGHT_LANE=direct-main \
+  FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/target-selected-lane.log" 2>&1; then
+  cat "$fixture/target-selected-lane.log" >&2
+  fail 'land-direct-main refused an unlisted flow with lane=direct-main'
+fi
+grep -Fq 'land-direct-main: pushed agent/issue-9912-target-selected-lane to main' \
+  "$fixture/target-selected-lane.log" \
+  || { cat "$fixture/target-selected-lane.log" >&2; fail 'unlisted direct-main flow did not push to the bare remote'; }
+[[ "$(command git --git-dir="$remote" show main:docs/new-target-flow.md)" == \
+  'Selected by a new target policy flow' ]] \
+  || fail 'unlisted direct-main flow did not land its change'
+
+policy_main="$(command git --git-dir="$remote" rev-parse refs/heads/main)"
+command git -C "$repo" checkout -q -B agent/issue-9913-pr-lane "$policy_main"
+printf 'Must stay on the PR lane\n' > "$repo/docs/pr-lane.md"
+command git -C "$repo" add docs/pr-lane.md
+command git -C "$repo" commit -qm 'docs: add PR lane fixture'
+if FIXTURE_PREFLIGHT_FLOW=development-system-direct-main FIXTURE_PREFLIGHT_LANE=pr \
+  FIXTURE_RUN_FULL_LANDER=1 run_lander > "$fixture/pr-lane.log" 2>&1; then
+  cat "$fixture/pr-lane.log" >&2
+  fail 'land-direct-main accepted a preflight result with lane=pr'
+fi
+grep -Fq 'Push preflight passed: fixture (development-system-direct-main). lane=pr' \
+  "$fixture/pr-lane.log" \
+  || { cat "$fixture/pr-lane.log" >&2; fail 'PR-lane fixture did not report lane=pr'; }
+grep -Fq 'land-direct-main: preflight did not select a direct-main flow' "$fixture/pr-lane.log" \
+  || { cat "$fixture/pr-lane.log" >&2; fail 'PR-lane result was not refused by the lander'; }
+[[ "$(command git --git-dir="$remote" rev-parse refs/heads/main)" == "$policy_main" ]] \
+  || fail 'PR-lane result changed the fixture main branch'
 
 printf 'land-merge-result-check.test.sh: PASS\n'

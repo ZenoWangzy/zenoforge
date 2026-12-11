@@ -109,7 +109,6 @@ SA_ACTUAL=900; rc=0; size_admission_write_start issue-60 "$sa/wt" "$sa_unit" || 
 rc=0; size_admission_write_start issue-60 "$sa/wt" "$sa_unit" || rc=$?
 [[ "$rc" == 1 && "$(jqf -r '[.units[0].history[] | select(.stage=="size-split-admitted")] | length' "$UNITS")" == 2 ]] \
   || fail "a repeated escalation without a ruling granted another admission (rc=$rc)"
-# Repair-pending (issue 5374 live shape): an 802-line repair head is refused, then admitted once on the same refused head, then refused again.
 printf '%s\n' '{"units":[{"id":"issue-61","issue":61,"stage":"repair-pending","history":['"$sa_hist"']}]}' > "$UNITS"
 rc=0; size_admission_reject issue-61 802 agent/issue-61 "repair-pending before dispatch" "$sa_head" "" 802 admission 800 || rc=$?
 [[ "$rc" == 1 && "$(jqf -r '.units[0].stage' "$UNITS")" == supervisor-review ]] || fail "first repair refusal must reach the arbiter (rc=$rc)"

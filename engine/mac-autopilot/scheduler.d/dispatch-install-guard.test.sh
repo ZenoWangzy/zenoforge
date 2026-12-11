@@ -192,7 +192,7 @@ rc=0
 [[ ! -s "$FAKE_LOG" && ! -s "$RUNNER_LOG" ]] || fail 'test receipt command reached a local runner or test host'
 echo 'ok - test files, suites, and local receipt commands are refused for implement/repair workers'
 
-export REPO=ZenoWangzy/zenoforge ZF_REPO=ZenoWangzy/zenoforge ZF_REPO_DIR="$fixture/repo"
+export REPO=fixture-owner/fixture-repo ZF_REPO=fixture-owner/fixture-repo ZF_REPO_DIR="$fixture/repo"
 jq '.units += [{id:"fixture-path",issue:777001,lane:"pr"}]' "$UNITS" > "$UNITS.next"
 mv "$UNITS.next" "$UNITS"
 path_transition=''

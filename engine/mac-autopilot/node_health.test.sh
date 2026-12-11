@@ -1222,7 +1222,6 @@ def node(): return {"number": 7, "mergedAt": "2026-11-13T03:00:00Z", "labels": {
     "totalCount": 3, "nodes": [{"name": x, "completedAt": "2026-11-13T02:50:00Z"} for x in req]}}}}]}}
 good = lambda args, t: {"data": {"search": {"nodes": [node()], "pageInfo": {"hasNextPage": False}}}}
 def failing(kind): return lambda args, t: {"gh_failure": kind}
-# measured 2026-11-13 03:35Z: a 504 on page 1 and the 30 s total spent made the row NO-DATA; now the kind is named
 assert m.collect("o/r", now, here, failing("504"), cache)[1]["failure"] == "504"  # no good read saved yet: NO-DATA, with the kind
 assert m.collect("o/r", now, here, failing("504"), cache)[0] == {"merge.green_to_merge_max_min": None}
 assert not os.path.exists(cache)
