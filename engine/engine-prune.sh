@@ -18,7 +18,8 @@ versions=$(cd -- "$versions" && pwd -P)
 name_re='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 declare -A keepid=() keepcfg=()
 protect() { if [[ "$1" =~ $name_re ]]; then keepid[$1]=1; fi; }
-protect_path() { if [[ "$1" == "$versions"/* ]]; then local rest=${1#"$versions"/}; protect "${rest%%/*}"; fi; }
+declare -A inuse=()
+protect_path() { if [[ "$1" == "$versions"/* ]]; then local rest=${1#"$versions"/}; inuse[${rest%%/*}]=1; protect "${rest%%/*}"; fi; }
 newest() {
   find "$1" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%T@ %f\n' 2>/dev/null | sort -rn | cut -d' ' -f2-
 }
@@ -61,6 +62,12 @@ while IFS= read -r id; do
   [[ "$id" =~ $name_re && -z "${keepid[$id]:-}" ]] || continue
   prune_dir version "$versions/$id"
 done < <(newest "$versions")
+
+while IFS= read -r id; do
+  [[ -z "${inuse[$id]:-}" ]] || continue
+  prune_dir staging "$versions/$id"
+done < <(find "$versions" -mindepth 1 -maxdepth 1 -type d \( -name '.build.*' -o -name '.pin-build.*' -o -name '.pin-artifact.*' -o -name '.pin-eval.*' \) \
+  -mmin +60 -printf '%f\n' 2>/dev/null | sort)
 
 if [[ -n "$configs" && -d "$configs" && ! -L "$configs" ]]; then
   configs=$(cd -- "$configs" && pwd -P)
