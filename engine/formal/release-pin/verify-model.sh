@@ -4,7 +4,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/test-env.sh
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 TLA_HOME="${TLA_HOME:-${test_host_home:-$HOME}/.local/opt/tla}"
 [[ -x "$TLA_HOME/jre/bin/java" && -r "$TLA_HOME/tla2tools.jar" ]] || { echo 'BLOCKED: TLC not found; see README.md' >&2; exit 2; }
-EXPECTED_TLC='ReleasePin:real:PASS ReleasePin:real-samehost:PASS ReleasePin:no-lock:FAIL:OneWriterPerHost ReleasePin:no-lease:FAIL:NoLostUpdate ReleasePin:wrong-target:FAIL:RollbackRestoresPrior ReleasePin:no-readback:FAIL:CandidateExits ReleasePin:stale-rollback:FAIL:RollbackIsLive ReleasePin:live-guard:PASS PinPersist:pin-real:PASS PinPersist:no-check-guard:FAIL:PinnedPassedChecks'
+EXPECTED_TLC='ReleasePin:real:PASS ReleasePin:real-samehost:PASS ReleasePin:no-lock:FAIL:OneWriterPerHost ReleasePin:no-lease:FAIL:NoLostUpdate ReleasePin:wrong-target:FAIL:RollbackRestoresPrior ReleasePin:no-readback:FAIL:UnknownOutcomeSettles ReleasePin:stale-rollback:FAIL:RollbackIsLive ReleasePin:live-guard:PASS PinPersist:pin-real:PASS PinPersist:no-check-guard:FAIL:PinnedPassedChecks'
 EXPECTED_REPLAY="rollback-restores-prior: RESTORED
 concurrent-promote-rollback: LOST rc=1 events=+1
 ack-lost: SETTLED

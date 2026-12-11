@@ -175,7 +175,8 @@ RollbackRestoresPrior ==
 RollbackIsLive ==
   \A i \in 2..Len(hist) : hist[i].op = "rollback" => hist[i].from = hist[hist[i].of].to
 
-\* Every candidate has an exit: it is settled, or an action that moves it forward is available.
-CandidateExits ==
-  \A c \in Cands : cs[c] \in Terminal \/ cs[c] \in {"new", "checked"} \/ ENABLED ReadBackStep(c)
+\* A candidate whose write outcome is unknown (exit 3) has a step that settles it (channel.sh show). Not a liveness check:
+\* it does not say every candidate ends promoted, rejected or rolled back (no fairness, no stuck-state search).
+UnknownOutcomeSettles ==
+  \A c \in Cands : cs[c] \in Unknown => ENABLED ReadBackStep(c)
 ====

@@ -5,7 +5,7 @@ description: Check a change to the shared release channel (promote, rollback, co
 
 # Verify the release channel and the pin
 
-Properties: the channel record never loses an acknowledged promote or rollback; a rollback restores the recorded prior SHA; every candidate ends settled; the pin names only a SHA that passed build, check and preflight. Background, results and the open finding: `README.md` in this directory.
+Properties: the channel record never loses an acknowledged promote or rollback; a rollback restores the recorded prior SHA; an exit-3 candidate can be settled by `channel.sh show` (not a liveness check); the pin names only a SHA that passed build, check and preflight. Background, results and the open finding: `README.md` in this directory.
 
 ## Covered files
 
@@ -35,4 +35,4 @@ Read each TLC counterexample with the vendored `statechart` skill (`pstack_skill
 
 ## Break check
 
-Copy `engine/release`, `engine/lib.d`, `engine/engine-pin.sh` and `tools/pin-vecta.sh` to a scratch directory inside a clone (not /tmp), keeping those relative paths, then change `channel_write` to push without the lease (replace `--force-with-lease="$channel_ref:$expected"` with `--force`). Run `FORMAL_REPO_DIR=<scratch> bash engine/formal/release-pin/verify.test.sh`. It must exit 1 with `concurrent-promote-rollback: CHANGED`. A second scratch change: delete the `if ((build_status != 0 || check_status != 0 || preflight_status != 0)); then` block in `tools/pin-vecta.sh`; the replay must exit 1 with `pin-preflight-fail: CHANGED`. Nothing is edited in the repo.
+Copy `engine/release`, `engine/lib.d`, `engine/engine-pin.sh`, `engine/git-fetch-measure.sh` and `tools/pin-vecta.sh` to a scratch directory inside a clone (not /tmp), keeping those relative paths (`lib.d/transport.sh` runs `engine/git-fetch-measure.sh` from the copy or, failing that, from the surrounding clone's top level; without it the first `channel.sh init` dies with `shared store fetch failed`), then change `channel_write` to push without the lease (replace `--force-with-lease="$channel_ref:$expected"` with `--force`). Run `FORMAL_REPO_DIR=<scratch> bash engine/formal/release-pin/verify.test.sh`. It must exit 1 with `concurrent-promote-rollback: CHANGED`. A second scratch change: delete the `if ((build_status != 0 || check_status != 0 || preflight_status != 0)); then` block in `tools/pin-vecta.sh`; the replay must exit 1 with `pin-preflight-fail: CHANGED`. Nothing is edited in the repo.

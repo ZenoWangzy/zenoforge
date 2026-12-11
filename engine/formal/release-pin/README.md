@@ -28,10 +28,11 @@ Line numbers are at the sync commit in `SKILL.md`.
 | Invariant | Meaning |
 |---|---|
 | `PinnedPassedChecks` | the pin names a SHA whose build, check and preflight passed |
-| `OneWriterPerHost` | at most one promote or rollback between lock acquire and release per host |
+| `OneWriterPerHost` | at most one promote or rollback between lock acquire and release per host. A code-structure check on the write section of one host: `no-lock` fails by construction (the `Lock` action loses its guard), and the same config with `UseLease = TRUE` still keeps `NoLostUpdate`, so the lease, not the lock, carries data safety. Two hosts can overlap by design |
 | `NoLostUpdate` | every event acknowledged with exit 0 is in the record, and each event's from_sha is the previous event's to_sha |
 | `RollbackRestoresPrior` | a rollback writes the named promotion's recorded from_sha |
-| `CandidateExits` | every candidate ends rejected, promoted or rolled back, or has a step that settles it (an unknown outcome has `channel.sh show`) |
+| `UnknownOutcomeSettles` | a candidate whose write ended with exit 3 (outcome unknown) has a step that settles it: `channel.sh show`. Not a liveness check: it does not prove every candidate ends promoted, rejected or rolled back |
+| `TypeOK` | `pc` and the candidate states stay in their declared sets (checked in `real` and `real-samehost`) |
 | `RollbackIsLive` | a rollback is written only while the channel is on the named promotion's to_sha (the "previous live SHA" reading) |
 
 ## Configs and results
@@ -45,7 +46,7 @@ Distinct states are from TLC 1.8.0 with `-workers 1`; a FAIL stops at the first 
 | `no-lock` | ReleasePin | two operations on one host without repo.lock | FAIL `OneWriterPerHost` | 765 |
 | `no-lease` | ReleasePin | plain push without `--force-with-lease` | FAIL `NoLostUpdate` (a promote and a rollback that read the same record overwrite each other) | 1576 |
 | `wrong-target` | ReleasePin | rollback writes the current SHA instead of the recorded from_sha | FAIL `RollbackRestoresPrior` | 290 |
-| `no-readback` | ReleasePin | nothing settles an exit-3 candidate | FAIL `CandidateExits` | 134 |
+| `no-readback` | ReleasePin | nothing settles an exit-3 candidate | FAIL `UnknownOutcomeSettles` | 134 |
 | `stale-rollback` | ReleasePin | code today | FAIL `RollbackIsLive` (open finding F1) | 1542 |
 | `live-guard` | ReleasePin | proposed refusal of a rollback whose promotion is not live | PASS (all three channel invariants) | 4553 |
 | `pin-real` | PinPersist | persist only after all three checks passed | PASS | 663 |
@@ -68,13 +69,13 @@ Distinct states are from TLC 1.8.0 with `-workers 1`; a FAIL stops at the first 
 
 ## Finding F1 (open, product code untouched): [#3489](https://github.com/ZenoWangzy/zenoforge/issues/3489)
 
-`channel_rollback` restores the named promotion's `from_sha` without checking that promotion is still live. Promote c (b to c), promote d (c to d), then roll back the promotion of c: the channel goes from d to b, so the promotion of d is discarded and the previous live SHA c is skipped. `engine/release/channel.test.sh:88-94` repeats an earlier rollback on purpose, so the issue asks the maintainer whether this is design or a bug. `live-guard` shows the model passes with the refusal. When the code changes, set `stale-rollback` to PASS in `verify-model.sh` and `verify-model.test.sh`, and update `EXPECTED_REPLAY` in `verify-model.sh` and `verify.test.sh`.
+`channel_rollback` restores the named promotion's `from_sha` without checking that promotion is still live. Promote c (b to c), promote d (c to d), then roll back the promotion of c: the channel goes from d to b, so the promotion of d is discarded and the previous live SHA c is skipped. `engine/release/channel.test.sh:88-94` repeats an earlier rollback on purpose (promote, rollback, promote a later SHA, roll back the same promotion again), so the issue asks the maintainer whether this is design or a bug. The `live-guard` refusal would refuse that repeat, because the channel then sits on the later SHA, not on the named promotion's to_sha: the refusal needs an explicit override for repeats or the test must change. `live-guard` shows the model passes with the refusal. When the code changes, set `stale-rollback` to PASS in `verify-model.sh` and `verify-model.test.sh`, and update `EXPECTED_REPLAY` in `verify-model.sh` and `verify.test.sh`.
 
 ## Scope
 
 Verified: one channel key, one promoter and one rollbacker, two candidates, at most three operations, record-level compare-and-swap, one pin file, one pin-vecta run at a time (`tools/auto-pin.sh:359` holds a flock across its install; hand runs are not serialized). A promote or rollback of the other channel conflicts the same way, because both share one record.
 
-Assumed (model strength): `CandidateExits` takes its exit for an unknown outcome from an enabled action (`ReadBackStep`); `new` and `checked` candidates are exits by definition (the dry run and `channel_promote` are always available), and a promoted candidate later dropped by a stale rollback still counts as ended. The replay stubs `systemd-run`, `gh` and the `engine-sync` hook, so it proves the gate at `pin-vecta.sh:611-615` and the persist step, not the build, check and preflight themselves.
+Assumed (model strength): `UnknownOutcomeSettles` only checks that an unknown outcome has `ReadBackStep` enabled; `no-readback` fails by construction (`ReadBack = FALSE` removes the action), while the code always has `channel.sh show`. The issue rule "every candidate ends promoted, rejected or rolled back" is not checked: no liveness property, no fairness assumption, no stuck-state search. `new` and `checked` candidates can always be dry-run or promoted, and a promoted candidate later dropped by a stale rollback still counts as ended. The replay stubs `systemd-run`, `gh` and the `engine-sync` hook, so it proves the gate at `pin-vecta.sh:611-615` and the persist step, not the build, check and preflight themselves.
 
 Assumed: the first pin passed its checks (`Init`), and so did a pin that already equals the selected SHA (`pin-vecta.sh:326-334` persists without a rebuild). An operator promotes only a new or checked candidate; `channel_promote` itself checks no build, check or preflight result, so a channel can point at a SHA that `pin-vecta.sh` then refuses. Red main CI never blocks a pin (`pin-vecta.sh:116`).
 
