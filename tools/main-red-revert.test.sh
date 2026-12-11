@@ -489,7 +489,25 @@ run
 check "(k) exit 0" exit_is 0
 check "(k) nothing pushed" head_is "$b"
 check "(k) alert MAIN-RED-FIX-IN-PROGRESS names the claimer" grep -q 'MAIN-RED-FIX-IN-PROGRESS .*being fixed by alice' "$ZF_ALERTS_FILE"
-check "(k) state file written" test -f "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+check "(k) hold is not a decision: no decision record" test ! -e "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+check "(k) hold alert recorded for this hold" test -s "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold-alerted"
+
+run
+check "(k2) a second pass under the hold repeats no alert" alert_count_is 1
+echo "${b:0:7} alice $(($(date +%s) - 10800))" >"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold"
+run
+check "(k2) exit 0" exit_is 0
+check "(k2) expired claim on the same red head: culprit reverted" origin_file_is a.txt good
+check "(k2) alert MAIN-CI-AUTO-REVERT written" alert_has MAIN-CI-AUTO-REVERT
+
+case_dir k3
+g=$(put a.txt good green); b=$(put a.txt bad "break")
+runs "$g:completed:success:1" "$b:completed:failure:2"
+mkdir -p "$ZF_MAIN_RED_REVERT_HOME"; echo "${b:0:7} alice $(date +%s)" >"$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold"
+run
+rm -f "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.hold"
+run
+check "(k3) released claim on the same red head: culprit reverted" origin_file_is a.txt good
 
 # (l) an expired claim (3 h old): reverted as before
 case_dir l
@@ -576,7 +594,7 @@ mkdir -p "$ZF_MAIN_RED_REVERT_HOME"; echo "${middle:0:7} alice $(date +%s)" >"$Z
 run
 check "(t) does not revert a claimed middle commit" head_is "$latest"
 check "(t) alerts for the claimed commit" grep -q "MAIN-RED-FIX-IN-PROGRESS .*culprit ${middle:0:7} .*alice" <<<"$out"
-check "(t) writes the judged commit to the decision record" grep -Fxq "$middle" "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
+check "(t) a hold writes no decision record" test ! -e "$ZF_MAIN_RED_REVERT_HOME/main-red-revert.last"
 check "(t) writes one alert" alert_count_is 1
 
 case_dir u

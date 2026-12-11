@@ -315,7 +315,7 @@ dispatch_owner_session() {
     echo "$SCRIPT_NAME: node-auto-owner deferred by Codex model capacity hold" >&2
     return 75
   fi
-  if quota_marker_blocks codex owner_session >/dev/null; then
+  if codex_start_held owner_session; then
     echo "$SCRIPT_NAME: node-auto-owner deferred by Codex provider quota hold" >&2
     return 75
   fi
@@ -356,10 +356,10 @@ dispatch_owner_session() {
   tokens="$(codex_tokens_used "$final_log" 2>/dev/null || true)"
   if [[ "$OWNER_SESSION_BUDGET_ROLE" =~ ^(work|production)$ ]] \
     && [ -n "$tokens" ] && [[ "$tokens" =~ ^[0-9]+$ ]]; then
+    OWNER_SESSION_BUDGET_RECORDED=1
     record_premium_spend "$OWNER_SESSION_BUDGET_ROLE" \
       "codex:${OWNER_SESSION_BUDGET_MODEL}:${OWNER_SESSION_BUDGET_EFFORT}" \
-      "$OWNER_SESSION_BUDGET_SOURCE" "" "$OWNER_SESSION_BUDGET_STARTED_AT" "$tokens" || true
-    OWNER_SESSION_BUDGET_RECORDED=1
+      "$OWNER_SESSION_BUDGET_SOURCE" "" "$OWNER_SESSION_BUDGET_STARTED_AT" "$tokens" || OWNER_SESSION_BUDGET_RECORDED=0
   fi
 
   # Publish provider/model failure state before the terminal manifest is visible.

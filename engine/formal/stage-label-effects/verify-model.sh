@@ -10,8 +10,8 @@ cp "$HERE"/*.cfg "$HERE"/*.tla "$RUN/"
 rc=0
 for row in effects:PASS:: break-write-adds-only:FAIL:CleanMeansCacheEqualsLabel: break-no-adopt:FAIL:HandEditAdopted: \
   break-terminal-exit-closed:FAIL:ClosedKeepsTerminalRecord: finding-dual-label-refusal:FAIL:NoDualAfterRefusal:3496 \
-  finding-close-state-first:FAIL:NoFalseRetriage:3497 finding-close-race:FAIL:NoFalseRetriage:3497 finding-requeue-keeps-flag:FAIL:NoFalseRetriage:3498 \
-  finding-unlabeled-rescue:FAIL:ZeroLabelRescuable:3506 fixed:PASS::; do
+  finding-close-state-first:PASS::3497 finding-close-race:PASS::3497 finding-requeue-keeps-flag:PASS::3498 \
+  finding-unlabeled-rescue:PASS::3506 fixed:PASS::; do
   IFS=: read -r cfg want invariant issue <<< "$row"
   if ! out="$("$TLA_HOME/jre/bin/java" -cp "$TLA_HOME/tla2tools.jar" tlc2.TLC -deadlock -workers "${TLA_WORKERS:-1}" -config "$RUN/$cfg.cfg" -metadir "$RUN/$cfg-meta" "$RUN/StageLabelEffects.tla" 2>&1)"; then printf '%s\n' "$out" > "$RUN/$cfg.out"; fi
   if grep -q 'No error has been found' <<< "$out"; then got=PASS
