@@ -322,6 +322,26 @@ copy_pack() {
   done < <(find "$pack_root/scripts/agent" \( -type f -o -type l \) -print0 | sort -z)
 }
 
+sibling_links() {
+  local stage=$1 repo n
+  repo=${ZF_SIBLING_REPO:-$(dirname -- "$2")/checkout}
+  [[ -d "$repo/scripts" ]] || die "sibling links: no target checkout at '$repo' (set ZF_SIBLING_REPO)"
+  mkdir -p "$stage/scripts"
+  ln -sfn ../engine "$stage/scripts/agent"
+  for n in "$repo"/scripts/* "$repo"/scripts/.[!.]*; do
+    [[ -e $n ]] || continue; n=${n##*/}
+    [[ $n == agent || -e $stage/$n || -L $stage/$n ]] || ln -s "$repo/scripts/$n" "$stage/$n"
+    [[ -e $stage/scripts/$n || -L $stage/scripts/$n ]] || ln -s "$repo/scripts/$n" "$stage/scripts/$n"
+  done
+  for n in "$repo"/* "$repo"/.[!.]*; do
+    [[ -e $n ]] || continue; n=${n##*/}
+    [[ $n == scripts || $n == .git ]] && continue
+    [[ -e $stage/$n || -L $stage/$n ]] || ln -s "$repo/$n" "$stage/$n"
+    [[ -e $2/$n || -L $2/$n ]] || ln -s "$repo/$n" "$2/$n"
+  done
+  return 0
+}
+
 build() {
   local engine_sha="$1" product_sha="$2" out_root="$3" snapshot engine_repo pack_root skills_root
   local pack12 review12 advisor12 id version stage engine_root
@@ -369,6 +389,7 @@ build() {
     printf 'advisor_skill_tree=%s\n' "$advisor12"
     printf 'pack_files=%s\n' "$(wc -l < "$stage/PACK-FILES")"
   } > "$stage/BUILD-INFO"
+  sibling_links "$stage" "$out_root"
   chmod -R a-w "$stage"
   mv -- "$stage" "$version"
   printf 'pin-build: built %s\n' "$version"
