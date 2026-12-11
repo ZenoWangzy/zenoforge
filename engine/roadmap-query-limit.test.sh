@@ -65,8 +65,8 @@ echo 'ok - oversized roadmap page retries once at half size and logs one line, n
 
 # The DEFAULT bound (no ZF_ROADMAP_QUERY_PAGE_SIZE) must already fit the limit:
 # a default above it pays a doomed first request on every tick and falls back to
-# the stale snapshot whenever the half-size retry is still over (2026-11-04:
-# 50 → 25 both refused; 20 served). 1 + 261 × 20 = 5,221 possible nodes per page.
+# the stale snapshot whenever the half-size retry is still over. 1 + 261 × 20
+# = 5,221 possible nodes per page.
 : > "$GH_LIMIT_LOG"
 rm -f -- "$cache"
 ZF_ROADMAP_SNAPSHOT_FILE="$snapshot" roadmap_fetch_tree "$cache" "$REPO" 2> "$AGENT_HOME/fetch-default.log"
@@ -76,7 +76,7 @@ jq -e '(.roots | length) == 1' "$cache" >/dev/null
 [[ "$(wc -l < "$AGENT_HOME/fetch-default.log" | tr -d ' ')" == 0 ]]
 echo 'ok - the default page size fetches in one attempt without a doomed request'
 
-# Both attempts refused (the whole accepted band moved, as on 2026-11-03):
+# Both attempts refused:
 # exactly ONE stderr line, the snapshot untouched, the failure code kept.
 cat > "$test_env_bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -150,3 +150,45 @@ grep -q 'Could not resolve to a Repository' "$AGENT_HOME/other-err.log"
 [[ "$(wc -l < "$AGENT_HOME/other-err.log" | tr -d ' ')" == 1 ]]
 [[ -s "$AGENT_HOME/other-err.log" && ! -s "$AGENT_HOME/other-out.log" ]]
 echo 'ok - non-limit gh failures pass stderr and exit code through untouched'
+
+cat > "$test_env_bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "${*//$'\n'/ }" >> "$GH_LIMIT_LOG"
+if [[ "$*" == *"api graphql"* ]]; then
+  echo 'HTTP 502 Bad Gateway' >&2
+  exit 1
+fi
+if [[ "$*" == *"search/issues"* ]]; then exit 1; fi
+sleep 1
+if [[ "$*" == *"repos/fixture/repo/issues?state=open&per_page=100"* ]]; then
+  printf '%s\n' '[{"number":1,"state":"open","title":"Roadmap","labels":[{"name":"roadmap"}],"sub_issues_summary":{"total":1},"issue_dependencies_summary":{"total_blocked_by":1,"total_blocking":1}}]'
+elif [[ "$*" == *"/sub_issues?per_page=100"* ]]; then
+  printf '%s\n' '[{"number":2}]'
+elif [[ "$*" == *"/dependencies/blocked_by?per_page=100"* ]]; then
+  printf '%s\n' '[]'
+elif [[ "$*" == *"/dependencies/blocking?per_page=100"* ]]; then
+  touch "$AGENT_HOME/rest-completed"
+  printf '%s\n' '[]'
+else
+  exit 1
+fi
+GH
+chmod +x "$test_env_bin/gh"
+: > "$GH_LIMIT_LOG"
+snapshot_before="$(cat -- "$snapshot")"
+rm -f -- "$cache" "$AGENT_HOME/rest-completed"
+started="$SECONDS"
+ZF_ROADMAP_QUERY_TIMEOUT_SECONDS=2 ZF_ROADMAP_SNAPSHOT_TTL_SECONDS=7200 \
+  ZF_GH_RETRY_BACKOFF_SECONDS=0 \
+  ZF_ROADMAP_SNAPSHOT_FILE="$snapshot" roadmap_fetch_for_admission "$cache" "$REPO" \
+  2> "$AGENT_HOME/fetch-rest-timeout.log"
+elapsed=$((SECONDS - started))
+[[ "$elapsed" -lt 5 ]]
+[[ "$ROADMAP_TREE_STALE" == 1 ]]
+[[ "$(cat -- "$snapshot")" == "$snapshot_before" ]]
+jq -e --slurpfile snapshot "$snapshot" '. == $snapshot[0].tree' "$cache" >/dev/null
+[[ ! -e "$AGENT_HOME/rest-completed" ]]
+[[ "$(grep -c 'repos/fixture/repo/issues?state=open&per_page=100' "$GH_LIMIT_LOG")" == 1 ]]
+[[ "$(grep -c '/sub_issues?per_page=100' "$GH_LIMIT_LOG")" == 1 ]]
+echo 'ok - timed-out REST fallback preserves the last-good snapshot and admits from its stale tree'

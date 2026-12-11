@@ -1,5 +1,95 @@
 source "$land_script_dir/rule-file-paths.sh"
 
+land_engine_pin_sensitive_path() {
+  case "$1" in
+    engine/*|.agents/skills/*|tools/pin-*|tools/zf-pin-*|tools/auto-pin*|tools/merge-pr*|tools/quick-land.sh) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+land_engine_pin_sensitive_range() {
+  local repo="$1" base="$2" head="$3" paths path
+  paths="$(git -C "$repo" diff --name-only --no-renames "$base...$head")" || return 2
+  while IFS= read -r path; do
+    land_engine_pin_sensitive_path "$path" && return 0
+  done <<< "$paths"
+  return 1
+}
+
+land_engine_live_artifact() {
+  local live_engine
+  live_engine="$(cd -- "$1" 2>/dev/null && pwd -P)" || return 1
+  [[ "$live_engine" == */engine && -d "${live_engine%/engine}/engine" ]] || return 1
+  printf '%s\n' "${live_engine%/engine}"
+}
+
+land_engine_artifact_preflight() (
+  set -uo pipefail
+  local engine_repo_input="${1:-}" selected_sha="${2:-unknown}" live_artifact_input="${3:-}"
+  local engine_repo live_artifact runner out_root output status=0 reason runner_cmd
+  if (($# != 3)); then
+    printf 'zf-pin-dry: selected sha=%s refused: expected engine repository, full candidate SHA, and live engine artifact\n' "$selected_sha" >&2
+    return 1
+  fi
+  engine_repo="$(git -C "$engine_repo_input" rev-parse --show-toplevel 2>/dev/null)" || {
+    printf 'zf-pin-dry: selected sha=%s refused: engine repository is unavailable\n' "$selected_sha" >&2
+    return 1
+  }
+  if [[ ! "$selected_sha" =~ ^[0-9a-f]{40}$ ]] \
+      || [[ "$(git -C "$engine_repo" rev-parse --verify "$selected_sha^{commit}" 2>/dev/null || true)" != "$selected_sha" ]]; then
+    printf 'zf-pin-dry: selected sha=%s refused: candidate SHA must be a full commit SHA available in the engine repository\n' "$selected_sha" >&2
+    return 1
+  fi
+  live_artifact="$(cd -- "$live_artifact_input" 2>/dev/null && pwd -P)" || {
+    printf 'zf-pin-dry: selected sha=%s refused: live engine artifact is unavailable\n' "$selected_sha" >&2
+    return 1
+  }
+  runner="$live_artifact/engine/pin-build.sh"
+  [[ -f "$runner" && ! -L "$runner" ]] || {
+    printf 'zf-pin-dry: selected sha=%s refused: live artifact has no engine pin-build command\n' "$selected_sha" >&2
+    return 1
+  }
+  command -v timeout >/dev/null 2>&1 || {
+    printf 'zf-pin-dry: selected sha=%s refused: timeout command is unavailable\n' "$selected_sha" >&2
+    return 1
+  }
+  out_root="$(mktemp -d "${TMPDIR:-/tmp}/zf-engine-artifact.XXXXXXXX")" || {
+    printf 'zf-pin-dry: selected sha=%s refused: cannot create artifact workspace\n' "$selected_sha" >&2
+    return 1
+  }
+  trap 'chmod -R u+w -- "$out_root" >/dev/null 2>&1 || :; rm -r -- "$out_root" >/dev/null 2>&1 || :' EXIT
+  runner_cmd='
+set -euo pipefail
+engine_repo="$1"
+selected_sha="$2"
+live_artifact="$3"
+out_root="$4"
+runner="$live_artifact/engine/pin-build.sh"
+bash "$runner" --artifact-build "$engine_repo" "$selected_sha" --out "$out_root"
+artifact="$out_root/$selected_sha"
+[[ -d "$artifact" ]] || { echo "artifact build did not create selected SHA $selected_sha" >&2; exit 1; }
+bash "$runner" --artifact-check "$artifact"
+bash "$runner" --artifact-preflight "$artifact"
+'
+  if output="$(env -i PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" timeout --signal=TERM --kill-after=5s 500s \
+      bash -c "$runner_cmd" artifact-preflight "$engine_repo" "$selected_sha" "$live_artifact" "$out_root" 2>&1)"; then
+    printf '%s\n' "$output" >&2
+    printf 'zf-pin-dry: selected sha=%s passed\n' "$selected_sha" >&2
+    return 0
+  else
+    status=$?
+  fi
+  if [[ "$status" == 124 || "$status" == 137 ]]; then
+    reason='artifact preflight timed out'
+  else
+    reason="$(awk 'NF { line = $0 } END { print line }' <<< "$output")"
+    [[ -n "$reason" ]] || reason="artifact build, check, or preflight failed with status $status"
+  fi
+  printf '%s\n' "$output" >&2
+  printf 'zf-pin-dry: selected sha=%s refused: %s\n' "$selected_sha" "$reason" >&2
+  return 1
+)
+
 skip_ci_test_reference_exemption() {
   local subject="$1" changed_file kind pack_rel="${ZF_PACK_REL:-engine}" all_config=1 pin_build=0
   shift
@@ -47,6 +137,49 @@ skip_ci_test_reference_exemption() {
   done
 }
 
+test_file_references_path() {
+  local commit="$1" changed_file="$2" grep_status test_entry test_file source stripped repo_root helper_path candidates_file
+  local -a candidates=()
+  repo_root="$(git rev-parse --show-toplevel)" || return 2
+  helper_path="$land_script_dir/source-comments.mjs"
+  candidates_file="$(mktemp "${TMPDIR:-/tmp}/zf-land-skip-ci-candidates.XXXXXX")" || return 2
+  if git grep -z -I -l -F -e "$changed_file" "$commit" -- \
+    ':(glob)**/*.test.*' ':(glob)**/tests/**' > "$candidates_file"; then
+    mapfile -d '' -t candidates < "$candidates_file"
+  else
+    grep_status=$?
+    rm -f -- "$candidates_file"
+    return "$grep_status"
+  fi
+  rm -f -- "$candidates_file"
+  for test_entry in "${candidates[@]}"; do
+    test_file="${test_entry#${commit}:}"
+    source="$(git show "$commit:$test_file")" || return 2
+    if ! stripped="$(printf '%s' "$source" | \
+      ZF_SOURCE_COMMENT_HELPER="$helper_path" ZF_SOURCE_COMMENT_PATH="$test_file" \
+        node --input-type=module -e '
+          import { pathToFileURL } from "node:url";
+          let source = "";
+          for await (const chunk of process.stdin) source += chunk;
+          const helper = await import(pathToFileURL(process.env.ZF_SOURCE_COMMENT_HELPER));
+          const testPath = process.env.ZF_SOURCE_COMMENT_PATH;
+          const kind = helper.sourceCommentKind(testPath);
+          if (!kind) throw new Error(`unsupported test file source kind: ${testPath}`);
+          const stripped = helper.stripSourceComments(kind, source, testPath);
+          if (typeof stripped !== "string") throw new Error(`could not strip comments from ${testPath}`);
+          process.stdout.write(stripped);
+        ')"; then
+      printf 'land-direct-main: could not strip source comments from test file=%s\n' "$test_file" >&2
+      return 2
+    fi
+    if grep -F -q -e "$changed_file" <<< "$stripped"; then
+      printf '%s\0' "$test_entry"
+      return 0
+    fi
+  done
+  return 1
+}
+
 refuse_skip_ci_test_references() {
   local range="$1" commit subject changed_file grep_status test_file
   local matches_file
@@ -65,8 +198,7 @@ refuse_skip_ci_test_references() {
       continue
     fi
     for changed_file in "${changed_files[@]}"; do
-      if git grep -z -I -l -F -e "$changed_file" "$commit" -- \
-        ':(glob)**/*.test.*' ':(glob)**/tests/**' > "$matches_file"; then
+      if test_file_references_path "$commit" "$changed_file" > "$matches_file"; then
         mapfile -d '' -t test_files < "$matches_file"
         printf 'land-direct-main: refusing [skip ci] commit=%s changed file %s is referenced by test files:\n' \
           "$commit" "$changed_file" >&2

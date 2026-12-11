@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# zf-issue-transition: the supervisor stage-change CLI. During the 2026-11-03
-# advisor outage a supervisor applied arbiter ADMIT verdicts with raw
-# `gh issue edit --add-label ready-for-agent --remove-label needs-advisor`;
-# the engine state cache never learned of it and conclude refused 8 merged
-# issues for hours (#205 reconciles that drift only on the refusal path).
 # These checks pin the supported path: one stage change through the command
 # updates the state file and performs the label write exactly once, a
 # disallowed transition exits non-zero and writes nothing, and --dry-run
@@ -85,8 +80,7 @@ seed_state() { printf '%s\n' "$2" > "$AGENT_HOME/state/$1.json"; }
 edit_count() { grep -c -- "issue edit $1 " "$GH_LOG" || true; }
 
 # A stage change through the command updates the state file and calls the
-# label write once (the 2026-11-03 incident shape: needs-advisor admitted to
-# ready-for-agent).
+# label write once.
 live_labels 5310 needs-advisor
 seed_state 5310 '{"state":"needs-advisor","attempts":0}'
 : > "$GH_LOG"

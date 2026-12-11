@@ -177,7 +177,6 @@ handoff_unit="$(jq -cn '{history:[{stage:"write-start"},{stage:"write-start"},{s
 grep -Fq 'stage:"hold-handoff",result:"ownerless hold handoff' "$script_dir/scheduler.d/intake.sh" \
   || fail 'an ownerless handoff writes a row no ruling filter reads'
 
-# Rounds restart at an approval or ci-ready: 15 of the 37 stop-loss escalations of 2026-11-08 burned their 3 rounds on repairs after one.
 rounds_of() { # history-json → budget reason
   TICKET_ROUND_BUDGET=3 TICKET_WALL_BUDGET_SECONDS=14400 NOW_EPOCH=1800000000 ticket_budget_reason "$(jq -cn --argjson h "$1" '{stage:"repair-pending",history:$h}')"
 }

@@ -229,7 +229,6 @@ reset; nounit; closed_state CLOSED; CHILD=MERGED; release_dependency_blocks
 jq -e '.units[] | select(.id=="issue-20") | .stage != "blocked-external" and any(.released_deps[]?; .issue == 10 and .kind == "delivered")' "$UNITS" >/dev/null \
   || fail "a fresh MERGED read must release through the delivered path: $(jq -c '.units[1]' "$UNITS")"
 
-# A requeue keeps the repointed blocker and brings back no old number (#3405: #2827 -> #5434 -> #5793 came back as #2827 after the requeue).
 run_end='{stage:"write-start",result:"[\"a\"]"},{stage:"write-end",result:"[]"},{stage:"blocked-on",result:"#2827"}'
 req='{stage:"supervisor-requeue",result:"hold.sh --rule requeue"}'
 rep() { printf '{stage:"blocker-repointed",result:"#%s closed in ledger after recut; now waits on child #%s"}' "$1" "$2"; }
@@ -239,7 +238,6 @@ runjson() { jq -cn "{history:[$run_end,$1],dropped_deps:${2:-[]}}"; }
 [[ "$(unit_blocked_run_dep "$(runjson "$req")")" == 2827 ]] || fail 'a blocker that never moved still holds the unit after a requeue'
 [[ -z "$(unit_blocked_run_dep "$(runjson "$(rep 2827 5434),$req" '[5434]')")" ]] || fail 'a blocker dropped by a reroute is no wait'
 [[ "$(unit_blocked_run_dep "$(runjson "$(rep 2827 5434),$req" '[2827]')")" == 5434 ]] || fail 'dropping the old number must not drop the repointed blocker, which is a real one'
-# A blocker closed as not_planned (or done) does not hold; an open one does; a cache miss reads GitHub once (#1135 parked on closed #1133).
 printf '{"states":{"10":{"state":"CLOSED","state_reason":"NOT_PLANNED"},"11":{"state":"CLOSED","state_reason":"COMPLETED"},"12":{"state":"OPEN"}}}\n' > "$A/dep-check.cache.json"
 reset; CHILD=OPEN; printf '{"units":[]}\n' > "$UNITS"; u='{"id":"issue-30","issue":30}'
 dep_cleared "$u" 10 && dep_cleared "$u" 11 || fail 'a blocker closed as not planned or completed must not hold'

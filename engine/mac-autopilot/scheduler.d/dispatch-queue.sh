@@ -88,11 +88,11 @@ feature_verification_prompt() { # lane brief → product feature evidence instru
   local verify_command proof_command=''
   verify_command="$(jqf -r '.verify_command // empty' <<<"$2")"
   if [[ -n "$verify_command" ]]; then
-    proof_command="Run python3 engine/mac-autopilot/proof_browser_run.py --json <proof-path> -- $verify_command <proof-path> only when a candidate target already serves this build."
+    proof_command="Run python3 $PROOF_BROWSER_RUN_SCRIPT_PATH --json <proof-path> -- $verify_command <proof-path> only when a candidate target already serves this build."
   fi
   cat <<EOF
 Feature verification plan (from ticket-declared paths): $2
-After implementation, refresh IDs from the actual changed paths with node engine/verification-plan.mjs --root . --base origin/main --head HEAD.
+After implementation, refresh IDs from the actual changed paths with node $VERIFICATION_PLAN_SCRIPT_PATH --root . --base origin/main --head HEAD.
 $proof_command
 The wrapper records shared-browser lock wait and proof run time in the proof JSON and proof-browser-runs.jsonl. Record the absolute path on one report line, Proof: <path>. If no candidate target exists, record Proof: unavailable <reason> and do not build a local stack. Review requires a valid proof for head when the plan matches a feature: a missing, invalid, stale or failing proof, or Proof: unavailable, sends the unit back to repair once and then to the supervisor. Pending or red CI never blocks the merge lane through this path.
 EOF
@@ -195,6 +195,7 @@ dispatch_pending_pass() {
   TICK_DISPATCH_SKIPS=(); TICK_PRIORITY_HOLD_EXPIRED=()
   TICK_PRIORITY_ADMISSION_CACHE=()
   TICK_CONTAINER_RUNTIME=""
+  local TICK_DAGGER_PATH_MAP=''
   local local_refill="${1:-false}" local_refill_prs_primed=false marked_dep blocked_dep u id why_unit stage self_fix rounds total since allowed branch title pr_num rep wt prompt failure sha pr_head target prev_sha prev_pr_head prev_report task lane hint deliver verify_rule issue key subject stack_branch stack_sha route route_head resume_branch resume_sha decision budget hold_cli handoff_status handoff_original budget_started budget_elapsed escalate_started step_started step_elapsed plan_started plan_elapsed dispatch_rc ordered='' DISPATCH_ISSUE_STATES='{}' DISPATCH_PR_CENSUS='' DISPATCH_TEAMMATE_CLAIMS='unknown' DISPATCH_TEAMMATE_PR_CENSUS="${DISPATCH_TEAMMATE_PR_CENSUS:-}"
   local TICK_DISPATCH_PENDING_ACTIVE=true TICK_LIVE_CENSUS_READY=false TICK_LIVE_CENSUS_SECS=0 LIVE_WORKER_CACHE_UNTIL=0 LIVE_WORKER_CACHE_TOTAL=0 TICK_FOOTPRINT_WAIT_CACHE_VALID=false TICK_FOOTPRINT_WAIT_CACHE_SECS=0 TICK_FOOTPRINT_PREFLIGHT_SECS=0 TICK_FOOTPRINT_MUTEX_ENABLED='' TICK_STARTED_WIP_COUNT="" TICK_REVIEW_WAITS="" TICK_FOOTPRINT_ROOM_USEC=0 TICK_FOOTPRINT_ROOM_CALLS=0 TICK_FOOTPRINT_ROOM_WAITS=0 TICK_DISPATCH_HOST_CAPACITY_BLOCKED=false TICK_DISPATCH_HOST_CAPACITY_WHY="" dispatch_host_capacity_skipped=0 pending_started=$SECONDS revalidate_secs loop_started TICK_FOOTPRINT_TEAMMATE_PR_ROWS='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_FILE='' TICK_FOOTPRINT_TEAMMATE_PR_ROWS_LOADED=false
   # A refill tick carries its start; a standalone dispatch pass starts on entry.
@@ -220,6 +221,7 @@ dispatch_pending_pass() {
   migrate_direct_main_units_to_pr || { say 'dispatch held unit=all reason=legacy-lane-migration-failed'; return 1; }
   revalidate_secs=$((SECONDS - pending_started))
   local TICK_FOOTPRINT_MAIN # rows are memoised against this main; leaving the pass drops the key, so a later phase never reuses them
+  local -A TICK_FOOTPRINT_SCOPE_MEMO=()
   local -A TICK_SIZE_RECHECK_MEMO=() # size rechecks of one unit at one head share their read within this pass only
   local TICK_SIZE_RECHECK_PASS=true
   TICK_FOOTPRINT_MAIN="$(git -C "${ROOT:-.}" rev-parse -q --verify refs/remotes/origin/main 2>/dev/null)" || TICK_FOOTPRINT_MAIN=''
@@ -445,6 +447,7 @@ dispatch_pending_pass() {
           [[ "$(unit_field "$id" .stage)" != blocked-external ]] || set_unit "$id" '.blocked_resume_stage="repair-pending"'
           dispatch_skip body-blocked; continue
         fi
+        if draft_ci_proof_pending "$id" "$u"; then dispatch_skip draft-ci-proof; continue; fi
         dstep room_for room_for "$id" repair "$u" false || continue
         route=""; route_head=""; [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" == true ]] || read -r route route_head <<<"$(no_finding_repair_route "$u")" || true
         if [[ "$route" == ready-to-merge ]]; then

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Structure and public-safety checks for docs/design/AGENT-SCALE-PRINCIPLES.md and its AGENTS.md pointer (issue #1039).
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -19,7 +18,14 @@ clone_case="$(grep -F '| 2026-11-12 | The clone pool only grows:' "$doc")"
 pointers="$(grep -c 'docs/design/AGENT-SCALE-PRINCIPLES.md' "$repo/AGENTS.md" || true)"
 [[ "$pointers" == 1 ]] || fail "AGENTS.md must hold exactly one pointer line, found $pointers"
 
-leaks="$(grep -nE '/home/|~/\.zenoforge|~/\.vecta|\.vecta-agent|vecta|gerald|mypc' "$doc" || true)"
-[[ -z "$leaks" ]] || fail "private path or name in the public doc:"$'\n'"$leaks"
+home_path_prefix="$(printf '%s/%s/' '' home)"
+private_path_pattern="(^|[^[:alnum:]_.-])(${home_path_prefix}[^[:space:]]+|~/[^[:space:]]+)"
+home_path_example="$(printf '%s/%s/%s/%s' '' home user repository)"
+private_repo_path_example="$(printf '%s/%s' '~' private-repository)"
+[[ "$home_path_example" =~ $private_path_pattern ]] || fail 'path check misses a generic absolute-home example'
+[[ "$private_repo_path_example" =~ $private_path_pattern ]] || fail 'path check misses a generic private-repository example'
+
+leaks="$(grep -nE "$private_path_pattern" "$doc" || true)"
+[[ -z "$leaks" ]] || fail "private path in the public doc:"$'\n'"$leaks"
 
 echo 'agent-scale-principles-doc.test.sh: all assertions passed'

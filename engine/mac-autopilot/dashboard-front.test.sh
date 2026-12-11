@@ -153,6 +153,9 @@ elif [[ "$1 $2" == "api repos/"* ]]; then
 elif [[ "$1 $2" == "api --paginate" && " $* " == *"/actions/runners?per_page=100 "* ]]; then
   echo runner >> "$FAKE_GH_LOG"
   echo '{"runners":[{"name":"fixture","status":"online","busy":false,"labels":[{"name":"cihost-ci"}]},{"name":"fixture-suites","status":"online","busy":false,"labels":[{"name":"lane-x"}]}]}'
+elif [[ "$1 $2" == "run view" ]]; then
+  echo "run-view:$3" >> "$FAKE_GH_LOG"
+  if [[ "$3" == 101 ]]; then echo '{"status":"completed"}'; else echo '{"status":"queued"}'; fi
 elif [[ "$1 $2" == "api search/issues" ]]; then
   printf '%s\n' "$*" >> "$FAKE_PR_LOG"
   [[ " $* " != *" --slurp "* || " $* " != *" --jq "* ]] || { echo 'the --slurp option is not supported with --jq' >&2; exit 1; }
@@ -191,6 +194,13 @@ jq -n --arg timestamp "$pause_since" \
   '{reason:"refactor",caller:"operator",issue:"none",provider:"none",model:"none",timestamp:$timestamp}' > "$AGENT_HOME/PAUSE"
 printf '{"reason":"marker in ZF_HOME","timestamp":"%s"}\n' "$pause_since" > "$ZF_HOME/PAUSE"
 printf '{"reason":"marker in ZF_FACTORY_HOME","timestamp":"%s"}\n' "$pause_since" > "$ZF_FACTORY_HOME/PAUSE"
+jq -n --arg tick "$(iso now)" --arg stale_created "$(iso '-8 minutes')" --arg stale_updated "$(iso '-7 minutes')" \
+  --arg live_created "$(iso '-4 minutes')" --arg live_updated "$(iso '-3 minutes')" --arg expired_created "$(iso '-20 minutes')" \
+  '{schema:1,tick:$tick,prs:[],unfinished_runs:[
+    {databaseId:101,status:"queued",createdAt:$stale_created,updatedAt:$stale_updated},
+    {databaseId:102,status:"queued",createdAt:$live_created,updatedAt:$live_updated},
+    {databaseId:103,status:"queued",createdAt:$expired_created,updatedAt:$expired_created}
+  ],main_runs:{},infra_runs:[]}' > "$a/pr-run-snapshot.json"
 
 # 1. 全部可用：阶段计数 / 滞留 / 顾问 / triage / 发布；每个数字都有标准和状态
 mkfifo "$sup/unrelated.worker.log"
@@ -220,6 +230,12 @@ sed 's/^window.DASH=//; s/;$//' "$f/partial-first.js" | jq -e \
 [[ $(grep -c '^runner$' "$FAKE_GH_LOG") == 1 ]] || fail 'dashboard did not make one keyed runner read'
 run
 [[ $(grep -c '^runner$' "$FAKE_GH_LOG") == 1 ]] || fail 'dashboard refetched runners before the shared five-minute TTL'
+sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
+  jq -e '.ci_live.values.queued_runs == 1' >/dev/null \
+  || fail 'queued run count included an expired entry or a run whose authoritative state is completed'
+grep -Fxq 'run-view:101' "$FAKE_GH_LOG" || fail 'dashboard did not reconcile the stale queued entry with run detail'
+grep -Fxq 'run-view:102' "$FAKE_GH_LOG" || fail 'dashboard did not count a live queued run confirmed by run detail'
+! grep -Fxq 'run-view:103' "$FAKE_GH_LOG" || fail 'dashboard fetched an expired queued entry'
 out="$(front)"
 sed 's/^window.DASH=//; s/;$//' "$MAC_AUTOPILOT_DASHBOARD_OUTPUT" | \
   jq -e '.ci_live.pools.PR.total == 2 and .ci_live.pools.PR.online == 2' >/dev/null \
@@ -539,32 +555,32 @@ import json, sys
 sys.path.insert(0, sys.argv[1]); import dashboard_titles
 cache_path = sys.argv[2]
 with open(cache_path, "w", encoding="utf-8") as cache:
-    json.dump({"zenowangzy/zenoforge": {"555": "Zenoforge title"}}, cache)
-rows = [{"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/zenoforge"},
-        {"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/vecta"}]
+    json.dump({"fixture-owner/title-fixture-one": {"555": "Fixture one title"}}, cache)
+rows = [{"issue": 555, "task": "opt-i555", "repo": "fixture-owner/title-fixture-one"},
+        {"issue": 555, "task": "opt-i555", "repo": "fixture-owner/title-fixture-two"}]
 calls = []
 def fetch(argv, timeout):
     calls.append(argv)
     fields = [argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-F"]
-    assert "owner=ZenoWangzy" in fields and "name=vecta" in fields, fields
-    return json.dumps({"data": {"repository": {"r555": {"title": "VectA title"}}}})
+    assert "owner=fixture-owner" in fields and "name=title-fixture-two" in fields, fields
+    return json.dumps({"data": {"repository": {"r555": {"title": "Fixture two title"}}}})
 
-dashboard_titles.fill_titles(rows, {}, cache_path, fetch, "ZenoWangzy/zenoforge")
-assert [row["task"] for row in rows] == ["Zenoforge title", "VectA title"], rows
+dashboard_titles.fill_titles(rows, {}, cache_path, fetch, "fixture-owner/title-fixture-one")
+assert [row["task"] for row in rows] == ["Fixture one title", "Fixture two title"], rows
 assert len(calls) == 1, calls
 with open(cache_path, encoding="utf-8") as cache_file:
     cache = json.load(cache_file)
-assert cache["zenowangzy/zenoforge#555"] == "Zenoforge title", cache
-assert cache["zenowangzy/vecta#555"] == "VectA title", cache
+assert cache["fixture-owner/title-fixture-one#555"] == "Fixture one title", cache
+assert cache["fixture-owner/title-fixture-two#555"] == "Fixture two title", cache
 
-cached_rows = [{"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/zenoforge"},
-               {"issue": 555, "task": "opt-i555", "repo": "ZenoWangzy/vecta"}]
+cached_rows = [{"issue": 555, "task": "opt-i555", "repo": "fixture-owner/title-fixture-one"},
+               {"issue": 555, "task": "opt-i555", "repo": "fixture-owner/title-fixture-two"}]
 dashboard_titles.fill_titles(cached_rows, {}, cache_path,
                              lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")), "")
-assert [row["task"] for row in cached_rows] == ["Zenoforge title", "VectA title"], cached_rows
+assert [row["task"] for row in cached_rows] == ["Fixture one title", "Fixture two title"], cached_rows
 
-batch_rows = [{"issue": number, "task": f"opt-i{number}", "repo": f"ZenoWangzy/{repo}"}
-              for repo in ("zenoforge", "vecta") for number in (555, 556)]
+batch_rows = [{"issue": number, "task": f"opt-i{number}", "repo": f"fixture-owner/{repo}"}
+              for repo in ("title-fixture-one", "title-fixture-two") for number in (555, 556)]
 batch_repos = []
 def fetch_batch(argv, timeout):
     fields = [argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-F"]
@@ -572,13 +588,13 @@ def fetch_batch(argv, timeout):
     query = next(argv[index + 1] for index, value in enumerate(argv[:-1]) if value == "-f")
     assert "r555:issueOrPullRequest" in query and "r556:issueOrPullRequest" in query, query
     batch_repos.append(repo)
-    title = "Zenoforge" if repo == "zenoforge" else "VectA"
+    title = "Fixture one" if repo == "title-fixture-one" else "Fixture two"
     return json.dumps({"data": {"repository": {
         "r555": {"title": f"{title} 555"}, "r556": {"title": f"{title} 556"}}}})
 
 dashboard_titles.fill_titles(batch_rows, {}, cache_path + ".batch", fetch_batch, "")
-assert batch_repos == ["vecta", "zenoforge"], batch_repos
-assert [row["task"] for row in batch_rows] == ["Zenoforge 555", "Zenoforge 556", "VectA 555", "VectA 556"], batch_rows
+assert batch_repos == ["title-fixture-one", "title-fixture-two"], batch_repos
+assert [row["task"] for row in batch_rows] == ["Fixture one 555", "Fixture one 556", "Fixture two 555", "Fixture two 556"], batch_rows
 print("dashboard fill_titles scopes titles and batches missing issues by repo: PASS")
 CHECK
 
@@ -743,5 +759,197 @@ if (start < 0 || !section.includes("ZenoWangzy/zenoforge") || !section.includes(
   throw new Error("rendered Zenoforge section lacks its counts, workers or worker model: " + section);
 console.log("Zenoforge section: " + section.replace(/<[^>]+>/g," ").replace(/&amp;/g,"&").replace(/\s+/g," ").trim());
 JS
+  target_host="$f/target-host"; zen_state="$f/target-zenoforge"; paused_state="$f/target-paused"
+  target_config="$target_host/factories.json"; target_fixture_host=host-test
+  zen_runtime="$zen_state/hosts/$target_fixture_host/.scratch-supervisor/autopi"
+  paused_runtime="$paused_state/hosts/$target_fixture_host/.scratch-supervisor/autopi"
+  mkdir -p "$target_host" "$zen_runtime" "$paused_runtime"
+  printf '%s\n' '{"tick_seconds":120}' > "$zen_runtime/config.json"
+  printf '%s\n' '{"tick_seconds":120}' > "$paused_runtime/config.json"
+  jq -n --arg zen "$zen_state" --arg paused "$paused_state" '{schema_version:1,factories:[
+    {name:"paused",target_repository:"example/paused-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$paused,control_record:($paused+"/PAUSE")},
+    {name:"zenoforge",target_repository:"example-owner/product-fixture",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$zen,control_record:($zen+"/PAUSE")}
+  ]}' > "$target_config"
+  printf '%s\n' '{"units":[{"id":"zen-unit-only","stage":"implement","title":"Zenoforge fixture unit"}]}' > "$zen_runtime/units.json"
+  printf '%s\n' '{"workers":[{"pid":301,"unit":"zen-worker-only"}]}' > "$zen_runtime/workers.json"
+  printf '%s\n' '{"generated_at":"2026-12-06T08:00:00Z","metrics":[{"id":"zen-health-only","node":"host","desc":"Zenoforge fixture health","meaning":"Zenoforge fixture health","value":91,"healthy":80,"unhealthy":50,"higher_is_better":true,"status":"OK"}]}' > "$zen_runtime/node-health.json"
+  printf '%s\n' '{"units":[{"id":"paused-unit-only","stage":"implement","title":"Paused fixture unit"}]}' > "$paused_runtime/units.json"
+  printf '%s\n' '{"workers":[{"pid":302,"unit":"paused-worker-only"}]}' > "$paused_runtime/workers.json"
+  printf '%s\n' '{"generated_at":"2026-12-06T08:01:00Z","metrics":[{"id":"paused-health-only","node":"host","desc":"Paused fixture health","meaning":"Paused fixture health","value":24,"healthy":80,"unhealthy":50,"higher_is_better":true,"status":"UNHEALTHY"}]}' > "$paused_runtime/node-health.json"
+  printf '%s\n' '{"timestamp":"2026-12-06T08:02:03Z","reason":"fixture pause"}' > "$paused_state/PAUSE"
+  target_dashboard="$f/target-sections.js"
+  env AGENT_HOME="$target_host" ZF_FACTORY_CONFIG_FILE="$target_config" ZF_FACTORY_REPO=ZenoWangzy/zenoforge ZF_HOST_ID="$target_fixture_host" \
+    ZF_ENGINE_REPO=ZenoWangzy/zenoforge ZF_FACTORY_TARGET_REPOSITORY=example-owner/product-fixture \
+    ZF_DASHBOARD_REPOS=example-owner/product-fixture,example/paused-target \
+    WORKER_SCRATCH_ROOT="$worker_scratch" LUNA_WORKER_SLICE_DIR="$worker_slice" LUNA_SLOTS="$worker_slots" \
+    MAC_AUTOPILOT_DASHBOARD_OUTPUT="$target_dashboard" MAC_AUTOPILOT_FRONT_CACHE="$f/target-front-cache.json" \
+    python3 "$script_dir/gen_dashboard.py"
+  target_data="$f/target-sections.json"
+  sed 's/^window.DASH=//; s/;$//' "$target_dashboard" > "$target_data"
+  target_failures=0
+  if jq -e '
+    [.target_sections[].repo] == ["ZenoWangzy/zenoforge","example/paused-target","example-owner/product-fixture"]
+    and ([.target_sections[2].units[].id] == ["zen-unit-only"])
+    and ([.target_sections[2].workers[].unit] == ["zen-worker-only"])
+    and ([.target_sections[2].health.metrics[].id] == ["zen-health-only"])
+    and ([.target_sections[1].units[].id] == ["paused-unit-only"])
+    and ([.target_sections[1].workers[].unit] == ["paused-worker-only"])
+    and ([.target_sections[1].health.metrics[].id] == ["paused-health-only"])
+    and (.target_sections[2].pause.paused == null)
+    and (.target_sections[1].pause.paused == true)' "$target_data" >/dev/null; then
+    echo 'ok - target sections isolate their units, workers and health, with Zenoforge first'
+  else
+    echo 'not ok - target sections isolate their units, workers and health, with Zenoforge first' >&2
+    target_failures=$((target_failures + 1))
+  fi
+  if jq -e '.target_sections[1].pause.since == "2026-12-06T08:02:03Z"' "$target_data" >/dev/null; then
+    echo 'ok - paused target section carries its pause time'
+  else
+    echo 'not ok - paused target section carries its pause time' >&2
+    target_failures=$((target_failures + 1))
+  fi
+  if node - "$script_dir/dashboard.html" "$target_dashboard" <<'JS'
+const fs = require("fs"), vm = require("vm"), [page, dataFile] = process.argv.slice(2), source = fs.readFileSync(page, "utf8");
+const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1], raw = fs.readFileSync(dataFile, "utf8");
+const D = JSON.parse(raw.replace(/^window\.DASH=/, "").replace(/;\s*$/, ""));
+const el = () => ({innerHTML:"",textContent:"",classList:{add(){},remove(){},contains(){return false}},style:{},addEventListener(){},setAttribute(){},removeAttribute(){},appendChild(){},remove(){},dataset:{}});
+const els = {}, storage = {getItem(){return null},setItem(){}}, document = {getElementById:id => els[id] ||= el(),addEventListener(){},createElement:el,head:el(),documentElement:el(),title:""};
+const context = {document,localStorage:storage,sessionStorage:storage,setInterval(){},setTimeout(){},innerWidth:1440,innerHeight:900,location:{reload(){}},console,Date,Math,JSON,Number,String,Object,Array,Set,encodeURIComponent};
+context.window=context; context.scrollTo=()=>{}; context.DASH=D; vm.createContext(context); vm.runInContext(script,context,{filename:"dashboard.html"});
+const rendered = context.__dash.MODULES.find(module => module.id === "overview").render(D);
+const target = repo => {
+  const match = rendered.match(new RegExp(`<article class="target-runtime-section" data-repo="${repo}">([\\s\\S]*?)<\\/article>`));
+  if (!match) throw new Error(`missing rendered target section ${repo}`);
+  return match[1];
+};
+const zen = target("example-owner/product-fixture"), paused = target("example/paused-target");
+for (const [html, own, other] of [[zen,["Zenoforge fixture unit","zen-worker-only","Zenoforge fixture health"],["Paused fixture unit","paused-worker-only","Paused fixture health"]],
+                                 [paused,["Paused fixture unit","paused-worker-only","Paused fixture health","2026-12-06T08:02:03Z"],["Zenoforge fixture unit","zen-worker-only","Zenoforge fixture health"]]]) {
+  if (!own.every(value => html.includes(value)) || other.some(value => html.includes(value)))
+    throw new Error(`target section mixed runtime data: ${html}`);
+}
+if (rendered.indexOf('data-repo="ZenoWangzy/zenoforge"') > rendered.indexOf('data-repo="example/paused-target"'))
+  throw new Error("Zenoforge target section is not first");
+JS
+  then
+    echo 'ok - dashboard renders each target section with only its own runtime data'
+  else
+    echo 'not ok - dashboard renders each target section with only its own runtime data' >&2
+    target_failures=$((target_failures + 1))
+  fi
+  live_shape="$f/live-shape"; vecta_name="$(printf '%s%s' '.vecta' '-agent')"; vecta_home="$live_shape/$vecta_name"; zen_home="$live_shape/.zenoforge"
+  vecta_checkout="$vecta_home/checkout"; zen_checkout="$zen_home/checkout"; other_checkout="$live_shape/other-target"; vecta_shared_clone="$zen_home/clones/vecta-rehearsal-round-two"
+  vecta_runtime="$vecta_checkout/.scratch-supervisor/autopi"; zen_runtime="$zen_checkout/.scratch-supervisor/autopi"
+  mkdir -p "$vecta_runtime" "$zen_runtime"
+  cp -a "$a/." "$vecta_runtime/"
+  rm -f "$vecta_runtime/units-archive.json"
+  for row in "$vecta_checkout:ZenoWangzy/vecta" "$zen_checkout:ZenoWangzy/zenoforge" "$other_checkout:example/other-target" "$vecta_shared_clone:ZenoWangzy/vecta"; do
+    checkout="${row%%:*}"; repo="${row#*:}"
+    git init -q -b main "$checkout"
+    git -C "$checkout" remote add origin "https://github.com/$repo.git"
+    printf '%s\n' fixture > "$checkout/fixture.txt"
+    git -C "$checkout" add fixture.txt
+    git -C "$checkout" commit -qm fixture
+  done
+  printf '%s\n' '{"units":[{"id":"vecta-live-unit","stage":"implement-pending"}]}' > "$vecta_runtime/units.json"
+  printf '%s\n' "{\"workers\":[{\"pid\":$$,\"key\":\"vecta-live-worker\",\"repo\":\"ZenoWangzy/vecta\",\"workdir\":\"$vecta_checkout/wt/vecta-live-worker\"}]}" > "$vecta_runtime/workers.json"
+  printf '%s\n' '{"generated_at":"2026-12-06T08:00:00Z","metrics":[{"id":"vecta-live-health","value":91,"status":"OK"}]}' > "$vecta_runtime/node-health.json"
+  printf '%s\n' '{"status":"released","sha":"vecta-release-sha"}' > "$vecta_runtime/release-train.json"
+  printf '%s\n' '{"timestamp":"2026-11-30T10:44:40Z","reason":"fixture pause"}' > "$vecta_home/PAUSE"
+  for row in "zenoforge-live-worker:$zen_checkout" "vecta-rehearsal-round-two:$vecta_shared_clone" "unregistered-live-worker:$other_checkout"; do
+    worker_key="${row%%:*}"; worker_cwd="${row#*:}"; worker_dir="$zen_home/scratch/luna/$worker_key"
+    mkdir -p "$worker_dir"
+    printf '%s\n' "$$" > "$worker_dir/wrapper.pid"
+    printf '%s\n' "$worker_cwd" > "$worker_dir/cwd"
+  done
+  fixture_today="$(TZ=America/Los_Angeles date +%F)"
+  printf 'pass lane=0/1 %sT19:00:00Z: fixture candidate\n%sT19:01:00Z 9001 MERGED fixture\n' "$fixture_today" "$fixture_today" > "$zen_home/scratch/rl-merge-lane.log"
+  fixture_pin=abcdef0123456789abcdef0123456789abcdef01
+  mkdir -p "$zen_home/engine-versions/$fixture_pin/engine"
+  ln -s "engine-versions/$fixture_pin/engine" "$zen_home/engine-live"
+  run_live_shape() {
+    env AGENT_HOME="$zen_home" ZF_HOME="$zen_home" ZF_FACTORY_HOME="$zen_home" MAC_AUTOPILOT_READ_ONLY=1 \
+      ZF_FACTORY_CONFIG_FILE="$live_shape/no-factories.json" ZF_HOST_ID=zenowang \
+      ZF_ENGINE_REPO=ZenoWangzy/zenoforge ZF_FACTORY_TARGET_REPOSITORY=ZenoWangzy/zenoforge \
+      MAC_AUTOPILOT_ROOT="$vecta_checkout" MAC_AUTOPILOT_SUPERVISOR_DIR="$vecta_checkout/.scratch-supervisor" \
+      MAC_AUTOPILOT_RUNTIME_DIR="$vecta_runtime" AUTOPILOT_PAUSE_FILE="$vecta_home/PAUSE" \
+      WORKER_SCRATCH_ROOT="$zen_home/scratch" ZF_LUNA_DIR="$live_shape/empty-luna" \
+      LUNA_WORKER_SLICE_DIR="$worker_slice" LUNA_SLOTS="$worker_slots" \
+      GH_KEY_CACHE_DIR="$f/gh-key-cache" MAC_AUTOPILOT_COST_CACHE="$live_shape/cost.json" \
+      "$@" python3 "$script_dir/gen_dashboard.py"
+  }
+  live_dashboard="$live_shape/live-layout.js"
+  run_live_shape MAC_AUTOPILOT_DASHBOARD_OUTPUT="$live_dashboard" MAC_AUTOPILOT_FRONT_CACHE="$live_shape/front-cache.json" >/dev/null
+  live_data="$live_shape/live-layout.json"
+  sed 's/^window.DASH=//; s/;$//' "$live_dashboard" > "$live_data"
+  if jq -e '
+    [.target_sections[].repo] == ["ZenoWangzy/zenoforge","ZenoWangzy/vecta"]
+    and .target_sections[0].units == null and .target_sections[0].health == null
+    and .target_sections[0].pause.paused == null
+    and [.target_sections[0].workers[].key] == ["zenoforge-live-worker"]
+    and .target_sections[0].workers[0].repo == "ZenoWangzy/zenoforge"
+    and .target_sections[0].delivery.engine_pin == "'"$fixture_pin"'"
+    and .target_sections[0].delivery.merged_today == 1
+    and .target_sections[0].delivery.merge_lanes[0].lane == 0
+    and .target_sections[0].release_train == null
+    and .target_sections[1].release_train.status == "released"
+    and .target_sections[1].release == null
+    and .target_sections[1].delivery == null
+    and .target_worker_report.luna_workers_seen == 3
+    and .target_worker_report.unattributed_luna_workers == 1
+    and [.target_sections[1].units[].id] == ["vecta-live-unit"]
+    and [.target_sections[1].workers[].key] == ["vecta-live-worker","vecta-rehearsal-round-two"]
+    and .target_sections[1].workers[1].cwd_repo == "ZenoWangzy/vecta"
+    and [.target_sections[1].health.metrics[].id] == ["vecta-live-health"]
+    and .target_sections[1].pause.paused == true
+    and .target_sections[1].pause.since == "2026-11-30T10:44:40Z"' "$live_data" >/dev/null; then
+    echo 'ok - live-shaped targets keep their own data and preserve absent stages'
+  else
+    echo 'not ok - live-shaped targets keep their own data and preserve absent stages' >&2
+    target_failures=$((target_failures + 1))
+  fi
+  if node - "$script_dir/dashboard.html" "$live_dashboard" <<'JS'
+const fs = require("fs"), vm = require("vm"), [page, dataFile] = process.argv.slice(2), source = fs.readFileSync(page, "utf8");
+const script = [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1], raw = fs.readFileSync(dataFile, "utf8"), D = JSON.parse(raw.replace(/^window\.DASH=/, "").replace(/;\s*$/, ""));
+const el = () => ({innerHTML:"",textContent:"",classList:{add(){},remove(){},contains(){return false}},style:{},addEventListener(){},setAttribute(){},removeAttribute(){},appendChild(){},remove(){},dataset:{}});
+const els = {}, storage = {getItem(){return null},setItem(){}}, document = {getElementById:id => els[id] ||= el(),addEventListener(){},createElement:el,head:el(),documentElement:el(),title:""};
+const context = {document,localStorage:storage,sessionStorage:storage,setInterval(){},setTimeout(){},innerWidth:1440,innerHeight:900,location:{reload(){}},console,Date,Math,JSON,Number,String,Object,Array,Set,encodeURIComponent};
+context.window=context; context.scrollTo=()=>{}; context.DASH=D; vm.createContext(context); vm.runInContext(script,context,{filename:"dashboard.html"});
+const html = context.__dash.MODULES.find(module => module.id === "overview").render(D), start = html.indexOf('data-repo="ZenoWangzy/zenoforge"'), end = html.indexOf("</article>",start), zen = html.slice(start,end);
+if (!zen.includes("工作单元 无") || !zen.includes("员工 1") || !zen.includes("暂停状态 无") || !zen.includes("zenoforge-live-worker")) throw new Error("missing target stages were rendered as counts or the target worker was lost: " + zen);
+if (!zen.includes("engine pin abcdef0123456789abcdef0123456789abcdef01") || !zen.includes("今日 MERGED 1") || !zen.includes("lane 0/1") || zen.includes("vecta-release-sha")) throw new Error("Zenoforge delivery data is missing or another target's release data leaked: " + zen);
+const vectaStart = html.indexOf('data-repo="ZenoWangzy/vecta"'), vectaEnd = html.indexOf("</article>",vectaStart), vecta = html.slice(vectaStart,vectaEnd);
+if (!vecta.includes("vecta-release-sha") || !vecta.includes("released") || vecta.includes("engine pin abcdef0123456789abcdef0123456789abcdef01")) throw new Error("VectA release data was not kept in its section: " + vecta);
+JS
+  then
+    echo 'ok - missing target stages render as none'
+  else
+    echo 'not ok - missing target stages render as none' >&2
+    target_failures=$((target_failures + 1))
+  fi
+  printf '%s\n' "{\"units\":[{\"id\":\"foreign-unit\",\"repo\":\"ZenoWangzy/vecta\",\"workdir\":\"$vecta_checkout/wt/foreign-unit\"}]}" > "$zen_runtime/units.json"
+  printf '%s\n' "{\"workers\":[{\"key\":\"foreign-workdir\",\"repo\":\"ZenoWangzy/zenoforge\",\"workdir\":\"$vecta_checkout/wt/foreign-workdir\"},{\"key\":\"foreign-repo\",\"repo\":\"ZenoWangzy/vecta\",\"workdir\":\"$zen_checkout/wt/foreign-repo\"},{\"key\":\"foreign-cwd-origin\",\"repo\":\"ZenoWangzy/zenoforge\",\"cwd_repo\":\"ZenoWangzy/zenoforge\",\"workdir\":\"$vecta_checkout/wt/foreign-cwd-origin\"}]}" > "$zen_runtime/workers.json"
+  git init -q -b main "$vecta_checkout/wt/foreign-cwd-origin"
+  git -C "$vecta_checkout/wt/foreign-cwd-origin" remote add origin https://github.com/ZenoWangzy/vecta.git
+  rejected_dashboard="$live_shape/rejected.js"; provenance_log="$live_shape/provenance.log"
+  if run_live_shape MAC_AUTOPILOT_DASHBOARD_OUTPUT="$rejected_dashboard" MAC_AUTOPILOT_FRONT_CACHE="$live_shape/rejected-front-cache.json" >"$provenance_log" 2>&1; then
+    echo 'not ok - target provenance mismatch did not fail dashboard generation' >&2
+    target_failures=$((target_failures + 1))
+  elif grep -Fq 'dashboard target provenance mismatch' "$provenance_log" && grep -Fq 'foreign-unit' "$provenance_log" && grep -Fq 'units' "$provenance_log" && grep -Fq 'foreign-workdir' "$provenance_log" && grep -Fq 'workdir' "$provenance_log" && grep -Fq 'foreign-repo' "$provenance_log" && grep -Fq 'repo' "$provenance_log" && grep -Fq 'foreign-cwd-origin' "$provenance_log" && grep -Fq 'cwd repo' "$provenance_log" && [[ ! -e "$rejected_dashboard" ]]; then
+    echo 'ok - foreign target worker provenance fails dashboard generation clearly'
+  else
+    echo 'not ok - target provenance failure was unclear or wrote the dashboard' >&2
+    target_failures=$((target_failures + 1))
+  fi
+  forbidden_runtime="$(printf '%s%s%s' '.vecta' '-agent' '/.scratch-supervisor/autopi')"
+  dashboard_sources=("$script_dir/gen_dashboard.py" "$script_dir/dashboard_views.py" "$script_dir/dashboard_targets.py" "$script_dir/scheduler.sh" "$script_dir/scheduler.d/locks-views.sh" "$script_dir/dashboard.html")
+  while IFS= read -r template; do dashboard_sources+=("$template"); done < <(find "$script_dir/../systemd" -type f -iname '*dashboard*' -print 2>/dev/null)
+  if grep -Fq "$forbidden_runtime" "${dashboard_sources[@]}"; then
+    echo 'not ok - dashboard source names a literal target runtime path' >&2
+    target_failures=$((target_failures + 1))
+  else
+    echo 'ok - dashboard source has no literal target runtime path'
+  fi
+  (( target_failures == 0 )) || fail "$target_failures target runtime dashboard assertions failed"
 ) || fail 'rendered per-repository dashboard did not show each repo and its own workers'
 echo "dashboard-front.test.sh: PASS"

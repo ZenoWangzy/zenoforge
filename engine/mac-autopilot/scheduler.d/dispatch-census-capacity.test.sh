@@ -499,8 +499,6 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
     || fail 'stale owner wait markers were not cleared after admission'
 )
 
-# A stop-loss that repeats an earlier round's failure is decided by the cap-default route, not sent to the arbiter (row 93: row 90 saw 0 of 4 requeues deliver).
-# Hash and number noise must not hide the repeat; a fresh failure and a unit already given a cap default still go to the supervisor.
 scheduler_issue_state() { printf '{"state":"in-progress"}\n'; }
 scheduler_route_to_recut() { :; }
 tick_pr_state() { printf 'OPEN\n'; }
@@ -596,8 +594,6 @@ stop_loss_case issue-4915 "$(red_history "$same_a" "$same_b" '[]' | jq -c '.[0:2
 stop_loss_case issue-4916 "$(red_history "$same_a" "$same_b" '[{"stage":"supervisor-cap-default","result":"branch=park: earlier","at":"2026-11-07T10:00:00Z"}]')" 160 repair-pending
 [[ "$stop_loss_calls" == 1 && "$(case_stage issue-4916)" == repair-pending ]] || fail "a unit that already had its cap default must still go to the supervisor (calls=$stop_loss_calls)"
 
-# A fresh signal (review request-changes, merge conflict, a first-time red) at rounds 3 of 3 is requeued by the scheduler with no model run (row 94: the arbiter
-# requeued 30 of 31 and 16 of 22 delivered). The event names the signal. A repeat of that signal is the same failure; a different one requeues once more; a third goes to the arbiter.
 fresh_prefix='scheduler fresh-signal requeue: '
 fresh_events() { # stages and results of the unit's history, one per line
   jq -r --arg id "$1" '.units[] | select(.id == $id) | .history[] | .stage + " " + (.result // "")' "$UNITS"
@@ -683,15 +679,12 @@ stop_loss_case issue-4932 "[$rework]" 532 repair-pending
 fresh_rate null
 stop_loss_case issue-4933 "[$rework]" 533 repair-pending
 [[ "$stop_loss_calls" == 0 && "$(fresh_events issue-4933 | grep -c "$fresh_prefix")" == 1 ]] || fail "no rate (under 6 outcomes) did not requeue (calls=$stop_loss_calls)"
-# Human PR feedback (#119): a human changes-requested review on a ready PR moves the unit to repair (CHANGES_REQUESTED in the
-# census), and the repair hint carries the human reviews and line comments since the last write-start: no bot, no engine
-# comment (vecta-agent-comment marker), nothing from before the dispatch, capped with links.
 jq -n '[{state:"CHANGES_REQUESTED",submitted_at:"2026-11-11T01:00:00Z",user:{login:"human-reviewer",type:"User"},body:"take approach B instead",html_url:"https://example.test/r1"},
   {state:"COMMENTED",submitted_at:"2026-11-11T02:00:00Z",user:{login:"ci-bot[bot]",type:"Bot"},body:"bot noise",html_url:"https://example.test/r2"},
   {state:"CHANGES_REQUESTED",submitted_at:"2026-10-01T00:00:00Z",user:{login:"old-reviewer",type:"User"},body:"stale",html_url:"https://example.test/r0"}]' > "$fixture/human-reviews.json"
 jq -n '[{created_at:"2026-11-11T01:30:00Z",user:{login:"human-reviewer",type:"User"},body:"use B here",path:"engine/x.sh",html_url:"https://example.test/c1"},
   {created_at:"2026-11-11T01:45:00Z",user:{login:"ci-bot[bot]",type:"Bot"},body:"bot line",path:"engine/x.sh",html_url:"https://example.test/c2"},
-  {created_at:"2026-11-11T03:00:00Z",user:{login:"zeno",type:"User"},body:"<!-- vecta-agent-comment -->\nagent note",path:"engine/x.sh",html_url:"https://example.test/c3"}]' > "$fixture/human-comments.json"
+  {created_at:"2026-11-11T03:00:00Z",user:{login:"zeno",type:"User"},body:"<!-- zf-agent-comment -->\nagent note",path:"engine/x.sh",html_url:"https://example.test/c3"}]' > "$fixture/human-comments.json"
 gh() {
   printf '%s %s\n' "${1:-}" "${2:-}" >> "$GH_CALLS"
   case "$*" in

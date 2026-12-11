@@ -36,8 +36,9 @@ test('independent ADR, practice, health and size entries merge in either order',
     write(`docs/adr/issue-1980-${name}.md`, `# ${name}\n> **Status:** accepted\n> **Decision:** ${name} decision.\n> **Terms:** ${name}\n`);
     write(`docs/agents/practices.d/${name}.md`, `| ${name} practice | advisory: fixture | [ADR](../../adr/issue-1980-${name}.md) |\n`);
     write('engine/mac-autopilot/NODE-HEALTH.md', `# Health\n\n| Node | Metric | Bound |\n|---|---|---|\n| ${name} | \`${name}.metric\` | 1 |\n`);
-    write(`engine/${name}.sh`, 'line\n'.repeat(801));
-    write(`tools/size-baseline.d/engine/${name}.sh.txt`, `801\tengine/${name}.sh\n`);
+    const source = 'x'.repeat(80001);
+    write(`engine/${name}.sh`, source);
+    write(`tools/size-baseline.d/engine/${name}.sh.txt`, `${Buffer.byteLength(source)}\tengine/${name}.sh\n`);
     git('add', '.');
     git('commit', '-qm', name);
   }

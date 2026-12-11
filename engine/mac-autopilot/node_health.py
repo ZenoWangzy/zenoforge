@@ -793,8 +793,6 @@ def shared_append_rebase_metrics(path, repo, since, now):
 
 
 def post_land_runs_ratio(requests_dir, repo, since, now, gh_json):
-    """Post-land Pipeline suites runs per direct-main landing in the window. None when nothing landed
-    or the run list cannot be read (no observation); 0 with landings is the broken-check signal."""
     landings = 0
     for path in glob.glob(os.path.join(requests_dir, "*.json")):
         try:
@@ -809,12 +807,17 @@ def post_land_runs_ratio(requests_dir, repo, since, now, gh_json):
     if not landings or not repo:
         return None
     created = urllib.parse.quote(">=" + since.strftime("%Y-%m-%dT%H:%M:%SZ"))
-    response = gh_json(["api", f"repos/{repo}/actions/workflows/pipeline-suites.yml/runs?branch=main&per_page=100&created={created}"],
-                       GH_DELIVERY_CALL_TIMEOUT)
-    if not isinstance(response, dict) or not isinstance(response.get("workflow_runs"), list):
-        return None
-    runs = sum(1 for run in response["workflow_runs"] if str(run.get("display_title") or "").startswith("Pipeline suites post-land "))
-    return runs / landings
+    page = runs = 0
+    while True:
+        page += 1
+        response = gh_json(["api", f"repos/{repo}/actions/workflows/pipeline-suites.yml/runs?branch=main&per_page=100&created={created}&page={page}"], GH_DELIVERY_CALL_TIMEOUT)
+        batch = response.get("workflow_runs") if isinstance(response, dict) else None
+        if not isinstance(batch, list) or any(
+                not isinstance(r, dict) or not isinstance(r.get("display_title"), str) for r in batch):
+            return None
+        runs += sum(r["display_title"].startswith("Pipeline suites post-land ") for r in batch)
+        if len(batch) < 100:
+            return runs / landings
 
 
 RED_STAGES = ("ci-red", "ci-test-red", "ci-red-rerun")
@@ -1376,7 +1379,7 @@ def main():
     metrics["loop.advisor_fail_pct"] = ledger_metrics(units, now - timedelta(hours=24), now)["loop.advisor_fail_pct"]
     repo = os.environ.get("ZF_REPO", "")
     log = os.path.join(a, "scheduler.log")
-    log_rows, future_stamped = ledger_history.scheduler_log_lines(log, now, strict=True); scheduler_cpu = scheduler_cpu_health.collect(log_rows, a, now, sample=bool(args.json), current=args.now is None)
+    log_rows, future_stamped = ledger_history.scheduler_health_log_lines(log, now); scheduler_cpu = scheduler_cpu_health.collect(log_rows, a, now, sample=bool(args.json), current=args.now is None)
     release_events = ledger_history.release_acceptances(a, now=now, scheduler_rows=log_rows)
     delivery_unavailable, delivery_served = {}, {}
     issue_rows, pr_rows = gh_delivery_rows(repo, now, units, release_events, delivery_unavailable,

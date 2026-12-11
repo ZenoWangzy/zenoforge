@@ -112,6 +112,35 @@ cls() { token_park_class "$1"; }
 [[ "$(cls '{"history":[{"stage":"supervisor-escalated","result":"size admission: 900 changed lines"}]}')" == undersized ]] || fail "size escalation = undersized"
 [[ "$(cls '{}')" == unclassified ]] || fail "no evidence = unclassified"
 
+zero_unit='{"units":[{"id":"measured-zero","issue":12,"pr":12,"lane":"pr","branch":"agent/issue-12","task":"measured zero","stage":"implement-pending","spend_runs":[{"fresh_tokens":0}],"history":[]}]}'
+echo "$zero_unit" > "$UNITS"
+token_spend_gate measured-zero "$(jq -c '.units[0]' <<<"$zero_unit")" || fail "measured zero remains dispatchable"
+echo '{"workers":[]}' > "$WORKERS"
+unknown_spend_case() {
+  local id="$1" run_json="$2" unit
+  unit="$(jq -cn --arg id "$id" --argjson run "$run_json" '{units:[{id:$id,issue:12,pr:12,lane:"pr",branch:"agent/issue-12",task:"unknown worker spend",stage:"implement-pending",spend_runs:[{fresh_tokens:0},$run],history:[]}]}')"
+  echo "$unit" > "$UNITS"
+  [[ "$(token_spend_verdict "$(jq -c '.units[0]' <<<"$unit")")" == unknown ]] || fail "$id: unknown spend is not distinct from zero"
+  token_spend_gate "$id" "$(jq -c '.units[0]' "$UNITS")" check-only && fail "$id: check-only allowed unknown spend" || true
+  [[ "$(field "$id" .stage)" == implement-pending ]] || fail "$id: check-only changed the unit"
+  token_spend_gate "$id" "$(jq -c '.units[0]' "$UNITS")" && fail "$id: unknown spend was dispatched" || true
+  [[ "$(field "$id" .stage)" == supervisor-review ]] || fail "$id: unknown spend did not reach supervisor arbitration"
+  [[ "$(field "$id" '[.history[] | select(.stage=="supervisor-escalated" and (.result | startswith("unknown worker spend:")))] | length')" == 1 ]] || fail "$id: unknown spend was not escalated once"
+  if [[ "$id" == unknown-missing ]]; then
+    dispatch_supervisor_arbiters
+    [[ "$(jq '[.workers[] | select(.type=="supervise" and .unit=="unknown-missing")] | length' "$WORKERS")" == 1 ]] || fail "$id: automatic arbitration did not start once"
+    set_unit "$id" "$(hist supervisor-requeue 'arbiter requeue') | .stage=\"implement-pending\""
+    token_spend_gate "$id" "$(jq -c '.units[0]' "$UNITS")" && fail "$id: requeue dispatched with unknown spend" || true
+    [[ "$(field "$id" .stage)" == implement-pending ]] || fail "$id: unresolved spend did not remain pending after arbitration"
+    [[ "$(field "$id" '[.history[] | select(.stage=="supervisor-escalated" and (.result | startswith("unknown worker spend:")))] | length')" == 1 ]] || fail "$id: requeue repeated the arbitration"
+    set_unit "$id" '.spend_runs[1].fresh_tokens=0'
+    token_spend_gate "$id" "$(jq -c '.units[0]' "$UNITS")" || fail "$id: corrected spend did not resume dispatch"
+  fi
+}
+unknown_spend_case unknown-missing '{"log":"missing"}'
+unknown_spend_case unknown-null '{"log":"null","fresh_tokens":null}'
+unknown_spend_case unknown-invalid '{"log":"invalid","fresh_tokens":"unknown"}'
+
 # ---- 3. soft line: park, exactly one arbiter dispatch with the table and class ----
 run() { jq -cn --arg log "$1" --arg start "$2" --arg phase "$3" --argjson fresh "$4" '{log:$log,start:$start,phase:$phase,backend:"codex",minutes:12.5,fresh_tokens:$fresh}'; }
 soft_unit() { # id fresh-a fresh-b

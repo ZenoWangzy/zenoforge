@@ -14,9 +14,11 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zf-engine-'));
 function fakeEngine(root) {
   fs.mkdirSync(path.join(root, 'systemd'), { recursive: true });
   fs.mkdirSync(path.join(root, SHIM_DIR), { recursive: true });
+  fs.mkdirSync(path.join(root, 'worker-search-scope'), { recursive: true });
   fs.writeFileSync(path.join(root, 'run-tick.sh'), '#!/bin/sh\n', { mode: 0o755 });
   fs.writeFileSync(path.join(root, 'systemd', 'a.service'), 'shipped\n');
   fs.writeFileSync(path.join(root, SHIM_DIR, SHIM_TARGET), '#!/bin/sh\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(root, 'worker-search-scope', 'guard.py'), '#!/usr/bin/env python3\n', { mode: 0o755 });
 }
 const quiet = () => new Actions({ log: () => {} });
 const install = (act, o) => installEngine(act, { overlay: { 'systemd/a.service': 'rendered\n' }, ...o });
@@ -29,6 +31,7 @@ test('install copies, applies the overlay, restores shim links and flips current
   assert.equal(fs.readFileSync(path.join(root, 'current', 'systemd', 'a.service'), 'utf8'), 'rendered\n');
   assert.equal(fs.readFileSync(path.join(src, 'systemd', 'a.service'), 'utf8'), 'shipped\n', 'package copy untouched');
   for (const n of SHIM_NAMES) assert.equal(fs.readlinkSync(path.join(root, 'current', SHIM_DIR, n)), SHIM_TARGET);
+  for (const n of ['rg', 'find', 'grep']) assert.equal(fs.readlinkSync(path.join(root, 'current', 'worker-search-scope', n)), 'guard.py');
   assert.ok(fs.statSync(path.join(root, 'current', 'run-tick.sh')).mode & 0o111, 'exec bit kept');
   assert.deepEqual(fs.readdirSync(root).filter((e) => e.includes('stage')), [], 'no staging dir left behind');
 });
@@ -133,5 +136,9 @@ test('every symlink in the packaged engine is one the installer restores (npm pa
     }
   };
   walk(realEngine);
-  assert.deepEqual(found.sort(), SHIM_NAMES.map((n) => path.join(SHIM_DIR, n)).sort());
+  assert.deepEqual(found.sort(), [
+    ...SHIM_NAMES.map((n) => path.join(SHIM_DIR, n)),
+    ...['rg', 'find', 'grep'].map((n) => path.join('worker-search-scope', n)),
+    ...['cp', 'install', 'mv', 'sh', 'tee'].map((n) => path.join('worker-write-guard', 'bin', n)),
+  ].sort());
 });

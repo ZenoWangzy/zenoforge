@@ -36,13 +36,11 @@ assert_status 2 18 9 2 invalid
 [[ "$(hand_dispatch_worker_priority optimization)" == opt ]] || { echo 'not ok - optimization tier reaches luna/zc as opt' >&2; exit 1; }
 [[ "$(hand_dispatch_worker_priority general)" == normal ]] || { echo 'not ok - general tier reaches luna/zc as normal' >&2; exit 1; }
 
-# Implement admission is memory only (ruling crash-guard-is-memory-not-load, 2026-10-08).
 if sed -n '/^agent_implement_dispatch_resources_allow() {/,/^}/p' "$SCRIPT_DIR/lib.d/dispatch-gates.sh" | grep -q 'dispatch_load_exceeded'; then
   echo 'not ok - implement admission must not refuse on CPU load'
   exit 1
 fi
 
-# Host capacity.env beats a multiplier inherited from the credentials env (2026-10-06 FIFO head-of-line wait).
 capacity_home="$(mktemp -d)"
 printf 'AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER=4\n' > "$capacity_home/capacity.env"
 [ "$(AGENT_HOME="$capacity_home" AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER=2 bash -c 'source "$1/lib.sh" >/dev/null 2>&1; echo "$AGENT_DISPATCH_LOAD_LIMIT_MULTIPLIER"' _ "$SCRIPT_DIR")" = 4 ] || {

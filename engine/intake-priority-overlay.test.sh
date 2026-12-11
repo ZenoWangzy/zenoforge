@@ -186,7 +186,6 @@ expect_eq 'parent-full route failure is logged' true \
 expect_eq 'parent-full warning keeps the GitHub rejection reason' true \
   "$(grep -F 'Parent cannot have more than N sub-issues' "$test_root/parent-full.out" >/dev/null && echo true || echo false)"
 
-# An orphan none-fits issue (creation-time placement failed, row 580) gets the default placement.
 orphan_issue_file="$test_root/orphan.issue.json"
 orphan_result_file="$test_root/orphan.result.json"
 orphan_log="$test_root/orphan-gh.log"

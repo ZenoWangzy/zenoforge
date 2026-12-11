@@ -5,15 +5,15 @@ import { dirname, join } from 'node:path';
 
 const schemaPath = join(dirname(fileURLToPath(import.meta.url)), 'prompts/advisor.schema.json');
 const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
-const planSchema = schema.properties?.plan;
-const verdictSchema = schema.properties?.verdict;
-const planRule = schema.allOf?.find((rule) => rule.if?.properties?.verdict);
-const closeVerdicts = new Set(planRule?.if?.properties?.verdict?.enum ?? []);
+const verdicts = JSON.parse(readFileSync(join(dirname(schemaPath), 'advisor-verdicts.json'), 'utf8'));
+const defaultContract = { schema, verdicts };
 
-function matchesSchema(value, shape) {
-  if (shape.type === 'object') {
+function matchesSchema(value, shape, optionalProperties = []) {
+  const types = Array.isArray(shape.type) ? shape.type : [shape.type];
+  if (value === null) return types.includes('null') || shape.type === undefined;
+  if (types.includes('object')) {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-    if ((shape.required ?? []).some((key) => !Object.hasOwn(value, key))) return false;
+    if ((shape.required ?? []).some((key) => !optionalProperties.includes(key) && !Object.hasOwn(value, key))) return false;
     if (shape.additionalProperties === false) {
       const allowed = new Set(Object.keys(shape.properties ?? {}));
       if (Object.keys(value).some((key) => !allowed.has(key))) return false;
@@ -22,14 +22,14 @@ function matchesSchema(value, shape) {
       !Object.hasOwn(value, key) || matchesSchema(value[key], propertySchema));
   }
 
-  if (shape.type === 'array') {
+  if (types.includes('array')) {
     return Array.isArray(value)
       && value.length >= (shape.minItems ?? 0)
       && value.length <= (shape.maxItems ?? Number.POSITIVE_INFINITY)
       && value.every((item) => matchesSchema(item, shape.items ?? {}));
   }
 
-  if (shape.type === 'string') {
+  if (types.includes('string')) {
     return typeof value === 'string'
       && value.length >= (shape.minLength ?? 0)
       && (shape.pattern === undefined || new RegExp(shape.pattern).test(value))
@@ -42,7 +42,7 @@ function matchesSchema(value, shape) {
 function matchesReframe(plan) {
   if (!Object.hasOwn(plan, 'candidate_problems') && !Object.hasOwn(plan, 'selected_problem')) return true;
   if (!Array.isArray(plan.candidate_problems)) return false;
-  if (plan.candidate_problems.length === 0) return !Object.hasOwn(plan, 'selected_problem');
+  if (plan.candidate_problems.length === 0) return plan.selected_problem === null || !Object.hasOwn(plan, 'selected_problem');
   if (plan.candidate_problems.length < 2 || plan.candidate_problems.length > 3) return false;
   return typeof plan.selected_problem === 'string'
     && plan.candidate_problems.some((candidate) => candidate.name === plan.selected_problem);
@@ -53,11 +53,31 @@ function matchesReframe(plan) {
  * or must be recorded as an advisor failure. The JSON schema remains the
  * contract; this check enforces the same plan rule at the result boundary.
  */
-export function advisorPlanAction(ruling, reasked = false) {
+export function advisorVerdictContractFailures(contract = defaultContract) {
+  const enumValues = contract.schema?.properties?.verdict?.enum;
+  const terminal = contract.verdicts?.terminal;
+  const requiresPlan = contract.verdicts?.requires_plan;
+  if (!Array.isArray(enumValues) || !Array.isArray(terminal) || !Array.isArray(requiresPlan)) {
+    return ['advisor verdict contract must define the verdict enum, terminal and requires_plan arrays'];
+  }
+  const classified = [...terminal, ...requiresPlan];
+  if (classified.some((value) => typeof value !== 'string') || new Set(classified).size !== classified.length) {
+    return ['advisor verdict contract has duplicate or non-string classifications'];
+  }
+  return classified.length === enumValues.length && enumValues.every((value) => classified.includes(value))
+    ? []
+    : ['advisor verdict classifications must cover the schema enum exactly once'];
+}
+
+export function advisorPlanAction(ruling, reasked = false, contract = defaultContract) {
   if (ruling === null || typeof ruling !== 'object' || Array.isArray(ruling)) return 'not-applicable';
+  if (advisorVerdictContractFailures(contract).length) return 'failure';
+  const planSchema = contract.schema.properties?.plan;
+  const verdictSchema = contract.schema.properties?.verdict;
   if (!verdictSchema?.enum?.includes(ruling.verdict)) return 'not-applicable';
-  if (closeVerdicts.has(ruling.verdict)) return 'valid';
-  if (!planSchema || !matchesSchema(ruling.plan, planSchema) || !matchesReframe(ruling.plan)) return reasked ? 'failure' : 'reask';
+  if (contract.verdicts.terminal.includes(ruling.verdict)) return 'valid';
+  if (!contract.verdicts.requires_plan.includes(ruling.verdict)) return 'failure';
+  if (ruling.plan === null || !planSchema || !matchesSchema(ruling.plan, planSchema, ['candidate_problems', 'selected_problem']) || !matchesReframe(ruling.plan)) return reasked ? 'failure' : 'reask';
   return 'valid';
 }
 

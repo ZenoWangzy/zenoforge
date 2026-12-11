@@ -464,10 +464,6 @@ assert_eq "deferred issue receives no GitHub mutation" 0 "$(wc -l < "$FAKE_GH_LO
 assert_eq "legacy freshness deferral initializes bounded start time" true \
   "$(jq -e '.triage_freshness_deferred_since_epoch > 0' "$AGENT_HOME/state/910504.json" >/dev/null && echo true || echo false)"
 
-# Queue row 897 (2026-11-21): the batch reads the index and leaves refreshing
-# to the per-tick refresh unit. gitnexus_refresh_index_once opens
-# $AGENT_HOME/gitnexus-analyze.lock on every call, fresh index or not, so the
-# lock staying absent is the proof that the batch never called it.
 : > "$FAKE_CODEX_ARGS"
 rm -f "$AGENT_HOME/gitnexus-analyze.lock"
 jq -n --arg sha "$(git -C "$ZF_REPO_DIR" rev-parse origin/main)" \
@@ -608,7 +604,7 @@ MISSING_ISSUE_EDIT="$(sed -n '/^issue edit 910402 /p' "$FAKE_GH_LOG")"
 assert_not_contains "missing issue stays out of advisor until its solo retry" "$MISSING_ISSUE_EDIT" '--add-label needs-advisor'
 assert_not_contains "second cap leftover stays unapplied" "$(cat "$FAKE_GH_LOG")" 'issue edit 910403'
 
-# Queue row 897: a solo retry run -- its one included issue entered flagged --
+# A solo retry run -- its one included issue entered flagged --
 # takes the flag off once its model call returned, whatever the exit status.
 # Only a zero exit with an invalid or missing record counts as a solo result
 # failure, and the second one concludes the issue instead of requeueing it.
@@ -694,7 +690,7 @@ assert_contains "a failing notice still concludes the issue" "$(cat "$SOLO_CONCL
   'conclude_run 910905 not-completed two solo triage result failures'
 assert_eq "a failing notice does not fail the conclusion" 2 "$(jq -r '.triage_solo_result_failures // 0' "$SOLO_FAIL_STATE")"
 
-# Queue row 897, round 2: a valid result whose apply failed is kept with the
+# A valid result whose apply failed is kept with the
 # issue snapshot it was made from (one pair per issue under $AGENT_HOME); a
 # later run applies an unchanged issue's pair without a model call, and drops
 # the pair when the issue changed or the pair is older than 24 hours.
@@ -767,7 +763,7 @@ assert_not_contains "kept-pair issue leaves the model batch" "$(cat "$FAKE_PROMP
 assert_eq "mixed batch still calls the model once" 1 "$(wc -l < "$FAKE_CODEX_ARGS" | tr -d ' ')"
 assert_eq "kept pair is consumed" 0 "$(find "$AGENT_HOME/triage-kept" -name '911004-*' | wc -l | tr -d ' ')"
 
-# Queue row 919: a valid result is kept the moment it passes the schema
+# A valid result is kept the moment it passes the schema
 # check, before the first apply starts, and is deleted only after its own
 # issue applies. The fake gh holds the first issue's apply-time reread on a
 # gate file; the batch runs in its own session, so one TERM to the process
@@ -866,7 +862,7 @@ assert_eq "invalid record is kept for diagnosis, not as a pair" 1 \
 assert_eq "invalid record leaves no kept pair" 0 \
   "$(find "$AGENT_HOME/triage-kept" -name '911531-*' 2>/dev/null | wc -l | tr -d ' ')"
 
-# Queue row 920: the batch's first credits-exhausted TypeSafe answer writes one
+# The batch's first credits-exhausted TypeSafe answer writes one
 # stop file in the batch's scratch dir (ZF_INTAKE_JUDGE_STOP_FILE); the batch's
 # remaining issues skip the judge call, log one fixed line each, and still get
 # their fallback result through the haiku path. A request-failed answer never
@@ -960,7 +956,7 @@ assert_contains "batch log keeps failed_record_count" "$APPLY_FAIL_LOG" 'failed_
 assert_eq "the three counts cover every included issue" 3 \
   "$(( $(sed -n 's/^applied_count=//p' <<< "$APPLY_FAIL_LOG") + $(sed -n 's/^apply_failed_count=//p' <<< "$APPLY_FAIL_LOG") + $(sed -n 's/^failed_record_count=//p' <<< "$APPLY_FAIL_LOG") ))"
 
-# Queue row 897, round 2: when the model call exited 0 and more than half of
+# When the model call exited 0 and more than half of
 # a multi-issue batch has no valid result, the failure follows the batch, not
 # each issue: scoped backoff only, no solo retry flags.
 : > "$FAKE_GH_LOG"
@@ -996,7 +992,7 @@ jq -nc --argjson result "$VALID" --argjson invalid "$INVALID" \
 ZF_TRIAGE_TICK_ID=batch-half-9111 bash "$BATCH_SRC" --scheduled 911121 911122 >/dev/null 2>&1
 assert_eq "half failed is not more than half: the solo flag stays" true "$(jq -r '.triage_batch_retry_alone // false' "$AGENT_HOME/state/911122.json")"
 
-# Queue row 897, round 2: a schema failure names the first failing path and
+# A schema failure names the first failing path and
 # why, and the invalid record is kept under $AGENT_HOME/triage-invalid
 # instead of deleted. All three records fail, so this is also a batch-level
 # failure: nobody is flagged for a solo run.

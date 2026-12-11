@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Row 613: a second NO-CHANGE escalation with the same reason, after no human/head ruling, stays at supervisor-review.
 # First NO-CHANGE: one arbiter dispatch (today's behaviour). Second: no arbiter dispatch and no requeue.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"

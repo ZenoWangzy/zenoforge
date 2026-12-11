@@ -37,7 +37,8 @@ maintainer_health_mail_build_body() {
     | ([ (periods($o.finished; "个"; "finished") | if . == "" then null else "- 做完（已合入主线）：" + . + "。" end),
          (periods($o.shipped; "个"; "shipped") | if . == "" then null else "- 正式上线：" + . + "。" + $since_deploy end) ]
        | map(select(. != null))) as $output_lines
-    | [ "一句话结论：\($f.conclusion.reason)。" + (if $f.issue_flow.summary == null then "" else "工单流动：" + $f.issue_flow.summary + "。" end) ]
+    | (if $f.node_health_notice == null then [] else [$f.node_health_notice] end)
+    + [ "一句话结论：\($f.conclusion.reason)。" + (if $f.issue_flow.summary == null then "" else "工单流动：" + $f.issue_flow.summary + "。" end) ]
     + [ "需要你决定" ]
     + (if $f.decisions.total == null then ["- 决定记录读取失败，本期无法列出。"]
        elif $f.decisions.total == 0 then ["- 没有"]
@@ -116,9 +117,13 @@ if owners_file:
     except (OSError, json.JSONDecodeError): pass
 charts = (facts.get("compare") or {}).get("charts") or {}
 images = []
-parts = ["<!doctype html><html><body style=\"font-family:Arial,sans-serif;color:#18212f;line-height:1.5\">",
-         "<h1>工厂日报</h1>"]
+parts = ["<!doctype html><html><body style=\"font-family:Arial,sans-serif;color:#18212f;line-height:1.5\">"]
 esc = lambda value: html.escape(str(value), quote=True)
+notice=facts.get("node_health_notice")
+if isinstance(notice,str) and notice.strip():
+    parts.append("<p><strong>"+esc(notice)+"</strong></p>")
+    if body.startswith(notice+"\n"): body=body[len(notice)+1:]
+parts.append("<h1>工厂日报</h1>")
 number = lambda value: str(int(value)) if float(value).is_integer() else f"{value:.1f}"
 money = lambda value: f"{value:.2f}"
 def table(headers, rows, bar_column=None):
@@ -248,6 +253,7 @@ text = sys.stdin.read()
 SECTIONS = ["需要你决定", "产出", "变化", "质量", "资源", "各环节效率", "变化原因"]
 REQUIRED = ("产出", "需要你决定")
 MAX_LINES = 32
+NOTICE = re.compile(r"^node-health (?:sample is [0-9]+ (?:days?|hours?)(?: [0-9]+ (?:hours?|minutes?))? old|sample age is unavailable) \(.+/node-health\.json\)$")
 
 def validate(text):
     errors = set()
@@ -255,29 +261,32 @@ def validate(text):
     if not text.strip():
         errors.add("empty-body")
         return errors
-    if len(lines) > MAX_LINES:
+    has_notice = bool(lines and NOTICE.fullmatch(lines[0]))
+    report_lines = lines[1:] if has_notice else lines
+    report_text = "\n".join(report_lines)
+    if len(lines) > MAX_LINES + int(has_notice):
         errors.add("one-screen")
-    if not re.match(r"^一句话结论：.+。", lines[0] if lines else ""):
+    if not re.match(r"^一句话结论：.+。", report_lines[0] if report_lines else ""):
         errors.add("conclusion")
     position = 0
     for section in SECTIONS:
-        if section not in lines:
+        if section not in report_lines:
             if section in REQUIRED:
                 errors.add("missing-section")
             continue
-        index = lines.index(section)
+        index = report_lines.index(section)
         if index <= position:
             errors.add("section-order")
         position = index
     # Every section must carry at least one line of content.
-    boundaries = [lines.index(section) for section in SECTIONS if section in lines]
+    boundaries = [report_lines.index(section) for section in SECTIONS if section in report_lines]
     for index in boundaries:
-        if index + 1 >= len(lines) or lines[index + 1] in SECTIONS or not lines[index + 1].strip():
+        if index + 1 >= len(report_lines) or report_lines[index + 1] in SECTIONS or not report_lines[index + 1].strip():
             errors.add("empty-section")
-    if "需要你决定" in lines:
-        start = lines.index("需要你决定") + 1
-        stop = next((i for i in range(start, len(lines)) if lines[i] in SECTIONS), len(lines))
-        items = [line for line in lines[start:stop] if line.startswith("- ")]
+    if "需要你决定" in report_lines:
+        start = report_lines.index("需要你决定") + 1
+        stop = next((i for i in range(start, len(report_lines)) if report_lines[i] in SECTIONS), len(report_lines))
+        items = [line for line in report_lines[start:stop] if line.startswith("- ")]
         if len(items) > 3:
             errors.add("decision-limit")
         if not items:
@@ -287,14 +296,14 @@ def validate(text):
                and not re.match(r"^- 有 [0-9]+ 件事项缺少问题或建议，暂无法给出建议。$", line)
                for line in items):
             errors.add("decision-line")
-    if re.search(r"[A-Za-z]", text):
+    if re.search(r"[A-Za-z]", report_text):
         errors.add("ascii-text")
-    if "1970" in text or "时间待核实" in text or "日期待核实" in text \
-            or re.search(r"(?<![0-9])1月1日", text):
+    if "1970" in report_text or "时间待核实" in report_text or "日期待核实" in report_text \
+            or re.search(r"(?<![0-9])1月1日", report_text):
         errors.add("epoch-date")
-    if re.search(r"#[0-9]+", text):
+    if re.search(r"#[0-9]+", report_text):
         errors.add("issue-id")
-    if re.search(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+    if re.search(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", report_text):
         errors.add("iso-date")
     return errors
 

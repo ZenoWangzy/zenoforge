@@ -10,6 +10,10 @@ local_timer_list="$AGENT_HOME/timers.local.list"
 timer_repo="${ZF_REPO:-$REPO}"
 timer_gh_timeout_sec="${GH_CALL_TIMEOUT_SEC:-60}"
 unit_dest_dir="${SYSTEMD_USER_UNIT_DIR:-$HOME/.config/systemd/user}"
+timer_setup_pending_dir="$AGENT_HOME/pipeline-timer-enable-pending"
+if [[ "${ZF_COORD:-off}" != on ]]; then
+  local_timer_list=/dev/null
+fi
 host_ops_dir="$(zf_host_ops_dir)"
 host_unit_src_dir="$host_ops_dir/scripts/agent/systemd"
 units_changed=0
@@ -46,6 +50,19 @@ for unit_key in "${!unit_choices[@]}"; do
   if (( unit_ranks[$unit_key] < 0 )) && [[ -f "$unit_dest_dir/$unit_key" ]]; then continue; fi
   unit_files+=("${unit_choices[$unit_key]}")
 done
+
+declare -A timer_preexisting=()
+while read -r timer _; do
+  case "$timer" in
+    ''|\#*) continue ;;
+  esac
+  timer="$UNIT_PREFIX-${timer#*-}"
+  if [[ -e "$unit_dest_dir/$timer" || -L "$unit_dest_dir/$timer" ]]; then
+    timer_preexisting["$timer"]=1
+  else
+    timer_preexisting["$timer"]=0
+  fi
+done < <(cat "$timer_list" "$local_timer_list" 2>/dev/null || true)
 
 unitgen_args=()
 if [[ "${ZF_TIMERS:-systemd}" != loop ]]; then
@@ -84,9 +101,6 @@ timer_pause_resume=""
 if [[ -s "$AGENT_HOME/PAUSE" ]]; then
   timer_pause_resume="$(jq -r '(.resume? // empty) | strings' "$AGENT_HOME/PAUSE" 2>/dev/null | tr -s ' \t;,' '\n' || true)"
 fi
-if [[ "${ZF_COORD:-off}" != on ]]; then
-  local_timer_list=/dev/null
-fi
 
 while read -r timer timer_off_variable timer_alert_marker; do
   case "$timer" in
@@ -95,6 +109,20 @@ while read -r timer timer_off_variable timer_alert_marker; do
   timer_alert_marker="${timer_alert_marker/-${timer%%-*}-/-${UNIT_PREFIX}-}"
   timer="$UNIT_PREFIX-${timer#*-}"
   timer_alerted_file="$AGENT_HOME/$timer_alert_marker"
+  timer_preexisting_state="${timer_preexisting[$timer]-}"
+  if [[ -z "$timer_preexisting_state" ]]; then
+    echo "pipeline-timers: left $timer alone: its pre-install state was not captured" >&2
+    rm -f "$timer_alerted_file"
+    continue
+  fi
+  timer_setup_pending_file="$timer_setup_pending_dir/$timer"
+  timer_setup_pending=0
+  if [[ -e "$timer_setup_pending_file" ]]; then timer_setup_pending=1; fi
+  if [[ "$timer_preexisting_state" == 0 ]]; then
+    mkdir -p "$timer_setup_pending_dir"
+    : > "$timer_setup_pending_file"
+    timer_setup_pending=1
+  fi
   if [[ -n "$timer_pause_resume" ]] && grep -Fxq -- "$timer" <<< "$timer_pause_resume"; then
     echo "pipeline-timers: left $timer alone: the PAUSE file names it in resume" >&2
     rm -f "$timer_alerted_file"
@@ -110,16 +138,35 @@ while read -r timer timer_off_variable timer_alert_marker; do
     fi
   fi
 
+  timer_enabled_state=''
+  timer_enabled=0
+  if timer_enabled_state="$(systemctl --user is-enabled "$timer" 2>/dev/null)"; then timer_enabled=1; fi
+  if [[ -z "$timer_enabled_state" ]]; then
+    echo "pipeline-timers: left $timer alone: could not read its enabled state after installation" >&2
+    rm -f "$timer_alerted_file"
+    continue
+  fi
+  if [[ "$timer_enabled_state" == masked || "$timer_enabled_state" == masked-runtime ]]; then
+    echo "pipeline-timers: left $timer masked" >&2
+    rm -f "$timer_alerted_file" "$timer_setup_pending_file"
+    continue
+  fi
+  if [[ "$timer_preexisting_state" == 1 && "$timer_enabled" == 0 && "$timer_setup_pending" == 0 ]]; then
+    echo "pipeline-timers: left $timer unchanged; existing unit state is $timer_enabled_state" >&2
+    rm -f "$timer_alerted_file"
+    continue
+  fi
+
   timer_repair_action=''
-  if ! systemctl --user is-enabled --quiet "$timer"; then
+  if [[ "$timer_enabled" == 0 ]]; then
     timer_repair_action='enable --now'
     if systemctl --user enable --now "$timer"; then
-      echo "pipeline-timers: enabled and started $timer because it was disabled" >&2
+      echo "pipeline-timers: enabled and started $timer" >&2
     else
-      echo "pipeline-timers: failed to enable and start $timer because it was disabled" >&2
+      echo "pipeline-timers: failed to enable and start $timer" >&2
     fi
   elif systemctl --user is-active --quiet "$timer"; then
-    rm -f "$timer_alerted_file"
+    rm -f "$timer_alerted_file" "$timer_setup_pending_file"
     continue
   else
     timer_repair_action=start
@@ -132,7 +179,7 @@ while read -r timer timer_off_variable timer_alert_marker; do
 
   if systemctl --user is-active --quiet "$timer"; then
     echo "pipeline-timers: recovered $timer; no alert needed" >&2
-    rm -f "$timer_alerted_file"
+    rm -f "$timer_alerted_file" "$timer_setup_pending_file"
     continue
   fi
   echo "pipeline-timers: $timer remains inactive after systemctl --user $timer_repair_action" >&2

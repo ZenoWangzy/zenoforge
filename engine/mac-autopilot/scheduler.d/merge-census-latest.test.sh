@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # The merge lane's census keeps only the newest run per check name, so a newer SUCCESS hides an older
 # CANCELLED, a newer FAILURE is never hidden by an older SUCCESS, and a lane skip needs a truly pending row.
-# 2026-11-08 PR#5846: "merge skipped (checks pending or unavailable)" at 10:02Z and 10:10Z was real pending
-# (Required CI gates ran until 10:18Z), not duplicate-run noise; this pins the duplicate-run cases.
 # The list call no longer carries statusCheckRollup: rows come per head SHA from the check-runs endpoint
 # (tick-census.sh), so these cases drive that path with REST-shaped check_runs rows.
 set -euo pipefail

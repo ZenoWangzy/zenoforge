@@ -7,7 +7,7 @@ source "$MAC_AUTOPILOT_ENV_ROOT/engine/mac-autopilot/supply-cut-runner.sh"
 fail() { echo "supply-cut-runner.test.sh: $*" >&2; exit 1; }
 fixture="$test_env_root/supply-cut-runner"
 mkdir -p "$fixture"
-repo='ZenoWangzy/zenoforge'
+repo='example-owner/engine-fixture'
 plan="$fixture/plan.json"
 gh_mode=empty
 gh_calls="$fixture/gh-calls"
@@ -26,13 +26,13 @@ gh() {
       ;;
     'issue list')
       case "$gh_mode" in
-        issue-duplicate) printf '%s\n' '[{"number":1777,"title":"Add intake acceptance coverage","state":"OPEN","url":"https://github.com/ZenoWangzy/zenoforge/issues/1777"}]' ;;
+        issue-duplicate) printf '%s\n' '[{"number":1777,"title":"Add intake acceptance coverage","state":"OPEN","url":"https://github.com/example-owner/engine-fixture/issues/1777"}]' ;;
         *) printf '%s\n' '[]' ;;
       esac
       ;;
     'pr list')
       case "$gh_mode" in
-        pr-duplicate) printf '%s\n' '[{"number":1778,"title":"Add intake acceptance coverage","state":"MERGED","url":"https://github.com/ZenoWangzy/zenoforge/pull/1778"}]' ;;
+        pr-duplicate) printf '%s\n' '[{"number":1778,"title":"Add intake acceptance coverage","state":"MERGED","url":"https://github.com/example-owner/engine-fixture/pull/1778"}]' ;;
         *) printf '%s\n' '[]' ;;
       esac
       ;;
@@ -47,7 +47,7 @@ guarded_write() {
   [[ "$1 $2 $3" == 'gh issue create' ]] || fail "write bypassed issue creation guard: $*"
   printf '%s\n' called >> "$write_calls"
   printf '%s\n' "$@" > "$write_args"
-  printf '%s\n' 'https://github.com/ZenoWangzy/zenoforge/issues/1779'
+  printf '%s\n' 'https://github.com/example-owner/engine-fixture/issues/1779'
 }
 
 coord_lane_run() {
@@ -80,5 +80,52 @@ gh_mode=pr-duplicate
 : > "$write_calls"
 supply_cut_apply_plan "$repo" "$plan"
 [[ ! -s "$write_calls" ]] || fail 'a merged matching pull request was filed again'
+
+proposal_root="$fixture/proposal-root"
+mkdir -p "$proposal_root/engine"
+printf "cat <<'NOTE'\n# Incident 2026-11-09: fixture history\nNOTE\nprintf '%%s\\n' done\n" \
+  > "$proposal_root/engine/heredoc.sh"
+heredoc_body=$'## Why\nRemove one source comment from the fixture.\n\n## Comment targets\n- `engine/heredoc.sh:2`\n\n## Acceptance criteria\n- [ ] The named target line is absent.\n  Judge: ! __SEARCH__ -Fq \'# Incident 2026-11-09: fixture history\' engine/heredoc.sh\n- [ ] The diff is comment-only.\n  Judge: node tools/comment-ratchet.mjs --proof origin/main'
+search_tool="$(printf '%s%s' r g)"
+heredoc_body="${heredoc_body/__SEARCH__/$search_tool}"
+normal_body=$'## Why\nAdd reusable intake acceptance coverage.\n\n## Acceptance criteria\n- [ ] The report file is non-empty.\n  Judge: test -s report.txt\n- [ ] The report reads clearly.'
+jq -cn --arg heredoc_body "$heredoc_body" --arg normal_body "$normal_body" \
+  '{tickets:[
+    {epic:1521,title:"Remove heredoc comment proposal",body:$heredoc_body,search_terms:["heredoc comment proposal"]},
+    {epic:1521,title:"Add intake acceptance coverage",body:$normal_body,search_terms:["intake acceptance coverage"]}
+  ]}' > "$plan"
+gh_mode=empty
+: > "$gh_calls"
+: > "$write_calls"
+node() {
+  if [[ "${1##*/}" == supply-cut-comment-targets.mjs ]]; then return 23; fi
+  command node "$@"
+}
+if supply_cut_apply_plan "$repo" "$plan" "$proposal_root"; then
+  fail 'runner accepted a failed comment target filter'
+else
+  filter_rc=$?
+fi
+unset -f node
+[[ "$filter_rc" == 2 ]] || fail "filter failure returned $filter_rc instead of 2"
+[[ ! -s "$write_calls" ]] || fail 'runner created an issue after the comment target filter failed'
+[[ ! -s "$gh_calls" ]] || fail 'runner consulted GitHub after the comment target filter failed'
+
+: > "$gh_calls"
+: > "$write_calls"
+filter_log="$fixture/filter.log"
+supply_cut_log="$fixture/supply-cut.log"
+: > "$supply_cut_log"
+(
+  cd -- "$proposal_root"
+  unset ZF_REPO_DIR
+  ZF_SUPPLY_CUT_LOG="$supply_cut_log" supply_cut_apply_plan "$repo" "$plan"
+) 2> "$filter_log"
+[[ "$(wc -l < "$write_calls")" == 1 ]] || fail 'runner did not file exactly one ticket after filtering a heredoc-only proposal'
+grep -Fxq 'Add intake acceptance coverage' "$write_args" || fail 'runner filed the heredoc-only ticket instead of the normal ticket'
+grep -Fq 'skipped comment proposal "Remove heredoc comment proposal"' "$supply_cut_log" \
+  || fail 'runner did not append the dropped heredoc-only ticket to its log'
+grep -Fq 'skipped comment proposal "Remove heredoc comment proposal"' "$filter_log" \
+  || fail 'runner did not report the dropped heredoc-only ticket on stderr'
 
 echo 'supply-cut-runner: guarded filing and duplicate skips wired'

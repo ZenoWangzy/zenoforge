@@ -1,0 +1,5 @@
+{
+  "engine/fixtures/journal-diagnostic-full.ndjson": ["engine/journal-diagnostic.test.sh"],
+  "engine/fixtures/journal-diagnostic-unit.ndjson": ["engine/journal-diagnostic.test.sh"],
+  "engine/related-tests.d/journal-diagnostic.json": ["engine/focused-test-paths.test.mjs"]
+}

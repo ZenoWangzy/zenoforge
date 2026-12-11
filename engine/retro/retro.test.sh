@@ -9,8 +9,12 @@ bash -n "$dir/run-retro.sh"
 jq -e '
   .properties.candidates.items as $candidate
   | ($candidate.required | index("derived_from") != null)
-    and $candidate.properties.check.type == "object"
-    and $candidate.properties.check.minProperties == 1
+    and ($candidate.required | index("check") != null)
+    and $candidate.properties.check.type == ["object", "null"]
+    and $candidate.properties.check.properties.fields.type == "array"
+    and $candidate.properties.check.properties.fields.items.properties.path.type == "array"
+    and $candidate.properties.check.properties.fields.items.properties.value_json.type == "string"
+    and $candidate.properties.check.additionalProperties == false
     and $candidate.properties.derived_from.type == "array"
     and $candidate.properties.derived_from.items.type == "string"
     and $candidate.properties.derived_from.uniqueItems == true
@@ -18,7 +22,7 @@ jq -e '
 ' "$dir/../prompts/retro.schema.json" >/dev/null \
   || { echo 'retro.test.sh: retro schema omits matcher or lineage fields' >&2; exit 1; }
 grep -Fq 'none of the latest ten successful recorded sessions' "$dir/../prompts/retro.md"
-grep -Fq 'For automated-checks, include a non-empty matcher object' "$dir/../prompts/retro.md"
+grep -Fq 'For automated-checks, include a non-empty `check.fields` array' "$dir/../prompts/retro.md"
 grep -Fq 'Use an empty derived_from array when none apply' "$dir/../prompts/retro.md"
 grep -Fq 'A prompt or skill change remains a proposal until the existing paired evaluation' "$dir/../prompts/retro.md"
 
@@ -26,7 +30,7 @@ grep -Fq 'A prompt or skill change remains a proposal until the existing paired 
 mk() {
   local d="$root/luna/$1"
   mkdir -p "$d"
-  seq 1 "$2" | sed 's/.*/{"type":"item.completed","n":&}/' > "$d/events.jsonl"
+  seq 1 "$2" | sed 's/.*/{"type":"item.completed","n":&,"metadata":{"path":"source"}}/' > "$d/events.jsonl"
 }
 for i in $(seq -w 1 12); do
   mk "w$i" 5
@@ -60,6 +64,17 @@ echo "keep rc=0"
 jq -e '.dropped == {"no_event_position":1,"event_line_out_of_range":1,"bad_category":1,"unknown_session":1} and .total == 5' "$test_env_root/out.json" >/dev/null \
   || { echo "retro.test.sh: drop counts wrong:" >&2; cat "$test_env_root/out.json" >&2; exit 1; }
 echo "drop-count rc=0"
+cat > "$test_env_root/matcher-candidates.json" <<'JSON'
+{"candidates":[
+  {"category":"automated-checks","severity":"high","session_key":"w12","event_line":5,"evidence":"exact event fields","proposal":"Add a measured check","check":{"fields":[{"path":["type"],"value_json":"\"item.completed\""},{"path":["n"],"value_json":"5"},{"path":["metadata","path"],"value_json":"\"source\""}]},"derived_from":[]},
+  {"category":"automated-checks","severity":"medium","session_key":"w11","event_line":1,"evidence":"no exact matcher","proposal":"Keep this as an observation","check":null,"derived_from":[]},
+  {"category":"automated-checks","severity":"low","session_key":"w10","event_line":1,"evidence":"object values must expand to leaves","proposal":"Keep this as an observation","check":{"fields":[{"path":["metadata"],"value_json":"{\"path\":\"source\"}"}]},"derived_from":[]}
+]}
+JSON
+python3 -B "$retro" filter "$root" "$test_env_root/keys.txt" "$test_env_root/matcher-candidates.json" "$test_env_root/matcher-filtered.json"
+jq -e '.candidates[0].check == {type:"item.completed",n:5,metadata:{path:"source"}} and .candidates[1].check == null and .candidates[2].check == null' "$test_env_root/matcher-filtered.json" >/dev/null \
+  || { echo "retro.test.sh: strict matcher fields did not preserve the matcher and null observation" >&2; cat "$test_env_root/matcher-filtered.json" >&2; exit 1; }
+echo "strict matcher shape rc=0"
 # Slice 2 publishes the filtered candidate file.
 publish_root="$test_env_root/publish-scratch"
 publish_repo="$test_env_root/publish-repo"
@@ -93,7 +108,7 @@ cat > "$test_env_root/candidates.json" <<'JSON'
   {"category":"navigation","severity":"medium","session_key":"p1","event_line":1,"evidence":"first event evidence","proposal":"Add a pointer to the schema","derived_from":["V1272"]},
   {"category":"navigation","severity":"high","session_key":"p2","event_line":1,"evidence":"second event evidence","proposal":"Add a pointer to the schema","derived_from":["V1272"]},
   {"category":"automated-checks","severity":"high","session_key":"p1","event_line":1,"evidence":"lint evidence","proposal":"Add a lint check for this case","check":{"type":"failure","message":"same event"},"derived_from":["V1272"]},
-  {"category":"automated-checks","severity":"medium","session_key":"p3","event_line":1,"evidence":"missing executable matcher","proposal":"Add a lint check without a matcher","derived_from":["V1272"]},
+  {"category":"automated-checks","severity":"medium","session_key":"p3","event_line":1,"evidence":"missing executable matcher","proposal":"Add a lint check without a matcher","check":null,"derived_from":["V1272"]},
   {"category":"automated-checks","severity":"medium","session_key":"p4","event_line":1,"evidence":"matcher hits ordinary recovered events","proposal":"Add a broad lint check","check":{"type":"failure"},"derived_from":["V1272"]},
   {"category":"automated-checks","severity":"high","session_key":"p5","event_line":1,"evidence":"paired evaluation regressed a frozen case","proposal":"Add an eval regression lint check","check":{"type":"failure","message":"eval regression"},"derived_from":["V1272"]},
   {"category":"automated-checks","severity":"high","session_key":"p6","event_line":1,"evidence":"comparison labels must identify this candidate","proposal":"unrelated comparison labels","check":{"type":"failure","message":"unrelated comparison"},"derived_from":["V1272"]},

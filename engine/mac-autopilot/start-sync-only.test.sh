@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# start.sh --sync-only in an immutable engine deployment（engine-versions/<id>/engine，经 engine-live）：
-#   1) head 移动后一次干净同步退出 0，loop.sh 的 sync_from_main 记录 .synced-head（checkout 不留 engine 副本时
-#      经 live runtime 的 start.sh 同步）；2) 失败的步骤在 scheduler.log 恰好写一行并点名步骤；3) engine 内容
-#      未变的同步不切 live 指针（2026-11-03 20:01Z 一次内容未变的 engine-live 切换打断了演示 harness）。
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 

@@ -7,11 +7,15 @@ import { advisorPlanAction, advisorPlanBrief } from './advisor-plan.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const schema = JSON.parse(readFileSync(join(here, 'prompts/advisor.schema.json'), 'utf8'));
+const verdicts = JSON.parse(readFileSync(join(here, 'prompts/advisor-verdicts.json'), 'utf8'));
 
 test('advisor schema defines the plan contract and exempts terminal close verdicts', () => {
   const plan = schema.properties?.plan;
   assert.ok(plan, 'advisor schema is missing the plan contract');
-  assert.deepEqual(plan.required, ['changes', 'tests_fail_first', 'non_goals']);
+  assert.deepEqual(schema.required, Object.keys(schema.properties));
+  assert.deepEqual(plan.type, ['object', 'null']);
+  assert.deepEqual(plan.required, Object.keys(plan.properties));
+  assert.equal(plan.additionalProperties, false);
   assert.deepEqual(Object.keys(plan.properties), [
     'changes',
     'tests_fail_first',
@@ -20,15 +24,22 @@ test('advisor schema defines the plan contract and exempts terminal close verdic
     'selected_problem',
   ]);
   assert.deepEqual(plan.properties.changes.items.required, ['file', 'symbol', 'change']);
-
-  const conditional = schema.allOf?.find((rule) => rule.if?.properties?.verdict);
-  assert.ok(conditional, 'advisor schema must conditionally require plans');
-  assert.deepEqual(conditional.if.properties.verdict.enum, ['tracker', 'duplicate']);
-  assert.deepEqual(conditional.then.required, undefined);
-  assert.ok(conditional.else.required.includes('plan'));
-  assert.equal(advisorPlanAction({ verdict: 'tracker' }), 'valid');
-  assert.equal(advisorPlanAction({ verdict: 'duplicate' }), 'valid');
+  assert.deepEqual(plan.properties.selected_problem.type, ['string', 'null']);
+  assert.equal(schema.allOf, undefined);
+  assert.equal(advisorPlanAction({ verdict: 'tracker', plan: null }), 'valid');
+  assert.equal(advisorPlanAction({ verdict: 'duplicate', plan: null }), 'valid');
   assert.equal(advisorPlanAction({ verdict: 'advised' }), 'reask');
+  assert.equal(advisorPlanAction({ verdict: 'advised', plan: null }), 'reask');
+  assert.equal(advisorPlanAction({
+    verdict: 'advised',
+    plan: {
+      changes: [{ file: 'engine/advisor-core.sh', symbol: 'advisor_plan_action', change: 'Validate before apply.' }],
+      tests_fail_first: ['node --test engine/advisor-plan.test.mjs'],
+      non_goals: ['Do not change provider selection.'],
+      candidate_problems: [],
+      selected_problem: null,
+    },
+  }), 'valid');
   assert.equal(advisorPlanAction({
     verdict: 'advised',
     plan: {
@@ -37,6 +48,20 @@ test('advisor schema defines the plan contract and exempts terminal close verdic
       non_goals: ['Do not change provider selection.'],
     },
   }), 'valid');
+});
+
+test('advisor verdict classifications cover the schema enum and drive both plan gates', () => {
+  const enumValues = schema.properties.verdict.enum;
+  const classifiedValues = [...verdicts.terminal, ...verdicts.requires_plan];
+  assert.equal(new Set(classifiedValues).size, classifiedValues.length, 'a verdict has multiple classifications');
+  assert.deepEqual([...classifiedValues].sort(), [...enumValues].sort(), 'every schema verdict must have an explicit classification');
+
+  for (const verdict of verdicts.terminal) {
+    assert.equal(advisorPlanAction({ verdict }), 'valid', `${verdict} should not require a plan`);
+  }
+  for (const verdict of verdicts.requires_plan) {
+    assert.equal(advisorPlanAction({ verdict }), 'reask', `${verdict} should require a plan`);
+  }
 });
 
 test('an advisor plan records candidate problem names, signals, and the selected problem', () => {
@@ -83,6 +108,7 @@ test('an empty candidate list stays valid and reports missing reframe data', () 
     tests_fail_first: ['bash engine/worker.test.sh'],
     non_goals: ['Do not change provider selection.'],
     candidate_problems: [],
+    selected_problem: null,
   };
 
   assert.equal(advisorPlanAction({ verdict: 'advised', plan }), 'valid');
@@ -107,6 +133,8 @@ test('the dispatched worker brief carries the plan object verbatim and replaces 
     changes: [{ file: 'engine/worker.sh', symbol: 'dispatch_worker', change: 'Keep the routed plan intact.' }],
     tests_fail_first: ['bash engine/worker.test.sh --case missing-plan'],
     non_goals: ['Do not change the provider tier ladder.'],
+    candidate_problems: [],
+    selected_problem: null,
   };
   const brief = advisorPlanBrief('Existing issue brief.', plan);
   assert.ok(brief.includes(JSON.stringify(plan)));

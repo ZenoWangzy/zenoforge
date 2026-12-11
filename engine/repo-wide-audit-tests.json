@@ -35,5 +35,11 @@
   ],
   "engine/*.test.py": [
     "engine/focused-test-paths.test.mjs"
+  ],
+  "engine/*.schema.json": [
+    "engine/output-schemas-strict.test.mjs"
+  ],
+  "engine/**/*.schema.json": [
+    "engine/output-schemas-strict.test.mjs"
   ]
 }

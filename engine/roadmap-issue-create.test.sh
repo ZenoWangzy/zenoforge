@@ -394,7 +394,6 @@ none_url="$(ZF_CONFIG_ROOT="$body_none" guarded_write gh issue create --repo "$R
 assert_eq 'without roadmap.body_check_command nothing runs and the ticket is created' \
   'https://github.com/example-maintainer/example-repo/issues/99022' "$none_url"
 assert_eq 'without roadmap.body_check_command the check does not run' 0 "$(wc -l < "$body_check_log")"
-# 597: engine incident tickets (ci-checks.sh:303 shape: repeated --label, inline --body) skip the target body check.
 : > "$body_check_log"; : > "$FAKE_GH_LOG"
 FAKE_NEXT_ISSUE=99023 export FAKE_NEXT_ISSUE
 incident_url="$(ZF_CONFIG_ROOT="$body_cfg" guarded_write gh issue create --repo "$REPO" --title 'Automated dispatch rule validation incident' \
@@ -405,26 +404,31 @@ assert_eq 'pipeline-system ticket does not run the check' 0 "$(wc -l < "$body_ch
 unset ZF_ROADMAP_TREE_CACHE_FILE
 
 path_repo="$test_tmp/path-repo"
-mkdir -p "$path_repo/engine"
+engine_issue_repo='example-owner/engine-fixture'
+mkdir -p "$path_repo/engine/bin"
 git init --quiet --initial-branch=main "$path_repo"
 printf 'tracked\n' > "$path_repo/engine/existing.sh"
-git -C "$path_repo" add engine/existing.sh
+printf 'worker\n' > "$path_repo/engine/bin/worker"
+git -C "$path_repo" add engine/existing.sh engine/bin/worker
 git -C "$path_repo" -c user.name=Fixture -c user.email=fixture@example.invalid commit --quiet -m fixture
 git -C "$path_repo" update-ref refs/remotes/origin/main HEAD
 mv "$path_repo/engine/existing.sh" "$path_repo/engine/working-copy-only.sh"
 ZF_ROADMAP_TREE_CACHE_FILE="$test_tmp/tree.json"
+ZF_ENGINE_REPO="$engine_issue_repo"
 FAKE_ISSUE_TITLE='Unrelated follow-up' FAKE_ISSUE_BODY='Evidence' FAKE_ISSUE_LABELS=needs-triage
 FAKE_LINK_FAIL=0 FAKE_FULL_EPIC=''
-export ZF_ROADMAP_TREE_CACHE_FILE FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS FAKE_LINK_FAIL FAKE_FULL_EPIC
+export ZF_ROADMAP_TREE_CACHE_FILE ZF_ENGINE_REPO FAKE_ISSUE_TITLE FAKE_ISSUE_BODY FAKE_ISSUE_LABELS FAKE_LINK_FAIL FAKE_FULL_EPIC
 
 assert_path_create() {
-  local name="$1" repo="$2" body="$3" expected="$4" rc body_option=--body-file body_value="$test_tmp/path-body.md"
+  local name="$1" repo="$2" body="$3" expected="$4" rc
+  local title='Unrelated follow-up' body_option=--body-file body_value="$test_tmp/path-body.md"
   shift 4
   if [[ "${1:-}" == --inline-body ]]; then body_option=--body; body_value="$body"; shift; fi
+  if [[ "${1:-}" == --title ]]; then title="$2"; shift 2; fi
   : > "$FAKE_GH_LOG"
   printf '%s\n' "$body" > "$test_tmp/path-body.md"
-  if ZF_REPO="$repo" ZF_REPO_DIR="$path_repo" bash "$SCRIPT_DIR/roadmap-issue-create.sh" \
-    gh issue create --repo "$repo" --title 'Unrelated follow-up' "$body_option" "$body_value" "$@" \
+  if FAKE_ISSUE_TITLE="$title" ZF_REPO="$repo" ZF_REPO_DIR="$path_repo" bash "$SCRIPT_DIR/roadmap-issue-create.sh" \
+    gh issue create --repo "$repo" --title "$title" "$body_option" "$body_value" "$@" \
     > "$test_tmp/path-create.stdout" 2> "$test_tmp/path-create.stderr"; then
     rc=0
   else
@@ -439,21 +443,28 @@ assert_path_create() {
 }
 
 host_path='~/.sample/supervisor/runner.py'
-assert_path_create 'tracked path on origin/main' ZenoWangzy/zenoforge 'Update engine/existing.sh.' 0
-assert_path_create 'host path without an engine path' ZenoWangzy/zenoforge "Update \`$host_path\`." 64
+assert_path_create 'tracked path on origin/main' "$engine_issue_repo" 'Update engine/existing.sh.' 0
+assert_path_create 'host path without an engine path' "$engine_issue_repo" "Update \`$host_path\`." 64
 assert_eq 'refusal names the missing host path' true "$(grep -Fq "$host_path" "$test_tmp/path-create.stderr" && echo true || echo false)"
 assert_eq 'refusal explains where to send the host half' true "$(grep -Fq 'split the host half to its owner' "$test_tmp/path-create.stderr" && echo true || echo false)"
-assert_path_create 'inline body lists every missing path' ZenoWangzy/zenoforge "Update $host_path and missing/second.sh." 64 --inline-body
+assert_path_create 'inline body lists every missing path' "$engine_issue_repo" "Update $host_path and missing/second.sh." 64 --inline-body
 assert_eq 'refusal names the second missing path' true "$(grep -Fq 'missing/second.sh' "$test_tmp/path-create.stderr" && echo true || echo false)"
-assert_path_create 'mixed paths' ZenoWangzy/zenoforge "Update $host_path and \`engine/existing.sh\`." 0
-assert_path_create 'working copy only is not on origin/main' ZenoWangzy/zenoforge 'Update engine/working-copy-only.sh.' 64
-assert_path_create 'a design with no path passes' ZenoWangzy/zenoforge 'Measure the design. See https://example.org/reference/file.md.' 0
-assert_path_create 'an empty host owner does not exempt the body' ZenoWangzy/zenoforge "Update $host_path
+assert_path_create 'mixed paths' "$engine_issue_repo" "Update $host_path and \`engine/existing.sh\`." 0
+assert_path_create 'working copy only is not on origin/main' "$engine_issue_repo" 'Update engine/working-copy-only.sh.' 64
+assert_path_create 'a design with no path passes' "$engine_issue_repo" 'Measure the design. See https://example.org/reference/file.md.' 0
+assert_path_create 'an empty host owner does not exempt the body' "$engine_issue_repo" "Update $host_path
 Host-only: " 64
-assert_path_create 'host-only ticket passes' ZenoWangzy/zenoforge "Update $host_path
+assert_path_create 'host-only ticket passes' "$engine_issue_repo" "Update $host_path
 Host-only: example-owner" 0 --label ready-for-agent
 assert_eq 'host-only ticket is assigned to its owner' true "$(grep -Eq '^issue create .*--assignee example-owner' "$FAKE_GH_LOG" && echo true || echo false)"
 assert_eq 'host-only ticket is held out of factory dispatch' true "$(grep -Eq '^issue create .*--label on-hold' "$FAKE_GH_LOG" && echo true || echo false)"
+assert_path_create 'ready ticket with only an external path is refused' "$engine_issue_repo" \
+  $'## Paths\n- .agents/skills/web-advisor-provider/ask.cjs' 64 --label ready-for-agent
+assert_eq 'ready ticket refusal names its external path' true \
+  "$(grep -Fq '.agents/skills/web-advisor-provider/ask.cjs' "$test_tmp/path-create.stderr" && echo true || echo false)"
+assert_path_create 'ready ticket with the extensionless engine worker path is accepted' "$engine_issue_repo" \
+  $'## What to build\nValidate the engine worker path.\n\n## Paths\n- engine/bin/worker\n\n## Acceptance criteria\n- [ ] The existing extensionless worker path is accepted.' \
+  0 --title 'Domain pack worker path' --label ready-for-agent
 assert_path_create 'other repositories retain existing behavior' example-maintainer/example-repo "Update $host_path." 0
 
 nomatch_issue='{"number":99300,"title":"Fresh cleanup request","body":"","labels":[{"name":"needs-info"}]}'

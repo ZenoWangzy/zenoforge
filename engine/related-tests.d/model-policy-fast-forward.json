@@ -1,0 +1,7 @@
+{
+  "engine/model-policy-fast-forward.sh": [
+    "engine/apply-model-policy-default-view.test.sh",
+    "engine/model-policy-generic.test.sh",
+    "engine/run-tick.test.sh"
+  ]
+}

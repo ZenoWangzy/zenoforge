@@ -8,7 +8,6 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/engine"
 
-# The 2026-10-03 shape: an unknown flag inside $(...) with || return 0 after it.
 printf '%s\n' 'rows="$(gh issue list --repo r --state open --sort updated --json number)" || return 0' \
   > "$tmp/engine/bad.sh"
 set +e
@@ -25,6 +24,3 @@ printf '%s\n' 'rows="$(gh issue list --repo r --state open --json number | jq --
 printf '%s\n' 'gh issue list --sort updated' > "$tmp/engine/ignored.test.sh"
 bash "$CHECKER" "$tmp"
 echo "ok - valid flags, piped flags, comments and test files pass"
-
-# The repository-wide scan runs as an incident guard on the agent host, whose gh runs these scripts;
-# CI runners carry an older gh (2.45), so scanning the repository here would test the wrong binary.

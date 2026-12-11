@@ -62,7 +62,7 @@ jq -e '.focus_mode == "all" and .budget_meter == "sessions_dir"' "$template" >/d
 jq -e '.max_workers == 10 and .auto_merge == true and .implement_cap == 8
   and .release_train.enabled == false and .supervisor_arbiter.enabled == true
   and .models.review == ["gpt-6-luna", "max"]
-  and .models.review_cross == ["GLM-5.3", "max"]
+  and .models.review_cross == ["claude-haiku-5-5", "high"]
   and .models.implement == ["gpt-6-luna", "max"]
   and .models.implement_share == {"claude":50,"codex":50,"zcode":0}
   and .models.triage == ["gpt-6-luna", "max"]
@@ -724,6 +724,11 @@ tick_gh() {
     'run rerun') echo "rerun $3" >> "$TF/actions"; [[ ! -f "$TF/rerun-unconfirmed" ]] ;;
     'issue list') [[ "$*" == *'--label on-hold'* ]] && echo '[]' || { tick_gh_unstubbed "$@"; return 127; } ;;
     'issue view')
+      if [[ "$*" == *'--json number,body,state,labels'* ]]; then
+        command jq -cn --argjson number "$3" \
+          '{number:$number,body:"Affected files: engine/eval/decision-stages.sh",state:"OPEN",labels:[{name:"ready-for-agent"}]}'
+        return 0
+      fi
       if [[ "$*" == *'--json state'* ]]; then
         [[ -f "$TF/issues/$3.json" ]] || { echo "missing issue fixture #$3" >&2; return 97; }
         command jq -r '.state // empty' "$TF/issues/$3.json"
@@ -1148,6 +1153,7 @@ new_tick_fixture() {
   command jq -n '{config:{defaultModelSelection:{modelId:"GLM-5.3"}}}' > "$ZCODE_PROVIDER_CONFIG_FILE"
   command jq -n --argjson now "$(date +%s)" '{five_h_pct:1,week_pct:1,cap_5h:85,max_age_seconds:900,freshness:"fresh",read_at:$now}' > "$ZCODE_QUOTA_SNAPSHOT_FILE"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$TF/bin/zcode"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$TF/bin/claude"
   command jq --arg wt "$TF/clones" '.engine.worker_tasks_max=0 | .release_train.enabled=false | .max_workers=0 | .auto_merge=false | .auto_dispatch_new_prs=false | .issue_intake.enabled=false | .focus_mode="all" | .models.implement_share={"claude":0,"codex":100,"zcode":0} | .worktree_root=$wt' "$tick_template" > "$TF/supervisor/autopi/config.json"
   echo '{"units":[]}' > "$TF/supervisor/autopi/units.json"
   echo '{"workers":[]}' > "$TF/supervisor/autopi/workers.json"
@@ -1226,12 +1232,20 @@ SH
   echo '# fixture: dashboard has its own integration test' > "$TF/repo/engine/mac-autopilot/gen_dashboard.py"
   # These tick fixtures exercise the state machine; health/spend have their own suites.
   rm "$TF/repo/engine/mac-autopilot/node_health.py" "$TF/repo/engine/mac-autopilot/ci_spend.py"
+  mkdir -p "$TF/repo/engine/eval"
+  cp "$repo_root/engine/eval/decision-stages.sh" "$TF/repo/engine/eval/decision-stages.sh"
+  command git -C "$TF/repo" init -q -b main
+  command git -C "$TF/repo" config user.name fixture
+  command git -C "$TF/repo" config user.email fixture@example.invalid
+  command git -C "$TF/repo" add engine/eval/decision-stages.sh
+  command git -C "$TF/repo" commit -qm fixture
+  command git -C "$TF/repo" update-ref refs/remotes/origin/main HEAD
 }
 enable_rule_lane_fixture() {
   cp "$repo_root/engine/rule-lane.sh" "$TF/repo/engine/rule-lane.sh"
   mkdir -p "$TF/repo/engine/state"
   cp "$repo_root/engine/state/rule-files.json" "$TF/repo/engine/state/rule-files.json"
-  command git -C "$TF/repo" init -q -b main
+  [[ -d "$TF/repo/.git" ]] || command git -C "$TF/repo" init -q -b main
   command git -C "$TF/repo" config user.name fixture
   command git -C "$TF/repo" config user.email fixture@example.invalid
   command git -C "$TF/repo" add engine/state/rule-files.json engine/mac-autopilot/config.template.json
@@ -1251,7 +1265,7 @@ tick() (
   unset GH_KEY_CACHE_DIR GH_KEY_CACHE_REPO
   [[ "${TYPESAFE_TEST_MOCK:-0}" == 1 ]] || unset TYPESAFE_API_KEY
   prepare_tick_config
-  export MAC_AUTOPILOT_ROOT="$TF/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$TF/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$TF/supervisor/autopi" CODEX_SESSIONS_DIR="$TF/sessions"
+  export MAC_AUTOPILOT_ROOT="$TF/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$TF/supervisor" MAC_AUTOPILOT_RUNTIME_DIR="$TF/supervisor/autopi" CODEX_SESSIONS_DIR="$TF/sessions" ZF_REPO_DIR="$TF/repo"
   export AGENT_HOME="$TF/agent-home" AUTOPILOT_PAUSE_FILE="$TF/pause"
   export REPO=example-maintainer/example-repo ZF_REPO=example-maintainer/example-repo
   export UNIT_RETIRE_DISABLED="${UNIT_RETIRE_DISABLED:-true}"
@@ -3518,9 +3532,6 @@ command jq -e '
 sched_run_case refill_pending_stages
 
 sched_case_refill_self_check_harvest() (
-# 2026-11-03 03:12Z：5 个单元的自检先后结束，补派每分钟都在跑却派不出评审——refill_tick 不跑
-# self_check_harvest，self_check_pid 一直压着 room_for，空槽干等下一次慢拍（20 分钟）。补派必须
-# 在 dispatch_pending 之前收割已结束的自检，同一拍就派出评审；收割本身不占 gh 配额。
 new_tick_fixture refill-self-check
 ROOT="$TF/repo"; SUP="$TF/supervisor"; A="$SUP/autopi"
 UNITS="$A/units.json"; WORKERS="$A/workers.json"; LOG="$A/scheduler.log"
@@ -3662,9 +3673,6 @@ command jq -e '([.units[] | select(.id=="pr-8831")][0] | .stage=="repair-pending
 sched_run_case refill_precheck_harvest
 
 sched_case_refill_harvest_coverage() (
-# 复发守卫：慢拍里每个收割后台进程结论的 phase（名字含 harvest：worker、self-check、precheck）
-# 都必须同样在补派里运行，否则进程结束到慢拍之间的整段空窗都是「空等慢拍」（2026-11-03 自检
-# 事故的类别）。确属慢拍专属的，须在下面逐名给出理由；无理由条目视为未裁决。
 slow_only_harvest=''
 coverage_failures() { # scheduler-file → 未覆盖且无理由的 harvest phase 列表
   local f="$1" p entry
@@ -4471,10 +4479,6 @@ sched_case_intake_footprint_selection() {
 sched_run_case intake_footprint_selection
 
 sched_case_footprint_holder_stages() (
-  # recurrence guard（incident 2026-11-03）：每个 unit stage 的足迹持有决策只有这一张表。
-  # scheduler.d 里新写一个 stage（.stage="X" 或 dispatch_if_room 的 stage 参数）而没在
-  # FOOTPRINT_LIVE_WRITER_STAGES / FOOTPRINT_QUEUED_WRITER_STAGES / FOOTPRINT_RELEASED_STAGES
-  # 三选一登记的，本用例直接失败——新状态不决策就不能上线。
   local -A expected_decision=(
     [implement]=live [repair]=live
     [implement-pending]=queued [repair-pending]=queued [landing]=queued
@@ -4516,11 +4520,6 @@ sched_case_footprint_holder_stages() (
 sched_run_case footprint_holder_stages
 
 sched_case_footprint_verdict_wait_release() (
-  # 2026-11-03 事故根因：足迹持有判定看 worker 台账不看 stage——supervisor-review/parked
-  # 单元凭未收割的 implement/repair 记录一直挡住 intake，没有 supervisor 可推进时无关工作
-  # 全部被跳过。判定必须是共享的 stage 规则：等裁决的单元不是足迹持有者。
-  # 该窗口只在并发 tick 之间出现（慢拍 intake 读到补派拍刚写入的 worker 记录），单拍
-  # 夹具里 harvest 先清台账造不出来，所以直接对 intake 的两个判定函数断言。
   UNITS="$fixture_supervisor/autopi/verdict-units.json"
   WORKERS="$fixture_supervisor/autopi/verdict-workers.json"
   cat > "$UNITS" <<'JSON'
@@ -4802,7 +4801,6 @@ sched_case_hold_handoff_resume() {
     command git -C "$source_repo" fetch -q origin '+refs/heads/main:refs/remotes/origin/main' '+refs/heads/rescued/issue-790-old:refs/remotes/origin/rescued/issue-790-old'
     (
       MAIN_HEAD="$moved_main"; say() { printf '%s\n' "$*" >> "$TF/say-790.log"; }
-      # VectA #6396: a recut ruling by issue comment (no ruling branch), then a hold-handoff re-fed the rescued ref.
       unit_json='{"hold_handoff_episode":"2026-11-12T20:02:50Z","history":[{"stage":"hold-handoff","at":"2026-11-12T12:15:02Z"},{"stage":"supervisor-recut","result":"supervisor ruling: https://github.com/o/r/issues/6396#issuecomment-1","at":"2099-01-01T00:00:00Z"},{"stage":"hold-handoff","at":"2099-01-01T00:20:00Z"}]}'
       ruled="$(handoff_ruling_epoch "$unit_json")"
       [[ "$ruled" == 4070908800 ]] || { echo 'not ok - the comment ruling event was not read from the unit history' >&2; exit 1; }
@@ -4814,7 +4812,6 @@ sched_case_hold_handoff_resume() {
         || { echo 'not ok - the kept rescue was not logged once by name' >&2; exit 1; }
       [[ "$(command git --git-dir="$remote" rev-parse refs/heads/rescued/issue-790-old)" == "$clash_rescue" ]] \
         || { echo 'not ok - the rescued ref did not stay on the remote' >&2; exit 1; }
-      # VectA #5730: a ruling-* episode counts as a ruling too.
       ruled="$(handoff_ruling_epoch '{"hold_handoff_episode":"ruling-2099-01-01T00:00:00Z","history":[]}')"
       status=0
       handoff_worktree_clone issue-792 agent/issue-792-ruling-2099-01-01T000000Z "" "$clash_rescue" false 0 rescued/issue-790-old "$clash_rescue" "" "" "$ruled" >/dev/null 2>&1 || status=$?
@@ -6008,8 +6005,6 @@ sched_case_supervisor_cap_triage_disabled() {
 }
 sched_run_case supervisor_cap_triage_disabled
 
-# incident-pstack-root-cause-2026-11-03：普通仲裁动词（requeue 等）答进终局裁决，格式 miss 直接 park。
-# 契约改为：第一次无效答案 → 一次引用允许动词的复问；复问有效即落地；第二次无效才 park，原因点出两次答案。
 sched_case_supervisor_cap_triage_normal_verb_reask() {
   local ZF_EXECUTION_MODULE_DIR="${ZF_EXECUTION_MODULE_DIR:-}" ZF_ROADMAP_TREE_CACHE_FILE="${ZF_ROADMAP_TREE_CACHE_FILE:-}"
   new_tick_fixture supervisor-cap-triage-normal-verb-reask
@@ -6724,6 +6719,18 @@ grep -Fq 'live-event close issue=97' "$TF/supervisor/autopi/scheduler.log" \
 sched_run_case m5_live_event_timeout
 
 glm_share_fixture() {
+  if ! declare -F model_policy_model_allowed_for_role_original >/dev/null 2>&1; then
+    local model_policy_model_allowed_definition
+    model_policy_model_allowed_definition="$(declare -f model_policy_model_allowed_for_role)"
+    eval "${model_policy_model_allowed_definition/model_policy_model_allowed_for_role ()/model_policy_model_allowed_for_role_original ()}"
+    model_policy_model_allowed_for_role() {
+      if [[ "${SCHED_ALLOW_GLM_HAND_ZCODE:-0}" == 1 && "$1" == GLM-5.3 && "$2" == hand-zcode ]]; then
+        set -- "$1" production
+      fi
+      model_policy_model_allowed_for_role_original "$@"
+    }
+  fi
+  SCHED_ALLOW_GLM_HAND_ZCODE=1
   CFG="$(command jq '.models.implement_share={zcode:50,codex:50} | .models.hard=["gpt-6.1-terra","high"] | .models.review_fallback=["claude-sonnet-5-5","high"]' "$template")"
   A="$TF/supervisor/autopi"
   SUP="$A"
@@ -6803,6 +6810,7 @@ sched_case_glm_share_split_and_repair_stability() {
     || { echo 'not ok - scheduler.test.sh: repair switched from its fallback provider after quota recovery' >&2; exit 1; }
 }
 sched_run_case glm_share_split_and_repair_stability
+SCHED_ALLOW_GLM_HAND_ZCODE=0
 
 sched_case_glm_share_zcode_quota_exhausted() {
   new_tick_fixture glm-share-quota-exhausted
@@ -6828,6 +6836,7 @@ sched_case_glm_share_zcode_quota_exhausted() {
   done
 }
 sched_run_case glm_share_zcode_quota_exhausted
+SCHED_ALLOW_GLM_HAND_ZCODE=0
 
 sched_case_glm_share_unknown_quota_fails_to_codex() {
   new_tick_fixture glm-share-unknown-quota
@@ -6852,6 +6861,7 @@ sched_case_glm_share_unknown_quota_fails_to_codex() {
     || { echo 'not ok - scheduler.test.sh: stale quota snapshot was not treated as unknown' >&2; exit 1; }
 }
 sched_run_case glm_share_unknown_quota_fails_to_codex
+SCHED_ALLOW_GLM_HAND_ZCODE=0
 
 sched_case_glm_share_hard_after_two_failed_repairs() {
   new_tick_fixture glm-share-hard-tier
@@ -6885,6 +6895,7 @@ sched_case_glm_share_hard_after_two_failed_repairs() {
     || { echo "not ok - scheduler.test.sh: next repair did not use the hard identity ($selected)" >&2; exit 1; }
 }
 sched_run_case glm_share_hard_after_two_failed_repairs
+SCHED_ALLOW_GLM_HAND_ZCODE=0
 
 sched_case_test_evidence_heartbeat() (
   # mechanism-registry f5（"test evidence"）此前只有失败路径写 scheduler.log：健康运行
@@ -6908,6 +6919,7 @@ sched_run_case test_evidence_heartbeat
 
 claude_share_fixture() { # $1 = implement_share JSON
   glm_share_fixture
+  SCHED_ALLOW_GLM_HAND_ZCODE=0
   CFG="$(command jq --argjson share "$1" '.models.implement_share=$share' <<<"$CFG")"
   CLAUDE_EXHAUSTED_MARKER_FILE="$AGENT_HOME/claude-exhausted-until"
   mkdir -p "$AGENT_HOME/locks"
@@ -7157,8 +7169,6 @@ sched_case_stop_loss_resume() {
 sched_run_case stop_loss_resume
 
 sched_case_guarded_recut_roundtrip() {
-  # issue-1171, 2026-11-07: a stop-loss recut closed the unit, recut refused the guarded issue and handed it back, intake resumed the
-  # closed unit with its three rounds still spent, and the same tick recut it again: 8 passes in 4 hours.
   local units n=1171 at rounds
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   rounds="$(command jq -cn --arg at "$at" '[range(3) | {stage:"write-start",work_type:"implement",at:$at}]')"

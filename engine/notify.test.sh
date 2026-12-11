@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# notify.test.sh — regression guard for the 2026-09-15 maintainer complaint
-# (verbatim: [...]
-# ). The live instance was run-implement.sh's old
-# fail_attempt() body: [...]
-#  — a founder-facing email handing back engineering
-# work (go look at a diff, decide whether to fix it or merge it by hand)
-# instead of the pipeline doing it or reaching a terminal on its own. See
-# lessons/RULES.md V111.
-#
 # Static scan, same shape as run-implement.test.sh's literal-email-address
 # guard: no gh/network/DRY_RUN plumbing, just grep every notify_email()/
 # notify_email_everyone()/notify_maintainer()/notify_email_verbatim() call
@@ -368,19 +359,6 @@ fi
 # directory's notify.sh) with the REAL producer text and inspects its
 # OUTPUT instead of the source.
 #
-# REAL_NEEDS_MD below is reconstructed verbatim from the two real
-# producers that built and sent this exact email on 2026-09-16 04:14 UTC
-# for issue #1256 (both out of scope for this change -- see this repo's
-# delivery rules for why -- so copied here as a frozen fixture rather than
-# sourced live; if either producer's wording ever changes, that is this
-# test doing its job, not drift to silently tolerate):
-#   run-implement.sh:1234 (NEEDS_MD="The implementation keeps touching a
-#     P2/L4 path even after $(state_attempts "$N") implement attempts
-#     (including at least one advisor round-trip). Missing capability: a
-#     recut or guarded admission that actually resolves this class of hit.
-#     Touched paths:\n$RISK_CLASS_SUMMARY")
-#   lib.sh:1336-1341 (conclude_run()'s generic not-completed/pr-open
-#     report -- the "不用现在就做什么；${needs_md:-...}。" wrapping)
 # notify.sh (RECIPIENTS_FILE, the credential-alert marker) reads AGENT_HOME
 # unconditionally at source time -- give it a scratch dir of its own,
 # same pattern as run-advisor-batch.test.sh/run-recut.test.sh.
@@ -389,13 +367,49 @@ DRY_RUN=0
 export DRY_RUN
 source "$SCRIPT_DIR/lib.sh"
 
-# 2026-10-04: blocked/missing/deferred check conclusions send no mail; the maintainer contract refused every
-# attempt and each refusal flipped mail-credential BROKEN. The issue comment carries the status.
-if sed -n '/blocked|missing|deferred)/,/return 0/p' "$SCRIPT_DIR/lib.d/conclude-run.sh" | grep -q 'notify_'; then
-  echo 'not ok - blocked/missing/deferred check conclusions send no mail' >&2
-  exit 1
-fi
-echo 'ok - blocked/missing/deferred check conclusions send no mail'
+CONCLUSION_FIXTURE_HOME="$TMP_DIR/conclusion-fixture"
+CONCLUSION_COMMENT_DIR="$TMP_DIR/conclusion-comments"
+CONCLUSION_MAIL_LOG="$TMP_DIR/conclusion-mail.log"
+mkdir -p "$CONCLUSION_COMMENT_DIR"
+: > "$CONCLUSION_MAIL_LOG"
+CONCLUSION_RUN_STATUS=0
+CONCLUSION_RUN_OUT="$(
+  AGENT_HOME="$CONCLUSION_FIXTURE_HOME" AGENT_DRY_RUN=1 DRY_RUN=1 \
+    CONCLUSION_COMMENT_DIR="$CONCLUSION_COMMENT_DIR" CONCLUSION_MAIL_LOG="$CONCLUSION_MAIL_LOG" \
+    bash -c '
+      set -euo pipefail
+      source "$1/lib.sh"
+      mkdir -p "$STATE_DIR"
+      guarded_issue_comment() { printf "%s\n" "$2" > "$CONCLUSION_COMMENT_DIR/$1"; }
+      notification_send_spy() { printf "%s\t%s\n" "$CONCLUSION_CURRENT_ISSUE" "${FUNCNAME[1]}" >> "$CONCLUSION_MAIL_LOG"; }
+      notify_email_reporter() { notification_send_spy; }
+      send_email() { notification_send_spy; }
+      send_email_strict() { notification_send_spy; }
+      for status in blocked missing deferred; do
+        case "$status" in
+          blocked) issue=297901 ;;
+          missing) issue=297902 ;;
+          deferred) issue=297903 ;;
+        esac
+        CONCLUSION_CURRENT_ISSUE="$issue"
+        jq -cn --arg status "$status" \
+          "{attempts:4,run:{evidence:{mandatory_checks:{status:\$status}}}}" > "$STATE_DIR/$issue.json"
+        conclude_run "$issue" not-completed "fixture failure context" >/dev/null
+      done
+    ' _ "$SCRIPT_DIR" 2>&1
+)" || CONCLUSION_RUN_STATUS=$?
+assert_eq "blocked/missing/deferred conclusions complete through conclude_run" "0" "$CONCLUSION_RUN_STATUS"
+assert_not_contains "the fixture does not refuse any conclusion" "$CONCLUSION_RUN_OUT" \
+  "refusing outcome=not-completed"
+assert_contains "blocked mandatory-check conclusion is recorded in its issue comment" \
+  "$(cat "$CONCLUSION_COMMENT_DIR/297901" 2>/dev/null || true)" '必要测试被运行环境阻断'
+assert_contains "missing mandatory-check conclusion is recorded in its issue comment" \
+  "$(cat "$CONCLUSION_COMMENT_DIR/297902" 2>/dev/null || true)" '没有可核对的必要测试记录'
+assert_contains "deferred mandatory-check conclusion is recorded in its issue comment" \
+  "$(cat "$CONCLUSION_COMMENT_DIR/297903" 2>/dev/null || true)" '尚无同一代码版本的绿色结果'
+assert_eq "blocked conclusion sends no email" '' "$(awk -F '\t' '$1 == 297901' "$CONCLUSION_MAIL_LOG")"
+assert_eq "missing conclusion sends no email" '' "$(awk -F '\t' '$1 == 297902' "$CONCLUSION_MAIL_LOG")"
+assert_eq "deferred conclusion sends no email" '' "$(awk -F '\t' '$1 == 297903' "$CONCLUSION_MAIL_LOG")"
 
 GMAIL_PROBE_BIN="$TMP_DIR/gmail-probe-bin"
 mkdir -p "$GMAIL_PROBE_BIN"

@@ -21,8 +21,6 @@ PR_BODY+=$'\nLive evidence: intake-priority: applied\n'
 warning="$(merge_pr_prior_art_ok 17 2>&1)" || fail "Live evidence line was refused: $warning"
 [[ -z "$warning" ]] || fail "accepted Live evidence line still warned: $warning"
 
-# #926 has no contract line in its historical PR body, so the checker keeps
-# its expected applied line explicitly and detects the supplied skipped-only shape.
 retro="$test_env_root/live-evidence-retro"
 mkdir -p "$retro"
 cat > "$retro/prs.json" <<'JSON'

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# unit_signals.py: per-unit overturned/repair/rereview/reverted signals; missing evidence is null, not pass or fail.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
 

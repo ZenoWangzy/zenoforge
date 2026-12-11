@@ -37,9 +37,7 @@ jq -e '.requested_issues == [930001]' \
   "$(jq -r '.ruling_artifact' "$LOG_DIR/$ADVISOR_TICK_ID.result.json")" >/dev/null
 printf 'ok - completed batch artifacts survive provider cleanup\n'
 
-# engine_version records the engine version directory this job runs from,
-# resolved once at start (2026-11-04: which engine advisor-batch-1793828604924428167
-# tested was only recoverable from the journal).
+# engine_version records the engine version directory this job runs from.
 source "$script_dir/config.sh"
 mkdir -p "$AGENT_HOME/engine-versions/ver-abc123/engine" "$AGENT_HOME/engine-versions/ver-def456/engine"
 ln -sfn -- "$AGENT_HOME/engine-versions/ver-def456/engine" "$AGENT_HOME/engine-live"

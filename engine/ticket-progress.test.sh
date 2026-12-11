@@ -218,8 +218,6 @@ run_eval >/dev/null
 test "$(grep -c 'ticket-progress blocker=#1237 .*tickets=#2201,#2202' "$tmp/home/supervisor-inbox")" -eq 1
 test "$(grep -c 'ticket-progress gate=merged-agent-pr .*tickets=#2203,#2204' "$tmp/home/supervisor-inbox")" -eq 1
 
-# The supervisor archives and empties its inbox after reading it; an ongoing
-# episode is not written again (every clear re-woke the bell, 2026-09-29).
 : > "$tmp/home/supervisor-inbox"
 run_eval >/dev/null
 test ! -s "$tmp/home/supervisor-inbox"
@@ -238,16 +236,12 @@ jq -n '{implement_tick_decision:{outcome:"skipped",gate:"active-implement",reaso
 run_eval >/dev/null
 test "$(jq -r '.tickets["2203"].verdict' "$tmp/home/state/ticket-stage-status.json")" = WAITING
 test ! -s "$tmp/home/supervisor-inbox"
-# A full pipeline-system lane waits even while the implement node reads OK
-# because product slots are idle (issues 1989, 2023 and 2037, 2026-09-29).
 printf 'implement OK 5 active, 84 ready\n' > "$health"
 jq -n '{implement_tick_decision:{outcome:"skipped",gate:"capacity",reason:"pipeline-system implement capacity is full",object:"IMPLEMENT_CAP=4 PIPELINE_SYSTEM_IMPLEMENT_CAP=3"}}' \
   > "$tmp/home/state/2203.json"
 run_eval >/dev/null
 test "$(jq -r '.tickets["2203"].verdict' "$tmp/home/state/ticket-stage-status.json")" = WAITING
 test ! -s "$tmp/home/supervisor-inbox"
-# A ticket the latest tick dispatched is running, however long its label is old
-# (issue 1906 was alerted 47h "stuck" minutes after dispatch, 2026-09-29).
 jq -n '{implement_tick_decision:{outcome:"dispatched",gate:"implement-dispatch",reason:"dispatched",object:"#2203"}}' \
   > "$tmp/home/state/2203.json"
 run_eval >/dev/null
@@ -260,8 +254,6 @@ jq -n '{implement_tick_decision:{outcome:"skipped",gate:"dispatch-resources",rea
 run_eval >/dev/null
 test "$(jq -r '.tickets["2203"].verdict' "$tmp/home/state/ticket-stage-status.json")" = WAITING
 test ! -s "$tmp/home/supervisor-inbox"
-# Waiting for a running implement on the same files or package is the same wait:
-# the gate clears when that run ends (issues 1909 and 1154 alerted, 2026-09-29).
 for gate in active-scope-collision package-scope-cap; do
   jq -n --arg g "$gate" '{implement_tick_decision:{outcome:"skipped",gate:$g,reason:"wait",object:"scope"}}' \
     > "$tmp/home/state/2203.json"
@@ -294,8 +286,6 @@ grep -Fq 'progress STUCK' <<< "$(run_eval)"
 grep -Fq 'ticket-progress issue=#2210 ' "$tmp/home/supervisor-inbox"
 
 
-# An advisor "tracker" parent has no state label and no recut children: it waits on its child tickets and
-# is never a no-lane-consumer (issue 1138 alerted hourly, 2026-10-03).
 tmp="$root_tmp/tracker"
 mkdir -p "$tmp/home/state"
 transition_file="$tmp/home/state/ticket-transitions.jsonl"
@@ -310,9 +300,6 @@ test "$(jq -r '.tickets["2212"].stage' "$tmp/home/state/ticket-stage-status.json
 test "$(jq -r '.tickets["2212"].verdict' "$tmp/home/state/ticket-stage-status.json")" = WAITING
 test ! -e "$tmp/home/supervisor-inbox"
 
-# A founder-test ticket inside a running advisor batch waits on that batch; the 30m bound is not stuck
-# (issue 2074, 2026-09-30). A batch job left behind by a dead unit hides nothing, and the triage batch
-# marker counts the same way.
 tmp="$root_tmp/batch"
 mkdir -p "$tmp/home/state" "$tmp/bin"
 transition_file="$tmp/home/state/ticket-transitions.jsonl"

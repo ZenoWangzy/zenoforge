@@ -41,6 +41,49 @@ def event_lines(root, key):
         return sum(1 for _ in f)
 
 
+def reject_json_constant(value):
+    raise ValueError(f"invalid JSON constant: {value}")
+
+
+def structured_check_matcher(check):
+    if check is None:
+        return None
+    if not isinstance(check, dict) or set(check) != {"fields"}:
+        return check if isinstance(check, dict) else None
+    fields = check.get("fields")
+    if not isinstance(fields, list) or not fields:
+        return None
+    parsed = []
+    for entry in fields:
+        if not isinstance(entry, dict) or set(entry) != {"path", "value_json"}:
+            return None
+        path = entry.get("path")
+        value_json = entry.get("value_json")
+        if (not isinstance(path, list) or not path or
+                any(not isinstance(part, str) or not part for part in path) or
+                not isinstance(value_json, str)):
+            return None
+        try:
+            value = json.loads(value_json, parse_constant=reject_json_constant)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return None
+        if isinstance(value, dict):
+            return None
+        if any(path[:len(other)] == other or other[:len(path)] == path for other, _ in parsed):
+            return None
+        parsed.append((path, value))
+    matcher = {}
+    for path, value in parsed:
+        target = matcher
+        for part in path[:-1]:
+            child = target.setdefault(part, {})
+            if not isinstance(child, dict):
+                return None
+            target = child
+        target[path[-1]] = value
+    return matcher
+
+
 def filter_candidates(root, keys, raw):
     dropped = Counter()
     kept = []
@@ -67,7 +110,9 @@ def filter_candidates(root, keys, raw):
             elif not isinstance(c.get("proposal"), str) or not c["proposal"].strip():
                 dropped["missing_proposal"] += 1
             else:
-                kept.append(c)
+                candidate = dict(c)
+                candidate["check"] = structured_check_matcher(c.get("check"))
+                kept.append(candidate)
     return {"candidates": kept, "dropped": dict(dropped), "total": len(kept) + sum(dropped.values())}
 
 

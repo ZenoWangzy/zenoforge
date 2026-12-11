@@ -8,7 +8,6 @@ units() { printf '%s\n' "$1" > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"; }
 field() { jq -r --arg id "$1" ".units[] | select(.id==\$id) | $2" "$UNITS"; }
 r="$fixture/review-verdict.md"
 
-# Redacted from the 2026-11-03/04 reports: bold verdicts with same-line explanations.
 printf '# Review report\n\n**VERDICT: READY** (no candidate P0/P1 blockers)\n' > "$r"
 [[ "$(verdict_of "$r")" == READY ]] || fail 'bold verdict with a trailing remark was not parsed'
 printf '**VERDICT: NOT_READY** — 3 candidate P1 blockers\n' > "$r"

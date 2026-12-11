@@ -54,7 +54,6 @@ class ConflictRepairsTest(unittest.TestCase):
         return ledger_history.conflict_repairs(list(units), NOW - timedelta(hours=24), NOW, lambda at: datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if at else None)
 
     def test_two_conflict_events_in_one_second_share_one_repair(self):
-        # measured 2026-11-13 on pr-3822 and issue-6432: merge-tree sweep + "conflicts with main; CI cannot start", then one write-start
         same_second = [{"stage": "merge-conflict", "at": "2026-10-30T08:41:03Z"}, {"stage": "merge-conflict", "at": "2026-10-30T08:41:03Z"}]
         pair = {"id": "pr-3822", "history": same_second + [{"stage": "repair-pending"}, {"stage": "write-start", "at": "2026-10-30T08:50:00Z"}]}
         self.assertEqual(self.count(pair), 1)

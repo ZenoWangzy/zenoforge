@@ -2,12 +2,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// npm pack drops symlinks, so the engine's PATH shim loses its links. Restored from this list;
-// engine.test.mjs fails if the engine tree grows a symlink that is not listed.
-// shortcut: fixed list, upgrade to a generated manifest when the engine gains more symlinks.
 export const SHIM_DIR = 'non-product-test-shim';
 export const SHIM_TARGET = 'command';
 export const SHIM_NAMES = ['bash', 'node', 'pnpm', 'python', 'python3', 'sh'];
+const ENGINE_SYMLINKS = [
+  ...SHIM_NAMES.map((name) => [path.join(SHIM_DIR, name), SHIM_TARGET]),
+  ...['rg', 'find', 'grep'].map((name) => [path.join('worker-search-scope', name), 'guard.py']),
+  ...['cp', 'install', 'mv', 'sh', 'tee'].map((name) => [path.join('worker-write-guard', 'bin', name), '../write-utility']),
+];
 
 const INSTALL_META = '.install.json';
 
@@ -53,7 +55,7 @@ export function installEngine(act, { srcEngine, engineRoot, version, settings, o
       act.mkdir(path.dirname(packageDir));
       act.copyTree(source, packageDir);
     }
-    for (const n of SHIM_NAMES) act.symlink(SHIM_TARGET, path.join(stage, SHIM_DIR, n));
+    for (const [link, target] of ENGINE_SYMLINKS) act.symlink(target, path.join(stage, link));
     for (const [rel, text] of Object.entries(overlay)) act.write(path.join(stage, rel), text, { mode: modeOf(srcEngine, rel) });
     act.write(path.join(stage, INSTALL_META), `${JSON.stringify({ version, settings }, null, 2)}\n`);
     act.rename(stage, dest);
