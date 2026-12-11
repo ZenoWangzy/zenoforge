@@ -430,9 +430,9 @@ Keys are logical and reused by retries; host and run ids never take part in dedu
 
 Rules:
 
-- **Reconcile, never replay by default.** A successor looks at every intent still `pending`. Authoritative read says done: mark done. Idempotent class and not done: it may retry under the same key. Class `once` and not provably done: the intent becomes `unknown` and is never retried automatically; an inbox alert is raised through an event claim, and `coord.sh effect clear <claim> <key>` is the operator override. Absence of a visible result does not prove an old request cannot still complete.
+- **Reconcile, never replay by default.** A successor looks at every intent still `pending`. Authoritative read says done: mark done. Idempotent class and not done: it may retry under the same key. Class `once` and not provably done: the intent becomes `unknown` and is never retried automatically; an inbox alert is raised through an event claim, and `coord.sh effect clear <claim> <key>` is the operator override. Absence of a visible result does not prove an old request cannot still complete. One exception (#3520): a reconciler that reads the whole external record (the comment marker scan) may report absence, and the intent is retried only when the command is known to have returned nonzero (`intent.exit`); a crash or a lost lease leaves no `exit`, so that case stays `unknown`. An `unknown` intent is reconciled again at the next run of its key, and a cleared one runs again once.
 - A pending or unknown deploy intent lives in the `lane-release` record, so it blocks the whole release lane, for every ticket, until reconciled or cleared. Merge, mail and comment intents live in the ticket claim.
-- Completed intents are pruned to the last 20.
+- Completed intents beyond the last 20 are pruned: an idempotent one is dropped, a once one is kept without its result (only the last 16 characters of its output) so its key still dedupes.
 - E-mail with an ambiguous outcome is not resent. That is at-most-once submission and accepts a possibly omitted message. Guaranteed delivery plus no duplicates needs receiver-side idempotency or a cross-system transaction, which none of these primitives provides.
 - Idempotent writes with no external memory (labels, close) take the cheap path: `coord_assert_owned` only, no network.
 

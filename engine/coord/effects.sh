@@ -1,23 +1,28 @@
 #!/usr/bin/env bash
 
+_effect_write_jq='
+  .intents = (.intents // {}) | .intents[$key]=$intent
+  | if $intent.state == "done" then
+      ([.intents | to_entries | map(select(.value.state == "done"))
+        | sort_by(.value.completed_seq // 0) | if length > 20 then .[:length-20] else [] end | .[]]) as $old
+      | reduce $old[] as $e (.; if $e.value.class == "once"
+          then .intents[$e.key] |= (del(.reason, .started_at, .cleared_at, .cleared_by)
+              | if (.result | type) == "object" and (.result | has("stdout")) then .result = {stdout: (.result.stdout | .[-16:])} else del(.result) end)
+          else del(.intents[$e.key]) end)
+    else . end'
+
 _effect_write_intent() {
-  local claim="$1" owner="$2" effect_key="$3" intent="$4" expected="${5:-any}" record now lock_fd rc
+  local claim="$1" owner="$2" effect_key="$3" intent="$4" expected="${5:-any}" record now lock_fd rc limit=16384
+  [[ "$expected" != absent ]] || limit=12288
   if coord_remote_enabled; then
     if _coord_remote_read "$claim"; then :; else return $?; fi
     [[ "$(jq -r '.owner // empty' <<<"$COORD_RECORD")" == "$owner" ]] || return 1
     (( COORD_REMOTE_EXPIRED == 0 )) || return 3
     if [[ "$expected" == absent ]] && jq -e --arg key "$effect_key" '(.intents // {}) | has($key)' <<<"$COORD_RECORD" >/dev/null; then return 1; fi
-    if [[ "$expected" == pending ]] && ! jq -e --arg key "$effect_key" '.intents[$key].state == "pending"' <<<"$COORD_RECORD" >/dev/null; then return 1; fi
-    record="$(jq -c --arg key "$effect_key" --argjson intent "$intent" '
-      .intents = (.intents // {}) | .intents[$key]=$intent
-      | if $intent.state == "done" then
-          ([.intents | to_entries | map(select(.value.state == "done"))
-            | sort_by(.value.completed_seq // 0)
-            | if length > 20 then .[:length-20] else [] end | map(.key)]) as $drop
-          | .intents |= with_entries(select(.key as $entry_key | ($drop | index($entry_key)) == null))
-        else . end
-    ' <<<"$COORD_RECORD")" || return 3
-    (( ${#record} <= 16384 )) || return 3
+    if [[ "$expected" != any && "$expected" != absent ]] \
+      && ! jq -e --arg key "$effect_key" --arg state "$expected" '.intents[$key].state == $state' <<<"$COORD_RECORD" >/dev/null; then return 1; fi
+    record="$(jq -c --arg key "$effect_key" --argjson intent "$intent" "$_effect_write_jq" <<<"$COORD_RECORD")" || return 3
+    (( ${#record} <= limit )) || return 3
     _coord_remote_store "$claim" "$COORD_REMOTE_OID" "$record"
     return $?
   fi
@@ -31,23 +36,15 @@ _effect_write_intent() {
   fi
   if (( rc == 0 )) && [[ "$expected" == absent ]] \
     && jq -e --arg key "$effect_key" '(.intents // {}) | has($key)' <<<"$COORD_RECORD" >/dev/null; then rc=1; fi
-  if (( rc == 0 )) && [[ "$expected" == pending ]] \
-    && ! jq -e --arg key "$effect_key" '.intents[$key].state == "pending"' <<<"$COORD_RECORD" >/dev/null; then rc=1; fi
+  if (( rc == 0 )) && [[ "$expected" != any && "$expected" != absent ]] \
+    && ! jq -e --arg key "$effect_key" --arg state "$expected" '.intents[$key].state == $state' <<<"$COORD_RECORD" >/dev/null; then rc=1; fi
   if (( rc == 0 )); then
     now="$(coord_now_s)" || rc=3
     (( rc != 0 )) || (( $(jq -r '.expires_at' <<<"$COORD_RECORD") > now )) || rc=3
   fi
   if (( rc == 0 )); then
-    record="$(jq -c --arg key "$effect_key" --argjson intent "$intent" '
-      .intents = (.intents // {}) | .intents[$key]=$intent
-      | if $intent.state == "done" then
-          ([.intents | to_entries | map(select(.value.state == "done"))
-            | sort_by(.value.completed_seq // 0)
-            | if length > 20 then .[:length-20] else [] end | map(.key)]) as $drop
-          | .intents |= with_entries(select(.key as $entry_key | ($drop | index($entry_key)) == null))
-        else . end
-    ' <<<"$COORD_RECORD")" || rc=3
-    (( rc != 0 || ${#record} <= 16384 )) || rc=3
+    record="$(jq -c --arg key "$effect_key" --argjson intent "$intent" "$_effect_write_jq" <<<"$COORD_RECORD")" || rc=3
+    (( rc != 0 || ${#record} <= limit )) || rc=3
     (( rc != 0 )) || _coord_write_locked "$claim" "$record" || rc=3
   fi
   flock -u "$lock_fd" || :
@@ -155,8 +152,24 @@ effect_unknown() {
   _effect_write_intent "$claim" "$owner" "$effect_key" "$updated" pending
 }
 
+_effect_patch() {
+  local claim="$1" effect_key="$2" from="$3" filter="$4" rc="${5:-0}" owner record intent updated now
+  owner="${ZF_COORD_OWNER:-${COORD_ENTRY_OWNER:-}}"
+  [[ -n "$owner" ]] || return 2
+  record="$(_effect_read_owned "$claim" "$owner")" || return $?
+  intent="$(jq -c --arg key "$effect_key" '.intents[$key] // empty' <<<"$record")" || return 3
+  [[ -n "$intent" && "$(jq -r '.state' <<<"$intent")" == "$from" ]] || return 1
+  now="$(coord_now_s)" || return 3
+  updated="$(jq -c --arg owner "$owner" --argjson now "$now" --argjson rc "$rc" "$filter" <<<"$intent")" || return 3
+  _effect_write_intent "$claim" "$owner" "$effect_key" "$updated" "$from"
+}
+
+_effect_repend() {
+  _effect_patch "$1" "$2" "$3" '.state="pending" | .run=$owner | .started_at=$now | del(.reason, .result, .exit, .cleared_at, .cleared_by)'
+}
+
 effect_reconcile() {
-  local claim="${1:-}" only_key="${2:-}" owner record keys effect_key intent script output status repo repo_dir
+  local claim="${1:-}" only_key="${2:-}" owner record keys effect_key intent state script output status repo repo_dir
   [[ $# -ge 1 && $# -le 2 && "$claim" =~ ^[A-Za-z0-9._-]+$ ]] || return 2
   owner="${ZF_COORD_OWNER:-${COORD_ENTRY_OWNER:-}}"
   [[ -n "$owner" ]] || return 2
@@ -166,12 +179,14 @@ effect_reconcile() {
   if [[ -n "$only_key" ]]; then
     keys="$only_key"
   else
-    keys="$(jq -r '(.intents // {}) | to_entries[] | select(.value.state == "pending") | .key' <<<"$record")" || return 3
+    keys="$(jq -r '(.intents // {}) | to_entries[] | select(.value.state == "pending" or .value.state == "unknown") | .key' <<<"$record")" || return 3
   fi
   while IFS= read -r effect_key; do
     [[ -n "$effect_key" ]] || continue
     intent="$(jq -c --arg key "$effect_key" '.intents[$key] // empty' <<<"$record")" || return 3
-    [[ -n "$intent" && "$(jq -r '.state' <<<"$intent")" == pending ]] || continue
+    [[ -n "$intent" ]] || continue
+    state="$(jq -r '.state' <<<"$intent")" || return 3
+    [[ "$state" == pending || "$state" == unknown ]] || continue
     script="$(dirname -- "${BASH_SOURCE[0]}")/reconcile.d/$(jq -r '.kind' <<<"$intent").sh"
     [[ -r "$script" ]] || return 3
     if output="$(REPO="$repo" REPO_DIR="$repo_dir" ZF_REPO="${ZF_REPO:-$repo}" \
@@ -180,16 +195,24 @@ effect_reconcile() {
     else
       status=$?
     fi
+    if (( status == 1 )) && [[ "$(jq -r '.class' <<<"$intent")" == once ]] && ! jq -e 'has("exit")' <<<"$intent" >/dev/null; then status=2; fi
     case "$status" in
       0)
         jq -e . <<<"$output" >/dev/null 2>&1 || return 3
+        if [[ "$state" == unknown ]]; then _effect_repend "$claim" "$effect_key" unknown || return $?; fi
         effect_complete "$claim" "$effect_key" "$output" || return $?
         ;;
-      1) ;;
+      1)
+        if [[ "$state" == unknown ]]; then _effect_repend "$claim" "$effect_key" unknown || return $?; fi
+        ;;
       2)
-        effect_unknown "$claim" "$effect_key" "$(jq -r '.kind' <<<"$intent") unresolved" || return $?
-        if declare -F supervisor_inbox_append >/dev/null; then
-          supervisor_inbox_append effect-unknown "claim=$claim key=$effect_key" || return 3
+        if [[ "$state" == pending ]]; then
+          effect_unknown "$claim" "$effect_key" "$(jq -r '.kind' <<<"$intent") unresolved" || return $?
+          if declare -F supervisor_inbox_append >/dev/null; then
+            supervisor_inbox_append effect-unknown "claim=$claim key=$effect_key" || return 3
+          else
+            printf 'effect_reconcile: effect-unknown claim=%s key=%s\n' "$claim" "$effect_key" >&2
+          fi
         fi
         ;;
       *) return 3 ;;
@@ -215,7 +238,7 @@ _effect_run_owned() {
         printf '%s' "$output"
         return 0
         ;;
-      pending)
+      pending|unknown)
         effect_reconcile "$claim" "$effect_key" || return $?
         record="$(_effect_read_owned "$claim" "$owner")" || return $?
         intent="$(jq -c --arg key "$effect_key" '.intents[$key]' <<<"$record")" || return 3
@@ -225,9 +248,10 @@ _effect_run_owned() {
           printf '%s' "$output"
           return 0
         fi
-        [[ "$state" == pending && "$(jq -r '.class' <<<"$intent")" == idempotent ]] || return 3
+        [[ "$state" == pending ]] || return 3
+        _effect_repend "$claim" "$effect_key" pending || return $?
         ;;
-      unknown) return 3 ;;
+      cleared) _effect_repend "$claim" "$effect_key" cleared || return $? ;;
       *) return 3 ;;
     esac
   else
@@ -235,6 +259,7 @@ _effect_run_owned() {
   fi
   tmp="$(mktemp)" || return 3
   if "$@" >"$tmp"; then rc=0; else rc=$?; fi
+  if (( rc != 0 )); then _effect_patch "$claim" "$effect_key" pending '.exit=$rc' "$rc" || :; fi
   if (( rc == 0 )); then
     result="$(jq -cn --rawfile stdout "$tmp" '{stdout:$stdout}')" || rc=3
     (( rc != 0 )) || effect_complete "$claim" "$effect_key" "$result" || rc=$?

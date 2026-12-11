@@ -45,7 +45,9 @@ sim_effect_death_trial() {
   gh_pid="$(<"$ready")"
   [[ "$gh_pid" =~ ^[0-9]+$ ]] || fail "$kind effect pause recorded no process id"
   sim_worker_pids+=("$gh_pid")
-  kill -KILL "$worker" "$gh_pid" 2>/dev/null || :
+  real_worker="$(ps -o ppid= -p "$gh_pid" | tr -d ' ')"
+  [[ "$real_worker" =~ ^[0-9]+$ ]] || fail "$kind effect pause found no worker process"
+  kill -KILL "$real_worker" "$worker" "$gh_pid" 2>/dev/null || :
   if sim_wait_worker "$worker"; then fail "$kind effect worker survived its death point"; fi
   sim_untrack_worker "$gh_pid"
   sim_world_advance "$((SIM_LEASE_S + 1))"
