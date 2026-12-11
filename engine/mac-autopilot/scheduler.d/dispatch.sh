@@ -602,6 +602,15 @@ dispatch_start() {
   if [[ "$CODEX_PATH_REASON" == resume-prior-model ]]; then model="$CODEX_RESUME_MODEL"; model_source=recorded-session; fi
   dispatch_model_allowed "$model" "$type" "$provider" "$hard_escalation" || { dispatch_claim_release; dispatch_factory_refusal "$unit" model-policy-refused; say "dispatch held unit=$unit reason=model-policy-refused"; return 1; }
   issue="$(unit_field "$unit" '.issue // empty')"
+  if [[ "$type" == implement && "$issue" =~ ^[1-9][0-9]*$ \
+      && "$(unit_field "$unit" '.lane // empty')" == direct-main \
+      && "${TICK_DISPATCH_LOCAL_REFILL:-false}" == true \
+      && "$(unit_field "$unit" '(.history // []) | any(.[]; .stage == "write-start")')" == true ]]; then
+    dispatch_factory_refusal "$unit" open-PR-for-issue
+    say "dispatch held unit=$unit reason=open-PR-for-issue refill=launched-before"
+    dispatch_claim_release
+    return 1
+  fi
   if [[ ( "$type" == implement || "$type" == repair ) && "$issue" =~ ^[1-9][0-9]*$ ]] \
     && ! dispatch_issue_path_admission "$issue" "$unit"; then
     dispatch_claim_release

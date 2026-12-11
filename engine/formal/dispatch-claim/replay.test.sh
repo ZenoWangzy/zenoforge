@@ -17,7 +17,8 @@ NOW_EPOCH="$(date +%s)"
 A="$T"; CFG='{"engine":{"worker_tasks_max":0}}'
 SD="$AGENT_DIR/mac-autopilot/scheduler.d"
 MODEL_POLICY_DEFAULT="$AGENT_DIR/model-policy.default.json"
-echo '{"units":[{"id":"issue-99","issue":99,"lane":"direct-main","stage":"implement-pending"}]}' > "$UNITS"
+FRESH_UNITS='{"units":[{"id":"issue-99","issue":99,"lane":"direct-main","stage":"implement-pending"}]}'
+echo "$FRESH_UNITS" > "$UNITS"
 echo '{"workers":[]}' > "$WORKERS"; echo '[]' > "$GH_PRS"
 source "$AGENT_DIR/coord.sh"
 source "$AGENT_DIR/lib.d/model-policy.sh"
@@ -52,7 +53,10 @@ if declare -F aged_pr_reserved >/dev/null 2>&1; then
   command unlink "$A/.aged-pr-reservations/pr-501.json"
 fi
 # Trace steps (refill-gap.cfg): refill launches w1, w1 opens a PR and dies without a report, the claim is released, a tick dispatches again.
-[[ "$(try true)" == LAUNCHED ]] || { echo "replay setup failed: first dispatch held"; exit 2; }              # Snap/Check/Claim/Launch(refill)
+first="$(try true)"; result refill-first-launch "$first"                                                      # Snap/Check/Claim/Launch(refill)
+[[ "$first" == LAUNCHED ]] || { echo "replay setup failed: first dispatch held"; exit 2; }
+grep -Fq 'hist write-start' "$SD/self-check.sh" || { echo "dispatch_if_room no longer writes write-start; the refill hold reads it" >&2; exit 1; }
+jq '.units[0].history += [{"stage":"write-start","work_type":"implement"}]' "$UNITS" | write_state "$UNITS"
 result live-worker-guard "$(try false)"                                                                       # second tick while w1 lives
 w1="$(jq -r '.workers[0]' "$WORKERS")"
 pid1="$(jq -r .pid <<<"$w1")"; kill "$pid1"                                                                                                  # Crash(w1) ...
@@ -62,9 +66,8 @@ jq '.workers[0].harvested=true' "$WORKERS" | write_state "$WORKERS"
 coord_release "$(jq -r .claim_key <<<"$w1")" "$(jq -r .claim_owner <<<"$w1")"                                 # harvest releases the claim
 result slow-pr-guard "$(try false)"                                                                           # slow tick, PR open
 result refill-pr-guard "$(try true)"                                                                          # refill tick, PR open
-# Claim guard alone: nothing live, no PR, but another owner holds the ticket's claim.
-w2="$(jq -r '.workers[1]' "$WORKERS")"; kill "$(jq -r .pid <<<"$w2")"
-coord_release "$(jq -r .claim_key <<<"$w2")" "$(jq -r .claim_owner <<<"$w2")"
+# Claim guard alone: nothing live, no PR, no earlier launch, but another owner holds the ticket's claim.
+echo "$FRESH_UNITS" > "$UNITS"
 echo '[]' > "$GH_PRS"; echo '{"workers":[]}' > "$WORKERS"
 coord_acquire issue-99 other-owner scheduler-worker 99 other implement
 result claim-guard "$(try true)"

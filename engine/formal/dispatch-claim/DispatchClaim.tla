@@ -8,6 +8,7 @@ CONSTANTS
   UseClaim,           \* coord_acquire/coord_release around dispatch (engine/coord.sh)
   SlowChecksPR,       \* slow tick dispatch() reads the open-PR census before launching
   RefillChecksPR,     \* refill tick dispatch() reads the open-PR census before launching
+  RefillHoldsLaunched, \* refill tick dispatch() holds a unit launched before, with no GitHub call (#3465)
   CheckAfterClaim,    \* the check runs after coord_acquire (code today: before)
   FreshCheck          \* the check reads GitHub at check time (code today: the tick's earlier census)
 
@@ -39,6 +40,7 @@ CheckStep(t) ==
   /\ pc[t] = IF CheckAfterClaim THEN "claimed" ELSE "snapped"
   /\ LET pr == IF FreshCheck THEN prs # {} ELSE seen[t]
          ok == ledger = "pending" /\ live = {} /\ ~(CheckPR(t) /\ pr)
+               /\ ~(t = "refill" /\ RefillHoldsLaunched /\ started # {})
      IN IF ok THEN pc' = [pc EXCEPT ![t] = IF CheckAfterClaim THEN "ready" ELSE "checked"]
                    /\ UNCHANGED claim
         ELSE pc' = [pc EXCEPT ![t] = "idle"]

@@ -2,9 +2,10 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/test-env.sh"
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-EXPECTED_REPLAY="live-worker-guard: HELD
+EXPECTED_REPLAY="refill-first-launch: LAUNCHED
+live-worker-guard: HELD
 slow-pr-guard: HELD
-refill-pr-guard: LAUNCHED
+refill-pr-guard: HELD
 claim-guard: HELD
 coord-live-worker-pretty: LIVE"
 full="$("$HERE/replay.test.sh" 2>&1)" || { echo "$full"; exit 1; }
