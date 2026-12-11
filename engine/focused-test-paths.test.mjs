@@ -1489,6 +1489,13 @@ test('a scheduler core change selects all eight scheduler partitions', () => {
   );
 });
 
+test('a scheduler-gates suite selection includes all forty-three gate partitions', () => {
+  const schedulerTest = 'engine/mac-autopilot/scheduler-gates.test.sh';
+  const parts = Array.from({ length: 43 }, (_, index) => `engine/mac-autopilot/scheduler-gates-part-${index + 1}.test.sh`);
+  const suites = [schedulerTest, ...parts];
+  assert.deepEqual(focusedTestPaths([schedulerTest], new Set(suites)), [...suites].sort());
+});
+
 test('a test-*.sh suite under a configured pipeline root is still selected', () => {
   const repo = mkdtempSync(join(tmpdir(), 'focused-suite-root-'));
   const suite = 'project-tests/test-advisor-convergence.sh';
