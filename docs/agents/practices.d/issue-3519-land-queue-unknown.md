@@ -1,0 +1,1 @@
+| A queued landing whose lander may have pushed is retried, never recorded failed, while origin/main cannot be read. | test: `engine/formal/land-queue/verify-model.test.sh`; test: `engine/land-queue-direct-pending.test.sh` | [issue #3519](https://github.com/ZenoWangzy/zenoforge/issues/3519); [register row](../../enforced-rules.md#rule-n3519-pushed-never-failed) |
