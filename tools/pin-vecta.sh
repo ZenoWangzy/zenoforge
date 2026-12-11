@@ -221,6 +221,10 @@ if [[ -e "$target_config_checkout/.git" ]] && git -C "$target_config_checkout" c
     || { echo 'pin-vecta: target .zenoforge cannot be read from the checkout' >&2; exit 2; }
 fi
 
+seed_commit=''
+if [[ -e "$target_config_checkout/.git" ]]; then
+  seed_commit=$(git -C "$target_config_checkout" log -1 --format=%H -- .zenoforge 2>/dev/null) || seed_commit=''
+fi
 stage_migration_gate() {
   local release="$worktree/release.json" gate pack_root pack_real='' source_real='' source_root='' target_repo_root='' target_agent_home='' live_engine_root='' destination destination_real='' destination_real_dir part child stage root_real
   local -a destination_parts=()
@@ -405,6 +409,7 @@ fi
 pin_tmp="$worktree/$build_rel.tmp.$$"
 jq -c --arg engine "$engine_sha" --arg selection "$requested_engine_selection" \
   '.engine = $engine | .engine_selection = $selection' "$worktree/$build_rel" > "$pin_tmp"
+jq -c --arg seed "$seed_commit" '.seed = $seed' "$worktree/$build_rel" > "$pin_tmp"
 mv -- "$pin_tmp" "$worktree/$build_rel"
 while IFS=$'\t' read -r ov_path ov_new n ov_base; do
   cat -- "$merge_stage/$n.merged" > "$worktree/$pack_agent_rel/$ov_path"
