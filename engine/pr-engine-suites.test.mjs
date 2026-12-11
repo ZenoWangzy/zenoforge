@@ -119,3 +119,9 @@ test('workflow dispatch uses the full suite matrix and empty main-push selection
   selected.select.outputs.suites = '["engine/suite.test.sh"]';
   assert.equal(runSuites(pullRequest, selected, () => false), false);
 });
+
+test('only pull_request selections skip tests that merely mention a changed file name', () => {
+  assert.match(workflow, /if \[\[ "\$EVENT_NAME" == pull_request \]\]; then focus_direct=1; fi/);
+  assert.match(workflow, /ZF_FOCUS_DIRECT="\$focus_direct" node engine\/focused-test-paths\.mjs --range/);
+  assert.match(workflow, /focus_direct=0\n/);
+});
