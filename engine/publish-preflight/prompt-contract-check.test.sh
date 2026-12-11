@@ -29,9 +29,14 @@ schema['properties']['plan']['required'].remove('candidate_problems')
 schema['properties']['plan']['required'].remove('selected_problem')
 json.dump(schema, open(path, 'w', encoding='utf-8'))
 E
-commit optional-reframe-fields
-run | grep -q 'prompt-contract: OK' || fail 'optional nested fields must not block an older fork'
+commit missing-required-reframe-fields
+rc=0; out=$(run 2>&1) || rc=$?
+[[ $rc == 1 ]] \
+  && grep -q 'advisor.schema.json does not require candidate_problems at properties/plan' <<<"$out" \
+  && grep -q 'advisor.schema.json does not require selected_problem at properties/plan' <<<"$out" \
+  || fail "a fork omitting engine-required plan fields passed: $out"
 restore advisor.schema.json
+commit restored-required-reframe-fields
 python3 -I - "$prompts/advisor.schema.json" <<'E'
 import json, sys
 path = sys.argv[1]

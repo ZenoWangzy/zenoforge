@@ -102,6 +102,9 @@ ROWS="$pass_row"; supervisor_requeue_unit pr-land-failed requeue 'fix the land f
 fix_refusal_unit="$(jq -cn --arg head "$head_now" '{id:"pr-merge-refused-fix",pr:22,lane:"pr",stage:"repair-pending",repair_hint:"fix the merge refusal",review_report:"review-22.md",review_findings:[{round:1,block:"ok",findings:[],all_findings:[]}],history:[{stage:"review-approve",result:$head},{stage:"merge-refused",result:"class=fix"}]}')"
 [[ -z "$(no_finding_repair_route "$fix_refusal_unit")" ]] \
   || fail 'a fix-class merge refusal rerouted from repair using its earlier same-head approval'
+fix_refusal_retry_unit="$(jq -cn --arg head "$head_now" '{id:"pr-merge-refused-retry",pr:23,lane:"pr",stage:"repair-pending",repair_hint:"fix the merge refusal",review_report:"review-23.md",review_findings:[{round:1,block:"ok",findings:[],all_findings:[]}],history:[{stage:"review-approve",result:$head},{stage:"merge-refused",result:"class=fix"},{stage:"repair-no-push",result:("head " + $head + " unchanged after repair") }]}')"
+[[ -z "$(no_finding_repair_route "$fix_refusal_retry_unit")" ]] \
+  || fail 'a no-push retry after a fix-class merge refusal rerouted using the earlier same-head approval'
 
 # 7. A handoff not yet integrated stays in repair: the repair worker integrates it first.
 jq --arg now "$head_now" '.units += [{id:"pr-handoff",pr:13,lane:"pr",branch:"agent/h",stage:"repair-pending",

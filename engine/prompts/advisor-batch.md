@@ -57,9 +57,8 @@ cross-ticket ordering notes in `cross_ticket_findings.ordering`; use an empty
 array when none are needed. Apply the same fields and per-verdict empty vs
 non-empty rules as `prompts/advisor.schema.json`; never omit a field.
 
-Every ruling must include `plan`: use `null` for the terminal close verdicts
-`tracker` and `duplicate`; every other verdict MUST include a concrete plan
-object with all five fields:
+Every ruling must include `plan`: use `null` when no implementation plan is
+needed; otherwise include a concrete plan object with all five fields:
 
 - `changes`: one or more objects with `file`, `symbol`, and `change`; each
   names a repository-relative file and the exact function, class, or other
@@ -73,13 +72,13 @@ object with all five fields:
   empty.
 
 This includes `misclassified`, `recut`, `advised`, and `maintainer` rulings.
-The wrapper rejects a non-close ruling with a missing or malformed plan,
+The wrapper accepts `null`. It rejects a missing or malformed plan object,
 re-asks once, then records an advisor failure if the re-ask is still invalid.
-Do not set `plan` to null because `decision_md` or another narrative field
-sounds actionable. Terminal close verdicts have no downstream worker and set
-`plan` to null.
+Use a plan object when implementation work needs one; narrative fields do not
+replace that plan. Terminal close verdicts have no downstream worker and use
+`plan: null`.
 
-Always include the reframe fields in the plan: use an empty
+When a plan object is provided, always include the reframe fields: use an empty
 `candidate_problems` list and `selected_problem: null` when no candidates were
 recorded; otherwise include two or three candidate objects whose `name` is
 the expert term and whose `signal` distinguishes it from the other candidates,

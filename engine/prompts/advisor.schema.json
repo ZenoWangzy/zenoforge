@@ -4,7 +4,7 @@
     "verdict": {
       "type": "string",
       "enum": ["misclassified", "recut", "advised", "maintainer", "tracker", "duplicate"],
-      "description": "tracker and duplicate are terminal close verdicts and need no implementation plan. Every other verdict requires plan."
+      "description": "tracker and duplicate are terminal close verdicts. Any verdict may use a null plan when no implementation plan is needed; provide a complete plan object when implementation work needs one."
     },
     "risk_class": {
       "type": "string",
@@ -77,7 +77,7 @@
       },
       "required": ["changes", "tests_fail_first", "non_goals", "candidate_problems", "selected_problem"],
       "additionalProperties": false,
-      "description": "Use null for terminal close verdicts tracker and duplicate. Every other verdict requires an object with every plan field. Set selected_problem to null when candidate_problems is empty."
+      "description": "Use null when no implementation plan is needed. Otherwise provide an object with every plan field. Set selected_problem to null when candidate_problems is empty."
     },
     "recut_md": {
       "type": "string",
