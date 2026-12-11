@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/test-env.sh"
 AGENT_DIR="${FORMAL_AGENT_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
 T="$test_env_root"
-trap 'rm -rf -- "$T"' EXIT
+trap 'rm -rf -- "$test_env_root"' EXIT
 export AGENT_HOME="$T/agent"; mkdir -p "$AGENT_HOME"
 export CODEX_DAILY_TOKEN_BUDGET=8000000 CODEX_PRODUCTION_TOKEN_RESERVE=2000000 CODEX_BUDGET_RESERVATION_TOKENS=2200000
 export CODEX_PRODUCTION_RESERVATION_TOKENS=1000000
