@@ -272,7 +272,10 @@ def run_rows(sup, finished_only=False):
         worker = by_log.get(os.path.basename(path))
         if finished_only and worker is not None and worker.get("harvested") is not True:
             continue
-        row = memo.row(path, worker, measure)
+        try:
+            row = memo.row(path, worker, measure)
+        except FileNotFoundError:
+            continue
         if row is not None:
             rows.append(row)
     memo.done()

@@ -13,6 +13,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -86,6 +87,24 @@ class Ledger(unittest.TestCase):
             [{"input_tokens": 300_000, "cached_input_tokens": 200_000, "output_tokens": 30_000}]))
         row = wc.run_rows(self.sup)[0]
         self.assertIsNone(row["usage"])
+
+    def test_log_removed_between_the_glob_and_the_stat_is_skipped(self):
+        kept, gone = "impl-issue-5-20261020T120000Z.worker.log", "impl-issue-6-20261020T120000Z.worker.log"
+        stream = codex_json_stream("aaaaaaaa-0000-0000-0000-000000000001",
+                                   [{"input_tokens": 300_000, "cached_input_tokens": 200_000, "output_tokens": 30_000}])
+        self.log(kept, stream)
+        self.log(gone, stream)
+        real_glob = wc.glob.glob
+
+        def glob_then_remove(pattern):
+            found = real_glob(pattern)
+            if pattern.endswith("*.worker.log") and os.path.exists(os.path.join(self.sup, gone)):
+                os.remove(os.path.join(self.sup, gone))
+            return found
+
+        with mock.patch.object(wc.glob, "glob", glob_then_remove):
+            rows = wc.run_rows(self.sup)
+        self.assertEqual([row["log"] for row in rows], [kept])
 
     def test_codex_resume_subtracts_the_dispatch_baseline(self):
         self.workers([{"log": "impl-11-fix-20261020T120000Z.worker.log", "unit": "pr-11",
