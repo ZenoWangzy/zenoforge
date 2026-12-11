@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { capturedErrorFailures, shellPath } from './captured-error-lint.mjs';
 import { reLandLint, runReLandLint } from './reland-lint.mjs';
+import { formalWiringLint, formalWiringPath, formalWiringFailures } from './formal-wiring-lint.mjs';
 
 export { capturedErrorFailures } from './captured-error-lint.mjs';
 export { reLandCheckFailure, reLandPullRequest } from './reland-lint.mjs';
@@ -592,7 +593,7 @@ function effectiveMode(lint) {
   return mode;
 }
 
-export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint, capturedErrorLint, reLandLint];
+export const lessonLintRegistry = [...lessonLints, exactSecondLint, entryCheckLint, utcStampLint, capturedErrorLint, reLandLint, formalWiringLint];
 
 function lifecycleKey(lint) {
   return `${lint.lesson ?? 'none'}\u0000${lint.classTag}`;
@@ -642,6 +643,7 @@ export function runLessonLints({ repo, base, head = 'HEAD', ledger = '', pr = ''
     [exactSecondLint, (file) => file.endsWith('.test.sh'), exactSecondFailures],
     [entryCheckLint, (file) => /\.m?js$/.test(file) && !/\.test\.m?js$/.test(file), entryCheckFailures],
     [utcStampLint, (file) => file.endsWith('.sh'), utcStampFailures],
+    [formalWiringLint, formalWiringPath, (_paths, readSource) => formalWiringFailures(git(repo, ['ls-tree', '-r', '--name-only', head, 'engine/formal', 'engine/related-tests.d']).split(/\r?\n/).filter(Boolean), readSource)],
   ]) {
     if (!paths.some(matches)) continue;
     const hits = findFailures(paths, readSource);

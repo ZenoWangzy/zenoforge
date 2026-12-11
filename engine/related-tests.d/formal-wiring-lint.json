@@ -1,0 +1,9 @@
+{
+  "engine/formal-wiring-lint.mjs": [
+    "engine/formal-wiring-lint.test.mjs",
+    "engine/lesson-lints.test.mjs"
+  ],
+  "engine/related-tests.d/formal-wiring-lint.json": [
+    "engine/focused-test-paths.test.mjs"
+  ]
+}
