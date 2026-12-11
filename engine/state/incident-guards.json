@@ -545,7 +545,7 @@
       "what_happened": "An issue requeued to rereview-pending retained needs-advisor, entered the advisor batch because selection checked only live workers, and then one claim renewal failure stopped the entire advisor batch and contributed to tick refusal.",
       "root_cause_evidence": "Original output: 'issue-pipeline: batch claim renewal failed; stopping vecta-advisor-batch' followed by 'issue-pipeline: slice failed stage=advisor status=1; refusing this tick'. engine/issue-pipeline.sh selected members using worker/label checks, pipeline_batch_claim_acquire omitted scheduler_issue_unit_inflight, and pipeline_batch_claim_keep stopped the batch on one failed renewal. supervisor_requeue_unit changed the unit stage but did not transition the issue label from needs-advisor. The regressions are planted in engine/tick-refuse-guard.test.sh and engine/mac-autopilot/supervisor-arbiter.test.sh.",
       "classic_pattern": "Two owners make decisions from different projections of the same work item: one reads a stale queue label while the other reads the unit ledger, and a single lease miss is incorrectly handled as a batch-wide failure.",
-      "best_known_solution": "Use scheduler_issue_unit_inflight both while selecting advisor candidates and while acquiring batch claims; any nonterminal or pending unit is excluded. If a post-launch renewal misses, release only that member's lease and continue renewing the remaining members. On supervisor requeue, move the issue through the shared ready-for-agent transition so stale needs-advisor and hold labels are cleared with the unit update.",
+      "best_known_solution": "Use scheduler_issue_unit_inflight both while selecting advisor candidates and while acquiring batch claims; any nonterminal or pending unit is excluded. If a post-launch renewal misses, stop the batch unit and release every member lease (#3481: the unit works all members, so a dropped member leaves two live owners), and return 0 so the tick is not refused. On supervisor requeue, move the issue through the shared ready-for-agent transition so stale needs-advisor and hold labels are cleared with the unit update.",
       "lesson_id": "V1278",
       "research_sources": [
         "https://sre.google/sre-book/addressing-cascading-failures/",
@@ -554,7 +554,7 @@
       ],
       "options_considered": [
         "Keep checking only worker PIDs and rely on the coordinator lease; rejected because pending scheduler units exist before a PID is visible.",
-        "Stop the entire batch after one renewal failure; rejected because the remaining independently claimed members are still valid work.",
+        "Stop the entire batch after one renewal failure and fail the tick; rejected because it refused the tick (#3481 keeps the stop but returns 0).",
         "Share the in-flight predicate across selection and acquisition, drop one failed renewal member, and reconcile labels at supervisor requeue; selected because the ledger, lease, and queue label agree on ownership."
       ],
       "siblings": {
