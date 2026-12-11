@@ -20,7 +20,7 @@ cleanup() {
     sleep 0.1
     kill -KILL -- "-$pid" 2>/dev/null || true
     watched+=("$pid")
-  done < <(find "$test_root" -name backend-run.pid -type f 2>/dev/null)
+  done < <(find "$test_root" \( -name backend-run.pid -o -name linger.pid \) -type f 2>/dev/null)
   for pid_file in "$test_root"/fake-remote-*/scopes/*.pid; do
     [[ -f $pid_file ]] || continue
     pid=$(cat "$pid_file" 2>/dev/null || true)
@@ -277,6 +277,13 @@ case "$mode" in
     printf '1\n' > "$d/rc"
     exit 1
     ;;
+  linger_after_rc)
+    printf 'response event\n' > "$d/events.jsonl"
+    printf 'success from %s\n' "$backend" > "$d/last.md"
+    printf '0\n' > "$d/rc"
+    printf '%s\n' "$$" > "$d/linger.pid"
+    while :; do sleep 0.1; done
+    ;;
   exit) exit 37 ;;
   success)
     if [[ $backend == luna && -e "$cwd/.partial-from-zc" ]]; then
@@ -345,10 +352,9 @@ EOF
 cat > "$test_root/bin/zf-issue-transition" <<'EOF'
 #!/usr/bin/env bash
 printf 'transition %s\n' "$*" >> "$ZF_TEST_EVENT_LOG"
-if [[ ${ZF_TEST_TRANSITION_FAIL:-0} == 1 ]]; then
-  printf '%s\n' 'issue_transition: mocked label write failed' >&2
-  exit 1
-fi
+[[ ${ZF_TEST_TRANSITION_FAIL:-0} != 1 ]] && exit 0
+printf '%s\n' 'issue_transition: refused tracker parent #6039 -> active state ready-for-agent' >&2
+exit 1
 EOF
 chmod +x "$test_root/bin/systemctl" "$test_root/bin/systemd-run"
 chmod +x "$test_root/bin/zf-issue-transition"
@@ -443,7 +449,7 @@ run_case() {
     rc=$?
   fi
   if [[ $rc != "$expected_rc" ]]; then
-    fail "$name returned rc=$rc, expected rc=$expected_rc: $(cat "$test_root/$name.stderr" 2>/dev/null || true) gate_polls=$(wc -l < "$d/gate-heartbeat-polls" 2>/dev/null || echo 0) gate_last_touch=$(tail -n 1 "$d/gate-heartbeat-polls" 2>/dev/null || true)"
+    fail "$name returned rc=$rc, expected rc=$expected_rc; stderr=$(head -c 1000 "$test_root/$name.stderr" | tr '\n' ' '); failover=$(cat "$d/failover" 2>/dev/null || true); backend=$(cat "$d/backend" 2>/dev/null || true); codex_pid=$(cat "$d/codex.pid" 2>/dev/null || true); backend_run_pid=$(cat "$d/backend-run.pid" 2>/dev/null || true); child_ready=$([[ -e $d/hang-child-ready ]] && echo yes || echo no); stderr_tail=$(tail -n 3 "$d/stderr.log" 2>/dev/null | tr '\n' ' '); wrapper_stderr=$(tail -n 3 "$d/backend-run.stderr.log" 2>/dev/null | tr '\n' ' ') gate_polls=$(wc -l < "$d/gate-heartbeat-polls" 2>/dev/null || echo 0) gate_last_touch=$(tail -n 1 "$d/gate-heartbeat-polls" 2>/dev/null || true)"
   fi
   CASE_DIR=$d
 }
@@ -451,13 +457,14 @@ run_case() {
 run_prompt_case() {
   local name=$1 prompt=$2 home=$3 expected_rc=$4 cwd=${5:-$test_root} gh_fail=${6:-0}
   local root="$test_root/$name/.scratch" agent_home="$test_root/$name/agent-home" rc=0
+  local scratch_root=${7:-$root}
   local event_log="$test_root/$name.events"
-  mkdir -p "$root/tmp" "$home" "$agent_home"
+  mkdir -p "$scratch_root/tmp" "$home" "$agent_home"
   init_worker_repo "$home"
   init_worker_repo "$cwd"
   if timeout --signal=TERM --kill-after=1 "${WORKER_TEST_RUN_TIMEOUT:-30}" \
     env HOME="$home" AGENT_HOME="$agent_home" CODEX_MODEL=gpt-6-luna \
-      WORKER_SCRATCH_ROOT="$root" WORKER_BACKEND=luna \
+      WORKER_SCRATCH_ROOT="$scratch_root" WORKER_BACKEND=luna \
       WORKER_STALL_SECONDS=8 WORKER_HEALTH_INTERVAL_SECONDS=0.05 \
       PATH="$test_root/bin:$PATH" ZF_TEST_EVENT_LOG="$event_log" ZF_TEST_TRANSITION_FAIL="$gh_fail" \
       FAKE_ZC_MODE=success FAKE_LUNA_MODE=success \
@@ -491,6 +498,14 @@ run_auto_pick() {
     fail "$name returned rc=$rc, expected rc=0: stderr=$(cat "$test_root/$name.stderr" 2>/dev/null || true) placement=$(cat "$root/luna/$name/placement.log" 2>/dev/null || true) backend=$(cat "$root/luna/$name/backend" 2>/dev/null || true) attempt=$(cat "$root/luna/$name/attempt-backend" 2>/dev/null || true) run_rc=$(cat "$root/luna/$name/rc" 2>/dev/null || true)"
   fi
 }
+
+run_case luna-rc-before-wrapper-exit 0 success linger_after_rc 8 5 luna
+linger_pid="$(cat "$CASE_DIR/linger.pid")"
+kill -0 "$linger_pid" 2>/dev/null || fail 'the late Luna wrapper did not survive worker rc handling'
+kill -TERM -- "-$linger_pid" 2>/dev/null || kill -TERM "$linger_pid" 2>/dev/null || :
+for _ in {1..50}; do kill -0 "$linger_pid" 2>/dev/null || break; sleep 0.02; done
+kill -KILL -- "-$linger_pid" 2>/dev/null || kill -KILL "$linger_pid" 2>/dev/null || :
+printf 'PASS worker reads Luna rc without waiting for the wrapper cleanup\n'
 
 auto_root="$test_root/auto-missing-zc/.scratch"
 auto_home="$test_root/auto-missing-zc/home"
@@ -812,9 +827,14 @@ run_prompt_case brief-with-existing-path "$brief_prompt" "$brief_home" 0 "$brief
 [[ $(cat "$test_root/brief-with-existing-path/.scratch/luna/brief-with-existing-path/backend") == luna ]] || fail 'valid session brief did not reach the backend'
 [[ $(sed -n '1p' "$test_root/brief-with-existing-path.events") == 'transition 6039 ready-for-agent zf-launch' ]] || fail 'issue eligibility was not recorded before the worker backend started'
 [[ $(sed -n '2p' "$test_root/brief-with-existing-path.events") == backend ]] || fail 'worker backend did not follow eligibility recording'
-run_prompt_case brief-eligibility-write-failed "$brief_prompt" "$brief_home" 1 "$brief_wt" 1
+eligibility_scratch="$test_env_root/brief-eligibility-scratch"
+run_prompt_case brief-eligibility-write-failed "$brief_prompt" "$brief_home" 1 "$brief_wt" 1 "$eligibility_scratch"
 [[ $(wc -l < "$test_root/brief-eligibility-write-failed.events") == 1 ]] || fail 'worker backend started after eligibility recording failed'
-assert_file_contains "$test_root/brief-eligibility-write-failed/.scratch/luna/brief-eligibility-write-failed/startup-error.log" 'issue_transition: mocked label write failed'
+eligibility_error="$eligibility_scratch/luna/brief-eligibility-write-failed/startup-error.log"
+[[ -f "$eligibility_error" ]] || fail "eligibility startup-error.log is missing: stderr=$(cat "$test_root/brief-eligibility-write-failed.stderr")"
+[[ $(wc -l < "$eligibility_error") == 1 ]] || fail 'eligibility refusal was not kept on one startup-error line'
+grep -Fxq 'worker: could not mark the issue ready-for-agent: issue_transition: refused tracker parent #6039 -> active state ready-for-agent' "$eligibility_error" \
+  || fail 'transition refusal was missing from startup-error.log'
 printf 'PASS a session brief with Existing path reaches the backend\n'
 
 outside_prompt="$test_root/outside-brief-path/prompt.md"

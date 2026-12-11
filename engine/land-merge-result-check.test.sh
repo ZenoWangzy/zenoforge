@@ -215,6 +215,23 @@ fi
 grep -Fq 'land without [skip ci] (PR or CI-running commit) instead' "$fixture/referenced-doc.log" \
   || { cat "$fixture/referenced-doc.log" >&2; fail 'referenced-doc refusal omitted the corrective action'; }
 
+skip_variant_index=1
+for skip_variant in '[ci skip] docs: update recommendations' '[CI SKIP] docs: update recommendations' \
+  '[no ci] docs: update recommendations' 'docs: update recommendations\n\nskip-checks: true'; do
+  command git -C "$repo" checkout -q -B "agent/issue-8587-skip-variant-$skip_variant_index" "$main"
+  printf 'Updated recommendations, variant %s\n' "$skip_variant_index" > "$repo/docs/operating-recommendations.md"
+  command git -C "$repo" add docs/operating-recommendations.md
+  printf '%b\n' "$skip_variant" > "$fixture/skip-variant-message.txt"
+  command git -C "$repo" commit -qF "$fixture/skip-variant-message.txt"
+  if run_lander > "$fixture/skip-variant-$skip_variant_index.log" 2>&1; then
+    cat "$fixture/skip-variant-$skip_variant_index.log" >&2
+    fail "land-direct-main accepted a test-referenced doc change with skip marker: $skip_variant"
+  fi
+  grep -Fq 'changed file docs/operating-recommendations.md' "$fixture/skip-variant-$skip_variant_index.log" \
+    || { cat "$fixture/skip-variant-$skip_variant_index.log" >&2; fail "skip variant $skip_variant_index refusal omitted the changed path"; }
+  skip_variant_index=$((skip_variant_index + 1))
+done
+
 command git -C "$repo" checkout -q -B agent/issue-8812-comment-only "$main"
 command git -C "$repo" rm -q packages/example/recommendations.test.mjs
 printf 'Updated recommendations with an inline sample\n' > "$repo/docs/operating-recommendations.md"

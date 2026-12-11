@@ -311,6 +311,13 @@ channel_rollback() {
     '[.history[] | select(.id == $id and .operation == "promote" and .channel == $channel)][-1].from_sha // empty' \
     <<<"$CHANNEL_RECORD") || { channel_error 'rollback promotion has no recorded prior SHA'; return 2; }
   current=$(jq -er --arg channel "$channel" '.channels[$channel]' <<<"$CHANNEL_RECORD") || return 3
+  if ! jq -e --arg channel "$channel" --argjson id "$promotion_id" --arg current "$current" \
+    'any(.history[]; .id == $id and .operation == "promote" and .channel == $channel and .to_sha == $current)' \
+    <<<"$CHANNEL_RECORD" >/dev/null; then
+    channel_error "rollback refused: $channel is live on $(jq -r --arg channel "$channel" \
+      '[.history[] | select(.channel == $channel)][-1] | "\(.to_sha) (\(.operation) \(.id))"' <<<"$CHANNEL_RECORD"), not on promotion $promotion_id"
+    return 1
+  fi
   channel_event rollback "$channel" "$current" "$target" "$reason" "$promotion_id" || return $?
   channel_write "$CHANNEL_RECORD" "$CHANNEL_REMOTE_OID" "roll back $channel to $target"
 }

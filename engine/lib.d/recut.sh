@@ -72,6 +72,30 @@ native_parent_subissues_json() {
 }
 
 
+native_issue_parent_exists() {
+  local n="$1" response rc=0 status body
+  response="$(gh api --include "repos/$REPO/issues/$n/parent" 2>&1)" || rc=$?
+  response="${response//$'\r'/}"
+  status="${response%%$'\n'*}"
+  status="${status#* }"
+  status="${status%% *}"
+  [[ "$status" =~ ^[0-9]{3}$ ]] || return 2
+  [[ "$status" != 404 ]] || return 1
+  (( rc == 0 && status == 200 )) || return 2
+  body="$(sed '1,/^$/d' <<< "$response")"
+  jq -e 'type == "object" and (.number | type == "number" and . > 0 and . == floor)' \
+    <<< "$body" >/dev/null 2>&1 || return 2
+}
+
+
+native_issue_is_child_without_native_subissues() {
+  local n="$1" sub_issues
+  sub_issues="$(native_parent_subissues_json "$n")" || return 2
+  jq -e 'type == "array" and length == 0' <<< "$sub_issues" >/dev/null 2>&1 || return 1
+  native_issue_parent_exists "$n"
+}
+
+
 # Read permanent recut evidence from local state first. Otherwise, reuse the
 # same parent path for native GitHub sub-issues, then try legacy split comments.
 recut_parent_children_json() {
@@ -198,7 +222,7 @@ tracker_skip_active_delivery() { # issue number
 
 
 recut_parent_has_open_child() {
-  local n="$1" open_issues_json="${2:-[]}" state_json="${3:-}" allow_comment_fallback="${4:-1}" children child state native_json known_parent=0
+  local n="$1" open_issues_json="${2:-[]}" state_json="${3:-}" allow_comment_fallback="${4:-1}" children child state native_json known_parent=0 unverified=0
   [ -n "$state_json" ] || state_json="$(state_read "$n")" || return 2
   jq -e 'type == "object"' <<< "$state_json" >/dev/null 2>&1 || return 2
   if jq -e '.state == "tracker" or .tracker_parent == true or .native_subissue_parent == true' \
@@ -226,9 +250,16 @@ recut_parent_has_open_child() {
         case "${state^^}" in OPEN) return 0 ;; CLOSED) continue ;; *) return 2 ;; esac
       fi
     fi
-    state="$(issue_rest_state "$child" "$REPO")" || return 2
-    case "${state^^}" in OPEN) return 0 ;; CLOSED) ;; *) return 2 ;; esac
+    if ! state="$(issue_rest_state "$child" "$REPO")"; then
+      unverified=1
+      continue
+    fi
+    case "${state^^}" in OPEN) return 0 ;; CLOSED) ;; *) unverified=1 ;; esac
   done < <(jq -r '.[]' <<< "$children")
+  if (( unverified )); then
+    native_issue_is_child_without_native_subissues "$n" && return 3
+    return 2
+  fi
   return 3
 }
 
