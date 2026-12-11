@@ -143,18 +143,24 @@ def main():
     outside_git(tmp)
     files = [output_file(name, checkout) for name in (capture, os.environ.get('ZF_WORKER_REPORT', '')) if name]
     original_home = Path(os.environ['HOME'])
+    original_codex_home = Path(os.environ.get('CODEX_HOME', original_home / '.codex'))
     with tempfile.TemporaryDirectory(prefix='read-only-', dir=tmp) as temp:
         home = Path(temp) / 'home'
         home.mkdir()
-        codex_home = Path(os.environ.get('CODEX_HOME', original_home / '.codex'))
+        runtime_tmp = Path(temp) / 'tmp'
+        runtime_tmp.mkdir()
+        codex_home = home / '.codex'
+        codex_home.mkdir()
         credentials = Path(os.environ.get('ZCODE_CREDENTIALS_FILE', original_home / '.zcode/v2/credentials.json'))
-        for source, destination in ((codex_home / 'auth.json', home / '.codex/auth.json'),
-                                    (codex_home / 'config.toml', home / '.codex/config.toml'),
-                                    (credentials, home / '.zcode/v2/credentials.json'),
-                                    (original_home / '.zcode/cli/config.json', home / '.zcode/cli/config.json')):
+        for source, destination in (
+            (credentials, home / '.zcode/v2/credentials.json'),
+            (original_home / '.zcode/cli/config.json', home / '.zcode/cli/config.json'),
+            (original_codex_home / 'auth.json', codex_home / 'auth.json'),
+            (original_codex_home / 'config.toml', codex_home / 'config.toml'),
+        ):
             copy_if_present(source, destination)
         env = os.environ.copy()
-        env.update(HOME=str(home), TMPDIR=temp, CODEX_HOME=str(home / '.codex'),
+        env.update(HOME=str(home), TMPDIR=str(runtime_tmp), CODEX_HOME=str(codex_home),
                    ZCODE_CREDENTIALS_FILE=str(home / '.zcode/v2/credentials.json'))
         for key in ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'GH_TOKEN', 'GITHUB_TOKEN'):
             env.pop(key, None)

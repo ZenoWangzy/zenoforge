@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# The implement report headings apply to every unit; the incident rule stays label-scoped.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 
@@ -18,6 +17,7 @@ printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' >
 export AUTOPI_TEST_LIBRARY_ONLY=true
 source "$HERE/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+pr_branch_writer_gate() { return 0; }
 
 bug_unit='{"id":"incident-bug","issue":5389,"labels":["bug"]}'
 plain_unit='{"id":"ordinary","issue":5390,"labels":["enhancement"]}'
@@ -99,7 +99,7 @@ footprint_waiters_revalidate() { :; }
 dispatch_live_prime() { :; }
 tick_prs_changed() { :; }
 dispatch_capacity_free() { return 0; }
-tick_prs_prime() { :; }
+tick_prs_prime() { TICK_PRS='[]'; }
 dispatch_why_load() { :; }
 advisor_harvest() { :; }
 dispatch_order() { jq -c '.units[]' "$UNITS"; }
@@ -137,6 +137,7 @@ dispatch_if_room() {
 }
 SCHED_LOCK_HELD=true
 jq -n '{units:[{id:"issue-prompt-implement",issue:901,task:"direct-main implementation",branch:"agent/issue-prompt-implement",stage:"implement-pending",lane:"direct-main",title:"prompt fixture",history:[]}]}' > "$UNITS"
+dispatch_issue_snapshot() { DISPATCH_ISSUE_STATES='{}'; DISPATCH_TEAMMATE_CLAIMS=''; }
 dispatch_pending false >/dev/null
 [[ "$captured_type" == implement && -z "$captured_head" && "$(jq -r '.units[0].lane' "$UNITS")" == pr \
   && "$captured_prompt" == *'不 push main'* && "$captured_prompt" == *'PR CI'* ]] \

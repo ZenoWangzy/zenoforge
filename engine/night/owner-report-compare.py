@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Owner report: station efficiency, daily snapshots, day and week comparison, and causes.
 
-Subcommands (facts JSON on stdin where noted; every answer is JSON on stdout):
+Subcommands (facts JSON on stdin where noted):
   station <runtime_dir> <now>                          rows from node-health.json and station-health.json, or null
+  sample-notice <runtime_dir> <now>                    sample age notice, or empty when fresh
   compare <snapshot_dir> <now> <repo_root> <owners>    facts -> readable lines and structured chart facts
   spend <agent_home> <start> <end>                    recorded totals by model, or null
   merges <agent_home> <now>                          product merge counts for three report periods
@@ -152,6 +153,28 @@ def node_health_source_state(runtime, now, agent_home, max_age=20 * 3600):
     return {"sample_at": source.get("at") if sample_epoch is not None else None,
             "age_s": age, "paused": paused,
             "stale": paused or age is None or age > max_age or sample_epoch > now}
+
+
+def node_health_sample_notice(runtime, now):
+    path = os.path.abspath(os.path.join(runtime, "node-health.json"))
+    health = load(path)
+    if not isinstance(health, dict):
+        return f"node-health sample age is unavailable ({path})"
+    sample = next((health.get(key) for key in ("generated_at", "generated")
+                   if parse_utc(health.get(key)) is not None), None)
+    made = parse_utc(sample)
+    if made is None or made > now:
+        return f"node-health sample age is unavailable ({path})"
+    if now - made <= 2 * 3600:
+        return None
+    age_minutes = (now - made + 59) // 60
+    days, age_minutes = divmod(age_minutes, 1440)
+    hours, minutes = divmod(age_minutes, 60)
+    parts = []
+    for value, unit in ((days, "day"), (hours, "hour"), (minutes, "minute")):
+        if value and len(parts) < 2:
+            parts.append(f"{value} {unit if value == 1 else unit + 's'}")
+    return f"node-health sample is {' '.join(parts)} old ({path})"
 
 
 def anomaly_label(metric):
@@ -640,6 +663,8 @@ def main(argv):
     cmd = argv[1]
     if cmd == "station":
         print(json.dumps(station_facts(argv[2], int(argv[3]), argv[4] if len(argv) > 4 else None), ensure_ascii=False, separators=(",", ":")))
+    elif cmd == "sample-notice":
+        print(node_health_sample_notice(argv[2], int(argv[3])) or "")
     elif cmd == "anomalies":
         print(current_anomalies(argv[2], int(argv[3]), argv[4]), end="")
     elif cmd == "compare":

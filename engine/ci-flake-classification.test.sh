@@ -2,6 +2,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 export ZF_REPO=test/repo ZF_GH_REPO=test/repo AGENT_DRY_RUN=0
+legacy_bot_comment_marker='<!-- v''ecta-agent-comment -->'
 export ZF_ROADMAP_TREE_CACHE_FILE="$AGENT_HOME/roadmap-tree.json"
 jq '.switches["roadmap-order"] = true | .roles.advisor.disabled = false' "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$AGENT_HOME/model-policy.json"
 cat > "$ZF_ROADMAP_TREE_CACHE_FILE" <<'JSON'
@@ -9,7 +10,6 @@ cat > "$ZF_ROADMAP_TREE_CACHE_FILE" <<'JSON'
 JSON
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/lib.sh"
 
-# The first-run signature seed comes from target config ahead of engine policy defaults.
 flake_config_root="$test_env_root/config/.zenoforge"
 flake_seed_dir="$test_env_root/config-seed/state"
 mkdir -p "$flake_config_root/state"
@@ -25,7 +25,6 @@ ci_flake_state_ensure_unlocked
 ZF_CONFIG_ROOT="$saved_config_root"
 STATE_DIR="$saved_state_dir"
 
-# The shipped policy lists no known flakes; the signature state file carries the two this suite exercises.
 mkdir -p "$STATE_DIR"
 jq -n '{version:1,occurrences:[],signatures:[
   {issue:3176,signature:"57P01 terminating connection due to administrator command",requires_passed_tests:true},
@@ -149,8 +148,6 @@ run_flake() {
   return "$status"
 }
 
-# Recorded #3127/#3179 evidence: all test counts passed, then Vitest reported
-# one unhandled PostgreSQL 57P01 error and failed the job.
 known_log=$'Test Files 38 passed (38)\nTests 417 passed (417)\n1 unhandled error\n57P01 terminating connection due to administrator command'
 one_failed='[{"databaseId":11,"name":"Example pack PR gate","conclusion":"failure","steps":[{"name":"Run tests","conclusion":"failure"}]}]'
 flake_sha="$(printf '%040d' 38029158406)"
@@ -164,12 +161,11 @@ assert_contains 'known signature reruns failed jobs once' "$(cat "$tmp/mutations
 assert_contains 'known occurrence is recorded with PR and run' "$(cat "$tmp/comments")" 'run=38029158406 pr=3127'
 assert_contains 'known occurrence is posted to matching issue' "$(cat "$tmp/comments")" 'issue comment 3176'
 
-# Same output shape with an unseen error files one issue and stays blocking.
 new_log=$'Test Files 6 passed (6)\nTests 22 passed (22)\n1 unhandled error\nError: ECONNRESET from test worker'
 if run_flake 38029158407 "$one_failed" "$new_log" 1 3128; then status=0; else status=$?; fi
 assert_eq 'new all-passed signature remains a check failure' 1 "$status"
 assert_eq 'new signature files exactly one issue' 1 "$(jq 'length' "$tmp/issues.json")"
-jq -e '([.[0].labels[].name] | sort) == ["needs-triage","pipeline-system"] and (.[0].body | contains("38029158407") and contains("PR #3128"))' \
+jq -e --arg legacy "$legacy_bot_comment_marker" '([.[0].labels[].name] | sort) == ["needs-triage","pipeline-system"] and (.[0].body | contains("38029158407") and contains("PR #3128") and contains("<!-- zf-agent-comment -->") and (contains($legacy) | not))' \
   "$tmp/issues.json" >/dev/null
 assert_eq 'unmatched new issue stays unparented for triage' 0 "$(wc -l < "$tmp/roadmap-links")"
 if run_flake 38029158408 "$one_failed" "$new_log" 1 3129; then status=0; else status=$?; fi
@@ -177,13 +173,11 @@ assert_eq 'second occurrence uses new open signature instead of filing another i
 assert_eq 'one issue remains for repeated signature' 1 "$(jq 'length' "$tmp/issues.json")"
 assert_eq 'repeated unmatched occurrence stays unparented' 0 "$(wc -l < "$tmp/roadmap-links")"
 
-# Existing known test-name signature can retry its one failed test.
 test_log=$'Tests 2 passed, 1 failed (3)\nFAIL tests/order-correction.test.ts > order-correction\norder-correction exceeded 2000 ms'
 if run_flake 38029158409 "$one_failed" "$test_log" 1 3130; then status=0; else status=$?; fi
 assert_eq 'open known test-name signature retries' 0 "$status"
 assert_contains 'known test occurrence is posted to issue 3171' "$(cat "$tmp/comments")" 'issue comment 3171'
 
-# Known signature does not excuse a genuine test failure or a closed issue.
 real_log=$'Test Files 1 failed (1)\nTests 0 passed, 1 failed (1)\nFAIL tests/orders.test.ts > rejects invalid order\n57P01 terminating connection due to administrator command'
 before="$(wc -l < "$tmp/mutations")"
 if run_flake 38029158410 "$one_failed" "$real_log" 1 3131; then status=0; else status=$?; fi
@@ -201,7 +195,6 @@ if run_flake 38029158411 "$one_failed" "$known_log" 1 3132; then status=0; else 
 assert_eq 'closed flake issue stops tolerance' 1 "$status"
 assert_eq 'closed signature adds no rerun' "$before" "$(wc -l < "$tmp/mutations")"
 
-# A known flake cannot mask a second failed job in the same run.
 jq '. + {"3176":"OPEN"}' "$tmp/issue-states.json" > "$tmp/open.json"
 mv "$tmp/open.json" "$tmp/issue-states.json"
 two_failed='[{"databaseId":11,"name":"Known flake","conclusion":"failure","steps":[{"name":"Run tests","conclusion":"failure"}]},{"databaseId":12,"name":"Real failure","conclusion":"failure","steps":[{"name":"Run tests","conclusion":"failure"}]}]'

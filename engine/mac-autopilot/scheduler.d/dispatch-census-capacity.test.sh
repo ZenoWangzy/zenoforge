@@ -10,6 +10,8 @@ mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$fixture/agent"
 export MAC_AUTOPILOT_ROOT="$fixture/repo"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
 export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
+export GH_REPO=fixture-org/fixture-repo
+export ZF_AGENT_GIT_USER_EMAIL=zenoforge-agent@users.noreply.github.com
 export REQUIRED_PR_CHECKS_FILE="$engine_dir/mac-autopilot/required-pr-checks.json"
 jq '.max_workers=8 | .implement_cap=8 | .hotfix_lane.supervisor_owned=false' \
   "$engine_dir/mac-autopilot/config.template.json" > "$MAC_AUTOPILOT_RUNTIME_DIR/config.json"
@@ -29,6 +31,7 @@ STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 NOW_EPOCH="$(date +%s)"
 SCHED_LOCK_HELD=true
 DRY_RUN=0
+REPO=test/repo
 
 fail() { echo "dispatch-census-capacity.test.sh: $*" >&2; exit 1; }
 write_workers() { # n live implement workers
@@ -41,6 +44,7 @@ write_workers() { # n live implement workers
 GH_CALLS="$fixture/gh-calls"
 FIXTURE_PRS="$fixture/prs.json"
 sha=2222222222222222222222222222222222222222
+DISPATCH_FIXTURE_HEAD="$sha"
 jq -n --arg sha "$sha" '[{number:503,headRefOid:$sha,headRefName:"agent/issue-4903",baseRefName:"main",
   isDraft:false,title:"fixture",labels:[],body:"",statusCheckRollup:[],mergeable:"UNKNOWN",createdAt:"2026-11-03T00:00:00Z"}]' > "$FIXTURE_PRS"
 : > "$GH_CALLS"
@@ -54,12 +58,20 @@ pr_rest_response() {
 gh() {
   printf '%s %s\n' "${1:-}" "${2:-}" >> "$GH_CALLS"
   case "${1:-} ${2:-}" in
+    'api --paginate')
+      [[ "$3" == *"/commits?per_page=100" ]] || return 97
+      printf '%s\n' '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]' ;;
+    'api repos/{owner}/{repo}/pulls/'*) jq -cn --arg login "${PR_AUTHOR:-factory-bot}" --arg sha "$DISPATCH_FIXTURE_HEAD" '{user:{login:$login},base:{repo:{owner:{login:"fixture-org"}}},head:{sha:$sha}}' ;;
     'api -i') pr_rest_response ;;
     'pr list') cat "$FIXTURE_PRS" ;;
     'pr view') printf 'CONFLICTING %s\n' "$sha" ;; # the one GitHub re-check merge_conflict_to_repair makes
     *) printf 'unexpected gh query during dispatch: %s\n' "$*" >&2; return 97 ;;
   esac
 }
+dispatch_issue_collect() {
+  DISPATCH_ISSUE_STATES="$(printf '%s\n' "$@" | command jq -Rn '[inputs | tonumber as $number | {key:($number | tostring),value:{number:$number,state:"OPEN",assignees:[],labels:[]}}] | from_entries')"
+}
+dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
 alive() { return 0; }
 SCHEDULER_AGENT_LIB="$fixture/supervisor-inbox-test.sh"
 printf '%s\n' 'supervisor_inbox_append_once() { :; }' > "$SCHEDULER_AGENT_LIB"
@@ -121,12 +133,13 @@ done
 (
   jq -n '{units:[{id:"issue-4903",issue:4903,stage:"review-pending",pr:503,branch:"agent/issue-4903",lane:"pr",title:"fixture review",history:[]}]}' > "$UNITS"
   slow_call_yield() { shift; "$@"; [[ "$SCHED_LOCK_HELD" != true ]] || LIVE_WORKER_CACHE_UNTIL=0; }
-  dispatch_issue_collect() { local old_until="$LIVE_WORKER_CACHE_UNTIL"; write_workers 8; LIVE_WORKER_CACHE_UNTIL="$old_until"; DISPATCH_ISSUE_STATES='{}'; snapshot_calls=$((snapshot_calls + 1)); }
+  dispatch_issue_collect() { local old_until="$LIVE_WORKER_CACHE_UNTIL"; write_workers 8; LIVE_WORKER_CACHE_UNTIL="$old_until"; DISPATCH_ISSUE_STATES='{"4903":{"number":4903,"state":"OPEN","assignees":[],"labels":[]}}'; snapshot_calls=$((snapshot_calls + 1)); }
+  dispatch_teammate_pr_collect() { DISPATCH_TEAMMATE_PR_CENSUS='[]'; }
   tick_prs_changed() { :; }
   ready_changes_requested_sweep() { :; }
   for snapshot_lock in true false; do
     write_workers 7
-    TICK_PRS='[]'; dispatch_calls=0; snapshot_calls=0; : > "$LOG"; SCHED_LOCK=''; SCHED_LOCK_HELD="$snapshot_lock"
+    TICK_PRS='[]'; dispatch_calls=0; snapshot_calls=0; : > "$LOG"; SCHED_LOCK="$fixture/snapshot-lock"; SCHED_LOCK_HELD="$snapshot_lock"
     dispatch_pending false
     [[ "$snapshot_calls" == 1 && "$dispatch_calls" == 0 ]] && grep -Fq 'capacity 8/8' "$LOG" || fail "a worker added during the issue snapshot was missed by the capacity check (lock=$snapshot_lock snapshots=$snapshot_calls calls=$dispatch_calls log=$(cat "$LOG"))"
   done
@@ -168,7 +181,7 @@ gh() {
     *) printf 'unexpected gh query during host-capacity dispatch: %s\n' "$*" >&2; return 97 ;;
   esac
 }
-: > "$REVIEW_TARGET_CALLS"; dispatch_calls=0; : > "$GH_CALLS"; : > "$LOG"; : > "$A/.dispatch-why"
+: > "$REVIEW_TARGET_CALLS"; dispatch_calls=0; PR_AUTHOR=teammate-a; : > "$GH_CALLS"; : > "$LOG"; : > "$A/.dispatch-why"
 tick_prs_changed; dispatch_if_room() { dispatch_calls=$((dispatch_calls + 1)); return 1; }
 dispatch_pending true
 [[ "${#body_calls[@]}" == 0 ]] || fail "host-blocked implement rows read issue bodies: ${body_calls[*]}"
@@ -181,6 +194,7 @@ for unit in issue-4910 issue-4911 issue-4912; do
 done
 ! grep -Fqx $'issue-4903\thost-capacity' "$A/.dispatch-why" || fail 'the review unit was recorded as host-capacity skipped'
 [[ -z "$(dispatch_skip_summary)" ]] || fail "host-capacity skips changed dispatch skip counts: $(dispatch_skip_summary)"
+unset PR_AUTHOR
 eval "$host_admission_saved"; eval "$review_target_saved"; eval "$review_conflict_saved"; eval "$body_saved"; eval "$gh_saved"; eval "$dispatch_if_room_saved"
 
 # A CONFLICTING census row sends a review-pending and a rereview-pending unit to conflict repair, not review: no worker is
@@ -195,14 +209,15 @@ write_workers 7
 tick_prs_changed
 dispatch_pending true
 [[ "$dispatch_calls" == 0 ]] || fail "a CONFLICTING PR was dispatched to review (calls=$dispatch_calls)"
-[[ "$(sort "$GH_CALLS" | uniq -c | tr -s ' ' | tr '\n' ';')" == ' 1 api -i; 2 pr view;' ]] || fail "unexpected gh calls for two conflicts: $(tr '\n' ';' < "$GH_CALLS")"
+[[ "$(tr '\n' ';' < "$GH_CALLS")" == 'api -i;api repos/{owner}/{repo}/pulls/504;api --paginate;api repos/{owner}/{repo}/pulls/504;pr view;api repos/{owner}/{repo}/pulls/503;api --paginate;api repos/{owner}/{repo}/pulls/503;pr view;' ]] \
+  || fail "unexpected gh calls for two conflicts: $(tr '\n' ';' < "$GH_CALLS")"
 for u in issue-4903 issue-4904; do
   jq -e --arg id "$u" '.units[] | select(.id == $id) | .stage == "repair-pending" and .merge_rebase_pending == true and (.repair_hint | contains("Rebase this PR branch onto origin/main")) and ([.history[].stage] | index("merge-conflict") != null)' "$UNITS" >/dev/null \
     || fail "$u was not routed to conflict repair: $(jq -c --arg id "$u" '.units[] | select(.id == $id)' "$UNITS")"
 done
 
 (
-  jq -n --arg sha "$sha" '[{number:501,headRefOid:$sha,headRefName:"agent/issue-4901",baseRefName:"main",
+  DISPATCH_FIXTURE_SHA="$sha"; jq -n --arg sha "$sha" '[{number:501,headRefOid:$sha,headRefName:"agent/issue-4901",baseRefName:"main",
     isDraft:false,title:"fixture",labels:[],body:"",statusCheckRollup:[],mergeable:"CONFLICTING",createdAt:"2026-11-03T00:00:00Z"}]' > "$FIXTURE_PRS"
   jq -n --arg sha "$sha" '{units:[{id:"issue-4901",issue:4901,stage:"repair-pending",pr:501,branch:"agent/issue-4901",lane:"pr",
     title:"fixture rebase",repair_hint:"Rebase this PR onto origin/main and preserve both sides.",merge_rebase_pending:true,merge_rebase_head:$sha,history:[{stage:"merge-conflict"}]}]}' > "$UNITS"
@@ -219,7 +234,7 @@ done
   incident_worker_prompt() { printf '%s' "$3"; }
   size_admission_write_start() { return 0; }
   dispatch_attempt_fields() { printf '.history[-1].attempt="fixture"'; }
-  tick_pr_head() { printf '%s' "$sha"; }
+  tick_pr_head() { printf '%s' "$DISPATCH_FIXTURE_HEAD"; }
   eval "$dispatch_if_room_definition"
   dispatch() { captured_model="$2"; captured_prompt="$7"; dispatch_calls=$((dispatch_calls + 1)); return 0; }
   matt_method_rule() { :; }
@@ -240,6 +255,14 @@ done
   grep -Fq "merge rebase started PR#501 head=$sha attempt=1" "$LOG" || fail 'the actual rebase start was not logged'
   dispatch_pending false
   [[ "$dispatch_calls" == 1 ]] || fail 'a second dispatch tick started another rebase for the same head'
+  PR_AUTHOR=teammate-a
+  jq -n --arg sha "$sha" '{units:[{id:"issue-4905",issue:4905,stage:"repair-pending",pr:505,branch:"agent/issue-4905",lane:"pr",
+    title:"fixture teammate rebase",repair_hint:"Rebase this PR onto origin/main.",merge_rebase_pending:true,merge_rebase_head:$sha,history:[{stage:"merge-conflict"}]}]}' > "$UNITS"
+  printf '%s\n' '# fixture' > "$MAC_AUTOPILOT_SUPERVISOR_DIR/review-505.md"
+  dispatch_calls=0; write_workers 7; tick_prs_changed; : > "$LOG"
+  dispatch_pending false
+  [[ "$dispatch_calls" == 0 ]] || fail 'a teammate-owned rebase was dispatched'
+  grep -Fq "teammate-owned PR#505 head=$sha" "$LOG" || fail 'the skipped rebase did not log teammate ownership'
 ) || exit 1
 
 (
@@ -261,7 +284,7 @@ done
   incident_worker_prompt() { printf '%s' "$3"; }
   size_admission_write_start() { return 0; }
   dispatch_attempt_fields() { printf '.history[-1].attempt="fixture"'; }
-  tick_pr_head() { printf '%s' "$sha"; }
+  tick_pr_head() { printf '%s' "$DISPATCH_FIXTURE_HEAD"; }
   eval "$dispatch_if_room_definition"
   dispatch() { captured_model="$2"; dispatch_calls=$((dispatch_calls + 1)); return 0; }
   matt_method_rule() { :; }
@@ -269,6 +292,7 @@ done
   sweep_rule() { :; }
   supervisor_rule() { :; }
   repair_demote() { :; }
+  pr_branch_writer_gate() { return 0; }
   dispatch_calls=0; captured_model=''; SCHED_LOCK_HELD=true; TICK_ACTIVE_FOOTPRINTS_VALID=false
   write_workers 7; tick_prs_changed; : > "$LOG"
   dispatch_pending false
@@ -406,6 +430,7 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   matt_method_rule() { :; }; decision_scope() { :; }; feature_verification_prompt() { :; }
   verification_plan_for_state() { printf '{}'; }; verification_plan_brief() { :; }
   implement_report_sections() { printf 'fixture'; }; direct_main_worker_prompt() { printf '%s' "$1"; }
+  pr_branch_writer_gate_for_branch() { return 0; }
   footprint_checked=(); dispatches=()
   _footprint_room() { footprint_checked+=("$1:$TICK_FOOTPRINT_DEFER"); return 0; }
   dispatch_if_room() { dispatches+=("$1"); return 1; }
@@ -443,10 +468,19 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
   footprint_checked=(); dispatches=()
   _footprint_room() { footprint_checked+=("$1"); [[ "$1" == issue-4903 ]]; }
   dispatch_if_room() { dispatches+=("$1"); return 0; }
+  dispatch_gate_real="$(declare -f pr_branch_writer_gate_for_branch)"
+  pr_branch_writer_gate_for_branch() { return 0; }
   : > "$LOG"; SECONDS=0
   dispatch_pending true
   [[ "${dispatches[*]}" == issue-4903 ]] || fail "the free unit did not dispatch past active waiters: [${dispatches[*]}]"
   [[ "${footprint_checked[*]}" == issue-4903 ]] || fail "active waiters reached _footprint_room: [${footprint_checked[*]}]"
+  eval "$dispatch_gate_real"
+  jq -n '{units:[{id:"issue-4903",issue:4903,pr:503,stage:"implement-pending",task:"fixture task",branch:"agent/issue-4903",lane:"pr",history:[]}]}' > "$UNITS"
+  gh() { case "${1:-} ${2:-}" in 'api repos/{owner}/{repo}/pulls/'*) printf '{"user":{"login":"teammate-a"},"base":{"repo":{"owner":{"login":"fixture-org"}}},"head":{"sha":"%s"}}\n' "$DISPATCH_FIXTURE_HEAD" ;; *) return 0 ;; esac; }
+  PR_AUTHOR=teammate-a; tick_pr_head() { printf '%s\n' "$DISPATCH_FIXTURE_HEAD"; }; dispatches=(); : > "$LOG"; rm -rf "$A/.teammate-owned-pr-heads"
+  dispatch_pending true
+  [[ "${dispatches[*]}" != issue-4903 ]] || fail 'local refill dispatched an implement worker to a teammate-owned PR'
+  grep -Fq "teammate-owned PR#503 head=$sha" "$LOG" || fail "local refill did not record the teammate-owned PR head"
 )
 
 # A stale owner follows the ordinary footprint path and clears its wait markers after admission.
@@ -465,8 +499,6 @@ CFG="$saved_cfg"; eval "$host_gate_saved"
     || fail 'stale owner wait markers were not cleared after admission'
 )
 
-# A stop-loss that repeats an earlier round's failure is decided by the cap-default route, not sent to the arbiter (row 93: row 90 saw 0 of 4 requeues deliver).
-# Hash and number noise must not hide the repeat; a fresh failure and a unit already given a cap default still go to the supervisor.
 scheduler_issue_state() { printf '{"state":"in-progress"}\n'; }
 scheduler_route_to_recut() { :; }
 tick_pr_state() { printf 'OPEN\n'; }
@@ -562,8 +594,6 @@ stop_loss_case issue-4915 "$(red_history "$same_a" "$same_b" '[]' | jq -c '.[0:2
 stop_loss_case issue-4916 "$(red_history "$same_a" "$same_b" '[{"stage":"supervisor-cap-default","result":"branch=park: earlier","at":"2026-11-07T10:00:00Z"}]')" 160 repair-pending
 [[ "$stop_loss_calls" == 1 && "$(case_stage issue-4916)" == repair-pending ]] || fail "a unit that already had its cap default must still go to the supervisor (calls=$stop_loss_calls)"
 
-# A fresh signal (review request-changes, merge conflict, a first-time red) at rounds 3 of 3 is requeued by the scheduler with no model run (row 94: the arbiter
-# requeued 30 of 31 and 16 of 22 delivered). The event names the signal. A repeat of that signal is the same failure; a different one requeues once more; a third goes to the arbiter.
 fresh_prefix='scheduler fresh-signal requeue: '
 fresh_events() { # stages and results of the unit's history, one per line
   jq -r --arg id "$1" '.units[] | select(.id == $id) | .history[] | .stage + " " + (.result // "")' "$UNITS"
@@ -649,15 +679,12 @@ stop_loss_case issue-4932 "[$rework]" 532 repair-pending
 fresh_rate null
 stop_loss_case issue-4933 "[$rework]" 533 repair-pending
 [[ "$stop_loss_calls" == 0 && "$(fresh_events issue-4933 | grep -c "$fresh_prefix")" == 1 ]] || fail "no rate (under 6 outcomes) did not requeue (calls=$stop_loss_calls)"
-# Human PR feedback (#119): a human changes-requested review on a ready PR moves the unit to repair (CHANGES_REQUESTED in the
-# census), and the repair hint carries the human reviews and line comments since the last write-start: no bot, no engine
-# comment (vecta-agent-comment marker), nothing from before the dispatch, capped with links.
 jq -n '[{state:"CHANGES_REQUESTED",submitted_at:"2026-11-11T01:00:00Z",user:{login:"human-reviewer",type:"User"},body:"take approach B instead",html_url:"https://example.test/r1"},
   {state:"COMMENTED",submitted_at:"2026-11-11T02:00:00Z",user:{login:"ci-bot[bot]",type:"Bot"},body:"bot noise",html_url:"https://example.test/r2"},
   {state:"CHANGES_REQUESTED",submitted_at:"2026-10-01T00:00:00Z",user:{login:"old-reviewer",type:"User"},body:"stale",html_url:"https://example.test/r0"}]' > "$fixture/human-reviews.json"
 jq -n '[{created_at:"2026-11-11T01:30:00Z",user:{login:"human-reviewer",type:"User"},body:"use B here",path:"engine/x.sh",html_url:"https://example.test/c1"},
   {created_at:"2026-11-11T01:45:00Z",user:{login:"ci-bot[bot]",type:"Bot"},body:"bot line",path:"engine/x.sh",html_url:"https://example.test/c2"},
-  {created_at:"2026-11-11T03:00:00Z",user:{login:"zeno",type:"User"},body:"<!-- vecta-agent-comment -->\nagent note",path:"engine/x.sh",html_url:"https://example.test/c3"}]' > "$fixture/human-comments.json"
+  {created_at:"2026-11-11T03:00:00Z",user:{login:"zeno",type:"User"},body:"<!-- zf-agent-comment -->\nagent note",path:"engine/x.sh",html_url:"https://example.test/c3"}]' > "$fixture/human-comments.json"
 gh() {
   printf '%s %s\n' "${1:-}" "${2:-}" >> "$GH_CALLS"
   case "$*" in
@@ -699,6 +726,8 @@ tick_prs_changed
   }
   room_for() { return 0; }
   footprint_room() { return 0; }
+  pr_branch_writer_gate() { return 0; }
+  pr_branch_writer_gate_for_branch() { return 0; }
   token_spend_gate() { return 0; }
   ticket_budget_reason() { :; }
   loop_rounds() { printf 0; }

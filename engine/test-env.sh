@@ -9,10 +9,11 @@ while IFS= read -r name; do
     AGENT_*|ZF_*) unset "$name" ;;
   esac
 done < <(compgen -e)
+unset GH_KEY_CACHE_DIR GH_KEY_CACHE_REPO
 # land-queue.sh runs the lander's preflight with these; land-direct-main.test.sh
 # then took the queued ticket's PLAN_PACKAGE instead of its fixture branch.
 unset PLAN_PACKAGE REPO_DIR HAND_PRIORITY_STATE CODEX_MODEL
-# The lander sources the host deploy.env (AUTOPILOT_PAUSE_FILE=~/.vecta-agent/PAUSE); 11-19 a host PAUSE held dispatch in a pack suite.
+# The test harness clears inherited pause configuration before running fixtures.
 unset AUTOPILOT_PAUSE_FILE
 # A hook/gate exports GIT_DIR; a fixture's `git init --bare` then re-inits the shared
 # live .git as bare (10-29 18:01Z and 18:17Z flipped core.bare on ~/.zenoforge/checkout).
@@ -49,6 +50,7 @@ export HOME="$test_env_root/home"
 export AGENT_HOME="$test_env_root/agent"
 export ZF_AGENT_TEST_MODE=1 ZF_AGENT_TEST_ROOT="$test_env_root"
 export ZF_CI_RUNNER_PREFIX=cihost-ci ZF_CI_SUITES_LANE=fixture-suites
+export LUNA_ADMIT_PACE_S=0
 # Fixtures name this placeholder repository; the engine reads the target repository from ZF_REPO.
 export ZF_REPO="${ZF_REPO:-example-maintainer/example-repo}"
 test_env_bin="$test_env_root/bin"

@@ -12,6 +12,7 @@ H2=2222222222222222222222222222222222222222
 M1=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 M2=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 source "$script_dir/test-scheduler-gates-gh-fixture.sh"
+pr_branch_writer_gate() { return 0; }
 MAIN_HEAD="$M1"
 gate_eval_sha() { printf '%s' "$M1"; }
 git() {

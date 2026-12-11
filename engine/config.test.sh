@@ -574,7 +574,8 @@ checkout_engine_paths_added() {
     }
   fi
   diff="$(git -C "$root" diff --unified=0 "$base" HEAD -- engine ':!**/*.test.*')" || return 2
-  grep -nE '^\+[^+].*(\$\{[A-Za-z_][A-Za-z_0-9]*[^}]*\}"?/engine/|\$[A-Za-z_][A-Za-z_0-9]*"?/engine/)' <<<"$diff"
+  grep -nE '^\+[^+].*(\$\{[A-Za-z_][A-Za-z_0-9]*[^}]*\}"?/engine/|\$[A-Za-z_][A-Za-z_0-9]*"?/engine/)' <<<"$diff" \
+    | grep -vE '(\$\{live_artifact\}|\$live_artifact)/engine/'
 }
 lint_fixture="$test_env_root/checkout-engine-lint"
 git init -q -b main "$lint_fixture"
@@ -593,6 +594,15 @@ if fixture_path="$(checkout_engine_paths_added "$lint_fixture" HEAD^ 2>&1)"; the
 else
   lint_status=$?
   fail "checkout-path lint missed an alternate checkout root (rc=$lint_status)"
+fi
+printf 'runner="$live_artifact/engine/pin-build.sh"\n' > "$lint_fixture/engine/safe.sh"
+git -C "$lint_fixture" add engine/safe.sh
+git -C "$lint_fixture" commit -q -m live-artifact-path
+if fixture_path="$(checkout_engine_paths_added "$lint_fixture" HEAD^ 2>&1)"; then
+  fail "checkout-path lint marked the live artifact as a target checkout: $fixture_path"
+else
+  lint_status=$?
+  [[ "$lint_status" == 1 ]] || fail "checkout-path lint could not inspect a live artifact path (rc=$lint_status): $fixture_path"
 fi
 merge_lint_fixture="$test_env_root/checkout-engine-merge-lint"
 git init -q -b main "$merge_lint_fixture"

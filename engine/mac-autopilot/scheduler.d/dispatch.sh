@@ -5,6 +5,85 @@ WORKER_START_SILENT_MINUTES="${WORKER_START_SILENT_MINUTES:-5}"
 WORKER_START_SILENT_TRIP="${WORKER_START_SILENT_TRIP:-3}"
 WORKER_START_SILENT_PROBE_MINUTES="${WORKER_START_SILENT_PROBE_MINUTES:-15}"
 
+dispatch_teammate_pr_collect() {
+  local AUTOPI_GH_TIMEOUT_SECONDS=20 repo="${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+  scheduler_scope_lib teammate-claims || return 1
+  DISPATCH_TEAMMATE_PR_CENSUS="$(teammate_open_pr_census "$repo")"
+}
+dispatch_issue_collect() {
+  local snapshot expected AUTOPI_GH_TIMEOUT_SECONDS=20 GH_TICK_CACHE_DIR=''
+  expected="$(printf '%s\n' "$@" | jqf -Rn '[inputs | tonumber]')" || return 1
+  snapshot="$(orphan_issue_states "$@")" || return 1
+  jqf -e --argjson expected "$expected" '
+    . as $snapshot
+    | if type != "object" then false
+      else all($expected[]; . as $number
+        | ($snapshot[($number | tostring)].state | IN("OPEN", "CLOSED"))
+          and (($snapshot[($number | tostring)].assignees // null) == null
+            or ($snapshot[($number | tostring)].assignees | type == "array")))
+      end
+  ' <<<"$snapshot" >/dev/null || return 1
+  DISPATCH_ISSUE_STATES="$snapshot"
+}
+dispatch_issue_claim_snapshot_collect() {
+  local phase="$1"
+  shift
+  DISPATCH_TEAMMATE_PR_CENSUS=''
+  DISPATCH_TEAMMATE_CLAIMS='unknown'
+  dispatch_issue_collect "$@" || { DISPATCH_ISSUE_STATES='{}'; return 0; }
+  [[ "$phase" == dispatch_pending && "$DISPATCH_ISSUE_STATES" != '{}' ]] || return 0
+  dispatch_teammate_pr_collect || { DISPATCH_TEAMMATE_PR_CENSUS=''; return 0; }
+}
+dispatch_new_issue_start_candidate() {
+  [[ "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]] || return 1
+  jqf -e '
+    .stage == "implement-pending"
+    and (.issue | type) == "number"
+    and (.pr == null)
+    and (.legacy_direct_main // false) != true
+    and ((.history // []) | length == 0)
+    and ((.hold_handoff_episode // "") == "")
+    and ((.handoff_start_ref // "") == "")
+    and ((.handoff_worktree_sha // "") == "")
+  ' <<<"$1" >/dev/null
+}
+dispatch_new_issue_claim_candidate_exists() {
+  [[ "${TICK_DISPATCH_LOCAL_REFILL:-false}" != true ]] || return 1
+  jqf -e '
+    any(.units[]?;
+      .stage == "implement-pending"
+      and (.issue | type) == "number"
+      and (.pr == null)
+      and (.legacy_direct_main // false) != true
+      and ((.history // []) | length == 0)
+      and ((.hold_handoff_episode // "") == "")
+      and ((.handoff_start_ref // "") == "")
+      and ((.handoff_worktree_sha // "") == "")
+    )
+  ' "$UNITS" >/dev/null
+}
+dispatch_teammate_claim_allows_start() {
+  [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" == true ]] || return 0
+  local unit_id="$1" unit_json="$2" issue
+  issue="$(jqf -r '.issue // empty' <<<"$unit_json")" || return 1
+  [[ "$issue" =~ ^[1-9][0-9]*$ ]] || return 0
+  if [[ "${DISPATCH_TEAMMATE_CLAIMS-unknown}" == unknown ]]; then
+    dispatch_skip teammate-claim-unavailable
+    dispatch_why_reason "$unit_id" "teammate claim state unavailable issue=#$issue"
+    return 1
+  fi
+  if [[ $'\n'${DISPATCH_TEAMMATE_CLAIMS}$'\n' == *$'\n'"$issue"$'\n'* ]]; then
+    dispatch_skip teammate-claim
+    dispatch_why_reason "$unit_id" "teammate claim issue=#$issue"
+    return 1
+  fi
+  return 0
+}
+dispatch_new_issue_claim_gate() {
+  dispatch_new_issue_start_candidate "$2" || return 0
+  dispatch_teammate_claim_allows_start "$1" "$2"
+}
+
 capture_worker_stdout_report() { # report-path command...
   local report="$1" partial="${1}.partial" status=0
   shift
@@ -280,6 +359,62 @@ dispatch_factory_refusal() {
   fi
 }
 
+dispatch_issue_path_comment() (
+  local issue="$1" repo="$2" body="$3" preserved_gh=""
+  declare -F gh >/dev/null 2>&1 && preserved_gh="$(declare -f gh)"
+  REPO_DIR="$ROOT"
+  source "$SCHEDULER_AGENT_LIB" && { [[ -z "$preserved_gh" ]] || eval "$preserved_gh"; guarded_write gh issue comment "$issue" --repo "$repo" --body "$body"; }
+)
+
+dispatch_issue_path_admission() {
+  local AUTOPI_GH_TIMEOUT_SECONDS=20 issue="$1" unit="$2" target_repo="${REPO:-}" snapshot issue_json path_result path_count named_paths rc repo_dir engine_dir
+  [[ -n "$target_repo" ]] || return 0
+  repo_dir="${ZF_REPO_DIR:-${REPO_DIR:-$ROOT}}"
+  if [[ -n "${DISPATCH_ISSUE_STATES:-}" && "${DISPATCH_ISSUE_STATES:-}" != '{}' ]]; then
+    snapshot="$(jqf -c --arg issue "$issue" '.[$issue] // empty' <<< "$DISPATCH_ISSUE_STATES")" || snapshot=""
+    if [[ -n "$snapshot" ]] && ! jqf -e '.state == "OPEN" and ((.labels // []) | index("ready-for-agent") != null) and ((.labels // []) | index("on-hold") == null)' <<< "$snapshot" >/dev/null; then
+      dispatch_factory_refusal "$unit" issue-not-ready
+      say "dispatch held unit=$unit reason=issue-not-ready"
+      return 1
+    fi
+  fi
+  issue_json="$(gh issue view "$issue" --repo "$target_repo" --json number,body,state,labels)" || {
+    dispatch_factory_refusal "$unit" issue-path-check-unavailable
+    say "dispatch held unit=$unit reason=issue-path-check-unavailable"
+    return 1
+  }
+  if ! jqf -e '(.state | ascii_upcase) == "OPEN" and any(.labels[]?; .name == "ready-for-agent") and all(.labels[]?; .name != "on-hold")' <<< "$issue_json" >/dev/null; then
+    dispatch_factory_refusal "$unit" issue-not-ready
+    say "dispatch held unit=$unit reason=issue-not-ready"
+    return 1
+  fi
+  engine_dir="${ZF_ENGINE_DIR:-${ENGINE_SCRIPTS_DIR:-$ROOT/engine}}"
+  if path_result="$(jqf -r '.body // ""' <<< "$issue_json" | node "$engine_dir/roadmap-path-check.mjs" --details - "$repo_dir")"; then
+    path_count="$(jqf -r '.existing | length' <<< "$path_result")" || path_count=0
+  else
+    rc=$?
+    dispatch_factory_refusal "$unit" issue-path-check-unavailable
+    say "dispatch held unit=$unit reason=issue-path-check-unavailable rc=$rc"
+    return 1
+  fi
+  (( path_count > 0 )) && return 0
+  named_paths="$(jqf -r '.paths | if length == 0 then "(none)" else join(", ") end' <<< "$path_result")" || named_paths='(unavailable)'
+  scheduler_issue_transition "$issue" needs-triage path-admission . 0 "$issue_json" || {
+    dispatch_factory_refusal "$unit" issue-path-label-failed
+    say "dispatch held unit=$unit reason=issue-path-label-failed"
+    return 1
+  }
+  dispatch_issue_path_comment "$issue" "$target_repo" \
+    "No named path exists on origin/main. Named paths: $named_paths. This ticket was returned to needs-triage." || {
+    dispatch_factory_refusal "$unit" issue-path-comment-failed
+    say "dispatch held unit=$unit reason=issue-path-comment-failed"
+    return 1
+  }
+  dispatch_factory_refusal "$unit" issue-paths-missing
+  say "dispatch held unit=$unit reason=issue-paths-missing paths=$named_paths"
+  return 1
+}
+
 dispatch_command_build_failure_record() {
   local id="$1" context="$2" raw_reason="${3:-}" type head provider failure_tag prior prior_head prior_reason prior_attempts attempts=1 pending_stage stopped_reason="" state update
   type="$(jqf -r '.type // empty' <<<"$context")"
@@ -460,6 +595,11 @@ dispatch_start() {
   if [[ "$CODEX_PATH_REASON" == resume-prior-model ]]; then model="$CODEX_RESUME_MODEL"; model_source=recorded-session; fi
   dispatch_model_allowed "$model" "$type" "$provider" "$hard_escalation" || { dispatch_claim_release; dispatch_factory_refusal "$unit" model-policy-refused; say "dispatch held unit=$unit reason=model-policy-refused"; return 1; }
   issue="$(unit_field "$unit" '.issue // empty')"
+  if [[ ( "$type" == implement || "$type" == repair ) && "$issue" =~ ^[1-9][0-9]*$ ]] \
+    && ! dispatch_issue_path_admission "$issue" "$unit"; then
+    dispatch_claim_release
+    return 1
+  fi
   if [[ "$issue" =~ ^[1-9][0-9]*$ ]]; then
     claim_key="$(coord_issue_key "$issue")" || { dispatch_claim_release; dispatch_factory_refusal "$unit" claim-issue-key-unavailable; say "dispatch held unit=$unit reason=claim-issue-key-unavailable"; return 1; }
   else

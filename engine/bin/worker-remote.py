@@ -25,6 +25,7 @@ RUNTIME_FILES = (
     "bin/luna",
     "bin/luna-capacity.sh",
     "bin/zc", "bin/agent-sandbox-run",
+    "bin/worker-pid-namespace", "bin/worker-pid-namespace-init.py",
     "bin/worker_remote_login.py",
     "bin/worker_remote_admission.py",
     "config.sh",
@@ -155,6 +156,10 @@ def factory_identity():
 def probe_backend(host, backend, scope=None):
     return worker_remote_admission.probe_backend(
         host, backend, scope, remote_call, connect_timeout_seconds, factory_identity)
+
+
+def probe_zc_login(host):
+    return worker_remote_admission.probe_zc_login(host, remote_call, connect_timeout_seconds, factory_identity)
 
 
 def probe(host, root=None, backend="luna", scope=None):

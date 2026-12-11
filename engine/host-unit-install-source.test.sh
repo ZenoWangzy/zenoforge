@@ -2,8 +2,6 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 # Host unit templates (tools/*.service) install scripts from committed code only, never from a clone's working tree.
-# 2026-11-18 (row 608): zf-auto-pin.service ran `install ... ~/.zenoforge/clones/<clone>/tools/auto-pin.sh`, so an
-# uncommitted edit in that clone went live on the next restart and a merged fix reached the host only by hand.
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 trap 'rm -rf -- "$test_env_root"' EXIT
 fail() { echo "host-unit-install-source.test.sh: $*" >&2; exit 1; }

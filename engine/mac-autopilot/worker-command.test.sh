@@ -213,8 +213,12 @@ actual_gh_permissions="$(IFS=,; printf '%s' "${gh_permissions[*]}")"
 [[ "$actual_gh_permissions" == "$expected_gh_permissions" ]] \
   || fail "Sonnet fallback GitHub read permissions changed: $actual_gh_permissions"
 review_prompt="${CODEX_COMMAND[2]}"
-[[ "$review_prompt" == *'评审只读'* && "$review_prompt" == *'保持 finding 为 open'* ]] \
-  || fail 'Sonnet fallback prompt does not keep findings open in read-only review'
+[[ "$review_prompt" == *'评审只读'* \
+  && "$review_prompt" == *'明确的 owner/head 决策'* \
+  && "$review_prompt" == *'owner-waived'* \
+  && "$review_prompt" == *'resolved'* \
+  && "$review_prompt" == *'否则保持 finding 为 open'* ]] \
+  || fail 'Sonnet fallback prompt does not honor explicit owner waivers and keep other findings open'
 [[ "$review_prompt" == *'可用只读证据命令：git diff/show/log/rev-parse/status、rg、grep、cat、jq、gh pr view/diff/checks、gh issue view'* ]] \
   || fail 'review prompt does not name read-only evidence commands'
 [[ "$review_prompt" == *'status 为 unverified'* && "$review_prompt" == *'交给 repair 或引擎自测'* ]] \
@@ -297,7 +301,6 @@ unit_json="{\"merge_rebase_pending\":true,\"sessions\":{\"repair\":{\"id\":\"$cl
 build_codex_command repair claude-sonnet-5-5 high impl-1 'rebase brief' 'rebase brief' "$impl_repo" claude || fail 'Claude merge rebase was refused'
 [[ "$CODEX_MODE" == fresh && "$CODEX_PATH_REASON" == merge-rebase-fresh && " ${CODEX_COMMAND[*]} " != *' --resume '* ]] || fail 'Claude merge rebase reused a prior repair session'
 unit_json="{\"sessions\":{\"repair\":{\"id\":\"$claude_sid\",\"provider\":\"claude\",\"model\":\"claude-sonnet-5-5\"}}}"
-# row 440: a repair after a review-side failure never resumes the implementer's session.
 TEST_REVIEW_SIDE=true build_codex_command repair claude-sonnet-5-5 high impl-1 'cold' 'new failure' "$impl_repo" claude || fail 'Claude repair after a review-side failure was refused'
 [[ "$CODEX_MODE" == fresh && "$CODEX_PATH_REASON" == review-side-failure ]] || fail "Claude repair resumed after a review-side failure ($CODEX_MODE/$CODEX_PATH_REASON)"
 unset CODEX_FRESH_COMMAND
@@ -359,7 +362,6 @@ printf '%s\n' 'PASS scheduler Codex commands disable configured MCP servers and 
 printf '%s\n' 'PASS Sonnet fallback allows focused tests and confines review fixes to the PR branch'
 printf '%s\n' 'PASS Claude implement is stream-json, worktree-scoped, branch-only push, resumes its own session'
 
-# Claude implement workers may rename or delete tracked files (VectA 6942 could not renumber 0222); review stays read-only.
 implement_tools="$(claude_implement_tools "$test_env_root/wt" implement-1)"
 review_tools="$(claude_review_tools "$test_env_root/wt")"
 review_denied="$(claude_review_disallowed_tools)"

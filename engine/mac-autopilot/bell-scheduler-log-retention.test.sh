@@ -37,7 +37,7 @@ cat > "$bin/git" <<'SH'
 if [[ "$1" == -C ]]; then shift 2; fi
 case "$1" in
   ls-remote) printf 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\trefs/heads/main\n' ;;
-  remote) printf 'https://github.com/ZenoWangzy/zenoforge.git\n' ;;
+  remote) printf 'https://github.com/example-maintainer/example-repo.git\n' ;;
   *) exit 2 ;;
 esac
 SH

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# row 450: a format-only report gate miss gets one same-session re-ask that names the missing section and the absolute report path; a miss that remains escalates once, with no second re-ask.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-scheduler-gates-fixture.sh"
@@ -34,7 +33,6 @@ session_usage_for_id() { printf '%s\n' '{"input_tokens":20,"cached_input_tokens"
 session_file_for_id() { printf '%s\n' "$fixture/sessions/$session_id.jsonl"; }
 claude_session_file_for_id() { printf '%s\n' "$fixture/sessions/$session_id.jsonl"; }
 session_tokens_for_id() { printf '20\n'; }
-# A re-ask is one dispatch whose log name carries the incident-report marker; record its prompt and output name.
 dispatch_if_room() {
   [[ "${4:-}" == *incident-report-* ]] || return 0
   RESUMES=$((RESUMES + 1)); RESUME_REPORT="$5"; RESUME_PROMPT="$8"
@@ -55,7 +53,6 @@ harvest_worker() { # report, worker type, extra worker fields (json object)
 }
 stage() { jqf -r '.units[0].stage' "$UNITS"; }
 
-# 6651 shape: a claude implement report with no ## decision-log. The first miss dispatches one same-session re-ask, with the section and the absolute report path in its prompt.
 missing=impl-71004-missing.md
 printf '## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## verification\nRan the focused test.\n\nVERDICT: READY\n' > "$sup/$missing"
 write_unit "$missing" implement
@@ -73,7 +70,6 @@ harvest_worker "$reask" implement '{"incident_report_resume":true,"incident_repo
 [[ "$(jqf -r '.units[0] | has("report_gate_fail")' "$UNITS")" == false ]] || fail 'a passing re-ask left a gate failure counter'
 [[ "$RESUMES" == 1 ]] || fail "adopting a passing re-ask dispatched another re-ask (resumes=$RESUMES)"
 
-# 6597 shape: a repair whose report misses the recurrence-guard kind. Its re-ask is also one dispatch, and it edits the unit's implementation_report path.
 guard_missing=impl-71004-guard.md
 printf '## how\nThe scheduler checks implementation reports before review.\n\n## why\nCommit 97ed8be added this report gate for issue #880.\n\n## decision-log\nTried it and verified it.\n\n## root-cause\nmerge conflict resolved\n\n## recurrence-guard\nThe guard is planted in the test.\n\n## prior-art\nSource: https://example.invalid/ref\n\nVERDICT: READY\n' > "$sup/$guard_missing"
 RESUMES=0

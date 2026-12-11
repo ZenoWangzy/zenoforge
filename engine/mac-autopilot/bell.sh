@@ -379,7 +379,7 @@ PY
         and ($seen[($wf + ":" + (.databaseId | tostring))] // false) == false)]
       | sort_by([.createdAt, .databaseId]) | reverse | .[:5][]' <<<"$runs")
   done
-  STATE_JSON="$(jq -c --argjson now "$now" '.main_ci_runs_seen |= with_entries(select((.value // 0) > ($now - 604800)))' <<<"$STATE_JSON")"
+  STATE_JSON="$(jq -c --argjson now "$now" --argjson retention "$ZF_MAIN_CI_SEEN_RETENTION_SECONDS" '.main_ci_runs_seen |= with_entries(select((.value // 0) > ($now - $retention)))' <<<"$STATE_JSON")"
 }
 
 file_incident_issue() {

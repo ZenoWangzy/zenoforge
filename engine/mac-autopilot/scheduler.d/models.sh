@@ -405,7 +405,11 @@ implement_family_has_other_reviewer() { # family -> 0 when review dispatch can s
     codex) cross="$glm_identity" ;; glm) cross="$codex_identity" ;;
     claude)
       cross="${glm_identity:-$codex_identity}"
-      case "$(review_identity_family "$cross" 2>/dev/null || true)" in glm) other="$codex_identity" ;; codex) other="$glm_identity" ;; esac
+      case "$(review_identity_family "$cross" 2>/dev/null || true)" in
+        glm) other="$codex_identity" ;;
+        codex) other="$glm_identity" ;;
+        claude) other="$codex_identity" ;;
+      esac
       [[ "$other" == "$cross" ]] && other=""
       ;;
     *) IMPLEMENT_REVIEWER_REASON=review-config; return 1 ;;

@@ -59,26 +59,221 @@ done
 
 engine_tests_self_trigger='.github/workflows/engine-tests.yml'
 engine_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/$engine_tests_self_trigger")"
-grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$engine_concurrency" \
-  || fail "engine-tests must group pushes and dispatches by SHA and pull requests by number"
+grep -qxF "  group: \${{ github.workflow }}-\${{ github.event_name }}-\${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.event_name == 'workflow_dispatch' && github.sha }}" <<< "$engine_concurrency" \
+  || fail "engine-tests main pushes must group by ref, dispatches by SHA and pull requests by number"
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$engine_concurrency" \
   || fail "engine-tests must cancel in-progress runs only for pull requests"
-adr_check_step="$(sed -n '/^      - name: Check ADR number collisions$/,/^      - id: select$/p' "$root/.github/workflows/engine-tests.yml")"
+clean_host_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/.github/workflows/clean-host-install.yml")"
+grep -qxF '  cancel-in-progress: false' <<< "$clean_host_concurrency" \
+  || fail "clean-host-install must let a running check finish while newer pending PR heads replace each other"
+
+cli_tests_self_trigger='.github/workflows/cli-tests.yml'
+comment_ratchet_self_trigger='.github/workflows/comment-ratchet.yml'
+cli_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/$cli_tests_self_trigger")"
+grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$cli_concurrency" \
+  || fail "cli-tests must group pushes and dispatches by SHA and pull requests by number"
+grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$cli_concurrency" \
+  || fail "cli-tests must cancel in-progress runs only for pull requests"
+for wf in clean-host-install engine-tests-macos public-text; do
+  file="$root/.github/workflows/$wf.yml"
+  concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$file")"
+  grep -Fq '  group: ${{ github.workflow }}-' <<< "$concurrency" \
+    || fail "$wf must group runs by workflow"
+  if [[ $wf == public-text ]]; then
+    grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$concurrency" \
+      || fail 'public-text must group each main push by SHA and pull requests by number'
+    grep -q '^  pull_request:$' "$file" || fail 'public-text must use the pull_request event'
+    if grep -q 'pull_request_target' "$file"; then fail 'public-text must not use pull_request_target'; fi
+    grep -Fq 'ref: ${{ github.event.pull_request.base.sha || github.sha }}' "$file" \
+      || fail 'public-text must load guard code from the base SHA'
+    grep -q "if: github.event_name == 'pull_request'" "$file" || fail 'public-text must fetch pull request head as data'
+    grep -Fq '# shortcut: enable --require-denylist once the ZF_PUBLIC_TEXT_DENYLIST secret is set (zenoforge#3002)' "$file" \
+      || fail 'public-text must record when denylist enforcement can be enabled'
+    if grep -q 'require_denylist' "$file"; then fail 'public-text must not conditionally require the denylist'; fi
+    if grep -E 'node engine/public-text-guard\.mjs .*--require-denylist' "$file"; then fail 'public-text must not require an unavailable private denylist'; fi
+    grep -Fq 'node engine/public-text-guard.mjs --base "$BASE_SHA" --head "$HEAD_SHA"' "$file" \
+      || fail 'public-text must run the guard without requiring the denylist'
+  else
+    grep -Fq "(github.event_name == 'push' && github.ref)" <<< "$concurrency" \
+      || fail "$wf must group main pushes by ref"
+  fi
+  if [[ $wf == public-text ]]; then
+    expected_cancel="startsWith(github.event_name, 'pull_request')"
+  else
+    expected_cancel="github.event_name == 'pull_request'"
+  fi
+  if [[ $wf == clean-host-install ]]; then
+    grep -qxF '  cancel-in-progress: false' <<< "$concurrency" \
+      || fail "$wf must let a running PR check finish"
+  else
+    grep -qxF "  cancel-in-progress: \${{ $expected_cancel }}" <<< "$concurrency" \
+      || fail "$wf must cancel in-progress runs only for pull requests"
+  fi
+done
+adr_check_step="$(awk '
+  /^      - / {
+    if (capturing) exit
+    if ($0 == "      - name: Check ADR number collisions" || $0 ~ /^      - if: github[.]event_name == .pull_request.$/) capturing = 1
+  }
+  capturing { print }
+' "$root/.github/workflows/engine-tests.yml")"
+[[ "$adr_check_step" == *"if: github.event_name == 'pull_request'"* ]] \
+  || fail "engine-tests.yml ADR checker is not limited to pull requests"
+[[ "$adr_check_step" == *'name: Check ADR number collisions'* ]] \
+  || fail "engine-tests.yml ADR checker has no named step"
 [[ "$adr_check_step" == *'if [ -f tools/check-pr-adr-numbers.mjs ]; then'* ]] \
   || fail "engine-tests.yml does not run the PR-head ADR checker when present"
 [[ "$adr_check_step" == *'git show origin/main:tools/check-pr-adr-numbers.mjs > "$RUNNER_TEMP/check-pr-adr-numbers.mjs"'* ]] \
   || fail "engine-tests.yml does not load the ADR checker from origin/main for stale PR heads"
 [[ "$adr_check_step" == *'node "$RUNNER_TEMP/check-pr-adr-numbers.mjs"'* ]] \
   || fail "engine-tests.yml does not run the origin/main ADR checker for stale PR heads"
+pr_ratchet_job="$(sed -n '/^  tighten-ratchet-baselines-pr:$/,/^  tighten-ratchet-baselines:$/p' "$root/.github/workflows/engine-tests.yml")"
+grep -qxF '    name: tighten-ratchet-baselines' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check has the wrong job name"
+grep -qxF '    needs: suites' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not wait for successful suites"
+grep -Fq "github.event_name == 'pull_request'" <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not run on pull requests"
+grep -Fq '      contents: read' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check has write permissions"
+grep -Fq -- '- run: npm ci' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not install locked local dependencies"
+grep -Fq 'node tools/comment-ratchet.mjs --tighten' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not tighten the comment baseline"
+grep -Fq 'bash tools/size-ratchet.sh --tighten' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not tighten the size baseline"
+if grep -Fq 'git push origin HEAD:main' <<< "$pr_ratchet_job"; then
+  fail "ratchet baseline PR check can push to main"
+fi
+if grep -Fq 'npm install -g typescript' "$root/.github/workflows/engine-tests.yml"; then
+  fail "engine-tests relies on a global TypeScript install"
+fi
 ratchet_job="$(sed -n '/^  tighten-ratchet-baselines:$/,$p' "$root/.github/workflows/engine-tests.yml")"
 grep -qxF '    needs: suites' <<< "$ratchet_job" || fail "ratchet baselines are not tightened after engine tests"
 grep -Fq "needs.suites.result == 'success'" <<< "$ratchet_job" || fail "ratchet baselines do not require successful suites"
 grep -Fq "github.ref == 'refs/heads/main'" <<< "$ratchet_job" || fail "ratchet baselines are not limited to main"
 grep -Fq '      contents: write' <<< "$ratchet_job" || fail "ratchet baseline bot cannot commit to main"
+grep -Fq -- '- run: npm ci' <<< "$ratchet_job" || fail "ratchet baseline job does not install locked local dependencies"
 grep -Fq 'node tools/comment-ratchet.mjs --tighten' <<< "$ratchet_job" || fail "ratchet baseline job does not lower the comment baseline"
 grep -Fq 'bash tools/size-ratchet.sh --tighten' <<< "$ratchet_job" || fail "ratchet baseline job does not lower the size baseline"
 grep -Fq 'git diff --cached --quiet' <<< "$ratchet_job" || fail "ratchet baseline job commits without a baseline change"
 grep -Fq 'git push origin HEAD:main' <<< "$ratchet_job" || fail "ratchet baseline job does not push its commit to main"
+ratchet_push_step="$test_env_root/ratchet-push-step.sh"
+awk '
+  /^      - name: Commit lowered ratchet baselines$/ { step = 1; next }
+  step && /^        run: \|$/ { body = 1; next }
+  body && /^$/ { print ""; next }
+  body && /^          / { sub(/^          /, ""); print; next }
+  body { exit }
+' "$root/.github/workflows/engine-tests.yml" >"$ratchet_push_step"
+[[ -s "$ratchet_push_step" ]] || fail "ratchet baseline push step could not be extracted"
+create_ratchet_push_fixture() {
+  local name="$1"
+  ratchet_fixture="$test_env_root/$name"
+  ratchet_remote="$ratchet_fixture/origin.git"
+  ratchet_seed="$ratchet_fixture/seed"
+  ratchet_run="$ratchet_fixture/run"
+  mkdir -p "$ratchet_fixture"
+  git init --bare --initial-branch=main "$ratchet_remote" >/dev/null
+  git init --initial-branch=main "$ratchet_seed" >/dev/null
+  git -C "$ratchet_seed" config user.name Test
+  git -C "$ratchet_seed" config user.email test@example.com
+  mkdir -p "$ratchet_seed/tools/size-baseline.d"
+  printf '10\n' >"$ratchet_seed/tools/comment-baseline.txt"
+  printf '10\n' >"$ratchet_seed/tools/size-baseline.txt"
+  printf '10\n' >"$ratchet_seed/tools/size-baseline.d/example.txt"
+  git -C "$ratchet_seed" add tools/comment-baseline.txt tools/size-baseline.txt tools/size-baseline.d
+  git -C "$ratchet_seed" commit -qm initial
+  git -C "$ratchet_seed" remote add origin "$ratchet_remote"
+  git -C "$ratchet_seed" push -qu origin main
+  git clone -q "$ratchet_remote" "$ratchet_run"
+  ratchet_run_sha="$(git -C "$ratchet_run" rev-parse HEAD)"
+  printf '5\n' >"$ratchet_run/tools/comment-baseline.txt"
+}
+create_ratchet_git_wrapper() {
+  local bin_dir="$1"
+  mkdir -p "$bin_dir"
+  cat >"$bin_dir/git" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$RATCHET_GIT_LOG"
+if [[ "${1:-}" == push ]]; then
+  push_count=0
+  [[ ! -f "$RATCHET_PUSH_COUNT" ]] || push_count="$(<"$RATCHET_PUSH_COUNT")"
+  push_count=$((push_count + 1))
+  printf '%s\n' "$push_count" >"$RATCHET_PUSH_COUNT"
+  if [[ "$RATCHET_PUSH_MODE" == lock-after-push && "$push_count" == 1 ]]; then
+    "$RATCHET_REAL_GIT" "$@"
+    printf '%s\n' " ! [remote rejected] HEAD -> main (cannot lock ref 'refs/heads/main': is at new but expected old)" >&2
+    exit 1
+  fi
+  if [[ "$RATCHET_PUSH_MODE" == lock-always || ( "$RATCHET_PUSH_MODE" == lock-once && "$push_count" == 1 ) ]]; then
+    printf '%s\n' " ! [remote rejected] HEAD -> main (cannot lock ref 'refs/heads/main': is at new but expected old)" >&2
+    exit 1
+  fi
+  if [[ "$RATCHET_PUSH_MODE" == auth ]]; then
+    printf '%s\n' 'fatal: Authentication failed' >&2
+    exit 128
+  fi
+fi
+exec "$RATCHET_REAL_GIT" "$@"
+SH
+  chmod +x "$bin_dir/git"
+}
+run_ratchet_push_step() {
+  local mode="$1"
+  ratchet_output="$ratchet_fixture/output.log"
+  ratchet_git_log="$ratchet_fixture/git.log"
+  ratchet_push_count="$ratchet_fixture/push-count"
+  ratchet_real_git="$(command -v git)"
+  : >"$ratchet_git_log"
+  set +e
+  (
+    cd "$ratchet_run"
+    export PATH="$ratchet_wrapper:$PATH"
+    export RATCHET_REAL_GIT="$ratchet_real_git"
+    export RATCHET_GIT_LOG="$ratchet_git_log" RATCHET_PUSH_COUNT="$ratchet_push_count"
+    export RATCHET_PUSH_MODE="$mode" GITHUB_SHA="$ratchet_run_sha"
+    bash "$ratchet_push_step"
+  ) >"$ratchet_output" 2>&1
+  ratchet_rc=$?
+  set -e
+}
+create_ratchet_push_fixture main-moved-before-push
+git -C "$ratchet_seed" commit --allow-empty -qm advance-main
+git -C "$ratchet_seed" push -qu origin main
+ratchet_old_head="$ratchet_run_sha"
+ratchet_wrapper="$ratchet_fixture/bin"
+create_ratchet_git_wrapper "$ratchet_wrapper"
+run_ratchet_push_step normal
+ratchet_notice="main moved past $ratchet_run_sha; the run at the new tip tightens the baselines"
+[[ "$ratchet_rc" == 0 ]] || fail "stale ratchet baseline push failed with rc=$ratchet_rc: $(cat "$ratchet_output")"
+[[ "$(grep -Fxc "$ratchet_notice" "$ratchet_output")" == 1 ]] || fail "stale ratchet baseline push did not print one skip notice"
+[[ "$(git -C "$ratchet_run" rev-parse HEAD)" == "$ratchet_old_head" ]] || fail "stale ratchet run committed after main moved"
+[[ ! -e "$ratchet_push_count" ]] || fail "stale ratchet run attempted a push after main moved"
+create_ratchet_push_fixture cannot-lock-ref-retry
+ratchet_wrapper="$ratchet_fixture/bin"
+create_ratchet_git_wrapper "$ratchet_wrapper"
+run_ratchet_push_step lock-once
+[[ "$ratchet_rc" == 0 ]] || fail "cannot-lock-ref ratchet retry failed with rc=$ratchet_rc: $(cat "$ratchet_output")"
+[[ "$(cat "$ratchet_push_count")" == 2 ]] || fail "cannot-lock-ref ratchet push was not retried"
+[[ "$(grep -c '^fetch ' "$ratchet_git_log")" -ge 2 ]] || fail "cannot-lock-ref retry did not fetch main before retrying"
+[[ "$(git --git-dir="$ratchet_remote" rev-parse refs/heads/main)" == "$(git -C "$ratchet_run" rev-parse HEAD)" ]] || fail "cannot-lock-ref retry did not push the lowered baselines"
+create_ratchet_push_fixture cannot-lock-ref-after-push
+ratchet_wrapper="$ratchet_fixture/bin"
+create_ratchet_git_wrapper "$ratchet_wrapper"
+run_ratchet_push_step lock-after-push
+[[ "$ratchet_rc" == 0 ]] || fail "already-pushed cannot-lock-ref race failed with rc=$ratchet_rc: $(cat "$ratchet_output")"
+[[ "$(cat "$ratchet_push_count")" == 1 ]] || fail "already-pushed ratchet commit was pushed twice"
+grep -Fq 'ratchet baseline commit is already on origin/main' "$ratchet_output" || fail "already-pushed ratchet commit was not recognized"
+create_ratchet_push_fixture cannot-lock-ref-exhausted
+ratchet_notice="main moved past $ratchet_run_sha; the run at the new tip tightens the baselines"
+ratchet_wrapper="$ratchet_fixture/bin"
+create_ratchet_git_wrapper "$ratchet_wrapper"
+run_ratchet_push_step lock-always
+[[ "$ratchet_rc" == 0 ]] || fail "exhausted cannot-lock-ref retries failed with rc=$ratchet_rc: $(cat "$ratchet_output")"
+[[ "$(cat "$ratchet_push_count")" == 3 ]] || fail "cannot-lock-ref retries stopped before the retry limit"
+[[ "$(grep -Fxc "$ratchet_notice" "$ratchet_output")" == 1 ]] || fail "exhausted cannot-lock-ref retries did not print one skip notice"
+create_ratchet_push_fixture auth-failure
+ratchet_wrapper="$ratchet_fixture/bin"
+create_ratchet_git_wrapper "$ratchet_wrapper"
+run_ratchet_push_step auth
+[[ "$ratchet_rc" == 1 ]] || fail "auth failure did not keep ratchet baseline push red (rc=$ratchet_rc)"
+[[ "$(cat "$ratchet_push_count")" == 1 ]] || fail "auth failure was retried as a race"
+grep -Fq 'Authentication failed' "$ratchet_output" || fail "auth failure was not reported"
 for wf in engine-tests cli-tests; do
   file="$root/.github/workflows/$wf.yml"
   [[ -f "$file" ]] || fail "missing $file"
@@ -97,9 +292,11 @@ for wf in engine-tests cli-tests; do
     for p in 'engine/**' 'tools/**'; do printf '%s\n' "${globs[@]}" | grep -qxF "$p" || fail "engine-tests.yml pull_request paths lost $p"; done
     printf '%s\n' "${globs[@]}" | grep -qxF "$engine_tests_self_trigger" \
       || fail "engine-tests.yml pull_request paths lost its workflow self-trigger"
+    printf '%s\n' "${globs[@]}" | grep -qxF "$comment_ratchet_self_trigger" \
+      || fail "engine-tests.yml pull_request paths lost the comment-ratchet workflow trigger"
   fi
   for g in "${globs[@]}"; do
-    [[ $wf == engine-tests && ( $g == 'engine/**' || $g == 'tools/**' || $g == 'docs/adr/**' || $g == "$engine_tests_self_trigger" ) ]] && continue
+    [[ $wf == engine-tests && ( $g == 'engine/**' || $g == 'tools/**' || $g == 'docs/adr/**' || $g == "$engine_tests_self_trigger" || $g == "$comment_ratchet_self_trigger" ) ]] && continue
     sample="${g//\*\*/sample.sh}"
     [[ "$sample" =~ $regex ]] || fail "$wf.yml path $g is not a gate file in merge-pr.sh"
   done
@@ -120,6 +317,23 @@ for wf in engine-tests cli-tests; do
     [[ $covered == 1 ]] || fail "$wf.yml pull_request paths do not cover $f, which the merge-pr.sh gate regex matches"
   done
 done
+
+ratchet_workflow="$root/$comment_ratchet_self_trigger"
+[[ -f "$ratchet_workflow" ]] || fail "missing $comment_ratchet_self_trigger"
+grep -qxF '  pull_request:' "$ratchet_workflow" || fail "comment-ratchet.yml has no pull_request trigger"
+mapfile -t ratchet_globs < <(awk '/^  pull_request:/{f=1;next} /^  [a-z_]+:/{f=0} f && /^      - /{sub(/^      - /,""); print}' "$ratchet_workflow")
+printf '%s\n' "${ratchet_globs[@]}" | grep -qxF 'cli/**' || fail "comment-ratchet.yml pull_request paths lost cli/**"
+ratchet_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$ratchet_workflow")"
+grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$ratchet_concurrency" \
+  || fail "comment-ratchet must group pulls by number and pushes by SHA"
+grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$ratchet_concurrency" \
+  || fail "comment-ratchet must cancel only superseded pull request runs"
+ratchet_job="$(sed -n '/^  comment-ratchet:$/,$p' "$ratchet_workflow")"
+grep -Fq '      contents: read' <<< "$ratchet_job" || fail "comment-ratchet job must have read-only contents permission"
+grep -Fq 'ref: ${{ github.event.pull_request.head.sha }}' <<< "$ratchet_job" || fail "comment-ratchet does not check the pull request head commit"
+grep -Fq 'fetch-depth: 0' <<< "$ratchet_job" || fail "comment-ratchet does not fetch history for the origin/main comparison"
+grep -Fq -- '- run: npm ci' <<< "$ratchet_job" || fail "comment-ratchet does not install locked local dependencies"
+grep -Fq 'node tools/comment-ratchet.mjs --changed origin/main' <<< "$ratchet_job" || fail "comment-ratchet does not check changed files against origin/main"
 
 portable_shim_job="$(grep -A12 -m1 '^  portable-shim-contract-macos:$' "$root/.github/workflows/engine-tests-macos.yml" || true)"
 [[ -n "$portable_shim_job" ]] || fail "engine-tests-macos.yml has no macOS portable-shim contract job"

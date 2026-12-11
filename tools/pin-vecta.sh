@@ -34,14 +34,17 @@ engine_repo=${ZF_LOCAL_CLONE:-$repo_root}
 engine_repo=$(git -C "$engine_repo" rev-parse --show-toplevel 2>/dev/null) \
   || { echo "pin-vecta: engine checkout is not a git repository: ${ZF_LOCAL_CLONE:-$repo_root}" >&2; exit 2; }
 
+agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
+state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
+pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
+active_engine_sha=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
+  bash "$repo_root/engine/engine-pin.sh" current 2>/dev/null) || active_engine_sha=''
 if [[ "$selection_input" =~ ^[0-9a-f]{7,39}$ && ! "$selection_input" =~ ^[0-9a-f]{40}$ ]]; then
-  engine_sha=$(git -C "$engine_repo" rev-parse --verify -q "$selection_input^{commit}") \
-    || { echo "pin-vecta: short engine SHA is not available in $engine_repo; pass a full SHA" >&2; exit 2; }
-  [[ -n "${ZF_ENGINE_SELECTION:-}" ]] || requested_engine_selection=$engine_sha
-else
-  engine_sha=$(bash "$repo_root/engine/engine-pin.sh" resolve "$selection_input") \
-    || { echo "pin-vecta: unknown engine selection '$selection_input'" >&2; exit 2; }
+  printf 'pin-vecta: refusing pin selected sha=%s reason=engine SHA must be a full commit SHA\n' "$selection_input" >&2
+  exit 2
 fi
+engine_sha=$(bash "$repo_root/engine/engine-pin.sh" resolve "$selection_input") \
+  || { echo "pin-vecta: unknown engine selection '$selection_input'" >&2; exit 2; }
 if ((engine_pin)); then
   publication_ref="refs/zenoforge/engine-pin-verification/$$"
   published=0
@@ -73,44 +76,77 @@ if ((engine_pin)); then
 elif ! git -C "$engine_repo" cat-file -e "$engine_sha^{commit}" 2>/dev/null; then
   git -C "$engine_repo" fetch -q origin "$engine_sha" 2>/dev/null \
     || git -C "$engine_repo" fetch -q origin main 2>/dev/null \
-    || { echo "pin-vecta: published engine commit is unavailable: $engine_sha" >&2; exit 2; }
+    || { printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine commit is unavailable in the checkout\n' "$engine_sha" "${active_engine_sha:-unavailable}" >&2; exit 2; }
 fi
 git -C "$engine_repo" cat-file -e "$engine_sha^{commit}" 2>/dev/null \
-  || { echo "pin-vecta: published engine commit is unavailable: $engine_sha" >&2; exit 2; }
+  || { printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine commit is unavailable in the checkout\n' "$engine_sha" "${active_engine_sha:-unavailable}" >&2; exit 2; }
+
+if [[ ! "$engine_sha" =~ ^[0-9a-f]{40}$ ]]; then
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=engine SHA must be a full commit SHA\n' \
+    "$engine_sha" "${active_engine_sha:-unavailable}" >&2
+  exit 2
+fi
+[[ "$active_engine_sha" =~ ^[0-9a-f]{40}$ ]] || {
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=unavailable reason=active engine pin is unavailable in Zenoforge host state\n' \
+    "$engine_sha" >&2
+  exit 2
+}
+if [[ -f "$pin_file" ]]; then
+  old_engine_sha=$(cat -- "$pin_file") || {
+    printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=desired engine pin could not be read from Zenoforge host state\n' \
+      "$engine_sha" "$active_engine_sha" >&2
+    exit 2
+  }
+else
+  old_engine_sha=$active_engine_sha
+fi
+[[ "$old_engine_sha" =~ ^[0-9a-f]{40}$ ]] || {
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=desired engine pin is unavailable in Zenoforge host state\n' \
+    "$engine_sha" "$active_engine_sha" >&2
+  exit 2
+}
+printf 'pin-vecta: selected sha=%s active sha=%s desired sha=%s\n' "$engine_sha" "$active_engine_sha" "$old_engine_sha"
 
 command -v jq >/dev/null || { echo 'pin-vecta: jq is required' >&2; exit 2; }
 gh_bin=${GH:-gh}
-command -v -- "$gh_bin" >/dev/null || { echo 'pin-vecta: gh is required to read zenoforge main CI runs' >&2; exit 2; }
 command -v systemd-run >/dev/null || { echo 'pin-vecta: systemd-run is required for bounded engine commands' >&2; exit 2; }
 command -v timeout >/dev/null || { echo 'pin-vecta: timeout is required for bounded engine commands' >&2; exit 2; }
 command -v mktemp >/dev/null || { echo 'pin-vecta: mktemp is required for a fresh output directory' >&2; exit 2; }
 
-main_ci_runs=$("$gh_bin" api --paginate --slurp \
-  "repos/ZenoWangzy/zenoforge/actions/runs?head_sha=$engine_sha&branch=main&per_page=100") \
-  || { echo "pin-vecta: refusing pin: could not read zenoforge main CI runs for $engine_sha" >&2; exit 1; }
-if ! jq -e 'type == "array" and length > 0 and all(.[];
-    type == "object" and (.workflow_runs | type == "array") and all(.workflow_runs[];
-      type == "object" and (.name | type == "string") and (.head_sha | type == "string")
-      and has("head_branch") and (.head_branch == null or (.head_branch | type == "string"))
-      and (.status | type == "string") and has("conclusion")
-      and (.conclusion == null or (.conclusion | type == "string"))))' \
-    <<<"$main_ci_runs" >/dev/null 2>&1; then
-  echo "pin-vecta: refusing pin: could not read zenoforge main CI runs for $engine_sha as valid JSON" >&2
-  exit 1
+# The main CI read is a hint; red CI never blocks a pin (zenoforge-pin-does-not-wait-ci-2026-11-05).
+if ((land || engine_pin)); then
+  if ! command -v -- "$gh_bin" >/dev/null; then
+    echo 'pin-vecta: main CI status unknown: gh is unavailable' >&2
+  elif main_ci_runs=$(GH_REPO="${GH_REPO:-ZenoWangzy/zenoforge}" "$gh_bin" api --method GET --paginate --slurp \
+      "repos/{owner}/{repo}/actions/runs?head_sha=$engine_sha&branch=main&per_page=100"); then
+    if ! jq -e 'type == "array" and length > 0 and all(.[];
+        type == "object" and (.workflow_runs | type == "array") and all(.workflow_runs[];
+          type == "object" and (.name | type == "string") and (.head_sha | type == "string")
+          and has("head_branch") and (.head_branch == null or (.head_branch | type == "string"))
+          and (.status | type == "string") and has("conclusion")
+          and (.conclusion == null or (.conclusion | type == "string"))))' \
+        <<<"$main_ci_runs" >/dev/null 2>&1; then
+      printf 'pin-vecta: main CI status unknown: invalid response for %s\n' "$engine_sha" >&2
+    elif ! jq -e --arg sha "$engine_sha" 'any(.[]; any(.workflow_runs[]; .head_sha == $sha and .head_branch == "main"))' \
+        <<<"$main_ci_runs" >/dev/null 2>&1; then
+      printf 'pin-vecta: main CI status unknown: no main CI runs for %s\n' "$engine_sha" >&2
+    elif red_runs=$(jq -r --arg sha "$engine_sha" '[.[] | .workflow_runs[]
+        | select(.head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "failure"
+            and (.name == "engine-tests" or .name == "cli-tests"))]
+        | group_by(.name)[] | max_by(.run_number // 0) | [.name, (.html_url // "unknown")] | @tsv' <<<"$main_ci_runs"); then
+      while IFS=$'\t' read -r red_workflow red_url; do
+        [[ -n "$red_workflow" ]] || continue
+        printf 'PIN-ON-RED sha=%s workflow=%s run=%s incident=zf_main_ci_scan\n' "$engine_sha" "$red_workflow" "$red_url"
+      done <<<"$red_runs"
+    else
+      printf 'pin-vecta: main CI status unknown: could not inspect runs for %s\n' "$engine_sha" >&2
+    fi
+  else
+    printf 'pin-vecta: main CI status unknown: could not read runs for %s\n' "$engine_sha" >&2
+  fi
+else
+  printf 'pin-vecta: main CI status unknown: skipped for dry-run SHA %s\n' "$engine_sha" >&2
 fi
-
-# Founder ruling zenoforge-pin-does-not-wait-ci-2026-11-05: a completed red engine-tests or cli-tests
-# run never blocks the pin. The incident is filed by bell's zf_main_ci_scan (engine/mac-autopilot/zf-main-ci.sh),
-# not here; this only logs one PIN-ON-RED line per red workflow.
-red_runs=$(jq -r --arg sha "$engine_sha" '[.[] | .workflow_runs[]
-  | select(.head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "failure"
-      and (.name == "engine-tests" or .name == "cli-tests"))]
-  | group_by(.name)[] | max_by(.run_number // 0) | [.name, (.html_url // "unknown")] | @tsv' <<<"$main_ci_runs") \
-  || { echo "pin-vecta: refusing pin: could not inspect zenoforge main CI runs for $engine_sha" >&2; exit 1; }
-while IFS=$'\t' read -r red_workflow red_url; do
-  [[ -n "$red_workflow" ]] || continue
-  printf 'PIN-ON-RED sha=%s workflow=%s run=%s incident=zf_main_ci_scan\n' "$engine_sha" "$red_workflow" "$red_url"
-done <<<"$red_runs"
 
 pin_worktree=''
 candidate_engine_root=''
@@ -370,8 +406,7 @@ while IFS=$'\t' read -r ov_path ov_new n ov_base; do
 done < "$merged_rows"
 head_sha=$engine_sha
 
-# Use a unique root per invocation: engine-sync output dirs are immutable and a
-# repeat build under the same id would otherwise silently reuse the prior tree.
+# engine-sync outputs are immutable, so a repeat build under the same id would otherwise silently reuse the prior tree.
 out_root=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-vecta-out.XXXXXXXX")
 printf 'pin-vecta: worktree=%s\npin-vecta: out=%s\npin-vecta: head=%s\n' \
   "$worktree" "$out_root" "$head_sha"
@@ -397,7 +432,7 @@ build_status=0
 run_bounded_step build "$pin_engine_sync" --build "$engine_sha" "$head_sha" --out "$out_root" || build_status=$?
 
 version_dirs=()
-mapfile -t version_dirs < <(find "$out_root" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -print | LC_ALL=C sort)
+mapfile -t version_dirs < <(find "$out_root" -mindepth 1 -maxdepth 1 -type d ! -name '.*' ! -name 'zf-pin-hash.*' -print | LC_ALL=C sort)
 version_dir="$out_root"
 if ((${#version_dirs[@]} == 1)); then
   version_dir=${version_dirs[0]}
@@ -568,8 +603,8 @@ if ((preflight_status != 0)); then
 fi
 
 if ((build_status != 0 || check_status != 0 || preflight_status != 0)); then
-  printf 'pin-vecta: refusing pin build_status=%s check_status=%s preflight_status=%s\n' \
-    "$build_status" "$check_status" "$preflight_status" >&2
+  printf 'pin-vecta: refusing pin selected sha=%s active sha=%s reason=build_status=%s check_status=%s preflight_status=%s\n' \
+    "$engine_sha" "$active_engine_sha" "$build_status" "$check_status" "$preflight_status" >&2
   exit 1
 fi
 

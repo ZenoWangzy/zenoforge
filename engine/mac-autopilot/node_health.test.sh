@@ -351,7 +351,6 @@ assert metric(delivered + failed + noise) == 50.0
 # a second fresh requeue without a delivery ends the first as failed; the second then waits (not counted), or delivers
 twice = unit(rq("2026-11-08T01:00:00Z"), rq("2026-11-08T02:00:00Z", "merge-conflict"), ev("review-approve", "2026-11-08T03:00:00Z"))
 assert metric(delivered[:2] + failed[:2] + [twice]) == 50.0   # twice adds one failed (the first) and one delivered: 3 of 6
-# measured 2026-11-13: 6 decided in 72 h (a 24 h window held fewer than 6, the rate was null and the 50% gate never closed), 1 delivered
 live = [unit(rq(f"2026-11-0{d}T10:00:00Z", "merge-conflict"), ev(s, f"2026-11-0{d}T11:00:00Z")) for d, s in
         ((5, "supervisor-review"), (5, "merged"), (6, "supervisor-escalated"), (6, "closed"), (7, "size-recut"), (7, "supervisor-park"))]
 shown = n.ledger_metrics(live, now - dt.timedelta(hours=5), now)["supervisor.fresh_requeue_delivery_24h"]
@@ -523,6 +522,7 @@ assert RB.CRITERIA[RB.FAILED][2:4] == (0, 1) and RB.FAILED_14D not in RB.CRITERI
 CHECK
 # 持续 3 小时 UNHEALTHY 才开 issue；同一指标 6 小时内不重复；恢复后清掉记录
 mkdir -p "$test_env_root/bin"; : > "$test_env_root/gh.calls"
+legacy_bot_comment_marker='<!-- v''ecta-agent-comment -->'
 cat > "$test_env_root/roadmap-tree.json" <<'JSON'
 {"roots":[{"number":900,"title":"the product Roadmap","state":"OPEN","labels":["roadmap"],"children":[{"number":3279,"title":"开发流水线与运行稳定","state":"OPEN","milestone":"开发流水线与运行稳定","labels":["roadmap-theme"],"children":[{"number":3309,"title":"自动派发与规则校验持续可靠","state":"OPEN","labels":["roadmap-epic"],"children":[]}]}]}]}
 JSON
@@ -571,6 +571,8 @@ grep -q -- '--label pipeline-system --label priority:top' "$test_env_root/gh.cal
 grep -qF 'Fix the behaviour, not the metric (#4487)' "$ISSUE_CREATE_BODY" || fail "health issue body lacks the behaviour-first rule: $(cat "$ISSUE_CREATE_BODY")"
 grep -qF 'If a root-cause ticket already covers it, link this issue there and close it here' "$ISSUE_CREATE_BODY" || fail "health issue body lacks the root-cause ticket routing rule"
 grep -qF "metric's definition or bounds is a fix only when the metric itself is proven wrong, with that evidence in the PR" "$ISSUE_CREATE_BODY" || fail "health issue body lacks the metric-change evidence rule"
+grep -qF '<!-- zf-agent-comment -->' "$ISSUE_CREATE_BODY" || fail 'health issue lacks the neutral bot-comment marker'
+! grep -qF "$legacy_bot_comment_marker" "$ISSUE_CREATE_BODY" || fail 'health issue retains the legacy bot-comment marker'
 grep -qF 'api repos/example-maintainer/example-repo/issues/3309/sub_issues' "$test_env_root/gh.calls" || fail 'pipeline-health issue was not placed under the pipeline-system epic'
 nh 2026-10-19T17:00:00Z
 [[ "$(grep -c 'issue create.*release.hotpatch_blockers' "$test_env_root/gh.calls"):$(grep -c 'issue comment' "$test_env_root/gh.calls")" == 1:0 ]] || fail 'metric re-filed inside 6 hours'
@@ -1364,7 +1366,7 @@ for offset, hours in enumerate(latencies, start=1):
                     "submittedAt":approved_at.strftime("%Y-%m-%dT%H:%M:%SZ"), "body":"reviewed"}]
     if offset == 5:
         reviews = [{"author":{"login":"example-maintainer"}, "state":"APPROVED",
-                    "submittedAt":approved_at.strftime("%Y-%m-%dT%H:%M:%SZ"), "body":"<!-- vecta-agent-comment -->"}]
+                    "submittedAt":approved_at.strftime("%Y-%m-%dT%H:%M:%SZ"), "body":"<!-- zf-agent-comment -->"}]
     merge_sha = f"{1000 + offset:040x}"
     prs.append({"number":pr_number, "mergedAt":merge_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "mergeCommit":{"oid":merge_sha}, "body":body, "commits":commits, "reviews":reviews})
@@ -1425,6 +1427,13 @@ acceptance = n.delivery_metrics(
     [{"issue":101, "sha":"b"*40, "at":"2026-10-25T00:00:00Z"}], [], now)
 assert acceptance["values"]["delivery.issue_to_accept_p50_30d_hours"] == 120, acceptance
 assert acceptance["values"]["delivery.unverified_merge_30d_pct"] is None and acceptance["details"]["stamped_merged_units_30d"] == 0, acceptance
+# Merge-based rate: a merged unit reverted on main with no release acceptance counts; the acceptance rate stays NO-DATA.
+merge_units = [{"id":f"m-{i}", "merge_sha":f"{2000+i:040x}", "history":[{"stage":"merged", "at":"2026-10-24T20:00:00Z"}]} for i in range(3)]
+merge_revert = n.delivery_metrics(merge_units, [], [], [], [], now, repo="example-maintainer/example-repo",
+    reverted_merge_times={f"{2001:040x}": n.ts("2026-10-24T22:00:00Z")}, reverted_revert_shas={f"{2001:040x}": "e"*40})
+assert round(merge_revert["values"]["delivery.merge_revert_rate_30d_pct"], 1) == 33.3, merge_revert
+assert merge_revert["details"]["merge_reverted_units_30d"] == [{"unit":"m-1", "merge_sha":f"{2001:040x}", "revert_sha":"e"*40}], merge_revert
+assert merge_revert["values"]["delivery.revert_rate_30d_pct"] is None, merge_revert
 # An older unit with no issue field joins by its branch agent/issue-N.
 by_branch = n.delivery_metrics(
     [{"id":"pr-201", "pr":201, "branch":"agent/issue-101", "merge_sha":"a"*40,
@@ -2165,4 +2174,35 @@ p50, p90 = wall.score_values(stale, now, health.ts)
 row = next(row for row in health.score({wall.METRIC_ID: p50}, health.CRITERIA) if row[1] == wall.METRIC_ID)
 assert p50 is None and p90 is None and row[7] == "NO-DATA", (p50, p90, row)
 print("node_health PR CI wall score and freshness: PASS")
+CHECK
+
+python3 - "$script_dir" "$test_env_root" <<'CHECK' || fail 'explore unconfirmed share wrong'
+import json, pathlib, sys
+from datetime import datetime, timedelta, timezone
+sys.path.insert(0, sys.argv[1])
+import explore_health as e
+root = pathlib.Path(sys.argv[2]) / "explore-health"
+now = datetime(2026, 10, 24, 12, tzinfo=timezone.utc)
+UN = ["driver-error", "unconfirmed-budget-time", "unconfirmed-budget-tokens", "invalid-evidence"]
+def run(home, sha, outcomes, age_days=1):
+    d = home / "state" / "explore" / sha
+    d.mkdir(parents=True)
+    (d / "state.json").write_text(json.dumps({"started_epoch": (now - timedelta(days=age_days)).timestamp()}))
+    (d / "progress.jsonl").write_text("".join(json.dumps({"feature": f"f{i}", "outcome": o}) + "\n" for i, o in enumerate(outcomes)))
+def collect(home):
+    counts = {}
+    return e.collect(str(home), now, counts)[e.ID], counts.get(e.ID)
+home = root / "twenty"
+run(home, "a" * 40, UN[:4] + ["checked"] * 16)
+assert collect(home) == (20.0, 20), collect(home)
+home = root / "nineteen"
+run(home, "b" * 40, ["checked"] * 15 + UN[:4])
+value, n = collect(home)
+assert n == 19 and round(value, 2) == 21.05, (value, n)
+home = root / "old"
+run(home, "c" * 40, UN, age_days=8)
+assert collect(home) == (None, 0), collect(home)
+assert collect(root / "absent") == (None, 0), collect(root / "absent")
+assert f"`{e.ID}`" in open(sys.argv[1] + "/NODE-HEALTH.md").read()
+print("explore unconfirmed share: PASS")
 CHECK

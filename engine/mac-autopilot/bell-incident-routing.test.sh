@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Incident intake routing and the slow-phase threshold (#5147): evidence that the
-# engine owns (scheduler.log lines) files its incident on the engine repo, product
-# evidence keeps filing on the product repo, and one slow-phase notice files
-# nothing until the same phase is slow in N of the last M tick summaries.
 set -euo pipefail
 
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
@@ -18,6 +14,7 @@ mkdir -p "$bin" "$tmp/agent-home/logs"
 export BELL_TEST_NETWORK=green BELL_STALE_CI_DISABLE=1
 export MAC_AUTOPILOT_ROOT="$MAC_AUTOPILOT_ENV_ROOT" ZF_ENGINE_DIR="$MAC_AUTOPILOT_ENV_ROOT/engine"
 export ZF_REPO_DIR="$MAC_AUTOPILOT_ENV_ROOT" ZF_REPO=test/product ZF_GH_REPO=test/product
+export ZF_ENGINE_REPO=example-owner/engine-fixture
 export ZF_ISSUE_LOCK_DIR="$tmp/issue-locks" AGENT_HOME="$tmp/agent-home"
 cat > "$tmp/roadmap-tree.json" <<'JSON'
 {"roots":[{"number":900,"title":"the product roadmap","state":"open","labels":["roadmap"],"children":[{"number":910,"title":"开发流水线与运行稳定","state":"open","milestone":"开发流水线与运行稳定","labels":["roadmap-theme"],"children":[{"number":912,"title":"Incident intake","state":"open","labels":["roadmap-epic"],"children":[]}]}]}]}
@@ -158,7 +155,7 @@ reset_gh_fixture engine-route
 printf '[%s] orphan-recover reclaimed unit=unit-route\n' "$(tick_stamps 1)" > "$engine_autopi/scheduler.log"
 run_bell "$engine_autopi" "$tmp/engine-route-sup"
 [[ "$(jq 'length' "$INCIDENT_ISSUES")" == 1 ]] || { echo 'bell-incident-routing.test.sh: scheduler.log incident did not create exactly one issue' >&2; exit 1; }
-[[ "$(grep -c '^issue create --repo ZenoWangzy/zenoforge ' "$INCIDENT_GH_CALLS")" == 1 ]] || {
+[[ "$(grep -c "^issue create --repo $ZF_ENGINE_REPO " "$INCIDENT_GH_CALLS")" == 1 ]] || {
   echo 'bell-incident-routing.test.sh: scheduler.log evidence must file on the engine repo' >&2
   exit 1
 }
@@ -166,7 +163,7 @@ if grep -q '^issue create --repo test/product ' "$INCIDENT_GH_CALLS"; then
   echo 'bell-incident-routing.test.sh: engine evidence filed on the product repo' >&2
   exit 1
 fi
-jq -e '.[0].body | contains("<!-- vecta-incident-class:scheduler-orphan-recover-reclaimed-unit-unit-route -->")
+jq -e '.[0].body | contains("<!-- zf-incident-class:scheduler-orphan-recover-reclaimed-unit-unit-route -->")
   and contains("Occurrence count: 1")' "$INCIDENT_ISSUES" >/dev/null
 jq -e '.[0].labels | any(.name == "auto-filed") and any(.name == "incident")' "$INCIDENT_ISSUES" >/dev/null
 grep -Fxq incident "$INCIDENT_LABELS"
@@ -187,11 +184,11 @@ run_bell "$product_autopi" "$product_sup"
   echo 'bell-incident-routing.test.sh: product evidence must keep filing on the product repo' >&2
   exit 1
 }
-if grep -q '^issue create --repo ZenoWangzy/zenoforge ' "$INCIDENT_GH_CALLS"; then
+if grep -q "^issue create --repo $ZF_ENGINE_REPO " "$INCIDENT_GH_CALLS"; then
   echo 'bell-incident-routing.test.sh: product evidence was rerouted to the engine repo' >&2
   exit 1
 fi
-jq -e '.[0].body | contains("<!-- vecta-incident-class:verdicts-backlog-stale -->")' "$INCIDENT_ISSUES" >/dev/null
+jq -e '.[0].body | contains("<!-- zf-incident-class:verdicts-backlog-stale -->")' "$INCIDENT_ISSUES" >/dev/null
 echo 'ok - product-path evidence keeps filing on the product repo'
 
 # 3. A plain refill summary is routine scheduler output, not an incident.
@@ -248,11 +245,11 @@ for i in "${!stamps[@]}"; do
 done
 run_bell "$repeat_autopi" "$tmp/repeat-slow-sup"
 [[ "$(jq 'length' "$INCIDENT_ISSUES")" == 1 ]] || { echo 'bell-incident-routing.test.sh: 5-of-10 slow ticks did not create exactly one issue' >&2; exit 1; }
-[[ "$(grep -c '^issue create --repo ZenoWangzy/zenoforge ' "$INCIDENT_GH_CALLS")" == 1 ]] || {
+[[ "$(grep -c "^issue create --repo $ZF_ENGINE_REPO " "$INCIDENT_GH_CALLS")" == 1 ]] || {
   echo 'bell-incident-routing.test.sh: the repeated slow phase must file on the engine repo' >&2
   exit 1
 }
-jq -e '.[0].body | contains("<!-- vecta-incident-class:slow-phase-dispatch-pending -->")
+jq -e '.[0].body | contains("<!-- zf-incident-class:slow-phase-dispatch-pending -->")
   and contains("Occurrence count: 1") and contains("dispatch_pending was slow in 5 of the last 10")' \
   "$INCIDENT_ISSUES" >/dev/null
 grep -Fq 'dispatch_pending was slow in 5 of the last 10' "$repeat_autopi/BELL-QUEUE.md"

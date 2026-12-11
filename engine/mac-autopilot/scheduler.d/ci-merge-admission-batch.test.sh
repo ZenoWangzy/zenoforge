@@ -9,7 +9,7 @@ supervisor="$fixture/supervisor"
 mkdir -p "$supervisor/autopi/alerts" "$fixture/repo" "$fixture/empty-root"
 export MAC_AUTOPILOT_ROOT="$fixture/repo" MAC_AUTOPILOT_SUPERVISOR_DIR="$supervisor" \
   MAC_AUTOPILOT_RUNTIME_DIR="$supervisor/autopi" REQUIRED_PR_CHECKS_FILE="$fixture/required-pr-checks.json" \
-  GH_REPO="fixture-org/fixture-repo"
+  GH_REPO="fixture-org/fixture-repo" ZF_AGENT_GIT_USER_EMAIL=zenoforge-agent@users.noreply.github.com
 printf '%s\n' '{"required":[],"current_regression":"","legacy_regression":[]}' > "$REQUIRED_PR_CHECKS_FILE"
 jq '.precheck = false | .auto_merge = true | .batch_max = 1' \
   "$engine_dir/mac-autopilot/config.template.json" > "$supervisor/autopi/config.json"
@@ -49,6 +49,15 @@ make_census
 gh() {
   printf '%s\n' "$*" >> "$GH_CALLS"
   case "${1:-} ${2:-}" in
+    'api --paginate')
+      [[ "$3" == *"/commits?per_page=100" ]] || return 97
+      printf '%s\n' '[{"author":{"login":"factory-bot"},"commit":{"author":{"email":"zenoforge-agent@users.noreply.github.com"}}}]' ;;
+    'api repos/{owner}/{repo}/pulls/'*)
+      local pr="${2%%\?*}" head; pr="${pr##*/}"
+      head="$(jqf -r --argjson n "$pr" '[.[] | select(.number == $n)][0].headRefOid // empty' "$CENSUS")"
+      [[ -n "$head" ]] || head="$(jqf -r --argjson n "$pr" '[.units[] | select(.pr == $n)][0].approved_sha // empty' "$UNITS")"
+      jq -cn --arg head "$head" --arg author "${PR_AUTHOR:-factory-bot}" --arg owner "${GH_REPO%%/*}" \
+        '{user:{login:$author},base:{repo:{owner:{login:$owner}}},head:{sha:$head}}' ;;
     'api -i')
       if [[ "$*" == *'pulls?state=open&per_page=100'* ]]; then
         local census_json
@@ -100,8 +109,8 @@ run_ci_facts_case() {
   for ((i = 1; i <= 13; i++)); do
     printf '2026-11-11T20:13:58.0919699Z 291 : ┆ [5m29s] |  FAIL  tests/a.test.ts > suite > test-%02d\n' "$i" >> "$GH_JOB_LOG"
   done
-  output="$(ci_test_red_checks '[{"bucket":"fail","name":"Touched packages PR gate","link":"https://example.invalid/job/123"}]')"
-  [[ "$(head -n 1 <<<"$output")" == 'Touched packages PR gate' ]] || fail "raw Dagger test failures were not recognized ($(head -n 1 <<<"$output"))"
+  output="$(ci_test_red_checks '[{"bucket":"fail","name":"Synthetic fixture PR gate","link":"https://example.invalid/job/123"}]')"
+  [[ "$(head -n 1 <<<"$output")" == 'Synthetic fixture PR gate' ]] || fail "raw Dagger test failures were not recognized ($(head -n 1 <<<"$output"))"
   facts="$(tail -n +2 <<<"$output")"
   jq -e '(.suites | length) == 1
     and .suites[0].file == "tests/a.test.ts"
@@ -115,7 +124,7 @@ run_ci_facts_case() {
 2026-11-11T20:13:58.0919699Z 291 : ┆ [5m29s] |  FAIL  tests/fallback.test.ts > suite > ignored fallback
 ZENOFORGE-FAIL-FACTS {"suites":[{"file":"tests/marked.test.ts","tests":[{"name":"marked test"}]}]}
 LOG
-  output="$(ci_test_red_checks '[{"bucket":"fail","name":"Fruit industry pack PR gate","link":"https://example.invalid/job/124"}]')"
+  output="$(ci_test_red_checks '[{"bucket":"fail","name":"Synthetic fixture PR gate","link":"https://example.invalid/job/124"}]')"
   facts="$(tail -n +2 <<<"$output")"
   [[ "$facts" == '{"suites":[{"file":"tests/marked.test.ts","tests":[{"name":"marked test"}]}]}' ]] \
     || fail "existing ZENOFORGE-FAIL-FACTS marker did not retain precedence ($facts)"
@@ -141,7 +150,7 @@ run_ci_dagger_engine_loss_case() (
   merge_refill_budget_spent() { return 1; }
   merge_census_retry() { :; }
   merge_census_watch() { :; }
-  tick_prs_prime() { :; }
+  tick_prs_prime() { :; }; pr_branch_writer_gate() { return 0; }
   ci_stuck_unqueued_pending() { return 1; }
   ci_cancelled_upstream() { return 1; }
   pr_behind_main() { return 0; }
@@ -266,7 +275,7 @@ stuck_setup() {
   merge_candidates() { printf '%s\n' "$STUCK_READY"; }
   merge_gate_suites_active() { MERGE_GATE_SUITES_NOTE=""; return 1; }
   ci_classify_run() { :; }
-  tick_prs_prime() { :; }
+  tick_prs_prime() { :; }; pr_branch_writer_gate() { return 0; }
   merge_census_retry() { :; }
   tick_pr_mergeable() { printf 'MERGEABLE\n'; }
   unfinished_runs() { printf '%s' "$TICK_UNFINISHED"; }

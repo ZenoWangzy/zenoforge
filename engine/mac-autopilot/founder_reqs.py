@@ -2,7 +2,7 @@
 with the founder's words (rulings.json references, else the issue title), a stage that only pipeline events and release
 acceptance advance (never an agent's note), owner, blocker and the time the stage was established.
 A stage change appends one supervisor-inbox line; engine/supervisor/watch/pipe-watch.sh forwards it to a supervisor session (founder-req is in watch.inbox_events). Nothing per-requirement reaches the founder."""
-import calendar, json, os, re, subprocess, time
+import calendar, json, os, re, subprocess, sys, time
 import gh_caller
 
 LABELS = ("founder-test", "hotfix", "focus")
@@ -119,6 +119,7 @@ def build(units, issues, rulings, accepted, now, hotfix_live=None, live_merge_sh
 def push_changes(items, state_path, lib, agent_home):
     """First run records stages silently; later changes append an inbox line. The founder gets no per-change mail;
     stage changes reach them through the daily owner report. A failed append leaves the old stage recorded so the next beat retries it."""
+    if os.environ.get("MAC_AUTOPILOT_READ_ONLY") == "1": return
     try: old = json.load(open(state_path))
     except (OSError, ValueError): old = None
     new = dict(old or {})
@@ -149,8 +150,15 @@ def _load_cache(cache_path):
 
 
 def _write_cache(cache_path, cache):
+    if os.environ.get("MAC_AUTOPILOT_READ_ONLY") == "1": return
     with open(cache_path + ".tmp", "w") as f: json.dump(cache, f)
     os.replace(cache_path + ".tmp", cache_path)
+
+
+def _log_graphql_failure(repo, out=None, errors=None, error=None):
+    messages = [str(item.get("message") or item) for item in errors if isinstance(item, dict)] if isinstance(errors, list) else []
+    detail = "; ".join(messages) or getattr(out, "stderr", "") or error or f"gh exit {getattr(out, 'returncode', 'unknown')}"
+    print(f"founder_reqs GraphQL lookup failed for {repo}: {' '.join(str(detail).split())[:240]}", file=sys.stderr)
 
 
 def _search_rows(repo, cache_path):
@@ -162,7 +170,10 @@ def _search_rows(repo, cache_path):
         rows = json.loads(out.stdout)
     except Exception:
         return _load_cache(cache_path)
+    previous = _load_cache(cache_path)
+    not_found = previous.get("not_found") if isinstance(previous, dict) else None
     cache = {"rows": rows, "truncated": len(rows) >= ISSUE_LIMIT}
+    if isinstance(not_found, dict): cache["not_found"] = not_found
     _write_cache(cache_path, cache)
     return cache
 
@@ -170,30 +181,43 @@ def _search_rows(repo, cache_path):
 def _fetch_by_number(repo, numbers):
     """Rows for the numbers the search window missed: GraphQL aliases in batches of 100 when repo is owner/name,
     else one `gh issue view` each. Failures drop only the affected rows."""
-    rows = []
+    rows, not_found = [], set()
     if re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
         for start in range(0, len(numbers), 100):
             chunk = numbers[start:start + 100]
+            aliases = {f"i{number}": number for number in chunk}
             fields = " ".join(f"i{n}: issue(number: {n}) {{ number title state labels(first: 50) {{ nodes {{ name }} }} }}" for n in chunk)
             owner, name = repo.split("/", 1)
             query = f'query {{ repository(owner: "{owner}", name: "{name}") {{ {fields} }} }}'
+            out = None
             try:
                 out = gh_caller.run_gh(["gh", "api", "graphql", "-f", "query=" + query], capture_output=True, text=True, timeout=60)
-                data = json.loads(out.stdout).get("data", {}).get("repository") or {}
-            except Exception:
+                payload = json.loads(out.stdout)
+                errors = payload.get("errors")
+                if out.returncode or errors:
+                    _log_graphql_failure(repo, out=out, errors=errors)
+                for error in errors if isinstance(errors, list) else []:
+                    if not isinstance(error, dict) or error.get("type") != "NOT_FOUND": continue
+                    path = error.get("path")
+                    if isinstance(path, list): not_found.update(aliases[part] for part in path if part in aliases)
+                data = payload.get("data")
+                data = data.get("repository") if isinstance(data, dict) else None
+                data = data or {}
+            except Exception as error:
+                _log_graphql_failure(repo, out=out, error=error)
                 continue
             for n in chunk:
                 node = data.get(f"i{n}")
                 if node: rows.append({"number": node["number"], "title": node["title"], "state": node["state"],
                                       "labels": [{"name": x["name"]} for x in (node.get("labels") or {}).get("nodes") or []]})
-        return rows
+        return rows, not_found
     for n in numbers:
         try:
             out = gh_caller.run_gh(["gh", "issue", "view", str(n), "--json", "number,title,state,labels"], capture_output=True, text=True, timeout=60)
             if out.returncode == 0: rows.append(json.loads(out.stdout))
         except Exception:
             pass
-    return rows
+    return rows, not_found
 
 
 def _fetch_issues(repo, cache_path, needed=()):
@@ -208,11 +232,46 @@ def _fetch_issues(repo, cache_path, needed=()):
     if cache is None: return None, False
     # A number asked once stays asked for the cache's 15 minutes, found or not: re-asking every beat broke the dashboard cache (main red 6e00d18).
     asked = set(cache.get("asked") or [])
-    missing = sorted(set(needed) - {r.get("number") for r in cache["rows"]} - asked)
+    not_found = cache.get("not_found") if isinstance(cache.get("not_found"), dict) else {}
+    repo_not_found = set(not_found.get(repo) or [])
+    missing = sorted(set(needed) - {r.get("number") for r in cache["rows"]} - asked - repo_not_found)
     if missing:
-        cache = {"rows": cache["rows"] + _fetch_by_number(repo, missing), "truncated": cache["truncated"], "asked": sorted(asked | set(missing))}
+        fetched, newly_not_found = _fetch_by_number(repo, missing)
+        not_found = dict(not_found)
+        not_found[repo] = sorted(repo_not_found | newly_not_found)
+        cache = {**cache, "rows": cache["rows"] + fetched, "truncated": cache["truncated"],
+                 "asked": sorted(asked | set(missing)), "not_found": not_found}
         _write_cache(cache_path, cache)
     return cache["rows"], cache["truncated"]
+
+
+def _unit_issue_number(unit, repo):
+    keys = [value for value in (unit.get("id"), unit.get("key")) if isinstance(value, str)]
+    for key in keys:
+        match = re.fullmatch(r"zf-issue-n([1-9]\d*)(?:-[A-Za-z0-9_.-]+)?", key)
+        if match: return int(match.group(1))
+        match = re.fullmatch(r"[1-9]\d*-zf-([1-9]\d*)(?:-[A-Za-z0-9_.-]+)?", key)
+        if match: return int(match.group(1))
+        match = re.fullmatch(r"issue-([1-9]\d*)(?:-[A-Za-z0-9_.-]+)?", key)
+        if match: return int(match.group(1))
+    repo_name = (repo or "").split("/", 1)[-1].casefold()
+    repo_name_full = (repo or "").casefold()
+    row_text = json.dumps(unit, ensure_ascii=False)
+    references = set()
+    for match in re.finditer(r"(?<![\w/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9]\d*)", row_text, re.IGNORECASE):
+        if match.group(1).casefold() == repo_name_full:
+            references.add(int(match.group(2)))
+    if repo_name:
+        references.update(int(match.group(1)) for match in re.finditer(rf"(?<![\w/]){re.escape(repo_name)}#([1-9]\d*)", row_text, re.IGNORECASE))
+    issue = unit.get("issue")
+    if type(issue) is int and issue > 0: number = issue
+    elif isinstance(issue, str) and re.fullmatch(r"[1-9]\d*", issue): number = int(issue)
+    else: number = None
+    if any(re.match(r"^[1-9]\d*-", key) for key in keys):
+        return next(iter(references)) if len(references) == 1 else None
+    if number is not None: return number
+    if len(references) == 1: return next(iter(references))
+    return None
 
 
 def collect(units, repo, rulings_path, runtime, agent_home, lib):
@@ -222,10 +281,17 @@ def collect(units, repo, rulings_path, runtime, agent_home, lib):
     live = live_delivery.read_live_sha(agent_home)
     live_merge_shas = live_delivery.ancestor_shas(live_delivery.repository_root(), live["sha"]) if live else set()
     held = release_retained.held_at(runtime)
-    needed = set(held) | {int(u["issue"]) for u in units if set(u.get("labels") or []) & set(LABELS) and u.get("stage") != "closed"
-                          and str(u.get("issue", "")).isdigit()}
+    founder_units, needed = [], set(held)
+    for unit in units:
+        issue = _unit_issue_number(unit, repo)
+        founder_unit = dict(unit)
+        if issue is None: founder_unit.pop("issue", None)
+        else: founder_unit["issue"] = issue
+        founder_units.append(founder_unit)
+        if issue is not None and set(unit.get("labels") or []) & set(LABELS) and unit.get("stage") != "closed":
+            needed.add(issue)
     rows, truncated = _fetch_issues(repo, os.path.join(runtime, "founder-reqs.cache.json"), needed)
-    out = build(units, rows, rulings, ledger_history.release_acceptances(runtime), time.time(),
+    out = build(founder_units, rows, rulings, ledger_history.release_acceptances(runtime), time.time(),
                 _hotfix_live(os.path.join(agent_home, "hotfix-live.jsonl")), live_merge_shas, held, truncated=truncated)
     push_changes(out["items"], os.path.join(agent_home, "founder-req-stage.json"), lib, agent_home)
     return out

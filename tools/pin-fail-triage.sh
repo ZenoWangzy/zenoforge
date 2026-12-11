@@ -1,92 +1,71 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-script=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -- "${BASH_SOURCE[0]}")
-
-control() (
-  local engine=$1 target=$2 engine_sha=$3 head_sha=$4 pin=$1/tools/pin-vecta.sh
-  local agent_home=${AGENT_HOME:-${ZF_HOME:-}} state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state} live_engine_sync
-  local engine_repo=${ZF_LOCAL_CLONE:-$engine} target_copy target_remote worktree out_root steps scratch build_status check_status
-  local pin_engine_sync old_engine_sha requested_engine_selection
-  local -a version_dirs
-  [[ -n $agent_home ]] || return 2
-  engine_repo=$(git -C "$engine_repo" rev-parse --show-toplevel 2>/dev/null) || return 2
-  live_engine_sync=${ZF_ENGINE_SYNC:-$agent_home/engine-live/engine-sync.sh}
-  [[ $live_engine_sync == */* ]] || live_engine_sync=$(command -v -- "$live_engine_sync") || return 2
-  [[ -f $live_engine_sync ]] || return 2
-  pin_engine_sync=$live_engine_sync old_engine_sha=$engine_sha requested_engine_selection=$engine_sha
-  scratch=$(mktemp -d "${TMPDIR:-/tmp}/pin-fail-control.XXXXXXXX") || return 2
-  target_copy=$scratch/target worktree=$scratch/worktree out_root=$scratch/out steps=$scratch/steps.sh
-  cleanup() {
-    git -C "$target_copy" worktree remove --force "$worktree" >/dev/null 2>&1 || :
-    chmod -R u+w -- "$scratch" 2>/dev/null || :
-    rm -rf -- "$scratch"
-  }
-  trap cleanup EXIT
-  trap 'exit 124' TERM INT
-  # A changed block must be checked before the control can execute it.
-  awk '/^run_bounded_step\(\) \{/ { copy=1; starts++ } copy { print } copy && /^run_bounded_step check / { ends++; copy=0 } END { if (starts != 1 || ends != 1 || copy) exit 1 }' "$pin" > "$steps" || return 2
-  [[ $(git -C "$engine" hash-object --stdin < "$steps") == ce3553cfd82c51449596e3e7dff1e05ee5bba83b ]] || return 2
-  bash -n "$steps" || return 2
-  mkdir -p "$out_root" || return 2
-  git clone -q --shared --no-checkout "$target" "$target_copy" || return 2
-  target_remote=$(git -C "$target" remote get-url origin) || return 2
-  git -C "$target_copy" remote set-url origin "$target_remote" || return 2
-  git -C "$target_copy" fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main >/dev/null 2>&1 || return 2
-  git -C "$target_copy" worktree add -q --detach "$worktree" "$head_sha" || return 2
-  source "$steps"
-  ((build_status == 0 && check_status == 0 && ${#version_dirs[@]} <= 1)) || return 1
-)
-
-if [[ ${1:-} == --control ]]; then
-  (($# == 5)) || exit 2
-  control "$2" "$3" "$4" "$5"
-  exit $?
+if (($# != 4)); then
+  echo 'usage: pin-fail-triage.sh <engine-checkout> <failed-head> <pin-log> <pin-exit-code>' >&2
+  exit 2
 fi
-(($# == 5)) || exit 2
-engine=$1 target=$2 head=$3 log=$4 pin_rc=$5
+engine=$1 head=$2 log=$3 pin_rc=$4
 home=${ZF_AUTO_PIN_HOME:-$HOME/.zenoforge}
-agent_home=${AGENT_HOME:-${ZF_HOME:-}}
-alerts=${ZF_ALERTS_FILE:-${agent_home:+$agent_home/logs/head-watch.alerts}}
-[[ -n $alerts ]] || exit 2
+agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.vecta-agent}}
+state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
+alerts=${ZF_ALERTS_FILE:-$agent_home/logs/head-watch.alerts}
+marker_state=$home/pin-fail-triage.marker-state
 [[ ! -e $home/pin-fail-triage.stop ]] || exit 0
 case $pin_rc in 0|2|75|124|137) exit 0 ;; esac
-excluded() { grep -Eqi 'add this row|proposed host config row|rate limit|source checkout has changes|could not (read|inspect) zenoforge main CI runs|result=land-failed' "$1"; }
+excluded() {
+  grep -Eqi 'add this row|proposed host config row|rate limit|source checkout has changes|could not (read|inspect) zenoforge main CI runs|result=land-failed' "$1"
+}
 excluded "$log" && exit 0
-( set -o noclobber; : > "$log.pin-fail-triaged" ) 2>/dev/null || exit 0
 repo=$(git -C "$engine" remote get-url origin | sed -E 's#^(https?://[^/]+/|[^@]+@[^:]+:)##; s#\.git$##')
-pinned=unknown
-alert() {
-  mkdir -p "$(dirname -- "$alerts")" || return 1
-  printf '%s %s %s main head=%s pinned=%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$repo" "$head" "$pinned" "$2" >> "$alerts"
+pin_run_line=$(grep -F "PIN-ON-RED sha=$head workflow=engine-tests " "$log" | tail -n 1 || true)
+if [[ -z $pin_run_line ]]; then pin_run_line=$(grep -F "PIN-ON-RED sha=$head " "$log" | tail -n 1 || true); fi
+read -r pin_marker pin_sha_field pin_workflow_field pin_run_field _ <<<"$pin_run_line"
+failure_workflow=${pin_workflow_field#workflow=}
+failure_run_url=${pin_run_field#run=}
+failure_run_id=${failure_run_url##*/}
+record_marker_state() {
+  local value=$1 state_tmp="$marker_state.$$"
+  [[ -f $marker_state && $(<"$marker_state") == "$value" ]] && return 0
+  mkdir -p "$home" || return 1
+  printf '%s\n' "$value" > "$state_tmp" || return 1
+  mv -f -- "$state_tmp" "$marker_state"
 }
-no_culprit() { alert PIN-FAIL-NO-CULPRIT "$1"; exit 0; }
-moved() { rm -f -- "$log.pin-fail-triaged"; no_culprit "$1"; }
-[[ $head =~ ^[0-9a-f]{40}$ ]] || no_culprit 'invalid failed head'
-product_main_head() {
-  local result
-  result=$(timeout --kill-after=5 60 git -C "$target" ls-remote --heads origin refs/heads/main 2>/dev/null) || return 1
-  awk '$2 == "refs/heads/main" { print $1 }' <<<"$result"
+defer_missing_marker() {
+  local state_value="unmatched:$head" pinned=''
+  echo "PIN-FAIL-REVERT-DEFERRED sha=$head reason=no-matching-failed-check-run"
+  if [[ ! -f $marker_state || $(<"$marker_state") != "$state_value" ]]; then
+    pinned=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
+      bash "$engine/engine/engine-pin.sh" current 2>/dev/null) || pinned=''
+    mkdir -p "$(dirname -- "$alerts")" || return 1
+    printf '%s PIN-FAIL-REVERT-DEFERRED %s main head=%s pinned=%s reason=no-matching-failed-check-run\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$repo" "$head" "${pinned:-unavailable}" >> "$alerts" || return 1
+    record_marker_state "$state_value" || return 1
+  fi
 }
-old_product=$(git -C "$target" rev-parse --verify HEAD^{commit} 2>/dev/null) || no_culprit 'product main unavailable'
-[[ $old_product =~ ^[0-9a-f]{40}$ ]] || no_culprit 'product main unavailable'
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/pin-fail-triage.XXXXXXXX") || no_culprit 'could not create temporary directory'
-trap 'rm -rf -- "$scratch"' EXIT
-pinned=$(AGENT_HOME="$agent_home" bash "$engine/engine/engine-pin.sh" current) || no_culprit 'active engine pin unavailable'
-product_head=$(product_main_head) || no_culprit 'product main unavailable'
-[[ $product_head =~ ^[0-9a-f]{40}$ ]] || no_culprit 'product main unavailable'
-control_rc=0
-timeout --kill-after=5 500 bash "$script" --control "$engine" "$target" "$pinned" "$product_head" || control_rc=$?
-if ((control_rc == 1)); then
-  alert PIN-FAIL-PRODUCT "log=$log"
+if [[ $pin_marker != PIN-ON-RED || $pin_sha_field != "sha=$head" \
+  || ( $failure_workflow != engine-tests && $failure_workflow != cli-tests ) \
+  || ! $failure_run_id =~ ^[1-9][0-9]*$ \
+  || ! $failure_run_url =~ ^https://[^/[:space:]]+/.+/actions/runs/${failure_run_id}$ ]]; then
+  defer_missing_marker || :
   exit 0
 fi
-((control_rc == 0)) || no_culprit "control unavailable rc=$control_rc"
-[[ $old_product == "$product_head" ]] || moved 'product main moved after the failed pin'
-source_head=$(git -C "$target" rev-parse HEAD 2>/dev/null || :)
-[[ $source_head == "$product_head" ]] || { [[ $(git -C "$target" symbolic-ref -q --short HEAD 2>/dev/null || :) == main ]] \
-  && git -C "$target" merge-base --is-ancestor "$source_head" "$product_head"; } || no_culprit 'pin source does not use product main'
-git -C "$engine" merge-base --is-ancestor "$pinned" "$head" || no_culprit 'pinned commit is not an ancestor of failed head'
+record_marker_state "matched:$head" || exit 1
+( set -o noclobber; : > "$log.pin-fail-triaged" ) 2>/dev/null || exit 0
+pinned=$(AGENT_HOME="$agent_home" ZF_STATE_HOME="$state_home" \
+  bash "$engine/engine/engine-pin.sh" current 2>/dev/null) || pinned=''
+alert() {
+  mkdir -p "$(dirname -- "$alerts")" || return 1
+  printf '%s %s %s main head=%s pinned=%s %s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$repo" "$head" "${pinned:-unavailable}" "$2" >> "$alerts"
+}
+no_culprit() { alert PIN-FAIL-NO-CULPRIT "$1"; exit 0; }
+[[ "$head" =~ ^[0-9a-f]{40}$ ]] || no_culprit 'invalid failed head'
+[[ "$pinned" =~ ^[0-9a-f]{40}$ ]] || no_culprit 'active engine pin unavailable in Zenoforge host state'
+git -C "$engine" cat-file -e "$head^{commit}" 2>/dev/null || no_culprit 'failed engine commit unavailable'
+git -C "$engine" merge-base --is-ancestor "$pinned" "$head" || no_culprit 'active pin is not an ancestor of failed head'
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/pin-fail-triage.XXXXXXXX") || no_culprit 'could not create temporary directory'
+trap 'rm -rf -- "$scratch"' EXIT
 if ! timeout --kill-after=5 60 git -C "$engine" rev-list --first-parent --reverse "$pinned..$head" > "$scratch/candidates"; then
   no_culprit 'could not list engine candidates'
 fi
@@ -94,18 +73,19 @@ mapfile -t candidates < "$scratch/candidates"
 shorts=$(printf '%.7s ' "${candidates[@]}")
 ((${#candidates[@]} > 0)) || no_culprit "no candidates: $shorts"
 first_parent=$(git -C "$engine" rev-parse "${candidates[0]}^1" 2>/dev/null || :)
-[[ $first_parent == "$pinned" ]] || no_culprit "pinned commit is not on first-parent history; candidates: $shorts"
+[[ "$first_parent" == "$pinned" ]] || no_culprit "active pin is not on first-parent history; candidates: $shorts"
 ((${#candidates[@]} <= 5)) || no_culprit "more than five candidates: $shorts"
 culprit=''
 if ((${#candidates[@]} == 1)); then
-  if awk '/pin-vecta: refusing pin / { for (i=1; i<=NF; i++) if ($i ~ /^(build_status|check_status|vecta_gate_status)=[0-9]+$/) { split($i,a,"="); if (a[2] != 0) found=1 } } END { exit !found }' "$log" \
-    || grep -q '^pin-vecta: refusing pin: override .*:' "$log"; then
+  if awk '/pin-vecta: refusing pin / { for (i=1; i<=NF; i++) if ($i ~ /^(build_status|check_status)=[0-9]+$/) { split($i,a,"="); if (a[2] != 0) found=1 } } END { exit !found }' "$log" \
+    || grep -Eq '^pin-vecta: refusing pin .*override' "$log"; then
     culprit=${candidates[0]}
   fi
 else
   for candidate in "${candidates[@]}"; do
     candidate_rc=0
-    (cd "$engine" && timeout --kill-after=5 500 bash tools/pin-vecta.sh "$candidate" "$target") > "$scratch/candidate.log" 2>&1 || candidate_rc=$?
+    (cd "$engine" && timeout --kill-after=5 500 bash tools/pin-vecta.sh \
+      "$candidate" "$state_home/engine-pin-configs/$candidate") > "$scratch/candidate.log" 2>&1 || candidate_rc=$?
     if ((candidate_rc != 0)); then
       case $candidate_rc in 2|75|124|137) no_culprit "candidate ${candidate:0:7} unavailable rc=$candidate_rc; candidates: $shorts" ;; esac
       excluded "$scratch/candidate.log" && no_culprit "candidate ${candidate:0:7} had an excluded refusal; candidates: $shorts"
@@ -114,13 +94,28 @@ else
     fi
   done
 fi
-[[ -n $culprit ]] || no_culprit "no failing candidate; candidates: $shorts"
-current_product=$(product_main_head) || no_culprit "product ref probe failed; culprit=$culprit"
-[[ $current_product == "$product_head" ]] || moved "product main moved; culprit=$culprit"
-revert_rc=0
+[[ -n "$culprit" ]] || no_culprit "no failing engine candidate; candidates: $shorts"
 (cd "$engine" && ZF_MAIN_RED_REVERT_HOME=${ZF_MAIN_RED_REVERT_HOME:-$home} timeout --kill-after=5 120 bash tools/main-red-revert.sh \
-  --culprit "$culprit" --reason "pin build failed at $culprit" --last-pinned "$pinned" --failed-head "$head") > "$scratch/revert.log" 2>&1 || revert_rc=$?
-cat "$scratch/revert.log"
-if ((revert_rc != 0)) && ! grep -q 'PIN-FAIL-' "$scratch/revert.log"; then
-  alert PIN-FAIL-REVERT-CONFLICT "culprit=$culprit revert unavailable rc=$revert_rc"
+  --culprit "$culprit" --reason "engine pin preparation failed at $culprit" --last-pinned "$pinned" --failed-head "$head" \
+  --workflow "$failure_workflow" --run-id "$failure_run_id" --run-url "$failure_run_url") \
+  > "$scratch/revert.log" 2>&1 || {
+    revert_rc=$?
+    cat "$scratch/revert.log"
+    context_line=$(awk -F '\t' '$1 == "MAIN-RED-FAILURE-CONTEXT" { line=$0 } END { print line }' "$scratch/revert.log")
+    context_details=''
+    if [[ -n $context_line ]]; then
+      IFS=$'\t' read -r context_marker context_workflow context_url context_suite <<<"$context_line"
+      if [[ $context_marker == MAIN-RED-FAILURE-CONTEXT && $context_workflow == "$failure_workflow" \
+        && $context_url == "$failure_run_url" && -n $context_suite ]]; then
+        context_details="; failed check $context_workflow; run $context_url; failed job/suite $context_suite"
+      fi
+    fi
+    grep -q 'PIN-FAIL-' "$scratch/revert.log" || alert PIN-FAIL-REVERT-CONFLICT "culprit=$culprit$context_details revert unavailable rc=$revert_rc"
+    exit 0
+  }
+if grep -Fq 'main-red-revert: failed check details unavailable for ' "$scratch/revert.log"; then
+  rm -f -- "$log.pin-fail-triaged"
+  cat "$scratch/revert.log"
+  exit 0
 fi
+cat "$scratch/revert.log"

@@ -156,7 +156,9 @@ Every state change goes through `issue_transition` (`engine/lib.sh`). It checks 
 
 ### 2.3 Method: Matt skills
 
-Every agent stage has a Matt skill as its default method unless the table names an explicit exception. New incoming issues enter through the `ask-matt` router, which routes to the stage skill. The skills are vendored byte-identical under `.agents/skills/` at the upstream commit pinned in `.agents/matt-skills.manifest.json`. `tools/sync-matt-skills.sh <commit>` re-vendors a pin and rewrites the manifest, and `.claude/skills/<name>` symlinks make them visible to Claude Code in a fresh clone. They stay under their MIT license, not the repository's (`THIRD_PARTY_NOTICES.md`).
+Every agent stage has a Matt skill as its default method unless the table names an explicit exception. New incoming issues enter through the `ask-matt` router, which routes to the stage skill. The skills are vendored byte-identical under `.agents/skills/` at the upstream commit pinned in `.agents/matt-skills.manifest.json`. The upstream refresh command, `tools/sync-matt-skills.sh <commit>`, re-vendors a pin and rewrites the manifest; `.claude/skills/<name>` symlinks make the skills visible to Claude Code in a fresh Zenoforge clone. They stay under their MIT license, not the repository's (`THIRD_PARTY_NOTICES.md`).
+
+For a downstream consumer checkout, `tools/sync-downstream-skills.sh sync <checkout>` copies only the files listed by the current pin into `<checkout>/.agents/skills/`. Use `tools/sync-downstream-skills.sh check <checkout>` to report missing or modified pinned files. The downstream command leaves unlisted consumer files unchanged.
 
 | Stage | Matt skill | Where the engine names it |
 |---|---|---|
@@ -185,7 +187,7 @@ There are two worker paths. The unit loop is the main one.
 - Fresh runs use `codex exec` with the model and reasoning effort from `config.json`, under the `models` key (`[model, effort]`).
 - Resumed runs use `codex exec resume <session>` when the unit already has a session.
 - A Claude model runs as `claude -p` with no write permission. The dispatcher saves its report from stdout. Review workers use this path, with the read-only tool allowlist `CLAUDE_REVIEW_TOOLS` and `--permission-mode dontAsk`.
-- **Host gate.** Before a start, `room_for` in `scheduler.d/self-check.sh` runs the same `box_has_room` check as `bin/luna`, from `engine/bin/luna-capacity.sh`, with the unit's priority. A refused start stays pending and logs `dispatch why ... gate=host-capacity`. It is not a failure. Review, rereview and report-only resumes are exempt. The gate is off when `/proc/meminfo` is unreadable (for example on macOS), so there it keeps the pre-gate behaviour until the portable host readers in issue #9 land.
+- **Host gate.** Before a start, `room_for` in `scheduler.d/self-check.sh` runs the same `box_has_room` check as `bin/luna`, from `engine/bin/luna-capacity.sh`, with the unit's priority. A refused start stays pending and logs `dispatch why ... gate=host-capacity`. It is not a failure. Review, rereview and report-only resumes are exempt. `host_mem_avail_mb` and `host_mem_pressure_pct` use portable host data on macOS, so the gate remains active without `/proc/meminfo`.
 - **Escape suites.** Before review, `self_check_run` runs the candidate head's entries from `.zenoforge/state/escape-suites.json` for each registered package path touched by the diff. The registry is `{ "version": 1, "packages": { "<package path>": [{ "test": "<tracked test path>", "command": ["runner", "arg"] }] }}`; commands are argv arrays, not shell strings. The runner combines base and head entries so a change cannot hide an existing test. Any nonzero result makes the self-check red, and the review prompt requires each package, test and rc under `## escape-suite`.
 
 `pick <role>` (`scheduler.sh`) chooses the model. It tries `<role>_hotfix` first for units with the `hotfix` label, then `<role>`, then `<role>_fallback`. It skips any model whose provider is cooling down.
@@ -238,9 +240,9 @@ The intent is that the reviewer uses a different provider from the implementer. 
 
 **Issue loop.** `review_model_for_implementer` (`engine/lib.sh`) takes the `review` role from the live policy. If that role names a different provider and the provider is available, it is used. Availability means the provider's quota is not exhausted and its CLI and config are present. For Codex, a probe must also pass. If the review role is unavailable or uses the same provider, the code records `review_provider_fallback` in the issue state and reviews on the implementer's own provider. A ZCode implementer can use the `work` role's provider instead (`review_cross_identity_for`).
 
-With the shipped `model-policy.default.json`, `work` uses Codex (`gpt-6-luna`) and `review` uses ZCode (`GLM-5.3`). The default lookup selects ZCode when it is available and records a fallback if it is not. The `forbidden` list in the same file rejects roles whose model, effort, or fallback text contains a listed word, except roles granted for `claude-sonnet-*` or `claude-haiku-*` models in `allow_roles.sonnet` or `allow_roles.haiku` (`model_policy_validate_json` in `engine/lib.sh`). The availability check only knows Codex and ZCode, so ZCode is the only other provider the review path can use in this loop. If it is not available, the fallback is recorded.
+With the shipped `model-policy.default.json`, `work` uses Codex (`gpt-6-luna`) and `review` uses Claude Haiku (`claude-haiku-5-5`). Active ZCode policy roles are valid only for `production`; disabled ZCode roles do not resolve, and dynamic GLM identities are refused outside `production`. The `forbidden` list rejects roles whose model, effort, or fallback text contains a listed word, except roles granted for `claude-sonnet-*` or `claude-haiku-*` models in `allow_roles.sonnet` or `allow_roles.haiku` (`model_policy_validate_json` in `engine/lib.d/model-policy.sh`). Review dispatch checks Codex and Claude quota and runtime state; GLM identities cannot be selected outside `production`.
 
-**Unit loop.** `engine/mac-autopilot/config.template.json` sets the `review` model to a Claude model and the `implement` model to a Codex model. So the default unit-loop review is cross-provider, and the Claude reviewer runs read-only.
+**Unit loop.** `engine/mac-autopilot/config.template.json` sets the primary review model to Codex, the cross-family review model to Claude Haiku, and the implement model to Codex. The Claude reviewer runs read-only.
 
 **Known inconsistency.** The two model systems are not reconciled. The `forbidden` check does not read `config.json`. The template's `implement_hotfix` entry uses `gpt-6.1-terra`, a name that the policy's forbidden list would reject in a policy role. The escalation path in `bin/worker` also hard-codes that name.
 
@@ -256,7 +258,7 @@ With the shipped `model-policy.default.json`, `work` uses Codex (`gpt-6-luna`) a
 
 `engine/sweep-merges.sh` merges the revert PR once its checks are green, through the same head-pinned merge. A failed production release is attributed by `engine/deploy-culprit.sh` to the one merged change that touched the failed migration or image. Its revert branch is `agent/revert-deploy-<issue>-<sha12>`.
 
-**Target writes.** Every factory change uses a topic branch, PR CI, and the target merge queue. The scheduler migrates legacy direct-main units to PR delivery; `engine/mac-autopilot/land-pr.sh` refuses direct landing, and `engine/land-direct-main.sh` retains preflight reconciliation without writing to target main.
+**Target writes.** Product changes use a topic branch, PR CI, and the target merge queue. Documentation and development-system changes use the direct-main path when the target's branch-delivery preflight selects `documentation-direct-main` or `development-system-direct-main`; the lander follows that result without reclassifying the paths. A PR result stays on the PR route. Direct-main admission still rejects `[skip ci]` commits that change files referenced by target tests, subject to its scoped config, pin and lesson exceptions. The scheduler migrates other legacy direct-main units to PR delivery, and `engine/mac-autopilot/land-pr.sh` refuses direct landing.
 
 ## 7. Hotfix lane
 
@@ -282,7 +284,7 @@ DORA metrics refresh hourly from the dashboard cadence and appear per configured
 - **Dashboard.** `gen_dashboard.py` writes the dashboard data. `dashboard.html` is a static page in the runtime directory.
 - **Reports.** `health_report.py` and `waste_report.py` are read-only summaries of the pipeline's records, including token and CI-repair waste.
 - **Prompt observer.** `zenoforge-prompt-observer-report.timer` runs daily at 01:05 UTC. It reads the unit ledger and writes `$AGENT_HOME/night/prompt-observer-report.jsonl`, with per-stage and per-prompt rows containing sample size, unit IDs, and a score or `insufficient-data` status. Review rows also report the share of findings ending `disproved`, grouped by the review prompt content version.
-- **Branch collector.** `zenoforge-branch-gc.timer` runs `engine/mac-autopilot/rescued_gc.sh` every 6 hours, outside the scheduler tick, so it also runs while the factory is paused. It archives each stale `rescued/*`, `backup/*`, `salvage/*` or `train/*` head, and each head of a pull request closed more than 7 days ago, as `refs/vecta-rescue/archived/<branch>-<sha12>`, reads the ref back, then deletes the branch with `--force-with-lease`. It keeps heads with an open pull request, resume points of open issues and tips not authored by the automation account. A failed batch appends `BRANCH-GC-FAILED` to `alerts/branch-gc.md`, which the bell reports.
+- **Branch collector.** `zenoforge-branch-gc.timer` runs `engine/mac-autopilot/rescued_gc.sh` every 6 hours, outside the scheduler tick, so it also runs while the factory is paused. It archives each stale `rescued/*`, `backup/*`, `salvage/*` or `train/*` head, and each head of a pull request closed more than 7 days ago, as `refs/zf-rescue/archived/<branch>-<sha12>`, reads the ref back, then deletes the branch with `--force-with-lease`. Refs under the former `refs/vecta-rescue/archived/` namespace are historical. The collector does not write to that namespace. It keeps heads with an open pull request, resume points of open issues and tips not authored by the automation account. A failed batch appends `BRANCH-GC-FAILED` to `alerts/branch-gc.md`, which the bell reports.
 - **Cost.** `worker_cost.py` reports spend per unit, ticket, phase, and backend. `usage_reader.py` is the one reader for token use from session logs. The scorecard includes [hourly quota spend by source](../engine/mac-autopilot/quota-spend.md). `ci_spend.py` reports CI runner minutes and the share that could not change a verdict, and writes `ci-spend.json` for `node_health`. `config.template.json` holds a price table and a `daily_token_budget`. The file's own note says the prices are estimates based on public list prices, not a bill.
 
 ## 9. Lessons and rules
@@ -305,6 +307,7 @@ Lessons are stored in the target repository, under `lessons/`, and not in this e
 | `$AGENT_HOME` | `~/.zenoforge` (`AGENT_HOME`, else `ZF_HOME`) | Root for issue-loop state (`engine/lib.sh`, top of file) |
 | `$AGENT_HOME/state/<issue>.json` | | One JSON snapshot per issue: attempts, stage history, review fallback, label snapshot. `state_file`, `engine/lib.sh` |
 | `$AGENT_HOME/model-policy.json` | | Live model policy, copied from `engine/model-policy.default.json` (`MODEL_POLICY_DEFAULT` in `engine/lib.sh`) |
+| `$AGENT_HOME/model-policy-reconciled.<repo-key>`; `$AGENT_HOME/model-policy-apply-pending.<repo-key>` | | Last source-checked default/live policy pair and its unresolved apply alert (`engine/model-policy-fast-forward.sh`) |
 | `$AGENT_HOME/capacity.env` | | Host capacity settings (`AGENT_*` keys). Sourced by `lib.sh` |
 | `$AGENT_HOME/PAUSE` | | Manual stop. Any non-empty plain text, or a JSON object with `caller` set to `operator`, plus `reason`, `issue`, `provider`, `model`, and an ISO UTC `timestamp` (`manual_pause_is_valid`, `engine/lib.sh`) |
 | `$AGENT_HOME/quarantine/` | | Saved dirty-checkout changes from `run-tick.sh` |
@@ -339,12 +342,12 @@ full SHA and both included tree hashes in `BUILD-INFO`, with commit and root
 tree objects that bind those hashes back to the selected SHA. The artifact is
 read-only. `--artifact-check` verifies the SHA, tree hashes, required inputs,
 and allowed paths. `--artifact-preflight` runs the artifact's own
-`publish-preflight/run.sh` and `pin-gates.tsv`; only supported engine-owned
-gates run, and unsupported target-specific gates refuse with the selected SHA
-and reason. These commands do not read target config, overrides, product build
-or pack content, or intended-change lists. Product factories own their target
-build hooks and integration checks; those checks do not decide whether an
-engine artifact exists or is live.
+`publish-preflight/run.sh` and `pin-gates.tsv`; engine-change admission passes
+only the engine repository, candidate SHA, and live artifact to the preflight.
+These commands do not require a target checkout or read target config,
+overrides, product build or pack content, or intended-change lists. Product
+factories own their target build hooks and integration checks; those checks do
+not decide whether an engine artifact exists or is live.
 
 Separately, a target may configure `.zenoforge/build.json` with `hook` (a path
 relative to its checkout) and `engine` (`stable`, `candidate`, or a full engine

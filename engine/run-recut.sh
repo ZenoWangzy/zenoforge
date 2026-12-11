@@ -235,6 +235,11 @@ has_label "$N" needs-recut || {
   echo "run-recut: #$N is not labeled needs-recut -- refusing to run recut on it" >&2
   exit 1
 }
+if issue_attempt_budget_admission "$N"; then :; else
+  ATTEMPT_BUDGET_ADMISSION_STATUS=$?
+  [ "$ATTEMPT_BUDGET_ADMISSION_STATUS" -eq 10 ] && exit 0
+  exit "$ATTEMPT_BUDGET_ADMISSION_STATUS"
+fi
 
 PARENT_STATE="$(state_read "$N")"
 # Read before the first refuse_and_exit() can fire: admit_guarded() carries

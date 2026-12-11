@@ -8,12 +8,6 @@
 # pattern as run-advisor.test.sh. The L2 impact wording is pinned below; this
 # does not re-test the hash scrubber, PR-state block, or notes_md legibility.
 #
-# The live incident this pins: #1193-#1208, 18 tickets the maintainer cut with
-# /to-tickets on his Mac and moved to ready-for-agent with his own Agent
-# Brief comment; the pipeline bounced them to needs-triage for having no
-# state file, re-triaged them one by one, and the triage model wrote that it
-# had deliberately overridden his "Maintainer direction" and parked all of
-# them on ready-for-human.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 
@@ -276,8 +270,9 @@ git -C "$FIXTURE_ORIGIN" symbolic-ref HEAD refs/heads/main
 git -C "$FIXTURE_REPO" init -q -b main
 git -C "$FIXTURE_REPO" config user.email test@example.com
 git -C "$FIXTURE_REPO" config user.name "Test"
-mkdir -p "$FIXTURE_REPO/engine"
+mkdir -p "$FIXTURE_REPO/engine/bin"
 cp "$SCRIPT_DIR/model-policy.default.json" "$FIXTURE_REPO/engine/model-policy.default.json"
+printf 'worker\n' > "$FIXTURE_REPO/engine/bin/worker"
 echo seed > "$FIXTURE_REPO/seed.txt"
 git -C "$FIXTURE_REPO" add -A
 git -C "$FIXTURE_REPO" commit -q -m seed
@@ -701,6 +696,19 @@ run_once "$RAW_BODY"
 assert_eq "raw + admissible: exits 0" "0" "$RUN_STATUS"
 assert_contains "...label is ready-for-agent" "$GH_LOG_CONTENT" "--add-label ready-for-agent"
 
+TRIAGE_REPO="$REPO"
+TRIAGE_ZF_REPO="$ZF_REPO"
+export REPO=ZenoWangzy/zenoforge ZF_REPO=ZenoWangzy/zenoforge
+export FAKE_TRIAGE_STRUCTURED="$(verdict ready-for-agent P1 L1)"
+run_once $'## Paths\n- .agents/skills/web-advisor-provider/ask.cjs'
+assert_eq 'a ticket naming only an external path stays in triage' needs-triage "$(jq -r '.state' <<< "$STATE_CONTENT")"
+assert_not_contains 'an external-only path never adds ready-for-agent' "$GH_LOG_CONTENT" '--add-label ready-for-agent'
+assert_contains 'the triage refusal comments the named external path' "$GH_LOG_CONTENT" '.agents/skills/web-advisor-provider/ask.cjs'
+export FAKE_TRIAGE_STRUCTURED="$(verdict ready-for-agent P1 L1)"
+run_once $'## Paths\n- engine/bin/worker'
+assert_contains 'a ticket naming engine/bin/worker reaches ready-for-agent' "$GH_LOG_CONTENT" '--add-label ready-for-agent'
+export REPO="$TRIAGE_REPO" ZF_REPO="$TRIAGE_ZF_REPO"
+
 # A new issue from the bug-report form gets a repro attempt after triage has
 # mapped its expected path onto an existing Acceptance catalog feature.
 export FAKE_TRIAGE_STRUCTURED="$(verdict ready-for-agent P1 L1 bug | jq '.expected_paths = ["packages/example-service/src/openai-compat"]')"
@@ -927,6 +935,16 @@ unset FAKE_TRIAGE_LABEL_FAIL
 assert_eq "failed triage stage edit exits nonzero" 1 "$RUN_STATUS"
 assert_eq "failed triage stage edit restores the prior state" needs-triage "$(jq -r '.state' <<< "$STATE_CONTENT")"
 assert_contains "failed triage stage edit logs rollback" "$RUN_OUTPUT" 'issue_transition: label write failed'
+
+TRIAGE_OUTPUT_BRIEF=$'## Acceptance criteria\n- [ ] The report file is non-empty.\n  Judge: test -s report.txt\n- [ ] The report reads clearly.'
+export FAKE_TRIAGE_STRUCTURED="$(verdict ready-for-agent P1 L1 | jq --arg brief "$TRIAGE_OUTPUT_BRIEF" '.brief_md = $brief')"
+run_once $'## Acceptance criteria\n- [ ] The report file is non-empty.\n- [ ] The report reads clearly.'
+assert_eq "triage output with a Judge and an uncheckable criterion stays ready" ready-for-agent "$(jq -r '.state' <<< "$STATE_CONTENT")"
+TRIAGE_BRIEF_STATE="$(jq -r '.brief_md' <<< "$STATE_CONTENT")"
+assert_contains "triage brief output carries Judge for a checkable criterion" "$TRIAGE_BRIEF_STATE" 'Judge: test -s report.txt'
+assert_contains "triage brief output keeps a criterion with no command check" "$TRIAGE_BRIEF_STATE" 'The report reads clearly.'
+assert_eq "triage brief output has no Judge for the uncheckable criterion" 1 \
+  "$(grep -Fc 'Judge:' <<< "$TRIAGE_BRIEF_STATE" || true)"
 
 # Issue read failures: the stub fails the first FAKE_GH_VIEW_FAILS reads with FAKE_GH_VIEW_ERR;
 # a secondary rate limit is a wait (no fault, no retry: gh() sets the shared back-off on the first

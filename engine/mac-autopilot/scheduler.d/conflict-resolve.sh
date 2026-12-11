@@ -131,6 +131,7 @@ conflict_auto_resolve() {
     [[ "$classes" == *"$class"* ]] || classes+="${classes:+,}$class"
   done <<<"$paths"
   if [[ "$health_only" != true && "$rendered_index_only" != true ]]; then (( $(unit_retries "$id" merge-conflict) >= CONFLICT_AUTO_MIN_PRIOR )) || return 1; fi
+  pr_branch_writer_gate "$id" "$pr" "$head" || return 1
   dir="$(ensure_clone "$id" "$branch" 1 "$head")" || return 1
   [[ "$(git -C "$dir" rev-parse HEAD 2>/dev/null)" == "$head" ]] || return 1
   if git -C "$dir" merge --no-commit --no-ff -q refs/remotes/origin/main >/dev/null 2>&1; then

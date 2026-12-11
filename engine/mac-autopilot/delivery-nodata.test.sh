@@ -112,6 +112,37 @@ assert revert_stderr.getvalue().splitlines() == [
     "node_health: delivery input reverts unavailable: timeout 20s"
 ], revert_stderr.getvalue()
 
+abbreviated_root = test_root / "abbreviated-revert-git"
+abbreviated_root.mkdir()
+def abbreviated_git(*args, env=None):
+    return subprocess.run(["git", *args], cwd=abbreviated_root, check=True, text=True, capture_output=True, env=env)
+abbreviated_git("init", "-b", "main")
+abbreviated_git("config", "user.name", "fixture")
+abbreviated_git("config", "user.email", "fixture@example.test")
+(abbreviated_root / "change.txt").write_text("merged change\n")
+abbreviated_git("add", "change.txt")
+merged_at = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
+merge_git_date = merged_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+merge_env = dict(os.environ, GIT_AUTHOR_DATE=merge_git_date, GIT_COMMITTER_DATE=merge_git_date)
+abbreviated_git("commit", "-m", "merged change", env=merge_env)
+abbreviated_merge_sha = abbreviated_git("rev-parse", "HEAD").stdout.strip()
+reverted_at = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+revert_git_date = reverted_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+revert_env = dict(os.environ, GIT_AUTHOR_DATE=revert_git_date, GIT_COMMITTER_DATE=revert_git_date)
+abbreviated_git("commit", "--allow-empty", "-m", f"This reverts commit {abbreviated_merge_sha[:12]}.", env=revert_env)
+revert_sha = abbreviated_git("rev-parse", "HEAD").stdout.strip()
+abbreviated_git("update-ref", "refs/remotes/origin/main", "HEAD")
+revert_shas = {}
+reverted = health.git_revert_times(str(abbreviated_root), "refs/remotes/origin/main", revert_shas=revert_shas)
+assert reverted == {abbreviated_merge_sha: reverted_at}, reverted
+assert revert_shas == {abbreviated_merge_sha: revert_sha}, revert_shas
+rate, reverted_units = health.delivery_diagnostics.merge_revert_rate(
+    [({"id": "merged-1", "merge_sha": abbreviated_merge_sha}, merged_at)], reverted, revert_shas,
+    datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc))
+assert rate == 100 and reverted_units == [
+    {"unit": "merged-1", "merge_sha": abbreviated_merge_sha, "revert_sha": revert_sha}
+], (rate, reverted_units)
+
 # Last good census: a refused issue list uses the stored rows, labelled with their fetch time, for 24 h only.
 store_root = test_root / "runtime-last-good"
 store_root.mkdir()

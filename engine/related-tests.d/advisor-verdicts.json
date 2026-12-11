@@ -1,0 +1,6 @@
+{
+  "engine/advisor-core.sh": ["engine/advisor-plan-brief.test.sh"],
+  "engine/advisor-plan.mjs": ["engine/advisor-plan.test.mjs"],
+  "engine/related-tests.d/advisor-verdicts.json": ["engine/focused-test-paths.test.mjs"],
+  "engine/prompts/advisor-verdicts.json": ["engine/advisor-plan-brief.test.sh", "engine/advisor-plan.test.mjs", "engine/eval/retro.test.mjs"]
+}

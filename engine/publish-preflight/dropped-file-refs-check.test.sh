@@ -25,7 +25,7 @@ rm "$t/new/engine/mac-autopilot/zombie-watch.sh"
 sed -i '3d' "$t/new/engine/mac-autopilot/zombie-loop.sh"
 out=$(run 2>&1) && grep -q 'OK (1 dropped' <<<"$out" || { echo "FAIL: unreferenced drop: $out"; exit 1; }
 # A consumer the build ships beside the engine (an injected skill tree) references the dropped file: must fail too,
-# and an intended-change row must still approve it (2026-11-03: the advisor skill lost cdp-page-registry.cjs this way).
+# and an intended-change row must still approve it.
 mkdir -p "$t/new/.agents/skills/web-advisor-provider"
 printf '%s\n' '#!/usr/bin/env node' "require(zfHostOpsFile('engine/mac-autopilot/zombie-watch.sh'))" > "$t/new/.agents/skills/web-advisor-provider/ask.cjs"
 rc=0; out=$(run 2>&1) || rc=$?
@@ -33,8 +33,6 @@ rc=0; out=$(run 2>&1) || rc=$?
 out=$(run "$t/intended.tsv" 2>&1) || { echo "FAIL: intended drop still flagged for consumer: $out"; exit 1; }
 rm -rf -- "$t/new/.agents"
 out=$(run 2>&1) && grep -q 'OK (1 dropped' <<<"$out" || { echo "FAIL: unreferenced drop after consumer removed: $out"; exit 1; }
-# 2026-11-14 ENGINE-CONVERGE-FAIL: the version dir links the checkout's top level, and gitnexus's temp index dir
-# (.gitnexus-next.*) was gone by open(); a dangling link (script-named or not) must not crash the check.
 ln -s "$t/gone/.gitnexus-next.h1zEIc" "$t/new/.gitnexus-next.h1zEIc"
 ln -s "$t/gone/release.sh" "$t/new/release.sh"
 out=$(run 2>&1) && grep -q 'OK (1 dropped' <<<"$out" || { echo "FAIL: dangling link: $out"; exit 1; }

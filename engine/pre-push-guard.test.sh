@@ -8,6 +8,7 @@ tmp="$test_env_root"
 
 repo="$tmp/repo"
 remote="$tmp/origin.git"
+engine_repo_identity='example-owner/engine-fixture'
 mkdir -p "$repo" "$tmp/bin" "$tmp/home"
 git init -q --initial-branch=main "$repo"
 git -C "$repo" config user.name 'Push Guard Test'
@@ -65,7 +66,7 @@ case "${1:-} ${2:-}" in
 esac
 EOF
 chmod +x "$tmp/bin/gh"
-export HOME="$tmp/home" PATH="$tmp/bin:$PATH" ZF_PUSH_GUARD_LOG="$tmp/push-guard.log" ZF_ENGINE_DIR="$root/engine"
+export HOME="$tmp/home" PATH="$tmp/bin:$PATH" ZF_PUSH_GUARD_LOG="$tmp/push-guard.log" ZF_ENGINE_DIR="$root/engine" ZF_ENGINE_REPO="$engine_repo_identity"
 
 link='https://github.com/example-maintainer/example-repo/actions/runs/999/job/1000'
 pass_checks="$(jq -cn --arg link "$link" '[{name:"CI",bucket:"pass",completedAt:"2026-10-10T00:00:00Z",link:$link}]')"
@@ -112,11 +113,11 @@ if ! run_guard "$base_sha" agent/issue-other "$diverged_sha"; then cat "$tmp/std
 echo 'ok - local receipts do not gate a push to another branch'
 if ! run_guard "$base_sha" agent/issue-docs "$docs_sha" 0; then cat "$tmp/stderr" >&2; echo 'not ok - documentation-only push exemption' >&2; exit 1; fi
 echo 'ok - documentation-only push remains exempt'
-git -C "$repo" remote set-url origin https://github.com/ZenoWangzy/zenoforge.git
-if ! run_guard "$base_sha" agent/issue-123 "$local_sha" 0; then cat "$tmp/stderr" >&2; echo 'not ok - Zenoforge engine push exemption' >&2; exit 1; fi
-echo 'ok - Zenoforge engine push remains exempt'
+git -C "$repo" remote set-url origin "https://github.com/$engine_repo_identity.git"
+if ! run_guard "$base_sha" agent/issue-123 "$local_sha" 0; then cat "$tmp/stderr" >&2; echo 'not ok - engine-origin push exemption' >&2; exit 1; fi
+echo 'ok - engine-origin push remains exempt'
 rm -f -- "$common/zf-test-receipts/$local_sha"
-git -C "$repo" remote set-url origin https://github.com/ZenoWangzy/zenoforge-vecta-pack.git
+git -C "$repo" remote set-url origin https://github.com/example-maintainer/example-repo.git
 if run_guard "$base_sha" agent/issue-123 "$local_sha" 0; then echo 'not ok - non-engine code push without a local receipt' >&2; exit 1; fi
 grep -Fq 'no test receipt' "$tmp/stderr"
 echo 'ok - non-engine code push requires a local receipt'

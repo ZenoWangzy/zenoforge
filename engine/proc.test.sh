@@ -35,6 +35,31 @@ for _ in $(seq 50); do sleep 0.1; [[ -s $t/zpid ]] && z="$(cat "$t/zpid")" && [[
 [[ "$(ps -o stat= -p "$z" 2>/dev/null)" == Z* ]] || fail 'could not make a zombie'
 ! pid_live "$z" || fail 'zombie reported live'
 
+if [[ -d /proc/$$ ]]; then
+  (
+    mkdir -p "$t/no-ps"
+    cat > "$t/no-ps/ps" <<'EOF'
+#!/usr/bin/env bash
+printf x > "$PID_LIVE_PS_CALLS"
+exit 97
+EOF
+    chmod +x "$t/no-ps/ps"
+    export PID_LIVE_PS_CALLS="$t/pid-live-ps.calls"
+    PATH="$t/no-ps:$PATH"
+    export PATH
+    assert_pid_live_without_ps() {
+      local label="$1" pid="$2" expected="$3" actual
+      : > "$PID_LIVE_PS_CALLS"
+      if pid_live "$pid"; then actual=live; else actual=dead; fi
+      [[ ! -s "$PID_LIVE_PS_CALLS" ]] || fail "pid_live invoked ps for $label probe"
+      [[ "$actual" == "$expected" ]] || fail "pid_live classified $label as $actual"
+    }
+    assert_pid_live_without_ps live $$ live
+    assert_pid_live_without_ps dead "$dead" dead
+    assert_pid_live_without_ps zombie "$z" dead
+  )
+fi
+
 a="$(pid_start_id $$)"; b="$(pid_start_id "$child")"
 [[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ ]] || fail "start ids not numeric: '$a' '$b'"
 [[ "$(pid_start_id $$)" == "$a" ]] || fail 'start id of one pid changed between calls'

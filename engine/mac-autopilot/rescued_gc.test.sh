@@ -7,6 +7,8 @@ systemd_dir="$script_dir/../systemd"
 fail() { echo "rescued_gc.test.sh: $*" >&2; exit 1; }
 f="$test_env_root/rescued"; mkdir -p "$f/bin"
 bot=7+bot@users.noreply.github.com
+archive_prefix=refs/zf-rescue/archived
+legacy_archive_prefix=refs/vecta-rescue/archived
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=$bot GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=$bot
 git init -q --bare "$f/origin.git"
 git clone -q "$f/origin.git" "$f/repo" 2>/dev/null
@@ -65,11 +67,12 @@ cutoff_row="$(audit_stamp "$cutoff") deleted seeded/cutoff $(printf '%040d' 2) r
 recent_row="$(audit_stamp "$((now - 86400))") deleted seeded/recent $(printf '%040d' 3) reason=seed archive=refs/vecta-rescue/archived/seeded/recent-000000000003"
 printf '%s\n' "$old_row" "$cutoff_row" "$recent_row" > "$f/gc.log"
 
-git -C "$f/repo" push -q origin "$(sha main)":refs/vecta-rescue/archived/tree
-tree_ref="refs/vecta-rescue/archived/rescued/tree-$(sha rescued/tree | cut -c1-12)"
-cleanup_ref="refs/vecta-rescue/archived/backup/pre-cleanup-1-$(sha backup/pre-cleanup-1 | cut -c1-12)"
+legacy_tree_ref="$legacy_archive_prefix/rescued/tree-$(sha rescued/tree | cut -c1-12)"
+git -C "$f/repo" push -q origin "$(sha main):$legacy_tree_ref"
+tree_ref="$archive_prefix/rescued/tree-$(sha rescued/tree | cut -c1-12)"
+cleanup_ref="$archive_prefix/backup/pre-cleanup-1-$(sha backup/pre-cleanup-1 | cut -c1-12)"
 git -C "$f/repo" push -q origin "$(sha main)":"$cleanup_ref"
-install_update_hook 'case "$1" in refs/vecta-rescue/*reject-me*) echo declined >&2; exit 1;; esac'
+install_update_hook 'case "$1" in refs/zf-rescue/*reject-me*) echo declined >&2; exit 1;; esac'
 tips="$(sha rescued/tree) $(sha backup/pre-cleanup-1)"
 
 rc=0; out="$(run_gc)" || rc=$?
@@ -80,12 +83,12 @@ survivors=(main rescued/advisor-new rescued/issue-20-y rescued/issue-99-gone res
 grep -q 'BRANCH-GC-FAILED.*rescued/reject-me' "$alerts" || fail 'rejected archive push raised no alert naming the branch'
 [[ "$(git -C "$f/origin.git" rev-parse "$tree_ref")" == "$(echo $tips | cut -d' ' -f1)" ]] || fail 'collision: unique archive ref does not hold the branch tip'
 [[ "$(git -C "$f/origin.git" rev-parse "$cleanup_ref")" == "$(echo $tips | cut -d' ' -f2)" ]] || fail 'stale unique archive ref was not forced to the branch tip'
-[[ "$(git -C "$f/origin.git" rev-parse refs/vecta-rescue/archived/tree)" == "$(sha main)" ]] || fail 'older archive ref was touched'
+[[ "$(git -C "$f/origin.git" rev-parse "$legacy_tree_ref")" == "$(sha main)" ]] || fail 'legacy archive ref was touched'
 ! grep -Fxq "$old_row" "$f/gc.log" || fail 'audit row older than the exact 365-day cutoff was retained'
 grep -Fxq "$cutoff_row" "$f/gc.log" || fail 'audit row at the exact 365-day cutoff was pruned'
 grep -Fxq "$recent_row" "$f/gc.log" || fail 'recent audit row was pruned'
 issue10_sha="$(sha rescued/issue-10-x)"
-expected_result="$(audit_stamp "$now") deleted rescued/issue-10-x $issue10_sha reason=closed-issue-10 archive=refs/vecta-rescue/archived/rescued/issue-10-x-${issue10_sha:0:12}"
+expected_result="$(audit_stamp "$now") deleted rescued/issue-10-x $issue10_sha reason=closed-issue-10 archive=$archive_prefix/rescued/issue-10-x-${issue10_sha:0:12}"
 grep -Fxq "$expected_result" "$f/gc.log" || fail 'new deletion result did not preserve the UTC timestamp and audit row format'
 grep -q "deleted rescued/issue-10-x .* reason=closed-issue-10" "$f/gc.log" || fail 'closed-issue deletion not logged'
 grep -q "deleted rescued/advisor-old .* reason=rescued-older-14d" "$f/gc.log" || fail 'aged rescued deletion not logged'
@@ -98,12 +101,12 @@ alert_lines="$(wc -l < "$alerts")"
 out="$(run_gc)" || fail "clean rerun failed: $out"
 [[ "$(heads)" == "$(want main rescued/advisor-new rescued/issue-20-y rescued/issue-99-gone backup/foreign backup/open-pr feat/fresh-closed feat/moved feat/no-pr)" ]] || fail "rerun survivors wrong: $(heads)"
 [[ "$(wc -l < "$alerts")" == "$alert_lines" ]] || fail 'clean rerun raised an alert'
-git -C "$f/origin.git" rev-parse -q --verify "refs/vecta-rescue/archived/rescued/reject-me-$(sha rescued/reject-me | cut -c1-12)" >/dev/null || fail 'rerun did not archive the previously rejected branch'
+git -C "$f/origin.git" rev-parse -q --verify "$archive_prefix/rescued/reject-me-$(sha rescued/reject-me | cut -c1-12)" >/dev/null || fail 'rerun did not archive the previously rejected branch'
 
 mk rescued/reject-delete $old
 install_update_hook 'case "$1" in refs/heads/rescued/reject-delete) echo declined >&2; exit 1;; esac'
 delete_sha="$(sha rescued/reject-delete)"
-delete_ref="refs/vecta-rescue/archived/rescued/reject-delete-${delete_sha:0:12}"
+delete_ref="$archive_prefix/rescued/reject-delete-${delete_sha:0:12}"
 rc=0; out="$(run_gc)" || rc=$?
 [[ $rc == 1 ]] || fail "rejected branch delete must exit 1, got $rc: $out"
 [[ "$out" == *'deleted 0 of 1'* ]] || fail "failed delete summary wrong: $out"

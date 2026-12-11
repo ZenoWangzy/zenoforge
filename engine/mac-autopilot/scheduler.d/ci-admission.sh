@@ -98,8 +98,8 @@ SLOT_SYNC_BUDGET=0 # set to the pass's free slots by ci_assign_wip: a fixed 2 le
 SLOT_SYNC_SPENT=0 # 本拍 update-branch 名额同步预算计数（SLOT_SYNC_MAX）：每条 MERGEABLE 链 5-7 个串行 gh 调用，是 wip_assignment 的大头
 # 干净（MERGEABLE）且落后 main 的 head 只在这几种情形才值得 update-branch；其余原样占名额，不新增 head、不重跑 CI：
 # 排队首位且合并基点早于 ci.slot_sync_max_base_age_hours（默认 6）；或 main 自合并基点以来的改动碰到 PR 改的任一路径。
-# 冲突不在这里判，slot_sync 的 CONFLICTING 分支先处理。2026-11-08 VectA 24h：43 次名额同步里 29 次是纯 main 合并的重复 head，
-# 浪费 340 CI 分钟。数据全取本地 git（pr_behind_main 已取到 head），不加 gh 调用；读不出来就按旧行为同步。
+# 冲突不在这里判，slot_sync 的 CONFLICTING 分支先处理。
+# 数据全取本地 git（pr_behind_main 已取到 head），不加 gh 调用；读不出来就按旧行为同步。
 # shortcut: 路径重叠只比文件名，不看语义依赖（main 改了 PR 没改的文件而 PR 依赖它）；该缺口由 merge-tree sweep、PR CI 与合并后 main CI 兜底。
 slot_sync_needs_refresh() { # head next → 0 = update-branch
   local base base_ts max_hours main_files pr_files
@@ -151,8 +151,128 @@ slot_sync() { # id head gated next
   return 1
 }
 
+ci_draft_proof_rows_skipped() {
+  [[ -r "$REQUIRED_PR_CHECKS_FILE" ]] || return 1
+  jqf -e --slurpfile policy "$REQUIRED_PR_CHECKS_FILE" '
+    . as $checks | ($policy[0].required // []) as $required
+    | ($required | type == "array" and length > 0)
+      and all($checks[]; .bucket == "pass" or .bucket == "skipping")
+      and all($required[]; . as $name | any($checks[]; .name == $name and (.bucket == "pass" or .bucket == "skipping")))
+      and any($required[]; . as $name | any($checks[]; .name == $name and .bucket == "skipping"))
+  ' <<<"$1" >/dev/null 2>&1
+}
+ci_draft_proof_gap_head() {
+  local u="$1" pr branch head report verdict findings pr_row rows
+  pr="$(jqf -r '.pr // empty' <<<"$u")"
+  branch="$(jqf -r '.branch // empty' <<<"$u")"
+  [[ "$pr" =~ ^[1-9][0-9]*$ && "$(jqf -r '.stage // empty' <<<"$u")" == repair-pending \
+    && "$(jqf -r '.lane // empty' <<<"$u")" != direct-main && -n "$branch" \
+    && "$(jqf -r '.supervisor_owned // false' <<<"$u")" != true \
+    && "$(jqf -r '.hold_handoff_waiting // false' <<<"$u")" != true ]] || return 1
+  [[ "$(jqf -r '.merge_rebase_pending // false' <<<"$u")" != true \
+    && "$(jqf -r '[.hold_handoff_episode, .handoff_start_ref, .handoff_worktree_sha] | map(select(. != null and . != "")) | length' <<<"$u")" == 0 \
+    && "$(jqf -r '.self_check_status // empty' <<<"$u")" != red ]] || return 1
+  [[ "$(jqf -r '.history[-1].stage // empty' <<<"$u")" == repair-no-push ]] || return 1
+  head="$(jqf -r 'try ((.history[-1].result // "") | capture("^head (?<sha>[0-9a-f]{40}) unchanged after repair$").sha) catch ""' <<<"$u")"
+  [[ "$head" =~ $SHA_RE && "$(jqf -r '.reviewed_sha // empty' <<<"$u")" == "$head" \
+    && "$(jqf -r '.reviewed_pr_head // empty' <<<"$u")" == "$head" ]] || return 1
+  report="$(jqf -r '.review_report // empty' <<<"$u")"
+  [[ -n "$report" ]] || return 1
+  [[ "$report" == /* ]] || report="$SUP/$report"
+  [[ -r "$report" ]] || return 1
+  verdict="$(verdict_of "$report")"
+  [[ "$verdict" == READY || "$verdict" == NOT_READY ]] || return 1
+  findings="$(findings_block_of "$report")" || return 1
+  jqf -e '(.findings | type) == "array"
+    and ([(.findings[] | select((.severity == "P0" or .severity == "P1") and (.status == "open" or .status == "unverified")))] | length) == 0
+    and ([(.dropped_findings[]? | select(.severity == "P0" or .severity == "P1"))] | length) == 0' <<<"$findings" >/dev/null || return 1
+  jqf -e --arg head "$head" '(.history // []) as $history
+    | ([$history | to_entries[] | select(.value.stage | IN("review-approve", "review-request-changes", "review-block")) | .key] | max // -1) as $review
+    | all($history[($review + 1):][]; .stage != "ci-test-red" and .stage != "ci-red")
+      and (all($history[]; .stage != "proof-missing" or ((.result // "") | startswith($head) | not)))' <<<"$u" >/dev/null || return 1
+  tick_prs_prime || return 1
+  pr_row="$(jqf -c --argjson pr "$pr" '[.[] | select(.number == $pr)][0] // {}' <<<"${TICK_PRS:-[]}")"
+  jqf -e --arg head "$head" '.isDraft == true and .headRefOid == $head' <<<"$pr_row" >/dev/null || return 1
+  rows="$(repair_check_rows "$pr")" || return 1
+  ci_draft_proof_rows_skipped "$rows" || return 1
+  printf '%s\n' "$head"
+}
+draft_ci_proof_pending() {
+  local id="$1" u="$2" pr head rows failed cancelled missing pr_row started live_head
+  head="$(jqf -r '.ci_draft_proof_wait_head // empty' <<<"$u")"
+  if [[ -z "$head" ]]; then
+    head="$(ci_draft_proof_gap_head "$u")" || return 1
+    set_unit "$id" ".ci_draft_proof_wait_head=$(js "$head")" || return 0
+    say "draft CI proof unit=$id: required checks are skipped on draft head ${head:0:9}; admission will start them before repair"
+    return 0
+  fi
+  [[ "$head" =~ $SHA_RE ]] || { set_unit "$id" 'del(.ci_draft_proof_wait_head,.ci_draft_proof_started_head,.ci_draft_proof_started_at)' || :; return 0; }
+  pr="$(unit_field "$id" '.pr // empty')"
+  [[ "$pr" =~ ^[1-9][0-9]*$ ]] || { set_unit "$id" 'del(.ci_draft_proof_wait_head,.ci_draft_proof_started_head,.ci_draft_proof_started_at)' || :; return 0; }
+  tick_prs_prime || return 0
+  pr_row="$(jqf -c --argjson pr "$pr" '[.[] | select(.number == $pr)][0] // {}' <<<"${TICK_PRS:-[]}")"
+  live_head="$(jqf -r '.headRefOid // empty' <<<"$pr_row")"
+  if [[ ! "$live_head" =~ $SHA_RE ]]; then
+    set_unit "$id" 'del(.ci_draft_proof_wait_head,.ci_draft_proof_started_head,.ci_draft_proof_started_at)' || :
+    return 1
+  fi
+  if [[ "$live_head" =~ $SHA_RE && "$live_head" != "$head" ]]; then
+    set_unit "$id" "$(hist ci-draft-proof-head-moved "proof head $head was replaced by $live_head") | del(.ci_draft_proof_wait_head,.ci_draft_proof_started_head,.ci_draft_proof_started_at) | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .stage=\"review-pending\"" || return 0
+    say "draft CI proof unit=$id: PR head changed; review will restart on ${live_head:0:9}"
+    return 0
+  fi
+  [[ "$live_head" == "$head" ]] || return 0
+  started="$(unit_field "$id" '.ci_draft_proof_started_head // empty')"
+  if [[ "$started" != "$head" ]]; then
+    if [[ "$(jqf -r '.isDraft // true' <<<"$pr_row")" == false ]]; then
+      set_unit "$id" ".ci_draft_proof_started_head=$(js "$head") | .ci_draft_proof_started_at=$(js "$STAMP")" || return 0
+    fi
+  fi
+  rows="$(repair_check_rows "$pr")" || return 0
+  failed="$(jqf -r '[.[] | select(.bucket == "fail") | .name] | unique | join(",")' <<<"$rows")"
+  if [[ -n "$failed" ]]; then
+    ci_red "$id" "$pr" "$head" "$failed" || :
+    if [[ "$(unit_field "$id" '.history[-1].stage // empty')" == ci-red || "$(unit_field "$id" '.stage // empty')" == supervisor-review ]]; then
+      set_unit "$id" 'del(.ci_draft_proof_wait_head,.ci_draft_proof_started_head,.ci_draft_proof_started_at)' || :
+    fi
+    return 0
+  fi
+  cancelled="$(jqf -r '[.[] | select(.bucket == "cancel") | .name] | unique | join(",")' <<<"$rows")"
+  if [[ -n "$cancelled" ]]; then
+    ci_cancelled "$id" "$pr" "$head" "$cancelled" || :
+    [[ "$(unit_field "$id" '.stage // empty')" != supervisor-review ]] \
+      || set_unit "$id" 'del(.ci_draft_proof_wait_head,.ci_draft_proof_started_head,.ci_draft_proof_started_at)' || :
+    return 0
+  fi
+  missing="$(required_checks_without_pass "$rows")"
+  [[ -z "$missing" ]] || return 0
+  set_unit "$id" "$(hist ci-draft-proof-complete "required CI checks passed on $head") | del(.ci_draft_proof_wait_head,.ci_draft_proof_started_head,.ci_draft_proof_started_at) | .approved_sha=null | .reviewed_sha=null | .reviewed_pr_head=null | .stage=\"review-pending\"" || return 0
+  say "draft CI proof unit=$id: required checks passed on ${head:0:9}; returning to review"
+  return 0
+}
+ci_draft_proof_ready() {
+  local id="$1" head="$2" pr pr_row draft rows
+  pr="$(unit_field "$id" '.pr // empty')"
+  [[ "$pr" =~ ^[1-9][0-9]*$ && "$(unit_field "$id" '.ci_draft_proof_wait_head // empty')" == "$head" ]] || return 1
+  pr_row="$(jqf -c --argjson pr "$pr" '[.[] | select(.number == $pr)][0] // {}' <<<"${TICK_PRS:-[]}")"
+  [[ "$(jqf -r '.headRefOid // empty' <<<"$pr_row")" == "$head" ]] || return 1
+  draft="$(jqf -r '.isDraft // true' <<<"$pr_row")"
+  if [[ "$draft" == false ]]; then
+    [[ "$(unit_field "$id" '.ci_draft_proof_started_head // empty')" == "$head" ]] \
+      || set_unit "$id" ".ci_draft_proof_started_head=$(js "$head") | .ci_draft_proof_started_at=$(js "$STAMP")"
+    return 0
+  fi
+  rows="$(repair_check_rows "$pr")" || return 1
+  ci_draft_proof_rows_skipped "$rows" || return 1
+  gh pr ready "$pr" >/dev/null 2>&1 || { tick_prs_changed; return 1; }
+  tick_prs_set_draft "$pr" false
+  READIED_PRS["$pr"]=1
+  set_unit "$id" "$(hist ci-draft-proof-ready "PR#$pr readied to run skipped required checks on $head") | .ci_draft_proof_started_head=$(js "$head") | .ci_draft_proof_started_at=$(js "$STAMP")"
+  say "draft CI proof unit=$id PR#$pr readied on ${head:0:9} to start required checks"
+  return 0
+}
 ci_assign_wip() {
-  local wip k=0 id br head r st jobs n=0 started=0 gated_started=0 pre_id="" precheck_on gated gdraft ghead synced_pr cancelled_runs cancelled_runs_json sync_rc priority_rc pending_teammate deferred=0 stopped=0
+  local wip k=0 id br head ci_proof r st jobs n=0 started=0 gated_started=0 pre_id="" precheck_on gated gdraft ghead synced_pr cancelled_runs cancelled_runs_json sync_rc priority_rc pending_teammate deferred=0 stopped=0
   local detail_started detail_elapsed
   local -a jobs_to_load=()
   SLOT_SYNC_SPENT=0
@@ -179,11 +299,33 @@ ci_assign_wip() {
     # 没有任何带标签 PR 时（只剩未标签热修 draft）豁免类也要照常处理（2026-11-03 饿死事故的形态之一）。
     gated_ready_exempt
   fi
-  while IFS=$'\t' read -r id br head; do
+  while IFS=$'\t' read -r id br head ci_proof; do
     [[ -n "$id" ]] || continue
     pending_teammate="$(ci_priority_unit_pending_teammate "$id")"; [[ -z "$pending_teammate" ]] || { say "CI-PRIORITY hold teammate_run=$pending_teammate factory_unit=$id"; continue; }
     if declare -F aged_pr_any_reservation >/dev/null 2>&1 && aged_pr_any_reservation && aged_pr_reserved "$(unit_field "$id" '.pr // empty')" "$(unit_field "$id" '.issue // empty')"; then continue; fi
     tick_prs_prime
+    if [[ "$ci_proof" == true ]]; then
+      if (( stopped )) || ci_pass_stop; then
+        (( stopped )) || say "ci station: pass bound reached before unit=$id; the next pass takes the rest"
+        stopped=1; deferred=$((deferred + 1)); continue
+      fi
+      if [[ "$(unit_field "$id" '.hotpatch // false')" != true \
+        && "$(unit_field "$id" '.product_paths // true')" != false ]] \
+        && ! jqf -e --arg br "$br" 'index($br) != null' <<<"${CI_HOTFIX_BRANCHES:-[]}" >/dev/null 2>&1; then
+        k=$((k + 1))
+        if (( k > wip )); then deferred=$((deferred + 1)); continue; fi
+      fi
+      if ci_draft_proof_ready "$id" "$head"; then
+        gated_started=$((gated_started + 1))
+      else
+        [[ "$(unit_field "$id" '.hotpatch // false')" == true \
+          || "$(unit_field "$id" '.product_paths // true')" == false ]] \
+          || jqf -e --arg br "$br" 'index($br) != null' <<<"${CI_HOTFIX_BRANCHES:-[]}" >/dev/null 2>&1 \
+          || k=$((k - 1))
+        deferred=$((deferred + 1))
+      fi
+      continue
+    fi
     gated=0; gdraft=false
     if [[ -n "${GATED_OF[$br]:-}" ]]; then
       gated=1; read -r _ gdraft ghead <<<"${GATED_OF[$br]}"
@@ -241,14 +383,17 @@ ci_assign_wip() {
     fi
   # 同一优先级按 ready_since 先后；critical 与可解锁依赖只在 readiness 相同时作 tie-break。
   done < <(jqf -r --slurpfile hotfix <(printf '%s' "${CI_HOTFIX_BRANCHES:-[]}") '[.units[] | select(.stage == "blocked-external") | .blocked_on | numbers] as $deps
-      | [.units[] | select(.stage == "ready-to-merge" and (.hold_handoff_waiting // false) == false and (.pr // null) != null and (.lane // "") != "direct-main"
-      and (.hotpatch // false) != true and (.branch // "") != ""
-      and ((.branch as $br | $hotfix[0] | index($br)) == null)
-      and .product_paths != false)]
+      | [.units[] | select((((.stage == "ready-to-merge") and ((.approved_sha // "") != ""))
+          or ((.stage == "repair-pending") and ((.ci_draft_proof_wait_head // "") | test("^[0-9a-f]{40}$"))))
+          and (.hold_handoff_waiting // false) == false and (.pr // null) != null and (.lane // "") != "direct-main"
+      and (.branch // "") != ""
+      and ((.stage == "repair-pending") or ((.hotpatch // false) != true
+        and ((.branch as $br | $hotfix[0] | index($br)) == null) and .product_paths != false))
+      and ((.stage != "repair-pending") or (.supervisor_owned // false) != true))]
       | sort_by([(if .main_red == true then 0 elif .ci_priority == true then 1 else 2 end),
                  '"$(ready_since_epoch)"', (if .critical == true then 0 else 1 end),
                  (if (.issue as $i | $deps | index($i)) or (.branch as $b | any($deps[]; $b == "agent/issue-\(.)")) then 0 else 1 end)])
-      | .[] | [.id, .branch, (.approved_sha // "")] | @tsv' "$UNITS")
+      | .[] | [.id, .branch, (if .stage == "repair-pending" then .ci_draft_proof_wait_head else .approved_sha end), (.stage == "repair-pending")] | @tsv' "$UNITS")
   while IFS=$'\t' read -r r st br; do
     [[ "$st" != queued && -n "${wait_of[$br]:-}" ]] && jobs_to_load+=("$r")
   done < <(unfinished_runs | jqf -r '.[] | select(.event == "pull_request") | [.databaseId, .status, .headBranch] | @tsv' 2>/dev/null)

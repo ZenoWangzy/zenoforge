@@ -343,7 +343,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/roadmap-body-check.sh" # roadmap_body_
 roadmap_issue_create() {
   local -a command_args=("$@")
   local -a labels=() parsed_labels=()
-  local target_repo="${REPO:-}" title="" body_file="" source="" temp_dir="" cache_file="" tree="" issue_input selected created_url issue_number issue_json status value labels_json stage=""
+  local target_repo="${REPO:-}" engine_repo="${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}" title="" body_file="" source="" temp_dir="" cache_file="" tree="" issue_input selected created_url issue_number issue_json status value labels_json stage="" path_result="" path_list="" path_reason="" path_count=0 existing_count=0
   local i cache_valid=0 has_stage_label=0 has_non_triage_stage=0 host_owner="" available_labels
   [[ "${command_args[0]:-}" == gh && "${command_args[1]:-}" == issue && "${command_args[2]:-}" == create ]] || return 64
   if [[ "${DRY_RUN:-0}" == 1 ]]; then
@@ -424,10 +424,25 @@ roadmap_issue_create() {
     return 64
   fi
 
-  if [[ "${target_repo,,}" == zenowangzy/zenoforge ]]; then
-    host_owner="$(node "$(dirname -- "${BASH_SOURCE[0]}")/roadmap-path-check.mjs" "$body_file" "$REPO_DIR")" || {
+  if [[ "${target_repo,,}" == "${engine_repo,,}" ]]; then
+    path_result="$(node "$(dirname -- "${BASH_SOURCE[0]}")/roadmap-path-check.mjs" --details "$body_file" "$REPO_DIR")" || {
       status=$?; rm -rf -- "$temp_dir"; return "$status"
     }
+    host_owner="$(jq -r '.hostOwner // empty' <<< "$path_result")"
+    path_count="$(jq -r '.paths | length' <<< "$path_result")"
+    existing_count="$(jq -r '.existing | length' <<< "$path_result")"
+    if [[ -z "$host_owner" && "$existing_count" == 0 \
+      && ( "$path_count" != 0 || " ${labels[*]} " == *' ready-for-agent '* ) ]]; then
+      path_list="$(jq -r '.paths | if length == 0 then "(none)" else join(", ") end' <<< "$path_result")"
+      if [[ "$path_count" == 0 ]]; then
+        path_reason="ready-for-agent requires a named repository path: $path_list"
+      else
+        path_reason="no named paths exist on origin/main: $path_list; split the host half to its owner"
+      fi
+      echo "roadmap: refusing to create issue; $path_reason" >&2
+      rm -rf -- "$temp_dir"
+      return 64
+    fi
   fi
   if [[ -n "$host_owner" ]]; then
     available_labels="$(gh label list --repo "$target_repo" --limit 1000 --json name -q '.[].name')" || {

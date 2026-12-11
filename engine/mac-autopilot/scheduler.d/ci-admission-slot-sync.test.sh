@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 2026-11-08 VectA 24h: 43 slot syncs, 29 of them repeats on a PR whose only new commit was a bare main merge (340 CI minutes).
 # slot_sync_needs_refresh decides from local git only: refresh when the main delta since the merge base touches a PR path,
 # or when the PR is next for merge and its merge base is older than ci.slot_sync_max_base_age_hours (default 6).
 # Conflicts are decided before it, in slot_sync. Real git repos; gh is never called.

@@ -255,12 +255,14 @@ record_run_spend() { # → one spend_runs record on the unit of each finished wo
     && say "spend ledger recorded $(grep -c . <<<"$out") run(s)" || say "spend ledger write failed"
 }
 
-unit_fresh_tokens() { jqf -r '[(.spend_runs // [])[] | .fresh_tokens // 0] | add // 0' <<<"$1"; }
+unit_fresh_tokens() { jqf -r '(.spend_runs // []) as $runs
+  | if all($runs[]; if (.fresh_tokens | type) == "number" then .fresh_tokens >= 0 and .fresh_tokens == (.fresh_tokens | floor) else false end)
+    then ([$runs[].fresh_tokens] | add // 0) else "unknown" end' <<<"$1"; }
 
-token_spend_verdict() { # unit-json → hard | soft | refill | ok
+token_spend_verdict() {
   local total
   total="$(unit_fresh_tokens "$1")"
-  [[ "$total" =~ ^[0-9]+$ ]] || { echo ok; return 0; }
+  [[ "$total" =~ ^[0-9]+$ ]] || { echo unknown; return 0; }
   if (( total >= TOKEN_PARK_HARD_TOKENS )); then echo hard
   elif (( total >= TOKEN_PARK_SOFT_TOKENS )); then
     jqf -r '(.history // []) as $h
@@ -268,6 +270,18 @@ token_spend_verdict() { # unit-json → hard | soft | refill | ok
         elif any($h[]; .stage == "token-park" and ((.result // "") | startswith("soft"))) then "refill"
         else "soft" end' <<<"$1"
   else echo ok; fi
+}
+
+token_spend_unknown() {
+  local id="$1" unit_json="$2"
+  if jqf -e 'any((.history // [])[]; .stage == "supervisor-escalated" and ((.result // "") | startswith("unknown worker spend:")))' <<<"$unit_json" >/dev/null 2>&1; then
+    return 0
+  fi
+  to_supervisor "$id" "unknown worker spend: lifetime fresh-token spend cannot be measured; dispatch is held until the run ledger is corrected" \
+    'Resolve unknown worker spend before dispatch' \
+    'the token gate cannot prove lifetime fresh-token spend' \
+    'one or more worker runs has missing, null, or invalid fresh_tokens' \
+    '["Review and correct the run ledger before dispatch"]'
 }
 
 token_park_class() { # unit-json → report-gate-loop | hot-file-churn | undersized | unclassified
@@ -364,6 +378,7 @@ token_spend_gate() { # id unit-json [check-only] → 0 when the unit may dispatc
       say "token refill unit=$id after $ruling"
       return 0 ;;
     soft) token_spend_park "$id" "$u" soft || :; return 1 ;;
+    unknown) token_spend_unknown "$id" "$u" || :; return 1 ;;
     *) token_spend_park "$id" "$u" hard || :; return 1 ;;
   esac
 }
@@ -425,10 +440,6 @@ dispatch_priority_enabled() {
     --slurpfile config "$(hand_priority_state_file)" \
     'import "intake-priority-policy" as p; p::intake_priority_enabled($intake + {teammate_pr_authors:$config[0].teammate_pr_authors,reporter_label:$config[0].reporter_label}) | tostring' <<<"{}"
 }
-dispatch_issue_collect() {
-  local snapshot AUTOPI_GH_TIMEOUT_SECONDS=20 GH_TICK_CACHE_DIR=''
-  snapshot="$(orphan_issue_states "$@")" && jqf -e 'type == "object"' <<<"$snapshot" >/dev/null && DISPATCH_ISSUE_STATES="$snapshot" || DISPATCH_ISSUE_STATES='{}'
-}
 dispatch_inherited_scheduler_lock() {
   local holder
   [[ "${SCHED_LOCK_HELD:-false}" == true && -n "${SCHED_LOCK:-}" ]] || return 1
@@ -436,22 +447,47 @@ dispatch_inherited_scheduler_lock() {
   [[ "$holder" =~ ^[0-9]+$ && "$holder" != "$BASHPID" ]]
 }
 dispatch_issue_snapshot() {
-  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}"; local -a issues=()
+  local phase="$1" had_lock="${SCHED_LOCK_HELD:-false}" reporter_label='' claim_candidates=false collector= collect_phase args=(); local -a issues=()
   DISPATCH_ISSUE_STATES='{}'
+  DISPATCH_TEAMMATE_CLAIMS='unknown'
+  DISPATCH_TEAMMATE_PR_CENSUS=''
   declare -F orphan_issue_states >/dev/null || return 0
-  [[ -n "$(jqf -r '.reporter_label // empty' "$(hand_priority_state_file)")" ]] || return 0
+  if [[ "$phase" == dispatch_pending ]] && declare -F dispatch_new_issue_claim_candidate_exists >/dev/null 2>&1 \
+    && dispatch_new_issue_claim_candidate_exists; then claim_candidates=true; fi
+  if declare -F hand_priority_state_file >/dev/null 2>&1; then
+    reporter_label="$(jqf -r '.reporter_label // empty' "$(hand_priority_state_file)")" || reporter_label=''
+  fi
+  [[ -n "$reporter_label" || "$claim_candidates" == true ]] || return 0
   mapfile -t issues < <(jqf -r '[.units[] | select(.stage | test("-pending$")) | .issue | numbers] | unique | .[]' "$UNITS")
   (( ${#issues[@]} > 0 )) || return 0
   dispatch_inherited_scheduler_lock && return 0
+  if declare -F dispatch_issue_claim_snapshot_collect >/dev/null; then
+    collector=dispatch_issue_claim_snapshot_collect
+    collect_phase="$phase"
+    [[ "$phase" != dispatch_pending || "$claim_candidates" == true ]] || collect_phase=dispatch_priority
+    args=("$collect_phase" "${issues[@]}")
+  elif declare -F dispatch_issue_collect >/dev/null; then
+    collector=dispatch_issue_collect
+    args=("${issues[@]}")
+  else
+    return 0
+  fi
   if declare -F slow_call_yield >/dev/null; then
-    slow_call_yield "$phase" dispatch_issue_collect "${issues[@]}" || return 1
+    slow_call_yield "$phase" "$collector" "${args[@]}" || return 1
     [[ "$had_lock" != true ]] || SCHEDULER_LOCK_YIELDED=true
-  else dispatch_issue_collect "${issues[@]}"; fi
+  else "$collector" "${args[@]}" || :; fi
   if [[ "$DISPATCH_ISSUE_STATES" != '{}' ]] && declare -F units_update >/dev/null; then
     units_update -L "$ENGINE_ROOT/engine" --slurpfile priority "$(hand_priority_state_file)" --slurpfile issues <(printf '%s' "$DISPATCH_ISSUE_STATES") '
       import "intake-priority-policy" as p;
       .units |= map(if (.stage | test("-pending$")) and .issue != null and $issues[0][(.issue | tostring)] != null
         then p::intake_dispatch_current(.; {}; $issues[0]; $priority[0]) else . end)' || return 1
+  fi
+  if [[ "$phase" == dispatch_pending && "$DISPATCH_ISSUE_STATES" != '{}' && -n "${DISPATCH_TEAMMATE_PR_CENSUS:-}" ]] \
+    && declare -F scheduler_scope_lib >/dev/null 2>&1; then
+    DISPATCH_TEAMMATE_CLAIMS="$(
+      scheduler_scope_lib teammate-claims || exit 1
+      teammate_claimed_issue_numbers "$DISPATCH_ISSUE_STATES" "$DISPATCH_TEAMMATE_PR_CENSUS" "${REPO:-${GH_REPO:-${ZF_REPO:-${SCHEDULER_LIB_REPO:-}}}}"
+    )" || DISPATCH_TEAMMATE_CLAIMS='unknown'
   fi
   LIVE_WORKER_CACHE_UNTIL=0
 }
@@ -659,8 +695,20 @@ repair_breaker() { # unit report-file → parks the unit when its last repair ru
 # env-fault ledger's own (env:test-gate:docker); rc 1 or 127 means missing, anything else (unknown, timeout) admits. The
 # refusal is counted once per hold on the unit and in the ledger counter admission_refusals, and logged; the unit stays
 # repair-pending and each later tick only skips it (dispatch_skip), so nothing retries in a loop.
-# shortcut: a path regex stands in for "gate needs Dagger" and can drift from the target CI map; upgrade to reading .zenoforge/ci.json (or the focused-test map) and treating a path routed to a Dagger-run suite as needing Dagger, when a second target or a new Dagger suite appears.
 REPAIR_DAGGER_PATH_RE="${REPAIR_DAGGER_PATH_RE:-^(packages|apps)/}"
+repair_dagger_path_map() {
+  local ci_config="${ZF_CONFIG_ROOT:-}/ci.json" default_map='{"configured":false,"prefixes":[]}'
+  if [[ -z "${TICK_DAGGER_PATH_MAP:-}" ]]; then
+    TICK_DAGGER_PATH_MAP="$default_map"
+    if [[ -n "${ZF_CONFIG_ROOT:-}" ]]; then
+      if TICK_DAGGER_PATH_MAP="$(jqf_optional_file "$ci_config" -c 'if type == "object" and (.dagger_path_prefixes | type) == "array" then {configured:true,prefixes:[.dagger_path_prefixes[] | select(type == "string" and length > 0)]} else {configured:false,prefixes:[]} end' 2>/dev/null)"; then
+        :
+      else
+        TICK_DAGGER_PATH_MAP="$default_map"
+      fi
+    fi
+  fi
+}
 container_runtime_missing() { # → 0 when the host probe says the runtime is missing; one probe per tick
   local rc=0
   if [[ -z "${TICK_CONTAINER_RUNTIME:-}" ]]; then
@@ -670,7 +718,8 @@ container_runtime_missing() { # → 0 when the host probe says the runtime is mi
   [[ "$TICK_CONTAINER_RUNTIME" == missing ]]
 }
 repair_runtime_admission() { # id unit-json → logs once when a container repair runs on a host with no runtime; always admits
-  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" 'any((.footprint // [])[]?; type == "string" and test($re))' <<<"$2" >/dev/null || return 0
+  repair_dagger_path_map || return 1
+  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" --argjson map "$TICK_DAGGER_PATH_MAP" 'any((.footprint // [])[]?; type == "string" and (if $map.configured then . as $path | any($map.prefixes[]; . as $prefix | $path | startswith($prefix)) else test($re) end))' <<<"$2" >/dev/null || return 0
   if ! container_runtime_missing; then
     [[ "$(jqf -r '.repair_runtime_refused // false' <<<"$2")" != true ]] || set_unit "$1" 'del(.repair_runtime_refused)'
     return 0

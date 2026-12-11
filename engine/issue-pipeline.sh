@@ -35,7 +35,7 @@ set -euo pipefail
 IMPLEMENT_RECENT_SKIP_SECONDS=600
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=./lib.sh
-source "$SCRIPT_DIR/lib.sh"; gh_tick_cache_begin || exit 1
+source "$SCRIPT_DIR/lib.sh"; source "$SCRIPT_DIR/lib.d/teammate-claims.sh"; gh_tick_cache_begin || exit 1
 source "$SCRIPT_DIR/lib.d/triage-filter.sh"
 source "$SCRIPT_DIR/issue-pipeline-slices.sh"
 source "$SCRIPT_DIR/lib.d/roadmap-completion.sh"
@@ -476,7 +476,7 @@ export NODE_USE_ENV_PROXY="${NODE_USE_ENV_PROXY:-1}"
 # Consume only systemd's explicit MemoryMax OOM result. Other unit failures
 # stay on their existing model-policy path and do not get a resource retry.
 consume_unit_memory_oom() {
-  local n="$1" stage="$2" state result prior_ooms current_cap retry_cap filter unit_name
+  local n="$1" stage="$2" state result prior_ooms current_cap retry_cap unit_name
   case "$stage" in implement|triage|recut) ;; *) return 2 ;; esac
   [ "${DRY_RUN:-0}" != 1 ] || return 1
   state="$(state_read "$n")" || return 2
@@ -495,13 +495,7 @@ consume_unit_memory_oom() {
     "$unit_name Result=oom-kill; killed by the per-unit memory cap ($current_cap). Capacity retry uses $retry_cap and does not consume a ticket attempt." 1 \
     || return 2
 
-  filter=".unit_memory_ooms.$stage = ((.unit_memory_ooms.$stage // 0) + 1) | del(.unit_results.$stage) | if .model_policy.active.unit == \"$stage\" then del(.model_policy.active) else . end"
-  if [ "$stage" = implement ]; then
-    filter+=' | .attempts = (if (.attempts // 0) > 0 then .attempts - 1 else 0 end)'
-    state_merge_attempt_transition "$n" "$filter" || return 2
-  else
-    state_merge "$n" "$filter" || return 2
-  fi
+  state_consume_unit_memory_oom "$n" "$stage" || return 2
 }
 
 # Recover stale policy markers before dispatch admission or attempt-cap checks.
@@ -646,7 +640,7 @@ ensure_issue_roadmap_parent_for_dispatch() {
 }
 
 dispatch() {
-  local stage="$1" n="$2" runtime_max script memory_max oom_count consume_status claim_status claim_unit claim_key dispatch_status
+  local stage="$1" n="$2" runtime_max script memory_max oom_count consume_status claim_unit claim_key dispatch_status
   shift 2
   # Belt and braces with legs_executable_check() (lib.sh) at the top of the
   # tick: never hand systemd a script it cannot spawn -- that ends as a
@@ -962,6 +956,7 @@ dispatch_policy_unit() {
   local prior step role identity glm_identity provider active_patch dispatch_status backoff_remaining recovery_status skipped_patch budget_result budget_state budget_calls budget_tokens
   shift 3
   [ "$#" -eq 0 ] || shift
+  issue_attempt_budget_dispatch_admission "$n" || return $?
   budget_result="$(issue_spend_budget_status "$n")" || return 77
   IFS=$'\t' read -r budget_state budget_calls budget_tokens <<< "$budget_result"
   case "$budget_state" in
@@ -1082,14 +1077,13 @@ dispatch_policy_unit() {
   else
     dispatch_status=$?
     if [ "$dispatch_status" -eq 75 ] && [ "$bump" != 0 ]; then
-      state_merge_attempt_transition "$n" 'del(.model_policy.active) | .attempts = (if (.attempts // 0) > 0 then .attempts - 1 else 0 end)' || return 1
+      state_refund_implement_attempt_and_clear_active "$n" || return 1
     else
       state_merge "$n" 'del(.model_policy.active)' || true
     fi
     return "$dispatch_status"
   fi
 }
-
 
 # Hand agents query the GitNexus index; this per-tick dispatch keeps it fresh
 # even with triage paused (2026-10-09: 46 commits stale). It starts the unit on
@@ -1116,7 +1110,6 @@ dispatch_gitnexus_refresh() {
     return 1
   fi
 }
-
 # Defect 6, 2026-09-13 (#1094): the read side of the ask/read loop (see
 # notify.sh's Defect 6 comment for the ask side, run-triage.sh's needs-info
 # branch for where a thread id first gets recorded). Pull open needs-info
@@ -2242,7 +2235,7 @@ route_nonproduct_path_candidates() {
     [ "${ROADMAP_TREE_READY:-0}" = 1 ] || return 0
   fi
   gh_tick_attempt_timeout_sec >/dev/null || return 0
-  issue_rows="$(issue_rest_list_labels_context "$REPO" open 1000 gh needs-triage ready-for-agent)" || {
+  issue_rows="$(teammate_claim_filter_live "$(issue_rest_list_labels_context "$REPO" open 1000 gh needs-triage ready-for-agent)" "$REPO")" || {
     echo "issue-pipeline: cannot read fastlane issue candidates or dependency context" >&2
     return 0
   }
@@ -2368,7 +2361,7 @@ READY_MEASURE_JSON='[]'
 # slice and the 120s kill landed before any batch). The snapshot below reads
 # only labels already on the issues; unlabeled-issue admission and founder-test
 # labelling run after dispatch, so their results are picked up next tick.
-if ! NEEDS_TRIAGE_JSON="$(issue_rest_list "$REPO" open needs-triage 1000)"; then
+if ! NEEDS_TRIAGE_JSON="$(teammate_claim_filter_live "$(issue_rest_list "$REPO" open needs-triage 1000)" "$REPO")"; then
   TRIAGE_CANDIDATE_QUERY_FAILED=1
   echo "issue-pipeline: needs-triage candidate snapshot failed; skipping triage dispatch this tick" >&2
 elif ! NEEDS_TRIAGE_FILTERED_JSON="$(coord_place_filter_issues_json "$(triage_filter_issues_json "$NEEDS_TRIAGE_JSON")" triage)"; then
@@ -2471,7 +2464,7 @@ elif [ "$(triage_slice_seconds_left)" -lt "$TRIAGE_SELECT_RESERVE" ]; then
   READY_MEASURE_IDS=""
   TRIAGE_SELECT_CUT=1
   echo "issue-pipeline: triage measurement skipped; slice deadline reached before selection" >&2
-elif ! READY_MEASURE_JSON="$(coord_place_filter_issues_json "$(issue_rest_list "$REPO" open ready-for-agent 1000)" triage)"; then
+elif ! READY_MEASURE_JSON="$(coord_place_filter_issues_json "$(teammate_claim_filter_live "$(issue_rest_list "$REPO" open ready-for-agent 1000)" "$REPO")" triage)"; then
   READY_MEASURE_QUERY_FAILED=1
   echo "issue-pipeline: ready-for-agent measurement snapshot failed; skipping triage measurement this tick" >&2
 elif [ "$ROADMAP_ORDER_ENABLED" = true ] && [ "$ROADMAP_TREE_READY" != 1 ]; then
@@ -2635,7 +2628,7 @@ profile_mark advisor
 # left the batch, so a non-container verdict was skipped by every path; see
 # the ownership comment further down).
 ADVISOR_QUEUE_READ_FAILED=0
-if ! ADVISOR_QUEUE_SNAPSHOT="$(coord_place_filter_issues_json "$(issue_rest_list "$REPO" open needs-advisor 1000)" advisor)" \
+if ! ADVISOR_QUEUE_SNAPSHOT="$(coord_place_filter_issues_json "$(teammate_claim_filter_live "$(issue_rest_list "$REPO" open needs-advisor 1000)" "$REPO")" advisor)" \
   || ! NEEDS_ADVISOR_IDS="$(jq -r --argjson lane_labels "$PIPELINE_SYSTEM_LABELS_JSON" 'sort_by([(if any(.labels[]?; .name == "focus") then 0 else 1 end), (if any(.labels[]?; .name == "priority:top") then 0 else 1 end), .createdAt]) | map(select((any(.labels[]?; .name as $label_name | (($lane_labels + ["session-owned", "on-hold"]) | index($label_name)) != null)) | not)) | .[].number' <<< "$ADVISOR_QUEUE_SNAPSHOT")"; then
   ADVISOR_QUEUE_READ_FAILED=1
   NEEDS_ADVISOR_IDS=""
@@ -2701,6 +2694,7 @@ NEEDS_ADVISOR_IDS="$(while IFS= read -r advisor_id; do
     continue
   fi
   [ "$(issue_model_failure_backoff_remaining "$advisor_id")" -gt 0 ] && continue
+  advisor_retry_admission "$advisor_id" || continue
   printf '%s\n' "$advisor_id"
   (( ++advisor_selected < ADVISOR_SELECT_MAX )) || { echo "issue-pipeline: advisor selection stopped at $ADVISOR_SELECT_MAX tickets; the rest wait for the next batch" >&2; break; }
 done <<< "$NEEDS_ADVISOR_IDS")"
@@ -2915,7 +2909,7 @@ profile_mark recut
 # needs-triage children.
 recut_slots="$(cap_slots_remaining "$RECUT_CAP" "$(stage_unit_count recut)")"
 if [ "$recut_slots" -gt 0 ]; then
-  for next_recut in $(coord_place_filter_issues_json "$(issue_rest_list "$REPO" open needs-recut 1000)" recut | jq -r --argjson lane_labels "$PIPELINE_SYSTEM_LABELS_JSON" 'sort_by([(if any(.labels[]?; .name == "focus") then 0 else 1 end), (if any(.labels[]?; .name == "priority:top") then 0 else 1 end), .createdAt]) | map(select((any(.labels[]?; .name as $label_name | ($lane_labels | index($label_name)) != null)) | not)) | .[].number'); do
+  for next_recut in $(coord_place_filter_issues_json "$(teammate_claim_filter_live "$(issue_rest_list "$REPO" open needs-recut 1000)" "$REPO")" recut | jq -r --argjson lane_labels "$PIPELINE_SYSTEM_LABELS_JSON" 'sort_by([(if any(.labels[]?; .name == "focus") then 0 else 1 end), (if any(.labels[]?; .name == "priority:top") then 0 else 1 end), .createdAt]) | map(select((any(.labels[]?; .name as $label_name | ($lane_labels | index($label_name)) != null)) | not)) | .[].number'); do
     [ "$recut_slots" -le 0 ] && break
     is_on_hold "$next_recut" && continue
     [ "$(issue_model_failure_backoff_remaining "$next_recut")" -gt 0 ] && continue

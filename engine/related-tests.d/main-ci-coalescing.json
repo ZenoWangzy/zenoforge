@@ -1,0 +1,11 @@
+{
+  ".github/workflows/engine-tests.yml": ["engine/pr-engine-suites.test.mjs"],
+  "engine/main-ci-selection-base.mjs": ["engine/main-ci-selection-base.test.mjs"],
+  "engine/main-ci-selection-base.test.mjs": ["engine/main-ci-selection-base.test.mjs"],
+  "engine/pr-ci-gate-paths.test.sh": ["engine/pr-ci-gate-paths.test.sh"],
+  "engine/mac-autopilot/zf-main-ci.sh": ["engine/mac-autopilot/zf-main-ci.test.sh"],
+  "engine/mac-autopilot/zf-main-ci.test.sh": ["engine/mac-autopilot/zf-main-ci.test.sh"],
+  "engine/deploy-culprit.sh": ["engine/deploy-culprit.test.sh"],
+  "engine/deploy-culprit.test.sh": ["engine/deploy-culprit.test.sh"],
+  "engine/related-tests.d/main-ci-coalescing.json": ["engine/focused-test-paths.test.mjs"]
+}

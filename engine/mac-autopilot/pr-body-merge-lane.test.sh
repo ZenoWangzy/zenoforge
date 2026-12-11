@@ -59,4 +59,11 @@ grep -qx '## prior-art' "$fixture/body-lane-edited" || fail 'the body edited bef
 units "$(mk "$(pr_body_hash "$(pr_body_source 7001 "$sup/impl-lane.md")")")"
 : > "$GH_LOG"; GH_MERGES=(); run_merge_lane || :
 [[ "$(cat "$GH_LOG")" == 'pr merge 87' ]] || fail "an unchanged report must merge without an edit ($(tr '\n' '|' < "$GH_LOG"))"
+
+export GH_REPO=fixture-org/fixture-repo GH_PR_AUTHOR=teammate-a HAND_PRIORITY_STATE="$fixture/hand-priority.json"
+printf '%s\n' '{"teammate_pr_authors":["teammate-a"]}' > "$HAND_PRIORITY_STATE"
+units "$(mk "$(pr_body_hash "$(pr_body_source 7001 "$sup/impl-lane.md")")")"
+: > "$GH_LOG"; GH_MERGES=(); run_merge_lane || :
+[[ ! -s "$GH_LOG" && "${#GH_MERGES[@]}" == 0 ]] || fail 'the merge lane acted on a teammate-authored PR'
+grep -Fq "teammate-owned PR#87 head=$H1" "$LOG" || fail 'the merge lane did not log teammate ownership'
 echo 'pr-body-merge-lane.test.sh: ok'

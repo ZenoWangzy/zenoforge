@@ -220,7 +220,7 @@ run_release_fixture
 jq -e '.stations.release | has("out_detail") | not' "$R/station-health.json" >/dev/null || fail 'empty release output must retain the old shape'
 echo 'ok - no deployment records leave release output unchanged'
 
-jq -n --arg sha "$SHA" --arg at "2026-11-07T05:00:00Z" '[{id:501,sha:$sha,created_at:$at,payload:{workflow_run:{name:"Release Vecta on mypc",path:".github/workflows/mypc-release.yml",status:"completed",conclusion:"success",inputs:{dry_run:false}}}}]' > "$R/deployments.json"
+jq -n --arg sha "$SHA" --arg at "2026-11-07T05:00:00Z" '[{id:501,sha:$sha,created_at:$at,payload:{workflow_run:{name:"Synthetic release on runner-fixture",path:".github/workflows/synthetic-release.yml",status:"completed",conclusion:"success",inputs:{dry_run:false}}}}]' > "$R/deployments.json"
 STATION_DEPLOYMENTS="$R/deployments.json"
 run_release_fixture
 [[ "$(jq -r '.stations.release.out_24h' "$R/station-health.json")" == 1 && "$(jq -r '.stations.release.last_out' "$R/station-health.json")" == 2026-11-07T05:00:00Z && "$(jq -r '.stations.release.out_detail[0].source' "$R/station-health.json")" == production-deployment ]] || fail 'a successful non-dry-run release deployment without a closer must count once with its source'
@@ -233,10 +233,10 @@ run_release_fixture
 echo 'ok - closer wins over deployment record for the same SHA'
 
 : > "$R/alerts/events.md"
-jq -n --arg sha "$SHA" --arg at "2026-11-07T05:00:00Z" '[{id:502,sha:$sha,created_at:$at,payload:{workflow_run:{name:"Release Vecta on mypc",path:".github/workflows/mypc-release.yml",status:"completed",conclusion:"failure",inputs:{dry_run:false}}}}]' > "$R/deployments.json"
+jq -n --arg sha "$SHA" --arg at "2026-11-07T05:00:00Z" '[{id:502,sha:$sha,created_at:$at,payload:{workflow_run:{name:"Synthetic release on runner-fixture",path:".github/workflows/synthetic-release.yml",status:"completed",conclusion:"failure",inputs:{dry_run:false}}}}]' > "$R/deployments.json"
 run_release_fixture
 [[ "$(jq -r '.stations.release.out_24h' "$R/station-health.json")" == 0 ]] || fail 'a successful deployment status with a failed workflow run must not count'
-jq -n --arg sha "$SHA" --arg at "2026-11-07T05:00:00Z" '[{id:503,sha:$sha,created_at:$at,payload:{workflow_run:{name:"Release Vecta on mypc",path:".github/workflows/mypc-release.yml",status:"completed",conclusion:"success",inputs:{dry_run:true}}}}]' > "$R/deployments.json"
+jq -n --arg sha "$SHA" --arg at "2026-11-07T05:00:00Z" '[{id:503,sha:$sha,created_at:$at,payload:{workflow_run:{name:"Synthetic release on runner-fixture",path:".github/workflows/synthetic-release.yml",status:"completed",conclusion:"success",inputs:{dry_run:true}}}}]' > "$R/deployments.json"
 run_release_fixture
 [[ "$(jq -r '.stations.release.out_24h' "$R/station-health.json")" == 0 ]] || fail 'a dry-run release workflow must not count as a deployment out'
 echo 'ok - failed and dry-run workflow deployments do not count'

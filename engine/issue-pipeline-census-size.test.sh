@@ -4,6 +4,8 @@ source "$(dirname "$0")/test-env.sh"
 pipeline="$(dirname "$0")/issue-pipeline.sh"
 source "$(dirname "$0")/lib.sh"
 source "$(dirname "$0")/lib.d/issue-rest.sh"
+source "$(dirname "$0")/lib.d/teammate-claims.sh"
+TEAMMATE_PR_CENSUS='[]'
 NIGHT="$AGENT_HOME/night"
 eval "$(sed -n '/^fastlane_scan_order() {/,/^}/p; /^route_nonproduct_path_candidates() {/,/^}/p; /^fastlane_snapshot_candidates() {/,/^}/p; /^fastlane_read_path_contexts() {/,/^}/p' "$pipeline")"
 REPO=test/repo

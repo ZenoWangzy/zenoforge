@@ -67,13 +67,13 @@ PY
 }
 
 zf_worker_mark_issue_eligible() {
-  local brief=$1 cwd=$2 transition_cli=$3 issue target_repo
+  local brief=$1 cwd=$2 transition_cli=$3 issue target_repo expected_repository=${4:-ZenoWangzy/zenoforge}
   grep -qE '^Kind: read-only[[:space:]]*$' "$brief" && return 0
   if ! target_repo=$(zf_worker_target_repo "$cwd"); then
     printf '%s\n' 'worker: target repository identity is missing or malformed; refusing issue eligibility' >&2
     return 1
   fi
-  [[ ${target_repo,,} == zenowangzy/zenoforge ]] || return 0
+  [[ ${target_repo,,} == ${expected_repository,,} ]] || return 0
   issue=$(sed -nE 's/^(Refs|Issue|Ticket|Zenoforge ticket)[^#]*#([1-9][0-9]*)([^0-9].*)?$/\2/p' "$brief" | head -1)
   [[ $issue =~ ^[1-9][0-9]*$ ]] || return 0
   ZF_REPO=ZenoWangzy/zenoforge bash "$transition_cli" "$issue" ready-for-agent zf-launch >/dev/null

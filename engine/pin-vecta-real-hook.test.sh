@@ -11,7 +11,7 @@ agent="$fixture/agent"
 live="$agent/engine-live"
 capture_root="$fixture/version"
 mkdir -p "$fixture/bin" "$fixture/tmp" "$engine_repo/engine" "$snapshot/build/pack/scripts/agent" \
-  "$snapshot/skills/vecta-code-review" "$snapshot/skills/web-advisor-provider" \
+  "$snapshot/skills/synthetic-code-review" "$snapshot/skills/web-advisor-provider" \
   "$agent/engine-versions"
 export TMPDIR="$fixture/tmp" PATH="$fixture/bin:$PATH"
 
@@ -61,7 +61,7 @@ chmod +x "$snapshot/build/engine-sync.sh"
 printf 'printf pack\n' > "$snapshot/build/pack/scripts/agent/pack.sh"
 printf '# Layout\nZF_HOME="%s/zf-home"\n# Identity and host literals\nZF_SECRET_NAME="x"\n' "$HOME" > "$snapshot/build/engine.env.flip"
 printf 'KEEP-DEPLOY\tLEGACY_HOME\tZF_HOME\n' > "$snapshot/build/runtime-deploy-identities.tsv"
-printf 'review skill\n' > "$snapshot/skills/vecta-code-review/SKILL.md"
+printf 'synthetic review skill\n' > "$snapshot/skills/synthetic-code-review/SKILL.md"
 printf 'advisor skill\n' > "$snapshot/skills/web-advisor-provider/SKILL.md"
 printf 'module.exports = {};\n' > "$snapshot/skills/web-advisor-provider/ask.cjs"
 
@@ -109,16 +109,18 @@ output="$fixture/pin.log"
 if ! AGENT_HOME="$agent" ZF_STATE_HOME="$state" ZF_ENGINE_PIN_CONFIG_ROOT="$state/engine-pin-configs" \
   ZF_ENGINE_SYNC="$live/engine-sync.sh" ZF_LOCAL_CLONE="$engine_repo" GH="$fixture/bin/gh" \
   HOOK_CALLED="$fixture/hook-called" PIN_CAPTURE_VERSION="$capture_root" \
-  bash "$repo_root/tools/pin-vecta.sh" "$new_engine" "$snapshot" >"$output" 2>&1; then
+  bash "$repo_root/tools/pin-vecta.sh" "$new_engine" "$fixture/target-not-mounted" >"$output" 2>&1; then
   cat "$output" >&2
   fail 'real snapshot hook pin build failed'
 fi
 
-grep -Fq 'pin-vecta: prepared pin sha=' "$output" || fail 'pin preparation did not report the prepared SHA'
-[[ ! -e "$fixture/hook-called" ]] || fail 'the snapshot VectA hook was executed'
+grep -Fq "pin-vecta: selected sha=$new_engine active sha=$old_engine desired sha=$old_engine" "$output" \
+  || fail 'pin preparation did not report selected and active full SHAs'
+[[ ! -e "$fixture/target-not-mounted" ]] || fail 'pin preparation created a target checkout'
+[[ ! -e "$fixture/hook-called" ]] || fail 'the snapshot synthetic-code-review hook was executed'
 capture=$(find "$capture_root" -mindepth 1 -maxdepth 1 -type d -print -quit)
 [[ -d "$capture/engine" && -s "$capture/PACK-FILES" ]] || fail 'captured version is incomplete'
-[[ -f "$capture/.agents/skills/vecta-code-review/SKILL.md" ]] || fail 'review skill missing from version'
+[[ -f "$capture/.agents/skills/synthetic-code-review/SKILL.md" ]] || fail 'synthetic review skill missing from version'
 [[ -f "$capture/.agents/skills/web-advisor-provider/SKILL.md" ]] || fail 'advisor skill missing from version'
 [[ -f "$capture/.agents/skills/web-advisor-provider/ask.cjs" ]] || fail 'advisor provider missing from version'
 version_id=$(basename "$capture")
@@ -202,7 +204,7 @@ if run_converge "$agent"; then fail 'pending eval did not hold converge'; fi
 [[ "$(readlink -e -- "$live")" == "$agent/engine-versions/$old_engine/engine" ]] || fail 'pending eval flipped engine-live'
 wait_for_report "$agent"
 run_converge "$agent" || { cat "$fixture/converge.log" >&2; fail 'passing eval did not converge'; }
-[[ ! -e "$fixture/hook-called" ]] || fail 'converge executed the snapshot VectA hook'
+[[ ! -e "$fixture/hook-called" ]] || fail 'converge executed the snapshot synthetic-code-review hook'
 live_now=$(readlink -e -- "$live")
 [[ "$live_now" == "$agent/engine-versions/${new_engine:0:12}-"*/engine ]] || fail "engine-live did not flip to the new version: $live_now"
 [[ "$(jq -r --arg id "$version_id" '.[$id]' "$agent/engine-versions/.eval-baselines.json")" == "pin-$version_id" ]] \
@@ -237,7 +239,7 @@ if ! AGENT_HOME="$agent" ZF_STATE_HOME="$state" ZF_ENGINE_PIN_CONFIG_ROOT="$stat
   cat "$fixture/converge.log" >&2
   fail 'converge from a non-git pin snapshot failed'
 fi
-[[ ! -e "$fixture/hook-called" ]] || fail 'converge executed the snapshot VectA hook'
+[[ ! -e "$fixture/hook-called" ]] || fail 'converge executed the snapshot synthetic-code-review hook'
 live_now=$(readlink -e -- "$live")
 [[ "$live_now" == "$agent/engine-versions/${new_engine:0:12}-"*/engine ]] || fail "engine-live did not flip to the new version: $live_now"
 grep -Fq 'record-swap' "$fixture/canary-calls" || fail 'converge did not record the swap for the canary'

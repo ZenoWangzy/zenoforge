@@ -18,7 +18,7 @@ L._active_units = lambda pats: ["luna-adr-x-r2-9.scope"]; L._unit_props = lambda
 assert L.collect([], [], "example", hd + "/.scratch/luna", "/nonexistent")["items"][0]["owner"] == "hotfix"
 slice_fixture = hd + "/slice-2"; os.makedirs(slice_fixture + "/luna-zc-opt-4779-9.scope"); os.makedirs(slice_fixture + "/luna-hotfix-x-3.scope")
 os.environ["LUNA_WORKER_SLICE_DIR"] = slice_fixture
-L._active_units = lambda pats: ["vecta-release-batch-1.service", "opt-feeder.service"]
+L._active_units = lambda pats: ["example-release-batch-1.service", "opt-feeder.service"]
 L._unit_props = lambda names: {}
 r = L.collect([{"alive": True, "unit": "u1", "type": "repair", "elapsed_min": 2}, {"alive": False, "unit": "u2"}],
               [{"id": "u1", "issue": 5, "title": "T", "pr": 9}], "example", "/nonexistent", "/nonexistent")
@@ -78,7 +78,7 @@ r = L.collect([{"alive": True, "unit": "a", "type": "repair"}, {"alive": True, "
 assert [(i["steps"][i["step"]], len(i["steps"])) for i in r["items"][:2]] == [("repair", 5), ("supervise", 1)], r["items"][:2]
 slice_dir = tempfile.mkdtemp(); scratch = tempfile.mkdtemp(); luna_dir = scratch + "/luna"; slots = scratch + "/tmp/luna-slots"
 os.makedirs(luna_dir); os.makedirs(slots)
-repos = {"zen": ("ZenoWangzy/zenoforge", "luna-issue-1537-101.scope"), "other": ("example-maintainer/other-repo", "zc-issue-77-202.scope")}
+repos = {"zen": ("example-owner/engine-fixture", "luna-issue-1537-101.scope"), "other": ("example-maintainer/other-repo", "zc-issue-77-202.scope")}
 children = []
 try:
     launcher = hd + "/launcher"; os.makedirs(launcher)
@@ -113,9 +113,9 @@ try:
     L._unit_props = lambda names: {name: {"Id": name, "ActiveEnterTimestampMonotonic": str(int((uptime - 300) * 1e6))} for name in names}
     rows = L.collect([], [], "example", luna_dir, "/nonexistent")["items"]
     actual = {(row.get("key"), row.get("repo"), row.get("waiting"), row.get("waiter_ahead")) for row in rows}
-    assert ("issue-1537", "ZenoWangzy/zenoforge", False, None) in actual, actual
+    assert ("issue-1537", "example-owner/engine-fixture", False, None) in actual, actual
     assert ("issue-77", "example-maintainer/other-repo", False, None) in actual, actual
-    assert ("zen-wait", "ZenoWangzy/zenoforge", True, "other-ahead") in actual, actual
+    assert ("zen-wait", "example-owner/engine-fixture", True, "other-ahead") in actual, actual
     assert ("other-ahead", "example-maintainer/other-repo", True, None) in actual, actual
     assert all(isinstance(row.get("started_epoch"), int) for row in rows), rows
     assert all(row["model"] == "" for row in rows), rows

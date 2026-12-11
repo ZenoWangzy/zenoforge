@@ -9,7 +9,7 @@ failures=0
 check() { # description expected actual
   if [[ "$2" == "$3" ]]; then printf 'ok - %s\n' "$1"; else printf 'not ok - %s (expected [%s], got [%s])\n' "$1" "$2" "$3"; failures=$((failures + 1)); fi
 }
-FAKE_ISSUE=''; FAKE_COMMENTS='[[]]'; FAKE_FAIL=''
+FAKE_ISSUE=''; FAKE_COMMENTS='[[]]'; FAKE_COMMENT_PAGE2=''; FAKE_FAIL=''; FAKE_FAIL_PAGE=''
 FAKE_CALLS="$test_env_root/gh-calls"
 FAKE_LIST='[]'
 FAKE_LIST_PAGE1=''; FAKE_LIST_PAGE2=''
@@ -29,15 +29,23 @@ gh() {
       if [[ "$page" == 1 && -n "$FAKE_LIST_PAGE1" ]]; then printf '%s\n' "$FAKE_LIST_PAGE1"
       elif [[ "$page" == 2 && -n "$FAKE_LIST_PAGE2" ]]; then printf '%s\n' "$FAKE_LIST_PAGE2"
       else printf '%s\n' "$FAKE_LIST"; fi ;;
-    */comments\?*) [[ "$FAKE_FAIL" != comments && "$FAKE_FAIL" != all ]] || return 1; printf 'comments\n' >> "$FAKE_CALLS"; printf '%s\n' "$2" > "$test_env_root/comment-url"; printf '%s\n' "$*" > "$test_env_root/comment-args"; printf '%s\n' "$FAKE_COMMENTS" ;;
+    */comments\?*)
+      local page=1
+      [[ "$2" != *'&page='* ]] || page="${2##*&page=}"
+      printf 'comments %s\n' "$page" >> "$FAKE_CALLS"
+      printf '%s\n' "$2" >> "$test_env_root/comment-urls"
+      printf '%s\n' "$*" > "$test_env_root/comment-args"
+      [[ "$FAKE_FAIL" != comments && "$FAKE_FAIL" != all && "$FAKE_FAIL_PAGE" != "$page" ]] || return 1
+      if [[ "$page" == 1 || -z "$FAKE_COMMENT_PAGE2" ]]; then printf '%s\n' "$FAKE_COMMENTS"
+      else printf '%s\n' "$FAKE_COMMENT_PAGE2"; fi ;;
     *) [[ "$FAKE_FAIL" != issue && "$FAKE_FAIL" != all ]] || return 1; printf 'issue\n' >> "$FAKE_CALLS"; FAKE_ISSUE_URL="$2"; printf '%s\n' "$FAKE_ISSUE" ;;
   esac
 }
 rc_of() { local rc=0; "$@" > "$test_env_root/out" 2>/dev/null || rc=$?; printf '%s' "$rc"; }
 
-FAKE_ISSUE='{"number":7,"title":"t","body":null,"state":"open","state_reason":null,"closed_at":null,"labels":[{"name":"on-hold","id":1},{"name":"bug"}]}'
+FAKE_ISSUE='{"number":7,"title":"t","body":null,"state":"open","state_reason":null,"closed_at":null,"labels":[{"name":"on-hold","id":1},{"name":"bug"}],"assignees":[{"login":"teammate-a"}]}'
 view="$(issue_rest_view 7)"
-check "open issue keeps the gh issue view shape" '{"number":7,"title":"t","body":"","state":"OPEN","stateReason":null,"closedAt":null,"labels":[{"name":"on-hold"},{"name":"bug"}]}' "$view"
+check "open issue keeps the gh issue view shape and assignees" '{"number":7,"title":"t","body":"","state":"OPEN","stateReason":null,"assignees":[{"login":"teammate-a"}],"closedAt":null,"labels":[{"name":"on-hold"},{"name":"bug"}]}' "$view"
 check "comments are absent unless asked for" false "$(jq 'has("comments")' <<< "$view")"
 check "issue_rest_state prints OPEN" OPEN "$(issue_rest_state 7)"
 
@@ -49,10 +57,11 @@ paged_list="$(issue_rest_list_fetch gh test/repo open ready-for-agent 100)"
 check "REST issue limit fills after dropping pull-request rows" 100 "$(jq 'length' <<< "$paged_list")"
 check "REST list keeps paginating until it has enough issues" 'list 1,list 2' "$(paste -sd, "$FAKE_CALLS")"
 FAKE_LIST_PAGE1=''; FAKE_LIST_PAGE2=''; : > "$FAKE_CALLS"
-FAKE_LIST='[{"number":7,"title":"t","body":"b","state":"open","created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-02T00:00:00Z","labels":[{"name":"ready-for-agent"}],"user":{"login":"a"}},{"number":8,"title":"pr","body":"","state":"open","pull_request":{"url":"u"},"created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-02T00:00:00Z","labels":[{"name":"ready-for-agent"}],"user":{"login":"b"}}]'
+FAKE_LIST='[{"number":7,"title":"t","body":"b","state":"open","created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-02T00:00:00Z","labels":[{"name":"ready-for-agent"}],"assignees":[{"login":"teammate-a"}],"user":{"login":"a"}},{"number":8,"title":"pr","body":"","state":"open","pull_request":{"url":"u"},"created_at":"2026-11-01T00:00:00Z","updated_at":"2026-11-02T00:00:00Z","labels":[{"name":"ready-for-agent"}],"user":{"login":"b"}}]'
 first_list="$(issue_rest_list test/repo open ready-for-agent)"
 second_list="$(issue_rest_list test/repo open ready-for-agent)"
 check "REST label snapshots drop pull requests" '[7]' "$(jq -c '[.[].number]' <<< "$first_list")"
+check "REST issue snapshots preserve assignee logins" '["teammate-a"]' "$(jq -c '.[0].assignees | map(.login)' <<< "$first_list")"
 check "two reads of one label share one REST request per tick" 1 "$(grep -c '^list ' "$FAKE_CALLS")"
 before_graphql="$(grep -c '^graphql$' "$FAKE_CALLS" || true)"
 multi_label_rows="$(issue_rest_list_labels_context test/repo open 1000 gh needs-triage ready-for-agent)"
@@ -107,10 +116,21 @@ check "closed issue upper-cases state and reason" 'CLOSED NOT_PLANNED 2026-11-01
 
 FAKE_ISSUE='{"number":7,"title":"t","body":"b","state":"open","created_at":"2026-11-01T00:00:00Z","labels":[]}'
 FAKE_COMMENTS='[{"node_id":"IC_1","body":"one","created_at":"2026-11-01T00:00:00Z","html_url":"u1","user":{"login":"a"}},{"node_id":"IC_2","body":null,"created_at":"2026-11-02T00:00:00Z","html_url":"u2","user":{"login":"b"}}]'
+: > "$FAKE_CALLS"
+: > "$test_env_root/comment-urls"
 check "comments use the REST since endpoint" 'IC_1 one a|IC_2  b' "$(issue_rest_view 7 test/repo comments | jq -r '[.comments[] | "\(.id) \(.body) \(.author.login)"] | join("|")')"
-check "comment GET starts at issue creation for a complete thread" 'repos/test/repo/issues/7/comments?per_page=100&since=2026-11-01T00:00:00Z' "$(cat "$test_env_root/comment-url")"
-check "comment GET uses one conditional-capable request" no "$(grep -F -- --paginate "$test_env_root/comment-args" >/dev/null && echo yes || echo no)"
+check "comment GET starts at issue creation for a complete thread" 'repos/test/repo/issues/7/comments?per_page=100&since=2026-11-01T00:00:00Z' "$(sed -n '1p' "$test_env_root/comment-urls")"
+check "a short comment thread uses one conditional-capable request" 'comments 1' "$(grep '^comments ' "$FAKE_CALLS" | paste -sd,)"
+check "comment GET stays eligible for conditional requests" no "$(grep -F -- --paginate "$test_env_root/comment-args" >/dev/null && echo yes || echo no)"
+FAKE_COMMENTS="$(jq -cn '[range(1;101) as $i | {node_id:("IC_" + ($i | tostring)),body:("comment " + ($i | tostring)),created_at:"2026-11-01T00:00:00Z",html_url:("u" + ($i | tostring)),user:{login:"fixture"}}]')"
+FAKE_COMMENT_PAGE2='[{"node_id":"IC_101","body":"comment 101","created_at":"2026-11-01T00:00:00Z","html_url":"u101","user":{"login":"fixture"}}]'
+: > "$FAKE_CALLS"
+all_comments="$(issue_rest_view 7 test/repo comments)"
+check "a full first page fetches later comment pages" 101 "$(jq '.comments | length' <<< "$all_comments")"
+check "a 101-comment thread includes the later-page comment" IC_101 "$(jq -r '.comments[-1].id' <<< "$all_comments")"
+check "comment pagination stops after the short second page" 'comments 1,comments 2' "$(grep '^comments ' "$FAKE_CALLS" | paste -sd,)"
 FAKE_COMMENTS='[]'
+FAKE_COMMENT_PAGE2=''
 check "an issue without comments still has the key when asked" '[]' "$(issue_rest_view 7 test/repo comments | jq -c '.comments')"
 
 # Every unreadable answer: nonzero, nothing on stdout.
@@ -123,6 +143,12 @@ unreadable() { # description command...
 FAKE_FAIL=issue;    unreadable "failed issue read" issue_rest_view 7
 FAKE_FAIL=issue;    unreadable "failed state read" issue_rest_state 7
 FAKE_FAIL=comments; unreadable "failed comments read" issue_rest_view 7 test/repo comments
+FAKE_FAIL=''
+FAKE_COMMENTS="$(jq -cn '[range(1;101) as $i | {node_id:("IC_" + ($i | tostring)),body:("comment " + ($i | tostring)),created_at:"2026-11-01T00:00:00Z",html_url:("u" + ($i | tostring)),user:{login:"fixture"}}]')"
+FAKE_FAIL_PAGE=2
+unreadable "failed second comments page" issue_rest_view 7 test/repo comments
+FAKE_FAIL_PAGE=''
+FAKE_COMMENTS='[]'
 FAKE_FAIL=''
 check "a failed comments read is not needed without comments" OPEN "$(issue_rest_state 7)"
 FAKE_ISSUE='{"number":7,"title":"t","body":"","state":"open","pull_request":{"url":"u"},"labels":[]}'

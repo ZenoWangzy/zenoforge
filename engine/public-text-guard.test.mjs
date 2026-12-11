@@ -32,11 +32,11 @@ function makeRepo({ baseline = '' } = {}) {
   return repo;
 }
 
-function runGuard(repo, env = {}) {
+function runGuard(repo, env = {}, args = []) {
   const childEnv = { ...process.env, GITHUB_EVENT_PATH: '', ...env };
   if (!Object.hasOwn(env, 'ZF_PUBLIC_TEXT_DENYLIST')) childEnv.ZF_PUBLIC_TEXT_DENYLIST = '';
   if (env.ZF_PUBLIC_TEXT_DENYLIST === null) delete childEnv.ZF_PUBLIC_TEXT_DENYLIST;
-  return spawnSync(process.execPath, [guardPath, '--base', 'base', '--head', 'HEAD'], {
+  return spawnSync(process.execPath, [guardPath, ...args, '--base', 'base', '--head', 'HEAD'], {
     cwd: repo,
     encoding: 'utf8',
     env: childEnv,
@@ -175,6 +175,36 @@ test('an unconfigured denylist is reported while path checking remains active', 
   execFileSync('git', ['add', '-A'], { cwd: repo });
   execFileSync('git', ['commit', '-q', '-m', 'add path'], { cwd: repo });
   const pathResult = runGuard(repo);
+  assert.equal(pathResult.status, 1, `${pathResult.stdout}${pathResult.stderr}`);
+  assert.match(`${pathResult.stdout}${pathResult.stderr}`, /notes\.md:1/);
+  assert.match(pathResult.stdout, /private denylist skipped/);
+});
+
+test('required denylist mode rejects an unset or empty denylist', () => {
+  const repo = makeRepo();
+  const unsetResult = runGuard(repo, {
+    ZF_PUBLIC_TEXT_DENYLIST: null,
+    XDG_CONFIG_HOME: join(tempRoot, 'no-config'),
+  }, ['--require-denylist']);
+  assert.equal(unsetResult.status, 1, `${unsetResult.stdout}${unsetResult.stderr}`);
+  assert.match(`${unsetResult.stdout}${unsetResult.stderr}`, /required private denylist is missing or empty/);
+
+  const emptyResult = runGuard(repo, { ZF_PUBLIC_TEXT_DENYLIST: '' }, ['--require-denylist']);
+  assert.equal(emptyResult.status, 1, `${emptyResult.stdout}${emptyResult.stderr}`);
+  assert.match(`${emptyResult.stdout}${emptyResult.stderr}`, /required private denylist is missing or empty/);
+});
+
+test('an empty secret skips private terms while home-path checks stay active', () => {
+  const repo = makeRepo();
+  const cleanResult = runGuard(repo, { ZF_PUBLIC_TEXT_DENYLIST: '' });
+  assert.equal(cleanResult.status, 0, `${cleanResult.stdout}${cleanResult.stderr}`);
+  assert.match(cleanResult.stdout, /private denylist skipped/);
+
+  const homePath = ['/home', 'someone', 'project', ''].join('/');
+  writeFileSync(join(repo, 'notes.md'), `${homePath}\n`);
+  execFileSync('git', ['add', '-A'], { cwd: repo });
+  execFileSync('git', ['commit', '-q', '-m', 'add path'], { cwd: repo });
+  const pathResult = runGuard(repo, { ZF_PUBLIC_TEXT_DENYLIST: '' });
   assert.equal(pathResult.status, 1, `${pathResult.stdout}${pathResult.stderr}`);
   assert.match(`${pathResult.stdout}${pathResult.stderr}`, /notes\.md:1/);
   assert.match(pathResult.stdout, /private denylist skipped/);

@@ -93,8 +93,16 @@ for worker in "$alpha_state/hosts/host-one/scratch/luna/opt-alpha-one" "$beta_st
   printf '%s\n' 0 > "$worker/rc"
   printf '%s\n' luna > "$worker/backend"
 done
+tool_line='ERROR codex_core::tools::router: error=failed to parse function arguments: unknown field `text`, expected `title` or `options` at line 1 column 50'
+question_worker="$alpha_state/hosts/host-one/scratch/luna/worker-question-parse"
+mkdir -p "$question_worker"
+printf '%s\n%s\n' "$tool_line" "$tool_line" > "$question_worker/stderr.log"
 alpha_watch="$(factory_watch alpha host-one)"
 beta_watch="$(factory_watch beta host-one)"
 [[ "$alpha_watch" == *'EXIT factory=alpha opt-alpha-one rc=0 backend=luna'* && "$alpha_watch" != *opt-beta-one* ]]
 [[ "$beta_watch" == *'EXIT factory=beta opt-beta-one rc=0 backend=luna'* && "$beta_watch" != *opt-alpha-one* ]]
+[[ "$alpha_watch" == *"ALERT factory=alpha worker=worker-question-parse tool-line=$tool_line"* ]]
+[[ "$(grep -Fc 'ALERT factory=alpha worker=worker-question-parse tool-line=' <<< "$alpha_watch")" == 1 ]]
+alpha_watch_again="$(factory_watch alpha host-one)"
+[[ "$alpha_watch_again" != *'tool-line='* ]]
 printf '%s\n' 'multi-factory.test.sh: pass'

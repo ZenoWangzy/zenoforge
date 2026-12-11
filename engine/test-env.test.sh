@@ -9,6 +9,10 @@ case "$TMPDIR" in
 esac
 [[ "$HOME" == "$TMPDIR/home" ]]
 [[ "$AGENT_HOME" == "$TMPDIR/agent" ]]
+[[ ! -v GH_KEY_CACHE_DIR && ! -v GH_KEY_CACHE_REPO ]] || {
+  echo 'test environment leaked GH key cache configuration' >&2
+  exit 1
+}
 [[ "$ZF_AGENT_TEST_MODE" == 1 ]]
 [[ "$ZF_AGENT_TEST_ROOT" == "$test_env_root" ]]
 [[ "$(uname -s)" != Linux || "$(ulimit -Su)" =~ ^[0-9]+$ ]]
@@ -81,7 +85,15 @@ if ! HAND_PRIORITY_STATE=/live/hand-priority.json bash -c '
   exit 1
 fi
 
-# The host pause file must not reach tests (11-19: VectA pin preflight red while ~/.vecta-agent/PAUSE existed).
+if ! GH_KEY_CACHE_DIR=/live/gh-cache GH_KEY_CACHE_REPO=live/repo bash -c '
+  source "$1"
+  [[ ! -v GH_KEY_CACHE_DIR && ! -v GH_KEY_CACHE_REPO ]]
+' _ "$(dirname -- "${BASH_SOURCE[0]}")/test-env.sh"; then
+  echo 'test environment leaked GH key cache configuration' >&2
+  exit 1
+fi
+
+# The test harness must clear inherited pause configuration.
 if ! AUTOPILOT_PAUSE_FILE=/live/PAUSE bash -c '
   source "$1"
   [[ ! -v AUTOPILOT_PAUSE_FILE ]]

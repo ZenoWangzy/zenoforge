@@ -35,6 +35,13 @@ def probe_luna_exec(host, scope, remote_call, connect_timeout_seconds):
     return None
 
 
+def probe_zc_login(host, remote_call, connect_timeout_seconds, factory_identity):
+    scratch = Path(os.environ.get("WORKER_SCRATCH_ROOT", str(Path.home() / ".zenoforge/scratch")))
+    return worker_remote_login.probe(
+        host, factory_identity(), scratch,
+        lambda target: worker_remote_login.run_probe(target, remote_call, connect_timeout_seconds))
+
+
 def probe_backend(host, backend, scope, remote_call, connect_timeout_seconds, factory_identity):
     name, check = BACKEND_CHECKS[validate_backend(backend)]
     try:
@@ -44,10 +51,7 @@ def probe_backend(host, backend, scope, remote_call, connect_timeout_seconds, fa
     if result.returncode == 0:
         if backend == "luna":
             return probe_luna_exec(host, scope, remote_call, connect_timeout_seconds)
-        scratch = Path(os.environ.get("WORKER_SCRATCH_ROOT", str(Path.home() / ".zenoforge/scratch")))
-        return worker_remote_login.probe(
-            host, factory_identity(), scratch,
-            lambda target: worker_remote_login.run_probe(target, remote_call, connect_timeout_seconds))
+        return probe_zc_login(host, remote_call, connect_timeout_seconds, factory_identity)
     if result.returncode == 127:
         return f"{backend} backend unusable: {name} not found on the remote host"
     return f"{backend} backend unusable: {check} returned rc={result.returncode}"

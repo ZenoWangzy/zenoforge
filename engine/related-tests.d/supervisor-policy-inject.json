@@ -1,0 +1,3 @@
+{
+  "engine/supervisor/hooks/policy-inject.mjs": ["engine/supervisor.test.sh"]
+}

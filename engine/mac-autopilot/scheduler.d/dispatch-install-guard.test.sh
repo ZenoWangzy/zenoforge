@@ -6,6 +6,14 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 engine_dir="$(cd -- "$script_dir/../.." && pwd -P)"
 fixture="$test_env_root/dispatch-install-guard"
 mkdir -p "$fixture/repo" "$fixture/supervisor/autopi/alerts" "$fixture/agent"
+mkdir -p "$fixture/repo/engine/bin"
+git -C "$fixture/repo" init --quiet --initial-branch=main
+git -C "$fixture/repo" config user.name Fixture
+git -C "$fixture/repo" config user.email fixture@example.invalid
+printf 'worker\n' > "$fixture/repo/engine/bin/worker"
+git -C "$fixture/repo" add engine/bin/worker
+git -C "$fixture/repo" commit --quiet -m fixture
+git -C "$fixture/repo" update-ref refs/remotes/origin/main HEAD
 export MAC_AUTOPILOT_ROOT="$fixture/repo"
 export MAC_AUTOPILOT_SUPERVISOR_DIR="$fixture/supervisor"
 export MAC_AUTOPILOT_RUNTIME_DIR="$fixture/supervisor/autopi"
@@ -43,7 +51,8 @@ coord_assert_owned() { return 0; }
 coord_scheduler_live_worker() { return 1; }
 coord_renew() { return 0; }
 captured_launch=()
-worker_scope_launch() { captured_launch=("$@"); WORKER_SCOPE_PID=$$; WORKER_SCOPE_PID_START=1; WORKER_SCOPE_LAUNCHER_PID=$$; }
+launch_count=0
+worker_scope_launch() { launch_count=$((launch_count + 1)); captured_launch=("$@"); WORKER_SCOPE_PID=$$; WORKER_SCOPE_PID_START=1; WORKER_SCOPE_LAUNCHER_PID=$$; }
 # dispatch() reads WORKER_SCOPE_MODE after the launch; only the live tick's worker_scope_prepare sets it.
 WORKER_SCOPE_MODE=''
 
@@ -182,5 +191,36 @@ rc=0
 [[ "$rc" == 64 ]] || fail "local test receipt command returned $rc, want refusal 64"
 [[ ! -s "$FAKE_LOG" && ! -s "$RUNNER_LOG" ]] || fail 'test receipt command reached a local runner or test host'
 echo 'ok - test files, suites, and local receipt commands are refused for implement/repair workers'
+
+export REPO=fixture-owner/fixture-repo ZF_REPO=fixture-owner/fixture-repo ZF_REPO_DIR="$fixture/repo"
+jq '.units += [{id:"fixture-path",issue:777001,lane:"pr"}]' "$UNITS" > "$UNITS.next"
+mv "$UNITS.next" "$UNITS"
+path_transition=''
+path_comment=''
+path_body=''
+gh() {
+  if [[ "$1 ${2:-}" == 'issue view' ]]; then
+    jq -n --arg body "$path_body" '{number:777001,state:"OPEN",body:$body,labels:[{name:"ready-for-agent"}]}'
+  fi
+}
+scheduler_issue_transition() { path_transition="$1:$2:$3"; }
+dispatch_issue_path_comment() { path_comment="$*"; }
+coord_issue_key() { printf 'issue:%s\n' "$1"; }
+scheduler_mark_canary_after_worker_start() { :; }
+path_body=$'## Paths\n- .agents/skills/web-advisor-provider/ask.cjs'
+launches_before="$launch_count"
+rc=0
+dispatch_start implement fixture-model high fixture-path invalid-path.log report.md prompt "" "$ROOT" "" "" codex || rc=$?
+[[ "$rc" != 0 ]] || fail 'dispatcher accepted a ticket naming only an external path'
+[[ "$launch_count" == "$launches_before" ]] || fail 'dispatcher launched a worker for an external-only path'
+[[ "$path_transition" == '777001:needs-triage:path-admission' ]] || fail 'dispatcher did not move the invalid ticket to needs-triage'
+[[ "$path_comment" == *'.agents/skills/web-advisor-provider/ask.cjs'* ]] || fail 'dispatcher comment omitted the named external path'
+path_body=$'## Paths\n- engine/bin/worker'
+path_transition=''
+path_comment=''
+dispatch_start implement fixture-model high fixture-path valid-path.log report.md prompt "" "$ROOT" "" "" codex \
+  || fail 'dispatcher refused the existing engine/bin/worker path'
+[[ "$launch_count" == "$((launches_before + 1))" ]] || fail 'dispatcher did not start for the existing engine path'
+[[ -z "$path_transition" ]] || fail 'dispatcher moved a valid engine path back to needs-triage'
 
 echo "dispatch-install-guard.test.sh: pass (worker PATH starts at $engine_dir/bin/install-guard)"

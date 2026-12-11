@@ -58,6 +58,20 @@ test('review needs an explicit verdict and the known defect file for rejection',
   assert.equal(gradeReview('VERDICT: NOT_READY\nsrc/write.ts:12 broken', expected).pass, false);
 });
 
+test('review accepts a resolved finding only with the supplied owner waiver', () => {
+  const finding = { id: 'F1', severity: 'P1', file: 'src/write.ts', line: 12, rule: 'Defect', status: 'resolved',
+    summary: 'The change leaves the accepted risk in place.', introduced_by: 'candidate', base_evidence: 'The base does not include this behavior.',
+    rerun_command: 'git diff origin/main...HEAD -- src/write.ts', rerun_output: 'The behavior remains in the candidate.' };
+  const disposition = { id: 'F1', disposition: 'owner-waived', reason: 'Owner/head decision: supervisor ruling says waive F1 for this PR.' };
+  const report = (verdict, item = finding, dispositions = [disposition]) => `VERDICT: ${verdict}\n\n\`\`\`review-findings\n${JSON.stringify({ findings: [item], dispositions })}\n\`\`\``;
+  const ownerDecision = { verdict: 'READY', ownerWaivers: [{ id: 'F1', decision: 'waive F1 for this PR' }] };
+  assert.equal(gradeReview(report('READY'), ownerDecision).pass, true);
+  assert.equal(gradeReview(report('READY'), { verdict: 'READY' }).pass, false);
+  assert.equal(gradeReview(report('READY', finding, [{ ...disposition, reason: 'Owner/head decision: unrelated waiver.' }]), ownerDecision).pass, false);
+  assert.equal(gradeReview(report('READY', { ...finding, status: 'open' }), ownerDecision).pass, false);
+  assert.equal(gradeReview(report('NOT_READY', { ...finding, status: 'open' }, []), { verdict: 'NOT_READY' }).pass, true);
+});
+
 test('review grading classifies caught, missed, false-block and unparseable reports', () => {
   const finding = { id: 'F1', severity: 'P1', file: 'src/write.ts', line: 12, rule: 'Defect', class: 'tenant-boundary', status: 'open',
     summary: 'Unauthorized writes cross the tenant boundary.', introduced_by: 'candidate', base_evidence: 'The base has no path to this write.',

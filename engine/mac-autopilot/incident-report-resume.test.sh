@@ -383,8 +383,6 @@ harvest_workers || :
 [[ "$RESUME_DISPATCHES" == $((before_resumes + 1)) && "$(jqf -r '.units[0].implementation_report' "$UNITS")" == "$missing_report_name" ]] \
   || fail "a repair that fixed nothing was not still gated on the unit report (resumes=$RESUME_DISPATCHES report=$(jqf -r '.units[0].implementation_report' "$UNITS"))"
 
-# 11-22 (issue-7606): a stale unit report with no sections and a fix note that adds all but prior-art: the gate judges the
-# delivery (missing prior-art), not the stale report alone (missing decision-log, 5 rounds in a row).
 stale_report_name=impl-71001-stale.md
 printf 'The background wait finished. It was only a timer.\n' > "$sup/$stale_report_name"
 partial_fix_name=impl-71001-fix-partial.md
@@ -496,7 +494,6 @@ if build_codex_command repair claude-haiku-5-5 high issue-71001 'report-only pro
   fail 'read-only Claude continuation accepted a different session id'
 fi
 
-# Row 972: a unit the stale-report gate escalated goes back through the gate once on the fix note its escalation names.
 write_unit "$stale_report_name"
 jqf --arg w "$partial_fix_name" '.units[0].stage="parked" | .units[0].parked_reason="supervisor-arbitration-cap" | .units[0].report_gate_fail={reason:"missing ## decision-log",n:5}
   | .units[0].history=[{stage:"supervisor-escalated",result:("implementation report gate failed 5 times in a row with the same reason: missing ## decision-log (report impl-71001-stale.md; worker report " + $w + ")")}]' \
@@ -510,7 +507,6 @@ report_gate_stale_recover
 [[ "$(jqf -r '.units[0].stage' "$UNITS")" == parked ]] || fail 'the stale-report recovery ran twice on one unit'
 [[ "$(jqf -r '.units[0].repair_hint // ""' "$UNITS")" == *'missing ## prior-art'*'Escalation reference: <URL>'* ]] \
   || fail "the recovery did not leave the gate reason for the repair ($(jqf -r '.units[0].repair_hint' "$UNITS"))"
-# Row 977: the repair breaker parked it while the gate still failed: one more pass, then none.
 jqf '.units[0].parked_reason="repair-breaker" | .units[0].report_gate_fail={reason:"missing ## prior-art",n:1} | .units[0].repair_hint=null' "$UNITS" | write_state "$UNITS"
 report_gate_stale_recover
 jqf -e '.units[0] | .stage == "repair-pending" and ([.history[] | select(.stage == "report-gate-recovered")] | length) == 2

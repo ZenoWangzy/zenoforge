@@ -1,3 +1,5 @@
+source "${BASH_SOURCE[0]%/*}/../../lib.d/bot-comment-markers.sh"
+
 final_message_of() { awk '/^tokens used$/{getline; buf=""; f=1; next} f{buf=buf $0 "\n"} END{printf "%s", buf}' "$1" 2>/dev/null; }
 tokens_of() { awk '/tokens used/{getline; if (match($0, /[0-9][0-9,]*/)) { n=substr($0, RSTART, RLENGTH); gsub(/,/, "", n); print n }; exit}' "$1" 2>/dev/null; }
 
@@ -238,8 +240,9 @@ findings_block_of() { # report → stdout: {findings:[...],dispositions:[...]}
     def nested_flags_array: (has("decision_log_flags")|not) or (.decision_log_flags|type)=="array";
     def unique_flags: reduce .[] as $flag ([]; if index($flag)==null then . + [$flag] else . end);
     def disposition: type=="object" and (.id|type)=="string" and (.id|length)>0
-      and (.disposition|IN("fixed","disproved","intentional","out-of-scope"))
+      and (.disposition|IN("fixed","disproved","intentional","out-of-scope","owner-waived"))
       and (.reason|type)=="string" and (.reason|test("\\S")) and (.reason|test("^[^\\r\\n]+$"))
+      and (if .disposition=="owner-waived" then (.reason|test("^Owner/head decision: \\S")) else true end)
       and keys==["disposition","id","reason"];
     if type=="array" and all(.[]; finding(true) and nested_flags_array) then
       . as $legacy
@@ -254,6 +257,11 @@ findings_block_of() { # report → stdout: {findings:[...],dispositions:[...]}
       | ([($block.decision_log_flags // [])[], ($block.findings[] | .decision_log_flags[]?)] | unique_flags) as $flags
       | ($block | .findings |= map(del(.decision_log_flags)) | .decision_log_flags=$flags) as $normalized
       | if all($normalized.findings[]; finding(false)) and all($normalized.dispositions[]; disposition)
+          and all($normalized.dispositions[]; . as $disposition
+            | if .disposition=="owner-waived" then
+                ([$normalized.findings[] | select(.id==$disposition.id)] | length)==1
+                and any($normalized.findings[]; .id==$disposition.id and .status=="resolved")
+              else true end)
           and all($normalized.decision_log_flags[]; decision_log_flag) then
           {findings:($normalized.findings|map(select(evidence_gap==[])|normalized_finding)),dispositions:$normalized.dispositions,decision_log_flags:$normalized.decision_log_flags,legacy:false,
            dropped:([$normalized.findings[]|select(evidence_gap!=[])]|length),
@@ -433,17 +441,6 @@ review_class_recurrence_record() { # report-path unit: never blocks the harvest
   return 0
 }
 
-review_dispositions_update() { # repair-report → attach author dispositions to the latest finding record
-  local block record
-  if block="$(findings_block_of "$1")" && [[ "$(jqf -r '.legacy // false' <<<"$block")" == false ]]; then
-      record="$(jq -c --argjson expected "$(jqf -c '[.review_findings[-1] | (.all_findings // .findings // [])[]?.id] | sort' <<<"$2")" '
-      .dispositions as $d | {disposition_block:(if ([$d[].id] | sort)==$expected then "ok" else "incomplete" end),dispositions:$d}' <<<"$block")"
-  else
-    record='{"disposition_block":"missing","dispositions":[]}'
-  fi
-  printf ' | .review_findings = ((.review_findings // []) as $r | if ($r|length)==0 then $r else $r[0:-1] + [($r[-1] + %s)] end)' "$record"
-}
-
 review_dispositions_context() { # unit-json → persisted author dispositions for targeted re-review
   jqf -r '(.review_findings // [] | last) as $latest
     | if $latest == null then empty
@@ -476,9 +473,12 @@ human_feedback_items() { # pr since-iso → JSON 数组（时间升序）；gh �
   else
     reviews="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/reviews" 2>/dev/null)" || { say "human feedback pr=$pr: could not list reviews"; return 1; }
   fi
-  comments="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/comments" 2>/dev/null)" || { say "human feedback pr=$pr: could not list review comments"; return 1; }
-  jq -n --arg since "$since" --argjson r "$(jq -s 'add // []' <<<"$reviews")" --argjson c "$(jq -s 'add // []' <<<"$comments")" '
-    def human: .user.type != "Bot" and ((.user.login // "") | endswith("[bot]") | not) and ((.body // "") | contains("<!-- vecta-agent-comment -->") | not);
+  set -- api --paginate "repos/{owner}/{repo}/pulls/$pr/comments"
+  [[ -z "$since" ]] || set -- "$@" -f "since=$since"
+  comments="$(gh "$@" 2>/dev/null)" || { say "human feedback pr=$pr: could not list review comments"; return 1; }
+  jq -n --arg since "$since" --arg bot_marker_legacy "$BOT_COMMENT_MARKER_LEGACY" --arg bot_marker_neutral "$BOT_COMMENT_MARKER_NEUTRAL" --argjson r "$(jq -s 'add // []' <<<"$reviews")" --argjson c "$(jq -s 'add // []' <<<"$comments")" '
+    def is_bot_comment($body): ($body | contains($bot_marker_legacy)) or ($body | contains($bot_marker_neutral));
+    def human: .user.type != "Bot" and ((.user.login // "") | endswith("[bot]") | not) and (is_bot_comment(.body // "") | not);
     def text: (.body // "") | gsub("\\s+"; " ") | .[0:500];
     ([$r[] | select(human and (.submitted_at // "") >= $since and (((.body // "") | test("\\S")) or .state == "CHANGES_REQUESTED"))
         | {at:.submitted_at, kind:("review " + .state), who:(.user.login // "?"), text:text, url:(.html_url // "")}]

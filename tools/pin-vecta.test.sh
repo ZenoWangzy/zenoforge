@@ -12,7 +12,8 @@ cleanup_pin_vecta_test() {
   test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
 }
 trap cleanup_pin_vecta_test EXIT
-mkdir -p "$tmp/bin" "$tmp/tmp"
+mkdir -p "$tmp/bin" "$tmp/tmp" "$tmp/non-repo"
+unset GH_REPO
 export TMPDIR="$tmp/tmp" PATH="$tmp/bin:$PATH"
 
 fail() { echo "pin-vecta.test.sh: $*" >&2; exit 1; }
@@ -47,12 +48,39 @@ chmod +x "$tmp/bin/systemd-run"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$*" >> "${PIN_GH_CALLS:?}"
-[[ ${1:-} == api && " $* " != *' -X '* ]] || { echo "unexpected gh write: $1 $2" >&2; exit 90; }
+printf 'repo=%s %s\n' "${GH_REPO:-<unset>}" "$*" >> "${PIN_GH_CALLS:?}"
+[[ ${1:-} == api && ${2:-} == --method && ${3:-} == GET && ${4:-} == --paginate \
+  && ${5:-} == --slurp && $# -eq 6 ]] \
+  || { echo "unexpected gh command: $*" >&2; exit 90; }
+if [[ -z ${GH_REPO:-} ]] && ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+  echo 'unable to expand placeholder in path: failed to run git: fatal: not a git repository' >&2
+  exit 1
+fi
+if [[ ${PIN_GH_FAIL:-0} == 1 ]]; then echo 'fixture GitHub API unavailable' >&2; exit 1; fi
 printf '%s\n' '[{"workflow_runs":[]}]'
 GH
 chmod +x "$tmp/bin/gh"
 export GH="$tmp/bin/gh"
+: > "$tmp/gh.stub.calls"
+assert_gh_stub_refuses_method_override() {
+  local override=$1
+  shift
+  if PIN_GH_CALLS="$tmp/gh.stub.calls" "$tmp/bin/gh" api --method GET --paginate --slurp \
+    'repos/{owner}/{repo}/actions/runs?head_sha=sha&branch=main&per_page=100' "$@" \
+    >"$tmp/gh.stub.out" 2>&1; then
+    fail "gh stub accepted method override '$override' appended to a GET call"
+  fi
+  grep -Fq 'unexpected gh command:' "$tmp/gh.stub.out" \
+    || fail "gh stub did not identify method override '$override' as an unexpected command"
+  grep -Fq -- "$override" "$tmp/gh.stub.calls" \
+    || fail "gh stub case did not make method override '$override' call"
+  ok "GitHub stub refuses method override '$override' after GET"
+}
+assert_gh_stub_refuses_method_override '-X POST' -X POST
+assert_gh_stub_refuses_method_override '-XPOST' -XPOST
+assert_gh_stub_refuses_method_override '-X=POST' -X=POST
+assert_gh_stub_refuses_method_override '--method POST' --method POST
+assert_gh_stub_refuses_method_override '--method=POST' --method=POST
 
 engine_repo="$tmp/engine"
 git init -q --initial-branch=main "$engine_repo"
@@ -100,6 +128,7 @@ case "${1:-}" in
     out_root=$5
     version="$out_root/${engine_sha:0:12}-fixture"
     mkdir -p "$version/engine/hotfix"
+    mkdir -p "$out_root/zf-pin-hash.fixture"
     git -C "${ZF_LOCAL_CLONE:?}" show "$engine_sha:engine/hotfix.json" > "$version/engine/hotfix.json"
     git -C "${ZF_LOCAL_CLONE:?}" show "$engine_sha:engine/hotfix/one.sh" > "$version/engine/hotfix/one.sh"
     : > "$version/PACK-FILES"
@@ -188,9 +217,11 @@ run_pin() {
   local preflight_changed=${PIN_PREFLIGHT_CHANGED:-0} preflight_fail=${PIN_PREFLIGHT_FAIL:-0}
   local gate_status=${PIN_VECTA_GATE_STATUS:-0} capture_pack=${PIN_CAPTURE_PACK:-}
   local state_home=$(state_home_for "$name")
-  mkdir -p "$state_home/engine-pin-configs/$old_engine"
-  cp -a -- "$target/.zenoforge/." "$state_home/engine-pin-configs/$old_engine/"
-  printf '%s\n' "$old_engine" > "$state_home/engine-pin"
+  if [[ ${PIN_SKIP_STATE_SEED:-0} != 1 ]]; then
+    mkdir -p "$state_home/engine-pin-configs/$old_engine"
+    cp -a -- "$target/.zenoforge/." "$state_home/engine-pin-configs/$old_engine/"
+    printf '%s\n' "$old_engine" > "$state_home/engine-pin"
+  fi
   shift 4
   PIN_CALLS="$calls" PIN_SCOPE_CALLS="$scopes" PIN_GH_CALLS="$tmp/gh.calls" \
     AGENT_HOME="$agent" ZF_STATE_HOME="$state_home" ZF_ENGINE_CHANNEL_REMOTE="$channel_store" \
@@ -225,6 +256,54 @@ grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine" "$tmp/gate-fail.o
 assert_target_unchanged "$gate_fail_target" "$tmp/gate-fail-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'pin preparation does not run a target gate'
 
+dry_target=$(setup_target synthetic-dry)
+dry_agent=$(setup_agent synthetic-dry)
+dry_calls="$tmp/synthetic-dry.calls"
+dry_scopes="$tmp/synthetic-dry.scopes"
+: > "$dry_calls"
+: > "$dry_scopes"
+: > "$tmp/gh.calls"
+if ! (cd "$tmp/non-repo" && run_pin "$dry_calls" "$dry_scopes" "$dry_agent" "$dry_target" > "$tmp/synthetic-dry.out" 2>&1); then
+  cat "$tmp/synthetic-dry.out" >&2
+  fail 'dry-run pin preparation failed outside a checkout'
+fi
+[[ ! -s "$tmp/gh.calls" ]] || fail 'dry-run queried main CI for its synthetic merge SHA'
+grep -Fq "pin-vecta: main CI status unknown: skipped for dry-run SHA $new_engine" "$tmp/synthetic-dry.out" \
+  || fail 'dry run did not report that main CI is unknown for its synthetic SHA'
+ok 'dry-run pin preparation skips main CI for a synthetic SHA'
+
+context_target=$(setup_target api-context)
+context_agent=$(setup_agent api-context)
+context_calls="$tmp/api-context.calls"
+context_scopes="$tmp/api-context.scopes"
+: > "$context_calls"
+: > "$context_scopes"
+: > "$tmp/gh.calls"
+if ! (cd "$tmp/non-repo" && run_pin "$context_calls" "$context_scopes" "$context_agent" "$context_target" --engine-pin > "$tmp/api-context.out" 2>&1); then
+  cat "$tmp/api-context.out" >&2
+  fail 'main CI lookup refused outside a checkout'
+fi
+grep -Fq 'repo=ZenoWangzy/zenoforge api --method GET --paginate --slurp repos/{owner}/{repo}/actions/runs?' "$tmp/gh.calls" \
+  || fail 'main CI lookup did not pass the Zenoforge repository explicitly'
+grep -Fq "pin-vecta: main CI status unknown: no main CI runs for $new_engine" "$tmp/api-context.out" \
+  || fail 'empty main CI results were not reported as unknown'
+ok 'main CI lookup uses an explicit repository outside a checkout'
+
+unavailable_target=$(setup_target api-unavailable)
+unavailable_agent=$(setup_agent api-unavailable)
+unavailable_calls="$tmp/api-unavailable.calls"
+unavailable_scopes="$tmp/api-unavailable.scopes"
+: > "$unavailable_calls"
+: > "$unavailable_scopes"
+: > "$tmp/gh.calls"
+if ! (cd "$tmp/non-repo" && PIN_GH_FAIL=1 run_pin "$unavailable_calls" "$unavailable_scopes" "$unavailable_agent" "$unavailable_target" --engine-pin > "$tmp/api-unavailable.out" 2>&1); then
+  cat "$tmp/api-unavailable.out" >&2
+  fail 'an unavailable main CI lookup blocked pin preparation'
+fi
+grep -Fq "pin-vecta: main CI status unknown: could not read runs for $new_engine" "$tmp/api-unavailable.out" \
+  || fail 'an unavailable main CI lookup did not report unknown'
+ok 'an unreadable main CI result does not refuse pin preparation'
+
 direct_target=$(setup_target direct)
 direct_agent=$(setup_agent direct)
 direct_calls="$tmp/direct.calls"
@@ -242,6 +321,10 @@ direct_out=$(sed -n 's/^pin-vecta: out=//p' "$tmp/direct.out" | tail -1)
 [[ -n "$direct_worktree" && ! -e "$direct_worktree" ]] || fail 'temporary target clone remained after pin preparation'
 [[ -n "$direct_out" && ! -e "$direct_out" ]] || fail 'temporary build output remained after pin preparation'
 grep -Fq 'pin-vecta: result=prepared landed=no' "$tmp/direct.out" || fail 'pin did not stop after preparation'
+grep -Fq "pin-vecta: selected sha=$new_engine active sha=$old_engine desired sha=$old_engine" "$tmp/direct.out" \
+  || fail 'pin did not report the selected and active full SHAs'
+[[ "$(sed -n 's/^zenoforge_sha=//p' "$direct_agent/engine-versions/$old_engine/BUILD-INFO")" == "$old_engine" ]] \
+  || fail 'successful preparation changed the active pin'
 grep -Eq "^pin-vecta: prepared pin sha=${new_engine} head=[0-9a-f]{40}$" "$tmp/direct.out" \
   || fail 'pin omitted the legacy prepared-pin receipt'
 grep -Eq "^pin-vecta: prepared pin sha=${new_engine} selector=${new_engine} head=[0-9a-f]{40}$" "$tmp/direct.out" \
@@ -257,6 +340,69 @@ preflight_line=$(grep -n '^candidate:--preflight ' "$direct_calls" | head -1 | c
 assert_target_unchanged "$direct_target" "$tmp/direct-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ! grep -Eq '(^| )(pr|issue) (create|merge)|-X (POST|PATCH|DELETE)' "$tmp/gh.calls" || fail 'pin invoked a GitHub write'
 ok 'pin preparation builds and checks a scratch target without changing VectA'
+
+prefix_target=$(setup_target prefix)
+prefix_agent=$(setup_agent prefix)
+prefix_state=$(state_home_for prefix)
+set +e
+PIN_ENGINE_SHA=${new_engine:0:12} run_pin "$tmp/prefix.calls" "$tmp/prefix.scopes" "$prefix_agent" "$prefix_target" \
+  > "$tmp/prefix.out" 2>&1
+prefix_status=$?
+set -e
+((prefix_status == 2)) || fail 'abbreviated engine SHA was accepted'
+grep -Fq 'engine SHA must be a full commit SHA' "$tmp/prefix.out" || fail 'short SHA refusal omitted its reason'
+[[ "$(cat "$prefix_state/engine-pin")" == "$old_engine" ]] || fail 'short SHA refusal changed desired pin state'
+[[ "$(cat "$prefix_agent/engine-versions/$old_engine/BUILD-INFO")" == "zenoforge_sha=$old_engine" ]] \
+  || fail 'short SHA refusal changed active pin state'
+ok 'pin preparation refuses abbreviated SHAs without changing pin state'
+
+missing_sha_target=$(setup_target missing-sha)
+missing_sha_agent=$(setup_agent missing-sha)
+missing_sha_state=$(state_home_for missing-sha)
+set +e
+PIN_ENGINE_SHA=$old_blob run_pin "$tmp/missing-sha.calls" "$tmp/missing-sha.scopes" "$missing_sha_agent" "$missing_sha_target" \
+  > "$tmp/missing-sha.out" 2>&1
+missing_sha_status=$?
+set -e
+((missing_sha_status == 2)) || fail 'a full-length non-commit SHA was accepted'
+grep -Fq "pin-vecta: refusing pin selected sha=$old_blob active sha=$old_engine reason=engine commit is unavailable in the checkout" \
+  "$tmp/missing-sha.out" || fail 'unavailable commit refusal omitted its selected SHA or reason'
+[[ "$(cat "$missing_sha_state/engine-pin")" == "$old_engine" ]] || fail 'unavailable commit refusal changed desired pin state'
+[[ "$(cat "$missing_sha_agent/engine-versions/$old_engine/BUILD-INFO")" == "zenoforge_sha=$old_engine" ]] \
+  || fail 'unavailable commit refusal changed active pin state'
+ok 'pin preparation refuses an unavailable full commit SHA without changing pin state'
+
+unmounted_target=$(setup_target unmounted)
+unmounted_agent=$(setup_agent unmounted)
+unmounted_state=$(state_home_for unmounted)
+mkdir -p "$unmounted_state/engine-pin-configs/$old_engine"
+cp -a -- "$unmounted_target/.zenoforge/." "$unmounted_state/engine-pin-configs/$old_engine/"
+printf '%s\n' "$old_engine" > "$unmounted_state/engine-pin"
+mkdir -p "$unmounted_agent/engine-versions/$old_engine/engine/scripts/release"
+printf 'MIGRATION_GATE_LOADED=active\n' \
+  > "$unmounted_agent/engine-versions/$old_engine/engine/scripts/release/lib-migration-gate.sh"
+printf '{"migration":{"gate":"scripts/release/lib-migration-gate.sh"}}\n' \
+  > "$unmounted_state/engine-pin-configs/$old_engine/release.json"
+unmounted_head=$(git -C "$unmounted_target" rev-parse HEAD)
+unmounted_refs=$(git -C "$unmounted_target" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
+unmounted_remote=$(git --git-dir="$tmp/unmounted-origin.git" for-each-ref --format='%(refname) %(objectname)' | LC_ALL=C sort)
+unmounted_manifest=$(target_manifest "$unmounted_target")
+mv "$unmounted_target" "$tmp/unmounted-target-hidden"
+if ! PIN_SKIP_STATE_SEED=1 PIN_CONFIG_ARGUMENT="$tmp/no-target-checkout" \
+  run_pin "$tmp/unmounted.calls" "$tmp/unmounted.scopes" "$unmounted_agent" "$tmp/no-target-checkout" --engine-pin \
+  > "$tmp/unmounted.out" 2>&1; then
+  cat "$tmp/unmounted.out" >&2
+  fail 'pin preparation required a mounted target checkout'
+fi
+grep -Fq "pin-vecta: selected sha=$new_engine active sha=$old_engine desired sha=$old_engine" "$tmp/unmounted.out" \
+  || fail 'targetless pin preparation omitted its selected or active SHA'
+grep -Fq 'MIGRATION_GATE_LOADED=active' "$unmounted_state/engine-pin-configs/$new_engine/scripts/release/lib-migration-gate.sh" \
+  || fail 'pin preparation did not use the host active engine gate'
+[[ ! -e "$tmp/no-target-checkout" ]] || fail 'pin preparation created a target checkout'
+mv "$tmp/unmounted-target-hidden" "$unmounted_target"
+assert_target_unchanged "$unmounted_target" "$tmp/unmounted-origin.git" \
+  "$unmounted_head" "$unmounted_refs" "$unmounted_remote" "$unmounted_manifest"
+ok 'pin preparation uses host state and the engine checkout with no target mounted'
 
 state_target=$(setup_target state)
 printf '{"migration":{"gate":"scripts/release/lib-migration-gate.sh"}}\n' \
@@ -435,32 +581,15 @@ assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
   "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'configured product migration gate is staged from the target checkout'
 
-dry_gate_home=$(state_home_for dry-gate)
-mkdir -p "$dry_gate_home/engine-pin-configs/$old_engine"
-cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$dry_gate_home/engine-pin-configs/$old_engine/"
-printf '%s\n' "$old_engine" > "$dry_gate_home/engine-pin"
-cp "$tmp/bin/engine-sync" "$product_gate_agent/engine-live/engine-sync.sh"
-[[ ! -e "$product_gate_agent/engine-live/scripts/release/lib-migration-gate.sh" ]] \
-  || fail 'dry-run gate fixture unexpectedly exists in the live engine'
-if ! PIN_CALLS="$product_gate_calls" PIN_SCOPE_CALLS="$product_gate_scopes" PIN_GH_CALLS="$tmp/gh.calls" \
-  AGENT_HOME="$product_gate_agent" ZF_PIN_DRY_SOURCE_STATE="$dry_gate_home" \
-  bash "$script_dir/zf-pin-dry.sh" "$engine_repo" "$new_engine" 2346 "$product_gate_target" "$product_gate_agent/engine-live" \
-  > "$tmp/product-gate-dry.out" 2>&1; then
-  cat "$tmp/product-gate-dry.out" >&2
-  fail 'pin dry run did not stage the migration gate from the target checkout'
-fi
-grep -Fq '.zenoforge/scripts/release/lib-migration-gate.sh' "$tmp/product-gate-dry.out" \
-  || fail 'pin dry run snapshot omitted the target migration gate'
-[[ "$(cat "$dry_gate_home/engine-pin")" == "$old_engine" ]] || fail 'pin dry run changed the source host pin'
-[[ ! -e "$dry_gate_home/engine-pin-configs/$new_engine" ]] || fail 'pin dry run published a source host snapshot'
-assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
-  "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
-ok 'pin dry run stages the target-only migration gate with the host-state pin call shape'
 
+rm -rf -- "$product_gate_home/engine-pin-configs/$new_engine"
+printf '%s\n' "$old_engine" > "$product_gate_home/engine-pin"
 old_live_dry_agent="$tmp/old-live-dry-agent"
 old_live_dry_state="$old_live_dry_agent/state"
 old_live_dry_engine="$tmp/old-live-dry-engine"
 old_live_engine=$(cd -- "$product_gate_agent/engine-live" && pwd -P)
+cp "$tmp/bin/engine-sync" "$old_live_engine/engine-sync.sh"
+chmod +x "$old_live_engine/engine-sync.sh"
 mkdir -p "$old_live_dry_state/engine-pin-configs/$old_engine"
 cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$old_live_dry_state/engine-pin-configs/$old_engine/"
 printf '%s\n' "$old_engine" > "$old_live_dry_state/engine-pin"
@@ -482,8 +611,8 @@ old_live_gate="$old_live_dry_state/engine-pin-configs/$new_engine/scripts/releas
 cmp -s "$product_gate_target/scripts/release/lib-migration-gate.sh" "$old_live_gate" \
   || fail 'old live dry-run context staged the wrong migration gate'
 [[ "$(cat "$old_live_dry_state/engine-pin")" == "$new_engine" ]] || fail 'scratch pin state was not updated by pin preparation'
-[[ "$(cat "$dry_gate_home/engine-pin")" == "$old_engine" ]] || fail 'old live dry run changed the source host pin'
-[[ ! -e "$dry_gate_home/engine-pin-configs/$new_engine" ]] || fail 'old live dry run published a source host snapshot'
+[[ "$(cat "$product_gate_home/engine-pin")" == "$old_engine" ]] || fail 'old live dry run changed the source host pin'
+[[ ! -e "$product_gate_home/engine-pin-configs/$new_engine" ]] || fail 'old live dry run published a source host snapshot'
 assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
   "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'pin preparation stages the target-only gate with the old live dry-run call shape'
@@ -525,6 +654,8 @@ set -e
 grep -Fq 'pin-vecta: refusing pin' "$tmp/preflight-fail.out" || fail 'failed preflight did not report a pin refusal'
 ! grep -Fq 'add this row to' "$tmp/preflight-fail.out" || fail 'preflight suggested editing VectA intended changes'
 [[ "$(cat "$(state_home_for preflight-fail)/engine-pin")" == "$old_engine" ]] || fail 'failed preflight changed host pin state'
+[[ "$(sed -n 's/^zenoforge_sha=//p' "$fail_agent/engine-versions/$old_engine/BUILD-INFO")" == "$old_engine" ]] \
+  || fail 'failed preflight changed active pin state'
 assert_target_unchanged "$fail_target" "$tmp/preflight-fail-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'failed preflight leaves both host pin and VectA unchanged'
 

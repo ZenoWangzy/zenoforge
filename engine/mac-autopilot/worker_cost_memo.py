@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Memo for worker_cost.run_rows: each worker log's measure() row, kept in the supervisor dir.
 
-The dashboard and node-health views re-read every *.worker.log on every run (11k files, 4 GB on
-the origin deployment), which pushed both past the 900 s view timeout and left node-health.json
-stale. A finished log never changes, so its row is kept under a key of every input measure()
-reads:
+The dashboard and node-health views build rows from worker logs on each run. A finished log
+never changes, so its row is kept under a key of every input measure() reads:
 
   name, size, mtime   the log itself: the file name carries kind, unit key and the start stamp,
                       the bytes carry the footer, the stream text and the usage snapshots, and
@@ -19,8 +17,8 @@ One memo file per supervisor dir (.worker_cost_memo.json, beside gen_dashboard's
 .cost_cache.json -- the root these views already keep their runtime state in). node_health.py
 and gen_dashboard.py may scan concurrently, so a write goes to a pid-suffixed temp file in the
 same directory and then os.replace: a lost update is acceptable, a torn file is not. The scan
-flushes after every 500 newly measured logs or 60 s, whichever comes first, so a run killed by
-the 900 s timeout keeps what it flushed and the next run goes on from there; a scan that
+flushes after every 500 newly measured logs or 60 s, whichever comes first, so an interrupted
+run keeps what it flushed and the next run goes on from there; a scan that
 finishes also drops entries whose log it did not see, so deleted logs cannot grow the file.
 Rows are the
 direct measure() output -- _chain_baselines and the sort still run over the returned rows on
