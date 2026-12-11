@@ -112,7 +112,6 @@ echo ok > "$GH_DIR/mode"
 issue_transition 8106 ready-for-agent pipeline-advance >/dev/null 2>&1
 printf 'RESULT retry-after-remove-only: labels=%s cache=%s\n' "$(labels_of 8106)" "$(cache_of 8106)"
 
-# The unlabeled-issue rescue (sweeps.sh:624, :735) is the only caller that repairs a zero-label open issue; same call shape.
 for pair in 8107:ready-for-agent 8108:awaiting-release 8109:concluded 8110:needs-triage 8111:needs-advisor 8112:wontfix; do
   n="${pair%%:*}"; st="${pair#*:}"
   setup_issue "$n" "{\"state\":\"$st\"}" OPEN

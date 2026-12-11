@@ -13,7 +13,7 @@ for row in effects:PASS:: break-write-adds-only:FAIL:CleanMeansCacheEqualsLabel:
   finding-close-state-first:FAIL:NoFalseRetriage:3497 finding-close-race:FAIL:NoFalseRetriage:3497 finding-requeue-keeps-flag:FAIL:NoFalseRetriage:3498 \
   finding-unlabeled-rescue:FAIL:ZeroLabelRescuable:3506 fixed:PASS::; do
   IFS=: read -r cfg want invariant issue <<< "$row"
-  out="$("$TLA_HOME/jre/bin/java" -cp "$TLA_HOME/tla2tools.jar" tlc2.TLC -deadlock -workers "${TLA_WORKERS:-1}" -config "$RUN/$cfg.cfg" -metadir "$RUN/$cfg-meta" "$RUN/StageLabelEffects.tla" 2>&1)" || : # error-dropped: TLC exits non-zero on an expected violation; the greps below classify $out and an ERROR row prints it on stderr
+  if ! out="$("$TLA_HOME/jre/bin/java" -cp "$TLA_HOME/tla2tools.jar" tlc2.TLC -deadlock -workers "${TLA_WORKERS:-1}" -config "$RUN/$cfg.cfg" -metadir "$RUN/$cfg-meta" "$RUN/StageLabelEffects.tla" 2>&1)"; then printf '%s\n' "$out" > "$RUN/$cfg.out"; fi
   if grep -q 'No error has been found' <<< "$out"; then got=PASS
   elif [[ -n "$invariant" ]] && grep -Fq "Invariant $invariant is violated" <<< "$out"; then got=FAIL
   else got=ERROR; fi
