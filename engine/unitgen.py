@@ -107,12 +107,14 @@ def read_env_file(path):
 
 def timer_plist(timer, home, offset_minutes):
     def expand(text):
-        return text.replace("%h", home)
+        return text.replace("%h", home).replace("@LIVE@", live_directory(None))
 
     def values(sections, key):
         return [expand(d["value"]) for ds in sections.values() for d in ds if d["key"] == key]
 
     service_path = timer.with_suffix(".service")
+    if not service_path.exists():
+        service_path = timer.parent / "templates" / f"{timer.stem}.service.in"
     service = parse(service_path)
     schedule = parse(timer)
     env = {}
