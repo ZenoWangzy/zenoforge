@@ -11,7 +11,6 @@ timer_repo="${ZF_REPO:-$REPO}"
 timer_gh_timeout_sec="${GH_CALL_TIMEOUT_SEC:-60}"
 unit_dest_dir="${SYSTEMD_USER_UNIT_DIR:-$HOME/.config/systemd/user}"
 timer_setup_pending_dir="$AGENT_HOME/pipeline-timer-enable-pending"
-stop_file="${ZF_STOP_FILE:-${ZF_HOME:-$HOME/.zenoforge}/state/ZENOFORGE-STOP}"
 if [[ "${ZF_COORD:-off}" != on ]]; then
   local_timer_list=/dev/null
 fi
@@ -110,6 +109,7 @@ if [[ -s "$AGENT_HOME/PAUSE" ]]; then
   timer_pause_resume="$(jq -r '(.resume? // empty) | strings' "$AGENT_HOME/PAUSE" 2>/dev/null | tr -s ' \t;,' '\n' || true)"
 fi
 
+stop_file="${ZF_STOP_FILE:-${ZF_HOME:-$HOME/.zenoforge}/state/ZENOFORGE-STOP}"
 while read -r timer timer_off_variable timer_alert_marker; do
   case "$timer" in
     ''|\#*) continue ;;
