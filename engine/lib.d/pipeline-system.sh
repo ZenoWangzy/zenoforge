@@ -337,7 +337,7 @@ pipeline_system_finish_direct_landing() {
         issue_json="$(gh issue view "$issue" --repo "$REPO" --json number,state,labels,title,body,comments)" || return 1
       fi
       scheduler_requeue_issue "$issue" "direct-main landing reverted by post-land verification" "$issue_json" "" "landing-$ticket-$landed_sha" revert \
-        '.last_failure_reason = "direct-main landing reverted by post-land verification"' || return 1
+        '.last_failure_reason = "direct-main landing reverted by post-land verification" | del(.closed_by_pipeline)' || return 1
       [ "$SCHEDULER_REQUEUE_RESULT" = requeued ] || return 1
       continue
     fi

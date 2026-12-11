@@ -110,6 +110,7 @@ if (( brief_read_only )); then
 fi
 d="$S/luna/$key"
 mkdir -p "$S/tmp" "$d"
+rm -f "$d/stopped-by"
 printf '[%s] factory=%s worker=%s prepared\n' "$(date -u +%FT%TZ)" "$ZF_FACTORY_NAME" "$key" >> "$d/placement.log"
 worker_model_policy_config() {
   source "$B/../config.sh" >/dev/null 2>&1 || return 1
@@ -524,8 +525,9 @@ run_backend() {
   # Both backends place remotely the same way: the probe checks the backend itself (zcode --version / codex login status).
   worker_host=local
   if (( ! brief_read_only )); then
-    worker_host=$(python3 "$B/worker-remote.py" choose "$backend" 2>>"$d/placement.log") || worker_host=local
+    worker_host=$(python3 "$B/worker-remote.py" choose "$backend" "$key" 2>>"$d/placement.log") || worker_host=local
   fi
+  [[ ! -e "$d/stopped-by" ]] || exit 143
   [[ -n "$worker_host" ]] || worker_host=local
   if [[ $backend == zc ]]; then
     round_model=GLM-5.3
@@ -538,6 +540,7 @@ run_backend() {
     round_model=$model
     backend_cmd=(env "${backend_access[@]}" CODEX_MODEL="$model" ZF_WORKER_GATE_HEARTBEAT_FILE="$d/test-gate-heartbeat" ZF_WORKER_HOST="$worker_host" "$B/luna" "$key" "$cwd" "$prompt" "$schema")
   fi
+  [[ ! -e "$d/stopped-by" ]] || exit 143
   setsid --wait bash -c 'pid_file=$1; shift; printf "%s\n" "$$" > "$pid_file"; exec "$@"' \
     worker-session "$d/backend-run.pid" "${backend_cmd[@]}" \
     >"$d/backend-run.stdout.log" 2>"$d/backend-run.stderr.log" &

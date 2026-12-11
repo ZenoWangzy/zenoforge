@@ -307,7 +307,7 @@ BACKEND
 # The worker finds its backends beside itself; the scratch root has no bin/ (10-30 rc=127 on every dispatch).
 make_fake_backends "$test_root/bin"
 ln -s "$script_dir/../mac-autopilot" "$test_root/mac-autopilot"
-cp "$script_dir/worker-remote.py" "$script_dir/worker_remote_login.py" "$test_root/bin/"
+cp "$script_dir/worker-remote.py" "$script_dir/worker_remote_login.py" "$script_dir/worker_remote_admission.py" "$test_root/bin/"
 cp "$script_dir/worker-pid-namespace" "$script_dir/worker-pid-namespace-init.py" "$test_root/bin/"
 cat > "$test_root/bin/unshare" <<'EOF'
 #!/usr/bin/env bash
@@ -1144,6 +1144,9 @@ set -uo pipefail
 # The probe's backend check runs `codex login status` (worker-remote.py BACKEND_CHECKS); answer it before the
 # run-shaped parsing, or a hang-mode stub would touch the run markers and hang the check itself.
 if [[ ${1:-} == login && ${2:-} == status ]]; then exit 0; fi
+# Admission also runs one real `codex exec` probe (worker_remote_admission.LUNA_PROBE_PROMPT); it is not a run.
+# Hang mode keeps it hanging: the stop case stops a worker that is still in admission.
+if [[ ${1:-} == exec && ${2:-} == 'Reply with exactly: ok' && ${FAKE_REMOTE_CODEX_MODE:-success} != hang ]]; then exit 0; fi
 output=
 while (($#)); do
   if [[ $1 == -o && $# -gt 1 ]]; then output=$2; shift 2; else shift; fi
@@ -1436,6 +1439,7 @@ env WORKER_SCRATCH_ROOT="$stop_scratch" ZF_WORKER_STOP_QUIET=0.1 ZF_TEST_WORKER_
 [[ $stop_rc == 0 && -e "$stop_root/remote-codex-stopped" ]] || fail 'zf-stop did not stop the remote run'
 assert_file_contains "$stop_root/systemctl.log" '--user stop zf-remote-'
 wait "$stop_worker_pid" 2>/dev/null || :
+[[ ! -s "$stop_scratch/luna/remote-stop/events.jsonl" ]] || fail 'zf-stop continued locally after stopping remote admission'
 printf 'PASS zf-stop stops the remote scope\n'
 
 # The probe refuses a host whose backend is unusable, whose load5 is over its core count, or whose ssh

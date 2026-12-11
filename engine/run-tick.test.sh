@@ -1274,6 +1274,35 @@ run_launcher "$repo" "$(fresh_agent_home)" "$(fresh_roster)"
 assert_contains "daemon sync failures refuse dispatch" "$RUN_OUTPUT" "could not synchronize running host daemons after fast-forward"
 unset HOST_DAEMON_SYNC_FAIL HOST_DAEMON_SYNC_LOG
 
+legacy_converge_dir="$(mktemp -d)"
+TMP_DIRS+=("$legacy_converge_dir")
+cat >"$legacy_converge_dir/engine-sync.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "legacy converge called ZF_PIN_PATH=${ZF_PIN_PATH:-unset}" >>"$FAKE_CONVERGE_LOG"
+EOF
+chmod +x "$legacy_converge_dir/engine-sync.sh"
+export ZF_ENGINE_SYNC="$legacy_converge_dir/engine-sync.sh"
+export FAKE_CONVERGE_LOG="$legacy_converge_dir/converge.log"
+export ZF_STATE_HOME="$legacy_converge_dir/state"
+export ZF_ENGINE_PIN_FILE="$legacy_converge_dir/state/engine-pin"
+export ZF_ENGINE_PIN_LEGACY_FILE="$legacy_converge_dir/agent/engine-pin"
+
+fixture="$(make_fixture)"
+repo="${fixture%%|*}"
+run_launcher "$repo"
+assert_contains "without engine-pin state the tick still runs the legacy converge hook" \
+  "$(cat "$FAKE_CONVERGE_LOG" 2>/dev/null || true)" "legacy converge called ZF_PIN_PATH=unset"
+
+mkdir -p "$legacy_converge_dir/state"
+echo 0123456789abcdef0123456789abcdef01234567 >"$legacy_converge_dir/state/engine-pin"
+rm -f "$FAKE_CONVERGE_LOG"
+fixture="$(make_fixture)"
+repo="${fixture%%|*}"
+run_launcher "$repo"
+assert_eq "with engine-pin state the tick does not run the legacy converge hook" "" \
+  "$(cat "$FAKE_CONVERGE_LOG" 2>/dev/null || true)"
+unset ZF_ENGINE_SYNC FAKE_CONVERGE_LOG ZF_STATE_HOME ZF_ENGINE_PIN_FILE ZF_ENGINE_PIN_LEGACY_FILE
+
 if [ "$FAILED" -eq 1 ]; then
   echo "FAILED"
   exit 1

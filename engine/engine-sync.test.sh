@@ -287,6 +287,61 @@ ZF_REPO_DIR="$CF_TARGET" AGENT_HOME="$CF_AGENT" MAC_AUTOPILOT_SUPERVISOR_DIR="$C
 [[ "$(wc -l < "$CF_AGENT/hook.calls" | tr -d '[:space:]')" == 1 ]] \
   || { echo 'FAIL: converge re-flipped a previously failed engine' >&2; exit 1; }
 
+make_swap_fixture autopi-follow
+cat > "$CF_TARGET/bin/build" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  --converge)
+    ln -sfn "$AGENT_HOME/engine-versions/$ZF_BUILD_ENGINE/engine" "$AGENT_HOME/.engine-live.$$"
+    mv -Tf "$AGENT_HOME/.engine-live.$$" "$AGENT_HOME/engine-live"
+    ;;
+esac
+HOOK
+cat > "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/start.sh" <<'STUB'
+#!/usr/bin/env bash
+[[ "${1:-}" == --sync-only ]] || exit 2
+ln -sfn "$ZF_ENGINE_DIR/mac-autopilot" "$MAC_AUTOPILOT_SUPERVISOR_DIR/.autopi-live.$$"
+mv -Tf "$MAC_AUTOPILOT_SUPERVISOR_DIR/.autopi-live.$$" "$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-live"
+STUB
+ZF_REPO_DIR="$CF_TARGET" AGENT_HOME="$CF_AGENT" MAC_AUTOPILOT_SUPERVISOR_DIR="$CF_SUP" \
+  "$here/engine-sync.sh" --converge >/dev/null
+[[ "$(readlink -e "$CF_SUP/autopi-live")" == "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot" ]] \
+  || { echo 'FAIL: converge left autopi-live behind engine-live' >&2; exit 1; }
+[[ "$(tail -n1 "$CF_AGENT/engine-versions/.swap-history.jsonl" | jq -r .new_autopi_target)" == "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot" ]] \
+  || { echo 'FAIL: swap record lost the new autopi target' >&2; exit 1; }
+
+make_swap_fixture autopi-pin-path
+CF_PIN_SUP="$CF_AGENT/checkout/.scratch-supervisor"
+mkdir -p "$CF_AGENT/checkout" "$CF_ROOT/snapshot" "$CF_ROOT/pin-engine"
+mv "$CF_SUP" "$CF_PIN_SUP"
+ln -sfn "$CF_PIN_SUP/autopi-versions/old/engine/mac-autopilot" "$CF_PIN_SUP/autopi-live"
+for entry in "$here"/*; do ln -s "$entry" "$CF_ROOT/pin-engine/${entry##*/}"; done
+rm "$CF_ROOT/pin-engine/engine-sync.sh" "$CF_ROOT/pin-engine/pin-build.sh"
+cp "$here/engine-sync.sh" "$CF_ROOT/pin-engine/engine-sync.sh"
+cat > "$CF_ROOT/pin-engine/pin-build.sh" <<'STUB'
+#!/usr/bin/env bash
+ln -sfn "$AGENT_HOME/engine-versions/$ZF_BUILD_ENGINE/engine" "$AGENT_HOME/.engine-live.$$"
+mv -Tf "$AGENT_HOME/.engine-live.$$" "$AGENT_HOME/engine-live"
+STUB
+chmod +x "$CF_ROOT/pin-engine/pin-build.sh"
+cat > "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot/start.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s\n' "$MAC_AUTOPILOT_SUPERVISOR_DIR" "${ZF_PIN_PATH-unset}" > "$AGENT_HOME/start.env"
+ln -sfn "$ZF_ENGINE_DIR/mac-autopilot" "$MAC_AUTOPILOT_SUPERVISOR_DIR/.autopi-live.$$"
+mv -Tf "$MAC_AUTOPILOT_SUPERVISOR_DIR/.autopi-live.$$" "$MAC_AUTOPILOT_SUPERVISOR_DIR/autopi-live"
+STUB
+printf '{"hook":"bin/build","engine":"%s"}\n' "$candidate_sha" > "$CF_ROOT/snapshot/build.json"
+env -u MAC_AUTOPILOT_SUPERVISOR_DIR -u MAC_AUTOPILOT_RUNTIME_DIR AGENT_HOME="$CF_AGENT" ZF_STATE_HOME="$CF_ROOT/state" \
+  ZF_REPO_DIR="$CF_ROOT/snapshot" ZF_CONFIG_ROOT="$CF_ROOT/snapshot" ZF_PIN_PATH=1 ZF_BUILD_ENGINE="$candidate_sha" \
+  bash "$CF_ROOT/pin-engine/engine-sync.sh" --converge "$CF_ROOT/snapshot" "$CF_AGENT" >/dev/null
+[[ "$(readlink -e "$CF_PIN_SUP/autopi-live")" == "$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot" ]] \
+  || { echo 'FAIL: pin converge left autopi-live behind engine-live' >&2; exit 1; }
+[[ "$(cat "$CF_AGENT/start.env")" == "$CF_PIN_SUP|unset" ]] \
+  || { echo 'FAIL: pin converge ran start.sh with the wrong supervisor dir or pin-only variables' >&2; exit 1; }
+[[ "$(tail -n1 "$CF_AGENT/engine-versions/.swap-history.jsonl" | jq -r '.old_autopi_target + "|" + .new_autopi_target')" == "$CF_PIN_SUP/autopi-versions/old/engine/mac-autopilot|$CF_AGENT/engine-versions/$candidate_sha/engine/mac-autopilot" ]] \
+  || { echo 'FAIL: pin converge swap record has empty autopi targets' >&2; exit 1; }
+
 # Repeating a signature already seen in the equal pre-swap window passes the full canary.
 make_swap_fixture canary-repeat
 known='jqf error (rc=5) in f: previously seen'

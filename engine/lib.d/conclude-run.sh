@@ -438,16 +438,16 @@ $needs_md
   if [ "$outcome" = "deployed" ]; then
     # `record_deploy_evidence` writes the proof before this point. Keep that
     # state durable if a GitHub mutation retries; only mark concluded after
-    # the actual close succeeds. The pending marker lets the scheduler rebuild
-    # the mail outbox if queueing later fails.
+    # the actual close succeeds, and close before closed_by_pipeline is set (#3497). The pending marker
+    # lets the scheduler rebuild the mail outbox if queueing later fails.
     state_merge "$n" '.maintainer_outcome_pending = true' || return 1
     local transition_filter='del(.advisor_admission_measure_only) | .run.previous_concluded_at = (.run.concluded_at // .run.previous_concluded_at) | .run.concluded_at = (now | todate) | .released = true | .closed_by_pipeline = true | del(.web_advisor_provider_job_id, .web_advisor_provider_job_started_at, .web_advisor_provider_job_episode_seq)'
-    issue_transition "$n" concluded conclude:deployed "$transition_filter" || return 1
     guarded_issue_comment "$n" "$BOT_DISCLAIMER
 这张票已部署，并已记录同一次真实用户路径的 URL、可见 DOM 和网络交换证据。$needs_md$(split_followups_note "$n")
 
 这张票已经关闭。如果之后验证发现仍有问题，重新打开这张 issue 就行，机器人会当成新的一轮重新处理。" || return 1
     guarded_write gh issue close "$n" --repo "$REPO" || return 1
+    issue_transition "$n" concluded conclude:deployed "$transition_filter" || return 1
     record_release_surface_close "$n" "$deployed_sha" "$surface_covered" \
       || echo "conclude_run: surface coverage event not recorded for #$n after close" >&2
     if queue_maintainer_outcome "$n" "$deployed_sha"; then

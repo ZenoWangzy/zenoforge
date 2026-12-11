@@ -60,10 +60,10 @@ blocker_close_not_planned() {
   guarded_issue_comment "$n" "$BOT_DISCLAIMER
 这项工作已按不计划实施处理。原因：$reason" \
     || { blocker_root_fail "close-not-planned comment failed for #$n"; return 1; }
-  issue_transition "$n" wontfix close-not-planned '.closed_by_pipeline = true | .run.conclusion.owner = "closed"' \
-    || { blocker_root_fail "close-not-planned transition failed for #$n"; return 1; }
   guarded_write gh issue close "$n" --repo "$REPO" \
     || { blocker_root_fail "close-not-planned issue close failed for #$n"; return 1; }
+  issue_transition "$n" wontfix close-not-planned '.closed_by_pipeline = true | .run.conclusion.owner = "closed"' \
+    || { blocker_root_fail "close-not-planned transition failed for #$n"; return 1; }
 }
 
 blocker_repeat_escalation() {

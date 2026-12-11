@@ -127,7 +127,7 @@ setup_issue 8201 '{"state":"needs-triage"}' OPEN needs-triage
 echo close-fail > "$GH_DIR/mode"
 blocker_close_not_planned 8201 'fixture reason' >/dev/null 2>&1; rc=$?
 echo ok > "$GH_DIR/mode"
-printf 'RESULT not-planned-close-failed: rc=%s open=%s cache=%s closed_by_pipeline=%s\n' "$([[ $rc != 0 ]] && echo nonzero || echo 0)" "$(cat "$GH_DIR/open/8201")" "$(cache_of 8201)" "$(jq -r '.closed_by_pipeline' "$AGENT_HOME/state/8201.json")"
+printf 'RESULT not-planned-close-failed: rc=%s open=%s cache=%s closed_by_pipeline=%s\n' "$([[ $rc != 0 ]] && echo nonzero || echo 0)" "$(cat "$GH_DIR/open/8201")" "$(cache_of 8201)" "$(jq -r '.closed_by_pipeline // "absent"' "$AGENT_HOME/state/8201.json")"
 sweep_reopened_issues >/dev/null 2>&1
 printf 'RESULT sweep-after-failed-close: cache=%s labels=%s closed_by_pipeline=%s\n' "$(cache_of 8201)" "$(labels_of 8201)" "$(jq -r '.closed_by_pipeline // "absent"' "$AGENT_HOME/state/8201.json")"
 
@@ -159,17 +159,17 @@ RESULT hand-edit-two-labels: rc=nonzero labels=awaiting-release,needs-advisor ca
 RESULT failed-write-remove-only: rc=nonzero labels= cache=needs-triage
 RESULT retry-after-remove-only: labels=ready-for-agent cache=ready-for-agent
 RESULT unlabeled-rescue-ready-for-agent: rc=0 labels=needs-triage cache=needs-triage
-RESULT unlabeled-rescue-awaiting-release: rc=nonzero labels= cache=awaiting-release
-RESULT unlabeled-rescue-concluded: rc=nonzero labels= cache=concluded
+RESULT unlabeled-rescue-awaiting-release: rc=0 labels=needs-triage cache=needs-triage
+RESULT unlabeled-rescue-concluded: rc=0 labels=needs-triage cache=needs-triage
 RESULT unlabeled-rescue-needs-triage: rc=0 labels=needs-triage cache=needs-triage
 RESULT unlabeled-rescue-needs-advisor: rc=0 labels=needs-triage cache=needs-triage
-RESULT unlabeled-rescue-wontfix: rc=nonzero labels= cache=wontfix
+RESULT unlabeled-rescue-wontfix: rc=0 labels=needs-triage cache=needs-triage
 RESULT closed-terminal-adopt: rc=0 open=CLOSED cache=needs-triage labels=needs-triage
-RESULT not-planned-close-failed: rc=nonzero open=OPEN cache=wontfix closed_by_pipeline=true
+RESULT not-planned-close-failed: rc=nonzero open=OPEN cache=needs-triage closed_by_pipeline=absent
 RESULT sweep-after-failed-close: cache=needs-triage labels=needs-triage closed_by_pipeline=absent
-RESULT main-red-reopen: rc=0 open=OPEN cache=ready-for-agent labels=ready-for-agent closed_by_pipeline=true
-RESULT sweep-after-main-red-reopen: cache=needs-triage labels=needs-triage closed_by_pipeline=absent
-RESULT write-order: main-red=reopen-first blocker-close-not-planned=state-first conclude-deployed=state-first run-triage=close-first'
+RESULT main-red-reopen: rc=0 open=OPEN cache=ready-for-agent labels=ready-for-agent closed_by_pipeline=absent
+RESULT sweep-after-main-red-reopen: cache=ready-for-agent labels=ready-for-agent closed_by_pipeline=absent
+RESULT write-order: main-red=reopen-first blocker-close-not-planned=close-first conclude-deployed=close-first run-triage=close-first'
 actual="$(cat "$AGENT_HOME/replay.out")"
 if [[ "$actual" != "$expected" ]]; then
   diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") >&2
