@@ -1144,6 +1144,9 @@ set -uo pipefail
 # The probe's backend check runs `codex login status` (worker-remote.py BACKEND_CHECKS); answer it before the
 # run-shaped parsing, or a hang-mode stub would touch the run markers and hang the check itself.
 if [[ ${1:-} == login && ${2:-} == status ]]; then exit 0; fi
+# Admission also runs one real `codex exec` probe (worker_remote_admission.LUNA_PROBE_PROMPT); it is not a run.
+# Hang mode keeps it hanging: the stop case stops a worker that is still in admission.
+if [[ ${1:-} == exec && ${2:-} == 'Reply with exactly: ok' && ${FAKE_REMOTE_CODEX_MODE:-success} != hang ]]; then exit 0; fi
 output=
 while (($#)); do
   if [[ $1 == -o && $# -gt 1 ]]; then output=$2; shift 2; else shift; fi

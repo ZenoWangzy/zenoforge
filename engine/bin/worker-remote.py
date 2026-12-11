@@ -18,7 +18,8 @@ import tempfile
 import time
 import uuid
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "runtime/engine/bin"))
+# runpy.run_path (luna-gate.test.sh) does not put the script dir on sys.path.
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "runtime/engine/bin")]
 import worker_remote_admission
 
 RUNTIME_FILES = (
