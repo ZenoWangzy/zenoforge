@@ -443,6 +443,28 @@ test('helper caller coverage without a same-name suite is selectable', () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('direct mode drops tests that only mention a changed source file name', () => {
+  const root = mkdtempSync(join(tmpdir(), 'focused-direct-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  try {
+    mkdirSync(join(root, 'engine'), { recursive: true });
+    const source = 'engine/widget.sh', owner = 'engine/widget.test.sh', mention = 'engine/other.test.sh';
+    writeFileSync(join(root, source), 'echo old\n');
+    writeFileSync(join(root, owner), 'bash engine/widget.sh\n');
+    writeFileSync(join(root, mention), '# widget.sh is read by the factory\n');
+    git('init', '-q'); git('config', 'user.name', 'fixture'); git('config', 'user.email', 'fixture@example.invalid');
+    git('add', '.'); git('commit', '-qm', 'base');
+    const baseRef = git('rev-parse', 'HEAD');
+    writeFileSync(join(root, source), 'echo new\n');
+    git('add', '.'); git('commit', '-qm', 'change source');
+    const tracked = new Set([source, owner, mention]);
+    const refs = { baseRef, headRef: 'HEAD', cwd: root };
+    const full = focusedTestPaths([source], tracked, refs);
+    assert.ok(full.includes(owner) && full.includes(mention), full.join());
+    assert.deepEqual(focusedTestPaths([source], tracked, { ...refs, direct: true }).filter((p) => p === owner || p === mention), [owner]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('selects tests for changed quoted shell log keys and skips broad keys', () => {
   const root = mkdtempSync(join(tmpdir(), 'focused-log-keys-'));
   const shell = 'scripts/emit.sh';
