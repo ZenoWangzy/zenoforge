@@ -277,7 +277,7 @@ def run_worker(work, key):
     pf = f'{work}/prompt.md'
     with open(pf, 'w', encoding='utf-8') as f:
         f.write(prompt)
-    env = dict(os.environ, WORKER_BACKEND='zc', LUNA_PRIORITY='low')
+    env = dict(os.environ, WORKER_BACKEND='luna', LUNA_PRIORITY='low')
     p = subprocess.Popen([WORKER, key, work, pf], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         out, err = p.communicate(timeout=TIMEOUT)

@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Recut leaves an exhausted Codex route for GLM; any other hold on the policy helper reaches the supervisor.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-lib-helpers.sh"
 eval "$(sed -n '/^dispatch_policy_unit() {/,/^}/p' "$SCRIPT_DIR/issue-pipeline.sh")"
 ZCODE_QUOTA_SNAPSHOT_FILE="$AGENT_HOME/zc-quota.json"
-jq '.roles["hand-zcode"].disabled = false' "$MODEL_POLICY_FILE" > "$AGENT_HOME/policy.tmp" && mv "$AGENT_HOME/policy.tmp" "$MODEL_POLICY_FILE"
-GLM="$(model_policy identity hand-zcode)"
+GLM="$(model_policy identity hand-zcode 2>/dev/null || true)"
+assert_eq "the disabled ZCode identity remains unavailable" "" "$GLM"
 glm_quota() { jq -n --argjson now "$(date +%s)" --argjson pct "$1" '{freshness:"fresh",read_at:$now,max_age_seconds:900,five_h_pct:$pct,week_pct:10,cap_5h:60,cap_week:100}' > "$ZCODE_QUOTA_SNAPSHOT_FILE"; }
 codex_exhausted() { printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$CODEX_EXHAUSTED_MARKER_FILE"; }
 CLAUDE_EXHAUSTED_MARKER_FILE="$AGENT_HOME/claude-exhausted-until"
@@ -38,21 +37,27 @@ glm_quota 10
 assert_eq "recut stays on Codex while Codex is open" "" "$(recut_glm_identity || true)"
 
 codex_exhausted
-assert_eq "recut takes GLM while Codex is exhausted" "$GLM" "$(recut_glm_identity)"
+assert_eq "recut does not use the disabled ZCode route while Codex is exhausted" "" "$(recut_glm_identity || true)"
 routing_file="$AGENT_HOME/codex-recut-allow.json"
 original_cfg="${CFG:-}"
 printf '%s\n' '{"quota_marker_scope":{"codex":{"recut":"allow"}}}' > "$routing_file"
 CFG="$(jq -cn --arg file "$routing_file" '{models:{routing_file:$file}}')"
 assert_eq "recut scope allow keeps the Codex route" "" "$(recut_glm_identity || true)"
 CFG="$original_cfg"
+mkdir -p "$AGENT_HOME/claude-bin"; printf '#!/bin/sh\n' > "$AGENT_HOME/claude-bin/claude"; chmod +x "$AGENT_HOME/claude-bin/claude"
+PATH="$AGENT_HOME/claude-bin:$PATH"
+: > "$CLAUDE_EXHAUSTED_MARKER_FILE"
+RECUT_IDENTITY="$(recut_glm_identity)"
 dispatch_policy_unit recut 910701 needs-recut
 assert_eq "recut dispatches past the marker" recut "$(cat "$AGENT_HOME/dispatched")"
-assert_contains "the dispatch records the GLM identity" "$(cat "$AGENT_HOME/merged")" "$GLM"
+assert_contains "the dispatch records the Claude identity" "$(cat "$AGENT_HOME/merged")" "$RECUT_IDENTITY"
 assert_eq "no hold alert while recut moves" 0 "$(inbox_lines)"
 
 rm -f "$AGENT_HOME/dispatched"
 glm_quota 90
-assert_eq "no GLM route at the 5h cap" "" "$(recut_glm_identity || true)"
+assert_contains "recut uses Claude when ZCode reaches the 5h cap" "$(recut_glm_identity)" 'claude:claude-haiku-5-5'
+claude_exhausted
+assert_eq "no recut route remains when ZCode is capped and Claude is exhausted" "" "$(recut_glm_identity || true)"
 status=0; dispatch_policy_unit recut 910702 needs-recut 2>"$AGENT_HOME/err" || status=$?
 assert_eq "both routes closed hold the queue" 77 "$status"
 assert_contains "the hold is logged" "$(cat "$AGENT_HOME/err")" 'recut route held'
@@ -60,8 +65,6 @@ assert_eq "the hold reaches the supervisor" 1 "$(inbox_lines)"
 dispatch_policy_unit recut 910703 needs-recut 2>/dev/null || :
 assert_eq "one alert a day" 1 "$(inbox_lines)"
 
-mkdir -p "$AGENT_HOME/claude-bin"; printf '#!/bin/sh\n' > "$AGENT_HOME/claude-bin/claude"; chmod +x "$AGENT_HOME/claude-bin/claude"
-PATH="$AGENT_HOME/claude-bin:$PATH"
 rm -f "$CLAUDE_EXHAUSTED_MARKER_FILE"
 assert_contains "recut takes Claude haiku when Codex and GLM are closed" "$(recut_glm_identity 910705)" 'claude:claude-haiku-5-5'
 state_read() { echo '{"recut_claude_haiku_failed_at":"2026-11-22T05:00:00Z"}'; }
@@ -113,6 +116,9 @@ case " $* " in *" --attach "*) echo attach ;; *) echo argv ;; esac > "$AGENT_HOM
 printf '%s\n' '```json' "$ZCODE_FAKE_REPLY" '```'
 Z
 chmod +x "$AGENT_HOME/zcode"; PATH="$AGENT_HOME:$PATH"
+GLM="zcode:GLM-5.3:max"
+MODEL_POLICY_REQUIRE_ROLE_IDENTITY_DEFINITION="$(declare -f model_policy_require_role_identity)"
+model_policy_require_role_identity() { [[ "$1" == hand-zcode && "$2" == "$GLM" ]]; }
 assert_eq "a reply with every required key passes" false "$(ZCODE_FAKE_REPLY='{"children":[]}' run_zcode_json . "$GLM" 1 "$schema" "$prompt" hand-zcode | jq -r .is_error)"
 GH_TOKEN=planted GITHUB_TOKEN=planted ZCODE_FAKE_REPLY='{"children":[]}' run_zcode_json . "$GLM" 1 "$schema" "$prompt" hand-zcode >/dev/null
 assert_eq "zcode never inherits the pipeline GitHub token" "" "$(cat "$AGENT_HOME/zcode-token-seen")"
@@ -126,6 +132,7 @@ assert_eq "a prompt over 128 KB still reaches zcode" false "$(ZCODE_FAKE_REPLY='
 assert_eq "a prompt over 128 KB goes as an attached file" attach "$(cat "$AGENT_HOME/zcode-prompt-mode")"
 : > "$prompt"
 assert_eq "a reply missing a required key fails closed" true "$(ZCODE_FAKE_REPLY='{"other":1}' run_zcode_json . "$GLM" 1 "$schema" "$prompt" hand-zcode | jq -r .is_error || true)"
+eval "$MODEL_POLICY_REQUIRE_ROLE_IDENTITY_DEFINITION"
 rm -f "$prompt" "$schema"
 
 now_iso() { date -u -d "@$(( $(date +%s) - ${1:-0} ))" +%Y-%m-%dT%H:%M:%SZ; }

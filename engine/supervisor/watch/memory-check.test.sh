@@ -17,6 +17,7 @@ repository_policy="$fixture_repo/.zenoforge/supervisor/founder-policy.json"
 cat > "$prompt_worker" <<'W'
 #!/usr/bin/env bash
 cp "$3" "$MC_PROMPT_CAPTURE"
+printf '%s\n' "$WORKER_BACKEND" > "$MC_BACKEND_CAPTURE"
 W
 chmod +x "$prompt_worker"
 prompt_work="$fx/prompt-work"
@@ -28,11 +29,13 @@ rc, detail = mc.run_worker(sys.argv[2], 'prompt-test')
 assert rc == 0, detail
 PY
 run_prompt() {
-  HOME="$fixture_home" MC_WORKER="$prompt_worker" MC_REPOS="$fixture_repo" MC_PROMPT_CAPTURE="$1" python3 "$fx/run-prompt.py" "$mc" "$prompt_work"
+  HOME="$fixture_home" MC_WORKER="$prompt_worker" MC_REPOS="$fixture_repo" MC_PROMPT_CAPTURE="$1" MC_BACKEND_CAPTURE="$1.backend" python3 "$fx/run-prompt.py" "$mc" "$prompt_work"
 }
 MC_POLICY_FILE="$live_policy" run_prompt "$fx/configured.prompt"
+[[ $(cat "$fx/configured.prompt.backend") == luna ]] || fail 'memory maintenance did not use Luna'
 grep -qF "Live policy authority: \"$live_policy\"." "$fx/configured.prompt" || fail "configured live policy source missing from prompt"
-env -u MC_POLICY_FILE HOME="$fixture_home" MC_WORKER="$prompt_worker" MC_REPOS="$fixture_repo" MC_PROMPT_CAPTURE="$fx/unconfigured.prompt" python3 "$fx/run-prompt.py" "$mc" "$prompt_work"
+env -u MC_POLICY_FILE HOME="$fixture_home" MC_WORKER="$prompt_worker" MC_REPOS="$fixture_repo" MC_PROMPT_CAPTURE="$fx/unconfigured.prompt" MC_BACKEND_CAPTURE="$fx/unconfigured.prompt.backend" python3 "$fx/run-prompt.py" "$mc" "$prompt_work"
+[[ $(cat "$fx/unconfigured.prompt.backend") == luna ]] || fail 'memory maintenance did not use Luna without a live policy source'
 grep -qF 'Live policy source unavailable for this run.' "$fx/unconfigured.prompt" || fail "unset live policy source not identified"
 grep -qF 'Leave policy-dependent claims unverified' "$fx/unconfigured.prompt" || fail "unset policy source must leave dependent claims unverified"
 grep -qF 'do not treat a repository copy as authoritative' "$fx/unconfigured.prompt" || fail "unset policy source must reject repository copies as authority"

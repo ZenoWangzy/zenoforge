@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+unset CLAUDECODE
 # autopilot 常驻 loop：每 tick_seconds（默认 120s）一拍慢 scheduler（GitHub 环节：登记→派发→门禁→合并→发布）；
 # 慢 tick 同时有本地补派循环（#4628：每 30 秒或 worker 退出后触发）；每 15 拍跑一次可选 watcher。
 # 由 systemd 单元（zenoforge-autopilot-scheduler）或 start.sh 托管。

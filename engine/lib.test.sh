@@ -2402,7 +2402,9 @@ PR_MERGE_COMMIT_SHA=1234567890abcdef1234567890abcdef12345678
 cat > "$PR_MERGE_BODY_BIN/gh" <<'FAKE_GH'
 #!/usr/bin/env bash
 set -eu
-if [ "${1:-}" = api ] && [[ "$*" == *"pulls/42/files?per_page=100"* ]]; then
+if [ "${1:-}" = api ] && {
+  [[ "$*" == *"pulls/42/files?per_page=100"* ]] || [[ "$*" == *"pulls/43/files?per_page=100"* ]]
+}; then
   printf '[]\n'
   exit 0
 fi
@@ -2415,9 +2417,15 @@ if [ "${1:-}" = pr ] && [ "${2:-}" = view ]; then
     fi
   elif [[ " $* " == *' --json headRefName,headRefOid,files,state,mergeCommit '* ]]; then
     if [ -f "$PR_MERGE_STATE_FILE" ]; then state=MERGED; merge="$PR_MERGE_COMMIT_SHA"; else state=OPEN; merge=""; fi
-    if [[ "$*" == *'.zenoforge/state/incident-guards.json'* ]]; then touches=true; else touches=false; fi
-    printf 'guard-path=%s\n' "$touches" >> "$PR_MERGE_BODY_LOG"
-    printf 'agent/issue-42\t%s\t%s\t%s\t%s\n' "$PR_MERGE_HEAD_SHA" "$touches" "$state" "$merge"
+    if [[ "$*" == *'.zenoforge/state/incident-guards.json'* ]]; then guard_filter=true; else guard_filter=false; fi
+    if [[ "$*" == *'.zenoforge/build/pack/scripts/agent/systemd/'* ]]; then host_filter=true; else host_filter=false; fi
+    touches_lessons="${PR_MERGE_TOUCHES_LESSONS:-true}"
+    touches_host="${PR_MERGE_TOUCHES_HOST_ARTIFACTS:-false}"
+    printf 'guard-path=%s\n' "$touches_lessons" >> "$PR_MERGE_BODY_LOG"
+    printf 'guard-filter=%s pack-systemd-filter=%s host-path=%s\n' \
+      "$guard_filter" "$host_filter" "$touches_host" >> "$PR_MERGE_BODY_LOG"
+    printf 'agent/issue-42\t%s\t%s\t%s\t%s\t%s\n' \
+      "$PR_MERGE_HEAD_SHA" "$touches_lessons" "$touches_host" "$state" "$merge"
   else
     echo "unexpected fake gh view: $*" >&2
     exit 2
@@ -2463,7 +2471,11 @@ PR_MERGE_RESULT="$(PATH="$PR_MERGE_BODY_BIN:$PATH" PR_MERGE_BODY_LOG="$PR_MERGE_
     land_candidate_eval_admission_check() { return 0; }
     if guarded_pr_merge 42 "safe title" "body from file" "$PR_MERGE_HEAD_SHA"; then first=0; else first=$?; fi
     if guarded_pr_merge 42 "safe title" "body from file" "$PR_MERGE_HEAD_SHA"; then second=0; else second=$?; fi
-    printf "statuses=%s,%s\n" "$first" "$second"
+    export PR_MERGE_TOUCHES_LESSONS=false PR_MERGE_TOUCHES_HOST_ARTIFACTS=true
+    rm -f "$PR_MERGE_STATE_FILE"
+    printf "0\n" > "$PR_MERGE_RECONCILE_COUNT"
+    if guarded_pr_merge 43 "safe title" "body from file" "$PR_MERGE_HEAD_SHA"; then host=0; else host=$?; fi
+    printf "statuses=%s,%s host_status=%s\n" "$first" "$second" "$host"
   ' bash "$SCRIPT_DIR" 2>&1)"
 PR_MERGE_BODY_CONTENT="$(cat "$PR_MERGE_BODY_LOG")"
 PR_MERGE_MANIFEST="$(cat "$PR_MERGE_BODY_HOME/night/worktree-cleanup-manifest.txt")"
@@ -2473,10 +2485,16 @@ assert_contains "guarded_pr_merge passes its body through land_merge_pr" "$PR_ME
 assert_contains "guarded_pr_merge preserves body text through land_merge_pr" "$PR_MERGE_BODY_CONTENT" "body=body from file"
 assert_eq "guarded_pr_merge detects the target config incident registry" 2 \
   "$(grep -c '^guard-path=true$' <<< "$PR_MERGE_BODY_CONTENT")"
-assert_contains "post-merge failure is retryable" "$PR_MERGE_RESULT" 'statuses=23,0'
+assert_eq "guarded_pr_merge recognizes vendored pack systemd paths" 3 \
+  "$(grep -c '^guard-filter=true pack-systemd-filter=true host-path=' <<< "$PR_MERGE_BODY_CONTENT")"
+assert_eq "a host-artifact-only PR is selected for reconciliation" 1 \
+  "$(grep -c '^guard-filter=true pack-systemd-filter=true host-path=true$' <<< "$PR_MERGE_BODY_CONTENT")"
+assert_contains "post-merge failure is retryable" "$PR_MERGE_RESULT" 'statuses=23,0 host_status=23'
 assert_contains "already-merged retry skips gh pr merge" "$PR_MERGE_RESULT" 'already merged as 1234567890abcdef1234567890abcdef12345678; merge skipped'
-assert_eq "the merged PR is never merged twice" 1 "$(grep -c '^gh-pr-merge$' <<< "$PR_MERGE_BODY_CONTENT")"
-assert_eq "only reconciliation is retried" 2 "$(grep -c '^reconcile pr=42$' <<< "$PR_MERGE_BODY_CONTENT")"
+assert_eq "each PR is merged once" 2 "$(grep -c '^gh-pr-merge$' <<< "$PR_MERGE_BODY_CONTENT")"
+assert_eq "lesson reconciliation is retried" 2 "$(grep -c '^reconcile pr=42$' <<< "$PR_MERGE_BODY_CONTENT")"
+assert_eq "host-artifact reconciliation runs after a normal PR merge" 1 \
+  "$(grep -c '^reconcile pr=43$' <<< "$PR_MERGE_BODY_CONTENT")"
 assert_contains "shared merge path records the PR head before deleting it" "$PR_MERGE_MANIFEST" $'merging-pr-head\tagent/issue-42\t'"$PR_MERGE_HEAD_SHA"
 assert_contains "shared merge path records completed PR head deletion" "$PR_MERGE_MANIFEST" $'merged-pr-head\tagent/issue-42\t'"$PR_MERGE_HEAD_SHA"
 assert_contains "failed reconciliation persists exact merge SHA" "$PR_MERGE_MANIFEST" $'pending-pr-reconciliation\tpr-42\t'"$PR_MERGE_COMMIT_SHA"
@@ -7391,139 +7409,24 @@ assert_contains "the two-strike comment states the rule" "$TWO_STRIKE_COMMENT_OU
 assert_contains "the two-strike comment names the first failure" "$TWO_STRIKE_COMMENT_OUT" "Failure 1: scope conflict: diff outside the declared blast radius"
 assert_contains "the two-strike comment names the second failure" "$TWO_STRIKE_COMMENT_OUT" "Failure 2: scope conflict: diff outside the declared blast radius"
 
-# --- cross-family review (ruling reviewer-different-model-family-2026-11-03) -
-# The policy review role is GLM by default. A GLM-authored unit uses the Codex
-# work identity; an unavailable different-family reviewer returns defer status 75.
-CROSS_REVIEW_MODEL=cross-review-fixture
-CROSS_REVIEW_IDENTITY="zcode:$CROSS_REVIEW_MODEL:max"
-CROSS_REVIEW_POLICY="$(mktemp)"
-jq --arg model "$CROSS_REVIEW_MODEL" '.roles.review = {provider:"zcode",model:$model,effort:"max"}' \
-  "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$CROSS_REVIEW_POLICY"
 REVIEW_HELPERS_HOME="$(mktemp -d)"
 mkdir -p "$REVIEW_HELPERS_HOME/state" "$REVIEW_HELPERS_HOME/bin" "$REVIEW_HELPERS_HOME/home"
-cp "$CROSS_REVIEW_POLICY" "$REVIEW_HELPERS_HOME/model-policy.json"
-# The fake zcode binary plus its provider config make the cross reviewer
-# "available". The Codex probe marker admits the reviewer for the reverse direction.
-cat > "$REVIEW_HELPERS_HOME/bin/zcode" <<'EOF'
-#!/usr/bin/env bash
-printf 'zcode called\n' >&2
-echo 'reviewer preamble'
-echo '```json'
-echo '{"verdict":"NOT_READY","report_md":"cross-provider finding: widget test missing"}'
-echo '```'
-EOF
-chmod +x "$REVIEW_HELPERS_HOME/bin/zcode"
-mkdir -p "$REVIEW_HELPERS_HOME/home/.zcode/v2"
-jq -n --arg model "$CROSS_REVIEW_MODEL" '{config:{defaultModelSelection:{modelId:$model}}}' \
-  > "$REVIEW_HELPERS_HOME/home/.zcode/v2/provider_config.json"
+cp "$MODEL_POLICY_TEST_DEFAULT_FILE" "$REVIEW_HELPERS_HOME/model-policy.json"
+: > "$REVIEW_HELPERS_HOME/bin/claude"
+chmod +x "$REVIEW_HELPERS_HOME/bin/claude"
 touch "$REVIEW_HELPERS_HOME/codex-probe-passed"
-mkdir -p "$REVIEW_HELPERS_HOME/home/.zenoforge"
-jq -n --argjson read_at "$(date +%s)" '{freshness:"fresh",read_at:$read_at,max_age_seconds:900,five_h_pct:0,week_pct:1,cap_5h:60,cap_week:100}' \
-  > "$REVIEW_HELPERS_HOME/home/.zenoforge/zc-quota.json"
 REVIEW_CROSS_OUT="$(HOME="$REVIEW_HELPERS_HOME/home" AGENT_HOME="$REVIEW_HELPERS_HOME" PATH="$REVIEW_HELPERS_HOME/bin:$PATH" bash -c '
   source "$0/lib.sh"
   work="$(model_policy identity work)"
   review="$(model_policy identity review)"
-  [ "${review%%:*}" != "${work%%:*}" ] && echo "policy review role is cross-provider"
+  echo "policy-review: $review"
   echo "codex-implementer-review: $(review_model_for_implementer 4293 "$work")"
-  echo "zcode-implementer-review: $(review_model_for_implementer 4293 "$review")"
+  echo "zcode-implementer-review: $(review_model_for_implementer 4293 "zcode:GLM-5.3:max")"
 ' "$SCRIPT_DIR" 2>/dev/null)"
-assert_contains "a codex implementer is reviewed by the other provider" "$REVIEW_CROSS_OUT" "codex-implementer-review: $CROSS_REVIEW_IDENTITY"
-assert_contains "a zcode implementer is reviewed by the codex work role" "$REVIEW_CROSS_OUT" "zcode-implementer-review: $MODEL_POLICY_TEST_WORK_IDENTITY"
-assert_contains "the pinned review role is cross-provider" "$REVIEW_CROSS_OUT" "policy review role is cross-provider"
-
-# The zcode runner parses the fenced verdict into the shared envelope.
-REVIEW_RUNNER_OUT="$(HOME="$REVIEW_HELPERS_HOME/home" AGENT_HOME="$REVIEW_HELPERS_HOME" PATH="$REVIEW_HELPERS_HOME/bin:$PATH" bash -c '
-  source "$0/lib.sh"
-  schema="$(mktemp)"; prompt="$(mktemp)"; wt="$(mktemp -d)"
-  echo "{\"type\":\"object\",\"properties\":{\"verdict\":{\"type\":\"string\"},\"report_md\":{\"type\":\"string\"}},\"required\":[\"verdict\",\"report_md\"]}" > "$schema"
-  echo "Run the the product code review skill." > "$prompt"
-  run_model_json "$wt" "$(model_policy identity review)" 1 "$schema" "$prompt" "" review | jq -c "{is_error, verdict: .structured_output.verdict}"
-  rm -f "$schema" "$prompt"
-' "$SCRIPT_DIR" 2>/dev/null)"
-assert_contains "run_model_json dispatches a zcode review and parses the verdict" "$REVIEW_RUNNER_OUT" '"is_error":false'
-assert_contains "the zcode review verdict reaches the shared envelope unchanged" "$REVIEW_RUNNER_OUT" '"verdict":"NOT_READY"'
+assert_contains "the policy review role resolves to Claude Haiku" "$REVIEW_CROSS_OUT" "policy-review: claude:claude-haiku-5-5:high"
+assert_contains "a Codex implementer is reviewed by Claude Haiku" "$REVIEW_CROSS_OUT" "codex-implementer-review: claude:claude-haiku-5-5:high"
+assert_contains "a ZCode-authored head is reviewed by the Codex work role" "$REVIEW_CROSS_OUT" "zcode-implementer-review: $MODEL_POLICY_TEST_WORK_IDENTITY"
 rm -rf -- "$REVIEW_HELPERS_HOME"
-
-# No zcode runtime at all: review waits instead of using the author's family.
-REVIEW_FALLBACK_HOME="$(mktemp -d)"
-mkdir -p "$REVIEW_FALLBACK_HOME/state"
-cp "$CROSS_REVIEW_POLICY" "$REVIEW_FALLBACK_HOME/model-policy.json"
-printf '%s\n' '{"attempts":2}' > "$REVIEW_FALLBACK_HOME/state/4294.json"
-REVIEW_FALLBACK_OUT="$(AGENT_HOME="$REVIEW_FALLBACK_HOME" bash -c '
-  source "$0/lib.sh"
-  work="$(model_policy identity work)"
-  if review_model_for_implementer 4294 "$work"; then echo "unexpected-review-dispatch"; else echo "review-waits:$?"; fi
-' "$SCRIPT_DIR" 2>/dev/null)"
-rm -rf -- "$REVIEW_FALLBACK_HOME"
-assert_contains "missing cross runtime leaves the review pending" "$REVIEW_FALLBACK_OUT" "review-waits:75"
-assert_not_contains "missing cross runtime never dispatches a same-family reviewer" "$REVIEW_FALLBACK_OUT" "unexpected-review-dispatch"
-
-# A zcode quota hold blocks the cross reviewer even with the runtime present.
-REVIEW_QUOTA_HOME="$(mktemp -d)"
-mkdir -p "$REVIEW_QUOTA_HOME/state" "$REVIEW_QUOTA_HOME/bin" "$REVIEW_QUOTA_HOME/home/.zcode/v2"
-cp "$CROSS_REVIEW_POLICY" "$REVIEW_QUOTA_HOME/model-policy.json"
-cat > "$REVIEW_QUOTA_HOME/bin/zcode" <<'EOF'
-#!/usr/bin/env bash
-exit 0
-EOF
-chmod +x "$REVIEW_QUOTA_HOME/bin/zcode"
-jq -n --arg model "$CROSS_REVIEW_MODEL" '{config:{defaultModelSelection:{modelId:$model}}}' \
-  > "$REVIEW_QUOTA_HOME/home/.zcode/v2/provider_config.json"
-echo $(( $(date +%s) + 1800 )) > "$REVIEW_QUOTA_HOME/zcode-exhausted-until"
-printf '%s\n' '{"attempts":1}' > "$REVIEW_QUOTA_HOME/state/4295.json"
-REVIEW_QUOTA_OUT="$(HOME="$REVIEW_QUOTA_HOME/home" AGENT_HOME="$REVIEW_QUOTA_HOME" PATH="$REVIEW_QUOTA_HOME/bin:$PATH" bash -c '
-  source "$0/lib.sh"
-  work="$(model_policy identity work)"
-  provider_quota_exhausted zcode && echo "zcode quota hold read"
-  if review_model_for_implementer 4295 "$work"; then echo "unexpected-review-dispatch"; else echo "quota-review-waits:$?"; fi
-' "$SCRIPT_DIR" 2>/dev/null)"
-rm -rf -- "$REVIEW_QUOTA_HOME"
-assert_contains "a zcode quota hold is visible through the shared marker lookup" "$REVIEW_QUOTA_OUT" "zcode quota hold read"
-assert_contains "a held cross provider waits instead of reusing the author family" "$REVIEW_QUOTA_OUT" "quota-review-waits:75"
-assert_not_contains "a quota hold never dispatches a same-family reviewer" "$REVIEW_QUOTA_OUT" "unexpected-review-dispatch"
-
-# A live policy that predates the review role resolves no cross reviewer and
-# waits instead of dispatching a same-family reviewer.
-REVIEW_OLDPOLICY_HOME="$(mktemp -d)"
-mkdir -p "$REVIEW_OLDPOLICY_HOME/state"
-jq 'del(.roles.review)' "$MODEL_POLICY_TEST_DEFAULT_FILE" > "$REVIEW_OLDPOLICY_HOME/model-policy.json"
-printf '%s\n' '{"attempts":1}' > "$REVIEW_OLDPOLICY_HOME/state/4296.json"
-REVIEW_OLDPOLICY_OUT="$(AGENT_HOME="$REVIEW_OLDPOLICY_HOME" bash -c '
-  source "$0/lib.sh"
-  work="$(model_policy identity work)"
-  if review_model_for_implementer 4296 "$work"; then echo "unexpected-review-dispatch"; else echo "old-policy-waits:$?"; fi
-' "$SCRIPT_DIR" 2>/dev/null)"
-rm -rf -- "$REVIEW_OLDPOLICY_HOME"
-assert_contains "a policy without the review role waits" "$REVIEW_OLDPOLICY_OUT" "old-policy-waits:75"
-assert_not_contains "an unresolvable review role never dispatches the author's family" "$REVIEW_OLDPOLICY_OUT" "unexpected-review-dispatch"
-
-# A reply without a valid JSON object fails closed as an exec failure.
-REVIEW_MALFORMED_HOME="$(mktemp -d)"
-mkdir -p "$REVIEW_MALFORMED_HOME/bin"
-cp "$CROSS_REVIEW_POLICY" "$REVIEW_MALFORMED_HOME/model-policy.json"
-cat > "$REVIEW_MALFORMED_HOME/bin/zcode" <<'EOF'
-#!/usr/bin/env bash
-echo 'I looked at the diff and it seemed mostly fine, no JSON though'
-EOF
-chmod +x "$REVIEW_MALFORMED_HOME/bin/zcode"
-REVIEW_MALFORMED_OUT="$(AGENT_HOME="$REVIEW_MALFORMED_HOME" PATH="$REVIEW_MALFORMED_HOME/bin:$PATH" bash -c '
-  source "$0/lib.sh"
-  schema="$(mktemp)"; prompt="$(mktemp)"; wt="$(mktemp -d)"
-  echo "{\"type\":\"object\",\"properties\":{\"verdict\":{\"type\":\"string\"},\"report_md\":{\"type\":\"string\"}},\"required\":[\"verdict\",\"report_md\"]}" > "$schema"
-  echo "Run the the product code review skill." > "$prompt"
-  set +e
-  out="$(run_model_json "$wt" "$(model_policy identity review)" 1 "$schema" "$prompt" "" review)"
-  status=$?
-  set -e
-  echo "$out" | jq -c "{is_error, subtype}"
-  echo "exit=$status"
-  rm -f "$schema" "$prompt"
-' "$SCRIPT_DIR" 2>/dev/null)"
-rm -rf -- "$REVIEW_MALFORMED_HOME"
-assert_contains "a reply without a valid JSON object fails closed" "$REVIEW_MALFORMED_OUT" '"is_error":true'
-assert_contains "a malformed zcode reply is classified as an exec failure" "$REVIEW_MALFORMED_OUT" '"subtype":"zcode_exec_failure"'
-rm -f -- "$CROSS_REVIEW_POLICY"
 
 # Retired hand-queue routing is covered by hold.test.sh using issue-state and
 # GitHub fixtures, including comment and label failures and retry idempotency.

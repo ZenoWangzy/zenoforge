@@ -165,6 +165,28 @@ priority_admission_case() {
   eval "$runs_fn"; eval "$cpu_fn"
 }
 
+priority_admission_pacing_case() {
+  local gate="$fixture/priority-admission-gate" mem="$fixture/priority-admission-meminfo" psi="$fixture/priority-admission-psi"
+  local stamp="$gate/state/luna-admission.timestamp" runs_fn cpu_fn
+  local LUNA_GATE_HOME="$gate" LUNA_ADMIT_PACE_S=90 LUNA_ADMIT_AVAIL_MB=3328 LUNA_WORKER_PEAK_MB=512
+  local LUNA_MIN=0 LUNA_MAX=10 LUNA_CPU_TARGET=101 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0 LUNA_CPU_SAMPLE_TTL=999
+  local LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_WORKER_SLICE_DIR="$fixture/no-slice"
+  local PRIORITY_GATE_RUNS=0
+  runs_fn="$(declare -f codex_runs)"; cpu_fn="$(declare -f cpu_busy)"
+  codex_runs() { printf '%s\n' "$PRIORITY_GATE_RUNS"; }
+  cpu_busy() { printf '0\n'; }
+  mkdir -p "$gate" "$LUNA_WORKER_SLICE_DIR"
+  printf 'MemAvailable: 8192000 kB\n' > "$mem"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
+  rm -f -- "$stamp"
+  priority_admission_has_room normal 0 luna reserve || fail "scheduler room reservation failed: $BOX_ROOM_WHY"
+  [[ ! -e "$stamp" ]] || fail 'scheduler room reservation consumed the worker admission window'
+  LUNA_PRIORITY=normal box_has_room 0 luna || fail "worker admission failed after its reservation: $BOX_ROOM_WHY"
+  LUNA_PRIORITY=normal box_has_room 0 zc && fail 'a second, different worker was admitted in the first worker pace window'
+  [[ "$BOX_ROOM_WHY" == *'admission pace'* ]] || fail "second worker was refused for the wrong reason: $BOX_ROOM_WHY"
+  eval "$runs_fn"; eval "$cpu_fn"
+}
+
 priority_memory_case() {
   local mem="$fixture/priority-memory-meminfo" psi="$fixture/priority-memory-psi"
   local LUNA_MIN=0 LUNA_MAX=10 LUNA_AGE_ADMIT_SECONDS=1200 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=85
@@ -204,7 +226,7 @@ priority_memory_case() {
   footprint_recurrence_brief() { :; }
   dispatch_attempt_fields() { :; }
   set_unit() { return 0; }
-  dispatch_if_room issue-9 implement implement priority.log priority.md GLM-5.3 max 'test prompt' '' "$fixture/repo" '' '' \
+  dispatch_if_room issue-9 implement implement priority.log priority.md gpt-6-luna max 'test prompt' '' "$fixture/repo" '' '' \
     '{"id":"issue-9","stage":"implement-pending","history":[]}' false codex || fail 'first normal unit did not dispatch'
   [[ "$dispatch_calls" == 1 && "$box_calls" == 1 ]] || fail "first normal dispatch did not use one admission sample (dispatches=$dispatch_calls calls=$box_calls)"
   printf 'MemAvailable: 3072000 kB\n' > "$mem"
@@ -228,6 +250,7 @@ priority_memory_case() {
 if [[ -n "${SCHED_TEST_CASE:-}" ]]; then
   case "$SCHED_TEST_CASE" in
     priority_hold_admission) priority_admission_case; echo 'scheduler-gates.test.sh: priority_hold_admission PASS'; exit 0 ;;
+    priority_admission_pacing) priority_admission_pacing_case; echo 'scheduler-gates.test.sh: priority_admission_pacing PASS'; exit 0 ;;
     priority_hold_memory) priority_memory_case; echo 'scheduler-gates.test.sh: priority_hold_memory PASS'; exit 0 ;;
     claude_reviewer) claude_reviewer_case; echo 'scheduler-gates.test.sh: claude_reviewer PASS'; exit 0 ;;
     *) : ;;
@@ -867,7 +890,7 @@ lane_dispatch_tick() { # path-a path-b：写入两张 lane 票的单元与 state
 lane_dispatch_tick "engine/alpha.sh" "docs/agents/beta.md"
 [[ ${#DISPATCHED[@]} == 2 && "$(field issue-91 .stage)" == implement && "$(field issue-92 .stage)" == implement ]] \
   || fail "disjoint pipeline-system scopes were not dispatched together (${DISPATCHED[*]:-none}, 91=$(field issue-91 .stage), 92=$(field issue-92 .stage))"
-lane_dispatch_tick "engine/lib.sh" "engine/lib.sh"
+lane_dispatch_tick "engine/shared-helper.sh" "engine/shared-helper.sh"
 # Footprint only orders: the overlapping ticket is deferred behind issue-91 and still starts in the second pass, so no slot idles.
 [[ ${#DISPATCHED[@]} == 2 && "${DISPATCHED[0]}" == implement:issue-91 && "$(field issue-92 .stage)" == implement ]] \
   || fail "overlapping pipeline-system scope was refused or ran out of order (dispatched=${DISPATCHED[*]:-none}, 92=$(field issue-92 .stage))"
@@ -3568,8 +3591,6 @@ wait "$(jq -r '.workers[-1].pid' "$WORKERS")" || :
 [[ ! -e "$SUP/r51.md" ]] || fail 'failed claude run left a harvestable report'
 
 # ---------- 提供方上限：冷却+回退，不计无产出、不转人工 ----------
-# Use the allowed GLM review role here; the model policy intentionally keeps
-# forbidden families unavailable even when a provider cooldown is under test.
 MODEL_POLICY_FILE=""; MODEL_POLICY_FORBIDDEN_FILE=""; MODEL_POLICY_FORBIDDEN_WORDS=()
 printf 'tokens used\n617,176 20026092214463990\n' > "$fixture/tok.log"
 [[ "$(tokens_of "$fixture/tok.log")" == 617176 ]] || fail 'tokens_of must take only the first number'
@@ -3586,7 +3607,7 @@ cooling zcode || fail 'zcode not cooling after a session-limit death'
 NOW_EPOCH=$((NOW_EPOCH + 301)); cooling zcode || fail 'session limit released after 5 minutes'; NOW_EPOCH=$((NOW_EPOCH - 301))
 pick review && [[ "$PICK_MODEL" == gpt-6-luna && "$PICK_EFFORT" == max ]] || fail "review did not fall back while zcode cools ($PICK_MODEL)"
 NOW_EPOCH=$((NOW_EPOCH + 1801))
-pick review && [[ "$PICK_MODEL" == GLM-5.3 ]] || fail 'allowed GLM reviewer did not recover after its cooldown'
+pick review && [[ "$PICK_MODEL" == gpt-6-luna ]] || fail 'GLM review remained selectable after policy refusal'
 codex_model_saved="${CODEX_MODEL:-}"; CODEX_MODEL=""
 codex_quota_snapshot_saved="${CODEX_QUOTA_SNAPSHOT_FILE:-}"
 zcode_quota_snapshot_saved="${ZCODE_QUOTA_SNAPSHOT_FILE:-}"
@@ -3873,6 +3894,7 @@ REPO="$retire_repo_saved"
 
 # ---------- #4621：按 hotfix > opt > 普通 pipeline 让位；旧 waiter 不挡派发 ----------
 priority_admission_case
+priority_admission_pacing_case
 priority_memory_case
 rm -f "$LUNA_SLOTS"/wait-*
 units '{"units":[{"id":"issue-9","lane":"pr","stage":"review-pending","history":[]},{"id":"issue-opt","lane":"pr","legacy_direct_main":true,"stage":"review-pending","history":[]},{"id":"issue-hp","hotpatch":true,"stage":"review-pending","history":[]}]}'

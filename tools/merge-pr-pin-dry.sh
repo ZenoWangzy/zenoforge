@@ -6,7 +6,7 @@ merge_pr_pin_update_branch() {
 merge_pr_pin_dry_tools_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 merge_pr_pin_dry_ok() (
-  local pr="$1" head_sha="$2" raw paths path root ref fetched output home live_engine_link live_artifact pr_repo main_sha current_main
+  local pr="$1" head_sha="$2" raw paths path root ref fetched output home live_engine_link live_artifact pr_repo main_sha current_main ls_remote_status
   local -a files=()
   pr_repo="$(gh_key_cache_repo)" && raw="$(gh_pr_files_cached "$pr_repo" "$pr" "$head_sha")" \
     && paths="$(jq -rs 'add // [] | [.[] | (.filename, .previous_filename // empty)] | unique | join("\n")' <<<"$raw")" || {
@@ -48,9 +48,14 @@ merge_pr_pin_dry_ok() (
     merge_pr_refuse "$pr" "$output"
     return 1
   fi
-  if ! current_main="$(git -C "$root" ls-remote --exit-code origin refs/heads/main)" \
-    || [[ "${current_main%%$'\t'*}" != "$main_sha" ]]; then
-    merge_pr_pin_update_branch "$pr" "$head_sha" 'engine main changed during the artifact preflight' || return $?
+  if current_main="$(git -C "$root" ls-remote --exit-code origin refs/heads/main)"; then
+    if [[ "${current_main%%$'\t'*}" != "$main_sha" ]]; then
+      merge_pr_pin_update_branch "$pr" "$head_sha" 'engine main changed during the artifact preflight' || return $?
+    fi
+  else
+    ls_remote_status=$?
+    merge_pr_refuse "$pr" "could not verify engine main during the artifact preflight (git ls-remote exited $ls_remote_status)"
+    return 1
   fi
   printf '%s\n' "$output" >&2
 )

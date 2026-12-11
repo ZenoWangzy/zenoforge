@@ -200,11 +200,14 @@ function workerReportFailures(base, head) {
   return files.map((file) => `${file}: worker report file is added or modified; fix with git rm --cached ${file}`);
 }
 
-function pullRequestBody() {
+function pullRequestTexts() {
   const eventPath = process.env.GITHUB_EVENT_PATH;
-  if (!eventPath) return '';
+  if (!eventPath) return [];
   const event = JSON.parse(readFileSync(eventPath, 'utf8'));
-  return typeof event.pull_request?.body === 'string' ? event.pull_request.body : '';
+  return [
+    { label: 'PR title', content: typeof event.pull_request?.title === 'string' ? event.pull_request.title : '' },
+    { label: 'PR body', content: typeof event.pull_request?.body === 'string' ? event.pull_request.body : '' },
+  ];
 }
 
 function commitMessages(base, head) {
@@ -268,7 +271,9 @@ function scanDiffAndMetadata(base, head, terms, failures) {
   for (const message of commitMessages(base, head)) {
     for (const [index, line] of message.content.split(/\r?\n/).entries()) record(message.label, index + 1, line);
   }
-  for (const [index, line] of pullRequestBody().split(/\r?\n/).entries()) record('PR body', index + 1, line);
+  for (const { label, content } of pullRequestTexts()) {
+    for (const [index, line] of content.split(/\r?\n/).entries()) record(label, index + 1, line);
+  }
   failures.push(...found);
 }
 

@@ -255,12 +255,14 @@ record_run_spend() { # → one spend_runs record on the unit of each finished wo
     && say "spend ledger recorded $(grep -c . <<<"$out") run(s)" || say "spend ledger write failed"
 }
 
-unit_fresh_tokens() { jqf -r '[(.spend_runs // [])[] | .fresh_tokens // 0] | add // 0' <<<"$1"; }
+unit_fresh_tokens() { jqf -r '(.spend_runs // []) as $runs
+  | if all($runs[]; if (.fresh_tokens | type) == "number" then .fresh_tokens >= 0 and .fresh_tokens == (.fresh_tokens | floor) else false end)
+    then ([$runs[].fresh_tokens] | add // 0) else "unknown" end' <<<"$1"; }
 
-token_spend_verdict() { # unit-json → hard | soft | refill | ok
+token_spend_verdict() {
   local total
   total="$(unit_fresh_tokens "$1")"
-  [[ "$total" =~ ^[0-9]+$ ]] || { echo ok; return 0; }
+  [[ "$total" =~ ^[0-9]+$ ]] || { echo unknown; return 0; }
   if (( total >= TOKEN_PARK_HARD_TOKENS )); then echo hard
   elif (( total >= TOKEN_PARK_SOFT_TOKENS )); then
     jqf -r '(.history // []) as $h
@@ -268,6 +270,18 @@ token_spend_verdict() { # unit-json → hard | soft | refill | ok
         elif any($h[]; .stage == "token-park" and ((.result // "") | startswith("soft"))) then "refill"
         else "soft" end' <<<"$1"
   else echo ok; fi
+}
+
+token_spend_unknown() {
+  local id="$1" unit_json="$2"
+  if jqf -e 'any((.history // [])[]; .stage == "supervisor-escalated" and ((.result // "") | startswith("unknown worker spend:")))' <<<"$unit_json" >/dev/null 2>&1; then
+    return 0
+  fi
+  to_supervisor "$id" "unknown worker spend: lifetime fresh-token spend cannot be measured; dispatch is held until the run ledger is corrected" \
+    'Resolve unknown worker spend before dispatch' \
+    'the token gate cannot prove lifetime fresh-token spend' \
+    'one or more worker runs has missing, null, or invalid fresh_tokens' \
+    '["Review and correct the run ledger before dispatch"]'
 }
 
 token_park_class() { # unit-json → report-gate-loop | hot-file-churn | undersized | unclassified
@@ -364,6 +378,7 @@ token_spend_gate() { # id unit-json [check-only] → 0 when the unit may dispatc
       say "token refill unit=$id after $ruling"
       return 0 ;;
     soft) token_spend_park "$id" "$u" soft || :; return 1 ;;
+    unknown) token_spend_unknown "$id" "$u" || :; return 1 ;;
     *) token_spend_park "$id" "$u" hard || :; return 1 ;;
   esac
 }

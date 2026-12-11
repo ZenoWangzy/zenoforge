@@ -4,6 +4,7 @@ cost rows and totals out.
 
 Run through worker_cost.test.sh. Expected numbers are worked by hand from each fixture, never
 recomputed with the module's own formulas."""
+import builtins
 import contextlib
 import io
 import json
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import worker_cost as wc  # noqa: E402
@@ -577,6 +579,102 @@ class RunRowsMemo(unittest.TestCase):
         finally:
             wc.measure = original
         return rows, stderr, opened
+
+    def test_memo_miss_reads_each_worker_log_once_and_hit_reads_none(self):
+        codex = "impl-issue-5-20261020T120000Z.worker.log"
+        zcode = "review-6-20261020T120500Z.worker.log"
+        zcode_events = "review-7-20261020T121000Z.worker.log"
+        footer = "impl-issue-8-20261020T121500Z.worker.log"
+        self.workers([
+            {"log": codex, "unit": "issue-5", "type": "implement", "mode": "fresh"},
+            {"log": zcode, "unit": "issue-6", "type": "review"},
+            {"log": zcode_events, "unit": "issue-7", "type": "rereview"},
+            {"log": footer, "unit": "issue-8", "type": "repair"},
+        ])
+        self.log(codex, ["x" * 60_000] + codex_json_stream(
+            "aaaaaaaa-0000-0000-0000-000000000001",
+            [{"input_tokens": 200, "cached_input_tokens": 150, "output_tokens": 20}]))
+        self.log(zcode, [json.dumps({"type": "result", "usage": {
+            "input_tokens": 100, "cache_read_input_tokens": 10,
+            "cache_creation_input_tokens": 5, "output_tokens": 2}})])
+        self.log(zcode_events, [json.dumps({"payload": {"type": "model_request_completed", "usage": {
+            "inputTokens": 100, "cacheReadTokens": 40, "cacheWriteTokens": 10, "outputTokens": 5}}})])
+        self.log(footer, ["codex", "tokens used", "12,345", "done"])
+        paths = {os.path.join(self.sup, name) for name in (codex, zcode, zcode_events, footer)}
+        expected_bytes = sum(os.path.getsize(path) for path in paths)
+        opened = []
+        read_bytes = {}
+        original_open = builtins.open
+
+        class CountedReader:
+            def __init__(self, path, source):
+                self.path, self.source = path, source
+
+            def __enter__(self):
+                self.source.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.source.__exit__(*args)
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                value = next(self.source)
+                self.count(value)
+                return value
+
+            def read(self, *args):
+                value = self.source.read(*args)
+                self.count(value)
+                return value
+
+            def count(self, value):
+                read_bytes[self.path] = read_bytes.get(self.path, 0) + len(
+                    value if isinstance(value, bytes) else value.encode("utf-8"))
+
+            def __getattr__(self, name):
+                return getattr(self.source, name)
+
+        def count_log_open(path, *args, **kwargs):
+            path = os.fspath(path)
+            if path in paths:
+                opened.append(path)
+                return CountedReader(path, original_open(path, *args, **kwargs))
+            return original_open(path, *args, **kwargs)
+
+        with patch("builtins.open", side_effect=count_log_open):
+            rows, stderr = self.run_rows()
+        self.assertCountEqual(opened, list(paths))
+        self.assertEqual(read_bytes, {path: os.path.getsize(path) for path in paths})
+        self.assertIn(f"read_mb={round(expected_bytes / 1e6, 1)}", stderr)
+        by_log = {row["log"]: row for row in rows}
+        self.assertEqual((by_log[codex]["unit"], by_log[codex]["phase"], by_log[codex]["backend"],
+                          by_log[codex]["usage"].input, by_log[codex]["usage"].cached,
+                          by_log[codex]["usage"].output), ("issue-5", "implement", "codex", 200, 150, 20))
+        self.assertEqual((by_log[zcode]["unit"], by_log[zcode]["phase"], by_log[zcode]["backend"]),
+                         ("issue-6", "review", "zcode"))
+        self.assertEqual((by_log[zcode]["backend"], by_log[zcode]["usage"].input,
+                          by_log[zcode]["usage"].cached, by_log[zcode]["usage"].output),
+                         ("zcode", 115, 10, 2))
+        self.assertEqual((by_log[zcode_events]["unit"], by_log[zcode_events]["phase"],
+                          by_log[zcode_events]["backend"]), ("issue-7", "rereview", "zcode"))
+        self.assertEqual((by_log[zcode_events]["backend"], by_log[zcode_events]["usage"].input,
+                          by_log[zcode_events]["usage"].cached, by_log[zcode_events]["usage"].output),
+                         ("zcode", 100, 40, 5))
+        self.assertEqual((by_log[footer]["unit"], by_log[footer]["phase"], by_log[footer]["backend"],
+                          by_log[footer]["footer_tokens"], by_log[footer]["usage"]),
+                         ("issue-8", "repair", "codex", 12_345, None))
+
+        opened.clear()
+        read_bytes.clear()
+        with patch("builtins.open", side_effect=count_log_open):
+            second, hit_stderr = self.run_rows()
+        self.assertEqual(opened, [])
+        self.assertEqual(read_bytes, {})
+        self.assertEqual(second, rows)
+        self.assertIn("files=4 hit=4 read=0 read_mb=0.0 rebuilt=0", hit_stderr)
 
     def test_second_call_opens_no_unchanged_log_and_returns_equal_rows(self):
         self.workers([{"log": "impl-issue-5-20261020T120000Z.worker.log", "unit": "issue-5",

@@ -436,7 +436,7 @@ codex_credits_open() { # role -> 0 while that role may spend credits
 codex_credits_review_open() { # author-family -> 0 when this review may run on Codex credits; a Claude author only while GLM is held
   case "$1" in
     glm) ;;
-    claude) if zcode_review_open; then return 1; fi ;;
+    claude) if model_policy_family_allowed_for_role glm review && zcode_review_open; then return 1; fi ;;
     *) return 1 ;;
   esac
   codex_credits_open review
