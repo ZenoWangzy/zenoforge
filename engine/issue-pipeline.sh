@@ -263,22 +263,16 @@ pipeline_batch_claim_drop() {
 }
 pipeline_batch_claim_keep() { # renew every member after the batch transient unit starts
   local owner="$1" unit="$2" issue key; shift 2
-  local -a renewed=()
   for issue in "$@"; do
     key="$(coord_issue_key "$issue")" || return 2
     if ! coord_renew "$key" "$owner"; then
-      echo "issue-pipeline: batch claim renewal failed for #$issue; dropping only that member and continuing $unit" >&2
-      pipeline_batch_claim_drop "$owner" "$issue"
-      continue
+      echo "issue-pipeline: batch claim renewal failed for #$issue; stopping $unit, releasing all members" >&2
+      systemctl --user stop "$unit" >/dev/null 2>&1 || :
+      pipeline_batch_claim_drop "$owner" "$@"
+      return 0
     fi
-    renewed+=("$issue")
   done
-  if ((${#renewed[@]})); then
-    echo "issue-pipeline: batch claim=owned unit=$unit issues=${renewed[*]}" >&2
-  else
-    echo "issue-pipeline: batch claim renewal kept no member claims; leaving $unit running" >&2
-  fi
-  return 0
+  echo "issue-pipeline: batch claim=owned unit=$unit issues=$*" >&2
 }
 PIPELINE_STAGE=""
 EVENT_REFILL=0
