@@ -15,7 +15,8 @@ for pair in $EXPECTED_TLC; do
   out="$("$TLA_HOME/jre/bin/java" -cp "$TLA_HOME/tla2tools.jar" tlc2.TLC -deadlock -workers 1 -config "$RUN/$cfg.cfg" -metadir "$RUN/$cfg-meta" "$RUN/RevertHold.tla" 2>&1)" || :
   states="$(grep -oE '[0-9]+ distinct states found' <<< "$out" | tail -1 | cut -d' ' -f1)"
   if grep -q 'No error has been found' <<< "$out"; then got=PASS
-  elif [[ "$(grep -oE 'Invariant [A-Za-z]+ is violated|Temporal property [A-Za-z]+ was violated' <<< "$out" | head -1)" =~ ^(Invariant|Temporal\ property)\ ([A-Za-z]+)\ (is|was)\ violated$ ]]; then got="${BASH_REMATCH[2]}"
+  elif [[ "$(grep -oE 'Invariant [A-Za-z]+ is violated' <<< "$out" | head -1)" =~ ^Invariant\ ([A-Za-z]+)\ is\ violated$ ]]; then got="${BASH_REMATCH[1]}"
+  elif grep -qE 'Temporal propert(y [A-Za-z]+ was|ies were) violated' <<< "$out"; then got=NoStuck
   else got=ERROR; fi
   if [[ "$got" == PASS ]]; then echo "TLC $cfg: PASS (expected $want; $states distinct states)"
   else echo "TLC $cfg: Invariant $got is violated (expected $want)"; fi
