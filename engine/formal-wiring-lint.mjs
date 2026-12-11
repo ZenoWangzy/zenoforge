@@ -15,14 +15,19 @@ export function formalWiringFailures(headFiles, readSource) {
       return '';
     }
   };
-  const mappings = headFiles.filter((file) => /^engine\/related-tests\.d\/[^/]+\.json$/.test(file)).map(read);
+  const selected = new Set();
+  for (const file of headFiles.filter((name) => /^engine\/related-tests\.d\/[^/]+\.json$/.test(name))) {
+    try {
+      for (const tests of Object.values(JSON.parse(read(file)))) for (const test of [].concat(tests)) selected.add(test);
+    } catch {}
+  }
   const failures = [];
   for (const dir of dirs) {
     const prefix = `engine/formal/${dir}/`;
-    const tlcTests = headFiles.filter((file) => file.startsWith(prefix) && file.endsWith('.test.sh') && !file.slice(prefix.length).includes('/') && /tla2tools|tlc2/.test(read(file)));
+    const tlcTests = headFiles.filter((file) => file.startsWith(prefix) && file.endsWith('.test.sh') && !file.slice(prefix.length).includes('/') && /tla2tools|tlc2/.test(read(file).replace(/^\s*#.*$/gm, '')));
     if (!tlcTests.length) {
       failures.push(`${prefix} has no *.test.sh that runs TLC: add ${prefix}verify-model.test.sh in the style of engine/formal/unit-lifecycle/verify-model.test.sh`);
-    } else if (!tlcTests.some((test) => mappings.some((text) => text.includes(`"${test}"`)))) {
+    } else if (!tlcTests.some((test) => selected.has(test))) {
       failures.push(`${prefix} has no engine/related-tests.d entry that selects its TLC test: add engine/related-tests.d/${dir}.json mapping the engine files its replay reads to ${tlcTests[0]}`);
     }
   }

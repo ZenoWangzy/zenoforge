@@ -169,7 +169,9 @@ U2 and U4 rank above some seed rows but are outside the five seed areas. No mode
 
 ## CI wiring of the three models (#3473)
 
-How each model reaches CI at this commit. PR and most push runs select suites with `.github/workflows/engine-tests.yml:134` (`node engine/focused-test-paths.mjs --range`); the full suite runs only on a manual dispatch, when no verified base is found, or when a selection file changed (`.github/workflows/engine-tests.yml:115` (`full_suite=true`)).
+Snapshot at the commit before #3473 landed: dispatch-claim and github-stage-labels now have a TLC test and an `engine/related-tests.d` entry, and `engine/formal-wiring-lint.mjs` refuses a model dir without both. The rows below show the state this PR fixed.
+
+How each model reached CI at that commit. PR and most push runs select suites with `.github/workflows/engine-tests.yml:134` (`node engine/focused-test-paths.mjs --range`); the full suite runs only on a manual dispatch, when no verified base is found, or when a selection file changed (`.github/workflows/engine-tests.yml:115` (`full_suite=true`)).
 
 | Model | Test that runs TLC | TLC in CI | Selected by | Evidence |
 |---|---|---|---|---|

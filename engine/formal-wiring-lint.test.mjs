@@ -32,6 +32,21 @@ test('a mapping that names the directory but not its TLC test does not count', (
   }
 });
 
+test('a mapping that has the TLC test only as a key or the jar only in a comment does not count', () => {
+  const mapping = 'engine/related-tests.d/fixture-model.json';
+  sources[mapping] = `{"${tlcTest}": ["engine/formal/fixture-model/replay.test.sh"]}`;
+  const original = sources[tlcTest];
+  try {
+    assert.equal(formalWiringFailures([...files, mapping], read).length, 1);
+    sources[mapping] = `{"engine/lib.sh": ["${tlcTest}"]}`;
+    sources[tlcTest] = '# tla2tools tlc2.TLC lives elsewhere\necho replay only\n';
+    assert.match(formalWiringFailures([...files, mapping], read)[0], /has no \*\.test\.sh that runs TLC/);
+  } finally {
+    sources[tlcTest] = original;
+    delete sources[mapping];
+  }
+});
+
 test('the same model dir passes once a mapping names it', () => {
   const mapping = 'engine/related-tests.d/fixture-model.json';
   sources[mapping] = `{"engine/lib.sh": ["${tlcTest}"]}`;
