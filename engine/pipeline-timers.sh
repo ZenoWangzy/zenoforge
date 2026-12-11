@@ -14,6 +14,13 @@ timer_setup_pending_dir="$AGENT_HOME/pipeline-timer-enable-pending"
 if [[ "${ZF_COORD:-off}" != on ]]; then
   local_timer_list=/dev/null
 fi
+pipeline_timer_rows() {
+  cat "$timer_list" "$local_timer_list" 2>/dev/null || true
+  if ! awk -v prefix="$UNIT_PREFIX" '$1 == (prefix "-intake-judge.timer") || $1 == "zenoforge-intake-judge.timer" {found=1} END {exit !found}' \
+    "$timer_list" "$local_timer_list" 2>/dev/null; then
+    printf '%s\n' 'zenoforge-intake-judge.timer - timer-alerted-zenoforge-intake-judge.timer'
+  fi
+}
 host_ops_dir="$(zf_host_ops_dir)"
 host_unit_src_dir="$host_ops_dir/scripts/agent/systemd"
 units_changed=0
@@ -62,7 +69,7 @@ while read -r timer _; do
   else
     timer_preexisting["$timer"]=0
   fi
-done < <(cat "$timer_list" "$local_timer_list" 2>/dev/null || true)
+done < <(pipeline_timer_rows)
 
 unitgen_args=()
 if [[ "${ZF_TIMERS:-systemd}" != loop ]]; then
@@ -102,6 +109,7 @@ if [[ -s "$AGENT_HOME/PAUSE" ]]; then
   timer_pause_resume="$(jq -r '(.resume? // empty) | strings' "$AGENT_HOME/PAUSE" 2>/dev/null | tr -s ' \t;,' '\n' || true)"
 fi
 
+stop_file="${ZF_STOP_FILE:-${ZF_HOME:-$HOME/.zenoforge}/state/ZENOFORGE-STOP}"
 while read -r timer timer_off_variable timer_alert_marker; do
   case "$timer" in
     ''|\#*) continue ;;
@@ -126,6 +134,10 @@ while read -r timer timer_off_variable timer_alert_marker; do
   if [[ -n "$timer_pause_resume" ]] && grep -Fxq -- "$timer" <<< "$timer_pause_resume"; then
     echo "pipeline-timers: left $timer alone: the PAUSE file names it in resume" >&2
     rm -f "$timer_alerted_file"
+    continue
+  fi
+  if [[ -e "$stop_file" ]]; then
+    echo "pipeline-timers: left $timer alone: ZENOFORGE-STOP is set at $stop_file" >&2
     continue
   fi
   if [[ "$timer_off_variable" != - ]]; then
@@ -189,4 +201,4 @@ while read -r timer timer_off_variable timer_alert_marker; do
       2>/dev/null || true
     touch "$timer_alerted_file" 2>/dev/null || true
   fi
-done < <(cat "$timer_list" "$local_timer_list" 2>/dev/null || true)
+done < <(pipeline_timer_rows)

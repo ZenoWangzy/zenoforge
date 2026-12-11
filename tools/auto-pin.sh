@@ -47,6 +47,19 @@ auto_pin_active_sha() {
   printf '%s\n' "$active"
 }
 
+auto_pin_reseed_active() {
+  local active target seed_rec seed_now
+  active=$(auto_pin_active_sha) || return 0
+  target=$AGENT_HOME/checkout
+  [[ -e $target/.git ]] || return 0
+  seed_rec=$(jq -r '.seed // empty' "$ZF_STATE_HOME/engine-pin-configs/$active/build.json" 2>/dev/null || true)
+  seed_now=$(git -C "$target" log -1 --format=%H -- .zenoforge 2>/dev/null || true)
+  [[ -n "$seed_now" && "$seed_now" != "$seed_rec" ]] || return 0
+  bash "$C/tools/pin-reseed.sh" --check "$active" "$target" || true
+  bash "$C/tools/pin-reseed.sh" "$active" "$target" || echo "auto-pin: re-seed failed for active=$active" >&2
+  return 0
+}
+
 # The pin is when main's tools become the live ones, so the same moment moves the shared tool clone that sessions run tools
 # from (quick-land, test-receipt: row 887). Bounded, and log-only on error: the sync never fails, delays or undoes the pin.
 # A clone someone made dirty or committed in is left untouched and named in the alerts file, once per clone HEAD and reason.
@@ -196,7 +209,7 @@ auto_pin_pass() {
     else
       next=$(git -C "$C" rev-list -1 --first-parent origin/main)
     fi
-    if [[ -z $next ]]; then sleep "$idle"; return 0; fi
+    if [[ -z $next ]]; then auto_pin_reseed_active; sleep "$idle"; return 0; fi
     git -C "$C" checkout -q --detach "$next" || return 1
     requested_selector=$next
   fi

@@ -74,12 +74,60 @@ park_ci_red_for_main_red() { # id PR head check-rows-json -> parked when every f
   return 1
 }
 
-# 所有 update-branch 都走这一个封装：expected_head_sha 钉住观察到的 head，GitHub 在 head 已变时返回 422，不会更新陌生提交。
+ci_update_branch_anchor_guard() {
+  local pr="$1" head="$2" main="${MAIN_HEAD:-}" merge_output tree duplicate
+  [[ -n "${ROOT:-}" ]] || return 0
+  [[ "$main" =~ ^[0-9a-f]{40,64}$ ]] || main="$(git -C "$ROOT" rev-parse --verify refs/remotes/origin/main 2>/dev/null || true)"
+  if [[ ! "$main" =~ ^[0-9a-f]{40,64}$ ]]; then
+    [[ -f "$ROOT/docs/enforced-rules.md" ]] || return 0
+    say "update-branch refused PR#$pr: cannot identify main for the enforced-rule anchor check"
+    return 1
+  fi
+  if ! git -C "$ROOT" cat-file -e "$main^{commit}" 2>/dev/null; then
+    [[ -f "$ROOT/docs/enforced-rules.md" ]] || return 0
+    say "update-branch refused PR#$pr: main tree is unavailable for the enforced-rule anchor check"
+    return 1
+  fi
+  if ! git -C "$ROOT" cat-file -e "$main:docs/enforced-rules.md" 2>/dev/null \
+      && [[ ! -f "$ROOT/docs/enforced-rules.md" ]]; then
+    return 0
+  fi
+  if ! git -C "$ROOT" cat-file -e "$head^{commit}" 2>/dev/null; then
+    git -C "$ROOT" fetch -q --no-tags origin "refs/pull/$pr/head" >/dev/null 2>&1 || {
+      say "update-branch refused PR#$pr: PR head is unavailable for the enforced-rule anchor check"
+      return 1
+    }
+  fi
+  if ! git -C "$ROOT" cat-file -e "$head^{commit}" 2>/dev/null; then
+    say "update-branch refused PR#$pr: expected head is unavailable for the enforced-rule anchor check"
+    return 1
+  fi
+  merge_output="$(git -C "$ROOT" merge-tree --write-tree "$main" "$head" 2>/dev/null)" || true
+  tree="${merge_output%%$'\n'*}"
+  if [[ ! "$tree" =~ ^[0-9a-f]{40,64}$ ]]; then
+    say "update-branch refused PR#$pr: could not inspect the enforced-rule merge result"
+    return 1
+  fi
+  duplicate="$(git -C "$ROOT" show "$tree:docs/enforced-rules.md" 2>/dev/null \
+    | sed -nE 's/^\|.*<a name="(rule-[a-z0-9-]+)"><\/a>.*/\1/p' \
+    | LC_ALL=C sort | uniq -d)" || {
+    say "update-branch refused PR#$pr: could not read enforced-rule anchors from the merge result"
+    return 1
+  }
+  if [[ -n "$duplicate" ]]; then
+    duplicate="${duplicate%%$'\n'*}"
+    say "update-branch refused PR#$pr: merge with main would duplicate rule anchor $duplicate"
+    return 1
+  fi
+  return 0
+}
+
 ci_update_branch() { pr_branch_writer_gate "" "$1" "$2" || return 1; if [[ "${AGED_PR_CI_GUARDED:-false}" != true ]] && declare -F aged_pr_admission_run >/dev/null 2>&1; then aged_pr_admission_run aged_pr_ci_update "$@"; return $?; fi
   if jqf -e --argjson pr "$1" 'any(.units[]; .pr == $pr and .supervisor_owned == true)' "$UNITS" >/dev/null 2>&1; then
     say "update-branch refused PR#$1: supervisor-owned hotfix lane; the hotfix supervisor maintains the branch"
     return 1
   fi
+  ci_update_branch_anchor_guard "$1" "$2" || return 1
   tick_prs_changed
   gh api -X PUT "repos/{owner}/{repo}/pulls/$1/update-branch" -f "expected_head_sha=$2" >/dev/null 2>&1
 }

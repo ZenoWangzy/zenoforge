@@ -8,10 +8,6 @@ mkdir -p "$candidate/engine/nested"
 copy_agent_library "$candidate/engine"
 mkdir -p "$candidate/.zenoforge/state"
 cp "$scripts/model-policy.default.json" "$candidate/.zenoforge/model-policy.default.json"
-# lesson-guard-schema validates machine_checks test files for registry
-# records dated on/after its schema start; suite files are the one class the
-# closure helper excludes on purpose, so follow the register here (empty
-# today, self-maintaining once a schema-dated record lands).
 while IFS= read -r suite; do
   suite="${suite#\$\{REPO_DIR\}/}"
   [[ -f "$MODEL_POLICY_TEST_REPO/$suite" ]] || continue

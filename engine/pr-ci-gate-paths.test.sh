@@ -59,8 +59,8 @@ done
 
 engine_tests_self_trigger='.github/workflows/engine-tests.yml'
 engine_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/$engine_tests_self_trigger")"
-grep -qxF "  group: \${{ github.workflow }}-\${{ github.event_name }}-\${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.event_name == 'push' && github.ref || github.event_name == 'workflow_dispatch' && github.sha }}" <<< "$engine_concurrency" \
-  || fail "engine-tests main pushes must group by ref, dispatches by SHA and pull requests by number"
+grep -qxF '  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}' <<< "$engine_concurrency" \
+  || fail "engine-tests pushes and dispatches must group by SHA and pull requests by number"
 grep -qxF "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" <<< "$engine_concurrency" \
   || fail "engine-tests must cancel in-progress runs only for pull requests"
 clean_host_concurrency="$(sed -n '/^concurrency:$/,/^jobs:$/p' "$root/.github/workflows/clean-host-install.yml")"
@@ -127,16 +127,16 @@ adr_check_step="$(awk '
   || fail "engine-tests.yml does not load the ADR checker from origin/main for stale PR heads"
 [[ "$adr_check_step" == *'node "$RUNNER_TEMP/check-pr-adr-numbers.mjs"'* ]] \
   || fail "engine-tests.yml does not run the origin/main ADR checker for stale PR heads"
-pr_ratchet_job="$(sed -n '/^  tighten-ratchet-baselines-pr:$/,/^  tighten-ratchet-baselines:$/p' "$root/.github/workflows/engine-tests.yml")"
-grep -qxF '    name: tighten-ratchet-baselines' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check has the wrong job name"
-grep -qxF '    needs: suites' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not wait for successful suites"
-grep -Fq "github.event_name == 'pull_request'" <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not run on pull requests"
-grep -Fq '      contents: read' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check has write permissions"
-grep -Fq -- '- run: npm ci' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not install locked local dependencies"
-grep -Fq 'node tools/comment-ratchet.mjs --tighten' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not tighten the comment baseline"
-grep -Fq 'bash tools/size-ratchet.sh --tighten' <<< "$pr_ratchet_job" || fail "ratchet baseline PR check does not tighten the size baseline"
-if grep -Fq 'git push origin HEAD:main' <<< "$pr_ratchet_job"; then
-  fail "ratchet baseline PR check can push to main"
+pr_suites_job="$(sed -n '/^  suites:$/,/^  tighten-ratchet-baselines:$/p' "$root/.github/workflows/engine-tests.yml")"
+grep -Fq "github.event_name == 'pull_request' && matrix.shard == 0" <<< "$pr_suites_job" || fail "PR ratchets are not limited to shard zero"
+grep -Fq 'name: Tighten ratchet baselines' <<< "$pr_suites_job" || fail "PR ratchet validation step is missing"
+grep -Fq 'PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}' <<< "$pr_suites_job" || fail "PR ratchet validation does not use the PR head"
+grep -Fq 'git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"' <<< "$pr_suites_job" || fail "PR ratchet validation cannot fetch the PR head"
+grep -Fq 'git checkout --detach "$PR_HEAD_SHA"' <<< "$pr_suites_job" || fail "PR ratchet validation does not check out the PR head"
+grep -Fq 'node tools/comment-ratchet.mjs --tighten' <<< "$pr_suites_job" || fail "PR suite shard does not tighten the comment baseline"
+grep -Fq 'bash tools/size-ratchet.sh --tighten' <<< "$pr_suites_job" || fail "PR suite shard does not tighten the size baseline"
+if grep -Fq '  tighten-ratchet-baselines-pr:' "$root/.github/workflows/engine-tests.yml"; then
+  fail "PR ratchet validation still has a standalone job"
 fi
 if grep -Fq 'npm install -g typescript' "$root/.github/workflows/engine-tests.yml"; then
   fail "engine-tests relies on a global TypeScript install"
@@ -335,7 +335,11 @@ grep -Fq 'fetch-depth: 0' <<< "$ratchet_job" || fail "comment-ratchet does not f
 grep -Fq -- '- run: npm ci' <<< "$ratchet_job" || fail "comment-ratchet does not install locked local dependencies"
 grep -Fq 'node tools/comment-ratchet.mjs --changed origin/main' <<< "$ratchet_job" || fail "comment-ratchet does not check changed files against origin/main"
 
-portable_shim_job="$(grep -A12 -m1 '^  portable-shim-contract-macos:$' "$root/.github/workflows/engine-tests-macos.yml" || true)"
+portable_shim_job="$(awk '
+  $0 == "  portable-shim-contract-macos:" { capturing = 1 }
+  capturing && /^  [^ ]/ && $0 != "  portable-shim-contract-macos:" { exit }
+  capturing { print }
+' "$root/.github/workflows/engine-tests-macos.yml")"
 [[ -n "$portable_shim_job" ]] || fail "engine-tests-macos.yml has no macOS portable-shim contract job"
 grep -qxF '    runs-on: ${{ matrix.os }}' <<< "$portable_shim_job" || fail "portable-shim contract job does not use its OS matrix"
 grep -qxF '        os: [macos-15-intel]' <<< "$portable_shim_job" || fail "portable-shim contract job does not use the available macOS runner"

@@ -4,6 +4,7 @@ cost rows and totals out.
 
 Run through worker_cost.test.sh. Expected numbers are worked by hand from each fixture, never
 recomputed with the module's own formulas."""
+import builtins
 import contextlib
 import io
 import json
@@ -13,7 +14,9 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import worker_cost as wc  # noqa: E402
@@ -79,6 +82,103 @@ class Ledger(unittest.TestCase):
         self.assertEqual((row["phase"], row["unit"], row["backend"]), ("implement", "issue-5", "codex"))
         self.assertEqual(row["minutes"], 30.0)
 
+    def test_large_worker_logs_are_processed_without_unbounded_reads(self):
+        name = "impl-issue-5-20261020T120000Z.worker.log"
+        marker = json.dumps({"type": "pipeline.execution", "mode": "fresh"})
+        session = "aaaaaaaa-0000-0000-0000-000000000001"
+        rows = [marker, json.dumps({"type": "thread.started", "thread_id": session})]
+        rows.extend(json.dumps({"type": "event_msg", "payload": {"type": "progress", "text": "x" * 256}})
+                    for _ in range(2000))
+        rows.append(json.dumps({"type": "turn.completed", "usage": {
+            "input_tokens": 120_000, "cached_input_tokens": 80_000, "output_tokens": 10_000}}))
+        path = self.log(name, rows)
+        real_open = builtins.open
+
+        class GuardedStream:
+            def __init__(self, stream, mode):
+                self.stream = stream
+                self.mode = mode
+
+            def __enter__(self):
+                self.stream.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.stream.__exit__(*args)
+
+            def __iter__(self):
+                return iter(self.stream)
+
+            def __getattr__(self, name):
+                return getattr(self.stream, name)
+
+            def read(self, size=-1):
+                file_size = os.fstat(self.stream.fileno()).st_size
+                if "b" in self.mode and self.stream.tell() >= max(0, file_size - 8192):
+                    return self.stream.read(size)
+                raise AssertionError("worker log attempted an unbounded read")
+
+        def guarded_open(file, mode="r", *args, **kwargs):
+            stream = real_open(file, mode, *args, **kwargs)
+            return GuardedStream(stream, mode) if os.fspath(file) == path else stream
+
+        with patch("builtins.open", side_effect=guarded_open):
+            row = wc.measure(path, {"type": "implement", "mode": "fresh"})
+        self.assertEqual((row["backend"], row["usage"].input, row["usage"].cached, row["usage"].output),
+                         ("codex", 120_000, 80_000, 10_000))
+
+    def test_session_ids_are_extracted_without_reading_the_worker_log_whole(self):
+        legacy = "aaaaaaaa-0000-0000-0000-000000000001"
+        json_session = "bbbbbbbb-0000-0000-0000-000000000002"
+        path = self.log("impl-issue-5-20261020T120000Z.worker.log", [
+            "session id: " + legacy,
+            *["worker output " + ("x" * 256) for _ in range(2000)],
+            json.dumps({"type": "thread.started", "thread_id": json_session}),
+        ])
+        real_open = builtins.open
+
+        class GuardedStream:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                self.stream.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.stream.__exit__(*args)
+
+            def __iter__(self):
+                return iter(self.stream)
+
+            def read(self, *args, **kwargs):
+                raise AssertionError("session ID scan attempted an unbounded read")
+
+        def guarded_open(file, *args, **kwargs):
+            stream = real_open(file, *args, **kwargs)
+            return GuardedStream(stream) if os.fspath(file) == path else stream
+
+        with patch("builtins.open", side_effect=guarded_open):
+            self.assertEqual(wc.session_ids_in_log(path), {legacy, json_session})
+
+    def test_trimmed_cost_rows_keep_aggregate_and_efficiency_values(self):
+        units = [{"id": "issue-5", "issue": 5, "pr": 15, "stage": "merged",
+                  "history": [{"stage": "merged", "at": "2026-10-20T12:00:00Z"}]}]
+        rows = [{"unit": "issue-5", "phase": "implement", "backend": "codex", "end": self.now,
+                 "minutes": 30.0, "failover": True, "usage": wc.Usage(1000, 500, 200), "footer_tokens": None,
+                 "path": "/unused/path", "last": wc.Usage(1000, 500, 200), "session": "unused-session",
+                 "model": "unused-model", "started_at": self.now}]
+        ledger = wc.aggregate(rows, units, self.now.timestamp())
+        before = wc.token_efficiency_kpis(rows, units, self.now, ledger)
+
+        wc.trim_rows_for_aggregation(rows)
+
+        self.assertEqual(wc.aggregate(rows, units, self.now.timestamp()), ledger)
+        self.assertEqual(wc.token_efficiency_kpis(rows, units, self.now, ledger), before)
+        self.assertEqual(set(rows[0]), {
+            "backend", "end", "failover", "footer_tokens", "minutes", "phase", "unit", "usage",
+        })
+
     def test_markerless_json_log_without_a_ledger_row_stays_unknown(self):
         # A trimmed ledger row cannot tell fresh from resume: the counters are not invented.
         self.log("impl-issue-5-20261020T120000Z.worker.log", codex_json_stream(
@@ -86,6 +186,24 @@ class Ledger(unittest.TestCase):
             [{"input_tokens": 300_000, "cached_input_tokens": 200_000, "output_tokens": 30_000}]))
         row = wc.run_rows(self.sup)[0]
         self.assertIsNone(row["usage"])
+
+    def test_log_removed_between_the_glob_and_the_stat_is_skipped(self):
+        kept, gone = "impl-issue-5-20261020T120000Z.worker.log", "impl-issue-6-20261020T120000Z.worker.log"
+        stream = codex_json_stream("aaaaaaaa-0000-0000-0000-000000000001",
+                                   [{"input_tokens": 300_000, "cached_input_tokens": 200_000, "output_tokens": 30_000}])
+        self.log(kept, stream)
+        self.log(gone, stream)
+        real_glob = wc.glob.glob
+
+        def glob_then_remove(pattern):
+            found = real_glob(pattern)
+            if pattern.endswith("*.worker.log") and os.path.exists(os.path.join(self.sup, gone)):
+                os.remove(os.path.join(self.sup, gone))
+            return found
+
+        with mock.patch.object(wc.glob, "glob", glob_then_remove):
+            rows = wc.run_rows(self.sup)
+        self.assertEqual([row["log"] for row in rows], [kept])
 
     def test_codex_resume_subtracts_the_dispatch_baseline(self):
         self.workers([{"log": "impl-11-fix-20261020T120000Z.worker.log", "unit": "pr-11",
@@ -577,6 +695,102 @@ class RunRowsMemo(unittest.TestCase):
         finally:
             wc.measure = original
         return rows, stderr, opened
+
+    def test_memo_miss_reads_each_worker_log_once_and_hit_reads_none(self):
+        codex = "impl-issue-5-20261020T120000Z.worker.log"
+        zcode = "review-6-20261020T120500Z.worker.log"
+        zcode_events = "review-7-20261020T121000Z.worker.log"
+        footer = "impl-issue-8-20261020T121500Z.worker.log"
+        self.workers([
+            {"log": codex, "unit": "issue-5", "type": "implement", "mode": "fresh"},
+            {"log": zcode, "unit": "issue-6", "type": "review"},
+            {"log": zcode_events, "unit": "issue-7", "type": "rereview"},
+            {"log": footer, "unit": "issue-8", "type": "repair"},
+        ])
+        self.log(codex, ["x" * 60_000] + codex_json_stream(
+            "aaaaaaaa-0000-0000-0000-000000000001",
+            [{"input_tokens": 200, "cached_input_tokens": 150, "output_tokens": 20}]))
+        self.log(zcode, [json.dumps({"type": "result", "usage": {
+            "input_tokens": 100, "cache_read_input_tokens": 10,
+            "cache_creation_input_tokens": 5, "output_tokens": 2}})])
+        self.log(zcode_events, [json.dumps({"payload": {"type": "model_request_completed", "usage": {
+            "inputTokens": 100, "cacheReadTokens": 40, "cacheWriteTokens": 10, "outputTokens": 5}}})])
+        self.log(footer, ["codex", "tokens used", "12,345", "done"])
+        paths = {os.path.join(self.sup, name) for name in (codex, zcode, zcode_events, footer)}
+        expected_bytes = sum(os.path.getsize(path) for path in paths)
+        opened = []
+        read_bytes = {}
+        original_open = builtins.open
+
+        class CountedReader:
+            def __init__(self, path, source):
+                self.path, self.source = path, source
+
+            def __enter__(self):
+                self.source.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.source.__exit__(*args)
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                value = next(self.source)
+                self.count(value)
+                return value
+
+            def read(self, *args):
+                value = self.source.read(*args)
+                self.count(value)
+                return value
+
+            def count(self, value):
+                read_bytes[self.path] = read_bytes.get(self.path, 0) + len(
+                    value if isinstance(value, bytes) else value.encode("utf-8"))
+
+            def __getattr__(self, name):
+                return getattr(self.source, name)
+
+        def count_log_open(path, *args, **kwargs):
+            path = os.fspath(path)
+            if path in paths:
+                opened.append(path)
+                return CountedReader(path, original_open(path, *args, **kwargs))
+            return original_open(path, *args, **kwargs)
+
+        with patch("builtins.open", side_effect=count_log_open):
+            rows, stderr = self.run_rows()
+        self.assertCountEqual(opened, list(paths))
+        self.assertEqual(read_bytes, {path: os.path.getsize(path) for path in paths})
+        self.assertIn(f"read_mb={round(expected_bytes / 1e6, 1)}", stderr)
+        by_log = {row["log"]: row for row in rows}
+        self.assertEqual((by_log[codex]["unit"], by_log[codex]["phase"], by_log[codex]["backend"],
+                          by_log[codex]["usage"].input, by_log[codex]["usage"].cached,
+                          by_log[codex]["usage"].output), ("issue-5", "implement", "codex", 200, 150, 20))
+        self.assertEqual((by_log[zcode]["unit"], by_log[zcode]["phase"], by_log[zcode]["backend"]),
+                         ("issue-6", "review", "zcode"))
+        self.assertEqual((by_log[zcode]["backend"], by_log[zcode]["usage"].input,
+                          by_log[zcode]["usage"].cached, by_log[zcode]["usage"].output),
+                         ("zcode", 115, 10, 2))
+        self.assertEqual((by_log[zcode_events]["unit"], by_log[zcode_events]["phase"],
+                          by_log[zcode_events]["backend"]), ("issue-7", "rereview", "zcode"))
+        self.assertEqual((by_log[zcode_events]["backend"], by_log[zcode_events]["usage"].input,
+                          by_log[zcode_events]["usage"].cached, by_log[zcode_events]["usage"].output),
+                         ("zcode", 100, 40, 5))
+        self.assertEqual((by_log[footer]["unit"], by_log[footer]["phase"], by_log[footer]["backend"],
+                          by_log[footer]["footer_tokens"], by_log[footer]["usage"]),
+                         ("issue-8", "repair", "codex", 12_345, None))
+
+        opened.clear()
+        read_bytes.clear()
+        with patch("builtins.open", side_effect=count_log_open):
+            second, hit_stderr = self.run_rows()
+        self.assertEqual(opened, [])
+        self.assertEqual(read_bytes, {})
+        self.assertEqual(second, rows)
+        self.assertIn("files=4 hit=4 read=0 read_mb=0.0 rebuilt=0", hit_stderr)
 
     def test_second_call_opens_no_unchanged_log_and_returns_equal_rows(self):
         self.workers([{"log": "impl-issue-5-20261020T120000Z.worker.log", "unit": "issue-5",

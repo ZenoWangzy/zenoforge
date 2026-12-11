@@ -38,11 +38,12 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import worker_cost_memo
-from usage_reader import Usage, claude_unit_responses, codex_stream_facts, zcode_stream_usage, Unavailable
+from usage_reader import Usage, claude_unit_responses, worker_stream_facts, _zcode_result_usage, Unavailable
 
 LOG_RE = re.compile(r"^(impl|review|land|triage|supervise)-(.+?)-(\d{8}T\d{6})Z\.worker\.log$")
 UNIT_KEY_RE = re.compile(r"-(?:selfcheck[0-9]+-)?(?:fix|r)$")
 FOOTER_RE = re.compile(r"tokens used\n([\d,]+)")
+SESSION_ID_RE = re.compile(r"(?:session id: |\"thread_id\"\s*:\s*\")([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})")
 NO_BACKEND_RE = re.compile(r"^worker: .*no backend process started\b", re.IGNORECASE | re.MULTILINE)
 # build_codex_command's reasons for not taking the preferred path; initial, no-recorded-session,
 # no-new-failure and session-too-large are ordinary dispatches, not switches.
@@ -60,21 +61,6 @@ def _read_workers(sup):
     except (OSError, ValueError, AttributeError):
         workers = []
     return {w.get("log"): w for w in workers if isinstance(w, dict) and w.get("log")}
-
-
-def _marker(text):
-    """The last pipeline.execution marker of a log (it rides at the top; a failover rewrites it)."""
-    marker = None
-    for line in text.splitlines():
-        if '"pipeline.execution"' not in line:
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict) and record.get("type") == "pipeline.execution":
-            marker = record
-    return marker
 
 
 def _baseline(worker):
@@ -107,7 +93,7 @@ def _usage_delta(last, baseline):
                  cache_write=_counter_delta(last.cache_write, baseline.cache_write))
 
 
-def _pre_backend_exit(worker, text):
+def _pre_backend_exit(worker, has_non_pipeline_record, no_backend_message):
     rc = worker.get("rc", worker.get("exit_code"))
     try:
         rc = int(rc)
@@ -115,52 +101,61 @@ def _pre_backend_exit(worker, text):
         rc = None
     pid = worker.get("backend_run_pid")
     no_pid = "backend_run_pid" in worker and not (str(pid).isdigit() and int(pid) > 0)
-    for line in text.splitlines():
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(record, dict) and record and record.get("type") != "pipeline.execution":
-            return False
-    return rc == 75 or no_pid or bool(NO_BACKEND_RE.search(text))
+    if has_non_pipeline_record:
+        return False
+    return rc == 75 or no_pid or no_backend_message
 
 
-def _snapshot_usage(value):
-    if not isinstance(value, dict):
-        return None
-    input_tokens = value.get("input_tokens", value.get("inputTokens"))
-    cached = value.get("cached_input_tokens", value.get("cacheReadTokens"))
-    output = value.get("output_tokens", value.get("outputTokens"))
-    if type(input_tokens) is not int or input_tokens < 0 or type(output) is not int or output < 0:
-        return None
-    reasoning = value.get("reasoning_output_tokens", value.get("reasoningTokens"))
-    cache_write = value.get("cache_write_input_tokens", value.get("cacheWriteTokens"))
-    return Usage(input_tokens, cached if type(cached) is int and 0 <= cached <= input_tokens else None, output,
-                 reasoning=reasoning if type(reasoning) is int and reasoning >= 0 else None,
-                 cache_write=cache_write if type(cache_write) is int and cache_write >= 0 else None)
-
-
-def _zcode_event_usage(text):
+def _stream_log_facts(path):
+    marker = None
     zcode = Usage(0, 0, 0)
     zcode_seen = zcode_incomplete = False
-    for line in text.splitlines():
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(record, dict):
-            continue
-        payload = record.get("payload")
-        if not isinstance(payload, dict):
-            payload = {}
-        if isinstance(payload, dict) and payload.get("type") == "model_request_completed":
+    json_stream = has_assistant = has_non_pipeline = no_backend = has_text = False
+    with open(path, encoding="utf-8", errors="ignore") as source:
+        for line in source:
+            has_text = has_text or bool(line)
+            json_stream = json_stream or any(token in line for token in (
+                '"turn.completed"', '"thread.started"', '"event_msg"', '"token_count"'))
+            no_backend = no_backend or bool(NO_BACKEND_RE.search(line))
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            kind = record.get("type")
+            if record and kind != "pipeline.execution":
+                has_non_pipeline = True
+            if kind == "pipeline.execution":
+                marker = record
+            elif kind == "assistant":
+                has_assistant = True
+            payload = record.get("payload")
+            if not isinstance(payload, dict) or payload.get("type") != "model_request_completed":
+                continue
             snapshot = _snapshot_usage(payload.get("usage"))
             if snapshot is None:
                 zcode_incomplete = True
             else:
                 zcode += snapshot
                 zcode_seen = True
-    return zcode if zcode_seen and not zcode_incomplete else None
+    return {
+        "marker": marker,
+        "json_stream": json_stream,
+        "has_assistant": has_assistant,
+        "has_non_pipeline": has_non_pipeline,
+        "no_backend": no_backend,
+        "has_text": has_text,
+        "zcode_usage": zcode if zcode_seen and not zcode_incomplete else None,
+    }
+
+
+def session_ids_in_log(path):
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as source:
+            return {match.group(1) for line in source for match in SESSION_ID_RE.finditer(line)}
+    except OSError:
+        return set()
 
 
 def measure(path, worker):
@@ -185,35 +180,37 @@ def measure(path, worker):
     else:
         phase = kind
     self_fix = bool(re.search(r"-selfcheck[0-9]+-fix$", name))
-    # The legacy "tokens used" footer is the log's last lines: a tail read is enough, so the
-    # per-tick walk keeps the old unit_spend cost for footer logs. Anything else needs the
-    # full stream (marker at the head, snapshots throughout).
+    tail = b""
+    no_backend_message = False
     try:
         with open(path, "rb") as source:
-            source.seek(max(0, os.path.getsize(path) - 8192))
-            tail = source.read().decode(errors="ignore")
+            def lines():
+                nonlocal tail, no_backend_message
+                for raw_line in source:
+                    tail = (tail + raw_line)[-8192:]
+                    line = raw_line.decode(errors="ignore")
+                    no_backend_message = no_backend_message or bool(NO_BACKEND_RE.search(line))
+                    yield line
+
+            facts = worker_stream_facts(lines())
     except OSError:
-        tail = ""
+        facts = worker_stream_facts(())
+        tail = b""
+        no_backend_message = False
     usage, footer, backend = None, None, None
-    marker, text, json_stream = None, None, False
+    marker, json_stream = None, False
     session, last, need_base = None, None, False
-    footers = FOOTER_RE.findall(tail)
+    footers = FOOTER_RE.findall(tail.decode(errors="ignore"))
     if footers:
         footer, backend = int(footers[-1].replace(",", "")), "codex"
     else:
-        try:
-            with open(path, encoding="utf-8", errors="ignore") as source:
-                text = source.read()
-        except OSError:
-            text = None
-    zcode_snapshot = _zcode_event_usage(text or "")
-    if text and any(marker in text for marker in ('"turn.completed"', '"thread.started"', '"event_msg"', '"token_count"')):
+        marker = facts["marker"]
+    if not footers and facts["has_codex_stream"]:
         backend = "codex"
         json_stream = True
-        marker = _marker(text)
-        facts = codex_stream_facts(path)
-        last = facts["snapshots"][-1] if facts["snapshots"] else None
-        session = facts["session_id"]
+        stream = facts["codex"]
+        last = stream["snapshots"][-1] if stream["snapshots"] else None
+        session = stream["session_id"]
         if last is not None:
             # A resume stream's counters carry the whole thread: only the delta past the
             # dispatch baseline is this invocation. The mode comes from the log's own
@@ -230,18 +227,20 @@ def measure(path, worker):
                 usage, need_base = _usage_delta(last, baseline), baseline is None
             else:
                 usage = last  # fresh session: its counters start at zero
-    elif text and '"type":"assistant"' in text:
+    elif not footers and facts["has_claude_stream"]:
         backend = "claude"  # a claude review log has no usage in the worker log itself; a stream-json implement log ends in a result line
         try:
-            usage = zcode_stream_usage(path)
+            usage = _zcode_result_usage(facts["zcode_result"], path)
         except Exception:
             usage = None
-    elif text:
+    elif not footers and facts["has_text"]:
         try:
-            usage, backend = zcode_stream_usage(path), "zcode"
+            usage, backend = _zcode_result_usage(facts["zcode_result"], path), "zcode"
         except Exception:
-            usage, backend = zcode_snapshot, "zcode" if zcode_snapshot is not None else None
-    if usage is None and footer is None and _pre_backend_exit(worker, text or ""):
+            usage = facts["zcode_events"]
+            backend = "zcode" if usage is not None else None
+    if usage is None and footer is None and _pre_backend_exit(
+            worker, facts["has_non_pipeline_record"], no_backend_message):
         usage = Usage(0, 0, 0)
     # workers.json trims old harvested rows; the dispatch marker is durable in the log and
     # carries the selected model for those rows. Prefer the live worker record when present.
@@ -272,13 +271,24 @@ def run_rows(sup, finished_only=False):
         worker = by_log.get(os.path.basename(path))
         if finished_only and worker is not None and worker.get("harvested") is not True:
             continue
-        row = memo.row(path, worker, measure)
+        try:
+            row = memo.row(path, worker, measure)
+        except FileNotFoundError:
+            continue
         if row is not None:
             rows.append(row)
     memo.done()
     rows.sort(key=lambda r: r["start"])
     _chain_baselines(rows)
     return rows
+
+
+def trim_rows_for_aggregation(rows):
+    fields = frozenset(("backend", "end", "failover", "footer_tokens", "minutes", "phase", "unit", "usage"))
+    for row in rows:
+        for key in tuple(row):
+            if key not in fields:
+                del row[key]
 
 
 def _chain_baselines(rows):
@@ -485,7 +495,7 @@ def aggregate(rows, units, now):
             "unknown_runs": sum(t["unknown_runs"] for t in by_unit.values())}
 
 
-def token_efficiency_kpis(rows, units, now):
+def token_efficiency_kpis(rows, units, now, ledger=None):
     """Seven-day completed-unit token KPIs from the cost ledger and full unit history.
 
     The window selects units by their merge/terminal history event. Each selected unit carries
@@ -497,7 +507,7 @@ def token_efficiency_kpis(rows, units, now):
         stop = stop.replace(tzinfo=timezone.utc)
     stop = stop.astimezone(timezone.utc)
     start = stop - timedelta(days=7)
-    ledger = aggregate(rows, units, stop.timestamp())
+    ledger = ledger if ledger is not None else aggregate(rows, units, stop.timestamp())
 
     by_id = {str(u.get("id")): u for u in units if isinstance(u, dict) and u.get("id")}
     by_pr, by_issue = {}, {}

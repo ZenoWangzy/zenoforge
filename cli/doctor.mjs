@@ -128,8 +128,7 @@ export function runDoctor({
   out.push(item('agent', `at least one agent CLI (found: ${agents.join(', ') || 'none'})`, agents.length > 0, {
     fix: AGENT_CLIS.map((a) => `${a}: ${AGENT_HINT[a]}`).join('\n      '),
   }));
-  // The unit loop implements through codex; claude is review-only there. zcode is the bin/worker failover backend.
-  out.push(item('implementer', 'an implementing agent (codex or zcode)', agents.some((a) => a !== 'claude'), {
+  out.push(item('implementer', 'Codex for implementation', agents.includes('codex'), {
     hard: false,
     fix: `${AGENT_HINT.codex}   (claude alone can review but not implement)`,
   }));

@@ -54,3 +54,23 @@ test('coalesced main heads select from the last successful main head on both tar
     run(verifiedOne, 'success', '2026-12-06T00:02:00Z'),
   ] }, targetTwo.directory), null);
 });
+
+test('missing or malformed main history selects the full suite', () => {
+  const headSha = 'a'.repeat(40);
+  assert.equal(mainCiSelectionBase(headSha, undefined), null);
+  assert.equal(mainCiSelectionBase(headSha, { workflow_runs: null }), null);
+  assert.equal(mainCiSelectionBase(headSha, { workflow_runs: [
+    run('not-a-sha', 'success', '2026-12-06T00:01:00Z'),
+  ] }), null);
+});
+
+test('an unresolvable successful-main commit selects the full suite', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'main-ci-selection-base-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const repo = target(root, 'target');
+  const headSha = repo.commit('head.txt', 'current head');
+  assert.equal(mainCiSelectionBase(headSha, { workflow_runs: [
+    run('f'.repeat(40), 'success', '2026-12-06T00:01:00Z'),
+  ] }, repo.directory), null);
+});

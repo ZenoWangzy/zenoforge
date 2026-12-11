@@ -24,7 +24,7 @@ const ENGINE_RUNTIME_DEPENDENCIES = [
 export const pkgVersion = () => JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')).version;
 
 // Which agent CLIs can do which job in the engine today (see docs/install.md, "Agents and roles"). Default first.
-const ROLE_AGENTS = { implement: ['codex', 'zcode'], review: ['claude', 'codex'] };
+const ROLE_AGENTS = { implement: ['codex'], review: ['claude', 'codex'] };
 
 export class UserError extends Error {}
 
@@ -267,7 +267,7 @@ export async function init(opts, io) {
   }
   writeOnce(act, path.join(agentHome, 'env'), renderEnvFile({ repo, worktreeRoot: path.join(agentHome, 'wt'), ghToken }), 0o600, log);
   const capacityFile = path.join(agentHome, 'capacity.env');
-  const capacity = renderCapacityEnv({ maxWorkers, workerBackend: agents.implement === 'zcode' && !installed.includes('codex') ? 'zc' : '' });
+  const capacity = renderCapacityEnv({ maxWorkers });
   if (fs.existsSync(capacityFile)) {
     // keep the owner's other tuning; only the worker cap follows --max-workers
     const current = fs.readFileSync(capacityFile, 'utf8');

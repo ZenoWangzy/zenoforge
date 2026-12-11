@@ -315,12 +315,12 @@ class_a_report="$(findings_block_of "$tmp/recur/class-a.md")" || fail 'a finding
 [[ "$(jq -r '.findings|length' <<<"$class_a_report")" == 1 && "$(jq -r '.dropped' <<<"$class_a_report")" == 0 ]] \
   || fail 'a class finding did not produce a usable canonical block'
 [[ "$(jq -r '.findings[0].class' <<<"$class_a_report")" == null-guard ]] || fail 'the parser dropped the finding class'
-REPO=ZenoWangzy/vecta REVIEW_CLASS_STATE="$tmp/recur/class-state.json" REVIEW_CLASS_UPSERT="$parsed_class_upsert" \
+REPO=example-owner/target-fixture REVIEW_CLASS_STATE="$tmp/recur/class-state.json" REVIEW_CLASS_UPSERT="$parsed_class_upsert" \
   review_class_recurrence_record "$tmp/recur/class-a.md" class-unit-a \
   || fail 'the parsed class finding did not record'
 write_finding_report "$tmp/recur/class-b.md" class-b engine/b.sh '"null-guard"'
 class_b_report="$(findings_block_of "$tmp/recur/class-b.md")" || fail 'a second finding with class did not parse'
-REPO=ZenoWangzy/vecta REVIEW_CLASS_STATE="$tmp/recur/class-state.json" REVIEW_CLASS_UPSERT="$parsed_class_upsert" \
+REPO=example-owner/target-fixture REVIEW_CLASS_STATE="$tmp/recur/class-state.json" REVIEW_CLASS_UPSERT="$parsed_class_upsert" \
   review_class_recurrence_record "$tmp/recur/class-b.md" class-unit-b \
   || fail 'the second parsed class finding did not record'
 [[ "$(jq -r '."null-guard"' "$tmp/recur/class-state.json")" == 2 ]] || fail 'the parsed class was not counted across units'
@@ -328,7 +328,7 @@ REPO=ZenoWangzy/vecta REVIEW_CLASS_STATE="$tmp/recur/class-state.json" REVIEW_CL
 grep -Fq -- '--repo ZenoWangzy/zenoforge' "$parsed_class_log" || fail 'an engine finding was not routed to the Zenoforge repository'
 grep -Fq -- '--label ready-for-agent' "$parsed_class_log" || fail 'an engine rule ticket did not request the ready-for-agent label'
 grep -Fq -- 'Roadmap: #1520' "$parsed_class_body_log" || fail 'an engine rule ticket did not identify roadmap #1520'
-grep -Fq -- 'ZF_REPO=ZenoWangzy/vecta' "$parsed_class_repo_log" || fail 'the routing test did not exercise a different configured repository'
+grep -Fq -- 'ZF_REPO=example-owner/target-fixture' "$parsed_class_repo_log" || fail 'the routing test did not exercise a different configured repository'
 write_finding_report "$tmp/recur/class-invalid.md" invalid-class src/invalid.ts '"Bad Class"'
 invalid_class_report="$(findings_block_of "$tmp/recur/class-invalid.md")" || fail 'a malformed class made the block fail'
 [[ "$(jq -r '.findings[0] | has("class")' <<<"$invalid_class_report")" == false ]] || fail 'a malformed class was not removed'

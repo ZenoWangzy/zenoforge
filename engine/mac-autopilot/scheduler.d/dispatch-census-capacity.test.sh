@@ -39,8 +39,6 @@ write_workers() { # n live implement workers
   LIVE_WORKER_CACHE_UNTIL=0
 }
 
-# Incident #5147 shape: every gh call from dispatch_pending lands in this file; the canned
-# census answers `pr list`, and anything else fails loudly instead of touching the network.
 GH_CALLS="$fixture/gh-calls"
 FIXTURE_PRS="$fixture/prs.json"
 sha=2222222222222222222222222222222222222222
@@ -693,7 +691,7 @@ gh() {
     *'pulls/505/reviews?per_page=100'*)
       printf 'HTTP/2 200 OK\r\nETag: "reviews-505"\r\n\r\n'; cat "$fixture/human-reviews.json" ;;
     'api --paginate repos/{owner}/{repo}/pulls/505/reviews') cat "$fixture/human-reviews.json" ;;
-    'api --paginate repos/{owner}/{repo}/pulls/505/comments') cat "$fixture/human-comments.json" ;;
+    'api --paginate repos/{owner}/{repo}/pulls/505/comments'*) cat "$fixture/human-comments.json" ;;
     *) printf 'unexpected gh query during human feedback: %s\n' "$*" >&2; return 97 ;;
   esac
 }

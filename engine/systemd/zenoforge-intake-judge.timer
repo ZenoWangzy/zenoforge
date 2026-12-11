@@ -1,0 +1,10 @@
+[Unit]
+Description=Zenoforge intake priority judge timer
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -60,11 +60,12 @@ test('main pushes select from the last verified head and run all shards when sel
   assert.match(script, /\[0,1,2,3,4,5,6,7\]/);
 });
 
-test('main push concurrency keeps one pending ref run while exact-SHA dispatches stay separate', () => {
+test('main push runs use exact-SHA groups so a newer push cannot replace a pending run', () => {
   const concurrency = workflow.match(/\nconcurrency:\n([\s\S]*?)(?=\njobs:)/)?.[1];
-  assert.match(concurrency, /github\.event_name == 'push' && github\.ref/);
-  assert.match(concurrency, /github\.event_name == 'workflow_dispatch' && github\.sha/);
+  assert.match(concurrency, /github\.event_name }}-\$\{\{ github\.event\.pull_request\.number \|\| github\.sha/);
+  assert.doesNotMatch(concurrency, /github\.ref/);
   assert.match(concurrency, /github\.event\.pull_request\.number/);
+  assert.match(concurrency, /github\.sha/);
   assert.match(concurrency, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
   assert.match(workflow, /permissions:\n      actions: read/);
 });
@@ -76,7 +77,7 @@ test('PR suites require a successful nonempty selection and macOS jobs run on ma
   const macos = readFileSync(new URL('../.github/workflows/engine-tests-macos.yml', import.meta.url), 'utf8');
   const jobBody = (job) => macos.match(new RegExp(`\\n  ${job}:\\n([\\s\\S]*?)(?=\\n  [\\w-]+:\\n|\\s*$)`))?.[1];
   assert.match(macos, /\n  push:\n    branches: \[main\]/);
-  assert.match(macos, /\n  pull_request:\n    paths:\n(?:      - .*\n)*      - engine\/portable-shim\/\*\*\n/);
+  assert.doesNotMatch(macos, /\n  pull_request:/);
   assert.match(jobBody('unitgen-load-macos'), /^    if: github\.event_name != 'pull_request'$/m);
   assert.doesNotMatch(jobBody('portable-shim-contract-macos'), /^    if:/m);
 });
@@ -117,4 +118,10 @@ test('workflow dispatch uses the full suite matrix and empty main-push selection
   selected.select.result = 'failure';
   selected.select.outputs.suites = '["engine/suite.test.sh"]';
   assert.equal(runSuites(pullRequest, selected, () => false), false);
+});
+
+test('only pull_request selections skip tests that merely mention a changed file name', () => {
+  assert.match(workflow, /if \[\[ "\$EVENT_NAME" == pull_request \]\]; then focus_direct=1; fi/);
+  assert.match(workflow, /ZF_FOCUS_DIRECT="\$focus_direct" node engine\/focused-test-paths\.mjs --range/);
+  assert.match(workflow, /focus_direct=0\n/);
 });

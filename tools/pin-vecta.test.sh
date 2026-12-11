@@ -683,4 +683,75 @@ grep -Fq 'echo local pack line' "$override_snapshot/build/pack/scripts/agent/hot
 assert_target_unchanged "$override_target" "$tmp/override-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'clean override merge is preflighted in scratch and leaves VectA unchanged'
 
+reseed_target=$(setup_target reseed)
+printf 'policy v1\n' > "$reseed_target/.zenoforge/policy.txt"
+git -C "$reseed_target" add -A
+git -C "$reseed_target" commit -qm 'fixture: policy v1'
+git -C "$reseed_target" push -q origin main
+reseed_agent=$(setup_agent reseed)
+reseed_state=$(state_home_for reseed)
+mkdir -p "$reseed_state/engine-pin-configs/$old_engine/.scratch-supervisor"
+cp -a -- "$reseed_target/.zenoforge/." "$reseed_state/engine-pin-configs/$old_engine/"
+printf 'engine-written\n' > "$reseed_state/engine-pin-configs/$old_engine/.scratch-supervisor/marker"
+printf '%s\n' "$old_engine" > "$reseed_state/engine-pin"
+printf 'policy v2\n' > "$reseed_target/.zenoforge/policy.txt"
+git -C "$reseed_target" commit -qam 'fixture: policy v2'
+git -C "$reseed_target" push -q origin main
+reseed_calls="$tmp/reseed.calls"
+reseed_scopes="$tmp/reseed.scopes"
+: > "$reseed_calls"
+: > "$reseed_scopes"
+: > "$tmp/gh.calls"
+baseline "$reseed_target" "$tmp/reseed-origin.git"
+if ! PIN_SKIP_STATE_SEED=1 run_pin "$reseed_calls" "$reseed_scopes" "$reseed_agent" "$reseed_target" --engine-pin > "$tmp/reseed.out" 2>&1; then
+  cat "$tmp/reseed.out" >&2
+  fail 'pin with a changed target .zenoforge failed'
+fi
+grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine" "$tmp/reseed.out" || fail 'changed target pin did not update pin state'
+reseed_snapshot="$reseed_state/engine-pin-configs/$new_engine"
+grep -Fxq 'policy v2' "$reseed_snapshot/policy.txt" || fail 'target .zenoforge change did not reach the next pin snapshot'
+grep -Fxq 'engine-written' "$reseed_snapshot/.scratch-supervisor/marker" || fail 'engine-written snapshot file was lost on re-seed'
+assert_target_unchanged "$reseed_target" "$tmp/reseed-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
+ok 'target .zenoforge change reaches the next pin snapshot and keeps engine-written files'
+
+pin_reseed="$script_dir/pin-reseed.sh"
+reseed_seed=$(git -C "$reseed_target" log -1 --format=%H -- .zenoforge)
+[[ "$(jq -r .seed "$reseed_snapshot/build.json")" == "$reseed_seed" ]] || fail 'pin did not record the target .zenoforge seed commit in build.json'
+ok 'pin records the target .zenoforge seed commit'
+drift_snapshot="$reseed_snapshot"
+drift_alerts="$tmp/drift.alerts"
+drift_env=(AGENT_HOME="$reseed_agent" ZF_STATE_HOME="$reseed_state" ZF_ALERTS_FILE="$drift_alerts")
+: > "$drift_alerts"
+if ! env "${drift_env[@]}" bash "$pin_reseed" --check "$new_engine" "$reseed_target" > "$tmp/drift-quiet.out" 2>&1; then
+  cat "$tmp/drift-quiet.out" >&2
+  fail 'drift check failed on a matching snapshot'
+fi
+[[ ! -s "$drift_alerts" ]] || fail 'drift alert fired on a matching snapshot with engine-written files'
+printf 'policy v3\n' > "$reseed_target/.zenoforge/policy.txt"
+git -C "$reseed_target" commit -qam 'fixture: policy v3'
+git -C "$reseed_target" push -q origin main
+baseline "$reseed_target" "$tmp/reseed-origin.git"
+if ! env "${drift_env[@]}" bash "$pin_reseed" --dry-run "$new_engine" "$reseed_target" > "$tmp/drift-dry.out" 2>&1; then
+  cat "$tmp/drift-dry.out" >&2
+  fail 'pin re-seed dry run failed'
+fi
+grep -Fxq 'would-change policy.txt' "$tmp/drift-dry.out" || fail 'dry run did not report the changed prompt'
+grep -Fxq 'policy v2' "$drift_snapshot/policy.txt" || fail 'dry run changed the pin snapshot'
+[[ ! -s "$drift_alerts" ]] || fail 'dry run wrote a drift alert'
+if ! env "${drift_env[@]}" bash "$pin_reseed" --check "$new_engine" "$reseed_target" > "$tmp/drift-check.out" 2>&1; then
+  cat "$tmp/drift-check.out" >&2
+  fail 'drift check failed on a changed prompt'
+fi
+grep -Fq "PIN-SNAPSHOT-DRIFT sha=$new_engine paths=policy.txt" "$drift_alerts" || fail 'drift alert did not name the changed prompt'
+if ! env "${drift_env[@]}" bash "$pin_reseed" "$new_engine" "$reseed_target" > "$tmp/drift-apply.out" 2>&1; then
+  cat "$tmp/drift-apply.out" >&2
+  fail 'pin re-seed apply failed'
+fi
+grep -Fxq 'policy v3' "$drift_snapshot/policy.txt" || fail 're-seed did not copy the changed prompt'
+grep -Fxq 'engine-written' "$drift_snapshot/.scratch-supervisor/marker" || fail 're-seed removed an engine-written file'
+[[ "$(jq -r .seed "$drift_snapshot/build.json")" == "$(git -C "$reseed_target" log -1 --format=%H -- .zenoforge)" ]] \
+  || fail 're-seed did not update the seed record'
+assert_target_unchanged "$reseed_target" "$tmp/reseed-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
+ok 'pin re-seed dry run, drift alert and apply keep engine-written files'
+
 printf 'pin-vecta.test.sh: PASS\n'
