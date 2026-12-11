@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Regression coverage for #1565. These bodies are the actual PR #1557 and
-# #1559 bodies that prematurely closed #1443 and #1449. The fake gh seam
-# supplies their labels as they stood when the closing keyword mattered.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 
@@ -39,8 +36,7 @@ assert_not_contains() {
   fi
 }
 
-TEST_ROOT="$(mktemp -d)"
-trap 'rm -rf "$TEST_ROOT"' EXIT
+TEST_ROOT="$test_env_root/closing-keyword-gate"
 mkdir -p "$TEST_ROOT/bin" "$TEST_ROOT/issues"
 
 write_issue() {
@@ -48,15 +44,15 @@ write_issue() {
   printf '%s\n' "$json" > "$TEST_ROOT/issues/$number.json"
 }
 
-write_issue 1443 '{"labels":[{"name":"on-hold"},{"name":"evidence-gate"}],"comments":[]}'
-write_issue 1449 '{"labels":[{"name":"evidence-gate"}],"comments":[]}'
-write_issue 2001 '{"labels":[{"name":"evidence-gate"}],"comments":[{"body":"## Real-user-path acceptance: PASS\n\nURL: https://example.example/chat/\nDOM: composer is visible and interactive\nNetwork: same-run GET /chat/api/v1/auths/ -> 200 application/json"}]}'
+write_issue 7101 '{"labels":[{"name":"on-hold"},{"name":"evidence-gate"}],"comments":[]}'
+write_issue 7102 '{"labels":[{"name":"evidence-gate"}],"comments":[]}'
+write_issue 2001 '{"labels":[{"name":"evidence-gate"}],"comments":[{"body":"## Real-user-path acceptance: PASS\n\nURL: https://example.test/records/\nDOM: submit button is visible and enabled\nNetwork: same-run GET /api/records -> 200 application/json"}]}'
 write_issue 4001 '{"title":"complete change","labels":[],"comments":[]}'
 write_issue 3001 '{"title":"hold residue","labels":[{"name":"on-hold"}],"comments":[]}'
 write_issue 3002 '{"title":"evidence residue","labels":[{"name":"evidence-gate"}],"comments":[]}'
-write_issue 3003 '{"title":"accepted residue","labels":[{"name":"evidence-gate"}],"comments":[{"body":"## Real-user-path acceptance: PASS\n\nURL: https://example.example/chat/\nDOM: composer is visible\nNetwork: same-run GET /chat/api/v1/auths/ -> 200"}]}'
+write_issue 3003 '{"title":"accepted residue","labels":[{"name":"evidence-gate"}],"comments":[{"body":"## Real-user-path acceptance: PASS\n\nURL: https://example.test/records/\nDOM: submit button is visible\nNetwork: same-run GET /api/records -> 200"}]}'
 
-printf '%s\n' '[{"number":3001},{"number":1443}]' > "$TEST_ROOT/issues/closed-on-hold.json"
+printf '%s\n' '[{"number":3001}]' > "$TEST_ROOT/issues/closed-on-hold.json"
 printf '%s\n' '[{"number":3002},{"number":3003}]' > "$TEST_ROOT/issues/closed-evidence-gate.json"
 
 cat > "$TEST_ROOT/bin/gh" <<'EOF'
@@ -106,52 +102,51 @@ run_gate() {
   set -e
 }
 
-PR_1557_BODY="$TEST_ROOT/pr-1557.md"
+PR_8101_BODY="$TEST_ROOT/pr-8101.md"
 printf '%s\n' \
-  'Fixes #1443' \
+  'Fixes #7101' \
   '' \
-  '- Restore composer focus after an image enters the existing attachment path.' \
-  '- Give the native submit button an accessible name.' \
-  '- Preserve zero-text attachment submission; no Example or status-chain changes.' \
+  '- Keep existing form state when an item is attached.' \
+  '- Give the submit control an accessible name.' \
+  '- Keep empty-text submission available; unrelated workflows are unchanged.' \
   '' \
   'Validation:' \
-  '- pnpm --filter @agent-runtime/example-service exec vitest run src/routes/agent-ui-proxy.test.ts (76 passed)' \
-  '- pnpm --filter @agent-runtime/example-service typecheck' \
-  '- fixed-SHA review: READY' > "$PR_1557_BODY"
+  '- shell check passed' \
+  '- static check passed' \
+  '- fixed-head review: READY' > "$PR_8101_BODY"
 
-run_gate --body-file "$PR_1557_BODY"
-assert_eq "actual PR #1557 body refuses #1443" "1" "$RUN_STATUS"
-assert_contains "#1443 names the on-hold condition" "$RUN_OUTPUT" \
-  '#1443 closing keyword refused: issue is labelled on-hold'
-assert_contains "#1443 names its missing acceptance evidence" "$RUN_OUTPUT" \
-  '#1443 closing keyword refused: issue is labelled evidence-gate but lacks recorded passing real-user-path acceptance evidence'
+run_gate --body-file "$PR_8101_BODY"
+assert_eq "synthetic PR body refuses an on-hold issue" "1" "$RUN_STATUS"
+assert_contains "synthetic on-hold issue names its hold condition" "$RUN_OUTPUT" \
+  '#7101 closing keyword refused: issue is labelled on-hold'
+assert_contains "synthetic on-hold issue names its missing acceptance evidence" "$RUN_OUTPUT" \
+  '#7101 closing keyword refused: issue is labelled evidence-gate but lacks recorded passing real-user-path acceptance evidence'
 
-PR_1559_BODY="$TEST_ROOT/pr-1559.md"
+PR_8102_BODY="$TEST_ROOT/pr-8102.md"
 printf '%s\n' \
-  '## UX-07 login path only' \
+  '## Scope: one request path' \
   '' \
-  'Fixes #1449 login cold-start half; does not change Admin↔Chat handoff or composer behavior.' \
+  'Fixes #7102; the secondary path and form behavior remain unchanged.' \
   '' \
-  '- Remove duplicate Nginx body rewrite config from local/dev reference; production counterpart: example-org/example-infra#95.' \
-  '- Add isolated `LOGIN_ONLY` production probe. It rejects a shared browser, uses a temporary profile, and passes the requested proxy to the browser.' \
-  '- Define static baseline: cold network-fetched `/chat/` JS/CSS must finish successfully, each within 6s and final response within 6s after URL change.' \
-  '- Guard against duplicate Nginx rewriter regression.' \
+  '- Remove duplicate request rewriting from the local reference configuration.' \
+  '- Add an isolated check that uses a fresh test profile.' \
+  '- Define a response-time target for static assets.' \
+  '- Guard against duplicate request rewriting.' \
   '' \
   '## Evidence' \
   '' \
-  '- Production red before deploy, isolated profile: URL 4548ms; composer 12460ms; JS/CSS tail 6123ms; 12s gate failed.' \
-  '- `agent-ui-proxy.test.ts`: 75/75 pass.' \
-  '- Nginx contract, shell syntax, Node syntax, credential scan, branch preflight pass.' \
-  '- Fixed-SHA review and targeted re-review: READY.' \
+  '- The isolated check identified a response-time regression.' \
+  '- Shell and static checks pass.' \
+  '- Fixed-head review: READY.' \
   '' \
-  'Deployment and post-deploy production measurement follow merged app + infra changes.' > "$PR_1559_BODY"
+  'The implementation is incomplete; a follow-up change will add the secondary path.' > "$PR_8102_BODY"
 
-run_gate --body-file "$PR_1559_BODY"
-assert_eq "actual PR #1559 body refuses #1449" "1" "$RUN_STATUS"
-assert_contains "#1449 names its missing acceptance evidence" "$RUN_OUTPUT" \
-  '#1449 closing keyword refused: issue is labelled evidence-gate but lacks recorded passing real-user-path acceptance evidence'
-assert_contains "#1449 names its self-declared incompleteness" "$RUN_OUTPUT" \
-  '#1449 closing keyword refused: PR body declares incomplete work'
+run_gate --body-file "$PR_8102_BODY"
+assert_eq "synthetic PR body refuses an issue without acceptance evidence" "1" "$RUN_STATUS"
+assert_contains "synthetic evidence-gate issue names its missing acceptance evidence" "$RUN_OUTPUT" \
+  '#7102 closing keyword refused: issue is labelled evidence-gate but lacks recorded passing real-user-path acceptance evidence'
+assert_contains "synthetic PR body names its self-declared incompleteness" "$RUN_OUTPUT" \
+  '#7102 closing keyword refused: PR body declares incomplete work'
 
 PASSING_BODY="$TEST_ROOT/passing.md"
 printf '%s\n' 'Closes #2001' > "$PASSING_BODY"
@@ -182,17 +177,17 @@ assert_eq "incomplete work still refuses closing keyword" "1" "$RUN_STATUS"
 
 SCOPE_STATEMENT_BODY="$TEST_ROOT/scope-statement.md"
 printf '%s\n' 'Fixes #4001' \
-  '已记录费用降低费用后净利，不改变毛利；仅提示实际缺记录的科目。' \
-  'This covers partial-period expenses and does not change gross profit.' > "$SCOPE_STATEMENT_BODY"
+  '已记录的配置调整不改变现有设置；只提示缺少记录的项目。' \
+  'This covers queued entries and does not change stored settings.' > "$SCOPE_STATEMENT_BODY"
 run_gate --body-file "$SCOPE_STATEMENT_BODY"
-assert_eq "recorded expense and unchanged gross profit scope does not refuse closing keyword" "0" "$RUN_STATUS"
+assert_eq "recorded scope with unchanged settings does not refuse closing keyword" "0" "$RUN_STATUS"
 assert_contains "scope statement reports a passing close" "$RUN_OUTPUT" \
   "closing keyword evidence gate passed"
 
 EXPLICIT_INCOMPLETE_BODY="$TEST_ROOT/explicit-incomplete.md"
 printf '%s\n' 'Fixes #4001' \
-  'This PR does not implement the requested expense detail yet.' \
-  '本次仅实现部分费用明细，剩余部分尚未完成。' > "$EXPLICIT_INCOMPLETE_BODY"
+  'This change does not implement the requested validation behavior yet.' \
+  '本次仅实现部分配置校验，剩余部分尚未完成。' > "$EXPLICIT_INCOMPLETE_BODY"
 run_gate --body-file "$EXPLICIT_INCOMPLETE_BODY"
 assert_eq "explicitly unimplemented requested work still refuses closing keyword" "1" "$RUN_STATUS"
 assert_contains "explicitly incomplete work explains refusal" "$RUN_OUTPUT" \
@@ -205,7 +200,7 @@ assert_eq "explicitly partial implementation still refuses closing keyword" "1" 
 
 FOLLOW_ON_BODY="$TEST_ROOT/follow-on.md"
 printf '%s\n' 'Fixes #4001' \
-  'Deployment and post-deploy production measurement follow merged app + infra changes.' > "$FOLLOW_ON_BODY"
+  'Final integration verification follows the merged prerequisite change.' > "$FOLLOW_ON_BODY"
 run_gate --body-file "$FOLLOW_ON_BODY"
 assert_eq "real follow-on dependency still refuses closing keyword" "1" "$RUN_STATUS"
 
@@ -215,27 +210,27 @@ run_gate --body-file "$REFS_BODY"
 assert_eq "Refs reference alone does not close issue" "0" "$RUN_STATUS"
 
 QUALIFIED_REPO_BODY="$TEST_ROOT/qualified-repo.md"
-printf '%s\n' 'Fixes test/repo#1449' > "$QUALIFIED_REPO_BODY"
+printf '%s\n' 'Fixes test/repo#7102' > "$QUALIFIED_REPO_BODY"
 run_gate --body-file "$QUALIFIED_REPO_BODY"
-assert_eq "qualified repo closing reference refuses #1449" "1" "$RUN_STATUS"
-assert_contains "qualified repo reference names #1449 missing acceptance evidence" "$RUN_OUTPUT" \
-  '#1449 closing keyword refused: issue is labelled evidence-gate but lacks recorded passing real-user-path acceptance evidence'
+assert_eq "qualified repo closing reference refuses synthetic issue" "1" "$RUN_STATUS"
+assert_contains "qualified repo reference names missing acceptance evidence" "$RUN_OUTPUT" \
+  '#7102 closing keyword refused: issue is labelled evidence-gate but lacks recorded passing real-user-path acceptance evidence'
 
 QUALIFIED_URL_BODY="$TEST_ROOT/qualified-url.md"
-printf '%s\n' 'Resolves https://github.com/test/repo/issues/1449' > "$QUALIFIED_URL_BODY"
+printf '%s\n' 'Resolves https://github.com/test/repo/issues/7102' > "$QUALIFIED_URL_BODY"
 run_gate --body-file "$QUALIFIED_URL_BODY"
-assert_eq "qualified URL closing reference refuses #1449" "1" "$RUN_STATUS"
-assert_contains "qualified URL reference names #1449 missing acceptance evidence" "$RUN_OUTPUT" \
-  '#1449 closing keyword refused: issue is labelled evidence-gate but lacks recorded passing real-user-path acceptance evidence'
+assert_eq "qualified URL closing reference refuses synthetic issue" "1" "$RUN_STATUS"
+assert_contains "qualified URL reference names missing acceptance evidence" "$RUN_OUTPUT" \
+  '#7102 closing keyword refused: issue is labelled evidence-gate but lacks recorded passing real-user-path acceptance evidence'
 
 COMMIT_CLOSING_BODY="$TEST_ROOT/commit-closing-body.md"
 COMMIT_MESSAGES="$TEST_ROOT/commit-messages.md"
 printf '%s\n' 'No closing reference in this PR body.' > "$COMMIT_CLOSING_BODY"
-printf '%s\n' 'Fixes #1449' > "$COMMIT_MESSAGES"
+printf '%s\n' 'Fixes #7102' > "$COMMIT_MESSAGES"
 run_gate --body-file "$COMMIT_CLOSING_BODY" --commits-file "$COMMIT_MESSAGES"
-assert_eq "branch commit closing keyword refuses #1449" "1" "$RUN_STATUS"
-assert_contains "branch commit names #1449 missing acceptance evidence" "$RUN_OUTPUT" \
-  '#1449 closing keyword refused: issue is labelled evidence-gate but lacks recorded passing real-user-path acceptance evidence'
+assert_eq "branch commit closing keyword refuses synthetic issue" "1" "$RUN_STATUS"
+assert_contains "branch commit names missing acceptance evidence" "$RUN_OUTPUT" \
+  '#7102 closing keyword refused: issue is labelled evidence-gate but lacks recorded passing real-user-path acceptance evidence'
 
 READ_FAILURE_BODY="$TEST_ROOT/read-failure.md"
 printf '%s\n' 'Resolves #9999' > "$READ_FAILURE_BODY"
@@ -249,7 +244,6 @@ assert_eq "closed residue sweep is report-only" "0" "$RUN_STATUS"
 assert_contains "sweep reports on-hold residue" "$RUN_OUTPUT" "#3001 hold residue"
 assert_contains "sweep reports evidence-gate residue" "$RUN_OUTPUT" "#3002 evidence residue"
 assert_not_contains "sweep omits accepted issue" "$RUN_OUTPUT" "#3003 accepted residue"
-assert_not_contains "sweep excludes separately handled #1443" "$RUN_OUTPUT" "#1443"
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1

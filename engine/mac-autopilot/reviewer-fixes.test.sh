@@ -23,7 +23,6 @@ parsed="$(findings_block_of "$report")" || fail 'fixed-in-review finding with co
 [[ "$(jq -r '.findings[0].status' <<<"$parsed")" == fixed-in-review ]] || fail 'fixed-in-review status was lost'
 [[ "$(jq -r '.findings[0].commit_sha' <<<"$parsed")" == 1111111111111111111111111111111111111111 ]] || fail 'fixed commit SHA was lost'
 [[ "$(jq -r '.findings[0].test.path' <<<"$parsed")" == src/example.test.mjs ]] || fail 'test path was lost'
-# Product repos name TypeScript tests (issue-6638 review 2026-11-14 lost its whole block on a .test.ts path).
 sed "s#src/example.test.mjs#src/example.test.ts#" "$report" > "$test_env_root/review-ts.md"
 parsed_ts="$(findings_block_of "$test_env_root/review-ts.md")" || fail "fixed-in-review finding with a .test.ts path was rejected"
 [[ "$(jq -r ".findings[0].test.path" <<<"$parsed_ts")" == src/example.test.ts ]] || fail "ts test path was lost"
@@ -82,7 +81,10 @@ review_contract_rule() { printf 'review contract'; }
 pr_review_prompt="$(review_prompt 7 title 1111111111111111111111111111111111111111 review-7.md pr)"
 [[ "$pr_review_prompt" == *'所有 lane 的评审均为只读'* \
   && "$pr_review_prompt" == *'不得编辑代码、创建提交、推送分支或运行测试'* \
-  && "$pr_review_prompt" == *'保持 status `open`'* \
+  && "$pr_review_prompt" == *'明确的 owner/head 决策'* \
+  && "$pr_review_prompt" == *'`owner-waived` disposition'* \
+  && "$pr_review_prompt" == *'`resolved` 状态'* \
+  && "$pr_review_prompt" == *'否则发现保持 status `open`'* \
   && "$pr_review_prompt" != *'就地修复'* \
   && "$pr_review_prompt" != *'提交一个直接基于当前 head 的 commit'* ]] \
   || fail 'PR-lane review prompt invited edits, commits, pushes, or test runs'
@@ -236,6 +238,18 @@ identity_unit_one="$(jq -c ". $identity_update" <<<'{"history":[],"review_findin
   || fail 'the first repair round did not keep only the P1 finding in routing'
 [[ "$(jq -r '.review_findings[0].all_findings | map(.id) | join(",")' <<<"$identity_unit_one")" == F1,F2 ]] \
   || fail 'the first repair round did not retain the P2 finding in history'
+
+owner_waiver_repair="$SUP/repair-owner-waiver.md"
+cat >"$owner_waiver_repair" <<'REPORT'
+```review-findings
+{"findings":[{"id":"F1","severity":"P1","file":"src/service.sh","line":12,"rule":"Defect","class":"null-guard","status":"resolved","summary":"The accepted risk remains.","introduced_by":"candidate","base_evidence":"The base has no token guard.","rerun_command":"grep -n token src/service.sh","rerun_output":"12: token is used without a guard"}],"dispositions":[{"id":"F1","disposition":"owner-waived","reason":"Owner/head decision: supervisor ruling says waive F1 for this PR."}]}
+```
+REPORT
+owner_waiver_update="$(review_dispositions_update "$owner_waiver_repair" "$identity_unit_one")"
+owner_waiver_unit="$(jq -c ". $owner_waiver_update" <<<"$identity_unit_one")"
+jq -e '.review_findings[-1].disposition_block == "incomplete" and .review_findings[-1].dispositions == []' \
+  <<<"$owner_waiver_unit" >/dev/null \
+  || fail 'the production repair disposition path accepted a reviewer owner waiver'
 
 identity_repair="$SUP/repair-identity-one.md"
 cat >"$identity_repair" <<'REPORT'

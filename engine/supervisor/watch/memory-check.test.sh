@@ -8,6 +8,39 @@ mkdir -p "$mem" "$state"
 fail() { printf 'memory-check.test.sh: %s\n' "$*" >&2; exit 1; }
 note() { printf -- '---\nname: %s\ndescription: d %s\n---\n\nbody %s\n\n**Why:** because %s 「quote」\n' "$1" "$1" "$2" "$1" > "$mem/$1.md"; }
 
+prompt_worker="$fx/prompt-worker"
+fixture_home="$fx/home"
+fixture_repo="$fx/repository"
+live_policy="$fx/policy.json"
+home_policy="$fixture_home/.agent-state/founder-policy.json"
+repository_policy="$fixture_repo/.zenoforge/supervisor/founder-policy.json"
+cat > "$prompt_worker" <<'W'
+#!/usr/bin/env bash
+cp "$3" "$MC_PROMPT_CAPTURE"
+W
+chmod +x "$prompt_worker"
+prompt_work="$fx/prompt-work"
+mkdir -p "$prompt_work/notes" "$prompt_work/new"
+cat > "$fx/run-prompt.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('mc', sys.argv[1]); mc = importlib.util.module_from_spec(spec); spec.loader.exec_module(mc)
+rc, detail = mc.run_worker(sys.argv[2], 'prompt-test')
+assert rc == 0, detail
+PY
+run_prompt() {
+  HOME="$fixture_home" MC_WORKER="$prompt_worker" MC_REPOS="$fixture_repo" MC_PROMPT_CAPTURE="$1" python3 "$fx/run-prompt.py" "$mc" "$prompt_work"
+}
+MC_POLICY_FILE="$live_policy" run_prompt "$fx/configured.prompt"
+grep -qF "Live policy authority: \"$live_policy\"." "$fx/configured.prompt" || fail "configured live policy source missing from prompt"
+env -u MC_POLICY_FILE HOME="$fixture_home" MC_WORKER="$prompt_worker" MC_REPOS="$fixture_repo" MC_PROMPT_CAPTURE="$fx/unconfigured.prompt" python3 "$fx/run-prompt.py" "$mc" "$prompt_work"
+grep -qF 'Live policy source unavailable for this run.' "$fx/unconfigured.prompt" || fail "unset live policy source not identified"
+grep -qF 'Leave policy-dependent claims unverified' "$fx/unconfigured.prompt" || fail "unset policy source must leave dependent claims unverified"
+grep -qF 'do not treat a repository copy as authoritative' "$fx/unconfigured.prompt" || fail "unset policy source must reject repository copies as authority"
+for prompt in "$fx/configured.prompt" "$fx/unconfigured.prompt"; do
+  ! grep -qF "${home_policy#"$fixture_home"/}" "$prompt" || fail "prompt contains a home policy fallback"
+  ! grep -qF "${repository_policy#"$fixture_repo"/}" "$prompt" || fail "prompt contains a repository policy fallback"
+done
+
 missing_rc=0
 env -u MC_NEW_DIR -u MC_REPOS python3 "$mc" > "$fx/missing.out" 2> "$fx/missing.err" || missing_rc=$?
 missing_error="$(cat "$fx/missing.err")"
@@ -91,16 +124,16 @@ Gate rule: follow the live policy file.
 
 **Why:** founder demo.
 N
-w chrome <<'N'
+w bridge <<'N'
 ---
-name: chrome
-description: founder chrome bridge
+name: bridge
+description: sample bridge service
 ---
 
 The bridge uses port 9224.
 
 **Why:** the bridge broke once.
-**How to apply:** restart vecta-founder-chrome.service when the bridge hangs.
+**How to apply:** restart sample-bridge.service when the bridge hangs.
 N
 w auth <<'N'
 ---
@@ -153,7 +186,7 @@ rm -f "$n/a2a-product.md" "$n/quoteonly.md" "$n/gone.md"                    # fi
 sed -i 's/^description: .*/description: A2A core stays/; s/^Never delete the A2A core\./Prefer keeping the A2A core./' "$n/a2a-design.md"
 sed -i 's/^Gate rule: follow the live policy file\./Gate rule: .zenoforge\/supervisor\/founder-policy.json says confirm each scene first, then record a receipt./' "$n/demo.md"
 echo 'See .zenoforge/supervisor/founder-policy.json in the repo.' >> "$n/demo.md"
-sed -i 's/^\*\*How to apply:\*\* restart vecta-founder-chrome.service/**How to apply:** run founder-chrome.sh/' "$n/chrome.md"
+sed -i 's/^\*\*How to apply:\*\* restart sample-bridge.service/**How to apply:** restart example-bridge.service/' "$n/bridge.md"
 sed -i 's#/path/\([a-z]*\)/\([a-z]*\)#/path/\1/\2x#' "$n/auth.md"             # 4 lines, each close: over the 3-line cap
 sed -i 's/^Gate rule: demo_loop decides\./Hold every scene until the founder types yes./' "$n/ratio.md"
 echo 'A pointer line.' >> "$n/added.md"
@@ -205,13 +238,13 @@ grep -q '](gone.md)' "$mem/MEMORY.md" && fail "gone.md line left in MEMORY.md"
 grep -q '](gonee.md)' "$mem/MEMORY.md" || fail "gonee.md line removed by non-exact match"
 # 2 rewrites: refused and proposed, note unchanged
 unchanged a2a-design "softened never-delete and description"; unchanged demo "stale gate rule plus pointer line"
-unchanged chrome "How to apply rewritten"; unchanged added "added line"; unchanged auth "4 changed lines"; unchanged ratio "dissimilar line"
+unchanged bridge "How to apply rewritten"; unchanged added "added line"; unchanged auth "4 changed lines"; unchanged ratio "dissimilar line"
 for want in '## p1/a2a-design.md' 'refused: description, Why or How to apply block changed' '+description: A2A core stays' \
-  '## p1/demo.md' '+See .zenoforge/supervisor/founder-policy.json in the repo.' '## p1/added.md' 'refused: lines added or removed' '## p1/chrome.md' '+**How to apply:** run founder-chrome.sh' \
+  '## p1/demo.md' '+See .zenoforge/supervisor/founder-policy.json in the repo.' '## p1/added.md' 'refused: lines added or removed' '## p1/bridge.md' '+**How to apply:** restart example-bridge.service' \
   '## p1/auth.md' 'refused: 4 lines changed, limit 3' '## p1/ratio.md' 'refused: changed line too different'; do
   grep -qF -- "$want" <<<"$prop" || fail "proposals missing: $want"
 done
-grep -qF 'skipped: `p1/chrome.md` — rewrite refused, proposed' <<<"$log" || fail "log: refused rewrite"
+grep -qF 'skipped: `p1/bridge.md` — rewrite refused, proposed' <<<"$log" || fail "log: refused rewrite"
 # peer write wins
 [[ "$(tail -n1 "$mem/peer.md")" == peer ]] && ! grep -q '/new/peer' "$mem/peer.md" || fail "peer write overwritten"
 grep -qF 'skipped: `p1/peer.md` — mtime changed' <<<"$log" || fail "log: mtime skip"

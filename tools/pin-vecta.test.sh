@@ -12,7 +12,8 @@ cleanup_pin_vecta_test() {
   test_env_chain_exit "$test_env_root" "$test_env_prior_exit"
 }
 trap cleanup_pin_vecta_test EXIT
-mkdir -p "$tmp/bin" "$tmp/tmp"
+mkdir -p "$tmp/bin" "$tmp/tmp" "$tmp/non-repo"
+unset GH_REPO
 export TMPDIR="$tmp/tmp" PATH="$tmp/bin:$PATH"
 
 fail() { echo "pin-vecta.test.sh: $*" >&2; exit 1; }
@@ -47,12 +48,39 @@ chmod +x "$tmp/bin/systemd-run"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$*" >> "${PIN_GH_CALLS:?}"
-[[ ${1:-} == api && " $* " != *' -X '* ]] || { echo "unexpected gh write: $1 $2" >&2; exit 90; }
+printf 'repo=%s %s\n' "${GH_REPO:-<unset>}" "$*" >> "${PIN_GH_CALLS:?}"
+[[ ${1:-} == api && ${2:-} == --method && ${3:-} == GET && ${4:-} == --paginate \
+  && ${5:-} == --slurp && $# -eq 6 ]] \
+  || { echo "unexpected gh command: $*" >&2; exit 90; }
+if [[ -z ${GH_REPO:-} ]] && ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+  echo 'unable to expand placeholder in path: failed to run git: fatal: not a git repository' >&2
+  exit 1
+fi
+if [[ ${PIN_GH_FAIL:-0} == 1 ]]; then echo 'fixture GitHub API unavailable' >&2; exit 1; fi
 printf '%s\n' '[{"workflow_runs":[]}]'
 GH
 chmod +x "$tmp/bin/gh"
 export GH="$tmp/bin/gh"
+: > "$tmp/gh.stub.calls"
+assert_gh_stub_refuses_method_override() {
+  local override=$1
+  shift
+  if PIN_GH_CALLS="$tmp/gh.stub.calls" "$tmp/bin/gh" api --method GET --paginate --slurp \
+    'repos/{owner}/{repo}/actions/runs?head_sha=sha&branch=main&per_page=100' "$@" \
+    >"$tmp/gh.stub.out" 2>&1; then
+    fail "gh stub accepted method override '$override' appended to a GET call"
+  fi
+  grep -Fq 'unexpected gh command:' "$tmp/gh.stub.out" \
+    || fail "gh stub did not identify method override '$override' as an unexpected command"
+  grep -Fq -- "$override" "$tmp/gh.stub.calls" \
+    || fail "gh stub case did not make method override '$override' call"
+  ok "GitHub stub refuses method override '$override' after GET"
+}
+assert_gh_stub_refuses_method_override '-X POST' -X POST
+assert_gh_stub_refuses_method_override '-XPOST' -XPOST
+assert_gh_stub_refuses_method_override '-X=POST' -X=POST
+assert_gh_stub_refuses_method_override '--method POST' --method POST
+assert_gh_stub_refuses_method_override '--method=POST' --method=POST
 
 engine_repo="$tmp/engine"
 git init -q --initial-branch=main "$engine_repo"
@@ -100,6 +128,7 @@ case "${1:-}" in
     out_root=$5
     version="$out_root/${engine_sha:0:12}-fixture"
     mkdir -p "$version/engine/hotfix"
+    mkdir -p "$out_root/zf-pin-hash.fixture"
     git -C "${ZF_LOCAL_CLONE:?}" show "$engine_sha:engine/hotfix.json" > "$version/engine/hotfix.json"
     git -C "${ZF_LOCAL_CLONE:?}" show "$engine_sha:engine/hotfix/one.sh" > "$version/engine/hotfix/one.sh"
     : > "$version/PACK-FILES"
@@ -226,6 +255,54 @@ grep -Fq "pin-vecta: result=pin-state-updated sha=$new_engine" "$tmp/gate-fail.o
 ! grep -q '^gate:' "$gate_fail_calls" || fail 'target gate ran during pin preparation'
 assert_target_unchanged "$gate_fail_target" "$tmp/gate-fail-origin.git" "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'pin preparation does not run a target gate'
+
+dry_target=$(setup_target synthetic-dry)
+dry_agent=$(setup_agent synthetic-dry)
+dry_calls="$tmp/synthetic-dry.calls"
+dry_scopes="$tmp/synthetic-dry.scopes"
+: > "$dry_calls"
+: > "$dry_scopes"
+: > "$tmp/gh.calls"
+if ! (cd "$tmp/non-repo" && run_pin "$dry_calls" "$dry_scopes" "$dry_agent" "$dry_target" > "$tmp/synthetic-dry.out" 2>&1); then
+  cat "$tmp/synthetic-dry.out" >&2
+  fail 'dry-run pin preparation failed outside a checkout'
+fi
+[[ ! -s "$tmp/gh.calls" ]] || fail 'dry-run queried main CI for its synthetic merge SHA'
+grep -Fq "pin-vecta: main CI status unknown: skipped for dry-run SHA $new_engine" "$tmp/synthetic-dry.out" \
+  || fail 'dry run did not report that main CI is unknown for its synthetic SHA'
+ok 'dry-run pin preparation skips main CI for a synthetic SHA'
+
+context_target=$(setup_target api-context)
+context_agent=$(setup_agent api-context)
+context_calls="$tmp/api-context.calls"
+context_scopes="$tmp/api-context.scopes"
+: > "$context_calls"
+: > "$context_scopes"
+: > "$tmp/gh.calls"
+if ! (cd "$tmp/non-repo" && run_pin "$context_calls" "$context_scopes" "$context_agent" "$context_target" --engine-pin > "$tmp/api-context.out" 2>&1); then
+  cat "$tmp/api-context.out" >&2
+  fail 'main CI lookup refused outside a checkout'
+fi
+grep -Fq 'repo=ZenoWangzy/zenoforge api --method GET --paginate --slurp repos/{owner}/{repo}/actions/runs?' "$tmp/gh.calls" \
+  || fail 'main CI lookup did not pass the Zenoforge repository explicitly'
+grep -Fq "pin-vecta: main CI status unknown: no main CI runs for $new_engine" "$tmp/api-context.out" \
+  || fail 'empty main CI results were not reported as unknown'
+ok 'main CI lookup uses an explicit repository outside a checkout'
+
+unavailable_target=$(setup_target api-unavailable)
+unavailable_agent=$(setup_agent api-unavailable)
+unavailable_calls="$tmp/api-unavailable.calls"
+unavailable_scopes="$tmp/api-unavailable.scopes"
+: > "$unavailable_calls"
+: > "$unavailable_scopes"
+: > "$tmp/gh.calls"
+if ! (cd "$tmp/non-repo" && PIN_GH_FAIL=1 run_pin "$unavailable_calls" "$unavailable_scopes" "$unavailable_agent" "$unavailable_target" --engine-pin > "$tmp/api-unavailable.out" 2>&1); then
+  cat "$tmp/api-unavailable.out" >&2
+  fail 'an unavailable main CI lookup blocked pin preparation'
+fi
+grep -Fq "pin-vecta: main CI status unknown: could not read runs for $new_engine" "$tmp/api-unavailable.out" \
+  || fail 'an unavailable main CI lookup did not report unknown'
+ok 'an unreadable main CI result does not refuse pin preparation'
 
 direct_target=$(setup_target direct)
 direct_agent=$(setup_agent direct)
@@ -504,32 +581,15 @@ assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
   "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'configured product migration gate is staged from the target checkout'
 
-dry_gate_home=$(state_home_for dry-gate)
-mkdir -p "$dry_gate_home/engine-pin-configs/$old_engine"
-cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$dry_gate_home/engine-pin-configs/$old_engine/"
-printf '%s\n' "$old_engine" > "$dry_gate_home/engine-pin"
-cp "$tmp/bin/engine-sync" "$product_gate_agent/engine-live/engine-sync.sh"
-[[ ! -e "$product_gate_agent/engine-live/scripts/release/lib-migration-gate.sh" ]] \
-  || fail 'dry-run gate fixture unexpectedly exists in the live engine'
-if ! PIN_CALLS="$product_gate_calls" PIN_SCOPE_CALLS="$product_gate_scopes" PIN_GH_CALLS="$tmp/gh.calls" \
-  AGENT_HOME="$product_gate_agent" ZF_PIN_DRY_SOURCE_STATE="$dry_gate_home" \
-  bash "$script_dir/zf-pin-dry.sh" "$engine_repo" "$new_engine" 2346 "$product_gate_target" "$product_gate_agent/engine-live" \
-  > "$tmp/product-gate-dry.out" 2>&1; then
-  cat "$tmp/product-gate-dry.out" >&2
-  fail 'pin dry run did not stage the migration gate from the target checkout'
-fi
-grep -Fq '.zenoforge/scripts/release/lib-migration-gate.sh' "$tmp/product-gate-dry.out" \
-  || fail 'pin dry run snapshot omitted the target migration gate'
-[[ "$(cat "$dry_gate_home/engine-pin")" == "$old_engine" ]] || fail 'pin dry run changed the source host pin'
-[[ ! -e "$dry_gate_home/engine-pin-configs/$new_engine" ]] || fail 'pin dry run published a source host snapshot'
-assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
-  "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
-ok 'pin dry run stages the target-only migration gate with the host-state pin call shape'
 
+rm -rf -- "$product_gate_home/engine-pin-configs/$new_engine"
+printf '%s\n' "$old_engine" > "$product_gate_home/engine-pin"
 old_live_dry_agent="$tmp/old-live-dry-agent"
 old_live_dry_state="$old_live_dry_agent/state"
 old_live_dry_engine="$tmp/old-live-dry-engine"
 old_live_engine=$(cd -- "$product_gate_agent/engine-live" && pwd -P)
+cp "$tmp/bin/engine-sync" "$old_live_engine/engine-sync.sh"
+chmod +x "$old_live_engine/engine-sync.sh"
 mkdir -p "$old_live_dry_state/engine-pin-configs/$old_engine"
 cp -a -- "$product_gate_home/engine-pin-configs/$old_engine/." "$old_live_dry_state/engine-pin-configs/$old_engine/"
 printf '%s\n' "$old_engine" > "$old_live_dry_state/engine-pin"
@@ -551,8 +611,8 @@ old_live_gate="$old_live_dry_state/engine-pin-configs/$new_engine/scripts/releas
 cmp -s "$product_gate_target/scripts/release/lib-migration-gate.sh" "$old_live_gate" \
   || fail 'old live dry-run context staged the wrong migration gate'
 [[ "$(cat "$old_live_dry_state/engine-pin")" == "$new_engine" ]] || fail 'scratch pin state was not updated by pin preparation'
-[[ "$(cat "$dry_gate_home/engine-pin")" == "$old_engine" ]] || fail 'old live dry run changed the source host pin'
-[[ ! -e "$dry_gate_home/engine-pin-configs/$new_engine" ]] || fail 'old live dry run published a source host snapshot'
+[[ "$(cat "$product_gate_home/engine-pin")" == "$old_engine" ]] || fail 'old live dry run changed the source host pin'
+[[ ! -e "$product_gate_home/engine-pin-configs/$new_engine" ]] || fail 'old live dry run published a source host snapshot'
 assert_target_unchanged "$product_gate_target" "$tmp/product-gate-origin.git" \
   "$BEFORE_HEAD" "$BEFORE_REFS" "$BEFORE_REMOTE" "$BEFORE_MANIFEST"
 ok 'pin preparation stages the target-only gate with the old live dry-run call shape'

@@ -55,9 +55,9 @@ case "$HF_RELEASE_SYSTEMCTL_MODE" in
 esac
 # systemctl's table output has leading padding; hf-release must parse the unit name,
 # and ignore its own detached gate unit while waiting for the shared batch.
-printf '  vecta-hf-release-7463.service loaded active running hotfix gate\n'
+printf '  zf-hf-release-7463.service loaded active running hotfix gate\n'
 if [[ "$HF_RELEASE_SYSTEMCTL_MODE" == active-always || ( "$HF_RELEASE_SYSTEMCTL_MODE" == active-two && $n -le 2 ) ]]; then
-  printf '  vecta-release-batch.service loaded active running factory release\n'
+  printf '  zf-release-batch.service loaded active running factory release\n'
 fi
 SH
 cat > "$tmp/bin/systemd-run" <<'SH'
@@ -68,7 +68,7 @@ printf '%s\n' "$n" > "$HF_RELEASE_SYSTEMD_RUN_COUNT"
 printf '%s\n' "$*" >> "$HF_RELEASE_SYSTEMD_RUN_LOG"
 case "$HF_RELEASE_SYSTEMD_RUN_MODE:$n" in
   loaded-once:1)
-    echo 'Failed to start transient service unit: Unit vecta-release-batch.service was already loaded' >&2
+    echo 'Failed to start transient service unit: Unit zf-release-batch.service was already loaded' >&2
     exit 1
     ;;
   fail:*) echo 'systemd-run failed for an unrelated reason' >&2; exit 7 ;;
@@ -105,14 +105,12 @@ run_release() {
 rc=0; "$p/hf-release.sh" 1 || rc=$?
 [[ "$rc" == 2 ]] || fail "usage failure exit was $rc; expected 2"
 
-# The caller has no ZF_UNIT_PREFIX. The host's VectA batch appears in a padded
-# systemctl row for two polls; the detached hf-release gate is not a blocker.
 reset_case
 run_release 0 HF_RELEASE_BATCH_WAIT_SECONDS=2 HF_RELEASE_TEST_SLEEP=instant \
   HF_RELEASE_SYSTEMCTL_MODE=active-two HF_RELEASE_SYSTEMD_RUN_MODE=success
 [[ "$(cat "$HF_RELEASE_SYSTEMCTL_COUNT")" == 3 ]] || fail 'hf-release did not wait through two active-batch polls'
 grep -Fq 'prefix=UNSET pattern=*-release-*' "$HF_RELEASE_SYSTEMCTL_LOG" || fail 'caller without ZF_UNIT_PREFIX did not query host release units'
-grep -Fq 'waiting for release unit(s): vecta-release-batch.service' "$tmp/output" || fail 'wait log did not name the active batch unit'
+grep -Fq 'waiting for release unit(s): zf-release-batch.service' "$tmp/output" || fail 'wait log did not name the active batch unit'
 [[ "$(cat "$HF_RELEASE_SYSTEMD_RUN_COUNT")" == 1 ]] || fail 'hf-release did not start once after the batch freed'
 
 # The shared-unit reservation can race after the active-unit query. Retry the
@@ -131,7 +129,7 @@ grep -Fq 'reason=release-batch-wait-timeout' "$AGENT_HOME/supervisor-inbox" || {
   cat "$AGENT_HOME/supervisor-inbox" >&2
   fail 'batch timeout did not write its supervisor inbox line'
 }
-grep -Fq 'vecta-release-batch.service' "$AGENT_HOME/supervisor-inbox" || fail 'batch timeout inbox line did not name the active unit'
+grep -Fq 'zf-release-batch.service' "$AGENT_HOME/supervisor-inbox" || fail 'batch timeout inbox line did not name the active unit'
 [[ "$(cat "$HF_RELEASE_SYSTEMD_RUN_COUNT")" == 0 ]] || fail 'hf-release attempted to start while a release batch stayed active'
 
 # Other start errors remain failures rather than being converted to a successful echo.

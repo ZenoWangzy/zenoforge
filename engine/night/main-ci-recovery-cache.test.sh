@@ -25,8 +25,15 @@ case "$*" in
     printf '[{"workflow_runs":[]}]\n' ;;
   'run view '*)
     run_id="${3:-}"
-    printf '%s\n' "$*" >> "$AGENT_HOME/job-view-calls"
-    cat "$AGENT_HOME/run-view-$run_id.json" ;;
+    case "$*" in
+      *'--json jobs')
+        printf '%s\n' "$*" >> "$AGENT_HOME/job-view-calls"
+        cat "$AGENT_HOME/run-view-$run_id-jobs.json" ;;
+      *'--json conclusion')
+        printf '%s\n' "$*" >> "$AGENT_HOME/conclusion-view-calls"
+        cat "$AGENT_HOME/run-view-$run_id-conclusion.json" ;;
+      *) printf 'unexpected run view projection: %s\n' "$*" >&2; exit 97 ;;
+    esac ;;
   *'/actions/workflows/pipeline-suites.yml/runs?branch=main&status='*) printf '{"workflow_runs":[]}\n' ;;
   'run rerun 811 --repo test/repo --failed') printf '%s\n' "$*" >> "$AGENT_HOME/reruns" ;;
   *) exit 97 ;;
@@ -68,12 +75,21 @@ window_again="$(bash "$MODEL_POLICY_TEST_REPO/engine/night/main-ci-recovery.sh" 
   || { printf 'main-ci-recovery-cache.test.sh: workflow run page was fetched more than once\n' >&2; exit 1; }
 
 : > "$AGENT_HOME/job-view-calls"
-printf '{"headSha":"%s","attempt":1,"status":"completed","conclusion":"success","jobs":[]}\n' "$MAIN_RED_SHA" \
-  > "$AGENT_HOME/run-view-812.json"
+printf '{"jobs":[{"status":"completed","conclusion":"success"}]}\n' \
+  > "$AGENT_HOME/run-view-812-jobs.json"
 bash "$MODEL_POLICY_TEST_REPO/engine/night/main-ci-recovery.sh" handle pipeline-suites 812 2 completed success "$MAIN_RED_SHA"
 bash "$MODEL_POLICY_TEST_REPO/engine/night/main-ci-recovery.sh" handle pipeline-suites 812 2 completed success "$MAIN_RED_SHA"
 [[ "$(wc -l < "$AGENT_HOME/job-view-calls" | tr -d ' ')" == 1 ]] \
   || { printf 'main-ci-recovery-cache.test.sh: completed run jobs were fetched more than once\n' >&2; exit 1; }
+
+: > "$AGENT_HOME/conclusion-view-calls"
+printf '{"conclusion":"failure"}\n' > "$AGENT_HOME/run-view-813-conclusion.json"
+first_conclusion="$(gh_run_view_cached_for_repo "$ZF_REPO" 813 1 true conclusion)"
+second_conclusion="$(gh_run_view_cached_for_repo "$ZF_REPO" 813 1 true conclusion)"
+[[ "$first_conclusion" == '{"conclusion":"failure"}' && "$second_conclusion" == "$first_conclusion" ]] \
+  || { printf 'main-ci-recovery-cache.test.sh: cached conclusion changed\n' >&2; exit 1; }
+[[ "$(wc -l < "$AGENT_HOME/conclusion-view-calls" | tr -d ' ')" == 1 ]] \
+  || { printf 'main-ci-recovery-cache.test.sh: completed run conclusion was fetched more than once\n' >&2; exit 1; }
 
 snapshot_file="$AGENT_HOME/open-prs.json"
 printf '{"sampled_at":"%s","open_prs":[]}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$snapshot_file"

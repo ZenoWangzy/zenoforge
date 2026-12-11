@@ -98,7 +98,13 @@ CFG="$(jq '.models.review=["gpt-6.1-terra","max","fast"]' <<<"$CFG")"
 check_dispatch implement gpt-6-luna codex gpt-6.1-terra CODEX_MODEL
 [[ "$built_tier" == default ]] || fail "the override inherited another role's tier: $built_tier"
 CFG="$(jq '.models.review=["GLM-5.3","max"]' <<<"$CFG")"
-check_dispatch review "$(jq -r '.models.review[0]' <<<"$CFG")" zcode GLM-5.3 configured
+unit="$(jq -cn '{id:"fixture",stage:"review-pending",pr:123,history:[],footprint:[],labels:[]}')"
+printf '{"units":[%s]}\n' "$unit" > "$UNITS"
+printf '%s\n' '{"workers":[]}' > "$WORKERS"
+if dispatch_if_room fixture review review worker.log report.md GLM-5.3 max prompt '' '' '' '' "$unit" false zcode false configured zcode; then
+  fail 'a GLM review outside production was dispatched'
+fi
+jq -e '.workers | length == 0' "$WORKERS" >/dev/null || fail 'a GLM review outside production started a worker'
 mkdir -p "$WORKER_SCRATCH_ROOT/luna"
 printf 'gpt-6.1-terra\t%s\n' "$(( $(date +%s) + 3600 ))" > "$WORKER_SCRATCH_ROOT/luna/model-not-found.cache"
 check_dispatch repair gpt-6-luna codex gpt-6-luna model-not-found-cache true
@@ -118,6 +124,8 @@ CODEX_MODEL='' check_dispatch review gpt-6-luna codex gpt-6-luna configured
   git() { return 0; }
   matt_method_rule() { :; }
   set_unit() { printf '%s\n' "$2" >> "$fixture/self-fix-updates"; }
+  tick_pr_head() { printf '%040d\n' 123; }
+  pr_branch_writer_gate() { return 0; }
   dispatch_if_room() { [[ "$6" == gpt-6-luna ]] || fail "self-fix lost its selected model: $6"; }
   : > "$fixture/self-fix-updates"
   self_fix_dispatch "$unit" || fail 'self-fix dispatch failed'

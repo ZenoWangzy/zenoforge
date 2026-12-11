@@ -95,6 +95,28 @@ priority_admission_case() {
   eval "$runs_fn"; eval "$cpu_fn"
 }
 
+priority_admission_pacing_case() {
+  local gate="$fixture/priority-admission-gate" mem="$fixture/priority-admission-meminfo" psi="$fixture/priority-admission-psi"
+  local stamp="$gate/state/luna-admission.timestamp" runs_fn cpu_fn
+  local LUNA_GATE_HOME="$gate" LUNA_ADMIT_PACE_S=90 LUNA_ADMIT_AVAIL_MB=3328 LUNA_WORKER_PEAK_MB=512
+  local LUNA_MIN=0 LUNA_MAX=10 LUNA_CPU_TARGET=101 LUNA_CPU_BUSY_AT="$SECONDS" LUNA_CPU_BUSY_VALUE=0 LUNA_CPU_SAMPLE_TTL=999
+  local LUNA_PROC_MEMINFO="$mem" LUNA_PROC_PSI_MEMORY="$psi" LUNA_WORKER_SLICE_DIR="$fixture/no-slice"
+  local PRIORITY_GATE_RUNS=0
+  runs_fn="$(declare -f codex_runs)"; cpu_fn="$(declare -f cpu_busy)"
+  codex_runs() { printf '%s\n' "$PRIORITY_GATE_RUNS"; }
+  cpu_busy() { printf '0\n'; }
+  mkdir -p "$gate" "$LUNA_WORKER_SLICE_DIR"
+  printf 'MemAvailable: 8192000 kB\n' > "$mem"
+  printf 'some avg10=0 avg60=0 avg300=0 total=0\nfull avg10=0 avg60=0 avg300=0 total=0\n' > "$psi"
+  rm -f -- "$stamp"
+  priority_admission_has_room normal 0 luna reserve || fail "scheduler room reservation failed: $BOX_ROOM_WHY"
+  [[ ! -e "$stamp" ]] || fail 'scheduler room reservation consumed the worker admission window'
+  LUNA_PRIORITY=normal box_has_room 0 luna || fail "worker admission failed after its reservation: $BOX_ROOM_WHY"
+  LUNA_PRIORITY=normal box_has_room 0 zc && fail 'a second, different worker was admitted in the first worker pace window'
+  [[ "$BOX_ROOM_WHY" == *'admission pace'* ]] || fail "second worker was refused for the wrong reason: $BOX_ROOM_WHY"
+  eval "$runs_fn"; eval "$cpu_fn"
+}
+
 priority_memory_case() {
   local mem="$fixture/priority-memory-meminfo" psi="$fixture/priority-memory-psi"
   local LUNA_MIN=0 LUNA_MAX=10 LUNA_AGE_ADMIT_SECONDS=1200 LUNA_ADMIT_AVAIL_MB=3328 LUNA_CPU_TARGET=85
@@ -134,7 +156,7 @@ priority_memory_case() {
   footprint_recurrence_brief() { :; }
   dispatch_attempt_fields() { :; }
   set_unit() { return 0; }
-  dispatch_if_room issue-9 implement implement priority.log priority.md GLM-5.3 max 'test prompt' '' "$fixture/repo" '' '' \
+  dispatch_if_room issue-9 implement implement priority.log priority.md gpt-6-luna max 'test prompt' '' "$fixture/repo" '' '' \
     '{"id":"issue-9","stage":"implement-pending","history":[]}' false codex || fail 'first normal unit did not dispatch'
   [[ "$dispatch_calls" == 1 && "$box_calls" == 1 ]] || fail "first normal dispatch did not use one admission sample (dispatches=$dispatch_calls calls=$box_calls)"
   printf 'MemAvailable: 3072000 kB\n' > "$mem"
@@ -158,6 +180,7 @@ priority_memory_case() {
 if [[ -n "${SCHED_TEST_CASE:-}" ]]; then
   case "$SCHED_TEST_CASE" in
     priority_hold_admission) priority_admission_case; echo 'scheduler-gates.test.sh: priority_hold_admission PASS'; exit 0 ;;
+    priority_admission_pacing) priority_admission_pacing_case; echo 'scheduler-gates.test.sh: priority_admission_pacing PASS'; exit 0 ;;
     priority_hold_memory) priority_memory_case; echo 'scheduler-gates.test.sh: priority_hold_memory PASS'; exit 0 ;;
     claude_reviewer) claude_reviewer_case; echo 'scheduler-gates.test.sh: claude_reviewer PASS'; exit 0 ;;
     *) fail "unknown SCHED_TEST_CASE='$SCHED_TEST_CASE'" ;;
@@ -446,7 +469,6 @@ harvest_rc() { # 单元 报告 [worker 类型] —— 以 history 里已有 1 �
   harvest_workers || :
 }
 
-# issue-2741, 2026-10-28 18:31Z: an absent VERDICT line must not hide the concrete F3 repair.
 issue_2741_report='review-4005-20261028T182435Z.md'
 cat > "$sup/$issue_2741_report" <<'EOF'
 Review of order-revision-3618. The deterministic self-check was red.
@@ -771,7 +793,7 @@ lane_dispatch_tick() { # path-a path-b：写入两张 lane 票的单元与 state
 lane_dispatch_tick "engine/alpha.sh" "docs/agents/beta.md"
 [[ ${#DISPATCHED[@]} == 2 && "$(field issue-91 .stage)" == implement && "$(field issue-92 .stage)" == implement ]] \
   || fail "disjoint pipeline-system scopes were not dispatched together (${DISPATCHED[*]:-none}, 91=$(field issue-91 .stage), 92=$(field issue-92 .stage))"
-lane_dispatch_tick "engine/lib.sh" "engine/lib.sh"
+lane_dispatch_tick "engine/shared-helper.sh" "engine/shared-helper.sh"
 # Footprint only orders: the overlapping ticket is deferred behind issue-91 and still starts in the second pass, so no slot idles.
 [[ ${#DISPATCHED[@]} == 2 && "${DISPATCHED[0]}" == implement:issue-91 && "$(field issue-92 .stage)" == implement ]] \
   || fail "overlapping pipeline-system scope was refused or ran out of order (dispatched=${DISPATCHED[*]:-none}, 92=$(field issue-92 .stage))"
@@ -1589,7 +1611,6 @@ gate_note "GATE main=$M1 suites=success — merge lane open"
   [[ "$(field pr-draft-merge .approved_sha)" == "$H2" && ${#GH_MERGES[@]} == 0 ]] || fail 'a draft whose head moved by a clean update-branch did not carry its approval'
 )
 
-# ---------- 批准沿用要把 ready 证据换到同一 head（2026-11-03：沿用后每拍 ready_for_review evidence missing，PR 卡 40+ 分钟） ----------
 (
   GH_PR_TABLE="$fixture/carry-ready.json"; echo '[]' > "$GH_PR_TABLE"
   carry_green='[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-11-03T11:00:00Z"}]'
@@ -2006,7 +2027,7 @@ GH_MERGEABLE_STATE=CONFLICTING
 GH_PR_TABLE="$fixture/pr-19-conflict.json"; echo '[]' > "$GH_PR_TABLE"
 pending_pr19_checks="$(jq -cn '[{__typename:"CheckRun",name:"CI",status:"IN_PROGRESS",conclusion:null}]')"
 gh_pr_open 19 "$H1" false CONFLICTING agent/issue-19 "$pending_pr19_checks"
-for cc_case in cleared still-conflicted lockfile update-fails; do
+real_pr_branch_writer_gate="$(declare -f pr_branch_writer_gate)"; pr_branch_writer_gate() { return 0; }; for cc_case in cleared still-conflicted lockfile update-fails; do
   GH_API_CALLS=(); GH_FRESH=""; GH_PR_FILES=""; GH_API_FAIL=0
   case "$cc_case" in
     still-conflicted) GH_FRESH="CONFLICTING $H1" ;;
@@ -2026,7 +2047,7 @@ for cc_case in cleared still-conflicted lockfile update-fails; do
     [[ "$(field pr-19 .stage)" == repair-pending && "$(field pr-19 .repair_hint)" == *"Rebase this PR branch onto origin/main"* ]] || fail "$cc_case did not go to the existing repair"
     [[ "$cc_case" == update-fails && ${#GH_API_CALLS[@]} == 1 || "$cc_case" != update-fails && ${#GH_API_CALLS[@]} == 0 ]] || fail "$cc_case made the wrong number of update-branch calls (${#GH_API_CALLS[@]})"
   fi
-done
+done; eval "$real_pr_branch_writer_gate"
 GH_HEAD="$GH_HEAD_SAVED"; unset GH_CHECKS GH_MERGEABLE_STATE GH_FRESH GH_PR_FILES GH_API_FAIL; eval "$gh_merge_stub"
 GH_HEAD="$GH_HEAD_SAVED"; unset GH_CHECKS GH_PR_TABLE GH_FRESH GH_PR_FILES GH_API_FAIL; eval "$gh_merge_stub"
 
@@ -2505,7 +2526,6 @@ gh() { case "$1 $2" in "api graphql")
   *) eval "${gh_issue_stub/gh ()/gh_i ()}"; gh_i "$@" ;; esac; }
 rm -f "$A/dep-check.epoch"; release_dependency_blocks || :
 [[ "$(field issue-1915 .stage):$(field issue-1916 .stage)" == "implement-pending:blocked-external" ]] || fail "awaiting-release blocker did not release its dependent, or a plain open one did ($(field issue-1915 .stage) $(field issue-1916 .stage))"
-# a parked blocker, or one that waits on a parked unit, holds its waiters (2026-11-08: five released ones ran against prerequisites that never shipped); the blocker carries the count and the gate parks a body dependent on it
 units '{"units":[{"id":"issue-1915","issue":1915,"stage":"parked","history":[]},{"id":"issue-5440","issue":5440,"stage":"blocked-external","blocked_on":1915,"history":[]},{"id":"issue-5441","issue":5441,"stage":"blocked-external","blocked_on":5440,"history":[]},{"id":"issue-4879","issue":4879,"stage":"implement","history":[]},{"id":"issue-4880","issue":4880,"stage":"blocked-external","blocked_on":4879,"history":[]},{"id":"issue-2649","issue":2649,"stage":"blocked-external","blocked_on":4880,"history":[]},{"id":"issue-7001","issue":7001,"stage":"blocked-external","blocked_on":1915,"history":[{"stage":"unblocked","result":"stopped waiting on #1915: x"}]}]}'
 gh() { case "$1 $2" in "api graphql") gh_dep_answer $'OPEN\tbug' "$@" ;; *) eval "${gh_issue_stub/gh ()/gh_i ()}"; gh_i "$@" ;; esac; }
 : > "$fixture/dep-views"; rm -f "$A/dep-check.epoch"; release_dependency_blocks || :
@@ -3274,8 +3294,6 @@ wait "$(jq -r '.workers[-1].pid' "$WORKERS")" || :
 [[ ! -e "$SUP/r51.md" ]] || fail 'failed claude run left a harvestable report'
 
 # ---------- 提供方上限：冷却+回退，不计无产出、不转人工 ----------
-# Use the allowed GLM review role here; the model policy intentionally keeps
-# forbidden families unavailable even when a provider cooldown is under test.
 MODEL_POLICY_FILE=""; MODEL_POLICY_FORBIDDEN_FILE=""; MODEL_POLICY_FORBIDDEN_WORDS=()
 printf 'tokens used\n617,176 20026092214463990\n' > "$fixture/tok.log"
 [[ "$(tokens_of "$fixture/tok.log")" == 617176 ]] || fail 'tokens_of must take only the first number'
@@ -3292,7 +3310,7 @@ cooling zcode || fail 'zcode not cooling after a session-limit death'
 NOW_EPOCH=$((NOW_EPOCH + 301)); cooling zcode || fail 'session limit released after 5 minutes'; NOW_EPOCH=$((NOW_EPOCH - 301))
 pick review && [[ "$PICK_MODEL" == gpt-6-luna && "$PICK_EFFORT" == max ]] || fail "review did not fall back while zcode cools ($PICK_MODEL)"
 NOW_EPOCH=$((NOW_EPOCH + 1801))
-pick review && [[ "$PICK_MODEL" == GLM-5.3 ]] || fail 'allowed GLM reviewer did not recover after its cooldown'
+pick review && [[ "$PICK_MODEL" == gpt-6-luna ]] || fail 'GLM review remained selectable after policy refusal'
 CFG="$(jq '.models.implement=["gpt-6-luna","max","fast"] | .models.implement_hotfix=["gpt-6-luna","high"]' <<<"$CFG")"
 pick implement '{"labels":["bug","hotfix"]}' && [[ "$PICK_MODEL" == gpt-6-luna && "$PICK_EFFORT" == high ]] || fail "hotfix unit did not pick implement_hotfix ($PICK_MODEL)"
 pick implement '{"labels":["bug"]}' && [[ "$PICK_MODEL" == gpt-6-luna ]] || fail "non-hotfix unit picked $PICK_MODEL"
@@ -3356,7 +3374,6 @@ rm -f "$A/.ci-spend.pid" "$A/ci-spend.json" "$A/ci-spend.started"
 run_node_health
 wait "$(cat "$A/.ci-spend.pid")" 2>/dev/null || :
 [[ -e "$A/ci-spend.started" ]] || fail 'CI spend sampler never started without a pid file'
-# 2026-11-19: a paused tick skipped health scoring, node-health.json froze 22 h and head-watch alerted on stale rows.
 printf 'import sys\nopen("%s/nh-argv", "w").write(" ".join(sys.argv[1:]))\n' "$A" > "$HERE/quota_spend.py"
 pause_saved="$PAUSE_FILE"; PAUSE_FILE="$fixture/PAUSE-health"; touch "$PAUSE_FILE"
 run_node_health; wait "$(cat "$A/.ci-spend.pid" 2>/dev/null)" 2>/dev/null || :
@@ -3399,31 +3416,33 @@ stack_parent_new="$(command git -C "$stack_root" rev-parse HEAD)"
 command git -C "$stack_root" push -q origin HEAD:refs/heads/agent/issue-1
 ROOT="$stack_root" WT_ROOT="$stack_wt" MAIN_HEAD="$stack_main_sha"
 stack_pr_view_real="$(declare -f pr_view)"; stack_dep_states_real="$(declare -f dep_states)"
-stack_initial_gh_real="$(declare -f gh)"; stack_initial_edit_log="$fixture/stack-initial-pr-edit.log"
+stack_initial_gh_real="$(declare -f gh)"; stack_initial_gate_real="$(declare -f pr_branch_writer_gate_for_branch)"; stack_initial_edit_log="$fixture/stack-initial-pr-edit.log"
 pr_view() { case "$2" in state) echo OPEN ;; headRefOid) echo "$stack_parent_new" ;; esac; }
 dep_states() { printf '1\tOPEN\t\n'; }
 gh() {
   if [[ "$1 $2" == 'pr edit' ]]; then printf '%s\n' "$*" >> "$stack_initial_edit_log";
   elif [[ "$1 $2" == 'pr view' ]]; then printf '{"state":"OPEN","headRefOid":"%s"}\n' "$stack_parent_new";
-  elif [[ "$1 $2" == 'pr list' ]]; then printf '[{"number":101,"headRefOid":"%s","headRefName":"agent/issue-1","isDraft":false,"title":"p","labels":[],"body":"","statusCheckRollup":[]}]' "$stack_parent_new";
+  elif [[ "$1 $2" == 'pr list' ]]; then printf '[{"number":101,"headRefOid":"%s","headRefName":"agent/issue-1","isDraft":false,"title":"p","labels":[],"body":"","statusCheckRollup":[]}]' "$stack_parent_new"; elif [[ "$1 $2" == 'api --paginate' && "$3" == *'/pulls/102/commits?per_page=100' ]]; then printf '[{"author":{"login":"t"},"commit":{"author":{"email":"t@example.invalid"}}}]'; elif [[ "$1" == api && "$2" == *'/pulls/102' ]]; then jq -cn --arg head "$(git --git-dir="$stack_remote" rev-parse refs/heads/agent/issue-2)" '{user:{login:"fixture-factory"},base:{repo:{owner:{login:"fixture-org"}}},head:{sha:$head}}';
   fi
 }
 # A unit that already created its local branch before discovering the dependency must still move onto the approved head.
 mkdir -p "$stack_wt"
 command git clone -q "$stack_remote" "$stack_wt/wt-issue-3"
 command git -C "$stack_wt/wt-issue-3" checkout -q -b agent/issue-3 refs/remotes/origin/main
+command git -C "$stack_wt/wt-issue-3" push -q origin HEAD:refs/heads/agent/issue-3
 units "$(jq -cn --arg parent "$stack_parent_new" '{units:[
   {id:"issue-1",issue:1,lane:"pr",pr:101,branch:"agent/issue-1",stage:"ready-to-merge",approved_sha:$parent,reviewed_pr_head:$parent,history:[]},
   {id:"issue-3",issue:3,lane:"pr",pr:103,branch:"agent/issue-3",labels:["stack-pilot"],stage:"blocked-external",blocked_on:1,history:[]}
 ]}')"
 printf '0\n' > "$A/dep-check.epoch"
+pr_branch_writer_gate_for_branch() { return 0; }
 release_dependency_blocks
 [[ "$(field issue-3 .stage)" == implement-pending \
   && "$(command git -C "$stack_wt/wt-issue-3" rev-parse HEAD)" == "$stack_parent_new" \
   && "$(field issue-3 .stacked_on_sha)" == "$stack_parent_new" \
   && "$(cat "$stack_initial_edit_log")" == 'pr edit 103 --base agent/issue-1' ]] \
   || fail 'an existing dependent branch did not move onto its approved predecessor before dispatch'
-eval "$stack_initial_gh_real"
+eval "$stack_initial_gate_real"; eval "$stack_initial_gh_real"
 # The census-first stack reconcile reads the predecessor head from the open-PR table, so give it one that follows stack_parent_new.
 GH_PR_TABLE="$fixture/stack-open-table"; echo '[]' > "$GH_PR_TABLE"; gh_pr_open 101 "$stack_parent_new" false MERGEABLE agent/issue-1
 units "$(jq -cn --arg parent "$stack_parent_new" '{units:[
@@ -3462,7 +3481,9 @@ units "$(jq -cn --arg parent "$stack_parent_new" --arg old "$stack_parent_old" -
   {id:"issue-1",issue:1,pr:101,branch:"agent/issue-1",stage:"ready-to-merge",approved_sha:$parent,reviewed_pr_head:$parent,history:[]},
   {id:"issue-2",issue:2,pr:102,branch:"agent/issue-2",stage:"ready-to-merge",blocked_on:1,stacked_on:"issue-1@\($old)",stacked_on_unit:"issue-1",stacked_on_sha:$old,stacked_on_branch:"agent/issue-1",approved_sha:$child,reviewed_pr_head:$child,history:[]}
 ]}')"
+pr_branch_writer_gate_for_branch() { return 0; }
 reconcile_stacked_units
+eval "$stack_initial_gate_real"
 stack_verify="$fixture/stack-verify"
 command git clone -q "$stack_remote" "$stack_verify"
 stack_child_new="$(command git -C "$stack_verify" rev-parse refs/remotes/origin/agent/issue-2)"
@@ -3502,6 +3523,7 @@ gh() {
   esac
 }
 NOW_EPOCH=$((NOW_EPOCH + 1))
+pr_branch_writer_gate_for_branch() { return 0; }
 set_unit issue-2 '.dep_wait_delivery = .blocked_on' # a marked child still frees on a real delivery
 release_dependency_blocks
 stack_child_released="$(command git --git-dir="$stack_remote" rev-parse refs/heads/agent/issue-2)"
@@ -3514,6 +3536,7 @@ stack_child_released="$(command git --git-dir="$stack_remote" rev-parse refs/hea
   && "$(field issue-2 .stage)" == review-pending \
   && "$(cat "$stack_pr_edit_log")" == 'pr edit 102 --base main' ]] \
   || fail 'dependent unit did not restack onto main after its predecessor release'
+eval "$stack_initial_gate_real"
 eval "$stack_pr_view_real"
 eval "$stack_dep_states_real"
 ROOT="$stack_saved_root"; WT_ROOT="$stack_saved_wt_root"; MAIN_HEAD="$stack_saved_main_head"
@@ -3544,6 +3567,7 @@ REPO="$retire_repo_saved"
 
 # ---------- #4621：按 hotfix > opt > 普通 pipeline 让位；旧 waiter 不挡派发 ----------
 priority_admission_case
+priority_admission_pacing_case
 priority_memory_case
 rm -f "$LUNA_SLOTS"/wait-*
 units '{"units":[{"id":"issue-9","lane":"pr","stage":"review-pending","history":[]},{"id":"issue-opt","lane":"pr","legacy_direct_main":true,"stage":"review-pending","history":[]},{"id":"issue-hp","hotpatch":true,"stage":"review-pending","history":[]}]}'
@@ -3623,7 +3647,9 @@ cpu_busy() { echo 100; }
 room_for issue-9 implement "" true false || fail 'a normal start was refused for CPU busy alone with ample memory'
 AUTOPI_DISPATCH_CPU_TARGET=85 room_for issue-9 implement "" true false && fail 'AUTOPI_DISPATCH_CPU_TARGET=85 did not defer a start at CPU 100'
 cpu_busy() { echo 0; }
-rm -f "$host_meminfo"; room_for issue-9 implement "" true false || fail 'a host without /proc/meminfo refused a normal start (the gate must stay off there)'
+rm -f "$host_meminfo"; : > "$A/scheduler.log"
+room_for issue-9 implement "" true false && fail 'a normal start was admitted without a readable host memory sample'
+grep -q 'host capacity:' "$A/scheduler.log" || fail 'missing host memory data left no host-capacity refusal'
 unset LUNA_PROC_MEMINFO LUNA_PROC_PSI_MEMORY LUNA_MIN LUNA_MAX LUNA_ADMIT_AVAIL_MB LUNA_CPU_TARGET
 eval "$host_runs_fn"; eval "$host_cpu_fn"
 
@@ -3723,6 +3749,7 @@ command git -C "$ahead_fixture/clone" config user.email t@example.invalid
 command git -C "$ahead_fixture/clone" checkout -q -B agent/issue-41 origin/agent/issue-41
 command git -C "$ahead_fixture/clone" commit -q --allow-empty -m real-repair
 ahead_local="$(command git -C "$ahead_fixture/clone" rev-parse HEAD)"
+ahead_gate_real="$(declare -f pr_branch_writer_gate)"; pr_branch_writer_gate() { return 0; }
 recover_local_ahead_head pr-41 "$ahead_fixture/clone" "$ahead_pr_head" agent/issue-41 || fail 'local branch ahead of the PR head was not recovered'
 [[ "$(command git --git-dir="$ahead_fixture/remote.git" rev-parse refs/heads/agent/issue-41)" == "$ahead_local" ]] || fail 'recovery did not fast-forward the PR branch to the local head'
 [[ "$UNIT_EXPR" == *'"stage":"review-push-recovered"'* && ${#SUP_CALLS[@]} == 0 ]] || fail "recovery did not record review-push-recovered (expr=$UNIT_EXPR)"
@@ -3748,4 +3775,5 @@ command git -C "$ahead_fixture/clone-main" checkout -q -B agent/issue-41 origin/
 if recover_local_ahead_head pr-41 "$ahead_fixture/clone-main" "$ahead_local" agent/issue-41; then fail 'a branch at origin/main was treated as recovered'; fi
 [[ ${#SUP_CALLS[@]} == 0 && -z "$UNIT_EXPR" && "$(command git --git-dir="$ahead_fixture/remote.git" rev-parse refs/heads/agent/issue-41)" == "$ahead_local" ]] || fail 'a branch at origin/main reached the supervisor or moved the PR branch'
 
+eval "$ahead_gate_real"
 echo 'scheduler-gates.test.sh: PASS'

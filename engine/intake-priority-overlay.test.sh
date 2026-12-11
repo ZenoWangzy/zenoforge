@@ -186,7 +186,6 @@ expect_eq 'parent-full route failure is logged' true \
 expect_eq 'parent-full warning keeps the GitHub rejection reason' true \
   "$(grep -F 'Parent cannot have more than N sub-issues' "$test_root/parent-full.out" >/dev/null && echo true || echo false)"
 
-# An orphan none-fits issue (creation-time placement failed, row 580) gets the default placement.
 orphan_issue_file="$test_root/orphan.issue.json"
 orphan_result_file="$test_root/orphan.result.json"
 orphan_log="$test_root/orphan-gh.log"
@@ -329,6 +328,7 @@ NOW_EPOCH="$(date +%s)"
 SCHED_LOCK_HELD=true
 DRY_RUN=0
 dispatch_live_prime() { :; }
+tick_prs_prime() { TICK_PRS='[]'; }
 paused_midrun() { return 1; }
 footprint_waiters_revalidate() { :; }
 dispatch_why_load() { :; }
@@ -338,6 +338,7 @@ footprint_convoy_alert() { return 0; }
 ticket_budget_reason() { return 0; }
 park_if_body_blocked() { return 1; }
 room_for() { return 0; }
+priority_admission_has_room() { return 0; }
 pick() {
   PICK_MODEL=fixture PICK_EFFORT=high PICK_PROVIDER=fixture PICK_HARD=false
   PICK_REASON=fixture PICK_ROUTE_PROVIDER=fixture

@@ -99,6 +99,8 @@ ensure_state_labels
 WT="${ZF_WORKTREE_ROOT:-$HOME/wt}/triage-$N"
 TRIAGE_JUDGE_ISSUE_FILE=""
 TRIAGE_JUDGE_RESULT_FILE=""
+TRIAGE_PATH_RESULT=""
+TRIAGE_PATH_REFUSAL=""
 
 # Every exit uses the shared safe lifecycle gate.
 CODEX_BUDGET_RESERVATION_ID=""
@@ -249,12 +251,10 @@ fi
 if [ "$PR_QUERY_OK" = "1" ] && [ "$(echo "$PRS_JSON" | jq 'length')" -gt 0 ]; then
   ENRICHED="[]"
   while IFS= read -r pr; do
-    branch="$(echo "$pr" | jq -r '.headRefName')"
-    exists=false
-    gh api "repos/$REPO/branches/$branch" >/dev/null 2>&1 && exists=true
     # $pr is a whole PR object (title/body/...) -- untrusted-size, so it
     # goes through jq_arg_file()/--slurpfile (lib.sh), not --argjson.
     pr_file="$(jq_arg_file "$pr")"
+    exists="$(triage_pr_head_branch_exists "$pr_file" "$REPO")"
     ENRICHED="$(jq -c --slurpfile pr "$pr_file" --argjson e "$exists" \
       '. + [$pr[0] + {branch_exists: $e}]' <<< "$ENRICHED")"
     rm -f "$pr_file"
@@ -736,6 +736,21 @@ if ! issue_verdict_snapshot_guard "$N" "$VERDICT_SNAPSHOT_JSON"; then
   echo "run-triage: #$N -- $ISSUE_VERDICT_GUARD_REASON; skipping stale triage verdict and all writes" >&2
   exit 0
 fi
+triage_target_repo="${REPO:-}"
+if [[ "$STATE" == ready-for-agent && "${triage_target_repo,,}" == zenowangzy/zenoforge ]]; then
+  if TRIAGE_PATH_RESULT="$(jq -r '.body // ""' <<< "$ISSUE_JSON" | node "$SCRIPT_DIR/roadmap-path-check.mjs" --details - "${ZF_REPO_DIR:-$REPO_DIR}")"; then
+    if [[ "$(jq -r '.existing | length' <<< "$TRIAGE_PATH_RESULT")" == 0 ]]; then
+      triage_named_paths="$(jq -r '.paths | if length == 0 then "(none)" else join(", ") end' <<< "$TRIAGE_PATH_RESULT")"
+      TRIAGE_PATH_REFUSAL="No named path exists on origin/main. Named paths: $triage_named_paths. This ticket was returned to needs-triage."
+      STATE=needs-triage
+      echo "run-triage: #$N has no named path on origin/main; returning it to needs-triage: $triage_named_paths" >&2
+    fi
+  else
+    triage_path_status=$?
+    echo "run-triage: #$N path admission could not read origin/main; leaving its stage unchanged" >&2
+    exit "$triage_path_status"
+  fi
+fi
 # After the guard: intake's own label write must not make the verdict look stale.
 printf '%s\n' "$ISSUE_JSON" | bash "$SCRIPT_DIR/intake-priority.sh" triage "$N" "$STATE" "$REPO" || true
 record_triage_related_issues "$N" "$RESULT" || echo "run-triage: #$N related not recorded" >&2
@@ -864,6 +879,11 @@ $NOTES"
     # actor is an in-flight PR landing, not a comment from this run.
     ;;
 esac
+
+if [[ -n "$TRIAGE_PATH_REFUSAL" ]]; then
+  guarded_write gh issue comment "$N" --repo "$REPO" --body "$BOT_DISCLAIMER
+$TRIAGE_PATH_REFUSAL"
+fi
 
 # The transition owns .state, including a later reporter-mail fallback to advisor.
 # Persist model metadata without overwriting that stage with the model verdict.

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/test-env.sh"
-# 2026-11-05: workers symlinked a worktree's node_modules to the shared checkout and ran pnpm install there.
 guard=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/install-guard
 root="$test_env_root/install-guard"; mkdir -p "$root"
 mkdir -p "$root/real" "$root/shared/node_modules" "$root/shared/packages/p/node_modules"
@@ -70,6 +69,25 @@ whole_suite_refused() { # suite command: rc 64, ruling printed and one refusal l
 t=$(new_tree a); (cd "$t" && passed pnpm install --frozen-lockfile && passed npm ci && passed corepack pnpm install)
 echo "ok - real node_modules dirs install"
 
+if [[ -d /dev/shm && $(stat -f -c %T /dev/shm) == tmpfs && $(stat -f -c %T "$guard") != tmpfs ]]; then
+  t=$(mktemp -d /dev/shm/install-guard-XXXXXX); git -C "$t" init -q
+  : > "$FAKE_LOG"; rc=0
+  err=$(cd "$t" && TMPDIR="$guard" pnpm install 2>&1 >/dev/null) || rc=$?
+  rm -rf "$t"
+  [[ $rc == 1 ]] || fail "pnpm install in a tmpfs work tree rc=$rc, want 1"
+  grep -q 'is on tmpfs' <<<"$err" || fail "tmpfs work tree: no refusal message"
+  [[ ! -s $FAKE_LOG ]] || fail "tmpfs work tree: real tool ran"
+  echo "ok - install in a tmpfs work tree is refused when TMPDIR is on disk"
+  t=$(new_tree wt); rc=0
+  err=$(cd "$t" && git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init && TMPDIR="$guard" git worktree add /dev/shm/install-guard-wt-$$ 2>&1 >/dev/null) || rc=$?
+  [[ $rc == 1 && ! -e /dev/shm/install-guard-wt-$$ ]] || { rm -rf /dev/shm/install-guard-wt-$$; fail "git worktree add on tmpfs rc=$rc, want 1 and no tree"; }
+  grep -q 'is on tmpfs' <<<"$err" || fail "git worktree add on tmpfs: no refusal message"
+  (cd "$t" && TMPDIR="$guard" git worktree add -q "$root/wt-disk" >/dev/null 2>&1) || fail "git worktree add off tmpfs was refused"
+  echo "ok - git worktree add onto tmpfs is refused, elsewhere passes"
+else
+  echo "ok - skipped tmpfs work tree case: no tmpfs /dev/shm, or this checkout is on tmpfs"
+fi
+
 t=$(new_tree b); rm -rf "$t/node_modules"; ln -s "$root/shared/node_modules" "$t/node_modules"
 (cd "$t" && refused pnpm install --frozen-lockfile --prefer-offline && refused pnpm i && refused pnpm add left-pad \
   && refused npm install && refused npm ci && refused corepack pnpm install)
@@ -90,8 +108,8 @@ echo "ok - node_modules under a symlinked parent resolves outside and is refused
 
 t=$(new_tree f); mkdir -p "$t/packages/a"; : > "$t/packages/a/x.test.ts"; : > "$t/packages/a/x.test.sh"; : > "$t/packages/a/existing.js"
 (cd "$t" && whole_suite_refused pnpm test && whole_suite_refused pnpm run test && whole_suite_refused pnpm -r test \
-  && whole_suite_refused pnpm --filter fruit-industry-pack test \
-  && whole_suite_refused pnpm --filter fruit-industry-pack run test \
+  && whole_suite_refused pnpm --filter fixture-package test \
+  && whole_suite_refused pnpm --filter fixture-package run test \
   && whole_suite_refused pnpm exec vitest && whole_suite_refused pnpm exec vitest run \
   && whole_suite_refused pnpm vitest && whole_suite_refused pnpm vitest run \
   && whole_suite_refused npm test && whole_suite_refused npm run test \
@@ -102,7 +120,7 @@ t=$(new_tree f); mkdir -p "$t/packages/a"; : > "$t/packages/a/x.test.ts"; : > "$
   && whole_suite_refused bash -c 'for f in packages/a/*.test.sh; do bash "$f"; done')
 echo "ok - whole-suite test commands refused and counted"
 
-(cd "$t" && passed pnpm vitest run packages/a/x.test.ts && passed pnpm --filter fruit-industry-pack run test packages/a/x.test.ts \
+(cd "$t" && passed pnpm vitest run packages/a/x.test.ts && passed pnpm --filter fixture-package run test packages/a/x.test.ts \
   && passed pnpm exec vitest run packages/a/x.test.ts && passed pnpm vitest --related packages/a/x.test.ts \
   && passed pnpm vitest --changed && passed npm test packages/a/x.test.ts \
   && passed npm run test -- packages/a/x.test.ts && passed npx vitest run packages/a/x.test.ts \
@@ -162,8 +180,6 @@ echo "ok - configured and override test runners are honored without local fallba
 (cd "$t" && whole_suite_refused pnpm test && passed pnpm build)
 echo "ok - non-test commands remain available"
 
-# 2026-11-21: a scheduler worker had the shim dir on PATH through a symlink; the guard kept that
-# spelling, found its own shim again and looped for ever (queue row 934). Same dir, any name: drop it.
 linked="$root/guard-link"; ln -s "$guard" "$linked"
 sys_path=${PATH#"$guard":}; sys_path=${sys_path#"$root/real":}
 linked_out=$(PATH="$linked:$sys_path" timeout 5 bash -c 'echo ok' 2>"$root/stderr") || fail "shim dir through a symlink: bash rc=$?, want 0"

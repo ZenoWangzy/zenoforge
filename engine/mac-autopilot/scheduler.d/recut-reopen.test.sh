@@ -24,8 +24,6 @@ NOW_EPOCH="$(date +%s)"
 SCHED_LOCK_HELD=true
 
 fail() { echo "recut-reopen.test.sh: $*" >&2; exit 1; }
-# The inbox stub lives in the sourced agent lib, not in this shell: a bare supervisor_inbox_append from scheduler context
-# fails here as it does live (engine rollback 2026-11-18T14:02:54Z, ab059b6fcc83).
 SUP_LOG="$fixture/sup-calls"; : > "$SUP_LOG"
 printf 'source %q\nsupervisor_inbox_append() { printf " %%s" "$1" >> %q; }\n' "$SCHEDULER_AGENT_LIB" "$SUP_LOG" > "$fixture/agent-lib-stub.sh"
 SCHEDULER_AGENT_LIB="$fixture/agent-lib-stub.sh"
@@ -128,8 +126,6 @@ echo "$(jq -c . "$UNITS_ARCHIVE")" | jq -e 'any(.units[]; .id == "issue-16")' >/
 jq --argjson u "$(closed_unit 17 supervisor-cap-triage-recut 2026-01-02T00:00:00Z | jq -c '.history += [{stage:"supervisor-cap-default",at:"2026-01-02T00:00:00Z"}]')" '.units += [$u]' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
 state_file 17 ready-for-agent 2026-01-02T00:10:00Z
 intake_reopen_refused_recut 17 "$AGENT_HOME/state/17.json" || fail "a cap-default recut must reopen when recut refuses"
-# 7037 shape: the existing-only pass reaches intake_recut_refused before its no-episode skip. It must restore the
-# archived stop-loss unit there, then spend that one restore if a later stop-loss is refused again.
 ix_sig=''; ix_ok=0
 declare -A ix_issue=() ix_branch=() ix_pr=() ix_ref=()
 declare -a ix_id=() ix_stage=() ix_prn=() ix_ep=() ix_prnum=() ix_iany=()
@@ -222,14 +218,12 @@ set_unit issue-29 '.stage = "closed"'
 cu_state 29 needs-hold
 intake_closed_unit_rows 29
 [[ "$(cu_episode 29)" == none && "$(unit_json issue-29 | jq -r '.closed_units_restore_refused // false')" == true ]] || fail "recut restore must not happen twice"
-# hold.sh --rule --ready on a tracker parent (vecta#6299 shape) is a ruling: one episode, from the tracker state.
 jq --argjson u "$(closed_unit 31 supervisor-budget-recut 2026-01-02T00:00:00Z)" '.units += [$u]' "$UNITS" > "$UNITS.tmp" && mv "$UNITS.tmp" "$UNITS"
 cu_state 31 tracker '{"state_changed_at":"2026-01-03T00:00:00Z"}'
 intake_ruling_episodes 31
 [[ "$(cu_episode 31)" == "ruling-2026-01-03T00:00:00Z" ]] || fail "a ready ruling from tracker must record a ruling episode"
 intake_ruling_episodes 31
 [[ "$(cu_episode 31)" == "ruling-2026-01-03T00:00:00Z" ]] || fail "a repeated tick must not move the ruling episode"
-# 5832's budget-recut is already recognized; the prior dead-park-exit does not hide it.
 cu_unit 38 closed supervisor-budget-recut | jq '.history = [{stage:"supervisor-budget-park",at:"2026-01-01T23:58:00Z"},{stage:"dead-park-exit",at:"2026-01-01T23:59:00Z"},{stage:"supervisor-budget-recut",at:"2026-01-02T00:00:00Z"}]' > "$UNITS.tmp"
 jq -s '{units:.}' "$UNITS.tmp" > "$UNITS"
 rm -f "$UNITS.tmp"
@@ -239,14 +233,12 @@ intake_closed_unit_rows 38
 [[ "$(cu_episode 38)" == "ruling-$STAMP" ]] || fail "a budget-recut after dead-park-exit should use the existing restore path"
 [[ "$(unit_json issue-38 | jq -r '.closed_units_restored_at // "none"')" == "$STAMP" ]] || fail "recognized budget recut must be marked restored"
 [[ -z "$CU_ROUTED" ]] || fail "recognized budget recut should not route through the no-path fallback: $CU_ROUTED"
-# 6329's supervisor-recut is a recut event even though it is not a budget-recut spelling.
 cu_unit 39 closed supervisor-recut | jq '.history = [{stage:"supervisor-budget-park",at:"2026-01-01T23:58:00Z"},{stage:"supervisor-cap-default",at:"2026-01-01T23:59:00Z"},{stage:"supervisor-recut",at:"2026-01-02T00:00:00Z"}]' | jq -s '{units:.}' > "$UNITS"
 cu_state 39 needs-hold
 CU_ROUTED=""
 intake_closed_unit_rows 39
 [[ "$(cu_episode 39)" == "ruling-$STAMP" ]] || fail "supervisor-recut after budget park must use the closed-by-recut restore path"
 [[ -z "$CU_ROUTED" ]] || fail "supervisor-recut must not route through the no-path fallback: $CU_ROUTED"
-# 3201's cap-triage park followed by pr-closed has no recut event and therefore uses triage.
 cu_unit 40 closed pr-closed | jq '.history = [{stage:"supervisor-arbiter",at:"2026-01-01T23:58:00Z"},{stage:"supervisor-cap-triage-park",at:"2026-01-01T23:59:00Z"},{stage:"pr-closed",at:"2026-01-02T00:00:00Z"}]' | jq -s '{units:.}' > "$UNITS"
 cu_state 40 needs-hold
 CU_ROUTED=""
@@ -261,7 +253,6 @@ intake_closed_unit_rows 33
 [[ -z "$CU_ROUTED" ]] || fail "an issue with a merged unit must not route to triage: $CU_ROUTED"
 [[ "$(grep -c 'intake skip issue #33: all units terminal (closed,merged) and no restore path applies' "$LOG")" == 1 ]] || fail "merged plus obsolete must keep the existing note"
 [[ "$(unit_json issue-33-obsolete | jq -r '.closed_units_restored_at // "none"')" == none ]] || fail "merged plus obsolete must not record a routing marker"
-# 11-14 vecta#6294 shape: one unit merged, then hold-handoff, then obsolete; its stage is closed but it delivered, so note only.
 cu_issue_unit 34 issue-34 closed merged | jq '.history += [{stage:"hold-handoff",at:"2026-01-02T00:01:00Z"},{stage:"obsolete",at:"2026-01-02T00:02:00Z"}]' | jq -s '{units:.}' > "$UNITS"
 cu_state 34 needs-hold
 CU_ROUTED=""
@@ -307,4 +298,15 @@ intake_closed_unit_noted 50 || fail "a row noted for its current episode must be
 jq '.state_changed_at = "2026-01-06T00:00:00Z"' "$AGENT_HOME/state/50.json" > "$AGENT_HOME/state/50.json.tmp" && mv -f -- "$AGENT_HOME/state/50.json.tmp" "$AGENT_HOME/state/50.json"
 intake_closed_unit_noted 50 && fail "a row whose state moved must be live again for the collection"
 grep -qF 'intake_closed_unit_noted "$n" || intake_terminal_rows+=("$n")' "$engine_dir/mac-autopilot/scheduler.d/intake.sh" || fail "intake collection does not check the note"
+: > "$SUP_LOG"
+cu_issue_unit 51 issue-51 closed merged | jq -s '{units:.}' > "$UNITS"
+cu_state 51 needs-hold
+intake_skip_note() {
+  local path="$AGENT_HOME/state/$1.json" tmp="$AGENT_HOME/state/$1.json.tmp"
+  jq '.state = "needs-triage" | .state_changed_at = "2026-01-07T00:00:00Z"' "$path" > "$tmp" && mv -f -- "$tmp" "$path"
+}
+intake_closed_unit_rows 51
+[[ "$(jq -r '.state' "$AGENT_HOME/state/51.json")" == needs-triage ]] || fail "fixture did not change the issue after candidate selection"
+[[ "$(jq -r '.closed_units_noted_at // "none"' "$AGENT_HOME/state/51.json")" == none ]] || fail "a changed issue must not get the stale note marker"
+[[ -z "$(cat "$SUP_LOG")" ]] || fail "a changed issue must not get the stale supervisor note: $(cat "$SUP_LOG")"
 echo "recut-reopen.test.sh ok"

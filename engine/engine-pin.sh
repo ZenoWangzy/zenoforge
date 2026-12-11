@@ -2,8 +2,9 @@
 set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-legacy_namespace=${ZF_ENGINE_PIN_LEGACY_NAMESPACE:-vecta}
-agent_home=${AGENT_HOME:-${ZF_HOME:-$HOME/.${legacy_namespace}-agent}}
+legacy_namespace=${ZF_ENGINE_PIN_LEGACY_NAMESPACE:-}
+agent_home=${AGENT_HOME:-${ZF_HOME:-${legacy_namespace:+$HOME/.${legacy_namespace}-agent}}}
+agent_home=${agent_home:-$HOME/.zenoforge}
 state_home=${ZF_STATE_HOME:-${ZF_HOME:-$HOME/.zenoforge}/state}
 pin_file=${ZF_ENGINE_PIN_FILE:-$state_home/engine-pin}
 legacy_pin_file=${ZF_ENGINE_PIN_LEGACY_FILE:-$agent_home/engine-pin}
@@ -24,6 +25,10 @@ engine_selection_valid() {
   [[ "$1" =~ ^[0-9a-f]{40}$ ]] || bash "$script_dir/release/channel.sh" validate "$1" >/dev/null 2>&1
 }
 
+engine_selection_check() {
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || bash "$script_dir/release/channel.sh" validate "$1" >/dev/null
+}
+
 pin_from_live() {
   local live=${ZF_ENGINE_LIVE:-$agent_home/engine-live} resolved version_dir pin version_id
   resolved=$(readlink -e -- "$live") || return 1
@@ -40,7 +45,6 @@ pin_from_live() {
 desired_pin() {
   local selection pin
   if [[ -n "${ZF_BUILD_ENGINE:-}" ]]; then
-    engine_selection_valid "$ZF_BUILD_ENGINE" || return 2
     resolve_engine_selection "$ZF_BUILD_ENGINE"
     return $?
   fi
@@ -70,7 +74,7 @@ desired_pin() {
   fi
   [[ -z "${ZF_PIN_PATH:-}" ]] || return 1
   selection=$(jq -er '.engine | select(type == "string" and length > 0)') || return 1
-  engine_selection_valid "$selection" || return 2
+  engine_selection_check "$selection" || return 2
   resolve_engine_selection "$selection"
 }
 
@@ -170,7 +174,7 @@ selection_from_live() {
 requested_engine_selection() {
   local selection pin
   if [[ -n "${ZF_BUILD_ENGINE:-}" ]]; then
-    engine_selection_valid "$ZF_BUILD_ENGINE" || return 2
+    engine_selection_check "$ZF_BUILD_ENGINE" || return 2
     printf '%s\n' "$ZF_BUILD_ENGINE"
     return 0
   fi
@@ -209,7 +213,7 @@ requested_engine_selection() {
   fi
   [[ -z "${ZF_PIN_PATH:-}" ]] || return 1
   selection=$(jq -er '.engine | select(type == "string" and length > 0)') || return 1
-  engine_selection_valid "$selection" || return 2
+  engine_selection_check "$selection" || return 2
   printf '%s\n' "$selection"
 }
 

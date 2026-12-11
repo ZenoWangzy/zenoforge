@@ -49,8 +49,6 @@ jq -e 'all(.units[]; .stage == "merged" and .awaiting_release_pending == null an
 
 echo 'ci-status-relabel.test.sh: ok'
 
-# Row 898: retire's GitHub reads (pr_view, and behind it mergeCommit) run with the ledger lock released;
-# the retire write sees the lock held; a unit changed inside the window is not written and logs one skip line.
 release_scheduler_lock
 acquire_scheduler_lock || fail 'probe could not take the scheduler lock'
 # pr_view runs inside a $( ) capture in retire_unit_collect, so the counters must live in a file:

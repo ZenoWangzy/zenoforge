@@ -69,30 +69,53 @@ identity_home="$ZF_AGENT_TEST_ROOT/identity-home"
 identity_state="$ZF_AGENT_TEST_ROOT/identity-state"
 identity_beta_state="$ZF_AGENT_TEST_ROOT/identity-beta-state"
 identity_config="$identity_home/factories.json"
-identity_gh_log="$ZF_AGENT_TEST_ROOT/identity-gh.log"
+identity_alpha_gh_log="$ZF_AGENT_TEST_ROOT/identity-alpha-gh.log"
+identity_beta_gh_log="$ZF_AGENT_TEST_ROOT/identity-beta-gh.log"
 mkdir -p "$identity_home" "$identity_state/scratch/factory" "$identity_beta_state/scratch/factory"
 jq -n --arg state "$identity_state" --arg beta "$identity_beta_state" \
   '{schema_version:1,factories:[
-    {name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"candidate",state_root:$state,control_record:($state+"/PAUSE")},
-    {name:"beta",target_repository:"owner/beta-target",issue_tracker:{provider:"github",repository:"ZenoWangzy/zenoforge"},engine_selector:"stable",state_root:$beta,control_record:($beta+"/PAUSE")}
+    {name:"alpha",target_repository:"owner/alpha-target",issue_tracker:{provider:"github",repository:"owner/alpha-issues"},engine_selector:"candidate",state_root:$state,control_record:($state+"/PAUSE")},
+    {name:"beta",target_repository:"owner/beta-target",issue_tracker:{provider:"github",repository:"owner/beta-issues"},engine_selector:"stable",state_root:$beta,control_record:($beta+"/PAUSE")}
   ]}' \
   > "$identity_config"
+resolve_feeder_fixture_identity() {
+  local configured
+  configured="$(
+    jq -er --arg name "$ZF_FACTORY_NAME" \
+      '.factories[] | select(.name == $name) | [.issue_tracker.repository, .state_root] | @tsv' \
+      "$ZF_FACTORY_CONFIG_FILE"
+  )"
+  IFS=$'\t' read -r ZF_FACTORY_ISSUE_REPOSITORY ZF_FACTORY_STATE_ROOT <<< "$configured"
+  ZF_FACTORY_CONFIGURED=1
+  ZF_FACTORY_HOST_STATE_ROOT="$ZF_FACTORY_STATE_ROOT/hosts/$ZF_HOST_ID"
+}
+source_feeder_fixture() {
+  source <(sed -e 's/^zf_factory_resolve /resolve_feeder_fixture_identity /' -e '/^tick=0/,$d' "$FEEDER_SRC")
+}
 (
   unset WORKER_SCRATCH_ROOT FAKE_GH_FAIL_READY
-  export AGENT_HOME="$identity_home" ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$identity_config" ZF_FACTORY_NAME=alpha FAKE_GH_LOG="$identity_gh_log"
-  source <(sed '/^tick=0/,$d' "$FEEDER_SRC")
+  export AGENT_HOME="$identity_home" ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$identity_config" ZF_FACTORY_NAME=alpha FAKE_GH_LOG="$identity_alpha_gh_log"
+  source_feeder_fixture
   intake
 )
-grep -Fq 'issue list -R ZenoWangzy/zenoforge' "$identity_gh_log"
-grep -Fq 'repo:ZenoWangzy/zenoforge' "$identity_gh_log"
+grep -Fq 'issue list -R owner/alpha-issues --label ' "$identity_alpha_gh_log"
+[[ "$(grep -Fc 'api search/issues -X GET -f q=repo:owner/alpha-issues is:pr is:open ' "$identity_alpha_gh_log")" == 2 ]]
+[[ "$(grep -c '^api search/issues ' "$identity_alpha_gh_log")" == 2 ]]
+! grep -Fq 'owner/beta-issues' "$identity_alpha_gh_log"
+grep -Fq 'issue edit 991022 -R owner/alpha-issues --add-label opt-lane' "$identity_alpha_gh_log"
 grep -Fq 'factory=alpha' "$identity_state/scratch/factory/intake.log"
 grep -qx 'opt-i991022 991022 -' "$identity_state/scratch/factory/queue.txt"
 (
   unset WORKER_SCRATCH_ROOT FAKE_GH_FAIL_READY
-  export AGENT_HOME="$identity_home" ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$identity_config" ZF_FACTORY_NAME=beta FAKE_GH_LOG="$identity_gh_log"
-  source <(sed '/^tick=0/,$d' "$FEEDER_SRC")
+  export AGENT_HOME="$identity_home" ZF_HOST_ID=host-one ZF_FACTORY_CONFIG_FILE="$identity_config" ZF_FACTORY_NAME=beta FAKE_GH_LOG="$identity_beta_gh_log"
+  source_feeder_fixture
   intake
 )
+grep -Fq 'issue list -R owner/beta-issues --label ' "$identity_beta_gh_log"
+[[ "$(grep -Fc 'api search/issues -X GET -f q=repo:owner/beta-issues is:pr is:open ' "$identity_beta_gh_log")" == 2 ]]
+[[ "$(grep -c '^api search/issues ' "$identity_beta_gh_log")" == 2 ]]
+! grep -Fq 'owner/alpha-issues' "$identity_beta_gh_log"
+grep -Fq 'issue edit 991022 -R owner/beta-issues --add-label opt-lane' "$identity_beta_gh_log"
 grep -qx 'opt-i991022 991022 -' "$identity_beta_state/scratch/factory/queue.txt"
 [[ -d "$identity_state/hosts/host-one/scratch/luna" ]]
 

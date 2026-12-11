@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const bin = path.dirname(fileURLToPath(import.meta.url));
 
 // The quota reply a script reads: zc-quota the GLM limit list, codex-quota the ChatGPT rate_limit windows.
-function quotaReply(script, week, codexWindows, limitReached = false) {
+function quotaReply(script, week, codexWindows, limitReached = false, five = 10) {
   if (script === 'codex-quota') {
     const rateLimit = codexWindows === undefined ? {
       primary_window: { limit_window_seconds: 18000, used_percent: 10, reset_at: 1800000000 },
@@ -20,7 +20,7 @@ function quotaReply(script, week, codexWindows, limitReached = false) {
     } : { primary_window: codexWindows[0] ?? null, secondary_window: codexWindows[1] ?? null };
     return { hit: 'https://chatgpt.com/backend-api/wham/usage', body: JSON.stringify({ rate_limit: { ...rateLimit, limit_reached: limitReached } }) };
   }
-  const limits = [{ type: 'TOKENS_LIMIT', unit: 3, percentage: 10 }, { type: 'TOKENS_LIMIT', unit: 6, percentage: week, nextResetTime: 1800000000000 }];
+  const limits = [{ type: 'TOKENS_LIMIT', unit: 3, percentage: five }, { type: 'TOKENS_LIMIT', unit: 6, percentage: week, nextResetTime: 1800000000000 }];
   return { hit: 'https://bigmodel.cn/api/monitor/usage/quota/limit', body: JSON.stringify({ data: { limits } }) };
 }
 
@@ -56,7 +56,7 @@ function answerCdp(socket, reply, seen) {
   });
 }
 
-async function run(script, tabs, files = {}, { week, windows, limitReached = false, miss, atUrl, env = {}, home: reuse } = {}) {
+async function run(script, tabs, files = {}, { week, five, windows, limitReached = false, miss, atUrl, env = {}, home: reuse } = {}) {
   const seen = [];
   const server = http.createServer((req, res) => {
     seen.push(`${req.method} ${req.url}`);
@@ -72,7 +72,7 @@ async function run(script, tabs, files = {}, { week, windows, limitReached = fal
     const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     socket.on('error', () => {});
-    if (week !== undefined || windows !== undefined) answerCdp(socket, { ...quotaReply(script, week, windows, limitReached), miss, atUrl }, seen);
+    if (week !== undefined || windows !== undefined) answerCdp(socket, { ...quotaReply(script, week, windows, limitReached, five), miss, atUrl }, seen);
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const home = reuse ?? fs.mkdtempSync(path.join(os.tmpdir(), 'quota-tab-'));
@@ -242,6 +242,23 @@ for (let i = 0; i < 2; i++) {
   assert.ok(!r.seen.includes('CDP Runtime.evaluate'), `no reset may be spent: ${r.seen.join()}`);
 }
 assert.equal(JSON.parse(fs.readFileSync(path.join(heldHome, '.zenoforge/zc-quota.json'))).week_pct, 98);
+
+test('ZCode leaves a foreign hold in place after an over-cap read then an under-cap read', async () => {
+  const foreignHome = fs.mkdtempSync(path.join(os.tmpdir(), 'quota-foreign-zcode-hold-'));
+  const markerPath = path.join(foreignHome, '.zenoforge/zcode-exhausted-until');
+  const foreignUntil = 2000000000;
+  fs.mkdirSync(path.dirname(markerPath), { recursive: true });
+  fs.writeFileSync(markerPath, `${foreignUntil}\n`);
+  const env = { ZC_5H_CAP: '85', ZC_WEEK_CAP: '', ZC_WEEK_CAP_UNTIL: '', ZC_WEEK_PACE_PCT: '0', ZC_WEEK_RESET_AT: '101' };
+  const overCap = await run('zc-quota', usageTab, {}, { week: 13, five: 85, home: foreignHome, env });
+  assert.equal(overCap.code, 0, overCap.out);
+  assert.equal(Number(fs.readFileSync(markerPath, 'utf8').trim()), foreignUntil, overCap.out);
+  const overCapState = JSON.parse(fs.readFileSync(path.join(foreignHome, '.zenoforge/zc-quota.json'), 'utf8'));
+  assert.equal(overCapState.marker_written, undefined, overCap.out);
+  const underCap = await run('zc-quota', usageTab, {}, { week: 13, five: 10, home: foreignHome, env });
+  assert.equal(underCap.code, 0, underCap.out);
+  assert.equal(Number(fs.readFileSync(markerPath, 'utf8').trim()), foreignUntil, underCap.out);
+});
 
 // A symlinked marker: readers use the target, so a release must clear it and a later hold must reach it. Removing the link read as released with the hold still on.
 const linkHome = fs.mkdtempSync(path.join(os.tmpdir(), 'quota-link-'));

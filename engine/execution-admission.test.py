@@ -562,10 +562,6 @@ try:sys.exit"""))
             f"original_resources=g.resources\ng.resources=lambda proc,*args:original_resources(g.Path({str(proc)!r}),*args)"))
         (proc / "meminfo").write_text("MemAvailable: 99999999 kB\n")
         (proc / "loadavg").write_text("46.5 0 0 1/2 3\n")
-        # 2026-10-29: load 46.5 over a maximum of 12 refused a release batch
-        # while opt workers filled the box. Priority work keeps only the memory
-        # floor; ordinary pipeline (unset or "normal") and opt at twice the
-        # maximum still defer.
         self.assertEqual(self.guarded_check().returncode, 75)
         self.assertEqual(self.guarded_check(LUNA_PRIORITY="normal").returncode, 75)
         self.assertEqual(self.guarded_check(LUNA_PRIORITY="release").returncode, 0)

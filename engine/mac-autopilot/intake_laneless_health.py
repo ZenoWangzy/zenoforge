@@ -38,6 +38,8 @@ def _read_cache(path):
 
 
 def _write_cache(path, value):
+    if os.environ.get("MAC_AUTOPILOT_READ_ONLY") == "1":
+        return False
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")

@@ -680,7 +680,7 @@ bash "$bell" > "$tmp/incident-first.out" 2>&1
   cat "$tmp/incident-first.out" "$incident_autopi/bell-state.json" "$incident_autopi/bell.log" "$INCIDENT_GH_CALLS" >&2
   exit 1
 }
-jq -e '.[0].body | contains("<!-- vecta-incident-class:verdicts-backlog-stale -->")
+jq -e '.[0].body | contains("<!-- zf-incident-class:verdicts-backlog-stale -->")
   and contains("First seen:") and contains("Occurrence count: 1") and contains("advisor FIX backlog")' \
   "$INCIDENT_ISSUES" >/dev/null
 jq -e '.[0].labels | any(.name=="incident") and any(.name=="pipeline-system") and any(.name=="ready-for-agent")' \

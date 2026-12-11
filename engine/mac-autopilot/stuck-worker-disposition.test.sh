@@ -106,6 +106,9 @@ fp_of() { stuck_worker_progress_fp "$(mk_worker "$1" "${2:-1}" "${3:-$fixture/no
 seed_log() { mkdir -p "$fixture/notrepo"; printf 'event line 1\n' > "$sup/worker-$1.log"; }
 
 fail() { echo "stuck-worker-disposition.test.sh: $*" >&2; exit 1; }
+control_alert='NODE-UNHEALTHY metric=flow.wip_age_stage_p90_hours'
+control_metrics="$AGENT_HOME/metrics/efficiency-$(date -u +%Y-%m).jsonl"
+control_alert_active() { jq -e --arg alert "$control_alert" '.alerts | has($alert)' "$A/factory-control-alerts.json" >/dev/null; }
 source "$script_dir/scheduler.sh"
 
 if declare -F scheduler_lock_yield_between_units >/dev/null; then
@@ -175,6 +178,12 @@ jq -e --argjson pid "$pid1" '.workers[] | select(.pid==$pid) | .harvested == tru
 jq -e '.units[] | select(.id=="pr-77") | .stage == "review-pending" and ((.history // []) | any(.stage == "stuck-killed"))' "$UNITS" >/dev/null \
   || fail "first stuck must requeue the unit (review-pending) with history"
 grep -q 'STUCK-KILL unit=pr-77' "$A/alerts/events.md" || fail "stuck kill must record an event"
+jq -s -e --arg alert "$control_alert" 'any(.[]; .event_type == "factory.control.action" and .alert == $alert
+  and .action == "STUCK-KILL" and .result == "succeeded" and .attempt == 1
+  and (.started_at | type) == "string" and (.ended_at | type) == "string"
+  and (.resulting_state | contains("worker=stopped")))' "$control_metrics" >/dev/null \
+  || fail "successful stuck kill must record its action result"
+control_alert_active || fail "a successful action must not clear the alert before health recovers"
 [[ -z "$(unit_field pr-77 '.stuck_probe // empty')" ]] || fail "probe must be cleared after the kill"
 kill -0 "$pid2" 2>/dev/null || fail "changed fingerprint (progress) must not stop pr-88"
 kill -0 "$pid3" 2>/dev/null || fail "probe inside the confirm window must not stop pr-99"
@@ -227,6 +236,11 @@ wait_dead "$pid5" || fail "second stuck worker must be stopped too"
 jq -e '.units[] | select(.id=="pr-88") | .stage == "supervisor-review" and ((.history // []) | any(.stage == "stuck-stoploss"))' "$UNITS" >/dev/null \
   || fail "second stuck must route to stop-loss (supervisor-review + stuck-stoploss)"
 grep -q 'STUCK-STOPLOSS unit=pr-88' "$A/alerts/events.md" || fail "stop-loss must record an event"
+jq -s -e --arg alert "$control_alert" 'any(.[]; .event_type == "factory.control.action" and .alert == $alert
+  and .action == "STUCK-STOPLOSS" and .result == "succeeded" and .attempt == 2
+  and (.resulting_state | contains("issue-hold=applied")))' "$control_metrics" >/dev/null \
+  || fail "successful stop-loss must preserve its result and attempt"
+control_alert_active || fail "a successful action must leave the alert active"
 grep -Fq -- '--hold 4371 --holder scheduler-stop-loss' "$FIXTURE_HOLD_LOG" || fail "second stuck must apply the existing issue hold path"
 grep -Fq 'gh issue comment 4371' "$FIXTURE_GH_LOG" || fail "second stuck must report the stop-loss action through gh-shim"
 
@@ -243,13 +257,27 @@ wait_dead "$pid7" || fail "second stuck worker must stop when the hold action fa
 jq -e '.units[] | select(.id=="pr-77") | .stage == "supervisor-review" and (.note | contains("hold could not be applied"))' "$UNITS" >/dev/null \
   || fail "failed hold must park the unit with an honest supervisor note"
 grep -q 'STUCK-HOLD-FAILED unit=pr-77' "$A/alerts/events.md" || fail "failed hold must emit a visible event"
+jq -s -e --arg alert "$control_alert" 'any(.[]; .event_type == "factory.control.action" and .alert == $alert
+  and .action == "STUCK-STOPLOSS" and .result == "failed" and .attempt == 2
+  and (.resulting_state | contains("issue-hold=failed")))' "$control_metrics" >/dev/null \
+  || fail "failed stop-loss must preserve its result and attempt"
 unset FIXTURE_HOLD_FAIL
+
+write_workers "[]"
+write_units "$(mk_unit pr-77)" "$(mk_unit pr-88)" "$(mk_unit pr-99)"
+scorecard UNHEALTHY > "$A/node-health.json"
+STUCK_CONFIRM_MINUTES=$CONFIRM stuck_worker_disposition
+jq -s -e --arg alert "$control_alert" 'any(.[]; .event_type == "factory.control.action" and .alert == $alert
+  and .action == "no actuator" and .result == "no actuator" and .attempt == 0)' "$control_metrics" >/dev/null \
+  || fail "an unhealthy alert with no live worker must record no actuator"
+control_alert_active || fail "no actuator must leave the alert active"
 
 # ---- 5. 信号恢复（HEALTHY）→ 清掉残留探针 ----------------------------------------------------
 scorecard HEALTHY > "$A/node-health.json"
 write_units "$(mk_unit pr-77 "$(probe_update 90 stale)")" "$(mk_unit pr-88)" "$(mk_unit pr-99)"
 STUCK_CONFIRM_MINUTES=$CONFIRM stuck_worker_disposition
 [[ -z "$(unit_field pr-77 '.stuck_probe // empty')" ]] || fail "recovered signal must clear stale probes"
+! control_alert_active || fail "the alert must clear after the healthy state is observed"
 
 if declare -F scheduler_lock_yield_between_units >/dev/null; then
   # If a refill updates the scorecard during cleanup, retain the newly active offender's probe.

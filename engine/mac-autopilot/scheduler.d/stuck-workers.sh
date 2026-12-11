@@ -1,4 +1,10 @@
 declare -F slow_call_yield >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/lock-free-calls.sh"
+declare -F factory_control_record_action >/dev/null 2>&1 || source "$(dirname -- "${BASH_SOURCE[0]}")/factory-events.sh"
+stuck_control_action_event() {
+  factory_control_record_action --alert "$1" --observed-at "$2" --action "$3" \
+    --started-at "$4" --ended-at "$5" --result "$6" --attempt "$7" --resulting-state "$8" \
+    --subject "${9:-$1}"
+}
 stuck_recut_route() {
   STUCK_RECUT_OK=0
   if scheduler_recut_route "$1" "$2" && scheduler_issue_state "$1" | jq -e '.state == "needs-recut" or (.state == "on-hold" and (.size_admission | type == "object"))' >/dev/null; then STUCK_RECUT_OK=1; fi
@@ -36,10 +42,28 @@ stuck_stoploss_comment() { # issue unit episode → STUCK_HOLD_OK；台账锁外
 }
 stuck_worker_disposition() {
   local scorecard="$A/node-health.json" bound offenders id w pid unit wtype probe fp held kills next issue hold_cli hold_ok cpu_now cpu_then
+  local control_alert="NODE-UNHEALTHY metric=flow.wip_age_stage_p90_hours" control_observed_at control_status control_value control_healthy
+  local control_action control_started_at control_ended_at control_attempt control_result control_state control_event_recorded=0
   local signal_active=0 named_count=0 live_count=0 killed_count=0
   local first_seen=0 progress=0 unchanged_window=0 unchanged_confirmed=0 no_live_worker=0 action
   local cap_worker cap_pid cap_unit cap_log cap_count cap_commands cap_summary cap_workdir cap_issue cap_branch cap_evidence cap_recut_ok cap_stash cap_snapshot stuck_snapshot cap_owner cap_start
   local phase_locked="${SCHED_LOCK_HELD:-false}"
+  if [[ -s "$scorecard" ]]; then
+    control_status="$(jqf_optional_file "$scorecard" -r '[.metrics[] | select(.id=="flow.wip_age_stage_p90_hours")][0].status // empty' 2>/dev/null)" || control_status=""
+    control_observed_at="$(jqf_optional_file "$scorecard" -r '.generated_at // .generated // empty' 2>/dev/null)" || control_observed_at=""
+    control_value="$(jqf_optional_file "$scorecard" -r '[.metrics[] | select(.id=="flow.wip_age_stage_p90_hours")][0].value // "unknown"' 2>/dev/null)" || control_value=unknown
+    control_healthy="$(jqf_optional_file "$scorecard" -r '[.metrics[] | select(.id=="flow.wip_age_stage_p90_hours")][0].healthy // "unknown"' 2>/dev/null)" || control_healthy=unknown
+    [[ -n "$control_observed_at" ]] || control_observed_at="$STAMP"
+    if [[ "$control_status" == UNHEALTHY ]]; then
+      factory_control_observe_alert --alert "$control_alert" --observed-at "$control_observed_at" \
+        --active --resulting-state "$control_status value=$control_value healthy-bound=$control_healthy" \
+        || say "control alert observation failed alert=$control_alert"
+    elif [[ "$control_status" == OK || "$control_status" == HEALTHY ]]; then
+      factory_control_observe_alert --alert "$control_alert" --observed-at "$STAMP" \
+        --resulting-state "$control_status value=$control_value healthy-bound=$control_healthy" \
+        || say "control alert recovery observation failed alert=$control_alert"
+    fi
+  fi
   if [[ "$IMPLEMENT_COMMAND_CAP" =~ ^[0-9]+$ ]] && (( IMPLEMENT_COMMAND_CAP > 0 )); then
     while IFS= read -r cap_worker; do
       scheduler_lock_yield_between_units || return 1
@@ -166,11 +190,24 @@ stuck_worker_disposition() {
         set_unit "$id" ".stuck_probe={at:\"$STAMP\",fp:$(js "$fp"),cpu:$cpu_now}"; unchanged_window=$((unchanged_window + 1)); continue
       fi
       unchanged_confirmed=$((unchanged_confirmed + 1))
+      kills=$(( $(unit_retries "$id" stuck-killed) + 1 ))
+      if (( kills >= 2 )); then control_action=STUCK-STOPLOSS; else control_action=STUCK-KILL; fi
+      control_attempt="$(factory_control_action_cli next-attempt --alert "$control_alert" --subject "$id")" || control_attempt="$kills"
+      control_started_at="$(factory_events_now)" || control_started_at="$STAMP"
       stuck_worker_stop "$pid" "$(jqf -r '.process_group // empty' <<<"$w")"
+      if harvest_worker_alive "$w"; then
+        control_ended_at="$(factory_events_now)" || control_ended_at="$STAMP"
+        control_state="unit=$id stage=$(unit_field "$id" '.stage // "unknown"') worker=alive"
+        stuck_control_action_event "$control_alert" "$control_observed_at" "$control_action" \
+          "$control_started_at" "$control_ended_at" failed "$control_attempt" "$control_state" "$id" \
+          || say "control action event append failed alert=$control_alert action=$control_action"
+        control_event_recorded=1
+        echo "[$STAMP] $control_action-FAILED unit=$id pid=$pid attempt=$control_attempt worker=alive" >> "$A/alerts/events.md"
+        continue
+      fi
       killed_count=$((killed_count + 1))
       workers_update --argjson pid "$pid" --arg unit "$id" --arg finished "$STAMP" \
         '(.workers[] |= (if .pid==$pid and .unit==$unit and .harvested != true then (.harvested=true | .finished_at=$finished | .stuck_killed=true) else . end))'
-      kills=$(( $(unit_retries "$id" stuck-killed) + 1 ))
       if (( kills >= 2 )); then
         # 第 2 次卡住走 #4363（f6）的止损路由：原票经 hold.sh 自动 on-hold（24h）附原因，
         # 单元转 supervisor 裁决（#4369）；裁决后重新给满额度。
@@ -181,6 +218,12 @@ stuck_worker_disposition() {
           stuck_snapshot="$(jqf -cS --arg id "$id" '[.units[] | select(.id==$id)][0] // null' "$UNITS")"
           slow_call_yield stuck_worker_disposition stuck_stoploss_comment "$issue" "$id" "$kills" || return 1
           if [[ "$stuck_snapshot" != "$(jqf -cS --arg id "$id" '[.units[] | select(.id==$id)][0] // null' "$UNITS")" ]]; then
+            control_ended_at="$(factory_events_now)" || control_ended_at="$STAMP"
+            control_state="unit=$id stage=$(unit_field "$id" '.stage // "unknown"') worker=stopped issue-hold=not-applied"
+            stuck_control_action_event "$control_alert" "$control_observed_at" "$control_action" \
+              "$control_started_at" "$control_ended_at" failed "$control_attempt" "$control_state" "$id" \
+              || say "control action event append failed alert=$control_alert action=$control_action"
+            control_event_recorded=1
             say "stuck skip unit=$id: the unit changed while the ledger lock was released"
             continue
           fi
@@ -190,26 +233,57 @@ stuck_worker_disposition() {
           echo "[$STAMP] STUCK-HOLD-FAILED unit=$id issue=missing episode=$kills" >> "$A/alerts/events.md"
         fi
         if (( hold_ok )); then
-          stuck_supervisor "$id" "stuck stop-loss: episode $kills with no progress; the issue is held on-hold" \
+          if ! stuck_supervisor "$id" "stuck stop-loss: episode $kills with no progress; the issue is held on-hold" \
             'Held after the second no-progress stuck episode; supervisor decides rescope, split, or requeue' \
             'the unit was stopped twice with an unchanged progress fingerprint (f8 wip-age signal)' \
             "stuck episodes: $kills, last one no-progress $((held/60))min" \
-            '["Requeue another worker round at the same scope"]' || { [[ "$phase_locked" != true || "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; continue; }
+            '["Requeue another worker round at the same scope"]'; then
+            control_ended_at="$(factory_events_now)" || control_ended_at="$STAMP"
+            control_state="unit=$id stage=$(unit_field "$id" '.stage // "unknown"') worker=stopped issue-hold=applied supervisor=failed"
+            stuck_control_action_event "$control_alert" "$control_observed_at" "$control_action" \
+              "$control_started_at" "$control_ended_at" failed "$control_attempt" "$control_state" "$id" \
+              || say "control action event append failed alert=$control_alert action=$control_action"
+            control_event_recorded=1
+            [[ "$phase_locked" != true || "${SCHED_LOCK_HELD:-false}" == true ]] || return 1
+            continue
+          fi
         else
-          stuck_supervisor "$id" "stuck stop-loss: episode $kills with no progress; hold could not be applied" \
+          if ! stuck_supervisor "$id" "stuck stop-loss: episode $kills with no progress; hold could not be applied" \
             'The unit is parked for supervisor arbitration; apply the issue hold before resuming it' \
             'the unit was stopped twice with an unchanged progress fingerprint (f8 wip-age signal)' \
             "stuck episodes: $kills, last one no-progress $((held/60))min" \
-            '["Requeue another worker round at the same scope"]' || { [[ "$phase_locked" != true || "${SCHED_LOCK_HELD:-false}" == true ]] || return 1; continue; }
+            '["Requeue another worker round at the same scope"]'; then
+            control_ended_at="$(factory_events_now)" || control_ended_at="$STAMP"
+            control_state="unit=$id stage=$(unit_field "$id" '.stage // "unknown"') worker=stopped issue-hold=failed supervisor=failed"
+            stuck_control_action_event "$control_alert" "$control_observed_at" "$control_action" \
+              "$control_started_at" "$control_ended_at" failed "$control_attempt" "$control_state" "$id" \
+              || say "control action event append failed alert=$control_alert action=$control_action"
+            control_event_recorded=1
+            [[ "$phase_locked" != true || "${SCHED_LOCK_HELD:-false}" == true ]] || return 1
+            continue
+          fi
         fi
         set_unit "$id" "$(hist stuck-killed "no progress $((held/60))min; episode $kills") | $(hist stuck-stoploss "episode $kills") | del(.stuck_probe)"
         echo "[$STAMP] STUCK-STOPLOSS unit=$id pid=$pid type=$wtype episode=$kills no-progress=$((held/60))min" >> "$A/alerts/events.md"
         say "STUCK-STOPLOSS unit=$id pid=$pid episode=$kills"
+        control_ended_at="$(factory_events_now)" || control_ended_at="$STAMP"
+        control_result=succeeded; (( hold_ok )) || control_result=failed
+        control_state="unit=$id stage=$(unit_field "$id" '.stage // "unknown"') worker=stopped issue-hold=$([[ $hold_ok == 1 ]] && printf applied || printf failed)"
+        stuck_control_action_event "$control_alert" "$control_observed_at" "$control_action" \
+          "$control_started_at" "$control_ended_at" "$control_result" "$control_attempt" "$control_state" "$id" \
+          || say "control action event append failed alert=$control_alert action=$control_action"
+        control_event_recorded=1
       else
         if [[ "$wtype" == land ]]; then next="ready-to-merge"; else next="${wtype}-pending"; fi
         set_unit "$id" "$(hist stuck-killed "no progress $((held/60))min; episode $kills") | .stage=\"$next\" | del(.stuck_probe)"
         echo "[$STAMP] STUCK-KILL unit=$id pid=$pid type=$wtype → $next (f8 wip-age, no progress $((held/60))min)" >> "$A/alerts/events.md"
         say "STUCK-KILL pid=$pid unit=$id type=$wtype → $next"
+        control_ended_at="$(factory_events_now)" || control_ended_at="$STAMP"
+        control_state="unit=$id stage=$(unit_field "$id" '.stage // "unknown"') worker=stopped"
+        stuck_control_action_event "$control_alert" "$control_observed_at" "$control_action" \
+          "$control_started_at" "$control_ended_at" succeeded "$control_attempt" "$control_state" "$id" \
+          || say "control action event append failed alert=$control_alert action=$control_action"
+        control_event_recorded=1
       fi
     elif [[ -z "$probe" || "$(jqf -r .fp <<<"$probe")" != "$fp" ]]; then
       # 有进展（指纹变了）或首次探测：刷新探针时间戳，长任务因此不会被停。
@@ -246,6 +320,18 @@ stuck_worker_disposition() {
   done
   scheduler_lock_yield_between_units || return 1
   if (( signal_active )) || [[ -n "$widened" ]]; then
+    if (( signal_active && killed_count == 0 && control_event_recorded == 0 )); then
+      control_ended_at="$(factory_events_now)" || control_ended_at="$STAMP"
+      if (( live_count == 0 )); then
+        stuck_control_action_event "$control_alert" "$control_observed_at" "no actuator" "" "" \
+          "no actuator" 0 "UNHEALTHY no live worker" \
+          || say "control action event append failed alert=$control_alert action=no-actuator"
+      else
+        stuck_control_action_event "$control_alert" "$control_observed_at" "stuck-worker-observation" \
+          "$STAMP" "$control_ended_at" deferred 0 "UNHEALTHY worker active; no stop" \
+          || say "control action event append failed alert=$control_alert action=observation"
+      fi
+    fi
     action=no-kill
     (( killed_count == 0 )) || action=kill
     say "STUCK-DECISION named=$named_count live=$live_count fingerprint=first-seen:$first_seen,progress:$progress,unchanged-window:$unchanged_window,unchanged-confirmed:$unchanged_confirmed,no-live-worker:$no_live_worker action=$action killed=$killed_count"

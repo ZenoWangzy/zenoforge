@@ -1,4 +1,142 @@
 
+declare -gA PR_BRANCH_WRITER_CACHE=()
+pr_branch_ownership_policy() {
+  local state teammates factory_email factory_login owner repo
+  state="$(hand_priority_state_file)" || return 1
+  teammates="$(jqf -ce 'if type=="object" and ((.teammate_pr_authors // []) | type)=="array" and all((.teammate_pr_authors // [])[]; type=="string") then ((.teammate_pr_authors // []) | map(ascii_downcase)) else error("invalid teammate_pr_authors") end' "$state")" || return 1
+  factory_email="${ZF_AGENT_GIT_USER_EMAIL:-$(git -C "$ROOT" config user.email 2>/dev/null || true)}"
+  factory_email="${factory_email,,}"
+  [[ -n "$factory_email" ]] || factory_email=zenoforge-agent@users.noreply.github.com
+  factory_login=""
+  if [[ "$factory_email" == *@users.noreply.github.com ]]; then
+    factory_login="${factory_email%@users.noreply.github.com}"
+    factory_login="${factory_login##*+}"
+  fi
+  [[ -n "$factory_login" ]] || factory_login="${ZF_AGENT_GIT_USER_NAME:-$(git -C "$ROOT" config user.name 2>/dev/null || true)}"
+  factory_login="${factory_login,,}"
+  repo="${GH_REPO:-}"
+  owner=""
+  [[ "$repo" != */* ]] || owner="${repo%%/*}"
+  jqf -cn --argjson teammates "$teammates" --arg owner "${owner,,}" --arg repo "$repo" --arg email "$factory_email" --arg login "$factory_login" \
+    '{teammates:$teammates,owner:$owner,repo:$repo,factory_email:$email,factory_login:($login|ascii_downcase)}'
+}
+pr_branch_ownership_status() {
+  local pr="$1" expected="${2:-}" policy teammates owner factory_email factory_login pr_doc="${3:-}" author live_owner head commits current_head commit_rows commit_count status
+  policy="$(pr_branch_ownership_policy)" || return 1
+  teammates="$(jqf -c '.teammates' <<<"$policy")" || return 1
+  owner="$(jqf -r '.owner // empty' <<<"$policy")" || return 1
+  factory_email="$(jqf -r '.factory_email // empty' <<<"$policy")" || return 1
+  factory_login="$(jqf -r '.factory_login // empty' <<<"$policy")" || return 1
+  [[ -n "$pr_doc" ]] || pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || return 1
+  head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")" || return 1
+  author="$(jqf -r '.user.login // empty' <<<"$pr_doc")" || return 1
+  live_owner="$(jqf -r '.base.repo.owner.login // empty' <<<"$pr_doc")" || return 1
+  [[ "$head" =~ $SHA_RE && -n "$author" && -n "$live_owner" ]] || return 1
+  [[ -z "$expected" || "$head" == "$expected" ]] || return 1
+  [[ -z "$owner" || "${owner,,}" == "${live_owner,,}" ]] || return 1
+  owner="${live_owner,,}"
+  if [[ "${author,,}" == "$owner" ]] \
+    || jqf -e --arg login "${author,,}" --argjson teammates "$teammates" '($teammates | index($login)) != null' <<<null >/dev/null 2>&1; then
+    printf 'teammate-owned\t%s\n' "$head"
+    return 0
+  fi
+  commits="$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/commits?per_page=100" 2>/dev/null)" || return 1
+  commit_rows="$(jqf -cs 'add // [] | map({login:(.author.login // ""),email:(.commit.author.email // "")}) | .[]' <<<"$commits")" || return 1
+  commit_count="$(jqf -s 'length' <<<"$commit_rows")" || return 1; [[ "$commit_count" =~ ^[0-9]+$ ]] && (( commit_count > 0 && commit_count < 250 )) || return 1
+  pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || return 1
+  current_head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")" || return 1
+  [[ "$current_head" == "$head" ]] || return 1
+  status="$(jqf -sr --argjson teammates "$teammates" --arg owner "$owner" --arg factory_email "$factory_email" --arg factory_login "$factory_login" '
+    def commit_login:
+      ((.login // "") | ascii_downcase) as $login
+      | if $login != "" then $login else
+          ((.email // "") | ascii_downcase | split("@")[0] | if contains("+") then split("+")[-1] else . end)
+        end;
+    . as $commits
+    | ([range(0; length) as $i | select(
+        (($commits[$i].email // "") | ascii_downcase) == $factory_email
+        or ($factory_login != "" and ($commits[$i] | commit_login) == $factory_login)
+      ) | $i] | last // -1) as $last_factory
+    | [range($last_factory + 1; length) as $i | ($commits[$i] | commit_login)] as $later_logins
+    | if any($later_logins[]; . as $login | $login == $owner or (($teammates | index($login)) != null)) then "teammate-owned"
+      elif any($later_logins[]; . != $factory_login) then "unknown"
+      else "factory-owned" end
+  ' <<<"$commit_rows")" || return 1
+  [[ "$status" == teammate-owned || "$status" == factory-owned ]] || return 1
+  printf '%s\t%s\n' "$status" "$head"
+}
+pr_branch_writer_gate() {
+  local id="${1:-}" pr="${2:-}" expected="${3:-}" policy policy_hash result status head cache_key log_dir log_marker repo_hash pr_doc author live_owner owner teammates
+  [[ "$pr" =~ ^[1-9][0-9]*$ ]] || { say "branch ownership unavailable PR#${pr:-unknown}; branch write refused"; return 1; }
+  [[ "$expected" =~ $SHA_RE ]] || expected=""
+  policy="$(pr_branch_ownership_policy)" || { say "branch ownership unavailable PR#$pr head=${expected:-unknown}; branch write refused"; return 1; }
+  policy_hash="$(printf '%s\n' "$policy" | sha256sum | awk '{print $1}')" || return 1
+  pr_doc="$(gh api "repos/{owner}/{repo}/pulls/$pr" 2>/dev/null)" || { say "branch ownership unavailable PR#$pr head=${expected:-unknown}; branch write refused"; return 1; }
+  head="$(jqf -r '.head.sha // empty' <<<"$pr_doc")"; author="$(jqf -r '.user.login // empty' <<<"$pr_doc")"; live_owner="$(jqf -r '.base.repo.owner.login // empty' <<<"$pr_doc")"
+  owner="$(jqf -r '.owner // empty' <<<"$policy")"; teammates="$(jqf -c '.teammates' <<<"$policy")"
+  [[ "$head" =~ $SHA_RE && -n "$author" && -n "$live_owner" && ( -z "$expected" || "$head" == "$expected" ) \
+    && ( -z "$owner" || "${owner,,}" == "${live_owner,,}" ) ]] \
+    || { say "branch ownership unavailable PR#$pr expected=${expected:-unknown} actual=${head:-unknown}; branch write refused"; return 1; }
+  expected="$head"
+  if [[ "${author,,}" == "${live_owner,,}" ]] || jqf -e --arg login "${author,,}" --argjson teammates "$teammates" '($teammates | index($login)) != null' <<<null >/dev/null 2>&1; then
+    status=teammate-owned
+  elif [[ -n "$id" && "$(unit_field "$id" '.branch_writer_checked_head // empty')" == "$expected" \
+      && "$(unit_field "$id" '.branch_writer_checked_policy // empty')" == "$policy_hash" ]]; then
+    [[ "$(unit_field "$id" '.branch_writer_teammate_owned // false')" == true ]] && status=teammate-owned || status=factory-owned
+  fi
+  cache_key="$pr:${expected:-unknown}:$policy_hash"
+  if [[ -z "${status:-}" && -n "${PR_BRANCH_WRITER_CACHE[$cache_key]+cached}" ]]; then
+    status="${PR_BRANCH_WRITER_CACHE[$cache_key]}"
+  fi
+  if [[ -z "${status:-}" ]]; then
+    result="$(pr_branch_ownership_status "$pr" "$expected" "$pr_doc")" || result=""
+    status="${result%%$'\t'*}"
+    head="${result#*$'\t'}"
+    [[ "$head" =~ $SHA_RE ]] || head="$expected"
+  fi
+  if [[ "$status" == factory-owned ]]; then
+    PR_BRANCH_WRITER_CACHE["$pr:$head:$policy_hash"]=factory-owned
+    if [[ -n "$id" ]]; then
+      set_unit "$id" ".branch_writer_checked_head=$(js "$head") | .branch_writer_checked_policy=$(js "$policy_hash") | .branch_writer_teammate_owned=false" || return 1
+    fi
+    return 0
+  fi
+  if [[ "$status" == teammate-owned ]]; then
+    PR_BRANCH_WRITER_CACHE["$pr:$head:$policy_hash"]=teammate-owned
+    if [[ -n "$id" ]]; then
+      set_unit "$id" ".branch_writer_checked_head=$(js "$head") | .branch_writer_checked_policy=$(js "$policy_hash") | .branch_writer_teammate_owned=true" || return 1
+    fi
+    repo_hash="$(jqf -r '.repo' <<<"$policy" | sha256sum | awk '{print $1}')"
+    log_dir="$A/.teammate-owned-pr-heads/$repo_hash/$pr"; log_marker="$log_dir/$head"
+    if mkdir -p "$log_dir" && mkdir "$log_marker" 2>/dev/null; then say "teammate-owned PR#$pr head=$head"
+    elif [[ ! -d "$log_marker" ]]; then say "teammate-owned PR#$pr head=$head (log persistence unavailable)"; fi
+    return 1
+  fi
+  say "branch ownership unavailable PR#$pr head=${head:-${expected:-unknown}}; branch write refused"
+  return 1
+}
+pr_branch_writer_gate_for_branch() {
+  local id="${1:-}" branch="${2:-}" expected="${3:-}" pr row census_head
+  pr=""; [[ -z "$id" ]] || pr="$(unit_field "$id" '.pr // empty')"
+  if [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then pr_branch_writer_gate "$id" "$pr" "$expected"; return $?; fi
+  [[ -n "$branch" ]] || { say "branch ownership unavailable unit=${id:-unknown} branch=unknown; branch write refused"; return 1; }
+  tick_prs_prime || { say "branch ownership unavailable unit=${id:-unknown} branch=$branch; branch write refused"; return 1; }
+  [[ -n "${TICK_PRS:-}" ]] || { say "branch ownership unavailable unit=${id:-unknown} branch=$branch; branch write refused"; return 1; }
+  row="$(jqf -r --arg branch "$branch" '
+    [.[] | select(.headRefName == $branch)]
+    | if length == 0 then "" elif length == 1 then [.[0].number, (.[0].headRefOid // "")] | @tsv else error("ambiguous branch PR") end
+  ' <<<"$TICK_PRS")" || { say "branch ownership unavailable unit=${id:-unknown} branch=$branch; branch write refused"; return 1; }
+  [[ -n "$row" ]] || return 0
+  IFS=$'\t' read -r pr census_head <<<"$row"
+  [[ "$pr" =~ ^[1-9][0-9]*$ && "$census_head" =~ $SHA_RE ]] \
+    || { say "branch ownership unavailable unit=${id:-unknown} branch=$branch; branch write refused"; return 1; }
+  if [[ -n "$expected" && "$expected" != "$census_head" ]]; then
+    say "branch ownership unavailable PR#$pr branch=$branch expected=$expected census=$census_head; branch write refused"
+    return 1
+  fi
+  pr_branch_writer_gate "$id" "$pr" "${expected:-$census_head}"
+}
+
 pr_behind_main() { # pr head → 0 = head 不含当前 origin/main
   git -C "$ROOT" fetch -q origin "refs/pull/$1/head" 2>/dev/null || return 1
   [[ "$(git -C "$ROOT" rev-parse --verify 'FETCH_HEAD^{commit}' 2>/dev/null)" == "$2" ]] || return 1
@@ -83,9 +221,7 @@ ci_classify_run() { # exact run metadata + failed-step logs; retry budget is del
   if [[ "$conclusion" == success ]]; then CI_CLASS=pass; return 0; fi
   # Cancelled, timed out, skipped and missing verdicts do not establish a regression.
   [[ "$conclusion" == failure && "$CI_RUN_ID" =~ ^[0-9]+$ ]] || return 0
-  # 红 main 的告警要能点名失败的 job（2026-11-04 vecta：384831fce1 的 "Postsubmit validate" 只在
-  # run 页面可见，alerts/gate.md 一条 SHA 之外什么都不说，工厂因此整下午没被叫醒）。check-runs 按
-  # SHA 汇总该提交最新的失败检查名；读不出来只少一段文本，不影响分类。
+  # check-runs 按 SHA 汇总该提交最新的失败检查名；读不出来只少一段文本，不影响分类。
   failed_checks="$(main_red_failed_checks "$expected_sha" 2>/dev/null | jqf -r '.[]?' 2>/dev/null | sort -u | paste -sd ';' - || true)"
   if [[ -n "$failed_checks" ]]; then CI_REASON="$CI_REASON; failing checks: $failed_checks"; fi
   if [[ ! "$CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
@@ -157,19 +293,15 @@ suites_timeout_only() { # log-failed text
   ! grep -qE 'not ok [0-9]+ -' <<<"$1" && ! grep -E 'FAILED suite=' <<<"$1" | grep -vq 'timed out after'
 }
 
-# main 门禁读 run 的工作流名（2026-11-04 vecta：产品仓库 #4860 删掉 pipeline-suites.yml 后，main 红
-# （384831fce1 TS2769）整个下午无人发现——门禁只读 "Pipeline suites" 的 run，工作流没了红就看不见）。
-# merge_gate.main_workflow 按仓库配置（目标仓库 .zenoforge/mac-autopilot/config.template.json，如 vecta
-# 配它必需的 "CI"，取自 ci.yml 的 name 与分支保护必需检查）；未配置保持 "Pipeline suites"。
+# main 门禁读 run 的工作流名由仓库配置 merge_gate.main_workflow 指定；未配置保持 "Pipeline suites"。
 main_gate_workflow() { # → 门禁取 main run 的工作流名（gh run list --workflow 的实参）
   local w
   w="$(jqf -r '.merge_gate.main_workflow // "" | select(type == "string") | gsub("^\\s+|\\s+$"; "") | select(length > 0)' <<<"${CFG:-}" 2>/dev/null)" || w=""
   printf '%s\n' "${w:-Pipeline suites}"
 }
 
-# main-suites 门禁的仓库适用性（2026-11-04：产品仓库 PR #4860 删掉 .github/workflows/pipeline-suites.yml 后，
-# verdict 永远不会到来，门禁每个 main 提交刷一条 GATE unknown 并把流水线 PR 永久挂起）。流水线套件已随
-# 仓库迁走（Zenoforge 的 merge-pr/engine shards），这里退不掉的等待没有对应信号。merge_gate.pipeline_suites=off
+# main-suites 门禁的仓库适用性：流水线套件已迁至 Zenoforge 的 merge-pr/engine shards；没有
+# pipeline-suites.yml 的仓库无法产生这项门禁的 verdict。merge_gate.pipeline_suites=off
 # 显式退役；auto（默认）以 origin/main 是否还有该工作流为准（与 land-direct-main 落地派发同一检查）——
 # 还有的仓库照旧门禁，没有的退役并只告警一次。origin/main 读不出来算没有退役证据，保持原门禁。
 # 配置了替代门禁工作流（merge_gate.main_workflow ≠ Pipeline suites）的仓库不随 pipeline-suites.yml 的消失

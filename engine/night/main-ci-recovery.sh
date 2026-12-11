@@ -150,7 +150,7 @@ main_ci_record_successful_rerun() {
     pipeline-suites) workflow_label='Pipeline suites' ;;
     *) return 0 ;;
   esac
-  jobs_json="$(gh_run_view_cached_for_repo "$REPO" "$run_id" 1 true)" || return 1
+  jobs_json="$(gh_run_view_cached_for_repo "$REPO" "$run_id" 1 true jobs)" || return 1
   jq -e '.jobs | type == "array"' <<< "$jobs_json" >/dev/null || return 1
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   since="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
@@ -213,7 +213,7 @@ main_ci_first_red_window() {
         if [[ "$conclusion" != failure ]]; then
           [[ "$workflow" == ci && "$allow_rerun_success" == 1 && "$attempt" =~ ^[2-9][0-9]*$ ]] || return 1
           local first_attempt_json first_attempt_conclusion
-          first_attempt_json="$(gh_run_view_cached_for_repo "$REPO" "$run_id" 1 true)" || return 1
+          first_attempt_json="$(gh_run_view_cached_for_repo "$REPO" "$run_id" 1 true conclusion)" || return 1
           first_attempt_conclusion="$(jq -er '.conclusion' <<< "$first_attempt_json")" || return 1
           [[ "$first_attempt_conclusion" == failure ]] || return 1
           conclusion=failure
@@ -319,7 +319,7 @@ main_ci_product_read_failure() {
   MAIN_CI_FAILURE_JOB_NAME='Postsubmit validate'
   MAIN_CI_FAILURE_PACKAGES_JSON='[]'
   MAIN_CI_FAILURE_TESTS_JSON='[]'
-  jobs_json="$(gh_run_view_cached_for_repo "$REPO" "$run_id" "$attempt" true)" || {
+  jobs_json="$(gh_run_view_cached_for_repo "$REPO" "$run_id" "$attempt" true jobs)" || {
     MAIN_CI_FAILURE_REASON=failure-job-list-unavailable
     return 0
   }
@@ -636,7 +636,7 @@ main_ci_direct_pipeline_candidates() {
 
 main_ci_failed_pipeline_suite() {
   local run_id="$1" attempt="$2" jobs_json job_id job_log suite
-  jobs_json="$(gh_run_view_cached_for_repo "$REPO" "$run_id" "$attempt" true)" || return 1
+  jobs_json="$(gh_run_view_cached_for_repo "$REPO" "$run_id" "$attempt" true jobs)" || return 1
   job_id="$(jq -r '[.jobs[] | select(.conclusion=="failure")][0].databaseId // empty' <<< "$jobs_json")" || return 1
   [[ "$job_id" =~ ^[0-9]+$ ]] || return 1
   job_log="$(gh run view "$run_id" --attempt "$attempt" --job "$job_id" --log-failed --repo "$REPO")" || return 1

@@ -55,12 +55,12 @@ const pct = (q) => {
 // Claude Code swaps a hook output over ~10KB for a 2KB preview, so inject a live-only view of the policy.
 // shortcut: 9000 is inferred from observed truncation ("Output too large (33.6KB)"), not a documented limit.
 const POLICY_BUDGET = 9000;
-const POLICY_DROP_KEYS = new Set(['verbatim', 'enforced_by', 'ruled_at', 'carrier', 'interpreted_by', 'asked_by', 'verbatim_relayed_by_vecta_e4', 'superseded_in_part_by', 'supersedes', 'supersedes_for_pipeline', 'owner_changed_by', '_doc', 'scope_note', 'applied', 'not_covered', 'how']);
+const POLICY_DROP_KEYS = new Set(['verbatim', 'enforced_by', 'ruled_at', 'carrier', 'interpreted_by', 'asked_by', 'superseded_in_part_by', 'supersedes', 'supersedes_for_pipeline', 'owner_changed_by', '_doc', 'scope_note', 'applied', 'not_covered', 'how']);
 const policyDead = (n) => n && typeof n === 'object' && !Array.isArray(n) && (n.superseded_by || n.inactive);
 const policyLive = (n) => {
   if (Array.isArray(n)) return n.filter((x) => !policyDead(x)).map(policyLive);
   if (!n || typeof n !== 'object') return n;
-  return Object.fromEntries(Object.entries(n).filter(([k, v]) => !POLICY_DROP_KEYS.has(k) && !policyDead(v)).map(([k, v]) => [k, policyLive(v)]));
+  return Object.fromEntries(Object.entries(n).filter(([k, v]) => !k.startsWith('verbatim_relayed_by_') && !POLICY_DROP_KEYS.has(k) && !policyDead(v)).map(([k, v]) => [k, policyLive(v)]));
 };
 const renderPolicy = (raw) => {
   let live;

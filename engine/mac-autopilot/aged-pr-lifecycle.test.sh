@@ -109,6 +109,7 @@ echo 9000 > "$NEXT"; : > "$ACTIONS"; : > "$DB/pr-body-unreadable"; printf '711\n
 
 source "$script_dir/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
+pr_branch_writer_gate() { return 0; }
 A="$MAC_AUTOPILOT_RUNTIME_DIR"
 # The stub must load after the scheduler: core.sh's own gh() wrapper (call counting
 # around `command gh`) would otherwise shadow it and every census would hit real gh.
@@ -161,7 +162,6 @@ gh() {
         return 1
       fi ;;
     'pr view')
-      # 记在 pr-body-unreadable 里的 PR 模拟正文读失败（row 893 round 2）；--jq 形状是 tick_pr_body 的单正文读。
       if grep -qx -- "$3" "$DB/pr-body-unreadable" 2>/dev/null; then return 1; fi
       if [[ "$*" == *' --jq '* ]]; then
         jq -r --argjson n "$3" 'map(select(.number == $n)) | first | .body // ""' "$DB/prs.json"
@@ -374,7 +374,6 @@ grep -q $'gh: pr close\tact\tfree' "$LOCK_PROBE" || fail "aged_pr_close did not 
 actions_of pr-close | grep -q $'^pr-close\t108\t' || fail "probe run should close PR 108 (closed ticket)"
 actions_of pr-close | grep -q $'^pr-close\t109\t' || fail "probe run should close PR 109 (deleted targets)"
 
-# ---- row 893 round 2：轻量列表不带 body，无 issue 的重开路径按需读正文 ----------------------------------
 # 110：正文可读 → 新 ticket 的意图正文就是这条 PR 正文（census 缺 body 不再变成字面 "null"）；
 # 111：正文读失败 → 什么都不做（不开新票、不关 PR），留到下一轮重试。
 printf '111\n' > "$DB/pr-body-unreadable"

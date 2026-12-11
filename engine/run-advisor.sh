@@ -24,7 +24,6 @@
 # apply (including the P2/L4 footprint gate below), then prints the verdict
 # and exits 0 instead of touching the real issue.
 set -euo pipefail
-
 ARGS=()
 for arg in "$@"; do
   if [ "$arg" = "--dry-run" ]; then
@@ -450,6 +449,7 @@ PROMPT_FILE="$(mktemp)"
 #      changed yet) lands back at step 2.
 WEB_ADVISOR_PROVIDER_JOB_ID="$(echo "$PRIOR_STATE" | jq -r '.web_advisor_provider_job_id // empty')"
 WEB_ADVISOR_PROVIDER_JOB_STARTED="$(echo "$PRIOR_STATE" | jq -r '.web_advisor_provider_job_started_at // 0')"
+if [ "$DRY_RUN" != "1" ] && [ -z "$WEB_ADVISOR_PROVIDER_JOB_ID" ] && [ "${ADVISOR_RESUME_ONLY:-0}" != "1" ]; then issue_attempt_budget_admission "$N" || { ADMISSION_STATUS=$?; [ "$ADMISSION_STATUS" -eq 10 ] && exit 0; exit "$ADMISSION_STATUS"; }; fi
 # The advisor_episode_seq value that was current when THIS job was
 # DISPATCHED (recorded alongside web_advisor_provider_job_id below, on whatever earlier
 # tick actually dispatched it) -- advisor_persist_pending() (advisor-core.sh)

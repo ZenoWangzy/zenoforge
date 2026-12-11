@@ -13,19 +13,39 @@ review_name() {
   printf '%s' "$name"
 }
 
-hash_tree() {
-  local source="$1" hash_root repo tree length=${2:-12}
-  [[ -d "$source" ]] || die "snapshot tree is missing: $source"
-  hash_root=$(mktemp -d "${TMPDIR:-/tmp}/zf-pin-hash.XXXXXXXX")
-  repo="$hash_root/repo"
-  mkdir -p "$repo"
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q --initial-branch=main "$repo"
-  cp -a "$source/." "$repo/"
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$repo" add -A -f
-  tree=$(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$repo" write-tree)
-  rm -rf "$hash_root"
-  printf '%s' "${tree:0:length}"
+hash_tree_cleanup() {
+  local status=$? hash_root="$1"
+  trap - EXIT
+  chmod -R u+w -- "$hash_root" 2>/dev/null || :
+  rm -rf -- "$hash_root" || status=1
+  exit "$status"
 }
+
+hash_tree_prune() {
+  local scratch_parent="$1" stale
+  while IFS= read -r -d '' stale; do
+    chmod -R u+w -- "$stale" 2>/dev/null || :
+    rm -rf -- "$stale" || return 1
+  done < <(find "$scratch_parent" -mindepth 1 -maxdepth 1 -type d -name 'zf-pin-hash.*' -mmin +60 -print0)
+}
+
+hash_tree() (
+  local source="$1" length=${2:-12} scratch_parent=${3:-${TMPDIR:-/tmp}}
+  local hash_root repo tree cleanup_cmd
+  [[ -d "$source" ]] || die "snapshot tree is missing: $source"
+  [[ -d "$scratch_parent" && -w "$scratch_parent" ]] || scratch_parent=${TMPDIR:-/tmp}
+  hash_tree_prune "$scratch_parent" || return 1
+  hash_root=$(mktemp -d "$scratch_parent/zf-pin-hash.XXXXXXXX") || return 1
+  printf -v cleanup_cmd 'hash_tree_cleanup %q' "$hash_root"
+  trap "$cleanup_cmd" EXIT
+  repo="$hash_root/repo"
+  mkdir -p "$repo" || return 1
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q --initial-branch=main "$repo" || return 1
+  cp -a "$source/." "$repo/" || return 1
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$repo" add -A -f || return 1
+  tree=$(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$repo" write-tree) || return 1
+  printf '%s' "${tree:0:length}"
+)
 
 artifact_die() {
   local sha=${1:-unknown}
@@ -162,6 +182,13 @@ artifact_check() {
     && -f "$version/.agents/skills/code-review/SKILL.md" \
     && -f "$version/.agents/skills/tdd/SKILL.md" ]] || artifact_die "$sha" 'required bundled engine skill is missing'
   while IFS= read -r -d '' path; do
+    if [[ "${path##*/}" == LICENSE-mattpocock-skills ]]; then
+      [[ -f "$path" && ! -L "$path" ]] || artifact_die "$sha" 'bundled engine skill license is missing or linked'
+      continue
+    fi
+    if [[ ! -L "$path" && -f "$path" ]]; then
+      continue
+    fi
     [[ -d "$path" && ! -L "$path" && -f "$path/SKILL.md" ]] \
       || artifact_die "$sha" "invalid bundled engine skill '$(basename -- "$path")'"
     skill_count=$((skill_count + 1))
@@ -179,8 +206,8 @@ for base,dirs,files in os.walk(root, followlinks=False):
     artifact_die "$sha" 'artifact contains a broken or escaping symlink'
   fi
   [[ -z "$(find "$version" ! -type l -perm /222 -print -quit)" ]] || artifact_die "$sha" 'artifact is writable'
-  [[ "$(hash_tree "$version/engine" 40)" == "$engine_tree" ]] || artifact_die "$sha" 'engine tree does not match BUILD-INFO'
-  [[ "$(hash_tree "$version/.agents/skills" 40)" == "$skills_tree" ]] || artifact_die "$sha" 'skills tree does not match BUILD-INFO'
+  [[ "$(hash_tree "$version/engine" 40 "$(dirname -- "$version")")" == "$engine_tree" ]] || artifact_die "$sha" 'engine tree does not match BUILD-INFO'
+  [[ "$(hash_tree "$version/.agents/skills" 40 "$(dirname -- "$version")")" == "$skills_tree" ]] || artifact_die "$sha" 'skills tree does not match BUILD-INFO'
   if ! policy_output=$(bash "$version/$engine_artifact_dir/publish-preflight/run.sh" --validate-policy-internal "$version" 2>&1); then
     artifact_die "$sha" "engine-owned pin policy is invalid: $policy_output"
   fi
@@ -231,8 +258,8 @@ artifact_build() {
     artifact_die "$engine_sha" 'could not extract engine-owned release inputs'
   fi
   [[ -d "$stage/engine" && -d "$stage/.agents/skills" ]] || artifact_die "$engine_sha" 'selected commit is missing engine-owned release inputs'
-  payload_engine_tree=$(hash_tree "$stage/engine" 40) || artifact_die "$engine_sha" 'could not hash engine input tree'
-  payload_skills_tree=$(hash_tree "$stage/.agents/skills" 40) || artifact_die "$engine_sha" 'could not hash bundled skill tree'
+  payload_engine_tree=$(hash_tree "$stage/engine" 40 "$out_root") || artifact_die "$engine_sha" 'could not hash engine input tree'
+  payload_skills_tree=$(hash_tree "$stage/.agents/skills" 40 "$out_root") || artifact_die "$engine_sha" 'could not hash bundled skill tree'
   [[ "$payload_engine_tree" == "$engine_tree" ]] || artifact_die "$engine_sha" 'engine archive does not match the selected commit'
   [[ "$payload_skills_tree" == "$skills_tree" ]] || artifact_die "$engine_sha" 'skill archive does not match the selected commit'
   {
@@ -308,10 +335,11 @@ build() {
   skills_root="$snapshot/skills"
   [[ -d "$skills_root" ]] || skills_root="$snapshot/.agents/skills"
   [[ -d "$pack_root/scripts/agent" ]] || die 'pin snapshot pack is missing scripts/agent'
-  pack12=$(hash_tree "$pack_root")
+  mkdir -p -- "$out_root"
+  pack12=$(hash_tree "$pack_root" 12 "$out_root")
   review_skill=$(review_name "$skills_root") || exit 1
-  review12=$(hash_tree "$skills_root/$review_skill")
-  advisor12=$(hash_tree "$skills_root/web-advisor-provider")
+  review12=$(hash_tree "$skills_root/$review_skill" 12 "$out_root")
+  advisor12=$(hash_tree "$skills_root/web-advisor-provider" 12 "$out_root")
   id="${engine_sha:0:12}-${pack12:0:12}-${review12:0:12}-${advisor12:0:12}"
   version="$out_root/$id"
   engine_root="$version/engine"
@@ -321,7 +349,6 @@ build() {
     printf 'pin-build: %s exists\n' "$version"
     return 0
   fi
-  mkdir -p "$out_root"
   stage=$(mktemp -d "$out_root/.pin-build.XXXXXXXX")
   git -C "$engine_repo" archive "$engine_sha" engine/ | tar -x -C "$stage"
   [[ -d "$stage/engine" ]] || die "engine tree is missing at $engine_sha"
@@ -331,6 +358,7 @@ build() {
   mkdir -p "$stage/.agents/skills"
   cp -a "$skills_root/$review_skill" "$stage/.agents/skills/"
   cp -a "$skills_root/web-advisor-provider" "$stage/.agents/skills/"
+  git -C "$engine_repo" archive "$engine_sha" .agents/matt-skills.manifest.json 2>/dev/null | tar -x -C "$stage" || :
   {
     printf 'id=%s\n' "$id"
     printf 'zenoforge_sha=%s\n' "$engine_sha"
@@ -376,7 +404,7 @@ check() {
 }
 
 preflight() {
-  local version="$1" agent_home live_engine live_version target_config_output unit_environment_file
+  local version="$1" agent_home live_engine live_version target_config_output target_config_warning unit_environment_file
   agent_home=${AGENT_HOME:-${ZF_HOME:-}}
   [[ -n "$agent_home" ]] || die 'AGENT_HOME is required for preflight'
   live_engine=$(readlink -e "$agent_home/engine-live" 2>/dev/null) || die "cannot resolve $agent_home/engine-live"
@@ -386,6 +414,10 @@ preflight() {
   if [[ -f "$version/engine/ci-target-config.mjs" ]]; then
     if ! target_config_output=$(node "$version/engine/ci-target-config.mjs" --check-required "$agent_home/engine.env" "$version/engine/deploy.env" 2>&1); then
       die "required target configuration preflight failed: $target_config_output"
+    fi
+    target_config_warning=$(grep '^Warning: ' <<<"$target_config_output" || true)
+    if [[ -n "$target_config_warning" ]]; then
+      printf '%s\n' "$target_config_warning" >&2
     fi
   fi
   printf 'publish-preflight: OK snapshot=%s live=%s\n' "$version" "$live_version"
@@ -428,7 +460,7 @@ deploy_env() {
 }
 
 converge() {
-  local snapshot="$1" home="$2" engine=${ZF_BUILD_ENGINE:-} out version live
+  local snapshot="$1" home="$2" engine=${ZF_BUILD_ENGINE:-} engine_repo=${ZF_LOCAL_CLONE:-} out version live
   [[ "$engine" =~ ^[0-9a-f]{40}$ ]] || die 'converge needs the desired engine SHA in ZF_BUILD_ENGINE'
   out=$(ZF_PIN_SNAPSHOT="$snapshot" build "$engine" "$engine" "$home/engine-versions") || exit 1
   version=${out#pin-build: built }
@@ -448,6 +480,9 @@ converge() {
   mv -Tf -- "$home/.engine-live.$$" "$home/engine-live"
   rm -f -- "$home/engine-versions/.lag-since"
   printf 'engine-sync: converged engine-live %s -> %s\n' "$(basename -- "$(dirname -- "$live")")" "$(basename -- "$version")"
+  if ! bash "$engine_repo/tools/sync-downstream-skills.sh" --release-dir "$home/engine-live/.." >/dev/null 2>&1; then
+    printf 'engine-sync: warning: downstream skill sync failed after pin flip\n' >&2
+  fi
 }
 
 case "${1:-}" in

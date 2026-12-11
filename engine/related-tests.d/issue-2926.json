@@ -1,0 +1,4 @@
+{
+  ".github/workflows/comment-ratchet.yml": ["engine/pr-ci-gate-paths.test.sh"],
+  "engine/related-tests.d/issue-2926.json": ["engine/focused-test-paths.test.mjs"]
+}

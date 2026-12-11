@@ -255,12 +255,14 @@ record_run_spend() { # → one spend_runs record on the unit of each finished wo
     && say "spend ledger recorded $(grep -c . <<<"$out") run(s)" || say "spend ledger write failed"
 }
 
-unit_fresh_tokens() { jqf -r '[(.spend_runs // [])[] | .fresh_tokens // 0] | add // 0' <<<"$1"; }
+unit_fresh_tokens() { jqf -r '(.spend_runs // []) as $runs
+  | if all($runs[]; if (.fresh_tokens | type) == "number" then .fresh_tokens >= 0 and .fresh_tokens == (.fresh_tokens | floor) else false end)
+    then ([$runs[].fresh_tokens] | add // 0) else "unknown" end' <<<"$1"; }
 
-token_spend_verdict() { # unit-json → hard | soft | refill | ok
+token_spend_verdict() {
   local total
   total="$(unit_fresh_tokens "$1")"
-  [[ "$total" =~ ^[0-9]+$ ]] || { echo ok; return 0; }
+  [[ "$total" =~ ^[0-9]+$ ]] || { echo unknown; return 0; }
   if (( total >= TOKEN_PARK_HARD_TOKENS )); then echo hard
   elif (( total >= TOKEN_PARK_SOFT_TOKENS )); then
     jqf -r '(.history // []) as $h
@@ -268,6 +270,18 @@ token_spend_verdict() { # unit-json → hard | soft | refill | ok
         elif any($h[]; .stage == "token-park" and ((.result // "") | startswith("soft"))) then "refill"
         else "soft" end' <<<"$1"
   else echo ok; fi
+}
+
+token_spend_unknown() {
+  local id="$1" unit_json="$2"
+  if jqf -e 'any((.history // [])[]; .stage == "supervisor-escalated" and ((.result // "") | startswith("unknown worker spend:")))' <<<"$unit_json" >/dev/null 2>&1; then
+    return 0
+  fi
+  to_supervisor "$id" "unknown worker spend: lifetime fresh-token spend cannot be measured; dispatch is held until the run ledger is corrected" \
+    'Resolve unknown worker spend before dispatch' \
+    'the token gate cannot prove lifetime fresh-token spend' \
+    'one or more worker runs has missing, null, or invalid fresh_tokens' \
+    '["Review and correct the run ledger before dispatch"]'
 }
 
 token_park_class() { # unit-json → report-gate-loop | hot-file-churn | undersized | unclassified
@@ -364,6 +378,7 @@ token_spend_gate() { # id unit-json [check-only] → 0 when the unit may dispatc
       say "token refill unit=$id after $ruling"
       return 0 ;;
     soft) token_spend_park "$id" "$u" soft || :; return 1 ;;
+    unknown) token_spend_unknown "$id" "$u" || :; return 1 ;;
     *) token_spend_park "$id" "$u" hard || :; return 1 ;;
   esac
 }
@@ -680,8 +695,20 @@ repair_breaker() { # unit report-file → parks the unit when its last repair ru
 # env-fault ledger's own (env:test-gate:docker); rc 1 or 127 means missing, anything else (unknown, timeout) admits. The
 # refusal is counted once per hold on the unit and in the ledger counter admission_refusals, and logged; the unit stays
 # repair-pending and each later tick only skips it (dispatch_skip), so nothing retries in a loop.
-# shortcut: a path regex stands in for "gate needs Dagger" and can drift from the target CI map; upgrade to reading .zenoforge/ci.json (or the focused-test map) and treating a path routed to a Dagger-run suite as needing Dagger, when a second target or a new Dagger suite appears.
 REPAIR_DAGGER_PATH_RE="${REPAIR_DAGGER_PATH_RE:-^(packages|apps)/}"
+repair_dagger_path_map() {
+  local ci_config="${ZF_CONFIG_ROOT:-}/ci.json" default_map='{"configured":false,"prefixes":[]}'
+  if [[ -z "${TICK_DAGGER_PATH_MAP:-}" ]]; then
+    TICK_DAGGER_PATH_MAP="$default_map"
+    if [[ -n "${ZF_CONFIG_ROOT:-}" ]]; then
+      if TICK_DAGGER_PATH_MAP="$(jqf_optional_file "$ci_config" -c 'if type == "object" and (.dagger_path_prefixes | type) == "array" then {configured:true,prefixes:[.dagger_path_prefixes[] | select(type == "string" and length > 0)]} else {configured:false,prefixes:[]} end' 2>/dev/null)"; then
+        :
+      else
+        TICK_DAGGER_PATH_MAP="$default_map"
+      fi
+    fi
+  fi
+}
 container_runtime_missing() { # → 0 when the host probe says the runtime is missing; one probe per tick
   local rc=0
   if [[ -z "${TICK_CONTAINER_RUNTIME:-}" ]]; then
@@ -691,7 +718,8 @@ container_runtime_missing() { # → 0 when the host probe says the runtime is mi
   [[ "$TICK_CONTAINER_RUNTIME" == missing ]]
 }
 repair_runtime_admission() { # id unit-json → logs once when a container repair runs on a host with no runtime; always admits
-  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" 'any((.footprint // [])[]?; type == "string" and test($re))' <<<"$2" >/dev/null || return 0
+  repair_dagger_path_map || return 1
+  jqf -e --arg re "$REPAIR_DAGGER_PATH_RE" --argjson map "$TICK_DAGGER_PATH_MAP" 'any((.footprint // [])[]?; type == "string" and (if $map.configured then . as $path | any($map.prefixes[]; . as $prefix | $path | startswith($prefix)) else test($re) end))' <<<"$2" >/dev/null || return 0
   if ! container_runtime_missing; then
     [[ "$(jqf -r '.repair_runtime_refused // false' <<<"$2")" != true ]] || set_unit "$1" 'del(.repair_runtime_refused)'
     return 0

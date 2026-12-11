@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# landed_incident_guards: target config wins, then the pack, then the engine default.
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/test-env.sh"
 p=$(cd "$(dirname "$0")" && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
@@ -23,13 +22,11 @@ echo '{"incidents":[{"id":"in-config"}]}' > .zenoforge/state/incident-guards.jso
 g add .zenoforge/state/incident-guards.json; g commit -qm c
 INCIDENT_GUARDS_REPO_PATH=.zenoforge/state/incident-guards.json INCIDENT_GUARDS_FRAGMENT_DIR=.zenoforge/state/incident-guards.d
 [[ $(landed_incident_guards HEAD | jq -r '.incidents[0].id') == in-config ]]
-# A guard that exists only as a fragment at the base counts as landed; one added after the base does not.
 mkdir -p .zenoforge/state/incident-guards.d
 echo '{"incidents":[{"id":"in-fragment"}]}' > .zenoforge/state/incident-guards.d/in-fragment.json
 g add .zenoforge/state/incident-guards.d; g commit -qm d
 [[ $(landed_incident_guards HEAD | jq -r '[.incidents[].id] | join(",")') == in-config,in-fragment ]]
 [[ $(landed_incident_guards HEAD~1 | jq -r '[.incidents[].id] | join(",")') == in-config ]]
-# Landing renumbers a V id in the added record: a guard added as a fragment is found and rewritten in its own file.
 eval "$(sed -n '/^land_is_incident_guards_path() {/p' "$p/land-direct-main.sh")"
 eval "$(sed -n '/^added_guard_id_for_lesson_occurrence() {/,/^}/p' "$p/land-direct-main.sh")"
 eval "$(sed -n '/^replace_added_lesson_occurrence() {/,/^}/p' "$p/land-direct-main.sh")"

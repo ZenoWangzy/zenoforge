@@ -1,5 +1,7 @@
 {
-  "engine/roadmap-path-check.mjs": ["engine/roadmap-issue-create.test.sh"],
+  "engine/roadmap-path-check.mjs": ["engine/roadmap-issue-create.test.sh", "engine/run-triage.test.sh", "engine/mac-autopilot/scheduler.d/dispatch-install-guard.test.sh"],
   "engine/roadmap.sh": ["engine/roadmap-issue-create.test.sh"],
+  "engine/run-triage.sh": ["engine/run-triage.test.sh"],
+  "engine/mac-autopilot/scheduler.d/dispatch.sh": ["engine/mac-autopilot/scheduler.d/dispatch-install-guard.test.sh", "engine/formal/dispatch-claim/replay.test.sh"],
   "engine/lib.d/roadmap-placement.sh": ["engine/roadmap-issue-create.test.sh", "engine/roadmap-placement-retention.test.sh"]
 }

@@ -17,6 +17,7 @@ mkdir -p "$repo/tools" "$repo/engine"
 [[ ! -d "$MODEL_POLICY_TEST_REPO/node_modules" ]] || ln -s "$MODEL_POLICY_TEST_REPO/node_modules" "$repo/node_modules"
 cp "$MODEL_POLICY_TEST_REPO/tools/comment-ratchet.mjs" "$repo/tools/"
 cp "$MODEL_POLICY_TEST_REPO/tools/source-comments.mjs" "$repo/tools/"
+cp "$MODEL_POLICY_TEST_REPO/engine/source-comments.mjs" "$repo/engine/"
 git init -q -b main "$repo"
 git -C "$repo" config user.name test
 git -C "$repo" config user.email test@example.com
@@ -72,10 +73,46 @@ git commit -qam 'code change'
 rc=0; out=$(ratchet --proof HEAD~2) || rc=$?
 [[ $rc == 1 && $out == *'engine/a.sh'* ]] || fail "a code change passed --proof: $out"
 
+cat > engine/python-heredoc.sh <<'SH'
+python3 - <<'PY'
+# Python comment in a shell heredoc
+print("unchanged")
+PY
+SH
+git add -A && git commit -qm 'python heredoc fixture'
+sed -i '/^# Python comment in a shell heredoc$/d' engine/python-heredoc.sh
+git add -A && git commit -qm 'remove Python heredoc comment'
+rc=0; out=$(ratchet --proof HEAD~1) || rc=$?
+[[ $rc == 1 && $out == *'engine/python-heredoc.sh'* ]] || fail "a Python comment removed from a shell heredoc passed --proof: $out"
+
+sed -i 's/print("unchanged")/print("changed")/' engine/python-heredoc.sh
+git commit -qam 'change Python heredoc code'
+rc=0; out=$(ratchet --proof HEAD~1) || rc=$?
+[[ $rc == 1 && $out == *'engine/python-heredoc.sh'* ]] || fail "a code change inside a Python shell heredoc passed --proof: $out"
+
+cat > engine/text-heredoc.sh <<'SH'
+cat <<'EOF'
+# Plain text in a shell heredoc
+EOF
+SH
+git add -A && git commit -qm 'text heredoc fixture'
+sed -i '/^# Plain text in a shell heredoc$/d' engine/text-heredoc.sh
+git add -A && git commit -qm 'remove text heredoc line'
+rc=0; out=$(ratchet --proof HEAD~1) || rc=$?
+[[ $rc == 1 && $out == *'engine/text-heredoc.sh'* ]] || fail "a # line removed from a non-Python shell heredoc passed --proof: $out"
+
 printf '# new\n' > engine/c.sh
 git add -A && git commit -qm 'comment-only addition'
 rc=0; out=$(ratchet --changed HEAD~1) || rc=$?
 [[ $rc == 1 && $out == *'REFUSAL found="engine/c.sh has 1 comments'* && $out != *'engine/a.sh'* ]] || fail "--changed did not check only the changed file: rc=$rc $out"
+
+mkdir -p .agents/skills/wizard
+printf '%s\n' '# existing template comment' 'VALUE=original' > .agents/skills/wizard/template.sh
+git add -A && git commit -qm 'skill template with existing comments'
+printf '%s\n' '# existing template comment' 'VALUE=updated' > .agents/skills/wizard/template.sh
+git commit -qam 'skill template code change'
+rc=0; out=$(ratchet --changed HEAD~1) || rc=$?
+[[ $rc == 0 && $out == 'comment-ratchet ok' ]] || fail "a changed skill outside the documented comment-ratchet scope was refused: rc=$rc $out"
 
 node_bin=$(command -v node)
 rc=0; out=$(env PATH=/usr/bin:/bin "$node_bin" tools/comment-ratchet.mjs 2>&1) || rc=$?

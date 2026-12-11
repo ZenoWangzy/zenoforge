@@ -1,0 +1,4 @@
+{
+  "tools/run-engine-tests.sh": ["tools/run-engine-tests.test.sh"],
+  "engine/related-tests.d/run-engine-tests.json": ["engine/focused-test-paths.test.mjs"]
+}

@@ -3,6 +3,8 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
 source "$(dirname -- "${BASH_SOURCE[0]}")/test-scheduler-gates-fixture.sh"
 fail() { echo "pr-create-retry.test.sh: $*" >&2; exit 1; }
+tick_pr_head() { printf '%040d\n' "$1"; }
+pr_branch_writer_gate() { return 0; }
 units() { printf '%s\n' "$1" > "$UNITS"; echo '{"workers":[]}' > "$WORKERS"; }
 tick_prs_fetch() {
   if [[ "$GH_MODE" == adopt ]] && grep -q "pr create" "$GH_CALLS"; then

@@ -336,34 +336,37 @@ engine_override_scan() { # checkout head → offending rows: kind, file, line, e
   done < <(git -C "$checkout" diff --no-renames --diff-filter=A --name-only "$base" "$head" -- "$pack_rel" 2>/dev/null)
   return 0
 }
+engine_override_repository() { printf '%s' "${ZF_ENGINE_REPO:-ZenoWangzy/zenoforge}"; }
 engine_override_gate_reason() { # pr approved-label checkout head → blocking finding lines, or empty when admitted
-  local pr="$1" label="$2" checkout="$3" head="$4" rows kind file line engine_path path blob base_blob
+  local pr="$1" label="$2" checkout="$3" head="$4" rows kind file line engine_path path blob base_blob repository
   rows="$(engine_override_scan "$checkout" "$head" 2>/dev/null || true)"
   [[ -n "$rows" ]] || return 0
   engine_override_pr_has_label "$pr" "$label" && return 0
+  repository="$(engine_override_repository)"
   while IFS=$'\t' read -r kind file line engine_path path blob base_blob; do
     [[ -n "${file:-}" ]] || continue
     if [[ "$kind" == pack-file ]]; then
-      printf '%s:%s shadows the engine-owned file %s with a pack copy; engine change: file it on ZenoWangzy/zenoforge\n' \
-        "$file" "$line" "$engine_path"
+      printf '%s:%s shadows the engine-owned file %s with a pack copy; engine change: file it on %s\n' \
+        "$file" "$line" "$engine_path" "$repository"
     else
-      printf '%s:%s overrides the engine-owned file %s (base row blob: %s); engine change: file it on ZenoWangzy/zenoforge\n' \
-        "$file" "$line" "$engine_path" "${base_blob:-absent}"
+      printf '%s:%s overrides the engine-owned file %s (base row blob: %s); engine change: file it on %s\n' \
+        "$file" "$line" "$engine_path" "${base_blob:-absent}" "$repository"
     fi
   done <<<"$rows"
 }
 engine_override_findings_json() { # checkout head → review-findings object, one P1 Standards finding per offending row
-  local checkout="$1" head="$2" rows kind file line engine_path path blob base_blob id=0 findings='[]' summary evidence
+  local checkout="$1" head="$2" rows kind file line engine_path path blob base_blob id=0 findings='[]' summary evidence repository
   rows="$(engine_override_scan "$checkout" "$head" 2>/dev/null || true)"
+  repository="$(engine_override_repository)"
   while IFS=$'\t' read -r kind file line engine_path path blob base_blob; do
     [[ -n "${file:-}" ]] || continue
     [[ "$line" =~ ^[0-9]+$ ]] || line=1
     id=$((id + 1))
     if [[ "$kind" == pack-file ]]; then
-      summary="A new pack file shadows the engine-owned $engine_path; engine change: file it on ZenoWangzy/zenoforge."
+      summary="A new pack file shadows the engine-owned $engine_path; engine change: file it on $repository."
       evidence="The base has no pack file for $path; the candidate adds one over the engine-owned $engine_path."
     else
-      summary="An overrides.tsv row overrides the engine-owned $engine_path; engine change: file it on ZenoWangzy/zenoforge."
+      summary="An overrides.tsv row overrides the engine-owned $engine_path; engine change: file it on $repository."
       evidence="The base overrides row for $path pins ${base_blob:-nothing}; the candidate pins ${blob:-empty}, and the pinned engine ships $engine_path."
     fi
     findings="$(jq -cn --argjson findings "$findings" --arg id "F$id" --arg file "$file" --argjson line "$line" \
@@ -396,7 +399,7 @@ subject_of() { # pr issue → 评审/修复对象的称呼（无 PR 的直落单
   if [[ -n "$1" ]]; then printf 'PR #%s' "$1"; elif [[ -n "$2" ]]; then printf 'issue #%s 的本地实现（无 PR）' "$2"; else printf '本地实现（无 PR）'; fi
 }
 review_fix_prompt_rule() { # lane → read-only review instructions
-  printf '%s' '所有 lane 的评审均为只读：评审中不得编辑代码、创建提交、推送分支或运行测试；发现保持 status `open`，交给 repair 阶段处理。'
+  printf '%s' '所有 lane 的评审均为只读：评审中不得编辑代码、创建提交、推送分支或运行测试；除非评审上下文包含明确的 owner/head 决策并按契约记录该 finding 的 `owner-waived` disposition 与 `resolved` 状态，否则发现保持 status `open`，交给 repair 阶段处理。'
 }
 review_prompt() { # pr-or-subject title sha report [lane] [checkout]
   local subject="$1"

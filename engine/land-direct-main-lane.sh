@@ -1,3 +1,21 @@
+land_direct_main_sync_script_paths() {
+  local stem="$1" landed_tree="$2" source_tree="$3" path name
+  shift 3
+  local -a paths=()
+  for path in "$@"; do
+    name="${path##*/}"
+    [[ "$name" == sync-"$stem"-*.sh && "$name" != *.test.sh ]] || continue
+    git cat-file -e "$landed_tree:$path" 2>/dev/null || continue
+    git cat-file -e "$source_tree:$path" 2>/dev/null || continue
+    paths+=("$path")
+  done
+  if ((${#paths[@]} == 0)); then
+    printf 'land-direct-main: no %s sync scripts selected from changed sources\n' "$stem" >&2
+    return 0
+  fi
+  printf '%s\n' "${paths[@]}" | LC_ALL=C sort -u
+}
+
 LAND_COORD_LANE_OWNER=""
 LAND_COORD_LANE_OWNED=0
 

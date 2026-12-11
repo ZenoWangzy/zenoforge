@@ -2,6 +2,7 @@ import glob, json, os, re, time
 
 STAMP = re.compile(r"^\[?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\]?\s+(.*)$")
 MERGED_LANE_LINE = re.compile(r"^#?(\d+)\s+MERGED\b")
+LANE_PASS_LINE = re.compile(r"^pass lane=(\d+)(?:/(\d+))?\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z):\s*(.*)$")
 ISSUE = re.compile(r"\bissue\s*#?(\d+)\b|(?<![\w])#(\d+)\b", re.I)
 ACTIONS = (
     ("skipped", re.compile(r"\bskip(?:ped)?\b", re.I)),
@@ -88,7 +89,7 @@ def engine_live_pin(agent_home):
     return version if re.fullmatch(r"[0-9a-f]{7,40}", version) else None
 
 
-def read_luna_workers(agent_home, now=None, pid_alive=None):
+def read_luna_workers(agent_home, now=None, pid_alive=None, limit=40):
     now = time.time() if now is None else float(now)
     alive = pid_alive or _pid_alive
     root = os.path.join(agent_home, "scratch", "luna")
@@ -120,15 +121,22 @@ def read_luna_workers(agent_home, now=None, pid_alive=None):
             started = os.path.getmtime(pid_path)
         except OSError:
             continue
+        try:
+            with open(os.path.join(run_dir, "cwd"), encoding="utf-8") as source:
+                workdir = source.readline().strip()
+        except OSError:
+            workdir = ""
         rows.append({
             "key": key,
+            "workdir": workdir or None,
             "issue": _issue(key, run_dir, root),
             "age_s": max(0, int(now - started)),
             "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
             "state": "gate-wait" if os.path.exists(os.path.join(run_dir, "gate-wait")) else "running",
             "rc": _rc(rc_path),
         })
-    return sorted(rows, key=lambda row: (row["age_s"], row["key"]), reverse=True)[:40]
+    rows = sorted(rows, key=lambda row: (row["age_s"], row["key"]), reverse=True)
+    return rows if limit is None else rows[:max(0, int(limit))]
 
 
 def read_dispatch_decisions(agent_home, limit=8):
@@ -174,31 +182,44 @@ def _reverse_lines(source):
 
 
 def merge_lane_merges_today(factory_home, today, date_of):
+    return merge_lane_state(factory_home, today, date_of)["merged_today"]
+
+
+def merge_lane_state(factory_home, today, date_of):
     merged = set()
-    path = os.path.join(factory_home, "merge-lane.log")
+    lanes = {}
+    path = os.path.join(factory_home, "scratch", "rl-merge-lane.log")
     try:
         with open(path, "rb") as source:
             for line in _reverse_lines(source):
-                stamp = STAMP.match(line.strip())
-                if not stamp:
-                    continue
-                merge_date = date_of(stamp.group(1))
-                if merge_date and merge_date < today:
-                    break
-                if merge_date != today:
-                    continue
-                match = MERGED_LANE_LINE.match(stamp.group(2))
-                if match and int(match.group(1)) > 0:
-                    merged.add(int(match.group(1)))
+                line = line.strip()
+                pass_match = LANE_PASS_LINE.match(line)
+                if pass_match and pass_match.group(1) not in lanes:
+                    lanes[pass_match.group(1)] = {
+                        "lane": int(pass_match.group(1)),
+                        "total": int(pass_match.group(2)) if pass_match.group(2) else None,
+                        "at": pass_match.group(3),
+                        "detail": pass_match.group(4)[:320],
+                    }
+                stamp = STAMP.match(line)
+                if stamp and date_of(stamp.group(1)) == today:
+                    match = MERGED_LANE_LINE.match(stamp.group(2))
+                    if match and int(match.group(1)) > 0:
+                        merged.add(int(match.group(1)))
     except OSError:
-        return []
-    return sorted(merged)
+        return {"lanes": [], "merged_today": []}
+    return {
+        "lanes": [lanes[key] for key in sorted(lanes, key=int)],
+        "merged_today": sorted(merged),
+    }
 
 
 def read_live(factory_home, now, today, date_of, pid_alive=None):
+    merge_lane = merge_lane_state(factory_home, today, date_of)
     return {
         "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
         "luna_workers": read_luna_workers(factory_home, now, pid_alive),
         "dispatch_decisions": read_dispatch_decisions(factory_home),
-        "merge_lane_today": merge_lane_merges_today(factory_home, today, date_of),
+        "merge_lane_today": merge_lane["merged_today"],
+        "merge_lane_stations": merge_lane["lanes"],
     }

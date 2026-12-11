@@ -56,6 +56,7 @@ git -C "$C" fetch -q origin main || exit 1
 [[ -d $W ]] || git -C "$C" worktree add -q --lock -b "factory/$key" "$W" origin/main || exit 1
 { if [[ $issue == 0 ]]; then printf '# 你的任务：按下面“本票的补充说明”执行（没有对应的 GitHub issue，issue 号 0 表示无票，不要去查 issue）\n\nworktree：%s\n\n' "$W"
   else printf '# 你的任务：实现 GitHub issue #%s（%s）\n\n先读 issue 正文，再按下面的规则执行。worktree：%s\n\n' "$issue" "$ZF_FACTORY_ISSUE_REPOSITORY" "$W"; fi
+  printf '\n## Worker question handling\nNobody answers questions during a worker run. When blocked, apply a documented default; if none applies, write the question and what you tried to `last.md` and end the run.\n'
   cat "$FACTORY_QUEUE_DIR/common.md"; [[ -n $note ]] && { printf "\n## 本票的补充说明（CTO 审核）\n"; cat "$note"; }; printf '\n## Shared brief rules\n'; cat "$FACTORY_QUEUE_DIR/../luna/briefs/_rules.md"
   printf '\n## 最终规则\n所有目标仓库改动都通过 PR 交付，包括 pipeline 与文档改动。按验收项补测试；只运行 bash -n、node --check 和静态 lint/typecheck，不运行测试文件或套件。提交并推送 topic branch，开/更新 PR，正文写 Refs #<N>；PR CI 提供测试收据，merge lane 负责评审与合并。不得直接推送默认分支、合并 PR 或部署。\n'; } > "$B"
 # systemd-run -E passes an unset name as empty, and an empty lower-case proxy beats the upper-case one.

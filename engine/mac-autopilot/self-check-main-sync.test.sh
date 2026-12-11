@@ -15,6 +15,13 @@ jqf() { command jq "$@"; }
 test_evidence_has_pass() { return 1; }
 test_evidence_record_pass() { :; }
 fail() { printf 'self-check-main-sync.test.sh: %s\n' "$*" >&2; exit 1; }
+PR_GATE_CALLS=0
+PR_GATE_LOG="$test_env_root/pr-gate.log"
+pr_branch_writer_gate() {
+  PR_GATE_CALLS=$((PR_GATE_CALLS + 1))
+  printf '%s|%s|%s\n' "$1" "$2" "$3" >> "$PR_GATE_LOG"
+  [[ "$PR_GATE_CALLS" -le "${PR_GATE_ALLOW_CALLS:-99}" ]]
+}
 
 export ZF_SELF_CHECK_LOCAL=1 SELF_CHECK_STEP_TIMEOUT=10
 export PNPM_LOG="$test_env_root/pnpm.log" ROUTE_LOG="$test_env_root/conflict-route.log"
@@ -95,6 +102,34 @@ grep -Fq 'self-check main sync: merged clean' <<<"$clean_output" \
 grep -Fq 'acceptance-criteria coverage: skipped' <<<"$clean_output" \
   || fail 'post-merge acceptance coverage was not checked'
 grep -Fq 'run build' "$PNPM_LOG" || fail 'clean main merge did not continue to builds'
+
+mapfile -t owned_repo < <(make_repo owned false)
+owned_dir="${owned_repo[0]}"; owned_origin="${owned_repo[1]}"; owned_head="${owned_repo[2]}"
+ROOT="$owned_dir"
+: > "$PNPM_LOG"; : > "$PR_GATE_LOG"
+owned_output=""
+owned_rc=0
+if owned_output="$(PR_GATE_ALLOW_CALLS=0 self_check_run "$owned_dir" "$owned_head" pr main owned-unit agent/owned 404 \
+  "$(jqf -cn '{task:"No criteria"}')" 2>&1)"; then :; else owned_rc=$?; fi
+[[ "$owned_rc" == 0 ]] || { printf '%s\n' "$owned_output" >&2; fail "teammate-owned PR self-check returned $owned_rc"; }
+[[ "$(git --git-dir="$owned_origin" rev-parse refs/heads/agent/owned)" == "$owned_head" \
+  && "$(git -C "$owned_dir" rev-parse HEAD)" == "$owned_head" ]] || fail 'a denied PR main sync changed the local or remote head'
+grep -Fq 'run build' "$PNPM_LOG" || fail 'a denied branch write blocked read-only self-check work'
+grep -Fq "owned-unit|404|$owned_head" "$PR_GATE_LOG" || fail 'self-check ownership gate did not use the observed PR head'
+
+mapfile -t owned_race_repo < <(make_repo owned-race false)
+owned_race_dir="${owned_race_repo[0]}"; owned_race_origin="${owned_race_repo[1]}"; owned_race_head="${owned_race_repo[2]}"
+ROOT="$owned_race_dir"
+: > "$PNPM_LOG"; : > "$PR_GATE_LOG"
+owned_race_output=""
+owned_race_rc=0
+if owned_race_output="$(PR_GATE_ALLOW_CALLS=1 self_check_run "$owned_race_dir" "$owned_race_head" pr main owned-race-unit agent/owned-race 405 \
+  "$(jqf -cn '{task:"No criteria"}')" 2>&1)"; then :; else owned_race_rc=$?; fi
+[[ "$owned_race_rc" == 0 ]] || { printf '%s\n' "$owned_race_output" >&2; fail "self-check ownership race returned $owned_race_rc"; }
+[[ "$(git --git-dir="$owned_race_origin" rev-parse refs/heads/agent/owned-race)" == "$owned_race_head" \
+  && "$(git -C "$owned_race_dir" rev-parse HEAD)" == "$owned_race_head" ]] || fail 'a late ownership change left the local merge or pushed it remotely'
+grep -Fq 'run build' "$PNPM_LOG" || fail 'a late ownership change blocked read-only self-check work'
+[[ "$(wc -l < "$PR_GATE_LOG")" == 2 ]] || fail 'self-check did not recheck ownership immediately before pushing'
 
 mapfile -t pr_args_repo < <(make_repo pr-args false)
 pr_args_dir="${pr_args_repo[0]}"
@@ -215,7 +250,7 @@ jqf -cn --arg id "$retry_id" --arg sha "$retry_sha" --argjson history "$retry_hi
 defer_attempt() {
   local attempt="$1" rc="${2:-125}" out
   out="$SUP/self-check-$retry_id-$retry_sha-0-$STAMP-$attempt.log"
-  if [[ "$rc" == 125 ]]; then printf 'self-check main sync: refused candidate head mismatch\n' > "$out"; else printf 'mypc admission: memory below minimum\n' > "$out"; fi
+  if [[ "$rc" == 125 ]]; then printf 'self-check main sync: refused candidate head mismatch\n' > "$out"; else printf 'runner admission: capacity unavailable\n' > "$out"; fi
   printf 'defer\n' > "$out.result"
   printf '%s\n' "$rc" > "$out.result.rc"
   printf '%s\n' "$retry_sha" > "$out.head"

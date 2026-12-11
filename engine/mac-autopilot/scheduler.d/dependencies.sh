@@ -704,7 +704,7 @@ stack_initial_branch() { # unit base-branch base-sha; rebase existing implementa
   local id="$1" branch base_sha="$3" remote_head wt base_ref child_head fork_sha child_count pr
   branch="$(unit_field "$id" .branch)"
   [[ -n "$branch" && "$base_sha" =~ $SHA_RE ]] || return 1
-  remote_head="$(git -C "$ROOT" ls-remote origin "refs/heads/$branch" 2>/dev/null | awk 'NR==1 {print $1}')"
+  remote_head="$(git -C "$ROOT" ls-remote origin "refs/heads/$branch" 2>/dev/null | awk 'NR==1 {print $1}')"; pr="$(unit_field "$id" '.pr // empty')"; if [[ "$pr" =~ ^[1-9][0-9]*$ && ! "$remote_head" =~ $SHA_RE ]]; then return 1; fi; pr_branch_writer_gate_for_branch "$id" "$branch" "$remote_head" || return 1
   if [[ "$remote_head" =~ $SHA_RE ]]; then
     wt="$(ensure_clone "$id" "$branch" 1 "$remote_head" "$2" "$base_sha")" || return 1
   else
@@ -734,7 +734,6 @@ stack_initial_branch() { # unit base-branch base-sha; rebase existing implementa
     tick_prs_changed
     git -C "$wt" push -q -u origin "$branch" || return 1
   fi
-  pr="$(unit_field "$id" '.pr // empty')"
   if [[ "$pr" =~ ^[0-9]+$ ]]; then tick_prs_changed; gh pr edit "$pr" --base "$2" >/dev/null 2>&1 || return 1; fi
 }
 
@@ -743,7 +742,7 @@ restack_branch() { # unit base-branch base-sha; rebase only this unit's commits 
   branch="$(unit_field "$id" .branch)"; old_base="$(unit_field "$id" '.stacked_on_sha // empty')"
   old_base_branch="$(unit_field "$id" '.stacked_on_branch // empty')"; pr="$(unit_field "$id" '.pr // empty')"
   [[ "$branch" ]] && [[ "$base_sha" =~ $SHA_RE ]] && [[ "$old_base" =~ $SHA_RE ]] || return 1
-  remote_head="$(git -C "$ROOT" ls-remote origin "refs/heads/$branch" 2>/dev/null | awk 'NR==1 {print $1}')"
+  remote_head="$(git -C "$ROOT" ls-remote origin "refs/heads/$branch" 2>/dev/null | awk 'NR==1 {print $1}')"; if [[ "$pr" =~ ^[1-9][0-9]*$ && ! "$remote_head" =~ $SHA_RE ]]; then return 1; fi; pr_branch_writer_gate_for_branch "$id" "$branch" "$remote_head" || return 1
   if [[ "$remote_head" =~ $SHA_RE ]]; then
     wt="$(ensure_clone "$id" "$branch" 1 "$remote_head" "$2" "$base_sha")" || return 1
   else

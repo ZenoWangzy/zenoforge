@@ -16,6 +16,7 @@ source "$engine_dir/mac-autopilot/scheduler.sh"
 unset AUTOPI_TEST_LIBRARY_ONLY
 A="$MAC_AUTOPILOT_RUNTIME_DIR"; LOG="$A/scheduler.log"; STAMP=T
 fail() { printf 'engine-batch-pin-ci.test.sh: %s\n' "$*" >&2; exit 1; }
+pr_branch_writer_gate() { return 0; }
 
 git init -q -b main "$repo"
 cat > "$repo/tools/merge-pr.sh" <<'SH'
@@ -29,7 +30,8 @@ esac
 printf '%s\n' "$2" > "$BATCH_RECORD"
 SH
 fixture_head=0000000000000000000000000000000000000017
-CFG=$(jq -c --arg script "$repo/tools/merge-pr.sh" '.engine_batch_land={enabled:true,merge_script:$script}' "$A/config.json")
+configured_repo=synthetic/engine-batch-target
+CFG=$(jq -c --arg script "$repo/tools/merge-pr.sh" --arg configured_repo "$configured_repo" '.engine_batch_land={enabled:true,repo:$configured_repo,merge_script:$script}' "$A/config.json")
 gh() {
   case "$1 $2" in
     'pr list') jq -cn --arg head "$fixture_head" '[{number:17,headRefOid:$head,isDraft:false,mergeable:"MERGEABLE"}]' ;;
@@ -40,7 +42,7 @@ ci_update_branch() { printf '%s %s\n' "$*" "${GH_REPO:-}" >> "$fixture/updates";
 
 GH_REPO=other/repo engine_batch_land
 [[ "$(cat "$BATCH_RECORD")" == "$fixture_head" ]] || fail 'green PR CI did not admit the exact head without a local receipt'
-grep -Fxq "17 $fixture_head ZenoWangzy/zenoforge" "$BATCH_CALLS" || fail 'the CI merge gate received the wrong head or repository'
+grep -Fxq "17 $fixture_head $configured_repo" "$BATCH_CALLS" || fail 'the CI merge gate received the wrong head or configured repository'
 : > "$BATCH_RECORD"
 CI_RESULT=red engine_batch_land
 [[ ! -s "$BATCH_RECORD" ]] || fail 'a red CI receipt reached merge'
@@ -48,5 +50,5 @@ grep -Fq 'PR#17 skipped: merge-pr rc=1: refusing: PR CI is not green' "$LOG" || 
 : > "$fixture/updates"
 GH_REPO=other/repo CI_RESULT=stale engine_batch_land
 [[ ! -s "$BATCH_RECORD" ]] || fail 'a stale pin check reached merge'
-grep -Fxq "17 $fixture_head ZenoWangzy/zenoforge" "$fixture/updates" || fail 'stale pin check bypassed branch-update admission'
+grep -Fxq "17 $fixture_head $configured_repo" "$fixture/updates" || fail 'stale pin check did not send the configured repository to branch-update admission'
 printf 'ok - engine batch sends the exact head to the CI merge gate\n'

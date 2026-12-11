@@ -79,7 +79,6 @@ IFS= read -r -t 1 retained_input <&"$canary_input" || fail 'canary consumed call
 [[ "$retained_input" == 'caller input' ]] || fail 'canary changed caller stdin'
 exec {canary_input}>&-
 
-# A REFILL-TIMEOUT under fixture load 30 on 12 CPUs is held with its host evidence.
 make_swap high-load old new
 record_swap
 write_load 30.00 0.00

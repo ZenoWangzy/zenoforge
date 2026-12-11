@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Sourced by bell.sh: file one incident per failing SHA when the newest finished engine-tests or cli-tests run on the engine repo's main is red.
 # main_ci_incident_scan reads the product repo's CI snapshot, so a red engine main never reached it. The incident carries test names only, no log text.
+ZF_MAIN_CI_SEEN_RETENTION_SECONDS=604800
+ZF_MAIN_CI_RUN_PAGE_SIZE=100
 
 # zf_main_ci_names <failed-log>: failing test files (tools/run-engine-tests.sh "FAIL <file> rc=N") and node:test names, one per line.
 zf_main_ci_names() {
@@ -9,23 +10,29 @@ zf_main_ci_names() {
 
 # Needs bell.sh's add_event, STATE_JSON, ENGINE_INCIDENT_REPO, gh_timeout and now. A run is reported once: its id lands in main_ci_runs_seen.
 zf_main_ci_scan() {
-  local runs run id sha wf log names key sha_names
+  local main_ref main_sha runs page_data run id sha wf log names key sha_names cutoff cutoff_created created name
   local -A by_sha=()
-  runs="$(gh_timeout -k 1 8 run list --repo "$ENGINE_INCIDENT_REPO" --branch main --limit 20 \
-    --json databaseId,workflowName,conclusion,headSha 2>/dev/null \
-    | jq -c '[.[] | select((.workflowName == "engine-tests" or .workflowName == "cli-tests") and (.conclusion == "success" or .conclusion == "failure"))]
-      | group_by(.workflowName) | .[] | .[0] | select(.conclusion == "failure")' 2>/dev/null)" || return 0
-  while IFS= read -r run; do
-    [[ -n $run ]] || continue
-    id="$(jq -r '.databaseId' <<<"$run")"; sha="$(jq -r '.headSha' <<<"$run")"; wf="$(jq -r '.workflowName' <<<"$run")"
-    key="zf:$id"
-    [[ $id =~ ^[1-9][0-9]*$ && $sha =~ ^[0-9a-f]{40}$ ]] || continue
-    ! jq -e --arg k "$key" '.main_ci_runs_seen[$k]' <<<"$STATE_JSON" >/dev/null || continue
-    log="$(gh_timeout -k 1 8 run view "$id" --repo "$ENGINE_INCIDENT_REPO" --log-failed 2>/dev/null)" || continue
-    names="$(zf_main_ci_names "$log" | paste -sd, -)"
-    by_sha[$sha]+="$wf: ${names:-unreported-test-output}; "
-    STATE_JSON="$(jq -c --arg k "$key" --argjson now "$now" '.main_ci_runs_seen[$k]=$now' <<<"$STATE_JSON")"
-  done <<<"$runs"
+  main_ref="$(gh_timeout -k 1 8 api "repos/$ENGINE_INCIDENT_REPO/git/ref/heads/main" 2>/dev/null)" || return 0
+  main_sha="$(jq -er '.object.sha | select(test("^[0-9a-f]{40}$"))' <<<"$main_ref" 2>/dev/null)" || return 0
+  cutoff=$((now - ZF_MAIN_CI_SEEN_RETENTION_SECONDS))
+  cutoff_created="$(jq -nr --argjson cutoff "$cutoff" '$cutoff | gmtime | strftime("%Y-%m-%dT%H:%M:%SZ")')"
+  for wf in engine-tests cli-tests; do
+    runs="$(gh_timeout -k 1 8 api "repos/$ENGINE_INCIDENT_REPO/actions/workflows/$wf.yml/runs?branch=main&head_sha=$main_sha&status=failure&created=%3E%3D$cutoff_created&per_page=$ZF_MAIN_CI_RUN_PAGE_SIZE&page=1" 2>/dev/null)" || continue
+    page_data="$(jq -c '.workflow_runs[]?' <<<"$runs" 2>/dev/null)" || continue
+    while IFS= read -r run; do
+      [[ -n $run ]] || continue
+      IFS=$'\t' read -r id sha created name <<<"$(jq -r '[.id // "", .head_sha // "", (.created_at | try fromdateiso8601 catch 0), .name // ""] | @tsv' <<<"$run")"
+      ((created > cutoff)) || continue
+      [[ $name == "$wf" && $sha == "$main_sha" ]] || continue
+      key="zf:$id"
+      [[ $id =~ ^[1-9][0-9]*$ && $sha =~ ^[0-9a-f]{40}$ ]] || continue
+      if jq -e --arg k "$key" '.main_ci_runs_seen[$k]' <<<"$STATE_JSON" >/dev/null; then continue; fi
+      log="$(gh_timeout -k 1 8 run view "$id" --repo "$ENGINE_INCIDENT_REPO" --log-failed 2>/dev/null)" || continue
+      names="$(zf_main_ci_names "$log" | paste -sd, -)"
+      by_sha[$sha]+="$wf: ${names:-unreported-test-output}; "
+      STATE_JSON="$(jq -c --arg k "$key" --argjson now "$now" '.main_ci_runs_seen[$k]=$now' <<<"$STATE_JSON")"
+    done <<<"$page_data"
+  done
   for sha in "${!by_sha[@]}"; do
     sha_names="${by_sha[$sha]}"
     add_event high "zf-main-red:${sha:0:12}" \

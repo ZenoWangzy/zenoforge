@@ -1771,6 +1771,7 @@ EOF
       ZF_WORKTREE_ROOT="$ROOT/wt-root" ZF_GH_REPO=test/repo \
       AGENT_DISPATCH_MEMINFO_FILE="$ROOT/hand-meminfo" \
       AGENT_DISPATCH_LOADAVG_FILE="$ROOT/hand-loadavg" REAL_JQ="$REAL_JQ" REAL_GIT="$REAL_GIT" PATH="$BIN:$PATH" \
+      REAL_SED="$REAL_SED" \
         bash "$SCRIPT_DIR/night/dispatch.sh" "$HAND_WT" "$ROOT/hand-dispatch-brief.md" hand-refused work \
           "$NIGHT/hand-dispatch-report.md" 0 > "$ROOT/hand-dispatch-refusal.log" 2>&1
       dispatch_status=$?
@@ -1783,7 +1784,6 @@ EOF
         || fail "refused dispatch changed worktree or lock state"
       ;;
     finish-offline)
-      # Run-end cleanup must not need the network (2026-10-21/22: a fetch-first gate kept 287 trees).
       fetch_log="$ROOT/finish-offline-fetches.log"
       : > "$fetch_log"
       export FAKE_GIT_FETCH_FAILURE_MODE=always FAKE_GIT_FETCH_LOG="$fetch_log"

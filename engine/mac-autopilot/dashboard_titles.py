@@ -19,15 +19,27 @@ def known_titles(units, stages, repo):
 
 def fill_titles(rows, known, cache_path, run, default_repo):
     idish = lambda t: not t or re.fullmatch(r"[\w.-]+", t) is not None
-    cache = read_cache(cache_path)
-    cache = cache if isinstance(cache, dict) else {}
+    raw_cache = read_cache(cache_path)
+    cache = {}
+    if isinstance(raw_cache, dict):
+        for key, value in raw_cache.items():
+            if isinstance(key, str) and "#" in key:
+                cache[key.casefold()] = value
+            elif isinstance(key, str) and key.count("/") == 1 and isinstance(value, dict):
+                cache.update({f"{key.casefold()}#{number}": title for number, title in value.items()})
     titles = {**cache, **{f"{repo.casefold()}#{number}": title for (repo, number), title in known.items() if repo and number and title}}
-    need = {(r.get("repo") or default_repo, r["issue"]) for r in rows if r.get("issue") and idish(r.get("task")) and (r.get("repo") or default_repo)}
+    need = {}
+    for row in rows:
+        repo_name = row.get("repo") or default_repo
+        number = str(row.get("issue") or "")
+        if repo_name and number.isdecimal() and idish(row.get("task")):
+            need.setdefault(repo_name.casefold(), (repo_name, set()))[1].add(number)
     changed = False
-    for repo_name in sorted({repo for repo, _ in need}):
+    for repo_key in sorted(need):
+        repo_name, numbers = need[repo_key]
         owner, sep, name = repo_name.partition("/")
         if not sep or not owner or not name: continue
-        miss = sorted(n for repo, n in need if repo == repo_name and f"{repo.casefold()}#{n}" not in titles)[:30]
+        miss = sorted(number for number in numbers if f"{repo_key}#{number}" not in titles)[:30]
         if not miss: continue
         raw = None
         try:
@@ -50,7 +62,7 @@ def fill_titles(rows, known, cache_path, run, default_repo):
                 key = f"{repo_name.casefold()}#{n}"
                 titles[key] = cache[key] = title
                 changed = True
-    if changed:
+    if changed and os.environ.get("MAC_AUTOPILOT_READ_ONLY") != "1":
         try:
             with open(cache_path + ".tmp", "w", encoding="utf-8") as out: json.dump(cache, out, ensure_ascii=False)
             os.replace(cache_path + ".tmp", cache_path)

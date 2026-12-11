@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Regression tests for sweep-brief-banners.sh (2026-09-16, V119's backfill
-# companion). Plain bash assertions, no framework -- matches this repo's
+# Regression tests for sweep-brief-banners.sh.
+# Plain bash assertions, no framework -- matches this repo's
 # other engine/*.test.sh style. No fake `gh` needed (this script
 # never calls gh); `stage_unit_active()` shells out to the REAL `systemctl
 # --user is-active zf-<stage>-<n>`, which correctly reports "inactive"

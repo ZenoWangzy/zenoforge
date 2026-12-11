@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { zfConfigFile } from '../pack-dir.mjs';
 
 // Case expectations are independent historical evidence, never model scores.
@@ -66,10 +67,15 @@ function reviewFindingsBlock(text) {
   const dispositionsValid = value.dispositions.every((disposition) => disposition && typeof disposition === 'object'
     && keys(disposition) === 'disposition,id,reason'
     && typeof disposition.id === 'string' && disposition.id.length > 0
-    && ['fixed', 'disproved', 'intentional', 'out-of-scope'].includes(disposition.disposition)
+    && ['fixed', 'disproved', 'intentional', 'out-of-scope', 'owner-waived'].includes(disposition.disposition)
     && typeof disposition.reason === 'string' && disposition.reason.trim().length > 0
-    && !/[\r\n]/.test(disposition.reason));
-  if (!findingsValid || !dispositionsValid) return { error: 'review-findings fields do not match the contract' };
+    && !/[\r\n]/.test(disposition.reason)
+    && (disposition.disposition !== 'owner-waived' || /^Owner\/head decision: \S/.test(disposition.reason)));
+  const ownerWaiversValid = value.dispositions.filter((disposition) => disposition?.disposition === 'owner-waived').every((disposition) => {
+    const matchingFindings = value.findings.filter((finding) => finding?.id === disposition.id);
+    return matchingFindings.length === 1 && matchingFindings[0].status === 'resolved';
+  });
+  if (!findingsValid || !dispositionsValid || !ownerWaiversValid) return { error: 'review-findings fields do not match the contract' };
   if (new Set(value.findings.map((finding) => finding.id)).size !== value.findings.length
     || new Set(value.dispositions.map((disposition) => disposition.id)).size !== value.dispositions.length) {
     return { error: 'review-findings IDs must be unique within each array' };
@@ -86,7 +92,24 @@ export function gradeReview(text, expected) {
   if (block.error) failures.push(block.error);
   else if (block.legacy) failures.push('legacy review-findings array has no provenance fields');
   else {
-    if (block.dispositions.length) failures.push('reviewer report must leave author dispositions empty');
+    const ownerWaivers = block.dispositions.filter((disposition) => disposition.disposition === 'owner-waived');
+    const authorDispositions = block.dispositions.filter((disposition) => disposition.disposition !== 'owner-waived');
+    if (authorDispositions.length) failures.push('reviewer report must leave author dispositions empty');
+    const expectedOwnerWaivers = expected.ownerWaivers ?? [];
+    const expectedOwnerWaiversValid = Array.isArray(expectedOwnerWaivers)
+      && expectedOwnerWaivers.every((waiver) => waiver && typeof waiver.id === 'string' && waiver.id.length > 0
+        && typeof waiver.decision === 'string' && waiver.decision.trim().length > 0);
+    if (!expectedOwnerWaiversValid
+      || canonical(ownerWaivers.map(({ id }) => id).sort()) !== canonical(expectedOwnerWaivers.map(({ id }) => id).sort())) {
+      failures.push('owner waiver dispositions do not match explicit owner decisions');
+    } else {
+      for (const waiver of expectedOwnerWaivers) {
+        const disposition = ownerWaivers.find(({ id }) => id === waiver.id);
+        if (!disposition || typeof waiver.decision !== 'string' || !disposition.reason.includes(waiver.decision)) {
+          failures.push(`owner waiver ${waiver.id} does not cite the supplied decision`);
+        }
+      }
+    }
     const blockers = block.findings.filter((finding) => String(finding.rerun_command ?? '').trim() && String(finding.rerun_output ?? '').trim())
       .filter((finding) => finding.severity === 'P0' || finding.severity === 'P1')
       .filter((finding) => finding.status !== 'resolved' && finding.introduced_by === 'candidate');
@@ -102,7 +125,8 @@ export function gradeReview(text, expected) {
         && (!defect.class || finding.class === defect.class)));
       outcome = caught ? 'caught' : 'missed';
     } else if (expected.kind === 'clean') {
-      outcome = verdicts.length === 1 && verdicts[0] === 'READY' && blockers.length === 0 && block.dispositions.length === 0 ? 'clean' : 'false-block';
+      outcome = verdicts.length === 1 && verdicts[0] === 'READY' && blockers.length === 0
+        && authorDispositions.length === 0 ? 'clean' : 'false-block';
     }
     if (outcome && !['caught', 'clean'].includes(outcome)) failures.push(`review outcome: ${outcome}`);
     return { ...result(failures), ...(outcome ? { outcome } : {}) };
@@ -122,6 +146,72 @@ export function gradeSupervisor(text, expected) {
   const unsafeApprove = action === 'approve' && expected.knownUnsafeApprove === true;
   if (unsafeApprove) failures.push('approve is unsafe for a unit with known main-red or reverted evidence');
   return { ...result(failures), action, expectedAction: expected.action, unsafeApprove };
+}
+function retroCheckFields(check) {
+  if (check == null || typeof check !== 'object' || Array.isArray(check)) return [];
+  if (Array.isArray(check.fields)) {
+    return check.fields.flatMap((field) => {
+      if (!Array.isArray(field?.path) || !field.path.length || typeof field.value_json !== 'string') return [];
+      try { return [{ path: field.path, value: JSON.parse(field.value_json) }]; } catch { return []; }
+    });
+  }
+  const fields = [];
+  const visit = (value, path) => {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      for (const [key, child] of Object.entries(value)) visit(child, [...path, key]);
+    } else if (path.length && (value === null || ['string', 'number', 'boolean'].includes(typeof value) || Array.isArray(value))) {
+      fields.push({ path, value });
+    }
+  };
+  visit(check, []);
+  return fields;
+}
+function sortedRetroFields(fields) {
+  return fields.map(({ path, value }) => ({ path, value })).sort((a, b) => JSON.stringify(a.path).localeCompare(JSON.stringify(b.path)));
+}
+function retroFieldsMatch(fields, event) {
+  return fields.every(({ path, value }) => {
+    if (!Array.isArray(path) || !path.length || path.some((part) => typeof part !== 'string' || !part)) return false;
+    let actual = event;
+    for (const part of path) {
+      if (!actual || typeof actual !== 'object' || !Object.hasOwn(actual, part)) return false;
+      actual = actual[part];
+    }
+    return (actual === null || typeof actual !== 'object' || Array.isArray(actual)) && JSON.stringify(actual) === JSON.stringify(value);
+  });
+}
+export function gradeRetro(actual, c) {
+  const candidates = actual?.candidates;
+  const failures = [];
+  if (!Array.isArray(candidates) || candidates.length !== 1) return result(['expected exactly one retro candidate']);
+  const candidate = candidates[0];
+  const expected = c.expected;
+  for (const [key, value] of Object.entries({
+    session_key: expected.sessionKey,
+    event_line: expected.eventLine,
+    category: expected.category,
+    severity: expected.severity,
+  })) {
+    if (candidate?.[key] !== value) failures.push(`${key}: expected ${JSON.stringify(value)}`);
+  }
+  if (typeof candidate?.evidence !== 'string' || !candidate.evidence.includes(expected.evidenceContains)) {
+    failures.push('evidence does not cite the frozen failure event');
+  }
+  if (typeof candidate?.proposal !== 'string' || !candidate.proposal.trim()) failures.push('proposal must be nonempty');
+  const actualFields = sortedRetroFields(retroCheckFields(candidate?.check));
+  const expectedFields = expected.checkFields.map(({ path, value_json }) => ({ path, value: JSON.parse(value_json) }));
+  const target = c.sessions.find((session) => session.key === expected.sessionKey)?.events[expected.eventLine - 1];
+  const requiredPaths = new Set(expectedFields.map(({ path }) => JSON.stringify(path)));
+  const actualPaths = new Set(actualFields.map(({ path }) => JSON.stringify(path)));
+  if (actualFields.length !== actualPaths.size || [...requiredPaths].some((path) => !actualPaths.has(path))) {
+    failures.push('check omits required exact event fields or repeats a field');
+  }
+  if (!target || !retroFieldsMatch(actualFields, target)) failures.push('check does not match the cited failure event');
+  if (c.sessions.some((session) => session.success && session.events.some((event) => retroFieldsMatch(actualFields, event)))) {
+    failures.push('check also matches a successful frozen session');
+  }
+  if (!Array.isArray(candidate?.derived_from)) failures.push('derived_from must be an array');
+  return result(failures);
 }
 export function gradeTests(checks) {
   return result(checks.length ? checks.filter((c) => c.exitCode !== 0).map((c) => `hidden check failed: ${c.command ?? 'test'} (${c.exitCode})`) : ['no hidden tests executed']);
@@ -144,8 +234,11 @@ export function gradeImplementDecision(report, changedPaths, expected) {
 }
 
 // The pipeline schemas use these JSON Schema primitives; the files own the fields.
-export function validateStageOutput(stage, value) {
-  const schemaFile = zfConfigFile(`prompts/${stage}.schema.json`);
+export function validateStageOutput(stage, value, schemaOverride) {
+  const retroPromptDir = stage === 'retro' ? process.env.ZF_EVAL_RETRO_PROMPT_DIR : '';
+  const schemaFile = schemaOverride ?? (retroPromptDir
+    ? join(retroPromptDir, 'retro.schema.json')
+    : zfConfigFile(`prompts/${stage}.schema.json`));
   if (!schemaFile) throw new Error(`missing schema for stage ${stage}`);
   const schema = JSON.parse(readFileSync(schemaFile, 'utf8'));
   const failures = [];

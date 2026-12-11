@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Replays the TLC counterexamples against the REAL dispatch() and claim code (issue #4785).
 # Prints one RESULT line per guard. FORMAL_AGENT_DIR points at the engine tree to replay (default: this checkout).
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)/test-env.sh"
@@ -27,6 +26,7 @@ source <(fn core.sh jqf); source <(fn units.sh unit_field)
 source <(fn models.sh dispatch_model_allowed)
 [[ ! -f "$SD/worker-scope.sh" ]] || source "$SD/worker-scope.sh"
 source "$SD/harvest-workers.sh"; source <(fn dispatch.sh dispatch)
+source <(fn dispatch.sh dispatch_issue_path_admission)
 source <(fn dispatch.sh dispatch_start)
 [[ ! -f "$SD/aged-pr-reservations.sh" ]] || source "$SD/aged-pr-reservations.sh"
 # Stubs for what dispatch() needs around the claim: the worker command, the GitHub census, state writes, liveness.

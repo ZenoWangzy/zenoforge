@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Row 613: a second NO-CHANGE escalation with the same reason, after no human/head ruling, stays at supervisor-review.
 # First NO-CHANGE: one arbiter dispatch (today's behaviour). Second: no arbiter dispatch and no requeue.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/test-env.sh"
@@ -55,6 +54,7 @@ trap cleanup_no_change_repeat EXIT
 grep -Fq supervisor_no_change_waiting "$script_dir/scheduler.d/no-human-wait.sh" || fail "no-human-wait.sh does not gate the arbiter on a repeated NO-CHANGE"
 GH_CALLS="$fixture/gh.calls"; : > "$GH_CALLS"
 gh() { printf 'gh %s\n' "$*" >> "$GH_CALLS"; return 0; }
+tick_prs() { TICK_PRS='[]'; printf '%s' "$TICK_PRS"; }
 export -f gh 2>/dev/null || true
 printf '#!/usr/bin/env bash\nexit 0\n' > "$fixture/bin/codex"; chmod +x "$fixture/bin/codex"
 export PATH="$fixture/bin:$PATH"

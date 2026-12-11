@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# batch-state.test.sh -- 批次 STATE（#4363）：父票正文里的 vecta-batch-state 块
-# 解析成延迟成本带宽，sweep 把它同步成 critical-path / legacy 标签；队列排序按
-# 生产事故 > 关键路径 > 功能 > 遗留消费这些标签（排序契约在 queue-order.test.sh）。
 set -euo pipefail
 source "$(cd -- "$(dirname "${BASH_SOURCE[0]}")/." && pwd -P)/test-env.sh"
 

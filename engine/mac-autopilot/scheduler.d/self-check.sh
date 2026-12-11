@@ -8,7 +8,7 @@ self_check_deferred_count() { jqf -r --arg id "$1" --arg sha "$2" 'def entry_sha
 self_check_run() (
   set -o pipefail
   local dir="$1" sha="$2" lane="${3:-}" pr_base="${4:-}" base paths pkg targets test_targets cached_tests tree selection selection_dir selection_log manifest part changed_helpers=0 rc=0 marker target runner_source runner_path
-  local unit_id="${5:-}" branch="${6:-}" pr="${7:-}" main_head merge_rc checked_head branch_head initial_sha="$2" unit_json="${8:-}"
+  local unit_id="${5:-}" branch="${6:-}" pr="${7:-}" main_head merge_rc checked_head branch_head initial_sha="$2" unit_json="${8:-}" main_sync_refused=false
   local entry_fallback="${ZF_ENGINE_DIR:-$ROOT/engine}/cihost-exec.py"
   local entry="${ZF_CIHOST_EXEC:-$(source "$HERE/../config.sh" && zf_host_ops_file "scripts/agent/${ZF_CIHOST_FILE_STEM:-cihost}-exec.py" "$entry_fallback")}"
   local step_s="${SELF_CHECK_STEP_TIMEOUT:-900}" srg test_started
@@ -25,12 +25,10 @@ self_check_run() (
     [[ "$checked_head" == "$sha" ]] || { echo "self-check main sync: refused candidate head mismatch expected=$sha actual=$checked_head"; return 125; }
     [[ -n "$branch" && "$branch" != main ]] && git check-ref-format --branch "$branch" >/dev/null 2>&1 || { echo "self-check main sync: refused invalid candidate branch branch=${branch:-missing}"; return 125; }
     if [[ "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)" != "$branch" ]]; then [[ -z "$branch_head" || "$branch_head" == "$sha" ]] || { echo "self-check main sync: refused branch mismatch branch=$branch expected=$sha actual=$branch_head"; return 125; }; git checkout -q -B "$branch" "$sha" || { echo "self-check main sync: branch attachment failed branch=$branch sha=$sha"; return 125; }; fi
-    if git merge --no-edit "$main_head"; then
+    if [[ "$lane" == pr ]] && ! pr_branch_writer_gate "$unit_id" "$pr" "$initial_sha"; then echo "self-check main sync: branch write refused for PR#$pr head=$initial_sha"; elif git merge --no-edit "$main_head"; then
       sha="$(git rev-parse HEAD)" || return 1
-      if [[ "$lane" == pr ]]; then
-        git push -q origin "HEAD:refs/heads/$branch" || { echo "self-check main sync: merged clean but push failed branch=$branch"; return 1; }
-      fi
-      echo "self-check main sync: merged clean head=$sha main=$main_head"
+      if [[ "$lane" == pr ]]; then if pr_branch_writer_gate "$unit_id" "$pr" "$initial_sha"; then git push -q origin "HEAD:refs/heads/$branch" || { echo "self-check main sync: merged clean but push failed branch=$branch"; return 1; }; else git reset --hard "$initial_sha" || return 1; sha="$initial_sha"; main_sync_refused=true; echo "self-check main sync: ownership changed before push; restored head=$sha"; fi; fi
+      [[ "$main_sync_refused" != true ]] && echo "self-check main sync: merged clean head=$sha main=$main_head"
     else
       merge_rc=$?
       if [[ -n "$(git ls-files -u)" ]]; then
@@ -387,7 +385,7 @@ self_check_harvest() {
   scheduler_lock_yield_between_units || return 1
 }
 self_fix_dispatch() { # unit JSON; keep its selected provider/session unless quota or hard-tier routing changes it
-  local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure sid session_file
+  local u="$1" id dir branch out rep impl_report prompt model effort provider hard_escalation route_reason route_provider deliver key failure sid session_file pr head
   id="$(jqf -r .id <<<"$u")"
   u="$(jqf -c --arg id "$id" '[.units[] | select(.id==$id)][0]' "$UNITS")"
   sid="$(jqf -r 'if .sessions.repair == null then .session_ids.repair // empty elif .sessions.repair.provider == "codex" then .sessions.repair.id // empty else empty end' <<<"$u")"; if [[ "$sid" =~ $SESSION_RE ]]; then
@@ -433,7 +431,7 @@ $(matt_method_rule "$dir")"
   else
     set_unit "$id" '.self_fix_active=false'
   fi
-  if dispatch_if_room "$id" repair repair "${rep%.md}.worker.log" "$rep" "$PICK_MODEL" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" true "$provider" "$hard_escalation" "$route_reason" "$route_provider"; then
+  if { [[ "$(jqf -r '.lane // empty' <<<"$u")" == direct-main ]] || { pr="$(jqf -r '.pr // empty' <<<"$u")"; [[ "$pr" =~ ^[1-9][0-9]*$ ]] && head="$(tick_pr_head "$pr")" && pr_branch_writer_gate "$id" "$pr" "$head"; }; } && dispatch_if_room "$id" repair repair "${rep%.md}.worker.log" "$rep" "$PICK_MODEL" "$effort" "$prompt" "" "$dir" "" "$failure" "$u" true "$provider" "$hard_escalation" "$route_reason" "$route_provider"; then
     set_unit "$id" "$(hist self-fix-dispatched) | .self_fix_pending=false | .self_check_fixes=((.self_check_fixes // 0)+1)"
   else
     set_unit "$id" '.self_fix_active=false'
@@ -489,10 +487,10 @@ higher_priority_waiting() { # priority → sets waiter and age; always drops sta
   return 1
 }
 declare -gA TICK_PRIORITY_ADMISSION_CACHE=()
-priority_admission_has_room() { # priority age [backend]; dispatch_pending caches one resource sample per priority, waiter age and backend between starts
+priority_admission_has_room() {
   local priority="$1" age="$2" backend="${3:-}" result cache_key
   if [[ "${TICK_DISPATCH_PENDING_ACTIVE:-false}" != true ]]; then
-    LUNA_PRIORITY="$priority" box_has_room "$age" "$backend"
+    LUNA_PRIORITY="$priority" box_has_room "$age" "$backend" "" probe
     return $?
   fi
   cache_key="$priority:$age:$backend:${LUNA_CPU_TARGET:-85}" # the host-capacity start and the priority-wait check use different CPU targets
@@ -503,7 +501,7 @@ priority_admission_has_room() { # priority age [backend]; dispatch_pending cache
     [[ -z "$result" && "$k" == "$priority:$age:$backend:"* && "${TICK_PRIORITY_ADMISSION_CACHE[$k]%%|*}" == admit && "${k##*:}" -le "${LUNA_CPU_TARGET:-85}" ]] && result=admit
   done
   if [[ -z "$result" ]]; then
-    if LUNA_PRIORITY="$priority" box_has_room "$age" "$backend"; then result=admit; else result="hold|$BOX_ROOM_WHY"; fi
+    if LUNA_PRIORITY="$priority" box_has_room "$age" "$backend" "" probe; then result=admit; else result="hold|$BOX_ROOM_WHY"; fi
     TICK_PRIORITY_ADMISSION_CACHE[$cache_key]="$result"
   fi
   if [[ "$result" == admit ]]; then BOX_ROOM_WHY=""; return 0; fi
@@ -594,8 +592,7 @@ room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=
   # the CPU sample (AUTOPI_DISPATCH_CPU_TARGET, default 101 = never) while memory, PSI and the run cap stay hard.
   # The priority-wait check above keeps the CPU target, because a waiter at bin/luna is still held by it.
   # Review and report-only resumes are exempt: a refused report resume would fall through to review with the stale report.
-  # shortcut: no /proc/meminfo means no gate (box_has_room would refuse every start, issue #9), upgrade when the portable readers land
-  if [[ "$2" != review && "$2" != rereview && "${6:-false}" != true && -r "${LUNA_PROC_MEMINFO:-/proc/meminfo}" ]] && ! LUNA_CPU_TARGET="${AUTOPI_DISPATCH_CPU_TARGET:-101}" priority_admission_has_room "$priority" "${PRIORITY_WAITING_AGE_SECONDS:-0}" "$backend"; then
+  if [[ "$2" != review && "$2" != rereview && "${6:-false}" != true ]] && ! LUNA_CPU_TARGET="${AUTOPI_DISPATCH_CPU_TARGET:-101}" priority_admission_has_room "$priority" "${PRIORITY_WAITING_AGE_SECONDS:-0}" "$backend" probe; then
     say "skip dispatch unit=$1 priority=$priority (host capacity: ${BOX_ROOM_WHY:-unknown})"; dispatch_why "$1" host-capacity; return 1
   fi
   dmark room_host_capacity
@@ -617,6 +614,9 @@ room_for() { # unit-id type [unit-json] [fresh-footprint=true] [check-footprint=
   elif [[ "$2" == repair ]]; then
     n_repair=$(live_by_type repair)
     if (( n_repair >= REPAIR_DISPATCH_CAP )); then say "skip dispatch unit=$1 (repair at cap $n_repair/$REPAIR_DISPATCH_CAP)"; dispatch_why "$1" repair-cap; return 1; fi
+  fi
+  if [[ "$2" != review && "$2" != rereview && "${6:-false}" != true ]] && ! LUNA_CPU_TARGET="${AUTOPI_DISPATCH_CPU_TARGET:-101}" priority_admission_has_room "$priority" "${PRIORITY_WAITING_AGE_SECONDS:-0}" "$backend" reserve; then
+    say "skip dispatch unit=$1 priority=$priority (host capacity: ${BOX_ROOM_WHY:-unknown})"; dispatch_why "$1" host-capacity; return 1
   fi
 }
 footprint_recurrence_brief() { # unit JSON → up to 3 ranked CATALOG rules, bounded to 1 KB

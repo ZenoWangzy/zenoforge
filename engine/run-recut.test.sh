@@ -333,7 +333,6 @@ run_once() {
   echo "$prior_state" > "$agent_home/state/$hand_issue.json"
   if [ -n "${RECUT_TEST_EXHAUST_CODEX:-}" ]; then
     printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$agent_home/codex-exhausted-until"
-    jq '.roles["hand-zcode"].disabled = false' "$SCRIPT_DIR/model-policy.default.json" > "$agent_home/model-policy.json"
   fi
   if [ "${4:-0}" = 1 ]; then
     jq ".roles.advisor.disabled = false" "$SCRIPT_DIR/model-policy.default.json" > "$agent_home/model-policy.json"
@@ -547,7 +546,6 @@ assert_eq "guarded repeat releases hold ownership" "null" "$(echo "$STATE_CONTEN
 assert_contains "guarded repeat handoff preserves the refusal" "$GH_LOG_CONTENT" '没有找到对应的真实实现'
 
 # --- a production-access refusal is held for the supervisor, not implement ---
-# The hot-fix mechanism closed on 2026-10-04: no hotfix label, and the supervisor inbox is told.
 run_once "needs-recut" '{"attempts":0,"risk_class":"P2","level":"L4"}' "0" "0" "" "true"
 assert_eq "production-access refusal exits successfully" "0" "$RUN_STATUS"
 assert_not_contains "production-access refusal adds no hotfix label" "$GH_LOG_CONTENT" "--add-label hotfix"
@@ -709,36 +707,45 @@ CODEX_HAND_DISPATCH_RESERVATION_TOKENS=90 run_once "needs-recut" '{"attempts":0}
 assert_eq "budget-refused recut exits cleanly" 0 "$RUN_STATUS"
 assert_contains "budget-refused recut reports deferral" "$RUN_OUTPUT" 'Codex budget/provider hold'
 assert_eq "budget-refused recut records no model spend" "" "$SPEND_CONTENT"
-assert_eq "budget-refused recut does not bump issue attempts" 0 "$(jq -r '.attempts' <<< "$STATE_CONTENT")"
+assert_eq "budget-refused recut leaves episode and shared attempts unspent" '0:0' "$(jq -r '[.attempts, (.attempt_budget.attempts // 0)] | join(":")' <<< "$STATE_CONTENT")"
 
-# --- Codex exhausted and GLM open: the same refusal contract runs on zcode, no Codex call, no Codex budget ---
 cat > "$FAKE_BIN/zcode" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" > "$AGENT_HOME/zcode-args.txt"
-printf '%s\n' '```json'
-if [[ "${FAKE_ZCODE_EMPTY_HOW:-0}" == 1 ]]; then
-  printf '%s\n' '{"domain_verified":false,"needs_production_access":false,"refuse_reason":"glm refusal","children":[],"how":" ","why":"Commit 97ed8be added the decision gate for issue #880.","acceptance_criteria":[]}'
-elif [[ "${FAKE_ZCODE_MISSING_WHY:-0}" == 1 ]]; then
-  printf '%s\n' '{"domain_verified":false,"needs_production_access":false,"refuse_reason":"glm refusal","children":[],"how":"The code handles this work in the recut runner.","acceptance_criteria":["A reviewer can check the behavior."]}'
-else
-  printf '%s\n' '{"domain_verified":false,"needs_production_access":false,"refuse_reason":"glm refusal","children":[],"how":"The code handles this work in the recut runner.","why":"Commit 97ed8be added the decision gate for issue #880.","acceptance_criteria":["A reviewer can check the behavior."]}'
-fi
-printf '%s\n' '```'
+exit 97
 EOF
 chmod +x "$FAKE_BIN/zcode"
+FAKE_CLAUDE_BIN="$(mktemp -d)"
+TMP_DIRS+=("$FAKE_CLAUDE_BIN")
+cat > "$FAKE_CLAUDE_BIN/claude" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$AGENT_HOME/claude-args.txt"
+cat > /dev/null
+if [[ "${FAKE_RECUIT_EMPTY_HOW:-0}" == 1 ]]; then
+  response='{"domain_verified":false,"needs_production_access":false,"refuse_reason":"claude refusal","children":[],"how":" ","why":"Commit 97ed8be added the decision gate for issue #880.","acceptance_criteria":[]}'
+elif [[ "${FAKE_RECUIT_MISSING_WHY:-0}" == 1 ]]; then
+  response='{"domain_verified":false,"needs_production_access":false,"refuse_reason":"claude refusal","children":[],"how":"The code handles this work in the recut runner.","acceptance_criteria":["A reviewer can check the behavior."]}'
+else
+  response='{"domain_verified":false,"needs_production_access":false,"refuse_reason":"claude refusal","children":[],"how":"The code handles this work in the recut runner.","why":"Commit 97ed8be added the decision gate for issue #880.","acceptance_criteria":["A reviewer can check the behavior."]}'
+fi
+jq -cn --argjson output "$response" \
+  '{type:"result",is_error:false,result:"",structured_output:$output,total_cost_usd:0.01,usage:{input_tokens:1000,cache_read_input_tokens:0,cache_creation_input_tokens:0,output_tokens:200}}'
+EOF
+chmod +x "$FAKE_CLAUDE_BIN/claude"
 RECUT_GLM_QUOTA="$(mktemp)"
 TMP_DIRS+=("$RECUT_GLM_QUOTA")
 jq -n --argjson now "$(date +%s)" '{freshness:"fresh",read_at:$now,max_age_seconds:900,five_h_pct:10,week_pct:10,cap_5h:60,cap_week:100}' > "$RECUT_GLM_QUOTA"
-RECUT_TEST_EXHAUST_CODEX=1 ZCODE_QUOTA_SNAPSHOT_FILE="$RECUT_GLM_QUOTA" run_once "needs-recut" '{"attempts":0,"risk_class":"P2","level":"L4"}'
-assert_eq "exhausted Codex recut exits cleanly on GLM" 0 "$RUN_STATUS"
+PATH="$FAKE_CLAUDE_BIN:$PATH" RECUT_TEST_EXHAUST_CODEX=1 ZCODE_QUOTA_SNAPSHOT_FILE="$RECUT_GLM_QUOTA" run_once "needs-recut" '{"attempts":0,"risk_class":"P2","level":"L4"}'
+assert_eq "exhausted Codex recut exits cleanly on Claude" 0 "$RUN_STATUS"
 assert_eq "exhausted Codex recut never calls codex" "" "$(cat "$FAKE_RECUIT_ARGS_FILE" 2>/dev/null || true)"
-assert_contains "exhausted Codex recut reaches zcode" "$(cat "$AGENT_HOME/zcode-args.txt")" '--mode yolo'
-assert_eq "GLM recut reply lands through the refusal path" "glm refusal" "$(jq -r '.recut_refused_reason' <<< "$STATE_CONTENT")"
-assert_not_contains "GLM recut prompt is not the reviewer prompt" "$(cat "$AGENT_HOME/zcode-args.txt")" 'cross-provider reviewer'
+assert_contains "exhausted Codex recut reaches Claude" "$(cat "$AGENT_HOME/claude-args.txt")" '--model claude-haiku-5-5'
+assert_eq "Claude recut reply lands through the refusal path" "claude refusal" "$(jq -r '.recut_refused_reason' <<< "$STATE_CONTENT")"
+assert_not_contains "Claude recut prompt is not the reviewer prompt" "$(cat "$AGENT_HOME/claude-args.txt")" 'cross-provider reviewer'
+assert_eq "exhausted Codex recut does not reach ZCode" "" "$(cat "$AGENT_HOME/zcode-args.txt" 2>/dev/null || true)"
 
-FAKE_ZCODE_EMPTY_HOW=1 RECUT_TEST_EXHAUST_CODEX=1 ZCODE_QUOTA_SNAPSHOT_FILE="$RECUT_GLM_QUOTA" \
-  run_once "needs-recut" '{"attempts":0,"risk_class":"P2","level":"L4"}'
-assert_eq "empty recut fields bump attempts once" 1 "$(jq -r '.attempts' <<< "$STATE_CONTENT")"
+FAKE_RECUIT_EMPTY_HOW=1 PATH="$FAKE_CLAUDE_BIN:$PATH" RECUT_TEST_EXHAUST_CODEX=1 ZCODE_QUOTA_SNAPSHOT_FILE="$RECUT_GLM_QUOTA" \
+  run_once "needs-recut" "{\"attempts\":0,\"risk_class\":\"P2\",\"level\":\"L4\",$ACTIVE_RECUT}"
+assert_eq "empty recut fields charge episode and shared budgets once" '1:1' "$(jq -r '[.attempts, .attempt_budget.attempts] | join(":")' <<< "$STATE_CONTENT")"
 assert_eq "empty recut fields record a recut model-policy failure" recut \
   "$(jq -r '.model_policy.failures[-1].unit // empty' <<< "$STATE_CONTENT")"
 assert_contains "empty recut failure names how" \
@@ -747,10 +754,10 @@ assert_contains "empty recut failure names acceptance_criteria" \
   "$(jq -r '.model_policy.failures[-1].reason // empty' <<< "$STATE_CONTENT")" "acceptance_criteria"
 assert_not_contains "empty recut fields create no child issue" "$GH_LOG_CONTENT" "issue create"
 
-FAKE_ZCODE_MISSING_WHY=1 RECUT_TEST_EXHAUST_CODEX=1 ZCODE_QUOTA_SNAPSHOT_FILE="$RECUT_GLM_QUOTA" \
-  run_once "needs-recut" '{"attempts":0,"risk_class":"P2","level":"L4"}'
+FAKE_RECUIT_MISSING_WHY=1 PATH="$FAKE_CLAUDE_BIN:$PATH" RECUT_TEST_EXHAUST_CODEX=1 ZCODE_QUOTA_SNAPSHOT_FILE="$RECUT_GLM_QUOTA" \
+  run_once "needs-recut" "{\"attempts\":0,\"risk_class\":\"P2\",\"level\":\"L4\",$ACTIVE_RECUT}"
 assert_eq "schema-invalid recut output exits through model-policy failure handling" 0 "$RUN_STATUS"
-assert_eq "schema-invalid recut output bumps attempts once" 1 "$(jq -r '.attempts' <<< "$STATE_CONTENT")"
+assert_eq "schema-invalid recut output charges episode and shared budgets once" '1:1' "$(jq -r '[.attempts, .attempt_budget.attempts] | join(":")' <<< "$STATE_CONTENT")"
 assert_eq "schema-invalid recut output records a recut model-policy failure" recut \
   "$(jq -r '.model_policy.failures[-1].unit // empty' <<< "$STATE_CONTENT")"
 assert_eq "schema-invalid recut output records the failure stage" recut \
